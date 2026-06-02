@@ -1,0 +1,4 @@
+# 本地 Windows 开发用：移除 /dev/dri（无 Intel QSV 设备），ffmpeg 走软件编码
+services:
+  app:
+    devices: !reset []

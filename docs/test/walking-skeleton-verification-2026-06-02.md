@@ -8,6 +8,7 @@
 
 **修订历史:**
 - V1 (2026-06-02): 初始验证记录。
+- V2 (2026-06-02): 补充 Docker + Playwright 浏览器仿真验证（手机竖屏 390×800）；编码器改为可配置（media.VideoCodec）；新增 docker-compose.local.yml 去掉 Windows 不可用的 /dev/dri。
 
 ---
 
@@ -27,6 +28,9 @@
 | 10 | `POST /api/projects/1/export` 导出 | ✅ 202 running |
 | 11 | 导出完成 (poll → done) | ✅ 导出文件 673KB |
 | 12 | Docker 镜像构建 | ✅ 含 ffmpeg + intel QSV 驱动 |
+| 13 | Docker 容器启动（本地 override） | ✅ 无 /dev/dri 时 libx264 软件编码 |
+| 14 | Playwright 浏览器 E2E（手机竖屏 390×800） | ✅ 10/10 全绿：登录→项目→导入(代理)→片段→导出→截图 |
+| 15 | 导出文件 ffprobe 验证 | ✅ h264 1280×720 150帧(5s@30fps) |
 
 ## 全链路覆盖
 
@@ -37,5 +41,6 @@
 ## 已知问题
 
 - `config.yaml` 中的 `password_hash` 需用 `go run ./cmd/hashpw <password>` 生成当前密码的 bcrypt 哈希
-- Docker 容器启动需 `/dev/dri`（Linux 宿主上 QSV 硬编所需）
-- 导入路径使用相对路径（如 `./media/sample.mp4`），绝对路径需在 `media_roots` 根下
+- Docker 容器 `/dev/dri` 在 Windows 不可用，已用 `docker-compose.local.yml` override 移除 + 配置 `vcodec: libx264` 软件编码
+- NAS 部署时还原 `devices: ["/dev/dri:/dev/dri"]` + 置空 `vcodec`（默认 h264_qsv 硬编）
+- 导入路径使用容器内绝对路径（如 `/app/media/sample.mp4`）

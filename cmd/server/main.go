@@ -8,6 +8,7 @@ import (
 	"videoeditor/internal/api"
 	"videoeditor/internal/auth"
 	"videoeditor/internal/config"
+	"videoeditor/internal/media"
 	"videoeditor/internal/store"
 )
 
@@ -26,6 +27,9 @@ func main() {
 	st, err := store.Open(cfg.Server.DataDir + "/app.db")
 	if err != nil {
 		log.Fatalf("store: %v", err)
+	}
+	if cfg.FFmpeg.VCodec != "" {
+		media.VideoCodec = cfg.FFmpeg.VCodec
 	}
 	a := auth.New(cfg.Auth.Username, cfg.Auth.PasswordHash)
 	h := api.New(api.Deps{

@@ -9,11 +9,15 @@ import (
 	"strings"
 )
 
+// VideoCodec 是导出/代理使用的视频编码器，默认 Intel QSV 硬编；
+// 无 QSV 设备的环境（如本地 Docker）可经配置改为 libx264 软件编码。
+var VideoCodec = "h264_qsv"
+
 func ProxyArgs(in, out string) []string {
 	return []string{
 		"-y", "-hide_banner", "-i", in,
 		"-vf", "scale=-2:720",
-		"-c:v", "h264_qsv", "-b:v", "1500k",
+		"-c:v", VideoCodec, "-b:v", "1500k",
 		"-c:a", "aac", "-b:a", "128k",
 		out,
 	}
@@ -41,7 +45,7 @@ func ExportArgs(clips []ExportClip, out string) []string {
 	args = append(args,
 		"-filter_complex", filter.String(),
 		"-map", "[v]",
-		"-c:v", "h264_qsv", "-b:v", "8000k",
+		"-c:v", VideoCodec, "-b:v", "8000k",
 		out,
 	)
 	return args
