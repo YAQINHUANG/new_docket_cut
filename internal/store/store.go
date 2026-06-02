@@ -54,8 +54,9 @@ type Clip struct {
 }
 
 type ClipInput struct {
-	SourceID          int64 `json:"source_id"`
-	InFrame, OutFrame int   `json:"-"`
+	SourceID int64 `json:"source_id"`
+	InFrame  int   `json:"in_frame"`
+	OutFrame int   `json:"out_frame"`
 }
 
 const schema = `
