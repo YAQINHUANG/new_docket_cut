@@ -48,6 +48,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.Handle("/api/", h)
 	mux.Handle("/files/", h)
+	mux.Handle("/ws/", h)
 	mux.Handle("/", http.FileServer(http.Dir("web/dist")))
 	log.Printf("listening on %s", cfg.Server.Addr)
 	log.Fatal(http.ListenAndServe(cfg.Server.Addr, mux))
