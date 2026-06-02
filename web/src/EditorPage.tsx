@@ -6,7 +6,7 @@ import { SourceBrowser } from "./SourceBrowser";
 import { SourceLibrary } from "./SourceLibrary";
 import { Timeline } from "./Timeline";
 import { ClipToolbar } from "./ClipToolbar";
-import { clipAtFrame } from "./timelineMath";
+import { clipAtFrame, clipStarts } from "./timelineMath";
 
 export function EditorPage({ projectId, onBack }: { projectId: number; onBack: () => void }) {
   const [sources, setSources] = useState<Source[]>([]);
@@ -45,14 +45,19 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
 
   async function handleSplit() {
     if (!currentClip) return;
-    const offset = centerFrame - currentClip.in_frame;
-    if (offset <= 0 || offset >= (currentClip.out_frame - currentClip.in_frame)) {
-      setLastAction("分割位置无效（太靠近头/尾）");
+    const starts = clipStarts(clips);
+    const clipIdx = clips.findIndex((c) => c.id === currentClip.id);
+    if (clipIdx < 0) { setLastAction("找不到片段"); setTimeout(() => setLastAction(""), 2000); return; }
+    const cumulativeStart = starts[clipIdx];
+    const offsetWithin = centerFrame - cumulativeStart; // 在片段内的偏移帧
+    const clipLen = currentClip.out_frame - currentClip.in_frame;
+    if (offsetWithin <= 0 || offsetWithin >= clipLen) {
+      setLastAction("分割位置无效（中线在片段边界上）");
       setTimeout(() => setLastAction(""), 2000);
       return;
     }
     try {
-      await splitClip(projectId, currentClip.id, offset);
+      await splitClip(projectId, currentClip.id, offsetWithin);
       setCanUndo(true); setCanRedo(false); setLastAction("分割完成");
     } catch (e) {
       setLastAction("分割失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
