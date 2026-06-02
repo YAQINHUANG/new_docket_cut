@@ -51,3 +51,30 @@ func TestSourceAndClipFlow(t *testing.T) {
 		t.Fatalf("clips: %+v", clips)
 	}
 }
+
+func TestSourceMetaAndFindByHash(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/m/a.mp4")
+	err := s.UpdateSourceMeta(src.ID, SourceMeta{
+		QuickHash: "abc", Codec: "h264", Width: 1920, Height: 1080,
+		Fps: 30, Rotation: 90, IsHDR: false, DurationSec: 8,
+		Proxy720: "/d/720/1.mp4", Proxy480: "/d/480/1.mp4", StripDir: "/d/strip/1",
+		Status: "ready",
+	})
+	if err != nil {
+		t.Fatalf("update meta: %v", err)
+	}
+	got, _ := s.GetSource(src.ID)
+	if got.QuickHash != "abc" || got.Width != 1920 || got.Rotation != 90 || got.Proxy480 == "" {
+		t.Fatalf("meta: %+v", got)
+	}
+	found, _ := s.FindSourceByHash(p.ID, "abc")
+	if found == nil || found.ID != src.ID {
+		t.Fatalf("find by hash failed")
+	}
+	none, _ := s.FindSourceByHash(p.ID, "zzz")
+	if none != nil {
+		t.Fatal("unknown hash should be nil")
+	}
+}
