@@ -12,8 +12,10 @@ import (
 type Store struct{ db *sql.DB }
 
 type Project struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	AspectRatio string `json:"aspect_ratio"`
+	Version     int    `json:"version"`
 }
 type Source struct {
 	ID          int64   `json:"id"`
@@ -45,18 +47,32 @@ type SourceMeta struct {
 }
 
 type Clip struct {
-	ID        int64 `json:"id"`
-	ProjectID int64 `json:"project_id"`
-	SourceID  int64 `json:"source_id"`
-	InFrame   int   `json:"in_frame"`
-	OutFrame  int   `json:"out_frame"`
-	SortOrder int   `json:"sort_order"`
+	ID        int64   `json:"id"`
+	ProjectID int64   `json:"project_id"`
+	SourceID  int64   `json:"source_id"`
+	InFrame   int     `json:"in_frame"`
+	OutFrame  int     `json:"out_frame"`
+	SortOrder int     `json:"sort_order"`
+	TX        float64 `json:"tx"`
+	TY        float64 `json:"ty"`
+	Scale     float64 `json:"scale"`
+	Rotation  float64 `json:"rotation"`
+	FitMode   string  `json:"fit_mode"`
+	FlipH     bool    `json:"flip_h"`
+	FlipV     bool    `json:"flip_v"`
 }
 
 type ClipInput struct {
-	SourceID int64 `json:"source_id"`
-	InFrame  int   `json:"in_frame"`
-	OutFrame int   `json:"out_frame"`
+	SourceID int64   `json:"source_id"`
+	InFrame  int     `json:"in_frame"`
+	OutFrame int     `json:"out_frame"`
+	TX       float64 `json:"tx"`
+	TY       float64 `json:"ty"`
+	Scale    float64 `json:"scale"`
+	Rotation float64 `json:"rotation"`
+	FitMode  string  `json:"fit_mode"`
+	FlipH    bool    `json:"flip_h"`
+	FlipV    bool    `json:"flip_v"`
 }
 
 const schema = `
@@ -95,6 +111,18 @@ func Open(path string) (*Store, error) {
 	}
 	st.db.Exec(`CREATE TABLE IF NOT EXISTS snaps(project_id INTEGER, stack TEXT, seq INTEGER, json TEXT)`)
 	st.ensureColumn("projects", "version", "INTEGER NOT NULL DEFAULT 0")
+	for _, c := range [][2]string{
+		{"tx", "REAL NOT NULL DEFAULT 0"},
+		{"ty", "REAL NOT NULL DEFAULT 0"},
+		{"scale", "REAL NOT NULL DEFAULT 1"},
+		{"rotation", "REAL NOT NULL DEFAULT 0"},
+		{"fit_mode", "TEXT NOT NULL DEFAULT 'contain'"},
+		{"flip_h", "INTEGER NOT NULL DEFAULT 0"},
+		{"flip_v", "INTEGER NOT NULL DEFAULT 0"},
+	} {
+		st.ensureColumn("clips", c[0], c[1])
+	}
+	st.ensureColumn("projects", "aspect_ratio", "TEXT NOT NULL DEFAULT '16:9'")
 	return st, nil
 }
 
@@ -125,6 +153,21 @@ func (s *Store) CreateProject(name string) (*Project, error) {
 	}
 	id, _ := r.LastInsertId()
 	return &Project{ID: id, Name: name}, nil
+}
+
+func (s *Store) SetAspectRatio(id int64, r string) error {
+	_, err := s.db.Exec("UPDATE projects SET aspect_ratio=? WHERE id=?", r, id)
+	return err
+}
+
+func (s *Store) GetProject(id int64) (*Project, error) {
+	var p Project
+	err := s.db.QueryRow("SELECT id,name,aspect_ratio,version FROM projects WHERE id=?", id).
+		Scan(&p.ID, &p.Name, &p.AspectRatio, &p.Version)
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
 }
 
 func (s *Store) ListProjects() ([]Project, error) {
@@ -221,7 +264,7 @@ func (s *Store) AppendClip(projectID, sourceID int64, inFrame, outFrame int) (*C
 }
 
 func (s *Store) ListClips(projectID int64) ([]Clip, error) {
-	rows, err := s.db.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
+	rows, err := s.db.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +272,7 @@ func (s *Store) ListClips(projectID int64) ([]Clip, error) {
 	var out []Clip
 	for rows.Next() {
 		var c Clip
-		if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder); err != nil {
+		if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder, &c.TX, &c.TY, &c.Scale, &c.Rotation, &c.FitMode, &c.FlipH, &c.FlipV); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -245,8 +288,17 @@ func (s *Store) ReplaceClips(projectID int64, clips []ClipInput) error {
 	defer tx.Rollback()
 	tx.Exec("DELETE FROM clips WHERE project_id=?", projectID)
 	for i, c := range clips {
-		_, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order) VALUES(?,?,?,?,?)",
-			projectID, c.SourceID, c.InFrame, c.OutFrame, i)
+		scale := c.Scale
+		if scale == 0 {
+			scale = 1
+		}
+		fitMode := c.FitMode
+		if fitMode == "" {
+			fitMode = "contain"
+		}
+		_, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+			projectID, c.SourceID, c.InFrame, c.OutFrame, i,
+			c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV)
 		if err != nil {
 			return err
 		}
@@ -268,7 +320,9 @@ func (s *Store) snapshotClips(projectID int64) ([]ClipInput, error) {
 	}
 	out := make([]ClipInput, len(cs))
 	for i, c := range cs {
-		out[i] = ClipInput{SourceID: c.SourceID, InFrame: c.InFrame, OutFrame: c.OutFrame}
+		out[i] = ClipInput{SourceID: c.SourceID, InFrame: c.InFrame, OutFrame: c.OutFrame,
+			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation,
+			FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV}
 	}
 	return out, nil
 }

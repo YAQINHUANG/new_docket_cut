@@ -78,3 +78,19 @@ func TestSourceMetaAndFindByHash(t *testing.T) {
 		t.Fatal("unknown hash should be nil")
 	}
 }
+
+func TestClipTransformPersist(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	s.ReplaceClips(p.ID, []ClipInput{{SourceID: 1, InFrame: 0, OutFrame: 50,
+		TX: 0.1, TY: -0.2, Scale: 1.5, Rotation: 90, FitMode: "cover", FlipH: true}})
+	cs, _ := s.ListClips(p.ID)
+	if cs[0].Scale != 1.5 || cs[0].Rotation != 90 || cs[0].FitMode != "cover" || !cs[0].FlipH {
+		t.Fatalf("transform not persisted: %+v", cs[0])
+	}
+	s.SetAspectRatio(p.ID, "9:16")
+	pr, _ := s.GetProject(p.ID)
+	if pr.AspectRatio != "9:16" {
+		t.Fatalf("aspect: %+v", pr)
+	}
+}
