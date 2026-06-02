@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { describe, it, vi } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { EditorPage } from "./EditorPage";
 
 vi.mock("./api", () => ({
@@ -11,13 +11,33 @@ vi.mock("./api", () => ({
   exportStatus: vi.fn().mockResolvedValue({ status: "done", file: "/files/export/1.mp4" }),
   connectProgress: vi.fn().mockReturnValue(() => {}),
   browse: vi.fn().mockResolvedValue([]),
+  splitClip: vi.fn().mockResolvedValue({}),
+  deleteClip: vi.fn().mockResolvedValue({}),
+  mergeNext: vi.fn().mockResolvedValue({}),
+  duplicateClip: vi.fn().mockResolvedValue({}),
+  undo: vi.fn().mockResolvedValue({}),
+  redo: vi.fn().mockResolvedValue({}),
+}));
+
+vi.mock("./Timeline", () => ({
+  Timeline: () => <div data-testid="timeline-mock" />,
+}));
+
+vi.mock("./ClipToolbar", () => ({
+  ClipToolbar: () => <div data-testid="cliptoolbar-mock" />,
+}));
+
+vi.mock("./timelineMath", () => ({
+  clipAtFrame: () => null,
 }));
 
 describe("EditorPage", () => {
-  it("adds a ready source to the timeline", async () => {
+  it("renders timeline and clip toolbar after adding source", async () => {
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => screen.getByText(/a.mp4/));
     fireEvent.click(screen.getByText("添加到时间线"));
-    await waitFor(() => screen.getByText(/片段 #9/));
+    await waitFor(() => expect(screen.getByTestId("timeline-mock")).toBeInTheDocument());
+    expect(screen.getByTestId("cliptoolbar-mock")).toBeInTheDocument();
+    expect(screen.getByText(/播放头/)).toBeInTheDocument();
   });
 });

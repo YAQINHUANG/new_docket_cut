@@ -19,6 +19,18 @@ export const importSource = (pid: number, path: string) => post(`/api/projects/$
 export const listSources = (pid: number) => fetch(`/api/projects/${pid}/sources`).then(j<{ sources: Source[] }>).then((r) => r.sources ?? []);
 export const appendClip = (pid: number, sourceId: number) => post(`/api/projects/${pid}/clips`, { source_id: sourceId }).then(j<Clip>);
 export const listClips = (pid: number) => fetch(`/api/projects/${pid}/clips`).then(j<{ clips: Clip[] }>).then((r) => r.clips ?? []);
+export const splitClip = (pid: number, clipId: number, offset: number) =>
+  post(`/api/projects/${pid}/clips/split`, { clip_id: clipId, offset }).then(j<any>);
+export const deleteClip = (pid: number, clipId: number) =>
+  post(`/api/projects/${pid}/clips/${clipId}/delete`).then(j<any>);
+export const mergeNext = (pid: number, clipId: number) =>
+  post(`/api/projects/${pid}/clips/${clipId}/merge-next`).then(j<any>);
+export const duplicateClip = (pid: number, clipId: number) =>
+  post(`/api/projects/${pid}/clips/${clipId}/duplicate`).then(j<any>);
+export const moveClip = (pid: number, clipId: number, toIndex: number) =>
+  post(`/api/projects/${pid}/clips/${clipId}/move`, { to_index: toIndex }).then(j<any>);
+export const undo = (pid: number) => post(`/api/projects/${pid}/undo`).then(j<any>);
+export const redo = (pid: number) => post(`/api/projects/${pid}/redo`).then(j<any>);
 export const startExport = (pid: number) => post(`/api/projects/${pid}/export`);
 export const exportStatus = (pid: number) => fetch(`/api/projects/${pid}/export`).then(j<{ status: string; file?: string }>);
 
