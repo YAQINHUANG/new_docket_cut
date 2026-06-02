@@ -60,3 +60,10 @@ func TestStripArgs(t *testing.T) {
 		t.Fatalf("strip args: %s", a)
 	}
 }
+
+func TestFrameArgs(t *testing.T) {
+	a := strings.Join(FrameArgs("/in.mp4", "/o.jpg", 3.5), " ")
+	if !strings.Contains(a, "-ss 3.5") || !strings.Contains(a, "-frames:v 1") || !strings.Contains(a, "/o.jpg") {
+		t.Fatalf("frame args: %s", a)
+	}
+}

@@ -66,6 +66,13 @@ func ExportArgs(clips []ExportClip, out string) []string {
 	return args
 }
 
+func FrameArgs(in, out string, atSec float64) []string {
+	return []string{
+		"-y", "-hide_banner", "-ss", trimNum(atSec), "-i", in,
+		"-frames:v", "1", "-q:v", "3", out,
+	}
+}
+
 func StripArgs(in, outPattern string, cols, rows, thumbW int, everySec float64) []string {
 	return []string{
 		"-y", "-hide_banner", "-i", in,
