@@ -2,6 +2,8 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 
 	_ "modernc.org/sqlite"
@@ -51,6 +53,11 @@ type Clip struct {
 	SortOrder int   `json:"sort_order"`
 }
 
+type ClipInput struct {
+	SourceID          int64 `json:"source_id"`
+	InFrame, OutFrame int   `json:"-"`
+}
+
 const schema = `
 CREATE TABLE IF NOT EXISTS projects (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);
@@ -85,6 +92,8 @@ func Open(path string) (*Store, error) {
 	} {
 		st.ensureColumn("sources", c[0], c[1])
 	}
+	st.db.Exec(`CREATE TABLE IF NOT EXISTS snaps(project_id INTEGER, stack TEXT, seq INTEGER, json TEXT)`)
+	st.ensureColumn("projects", "version", "INTEGER NOT NULL DEFAULT 0")
 	return st, nil
 }
 
@@ -225,4 +234,96 @@ func (s *Store) ListClips(projectID int64) ([]Clip, error) {
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) ReplaceClips(projectID int64, clips []ClipInput) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	tx.Exec("DELETE FROM clips WHERE project_id=?", projectID)
+	for i, c := range clips {
+		_, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order) VALUES(?,?,?,?,?)",
+			projectID, c.SourceID, c.InFrame, c.OutFrame, i)
+		if err != nil {
+			return err
+		}
+	}
+	tx.Exec("UPDATE projects SET version=COALESCE(version,0)+1 WHERE id=?")
+	return tx.Commit()
+}
+
+func (s *Store) ClipsCount(projectID int64) int {
+	var n int
+	s.db.QueryRow("SELECT COUNT(*) FROM clips WHERE project_id=?", projectID).Scan(&n)
+	return n
+}
+
+func (s *Store) snapshotClips(projectID int64) ([]ClipInput, error) {
+	cs, err := s.ListClips(projectID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ClipInput, len(cs))
+	for i, c := range cs {
+		out[i] = ClipInput{SourceID: c.SourceID, InFrame: c.InFrame, OutFrame: c.OutFrame}
+	}
+	return out, nil
+}
+
+func (s *Store) restoreClips(projectID int64, inputs []ClipInput) error {
+	return s.ReplaceClips(projectID, inputs)
+}
+
+func (s *Store) PushHistory(projectID int64) error {
+	snap, err := s.snapshotClips(projectID)
+	if err != nil {
+		return err
+	}
+	b, _ := json.Marshal(snap)
+	var maxSeq int
+	s.db.QueryRow("SELECT COALESCE(MAX(seq),0) FROM snaps WHERE project_id=? AND stack='undo'", projectID).Scan(&maxSeq)
+	s.db.Exec("INSERT INTO snaps(project_id,stack,seq,json) VALUES(?,'undo',?,?)", projectID, maxSeq+1, string(b))
+	s.db.Exec("DELETE FROM snaps WHERE project_id=? AND stack='redo'", projectID)
+	s.db.Exec("DELETE FROM snaps WHERE project_id=? AND stack='undo' AND seq <= ?", projectID, maxSeq-50+1)
+	return nil
+}
+
+func (s *Store) Undo(projectID int64) error {
+	var jsonStr string
+	err := s.db.QueryRow("SELECT json FROM snaps WHERE project_id=? AND stack='undo' ORDER BY seq DESC LIMIT 1", projectID).Scan(&jsonStr)
+	if err == sql.ErrNoRows {
+		return errors.New("nothing to undo")
+	}
+	if err != nil {
+		return err
+	}
+	current, _ := s.snapshotClips(projectID)
+	cb, _ := json.Marshal(current)
+	var maxSeq int
+	s.db.QueryRow("SELECT COALESCE(MAX(seq),0) FROM snaps WHERE project_id=? AND stack='redo'", projectID).Scan(&maxSeq)
+	s.db.Exec("INSERT INTO snaps(project_id,stack,seq,json) VALUES(?,'redo',?,?)", projectID, maxSeq+1, string(cb))
+	s.db.Exec("DELETE FROM snaps WHERE project_id=? AND stack='undo' AND json=?", projectID, jsonStr)
+	var inputs []ClipInput
+	json.Unmarshal([]byte(jsonStr), &inputs)
+	return s.restoreClips(projectID, inputs)
+}
+
+func (s *Store) Redo(projectID int64) error {
+	var jsonStr string
+	err := s.db.QueryRow("SELECT json FROM snaps WHERE project_id=? AND stack='redo' ORDER BY seq DESC LIMIT 1", projectID).Scan(&jsonStr)
+	if err == sql.ErrNoRows {
+		return errors.New("nothing to redo")
+	}
+	if err != nil {
+		return err
+	}
+	current, _ := s.snapshotClips(projectID)
+	cb, _ := json.Marshal(current)
+	s.db.Exec("INSERT INTO snaps(project_id,stack,seq,json) SELECT ?,?,COALESCE(MAX(seq),0)+1,? FROM snaps WHERE project_id=? AND stack='undo'", projectID, "undo", string(cb), projectID)
+	s.db.Exec("DELETE FROM snaps WHERE project_id=? AND stack='redo' AND json=?", projectID, jsonStr)
+	var inputs []ClipInput
+	json.Unmarshal([]byte(jsonStr), &inputs)
+	return s.restoreClips(projectID, inputs)
 }
