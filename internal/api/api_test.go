@@ -1,6 +1,8 @@
 package api
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -50,6 +52,25 @@ func TestLoginThenCreateProject(t *testing.T) {
 	resp, _ = client.Get(srv.URL + "/api/projects")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("list want 200 got %d", resp.StatusCode)
+	}
+}
+
+func TestEditingEndpointsRegistered(t *testing.T) {
+	srv := testServer(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	postB := func(url, body string) *http.Response {
+		r, _ := client.Post(srv.URL+url, "application/json", strings.NewReader(body))
+		return r
+	}
+	postB("/api/login", `{"username":"admin","password":"pw"}`)
+	r := postB("/api/projects", `{"name":"P"}`)
+	var p struct{ ID int64 }
+	json.NewDecoder(r.Body).Decode(&p)
+	// Split on non-existent clip — should return 400, not 404
+	r = postB(fmt.Sprintf("/api/projects/%d/clips/split", p.ID), `{"clip_id":999,"offset":10}`)
+	if r.StatusCode != 400 {
+		t.Fatalf("split missing clip should return 400, got %d", r.StatusCode)
 	}
 }
 

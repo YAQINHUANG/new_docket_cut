@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -64,6 +65,15 @@ func New(d Deps) http.Handler {
 	authed.GET("/projects/:id/sources", s.listSources)
 	authed.POST("/projects/:id/clips", s.appendClip)
 	authed.GET("/projects/:id/clips", s.listClips)
+	authed.POST("/projects/:id/clips/split", s.splitHandler)
+	authed.POST("/projects/:id/clips/:cid/delete", s.deleteHandler)
+	authed.POST("/projects/:id/clips/:cid/trim", s.trimHandler)
+	authed.POST("/projects/:id/clips/:cid/move", s.moveHandler)
+	authed.POST("/projects/:id/clips/:cid/merge-next", s.mergeHandler)
+	authed.POST("/projects/:id/clips/:cid/duplicate", s.duplicateHandler)
+	authed.POST("/projects/:id/clips/paste", s.pasteHandler)
+	authed.POST("/projects/:id/undo", s.undoHandler)
+	authed.POST("/projects/:id/redo", s.redoHandler)
 	authed.POST("/projects/:id/export", s.export)
 	authed.GET("/projects/:id/export", s.exportStatus)
 	authed.GET("/browse", s.browseHandler)
@@ -449,4 +459,195 @@ func (s *server) wsProgressHandler(c *gin.Context) {
 func pathIDFromParam(c *gin.Context, name string) int64 {
 	id, _ := strconv.ParseInt(c.Param(name), 10, 64)
 	return id
+}
+
+// ---------------------------------------------------------------------------
+// Editing helpers
+
+func toTClips(clips []store.Clip) []timeline.TClip {
+	out := make([]timeline.TClip, len(clips))
+	for i, c := range clips {
+		out[i] = timeline.TClip{ID: c.ID, SourceID: c.SourceID, In: c.InFrame, Out: c.OutFrame}
+	}
+	return out
+}
+
+func toClipInputs(tcs []timeline.TClip) []store.ClipInput {
+	out := make([]store.ClipInput, len(tcs))
+	for i, c := range tcs {
+		out[i] = store.ClipInput{SourceID: c.SourceID, InFrame: c.In, OutFrame: c.Out}
+	}
+	return out
+}
+
+func (s *server) editWithHistory(pid int64, fn func([]timeline.TClip) ([]timeline.TClip, error)) ([]store.Clip, error) {
+	cs, err := s.d.Store.ListClips(pid)
+	if err != nil {
+		return nil, err
+	}
+	tcs := toTClips(cs)
+	result, err := fn(tcs)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.d.Store.PushHistory(pid); err != nil {
+		return nil, err
+	}
+	if err := s.d.Store.ReplaceClips(pid, toClipInputs(result)); err != nil {
+		return nil, err
+	}
+	return s.d.Store.ListClips(pid)
+}
+
+// ---------------------------------------------------------------------------
+// Editing handlers
+
+func (s *server) splitHandler(c *gin.Context) {
+	pid := pathID(c)
+	var body struct {
+		ClipID int64 `json:"clip_id"`
+		Offset int   `json:"offset"`
+	}
+	c.BindJSON(&body)
+	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		return timeline.Split(tcs, body.ClipID, body.Offset)
+	})
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"clips": clips})
+}
+
+func (s *server) deleteHandler(c *gin.Context) {
+	pid := pathID(c)
+	cid := pathIDFromParam(c, "cid")
+	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		return timeline.Delete(tcs, cid)
+	})
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"clips": clips})
+}
+
+func (s *server) trimHandler(c *gin.Context) {
+	pid := pathID(c)
+	cid := pathIDFromParam(c, "cid")
+	var body struct {
+		InFrame  int `json:"in_frame"`
+		OutFrame int `json:"out_frame"`
+	}
+	c.BindJSON(&body)
+	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		idx := -1
+		for i, tc := range tcs {
+			if tc.ID == cid {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return nil, errors.New("clip not found")
+		}
+		return timeline.Trim(tcs, idx, body.InFrame, body.OutFrame)
+	})
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"clips": clips})
+}
+
+func (s *server) moveHandler(c *gin.Context) {
+	pid := pathID(c)
+	cid := pathIDFromParam(c, "cid")
+	var body struct {
+		ToIndex int `json:"to_index"`
+	}
+	c.BindJSON(&body)
+	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		return timeline.Reorder(tcs, cid, body.ToIndex)
+	})
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"clips": clips})
+}
+
+func (s *server) mergeHandler(c *gin.Context) {
+	pid := pathID(c)
+	cid := pathIDFromParam(c, "cid")
+	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		return timeline.MergeWithNext(tcs, cid)
+	})
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"clips": clips})
+}
+
+func (s *server) duplicateHandler(c *gin.Context) {
+	pid := pathID(c)
+	cid := pathIDFromParam(c, "cid")
+	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		return timeline.Duplicate(tcs, cid)
+	})
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"clips": clips})
+}
+
+func (s *server) pasteHandler(c *gin.Context) {
+	pid := pathID(c)
+	var body struct {
+		SourceID    int64  `json:"source_id"`
+		InFrame     int    `json:"in_frame"`
+		OutFrame    int    `json:"out_frame"`
+		AfterClipID int64  `json:"after_clip_id"`
+		QuickHash   string `json:"quick_hash,omitempty"`
+	}
+	c.BindJSON(&body)
+	sid := body.SourceID
+	if sid == 0 && body.QuickHash != "" {
+		src, _ := s.d.Store.FindSourceByHash(pid, body.QuickHash)
+		if src == nil {
+			c.JSON(409, gin.H{"error": "source not found in target project, please import it first"})
+			return
+		}
+		sid = src.ID
+	}
+	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		return timeline.InsertAfter(tcs, body.AfterClipID, timeline.TClip{SourceID: sid, In: body.InFrame, Out: body.OutFrame})
+	})
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"clips": clips})
+}
+
+func (s *server) undoHandler(c *gin.Context) {
+	pid := pathID(c)
+	if err := s.d.Store.Undo(pid); err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	cs, _ := s.d.Store.ListClips(pid)
+	c.JSON(200, gin.H{"clips": cs})
+}
+
+func (s *server) redoHandler(c *gin.Context) {
+	pid := pathID(c)
+	if err := s.d.Store.Redo(pid); err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	cs, _ := s.d.Store.ListClips(pid)
+	c.JSON(200, gin.H{"clips": cs})
 }
