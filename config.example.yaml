@@ -5,7 +5,8 @@ server:
     - "./media"
 auth:
   username: "admin"
-  password_hash: "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy"
+  # 用 `go run ./cmd/hashpw <your-password>` 重新生成
+  password_hash: "$2a$10$qZhW/C0WtUxCubsZSgr2z.4GqMLsZ6fHWPeYnN19ESrXSgO.7n.Lu"
 ffmpeg:
   bin: "ffmpeg"
   ffprobe: "ffprobe"
