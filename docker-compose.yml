@@ -1,0 +1,10 @@
+services:
+  app:
+    build: .
+    ports: ["8080:8080"]
+    devices: ["/dev/dri:/dev/dri"]
+    environment: { CONFIG: "/app/config.yaml" }
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./media:/app/media:ro
+      - ./data:/app/data
