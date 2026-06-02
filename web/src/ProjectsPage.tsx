@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { listProjects, createProject, Project } from "./api";
+import type { Project } from "./api";
+import { listProjects, createProject } from "./api";
 
 export function ProjectsPage({ onOpen }: { onOpen: (id: number) => void }) {
   const [projects, setProjects] = useState<Project[]>([]);
