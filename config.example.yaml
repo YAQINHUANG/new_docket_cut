@@ -1,0 +1,13 @@
+server:
+  addr: ":8080"
+  data_dir: "./data"          # 代理/导出产物
+  media_roots:                 # 允许浏览/导入的源目录白名单
+    - "./media"
+auth:
+  username: "admin"
+  password_hash: "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy"
+ffmpeg:
+  bin: "ffmpeg"
+  ffprobe: "ffprobe"
+project:
+  default_fps: 30
