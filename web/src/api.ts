@@ -1,0 +1,23 @@
+export type Project = { id: number; name: string };
+export type Source = { id: number; status: string; proxy_path: string; duration_sec: number; path: string };
+export type Clip = { id: number; source_id: number; sort_order: number; in_frame: number; out_frame: number };
+
+async function j<T>(res: Response): Promise<T> {
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json() as Promise<T>;
+}
+
+const post = (url: string, body?: unknown) =>
+  fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+
+export const login = (username: string, password: string) =>
+  post("/api/login", { username, password }).then(j<{ username: string }>);
+export const logout = () => post("/api/logout");
+export const createProject = (name: string) => post("/api/projects", { name }).then(j<Project>);
+export const listProjects = () => fetch("/api/projects").then(j<{ projects: Project[] }>).then((r) => r.projects ?? []);
+export const importSource = (pid: number, path: string) => post(`/api/projects/${pid}/sources/import`, { path }).then(j<Source>);
+export const listSources = (pid: number) => fetch(`/api/projects/${pid}/sources`).then(j<{ sources: Source[] }>).then((r) => r.sources ?? []);
+export const appendClip = (pid: number, sourceId: number) => post(`/api/projects/${pid}/clips`, { source_id: sourceId }).then(j<Clip>);
+export const listClips = (pid: number) => fetch(`/api/projects/${pid}/clips`).then(j<{ clips: Clip[] }>).then((r) => r.clips ?? []);
+export const startExport = (pid: number) => post(`/api/projects/${pid}/export`);
+export const exportStatus = (pid: number) => fetch(`/api/projects/${pid}/export`).then(j<{ status: string; file?: string }>);
