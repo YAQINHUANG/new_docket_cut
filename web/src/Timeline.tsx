@@ -14,7 +14,6 @@ interface TimelineProps {
   scrollFrame: number;
   onSeek: (frame: number) => void;
   onScroll?: (frame: number) => void;
-  onSplit?: (frame: number) => void;
 }
 
 function clipStarts(clips: ClipData[]): number[] {
@@ -23,7 +22,7 @@ function clipStarts(clips: ClipData[]): number[] {
   return s;
 }
 
-export function Timeline({ clips, pxPerFrame, scrollFrame, onSeek, onScroll, onSplit }: TimelineProps) {
+export function Timeline({ clips, pxPerFrame, scrollFrame, onSeek, onScroll }: TimelineProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const W = 390, H = 150;
   const centerX = W / 2;
@@ -42,23 +41,25 @@ export function Timeline({ clips, pxPerFrame, scrollFrame, onSeek, onScroll, onS
     const visibleStart = scrollFrame;
     const visibleEnd = scrollFrame + W / pxPerFrame;
 
-    // Draw clip blocks
-    ctx.fillStyle = "#3a3a3c";
+    // Draw clip blocks (alternating colors for visual distinction)
+    const colors = ["#5a5a5c", "#3a3a4a", "#4a5a4a", "#5a4a3a"];
     clips.forEach((c, i) => {
       const s = starts[i];
       const len = c.out_frame - c.in_frame;
       const x = (s - scrollFrame) * pxPerFrame;
       const w = len * pxPerFrame;
-      if (x + w < -50 || x > W + 50) return; // culling
-      ctx.fillStyle = "#48484a";
+      if (x + w < -50 || x > W + 50) return;
+      ctx.fillStyle = colors[i % colors.length];
       ctx.fillRect(x, 20, w, H - 40);
-      ctx.strokeStyle = "#666";
+      ctx.strokeStyle = "#888";
       ctx.lineWidth = 1;
       ctx.strokeRect(x, 20, w, H - 40);
-      // Label
-      ctx.fillStyle = "#ccc";
-      ctx.font = "11px system-ui";
-      ctx.fillText(`#${c.id}`, x + 4, H / 2);
+      ctx.fillStyle = "#fff";
+      ctx.font = "bold 10px system-ui";
+      ctx.fillText(`#${c.id}`, x + 4, 34);
+      ctx.font = "9px system-ui";
+      ctx.fillStyle = "#aaa";
+      ctx.fillText(`${c.in_frame}-${c.out_frame}(${len}f)`, x + 4, 46);
     });
 
     // Ruler (adaptive: show 1s marks when pxPerFrame > 5)
@@ -96,17 +97,14 @@ export function Timeline({ clips, pxPerFrame, scrollFrame, onSeek, onScroll, onS
 
   return (
     <div style={{ position: "relative" }}>
-      <div style={{ display: "flex", gap: 4, marginBottom: 4 }}>
-        <button onClick={() => onScroll?.(Math.max(0, scrollFrame - Math.round(W / pxPerFrame)))}>←</button>
-        <button onClick={() => onScroll?.(scrollFrame + Math.round(W / pxPerFrame))}>→</button>
-        <button onClick={() => onSplit?.(centerFrame)} style={{ marginLeft: "auto" }}>分割</button>
+      <div style={{ display: "flex", gap: 4, marginBottom: 4, fontSize: 12 }}>
+        <button onClick={() => onScroll?.(Math.max(0, scrollFrame - 30))}>◀ 30帧</button>
+        <button onClick={() => onScroll?.(scrollFrame + 30)}>30帧 ▶</button>
+        <span style={{ marginLeft: "auto", color: "#ff9500" }}>中线: frame {centerFrame}</span>
       </div>
       <canvas ref={canvasRef} width={W} height={H}
         onPointerDown={handlePointerDown}
         style={{ width: W, height: H, background: "#2c2c2e", borderRadius: 4, touchAction: "none" }} />
-      <div style={{ textAlign: "center", fontSize: 12, color: "#ff9500", marginTop: 2 }}>
-        中线: frame {centerFrame}
-      </div>
     </div>
   );
 }

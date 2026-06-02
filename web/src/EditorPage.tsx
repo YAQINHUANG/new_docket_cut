@@ -15,6 +15,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [exporting, setExporting] = useState(false);
   const [pxPerFrame] = useState(2);
   const [scrollFrame, setScrollFrame] = useState(0);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  const [lastAction, setLastAction] = useState("");
 
   async function refresh() {
     setSources(await listSources(projectId));
@@ -40,29 +43,40 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     if (!currentClip) return;
     const offset = centerFrame - currentClip.in_frame;
     await splitClip(projectId, currentClip.id, offset);
+    setCanUndo(true); setCanRedo(false); setLastAction("分割完成");
+    setTimeout(() => setLastAction(""), 2000);
     refresh();
   }
   async function handleDelete() {
     if (!currentClip) return;
     await deleteClip(projectId, currentClip.id);
+    setCanUndo(true); setCanRedo(false); setLastAction("已删除");
+    setTimeout(() => setLastAction(""), 2000);
     refresh();
   }
   async function handleMerge() {
     if (!currentClip) return;
-    await mergeNext(projectId, currentClip.id);
+    try { await mergeNext(projectId, currentClip.id); setLastAction("合并完成"); }
+    catch { setLastAction("无法合并(不同源或非相邻)"); }
+    setCanUndo(true); setCanRedo(false);
+    setTimeout(() => setLastAction(""), 2000);
     refresh();
   }
   async function handleDuplicate() {
     if (!currentClip) return;
     await duplicateClip(projectId, currentClip.id);
+    setCanUndo(true); setCanRedo(false); setLastAction("已复制");
+    setTimeout(() => setLastAction(""), 2000);
     refresh();
   }
   async function handleUndo() {
-    await undo(projectId);
+    try { await undo(projectId); setCanRedo(true); }
+    catch { setLastAction("已无可撤销"); setTimeout(() => setLastAction(""), 1500); }
     refresh();
   }
   async function handleRedo() {
-    await redo(projectId);
+    try { await redo(projectId); }
+    catch { setLastAction("已无重做"); setTimeout(() => setLastAction(""), 1500); }
     refresh();
   }
   return (
@@ -86,6 +100,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       }} />
 
       <h4>时间线</h4>
+      {lastAction && <div style={{ background: "#2e7d32", color: "#fff", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastAction}</div>}
       <ClipToolbar
         hasClip={!!currentClip}
         onSplit={handleSplit}
@@ -94,13 +109,15 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onDuplicate={handleDuplicate}
         onUndo={handleUndo}
         onRedo={handleRedo}
+        canUndo={canUndo}
+        canRedo={canRedo}
       />
       <Timeline
         clips={clips}
         pxPerFrame={pxPerFrame}
         scrollFrame={scrollFrame}
         onSeek={(_frame) => {}}
-        onScroll={(frame) => setScrollFrame(frame)}
+        onScroll={(frame) => setScrollFrame(Math.max(0, frame))}
       />
       <div style={{ fontSize: 11, color: "#888", marginTop: 4 }}>
         播放头: frame {centerFrame}
