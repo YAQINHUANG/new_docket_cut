@@ -1,0 +1,53 @@
+package store
+
+import "testing"
+
+func newTestStore(t *testing.T) *Store {
+	t.Helper()
+	s, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func TestProjectCreateAndList(t *testing.T) {
+	s := newTestStore(t)
+	p, err := s.CreateProject("My Project")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if p.ID == 0 || p.Name != "My Project" {
+		t.Fatalf("bad project: %+v", p)
+	}
+	list, err := s.ListProjects()
+	if err != nil || len(list) != 1 || list[0].Name != "My Project" {
+		t.Fatalf("list: %v %+v", err, list)
+	}
+}
+
+func TestSourceAndClipFlow(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, err := s.CreateSource(p.ID, "/media/a.mp4")
+	if err != nil || src.Status != "pending" {
+		t.Fatalf("create source: %v %+v", err, src)
+	}
+	if err := s.UpdateSourceProxy(src.ID, "/data/proxy/1.mp4", 5.0, "ready"); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	got, _ := s.GetSource(src.ID)
+	if got.Status != "ready" || got.DurationSec != 5.0 || got.ProxyPath != "/data/proxy/1.mp4" {
+		t.Fatalf("source after update: %+v", got)
+	}
+	c0, _ := s.AppendClip(p.ID, src.ID, 0, 150)
+	c1, _ := s.AppendClip(p.ID, src.ID, 0, 150)
+	if c0.SortOrder != 0 || c1.SortOrder != 1 {
+		t.Fatalf("sort order: %d %d", c0.SortOrder, c1.SortOrder)
+	}
+	clips, _ := s.ListClips(p.ID)
+	if len(clips) != 2 || clips[0].ID != c0.ID {
+		t.Fatalf("clips: %+v", clips)
+	}
+}
