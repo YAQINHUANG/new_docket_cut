@@ -38,52 +38,88 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const firstReady = sources.find((s) => s.status === "ready");
   const centerFrame = Math.round(scrollFrame + 195 / pxPerFrame);
   const currentClip = clipAtFrame(clips, centerFrame);
+  // 预览：取当前片段所对应源的代理，而非首个源
+  const previewSource = currentClip
+    ? sources.find((s) => s.id === currentClip.source_id)
+    : firstReady;
 
   async function handleSplit() {
     if (!currentClip) return;
     const offset = centerFrame - currentClip.in_frame;
-    await splitClip(projectId, currentClip.id, offset);
-    setCanUndo(true); setCanRedo(false); setLastAction("分割完成");
+    if (offset <= 0 || offset >= (currentClip.out_frame - currentClip.in_frame)) {
+      setLastAction("分割位置无效（太靠近头/尾）");
+      setTimeout(() => setLastAction(""), 2000);
+      return;
+    }
+    try {
+      await splitClip(projectId, currentClip.id, offset);
+      setCanUndo(true); setCanRedo(false); setLastAction("分割完成");
+    } catch (e) {
+      setLastAction("分割失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
+    }
     setTimeout(() => setLastAction(""), 2000);
     refresh();
   }
   async function handleDelete() {
     if (!currentClip) return;
-    await deleteClip(projectId, currentClip.id);
-    setCanUndo(true); setCanRedo(false); setLastAction("已删除");
+    try {
+      await deleteClip(projectId, currentClip.id);
+      setCanUndo(true); setCanRedo(false); setLastAction("已删除");
+    } catch (e) {
+      setLastAction("删除失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
+    }
     setTimeout(() => setLastAction(""), 2000);
     refresh();
   }
   async function handleMerge() {
     if (!currentClip) return;
-    try { await mergeNext(projectId, currentClip.id); setLastAction("合并完成"); }
-    catch { setLastAction("无法合并(不同源或非相邻)"); }
-    setCanUndo(true); setCanRedo(false);
+    try {
+      await mergeNext(projectId, currentClip.id);
+      setCanUndo(true); setCanRedo(false); setLastAction("合并完成");
+    } catch (e) {
+      setLastAction("合并失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
+    }
     setTimeout(() => setLastAction(""), 2000);
     refresh();
   }
   async function handleDuplicate() {
     if (!currentClip) return;
-    await duplicateClip(projectId, currentClip.id);
-    setCanUndo(true); setCanRedo(false); setLastAction("已复制");
+    try {
+      await duplicateClip(projectId, currentClip.id);
+      setCanUndo(true); setCanRedo(false); setLastAction("已复制");
+    } catch (e) {
+      setLastAction("复制失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
+    }
     setTimeout(() => setLastAction(""), 2000);
     refresh();
   }
   async function handleUndo() {
-    try { await undo(projectId); setCanRedo(true); }
-    catch { setLastAction("已无可撤销"); setTimeout(() => setLastAction(""), 1500); }
+    try {
+      await undo(projectId);
+      setCanRedo(true);
+    } catch {
+      setLastAction("已无可撤销");
+    }
+    setTimeout(() => setLastAction(""), 1500);
     refresh();
   }
   async function handleRedo() {
-    try { await redo(projectId); }
-    catch { setLastAction("已无重做"); setTimeout(() => setLastAction(""), 1500); }
+    try {
+      await redo(projectId);
+    } catch {
+      setLastAction("已无重做");
+    }
+    setTimeout(() => setLastAction(""), 1500);
     refresh();
   }
   return (
     <div className="phone">
       <div className="row"><button onClick={onBack}>{"←"} 项目</button><h3>编辑器</h3></div>
 
-      {firstReady && <video src={`/files/proxy/${firstReady.id}.mp4`} controls style={{ width: "100%", background: "#000" }} />}
+      {previewSource && previewSource.status === "ready" && (
+        <video key={previewSource.id} src={`/files/proxy/${previewSource.id}.mp4`} controls
+          style={{ width: "100%", background: "#000", maxHeight: 240 }} />
+      )}
 
       <details open>
         <summary>导入素材</summary>
