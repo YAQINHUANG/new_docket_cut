@@ -1,0 +1,13 @@
+:root { --phone-w: 384px; --phone-h: 792px; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #111; font-family: system-ui, sans-serif; }
+#root { display: flex; justify-content: center; }
+.phone {
+  width: min(100vw, var(--phone-w));
+  min-height: min(100vh, var(--phone-h));
+  background: #1c1c1e; color: #eee; padding: 12px;
+}
+button { min-height: 44px; min-width: 44px; font-size: 16px; }
+input { min-height: 44px; font-size: 16px; width: 100%; }
+.row { display: flex; gap: 8px; align-items: center; }
+.list-item { padding: 12px; border-bottom: 1px solid #333; }
