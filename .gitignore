@@ -4,4 +4,4 @@ server.exe
 tmp_genhash/
 config.yaml
 data/
-media/
+/media/
