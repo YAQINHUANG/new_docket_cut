@@ -72,6 +72,10 @@ func New(d Deps) http.Handler {
 	authed.POST("/projects/:id/clips/:cid/merge-next", s.mergeHandler)
 	authed.POST("/projects/:id/clips/:cid/duplicate", s.duplicateHandler)
 	authed.POST("/projects/:id/clips/paste", s.pasteHandler)
+		authed.PATCH("/projects/:id/clips/:cid/transform", s.transformHandler)
+		authed.PUT("/projects/:id/aspect", s.aspectHandler)
+		authed.POST("/projects/:id/clips/:cid/copy-attrs-to", s.copyAttrsHandler)
+		authed.POST("/projects/:id/clips/:cid/replace", s.replaceHandler)
 	authed.POST("/projects/:id/undo", s.undoHandler)
 	authed.POST("/projects/:id/redo", s.redoHandler)
 	authed.POST("/projects/:id/export", s.export)
@@ -151,8 +155,8 @@ func (s *server) importSource(c *gin.Context) {
 	hash, err := media.QuickHash(body.Path)
 	if err == nil && hash != "" {
 		if existing, _ := s.d.Store.FindSourceByHash(pid, hash); existing != nil {
-			c.JSON(http.StatusOK, existing)
-			return
+		c.JSON(http.StatusOK, existing)
+		return
 		}
 	}
 	src, err := s.d.Store.CreateSource(pid, body.Path)
@@ -301,13 +305,13 @@ func (s *server) export(c *gin.Context) {
 	for _, cl := range clips {
 		src, err := s.d.Store.GetSource(cl.SourceID)
 		if err != nil || src.ProxyPath == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "source proxy missing"})
-			return
+		c.JSON(http.StatusBadRequest, gin.H{"error": "source proxy missing"})
+		return
 		}
 		ec = append(ec, media.ExportClip{
-			ProxyPath: src.ProxyPath,
-			InSec:     timeline.FramesToSeconds(cl.InFrame, s.d.FPS),
-			OutSec:    timeline.FramesToSeconds(cl.OutFrame, s.d.FPS),
+		ProxyPath: src.ProxyPath,
+		InSec:     timeline.FramesToSeconds(cl.InFrame, s.d.FPS),
+		OutSec:    timeline.FramesToSeconds(cl.OutFrame, s.d.FPS),
 		})
 	}
 	out := filepath.Join(s.d.DataDir, "export", strconv.FormatInt(pid, 10)+".mp4")
@@ -317,8 +321,8 @@ func (s *server) export(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 		defer cancel()
 		if err := media.Run(ctx, s.d.FFmpegBin, media.ExportArgs(ec, out)); err != nil {
-			s.setExport(pid, &expState{Status: "failed"})
-			return
+		s.setExport(pid, &expState{Status: "failed"})
+		return
 		}
 		s.setExport(pid, &expState{Status: "done", File: "/files/export/" + strconv.FormatInt(pid, 10) + ".mp4"})
 	}()
@@ -360,7 +364,7 @@ func (s *server) pathAllowed(p string) bool {
 	for _, root := range s.d.MediaRoots {
 		rabs, _ := filepath.Abs(root)
 		if rel, err := filepath.Rel(rabs, abs); err == nil && !startsWithDotDot(rel) {
-			return true
+		return true
 		}
 	}
 	return false
@@ -381,17 +385,17 @@ func (s *server) browseHandler(c *gin.Context) {
 	for _, e := range entries {
 		info, err := e.Info()
 		if err != nil {
-			continue
+		continue
 		}
 		name := e.Name()
 		full := filepath.Join(path, name)
 		if e.IsDir() {
-			out = append(out, map[string]any{"name": name, "path": full, "is_dir": true})
-			continue
+		out = append(out, map[string]any{"name": name, "path": full, "is_dir": true})
+		continue
 		}
 		ext := strings.ToLower(filepath.Ext(name))
 		if ext == ".mp4" || ext == ".mov" {
-			out = append(out, map[string]any{"name": name, "path": full, "is_dir": false, "size": info.Size()})
+		out = append(out, map[string]any{"name": name, "path": full, "is_dir": false, "size": info.Size()})
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"entries": out})
@@ -480,6 +484,25 @@ func toClipInputs(tcs []timeline.TClip) []store.ClipInput {
 	return out
 }
 
+func clipsToInputs(clips []store.Clip) []store.ClipInput {
+	out := make([]store.ClipInput, len(clips))
+	for i, c := range clips {
+		out[i] = store.ClipInput{
+		SourceID: c.SourceID,
+		InFrame:  c.InFrame,
+		OutFrame: c.OutFrame,
+		TX:       c.TX,
+		TY:       c.TY,
+		Scale:    c.Scale,
+		Rotation: c.Rotation,
+		FitMode:  c.FitMode,
+		FlipH:    c.FlipH,
+		FlipV:    c.FlipV,
+		}
+	}
+	return out
+}
+
 func (s *server) editWithHistory(pid int64, fn func([]timeline.TClip) ([]timeline.TClip, error)) ([]store.Clip, error) {
 	cs, err := s.d.Store.ListClips(pid)
 	if err != nil {
@@ -543,13 +566,13 @@ func (s *server) trimHandler(c *gin.Context) {
 	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		idx := -1
 		for i, tc := range tcs {
-			if tc.ID == cid {
-				idx = i
-				break
-			}
+		if tc.ID == cid {
+			idx = i
+			break
+		}
 		}
 		if idx < 0 {
-			return nil, errors.New("clip not found")
+		return nil, errors.New("clip not found")
 		}
 		return timeline.Trim(tcs, idx, body.InFrame, body.OutFrame)
 	})
@@ -617,8 +640,8 @@ func (s *server) pasteHandler(c *gin.Context) {
 	if sid == 0 && body.QuickHash != "" {
 		src, _ := s.d.Store.FindSourceByHash(pid, body.QuickHash)
 		if src == nil {
-			c.JSON(409, gin.H{"error": "source not found in target project, please import it first"})
-			return
+		c.JSON(409, gin.H{"error": "source not found in target project, please import it first"})
+		return
 		}
 		sid = src.ID
 	}
@@ -650,4 +673,187 @@ func (s *server) redoHandler(c *gin.Context) {
 	}
 	cs, _ := s.d.Store.ListClips(pid)
 	c.JSON(200, gin.H{"clips": cs})
+}
+
+// ---------------------------------------------------------------------------
+// Transform / Aspect / Copy-Attrs / Replace handlers
+
+func (s *server) transformHandler(c *gin.Context) {
+	pid := pathID(c)
+	cid := pathIDFromParam(c, "cid")
+	var body struct {
+		TX       *float64 `json:"tx"`
+		TY       *float64 `json:"ty"`
+		Scale    *float64 `json:"scale"`
+		Rotation *float64 `json:"rotation"`
+		FitMode  *string  `json:"fit_mode"`
+		FlipH    *bool    `json:"flip_h"`
+		FlipV    *bool    `json:"flip_v"`
+	}
+	c.BindJSON(&body)
+
+	clips, err := s.d.Store.ListClips(pid)
+	if err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	idx := -1
+	for i, cl := range clips {
+		if cl.ID == cid {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		c.JSON(400, gin.H{"error": "clip not found"})
+		return
+	}
+
+	if err := s.d.Store.PushHistory(pid); err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+
+	manualChanged := body.Scale != nil || body.Rotation != nil || body.TX != nil || body.TY != nil
+	if body.TX != nil {
+		clips[idx].TX = *body.TX
+	}
+	if body.TY != nil {
+		clips[idx].TY = *body.TY
+	}
+	if body.Scale != nil {
+		clips[idx].Scale = *body.Scale
+	}
+	if body.Rotation != nil {
+		clips[idx].Rotation = *body.Rotation
+	}
+	if body.FlipH != nil {
+		clips[idx].FlipH = *body.FlipH
+	}
+	if body.FlipV != nil {
+		clips[idx].FlipV = *body.FlipV
+	}
+	if body.FitMode != nil {
+		clips[idx].FitMode = *body.FitMode
+	} else if manualChanged {
+		clips[idx].FitMode = "custom"
+	}
+
+	if err := s.d.Store.ReplaceClips(pid, clipsToInputs(clips)); err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	result, _ := s.d.Store.ListClips(pid)
+	c.JSON(200, gin.H{"clips": result})
+}
+
+func (s *server) aspectHandler(c *gin.Context) {
+	pid := pathID(c)
+	var body struct {
+		Ratio string `json:"ratio"`
+	}
+	c.BindJSON(&body)
+	s.d.Store.SetAspectRatio(pid, body.Ratio)
+	c.JSON(200, gin.H{"ok": true})
+}
+
+func (s *server) copyAttrsHandler(c *gin.Context) {
+	pid := pathID(c)
+	cid := pathIDFromParam(c, "cid")
+	var body struct {
+		TargetClipIDs []int64 `json:"target_clip_ids"`
+	}
+	c.BindJSON(&body)
+
+	clips, err := s.d.Store.ListClips(pid)
+	if err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+
+	var srcClip *store.Clip
+	for i := range clips {
+		if clips[i].ID == cid {
+			srcClip = &clips[i]
+			break
+		}
+	}
+	if srcClip == nil {
+		c.JSON(400, gin.H{"error": "source clip not found"})
+		return
+	}
+
+	if err := s.d.Store.PushHistory(pid); err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+
+	targetSet := make(map[int64]bool, len(body.TargetClipIDs))
+	for _, tid := range body.TargetClipIDs {
+		targetSet[tid] = true
+	}
+	for i := range clips {
+		if targetSet[clips[i].ID] {
+			clips[i].TX = srcClip.TX
+			clips[i].TY = srcClip.TY
+			clips[i].Scale = srcClip.Scale
+			clips[i].Rotation = srcClip.Rotation
+			clips[i].FitMode = srcClip.FitMode
+			clips[i].FlipH = srcClip.FlipH
+			clips[i].FlipV = srcClip.FlipV
+		}
+	}
+
+	if err := s.d.Store.ReplaceClips(pid, clipsToInputs(clips)); err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	result, _ := s.d.Store.ListClips(pid)
+	c.JSON(200, gin.H{"clips": result})
+}
+
+func (s *server) replaceHandler(c *gin.Context) {
+	pid := pathID(c)
+	cid := pathIDFromParam(c, "cid")
+	var body struct {
+		SourceID int64 `json:"source_id"`
+	}
+	c.BindJSON(&body)
+
+	src, err := s.d.Store.GetSource(body.SourceID)
+	if err != nil || src.Status != "ready" {
+		c.JSON(400, gin.H{"error": "source not ready"})
+		return
+	}
+
+	clips, err := s.d.Store.ListClips(pid)
+	if err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	idx := -1
+	for i, cl := range clips {
+		if cl.ID == cid {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		c.JSON(400, gin.H{"error": "clip not found"})
+		return
+	}
+
+	if err := s.d.Store.PushHistory(pid); err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+
+	clips[idx].SourceID = body.SourceID
+
+	if err := s.d.Store.ReplaceClips(pid, clipsToInputs(clips)); err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	result, _ := s.d.Store.ListClips(pid)
+	c.JSON(200, gin.H{"clips": result})
 }

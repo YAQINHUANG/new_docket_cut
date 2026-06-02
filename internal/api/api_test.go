@@ -84,3 +84,164 @@ func TestBrowseRejectsOutsideMediaRoots(t *testing.T) {
 		t.Fatalf("reject outside media_roots want 400 got %d", resp.StatusCode)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Helpers for transform / aspect / copy-attrs / replace tests
+
+func testServerWithStore(t *testing.T) (*httptest.Server, *store.Store) {
+	t.Helper()
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+	srv := httptest.NewServer(New(Deps{Store: st, Auth: a, FPS: 30}))
+	t.Cleanup(srv.Close)
+	return srv, st
+}
+
+func findClip(clips []store.Clip, id int64) *store.Clip {
+	for i := range clips {
+		if clips[i].ID == id {
+			return &clips[i]
+		}
+	}
+	return nil
+}
+
+func TestTransformAspectCopyReplace(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+
+	api := func(path string) string { return srv.URL + "/api" + path }
+	post := func(path, body string) *http.Response {
+		r, _ := client.Post(api(path), "application/json", strings.NewReader(body))
+		return r
+	}
+	get := func(path string) *http.Response {
+		r, _ := client.Get(api(path))
+		return r
+	}
+	doReq := func(method, path, body string) *http.Response {
+		req, _ := http.NewRequest(method, api(path), strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		r, _ := client.Do(req)
+		return r
+	}
+	decodeClips := func(r *http.Response) []store.Clip {
+		var resp struct{ Clips []store.Clip }
+		json.NewDecoder(r.Body).Decode(&resp)
+		return resp.Clips
+	}
+
+	// Login
+	post("/login", `{"username":"admin","password":"pw"}`)
+
+	// Create project
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// Create 2 ready sources directly in store
+	src1, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src1.ID, "", 10.0, "ready")
+	src2, _ := st.CreateSource(proj.ID, "/fake/2.mp4")
+	st.UpdateSourceProxy(src2.ID, "", 10.0, "ready")
+
+	// Append 2 clips
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src1.ID))
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src2.ID))
+
+	// Get initial clip IDs
+	clips := decodeClips(get(fmt.Sprintf("/projects/%d/clips", proj.ID)))
+	if len(clips) < 2 {
+		t.Fatal("need at least 2 clips")
+	}
+
+	// ── 1) PATCH transform (explicit scale/rotation/fit_mode) ──
+	r := doReq("PATCH", fmt.Sprintf("/projects/%d/clips/%d/transform", proj.ID, clips[0].ID),
+		`{"scale":1.5,"rotation":45,"fit_mode":"cover"}`)
+	if r.StatusCode != 200 {
+		t.Fatalf("transform want 200 got %d", r.StatusCode)
+	}
+	clips = decodeClips(r)
+	if clips[0].Scale != 1.5 {
+		t.Fatalf("transform scale want 1.5 got %f", clips[0].Scale)
+	}
+	if clips[0].Rotation != 45 {
+		t.Fatalf("transform rotation want 45 got %f", clips[0].Rotation)
+	}
+	if clips[0].FitMode != "cover" {
+		t.Fatalf("transform fit_mode want cover got %s", clips[0].FitMode)
+	}
+
+	// PATCH transform (scale only → auto fit_mode='custom')
+	// Use fresh clip ID from previous response (IDs change after ReplaceClips)
+	r = doReq("PATCH", fmt.Sprintf("/projects/%d/clips/%d/transform", proj.ID, clips[0].ID),
+		`{"scale":2.0}`)
+	if r.StatusCode != 200 {
+		t.Fatalf("transform (scale only) want 200 got %d", r.StatusCode)
+	}
+	clips = decodeClips(r)
+	if clips[0].Scale != 2.0 {
+		t.Fatalf("scale want 2.0 got %f", clips[0].Scale)
+	}
+	if clips[0].FitMode != "custom" {
+		t.Fatalf("fit_mode should be 'custom' when scale changes, got %s", clips[0].FitMode)
+	}
+
+	// Capture fresh IDs for subsequent operations
+	clipAID := clips[0].ID
+	clipBID := clips[1].ID
+
+	// ── 2) PUT aspect ratio ──
+	r = doReq("PUT", fmt.Sprintf("/projects/%d/aspect", proj.ID), `{"ratio":"9:16"}`)
+	if r.StatusCode != 200 {
+		t.Fatalf("aspect want 200 got %d", r.StatusCode)
+	}
+	p2, err := st.GetProject(proj.ID)
+	if err != nil {
+		t.Fatalf("GetProject: %v", err)
+	}
+	if p2.AspectRatio != "9:16" {
+		t.Fatalf("aspect_ratio want 9:16 got %s", p2.AspectRatio)
+	}
+
+	// ── 3) POST copy-attrs-to (source = clipA, target = clipB) ──
+	r = post(fmt.Sprintf("/projects/%d/clips/%d/copy-attrs-to", proj.ID, clipAID),
+		fmt.Sprintf(`{"target_clip_ids":[%d]}`, clipBID))
+	if r.StatusCode != 200 {
+		t.Fatalf("copy-attrs-to want 200 got %d", r.StatusCode)
+	}
+	clips = decodeClips(r)
+	if clips[1].Scale != 2.0 {
+		t.Fatalf("copy-attrs scale want 2.0 got %f", clips[1].Scale)
+	}
+	if clips[1].FitMode != "custom" {
+		t.Fatalf("copy-attrs fit_mode want custom got %s", clips[1].FitMode)
+	}
+	clipAID = clips[0].ID
+	clipBID = clips[1].ID
+
+	// ── 4) POST replace source on clipB ──
+	origIn := clips[1].InFrame
+	origOut := clips[1].OutFrame
+	origScale := clips[1].Scale
+
+	r = post(fmt.Sprintf("/projects/%d/clips/%d/replace", proj.ID, clipBID),
+		fmt.Sprintf(`{"source_id":%d}`, src1.ID))
+	if r.StatusCode != 200 {
+		t.Fatalf("replace want 200 got %d", r.StatusCode)
+	}
+	clips = decodeClips(r)
+	if clips[1].SourceID != src1.ID {
+		t.Fatalf("replace source_id want %d got %d", src1.ID, clips[1].SourceID)
+	}
+	if clips[1].InFrame != origIn {
+		t.Fatalf("replace preserved in_frame want %d got %d", origIn, clips[1].InFrame)
+	}
+	if clips[1].OutFrame != origOut {
+		t.Fatalf("replace preserved out_frame want %d got %d", origOut, clips[1].OutFrame)
+	}
+	if clips[1].Scale != origScale {
+		t.Fatalf("replace preserved scale want %f got %f", origScale, clips[1].Scale)
+	}
+}
