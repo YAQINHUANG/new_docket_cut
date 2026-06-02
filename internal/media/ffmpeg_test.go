@@ -15,6 +15,24 @@ func TestProxyArgs(t *testing.T) {
 	}
 }
 
+func TestProxyVariantArgs(t *testing.T) {
+	a := strings.Join(ProxyVariantArgs("/in.mp4", "/o.mp4", 720, 30, false), " ")
+	if !strings.Contains(a, "scale=-2:720") || !strings.Contains(a, "h264_qsv") {
+		t.Fatalf("720 args: %s", a)
+	}
+	if !strings.Contains(a, "-r 30") || !strings.Contains(a, "cfr") {
+		t.Fatalf("must force CFR: %s", a)
+	}
+	b := strings.Join(ProxyVariantArgs("/in.mp4", "/o.mp4", 480, 30, false), " ")
+	if !strings.Contains(b, "scale=-2:480") || !strings.Contains(b, "800k") {
+		t.Fatalf("480 args: %s", b)
+	}
+	c := strings.Join(ProxyVariantArgs("/in.mp4", "/o.mp4", 720, 30, true), " ")
+	if !strings.Contains(c, "tonemap") || !strings.Contains(c, "zscale") {
+		t.Fatalf("HDR tonemap missing: %s", c)
+	}
+}
+
 func TestExportArgsConcatVideoOnly(t *testing.T) {
 	clips := []ExportClip{
 		{ProxyPath: "/p/0.mp4", InSec: 0, OutSec: 2},

@@ -13,14 +13,29 @@ import (
 // 无 QSV 设备的环境（如本地 Docker）可经配置改为 libx264 软件编码。
 var VideoCodec = "h264_qsv"
 
-func ProxyArgs(in, out string) []string {
+func ProxyVariantArgs(in, out string, height int, fps float64, hdr bool) []string {
+	var vf []string
+	if hdr {
+		vf = append(vf, "zscale=transfer=linear:npl=100", "tonemap=tonemap=hable:desat=0",
+			"zscale=primaries=bt709:transfer=bt709:matrix=bt709", "format=yuv420p")
+	}
+	vf = append(vf, fmt.Sprintf("scale=-2:%d", height))
+	br := "1500k"
+	if height <= 480 {
+		br = "800k"
+	}
 	return []string{
 		"-y", "-hide_banner", "-i", in,
-		"-vf", "scale=-2:720",
-		"-c:v", VideoCodec, "-b:v", "1500k",
+		"-vf", strings.Join(vf, ","),
+		"-r", trimNum(fps), "-vsync", "cfr",
+		"-c:v", VideoCodec, "-b:v", br,
 		"-c:a", "aac", "-b:a", "128k",
 		out,
 	}
+}
+
+func ProxyArgs(in, out string) []string {
+	return ProxyVariantArgs(in, out, 720, 30, false)
 }
 
 type ExportClip struct {
