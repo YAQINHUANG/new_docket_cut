@@ -53,3 +53,10 @@ func TestExportArgsConcatVideoOnly(t *testing.T) {
 		t.Fatalf("encoder/out missing: %s", joined)
 	}
 }
+
+func TestStripArgs(t *testing.T) {
+	a := strings.Join(StripArgs("/in.mp4", "/o/strip_%03d.jpg", 10, 10, 160, 1.0), " ")
+	if !strings.Contains(a, "fps=1/1") || !strings.Contains(a, "tile=10x10") || !strings.Contains(a, "scale=160:-1") {
+		t.Fatalf("strip args: %s", a)
+	}
+}

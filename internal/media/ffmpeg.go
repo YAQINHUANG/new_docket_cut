@@ -66,6 +66,15 @@ func ExportArgs(clips []ExportClip, out string) []string {
 	return args
 }
 
+func StripArgs(in, outPattern string, cols, rows, thumbW int, everySec float64) []string {
+	return []string{
+		"-y", "-hide_banner", "-i", in,
+		"-vf", fmt.Sprintf("fps=1/%s,scale=%d:-1,tile=%dx%d", trimNum(everySec), thumbW, cols, rows),
+		"-q:v", "4",
+		outPattern,
+	}
+}
+
 func trimNum(f float64) string {
 	return strconv.FormatFloat(f, 'g', -1, 64)
 }
