@@ -9,6 +9,8 @@ vi.mock("./api", () => ({
   appendClip: vi.fn().mockResolvedValue({ id: 9, source_id: 5, sort_order: 0, in_frame: 0, out_frame: 150 }),
   startExport: vi.fn().mockResolvedValue({}),
   exportStatus: vi.fn().mockResolvedValue({ status: "done", file: "/files/export/1.mp4" }),
+  connectProgress: vi.fn().mockReturnValue(() => {}),
+  browse: vi.fn().mockResolvedValue([]),
 }));
 
 describe("EditorPage", () => {

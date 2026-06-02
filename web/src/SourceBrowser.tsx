@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { browse, BrowseEntry } from "./api";
+import { browse } from "./api";
+import type { BrowseEntry } from "./api";
 
 export function SourceBrowser({ basePath, onImport }: { basePath: string; onImport: (paths: string[]) => void }) {
   const [entries, setEntries] = useState<BrowseEntry[]>([]);
