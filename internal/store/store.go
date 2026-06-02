@@ -254,13 +254,14 @@ func (s *Store) ListSources(projectID int64) ([]Source, error) {
 func (s *Store) AppendClip(projectID, sourceID int64, inFrame, outFrame int) (*Clip, error) {
 	var next int
 	s.db.QueryRow("SELECT COALESCE(MAX(sort_order)+1,0) FROM clips WHERE project_id=?", projectID).Scan(&next)
-	r, err := s.db.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order) VALUES(?,?,?,?,?)",
+	r, err := s.db.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v) VALUES(?,?,?,?,?,0,0,1,0,'contain',0,0)",
 		projectID, sourceID, inFrame, outFrame, next)
 	if err != nil {
 		return nil, err
 	}
 	id, _ := r.LastInsertId()
-	return &Clip{ID: id, ProjectID: projectID, SourceID: sourceID, InFrame: inFrame, OutFrame: outFrame, SortOrder: next}, nil
+	return &Clip{ID: id, ProjectID: projectID, SourceID: sourceID, InFrame: inFrame, OutFrame: outFrame, SortOrder: next,
+		Scale: 1, FitMode: "contain"}, nil
 }
 
 func (s *Store) ListClips(projectID int64) ([]Clip, error) {
