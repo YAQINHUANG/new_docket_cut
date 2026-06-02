@@ -1,0 +1,36 @@
+# 实施计划路线图
+
+手机远程视频剪辑系统按"走路骨架优先"分 6 个可独立验证的切片推进。每份计划都能产出可运行、可真实浏览器验证的软件。
+
+**对应需求:** `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md` V6
+
+**修订历史:**
+- V1 (2026-06-02): 初始路线图。切片 1 已实现并验证；切片 2–6 计划已撰写。
+
+---
+
+## 切片与状态
+
+| # | 计划 | 覆盖需求 | 状态 |
+|---|------|----------|------|
+| 1 | [走路骨架](2026-06-02-walking-skeleton.md) | 骨架+认证+项目+单代理+加时间线+最小导出 + F-15/P-09 | ✅ 已实现并端到端验证 |
+| 2 | [源导入+代理/抽帧流水线](2026-06-02-slice2-media-pipeline.md) | O-19/20/21、F-02/F-11/F-12、§8、D-01/D-06、P-05 | 📋 计划就绪 |
+| 3 | [时间线+编辑核心](2026-06-02-slice3-timeline-editing.md) | §3.2、O-01~O-09、O-18/22/23/24、F-08/F-10、D-07 | 📋 计划就绪 |
+| 4 | [预览+画面变换](2026-06-02-slice4-preview-transform.md) | D-02/03/04/09、O-11~O-17、O-25 | 📋 计划就绪 |
+| 5 | [导出](2026-06-02-slice5-export.md) | F-09/F-11/F-14、P-01/02/08、F-04、§8.2/8.5 | 📋 计划就绪 |
+| 6 | [健壮性收尾](2026-06-02-slice6-hardening.md) | F-07/F-13、F-06会话、P-06/P-07、§9 | 📋 计划就绪 |
+
+完成切片 1–6 即覆盖需求 V6 的全部首版核心(P0)。后续版本项(调速/调色/每段音量/音频波形/AI/关键帧/手机原生 App/手机上传/批量删除等)不在本路线图内。
+
+## 数据模型演进（贯穿切片）
+
+- 切片 1：`projects(id,name)`、`sources(id,project_id,path,proxy_path,duration_sec,status)`、`clips(id,project_id,source_id,in_frame,out_frame,sort_order)`
+- 切片 2：sources 增 `quick_hash/codec/width/height/fps/rotation/is_hdr/proxy480/strip_dir`
+- 切片 3：新增 `snaps`(undo/redo 快照)；projects 增 `version`；`ClipInput` 为整表重写单位
+- 切片 4：clips 增 `tx/ty/scale/rotation/fit_mode/flip_h/flip_v`；projects 增 `aspect_ratio`
+- 切片 5：新增 `exports(id,project_id,file,params,created_at,status)`
+- 切片 6：sources `status` 增 `missing`；引用计数派生自 clips
+
+## 执行方式
+
+每份计划用 subagent-driven-development(推荐) 或 executing-plans 逐任务执行。建议按 1→6 顺序，每切片完成后真实浏览器验证再进入下一切片。
