@@ -12,7 +12,7 @@ describe("GestureMachine", () => {
     const m = new GestureMachine();
     m.feed({ type: "down", pointers: 1, x: 50, y: 60, t: 0, onClip: 2 });
     // Simulate tick at 600ms (over 500ms threshold)
-    m.feed({ type: "tick", t: 600 });
+    m.feed({ type: "tick", t: 600, pointers: 1, x: 50, y: 60 });
     expect(m.gesture).toBe("longpress");
   });
   it("two pointers => pinch", () => {
