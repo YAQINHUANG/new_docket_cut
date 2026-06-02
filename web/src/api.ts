@@ -1,6 +1,7 @@
-export type Project = { id: number; name: string };
+export type Project = { id: number; name: string; aspect?: string };
 export type Source = { id: number; status: string; proxy_path: string; duration_sec: number; path: string };
 export type Clip = { id: number; source_id: number; sort_order: number; in_frame: number; out_frame: number };
+export type ClipTransform = { tx: number; ty: number; scale: number; rotation: number; fit_mode: string; flip_h: boolean; flip_v: boolean };
 
 async function j<T>(res: Response): Promise<T> {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -39,6 +40,18 @@ export const browse = (path: string) =>
   fetch(`/api/browse?path=${encodeURIComponent(path)}`).then(j<{ entries: BrowseEntry[] }>).then((r) => r.entries ?? []);
 export const sourceFrameURL = (pid: number, sid: number, sec: number) =>
   `/api/projects/${pid}/sources/${sid}/frame?sec=${sec}`;
+
+export const setTransform = (pid: number, cid: number, t: ClipTransform) =>
+  fetch(`/api/projects/${pid}/clips/${cid}/transform`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(t) }).then(j<any>);
+export const setAspect = (pid: number, ratio: string) =>
+  fetch(`/api/projects/${pid}/aspect`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ratio }) }).then(j<any>);
+export const copyAttrs = (pid: number, cid: number, targetClipIds: number[]) =>
+  fetch(`/api/projects/${pid}/clips/${cid}/copy-attrs-to`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ target_clip_ids: targetClipIds }) }).then(j<any>);
+export const replaceSource = (pid: number, cid: number, sourceId: number) =>
+  fetch(`/api/projects/${pid}/clips/${cid}/replace`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source_id: sourceId }) }).then(j<any>);
+export const getProject = (pid: number) =>
+  fetch(`/api/projects/${pid}`).then(j<Project>);
+
 export function connectProgress(pid: number, onMsg: (m: any) => void): () => void {
   const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws/progress?project_id=${pid}`);
   ws.onmessage = (e) => onMsg(JSON.parse(e.data));

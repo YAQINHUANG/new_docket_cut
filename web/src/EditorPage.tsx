@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
 import type { Source, Clip } from "./api";
 import { listSources, listClips, importSource, appendClip, startExport, exportStatus,
-  splitClip, deleteClip, mergeNext, duplicateClip, undo, redo } from "./api";
+  splitClip, deleteClip, mergeNext, duplicateClip, undo, redo,
+  setTransform as apiSetTransform, setAspect as apiSetAspect, copyAttrs, replaceSource, getProject } from "./api";
+import type { Transform } from "./transform";
+import { fitScale } from "./transform";
+import { PreviewPlayer } from "./PreviewPlayer";
+import { ParamPanel } from "./ParamPanel";
 import { SourceBrowser } from "./SourceBrowser";
 import { SourceLibrary } from "./SourceLibrary";
 import { Timeline } from "./Timeline";
@@ -19,11 +24,43 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [canRedo, setCanRedo] = useState(false);
   const [lastAction, setLastAction] = useState("");
 
+  // Transform state (single source of truth)
+  const [transform, setTransformState] = useState<Transform>({ tx: 0, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false });
+  const [fitMode, setFitMode] = useState("custom");
+  const [aspect, setAspectState] = useState("16:9");
+  const [playing, setPlaying] = useState(false);
+
   async function refresh() {
     setSources(await listSources(projectId));
     setClips(await listClips(projectId));
   }
   useEffect(() => { refresh(); }, [projectId]);
+
+  // Load project aspect on mount
+  useEffect(() => {
+    getProject(projectId).then((p) => {
+      if (p.aspect) setAspectState(p.aspect);
+    }).catch(() => {});
+  }, [projectId]);
+
+  // Sync transform from currentClip when it changes
+  const centerFrame = Math.round(scrollFrame + 195 / pxPerFrame);
+  const currentClip = clipAtFrame(clips, centerFrame);
+
+  useEffect(() => {
+    if (currentClip) {
+      const c = currentClip as any;
+      setTransformState({
+        tx: c.tx ?? 0,
+        ty: c.ty ?? 0,
+        scale: c.scale ?? 1,
+        rotation: c.rotation ?? 0,
+        flip_h: !!c.flip_h,
+        flip_v: !!c.flip_v,
+      });
+      setFitMode(c.fit_mode ?? "custom");
+    }
+  }, [currentClip?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function doExport() {
     setExporting(true); setExportFile("");
@@ -34,14 +71,6 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       if (st.status === "failed") { setExporting(false); clearInterval(poll); }
     }, 1500);
   }
-
-  const firstReady = sources.find((s) => s.status === "ready");
-  const centerFrame = Math.round(scrollFrame + 195 / pxPerFrame);
-  const currentClip = clipAtFrame(clips, centerFrame);
-  // 预览：取当前片段所对应源的代理，而非首个源
-  const previewSource = currentClip
-    ? sources.find((s) => s.id === currentClip.source_id)
-    : firstReady;
 
   async function handleSplit() {
     if (!currentClip) return;
@@ -121,10 +150,95 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     <div className="phone">
       <div className="row"><button onClick={onBack}>{"←"} 项目</button><h3>编辑器</h3></div>
 
-      {previewSource && previewSource.status === "ready" && (
-        <video key={previewSource.id} src={`/files/proxy/${previewSource.id}.mp4`} controls
-          style={{ width: "100%", background: "#000", maxHeight: 240 }} />
-      )}
+      {/* PreviewPlayer with transform */}
+      <PreviewPlayer
+        clips={clips}
+        sources={sources}
+        currentFrame={centerFrame}
+        fps={30}
+        aspect={aspect}
+        onSeek={(frame) => {
+          setScrollFrame(Math.max(0, frame - Math.round(195 / pxPerFrame)));
+        }}
+        transform={transform}
+        playing={playing}
+        onPlayingChange={setPlaying}
+      />
+
+      {/* ParamPanel */}
+      <ParamPanel
+        transform={transform}
+        fitMode={fitMode}
+        onChange={(t) => {
+          setTransformState(t);
+          setFitMode("custom");
+        }}
+        onFitModeChange={(mode) => {
+          if (mode === "contain" || mode === "cover") {
+            const [outW, outH] = aspect.split(":").map(Number);
+            const newScale = fitScale(1920, 1080, outW, outH, mode);
+            setTransformState((prev) => ({ ...prev, scale: newScale }));
+          }
+          setFitMode(mode);
+        }}
+        onSave={async () => {
+          if (!currentClip) return;
+          try {
+            await apiSetTransform(projectId, currentClip.id, { ...transform, fit_mode: fitMode });
+            setCanUndo(true);
+            setLastAction("变换已保存");
+          } catch {
+            setLastAction("保存变换失败");
+          }
+          setTimeout(() => setLastAction(""), 2000);
+        }}
+        aspect={aspect}
+        onAspectChange={async (ratio) => {
+          setAspectState(ratio);
+          try {
+            await apiSetAspect(projectId, ratio);
+            setLastAction("比例已更新");
+          } catch {
+            setLastAction("更新比例失败");
+          }
+          setTimeout(() => setLastAction(""), 2000);
+        }}
+        onCopyAttrs={async () => {
+          if (!currentClip) return;
+          try {
+            const targetIds = clips
+              .filter((c) => c.id !== currentClip.id)
+              .map((c) => c.id);
+            if (targetIds.length > 0) {
+              await copyAttrs(projectId, currentClip.id, targetIds);
+              setLastAction("属性已复制到其他片段");
+            } else {
+              setLastAction("没有其他片段可复制");
+            }
+          } catch {
+            setLastAction("复制属性失败");
+          }
+          setTimeout(() => setLastAction(""), 2000);
+        }}
+        onReplaceSource={async () => {
+          if (!currentClip) return;
+          const readySources = sources.filter((s) => s.status === "ready" && s.id !== currentClip.source_id);
+          if (readySources.length === 0) {
+            setLastAction("没有可替换的素材");
+            setTimeout(() => setLastAction(""), 2000);
+            return;
+          }
+          try {
+            await replaceSource(projectId, currentClip.id, readySources[0].id);
+            setLastAction("素材已替换");
+            refresh();
+          } catch {
+            setLastAction("替换素材失败");
+          }
+          setTimeout(() => setLastAction(""), 2000);
+        }}
+        hasClip={!!currentClip}
+      />
 
       <details open>
         <summary>导入素材</summary>

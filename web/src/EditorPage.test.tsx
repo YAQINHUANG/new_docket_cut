@@ -17,6 +17,11 @@ vi.mock("./api", () => ({
   duplicateClip: vi.fn().mockResolvedValue({}),
   undo: vi.fn().mockResolvedValue({}),
   redo: vi.fn().mockResolvedValue({}),
+  setTransform: vi.fn().mockResolvedValue({}),
+  setAspect: vi.fn().mockResolvedValue({}),
+  copyAttrs: vi.fn().mockResolvedValue({}),
+  replaceSource: vi.fn().mockResolvedValue({}),
+  getProject: vi.fn().mockResolvedValue({ id: 1, name: "P", aspect: "16:9" }),
 }));
 
 vi.mock("./Timeline", () => ({
@@ -25,6 +30,14 @@ vi.mock("./Timeline", () => ({
 
 vi.mock("./ClipToolbar", () => ({
   ClipToolbar: () => <div data-testid="cliptoolbar-mock" />,
+}));
+
+vi.mock("./PreviewPlayer", () => ({
+  PreviewPlayer: () => <div data-testid="previewplayer-mock" />,
+}));
+
+vi.mock("./ParamPanel", () => ({
+  ParamPanel: () => <div data-testid="parampanel-mock" />,
 }));
 
 vi.mock("./timelineMath", () => ({
@@ -38,6 +51,8 @@ describe("EditorPage", () => {
     fireEvent.click(screen.getByText("添加到时间线"));
     await waitFor(() => expect(screen.getByTestId("timeline-mock")).toBeInTheDocument());
     expect(screen.getByTestId("cliptoolbar-mock")).toBeInTheDocument();
+    expect(screen.getByTestId("previewplayer-mock")).toBeInTheDocument();
+    expect(screen.getByTestId("parampanel-mock")).toBeInTheDocument();
     expect(screen.getByText(/播放头/)).toBeInTheDocument();
   });
 });
