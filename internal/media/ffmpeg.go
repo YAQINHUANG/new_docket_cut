@@ -1,0 +1,78 @@
+package media
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os/exec"
+	"strconv"
+	"strings"
+)
+
+func ProxyArgs(in, out string) []string {
+	return []string{
+		"-y", "-hide_banner", "-i", in,
+		"-vf", "scale=-2:720",
+		"-c:v", "h264_qsv", "-b:v", "1500k",
+		"-c:a", "aac", "-b:a", "128k",
+		out,
+	}
+}
+
+type ExportClip struct {
+	ProxyPath string
+	InSec     float64
+	OutSec    float64
+}
+
+func ExportArgs(clips []ExportClip, out string) []string {
+	args := []string{"-y", "-hide_banner"}
+	for _, c := range clips {
+		args = append(args, "-i", c.ProxyPath)
+	}
+	var filter strings.Builder
+	var labels []string
+	for i, c := range clips {
+		fmt.Fprintf(&filter, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS[v%d];",
+			i, trimNum(c.InSec), trimNum(c.OutSec), i)
+		labels = append(labels, fmt.Sprintf("[v%d]", i))
+	}
+	fmt.Fprintf(&filter, "%sconcat=n=%d:v=1:a=0[v]", strings.Join(labels, ""), len(clips))
+	args = append(args,
+		"-filter_complex", filter.String(),
+		"-map", "[v]",
+		"-c:v", "h264_qsv", "-b:v", "8000k",
+		out,
+	)
+	return args
+}
+
+func trimNum(f float64) string {
+	return strconv.FormatFloat(f, 'g', -1, 64)
+}
+
+func Run(ctx context.Context, bin string, args []string) error {
+	out, err := exec.CommandContext(ctx, bin, args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("ffmpeg failed: %v\n%s", err, string(out))
+	}
+	return nil
+}
+
+func ProbeDurationSec(ctx context.Context, ffprobe, in string) (float64, error) {
+	args := []string{"-v", "error", "-select_streams", "v:0",
+		"-show_entries", "stream=duration", "-of", "json", in}
+	out, err := exec.CommandContext(ctx, ffprobe, args...).Output()
+	if err != nil {
+		return 0, fmt.Errorf("ffprobe: %w", err)
+	}
+	var parsed struct {
+		Streams []struct {
+			Duration string `json:"duration"`
+		} `json:"streams"`
+	}
+	if err := json.Unmarshal(out, &parsed); err != nil || len(parsed.Streams) == 0 {
+		return 0, fmt.Errorf("ffprobe parse: %v", err)
+	}
+	return strconv.ParseFloat(parsed.Streams[0].Duration, 64)
+}
