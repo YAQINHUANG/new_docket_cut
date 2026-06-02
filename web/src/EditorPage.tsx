@@ -15,7 +15,18 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   }
   useEffect(() => { refresh(); }, [projectId]);
 
-  async function doImport() { if (path) { await importSource(projectId, path); setPath(""); setTimeout(refresh, 1000); } }
+  async function doImport() {
+    if (!path) return;
+    await importSource(projectId, path);
+    setPath("");
+    // 轮询直到无 pending 源
+    const poll = setInterval(async () => {
+      const ss = await listSources(projectId);
+      setSources(ss);
+      if (ss.every((s) => s.status !== "pending")) clearInterval(poll);
+    }, 2000);
+    setTimeout(refresh, 500); // 立即刷一次
+  }
   async function add(srcId: number) { await appendClip(projectId, srcId); refresh(); }
   async function doExport() {
     setExporting(true); setExportFile("");
