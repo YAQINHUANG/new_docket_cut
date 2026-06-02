@@ -21,3 +21,14 @@ export const appendClip = (pid: number, sourceId: number) => post(`/api/projects
 export const listClips = (pid: number) => fetch(`/api/projects/${pid}/clips`).then(j<{ clips: Clip[] }>).then((r) => r.clips ?? []);
 export const startExport = (pid: number) => post(`/api/projects/${pid}/export`);
 export const exportStatus = (pid: number) => fetch(`/api/projects/${pid}/export`).then(j<{ status: string; file?: string }>);
+
+export type BrowseEntry = { name: string; path: string; is_dir: boolean; size?: number };
+export const browse = (path: string) =>
+  fetch(`/api/browse?path=${encodeURIComponent(path)}`).then(j<{ entries: BrowseEntry[] }>).then((r) => r.entries ?? []);
+export const sourceFrameURL = (pid: number, sid: number, sec: number) =>
+  `/api/projects/${pid}/sources/${sid}/frame?sec=${sec}`;
+export function connectProgress(pid: number, onMsg: (m: any) => void): () => void {
+  const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws/progress?project_id=${pid}`);
+  ws.onmessage = (e) => onMsg(JSON.parse(e.data));
+  return () => ws.close();
+}
