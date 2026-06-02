@@ -6,10 +6,17 @@ import (
 )
 
 type TClip struct {
-	ID       int64 `json:"id"`
-	SourceID int64 `json:"source_id"`
-	In       int   `json:"in_frame"`
-	Out      int   `json:"out_frame"`
+	ID       int64   `json:"id"`
+	SourceID int64   `json:"source_id"`
+	In       int     `json:"in_frame"`
+	Out      int     `json:"out_frame"`
+	TX       float64 `json:"tx"`
+	TY       float64 `json:"ty"`
+	Scale    float64 `json:"scale"`
+	Rotation float64 `json:"rotation"`
+	FitMode  string  `json:"fit_mode"`
+	FlipH    bool    `json:"flip_h"`
+	FlipV    bool    `json:"flip_v"`
 }
 
 func (c TClip) Len() int { return c.Out - c.In }
