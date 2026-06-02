@@ -2,17 +2,24 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"log"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"videoeditor/internal/auth"
+	"videoeditor/internal/jobs"
 	"videoeditor/internal/media"
 	"videoeditor/internal/store"
 	"videoeditor/internal/timeline"
+	"videoeditor/internal/wshub"
 )
 
 type Deps struct {
@@ -23,6 +30,8 @@ type Deps struct {
 	DataDir    string
 	MediaRoots []string
 	FPS        int
+	Jobs       *jobs.Queue
+	WS         *wshub.Hub
 }
 
 type expState struct {
@@ -57,6 +66,10 @@ func New(d Deps) http.Handler {
 	authed.GET("/projects/:id/clips", s.listClips)
 	authed.POST("/projects/:id/export", s.export)
 	authed.GET("/projects/:id/export", s.exportStatus)
+	authed.GET("/browse", s.browseHandler)
+	authed.GET("/projects/:id/sources/:sid/frame", s.frameHandler)
+	authed.GET("/projects/:id/sources/:sid/strip/*n", s.stripHandler)
+	r.GET("/ws/progress", s.wsProgressHandler)
 	r.GET("/files/*path", s.serveFile)
 	return r
 }
@@ -124,26 +137,109 @@ func (s *server) importSource(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "path not under media_roots"})
 		return
 	}
+	// dedup via quick_hash
+	hash, err := media.QuickHash(body.Path)
+	if err == nil && hash != "" {
+		if existing, _ := s.d.Store.FindSourceByHash(pid, hash); existing != nil {
+			c.JSON(http.StatusOK, existing)
+			return
+		}
+	}
 	src, err := s.d.Store.CreateSource(pid, body.Path)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	go s.generateProxy(src)
+	if s.d.Jobs != nil {
+		s.d.Jobs.Submit(jobs.Job{ID: src.ID, Kind: "import"}, func() { s.processImport(src, body.Path, hash, pid) })
+	} else {
+		go s.processImport(src, body.Path, hash, pid)
+	}
 	c.JSON(http.StatusAccepted, src)
 }
 
-func (s *server) generateProxy(src *store.Source) {
+func (s *server) processImport(src *store.Source, path, hash string, pid int64) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	proxy := filepath.Join(s.d.DataDir, "proxy", strconv.FormatInt(src.ID, 10)+".mp4")
-	ensureDir(filepath.Dir(proxy))
-	if err := media.Run(ctx, s.d.FFmpegBin, media.ProxyArgs(src.Path, proxy)); err != nil {
+
+	// 1. probe
+	meta, err := media.Probe(ctx, s.d.FFprobe, path)
+	if err != nil {
 		s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
+		s.pubProgress(pid, src.ID, "probe", "failed")
 		return
 	}
-	dur, _ := media.ProbeDurationSec(ctx, s.d.FFprobe, proxy)
-	s.d.Store.UpdateSourceProxy(src.ID, proxy, dur, "ready")
+	if !media.Supported(meta.Codec) {
+		s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
+		s.pubProgress(pid, src.ID, "codec", "unsupported: "+meta.Codec)
+		return
+	}
+	s.pubProgress(pid, src.ID, "probe", "done")
+
+	// 2. generate 720p proxy + strips simultaneously
+	proxy720 := filepath.Join(s.d.DataDir, "proxy", strconv.FormatInt(src.ID, 10)+".mp4")
+	ensureDir(filepath.Dir(proxy720))
+	// hdr detection from probe meta
+	hdr := meta.IsHDR
+	fps := meta.Fps
+	if fps <= 0 {
+		fps = float64(s.d.FPS)
+	}
+
+	if err := media.Run(ctx, s.d.FFmpegBin, media.ProxyVariantArgs(path, proxy720, 720, fps, hdr)); err != nil {
+		s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
+		s.pubProgress(pid, src.ID, "proxy720", "failed")
+		return
+	}
+	s.pubProgress(pid, src.ID, "proxy720", "done")
+
+	// 3. generate 480p proxy (for weak network)
+	proxy480 := filepath.Join(s.d.DataDir, "proxy", strconv.FormatInt(src.ID, 10)+"_480.mp4")
+	if err := media.Run(ctx, s.d.FFmpegBin, media.ProxyVariantArgs(path, proxy480, 480, fps, hdr)); err != nil {
+		// 480p optional, don't fail
+		log.Printf("480p proxy failed for source %d: %v", src.ID, err)
+	} else {
+		s.pubProgress(pid, src.ID, "proxy480", "done")
+	}
+	// store proxy480 path
+	proxy480Path := proxy480
+	if _, err := os.Stat(proxy480); err != nil {
+		proxy480Path = ""
+	}
+
+	// 4. generate strips
+	stripDir := filepath.Join(s.d.DataDir, "strip", strconv.FormatInt(src.ID, 10))
+	if err := media.Run(ctx, s.d.FFmpegBin, media.StripArgs(proxy720, filepath.Join(stripDir, "strip_%03d.jpg"), 10, 10, 160, 1.0)); err != nil {
+		log.Printf("strips failed for source %d: %v", src.ID, err)
+	} else {
+		s.pubProgress(pid, src.ID, "strips", "done")
+	}
+
+	// 5. update source meta with all info
+	sm := store.SourceMeta{
+		QuickHash:   hash,
+		Codec:       meta.Codec,
+		Width:       meta.Width,
+		Height:      meta.Height,
+		Fps:         meta.Fps,
+		Rotation:    meta.Rotation,
+		IsHDR:       meta.IsHDR,
+		DurationSec: meta.DurationSec,
+		Proxy720:    proxy720,
+		Proxy480:    proxy480Path,
+		StripDir:    stripDir,
+		Status:      "ready",
+	}
+	s.d.Store.UpdateSourceMeta(src.ID, sm)
+	s.pubProgress(pid, src.ID, "complete", "ready")
+}
+
+func (s *server) pubProgress(pid, sid int64, phase, status string) {
+	if s.d.WS == nil {
+		return
+	}
+	msg, _ := json.Marshal(map[string]any{"source_id": sid, "phase": phase, "status": status})
+	s.d.WS.Publish(pid, msg)
 }
 
 func (s *server) listSources(c *gin.Context) {
@@ -258,4 +354,99 @@ func (s *server) pathAllowed(p string) bool {
 		}
 	}
 	return false
+}
+
+func (s *server) browseHandler(c *gin.Context) {
+	path := c.Query("path")
+	if !s.pathAllowed(path) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "path not allowed"})
+		return
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	var out []map[string]any
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		name := e.Name()
+		full := filepath.Join(path, name)
+		if e.IsDir() {
+			out = append(out, map[string]any{"name": name, "path": full, "is_dir": true})
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(name))
+		if ext == ".mp4" || ext == ".mov" {
+			out = append(out, map[string]any{"name": name, "path": full, "is_dir": false, "size": info.Size()})
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"entries": out})
+}
+
+func (s *server) frameHandler(c *gin.Context) {
+	sid := pathIDFromParam(c, "sid")
+	secStr := c.Query("sec")
+	if secStr == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "missing sec param"})
+		return
+	}
+	sec, _ := strconv.ParseFloat(secStr, 64)
+	src, err := s.d.Store.GetSource(sid)
+	if err != nil || src.Status != "ready" || src.ProxyPath == "" {
+		c.JSON(http.StatusNotFound, gin.H{"error": "source not ready"})
+		return
+	}
+	dir := filepath.Join(s.d.DataDir, "frames", strconv.FormatInt(sid, 10))
+	ensureDir(dir)
+	fpath := filepath.Join(dir, strconv.FormatFloat(sec, 'f', -1, 64)+".jpg")
+	if _, err := os.Stat(fpath); os.IsNotExist(err) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+		defer cancel()
+		media.Run(ctx, s.d.FFmpegBin, media.FrameArgs(src.ProxyPath, fpath, sec))
+	}
+	c.File(fpath)
+}
+
+func (s *server) stripHandler(c *gin.Context) {
+	sid := pathIDFromParam(c, "sid")
+	n := c.Param("n")
+	src, _ := s.d.Store.GetSource(sid)
+	if src == nil || src.StripDir == "" {
+		c.JSON(http.StatusNotFound, gin.H{"error": "strips not available"})
+		return
+	}
+	c.File(filepath.Join(src.StripDir, "strip_"+n))
+}
+
+func (s *server) wsProgressHandler(c *gin.Context) {
+	pidStr := c.Query("project_id")
+	pid, _ := strconv.ParseInt(pidStr, 10, 64)
+	if pid == 0 {
+		c.String(http.StatusBadRequest, "missing project_id")
+		return
+	}
+	// Copy auth cookie to WS context
+	tok, err := c.Cookie(cookieName)
+	if err != nil || !s.d.Auth.ValidSession(tok) {
+		c.String(http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	conn, err := websocket.Accept(c.Writer, c.Request, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	if err != nil {
+		return
+	}
+	ch := s.d.WS.Subscribe(pid)
+	defer s.d.WS.Unsubscribe(pid, ch)
+	for msg := range ch {
+		conn.Write(c.Request.Context(), websocket.MessageText, msg)
+	}
+}
+
+func pathIDFromParam(c *gin.Context, name string) int64 {
+	id, _ := strconv.ParseInt(c.Param(name), 10, 64)
+	return id
 }

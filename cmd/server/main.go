@@ -8,8 +8,10 @@ import (
 	"videoeditor/internal/api"
 	"videoeditor/internal/auth"
 	"videoeditor/internal/config"
+	"videoeditor/internal/jobs"
 	"videoeditor/internal/media"
 	"videoeditor/internal/store"
+	"videoeditor/internal/wshub"
 )
 
 func main() {
@@ -32,11 +34,16 @@ func main() {
 		media.VideoCodec = cfg.FFmpeg.VCodec
 	}
 	a := auth.New(cfg.Auth.Username, cfg.Auth.PasswordHash)
+	importQueue := jobs.New(2, func(job jobs.Job) {
+		log.Printf("processing job %d kind=%s", job.ID, job.Kind)
+	})
+	wsHub := wshub.New()
 	h := api.New(api.Deps{
 		Store: st, Auth: a,
 		FFmpegBin: cfg.FFmpeg.Bin, FFprobe: cfg.FFmpeg.FFprobe,
 		DataDir: cfg.Server.DataDir, MediaRoots: cfg.Server.MediaRoots,
 		FPS: cfg.Project.DefaultFPS,
+		Jobs: importQueue, WS: wsHub,
 	})
 	mux := http.NewServeMux()
 	mux.Handle("/api/", h)

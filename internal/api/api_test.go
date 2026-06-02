@@ -52,3 +52,14 @@ func TestLoginThenCreateProject(t *testing.T) {
 		t.Fatalf("list want 200 got %d", resp.StatusCode)
 	}
 }
+
+func TestBrowseRejectsOutsideMediaRoots(t *testing.T) {
+	srv := testServer(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	client.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	resp, _ := client.Get(srv.URL + "/api/browse?path=../../etc")
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("reject outside media_roots want 400 got %d", resp.StatusCode)
+	}
+}
