@@ -228,7 +228,40 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onTransformChange={(t) => { setTransformState(t); setFitMode("custom"); }}
       />
 
-      {/* ParamPanel */}
+      {/* 时间线紧跟预览区，方便边看边操作 */}
+      <h4>时间线</h4>
+      {lastAction && <div style={{ background: "#2e7d32", color: "#fff", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastAction}</div>}
+      <ClipToolbar
+        hasClip={!!currentClip}
+        onSplit={handleSplit}
+        onDelete={handleDelete}
+        onMerge={handleMerge}
+        onDuplicate={handleDuplicate}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        canUndo={canUndo}
+        canRedo={canRedo}
+      />
+      <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+        <button disabled={!currentClip} onClick={() => handleMove(-1)}>◀ 左移片段</button>
+        <button disabled={!currentClip} onClick={() => handleMove(1)}>右移片段 ▶</button>
+      </div>
+      <Timeline
+        clips={clips}
+        pxPerFrame={pxPerFrame}
+        scrollFrame={scrollFrame}
+        projectId={projectId}
+        fps={30}
+        onSeek={(_frame) => {}}
+        onScroll={(frame) => setScrollFrame(frame)}
+        onZoom={(px) => setPxPerFrame(px)}
+      />
+      <div style={{ fontSize: 11, color: "#888", marginTop: 4 }}>
+        播放头: frame {centerFrame}
+        {currentClip && ` | 选中片段 #${currentClip.id}`}
+      </div>
+
+      {/* ParamPanel：当前片段的画面参数 */}
       <ParamPanel
         transform={transform}
         fitMode={fitMode}
@@ -306,6 +339,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         hasClip={!!currentClip}
       />
 
+      <div style={{ height: 12 }} />
+      <ExportPage projectId={projectId} canExport={clips.length > 0} />
+
+      {/* 导入素材 / 素材库下移到底部（不常用） */}
       <details open>
         <summary>导入素材</summary>
         <SourceBrowser basePath="/app/media" onImport={async (paths) => {
@@ -319,41 +356,6 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         await appendClip(projectId, sourceId);
         refresh();
       }} />
-
-      <h4>时间线</h4>
-      {lastAction && <div style={{ background: "#2e7d32", color: "#fff", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastAction}</div>}
-      <ClipToolbar
-        hasClip={!!currentClip}
-        onSplit={handleSplit}
-        onDelete={handleDelete}
-        onMerge={handleMerge}
-        onDuplicate={handleDuplicate}
-        onUndo={handleUndo}
-        onRedo={handleRedo}
-        canUndo={canUndo}
-        canRedo={canRedo}
-      />
-      <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
-        <button disabled={!currentClip} onClick={() => handleMove(-1)}>◀ 左移片段</button>
-        <button disabled={!currentClip} onClick={() => handleMove(1)}>右移片段 ▶</button>
-      </div>
-      <Timeline
-        clips={clips}
-        pxPerFrame={pxPerFrame}
-        scrollFrame={scrollFrame}
-        projectId={projectId}
-        fps={30}
-        onSeek={(_frame) => {}}
-        onScroll={(frame) => setScrollFrame(frame)}
-        onZoom={(px) => setPxPerFrame(px)}
-      />
-      <div style={{ fontSize: 11, color: "#888", marginTop: 4 }}>
-        播放头: frame {centerFrame}
-        {currentClip && ` | 选中片段 #${currentClip.id}`}
-      </div>
-
-      <div style={{ height: 12 }} />
-      <ExportPage projectId={projectId} canExport={clips.length > 0} />
     </div>
   );
 }

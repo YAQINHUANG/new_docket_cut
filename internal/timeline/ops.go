@@ -49,7 +49,11 @@ func Split(cs []TClip, clipID int64, offset int) ([]TClip, error) {
 	}
 	left := c
 	left.Out = c.In + offset
-	right := TClip{ID: 0, SourceID: c.SourceID, In: c.In + offset, Out: c.Out}
+	// 右半继承原片段的全部变换参数（仅 ID 置 0 表示新片段、In 改为切点）
+	right := c
+	right.ID = 0
+	right.In = c.In + offset
+	right.Out = c.Out
 	out := slices.Clone(cs)
 	out[i] = left
 	out = slices.Insert(out, i+1, right)

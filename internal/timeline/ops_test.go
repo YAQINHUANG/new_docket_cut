@@ -30,6 +30,36 @@ func TestSplitAt(t *testing.T) {
 	}
 }
 
+// 切割后左右两半都应继承原片段的变换参数（bug: 右半 C 未继承 A 的参数）
+func TestSplitInheritsTransform(t *testing.T) {
+	src := []TClip{
+		{ID: 1, SourceID: 10, In: 0, Out: 100,
+			TX: 0.1, TY: -0.2, Scale: 1.5, Rotation: 90, FitMode: "cover", FlipH: true, FlipV: true},
+	}
+	out, err := Split(src, 1, 40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) != 2 {
+		t.Fatalf("want 2 clips, got %d", len(out))
+	}
+	left, right := out[0], out[1]
+	check := func(name string, c TClip) {
+		if c.TX != 0.1 || c.TY != -0.2 || c.Scale != 1.5 || c.Rotation != 90 ||
+			c.FitMode != "cover" || !c.FlipH || !c.FlipV {
+			t.Fatalf("%s 未继承变换: %+v", name, c)
+		}
+	}
+	check("left", left)
+	check("right", right) // C 必须继承 A 的全部变换
+	if left.In != 0 || left.Out != 40 || right.In != 40 || right.Out != 100 {
+		t.Fatalf("切割边界错误: left=%+v right=%+v", left, right)
+	}
+	if right.ID != 0 {
+		t.Fatalf("右半应为新片段(ID=0): %+v", right)
+	}
+}
+
 func TestTrimRipples(t *testing.T) {
 	out, _ := Trim(clips(), 0, 10, 60)
 	if out[0].In != 10 || out[0].Out != 60 {

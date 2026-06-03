@@ -114,15 +114,15 @@ export function Timeline({ clips, pxPerFrame, scrollFrame, projectId, fps = 30, 
       }
       ctx.restore();
 
-      // 片段边框 — 当前片段用黄色高亮，其余用亮灰（参考剪映：选中/高亮用主题色描边）
+      // 片段边框 — 当前片段用醒目绿色高亮，其余用亮灰（绿色比黄色更显眼）
       const isActive = isAtCenter(c.id);
-      ctx.strokeStyle = isActive ? "#ff9500" : "#aaa";
-      ctx.lineWidth = isActive ? 2 : 1;
+      ctx.strokeStyle = isActive ? "#32d74b" : "#aaa";
+      ctx.lineWidth = isActive ? 3 : 1;
       ctx.strokeRect(xGap, top, wGap, bh);
 
       // 选中片段在右侧加小三角标记
       if (isActive) {
-        ctx.fillStyle = "#ff9500";
+        ctx.fillStyle = "#32d74b";
         ctx.beginPath();
         ctx.moveTo(xGap + wGap - 8, top + bh - 8);
         ctx.lineTo(xGap + wGap, top + bh - 8);
