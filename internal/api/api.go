@@ -482,7 +482,7 @@ func toTClips(clips []store.Clip) []timeline.TClip {
 func toClipInputs(tcs []timeline.TClip) []store.ClipInput {
 	out := make([]store.ClipInput, len(tcs))
 	for i, c := range tcs {
-		out[i] = store.ClipInput{SourceID: c.SourceID, InFrame: c.In, OutFrame: c.Out,
+		out[i] = store.ClipInput{ID: c.ID, SourceID: c.SourceID, InFrame: c.In, OutFrame: c.Out,
 			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV}
 	}
 	return out
@@ -492,6 +492,7 @@ func clipsToInputs(clips []store.Clip) []store.ClipInput {
 	out := make([]store.ClipInput, len(clips))
 	for i, c := range clips {
 		out[i] = store.ClipInput{
+		ID:       c.ID,
 		SourceID: c.SourceID,
 		InFrame:  c.InFrame,
 		OutFrame: c.OutFrame,

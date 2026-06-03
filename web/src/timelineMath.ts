@@ -95,6 +95,46 @@ export function rulerLabel(frame: number, fps: number, pxPerFrame: number): stri
   return `${Math.floor(frame / fps / 3600)}h`;
 }
 
+// 刻尺步长（帧）：从一组"整齐"候选中选出第一个使刻度间距 >= minLabelPx 的步长，
+// 避免帧级缩放时刻度/标签重叠（bug: 放大到帧单位刻度太密集重叠）。
+export function rulerStepFrames(pxPerFrame: number, fps: number, minLabelPx = 48): number {
+  if (fps <= 0) fps = 30;
+  if (pxPerFrame <= 0) return fps;
+  // 亚秒 → 秒 → 分 → 时，均为人眼友好的"整齐"间隔
+  const candidates = [
+    1, 2, 5, 10, 15, fps,            // 亚秒级 → 1 秒
+    fps * 2, fps * 5, fps * 10, fps * 15, fps * 30, // 2s..30s
+    fps * 60, fps * 120, fps * 300, fps * 600, fps * 1800, // 1m..30m
+    fps * 3600, fps * 7200, fps * 21600, fps * 43200,      // 1h..12h
+  ].filter((v, i, a) => v >= 1 && a.indexOf(v) === i) // 去重、>=1
+    .sort((a, b) => a - b);
+  for (const c of candidates) {
+    if (c * pxPerFrame >= minLabelPx) return c;
+  }
+  return candidates[candidates.length - 1];
+}
+
+// 固定像素宽缩略图槽位：在 clip 像素宽 wClip 内按固定 thumbW 平铺，
+// 每个槽位采样其中心对应的"源内秒数"。使缩略图尺寸不随时间线缩放被挤压成线/拉伸过大。
+// 返回相对 clip 头的像素偏移 offsetX 与要采样的源内秒数 sec。
+export function thumbSlots(
+  clipInFrame: number, clipOutFrame: number,
+  wClip: number, fps: number, thumbW: number,
+): { offsetX: number; sec: number }[] {
+  if (thumbW <= 0 || wClip <= 0) return [];
+  if (fps <= 0) fps = 30;
+  const lenFrames = clipOutFrame - clipInFrame;
+  const n = Math.max(1, Math.ceil(wClip / thumbW));
+  const slots: { offsetX: number; sec: number }[] = [];
+  for (let k = 0; k < n; k++) {
+    const centerPx = Math.min(k * thumbW + thumbW / 2, wClip);
+    const frac = wClip > 0 ? centerPx / wClip : 0;
+    const sec = Math.floor((clipInFrame + frac * lenFrames) / fps);
+    slots.push({ offsetX: k * thumbW, sec: Math.max(0, sec) });
+  }
+  return slots;
+}
+
 // strip sprite sheet 定位：后端每秒 1 个缩略图、按 cols×rows 拼成一张 sheet。
 // 给定源内秒数(向下取整)，返回它所在的 sheet 序号与格内行列。
 export function stripTileIndex(sec: number, cols = 10, rows = 10): { sheet: number; col: number; row: number } {

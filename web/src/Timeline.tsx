@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback, useState } from "react";
-import { dragScrollFrame, pinchZoom, zoomAnchorScroll, stripTileIndex, rulerLabel, clipAtFrame } from "./timelineMath";
+import { dragScrollFrame, pinchZoom, zoomAnchorScroll, stripTileIndex, rulerLabel, clipAtFrame,
+  rulerStepFrames, thumbSlots } from "./timelineMath";
 
 export interface ClipData {
   id: number;
@@ -86,24 +87,23 @@ export function Timeline({ clips, pxPerFrame, scrollFrame, projectId, fps = 30, 
       ctx.fillStyle = colors[i % colors.length];
       ctx.fillRect(xGap, top, wGap, bh);
 
-      // 缩略图：裁剪到 clip 区域内，按源内"每秒一张"平铺
+      // 缩略图：裁剪到 clip 区域内，按"固定像素宽 THUMB_W"平铺，
+      // 缩略图尺寸不随时间线缩放被挤压成线/拉伸过大（bug2）。
       ctx.save();
       ctx.beginPath();
       ctx.rect(xClip, top, wClip, bh);
       ctx.clip();
-      const startSec = Math.floor(c.in_frame / fps);
-      const endSec = c.out_frame / fps;
-      for (let sec = startSec; sec < endSec; sec++) {
-        const clipOffsetFrames = sec * fps - c.in_frame; // 该秒相对 clip 头的帧偏移
-        const segX = xClip + clipOffsetFrames * pxPerFrame;
-        const segW = fps * pxPerFrame;
-        if (segX + segW < 0 || segX > W) continue;
-        const { sheet, col, row } = stripTileIndex(sec);
+      const THUMB_W = Math.round(bh * 16 / 9); // 按 16:9 在轨道高度上保持缩略图比例
+      const slots = thumbSlots(c.in_frame, c.out_frame, wClip, fps, THUMB_W);
+      for (const slot of slots) {
+        const segX = xClip + slot.offsetX;
+        if (segX + THUMB_W < 0 || segX > W) continue;
+        const { sheet, col, row } = stripTileIndex(slot.sec);
         const img = getSheet(c.source_id, sheet);
         if (img) {
           const tw = img.naturalWidth / 10;
           const th = img.naturalHeight / 10;
-          ctx.drawImage(img, col * tw, row * th, tw, th, segX, top, segW, bh);
+          ctx.drawImage(img, col * tw, row * th, tw, th, segX, top, THUMB_W, bh);
         }
       }
       ctx.restore();
@@ -135,11 +135,8 @@ export function Timeline({ clips, pxPerFrame, scrollFrame, projectId, fps = 30, 
     // Ruler: 随 pxPerFrame 自适应帧/秒/分/时
     ctx.fillStyle = "#888";
     ctx.font = "10px system-ui";
-    let stepFrames: number;
-    if (pxPerFrame > 5) stepFrames = 1;          // 帧级：逐帧
-    else if (pxPerFrame > 0.5) stepFrames = fps; // 秒级：每秒
-    else if (pxPerFrame > 0.05) stepFrames = fps * 60; // 分级：每分钟
-    else stepFrames = fps * 3600;                // 小时级：每小时
+    // 动态步长：保证相邻刻度间距 >= 64px，避免帧级缩放时标签重叠（bug1）
+    const stepFrames = rulerStepFrames(pxPerFrame, fps, 64);
     const startF = Math.floor(visibleStart / stepFrames) * stepFrames;
     for (let f = startF; f <= visibleEnd; f += stepFrames) {
       const x = (f - scrollFrame) * pxPerFrame;

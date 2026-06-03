@@ -107,6 +107,65 @@ func findClip(clips []store.Clip, id int64) *store.Clip {
 	return nil
 }
 
+// bug3 回归：transform 自动保存后，前端持有的 clip ID 不应失效。
+// 旧实现 ReplaceClips 删重建会改 ID，导致随后 split/delete/duplicate 报 "clip not found"(400)。
+func TestEditAfterTransformKeepsClipIDs(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	doReq := func(method, p, b string) *http.Response {
+		req, _ := http.NewRequest(method, apiURL(p), strings.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		r, _ := client.Do(req)
+		return r
+	}
+	decodeClips := func(r *http.Response) []store.Clip {
+		var resp struct{ Clips []store.Clip }
+		json.NewDecoder(r.Body).Decode(&resp)
+		return resp.Clips
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready") // 10s @30fps = 300 帧
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+
+	clips := decodeClips(get(fmt.Sprintf("/projects/%d/clips", proj.ID)))
+	origID := clips[0].ID
+
+	// 模拟前端防抖自动保存变换
+	if r := doReq("PATCH", fmt.Sprintf("/projects/%d/clips/%d/transform", proj.ID, origID), `{"scale":1.5}`); r.StatusCode != 200 {
+		t.Fatalf("transform want 200 got %d", r.StatusCode)
+	}
+	// 用最初持有的 ID 再切割：ID 保持 → 应 200 且左段沿用原 ID
+	r := post(fmt.Sprintf("/projects/%d/clips/split", proj.ID), fmt.Sprintf(`{"clip_id":%d,"offset":30}`, origID))
+	if r.StatusCode != 200 {
+		t.Fatalf("bug3: split after transform want 200 got %d (clip id 失效)", r.StatusCode)
+	}
+	after := decodeClips(r)
+	if len(after) != 2 {
+		t.Fatalf("split 应得 2 段, got %d", len(after))
+	}
+	if after[0].ID != origID {
+		t.Fatalf("左段应沿用原 ID %d, got %d", origID, after[0].ID)
+	}
+	if after[0].Scale != 1.5 {
+		t.Fatalf("左段应保留已保存的 scale=1.5, got %f", after[0].Scale)
+	}
+	// 再用左段原 ID 删除，仍应成功
+	if r := post(fmt.Sprintf("/projects/%d/clips/%d/delete", proj.ID, origID), ""); r.StatusCode != 200 {
+		t.Fatalf("bug3: delete after split want 200 got %d", r.StatusCode)
+	}
+}
+
 func TestTransformAspectCopyReplace(t *testing.T) {
 	srv, st := testServerWithStore(t)
 	jar, _ := cookiejar.New(nil)

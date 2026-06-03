@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import type { Source, Clip } from "./api";
 import { listSources, listClips, importSource, appendClip, startExport, exportStatus,
-  splitClip, deleteClip, mergeNext, duplicateClip, undo, redo,
+  splitClip, deleteClip, mergeNext, duplicateClip, moveClip, undo, redo,
   setTransform as apiSetTransform, setAspect as apiSetAspect, copyAttrs, replaceSource, getProject } from "./api";
 import type { Transform } from "./transform";
 import { fitScale } from "./transform";
@@ -47,18 +47,44 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const centerFrame = Math.round(scrollFrame + 195 / pxPerFrame);
   const currentClip = clipAtFrame(clips, centerFrame);
 
-  // 参数变化后防抖自动保存到后端，确保导出用最新参数
+  // 待保存的变换（每个片段独立）。切换片段前先 flush，避免 800ms 防抖未触发就切走导致调整丢失（bug6）。
+  const pendingRef = useRef<{ clipId: number; transform: Transform; fitMode: string } | null>(null);
+  const loadedClipId = useRef<number | null>(null); // transform 当前对应的片段，避免切换瞬间把旧值写到新片段
+  const prevClipId = useRef<number | null>(null);
+
+  const flushTransform = useCallback(async (target?: { clipId: number; transform: Transform; fitMode: string }) => {
+    const p = target ?? pendingRef.current;
+    if (!p) return;
+    if (pendingRef.current && pendingRef.current.clipId === p.clipId) pendingRef.current = null;
+    try {
+      await apiSetTransform(projectId, p.clipId, { ...p.transform, fit_mode: p.fitMode });
+      setCanUndo(true);
+    } catch { /* 下次保存重试 */ }
+  }, [projectId]);
+
+  // 切换片段时，先 flush 上一个片段未保存的变换（bug6 关键：防抖未触发就切走会丢失）
+  useEffect(() => {
+    const cur = currentClip?.id ?? null;
+    if (prevClipId.current !== null && prevClipId.current !== cur) {
+      const p = pendingRef.current;
+      if (p && p.clipId === prevClipId.current) {
+        pendingRef.current = null;
+        flushTransform(p);
+      }
+    }
+    prevClipId.current = cur;
+  }, [currentClip?.id, flushTransform]);
+
+  // 参数变化后防抖自动保存（仅当 transform 已对应当前片段时记录，避免切换瞬间污染下一个片段）
   useEffect(() => {
     if (!currentClip) return;
-    const timer = setTimeout(async () => {
-      try {
-        await apiSetTransform(projectId, currentClip.id, { ...transform, fit_mode: fitMode });
-        setCanUndo(true);
-      } catch { /* 下次保存重试 */ }
-    }, 800);
+    if (loadedClipId.current !== currentClip.id) return;
+    pendingRef.current = { clipId: currentClip.id, transform, fitMode };
+    const timer = setTimeout(() => { flushTransform(); }, 800);
     return () => clearTimeout(timer);
-  }, [transform, fitMode, currentClip?.id, projectId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [transform, fitMode, currentClip?.id, projectId, flushTransform]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 切换片段时从片段同步 transform 到本地状态
   useEffect(() => {
     if (currentClip) {
       const c = currentClip as any;
@@ -71,6 +97,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         flip_v: !!c.flip_v,
       });
       setFitMode(c.fit_mode ?? "custom");
+      loadedClipId.current = currentClip.id;
     }
   }, [currentClip?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -97,6 +124,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setTimeout(() => setLastAction(""), 2000);
       return;
     }
+    await flushTransform();
     try {
       await splitClip(projectId, currentClip.id, offsetWithin);
       setCanUndo(true); setCanRedo(false); setLastAction("分割完成");
@@ -119,6 +147,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   }
   async function handleMerge() {
     if (!currentClip) return;
+    await flushTransform();
     try {
       await mergeNext(projectId, currentClip.id);
       setCanUndo(true); setCanRedo(false); setLastAction("合并完成");
@@ -130,11 +159,31 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   }
   async function handleDuplicate() {
     if (!currentClip) return;
+    await flushTransform();
     try {
       await duplicateClip(projectId, currentClip.id);
       setCanUndo(true); setCanRedo(false); setLastAction("已复制");
     } catch (e) {
       setLastAction("复制失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
+    }
+    setTimeout(() => setLastAction(""), 2000);
+    refresh();
+  }
+  async function handleMove(dir: -1 | 1) {
+    if (!currentClip) return;
+    const idx = clips.findIndex((c) => c.id === currentClip.id);
+    const toIndex = idx + dir;
+    if (idx < 0 || toIndex < 0 || toIndex >= clips.length) {
+      setLastAction(dir < 0 ? "已在最左" : "已在最右");
+      setTimeout(() => setLastAction(""), 1500);
+      return;
+    }
+    await flushTransform(); // 先保存未提交的变换，避免被结构编辑覆盖
+    try {
+      await moveClip(projectId, currentClip.id, toIndex);
+      setCanUndo(true); setCanRedo(false); setLastAction(dir < 0 ? "已左移" : "已右移");
+    } catch (e) {
+      setLastAction("移动失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
     }
     setTimeout(() => setLastAction(""), 2000);
     refresh();
@@ -283,6 +332,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         canUndo={canUndo}
         canRedo={canRedo}
       />
+      <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+        <button disabled={!currentClip} onClick={() => handleMove(-1)}>◀ 左移片段</button>
+        <button disabled={!currentClip} onClick={() => handleMove(1)}>右移片段 ▶</button>
+      </div>
       <Timeline
         clips={clips}
         pxPerFrame={pxPerFrame}

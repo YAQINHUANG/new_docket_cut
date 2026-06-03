@@ -79,6 +79,73 @@ func TestSourceMetaAndFindByHash(t *testing.T) {
 	}
 }
 
+// ReplaceClips 必须保持已有 clip 的 ID（id!=0 时 UPSERT 而非删重建），
+// 否则 transform 自动保存会让前端持有的 clip ID 失效，导致后续切割/删除/复制报 "clip not found"。
+func TestReplaceClipsPreservesIDs(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	c0, _ := s.AppendClip(p.ID, 1, 0, 100)
+	c1, _ := s.AppendClip(p.ID, 1, 0, 100)
+
+	// 模拟 transform 保存：带原 ID 原样回写并改 scale
+	cs, _ := s.ListClips(p.ID)
+	inputs := make([]ClipInput, len(cs))
+	for i, c := range cs {
+		inputs[i] = ClipInput{ID: c.ID, SourceID: c.SourceID, InFrame: c.InFrame, OutFrame: c.OutFrame, Scale: 2}
+	}
+	if err := s.ReplaceClips(p.ID, inputs); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	after, _ := s.ListClips(p.ID)
+	if len(after) != 2 || after[0].ID != c0.ID || after[1].ID != c1.ID {
+		t.Fatalf("ID 未保持: before %d,%d after %+v", c0.ID, c1.ID, after)
+	}
+	if after[0].Scale != 2 {
+		t.Fatalf("字段未更新: %+v", after[0])
+	}
+}
+
+// 切割语义：保留左半(带ID)，插入右半(ID=0)。已有 ID 必须保持，新片段获得新 ID，删除项被移除。
+func TestReplaceClipsSplitAndDeleteSemantics(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	c0, _ := s.AppendClip(p.ID, 1, 0, 100)
+	c1, _ := s.AppendClip(p.ID, 1, 0, 100)
+
+	// split c0 -> [c0(0..40), new(40..100)] 后接 c1
+	inputs := []ClipInput{
+		{ID: c0.ID, SourceID: 1, InFrame: 0, OutFrame: 40},
+		{ID: 0, SourceID: 1, InFrame: 40, OutFrame: 100},
+		{ID: c1.ID, SourceID: 1, InFrame: 0, OutFrame: 100},
+	}
+	if err := s.ReplaceClips(p.ID, inputs); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	after, _ := s.ListClips(p.ID)
+	if len(after) != 3 {
+		t.Fatalf("期望 3 片段, got %d", len(after))
+	}
+	if after[0].ID != c0.ID || after[2].ID != c1.ID {
+		t.Fatalf("已有 ID 未保持: %+v", after)
+	}
+	if after[1].ID == 0 || after[1].ID == c0.ID || after[1].ID == c1.ID {
+		t.Fatalf("新片段应有独立新 ID: %+v", after[1])
+	}
+
+	// 删除中间新片段，保留 c0、c1
+	del := []ClipInput{
+		{ID: after[0].ID, SourceID: 1, InFrame: 0, OutFrame: 40},
+		{ID: after[2].ID, SourceID: 1, InFrame: 0, OutFrame: 100},
+	}
+	if err := s.ReplaceClips(p.ID, del); err != nil {
+		t.Fatalf("replace2: %v", err)
+	}
+	after2, _ := s.ListClips(p.ID)
+	if len(after2) != 2 || after2[0].ID != c0.ID || after2[1].ID != c1.ID {
+		t.Fatalf("删除后 ID 未保持: %+v", after2)
+	}
+}
+
 func TestClipTransformPersist(t *testing.T) {
 	s := newTestStore(t)
 	p, _ := s.CreateProject("P")

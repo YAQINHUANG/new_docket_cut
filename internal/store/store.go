@@ -63,6 +63,7 @@ type Clip struct {
 }
 
 type ClipInput struct {
+	ID       int64   `json:"id"` // 0 表示新片段；非 0 表示保持该已有片段的 ID
 	SourceID int64   `json:"source_id"`
 	InFrame  int     `json:"in_frame"`
 	OutFrame int     `json:"out_frame"`
@@ -281,13 +282,50 @@ func (s *Store) ListClips(projectID int64) ([]Clip, error) {
 	return out, rows.Err()
 }
 
+// ReplaceClips 以 ID 保持的方式同步片段列表：
+//   - ID!=0 且已存在 → UPDATE（保持 ID，仅改字段与顺序）
+//   - ID!=0 且不存在 → 按显式 ID 插入（用于 undo/redo 恢复旧快照，保持 ID 稳定）
+//   - ID==0 → 插入并自动分配新 ID
+//   - 现有但不在输入中的片段 → 删除
+//
+// 这样 transform 保存、reorder 等"原地"编辑不会改变片段 ID，
+// 避免前端持有的 clip ID 失效导致后续切割/删除/复制报 "clip not found"。
 func (s *Store) ReplaceClips(projectID int64, clips []ClipInput) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	tx.Exec("DELETE FROM clips WHERE project_id=?", projectID)
+
+	// 现有 clip id 集合
+	existing := map[int64]bool{}
+	rows, err := tx.Query("SELECT id FROM clips WHERE project_id=?", projectID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id int64
+		rows.Scan(&id)
+		existing[id] = true
+	}
+	rows.Close()
+
+	// 保留集合：输入中带非 0 ID 的片段
+	keep := map[int64]bool{}
+	for _, c := range clips {
+		if c.ID != 0 {
+			keep[c.ID] = true
+		}
+	}
+	// 先删除不再保留的片段（避免与显式 ID 插入冲突）
+	for id := range existing {
+		if !keep[id] {
+			if _, err := tx.Exec("DELETE FROM clips WHERE id=? AND project_id=?", id, projectID); err != nil {
+				return err
+			}
+		}
+	}
+
 	for i, c := range clips {
 		scale := c.Scale
 		if scale == 0 {
@@ -297,14 +335,25 @@ func (s *Store) ReplaceClips(projectID int64, clips []ClipInput) error {
 		if fitMode == "" {
 			fitMode = "contain"
 		}
-		_, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-			projectID, c.SourceID, c.InFrame, c.OutFrame, i,
-			c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV)
-		if err != nil {
-			return err
+		switch {
+		case c.ID != 0 && existing[c.ID]:
+			if _, err := tx.Exec(`UPDATE clips SET source_id=?,in_frame=?,out_frame=?,sort_order=?,tx=?,ty=?,scale=?,rotation=?,fit_mode=?,flip_h=?,flip_v=? WHERE id=? AND project_id=?`,
+				c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.ID, projectID); err != nil {
+				return err
+			}
+		case c.ID != 0:
+			if _, err := tx.Exec("INSERT INTO clips(id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+				c.ID, projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV); err != nil {
+				return err
+			}
+		default:
+			if _, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+				projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV); err != nil {
+				return err
+			}
 		}
 	}
-	tx.Exec("UPDATE projects SET version=COALESCE(version,0)+1 WHERE id=?")
+	tx.Exec("UPDATE projects SET version=COALESCE(version,0)+1 WHERE id=?", projectID)
 	return tx.Commit()
 }
 
@@ -321,7 +370,7 @@ func (s *Store) snapshotClips(projectID int64) ([]ClipInput, error) {
 	}
 	out := make([]ClipInput, len(cs))
 	for i, c := range cs {
-		out[i] = ClipInput{SourceID: c.SourceID, InFrame: c.InFrame, OutFrame: c.OutFrame,
+		out[i] = ClipInput{ID: c.ID, SourceID: c.SourceID, InFrame: c.InFrame, OutFrame: c.OutFrame,
 			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation,
 			FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV}
 	}

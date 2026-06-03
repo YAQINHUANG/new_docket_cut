@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { frameToX, xToFrame, clipAtFrame, snapFrame, clipStarts, totalFrames, boundaries,
-  dragScrollFrame, pinchZoom, zoomAnchorScroll, stripTileIndex, rulerLabel } from "./timelineMath";
+  dragScrollFrame, pinchZoom, zoomAnchorScroll, stripTileIndex, rulerLabel,
+  rulerStepFrames, thumbSlots } from "./timelineMath";
 
 const clips = [
   { id: 1, source_id: 10, in_frame: 0, out_frame: 100, sort_order: 0 },
@@ -61,6 +62,31 @@ describe("timelineMath", () => {
     expect(rulerLabel(18000, 30, 0.1)).toBe("00:10"); // 600s = 10m
     // 小时级 (pxPF < 0.05)：Xh
     expect(rulerLabel(216000, 30, 0.01)).toBe("2h"); // 2h 的帧数
+  });
+  it("rulerStepFrames: 选出使刻度间距>=minLabelPx的整齐步长(避免重叠)", () => {
+    // 帧级放大：pxPerFrame=10, 步长1帧只有10px<48 → 应跳到更大步长(5帧=50px>=48)
+    expect(rulerStepFrames(10, 30, 48)).toBe(5);
+    // pxPerFrame=2: 1帧2px,2帧4px... fps=30帧=60px>=48 → 30(=1秒)
+    expect(rulerStepFrames(2, 30, 48)).toBe(30);
+    // 任意结果都满足间距约束
+    for (const px of [0.02, 0.1, 0.5, 1, 3, 8, 20]) {
+      const step = rulerStepFrames(px, 30, 48);
+      expect(step * px).toBeGreaterThanOrEqual(48 - 1e-9);
+    }
+    // pxPerFrame<=0 安全返回
+    expect(rulerStepFrames(0, 30)).toBe(30);
+  });
+  it("thumbSlots: 固定thumbW平铺,槽位中心采样源内秒数", () => {
+    const s = thumbSlots(0, 3000, 400, 30, 100); // 100秒clip,400px宽,thumb=100px
+    expect(s.map((x) => x.offsetX)).toEqual([0, 100, 200, 300]);
+    // 秒数随槽位递增
+    expect(s[0].sec).toBeLessThan(s[3].sec);
+    // 窄clip: wClip<thumbW → 仅1个槽位
+    const narrow = thumbSlots(0, 300, 50, 30, 100);
+    expect(narrow.length).toBe(1);
+    // 退化输入安全
+    expect(thumbSlots(0, 100, 0, 30, 100)).toEqual([]);
+    expect(thumbSlots(0, 100, 100, 30, 0)).toEqual([]);
   });
   it("stripTileIndex: 源秒映射到 sprite sheet 的 sheet/col/row(10x10)", () => {
     expect(stripTileIndex(0)).toEqual({ sheet: 0, col: 0, row: 0 });
