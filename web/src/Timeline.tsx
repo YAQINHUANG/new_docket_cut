@@ -8,6 +8,7 @@ export interface ClipData {
   in_frame: number;
   out_frame: number;
   sort_order: number;
+  group_id?: number;
 }
 
 interface TimelineProps {
@@ -136,6 +137,32 @@ export function Timeline({ clips, pxPerFrame, scrollFrame, projectId, fps = 30, 
       ctx.fillStyle = "#fff";
       ctx.font = "bold 10px system-ui";
       ctx.fillText(`#${c.id}`, xClip + 4, top + 11);
+    });
+
+    // 分组红框：每个非零 group_id 是一个连续块，画红框 + 组号 G{n}
+    const groupOrder: number[] = [];
+    clips.forEach((c) => {
+      const g = c.group_id ?? 0;
+      if (g !== 0 && !groupOrder.includes(g)) groupOrder.push(g);
+    });
+    groupOrder.forEach((g, gi) => {
+      let x0 = Infinity, x1 = -Infinity;
+      clips.forEach((c, i) => {
+        if ((c.group_id ?? 0) !== g) return;
+        const xs = (starts[i] - scrollFrame) * pxPerFrame;
+        const xe = xs + (c.out_frame - c.in_frame) * pxPerFrame;
+        if (xs < x0) x0 = xs;
+        if (xe > x1) x1 = xe;
+      });
+      if (x1 <= 0 || x0 >= W) return;
+      ctx.strokeStyle = "#ff3b30";
+      ctx.lineWidth = 3;
+      ctx.strokeRect(x0 + 1, top - 3, x1 - x0 - 2, bh + 6);
+      ctx.fillStyle = "#ff3b30";
+      ctx.fillRect(Math.max(0, x0), top - 16, 26, 14);
+      ctx.fillStyle = "#fff";
+      ctx.font = "bold 10px system-ui";
+      ctx.fillText(`G${gi + 1}`, Math.max(0, x0) + 4, top - 5);
     });
 
     // Ruler: 随 pxPerFrame 自适应帧/秒/分/时
