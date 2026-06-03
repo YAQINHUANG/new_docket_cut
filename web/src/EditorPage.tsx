@@ -18,7 +18,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [clips, setClips] = useState<Clip[]>([]);
   const [exportFile, setExportFile] = useState("");
   const [exporting, setExporting] = useState(false);
-  const [pxPerFrame] = useState(2);
+  const [pxPerFrame, setPxPerFrame] = useState(2);
   const [scrollFrame, setScrollFrame] = useState(0);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
@@ -46,6 +46,18 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // Sync transform from currentClip when it changes
   const centerFrame = Math.round(scrollFrame + 195 / pxPerFrame);
   const currentClip = clipAtFrame(clips, centerFrame);
+
+  // 参数变化后防抖自动保存到后端，确保导出用最新参数
+  useEffect(() => {
+    if (!currentClip) return;
+    const timer = setTimeout(async () => {
+      try {
+        await apiSetTransform(projectId, currentClip.id, { ...transform, fit_mode: fitMode });
+        setCanUndo(true);
+      } catch { /* 下次保存重试 */ }
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [transform, fitMode, currentClip?.id, projectId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (currentClip) {
@@ -163,6 +175,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         transform={transform}
         playing={playing}
         onPlayingChange={setPlaying}
+        onTransformChange={(t) => { setTransformState(t); setFitMode("custom"); }}
       />
 
       {/* ParamPanel */}
@@ -174,10 +187,13 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           setFitMode("custom");
         }}
         onFitModeChange={(mode) => {
-          if (mode === "contain" || mode === "cover") {
+          if ((mode === "contain" || mode === "cover") && currentClip) {
+            const src = sources.find((s) => s.id === currentClip.source_id);
+            const srcW = src?.width || 1920;
+            const srcH = src?.height || 1080;
             const [outW, outH] = aspect.split(":").map(Number);
-            const newScale = fitScale(1920, 1080, outW, outH, mode);
-            setTransformState((prev) => ({ ...prev, scale: newScale }));
+            const newScale = fitScale(srcW, srcH, outW, outH, mode);
+            setTransformState((prev) => ({ ...prev, scale: newScale, tx: 0, ty: 0 }));
           }
           setFitMode(mode);
         }}
@@ -271,8 +287,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         clips={clips}
         pxPerFrame={pxPerFrame}
         scrollFrame={scrollFrame}
+        projectId={projectId}
+        fps={30}
         onSeek={(_frame) => {}}
-        onScroll={(frame) => setScrollFrame(Math.max(0, frame))}
+        onScroll={(frame) => setScrollFrame(frame)}
+        onZoom={(px) => setPxPerFrame(px)}
       />
       <div style={{ fontSize: 11, color: "#888", marginTop: 4 }}>
         播放头: frame {centerFrame}

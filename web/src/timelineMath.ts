@@ -36,3 +36,69 @@ export function snapFrame(frame: number, targets: number[], thresholdFrames: num
   }
   return best;
 }
+
+// ---- 触摸手势纯函数（供 Timeline 组件复用） ----
+
+// 单指水平拖动：dxPixels 为手指相对起点的水平位移（右为正）。
+// 向左拖(dx<0)露出后续帧，scrollFrame 增大；允许负 scrollFrame 以把左侧内容移到中线。
+export function dragScrollFrame(startScrollFrame: number, dxPixels: number, pxPerFrame: number): number {
+  return Math.round(startScrollFrame - dxPixels / pxPerFrame);
+}
+
+// 双指捏合：双指距离从 dist0 变到 dist1，按比例缩放 pxPerFrame，钳到 [min,max]。
+// min=0.01 / max=100 不限制用户缩放范围，渲染层自适应。
+export function pinchZoom(startPxPerFrame: number, dist0: number, dist1: number, min = 0.01, max = 100): number {
+  if (dist0 <= 0) return startPxPerFrame;
+  const next = startPxPerFrame * (dist1 / dist0);
+  return Math.min(max, Math.max(min, next));
+}
+
+// 缩放锚定：以画面中线为锚，缩放前后保持中线对应的帧不变，返回新的 scrollFrame。
+// 允许负值以便把左侧第一帧拉到中线。
+export function zoomAnchorScroll(startScrollFrame: number, halfWidthPx: number, startPxPerFrame: number, newPxPerFrame: number): number {
+  const centerFrame = startScrollFrame + halfWidthPx / startPxPerFrame;
+  return Math.round(centerFrame - halfWidthPx / newPxPerFrame);
+}
+
+// 自适应刻尺标签：根据 pxPerFrame 缩放级别切换帧/秒/分/时
+// 帧级  (pxPF>5)  → HH:MM:SS:FF  参考 CapCut：放大到帧显示完整时间码
+// 秒级  (pxPF>0.5)→ MM:SS         常规编辑视图
+// 分级  (pxPF>0.05)→ HH:MM        缩略视图
+// 小时级(pxPF≤0.05)→ Xh           全景视图
+export function rulerLabel(frame: number, fps: number, pxPerFrame: number): string {
+  if (fps <= 0) fps = 30;
+  const p = (n: number) => String(Math.abs(n)).padStart(2, "0");
+  if (pxPerFrame > 5) {
+    // 帧级：HH:MM:SS:FF
+    const totalSec = Math.floor(frame / fps);
+    const ff = frame % fps;
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    return `${p(h)}:${p(m)}:${p(s)}:${p(ff)}`;
+  }
+  if (pxPerFrame > 0.5) {
+    // 秒级：MM:SS
+    const totalSec = Math.floor(frame / fps);
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    return `${p(m)}:${p(s)}`;
+  }
+  if (pxPerFrame > 0.05) {
+    // 分级：HH:MM
+    const totalSec = Math.floor(frame / fps);
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    return `${p(h)}:${p(m)}`;
+  }
+  // 小时级：Xh
+  return `${Math.floor(frame / fps / 3600)}h`;
+}
+
+// strip sprite sheet 定位：后端每秒 1 个缩略图、按 cols×rows 拼成一张 sheet。
+// 给定源内秒数(向下取整)，返回它所在的 sheet 序号与格内行列。
+export function stripTileIndex(sec: number, cols = 10, rows = 10): { sheet: number; col: number; row: number } {
+  const perSheet = cols * rows;
+  const g = Math.max(0, Math.floor(sec));
+  return { sheet: Math.floor(g / perSheet), col: (g % perSheet) % cols, row: Math.floor((g % perSheet) / cols) };
+}

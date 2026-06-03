@@ -1,8 +1,8 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import type { Clip, Source } from "./api";
 import type { Transform } from "./transform";
-import { cssTransform, timecode } from "./transform";
-import { clipAtFrame, totalFrames } from "./timelineMath";
+import { cssTransform, timecode, applyPan, applyScale } from "./transform";
+import { clipAtFrame, totalFrames, clipStarts } from "./timelineMath";
 
 const GEAR_STEPS = [1, 5, 10, 30, 60];
 
@@ -16,6 +16,7 @@ export function PreviewPlayer({
   transform,
   playing,
   onPlayingChange,
+  onTransformChange,
 }: {
   clips: Clip[];
   sources: Source[];
@@ -26,6 +27,7 @@ export function PreviewPlayer({
   transform: Transform;
   playing: boolean;
   onPlayingChange: (p: boolean) => void;
+  onTransformChange?: (t: Transform) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -41,6 +43,22 @@ export function PreviewPlayer({
   const source = clip ? sources.find((s) => s.id === clip.source_id) : null;
   const total = totalFrames(clips);
   const effectiveFps = fps > 0 ? fps : 30;
+
+  // 把中线帧映射到当前片段在源视频内的帧位置
+  const starts = clipStarts(clips);
+  const clipIdx = clip ? clips.findIndex((c) => c.id === clip.id) : -1;
+  const clipStartOnTimeline = clipIdx >= 0 ? starts[clipIdx] : 0;
+  const srcFrame = clip ? clip.in_frame + (currentFrame - clipStartOnTimeline) : 0;
+
+  // 拖动定位时（未播放）把代理视频 seek 到中线所在帧，让预览实时显示当前画面
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v || !clip || playing) return;
+    const t = srcFrame / effectiveFps;
+    if (Number.isFinite(t) && Math.abs(v.currentTime - t) > 0.04) {
+      try { v.currentTime = t; } catch { /* jsdom/no-op */ }
+    }
+  }, [srcFrame, clip?.id, playing, effectiveFps]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Play loop: advance one frame at ~fps interval
   useEffect(() => {
@@ -89,21 +107,87 @@ export function PreviewPlayer({
     containerRef.current?.requestFullscreen();
   }, []);
 
+  // ---- 预览区触摸手势：单指平移、双指缩放 ----
+  const gestureRef = useRef<{
+    startTransform: Transform; startDist: number;
+    startX: number; startY: number;
+    pointerStart: Map<number, { x: number; y: number }>;
+  }>({
+    startTransform: transform, startDist: 0, startX: 0, startY: 0,
+    pointerStart: new Map(),
+  });
+
+  const onPointerDown = useCallback((e: React.PointerEvent) => {
+    gestureRef.current.pointerStart.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (gestureRef.current.pointerStart.size === 1) {
+      gestureRef.current.startTransform = transform;
+      gestureRef.current.startX = e.clientX;
+      gestureRef.current.startY = e.clientY;
+    } else if (gestureRef.current.pointerStart.size === 2) {
+      const pts = [...gestureRef.current.pointerStart.values()];
+      gestureRef.current.startDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      gestureRef.current.startTransform = transform;
+    }
+  }, [transform]);
+
+  const onPointerMove = useCallback((e: React.PointerEvent) => {
+    if (!gestureRef.current.pointerStart.has(e.pointerId)) return;
+    if (!onTransformChange) return;
+    const st = gestureRef.current.startTransform;
+    if (gestureRef.current.pointerStart.size >= 2) {
+      const firstPos = gestureRef.current.pointerStart.get(e.pointerId);
+      if (!firstPos) return;
+      gestureRef.current.pointerStart.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const all = [...gestureRef.current.pointerStart.values()];
+      const dist = Math.hypot(all[0].x - all[1].x, all[0].y - all[1].y);
+      const ratio = gestureRef.current.startDist > 0 ? dist / gestureRef.current.startDist : 1;
+      onTransformChange(applyScale(st, st.scale, ratio));
+    } else {
+      const dx = e.clientX - gestureRef.current.startX;
+      const dy = e.clientY - gestureRef.current.startY;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const dxRatio = rect.width > 0 ? dx / rect.width : dx / 200;
+      const dyRatio = rect.height > 0 ? dy / rect.height : dy / 200;
+      if (Math.abs(dxRatio) > 0.005 || Math.abs(dyRatio) > 0.005) {
+        onTransformChange(applyPan(st, dxRatio, dyRatio));
+      }
+    }
+  }, [onTransformChange]);
+
+  const onPointerUp = useCallback((e: React.PointerEvent) => {
+    gestureRef.current.pointerStart.delete(e.pointerId);
+    // 从双指切回单指时，用剩余手指当前位置重置 pan 起点，防止跳变
+    if (gestureRef.current.pointerStart.size === 1) {
+      const [rem] = [...gestureRef.current.pointerStart.values()];
+      gestureRef.current.startX = rem.x;
+      gestureRef.current.startY = rem.y;
+      gestureRef.current.startTransform = transform;
+    }
+  }, [transform]);
+
   return (
     <div
       ref={containerRef}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
       style={{
         aspectRatio: aspect.replace(":", "/"),
         position: "relative",
         overflow: "hidden",
         background: "#000",
         borderRadius: 8,
+        touchAction: "none",
       }}
     >
       {source && (
         <video
           ref={videoRef}
-          src={source.proxy_path}
+          src={`/files/proxy/${source.id}.mp4`}
+          playsInline
+          muted
+          preload="auto"
           style={{
             width: "100%",
             height: "100%",

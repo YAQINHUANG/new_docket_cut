@@ -78,6 +78,7 @@ func StripArgs(in, outPattern string, cols, rows, thumbW int, everySec float64) 
 		"-y", "-hide_banner", "-i", in,
 		"-vf", fmt.Sprintf("fps=1/%s,scale=%d:-1,tile=%dx%d", trimNum(everySec), thumbW, cols, rows),
 		"-q:v", "4",
+		"-start_number", "0", // 从 strip_000.jpg 开始，与前端 sheet 索引(0基)对齐
 		outPattern,
 	}
 }

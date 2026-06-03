@@ -223,6 +223,7 @@ func (s *server) processImport(src *store.Source, path, hash string, pid int64) 
 
 	// 4. generate strips
 	stripDir := filepath.Join(s.d.DataDir, "strip", strconv.FormatInt(src.ID, 10))
+	ensureDir(stripDir) // ffmpeg 不会自动建目录，必须先创建否则条带生成失败
 	if err := media.Run(ctx, s.d.FFmpegBin, media.StripArgs(proxy720, filepath.Join(stripDir, "strip_%03d.jpg"), 10, 10, 160, 1.0)); err != nil {
 		log.Printf("strips failed for source %d: %v", src.ID, err)
 	} else {
@@ -427,13 +428,14 @@ func (s *server) frameHandler(c *gin.Context) {
 
 func (s *server) stripHandler(c *gin.Context) {
 	sid := pathIDFromParam(c, "sid")
-	n := c.Param("n")
+	n := strings.TrimPrefix(c.Param("n"), "/") // *n 通配带前导斜杠
 	src, _ := s.d.Store.GetSource(sid)
 	if src == nil || src.StripDir == "" {
 		c.JSON(http.StatusNotFound, gin.H{"error": "strips not available"})
 		return
 	}
-	c.File(filepath.Join(src.StripDir, "strip_"+n))
+	// 只取文件名，防路径逃逸；前端传完整文件名(如 strip_000.jpg)
+	c.File(filepath.Join(src.StripDir, filepath.Base(n)))
 }
 
 func (s *server) wsProgressHandler(c *gin.Context) {

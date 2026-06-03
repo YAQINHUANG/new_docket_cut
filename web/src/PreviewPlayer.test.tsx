@@ -106,4 +106,43 @@ describe("PreviewPlayer", () => {
     fireEvent.click(screen.getByRole("button", { name: /fullscreen/i }));
     expect(fs).toHaveBeenCalled();
   });
+
+  it("uses /files/proxy/{id}.mp4 backend route as video src for active clip's source", () => {
+    const { container } = render(<PreviewPlayer {...baseProps} currentFrame={0} />);
+    const video = container.querySelector("video");
+    // currentFrame=0 falls in clip 1 (source 10) → must hit the real backend route
+    expect(video?.getAttribute("src")).toBe("/files/proxy/10.mp4");
+  });
+
+  it("sets playsInline so iOS Safari plays inline instead of forcing fullscreen", () => {
+    const { container } = render(<PreviewPlayer {...baseProps} currentFrame={0} />);
+    const video = container.querySelector("video");
+    expect(video?.hasAttribute("playsinline")).toBe(true);
+  });
+
+  it("single-finger pan in preview area calls onTransformChange with applyPan", () => {
+    const onTransformChange = vi.fn();
+    const { container } = render(
+      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} />,
+    );
+    const preview = container.firstChild as HTMLElement;
+    fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(preview, { pointerId: 1, clientX: 110, clientY: 105 });
+    expect(onTransformChange).toHaveBeenCalled();
+    fireEvent.pointerUp(preview, { pointerId: 1, clientX: 110, clientY: 105 });
+  });
+
+  it("two-finger pinch in preview area calls onTransformChange with applyScale", () => {
+    const onTransformChange = vi.fn();
+    const { container } = render(
+      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} />,
+    );
+    const preview = container.firstChild as HTMLElement;
+    fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerDown(preview, { pointerId: 2, clientX: 200, clientY: 100 });
+    fireEvent.pointerMove(preview, { pointerId: 2, clientX: 300, clientY: 100 });
+    expect(onTransformChange).toHaveBeenCalled();
+    fireEvent.pointerUp(preview, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerUp(preview, { pointerId: 2, clientX: 300, clientY: 100 });
+  });
 });

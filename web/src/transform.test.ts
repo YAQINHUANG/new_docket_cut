@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { cssTransform, timecode, fitScale } from "./transform";
+import { cssTransform, timecode, fitScale, applyPan, applyScale } from "./transform";
 
 describe("transform", () => {
   it("timecode floors seconds", () => {
@@ -23,5 +23,18 @@ describe("transform", () => {
     });
     expect(s).toContain("rotate(90deg)");
     expect(s).toContain("scale(-2");
+  });
+  it("applyPan 把 dx/dy 比例叠加到 tx/ty，其余不变", () => {
+    const t = { tx: 0.1, ty: 0.1, scale: 1, rotation: 0, flip_h: false, flip_v: false };
+    const r = applyPan(t, 0.05, -0.2);
+    expect(r.tx).toBeCloseTo(0.15);
+    expect(r.ty).toBeCloseTo(-0.1);
+    expect(r.scale).toBe(1);
+  });
+  it("applyScale 在起始缩放上乘比例并钳到 [min,max]", () => {
+    const t = { tx: 0, ty: 0, scale: 2, rotation: 0, flip_h: false, flip_v: false };
+    expect(applyScale(t, 2, 1.5).scale).toBeCloseTo(3);
+    expect(applyScale(t, 2, 100, 0.1, 10).scale).toBe(10); // 上限
+    expect(applyScale(t, 2, 0.001, 0.1, 10).scale).toBe(0.1); // 下限
   });
 });
