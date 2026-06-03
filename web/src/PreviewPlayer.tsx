@@ -1,18 +1,18 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import type { Clip, Source } from "./api";
 import type { Transform } from "./transform";
-import { cssTransform, timecode, applyPan, applyScale } from "./transform";
-import { clipAtFrame, totalFrames, clipStarts } from "./timelineMath";
+import { cssTransform, applyPan, applyScale } from "./transform";
+import { clipAtSec, totalSec, clipStartsSec, rulerLabelSec } from "./timelineMath";
 
 const GEAR_STEPS = [1, 5, 10, 30, 60];
 
 export function PreviewPlayer({
   clips,
   sources,
-  currentFrame,
+  currentSec,
   fps,
   aspect,
-  onSeek,
+  onSeekSec,
   transform,
   playing,
   onPlayingChange,
@@ -20,10 +20,10 @@ export function PreviewPlayer({
 }: {
   clips: Clip[];
   sources: Source[];
-  currentFrame: number;
+  currentSec: number;
   fps: number;
   aspect: string;
-  onSeek: (frame: number) => void;
+  onSeekSec: (sec: number) => void;
   transform: Transform;
   playing: boolean;
   onPlayingChange: (p: boolean) => void;
@@ -33,33 +33,35 @@ export function PreviewPlayer({
   const containerRef = useRef<HTMLDivElement>(null);
   const [gear, setGear] = useState(1);
   const [speed, setSpeed] = useState(1);
-  const frameRef = useRef(currentFrame);
-  const onSeekRef = useRef(onSeek);
+  const secRef = useRef(currentSec);
+  const onSeekSecRef = useRef(onSeekSec);
   const onPlayingChangeRef = useRef(onPlayingChange);
-  frameRef.current = currentFrame;
-  onSeekRef.current = onSeek;
+  secRef.current = currentSec;
+  onSeekSecRef.current = onSeekSec;
   onPlayingChangeRef.current = onPlayingChange;
 
-  const clip = clipAtFrame(clips, currentFrame);
+  const clip = clipAtSec(clips, sources, currentSec);
   const source = clip ? sources.find((s) => s.id === clip.source_id) : null;
-  const total = totalFrames(clips);
+  const total = totalSec(clips, sources);
   const effectiveFps = fps > 0 ? fps : 30;
+  const clipFps = source?.fps && source.fps >= 1 ? source.fps : effectiveFps;
 
-  // 把中线帧映射到当前片段在源视频内的帧位置
-  const starts = clipStarts(clips);
+  // 把中线秒映射到当前片段在源视频内的秒位置
+  const starts = clipStartsSec(clips, sources);
   const clipIdx = clip ? clips.findIndex((c) => c.id === clip.id) : -1;
-  const clipStartOnTimeline = clipIdx >= 0 ? starts[clipIdx] : 0;
-  const srcFrame = clip ? clip.in_frame + (currentFrame - clipStartOnTimeline) : 0;
+  const clipStartSec = clipIdx >= 0 ? starts[clipIdx] : 0;
+  const srcSec = clip ? clip.in_frame / clipFps + (currentSec - clipStartSec) : 0;
+  const srcFrame = Math.round(srcSec * clipFps); // 当前片段真实源帧(用于显示)
 
   // 拖动定位时（未播放）把代理视频 seek 到中线所在帧，让预览实时显示当前画面
   useEffect(() => {
     const v = videoRef.current;
     if (!v || !clip || playing) return;
-    const t = srcFrame / effectiveFps;
+    const t = srcSec;
     if (Number.isFinite(t) && Math.abs(v.currentTime - t) > 0.04) {
       try { v.currentTime = t; } catch { /* jsdom/no-op */ }
     }
-  }, [srcFrame, clip?.id, playing, effectiveFps]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [srcSec, clip?.id, playing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 跨片段/换源时：把视频 seek 到该片段在源内的帧并续播。
   // 修复排序后播放到换源片段画面冻住（bug2）：换 src 后浏览器会暂停，需重新 seek + play。
@@ -67,7 +69,7 @@ export function PreviewPlayer({
     const v = videoRef.current;
     if (!v || !clip) return;
     const seekResume = () => {
-      const t = srcFrame / effectiveFps;
+      const t = srcSec;
       if (Number.isFinite(t)) { try { v.currentTime = t; } catch { /* no-op */ } }
       if (playing) v.play().catch(() => {});
     };
@@ -85,9 +87,9 @@ export function PreviewPlayer({
     if (!playing) return;
     const intervalMs = 1000 / (effectiveFps * speed);
     const id = window.setInterval(() => {
-      const next = frameRef.current + 1;
+      const next = secRef.current + 1 / effectiveFps; // 每 tick 推进一帧对应的秒
       if (next < total) {
-        onSeekRef.current(next);
+        onSeekSecRef.current(next);
       } else {
         onPlayingChangeRef.current(false);
       }
@@ -118,10 +120,10 @@ export function PreviewPlayer({
 
   const handleStep = useCallback(
     (dir: number) => {
-      const newFrame = currentFrame + dir * gear;
-      onSeek(Math.max(0, Math.min(total - 1, newFrame)));
+      const newSec = currentSec + (dir * gear) / effectiveFps; // gear 帧 → 秒
+      onSeekSec(Math.max(0, Math.min(total, newSec)));
     },
-    [currentFrame, gear, onSeek, total],
+    [currentSec, gear, onSeekSec, total, effectiveFps],
   );
 
   const cycleGear = useCallback(() => {
@@ -237,7 +239,7 @@ export function PreviewPlayer({
           fontFamily: "monospace",
         }}
       >
-        {timecode(currentFrame, effectiveFps)} / {timecode(total, effectiveFps)}
+        {rulerLabelSec(currentSec)} (#{srcFrame}) / {rulerLabelSec(total)}
       </div>
 
       {/* Controls */}
