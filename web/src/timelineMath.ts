@@ -1,4 +1,4 @@
-import type { Clip } from "./api";
+import type { Clip, Source } from "./api";
 
 export const frameToX = (frame: number, pxPerFrame: number, scrollFrame: number) =>
   (frame - scrollFrame) * pxPerFrame;
@@ -152,4 +152,84 @@ export function stripTileIndex(sec: number, cols = 10, rows = 10): { sheet: numb
   const perSheet = cols * rows;
   const g = Math.max(0, Math.floor(sec));
   return { sheet: Math.floor(g / perSheet), col: (g % perSheet) % cols, row: Math.floor((g % perSheet) / cols) };
+}
+
+// ============================================================================
+// 秒基准时间线（混合 fps）：x 轴单位为秒。每段时间线时长 = (out-in)/源fps 秒，
+// 使各片段宽度与时长成正比，不随源 fps 失真。
+// ============================================================================
+
+const fpsOf = (sources: Source[], sourceId: number): number => {
+  const f = sources.find((s) => s.id === sourceId)?.fps;
+  return f && f >= 1 ? f : 30; // 无效 fps 回退 30
+};
+
+// 单段在时间线上的时长(秒)。
+export function clipDurSec(clip: Clip, sources: Source[]): number {
+  return (clip.out_frame - clip.in_frame) / fpsOf(sources, clip.source_id);
+}
+// 各段起点(秒)累计。
+export function clipStartsSec(clips: Clip[], sources: Source[]): number[] {
+  const starts: number[] = [];
+  let t = 0;
+  for (const c of clips) { starts.push(t); t += clipDurSec(c, sources); }
+  return starts;
+}
+// 时间线总时长(秒)。
+export function totalSec(clips: Clip[], sources: Source[]): number {
+  return clips.reduce((s, c) => s + clipDurSec(c, sources), 0);
+}
+// 按秒定位所在片段（超过末尾返回最后一段）。
+export function clipAtSec(clips: Clip[], sources: Source[], sec: number): Clip | null {
+  let t = 0;
+  for (const c of clips) {
+    const d = clipDurSec(c, sources);
+    if (sec >= t && sec < t + d) return c;
+    t += d;
+  }
+  return clips.length ? clips[clips.length - 1] : null;
+}
+// 秒 ↔ 像素（秒为连续量，不取整）。
+export const secToX = (sec: number, pxPerSec: number, scrollSec: number) => (sec - scrollSec) * pxPerSec;
+export const xToSec = (x: number, pxPerSec: number, scrollSec: number) => x / pxPerSec + scrollSec;
+// 单指拖动：向左拖(dx<0) → scrollSec 增大；允许负值把左侧内容移到中线。
+export function dragScrollSec(startScrollSec: number, dxPixels: number, pxPerSec: number): number {
+  return startScrollSec - dxPixels / pxPerSec;
+}
+// 缩放锚定：以中线秒为锚，缩放前后保持中线对应的秒不变。
+export function zoomAnchorScrollSec(startScrollSec: number, halfWidthPx: number, startPxPerSec: number, newPxPerSec: number): number {
+  const centerSec = startScrollSec + halfWidthPx / startPxPerSec;
+  return centerSec - halfWidthPx / newPxPerSec;
+}
+// 刻度尺标签：时间格式（≥1h 用 HH:MM:SS，否则 MM:SS），与 fps 无关。
+export function rulerLabelSec(sec: number): string {
+  const p = (n: number) => String(Math.floor(Math.abs(n))).padStart(2, "0");
+  const total = Math.max(0, Math.floor(sec));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return h > 0 ? `${p(h)}:${p(m)}:${p(s)}` : `${p(m)}:${p(s)}`;
+}
+// 刻度尺步长(秒)：选第一个使刻度间距 >= minLabelPx 的整齐秒步长，避免标签重叠。
+export function rulerStepSec(pxPerSec: number, minLabelPx = 48): number {
+  if (pxPerSec <= 0) return 1;
+  const cands = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200, 21600, 43200];
+  for (const c of cands) { if (c * pxPerSec >= minLabelPx) return c; }
+  return cands[cands.length - 1];
+}
+// 秒吸附：阈值内吸到最近目标。
+export function snapSec(sec: number, targets: number[], thresholdSec: number): number {
+  let best = sec, bestD = thresholdSec + 1;
+  for (const t of targets) {
+    const d = Math.abs(t - sec);
+    if (d <= thresholdSec && d < bestD) { best = t; bestD = d; }
+  }
+  return best;
+}
+// 移动片段后，按(移动后的)顺序计算 scrollSec，使目标片段内同一相对秒落回中线。
+export function scrollSecForOffset(clips: Clip[], sources: Source[], clipId: number, offsetWithinClipSec: number, centerOffsetSec: number): number {
+  const idx = clips.findIndex((c) => c.id === clipId);
+  if (idx < 0) return 0;
+  const start = clipStartsSec(clips, sources)[idx];
+  return Math.max(0, start + offsetWithinClipSec - centerOffsetSec);
 }

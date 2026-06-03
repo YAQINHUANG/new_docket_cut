@@ -2,6 +2,9 @@ import { describe, it, expect } from "vitest";
 import { frameToX, xToFrame, clipAtFrame, snapFrame, clipStarts, totalFrames, boundaries,
   dragScrollFrame, pinchZoom, zoomAnchorScroll, stripTileIndex, rulerLabel,
   rulerStepFrames, thumbSlots, scrollFrameForOffset } from "./timelineMath";
+import { clipDurSec, clipStartsSec, totalSec, clipAtSec, secToX, xToSec,
+  dragScrollSec, zoomAnchorScrollSec, rulerLabelSec, rulerStepSec, snapSec,
+  scrollSecForOffset } from "./timelineMath";
 
 const clips = [
   { id: 1, source_id: 10, in_frame: 0, out_frame: 100, sort_order: 0 },
@@ -109,5 +112,67 @@ describe("timelineMath", () => {
     expect(stripTileIndex(100)).toEqual({ sheet: 1, col: 0, row: 0 });
     expect(stripTileIndex(105)).toEqual({ sheet: 1, col: 5, row: 0 });
     expect(stripTileIndex(-3)).toEqual({ sheet: 0, col: 0, row: 0 }); // 负数钳到0
+  });
+});
+
+// 秒基准时间线（混合 fps）：每段跨度 = (out-in)/源fps 秒
+const secClips = [
+  { id: 1, source_id: 10, in_frame: 0, out_frame: 240, sort_order: 0 }, // 24fps → 10s
+  { id: 2, source_id: 11, in_frame: 0, out_frame: 360, sort_order: 1 }, // 60fps → 6s
+];
+const secSources = [
+  { id: 10, status: "ready", proxy_path: "", duration_sec: 10, path: "", fps: 24 },
+  { id: 11, status: "ready", proxy_path: "", duration_sec: 6, path: "", fps: 60 },
+];
+
+describe("timelineMath 秒基准", () => {
+  it("clipDurSec: 按源 fps 把帧长换算为秒，无效 fps 回退 30", () => {
+    expect(clipDurSec(secClips[0], secSources)).toBeCloseTo(10);
+    expect(clipDurSec(secClips[1], secSources)).toBeCloseTo(6);
+    // 源缺失/无 fps → 回退 30：300/30=10
+    expect(clipDurSec({ id: 9, source_id: 99, in_frame: 0, out_frame: 300, sort_order: 0 }, secSources)).toBeCloseTo(10);
+  });
+  it("clipStartsSec / totalSec: 累计秒、总秒", () => {
+    expect(clipStartsSec(secClips, secSources)).toEqual([0, 10]);
+    expect(totalSec(secClips, secSources)).toBeCloseTo(16);
+  });
+  it("clipAtSec: 按秒定位片段(混合 fps)", () => {
+    expect(clipAtSec(secClips, secSources, 0)?.id).toBe(1);
+    expect(clipAtSec(secClips, secSources, 9.9)?.id).toBe(1);
+    expect(clipAtSec(secClips, secSources, 10)?.id).toBe(2);
+    expect(clipAtSec(secClips, secSources, 15.9)?.id).toBe(2);
+  });
+  it("secToX / xToSec 互逆(秒不取整)", () => {
+    expect(secToX(10, 20, 0)).toBe(200);
+    expect(secToX(10, 20, 5)).toBe(100);
+    expect(xToSec(200, 20, 0)).toBeCloseTo(10);
+    expect(xToSec(100, 20, 5)).toBeCloseTo(10);
+  });
+  it("dragScrollSec: 拖动换算到秒(允许负)", () => {
+    expect(dragScrollSec(0, -80, 20)).toBeCloseTo(4);
+    expect(dragScrollSec(0, 80, 20)).toBeCloseTo(-4);
+    expect(dragScrollSec(10, 200, 20)).toBeCloseTo(0);
+  });
+  it("zoomAnchorScrollSec: 缩放保持中线秒不变", () => {
+    expect(zoomAnchorScrollSec(0, 195, 20, 40)).toBeCloseTo(4.875);
+  });
+  it("rulerLabelSec: 时间格式 MM:SS / HH:MM:SS", () => {
+    expect(rulerLabelSec(0)).toBe("00:00");
+    expect(rulerLabelSec(95)).toBe("01:35");
+    expect(rulerLabelSec(3725)).toBe("01:02:05");
+  });
+  it("rulerStepSec: 选出使间距>=minLabelPx 的整齐秒步长", () => {
+    expect(rulerStepSec(50, 48)).toBe(1);
+    expect(rulerStepSec(10, 48)).toBe(5);
+    expect(rulerStepSec(0)).toBe(1);
+  });
+  it("snapSec: 阈值内吸附", () => {
+    expect(snapSec(9.9, [0, 10, 16], 0.2)).toBeCloseTo(10);
+    expect(snapSec(9.0, [0, 10, 16], 0.2)).toBeCloseTo(9);
+  });
+  it("scrollSecForOffset: 移动后让目标片段内同一相对秒落回中线", () => {
+    // clip2 起点 10s，组内偏移 2s，中线偏移 4.875s → 10+2-4.875=7.125
+    expect(scrollSecForOffset(secClips, secSources, 2, 2, 4.875)).toBeCloseTo(7.125);
+    expect(scrollSecForOffset(secClips, secSources, 999, 2, 4.875)).toBe(0);
   });
 });
