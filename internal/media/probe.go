@@ -18,6 +18,7 @@ type Meta struct {
 	Fps         float64
 	Rotation    int
 	IsHDR       bool
+	HasAudio    bool
 	DurationSec float64
 }
 
@@ -62,6 +63,11 @@ func parseProbe(b []byte) (Meta, error) {
 		return Meta{}, err
 	}
 	var m Meta
+	for _, s := range p.Streams {
+		if s.CodecType == "audio" {
+			m.HasAudio = true
+		}
+	}
 	for _, s := range p.Streams {
 		if s.CodecType != "video" {
 			continue

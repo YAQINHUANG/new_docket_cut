@@ -1,8 +1,9 @@
 import { useEffect, useState, useRef, useCallback } from "react";
 import type { Source, Clip } from "./api";
-import { listSources, listClips, importSource, appendClip, startExport, exportStatus,
+import { listSources, listClips, importSource, appendClip,
   splitClip, deleteClip, mergeNext, duplicateClip, moveClip, undo, redo,
   setTransform as apiSetTransform, setAspect as apiSetAspect, copyAttrs, replaceSource, getProject } from "./api";
+import { ExportPage } from "./ExportPage";
 import type { Transform } from "./transform";
 import { fitScale } from "./transform";
 import { PreviewPlayer } from "./PreviewPlayer";
@@ -16,8 +17,6 @@ import { clipAtFrame, clipStarts } from "./timelineMath";
 export function EditorPage({ projectId, onBack }: { projectId: number; onBack: () => void }) {
   const [sources, setSources] = useState<Source[]>([]);
   const [clips, setClips] = useState<Clip[]>([]);
-  const [exportFile, setExportFile] = useState("");
-  const [exporting, setExporting] = useState(false);
   const [pxPerFrame, setPxPerFrame] = useState(2);
   const [scrollFrame, setScrollFrame] = useState(0);
   const [canUndo, setCanUndo] = useState(false);
@@ -100,16 +99,6 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       loadedClipId.current = currentClip.id;
     }
   }, [currentClip?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  async function doExport() {
-    setExporting(true); setExportFile("");
-    await startExport(projectId);
-    const poll = setInterval(async () => {
-      const st = await exportStatus(projectId);
-      if (st.status === "done" && st.file) { setExportFile(st.file); setExporting(false); clearInterval(poll); }
-      if (st.status === "failed") { setExporting(false); clearInterval(poll); }
-    }, 1500);
-  }
 
   async function handleSplit() {
     if (!currentClip) return;
@@ -352,8 +341,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       </div>
 
       <div style={{ height: 12 }} />
-      <button disabled={clips.length === 0 || exporting} onClick={doExport}>{exporting ? "导出中…" : "导出"}</button>
-      {exportFile && <video src={exportFile} controls style={{ width: "100%", marginTop: 8, background: "#000" }} />}
+      <ExportPage projectId={projectId} canExport={clips.length > 0} />
     </div>
   );
 }

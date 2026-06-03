@@ -1,0 +1,50 @@
+import { render, fireEvent, screen, waitFor } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { ExportPage } from "./ExportPage";
+import * as api from "./api";
+
+vi.mock("./api", async (orig) => {
+  const actual = await orig<typeof import("./api")>();
+  return {
+    ...actual,
+    startExportV2: vi.fn(() => Promise.resolve({ status: "running", export_id: 1 })),
+    exportStatus: vi.fn(() => Promise.resolve({ status: "running" })),
+    listExports: vi.fn(() => Promise.resolve([])),
+  };
+});
+
+describe("ExportPage", () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+
+  it("renders parameter controls", () => {
+    render(<ExportPage projectId={5} canExport={true} />);
+    expect(screen.getByLabelText("分辨率")).toBeTruthy();
+    expect(screen.getByLabelText("帧率")).toBeTruthy();
+    expect(screen.getByLabelText("编码")).toBeTruthy();
+  });
+
+  it("启动导出时按所选参数调用 startExportV2", async () => {
+    render(<ExportPage projectId={5} canExport={true} />);
+    fireEvent.change(screen.getByLabelText("分辨率"), { target: { value: "4k" } });
+    fireEvent.change(screen.getByLabelText("帧率"), { target: { value: "60" } });
+    fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+    await waitFor(() => expect(api.startExportV2).toHaveBeenCalled());
+    const call = (api.startExportV2 as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(call[0]).toBe(5);
+    expect(call[1]).toMatchObject({ resolution: "4k", fps: 60, vcodec: "h264_qsv" });
+  });
+
+  it("导出按钮在无片段时禁用", () => {
+    render(<ExportPage projectId={5} canExport={false} />);
+    expect((screen.getByRole("button", { name: /开始导出/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("startExportV2 失败时显示重试与降参重试", async () => {
+    (api.startExportV2 as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("boom"));
+    render(<ExportPage projectId={5} canExport={true} />);
+    fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+    await waitFor(() => expect(screen.getByText("导出失败")).toBeTruthy());
+    expect(screen.getByRole("button", { name: /^重试$/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /降参重试/ })).toBeTruthy();
+  });
+});

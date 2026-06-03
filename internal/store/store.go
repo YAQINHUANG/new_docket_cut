@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -44,6 +45,15 @@ type SourceMeta struct {
 	IsHDR                bool
 	DurationSec          float64
 	Proxy720, Proxy480, StripDir, Status string
+}
+
+type Export struct {
+	ID        int64  `json:"id"`
+	ProjectID int64  `json:"project_id"`
+	File      string `json:"file"`
+	Params    string `json:"params"`
+	CreatedAt string `json:"created_at"`
+	Status    string `json:"status"`
 }
 
 type Clip struct {
@@ -111,6 +121,7 @@ func Open(path string) (*Store, error) {
 		st.ensureColumn("sources", c[0], c[1])
 	}
 	st.db.Exec(`CREATE TABLE IF NOT EXISTS snaps(project_id INTEGER, stack TEXT, seq INTEGER, json TEXT)`)
+	st.db.Exec(`CREATE TABLE IF NOT EXISTS exports(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, file TEXT, params TEXT, created_at TEXT, status TEXT)`)
 	st.ensureColumn("projects", "version", "INTEGER NOT NULL DEFAULT 0")
 	for _, c := range [][2]string{
 		{"tx", "REAL NOT NULL DEFAULT 0"},
@@ -355,6 +366,64 @@ func (s *Store) ReplaceClips(projectID int64, clips []ClipInput) error {
 	}
 	tx.Exec("UPDATE projects SET version=COALESCE(version,0)+1 WHERE id=?", projectID)
 	return tx.Commit()
+}
+
+// ---- 已导出记录 ----
+
+func (s *Store) CreateExport(projectID int64, file, params, status string) (*Export, error) {
+	now := time.Now().UTC().Format(time.RFC3339)
+	r, err := s.db.Exec("INSERT INTO exports(project_id,file,params,created_at,status) VALUES(?,?,?,?,?)",
+		projectID, file, params, now, status)
+	if err != nil {
+		return nil, err
+	}
+	id, _ := r.LastInsertId()
+	return &Export{ID: id, ProjectID: projectID, File: file, Params: params, CreatedAt: now, Status: status}, nil
+}
+
+func (s *Store) ListExports(projectID int64) ([]Export, error) {
+	rows, err := s.db.Query("SELECT id,project_id,file,params,created_at,status FROM exports WHERE project_id=? ORDER BY id DESC", projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Export
+	for rows.Next() {
+		var e Export
+		if err := rows.Scan(&e.ID, &e.ProjectID, &e.File, &e.Params, &e.CreatedAt, &e.Status); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetExport(id int64) (*Export, error) {
+	var e Export
+	err := s.db.QueryRow("SELECT id,project_id,file,params,created_at,status FROM exports WHERE id=?", id).
+		Scan(&e.ID, &e.ProjectID, &e.File, &e.Params, &e.CreatedAt, &e.Status)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &e, nil
+}
+
+func (s *Store) UpdateExport(id int64, file, status string) error {
+	_, err := s.db.Exec("UPDATE exports SET file=?,status=? WHERE id=?", file, status, id)
+	return err
+}
+
+func (s *Store) DeleteExport(id int64) error {
+	_, err := s.db.Exec("DELETE FROM exports WHERE id=?", id)
+	return err
+}
+
+func (s *Store) DeleteAllExports(projectID int64) error {
+	_, err := s.db.Exec("DELETE FROM exports WHERE project_id=?", projectID)
+	return err
 }
 
 func (s *Store) ClipsCount(projectID int64) int {

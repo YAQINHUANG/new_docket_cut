@@ -146,6 +146,38 @@ func TestReplaceClipsSplitAndDeleteSemantics(t *testing.T) {
 	}
 }
 
+func TestExportsRecordCRUD(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	e1, err := s.CreateExport(p.ID, "/files/export/1.mp4", `{"resolution":"1080p"}`, "done")
+	if err != nil || e1.ID == 0 {
+		t.Fatalf("create export: %v %+v", err, e1)
+	}
+	s.CreateExport(p.ID, "/files/export/2.mp4", `{"resolution":"4k"}`, "done")
+	list, _ := s.ListExports(p.ID)
+	if len(list) != 2 {
+		t.Fatalf("want 2 exports, got %d", len(list))
+	}
+	got, _ := s.GetExport(e1.ID)
+	if got == nil || got.File != "/files/export/1.mp4" || got.Status != "done" {
+		t.Fatalf("get export: %+v", got)
+	}
+	if err := s.DeleteExport(e1.ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	list, _ = s.ListExports(p.ID)
+	if len(list) != 1 {
+		t.Fatalf("after delete want 1, got %d", len(list))
+	}
+	if err := s.DeleteAllExports(p.ID); err != nil {
+		t.Fatalf("delete all: %v", err)
+	}
+	list, _ = s.ListExports(p.ID)
+	if len(list) != 0 {
+		t.Fatalf("after delete-all want 0, got %d", len(list))
+	}
+}
+
 func TestClipTransformPersist(t *testing.T) {
 	s := newTestStore(t)
 	p, _ := s.CreateProject("P")

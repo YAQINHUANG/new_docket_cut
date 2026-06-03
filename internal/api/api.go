@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -80,6 +81,9 @@ func New(d Deps) http.Handler {
 	authed.POST("/projects/:id/redo", s.redoHandler)
 	authed.POST("/projects/:id/export", s.export)
 	authed.GET("/projects/:id/export", s.exportStatus)
+	authed.GET("/projects/:id/exports", s.listExportsHandler)
+	authed.DELETE("/projects/:id/exports", s.deleteAllExportsHandler)
+	authed.DELETE("/exports/:eid", s.deleteExportHandler)
 	authed.GET("/browse", s.browseHandler)
 	authed.GET("/projects/:id/sources/:sid/frame", s.frameHandler)
 	authed.GET("/projects/:id/sources/:sid/strip/*n", s.stripHandler)
@@ -295,39 +299,199 @@ func (s *server) listClips(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"clips": list})
 }
 
+// export 从源按时间裁剪并应用每片段变换，拼接原音，按参数编码导出成片。
+// 失败自动重试 3 次（指数退避）。导出记录持久化到 exports 表。
 func (s *server) export(c *gin.Context) {
 	pid := pathID(c)
+	var body struct {
+		Resolution string `json:"resolution"` // 720p|1080p|4k
+		Fps        int    `json:"fps"`
+		Bitrate    string `json:"bitrate"`
+		VCodec     string `json:"vcodec"`
+	}
+	c.BindJSON(&body)
+	if c.Query("downscale") == "1080" {
+		body.Resolution = "1080p" // 手动降参重试
+	}
+
 	clips, _ := s.d.Store.ListClips(pid)
 	if len(clips) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "no clips"})
 		return
 	}
-	var ec []media.ExportClip
+	proj, _ := s.d.Store.GetProject(pid)
+	aspect := "16:9"
+	if proj != nil && proj.AspectRatio != "" {
+		aspect = proj.AspectRatio
+	}
+	shortSide := resolutionShortSide(body.Resolution)
+	outW, outH := outputDims(aspect, shortSide)
+	fps := body.Fps
+	if fps <= 0 {
+		fps = s.d.FPS
+	}
+	bitrate := body.Bitrate
+	if bitrate == "" {
+		bitrate = defaultBitrate(shortSide)
+	}
+	vcodec := body.VCodec
+	if vcodec == "" {
+		vcodec = media.VideoCodec
+		if shortSide >= 2160 && vcodec == "h264_qsv" {
+			vcodec = "hevc_qsv" // 4K 默认 H.265
+		}
+	}
+
+	probeCtx, probeCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	var ec []media.ExportClipV2
 	for _, cl := range clips {
 		src, err := s.d.Store.GetSource(cl.SourceID)
-		if err != nil || src.ProxyPath == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "source proxy missing"})
-		return
+		if err != nil || src.Path == "" {
+			probeCancel()
+			c.JSON(http.StatusBadRequest, gin.H{"error": "source missing"})
+			return
 		}
-		ec = append(ec, media.ExportClip{
-		ProxyPath: src.ProxyPath,
-		InSec:     timeline.FramesToSeconds(cl.InFrame, s.d.FPS),
-		OutSec:    timeline.FramesToSeconds(cl.OutFrame, s.d.FPS),
+		hasAudio := false
+		if meta, err := media.Probe(probeCtx, s.d.FFprobe, src.Path); err == nil {
+			hasAudio = meta.HasAudio
+		}
+		ec = append(ec, media.ExportClipV2{
+			SrcPath: src.Path, SrcW: src.Width, SrcH: src.Height,
+			InSec:   timeline.FramesToSeconds(cl.InFrame, s.d.FPS),
+			OutSec:  timeline.FramesToSeconds(cl.OutFrame, s.d.FPS),
+			TX:      cl.TX, TY: cl.TY, Scale: cl.Scale, Rotation: cl.Rotation,
+			FitMode: cl.FitMode, FlipH: cl.FlipH, FlipV: cl.FlipV, HasAudio: hasAudio,
 		})
 	}
-	out := filepath.Join(s.d.DataDir, "export", strconv.FormatInt(pid, 10)+".mp4")
+	probeCancel()
+
+	params, _ := json.Marshal(map[string]any{
+		"resolution": body.Resolution, "out_w": outW, "out_h": outH,
+		"fps": fps, "bitrate": bitrate, "vcodec": vcodec,
+	})
+	rec, err := s.d.Store.CreateExport(pid, "", string(params), "running")
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	out := filepath.Join(s.d.DataDir, "export", strconv.FormatInt(rec.ID, 10)+".mp4")
 	ensureDir(filepath.Dir(out))
+	opts := media.ExportOpts{OutW: outW, OutH: outH, Fps: fps, Bitrate: bitrate, VCodec: vcodec, Out: out}
+
 	s.setExport(pid, &expState{Status: "running"})
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 		defer cancel()
-		if err := media.Run(ctx, s.d.FFmpegBin, media.ExportArgs(ec, out)); err != nil {
-		s.setExport(pid, &expState{Status: "failed"})
-		return
+		err := media.RunWithRetry(3, func() error {
+			s.pubProgress(pid, rec.ID, "export", "running")
+			return media.Run(ctx, s.d.FFmpegBin, media.ExportArgsV2(ec, opts))
+		}, time.Sleep)
+		if err != nil {
+			s.d.Store.UpdateExport(rec.ID, "", "failed")
+			s.setExport(pid, &expState{Status: "failed"})
+			s.pubProgress(pid, rec.ID, "export", "failed")
+			return
 		}
-		s.setExport(pid, &expState{Status: "done", File: "/files/export/" + strconv.FormatInt(pid, 10) + ".mp4"})
+		file := "/files/export/" + strconv.FormatInt(rec.ID, 10) + ".mp4"
+		s.d.Store.UpdateExport(rec.ID, file, "done")
+		s.setExport(pid, &expState{Status: "done", File: file})
+		s.pubProgress(pid, rec.ID, "export", "done")
 	}()
-	c.JSON(http.StatusAccepted, gin.H{"status": "running"})
+	c.JSON(http.StatusAccepted, gin.H{"status": "running", "export_id": rec.ID})
+}
+
+// resolutionShortSide 把分辨率档位映射为输出短边像素（默认 1080）。
+func resolutionShortSide(res string) int {
+	switch strings.ToLower(res) {
+	case "720p", "720":
+		return 720
+	case "4k", "2160p", "2160":
+		return 2160
+	default:
+		return 1080
+	}
+}
+
+func defaultBitrate(shortSide int) string {
+	switch {
+	case shortSide >= 2160:
+		return "35000k"
+	case shortSide >= 1080:
+		return "8000k"
+	default:
+		return "4000k"
+	}
+}
+
+// outputDims 由宽高比(如 "9:16")与短边像素计算输出宽高（均取偶数）。
+func outputDims(aspect string, shortSide int) (int, int) {
+	a, b := 16.0, 9.0
+	if parts := strings.SplitN(aspect, ":", 2); len(parts) == 2 {
+		if x, err := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64); err == nil && x > 0 {
+			a = x
+		}
+		if y, err := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64); err == nil && y > 0 {
+			b = y
+		}
+	}
+	hi, lo := a, b
+	if b > a {
+		hi, lo = b, a
+	}
+	even := func(n int) int {
+		if n%2 != 0 {
+			n++
+		}
+		return n
+	}
+	short := even(shortSide)
+	long := even(int(math.Round(float64(shortSide) * hi / lo)))
+	if a >= b { // 横屏：宽为长边
+		return long, short
+	}
+	return short, long // 竖屏：高为长边
+}
+
+func (s *server) listExportsHandler(c *gin.Context) {
+	list, err := s.d.Store.ListExports(pathID(c))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"exports": list})
+}
+
+func (s *server) removeExportFile(file string) {
+	if file == "" {
+		return
+	}
+	rel := filepath.Clean(strings.TrimPrefix(file, "/files/"))
+	os.Remove(filepath.Join(s.d.DataDir, rel))
+}
+
+func (s *server) deleteExportHandler(c *gin.Context) {
+	eid := pathIDFromParam(c, "eid")
+	if e, _ := s.d.Store.GetExport(eid); e != nil {
+		s.removeExportFile(e.File)
+	}
+	if err := s.d.Store.DeleteExport(eid); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+func (s *server) deleteAllExportsHandler(c *gin.Context) {
+	pid := pathID(c)
+	list, _ := s.d.Store.ListExports(pid)
+	for _, e := range list {
+		s.removeExportFile(e.File)
+	}
+	if err := s.d.Store.DeleteAllExports(pid); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 func (s *server) exportStatus(c *gin.Context) {

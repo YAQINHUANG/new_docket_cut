@@ -35,6 +35,17 @@ export const redo = (pid: number) => post(`/api/projects/${pid}/redo`).then(j<an
 export const startExport = (pid: number) => post(`/api/projects/${pid}/export`);
 export const exportStatus = (pid: number) => fetch(`/api/projects/${pid}/export`).then(j<{ status: string; file?: string }>);
 
+export type ExportParams = { resolution: string; fps: number; bitrate: string; vcodec: string };
+export type ExportRecord = { id: number; project_id: number; file: string; params: string; created_at: string; status: string };
+export const startExportV2 = (pid: number, params: ExportParams, downscale?: number) =>
+  post(`/api/projects/${pid}/export${downscale ? `?downscale=${downscale}` : ""}`, params).then(j<{ status: string; export_id: number }>);
+export const listExports = (pid: number) =>
+  fetch(`/api/projects/${pid}/exports`).then(j<{ exports: ExportRecord[] }>).then((r) => r.exports ?? []);
+export const deleteExport = (eid: number) =>
+  fetch(`/api/exports/${eid}`, { method: "DELETE" }).then(j<{ ok: boolean }>);
+export const deleteAllExports = (pid: number) =>
+  fetch(`/api/projects/${pid}/exports`, { method: "DELETE" }).then(j<{ ok: boolean }>);
+
 export type BrowseEntry = { name: string; path: string; is_dir: boolean; size?: number };
 export const browse = (path: string) =>
   fetch(`/api/browse?path=${encodeURIComponent(path)}`).then(j<{ entries: BrowseEntry[] }>).then((r) => r.entries ?? []);

@@ -107,6 +107,68 @@ func findClip(clips []store.Clip, id int64) *store.Clip {
 	return nil
 }
 
+func TestOutputDims(t *testing.T) {
+	cases := []struct {
+		aspect string
+		short  int
+		w, h   int
+	}{
+		{"16:9", 1080, 1920, 1080},
+		{"9:16", 1080, 1080, 1920},
+		{"16:9", 2160, 3840, 2160},
+		{"1:1", 1080, 1080, 1080},
+		{"", 720, 1280, 720}, // 默认 16:9
+	}
+	for _, c := range cases {
+		w, h := outputDims(c.aspect, c.short)
+		if w != c.w || h != c.h {
+			t.Fatalf("outputDims(%q,%d) = %dx%d, want %dx%d", c.aspect, c.short, w, h, c.w, c.h)
+		}
+	}
+}
+
+func TestExportsManagement(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	r, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
+	json.NewDecoder(r.Body).Decode(&proj)
+
+	e1, _ := st.CreateExport(proj.ID, "/files/export/1.mp4", `{}`, "done")
+	st.CreateExport(proj.ID, "/files/export/2.mp4", `{}`, "done")
+
+	// 列表
+	r, _ = client.Get(apiURL(fmt.Sprintf("/projects/%d/exports", proj.ID)))
+	var listResp struct{ Exports []store.Export }
+	json.NewDecoder(r.Body).Decode(&listResp)
+	if len(listResp.Exports) != 2 {
+		t.Fatalf("want 2 exports, got %d", len(listResp.Exports))
+	}
+
+	// 删除单个
+	req, _ := http.NewRequest("DELETE", apiURL(fmt.Sprintf("/exports/%d", e1.ID)), nil)
+	r, _ = client.Do(req)
+	if r.StatusCode != 200 {
+		t.Fatalf("delete export want 200 got %d", r.StatusCode)
+	}
+	if list, _ := st.ListExports(proj.ID); len(list) != 1 {
+		t.Fatalf("after delete want 1, got %d", len(list))
+	}
+
+	// 全删
+	req, _ = http.NewRequest("DELETE", apiURL(fmt.Sprintf("/projects/%d/exports", proj.ID)), nil)
+	r, _ = client.Do(req)
+	if r.StatusCode != 200 {
+		t.Fatalf("delete-all want 200 got %d", r.StatusCode)
+	}
+	if list, _ := st.ListExports(proj.ID); len(list) != 0 {
+		t.Fatalf("after delete-all want 0, got %d", len(list))
+	}
+}
+
 // bug3 回归：transform 自动保存后，前端持有的 clip ID 不应失效。
 // 旧实现 ReplaceClips 删重建会改 ID，导致随后 split/delete/duplicate 报 "clip not found"(400)。
 func TestEditAfterTransformKeepsClipIDs(t *testing.T) {
