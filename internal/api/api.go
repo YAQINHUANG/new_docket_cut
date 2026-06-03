@@ -71,6 +71,7 @@ func New(d Deps) http.Handler {
 	authed.POST("/projects/:id/clips/:cid/delete", s.deleteHandler)
 	authed.POST("/projects/:id/clips/:cid/trim", s.trimHandler)
 	authed.POST("/projects/:id/clips/:cid/move", s.moveHandler)
+	authed.POST("/projects/:id/clips/:cid/move-dir", s.moveDirHandler)
 	authed.POST("/projects/:id/clips/:cid/merge-next", s.mergeHandler)
 	authed.POST("/projects/:id/clips/:cid/duplicate", s.duplicateHandler)
 	authed.POST("/projects/:id/clips/paste", s.pasteHandler)
@@ -804,6 +805,24 @@ func (s *server) moveHandler(c *gin.Context) {
 	c.JSON(200, gin.H{"clips": clips})
 }
 
+// moveDirHandler 按方向移动未分组片段，相邻视频组会被整体跨越(bug6)。
+func (s *server) moveDirHandler(c *gin.Context) {
+	pid := pathID(c)
+	cid := pathIDFromParam(c, "cid")
+	var body struct {
+		Dir int `json:"dir"`
+	}
+	c.BindJSON(&body)
+	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		return timeline.MoveClipDir(tcs, cid, body.Dir)
+	})
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"clips": clips})
+}
+
 func (s *server) mergeHandler(c *gin.Context) {
 	pid := pathID(c)
 	cid := pathIDFromParam(c, "cid")
@@ -849,8 +868,15 @@ func (s *server) pasteHandler(c *gin.Context) {
 		}
 		sid = src.ID
 	}
+	outFrame := body.OutFrame
+	if outFrame <= 0 {
+		// out_frame<=0 表示取源全时长，由后端按统一 fps 计算(bug5)，避免前端硬编码 fps 估算偏差。
+		if src, err := s.d.Store.GetSource(sid); err == nil {
+			outFrame = timeline.SecondsToFrames(src.DurationSec, s.d.FPS)
+		}
+	}
 	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-		return timeline.InsertAfter(tcs, body.AfterClipID, timeline.TClip{SourceID: sid, In: body.InFrame, Out: body.OutFrame})
+		return timeline.InsertAfter(tcs, body.AfterClipID, timeline.TClip{SourceID: sid, In: body.InFrame, Out: outFrame})
 	})
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})

@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef, useCallback } from "react";
 import type { Source, Clip } from "./api";
 import { listSources, listClips, importSource, appendClip,
-  splitClip, deleteClip, mergeNext, duplicateClip, moveClip, undo, redo,
+  splitClip, deleteClip, mergeNext, duplicateClip, moveClipDir, undo, redo,
   newGroup, joinGroup, leaveGroup, deleteGroup, duplicateGroup, moveGroup, dissolveGroup,
   setTransform as apiSetTransform, setAspect as apiSetAspect, copyAttrs, replaceSource, getProject } from "./api";
 import { ExportPage } from "./ExportPage";
@@ -14,7 +14,7 @@ import { SourceLibrary } from "./SourceLibrary";
 import { Timeline } from "./Timeline";
 import { ClipToolbar } from "./ClipToolbar";
 import { GroupToolbar } from "./GroupToolbar";
-import { clipAtFrame, clipStarts } from "./timelineMath";
+import { clipAtFrame, clipStarts, scrollFrameForOffset } from "./timelineMath";
 
 export function EditorPage({ projectId, onBack }: { projectId: number; onBack: () => void }) {
   const [sources, setSources] = useState<Source[]>([]);
@@ -182,23 +182,30 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   async function handleMove(dir: -1 | 1) {
     if (!currentClip) return;
     const idx = clips.findIndex((c) => c.id === currentClip.id);
-    const toIndex = idx + dir;
-    if (idx < 0 || toIndex < 0 || toIndex >= clips.length) {
+    if (idx < 0) return;
+    if ((dir < 0 && idx === 0) || (dir > 0 && idx === clips.length - 1)) {
       setLastAction(dir < 0 ? "已在最左" : "已在最右");
       setTimeout(() => setLastAction(""), 1500);
       return;
     }
+    // 记录移动前播放头在该片段内的相对偏移，移动后保持不变(bug2)
+    const starts = clipStarts(clips);
+    const offsetWithin = centerFrame - starts[idx];
+    const centerOffset = Math.round(195 / pxPerFrame);
     await flushTransform(); // 先保存未提交的变换，避免被结构编辑覆盖
     try {
-      await moveClip(projectId, currentClip.id, toIndex);
+      // 按方向移动(整组跨越,bug6)，并用返回的新顺序计算播放头位置，杜绝陈旧 clips(bug2)
+      const res = await moveClipDir(projectId, currentClip.id, dir);
       setCanUndo(true); setCanRedo(false); setLastAction(dir < 0 ? "已左移" : "已右移");
+      const newClips = res?.clips ?? [];
+      if (newClips.length) {
+        setScrollFrame(scrollFrameForOffset(newClips, currentClip.id, offsetWithin, centerOffset));
+      }
     } catch (e) {
       setLastAction("移动失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
     }
     setTimeout(() => setLastAction(""), 2000);
     refresh();
-    // 移动后把播放头定位到该片段仍在中线
-    setScrollFrame(Math.max(0, toIndex > 0 ? clips.reduce((s, c, i) => s + (i < toIndex ? (c.out_frame - c.in_frame) : 0), 0) - Math.round(195 / pxPerFrame) : 0));
   }
   async function gNew() {
     if (!currentClip) return;
@@ -303,9 +310,17 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       </div>
       <button disabled={!currentClip || !clipboardAttrs} onClick={async () => {
         if (!currentClip || !clipboardAttrs) return;
-        setTransformState({ tx: clipboardAttrs.tx, ty: clipboardAttrs.ty, scale: clipboardAttrs.scale, rotation: clipboardAttrs.rotation, flip_h: clipboardAttrs.flip_h, flip_v: clipboardAttrs.flip_v });
+        const t = { tx: clipboardAttrs.tx, ty: clipboardAttrs.ty, scale: clipboardAttrs.scale, rotation: clipboardAttrs.rotation, flip_h: clipboardAttrs.flip_h, flip_v: clipboardAttrs.flip_v };
+        setTransformState(t);
         setFitMode(clipboardAttrs.fit_mode);
-        setLastAction("属性已粘贴");
+        // 立即持久化，不依赖 800ms 防抖，避免防抖触发前切走片段导致丢失(bug4)
+        try {
+          await apiSetTransform(projectId, currentClip.id, { ...t, fit_mode: clipboardAttrs.fit_mode });
+          setCanUndo(true);
+          setLastAction("属性已粘贴");
+        } catch {
+          setLastAction("粘贴失败");
+        }
         setTimeout(() => setLastAction(""), 2000);
       }} style={{ fontSize: 12, padding: "4px 6px" }}>粘贴属性</button>
       <GroupToolbar
@@ -416,7 +431,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       />
 
       <div style={{ height: 12 }} />
-      <ExportPage projectId={projectId} canExport={clips.length > 0} />
+      <ExportPage projectId={projectId} canExport={clips.length > 0} aspect={aspect} />
 
       {/* 导入素材 / 素材库下移到底部（不常用） */}
       <details open>
@@ -430,11 +445,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       </details>
       <SourceLibrary projectId={projectId} onAdd={async (sourceId) => {
         if (currentClip) {
-          // 加到当前选中片段后面
-          const src = sources.find(s => s.id === sourceId);
+          // 加到当前选中片段后面；out_frame=0 让后端按源全时长统一计算，避免前端硬编码 fps 偏差(bug5)
           await fetch(`/api/projects/${projectId}/clips/paste`, {
             method: "POST", headers: {"Content-Type":"application/json"},
-            body: JSON.stringify({ source_id: sourceId, in_frame: 0, out_frame: Math.round((src?.duration_sec||5)*30), after_clip_id: currentClip.id })
+            body: JSON.stringify({ source_id: sourceId, in_frame: 0, out_frame: 0, after_clip_id: currentClip.id })
           });
         } else {
           await appendClip(projectId, sourceId);

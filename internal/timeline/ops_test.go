@@ -128,3 +128,95 @@ func TestDuplicate(t *testing.T) {
 		t.Fatalf("duplicate: %+v", out)
 	}
 }
+
+// bug6: 未分组片段 A 移动经过相邻视频组时，必须整体跨越该组，不能插入组内部。
+// 场景 [A, 组(C,D)]，A 右移 → [组(C,D), A]，而非 [C, A, D]。
+func groupedClips() []TClip {
+	return []TClip{
+		{ID: 1, SourceID: 10, In: 0, Out: 100, GroupID: 0}, // A 未分组
+		{ID: 2, SourceID: 11, In: 0, Out: 50, GroupID: 1},  // C 组1
+		{ID: 3, SourceID: 12, In: 0, Out: 80, GroupID: 1},  // D 组1
+	}
+}
+
+func TestMoveClipDirJumpsOverGroupRight(t *testing.T) {
+	out, err := MoveClipDir(groupedClips(), 1, 1) // A 右移
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out[0].ID != 2 || out[1].ID != 3 || out[2].ID != 1 {
+		t.Fatalf("A 右移应跳过整组得 [C,D,A], got ids %d,%d,%d", out[0].ID, out[1].ID, out[2].ID)
+	}
+}
+
+func TestMoveClipDirJumpsOverGroupLeft(t *testing.T) {
+	cs := []TClip{
+		{ID: 2, SourceID: 11, In: 0, Out: 50, GroupID: 1},   // C
+		{ID: 3, SourceID: 12, In: 0, Out: 80, GroupID: 1},   // D
+		{ID: 1, SourceID: 10, In: 0, Out: 100, GroupID: 0},  // A
+	}
+	out, err := MoveClipDir(cs, 1, -1) // A 左移
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out[0].ID != 1 || out[1].ID != 2 || out[2].ID != 3 {
+		t.Fatalf("A 左移应跳过整组得 [A,C,D], got ids %d,%d,%d", out[0].ID, out[1].ID, out[2].ID)
+	}
+}
+
+func TestMoveClipDirSwapsAdjacentUngrouped(t *testing.T) {
+	cs := []TClip{{ID: 1, Out: 10}, {ID: 2, Out: 20}, {ID: 3, Out: 30}}
+	out, _ := MoveClipDir(cs, 1, 1) // 普通右移：与相邻单片段交换
+	if out[0].ID != 2 || out[1].ID != 1 || out[2].ID != 3 {
+		t.Fatalf("普通右移应交换相邻片段得 [2,1,3], got %d,%d,%d", out[0].ID, out[1].ID, out[2].ID)
+	}
+}
+
+func TestMoveClipDirBoundaryNoop(t *testing.T) {
+	cs := []TClip{{ID: 1, Out: 10}, {ID: 2, Out: 20}}
+	out, err := MoveClipDir(cs, 1, -1) // 已在最左
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out[0].ID != 1 || out[1].ID != 2 {
+		t.Fatalf("最左继续左移应保持不变, got %d,%d", out[0].ID, out[1].ID)
+	}
+}
+
+func TestMoveClipDirRejectsGroupedMover(t *testing.T) {
+	// 已分组片段应使用整组移动；单片段移动须拒绝以免破坏组连续性。
+	if _, err := MoveClipDir(groupedClips(), 2, 1); err == nil {
+		t.Fatal("移动已分组片段应报错")
+	}
+}
+
+// bug(同 bug6 家族): 在"组内"片段之后插入新片段时，不能落到组中间破坏组连续性，
+// 应落到该组块之后。
+func TestInsertAfterGroupedAnchorKeepsGroupContiguous(t *testing.T) {
+	cs := []TClip{
+		{ID: 1, GroupID: 7}, {ID: 2, GroupID: 7}, // 组7 (A,B)
+		{ID: 9, GroupID: 0},                       // X
+	}
+	out, err := InsertAfter(cs, 1, TClip{ID: 0, SourceID: 99}) // 在组内 A 之后粘贴
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out[0].ID != 1 || out[1].ID != 2 {
+		t.Fatalf("组7应保持连续 [A,B,...], got %d,%d,%d,%d", out[0].ID, out[1].ID, out[2].ID, out[3].ID)
+	}
+	if out[2].SourceID != 99 || out[2].GroupID != 0 {
+		t.Fatalf("新片段应落在组块之后且未分组: %+v", out[2])
+	}
+	if out[3].ID != 9 {
+		t.Fatalf("X 应在最后: %+v", out[3])
+	}
+}
+
+// 回归：未分组锚点的插入位置不变(紧随其后)。
+func TestInsertAfterUngroupedAnchorUnchanged(t *testing.T) {
+	cs := []TClip{{ID: 1}, {ID: 2}, {ID: 3}}
+	out, _ := InsertAfter(cs, 1, TClip{ID: 0, SourceID: 99})
+	if out[0].ID != 1 || out[1].SourceID != 99 || out[2].ID != 2 || out[3].ID != 3 {
+		t.Fatalf("未分组锚点应紧随其后插入, got %v", out)
+	}
+}

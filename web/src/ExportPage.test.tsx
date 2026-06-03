@@ -34,6 +34,12 @@ describe("ExportPage", () => {
     expect(call[1]).toMatchObject({ resolution: "4k", fps: 60, vcodec: "" });
   });
 
+  it("分辨率档位按输出比例显示具体宽高(bug7)", () => {
+    render(<ExportPage projectId={5} canExport={true} aspect="9:16" />);
+    expect(screen.getByRole("option", { name: "1080p (1080×1920)" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "4k (2160×4096)" })).toBeTruthy();
+  });
+
   it("导出按钮在无片段时禁用", () => {
     render(<ExportPage projectId={5} canExport={false} />);
     expect((screen.getByRole("button", { name: /开始导出/ }) as HTMLButtonElement).disabled).toBe(true);

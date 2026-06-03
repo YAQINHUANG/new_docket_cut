@@ -100,6 +100,43 @@ func TestMoveGroup(t *testing.T) {
 	}
 }
 
+// bug(同 bug6 家族): 整组移动经过另一个相邻视频组时，应整体跨越该组，不能把对方组拆散。
+func TestMoveGroupJumpsAdjacentGroupRight(t *testing.T) {
+	cs := []TClip{
+		{ID: 1, GroupID: 7}, {ID: 2, GroupID: 7}, // 组7 (A,B)
+		{ID: 3, GroupID: 9}, {ID: 4, GroupID: 9}, // 组9 (C,D)
+	}
+	out, err := MoveGroup(cs, 7, 1) // 组7 右移 → 整体越过组9 → [C,D,A,B]
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []int64{out[0].ID, out[1].ID, out[2].ID, out[3].ID}
+	want := []int64{3, 4, 1, 2}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("组7右移应整体越过组9得 [C,D,A,B], got %v", got)
+		}
+	}
+}
+
+func TestMoveGroupJumpsAdjacentGroupLeft(t *testing.T) {
+	cs := []TClip{
+		{ID: 3, GroupID: 9}, {ID: 4, GroupID: 9}, // 组9 (C,D)
+		{ID: 1, GroupID: 7}, {ID: 2, GroupID: 7}, // 组7 (A,B)
+	}
+	out, err := MoveGroup(cs, 7, -1) // 组7 左移 → 整体越过组9 → [A,B,C,D]
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []int64{out[0].ID, out[1].ID, out[2].ID, out[3].ID}
+	want := []int64{1, 2, 3, 4}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("组7左移应整体越过组9得 [A,B,C,D], got %v", got)
+		}
+	}
+}
+
 func TestDissolve(t *testing.T) {
 	out, err := Dissolve(grouped(), 7)
 	if err != nil {

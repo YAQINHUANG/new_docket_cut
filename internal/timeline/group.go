@@ -108,7 +108,8 @@ func DuplicateGroup(cs []TClip, groupID int64, newID int64) ([]TClip, error) {
 	return out, nil
 }
 
-// MoveGroup 整组块与相邻非组片段交换：dir<0 左移、dir>0 右移；到边界则不动。
+// MoveGroup 整组块与相邻"块"交换：dir<0 左移、dir>0 右移；到边界则不动。
+// 相邻块若是另一个视频组，则整体跨越该组(不拆散对方组，bug6 家族)。
 func MoveGroup(cs []TClip, groupID int64, dir int) ([]TClip, error) {
 	gi := groupIndices(cs, groupID)
 	if len(gi) == 0 {
@@ -120,16 +121,19 @@ func MoveGroup(cs []TClip, groupID int64, dir int) ([]TClip, error) {
 		if start == 0 {
 			return out, nil
 		}
-		nb := out[start-1]
-		out = slices.Delete(out, start-1, start)
-		out = slices.Insert(out, end, nb)
+		nbStart, _ := blockRange(out, start-1) // 左邻块(单片段或整组)
+		block := slices.Clone(out[nbStart:start])
+		out = slices.Delete(out, nbStart, start)
+		// 删除左邻块后本组整体左移 (start-nbStart)，把邻块插到本组之后
+		out = slices.Insert(out, end-(start-nbStart)+1, block...)
 	} else {
 		if end == len(cs)-1 {
 			return out, nil
 		}
-		nb := out[end+1]
-		out = slices.Delete(out, end+1, end+2)
-		out = slices.Insert(out, start, nb)
+		_, nbEnd := blockRange(out, end+1) // 右邻块(单片段或整组)
+		block := slices.Clone(out[end+1 : nbEnd+1])
+		out = slices.Delete(out, end+1, nbEnd+1)
+		out = slices.Insert(out, start, block...)
 	}
 	return out, nil
 }

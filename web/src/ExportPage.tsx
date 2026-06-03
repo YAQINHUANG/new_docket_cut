@@ -1,15 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ExportParams } from "./api";
 import { startExportV2, exportStatus } from "./api";
 import { ExportedList } from "./ExportedList";
+import { resolutionOptions } from "./exportDims";
 
-const RESOLUTIONS = ["480p", "720p", "1080p", "2k", "4k"];
 const FPS_OPTIONS = [20, 24, 30, 60];
 const VCODECS = ["", "libx264", "h264_qsv", "hevc_qsv"];
 const VCODEC_LABELS: Record<string, string> = { "": "自动(编码)", "libx264": "libx264(软)", "h264_qsv": "h264_qsv", "hevc_qsv": "hevc_qsv" };
 
 // 导出页：选择参数 → 导出 → 轮询进度 → 结果/重试/降参重试 → 已导出管理。
-export function ExportPage({ projectId, canExport }: { projectId: number; canExport: boolean }) {
+// aspect 用于按当前输出比例计算各分辨率档位的真实宽高(bug7)。
+export function ExportPage({ projectId, canExport, aspect = "16:9" }: { projectId: number; canExport: boolean; aspect?: string }) {
   const [resolution, setResolution] = useState("1080p");
   const [fps, setFps] = useState(30);
   const [bitrate, setBitrate] = useState("");
@@ -18,6 +19,7 @@ export function ExportPage({ projectId, canExport }: { projectId: number; canExp
   const [file, setFile] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const resOptions = useMemo(() => resolutionOptions(aspect), [aspect]);
 
   useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current); }, []);
 
@@ -55,7 +57,7 @@ export function ExportPage({ projectId, canExport }: { projectId: number; canExp
       <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: 6, alignItems: "center", fontSize: 13 }}>
         <label htmlFor="exp-res">分辨率</label>
         <select id="exp-res" value={resolution} onChange={(e) => setResolution(e.target.value)}>
-          {RESOLUTIONS.map((r) => <option key={r} value={r}>{r}</option>)}
+          {resOptions.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
         </select>
         <label htmlFor="exp-fps">帧率</label>
         <select id="exp-fps" value={fps} onChange={(e) => setFps(Number(e.target.value))}>

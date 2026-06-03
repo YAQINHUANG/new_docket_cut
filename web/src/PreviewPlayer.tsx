@@ -33,8 +33,6 @@ export function PreviewPlayer({
   const containerRef = useRef<HTMLDivElement>(null);
   const [gear, setGear] = useState(1);
   const [speed, setSpeed] = useState(1);
-  const speedRef = useRef(speed);
-  speedRef.current = speed;
   const frameRef = useRef(currentFrame);
   const onSeekRef = useRef(onSeek);
   const onPlayingChangeRef = useRef(onPlayingChange);
@@ -82,9 +80,10 @@ export function PreviewPlayer({
   }, [clip?.id, source?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Play loop: advance one frame at ~fps interval (受调速影响)
+  // 依赖含 speed：调速后销毁旧定时器、按新间隔重建，使帧推进速率实时跟随(bug1)。
   useEffect(() => {
     if (!playing) return;
-    const intervalMs = 1000 / (effectiveFps * speedRef.current);
+    const intervalMs = 1000 / (effectiveFps * speed);
     const id = window.setInterval(() => {
       const next = frameRef.current + 1;
       if (next < total) {
@@ -94,7 +93,7 @@ export function PreviewPlayer({
       }
     }, intervalMs);
     return () => clearInterval(id);
-  }, [playing, effectiveFps, total]);
+  }, [playing, effectiveFps, total, speed]);
 
   // Sync video element play/pause with playing prop
   useEffect(() => {

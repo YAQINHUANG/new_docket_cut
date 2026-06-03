@@ -135,5 +135,61 @@ func InsertAfter(cs []TClip, afterClipID int64, nc TClip) ([]TClip, error) {
 	if i < 0 {
 		return nil, errors.New("anchor clip not found")
 	}
+	// 锚点在组内时，插到整组块之后，避免未分组新片段塞进组中间破坏组连续性(bug6 家族)
+	if cs[i].GroupID != 0 {
+		_, end := blockRange(cs, i)
+		i = end
+	}
 	return slices.Insert(slices.Clone(cs), i+1, nc), nil
+}
+
+// blockRange 返回包含下标 idx 的"块"区间 [start,end]：
+// 若该片段已分组，块为其所在组的连续 run；否则块就是它自身。
+func blockRange(cs []TClip, idx int) (int, int) {
+	g := cs[idx].GroupID
+	if g == 0 {
+		return idx, idx
+	}
+	start, end := idx, idx
+	for start > 0 && cs[start-1].GroupID == g {
+		start--
+	}
+	for end < len(cs)-1 && cs[end+1].GroupID == g {
+		end++
+	}
+	return start, end
+}
+
+// MoveClipDir 把未分组片段按方向移动一个"块"：dir<0 左移、dir>0 右移。
+// 关键修复(bug6)：相邻若是视频组，则整体跨越该组而非插入组内部。
+// 到达边界则保持不变；已分组片段须用 MoveGroup，这里拒绝以免破坏组连续性。
+func MoveClipDir(cs []TClip, clipID int64, dir int) ([]TClip, error) {
+	i := indexOf(cs, clipID)
+	if i < 0 {
+		return nil, errors.New("clip not found")
+	}
+	if cs[i].GroupID != 0 {
+		return nil, errors.New("clip is grouped; use group move")
+	}
+	out := slices.Clone(cs)
+	if dir == 0 {
+		return out, nil
+	}
+	c := out[i]
+	if dir > 0 {
+		if i == len(out)-1 {
+			return out, nil // 已在最右
+		}
+		_, nbEnd := blockRange(out, i+1) // 右邻块末尾
+		out = slices.Delete(out, i, i+1)
+		out = slices.Insert(out, nbEnd, c) // 删除 i 后，nbEnd 即为"块末尾之后"
+		return out, nil
+	}
+	if i == 0 {
+		return out, nil // 已在最左
+	}
+	nbStart, _ := blockRange(out, i-1) // 左邻块起点
+	out = slices.Delete(out, i, i+1)
+	out = slices.Insert(out, nbStart, c)
+	return out, nil
 }

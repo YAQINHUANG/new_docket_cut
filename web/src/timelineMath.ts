@@ -23,6 +23,17 @@ export function clipAtFrame(clips: Clip[], frame: number): Clip | null {
   }
   return clips.length ? clips[clips.length - 1] : null;
 }
+// 移动片段后，根据(移动后的)clips 顺序计算 scrollFrame，
+// 使目标片段内的同一相对帧(offsetWithinClip)落回中线(bug2)。
+// centerOffsetFrames 为中线相对 scrollFrame 的帧偏移(=round(halfWidthPx/pxPerFrame))。
+export function scrollFrameForOffset(
+  clips: Clip[], clipId: number, offsetWithinClip: number, centerOffsetFrames: number,
+): number {
+  const idx = clips.findIndex((c) => c.id === clipId);
+  if (idx < 0) return 0;
+  const start = clipStarts(clips)[idx];
+  return Math.max(0, start + offsetWithinClip - centerOffsetFrames);
+}
 export function boundaries(clips: Clip[]): number[] {
   const b = clipStarts(clips);
   b.push(totalFrames(clips));

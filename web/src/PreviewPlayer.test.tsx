@@ -1,4 +1,4 @@
-import { render, fireEvent, screen } from "@testing-library/react";
+import { render, fireEvent, screen, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { PreviewPlayer } from "./PreviewPlayer";
 
@@ -130,6 +130,26 @@ describe("PreviewPlayer", () => {
     // jsdom readyState 默认 0 → 触发 loadedmetadata 后应续播
     video.dispatchEvent(new Event("loadedmetadata"));
     expect(play).toHaveBeenCalled();
+  });
+
+  it("调速后帧推进间隔随 speed 实时变化(bug1)", () => {
+    vi.useFakeTimers();
+    try {
+      const onSeek = vi.fn();
+      // fps=10 → 1x 间隔 100ms；2x 应变为 50ms。total=150 保证不会播放到末尾停止。
+      render(<PreviewPlayer {...baseProps} fps={10} playing={true} currentFrame={0} onSeek={onSeek} />);
+      // 1x：110ms 内仅触发 1 次(100ms 处)
+      act(() => { vi.advanceTimersByTime(110); });
+      const at1x = onSeek.mock.calls.length;
+      // 切到 2x：间隔应缩短，相同时间窗内触发次数应增加
+      onSeek.mockClear();
+      act(() => { fireEvent.click(screen.getByRole("button", { name: /speed/i })); });
+      act(() => { vi.advanceTimersByTime(110); });
+      const at2x = onSeek.mock.calls.length;
+      expect(at2x).toBeGreaterThan(at1x);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("sets playsInline so iOS Safari plays inline instead of forcing fullscreen", () => {

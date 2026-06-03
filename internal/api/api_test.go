@@ -367,6 +367,100 @@ func TestTransformAspectCopyReplace(t *testing.T) {
 	}
 }
 
+// bug5: paste 传 out_frame<=0 时，后端应按源全时长补齐(与 appendClip 一致)，
+// 避免前端用硬编码 fps 估算导致片段长度错误。
+func TestPasteFillsOutFrameFromSource(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	decodeClips := func(r *http.Response) []store.Clip {
+		var resp struct{ Clips []store.Clip }
+		json.NewDecoder(r.Body).Decode(&resp)
+		return resp.Clips
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/f/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready") // 10s @30fps = 300 帧
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+	anchor := decodeClips(get(fmt.Sprintf("/projects/%d/clips", proj.ID)))[0]
+
+	// paste out_frame=0 → 应补齐为源全时长 300
+	r := post(fmt.Sprintf("/projects/%d/clips/paste", proj.ID),
+		fmt.Sprintf(`{"source_id":%d,"in_frame":0,"out_frame":0,"after_clip_id":%d}`, src.ID, anchor.ID))
+	if r.StatusCode != 200 {
+		t.Fatalf("paste want 200 got %d", r.StatusCode)
+	}
+	out := decodeClips(r)
+	var pasted *store.Clip
+	for i := range out {
+		if out[i].ID != anchor.ID {
+			pasted = &out[i]
+		}
+	}
+	if pasted == nil {
+		t.Fatal("未找到粘贴出的新片段")
+	}
+	if pasted.OutFrame != 300 {
+		t.Fatalf("out_frame=0 应补齐为源全时长 300, got %d", pasted.OutFrame)
+	}
+}
+
+// bug6 端到端：A 右移经过视频组(C,D) 应整体跨越 → [C,D,A]，不得插入组内部。
+func TestMoveClipDirEndpointJumpsGroup(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	decodeClips := func(r *http.Response) []store.Clip {
+		var resp struct{ Clips []store.Clip }
+		json.NewDecoder(r.Body).Decode(&resp)
+		return resp.Clips
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/f/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
+	for i := 0; i < 3; i++ {
+		post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+	}
+	clips := decodeClips(get(fmt.Sprintf("/projects/%d/clips", proj.ID)))
+	aID, cID, dID := clips[0].ID, clips[1].ID, clips[2].ID
+
+	// C 新建组，D 加入该组 → [A, 组(C,D)]
+	gr := decodeClips(post(fmt.Sprintf("/projects/%d/groups/new", proj.ID), fmt.Sprintf(`{"clip_id":%d}`, cID)))
+	var gid int64
+	for _, c := range gr {
+		if c.ID == cID {
+			gid = c.GroupID
+		}
+	}
+	post(fmt.Sprintf("/projects/%d/groups/join", proj.ID), fmt.Sprintf(`{"clip_id":%d,"group_id":%d}`, dID, gid))
+
+	// A 右移：必须整体跨越组 → [C,D,A]
+	r := post(fmt.Sprintf("/projects/%d/clips/%d/move-dir", proj.ID, aID), `{"dir":1}`)
+	if r.StatusCode != 200 {
+		t.Fatalf("move-dir want 200 got %d", r.StatusCode)
+	}
+	out := decodeClips(r)
+	if out[0].ID != cID || out[1].ID != dID || out[2].ID != aID {
+		t.Fatalf("A 右移应跨越整组得 [C,D,A], got %d,%d,%d", out[0].ID, out[1].ID, out[2].ID)
+	}
+}
+
 func TestGroupEndpoints(t *testing.T) {
 	srv, st := testServerWithStore(t)
 	jar, _ := cookiejar.New(nil)

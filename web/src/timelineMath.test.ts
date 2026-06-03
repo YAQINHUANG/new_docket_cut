@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { frameToX, xToFrame, clipAtFrame, snapFrame, clipStarts, totalFrames, boundaries,
   dragScrollFrame, pinchZoom, zoomAnchorScroll, stripTileIndex, rulerLabel,
-  rulerStepFrames, thumbSlots } from "./timelineMath";
+  rulerStepFrames, thumbSlots, scrollFrameForOffset } from "./timelineMath";
 
 const clips = [
   { id: 1, source_id: 10, in_frame: 0, out_frame: 100, sort_order: 0 },
@@ -87,6 +87,20 @@ describe("timelineMath", () => {
     // 退化输入安全
     expect(thumbSlots(0, 100, 0, 30, 100)).toEqual([]);
     expect(thumbSlots(0, 100, 100, 30, 0)).toEqual([]);
+  });
+  it("scrollFrameForOffset: 移动后让目标片段内同一相对帧落在中线(bug2)", () => {
+    // 移动后新顺序 [C(50), D(80), A(100)]，clipStarts=[0,50,130]
+    const moved = [
+      { id: 2, source_id: 11, in_frame: 0, out_frame: 50, sort_order: 0 },
+      { id: 3, source_id: 12, in_frame: 0, out_frame: 80, sort_order: 1 },
+      { id: 1, source_id: 10, in_frame: 0, out_frame: 100, sort_order: 2 },
+    ];
+    // A 新起点=130，组内偏移 20，中线偏移 98 → 130+20-98=52
+    expect(scrollFrameForOffset(moved, 1, 20, 98)).toBe(52);
+    // 找不到片段 → 0
+    expect(scrollFrameForOffset(moved, 999, 20, 98)).toBe(0);
+    // 钳到 >=0
+    expect(scrollFrameForOffset(moved, 2, 0, 98)).toBe(0);
   });
   it("stripTileIndex: 源秒映射到 sprite sheet 的 sheet/col/row(10x10)", () => {
     expect(stripTileIndex(0)).toEqual({ sheet: 0, col: 0, row: 0 });
