@@ -100,6 +100,18 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
   }, [currentClip?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 编辑变换时乐观同步本地 clips，避免切走再切回时从陈旧 clips 读回原始值（bug3 根因）
+  useEffect(() => {
+    const id = loadedClipId.current;
+    if (id == null) return;
+    setClips((prev) => prev.map((c) =>
+      c.id === id
+        ? { ...c, tx: transform.tx, ty: transform.ty, scale: transform.scale,
+            rotation: transform.rotation, flip_h: transform.flip_h, flip_v: transform.flip_v, fit_mode: fitMode }
+        : c,
+    ));
+  }, [transform, fitMode]);
+
   async function handleSplit() {
     if (!currentClip) return;
     const starts = clipStarts(clips);

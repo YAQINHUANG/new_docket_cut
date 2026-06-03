@@ -92,17 +92,22 @@ func Reorder(cs []TClip, clipID int64, toIndex int) ([]TClip, error) {
 	return out, nil
 }
 
+// MergeWithNext 把片段与其右邻片段合并。
+// 要求同源；合并为并集区间 [min(in), max(out)]，保留第一段的 ID 与变换。
+// 这样切割后移动/删除导致不再帧连续的同源片段仍可合并（合并结果为两段覆盖的源区间）。
+// 不同源无法用单个 clip 表示，拒绝。
 func MergeWithNext(cs []TClip, clipID int64) ([]TClip, error) {
 	i := indexOf(cs, clipID)
 	if i < 0 || i+1 >= len(cs) {
 		return nil, errors.New("no next clip")
 	}
 	a, b := cs[i], cs[i+1]
-	if a.SourceID != b.SourceID || a.Out != b.In {
-		return nil, errors.New("clips not mergeable (different source or not contiguous)")
+	if a.SourceID != b.SourceID {
+		return nil, errors.New("clips not mergeable (different source)")
 	}
 	out := slices.Clone(cs)
-	out[i].Out = b.Out
+	out[i].In = min(a.In, b.In)
+	out[i].Out = max(a.Out, b.Out)
 	out = slices.Delete(out, i+1, i+2)
 	return out, nil
 }

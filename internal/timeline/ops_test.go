@@ -74,6 +74,24 @@ func TestMergeRejectsNonAdjacentSource(t *testing.T) {
 	}
 }
 
+// 同源但不连续(切ABC删B移成CA)应合并为并集 [min(in),max(out)]，并保留第一段的 ID/变换。
+func TestMergeSameSourceNonContiguousUnion(t *testing.T) {
+	c := []TClip{
+		{ID: 1, SourceID: 10, In: 20, Out: 30, Scale: 1.5}, // C
+		{ID: 2, SourceID: 10, In: 0, Out: 10},              // A
+	}
+	out, err := MergeWithNext(c, 1)
+	if err != nil {
+		t.Fatalf("同源应可合并为并集: %v", err)
+	}
+	if len(out) != 1 || out[0].In != 0 || out[0].Out != 30 {
+		t.Fatalf("应合并为并集 [0:30], got %+v", out)
+	}
+	if out[0].ID != 1 || out[0].Scale != 1.5 {
+		t.Fatalf("应保留第一段 ID/变换, got %+v", out[0])
+	}
+}
+
 func TestDuplicate(t *testing.T) {
 	out, _ := Duplicate(clips(), 2)
 	if len(out) != 4 || out[2].SourceID != 11 {

@@ -87,23 +87,29 @@ export function Timeline({ clips, pxPerFrame, scrollFrame, projectId, fps = 30, 
       ctx.fillStyle = colors[i % colors.length];
       ctx.fillRect(xGap, top, wGap, bh);
 
-      // 缩略图：裁剪到 clip 区域内，按"固定像素宽 THUMB_W"平铺，
-      // 缩略图尺寸不随时间线缩放被挤压成线/拉伸过大（bug2）。
+      // 缩略图：裁剪到 clip 区域内，按"固定像素宽 thumbW"平铺。
+      // thumbW 由源真实长宽比决定(高=轨道高 bh)，与预览区 objectFit:contain 一致，
+      // 避免硬编 16:9 把非 16:9 源拉伸失真（bug1），也不随时间线缩放被挤压/拉伸。
       ctx.save();
       ctx.beginPath();
       ctx.rect(xClip, top, wClip, bh);
       ctx.clip();
-      const THUMB_W = Math.round(bh * 16 / 9); // 按 16:9 在轨道高度上保持缩略图比例
-      const slots = thumbSlots(c.in_frame, c.out_frame, wClip, fps, THUMB_W);
+      const probe = getSheet(c.source_id, 0); // 用第 0 张确定源比例
+      let thumbW = bh; // 比例未知前的占位（接近方形）
+      if (probe) {
+        const aspect = (probe.naturalWidth / 10) / (probe.naturalHeight / 10);
+        thumbW = Math.max(8, Math.round(bh * aspect));
+      }
+      const slots = thumbSlots(c.in_frame, c.out_frame, wClip, fps, thumbW);
       for (const slot of slots) {
         const segX = xClip + slot.offsetX;
-        if (segX + THUMB_W < 0 || segX > W) continue;
+        if (segX + thumbW < 0 || segX > W) continue;
         const { sheet, col, row } = stripTileIndex(slot.sec);
         const img = getSheet(c.source_id, sheet);
         if (img) {
           const tw = img.naturalWidth / 10;
           const th = img.naturalHeight / 10;
-          ctx.drawImage(img, col * tw, row * th, tw, th, segX, top, THUMB_W, bh);
+          ctx.drawImage(img, col * tw, row * th, tw, th, segX, top, thumbW, bh);
         }
       }
       ctx.restore();

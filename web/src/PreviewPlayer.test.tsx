@@ -114,6 +114,24 @@ describe("PreviewPlayer", () => {
     expect(video?.getAttribute("src")).toBe("/files/proxy/10.mp4");
   });
 
+  it("播放中跨片段换源时重新 seek 并续播(bug2: 排序后播放到换源片段不再冻屏)", () => {
+    const play = vi.fn(() => Promise.resolve());
+    HTMLVideoElement.prototype.play = play;
+    // clip1=source10 (0..100), clip2=source11 (100..150)
+    const { container, rerender } = render(
+      <PreviewPlayer {...baseProps} playing={true} currentFrame={0} />,
+    );
+    const video = container.querySelector("video") as HTMLVideoElement;
+    expect(video.getAttribute("src")).toBe("/files/proxy/10.mp4");
+    play.mockClear();
+    // 播放头进入 clip2 → 源切到 11
+    rerender(<PreviewPlayer {...baseProps} playing={true} currentFrame={120} />);
+    expect(video.getAttribute("src")).toBe("/files/proxy/11.mp4");
+    // jsdom readyState 默认 0 → 触发 loadedmetadata 后应续播
+    video.dispatchEvent(new Event("loadedmetadata"));
+    expect(play).toHaveBeenCalled();
+  });
+
   it("sets playsInline so iOS Safari plays inline instead of forcing fullscreen", () => {
     const { container } = render(<PreviewPlayer {...baseProps} currentFrame={0} />);
     const video = container.querySelector("video");

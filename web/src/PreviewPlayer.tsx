@@ -60,6 +60,24 @@ export function PreviewPlayer({
     }
   }, [srcFrame, clip?.id, playing, effectiveFps]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 跨片段/换源时：把视频 seek 到该片段在源内的帧并续播。
+  // 修复排序后播放到换源片段画面冻住（bug2）：换 src 后浏览器会暂停，需重新 seek + play。
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v || !clip) return;
+    const seekResume = () => {
+      const t = srcFrame / effectiveFps;
+      if (Number.isFinite(t)) { try { v.currentTime = t; } catch { /* no-op */ } }
+      if (playing) v.play().catch(() => {});
+    };
+    if (v.readyState >= 1) {
+      seekResume();
+    } else {
+      v.addEventListener("loadedmetadata", seekResume, { once: true });
+      return () => v.removeEventListener("loadedmetadata", seekResume);
+    }
+  }, [clip?.id, source?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Play loop: advance one frame at ~fps interval
   useEffect(() => {
     if (!playing) return;
