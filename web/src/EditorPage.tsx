@@ -2,6 +2,7 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import type { Source, Clip } from "./api";
 import { listSources, listClips, importSource, appendClip,
   splitClip, deleteClip, mergeNext, duplicateClip, moveClip, undo, redo,
+  newGroup, joinGroup, leaveGroup, deleteGroup, duplicateGroup, moveGroup, dissolveGroup,
   setTransform as apiSetTransform, setAspect as apiSetAspect, copyAttrs, replaceSource, getProject } from "./api";
 import { ExportPage } from "./ExportPage";
 import type { Transform } from "./transform";
@@ -12,6 +13,7 @@ import { SourceBrowser } from "./SourceBrowser";
 import { SourceLibrary } from "./SourceLibrary";
 import { Timeline } from "./Timeline";
 import { ClipToolbar } from "./ClipToolbar";
+import { GroupToolbar } from "./GroupToolbar";
 import { clipAtFrame, clipStarts } from "./timelineMath";
 
 export function EditorPage({ projectId, onBack }: { projectId: number; onBack: () => void }) {
@@ -28,6 +30,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [fitMode, setFitMode] = useState("custom");
   const [aspect, setAspectState] = useState("16:9");
   const [playing, setPlaying] = useState(false);
+  const [activeGroupId, setActiveGroupId] = useState(0);
 
   async function refresh() {
     setSources(await listSources(projectId));
@@ -45,6 +48,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // Sync transform from currentClip when it changes
   const centerFrame = Math.round(scrollFrame + 195 / pxPerFrame);
   const currentClip = clipAtFrame(clips, centerFrame);
+  const currentGroupId = (currentClip as any)?.group_id ?? 0;
 
   // 待保存的变换（每个片段独立）。切换片段前先 flush，避免 800ms 防抖未触发就切走导致调整丢失（bug6）。
   const pendingRef = useRef<{ clipId: number; transform: Transform; fitMode: string } | null>(null);
@@ -111,6 +115,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         : c,
     ));
   }, [transform, fitMode]);
+
+  useEffect(() => {
+    if (currentGroupId !== 0) setActiveGroupId(currentGroupId);
+  }, [currentGroupId]);
 
   async function handleSplit() {
     if (!currentClip) return;
@@ -189,6 +197,50 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     setTimeout(() => setLastAction(""), 2000);
     refresh();
   }
+  async function gNew() {
+    if (!currentClip) return;
+    await flushTransform();
+    try { await newGroup(projectId, currentClip.id); setCanUndo(true); setLastAction("已新建分组"); }
+    catch (e) { setLastAction("新建分组失败: " + (e instanceof Error ? e.message : "")); }
+    setTimeout(() => setLastAction(""), 2000); refresh();
+  }
+  async function gJoin() {
+    if (!currentClip || !activeGroupId) return;
+    await flushTransform();
+    try { await joinGroup(projectId, currentClip.id, activeGroupId); setCanUndo(true); setLastAction("已加入本组"); }
+    catch (e) { setLastAction("加入失败: " + (e instanceof Error ? e.message : "")); }
+    setTimeout(() => setLastAction(""), 2000); refresh();
+  }
+  async function gLeave() {
+    if (!currentClip) return;
+    try { await leaveGroup(projectId, currentClip.id); setCanUndo(true); setLastAction("已移出分组"); }
+    catch (e) { setLastAction("移出失败: " + (e instanceof Error ? e.message : "")); }
+    setTimeout(() => setLastAction(""), 2000); refresh();
+  }
+  async function gDelete() {
+    if (!currentGroupId) return;
+    try { await deleteGroup(projectId, currentGroupId); setCanUndo(true); setLastAction("已删除整组"); }
+    catch (e) { setLastAction("删除组失败: " + (e instanceof Error ? e.message : "")); }
+    setTimeout(() => setLastAction(""), 2000); refresh();
+  }
+  async function gDuplicate() {
+    if (!currentGroupId) return;
+    try { await duplicateGroup(projectId, currentGroupId); setCanUndo(true); setLastAction("已复制整组"); }
+    catch (e) { setLastAction("复制组失败: " + (e instanceof Error ? e.message : "")); }
+    setTimeout(() => setLastAction(""), 2000); refresh();
+  }
+  async function gMove(dir: number) {
+    if (!currentGroupId) return;
+    try { await moveGroup(projectId, currentGroupId, dir); setCanUndo(true); setLastAction(dir < 0 ? "整组左移" : "整组右移"); }
+    catch (e) { setLastAction("移动组失败: " + (e instanceof Error ? e.message : "")); }
+    setTimeout(() => setLastAction(""), 2000); refresh();
+  }
+  async function gDissolve() {
+    if (!currentGroupId) return;
+    try { await dissolveGroup(projectId, currentGroupId); setLastAction("已解散分组"); setActiveGroupId(0); }
+    catch (e) { setLastAction("解散失败: " + (e instanceof Error ? e.message : "")); }
+    setTimeout(() => setLastAction(""), 2000); refresh();
+  }
   async function handleUndo() {
     try {
       await undo(projectId);
@@ -232,7 +284,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       <h4>时间线</h4>
       {lastAction && <div style={{ background: "#2e7d32", color: "#fff", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastAction}</div>}
       <ClipToolbar
-        hasClip={!!currentClip}
+        hasClip={!!currentClip && currentGroupId === 0}
         onSplit={handleSplit}
         onDelete={handleDelete}
         onMerge={handleMerge}
@@ -243,9 +295,22 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         canRedo={canRedo}
       />
       <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
-        <button disabled={!currentClip} onClick={() => handleMove(-1)}>◀ 左移片段</button>
-        <button disabled={!currentClip} onClick={() => handleMove(1)}>右移片段 ▶</button>
+        <button disabled={!currentClip || currentGroupId !== 0} onClick={() => handleMove(-1)}>◀ 左移片段</button>
+        <button disabled={!currentClip || currentGroupId !== 0} onClick={() => handleMove(1)}>右移片段 ▶</button>
       </div>
+      <GroupToolbar
+        grouped={currentGroupId !== 0}
+        hasActiveGroup={activeGroupId !== 0}
+        hasClip={!!currentClip}
+        onNew={gNew}
+        onJoin={gJoin}
+        onLeave={gLeave}
+        onDelete={gDelete}
+        onDuplicate={gDuplicate}
+        onMoveLeft={() => gMove(-1)}
+        onMoveRight={() => gMove(1)}
+        onDissolve={gDissolve}
+      />
       <Timeline
         clips={clips}
         pxPerFrame={pxPerFrame}
