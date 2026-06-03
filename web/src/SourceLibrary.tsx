@@ -23,6 +23,11 @@ export function SourceLibrary({ projectId, onAdd }: { projectId: number; onAdd: 
         <div key={s.id} className="list-item row" style={{ justifyContent: "space-between" }}>
           <span>
             {s.path.split("/").pop()} [{s.status}]
+            {(s.width ?? 0) > 0 && (s.height ?? 0) > 0 && (
+              <span style={{ fontSize: 10, color: "#888", marginLeft: 6 }}>
+                {s.width}×{s.height} {(s.fps ?? 0) > 0 ? `${s.fps}fps` : ''}
+              </span>
+            )}
           </span>
           {s.status === "ready" && <button onClick={() => onAdd(s.id)}>添加到时间线</button>}
         </div>

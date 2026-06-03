@@ -31,7 +31,7 @@ describe("ExportPage", () => {
     await waitFor(() => expect(api.startExportV2).toHaveBeenCalled());
     const call = (api.startExportV2 as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
     expect(call[0]).toBe(5);
-    expect(call[1]).toMatchObject({ resolution: "4k", fps: 60, vcodec: "h264_qsv" });
+    expect(call[1]).toMatchObject({ resolution: "4k", fps: 60, vcodec: "" });
   });
 
   it("导出按钮在无片段时禁用", () => {

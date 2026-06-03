@@ -3,16 +3,17 @@ import type { ExportParams } from "./api";
 import { startExportV2, exportStatus } from "./api";
 import { ExportedList } from "./ExportedList";
 
-const RESOLUTIONS = ["720p", "1080p", "4k"];
-const FPS_OPTIONS = [24, 30, 60];
-const VCODECS = ["h264_qsv", "hevc_qsv", "libx264"];
+const RESOLUTIONS = ["480p", "720p", "1080p", "2k", "4k"];
+const FPS_OPTIONS = [20, 24, 30, 60];
+const VCODECS = ["", "libx264", "h264_qsv", "hevc_qsv"];
+const VCODEC_LABELS: Record<string, string> = { "": "自动(编码)", "libx264": "libx264(软)", "h264_qsv": "h264_qsv", "hevc_qsv": "hevc_qsv" };
 
 // 导出页：选择参数 → 导出 → 轮询进度 → 结果/重试/降参重试 → 已导出管理。
 export function ExportPage({ projectId, canExport }: { projectId: number; canExport: boolean }) {
   const [resolution, setResolution] = useState("1080p");
   const [fps, setFps] = useState(30);
   const [bitrate, setBitrate] = useState("");
-  const [vcodec, setVcodec] = useState("h264_qsv");
+  const [vcodec, setVcodec] = useState("");
   const [status, setStatus] = useState<"idle" | "running" | "done" | "failed">("idle");
   const [file, setFile] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
@@ -61,10 +62,17 @@ export function ExportPage({ projectId, canExport }: { projectId: number; canExp
           {FPS_OPTIONS.map((f) => <option key={f} value={f}>{f}</option>)}
         </select>
         <label htmlFor="exp-br">码率</label>
-        <input id="exp-br" placeholder="留空自动" value={bitrate} onChange={(e) => setBitrate(e.target.value)} />
+        <select id="exp-br" value={bitrate} onChange={(e) => setBitrate(e.target.value)}>
+          <option value="">自动</option>
+          <option value="2000k">2 Mbps</option>
+          <option value="4000k">4 Mbps</option>
+          <option value="8000k">8 Mbps</option>
+          <option value="15000k">15 Mbps</option>
+          <option value="35000k">35 Mbps</option>
+        </select>
         <label htmlFor="exp-vc">编码</label>
         <select id="exp-vc" value={vcodec} onChange={(e) => setVcodec(e.target.value)}>
-          {VCODECS.map((v) => <option key={v} value={v}>{v}</option>)}
+          {VCODECS.map((v) => <option key={v} value={v}>{VCODEC_LABELS[v] || v}</option>)}
         </select>
       </div>
 

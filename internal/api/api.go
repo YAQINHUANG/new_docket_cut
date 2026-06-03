@@ -62,6 +62,7 @@ func New(d Deps) http.Handler {
 	authed := r.Group("/api", s.requireAuth)
 	authed.POST("/projects", s.createProject)
 	authed.GET("/projects", s.listProjects)
+	authed.GET("/projects/:id", s.getProjectHandler)
 	authed.POST("/projects/:id/sources/import", s.importSource)
 	authed.GET("/projects/:id/sources", s.listSources)
 	authed.POST("/projects/:id/clips", s.appendClip)
@@ -152,6 +153,15 @@ func (s *server) listProjects(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"projects": list})
+}
+
+func (s *server) getProjectHandler(c *gin.Context) {
+	p, err := s.d.Store.GetProject(pathID(c))
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	c.JSON(http.StatusOK, p)
 }
 
 func (s *server) importSource(c *gin.Context) {
@@ -337,6 +347,9 @@ func (s *server) export(c *gin.Context) {
 	if fps <= 0 {
 		fps = s.d.FPS
 	}
+	if fps < 20 {
+		fps = 20
+	}
 	bitrate := body.Bitrate
 	if bitrate == "" {
 		bitrate = defaultBitrate(shortSide)
@@ -389,11 +402,14 @@ func (s *server) export(c *gin.Context) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 		defer cancel()
+		args := media.ExportArgsV2(ec, opts)
 		err := media.RunWithRetry(3, func() error {
 			s.pubProgress(pid, rec.ID, "export", "running")
-			return media.Run(ctx, s.d.FFmpegBin, media.ExportArgsV2(ec, opts))
+			return media.Run(ctx, s.d.FFmpegBin, args)
 		}, time.Sleep)
 		if err != nil {
+			// 记录失败原因(含 ffmpeg stderr)，便于排查导出失败
+			log.Printf("export %d failed: %v\nargs: %v", rec.ID, err, args)
 			s.d.Store.UpdateExport(rec.ID, "", "failed")
 			s.setExport(pid, &expState{Status: "failed"})
 			s.pubProgress(pid, rec.ID, "export", "failed")
@@ -410,8 +426,12 @@ func (s *server) export(c *gin.Context) {
 // resolutionShortSide 把分辨率档位映射为输出短边像素（默认 1080）。
 func resolutionShortSide(res string) int {
 	switch strings.ToLower(res) {
+	case "480p", "480":
+		return 480
 	case "720p", "720":
 		return 720
+	case "2k", "1440p", "1440":
+		return 1440
 	case "4k", "2160p", "2160":
 		return 2160
 	default:
@@ -453,6 +473,13 @@ func outputDims(aspect string, shortSide int) (int, int) {
 	}
 	short := even(shortSide)
 	long := even(int(math.Round(float64(shortSide) * hi / lo)))
+	// 4K 分辨率固定为 4096×2160（用户要求），非标准 16:9 计算的 3840
+	if shortSide >= 2160 {
+		if a >= b {
+			return 4096, 2160
+		}
+		return 2160, 4096
+	}
 	if a >= b { // 横屏：宽为长边
 		return long, short
 	}

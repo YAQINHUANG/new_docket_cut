@@ -31,6 +31,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [aspect, setAspectState] = useState("16:9");
   const [playing, setPlaying] = useState(false);
   const [activeGroupId, setActiveGroupId] = useState(0);
+  const [clipboardAttrs, setClipboardAttrs] = useState<{tx:number;ty:number;scale:number;rotation:number;fit_mode:string;flip_h:boolean;flip_v:boolean} | null>(null);
 
   async function refresh() {
     setSources(await listSources(projectId));
@@ -196,6 +197,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     setTimeout(() => setLastAction(""), 2000);
     refresh();
+    // 移动后把播放头定位到该片段仍在中线
+    setScrollFrame(Math.max(0, toIndex > 0 ? clips.reduce((s, c, i) => s + (i < toIndex ? (c.out_frame - c.in_frame) : 0), 0) - Math.round(195 / pxPerFrame) : 0));
   }
   async function gNew() {
     if (!currentClip) return;
@@ -298,6 +301,13 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         <button disabled={!currentClip || currentGroupId !== 0} onClick={() => handleMove(-1)}>◀ 左移片段</button>
         <button disabled={!currentClip || currentGroupId !== 0} onClick={() => handleMove(1)}>右移片段 ▶</button>
       </div>
+      <button disabled={!currentClip || !clipboardAttrs} onClick={async () => {
+        if (!currentClip || !clipboardAttrs) return;
+        setTransformState({ tx: clipboardAttrs.tx, ty: clipboardAttrs.ty, scale: clipboardAttrs.scale, rotation: clipboardAttrs.rotation, flip_h: clipboardAttrs.flip_h, flip_v: clipboardAttrs.flip_v });
+        setFitMode(clipboardAttrs.fit_mode);
+        setLastAction("属性已粘贴");
+        setTimeout(() => setLastAction(""), 2000);
+      }} style={{ fontSize: 12, padding: "4px 6px" }}>粘贴属性</button>
       <GroupToolbar
         grouped={currentGroupId !== 0}
         hasActiveGroup={activeGroupId !== 0}
@@ -369,6 +379,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         }}
         onCopyAttrs={async () => {
           if (!currentClip) return;
+          setClipboardAttrs({ tx: transform.tx, ty: transform.ty, scale: transform.scale, rotation: transform.rotation, fit_mode: fitMode, flip_h: transform.flip_h, flip_v: transform.flip_v });
           try {
             const targetIds = clips
               .filter((c) => c.id !== currentClip.id)
@@ -418,7 +429,16 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         }} />
       </details>
       <SourceLibrary projectId={projectId} onAdd={async (sourceId) => {
-        await appendClip(projectId, sourceId);
+        if (currentClip) {
+          // 加到当前选中片段后面
+          const src = sources.find(s => s.id === sourceId);
+          await fetch(`/api/projects/${projectId}/clips/paste`, {
+            method: "POST", headers: {"Content-Type":"application/json"},
+            body: JSON.stringify({ source_id: sourceId, in_frame: 0, out_frame: Math.round((src?.duration_sec||5)*30), after_clip_id: currentClip.id })
+          });
+        } else {
+          await appendClip(projectId, sourceId);
+        }
         refresh();
       }} />
     </div>

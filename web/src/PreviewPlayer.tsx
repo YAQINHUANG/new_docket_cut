@@ -32,6 +32,9 @@ export function PreviewPlayer({
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [gear, setGear] = useState(1);
+  const [speed, setSpeed] = useState(1);
+  const speedRef = useRef(speed);
+  speedRef.current = speed;
   const frameRef = useRef(currentFrame);
   const onSeekRef = useRef(onSeek);
   const onPlayingChangeRef = useRef(onPlayingChange);
@@ -78,10 +81,10 @@ export function PreviewPlayer({
     }
   }, [clip?.id, source?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Play loop: advance one frame at ~fps interval
+  // Play loop: advance one frame at ~fps interval (受调速影响)
   useEffect(() => {
     if (!playing) return;
-    const intervalMs = 1000 / effectiveFps;
+    const intervalMs = 1000 / (effectiveFps * speedRef.current);
     const id = window.setInterval(() => {
       const next = frameRef.current + 1;
       if (next < total) {
@@ -103,6 +106,12 @@ export function PreviewPlayer({
       video.pause();
     }
   }, [playing]);
+
+  // 调速：视频 playbackRate 同步 speed 状态
+  useEffect(() => {
+    const v = videoRef.current;
+    if (v) v.playbackRate = speed;
+  }, [speed]);
 
   const handlePlayPause = useCallback(() => {
     onPlayingChange(!playing);
@@ -261,6 +270,13 @@ export function PreviewPlayer({
         </button>
         <button aria-label="Cycle gear" onClick={cycleGear}>
           {gear}
+        </button>
+        <button aria-label="Cycle speed" onClick={() => {
+          const speeds = [0.5, 1, 2, 4];
+          const idx = speeds.indexOf(speed);
+          setSpeed(speeds[(idx + 1) % speeds.length]);
+        }}>
+          {speed}x
         </button>
         <button aria-label="Fullscreen" onClick={handleFullscreen}>
           ⛶
