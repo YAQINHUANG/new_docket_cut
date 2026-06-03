@@ -28,6 +28,44 @@ type ExportOpts struct {
 	Out        string
 }
 
+// maxIntermediateDim 限制单段变换后中间帧的最大边长（8K 级）。
+// 防止用户把 scale 调得过大（前端数值框无上限）在大源(4K)上产生超大中间帧撑爆内存。
+const maxIntermediateDim = 7680
+
+// clampDims 在保持长宽比前提下，把尺寸钳制到不超过 maxDim，并取 >=2 的偶数。
+func clampDims(w, h, maxDim int) (int, int) {
+	if w < 1 {
+		w = 1
+	}
+	if h < 1 {
+		h = 1
+	}
+	if w > maxDim || h > maxDim {
+		fw := float64(maxDim) / float64(w)
+		fh := float64(maxDim) / float64(h)
+		f := fw
+		if fh < f {
+			f = fh
+		}
+		w = int(float64(w) * f)
+		h = int(float64(h) * f)
+	}
+	// yuv420p 要求偶数边
+	if w%2 != 0 {
+		w--
+	}
+	if h%2 != 0 {
+		h--
+	}
+	if w < 2 {
+		w = 2
+	}
+	if h < 2 {
+		h = 2
+	}
+	return w, h
+}
+
 // ExportArgsV2 构造 从源裁剪 + 变换(overlay 到 OutW×OutH 黑底) + 音频拼接 的导出参数。
 //   - 视频：trim → setpts → fps → flip → scale(fit*scale) → rotate/transpose → overlay 居中+偏移
 //   - 音频：有则 atrim，无则 anullsrc 静音占位，保证 concat 音画轨数一致
@@ -39,9 +77,13 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 	var fc strings.Builder
 	var avLabels []string
 	for i, c := range clips {
-		base := fitScaleGo(c.SrcW, c.SrcH, o.OutW, o.OutH, c.FitMode) * nz(c.Scale, 1)
-		sw := int(float64(c.SrcW) * base)
-		sh := int(float64(c.SrcH) * base)
+		srcW, srcH := c.SrcW, c.SrcH
+		if srcW <= 0 || srcH <= 0 {
+			// 源尺寸未知（旧导入未探测）：退化为按输出尺寸铺满，避免 scale=0:0
+			srcW, srcH = o.OutW, o.OutH
+		}
+		base := fitScaleGo(srcW, srcH, o.OutW, o.OutH, c.FitMode) * nz(c.Scale, 1)
+		sw, sh := clampDims(int(float64(srcW)*base), int(float64(srcH)*base), maxIntermediateDim)
 		dur0 := c.OutSec - c.InSec
 		// 黑底必须限定时长(d=)，否则 color 是无限源 → overlay 永不 EOF → concat 无限缓冲撑爆内存
 		fmt.Fprintf(&fc, "color=c=black:s=%dx%d:r=%d:d=%s[bg%d];", o.OutW, o.OutH, o.Fps, trimNum(dur0), i)
@@ -83,6 +125,7 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		"-map", "[v]", "-map", "[a]",
 		"-c:v", o.VCodec, "-b:v", o.Bitrate, "-r", strconv.Itoa(o.Fps),
 		"-c:a", "aac", "-b:a", "192k",
+		"-max_muxing_queue_size", "1024", // 限制音画不同步时的复用缓冲，避免内存无界增长
 		o.Out,
 	)
 	return args
