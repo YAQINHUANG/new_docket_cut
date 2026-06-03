@@ -299,7 +299,7 @@ func (s *server) appendClip(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "source not ready"})
 		return
 	}
-	outFrame := timeline.SecondsToFrames(src.DurationSec, s.d.FPS)
+	outFrame := timeline.SecondsToFrames(src.DurationSec, effectiveFPS(src.Fps, s.d.FPS))
 	clip, err := s.d.Store.AppendClip(pid, body.SourceID, 0, outFrame)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -376,10 +376,11 @@ func (s *server) export(c *gin.Context) {
 		if meta, err := media.Probe(probeCtx, s.d.FFprobe, src.Path); err == nil {
 			hasAudio = meta.HasAudio
 		}
+		clipFps := effectiveFPS(src.Fps, s.d.FPS) // 按各源真实 fps 把帧号还原为秒，保证裁剪时长正确
 		ec = append(ec, media.ExportClipV2{
 			SrcPath: src.Path, SrcW: src.Width, SrcH: src.Height,
-			InSec:   timeline.FramesToSeconds(cl.InFrame, s.d.FPS),
-			OutSec:  timeline.FramesToSeconds(cl.OutFrame, s.d.FPS),
+			InSec:   timeline.FramesToSeconds(cl.InFrame, clipFps),
+			OutSec:  timeline.FramesToSeconds(cl.OutFrame, clipFps),
 			TX:      cl.TX, TY: cl.TY, Scale: cl.Scale, Rotation: cl.Rotation,
 			FitMode: cl.FitMode, FlipH: cl.FlipH, FlipV: cl.FlipV, HasAudio: hasAudio,
 		})
@@ -474,17 +475,19 @@ func outputDims(aspect string, shortSide int) (int, int) {
 	}
 	short := even(shortSide)
 	long := even(int(math.Round(float64(shortSide) * hi / lo)))
-	// 4K 分辨率固定为 4096×2160（用户要求），非标准 16:9 计算的 3840
-	if shortSide >= 2160 {
-		if a >= b {
-			return 4096, 2160
-		}
-		return 2160, 4096
-	}
 	if a >= b { // 横屏：宽为长边
 		return long, short
 	}
 	return short, long // 竖屏：高为长边
+}
+
+// effectiveFPS 返回用于帧↔秒换算的 fps：优先源真实 fps(四舍五入取整)，无效时回退默认。
+// 帧号(in_frame/out_frame)按此 fps 存取，导出按秒裁剪，故创建与导出须用同一 fps 才能往返一致。
+func effectiveFPS(srcFps float64, fallback int) int {
+	if srcFps >= 1 {
+		return int(math.Round(srcFps))
+	}
+	return fallback
 }
 
 func (s *server) listExportsHandler(c *gin.Context) {
@@ -870,9 +873,9 @@ func (s *server) pasteHandler(c *gin.Context) {
 	}
 	outFrame := body.OutFrame
 	if outFrame <= 0 {
-		// out_frame<=0 表示取源全时长，由后端按统一 fps 计算(bug5)，避免前端硬编码 fps 估算偏差。
+		// out_frame<=0 表示取源全时长，由后端按源真实 fps 计算(bug5)，避免前端硬编码 fps 估算偏差。
 		if src, err := s.d.Store.GetSource(sid); err == nil {
-			outFrame = timeline.SecondsToFrames(src.DurationSec, s.d.FPS)
+			outFrame = timeline.SecondsToFrames(src.DurationSec, effectiveFPS(src.Fps, s.d.FPS))
 		}
 	}
 	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {

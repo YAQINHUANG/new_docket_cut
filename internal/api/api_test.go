@@ -115,7 +115,8 @@ func TestOutputDims(t *testing.T) {
 	}{
 		{"16:9", 1080, 1920, 1080},
 		{"9:16", 1080, 1080, 1920},
-		{"16:9", 2160, 4096, 2160}, // 4K 固定 4096×2160（非标准 16:9 计算的 3840）
+		{"16:9", 2160, 3840, 2160}, // 4K 按输出比例计算(16:9 → 3840×2160)
+		{"9:16", 2160, 2160, 3840}, // 竖屏 4K 按比例
 		{"1:1", 1080, 1080, 1080},
 		{"", 720, 1280, 720}, // 默认 16:9
 	}
@@ -364,6 +365,51 @@ func TestTransformAspectCopyReplace(t *testing.T) {
 	}
 	if clips[1].Scale != origScale {
 		t.Fatalf("replace preserved scale want %f got %f", origScale, clips[1].Scale)
+	}
+}
+
+// 帧↔秒换算应使用源真实 fps，而非全局 30。
+func TestEffectiveFPS(t *testing.T) {
+	cases := []struct {
+		src      float64
+		fallback int
+		want     int
+	}{
+		{60, 30, 60},      // 60fps 取 60
+		{50, 30, 50},      // 50fps 取 50
+		{29.97, 30, 30},   // 29.97 → 30
+		{23.976, 30, 24},  // 23.976 → 24
+		{0, 30, 30},       // 无效 → 回退
+	}
+	for _, c := range cases {
+		if got := effectiveFPS(c.src, c.fallback); got != c.want {
+			t.Fatalf("effectiveFPS(%v,%d) = %d, want %d", c.src, c.fallback, got, c.want)
+		}
+	}
+}
+
+// 追加片段时 out_frame 应按源真实 fps 计算(60fps 源 10s → 600 帧)，不再写死 30。
+func TestAppendClipUsesSourceFPS(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/f/1.mp4")
+	st.UpdateSourceMeta(src.ID, store.SourceMeta{Fps: 60, DurationSec: 10, Codec: "h264", Width: 1920, Height: 1080, Status: "ready"})
+
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+	var resp struct{ Clips []store.Clip }
+	json.NewDecoder(get(fmt.Sprintf("/projects/%d/clips", proj.ID)).Body).Decode(&resp)
+	if len(resp.Clips) != 1 || resp.Clips[0].OutFrame != 600 {
+		t.Fatalf("60fps 源 10s 追加应得 out_frame=600, got %+v", resp.Clips)
 	}
 }
 

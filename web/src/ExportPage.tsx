@@ -10,9 +10,11 @@ const VCODEC_LABELS: Record<string, string> = { "": "自动(编码)", "libx264":
 
 // 导出页：选择参数 → 导出 → 轮询进度 → 结果/重试/降参重试 → 已导出管理。
 // aspect 用于按当前输出比例计算各分辨率档位的真实宽高(bug7)。
-export function ExportPage({ projectId, canExport, aspect = "16:9" }: { projectId: number; canExport: boolean; aspect?: string }) {
+export function ExportPage({ projectId, canExport, aspect = "16:9", sourceFps }: { projectId: number; canExport: boolean; aspect?: string; sourceFps?: number }) {
+  const defaultFps = sourceFps && sourceFps >= 1 ? Math.round(sourceFps) : 30;
   const [resolution, setResolution] = useState("1080p");
-  const [fps, setFps] = useState(30);
+  const [fps, setFps] = useState(defaultFps);
+  const fpsUserTouched = useRef(false);
   const [bitrate, setBitrate] = useState("");
   const [vcodec, setVcodec] = useState("");
   const [status, setStatus] = useState<"idle" | "running" | "done" | "failed">("idle");
@@ -20,6 +22,13 @@ export function ExportPage({ projectId, canExport, aspect = "16:9" }: { projectI
   const [refreshKey, setRefreshKey] = useState(0);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const resOptions = useMemo(() => resolutionOptions(aspect), [aspect]);
+  // 输出帧率选项：基础档位 + 源真实 fps(若不在基础档位中则补入)
+  const fpsOptions = useMemo(
+    () => (FPS_OPTIONS.includes(defaultFps) ? FPS_OPTIONS : [...FPS_OPTIONS, defaultFps].sort((a, b) => a - b)),
+    [defaultFps],
+  );
+  // 源 fps 异步加载后同步默认帧率，除非用户已手动选择
+  useEffect(() => { if (!fpsUserTouched.current) setFps(defaultFps); }, [defaultFps]);
 
   useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current); }, []);
 
@@ -60,8 +69,8 @@ export function ExportPage({ projectId, canExport, aspect = "16:9" }: { projectI
           {resOptions.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
         </select>
         <label htmlFor="exp-fps">帧率</label>
-        <select id="exp-fps" value={fps} onChange={(e) => setFps(Number(e.target.value))}>
-          {FPS_OPTIONS.map((f) => <option key={f} value={f}>{f}</option>)}
+        <select id="exp-fps" value={fps} onChange={(e) => { fpsUserTouched.current = true; setFps(Number(e.target.value)); }}>
+          {fpsOptions.map((f) => <option key={f} value={f}>{f}</option>)}
         </select>
         <label htmlFor="exp-br">码率</label>
         <select id="exp-br" value={bitrate} onChange={(e) => setBitrate(e.target.value)}>

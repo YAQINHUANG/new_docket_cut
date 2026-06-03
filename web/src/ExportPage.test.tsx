@@ -37,7 +37,14 @@ describe("ExportPage", () => {
   it("分辨率档位按输出比例显示具体宽高(bug7)", () => {
     render(<ExportPage projectId={5} canExport={true} aspect="9:16" />);
     expect(screen.getByRole("option", { name: "1080p (1080×1920)" })).toBeTruthy();
-    expect(screen.getByRole("option", { name: "4k (2160×4096)" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "4k (2160×3840)" })).toBeTruthy();
+  });
+
+  it("导出帧率默认采用源真实 fps 并补入选项(不再写死 30)", () => {
+    render(<ExportPage projectId={5} canExport={true} sourceFps={50} />);
+    const sel = screen.getByLabelText("帧率") as HTMLSelectElement;
+    expect(sel.value).toBe("50");
+    expect(screen.getByRole("option", { name: "50" })).toBeTruthy();
   });
 
   it("导出按钮在无片段时禁用", () => {

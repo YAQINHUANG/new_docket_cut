@@ -50,6 +50,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const centerFrame = Math.round(scrollFrame + 195 / pxPerFrame);
   const currentClip = clipAtFrame(clips, centerFrame);
   const currentGroupId = (currentClip as any)?.group_id ?? 0;
+  // 时间线/预览使用源真实 fps(四舍五入)，而非写死 30；优先当前片段源，回退首个片段源。
+  const rawFps = sources.find((s) => s.id === currentClip?.source_id)?.fps
+    ?? sources.find((s) => s.id === clips[0]?.source_id)?.fps;
+  const currentFps = rawFps && rawFps >= 1 ? Math.round(rawFps) : 30;
 
   // 待保存的变换（每个片段独立）。切换片段前先 flush，避免 800ms 防抖未触发就切走导致调整丢失（bug6）。
   const pendingRef = useRef<{ clipId: number; transform: Transform; fitMode: string } | null>(null);
@@ -279,7 +283,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         clips={clips}
         sources={sources}
         currentFrame={centerFrame}
-        fps={30}
+        fps={currentFps}
         aspect={aspect}
         onSeek={(frame) => {
           setScrollFrame(Math.max(0, frame - Math.round(195 / pxPerFrame)));
@@ -341,7 +345,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         pxPerFrame={pxPerFrame}
         scrollFrame={scrollFrame}
         projectId={projectId}
-        fps={30}
+        fps={currentFps}
         onSeek={(_frame) => {}}
         onScroll={(frame) => setScrollFrame(frame)}
         onZoom={(px) => setPxPerFrame(px)}
@@ -431,7 +435,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       />
 
       <div style={{ height: 12 }} />
-      <ExportPage projectId={projectId} canExport={clips.length > 0} aspect={aspect} />
+      <ExportPage projectId={projectId} canExport={clips.length > 0} aspect={aspect} sourceFps={currentFps} />
 
       {/* 导入素材 / 素材库下移到底部（不常用） */}
       <details open>

@@ -20,10 +20,6 @@ export function outputDims(aspect: string, shortSide: number): [number, number] 
     if (Number.isFinite(x) && x > 0) a = x;
     if (Number.isFinite(y) && y > 0) b = y;
   }
-  // 4K 固定 4096×2160(用户要求)，非标准 16:9 计算的 3840
-  if (shortSide >= 2160) {
-    return a >= b ? [4096, 2160] : [2160, 4096];
-  }
   let hi = a;
   let lo = b;
   if (b > a) {

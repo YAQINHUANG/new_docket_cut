@@ -8,9 +8,9 @@ describe("exportDims", () => {
     expect(outputDims("1:1", 1080)).toEqual([1080, 1080]);
     expect(outputDims("", 720)).toEqual([1280, 720]); // 默认 16:9
   });
-  it("outputDims：4K 固定 4096×2160(竖屏 2160×4096)", () => {
-    expect(outputDims("16:9", 2160)).toEqual([4096, 2160]);
-    expect(outputDims("9:16", 2160)).toEqual([2160, 4096]);
+  it("outputDims：4K 按输出比例计算(不再固定 4096×2160)", () => {
+    expect(outputDims("16:9", 2160)).toEqual([3840, 2160]);
+    expect(outputDims("9:16", 2160)).toEqual([2160, 3840]);
   });
   it("resolutionOptions：每档位带具体分辨率标签，随比例变化", () => {
     const wide = resolutionOptions("16:9");
