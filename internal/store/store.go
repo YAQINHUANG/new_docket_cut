@@ -70,6 +70,7 @@ type Clip struct {
 	FitMode   string  `json:"fit_mode"`
 	FlipH     bool    `json:"flip_h"`
 	FlipV     bool    `json:"flip_v"`
+	GroupID   int64   `json:"group_id"`
 }
 
 type ClipInput struct {
@@ -84,6 +85,7 @@ type ClipInput struct {
 	FitMode  string  `json:"fit_mode"`
 	FlipH    bool    `json:"flip_h"`
 	FlipV    bool    `json:"flip_v"`
+	GroupID  int64   `json:"group_id"`
 }
 
 const schema = `
@@ -131,6 +133,7 @@ func Open(path string) (*Store, error) {
 		{"fit_mode", "TEXT NOT NULL DEFAULT 'contain'"},
 		{"flip_h", "INTEGER NOT NULL DEFAULT 0"},
 		{"flip_v", "INTEGER NOT NULL DEFAULT 0"},
+		{"group_id", "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		st.ensureColumn("clips", c[0], c[1])
 	}
@@ -277,7 +280,7 @@ func (s *Store) AppendClip(projectID, sourceID int64, inFrame, outFrame int) (*C
 }
 
 func (s *Store) ListClips(projectID int64) ([]Clip, error) {
-	rows, err := s.db.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
+	rows, err := s.db.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +288,7 @@ func (s *Store) ListClips(projectID int64) ([]Clip, error) {
 	var out []Clip
 	for rows.Next() {
 		var c Clip
-		if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder, &c.TX, &c.TY, &c.Scale, &c.Rotation, &c.FitMode, &c.FlipH, &c.FlipV); err != nil {
+		if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder, &c.TX, &c.TY, &c.Scale, &c.Rotation, &c.FitMode, &c.FlipH, &c.FlipV, &c.GroupID); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -348,18 +351,18 @@ func (s *Store) ReplaceClips(projectID int64, clips []ClipInput) error {
 		}
 		switch {
 		case c.ID != 0 && existing[c.ID]:
-			if _, err := tx.Exec(`UPDATE clips SET source_id=?,in_frame=?,out_frame=?,sort_order=?,tx=?,ty=?,scale=?,rotation=?,fit_mode=?,flip_h=?,flip_v=? WHERE id=? AND project_id=?`,
-				c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.ID, projectID); err != nil {
+			if _, err := tx.Exec(`UPDATE clips SET source_id=?,in_frame=?,out_frame=?,sort_order=?,tx=?,ty=?,scale=?,rotation=?,fit_mode=?,flip_h=?,flip_v=?,group_id=? WHERE id=? AND project_id=?`,
+				c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.ID, projectID); err != nil {
 				return err
 			}
 		case c.ID != 0:
-			if _, err := tx.Exec("INSERT INTO clips(id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-				c.ID, projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV); err != nil {
+			if _, err := tx.Exec("INSERT INTO clips(id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+				c.ID, projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID); err != nil {
 				return err
 			}
 		default:
-			if _, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-				projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV); err != nil {
+			if _, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+				projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID); err != nil {
 				return err
 			}
 		}
@@ -432,6 +435,12 @@ func (s *Store) ClipsCount(projectID int64) int {
 	return n
 }
 
+func (s *Store) MaxGroupID(projectID int64) int64 {
+	var m int64
+	s.db.QueryRow("SELECT COALESCE(MAX(group_id),0) FROM clips WHERE project_id=?", projectID).Scan(&m)
+	return m
+}
+
 func (s *Store) snapshotClips(projectID int64) ([]ClipInput, error) {
 	cs, err := s.ListClips(projectID)
 	if err != nil {
@@ -441,7 +450,7 @@ func (s *Store) snapshotClips(projectID int64) ([]ClipInput, error) {
 	for i, c := range cs {
 		out[i] = ClipInput{ID: c.ID, SourceID: c.SourceID, InFrame: c.InFrame, OutFrame: c.OutFrame,
 			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation,
-			FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV}
+			FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID}
 	}
 	return out, nil
 }

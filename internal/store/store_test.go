@@ -178,6 +178,28 @@ func TestExportsRecordCRUD(t *testing.T) {
 	}
 }
 
+func TestGroupIDPersistAndMax(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	c0, _ := s.AppendClip(p.ID, 1, 0, 100)
+	c1, _ := s.AppendClip(p.ID, 1, 0, 100)
+	// 原样回写并给 c0 设 group_id=5（带 ID 保持）
+	inputs := []ClipInput{
+		{ID: c0.ID, SourceID: 1, InFrame: 0, OutFrame: 100, GroupID: 5},
+		{ID: c1.ID, SourceID: 1, InFrame: 0, OutFrame: 100, GroupID: 0},
+	}
+	if err := s.ReplaceClips(p.ID, inputs); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	cs, _ := s.ListClips(p.ID)
+	if cs[0].GroupID != 5 || cs[1].GroupID != 0 {
+		t.Fatalf("group_id 未持久化: %+v", cs)
+	}
+	if got := s.MaxGroupID(p.ID); got != 5 {
+		t.Fatalf("MaxGroupID want 5 got %d", got)
+	}
+}
+
 func TestClipTransformPersist(t *testing.T) {
 	s := newTestStore(t)
 	p, _ := s.CreateProject("P")
