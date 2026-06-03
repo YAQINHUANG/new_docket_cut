@@ -1,6 +1,6 @@
 export type Project = { id: number; name: string; aspect?: string };
 export type Source = { id: number; status: string; proxy_path: string; duration_sec: number; path: string; width?: number; height?: number; fps?: number };
-export type Clip = { id: number; source_id: number; sort_order: number; in_frame: number; out_frame: number };
+export type Clip = { id: number; source_id: number; sort_order: number; in_frame: number; out_frame: number; group_id?: number };
 export type ClipTransform = { tx: number; ty: number; scale: number; rotation: number; fit_mode: string; flip_h: boolean; flip_v: boolean };
 
 async function j<T>(res: Response): Promise<T> {
@@ -30,6 +30,13 @@ export const duplicateClip = (pid: number, clipId: number) =>
   post(`/api/projects/${pid}/clips/${clipId}/duplicate`).then(j<any>);
 export const moveClip = (pid: number, clipId: number, toIndex: number) =>
   post(`/api/projects/${pid}/clips/${clipId}/move`, { to_index: toIndex }).then(j<any>);
+export const newGroup = (pid: number, clipId: number) => post(`/api/projects/${pid}/groups/new`, { clip_id: clipId });
+export const joinGroup = (pid: number, clipId: number, groupId: number) => post(`/api/projects/${pid}/groups/join`, { clip_id: clipId, group_id: groupId });
+export const leaveGroup = (pid: number, cid: number) => post(`/api/projects/${pid}/clips/${cid}/leave-group`);
+export const deleteGroup = (pid: number, gid: number) => post(`/api/projects/${pid}/groups/${gid}/delete`);
+export const duplicateGroup = (pid: number, gid: number) => post(`/api/projects/${pid}/groups/${gid}/duplicate`);
+export const moveGroup = (pid: number, gid: number, dir: number) => post(`/api/projects/${pid}/groups/${gid}/move`, { dir });
+export const dissolveGroup = (pid: number, gid: number) => post(`/api/projects/${pid}/groups/${gid}/dissolve`);
 export const undo = (pid: number) => post(`/api/projects/${pid}/undo`).then(j<any>);
 export const redo = (pid: number) => post(`/api/projects/${pid}/redo`).then(j<any>);
 export const startExport = (pid: number) => post(`/api/projects/${pid}/export`);
