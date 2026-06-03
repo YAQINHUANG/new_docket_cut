@@ -366,3 +366,55 @@ func TestTransformAspectCopyReplace(t *testing.T) {
 		t.Fatalf("replace preserved scale want %f got %f", origScale, clips[1].Scale)
 	}
 }
+
+func TestGroupEndpoints(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	decodeClips := func(r *http.Response) []store.Clip {
+		var resp struct{ Clips []store.Clip }
+		json.NewDecoder(r.Body).Decode(&resp)
+		return resp.Clips
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/f/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+	clips := decodeClips(get(fmt.Sprintf("/projects/%d/clips", proj.ID)))
+	c0 := clips[0].ID
+
+	// 新建分组
+	r := post(fmt.Sprintf("/projects/%d/groups/new", proj.ID), fmt.Sprintf(`{"clip_id":%d}`, c0))
+	if r.StatusCode != 200 {
+		t.Fatalf("new group want 200 got %d", r.StatusCode)
+	}
+	clips = decodeClips(r)
+	var gid int64
+	for _, c := range clips {
+		if c.ID == c0 {
+			gid = c.GroupID
+		}
+	}
+	if gid == 0 {
+		t.Fatalf("clip0 应已分组")
+	}
+	// 解散
+	r = post(fmt.Sprintf("/projects/%d/groups/%d/dissolve", proj.ID, gid), ``)
+	if r.StatusCode != 200 {
+		t.Fatalf("dissolve want 200 got %d", r.StatusCode)
+	}
+	for _, c := range decodeClips(r) {
+		if c.GroupID != 0 {
+			t.Fatalf("解散后不应有组: %+v", c)
+		}
+	}
+}

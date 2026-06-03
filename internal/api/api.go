@@ -73,6 +73,13 @@ func New(d Deps) http.Handler {
 	authed.POST("/projects/:id/clips/:cid/merge-next", s.mergeHandler)
 	authed.POST("/projects/:id/clips/:cid/duplicate", s.duplicateHandler)
 	authed.POST("/projects/:id/clips/paste", s.pasteHandler)
+	authed.POST("/projects/:id/groups/new", s.groupNewHandler)
+	authed.POST("/projects/:id/groups/join", s.groupJoinHandler)
+	authed.POST("/projects/:id/clips/:cid/leave-group", s.groupLeaveHandler)
+	authed.POST("/projects/:id/groups/:gid/delete", s.groupDeleteHandler)
+	authed.POST("/projects/:id/groups/:gid/duplicate", s.groupDuplicateHandler)
+	authed.POST("/projects/:id/groups/:gid/move", s.groupMoveHandler)
+	authed.POST("/projects/:id/groups/:gid/dissolve", s.groupDissolveHandler)
 		authed.PATCH("/projects/:id/clips/:cid/transform", s.transformHandler)
 		authed.PUT("/projects/:id/aspect", s.aspectHandler)
 		authed.POST("/projects/:id/clips/:cid/copy-attrs-to", s.copyAttrsHandler)
@@ -638,7 +645,7 @@ func toTClips(clips []store.Clip) []timeline.TClip {
 	out := make([]timeline.TClip, len(clips))
 	for i, c := range clips {
 		out[i] = timeline.TClip{ID: c.ID, SourceID: c.SourceID, In: c.InFrame, Out: c.OutFrame,
-			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV}
+			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID}
 	}
 	return out
 }
@@ -647,7 +654,7 @@ func toClipInputs(tcs []timeline.TClip) []store.ClipInput {
 	out := make([]store.ClipInput, len(tcs))
 	for i, c := range tcs {
 		out[i] = store.ClipInput{ID: c.ID, SourceID: c.SourceID, InFrame: c.In, OutFrame: c.Out,
-			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV}
+			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID}
 	}
 	return out
 }
@@ -667,6 +674,7 @@ func clipsToInputs(clips []store.Clip) []store.ClipInput {
 		FitMode:  c.FitMode,
 		FlipH:    c.FlipH,
 		FlipV:    c.FlipV,
+		GroupID:  c.GroupID,
 		}
 	}
 	return out
@@ -816,6 +824,113 @@ func (s *server) pasteHandler(c *gin.Context) {
 	}
 	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.InsertAfter(tcs, body.AfterClipID, timeline.TClip{SourceID: sid, In: body.InFrame, Out: body.OutFrame})
+	})
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"clips": clips})
+}
+
+// ---------------------------------------------------------------------------
+// Group handlers
+
+func (s *server) groupNewHandler(c *gin.Context) {
+	pid := pathID(c)
+	var body struct {
+		ClipID int64 `json:"clip_id"`
+	}
+	c.BindJSON(&body)
+	newID := s.d.Store.MaxGroupID(pid) + 1
+	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		return timeline.NewGroup(tcs, body.ClipID, newID)
+	})
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"clips": clips})
+}
+
+func (s *server) groupJoinHandler(c *gin.Context) {
+	pid := pathID(c)
+	var body struct {
+		ClipID  int64 `json:"clip_id"`
+		GroupID int64 `json:"group_id"`
+	}
+	c.BindJSON(&body)
+	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		return timeline.JoinGroup(tcs, body.ClipID, body.GroupID)
+	})
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"clips": clips})
+}
+
+func (s *server) groupLeaveHandler(c *gin.Context) {
+	pid := pathID(c)
+	cid := pathIDFromParam(c, "cid")
+	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		return timeline.LeaveGroup(tcs, cid)
+	})
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"clips": clips})
+}
+
+func (s *server) groupDeleteHandler(c *gin.Context) {
+	pid := pathID(c)
+	gid := pathIDFromParam(c, "gid")
+	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		return timeline.DeleteGroup(tcs, gid)
+	})
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"clips": clips})
+}
+
+func (s *server) groupDuplicateHandler(c *gin.Context) {
+	pid := pathID(c)
+	gid := pathIDFromParam(c, "gid")
+	newID := s.d.Store.MaxGroupID(pid) + 1
+	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		return timeline.DuplicateGroup(tcs, gid, newID)
+	})
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"clips": clips})
+}
+
+func (s *server) groupMoveHandler(c *gin.Context) {
+	pid := pathID(c)
+	gid := pathIDFromParam(c, "gid")
+	var body struct {
+		Dir int `json:"dir"`
+	}
+	c.BindJSON(&body)
+	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		return timeline.MoveGroup(tcs, gid, body.Dir)
+	})
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"clips": clips})
+}
+
+func (s *server) groupDissolveHandler(c *gin.Context) {
+	pid := pathID(c)
+	gid := pathIDFromParam(c, "gid")
+	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		return timeline.Dissolve(tcs, gid)
 	})
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
