@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 	"videoeditor/internal/auth"
+	"videoeditor/internal/session"
 	"videoeditor/internal/store"
 )
 
@@ -20,7 +21,7 @@ func testServer(t *testing.T) *httptest.Server {
 	st, _ := store.Open(":memory:")
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
 	a := auth.New("admin", string(hash))
-	srv := httptest.NewServer(New(Deps{Store: st, Auth: a, FPS: 30}))
+	srv := httptest.NewServer(New(Deps{Store: st, Auth: a, FPS: 30, SessionLocker: session.New()}))
 	t.Cleanup(srv.Close)
 	return srv
 }
@@ -93,7 +94,7 @@ func testServerWithStore(t *testing.T) (*httptest.Server, *store.Store) {
 	st, _ := store.Open(":memory:")
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
 	a := auth.New("admin", string(hash))
-	srv := httptest.NewServer(New(Deps{Store: st, Auth: a, FPS: 30}))
+	srv := httptest.NewServer(New(Deps{Store: st, Auth: a, FPS: 30, SessionLocker: session.New()}))
 	t.Cleanup(srv.Close)
 	return srv, st
 }
@@ -393,11 +394,11 @@ func TestEffectiveFPS(t *testing.T) {
 		fallback int
 		want     int
 	}{
-		{60, 30, 60},      // 60fps 取 60
-		{50, 30, 50},      // 50fps 取 50
-		{29.97, 30, 30},   // 29.97 → 30
-		{23.976, 30, 24},  // 23.976 → 24
-		{0, 30, 30},       // 无效 → 回退
+		{60, 30, 60},     // 60fps 取 60
+		{50, 30, 50},     // 50fps 取 50
+		{29.97, 30, 30},  // 29.97 → 30
+		{23.976, 30, 24}, // 23.976 → 24
+		{0, 30, 30},      // 无效 → 回退
 	}
 	for _, c := range cases {
 		if got := effectiveFPS(c.src, c.fallback); got != c.want {
@@ -574,5 +575,66 @@ func TestGroupEndpoints(t *testing.T) {
 		if c.GroupID != 0 {
 			t.Fatalf("解散后不应有组: %+v", c)
 		}
+	}
+}
+
+func TestHealthEndpoint(t *testing.T) {
+	srv := httptest.NewServer(New(Deps{FPS: 30}))
+	defer srv.Close()
+	resp, _ := http.Get(srv.URL + "/health")
+	if resp.StatusCode != 200 {
+		t.Fatalf("health want 200 got %d", resp.StatusCode)
+	}
+	var body struct{ Ok bool }
+	json.NewDecoder(resp.Body).Decode(&body)
+	resp.Body.Close()
+	if !body.Ok {
+		t.Fatal("health should return ok=true")
+	}
+}
+
+func TestMissingEndpoint(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	// Create a source with nonexistent path to test missing detection
+	src, _ := st.CreateSource(proj.ID, "/nonexistent/file.mp4")
+	st.UpdateSourceMeta(src.ID, store.SourceMeta{Status: "ready"})
+	r, _ := client.Get(apiURL("/projects/" + fmt.Sprint(proj.ID) + "/missing"))
+	var resp struct{ Missing []store.Source }
+	json.NewDecoder(r.Body).Decode(&resp)
+	r.Body.Close()
+	if len(resp.Missing) == 0 {
+		t.Fatal("expected at least 1 missing source")
+	}
+}
+
+func TestOpenEndpoint(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	client.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	if r, err := client.Post(srv.URL+"/api/projects", "application/json", strings.NewReader(`{"name":"P"}`)); err == nil {
+		json.NewDecoder(r.Body).Decode(&proj)
+		r.Body.Close()
+	}
+	r, err := client.Post(srv.URL+"/api/projects/"+fmt.Sprint(proj.ID)+"/open", "application/json", nil)
+	if err != nil || r.StatusCode != 200 {
+		t.Fatalf("open want 200 got %d", r.StatusCode)
+	}
+	var resp struct{ Ok bool }
+	json.NewDecoder(r.Body).Decode(&resp)
+	r.Body.Close()
+	if !resp.Ok {
+		t.Fatal("open should succeed")
 	}
 }

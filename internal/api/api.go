@@ -17,23 +17,26 @@ import (
 	"github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"videoeditor/internal/auth"
+	"videoeditor/internal/diskstat"
 	"videoeditor/internal/jobs"
 	"videoeditor/internal/media"
+	"videoeditor/internal/session"
 	"videoeditor/internal/store"
 	"videoeditor/internal/timeline"
 	"videoeditor/internal/wshub"
 )
 
 type Deps struct {
-	Store      *store.Store
-	Auth       *auth.Auth
-	FFmpegBin  string
-	FFprobe    string
-	DataDir    string
-	MediaRoots []string
-	FPS        int
-	Jobs       *jobs.Queue
-	WS         *wshub.Hub
+	Store         *store.Store
+	Auth          *auth.Auth
+	FFmpegBin     string
+	FFprobe       string
+	DataDir       string
+	MediaRoots    []string
+	FPS           int
+	Jobs          *jobs.Queue
+	WS            *wshub.Hub
+	SessionLocker *session.Lock
 }
 
 type expState struct {
@@ -71,6 +74,8 @@ func New(d Deps) http.Handler {
 	authed.POST("/projects/:id/clips/:cid/delete", s.deleteHandler)
 	authed.POST("/projects/:id/clips/:cid/trim", s.trimHandler)
 	authed.POST("/projects/:id/clips/:cid/move-dir", s.moveDirHandler)
+	authed.GET("/projects/:id/missing", s.missingHandler)
+	authed.GET("/storage", s.storageHandler)
 	authed.POST("/projects/:id/clips/:cid/merge-next", s.mergeHandler)
 	authed.POST("/projects/:id/clips/:cid/duplicate", s.duplicateHandler)
 	authed.POST("/projects/:id/clips/paste", s.pasteHandler)
@@ -81,10 +86,11 @@ func New(d Deps) http.Handler {
 	authed.POST("/projects/:id/groups/:gid/duplicate", s.groupDuplicateHandler)
 	authed.POST("/projects/:id/groups/:gid/move", s.groupMoveHandler)
 	authed.POST("/projects/:id/groups/:gid/dissolve", s.groupDissolveHandler)
-		authed.PATCH("/projects/:id/clips/:cid/transform", s.transformHandler)
-		authed.PUT("/projects/:id/aspect", s.aspectHandler)
-		authed.POST("/projects/:id/clips/:cid/copy-attrs-to", s.copyAttrsHandler)
-		authed.POST("/projects/:id/clips/:cid/replace", s.replaceHandler)
+	authed.POST("/projects/:id/open", s.openHandler)
+	authed.PATCH("/projects/:id/clips/:cid/transform", s.transformHandler)
+	authed.PUT("/projects/:id/aspect", s.aspectHandler)
+	authed.POST("/projects/:id/clips/:cid/copy-attrs-to", s.copyAttrsHandler)
+	authed.POST("/projects/:id/clips/:cid/replace", s.replaceHandler)
 	authed.POST("/projects/:id/undo", s.undoHandler)
 	authed.POST("/projects/:id/redo", s.redoHandler)
 	authed.POST("/projects/:id/export", s.export)
@@ -95,6 +101,7 @@ func New(d Deps) http.Handler {
 	authed.GET("/browse", s.browseHandler)
 	authed.GET("/projects/:id/sources/:sid/frame", s.frameHandler)
 	authed.GET("/projects/:id/sources/:sid/strip/*n", s.stripHandler)
+	r.GET("/health", s.healthHandler)
 	r.GET("/ws/progress", s.wsProgressHandler)
 	r.GET("/files/*path", s.serveFile)
 	return r
@@ -189,8 +196,8 @@ func (s *server) importSource(c *gin.Context) {
 	hash, err := media.QuickHash(body.Path)
 	if err == nil && hash != "" {
 		if existing, _ := s.d.Store.FindSourceByHash(pid, hash); existing != nil {
-		c.JSON(http.StatusOK, existing)
-		return
+			c.JSON(http.StatusOK, existing)
+			return
 		}
 	}
 	src, err := s.d.Store.CreateSource(pid, body.Path)
@@ -406,9 +413,9 @@ func (s *server) export(c *gin.Context) {
 		clipFps := effectiveFPS(src.Fps, s.d.FPS) // 按各源真实 fps 把帧号还原为秒，保证裁剪时长正确
 		ec = append(ec, media.ExportClipV2{
 			SrcPath: src.Path, SrcW: srcW, SrcH: srcH,
-			InSec:   timeline.FramesToSeconds(cl.InFrame, clipFps),
-			OutSec:  timeline.FramesToSeconds(cl.OutFrame, clipFps),
-			TX:      cl.TX, TY: cl.TY, Scale: cl.Scale, Rotation: cl.Rotation,
+			InSec:  timeline.FramesToSeconds(cl.InFrame, clipFps),
+			OutSec: timeline.FramesToSeconds(cl.OutFrame, clipFps),
+			TX:     cl.TX, TY: cl.TY, Scale: cl.Scale, Rotation: cl.Rotation,
 			FitMode: cl.FitMode, FlipH: cl.FlipH, FlipV: cl.FlipV, HasAudio: hasAudio,
 		})
 	}
@@ -594,7 +601,7 @@ func (s *server) pathAllowed(p string) bool {
 	for _, root := range s.d.MediaRoots {
 		rabs, _ := filepath.Abs(root)
 		if rel, err := filepath.Rel(rabs, abs); err == nil && !startsWithDotDot(rel) {
-		return true
+			return true
 		}
 	}
 	return false
@@ -615,17 +622,17 @@ func (s *server) browseHandler(c *gin.Context) {
 	for _, e := range entries {
 		info, err := e.Info()
 		if err != nil {
-		continue
+			continue
 		}
 		name := e.Name()
 		full := filepath.Join(path, name)
 		if e.IsDir() {
-		out = append(out, map[string]any{"name": name, "path": full, "is_dir": true})
-		continue
+			out = append(out, map[string]any{"name": name, "path": full, "is_dir": true})
+			continue
 		}
 		ext := strings.ToLower(filepath.Ext(name))
 		if ext == ".mp4" || ext == ".mov" {
-		out = append(out, map[string]any{"name": name, "path": full, "is_dir": false, "size": info.Size()})
+			out = append(out, map[string]any{"name": name, "path": full, "is_dir": false, "size": info.Size()})
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"entries": out})
@@ -721,18 +728,18 @@ func clipsToInputs(clips []store.Clip) []store.ClipInput {
 	out := make([]store.ClipInput, len(clips))
 	for i, c := range clips {
 		out[i] = store.ClipInput{
-		ID:       c.ID,
-		SourceID: c.SourceID,
-		InFrame:  c.InFrame,
-		OutFrame: c.OutFrame,
-		TX:       c.TX,
-		TY:       c.TY,
-		Scale:    c.Scale,
-		Rotation: c.Rotation,
-		FitMode:  c.FitMode,
-		FlipH:    c.FlipH,
-		FlipV:    c.FlipV,
-		GroupID:  c.GroupID,
+			ID:       c.ID,
+			SourceID: c.SourceID,
+			InFrame:  c.InFrame,
+			OutFrame: c.OutFrame,
+			TX:       c.TX,
+			TY:       c.TY,
+			Scale:    c.Scale,
+			Rotation: c.Rotation,
+			FitMode:  c.FitMode,
+			FlipH:    c.FlipH,
+			FlipV:    c.FlipV,
+			GroupID:  c.GroupID,
 		}
 	}
 	return out
@@ -801,13 +808,13 @@ func (s *server) trimHandler(c *gin.Context) {
 	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		idx := -1
 		for i, tc := range tcs {
-		if tc.ID == cid {
-			idx = i
-			break
-		}
+			if tc.ID == cid {
+				idx = i
+				break
+			}
 		}
 		if idx < 0 {
-		return nil, errors.New("clip not found")
+			return nil, errors.New("clip not found")
 		}
 		return timeline.Trim(tcs, idx, body.InFrame, body.OutFrame)
 	})
@@ -818,7 +825,60 @@ func (s *server) trimHandler(c *gin.Context) {
 	c.JSON(200, gin.H{"clips": clips})
 }
 
+// healthHandler 返回服务健康状态。
+func (s *server) healthHandler(c *gin.Context) {
+	c.JSON(200, gin.H{"ok": true})
+}
+
+// missingHandler 检测并标记项目内源文件缺失的源。
+func (s *server) missingHandler(c *gin.Context) {
+	pid := pathID(c)
+	srcs, err := s.d.Store.ListSources(pid)
+	if err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	var missing []store.Source
+	for _, src := range srcs {
+		if _, err := os.Stat(src.Path); os.IsNotExist(err) {
+			s.d.Store.MarkSourceMissing(src.ID)
+			missing = append(missing, src)
+		}
+	}
+	c.JSON(200, gin.H{"missing": missing})
+}
+
+// storageHandler 返回磁盘剩余比例与孤儿源列表。
+func (s *server) storageHandler(c *gin.Context) {
+	pidStr := c.Query("project_id")
+	free, _ := diskstat.FreeRatio(s.d.DataDir)
+	low := diskstat.LowSpace(free, 0.2)
+	resp := gin.H{"free_ratio": free, "low": low}
+	if pidStr != "" {
+		pid, _ := strconv.ParseInt(pidStr, 10, 64)
+		if orphans, err := s.d.Store.OrphanSources(pid); err == nil {
+			resp["orphans"] = orphans
+		}
+	}
+	c.JSON(200, resp)
+}
+
+// openHandler 检测项目是否被其他会话打开。
+func (s *server) openHandler(c *gin.Context) {
+	pid := pathID(c)
+	tok, _ := c.Cookie(cookieName)
+	if s.d.SessionLocker != nil {
+		ok, holder := s.d.SessionLocker.Acquire(pid, tok)
+		if !ok {
+			c.JSON(409, gin.H{"error": "project is already being edited by another session", "holder": holder})
+			return
+		}
+	}
+	c.JSON(200, gin.H{"ok": true})
+}
+
 // moveDirHandler 按方向移动未分组片段，相邻视频组会被整体跨越(bug6)。
+
 func (s *server) moveDirHandler(c *gin.Context) {
 	pid := pathID(c)
 	cid := pathIDFromParam(c, "cid")
@@ -876,8 +936,8 @@ func (s *server) pasteHandler(c *gin.Context) {
 	if sid == 0 && body.QuickHash != "" {
 		src, _ := s.d.Store.FindSourceByHash(pid, body.QuickHash)
 		if src == nil {
-		c.JSON(409, gin.H{"error": "source not found in target project, please import it first"})
-		return
+			c.JSON(409, gin.H{"error": "source not found in target project, please import it first"})
+			return
 		}
 		sid = src.ID
 	}

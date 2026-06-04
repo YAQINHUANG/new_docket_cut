@@ -10,6 +10,7 @@ import (
 	"videoeditor/internal/config"
 	"videoeditor/internal/jobs"
 	"videoeditor/internal/media"
+	"videoeditor/internal/session"
 	"videoeditor/internal/store"
 	"videoeditor/internal/wshub"
 )
@@ -42,8 +43,9 @@ func main() {
 		Store: st, Auth: a,
 		FFmpegBin: cfg.FFmpeg.Bin, FFprobe: cfg.FFmpeg.FFprobe,
 		DataDir: cfg.Server.DataDir, MediaRoots: cfg.Server.MediaRoots,
-		FPS: cfg.Project.DefaultFPS,
+		FPS:  cfg.Project.DefaultFPS,
 		Jobs: importQueue, WS: wsHub,
+		SessionLocker: session.New(),
 	})
 	mux := http.NewServeMux()
 	mux.Handle("/api/", h)
