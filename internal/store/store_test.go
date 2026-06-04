@@ -12,6 +12,61 @@ func newTestStore(t *testing.T) *Store {
 	return s
 }
 
+func TestRefCount(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	if rc := s.RefCount(src.ID); rc != 0 {
+		t.Fatalf("无 clip 引用应返回 0, got %d", rc)
+	}
+	s.AppendClip(p.ID, src.ID, 0, 300)
+	s.AppendClip(p.ID, src.ID, 0, 150)
+	if rc := s.RefCount(src.ID); rc != 2 {
+		t.Fatalf("两个 clip 引用应返回 2, got %d", rc)
+	}
+}
+
+func TestOrphanSources(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src1, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src1.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, DurationSec: 10, Status: "ready"})
+	src2, _ := s.CreateSource(p.ID, "/f/2.mp4")
+	s.UpdateSourceMeta(src2.ID, SourceMeta{Codec: "h264", Width: 1280, Height: 720, DurationSec: 5, Status: "ready"})
+	s.AppendClip(p.ID, src1.ID, 0, 300) // src1 有引用
+	orphans, _ := s.OrphanSources(p.ID)
+	if len(orphans) != 1 || orphans[0].ID != src2.ID {
+		t.Fatalf("应只有 src2 为孤儿, got %+v", orphans)
+	}
+}
+
+func TestMarkSourceMissing(t *testing.T) {
+	s := newTestStore(t)
+	src, _ := s.CreateSource(1, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Status: "ready"})
+	if err := s.MarkSourceMissing(src.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.GetSource(src.ID)
+	if got.Status != "missing" {
+		t.Fatalf("status 应为 missing, got %q", got.Status)
+	}
+}
+
+func TestRelinkSource(t *testing.T) {
+	s := newTestStore(t)
+	src, _ := s.CreateSource(1, "/f/old.mp4")
+	m := SourceMeta{Codec: "h264", Width: 1920, Height: 1080, DurationSec: 10, Status: "ready"}
+	if err := s.RelinkSource(src.ID, "/f/new.mp4", m); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.GetSource(src.ID)
+	if got.Path != "/f/new.mp4" || got.Status != "ready" || got.Width != 1920 {
+		t.Fatalf("重链后 should have new path/meta, got %+v", got)
+	}
+}
+
 func TestProjectCreateAndList(t *testing.T) {
 	s := newTestStore(t)
 	p, err := s.CreateProject("My Project")

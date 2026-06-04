@@ -269,6 +269,45 @@ func (s *Store) ListSources(projectID int64) ([]Source, error) {
 	return out, rows.Err()
 }
 
+// RefCount 返回引用 sourceID 的 clip 数量。
+func (s *Store) RefCount(sourceID int64) int {
+	var n int
+	s.db.QueryRow("SELECT COUNT(*) FROM clips WHERE source_id=?", sourceID).Scan(&n)
+	return n
+}
+
+// OrphanSources 返回 projectID 下无 clip 引用的源(供清理提示用)。
+func (s *Store) OrphanSources(projectID int64) ([]Source, error) {
+	rows, err := s.db.Query(`SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,codec,width,height,fps,rotation,is_hdr,proxy480,strip_dir,bitrate FROM sources WHERE project_id=? AND id NOT IN (SELECT DISTINCT source_id FROM clips WHERE source_id IS NOT NULL)`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Source
+	for rows.Next() {
+		var src Source
+		if err := rows.Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
+			&src.QuickHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.Proxy480, &src.StripDir, &src.Bitrate); err != nil {
+			return nil, err
+		}
+		out = append(out, src)
+	}
+	return out, rows.Err()
+}
+
+// MarkSourceMissing 把源标记为缺失，用于文件不可访问时。
+func (s *Store) MarkSourceMissing(id int64) error {
+	_, err := s.db.Exec("UPDATE sources SET status='missing' WHERE id=?", id)
+	return err
+}
+
+// RelinkSource 把源指向新路径并更新元数据(重链匹配后调用)。
+func (s *Store) RelinkSource(id int64, newPath string, m SourceMeta) error {
+	_, err := s.db.Exec(`UPDATE sources SET path=?,quick_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=? WHERE id=?`,
+		newPath, m.QuickHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, "ready", id)
+	return err
+}
+
 func (s *Store) AppendClip(projectID, sourceID int64, inFrame, outFrame int) (*Clip, error) {
 	var next int
 	s.db.QueryRow("SELECT COALESCE(MAX(sort_order)+1,0) FROM clips WHERE project_id=?", projectID).Scan(&next)
