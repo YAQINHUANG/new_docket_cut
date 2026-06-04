@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { listSources, connectProgress } from "./api";
 import type { Source } from "./api";
 import { fmtDuration, fmtBitrate, fileFormat } from "./mediaFmt";
 
 export function SourceLibrary({ projectId, onAdd }: { projectId: number; onAdd: (sourceId: number) => void }) {
   const [sources, setSources] = useState<Source[]>([]);
+  const [filterCodec, setFilterCodec] = useState("");
 
   async function refresh() {
     setSources(await listSources(projectId));
@@ -16,11 +17,26 @@ export function SourceLibrary({ projectId, onAdd }: { projectId: number; onAdd: 
     return () => disconnect();
   }, [projectId]);
 
+  const codecs = useMemo(() => [...new Set(sources.map((s) => s.codec).filter(Boolean))], [sources]);
+  const filtered = useMemo(
+    () => (filterCodec ? sources.filter((s) => s.codec === filterCodec) : sources),
+    [sources, filterCodec],
+  );
+
   return (
     <div>
       <h4>素材库</h4>
-      {sources.length === 0 && <p style={{ color: "#666" }}>暂无素材</p>}
-      {sources.map((s) => (
+      {codecs.length > 0 && (
+        <div style={{ marginBottom: 4 }}>
+          <label htmlFor="src-filter" style={{ fontSize: 11, marginRight: 4 }}>格式</label>
+          <select id="src-filter" value={filterCodec} onChange={(e) => setFilterCodec(e.target.value)} style={{ fontSize: 11 }}>
+            <option value="">全部</option>
+            {codecs.map((c) => <option key={c} value={c}>{c.toUpperCase()}</option>)}
+          </select>
+        </div>
+      )}
+      {filtered.length === 0 && <p style={{ color: "#666" }}>暂无素材</p>}
+      {filtered.map((s) => (
         <div key={s.id} className="list-item row" style={{ justifyContent: "space-between" }}>
           <span>
             {s.path.split("/").pop()} [{s.status}]
