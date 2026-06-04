@@ -104,7 +104,7 @@ export function ExportPage({ projectId, canExport, aspect = "16:9", sourceFps, d
         </button>
       </div>
 
-      {status === "running" && <div style={{ color: "#ff9500", marginTop: 6 }}>导出进行中，请稍候…</div>}
+      {status === "running" && <progress style={{ width: "100%", marginTop: 6 }} />}
       {status === "failed" && (
         <div style={{ marginTop: 6 }}>
           <div style={{ color: "#ff453a" }}>导出失败</div>

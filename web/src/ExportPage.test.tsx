@@ -47,6 +47,15 @@ describe("ExportPage", () => {
     expect(screen.getByRole("option", { name: "50" })).toBeTruthy();
   });
 
+  it("导出中显示进度条(running)", () => {
+    (api.startExportV2 as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ status: "running", export_id: 1 });
+    render(<ExportPage projectId={5} canExport={true} />);
+    fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+    // 应显示 progress 元素
+    const progress = document.querySelector("progress");
+    expect(progress).toBeTruthy();
+  });
+
   it("显示导出摘要:分辨率/帧数/格式/时长(issue4)", () => {
     render(<ExportPage projectId={5} canExport={true} aspect="16:9" durationSec={24} />);
     const summary = screen.getByText(/将导出/);

@@ -18,7 +18,7 @@ export function SourceLibrary({ projectId, onAdd }: { projectId: number; onAdd: 
     return () => disconnect();
   }, [projectId]);
 
-  const codecs = useMemo(() => [...new Set(sources.map((s) => s.codec).filter(Boolean))], [sources]);
+  const codecs = useMemo(() => [...new Set(sources.map((s) => s.codec).filter((c): c is string => !!c))], [sources]);
   const filtered = useMemo(
     () => (filterCodec ? sources.filter((s) => s.codec === filterCodec) : sources),
     [sources, filterCodec],
