@@ -4,6 +4,7 @@
 
 **修订历史:**
 - V1 (2026-06-04): 初始版本。固化项目上下文；将原「已知待修复 bug」清单中的 Bug 1/2/4/5/6/7 标记为已修复（Bug 3 判定为非代码缺陷），新增审核补修的 Bug 8（MoveGroup 拆散相邻组）、Bug 9（InsertAfter 破坏组连续性）；记录 4K 改为按比例计算、帧↔秒换算改用源真实 fps；附本轮 code-review 审核发现的待处理项。
+- V2 (2026-06-04): 时间线坐标系由「帧」改为「秒」（分支 feature/timeline-time-based）：各片段宽度按时长、刻度尺显示时间、播放头显示当前片段真实帧，解决混合 fps 宽度失真；移除已替换的帧基准纯函数。
 
 ## 概述
 Go (Gin) + React (Vite/TS) 视频编辑器，SQLite 存储，FFmpeg 媒体处理，Docker 部署。
@@ -62,7 +63,7 @@ ParamPanel + PreviewPlayer（代理视频预览 + playInline + seek + 手势 + 0
 - **[低] 粘贴属性双重历史**：粘贴立即保存 + 800ms 防抖再保存同值 → 一次粘贴产生两条 undo 记录（与既有 onSave 同模式）。
 - **[低/既有] 0 时长源 → 0 长片段**：`appendClip`/`pasteHandler` 在源 DurationSec=0（或 paste 源缺失）时会插入 0 长片段，无校验，可能导致导出异常。建议加保护。
 - **[清理] 死代码**：`web/src/api.ts` 的 `moveClip` 已无调用方；`/move` 端点 + `moveHandler` + `Reorder` 已无前端调用（仅测试用）。可移除或保留为通用能力。
-- **[设计/混合 fps] 时间线宽度**：不同源 fps 的片段帧数单位不同，混合 fps 时间线上各片段宽度不再与时长成正比、刻度尺按当前片段源 fps 近似。统一 fps 项目无此问题；彻底解决需引入统一时间基准。
+- **[已解决] 混合 fps 时间线宽度**：时间线已改为按「秒」排布（分支 feature/timeline-time-based）：`timelineMath` 提供 `clipDurSec/clipStartsSec/clipAtSec/...`，`Timeline`/`EditorPage`/`PreviewPlayer` 用 `pxPerSecond/scrollSec/centerSec`，各片段宽度与时长成正比、刻度尺显示时间、播放头读数显示当前片段真实帧。
 
 ## 验证方式
 - 真机目视：手机浏览器访问上述地址，admin/admin 登录。
