@@ -66,6 +66,15 @@ func clampDims(w, h, maxDim int) (int, int) {
 	return w, h
 }
 
+// DisplayDims 返回旋转后的显示宽高：90/270 交换宽高。
+// ffmpeg 解码会按显示朝向自动旋转，故导出 scale 须用显示维度，否则竖屏帧会被拉伸成横屏。
+func DisplayDims(w, h, rotation int) (int, int) {
+	if rotation == 90 || rotation == 270 {
+		return h, w
+	}
+	return w, h
+}
+
 // ExportArgsV2 构造 从源裁剪 + 变换(overlay 到 OutW×OutH 黑底) + 音频拼接 的导出参数。
 //   - 视频：trim → setpts → fps → flip → scale(fit*scale) → rotate/transpose → overlay 居中+偏移
 //   - 音频：有则 atrim，无则 anullsrc 静音占位，保证 concat 音画轨数一致

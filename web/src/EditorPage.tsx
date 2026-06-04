@@ -47,7 +47,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   }, [projectId]);
 
   // Sync transform from currentClip when it changes
-  const centerSec = scrollSec + 195 / pxPerSecond; // 中线对应的时间线秒
+  const centerOffsetSec = 195 / pxPerSecond; // 中线相对 scrollSec 的秒偏移
+  const centerSec = scrollSec + centerOffsetSec; // 中线对应的时间线秒
+  // 允许 scrollSec 负到 -centerOffsetSec(让播放头贴到 sec0)，但不更左(否则中线落到 sec<0)(issue1)
+  const clampScrollSec = (s: number) => Math.max(-centerOffsetSec, s);
   const currentClip = clipAtSec(clips, sources, centerSec);
   const currentGroupId = (currentClip as any)?.group_id ?? 0;
   // 时间线/预览使用源真实 fps(四舍五入)，而非写死 30；优先当前片段源，回退首个片段源。
@@ -199,7 +202,6 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     // 记录移动前播放头在该片段内的相对偏移(秒)，移动后保持不变(bug2)
     const starts = clipStartsSec(clips, sources);
     const offsetWithinSec = centerSec - starts[idx];
-    const centerOffsetSec = 195 / pxPerSecond;
     await flushTransform(); // 先保存未提交的变换，避免被结构编辑覆盖
     try {
       // 按方向移动(整组跨越,bug6)，并用返回的新顺序计算播放头位置，杜绝陈旧 clips(bug2)
@@ -208,7 +210,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       const newClips = res?.clips ?? [];
       if (newClips.length) {
         setClips(newClips); // 乐观更新顺序，避免 refresh 前用旧 clips+新 scroll 造成画面跳变
-        setScrollSec(scrollSecForOffset(newClips, sources, currentClip.id, offsetWithinSec, centerOffsetSec));
+        setScrollSec(clampScrollSec(scrollSecForOffset(newClips, sources, currentClip.id, offsetWithinSec, centerOffsetSec)));
       }
     } catch (e) {
       setLastAction("移动失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
@@ -249,9 +251,19 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     setTimeout(() => setLastAction(""), 2000); refresh();
   }
   async function gMove(dir: number) {
-    if (!currentGroupId) return;
-    try { await moveGroup(projectId, currentGroupId, dir); setCanUndo(true); setLastAction(dir < 0 ? "整组左移" : "整组右移"); }
-    catch (e) { setLastAction("移动组失败: " + (e instanceof Error ? e.message : "")); }
+    if (!currentGroupId || !currentClip) return;
+    // 记录选中片段内的相对偏移(秒)，整组移动后让播放头跟随该片段(issue2)
+    const idx = clips.findIndex((c) => c.id === currentClip.id);
+    const offsetWithinSec = idx >= 0 ? centerSec - clipStartsSec(clips, sources)[idx] : 0;
+    try {
+      const res = await moveGroup(projectId, currentGroupId, dir);
+      setCanUndo(true); setLastAction(dir < 0 ? "整组左移" : "整组右移");
+      const newClips = res?.clips ?? [];
+      if (newClips.length) {
+        setClips(newClips);
+        setScrollSec(clampScrollSec(scrollSecForOffset(newClips, sources, currentClip.id, offsetWithinSec, centerOffsetSec)));
+      }
+    } catch (e) { setLastAction("移动组失败: " + (e instanceof Error ? e.message : "")); }
     setTimeout(() => setLastAction(""), 2000); refresh();
   }
   async function gDissolve() {
@@ -291,7 +303,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         fps={currentFps}
         aspect={aspect}
         onSeekSec={(sec) => {
-          setScrollSec(Math.max(0, sec - 195 / pxPerSecond));
+          setScrollSec(clampScrollSec(sec - centerOffsetSec));
         }}
         transform={transform}
         playing={playing}
@@ -352,7 +364,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         scrollSec={scrollSec}
         projectId={projectId}
         onSeek={(_sec) => {}}
-        onScroll={(sec) => setScrollSec(sec)}
+        onScroll={(sec) => setScrollSec(clampScrollSec(sec))}
         onZoom={(px) => setPxPerSecond(px)}
       />
       <div style={{ fontSize: 11, color: "#888", marginTop: 4 }}>

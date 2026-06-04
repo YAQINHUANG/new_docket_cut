@@ -114,5 +114,6 @@ export function scrollSecForOffset(clips: Clip[], sources: Source[], clipId: num
   const idx = clips.findIndex((c) => c.id === clipId);
   if (idx < 0) return 0;
   const start = clipStartsSec(clips, sources)[idx];
-  return Math.max(0, start + offsetWithinClipSec - centerOffsetSec);
+  // 不钳到 0：允许负值(最小 -centerOffsetSec)，使片段移到最前时播放头仍能贴在片段内同一相对位置(issue1)
+  return start + offsetWithinClipSec - centerOffsetSec;
 }

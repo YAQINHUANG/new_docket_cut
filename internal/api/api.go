@@ -388,12 +388,18 @@ func (s *server) export(c *gin.Context) {
 		}
 		hasAudio := false
 		srcW, srcH := src.Width, src.Height
+		rot := src.Rotation
 		if meta, err := media.Probe(probeCtx, s.d.FFprobe, src.Path); err == nil {
 			hasAudio = meta.HasAudio
-			if srcW <= 0 || srcH <= 0 { // 库存维度缺失时用探测维度，避免 scale 按输出尺寸强拉伸失真(issue5)
+			if srcW <= 0 || srcH <= 0 { // 库存维度缺失时用探测维度，避免 scale 按输出尺寸强拉伸失真
 				srcW, srcH = meta.Width, meta.Height
 			}
+			if rot == 0 {
+				rot = meta.Rotation
+			}
 		}
+		// 旋转 90/270 源：ffmpeg 解码已按显示朝向自动旋转，故用显示维度算 scale，避免竖屏被拉伸成横屏(issue)
+		srcW, srcH = media.DisplayDims(srcW, srcH, rot)
 		clipFps := effectiveFPS(src.Fps, s.d.FPS) // 按各源真实 fps 把帧号还原为秒，保证裁剪时长正确
 		ec = append(ec, media.ExportClipV2{
 			SrcPath: src.Path, SrcW: srcW, SrcH: srcH,

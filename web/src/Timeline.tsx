@@ -4,6 +4,8 @@ import { pinchZoom, stripTileIndex, thumbSlots,
   clipStartsSec, clipDurSec, clipAtSec, rulerLabelSec, rulerStepSec,
   zoomAnchorScrollSec, dragScrollSec } from "./timelineMath";
 
+const STEP_GEARS = [1, 5, 10, 30, 60]; // 时间线步进档位(帧)，与预览区一致可调
+
 export interface ClipData {
   id: number;
   source_id: number;
@@ -35,6 +37,10 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
     const f = sources.find((s) => s.id === sourceId)?.fps;
     return f && f >= 1 ? f : 30;
   };
+
+  // 步进：按中线片段源 fps 把"帧"换算为秒，前进/后退一档(issue3，与预览区可调一致)
+  const [stepGear, setStepGear] = useState(1);
+  const stepSec = stepGear / fpsOf(clipAtSec(clips, sources, centerSec)?.source_id ?? -1);
 
   // strip 缩略图缓存：url -> Image；图片加载完成后递增 imgVersion 触发重绘
   const imgCache = useRef<Map<string, HTMLImageElement>>(new Map());
@@ -235,8 +241,9 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
   return (
     <div style={{ position: "relative" }}>
       <div style={{ display: "flex", gap: 4, marginBottom: 4, fontSize: 12 }}>
-        <button onClick={() => onScroll?.(Math.max(0, scrollSec - 1))}>◀ 1s</button>
-        <button onClick={() => onScroll?.(scrollSec + 1)}>1s ▶</button>
+        <button onClick={() => onScroll?.(scrollSec - stepSec)}>◀ {stepGear}帧</button>
+        <button onClick={() => onScroll?.(scrollSec + stepSec)}>{stepGear}帧 ▶</button>
+        <button aria-label="Cycle timeline step" onClick={() => setStepGear(STEP_GEARS[(STEP_GEARS.indexOf(stepGear) + 1) % STEP_GEARS.length])}>步进 {stepGear}帧</button>
         <span style={{ marginLeft: "auto", color: "#ff9500" }}>中线: {rulerLabelSec(centerSec)}</span>
       </div>
       <canvas ref={canvasRef} width={W} height={H}

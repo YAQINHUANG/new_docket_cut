@@ -38,7 +38,7 @@ export const joinGroup = (pid: number, clipId: number, groupId: number) => post(
 export const leaveGroup = (pid: number, cid: number) => post(`/api/projects/${pid}/clips/${cid}/leave-group`);
 export const deleteGroup = (pid: number, gid: number) => post(`/api/projects/${pid}/groups/${gid}/delete`);
 export const duplicateGroup = (pid: number, gid: number) => post(`/api/projects/${pid}/groups/${gid}/duplicate`);
-export const moveGroup = (pid: number, gid: number, dir: number) => post(`/api/projects/${pid}/groups/${gid}/move`, { dir });
+export const moveGroup = (pid: number, gid: number, dir: number) => post(`/api/projects/${pid}/groups/${gid}/move`, { dir }).then(j<{ clips: Clip[] }>);
 export const dissolveGroup = (pid: number, gid: number) => post(`/api/projects/${pid}/groups/${gid}/dissolve`);
 export const undo = (pid: number) => post(`/api/projects/${pid}/undo`).then(j<any>);
 export const redo = (pid: number) => post(`/api/projects/${pid}/redo`).then(j<any>);

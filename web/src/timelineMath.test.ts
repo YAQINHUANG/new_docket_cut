@@ -85,8 +85,10 @@ describe("timelineMath 秒基准", () => {
     expect(snapSec(9.9, [0, 10, 16], 0.2)).toBeCloseTo(10);
     expect(snapSec(9.0, [0, 10, 16], 0.2)).toBeCloseTo(9);
   });
-  it("scrollSecForOffset: 移动后让目标片段内同一相对秒落回中线", () => {
+  it("scrollSecForOffset: 移动后让目标片段内同一相对秒落回中线(允许负值贴到开头)", () => {
     expect(scrollSecForOffset(secClips, secSources, 2, 2, 4.875)).toBeCloseTo(7.125);
-    expect(scrollSecForOffset(secClips, secSources, 999, 2, 4.875)).toBe(0);
+    expect(scrollSecForOffset(secClips, secSources, 999, 2, 4.875)).toBe(0); // 找不到→0
+    // 片段在最前(start=0)且组内偏移<中线偏移 → 返回负值(不钳到0)，使播放头能贴到时间线开头(issue1)
+    expect(scrollSecForOffset(secClips, secSources, 1, 1, 4.875)).toBeCloseTo(-3.875);
   });
 });

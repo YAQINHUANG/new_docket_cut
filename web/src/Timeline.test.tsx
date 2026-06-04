@@ -45,6 +45,18 @@ describe("Timeline", () => {
     fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 120, clientY: 50 });
   });
 
+  it("步进按钮按档位(帧)前进且可切换档位(issue3)", () => {
+    const onScroll = vi.fn();
+    // pxPerSecond=400 → 中线偏移≈0.49s；scrollSec=1 → 中线≈1.49s 落在 clip1(源 fps25)
+    const { getByText } = render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={400} scrollSec={1} projectId={1} onSeek={() => {}} onScroll={onScroll} />,
+    );
+    fireEvent.click(getByText(/帧 ▶/)); // 默认 1 帧 → +1/25 秒
+    expect(onScroll.mock.calls[0][0]).toBeCloseTo(1 + 1 / 25);
+    fireEvent.click(getByText(/步进/)); // 切到下一档 5 帧
+    expect(getByText("步进 5帧")).toBeTruthy();
+  });
+
   it("two-finger pinch triggers onZoom(px/秒)", () => {
     const onZoom = vi.fn();
     const { container } = render(
