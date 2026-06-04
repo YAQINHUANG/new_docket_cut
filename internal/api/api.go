@@ -105,6 +105,7 @@ func New(d Deps) http.Handler {
 	authed.DELETE("/projects/:id/exports", s.deleteAllExportsHandler)
 	authed.DELETE("/exports/:eid", s.deleteExportHandler)
 	authed.GET("/browse", s.browseHandler)
+	authed.GET("/probe-file", s.probeFileHandler)
 	authed.GET("/projects/:id/sources/:sid/frame", s.frameHandler)
 	authed.GET("/projects/:id/sources/:sid/strip/*n", s.stripHandler)
 	r.GET("/health", s.healthHandler)
@@ -1372,4 +1373,20 @@ func (s *server) replaceHandler(c *gin.Context) {
 	}
 	result, _ := s.d.Store.ListClips(pid)
 	c.JSON(200, gin.H{"clips": result})
+}
+
+func (s *server) probeFileHandler(c *gin.Context) {
+	path := c.Query("path")
+	if !s.pathAllowed(path) {
+		c.JSON(400, gin.H{"error": "path not allowed"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
+	defer cancel()
+	meta, err := media.Probe(ctx, s.d.FFprobe, path)
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"codec": meta.Codec, "width": meta.Width, "height": meta.Height, "fps": meta.Fps, "duration_sec": meta.DurationSec, "bitrate": meta.Bitrate, "has_audio": meta.HasAudio})
 }

@@ -57,6 +57,8 @@ export const deleteAllExports = (pid: number) =>
 export type BrowseEntry = { name: string; path: string; is_dir: boolean; size?: number };
 export const browse = (path: string) =>
   fetch(`/api/browse?path=${encodeURIComponent(path)}`).then(j<{ entries: BrowseEntry[] }>).then((r) => r.entries ?? []);
+export const probeFile = (path: string) =>
+  fetch(`/api/probe-file?path=${encodeURIComponent(path)}`).then(j<{ codec: string; width: number; height: number; fps: number; duration_sec: number; bitrate: number; has_audio: boolean }>);
 export const sourceFrameURL = (pid: number, sid: number, sec: number) =>
   `/api/projects/${pid}/sources/${sid}/frame?sec=${sec}`;
 

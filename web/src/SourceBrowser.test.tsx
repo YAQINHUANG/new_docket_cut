@@ -5,8 +5,9 @@ import { SourceBrowser } from "./SourceBrowser";
 vi.mock("./api", () => ({
   browse: vi.fn().mockResolvedValue([
     { name: "videos", path: "/media/videos", is_dir: true },
-    { name: "clip.mp4", path: "/media/clip.mp4", is_dir: false },
+    { name: "clip.mp4", path: "/media/clip.mp4", is_dir: false, size: 5_000_000 },
   ]),
+  probeFile: vi.fn().mockResolvedValue({ codec: "h264", width: 1920, height: 1080, fps: 30, duration_sec: 10, bitrate: 2_000_000, has_audio: true }),
 }));
 
 describe("SourceBrowser", () => {
