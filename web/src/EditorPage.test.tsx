@@ -22,6 +22,8 @@ vi.mock("./api", () => ({
   copyAttrs: vi.fn().mockResolvedValue({}),
   replaceSource: vi.fn().mockResolvedValue({}),
   getProject: vi.fn().mockResolvedValue({ id: 1, name: "P", aspect: "16:9" }),
+  health: vi.fn().mockResolvedValue({ ok: true }),
+  getStorage: vi.fn().mockResolvedValue({ free_ratio: 0.5, low: false }),
 }));
 
 vi.mock("./Timeline", () => ({

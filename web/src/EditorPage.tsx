@@ -5,6 +5,9 @@ import { listSources, listClips, importSource, appendClip,
   newGroup, joinGroup, leaveGroup, deleteGroup, duplicateGroup, moveGroup, dissolveGroup,
   setTransform as apiSetTransform, setAspect as apiSetAspect, copyAttrs, replaceSource, getProject } from "./api";
 import { ExportPage } from "./ExportPage";
+import { OfflineBanner } from "./OfflineBanner";
+import { StatusToasts } from "./StatusToasts";
+import { health, getStorage } from "./api";
 import type { Transform } from "./transform";
 import { fitScale } from "./transform";
 import { PreviewPlayer } from "./PreviewPlayer";
@@ -24,6 +27,19 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [lastAction, setLastAction] = useState("");
+  const [online, setOnline] = useState(true);
+  const [storageLow, setStorageLow] = useState(false);
+
+  // 健康检查 + 磁盘空间轮询
+  useEffect(() => {
+    const check = () => {
+      health().then((h) => setOnline(h.ok));
+      getStorage(projectId).then((s) => setStorageLow(s.low)).catch(() => {});
+    };
+    check();
+    const id = setInterval(check, 30000); // 每 30 秒检查
+    return () => clearInterval(id);
+  }, [projectId]);
 
   // Transform state (single source of truth)
   const [transform, setTransformState] = useState<Transform>({ tx: 0, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false });
@@ -294,6 +310,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   return (
     <div className="phone">
       <div className="row"><button onClick={onBack}>{"←"} 项目</button><h3>编辑器</h3></div>
+      <OfflineBanner online={online} onReadonly={(r) => setOnline(!r)} />
+      <StatusToasts sources={sources} storageLow={storageLow} />
 
       {/* PreviewPlayer with transform */}
       <PreviewPlayer

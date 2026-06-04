@@ -71,6 +71,10 @@ export const replaceSource = (pid: number, cid: number, sourceId: number) =>
 export const getProject = (pid: number) =>
   fetch(`/api/projects/${pid}`).then(j<Project>);
 
+export const health = () => fetch("/health").then(j<{ ok: boolean }>).catch(() => ({ ok: false }));
+export const listMissing = (pid: number) => fetch(`/api/projects/${pid}/missing`).then(j<{ missing: any[] }>).then((r) => r.missing ?? []);
+export const getStorage = (pid?: number) => fetch(`/storage${pid ? `?project_id=${pid}` : ""}`).then(j<{ free_ratio: number; low: boolean; orphans?: any[] }>);
+
 export function connectProgress(pid: number, onMsg: (m: any) => void): () => void {
   const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws/progress?project_id=${pid}`);
   ws.onmessage = (e) => onMsg(JSON.parse(e.data));
