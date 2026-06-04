@@ -638,3 +638,21 @@ func TestOpenEndpoint(t *testing.T) {
 		t.Fatal("open should succeed")
 	}
 }
+
+func TestImportBatch(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	r := post("/projects/"+fmt.Sprint(proj.ID)+"/sources/import-batch", `{"paths":[]}`)
+	if r.StatusCode != 202 {
+		t.Fatalf("import-batch want 202 got %d", r.StatusCode)
+	}
+}

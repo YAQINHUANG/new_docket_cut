@@ -67,6 +67,7 @@ func New(d Deps) http.Handler {
 	authed.GET("/projects", s.listProjects)
 	authed.GET("/projects/:id", s.getProjectHandler)
 	authed.POST("/projects/:id/sources/import", s.importSource)
+	authed.POST("/projects/:id/sources/import-batch", s.importBatchHandler)
 	authed.GET("/projects/:id/sources", s.listSources)
 	authed.POST("/projects/:id/clips", s.appendClip)
 	authed.GET("/projects/:id/clips", s.listClips)
@@ -211,6 +212,32 @@ func (s *server) importSource(c *gin.Context) {
 		go s.processImport(src, body.Path, hash, pid)
 	}
 	c.JSON(http.StatusAccepted, src)
+}
+
+func (s *server) importBatchHandler(c *gin.Context) {
+	pid := pathID(c)
+	var body struct {
+		Paths []string `json:"paths"`
+	}
+	c.BindJSON(&body)
+	var results []map[string]any
+	for _, p := range body.Paths {
+		if !s.pathAllowed(p) {
+			continue
+		}
+		src, err := s.d.Store.CreateSource(pid, p)
+		if err != nil {
+			continue
+		}
+		hash, _ := media.QuickHash(p)
+		if s.d.Jobs != nil {
+			s.d.Jobs.Submit(jobs.Job{ID: src.ID, Kind: "import"}, func() { s.processImport(src, p, hash, pid) })
+		} else {
+			go s.processImport(src, p, hash, pid)
+		}
+		results = append(results, map[string]any{"id": src.ID, "path": p, "status": "importing"})
+	}
+	c.JSON(202, gin.H{"sources": results})
 }
 
 func (s *server) processImport(src *store.Source, path, hash string, pid int64) {
