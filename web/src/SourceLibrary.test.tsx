@@ -19,6 +19,17 @@ describe("SourceLibrary", () => {
     expect(screen.getByText(/pending/)).toBeTruthy();
   });
 
+  it("预览按钮点击弹出视频播放器", async () => {
+    render(<SourceLibrary projectId={1} onAdd={() => {}} />);
+    await screen.findByText(/a.mp4/);
+    fireEvent.click(screen.getAllByText("预览")[0]);
+    // 预览弹窗应显示视频元素
+    const video = document.querySelector("video[src*='/files/proxy/']");
+    expect(video).toBeTruthy();
+    // 关闭按钮应存在
+    expect(screen.getByText("关闭")).toBeTruthy();
+  });
+
   it("可按编码格式筛选素材", async () => {
     render(<SourceLibrary projectId={1} onAdd={() => {}} />);
     await screen.findByText(/a.mp4/);
