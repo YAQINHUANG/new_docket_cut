@@ -43,6 +43,7 @@ vi.mock("./ParamPanel", () => ({
 vi.mock("./timelineMath", () => ({
   clipAtSec: () => null,
   rulerLabelSec: () => "00:00",
+  totalSec: () => 0,
 }));
 
 describe("EditorPage", () => {

@@ -35,6 +35,7 @@ type Source struct {
 	IsHDR     bool    `json:"is_hdr"`
 	Proxy480  string  `json:"proxy480"`
 	StripDir  string  `json:"strip_dir"`
+	Bitrate   int     `json:"bitrate"` // 总码率(bps)
 }
 
 type SourceMeta struct {
@@ -44,6 +45,7 @@ type SourceMeta struct {
 	Rotation             int
 	IsHDR                bool
 	DurationSec          float64
+	Bitrate              int
 	Proxy720, Proxy480, StripDir, Status string
 }
 
@@ -119,6 +121,7 @@ func Open(path string) (*Store, error) {
 		{"is_hdr", "INTEGER NOT NULL DEFAULT 0"},
 		{"proxy480", "TEXT NOT NULL DEFAULT ''"},
 		{"strip_dir", "TEXT NOT NULL DEFAULT ''"},
+		{"bitrate", "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		st.ensureColumn("sources", c[0], c[1])
 	}
@@ -218,16 +221,16 @@ func (s *Store) UpdateSourceProxy(id int64, proxyPath string, durationSec float6
 }
 
 func (s *Store) UpdateSourceMeta(id int64, m SourceMeta) error {
-	_, err := s.db.Exec(`UPDATE sources SET quick_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,status=? WHERE id=?`,
-		m.QuickHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Status, id)
+	_, err := s.db.Exec(`UPDATE sources SET quick_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=? WHERE id=?`,
+		m.QuickHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, id)
 	return err
 }
 
 func (s *Store) GetSource(id int64) (*Source, error) {
 	var src Source
-	err := s.db.QueryRow("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,codec,width,height,fps,rotation,is_hdr,proxy480,strip_dir FROM sources WHERE id=?", id).
+	err := s.db.QueryRow("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,codec,width,height,fps,rotation,is_hdr,proxy480,strip_dir,bitrate FROM sources WHERE id=?", id).
 		Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-			&src.QuickHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.Proxy480, &src.StripDir)
+			&src.QuickHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.Proxy480, &src.StripDir, &src.Bitrate)
 	if err != nil {
 		return nil, err
 	}
@@ -236,9 +239,9 @@ func (s *Store) GetSource(id int64) (*Source, error) {
 
 func (s *Store) FindSourceByHash(projectID int64, hash string) (*Source, error) {
 	var src Source
-	err := s.db.QueryRow("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,codec,width,height,fps,rotation,is_hdr,proxy480,strip_dir FROM sources WHERE project_id=? AND quick_hash=?", projectID, hash).Scan(
+	err := s.db.QueryRow("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,codec,width,height,fps,rotation,is_hdr,proxy480,strip_dir,bitrate FROM sources WHERE project_id=? AND quick_hash=?", projectID, hash).Scan(
 		&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-		&src.QuickHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.Proxy480, &src.StripDir)
+		&src.QuickHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.Proxy480, &src.StripDir, &src.Bitrate)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -249,7 +252,7 @@ func (s *Store) FindSourceByHash(projectID int64, hash string) (*Source, error) 
 }
 
 func (s *Store) ListSources(projectID int64) ([]Source, error) {
-	rows, err := s.db.Query("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,codec,width,height,fps,rotation,is_hdr,proxy480,strip_dir FROM sources WHERE project_id=? ORDER BY id", projectID)
+	rows, err := s.db.Query("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,codec,width,height,fps,rotation,is_hdr,proxy480,strip_dir,bitrate FROM sources WHERE project_id=? ORDER BY id", projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +261,7 @@ func (s *Store) ListSources(projectID int64) ([]Source, error) {
 	for rows.Next() {
 		var src Source
 		if err := rows.Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-			&src.QuickHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.Proxy480, &src.StripDir); err != nil {
+			&src.QuickHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.Proxy480, &src.StripDir, &src.Bitrate); err != nil {
 			return nil, err
 		}
 		out = append(out, src)

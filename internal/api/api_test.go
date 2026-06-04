@@ -107,6 +107,24 @@ func findClip(clips []store.Clip, id int64) *store.Clip {
 	return nil
 }
 
+// index.html 必须 no-cache(否则浏览器缓存旧 index 会加载到过期 bundle，表现为修复后仍是旧行为)；
+// 内容哈希资源可长缓存。
+func TestStaticCacheControl(t *testing.T) {
+	inner := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
+	h := StaticCacheControl(inner)
+	for _, c := range []struct{ path, want string }{
+		{"/", "no-cache"},
+		{"/index.html", "no-cache"},
+		{"/assets/index-abc123.js", "immutable"},
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", c.path, nil))
+		if got := w.Header().Get("Cache-Control"); !strings.Contains(got, c.want) {
+			t.Fatalf("%s 的 Cache-Control 应含 %q, got %q", c.path, c.want, got)
+		}
+	}
+}
+
 func TestOutputDims(t *testing.T) {
 	cases := []struct {
 		aspect string

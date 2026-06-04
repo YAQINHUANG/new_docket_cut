@@ -101,6 +101,19 @@ func New(d Deps) http.Handler {
 	return r
 }
 
+// StaticCacheControl 包装静态文件处理器：内容哈希资源(/assets/)长缓存(immutable)，
+// 其余(index.html 等)始终 no-cache，避免浏览器缓存旧 index.html 加载到过期 bundle。
+func StaticCacheControl(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (s *server) requireAuth(c *gin.Context) {
 	tok, err := c.Cookie(cookieName)
 	if err != nil || !s.d.Auth.ValidSession(tok) {
@@ -262,6 +275,7 @@ func (s *server) processImport(src *store.Source, path, hash string, pid int64) 
 		Rotation:    meta.Rotation,
 		IsHDR:       meta.IsHDR,
 		DurationSec: meta.DurationSec,
+		Bitrate:     meta.Bitrate,
 		Proxy720:    proxy720,
 		Proxy480:    proxy480Path,
 		StripDir:    stripDir,
@@ -373,12 +387,16 @@ func (s *server) export(c *gin.Context) {
 			return
 		}
 		hasAudio := false
+		srcW, srcH := src.Width, src.Height
 		if meta, err := media.Probe(probeCtx, s.d.FFprobe, src.Path); err == nil {
 			hasAudio = meta.HasAudio
+			if srcW <= 0 || srcH <= 0 { // 库存维度缺失时用探测维度，避免 scale 按输出尺寸强拉伸失真(issue5)
+				srcW, srcH = meta.Width, meta.Height
+			}
 		}
 		clipFps := effectiveFPS(src.Fps, s.d.FPS) // 按各源真实 fps 把帧号还原为秒，保证裁剪时长正确
 		ec = append(ec, media.ExportClipV2{
-			SrcPath: src.Path, SrcW: src.Width, SrcH: src.Height,
+			SrcPath: src.Path, SrcW: srcW, SrcH: srcH,
 			InSec:   timeline.FramesToSeconds(cl.InFrame, clipFps),
 			OutSec:  timeline.FramesToSeconds(cl.OutFrame, clipFps),
 			TX:      cl.TX, TY: cl.TY, Scale: cl.Scale, Rotation: cl.Rotation,

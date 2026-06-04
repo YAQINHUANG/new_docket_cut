@@ -4,7 +4,7 @@ import { SourceLibrary } from "./SourceLibrary";
 
 vi.mock("./api", () => ({
   listSources: vi.fn().mockResolvedValue([
-    { id: 5, status: "ready", proxy_path: "/p/5.mp4", duration_sec: 5, path: "/media/a.mp4" },
+    { id: 5, status: "ready", proxy_path: "/p/5.mp4", duration_sec: 5, path: "/media/a.mp4", width: 1280, height: 720, fps: 30, bitrate: 2_100_000 },
     { id: 6, status: "pending", proxy_path: "", duration_sec: 0, path: "/media/b.mp4" },
   ]),
   connectProgress: vi.fn().mockReturnValue(() => {}),
@@ -15,9 +15,16 @@ describe("SourceLibrary", () => {
     const onAdd = vi.fn();
     render(<SourceLibrary projectId={1} onAdd={onAdd} />);
     await waitFor(() => screen.getByText(/a.mp4/));
-    // ready 源有按钮
     expect(screen.getByText("添加到时间线")).toBeEnabled();
-    // pending 源没有按钮或禁用
     expect(screen.getByText(/pending/)).toBeTruthy();
+  });
+
+  it("显示码率/格式/时长(issue3)", async () => {
+    render(<SourceLibrary projectId={1} onAdd={() => {}} />);
+    // 元信息合并为一行：分辨率 · fps · 格式 · 时长 · 码率
+    const meta = await screen.findByText(/1280×720/);
+    expect(meta.textContent).toMatch(/MP4/);     // 格式
+    expect(meta.textContent).toMatch(/0:05/);    // 时长
+    expect(meta.textContent).toMatch(/2\.1 Mbps/); // 码率
   });
 });

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { listSources, connectProgress } from "./api";
 import type { Source } from "./api";
+import { fmtDuration, fmtBitrate, fileFormat } from "./mediaFmt";
 
 export function SourceLibrary({ projectId, onAdd }: { projectId: number; onAdd: (sourceId: number) => void }) {
   const [sources, setSources] = useState<Source[]>([]);
@@ -23,11 +24,15 @@ export function SourceLibrary({ projectId, onAdd }: { projectId: number; onAdd: 
         <div key={s.id} className="list-item row" style={{ justifyContent: "space-between" }}>
           <span>
             {s.path.split("/").pop()} [{s.status}]
-            {(s.width ?? 0) > 0 && (s.height ?? 0) > 0 && (
-              <span style={{ fontSize: 10, color: "#888", marginLeft: 6 }}>
-                {s.width}×{s.height} {(s.fps ?? 0) > 0 ? `${s.fps}fps` : ''}
-              </span>
-            )}
+            <span style={{ fontSize: 10, color: "#888", marginLeft: 6 }}>
+              {[
+                (s.width ?? 0) > 0 && (s.height ?? 0) > 0 ? `${s.width}×${s.height}` : "",
+                (s.fps ?? 0) > 0 ? `${Math.round(s.fps!)}fps` : "",
+                fileFormat(s.path),
+                s.duration_sec > 0 ? fmtDuration(s.duration_sec) : "",
+                fmtBitrate(s.bitrate),
+              ].filter(Boolean).join(" · ")}
+            </span>
           </span>
           {s.status === "ready" && <button onClick={() => onAdd(s.id)}>添加到时间线</button>}
         </div>

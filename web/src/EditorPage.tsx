@@ -14,7 +14,7 @@ import { SourceLibrary } from "./SourceLibrary";
 import { Timeline } from "./Timeline";
 import { ClipToolbar } from "./ClipToolbar";
 import { GroupToolbar } from "./GroupToolbar";
-import { clipAtSec, clipStartsSec, scrollSecForOffset, rulerLabelSec } from "./timelineMath";
+import { clipAtSec, clipStartsSec, scrollSecForOffset, rulerLabelSec, totalSec } from "./timelineMath";
 
 export function EditorPage({ projectId, onBack }: { projectId: number; onBack: () => void }) {
   const [sources, setSources] = useState<Source[]>([]);
@@ -207,6 +207,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setCanUndo(true); setCanRedo(false); setLastAction(dir < 0 ? "已左移" : "已右移");
       const newClips = res?.clips ?? [];
       if (newClips.length) {
+        setClips(newClips); // 乐观更新顺序，避免 refresh 前用旧 clips+新 scroll 造成画面跳变
         setScrollSec(scrollSecForOffset(newClips, sources, currentClip.id, offsetWithinSec, centerOffsetSec));
       }
     } catch (e) {
@@ -439,7 +440,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       />
 
       <div style={{ height: 12 }} />
-      <ExportPage projectId={projectId} canExport={clips.length > 0} aspect={aspect} sourceFps={currentFps} />
+      <ExportPage projectId={projectId} canExport={clips.length > 0} aspect={aspect} sourceFps={currentFps} durationSec={totalSec(clips, sources)} />
 
       {/* 导入素材 / 素材库下移到底部（不常用） */}
       <details open>

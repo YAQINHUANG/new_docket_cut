@@ -47,6 +47,15 @@ describe("ExportPage", () => {
     expect(screen.getByRole("option", { name: "50" })).toBeTruthy();
   });
 
+  it("显示导出摘要:分辨率/帧数/格式/时长(issue4)", () => {
+    render(<ExportPage projectId={5} canExport={true} aspect="16:9" durationSec={24} />);
+    const summary = screen.getByText(/将导出/);
+    expect(summary.textContent).toMatch(/1920×1080/);
+    expect(summary.textContent).toMatch(/30fps/);
+    expect(summary.textContent).toMatch(/MP4/);
+    expect(summary.textContent).toMatch(/0:24/);
+  });
+
   it("导出按钮在无片段时禁用", () => {
     render(<ExportPage projectId={5} canExport={false} />);
     expect((screen.getByRole("button", { name: /开始导出/ }) as HTMLButtonElement).disabled).toBe(true);

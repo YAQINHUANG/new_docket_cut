@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ExportParams } from "./api";
 import { startExportV2, exportStatus } from "./api";
 import { ExportedList } from "./ExportedList";
-import { resolutionOptions } from "./exportDims";
+import { resolutionOptions, outputDims, RESOLUTION_TIERS } from "./exportDims";
+import { fmtDuration } from "./mediaFmt";
 
 const FPS_OPTIONS = [20, 24, 30, 60];
 const VCODECS = ["", "libx264", "h264_qsv", "hevc_qsv"];
@@ -10,7 +11,7 @@ const VCODEC_LABELS: Record<string, string> = { "": "自动(编码)", "libx264":
 
 // 导出页：选择参数 → 导出 → 轮询进度 → 结果/重试/降参重试 → 已导出管理。
 // aspect 用于按当前输出比例计算各分辨率档位的真实宽高(bug7)。
-export function ExportPage({ projectId, canExport, aspect = "16:9", sourceFps }: { projectId: number; canExport: boolean; aspect?: string; sourceFps?: number }) {
+export function ExportPage({ projectId, canExport, aspect = "16:9", sourceFps, durationSec = 0 }: { projectId: number; canExport: boolean; aspect?: string; sourceFps?: number; durationSec?: number }) {
   const defaultFps = sourceFps && sourceFps >= 1 ? Math.round(sourceFps) : 30;
   const [resolution, setResolution] = useState("1080p");
   const [fps, setFps] = useState(defaultFps);
@@ -22,6 +23,9 @@ export function ExportPage({ projectId, canExport, aspect = "16:9", sourceFps }:
   const [refreshKey, setRefreshKey] = useState(0);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const resOptions = useMemo(() => resolutionOptions(aspect), [aspect]);
+  // 当前所选档位的实际输出宽高（用于导出摘要）
+  const outTier = RESOLUTION_TIERS.find((t) => t.label === resolution);
+  const [outW, outH] = outTier ? outputDims(aspect, outTier.short) : [0, 0];
   // 输出帧率选项：基础档位 + 源真实 fps(若不在基础档位中则补入)
   const fpsOptions = useMemo(
     () => (FPS_OPTIONS.includes(defaultFps) ? FPS_OPTIONS : [...FPS_OPTIONS, defaultFps].sort((a, b) => a - b)),
@@ -85,6 +89,10 @@ export function ExportPage({ projectId, canExport, aspect = "16:9", sourceFps }:
         <select id="exp-vc" value={vcodec} onChange={(e) => setVcodec(e.target.value)}>
           {VCODECS.map((v) => <option key={v} value={v}>{VCODEC_LABELS[v] || v}</option>)}
         </select>
+      </div>
+
+      <div style={{ fontSize: 12, color: "#aaa", marginTop: 6 }}>
+        将导出: {outW}×{outH} · {fps}fps · {bitrate || "自动码率"} · MP4 · 时长 {fmtDuration(durationSec)}
       </div>
 
       <div style={{ marginTop: 8 }}>

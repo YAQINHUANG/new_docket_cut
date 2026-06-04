@@ -20,6 +20,7 @@ type Meta struct {
 	IsHDR       bool
 	HasAudio    bool
 	DurationSec float64
+	Bitrate     int // 总码率(bps)，来自 ffprobe format.bit_rate
 }
 
 // Supported 检查视频编码是否受本系统支持。
@@ -57,6 +58,7 @@ func parseProbe(b []byte) (Meta, error) {
 		} `json:"streams"`
 		Format struct {
 			Duration string `json:"duration"`
+			BitRate  string `json:"bit_rate"`
 		} `json:"format"`
 	}
 	if err := json.Unmarshal(b, &p); err != nil {
@@ -84,6 +86,7 @@ func parseProbe(b []byte) (Meta, error) {
 		break
 	}
 	m.DurationSec, _ = strconv.ParseFloat(p.Format.Duration, 64)
+	m.Bitrate, _ = strconv.Atoi(p.Format.BitRate)
 	if m.Codec == "" {
 		return Meta{}, fmt.Errorf("no video stream")
 	}
