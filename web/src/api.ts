@@ -28,8 +28,6 @@ export const mergeNext = (pid: number, clipId: number) =>
   post(`/api/projects/${pid}/clips/${clipId}/merge-next`).then(j<any>);
 export const duplicateClip = (pid: number, clipId: number) =>
   post(`/api/projects/${pid}/clips/${clipId}/duplicate`).then(j<any>);
-export const moveClip = (pid: number, clipId: number, toIndex: number) =>
-  post(`/api/projects/${pid}/clips/${clipId}/move`, { to_index: toIndex }).then(j<any>);
 // 按方向移动：相邻视频组会被整体跨越(bug6)，返回移动后的 clips。
 export const moveClipDir = (pid: number, clipId: number, dir: number) =>
   post(`/api/projects/${pid}/clips/${clipId}/move-dir`, { dir }).then(j<{ clips: Clip[] }>);

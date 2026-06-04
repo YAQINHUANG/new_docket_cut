@@ -70,7 +70,6 @@ func New(d Deps) http.Handler {
 	authed.POST("/projects/:id/clips/split", s.splitHandler)
 	authed.POST("/projects/:id/clips/:cid/delete", s.deleteHandler)
 	authed.POST("/projects/:id/clips/:cid/trim", s.trimHandler)
-	authed.POST("/projects/:id/clips/:cid/move", s.moveHandler)
 	authed.POST("/projects/:id/clips/:cid/move-dir", s.moveDirHandler)
 	authed.POST("/projects/:id/clips/:cid/merge-next", s.mergeHandler)
 	authed.POST("/projects/:id/clips/:cid/duplicate", s.duplicateHandler)
@@ -311,6 +310,10 @@ func (s *server) appendClip(c *gin.Context) {
 	src, err := s.d.Store.GetSource(body.SourceID)
 	if err != nil || src.Status != "ready" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "source not ready"})
+		return
+	}
+	if src.DurationSec <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "source has zero duration, cannot append"})
 		return
 	}
 	outFrame := timeline.SecondsToFrames(src.DurationSec, effectiveFPS(src.Fps, s.d.FPS))
@@ -815,23 +818,6 @@ func (s *server) trimHandler(c *gin.Context) {
 	c.JSON(200, gin.H{"clips": clips})
 }
 
-func (s *server) moveHandler(c *gin.Context) {
-	pid := pathID(c)
-	cid := pathIDFromParam(c, "cid")
-	var body struct {
-		ToIndex int `json:"to_index"`
-	}
-	c.BindJSON(&body)
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-		return timeline.Reorder(tcs, cid, body.ToIndex)
-	})
-	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(200, gin.H{"clips": clips})
-}
-
 // moveDirHandler 按方向移动未分组片段，相邻视频组会被整体跨越(bug6)。
 func (s *server) moveDirHandler(c *gin.Context) {
 	pid := pathID(c)
@@ -899,8 +885,16 @@ func (s *server) pasteHandler(c *gin.Context) {
 	if outFrame <= 0 {
 		// out_frame<=0 表示取源全时长，由后端按源真实 fps 计算(bug5)，避免前端硬编码 fps 估算偏差。
 		if src, err := s.d.Store.GetSource(sid); err == nil {
+			if src.DurationSec <= 0 {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "source has zero duration, cannot paste"})
+				return
+			}
 			outFrame = timeline.SecondsToFrames(src.DurationSec, effectiveFPS(src.Fps, s.d.FPS))
 		}
+	}
+	if outFrame <= body.InFrame {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "clip must have positive duration"})
+		return
 	}
 	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.InsertAfter(tcs, body.AfterClipID, timeline.TClip{SourceID: sid, In: body.InFrame, Out: outFrame})

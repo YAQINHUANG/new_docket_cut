@@ -27,10 +27,13 @@ export function ExportPage({ projectId, canExport, aspect = "16:9", sourceFps, d
   const outTier = RESOLUTION_TIERS.find((t) => t.label === resolution);
   const [outW, outH] = outTier ? outputDims(aspect, outTier.short) : [0, 0];
   // 输出帧率选项：基础档位 + 源真实 fps(若不在基础档位中则补入)
-  const fpsOptions = useMemo(
-    () => (FPS_OPTIONS.includes(defaultFps) ? FPS_OPTIONS : [...FPS_OPTIONS, defaultFps].sort((a, b) => a - b)),
-    [defaultFps],
-  );
+  // 选项始终包含基础档位 + 源真实 fps + 用户当前选择的 fps，避免切换片段后下拉为空(孤值)
+  const fpsOptions = useMemo(() => {
+    const set = new Set(FPS_OPTIONS);
+    set.add(defaultFps);
+    set.add(fps); // 用户已选的值也在选项内
+    return [...set].sort((a, b) => a - b);
+  }, [defaultFps, fps]);
   // 源 fps 异步加载后同步默认帧率，除非用户已手动选择
   useEffect(() => { if (!fpsUserTouched.current) setFps(defaultFps); }, [defaultFps]);
 

@@ -335,6 +335,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         setTransformState(t);
         setFitMode(clipboardAttrs.fit_mode);
         // 立即持久化，不依赖 800ms 防抖，避免防抖触发前切走片段导致丢失(bug4)
+        pendingRef.current = null; // 清掉防抖待保存，避免一次粘贴产生两条历史记录(双重历史)
         try {
           await apiSetTransform(projectId, currentClip.id, { ...t, fit_mode: clipboardAttrs.fit_mode });
           setCanUndo(true);
