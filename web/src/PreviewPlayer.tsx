@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import type { Clip, Source } from "./api";
 import type { Transform } from "./transform";
-import { cssTransform, applyPan, applyScale } from "./transform";
+import { previewTransform, applyPan, applyScale } from "./transform";
 import { clipAtSec, totalSec, clipStartsSec, rulerLabelSec } from "./timelineMath";
 
 const GEAR_STEPS = [1, 5, 10, 30, 60];
@@ -14,6 +14,7 @@ export function PreviewPlayer({
   aspect,
   onSeekSec,
   transform,
+  fitMode = "contain",
   playing,
   onPlayingChange,
   onTransformChange,
@@ -25,6 +26,7 @@ export function PreviewPlayer({
   aspect: string;
   onSeekSec: (sec: number) => void;
   transform: Transform;
+  fitMode?: string;
   playing: boolean;
   onPlayingChange: (p: boolean) => void;
   onTransformChange?: (t: Transform) => void;
@@ -40,11 +42,16 @@ export function PreviewPlayer({
   onSeekSecRef.current = onSeekSec;
   onPlayingChangeRef.current = onPlayingChange;
 
+  const containerEl = containerRef.current;
+  const containerW = containerEl?.offsetWidth ?? 0;
+  const containerH = containerEl?.offsetHeight ?? 0;
   const clip = clipAtSec(clips, sources, currentSec);
   const source = clip ? sources.find((s) => s.id === clip.source_id) : null;
   const total = totalSec(clips, sources);
   const effectiveFps = fps > 0 ? fps : 30;
   const clipFps = source?.fps && source.fps >= 1 ? source.fps : effectiveFps;
+  const srcW = source?.width ?? containerW;
+  const srcH = source?.height ?? containerH;
 
   // 把中线秒映射到当前片段在源视频内的秒位置
   const starts = clipStartsSec(clips, sources);
@@ -219,8 +226,8 @@ export function PreviewPlayer({
           style={{
             width: "100%",
             height: "100%",
-            objectFit: "contain",
-            transform: cssTransform(transform),
+            objectFit: "none",
+            transform: previewTransform(transform, srcW, srcH, containerW, containerH, fitMode),
           }}
         />
       )}

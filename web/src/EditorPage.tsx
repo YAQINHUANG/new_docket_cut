@@ -324,6 +324,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           setScrollSec(clampScrollSec(sec - centerOffsetSec));
         }}
         transform={transform}
+        fitMode={fitMode}
         playing={playing}
         onPlayingChange={setPlaying}
         onTransformChange={(t) => { setTransformState(t); setFitMode("custom"); }}

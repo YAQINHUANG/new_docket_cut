@@ -30,10 +30,23 @@ export function fitScale(
   return mode === "cover" ? Math.max(sx, sy) : Math.min(sx, sy);
 }
 
-export function cssTransform(t: Transform): string {
-  const sx = t.scale * (t.flip_h ? -1 : 1);
-  const sy = t.scale * (t.flip_v ? -1 : 1);
-  return `translate(${t.tx * 100}%, ${t.ty * 100}%) rotate(${t.rotation}deg) scale(${sx}, ${sy})`;
+// 预览变换：使用与导出完全相同的算法(fitScale → scale → 居中+偏移)，去掉 object-fit: contain，
+// 确保预览与导出视觉效果一致(issue: 16:9 源+9:16 输出时缩放/位移对齐)。
+export function previewTransform(
+  t: Transform,
+  srcW: number, srcH: number,
+  containerW: number, containerH: number,
+  fitMode: string,
+): string {
+  const base = fitScale(srcW, srcH, containerW, containerH, fitMode) * t.scale;
+  const sw = srcW * base;
+  const sh = srcH * base;
+  // 居中 + 用户偏移(tx/ty 为输出宽高比例)
+  const txPx = (containerW - sw) / 2 + t.tx * containerW;
+  const tyPx = (containerH - sh) / 2 + t.ty * containerH;
+  const sx = (t.flip_h ? -1 : 1);
+  const sy = (t.flip_v ? -1 : 1);
+  return `translate(${txPx}px, ${tyPx}px) rotate(${t.rotation}deg) scale(${sx}, ${sy})`;
 }
 
 // 预览区单指拖动：dxRatio/dyRatio 为相对容器宽高的位移比例，叠加到平移
