@@ -93,6 +93,15 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
       // 底色块
       ctx.fillStyle = colors[i % colors.length];
       ctx.fillRect(xGap, top, wGap, bh);
+      // 片段间白色分隔线（gap 中心画 1px 白线）
+      if (i > 0) {
+        ctx.strokeStyle = "#fff";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(xClip, top);
+        ctx.lineTo(xClip, top + bh);
+        ctx.stroke();
+      }
 
       // 缩略图：裁剪到 clip 区域内，按"固定像素宽 thumbW"平铺，按源真实秒采样。
       ctx.save();
