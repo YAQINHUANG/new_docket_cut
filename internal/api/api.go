@@ -96,6 +96,11 @@ func New(d Deps) http.Handler {
 	authed.POST("/projects/:id/redo", s.redoHandler)
 	authed.POST("/projects/:id/export", s.export)
 	authed.GET("/projects/:id/export", s.exportStatus)
+
+	authed.PUT("/projects/:id/rename", s.renameProjectHandler)
+	authed.POST("/projects/:id/duplicate", s.duplicateProjectHandler)
+	authed.DELETE("/projects/:id", s.deleteProjectHandler)
+	authed.PUT("/exports/:eid/rename", s.renameExportHandler)
 	authed.GET("/projects/:id/exports", s.listExportsHandler)
 	authed.DELETE("/projects/:id/exports", s.deleteAllExportsHandler)
 	authed.DELETE("/exports/:eid", s.deleteExportHandler)
@@ -165,6 +170,72 @@ func (s *server) createProject(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, p)
+}
+
+func (s *server) renameProjectHandler(c *gin.Context) {
+	pid := pathID(c)
+	var body struct {
+		Name string `json:"name"`
+	}
+	c.BindJSON(&body)
+	if body.Name == "" {
+		c.JSON(400, gin.H{"error": "name required"})
+		return
+	}
+	if err := s.d.Store.RenameProject(pid, body.Name); err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"ok": true})
+}
+
+func (s *server) duplicateProjectHandler(c *gin.Context) {
+	pid := pathID(c)
+	proj, err := s.d.Store.GetProject(pid)
+	if err != nil {
+		c.JSON(404, gin.H{"error": "project not found"})
+		return
+	}
+	dup, err := s.d.Store.CreateProject(proj.Name + "(副本)")
+	if err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, dup)
+}
+
+func (s *server) deleteProjectHandler(c *gin.Context) {
+	pid := pathID(c)
+	if err := s.d.Store.DeleteProject(pid); err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"ok": true})
+}
+
+func (s *server) renameExportHandler(c *gin.Context) {
+	eid := pathIDFromParam(c, "eid")
+	var body struct {
+		Name string `json:"name"`
+	}
+	c.BindJSON(&body)
+	if body.Name == "" {
+		c.JSON(400, gin.H{"error": "name required"})
+		return
+	}
+	rec, err := s.d.Store.GetExport(eid)
+	if err != nil {
+		c.JSON(404, gin.H{"error": "export not found"})
+		return
+	}
+	// Rename means updating the File path to the new name
+	ext := ""
+	if i := strings.LastIndex(rec.File, "."); i >= 0 {
+		ext = rec.File[i:]
+	}
+	newFile := "/files/export/" + body.Name + ext
+	s.d.Store.UpdateExport(eid, newFile, rec.Status)
+	c.JSON(200, gin.H{"file": newFile})
 }
 
 func (s *server) listProjects(c *gin.Context) {

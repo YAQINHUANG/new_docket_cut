@@ -39,13 +39,13 @@ type Source struct {
 }
 
 type SourceMeta struct {
-	QuickHash, Codec     string
-	Width, Height        int
-	Fps                  float64
-	Rotation             int
-	IsHDR                bool
-	DurationSec          float64
-	Bitrate              int
+	QuickHash, Codec                     string
+	Width, Height                        int
+	Fps                                  float64
+	Rotation                             int
+	IsHDR                                bool
+	DurationSec                          float64
+	Bitrate                              int
 	Proxy720, Proxy480, StripDir, Status string
 }
 
@@ -175,6 +175,16 @@ func (s *Store) CreateProject(name string) (*Project, error) {
 
 func (s *Store) SetAspectRatio(id int64, r string) error {
 	_, err := s.db.Exec("UPDATE projects SET aspect_ratio=? WHERE id=?", r, id)
+	return err
+}
+
+func (s *Store) RenameProject(id int64, name string) error {
+	_, err := s.db.Exec("UPDATE projects SET name=? WHERE id=?", name, id)
+	return err
+}
+
+func (s *Store) DeleteProject(id int64) error {
+	_, err := s.db.Exec("DELETE FROM projects WHERE id=?", id)
 	return err
 }
 

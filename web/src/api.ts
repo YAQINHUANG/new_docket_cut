@@ -70,6 +70,14 @@ export const replaceSource = (pid: number, cid: number, sourceId: number) =>
   fetch(`/api/projects/${pid}/clips/${cid}/replace`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source_id: sourceId }) }).then(j<any>);
 export const getProject = (pid: number) =>
   fetch(`/api/projects/${pid}`).then(j<Project>);
+export const renameProject = (pid: number, name: string) =>
+  fetch(`/api/projects/${pid}/rename`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }).then(j<any>);
+export const duplicateProject = (pid: number) =>
+  fetch(`/api/projects/${pid}/duplicate`, { method: "POST" }).then(j<Project>);
+export const deleteProject = (pid: number) =>
+  fetch(`/api/projects/${pid}`, { method: "DELETE" }).then(j<any>);
+export const renameExport = (eid: number, name: string) =>
+  fetch(`/api/exports/${eid}/rename`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }).then(j<any>);
 
 export const health = () => fetch("/health").then(j<{ ok: boolean }>).catch(() => ({ ok: false }));
 export const listMissing = (pid: number) => fetch(`/api/projects/${pid}/missing`).then(j<{ missing: any[] }>).then((r) => r.missing ?? []);

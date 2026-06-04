@@ -656,3 +656,86 @@ func TestImportBatch(t *testing.T) {
 		t.Fatalf("import-batch want 202 got %d", r.StatusCode)
 	}
 }
+
+func TestRenameProject(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(srv.URL+"/api"+p, "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(srv.URL + "/api" + p); return r }
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct {
+		ID   int64
+		Name string
+	}
+	json.NewDecoder(post("/projects", `{"name":"Old"}`).Body).Decode(&proj)
+	// Rename
+	req, _ := http.NewRequest("PUT", srv.URL+"/api/projects/"+fmt.Sprint(proj.ID)+"/rename", strings.NewReader(`{"name":"New"}`))
+	req.Header.Set("Content-Type", "application/json")
+	for _, c := range jar.Cookies(req.URL) {
+		req.AddCookie(c)
+	}
+	resp, _ := client.Do(req)
+	if resp.StatusCode != 200 {
+		t.Fatalf("rename want 200 got %d", resp.StatusCode)
+	}
+	json.NewDecoder(get("/projects/" + fmt.Sprint(proj.ID)).Body).Decode(&proj)
+	if proj.Name != "New" {
+		t.Fatalf("project name should be New, got %q", proj.Name)
+	}
+}
+
+func TestDuplicateProject(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(srv.URL+"/api"+p, "application/json", strings.NewReader(b))
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"Orig"}`).Body).Decode(&proj)
+	// Duplicate
+	resp, _ := client.Post(srv.URL+"/api/projects/"+fmt.Sprint(proj.ID)+"/duplicate", "application/json", nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("duplicate want 200 got %d", resp.StatusCode)
+	}
+	var dup struct {
+		ID   int64
+		Name string
+	}
+	json.NewDecoder(resp.Body).Decode(&dup)
+	resp.Body.Close()
+	if dup.Name != "Orig(副本)" {
+		t.Fatalf("duplicate name should be Orig(副本), got %q", dup.Name)
+	}
+	if dup.ID == proj.ID {
+		t.Fatal("duplicate should have different ID")
+	}
+}
+
+func TestDeleteProject(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(srv.URL+"/api"+p, "application/json", strings.NewReader(b))
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"ToDel"}`).Body).Decode(&proj)
+	// Delete
+	req, _ := http.NewRequest("DELETE", srv.URL+"/api/projects/"+fmt.Sprint(proj.ID), nil)
+	for _, c := range jar.Cookies(req.URL) {
+		req.AddCookie(c)
+	}
+	resp, _ := client.Do(req)
+	if resp.StatusCode != 200 {
+		t.Fatalf("delete want 200 got %d", resp.StatusCode)
+	}
+}
