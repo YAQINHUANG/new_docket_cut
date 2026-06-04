@@ -14,13 +14,13 @@ import { SourceLibrary } from "./SourceLibrary";
 import { Timeline } from "./Timeline";
 import { ClipToolbar } from "./ClipToolbar";
 import { GroupToolbar } from "./GroupToolbar";
-import { clipAtFrame, clipStarts, scrollFrameForOffset } from "./timelineMath";
+import { clipAtSec, clipStartsSec, scrollSecForOffset, rulerLabelSec } from "./timelineMath";
 
 export function EditorPage({ projectId, onBack }: { projectId: number; onBack: () => void }) {
   const [sources, setSources] = useState<Source[]>([]);
   const [clips, setClips] = useState<Clip[]>([]);
-  const [pxPerFrame, setPxPerFrame] = useState(2);
-  const [scrollFrame, setScrollFrame] = useState(0);
+  const [pxPerSecond, setPxPerSecond] = useState(60); // 时间线缩放：像素/秒(≈旧 pxPerFrame 2 × 30fps)
+  const [scrollSec, setScrollSec] = useState(0);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [lastAction, setLastAction] = useState("");
@@ -47,13 +47,17 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   }, [projectId]);
 
   // Sync transform from currentClip when it changes
-  const centerFrame = Math.round(scrollFrame + 195 / pxPerFrame);
-  const currentClip = clipAtFrame(clips, centerFrame);
+  const centerSec = scrollSec + 195 / pxPerSecond; // 中线对应的时间线秒
+  const currentClip = clipAtSec(clips, sources, centerSec);
   const currentGroupId = (currentClip as any)?.group_id ?? 0;
   // 时间线/预览使用源真实 fps(四舍五入)，而非写死 30；优先当前片段源，回退首个片段源。
   const rawFps = sources.find((s) => s.id === currentClip?.source_id)?.fps
     ?? sources.find((s) => s.id === clips[0]?.source_id)?.fps;
   const currentFps = rawFps && rawFps >= 1 ? Math.round(rawFps) : 30;
+  // 当前片段在源内的真实帧（播放头读数显示，贴合按真实帧编辑）
+  const currentIdx = currentClip ? clips.findIndex((c) => c.id === currentClip.id) : -1;
+  const currentClipStartSec = currentIdx >= 0 ? clipStartsSec(clips, sources)[currentIdx] : 0;
+  const currentSrcFrame = currentClip ? currentClip.in_frame + Math.round((centerSec - currentClipStartSec) * currentFps) : 0;
 
   // 待保存的变换（每个片段独立）。切换片段前先 flush，避免 800ms 防抖未触发就切走导致调整丢失（bug6）。
   const pendingRef = useRef<{ clipId: number; transform: Transform; fitMode: string } | null>(null);
@@ -127,11 +131,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
 
   async function handleSplit() {
     if (!currentClip) return;
-    const starts = clipStarts(clips);
+    const starts = clipStartsSec(clips, sources);
     const clipIdx = clips.findIndex((c) => c.id === currentClip.id);
     if (clipIdx < 0) { setLastAction("找不到片段"); setTimeout(() => setLastAction(""), 2000); return; }
-    const cumulativeStart = starts[clipIdx];
-    const offsetWithin = centerFrame - cumulativeStart; // 在片段内的偏移帧
+    const offsetSec = centerSec - starts[clipIdx]; // 中线在片段内的偏移(秒)
+    const offsetWithin = Math.round(offsetSec * currentFps); // 转为该片段源帧
     const clipLen = currentClip.out_frame - currentClip.in_frame;
     if (offsetWithin <= 0 || offsetWithin >= clipLen) {
       setLastAction("分割位置无效（中线在片段边界上）");
@@ -192,10 +196,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setTimeout(() => setLastAction(""), 1500);
       return;
     }
-    // 记录移动前播放头在该片段内的相对偏移，移动后保持不变(bug2)
-    const starts = clipStarts(clips);
-    const offsetWithin = centerFrame - starts[idx];
-    const centerOffset = Math.round(195 / pxPerFrame);
+    // 记录移动前播放头在该片段内的相对偏移(秒)，移动后保持不变(bug2)
+    const starts = clipStartsSec(clips, sources);
+    const offsetWithinSec = centerSec - starts[idx];
+    const centerOffsetSec = 195 / pxPerSecond;
     await flushTransform(); // 先保存未提交的变换，避免被结构编辑覆盖
     try {
       // 按方向移动(整组跨越,bug6)，并用返回的新顺序计算播放头位置，杜绝陈旧 clips(bug2)
@@ -203,7 +207,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setCanUndo(true); setCanRedo(false); setLastAction(dir < 0 ? "已左移" : "已右移");
       const newClips = res?.clips ?? [];
       if (newClips.length) {
-        setScrollFrame(scrollFrameForOffset(newClips, currentClip.id, offsetWithin, centerOffset));
+        setScrollSec(scrollSecForOffset(newClips, sources, currentClip.id, offsetWithinSec, centerOffsetSec));
       }
     } catch (e) {
       setLastAction("移动失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
@@ -282,11 +286,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       <PreviewPlayer
         clips={clips}
         sources={sources}
-        currentFrame={centerFrame}
+        currentSec={centerSec}
         fps={currentFps}
         aspect={aspect}
-        onSeek={(frame) => {
-          setScrollFrame(Math.max(0, frame - Math.round(195 / pxPerFrame)));
+        onSeekSec={(sec) => {
+          setScrollSec(Math.max(0, sec - 195 / pxPerSecond));
         }}
         transform={transform}
         playing={playing}
@@ -342,17 +346,17 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       />
       <Timeline
         clips={clips}
-        pxPerFrame={pxPerFrame}
-        scrollFrame={scrollFrame}
+        sources={sources}
+        pxPerSecond={pxPerSecond}
+        scrollSec={scrollSec}
         projectId={projectId}
-        fps={currentFps}
-        onSeek={(_frame) => {}}
-        onScroll={(frame) => setScrollFrame(frame)}
-        onZoom={(px) => setPxPerFrame(px)}
+        onSeek={(_sec) => {}}
+        onScroll={(sec) => setScrollSec(sec)}
+        onZoom={(px) => setPxPerSecond(px)}
       />
       <div style={{ fontSize: 11, color: "#888", marginTop: 4 }}>
-        播放头: frame {centerFrame}
-        {currentClip && ` | 选中片段 #${currentClip.id}`}
+        播放头: {rulerLabelSec(centerSec)}
+        {currentClip && ` | 选中片段 #${currentClip.id} 帧 ${currentSrcFrame}`}
       </div>
 
       {/* ParamPanel：当前片段的画面参数 */}

@@ -41,7 +41,8 @@ vi.mock("./ParamPanel", () => ({
 }));
 
 vi.mock("./timelineMath", () => ({
-  clipAtFrame: () => null,
+  clipAtSec: () => null,
+  rulerLabelSec: () => "00:00",
 }));
 
 describe("EditorPage", () => {
