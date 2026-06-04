@@ -1,6 +1,8 @@
 import { useEffect, useRef, useCallback, useState } from "react";
-import { dragScrollFrame, pinchZoom, zoomAnchorScroll, stripTileIndex, rulerLabel, clipAtFrame,
-  rulerStepFrames, thumbSlots } from "./timelineMath";
+import type { Source } from "./api";
+import { pinchZoom, stripTileIndex, thumbSlots,
+  clipStartsSec, clipDurSec, clipAtSec, rulerLabelSec, rulerStepSec,
+  zoomAnchorScrollSec, dragScrollSec } from "./timelineMath";
 
 export interface ClipData {
   id: number;
@@ -13,26 +15,26 @@ export interface ClipData {
 
 interface TimelineProps {
   clips: ClipData[];
-  pxPerFrame: number;
-  scrollFrame: number;
+  sources: Source[];
+  pxPerSecond: number;
+  scrollSec: number;
   projectId: number;
-  fps?: number;
-  onSeek: (frame: number) => void;
-  onScroll?: (frame: number) => void;
-  onZoom?: (pxPerFrame: number) => void;
+  onSeek: (sec: number) => void;
+  onScroll?: (sec: number) => void;
+  onZoom?: (pxPerSecond: number) => void;
 }
 
-function clipStarts(clips: ClipData[]): number[] {
-  const s: number[] = []; let f = 0;
-  for (const c of clips) { s.push(f); f += c.out_frame - c.in_frame; }
-  return s;
-}
-
-export function Timeline({ clips, pxPerFrame, scrollFrame, projectId, fps = 30, onScroll, onZoom }: TimelineProps) {
+// 时间线 x 轴单位为「秒」：每段宽度 = (out-in)/源fps × pxPerSecond，宽度与时长成正比(混合 fps 不失真)。
+export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom }: TimelineProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const W = 390, H = 150;
   const centerX = W / 2;
-  const centerFrame = Math.round(scrollFrame + centerX / pxPerFrame);
+  const centerSec = scrollSec + centerX / pxPerSecond;
+
+  const fpsOf = (sourceId: number): number => {
+    const f = sources.find((s) => s.id === sourceId)?.fps;
+    return f && f >= 1 ? f : 30;
+  };
 
   // strip 缩略图缓存：url -> Image；图片加载完成后递增 imgVersion 触发重绘
   const imgCache = useRef<Map<string, HTMLImageElement>>(new Map());
@@ -61,25 +63,23 @@ export function Timeline({ clips, pxPerFrame, scrollFrame, projectId, fps = 30, 
     ctx.fillStyle = "#2c2c2e";
     ctx.fillRect(0, 0, W, H);
 
-    const starts = clipStarts(clips);
-    const visibleStart = scrollFrame;
-    const visibleEnd = scrollFrame + W / pxPerFrame;
+    const starts = clipStartsSec(clips, sources);
+    const visibleStart = scrollSec;
+    const visibleEnd = scrollSec + W / pxPerSecond;
     const colors = ["#5a5a5c", "#3a3a4a", "#4a5a4a", "#5a4a3a"];
     const top = 20, bh = H - 40;
 
-    const isAtCenter = (clipId: number) => {
-      const c = clipAtFrame(clips, centerFrame);
-      return c?.id === clipId;
-    };
+    const activeClip = clipAtSec(clips, sources, centerSec);
+    const isAtCenter = (clipId: number) => activeClip?.id === clipId;
 
     clips.forEach((c, i) => {
       const s = starts[i];
-      const len = c.out_frame - c.in_frame;
-      const xClip = (s - scrollFrame) * pxPerFrame;
-      const wClip = len * pxPerFrame;
+      const durSec = clipDurSec(c, sources);
+      const xClip = (s - scrollSec) * pxPerSecond;
+      const wClip = durSec * pxPerSecond;
       if (xClip + wClip < -50 || xClip > W + 50) return;
 
-      // 片段间留 2px 间隙，使边界自然可见（参考剪映做法）
+      // 片段间留 2px 间隙，使边界自然可见
       const gap = 2;
       const xGap = xClip + gap / 2;
       const wGap = wClip - gap;
@@ -88,9 +88,7 @@ export function Timeline({ clips, pxPerFrame, scrollFrame, projectId, fps = 30, 
       ctx.fillStyle = colors[i % colors.length];
       ctx.fillRect(xGap, top, wGap, bh);
 
-      // 缩略图：裁剪到 clip 区域内，按"固定像素宽 thumbW"平铺。
-      // thumbW 由源真实长宽比决定(高=轨道高 bh)，与预览区 objectFit:contain 一致，
-      // 避免硬编 16:9 把非 16:9 源拉伸失真（bug1），也不随时间线缩放被挤压/拉伸。
+      // 缩略图：裁剪到 clip 区域内，按"固定像素宽 thumbW"平铺，按源真实秒采样。
       ctx.save();
       ctx.beginPath();
       ctx.rect(xClip, top, wClip, bh);
@@ -101,7 +99,7 @@ export function Timeline({ clips, pxPerFrame, scrollFrame, projectId, fps = 30, 
         const aspect = (probe.naturalWidth / 10) / (probe.naturalHeight / 10);
         thumbW = Math.max(8, Math.round(bh * aspect));
       }
-      const slots = thumbSlots(c.in_frame, c.out_frame, wClip, fps, thumbW);
+      const slots = thumbSlots(c.in_frame, c.out_frame, wClip, fpsOf(c.source_id), thumbW);
       for (const slot of slots) {
         const segX = xClip + slot.offsetX;
         if (segX + thumbW < 0 || segX > W) continue;
@@ -115,7 +113,7 @@ export function Timeline({ clips, pxPerFrame, scrollFrame, projectId, fps = 30, 
       }
       ctx.restore();
 
-      // 片段边框 — 当前片段用醒目绿色高亮，其余用亮灰（绿色比黄色更显眼）
+      // 片段边框 — 当前片段用醒目绿色高亮
       const isActive = isAtCenter(c.id);
       ctx.strokeStyle = isActive ? "#32d74b" : "#aaa";
       ctx.lineWidth = isActive ? 3 : 1;
@@ -149,8 +147,8 @@ export function Timeline({ clips, pxPerFrame, scrollFrame, projectId, fps = 30, 
       let x0 = Infinity, x1 = -Infinity;
       clips.forEach((c, i) => {
         if ((c.group_id ?? 0) !== g) return;
-        const xs = (starts[i] - scrollFrame) * pxPerFrame;
-        const xe = xs + (c.out_frame - c.in_frame) * pxPerFrame;
+        const xs = (starts[i] - scrollSec) * pxPerSecond;
+        const xe = xs + clipDurSec(c, sources) * pxPerSecond;
         if (xs < x0) x0 = xs;
         if (xe > x1) x1 = xe;
       });
@@ -165,17 +163,16 @@ export function Timeline({ clips, pxPerFrame, scrollFrame, projectId, fps = 30, 
       ctx.fillText(`G${gi + 1}`, Math.max(0, x0) + 4, top - 5);
     });
 
-    // Ruler: 随 pxPerFrame 自适应帧/秒/分/时
+    // Ruler: 按秒自适应步长，标签显示时间(与 fps 无关)
     ctx.fillStyle = "#888";
     ctx.font = "10px system-ui";
-    // 动态步长：保证相邻刻度间距 >= 64px，避免帧级缩放时标签重叠（bug1）
-    const stepFrames = rulerStepFrames(pxPerFrame, fps, 64);
-    const startF = Math.floor(visibleStart / stepFrames) * stepFrames;
-    for (let f = startF; f <= visibleEnd; f += stepFrames) {
-      const x = (f - scrollFrame) * pxPerFrame;
+    const stepSec = rulerStepSec(pxPerSecond, 64);
+    const startT = Math.floor(visibleStart / stepSec) * stepSec;
+    for (let t = startT; t <= visibleEnd; t += stepSec) {
+      const x = (t - scrollSec) * pxPerSecond;
       if (x < 0 || x > W) continue;
       ctx.fillRect(x, 0, 1, 8);
-      ctx.fillText(rulerLabel(f, fps, pxPerFrame), x + 3, 8);
+      ctx.fillText(rulerLabelSec(t), x + 3, 8);
     }
 
     // Center line (playhead)
@@ -185,7 +182,7 @@ export function Timeline({ clips, pxPerFrame, scrollFrame, projectId, fps = 30, 
     ctx.moveTo(centerX, 0);
     ctx.lineTo(centerX, H);
     ctx.stroke();
-  }, [clips, pxPerFrame, scrollFrame, W, H, centerX, centerFrame, fps, getSheet, imgVersion]);
+  }, [clips, sources, pxPerSecond, scrollSec, W, H, centerX, centerSec, getSheet, imgVersion]);
 
   useEffect(() => { draw(); }, [draw]);
 
@@ -197,11 +194,11 @@ export function Timeline({ clips, pxPerFrame, scrollFrame, projectId, fps = 30, 
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.current.size === 1) {
-      drag.current = { startScroll: scrollFrame, startX: e.clientX, startPx: pxPerFrame, pinchDist0: 0 };
+      drag.current = { startScroll: scrollSec, startX: e.clientX, startPx: pxPerSecond, pinchDist0: 0 };
     } else if (pointers.current.size === 2) {
       const pts = [...pointers.current.values()];
       drag.current = {
-        startScroll: scrollFrame, startX: 0, startPx: pxPerFrame,
+        startScroll: scrollSec, startX: 0, startPx: pxPerSecond,
         pinchDist0: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
       };
     }
@@ -213,15 +210,15 @@ export function Timeline({ clips, pxPerFrame, scrollFrame, projectId, fps = 30, 
     const d = drag.current;
     if (!d) return;
     if (pointers.current.size >= 2) {
-      // 双指：按距离比例缩放，并以中线为锚保持帧不变
+      // 双指：按距离比例缩放，并以中线为锚保持秒不变
       const pts = [...pointers.current.values()];
       const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      const newPx = pinchZoom(d.startPx, d.pinchDist0, dist);
+      const newPx = pinchZoom(d.startPx, d.pinchDist0, dist, 0.2, 2000);
       onZoom?.(newPx);
-      onScroll?.(zoomAnchorScroll(d.startScroll, centerX, d.startPx, newPx));
+      onScroll?.(zoomAnchorScrollSec(d.startScroll, centerX, d.startPx, newPx));
     } else {
       // 单指：水平拖动滚动
-      onScroll?.(dragScrollFrame(d.startScroll, e.clientX - d.startX, pxPerFrame));
+      onScroll?.(dragScrollSec(d.startScroll, e.clientX - d.startX, pxPerSecond));
     }
   };
 
@@ -230,18 +227,17 @@ export function Timeline({ clips, pxPerFrame, scrollFrame, projectId, fps = 30, 
     if (pointers.current.size === 0) {
       drag.current = null;
     } else {
-      // 多指减为单指：用剩余指针重置拖动基准，避免跳变
       const [only] = [...pointers.current.values()];
-      drag.current = { startScroll: scrollFrame, startX: only.x, startPx: pxPerFrame, pinchDist0: 0 };
+      drag.current = { startScroll: scrollSec, startX: only.x, startPx: pxPerSecond, pinchDist0: 0 };
     }
   };
 
   return (
     <div style={{ position: "relative" }}>
       <div style={{ display: "flex", gap: 4, marginBottom: 4, fontSize: 12 }}>
-        <button onClick={() => onScroll?.(Math.max(0, scrollFrame - 30))}>◀ 30帧</button>
-        <button onClick={() => onScroll?.(scrollFrame + 30)}>30帧 ▶</button>
-        <span style={{ marginLeft: "auto", color: "#ff9500" }}>中线: {rulerLabel(centerFrame, fps, pxPerFrame)}</span>
+        <button onClick={() => onScroll?.(Math.max(0, scrollSec - 1))}>◀ 1s</button>
+        <button onClick={() => onScroll?.(scrollSec + 1)}>1s ▶</button>
+        <span style={{ marginLeft: "auto", color: "#ff9500" }}>中线: {rulerLabelSec(centerSec)}</span>
       </div>
       <canvas ref={canvasRef} width={W} height={H}
         onPointerDown={handlePointerDown}
