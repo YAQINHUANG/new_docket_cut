@@ -27,6 +27,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [lastAction, setLastAction] = useState("");
+  const [transformVersion, setTransformVersion] = useState(0); // 撤销/重做后递增，强制刷新 transform 同步(issue2)
   const [online, setOnline] = useState(true);
   const [storageLow, setStorageLow] = useState(false);
 
@@ -130,7 +131,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setFitMode(c.fit_mode ?? "custom");
       loadedClipId.current = currentClip.id;
     }
-  }, [currentClip?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [currentClip?.id, transformVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 编辑变换时乐观同步本地 clips，避免切走再切回时从陈旧 clips 读回原始值（bug3 根因）
   useEffect(() => {
@@ -292,6 +293,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     try {
       await undo(projectId);
       setCanRedo(true);
+      setTransformVersion((v) => v + 1);
     } catch {
       setLastAction("已无可撤销");
     }
@@ -301,6 +303,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   async function handleRedo() {
     try {
       await redo(projectId);
+      setCanRedo(true);
+      setTransformVersion((v) => v + 1);
     } catch {
       setLastAction("已无重做");
     }
