@@ -83,6 +83,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const pendingRef = useRef<{ clipId: number; transform: Transform; fitMode: string } | null>(null);
   const loadedClipId = useRef<number | null>(null); // transform 当前对应的片段，避免切换瞬间把旧值写到新片段
   const prevClipId = useRef<number | null>(null);
+  const skipNextDebounce = useRef(false);
 
   const flushTransform = useCallback(async (target?: { clipId: number; transform: Transform; fitMode: string }) => {
     const p = target ?? pendingRef.current;
@@ -111,6 +112,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   useEffect(() => {
     if (!currentClip) return;
     if (loadedClipId.current !== currentClip.id) return;
+    // 粘贴属性时已立即保存，跳过本次防抖避免双重历史
+    if (skipNextDebounce.current) {
+      skipNextDebounce.current = false;
+      return;
+    }
     pendingRef.current = { clipId: currentClip.id, transform, fitMode };
     const timer = setTimeout(() => { flushTransform(); }, 800);
     return () => clearTimeout(timer);
@@ -372,6 +378,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       <button disabled={!currentClip || !clipboardAttrs} onClick={async () => {
         if (!currentClip || !clipboardAttrs) return;
         const t = { tx: clipboardAttrs.tx, ty: clipboardAttrs.ty, scale: clipboardAttrs.scale, rotation: clipboardAttrs.rotation, flip_h: clipboardAttrs.flip_h, flip_v: clipboardAttrs.flip_v };
+        // 粘贴属性时已立即保存，设置标志跳过随后由 setTransformState 触发的防抖保存，避免双重历史
+        skipNextDebounce.current = true;
         setTransformState(t);
         setFitMode(clipboardAttrs.fit_mode);
         // 立即持久化，不依赖 800ms 防抖，避免防抖触发前切走片段导致丢失(bug4)
