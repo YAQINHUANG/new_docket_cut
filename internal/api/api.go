@@ -1486,7 +1486,11 @@ func (s *server) replaceHandler(c *gin.Context) {
 	}
 
 	src, err := s.d.Store.GetSource(body.SourceID)
-	if err != nil || src.Status != "ready" {
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "source not found"})
+		return
+	}
+	if src.Status != "ready" {
 		c.JSON(400, gin.H{"error": "source not ready"})
 		return
 	}

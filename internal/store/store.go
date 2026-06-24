@@ -401,7 +401,8 @@ func (s *Store) ListClips(projectID int64) ([]Clip, error) {
 //   - 已迁移(frame_fps>0)的跳过，保证幂等
 //   - 源 fps 无效时回退 fallbackFPS
 func (s *Store) MigrateFrameFPS(fallbackFPS int) error {
-	rows, err := s.db.Query(`SELECT c.id, c.in_frame, c.out_frame, s.fps
+	// 使用 COALESCE 将孤立 clip 的 NULL fps 转为 0，避免 Scan 到 float64 报错
+	rows, err := s.db.Query(`SELECT c.id, c.in_frame, c.out_frame, COALESCE(s.fps, 0)
 		FROM clips c LEFT JOIN sources s ON c.source_id = s.id
 		WHERE c.frame_fps = 0`)
 	if err != nil {
@@ -427,6 +428,12 @@ func (s *Store) MigrateFrameFPS(fallbackFPS int) error {
 		return err
 	}
 
+	// UPDATE 循环放入事务，保证原子性
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	for _, m := range migs {
 		// 计算源真实 fps：优先源 fps(四舍五入取整)，无效时回退默认
 		fps := fallbackFPS
@@ -442,11 +449,11 @@ func (s *Store) MigrateFrameFPS(fallbackFPS int) error {
 			newIn = int(math.Round(float64(m.inFrame) * float64(fps) / 30))
 			newOut = int(math.Round(float64(m.outFrame) * float64(fps) / 30))
 		}
-		if _, err := s.db.Exec("UPDATE clips SET in_frame=?, out_frame=?, frame_fps=? WHERE id=?", newIn, newOut, fps, m.id); err != nil {
+		if _, err := tx.Exec("UPDATE clips SET in_frame=?, out_frame=?, frame_fps=? WHERE id=?", newIn, newOut, fps, m.id); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 // ReplaceClips 以 ID 保持的方式同步片段列表：
