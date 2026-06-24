@@ -54,7 +54,12 @@ export function ParamPanel({
 }: ParamPanelProps) {
   const handleNumChange =
     (field: keyof Transform) => (e: React.ChangeEvent<HTMLInputElement>) => {
-      const val = parseFloat(e.target.value);
+      const raw = e.target.value;
+      // 允许空字符串、负号、小数点等中间态：仅在解析成功时更新
+      if (raw === "" || raw === "-" || raw === "." || raw === "-.") {
+        return; // 允许用户继续输入，不触发 onChange
+      }
+      const val = parseFloat(raw);
       if (!isNaN(val)) {
         onChange({ ...transform, [field]: val });
         onFitModeChange("custom");

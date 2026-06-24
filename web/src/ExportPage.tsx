@@ -22,6 +22,7 @@ export function ExportPage({ projectId, canExport, aspect = "16:9", sourceFps, d
   const [file, setFile] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pollCountRef = useRef(0);
   const resOptions = useMemo(() => resolutionOptions(aspect), [aspect]);
   // 当前所选档位的实际输出宽高（用于导出摘要）
   const outTier = RESOLUTION_TIERS.find((t) => t.label === resolution);
@@ -52,7 +53,14 @@ export function ExportPage({ projectId, canExport, aspect = "16:9", sourceFps, d
       return;
     }
     if (pollRef.current) clearInterval(pollRef.current);
+    pollCountRef.current = 0;
     pollRef.current = setInterval(async () => {
+      pollCountRef.current++;
+      if (pollCountRef.current > 400) {
+        setStatus("failed");
+        if (pollRef.current) clearInterval(pollRef.current);
+        return;
+      }
       try {
         const st = await exportStatus(projectId);
         if (st.status === "done") {

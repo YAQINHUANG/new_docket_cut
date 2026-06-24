@@ -5,7 +5,13 @@ export type ClipTransform = { tx: number; ty: number; scale: number; rotation: n
 
 async function j<T>(res: Response): Promise<T> {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json() as Promise<T>;
+  const text = await res.text();
+  if (!text) return {} as T;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return {} as T;
+  }
 }
 
 const post = (url: string, body?: unknown) =>
@@ -86,7 +92,34 @@ export const listMissing = (pid: number) => fetch(`/api/projects/${pid}/missing`
 export const getStorage = (pid?: number) => fetch(`/storage${pid ? `?project_id=${pid}` : ""}`).then(j<{ free_ratio: number; low: boolean; orphans?: any[] }>);
 
 export function connectProgress(pid: number, onMsg: (m: any) => void): () => void {
-  const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws/progress?project_id=${pid}`);
-  ws.onmessage = (e) => onMsg(JSON.parse(e.data));
-  return () => ws.close();
+  let ws: WebSocket | null = null;
+  let closed = false;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const connect = () => {
+    if (closed) return;
+    ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws/progress?project_id=${pid}`);
+    ws.onmessage = (e) => {
+      try {
+        onMsg(JSON.parse(e.data));
+      } catch {
+        // 忽略解析错误
+      }
+    };
+    ws.onclose = () => {
+      if (!closed) {
+        reconnectTimer = setTimeout(connect, 3000);
+      }
+    };
+    ws.onerror = () => {
+      ws?.close();
+    };
+  };
+  connect();
+
+  return () => {
+    closed = true;
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    ws?.close();
+  };
 }

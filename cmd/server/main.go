@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"videoeditor/internal/api"
 	"videoeditor/internal/auth"
@@ -45,7 +49,7 @@ func main() {
 		DataDir: cfg.Server.DataDir, MediaRoots: cfg.Server.MediaRoots,
 		FPS:  cfg.Project.DefaultFPS,
 		Jobs: importQueue, WS: wsHub,
-		SessionLocker: session.New(),
+		SessionLocker: session.NewWithTTL(30 * time.Minute),
 	})
 	mux := http.NewServeMux()
 	mux.Handle("/api/", h)
@@ -53,6 +57,23 @@ func main() {
 	mux.Handle("/ws/", h)
 	mux.Handle("/health", h)
 	mux.Handle("/", api.StaticCacheControl(http.FileServer(http.Dir("web/dist"))))
+	srv := &http.Server{Addr: cfg.Server.Addr, Handler: mux}
 	log.Printf("listening on %s", cfg.Server.Addr)
-	log.Fatal(http.ListenAndServe(cfg.Server.Addr, mux))
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("server: %v", err)
+		}
+	}()
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+	log.Println("shutting down...")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		log.Printf("shutdown: %v", err)
+	}
+	st.Close()
+	importQueue.Close()
+	log.Println("server stopped")
 }

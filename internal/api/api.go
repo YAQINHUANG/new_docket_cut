@@ -88,6 +88,7 @@ func New(d Deps) http.Handler {
 	authed.POST("/projects/:id/groups/:gid/move", s.groupMoveHandler)
 	authed.POST("/projects/:id/groups/:gid/dissolve", s.groupDissolveHandler)
 	authed.POST("/projects/:id/open", s.openHandler)
+	authed.POST("/projects/:id/close", s.closeHandler)
 	authed.PATCH("/projects/:id/clips/:cid/transform", s.transformHandler)
 	authed.PUT("/projects/:id/aspect", s.aspectHandler)
 	authed.POST("/projects/:id/clips/:cid/copy-attrs-to", s.copyAttrsHandler)
@@ -108,9 +109,9 @@ func New(d Deps) http.Handler {
 	authed.GET("/probe-file", s.probeFileHandler)
 	authed.GET("/projects/:id/sources/:sid/frame", s.frameHandler)
 	authed.GET("/projects/:id/sources/:sid/strip/*n", s.stripHandler)
+	authed.GET("/files/*path", s.serveFile)
 	r.GET("/health", s.healthHandler)
 	r.GET("/ws/progress", s.wsProgressHandler)
-	r.GET("/files/*path", s.serveFile)
 	return r
 }
 
@@ -161,7 +162,10 @@ func (s *server) logout(c *gin.Context) {
 
 func (s *server) createProject(c *gin.Context) {
 	var body struct{ Name string }
-	c.BindJSON(&body)
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
 	if body.Name == "" {
 		body.Name = "Untitled"
 	}
@@ -178,7 +182,10 @@ func (s *server) renameProjectHandler(c *gin.Context) {
 	var body struct {
 		Name string `json:"name"`
 	}
-	c.BindJSON(&body)
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
 	if body.Name == "" {
 		c.JSON(400, gin.H{"error": "name required"})
 		return
@@ -219,7 +226,10 @@ func (s *server) renameExportHandler(c *gin.Context) {
 	var body struct {
 		Name string `json:"name"`
 	}
-	c.BindJSON(&body)
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
 	if body.Name == "" {
 		c.JSON(400, gin.H{"error": "name required"})
 		return
@@ -260,7 +270,10 @@ func (s *server) getProjectHandler(c *gin.Context) {
 func (s *server) importSource(c *gin.Context) {
 	pid := pathID(c)
 	var body struct{ Path string }
-	c.BindJSON(&body)
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
 	if !s.pathAllowed(body.Path) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "path not under media_roots"})
 		return
@@ -291,7 +304,10 @@ func (s *server) importBatchHandler(c *gin.Context) {
 	var body struct {
 		Paths []string `json:"paths"`
 	}
-	c.BindJSON(&body)
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
 	var results []map[string]any
 	for _, p := range body.Paths {
 		if !s.pathAllowed(p) {
@@ -412,7 +428,10 @@ func (s *server) appendClip(c *gin.Context) {
 	var body struct {
 		SourceID int64 `json:"source_id"`
 	}
-	c.BindJSON(&body)
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
 	src, err := s.d.Store.GetSource(body.SourceID)
 	if err != nil || src.Status != "ready" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "source not ready"})
@@ -450,7 +469,10 @@ func (s *server) export(c *gin.Context) {
 		Bitrate    string `json:"bitrate"`
 		VCodec     string `json:"vcodec"`
 	}
-	c.BindJSON(&body)
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
 	if c.Query("downscale") == "1080" {
 		body.Resolution = "1080p" // 手动降参重试
 	}
@@ -535,6 +557,14 @@ func (s *server) export(c *gin.Context) {
 
 	s.setExport(pid, &expState{Status: "running"})
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("export %d panic: %v", rec.ID, r)
+				s.d.Store.UpdateExport(rec.ID, "", "failed")
+				s.setExport(pid, &expState{Status: "failed"})
+				s.pubProgress(pid, rec.ID, "export", "failed")
+			}
+		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 		defer cancel()
 		args := media.ExportArgsV2(ec, opts)
@@ -684,7 +714,20 @@ func (s *server) setExport(pid int64, st *expState) {
 
 func (s *server) serveFile(c *gin.Context) {
 	rel := filepath.Clean(c.Param("path"))
-	c.File(filepath.Join(s.d.DataDir, rel))
+	// 防路径穿越：确保清理后的路径不以 .. 开头或包含 .. 段
+	if strings.HasPrefix(rel, "..") || strings.Contains(rel, string(filepath.Separator)+"..") {
+		c.JSON(http.StatusForbidden, gin.H{"error": "path not allowed"})
+		return
+	}
+	abs := filepath.Join(s.d.DataDir, rel)
+	// 二次校验：解析后的绝对路径必须在 DataDir 下
+	dataAbs, _ := filepath.Abs(s.d.DataDir)
+	fileAbs, _ := filepath.Abs(abs)
+	if !strings.HasPrefix(fileAbs, dataAbs) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "path not allowed"})
+		return
+	}
+	c.File(abs)
 }
 
 func pathID(c *gin.Context) int64 {
@@ -790,10 +833,37 @@ func (s *server) wsProgressHandler(c *gin.Context) {
 	if err != nil {
 		return
 	}
+	defer conn.Close(websocket.StatusNormalClosure, "")
+
 	ch := s.d.WS.Subscribe(pid)
 	defer s.d.WS.Unsubscribe(pid, ch)
-	for msg := range ch {
-		conn.Write(c.Request.Context(), websocket.MessageText, msg)
+
+	// 用 cancelable context 控制 goroutine 生命周期
+	ctx, cancel := context.WithCancel(c.Request.Context())
+	defer cancel()
+
+	// read 循环：检测客户端断开
+	go func() {
+		defer cancel()
+		for {
+			if _, _, err := conn.Read(ctx); err != nil {
+				return
+			}
+		}
+	}()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case msg, ok := <-ch:
+			if !ok {
+				return
+			}
+			if err := conn.Write(ctx, websocket.MessageText, msg); err != nil {
+				return
+			}
+		}
 	}
 }
 
@@ -872,7 +942,10 @@ func (s *server) splitHandler(c *gin.Context) {
 		ClipID int64 `json:"clip_id"`
 		Offset int   `json:"offset"`
 	}
-	c.BindJSON(&body)
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
 	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.Split(tcs, body.ClipID, body.Offset)
 	})
@@ -903,7 +976,10 @@ func (s *server) trimHandler(c *gin.Context) {
 		InFrame  int `json:"in_frame"`
 		OutFrame int `json:"out_frame"`
 	}
-	c.BindJSON(&body)
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
 	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		idx := -1
 		for i, tc := range tcs {
@@ -976,6 +1052,15 @@ func (s *server) openHandler(c *gin.Context) {
 	c.JSON(200, gin.H{"ok": true})
 }
 
+func (s *server) closeHandler(c *gin.Context) {
+	pid := pathID(c)
+	tok, _ := c.Cookie(cookieName)
+	if s.d.SessionLocker != nil {
+		s.d.SessionLocker.Release(pid, tok)
+	}
+	c.JSON(200, gin.H{"ok": true})
+}
+
 // moveDirHandler 按方向移动未分组片段，相邻视频组会被整体跨越(bug6)。
 
 func (s *server) moveDirHandler(c *gin.Context) {
@@ -984,7 +1069,10 @@ func (s *server) moveDirHandler(c *gin.Context) {
 	var body struct {
 		Dir int `json:"dir"`
 	}
-	c.BindJSON(&body)
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
 	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.MoveClipDir(tcs, cid, body.Dir)
 	})
@@ -1030,7 +1118,10 @@ func (s *server) pasteHandler(c *gin.Context) {
 		AfterClipID int64  `json:"after_clip_id"`
 		QuickHash   string `json:"quick_hash,omitempty"`
 	}
-	c.BindJSON(&body)
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
 	sid := body.SourceID
 	if sid == 0 && body.QuickHash != "" {
 		src, _ := s.d.Store.FindSourceByHash(pid, body.QuickHash)
@@ -1073,7 +1164,10 @@ func (s *server) groupNewHandler(c *gin.Context) {
 	var body struct {
 		ClipID int64 `json:"clip_id"`
 	}
-	c.BindJSON(&body)
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
 	newID := s.d.Store.MaxGroupID(pid) + 1
 	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.NewGroup(tcs, body.ClipID, newID)
@@ -1091,7 +1185,10 @@ func (s *server) groupJoinHandler(c *gin.Context) {
 		ClipID  int64 `json:"clip_id"`
 		GroupID int64 `json:"group_id"`
 	}
-	c.BindJSON(&body)
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
 	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.JoinGroup(tcs, body.ClipID, body.GroupID)
 	})
@@ -1148,7 +1245,10 @@ func (s *server) groupMoveHandler(c *gin.Context) {
 	var body struct {
 		Dir int `json:"dir"`
 	}
-	c.BindJSON(&body)
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
 	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.MoveGroup(tcs, gid, body.Dir)
 	})
@@ -1207,7 +1307,10 @@ func (s *server) transformHandler(c *gin.Context) {
 		FlipH    *bool    `json:"flip_h"`
 		FlipV    *bool    `json:"flip_v"`
 	}
-	c.BindJSON(&body)
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
 
 	clips, err := s.d.Store.ListClips(pid)
 	if err != nil {
@@ -1269,7 +1372,10 @@ func (s *server) aspectHandler(c *gin.Context) {
 	var body struct {
 		Ratio string `json:"ratio"`
 	}
-	c.BindJSON(&body)
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
 	s.d.Store.SetAspectRatio(pid, body.Ratio)
 	c.JSON(200, gin.H{"ok": true})
 }
@@ -1280,7 +1386,10 @@ func (s *server) copyAttrsHandler(c *gin.Context) {
 	var body struct {
 		TargetClipIDs []int64 `json:"target_clip_ids"`
 	}
-	c.BindJSON(&body)
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
 
 	clips, err := s.d.Store.ListClips(pid)
 	if err != nil {
@@ -1335,7 +1444,10 @@ func (s *server) replaceHandler(c *gin.Context) {
 	var body struct {
 		SourceID int64 `json:"source_id"`
 	}
-	c.BindJSON(&body)
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
 
 	src, err := s.d.Store.GetSource(body.SourceID)
 	if err != nil || src.Status != "ready" {

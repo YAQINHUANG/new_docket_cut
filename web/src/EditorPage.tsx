@@ -116,6 +116,17 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     return () => clearTimeout(timer);
   }, [transform, fitMode, currentClip?.id, projectId, flushTransform]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 组件卸载时 flush 未保存的 transform，防止丢失
+  useEffect(() => {
+    return () => {
+      const p = pendingRef.current;
+      if (p) {
+        // fire-and-forget：组件已卸载，无法 await
+        apiSetTransform(projectId, p.clipId, { ...p.transform, fit_mode: p.fitMode }).catch(() => {});
+      }
+    };
+  }, [projectId, flushTransform]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // 切换片段时从片段同步 transform 到本地状态
   useEffect(() => {
     if (currentClip) {

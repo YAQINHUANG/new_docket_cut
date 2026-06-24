@@ -110,6 +110,14 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
+	// 启用 WAL 模式提升并发读写性能，设置 busy_timeout 避免锁冲突
+	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+		return nil, fmt.Errorf("set WAL: %w", err)
+	}
+	if _, err := db.Exec("PRAGMA busy_timeout=5000"); err != nil {
+		return nil, fmt.Errorf("set busy_timeout: %w", err)
+	}
+	db.SetMaxOpenConns(1) // SQLite 写串行，单连接避免锁冲突
 	st := &Store{db: db}
 	for _, c := range [][2]string{
 		{"quick_hash", "TEXT NOT NULL DEFAULT ''"},
@@ -184,8 +192,27 @@ func (s *Store) RenameProject(id int64, name string) error {
 }
 
 func (s *Store) DeleteProject(id int64) error {
-	_, err := s.db.Exec("DELETE FROM projects WHERE id=?", id)
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("DELETE FROM clips WHERE project_id=?", id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM sources WHERE project_id=?", id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM exports WHERE project_id=?", id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=?", id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM projects WHERE id=?", id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) GetProject(id int64) (*Project, error) {
@@ -514,15 +541,31 @@ func (s *Store) restoreClips(projectID int64, inputs []ClipInput) error {
 func (s *Store) PushHistory(projectID int64) error {
 	snap, err := s.snapshotClips(projectID)
 	if err != nil {
-		return err
+		return fmt.Errorf("snapshot: %w", err)
 	}
-	b, _ := json.Marshal(snap)
+	b, err := json.Marshal(snap)
+	if err != nil {
+		return fmt.Errorf("marshal snap: %w", err)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
 	var maxSeq int
-	s.db.QueryRow("SELECT COALESCE(MAX(seq),0) FROM snaps WHERE project_id=? AND stack='undo'", projectID).Scan(&maxSeq)
-	s.db.Exec("INSERT INTO snaps(project_id,stack,seq,json) VALUES(?,'undo',?,?)", projectID, maxSeq+1, string(b))
-	s.db.Exec("DELETE FROM snaps WHERE project_id=? AND stack='redo'", projectID)
-	s.db.Exec("DELETE FROM snaps WHERE project_id=? AND stack='undo' AND seq <= ?", projectID, maxSeq-50+1)
-	return nil
+	if err := tx.QueryRow("SELECT COALESCE(MAX(seq),0) FROM snaps WHERE project_id=? AND stack='undo'", projectID).Scan(&maxSeq); err != nil {
+		return fmt.Errorf("query maxSeq: %w", err)
+	}
+	if _, err := tx.Exec("INSERT INTO snaps(project_id,stack,seq,json) VALUES(?,'undo',?,?)", projectID, maxSeq+1, string(b)); err != nil {
+		return fmt.Errorf("insert snap: %w", err)
+	}
+	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=? AND stack='redo'", projectID); err != nil {
+		return fmt.Errorf("delete redo: %w", err)
+	}
+	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=? AND stack='undo' AND seq <= ?", projectID, maxSeq-50+1); err != nil {
+		return fmt.Errorf("delete old undo: %w", err)
+	}
+	return tx.Commit()
 }
 
 func (s *Store) Undo(projectID int64) error {
@@ -541,7 +584,9 @@ func (s *Store) Undo(projectID int64) error {
 	s.db.Exec("INSERT INTO snaps(project_id,stack,seq,json) VALUES(?,'redo',?,?)", projectID, maxSeq+1, string(cb))
 	s.db.Exec("DELETE FROM snaps WHERE project_id=? AND stack='undo' AND json=?", projectID, jsonStr)
 	var inputs []ClipInput
-	json.Unmarshal([]byte(jsonStr), &inputs)
+	if err := json.Unmarshal([]byte(jsonStr), &inputs); err != nil {
+		return fmt.Errorf("unmarshal undo snap: %w", err)
+	}
 	return s.restoreClips(projectID, inputs)
 }
 
@@ -559,6 +604,8 @@ func (s *Store) Redo(projectID int64) error {
 	s.db.Exec("INSERT INTO snaps(project_id,stack,seq,json) SELECT ?,?,COALESCE(MAX(seq),0)+1,? FROM snaps WHERE project_id=? AND stack='undo'", projectID, "undo", string(cb), projectID)
 	s.db.Exec("DELETE FROM snaps WHERE project_id=? AND stack='redo' AND json=?", projectID, jsonStr)
 	var inputs []ClipInput
-	json.Unmarshal([]byte(jsonStr), &inputs)
+	if err := json.Unmarshal([]byte(jsonStr), &inputs); err != nil {
+		return fmt.Errorf("unmarshal redo snap: %w", err)
+	}
 	return s.restoreClips(projectID, inputs)
 }

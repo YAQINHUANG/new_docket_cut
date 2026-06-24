@@ -42,9 +42,20 @@ export function PreviewPlayer({
   onSeekSecRef.current = onSeekSec;
   onPlayingChangeRef.current = onPlayingChange;
 
-  const containerEl = containerRef.current;
-  const containerW = containerEl?.offsetWidth ?? 0;
-  const containerH = containerEl?.offsetHeight ?? 0;
+  const [containerW, setContainerW] = useState(0);
+  const [containerH, setContainerH] = useState(0);
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const update = () => {
+      setContainerW(el.offsetWidth);
+      setContainerH(el.offsetHeight);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const clip = clipAtSec(clips, sources, currentSec);
   const source = clip ? sources.find((s) => s.id === clip.source_id) : null;
   const total = totalSec(clips, sources);
