@@ -50,9 +50,16 @@ const fpsOf = (sources: Source[], sourceId: number): number => {
   return f && f >= 1 ? Math.round(f) : 30;
 };
 
+// 优先使用 clip 自身记录的 frame_fps（与后端导出一致，relink 后 source.fps 可能变化但 clip.frame_fps 不变）。
+// 仅当 clip.frame_fps 缺失或无效时，才回退到 source.fps（source.fps 无效时 fpsOf 再回退 30）。
+const fpsOfClip = (clip: Clip, sources: Source[]): number => {
+  if (clip.frame_fps && clip.frame_fps >= 1) return clip.frame_fps;
+  return fpsOf(sources, clip.source_id);
+};
+
 // 单段在时间线上的时长(秒)。
 export function clipDurSec(clip: Clip, sources: Source[]): number {
-  return (clip.out_frame - clip.in_frame) / fpsOf(sources, clip.source_id);
+  return (clip.out_frame - clip.in_frame) / fpsOfClip(clip, sources);
 }
 // 各段起点(秒)累计。
 export function clipStartsSec(clips: Clip[], sources: Source[]): number[] {

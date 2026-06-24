@@ -125,3 +125,26 @@ describe("fps rounding consistency", () => {
     expect(clipDurSec(clipMissing, zeroFpsSources)).toBeCloseTo(10);
   });
 });
+
+describe("fpsOfClip priority", () => {
+  it("clip.frame_fps 优先于 source.fps", () => {
+    const sources: Source[] = [{ id: 1, fps: 30 } as any];
+    const clip: Clip = { in_frame: 0, out_frame: 300, source_id: 1, frame_fps: 60 } as any;
+    const dur = clipDurSec(clip, sources);
+    expect(dur).toBe(5); // 300/60=5, not 300/30=10
+  });
+
+  it("clip.frame_fps 缺失时回退到 source.fps", () => {
+    const sources: Source[] = [{ id: 1, fps: 30 } as any];
+    const clip: Clip = { in_frame: 0, out_frame: 300, source_id: 1 } as any;
+    const dur = clipDurSec(clip, sources);
+    expect(dur).toBe(10); // 300/30=10
+  });
+
+  it("clip.frame_fps=0 时回退到 source.fps", () => {
+    const sources: Source[] = [{ id: 1, fps: 60 } as any];
+    const clip: Clip = { in_frame: 0, out_frame: 300, source_id: 1, frame_fps: 0 } as any;
+    const dur = clipDurSec(clip, sources);
+    expect(dur).toBe(5); // 300/60=5
+  });
+});
