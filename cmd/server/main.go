@@ -35,6 +35,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("store: %v", err)
 	}
+	// 历史片段 fps 迁移：把 frame_fps=0 的旧片段从 30fps 基准换算为源真实 fps
+	if err := st.MigrateFrameFPS(cfg.Project.DefaultFPS); err != nil {
+		log.Printf("warning: migrate frame_fps failed: %v", err)
+	}
 	if cfg.FFmpeg.VCodec != "" {
 		media.VideoCodec = cfg.FFmpeg.VCodec
 	}

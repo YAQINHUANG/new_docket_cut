@@ -286,3 +286,70 @@ func TestClipsHaveFrameFPSColumn(t *testing.T) {
 		t.Fatalf("新列默认值应为 0, got %d", cs[0].FrameFPS)
 	}
 }
+
+// 60fps 源的历史片段：帧号从 30fps 基准缩放为 60fps。
+// in=0,out=300(30fps=10s) → in=0,out=600(60fps=10s)，frame_fps 标记为 60。
+func TestMigrateFrameFPS60fps(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 60, DurationSec: 10, Status: "ready"})
+	s.AppendClip(p.ID, src.ID, 150, 300) // 30fps 基准：5s~10s
+	if err := s.MigrateFrameFPS(30); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	cs, _ := s.ListClips(p.ID)
+	if len(cs) != 1 {
+		t.Fatalf("want 1 clip, got %d", len(cs))
+	}
+	wantIn, wantOut := 300, 600 // 150*60/30=300, 300*60/30=600
+	if cs[0].InFrame != wantIn || cs[0].OutFrame != wantOut {
+		t.Fatalf("帧号应缩放为 %d~%d, got %d~%d", wantIn, wantOut, cs[0].InFrame, cs[0].OutFrame)
+	}
+	if cs[0].FrameFPS != 60 {
+		t.Fatalf("frame_fps 应为 60, got %d", cs[0].FrameFPS)
+	}
+}
+
+// 30fps 源的历史片段：帧号不变，仅标记 frame_fps=30。
+func TestMigrateFrameFPS30fpsNoop(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	s.AppendClip(p.ID, src.ID, 0, 300)
+	if err := s.MigrateFrameFPS(30); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	cs, _ := s.ListClips(p.ID)
+	if cs[0].InFrame != 0 || cs[0].OutFrame != 300 {
+		t.Fatalf("30fps 源帧号不应改变, got %d~%d", cs[0].InFrame, cs[0].OutFrame)
+	}
+	if cs[0].FrameFPS != 30 {
+		t.Fatalf("frame_fps 应为 30, got %d", cs[0].FrameFPS)
+	}
+}
+
+// 幂等性：已迁移(frame_fps>0)的片段再次迁移应跳过，帧号不变。
+func TestMigrateFrameFPSIdempotent(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 60, DurationSec: 10, Status: "ready"})
+	s.AppendClip(p.ID, src.ID, 0, 300)
+	if err := s.MigrateFrameFPS(30); err != nil {
+		t.Fatalf("first migrate: %v", err)
+	}
+	cs1, _ := s.ListClips(p.ID)
+	if cs1[0].FrameFPS != 60 || cs1[0].OutFrame != 600 {
+		t.Fatalf("首次迁移后应为 fps=60 out=600, got %+v", cs1[0])
+	}
+	// 第二次迁移应跳过已迁移片段
+	if err := s.MigrateFrameFPS(30); err != nil {
+		t.Fatalf("second migrate: %v", err)
+	}
+	cs2, _ := s.ListClips(p.ID)
+	if cs2[0].FrameFPS != 60 || cs2[0].OutFrame != 600 {
+		t.Fatalf("二次迁移应保持不变 fps=60 out=600, got %+v", cs2[0])
+	}
+}

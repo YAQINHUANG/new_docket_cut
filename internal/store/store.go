@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -385,6 +386,60 @@ func (s *Store) ListClips(projectID int64) ([]Clip, error) {
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// MigrateFrameFPS 把历史片段(frame_fps=0)的帧号从 30fps 基准换算为源真实 fps。
+//   - 30fps 源：仅标记 frame_fps=30，不改帧号（帧号本就按 30fps 正确存储）
+//   - 非 30fps 源：按比例缩放 newFrame = round(oldFrame * srcFps / 30)
+//   - 已迁移(frame_fps>0)的跳过，保证幂等
+//   - 源 fps 无效时回退 fallbackFPS
+func (s *Store) MigrateFrameFPS(fallbackFPS int) error {
+	rows, err := s.db.Query(`SELECT c.id, c.in_frame, c.out_frame, s.fps
+		FROM clips c LEFT JOIN sources s ON c.source_id = s.id
+		WHERE c.frame_fps = 0`)
+	if err != nil {
+		return err
+	}
+	type mig struct {
+		id       int64
+		inFrame  int
+		outFrame int
+		srcFps   float64
+	}
+	var migs []mig
+	for rows.Next() {
+		var m mig
+		if err := rows.Scan(&m.id, &m.inFrame, &m.outFrame, &m.srcFps); err != nil {
+			rows.Close()
+			return err
+		}
+		migs = append(migs, m)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for _, m := range migs {
+		// 计算源真实 fps：优先源 fps(四舍五入取整)，无效时回退默认
+		fps := fallbackFPS
+		if m.srcFps >= 1 {
+			fps = int(math.Round(m.srcFps))
+		}
+		var newIn, newOut int
+		if fps == 30 {
+			// 30fps 源：帧号本就正确，仅标记
+			newIn, newOut = m.inFrame, m.outFrame
+		} else {
+			// 非 30fps 源：按比例从 30fps 基准缩放为源真实 fps
+			newIn = int(math.Round(float64(m.inFrame) * float64(fps) / 30))
+			newOut = int(math.Round(float64(m.outFrame) * float64(fps) / 30))
+		}
+		if _, err := s.db.Exec("UPDATE clips SET in_frame=?, out_frame=?, frame_fps=? WHERE id=?", newIn, newOut, fps, m.id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ReplaceClips 以 ID 保持的方式同步片段列表：
