@@ -9,6 +9,7 @@
 - V4 (2026-06-24): 审核修复第二阶段：AppendClip sort_order 事务化、MaxGroupID 竞态修复、导出重试独立 context 超时、Cookie SameSite=Lax、pasteHandler InFrame 校验、frameHandler 错误检查、replaceHandler 帧范围校验、undo/redo 返回 can_undo/can_redo、activeGroupId 重置、Clip 类型扩展 transform 字段、SourceBrowser showInfo 竞态修复。
 - V5 (2026-06-24): 审核修复第三阶段(TDD)：diskstat 除零防护、QuickHash Read 错误检查、config 必填字段校验、FramesToSeconds fps=0 防护、export handler 错误检查、aspectHandler ratio 格式校验、ProjectsPage/LoginPage/ExportedList 错误处理+Enter 提交、exportDims 取偶修复、aspect.split NaN 容错、StatusToasts onRetry 启用、删除 timelineGesture 死代码、PreviewPlayer 高速档 interval 限制。
 - V6 (2026-06-25): 审核修复第四阶段：历史片段 fps 迁移(frame_fps 列+MigrateFrameFPS 幂等迁移)、前后端 fps 取整一致性(timelineMath/PreviewPlayer 改为 Math.round 与后端 effectiveFPS 一致，修复 NTSC 源偏差)、粘贴属性双重历史修复(skipNextDebounce ref)、Reorder 死代码清理、TClip/ClipInput/转换函数全链路传递 frame_fps、AppendClipWithFPS/pasteHandler/replaceHandler 设置 frame_fps。
+- V7 (2026-06-25): 导出优先使用 clip.FrameFPS 换算帧号(relink 安全)；修复需求文档术语不一致(帧权威→时间权威/项目帧→源帧率/项目帧率→源帧率)；审核修复 MigrateFrameFPS NULL 防护+事务化、Clip 类型补全 frame_fps、replaceHandler nil 检查、skipNextDebounce 边缘场景防护。
 
 ## 概述
 Go (Gin) + React (Vite/TS) 视频编辑器，SQLite 存储，FFmpeg 媒体处理，Docker 部署。
