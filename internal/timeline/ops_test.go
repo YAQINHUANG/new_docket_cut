@@ -80,13 +80,6 @@ func TestDeleteRipples(t *testing.T) {
 	}
 }
 
-func TestReorderACB(t *testing.T) {
-	out, _ := Reorder(clips(), 3, 1)
-	if out[0].ID != 1 || out[1].ID != 3 || out[2].ID != 2 {
-		t.Fatalf("reorder: %v %v %v", out[0].ID, out[1].ID, out[2].ID)
-	}
-}
-
 func TestMergeWithNext(t *testing.T) {
 	c := []TClip{{ID: 1, SourceID: 10, In: 0, Out: 50}, {ID: 2, SourceID: 10, In: 50, Out: 90}}
 	out, err := MergeWithNext(c, 1)

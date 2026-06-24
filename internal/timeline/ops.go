@@ -82,21 +82,6 @@ func Delete(cs []TClip, clipID int64) ([]TClip, error) {
 	return slices.Delete(slices.Clone(cs), i, i+1), nil
 }
 
-func Reorder(cs []TClip, clipID int64, toIndex int) ([]TClip, error) {
-	i := indexOf(cs, clipID)
-	if i < 0 {
-		return nil, errors.New("clip not found")
-	}
-	if toIndex < 0 || toIndex >= len(cs) {
-		return nil, errors.New("target index out of range")
-	}
-	out := slices.Clone(cs)
-	c := out[i]
-	out = slices.Delete(out, i, i+1)
-	out = slices.Insert(out, toIndex, c)
-	return out, nil
-}
-
 // MergeWithNext 把片段与其右邻片段合并。
 // 要求同源；合并为并集区间 [min(in), max(out)]，保留第一段的 ID 与变换。
 // 这样切割后移动/删除导致不再帧连续的同源片段仍可合并（合并结果为两段覆盖的源区间）。
