@@ -60,7 +60,7 @@ export function PreviewPlayer({
   const source = clip ? sources.find((s) => s.id === clip.source_id) : null;
   const total = totalSec(clips, sources);
   const effectiveFps = fps > 0 ? fps : 30;
-  const clipFps = source?.fps && source.fps >= 1 ? source.fps : effectiveFps;
+  const clipFps = source?.fps && source.fps >= 1 ? Math.round(source.fps) : effectiveFps;
   const srcW = source?.width ?? containerW;
   const srcH = source?.height ?? containerH;
 

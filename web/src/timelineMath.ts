@@ -44,7 +44,7 @@ export function stripTileIndex(sec: number, cols = 10, rows = 10): { sheet: numb
 
 const fpsOf = (sources: Source[], sourceId: number): number => {
   const f = sources.find((s) => s.id === sourceId)?.fps;
-  return f && f >= 1 ? f : 30; // 无效 fps 回退 30
+  return f && f >= 1 ? Math.round(f) : 30; // 与后端 effectiveFPS 一致：四舍五入取整
 };
 
 // 单段在时间线上的时长(秒)。

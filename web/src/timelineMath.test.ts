@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import type { Clip, Source } from "./api";
 import { pinchZoom, stripTileIndex, thumbSlots } from "./timelineMath";
 import { clipDurSec, clipStartsSec, totalSec, clipAtSec, secToX, xToSec,
   dragScrollSec, zoomAnchorScrollSec, rulerLabelSec, rulerStepSec, snapSec,
@@ -90,5 +91,21 @@ describe("timelineMath 秒基准", () => {
     expect(scrollSecForOffset(secClips, secSources, 999, 2, 4.875)).toBe(0); // 找不到→0
     // 片段在最前(start=0)且组内偏移<中线偏移 → 返回负值(不钳到0)，使播放头能贴到时间线开头(issue1)
     expect(scrollSecForOffset(secClips, secSources, 1, 1, 4.875)).toBeCloseTo(-3.875);
+  });
+});
+
+describe("fps rounding consistency", () => {
+  it("fpsOf 对 29.97 返回 30（与后端 effectiveFPS 一致）", () => {
+    const sources: Source[] = [{ id: 1, fps: 29.97 } as any];
+    const clip: Clip = { in_frame: 0, out_frame: 300, source_id: 1 } as any;
+    const dur = clipDurSec(clip, sources);
+    expect(dur).toBe(10); // 300/30=10, not 300/29.97=10.01
+  });
+
+  it("fpsOf 对 23.976 返回 24", () => {
+    const sources: Source[] = [{ id: 1, fps: 23.976 } as any];
+    const clip: Clip = { in_frame: 0, out_frame: 240, source_id: 1 } as any;
+    const dur = clipDurSec(clip, sources);
+    expect(dur).toBe(10); // 240/24=10, not 240/23.976=10.01
   });
 });
