@@ -7,6 +7,7 @@
 - V2 (2026-06-04): 时间线坐标系由「帧」改为「秒」（分支 feature/timeline-time-based）：各片段宽度按时长、刻度尺显示时间、播放头显示当前片段真实帧，解决混合 fps 宽度失真；移除已替换的帧基准纯函数。
 - V3 (2026-06-24): 审核修复第一阶段：/files/ 鉴权+路径穿越、SQLite WAL、会话锁 TTL+close 端点、WS 连接泄漏、导出 panic 恢复、BindJSON 错误检查、PushHistory 事务化、DeleteProject 级联删除、OfflineBanner useEffect、PreviewPlayer ResizeObserver、EditorPage 卸载 flush、ParamPanel 输入可编辑、api.ts 空响应容错+WS 重连、ExportPage 轮询超时、优雅关闭。更新路线图和需求文档状态。
 - V4 (2026-06-24): 审核修复第二阶段：AppendClip sort_order 事务化、MaxGroupID 竞态修复、导出重试独立 context 超时、Cookie SameSite=Lax、pasteHandler InFrame 校验、frameHandler 错误检查、replaceHandler 帧范围校验、undo/redo 返回 can_undo/can_redo、activeGroupId 重置、Clip 类型扩展 transform 字段、SourceBrowser showInfo 竞态修复。
+- V5 (2026-06-24): 审核修复第三阶段(TDD)：diskstat 除零防护、QuickHash Read 错误检查、config 必填字段校验、FramesToSeconds fps=0 防护、export handler 错误检查、aspectHandler ratio 格式校验、ProjectsPage/LoginPage/ExportedList 错误处理+Enter 提交、exportDims 取偶修复、aspect.split NaN 容错、StatusToasts onRetry 启用、删除 timelineGesture 死代码、PreviewPlayer 高速档 interval 限制。
 
 ## 概述
 Go (Gin) + React (Vite/TS) 视频编辑器，SQLite 存储，FFmpeg 媒体处理，Docker 部署。
