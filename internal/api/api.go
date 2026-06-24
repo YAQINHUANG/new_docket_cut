@@ -542,10 +542,7 @@ func (s *server) export(c *gin.Context) {
 		// 旋转 90/270 源：ffmpeg 解码已按显示朝向自动旋转，故用显示维度算 scale，避免竖屏被拉伸成横屏(issue)
 		srcW, srcH = media.DisplayDims(srcW, srcH, rot)
 		// 优先使用 clip 自身记录的 frame_fps 换算帧号→秒（relink 后 source.Fps 可能变化）
-		clipFps := cl.FrameFPS
-		if clipFps < 1 {
-			clipFps = effectiveFPS(src.Fps, s.d.FPS) // 回退：历史片段未迁移时按源 fps
-		}
+		clipFps := clipEffectiveFPS(cl, src.Fps, s.d.FPS)
 		ec = append(ec, media.ExportClipV2{
 			SrcPath: src.Path, SrcW: srcW, SrcH: srcH,
 			InSec:  timeline.FramesToSeconds(cl.InFrame, clipFps),
@@ -665,6 +662,15 @@ func effectiveFPS(srcFps float64, fallback int) int {
 		return int(math.Round(srcFps))
 	}
 	return fallback
+}
+
+// clipEffectiveFPS 优先使用 clip 自身记录的 frame_fps，回退到 source fps。
+// 与前端 timelineMath::fpsOfClip 逻辑一致，保证 relink 后前后端换算一致。
+func clipEffectiveFPS(cl store.Clip, srcFps float64, fallback int) int {
+	if cl.FrameFPS >= 1 {
+		return cl.FrameFPS
+	}
+	return effectiveFPS(srcFps, fallback)
 }
 
 func (s *server) listExportsHandler(c *gin.Context) {

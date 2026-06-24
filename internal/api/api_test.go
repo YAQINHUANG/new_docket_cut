@@ -14,7 +14,6 @@ import (
 	"videoeditor/internal/auth"
 	"videoeditor/internal/session"
 	"videoeditor/internal/store"
-	"videoeditor/internal/timeline"
 )
 
 func testServer(t *testing.T) *httptest.Server {
@@ -741,20 +740,22 @@ func TestDeleteProject(t *testing.T) {
 	}
 }
 
-// TestExportUsesClipFrameFPS 验证导出换算优先使用 clip.FrameFPS：
-// relink 后 source.Fps 可能变化，必须用 clip 自身记录的 frame_fps 还原帧号→秒。
-func TestExportUsesClipFrameFPS(t *testing.T) {
-	clip := store.Clip{InFrame: 0, OutFrame: 300, FrameFPS: 60}
-	inSec := timeline.FramesToSeconds(clip.InFrame, clip.FrameFPS)
-	outSec := timeline.FramesToSeconds(clip.OutFrame, clip.FrameFPS)
-	if inSec != 0 {
-		t.Fatalf("expected inSec=0, got %f", inSec)
+// TestClipEffectiveFPS 验证导出换算的 fps 选择纯函数：
+// 优先 clip.FrameFPS，缺失时回退到 source fps，再缺失回退到 fallback。
+func TestClipEffectiveFPS(t *testing.T) {
+	// clip.FrameFPS 优先
+	c1 := store.Clip{FrameFPS: 60}
+	if got := clipEffectiveFPS(c1, 30, 30); got != 60 {
+		t.Fatalf("expected 60, got %d", got)
 	}
-	if outSec != 5.0 {
-		t.Fatalf("expected outSec=5.0 (300/60), got %f", outSec)
+	// frame_fps=0 回退到 source fps
+	c2 := store.Clip{FrameFPS: 0}
+	if got := clipEffectiveFPS(c2, 29.97, 30); got != 30 {
+		t.Fatalf("expected 30 (round 29.97), got %d", got)
 	}
-	wrongSec := timeline.FramesToSeconds(clip.OutFrame, 30)
-	if wrongSec == outSec {
-		t.Fatal("source.Fps 换算结果与 clip.FrameFPS 相同，测试无意义")
+	// frame_fps 缺失 + source fps 无效，回退到 fallback
+	c3 := store.Clip{FrameFPS: 0}
+	if got := clipEffectiveFPS(c3, 0, 25); got != 25 {
+		t.Fatalf("expected 25 (fallback), got %d", got)
 	}
 }
