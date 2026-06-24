@@ -18,6 +18,7 @@ type TClip struct {
 	FlipH    bool    `json:"flip_h"`
 	FlipV    bool    `json:"flip_v"`
 	GroupID  int64   `json:"group_id"`
+	FrameFPS int     `json:"frame_fps"`
 }
 
 func (c TClip) Len() int { return c.Out - c.In }

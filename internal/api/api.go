@@ -1137,23 +1137,28 @@ func (s *server) pasteHandler(c *gin.Context) {
 	}
 	sid := body.SourceID
 	if sid == 0 && body.QuickHash != "" {
-		src, _ := s.d.Store.FindSourceByHash(pid, body.QuickHash)
-		if src == nil {
+		found, _ := s.d.Store.FindSourceByHash(pid, body.QuickHash)
+		if found == nil {
 			c.JSON(409, gin.H{"error": "source not found in target project, please import it first"})
 			return
 		}
-		sid = src.ID
+		sid = found.ID
 	}
+	// 始终获取源信息以计算 frame_fps
+	src, err := s.d.Store.GetSource(sid)
+	if err != nil || src == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "source not found"})
+		return
+	}
+	clipFps := effectiveFPS(src.Fps, s.d.FPS)
 	outFrame := body.OutFrame
 	if outFrame <= 0 {
 		// out_frame<=0 表示取源全时长，由后端按源真实 fps 计算(bug5)，避免前端硬编码 fps 估算偏差。
-		if src, err := s.d.Store.GetSource(sid); err == nil {
-			if src.DurationSec <= 0 {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "source has zero duration, cannot paste"})
-				return
-			}
-			outFrame = timeline.SecondsToFrames(src.DurationSec, effectiveFPS(src.Fps, s.d.FPS))
+		if src.DurationSec <= 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "source has zero duration, cannot paste"})
+			return
 		}
+		outFrame = timeline.SecondsToFrames(src.DurationSec, clipFps)
 	}
 	if body.InFrame < 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "in_frame must be >= 0"})
@@ -1164,7 +1169,7 @@ func (s *server) pasteHandler(c *gin.Context) {
 		return
 	}
 	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-		return timeline.InsertAfter(tcs, body.AfterClipID, timeline.TClip{SourceID: sid, In: body.InFrame, Out: outFrame})
+		return timeline.InsertAfter(tcs, body.AfterClipID, timeline.TClip{SourceID: sid, In: body.InFrame, Out: outFrame, FrameFPS: clipFps})
 	})
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
@@ -1507,9 +1512,10 @@ func (s *server) replaceHandler(c *gin.Context) {
 		return
 	}
 
-	clips[idx].SourceID = body.SourceID
 	// 校验新源时长，裁剪 in/out 到有效范围
 	newSrcFps := effectiveFPS(src.Fps, s.d.FPS)
+	clips[idx].SourceID = body.SourceID
+	clips[idx].FrameFPS = newSrcFps
 	maxFrame := timeline.SecondsToFrames(src.DurationSec, newSrcFps)
 	if clips[idx].InFrame >= maxFrame {
 		clips[idx].InFrame = 0
