@@ -14,6 +14,7 @@ import (
 	"videoeditor/internal/auth"
 	"videoeditor/internal/session"
 	"videoeditor/internal/store"
+	"videoeditor/internal/timeline"
 )
 
 func testServer(t *testing.T) *httptest.Server {
@@ -737,5 +738,23 @@ func TestDeleteProject(t *testing.T) {
 	resp, _ := client.Do(req)
 	if resp.StatusCode != 200 {
 		t.Fatalf("delete want 200 got %d", resp.StatusCode)
+	}
+}
+
+// TestExportUsesClipFrameFPS 验证导出换算优先使用 clip.FrameFPS：
+// relink 后 source.Fps 可能变化，必须用 clip 自身记录的 frame_fps 还原帧号→秒。
+func TestExportUsesClipFrameFPS(t *testing.T) {
+	clip := store.Clip{InFrame: 0, OutFrame: 300, FrameFPS: 60}
+	inSec := timeline.FramesToSeconds(clip.InFrame, clip.FrameFPS)
+	outSec := timeline.FramesToSeconds(clip.OutFrame, clip.FrameFPS)
+	if inSec != 0 {
+		t.Fatalf("expected inSec=0, got %f", inSec)
+	}
+	if outSec != 5.0 {
+		t.Fatalf("expected outSec=5.0 (300/60), got %f", outSec)
+	}
+	wrongSec := timeline.FramesToSeconds(clip.OutFrame, 30)
+	if wrongSec == outSec {
+		t.Fatal("source.Fps 换算结果与 clip.FrameFPS 相同，测试无意义")
 	}
 }

@@ -541,7 +541,11 @@ func (s *server) export(c *gin.Context) {
 		}
 		// 旋转 90/270 源：ffmpeg 解码已按显示朝向自动旋转，故用显示维度算 scale，避免竖屏被拉伸成横屏(issue)
 		srcW, srcH = media.DisplayDims(srcW, srcH, rot)
-		clipFps := effectiveFPS(src.Fps, s.d.FPS) // 按各源真实 fps 把帧号还原为秒，保证裁剪时长正确
+		// 优先使用 clip 自身记录的 frame_fps 换算帧号→秒（relink 后 source.Fps 可能变化）
+		clipFps := cl.FrameFPS
+		if clipFps < 1 {
+			clipFps = effectiveFPS(src.Fps, s.d.FPS) // 回退：历史片段未迁移时按源 fps
+		}
 		ec = append(ec, media.ExportClipV2{
 			SrcPath: src.Path, SrcW: srcW, SrcH: srcH,
 			InSec:  timeline.FramesToSeconds(cl.InFrame, clipFps),
