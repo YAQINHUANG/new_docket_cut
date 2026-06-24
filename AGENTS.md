@@ -5,7 +5,8 @@
 **修订历史:**
 - V1 (2026-06-04): 初始版本。固化项目上下文；将原「已知待修复 bug」清单中的 Bug 1/2/4/5/6/7 标记为已修复（Bug 3 判定为非代码缺陷），新增审核补修的 Bug 8（MoveGroup 拆散相邻组）、Bug 9（InsertAfter 破坏组连续性）；记录 4K 改为按比例计算、帧↔秒换算改用源真实 fps；附本轮 code-review 审核发现的待处理项。
 - V2 (2026-06-04): 时间线坐标系由「帧」改为「秒」（分支 feature/timeline-time-based）：各片段宽度按时长、刻度尺显示时间、播放头显示当前片段真实帧，解决混合 fps 宽度失真；移除已替换的帧基准纯函数。
-- V3 (2026-06-24): 审核修复：/files/ 鉴权+路径穿越、SQLite WAL、会话锁 TTL+close 端点、WS 连接泄漏、导出 panic 恢复、BindJSON 错误检查、PushHistory 事务化、DeleteProject 级联删除、OfflineBanner useEffect、PreviewPlayer ResizeObserver、EditorPage 卸载 flush、ParamPanel 输入可编辑、api.ts 空响应容错+WS 重连、ExportPage 轮询超时。更新路线图和需求文档状态。
+- V3 (2026-06-24): 审核修复第一阶段：/files/ 鉴权+路径穿越、SQLite WAL、会话锁 TTL+close 端点、WS 连接泄漏、导出 panic 恢复、BindJSON 错误检查、PushHistory 事务化、DeleteProject 级联删除、OfflineBanner useEffect、PreviewPlayer ResizeObserver、EditorPage 卸载 flush、ParamPanel 输入可编辑、api.ts 空响应容错+WS 重连、ExportPage 轮询超时、优雅关闭。更新路线图和需求文档状态。
+- V4 (2026-06-24): 审核修复第二阶段：AppendClip sort_order 事务化、MaxGroupID 竞态修复、导出重试独立 context 超时、Cookie SameSite=Lax、pasteHandler InFrame 校验、frameHandler 错误检查、replaceHandler 帧范围校验、undo/redo 返回 can_undo/can_redo、activeGroupId 重置、Clip 类型扩展 transform 字段、SourceBrowser showInfo 竞态修复。
 
 ## 概述
 Go (Gin) + React (Vite/TS) 视频编辑器，SQLite 存储，FFmpeg 媒体处理，Docker 部署。
@@ -61,8 +62,9 @@ ParamPanel + PreviewPlayer（代理视频预览 + playInline + seek + 手势 + 0
 ## 已知限制与待办（本轮 code-review 审核发现）
 - **[中] 历史片段 fps 重解释**：本次 fps 改动前创建的片段 in/out_frame 是按 30fps 存的；现导出会用源真实 fps 还原为秒。若源非 ~30fps（如 60fps），既有片段会按错误时长导出/显示（300 帧被当作 60fps→5s）。**对策**：非 30fps 源的既有片段需重新添加，或写一次性迁移脚本按比例换算 frame。30fps 源不受影响。
 - **[低] 导出帧率孤值**：手动选了某源专属 fps（如 50）后切到不同 fps 的片段，`fps` 可能不在下拉选项内，下拉显示空（导出仍按 state 值发送）。对策：把当前 `fps` 并入 `fpsOptions`。
-- **[低] 粘贴属性双重历史**：粘贴立即保存 + 800ms 防抖再保存同值 → 一次粘贴产生两条 undo 记录（与既有 onSave 同模式）。
-- **[低/既有] 0 时长源 → 0 长片段**：`appendClip`/`pasteHandler` 在源 DurationSec=0（或 paste 源缺失）时会插入 0 长片段，无校验，可能导致导出异常。建议加保护。
+- **[低] 粘贴属性双重历史**：粘贴立即保存 + 800ms 防抖再保存同值 → 一次粘贴可能产生两条 undo 记录。代码中已设 `pendingRef.current = null` 尝试避免，但 `setTransformState` 触发重渲染后防抖 effect 可能重新设置 pendingRef。
+- **[已修复] 0 时长源 → 0 长片段**：`appendClip` 已校验 `DurationSec <= 0` 拒绝插入；`pasteHandler` 已添加 `InFrame >= 0` 校验和 `outFrame <= InFrame` 检查。
+- **[已修复] 审核发现的高危/中危问题**：两阶段审核修复已覆盖全部 7 项高危和主要中危问题（安全鉴权、并发竞态、资源泄漏、错误处理、类型安全等），详见 V3/V4 修订记录。
 - **[清理] 死代码**：`moveClip`/`/move` 端点/`moveHandler` 已移除；`internal/timeline/ops.go` 的 `Reorder` 函数仍无调用方，可移除。
 - **[已解决] 混合 fps 时间线宽度**：时间线已改为按「秒」排布（分支 feature/timeline-time-based）：`timelineMath` 提供 `clipDurSec/clipStartsSec/clipAtSec/...`，`Timeline`/`EditorPage`/`PreviewPlayer` 用 `pxPerSecond/scrollSec/centerSec`，各片段宽度与时长成正比、刻度尺显示时间、播放头读数显示当前片段真实帧。
 
