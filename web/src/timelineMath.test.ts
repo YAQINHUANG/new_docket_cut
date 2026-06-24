@@ -108,4 +108,20 @@ describe("fps rounding consistency", () => {
     const dur = clipDurSec(clip, sources);
     expect(dur).toBe(10); // 240/24=10, not 240/23.976=10.01
   });
+
+  it("fpsOf 对无效 fps(0/undefined/缺失源)回退 30（与后端 effectiveFPS 一致，后端 default_fps 默认 30）", () => {
+    // source.fps = 0 → 回退 30
+    const zeroFpsSources: Source[] = [{ id: 1, fps: 0 } as any];
+    const clip0: Clip = { in_frame: 0, out_frame: 300, source_id: 1 } as any;
+    expect(clipDurSec(clip0, zeroFpsSources)).toBeCloseTo(10); // 300/30=10
+
+    // source.fps = undefined → 回退 30
+    const undefFpsSources: Source[] = [{ id: 1 } as any];
+    const clipUndef: Clip = { in_frame: 0, out_frame: 300, source_id: 1 } as any;
+    expect(clipDurSec(clipUndef, undefFpsSources)).toBeCloseTo(10);
+
+    // 源不存在 → 回退 30
+    const clipMissing: Clip = { in_frame: 0, out_frame: 300, source_id: 999 } as any;
+    expect(clipDurSec(clipMissing, zeroFpsSources)).toBeCloseTo(10);
+  });
 });

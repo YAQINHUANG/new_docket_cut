@@ -42,9 +42,12 @@ export function stripTileIndex(sec: number, cols = 10, rows = 10): { sheet: numb
 // 使各片段宽度与时长成正比，不随源 fps 失真。
 // ============================================================================
 
+// 与后端 effectiveFPS 一致：四舍五入取整，无效 fps 回退 30（后端 default_fps 默认 30）。
+// 注意：timelineMath 是纯函数，无法读取后端配置的 default_fps；若后端配置了非 30 的默认 fps，
+// 需在组件层（EditorPage/PreviewPlayer）从项目配置获取并传入，而非修改此函数。
 const fpsOf = (sources: Source[], sourceId: number): number => {
   const f = sources.find((s) => s.id === sourceId)?.fps;
-  return f && f >= 1 ? Math.round(f) : 30; // 与后端 effectiveFPS 一致：四舍五入取整
+  return f && f >= 1 ? Math.round(f) : 30;
 };
 
 // 单段在时间线上的时长(秒)。

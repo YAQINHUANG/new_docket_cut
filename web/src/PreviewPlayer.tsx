@@ -59,6 +59,8 @@ export function PreviewPlayer({
   const clip = clipAtSec(clips, sources, currentSec);
   const source = clip ? sources.find((s) => s.id === clip.source_id) : null;
   const total = totalSec(clips, sources);
+  // 与后端 effectiveFPS 一致：fps 无效时回退 30（后端 default_fps 默认 30）。
+  // 若后端配置了非 30 的 default_fps，需从项目配置获取后传入此组件。
   const effectiveFps = fps > 0 ? fps : 30;
   const clipFps = source?.fps && source.fps >= 1 ? Math.round(source.fps) : effectiveFps;
   const srcW = source?.width ?? containerW;

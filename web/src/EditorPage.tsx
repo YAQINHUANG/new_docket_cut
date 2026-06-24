@@ -115,6 +115,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     // 粘贴属性时已立即保存，跳过本次防抖避免双重历史
     if (skipNextDebounce.current) {
       skipNextDebounce.current = false;
+      // 仍记录 pendingRef，但不启动防抖 timer — 粘贴已立即保存。
+      // 如果用户随后手动修改，下一次 effect 会正常启动防抖；
+      // 如果用户不再修改，pendingRef 记录的是已保存的值，不会产生额外保存。
+      pendingRef.current = { clipId: currentClip.id, transform, fitMode };
       return;
     }
     pendingRef.current = { clipId: currentClip.id, transform, fitMode };
