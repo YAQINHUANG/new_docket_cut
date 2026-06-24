@@ -479,12 +479,20 @@ func (s *server) export(c *gin.Context) {
 		body.Resolution = "1080p" // 手动降参重试
 	}
 
-	clips, _ := s.d.Store.ListClips(pid)
+	clips, err := s.d.Store.ListClips(pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list clips: " + err.Error()})
+		return
+	}
 	if len(clips) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "no clips"})
 		return
 	}
-	proj, _ := s.d.Store.GetProject(pid)
+	proj, err := s.d.Store.GetProject(pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "get project: " + err.Error()})
+		return
+	}
 	aspect := "16:9"
 	if proj != nil && proj.AspectRatio != "" {
 		aspect = proj.AspectRatio
@@ -1385,6 +1393,17 @@ func (s *server) aspectHandler(c *gin.Context) {
 	}
 	if err := c.BindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
+	parts := strings.Split(body.Ratio, ":")
+	if len(parts) != 2 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ratio must be W:H format"})
+		return
+	}
+	w, e1 := strconv.Atoi(parts[0])
+	h, e2 := strconv.Atoi(parts[1])
+	if e1 != nil || e2 != nil || w <= 0 || h <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ratio must be positive integers W:H"})
 		return
 	}
 	s.d.Store.SetAspectRatio(pid, body.Ratio)
