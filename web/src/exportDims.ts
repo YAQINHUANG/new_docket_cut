@@ -28,7 +28,7 @@ export function outputDims(aspect: string, shortSide: number): [number, number] 
   }
   const even = (n: number) => (n % 2 !== 0 ? n + 1 : n);
   const short = even(shortSide);
-  const long = even(Math.round((shortSide * hi) / lo));
+  const long = even(Math.round((short * hi) / lo));
   return a >= b ? [long, short] : [short, long]; // 横屏宽为长边 / 竖屏高为长边
 }
 

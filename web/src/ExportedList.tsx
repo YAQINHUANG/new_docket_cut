@@ -7,6 +7,7 @@ export function ExportedList({ projectId, refreshKey }: { projectId: number; ref
   const [items, setItems] = useState<ExportRecord[]>([]);
   const [renamingId, setRenamingId] = useState<number | null>(null);
   const [renameVal, setRenameVal] = useState("");
+  const [err, setErr] = useState("");
 
   const reload = useCallback(async () => {
     try {
@@ -17,19 +18,19 @@ export function ExportedList({ projectId, refreshKey }: { projectId: number; ref
   useEffect(() => { reload(); }, [reload, refreshKey]);
 
   async function onDelete(eid: number) {
-    await deleteExport(eid);
-    reload();
+    try { await deleteExport(eid); setErr(""); reload(); }
+    catch { setErr("删除失败"); }
   }
   async function onDeleteAll() {
     if (!window.confirm("确定删除该项目的全部导出文件？此操作不可恢复。")) return;
-    await deleteAllExports(projectId);
-    reload();
+    try { await deleteAllExports(projectId); setErr(""); reload(); }
+    catch { setErr("删除失败"); }
   }
 
   async function handleRename(eid: number) {
     const name = renameVal.replace(/\.mp4$/i, "");
-    await renameExport(eid, name);
-    setRenamingId(null); reload();
+    try { await renameExport(eid, name); setRenamingId(null); setErr(""); reload(); }
+    catch { setErr("重命名失败"); }
   }
 
   if (items.length === 0) return null;
@@ -37,6 +38,7 @@ export function ExportedList({ projectId, refreshKey }: { projectId: number; ref
     <div style={{ marginTop: 12 }}>
       <div className="row">
         <h4>已导出 ({items.length})</h4>
+        {err && <p style={{ color: "salmon", fontSize: 12 }}>{err}</p>}
         <button style={{ marginLeft: "auto" }} onClick={onDeleteAll}>全部删除</button>
       </div>
       {items.map((e) => {

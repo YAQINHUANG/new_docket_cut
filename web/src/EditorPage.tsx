@@ -332,7 +332,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     <div className="phone">
       <div className="row"><button onClick={onBack}>{"←"} 项目</button><h3>编辑器</h3></div>
       <OfflineBanner online={online} onReadonly={(r) => setOnline(!r)} />
-      <StatusToasts sources={sources} storageLow={storageLow} />
+      <StatusToasts sources={sources} storageLow={storageLow} onRetry={() => refresh()} />
 
       {/* PreviewPlayer with transform */}
       <PreviewPlayer
@@ -427,7 +427,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
             const srcW = src?.width || 1920;
             const srcH = src?.height || 1080;
             const [outW, outH] = aspect.split(":").map(Number);
-            const newScale = fitScale(srcW, srcH, outW, outH, mode);
+            const safeW = Number.isFinite(outW) && outW > 0 ? outW : 16;
+            const safeH = Number.isFinite(outH) && outH > 0 ? outH : 9;
+            const newScale = fitScale(srcW, srcH, safeW, safeH, mode);
             setTransformState((prev) => ({ ...prev, scale: newScale, tx: 0, ty: 0 }));
           }
           setFitMode(mode);

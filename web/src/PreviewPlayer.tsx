@@ -103,7 +103,7 @@ export function PreviewPlayer({
   // 依赖含 speed：调速后销毁旧定时器、按新间隔重建，使帧推进速率实时跟随(bug1)。
   useEffect(() => {
     if (!playing) return;
-    const intervalMs = 1000 / (effectiveFps * speed);
+    const intervalMs = Math.max(1000 / (effectiveFps * speed), 16);
     const id = window.setInterval(() => {
       const next = secRef.current + 1 / effectiveFps; // 每 tick 推进一帧对应的秒
       if (next < total) {

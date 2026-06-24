@@ -7,32 +7,44 @@ export function ProjectsPage({ onOpen }: { onOpen: (id: number) => void }) {
   const [name, setName] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editName, setEditName] = useState("");
-  async function refresh() { setProjects(await listProjects()); }
+  const [err, setErr] = useState("");
+  async function refresh() {
+    try { setProjects(await listProjects()); }
+    catch { setErr("加载项目失败"); }
+  }
   useEffect(() => { refresh(); }, []);
   async function create() {
     if (!name) return;
-    await createProject(name); setName(""); refresh();
+    try {
+      await createProject(name); setName(""); setErr(""); refresh();
+    } catch { setErr("创建失败"); }
   }
 
   async function handleRename(p: Project) {
-    await renameProject(p.id, editName);
-    setEditingId(null); refresh();
+    try {
+      await renameProject(p.id, editName);
+      setEditingId(null); setErr(""); refresh();
+    } catch { setErr("重命名失败"); }
   }
 
   async function handleDuplicate(p: Project) {
-    await duplicateProject(p.id); refresh();
+    try { await duplicateProject(p.id); setErr(""); refresh(); }
+    catch { setErr("复制失败"); }
   }
 
   async function handleDelete(p: Project) {
     if (!confirm(`确定删除项目「${p.name}」？此操作不可撤销。`)) return;
-    await deleteProject(p.id); refresh();
+    try { await deleteProject(p.id); setErr(""); refresh(); }
+    catch { setErr("删除失败"); }
   }
 
   return (
     <div className="phone">
       <h2>项目</h2>
+      {err && <p style={{ color: "salmon", fontSize: 13 }}>{err}</p>}
       <div className="row">
-        <input placeholder="新项目名" value={name} onChange={(e) => setName(e.target.value)} />
+        <input placeholder="新项目名" value={name} onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && create()} />
         <button onClick={create}>新建</button>
       </div>
       {projects.map((p) => (
