@@ -27,3 +27,12 @@ func TestLoadMissingFile(t *testing.T) {
 		t.Fatal("expected error for missing file")
 	}
 }
+
+func TestLoadMissingRequired(t *testing.T) {
+	tmp := t.TempDir() + "/config.yaml"
+	os.WriteFile(tmp, []byte("auth:\n  username: admin\n  password_hash: x\n"), 0644)
+	_, err := Load(tmp)
+	if err == nil {
+		t.Error("expected error for missing addr/data_dir, got nil")
+	}
+}

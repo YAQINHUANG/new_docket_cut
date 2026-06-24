@@ -39,5 +39,14 @@ func Load(path string) (*Config, error) {
 	if c.Project.DefaultFPS <= 0 {
 		c.Project.DefaultFPS = 30
 	}
+	if c.Server.Addr == "" {
+		return nil, fmt.Errorf("config: server.addr is required")
+	}
+	if c.Server.DataDir == "" {
+		return nil, fmt.Errorf("config: server.data_dir is required")
+	}
+	if c.Auth.Username == "" || c.Auth.PasswordHash == "" {
+		return nil, fmt.Errorf("config: auth.username and auth.password_hash are required")
+	}
 	return &c, nil
 }
