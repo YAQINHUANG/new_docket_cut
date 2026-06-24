@@ -4,6 +4,13 @@ package diskstat
 
 import "syscall"
 
+func safeDiv(free, total float64) float64 {
+	if total == 0 {
+		return 0
+	}
+	return free / total
+}
+
 func FreeRatio(path string) (float64, error) {
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(path, &st); err != nil {
@@ -11,5 +18,5 @@ func FreeRatio(path string) (float64, error) {
 	}
 	free := float64(st.Bavail) * float64(st.Bsize)
 	total := float64(st.Blocks) * float64(st.Bsize)
-	return free / total, nil
+	return safeDiv(free, total), nil
 }
