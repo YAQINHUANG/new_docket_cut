@@ -349,6 +349,12 @@ func (s *Store) RelinkSource(id int64, newPath string, m SourceMeta) error {
 }
 
 func (s *Store) AppendClip(projectID, sourceID int64, inFrame, outFrame int) (*Clip, error) {
+	return s.AppendClipWithFPS(projectID, sourceID, inFrame, outFrame, 0)
+}
+
+// AppendClipWithFPS 创建新片段并记录 frame_fps（帧号对应的源真实 fps）。
+// frame_fps=0 表示未指定（历史片段，由 MigrateFrameFPS 补全）。
+func (s *Store) AppendClipWithFPS(projectID, sourceID int64, inFrame, outFrame, frameFPS int) (*Clip, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -358,8 +364,8 @@ func (s *Store) AppendClip(projectID, sourceID int64, inFrame, outFrame int) (*C
 	if err := tx.QueryRow("SELECT COALESCE(MAX(sort_order)+1,0) FROM clips WHERE project_id=?", projectID).Scan(&next); err != nil {
 		return nil, err
 	}
-	r, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v) VALUES(?,?,?,?,?,0,0,1,0,'contain',0,0)",
-		projectID, sourceID, inFrame, outFrame, next)
+	r, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,frame_fps) VALUES(?,?,?,?,?,0,0,1,0,'contain',0,0,?)",
+		projectID, sourceID, inFrame, outFrame, next, frameFPS)
 	if err != nil {
 		return nil, err
 	}
@@ -368,7 +374,7 @@ func (s *Store) AppendClip(projectID, sourceID int64, inFrame, outFrame int) (*C
 		return nil, err
 	}
 	return &Clip{ID: id, ProjectID: projectID, SourceID: sourceID, InFrame: inFrame, OutFrame: outFrame, SortOrder: next,
-		Scale: 1, FitMode: "contain"}, nil
+		Scale: 1, FitMode: "contain", FrameFPS: frameFPS}, nil
 }
 
 func (s *Store) ListClips(projectID int64) ([]Clip, error) {

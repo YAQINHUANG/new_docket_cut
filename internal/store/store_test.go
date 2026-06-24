@@ -353,3 +353,27 @@ func TestMigrateFrameFPSIdempotent(t *testing.T) {
 		t.Fatalf("二次迁移应保持不变 fps=60 out=600, got %+v", cs2[0])
 	}
 }
+
+// AppendClipWithFPS 应把 frame_fps 持久化到数据库。
+func TestAppendClipSetsFrameFPS(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 60, DurationSec: 10, Status: "ready"})
+	clip, err := s.AppendClipWithFPS(p.ID, src.ID, 0, 600, 60)
+	if err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	if clip.FrameFPS != 60 {
+		t.Fatalf("返回的 clip.FrameFPS 应为 60, got %d", clip.FrameFPS)
+	}
+	cs, _ := s.ListClips(p.ID)
+	if len(cs) != 1 || cs[0].FrameFPS != 60 {
+		t.Fatalf("持久化的 frame_fps 应为 60, got %+v", cs)
+	}
+	// 旧 AppendClip 包装应传 frame_fps=0
+	clip2, _ := s.AppendClip(p.ID, src.ID, 0, 300)
+	if clip2.FrameFPS != 0 {
+		t.Fatalf("旧 AppendClip 应传 frame_fps=0, got %d", clip2.FrameFPS)
+	}
+}

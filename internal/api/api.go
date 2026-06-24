@@ -444,7 +444,7 @@ func (s *server) appendClip(c *gin.Context) {
 		return
 	}
 	outFrame := timeline.SecondsToFrames(src.DurationSec, effectiveFPS(src.Fps, s.d.FPS))
-	clip, err := s.d.Store.AppendClip(pid, body.SourceID, 0, outFrame)
+	clip, err := s.d.Store.AppendClipWithFPS(pid, body.SourceID, 0, outFrame, effectiveFPS(src.Fps, s.d.FPS))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
