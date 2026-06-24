@@ -270,3 +270,19 @@ func TestClipTransformPersist(t *testing.T) {
 		t.Fatalf("aspect: %+v", pr)
 	}
 }
+
+// frame_fps 列应存在且默认值为 0，ListClips 能正确读取。
+func TestClipsHaveFrameFPSColumn(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 60, DurationSec: 10, Status: "ready"})
+	s.AppendClip(p.ID, src.ID, 0, 300)
+	cs, _ := s.ListClips(p.ID)
+	if len(cs) != 1 {
+		t.Fatalf("want 1 clip, got %d", len(cs))
+	}
+	if cs[0].FrameFPS != 0 {
+		t.Fatalf("新列默认值应为 0, got %d", cs[0].FrameFPS)
+	}
+}

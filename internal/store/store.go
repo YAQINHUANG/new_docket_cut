@@ -73,6 +73,7 @@ type Clip struct {
 	FlipH     bool    `json:"flip_h"`
 	FlipV     bool    `json:"flip_v"`
 	GroupID   int64   `json:"group_id"`
+	FrameFPS  int     `json:"frame_fps"`
 }
 
 type ClipInput struct {
@@ -145,6 +146,7 @@ func Open(path string) (*Store, error) {
 		{"flip_h", "INTEGER NOT NULL DEFAULT 0"},
 		{"flip_v", "INTEGER NOT NULL DEFAULT 0"},
 		{"group_id", "INTEGER NOT NULL DEFAULT 0"},
+		{"frame_fps", "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		st.ensureColumn("clips", c[0], c[1])
 	}
@@ -369,7 +371,7 @@ func (s *Store) AppendClip(projectID, sourceID int64, inFrame, outFrame int) (*C
 }
 
 func (s *Store) ListClips(projectID int64) ([]Clip, error) {
-	rows, err := s.db.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
+	rows, err := s.db.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -377,7 +379,7 @@ func (s *Store) ListClips(projectID int64) ([]Clip, error) {
 	var out []Clip
 	for rows.Next() {
 		var c Clip
-		if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder, &c.TX, &c.TY, &c.Scale, &c.Rotation, &c.FitMode, &c.FlipH, &c.FlipV, &c.GroupID); err != nil {
+		if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder, &c.TX, &c.TY, &c.Scale, &c.Rotation, &c.FitMode, &c.FlipH, &c.FlipV, &c.GroupID, &c.FrameFPS); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
