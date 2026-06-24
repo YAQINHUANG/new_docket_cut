@@ -346,14 +346,24 @@ func (s *Store) RelinkSource(id int64, newPath string, m SourceMeta) error {
 }
 
 func (s *Store) AppendClip(projectID, sourceID int64, inFrame, outFrame int) (*Clip, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
 	var next int
-	s.db.QueryRow("SELECT COALESCE(MAX(sort_order)+1,0) FROM clips WHERE project_id=?", projectID).Scan(&next)
-	r, err := s.db.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v) VALUES(?,?,?,?,?,0,0,1,0,'contain',0,0)",
+	if err := tx.QueryRow("SELECT COALESCE(MAX(sort_order)+1,0) FROM clips WHERE project_id=?", projectID).Scan(&next); err != nil {
+		return nil, err
+	}
+	r, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v) VALUES(?,?,?,?,?,0,0,1,0,'contain',0,0)",
 		projectID, sourceID, inFrame, outFrame, next)
 	if err != nil {
 		return nil, err
 	}
 	id, _ := r.LastInsertId()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
 	return &Clip{ID: id, ProjectID: projectID, SourceID: sourceID, InFrame: inFrame, OutFrame: outFrame, SortOrder: next,
 		Scale: 1, FitMode: "contain"}, nil
 }
@@ -518,6 +528,13 @@ func (s *Store) MaxGroupID(projectID int64) int64 {
 	var m int64
 	s.db.QueryRow("SELECT COALESCE(MAX(group_id),0) FROM clips WHERE project_id=?", projectID).Scan(&m)
 	return m
+}
+
+// CanUndoRedo 返回项目当前可撤销/可重做的快照数量是否大于零。
+func (s *Store) CanUndoRedo(projectID int64) (canUndo, canRedo bool) {
+	s.db.QueryRow("SELECT COUNT(*) > 0 FROM snaps WHERE project_id=? AND stack='undo'", projectID).Scan(&canUndo)
+	s.db.QueryRow("SELECT COUNT(*) > 0 FROM snaps WHERE project_id=? AND stack='redo'", projectID).Scan(&canRedo)
+	return
 }
 
 func (s *Store) snapshotClips(projectID int64) ([]ClipInput, error) {

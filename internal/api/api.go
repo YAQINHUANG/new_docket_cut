@@ -148,6 +148,7 @@ func (s *server) login(c *gin.Context) {
 		return
 	}
 	tok := s.d.Auth.NewSession()
+	c.SetSameSite(http.SameSiteLaxMode)
 	c.SetCookie(cookieName, tok, 7*24*3600, "/", "", false, true)
 	c.JSON(http.StatusOK, gin.H{"username": body.Username})
 }
@@ -156,6 +157,7 @@ func (s *server) logout(c *gin.Context) {
 	if tok, err := c.Cookie(cookieName); err == nil {
 		s.d.Auth.DropSession(tok)
 	}
+	c.SetSameSite(http.SameSiteLaxMode)
 	c.SetCookie(cookieName, "", -1, "/", "", false, true)
 	c.Status(http.StatusOK)
 }
@@ -565,11 +567,11 @@ func (s *server) export(c *gin.Context) {
 				s.pubProgress(pid, rec.ID, "export", "failed")
 			}
 		}()
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
-		defer cancel()
 		args := media.ExportArgsV2(ec, opts)
 		err := media.RunWithRetry(3, func() error {
 			s.pubProgress(pid, rec.ID, "export", "running")
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
+			defer cancel()
 			return media.Run(ctx, s.d.FFmpegBin, args)
 		}, time.Sleep)
 		if err != nil {
@@ -799,7 +801,10 @@ func (s *server) frameHandler(c *gin.Context) {
 	if _, err := os.Stat(fpath); os.IsNotExist(err) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 		defer cancel()
-		media.Run(ctx, s.d.FFmpegBin, media.FrameArgs(src.ProxyPath, fpath, sec))
+		if err := media.Run(ctx, s.d.FFmpegBin, media.FrameArgs(src.ProxyPath, fpath, sec)); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "frame extraction failed"})
+			return
+		}
 	}
 	c.File(fpath)
 }
@@ -1142,6 +1147,10 @@ func (s *server) pasteHandler(c *gin.Context) {
 			outFrame = timeline.SecondsToFrames(src.DurationSec, effectiveFPS(src.Fps, s.d.FPS))
 		}
 	}
+	if body.InFrame < 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "in_frame must be >= 0"})
+		return
+	}
 	if outFrame <= body.InFrame {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "clip must have positive duration"})
 		return
@@ -1168,8 +1177,8 @@ func (s *server) groupNewHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
-	newID := s.d.Store.MaxGroupID(pid) + 1
 	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		newID := s.d.Store.MaxGroupID(pid) + 1
 		return timeline.NewGroup(tcs, body.ClipID, newID)
 	})
 	if err != nil {
@@ -1228,8 +1237,8 @@ func (s *server) groupDeleteHandler(c *gin.Context) {
 func (s *server) groupDuplicateHandler(c *gin.Context) {
 	pid := pathID(c)
 	gid := pathIDFromParam(c, "gid")
-	newID := s.d.Store.MaxGroupID(pid) + 1
 	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		newID := s.d.Store.MaxGroupID(pid) + 1
 		return timeline.DuplicateGroup(tcs, gid, newID)
 	})
 	if err != nil {
@@ -1279,7 +1288,8 @@ func (s *server) undoHandler(c *gin.Context) {
 		return
 	}
 	cs, _ := s.d.Store.ListClips(pid)
-	c.JSON(200, gin.H{"clips": cs})
+	canUndo, canRedo := s.d.Store.CanUndoRedo(pid)
+	c.JSON(200, gin.H{"clips": cs, "can_undo": canUndo, "can_redo": canRedo})
 }
 
 func (s *server) redoHandler(c *gin.Context) {
@@ -1289,7 +1299,8 @@ func (s *server) redoHandler(c *gin.Context) {
 		return
 	}
 	cs, _ := s.d.Store.ListClips(pid)
-	c.JSON(200, gin.H{"clips": cs})
+	canUndo, canRedo := s.d.Store.CanUndoRedo(pid)
+	c.JSON(200, gin.H{"clips": cs, "can_undo": canUndo, "can_redo": canRedo})
 }
 
 // ---------------------------------------------------------------------------
@@ -1478,6 +1489,15 @@ func (s *server) replaceHandler(c *gin.Context) {
 	}
 
 	clips[idx].SourceID = body.SourceID
+	// 校验新源时长，裁剪 in/out 到有效范围
+	newSrcFps := effectiveFPS(src.Fps, s.d.FPS)
+	maxFrame := timeline.SecondsToFrames(src.DurationSec, newSrcFps)
+	if clips[idx].InFrame >= maxFrame {
+		clips[idx].InFrame = 0
+	}
+	if clips[idx].OutFrame > maxFrame || clips[idx].OutFrame <= clips[idx].InFrame {
+		clips[idx].OutFrame = maxFrame
+	}
 
 	if err := s.d.Store.ReplaceClips(pid, clipsToInputs(clips)); err != nil {
 		c.JSON(500, gin.H{"error": err.Error()})

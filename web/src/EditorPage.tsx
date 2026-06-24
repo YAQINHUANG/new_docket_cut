@@ -157,7 +157,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   }, [transform, fitMode]);
 
   useEffect(() => {
-    if (currentGroupId !== 0) setActiveGroupId(currentGroupId);
+    if (currentGroupId !== 0) {
+      setActiveGroupId(currentGroupId);
+    } else {
+      setActiveGroupId(0);
+    }
   }, [currentGroupId]);
 
   async function handleSplit() {
@@ -302,8 +306,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   }
   async function handleUndo() {
     try {
-      await undo(projectId);
-      setCanRedo(true);
+      const res = await undo(projectId);
+      setCanUndo(res?.can_undo ?? false);
+      setCanRedo(res?.can_redo ?? true);
       setTransformVersion((v) => v + 1);
     } catch {
       setLastAction("已无可撤销");
@@ -313,8 +318,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   }
   async function handleRedo() {
     try {
-      await redo(projectId);
-      setCanRedo(true);
+      const res = await redo(projectId);
+      setCanUndo(res?.can_undo ?? true);
+      setCanRedo(res?.can_redo ?? false);
       setTransformVersion((v) => v + 1);
     } catch {
       setLastAction("已无重做");

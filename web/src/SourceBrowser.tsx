@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { browse, probeFile } from "./api";
 import type { BrowseEntry } from "./api";
 
@@ -22,13 +22,20 @@ export function SourceBrowser({ basePath, onImport }: { basePath: string; onImpo
     });
   }
 
+  const infoReqId = useRef(0);
   async function showInfo(path: string) {
+    const reqId = ++infoReqId.current;
     setInfoPath(path);
     setInfoLoading(true);
     try {
-      setInfo(await probeFile(path));
-    } catch { setInfo(null); }
-    setInfoLoading(false);
+      const data = await probeFile(path);
+      if (reqId !== infoReqId.current) return;
+      setInfo(data);
+    } catch {
+      if (reqId !== infoReqId.current) return;
+      setInfo(null);
+    }
+    if (reqId === infoReqId.current) setInfoLoading(false);
   }
 
   return (

@@ -1,6 +1,6 @@
 export type Project = { id: number; name: string; aspect?: string };
 export type Source = { id: number; status: string; proxy_path: string; duration_sec: number; path: string; width?: number; height?: number; fps?: number; bitrate?: number; codec?: string };
-export type Clip = { id: number; source_id: number; sort_order: number; in_frame: number; out_frame: number; group_id?: number };
+export type Clip = { id: number; source_id: number; sort_order: number; in_frame: number; out_frame: number; group_id?: number; tx?: number; ty?: number; scale?: number; rotation?: number; fit_mode?: string; flip_h?: boolean; flip_v?: boolean };
 export type ClipTransform = { tx: number; ty: number; scale: number; rotation: number; fit_mode: string; flip_h: boolean; flip_v: boolean };
 
 async function j<T>(res: Response): Promise<T> {
@@ -44,8 +44,8 @@ export const deleteGroup = (pid: number, gid: number) => post(`/api/projects/${p
 export const duplicateGroup = (pid: number, gid: number) => post(`/api/projects/${pid}/groups/${gid}/duplicate`);
 export const moveGroup = (pid: number, gid: number, dir: number) => post(`/api/projects/${pid}/groups/${gid}/move`, { dir }).then(j<{ clips: Clip[] }>);
 export const dissolveGroup = (pid: number, gid: number) => post(`/api/projects/${pid}/groups/${gid}/dissolve`);
-export const undo = (pid: number) => post(`/api/projects/${pid}/undo`).then(j<any>);
-export const redo = (pid: number) => post(`/api/projects/${pid}/redo`).then(j<any>);
+export const undo = (pid: number) => post(`/api/projects/${pid}/undo`).then(j<{ clips: Clip[]; can_undo?: boolean; can_redo?: boolean }>);
+export const redo = (pid: number) => post(`/api/projects/${pid}/redo`).then(j<{ clips: Clip[]; can_undo?: boolean; can_redo?: boolean }>);
 export const startExport = (pid: number) => post(`/api/projects/${pid}/export`);
 export const exportStatus = (pid: number) => fetch(`/api/projects/${pid}/export`).then(j<{ status: string; file?: string }>);
 
