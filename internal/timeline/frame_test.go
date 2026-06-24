@@ -16,3 +16,17 @@ func TestFramesToSeconds(t *testing.T) {
 		t.Fatalf("want 3.0 got %v", got)
 	}
 }
+
+func TestFramesToSecondsZeroFPS(t *testing.T) {
+	got := FramesToSeconds(100, 0)
+	if got != 0 {
+		t.Errorf("expected 0 for fps=0, got %v", got)
+	}
+}
+
+func TestSecondsToFramesZeroFPS(t *testing.T) {
+	got := SecondsToFrames(10.0, 0)
+	if got != 0 {
+		t.Errorf("expected 0 for fps=0, got %v", got)
+	}
+}
