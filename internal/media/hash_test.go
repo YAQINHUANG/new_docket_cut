@@ -25,3 +25,15 @@ func TestQuickHashStableAndDistinct(t *testing.T) {
 		t.Fatal("different files must differ")
 	}
 }
+
+func TestQuickHashEmptyFile(t *testing.T) {
+	tmp := t.TempDir() + "/empty.mp4"
+	os.WriteFile(tmp, []byte{}, 0644)
+	hash, err := QuickHash(tmp)
+	if err != nil {
+		t.Errorf("empty file should not error: %v", err)
+	}
+	if hash == "" {
+		t.Error("empty file should return non-empty hash")
+	}
+}

@@ -22,7 +22,10 @@ func QuickHash(path string) (string, error) {
 	h := sha256.New()
 	fmt.Fprintf(h, "size:%d\n", st.Size())
 	head := make([]byte, chunk)
-	n, _ := f.Read(head)
+	n, err := f.Read(head)
+	if err != nil && err != io.EOF {
+		return "", fmt.Errorf("read head: %w", err)
+	}
 	h.Write(head[:n])
 	if st.Size() > chunk {
 		off := st.Size() - chunk
@@ -31,7 +34,10 @@ func QuickHash(path string) (string, error) {
 		}
 		f.Seek(off, io.SeekStart)
 		tail := make([]byte, chunk)
-		tn, _ := f.Read(tail)
+		tn, err := f.Read(tail)
+		if err != nil && err != io.EOF {
+			return "", fmt.Errorf("read tail: %w", err)
+		}
 		h.Write(tail[:tn])
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
