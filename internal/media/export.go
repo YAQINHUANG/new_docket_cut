@@ -132,9 +132,10 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		}
 		fmt.Fprintf(&fc, ",scale=%d:%d", sw, sh)
 		// 色彩调色 eq 滤镜 (L-02)
-		brightness := nz(c.Brightness, 0)
-		contrast := nz(c.Contrast, 1.0)
-		saturation := nz(c.Saturation, 1.0)
+		// contrast/saturation 的 DB 默认值为 1；从 DB 读出的 0 表示用户显式设为 0（合法值）
+		brightness := c.Brightness
+		contrast := c.Contrast
+		saturation := c.Saturation
 		if brightness != 0 || contrast != 1.0 || saturation != 1.0 {
 			fmt.Fprintf(&fc, ",eq=brightness=%s:contrast=%s:saturation=%s",
 				trimNum(brightness), trimNum(contrast), trimNum(saturation))

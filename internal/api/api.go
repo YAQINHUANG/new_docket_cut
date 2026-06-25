@@ -1363,9 +1363,47 @@ func (s *server) transformHandler(c *gin.Context) {
 		FitMode  *string  `json:"fit_mode"`
 		FlipH    *bool    `json:"flip_h"`
 		FlipV    *bool    `json:"flip_v"`
+		// 色彩调色 (L-02)
+		Brightness  *float64 `json:"brightness"`
+		Contrast    *float64 `json:"contrast"`
+		Saturation  *float64 `json:"saturation"`
+		Temperature *float64 `json:"temperature"`
+		Tint        *float64 `json:"tint"`
+		// 音频淡入淡出 (L-10)
+		FadeInSec  *float64 `json:"fade_in_sec"`
+		FadeOutSec *float64 `json:"fade_out_sec"`
 	}
 	if err := c.BindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
+	// 色彩/淡入淡出字段范围校验
+	if body.Brightness != nil && (*body.Brightness < -1 || *body.Brightness > 1) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "brightness must be -1 to 1"})
+		return
+	}
+	if body.Contrast != nil && (*body.Contrast < 0 || *body.Contrast > 3) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "contrast must be 0 to 3"})
+		return
+	}
+	if body.Saturation != nil && (*body.Saturation < 0 || *body.Saturation > 3) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "saturation must be 0 to 3"})
+		return
+	}
+	if body.Temperature != nil && (*body.Temperature < -1 || *body.Temperature > 1) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "temperature must be -1 to 1"})
+		return
+	}
+	if body.Tint != nil && (*body.Tint < -1 || *body.Tint > 1) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "tint must be -1 to 1"})
+		return
+	}
+	if body.FadeInSec != nil && (*body.FadeInSec < 0 || *body.FadeInSec > 60) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "fade_in_sec must be 0 to 60"})
+		return
+	}
+	if body.FadeOutSec != nil && (*body.FadeOutSec < 0 || *body.FadeOutSec > 60) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "fade_out_sec must be 0 to 60"})
 		return
 	}
 
@@ -1414,6 +1452,29 @@ func (s *server) transformHandler(c *gin.Context) {
 		clips[idx].FitMode = *body.FitMode
 	} else if manualChanged {
 		clips[idx].FitMode = "custom"
+	}
+	// 色彩调色字段 (L-02)
+	if body.Brightness != nil {
+		clips[idx].Brightness = *body.Brightness
+	}
+	if body.Contrast != nil {
+		clips[idx].Contrast = *body.Contrast
+	}
+	if body.Saturation != nil {
+		clips[idx].Saturation = *body.Saturation
+	}
+	if body.Temperature != nil {
+		clips[idx].Temperature = *body.Temperature
+	}
+	if body.Tint != nil {
+		clips[idx].Tint = *body.Tint
+	}
+	// 音频淡入淡出字段 (L-10)
+	if body.FadeInSec != nil {
+		clips[idx].FadeInSec = *body.FadeInSec
+	}
+	if body.FadeOutSec != nil {
+		clips[idx].FadeOutSec = *body.FadeOutSec
 	}
 
 	if err := s.d.Store.ReplaceClips(pid, clipsToInputs(clips)); err != nil {
