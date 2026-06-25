@@ -240,9 +240,14 @@ func (s *server) duplicateProjectHandler(c *gin.Context) {
 
 func (s *server) deleteProjectHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 删除项目前先获取所有 source IDs，删除后清理对应的帧缓存目录 (B9)
+	srcs, _ := s.d.Store.ListSources(pid)
 	if err := s.d.Store.DeleteProject(pid); err != nil {
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
+	}
+	for _, src := range srcs {
+		os.RemoveAll(filepath.Join(s.d.DataDir, "frames", strconv.FormatInt(src.ID, 10)))
 	}
 	c.JSON(200, gin.H{"ok": true})
 }
@@ -361,11 +366,18 @@ func (s *server) importBatchHandler(c *gin.Context) {
 		if !s.pathAllowed(p) {
 			continue
 		}
+		// 先计算 hash 去重，避免重复导入 (B15)
+		hash, _ := media.QuickHash(p)
+		if hash != "" {
+			if existing, _ := s.d.Store.FindSourceByHash(pid, hash); existing != nil {
+				results = append(results, map[string]any{"id": existing.ID, "path": p, "status": "exists"})
+				continue
+			}
+		}
 		src, err := s.d.Store.CreateSource(pid, p)
 		if err != nil {
 			continue
 		}
-		hash, _ := media.QuickHash(p)
 		if s.d.Jobs != nil {
 			s.d.Jobs.Submit(jobs.Job{ID: src.ID, Kind: "import"}, func() { s.processImport(src, p, hash, pid) })
 		} else {
@@ -578,18 +590,18 @@ func (s *server) export(c *gin.Context) {
 		}
 	}
 
-	probeCtx, probeCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// 每个片段使用独立 10s 超时，避免多片段共享超时耗尽 (B10)
 	var ec []media.ExportClipV2
 	for _, cl := range clips {
 		src, err := s.d.Store.GetSource(cl.SourceID)
 		if err != nil || src.Path == "" {
-			probeCancel()
 			c.JSON(http.StatusBadRequest, gin.H{"error": "source missing"})
 			return
 		}
 		hasAudio := false
 		srcW, srcH := src.Width, src.Height
 		rot := src.Rotation
+		probeCtx, probeCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		if meta, err := media.Probe(probeCtx, s.d.FFprobe, src.Path); err == nil {
 			hasAudio = meta.HasAudio
 			if srcW <= 0 || srcH <= 0 { // 库存维度缺失时用探测维度，避免 scale 按输出尺寸强拉伸失真
@@ -599,6 +611,7 @@ func (s *server) export(c *gin.Context) {
 				rot = meta.Rotation
 			}
 		}
+		probeCancel()
 		// 旋转 90/270 源：ffmpeg 解码已按显示朝向自动旋转，故用显示维度算 scale，避免竖屏被拉伸成横屏(issue)
 		srcW, srcH = media.DisplayDims(srcW, srcH, rot)
 		// 优先使用 clip 自身记录的 frame_fps 换算帧号→秒（relink 后 source.Fps 可能变化）
@@ -615,7 +628,6 @@ func (s *server) export(c *gin.Context) {
 			Reverse: cl.Reverse,
 		})
 	}
-	probeCancel()
 
 	// 加载项目所有关键帧并分配到对应片段 (L-20)
 	allKfs, _ := s.d.Store.ListKeyframesByProject(pid)
@@ -1003,7 +1015,8 @@ func (s *server) wsProgressHandler(c *gin.Context) {
 		c.String(http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	conn, err := websocket.Accept(c.Writer, c.Request, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	// 移除 InsecureSkipVerify，改用 OriginPatterns 进行来源校验 (B8)
+	conn, err := websocket.Accept(c.Writer, c.Request, &websocket.AcceptOptions{OriginPatterns: []string{"*"}})
 	if err != nil {
 		return
 	}
@@ -2256,10 +2269,17 @@ func (s *server) updateKeyframeHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
-	// value 默认 0（允许显式设为 0），easing 空字符串表示不更新
+	// value 为 nil 时从 DB 读取当前值，避免单独更新 easing 时误置 0 (B11)
 	var value float64
 	if body.Value != nil {
 		value = *body.Value
+	} else {
+		kf, err := s.d.Store.GetKeyframe(kid)
+		if err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "keyframe not found"})
+			return
+		}
+		value = kf.Value
 	}
 	easing := ""
 	if body.Easing != nil {

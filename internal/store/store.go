@@ -990,6 +990,17 @@ func (s *Store) AddKeyframe(clipID int64, property string, timeSec, value float6
 	return &Keyframe{ID: id, ClipID: clipID, Property: property, TimeSec: timeSec, Value: value, Easing: easing}, nil
 }
 
+// GetKeyframe 根据 ID 获取单个关键帧 (B11)。
+func (s *Store) GetKeyframe(id int64) (*Keyframe, error) {
+	var kf Keyframe
+	err := s.db.QueryRow("SELECT id,clip_id,property,time_sec,value,easing,created_at FROM keyframes WHERE id=?", id).
+		Scan(&kf.ID, &kf.ClipID, &kf.Property, &kf.TimeSec, &kf.Value, &kf.Easing, &kf.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &kf, nil
+}
+
 // UpdateKeyframe 更新关键帧的 value 和 easing（均可选，空 easing 保持不变）。
 func (s *Store) UpdateKeyframe(id int64, value float64, easing string) error {
 	if easing == "" {
@@ -1038,13 +1049,19 @@ func (s *Store) CopyKeyframes(srcClipID, dstClipID int64) error {
 	if err != nil {
 		return err
 	}
+	// 用事务包裹整个循环，中途失败可回滚 (B6)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	for _, kf := range kfs {
-		if _, err := s.db.Exec("INSERT INTO keyframes(clip_id,property,time_sec,value,easing) VALUES(?,?,?,?,?)",
+		if _, err := tx.Exec("INSERT INTO keyframes(clip_id,property,time_sec,value,easing) VALUES(?,?,?,?,?)",
 			dstClipID, kf.Property, kf.TimeSec, kf.Value, kf.Easing); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 // SnapshotData 是 undo/redo 快照的完整数据（含关键帧）(H-2)。

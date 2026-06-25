@@ -38,6 +38,9 @@ export const listProjects = () => fetch("/api/projects").then(j<{ projects: Proj
 export const importSource = (pid: number, path: string) => post(`/api/projects/${pid}/sources/import`, { path }).then(j<Source>);
 export const listSources = (pid: number) => fetch(`/api/projects/${pid}/sources`).then(j<{ sources: Source[] }>).then((r) => r.sources ?? []);
 export const appendClip = (pid: number, sourceId: number) => post(`/api/projects/${pid}/clips`, { source_id: sourceId }).then(j<Clip>);
+// 粘贴片段：在指定片段后插入新片段（out_frame<=0 由后端按源全时长计算）
+export const pasteClip = (pid: number, data: { source_id: number; in_frame: number; out_frame: number; after_clip_id: number }) =>
+  post(`/api/projects/${pid}/clips/paste`, data).then(j<{ clips: Clip[] }>);
 export const listClips = (pid: number) => fetch(`/api/projects/${pid}/clips`).then(j<{ clips: Clip[] }>).then((r) => r.clips ?? []);
 export const splitClip = (pid: number, clipId: number, offset: number) =>
   post(`/api/projects/${pid}/clips/split`, { clip_id: clipId, offset }).then(j<any>);

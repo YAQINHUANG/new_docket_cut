@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef, useCallback } from "react";
 import type { Source, Clip, Marker, Keyframe } from "./api";
-import { listSources, listClips, importSource, appendClip,
+import { listSources, listClips, importSource, appendClip, pasteClip,
   splitClip, deleteClip, mergeNext, duplicateClip, moveClipDir, undo, redo,
   newGroup, joinGroup, leaveGroup, deleteGroup, duplicateGroup, moveGroup, dissolveGroup,
   setTransform as apiSetTransform, setAspect as apiSetAspect, copyAttrs, replaceSource, getProject,
@@ -84,9 +84,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [selectedClipIds, setSelectedClipIds] = useState<Set<number>>(new Set());
 
   async function refresh() {
-    setSources(await listSources(projectId));
-    setClips(await listClips(projectId));
-    setMarkers(await listMarkers(projectId));
+    try {
+      setSources(await listSources(projectId));
+      setClips(await listClips(projectId));
+      setMarkers(await listMarkers(projectId));
+    } catch (e) {
+      setLastAction("刷新失败: " + (e instanceof Error ? e.message : ""));
+      setTimeout(() => setLastAction(""), 2000);
+    }
   }
   useEffect(() => { refresh(); }, [projectId]);
 
@@ -263,10 +268,15 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
   }, [currentClip?.id, transformVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 关键帧加载请求序号，防止快速切换片段时旧请求后返回覆盖新结果（竞态保护）
+  const kfReqId = useRef(0);
   // 切换片段时加载该片段的关键帧
   useEffect(() => {
     if (!currentClip) { setKeyframes([]); return; }
-    listKeyframes(projectId, currentClip.id).then(setKeyframes).catch(() => setKeyframes([]));
+    const reqId = ++kfReqId.current;
+    listKeyframes(projectId, currentClip.id)
+      .then((kfs) => { if (reqId === kfReqId.current) setKeyframes(kfs); })
+      .catch(() => { if (reqId === kfReqId.current) setKeyframes([]); });
   }, [currentClip?.id, projectId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 编辑变换时乐观同步本地 clips，避免切走再切回时从陈旧 clips 读回原始值（bug3 根因）
@@ -508,8 +518,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       const res = await apiSetVolume(projectId, clipId, volume, newMuted);
       if (res?.clips) setClips(res.clips);
       setCanUndo(true);
-    } catch {
-      setLastAction("静音切换失败");
+    } catch (e) {
+      setMutedState(!newMuted); // 回滚按钮状态
+      setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, muted: !newMuted } : c)); // 回滚 clips
+      setLastAction("静音切换失败: " + (e instanceof Error ? e.message : ""));
       setTimeout(() => setLastAction(""), 2000);
     }
   }, [currentClip, projectId, muted, volume]);
@@ -938,14 +950,16 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         }} />
       </details>
       <SourceLibrary projectId={projectId} onAdd={async (sourceId) => {
-        if (currentClip) {
-          // 加到当前选中片段后面；out_frame=0 让后端按源全时长统一计算，避免前端硬编码 fps 偏差(bug5)
-          await fetch(`/api/projects/${projectId}/clips/paste`, {
-            method: "POST", headers: {"Content-Type":"application/json"},
-            body: JSON.stringify({ source_id: sourceId, in_frame: 0, out_frame: 0, after_clip_id: currentClip.id })
-          });
-        } else {
-          await appendClip(projectId, sourceId);
+        try {
+          if (currentClip) {
+            // 加到当前选中片段后面；out_frame=0 让后端按源全时长统一计算，避免前端硬编码 fps 偏差(bug5)
+            await pasteClip(projectId, { source_id: sourceId, in_frame: 0, out_frame: 0, after_clip_id: currentClip.id });
+          } else {
+            await appendClip(projectId, sourceId);
+          }
+        } catch (e) {
+          setLastAction("添加片段失败: " + (e instanceof Error ? e.message : ""));
+          setTimeout(() => setLastAction(""), 2000);
         }
         refresh();
       }} />

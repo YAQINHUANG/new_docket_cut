@@ -77,7 +77,8 @@ func main() {
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Printf("shutdown: %v", err)
 	}
-	st.Close()
+	// 先关闭导入队列（等待在途 job 完成），再关闭数据库 (B7)
 	importQueue.Close()
+	st.Close()
 	log.Println("server stopped")
 }
