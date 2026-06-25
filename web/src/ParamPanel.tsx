@@ -26,6 +26,8 @@ interface ParamPanelProps {
   fadeInSec?: number;
   fadeOutSec?: number;
   onFadeChange?: (field: "fade_in_sec" | "fade_out_sec", value: number) => void;
+  reverse?: boolean;
+  onReverseToggle?: () => void;
 }
 
 const btnStyle: React.CSSProperties = {
@@ -77,6 +79,8 @@ export function ParamPanel({
   fadeInSec = 0,
   fadeOutSec = 0,
   onFadeChange,
+  reverse = false,
+  onReverseToggle,
 }: ParamPanelProps) {
   const handleNumChange =
     (field: keyof Transform) => (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -380,6 +384,18 @@ export function ParamPanel({
           onClick={onReplaceSource}
         >
           替换素材
+        </button>
+        <button
+          style={!hasClip
+            ? { ...btnStyle, opacity: 0.4, cursor: "default" }
+            : reverse
+              ? { ...btnStyle, background: "#0a84ff", borderColor: "#0a84ff", color: "#fff" }
+              : btnStyle}
+          disabled={!hasClip}
+          onClick={() => onReverseToggle?.()}
+          aria-label={reverse ? "Reverse (active)" : "Reverse"}
+        >
+          {reverse ? "◀◀ Reverse" : "Reverse"}
         </button>
       </div>
     </div>

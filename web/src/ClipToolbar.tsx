@@ -1,6 +1,6 @@
 export function ClipToolbar({
   hasClip,
-  onSplit, onDelete, onMerge, onDuplicate, onUndo, onRedo, canUndo, canRedo
+  onSplit, onDelete, onMerge, onDuplicate, onUndo, onRedo, canUndo, canRedo, onFreeze
 }: {
   hasClip: boolean;
   onSplit?: () => void;
@@ -11,6 +11,7 @@ export function ClipToolbar({
   onRedo?: () => void;
   canUndo?: boolean;
   canRedo?: boolean;
+  onFreeze?: () => void;
 }) {
   return (
     <div className="row" style={{ flexWrap: "wrap", gap: 4, margin: "8px 0" }}>
@@ -18,6 +19,7 @@ export function ClipToolbar({
       <button disabled={!hasClip} onClick={onDelete}>删除</button>
       <button disabled={!hasClip} onClick={onMerge}>合并</button>
       <button disabled={!hasClip} onClick={onDuplicate}>复制片段</button>
+      <button disabled={!hasClip} onClick={onFreeze}>❄ Freeze</button>
       <button disabled={!canUndo} onClick={onUndo}>撤销</button>
       <button disabled={!canRedo} onClick={onRedo}>重做</button>
     </div>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useCallback, useState } from "react";
-import type { Source } from "./api";
+import type { Source, Marker } from "./api";
 import { pinchZoom, stripTileIndex, thumbSlots,
   clipStartsSec, clipDurSec, clipAtSec, rulerLabelSec, rulerStepSec,
   zoomAnchorScrollSec, dragScrollSec } from "./timelineMath";
@@ -27,10 +27,13 @@ interface TimelineProps {
   multiSelectMode?: boolean;
   selectedClipIds?: Set<number>;
   onClipClick?: (clipId: number) => void;
+  markers?: Marker[];
+  onAddMarker?: (sec: number) => void;
+  onDeleteMarker?: (id: number) => void;
 }
 
 // 时间线 x 轴单位为「秒」：每段宽度 = (out-in)/源fps × pxPerSecond，宽度与时长成正比(混合 fps 不失真)。
-export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick }: TimelineProps) {
+export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker }: TimelineProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const W = 390, H = 150;
   const centerX = W / 2;
@@ -200,6 +203,39 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
       ctx.fillText(rulerLabelSec(t), x + 3, 8);
     }
 
+    // 标记点：垂直橙色线(2px 宽，全高)，顶部小菱形，非空标签显示在顶部
+    if (markers && markers.length) {
+      markers.forEach((m) => {
+        const x = (m.position_sec - scrollSec) * pxPerSecond;
+        if (x < -20 || x > W + 20) return;
+        // 垂直线
+        ctx.strokeStyle = m.color || "#ff9500";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, H);
+        ctx.stroke();
+        // 顶部小菱形标记
+        ctx.fillStyle = m.color || "#ff9500";
+        ctx.beginPath();
+        ctx.moveTo(x, 2);
+        ctx.lineTo(x + 5, 8);
+        ctx.lineTo(x, 14);
+        ctx.lineTo(x - 5, 8);
+        ctx.closePath();
+        ctx.fill();
+        // 非空标签：显示在菱形右侧
+        if (m.label) {
+          ctx.fillStyle = "rgba(0,0,0,0.6)";
+          const labelW = Math.min(m.label.length * 6 + 6, 80);
+          ctx.fillRect(x + 6, 2, labelW, 12);
+          ctx.fillStyle = "#fff";
+          ctx.font = "9px system-ui";
+          ctx.fillText(m.label, x + 9, 11);
+        }
+      });
+    }
+
     // Center line (playhead)
     ctx.strokeStyle = "#ff9500";
     ctx.lineWidth = 2;
@@ -207,13 +243,27 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
     ctx.moveTo(centerX, 0);
     ctx.lineTo(centerX, H);
     ctx.stroke();
-  }, [clips, sources, pxPerSecond, scrollSec, W, H, centerX, centerSec, getSheet, imgVersion, multiSelectMode, selectedClipIds]);
+  }, [clips, sources, pxPerSecond, scrollSec, W, H, centerX, centerSec, getSheet, imgVersion, multiSelectMode, selectedClipIds, markers]);
 
   useEffect(() => { draw(); }, [draw]);
 
   // ---- 触摸手势：单指拖动滚动，双指捏合缩放 ----
   const pointers = useRef<Map<number, { x: number; y: number }>>(new Map());
   const drag = useRef<{ startScroll: number; startX: number; startPx: number; pinchDist0: number } | null>(null);
+  // 长按定时器：长按标记点删除，长按空白处添加标记点
+  const longPressRef = useRef<{ timer: ReturnType<typeof setTimeout> | null; startX: number; startY: number } | null>(null);
+  const clearLongPress = useCallback(() => {
+    if (longPressRef.current?.timer) {
+      clearTimeout(longPressRef.current.timer);
+      longPressRef.current.timer = null;
+    }
+    longPressRef.current = null;
+  }, []);
+
+  // 组件卸载时清理长按定时器
+  useEffect(() => {
+    return () => clearLongPress();
+  }, [clearLongPress]);
 
   const handlePointerDown = (e: React.PointerEvent) => {
     // 多选模式：点击选中片段，不触发滚动/缩放
@@ -236,7 +286,27 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.current.size === 1) {
       drag.current = { startScroll: scrollSec, startX: e.clientX, startPx: pxPerSecond, pinchDist0: 0 };
+      // 单指按下且提供了标记回调时，启动长按定时器(500ms)
+      if (onAddMarker || onDeleteMarker) {
+        const rect = (e.currentTarget as HTMLCanvasElement).getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const clickSec = scrollSec + x / pxPerSecond;
+        longPressRef.current = { timer: null, startX: e.clientX, startY: e.clientY };
+        longPressRef.current.timer = setTimeout(() => {
+          // 检查是否命中已有标记点（阈值 10px）
+          const hit = markers?.find((m) => Math.abs((m.position_sec - scrollSec) * pxPerSecond - x) < 10);
+          if (hit && onDeleteMarker) {
+            if (confirm("Delete this marker?")) {
+              onDeleteMarker(hit.id);
+            }
+          } else if (!hit && onAddMarker) {
+            onAddMarker(clickSec);
+          }
+          longPressRef.current = null;
+        }, 500);
+      }
     } else if (pointers.current.size === 2) {
+      clearLongPress(); // 双指缩放时取消长按
       const pts = [...pointers.current.values()];
       drag.current = {
         startScroll: scrollSec, startX: 0, startPx: pxPerSecond,
@@ -248,6 +318,12 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
   const handlePointerMove = (e: React.PointerEvent) => {
     if (!pointers.current.has(e.pointerId)) return;
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    // 移动超过阈值时取消长按（判定为拖动而非长按）
+    if (longPressRef.current) {
+      const dx = Math.abs(e.clientX - longPressRef.current.startX);
+      const dy = Math.abs(e.clientY - longPressRef.current.startY);
+      if (dx > 10 || dy > 10) clearLongPress();
+    }
     const d = drag.current;
     if (!d) return;
     if (pointers.current.size >= 2) {
@@ -264,6 +340,7 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
+    clearLongPress(); // 抬起时取消长按
     pointers.current.delete(e.pointerId);
     if (pointers.current.size === 0) {
       drag.current = null;
@@ -279,6 +356,7 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
         <button onClick={() => onScroll?.(scrollSec - stepSec)}>◀ {stepGear}帧</button>
         <button onClick={() => onScroll?.(scrollSec + stepSec)}>{stepGear}帧 ▶</button>
         <button aria-label="Cycle timeline step" onClick={() => setStepGear(STEP_GEARS[(STEP_GEARS.indexOf(stepGear) + 1) % STEP_GEARS.length])}>步进 {stepGear}帧</button>
+        {onAddMarker && <button onClick={() => onAddMarker(centerSec)}>+ 标记</button>}
         <span style={{ marginLeft: "auto", color: "#ff9500" }}>中线: {rulerLabelSec(centerSec)}</span>
       </div>
       <canvas ref={canvasRef} width={W} height={H}

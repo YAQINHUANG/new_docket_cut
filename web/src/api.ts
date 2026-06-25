@@ -1,7 +1,10 @@
 export type Project = { id: number; name: string; aspect?: string };
 export type Source = { id: number; status: string; proxy_path: string; duration_sec: number; path: string; width?: number; height?: number; fps?: number; bitrate?: number; codec?: string };
-export type Clip = { id: number; source_id: number; sort_order: number; in_frame: number; out_frame: number; group_id?: number; tx?: number; ty?: number; scale?: number; rotation?: number; fit_mode?: string; flip_h?: boolean; flip_v?: boolean; frame_fps?: number; speed?: number; volume?: number; muted?: boolean; brightness?: number; contrast?: number; saturation?: number; temperature?: number; tint?: number; fade_in_sec?: number; fade_out_sec?: number };
+export type Clip = { id: number; source_id: number; sort_order: number; in_frame: number; out_frame: number; group_id?: number; tx?: number; ty?: number; scale?: number; rotation?: number; fit_mode?: string; flip_h?: boolean; flip_v?: boolean; frame_fps?: number; speed?: number; volume?: number; muted?: boolean; brightness?: number; contrast?: number; saturation?: number; temperature?: number; tint?: number; fade_in_sec?: number; fade_out_sec?: number; reverse?: boolean };
 export type ClipTransform = { tx: number; ty: number; scale: number; rotation: number; fit_mode: string; flip_h: boolean; flip_v: boolean; brightness?: number; contrast?: number; saturation?: number; temperature?: number; tint?: number; fade_in_sec?: number; fade_out_sec?: number };
+
+// 标记点：时间线上的位置标记，用于快速定位
+export type Marker = { id: number; project_id: number; position_sec: number; label: string; color: string };
 
 async function j<T>(res: Response): Promise<T> {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -92,6 +95,22 @@ export const deleteProject = (pid: number) =>
   fetch(`/api/projects/${pid}`, { method: "DELETE" }).then(j<any>);
 export const renameExport = (eid: number, name: string) =>
   fetch(`/api/exports/${eid}/rename`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }).then(j<any>);
+
+// 冻结帧：在指定帧处插入冻结帧片段，返回更新后的 clips
+export const freezeClip = (pid: number, cid: number, frame: number) =>
+  post(`/api/projects/${pid}/clips/${cid}/freeze`, { frame }).then(j<{ clips: Clip[] }>);
+
+// 反向播放：设置片段反向播放标志，返回更新后的 clips
+export const setReverse = (pid: number, cid: number, reverse: boolean) =>
+  fetch(`/api/projects/${pid}/clips/${cid}/reverse`, { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ reverse }) }).then(j<{ clips: Clip[] }>);
+
+// 标记点 CRUD
+export const listMarkers = (pid: number) =>
+  fetch(`/api/projects/${pid}/markers`).then(j<{ markers: Marker[] }>).then((r) => r.markers ?? []);
+export const addMarker = (pid: number, position_sec: number, label: string, color: string) =>
+  post(`/api/projects/${pid}/markers`, { position_sec, label, color }).then(j<{ marker: Marker }>).then((r) => r.marker);
+export const deleteMarker = (pid: number, mid: number) =>
+  fetch(`/api/projects/${pid}/markers/${mid}`, { method: "DELETE" }).then(j<{ ok: boolean }>);
 
 export const health = () => fetch("/health").then(j<{ ok: boolean }>).catch(() => ({ ok: false }));
 export const listMissing = (pid: number) => fetch(`/api/projects/${pid}/missing`).then(j<{ missing: any[] }>).then((r) => r.missing ?? []);

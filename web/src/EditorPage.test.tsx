@@ -27,6 +27,11 @@ vi.mock("./api", () => ({
   getProject: vi.fn().mockResolvedValue({ id: 1, name: "P", aspect: "16:9" }),
   health: vi.fn().mockResolvedValue({ ok: true }),
   getStorage: vi.fn().mockResolvedValue({ free_ratio: 0.5, low: false }),
+  freezeClip: vi.fn().mockResolvedValue({ clips: [] }),
+  setReverse: vi.fn().mockResolvedValue({ clips: [] }),
+  listMarkers: vi.fn().mockResolvedValue([]),
+  addMarker: vi.fn().mockResolvedValue({ id: 1, project_id: 1, position_sec: 0, label: "", color: "#ff9500" }),
+  deleteMarker: vi.fn().mockResolvedValue({ ok: true }),
 }));
 
 vi.mock("./Timeline", () => ({

@@ -1,10 +1,11 @@
 import { useEffect, useState, useRef, useCallback } from "react";
-import type { Source, Clip } from "./api";
+import type { Source, Clip, Marker } from "./api";
 import { listSources, listClips, importSource, appendClip,
   splitClip, deleteClip, mergeNext, duplicateClip, moveClipDir, undo, redo,
   newGroup, joinGroup, leaveGroup, deleteGroup, duplicateGroup, moveGroup, dissolveGroup,
   setTransform as apiSetTransform, setAspect as apiSetAspect, copyAttrs, replaceSource, getProject,
-  setSpeed as apiSetSpeed, setVolume as apiSetVolume, batchDeleteClips } from "./api";
+  setSpeed as apiSetSpeed, setVolume as apiSetVolume, batchDeleteClips,
+  freezeClip, setReverse as apiSetReverse, listMarkers, addMarker, deleteMarker } from "./api";
 import { ExportPage } from "./ExportPage";
 import { OfflineBanner } from "./OfflineBanner";
 import { StatusToasts } from "./StatusToasts";
@@ -31,6 +32,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [transformVersion, setTransformVersion] = useState(0); // 撤销/重做后递增，强制刷新 transform 同步(issue2)
   const [online, setOnline] = useState(true);
   const [storageLow, setStorageLow] = useState(false);
+  const [markers, setMarkers] = useState<Marker[]>([]);
 
   // 健康检查 + 磁盘空间轮询
   useEffect(() => {
@@ -55,6 +57,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [speed, setSpeedState] = useState(1);
   const [volume, setVolumeState] = useState(1.0);
   const [muted, setMutedState] = useState(false);
+  const [reverse, setReverseState] = useState(false);
   const volumeDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 调色/淡入淡出状态（与当前片段绑定，切换片段时从 clip 加载）(L-02/L-10)
@@ -81,6 +84,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   async function refresh() {
     setSources(await listSources(projectId));
     setClips(await listClips(projectId));
+    setMarkers(await listMarkers(projectId));
   }
   useEffect(() => { refresh(); }, [projectId]);
 
@@ -239,13 +243,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
   }, [currentClip?.id, transformVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 切换片段时同步 speed/volume/muted/color/fade 到本地状态（transformVersion 覆盖 undo/redo 场景）
+  // 切换片段时同步 speed/volume/muted/reverse/color/fade 到本地状态（transformVersion 覆盖 undo/redo 场景）
   useEffect(() => {
     if (currentClip) {
       const c = currentClip as any;
       setSpeedState(currentClip.speed ?? 1);
       setVolumeState(currentClip.volume ?? 1.0);
       setMutedState(currentClip.muted ?? false);
+      setReverseState(currentClip.reverse ?? false);
       setColorState({
         brightness: c.brightness ?? 0,
         contrast: c.contrast ?? 1,
@@ -564,6 +569,65 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }, 500);
   }, [currentClip, projectId]);
 
+  // ---- 冻结帧：在当前帧处插入冻结帧片段(P1 第三批) ----
+  const handleFreeze = useCallback(async () => {
+    if (!currentClip) return;
+    const clipId = currentClip.id;
+    try {
+      const res = await freezeClip(projectId, clipId, currentSrcFrame);
+      if (res?.clips) setClips(res.clips);
+      setCanUndo(true); setCanRedo(false); setLastAction("已冻结帧");
+    } catch (e) {
+      setLastAction("冻结帧失败: " + (e instanceof Error ? e.message : ""));
+    }
+    setTimeout(() => setLastAction(""), 2000);
+    refresh();
+  }, [currentClip, projectId, currentSrcFrame]);
+
+  // ---- 反向播放切换(P1 第三批) ----
+  const handleReverseToggle = useCallback(async () => {
+    if (!currentClip) return;
+    const clipId = currentClip.id;
+    const newReverse = !reverse;
+    setReverseState(newReverse);
+    // 乐观更新本地 clips
+    setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, reverse: newReverse } : c));
+    try {
+      const res = await apiSetReverse(projectId, clipId, newReverse);
+      if (res?.clips) setClips(res.clips);
+      setCanUndo(true);
+      setLastAction(newReverse ? "已开启反向" : "已关闭反向");
+    } catch (e) {
+      setReverseState(!newReverse); // 回滚
+      setLastAction("反向切换失败: " + (e instanceof Error ? e.message : ""));
+    }
+    setTimeout(() => setLastAction(""), 2000);
+  }, [currentClip, projectId, reverse]);
+
+  // ---- 添加标记点(P1 第三批) ----
+  const handleAddMarker = useCallback(async (sec: number) => {
+    try {
+      await addMarker(projectId, sec, "", "#ff9500");
+      setMarkers(await listMarkers(projectId));
+      setLastAction("已添加标记");
+    } catch (e) {
+      setLastAction("添加标记失败: " + (e instanceof Error ? e.message : ""));
+    }
+    setTimeout(() => setLastAction(""), 2000);
+  }, [projectId]);
+
+  // ---- 删除标记点(P1 第三批) ----
+  const handleDeleteMarker = useCallback(async (id: number) => {
+    try {
+      await deleteMarker(projectId, id);
+      setMarkers((prev) => prev.filter((m) => m.id !== id));
+      setLastAction("已删除标记");
+    } catch (e) {
+      setLastAction("删除标记失败: " + (e instanceof Error ? e.message : ""));
+    }
+    setTimeout(() => setLastAction(""), 2000);
+  }, [projectId]);
+
   // ---- 多选模式 + 批量删除 ----
   const toggleMultiSelect = useCallback(() => {
     setMultiSelectMode((prev) => {
@@ -641,6 +705,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onRedo={handleRedo}
         canUndo={canUndo}
         canRedo={canRedo}
+        onFreeze={handleFreeze}
       />
       <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
         <button disabled={!currentClip || currentGroupId !== 0} onClick={() => handleMove(-1)}>◀ 左移片段</button>
@@ -704,6 +769,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         multiSelectMode={multiSelectMode}
         selectedClipIds={selectedClipIds}
         onClipClick={handleClipClick}
+        markers={markers}
+        onAddMarker={handleAddMarker}
+        onDeleteMarker={handleDeleteMarker}
       />
       <div style={{ fontSize: 11, color: "#888", marginTop: 4 }}>
         播放头: {rulerLabelSec(centerSec)}
@@ -802,6 +870,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         fadeInSec={fadeInSec}
         fadeOutSec={fadeOutSec}
         onFadeChange={handleFadeChange}
+        reverse={reverse}
+        onReverseToggle={handleReverseToggle}
       />
 
       <div style={{ height: 12 }} />

@@ -21,6 +21,7 @@ vi.mock("./api", async (orig) => {
     listClips: vi.fn(() => Promise.resolve([
       { id: 1, source_id: 10, sort_order: 0, in_frame: 0, out_frame: 600 },
     ])),
+    listMarkers: vi.fn(() => Promise.resolve([])),
   };
 });
 
