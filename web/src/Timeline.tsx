@@ -46,6 +46,12 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
   const centerClip = clipAtSec(clips, sources, centerSec);
   const stepSec = stepGear / (centerClip ? fpsOfClip(centerClip, sources) : 30);
 
+  // 组件卸载标志：防止图片异步加载完成后对已卸载组件 setState (F12)
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    return () => { mountedRef.current = false; };
+  }, []);
+
   // strip 缩略图缓存：url -> Image；图片加载完成后递增 imgVersion 触发重绘
   const imgCache = useRef<Map<string, HTMLImageElement>>(new Map());
   const [imgVersion, setImgVersion] = useState(0);
@@ -78,7 +84,8 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
     let img = imgCache.current.get(url);
     if (!img) {
       img = new Image();
-      img.onload = () => setImgVersion((v) => v + 1);
+      // 图片异步加载完成后触发重绘，但需检查组件是否已卸载 (F12)
+      img.onload = () => { if (mountedRef.current) setImgVersion((v) => v + 1); };
       img.onerror = () => {};
       img.src = url;
       imgCache.current.set(url, img);

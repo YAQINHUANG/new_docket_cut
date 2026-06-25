@@ -32,7 +32,9 @@ func QuickHash(path string) (string, error) {
 		if off < int64(n) {
 			off = int64(n)
 		}
-		f.Seek(off, io.SeekStart)
+		if _, err := f.Seek(off, io.SeekStart); err != nil {
+			return "", fmt.Errorf("seek tail: %w", err)
+		}
 		tail := make([]byte, chunk)
 		tn, err := f.Read(tail)
 		if err != nil && err != io.EOF {

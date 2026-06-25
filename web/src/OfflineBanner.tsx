@@ -1,10 +1,5 @@
-import { useEffect } from "react";
-
-// 断网只读条：online=false 时渲染顶部条并通知父组件进入只读模式。
-export function OfflineBanner({ online, onReadonly }: { online: boolean; onReadonly: (r: boolean) => void }) {
-  useEffect(() => {
-    onReadonly(!online);
-  }, [online, onReadonly]);
+// 断网只读条：online=false 时渲染顶部条（online 状态由父组件健康检查维护，仅做展示）。
+export function OfflineBanner({ online }: { online: boolean }) {
   if (online) return null;
   return (
     <div style={{ background: "#c4452b", color: "#fff", textAlign: "center", padding: "6px", fontSize: 13, fontWeight: "bold" }}>

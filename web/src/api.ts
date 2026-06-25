@@ -43,13 +43,13 @@ export const pasteClip = (pid: number, data: { source_id: number; in_frame: numb
   post(`/api/projects/${pid}/clips/paste`, data).then(j<{ clips: Clip[] }>);
 export const listClips = (pid: number) => fetch(`/api/projects/${pid}/clips`).then(j<{ clips: Clip[] }>).then((r) => r.clips ?? []);
 export const splitClip = (pid: number, clipId: number, offset: number) =>
-  post(`/api/projects/${pid}/clips/split`, { clip_id: clipId, offset }).then(j<any>);
+  post(`/api/projects/${pid}/clips/split`, { clip_id: clipId, offset }).then(j<{ clips: Clip[] }>);
 export const deleteClip = (pid: number, clipId: number) =>
-  post(`/api/projects/${pid}/clips/${clipId}/delete`).then(j<any>);
+  post(`/api/projects/${pid}/clips/${clipId}/delete`).then(j<{ clips: Clip[] }>);
 export const mergeNext = (pid: number, clipId: number) =>
-  post(`/api/projects/${pid}/clips/${clipId}/merge-next`).then(j<any>);
+  post(`/api/projects/${pid}/clips/${clipId}/merge-next`).then(j<{ clips: Clip[] }>);
 export const duplicateClip = (pid: number, clipId: number) =>
-  post(`/api/projects/${pid}/clips/${clipId}/duplicate`).then(j<any>);
+  post(`/api/projects/${pid}/clips/${clipId}/duplicate`).then(j<{ clips: Clip[] }>);
 // 按方向移动：相邻视频组会被整体跨越(bug6)，返回移动后的 clips。
 export const moveClipDir = (pid: number, clipId: number, dir: number) =>
   post(`/api/projects/${pid}/clips/${clipId}/move-dir`, { dir }).then(j<{ clips: Clip[] }>);
@@ -112,13 +112,13 @@ export const uploadSource = (pid: number, file: File, onProgress?: (pct: number)
 };
 
 export const setTransform = (pid: number, cid: number, t: ClipTransform) =>
-  fetch(`/api/projects/${pid}/clips/${cid}/transform`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(t) }).then(j<any>);
+  fetch(`/api/projects/${pid}/clips/${cid}/transform`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(t) }).then(j<{ clips: Clip[] }>);
 export const setAspect = (pid: number, ratio: string) =>
-  fetch(`/api/projects/${pid}/aspect`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ratio }) }).then(j<any>);
+  fetch(`/api/projects/${pid}/aspect`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ratio }) }).then(j<{ ok: boolean }>);
 export const copyAttrs = (pid: number, cid: number, targetClipIds: number[]) =>
-  fetch(`/api/projects/${pid}/clips/${cid}/copy-attrs-to`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ target_clip_ids: targetClipIds }) }).then(j<any>);
+  fetch(`/api/projects/${pid}/clips/${cid}/copy-attrs-to`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ target_clip_ids: targetClipIds }) }).then(j<{ clips: Clip[] }>);
 export const replaceSource = (pid: number, cid: number, sourceId: number) =>
-  fetch(`/api/projects/${pid}/clips/${cid}/replace`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source_id: sourceId }) }).then(j<any>);
+  fetch(`/api/projects/${pid}/clips/${cid}/replace`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source_id: sourceId }) }).then(j<{ clips: Clip[] }>);
 export const setSpeed = (pid: number, cid: number, speed: number) =>
   fetch(`/api/projects/${pid}/clips/${cid}/speed`, { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ speed }) }).then(j<{ clips: Clip[] }>);
 export const setVolume = (pid: number, cid: number, volume: number, muted: boolean) =>
@@ -128,13 +128,13 @@ export const batchDeleteClips = (pid: number, ids: number[]) =>
 export const getProject = (pid: number) =>
   fetch(`/api/projects/${pid}`).then(j<Project>);
 export const renameProject = (pid: number, name: string) =>
-  fetch(`/api/projects/${pid}/rename`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }).then(j<any>);
+  fetch(`/api/projects/${pid}/rename`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }).then(j<{ ok: boolean }>);
 export const duplicateProject = (pid: number) =>
   fetch(`/api/projects/${pid}/duplicate`, { method: "POST" }).then(j<Project>);
 export const deleteProject = (pid: number) =>
-  fetch(`/api/projects/${pid}`, { method: "DELETE" }).then(j<any>);
+  fetch(`/api/projects/${pid}`, { method: "DELETE" }).then(j<{ ok: boolean }>);
 export const renameExport = (eid: number, name: string) =>
-  fetch(`/api/exports/${eid}/rename`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }).then(j<any>);
+  fetch(`/api/exports/${eid}/rename`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }).then(j<{ file: string }>);
 
 // 冻结帧：在指定帧处插入冻结帧片段，返回更新后的 clips
 export const freezeClip = (pid: number, cid: number, frame: number) =>
@@ -158,15 +158,22 @@ export const listKeyframes = (pid: number, cid: number) =>
 export const addKeyframe = (pid: number, cid: number, property: string, time_sec: number, value: number, easing: string = "linear") =>
   post(`/api/projects/${pid}/clips/${cid}/keyframes`, { property, time_sec, value, easing }).then(j<Keyframe>);
 export const updateKeyframe = (pid: number, kid: number, value: number, easing?: string) =>
-  fetch(`/api/projects/${pid}/keyframes/${kid}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(easing !== undefined ? { value, easing } : { value }) }).then(j<any>);
+  fetch(`/api/projects/${pid}/keyframes/${kid}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(easing !== undefined ? { value, easing } : { value }) }).then(j<{ ok: boolean }>);
 export const deleteKeyframe = (pid: number, kid: number) =>
   fetch(`/api/projects/${pid}/keyframes/${kid}`, { method: "DELETE" }).then(j<{ ok: boolean }>);
 
-export const health = () => fetch("/health").then(j<{ ok: boolean }>).catch(() => ({ ok: false }));
-export const listMissing = (pid: number) => fetch(`/api/projects/${pid}/missing`).then(j<{ missing: any[] }>).then((r) => r.missing ?? []);
-export const getStorage = (pid?: number) => fetch(`/storage${pid ? `?project_id=${pid}` : ""}`).then(j<{ free_ratio: number; low: boolean; orphans?: any[] }>);
+// 缺失素材条目
+export interface MissingItem { source_id: number; path: string; }
+// 孤儿文件条目
+export interface OrphanItem { path: string; size: number; }
+// 导出进度消息
+export interface ProgressMsg { type: string; pct?: number; msg?: string; }
 
-export function connectProgress(pid: number, onMsg: (m: any) => void): () => void {
+export const health = () => fetch("/health").then(j<{ ok: boolean }>).catch(() => ({ ok: false }));
+export const listMissing = (pid: number) => fetch(`/api/projects/${pid}/missing`).then(j<{ missing: MissingItem[] }>).then((r) => r.missing ?? []);
+export const getStorage = (pid?: number) => fetch(`/storage${pid ? `?project_id=${pid}` : ""}`).then(j<{ free_ratio: number; low: boolean; orphans?: OrphanItem[] }>);
+
+export function connectProgress(pid: number, onMsg: (m: ProgressMsg) => void): () => void {
   let ws: WebSocket | null = null;
   let closed = false;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;

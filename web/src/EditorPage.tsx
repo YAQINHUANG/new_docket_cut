@@ -108,7 +108,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // 允许 scrollSec 负到 -centerOffsetSec(让播放头贴到 sec0)，但不更左(否则中线落到 sec<0)(issue1)
   const clampScrollSec = (s: number) => Math.max(-centerOffsetSec, s);
   const currentClip = clipAtSec(clips, sources, centerSec);
-  const currentGroupId = (currentClip as any)?.group_id ?? 0;
+  const currentGroupId = currentClip?.group_id ?? 0;
   // 时间线/预览使用源真实 fps(四舍五入)，优先 clip.frame_fps(relink 安全)，回退 source.fps/30。
   const currentFps = currentClip ? fpsOfClip(currentClip, sources) : 30;
   // 当前片段在源内的真实帧（播放头读数显示，贴合按真实帧编辑）
@@ -234,16 +234,15 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // 切换片段时从片段同步 transform 到本地状态
   useEffect(() => {
     if (currentClip) {
-      const c = currentClip as any;
       setTransformState({
-        tx: c.tx ?? 0,
-        ty: c.ty ?? 0,
-        scale: c.scale ?? 1,
-        rotation: c.rotation ?? 0,
-        flip_h: !!c.flip_h,
-        flip_v: !!c.flip_v,
+        tx: currentClip.tx ?? 0,
+        ty: currentClip.ty ?? 0,
+        scale: currentClip.scale ?? 1,
+        rotation: currentClip.rotation ?? 0,
+        flip_h: !!currentClip.flip_h,
+        flip_v: !!currentClip.flip_v,
       });
-      setFitMode(c.fit_mode ?? "custom");
+      setFitMode(currentClip.fit_mode ?? "custom");
       loadedClipId.current = currentClip.id;
     }
   }, [currentClip?.id, transformVersion]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -251,20 +250,19 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // 切换片段时同步 speed/volume/muted/reverse/color/fade 到本地状态（transformVersion 覆盖 undo/redo 场景）
   useEffect(() => {
     if (currentClip) {
-      const c = currentClip as any;
       setSpeedState(currentClip.speed ?? 1);
       setVolumeState(currentClip.volume ?? 1.0);
       setMutedState(currentClip.muted ?? false);
       setReverseState(currentClip.reverse ?? false);
       setColorState({
-        brightness: c.brightness ?? 0,
-        contrast: c.contrast ?? 1,
-        saturation: c.saturation ?? 1,
-        temperature: c.temperature ?? 0,
-        tint: c.tint ?? 0,
+        brightness: currentClip.brightness ?? 0,
+        contrast: currentClip.contrast ?? 1,
+        saturation: currentClip.saturation ?? 1,
+        temperature: currentClip.temperature ?? 0,
+        tint: currentClip.tint ?? 0,
       });
-      setFadeInSec(c.fade_in_sec ?? 0);
-      setFadeOutSec(c.fade_out_sec ?? 0);
+      setFadeInSec(currentClip.fade_in_sec ?? 0);
+      setFadeOutSec(currentClip.fade_out_sec ?? 0);
     }
   }, [currentClip?.id, transformVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -720,7 +718,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   return (
     <div className="phone">
       <div className="row"><button onClick={onBack}>{"←"} 项目</button><h3>编辑器</h3></div>
-      <OfflineBanner online={online} onReadonly={(r) => setOnline(!r)} />
+      <OfflineBanner online={online} />
       <StatusToasts sources={sources} storageLow={storageLow} onRetry={() => refresh()} />
 
       {/* PreviewPlayer with transform */}
@@ -859,6 +857,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         }}
         onSave={async () => {
           if (!currentClip) return;
+          // 清除防抖待保存，避免 onBlur 立即保存与 800ms 防抖重复触发(F10)
+          pendingRef.current = null;
           try {
             await apiSetTransform(projectId, currentClip.id, { ...transform, fit_mode: fitMode });
             setCanUndo(true);

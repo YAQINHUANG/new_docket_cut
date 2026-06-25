@@ -236,7 +236,17 @@ func Open(path string) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
+// allowedEnsureTables 是 ensureColumn 允许操作的表名白名单。
+// ensureColumn 仅在 Open 中以硬编码表名调用，白名单防止任何外部输入混入 SQL 拼接 (B16)。
+var allowedEnsureTables = map[string]bool{"sources": true, "clips": true, "projects": true}
+
+// ensureColumn 检查表是否存在指定列，不存在则添加。
+// 安全说明：SQLite 的 PRAGMA/ALTER TABLE 不支持参数占位符，故 table/col/decl 通过字符串拼接；
+// 但三者均为 Open 中硬编码常量（不接收外部输入），并经 allowedEnsureTables 白名单二次校验，无注入风险 (B16)。
 func (s *Store) ensureColumn(table, col, decl string) {
+	if !allowedEnsureTables[table] {
+		return
+	}
 	rows, err := s.db.Query("PRAGMA table_info(" + table + ")")
 	if err != nil {
 		return

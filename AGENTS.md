@@ -18,6 +18,7 @@
 - V13 (2026-06-25): 切片21全量审核：后端11包+前端24组件代码审核，发现后端5高危/6中危/7低危、前端1高危/5中危/7低危（详见 docs/review-slice21-full-audit.md）；Docker API 冒烟全通过(健康/登录/项目/素材/片段/存储/导出/undo)；Go 单测+前端154测试+tsc+build 全通过；Ollama qwen3-vl:4b 多模态评估(加载后2.5s/40tokens，24tps，可做轻量任务，复杂AI建议云端)；同步 CLAUDE.md 至 AGENTS.md V12。
 - V14 (2026-06-25): 切片22 P0高危修复：F1 调速播放头推进量补偿(intervalMs/1000*speed)；B3/B4 Undo/Redo+restoreProject 全事务化(ReplaceClipsTx/restoreProjectTx+包装)；B5 split/duplicate 关键帧操作错误检查；B2 重命名导出同时重命名磁盘文件(os.Rename+路径穿越校验)；B1 复制项目含 clips+markers+keyframes(DuplicateProjectData+ID映射)；F2 frame_fps 推广至 EditorPage/PreviewPlayer/Timeline(导出 fpsOfClip)；顺手修复 splitHandler ListClips error 忽略。Go11包+前端157测试通过，subagent 审核无回归。
 - V15 (2026-06-25): 切片23 P1中危修复：B6 CopyKeyframes 事务化；B7 优雅关闭顺序(importQueue先于st.Close)；B8 WS OriginPatterns替换InsecureSkipVerify；B9 删除项目时清理frames缓存；B10 导出Probe每片段独立10s超时；B11 easing单独更新(GetKeyframe读现值)；B15 importBatch去重(QuickHash+FindSourceByHash)；F3 refresh try/catch；F4 关键帧加载竞态(kfReqId ref)；F5 pasteClip类型化(j()容错+try/catch)；F6 handleMuteToggle失败回滚。Go11包+前端157测试通过，subagent 审核无回归。
+- V16 (2026-06-25): 切片24 P2低危修复：B12 rand.Read错误检查(panic)；B13 确认Phase1已修复(Undo全链路error检查)；B14 hash.Seek错误检查；B16 ensureColumn白名单校验(sources/clips/projects)；B17 导出归属校验(exportBelongsToUser)；B18 source归属校验(frameHandler/stripHandler/waveformHandler校验ProjectID)；F8 OfflineBanner移除onReadonly死逻辑；F9 EditorPage移除3处as any；F10 onBlur清除pendingRef避免双保存；F11 api.ts j泛型化+消除3处any(MissingItem/OrphanItem/ProgressMsg)；F12 Timeline mountedRef防卸载setState；F13 SourceBrowser browse添加catch。Go11包+前端157测试通过，subagent 审核无回归。审核修复全部完成(P0 6项+P1 11项+P2 12项=29项)。
 
 ## 概述
 Go (Gin) + React (Vite/TS) 视频编辑器，SQLite 存储，FFmpeg 媒体处理，Docker 部署。
@@ -86,7 +87,8 @@ P1 第五批：关键帧动画(keyframes 表+CRUD API+Timeline 菱形标记按�
 - **[已解决] 混合 fps 时间线宽度**：时间线已改为按「秒」排布（分支 feature/timeline-time-based）：`timelineMath` 提供 `clipDurSec/clipStartsSec/clipAtSec/...`，`Timeline`/`EditorPage`/`PreviewPlayer` 用 `pxPerSecond/scrollSec/centerSec`，各片段宽度与时长成正比、刻度尺显示时间、播放头读数显示当前片段真实帧。
 - **[已修复] 切片21全量审核发现 P0 项**：F1 调速播放头同步、B3/B4 Undo/Redo 事务化、B5 split/duplicate 关键帧错误检查、B2 重命名导出文件、B1 复制项目数据、F2 frame_fps 推广，详见 V14 修订记录和 `docs/superpowers/plans/2026-06-25-audit-fixes-phase5-p0.md`。
 - **[已修复] 切片21全量审核发现 P1 中危项**：B6(CopyKeyframes事务)、B7(优雅关闭顺序)、B8(WS Origin)、B9(帧缓存清理)、B10(Probe独立超时)、B11(easing单独更新)、B15(importBatch去重)、F3(refresh catch)、F4(关键帧竞态)、F5(pasteClip类型化)、F6(静音回滚)，详见 V15 修订记录。
-- **[待修复] 切片21全量审核 P2 低危项**：B12(rand.Read错误检查)、B13(Undo错误忽略)、B14(hash.Seek错误)、B16(ensureColumn SQL拼接)、B17/B18(归属校验)、F7(Timeline fpsOf已随F2修复)、F8(OfflineBanner死逻辑)、F9(as any)、F10(ParamPanel onBlur双保存)、F11(api.ts j<any>)、F12(Image onload卸载)、F13(SourceBrowser browse无catch)。
+- **[已修复] 切片21全量审核发现 P2 低危项**：B12(rand.Read panic)、B14(hash.Seek错误检查)、B16(ensureColumn白名单)、B17(导出归属校验)、B18(source归属校验)、F8(OfflineBanner死逻辑移除)、F9(as any移除)、F10(onBlur双保存修复)、F11(j泛型化+any消除)、F12(Image onload卸载保护)、F13(SourceBrowser catch)，详见 V16 修订记录。B13 确认 Phase1 已修复。
+- **审核修复全部完成**：切片21全量审核发现的 29 项问题(P0 6项+P1 11项+P2 12项)已全部修复并通过 subagent 审核。
 
 ## 验证方式
 - 真机目视：手机浏览器访问上述地址，admin/admin 登录。

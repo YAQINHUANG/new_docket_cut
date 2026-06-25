@@ -15,7 +15,7 @@ export function SourceBrowser({ basePath, onImport, projectId, onUploadComplete 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    browse(currentPath).then(setEntries);
+    browse(currentPath).then(setEntries).catch(() => {});
   }, [currentPath]);
 
   function toggle(p: string) {

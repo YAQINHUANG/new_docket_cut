@@ -270,8 +270,8 @@ func (s *server) renameExportHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid name"})
 		return
 	}
-	rec, err := s.d.Store.GetExport(eid)
-	if err != nil || rec == nil {
+	rec, ok := s.exportBelongsToUser(eid)
+	if !ok {
 		c.JSON(404, gin.H{"error": "export not found"})
 		return
 	}
@@ -788,11 +788,34 @@ func (s *server) removeExportFile(file string) {
 	os.Remove(filepath.Join(s.d.DataDir, rel))
 }
 
+// exportBelongsToUser 校验 export 是否属于当前用户的某个项目。
+// 当前为单用户系统，所有项目均属于唯一登录用户；此校验确保 export 的 project_id 有效，
+// 并为未来多用户场景预留归属校验入口 (B17)。
+func (s *server) exportBelongsToUser(eid int64) (*store.Export, bool) {
+	e, err := s.d.Store.GetExport(eid)
+	if err != nil || e == nil {
+		return nil, false
+	}
+	projs, err := s.d.Store.ListProjects()
+	if err != nil {
+		return nil, false
+	}
+	for _, p := range projs {
+		if p.ID == e.ProjectID {
+			return e, true
+		}
+	}
+	return nil, false
+}
+
 func (s *server) deleteExportHandler(c *gin.Context) {
 	eid := pathIDFromParam(c, "eid")
-	if e, _ := s.d.Store.GetExport(eid); e != nil {
-		s.removeExportFile(e.File)
+	e, ok := s.exportBelongsToUser(eid)
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "export not found"})
+		return
 	}
+	s.removeExportFile(e.File)
 	if err := s.d.Store.DeleteExport(eid); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -899,6 +922,7 @@ func (s *server) browseHandler(c *gin.Context) {
 }
 
 func (s *server) frameHandler(c *gin.Context) {
+	pid := pathID(c)
 	sid := pathIDFromParam(c, "sid")
 	secStr := c.Query("sec")
 	if secStr == "" {
@@ -907,7 +931,12 @@ func (s *server) frameHandler(c *gin.Context) {
 	}
 	sec, _ := strconv.ParseFloat(secStr, 64)
 	src, err := s.d.Store.GetSource(sid)
-	if err != nil || src.Status != "ready" || src.ProxyPath == "" {
+	// 校验 source 存在且属于当前项目，防止跨项目越权访问 (B18)
+	if err != nil || src == nil || src.ProjectID != pid {
+		c.JSON(http.StatusNotFound, gin.H{"error": "source not found"})
+		return
+	}
+	if src.Status != "ready" || src.ProxyPath == "" {
 		c.JSON(http.StatusNotFound, gin.H{"error": "source not ready"})
 		return
 	}
@@ -926,10 +955,12 @@ func (s *server) frameHandler(c *gin.Context) {
 }
 
 func (s *server) stripHandler(c *gin.Context) {
+	pid := pathID(c)
 	sid := pathIDFromParam(c, "sid")
 	n := strings.TrimPrefix(c.Param("n"), "/") // *n 通配带前导斜杠
 	src, _ := s.d.Store.GetSource(sid)
-	if src == nil || src.StripDir == "" {
+	// 校验 source 存在且属于当前项目，防止跨项目越权访问 (B18)
+	if src == nil || src.ProjectID != pid || src.StripDir == "" {
 		c.JSON(http.StatusNotFound, gin.H{"error": "strips not available"})
 		return
 	}
@@ -940,9 +971,11 @@ func (s *server) stripHandler(c *gin.Context) {
 // waveformHandler 返回源音频波形 JSON 数据 (L-19)。
 // 无波形文件时返回空数组，前端据此判断是否显示波形。
 func (s *server) waveformHandler(c *gin.Context) {
+	pid := pathID(c)
 	sid := pathIDFromParam(c, "sid")
 	src, err := s.d.Store.GetSource(sid)
-	if err != nil || src.WaveformPath == "" {
+	// 校验 source 存在且属于当前项目，防止跨项目越权访问 (B18)
+	if err != nil || src == nil || src.ProjectID != pid || src.WaveformPath == "" {
 		c.JSON(200, gin.H{"data": []float32{}, "buckets": 0})
 		return
 	}

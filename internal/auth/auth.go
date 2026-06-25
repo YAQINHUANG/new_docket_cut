@@ -3,6 +3,7 @@ package auth
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"sync"
 
 	"golang.org/x/crypto/bcrypt"
@@ -28,7 +29,10 @@ func (a *Auth) Check(user, password string) bool {
 
 func (a *Auth) NewSession() string {
 	b := make([]byte, 24)
-	rand.Read(b)
+	if _, err := rand.Read(b); err != nil {
+		// rand.Read 失败极罕见（系统熵池枯竭）；失败时 panic，避免生成可预测的全零 token
+		panic(fmt.Sprintf("auth: rand.Read failed: %v", err))
+	}
 	tok := hex.EncodeToString(b)
 	a.mu.Lock()
 	a.sess[tok] = struct{}{}
