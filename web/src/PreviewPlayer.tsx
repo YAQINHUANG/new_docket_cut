@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import type { Clip, Source } from "./api";
 import type { Transform } from "./transform";
-import { previewTransform, applyPan, applyScale } from "./transform";
+import { previewTransform, applyPan, applyScale, colorFilter } from "./transform";
 import { clipAtSec, totalSec, clipStartsSec, rulerLabelSec } from "./timelineMath";
 
 const GEAR_STEPS = [1, 5, 10, 30, 60];
@@ -20,6 +20,11 @@ export function PreviewPlayer({
   onTransformChange,
   speed = 1,
   onSpeedChange,
+  brightness = 0,
+  contrast = 1,
+  saturation = 1,
+  temperature = 0,
+  tint = 0,
 }: {
   clips: Clip[];
   sources: Source[];
@@ -34,8 +39,14 @@ export function PreviewPlayer({
   onTransformChange?: (t: Transform) => void;
   speed?: number;
   onSpeedChange?: (s: number) => void;
+  brightness?: number;
+  contrast?: number;
+  saturation?: number;
+  temperature?: number;
+  tint?: number;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const bgVideoRef = useRef<HTMLVideoElement>(null); // 模糊背景层视频
   const containerRef = useRef<HTMLDivElement>(null);
   const [gear, setGear] = useState(1);
   const secRef = useRef(currentSec);
@@ -79,10 +90,15 @@ export function PreviewPlayer({
   // 拖动定位时（未播放）把代理视频 seek 到中线所在帧，让预览实时显示当前画面
   useEffect(() => {
     const v = videoRef.current;
+    const bg = bgVideoRef.current;
     if (!v || !clip || playing) return;
     const t = srcSec;
     if (Number.isFinite(t) && Math.abs(v.currentTime - t) > 0.04) {
       try { v.currentTime = t; } catch { /* jsdom/no-op */ }
+    }
+    // 模糊背景层同步 seek
+    if (bg && Number.isFinite(t) && Math.abs(bg.currentTime - t) > 0.04) {
+      try { bg.currentTime = t; } catch { /* no-op */ }
     }
   }, [srcSec, clip?.id, playing]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -90,11 +106,18 @@ export function PreviewPlayer({
   // 修复排序后播放到换源片段画面冻住（bug2）：换 src 后浏览器会暂停，需重新 seek + play。
   useEffect(() => {
     const v = videoRef.current;
+    const bg = bgVideoRef.current;
     if (!v || !clip) return;
     const seekResume = () => {
       const t = srcSec;
-      if (Number.isFinite(t)) { try { v.currentTime = t; } catch { /* no-op */ } }
-      if (playing) v.play().catch(() => {});
+      if (Number.isFinite(t)) {
+        try { v.currentTime = t; } catch { /* no-op */ }
+        if (bg) try { bg.currentTime = t; } catch { /* no-op */ }
+      }
+      if (playing) {
+        v.play().catch(() => {});
+        if (bg) bg.play().catch(() => {});
+      }
     };
     if (v.readyState >= 1) {
       seekResume();
@@ -123,18 +146,23 @@ export function PreviewPlayer({
   // Sync video element play/pause with playing prop
   useEffect(() => {
     const video = videoRef.current;
+    const bg = bgVideoRef.current;
     if (!video) return;
     if (playing) {
       video.play().catch(() => {});
+      if (bg) bg.play().catch(() => {});
     } else {
       video.pause();
+      if (bg) bg.pause();
     }
   }, [playing]);
 
   // 调速：视频 playbackRate 同步 speed 状态
   useEffect(() => {
     const v = videoRef.current;
+    const bg = bgVideoRef.current;
     if (v) v.playbackRate = speed;
+    if (bg) bg.playbackRate = speed;
   }, [speed]);
 
   const handlePlayPause = useCallback(() => {
@@ -232,6 +260,26 @@ export function PreviewPlayer({
         touchAction: "none",
       }}
     >
+      {/* 模糊背景层：fitMode==="blur" 时铺满容器，提供模糊背景填充(L-09) */}
+      {source && fitMode === "blur" && (
+        <video
+          ref={bgVideoRef}
+          src={`/files/proxy/${source.id}.mp4`}
+          playsInline
+          muted
+          preload="auto"
+          style={{
+            position: "absolute",
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            filter: "blur(20px)",
+            transform: "scale(1.1)",
+            zIndex: 0,
+            pointerEvents: "none",
+          }}
+        />
+      )}
       {source && (
         <video
           ref={videoRef}
@@ -240,10 +288,13 @@ export function PreviewPlayer({
           muted
           preload="auto"
           style={{
+            position: "relative",
             width: "100%",
             height: "100%",
             objectFit: "none",
             transform: previewTransform(transform, srcW, srcH, containerW, containerH, fitMode),
+            filter: colorFilter(brightness, contrast, saturation, temperature, tint),
+            zIndex: 1,
           }}
         />
       )}
@@ -260,6 +311,7 @@ export function PreviewPlayer({
           color: "#fff",
           fontSize: 14,
           fontFamily: "monospace",
+          zIndex: 2,
         }}
       >
         {rulerLabelSec(currentSec)} (#{srcFrame}) / {rulerLabelSec(total)}
@@ -278,6 +330,7 @@ export function PreviewPlayer({
           gap: 8,
           alignItems: "center",
           justifyContent: "center",
+          zIndex: 2,
         }}
       >
         <button aria-label="Step backward" onClick={() => handleStep(-1)}>

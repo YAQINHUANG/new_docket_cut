@@ -27,7 +27,39 @@ export function fitScale(
 ): number {
   const sx = outW / srcW;
   const sy = outH / srcH;
-  return mode === "cover" ? Math.max(sx, sy) : Math.min(sx, sy);
+  // "blur" 模式前景使用 contain 缩放（背景另铺模糊层），与 contain 一致
+  if (mode === "cover") return Math.max(sx, sy);
+  return Math.min(sx, sy); // contain / blur / custom 均使用 contain 缩放
+}
+
+// 调色 CSS filter 字符串：亮度/对比度/饱和度 + 色温(sepia+hue)/色调(hue)。
+// 全默认时返回 "none"，避免无谓的滤镜叠加影响预览性能。
+export function colorFilter(
+  brightness = 0,
+  contrast = 1,
+  saturation = 1,
+  temperature = 0,
+  tint = 0,
+): string {
+  if (brightness === 0 && contrast === 1 && saturation === 1 && temperature === 0 && tint === 0) {
+    return "none";
+  }
+  const parts: string[] = [];
+  parts.push(`brightness(${1 + brightness})`);
+  parts.push(`contrast(${contrast})`);
+  parts.push(`saturate(${saturation})`);
+  // 色温：正值偏暖(sepia + 负 hue)，负值偏冷(正 hue)
+  if (temperature > 0) {
+    parts.push(`sepia(${temperature})`);
+    parts.push(`hue-rotate(${-temperature * 20}deg)`);
+  } else if (temperature < 0) {
+    parts.push(`hue-rotate(${-temperature * 20}deg)`);
+  }
+  // 色调：正值/负值对应不同色偏
+  if (tint !== 0) {
+    parts.push(`hue-rotate(${tint * 30}deg)`);
+  }
+  return parts.join(" ");
 }
 
 // 预览变换：使用与导出完全相同的算法(fitScale → scale → 居中+偏移)，去掉 object-fit: contain，

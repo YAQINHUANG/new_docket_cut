@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { previewTransform, timecode, fitScale, applyPan, applyScale } from "./transform";
+import { previewTransform, timecode, fitScale, applyPan, applyScale, colorFilter } from "./transform";
 
 describe("transform", () => {
   it("timecode floors seconds", () => {
@@ -33,5 +33,41 @@ describe("transform", () => {
     expect(applyScale(t, 2, 1.5).scale).toBeCloseTo(3);
     expect(applyScale(t, 2, 100, 0.1, 10).scale).toBe(10); // 上限
     expect(applyScale(t, 2, 0.001, 0.1, 10).scale).toBe(0.1); // 下限
+  });
+});
+
+describe("colorFilter", () => {
+  it("全默认值返回 none", () => {
+    expect(colorFilter()).toBe("none");
+    expect(colorFilter(0, 1, 1, 0, 0)).toBe("none");
+  });
+  it("亮度变化生成 brightness 滤镜", () => {
+    const f = colorFilter(0.5);
+    expect(f).toContain("brightness(1.5)");
+    expect(f).not.toBe("none");
+  });
+  it("对比度/饱和度变化生成对应滤镜", () => {
+    const f = colorFilter(0, 1.5, 2);
+    expect(f).toContain("contrast(1.5)");
+    expect(f).toContain("saturate(2)");
+  });
+  it("正色温生成 sepia + 负 hue-rotate", () => {
+    const f = colorFilter(0, 1, 1, 0.5, 0);
+    expect(f).toContain("sepia(0.5)");
+    expect(f).toContain("hue-rotate(-10deg)");
+  });
+  it("负色温生成正 hue-rotate（偏冷）", () => {
+    const f = colorFilter(0, 1, 1, -0.5, 0);
+    expect(f).toContain("hue-rotate(10deg)");
+    expect(f).not.toContain("sepia");
+  });
+  it("色调变化生成 hue-rotate", () => {
+    const f = colorFilter(0, 1, 1, 0, 0.5);
+    expect(f).toContain("hue-rotate(15deg)");
+  });
+  it("blur 模式 fitScale 与 contain 一致", () => {
+    expect(fitScale(1920, 1080, 1080, 1920, "blur")).toBeCloseTo(
+      fitScale(1920, 1080, 1080, 1920, "contain"),
+    );
   });
 });

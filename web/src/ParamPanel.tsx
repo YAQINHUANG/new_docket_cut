@@ -17,6 +17,15 @@ interface ParamPanelProps {
   muted?: boolean;
   onVolumeChange?: (v: number) => void;
   onMuteToggle?: () => void;
+  brightness?: number;
+  contrast?: number;
+  saturation?: number;
+  temperature?: number;
+  tint?: number;
+  onColorChange?: (field: string, value: number) => void;
+  fadeInSec?: number;
+  fadeOutSec?: number;
+  onFadeChange?: (field: "fade_in_sec" | "fade_out_sec", value: number) => void;
 }
 
 const btnStyle: React.CSSProperties = {
@@ -59,6 +68,15 @@ export function ParamPanel({
   muted = false,
   onVolumeChange,
   onMuteToggle,
+  brightness = 0,
+  contrast = 1,
+  saturation = 1,
+  temperature = 0,
+  tint = 0,
+  onColorChange,
+  fadeInSec = 0,
+  fadeOutSec = 0,
+  onFadeChange,
 }: ParamPanelProps) {
   const handleNumChange =
     (field: keyof Transform) => (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -73,6 +91,33 @@ export function ParamPanel({
         onFitModeChange("custom");
       }
     };
+
+  // 调色滑块配置：字段/标签/范围/步长/默认值
+  const colorConfigs: {
+    field: "brightness" | "contrast" | "saturation" | "temperature" | "tint";
+    label: string;
+    min: number;
+    max: number;
+    step: number;
+    def: number;
+  }[] = [
+    { field: "brightness", label: "亮度", min: -1, max: 1, step: 0.05, def: 0 },
+    { field: "contrast", label: "对比度", min: 0, max: 2, step: 0.05, def: 1 },
+    { field: "saturation", label: "饱和度", min: 0, max: 3, step: 0.05, def: 1 },
+    { field: "temperature", label: "色温", min: -1, max: 1, step: 0.05, def: 0 },
+    { field: "tint", label: "色调", min: -1, max: 1, step: 0.05, def: 0 },
+  ];
+
+  const colorValues: Record<string, number> = { brightness, contrast, saturation, temperature, tint };
+
+  // 调色值显示格式：色温/色调用带符号整数，其余用百分比
+  const fmtColor = (field: string, val: number) => {
+    const pct = Math.round(val * 100);
+    if (field === "temperature" || field === "tint") {
+      return `${pct > 0 ? "+" : ""}${pct}`;
+    }
+    return `${pct}%`;
+  };
 
   return (
     <div
@@ -200,6 +245,40 @@ export function ParamPanel({
         >
           Custom
         </button>
+        <button
+          style={!hasClip ? { ...btnStyle, opacity: 0.4, cursor: "default" } : btnStyle}
+          disabled={!hasClip}
+          onClick={() => onFitModeChange("blur")}
+        >
+          Blur
+        </button>
+      </div>
+
+      {/* Row 3.5: 调色（亮度/对比度/饱和度/色温/色调）*/}
+      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        {colorConfigs.map((cfg) => {
+          const val = colorValues[cfg.field] ?? cfg.def;
+          return (
+            <div key={cfg.field} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <label style={{ ...labelStyle, minWidth: 48 }}>{cfg.label}</label>
+              <input
+                type="range"
+                min={cfg.min}
+                max={cfg.max}
+                step={cfg.step}
+                value={val}
+                onChange={(e) => onColorChange?.(cfg.field, Number(e.target.value))}
+                onDoubleClick={() => onColorChange?.(cfg.field, cfg.def)}
+                disabled={!hasClip}
+                style={{ flex: 1, accentColor: "#0a84ff" }}
+                aria-label={cfg.label}
+              />
+              <span style={{ fontSize: 12, color: "#aaa", minWidth: 44, textAlign: "right" }}>
+                {fmtColor(cfg.field, val)}
+              </span>
+            </div>
+          );
+        })}
       </div>
 
       {/* Row 3.5: 音量控制 */}
@@ -227,6 +306,46 @@ export function ParamPanel({
         >
           {muted ? "🔇" : "🔊"}
         </button>
+      </div>
+
+      {/* Row 3.6: 淡入淡出(L-10) */}
+      <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+        <label style={labelStyle}>
+          淡入
+          <input
+            type="number"
+            min={0}
+            max={10}
+            step={0.1}
+            value={fadeInSec}
+            onChange={(e) => {
+              const v = parseFloat(e.target.value);
+              if (!isNaN(v)) onFadeChange?.("fade_in_sec", v);
+            }}
+            disabled={!hasClip}
+            style={{ ...inputStyle, marginLeft: 4 }}
+            aria-label="淡入(秒)"
+          />
+          s
+        </label>
+        <label style={labelStyle}>
+          淡出
+          <input
+            type="number"
+            min={0}
+            max={10}
+            step={0.1}
+            value={fadeOutSec}
+            onChange={(e) => {
+              const v = parseFloat(e.target.value);
+              if (!isNaN(v)) onFadeChange?.("fade_out_sec", v);
+            }}
+            disabled={!hasClip}
+            style={{ ...inputStyle, marginLeft: 4 }}
+            aria-label="淡出(秒)"
+          />
+          s
+        </label>
       </div>
 
       {/* Row 4: Actions */}

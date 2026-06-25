@@ -196,4 +196,33 @@ describe("PreviewPlayer", () => {
     fireEvent.pointerUp(preview, { pointerId: 1, clientX: 100, clientY: 100 });
     fireEvent.pointerUp(preview, { pointerId: 2, clientX: 300, clientY: 100 });
   });
+
+  it("blur 模式渲染模糊背景视频层(L-09)", () => {
+    const { container } = render(
+      <PreviewPlayer {...baseProps} fitMode="blur" />,
+    );
+    const videos = container.querySelectorAll("video");
+    expect(videos.length).toBe(2); // 背景模糊层 + 前景层
+    // 背景层应有 blur 滤镜
+    const bgVideo = videos[0];
+    expect(bgVideo.style.filter).toContain("blur(20px)");
+    expect(bgVideo.style.objectFit).toBe("cover");
+  });
+
+  it("非 blur 模式不渲染背景视频层", () => {
+    const { container } = render(
+      <PreviewPlayer {...baseProps} fitMode="contain" />,
+    );
+    const videos = container.querySelectorAll("video");
+    expect(videos.length).toBe(1);
+  });
+
+  it("调色 props 应用到前景视频的 filter 样式(L-02)", () => {
+    const { container } = render(
+      <PreviewPlayer {...baseProps} brightness={0.5} contrast={1.5} />,
+    );
+    const video = container.querySelector("video") as HTMLVideoElement;
+    expect(video.style.filter).toContain("brightness(1.5)");
+    expect(video.style.filter).toContain("contrast(1.5)");
+  });
 });

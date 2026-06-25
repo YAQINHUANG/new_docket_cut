@@ -220,4 +220,75 @@ describe("ParamPanel", () => {
     const slider = screen.getByLabelText("音量") as HTMLInputElement;
     expect(slider.disabled).toBe(true);
   });
+
+  it("renders Blur fit mode button", () => {
+    render(<ParamPanel {...baseProps} />);
+    expect(screen.getByText("Blur")).toBeInTheDocument();
+  });
+
+  it("Blur button calls onFitModeChange('blur')", () => {
+    const onFitModeChange = vi.fn();
+    render(<ParamPanel {...baseProps} onFitModeChange={onFitModeChange} />);
+    fireEvent.click(screen.getByText("Blur"));
+    expect(onFitModeChange).toHaveBeenCalledWith("blur");
+  });
+
+  it("Blur button is disabled when no clip", () => {
+    render(<ParamPanel {...baseProps} hasClip={false} />);
+    expect(screen.getByText("Blur")).toBeDisabled();
+  });
+
+  it("renders 5 color grading sliders", () => {
+    render(<ParamPanel {...baseProps} />);
+    expect(screen.getByLabelText("亮度")).toBeInTheDocument();
+    expect(screen.getByLabelText("对比度")).toBeInTheDocument();
+    expect(screen.getByLabelText("饱和度")).toBeInTheDocument();
+    expect(screen.getByLabelText("色温")).toBeInTheDocument();
+    expect(screen.getByLabelText("色调")).toBeInTheDocument();
+  });
+
+  it("changing brightness slider calls onColorChange", () => {
+    const onColorChange = vi.fn();
+    render(<ParamPanel {...baseProps} brightness={0} onColorChange={onColorChange} />);
+    fireEvent.change(screen.getByLabelText("亮度"), { target: { value: "0.5" } });
+    expect(onColorChange).toHaveBeenCalledWith("brightness", 0.5);
+  });
+
+  it("double-click brightness slider resets to default", () => {
+    const onColorChange = vi.fn();
+    render(<ParamPanel {...baseProps} brightness={0.5} onColorChange={onColorChange} />);
+    fireEvent.doubleClick(screen.getByLabelText("亮度"));
+    expect(onColorChange).toHaveBeenCalledWith("brightness", 0);
+  });
+
+  it("color sliders are disabled when no clip", () => {
+    render(<ParamPanel {...baseProps} hasClip={false} />);
+    expect((screen.getByLabelText("亮度") as HTMLInputElement).disabled).toBe(true);
+  });
+
+  it("renders fade in/out inputs", () => {
+    render(<ParamPanel {...baseProps} />);
+    expect(screen.getByLabelText("淡入(秒)")).toBeInTheDocument();
+    expect(screen.getByLabelText("淡出(秒)")).toBeInTheDocument();
+  });
+
+  it("changing fade in input calls onFadeChange", () => {
+    const onFadeChange = vi.fn();
+    render(<ParamPanel {...baseProps} fadeInSec={0} onFadeChange={onFadeChange} />);
+    fireEvent.change(screen.getByLabelText("淡入(秒)"), { target: { value: "1.5" } });
+    expect(onFadeChange).toHaveBeenCalledWith("fade_in_sec", 1.5);
+  });
+
+  it("changing fade out input calls onFadeChange", () => {
+    const onFadeChange = vi.fn();
+    render(<ParamPanel {...baseProps} fadeOutSec={0} onFadeChange={onFadeChange} />);
+    fireEvent.change(screen.getByLabelText("淡出(秒)"), { target: { value: "2" } });
+    expect(onFadeChange).toHaveBeenCalledWith("fade_out_sec", 2);
+  });
+
+  it("fade inputs are disabled when no clip", () => {
+    render(<ParamPanel {...baseProps} hasClip={false} />);
+    expect((screen.getByLabelText("淡入(秒)") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText("淡出(秒)") as HTMLInputElement).disabled).toBe(true);
+  });
 });

@@ -57,6 +57,23 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [muted, setMutedState] = useState(false);
   const volumeDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // 调色/淡入淡出状态（与当前片段绑定，切换片段时从 clip 加载）(L-02/L-10)
+  const [color, setColorState] = useState({ brightness: 0, contrast: 1, saturation: 1, temperature: 0, tint: 0 });
+  const [fadeInSec, setFadeInSec] = useState(0);
+  const [fadeOutSec, setFadeOutSec] = useState(0);
+  const colorDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // refs 用于防抖回调中读取最新值，避免闭包捕获陈旧值
+  const colorRef = useRef(color);
+  colorRef.current = color;
+  const fadeInRef = useRef(fadeInSec);
+  fadeInRef.current = fadeInSec;
+  const fadeOutRef = useRef(fadeOutSec);
+  fadeOutRef.current = fadeOutSec;
+  const transformRef = useRef(transform);
+  transformRef.current = transform;
+  const fitModeRef = useRef(fitMode);
+  fitModeRef.current = fitMode;
+
   // 多选模式 + 批量删除
   const [multiSelectMode, setMultiSelectMode] = useState(false);
   const [selectedClipIds, setSelectedClipIds] = useState<Set<number>>(new Set());
@@ -106,7 +123,31 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch { /* 下次保存重试 */ }
   }, [projectId]);
 
-  // 切换片段时，先 flush 上一个片段未保存的变换（bug6 关键：防抖未触发就切走会丢失）
+  // flush 调色/淡入淡出待保存数据（切换片段或卸载时调用）
+  const flushColor = useCallback(async (clipId: number) => {
+    if (colorDebounceRef.current) {
+      clearTimeout(colorDebounceRef.current);
+      colorDebounceRef.current = null;
+    } else {
+      return; // 无待保存的调色变更
+    }
+    try {
+      await apiSetTransform(projectId, clipId, {
+        ...transformRef.current,
+        fit_mode: fitModeRef.current,
+        brightness: colorRef.current.brightness,
+        contrast: colorRef.current.contrast,
+        saturation: colorRef.current.saturation,
+        temperature: colorRef.current.temperature,
+        tint: colorRef.current.tint,
+        fade_in_sec: fadeInRef.current,
+        fade_out_sec: fadeOutRef.current,
+      });
+      setCanUndo(true);
+    } catch { /* 下次保存重试 */ }
+  }, [projectId]);
+
+  // 切换片段时，先 flush 上一个片段未保存的变换和调色（bug6 关键：防抖未触发就切走会丢失）
   useEffect(() => {
     const cur = currentClip?.id ?? null;
     if (prevClipId.current !== null && prevClipId.current !== cur) {
@@ -115,9 +156,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         pendingRef.current = null;
         flushTransform(p);
       }
+      // flush 调色/淡入淡出
+      flushColor(prevClipId.current);
     }
     prevClipId.current = cur;
-  }, [currentClip?.id, flushTransform]);
+  }, [currentClip?.id, flushTransform, flushColor]);
 
   // 参数变化后防抖自动保存（仅当 transform 已对应当前片段时记录，避免切换瞬间污染下一个片段）
   useEffect(() => {
@@ -145,15 +188,36 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         // fire-and-forget：组件已卸载，无法 await
         apiSetTransform(projectId, p.clipId, { ...p.transform, fit_mode: p.fitMode }).catch(() => {});
       }
+      // flush 调色/淡入淡出（fire-and-forget）
+      const loadedId = loadedClipId.current;
+      if (loadedId != null && colorDebounceRef.current) {
+        clearTimeout(colorDebounceRef.current);
+        colorDebounceRef.current = null;
+        apiSetTransform(projectId, loadedId, {
+          ...transformRef.current,
+          fit_mode: fitModeRef.current,
+          brightness: colorRef.current.brightness,
+          contrast: colorRef.current.contrast,
+          saturation: colorRef.current.saturation,
+          temperature: colorRef.current.temperature,
+          tint: colorRef.current.tint,
+          fade_in_sec: fadeInRef.current,
+          fade_out_sec: fadeOutRef.current,
+        }).catch(() => {});
+      }
     };
   }, [projectId, flushTransform]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 组件卸载时清理音量防抖定时器，并 flush 未保存的音量变更
+  // 组件卸载时清理音量/调色防抖定时器，并 flush 未保存的变更
   useEffect(() => {
     return () => {
       if (volumeDebounceRef.current) {
         clearTimeout(volumeDebounceRef.current);
         volumeDebounceRef.current = null;
+      }
+      if (colorDebounceRef.current) {
+        clearTimeout(colorDebounceRef.current);
+        colorDebounceRef.current = null;
       }
     };
   }, []);
@@ -175,12 +239,22 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
   }, [currentClip?.id, transformVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 切换片段时同步 speed/volume/muted 到本地状态（transformVersion 覆盖 undo/redo 场景）
+  // 切换片段时同步 speed/volume/muted/color/fade 到本地状态（transformVersion 覆盖 undo/redo 场景）
   useEffect(() => {
     if (currentClip) {
+      const c = currentClip as any;
       setSpeedState(currentClip.speed ?? 1);
       setVolumeState(currentClip.volume ?? 1.0);
       setMutedState(currentClip.muted ?? false);
+      setColorState({
+        brightness: c.brightness ?? 0,
+        contrast: c.contrast ?? 1,
+        saturation: c.saturation ?? 1,
+        temperature: c.temperature ?? 0,
+        tint: c.tint ?? 0,
+      });
+      setFadeInSec(c.fade_in_sec ?? 0);
+      setFadeOutSec(c.fade_out_sec ?? 0);
     }
   }, [currentClip?.id, transformVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -429,6 +503,67 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
   }, [currentClip, projectId, muted, volume]);
 
+  // ---- 调色控制（防抖 500ms 持久化）(L-02) ----
+  const handleColorChange = useCallback((field: string, value: number) => {
+    if (!currentClip) return;
+    const clipId = currentClip.id;
+    setColorState((prev) => ({ ...prev, [field]: value }));
+    // 乐观更新本地 clips，避免切走再切回时从陈旧 clips 读回原始值
+    setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, [field]: value } : c));
+    if (colorDebounceRef.current) clearTimeout(colorDebounceRef.current);
+    colorDebounceRef.current = setTimeout(async () => {
+      colorDebounceRef.current = null;
+      try {
+        await apiSetTransform(projectId, clipId, {
+          ...transformRef.current,
+          fit_mode: fitModeRef.current,
+          brightness: colorRef.current.brightness,
+          contrast: colorRef.current.contrast,
+          saturation: colorRef.current.saturation,
+          temperature: colorRef.current.temperature,
+          tint: colorRef.current.tint,
+          fade_in_sec: fadeInRef.current,
+          fade_out_sec: fadeOutRef.current,
+        });
+        setCanUndo(true);
+      } catch {
+        setLastAction("调色保存失败");
+        setTimeout(() => setLastAction(""), 2000);
+      }
+    }, 500);
+  }, [currentClip, projectId]);
+
+  // ---- 淡入淡出控制（防抖 500ms 持久化）(L-10) ----
+  const handleFadeChange = useCallback((field: "fade_in_sec" | "fade_out_sec", value: number) => {
+    if (!currentClip) return;
+    const clipId = currentClip.id;
+    if (field === "fade_in_sec") setFadeInSec(value);
+    else setFadeOutSec(value);
+    // 乐观更新本地 clips
+    setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, [field]: value } : c));
+    if (colorDebounceRef.current) clearTimeout(colorDebounceRef.current);
+    colorDebounceRef.current = setTimeout(async () => {
+      colorDebounceRef.current = null;
+      try {
+        await apiSetTransform(projectId, clipId, {
+          ...transformRef.current,
+          fit_mode: fitModeRef.current,
+          brightness: colorRef.current.brightness,
+          contrast: colorRef.current.contrast,
+          saturation: colorRef.current.saturation,
+          temperature: colorRef.current.temperature,
+          tint: colorRef.current.tint,
+          fade_in_sec: fadeInRef.current,
+          fade_out_sec: fadeOutRef.current,
+        });
+        setCanUndo(true);
+      } catch {
+        setLastAction("淡入淡出保存失败");
+        setTimeout(() => setLastAction(""), 2000);
+      }
+    }, 500);
+  }, [currentClip, projectId]);
+
   // ---- 多选模式 + 批量删除 ----
   const toggleMultiSelect = useCallback(() => {
     setMultiSelectMode((prev) => {
@@ -486,6 +621,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onTransformChange={(t) => { setTransformState(t); setFitMode("custom"); }}
         speed={speed}
         onSpeedChange={handleSpeedChange}
+        brightness={color.brightness}
+        contrast={color.contrast}
+        saturation={color.saturation}
+        temperature={color.temperature}
+        tint={color.tint}
       />
 
       {/* 时间线紧跟预览区，方便边看边操作 */}
@@ -579,7 +719,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           setFitMode("custom");
         }}
         onFitModeChange={(mode) => {
-          if ((mode === "contain" || mode === "cover") && currentClip) {
+          if ((mode === "contain" || mode === "cover" || mode === "blur") && currentClip) {
             const src = sources.find((s) => s.id === currentClip.source_id);
             const srcW = src?.width || 1920;
             const srcH = src?.height || 1080;
@@ -653,6 +793,15 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         muted={muted}
         onVolumeChange={handleVolumeChange}
         onMuteToggle={handleMuteToggle}
+        brightness={color.brightness}
+        contrast={color.contrast}
+        saturation={color.saturation}
+        temperature={color.temperature}
+        tint={color.tint}
+        onColorChange={handleColorChange}
+        fadeInSec={fadeInSec}
+        fadeOutSec={fadeOutSec}
+        onFadeChange={handleFadeChange}
       />
 
       <div style={{ height: 12 }} />
