@@ -548,10 +548,11 @@ func (s *server) export(c *gin.Context) {
 		clipFps := clipEffectiveFPS(cl, src.Fps, s.d.FPS)
 		ec = append(ec, media.ExportClipV2{
 			SrcPath: src.Path, SrcW: srcW, SrcH: srcH,
-			InSec:  timeline.FramesToSeconds(cl.InFrame, clipFps),
-			OutSec: timeline.FramesToSeconds(cl.OutFrame, clipFps),
-			TX:     cl.TX, TY: cl.TY, Scale: cl.Scale, Rotation: cl.Rotation,
+			InSec:   timeline.FramesToSeconds(cl.InFrame, clipFps),
+			OutSec:  timeline.FramesToSeconds(cl.OutFrame, clipFps),
+			TX:      cl.TX, TY: cl.TY, Scale: cl.Scale, Rotation: cl.Rotation,
 			FitMode: cl.FitMode, FlipH: cl.FlipH, FlipV: cl.FlipV, HasAudio: hasAudio,
+			Speed: cl.Speed, Volume: cl.Volume, Muted: cl.Muted,
 		})
 	}
 	probeCancel()

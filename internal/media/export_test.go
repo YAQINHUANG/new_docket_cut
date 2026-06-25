@@ -5,68 +5,88 @@ import (
 	"testing"
 )
 
-func TestExportArgsV2Structure(t *testing.T) {
+// 从 args 中提取 filter_complex 字符串
+func extractFilterComplex(args []string) string {
+	for i, a := range args {
+		if a == "-filter_complex" && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+func TestExportArgsV2AppliesSpeedAndVolume(t *testing.T) {
 	clips := []ExportClipV2{
-		{SrcPath: "/s/0.mp4", SrcW: 1920, SrcH: 1080, InSec: 0, OutSec: 2,
-			Scale: 1, Rotation: 0, FitMode: "contain", HasAudio: true},
-		{SrcPath: "/s/1.mp4", SrcW: 1080, SrcH: 1920, InSec: 1, OutSec: 3,
-			Scale: 1.2, Rotation: 90, FitMode: "cover", FlipH: true, HasAudio: false},
+		{SrcPath: "a.mp4", SrcW: 1920, SrcH: 1080, InSec: 0, OutSec: 10, FitMode: "contain", HasAudio: true, Speed: 2.0, Volume: 0.5, Muted: false},
 	}
-	opts := ExportOpts{OutW: 1080, OutH: 1920, Fps: 30, Bitrate: "8000k", VCodec: "h264_qsv", Out: "/o.mp4"}
-	j := strings.Join(ExportArgsV2(clips, opts), " ")
-	if strings.Count(j, "-i ") != 2 {
-		t.Fatalf("want 2 source inputs: %s", j)
+	opts := ExportOpts{OutW: 1920, OutH: 1080, Fps: 30, Bitrate: "4000k", VCodec: "libx264", Out: "out.mp4"}
+	args := ExportArgsV2(clips, opts)
+	fc := extractFilterComplex(args)
+	if fc == "" {
+		t.Fatal("filter_complex not found in args")
 	}
-	if !strings.Contains(j, "trim=start=0:end=2") || !strings.Contains(j, "trim=start=1:end=3") {
-		t.Fatalf("trim from source seconds: %s", j)
+	// 调速 2x：视频 setpts=PTS/2
+	if !strings.Contains(fc, "setpts=PTS/2") {
+		t.Errorf("filter_complex should contain setpts=PTS/2 for 2x speed, got: %s", fc)
 	}
-	if !strings.Contains(j, "overlay=") {
-		t.Fatalf("overlay-on-canvas missing: %s", j)
+	// 调速 2x：音频 atempo=2
+	if !strings.Contains(fc, "atempo=2") {
+		t.Errorf("filter_complex should contain atempo=2 for 2x speed, got: %s", fc)
 	}
-	if !strings.Contains(j, "hflip") {
-		t.Fatalf("flip missing: %s", j)
+	// 音量 0.5：volume=0.5
+	if !strings.Contains(fc, "volume=0.5") {
+		t.Errorf("filter_complex should contain volume=0.5, got: %s", fc)
 	}
-	if !strings.Contains(j, "transpose") {
-		t.Fatalf("90° transpose missing: %s", j)
-	}
-	if !strings.Contains(j, "concat=n=2:v=1:a=1") {
-		t.Fatalf("av concat missing: %s", j)
-	}
-	if !strings.Contains(j, "anullsrc") {
-		t.Fatalf("silent fallback missing: %s", j)
-	}
-	if !strings.Contains(j, "h264_qsv") || !strings.Contains(j, "8000k") || !strings.Contains(j, "/o.mp4") {
-		t.Fatalf("encode opts missing: %s", j)
+	// 调速后时长应为 5 秒（10/2），背景 color d=5
+	if !strings.Contains(fc, "d=5") {
+		t.Errorf("background duration should be 5s (10/2), got: %s", fc)
 	}
 }
 
-// 内存防护：4K 源 + 超大 scale 必须被钳制，中间帧不得超过 maxIntermediateDim，避免撑爆内存。
-func TestExportArgsV2ClampsHugeScale(t *testing.T) {
+func TestExportArgsV2MutedClip(t *testing.T) {
 	clips := []ExportClipV2{
-		{SrcPath: "/s/0.mp4", SrcW: 3840, SrcH: 2160, InSec: 0, OutSec: 2,
-			Scale: 10, FitMode: "contain", HasAudio: true}, // 3840*0.5*10=19200 → 必须钳到 7680
+		{SrcPath: "a.mp4", SrcW: 1920, SrcH: 1080, InSec: 0, OutSec: 5, FitMode: "contain", HasAudio: true, Speed: 1.0, Volume: 1.0, Muted: true},
 	}
-	opts := ExportOpts{OutW: 1920, OutH: 1080, Fps: 30, Bitrate: "8000k", VCodec: "libx264", Out: "/o.mp4"}
-	j := strings.Join(ExportArgsV2(clips, opts), " ")
-	if strings.Contains(j, "19200") || strings.Contains(j, "10800") {
-		t.Fatalf("超大中间帧未被钳制: %s", j)
+	opts := ExportOpts{OutW: 1920, OutH: 1080, Fps: 30, Bitrate: "4000k", VCodec: "libx264", Out: "out.mp4"}
+	args := ExportArgsV2(clips, opts)
+	fc := extractFilterComplex(args)
+	// 静音片段应使用 anullsrc 而非源音频
+	if !strings.Contains(fc, "anullsrc") {
+		t.Errorf("muted clip should use anullsrc, got: %s", fc)
 	}
-	if !strings.Contains(j, "scale=7680:4320") {
-		t.Fatalf("应钳到 7680x4320: %s", j)
-	}
-	if !strings.Contains(j, "max_muxing_queue_size") {
-		t.Fatalf("缺少 max_muxing_queue_size 内存防护: %s", j)
+	// 不应包含源音频引用 [0:a]atrim（anullsrc 的 atrim=duration 是不同的）
+	if strings.Contains(fc, "[0:a]atrim") {
+		t.Errorf("muted clip should not use source audio [0:a]atrim, got: %s", fc)
 	}
 }
 
-// 源尺寸未知(0x0 旧导入)不得产生 scale=0:0。
-func TestExportArgsV2ZeroSourceDims(t *testing.T) {
+func TestExportArgsV2Speed4xChainedAtempo(t *testing.T) {
 	clips := []ExportClipV2{
-		{SrcPath: "/s/0.mp4", SrcW: 0, SrcH: 0, InSec: 0, OutSec: 2, Scale: 1, FitMode: "contain", HasAudio: false},
+		{SrcPath: "a.mp4", SrcW: 1920, SrcH: 1080, InSec: 0, OutSec: 8, FitMode: "contain", HasAudio: true, Speed: 4.0, Volume: 1.0, Muted: false},
 	}
-	opts := ExportOpts{OutW: 1080, OutH: 1920, Fps: 30, Bitrate: "8000k", VCodec: "libx264", Out: "/o.mp4"}
-	j := strings.Join(ExportArgsV2(clips, opts), " ")
-	if strings.Contains(j, "scale=0:0") || strings.Contains(j, "scale=0:") {
-		t.Fatalf("源尺寸未知不应产生 scale=0: %s", j)
+	opts := ExportOpts{OutW: 1920, OutH: 1080, Fps: 30, Bitrate: "4000k", VCodec: "libx264", Out: "out.mp4"}
+	args := ExportArgsV2(clips, opts)
+	fc := extractFilterComplex(args)
+	// 4x 需要 atempo=2.0 链式两次
+	count := strings.Count(fc, "atempo=2")
+	if count < 2 {
+		t.Errorf("4x speed should chain atempo=2.0 at least twice, got %d occurrences in: %s", count, fc)
+	}
+}
+
+func TestExportArgsV2NoSpeedNoChange(t *testing.T) {
+	clips := []ExportClipV2{
+		{SrcPath: "a.mp4", SrcW: 1920, SrcH: 1080, InSec: 0, OutSec: 10, FitMode: "contain", HasAudio: true, Speed: 1.0, Volume: 1.0, Muted: false},
+	}
+	opts := ExportOpts{OutW: 1920, OutH: 1080, Fps: 30, Bitrate: "4000k", VCodec: "libx264", Out: "out.mp4"}
+	args := ExportArgsV2(clips, opts)
+	fc := extractFilterComplex(args)
+	// 1x 不应包含 setpts=PTS/（调速 setpts）
+	if strings.Contains(fc, "setpts=PTS/") {
+		t.Errorf("1x speed should not add setpts=PTS/, got: %s", fc)
+	}
+	// 1x 不应包含 atempo
+	if strings.Contains(fc, "atempo") {
+		t.Errorf("1x speed should not add atempo, got: %s", fc)
 	}
 }

@@ -17,6 +17,9 @@ type ExportClipV2 struct {
 	FitMode       string
 	FlipH, FlipV  bool
 	HasAudio      bool
+	Speed         float64
+	Volume        float64
+	Muted         bool
 }
 
 // ExportOpts 是导出输出参数。
@@ -88,15 +91,21 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 	for i, c := range clips {
 		srcW, srcH := c.SrcW, c.SrcH
 		if srcW <= 0 || srcH <= 0 {
-			// 源尺寸未知（旧导入未探测）：退化为按输出尺寸铺满，避免 scale=0:0
 			srcW, srcH = o.OutW, o.OutH
 		}
 		base := fitScaleGo(srcW, srcH, o.OutW, o.OutH, c.FitMode) * nz(c.Scale, 1)
 		sw, sh := clampDims(int(float64(srcW)*base), int(float64(srcH)*base), maxIntermediateDim)
-		dur0 := c.OutSec - c.InSec
+		speed := nz(c.Speed, 1.0)
+		rawDur := c.OutSec - c.InSec
+		dur0 := rawDur / speed // 调速后实际时长
 		// 黑底必须限定时长(d=)，否则 color 是无限源 → overlay 永不 EOF → concat 无限缓冲撑爆内存
 		fmt.Fprintf(&fc, "color=c=black:s=%dx%d:r=%d:d=%s[bg%d];", o.OutW, o.OutH, o.Fps, trimNum(dur0), i)
-		fmt.Fprintf(&fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS,fps=%d", i, trimNum(c.InSec), trimNum(c.OutSec), o.Fps)
+		// 视频链：trim → setpts(归零) → setpts(调速) → fps → flip → scale → rotate
+		fmt.Fprintf(&fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS", i, trimNum(c.InSec), trimNum(c.OutSec))
+		if speed != 1.0 {
+			fmt.Fprintf(&fc, ",setpts=PTS/%s", trimNum(speed))
+		}
+		fmt.Fprintf(&fc, ",fps=%d", o.Fps)
 		if c.FlipH {
 			fc.WriteString(",hflip")
 		}
@@ -117,14 +126,35 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 			}
 		}
 		fmt.Fprintf(&fc, "[fg%d];", i)
-		// shortest=1：以较短输入(已限时长的 bg/fg)为准结束，杜绝无限输出
 		fmt.Fprintf(&fc, "[bg%d][fg%d]overlay=x=(W-w)/2+%s*W:y=(H-h)/2+%s*H:shortest=1[v%d];",
 			i, i, trimNum(c.TX), trimNum(c.TY), i)
-		dur := c.OutSec - c.InSec
-		if c.HasAudio {
-			fmt.Fprintf(&fc, "[%d:a]atrim=start=%s:end=%s,asetpts=PTS-STARTPTS,aresample=async=1[a%d];", i, trimNum(c.InSec), trimNum(c.OutSec), i)
+		// 音频链：有音频且未静音 → atrim → asetpts → atempo(调速) → volume(音量) → aresample
+		// 无音频或静音 → anullsrc 静音占位（时长用调速后 dur0）
+		if c.HasAudio && !c.Muted {
+			fmt.Fprintf(&fc, "[%d:a]atrim=start=%s:end=%s,asetpts=PTS-STARTPTS", i, trimNum(c.InSec), trimNum(c.OutSec))
+			if speed != 1.0 {
+				// atempo 仅支持 0.5-2.0 范围，超出需链式拼接
+				tempo := speed
+				for tempo > 2.0 {
+					fc.WriteString(",atempo=2.0")
+					tempo /= 2.0
+				}
+				for tempo < 0.5 {
+					fc.WriteString(",atempo=0.5")
+					tempo /= 0.5
+				}
+				if tempo != 1.0 {
+					fmt.Fprintf(&fc, ",atempo=%s", trimNum(tempo))
+				}
+			}
+			vol := nz(c.Volume, 1.0)
+			if vol != 1.0 {
+				fmt.Fprintf(&fc, ",volume=%s", trimNum(vol))
+			}
+			fc.WriteString(",aresample=async=1")
+			fmt.Fprintf(&fc, "[a%d];", i)
 		} else {
-			fmt.Fprintf(&fc, "anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=%s[a%d];", trimNum(dur), i)
+			fmt.Fprintf(&fc, "anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=%s[a%d];", trimNum(dur0), i)
 		}
 		avLabels = append(avLabels, fmt.Sprintf("[v%d][a%d]", i, i))
 	}
@@ -134,7 +164,7 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		"-map", "[v]", "-map", "[a]",
 		"-c:v", o.VCodec, "-b:v", o.Bitrate, "-r", strconv.Itoa(o.Fps),
 		"-c:a", "aac", "-b:a", "192k",
-		"-max_muxing_queue_size", "1024", // 限制音画不同步时的复用缓冲，避免内存无界增长
+		"-max_muxing_queue_size", "1024",
 		o.Out,
 	)
 	return args
