@@ -29,6 +29,8 @@ type ExportClipV2 struct {
 	// 音频淡入淡出 (L-10)
 	FadeInSec  float64
 	FadeOutSec float64
+	// 倒放 (L-15)
+	Reverse bool
 }
 
 // ExportOpts 是导出输出参数。
@@ -123,6 +125,10 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		if speed != 1.0 {
 			fmt.Fprintf(&fc, ",setpts=PTS/%s", trimNum(speed))
 		}
+		// 倒放：reverse 滤镜需要整段片段载入内存 (L-15)
+		if c.Reverse {
+			fc.WriteString(",reverse")
+		}
 		fmt.Fprintf(&fc, ",fps=%d", o.Fps)
 		if c.FlipH {
 			fc.WriteString(",hflip")
@@ -181,25 +187,29 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 					fmt.Fprintf(&fc, ",atempo=%s", trimNum(tempo))
 				}
 			}
+			// 倒放音频：areverse 需要整段音频载入内存 (L-15)
+			if c.Reverse {
+				fc.WriteString(",areverse")
+			}
 			vol := nz(c.Volume, 1.0)
 			if vol != 1.0 {
 				fmt.Fprintf(&fc, ",volume=%s", trimNum(vol))
 			}
 			fc.WriteString(",aresample=async=1")
-		// 音频淡入淡出 (L-10)
-		fadeIn := nz(c.FadeInSec, 0)
-		fadeOut := nz(c.FadeOutSec, 0)
-		if fadeIn > 0 {
-			fmt.Fprintf(&fc, ",afade=t=in:st=0:d=%s", trimNum(fadeIn))
-		}
-		if fadeOut > 0 {
-			fadeOutStart := dur0 - fadeOut
-			if fadeOutStart < 0 {
-				fadeOutStart = 0
+			// 音频淡入淡出 (L-10)
+			fadeIn := nz(c.FadeInSec, 0)
+			fadeOut := nz(c.FadeOutSec, 0)
+			if fadeIn > 0 {
+				fmt.Fprintf(&fc, ",afade=t=in:st=0:d=%s", trimNum(fadeIn))
 			}
-			fmt.Fprintf(&fc, ",afade=t=out:st=%s:d=%s", trimNum(fadeOutStart), trimNum(fadeOut))
-		}
-		fmt.Fprintf(&fc, "[a%d];", i)
+			if fadeOut > 0 {
+				fadeOutStart := dur0 - fadeOut
+				if fadeOutStart < 0 {
+					fadeOutStart = 0
+				}
+				fmt.Fprintf(&fc, ",afade=t=out:st=%s:d=%s", trimNum(fadeOutStart), trimNum(fadeOut))
+			}
+			fmt.Fprintf(&fc, "[a%d];", i)
 		} else {
 			fmt.Fprintf(&fc, "anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=%s[a%d];", trimNum(dur0), i)
 		}

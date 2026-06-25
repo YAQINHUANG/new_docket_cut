@@ -31,6 +31,8 @@ type TClip struct {
 	// 音频淡入淡出 (L-10)
 	FadeInSec  float64 `json:"fade_in_sec"`
 	FadeOutSec float64 `json:"fade_out_sec"`
+	// 倒放 (L-15)
+	Reverse bool `json:"reverse"`
 }
 
 func (c TClip) Len() int { return c.Out - c.In }

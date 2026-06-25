@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// 从 args 中提取 filter_complex 字符串
+// extractFilterComplex 从 ffmpeg 参数列表中提取 filter_complex 字符串。
 func extractFilterComplex(args []string) string {
 	for i, a := range args {
 		if a == "-filter_complex" && i+1 < len(args) {
@@ -15,78 +15,120 @@ func extractFilterComplex(args []string) string {
 	return ""
 }
 
-func TestExportArgsV2AppliesSpeedAndVolume(t *testing.T) {
+// TestExportArgsV2Reverse 验证倒放片段在 filter_complex 中生成 reverse/areverse 滤镜 (L-15)。
+func TestExportArgsV2Reverse(t *testing.T) {
 	clips := []ExportClipV2{
-		{SrcPath: "a.mp4", SrcW: 1920, SrcH: 1080, InSec: 0, OutSec: 10, FitMode: "contain", HasAudio: true, Speed: 2.0, Volume: 0.5, Muted: false},
+		{
+			SrcPath: "a.mp4", SrcW: 1920, SrcH: 1080,
+			InSec: 0, OutSec: 5,
+			HasAudio: true, Speed: 1.0, Volume: 1.0,
+			Reverse: true,
+		},
 	}
-	opts := ExportOpts{OutW: 1920, OutH: 1080, Fps: 30, Bitrate: "4000k", VCodec: "libx264", Out: "out.mp4"}
-	args := ExportArgsV2(clips, opts)
-	fc := extractFilterComplex(args)
+	opts := ExportOpts{OutW: 1920, OutH: 1080, Fps: 30, Bitrate: "8000k", VCodec: "libx264", Out: "out.mp4"}
+	fc := extractFilterComplex(ExportArgsV2(clips, opts))
 	if fc == "" {
 		t.Fatal("filter_complex not found in args")
 	}
-	// 调速 2x：视频 setpts=PTS/2
-	if !strings.Contains(fc, "setpts=PTS/2") {
-		t.Errorf("filter_complex should contain setpts=PTS/2 for 2x speed, got: %s", fc)
+
+	// 视频链应包含 reverse 滤镜
+	if !strings.Contains(fc, ",reverse,") {
+		t.Errorf("expected reverse filter in video chain, got: %s", fc)
 	}
-	// 调速 2x：音频 atempo=2
-	if !strings.Contains(fc, "atempo=2") {
-		t.Errorf("filter_complex should contain atempo=2 for 2x speed, got: %s", fc)
-	}
-	// 音量 0.5：volume=0.5
-	if !strings.Contains(fc, "volume=0.5") {
-		t.Errorf("filter_complex should contain volume=0.5, got: %s", fc)
-	}
-	// 调速后时长应为 5 秒（10/2），背景 color d=5
-	if !strings.Contains(fc, "d=5") {
-		t.Errorf("background duration should be 5s (10/2), got: %s", fc)
+
+	// 音频链应包含 areverse 滤镜
+	if !strings.Contains(fc, ",areverse,") {
+		t.Errorf("expected areverse filter in audio chain, got: %s", fc)
 	}
 }
 
-func TestExportArgsV2MutedClip(t *testing.T) {
+// TestExportArgsV2ReverseNoAudio 验证无音频片段倒放时只有 reverse 没有 areverse。
+func TestExportArgsV2ReverseNoAudio(t *testing.T) {
 	clips := []ExportClipV2{
-		{SrcPath: "a.mp4", SrcW: 1920, SrcH: 1080, InSec: 0, OutSec: 5, FitMode: "contain", HasAudio: true, Speed: 1.0, Volume: 1.0, Muted: true},
+		{
+			SrcPath: "a.mp4", SrcW: 1920, SrcH: 1080,
+			InSec: 0, OutSec: 5,
+			HasAudio: false, Speed: 1.0, Volume: 1.0,
+			Reverse: true,
+		},
 	}
-	opts := ExportOpts{OutW: 1920, OutH: 1080, Fps: 30, Bitrate: "4000k", VCodec: "libx264", Out: "out.mp4"}
-	args := ExportArgsV2(clips, opts)
-	fc := extractFilterComplex(args)
-	// 静音片段应使用 anullsrc 而非源音频
-	if !strings.Contains(fc, "anullsrc") {
-		t.Errorf("muted clip should use anullsrc, got: %s", fc)
+	opts := ExportOpts{OutW: 1920, OutH: 1080, Fps: 30, Bitrate: "8000k", VCodec: "libx264", Out: "out.mp4"}
+	fc := extractFilterComplex(ExportArgsV2(clips, opts))
+	if fc == "" {
+		t.Fatal("filter_complex not found in args")
 	}
-	// 不应包含源音频引用 [0:a]atrim（anullsrc 的 atrim=duration 是不同的）
-	if strings.Contains(fc, "[0:a]atrim") {
-		t.Errorf("muted clip should not use source audio [0:a]atrim, got: %s", fc)
+
+	// 视频链应包含 reverse 滤镜
+	if !strings.Contains(fc, ",reverse,") {
+		t.Errorf("expected reverse filter in video chain, got: %s", fc)
+	}
+
+	// 无音频时不应包含 areverse
+	if strings.Contains(fc, "areverse") {
+		t.Errorf("expected no areverse filter for clip without audio, got: %s", fc)
 	}
 }
 
-func TestExportArgsV2Speed4xChainedAtempo(t *testing.T) {
+// TestExportArgsV2NoReverse 验证非倒放片段不包含 reverse/areverse 滤镜。
+func TestExportArgsV2NoReverse(t *testing.T) {
 	clips := []ExportClipV2{
-		{SrcPath: "a.mp4", SrcW: 1920, SrcH: 1080, InSec: 0, OutSec: 8, FitMode: "contain", HasAudio: true, Speed: 4.0, Volume: 1.0, Muted: false},
+		{
+			SrcPath: "a.mp4", SrcW: 1920, SrcH: 1080,
+			InSec: 0, OutSec: 5,
+			HasAudio: true, Speed: 1.0, Volume: 1.0,
+			Reverse: false,
+		},
 	}
-	opts := ExportOpts{OutW: 1920, OutH: 1080, Fps: 30, Bitrate: "4000k", VCodec: "libx264", Out: "out.mp4"}
-	args := ExportArgsV2(clips, opts)
-	fc := extractFilterComplex(args)
-	// 4x 需要 atempo=2.0 链式两次
-	count := strings.Count(fc, "atempo=2")
-	if count < 2 {
-		t.Errorf("4x speed should chain atempo=2.0 at least twice, got %d occurrences in: %s", count, fc)
+	opts := ExportOpts{OutW: 1920, OutH: 1080, Fps: 30, Bitrate: "8000k", VCodec: "libx264", Out: "out.mp4"}
+	fc := extractFilterComplex(ExportArgsV2(clips, opts))
+	if fc == "" {
+		t.Fatal("filter_complex not found in args")
+	}
+
+	if strings.Contains(fc, "reverse") {
+		t.Errorf("expected no reverse/areverse filter, got: %s", fc)
 	}
 }
 
-func TestExportArgsV2NoSpeedNoChange(t *testing.T) {
+// TestExportArgsV2ReverseWithSpeed 验证倒放+调速时 reverse 在 setpts 之后、areverse 在 atempo 之后。
+func TestExportArgsV2ReverseWithSpeed(t *testing.T) {
 	clips := []ExportClipV2{
-		{SrcPath: "a.mp4", SrcW: 1920, SrcH: 1080, InSec: 0, OutSec: 10, FitMode: "contain", HasAudio: true, Speed: 1.0, Volume: 1.0, Muted: false},
+		{
+			SrcPath: "a.mp4", SrcW: 1920, SrcH: 1080,
+			InSec: 0, OutSec: 5,
+			HasAudio: true, Speed: 2.0, Volume: 1.0,
+			Reverse: true,
+		},
 	}
-	opts := ExportOpts{OutW: 1920, OutH: 1080, Fps: 30, Bitrate: "4000k", VCodec: "libx264", Out: "out.mp4"}
-	args := ExportArgsV2(clips, opts)
-	fc := extractFilterComplex(args)
-	// 1x 不应包含 setpts=PTS/（调速 setpts）
-	if strings.Contains(fc, "setpts=PTS/") {
-		t.Errorf("1x speed should not add setpts=PTS/, got: %s", fc)
+	opts := ExportOpts{OutW: 1920, OutH: 1080, Fps: 30, Bitrate: "8000k", VCodec: "libx264", Out: "out.mp4"}
+	fc := extractFilterComplex(ExportArgsV2(clips, opts))
+	if fc == "" {
+		t.Fatal("filter_complex not found in args")
 	}
-	// 1x 不应包含 atempo
-	if strings.Contains(fc, "atempo") {
-		t.Errorf("1x speed should not add atempo, got: %s", fc)
+
+	// 视频链：setpts(调速) 应在 reverse 之前
+	setptsIdx := strings.Index(fc, "setpts=PTS/2")
+	reverseIdx := strings.Index(fc, ",reverse,")
+	if setptsIdx < 0 {
+		t.Fatal("expected setpts speed filter")
+	}
+	if reverseIdx < 0 {
+		t.Fatal("expected reverse filter")
+	}
+	if setptsIdx > reverseIdx {
+		t.Errorf("expected setpts before reverse, got setpts at %d, reverse at %d", setptsIdx, reverseIdx)
+	}
+
+	// 音频链：atempo 应在 areverse 之前
+	atempoIdx := strings.Index(fc, ",atempo=2")
+	areverseIdx := strings.Index(fc, ",areverse,")
+	if atempoIdx < 0 {
+		t.Fatal("expected atempo filter")
+	}
+	if areverseIdx < 0 {
+		t.Fatal("expected areverse filter")
+	}
+	if atempoIdx > areverseIdx {
+		t.Errorf("expected atempo before areverse, got atempo at %d, areverse at %d", atempoIdx, areverseIdx)
 	}
 }

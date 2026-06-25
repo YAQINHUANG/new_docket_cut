@@ -377,3 +377,98 @@ func TestAppendClipSetsFrameFPS(t *testing.T) {
 		t.Fatalf("旧 AppendClip 应传 frame_fps=0, got %d", clip2.FrameFPS)
 	}
 }
+
+// Reverse 字段应能通过 ReplaceClips 持久化并通过 ListClips 读回 (L-15)。
+func TestClipReversePersist(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	s.ReplaceClips(p.ID, []ClipInput{{SourceID: 1, InFrame: 0, OutFrame: 100, Reverse: true}})
+	cs, _ := s.ListClips(p.ID)
+	if len(cs) != 1 {
+		t.Fatalf("want 1 clip, got %d", len(cs))
+	}
+	if !cs[0].Reverse {
+		t.Fatalf("Reverse 应为 true, got false")
+	}
+	// 改回 false
+	cs[0].Reverse = false
+	s.ReplaceClips(p.ID, clipsToInputsForTest(cs))
+	cs2, _ := s.ListClips(p.ID)
+	if cs2[0].Reverse {
+		t.Fatalf("Reverse 应为 false, got true")
+	}
+}
+
+// clipsToInputsForTest 是测试辅助：把 []Clip 转为 []ClipInput。
+func clipsToInputsForTest(cs []Clip) []ClipInput {
+	out := make([]ClipInput, len(cs))
+	for i, c := range cs {
+		out[i] = ClipInput{
+			ID: c.ID, SourceID: c.SourceID, InFrame: c.InFrame, OutFrame: c.OutFrame,
+			Reverse: c.Reverse,
+		}
+	}
+	return out
+}
+
+// 标记点 CRUD (L-16)
+func TestMarkersCRUD(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+
+	// 添加两个标记点
+	m1, err := s.AddMarker(p.ID, 1.5, "Marker 1", "#ff0000")
+	if err != nil {
+		t.Fatalf("add marker 1: %v", err)
+	}
+	if m1.ID == 0 || m1.PositionSec != 1.5 || m1.Label != "Marker 1" || m1.Color != "#ff0000" {
+		t.Fatalf("bad marker 1: %+v", m1)
+	}
+	m2, err := s.AddMarker(p.ID, 3.0, "Marker 2", "")
+	if err != nil {
+		t.Fatalf("add marker 2: %v", err)
+	}
+	if m2.Color != "#ff9500" {
+		t.Fatalf("空 color 应回退默认值 #ff9500, got %q", m2.Color)
+	}
+
+	// 列出标记点（按位置升序）
+	list, err := s.ListMarkers(p.ID)
+	if err != nil {
+		t.Fatalf("list markers: %v", err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("want 2 markers, got %d", len(list))
+	}
+	if list[0].ID != m1.ID || list[1].ID != m2.ID {
+		t.Fatalf("markers order wrong: %+v", list)
+	}
+
+	// 删除第一个标记点
+	if err := s.DeleteMarker(m1.ID); err != nil {
+		t.Fatalf("delete marker: %v", err)
+	}
+	list, _ = s.ListMarkers(p.ID)
+	if len(list) != 1 || list[0].ID != m2.ID {
+		t.Fatalf("after delete want 1 marker (m2), got %+v", list)
+	}
+}
+
+// DeleteProject 应级联删除标记点 (L-16)
+func TestDeleteProjectCascadeMarkers(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	s.AddMarker(p.ID, 1.0, "M1", "")
+	s.AddMarker(p.ID, 2.0, "M2", "")
+	list, _ := s.ListMarkers(p.ID)
+	if len(list) != 2 {
+		t.Fatalf("want 2 markers, got %d", len(list))
+	}
+	if err := s.DeleteProject(p.ID); err != nil {
+		t.Fatalf("delete project: %v", err)
+	}
+	list, _ = s.ListMarkers(p.ID)
+	if len(list) != 0 {
+		t.Fatalf("after project delete want 0 markers, got %d", len(list))
+	}
+}

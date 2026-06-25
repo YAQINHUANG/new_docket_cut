@@ -87,6 +87,8 @@ type Clip struct {
 	// 音频淡入淡出 (L-10)
 	FadeInSec  float64 `json:"fade_in_sec"`
 	FadeOutSec float64 `json:"fade_out_sec"`
+	// 倒放 (L-15)
+	Reverse bool `json:"reverse"`
 }
 
 type ClipInput struct {
@@ -115,6 +117,8 @@ type ClipInput struct {
 	// 音频淡入淡出 (L-10)
 	FadeInSec  float64 `json:"fade_in_sec"`
 	FadeOutSec float64 `json:"fade_out_sec"`
+	// 倒放 (L-15)
+	Reverse bool `json:"reverse"`
 }
 
 const schema = `
@@ -162,6 +166,15 @@ func Open(path string) (*Store, error) {
 	}
 	st.db.Exec(`CREATE TABLE IF NOT EXISTS snaps(project_id INTEGER, stack TEXT, seq INTEGER, json TEXT)`)
 	st.db.Exec(`CREATE TABLE IF NOT EXISTS exports(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, file TEXT, params TEXT, created_at TEXT, status TEXT)`)
+	// 标记点表 (L-16)
+	st.db.Exec(`CREATE TABLE IF NOT EXISTS markers(
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		project_id INTEGER NOT NULL,
+		position_sec REAL NOT NULL,
+		label TEXT NOT NULL DEFAULT '',
+		color TEXT NOT NULL DEFAULT '#ff9500',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	)`)
 	st.ensureColumn("projects", "version", "INTEGER NOT NULL DEFAULT 0")
 	for _, c := range [][2]string{
 		{"tx", "REAL NOT NULL DEFAULT 0"},
@@ -183,6 +196,7 @@ func Open(path string) (*Store, error) {
 		{"tint", "REAL NOT NULL DEFAULT 0"},
 		{"fade_in_sec", "REAL NOT NULL DEFAULT 0"},
 		{"fade_out_sec", "REAL NOT NULL DEFAULT 0"},
+		{"reverse", "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		st.ensureColumn("clips", c[0], c[1])
 	}
@@ -253,6 +267,9 @@ func (s *Store) DeleteProject(id int64) error {
 		return err
 	}
 	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=?", id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM markers WHERE project_id=?", id); err != nil {
 		return err
 	}
 	if _, err := tx.Exec("DELETE FROM projects WHERE id=?", id); err != nil {
@@ -407,7 +424,7 @@ func (s *Store) AppendClipWithFPS(projectID, sourceID int64, inFrame, outFrame, 
 	if err := tx.QueryRow("SELECT COALESCE(MAX(sort_order)+1,0) FROM clips WHERE project_id=?", projectID).Scan(&next); err != nil {
 		return nil, err
 	}
-	r, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,frame_fps,speed,volume,muted,contrast,saturation) VALUES(?,?,?,?,?,0,0,1,0,'contain',0,0,?,1.0,1.0,0,1,1)",
+	r, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,frame_fps,speed,volume,muted,contrast,saturation,reverse) VALUES(?,?,?,?,?,0,0,1,0,'contain',0,0,?,1.0,1.0,0,1,1,0)",
 		projectID, sourceID, inFrame, outFrame, next, frameFPS)
 	if err != nil {
 		return nil, err
@@ -421,7 +438,7 @@ func (s *Store) AppendClipWithFPS(projectID, sourceID int64, inFrame, outFrame, 
 }
 
 func (s *Store) ListClips(projectID int64) ([]Clip, error) {
-	rows, err := s.db.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
+	rows, err := s.db.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -429,7 +446,7 @@ func (s *Store) ListClips(projectID int64) ([]Clip, error) {
 	var out []Clip
 	for rows.Next() {
 		var c Clip
-		if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder, &c.TX, &c.TY, &c.Scale, &c.Rotation, &c.FitMode, &c.FlipH, &c.FlipV, &c.GroupID, &c.FrameFPS, &c.Speed, &c.Volume, &c.Muted, &c.Brightness, &c.Contrast, &c.Saturation, &c.Temperature, &c.Tint, &c.FadeInSec, &c.FadeOutSec); err != nil {
+		if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder, &c.TX, &c.TY, &c.Scale, &c.Rotation, &c.FitMode, &c.FlipH, &c.FlipV, &c.GroupID, &c.FrameFPS, &c.Speed, &c.Volume, &c.Muted, &c.Brightness, &c.Contrast, &c.Saturation, &c.Temperature, &c.Tint, &c.FadeInSec, &c.FadeOutSec, &c.Reverse); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -553,18 +570,18 @@ func (s *Store) ReplaceClips(projectID int64, clips []ClipInput) error {
 		}
 		switch {
 		case c.ID != 0 && existing[c.ID]:
-			if _, err := tx.Exec(`UPDATE clips SET source_id=?,in_frame=?,out_frame=?,sort_order=?,tx=?,ty=?,scale=?,rotation=?,fit_mode=?,flip_h=?,flip_v=?,group_id=?,frame_fps=?,speed=?,volume=?,muted=?,brightness=?,contrast=?,saturation=?,temperature=?,tint=?,fade_in_sec=?,fade_out_sec=? WHERE id=? AND project_id=?`,
-				c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.ID, projectID); err != nil {
+			if _, err := tx.Exec(`UPDATE clips SET source_id=?,in_frame=?,out_frame=?,sort_order=?,tx=?,ty=?,scale=?,rotation=?,fit_mode=?,flip_h=?,flip_v=?,group_id=?,frame_fps=?,speed=?,volume=?,muted=?,brightness=?,contrast=?,saturation=?,temperature=?,tint=?,fade_in_sec=?,fade_out_sec=?,reverse=? WHERE id=? AND project_id=?`,
+				c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.ID, projectID); err != nil {
 				return err
 			}
 		case c.ID != 0:
-			if _, err := tx.Exec("INSERT INTO clips(id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-				c.ID, projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec); err != nil {
+			if _, err := tx.Exec("INSERT INTO clips(id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+				c.ID, projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse); err != nil {
 				return err
 			}
 		default:
-			if _, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-				projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec); err != nil {
+			if _, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+				projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse); err != nil {
 				return err
 			}
 		}
@@ -662,7 +679,7 @@ func (s *Store) snapshotClips(projectID int64) ([]ClipInput, error) {
 			FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS,
 			Speed: c.Speed, Volume: c.Volume, Muted: c.Muted,
 			Brightness: c.Brightness, Contrast: c.Contrast, Saturation: c.Saturation, Temperature: c.Temperature, Tint: c.Tint,
-			FadeInSec: c.FadeInSec, FadeOutSec: c.FadeOutSec}
+			FadeInSec: c.FadeInSec, FadeOutSec: c.FadeOutSec, Reverse: c.Reverse}
 	}
 	return out, nil
 }
@@ -721,6 +738,56 @@ func (s *Store) Undo(projectID int64) error {
 		return fmt.Errorf("unmarshal undo snap: %w", err)
 	}
 	return s.restoreClips(projectID, inputs)
+}
+
+// ---- 标记点 (L-16) ----
+
+// Marker 表示时间线上的一个标记点。
+type Marker struct {
+	ID         int64   `json:"id"`
+	ProjectID  int64   `json:"project_id"`
+	PositionSec float64 `json:"position_sec"`
+	Label      string  `json:"label"`
+	Color      string  `json:"color"`
+	CreatedAt  string  `json:"created_at"`
+}
+
+// ListMarkers 返回项目下所有标记点，按位置升序。
+func (s *Store) ListMarkers(projectID int64) ([]Marker, error) {
+	rows, err := s.db.Query("SELECT id,project_id,position_sec,label,color,created_at FROM markers WHERE project_id=? ORDER BY position_sec", projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Marker
+	for rows.Next() {
+		var m Marker
+		if err := rows.Scan(&m.ID, &m.ProjectID, &m.PositionSec, &m.Label, &m.Color, &m.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// AddMarker 在项目中添加一个标记点。
+func (s *Store) AddMarker(projectID int64, pos float64, label, color string) (*Marker, error) {
+	if color == "" {
+		color = "#ff9500"
+	}
+	r, err := s.db.Exec("INSERT INTO markers(project_id,position_sec,label,color) VALUES(?,?,?,?)",
+		projectID, pos, label, color)
+	if err != nil {
+		return nil, err
+	}
+	id, _ := r.LastInsertId()
+	return &Marker{ID: id, ProjectID: projectID, PositionSec: pos, Label: label, Color: color}, nil
+}
+
+// DeleteMarker 删除指定标记点。
+func (s *Store) DeleteMarker(id int64) error {
+	_, err := s.db.Exec("DELETE FROM markers WHERE id=?", id)
+	return err
 }
 
 func (s *Store) Redo(projectID int64) error {

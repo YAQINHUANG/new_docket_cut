@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -95,6 +96,11 @@ func New(d Deps) http.Handler {
 	authed.POST("/projects/:id/clips/:cid/replace", s.replaceHandler)
 	authed.PATCH("/projects/:id/clips/:cid/speed", s.setClipSpeed)
 	authed.PATCH("/projects/:id/clips/:cid/volume", s.setClipVolume)
+	authed.POST("/projects/:id/clips/:cid/freeze", s.freezeHandler)
+	authed.PATCH("/projects/:id/clips/:cid/reverse", s.reverseHandler)
+	authed.GET("/projects/:id/markers", s.listMarkersHandler)
+	authed.POST("/projects/:id/markers", s.addMarkerHandler)
+	authed.DELETE("/projects/:id/markers/:mid", s.deleteMarkerHandler)
 	authed.POST("/projects/:id/clips/batch-delete", s.batchDeleteClips)
 	authed.POST("/projects/:id/undo", s.undoHandler)
 	authed.POST("/projects/:id/redo", s.redoHandler)
@@ -555,6 +561,7 @@ func (s *server) export(c *gin.Context) {
 			Speed: cl.Speed, Volume: cl.Volume, Muted: cl.Muted,
 			Brightness: cl.Brightness, Contrast: cl.Contrast, Saturation: cl.Saturation, Temperature: cl.Temperature, Tint: cl.Tint,
 			FadeInSec: cl.FadeInSec, FadeOutSec: cl.FadeOutSec,
+			Reverse: cl.Reverse,
 		})
 	}
 	probeCancel()
@@ -911,7 +918,7 @@ func toTClips(clips []store.Clip) []timeline.TClip {
 			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS,
 			Speed: c.Speed, Volume: c.Volume, Muted: c.Muted,
 			Brightness: c.Brightness, Contrast: c.Contrast, Saturation: c.Saturation, Temperature: c.Temperature, Tint: c.Tint,
-			FadeInSec: c.FadeInSec, FadeOutSec: c.FadeOutSec}
+			FadeInSec: c.FadeInSec, FadeOutSec: c.FadeOutSec, Reverse: c.Reverse}
 	}
 	return out
 }
@@ -923,7 +930,7 @@ func toClipInputs(tcs []timeline.TClip) []store.ClipInput {
 			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS,
 			Speed: c.Speed, Volume: c.Volume, Muted: c.Muted,
 			Brightness: c.Brightness, Contrast: c.Contrast, Saturation: c.Saturation, Temperature: c.Temperature, Tint: c.Tint,
-			FadeInSec: c.FadeInSec, FadeOutSec: c.FadeOutSec}
+			FadeInSec: c.FadeInSec, FadeOutSec: c.FadeOutSec, Reverse: c.Reverse}
 	}
 	return out
 }
@@ -955,6 +962,7 @@ func clipsToInputs(clips []store.Clip) []store.ClipInput {
 			Tint:        c.Tint,
 			FadeInSec:   c.FadeInSec,
 			FadeOutSec:  c.FadeOutSec,
+			Reverse:     c.Reverse,
 		}
 	}
 	return out
@@ -1810,4 +1818,146 @@ func (s *server) probeFileHandler(c *gin.Context) {
 		return
 	}
 	c.JSON(200, gin.H{"codec": meta.Codec, "width": meta.Width, "height": meta.Height, "fps": meta.Fps, "duration_sec": meta.DurationSec, "bitrate": meta.Bitrate, "has_audio": meta.HasAudio})
+}
+
+// ---------------------------------------------------------------------------
+// Freeze / Reverse / Markers handlers (L-14 / L-15 / L-16)
+
+// freezeHandler 在指定帧位置插入定格片段 (L-14)。
+// 将原片段在 frame 处拆分为左右两半，中间插入一个单帧定格片段(in=frame, out=frame+1)。
+func (s *server) freezeHandler(c *gin.Context) {
+	pid := pathID(c)
+	cid := pathIDFromParam(c, "cid")
+	var body struct {
+		Frame int `json:"frame"`
+	}
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
+	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		idx := -1
+		for i, tc := range tcs {
+			if tc.ID == cid {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return nil, errors.New("clip not found")
+		}
+		clip := tcs[idx]
+		// frame 必须在片段内部（严格大于 In，严格小于 Out），否则无法拆分
+		if body.Frame <= clip.In || body.Frame >= clip.Out {
+			return nil, errors.New("frame must be within the clip range")
+		}
+		// 左半部分：[In, frame)
+		left := clip
+		left.Out = body.Frame
+		// 定格片段：单帧 [frame, frame+1)，继承全部属性，ID=0 表示新片段
+		freeze := clip
+		freeze.ID = 0
+		freeze.In = body.Frame
+		freeze.Out = body.Frame + 1
+		// 右半部分：[frame, Out)
+		right := clip
+		right.ID = 0
+		right.In = body.Frame
+		right.Out = clip.Out
+		out := slices.Clone(tcs)
+		// 用 left, freeze, right 替换原片段
+		newClips := []timeline.TClip{left, freeze, right}
+		out = append(out[:idx], append(newClips, out[idx+1:]...)...)
+		return out, nil
+	})
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"clips": clips})
+}
+
+// reverseHandler 设置片段倒放 (L-15)。
+func (s *server) reverseHandler(c *gin.Context) {
+	pid := pathID(c)
+	cid := pathIDFromParam(c, "cid")
+	var body struct {
+		Reverse bool `json:"reverse"`
+	}
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
+	clips, err := s.d.Store.ListClips(pid)
+	if err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	idx := -1
+	for i, cl := range clips {
+		if cl.ID == cid {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		c.JSON(400, gin.H{"error": "clip not found"})
+		return
+	}
+	if err := s.d.Store.PushHistory(pid); err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	clips[idx].Reverse = body.Reverse
+	if err := s.d.Store.ReplaceClips(pid, clipsToInputs(clips)); err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	result, _ := s.d.Store.ListClips(pid)
+	c.JSON(200, gin.H{"clips": result})
+}
+
+// listMarkersHandler 返回项目的所有标记点 (L-16)。
+func (s *server) listMarkersHandler(c *gin.Context) {
+	pid := pathID(c)
+	list, err := s.d.Store.ListMarkers(pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"markers": list})
+}
+
+// addMarkerHandler 添加标记点 (L-16)。
+func (s *server) addMarkerHandler(c *gin.Context) {
+	pid := pathID(c)
+	var body struct {
+		PositionSec float64 `json:"position_sec"`
+		Label       string  `json:"label"`
+		Color       string  `json:"color"`
+	}
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
+	if body.PositionSec < 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "position_sec must be >= 0"})
+		return
+	}
+	m, err := s.d.Store.AddMarker(pid, body.PositionSec, body.Label, body.Color)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusCreated, m)
+}
+
+// deleteMarkerHandler 删除标记点 (L-16)。
+func (s *server) deleteMarkerHandler(c *gin.Context) {
+	mid := pathIDFromParam(c, "mid")
+	if err := s.d.Store.DeleteMarker(mid); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
