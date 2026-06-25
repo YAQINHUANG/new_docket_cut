@@ -25,9 +25,10 @@ func ExtractWaveform(ctx context.Context, ffmpegBin, srcPath, outPath string, bu
 		buckets = 200
 	}
 
-	// ffmpeg 输出单声道 8kHz f32le PCM 到 stdout
+	// ffmpeg 输出单声道 8kHz f32le PCM 到 stdout（-vn 跳过视频解码减少开销）
 	cmd := exec.CommandContext(ctx, ffmpegBin,
 		"-i", srcPath,
+		"-vn",
 		"-ac", "1",
 		"-ar", "8000",
 		"-f", "f32le",

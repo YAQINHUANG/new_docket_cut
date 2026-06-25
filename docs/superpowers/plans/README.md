@@ -14,6 +14,7 @@
 - V7 (2026-06-25): 切片 17 已实现并审核通过；新增切片 18（P1 第三批：定格+倒放+标记点）。
 - V8 (2026-06-25): 切片 18 已实现并审核通过；clips 表扩展 reverse 字段+新增 markers 表；审核修复 listMarkers 信封解析/DeleteMarker 鉴权/freezeHandler 帧重叠/blur 背景 reverse/flushTransform/乐观回滚。
 - V9 (2026-06-25): 新增切片 19（P1 第四批：音频波形显示+手机本地上传）。
+- V10 (2026-06-25): 切片 19 已实现并审核通过；sources 表扩展 waveform_path 列；审核修复波形坐标系裁取/上传大小限制/PCM -vn/上传按钮 disabled/失败文件清理。
 
 ---
 
@@ -39,7 +40,7 @@
 | 16 | [P1 第一批：调速+音量+批量删除](2026-06-25-p1-speed-volume-batchdelete.md) | L-01 调速持久化+导出/L-03 音量静音/L-13 批量删除 | ✅ 已实现并审核通过 |
 | 17 | [P1 第二批：调色+音频淡入淡出+模糊背景](2026-06-25-p1-color-fade-blur.md) | L-02 色彩调色/L-10 音频淡入淡出/L-09 模糊背景填充 | ✅ 已实现并审核通过 |
 | 18 | [P1 第三批：定格+倒放+标记点](2026-06-25-p1-freeze-reverse-markers.md) | L-14 定格Freeze/L-15 倒放Reverse/L-16 标记点Markers | ✅ 已实现并审核通过 |
-| 19 | [P1 第四批：音频波形+手机上传](2026-06-25-p1-waveform-upload.md) | L-04 音频波形显示/L-12 手机本地上传 | 🔲 计划中 |
+| 19 | [P1 第四批：音频波形+手机上传](2026-06-25-p1-waveform-upload.md) | L-04 音频波形显示/L-12 手机本地上传 | ✅ 已实现并审核通过 |
 
 完成切片 1–6 即覆盖需求 V6 的全部首版核心(P0)。后续版本项(调速/调色/每段音量/音频波形/AI/关键帧/手机原生 App/手机上传/批量删除等)不在本路线图内。
 
@@ -56,6 +57,7 @@
 - 切片 16：clips 增 `speed/volume/muted`（调速/音量/静音）；导出 filter_complex 应用 setpts+atempo+volume
 - 切片 17：clips 增 `brightness/contrast/saturation/temperature/tint/fade_in_sec/fade_out_sec`（色彩调色/音频淡入淡出）；导出 filter_complex 应用 eq+colorbalance+afade+boxblur(blur 模式)
 - 切片 18：clips 增 `reverse`（倒放标志）；新增 `markers(id,project_id,position_sec,label,color,created_at)` 表（级联删除）；导出 filter_complex 应用 reverse+areverse；freezeHandler 拆分片段插入单帧定格
+- 切片 19：sources 增 `waveform_path`（音频波形 JSON 缓存路径）；新增 `internal/media/waveform.go`（FFmpeg PCM 降采样提取）；新增上传端点 `POST /sources/upload`（multipart）
 
 ## 执行方式
 

@@ -894,6 +894,12 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "no file"})
 		return
 	}
+	// 文件大小限制：2GB（防止恶意上传耗尽磁盘）
+	const maxUploadSize = 2 * 1024 * 1024 * 1024
+	if file.Size > maxUploadSize {
+		c.JSON(413, gin.H{"error": "file too large (max 2GB)"})
+		return
+	}
 	// 防路径穿越：只取文件名
 	filename := filepath.Base(file.Filename)
 	// 扩展名白名单
@@ -916,6 +922,7 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 	hash, _ := media.QuickHash(savePath)
 	src, err := s.d.Store.CreateSource(pid, savePath)
 	if err != nil {
+		os.Remove(savePath) // 清理残留文件
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
 	}

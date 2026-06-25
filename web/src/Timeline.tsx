@@ -157,8 +157,21 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
       ctx.restore();
 
       // 绘制波形 (L-04)：在色块内绘制半透明镜像波形
+      // 波形数据覆盖源全时长，需按 clip 的 in_frame/out_frame 裁取对应片段
       const waveData = waveformCache.current.get(c.source_id);
       if (waveData && waveData.length > 0) {
+        const src = sources.find(s => s.id === c.source_id);
+        const srcDur = src?.duration_sec ?? 0;
+        const srcFps = fpsOf(c.source_id);
+        // 计算 clip 在源中的时间范围，映射到波形索引
+        let startIdx = 0, endIdx = waveData.length;
+        if (srcDur > 0 && srcFps > 0) {
+          const inSec = c.in_frame / srcFps;
+          const outSec = c.out_frame / srcFps;
+          startIdx = Math.max(0, Math.floor((inSec / srcDur) * waveData.length));
+          endIdx = Math.min(waveData.length, Math.ceil((outSec / srcDur) * waveData.length));
+        }
+        const sliceLen = endIdx - startIdx;
         const waveY = top + bh / 2;
         const waveH = bh * 0.6;
         ctx.save();
@@ -167,12 +180,12 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
         ctx.clip();
         ctx.strokeStyle = "rgba(255,255,255,0.4)";
         ctx.lineWidth = 1;
-        const samples = Math.min(waveData.length, Math.floor(wClip));
+        const samples = Math.min(sliceLen, Math.floor(wClip));
         if (samples > 1) {
           // 上半部分
           ctx.beginPath();
           for (let j = 0; j < samples; j++) {
-            const sampleIdx = Math.floor((j / samples) * waveData.length);
+            const sampleIdx = startIdx + Math.floor((j / samples) * sliceLen);
             const val = waveData[sampleIdx];
             const sx = xClip + (j / samples) * wClip;
             const sy = waveY - val * waveH / 2;
@@ -183,7 +196,7 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
           // 镜像下半部分
           ctx.beginPath();
           for (let j = 0; j < samples; j++) {
-            const sampleIdx = Math.floor((j / samples) * waveData.length);
+            const sampleIdx = startIdx + Math.floor((j / samples) * sliceLen);
             const val = waveData[sampleIdx];
             const sx = xClip + (j / samples) * wClip;
             const sy = waveY + val * waveH / 2;
