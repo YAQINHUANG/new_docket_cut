@@ -10,6 +10,7 @@
 - V5 (2026-06-24): 审核修复第三阶段(TDD)：diskstat 除零防护、QuickHash Read 错误检查、config 必填字段校验、FramesToSeconds fps=0 防护、export handler 错误检查、aspectHandler ratio 格式校验、ProjectsPage/LoginPage/ExportedList 错误处理+Enter 提交、exportDims 取偶修复、aspect.split NaN 容错、StatusToasts onRetry 启用、删除 timelineGesture 死代码、PreviewPlayer 高速档 interval 限制。
 - V6 (2026-06-25): 审核修复第四阶段：历史片段 fps 迁移(frame_fps 列+MigrateFrameFPS 幂等迁移)、前后端 fps 取整一致性(timelineMath/PreviewPlayer 改为 Math.round 与后端 effectiveFPS 一致，修复 NTSC 源偏差)、粘贴属性双重历史修复(skipNextDebounce ref)、Reorder 死代码清理、TClip/ClipInput/转换函数全链路传递 frame_fps、AppendClipWithFPS/pasteHandler/replaceHandler 设置 frame_fps。
 - V7 (2026-06-25): 导出优先使用 clip.FrameFPS 换算帧号(relink 安全)；提取 `clipEffectiveFPS` 纯函数+测试覆盖；前端 `timelineMath` 新增 `fpsOfClip` 优先使用 `clip.frame_fps` 与后端对齐；修复需求文档术语不一致(帧权威→时间权威/项目帧→源帧率/项目帧率→源帧率)；审核修复 MigrateFrameFPS NULL 防护+事务化、Clip 类型补全 frame_fps、replaceHandler nil 检查、skipNextDebounce 边缘场景防护。
+- V8 (2026-06-25): P1 第一批功能实现：clips 表扩展 speed/volume/muted 字段；L-01 调速持久化(PreviewPlayer speed 改 props+API+导出 setpts/atempo 链式)；L-03 音量/静音(ParamPanel 滑块+静音按钮+防抖持久化)；L-13 批量删除(多选模式+蓝色高亮+batch-delete API+残组自动解散)；审核修复静音竞态/undo-redo 同步/音量防抖覆盖/nzf 防御。
 
 ## 概述
 Go (Gin) + React (Vite/TS) 视频编辑器，SQLite 存储，FFmpeg 媒体处理，Docker 部署。
@@ -42,6 +43,7 @@ ParamPanel + PreviewPlayer（代理视频预览 + playInline + seek + 手势 + 0
 导出：从源裁剪 + 应用变换 + 音频拼接 + 重试 + 参数配置 + exports 记录管理。
 持久视频分组（group_id + 7 个纯函数 + API + 前后端）：新建/加入/移出/删除/复制/整组移动/解散；已分组时禁用单片段结构操作。
 分辨率档位 480p/720p/1080p/2k/4K，**按输出比例计算具体宽高**；粘贴属性剪贴板；素材库显示分辨率/帧数。
+P1 第一批：调速持久化(0.5/1/2/4x + 导出 setpts/atempo)、每段音量/静音(滑块+静音按钮+导出 volume/anullsrc)、批量删除(多选模式+残组自动解散)。
 
 ## 组件位置
 - Go 后端：`internal/api/api.go`（路由+handlers）、`internal/store/store.go`（DB CRUD）、`internal/timeline/ops.go`（段编辑纯函数）、`internal/timeline/group.go`（分组纯函数）、`internal/timeline/frame.go`（帧↔秒换算）、`internal/media/export.go`（导出 filter_complex）、`internal/media/probe.go`（FFprobe）
