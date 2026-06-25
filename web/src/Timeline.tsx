@@ -24,10 +24,13 @@ interface TimelineProps {
   onSeek: (sec: number) => void;
   onScroll?: (sec: number) => void;
   onZoom?: (pxPerSecond: number) => void;
+  multiSelectMode?: boolean;
+  selectedClipIds?: Set<number>;
+  onClipClick?: (clipId: number) => void;
 }
 
 // 时间线 x 轴单位为「秒」：每段宽度 = (out-in)/源fps × pxPerSecond，宽度与时长成正比(混合 fps 不失真)。
-export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom }: TimelineProps) {
+export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick }: TimelineProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const W = 390, H = 150;
   const centerX = W / 2;
@@ -134,6 +137,13 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
       ctx.lineWidth = isActive ? 3 : 1;
       ctx.strokeRect(xGap, top, wGap, bh);
 
+      // 多选模式下，选中片段加蓝色高亮边框
+      if (multiSelectMode && selectedClipIds?.has(c.id)) {
+        ctx.strokeStyle = "#0a84ff";
+        ctx.lineWidth = 4;
+        ctx.strokeRect(xGap, top, wGap, bh);
+      }
+
       // 选中片段在右侧加小三角标记
       if (isActive) {
         ctx.fillStyle = "#32d74b";
@@ -197,7 +207,7 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
     ctx.moveTo(centerX, 0);
     ctx.lineTo(centerX, H);
     ctx.stroke();
-  }, [clips, sources, pxPerSecond, scrollSec, W, H, centerX, centerSec, getSheet, imgVersion]);
+  }, [clips, sources, pxPerSecond, scrollSec, W, H, centerX, centerSec, getSheet, imgVersion, multiSelectMode, selectedClipIds]);
 
   useEffect(() => { draw(); }, [draw]);
 
@@ -206,6 +216,22 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
   const drag = useRef<{ startScroll: number; startX: number; startPx: number; pinchDist0: number } | null>(null);
 
   const handlePointerDown = (e: React.PointerEvent) => {
+    // 多选模式：点击选中片段，不触发滚动/缩放
+    if (multiSelectMode && onClipClick) {
+      const rect = (e.currentTarget as HTMLCanvasElement).getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const clickSec = scrollSec + x / pxPerSecond;
+      const starts = clipStartsSec(clips, sources);
+      for (let i = 0; i < clips.length; i++) {
+        const s = starts[i];
+        const dur = clipDurSec(clips[i], sources);
+        if (clickSec >= s && clickSec < s + dur) {
+          onClipClick(clips[i].id);
+          return;
+        }
+      }
+      return; // 点击空白区域不响应
+    }
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.current.size === 1) {

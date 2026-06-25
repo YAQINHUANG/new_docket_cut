@@ -30,6 +30,8 @@ describe("PreviewPlayer", () => {
     transform: { tx: 0, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false },
     playing: false,
     onPlayingChange: vi.fn(),
+    speed: 1,
+    onSpeedChange: vi.fn(),
   };
 
   it("renders timecode (MM:SS) from currentSec and total", () => {
@@ -95,6 +97,23 @@ describe("PreviewPlayer", () => {
     expect(fs).toHaveBeenCalled();
   });
 
+  it("clicking speed button calls onSpeedChange with next speed value", () => {
+    const onSpeedChange = vi.fn();
+    render(<PreviewPlayer {...baseProps} speed={1} onSpeedChange={onSpeedChange} />);
+    fireEvent.click(screen.getByRole("button", { name: /speed/i }));
+    expect(onSpeedChange).toHaveBeenCalledWith(2);
+  });
+
+  it("speed button cycles through 0.5/1/2/4 via onSpeedChange", () => {
+    const onSpeedChange = vi.fn();
+    const { rerender } = render(<PreviewPlayer {...baseProps} speed={0.5} onSpeedChange={onSpeedChange} />);
+    fireEvent.click(screen.getByRole("button", { name: /speed/i }));
+    expect(onSpeedChange).toHaveBeenLastCalledWith(1);
+    rerender(<PreviewPlayer {...baseProps} speed={2} onSpeedChange={onSpeedChange} />);
+    fireEvent.click(screen.getByRole("button", { name: /speed/i }));
+    expect(onSpeedChange).toHaveBeenLastCalledWith(4);
+  });
+
   it("uses /files/proxy/{id}.mp4 backend route for active clip's source", () => {
     const { container } = render(<PreviewPlayer {...baseProps} currentSec={0} />);
     const video = container.querySelector("video");
@@ -128,12 +147,22 @@ describe("PreviewPlayer", () => {
     vi.useFakeTimers();
     try {
       const onSeekSec = vi.fn();
+      let speed = 1;
+      const onSpeedChange = vi.fn((s: number) => { speed = s; });
       // fps=10 → 1x 间隔 100ms；2x 应变为 50ms。
-      render(<PreviewPlayer {...baseProps} fps={10} playing={true} currentSec={0} onSeekSec={onSeekSec} />);
+      const { rerender } = render(
+        <PreviewPlayer {...baseProps} fps={10} speed={speed} onSpeedChange={onSpeedChange} playing={true} currentSec={0} onSeekSec={onSeekSec} />,
+      );
       act(() => { vi.advanceTimersByTime(110); });
       const at1x = onSeekSec.mock.calls.length;
       onSeekSec.mockClear();
       act(() => { fireEvent.click(screen.getByRole("button", { name: /speed/i })); });
+      // onSpeedChange 被调用，模拟父组件更新 speed 后 rerender
+      expect(onSpeedChange).toHaveBeenCalled();
+      speed = onSpeedChange.mock.calls[0][0] as number;
+      rerender(
+        <PreviewPlayer {...baseProps} fps={10} speed={speed} onSpeedChange={onSpeedChange} playing={true} currentSec={0} onSeekSec={onSeekSec} />,
+      );
       act(() => { vi.advanceTimersByTime(110); });
       const at2x = onSeekSec.mock.calls.length;
       expect(at2x).toBeGreaterThan(at1x);

@@ -71,4 +71,53 @@ describe("Timeline", () => {
     fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 100, clientY: 50 });
     fireEvent.pointerUp(canvas, { pointerId: 2, clientX: 300, clientY: 50 });
   });
+
+  it("multi-select mode: clicking a clip calls onClipClick instead of onScroll", () => {
+    const onClipClick = vi.fn();
+    const onScroll = vi.fn();
+    // pxPerSecond=40, scrollSec=0 → clip1 占 0..4s(100帧/25fps)，x=100 → 2.5s 落在 clip1
+    const { container } = render(
+      <Timeline
+        clips={clips}
+        sources={sources}
+        pxPerSecond={40}
+        scrollSec={0}
+        projectId={1}
+        onSeek={() => {}}
+        onScroll={onScroll}
+        multiSelectMode={true}
+        selectedClipIds={new Set<number>()}
+        onClipClick={onClipClick}
+      />,
+    );
+    const canvas = container.querySelector("canvas")!;
+    canvas.setPointerCapture = vi.fn();
+    canvas.getBoundingClientRect = vi.fn(() => ({ left: 0, top: 0, width: 390, height: 150, right: 390, bottom: 150, x: 0, y: 0, toJSON: () => {} }) as DOMRect);
+    fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 100, clientY: 50 });
+    expect(onClipClick).toHaveBeenCalledWith(1);
+    expect(onScroll).not.toHaveBeenCalled();
+  });
+
+  it("multi-select mode: clicking empty area does nothing", () => {
+    const onClipClick = vi.fn();
+    // clips 总时长 5s(4+1)，pxPerSecond=40 → 总宽 200px，x=350 超出所有片段
+    const { container } = render(
+      <Timeline
+        clips={clips}
+        sources={sources}
+        pxPerSecond={40}
+        scrollSec={0}
+        projectId={1}
+        onSeek={() => {}}
+        multiSelectMode={true}
+        selectedClipIds={new Set<number>()}
+        onClipClick={onClipClick}
+      />,
+    );
+    const canvas = container.querySelector("canvas")!;
+    canvas.setPointerCapture = vi.fn();
+    canvas.getBoundingClientRect = vi.fn(() => ({ left: 0, top: 0, width: 390, height: 150, right: 390, bottom: 150, x: 0, y: 0, toJSON: () => {} }) as DOMRect);
+    fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 350, clientY: 50 });
+    expect(onClipClick).not.toHaveBeenCalled();
+  });
 });

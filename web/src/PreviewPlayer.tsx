@@ -18,6 +18,8 @@ export function PreviewPlayer({
   playing,
   onPlayingChange,
   onTransformChange,
+  speed = 1,
+  onSpeedChange,
 }: {
   clips: Clip[];
   sources: Source[];
@@ -30,11 +32,12 @@ export function PreviewPlayer({
   playing: boolean;
   onPlayingChange: (p: boolean) => void;
   onTransformChange?: (t: Transform) => void;
+  speed?: number;
+  onSpeedChange?: (s: number) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [gear, setGear] = useState(1);
-  const [speed, setSpeed] = useState(1);
   const secRef = useRef(currentSec);
   const onSeekSecRef = useRef(onSeekSec);
   const onPlayingChangeRef = useRef(onPlayingChange);
@@ -295,7 +298,7 @@ export function PreviewPlayer({
         <button aria-label="Cycle speed" onClick={() => {
           const speeds = [0.5, 1, 2, 4];
           const idx = speeds.indexOf(speed);
-          setSpeed(speeds[(idx + 1) % speeds.length]);
+          onSpeedChange?.(speeds[(idx + 1) % speeds.length]);
         }}>
           {speed}x
         </button>

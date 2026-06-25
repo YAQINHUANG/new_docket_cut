@@ -3,7 +3,8 @@ import type { Source, Clip } from "./api";
 import { listSources, listClips, importSource, appendClip,
   splitClip, deleteClip, mergeNext, duplicateClip, moveClipDir, undo, redo,
   newGroup, joinGroup, leaveGroup, deleteGroup, duplicateGroup, moveGroup, dissolveGroup,
-  setTransform as apiSetTransform, setAspect as apiSetAspect, copyAttrs, replaceSource, getProject } from "./api";
+  setTransform as apiSetTransform, setAspect as apiSetAspect, copyAttrs, replaceSource, getProject,
+  setSpeed as apiSetSpeed, setVolume as apiSetVolume, batchDeleteClips } from "./api";
 import { ExportPage } from "./ExportPage";
 import { OfflineBanner } from "./OfflineBanner";
 import { StatusToasts } from "./StatusToasts";
@@ -49,6 +50,16 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [playing, setPlaying] = useState(false);
   const [activeGroupId, setActiveGroupId] = useState(0);
   const [clipboardAttrs, setClipboardAttrs] = useState<{tx:number;ty:number;scale:number;rotation:number;fit_mode:string;flip_h:boolean;flip_v:boolean} | null>(null);
+
+  // 调速/音量/静音状态（与当前片段绑定，切换片段时从 clip 加载）
+  const [speed, setSpeedState] = useState(1);
+  const [volume, setVolumeState] = useState(1.0);
+  const [muted, setMutedState] = useState(false);
+  const volumeDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // 多选模式 + 批量删除
+  const [multiSelectMode, setMultiSelectMode] = useState(false);
+  const [selectedClipIds, setSelectedClipIds] = useState<Set<number>>(new Set());
 
   async function refresh() {
     setSources(await listSources(projectId));
@@ -137,6 +148,13 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     };
   }, [projectId, flushTransform]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 组件卸载时清理音量防抖定时器，防止卸载后 setState
+  useEffect(() => {
+    return () => {
+      if (volumeDebounceRef.current) clearTimeout(volumeDebounceRef.current);
+    };
+  }, []);
+
   // 切换片段时从片段同步 transform 到本地状态
   useEffect(() => {
     if (currentClip) {
@@ -153,6 +171,15 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       loadedClipId.current = currentClip.id;
     }
   }, [currentClip?.id, transformVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 切换片段时同步 speed/volume/muted 到本地状态
+  useEffect(() => {
+    if (currentClip) {
+      setSpeedState(currentClip.speed ?? 1);
+      setVolumeState(currentClip.volume ?? 1.0);
+      setMutedState(currentClip.muted ?? false);
+    }
+  }, [currentClip?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 编辑变换时乐观同步本地 clips，避免切走再切回时从陈旧 clips 读回原始值（bug3 根因）
   useEffect(() => {
@@ -338,6 +365,95 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     setTimeout(() => setLastAction(""), 1500);
     refresh();
   }
+
+  // ---- 调速持久化 ----
+  const handleSpeedChange = useCallback(async (newSpeed: number) => {
+    if (!currentClip) return;
+    const clipId = currentClip.id;
+    setSpeedState(newSpeed);
+    // 乐观更新本地 clips，让时间线宽度立即反映新速度
+    setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, speed: newSpeed } : c));
+    try {
+      const res = await apiSetSpeed(projectId, clipId, newSpeed);
+      if (res?.clips) setClips(res.clips);
+      setCanUndo(true);
+    } catch {
+      setLastAction("调速失败");
+      setTimeout(() => setLastAction(""), 2000);
+    }
+  }, [currentClip, projectId]);
+
+  // ---- 音量控制（防抖 500ms 持久化）----
+  const handleVolumeChange = useCallback((newVolume: number) => {
+    if (!currentClip) return;
+    const clipId = currentClip.id;
+    setVolumeState(newVolume);
+    setMutedState(false); // 音量变化时自动取消静音
+    setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, volume: newVolume, muted: false } : c));
+    if (volumeDebounceRef.current) clearTimeout(volumeDebounceRef.current);
+    volumeDebounceRef.current = setTimeout(async () => {
+      try {
+        const res = await apiSetVolume(projectId, clipId, newVolume, false);
+        if (res?.clips) setClips(res.clips);
+        setCanUndo(true);
+      } catch {
+        setLastAction("音量保存失败");
+        setTimeout(() => setLastAction(""), 2000);
+      }
+    }, 500);
+  }, [currentClip, projectId]);
+
+  // ---- 静音切换（立即持久化）----
+  const handleMuteToggle = useCallback(async () => {
+    if (!currentClip) return;
+    const clipId = currentClip.id;
+    const newMuted = !muted;
+    setMutedState(newMuted);
+    setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, muted: newMuted } : c));
+    try {
+      const res = await apiSetVolume(projectId, clipId, volume, newMuted);
+      if (res?.clips) setClips(res.clips);
+      setCanUndo(true);
+    } catch {
+      setLastAction("静音切换失败");
+      setTimeout(() => setLastAction(""), 2000);
+    }
+  }, [currentClip, projectId, muted, volume]);
+
+  // ---- 多选模式 + 批量删除 ----
+  const toggleMultiSelect = useCallback(() => {
+    setMultiSelectMode((prev) => {
+      if (prev) setSelectedClipIds(new Set()); // 退出多选时清空选择
+      return !prev;
+    });
+  }, []);
+
+  const handleClipClick = useCallback((clipId: number) => {
+    if (!multiSelectMode) return;
+    setSelectedClipIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(clipId)) next.delete(clipId);
+      else next.add(clipId);
+      return next;
+    });
+  }, [multiSelectMode]);
+
+  async function handleBatchDelete() {
+    if (selectedClipIds.size === 0) return;
+    try {
+      const res = await batchDeleteClips(projectId, [...selectedClipIds]);
+      if (res?.clips) setClips(res.clips);
+      setCanUndo(true); setCanRedo(false);
+      setLastAction(`已删除 ${res?.deleted ?? selectedClipIds.size} 个片段`);
+    } catch (e) {
+      setLastAction("批量删除失败: " + (e instanceof Error ? e.message : ""));
+    }
+    setSelectedClipIds(new Set());
+    setMultiSelectMode(false);
+    setTimeout(() => setLastAction(""), 2000);
+    refresh();
+  }
+
   return (
     <div className="phone">
       <div className="row"><button onClick={onBack}>{"←"} 项目</button><h3>编辑器</h3></div>
@@ -359,6 +475,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         playing={playing}
         onPlayingChange={setPlaying}
         onTransformChange={(t) => { setTransformState(t); setFitMode("custom"); }}
+        speed={speed}
+        onSpeedChange={handleSpeedChange}
       />
 
       {/* 时间线紧跟预览区，方便边看边操作 */}
@@ -410,6 +528,21 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onMoveRight={() => gMove(1)}
         onDissolve={gDissolve}
       />
+      {/* 多选模式 + 批量删除 */}
+      <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+        <button onClick={toggleMultiSelect} style={{ fontSize: 12, padding: "4px 8px", borderRadius: 4, border: "1px solid #555", background: multiSelectMode ? "#0a84ff" : "#333", color: "#eee", cursor: "pointer" }}>
+          {multiSelectMode ? "退出多选" : "多选"}
+        </button>
+        {multiSelectMode && (
+          <button
+            disabled={selectedClipIds.size === 0}
+            onClick={handleBatchDelete}
+            style={{ fontSize: 12, padding: "4px 8px", borderRadius: 4, border: "1px solid #555", background: "#333", color: "#eee", cursor: selectedClipIds.size === 0 ? "default" : "pointer", opacity: selectedClipIds.size === 0 ? 0.4 : 1 }}
+          >
+            批量删除 ({selectedClipIds.size})
+          </button>
+        )}
+      </div>
       <Timeline
         clips={clips}
         sources={sources}
@@ -419,6 +552,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onSeek={(_sec) => {}}
         onScroll={(sec) => setScrollSec(clampScrollSec(sec))}
         onZoom={(px) => setPxPerSecond(px)}
+        multiSelectMode={multiSelectMode}
+        selectedClipIds={selectedClipIds}
+        onClipClick={handleClipClick}
       />
       <div style={{ fontSize: 11, color: "#888", marginTop: 4 }}>
         播放头: {rulerLabelSec(centerSec)}
@@ -504,6 +640,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           setTimeout(() => setLastAction(""), 2000);
         }}
         hasClip={!!currentClip}
+        volume={volume}
+        muted={muted}
+        onVolumeChange={handleVolumeChange}
+        onMuteToggle={handleMuteToggle}
       />
 
       <div style={{ height: 12 }} />

@@ -177,4 +177,47 @@ describe("ParamPanel", () => {
     rerender(<ParamPanel {...baseProps} aspect="4:3" />);
     expect(select.value).toBe("4:3");
   });
+
+  it("renders volume slider with correct value", () => {
+    render(<ParamPanel {...baseProps} volume={1.5} muted={false} />);
+    const slider = screen.getByLabelText("音量") as HTMLInputElement;
+    expect(slider.type).toBe("range");
+    expect(slider.value).toBe("150");
+  });
+
+  it("volume slider shows 0 when muted", () => {
+    render(<ParamPanel {...baseProps} volume={1.5} muted={true} />);
+    const slider = screen.getByLabelText("音量") as HTMLInputElement;
+    expect(slider.value).toBe("0");
+    expect(screen.getByText("Muted")).toBeInTheDocument();
+  });
+
+  it("changing volume slider calls onVolumeChange", () => {
+    const onVolumeChange = vi.fn();
+    render(<ParamPanel {...baseProps} volume={1} muted={false} onVolumeChange={onVolumeChange} />);
+    const slider = screen.getByLabelText("音量");
+    fireEvent.change(slider, { target: { value: "75" } });
+    expect(onVolumeChange).toHaveBeenCalledWith(0.75);
+  });
+
+  it("mute button calls onMuteToggle", () => {
+    const onMuteToggle = vi.fn();
+    render(<ParamPanel {...baseProps} muted={false} onMuteToggle={onMuteToggle} />);
+    fireEvent.click(screen.getByRole("button", { name: /mute/i }));
+    expect(onMuteToggle).toHaveBeenCalled();
+  });
+
+  it("unmute button shows when muted", () => {
+    const onMuteToggle = vi.fn();
+    render(<ParamPanel {...baseProps} muted={true} onMuteToggle={onMuteToggle} />);
+    const btn = screen.getByRole("button", { name: /unmute/i });
+    fireEvent.click(btn);
+    expect(onMuteToggle).toHaveBeenCalled();
+  });
+
+  it("volume slider is disabled when no clip", () => {
+    render(<ParamPanel {...baseProps} hasClip={false} />);
+    const slider = screen.getByLabelText("音量") as HTMLInputElement;
+    expect(slider.disabled).toBe(true);
+  });
 });

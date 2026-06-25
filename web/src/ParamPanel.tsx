@@ -13,6 +13,10 @@ interface ParamPanelProps {
   onCopyAttrs: () => void;
   onReplaceSource: () => void;
   hasClip: boolean;
+  volume?: number;
+  muted?: boolean;
+  onVolumeChange?: (v: number) => void;
+  onMuteToggle?: () => void;
 }
 
 const btnStyle: React.CSSProperties = {
@@ -51,6 +55,10 @@ export function ParamPanel({
   onCopyAttrs,
   onReplaceSource,
   hasClip,
+  volume = 1,
+  muted = false,
+  onVolumeChange,
+  onMuteToggle,
 }: ParamPanelProps) {
   const handleNumChange =
     (field: keyof Transform) => (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -191,6 +199,33 @@ export function ParamPanel({
           disabled
         >
           Custom
+        </button>
+      </div>
+
+      {/* Row 3.5: 音量控制 */}
+      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <label style={labelStyle}>音量</label>
+        <input
+          type="range"
+          min={0}
+          max={200}
+          step={5}
+          value={muted ? 0 : Math.round(volume * 100)}
+          onChange={(e) => onVolumeChange?.(Number(e.target.value) / 100)}
+          disabled={!hasClip}
+          style={{ flex: 1, accentColor: "#0a84ff" }}
+          aria-label="音量"
+        />
+        <span style={{ fontSize: 12, color: "#aaa", minWidth: 44, textAlign: "right" }}>
+          {muted ? "Muted" : `${Math.round(volume * 100)}%`}
+        </span>
+        <button
+          style={!hasClip ? { ...btnStyle, opacity: 0.4, cursor: "default" } : muted ? { ...btnStyle, borderColor: "#0a84ff", color: "#0a84ff" } : btnStyle}
+          disabled={!hasClip}
+          onClick={() => onMuteToggle?.()}
+          aria-label={muted ? "Unmute" : "Mute"}
+        >
+          {muted ? "🔇" : "🔊"}
         </button>
       </div>
 
