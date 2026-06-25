@@ -18,8 +18,9 @@
 - V13 (2026-06-25): 切片21全量审核：后端11包+前端24组件代码审核，发现后端5高危/6中危/7低危、前端1高危/5中危/7低危（详见 docs/review-slice21-full-audit.md）；Docker API 冒烟全通过(健康/登录/项目/素材/片段/存储/导出/undo)；Go 单测+前端154测试+tsc+build 全通过；Ollama qwen3-vl:4b 多模态评估(加载后2.5s/40tokens，24tps，可做轻量任务，复杂AI建议云端)；同步 CLAUDE.md 至 AGENTS.md V12。
 - V14 (2026-06-25): 切片22 P0高危修复：F1 调速播放头推进量补偿(intervalMs/1000*speed)；B3/B4 Undo/Redo+restoreProject 全事务化(ReplaceClipsTx/restoreProjectTx+包装)；B5 split/duplicate 关键帧操作错误检查；B2 重命名导出同时重命名磁盘文件(os.Rename+路径穿越校验)；B1 复制项目含 clips+markers+keyframes(DuplicateProjectData+ID映射)；F2 frame_fps 推广至 EditorPage/PreviewPlayer/Timeline(导出 fpsOfClip)；顺手修复 splitHandler ListClips error 忽略。Go11包+前端157测试通过，subagent 审核无回归。
 - V15 (2026-06-25): 切片23 P1中危修复：B6 CopyKeyframes 事务化；B7 优雅关闭顺序(importQueue先于st.Close)；B8 WS OriginPatterns替换InsecureSkipVerify；B9 删除项目时清理frames缓存；B10 导出Probe每片段独立10s超时；B11 easing单独更新(GetKeyframe读现值)；B15 importBatch去重(QuickHash+FindSourceByHash)；F3 refresh try/catch；F4 关键帧加载竞态(kfReqId ref)；F5 pasteClip类型化(j()容错+try/catch)；F6 handleMuteToggle失败回滚。Go11包+前端157测试通过，subagent 审核无回归。
-- V16 (2026-06-25): 切片24 P2低危修复：B12 rand.Read错误检查(panic)；B13 确认Phase1已修复(Undo全链路error检查)；B14 hash.Seek错误检查；B16 ensureColumn白名单校验(sources/clips/projects)；B17 导出归属校验(exportBelongsToUser)；B18 source归属校验(frameHandler/stripHandler/waveformHandler校验ProjectID)；F8 OfflineBanner移除onReadonly死逻辑；F9 EditorPage移除3处as any；F10 onBlur清除pendingRef避免双保存；F11 api.ts j泛型化+消除3处any(MissingItem/OrphanItem/ProgressMsg)；F12 Timeline mountedRef防卸载setState；F13 SourceBrowser browse添加catch。Go11包+前端157测试通过，subagent 审核无回归。审核修复全部完成(P0 6项+P1 11项+P2 12项=29项)。
+- V16 (2026-06-25): 切片24 P2低危修复：B12 rand.Read错误检查(panic)；B13 确认Phase1已修复(Undo全链路error检查)；B14 hash.Seek错误检查；B16 ensureColumn白名单校验(sources/clips/projects)；B17 导出归属校验(exportBelongsToUser)；B18 source归属校验(frameHandler/stripHandler/waveformHandler校验ProjectID)；F8 OfflineBanner移除onReadonly死逻辑；F9 EditorPage移除3处as any；F10 onBlur清除pendingRef避免双保存；F11 api.ts j泛型化+消除3处any(MissingItem/OrphanItem/ProgressMsg)；F12 Timeline mountedRef防卸载setState；F13 SourceBrowser browse添加catch。Go11包+前端157测试通过，subagent 审核无回归。审核修复全部完成(P0 7项+P1 11项+P2 12项=30项)。
 - V17 (2026-06-25): 切片25 L-07 AI操作日志基础：新增 user_actions 表(id/project_id/action_type/clip_id/params_json/created_at)+索引+DeleteProject级联删除；store层 LogAction/ListActions/ActionSummary 方法；api层 12个编辑handler埋点(split/delete/trim/move/merge/duplicate/transform/speed/volume/batch_delete/freeze/reverse)+失败不阻塞；GET /actions + /actions/summary 端点；前端 ActionSummaryPanel 组件(中文标签映射+加载/错误态+卸载保护)+ExportPage集成+5测试；审核修复 listActions 类型不匹配(j<{actions:UserAction[]}>)。Go11包+前端162测试通过，subagent 审核通过(1缺陷已修复)。
+- V18 (2026-06-25): 切片26 多轮审核打磨修复：后端中危3项(appendClip/pasteHandler/replaceHandler source归属校验+interpolateKeyframes除零防护+copyAttrsHandler扩展色彩/音频/调速字段)+低危4项(missingHandler全IO错误/deleteAllExportsHandler ListExports错误检查/store层5处Scan错误检查)；前端中危5项(调速片段源帧换算乘speed+播放循环advancePerTick去speed防speed²+Timeline stepSec除speed+音量防抖切换/卸载flush+切换片段skipNextDebounce)+低危3项(波形mountedRef检查+SourceLibrary refresh try/catch+SourceBrowser any消除)；补充测试(API /actions端点2Go测试+ExportPage集成1前端测试=前端163)；同步文档(已完成功能补L-07+组件位置补ActionSummaryPanel/SourceBrowser/keyframeMath+P0计数修正7项=30项)。Go11包+前端163测试通过，多轮subagent审核通过。
 
 ## 概述
 Go (Gin) + React (Vite/TS) 视频编辑器，SQLite 存储，FFmpeg 媒体处理，Docker 部署。
@@ -57,10 +58,11 @@ P1 第二批：色彩调色(亮度/对比度/饱和度/色温/色调 eq+colorbal
 P1 第三批：定格帧(freezeHandler 拆分插入单帧片段+ClipToolbar ❄按钮)、倒放(reverse 字段+导出 reverse/areverse 滤镜+ParamPanel 开关)、标记点(独立 markers 表+CRUD+Timeline canvas 渲染+长按添加/删除)。
 P1 第四批：音频波形显示(FFmpeg PCM 降采样+JSON 缓存+Timeline canvas 半透明镜像渲染+按 clip 裁取)、手机本地上传(multipart 端点+扩展名白名单+2GB 限制+SourceBrowser 上传按钮+进度条)。
 P1 第五批：关键帧动画(keyframes 表+CRUD API+Timeline 菱形标记按属性着色+ParamPanel ◇开关按钮+PreviewPlayer 插值预览 4 种缓动+导出 sendcmd 动态 eq 滤镜+Undo/Redo 恢复关键帧+Split/Duplicate 关键帧转移)。
+L-07 AI操作日志基础(user_actions 表+12 个编辑 handler 埋点+操作摘要面板+GET /actions+/actions/summary 端点)。
 
 ## 组件位置
 - Go 后端：`internal/api/api.go`（路由+handlers）、`internal/store/store.go`（DB CRUD）、`internal/timeline/ops.go`（段编辑纯函数）、`internal/timeline/group.go`（分组纯函数）、`internal/timeline/frame.go`（帧↔秒换算）、`internal/media/export.go`（导出 filter_complex）、`internal/media/probe.go`（FFprobe）、`internal/media/waveform.go`（音频波形提取）
-- 前端：`web/src/EditorPage.tsx`（主编排）、`web/src/PreviewPlayer.tsx`（预览+手势+调速）、`web/src/Timeline.tsx`（canvas 时间线+标记点渲染）、`web/src/ExportPage.tsx`（导出参数）、`web/src/exportDims.ts`（分辨率档位→宽高，与后端一致）、`web/src/GroupToolbar.tsx`、`web/src/ParamPanel.tsx`、`web/src/SourceLibrary.tsx`、`web/src/timelineMath.ts`、`web/src/api.ts`、`web/src/ClipToolbar.tsx`（片段工具栏+定格按钮）、`web/src/transform.ts`（色彩滤镜 CSS 生成）
+- 前端：`web/src/EditorPage.tsx`（主编排）、`web/src/PreviewPlayer.tsx`（预览+手势+调速）、`web/src/Timeline.tsx`（canvas 时间线+标记点渲染）、`web/src/ExportPage.tsx`（导出参数）、`web/src/ExportedList.tsx`（导出记录列表）、`web/src/ActionSummaryPanel.tsx`（操作摘要面板）、`web/src/ProjectsPage.tsx`（项目列表页）、`web/src/LoginPage.tsx`（登录页）、`web/src/OfflineBanner.tsx`（离线提示横幅）、`web/src/StatusToasts.tsx`（状态提示）、`web/src/exportDims.ts`（分辨率档位→宽高，与后端一致）、`web/src/GroupToolbar.tsx`、`web/src/ParamPanel.tsx`、`web/src/SourceLibrary.tsx`、`web/src/SourceBrowser.tsx`（素材浏览+上传）、`web/src/timelineMath.ts`、`web/src/keyframeMath.ts`（关键帧插值算法）、`web/src/api.ts`、`web/src/ClipToolbar.tsx`（片段工具栏+定格按钮）、`web/src/transform.ts`（色彩滤镜 CSS 生成）、`web/src/mediaFmt.ts`（媒体格式化工具）
 
 ## Bug 修复记录（原「已知待修复」清单）
 - **Bug 1 ✅** 调速播放帧推进间隔不随 speed 变化 → `PreviewPlayer` 播放循环 useEffect 依赖加入 `speed`、直接用 `speed` 计算间隔。
@@ -89,7 +91,7 @@ P1 第五批：关键帧动画(keyframes 表+CRUD API+Timeline 菱形标记按�
 - **[已修复] 切片21全量审核发现 P0 项**：F1 调速播放头同步、B3/B4 Undo/Redo 事务化、B5 split/duplicate 关键帧错误检查、B2 重命名导出文件、B1 复制项目数据、F2 frame_fps 推广，详见 V14 修订记录和 `docs/superpowers/plans/2026-06-25-audit-fixes-phase5-p0.md`。
 - **[已修复] 切片21全量审核发现 P1 中危项**：B6(CopyKeyframes事务)、B7(优雅关闭顺序)、B8(WS Origin)、B9(帧缓存清理)、B10(Probe独立超时)、B11(easing单独更新)、B15(importBatch去重)、F3(refresh catch)、F4(关键帧竞态)、F5(pasteClip类型化)、F6(静音回滚)，详见 V15 修订记录。
 - **[已修复] 切片21全量审核发现 P2 低危项**：B12(rand.Read panic)、B14(hash.Seek错误检查)、B16(ensureColumn白名单)、B17(导出归属校验)、B18(source归属校验)、F8(OfflineBanner死逻辑移除)、F9(as any移除)、F10(onBlur双保存修复)、F11(j泛型化+any消除)、F12(Image onload卸载保护)、F13(SourceBrowser catch)，详见 V16 修订记录。B13 确认 Phase1 已修复。
-- **审核修复全部完成**：切片21全量审核发现的 29 项问题(P0 6项+P1 11项+P2 12项)已全部修复并通过 subagent 审核。
+- **审核修复全部完成**：切片21全量审核发现的 30 项问题(P0 7项+P1 11项+P2 12项)已全部修复并通过 subagent 审核。
 
 ## 验证方式
 - 真机目视：手机浏览器访问上述地址，admin/admin 登录。

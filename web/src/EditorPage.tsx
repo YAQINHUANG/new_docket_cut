@@ -61,6 +61,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [muted, setMutedState] = useState(false);
   const [reverse, setReverseState] = useState(false);
   const volumeDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingVolumeRef = useRef<{ clipId: number; volume: number } | null>(null); // 待保存的音量变更
 
   // 调色/淡入淡出状态（与当前片段绑定，切换片段时从 clip 加载）(L-02/L-10)
   const [color, setColorState] = useState({ brightness: 0, contrast: 1, saturation: 1, temperature: 0, tint: 0 });
@@ -112,9 +113,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // 时间线/预览使用源真实 fps(四舍五入)，优先 clip.frame_fps(relink 安全)，回退 source.fps/30。
   const currentFps = currentClip ? fpsOfClip(currentClip, sources) : 30;
   // 当前片段在源内的真实帧（播放头读数显示，贴合按真实帧编辑）
+  // 调速片段时间线时长 = 源时长/speed，故时间线偏移需乘 speed 才能得到源内帧偏移
   const currentIdx = currentClip ? clips.findIndex((c) => c.id === currentClip.id) : -1;
   const currentClipStartSec = currentIdx >= 0 ? clipStartsSec(clips, sources)[currentIdx] : 0;
-  const currentSrcFrame = currentClip ? currentClip.in_frame + Math.round((centerSec - currentClipStartSec) * currentFps) : 0;
+  const currentSrcFrame = currentClip ? currentClip.in_frame + Math.round((centerSec - currentClipStartSec) * (currentClip.speed ?? 1) * currentFps) : 0;
 
   // 待保存的变换（每个片段独立）。切换片段前先 flush，避免 800ms 防抖未触发就切走导致调整丢失（bug6）。
   const pendingRef = useRef<{ clipId: number; transform: Transform; fitMode: string } | null>(null);
@@ -156,6 +158,20 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch { /* 下次保存重试 */ }
   }, [projectId]);
 
+  // flush 音量待保存数据（切换片段或卸载时调用）
+  const flushVolume = useCallback(async () => {
+    if (!volumeDebounceRef.current) return; // 无待保存的音量变更
+    clearTimeout(volumeDebounceRef.current);
+    volumeDebounceRef.current = null;
+    const p = pendingVolumeRef.current;
+    pendingVolumeRef.current = null;
+    if (!p) return;
+    try {
+      await apiSetVolume(projectId, p.clipId, p.volume, false);
+      setCanUndo(true);
+    } catch { /* 下次保存重试 */ }
+  }, [projectId]);
+
   // 切换片段时，先 flush 上一个片段未保存的变换和调色（bug6 关键：防抖未触发就切走会丢失）
   useEffect(() => {
     const cur = currentClip?.id ?? null;
@@ -167,9 +183,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       }
       // flush 调色/淡入淡出
       flushColor(prevClipId.current);
+      // flush 音量
+      flushVolume();
     }
     prevClipId.current = cur;
-  }, [currentClip?.id, flushTransform, flushColor]);
+  }, [currentClip?.id, flushTransform, flushColor, flushVolume]);
 
   // 参数变化后防抖自动保存（仅当 transform 已对应当前片段时记录，避免切换瞬间污染下一个片段）
   useEffect(() => {
@@ -214,6 +232,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           fade_out_sec: fadeOutRef.current,
         }).catch(() => {});
       }
+      // flush 音量（fire-and-forget）
+      const vp = pendingVolumeRef.current;
+      if (vp && volumeDebounceRef.current) {
+        clearTimeout(volumeDebounceRef.current);
+        volumeDebounceRef.current = null;
+        pendingVolumeRef.current = null;
+        apiSetVolume(projectId, vp.clipId, vp.volume, false).catch(() => {});
+      }
     };
   }, [projectId, flushTransform]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -234,6 +260,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // 切换片段时从片段同步 transform 到本地状态
   useEffect(() => {
     if (currentClip) {
+      // 跳过由片段切换触发的首次防抖保存：这些值来自片段本身，无需重复落库
+      skipNextDebounce.current = true;
       setTransformState({
         tx: currentClip.tx ?? 0,
         ty: currentClip.ty ?? 0,
@@ -487,8 +515,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     setMutedState(false); // 音量变化时自动取消静音
     setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, volume: newVolume, muted: false } : c));
     if (volumeDebounceRef.current) clearTimeout(volumeDebounceRef.current);
+    pendingVolumeRef.current = { clipId, volume: newVolume }; // 记录待保存，供 flushVolume 使用
     volumeDebounceRef.current = setTimeout(async () => {
       volumeDebounceRef.current = null;
+      pendingVolumeRef.current = null; // 已保存，清除待保存记录
       try {
         await apiSetVolume(projectId, clipId, newVolume, false);
         setCanUndo(true);

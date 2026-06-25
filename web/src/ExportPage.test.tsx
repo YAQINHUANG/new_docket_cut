@@ -10,6 +10,14 @@ vi.mock("./api", async (orig) => {
     startExportV2: vi.fn(() => Promise.resolve({ status: "running", export_id: 1 })),
     exportStatus: vi.fn(() => Promise.resolve({ status: "running" })),
     listExports: vi.fn(() => Promise.resolve([])),
+    // ActionSummaryPanel 依赖 getActionSummary，需 mock 以避免 jsdom 无 fetch
+    getActionSummary: vi.fn(() => Promise.resolve({
+      total: 2,
+      by_type: { split: 1, delete: 1 },
+      top_actions: [
+        { id: 1, project_id: 5, action_type: "split", clip_id: 3, params_json: "{}", created_at: "2026-06-25T10:00:00Z" },
+      ],
+    })),
   };
 });
 
@@ -77,5 +85,22 @@ describe("ExportPage", () => {
     await waitFor(() => expect(screen.getByText("导出失败")).toBeTruthy());
     expect(screen.getByRole("button", { name: /^重试$/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /降参重试/ })).toBeTruthy();
+  });
+
+  it("点击「操作摘要」按钮显示/隐藏 ActionSummaryPanel", async () => {
+    render(<ExportPage projectId={5} canExport={true} />);
+    const btn = screen.getByRole("button", { name: "操作摘要" });
+    // 初始未渲染面板
+    expect(screen.queryByText(/总操作数/)).toBeNull();
+    // 点击显示
+    fireEvent.click(btn);
+    await waitFor(() => expect(screen.getByText(/总操作数/)).toBeTruthy());
+    // 已调用 getActionSummary 获取摘要
+    expect(api.getActionSummary).toHaveBeenCalledWith(5);
+    // 面板内「关闭」按钮存在
+    expect(screen.getByRole("button", { name: "关闭" })).toBeTruthy();
+    // 再次点击隐藏面板
+    fireEvent.click(btn);
+    expect(screen.queryByText(/总操作数/)).toBeNull();
   });
 });

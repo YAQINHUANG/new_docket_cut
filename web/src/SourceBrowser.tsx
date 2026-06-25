@@ -7,7 +7,7 @@ export function SourceBrowser({ basePath, onImport, projectId, onUploadComplete 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [currentPath, setCurrentPath] = useState(basePath);
   const [infoPath, setInfoPath] = useState<string | null>(null);
-  const [info, setInfo] = useState<any>(null);
+  const [info, setInfo] = useState<Awaited<ReturnType<typeof probeFile>> | null>(null);
   const [infoLoading, setInfoLoading] = useState(false);
   // 上传状态 (L-12)
   const [uploading, setUploading] = useState(false);

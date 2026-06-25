@@ -20,8 +20,9 @@
 - V13 (2026-06-25): 切片 21 全量审核：后端11包+前端24组件代码审核(发现后端5高危/6中危/7低危、前端1高危/5中危/7低危，详见 docs/review-slice21-full-audit.md)；Docker API 冒烟+Go单测+前端154测试+tsc+build 全通过；Ollama qwen3-vl:4b 多模态评估；同步 CLAUDE.md。
 - V14 (2026-06-25): 切片 22 P0 高危修复：F1 调速播放头补偿/B3-B5 Undo/Redo 事务化/B2 重命名导出文件/B1 复制项目数据/F2 frame_fps 推广；Go11包+前端157测试通过，subagent 审核无回归。
 - V15 (2026-06-25): 切片 23 P1 中危修复：B6/B7/B8/B9/B10/B11/B15 后端7项 + F3/F4/F5/F6 前端4项；Go11包+前端157测试通过，subagent 审核无回归。
-- V16 (2026-06-25): 切片 24 P2 低危修复：B12/B14/B16/B17/B18 后端5项 + F8/F9/F10/F11/F12/F13 前端6项（B13 确认 Phase1 已修）；Go11包+前端157测试通过，subagent 审核无回归。审核修复全部完成（29项）。
+- V16 (2026-06-25): 切片 24 P2 低危修复：B12/B14/B16/B17/B18 后端5项 + F8/F9/F10/F11/F12/F13 前端6项（B13 确认 Phase1 已修）；Go11包+前端157测试通过，subagent 审核无回归。审核修复全部完成（30项）。
 - V17 (2026-06-25): 切片 25 L-07 AI操作日志基础：user_actions表+12个handler埋点+2API+ActionSummaryPanel组件+5测试；Go11包+前端162测试通过，subagent审核通过。
+- V18 (2026-06-25): 切片 26 多轮审核打磨修复：后端中危3项+低危4项+前端中危5项(含advancePerTick/stepSec调速修复)+低危3项+补充测试3个(前端163)；同步文档(已完成功能+组件位置+P0计数修正30项)。Go11包+前端163测试通过，多轮subagent审核通过。
 
 ---
 
@@ -54,8 +55,9 @@
 | 23 | P1 中危修复 | B6/B7/B8/B9/B10/B11/B15/F3/F4/F5/F6 | ✅ 已实现并审核通过 |
 | 24 | P2 低危修复 | B12/B14/B16/B17/B18/F8/F9/F10/F11/F12/F13 | ✅ 已实现并审核通过 |
 | 25 | [L-07 AI操作日志基础](2026-06-25-next-phase-roadmap.md) | user_actions表+handler埋点+ActionSummaryPanel | ✅ 已实现并审核通过 |
+| 26 | 多轮审核打磨修复 | 后端中危3+低危4/前端中危5+低危3/补充测试3 | ✅ 已实现并审核通过 |
 
-完成切片 1–6 即覆盖需求 V6 的全部首版核心(P0)。后续版本项(调速/调色/每段音量/音频波形/AI/关键帧/手机原生 App/手机上传/批量删除等)不在本路线图内。
+完成切片 1–6 即覆盖需求 V7 的全部首版核心(P0)。切片 7-26 已覆盖 P1 全部功能(L-01~L-16 除 L-05/L-06/L-11 外)及审核修复。后续 AI 功能(L-05/L-06)及手机原生 App(L-11)见 `2026-06-25-next-phase-roadmap.md`。
 
 ## 数据模型演进（贯穿切片）
 
@@ -72,6 +74,7 @@
 - 切片 18：clips 增 `reverse`（倒放标志）；新增 `markers(id,project_id,position_sec,label,color,created_at)` 表（级联删除）；导出 filter_complex 应用 reverse+areverse；freezeHandler 拆分片段插入单帧定格
 - 切片 19：sources 增 `waveform_path`（音频波形 JSON 缓存路径）；新增 `internal/media/waveform.go`（FFmpeg PCM 降采样提取）；新增上传端点 `POST /sources/upload`（multipart）
 - 切片 20：新增 `keyframes(id,clip_id,property,time_sec,value,easing,created_at)` 表（外键级联删除）；新增 `internal/media/export_keyframe_test.go`（17 个插值+sendcmd 测试）；新增 `web/src/keyframeMath.ts`（插值算法+17 个测试）；导出 sendcmd 动态 eq 滤镜；Undo/Redo 快照扩展为 SnapshotData（含 keyframes，向后兼容）
+- 切片 25：新增 `user_actions(id,project_id,action_type,clip_id,params_json,created_at)` 表（索引+级联删除）；12 个编辑 handler 埋点+操作摘要 API
 
 ## 执行方式
 

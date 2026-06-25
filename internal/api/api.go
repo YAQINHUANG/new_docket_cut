@@ -514,6 +514,11 @@ func (s *server) appendClip(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "source not ready"})
 		return
 	}
+	// 校验 source 归属当前项目，防止跨项目引用
+	if src.ProjectID != pid {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "source not in project"})
+		return
+	}
 	if src.DurationSec <= 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "source has zero duration, cannot append"})
 		return
@@ -828,7 +833,11 @@ func (s *server) deleteExportHandler(c *gin.Context) {
 
 func (s *server) deleteAllExportsHandler(c *gin.Context) {
 	pid := pathID(c)
-	list, _ := s.d.Store.ListExports(pid)
+	list, err := s.d.Store.ListExports(pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list exports: " + err.Error()})
+		return
+	}
 	for _, e := range list {
 		s.removeExportFile(e.File)
 	}
@@ -1320,7 +1329,8 @@ func (s *server) missingHandler(c *gin.Context) {
 	}
 	var missing []store.Source
 	for _, src := range srcs {
-		if _, err := os.Stat(src.Path); os.IsNotExist(err) {
+		// 检测所有 IO 错误（不仅限文件不存在），包括权限不足等
+		if _, err := os.Stat(src.Path); err != nil {
 			s.d.Store.MarkSourceMissing(src.ID)
 			missing = append(missing, src)
 		}
@@ -1454,6 +1464,11 @@ func (s *server) pasteHandler(c *gin.Context) {
 	src, err := s.d.Store.GetSource(sid)
 	if err != nil || src == nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "source not found"})
+		return
+	}
+	// 校验 source 归属当前项目，防止跨项目引用
+	if src.ProjectID != pid {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "source not in project"})
 		return
 	}
 	clipFps := effectiveFPS(src.Fps, s.d.FPS)
@@ -1823,6 +1838,7 @@ func (s *server) copyAttrsHandler(c *gin.Context) {
 	}
 	for i := range clips {
 		if targetSet[clips[i].ID] {
+			// 变换属性
 			clips[i].TX = srcClip.TX
 			clips[i].TY = srcClip.TY
 			clips[i].Scale = srcClip.Scale
@@ -1830,6 +1846,20 @@ func (s *server) copyAttrsHandler(c *gin.Context) {
 			clips[i].FitMode = srcClip.FitMode
 			clips[i].FlipH = srcClip.FlipH
 			clips[i].FlipV = srcClip.FlipV
+			// 色彩调色 (L-02)
+			clips[i].Brightness = srcClip.Brightness
+			clips[i].Contrast = srcClip.Contrast
+			clips[i].Saturation = srcClip.Saturation
+			clips[i].Temperature = srcClip.Temperature
+			clips[i].Tint = srcClip.Tint
+			// 音频 (L-03/L-10)
+			clips[i].Volume = srcClip.Volume
+			clips[i].Muted = srcClip.Muted
+			clips[i].FadeInSec = srcClip.FadeInSec
+			clips[i].FadeOutSec = srcClip.FadeOutSec
+			// 调速与倒放 (L-01/L-15)
+			clips[i].Speed = srcClip.Speed
+			clips[i].Reverse = srcClip.Reverse
 		}
 	}
 
@@ -1859,6 +1889,11 @@ func (s *server) replaceHandler(c *gin.Context) {
 	}
 	if src.Status != "ready" {
 		c.JSON(400, gin.H{"error": "source not ready"})
+		return
+	}
+	// 校验 source 归属当前项目，防止跨项目引用
+	if src.ProjectID != pid {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "source not in project"})
 		return
 	}
 

@@ -42,9 +42,10 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
   const centerSec = scrollSec + centerX / pxPerSecond;
 
   // 步进：按中线片段源 fps 把"帧"换算为秒，优先 clip.frame_fps(relink 安全)(issue3，与预览区可调一致)
+  // 调速片段 1 源帧 = 1/(fps*speed) 时间线秒，故除以 speed 与 PreviewPlayer handleStep 一致
   const [stepGear, setStepGear] = useState(1);
   const centerClip = clipAtSec(clips, sources, centerSec);
-  const stepSec = stepGear / (centerClip ? fpsOfClip(centerClip, sources) : 30);
+  const stepSec = stepGear / ((centerClip ? fpsOfClip(centerClip, sources) : 30) * (centerClip?.speed ?? 1));
 
   // 组件卸载标志：防止图片异步加载完成后对已卸载组件 setState (F12)
   const mountedRef = useRef(true);
@@ -72,7 +73,7 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
         const data = await getWaveform(projectId, clip.source_id);
         if (data.length > 0) {
           waveformCache.current.set(clip.source_id, data);
-          setWaveformVersion(v => v + 1);
+          if (mountedRef.current) setWaveformVersion(v => v + 1);
         }
       } catch { /* 忽略波形加载失败 */ }
     });

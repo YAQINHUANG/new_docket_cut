@@ -759,3 +759,158 @@ func TestClipEffectiveFPS(t *testing.T) {
 		t.Fatalf("expected 25 (fallback), got %d", got)
 	}
 }
+
+// TestListActions 验证 GET /api/projects/:id/actions 返回项目用户操作历史 (L-07)。
+// 先通过 store 直接记录若干操作，再请求端点校验返回列表内容与倒序排列。
+func TestListActions(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 通过 store 记录 3 条不同类型的操作 (L-07 埋点)
+	if err := st.LogAction(proj.ID, "split", 1, `{"offset":10}`); err != nil {
+		t.Fatalf("LogAction split: %v", err)
+	}
+	if err := st.LogAction(proj.ID, "delete", 2, `{}`); err != nil {
+		t.Fatalf("LogAction delete: %v", err)
+	}
+	if err := st.LogAction(proj.ID, "speed", 1, `{"speed":2}`); err != nil {
+		t.Fatalf("LogAction speed: %v", err)
+	}
+
+	// 请求操作历史端点
+	r := get(fmt.Sprintf("/projects/%d/actions", proj.ID))
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("list actions want 200 got %d", r.StatusCode)
+	}
+	var resp struct{ Actions []store.UserAction }
+	if err := json.NewDecoder(r.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	r.Body.Close()
+	if len(resp.Actions) != 3 {
+		t.Fatalf("want 3 actions, got %d", len(resp.Actions))
+	}
+	// 按 id 倒序：speed > delete > split
+	if resp.Actions[0].ActionType != "speed" {
+		t.Fatalf("倒序首条应为 speed, got %s", resp.Actions[0].ActionType)
+	}
+	if resp.Actions[2].ActionType != "split" {
+		t.Fatalf("倒序末条应为 split, got %s", resp.Actions[2].ActionType)
+	}
+	// 校验字段完整性
+	first := resp.Actions[0]
+	if first.ProjectID != proj.ID {
+		t.Fatalf("project_id want %d got %d", proj.ID, first.ProjectID)
+	}
+	if first.ClipID != 1 {
+		t.Fatalf("clip_id want 1 got %d", first.ClipID)
+	}
+	if first.ParamsJSON != `{"speed":2}` {
+		t.Fatalf("params_json want {\"speed\":2} got %s", first.ParamsJSON)
+	}
+
+	// limit 查询参数应限制返回条数
+	r = get(fmt.Sprintf("/projects/%d/actions?limit=1", proj.ID))
+	var limited struct{ Actions []store.UserAction }
+	json.NewDecoder(r.Body).Decode(&limited)
+	r.Body.Close()
+	if len(limited.Actions) != 1 {
+		t.Fatalf("limit=1 应只返回 1 条, got %d", len(limited.Actions))
+	}
+	if limited.Actions[0].ActionType != "speed" {
+		t.Fatalf("limit 倒序首条应为 speed, got %s", limited.Actions[0].ActionType)
+	}
+}
+
+// TestActionSummaryEndpoint 验证 GET /api/projects/:id/actions/summary 返回摘要统计 (L-07)。
+// 校验总数、按类型计数、最近 5 条(top_actions)。
+func TestActionSummaryEndpoint(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 记录 6 条操作：3 条 split + 2 条 delete + 1 条 speed
+	for i := 0; i < 3; i++ {
+		if err := st.LogAction(proj.ID, "split", int64(i+1), `{}`); err != nil {
+			t.Fatalf("LogAction split: %v", err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		if err := st.LogAction(proj.ID, "delete", int64(i+1), `{}`); err != nil {
+			t.Fatalf("LogAction delete: %v", err)
+		}
+	}
+	if err := st.LogAction(proj.ID, "speed", 1, `{}`); err != nil {
+		t.Fatalf("LogAction speed: %v", err)
+	}
+
+	// 请求摘要端点
+	r := get(fmt.Sprintf("/projects/%d/actions/summary", proj.ID))
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("summary want 200 got %d", r.StatusCode)
+	}
+	var sum store.ActionSummary
+	if err := json.NewDecoder(r.Body).Decode(&sum); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	r.Body.Close()
+
+	if sum.Total != 6 {
+		t.Fatalf("total want 6 got %d", sum.Total)
+	}
+	if sum.ByType["split"] != 3 {
+		t.Fatalf("by_type split want 3 got %d", sum.ByType["split"])
+	}
+	if sum.ByType["delete"] != 2 {
+		t.Fatalf("by_type delete want 2 got %d", sum.ByType["delete"])
+	}
+	if sum.ByType["speed"] != 1 {
+		t.Fatalf("by_type speed want 1 got %d", sum.ByType["speed"])
+	}
+	// top_actions 最近 5 条 (总数 6 > 5, 故截断为 5)
+	if len(sum.TopActions) != 5 {
+		t.Fatalf("top_actions want 5 got %d", len(sum.TopActions))
+	}
+	// 倒序首条应为最后记录的 speed
+	if sum.TopActions[0].ActionType != "speed" {
+		t.Fatalf("top_actions 首条应为 speed, got %s", sum.TopActions[0].ActionType)
+	}
+
+	// 空项目摘要：total=0、by_type 空 map、top_actions 空切片
+	var emptyProj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"Empty"}`).Body).Decode(&emptyProj)
+	r = get(fmt.Sprintf("/projects/%d/actions/summary", emptyProj.ID))
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("empty summary want 200 got %d", r.StatusCode)
+	}
+	var emptySum store.ActionSummary
+	json.NewDecoder(r.Body).Decode(&emptySum)
+	r.Body.Close()
+	if emptySum.Total != 0 {
+		t.Fatalf("empty total want 0 got %d", emptySum.Total)
+	}
+	if len(emptySum.TopActions) != 0 {
+		t.Fatalf("empty top_actions want 0 got %d", len(emptySum.TopActions))
+	}
+}

@@ -9,7 +9,11 @@ export function SourceLibrary({ projectId, onAdd }: { projectId: number; onAdd: 
   const [previewId, setPreviewId] = useState<number | null>(null);
 
   async function refresh() {
-    setSources(await listSources(projectId));
+    try {
+      setSources(await listSources(projectId));
+    } catch {
+      // 忽略刷新失败，与 EditorPage 的 refresh 风格一致
+    }
   }
   useEffect(() => { refresh(); }, [projectId]);
 

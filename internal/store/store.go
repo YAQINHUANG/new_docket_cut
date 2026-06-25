@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"time"
 
@@ -266,7 +267,9 @@ func (s *Store) ensureColumn(table, col, decl string) {
 		var cid, notnull, pk int
 		var name, ctype string
 		var dflt any
-		rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk)
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			continue // 扫描失败跳过该行，尝试下一行
+		}
 		if name == col {
 			return
 		}
@@ -495,7 +498,9 @@ func (s *Store) ListSources(projectID int64) ([]Source, error) {
 // RefCount 返回引用 sourceID 的 clip 数量。
 func (s *Store) RefCount(sourceID int64) int {
 	var n int
-	s.db.QueryRow("SELECT COUNT(*) FROM clips WHERE source_id=?", sourceID).Scan(&n)
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM clips WHERE source_id=?", sourceID).Scan(&n); err != nil {
+		return 0 // 查询失败视为无引用
+	}
 	return n
 }
 
@@ -796,20 +801,29 @@ func (s *Store) DeleteAllExports(projectID int64) error {
 
 func (s *Store) ClipsCount(projectID int64) int {
 	var n int
-	s.db.QueryRow("SELECT COUNT(*) FROM clips WHERE project_id=?", projectID).Scan(&n)
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM clips WHERE project_id=?", projectID).Scan(&n); err != nil {
+		return 0 // 查询失败视为无片段
+	}
 	return n
 }
 
 func (s *Store) MaxGroupID(projectID int64) int64 {
 	var m int64
-	s.db.QueryRow("SELECT COALESCE(MAX(group_id),0) FROM clips WHERE project_id=?", projectID).Scan(&m)
+	if err := s.db.QueryRow("SELECT COALESCE(MAX(group_id),0) FROM clips WHERE project_id=?", projectID).Scan(&m); err != nil {
+		log.Printf("MaxGroupID scan error: %v", err)
+		return 0 // 查询失败返回 0，避免新建组 ID 冲突
+	}
 	return m
 }
 
 // CanUndoRedo 返回项目当前可撤销/可重做的快照数量是否大于零。
 func (s *Store) CanUndoRedo(projectID int64) (canUndo, canRedo bool) {
-	s.db.QueryRow("SELECT COUNT(*) > 0 FROM snaps WHERE project_id=? AND stack='undo'", projectID).Scan(&canUndo)
-	s.db.QueryRow("SELECT COUNT(*) > 0 FROM snaps WHERE project_id=? AND stack='redo'", projectID).Scan(&canRedo)
+	if err := s.db.QueryRow("SELECT COUNT(*) > 0 FROM snaps WHERE project_id=? AND stack='undo'", projectID).Scan(&canUndo); err != nil {
+		log.Printf("CanUndoRedo undo scan error: %v", err)
+	}
+	if err := s.db.QueryRow("SELECT COUNT(*) > 0 FROM snaps WHERE project_id=? AND stack='redo'", projectID).Scan(&canRedo); err != nil {
+		log.Printf("CanUndoRedo redo scan error: %v", err)
+	}
 	return
 }
 

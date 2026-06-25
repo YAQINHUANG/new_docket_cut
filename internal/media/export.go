@@ -308,7 +308,12 @@ func interpolateKeyframes(kfs []ExportKeyframe, property string, t float64) (flo
 	// 找到 t 所在的两个关键帧
 	for i := 0; i < len(filtered)-1; i++ {
 		if t >= filtered[i].TimeSec && t < filtered[i+1].TimeSec {
-			progress := (t - filtered[i].TimeSec) / (filtered[i+1].TimeSec - filtered[i].TimeSec)
+			// 防止除零：两个关键帧时间相同
+			denom := filtered[i+1].TimeSec - filtered[i].TimeSec
+			if denom == 0 {
+				return filtered[i].Value, true
+			}
+			progress := (t - filtered[i].TimeSec) / denom
 			switch filtered[i].Easing {
 			case "ease_in":
 				progress = progress * progress

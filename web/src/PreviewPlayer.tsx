@@ -83,11 +83,12 @@ export function PreviewPlayer({
   const srcW = source?.width ?? containerW;
   const srcH = source?.height ?? containerH;
 
-  // 把中线秒映射到当前片段在源视频内的秒位置
+  // 把中线秒映射到当前片段在源视频内的秒位置。
+  // 调速片段时间线时长 = 源时长/speed，故时间线偏移需乘 speed 才能得到源内偏移。
   const starts = clipStartsSec(clips, sources);
   const clipIdx = clip ? clips.findIndex((c) => c.id === clip.id) : -1;
   const clipStartSec = clipIdx >= 0 ? starts[clipIdx] : 0;
-  const srcSec = clip ? clip.in_frame / clipFps + (currentSec - clipStartSec) : 0;
+  const srcSec = clip ? clip.in_frame / clipFps + (currentSec - clipStartSec) * (clip.speed ?? 1) : 0;
   const srcFrame = Math.round(srcSec * clipFps); // 当前片段真实源帧(用于显示)
 
   // 关键帧插值：根据当前片段内时间用 interpolateKeyframes 计算属性值，有结果则覆盖静态值
@@ -151,16 +152,15 @@ export function PreviewPlayer({
     }
   }, [clip?.id, source?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Play loop: advance one frame at ~fps interval (受调速影响)
-  // 依赖含 speed：调速后销毁旧定时器、按新间隔重建，使帧推进速率实时跟随(bug1)。
-  // interval 被 16ms 下限钳位时(高帧源×高速档)，每 tick 仍推 1/fps 秒会导致播放头落后于视频，
-  // 故按实际 interval 计算每 tick 推进量补偿(F1)：未钳位时 = 1/fps(与原逻辑一致)；
-  // 钳位时 = intervalMs/1000*speed，使每秒推进量仍为 speed 秒。
+  // Play loop: 按源帧率间隔推进时间线位置，每秒推进 1 时间线秒。
+  // 调速片段时间线时长=源时长/speed，故 1 时间线秒对应 speed 源秒(srcSec 乘 speed 换算)。
+  // 视频通过 playbackRate=speed 播放，每秒覆盖 speed 源秒，与 srcSec 推进量一致。
+  // interval 频率随 speed 缩放(高 speed 需更频繁更新 UI)，16ms 下限钳位时用实际 interval 计算。
   useEffect(() => {
     if (!playing) return;
     const rawIntervalMs = 1000 / (effectiveFps * speed);
     const intervalMs = Math.max(rawIntervalMs, 16);
-    const advancePerTick = (intervalMs / 1000) * speed; // 每 tick 推进秒数(含钳位补偿)
+    const advancePerTick = intervalMs / 1000; // 每 tick 推进时间线秒数(不含 speed，由 srcSec 换算源帧)
     const id = window.setInterval(() => {
       const next = secRef.current + advancePerTick;
       if (next < total) {
@@ -200,10 +200,11 @@ export function PreviewPlayer({
 
   const handleStep = useCallback(
     (dir: number) => {
-      const newSec = currentSec + (dir * gear) / effectiveFps; // gear 帧 → 秒
+      // gear 表示源帧数；时间线秒 = 源帧 / (fps * speed)，因调速片段时间线时长被压缩
+      const newSec = currentSec + (dir * gear) / (effectiveFps * speed);
       onSeekSec(Math.max(0, Math.min(total, newSec)));
     },
-    [currentSec, gear, onSeekSec, total, effectiveFps],
+    [currentSec, gear, onSeekSec, total, effectiveFps, speed],
   );
 
   const cycleGear = useCallback(() => {
