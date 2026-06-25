@@ -93,6 +93,9 @@ func New(d Deps) http.Handler {
 	authed.PUT("/projects/:id/aspect", s.aspectHandler)
 	authed.POST("/projects/:id/clips/:cid/copy-attrs-to", s.copyAttrsHandler)
 	authed.POST("/projects/:id/clips/:cid/replace", s.replaceHandler)
+	authed.PATCH("/projects/:id/clips/:cid/speed", s.setClipSpeed)
+	authed.PATCH("/projects/:id/clips/:cid/volume", s.setClipVolume)
+	authed.POST("/projects/:id/clips/batch-delete", s.batchDeleteClips)
 	authed.POST("/projects/:id/undo", s.undoHandler)
 	authed.POST("/projects/:id/redo", s.redoHandler)
 	authed.POST("/projects/:id/export", s.export)
@@ -1550,6 +1553,145 @@ func (s *server) replaceHandler(c *gin.Context) {
 	}
 	result, _ := s.d.Store.ListClips(pid)
 	c.JSON(200, gin.H{"clips": result})
+}
+
+// setClipSpeed 设置片段调速（0.25-4.0），持久化并推送历史快照
+func (s *server) setClipSpeed(c *gin.Context) {
+	pid := pathID(c)
+	cid := pathIDFromParam(c, "cid")
+	var body struct {
+		Speed float64 `json:"speed"`
+	}
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
+	if body.Speed < 0.25 || body.Speed > 4.0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "speed must be between 0.25 and 4.0"})
+		return
+	}
+	clips, err := s.d.Store.ListClips(pid)
+	if err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	idx := -1
+	for i, cl := range clips {
+		if cl.ID == cid {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		c.JSON(400, gin.H{"error": "clip not found"})
+		return
+	}
+	if err := s.d.Store.PushHistory(pid); err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	clips[idx].Speed = body.Speed
+	if err := s.d.Store.ReplaceClips(pid, clipsToInputs(clips)); err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	result, _ := s.d.Store.ListClips(pid)
+	c.JSON(200, gin.H{"clips": result})
+}
+
+// setClipVolume 设置片段音量(0-3.0)和静音状态，持久化并推送历史快照
+func (s *server) setClipVolume(c *gin.Context) {
+	pid := pathID(c)
+	cid := pathIDFromParam(c, "cid")
+	var body struct {
+		Volume float64 `json:"volume"`
+		Muted  bool    `json:"muted"`
+	}
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
+	if body.Volume < 0 || body.Volume > 3.0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "volume must be between 0 and 3.0"})
+		return
+	}
+	clips, err := s.d.Store.ListClips(pid)
+	if err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	idx := -1
+	for i, cl := range clips {
+		if cl.ID == cid {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		c.JSON(400, gin.H{"error": "clip not found"})
+		return
+	}
+	if err := s.d.Store.PushHistory(pid); err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	clips[idx].Volume = body.Volume
+	clips[idx].Muted = body.Muted
+	if err := s.d.Store.ReplaceClips(pid, clipsToInputs(clips)); err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	result, _ := s.d.Store.ListClips(pid)
+	c.JSON(200, gin.H{"clips": result})
+}
+
+// batchDeleteClips 批量删除片段，推送历史快照用于撤销
+func (s *server) batchDeleteClips(c *gin.Context) {
+	pid := pathID(c)
+	var body struct {
+		IDs []int64 `json:"ids"`
+	}
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
+	if len(body.IDs) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "no ids provided"})
+		return
+	}
+	clips, err := s.d.Store.ListClips(pid)
+	if err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	delSet := make(map[int64]bool)
+	for _, id := range body.IDs {
+		delSet[id] = true
+	}
+	// 过滤掉待删除的片段
+	inputs := make([]store.ClipInput, 0, len(clips))
+	deleted := 0
+	for _, cl := range clips {
+		if delSet[cl.ID] {
+			deleted++
+			continue
+		}
+		inputs = append(inputs, clipsToInputs([]store.Clip{cl})[0])
+	}
+	if deleted == 0 {
+		c.JSON(400, gin.H{"error": "no matching clips found"})
+		return
+	}
+	if err := s.d.Store.PushHistory(pid); err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	if err := s.d.Store.ReplaceClips(pid, inputs); err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	result, _ := s.d.Store.ListClips(pid)
+	c.JSON(200, gin.H{"clips": result, "deleted": deleted})
 }
 
 func (s *server) probeFileHandler(c *gin.Context) {
