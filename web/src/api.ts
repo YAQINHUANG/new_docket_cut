@@ -1,6 +1,6 @@
 export type Project = { id: number; name: string; aspect?: string };
 export type Source = { id: number; status: string; proxy_path: string; duration_sec: number; path: string; width?: number; height?: number; fps?: number; bitrate?: number; codec?: string };
-export type Clip = { id: number; source_id: number; sort_order: number; in_frame: number; out_frame: number; group_id?: number; tx?: number; ty?: number; scale?: number; rotation?: number; fit_mode?: string; flip_h?: boolean; flip_v?: boolean; frame_fps?: number };
+export type Clip = { id: number; source_id: number; sort_order: number; in_frame: number; out_frame: number; group_id?: number; tx?: number; ty?: number; scale?: number; rotation?: number; fit_mode?: string; flip_h?: boolean; flip_v?: boolean; frame_fps?: number; speed?: number; volume?: number; muted?: boolean };
 export type ClipTransform = { tx: number; ty: number; scale: number; rotation: number; fit_mode: string; flip_h: boolean; flip_v: boolean };
 
 async function j<T>(res: Response): Promise<T> {
@@ -76,6 +76,12 @@ export const copyAttrs = (pid: number, cid: number, targetClipIds: number[]) =>
   fetch(`/api/projects/${pid}/clips/${cid}/copy-attrs-to`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ target_clip_ids: targetClipIds }) }).then(j<any>);
 export const replaceSource = (pid: number, cid: number, sourceId: number) =>
   fetch(`/api/projects/${pid}/clips/${cid}/replace`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source_id: sourceId }) }).then(j<any>);
+export const setSpeed = (pid: number, cid: number, speed: number) =>
+  fetch(`/api/projects/${pid}/clips/${cid}/speed`, { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ speed }) }).then(j<{ clips: Clip[] }>);
+export const setVolume = (pid: number, cid: number, volume: number, muted: boolean) =>
+  fetch(`/api/projects/${pid}/clips/${cid}/volume`, { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ volume, muted }) }).then(j<{ clips: Clip[] }>);
+export const batchDeleteClips = (pid: number, ids: number[]) =>
+  fetch(`/api/projects/${pid}/clips/batch-delete`, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ ids }) }).then(j<{ clips: Clip[]; deleted: number }>);
 export const getProject = (pid: number) =>
   fetch(`/api/projects/${pid}`).then(j<Project>);
 export const renameProject = (pid: number, name: string) =>

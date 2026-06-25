@@ -148,3 +148,25 @@ describe("fpsOfClip priority", () => {
     expect(dur).toBe(5); // 300/60=5
   });
 });
+
+describe("clipDurSec speed factor", () => {
+  it("clipDurSec divides by speed", () => {
+    const sources: Source[] = [{ id: 1, fps: 30 } as any];
+    const clip: Clip = { id: 1, source_id: 1, sort_order: 0, in_frame: 0, out_frame: 300, frame_fps: 30, speed: 2.0 } as any;
+    // 300 frames / 30 fps = 10 sec, / 2x speed = 5 sec
+    expect(clipDurSec(clip, sources)).toBe(5);
+  });
+
+  it("clipDurSec defaults speed to 1 when missing", () => {
+    const sources: Source[] = [{ id: 1, fps: 30 } as any];
+    const clip: Clip = { id: 1, source_id: 1, sort_order: 0, in_frame: 0, out_frame: 300, frame_fps: 30 } as any;
+    expect(clipDurSec(clip, sources)).toBe(10);
+  });
+
+  it("clipDurSec handles 0.5x speed (doubles duration)", () => {
+    const sources: Source[] = [{ id: 1, fps: 30 } as any];
+    const clip: Clip = { id: 1, source_id: 1, sort_order: 0, in_frame: 0, out_frame: 300, frame_fps: 30, speed: 0.5 } as any;
+    // 300/30 = 10s, / 0.5 = 20s
+    expect(clipDurSec(clip, sources)).toBe(20);
+  });
+});

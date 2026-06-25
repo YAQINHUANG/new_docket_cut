@@ -57,9 +57,10 @@ const fpsOfClip = (clip: Clip, sources: Source[]): number => {
   return fpsOf(sources, clip.source_id);
 };
 
-// 单段在时间线上的时长(秒)。
+// 单段在时间线上的时长(秒)。调速片段时长 = 帧时长 / speed。
 export function clipDurSec(clip: Clip, sources: Source[]): number {
-  return (clip.out_frame - clip.in_frame) / fpsOfClip(clip, sources);
+  const speed = clip.speed && clip.speed > 0 ? clip.speed : 1;
+  return (clip.out_frame - clip.in_frame) / fpsOfClip(clip, sources) / speed;
 }
 // 各段起点(秒)累计。
 export function clipStartsSec(clips: Clip[], sources: Source[]): number[] {
