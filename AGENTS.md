@@ -15,6 +15,7 @@
 - V10 (2026-06-25): P1 第三批功能实现：clips 表扩展 reverse 字段+新增 markers 表(id/project_id/position_sec/label/color/created_at)；L-14 定格(freezeHandler 拆分+插入单帧片段+ClipToolbar ❄按钮)；L-15 倒放(reverse 字段+reverseHandler+导出 reverse/areverse 滤镜+ParamPanel 开关)；L-16 标记点(独立表+CRUD API+Timeline canvas 渲染+长按添加/删除)；审核修复 listMarkers 信封解析/DeleteMarker project_id 鉴权/freezeHandler 帧重叠(right.In=frame+1)/blur 背景reverse/handleFreeze+handleReverseToggle flushTransform/handleReverseToggle 乐观回滚+setCanRedo。
 - V11 (2026-06-25): P1 第四批功能实现：sources 表扩展 waveform_path 列；L-04 音频波形显示(FFmpeg f32le PCM 降采样+JSON 缓存+Timeline canvas 半透明镜像渲染+按 clip in/out_frame 裁取对应片段)；L-12 手机本地上传(multipart 上传端点+扩展名白名单+2GB 限制+路径穿越防护+SourceBrowser 上传按钮+进度条)；审核修复波形坐标系裁取/上传大小限制/PCM -vn 减开销/上传按钮 disabled/失败文件清理。
 - V12 (2026-06-25): P1 第五批功能实现：新增 keyframes 表(id/clip_id/property/time_sec/value/easing/created_at)；L-08 关键帧动画(keyframe CRUD API+Timeline 菱形标记按属性着色+长按删除+ParamPanel ◇开关按钮+PreviewPlayer 插值预览 linear/ease_in/ease_out/ease_in_out+导出 sendcmd 命令文件动态 eq 滤镜)；审核修复调速时间基准(outTime 不乘 speed)/Undo/Redo 恢复关键帧(SnapshotData 结构+向后兼容)/API 项目归属校验(ClipBelongsToProject/KeyframeBelongsToProject)/sendcmd 文件清理/split/duplicate 关键帧转移/easing 白名单。
+- V13 (2026-06-25): 切片21全量审核：后端11包+前端24组件代码审核，发现后端5高危/6中危/7低危、前端1高危/5中危/7低危（详见 docs/review-slice21-full-audit.md）；Docker API 冒烟全通过(健康/登录/项目/素材/片段/存储/导出/undo)；Go 单测+前端154测试+tsc+build 全通过；Ollama qwen3-vl:4b 多模态评估(加载后2.5s/40tokens，24tps，可做轻量任务，复杂AI建议云端)；同步 CLAUDE.md 至 AGENTS.md V12。
 
 ## 概述
 Go (Gin) + React (Vite/TS) 视频编辑器，SQLite 存储，FFmpeg 媒体处理，Docker 部署。
@@ -81,6 +82,7 @@ P1 第五批：关键帧动画(keyframes 表+CRUD API+Timeline 菱形标记按�
 - **[已修复] 审核发现的高危/中危问题**：两阶段审核修复已覆盖全部 7 项高危和主要中危问题（安全鉴权、并发竞态、资源泄漏、错误处理、类型安全等），详见 V3/V4 修订记录。
 - **[已清理] 死代码**：`moveClip`/`/move` 端点/`moveHandler` 已移除；`internal/timeline/ops.go` 的 `Reorder` 函数已移除；`timelineGesture.ts` 已移除。
 - **[已解决] 混合 fps 时间线宽度**：时间线已改为按「秒」排布（分支 feature/timeline-time-based）：`timelineMath` 提供 `clipDurSec/clipStartsSec/clipAtSec/...`，`Timeline`/`EditorPage`/`PreviewPlayer` 用 `pxPerSecond/scrollSec/centerSec`，各片段宽度与时长成正比、刻度尺显示时间、播放头读数显示当前片段真实帧。
+- **[待修复] 切片21全量审核发现**：详见 `docs/review-slice21-full-audit.md`。后端高危5项(Undo/Redo事务化B3、restoreProject关键帧B4、split/duplicate关键帧事务B5、重命名导出文件B2、复制项目内容B1)+前端高危1项(调速播放头同步F1)；中危11项；低危14项。建议按报告优先级分批修复。
 
 ## 验证方式
 - 真机目视：手机浏览器访问上述地址，admin/admin 登录。

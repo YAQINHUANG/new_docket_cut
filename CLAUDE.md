@@ -8,6 +8,14 @@
 - V3 (2026-06-24): 审核修复第一阶段：/files/ 鉴权+路径穿越、SQLite WAL、会话锁 TTL+close 端点、WS 连接泄漏、导出 panic 恢复、BindJSON 错误检查、PushHistory 事务化、DeleteProject 级联删除、OfflineBanner useEffect、PreviewPlayer ResizeObserver、EditorPage 卸载 flush、ParamPanel 输入可编辑、api.ts 空响应容错+WS 重连、ExportPage 轮询超时、优雅关闭。更新路线图和需求文档状态。
 - V4 (2026-06-24): 审核修复第二阶段：AppendClip sort_order 事务化、MaxGroupID 竞态修复、导出重试独立 context 超时、Cookie SameSite=Lax、pasteHandler InFrame 校验、frameHandler 错误检查、replaceHandler 帧范围校验、undo/redo 返回 can_undo/can_redo、activeGroupId 重置、Clip 类型扩展 transform 字段、SourceBrowser showInfo 竞态修复。
 - V5 (2026-06-24): 审核修复第三阶段(TDD)：diskstat 除零防护、QuickHash Read 错误检查、config 必填字段校验、FramesToSeconds fps=0 防护、export handler 错误检查、aspectHandler ratio 格式校验、ProjectsPage/LoginPage/ExportedList 错误处理+Enter 提交、exportDims 取偶修复、aspect.split NaN 容错、StatusToasts onRetry 启用、删除 timelineGesture 死代码、PreviewPlayer 高速档 interval 限制。
+- V6 (2026-06-25): 审核修复第四阶段：历史片段 fps 迁移(frame_fps 列+MigrateFrameFPS 幂等迁移)、前后端 fps 取整一致性(timelineMath/PreviewPlayer 改为 Math.round 与后端 effectiveFPS 一致，修复 NTSC 源偏差)、粘贴属性双重历史修复(skipNextDebounce ref)、Reorder 死代码清理、TClip/ClipInput/转换函数全链路传递 frame_fps、AppendClipWithFPS/pasteHandler/replaceHandler 设置 frame_fps。
+- V7 (2026-06-25): 导出优先使用 clip.FrameFPS 换算帧号(relink 安全)；提取 `clipEffectiveFPS` 纯函数+测试覆盖；前端 `timelineMath` 新增 `fpsOfClip` 优先使用 `clip.frame_fps` 与后端对齐；修复需求文档术语不一致(帧权威→时间权威/项目帧→源帧率/项目帧率→源帧率)；审核修复 MigrateFrameFPS NULL 防护+事务化、Clip 类型补全 frame_fps、replaceHandler nil 检查、skipNextDebounce 边缘场景防护。
+- V8 (2026-06-25): P1 第一批功能实现：clips 表扩展 speed/volume/muted 字段；L-01 调速持久化(PreviewPlayer speed 改 props+API+导出 setpts/atempo 链式)；L-03 音量/静音(ParamPanel 滑块+静音按钮+防抖持久化)；L-13 批量删除(多选模式+蓝色高亮+batch-delete API+残组自动解散)；审核修复静音竞态/undo-redo 同步/音量防抖覆盖/nzf 防御。
+- V9 (2026-06-25): P1 第二批功能实现：clips 表扩展 brightness/contrast/saturation/temperature/tint/fade_in_sec/fade_out_sec 字段；L-02 色彩调色(eq+colorbalance 导出+CSS filter 预览+ParamPanel 滑块)；L-10 音频淡入淡出(afade 导出+ParamPanel 输入)；L-09 模糊背景填充(fit_mode=blur+boxblur 导出+模糊 video 层预览)；审核修复 transformHandler 解析色彩/淡入淡出字段+范围校验+contrast/saturation 零值合法。
+- V10 (2026-06-25): P1 第三批功能实现：clips 表扩展 reverse 字段+新增 markers 表(id/project_id/position_sec/label/color/created_at)；L-14 定格(freezeHandler 拆分+插入单帧片段+ClipToolbar ❄按钮)；L-15 倒放(reverse 字段+reverseHandler+导出 reverse/areverse 滤镜+ParamPanel 开关)；L-16 标记点(独立表+CRUD API+Timeline canvas 渲染+长按添加/删除)；审核修复 listMarkers 信封解析/DeleteMarker project_id 鉴权/freezeHandler 帧重叠(right.In=frame+1)/blur 背景reverse/handleFreeze+handleReverseToggle flushTransform/handleReverseToggle 乐观回滚+setCanRedo。
+- V11 (2026-06-25): P1 第四批功能实现：sources 表扩展 waveform_path 列；L-04 音频波形显示(FFmpeg f32le PCM 降采样+JSON 缓存+Timeline canvas 半透明镜像渲染+按 clip in/out_frame 裁取对应片段)；L-12 手机本地上传(multipart 上传端点+扩展名白名单+2GB 限制+路径穿越防护+SourceBrowser 上传按钮+进度条)；审核修复波形坐标系裁取/上传大小限制/PCM -vn 减开销/上传按钮 disabled/失败文件清理。
+- V12 (2026-06-25): P1 第五批功能实现：新增 keyframes 表(id/clip_id/property/time_sec/value/easing/created_at)；L-08 关键帧动画(keyframe CRUD API+Timeline 菱形标记按属性着色+长按删除+ParamPanel ◇开关按钮+PreviewPlayer 插值预览 linear/ease_in/ease_out/ease_in_out+导出 sendcmd 命令文件动态 eq 滤镜)；审核修复调速时间基准(outTime 不乘 speed)/Undo/Redo 恢复关键帧(SnapshotData 结构+向后兼容)/API 项目归属校验(ClipBelongsToProject/KeyframeBelongsToProject)/sendcmd 文件清理/split/duplicate 关键帧转移/easing 白名单。
+- V13 (2026-06-25): 切片21全量审核：后端11包+前端24组件代码审核，发现后端5高危/6中危/7低危、前端1高危/5中危/7低危（详见 docs/review-slice21-full-audit.md）；Docker API 冒烟全通过(健康/登录/项目/素材/片段/存储/导出/undo)；Go 单测+前端154测试+tsc+build 全通过；Ollama qwen3-vl:4b 多模态评估(加载后2.5s/40tokens，24tps，可做轻量任务，复杂AI建议云端)；同步 CLAUDE.md 至 AGENTS.md V12。
 
 ## 概述
 Go (Gin) + React (Vite/TS) 视频编辑器，SQLite 存储，FFmpeg 媒体处理，Docker 部署。
@@ -40,10 +48,15 @@ ParamPanel + PreviewPlayer（代理视频预览 + playInline + seek + 手势 + 0
 导出：从源裁剪 + 应用变换 + 音频拼接 + 重试 + 参数配置 + exports 记录管理。
 持久视频分组（group_id + 7 个纯函数 + API + 前后端）：新建/加入/移出/删除/复制/整组移动/解散；已分组时禁用单片段结构操作。
 分辨率档位 480p/720p/1080p/2k/4K，**按输出比例计算具体宽高**；粘贴属性剪贴板；素材库显示分辨率/帧数。
+P1 第一批：调速持久化(0.5/1/2/4x + 导出 setpts/atempo)、每段音量/静音(滑块+静音按钮+导出 volume/anullsrc)、批量删除(多选模式+残组自动解散)。
+P1 第二批：色彩调色(亮度/对比度/饱和度/色温/色调 eq+colorbalance 导出+CSS filter 预览)、音频淡入淡出(afade 导出)、模糊背景填充(fit_mode=blur boxblur 导出+模糊 video 层预览)。
+P1 第三批：定格帧(freezeHandler 拆分插入单帧片段+ClipToolbar ❄按钮)、倒放(reverse 字段+导出 reverse/areverse 滤镜+ParamPanel 开关)、标记点(独立 markers 表+CRUD+Timeline canvas 渲染+长按添加/删除)。
+P1 第四批：音频波形显示(FFmpeg PCM 降采样+JSON 缓存+Timeline canvas 半透明镜像渲染+按 clip 裁取)、手机本地上传(multipart 端点+扩展名白名单+2GB 限制+SourceBrowser 上传按钮+进度条)。
+P1 第五批：关键帧动画(keyframes 表+CRUD API+Timeline 菱形标记按属性着色+ParamPanel ◇开关按钮+PreviewPlayer 插值预览 4 种缓动+导出 sendcmd 动态 eq 滤镜+Undo/Redo 恢复关键帧+Split/Duplicate 关键帧转移)。
 
 ## 组件位置
-- Go 后端：`internal/api/api.go`（路由+handlers）、`internal/store/store.go`（DB CRUD）、`internal/timeline/ops.go`（段编辑纯函数）、`internal/timeline/group.go`（分组纯函数）、`internal/timeline/frame.go`（帧↔秒换算）、`internal/media/export.go`（导出 filter_complex）、`internal/media/probe.go`（FFprobe）
-- 前端：`web/src/EditorPage.tsx`（主编排）、`web/src/PreviewPlayer.tsx`（预览+手势+调速）、`web/src/Timeline.tsx`（canvas 时间线）、`web/src/ExportPage.tsx`（导出参数）、`web/src/exportDims.ts`（分辨率档位→宽高，与后端一致）、`web/src/GroupToolbar.tsx`、`web/src/ParamPanel.tsx`、`web/src/SourceLibrary.tsx`、`web/src/timelineMath.ts`、`web/src/api.ts`
+- Go 后端：`internal/api/api.go`（路由+handlers）、`internal/store/store.go`（DB CRUD）、`internal/timeline/ops.go`（段编辑纯函数）、`internal/timeline/group.go`（分组纯函数）、`internal/timeline/frame.go`（帧↔秒换算）、`internal/media/export.go`（导出 filter_complex）、`internal/media/probe.go`（FFprobe）、`internal/media/waveform.go`（音频波形提取）
+- 前端：`web/src/EditorPage.tsx`（主编排）、`web/src/PreviewPlayer.tsx`（预览+手势+调速）、`web/src/Timeline.tsx`（canvas 时间线+标记点渲染）、`web/src/ExportPage.tsx`（导出参数）、`web/src/exportDims.ts`（分辨率档位→宽高，与后端一致）、`web/src/GroupToolbar.tsx`、`web/src/ParamPanel.tsx`、`web/src/SourceLibrary.tsx`、`web/src/timelineMath.ts`、`web/src/api.ts`、`web/src/ClipToolbar.tsx`（片段工具栏+定格按钮）、`web/src/transform.ts`（色彩滤镜 CSS 生成）
 
 ## Bug 修复记录（原「已知待修复」清单）
 - **Bug 1 ✅** 调速播放帧推进间隔不随 speed 变化 → `PreviewPlayer` 播放循环 useEffect 依赖加入 `speed`、直接用 `speed` 计算间隔。
@@ -61,13 +74,15 @@ ParamPanel + PreviewPlayer（代理视频预览 + playInline + seek + 手势 + 0
 - **帧↔秒换算改用源真实 fps**：新增 `effectiveFPS(srcFps, fallback)`（源 fps 四舍五入取整，无效回退默认）。`appendClip`/`pasteHandler`/`export` 及前端时间线/预览/导出帧率默认均改用源真实 fps，不再写死 30。
 
 ## 已知限制与待办（本轮 code-review 审核发现）
-- **[中] 历史片段 fps 重解释**：本次 fps 改动前创建的片段 in/out_frame 是按 30fps 存的；现导出会用源真实 fps 还原为秒。若源非 ~30fps（如 60fps），既有片段会按错误时长导出/显示（300 帧被当作 60fps→5s）。**对策**：非 30fps 源的既有片段需重新添加，或写一次性迁移脚本按比例换算 frame。30fps 源不受影响。
-- **[低] 导出帧率孤值**：手动选了某源专属 fps（如 50）后切到不同 fps 的片段，`fps` 可能不在下拉选项内，下拉显示空（导出仍按 state 值发送）。对策：把当前 `fps` 并入 `fpsOptions`。
-- **[低] 粘贴属性双重历史**：粘贴立即保存 + 800ms 防抖再保存同值 → 一次粘贴可能产生两条 undo 记录。代码中已设 `pendingRef.current = null` 尝试避免，但 `setTransformState` 触发重渲染后防抖 effect 可能重新设置 pendingRef。
+- **[已修复] 历史片段 fps 重解释**：clips 表新增 `frame_fps` 列，启动时 `MigrateFrameFPS` 自动迁移历史片段（30fps 基准→源真实 fps），幂等执行。新片段通过 `AppendClipWithFPS`/`pasteHandler`/`replaceHandler` 设置 `frame_fps`。
+- **[已修复] 导出帧率孤值**：`ExportPage` 的 `fpsOptions` 已包含当前 `fps`，切换片段后下拉不会为空。
+- **[已修复] 粘贴属性双重历史**：`EditorPage` 新增 `skipNextDebounce` ref，粘贴属性时跳过防抖 effect 的重复保存。
+- **[已修复] 前后端 fps 取整一致性**：`timelineMath.ts::fpsOf` 和 `PreviewPlayer.tsx::clipFps` 改为 `Math.round`，与后端 `effectiveFPS` 一致，修复 NTSC 源（29.97/23.976）帧级偏差。
 - **[已修复] 0 时长源 → 0 长片段**：`appendClip` 已校验 `DurationSec <= 0` 拒绝插入；`pasteHandler` 已添加 `InFrame >= 0` 校验和 `outFrame <= InFrame` 检查。
 - **[已修复] 审核发现的高危/中危问题**：两阶段审核修复已覆盖全部 7 项高危和主要中危问题（安全鉴权、并发竞态、资源泄漏、错误处理、类型安全等），详见 V3/V4 修订记录。
-- **[清理] 死代码**：`moveClip`/`/move` 端点/`moveHandler` 已移除；`internal/timeline/ops.go` 的 `Reorder` 函数仍无调用方，可移除。
+- **[已清理] 死代码**：`moveClip`/`/move` 端点/`moveHandler` 已移除；`internal/timeline/ops.go` 的 `Reorder` 函数已移除；`timelineGesture.ts` 已移除。
 - **[已解决] 混合 fps 时间线宽度**：时间线已改为按「秒」排布（分支 feature/timeline-time-based）：`timelineMath` 提供 `clipDurSec/clipStartsSec/clipAtSec/...`，`Timeline`/`EditorPage`/`PreviewPlayer` 用 `pxPerSecond/scrollSec/centerSec`，各片段宽度与时长成正比、刻度尺显示时间、播放头读数显示当前片段真实帧。
+- **[待修复] 切片21全量审核发现**：详见 `docs/review-slice21-full-audit.md`。后端高危5项(Undo/Redo事务化B3、restoreProject关键帧B4、split/duplicate关键帧事务B5、重命名导出文件B2、复制项目内容B1)+前端高危1项(调速播放头同步F1)；中危11项；低危14项。建议按报告优先级分批修复。
 
 ## 验证方式
 - 真机目视：手机浏览器访问上述地址，admin/admin 登录。

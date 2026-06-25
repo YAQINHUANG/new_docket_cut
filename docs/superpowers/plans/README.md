@@ -17,6 +17,7 @@
 - V10 (2026-06-25): 切片 19 已实现并审核通过；sources 表扩展 waveform_path 列；审核修复波形坐标系裁取/上传大小限制/PCM -vn/上传按钮 disabled/失败文件清理。
 - V11 (2026-06-25): 新增切片 20（P1 第五批：关键帧动画）。
 - V12 (2026-06-25): 切片 20 已实现并审核通过；新增 keyframes 表；审核修复调速时间基准/Undo/Redo 关键帧恢复/API 归属校验/sendcmd 清理/split/duplicate 关键帧转移/easing 白名单。
+- V13 (2026-06-25): 切片 21 全量审核：后端11包+前端24组件代码审核(发现后端5高危/6中危/7低危、前端1高危/5中危/7低危，详见 docs/review-slice21-full-audit.md)；Docker API 冒烟+Go单测+前端154测试+tsc+build 全通过；Ollama qwen3-vl:4b 多模态评估；同步 CLAUDE.md。
 
 ---
 
@@ -44,6 +45,7 @@
 | 18 | [P1 第三批：定格+倒放+标记点](2026-06-25-p1-freeze-reverse-markers.md) | L-14 定格Freeze/L-15 倒放Reverse/L-16 标记点Markers | ✅ 已实现并审核通过 |
 | 19 | [P1 第四批：音频波形+手机上传](2026-06-25-p1-waveform-upload.md) | L-04 音频波形显示/L-12 手机本地上传 | ✅ 已实现并审核通过 |
 | 20 | [P1 第五批：关键帧动画](2026-06-25-p1-keyframe-animation.md) | L-08 关键帧动画 | ✅ 已实现并审核通过 |
+| 21 | [全量审核报告](../review-slice21-full-audit.md) | 后端11包+前端24组件代码审核+Docker冒烟+Ollama评估 | ✅ 已完成（发现待修复项见报告） |
 
 完成切片 1–6 即覆盖需求 V6 的全部首版核心(P0)。后续版本项(调速/调色/每段音量/音频波形/AI/关键帧/手机原生 App/手机上传/批量删除等)不在本路线图内。
 
