@@ -2,12 +2,13 @@
 
 手机远程视频剪辑系统按"走路骨架优先"分 6 个可独立验证的切片推进。每份计划都能产出可运行、可真实浏览器验证的软件。
 
-**对应需求:** `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md` V6
+**对应需求:** `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md` V7
 
 **修订历史:**
 - V1 (2026-06-02): 初始路线图。切片 1 已实现并验证；切片 2–6 计划已撰写。
 - V2 (2026-06-24): 更新切片 2-6 状态为已实现；补录切片 7-10（分组/第二轮功能/项目管理/秒轴改造）；新增切片 11-12（审核修复两阶段）。
 - V3 (2026-06-25): 补录切片 14（审核修复第四阶段：遗留问题修复）；新增切片 13（审核修复第三阶段 TDD）。
+- V4 (2026-06-25): 补录切片 15（第五阶段：导出帧权威+需求文档术语修复）。
 
 ---
 
@@ -29,6 +30,7 @@
 | 12 | [审核修复第二阶段](2026-06-24-audit-fixes-phase2.md) | 并发竞态/输入校验/错误处理/类型安全/状态管理 | ✅ 已实现 |
 | 13 | [审核修复第三阶段](2026-06-24-audit-fixes-phase3.md) | 防御性编程/错误处理/死代码清理(TDD) | ✅ 已实现 |
 | 14 | [审核修复第四阶段](2026-06-24-audit-fixes-phase4.md) | 历史片段 fps 迁移/前后端 fps 取整一致/粘贴双重历史/Reorder 死代码清理 | ✅ 已实现 |
+| 15 | [导出帧权威+文档术语修复](2026-06-25-export-framefps-docterms.md) | 导出优先 clip.FrameFPS/前端 timelineMath 对齐/clipEffectiveFPS 纯函数/需求文档术语修复 | ✅ 已实现 |
 
 完成切片 1–6 即覆盖需求 V6 的全部首版核心(P0)。后续版本项(调速/调色/每段音量/音频波形/AI/关键帧/手机原生 App/手机上传/批量删除等)不在本路线图内。
 
@@ -41,6 +43,7 @@
 - 切片 5：新增 `exports(id,project_id,file,params,created_at,status)`
 - 切片 6：sources `status` 增 `missing`；引用计数派生自 clips
 - 切片 14：clips 增 `frame_fps`（记录帧号对应 fps，0=历史片段待迁移）
+- 切片 15：后端新增 `clipEffectiveFPS` 纯函数；前端 `timelineMath` 新增 `fpsOfClip` 优先使用 `clip.frame_fps`
 
 ## 执行方式
 
