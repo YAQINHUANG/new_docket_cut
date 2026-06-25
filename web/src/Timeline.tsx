@@ -2,7 +2,7 @@ import { useEffect, useRef, useCallback, useState } from "react";
 import { getWaveform, type Source, type Marker, type Keyframe } from "./api";
 import { pinchZoom, stripTileIndex, thumbSlots,
   clipStartsSec, clipDurSec, clipAtSec, rulerLabelSec, rulerStepSec,
-  zoomAnchorScrollSec, dragScrollSec } from "./timelineMath";
+  zoomAnchorScrollSec, dragScrollSec, fpsOfClip } from "./timelineMath";
 
 const STEP_GEARS = [1, 5, 10, 30, 60]; // 时间线步进档位(帧)，与预览区一致可调
 
@@ -41,14 +41,10 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
   const centerX = W / 2;
   const centerSec = scrollSec + centerX / pxPerSecond;
 
-  const fpsOf = (sourceId: number): number => {
-    const f = sources.find((s) => s.id === sourceId)?.fps;
-    return f && f >= 1 ? f : 30;
-  };
-
-  // 步进：按中线片段源 fps 把"帧"换算为秒，前进/后退一档(issue3，与预览区可调一致)
+  // 步进：按中线片段源 fps 把"帧"换算为秒，优先 clip.frame_fps(relink 安全)(issue3，与预览区可调一致)
   const [stepGear, setStepGear] = useState(1);
-  const stepSec = stepGear / fpsOf(clipAtSec(clips, sources, centerSec)?.source_id ?? -1);
+  const centerClip = clipAtSec(clips, sources, centerSec);
+  const stepSec = stepGear / (centerClip ? fpsOfClip(centerClip, sources) : 30);
 
   // strip 缩略图缓存：url -> Image；图片加载完成后递增 imgVersion 触发重绘
   const imgCache = useRef<Map<string, HTMLImageElement>>(new Map());
@@ -144,7 +140,7 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
         const aspect = (probe.naturalWidth / 10) / (probe.naturalHeight / 10);
         thumbW = Math.max(8, Math.round(bh * aspect));
       }
-      const slots = thumbSlots(c.in_frame, c.out_frame, wClip, fpsOf(c.source_id), thumbW);
+      const slots = thumbSlots(c.in_frame, c.out_frame, wClip, fpsOfClip(c, sources), thumbW);
       for (const slot of slots) {
         const segX = xClip + slot.offsetX;
         if (segX + thumbW < 0 || segX > W) continue;
@@ -164,7 +160,7 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
       if (waveData && waveData.length > 0) {
         const src = sources.find(s => s.id === c.source_id);
         const srcDur = src?.duration_sec ?? 0;
-        const srcFps = fpsOf(c.source_id);
+        const srcFps = fpsOfClip(c, sources);
         // 计算 clip 在源中的时间范围，映射到波形索引
         let startIdx = 0, endIdx = waveData.length;
         if (srcDur > 0 && srcFps > 0) {

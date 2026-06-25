@@ -16,6 +16,7 @@
 - V11 (2026-06-25): P1 第四批功能实现：sources 表扩展 waveform_path 列；L-04 音频波形显示(FFmpeg f32le PCM 降采样+JSON 缓存+Timeline canvas 半透明镜像渲染+按 clip in/out_frame 裁取对应片段)；L-12 手机本地上传(multipart 上传端点+扩展名白名单+2GB 限制+路径穿越防护+SourceBrowser 上传按钮+进度条)；审核修复波形坐标系裁取/上传大小限制/PCM -vn 减开销/上传按钮 disabled/失败文件清理。
 - V12 (2026-06-25): P1 第五批功能实现：新增 keyframes 表(id/clip_id/property/time_sec/value/easing/created_at)；L-08 关键帧动画(keyframe CRUD API+Timeline 菱形标记按属性着色+长按删除+ParamPanel ◇开关按钮+PreviewPlayer 插值预览 linear/ease_in/ease_out/ease_in_out+导出 sendcmd 命令文件动态 eq 滤镜)；审核修复调速时间基准(outTime 不乘 speed)/Undo/Redo 恢复关键帧(SnapshotData 结构+向后兼容)/API 项目归属校验(ClipBelongsToProject/KeyframeBelongsToProject)/sendcmd 文件清理/split/duplicate 关键帧转移/easing 白名单。
 - V13 (2026-06-25): 切片21全量审核：后端11包+前端24组件代码审核，发现后端5高危/6中危/7低危、前端1高危/5中危/7低危（详见 docs/review-slice21-full-audit.md）；Docker API 冒烟全通过(健康/登录/项目/素材/片段/存储/导出/undo)；Go 单测+前端154测试+tsc+build 全通过；Ollama qwen3-vl:4b 多模态评估(加载后2.5s/40tokens，24tps，可做轻量任务，复杂AI建议云端)；同步 CLAUDE.md 至 AGENTS.md V12。
+- V14 (2026-06-25): 切片22 P0高危修复：F1 调速播放头推进量补偿(intervalMs/1000*speed)；B3/B4 Undo/Redo+restoreProject 全事务化(ReplaceClipsTx/restoreProjectTx+包装)；B5 split/duplicate 关键帧操作错误检查；B2 重命名导出同时重命名磁盘文件(os.Rename+路径穿越校验)；B1 复制项目含 clips+markers+keyframes(DuplicateProjectData+ID映射)；F2 frame_fps 推广至 EditorPage/PreviewPlayer/Timeline(导出 fpsOfClip)；顺手修复 splitHandler ListClips error 忽略。Go11包+前端157测试通过，subagent 审核无回归。
 
 ## 概述
 Go (Gin) + React (Vite/TS) 视频编辑器，SQLite 存储，FFmpeg 媒体处理，Docker 部署。
@@ -82,7 +83,8 @@ P1 第五批：关键帧动画(keyframes 表+CRUD API+Timeline 菱形标记按�
 - **[已修复] 审核发现的高危/中危问题**：两阶段审核修复已覆盖全部 7 项高危和主要中危问题（安全鉴权、并发竞态、资源泄漏、错误处理、类型安全等），详见 V3/V4 修订记录。
 - **[已清理] 死代码**：`moveClip`/`/move` 端点/`moveHandler` 已移除；`internal/timeline/ops.go` 的 `Reorder` 函数已移除；`timelineGesture.ts` 已移除。
 - **[已解决] 混合 fps 时间线宽度**：时间线已改为按「秒」排布（分支 feature/timeline-time-based）：`timelineMath` 提供 `clipDurSec/clipStartsSec/clipAtSec/...`，`Timeline`/`EditorPage`/`PreviewPlayer` 用 `pxPerSecond/scrollSec/centerSec`，各片段宽度与时长成正比、刻度尺显示时间、播放头读数显示当前片段真实帧。
-- **[待修复] 切片21全量审核发现**：详见 `docs/review-slice21-full-audit.md`。后端高危5项(Undo/Redo事务化B3、restoreProject关键帧B4、split/duplicate关键帧事务B5、重命名导出文件B2、复制项目内容B1)+前端高危1项(调速播放头同步F1)；中危11项；低危14项。建议按报告优先级分批修复。
+- **[已修复] 切片21全量审核发现 P0 项**：F1 调速播放头同步、B3/B4 Undo/Redo 事务化、B5 split/duplicate 关键帧错误检查、B2 重命名导出文件、B1 复制项目数据、F2 frame_fps 推广，详见 V14 修订记录和 `docs/superpowers/plans/2026-06-25-audit-fixes-phase5-p0.md`。
+- **[待修复] 切片21全量审核 P1 中危项**：B8(WS Origin)、B7(优雅关闭顺序)、B10(Probe 超时)、B11(easing 单独更新)、F3(refresh 无 catch)、F4(关键帧加载竞态)、F5(SourceLibrary 裸 fetch)、F6(handleMuteToggle 无回滚)、B6(CopyKeyframes 非事务)、B9(帧缓存清理)、B15(importBatch 无去重)。
 
 ## 验证方式
 - 真机目视：手机浏览器访问上述地址，admin/admin 登录。

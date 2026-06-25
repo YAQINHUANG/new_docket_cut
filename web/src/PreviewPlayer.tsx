@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import type { Clip, Source, Keyframe } from "./api";
 import type { Transform } from "./transform";
 import { previewTransform, applyPan, applyScale, colorFilter } from "./transform";
-import { clipAtSec, totalSec, clipStartsSec, rulerLabelSec } from "./timelineMath";
+import { clipAtSec, totalSec, clipStartsSec, rulerLabelSec, fpsOfClip } from "./timelineMath";
 import { interpolateKeyframes } from "./keyframeMath";
 
 const GEAR_STEPS = [1, 5, 10, 30, 60];
@@ -79,7 +79,7 @@ export function PreviewPlayer({
   // 与后端 effectiveFPS 一致：fps 无效时回退 30（后端 default_fps 默认 30）。
   // 若后端配置了非 30 的 default_fps，需从项目配置获取后传入此组件。
   const effectiveFps = fps > 0 ? fps : 30;
-  const clipFps = source?.fps && source.fps >= 1 ? Math.round(source.fps) : effectiveFps;
+  const clipFps = clip ? fpsOfClip(clip, sources) : effectiveFps;
   const srcW = source?.width ?? containerW;
   const srcH = source?.height ?? containerH;
 
@@ -153,11 +153,16 @@ export function PreviewPlayer({
 
   // Play loop: advance one frame at ~fps interval (受调速影响)
   // 依赖含 speed：调速后销毁旧定时器、按新间隔重建，使帧推进速率实时跟随(bug1)。
+  // interval 被 16ms 下限钳位时(高帧源×高速档)，每 tick 仍推 1/fps 秒会导致播放头落后于视频，
+  // 故按实际 interval 计算每 tick 推进量补偿(F1)：未钳位时 = 1/fps(与原逻辑一致)；
+  // 钳位时 = intervalMs/1000*speed，使每秒推进量仍为 speed 秒。
   useEffect(() => {
     if (!playing) return;
-    const intervalMs = Math.max(1000 / (effectiveFps * speed), 16);
+    const rawIntervalMs = 1000 / (effectiveFps * speed);
+    const intervalMs = Math.max(rawIntervalMs, 16);
+    const advancePerTick = (intervalMs / 1000) * speed; // 每 tick 推进秒数(含钳位补偿)
     const id = window.setInterval(() => {
-      const next = secRef.current + 1 / effectiveFps; // 每 tick 推进一帧对应的秒
+      const next = secRef.current + advancePerTick;
       if (next < total) {
         onSeekSecRef.current(next);
       } else {

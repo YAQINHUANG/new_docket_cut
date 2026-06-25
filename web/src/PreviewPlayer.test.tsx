@@ -225,4 +225,38 @@ describe("PreviewPlayer", () => {
     expect(video.style.filter).toContain("brightness(1.5)");
     expect(video.style.filter).toContain("contrast(1.5)");
   });
+
+  it("高帧源×高速档 interval 被 16ms 钳位时，每 tick 推进量按 speed 补偿(F1)", () => {
+    vi.useFakeTimers();
+    try {
+      const onSeekSec = vi.fn();
+      // fps=30, speed=4 → 原始间隔 1000/120≈8.33ms < 16 → 钳位到 16ms
+      // 每 tick 推进 = 16/1000*4 = 0.064 秒（旧逻辑推 1/30≈0.0333 会导致播放头落后于视频）
+      render(
+        <PreviewPlayer {...baseProps} fps={30} speed={4} playing={true} currentSec={0} onSeekSec={onSeekSec} />,
+      );
+      act(() => { vi.advanceTimersByTime(16); });
+      expect(onSeekSec).toHaveBeenCalledTimes(1);
+      expect(onSeekSec.mock.calls[0][0]).toBeCloseTo(0.064, 5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("未钳位时每 tick 推进 1/fps（与原逻辑一致，F1 不回归）", () => {
+    vi.useFakeTimers();
+    try {
+      const onSeekSec = vi.fn();
+      // fps=30, speed=1 → 间隔 1000/30≈33.3ms > 16，未钳位
+      // 每 tick 推进 = 33.3/1000*1 = 1/30 ≈ 0.0333
+      render(
+        <PreviewPlayer {...baseProps} fps={30} speed={1} playing={true} currentSec={0} onSeekSec={onSeekSec} />,
+      );
+      act(() => { vi.advanceTimersByTime(34); });
+      expect(onSeekSec).toHaveBeenCalledTimes(1);
+      expect(onSeekSec.mock.calls[0][0]).toBeCloseTo(1 / 30, 5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

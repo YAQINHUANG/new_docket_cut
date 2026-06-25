@@ -228,6 +228,13 @@ func (s *server) duplicateProjectHandler(c *gin.Context) {
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
 	}
+	// 复制片段、标记点、关键帧等关联数据 (T5)
+	if err := s.d.Store.DuplicateProjectData(pid, dup.ID); err != nil {
+		// 复制失败时清理已创建的空壳项目，避免残留无效项目
+		s.d.Store.DeleteProject(dup.ID)
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
 	c.JSON(200, dup)
 }
 
@@ -253,18 +260,40 @@ func (s *server) renameExportHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "name required"})
 		return
 	}
+	// 校验名称不含路径分隔符和 ..，防止路径穿越 (T4)
+	if strings.ContainsAny(body.Name, "/\\") || strings.Contains(body.Name, "..") {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid name"})
+		return
+	}
 	rec, err := s.d.Store.GetExport(eid)
-	if err != nil {
+	if err != nil || rec == nil {
 		c.JSON(404, gin.H{"error": "export not found"})
 		return
 	}
-	// Rename means updating the File path to the new name
+	if rec.File == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "export has no file to rename"})
+		return
+	}
+	// 旧磁盘路径：/files/export/xxx.mp4 → DataDir/export/xxx.mp4 (T4)
+	rel := filepath.Clean(strings.TrimPrefix(rec.File, "/files/"))
+	oldDiskPath := filepath.Join(s.d.DataDir, rel)
+	// 取扩展名
 	ext := ""
 	if i := strings.LastIndex(rec.File, "."); i >= 0 {
 		ext = rec.File[i:]
 	}
+	newDiskPath := filepath.Join(filepath.Dir(oldDiskPath), body.Name+ext)
+	// 先重命名磁盘文件，失败则不更新 DB (T4)
+	if err := os.Rename(oldDiskPath, newDiskPath); err != nil {
+		log.Printf("rename export %d disk file failed: %v", eid, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "rename disk file failed"})
+		return
+	}
 	newFile := "/files/export/" + body.Name + ext
-	s.d.Store.UpdateExport(eid, newFile, rec.Status)
+	if err := s.d.Store.UpdateExport(eid, newFile, rec.Status); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
 	c.JSON(200, gin.H{"file": newFile})
 }
 
@@ -1109,18 +1138,18 @@ func (s *server) splitHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
-	// 获取原片段的 frame_fps 用于关键帧时间换算 (M-2)
-	origClips, _ := s.d.Store.ListClips(pid)
-	var origFPS float64
-	for _, oc := range origClips {
-		if oc.ID == body.ClipID {
-			origFPS = float64(oc.FrameFPS)
-			break
-		}
-	}
 	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.Split(tcs, body.ClipID, body.Offset)
 	})
+	// 获取原片段的 frame_fps 用于关键帧时间换算 (M-2)
+	// 从 editWithHistory 返回的 clips 查找（左半保留原 ID），避免二次 ListClips 调用
+	var origFPS float64
+	for _, cl := range clips {
+		if cl.ID == body.ClipID {
+			origFPS = float64(cl.FrameFPS)
+			break
+		}
+	}
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
@@ -1128,6 +1157,7 @@ func (s *server) splitHandler(c *gin.Context) {
 	// 转移关键帧到右半片段 (M-2)
 	// 左半保留原 ID，关键帧 time_sec < splitTime 的留在左半
 	// 右半获得新 ID，关键帧 time_sec >= splitTime 的移到右半并调整时间
+	// 片段已分割成功（事务已提交无法回滚），关键帧转移失败时记录错误并返回 500 (T3)
 	if origFPS > 0 {
 		splitTimeSec := float64(body.Offset) / origFPS
 		// 找到右半片段的新 ID（原片段后面的那个）
@@ -1135,12 +1165,25 @@ func (s *server) splitHandler(c *gin.Context) {
 			if cl.ID == body.ClipID && i+1 < len(clips) {
 				rightID := clips[i+1].ID
 				// 获取原片段的关键帧
-				kfs, _ := s.d.Store.ListKeyframes(body.ClipID)
+				kfs, err := s.d.Store.ListKeyframes(body.ClipID)
+				if err != nil {
+					log.Printf("split clip %d list keyframes failed: %v", body.ClipID, err)
+					c.JSON(http.StatusInternalServerError, gin.H{"error": "clip split succeeded but keyframe transfer failed"})
+					return
+				}
 				for _, kf := range kfs {
 					if kf.TimeSec >= splitTimeSec {
 						// 移到右半，调整时间
-						s.d.Store.AddKeyframe(rightID, kf.Property, kf.TimeSec-splitTimeSec, kf.Value, kf.Easing)
-						s.d.Store.DeleteKeyframe(kf.ID)
+						if _, err := s.d.Store.AddKeyframe(rightID, kf.Property, kf.TimeSec-splitTimeSec, kf.Value, kf.Easing); err != nil {
+							log.Printf("split clip %d add keyframe to %d failed: %v", body.ClipID, rightID, err)
+							c.JSON(http.StatusInternalServerError, gin.H{"error": "clip split succeeded but keyframe transfer failed"})
+							return
+						}
+						if err := s.d.Store.DeleteKeyframe(kf.ID); err != nil {
+							log.Printf("split clip %d delete keyframe %d failed: %v", body.ClipID, kf.ID, err)
+							c.JSON(http.StatusInternalServerError, gin.H{"error": "clip split succeeded but keyframe transfer failed"})
+							return
+						}
 					}
 				}
 				break
@@ -1300,10 +1343,14 @@ func (s *server) duplicateHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	// 复制关键帧到新片段 (M-2)
+	// 复制关键帧到新片段 (M-2)。失败时记录错误并返回 500（片段已复制无法回滚）(T3)
 	for i, cl := range clips {
 		if cl.ID == cid && i+1 < len(clips) {
-			s.d.Store.CopyKeyframes(cid, clips[i+1].ID)
+			if err := s.d.Store.CopyKeyframes(cid, clips[i+1].ID); err != nil {
+				log.Printf("duplicate clip %d copy keyframes failed: %v", cid, err)
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "clip duplicated but keyframe copy failed"})
+				return
+			}
 			break
 		}
 	}

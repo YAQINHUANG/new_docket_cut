@@ -20,7 +20,7 @@ import { SourceLibrary } from "./SourceLibrary";
 import { Timeline } from "./Timeline";
 import { ClipToolbar } from "./ClipToolbar";
 import { GroupToolbar } from "./GroupToolbar";
-import { clipAtSec, clipStartsSec, scrollSecForOffset, rulerLabelSec, totalSec } from "./timelineMath";
+import { clipAtSec, clipStartsSec, scrollSecForOffset, rulerLabelSec, totalSec, fpsOfClip } from "./timelineMath";
 
 export function EditorPage({ projectId, onBack }: { projectId: number; onBack: () => void }) {
   const [sources, setSources] = useState<Source[]>([]);
@@ -104,10 +104,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const clampScrollSec = (s: number) => Math.max(-centerOffsetSec, s);
   const currentClip = clipAtSec(clips, sources, centerSec);
   const currentGroupId = (currentClip as any)?.group_id ?? 0;
-  // 时间线/预览使用源真实 fps(四舍五入)，而非写死 30；优先当前片段源，回退首个片段源。
-  const rawFps = sources.find((s) => s.id === currentClip?.source_id)?.fps
-    ?? sources.find((s) => s.id === clips[0]?.source_id)?.fps;
-  const currentFps = rawFps && rawFps >= 1 ? Math.round(rawFps) : 30;
+  // 时间线/预览使用源真实 fps(四舍五入)，优先 clip.frame_fps(relink 安全)，回退 source.fps/30。
+  const currentFps = currentClip ? fpsOfClip(currentClip, sources) : 30;
   // 当前片段在源内的真实帧（播放头读数显示，贴合按真实帧编辑）
   const currentIdx = currentClip ? clips.findIndex((c) => c.id === currentClip.id) : -1;
   const currentClipStartSec = currentIdx >= 0 ? clipStartsSec(clips, sources)[currentIdx] : 0;

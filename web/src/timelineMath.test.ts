@@ -3,7 +3,7 @@ import type { Clip, Source } from "./api";
 import { pinchZoom, stripTileIndex, thumbSlots } from "./timelineMath";
 import { clipDurSec, clipStartsSec, totalSec, clipAtSec, secToX, xToSec,
   dragScrollSec, zoomAnchorScrollSec, rulerLabelSec, rulerStepSec, snapSec,
-  scrollSecForOffset } from "./timelineMath";
+  scrollSecForOffset, fpsOfClip } from "./timelineMath";
 
 describe("timelineMath 通用", () => {
   it("pinchZoom: 双指距离比例缩放，钳到 [min,max]", () => {
@@ -146,6 +146,15 @@ describe("fpsOfClip priority", () => {
     const clip: Clip = { in_frame: 0, out_frame: 300, source_id: 1, frame_fps: 0 } as any;
     const dur = clipDurSec(clip, sources);
     expect(dur).toBe(5); // 300/60=5
+  });
+
+  it("fpsOfClip 直接调用: frame_fps 优先, 缺失/无效回退 source.fps(四舍五入)/30", () => {
+    const sources: Source[] = [{ id: 1, fps: 30 } as any, { id: 2, fps: 29.97 } as any];
+    expect(fpsOfClip({ source_id: 1, frame_fps: 60 } as any, sources)).toBe(60); // frame_fps 优先
+    expect(fpsOfClip({ source_id: 1, frame_fps: 0 } as any, sources)).toBe(30); // 0 无效→source.fps
+    expect(fpsOfClip({ source_id: 1 } as any, sources)).toBe(30); // 缺失→source.fps
+    expect(fpsOfClip({ source_id: 2 } as any, sources)).toBe(30); // 29.97→Math.round=30
+    expect(fpsOfClip({ source_id: 999 } as any, sources)).toBe(30); // 源不存在→30
   });
 });
 

@@ -45,14 +45,14 @@ export function stripTileIndex(sec: number, cols = 10, rows = 10): { sheet: numb
 // 与后端 effectiveFPS 一致：四舍五入取整，无效 fps 回退 30（后端 default_fps 默认 30）。
 // 注意：timelineMath 是纯函数，无法读取后端配置的 default_fps；若后端配置了非 30 的默认 fps，
 // 需在组件层（EditorPage/PreviewPlayer）从项目配置获取并传入，而非修改此函数。
-const fpsOf = (sources: Source[], sourceId: number): number => {
+export const fpsOf = (sources: Source[], sourceId: number): number => {
   const f = sources.find((s) => s.id === sourceId)?.fps;
   return f && f >= 1 ? Math.round(f) : 30;
 };
 
 // 优先使用 clip 自身记录的 frame_fps（与后端导出一致，relink 后 source.fps 可能变化但 clip.frame_fps 不变）。
 // 仅当 clip.frame_fps 缺失或无效时，才回退到 source.fps（source.fps 无效时 fpsOf 再回退 30）。
-const fpsOfClip = (clip: Clip, sources: Source[]): number => {
+export const fpsOfClip = (clip: Clip, sources: Source[]): number => {
   if (clip.frame_fps && clip.frame_fps >= 1) return clip.frame_fps;
   return fpsOf(sources, clip.source_id);
 };

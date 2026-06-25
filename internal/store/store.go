@@ -312,6 +312,72 @@ func (s *Store) DeleteProject(id int64) error {
 	return tx.Commit()
 }
 
+// DuplicateProjectData 在事务内把源项目的片段、标记点、关键帧复制到目标项目 (T5)。
+// 片段插入后建立 oldID→newID 映射，关键帧按映射复制到新片段。
+// sources 不复制：新项目片段的 source_id 仍引用源项目的源记录，源物理文件在磁盘上共享。
+func (s *Store) DuplicateProjectData(srcPID, dstPID int64) error {
+	srcClips, err := s.ListClips(srcPID)
+	if err != nil {
+		return fmt.Errorf("list src clips: %w", err)
+	}
+	srcMarkers, err := s.ListMarkers(srcPID)
+	if err != nil {
+		return fmt.Errorf("list src markers: %w", err)
+	}
+	srcKfs, err := s.ListKeyframesByProject(srcPID)
+	if err != nil {
+		return fmt.Errorf("list src keyframes: %w", err)
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	// 复制片段（保持顺序），建立 oldID→newID 映射用于关键帧复制
+	clipIDMap := make(map[int64]int64, len(srcClips))
+	for i, c := range srcClips {
+		scale := c.Scale
+		if scale == 0 {
+			scale = 1
+		}
+		fitMode := c.FitMode
+		if fitMode == "" {
+			fitMode = "contain"
+		}
+		r, err := tx.Exec(`INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			dstPID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse)
+		if err != nil {
+			return fmt.Errorf("insert clip: %w", err)
+		}
+		newID, _ := r.LastInsertId()
+		clipIDMap[c.ID] = newID
+	}
+
+	// 复制标记点
+	for _, m := range srcMarkers {
+		if _, err := tx.Exec("INSERT INTO markers(project_id,position_sec,label,color) VALUES(?,?,?,?)",
+			dstPID, m.PositionSec, m.Label, m.Color); err != nil {
+			return fmt.Errorf("insert marker: %w", err)
+		}
+	}
+
+	// 按映射复制关键帧到新片段
+	for _, kf := range srcKfs {
+		newClipID, ok := clipIDMap[kf.ClipID]
+		if !ok {
+			continue
+		}
+		if _, err := tx.Exec("INSERT INTO keyframes(clip_id,property,time_sec,value,easing) VALUES(?,?,?,?,?)",
+			newClipID, kf.Property, kf.TimeSec, kf.Value, kf.Easing); err != nil {
+			return fmt.Errorf("insert keyframe: %w", err)
+		}
+	}
+
+	return tx.Commit()
+}
+
 func (s *Store) GetProject(id int64) (*Project, error) {
 	var p Project
 	err := s.db.QueryRow("SELECT id,name,aspect_ratio,version FROM projects WHERE id=?", id).
@@ -549,21 +615,11 @@ func (s *Store) MigrateFrameFPS(fallbackFPS int) error {
 	return tx.Commit()
 }
 
-// ReplaceClips 以 ID 保持的方式同步片段列表：
-//   - ID!=0 且已存在 → UPDATE（保持 ID，仅改字段与顺序）
-//   - ID!=0 且不存在 → 按显式 ID 插入（用于 undo/redo 恢复旧快照，保持 ID 稳定）
-//   - ID==0 → 插入并自动分配新 ID
-//   - 现有但不在输入中的片段 → 删除
-//
-// 这样 transform 保存、reorder 等"原地"编辑不会改变片段 ID，
-// 避免前端持有的 clip ID 失效导致后续切割/删除/复制报 "clip not found"。
-func (s *Store) ReplaceClips(projectID int64, clips []ClipInput) error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
+// ReplaceClipsTx 是 ReplaceClips 的事务版本，使用外部传入的 tx，不自行提交 (T2)。
+// 这样 Undo/Redo 可把片段替换与快照表操作放在同一事务内原子完成。
+// 行为：ID!=0 且已存在→UPDATE；ID!=0 且不存在→按显式 ID 插入；ID==0→自动分配；
+// 现有但不在输入中→删除（含关键帧级联）。保持 ID 稳定，避免前端 clip ID 失效。
+func (s *Store) ReplaceClipsTx(tx *sql.Tx, projectID int64, clips []ClipInput) error {
 	// 现有 clip id 集合
 	existing := map[int64]bool{}
 	rows, err := tx.Query("SELECT id FROM clips WHERE project_id=?", projectID)
@@ -572,10 +628,16 @@ func (s *Store) ReplaceClips(projectID int64, clips []ClipInput) error {
 	}
 	for rows.Next() {
 		var id int64
-		rows.Scan(&id)
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
 		existing[id] = true
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
 
 	// 保留集合：输入中带非 0 ID 的片段
 	keep := map[int64]bool{}
@@ -624,7 +686,30 @@ func (s *Store) ReplaceClips(projectID int64, clips []ClipInput) error {
 			}
 		}
 	}
-	tx.Exec("UPDATE projects SET version=COALESCE(version,0)+1 WHERE id=?", projectID)
+	if _, err := tx.Exec("UPDATE projects SET version=COALESCE(version,0)+1 WHERE id=?", projectID); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ReplaceClips 以 ID 保持的方式同步片段列表：
+//   - ID!=0 且已存在 → UPDATE（保持 ID，仅改字段与顺序）
+//   - ID!=0 且不存在 → 按显式 ID 插入（用于 undo/redo 恢复旧快照，保持 ID 稳定）
+//   - ID==0 → 插入并自动分配新 ID
+//   - 现有但不在输入中的片段 → 删除
+//
+// 这样 transform 保存、reorder 等"原地"编辑不会改变片段 ID，
+// 避免前端持有的 clip ID 失效导致后续切割/删除/复制报 "clip not found"。
+// 内部开启事务并委托给 ReplaceClipsTx (T2)。
+func (s *Store) ReplaceClips(projectID int64, clips []ClipInput) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := s.ReplaceClipsTx(tx, projectID, clips); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -756,6 +841,8 @@ func (s *Store) PushHistory(projectID int64) error {
 	return tx.Commit()
 }
 
+// Undo 事务化：读当前快照→插入 redo→删除 undo→restoreProject 全部在同一事务内 (T2)。
+// 任意一步出错则 tx.Rollback()，保证 undo 栈与项目数据一致。
 func (s *Store) Undo(projectID int64) error {
 	var jsonStr string
 	err := s.db.QueryRow("SELECT json FROM snaps WHERE project_id=? AND stack='undo' ORDER BY seq DESC LIMIT 1", projectID).Scan(&jsonStr)
@@ -765,17 +852,38 @@ func (s *Store) Undo(projectID int64) error {
 	if err != nil {
 		return err
 	}
-	current, _ := s.snapshotProject(projectID)
-	cb, _ := json.Marshal(current)
-	var maxSeq int
-	s.db.QueryRow("SELECT COALESCE(MAX(seq),0) FROM snaps WHERE project_id=? AND stack='redo'", projectID).Scan(&maxSeq)
-	s.db.Exec("INSERT INTO snaps(project_id,stack,seq,json) VALUES(?,'redo',?,?)", projectID, maxSeq+1, string(cb))
-	s.db.Exec("DELETE FROM snaps WHERE project_id=? AND stack='undo' AND json=?", projectID, jsonStr)
 	snap, err := unmarshalSnapshot(jsonStr)
 	if err != nil {
 		return fmt.Errorf("unmarshal undo snap: %w", err)
 	}
-	return s.restoreProject(projectID, snap)
+	// 快照 undo 前的当前状态用于 redo（在开事务前读取，语义为"undo 前状态"）
+	current, err := s.snapshotProject(projectID)
+	if err != nil {
+		return fmt.Errorf("snapshot current: %w", err)
+	}
+	cb, err := json.Marshal(current)
+	if err != nil {
+		return fmt.Errorf("marshal redo snap: %w", err)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var maxSeq int
+	if err := tx.QueryRow("SELECT COALESCE(MAX(seq),0) FROM snaps WHERE project_id=? AND stack='redo'", projectID).Scan(&maxSeq); err != nil {
+		return fmt.Errorf("query redo maxSeq: %w", err)
+	}
+	if _, err := tx.Exec("INSERT INTO snaps(project_id,stack,seq,json) VALUES(?,'redo',?,?)", projectID, maxSeq+1, string(cb)); err != nil {
+		return fmt.Errorf("insert redo snap: %w", err)
+	}
+	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=? AND stack='undo' AND json=?", projectID, jsonStr); err != nil {
+		return fmt.Errorf("delete undo snap: %w", err)
+	}
+	if err := s.restoreProjectTx(tx, projectID, snap); err != nil {
+		return fmt.Errorf("restore: %w", err)
+	}
+	return tx.Commit()
 }
 
 // ---- 标记点 (L-16) ----
@@ -958,27 +1066,58 @@ func (s *Store) snapshotProject(projectID int64) (SnapshotData, error) {
 	return SnapshotData{Clips: clips, Keyframes: kfs}, nil
 }
 
-// restoreProject 恢复项目的完整状态（片段+关键帧）(H-2)。
-func (s *Store) restoreProject(projectID int64, data SnapshotData) error {
-	if err := s.ReplaceClips(projectID, data.Clips); err != nil {
+// restoreProjectTx 恢复项目的完整状态（片段+关键帧），使用外部传入的 tx (T2)。
+// 所有 DELETE/INSERT 均检查 error，保证事务内失败时整体回滚。
+func (s *Store) restoreProjectTx(tx *sql.Tx, projectID int64, data SnapshotData) error {
+	if err := s.ReplaceClipsTx(tx, projectID, data.Clips); err != nil {
 		return err
 	}
 	// 恢复关键帧：先删除所有现有关键帧，再插入快照中的
-	// ReplaceClips 已处理被移除片段的级联删除，这里处理存活片段的关键帧恢复
-	s.db.Exec("DELETE FROM keyframes WHERE clip_id IN (SELECT id FROM clips WHERE project_id=?)", projectID)
+	// ReplaceClipsTx 已处理被移除片段的级联删除，这里处理存活片段的关键帧恢复
+	if _, err := tx.Exec("DELETE FROM keyframes WHERE clip_id IN (SELECT id FROM clips WHERE project_id=?)", projectID); err != nil {
+		return fmt.Errorf("delete keyframes: %w", err)
+	}
 	// 获取当前所有片段 ID（用于过滤已不存在的片段）
-	currentClips, _ := s.ListClips(projectID)
-	clipExists := make(map[int64]bool, len(currentClips))
-	for _, c := range currentClips {
-		clipExists[c.ID] = true
+	rows, err := tx.Query("SELECT id FROM clips WHERE project_id=?", projectID)
+	if err != nil {
+		return fmt.Errorf("query clip ids: %w", err)
+	}
+	clipExists := map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		clipExists[id] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
 	}
 	for _, kf := range data.Keyframes {
 		if clipExists[kf.ClipID] {
-			s.db.Exec("INSERT INTO keyframes(clip_id,property,time_sec,value,easing) VALUES(?,?,?,?,?)",
-				kf.ClipID, kf.Property, kf.TimeSec, kf.Value, kf.Easing)
+			if _, err := tx.Exec("INSERT INTO keyframes(clip_id,property,time_sec,value,easing) VALUES(?,?,?,?,?)",
+				kf.ClipID, kf.Property, kf.TimeSec, kf.Value, kf.Easing); err != nil {
+				return fmt.Errorf("insert keyframe: %w", err)
+			}
 		}
 	}
 	return nil
+}
+
+// restoreProject 恢复项目的完整状态（片段+关键帧）(H-2)。
+// 内部开启事务并委托给 restoreProjectTx (T2)。
+func (s *Store) restoreProject(projectID int64, data SnapshotData) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := s.restoreProjectTx(tx, projectID, data); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // unmarshalSnapshot 从 JSON 解析快照，兼容旧格式（裸 []ClipInput）和新格式（SnapshotData）(H-2)。
@@ -995,6 +1134,8 @@ func unmarshalSnapshot(jsonStr string) (SnapshotData, error) {
 	return SnapshotData{Clips: inputs}, nil
 }
 
+// Redo 事务化：读当前快照→插入 undo→删除 redo→restoreProject 全部在同一事务内 (T2)。
+// 任意一步出错则 tx.Rollback()，保证 redo 栈与项目数据一致。
 func (s *Store) Redo(projectID int64) error {
 	var jsonStr string
 	err := s.db.QueryRow("SELECT json FROM snaps WHERE project_id=? AND stack='redo' ORDER BY seq DESC LIMIT 1", projectID).Scan(&jsonStr)
@@ -1004,13 +1145,36 @@ func (s *Store) Redo(projectID int64) error {
 	if err != nil {
 		return err
 	}
-	current, _ := s.snapshotProject(projectID)
-	cb, _ := json.Marshal(current)
-	s.db.Exec("INSERT INTO snaps(project_id,stack,seq,json) SELECT ?,?,COALESCE(MAX(seq),0)+1,? FROM snaps WHERE project_id=? AND stack='undo'", projectID, "undo", string(cb), projectID)
-	s.db.Exec("DELETE FROM snaps WHERE project_id=? AND stack='redo' AND json=?", projectID, jsonStr)
 	snap, err := unmarshalSnapshot(jsonStr)
 	if err != nil {
 		return fmt.Errorf("unmarshal redo snap: %w", err)
 	}
-	return s.restoreProject(projectID, snap)
+	// 快照 redo 前的当前状态用于 undo（在开事务前读取，语义为"redo 前状态"）
+	current, err := s.snapshotProject(projectID)
+	if err != nil {
+		return fmt.Errorf("snapshot current: %w", err)
+	}
+	cb, err := json.Marshal(current)
+	if err != nil {
+		return fmt.Errorf("marshal undo snap: %w", err)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var maxSeq int
+	if err := tx.QueryRow("SELECT COALESCE(MAX(seq),0) FROM snaps WHERE project_id=? AND stack='undo'", projectID).Scan(&maxSeq); err != nil {
+		return fmt.Errorf("query undo maxSeq: %w", err)
+	}
+	if _, err := tx.Exec("INSERT INTO snaps(project_id,stack,seq,json) VALUES(?,'undo',?,?)", projectID, maxSeq+1, string(cb)); err != nil {
+		return fmt.Errorf("insert undo snap: %w", err)
+	}
+	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=? AND stack='redo' AND json=?", projectID, jsonStr); err != nil {
+		return fmt.Errorf("delete redo snap: %w", err)
+	}
+	if err := s.restoreProjectTx(tx, projectID, snap); err != nil {
+		return fmt.Errorf("restore: %w", err)
+	}
+	return tx.Commit()
 }
