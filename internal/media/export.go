@@ -116,6 +116,10 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 			if speed != 1.0 {
 				fmt.Fprintf(&fc, ",setpts=PTS/%s", trimNum(speed))
 			}
+			// 倒放：模糊背景也需 reverse，与前景保持一致 (L-15 H-3 修复)
+			if c.Reverse {
+				fc.WriteString(",reverse")
+			}
 			fmt.Fprintf(&fc, ",scale=%d:%d,boxblur=20:1[bg%d];", o.OutW, o.OutH, i)
 		} else {
 			fmt.Fprintf(&fc, "color=c=black:s=%dx%d:r=%d:d=%s[bg%d];", o.OutW, o.OutH, o.Fps, trimNum(dur0), i)

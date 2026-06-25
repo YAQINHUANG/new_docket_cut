@@ -445,7 +445,7 @@ func TestMarkersCRUD(t *testing.T) {
 	}
 
 	// 删除第一个标记点
-	if err := s.DeleteMarker(m1.ID); err != nil {
+	if err := s.DeleteMarker(m1.ID, p.ID); err != nil {
 		t.Fatalf("delete marker: %v", err)
 	}
 	list, _ = s.ListMarkers(p.ID)

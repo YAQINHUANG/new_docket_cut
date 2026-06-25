@@ -784,9 +784,9 @@ func (s *Store) AddMarker(projectID int64, pos float64, label, color string) (*M
 	return &Marker{ID: id, ProjectID: projectID, PositionSec: pos, Label: label, Color: color}, nil
 }
 
-// DeleteMarker 删除指定标记点。
-func (s *Store) DeleteMarker(id int64) error {
-	_, err := s.db.Exec("DELETE FROM markers WHERE id=?", id)
+// DeleteMarker 删除指定标记点（需校验 projectID 防止越权删除其他项目的标记）。
+func (s *Store) DeleteMarker(id, projectID int64) error {
+	_, err := s.db.Exec("DELETE FROM markers WHERE id=? AND project_id=?", id, projectID)
 	return err
 }
 

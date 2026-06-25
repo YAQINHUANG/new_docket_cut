@@ -1851,7 +1851,7 @@ func (s *server) freezeHandler(c *gin.Context) {
 		if body.Frame <= clip.In || body.Frame >= clip.Out {
 			return nil, errors.New("frame must be within the clip range")
 		}
-		// 左半部分：[In, frame)
+		// 左半部分：[In, frame]
 		left := clip
 		left.Out = body.Frame
 		// 定格片段：单帧 [frame, frame+1)，继承全部属性，ID=0 表示新片段
@@ -1859,14 +1859,19 @@ func (s *server) freezeHandler(c *gin.Context) {
 		freeze.ID = 0
 		freeze.In = body.Frame
 		freeze.Out = body.Frame + 1
-		// 右半部分：[frame, Out)
-		right := clip
-		right.ID = 0
-		right.In = body.Frame
-		right.Out = clip.Out
+		// 右半部分：[frame+1, Out)，避免与定格片段帧重叠 (M-2 修复)
+		// 若 frame+1 >= Out 则右半部分为空，跳过
+		var newClips []timeline.TClip
+		if body.Frame+1 < clip.Out {
+			right := clip
+			right.ID = 0
+			right.In = body.Frame + 1
+			right.Out = clip.Out
+			newClips = []timeline.TClip{left, freeze, right}
+		} else {
+			newClips = []timeline.TClip{left, freeze}
+		}
 		out := slices.Clone(tcs)
-		// 用 left, freeze, right 替换原片段
-		newClips := []timeline.TClip{left, freeze, right}
 		out = append(out[:idx], append(newClips, out[idx+1:]...)...)
 		return out, nil
 	})
@@ -1954,8 +1959,9 @@ func (s *server) addMarkerHandler(c *gin.Context) {
 
 // deleteMarkerHandler 删除标记点 (L-16)。
 func (s *server) deleteMarkerHandler(c *gin.Context) {
+	pid := pathID(c)
 	mid := pathIDFromParam(c, "mid")
-	if err := s.d.Store.DeleteMarker(mid); err != nil {
+	if err := s.d.Store.DeleteMarker(mid, pid); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}

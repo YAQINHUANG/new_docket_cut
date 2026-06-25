@@ -573,6 +573,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const handleFreeze = useCallback(async () => {
     if (!currentClip) return;
     const clipId = currentClip.id;
+    await flushTransform(); // 先保存未提交的变换，避免被结构编辑覆盖
     try {
       const res = await freezeClip(projectId, clipId, currentSrcFrame);
       if (res?.clips) setClips(res.clips);
@@ -582,27 +583,29 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     setTimeout(() => setLastAction(""), 2000);
     refresh();
-  }, [currentClip, projectId, currentSrcFrame]);
+  }, [currentClip, projectId, currentSrcFrame, flushTransform, refresh]);
 
   // ---- 反向播放切换(P1 第三批) ----
   const handleReverseToggle = useCallback(async () => {
     if (!currentClip) return;
     const clipId = currentClip.id;
     const newReverse = !reverse;
+    await flushTransform(); // 先保存未提交的变换，避免被结构编辑覆盖
     setReverseState(newReverse);
     // 乐观更新本地 clips
     setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, reverse: newReverse } : c));
     try {
       const res = await apiSetReverse(projectId, clipId, newReverse);
       if (res?.clips) setClips(res.clips);
-      setCanUndo(true);
+      setCanUndo(true); setCanRedo(false);
       setLastAction(newReverse ? "已开启反向" : "已关闭反向");
     } catch (e) {
-      setReverseState(!newReverse); // 回滚
+      setReverseState(!newReverse); // 回滚按钮状态
+      setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, reverse: !newReverse } : c)); // 回滚 clips
       setLastAction("反向切换失败: " + (e instanceof Error ? e.message : ""));
     }
     setTimeout(() => setLastAction(""), 2000);
-  }, [currentClip, projectId, reverse]);
+  }, [currentClip, projectId, reverse, flushTransform]);
 
   // ---- 添加标记点(P1 第三批) ----
   const handleAddMarker = useCallback(async (sec: number) => {

@@ -108,7 +108,7 @@ export const setReverse = (pid: number, cid: number, reverse: boolean) =>
 export const listMarkers = (pid: number) =>
   fetch(`/api/projects/${pid}/markers`).then(j<{ markers: Marker[] }>).then((r) => r.markers ?? []);
 export const addMarker = (pid: number, position_sec: number, label: string, color: string) =>
-  post(`/api/projects/${pid}/markers`, { position_sec, label, color }).then(j<{ marker: Marker }>).then((r) => r.marker);
+  post(`/api/projects/${pid}/markers`, { position_sec, label, color }).then(j<Marker>);
 export const deleteMarker = (pid: number, mid: number) =>
   fetch(`/api/projects/${pid}/markers/${mid}`, { method: "DELETE" }).then(j<{ ok: boolean }>);
 

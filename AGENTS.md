@@ -12,6 +12,7 @@
 - V7 (2026-06-25): 导出优先使用 clip.FrameFPS 换算帧号(relink 安全)；提取 `clipEffectiveFPS` 纯函数+测试覆盖；前端 `timelineMath` 新增 `fpsOfClip` 优先使用 `clip.frame_fps` 与后端对齐；修复需求文档术语不一致(帧权威→时间权威/项目帧→源帧率/项目帧率→源帧率)；审核修复 MigrateFrameFPS NULL 防护+事务化、Clip 类型补全 frame_fps、replaceHandler nil 检查、skipNextDebounce 边缘场景防护。
 - V8 (2026-06-25): P1 第一批功能实现：clips 表扩展 speed/volume/muted 字段；L-01 调速持久化(PreviewPlayer speed 改 props+API+导出 setpts/atempo 链式)；L-03 音量/静音(ParamPanel 滑块+静音按钮+防抖持久化)；L-13 批量删除(多选模式+蓝色高亮+batch-delete API+残组自动解散)；审核修复静音竞态/undo-redo 同步/音量防抖覆盖/nzf 防御。
 - V9 (2026-06-25): P1 第二批功能实现：clips 表扩展 brightness/contrast/saturation/temperature/tint/fade_in_sec/fade_out_sec 字段；L-02 色彩调色(eq+colorbalance 导出+CSS filter 预览+ParamPanel 滑块)；L-10 音频淡入淡出(afade 导出+ParamPanel 输入)；L-09 模糊背景填充(fit_mode=blur+boxblur 导出+模糊 video 层预览)；审核修复 transformHandler 解析色彩/淡入淡出字段+范围校验+contrast/saturation 零值合法。
+- V10 (2026-06-25): P1 第三批功能实现：clips 表扩展 reverse 字段+新增 markers 表(id/project_id/position_sec/label/color/created_at)；L-14 定格(freezeHandler 拆分+插入单帧片段+ClipToolbar ❄按钮)；L-15 倒放(reverse 字段+reverseHandler+导出 reverse/areverse 滤镜+ParamPanel 开关)；L-16 标记点(独立表+CRUD API+Timeline canvas 渲染+长按添加/删除)；审核修复 listMarkers 信封解析/DeleteMarker project_id 鉴权/freezeHandler 帧重叠(right.In=frame+1)/blur 背景reverse/handleFreeze+handleReverseToggle flushTransform/handleReverseToggle 乐观回滚+setCanRedo。
 
 ## 概述
 Go (Gin) + React (Vite/TS) 视频编辑器，SQLite 存储，FFmpeg 媒体处理，Docker 部署。
@@ -46,10 +47,11 @@ ParamPanel + PreviewPlayer（代理视频预览 + playInline + seek + 手势 + 0
 分辨率档位 480p/720p/1080p/2k/4K，**按输出比例计算具体宽高**；粘贴属性剪贴板；素材库显示分辨率/帧数。
 P1 第一批：调速持久化(0.5/1/2/4x + 导出 setpts/atempo)、每段音量/静音(滑块+静音按钮+导出 volume/anullsrc)、批量删除(多选模式+残组自动解散)。
 P1 第二批：色彩调色(亮度/对比度/饱和度/色温/色调 eq+colorbalance 导出+CSS filter 预览)、音频淡入淡出(afade 导出)、模糊背景填充(fit_mode=blur boxblur 导出+模糊 video 层预览)。
+P1 第三批：定格帧(freezeHandler 拆分插入单帧片段+ClipToolbar ❄按钮)、倒放(reverse 字段+导出 reverse/areverse 滤镜+ParamPanel 开关)、标记点(独立 markers 表+CRUD+Timeline canvas 渲染+长按添加/删除)。
 
 ## 组件位置
 - Go 后端：`internal/api/api.go`（路由+handlers）、`internal/store/store.go`（DB CRUD）、`internal/timeline/ops.go`（段编辑纯函数）、`internal/timeline/group.go`（分组纯函数）、`internal/timeline/frame.go`（帧↔秒换算）、`internal/media/export.go`（导出 filter_complex）、`internal/media/probe.go`（FFprobe）
-- 前端：`web/src/EditorPage.tsx`（主编排）、`web/src/PreviewPlayer.tsx`（预览+手势+调速）、`web/src/Timeline.tsx`（canvas 时间线）、`web/src/ExportPage.tsx`（导出参数）、`web/src/exportDims.ts`（分辨率档位→宽高，与后端一致）、`web/src/GroupToolbar.tsx`、`web/src/ParamPanel.tsx`、`web/src/SourceLibrary.tsx`、`web/src/timelineMath.ts`、`web/src/api.ts`
+- 前端：`web/src/EditorPage.tsx`（主编排）、`web/src/PreviewPlayer.tsx`（预览+手势+调速）、`web/src/Timeline.tsx`（canvas 时间线+标记点渲染）、`web/src/ExportPage.tsx`（导出参数）、`web/src/exportDims.ts`（分辨率档位→宽高，与后端一致）、`web/src/GroupToolbar.tsx`、`web/src/ParamPanel.tsx`、`web/src/SourceLibrary.tsx`、`web/src/timelineMath.ts`、`web/src/api.ts`、`web/src/ClipToolbar.tsx`（片段工具栏+定格按钮）、`web/src/transform.ts`（色彩滤镜 CSS 生成）
 
 ## Bug 修复记录（原「已知待修复」清单）
 - **Bug 1 ✅** 调速播放帧推进间隔不随 speed 变化 → `PreviewPlayer` 播放循环 useEffect 依赖加入 `speed`、直接用 `speed` 计算间隔。
