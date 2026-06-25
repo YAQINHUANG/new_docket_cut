@@ -553,6 +553,8 @@ func (s *server) export(c *gin.Context) {
 			TX:      cl.TX, TY: cl.TY, Scale: cl.Scale, Rotation: cl.Rotation,
 			FitMode: cl.FitMode, FlipH: cl.FlipH, FlipV: cl.FlipV, HasAudio: hasAudio,
 			Speed: cl.Speed, Volume: cl.Volume, Muted: cl.Muted,
+			Brightness: cl.Brightness, Contrast: cl.Contrast, Saturation: cl.Saturation, Temperature: cl.Temperature, Tint: cl.Tint,
+			FadeInSec: cl.FadeInSec, FadeOutSec: cl.FadeOutSec,
 		})
 	}
 	probeCancel()

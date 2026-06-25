@@ -20,6 +20,15 @@ type ExportClipV2 struct {
 	Speed         float64
 	Volume        float64
 	Muted         bool
+	// 色彩调色 (L-02)
+	Brightness  float64
+	Contrast    float64
+	Saturation  float64
+	Temperature float64
+	Tint        float64
+	// 音频淡入淡出 (L-10)
+	FadeInSec  float64
+	FadeOutSec float64
 }
 
 // ExportOpts 是导出输出参数。
@@ -98,9 +107,18 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		speed := nz(c.Speed, 1.0)
 		rawDur := c.OutSec - c.InSec
 		dur0 := rawDur / speed // 调速后实际时长
-		// 黑底必须限定时长(d=)，否则 color 是无限源 → overlay 永不 EOF → concat 无限缓冲撑爆内存
-		fmt.Fprintf(&fc, "color=c=black:s=%dx%d:r=%d:d=%s[bg%d];", o.OutW, o.OutH, o.Fps, trimNum(dur0), i)
-		// 视频链：trim → setpts(归零) → setpts(调速) → fps → flip → scale → rotate
+		// 背景：blur 模式用源视频模糊版，否则用黑底
+		if c.FitMode == "blur" {
+			// 模糊背景：源视频缩放到输出尺寸 + boxblur（也需调速）
+			fmt.Fprintf(&fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS", i, trimNum(c.InSec), trimNum(c.OutSec))
+			if speed != 1.0 {
+				fmt.Fprintf(&fc, ",setpts=PTS/%s", trimNum(speed))
+			}
+			fmt.Fprintf(&fc, ",scale=%d:%d,boxblur=20:1[bg%d];", o.OutW, o.OutH, i)
+		} else {
+			fmt.Fprintf(&fc, "color=c=black:s=%dx%d:r=%d:d=%s[bg%d];", o.OutW, o.OutH, o.Fps, trimNum(dur0), i)
+		}
+		// 视频链：trim → setpts(归零) → setpts(调速) → fps → flip → scale → eq(色彩) → rotate
 		fmt.Fprintf(&fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS", i, trimNum(c.InSec), trimNum(c.OutSec))
 		if speed != 1.0 {
 			fmt.Fprintf(&fc, ",setpts=PTS/%s", trimNum(speed))
@@ -113,6 +131,21 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 			fc.WriteString(",vflip")
 		}
 		fmt.Fprintf(&fc, ",scale=%d:%d", sw, sh)
+		// 色彩调色 eq 滤镜 (L-02)
+		brightness := nz(c.Brightness, 0)
+		contrast := nz(c.Contrast, 1.0)
+		saturation := nz(c.Saturation, 1.0)
+		if brightness != 0 || contrast != 1.0 || saturation != 1.0 {
+			fmt.Fprintf(&fc, ",eq=brightness=%s:contrast=%s:saturation=%s",
+				trimNum(brightness), trimNum(contrast), trimNum(saturation))
+		}
+		// 色温/色调用 colorbalance 近似 (L-02)
+		temp := nz(c.Temperature, 0)
+		tint := nz(c.Tint, 0)
+		if temp != 0 || tint != 0 {
+			fmt.Fprintf(&fc, ",colorbalance=rs=%s:bs=%s:gs=%s",
+				trimNum(temp*0.3), trimNum(-temp*0.3), trimNum(tint*0.3))
+		}
 		switch int(c.Rotation) % 360 {
 		case 90:
 			fc.WriteString(",transpose=1")
@@ -152,7 +185,20 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 				fmt.Fprintf(&fc, ",volume=%s", trimNum(vol))
 			}
 			fc.WriteString(",aresample=async=1")
-			fmt.Fprintf(&fc, "[a%d];", i)
+		// 音频淡入淡出 (L-10)
+		fadeIn := nz(c.FadeInSec, 0)
+		fadeOut := nz(c.FadeOutSec, 0)
+		if fadeIn > 0 {
+			fmt.Fprintf(&fc, ",afade=t=in:st=0:d=%s", trimNum(fadeIn))
+		}
+		if fadeOut > 0 {
+			fadeOutStart := dur0 - fadeOut
+			if fadeOutStart < 0 {
+				fadeOutStart = 0
+			}
+			fmt.Fprintf(&fc, ",afade=t=out:st=%s:d=%s", trimNum(fadeOutStart), trimNum(fadeOut))
+		}
+		fmt.Fprintf(&fc, "[a%d];", i)
 		} else {
 			fmt.Fprintf(&fc, "anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=%s[a%d];", trimNum(dur0), i)
 		}
@@ -170,7 +216,7 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 	return args
 }
 
-// fitScaleGo 计算 contain/cover 的基础缩放系数（与 timeline.FitScale 同义）。
+// fitScaleGo 计算 contain/cover/blur 的基础缩放系数（blur 与 contain 相同：前景 contain 缩放，背景用模糊覆盖）。
 func fitScaleGo(srcW, srcH, outW, outH int, mode string) float64 {
 	if srcW <= 0 || srcH <= 0 {
 		return 1
@@ -183,6 +229,7 @@ func fitScaleGo(srcW, srcH, outW, outH int, mode string) float64 {
 		}
 		return sy
 	}
+	// contain 和 blur 都用 contain 缩放（blur 的背景另外处理）
 	if sx < sy {
 		return sx
 	}
