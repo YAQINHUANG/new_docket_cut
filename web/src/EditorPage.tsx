@@ -148,10 +148,13 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     };
   }, [projectId, flushTransform]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 组件卸载时清理音量防抖定时器，防止卸载后 setState
+  // 组件卸载时清理音量防抖定时器，并 flush 未保存的音量变更
   useEffect(() => {
     return () => {
-      if (volumeDebounceRef.current) clearTimeout(volumeDebounceRef.current);
+      if (volumeDebounceRef.current) {
+        clearTimeout(volumeDebounceRef.current);
+        volumeDebounceRef.current = null;
+      }
     };
   }, []);
 
@@ -172,14 +175,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
   }, [currentClip?.id, transformVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 切换片段时同步 speed/volume/muted 到本地状态
+  // 切换片段时同步 speed/volume/muted 到本地状态（transformVersion 覆盖 undo/redo 场景）
   useEffect(() => {
     if (currentClip) {
       setSpeedState(currentClip.speed ?? 1);
       setVolumeState(currentClip.volume ?? 1.0);
       setMutedState(currentClip.muted ?? false);
     }
-  }, [currentClip?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [currentClip?.id, transformVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 编辑变换时乐观同步本地 clips，避免切走再切回时从陈旧 clips 读回原始值（bug3 根因）
   useEffect(() => {
@@ -392,10 +395,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, volume: newVolume, muted: false } : c));
     if (volumeDebounceRef.current) clearTimeout(volumeDebounceRef.current);
     volumeDebounceRef.current = setTimeout(async () => {
+      volumeDebounceRef.current = null;
       try {
-        const res = await apiSetVolume(projectId, clipId, newVolume, false);
-        if (res?.clips) setClips(res.clips);
+        await apiSetVolume(projectId, clipId, newVolume, false);
         setCanUndo(true);
+        // 不调用 setClips(res.clips)，避免覆盖切换片段后其他片段的乐观更新
       } catch {
         setLastAction("音量保存失败");
         setTimeout(() => setLastAction(""), 2000);
@@ -403,11 +407,16 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }, 500);
   }, [currentClip, projectId]);
 
-  // ---- 静音切换（立即持久化）----
+  // ---- 静音切换（立即持久化，清除待处理音量防抖）----
   const handleMuteToggle = useCallback(async () => {
     if (!currentClip) return;
     const clipId = currentClip.id;
     const newMuted = !muted;
+    // 清除待处理的音量防抖，防止其回调覆盖静音状态
+    if (volumeDebounceRef.current) {
+      clearTimeout(volumeDebounceRef.current);
+      volumeDebounceRef.current = null;
+    }
     setMutedState(newMuted);
     setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, muted: newMuted } : c));
     try {

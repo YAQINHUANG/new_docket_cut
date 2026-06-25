@@ -185,9 +185,9 @@ func (s *Store) ensureColumn(table, col, decl string) {
 	s.db.Exec("ALTER TABLE " + table + " ADD COLUMN " + col + " " + decl)
 }
 
-// nzf 零值回退默认值（用于 float64 字段，如 speed/volume 历史片段未设置时回退）
+// nzf 零值或负值回退默认值（用于 float64 字段，如 speed/volume 历史片段未设置时回退）
 func nzf(v, def float64) float64 {
-	if v == 0 {
+	if v <= 0 {
 		return def
 	}
 	return v

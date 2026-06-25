@@ -1669,19 +1669,46 @@ func (s *server) batchDeleteClips(c *gin.Context) {
 	for _, id := range body.IDs {
 		delSet[id] = true
 	}
-	// 过滤掉待删除的片段
-	inputs := make([]store.ClipInput, 0, len(clips))
+	// 先收集 surviving clips，再检测残组
+	var surviving []store.Clip
 	deleted := 0
 	for _, cl := range clips {
 		if delSet[cl.ID] {
 			deleted++
 			continue
 		}
-		inputs = append(inputs, clipsToInputs([]store.Clip{cl})[0])
+		surviving = append(surviving, cl)
 	}
 	if deleted == 0 {
 		c.JSON(400, gin.H{"error": "no matching clips found"})
 		return
+	}
+	// 检测残组：如果某 group_id 的成员被部分删除，剩余成员不再连续 → 清零 group_id
+	affectedGroups := make(map[int64]int) // group_id → 剩余成员数
+	for _, cl := range surviving {
+		if cl.GroupID != 0 {
+			affectedGroups[cl.GroupID]++
+		}
+	}
+	// 收集被删除片段的 group_id
+	deletedGroupIDs := make(map[int64]bool)
+	for _, cl := range clips {
+		if delSet[cl.ID] && cl.GroupID != 0 {
+			deletedGroupIDs[cl.GroupID] = true
+		}
+	}
+	// 如果被删除片段属于某组，且该组剩余成员 <= 1，清零剩余成员的 group_id
+	groupsToDissolve := make(map[int64]bool)
+	for gid := range deletedGroupIDs {
+		if affectedGroups[gid] <= 1 {
+			groupsToDissolve[gid] = true
+		}
+	}
+	inputs := clipsToInputs(surviving)
+	for i := range inputs {
+		if groupsToDissolve[inputs[i].GroupID] {
+			inputs[i].GroupID = 0
+		}
 	}
 	if err := s.d.Store.PushHistory(pid); err != nil {
 		c.JSON(500, gin.H{"error": err.Error()})
