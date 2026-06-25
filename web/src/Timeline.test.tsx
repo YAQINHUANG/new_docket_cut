@@ -27,7 +27,7 @@ const sources = [
 describe("Timeline", () => {
   it("renders canvas (秒基准)", () => {
     const { container } = render(
-      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} onSeek={() => {}} />,
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
     );
     expect(container.querySelector("canvas")).toBeTruthy();
   });
@@ -35,7 +35,7 @@ describe("Timeline", () => {
   it("single-finger drag triggers onScroll(秒)", () => {
     const onScroll = vi.fn();
     const { container } = render(
-      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} onSeek={() => {}} onScroll={onScroll} />,
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} onScroll={onScroll} />,
     );
     const canvas = container.querySelector("canvas")!;
     canvas.setPointerCapture = vi.fn();
@@ -49,7 +49,7 @@ describe("Timeline", () => {
     const onScroll = vi.fn();
     // pxPerSecond=400 → 中线偏移≈0.49s；scrollSec=1 → 中线≈1.49s 落在 clip1(源 fps25)
     const { getByText } = render(
-      <Timeline clips={clips} sources={sources} pxPerSecond={400} scrollSec={1} projectId={1} onSeek={() => {}} onScroll={onScroll} />,
+      <Timeline clips={clips} sources={sources} pxPerSecond={400} scrollSec={1} projectId={1} onScroll={onScroll} />,
     );
     fireEvent.click(getByText(/帧 ▶/)); // 默认 1 帧 → +1/25 秒
     expect(onScroll.mock.calls[0][0]).toBeCloseTo(1 + 1 / 25);
@@ -60,7 +60,7 @@ describe("Timeline", () => {
   it("two-finger pinch triggers onZoom(px/秒)", () => {
     const onZoom = vi.fn();
     const { container } = render(
-      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} onSeek={() => {}} onZoom={onZoom} />,
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} onZoom={onZoom} />,
     );
     const canvas = container.querySelector("canvas")!;
     canvas.setPointerCapture = vi.fn();
@@ -83,7 +83,7 @@ describe("Timeline", () => {
         pxPerSecond={40}
         scrollSec={0}
         projectId={1}
-        onSeek={() => {}}
+       
         onScroll={onScroll}
         multiSelectMode={true}
         selectedClipIds={new Set<number>()}
@@ -108,7 +108,7 @@ describe("Timeline", () => {
         pxPerSecond={40}
         scrollSec={0}
         projectId={1}
-        onSeek={() => {}}
+       
         multiSelectMode={true}
         selectedClipIds={new Set<number>()}
         onClipClick={onClipClick}

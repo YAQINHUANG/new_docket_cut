@@ -9,7 +9,10 @@ export function interpolateKeyframes(kfs: Keyframe[], property: string, t: numbe
   if (t >= filtered[filtered.length - 1].time_sec) return filtered[filtered.length - 1].value;
   for (let i = 0; i < filtered.length - 1; i++) {
     if (t >= filtered[i].time_sec && t < filtered[i + 1].time_sec) {
-      let p = (t - filtered[i].time_sec) / (filtered[i + 1].time_sec - filtered[i].time_sec);
+      // 除零防护：两个关键帧 time_sec 相同时返回前一个值，避免 NaN (H4)
+      const dt = filtered[i + 1].time_sec - filtered[i].time_sec;
+      if (dt <= 0) { return filtered[i].value; }
+      let p = (t - filtered[i].time_sec) / dt;
       switch (filtered[i].easing) {
         case "ease_in": p = p * p; break;
         case "ease_out": p = 1 - (1 - p) * (1 - p); break;

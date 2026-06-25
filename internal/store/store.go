@@ -862,11 +862,23 @@ func (s *Store) PushHistory(projectID int64) error {
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback()
+	if err := s.PushHistoryTx(tx, projectID, b); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// PushHistoryTx 把已序列化的快照写入 snaps 表，使用外部 tx，不自行提交 (H-2)。
+// snapJSON 由调用方在事务外读取并序列化，避免 MaxOpenConns=1 时 snapshotProject
+// 通过 s.db 查询与活动 tx 抢占唯一连接导致死锁。
+// 调用方负责 Begin/Commit/Rollback，使 PushHistoryAndReplaceTx 可把快照写入与
+// 片段替换放在同一事务内原子完成。
+func (s *Store) PushHistoryTx(tx *sql.Tx, projectID int64, snapJSON []byte) error {
 	var maxSeq int
 	if err := tx.QueryRow("SELECT COALESCE(MAX(seq),0) FROM snaps WHERE project_id=? AND stack='undo'", projectID).Scan(&maxSeq); err != nil {
 		return fmt.Errorf("query maxSeq: %w", err)
 	}
-	if _, err := tx.Exec("INSERT INTO snaps(project_id,stack,seq,json) VALUES(?,'undo',?,?)", projectID, maxSeq+1, string(b)); err != nil {
+	if _, err := tx.Exec("INSERT INTO snaps(project_id,stack,seq,json) VALUES(?,'undo',?,?)", projectID, maxSeq+1, string(snapJSON)); err != nil {
 		return fmt.Errorf("insert snap: %w", err)
 	}
 	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=? AND stack='redo'", projectID); err != nil {
@@ -874,6 +886,32 @@ func (s *Store) PushHistory(projectID int64) error {
 	}
 	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=? AND stack='undo' AND seq <= ?", projectID, maxSeq-50+1); err != nil {
 		return fmt.Errorf("delete old undo: %w", err)
+	}
+	return nil
+}
+
+// PushHistoryAndReplaceTx 原子地推送历史快照并替换片段列表 (H-2)。
+// 快照读取在事务外完成，写入 snaps 与替换 clips 在同一事务内执行，
+// 任意一步失败则整体回滚，避免出现"快照已写入但片段未替换"或反之的不一致状态。
+func (s *Store) PushHistoryAndReplaceTx(projectID int64, clips []ClipInput) error {
+	snap, err := s.snapshotProject(projectID)
+	if err != nil {
+		return fmt.Errorf("snapshot: %w", err)
+	}
+	b, err := json.Marshal(snap)
+	if err != nil {
+		return fmt.Errorf("marshal snap: %w", err)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+	if err := s.PushHistoryTx(tx, projectID, b); err != nil {
+		return err
+	}
+	if err := s.ReplaceClipsTx(tx, projectID, clips); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

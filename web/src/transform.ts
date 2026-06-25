@@ -25,6 +25,7 @@ export function fitScale(
   outH: number,
   mode: string,
 ): number {
+  if (srcW <= 0 || srcH <= 0) return 1; // 防御除零(无效源尺寸)
   const sx = outW / srcW;
   const sy = outH / srcH;
   // "blur" 模式前景使用 contain 缩放（背景另铺模糊层），与 contain 一致

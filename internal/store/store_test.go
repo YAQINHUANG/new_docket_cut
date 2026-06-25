@@ -780,3 +780,41 @@ func TestDeleteProjectCascadeUserActions(t *testing.T) {
 		t.Fatalf("after project delete want 0 actions, got %d", len(list))
 	}
 }
+
+// TestPushHistoryAndReplaceTxRollback 验证 PushHistoryAndReplaceTx 的原子性：
+// 当 ReplaceClipsTx 失败时，PushHistoryTx 已写入的 snaps 记录也应回滚 (H-2)。
+// 通过让 ReplaceClipsTx INSERT 一个已被其他项目占用的 clip ID 触发 PRIMARY KEY 冲突。
+func TestPushHistoryAndReplaceTxRollback(t *testing.T) {
+	s := newTestStore(t)
+	p1, _ := s.CreateProject("P1")
+	p2, _ := s.CreateProject("P2")
+
+	// 在 p1 创建一个 clip，占用全局自增 ID = 1（AUTOINCREMENT 全局唯一）
+	s.AppendClip(p1.ID, 1, 0, 100)
+	// 在 p2 创建一个 clip，得到 ID = 2
+	s.AppendClip(p2.ID, 1, 0, 100)
+
+	// 验证 p2 当前 snaps 表无记录
+	var snapCountBefore int
+	s.db.QueryRow("SELECT COUNT(*) FROM snaps WHERE project_id=?", p2.ID).Scan(&snapCountBefore)
+	if snapCountBefore != 0 {
+		t.Fatalf("初始 snaps 应为 0, got %d", snapCountBefore)
+	}
+
+	// 调用 PushHistoryAndReplaceTx(p2, [{ID: 1, ...}])
+	// ReplaceClipsTx 在 INSERT 阶段会因 PRIMARY KEY 冲突失败（ID=1 已被 p1 占用）
+	inputs := []ClipInput{
+		{ID: 1, SourceID: 1, InFrame: 0, OutFrame: 100},
+	}
+	err := s.PushHistoryAndReplaceTx(p2.ID, inputs)
+	if err == nil {
+		t.Fatal("期望 ReplaceClips 失败返回错误, got nil")
+	}
+
+	// 验证 snaps 表仍无新记录（PushHistoryTx 已回滚）
+	var snapCountAfter int
+	s.db.QueryRow("SELECT COUNT(*) FROM snaps WHERE project_id=?", p2.ID).Scan(&snapCountAfter)
+	if snapCountAfter != 0 {
+		t.Fatalf("PushHistory 应已回滚, snaps 应为 0, got %d", snapCountAfter)
+	}
+}

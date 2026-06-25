@@ -22,7 +22,6 @@ import (
 	"videoeditor/internal/diskstat"
 	"videoeditor/internal/jobs"
 	"videoeditor/internal/media"
-	"videoeditor/internal/session"
 	"videoeditor/internal/store"
 	"videoeditor/internal/timeline"
 	"videoeditor/internal/wshub"
@@ -38,7 +37,15 @@ type Deps struct {
 	FPS           int
 	Jobs          *jobs.Queue
 	WS            *wshub.Hub
-	SessionLocker *session.Lock
+	SessionLocker SessionLocker
+}
+
+// SessionLocker 抽象会话锁接口，便于测试用 mock 替换 (H-1)。
+// 真实实现 *session.Lock 隐式满足该接口。
+type SessionLocker interface {
+	Acquire(projectID int64, token string) (bool, string)
+	Release(projectID int64, token string)
+	Refresh(projectID int64, token string)
 }
 
 type expState struct {
@@ -325,6 +332,7 @@ func (s *server) getProjectHandler(c *gin.Context) {
 
 func (s *server) importSource(c *gin.Context) {
 	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
 	var body struct{ Path string }
 	if err := c.BindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
@@ -502,6 +510,7 @@ func (s *server) listSources(c *gin.Context) {
 
 func (s *server) appendClip(c *gin.Context) {
 	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
 	var body struct {
 		SourceID int64 `json:"source_id"`
 	}
@@ -1002,6 +1011,7 @@ func (s *server) waveformHandler(c *gin.Context) {
 // uploadSourceHandler 接收手机端上传的视频文件，保存后走完整导入流水线 (L-19)。
 func (s *server) uploadSourceHandler(c *gin.Context) {
 	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
 	file, err := c.FormFile("file")
 	if err != nil {
 		c.JSON(400, gin.H{"error": "no file"})
@@ -1164,7 +1174,9 @@ func clipsToInputs(clips []store.Clip) []store.ClipInput {
 	return out
 }
 
-func (s *server) editWithHistory(pid int64, fn func([]timeline.TClip) ([]timeline.TClip, error)) ([]store.Clip, error) {
+func (s *server) editWithHistory(c *gin.Context, pid int64, fn func([]timeline.TClip) ([]timeline.TClip, error)) ([]store.Clip, error) {
+	// 入口处续期会话锁，防止长编辑操作期间 TTL 过期被他人抢占 (H-1)
+	s.refreshSessionLock(c, pid)
 	cs, err := s.d.Store.ListClips(pid)
 	if err != nil {
 		return nil, err
@@ -1174,13 +1186,22 @@ func (s *server) editWithHistory(pid int64, fn func([]timeline.TClip) ([]timelin
 	if err != nil {
 		return nil, err
 	}
-	if err := s.d.Store.PushHistory(pid); err != nil {
-		return nil, err
-	}
-	if err := s.d.Store.ReplaceClips(pid, toClipInputs(result)); err != nil {
+	// 事务化推送快照并替换片段，避免二者中间失败导致状态不一致 (M-3)
+	if err := s.d.Store.PushHistoryAndReplaceTx(pid, toClipInputs(result)); err != nil {
 		return nil, err
 	}
 	return s.d.Store.ListClips(pid)
+}
+
+// refreshSessionLock 从 cookie 取 token 续期会话锁，失败不阻塞主流程 (H-1)。
+// locker 未配置或 cookie 缺失时静默跳过。
+func (s *server) refreshSessionLock(c *gin.Context, pid int64) {
+	if s.d.SessionLocker == nil {
+		return
+	}
+	if cookie, err := c.Cookie(cookieName); err == nil && cookie != "" {
+		s.d.SessionLocker.Refresh(pid, cookie)
+	}
 }
 
 // logAction 记录用户编辑操作到 user_actions 表，失败不阻塞主操作 (L-07)。
@@ -1212,15 +1233,17 @@ func (s *server) splitHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.Split(tcs, body.ClipID, body.Offset)
 	})
-	// 获取原片段的 frame_fps 用于关键帧时间换算 (M-2)
+	// 获取原片段的 frame_fps 和 speed 用于关键帧时间换算 (M-2)
 	// 从 editWithHistory 返回的 clips 查找（左半保留原 ID），避免二次 ListClips 调用
 	var origFPS float64
+	var origSpeed float64
 	for _, cl := range clips {
 		if cl.ID == body.ClipID {
 			origFPS = float64(cl.FrameFPS)
+			origSpeed = cl.Speed
 			break
 		}
 	}
@@ -1229,11 +1252,17 @@ func (s *server) splitHandler(c *gin.Context) {
 		return
 	}
 	// 转移关键帧到右半片段 (M-2)
-	// 左半保留原 ID，关键帧 time_sec < splitTime 的留在左半
-	// 右半获得新 ID，关键帧 time_sec >= splitTime 的移到右半并调整时间
+	// 关键帧 time_sec 是时间线坐标（已除 speed），splitTimeSec 也需用时间线坐标。
+	// 左半保留原 ID，关键帧 time_sec < splitTimeSec 的留在左半（split 点本身归 right）
+	// 右半获得新 ID，关键帧 time_sec >= splitTimeSec 的移到右半并调整时间
 	// 片段已分割成功（事务已提交无法回滚），关键帧转移失败时记录错误并返回 500 (T3)
 	if origFPS > 0 {
-		splitTimeSec := float64(body.Offset) / origFPS
+		// speed≠1 时 body.Offset 是源帧号，需除以 fps*speed 得到时间线秒数 (与 freezeHandler 一致)
+		speed := origSpeed
+		if speed <= 0 {
+			speed = 1.0
+		}
+		splitTimeSec := float64(body.Offset) / float64(origFPS*speed)
 		// 找到右半片段的新 ID（原片段后面的那个）
 		for i, cl := range clips {
 			if cl.ID == body.ClipID && i+1 < len(clips) {
@@ -1271,7 +1300,7 @@ func (s *server) splitHandler(c *gin.Context) {
 func (s *server) deleteHandler(c *gin.Context) {
 	pid := pathID(c)
 	cid := pathIDFromParam(c, "cid")
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.Delete(tcs, cid)
 	})
 	if err != nil {
@@ -1293,7 +1322,7 @@ func (s *server) trimHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		idx := -1
 		for i, tc := range tcs {
 			if tc.ID == cid {
@@ -1388,7 +1417,7 @@ func (s *server) moveDirHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.MoveClipDir(tcs, cid, body.Dir)
 	})
 	if err != nil {
@@ -1402,7 +1431,7 @@ func (s *server) moveDirHandler(c *gin.Context) {
 func (s *server) mergeHandler(c *gin.Context) {
 	pid := pathID(c)
 	cid := pathIDFromParam(c, "cid")
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.MergeWithNext(tcs, cid)
 	})
 	if err != nil {
@@ -1416,7 +1445,7 @@ func (s *server) mergeHandler(c *gin.Context) {
 func (s *server) duplicateHandler(c *gin.Context) {
 	pid := pathID(c)
 	cid := pathIDFromParam(c, "cid")
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.Duplicate(tcs, cid)
 	})
 	if err != nil {
@@ -1489,13 +1518,14 @@ func (s *server) pasteHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "clip must have positive duration"})
 		return
 	}
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.InsertAfter(tcs, body.AfterClipID, timeline.TClip{SourceID: sid, In: body.InFrame, Out: outFrame, FrameFPS: clipFps})
 	})
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	s.logAction(pid, "paste", 0, mustJSON(map[string]any{"source_id": sid, "in_frame": body.InFrame, "out_frame": outFrame, "after_clip_id": body.AfterClipID}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1511,7 +1541,7 @@ func (s *server) groupNewHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		newID := s.d.Store.MaxGroupID(pid) + 1
 		return timeline.NewGroup(tcs, body.ClipID, newID)
 	})
@@ -1519,6 +1549,7 @@ func (s *server) groupNewHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	s.logAction(pid, "group_new", body.ClipID, mustJSON(map[string]any{"clip_id": body.ClipID}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1532,46 +1563,49 @@ func (s *server) groupJoinHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.JoinGroup(tcs, body.ClipID, body.GroupID)
 	})
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	s.logAction(pid, "group_join", body.ClipID, mustJSON(map[string]any{"group_id": body.GroupID}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
 func (s *server) groupLeaveHandler(c *gin.Context) {
 	pid := pathID(c)
 	cid := pathIDFromParam(c, "cid")
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.LeaveGroup(tcs, cid)
 	})
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	s.logAction(pid, "group_leave", cid, "")
 	c.JSON(200, gin.H{"clips": clips})
 }
 
 func (s *server) groupDeleteHandler(c *gin.Context) {
 	pid := pathID(c)
 	gid := pathIDFromParam(c, "gid")
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.DeleteGroup(tcs, gid)
 	})
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	s.logAction(pid, "group_delete", 0, mustJSON(map[string]any{"group_id": gid}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
 func (s *server) groupDuplicateHandler(c *gin.Context) {
 	pid := pathID(c)
 	gid := pathIDFromParam(c, "gid")
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		newID := s.d.Store.MaxGroupID(pid) + 1
 		return timeline.DuplicateGroup(tcs, gid, newID)
 	})
@@ -1579,6 +1613,7 @@ func (s *server) groupDuplicateHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	s.logAction(pid, "group_duplicate", 0, mustJSON(map[string]any{"group_id": gid}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1592,31 +1627,34 @@ func (s *server) groupMoveHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.MoveGroup(tcs, gid, body.Dir)
 	})
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	s.logAction(pid, "group_move", 0, mustJSON(map[string]any{"group_id": gid, "dir": body.Dir}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
 func (s *server) groupDissolveHandler(c *gin.Context) {
 	pid := pathID(c)
 	gid := pathIDFromParam(c, "gid")
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.Dissolve(tcs, gid)
 	})
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	s.logAction(pid, "group_dissolve", 0, mustJSON(map[string]any{"group_id": gid}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
 func (s *server) undoHandler(c *gin.Context) {
 	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
 	if err := s.d.Store.Undo(pid); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
@@ -1628,6 +1666,7 @@ func (s *server) undoHandler(c *gin.Context) {
 
 func (s *server) redoHandler(c *gin.Context) {
 	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
 	if err := s.d.Store.Redo(pid); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
@@ -1642,6 +1681,7 @@ func (s *server) redoHandler(c *gin.Context) {
 
 func (s *server) transformHandler(c *gin.Context) {
 	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
 	cid := pathIDFromParam(c, "cid")
 	var body struct {
 		TX       *float64 `json:"tx"`
@@ -1712,11 +1752,6 @@ func (s *server) transformHandler(c *gin.Context) {
 		return
 	}
 
-	if err := s.d.Store.PushHistory(pid); err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
-		return
-	}
-
 	manualChanged := body.Scale != nil || body.Rotation != nil || body.TX != nil || body.TY != nil
 	if body.TX != nil {
 		clips[idx].TX = *body.TX
@@ -1765,7 +1800,8 @@ func (s *server) transformHandler(c *gin.Context) {
 		clips[idx].FadeOutSec = *body.FadeOutSec
 	}
 
-	if err := s.d.Store.ReplaceClips(pid, clipsToInputs(clips)); err != nil {
+	// 推送历史快照 + 替换片段在事务内原子完成 (H-2)
+	if err := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); err != nil {
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
 	}
@@ -1776,6 +1812,7 @@ func (s *server) transformHandler(c *gin.Context) {
 
 func (s *server) aspectHandler(c *gin.Context) {
 	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
 	var body struct {
 		Ratio string `json:"ratio"`
 	}
@@ -1795,11 +1832,13 @@ func (s *server) aspectHandler(c *gin.Context) {
 		return
 	}
 	s.d.Store.SetAspectRatio(pid, body.Ratio)
+	s.logAction(pid, "aspect", 0, mustJSON(map[string]any{"ratio": body.Ratio}))
 	c.JSON(200, gin.H{"ok": true})
 }
 
 func (s *server) copyAttrsHandler(c *gin.Context) {
 	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
 	cid := pathIDFromParam(c, "cid")
 	var body struct {
 		TargetClipIDs []int64 `json:"target_clip_ids"`
@@ -1824,11 +1863,6 @@ func (s *server) copyAttrsHandler(c *gin.Context) {
 	}
 	if srcClip == nil {
 		c.JSON(400, gin.H{"error": "source clip not found"})
-		return
-	}
-
-	if err := s.d.Store.PushHistory(pid); err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -1863,16 +1897,19 @@ func (s *server) copyAttrsHandler(c *gin.Context) {
 		}
 	}
 
-	if err := s.d.Store.ReplaceClips(pid, clipsToInputs(clips)); err != nil {
+	// 推送历史快照 + 替换片段在事务内原子完成 (H-2)
+	if err := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); err != nil {
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
 	}
 	result, _ := s.d.Store.ListClips(pid)
+	s.logAction(pid, "copy_attrs", cid, mustJSON(map[string]any{"target_ids": body.TargetClipIDs}))
 	c.JSON(200, gin.H{"clips": result})
 }
 
 func (s *server) replaceHandler(c *gin.Context) {
 	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
 	cid := pathIDFromParam(c, "cid")
 	var body struct {
 		SourceID int64 `json:"source_id"`
@@ -1914,11 +1951,6 @@ func (s *server) replaceHandler(c *gin.Context) {
 		return
 	}
 
-	if err := s.d.Store.PushHistory(pid); err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
-		return
-	}
-
 	// 校验新源时长，裁剪 in/out 到有效范围
 	newSrcFps := effectiveFPS(src.Fps, s.d.FPS)
 	clips[idx].SourceID = body.SourceID
@@ -1931,17 +1963,20 @@ func (s *server) replaceHandler(c *gin.Context) {
 		clips[idx].OutFrame = maxFrame
 	}
 
-	if err := s.d.Store.ReplaceClips(pid, clipsToInputs(clips)); err != nil {
+	// 推送历史快照 + 替换片段在事务内原子完成 (H-2)
+	if err := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); err != nil {
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
 	}
 	result, _ := s.d.Store.ListClips(pid)
+	s.logAction(pid, "replace", cid, mustJSON(map[string]any{"source_id": body.SourceID}))
 	c.JSON(200, gin.H{"clips": result})
 }
 
 // setClipSpeed 设置片段调速（0.25-4.0），持久化并推送历史快照
 func (s *server) setClipSpeed(c *gin.Context) {
 	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
 	cid := pathIDFromParam(c, "cid")
 	var body struct {
 		Speed float64 `json:"speed"`
@@ -1970,12 +2005,9 @@ func (s *server) setClipSpeed(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "clip not found"})
 		return
 	}
-	if err := s.d.Store.PushHistory(pid); err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
-		return
-	}
 	clips[idx].Speed = body.Speed
-	if err := s.d.Store.ReplaceClips(pid, clipsToInputs(clips)); err != nil {
+	// 推送历史快照 + 替换片段在事务内原子完成 (H-2)
+	if err := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); err != nil {
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
 	}
@@ -1987,6 +2019,7 @@ func (s *server) setClipSpeed(c *gin.Context) {
 // setClipVolume 设置片段音量(0-3.0)和静音状态，持久化并推送历史快照
 func (s *server) setClipVolume(c *gin.Context) {
 	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
 	cid := pathIDFromParam(c, "cid")
 	var body struct {
 		Volume float64 `json:"volume"`
@@ -2016,13 +2049,10 @@ func (s *server) setClipVolume(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "clip not found"})
 		return
 	}
-	if err := s.d.Store.PushHistory(pid); err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
-		return
-	}
 	clips[idx].Volume = body.Volume
 	clips[idx].Muted = body.Muted
-	if err := s.d.Store.ReplaceClips(pid, clipsToInputs(clips)); err != nil {
+	// 推送历史快照 + 替换片段在事务内原子完成 (H-2)
+	if err := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); err != nil {
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
 	}
@@ -2034,6 +2064,7 @@ func (s *server) setClipVolume(c *gin.Context) {
 // batchDeleteClips 批量删除片段，推送历史快照用于撤销
 func (s *server) batchDeleteClips(c *gin.Context) {
 	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
 	var body struct {
 		IDs []int64 `json:"ids"`
 	}
@@ -2095,16 +2126,13 @@ func (s *server) batchDeleteClips(c *gin.Context) {
 			inputs[i].GroupID = 0
 		}
 	}
-	if err := s.d.Store.PushHistory(pid); err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
-		return
-	}
-	if err := s.d.Store.ReplaceClips(pid, inputs); err != nil {
+	// 推送历史快照 + 替换片段在事务内原子完成 (H-2)
+	if err := s.d.Store.PushHistoryAndReplaceTx(pid, inputs); err != nil {
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
 	}
 	result, _ := s.d.Store.ListClips(pid)
-	s.logAction(pid, "batch_delete", 0, mustJSON(map[string]any{"count": deleted}))
+	s.logAction(pid, "batch_delete", 0, mustJSON(map[string]any{"count": deleted, "ids": body.IDs}))
 	c.JSON(200, gin.H{"clips": result, "deleted": deleted})
 }
 
@@ -2139,7 +2167,10 @@ func (s *server) freezeHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+	// 捕获原片段的 In/Out/FrameFPS/Speed 用于关键帧时间换算 (H-3, M-1)
+	var origInFrame, origOutFrame, origFPS int
+	var origSpeed float64
+	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		idx := -1
 		for i, tc := range tcs {
 			if tc.ID == cid {
@@ -2155,6 +2186,11 @@ func (s *server) freezeHandler(c *gin.Context) {
 		if body.Frame <= clip.In || body.Frame >= clip.Out {
 			return nil, errors.New("frame must be within the clip range")
 		}
+		// 捕获原片段信息用于闭包外关键帧转移 (H-3, M-1)
+		origInFrame = clip.In
+		origOutFrame = clip.Out
+		origFPS = clip.FrameFPS
+		origSpeed = clip.Speed
 		// 左半部分：[In, frame]
 		left := clip
 		left.Out = body.Frame
@@ -2183,6 +2219,63 @@ func (s *server) freezeHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	// 转移关键帧 (H-3, M-1)：
+	// 关键帧 time_sec 是时间线坐标（已除 speed），freezeTimeSec 也需用时间线坐标。
+	// left 沿用原 ID，关键帧 time_sec < freezeTimeSec 的留在 left（不含 freeze 点本身）
+	// freeze 是新片段，占用 [freezeTimeSec, freezeTimeSec + frameDurSec) 时间窗口，不转移关键帧
+	// right 是新片段（若存在），关键帧 time_sec >= freezeTimeSec + frameDurSec 的移到 right 并调整时间：
+	//   right 从 freeze 帧之后开始，freeze 帧本身占 1/(fps*speed) 时长，故转移时间 =
+	//   kf.TimeSec - (freezeTimeSec + frameDurSec)
+	// 落在 freeze 时间窗口 (freezeTimeSec, freezeTimeSec + frameDurSec) 内的关键帧留在 left
+	//   （沿用原 ID，虽然超出 left 时长但不产生负 time_sec）
+	// 若 right 不存在（freeze 在片段末尾），>= freezeTimeSec + frameDurSec 的关键帧直接丢弃
+	if origFPS > 0 {
+		speed := origSpeed
+		if speed <= 0 {
+			speed = 1.0
+		}
+		fpsEff := float64(origFPS) * speed
+		freezeTimeSec := float64(body.Frame-origInFrame) / fpsEff
+		frameDurSec := 1.0 / fpsEff
+		freezeEndSec := freezeTimeSec + frameDurSec
+		hasRight := body.Frame+1 < origOutFrame
+		var rightID int64
+		if hasRight {
+			// 在结果中查找 right 片段（InFrame == body.Frame+1 且 OutFrame == 原 Out）
+			for _, cl := range clips {
+				if cl.InFrame == body.Frame+1 && cl.OutFrame == origOutFrame {
+					rightID = cl.ID
+					break
+				}
+			}
+		}
+		// 获取原片段的关键帧（仍关联在原 ID 上，因为 left 沿用原 ID）
+		kfs, err := s.d.Store.ListKeyframes(cid)
+		if err != nil {
+			log.Printf("freeze clip %d list keyframes failed: %v", cid, err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "clip freeze succeeded but keyframe transfer failed"})
+			return
+		}
+		for _, kf := range kfs {
+			// 仅转移完全在 freeze 片段之后的关键帧；freeze 窗口内的留在 left 防止负 time_sec
+			if kf.TimeSec >= freezeEndSec {
+				// 有 right 片段时转移到 right 并调整时间；无 right 时直接丢弃（仅删除）
+				if rightID != 0 {
+					newTime := kf.TimeSec - freezeEndSec
+					if _, err := s.d.Store.AddKeyframe(rightID, kf.Property, newTime, kf.Value, kf.Easing); err != nil {
+						log.Printf("freeze clip %d add keyframe to %d failed: %v", cid, rightID, err)
+						c.JSON(http.StatusInternalServerError, gin.H{"error": "clip freeze succeeded but keyframe transfer failed"})
+						return
+					}
+				}
+				if err := s.d.Store.DeleteKeyframe(kf.ID); err != nil {
+					log.Printf("freeze clip %d delete keyframe %d failed: %v", cid, kf.ID, err)
+					c.JSON(http.StatusInternalServerError, gin.H{"error": "clip freeze succeeded but keyframe transfer failed"})
+					return
+				}
+			}
+		}
+	}
 	s.logAction(pid, "freeze", cid, mustJSON(map[string]any{"frame": body.Frame}))
 	c.JSON(200, gin.H{"clips": clips})
 }
@@ -2190,6 +2283,7 @@ func (s *server) freezeHandler(c *gin.Context) {
 // reverseHandler 设置片段倒放 (L-15)。
 func (s *server) reverseHandler(c *gin.Context) {
 	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
 	cid := pathIDFromParam(c, "cid")
 	var body struct {
 		Reverse bool `json:"reverse"`
@@ -2214,12 +2308,9 @@ func (s *server) reverseHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "clip not found"})
 		return
 	}
-	if err := s.d.Store.PushHistory(pid); err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
-		return
-	}
 	clips[idx].Reverse = body.Reverse
-	if err := s.d.Store.ReplaceClips(pid, clipsToInputs(clips)); err != nil {
+	// 推送历史快照 + 替换片段在事务内原子完成 (H-2)
+	if err := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); err != nil {
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
 	}
@@ -2270,6 +2361,7 @@ func (s *server) listMarkersHandler(c *gin.Context) {
 // addMarkerHandler 添加标记点 (L-16)。
 func (s *server) addMarkerHandler(c *gin.Context) {
 	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
 	var body struct {
 		PositionSec float64 `json:"position_sec"`
 		Label       string  `json:"label"`
@@ -2294,6 +2386,7 @@ func (s *server) addMarkerHandler(c *gin.Context) {
 // deleteMarkerHandler 删除标记点 (L-16)。
 func (s *server) deleteMarkerHandler(c *gin.Context) {
 	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
 	mid := pathIDFromParam(c, "mid")
 	if err := s.d.Store.DeleteMarker(mid, pid); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -2337,6 +2430,7 @@ func (s *server) listKeyframesHandler(c *gin.Context) {
 // addKeyframeHandler 为片段添加关键帧 (L-20)。
 func (s *server) addKeyframeHandler(c *gin.Context) {
 	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
 	cid := pathIDFromParam(c, "cid")
 	// 校验片段归属项目 (H-3 防越权)
 	ok, _ := s.d.Store.ClipBelongsToProject(cid, pid)
@@ -2381,6 +2475,7 @@ func (s *server) addKeyframeHandler(c *gin.Context) {
 // updateKeyframeHandler 更新关键帧的 value 和/或 easing (L-20)。
 func (s *server) updateKeyframeHandler(c *gin.Context) {
 	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
 	kid := pathIDFromParam(c, "kid")
 	// 校验关键帧归属项目 (H-3 防越权)
 	ok, _ := s.d.Store.KeyframeBelongsToProject(kid, pid)
@@ -2426,6 +2521,7 @@ func (s *server) updateKeyframeHandler(c *gin.Context) {
 // deleteKeyframeHandler 删除关键帧 (L-20)。
 func (s *server) deleteKeyframeHandler(c *gin.Context) {
 	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
 	kid := pathIDFromParam(c, "kid")
 	// 校验关键帧归属项目 (H-3 防越权)
 	ok, _ := s.d.Store.KeyframeBelongsToProject(kid, pid)

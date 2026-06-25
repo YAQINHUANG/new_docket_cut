@@ -23,6 +23,8 @@ vi.mock("./api", async (orig) => {
     listKeyframes: vi.fn(() => Promise.resolve([])),
     copyAttrs: vi.fn(() => Promise.resolve({ clips: [] })),
     setTransform: vi.fn(() => Promise.resolve({ clips: [] })),
+    health: vi.fn(() => Promise.resolve({ ok: true })),
+    getStorage: vi.fn(() => Promise.resolve({ free_ratio: 0.5, low: false })),
   };
 });
 

@@ -2,7 +2,6 @@ package media
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os/exec"
 	"strconv"
@@ -93,22 +92,4 @@ func Run(ctx context.Context, bin string, args []string) error {
 		return fmt.Errorf("ffmpeg failed: %v\n%s", err, string(out))
 	}
 	return nil
-}
-
-func ProbeDurationSec(ctx context.Context, ffprobe, in string) (float64, error) {
-	args := []string{"-v", "error", "-select_streams", "v:0",
-		"-show_entries", "stream=duration", "-of", "json", in}
-	out, err := exec.CommandContext(ctx, ffprobe, args...).Output()
-	if err != nil {
-		return 0, fmt.Errorf("ffprobe: %w", err)
-	}
-	var parsed struct {
-		Streams []struct {
-			Duration string `json:"duration"`
-		} `json:"streams"`
-	}
-	if err := json.Unmarshal(out, &parsed); err != nil || len(parsed.Streams) == 0 {
-		return 0, fmt.Errorf("ffprobe parse: %v", err)
-	}
-	return strconv.ParseFloat(parsed.Streams[0].Duration, 64)
 }

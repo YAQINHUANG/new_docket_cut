@@ -21,7 +21,6 @@ interface TimelineProps {
   pxPerSecond: number;
   scrollSec: number;
   projectId: number;
-  onSeek: (sec: number) => void;
   onScroll?: (sec: number) => void;
   onZoom?: (pxPerSecond: number) => void;
   multiSelectMode?: boolean;

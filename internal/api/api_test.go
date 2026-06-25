@@ -914,3 +914,454 @@ func TestActionSummaryEndpoint(t *testing.T) {
 		t.Fatalf("empty top_actions want 0 got %d", len(emptySum.TopActions))
 	}
 }
+
+// mockLocker 计数 Refresh 调用，用于验证编辑 handler 是否续期会话锁 (H-1)。
+type mockLocker struct {
+	refreshCount int
+	refreshPID   int64
+	refreshTok   string
+}
+
+func (m *mockLocker) Acquire(int64, string) (bool, string) { return true, "" }
+func (m *mockLocker) Release(int64, string)                {}
+func (m *mockLocker) Refresh(pid int64, tok string) {
+	m.refreshCount++
+	m.refreshPID = pid
+	m.refreshTok = tok
+}
+
+// TestEditHandlerRefreshesLock 验证调用编辑 handler 会续期会话锁 (H-1)。
+// 使用 mockLocker 注入，调用 split handler 后检查 Refresh 被调用且参数正确。
+func TestEditHandlerRefreshesLock(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+	locker := &mockLocker{}
+	srv := httptest.NewServer(New(Deps{Store: st, Auth: a, FPS: 30, SessionLocker: locker}))
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	decodeClips := func(r *http.Response) []store.Clip {
+		var resp struct{ Clips []store.Clip }
+		json.NewDecoder(r.Body).Decode(&resp)
+		return resp.Clips
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready") // 10s @30fps = 300 帧
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+	clips := decodeClips(get(fmt.Sprintf("/projects/%d/clips", proj.ID)))
+
+	// 重置计数，仅观察后续 edit handler 触发的 Refresh
+	locker.refreshCount = 0
+	locker.refreshPID = 0
+	locker.refreshTok = ""
+
+	r := post(fmt.Sprintf("/projects/%d/clips/split", proj.ID), fmt.Sprintf(`{"clip_id":%d,"offset":30}`, clips[0].ID))
+	if r.StatusCode != 200 {
+		t.Fatalf("split want 200 got %d", r.StatusCode)
+	}
+	if locker.refreshCount == 0 {
+		t.Fatal("edit handler 应调用 Refresh 续期会话锁, 但 refreshCount=0")
+	}
+	if locker.refreshPID != proj.ID {
+		t.Fatalf("Refresh pid want %d got %d", proj.ID, locker.refreshPID)
+	}
+	if locker.refreshTok == "" {
+		t.Fatal("Refresh token 不应为空（应取自 vsession cookie）")
+	}
+}
+
+// TestFreezeTransfersKeyframes 验证 freezeHandler 在拆分片段时正确转移关键帧 (H-3)。
+// 原片段在 freeze 帧之后的关键帧应移到 right 片段并调整 time_sec；
+// freeze 帧之前的关键帧应保留在 left 片段（沿用原 ID）。
+func TestFreezeTransfersKeyframes(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	decodeClips := func(r *http.Response) []store.Clip {
+		var resp struct{ Clips []store.Clip }
+		json.NewDecoder(r.Body).Decode(&resp)
+		return resp.Clips
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready") // 10s @30fps = 300 帧
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+	clips := decodeClips(get(fmt.Sprintf("/projects/%d/clips", proj.ID)))
+	origID := clips[0].ID
+
+	// 添加 2 个关键帧：一个在 freeze 之前（2.0s），一个在 freeze 之后（5.0s）
+	// freeze 在 frame=90（即 3.0s 处）→ freezeTimeSec=3.0
+	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"scale","time_sec":2.0,"value":1.2,"easing":"linear"}`)
+	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"scale","time_sec":5.0,"value":1.8,"easing":"linear"}`)
+
+	// 调用 freeze handler
+	r := post(fmt.Sprintf("/projects/%d/clips/%d/freeze", proj.ID, origID), `{"frame":90}`)
+	if r.StatusCode != 200 {
+		t.Fatalf("freeze want 200 got %d", r.StatusCode)
+	}
+	after := decodeClips(r)
+	if len(after) != 3 {
+		t.Fatalf("freeze 应得 3 段 (left/freeze/right), got %d", len(after))
+	}
+	leftID := after[0].ID
+	freezeID := after[1].ID
+	rightID := after[2].ID
+	if leftID != origID {
+		t.Fatalf("left 应沿用原 ID %d, got %d", origID, leftID)
+	}
+
+	// left 应保留 1 个关键帧 (time_sec=2.0)
+	leftKfs := decodeKeyframes(get(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, leftID)))
+	if len(leftKfs) != 1 {
+		t.Fatalf("left 关键帧数 want 1 got %d", len(leftKfs))
+	}
+	if leftKfs[0].TimeSec != 2.0 {
+		t.Fatalf("left 关键帧 time_sec want 2.0 got %f", leftKfs[0].TimeSec)
+	}
+
+	// right 应有 1 个关键帧；speed=1 时 time_sec = 5.0 - (3.0 + 1/30) ≈ 1.9667
+	// freeze 帧本身占 1/(fps*speed) 时长，right 从 freeze 帧之后开始 (M-1)
+	rightKfs := decodeKeyframes(get(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, rightID)))
+	if len(rightKfs) != 1 {
+		t.Fatalf("right 关键帧数 want 1 got %d (应从原片段转移)", len(rightKfs))
+	}
+	wantRight := 5.0 - (3.0 + 1.0/30.0)
+	if rightKfs[0].TimeSec < wantRight-1e-9 || rightKfs[0].TimeSec > wantRight+1e-9 {
+		t.Fatalf("right 关键帧 time_sec want %f (5.0-(3.0+1/30)) got %f", wantRight, rightKfs[0].TimeSec)
+	}
+	if rightKfs[0].Value != 1.8 {
+		t.Fatalf("right 关键帧 value want 1.8 got %f", rightKfs[0].Value)
+	}
+
+	// freeze 片段不应有自动转移的关键帧
+	freezeKfs := decodeKeyframes(get(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, freezeID)))
+	if len(freezeKfs) != 0 {
+		t.Fatalf("freeze 关键帧数 want 0 got %d", len(freezeKfs))
+	}
+}
+
+// TestFreezeAtLastFrame 验证 freeze 帧=片段倒数第二帧时 right 片段为 0 长度，
+// 此时关键帧应直接丢弃，不应产生负 time_sec (H-3)。
+func TestFreezeAtLastFrame(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	decodeClips := func(r *http.Response) []store.Clip {
+		var resp struct{ Clips []store.Clip }
+		json.NewDecoder(r.Body).Decode(&resp)
+		return resp.Clips
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready") // 10s @30fps = 300 帧
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+	clips := decodeClips(get(fmt.Sprintf("/projects/%d/clips", proj.ID)))
+	origID := clips[0].ID
+
+	// 添加 2 个关键帧，都落在 freeze 时间窗口内
+	// freeze 在 frame=299 (clip.Out=300, frame+1=300 >= Out → 无 right 片段)
+	// freezeTimeSec = (299-0)/30 = 9.9667s，freezeEndSec = 9.9667 + 1/30 ≈ 10.0s
+	// 关键帧 time_sec < 10.0 时留在 left（沿用原 ID，防止负 time_sec）
+	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"scale","time_sec":9.97,"value":2.0,"easing":"linear"}`)
+	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"scale","time_sec":9.99,"value":2.5,"easing":"linear"}`)
+
+	// 调用 freeze handler
+	r := post(fmt.Sprintf("/projects/%d/clips/%d/freeze", proj.ID, origID), `{"frame":299}`)
+	if r.StatusCode != 200 {
+		t.Fatalf("freeze want 200 got %d", r.StatusCode)
+	}
+	after := decodeClips(r)
+	if len(after) != 2 {
+		t.Fatalf("freeze at last frame 应得 2 段 (left/freeze, 无 right), got %d", len(after))
+	}
+	leftID := after[0].ID
+	freezeID := after[1].ID
+	if leftID != origID {
+		t.Fatalf("left 应沿用原 ID %d, got %d", origID, leftID)
+	}
+
+	// left 应保留 2 个关键帧 (落在 freeze 时间窗口内，无 right 片段时留在 left 防止负 time_sec)
+	leftKfs := decodeKeyframes(get(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, leftID)))
+	if len(leftKfs) != 2 {
+		t.Fatalf("left 关键帧数 want 2 (留在 left 防止负 time_sec) got %d", len(leftKfs))
+	}
+
+	// freeze 片段不应有自动转移的关键帧
+	freezeKfs := decodeKeyframes(get(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, freezeID)))
+	if len(freezeKfs) != 0 {
+		t.Fatalf("freeze 关键帧数 want 0 got %d", len(freezeKfs))
+	}
+
+	// 全项目范围校验：不存在 time_sec < 0 的关键帧
+	allKfs := decodeKeyframes(get(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, leftID)))
+	for _, kf := range allKfs {
+		if kf.TimeSec < 0 {
+			t.Fatalf("发现负 time_sec 关键帧: %f", kf.TimeSec)
+		}
+	}
+}
+
+// decodeKeyframes 从响应解码关键帧列表
+func decodeKeyframes(r *http.Response) []store.Keyframe {
+	var resp struct{ Keyframes []store.Keyframe }
+	json.NewDecoder(r.Body).Decode(&resp)
+	return resp.Keyframes
+}
+
+// TestCopyAttrsLogsAction 验证 copyAttrsHandler 在执行后写入 user_actions 日志 (M-3)。
+func TestCopyAttrsLogsAction(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	decodeClips := func(r *http.Response) []store.Clip {
+		var resp struct{ Clips []store.Clip }
+		json.NewDecoder(r.Body).Decode(&resp)
+		return resp.Clips
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
+	// 创建 2 个片段
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+	clips := decodeClips(get(fmt.Sprintf("/projects/%d/clips", proj.ID)))
+	if len(clips) != 2 {
+		t.Fatalf("want 2 clips got %d", len(clips))
+	}
+	srcID := clips[0].ID
+	dstID := clips[1].ID
+
+	// 给源片段设置一个变换属性，便于复制
+	post(fmt.Sprintf("/projects/%d/clips/%d/transform", proj.ID, srcID), `{"scale":2.0}`)
+
+	// 调用 copyAttrs：把 src 的属性复制到 dst
+	r := post(fmt.Sprintf("/projects/%d/clips/%d/copy-attrs-to", proj.ID, srcID),
+		fmt.Sprintf(`{"target_clip_ids":[%d]}`, dstID))
+	if r.StatusCode != 200 {
+		t.Fatalf("copy-attrs want 200 got %d", r.StatusCode)
+	}
+
+	// 查询 user_actions，应包含一条 copy_attrs 记录
+	r = get(fmt.Sprintf("/projects/%d/actions", proj.ID))
+	if r.StatusCode != 200 {
+		t.Fatalf("list actions want 200 got %d", r.StatusCode)
+	}
+	var resp struct{ Actions []store.UserAction }
+	json.NewDecoder(r.Body).Decode(&resp)
+	r.Body.Close()
+
+	var foundCopyAttrs bool
+	for _, a := range resp.Actions {
+		if a.ActionType == "copy_attrs" {
+			foundCopyAttrs = true
+			if a.ClipID != srcID {
+				t.Fatalf("copy_attrs 日志 clip_id want %d got %d", srcID, a.ClipID)
+			}
+			break
+		}
+	}
+	if !foundCopyAttrs {
+		t.Fatal("未找到 copy_attrs 操作日志，期望 copyAttrsHandler 写入 user_actions")
+	}
+}
+
+// TestSplitTransfersKeyframes 验证 splitHandler 在拆分片段时正确转移关键帧 (M-2)。
+// speed=1 场景：split 在 frame=90（splitTimeSec=90/30=3.0s），
+// 关键帧 time_sec=2.0 留在 left（2.0 < 3.0），time_sec=5.0 转移到 right（newTime=5.0-3.0=2.0）。
+func TestSplitTransfersKeyframes(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	decodeClips := func(r *http.Response) []store.Clip {
+		var resp struct{ Clips []store.Clip }
+		json.NewDecoder(r.Body).Decode(&resp)
+		return resp.Clips
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready") // 10s @30fps = 300 帧
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+	clips := decodeClips(get(fmt.Sprintf("/projects/%d/clips", proj.ID)))
+	origID := clips[0].ID
+
+	// 添加 2 个关键帧：split 前（2.0s）和 split 后（5.0s）
+	// split 在 frame=90 → splitTimeSec = 90/(30*1) = 3.0s
+	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"scale","time_sec":2.0,"value":1.2,"easing":"linear"}`)
+	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"scale","time_sec":5.0,"value":1.8,"easing":"linear"}`)
+
+	// 调用 splitHandler
+	r := post(fmt.Sprintf("/projects/%d/clips/split", proj.ID), fmt.Sprintf(`{"clip_id":%d,"offset":90}`, origID))
+	if r.StatusCode != 200 {
+		t.Fatalf("split want 200 got %d", r.StatusCode)
+	}
+	after := decodeClips(r)
+	if len(after) != 2 {
+		t.Fatalf("split 应得 2 段 (left/right), got %d", len(after))
+	}
+	leftID := after[0].ID
+	rightID := after[1].ID
+	if leftID != origID {
+		t.Fatalf("left 应沿用原 ID %d, got %d", origID, leftID)
+	}
+
+	// left 应保留 time_sec=2.0 的关键帧（2.0 < 3.0）
+	leftKfs := decodeKeyframes(get(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, leftID)))
+	if len(leftKfs) != 1 {
+		t.Fatalf("left 关键帧数 want 1 got %d", len(leftKfs))
+	}
+	if leftKfs[0].TimeSec != 2.0 {
+		t.Fatalf("left 关键帧 time_sec want 2.0 got %f", leftKfs[0].TimeSec)
+	}
+	if leftKfs[0].Value != 1.2 {
+		t.Fatalf("left 关键帧 value want 1.2 got %f", leftKfs[0].Value)
+	}
+
+	// right 应获得 time_sec=5.0 的关键帧，新 time_sec=5.0-3.0=2.0
+	rightKfs := decodeKeyframes(get(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, rightID)))
+	if len(rightKfs) != 1 {
+		t.Fatalf("right 关键帧数 want 1 got %d (应从原片段转移)", len(rightKfs))
+	}
+	if rightKfs[0].TimeSec != 2.0 {
+		t.Fatalf("right 关键帧 time_sec want 2.0 (5.0-3.0) got %f", rightKfs[0].TimeSec)
+	}
+	if rightKfs[0].Value != 1.8 {
+		t.Fatalf("right 关键帧 value want 1.8 got %f", rightKfs[0].Value)
+	}
+}
+
+// TestSplitTransfersKeyframesWithSpeed 验证 splitHandler 在 speed=2 时正确换算关键帧时间 (M-2)。
+// speed=2, In=0, Out=600, fps=30 → 源 20s / 时间线 10s。
+// split 在源 frame=120 → splitTimeSec = 120/(30*2) = 2.0s（时间线秒）。
+// 关键帧 time_sec=1.0 留在 left（1.0 < 2.0），time_sec=4.0 转移到 right（newTime=4.0-2.0=2.0）。
+func TestSplitTransfersKeyframesWithSpeed(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	doReq := func(method, p, b string) *http.Response {
+		req, _ := http.NewRequest(method, apiURL(p), strings.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		r, _ := client.Do(req)
+		return r
+	}
+	decodeClips := func(r *http.Response) []store.Clip {
+		var resp struct{ Clips []store.Clip }
+		json.NewDecoder(r.Body).Decode(&resp)
+		return resp.Clips
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 20.0, "ready") // 20s @30fps = 600 帧（speed=2 时时间线 10s）
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+	clips := decodeClips(get(fmt.Sprintf("/projects/%d/clips", proj.ID)))
+	origID := clips[0].ID
+	if clips[0].OutFrame != 600 {
+		t.Fatalf("OutFrame want 600 got %d", clips[0].OutFrame)
+	}
+
+	// 设置 speed=2
+	r := doReq("PATCH", fmt.Sprintf("/projects/%d/clips/%d/speed", proj.ID, origID), `{"speed":2.0}`)
+	if r.StatusCode != 200 {
+		t.Fatalf("set speed want 200 got %d", r.StatusCode)
+	}
+
+	// 添加 2 个关键帧：split 前（1.0s 时间线）和 split 后（4.0s 时间线）
+	// split 在源 frame=120 → splitTimeSec = 120/(30*2) = 2.0s（时间线秒）
+	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"scale","time_sec":1.0,"value":1.2,"easing":"linear"}`)
+	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"scale","time_sec":4.0,"value":1.8,"easing":"linear"}`)
+
+	// 调用 splitHandler
+	r = post(fmt.Sprintf("/projects/%d/clips/split", proj.ID), fmt.Sprintf(`{"clip_id":%d,"offset":120}`, origID))
+	if r.StatusCode != 200 {
+		t.Fatalf("split want 200 got %d", r.StatusCode)
+	}
+	after := decodeClips(r)
+	if len(after) != 2 {
+		t.Fatalf("split 应得 2 段 (left/right), got %d", len(after))
+	}
+	leftID := after[0].ID
+	rightID := after[1].ID
+	if leftID != origID {
+		t.Fatalf("left 应沿用原 ID %d, got %d", origID, leftID)
+	}
+
+	// left 应保留 time_sec=1.0 的关键帧（1.0 < 2.0）
+	leftKfs := decodeKeyframes(get(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, leftID)))
+	if len(leftKfs) != 1 {
+		t.Fatalf("left 关键帧数 want 1 got %d", len(leftKfs))
+	}
+	if leftKfs[0].TimeSec != 1.0 {
+		t.Fatalf("left 关键帧 time_sec want 1.0 got %f", leftKfs[0].TimeSec)
+	}
+	if leftKfs[0].Value != 1.2 {
+		t.Fatalf("left 关键帧 value want 1.2 got %f", leftKfs[0].Value)
+	}
+
+	// right 应获得 time_sec=4.0 的关键帧，新 time_sec=4.0-2.0=2.0
+	rightKfs := decodeKeyframes(get(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, rightID)))
+	if len(rightKfs) != 1 {
+		t.Fatalf("right 关键帧数 want 1 got %d (应从原片段转移)", len(rightKfs))
+	}
+	if rightKfs[0].TimeSec != 2.0 {
+		t.Fatalf("right 关键帧 time_sec want 2.0 (4.0-2.0) got %f", rightKfs[0].TimeSec)
+	}
+	if rightKfs[0].Value != 1.8 {
+		t.Fatalf("right 关键帧 value want 1.8 got %f", rightKfs[0].Value)
+	}
+}

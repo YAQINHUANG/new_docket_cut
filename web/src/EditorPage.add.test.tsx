@@ -21,6 +21,8 @@ vi.mock("./api", async (orig) => {
     listMarkers: vi.fn(() => Promise.resolve([])),
     listKeyframes: vi.fn(() => Promise.resolve([])),
     connectProgress: vi.fn(() => () => {}),
+    health: vi.fn(() => Promise.resolve({ ok: true })),
+    getStorage: vi.fn(() => Promise.resolve({ free_ratio: 0.5, low: false })),
   };
 });
 

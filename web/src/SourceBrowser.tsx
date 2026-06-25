@@ -60,7 +60,7 @@ export function SourceBrowser({ basePath, onImport, projectId, onUploadComplete 
   return (
     <div>
       <div className="row" style={{ fontSize: 14, marginBottom: 8 }}>
-        <button onClick={() => setCurrentPath((p) => p.substring(0, p.lastIndexOf("/")) || basePath)}>← 上级</button>
+        <button onClick={() => setCurrentPath((p) => { const parent = p.substring(0, p.lastIndexOf("/")); return parent === basePath || parent.startsWith(basePath + "/") ? parent : basePath; })}>← 上级</button>
         <span style={{ marginLeft: 8, color: "#aaa", overflow: "hidden", textOverflow: "ellipsis" }}>{currentPath}</span>
         <button onClick={() => fileInputRef.current?.click()} disabled={uploading} style={{ marginLeft: "auto", fontSize: 12, padding: "2px 8px", opacity: uploading ? 0.5 : 1 }}>上传</button>
         <input

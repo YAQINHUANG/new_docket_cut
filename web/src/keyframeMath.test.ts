@@ -87,6 +87,30 @@ describe("interpolateKeyframes", () => {
     ];
     expect(interpolateKeyframes(kfs, "scale", 5)).toBeCloseTo(50);
   });
+
+  it("H4: 两个 time_sec 相同的关键帧 → 返回前一个值而非 NaN(除零防护)", () => {
+    const kfs = [
+      kf(1, 1, "scale", 5, 10),
+      kf(2, 1, "scale", 5, 20),
+    ];
+    // t=5 落在两个相同 time_sec 之间，dt=0 应返回前一个值 10，而非 NaN
+    const v = interpolateKeyframes(kfs, "scale", 5);
+    expect(v).toBe(10);
+    expect(Number.isNaN(v)).toBe(false);
+  });
+
+  it("H4: 中间存在重复 time_sec 的多关键帧 → 不产生 NaN", () => {
+    const kfs = [
+      kf(1, 1, "scale", 0, 0),
+      kf(2, 1, "scale", 5, 50),
+      kf(3, 1, "scale", 5, 100),
+      kf(4, 1, "scale", 10, 200),
+    ];
+    // t=5 在中间重复区间，应返回有效数值而非 NaN
+    const v = interpolateKeyframes(kfs, "scale", 5);
+    expect(Number.isNaN(v)).toBe(false);
+    expect(typeof v).toBe("number");
+  });
 });
 
 describe("hasKeyframeAt", () => {
