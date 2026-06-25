@@ -281,18 +281,19 @@ func TestExportArgsV2NoKeyframeNoSendcmd(t *testing.T) {
 	}
 }
 
-// TestGenerateSendcmdFilesWithSpeed 验证调速片段的 sendcmd 时间轴换算
+// TestGenerateSendcmdFilesWithSpeed 验证调速片段的 sendcmd 时间轴
 func TestGenerateSendcmdFilesWithSpeed(t *testing.T) {
 	tmpDir := t.TempDir()
 	// 2x 调速：InSec=0, OutSec=4, speed=2 → dur0=2s
-	// 关键帧在 clipTime=2s → outTime=2/2=1s
+	// 关键帧 TimeSec 基准为输出时间（与前端一致），不乘 speed
+	// 关键帧在 outTime=0 → brightness=0, outTime=2 → brightness=1.0
 	clips := []ExportClipV2{
 		{
 			SrcPath: "a.mp4", SrcW: 1920, SrcH: 1080,
 			InSec: 0, OutSec: 4, Speed: 2.0,
 			Keyframes: []ExportKeyframe{
 				{Property: "brightness", TimeSec: 0, Value: 0.0, Easing: "linear"},
-				{Property: "brightness", TimeSec: 4, Value: 1.0, Easing: "linear"},
+				{Property: "brightness", TimeSec: 2, Value: 1.0, Easing: "linear"},
 			},
 		},
 	}
@@ -302,11 +303,11 @@ func TestGenerateSendcmdFilesWithSpeed(t *testing.T) {
 	data, _ := os.ReadFile(clips[0].CmdFile)
 	content := string(data)
 	// dur0 = 4/2 = 2s, fps=10 → 21 frames (0..20)
-	// 最后一帧 outTime=2.0, clipTime=4.0 → brightness=1.0
+	// 最后一帧 outTime=2.0 → brightness=1.0
 	if !strings.Contains(content, "eq brightness 1;") {
 		t.Errorf("last frame brightness should be 1, got: %s", content)
 	}
-	// 首帧 outTime=0, clipTime=0 → brightness=0
+	// 首帧 outTime=0 → brightness=0
 	if !strings.Contains(content, "eq brightness 0;") {
 		t.Errorf("first frame brightness should be 0, got: %s", content)
 	}

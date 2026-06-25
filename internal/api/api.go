@@ -624,6 +624,7 @@ func (s *server) export(c *gin.Context) {
 
 	s.setExport(pid, &expState{Status: "running"})
 	go func() {
+		defer os.RemoveAll(cmdDir) // 清理 sendcmd 命令文件 (M-1)
 		defer func() {
 			if r := recover(); r != nil {
 				log.Printf("export %d panic: %v", rec.ID, r)
@@ -1108,12 +1109,43 @@ func (s *server) splitHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
+	// 获取原片段的 frame_fps 用于关键帧时间换算 (M-2)
+	origClips, _ := s.d.Store.ListClips(pid)
+	var origFPS float64
+	for _, oc := range origClips {
+		if oc.ID == body.ClipID {
+			origFPS = float64(oc.FrameFPS)
+			break
+		}
+	}
 	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.Split(tcs, body.ClipID, body.Offset)
 	})
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
+	}
+	// 转移关键帧到右半片段 (M-2)
+	// 左半保留原 ID，关键帧 time_sec < splitTime 的留在左半
+	// 右半获得新 ID，关键帧 time_sec >= splitTime 的移到右半并调整时间
+	if origFPS > 0 {
+		splitTimeSec := float64(body.Offset) / origFPS
+		// 找到右半片段的新 ID（原片段后面的那个）
+		for i, cl := range clips {
+			if cl.ID == body.ClipID && i+1 < len(clips) {
+				rightID := clips[i+1].ID
+				// 获取原片段的关键帧
+				kfs, _ := s.d.Store.ListKeyframes(body.ClipID)
+				for _, kf := range kfs {
+					if kf.TimeSec >= splitTimeSec {
+						// 移到右半，调整时间
+						s.d.Store.AddKeyframe(rightID, kf.Property, kf.TimeSec-splitTimeSec, kf.Value, kf.Easing)
+						s.d.Store.DeleteKeyframe(kf.ID)
+					}
+				}
+				break
+			}
+		}
 	}
 	c.JSON(200, gin.H{"clips": clips})
 }
@@ -1267,6 +1299,13 @@ func (s *server) duplicateHandler(c *gin.Context) {
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
+	}
+	// 复制关键帧到新片段 (M-2)
+	for i, cl := range clips {
+		if cl.ID == cid && i+1 < len(clips) {
+			s.d.Store.CopyKeyframes(cid, clips[i+1].ID)
+			break
+		}
 	}
 	c.JSON(200, gin.H{"clips": clips})
 }
@@ -2085,9 +2124,21 @@ var keyframePropertyWhitelist = map[string]bool{
 	"brightness": true, "contrast": true, "saturation": true,
 }
 
+// keyframeEasingWhitelist 允许的缓动函数白名单 (M-3)。
+var keyframeEasingWhitelist = map[string]bool{
+	"linear": true, "ease_in": true, "ease_out": true, "ease_in_out": true,
+}
+
 // listKeyframesHandler 返回指定片段的所有关键帧 (L-20)。
 func (s *server) listKeyframesHandler(c *gin.Context) {
+	pid := pathID(c)
 	cid := pathIDFromParam(c, "cid")
+	// 校验片段归属项目 (H-3 防越权)
+	ok, _ := s.d.Store.ClipBelongsToProject(cid, pid)
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "clip not found"})
+		return
+	}
 	list, err := s.d.Store.ListKeyframes(cid)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -2098,7 +2149,14 @@ func (s *server) listKeyframesHandler(c *gin.Context) {
 
 // addKeyframeHandler 为片段添加关键帧 (L-20)。
 func (s *server) addKeyframeHandler(c *gin.Context) {
+	pid := pathID(c)
 	cid := pathIDFromParam(c, "cid")
+	// 校验片段归属项目 (H-3 防越权)
+	ok, _ := s.d.Store.ClipBelongsToProject(cid, pid)
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "clip not found"})
+		return
+	}
 	var body struct {
 		Property string  `json:"property"`
 		TimeSec  float64 `json:"time_sec"`
@@ -2117,7 +2175,15 @@ func (s *server) addKeyframeHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "time_sec must be >= 0"})
 		return
 	}
-	kf, err := s.d.Store.AddKeyframe(cid, body.Property, body.TimeSec, body.Value, body.Easing)
+	easing := body.Easing
+	if easing == "" {
+		easing = "linear"
+	}
+	if !keyframeEasingWhitelist[easing] {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid easing"})
+		return
+	}
+	kf, err := s.d.Store.AddKeyframe(cid, body.Property, body.TimeSec, body.Value, easing)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -2127,7 +2193,14 @@ func (s *server) addKeyframeHandler(c *gin.Context) {
 
 // updateKeyframeHandler 更新关键帧的 value 和/或 easing (L-20)。
 func (s *server) updateKeyframeHandler(c *gin.Context) {
+	pid := pathID(c)
 	kid := pathIDFromParam(c, "kid")
+	// 校验关键帧归属项目 (H-3 防越权)
+	ok, _ := s.d.Store.KeyframeBelongsToProject(kid, pid)
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "keyframe not found"})
+		return
+	}
 	var body struct {
 		Value  *float64 `json:"value"`
 		Easing *string  `json:"easing"`
@@ -2144,6 +2217,10 @@ func (s *server) updateKeyframeHandler(c *gin.Context) {
 	easing := ""
 	if body.Easing != nil {
 		easing = *body.Easing
+		if !keyframeEasingWhitelist[easing] {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid easing"})
+			return
+		}
 	}
 	if err := s.d.Store.UpdateKeyframe(kid, value, easing); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -2154,7 +2231,14 @@ func (s *server) updateKeyframeHandler(c *gin.Context) {
 
 // deleteKeyframeHandler 删除关键帧 (L-20)。
 func (s *server) deleteKeyframeHandler(c *gin.Context) {
+	pid := pathID(c)
 	kid := pathIDFromParam(c, "kid")
+	// 校验关键帧归属项目 (H-3 防越权)
+	ok, _ := s.d.Store.KeyframeBelongsToProject(kid, pid)
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "keyframe not found"})
+		return
+	}
 	if err := s.d.Store.DeleteKeyframe(kid); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

@@ -369,15 +369,15 @@ func GenerateSendcmdFiles(clips []ExportClipV2, cmdDir string, fps int) error {
 			if outTime > dur0 {
 				outTime = dur0
 			}
-			clipTime := outTime * speed // 换算回片段内时间（关键帧 TimeSec 的基准）
+			// 关键帧 TimeSec 基准为输出时间（与前端 PreviewPlayer 一致），无需乘 speed
 			// 对每个色彩属性插值；无关键帧的属性跳过（保持静态值）
-			if v, ok := interpolateKeyframes(c.Keyframes, "brightness", clipTime); ok {
+			if v, ok := interpolateKeyframes(c.Keyframes, "brightness", outTime); ok {
 				fmt.Fprintf(&sb, "%s eq brightness %s;\n", trimNum(outTime), trimNum(v))
 			}
-			if v, ok := interpolateKeyframes(c.Keyframes, "contrast", clipTime); ok {
+			if v, ok := interpolateKeyframes(c.Keyframes, "contrast", outTime); ok {
 				fmt.Fprintf(&sb, "%s eq contrast %s;\n", trimNum(outTime), trimNum(v))
 			}
-			if v, ok := interpolateKeyframes(c.Keyframes, "saturation", clipTime); ok {
+			if v, ok := interpolateKeyframes(c.Keyframes, "saturation", outTime); ok {
 				fmt.Fprintf(&sb, "%s eq saturation %s;\n", trimNum(outTime), trimNum(v))
 			}
 		}

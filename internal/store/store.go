@@ -727,7 +727,7 @@ func (s *Store) restoreClips(projectID int64, inputs []ClipInput) error {
 }
 
 func (s *Store) PushHistory(projectID int64) error {
-	snap, err := s.snapshotClips(projectID)
+	snap, err := s.snapshotProject(projectID)
 	if err != nil {
 		return fmt.Errorf("snapshot: %w", err)
 	}
@@ -765,17 +765,17 @@ func (s *Store) Undo(projectID int64) error {
 	if err != nil {
 		return err
 	}
-	current, _ := s.snapshotClips(projectID)
+	current, _ := s.snapshotProject(projectID)
 	cb, _ := json.Marshal(current)
 	var maxSeq int
 	s.db.QueryRow("SELECT COALESCE(MAX(seq),0) FROM snaps WHERE project_id=? AND stack='redo'", projectID).Scan(&maxSeq)
 	s.db.Exec("INSERT INTO snaps(project_id,stack,seq,json) VALUES(?,'redo',?,?)", projectID, maxSeq+1, string(cb))
 	s.db.Exec("DELETE FROM snaps WHERE project_id=? AND stack='undo' AND json=?", projectID, jsonStr)
-	var inputs []ClipInput
-	if err := json.Unmarshal([]byte(jsonStr), &inputs); err != nil {
+	snap, err := unmarshalSnapshot(jsonStr)
+	if err != nil {
 		return fmt.Errorf("unmarshal undo snap: %w", err)
 	}
-	return s.restoreClips(projectID, inputs)
+	return s.restoreProject(projectID, snap)
 }
 
 // ---- 标记点 (L-16) ----
@@ -904,6 +904,97 @@ func (s *Store) DeleteKeyframesByClip(clipID int64) error {
 	return err
 }
 
+// ClipBelongsToProject 检查片段是否属于指定项目 (H-3 防越权)。
+func (s *Store) ClipBelongsToProject(clipID, projectID int64) (bool, error) {
+	var count int
+	err := s.db.QueryRow("SELECT COUNT(*) FROM clips WHERE id=? AND project_id=?", clipID, projectID).Scan(&count)
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+// KeyframeBelongsToProject 检查关键帧是否属于指定项目（通过 JOIN clips）(H-3 防越权)。
+func (s *Store) KeyframeBelongsToProject(kfID, projectID int64) (bool, error) {
+	var count int
+	err := s.db.QueryRow("SELECT COUNT(*) FROM keyframes kf JOIN clips c ON kf.clip_id=c.id WHERE kf.id=? AND c.project_id=?", kfID, projectID).Scan(&count)
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+// CopyKeyframes 复制源片段的所有关键帧到目标片段 (M-2 split/duplicate 转移)。
+func (s *Store) CopyKeyframes(srcClipID, dstClipID int64) error {
+	kfs, err := s.ListKeyframes(srcClipID)
+	if err != nil {
+		return err
+	}
+	for _, kf := range kfs {
+		if _, err := s.db.Exec("INSERT INTO keyframes(clip_id,property,time_sec,value,easing) VALUES(?,?,?,?,?)",
+			dstClipID, kf.Property, kf.TimeSec, kf.Value, kf.Easing); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SnapshotData 是 undo/redo 快照的完整数据（含关键帧）(H-2)。
+type SnapshotData struct {
+	Clips     []ClipInput `json:"clips"`
+	Keyframes []Keyframe  `json:"keyframes,omitempty"`
+}
+
+// snapshotProject 快照项目的完整状态（片段+关键帧）(H-2)。
+func (s *Store) snapshotProject(projectID int64) (SnapshotData, error) {
+	clips, err := s.snapshotClips(projectID)
+	if err != nil {
+		return SnapshotData{}, err
+	}
+	kfs, err := s.ListKeyframesByProject(projectID)
+	if err != nil {
+		return SnapshotData{}, err
+	}
+	return SnapshotData{Clips: clips, Keyframes: kfs}, nil
+}
+
+// restoreProject 恢复项目的完整状态（片段+关键帧）(H-2)。
+func (s *Store) restoreProject(projectID int64, data SnapshotData) error {
+	if err := s.ReplaceClips(projectID, data.Clips); err != nil {
+		return err
+	}
+	// 恢复关键帧：先删除所有现有关键帧，再插入快照中的
+	// ReplaceClips 已处理被移除片段的级联删除，这里处理存活片段的关键帧恢复
+	s.db.Exec("DELETE FROM keyframes WHERE clip_id IN (SELECT id FROM clips WHERE project_id=?)", projectID)
+	// 获取当前所有片段 ID（用于过滤已不存在的片段）
+	currentClips, _ := s.ListClips(projectID)
+	clipExists := make(map[int64]bool, len(currentClips))
+	for _, c := range currentClips {
+		clipExists[c.ID] = true
+	}
+	for _, kf := range data.Keyframes {
+		if clipExists[kf.ClipID] {
+			s.db.Exec("INSERT INTO keyframes(clip_id,property,time_sec,value,easing) VALUES(?,?,?,?,?)",
+				kf.ClipID, kf.Property, kf.TimeSec, kf.Value, kf.Easing)
+		}
+	}
+	return nil
+}
+
+// unmarshalSnapshot 从 JSON 解析快照，兼容旧格式（裸 []ClipInput）和新格式（SnapshotData）(H-2)。
+func unmarshalSnapshot(jsonStr string) (SnapshotData, error) {
+	var snap SnapshotData
+	if err := json.Unmarshal([]byte(jsonStr), &snap); err == nil && snap.Clips != nil {
+		return snap, nil
+	}
+	// 旧格式：裸 []ClipInput
+	var inputs []ClipInput
+	if err := json.Unmarshal([]byte(jsonStr), &inputs); err != nil {
+		return SnapshotData{}, fmt.Errorf("unmarshal snap: %w", err)
+	}
+	return SnapshotData{Clips: inputs}, nil
+}
+
 func (s *Store) Redo(projectID int64) error {
 	var jsonStr string
 	err := s.db.QueryRow("SELECT json FROM snaps WHERE project_id=? AND stack='redo' ORDER BY seq DESC LIMIT 1", projectID).Scan(&jsonStr)
@@ -913,13 +1004,13 @@ func (s *Store) Redo(projectID int64) error {
 	if err != nil {
 		return err
 	}
-	current, _ := s.snapshotClips(projectID)
+	current, _ := s.snapshotProject(projectID)
 	cb, _ := json.Marshal(current)
 	s.db.Exec("INSERT INTO snaps(project_id,stack,seq,json) SELECT ?,?,COALESCE(MAX(seq),0)+1,? FROM snaps WHERE project_id=? AND stack='undo'", projectID, "undo", string(cb), projectID)
 	s.db.Exec("DELETE FROM snaps WHERE project_id=? AND stack='redo' AND json=?", projectID, jsonStr)
-	var inputs []ClipInput
-	if err := json.Unmarshal([]byte(jsonStr), &inputs); err != nil {
+	snap, err := unmarshalSnapshot(jsonStr)
+	if err != nil {
 		return fmt.Errorf("unmarshal redo snap: %w", err)
 	}
-	return s.restoreClips(projectID, inputs)
+	return s.restoreProject(projectID, snap)
 }
