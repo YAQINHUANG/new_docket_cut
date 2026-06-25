@@ -907,7 +907,9 @@ func toTClips(clips []store.Clip) []timeline.TClip {
 	for i, c := range clips {
 		out[i] = timeline.TClip{ID: c.ID, SourceID: c.SourceID, In: c.InFrame, Out: c.OutFrame,
 			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS,
-			Speed: c.Speed, Volume: c.Volume, Muted: c.Muted}
+			Speed: c.Speed, Volume: c.Volume, Muted: c.Muted,
+			Brightness: c.Brightness, Contrast: c.Contrast, Saturation: c.Saturation, Temperature: c.Temperature, Tint: c.Tint,
+			FadeInSec: c.FadeInSec, FadeOutSec: c.FadeOutSec}
 	}
 	return out
 }
@@ -917,7 +919,9 @@ func toClipInputs(tcs []timeline.TClip) []store.ClipInput {
 	for i, c := range tcs {
 		out[i] = store.ClipInput{ID: c.ID, SourceID: c.SourceID, InFrame: c.In, OutFrame: c.Out,
 			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS,
-			Speed: c.Speed, Volume: c.Volume, Muted: c.Muted}
+			Speed: c.Speed, Volume: c.Volume, Muted: c.Muted,
+			Brightness: c.Brightness, Contrast: c.Contrast, Saturation: c.Saturation, Temperature: c.Temperature, Tint: c.Tint,
+			FadeInSec: c.FadeInSec, FadeOutSec: c.FadeOutSec}
 	}
 	return out
 }
@@ -942,6 +946,13 @@ func clipsToInputs(clips []store.Clip) []store.ClipInput {
 			Speed:    c.Speed,
 			Volume:   c.Volume,
 			Muted:    c.Muted,
+			Brightness:  c.Brightness,
+			Contrast:    c.Contrast,
+			Saturation:  c.Saturation,
+			Temperature: c.Temperature,
+			Tint:        c.Tint,
+			FadeInSec:   c.FadeInSec,
+			FadeOutSec:  c.FadeOutSec,
 		}
 	}
 	return out

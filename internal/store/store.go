@@ -78,6 +78,15 @@ type Clip struct {
 	Speed     float64 `json:"speed"`
 	Volume    float64 `json:"volume"`
 	Muted     bool    `json:"muted"`
+	// 色彩调色 (L-02)
+	Brightness  float64 `json:"brightness"`
+	Contrast    float64 `json:"contrast"`
+	Saturation  float64 `json:"saturation"`
+	Temperature float64 `json:"temperature"`
+	Tint        float64 `json:"tint"`
+	// 音频淡入淡出 (L-10)
+	FadeInSec  float64 `json:"fade_in_sec"`
+	FadeOutSec float64 `json:"fade_out_sec"`
 }
 
 type ClipInput struct {
@@ -97,6 +106,15 @@ type ClipInput struct {
 	Speed    float64 `json:"speed"`
 	Volume   float64 `json:"volume"`
 	Muted    bool    `json:"muted"`
+	// 色彩调色 (L-02)
+	Brightness  float64 `json:"brightness"`
+	Contrast    float64 `json:"contrast"`
+	Saturation  float64 `json:"saturation"`
+	Temperature float64 `json:"temperature"`
+	Tint        float64 `json:"tint"`
+	// 音频淡入淡出 (L-10)
+	FadeInSec  float64 `json:"fade_in_sec"`
+	FadeOutSec float64 `json:"fade_out_sec"`
 }
 
 const schema = `
@@ -158,6 +176,13 @@ func Open(path string) (*Store, error) {
 		{"speed", "REAL NOT NULL DEFAULT 1.0"},
 		{"volume", "REAL NOT NULL DEFAULT 1.0"},
 		{"muted", "INTEGER NOT NULL DEFAULT 0"},
+		{"brightness", "REAL NOT NULL DEFAULT 0"},
+		{"contrast", "REAL NOT NULL DEFAULT 1"},
+		{"saturation", "REAL NOT NULL DEFAULT 1"},
+		{"temperature", "REAL NOT NULL DEFAULT 0"},
+		{"tint", "REAL NOT NULL DEFAULT 0"},
+		{"fade_in_sec", "REAL NOT NULL DEFAULT 0"},
+		{"fade_out_sec", "REAL NOT NULL DEFAULT 0"},
 	} {
 		st.ensureColumn("clips", c[0], c[1])
 	}
@@ -382,7 +407,7 @@ func (s *Store) AppendClipWithFPS(projectID, sourceID int64, inFrame, outFrame, 
 	if err := tx.QueryRow("SELECT COALESCE(MAX(sort_order)+1,0) FROM clips WHERE project_id=?", projectID).Scan(&next); err != nil {
 		return nil, err
 	}
-	r, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,frame_fps,speed,volume,muted) VALUES(?,?,?,?,?,0,0,1,0,'contain',0,0,?,1.0,1.0,0)",
+	r, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,frame_fps,speed,volume,muted,contrast,saturation) VALUES(?,?,?,?,?,0,0,1,0,'contain',0,0,?,1.0,1.0,0,1,1)",
 		projectID, sourceID, inFrame, outFrame, next, frameFPS)
 	if err != nil {
 		return nil, err
@@ -392,11 +417,11 @@ func (s *Store) AppendClipWithFPS(projectID, sourceID int64, inFrame, outFrame, 
 		return nil, err
 	}
 	return &Clip{ID: id, ProjectID: projectID, SourceID: sourceID, InFrame: inFrame, OutFrame: outFrame, SortOrder: next,
-		Scale: 1, FitMode: "contain", FrameFPS: frameFPS, Speed: 1.0, Volume: 1.0, Muted: false}, nil
+		Scale: 1, FitMode: "contain", FrameFPS: frameFPS, Speed: 1.0, Volume: 1.0, Muted: false, Contrast: 1, Saturation: 1}, nil
 }
 
 func (s *Store) ListClips(projectID int64) ([]Clip, error) {
-	rows, err := s.db.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
+	rows, err := s.db.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -404,7 +429,7 @@ func (s *Store) ListClips(projectID int64) ([]Clip, error) {
 	var out []Clip
 	for rows.Next() {
 		var c Clip
-		if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder, &c.TX, &c.TY, &c.Scale, &c.Rotation, &c.FitMode, &c.FlipH, &c.FlipV, &c.GroupID, &c.FrameFPS, &c.Speed, &c.Volume, &c.Muted); err != nil {
+		if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder, &c.TX, &c.TY, &c.Scale, &c.Rotation, &c.FitMode, &c.FlipH, &c.FlipV, &c.GroupID, &c.FrameFPS, &c.Speed, &c.Volume, &c.Muted, &c.Brightness, &c.Contrast, &c.Saturation, &c.Temperature, &c.Tint, &c.FadeInSec, &c.FadeOutSec); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -528,18 +553,18 @@ func (s *Store) ReplaceClips(projectID int64, clips []ClipInput) error {
 		}
 		switch {
 		case c.ID != 0 && existing[c.ID]:
-			if _, err := tx.Exec(`UPDATE clips SET source_id=?,in_frame=?,out_frame=?,sort_order=?,tx=?,ty=?,scale=?,rotation=?,fit_mode=?,flip_h=?,flip_v=?,group_id=?,frame_fps=?,speed=?,volume=?,muted=? WHERE id=? AND project_id=?`,
-				c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.ID, projectID); err != nil {
+			if _, err := tx.Exec(`UPDATE clips SET source_id=?,in_frame=?,out_frame=?,sort_order=?,tx=?,ty=?,scale=?,rotation=?,fit_mode=?,flip_h=?,flip_v=?,group_id=?,frame_fps=?,speed=?,volume=?,muted=?,brightness=?,contrast=?,saturation=?,temperature=?,tint=?,fade_in_sec=?,fade_out_sec=? WHERE id=? AND project_id=?`,
+				c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, nzf(c.Contrast, 1.0), nzf(c.Saturation, 1.0), c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.ID, projectID); err != nil {
 				return err
 			}
 		case c.ID != 0:
-			if _, err := tx.Exec("INSERT INTO clips(id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-				c.ID, projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted); err != nil {
+			if _, err := tx.Exec("INSERT INTO clips(id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+				c.ID, projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, nzf(c.Contrast, 1.0), nzf(c.Saturation, 1.0), c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec); err != nil {
 				return err
 			}
 		default:
-			if _, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-				projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted); err != nil {
+			if _, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+				projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, nzf(c.Contrast, 1.0), nzf(c.Saturation, 1.0), c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec); err != nil {
 				return err
 			}
 		}
@@ -635,7 +660,9 @@ func (s *Store) snapshotClips(projectID int64) ([]ClipInput, error) {
 		out[i] = ClipInput{ID: c.ID, SourceID: c.SourceID, InFrame: c.InFrame, OutFrame: c.OutFrame,
 			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation,
 			FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS,
-			Speed: c.Speed, Volume: c.Volume, Muted: c.Muted}
+			Speed: c.Speed, Volume: c.Volume, Muted: c.Muted,
+			Brightness: c.Brightness, Contrast: c.Contrast, Saturation: c.Saturation, Temperature: c.Temperature, Tint: c.Tint,
+			FadeInSec: c.FadeInSec, FadeOutSec: c.FadeOutSec}
 	}
 	return out, nil
 }

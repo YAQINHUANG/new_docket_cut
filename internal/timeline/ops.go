@@ -22,6 +22,15 @@ type TClip struct {
 	Speed    float64 `json:"speed"`
 	Volume   float64 `json:"volume"`
 	Muted    bool    `json:"muted"`
+	// 色彩调色 (L-02)
+	Brightness  float64 `json:"brightness"`
+	Contrast    float64 `json:"contrast"`
+	Saturation  float64 `json:"saturation"`
+	Temperature float64 `json:"temperature"`
+	Tint        float64 `json:"tint"`
+	// 音频淡入淡出 (L-10)
+	FadeInSec  float64 `json:"fade_in_sec"`
+	FadeOutSec float64 `json:"fade_out_sec"`
 }
 
 func (c TClip) Len() int { return c.Out - c.In }
@@ -123,6 +132,12 @@ func InsertAfter(cs []TClip, afterClipID int64, nc TClip) ([]TClip, error) {
 	}
 	if nc.Volume == 0 {
 		nc.Volume = 1.0
+	}
+	if nc.Contrast == 0 {
+		nc.Contrast = 1.0
+	}
+	if nc.Saturation == 0 {
+		nc.Saturation = 1.0
 	}
 	if afterClipID == 0 {
 		return slices.Insert(slices.Clone(cs), 0, nc), nil
