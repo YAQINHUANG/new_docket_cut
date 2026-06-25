@@ -213,3 +213,49 @@ func TestInsertAfterUngroupedAnchorUnchanged(t *testing.T) {
 		t.Fatalf("未分组锚点应紧随其后插入, got %v", out)
 	}
 }
+
+// Split 后右半段应继承 speed/volume/muted
+func TestSplitInheritsSpeedVolumeMuted(t *testing.T) {
+	clips := []TClip{
+		{ID: 1, SourceID: 1, In: 0, Out: 100, Speed: 2.0, Volume: 0.5, Muted: true},
+	}
+	out, err := Split(clips, 1, 50)
+	if err != nil {
+		t.Fatalf("Split failed: %v", err)
+	}
+	if len(out) != 2 {
+		t.Fatalf("expected 2 clips, got %d", len(out))
+	}
+	if out[1].Speed != 2.0 {
+		t.Errorf("right half speed: got %v, want 2.0", out[1].Speed)
+	}
+	if out[1].Volume != 0.5 {
+		t.Errorf("right half volume: got %v, want 0.5", out[1].Volume)
+	}
+	if !out[1].Muted {
+		t.Errorf("right half muted: got false, want true")
+	}
+}
+
+// Duplicate 后副本应继承 speed/volume/muted
+func TestDuplicateInheritsSpeedVolumeMuted(t *testing.T) {
+	clips := []TClip{
+		{ID: 1, SourceID: 1, In: 0, Out: 100, Speed: 0.5, Volume: 1.5, Muted: true},
+	}
+	out, err := Duplicate(clips, 1)
+	if err != nil {
+		t.Fatalf("Duplicate failed: %v", err)
+	}
+	if len(out) != 2 {
+		t.Fatalf("expected 2 clips, got %d", len(out))
+	}
+	if out[1].Speed != 0.5 {
+		t.Errorf("duplicate speed: got %v, want 0.5", out[1].Speed)
+	}
+	if out[1].Volume != 1.5 {
+		t.Errorf("duplicate volume: got %v, want 1.5", out[1].Volume)
+	}
+	if !out[1].Muted {
+		t.Errorf("duplicate muted: got false, want true")
+	}
+}

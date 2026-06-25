@@ -19,6 +19,9 @@ type TClip struct {
 	FlipV    bool    `json:"flip_v"`
 	GroupID  int64   `json:"group_id"`
 	FrameFPS int     `json:"frame_fps"`
+	Speed    float64 `json:"speed"`
+	Volume   float64 `json:"volume"`
+	Muted    bool    `json:"muted"`
 }
 
 func (c TClip) Len() int { return c.Out - c.In }
@@ -114,6 +117,13 @@ func Duplicate(cs []TClip, clipID int64) ([]TClip, error) {
 }
 
 func InsertAfter(cs []TClip, afterClipID int64, nc TClip) ([]TClip, error) {
+	// 确保新片段有默认值（粘贴/替换时可能未设置）
+	if nc.Speed == 0 {
+		nc.Speed = 1.0
+	}
+	if nc.Volume == 0 {
+		nc.Volume = 1.0
+	}
 	if afterClipID == 0 {
 		return slices.Insert(slices.Clone(cs), 0, nc), nil
 	}

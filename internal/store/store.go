@@ -75,6 +75,9 @@ type Clip struct {
 	FlipV     bool    `json:"flip_v"`
 	GroupID   int64   `json:"group_id"`
 	FrameFPS  int     `json:"frame_fps"`
+	Speed     float64 `json:"speed"`
+	Volume    float64 `json:"volume"`
+	Muted     bool    `json:"muted"`
 }
 
 type ClipInput struct {
@@ -91,6 +94,9 @@ type ClipInput struct {
 	FlipV    bool    `json:"flip_v"`
 	GroupID  int64   `json:"group_id"`
 	FrameFPS int     `json:"frame_fps"`
+	Speed    float64 `json:"speed"`
+	Volume   float64 `json:"volume"`
+	Muted    bool    `json:"muted"`
 }
 
 const schema = `
@@ -149,6 +155,9 @@ func Open(path string) (*Store, error) {
 		{"flip_v", "INTEGER NOT NULL DEFAULT 0"},
 		{"group_id", "INTEGER NOT NULL DEFAULT 0"},
 		{"frame_fps", "INTEGER NOT NULL DEFAULT 0"},
+		{"speed", "REAL NOT NULL DEFAULT 1.0"},
+		{"volume", "REAL NOT NULL DEFAULT 1.0"},
+		{"muted", "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		st.ensureColumn("clips", c[0], c[1])
 	}
@@ -174,6 +183,14 @@ func (s *Store) ensureColumn(table, col, decl string) {
 		}
 	}
 	s.db.Exec("ALTER TABLE " + table + " ADD COLUMN " + col + " " + decl)
+}
+
+// nzf 零值回退默认值（用于 float64 字段，如 speed/volume 历史片段未设置时回退）
+func nzf(v, def float64) float64 {
+	if v == 0 {
+		return def
+	}
+	return v
 }
 
 func (s *Store) CreateProject(name string) (*Project, error) {
@@ -365,7 +382,7 @@ func (s *Store) AppendClipWithFPS(projectID, sourceID int64, inFrame, outFrame, 
 	if err := tx.QueryRow("SELECT COALESCE(MAX(sort_order)+1,0) FROM clips WHERE project_id=?", projectID).Scan(&next); err != nil {
 		return nil, err
 	}
-	r, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,frame_fps) VALUES(?,?,?,?,?,0,0,1,0,'contain',0,0,?)",
+	r, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,frame_fps,speed,volume,muted) VALUES(?,?,?,?,?,0,0,1,0,'contain',0,0,?,1.0,1.0,0)",
 		projectID, sourceID, inFrame, outFrame, next, frameFPS)
 	if err != nil {
 		return nil, err
@@ -375,11 +392,11 @@ func (s *Store) AppendClipWithFPS(projectID, sourceID int64, inFrame, outFrame, 
 		return nil, err
 	}
 	return &Clip{ID: id, ProjectID: projectID, SourceID: sourceID, InFrame: inFrame, OutFrame: outFrame, SortOrder: next,
-		Scale: 1, FitMode: "contain", FrameFPS: frameFPS}, nil
+		Scale: 1, FitMode: "contain", FrameFPS: frameFPS, Speed: 1.0, Volume: 1.0, Muted: false}, nil
 }
 
 func (s *Store) ListClips(projectID int64) ([]Clip, error) {
-	rows, err := s.db.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
+	rows, err := s.db.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -387,7 +404,7 @@ func (s *Store) ListClips(projectID int64) ([]Clip, error) {
 	var out []Clip
 	for rows.Next() {
 		var c Clip
-		if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder, &c.TX, &c.TY, &c.Scale, &c.Rotation, &c.FitMode, &c.FlipH, &c.FlipV, &c.GroupID, &c.FrameFPS); err != nil {
+		if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder, &c.TX, &c.TY, &c.Scale, &c.Rotation, &c.FitMode, &c.FlipH, &c.FlipV, &c.GroupID, &c.FrameFPS, &c.Speed, &c.Volume, &c.Muted); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -511,18 +528,18 @@ func (s *Store) ReplaceClips(projectID int64, clips []ClipInput) error {
 		}
 		switch {
 		case c.ID != 0 && existing[c.ID]:
-			if _, err := tx.Exec(`UPDATE clips SET source_id=?,in_frame=?,out_frame=?,sort_order=?,tx=?,ty=?,scale=?,rotation=?,fit_mode=?,flip_h=?,flip_v=?,group_id=?,frame_fps=? WHERE id=? AND project_id=?`,
-				c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, c.ID, projectID); err != nil {
+			if _, err := tx.Exec(`UPDATE clips SET source_id=?,in_frame=?,out_frame=?,sort_order=?,tx=?,ty=?,scale=?,rotation=?,fit_mode=?,flip_h=?,flip_v=?,group_id=?,frame_fps=?,speed=?,volume=?,muted=? WHERE id=? AND project_id=?`,
+				c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.ID, projectID); err != nil {
 				return err
 			}
 		case c.ID != 0:
-			if _, err := tx.Exec("INSERT INTO clips(id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-				c.ID, projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS); err != nil {
+			if _, err := tx.Exec("INSERT INTO clips(id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+				c.ID, projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted); err != nil {
 				return err
 			}
 		default:
-			if _, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-				projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS); err != nil {
+			if _, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+				projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted); err != nil {
 				return err
 			}
 		}
@@ -617,7 +634,8 @@ func (s *Store) snapshotClips(projectID int64) ([]ClipInput, error) {
 	for i, c := range cs {
 		out[i] = ClipInput{ID: c.ID, SourceID: c.SourceID, InFrame: c.InFrame, OutFrame: c.OutFrame,
 			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation,
-			FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS}
+			FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS,
+			Speed: c.Speed, Volume: c.Volume, Muted: c.Muted}
 	}
 	return out, nil
 }
