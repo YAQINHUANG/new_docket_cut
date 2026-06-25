@@ -103,6 +103,11 @@ func New(d Deps) http.Handler {
 	authed.GET("/projects/:id/markers", s.listMarkersHandler)
 	authed.POST("/projects/:id/markers", s.addMarkerHandler)
 	authed.DELETE("/projects/:id/markers/:mid", s.deleteMarkerHandler)
+	// 关键帧动画 (L-20)
+	authed.GET("/projects/:id/clips/:cid/keyframes", s.listKeyframesHandler)
+	authed.POST("/projects/:id/clips/:cid/keyframes", s.addKeyframeHandler)
+	authed.PATCH("/projects/:id/keyframes/:kid", s.updateKeyframeHandler)
+	authed.DELETE("/projects/:id/keyframes/:kid", s.deleteKeyframeHandler)
 	authed.POST("/projects/:id/clips/batch-delete", s.batchDeleteClips)
 	authed.POST("/projects/:id/undo", s.undoHandler)
 	authed.POST("/projects/:id/redo", s.redoHandler)
@@ -583,6 +588,20 @@ func (s *server) export(c *gin.Context) {
 	}
 	probeCancel()
 
+	// 加载项目所有关键帧并分配到对应片段 (L-20)
+	allKfs, _ := s.d.Store.ListKeyframesByProject(pid)
+	clipKfs := make(map[int64][]media.ExportKeyframe)
+	for _, kf := range allKfs {
+		clipKfs[kf.ClipID] = append(clipKfs[kf.ClipID], media.ExportKeyframe{
+			Property: kf.Property, TimeSec: kf.TimeSec, Value: kf.Value, Easing: kf.Easing,
+		})
+	}
+	for i := range ec {
+		if kfs, ok := clipKfs[clips[i].ID]; ok {
+			ec[i].Keyframes = kfs
+		}
+	}
+
 	params, _ := json.Marshal(map[string]any{
 		"resolution": body.Resolution, "out_w": outW, "out_h": outH,
 		"fps": fps, "bitrate": bitrate, "vcodec": vcodec,
@@ -594,7 +613,14 @@ func (s *server) export(c *gin.Context) {
 	}
 	out := filepath.Join(s.d.DataDir, "export", strconv.FormatInt(rec.ID, 10)+".mp4")
 	ensureDir(filepath.Dir(out))
-	opts := media.ExportOpts{OutW: outW, OutH: outH, Fps: fps, Bitrate: bitrate, VCodec: vcodec, Out: out}
+	cmdDir := filepath.Join(s.d.DataDir, "sendcmd", strconv.FormatInt(rec.ID, 10))
+	opts := media.ExportOpts{OutW: outW, OutH: outH, Fps: fps, Bitrate: bitrate, VCodec: vcodec, Out: out, CmdDir: cmdDir}
+
+	// 为有色彩关键帧的片段生成 sendcmd 命令文件 (L-20)
+	if err := media.GenerateSendcmdFiles(ec, cmdDir, fps); err != nil {
+		log.Printf("export %d generate sendcmd files failed: %v", rec.ID, err)
+		// 非致命：sendcmd 文件生成失败时退化为静态 eq 值
+	}
 
 	s.setExport(pid, &expState{Status: "running"})
 	go func() {
@@ -2044,6 +2070,92 @@ func (s *server) deleteMarkerHandler(c *gin.Context) {
 	pid := pathID(c)
 	mid := pathIDFromParam(c, "mid")
 	if err := s.d.Store.DeleteMarker(mid, pid); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// ---------------------------------------------------------------------------
+// Keyframe handlers (L-20)
+
+// keyframePropertyWhitelist 允许的关键帧属性白名单。
+var keyframePropertyWhitelist = map[string]bool{
+	"tx": true, "ty": true, "scale": true, "rotation": true,
+	"brightness": true, "contrast": true, "saturation": true,
+}
+
+// listKeyframesHandler 返回指定片段的所有关键帧 (L-20)。
+func (s *server) listKeyframesHandler(c *gin.Context) {
+	cid := pathIDFromParam(c, "cid")
+	list, err := s.d.Store.ListKeyframes(cid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"keyframes": list})
+}
+
+// addKeyframeHandler 为片段添加关键帧 (L-20)。
+func (s *server) addKeyframeHandler(c *gin.Context) {
+	cid := pathIDFromParam(c, "cid")
+	var body struct {
+		Property string  `json:"property"`
+		TimeSec  float64 `json:"time_sec"`
+		Value    float64 `json:"value"`
+		Easing   string  `json:"easing"`
+	}
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
+	if !keyframePropertyWhitelist[body.Property] {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid property"})
+		return
+	}
+	if body.TimeSec < 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "time_sec must be >= 0"})
+		return
+	}
+	kf, err := s.d.Store.AddKeyframe(cid, body.Property, body.TimeSec, body.Value, body.Easing)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusCreated, kf)
+}
+
+// updateKeyframeHandler 更新关键帧的 value 和/或 easing (L-20)。
+func (s *server) updateKeyframeHandler(c *gin.Context) {
+	kid := pathIDFromParam(c, "kid")
+	var body struct {
+		Value  *float64 `json:"value"`
+		Easing *string  `json:"easing"`
+	}
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
+	// value 默认 0（允许显式设为 0），easing 空字符串表示不更新
+	var value float64
+	if body.Value != nil {
+		value = *body.Value
+	}
+	easing := ""
+	if body.Easing != nil {
+		easing = *body.Easing
+	}
+	if err := s.d.Store.UpdateKeyframe(kid, value, easing); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// deleteKeyframeHandler 删除关键帧 (L-20)。
+func (s *server) deleteKeyframeHandler(c *gin.Context) {
+	kid := pathIDFromParam(c, "kid")
+	if err := s.d.Store.DeleteKeyframe(kid); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}

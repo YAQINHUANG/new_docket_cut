@@ -123,6 +123,17 @@ type ClipInput struct {
 	Reverse bool `json:"reverse"`
 }
 
+// Keyframe 表示片段某属性的关键帧动画节点 (L-20)。
+type Keyframe struct {
+	ID        int64   `json:"id"`
+	ClipID    int64   `json:"clip_id"`
+	Property  string  `json:"property"`  // tx/ty/scale/rotation/brightness/contrast/saturation
+	TimeSec   float64 `json:"time_sec"`  // 片段内时间位置（秒）
+	Value     float64 `json:"value"`
+	Easing    string  `json:"easing"`    // linear/ease_in/ease_out/ease_in_out
+	CreatedAt string  `json:"created_at"`
+}
+
 const schema = `
 CREATE TABLE IF NOT EXISTS projects (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);
@@ -149,6 +160,10 @@ func Open(path string) (*Store, error) {
 	}
 	if _, err := db.Exec("PRAGMA busy_timeout=5000"); err != nil {
 		return nil, fmt.Errorf("set busy_timeout: %w", err)
+	}
+	// 启用外键约束，使 ON DELETE CASCADE 生效（关键帧级联删除）(L-20)
+	if _, err := db.Exec("PRAGMA foreign_keys = ON"); err != nil {
+		return nil, fmt.Errorf("set foreign_keys: %w", err)
 	}
 	db.SetMaxOpenConns(1) // SQLite 写串行，单连接避免锁冲突
 	st := &Store{db: db}
@@ -178,6 +193,18 @@ func Open(path string) (*Store, error) {
 		color TEXT NOT NULL DEFAULT '#ff9500',
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	)`)
+	// 关键帧动画表 (L-20)
+	st.db.Exec(`CREATE TABLE IF NOT EXISTS keyframes(
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		clip_id INTEGER NOT NULL,
+		property TEXT NOT NULL,
+		time_sec REAL NOT NULL,
+		value REAL NOT NULL,
+		easing TEXT DEFAULT 'linear',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		FOREIGN KEY (clip_id) REFERENCES clips(id) ON DELETE CASCADE
+	)`)
+	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_keyframes_clip ON keyframes(clip_id)`)
 	st.ensureColumn("projects", "version", "INTEGER NOT NULL DEFAULT 0")
 	for _, c := range [][2]string{
 		{"tx", "REAL NOT NULL DEFAULT 0"},
@@ -260,6 +287,10 @@ func (s *Store) DeleteProject(id int64) error {
 		return err
 	}
 	defer tx.Rollback()
+	// 级联删除关键帧（通过子查询定位项目下所有片段的关键帧）(L-20)
+	if _, err := tx.Exec("DELETE FROM keyframes WHERE clip_id IN (SELECT id FROM clips WHERE project_id=?)", id); err != nil {
+		return err
+	}
 	if _, err := tx.Exec("DELETE FROM clips WHERE project_id=?", id); err != nil {
 		return err
 	}
@@ -556,6 +587,10 @@ func (s *Store) ReplaceClips(projectID int64, clips []ClipInput) error {
 	// 先删除不再保留的片段（避免与显式 ID 插入冲突）
 	for id := range existing {
 		if !keep[id] {
+			// 级联删除被移除片段的关键帧 (L-20)
+			if _, err := tx.Exec("DELETE FROM keyframes WHERE clip_id=?", id); err != nil {
+				return err
+			}
 			if _, err := tx.Exec("DELETE FROM clips WHERE id=? AND project_id=?", id, projectID); err != nil {
 				return err
 			}
@@ -790,6 +825,82 @@ func (s *Store) AddMarker(projectID int64, pos float64, label, color string) (*M
 // DeleteMarker 删除指定标记点（需校验 projectID 防止越权删除其他项目的标记）。
 func (s *Store) DeleteMarker(id, projectID int64) error {
 	_, err := s.db.Exec("DELETE FROM markers WHERE id=? AND project_id=?", id, projectID)
+	return err
+}
+
+// ---- 关键帧动画 (L-20) ----
+
+// ListKeyframes 返回指定片段的所有关键帧，按 time_sec 升序。
+func (s *Store) ListKeyframes(clipID int64) ([]Keyframe, error) {
+	rows, err := s.db.Query("SELECT id,clip_id,property,time_sec,value,easing,created_at FROM keyframes WHERE clip_id=? ORDER BY time_sec", clipID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Keyframe
+	for rows.Next() {
+		var kf Keyframe
+		if err := rows.Scan(&kf.ID, &kf.ClipID, &kf.Property, &kf.TimeSec, &kf.Value, &kf.Easing, &kf.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, kf)
+	}
+	return out, rows.Err()
+}
+
+// ListKeyframesByProject 返回项目下所有片段的关键帧（JOIN clips 过滤 project_id）。
+func (s *Store) ListKeyframesByProject(projectID int64) ([]Keyframe, error) {
+	rows, err := s.db.Query(`SELECT k.id,k.clip_id,k.property,k.time_sec,k.value,k.easing,k.created_at
+		FROM keyframes k JOIN clips c ON k.clip_id = c.id
+		WHERE c.project_id=? ORDER BY k.clip_id, k.time_sec`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Keyframe
+	for rows.Next() {
+		var kf Keyframe
+		if err := rows.Scan(&kf.ID, &kf.ClipID, &kf.Property, &kf.TimeSec, &kf.Value, &kf.Easing, &kf.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, kf)
+	}
+	return out, rows.Err()
+}
+
+// AddKeyframe 为片段添加一个关键帧。easing 为空时默认 linear。
+func (s *Store) AddKeyframe(clipID int64, property string, timeSec, value float64, easing string) (*Keyframe, error) {
+	if easing == "" {
+		easing = "linear"
+	}
+	r, err := s.db.Exec("INSERT INTO keyframes(clip_id,property,time_sec,value,easing) VALUES(?,?,?,?,?)",
+		clipID, property, timeSec, value, easing)
+	if err != nil {
+		return nil, err
+	}
+	id, _ := r.LastInsertId()
+	return &Keyframe{ID: id, ClipID: clipID, Property: property, TimeSec: timeSec, Value: value, Easing: easing}, nil
+}
+
+// UpdateKeyframe 更新关键帧的 value 和 easing（均可选，空 easing 保持不变）。
+func (s *Store) UpdateKeyframe(id int64, value float64, easing string) error {
+	if easing == "" {
+		_, err := s.db.Exec("UPDATE keyframes SET value=? WHERE id=?", value, id)
+		return err
+	}
+	_, err := s.db.Exec("UPDATE keyframes SET value=?,easing=? WHERE id=?", value, easing, id)
+	return err
+}
+
+// DeleteKeyframe 删除指定关键帧。
+func (s *Store) DeleteKeyframe(id int64) error {
+	_, err := s.db.Exec("DELETE FROM keyframes WHERE id=?", id)
+	return err
+}
+
+// DeleteKeyframesByClip 删除指定片段的所有关键帧（片段删除时级联调用）。
+func (s *Store) DeleteKeyframesByClip(clipID int64) error {
+	_, err := s.db.Exec("DELETE FROM keyframes WHERE clip_id=?", clipID)
 	return err
 }
 

@@ -1,8 +1,9 @@
 import { useState, useRef, useEffect, useCallback } from "react";
-import type { Clip, Source } from "./api";
+import type { Clip, Source, Keyframe } from "./api";
 import type { Transform } from "./transform";
 import { previewTransform, applyPan, applyScale, colorFilter } from "./transform";
 import { clipAtSec, totalSec, clipStartsSec, rulerLabelSec } from "./timelineMath";
+import { interpolateKeyframes } from "./keyframeMath";
 
 const GEAR_STEPS = [1, 5, 10, 30, 60];
 
@@ -25,6 +26,7 @@ export function PreviewPlayer({
   saturation = 1,
   temperature = 0,
   tint = 0,
+  keyframes = [],
 }: {
   clips: Clip[];
   sources: Source[];
@@ -44,6 +46,7 @@ export function PreviewPlayer({
   saturation?: number;
   temperature?: number;
   tint?: number;
+  keyframes?: Keyframe[];
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const bgVideoRef = useRef<HTMLVideoElement>(null); // 模糊背景层视频
@@ -86,6 +89,27 @@ export function PreviewPlayer({
   const clipStartSec = clipIdx >= 0 ? starts[clipIdx] : 0;
   const srcSec = clip ? clip.in_frame / clipFps + (currentSec - clipStartSec) : 0;
   const srcFrame = Math.round(srcSec * clipFps); // 当前片段真实源帧(用于显示)
+
+  // 关键帧插值：根据当前片段内时间用 interpolateKeyframes 计算属性值，有结果则覆盖静态值
+  const tInClip = clip ? currentSec - clipStartSec : 0;
+  const interpTx = interpolateKeyframes(keyframes, "tx", tInClip);
+  const interpTy = interpolateKeyframes(keyframes, "ty", tInClip);
+  const interpScale = interpolateKeyframes(keyframes, "scale", tInClip);
+  const interpRotation = interpolateKeyframes(keyframes, "rotation", tInClip);
+  const interpBrightness = interpolateKeyframes(keyframes, "brightness", tInClip);
+  const interpContrast = interpolateKeyframes(keyframes, "contrast", tInClip);
+  const interpSaturation = interpolateKeyframes(keyframes, "saturation", tInClip);
+  // 有效变换：有插值结果则覆盖静态值，无则保持原值
+  const effTransform: Transform = {
+    ...transform,
+    tx: interpTx ?? transform.tx,
+    ty: interpTy ?? transform.ty,
+    scale: interpScale ?? transform.scale,
+    rotation: interpRotation ?? transform.rotation,
+  };
+  const effBrightness = interpBrightness ?? brightness;
+  const effContrast = interpContrast ?? contrast;
+  const effSaturation = interpSaturation ?? saturation;
 
   // 拖动定位时（未播放）把代理视频 seek 到中线所在帧，让预览实时显示当前画面
   useEffect(() => {
@@ -292,8 +316,8 @@ export function PreviewPlayer({
             width: "100%",
             height: "100%",
             objectFit: "none",
-            transform: previewTransform(transform, srcW, srcH, containerW, containerH, fitMode),
-            filter: colorFilter(brightness, contrast, saturation, temperature, tint),
+            transform: previewTransform(effTransform, srcW, srcH, containerW, containerH, fitMode),
+            filter: colorFilter(effBrightness, effContrast, effSaturation, temperature, tint),
             zIndex: 1,
           }}
         />

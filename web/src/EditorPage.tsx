@@ -1,11 +1,12 @@
 import { useEffect, useState, useRef, useCallback } from "react";
-import type { Source, Clip, Marker } from "./api";
+import type { Source, Clip, Marker, Keyframe } from "./api";
 import { listSources, listClips, importSource, appendClip,
   splitClip, deleteClip, mergeNext, duplicateClip, moveClipDir, undo, redo,
   newGroup, joinGroup, leaveGroup, deleteGroup, duplicateGroup, moveGroup, dissolveGroup,
   setTransform as apiSetTransform, setAspect as apiSetAspect, copyAttrs, replaceSource, getProject,
   setSpeed as apiSetSpeed, setVolume as apiSetVolume, batchDeleteClips,
-  freezeClip, setReverse as apiSetReverse, listMarkers, addMarker, deleteMarker } from "./api";
+  freezeClip, setReverse as apiSetReverse, listMarkers, addMarker, deleteMarker,
+  listKeyframes, addKeyframe, deleteKeyframe } from "./api";
 import { ExportPage } from "./ExportPage";
 import { OfflineBanner } from "./OfflineBanner";
 import { StatusToasts } from "./StatusToasts";
@@ -33,6 +34,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [online, setOnline] = useState(true);
   const [storageLow, setStorageLow] = useState(false);
   const [markers, setMarkers] = useState<Marker[]>([]);
+  const [keyframes, setKeyframes] = useState<Keyframe[]>([]);
 
   // 健康检查 + 磁盘空间轮询
   useEffect(() => {
@@ -262,6 +264,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setFadeOutSec(c.fade_out_sec ?? 0);
     }
   }, [currentClip?.id, transformVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 切换片段时加载该片段的关键帧
+  useEffect(() => {
+    if (!currentClip) { setKeyframes([]); return; }
+    listKeyframes(projectId, currentClip.id).then(setKeyframes).catch(() => setKeyframes([]));
+  }, [currentClip?.id, projectId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 编辑变换时乐观同步本地 clips，避免切走再切回时从陈旧 clips 读回原始值（bug3 根因）
   useEffect(() => {
@@ -631,6 +639,40 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     setTimeout(() => setLastAction(""), 2000);
   }, [projectId]);
 
+  // ---- 添加关键帧：在当前播放时间(片段内)为指定属性添加关键帧 ----
+  const handleAddKeyframe = useCallback(async (property: string) => {
+    if (!currentClip) return;
+    const timeInClip = centerSec - currentClipStartSec;
+    // 获取当前属性值
+    let value = 0;
+    if (property === "scale") value = transform.scale;
+    else if (property === "rotation") value = transform.rotation;
+    else if (property === "tx") value = transform.tx;
+    else if (property === "ty") value = transform.ty;
+    else if (property === "brightness") value = color.brightness;
+    else if (property === "contrast") value = color.contrast;
+    else if (property === "saturation") value = color.saturation;
+    try {
+      await addKeyframe(projectId, currentClip.id, property, timeInClip, value);
+      setKeyframes(await listKeyframes(projectId, currentClip.id));
+    } catch {
+      setLastAction("添加关键帧失败");
+      setTimeout(() => setLastAction(""), 2000);
+    }
+  }, [currentClip, projectId, centerSec, currentClipStartSec, transform, color]);
+
+  // ---- 删除关键帧 ----
+  const handleDeleteKeyframe = useCallback(async (kid: number) => {
+    if (!currentClip) return;
+    try {
+      await deleteKeyframe(projectId, kid);
+      setKeyframes(await listKeyframes(projectId, currentClip.id));
+    } catch {
+      setLastAction("删除关键帧失败");
+      setTimeout(() => setLastAction(""), 2000);
+    }
+  }, [currentClip, projectId]);
+
   // ---- 多选模式 + 批量删除 ----
   const toggleMultiSelect = useCallback(() => {
     setMultiSelectMode((prev) => {
@@ -693,6 +735,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         saturation={color.saturation}
         temperature={color.temperature}
         tint={color.tint}
+        keyframes={keyframes}
       />
 
       {/* 时间线紧跟预览区，方便边看边操作 */}
@@ -775,6 +818,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         markers={markers}
         onAddMarker={handleAddMarker}
         onDeleteMarker={handleDeleteMarker}
+        keyframes={keyframes}
+        onDeleteKeyframe={handleDeleteKeyframe}
       />
       <div style={{ fontSize: 11, color: "#888", marginTop: 4 }}>
         播放头: {rulerLabelSec(centerSec)}
@@ -875,6 +920,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onFadeChange={handleFadeChange}
         reverse={reverse}
         onReverseToggle={handleReverseToggle}
+        currentSec={currentClip ? centerSec - currentClipStartSec : 0}
+        keyframes={keyframes}
+        onAddKeyframe={handleAddKeyframe}
+        onDeleteKeyframe={handleDeleteKeyframe}
       />
 
       <div style={{ height: 12 }} />

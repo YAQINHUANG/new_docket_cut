@@ -32,6 +32,7 @@ vi.mock("./api", () => ({
   listMarkers: vi.fn().mockResolvedValue([]),
   addMarker: vi.fn().mockResolvedValue({ id: 1, project_id: 1, position_sec: 0, label: "", color: "#ff9500" }),
   deleteMarker: vi.fn().mockResolvedValue({ ok: true }),
+  listKeyframes: vi.fn().mockResolvedValue([]),
 }));
 
 vi.mock("./Timeline", () => ({

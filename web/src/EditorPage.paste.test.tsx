@@ -20,6 +20,7 @@ vi.mock("./api", async (orig) => {
       { id: 1, source_id: 10, sort_order: 0, in_frame: 0, out_frame: 300 },
     ])),
     listMarkers: vi.fn(() => Promise.resolve([])),
+    listKeyframes: vi.fn(() => Promise.resolve([])),
     copyAttrs: vi.fn(() => Promise.resolve({ clips: [] })),
     setTransform: vi.fn(() => Promise.resolve({ clips: [] })),
   };

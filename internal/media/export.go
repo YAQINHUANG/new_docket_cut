@@ -2,9 +2,21 @@ package media
 
 import (
 	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 )
+
+// ExportKeyframe 是导出用的关键帧数据（与 store.Keyframe 对应，去除 DB 字段）(L-20)。
+type ExportKeyframe struct {
+	Property string  // tx/ty/scale/rotation/brightness/contrast/saturation
+	TimeSec  float64
+	Value    float64
+	Easing   string
+}
 
 // ExportClipV2 是成片导出的单个片段：从源按时间裁剪 + 应用变换。
 type ExportClipV2 struct {
@@ -31,6 +43,9 @@ type ExportClipV2 struct {
 	FadeOutSec float64
 	// 倒放 (L-15)
 	Reverse bool
+	// 关键帧动画 (L-20)
+	Keyframes []ExportKeyframe
+	CmdFile   string // sendcmd 命令文件路径（有色彩关键帧时由 GenerateSendcmdFiles 设置）
 }
 
 // ExportOpts 是导出输出参数。
@@ -40,6 +55,7 @@ type ExportOpts struct {
 	Bitrate    string
 	VCodec     string // h264_qsv | hevc_qsv | libx264 ...
 	Out        string
+	CmdDir     string // sendcmd 命令文件临时目录（有关键帧时使用）(L-20)
 }
 
 // maxIntermediateDim 限制单段变换后中间帧的最大边长（8K 级）。
@@ -146,7 +162,12 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		brightness := c.Brightness
 		contrast := c.Contrast
 		saturation := c.Saturation
-		if brightness != 0 || contrast != 1.0 || saturation != 1.0 {
+		if c.CmdFile != "" {
+			// 有关键帧动画：用 sendcmd 动态修改 eq 参数 (L-20)
+			// eq 初始值用片段静态值，sendcmd 在运行时按帧覆盖
+			fmt.Fprintf(&fc, ",sendcmd=c=%s,eq=brightness=%s:contrast=%s:saturation=%s",
+				c.CmdFile, trimNum(brightness), trimNum(contrast), trimNum(saturation))
+		} else if brightness != 0 || contrast != 1.0 || saturation != 1.0 {
 			fmt.Fprintf(&fc, ",eq=brightness=%s:contrast=%s:saturation=%s",
 				trimNum(brightness), trimNum(contrast), trimNum(saturation))
 		}
@@ -256,4 +277,115 @@ func nz(v, d float64) float64 {
 		return d
 	}
 	return v
+}
+
+// ---- 关键帧插值 (L-20) ----
+
+// interpolateKeyframes 在时间 t 处对指定属性进行关键帧插值。
+// 返回插值结果和是否有关键帧（false 表示该属性无关键帧，调用方应使用静态值）。
+func interpolateKeyframes(kfs []ExportKeyframe, property string, t float64) (float64, bool) {
+	// 筛选该属性的关键帧
+	var filtered []ExportKeyframe
+	for _, kf := range kfs {
+		if kf.Property == property {
+			filtered = append(filtered, kf)
+		}
+	}
+	if len(filtered) == 0 {
+		return 0, false // 无关键帧
+	}
+	if len(filtered) == 1 {
+		return filtered[0].Value, true // 单关键帧，恒定
+	}
+	// 按 time_sec 排序
+	sort.Slice(filtered, func(i, j int) bool { return filtered[i].TimeSec < filtered[j].TimeSec })
+	if t <= filtered[0].TimeSec {
+		return filtered[0].Value, true
+	}
+	if t >= filtered[len(filtered)-1].TimeSec {
+		return filtered[len(filtered)-1].Value, true
+	}
+	// 找到 t 所在的两个关键帧
+	for i := 0; i < len(filtered)-1; i++ {
+		if t >= filtered[i].TimeSec && t < filtered[i+1].TimeSec {
+			progress := (t - filtered[i].TimeSec) / (filtered[i+1].TimeSec - filtered[i].TimeSec)
+			switch filtered[i].Easing {
+			case "ease_in":
+				progress = progress * progress
+			case "ease_out":
+				progress = 1 - (1-progress)*(1-progress)
+			case "ease_in_out":
+				if progress < 0.5 {
+					progress = 2 * progress * progress
+				} else {
+					progress = 1 - math.Pow(-2*progress+2, 2)/2
+				}
+			}
+			return filtered[i].Value + (filtered[i+1].Value - filtered[i].Value) * progress, true
+		}
+	}
+	return filtered[len(filtered)-1].Value, true
+}
+
+// hasColorKeyframes 检查关键帧列表中是否包含 brightness/contrast/saturation 属性。
+func hasColorKeyframes(kfs []ExportKeyframe) bool {
+	for _, kf := range kfs {
+		switch kf.Property {
+		case "brightness", "contrast", "saturation":
+			return true
+		}
+	}
+	return false
+}
+
+// GenerateSendcmdFiles 为有色彩关键帧的片段生成 sendcmd 命令文件，设置 CmdFile 字段。
+// 调用方在 ExportArgsV2 之前调用此函数，并传入临时目录 cmdDir 和输出 fps。
+// 无关键帧的片段不受影响。
+func GenerateSendcmdFiles(clips []ExportClipV2, cmdDir string, fps int) error {
+	if cmdDir == "" || fps <= 0 {
+		return nil
+	}
+	if err := os.MkdirAll(cmdDir, 0o755); err != nil {
+		return fmt.Errorf("create cmd dir: %w", err)
+	}
+	for i := range clips {
+		c := &clips[i]
+		if !hasColorKeyframes(c.Keyframes) {
+			continue
+		}
+		speed := nz(c.Speed, 1.0)
+		rawDur := c.OutSec - c.InSec
+		dur0 := rawDur / speed // 调速后实际时长（sendcmd 时间轴）
+		if dur0 <= 0 {
+			continue
+		}
+		totalFrames := int(dur0 * float64(fps))
+		if totalFrames < 1 {
+			totalFrames = 1
+		}
+		var sb strings.Builder
+		for frame := 0; frame <= totalFrames; frame++ {
+			outTime := float64(frame) / float64(fps) // sendcmd 滤镜处的时间戳
+			if outTime > dur0 {
+				outTime = dur0
+			}
+			clipTime := outTime * speed // 换算回片段内时间（关键帧 TimeSec 的基准）
+			// 对每个色彩属性插值；无关键帧的属性跳过（保持静态值）
+			if v, ok := interpolateKeyframes(c.Keyframes, "brightness", clipTime); ok {
+				fmt.Fprintf(&sb, "%s eq brightness %s;\n", trimNum(outTime), trimNum(v))
+			}
+			if v, ok := interpolateKeyframes(c.Keyframes, "contrast", clipTime); ok {
+				fmt.Fprintf(&sb, "%s eq contrast %s;\n", trimNum(outTime), trimNum(v))
+			}
+			if v, ok := interpolateKeyframes(c.Keyframes, "saturation", clipTime); ok {
+				fmt.Fprintf(&sb, "%s eq saturation %s;\n", trimNum(outTime), trimNum(v))
+			}
+		}
+		fpath := filepath.Join(cmdDir, fmt.Sprintf("clip_%d.cmd", i))
+		if err := os.WriteFile(fpath, []byte(sb.String()), 0o644); err != nil {
+			return fmt.Errorf("write sendcmd file for clip %d: %w", i, err)
+		}
+		clips[i].CmdFile = fpath
+	}
+	return nil
 }

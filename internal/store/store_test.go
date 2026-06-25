@@ -510,3 +510,155 @@ func TestSourceWaveformPathPersist(t *testing.T) {
 		t.Fatalf("FindSourceByHash WaveformPath 应为 %q, got %+v", wp, found)
 	}
 }
+
+// 关键帧 CRUD (L-20)
+func TestKeyframesCRUD(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	clip, _ := s.AppendClip(p.ID, src.ID, 0, 300)
+
+	// 添加关键帧
+	kf1, err := s.AddKeyframe(clip.ID, "brightness", 0.0, 0.0, "linear")
+	if err != nil {
+		t.Fatalf("add keyframe 1: %v", err)
+	}
+	if kf1.ID == 0 || kf1.ClipID != clip.ID || kf1.Property != "brightness" || kf1.Value != 0.0 || kf1.Easing != "linear" {
+		t.Fatalf("bad keyframe 1: %+v", kf1)
+	}
+	kf2, err := s.AddKeyframe(clip.ID, "brightness", 5.0, 0.5, "ease_in")
+	if err != nil {
+		t.Fatalf("add keyframe 2: %v", err)
+	}
+	// 空 easing 应回退为 linear
+	kf3, err := s.AddKeyframe(clip.ID, "contrast", 2.5, 1.5, "")
+	if err != nil {
+		t.Fatalf("add keyframe 3: %v", err)
+	}
+	if kf3.Easing != "linear" {
+		t.Fatalf("空 easing 应回退为 linear, got %q", kf3.Easing)
+	}
+
+	// 列出关键帧（按 time_sec 升序）
+	list, err := s.ListKeyframes(clip.ID)
+	if err != nil {
+		t.Fatalf("list keyframes: %v", err)
+	}
+	if len(list) != 3 {
+		t.Fatalf("want 3 keyframes, got %d", len(list))
+	}
+	// 验证排序：kf1(0.0) < kf3(2.5) < kf2(5.0)
+	if list[0].ID != kf1.ID || list[1].ID != kf3.ID || list[2].ID != kf2.ID {
+		t.Fatalf("keyframes order wrong: %+v", list)
+	}
+
+	// ListKeyframesByProject 应返回项目所有关键帧
+	projList, err := s.ListKeyframesByProject(p.ID)
+	if err != nil {
+		t.Fatalf("list by project: %v", err)
+	}
+	if len(projList) != 3 {
+		t.Fatalf("want 3 keyframes in project, got %d", len(projList))
+	}
+
+	// 更新关键帧
+	if err := s.UpdateKeyframe(kf2.ID, 0.8, "ease_out"); err != nil {
+		t.Fatalf("update keyframe: %v", err)
+	}
+	list, _ = s.ListKeyframes(clip.ID)
+	var updated *Keyframe
+	for i := range list {
+		if list[i].ID == kf2.ID {
+			updated = &list[i]
+			break
+		}
+	}
+	if updated == nil {
+		t.Fatal("updated keyframe not found")
+	}
+	if updated.Value != 0.8 || updated.Easing != "ease_out" {
+		t.Fatalf("update failed: value=%v easing=%q", updated.Value, updated.Easing)
+	}
+
+	// 更新仅 value（easing 为空时不更新）
+	if err := s.UpdateKeyframe(kf2.ID, 0.9, ""); err != nil {
+		t.Fatalf("update keyframe value only: %v", err)
+	}
+	list, _ = s.ListKeyframes(clip.ID)
+	for i := range list {
+		if list[i].ID == kf2.ID {
+			if list[i].Value != 0.9 || list[i].Easing != "ease_out" {
+				t.Fatalf("value-only update failed: value=%v easing=%q", list[i].Value, list[i].Easing)
+			}
+			break
+		}
+	}
+
+	// 删除关键帧
+	if err := s.DeleteKeyframe(kf3.ID); err != nil {
+		t.Fatalf("delete keyframe: %v", err)
+	}
+	list, _ = s.ListKeyframes(clip.ID)
+	if len(list) != 2 {
+		t.Fatalf("after delete want 2 keyframes, got %d", len(list))
+	}
+
+	// DeleteKeyframesByClip 删除片段所有关键帧
+	if err := s.DeleteKeyframesByClip(clip.ID); err != nil {
+		t.Fatalf("delete by clip: %v", err)
+	}
+	list, _ = s.ListKeyframes(clip.ID)
+	if len(list) != 0 {
+		t.Fatalf("after delete-by-clip want 0, got %d", len(list))
+	}
+}
+
+// 删除片段时关键帧应级联删除 (L-20)
+func TestKeyframesCascadeDelete(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	c0, _ := s.AppendClip(p.ID, src.ID, 0, 150)
+	c1, _ := s.AppendClip(p.ID, src.ID, 0, 150)
+
+	// 为两个片段各添加关键帧
+	s.AddKeyframe(c0.ID, "brightness", 0.0, 0.1, "linear")
+	s.AddKeyframe(c0.ID, "brightness", 3.0, 0.5, "ease_in")
+	s.AddKeyframe(c1.ID, "contrast", 1.0, 1.5, "linear")
+
+	// 验证初始状态
+	list0, _ := s.ListKeyframes(c0.ID)
+	if len(list0) != 2 {
+		t.Fatalf("c0 want 2 keyframes, got %d", len(list0))
+	}
+	list1, _ := s.ListKeyframes(c1.ID)
+	if len(list1) != 1 {
+		t.Fatalf("c1 want 1 keyframe, got %d", len(list1))
+	}
+
+	// 通过 ReplaceClips 删除 c0（不在新列表中）
+	s.ReplaceClips(p.ID, []ClipInput{
+		{ID: c1.ID, SourceID: src.ID, InFrame: 0, OutFrame: 150},
+	})
+	// c0 的关键帧应被级联删除
+	list0, _ = s.ListKeyframes(c0.ID)
+	if len(list0) != 0 {
+		t.Fatalf("after ReplaceClips delete c0, want 0 keyframes for c0, got %d", len(list0))
+	}
+	// c1 的关键帧应保留
+	list1, _ = s.ListKeyframes(c1.ID)
+	if len(list1) != 1 {
+		t.Fatalf("c1 keyframes should survive, want 1, got %d", len(list1))
+	}
+
+	// 删除项目应级联删除所有关键帧
+	if err := s.DeleteProject(p.ID); err != nil {
+		t.Fatalf("delete project: %v", err)
+	}
+	projList, _ := s.ListKeyframesByProject(p.ID)
+	if len(projList) != 0 {
+		t.Fatalf("after project delete want 0 keyframes, got %d", len(projList))
+	}
+}

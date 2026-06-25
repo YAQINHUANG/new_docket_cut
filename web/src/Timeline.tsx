@@ -1,5 +1,5 @@
 import { useEffect, useRef, useCallback, useState } from "react";
-import { getWaveform, type Source, type Marker } from "./api";
+import { getWaveform, type Source, type Marker, type Keyframe } from "./api";
 import { pinchZoom, stripTileIndex, thumbSlots,
   clipStartsSec, clipDurSec, clipAtSec, rulerLabelSec, rulerStepSec,
   zoomAnchorScrollSec, dragScrollSec } from "./timelineMath";
@@ -30,10 +30,12 @@ interface TimelineProps {
   markers?: Marker[];
   onAddMarker?: (sec: number) => void;
   onDeleteMarker?: (id: number) => void;
+  keyframes?: Keyframe[];
+  onDeleteKeyframe?: (kid: number) => void;
 }
 
 // 时间线 x 轴单位为「秒」：每段宽度 = (out-in)/源fps × pxPerSecond，宽度与时长成正比(混合 fps 不失真)。
-export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker }: TimelineProps) {
+export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe }: TimelineProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const W = 390, H = 150;
   const centerX = W / 2;
@@ -237,6 +239,35 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
       ctx.fillStyle = "#fff";
       ctx.font = "bold 10px system-ui";
       ctx.fillText(`#${c.id}`, xClip + 4, top + 11);
+
+      // 关键帧菱形标记：在片段色块上按 time_sec 定位，不同属性用不同颜色
+      if (keyframes && wClip > 0 && durSec > 0) {
+        const clipKfs = keyframes.filter(k => k.clip_id === c.id);
+        const kfY = top + bh / 2; // 垂直居中
+        for (const kf of clipKfs) {
+          const kfX = xClip + (kf.time_sec / durSec) * wClip;
+          if (kfX < xClip - 6 || kfX > xClip + wClip + 6) continue;
+          // 颜色映射：tx/ty=蓝、scale=绿、rotation=紫、brightness/contrast/saturation=橙
+          let color = "#ff9500";
+          if (kf.property === "tx" || kf.property === "ty") color = "#0a84ff";
+          else if (kf.property === "scale") color = "#32d74b";
+          else if (kf.property === "rotation") color = "#bf5af2";
+          // 菱形 6px
+          const half = 3;
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.moveTo(kfX, kfY - half);
+          ctx.lineTo(kfX + half, kfY);
+          ctx.lineTo(kfX, kfY + half);
+          ctx.lineTo(kfX - half, kfY);
+          ctx.closePath();
+          ctx.fill();
+          // 白色描边增强可见性
+          ctx.strokeStyle = "#fff";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+      }
     });
 
     // 分组红框：每个非零 group_id 是一个连续块，画红框 + 组号 G{n}
@@ -317,7 +348,7 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
     ctx.moveTo(centerX, 0);
     ctx.lineTo(centerX, H);
     ctx.stroke();
-  }, [clips, sources, pxPerSecond, scrollSec, W, H, centerX, centerSec, getSheet, imgVersion, waveformVersion, multiSelectMode, selectedClipIds, markers]);
+  }, [clips, sources, pxPerSecond, scrollSec, W, H, centerX, centerSec, getSheet, imgVersion, waveformVersion, multiSelectMode, selectedClipIds, markers, keyframes]);
 
   useEffect(() => { draw(); }, [draw]);
 
@@ -360,13 +391,37 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.current.size === 1) {
       drag.current = { startScroll: scrollSec, startX: e.clientX, startPx: pxPerSecond, pinchDist0: 0 };
-      // 单指按下且提供了标记回调时，启动长按定时器(500ms)
-      if (onAddMarker || onDeleteMarker) {
+      // 单指按下且提供了标记/关键帧回调时，启动长按定时器(500ms)
+      if (onAddMarker || onDeleteMarker || (keyframes && onDeleteKeyframe)) {
         const rect = (e.currentTarget as HTMLCanvasElement).getBoundingClientRect();
         const x = e.clientX - rect.left;
         const clickSec = scrollSec + x / pxPerSecond;
         longPressRef.current = { timer: null, startX: e.clientX, startY: e.clientY };
         longPressRef.current.timer = setTimeout(() => {
+          // 检查是否命中关键帧菱形（阈值 10px）
+          if (keyframes && onDeleteKeyframe) {
+            const starts = clipStartsSec(clips, sources);
+            for (let i = 0; i < clips.length; i++) {
+              const c = clips[i];
+              const clipKfs = keyframes.filter(k => k.clip_id === c.id);
+              if (clipKfs.length === 0) continue;
+              const s = starts[i];
+              const durSec = clipDurSec(c, sources);
+              if (durSec <= 0) continue;
+              const xClip = (s - scrollSec) * pxPerSecond;
+              const wClip = durSec * pxPerSecond;
+              for (const kf of clipKfs) {
+                const kfX = xClip + (kf.time_sec / durSec) * wClip;
+                if (Math.abs(kfX - x) < 10) {
+                  if (confirm("Delete this keyframe?")) {
+                    onDeleteKeyframe(kf.id);
+                  }
+                  longPressRef.current = null;
+                  return;
+                }
+              }
+            }
+          }
           // 检查是否命中已有标记点（阈值 10px）
           const hit = markers?.find((m) => Math.abs((m.position_sec - scrollSec) * pxPerSecond - x) < 10);
           if (hit && onDeleteMarker) {

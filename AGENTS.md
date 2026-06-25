@@ -14,6 +14,7 @@
 - V9 (2026-06-25): P1 第二批功能实现：clips 表扩展 brightness/contrast/saturation/temperature/tint/fade_in_sec/fade_out_sec 字段；L-02 色彩调色(eq+colorbalance 导出+CSS filter 预览+ParamPanel 滑块)；L-10 音频淡入淡出(afade 导出+ParamPanel 输入)；L-09 模糊背景填充(fit_mode=blur+boxblur 导出+模糊 video 层预览)；审核修复 transformHandler 解析色彩/淡入淡出字段+范围校验+contrast/saturation 零值合法。
 - V10 (2026-06-25): P1 第三批功能实现：clips 表扩展 reverse 字段+新增 markers 表(id/project_id/position_sec/label/color/created_at)；L-14 定格(freezeHandler 拆分+插入单帧片段+ClipToolbar ❄按钮)；L-15 倒放(reverse 字段+reverseHandler+导出 reverse/areverse 滤镜+ParamPanel 开关)；L-16 标记点(独立表+CRUD API+Timeline canvas 渲染+长按添加/删除)；审核修复 listMarkers 信封解析/DeleteMarker project_id 鉴权/freezeHandler 帧重叠(right.In=frame+1)/blur 背景reverse/handleFreeze+handleReverseToggle flushTransform/handleReverseToggle 乐观回滚+setCanRedo。
 - V11 (2026-06-25): P1 第四批功能实现：sources 表扩展 waveform_path 列；L-04 音频波形显示(FFmpeg f32le PCM 降采样+JSON 缓存+Timeline canvas 半透明镜像渲染+按 clip in/out_frame 裁取对应片段)；L-12 手机本地上传(multipart 上传端点+扩展名白名单+2GB 限制+路径穿越防护+SourceBrowser 上传按钮+进度条)；审核修复波形坐标系裁取/上传大小限制/PCM -vn 减开销/上传按钮 disabled/失败文件清理。
+- V12 (2026-06-25): 切片 20 后端：关键帧动画数据模型+CRUD API+导出插值。新增 keyframes 表(id/clip_id/property/time_sec/value/easing/created_at+FK CASCADE+索引)；启用 PRAGMA foreign_keys=ON；Keyframe 结构体+6 个 CRUD 方法(ListKeyframes/ListKeyframesByProject/AddKeyframe/UpdateKeyframe/DeleteKeyframe/DeleteKeyframesByClip)；DeleteProject+ReplaceClips 级联删除关键帧；4 个 API 端点(GET/POST keyframes+PATCH/DELETE keyframe)；导出 ExportKeyframe 结构体+interpolateKeyframes 纯函数(linear/ease_in/ease_out/ease_in_out)+GenerateSendcmdFiles 生成 sendcmd 命令文件(按帧采样 brightness/contrast/saturation 插值+调速时间轴换算)+ExportArgsV2 集成 sendcmd+eq 动态参数；导出 handler 从 DB 加载关键帧并分配到 ExportClipV2；测试覆盖 CRUD+级联删除+插值数学+sendcmd 生成+filter_complex 集成。
 
 ## 概述
 Go (Gin) + React (Vite/TS) 视频编辑器，SQLite 存储，FFmpeg 媒体处理，Docker 部署。
@@ -50,6 +51,7 @@ P1 第一批：调速持久化(0.5/1/2/4x + 导出 setpts/atempo)、每段音量
 P1 第二批：色彩调色(亮度/对比度/饱和度/色温/色调 eq+colorbalance 导出+CSS filter 预览)、音频淡入淡出(afade 导出)、模糊背景填充(fit_mode=blur boxblur 导出+模糊 video 层预览)。
 P1 第三批：定格帧(freezeHandler 拆分插入单帧片段+ClipToolbar ❄按钮)、倒放(reverse 字段+导出 reverse/areverse 滤镜+ParamPanel 开关)、标记点(独立 markers 表+CRUD+Timeline canvas 渲染+长按添加/删除)。
 P1 第四批：音频波形显示(FFmpeg PCM 降采样+JSON 缓存+Timeline canvas 半透明镜像渲染+按 clip 裁取)、手机本地上传(multipart 端点+扩展名白名单+2GB 限制+SourceBrowser 上传按钮+进度条)。
+切片 20 后端：关键帧动画(keyframes 表+CRUD API+导出 sendcmd 插值：brightness/contrast/saturation 按帧采样+linear/ease_in/ease_out/ease_in_out 缓动+调速时间轴换算)。
 
 ## 组件位置
 - Go 后端：`internal/api/api.go`（路由+handlers）、`internal/store/store.go`（DB CRUD）、`internal/timeline/ops.go`（段编辑纯函数）、`internal/timeline/group.go`（分组纯函数）、`internal/timeline/frame.go`（帧↔秒换算）、`internal/media/export.go`（导出 filter_complex）、`internal/media/probe.go`（FFprobe）、`internal/media/waveform.go`（音频波形提取）

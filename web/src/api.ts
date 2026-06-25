@@ -6,6 +6,16 @@ export type ClipTransform = { tx: number; ty: number; scale: number; rotation: n
 // 标记点：时间线上的位置标记，用于快速定位
 export type Marker = { id: number; project_id: number; position_sec: number; label: string; color: string };
 
+// 关键帧：片段内某属性在指定时间点的值，用于动画插值
+export type Keyframe = {
+  id: number;
+  clip_id: number;
+  property: string;   // tx/ty/scale/rotation/brightness/contrast/saturation
+  time_sec: number;   // 片段内时间位置（秒）
+  value: number;
+  easing: string;     // linear/ease_in/ease_out/ease_in_out
+};
+
 async function j<T>(res: Response): Promise<T> {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const text = await res.text();
@@ -138,6 +148,16 @@ export const addMarker = (pid: number, position_sec: number, label: string, colo
   post(`/api/projects/${pid}/markers`, { position_sec, label, color }).then(j<Marker>);
 export const deleteMarker = (pid: number, mid: number) =>
   fetch(`/api/projects/${pid}/markers/${mid}`, { method: "DELETE" }).then(j<{ ok: boolean }>);
+
+// 关键帧 CRUD
+export const listKeyframes = (pid: number, cid: number) =>
+  fetch(`/api/projects/${pid}/clips/${cid}/keyframes`).then(j<{ keyframes: Keyframe[] }>).then(r => r.keyframes ?? []);
+export const addKeyframe = (pid: number, cid: number, property: string, time_sec: number, value: number, easing: string = "linear") =>
+  post(`/api/projects/${pid}/clips/${cid}/keyframes`, { property, time_sec, value, easing }).then(j<Keyframe>);
+export const updateKeyframe = (pid: number, kid: number, value: number, easing?: string) =>
+  fetch(`/api/projects/${pid}/keyframes/${kid}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(easing !== undefined ? { value, easing } : { value }) }).then(j<any>);
+export const deleteKeyframe = (pid: number, kid: number) =>
+  fetch(`/api/projects/${pid}/keyframes/${kid}`, { method: "DELETE" }).then(j<{ ok: boolean }>);
 
 export const health = () => fetch("/health").then(j<{ ok: boolean }>).catch(() => ({ ok: false }));
 export const listMissing = (pid: number) => fetch(`/api/projects/${pid}/missing`).then(j<{ missing: any[] }>).then((r) => r.missing ?? []);

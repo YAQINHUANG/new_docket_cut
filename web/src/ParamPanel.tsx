@@ -1,4 +1,6 @@
 import type { Transform } from "./transform";
+import type { Keyframe } from "./api";
+import { hasKeyframeAt } from "./keyframeMath";
 
 const ASPECTS = ["16:9", "9:16", "4:3", "3:4", "1:1", "21:9", "9:21"];
 
@@ -28,6 +30,10 @@ interface ParamPanelProps {
   onFadeChange?: (field: "fade_in_sec" | "fade_out_sec", value: number) => void;
   reverse?: boolean;
   onReverseToggle?: () => void;
+  currentSec?: number;
+  keyframes?: Keyframe[];
+  onAddKeyframe?: (property: string) => void;
+  onDeleteKeyframe?: (kid: number) => void;
 }
 
 const btnStyle: React.CSSProperties = {
@@ -56,6 +62,26 @@ const labelStyle: React.CSSProperties = {
   marginRight: 4,
 };
 
+// 关键帧开关按钮默认样式
+const kfBtnStyle: React.CSSProperties = {
+  padding: "2px 4px",
+  fontSize: 11,
+  cursor: "pointer",
+  borderRadius: 3,
+  border: "1px solid #555",
+  background: "#333",
+  color: "#eee",
+  lineHeight: 1,
+};
+
+// 关键帧开关按钮高亮样式（当前时间已有关键帧）
+const kfBtnActiveStyle: React.CSSProperties = {
+  ...kfBtnStyle,
+  background: "#0a84ff",
+  borderColor: "#0a84ff",
+  color: "#fff",
+};
+
 export function ParamPanel({
   transform,
   onChange,
@@ -81,6 +107,10 @@ export function ParamPanel({
   onFadeChange,
   reverse = false,
   onReverseToggle,
+  currentSec = 0,
+  keyframes,
+  onAddKeyframe,
+  onDeleteKeyframe,
 }: ParamPanelProps) {
   const handleNumChange =
     (field: keyof Transform) => (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -121,6 +151,42 @@ export function ParamPanel({
       return `${pct > 0 ? "+" : ""}${pct}`;
     }
     return `${pct}%`;
+  };
+
+  // ---- 关键帧开关 ----
+  // 查找指定属性在当前时间是否已有关键帧，返回关键帧 id（未找到返回 undefined）
+  const kfIdAt = (property: string): number | undefined => {
+    if (!keyframes) return undefined;
+    return keyframes.find(k => k.property === property && Math.abs(k.time_sec - currentSec) < 0.05)?.id;
+  };
+  const kfExists = (property: string): boolean => {
+    if (!keyframes) return false;
+    return hasKeyframeAt(keyframes, property, currentSec);
+  };
+  // 切换关键帧：已存在则删除，不存在则添加
+  const handleKfToggle = (property: string) => {
+    if (!hasClip) return;
+    const kid = kfIdAt(property);
+    if (kid !== undefined) {
+      onDeleteKeyframe?.(kid);
+    } else {
+      onAddKeyframe?.(property);
+    }
+  };
+  // 渲染关键帧开关按钮（◇），高亮表示当前时间已有关键帧
+  const kfButton = (property: string) => {
+    const exists = kfExists(property);
+    const disabled = !hasClip || (!onAddKeyframe && !onDeleteKeyframe);
+    return (
+      <button
+        aria-label={`Keyframe ${property}`}
+        disabled={disabled}
+        onClick={() => handleKfToggle(property)}
+        style={exists ? kfBtnActiveStyle : kfBtnStyle}
+      >
+        ◇
+      </button>
+    );
   };
 
   return (
@@ -213,6 +279,7 @@ export function ParamPanel({
             aria-label="缩放"
           />
         </label>
+        {kfButton("scale")}
         <label style={labelStyle}>
           旋转
           <input
@@ -225,6 +292,7 @@ export function ParamPanel({
             aria-label="旋转"
           />
         </label>
+        {kfButton("rotation")}
       </div>
 
       {/* Row 3: Fit mode */}
@@ -280,6 +348,7 @@ export function ParamPanel({
               <span style={{ fontSize: 12, color: "#aaa", minWidth: 44, textAlign: "right" }}>
                 {fmtColor(cfg.field, val)}
               </span>
+              {["brightness", "contrast", "saturation"].includes(cfg.field) && kfButton(cfg.field)}
             </div>
           );
         })}
