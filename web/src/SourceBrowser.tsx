@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { browse, probeFile } from "./api";
+import { browse, probeFile, uploadSource } from "./api";
 import type { BrowseEntry } from "./api";
 
-export function SourceBrowser({ basePath, onImport }: { basePath: string; onImport: (paths: string[]) => void }) {
+export function SourceBrowser({ basePath, onImport, projectId, onUploadComplete }: { basePath: string; onImport: (paths: string[]) => void; projectId: number; onUploadComplete?: () => void }) {
   const [entries, setEntries] = useState<BrowseEntry[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [currentPath, setCurrentPath] = useState(basePath);
   const [infoPath, setInfoPath] = useState<string | null>(null);
   const [info, setInfo] = useState<any>(null);
   const [infoLoading, setInfoLoading] = useState(false);
+  // 上传状态 (L-12)
+  const [uploading, setUploading] = useState(false);
+  const [uploadPct, setUploadPct] = useState(0);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     browse(currentPath).then(setEntries);
@@ -38,12 +42,47 @@ export function SourceBrowser({ basePath, onImport }: { basePath: string; onImpo
     if (reqId === infoReqId.current) setInfoLoading(false);
   }
 
+  // 手机本地上传 (L-12)
+  async function handleUpload(file: File) {
+    setUploading(true);
+    setUploadPct(0);
+    try {
+      await uploadSource(projectId, file, (pct) => setUploadPct(pct));
+      onUploadComplete?.();
+    } catch (e) {
+      alert("上传失败: " + (e instanceof Error ? e.message : ""));
+    } finally {
+      setUploading(false);
+      setUploadPct(0);
+    }
+  }
+
   return (
     <div>
       <div className="row" style={{ fontSize: 14, marginBottom: 8 }}>
         <button onClick={() => setCurrentPath((p) => p.substring(0, p.lastIndexOf("/")) || basePath)}>← 上级</button>
         <span style={{ marginLeft: 8, color: "#aaa", overflow: "hidden", textOverflow: "ellipsis" }}>{currentPath}</span>
+        <button onClick={() => fileInputRef.current?.click()} style={{ marginLeft: "auto", fontSize: 12, padding: "2px 8px" }}>上传</button>
+        <input
+          type="file"
+          accept="video/*"
+          ref={fileInputRef}
+          style={{ display: "none" }}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) handleUpload(file);
+            e.target.value = ""; // reset
+          }}
+        />
       </div>
+      {uploading && (
+        <div style={{ marginBottom: 8 }}>
+          <div style={{ background: "#333", height: 4, borderRadius: 2, overflow: "hidden" }}>
+            <div style={{ background: "#0a84ff", height: "100%", width: `${uploadPct}%`, transition: "width 0.2s" }} />
+          </div>
+          <span style={{ fontSize: 11, color: "#888" }}>上传中 {uploadPct}%</span>
+        </div>
+      )}
       {entries.map((e) => (
         <div key={e.path} className="list-item row" style={{ justifyContent: "space-between" }}>
           <span onClick={() => e.is_dir && setCurrentPath(e.path)} style={{ flex: 1, cursor: e.is_dir ? "pointer" : "default", overflow: "hidden" }}>

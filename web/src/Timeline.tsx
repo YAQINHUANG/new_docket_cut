@@ -1,5 +1,5 @@
 import { useEffect, useRef, useCallback, useState } from "react";
-import type { Source, Marker } from "./api";
+import { getWaveform, type Source, type Marker } from "./api";
 import { pinchZoom, stripTileIndex, thumbSlots,
   clipStartsSec, clipDurSec, clipAtSec, rulerLabelSec, rulerStepSec,
   zoomAnchorScrollSec, dragScrollSec } from "./timelineMath";
@@ -51,6 +51,28 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
   // strip 缩略图缓存：url -> Image；图片加载完成后递增 imgVersion 触发重绘
   const imgCache = useRef<Map<string, HTMLImageElement>>(new Map());
   const [imgVersion, setImgVersion] = useState(0);
+
+  // 音频波形缓存：source_id -> number[]；加载完成后递增 waveformVersion 触发重绘 (L-04)
+  const waveformCache = useRef<Map<number, number[]>>(new Map());
+  const [waveformVersion, setWaveformVersion] = useState(0);
+
+  // 加载有音频片段的波形数据（有时长的源可能有音频）
+  useEffect(() => {
+    const audioClips = clips.filter(c => {
+      const src = sources.find(s => s.id === c.source_id);
+      return src && src.duration_sec > 0;
+    });
+    audioClips.forEach(async (clip) => {
+      if (waveformCache.current.has(clip.source_id)) return;
+      try {
+        const data = await getWaveform(projectId, clip.source_id);
+        if (data.length > 0) {
+          waveformCache.current.set(clip.source_id, data);
+          setWaveformVersion(v => v + 1);
+        }
+      } catch { /* 忽略波形加载失败 */ }
+    });
+  }, [clips, sources, projectId]);
 
   const getSheet = useCallback((sid: number, sheet: number): HTMLImageElement | null => {
     const name = `strip_${String(sheet).padStart(3, "0")}.jpg`;
@@ -133,6 +155,45 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
         }
       }
       ctx.restore();
+
+      // 绘制波形 (L-04)：在色块内绘制半透明镜像波形
+      const waveData = waveformCache.current.get(c.source_id);
+      if (waveData && waveData.length > 0) {
+        const waveY = top + bh / 2;
+        const waveH = bh * 0.6;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(xClip, top, wClip, bh);
+        ctx.clip();
+        ctx.strokeStyle = "rgba(255,255,255,0.4)";
+        ctx.lineWidth = 1;
+        const samples = Math.min(waveData.length, Math.floor(wClip));
+        if (samples > 1) {
+          // 上半部分
+          ctx.beginPath();
+          for (let j = 0; j < samples; j++) {
+            const sampleIdx = Math.floor((j / samples) * waveData.length);
+            const val = waveData[sampleIdx];
+            const sx = xClip + (j / samples) * wClip;
+            const sy = waveY - val * waveH / 2;
+            if (j === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+          }
+          ctx.stroke();
+          // 镜像下半部分
+          ctx.beginPath();
+          for (let j = 0; j < samples; j++) {
+            const sampleIdx = Math.floor((j / samples) * waveData.length);
+            const val = waveData[sampleIdx];
+            const sx = xClip + (j / samples) * wClip;
+            const sy = waveY + val * waveH / 2;
+            if (j === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
 
       // 片段边框 — 当前片段用醒目绿色高亮
       const isActive = isAtCenter(c.id);
@@ -243,7 +304,7 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
     ctx.moveTo(centerX, 0);
     ctx.lineTo(centerX, H);
     ctx.stroke();
-  }, [clips, sources, pxPerSecond, scrollSec, W, H, centerX, centerSec, getSheet, imgVersion, multiSelectMode, selectedClipIds, markers]);
+  }, [clips, sources, pxPerSecond, scrollSec, W, H, centerX, centerSec, getSheet, imgVersion, waveformVersion, multiSelectMode, selectedClipIds, markers]);
 
   useEffect(() => { draw(); }, [draw]);
 

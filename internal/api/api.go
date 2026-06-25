@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"math"
 	"net/http"
@@ -69,6 +70,7 @@ func New(d Deps) http.Handler {
 	authed.GET("/projects/:id", s.getProjectHandler)
 	authed.POST("/projects/:id/sources/import", s.importSource)
 	authed.POST("/projects/:id/sources/import-batch", s.importBatchHandler)
+	authed.POST("/projects/:id/sources/upload", s.uploadSourceHandler)
 	authed.GET("/projects/:id/sources", s.listSources)
 	authed.POST("/projects/:id/clips", s.appendClip)
 	authed.GET("/projects/:id/clips", s.listClips)
@@ -118,6 +120,7 @@ func New(d Deps) http.Handler {
 	authed.GET("/probe-file", s.probeFileHandler)
 	authed.GET("/projects/:id/sources/:sid/frame", s.frameHandler)
 	authed.GET("/projects/:id/sources/:sid/strip/*n", s.stripHandler)
+	authed.GET("/projects/:id/sources/:sid/waveform", s.waveformHandler)
 	authed.GET("/files/*path", s.serveFile)
 	r.GET("/health", s.healthHandler)
 	r.GET("/ws/progress", s.wsProgressHandler)
@@ -397,21 +400,35 @@ func (s *server) processImport(src *store.Source, path, hash string, pid int64) 
 		s.pubProgress(pid, src.ID, "strips", "done")
 	}
 
+	// 6. generate waveform (L-04)
+	waveformPath := ""
+	if meta.HasAudio {
+		wp := filepath.Join(s.d.DataDir, "waveform", strconv.FormatInt(src.ID, 10)+".json")
+		ensureDir(filepath.Dir(wp))
+		if err := media.ExtractWaveform(ctx, s.d.FFmpegBin, path, wp, 200); err != nil {
+			log.Printf("waveform failed for source %d: %v", src.ID, err)
+		} else {
+			waveformPath = wp
+			s.pubProgress(pid, src.ID, "waveform", "done")
+		}
+	}
+
 	// 5. update source meta with all info
 	sm := store.SourceMeta{
-		QuickHash:   hash,
-		Codec:       meta.Codec,
-		Width:       meta.Width,
-		Height:      meta.Height,
-		Fps:         meta.Fps,
-		Rotation:    meta.Rotation,
-		IsHDR:       meta.IsHDR,
-		DurationSec: meta.DurationSec,
-		Bitrate:     meta.Bitrate,
-		Proxy720:    proxy720,
-		Proxy480:    proxy480Path,
-		StripDir:    stripDir,
-		Status:      "ready",
+		QuickHash:    hash,
+		Codec:        meta.Codec,
+		Width:        meta.Width,
+		Height:       meta.Height,
+		Fps:          meta.Fps,
+		Rotation:     meta.Rotation,
+		IsHDR:        meta.IsHDR,
+		DurationSec:  meta.DurationSec,
+		Bitrate:      meta.Bitrate,
+		Proxy720:     proxy720,
+		Proxy480:     proxy480Path,
+		StripDir:     stripDir,
+		Status:       "ready",
+		WaveformPath: waveformPath,
 	}
 	s.d.Store.UpdateSourceMeta(src.ID, sm)
 	s.pubProgress(pid, src.ID, "complete", "ready")
@@ -554,9 +571,9 @@ func (s *server) export(c *gin.Context) {
 		clipFps := clipEffectiveFPS(cl, src.Fps, s.d.FPS)
 		ec = append(ec, media.ExportClipV2{
 			SrcPath: src.Path, SrcW: srcW, SrcH: srcH,
-			InSec:   timeline.FramesToSeconds(cl.InFrame, clipFps),
-			OutSec:  timeline.FramesToSeconds(cl.OutFrame, clipFps),
-			TX:      cl.TX, TY: cl.TY, Scale: cl.Scale, Rotation: cl.Rotation,
+			InSec:  timeline.FramesToSeconds(cl.InFrame, clipFps),
+			OutSec: timeline.FramesToSeconds(cl.OutFrame, clipFps),
+			TX:     cl.TX, TY: cl.TY, Scale: cl.Scale, Rotation: cl.Rotation,
 			FitMode: cl.FitMode, FlipH: cl.FlipH, FlipV: cl.FlipV, HasAudio: hasAudio,
 			Speed: cl.Speed, Volume: cl.Volume, Muted: cl.Muted,
 			Brightness: cl.Brightness, Contrast: cl.Contrast, Saturation: cl.Saturation, Temperature: cl.Temperature, Tint: cl.Tint,
@@ -852,6 +869,64 @@ func (s *server) stripHandler(c *gin.Context) {
 	c.File(filepath.Join(src.StripDir, filepath.Base(n)))
 }
 
+// waveformHandler 返回源音频波形 JSON 数据 (L-19)。
+// 无波形文件时返回空数组，前端据此判断是否显示波形。
+func (s *server) waveformHandler(c *gin.Context) {
+	sid := pathIDFromParam(c, "sid")
+	src, err := s.d.Store.GetSource(sid)
+	if err != nil || src.WaveformPath == "" {
+		c.JSON(200, gin.H{"data": []float32{}, "buckets": 0})
+		return
+	}
+	data, err := os.ReadFile(src.WaveformPath)
+	if err != nil {
+		c.JSON(200, gin.H{"data": []float32{}, "buckets": 0})
+		return
+	}
+	c.Data(200, "application/json", data)
+}
+
+// uploadSourceHandler 接收手机端上传的视频文件，保存后走完整导入流水线 (L-19)。
+func (s *server) uploadSourceHandler(c *gin.Context) {
+	pid := pathID(c)
+	file, err := c.FormFile("file")
+	if err != nil {
+		c.JSON(400, gin.H{"error": "no file"})
+		return
+	}
+	// 防路径穿越：只取文件名
+	filename := filepath.Base(file.Filename)
+	// 扩展名白名单
+	ext := strings.ToLower(filepath.Ext(filename))
+	allowed := map[string]bool{".mp4": true, ".mov": true, ".mkv": true, ".avi": true, ".webm": true, ".m4v": true, ".3gp": true}
+	if !allowed[ext] {
+		c.JSON(400, gin.H{"error": "unsupported file type"})
+		return
+	}
+	// 保存到 media/uploads/
+	uploadDir := filepath.Join(s.d.DataDir, "uploads")
+	ensureDir(uploadDir)
+	// 加时间戳防重名
+	savePath := filepath.Join(uploadDir, fmt.Sprintf("%d_%s", time.Now().Unix(), filename))
+	if err := c.SaveUploadedFile(file, savePath); err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	// 走完整导入流水线
+	hash, _ := media.QuickHash(savePath)
+	src, err := s.d.Store.CreateSource(pid, savePath)
+	if err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	if s.d.Jobs != nil {
+		s.d.Jobs.Submit(jobs.Job{ID: src.ID, Kind: "import"}, func() { s.processImport(src, savePath, hash, pid) })
+	} else {
+		go s.processImport(src, savePath, hash, pid)
+	}
+	c.JSON(202, src)
+}
+
 func (s *server) wsProgressHandler(c *gin.Context) {
 	pidStr := c.Query("project_id")
 	pid, _ := strconv.ParseInt(pidStr, 10, 64)
@@ -939,22 +1014,22 @@ func clipsToInputs(clips []store.Clip) []store.ClipInput {
 	out := make([]store.ClipInput, len(clips))
 	for i, c := range clips {
 		out[i] = store.ClipInput{
-			ID:       c.ID,
-			SourceID: c.SourceID,
-			InFrame:  c.InFrame,
-			OutFrame: c.OutFrame,
-			TX:       c.TX,
-			TY:       c.TY,
-			Scale:    c.Scale,
-			Rotation: c.Rotation,
-			FitMode:  c.FitMode,
-			FlipH:    c.FlipH,
-			FlipV:    c.FlipV,
-			GroupID:  c.GroupID,
-			FrameFPS: c.FrameFPS,
-			Speed:    c.Speed,
-			Volume:   c.Volume,
-			Muted:    c.Muted,
+			ID:          c.ID,
+			SourceID:    c.SourceID,
+			InFrame:     c.InFrame,
+			OutFrame:    c.OutFrame,
+			TX:          c.TX,
+			TY:          c.TY,
+			Scale:       c.Scale,
+			Rotation:    c.Rotation,
+			FitMode:     c.FitMode,
+			FlipH:       c.FlipH,
+			FlipV:       c.FlipV,
+			GroupID:     c.GroupID,
+			FrameFPS:    c.FrameFPS,
+			Speed:       c.Speed,
+			Volume:      c.Volume,
+			Muted:       c.Muted,
 			Brightness:  c.Brightness,
 			Contrast:    c.Contrast,
 			Saturation:  c.Saturation,

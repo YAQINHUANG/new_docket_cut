@@ -472,3 +472,41 @@ func TestDeleteProjectCascadeMarkers(t *testing.T) {
 		t.Fatalf("after project delete want 0 markers, got %d", len(list))
 	}
 }
+
+// waveform_path 列应存在且默认值为空字符串，UpdateSourceMeta 能持久化 (L-19)
+func TestSourceWaveformPathPersist(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+
+	// 未设置 WaveformPath 时应为空字符串（列迁移默认值）
+	got, _ := s.GetSource(src.ID)
+	if got.WaveformPath != "" {
+		t.Fatalf("新列默认值应为空字符串, got %q", got.WaveformPath)
+	}
+
+	// 设置 WaveformPath 后应能持久化并读回
+	wp := "/data/waveform/1.json"
+	if err := s.UpdateSourceMeta(src.ID, SourceMeta{
+		QuickHash: "abc", Codec: "h264", Width: 1920, Height: 1080, Fps: 30,
+		DurationSec: 10, Status: "ready", WaveformPath: wp,
+	}); err != nil {
+		t.Fatalf("update meta: %v", err)
+	}
+	got, _ = s.GetSource(src.ID)
+	if got.WaveformPath != wp {
+		t.Fatalf("WaveformPath 应为 %q, got %q", wp, got.WaveformPath)
+	}
+
+	// ListSources 也应返回 WaveformPath
+	list, _ := s.ListSources(p.ID)
+	if len(list) != 1 || list[0].WaveformPath != wp {
+		t.Fatalf("ListSources WaveformPath 应为 %q, got %+v", wp, list)
+	}
+
+	// FindSourceByHash 也应返回 WaveformPath
+	found, _ := s.FindSourceByHash(p.ID, "abc")
+	if found == nil || found.WaveformPath != wp {
+		t.Fatalf("FindSourceByHash WaveformPath 应为 %q, got %+v", wp, found)
+	}
+}

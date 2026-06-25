@@ -71,6 +71,33 @@ export const probeFile = (path: string) =>
 export const sourceFrameURL = (pid: number, sid: number, sec: number) =>
   `/api/projects/${pid}/sources/${sid}/frame?sec=${sec}`;
 
+// 音频波形数据 (L-04)
+export const getWaveform = (pid: number, sid: number) =>
+  fetch(`/api/projects/${pid}/sources/${sid}/waveform`)
+    .then(j<{ data: number[]; buckets: number }>)
+    .then((r) => r.data ?? []);
+
+// 手机本地上传 (L-12) — 用 XMLHttpRequest 支持上传进度
+export const uploadSource = (pid: number, file: File, onProgress?: (pct: number) => void): Promise<Source> => {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const fd = new FormData();
+    fd.append("file", file);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && onProgress) onProgress(Math.round((e.loaded / e.total) * 100));
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try { resolve(JSON.parse(xhr.responseText) as Source); }
+        catch { reject(new Error("parse error")); }
+      } else { reject(new Error(`HTTP ${xhr.status}`)); }
+    };
+    xhr.onerror = () => reject(new Error("network error"));
+    xhr.open("POST", `/api/projects/${pid}/sources/upload`);
+    xhr.send(fd);
+  });
+};
+
 export const setTransform = (pid: number, cid: number, t: ClipTransform) =>
   fetch(`/api/projects/${pid}/clips/${cid}/transform`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(t) }).then(j<any>);
 export const setAspect = (pid: number, ratio: string) =>

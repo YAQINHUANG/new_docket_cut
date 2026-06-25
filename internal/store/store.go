@@ -27,16 +27,17 @@ type Source struct {
 	DurationSec float64 `json:"duration_sec"`
 	Status      string  `json:"status"`
 	// New fields for slice 2:
-	QuickHash string  `json:"quick_hash"`
-	Codec     string  `json:"codec"`
-	Width     int     `json:"width"`
-	Height    int     `json:"height"`
-	Fps       float64 `json:"fps"`
-	Rotation  int     `json:"rotation"`
-	IsHDR     bool    `json:"is_hdr"`
-	Proxy480  string  `json:"proxy480"`
-	StripDir  string  `json:"strip_dir"`
-	Bitrate   int     `json:"bitrate"` // 总码率(bps)
+	QuickHash    string  `json:"quick_hash"`
+	Codec        string  `json:"codec"`
+	Width        int     `json:"width"`
+	Height       int     `json:"height"`
+	Fps          float64 `json:"fps"`
+	Rotation     int     `json:"rotation"`
+	IsHDR        bool    `json:"is_hdr"`
+	Proxy480     string  `json:"proxy480"`
+	StripDir     string  `json:"strip_dir"`
+	Bitrate      int     `json:"bitrate"`       // 总码率(bps)
+	WaveformPath string  `json:"waveform_path"` // 音频波形 JSON 路径 (L-19)
 }
 
 type SourceMeta struct {
@@ -48,6 +49,7 @@ type SourceMeta struct {
 	DurationSec                          float64
 	Bitrate                              int
 	Proxy720, Proxy480, StripDir, Status string
+	WaveformPath                         string // 音频波形 JSON 路径 (L-19)
 }
 
 type Export struct {
@@ -161,6 +163,7 @@ func Open(path string) (*Store, error) {
 		{"proxy480", "TEXT NOT NULL DEFAULT ''"},
 		{"strip_dir", "TEXT NOT NULL DEFAULT ''"},
 		{"bitrate", "INTEGER NOT NULL DEFAULT 0"},
+		{"waveform_path", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		st.ensureColumn("sources", c[0], c[1])
 	}
@@ -321,16 +324,16 @@ func (s *Store) UpdateSourceProxy(id int64, proxyPath string, durationSec float6
 }
 
 func (s *Store) UpdateSourceMeta(id int64, m SourceMeta) error {
-	_, err := s.db.Exec(`UPDATE sources SET quick_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=? WHERE id=?`,
-		m.QuickHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, id)
+	_, err := s.db.Exec(`UPDATE sources SET quick_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=? WHERE id=?`,
+		m.QuickHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, id)
 	return err
 }
 
 func (s *Store) GetSource(id int64) (*Source, error) {
 	var src Source
-	err := s.db.QueryRow("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,codec,width,height,fps,rotation,is_hdr,proxy480,strip_dir,bitrate FROM sources WHERE id=?", id).
+	err := s.db.QueryRow("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,codec,width,height,fps,rotation,is_hdr,proxy480,strip_dir,bitrate,waveform_path FROM sources WHERE id=?", id).
 		Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-			&src.QuickHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.Proxy480, &src.StripDir, &src.Bitrate)
+			&src.QuickHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath)
 	if err != nil {
 		return nil, err
 	}
@@ -339,9 +342,9 @@ func (s *Store) GetSource(id int64) (*Source, error) {
 
 func (s *Store) FindSourceByHash(projectID int64, hash string) (*Source, error) {
 	var src Source
-	err := s.db.QueryRow("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,codec,width,height,fps,rotation,is_hdr,proxy480,strip_dir,bitrate FROM sources WHERE project_id=? AND quick_hash=?", projectID, hash).Scan(
+	err := s.db.QueryRow("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,codec,width,height,fps,rotation,is_hdr,proxy480,strip_dir,bitrate,waveform_path FROM sources WHERE project_id=? AND quick_hash=?", projectID, hash).Scan(
 		&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-		&src.QuickHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.Proxy480, &src.StripDir, &src.Bitrate)
+		&src.QuickHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -352,7 +355,7 @@ func (s *Store) FindSourceByHash(projectID int64, hash string) (*Source, error) 
 }
 
 func (s *Store) ListSources(projectID int64) ([]Source, error) {
-	rows, err := s.db.Query("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,codec,width,height,fps,rotation,is_hdr,proxy480,strip_dir,bitrate FROM sources WHERE project_id=? ORDER BY id", projectID)
+	rows, err := s.db.Query("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,codec,width,height,fps,rotation,is_hdr,proxy480,strip_dir,bitrate,waveform_path FROM sources WHERE project_id=? ORDER BY id", projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +364,7 @@ func (s *Store) ListSources(projectID int64) ([]Source, error) {
 	for rows.Next() {
 		var src Source
 		if err := rows.Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-			&src.QuickHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.Proxy480, &src.StripDir, &src.Bitrate); err != nil {
+			&src.QuickHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath); err != nil {
 			return nil, err
 		}
 		out = append(out, src)
@@ -378,7 +381,7 @@ func (s *Store) RefCount(sourceID int64) int {
 
 // OrphanSources 返回 projectID 下无 clip 引用的源(供清理提示用)。
 func (s *Store) OrphanSources(projectID int64) ([]Source, error) {
-	rows, err := s.db.Query(`SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,codec,width,height,fps,rotation,is_hdr,proxy480,strip_dir,bitrate FROM sources WHERE project_id=? AND id NOT IN (SELECT DISTINCT source_id FROM clips WHERE source_id IS NOT NULL)`, projectID)
+	rows, err := s.db.Query(`SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,codec,width,height,fps,rotation,is_hdr,proxy480,strip_dir,bitrate,waveform_path FROM sources WHERE project_id=? AND id NOT IN (SELECT DISTINCT source_id FROM clips WHERE source_id IS NOT NULL)`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -387,7 +390,7 @@ func (s *Store) OrphanSources(projectID int64) ([]Source, error) {
 	for rows.Next() {
 		var src Source
 		if err := rows.Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-			&src.QuickHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.Proxy480, &src.StripDir, &src.Bitrate); err != nil {
+			&src.QuickHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath); err != nil {
 			return nil, err
 		}
 		out = append(out, src)
@@ -403,8 +406,8 @@ func (s *Store) MarkSourceMissing(id int64) error {
 
 // RelinkSource 把源指向新路径并更新元数据(重链匹配后调用)。
 func (s *Store) RelinkSource(id int64, newPath string, m SourceMeta) error {
-	_, err := s.db.Exec(`UPDATE sources SET path=?,quick_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=? WHERE id=?`,
-		newPath, m.QuickHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, "ready", id)
+	_, err := s.db.Exec(`UPDATE sources SET path=?,quick_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=? WHERE id=?`,
+		newPath, m.QuickHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, "ready", m.WaveformPath, id)
 	return err
 }
 
@@ -744,12 +747,12 @@ func (s *Store) Undo(projectID int64) error {
 
 // Marker 表示时间线上的一个标记点。
 type Marker struct {
-	ID         int64   `json:"id"`
-	ProjectID  int64   `json:"project_id"`
+	ID          int64   `json:"id"`
+	ProjectID   int64   `json:"project_id"`
 	PositionSec float64 `json:"position_sec"`
-	Label      string  `json:"label"`
-	Color      string  `json:"color"`
-	CreatedAt  string  `json:"created_at"`
+	Label       string  `json:"label"`
+	Color       string  `json:"color"`
+	CreatedAt   string  `json:"created_at"`
 }
 
 // ListMarkers 返回项目下所有标记点，按位置升序。

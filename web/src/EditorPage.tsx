@@ -883,7 +883,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       {/* 导入素材 / 素材库下移到底部（不常用） */}
       <details open>
         <summary>导入素材</summary>
-        <SourceBrowser basePath="/app/media" onImport={async (paths) => {
+        <SourceBrowser basePath="/app/media" projectId={projectId} onUploadComplete={refresh} onImport={async (paths) => {
           for (const p of paths) {
             await importSource(projectId, p);
           }
