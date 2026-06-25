@@ -662,3 +662,121 @@ func TestKeyframesCascadeDelete(t *testing.T) {
 		t.Fatalf("after project delete want 0 keyframes, got %d", len(projList))
 	}
 }
+
+// 用户操作日志 (L-07)
+// TestLogAction 记录一条操作并查询验证字段正确
+func TestLogAction(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	if err := s.LogAction(p.ID, "split", 10, `{"offset":150}`); err != nil {
+		t.Fatalf("log action: %v", err)
+	}
+	list, err := s.ListActions(p.ID, 100)
+	if err != nil {
+		t.Fatalf("list actions: %v", err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("want 1 action, got %d", len(list))
+	}
+	a := list[0]
+	if a.ProjectID != p.ID || a.ActionType != "split" || a.ClipID != 10 || a.ParamsJSON != `{"offset":150}` {
+		t.Fatalf("bad action: %+v", a)
+	}
+	if a.ID == 0 || a.CreatedAt == "" {
+		t.Fatalf("id/created_at should be set: %+v", a)
+	}
+}
+
+// TestListActions 多条记录查询、limit 与倒序、项目隔离
+func TestListActions(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	s.LogAction(p.ID, "split", 1, `{"offset":10}`)
+	s.LogAction(p.ID, "trim", 2, `{"in_frame":0,"out_frame":100}`)
+	s.LogAction(p.ID, "delete", 3, "")
+	s.LogAction(p.ID, "speed", 4, `{"speed":2}`)
+
+	list, err := s.ListActions(p.ID, 100)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(list) != 4 {
+		t.Fatalf("want 4 actions, got %d", len(list))
+	}
+	// 倒序：最近记录在前
+	if list[0].ActionType != "speed" || list[3].ActionType != "split" {
+		t.Fatalf("order wrong: %+v", list)
+	}
+	// limit 生效，返回最近 2 条
+	limited, _ := s.ListActions(p.ID, 2)
+	if len(limited) != 2 || limited[0].ActionType != "speed" || limited[1].ActionType != "delete" {
+		t.Fatalf("limit=2 wrong: %+v", limited)
+	}
+
+	// 项目隔离：另一项目的操作不影响本项目
+	p2, _ := s.CreateProject("P2")
+	s.LogAction(p2.ID, "merge", 5, "")
+	listP2, _ := s.ListActions(p2.ID, 100)
+	if len(listP2) != 1 || listP2[0].ActionType != "merge" {
+		t.Fatalf("project isolation wrong: %+v", listP2)
+	}
+	listP1, _ := s.ListActions(p.ID, 100)
+	if len(listP1) != 4 {
+		t.Fatalf("p1 should still have 4, got %d", len(listP1))
+	}
+}
+
+// TestActionSummary 摘要统计：总数、按类型计数、最近5条
+func TestActionSummary(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	// 空项目摘要
+	sum, err := s.ActionSummary(p.ID)
+	if err != nil {
+		t.Fatalf("empty summary: %v", err)
+	}
+	if sum.Total != 0 || len(sum.ByType) != 0 || len(sum.TopActions) != 0 {
+		t.Fatalf("empty summary wrong: %+v", sum)
+	}
+	// 记录操作
+	s.LogAction(p.ID, "split", 1, "")
+	s.LogAction(p.ID, "split", 2, "")
+	s.LogAction(p.ID, "trim", 3, "")
+	s.LogAction(p.ID, "delete", 4, "")
+	sum, err = s.ActionSummary(p.ID)
+	if err != nil {
+		t.Fatalf("summary: %v", err)
+	}
+	if sum.Total != 4 {
+		t.Fatalf("total want 4, got %d", sum.Total)
+	}
+	if sum.ByType["split"] != 2 || sum.ByType["trim"] != 1 || sum.ByType["delete"] != 1 {
+		t.Fatalf("by_type wrong: %+v", sum.ByType)
+	}
+	if len(sum.TopActions) != 4 {
+		t.Fatalf("top_actions want 4, got %d", len(sum.TopActions))
+	}
+	// 最近一条应是最后记录的 delete
+	if sum.TopActions[0].ActionType != "delete" {
+		t.Fatalf("top_actions[0] should be delete, got %q", sum.TopActions[0].ActionType)
+	}
+}
+
+// DeleteProject 应级联删除用户操作日志 (L-07)
+func TestDeleteProjectCascadeUserActions(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	s.LogAction(p.ID, "split", 1, "")
+	s.LogAction(p.ID, "trim", 2, "")
+	list, _ := s.ListActions(p.ID, 100)
+	if len(list) != 2 {
+		t.Fatalf("want 2 actions, got %d", len(list))
+	}
+	if err := s.DeleteProject(p.ID); err != nil {
+		t.Fatalf("delete project: %v", err)
+	}
+	list, _ = s.ListActions(p.ID, 100)
+	if len(list) != 0 {
+		t.Fatalf("after project delete want 0 actions, got %d", len(list))
+	}
+}

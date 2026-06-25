@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ExportParams } from "./api";
 import { startExportV2, exportStatus } from "./api";
 import { ExportedList } from "./ExportedList";
+import { ActionSummaryPanel } from "./ActionSummaryPanel";
 import { resolutionOptions, outputDims, RESOLUTION_TIERS } from "./exportDims";
 import { fmtDuration } from "./mediaFmt";
 
@@ -21,6 +22,7 @@ export function ExportPage({ projectId, canExport, aspect = "16:9", sourceFps, d
   const [status, setStatus] = useState<"idle" | "running" | "done" | "failed">("idle");
   const [file, setFile] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  const [showSummary, setShowSummary] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pollCountRef = useRef(0);
   const resOptions = useMemo(() => resolutionOptions(aspect), [aspect]);
@@ -106,10 +108,11 @@ export function ExportPage({ projectId, canExport, aspect = "16:9", sourceFps, d
         将导出: {outW}×{outH} · {fps}fps · {bitrate || "自动码率"} · MP4 · 时长 {fmtDuration(durationSec)}
       </div>
 
-      <div style={{ marginTop: 8 }}>
+      <div style={{ marginTop: 8, display: "flex", gap: 8 }}>
         <button disabled={!canExport || status === "running"} onClick={() => run()}>
           {status === "running" ? "导出中…" : "开始导出"}
         </button>
+        <button onClick={() => setShowSummary((v) => !v)}>操作摘要</button>
       </div>
 
       {status === "running" && <progress style={{ width: "100%", marginTop: 6 }} />}
@@ -122,6 +125,10 @@ export function ExportPage({ projectId, canExport, aspect = "16:9", sourceFps, d
       )}
       {status === "done" && file && (
         <video src={file} controls style={{ width: "100%", marginTop: 8, background: "#000" }} />
+      )}
+
+      {showSummary && (
+        <ActionSummaryPanel projectId={projectId} onClose={() => setShowSummary(false)} />
       )}
 
       <ExportedList projectId={projectId} refreshKey={refreshKey} />

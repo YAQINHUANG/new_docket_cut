@@ -103,6 +103,9 @@ func New(d Deps) http.Handler {
 	authed.GET("/projects/:id/markers", s.listMarkersHandler)
 	authed.POST("/projects/:id/markers", s.addMarkerHandler)
 	authed.DELETE("/projects/:id/markers/:mid", s.deleteMarkerHandler)
+	// 用户操作日志 (L-07)
+	authed.GET("/projects/:id/actions", s.listActionsHandler)
+	authed.GET("/projects/:id/actions/summary", s.actionSummaryHandler)
 	// 关键帧动画 (L-20)
 	authed.GET("/projects/:id/clips/:cid/keyframes", s.listKeyframesHandler)
 	authed.POST("/projects/:id/clips/:cid/keyframes", s.addKeyframeHandler)
@@ -1171,6 +1174,22 @@ func (s *server) editWithHistory(pid int64, fn func([]timeline.TClip) ([]timelin
 	return s.d.Store.ListClips(pid)
 }
 
+// logAction 记录用户编辑操作到 user_actions 表，失败不阻塞主操作 (L-07)。
+func (s *server) logAction(projectID int64, actionType string, clipID int64, paramsJSON string) {
+	if err := s.d.Store.LogAction(projectID, actionType, clipID, paramsJSON); err != nil {
+		log.Printf("log action %q failed: %v", actionType, err)
+	}
+}
+
+// mustJSON 把任意值序列化为 JSON 字符串，失败时返回空字符串 (L-07)。
+func mustJSON(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
 // ---------------------------------------------------------------------------
 // Editing handlers
 
@@ -1236,6 +1255,7 @@ func (s *server) splitHandler(c *gin.Context) {
 			}
 		}
 	}
+	s.logAction(pid, "split", body.ClipID, mustJSON(map[string]any{"offset": body.Offset}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1249,6 +1269,7 @@ func (s *server) deleteHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	s.logAction(pid, "delete", cid, "")
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1280,6 +1301,7 @@ func (s *server) trimHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	s.logAction(pid, "trim", cid, mustJSON(map[string]any{"in_frame": body.InFrame, "out_frame": body.OutFrame}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1363,6 +1385,7 @@ func (s *server) moveDirHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	s.logAction(pid, "move", cid, mustJSON(map[string]any{"dir": body.Dir}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1376,6 +1399,7 @@ func (s *server) mergeHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	s.logAction(pid, "merge", cid, "")
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1400,6 +1424,7 @@ func (s *server) duplicateHandler(c *gin.Context) {
 			break
 		}
 	}
+	s.logAction(pid, "duplicate", cid, "")
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1730,6 +1755,7 @@ func (s *server) transformHandler(c *gin.Context) {
 		return
 	}
 	result, _ := s.d.Store.ListClips(pid)
+	s.logAction(pid, "transform", cid, "")
 	c.JSON(200, gin.H{"clips": result})
 }
 
@@ -1919,6 +1945,7 @@ func (s *server) setClipSpeed(c *gin.Context) {
 		return
 	}
 	result, _ := s.d.Store.ListClips(pid)
+	s.logAction(pid, "speed", cid, mustJSON(map[string]any{"speed": body.Speed}))
 	c.JSON(200, gin.H{"clips": result})
 }
 
@@ -1965,6 +1992,7 @@ func (s *server) setClipVolume(c *gin.Context) {
 		return
 	}
 	result, _ := s.d.Store.ListClips(pid)
+	s.logAction(pid, "volume", cid, mustJSON(map[string]any{"volume": body.Volume, "muted": body.Muted}))
 	c.JSON(200, gin.H{"clips": result})
 }
 
@@ -2041,6 +2069,7 @@ func (s *server) batchDeleteClips(c *gin.Context) {
 		return
 	}
 	result, _ := s.d.Store.ListClips(pid)
+	s.logAction(pid, "batch_delete", 0, mustJSON(map[string]any{"count": deleted}))
 	c.JSON(200, gin.H{"clips": result, "deleted": deleted})
 }
 
@@ -2119,6 +2148,7 @@ func (s *server) freezeHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	s.logAction(pid, "freeze", cid, mustJSON(map[string]any{"frame": body.Frame}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -2159,7 +2189,36 @@ func (s *server) reverseHandler(c *gin.Context) {
 		return
 	}
 	result, _ := s.d.Store.ListClips(pid)
+	s.logAction(pid, "reverse", cid, mustJSON(map[string]any{"reverse": body.Reverse}))
 	c.JSON(200, gin.H{"clips": result})
+}
+
+// listActionsHandler 返回项目用户操作历史 (L-07)。
+func (s *server) listActionsHandler(c *gin.Context) {
+	pid := pathID(c)
+	limit := 100
+	if l := c.Query("limit"); l != "" {
+		if n, err := strconv.Atoi(l); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	list, err := s.d.Store.ListActions(pid, limit)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"actions": list})
+}
+
+// actionSummaryHandler 返回项目用户操作摘要统计 (L-07)。
+func (s *server) actionSummaryHandler(c *gin.Context) {
+	pid := pathID(c)
+	sum, err := s.d.Store.ActionSummary(pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, sum)
 }
 
 // listMarkersHandler 返回项目的所有标记点 (L-16)。

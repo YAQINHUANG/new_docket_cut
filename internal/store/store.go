@@ -205,6 +205,16 @@ func Open(path string) (*Store, error) {
 		FOREIGN KEY (clip_id) REFERENCES clips(id) ON DELETE CASCADE
 	)`)
 	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_keyframes_clip ON keyframes(clip_id)`)
+	// 用户操作日志表 (L-07)，记录用户编辑操作，为后续 AI 学习剪辑策略提供数据基础
+	st.db.Exec(`CREATE TABLE IF NOT EXISTS user_actions(
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		project_id INTEGER NOT NULL,
+		action_type TEXT NOT NULL,
+		clip_id INTEGER DEFAULT 0,
+		params_json TEXT DEFAULT '',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	)`)
+	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_user_actions_project ON user_actions(project_id)`)
 	st.ensureColumn("projects", "version", "INTEGER NOT NULL DEFAULT 0")
 	for _, c := range [][2]string{
 		{"tx", "REAL NOT NULL DEFAULT 0"},
@@ -314,6 +324,9 @@ func (s *Store) DeleteProject(id int64) error {
 		return err
 	}
 	if _, err := tx.Exec("DELETE FROM markers WHERE project_id=?", id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM user_actions WHERE project_id=?", id); err != nil {
 		return err
 	}
 	if _, err := tx.Exec("DELETE FROM projects WHERE id=?", id); err != nil {
@@ -1204,4 +1217,86 @@ func (s *Store) Redo(projectID int64) error {
 		return fmt.Errorf("restore: %w", err)
 	}
 	return tx.Commit()
+}
+
+// ---- 用户操作日志 (L-07) ----
+
+// UserAction 记录用户的一次编辑操作，为后续 AI 学习剪辑策略提供数据基础。
+type UserAction struct {
+	ID         int64  `json:"id"`
+	ProjectID  int64  `json:"project_id"`
+	ActionType string `json:"action_type"`
+	ClipID     int64  `json:"clip_id"`
+	ParamsJSON string `json:"params_json"`
+	CreatedAt  string `json:"created_at"`
+}
+
+// LogAction 记录一条用户编辑操作 (L-07)。调用方应确保主操作已成功后再调用。
+func (s *Store) LogAction(projectID int64, actionType string, clipID int64, paramsJSON string) error {
+	_, err := s.db.Exec("INSERT INTO user_actions(project_id,action_type,clip_id,params_json) VALUES(?,?,?,?)",
+		projectID, actionType, clipID, paramsJSON)
+	return err
+}
+
+// ListActions 返回项目最近的用户操作历史，按时间倒序，最多 limit 条 (L-07)。
+// limit<=0 时取默认 100。
+func (s *Store) ListActions(projectID int64, limit int) ([]UserAction, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := s.db.Query("SELECT id,project_id,action_type,clip_id,params_json,created_at FROM user_actions WHERE project_id=? ORDER BY id DESC LIMIT ?", projectID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UserAction
+	for rows.Next() {
+		var a UserAction
+		if err := rows.Scan(&a.ID, &a.ProjectID, &a.ActionType, &a.ClipID, &a.ParamsJSON, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// ActionSummary 是用户操作历史的摘要统计 (L-07)。
+type ActionSummary struct {
+	Total      int            `json:"total"`
+	ByType     map[string]int `json:"by_type"`
+	TopActions []UserAction   `json:"top_actions"` // 最近5条
+}
+
+// ActionSummary 返回项目用户操作的摘要统计 (L-07)：总数、按类型计数、最近5条。
+func (s *Store) ActionSummary(projectID int64) (*ActionSummary, error) {
+	sum := &ActionSummary{ByType: map[string]int{}, TopActions: []UserAction{}}
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM user_actions WHERE project_id=?", projectID).Scan(&sum.Total); err != nil {
+		return nil, err
+	}
+	if sum.Total == 0 {
+		return sum, nil
+	}
+	rows, err := s.db.Query("SELECT action_type, COUNT(*) FROM user_actions WHERE project_id=? GROUP BY action_type", projectID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var at string
+		var n int
+		if err := rows.Scan(&at, &n); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		sum.ByType[at] = n
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	top, err := s.ListActions(projectID, 5)
+	if err != nil {
+		return nil, err
+	}
+	sum.TopActions = top
+	return sum, nil
 }

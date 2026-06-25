@@ -162,6 +162,27 @@ export const updateKeyframe = (pid: number, kid: number, value: number, easing?:
 export const deleteKeyframe = (pid: number, kid: number) =>
   fetch(`/api/projects/${pid}/keyframes/${kid}`, { method: "DELETE" }).then(j<{ ok: boolean }>);
 
+// 操作日志条目 (L-07 AI操作日志基础)
+export interface UserAction {
+  id: number;
+  project_id: number;
+  action_type: string;
+  clip_id: number;
+  params_json: string;
+  created_at: string;
+}
+// 操作摘要
+export interface ActionSummary {
+  total: number;
+  by_type: Record<string, number>;
+  top_actions: UserAction[];
+}
+
+export const listActions = (pid: number) =>
+  fetch(`/api/projects/${pid}/actions`).then(j<{ actions: UserAction[] }>).then((r) => r.actions ?? []);
+export const getActionSummary = (pid: number) =>
+  fetch(`/api/projects/${pid}/actions/summary`).then(j<ActionSummary>);
+
 // 缺失素材条目
 export interface MissingItem { source_id: number; path: string; }
 // 孤儿文件条目
