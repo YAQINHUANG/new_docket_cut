@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func newTestStore(t *testing.T) *Store {
 	t.Helper()
@@ -778,6 +781,104 @@ func TestDeleteProjectCascadeUserActions(t *testing.T) {
 	list, _ = s.ListActions(p.ID, 100)
 	if len(list) != 0 {
 		t.Fatalf("after project delete want 0 actions, got %d", len(list))
+	}
+}
+
+// ---- AI 计划 (L-06) ----
+
+// TestCreateAIPlan 创建后应能读取所有字段
+func TestCreateAIPlan(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	planJSON := `{"version":"1","items":[{"action":"split","clip_index":0,"at_sec":2.5}]}`
+	id, err := s.CreateAIPlan(p.ID, planJSON)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if id == 0 {
+		t.Fatal("id should not be 0")
+	}
+	got, err := s.GetAIPlan(id)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.ProjectID != p.ID || got.PlanJSON != planJSON {
+		t.Fatalf("bad plan: %+v", got)
+	}
+	if got.Status != "pending" {
+		t.Fatalf("default status should be pending, got %q", got.Status)
+	}
+	if got.CreatedAt.IsZero() {
+		t.Fatal("created_at should be set")
+	}
+	if time.Since(got.CreatedAt) > 5*time.Second {
+		t.Fatalf("created_at should be recent, got %v", got.CreatedAt)
+	}
+}
+
+// TestListAIPlans 列出项目的所有 AI 计划，按 id 倒序
+func TestListAIPlans(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	p2, _ := s.CreateProject("P2")
+	id1, _ := s.CreateAIPlan(p.ID, `{"v":1}`)
+	id2, _ := s.CreateAIPlan(p.ID, `{"v":2}`)
+	s.CreateAIPlan(p2.ID, `{"v":3}`) // 其他项目的计划
+
+	list, err := s.ListAIPlans(p.ID)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("want 2 plans for project, got %d", len(list))
+	}
+	// 按 id 倒序
+	if list[0].ID != id2 || list[1].ID != id1 {
+		t.Fatalf("order wrong (want newest first): %+v", list)
+	}
+}
+
+// TestUpdateAIPlanStatus 更新状态 pending→applied / pending→rejected
+func TestUpdateAIPlanStatus(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	id, _ := s.CreateAIPlan(p.ID, `{}`)
+	if err := s.UpdateAIPlanStatus(id, "applied"); err != nil {
+		t.Fatalf("update to applied: %v", err)
+	}
+	got, _ := s.GetAIPlan(id)
+	if got.Status != "applied" {
+		t.Fatalf("status should be applied, got %q", got.Status)
+	}
+	if err := s.UpdateAIPlanStatus(id, "rejected"); err != nil {
+		t.Fatalf("update to rejected: %v", err)
+	}
+	got, _ = s.GetAIPlan(id)
+	if got.Status != "rejected" {
+		t.Fatalf("status should be rejected, got %q", got.Status)
+	}
+}
+
+// TestDeleteProjectCascadesAIPlans 删除项目时应级联删除 AI 计划
+func TestDeleteProjectCascadesAIPlans(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	id, _ := s.CreateAIPlan(p.ID, `{}`)
+	list, _ := s.ListAIPlans(p.ID)
+	if len(list) != 1 {
+		t.Fatalf("want 1 plan, got %d", len(list))
+	}
+	if err := s.DeleteProject(p.ID); err != nil {
+		t.Fatalf("delete project: %v", err)
+	}
+	list, _ = s.ListAIPlans(p.ID)
+	if len(list) != 0 {
+		t.Fatalf("after project delete want 0 plans, got %d", len(list))
+	}
+	// 单独 GetAIPlan 也应返回 nil（记录已被删除）
+	got, err := s.GetAIPlan(id)
+	if err == nil && got != nil {
+		t.Fatalf("plan should be gone after cascade delete, got %+v", got)
 	}
 }
 

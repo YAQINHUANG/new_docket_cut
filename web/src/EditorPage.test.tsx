@@ -11,6 +11,9 @@ const {
   mockAddKeyframe,
   mockListKeyframes,
   mockDeleteKeyframe,
+  mockGenerateAIPlan,
+  mockApplyAIPlan,
+  mockRejectAIPlan,
   previewPropsHolder,
   paramPropsHolder,
   timelinePropsHolder,
@@ -23,6 +26,9 @@ const {
   mockAddKeyframe: vi.fn<(p: number, c: number, prop: string, t: number, v: number) => Promise<unknown>>(() => Promise.resolve({ id: 1, clip_id: 9, property: "scale", time_sec: 0, value: 1, easing: "linear" })),
   mockListKeyframes: vi.fn<(p: number, c: number) => Promise<unknown[]>>(() => Promise.resolve([])),
   mockDeleteKeyframe: vi.fn(() => Promise.resolve({ ok: true })),
+  mockGenerateAIPlan: vi.fn(),
+  mockApplyAIPlan: vi.fn(),
+  mockRejectAIPlan: vi.fn(),
   previewPropsHolder: { current: null as null | Record<string, unknown> },
   paramPropsHolder: { current: null as null | Record<string, unknown> },
   timelinePropsHolder: { current: null as null | Record<string, unknown> },
@@ -61,6 +67,15 @@ vi.mock("./api", () => ({
   listKeyframes: mockListKeyframes,
   addKeyframe: mockAddKeyframe,
   deleteKeyframe: mockDeleteKeyframe,
+  generateAIPlan: mockGenerateAIPlan,
+  applyAIPlan: mockApplyAIPlan,
+  rejectAIPlan: mockRejectAIPlan,
+  parsePlanItems: (s: string) => {
+    try {
+      const p = JSON.parse(s);
+      return Array.isArray(p?.items) ? p.items : [];
+    } catch { return []; }
+  },
 }));
 
 vi.mock("./Timeline", () => ({
@@ -107,6 +122,12 @@ function resetMocks() {
   mockListKeyframes.mockResolvedValue([]);
   mockDeleteKeyframe.mockReset();
   mockDeleteKeyframe.mockResolvedValue({ ok: true });
+  mockGenerateAIPlan.mockReset();
+  mockGenerateAIPlan.mockResolvedValue({ id: 1, project_id: 1, plan_json: '{"version":1,"items":[{"action":"delete","clip_index":0}]}', status: "pending", created_at: "t" });
+  mockApplyAIPlan.mockReset();
+  mockApplyAIPlan.mockResolvedValue({ skipped: [] });
+  mockRejectAIPlan.mockReset();
+  mockRejectAIPlan.mockResolvedValue({ ok: true });
   previewPropsHolder.current = null;
   paramPropsHolder.current = null;
   timelinePropsHolder.current = null;
@@ -343,5 +364,71 @@ describe("EditorPage 关键帧切换片段竞态 (H5)", () => {
 
     // 验证 keyframes 仍为 CLIP_C 的空列表，未被 CLIP_A 的数据污染
     expect(paramPropsHolder.current!.keyframes).toEqual([]);
+  });
+});
+
+describe("EditorPage AI 计划 (L-06)", () => {
+  beforeEach(() => { resetMocks(); });
+
+  it("点击「生成 AI 计划」→ 调用 generateAIPlan API + Timeline 收到 planItems", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+
+    const btn = await screen.findByText("✨ 生成 AI 计划");
+    await act(async () => { fireEvent.click(btn); });
+
+    // 应调用 generateAIPlan
+    await waitFor(() => expect(mockGenerateAIPlan).toHaveBeenCalledWith(1));
+    // Timeline 应收到 planItems（来自 mock 返回的 plan_json）
+    await waitFor(() => {
+      const planItems = timelinePropsHolder.current!.planItems as Array<{ action: string; clip_index: number }>;
+      expect(planItems).toBeDefined();
+      expect(planItems.length).toBe(1);
+      expect(planItems[0].action).toBe("delete");
+      expect(planItems[0].clip_index).toBe(0);
+    });
+    // 应显示成功提示
+    await waitFor(() => expect(screen.getByText("AI 计划已生成")).toBeInTheDocument());
+  });
+
+  it("生成中显示「生成中...」loading 态 + 按钮禁用", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    // 让 generateAIPlan 返回未 resolve 的 Promise，保持 loading 态
+    let resolveGen!: (v: unknown) => void;
+    mockGenerateAIPlan.mockReset();
+    mockGenerateAIPlan.mockReturnValueOnce(new Promise((res) => { resolveGen = res; }));
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(screen.getByText("✨ 生成 AI 计划")).toBeInTheDocument());
+
+    await act(async () => { fireEvent.click(screen.getByText("✨ 生成 AI 计划")); });
+    // 应显示 loading 文案
+    await waitFor(() => expect(screen.getByText("生成中...")).toBeInTheDocument());
+
+    // resolve 后恢复
+    await act(async () => { resolveGen({ id: 1, project_id: 1, plan_json: '{"items":[]}', status: "pending", created_at: "t" }); });
+    await waitFor(() => expect(screen.getByText("✨ 生成 AI 计划")).toBeInTheDocument());
+  });
+
+  it("generateAIPlan 失败 → 显示「AI 服务暂不可用，可重试」", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockGenerateAIPlan.mockReset();
+    mockGenerateAIPlan.mockRejectedValueOnce(new Error("network"));
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(screen.getByText("✨ 生成 AI 计划")).toBeInTheDocument());
+
+    await act(async () => { fireEvent.click(screen.getByText("✨ 生成 AI 计划")); });
+    await waitFor(() => expect(screen.getByText("AI 服务暂不可用，可重试")).toBeInTheDocument());
+    // 按钮恢复可点击
+    expect(screen.getByText("✨ 生成 AI 计划")).not.toBeDisabled();
   });
 });

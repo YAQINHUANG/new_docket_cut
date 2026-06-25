@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
@@ -12,6 +14,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 	"videoeditor/internal/auth"
+	"videoeditor/internal/llm"
 	"videoeditor/internal/session"
 	"videoeditor/internal/store"
 )
@@ -1363,5 +1366,294 @@ func TestSplitTransfersKeyframesWithSpeed(t *testing.T) {
 	}
 	if rightKfs[0].Value != 1.8 {
 		t.Fatalf("right 关键帧 value want 1.8 got %f", rightKfs[0].Value)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// AI 计划端点测试 (L-06)
+
+// mockLLMClient 实现 llm.Client 接口，返回预设的 PlanOutput 或 error，用于 AI 计划生成测试 (L-06)。
+type mockLLMClient struct {
+	planOutput llm.PlanOutput
+	planError  error
+}
+
+func (m *mockLLMClient) GeneratePlan(ctx context.Context, in llm.PlanInput) (llm.PlanOutput, error) {
+	if m.planError != nil {
+		return llm.PlanOutput{}, m.planError
+	}
+	return m.planOutput, nil
+}
+
+func (m *mockLLMClient) DescribeImage(ctx context.Context, imageBytes []byte) (string, error) {
+	return "", nil
+}
+
+// testServerWithLLM 构造带 LLM 客户端注入的测试服务器 (L-06)。
+// client 为 nil 时模拟「AI 服务未配置」场景。
+func testServerWithLLM(t *testing.T, client llm.Client) (*httptest.Server, *store.Store) {
+	t.Helper()
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+	srv := httptest.NewServer(New(Deps{Store: st, Auth: a, FPS: 30, SessionLocker: session.New(), LLMClient: client}))
+	t.Cleanup(srv.Close)
+	return srv, st
+}
+
+// TestGenerateAIPlan 验证 mock LLM 返回计划后，POST /ai-plans/generate 创建 ai_plans 记录 (L-06)。
+func TestGenerateAIPlan(t *testing.T) {
+	mock := &mockLLMClient{
+		planOutput: llm.PlanOutput{
+			Version: "1",
+			Items: []llm.PlanItem{
+				{Action: "split", ClipIndex: 0, AtSec: 5.0},
+				{Action: "transform", ClipIndex: 0, Fields: map[string]float64{"scale": 1.5}},
+			},
+		},
+	}
+	srv, st := testServerWithLLM(t, mock)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready") // 10s @30fps = 300 帧
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+
+	r := post(fmt.Sprintf("/projects/%d/ai-plans/generate", proj.ID), `{}`)
+	if r.StatusCode != http.StatusCreated {
+		t.Fatalf("generate want 201 got %d", r.StatusCode)
+	}
+	var plan store.AIPlan
+	json.NewDecoder(r.Body).Decode(&plan)
+	if plan.Status != "pending" {
+		t.Fatalf("status want pending got %s", plan.Status)
+	}
+	if plan.PlanJSON == "" {
+		t.Fatal("plan_json should not be empty")
+	}
+
+	// 验证 GET 列表能取到刚生成的计划
+	r2, _ := client.Get(apiURL(fmt.Sprintf("/projects/%d/ai-plans", proj.ID)))
+	if r2.StatusCode != 200 {
+		t.Fatalf("list want 200 got %d", r2.StatusCode)
+	}
+	var listResp struct {
+		Plans []store.AIPlan `json:"plans"`
+	}
+	json.NewDecoder(r2.Body).Decode(&listResp)
+	if len(listResp.Plans) != 1 {
+		t.Fatalf("want 1 plan, got %d", len(listResp.Plans))
+	}
+}
+
+// TestGenerateAIPlanLLMFailure 表驱动覆盖 nil client 与 mock error 两种失败场景，
+// 均应返回 503 (L-06)。
+func TestGenerateAIPlanLLMFailure(t *testing.T) {
+	cases := []struct {
+		name   string
+		client llm.Client
+	}{
+		{"nil client", nil},
+		{"mock error", &mockLLMClient{planError: errors.New("LLM timeout")}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, st := testServerWithLLM(t, tc.client)
+			jar, _ := cookiejar.New(nil)
+			client := &http.Client{Jar: jar}
+			apiURL := func(p string) string { return srv.URL + "/api" + p }
+			post := func(p, b string) *http.Response {
+				r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+				return r
+			}
+			post("/login", `{"username":"admin","password":"pw"}`)
+			var proj struct{ ID int64 }
+			json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+			src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+			st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
+			post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+
+			r := post(fmt.Sprintf("/projects/%d/ai-plans/generate", proj.ID), `{}`)
+			if r.StatusCode != http.StatusServiceUnavailable {
+				t.Fatalf("%s: generate want 503 got %d", tc.name, r.StatusCode)
+			}
+		})
+	}
+}
+
+// TestApplyAIPlan 验证 apply 端点逐项执行 split/transform/speed 操作 (L-06)。
+func TestApplyAIPlan(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	decodeClips := func(r *http.Response) []store.Clip {
+		var resp struct{ Clips []store.Clip }
+		json.NewDecoder(r.Body).Decode(&resp)
+		return resp.Clips
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready") // 10s @30fps = 300 帧
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+
+	// 直接插入 ai_plan：split at 5s + transform scale=1.5 on clip[0] + speed=2.0 on clip[1]
+	planJSON := `{"version":"1","items":[` +
+		`{"action":"split","clip_index":0,"at_sec":5.0},` +
+		`{"action":"transform","clip_index":0,"fields":{"scale":1.5}},` +
+		`{"action":"speed","clip_index":1,"speed":2.0}` +
+		`]}`
+	pid, _ := st.CreateAIPlan(proj.ID, planJSON)
+
+	r := post(fmt.Sprintf("/projects/%d/ai-plans/%d/apply", proj.ID, pid), `{}`)
+	if r.StatusCode != 200 {
+		t.Fatalf("apply want 200 got %d", r.StatusCode)
+	}
+
+	clips := decodeClips(get(fmt.Sprintf("/projects/%d/clips", proj.ID)))
+	if len(clips) != 2 {
+		t.Fatalf("after apply want 2 clips (split), got %d", len(clips))
+	}
+	if clips[0].Scale != 1.5 {
+		t.Fatalf("clip[0] scale want 1.5 got %f", clips[0].Scale)
+	}
+	if clips[1].Speed != 2.0 {
+		t.Fatalf("clip[1] speed want 2.0 got %f", clips[1].Speed)
+	}
+
+	// 验证 ai_plan 状态变为 applied
+	p, _ := st.GetAIPlan(pid)
+	if p.Status != "applied" {
+		t.Fatalf("plan status want applied got %s", p.Status)
+	}
+}
+
+// TestApplyAIPlanInvalidJSON 验证无效 plan_json 返回 400 (L-06)。
+func TestApplyAIPlanInvalidJSON(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	pid, _ := st.CreateAIPlan(proj.ID, "{invalid json")
+	r := post(fmt.Sprintf("/projects/%d/ai-plans/%d/apply", proj.ID, pid), `{}`)
+	if r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("apply invalid JSON want 400 got %d", r.StatusCode)
+	}
+}
+
+// TestApplyAIPlanConflictSkipped 验证 clip_index 越界时返回 207 + skipped 数组 (L-06)。
+func TestApplyAIPlanConflictSkipped(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+
+	// clip_index=5 越界（项目只有 1 个片段）
+	planJSON := `{"version":"1","items":[{"action":"delete","clip_index":5}]}`
+	pid, _ := st.CreateAIPlan(proj.ID, planJSON)
+
+	r := post(fmt.Sprintf("/projects/%d/ai-plans/%d/apply", proj.ID, pid), `{}`)
+	if r.StatusCode != http.StatusMultiStatus {
+		t.Fatalf("apply with conflict want 207 got %d", r.StatusCode)
+	}
+	var resp struct {
+		Skipped []map[string]any `json:"skipped"`
+	}
+	json.NewDecoder(r.Body).Decode(&resp)
+	if len(resp.Skipped) == 0 {
+		t.Fatal("expected skipped array non-empty")
+	}
+}
+
+// TestRejectAIPlan 验证 reject 端点更新状态为 rejected (L-06)。
+func TestRejectAIPlan(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	pid, _ := st.CreateAIPlan(proj.ID, `{"version":"1","items":[]}`)
+	r := post(fmt.Sprintf("/projects/%d/ai-plans/%d/reject", proj.ID, pid), `{}`)
+	if r.StatusCode != 200 {
+		t.Fatalf("reject want 200 got %d", r.StatusCode)
+	}
+	p, _ := st.GetAIPlan(pid)
+	if p.Status != "rejected" {
+		t.Fatalf("plan status want rejected got %s", p.Status)
+	}
+}
+
+// TestListAIPlans 验证 GET /ai-plans 返回所有计划 (L-06)。
+func TestListAIPlans(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	st.CreateAIPlan(proj.ID, `{"version":"1","items":[]}`)
+	st.CreateAIPlan(proj.ID, `{"version":"1","items":[{"action":"delete","clip_index":0}]}`)
+
+	r, _ := client.Get(apiURL(fmt.Sprintf("/projects/%d/ai-plans", proj.ID)))
+	if r.StatusCode != 200 {
+		t.Fatalf("list want 200 got %d", r.StatusCode)
+	}
+	var resp struct {
+		Plans []store.AIPlan `json:"plans"`
+	}
+	json.NewDecoder(r.Body).Decode(&resp)
+	if len(resp.Plans) != 2 {
+		t.Fatalf("want 2 plans got %d", len(resp.Plans))
 	}
 }

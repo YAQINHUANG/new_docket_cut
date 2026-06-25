@@ -13,3 +13,8 @@ ffmpeg:
   vcodec: "libx264"    # 软编码(默认)；有 QSV 硬解时可改为 h264_qsv
 project:
   default_fps: 30
+llm:
+  provider: "cloud"  # cloud | ollama | hybrid (cloud=DeepSeek生成计划; ollama=本地多模态描述缩略图; hybrid=ollama描述+cloud计划)
+  api_key: ""
+  endpoint: "https://api.deepseek.com/v1/chat/completions"
+  model: "deepseek-chat"

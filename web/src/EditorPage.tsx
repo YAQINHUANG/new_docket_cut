@@ -1,12 +1,13 @@
 import { useEffect, useState, useRef, useCallback } from "react";
-import type { Source, Clip, Marker, Keyframe } from "./api";
+import type { Source, Clip, Marker, Keyframe, AIPlan, AIPlanItem } from "./api";
 import { listSources, listClips, importSource, appendClip, pasteClip,
   splitClip, deleteClip, mergeNext, duplicateClip, moveClipDir, undo, redo,
   newGroup, joinGroup, leaveGroup, deleteGroup, duplicateGroup, moveGroup, dissolveGroup,
   setTransform as apiSetTransform, setAspect as apiSetAspect, copyAttrs, replaceSource, getProject,
   setSpeed as apiSetSpeed, setVolume as apiSetVolume, batchDeleteClips,
   freezeClip, setReverse as apiSetReverse, listMarkers, addMarker, deleteMarker,
-  listKeyframes, addKeyframe, deleteKeyframe } from "./api";
+  listKeyframes, addKeyframe, deleteKeyframe,
+  generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems } from "./api";
 import { ExportPage } from "./ExportPage";
 import { OfflineBanner } from "./OfflineBanner";
 import { StatusToasts } from "./StatusToasts";
@@ -35,6 +36,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [storageLow, setStorageLow] = useState(false);
   const [markers, setMarkers] = useState<Marker[]>([]);
   const [keyframes, setKeyframes] = useState<Keyframe[]>([]);
+  // AI 计划状态 (L-06)：aiPlans 保存历史计划(最新的在前)，planItems 是当前要展示的覆盖层条目
+  const [aiPlans, setAIPlans] = useState<AIPlan[]>([]);
+  const [generatingPlan, setGeneratingPlan] = useState(false);
+  const [applyingPlan, setApplyingPlan] = useState(false); // apply/reject loading 态，防止重复点击
+  const [planItems, setPlanItems] = useState<AIPlanItem[]>([]);
 
   // 健康检查 + 磁盘空间轮询
   useEffect(() => {
@@ -760,6 +766,69 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
   }, [currentClip, projectId]);
 
+  // ---- AI 计划：生成 / 应用 / 拒绝 (L-06) ----
+  // 生成：调用后端 AI 服务，将返回的 plan_json 解析为 planItems 在时间线覆盖层展示
+  const handleGenerateAIPlan = useCallback(async () => {
+    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!currentClip) return;
+    setGeneratingPlan(true);
+    try {
+      const plan = await generateAIPlan(projectId);
+      setAIPlans((prev) => [plan, ...prev]);
+      setPlanItems(parsePlanItems(plan.plan_json));
+      setLastAction("AI 计划已生成");
+    } catch {
+      setLastAction("AI 服务暂不可用，可重试");
+    } finally {
+      setGeneratingPlan(false);
+    }
+    setTimeout(() => setLastAction(""), 2000);
+  }, [online, currentClip, projectId]);
+
+  // 应用：把最新计划提交给后端执行(实际编辑动作)，后端可能因冲突跳过部分条目
+  const handleApplyAIPlanItem = useCallback(async (_index: number) => {
+    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    const latestPlan = aiPlans[0];
+    if (!latestPlan) return;
+    setApplyingPlan(true);
+    try {
+      const result = await applyAIPlan(projectId, latestPlan.id);
+      if (result?.skipped && result.skipped.length > 0) {
+        setLastAction(`应用完成，${result.skipped.length} 项因冲突跳过`);
+      } else {
+        setLastAction("AI 计划已应用");
+      }
+      setAIPlans(prev => prev.map(p => p.id === latestPlan.id ? { ...p, status: 'applied' } : p));
+      setPlanItems([]);
+      setCanUndo(true); setCanRedo(false);
+      await refresh();
+    } catch {
+      setLastAction("应用失败");
+    } finally {
+      setApplyingPlan(false);
+    }
+    setTimeout(() => setLastAction(""), 2000);
+  }, [online, aiPlans, projectId]);
+
+  // 拒绝：丢弃当前计划，通知后端标记为 rejected
+  const handleRejectAIPlanItem = useCallback(async (_index: number) => {
+    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    const latestPlan = aiPlans[0];
+    if (!latestPlan) return;
+    setApplyingPlan(true);
+    try {
+      await rejectAIPlan(projectId, latestPlan.id);
+      setAIPlans(prev => prev.map(p => p.id === latestPlan.id ? { ...p, status: 'rejected' } : p));
+      setPlanItems([]);
+      setLastAction("AI 计划已拒绝");
+    } catch {
+      setLastAction("操作失败");
+    } finally {
+      setApplyingPlan(false);
+    }
+    setTimeout(() => setLastAction(""), 2000);
+  }, [online, aiPlans, projectId]);
+
   // ---- 多选模式 + 批量删除 ----
   const toggleMultiSelect = useCallback(() => {
     setMultiSelectMode((prev) => {
@@ -892,6 +961,18 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           </button>
         )}
       </div>
+      {/* AI 计划按钮：仅在有片段时可见，loading 态禁用并显示"生成中..." */}
+      {clips.length > 0 && (
+        <div style={{ marginBottom: 6 }}>
+          <button
+            onClick={handleGenerateAIPlan}
+            disabled={!currentClip || generatingPlan}
+            style={{ fontSize: 12, padding: "4px 10px", borderRadius: 4, border: "1px solid #555", background: generatingPlan ? "#555" : "#333", color: "#eee", cursor: (!currentClip || generatingPlan) ? "default" : "pointer", opacity: (!currentClip || generatingPlan) ? 0.6 : 1 }}
+          >
+            {generatingPlan ? "生成中..." : "✨ 生成 AI 计划"}
+          </button>
+        </div>
+      )}
       <Timeline
         clips={clips}
         sources={sources}
@@ -908,6 +989,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onDeleteMarker={handleDeleteMarker}
         keyframes={keyframes}
         onDeleteKeyframe={handleDeleteKeyframe}
+        planItems={planItems}
+        onApplyPlanItem={handleApplyAIPlanItem}
+        onRejectPlanItem={handleRejectAIPlanItem}
+        applyingPlan={applyingPlan}
       />
       <div style={{ fontSize: 11, color: "#888", marginTop: 4 }}>
         播放头: {rulerLabelSec(centerSec)}
@@ -1017,6 +1102,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         keyframes={keyframes}
         onAddKeyframe={handleAddKeyframe}
         onDeleteKeyframe={handleDeleteKeyframe}
+        planItems={planItems}
+        currentClipIndex={currentIdx}
+        onApplyPlanItem={handleApplyAIPlanItem}
+        onRejectPlanItem={handleRejectAIPlanItem}
+        applyingPlan={applyingPlan}
       />
 
       <div style={{ height: 12 }} />

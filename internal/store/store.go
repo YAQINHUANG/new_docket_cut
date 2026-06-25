@@ -128,10 +128,10 @@ type ClipInput struct {
 type Keyframe struct {
 	ID        int64   `json:"id"`
 	ClipID    int64   `json:"clip_id"`
-	Property  string  `json:"property"`  // tx/ty/scale/rotation/brightness/contrast/saturation
-	TimeSec   float64 `json:"time_sec"`  // 片段内时间位置（秒）
+	Property  string  `json:"property"` // tx/ty/scale/rotation/brightness/contrast/saturation
+	TimeSec   float64 `json:"time_sec"` // 片段内时间位置（秒）
 	Value     float64 `json:"value"`
-	Easing    string  `json:"easing"`    // linear/ease_in/ease_out/ease_in_out
+	Easing    string  `json:"easing"` // linear/ease_in/ease_out/ease_in_out
 	CreatedAt string  `json:"created_at"`
 }
 
@@ -216,6 +216,16 @@ func Open(path string) (*Store, error) {
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	)`)
 	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_user_actions_project ON user_actions(project_id)`)
+	// AI 计划表 (L-06)，存储 LLM 生成的剪辑计划，用户可应用/拒绝
+	st.db.Exec(`CREATE TABLE IF NOT EXISTS ai_plans(
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		project_id INTEGER NOT NULL,
+		plan_json TEXT NOT NULL,
+		status TEXT NOT NULL DEFAULT 'pending',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+	)`)
+	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_ai_plans_project ON ai_plans(project_id)`)
 	st.ensureColumn("projects", "version", "INTEGER NOT NULL DEFAULT 0")
 	for _, c := range [][2]string{
 		{"tx", "REAL NOT NULL DEFAULT 0"},
@@ -330,6 +340,9 @@ func (s *Store) DeleteProject(id int64) error {
 		return err
 	}
 	if _, err := tx.Exec("DELETE FROM user_actions WHERE project_id=?", id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM ai_plans WHERE project_id=?", id); err != nil {
 		return err
 	}
 	if _, err := tx.Exec("DELETE FROM projects WHERE id=?", id); err != nil {
@@ -1351,4 +1364,84 @@ func (s *Store) ActionSummary(projectID int64) (*ActionSummary, error) {
 	}
 	sum.TopActions = top
 	return sum, nil
+}
+
+// ---- AI 计划 (L-06) ----
+
+// AIPlan 表示 LLM 生成的剪辑计划，用户可应用或拒绝 (L-06)。
+type AIPlan struct {
+	ID        int64     `json:"id"`
+	ProjectID int64     `json:"project_id"`
+	PlanJSON  string    `json:"plan_json"`
+	Status    string    `json:"status"` // pending/applied/rejected
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// CreateAIPlan 为项目创建一条 AI 计划记录，status 默认 pending (L-06)。
+func (s *Store) CreateAIPlan(projectID int64, planJSON string) (int64, error) {
+	r, err := s.db.Exec("INSERT INTO ai_plans(project_id,plan_json,status) VALUES(?,?, 'pending')",
+		projectID, planJSON)
+	if err != nil {
+		return 0, err
+	}
+	id, _ := r.LastInsertId()
+	return id, nil
+}
+
+// GetAIPlan 根据 ID 读取单条 AI 计划，记录不存在时返回 (nil, nil) (L-06)。
+func (s *Store) GetAIPlan(id int64) (*AIPlan, error) {
+	var p AIPlan
+	var createdAt string
+	err := s.db.QueryRow("SELECT id,project_id,plan_json,status,created_at FROM ai_plans WHERE id=?", id).
+		Scan(&p.ID, &p.ProjectID, &p.PlanJSON, &p.Status, &createdAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	p.CreatedAt = parseTime(createdAt)
+	return &p, nil
+}
+
+// ListAIPlans 返回项目的所有 AI 计划，按 id 倒序（最新在前）(L-06)。
+func (s *Store) ListAIPlans(projectID int64) ([]AIPlan, error) {
+	rows, err := s.db.Query("SELECT id,project_id,plan_json,status,created_at FROM ai_plans WHERE project_id=? ORDER BY id DESC", projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AIPlan
+	for rows.Next() {
+		var p AIPlan
+		var createdAt string
+		if err := rows.Scan(&p.ID, &p.ProjectID, &p.PlanJSON, &p.Status, &createdAt); err != nil {
+			return nil, err
+		}
+		p.CreatedAt = parseTime(createdAt)
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// UpdateAIPlanStatus 更新 AI 计划状态（pending/applied/rejected）(L-06)。
+func (s *Store) UpdateAIPlanStatus(id int64, status string) error {
+	_, err := s.db.Exec("UPDATE ai_plans SET status=? WHERE id=?", status, id)
+	return err
+}
+
+// parseTime 把 SQLite DATETIME 字符串解析为 time.Time。
+// SQLite CURRENT_TIMESTAMP 返回 "YYYY-MM-DD HH:MM:SS"（UTC）；解析失败时返回零值。
+func parseTime(s string) time.Time {
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02 15:04:05",
+		"2006-01-02T15:04:05",
+	} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.UTC()
+		}
+	}
+	return time.Time{}
 }

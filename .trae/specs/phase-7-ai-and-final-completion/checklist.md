@@ -61,13 +61,13 @@
 ## 阶段 2：切片 28 — L-06 AI 策略计划生成
 
 ### 后端
-- [ ] `ai_plans` 表创建 + DeleteProject 级联删除测试通过
-- [ ] `internal/llm` 包定义 `Client` 接口 + `CloudClient`（DeepSeek）+ `OllamaClient` 实现
-- [ ] `config.yaml` 新增 `llm` 段（provider/api_key/endpoint/model）
-- [ ] `POST /api/projects/:id/ai-plans/generate` 端点实现 + 测试通过（用 `/generate` 而非 `:generate`，避免路径参数冲突）
-- [ ] `POST /api/projects/:id/ai-plans/:pid/apply` 端点实现 + 测试通过（含 undo 栈记录）
-- [ ] `POST /api/projects/:id/ai-plans/:pid/reject` 端点实现
-- [ ] `GET /api/projects/:id/ai-plans` 端点实现
+- [x] `ai_plans` 表创建 + DeleteProject 级联删除测试通过
+- [x] `internal/llm` 包定义 `Client` 接口 + `CloudClient`（DeepSeek）+ `OllamaClient` 实现
+- [x] `config.yaml` 新增 `llm` 段（provider/api_key/endpoint/model）
+- [x] `POST /api/projects/:id/ai-plans/generate` 端点实现 + 测试通过（用 `/generate` 而非 `:generate`，避免路径参数冲突）
+- [x] `POST /api/projects/:id/ai-plans/:pid/apply` 端点实现 + 测试通过（含 undo 栈记录）
+- [x] `POST /api/projects/:id/ai-plans/:pid/reject` 端点实现
+- [x] `GET /api/projects/:id/ai-plans` 端点实现
 
 ### 前端
 - [ ] `api.ts` 新增 `AIPlan`/`AIPlanItem` 类型 + 4 个 API 函数 + 测试通过

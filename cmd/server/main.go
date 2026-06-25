@@ -13,6 +13,7 @@ import (
 	"videoeditor/internal/auth"
 	"videoeditor/internal/config"
 	"videoeditor/internal/jobs"
+	"videoeditor/internal/llm"
 	"videoeditor/internal/media"
 	"videoeditor/internal/session"
 	"videoeditor/internal/store"
@@ -47,6 +48,15 @@ func main() {
 		log.Printf("processing job %d kind=%s", job.ID, job.Kind)
 	})
 	wsHub := wshub.New()
+	// 根据 LLM 配置构造客户端；provider 为空或其他值时保持 nil，
+	// generateAIPlanHandler 会返回 503 "AI service not configured" (L-06)。
+	var llmClient llm.Client
+	switch cfg.LLM.Provider {
+	case "cloud", "hybrid":
+		llmClient = llm.NewCloudClient(cfg.LLM.APIKey, cfg.LLM.Endpoint, cfg.LLM.Model)
+	case "ollama":
+		llmClient = llm.NewOllamaClient(cfg.LLM.Endpoint, cfg.LLM.Model)
+	}
 	h := api.New(api.Deps{
 		Store: st, Auth: a,
 		FFmpegBin: cfg.FFmpeg.Bin, FFprobe: cfg.FFmpeg.FFprobe,
@@ -54,6 +64,7 @@ func main() {
 		FPS:  cfg.Project.DefaultFPS,
 		Jobs: importQueue, WS: wsHub,
 		SessionLocker: session.NewWithTTL(30 * time.Minute),
+		LLMClient:     llmClient,
 	})
 	mux := http.NewServeMux()
 	mux.Handle("/api/", h)

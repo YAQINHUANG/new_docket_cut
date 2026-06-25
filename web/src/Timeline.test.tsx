@@ -1,10 +1,13 @@
 import { render, fireEvent } from "@testing-library/react";
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Timeline } from "./Timeline";
+import type { AIPlanItem } from "./api";
 
-// Mock Canvas context
+// Mock Canvas context — 主 canvas 与 overlay canvas 共享同一 mock
+const fillRectMock = vi.fn();
+const clearRectMock = vi.fn();
 HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
-  fillRect: vi.fn(), clearRect: vi.fn(), fillText: vi.fn(),
+  fillRect: fillRectMock, clearRect: clearRectMock, fillText: vi.fn(),
   measureText: vi.fn(() => ({ width: 10 })),
   beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), fill: vi.fn(), stroke: vi.fn(), strokeRect: vi.fn(),
   setTransform: vi.fn(), scale: vi.fn(), translate: vi.fn(),
@@ -108,7 +111,7 @@ describe("Timeline", () => {
         pxPerSecond={40}
         scrollSec={0}
         projectId={1}
-       
+
         multiSelectMode={true}
         selectedClipIds={new Set<number>()}
         onClipClick={onClipClick}
@@ -119,5 +122,60 @@ describe("Timeline", () => {
     canvas.getBoundingClientRect = vi.fn(() => ({ left: 0, top: 0, width: 390, height: 150, right: 390, bottom: 150, x: 0, y: 0, toJSON: () => {} }) as DOMRect);
     fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 350, clientY: 50 });
     expect(onClipClick).not.toHaveBeenCalled();
+  });
+});
+
+describe("Timeline AI plan overlay (L-06)", () => {
+  beforeEach(() => {
+    fillRectMock.mockClear();
+    clearRectMock.mockClear();
+  });
+
+  it("传入 planItems → overlay canvas 存在并绘制矩形", () => {
+    const planItems: AIPlanItem[] = [
+      { action: "delete", clip_index: 0 },
+      { action: "split", clip_index: 0, at_sec: 1.0 },
+      { action: "transform", clip_index: 1, fields: { scale: 2 } },
+      { action: "speed", clip_index: 1, speed: 2 },
+    ];
+    const { container } = render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} planItems={planItems} />,
+    );
+    // overlay canvas 应存在
+    const overlay = container.querySelector('canvas[data-testid="plan-overlay"]');
+    expect(overlay).toBeTruthy();
+    // fillRect 应被调用（主 canvas + overlay 都会调用）
+    expect(fillRectMock).toHaveBeenCalled();
+  });
+
+  it("无 planItems 时不绘制计划矩形（overlay clearRect 后直接返回）", () => {
+    const { container } = render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+    );
+    const overlay = container.querySelector('canvas[data-testid="plan-overlay"]');
+    expect(overlay).toBeTruthy();
+    // 不传入 planItems 时 overlay 只 clearRect 不 fillRect（这里只能验证 overlay 存在且无错误）
+  });
+
+  it("传入 planItems + onApply/onReject → 显示接受/拒绝按钮", () => {
+    const onApply = vi.fn();
+    const onReject = vi.fn();
+    const planItems: AIPlanItem[] = [{ action: "delete", clip_index: 0 }];
+    const { getByText } = render(
+      <Timeline
+        clips={clips}
+        sources={sources}
+        pxPerSecond={40}
+        scrollSec={0}
+        projectId={1}
+        planItems={planItems}
+        onApplyPlanItem={onApply}
+        onRejectPlanItem={onReject}
+      />,
+    );
+    fireEvent.click(getByText("接受 AI 计划"));
+    expect(onApply).toHaveBeenCalledWith(0);
+    fireEvent.click(getByText("拒绝"));
+    expect(onReject).toHaveBeenCalledWith(0);
   });
 });

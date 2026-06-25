@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import { login, listProjects, browse, setTransform, setAspect, copyAttrs, replaceSource, getProject } from "./api";
+import { login, listProjects, browse, setTransform, setAspect, copyAttrs, replaceSource, getProject,
+  listAIPlans, generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems } from "./api";
 
 // 构造同时具备 text()/json() 的 Response mock，匹配真实 Response 行为
 function resMock(body: unknown, ok = true) {
@@ -79,5 +80,61 @@ describe("api transform", () => {
     const r = await getProject(1);
     expect(r.aspect).toBe("16:9");
     expect(fetchMock).toHaveBeenCalledWith("/api/projects/1");
+  });
+});
+
+describe("api AI plans (L-06)", () => {
+  it("listAIPlans GET /ai-plans returns array", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ plans: [{ id: 7, project_id: 1, plan_json: "{}", status: "pending", created_at: "" }] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await listAIPlans(1);
+    expect(r.length).toBe(1);
+    expect(r[0].id).toBe(7);
+    expect(fetchMock).toHaveBeenCalledWith("/api/projects/1/ai-plans");
+  });
+
+  it("generateAIPlan POST /ai-plans/generate", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ id: 9, project_id: 1, plan_json: '{"items":[]}', status: "pending", created_at: "t" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await generateAIPlan(1);
+    expect(r.id).toBe(9);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/1/ai-plans/generate",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("applyAIPlan POST /ai-plans/:pid/apply", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ skipped: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await applyAIPlan(1, 9);
+    expect(r.skipped).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/1/ai-plans/9/apply",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("rejectAIPlan POST /ai-plans/:pid/reject", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    await rejectAIPlan(1, 9);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/1/ai-plans/9/reject",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("parsePlanItems 解析正常 plan_json", () => {
+    const items = parsePlanItems('{"version":1,"items":[{"action":"split","clip_index":0,"at_sec":1.5}]}');
+    expect(items.length).toBe(1);
+    expect(items[0].action).toBe("split");
+    expect(items[0].clip_index).toBe(0);
+    expect(items[0].at_sec).toBe(1.5);
+  });
+
+  it("parsePlanItems 失败时返回空数组", () => {
+    expect(parsePlanItems("not json")).toEqual([]);
+    expect(parsePlanItems('{"version":1}')).toEqual([]);
   });
 });

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useCallback, useState } from "react";
-import { getWaveform, type Source, type Marker, type Keyframe } from "./api";
+import { getWaveform, type Source, type Marker, type Keyframe, type AIPlanItem } from "./api";
 import { pinchZoom, stripTileIndex, thumbSlots,
   clipStartsSec, clipDurSec, clipAtSec, rulerLabelSec, rulerStepSec,
   zoomAnchorScrollSec, dragScrollSec, fpsOfClip } from "./timelineMath";
@@ -31,11 +31,17 @@ interface TimelineProps {
   onDeleteMarker?: (id: number) => void;
   keyframes?: Keyframe[];
   onDeleteKeyframe?: (kid: number) => void;
+  planItems?: AIPlanItem[];
+  onApplyPlanItem?: (index: number) => void;
+  onRejectPlanItem?: (index: number) => void;
+  applyingPlan?: boolean;
 }
 
 // 时间线 x 轴单位为「秒」：每段宽度 = (out-in)/源fps × pxPerSecond，宽度与时长成正比(混合 fps 不失真)。
-export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe }: TimelineProps) {
+export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe, planItems, onApplyPlanItem, onRejectPlanItem, applyingPlan }: TimelineProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // AI 计划 overlay canvas：独立层、绝对定位、不拦截主 canvas 交互(为阶段 4 Canvas 分层预留扩展点)
+  const overlayRef = useRef<HTMLCanvasElement>(null);
   const W = 390, H = 150;
   const centerX = W / 2;
   const centerSec = scrollSec + centerX / pxPerSecond;
@@ -355,6 +361,46 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
 
   useEffect(() => { draw(); }, [draw]);
 
+  // ---- AI 计划 overlay：在主 canvas 之上绘制半透明矩形覆盖层 (L-06) ----
+  // 独立 canvas + 绝对定位 + pointer-events:none，不干扰主 canvas 触摸交互。
+  // 为阶段 4 Canvas 分层预留扩展点：未来其他装饰层也可按此模式叠加。
+  const drawPlan = useCallback(() => {
+    const canvas = overlayRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d")!;
+    ctx.clearRect(0, 0, W, H);
+    if (!planItems || planItems.length === 0) return;
+    const starts = clipStartsSec(clips, sources);
+    const top = 20, bh = H - 40;
+    // 按 action 选定颜色：split=蓝、delete=红、transform=紫、speed=绿
+    const colorOf = (a: AIPlanItem["action"]) =>
+      a === "split" ? "rgba(59, 130, 246, 0.3)"
+      : a === "delete" ? "rgba(239, 68, 68, 0.3)"
+      : a === "transform" ? "rgba(168, 85, 247, 0.3)"
+      : "rgba(34, 197, 94, 0.3)"; // speed
+    planItems.forEach((it) => {
+      if (it.clip_index < 0 || it.clip_index >= clips.length) return;
+      const c = clips[it.clip_index];
+      const s = starts[it.clip_index];
+      const durSec = clipDurSec(c, sources);
+      const xClip = (s - scrollSec) * pxPerSecond;
+      const wClip = durSec * pxPerSecond;
+      if (xClip + wClip < -50 || xClip > W + 50) return;
+      ctx.fillStyle = colorOf(it.action);
+      if (it.action === "split" && it.at_sec !== undefined) {
+        // split：在 clip 内 at_sec 处画 4px 宽竖线 + 小色块
+        const sx = xClip + it.at_sec * pxPerSecond;
+        if (sx < xClip - 4 || sx > xClip + wClip + 4) return;
+        ctx.fillRect(sx - 2, top, 4, bh);
+      } else {
+        // delete/transform/speed：覆盖整个片段
+        ctx.fillRect(xClip, top, wClip, bh);
+      }
+    });
+  }, [clips, sources, pxPerSecond, scrollSec, planItems, W, H]);
+
+  useEffect(() => { drawPlan(); }, [drawPlan]);
+
   // ---- 触摸手势：单指拖动滚动，双指捏合缩放 ----
   const pointers = useRef<Map<number, { x: number; y: number }>>(new Map());
   const drag = useRef<{ startScroll: number; startX: number; startPx: number; pinchDist0: number } | null>(null);
@@ -491,12 +537,25 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
         {onAddMarker && <button onClick={() => onAddMarker(centerSec)}>+ 标记</button>}
         <span style={{ marginLeft: "auto", color: "#ff9500" }}>中线: {rulerLabelSec(centerSec)}</span>
       </div>
-      <canvas ref={canvasRef} width={W} height={H}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        style={{ width: W, height: H, background: "#2c2c2e", borderRadius: 4, touchAction: "none" }} />
+      {/* 相对容器：包裹主 canvas + overlay，让 overlay 精确覆盖主 canvas */}
+      <div style={{ position: "relative", width: W, height: H }}>
+        <canvas ref={canvasRef} width={W} height={H}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          style={{ width: W, height: H, background: "#2c2c2e", borderRadius: 4, touchAction: "none" }} />
+        {/* AI 计划 overlay：绝对定位覆盖在主 canvas 之上，不拦截触摸事件 */}
+        <canvas ref={overlayRef} width={W} height={H} data-testid="plan-overlay"
+          style={{ position: "absolute", left: 0, top: 0, width: W, height: H, pointerEvents: "none", borderRadius: 4 }} />
+      </div>
+      {/* 接受/拒绝按钮：仅当有计划条目时显示 */}
+      {planItems && planItems.length > 0 && (onApplyPlanItem || onRejectPlanItem) && (
+        <div style={{ display: "flex", gap: 6, marginTop: 4, fontSize: 12 }}>
+          {onApplyPlanItem && <button disabled={applyingPlan} onClick={() => onApplyPlanItem(0)} style={{ opacity: applyingPlan ? 0.5 : 1 }}>接受 AI 计划</button>}
+          {onRejectPlanItem && <button disabled={applyingPlan} onClick={() => onRejectPlanItem(0)} style={{ opacity: applyingPlan ? 0.5 : 1 }}>拒绝</button>}
+        </div>
+      )}
     </div>
   );
 }

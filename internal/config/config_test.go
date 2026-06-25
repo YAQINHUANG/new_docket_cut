@@ -9,7 +9,7 @@ import (
 func TestLoadValid(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "c.yaml")
-	os.WriteFile(p, []byte("server:\n  addr: \":9090\"\n  data_dir: \"d\"\n  media_roots: [\"m\"]\nauth:\n  username: \"u\"\n  password_hash: \"h\"\nffmpeg:\n  bin: \"ffmpeg\"\n  ffprobe: \"ffprobe\"\nproject:\n  default_fps: 25\n"), 0o600)
+	os.WriteFile(p, []byte("server:\n  addr: \":9090\"\n  data_dir: \"d\"\n  media_roots: [\"m\"]\nauth:\n  username: \"u\"\n  password_hash: \"h\"\nffmpeg:\n  bin: \"ffmpeg\"\n  ffprobe: \"ffprobe\"\nproject:\n  default_fps: 25\nllm:\n  provider: \"cloud\"\n  api_key: \"sk-test\"\n  endpoint: \"https://api.deepseek.com/v1/chat/completions\"\n  model: \"deepseek-chat\"\n"), 0o600)
 	c, err := Load(p)
 	if err != nil {
 		t.Fatalf("load: %v", err)
@@ -19,6 +19,13 @@ func TestLoadValid(t *testing.T) {
 	}
 	if len(c.Server.MediaRoots) != 1 || c.Server.MediaRoots[0] != "m" {
 		t.Fatalf("media roots: %+v", c.Server.MediaRoots)
+	}
+	// LLM 配置应正确解析 (L-06)
+	if c.LLM.Provider != "cloud" || c.LLM.APIKey != "sk-test" {
+		t.Fatalf("llm config: %+v", c.LLM)
+	}
+	if c.LLM.Endpoint != "https://api.deepseek.com/v1/chat/completions" || c.LLM.Model != "deepseek-chat" {
+		t.Fatalf("llm endpoint/model: %+v", c.LLM)
 	}
 }
 

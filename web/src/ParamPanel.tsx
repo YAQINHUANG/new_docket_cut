@@ -1,5 +1,5 @@
 import type { Transform } from "./transform";
-import type { Keyframe } from "./api";
+import type { Keyframe, AIPlanItem } from "./api";
 import { hasKeyframeAt } from "./keyframeMath";
 
 const ASPECTS = ["16:9", "9:16", "4:3", "3:4", "1:1", "21:9", "9:21"];
@@ -34,6 +34,11 @@ interface ParamPanelProps {
   keyframes?: Keyframe[];
   onAddKeyframe?: (property: string) => void;
   onDeleteKeyframe?: (kid: number) => void;
+  planItems?: AIPlanItem[];
+  currentClipIndex?: number;
+  onApplyPlanItem?: (index: number) => void;
+  onRejectPlanItem?: (index: number) => void;
+  applyingPlan?: boolean;
 }
 
 const btnStyle: React.CSSProperties = {
@@ -111,6 +116,11 @@ export function ParamPanel({
   keyframes,
   onAddKeyframe,
   onDeleteKeyframe,
+  planItems,
+  currentClipIndex,
+  onApplyPlanItem,
+  onRejectPlanItem,
+  applyingPlan,
 }: ParamPanelProps) {
   const handleNumChange =
     (field: keyof Transform) => (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -467,6 +477,44 @@ export function ParamPanel({
           {reverse ? "◀◀ Reverse" : "Reverse"}
         </button>
       </div>
+
+      {/* AI 建议区块：仅当 planItems 中有 clip_index === currentClipIndex 的条目时显示 (L-06) */}
+      {planItems && currentClipIndex !== undefined && (() => {
+        // 收集本片段相关条目，并保留原始 index 以便回传给父组件 handler
+        const localItems = planItems
+          .map((it, idx) => ({ it, idx }))
+          .filter(({ it }) => it.clip_index === currentClipIndex);
+        if (localItems.length === 0) return null;
+        const actionLabel = (a: AIPlanItem["action"]) =>
+          a === "split" ? "分割" : a === "delete" ? "删除" : a === "transform" ? "变换" : "调速";
+        const actionColor = (a: AIPlanItem["action"]) =>
+          a === "split" ? "#3b82f6"
+          : a === "delete" ? "#ef4444"
+          : a === "transform" ? "#a855f7"
+          : "#22c55e";
+        return (
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, padding: "6px 8px", border: "1px dashed #555", borderRadius: 4, background: "#1c1c1e" }}>
+            <div style={{ fontSize: 12, color: "#ff9500", fontWeight: 600 }}>AI 建议</div>
+            {localItems.map(({ it, idx }) => (
+              <div key={idx} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12 }}>
+                <span style={{ color: actionColor(it.action), minWidth: 40 }}>{actionLabel(it.action)}</span>
+                <span style={{ color: "#aaa", flex: 1 }}>
+                  {it.action === "split" && it.at_sec !== undefined && `at ${it.at_sec.toFixed(2)}s`}
+                  {it.action === "transform" && it.fields && Object.entries(it.fields).map(([k, v]) => `${k}=${v}`).join(" ")}
+                  {it.action === "speed" && it.speed !== undefined && `speed=${it.speed}x`}
+                  {it.action === "delete" && "remove this clip"}
+                </span>
+                {onApplyPlanItem && (
+                  <button style={{ ...btnStyle, opacity: applyingPlan ? 0.5 : 1 }} disabled={applyingPlan} onClick={() => onApplyPlanItem(idx)} aria-label={`Apply plan ${idx}`}>接受</button>
+                )}
+                {onRejectPlanItem && (
+                  <button style={{ ...btnStyle, opacity: applyingPlan ? 0.5 : 1 }} disabled={applyingPlan} onClick={() => onRejectPlanItem(idx)} aria-label={`Reject plan ${idx}`}>拒绝</button>
+                )}
+              </div>
+            ))}
+          </div>
+        );
+      })()}
     </div>
   );
 }

@@ -25,6 +25,18 @@ type Config struct {
 	Project struct {
 		DefaultFPS int `yaml:"default_fps"`
 	} `yaml:"project"`
+	// LLM 配置 (L-06)，AI 剪辑计划生成调用
+	LLM LLMConfig `yaml:"llm"`
+}
+
+// LLMConfig 是 LLM 客户端配置 (L-06)。
+// Provider: "cloud" 使用 DeepSeek；"ollama" 仅本地多模态描述缩略图；
+// "hybrid" 用 Ollama 描述缩略图 + Cloud 生成计划。
+type LLMConfig struct {
+	Provider string `yaml:"provider"` // cloud | ollama | hybrid
+	APIKey   string `yaml:"api_key"`
+	Endpoint string `yaml:"endpoint"`
+	Model    string `yaml:"model"`
 }
 
 func Load(path string) (*Config, error) {

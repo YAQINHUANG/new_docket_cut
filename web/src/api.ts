@@ -162,6 +162,39 @@ export const updateKeyframe = (pid: number, kid: number, value: number, easing?:
 export const deleteKeyframe = (pid: number, kid: number) =>
   fetch(`/api/projects/${pid}/keyframes/${kid}`, { method: "DELETE" }).then(j<{ ok: boolean }>);
 
+// AI 计划条目 (L-06 AI 策略计划生成)
+// action: split(分割) / delete(删除) / transform(变换) / speed(调速)
+// clip_index: 目标片段在时间线中的索引
+// at_sec: split 时的分割点(秒)，相对于片段起始
+// fields: transform 时的属性键值表
+// speed: speed 时的目标速度
+export interface AIPlanItem {
+  action: 'split' | 'delete' | 'transform' | 'speed';
+  clip_index: number;
+  at_sec?: number;
+  fields?: Record<string, number>;
+  speed?: number;
+}
+
+// AI 计划：plan_json 是序列化的 {version, items} 字符串
+export interface AIPlan {
+  id: number;
+  project_id: number;
+  plan_json: string;
+  status: 'pending' | 'applied' | 'rejected';
+  created_at: string;
+}
+
+// 解析 plan_json 为 AIPlanItem[]，失败返回空数组
+export function parsePlanItems(planJSON: string): AIPlanItem[] {
+  try {
+    const parsed = JSON.parse(planJSON);
+    return Array.isArray(parsed?.items) ? parsed.items : [];
+  } catch {
+    return [];
+  }
+}
+
 // 操作日志条目 (L-07 AI操作日志基础)
 export interface UserAction {
   id: number;
@@ -182,6 +215,16 @@ export const listActions = (pid: number) =>
   fetch(`/api/projects/${pid}/actions`).then(j<{ actions: UserAction[] }>).then((r) => r.actions ?? []);
 export const getActionSummary = (pid: number) =>
   fetch(`/api/projects/${pid}/actions/summary`).then(j<ActionSummary>);
+
+// AI 计划 CRUD (L-06)
+export const listAIPlans = (pid: number) =>
+  fetch(`/api/projects/${pid}/ai-plans`).then(j<{ plans: AIPlan[] }>).then((r) => r.plans ?? []);
+export const generateAIPlan = (pid: number) =>
+  post(`/api/projects/${pid}/ai-plans/generate`).then(j<AIPlan>);
+export const applyAIPlan = (pid: number, planId: number) =>
+  post(`/api/projects/${pid}/ai-plans/${planId}/apply`).then(j<{ clips?: Clip[]; skipped?: Array<{ item_index: number; clip_index: number; reason: string }> }>);
+export const rejectAIPlan = (pid: number, planId: number) =>
+  post(`/api/projects/${pid}/ai-plans/${planId}/reject`).then(j<{ ok: boolean }>);
 
 // 缺失素材条目
 export interface MissingItem { source_id: number; path: string; }

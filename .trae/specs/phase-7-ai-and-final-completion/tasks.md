@@ -104,12 +104,12 @@
 
 ### Task 2.1：后端 ai_plans 表 + LLM 客户端抽象
 
-- [ ] **Step 1：新增 ai_plans 表 + 级联删除（TDD）**
+- [x] **Step 1：新增 ai_plans 表 + 级联删除（TDD）**
   - `store.go`：`CREATE TABLE ai_plans (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, plan_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at DATETIME DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE)`
   - 在 `internal/store/store_test.go` **追加**测试 `TestCreateAIPlan`/`TestListAIPlans`/`TestUpdateAIPlanStatus`/`TestDeleteProjectCascadesAIPlans`。
   - 实现 `CreateAIPlan`/`ListAIPlans`/`UpdateAIPlanStatus`/`GetAIPlan`。
 
-- [ ] **Step 2：新增 internal/llm 包（TDD）**
+- [x] **Step 2：新增 internal/llm 包（TDD）**
   - 在 `internal/llm/llm_test.go` **新建**测试 `TestCloudClientGenerate`（mock HTTP）+ `TestOllamaClientDescribeImage`。
   - 定义 `Client` 接口 + `PlanInput`/`PlanOutput`/`PlanItem` 结构体（详见 spec.md 阶段 2 LLM Client 接口与实现小节）。
   - 实现 `CloudClient`（DeepSeek API：`POST https://api.deepseek.com/v1/chat/completions`，Header `Authorization: Bearer <api_key>`，Body `{"model":"deepseek-chat","messages":[{"role":"system","content":"你是视频剪辑助手，根据素材元数据和缩略图描述生成 JSON 剪辑计划"},{"role":"user","content":"<PlanInput JSON> 输出格式：{\"version\":\"1\",\"items\":[...]"}]}`，解析 `choices[0].message.content` 为 JSON）。
@@ -117,7 +117,7 @@
   - 超时与重试：`context.WithTimeout(ctx, 30*time.Second)` + 失败重试 1 次（指数退避 2s）；最终失败返回 error。
   - 配置：在 `internal/config/config.go` 的 `Config` 结构体新增 `LLM LLMConfig \`yaml:"llm"\`` 字段（`LLMConfig` 含 `Provider/APIKey/Endpoint/Model` 4 个 string 字段）；在 `config.example.yaml` 添加 llm 段模板（`provider: "cloud"` / `api_key: ""` / `endpoint: "https://api.deepseek.com/v1/chat/completions"` / `model: "deepseek-chat"`）；`config.yaml` 在 `.gitignore` 中由用户自行复制并填写。
 
-- [ ] **Step 3：新增 AI 计划 API 端点（TDD）**
+- [x] **Step 3：新增 AI 计划 API 端点（TDD）**
   - 在 `internal/api/api_test.go` **追加**测试 `TestGenerateAIPlan`（mock LLM client）+ `TestApplyAIPlan` + `TestApplyAIPlanInvalidJSON` + `TestApplyAIPlanConflictSkipped` + `TestRejectAIPlan` + `TestListAIPlans`。
   - 实现 `POST /api/projects/:id/ai-plans/generate`（用 `/generate` 而非 `:generate`）：收集素材元数据 + 缩略图描述（Ollama）+ 波形特征 → 调用 `Client.GeneratePlan` → 存 `ai_plans` 表；LLM 失败返回 503。
   - 实现 `POST /api/projects/:id/ai-plans/:pid/apply`：解析 plan_json + schema 校验（plan_json schema 见 spec.md）+ 逐项执行（split/delete/transform/speed）+ 冲突跳过记录到 `skipped` 数组 + `PushHistoryAndReplaceTx`；全部冲突返回 207。

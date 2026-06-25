@@ -21,6 +21,7 @@ import (
 	"videoeditor/internal/auth"
 	"videoeditor/internal/diskstat"
 	"videoeditor/internal/jobs"
+	"videoeditor/internal/llm"
 	"videoeditor/internal/media"
 	"videoeditor/internal/store"
 	"videoeditor/internal/timeline"
@@ -38,6 +39,7 @@ type Deps struct {
 	Jobs          *jobs.Queue
 	WS            *wshub.Hub
 	SessionLocker SessionLocker
+	LLMClient     llm.Client // LLM 客户端，nil 时 generate 返回 503 (L-06)
 }
 
 // SessionLocker 抽象会话锁接口，便于测试用 mock 替换 (H-1)。
@@ -113,6 +115,11 @@ func New(d Deps) http.Handler {
 	// 用户操作日志 (L-07)
 	authed.GET("/projects/:id/actions", s.listActionsHandler)
 	authed.GET("/projects/:id/actions/summary", s.actionSummaryHandler)
+	// AI 计划 (L-06)
+	authed.POST("/projects/:id/ai-plans/generate", s.generateAIPlanHandler)
+	authed.POST("/projects/:id/ai-plans/:pid/apply", s.applyAIPlanHandler)
+	authed.POST("/projects/:id/ai-plans/:pid/reject", s.rejectAIPlanHandler)
+	authed.GET("/projects/:id/ai-plans", s.listAIPlansHandler)
 	// 关键帧动画 (L-20)
 	authed.GET("/projects/:id/clips/:cid/keyframes", s.listKeyframesHandler)
 	authed.POST("/projects/:id/clips/:cid/keyframes", s.addKeyframeHandler)
@@ -2534,4 +2541,258 @@ func (s *server) deleteKeyframeHandler(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// ---------------------------------------------------------------------------
+// AI 计划端点 (L-06)
+
+// generateAIPlanHandler 收集素材元数据，调用 LLM 生成剪辑计划，存入 ai_plans 表 (L-06)。
+// LLM 客户端未配置或调用失败时返回 503，不阻塞编辑流程。
+func (s *server) generateAIPlanHandler(c *gin.Context) {
+	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
+	if s.d.LLMClient == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "AI service not configured"})
+		return
+	}
+	// 收集 ready 状态素材的元数据
+	srcs, err := s.d.Store.ListSources(pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	var planInput llm.PlanInput
+	for _, src := range srcs {
+		if src.Status != "ready" {
+			continue
+		}
+		planInput.Sources = append(planInput.Sources, llm.SourceMeta{
+			DurationSec: src.DurationSec,
+			FPS:         src.Fps,
+			Width:       src.Width,
+			Height:      src.Height,
+			Codec:       src.Codec,
+			Bitrate:     strconv.Itoa(src.Bitrate),
+			HasAudio:    src.WaveformPath != "",
+		})
+	}
+	// 调用 LLM，超时 30s（client 内部已有 1 次重试）
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+	defer cancel()
+	output, err := s.d.LLMClient.GeneratePlan(ctx, planInput)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "AI service temporarily unavailable, please retry"})
+		return
+	}
+	// 序列化计划并存储
+	planBytes, err := json.Marshal(output)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	id, err := s.d.Store.CreateAIPlan(pid, string(planBytes))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	plan, _ := s.d.Store.GetAIPlan(id)
+	c.JSON(http.StatusCreated, plan)
+}
+
+// applyAIPlanHandler 解析 plan_json + schema 校验 + 逐项执行 split/delete/transform/speed (L-06)。
+// 冲突项跳过并记录到 skipped 数组；全部冲突或部分冲突时返回 207 多状态。
+func (s *server) applyAIPlanHandler(c *gin.Context) {
+	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
+	planID := pathIDFromParam(c, "pid")
+	plan, err := s.d.Store.GetAIPlan(planID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if plan == nil || plan.ProjectID != pid {
+		c.JSON(http.StatusNotFound, gin.H{"error": "plan not found"})
+		return
+	}
+	if plan.Status != "pending" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "plan already " + plan.Status})
+		return
+	}
+	// 解析 plan_json
+	var planData struct {
+		Version string `json:"version"`
+		Items   []struct {
+			Action    string             `json:"action"`
+			ClipIndex int                `json:"clip_index"`
+			AtSec     float64            `json:"at_sec"`
+			Fields    map[string]float64 `json:"fields"`
+			Speed     float64            `json:"speed"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(plan.PlanJSON), &planData); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid plan_json: " + err.Error()})
+		return
+	}
+	if planData.Version != "1" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported plan version"})
+		return
+	}
+	// plan_json items 数量上限保护，防止超大计划滥用事务 (L-06 审核修复)。
+	if len(planData.Items) > 200 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "too many plan items (max 200)"})
+		return
+	}
+	// 获取当前 clips 转为 TClip 以便调用纯函数
+	cs, err := s.d.Store.ListClips(pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	tcs := toTClips(cs)
+	// 逐项应用
+	var skipped []map[string]any
+	for i, item := range planData.Items {
+		if item.ClipIndex < 0 || item.ClipIndex >= len(tcs) {
+			skipped = append(skipped, map[string]any{"item_index": i, "clip_index": item.ClipIndex, "reason": "clip_index out of range"})
+			continue
+		}
+		switch item.Action {
+		case "split":
+			clip := tcs[item.ClipIndex]
+			fps := clip.FrameFPS
+			if fps <= 0 {
+				fps = s.d.FPS
+			}
+			speed := clip.Speed
+			if speed <= 0 {
+				speed = 1.0
+			}
+			// at_sec 是时间线秒，需乘 fps*speed 得到源帧偏移（与 freezeHandler 一致）
+			offset := int(item.AtSec * float64(fps) * speed)
+			if offset <= 0 || offset >= clip.Len() {
+				skipped = append(skipped, map[string]any{"item_index": i, "clip_index": item.ClipIndex, "reason": "at_sec out of range"})
+				continue
+			}
+			newTcs, splitErr := timeline.Split(tcs, clip.ID, offset)
+			if splitErr != nil {
+				skipped = append(skipped, map[string]any{"item_index": i, "clip_index": item.ClipIndex, "reason": splitErr.Error()})
+				continue
+			}
+			tcs = newTcs
+		case "delete":
+			clip := tcs[item.ClipIndex]
+			newTcs, delErr := timeline.Delete(tcs, clip.ID)
+			if delErr != nil {
+				skipped = append(skipped, map[string]any{"item_index": i, "clip_index": item.ClipIndex, "reason": delErr.Error()})
+				continue
+			}
+			tcs = newTcs
+		case "transform":
+			for name, val := range item.Fields {
+				if !applyTransformField(&tcs[item.ClipIndex], name, val) {
+					skipped = append(skipped, map[string]any{"item_index": i, "clip_index": item.ClipIndex, "reason": "unknown field: " + name})
+				}
+			}
+		case "speed":
+			if item.Speed < 0.25 || item.Speed > 4.0 {
+				skipped = append(skipped, map[string]any{"item_index": i, "clip_index": item.ClipIndex, "reason": "speed out of range"})
+				continue
+			}
+			tcs[item.ClipIndex].Speed = item.Speed
+		default:
+			skipped = append(skipped, map[string]any{"item_index": i, "clip_index": item.ClipIndex, "reason": "unknown action: " + item.Action})
+		}
+	}
+	// 全部冲突时（len(items)>0 且全部 skipped）不修改任何片段，
+	// 跳过 PushHistoryAndReplaceTx 避免写入无意义的快照；仍更新 plan 状态并返回 207 (L-06 审核修复)。
+	if len(planData.Items) > 0 && len(skipped) == len(planData.Items) {
+		if err := s.d.Store.UpdateAIPlanStatus(planID, "applied"); err != nil {
+			log.Printf("update ai_plan status failed: %v", err)
+		}
+		s.logAction(pid, "apply_ai_plan", planID, "")
+		result, _ := s.d.Store.ListClips(pid)
+		c.JSON(http.StatusMultiStatus, gin.H{"clips": result, "skipped": skipped})
+		return
+	}
+	// 推送历史快照 + 替换片段在事务内原子完成 (H-2)
+	if err := s.d.Store.PushHistoryAndReplaceTx(pid, toClipInputs(tcs)); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if err := s.d.Store.UpdateAIPlanStatus(planID, "applied"); err != nil {
+		log.Printf("update ai_plan status failed: %v", err)
+	}
+	s.logAction(pid, "apply_ai_plan", planID, "")
+
+	result, _ := s.d.Store.ListClips(pid)
+	if len(skipped) > 0 {
+		c.JSON(http.StatusMultiStatus, gin.H{"clips": result, "skipped": skipped})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"clips": result})
+}
+
+// applyTransformField 把单个字段应用到 TClip，返回 false 表示字段名不在白名单 (L-06)。
+// 白名单与 transformHandler 一致（仅数值字段；fit_mode/flip_h/flip_v 等非数值字段不在计划支持范围）。
+func applyTransformField(tc *timeline.TClip, name string, val float64) bool {
+	switch name {
+	case "tx":
+		tc.TX = val
+	case "ty":
+		tc.TY = val
+	case "scale":
+		tc.Scale = val
+	case "rotation":
+		tc.Rotation = val
+	case "brightness":
+		tc.Brightness = val
+	case "contrast":
+		tc.Contrast = val
+	case "saturation":
+		tc.Saturation = val
+	case "temperature":
+		tc.Temperature = val
+	case "tint":
+		tc.Tint = val
+	case "fade_in_sec":
+		tc.FadeInSec = val
+	case "fade_out_sec":
+		tc.FadeOutSec = val
+	default:
+		return false
+	}
+	return true
+}
+
+// rejectAIPlanHandler 更新计划状态为 rejected (L-06)。
+func (s *server) rejectAIPlanHandler(c *gin.Context) {
+	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
+	planID := pathIDFromParam(c, "pid")
+	plan, err := s.d.Store.GetAIPlan(planID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if plan == nil || plan.ProjectID != pid {
+		c.JSON(http.StatusNotFound, gin.H{"error": "plan not found"})
+		return
+	}
+	if err := s.d.Store.UpdateAIPlanStatus(planID, "rejected"); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	plan.Status = "rejected"
+	c.JSON(http.StatusOK, plan)
+}
+
+// listAIPlansHandler 返回项目的所有 AI 计划，按 id 倒序 (L-06)。
+func (s *server) listAIPlansHandler(c *gin.Context) {
+	pid := pathID(c)
+	plans, err := s.d.Store.ListAIPlans(pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"plans": plans})
 }
