@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
-import { getActionSummary } from "./api";
-import type { ActionSummary } from "./api";
+import { useEffect, useState, useRef } from "react";
+import { getActionSummary, getAdoptionRate } from "./api";
+import type { ActionSummary, AdoptionRate } from "./api";
 
 // 操作类型 → 中文标签映射 (L-07)
 const ACTION_LABELS: Record<string, string> = {
@@ -29,18 +29,38 @@ function fmtTime(s: string): string {
 }
 
 // 操作摘要面板：展示项目操作统计与最近操作，为后续 AI 功能提供可视化基础 (L-07)
+// L-05 增强：新增「AI 建议采纳率」区块，展示 AI 学习效果
 export function ActionSummaryPanel({ projectId, onClose }: { projectId: number; onClose: () => void }) {
   const [data, setData] = useState<ActionSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  // AI 建议采纳率状态 (L-05)
+  const [adoption, setAdoption] = useState<AdoptionRate | null>(null);
+  const [adoptionError, setAdoptionError] = useState(false);
+  const mountedRef = useRef(true); // 卸载保护
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(false);
     getActionSummary(projectId)
-      .then((r) => { if (!cancelled) { setData(r); setLoading(false); } })
-      .catch(() => { if (!cancelled) { setError(true); setLoading(false); } });
+      .then((r) => { if (!cancelled && mountedRef.current) { setData(r); setLoading(false); } })
+      .catch(() => { if (!cancelled && mountedRef.current) { setError(true); setLoading(false); } });
+    return () => { cancelled = true; };
+  }, [projectId]);
+
+  // 加载 AI 建议采纳率 (L-05)
+  useEffect(() => {
+    let cancelled = false;
+    setAdoptionError(false);
+    getAdoptionRate(projectId)
+      .then((r) => { if (!cancelled && mountedRef.current) setAdoption(r); })
+      .catch(() => { if (!cancelled && mountedRef.current) setAdoptionError(true); });
     return () => { cancelled = true; };
   }, [projectId]);
 
@@ -105,6 +125,22 @@ export function ActionSummaryPanel({ projectId, onClose }: { projectId: number; 
           )}
         </>
       )}
+
+      {/* AI 建议采纳率区块 (L-05) */}
+      <div style={{ marginTop: 12, paddingTop: 8, borderTop: "1px solid #333" }}>
+        <div style={{ fontSize: 12, color: "#aaa", marginBottom: 4 }}>AI 建议采纳率</div>
+        {adoptionError && <p style={{ color: "#ff453a", fontSize: 12, margin: 0 }}>采纳率加载失败</p>}
+        {!adoptionError && !adoption && <p style={{ color: "#aaa", fontSize: 12, margin: 0 }}>采纳率加载中...</p>}
+        {!adoptionError && adoption && (
+          <div style={{ fontSize: 12, display: "flex", flexWrap: "wrap", gap: 8 }}>
+            <span>总建议数: <strong>{adoption.total}</strong></span>
+            <span style={{ color: "#30d158" }}>已采纳: <strong>{adoption.accepted}</strong></span>
+            <span style={{ color: "#ff453a" }}>已拒绝: <strong>{adoption.rejected}</strong></span>
+            <span style={{ color: "#aaa" }}>待处理: <strong>{adoption.pending}</strong></span>
+            <span>采纳率: <strong>{Math.round(adoption.rate * 100)}%</strong></span>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

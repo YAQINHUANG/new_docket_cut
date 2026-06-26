@@ -226,6 +226,49 @@ export const applyAIPlan = (pid: number, planId: number) =>
 export const rejectAIPlan = (pid: number, planId: number) =>
   post(`/api/projects/${pid}/ai-plans/${planId}/reject`).then(j<{ ok: boolean }>);
 
+// AI 学习剪辑策略 (L-05)：根据用户历史操作模式生成个性化建议
+// suggestion_type: split/delete/keep/rotate/zoom 5 类
+// status: pending(待处理) / accepted(已采纳) / rejected(已拒绝)
+export interface AISuggestion {
+  id: number;
+  project_id: number;
+  clip_id: number;
+  suggestion_type: 'suggest_split' | 'suggest_delete' | 'suggest_keep' | 'suggest_rotate' | 'suggest_zoom';
+  time_sec?: number;
+  status: 'pending' | 'accepted' | 'rejected';
+  created_at: string;
+}
+
+// AI 建议结果：API 返回的单条建议，前端用于展示气泡
+export interface AISuggestionResult {
+  suggestion_id: number;
+  type: string;       // 与 AISuggestion.suggestion_type 一致
+  at_sec?: number;    // split 时的分割点(秒)
+  message: string;    // 给用户看的中文描述
+}
+
+// AI 建议采纳率：用于在操作摘要面板展示 AI 学习效果
+export interface AdoptionRate {
+  total: number;
+  accepted: number;
+  rejected: number;
+  pending: number;
+  rate: number;       // accepted/total
+}
+
+// 获取当前片段的 AI 建议（按 clip_id 查询）
+export const getAISuggestion = (pid: number, clipId: number) =>
+  fetch(`/api/projects/${pid}/ai-suggestion?clip_id=${clipId}`).then(j<AISuggestionResult>);
+// 采纳建议：后端记录 status=accepted
+export const acceptAISuggestion = (pid: number, suggestionId: number) =>
+  post(`/api/projects/${pid}/ai-suggestion/${suggestionId}/accept`).then(j<void>);
+// 拒绝建议：后端记录 status=rejected
+export const rejectAISuggestion = (pid: number, suggestionId: number) =>
+  post(`/api/projects/${pid}/ai-suggestion/${suggestionId}/reject`).then(j<void>);
+// 获取采纳率：路径用 /adoption 避免与 :sid 路由冲突
+export const getAdoptionRate = (pid: number) =>
+  fetch(`/api/projects/${pid}/ai-suggestion/adoption`).then(j<AdoptionRate>);
+
 // 缺失素材条目
 export interface MissingItem { source_id: number; path: string; }
 // 孤儿文件条目

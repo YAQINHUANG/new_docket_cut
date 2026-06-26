@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
+	"videoeditor/internal/ai"
 	"videoeditor/internal/auth"
 	"videoeditor/internal/diskstat"
 	"videoeditor/internal/jobs"
@@ -130,6 +133,11 @@ func New(d Deps) http.Handler {
 	authed.POST("/projects/:id/redo", s.redoHandler)
 	authed.POST("/projects/:id/export", s.export)
 	authed.GET("/projects/:id/export", s.exportStatus)
+	// AI 学习剪辑策略 (L-05)
+	authed.GET("/projects/:id/ai-suggestion", s.getAISuggestionHandler)
+	authed.GET("/projects/:id/ai-suggestion/adoption", s.getAdoptionRateHandler)
+	authed.POST("/projects/:id/ai-suggestion/:sid/accept", s.acceptAISuggestionHandler)
+	authed.POST("/projects/:id/ai-suggestion/:sid/reject", s.rejectAISuggestionHandler)
 
 	authed.PUT("/projects/:id/rename", s.renameProjectHandler)
 	authed.POST("/projects/:id/duplicate", s.duplicateProjectHandler)
@@ -263,6 +271,8 @@ func (s *server) deleteProjectHandler(c *gin.Context) {
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
 	}
+	// 失效模式缓存：项目已删，patternCache 残留会指向不存在的 projectID (低危 N6)。
+	ai.InvalidatePatternCache(pid)
 	for _, src := range srcs {
 		os.RemoveAll(filepath.Join(s.d.DataDir, "frames", strconv.FormatInt(src.ID, 10)))
 	}
@@ -832,6 +842,16 @@ func (s *server) exportBelongsToUser(eid int64) (*store.Export, bool) {
 	return nil, false
 }
 
+// projectBelongsToUser 校验项目是否属于当前登录用户（单用户系统等价于项目存在）(M-安全)。
+// 参照 exportBelongsToUser 模式，为 AI 建议 handler 提供归属校验入口，防越权操作他人项目。
+func (s *server) projectBelongsToUser(pid int64) (*store.Project, bool) {
+	p, err := s.d.Store.GetProject(pid)
+	if err != nil || p == nil {
+		return nil, false
+	}
+	return p, true
+}
+
 func (s *server) deleteExportHandler(c *gin.Context) {
 	eid := pathIDFromParam(c, "eid")
 	e, ok := s.exportBelongsToUser(eid)
@@ -1211,10 +1231,67 @@ func (s *server) refreshSessionLock(c *gin.Context, pid int64) {
 	}
 }
 
-// logAction 记录用户编辑操作到 user_actions 表，失败不阻塞主操作 (L-07)。
-func (s *server) logAction(projectID int64, actionType string, clipID int64, paramsJSON string) {
-	if err := s.d.Store.LogAction(projectID, actionType, clipID, paramsJSON); err != nil {
+// logAction 记录用户编辑操作到 user_actions 表，失败不阻塞主操作 (L-07/L-05)。
+// sessionID 存储 cookie token 的 SHA-256 哈希前 16 位（不可逆），避免数据库泄露导致会话劫持 (M-安全)。
+// suggestedByAI 默认 false（除非操作源自 AI 建议采纳）。
+// 写入后失效模式缓存，并异步更新策略权重（fire-and-forget，失败仅记录日志）(L-05)。
+func (s *server) logAction(c *gin.Context, projectID int64, actionType string, clipID int64, paramsJSON string) {
+	// sessionID 存储 token 的 SHA-256 哈希前 16 位，仅用于关联，不可反查原 token (M-安全)
+	sessionID := ""
+	if cookie, err := c.Cookie(cookieName); err == nil && cookie != "" {
+		h := sha256.Sum256([]byte(cookie))
+		sessionID = hex.EncodeToString(h[:])[:16]
+	}
+	if err := s.d.Store.LogAction(projectID, actionType, clipID, paramsJSON, sessionID, false); err != nil {
 		log.Printf("log action %q failed: %v", actionType, err)
+		return
+	}
+	// 失效模式缓存（user_actions 变更后模式画像需重算）(H-2)
+	ai.InvalidatePatternCache(projectID)
+	// 异步更新策略权重（不阻塞主流程）(L-05)
+	go s.updateWeightsForAction(projectID, actionType, paramsJSON)
+}
+
+// updateWeightsForAction 根据编辑操作类型映射到 5 维权重并异步更新 (L-05)。
+// split/trim → split；delete/batch_delete → delete；
+// merge/duplicate/paste/speed/move/freeze/reverse/volume → keep (M-1 补全)；
+// transform(含rotation) → rotate 或 zoom（根据 fields 判断）；transform 无 rotation/scale → keep。
+// goroutine 顶部 recover 防 panic 崩溃进程 (L-7)。失败仅记录日志，不影响主流程。
+func (s *server) updateWeightsForAction(projectID int64, actionType, paramsJSON string) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("updateWeightsForAction panic: %v", r)
+		}
+	}()
+	delta := map[string]float64{"split": 0, "delete": 0, "keep": 0, "rotate": 0, "zoom": 0}
+	switch actionType {
+	case "split", "trim":
+		delta["split"] = 1
+	case "delete", "batch_delete":
+		delta["delete"] = 1
+	case "merge", "duplicate", "paste", "speed", "move", "freeze", "reverse", "volume":
+		delta["keep"] = 1
+	case "transform":
+		// 解析 params 判断是 rotate 还是 zoom
+		var p map[string]any
+		if err := json.Unmarshal([]byte(paramsJSON), &p); err == nil {
+			if _, ok := p["rotation"]; ok {
+				delta["rotate"] = 1
+			} else if _, ok := p["scale"]; ok {
+				delta["zoom"] = 1
+			} else {
+				delta["keep"] = 1
+			}
+		} else {
+			delta["keep"] = 1
+		}
+	default:
+		// group_new/group_join/group_leave/group_delete/group_duplicate/group_move/group_dissolve/aspect/copy_attrs/replace/apply_ai_plan
+		// 这些操作不影响策略权重，跳过
+		return
+	}
+	if err := s.d.Store.UpdateStrategyWeights(projectID, delta); err != nil {
+		log.Printf("update strategy weights for %q failed: %v", actionType, err)
 	}
 }
 
@@ -1300,7 +1377,7 @@ func (s *server) splitHandler(c *gin.Context) {
 			}
 		}
 	}
-	s.logAction(pid, "split", body.ClipID, mustJSON(map[string]any{"offset": body.Offset}))
+	s.logAction(c, pid, "split", body.ClipID, mustJSON(map[string]any{"offset": body.Offset}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1314,7 +1391,7 @@ func (s *server) deleteHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	s.logAction(pid, "delete", cid, "")
+	s.logAction(c, pid, "delete", cid, "")
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1346,7 +1423,7 @@ func (s *server) trimHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	s.logAction(pid, "trim", cid, mustJSON(map[string]any{"in_frame": body.InFrame, "out_frame": body.OutFrame}))
+	s.logAction(c, pid, "trim", cid, mustJSON(map[string]any{"in_frame": body.InFrame, "out_frame": body.OutFrame}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1431,7 +1508,7 @@ func (s *server) moveDirHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	s.logAction(pid, "move", cid, mustJSON(map[string]any{"dir": body.Dir}))
+	s.logAction(c, pid, "move", cid, mustJSON(map[string]any{"dir": body.Dir}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1445,7 +1522,7 @@ func (s *server) mergeHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	s.logAction(pid, "merge", cid, "")
+	s.logAction(c, pid, "merge", cid, "")
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1470,7 +1547,7 @@ func (s *server) duplicateHandler(c *gin.Context) {
 			break
 		}
 	}
-	s.logAction(pid, "duplicate", cid, "")
+	s.logAction(c, pid, "duplicate", cid, "")
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1532,7 +1609,7 @@ func (s *server) pasteHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	s.logAction(pid, "paste", 0, mustJSON(map[string]any{"source_id": sid, "in_frame": body.InFrame, "out_frame": outFrame, "after_clip_id": body.AfterClipID}))
+	s.logAction(c, pid, "paste", 0, mustJSON(map[string]any{"source_id": sid, "in_frame": body.InFrame, "out_frame": outFrame, "after_clip_id": body.AfterClipID}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1556,7 +1633,7 @@ func (s *server) groupNewHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	s.logAction(pid, "group_new", body.ClipID, mustJSON(map[string]any{"clip_id": body.ClipID}))
+	s.logAction(c, pid, "group_new", body.ClipID, mustJSON(map[string]any{"clip_id": body.ClipID}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1577,7 +1654,7 @@ func (s *server) groupJoinHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	s.logAction(pid, "group_join", body.ClipID, mustJSON(map[string]any{"group_id": body.GroupID}))
+	s.logAction(c, pid, "group_join", body.ClipID, mustJSON(map[string]any{"group_id": body.GroupID}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1591,7 +1668,7 @@ func (s *server) groupLeaveHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	s.logAction(pid, "group_leave", cid, "")
+	s.logAction(c, pid, "group_leave", cid, "")
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1605,7 +1682,7 @@ func (s *server) groupDeleteHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	s.logAction(pid, "group_delete", 0, mustJSON(map[string]any{"group_id": gid}))
+	s.logAction(c, pid, "group_delete", 0, mustJSON(map[string]any{"group_id": gid}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1620,7 +1697,7 @@ func (s *server) groupDuplicateHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	s.logAction(pid, "group_duplicate", 0, mustJSON(map[string]any{"group_id": gid}))
+	s.logAction(c, pid, "group_duplicate", 0, mustJSON(map[string]any{"group_id": gid}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1641,7 +1718,7 @@ func (s *server) groupMoveHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	s.logAction(pid, "group_move", 0, mustJSON(map[string]any{"group_id": gid, "dir": body.Dir}))
+	s.logAction(c, pid, "group_move", 0, mustJSON(map[string]any{"group_id": gid, "dir": body.Dir}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1655,7 +1732,7 @@ func (s *server) groupDissolveHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	s.logAction(pid, "group_dissolve", 0, mustJSON(map[string]any{"group_id": gid}))
+	s.logAction(c, pid, "group_dissolve", 0, mustJSON(map[string]any{"group_id": gid}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1666,6 +1743,8 @@ func (s *server) undoHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	// undo 通过 restoreProjectTx 替换 clips，patternCache 持有的旧 clips 已过时 (低危 N3)。
+	ai.InvalidatePatternCache(pid)
 	cs, _ := s.d.Store.ListClips(pid)
 	canUndo, canRedo := s.d.Store.CanUndoRedo(pid)
 	c.JSON(200, gin.H{"clips": cs, "can_undo": canUndo, "can_redo": canRedo})
@@ -1678,6 +1757,8 @@ func (s *server) redoHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	// redo 同样通过 restoreProjectTx 替换 clips，patternCache 需失效 (低危 N3)。
+	ai.InvalidatePatternCache(pid)
 	cs, _ := s.d.Store.ListClips(pid)
 	canUndo, canRedo := s.d.Store.CanUndoRedo(pid)
 	c.JSON(200, gin.H{"clips": cs, "can_undo": canUndo, "can_redo": canRedo})
@@ -1813,7 +1894,21 @@ func (s *server) transformHandler(c *gin.Context) {
 		return
 	}
 	result, _ := s.d.Store.ListClips(pid)
-	s.logAction(pid, "transform", cid, "")
+	// 把 transform 字段变更打包到 params，供策略权重判断 rotate/zoom 维度 (L-05)
+	transformParams := map[string]any{}
+	if body.Rotation != nil {
+		transformParams["rotation"] = *body.Rotation
+	}
+	if body.Scale != nil {
+		transformParams["scale"] = *body.Scale
+	}
+	if body.TX != nil {
+		transformParams["tx"] = *body.TX
+	}
+	if body.TY != nil {
+		transformParams["ty"] = *body.TY
+	}
+	s.logAction(c, pid, "transform", cid, mustJSON(transformParams))
 	c.JSON(200, gin.H{"clips": result})
 }
 
@@ -1839,7 +1934,7 @@ func (s *server) aspectHandler(c *gin.Context) {
 		return
 	}
 	s.d.Store.SetAspectRatio(pid, body.Ratio)
-	s.logAction(pid, "aspect", 0, mustJSON(map[string]any{"ratio": body.Ratio}))
+	s.logAction(c, pid, "aspect", 0, mustJSON(map[string]any{"ratio": body.Ratio}))
 	c.JSON(200, gin.H{"ok": true})
 }
 
@@ -1910,7 +2005,7 @@ func (s *server) copyAttrsHandler(c *gin.Context) {
 		return
 	}
 	result, _ := s.d.Store.ListClips(pid)
-	s.logAction(pid, "copy_attrs", cid, mustJSON(map[string]any{"target_ids": body.TargetClipIDs}))
+	s.logAction(c, pid, "copy_attrs", cid, mustJSON(map[string]any{"target_ids": body.TargetClipIDs}))
 	c.JSON(200, gin.H{"clips": result})
 }
 
@@ -1976,7 +2071,7 @@ func (s *server) replaceHandler(c *gin.Context) {
 		return
 	}
 	result, _ := s.d.Store.ListClips(pid)
-	s.logAction(pid, "replace", cid, mustJSON(map[string]any{"source_id": body.SourceID}))
+	s.logAction(c, pid, "replace", cid, mustJSON(map[string]any{"source_id": body.SourceID}))
 	c.JSON(200, gin.H{"clips": result})
 }
 
@@ -2019,7 +2114,7 @@ func (s *server) setClipSpeed(c *gin.Context) {
 		return
 	}
 	result, _ := s.d.Store.ListClips(pid)
-	s.logAction(pid, "speed", cid, mustJSON(map[string]any{"speed": body.Speed}))
+	s.logAction(c, pid, "speed", cid, mustJSON(map[string]any{"speed": body.Speed}))
 	c.JSON(200, gin.H{"clips": result})
 }
 
@@ -2064,7 +2159,7 @@ func (s *server) setClipVolume(c *gin.Context) {
 		return
 	}
 	result, _ := s.d.Store.ListClips(pid)
-	s.logAction(pid, "volume", cid, mustJSON(map[string]any{"volume": body.Volume, "muted": body.Muted}))
+	s.logAction(c, pid, "volume", cid, mustJSON(map[string]any{"volume": body.Volume, "muted": body.Muted}))
 	c.JSON(200, gin.H{"clips": result})
 }
 
@@ -2139,7 +2234,7 @@ func (s *server) batchDeleteClips(c *gin.Context) {
 		return
 	}
 	result, _ := s.d.Store.ListClips(pid)
-	s.logAction(pid, "batch_delete", 0, mustJSON(map[string]any{"count": deleted, "ids": body.IDs}))
+	s.logAction(c, pid, "batch_delete", 0, mustJSON(map[string]any{"count": deleted, "ids": body.IDs}))
 	c.JSON(200, gin.H{"clips": result, "deleted": deleted})
 }
 
@@ -2283,7 +2378,7 @@ func (s *server) freezeHandler(c *gin.Context) {
 			}
 		}
 	}
-	s.logAction(pid, "freeze", cid, mustJSON(map[string]any{"frame": body.Frame}))
+	s.logAction(c, pid, "freeze", cid, mustJSON(map[string]any{"frame": body.Frame}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -2322,7 +2417,7 @@ func (s *server) reverseHandler(c *gin.Context) {
 		return
 	}
 	result, _ := s.d.Store.ListClips(pid)
-	s.logAction(pid, "reverse", cid, mustJSON(map[string]any{"reverse": body.Reverse}))
+	s.logAction(c, pid, "reverse", cid, mustJSON(map[string]any{"reverse": body.Reverse}))
 	c.JSON(200, gin.H{"clips": result})
 }
 
@@ -2352,6 +2447,189 @@ func (s *server) actionSummaryHandler(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, sum)
+}
+
+// ---- AI 学习剪辑策略 handlers (L-05) ----
+
+// clipDurationSec 根据 clip 的帧号和 frame_fps 计算时长（秒），fps 无效回退到 30 (L-05)。
+func clipDurationSec(c store.Clip) float64 {
+	fps := c.FrameFPS
+	if fps <= 0 {
+		fps = 30
+	}
+	return float64(c.OutFrame-c.InFrame) / float64(fps)
+}
+
+// getAISuggestionHandler 分析用户剪辑习惯并为指定片段生成个性化建议 (L-05)。
+// 查询参数：clip_id（必需，指定要分析哪个片段）
+// 返回：建议类型、分割点（仅 suggest_split）、提示消息、suggestion_id（仅非 suggest_keep）
+func (s *server) getAISuggestionHandler(c *gin.Context) {
+	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
+	// 校验项目归属当前用户（防越权操作他人项目）(M-安全)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	clipIDStr := c.Query("clip_id")
+	if clipIDStr == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "clip_id required"})
+		return
+	}
+	clipID, err := strconv.ParseInt(clipIDStr, 10, 64)
+	if err != nil || clipID <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid clip_id"})
+		return
+	}
+	// 校验片段归属项目 (H-3 防越权)
+	ok, _ := s.d.Store.ClipBelongsToProject(clipID, pid)
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "clip not found"})
+		return
+	}
+	// 分析项目历史模式（返回 clips 一并供查找当前片段，避免重复 ListClips）(M-1)
+	stats, clips, err := ai.AnalyzeActionPatterns(pid, s.d.Store)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	var clip *store.Clip
+	for i := range clips {
+		if clips[i].ID == clipID {
+			clip = &clips[i]
+			break
+		}
+	}
+	if clip == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "clip not found"})
+		return
+	}
+	durSec := clipDurationSec(*clip)
+	scale := clip.Scale
+	if scale == 0 {
+		scale = 1.0
+	}
+	sug := ai.GeneratePersonalizedSuggestion(stats, durSec, clip.Rotation, scale)
+	// 非 suggest_keep 创建建议记录（pending 状态），用于追踪采纳率
+	// 字段名用 type（与前端 AISuggestionResult.type 约定一致）
+	resp := gin.H{
+		"type":    sug.Type,
+		"at_sec":  sug.AtSec,
+		"message": sug.Message,
+	}
+	if sug.Type != "suggest_keep" {
+		// 复用同 clip_id + type 的 pending 记录，避免每次 GET 都新建导致采纳率分母稀释 (M-4)
+		existing, gerr := s.d.Store.GetPendingAISuggestion(pid, clipID, sug.Type)
+		if gerr != nil {
+			log.Printf("get pending ai suggestion failed: %v", gerr)
+		}
+		if existing != nil {
+			resp["suggestion_id"] = existing.ID
+		} else {
+			sugID, cerr := s.d.Store.CreateAISuggestion(pid, clipID, sug.Type, sug.AtSec)
+			if cerr != nil {
+				log.Printf("create ai suggestion failed: %v", cerr)
+			} else {
+				resp["suggestion_id"] = sugID
+			}
+		}
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+// getAdoptionRateHandler 返回项目 AI 建议采纳率统计 (L-05)。
+// 路径用 /adoption 字面量，避免与 /:sid 路由冲突。
+// 用 SQL 聚合（GetAdoptionRate）避免全表拉取后 Go 循环统计 (H-1)。
+func (s *server) getAdoptionRateHandler(c *gin.Context) {
+	pid := pathID(c)
+	s.refreshSessionLock(c, pid) // 与其他 3 个 ai-suggestion handler 保持一致，防止轮询时锁过期
+	// 校验项目归属当前用户 (M-安全)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	total, accepted, rejected, pending, err := s.d.Store.GetAdoptionRate(pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	rate := 0.0
+	if total > 0 {
+		rate = float64(accepted) / float64(total)
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"total":    total,
+		"accepted": accepted,
+		"rejected": rejected,
+		"pending":  pending,
+		"rate":     rate,
+	})
+}
+
+// acceptAISuggestionHandler 标记建议为已采纳 (L-05)。
+// TODO: 后续该 session 的操作应通过 session_id 关联，标记为 suggested_by_ai=true（当前版本未实现，
+// suggested_by_ai 列恒为 0。L-07 完整版阶段 4 会实现该机制。）
+// 仅允许 pending → accepted/rejected 转换，已终态建议不可重复操作 (L-1 状态机)。
+func (s *server) acceptAISuggestionHandler(c *gin.Context) {
+	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
+	// 校验项目归属当前用户 (M-安全)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	sid := pathIDFromParam(c, "sid")
+	sug, err := s.d.Store.GetAISuggestion(sid)
+	if err != nil || sug == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "suggestion not found"})
+		return
+	}
+	if sug.ProjectID != pid {
+		c.JSON(http.StatusNotFound, gin.H{"error": "suggestion not found"})
+		return
+	}
+	// 状态机校验：仅 pending 可被采纳，已 accepted/rejected 返回 409 (L-1)
+	if sug.Status != "pending" {
+		c.JSON(http.StatusConflict, gin.H{"error": "suggestion already " + sug.Status})
+		return
+	}
+	if err := s.d.Store.UpdateAISuggestionStatus(sid, "accepted"); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// rejectAISuggestionHandler 标记建议为已拒绝 (L-05)。
+// 仅允许 pending → accepted/rejected 转换，已终态建议不可重复操作 (L-1 状态机)。
+func (s *server) rejectAISuggestionHandler(c *gin.Context) {
+	pid := pathID(c)
+	s.refreshSessionLock(c, pid)
+	// 校验项目归属当前用户 (M-安全)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	sid := pathIDFromParam(c, "sid")
+	sug, err := s.d.Store.GetAISuggestion(sid)
+	if err != nil || sug == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "suggestion not found"})
+		return
+	}
+	if sug.ProjectID != pid {
+		c.JSON(http.StatusNotFound, gin.H{"error": "suggestion not found"})
+		return
+	}
+	// 状态机校验：仅 pending 可被拒绝，已 accepted/rejected 返回 409 (L-1)
+	if sug.Status != "pending" {
+		c.JSON(http.StatusConflict, gin.H{"error": "suggestion already " + sug.Status})
+		return
+	}
+	if err := s.d.Store.UpdateAISuggestionStatus(sid, "rejected"); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 // listMarkersHandler 返回项目的所有标记点 (L-16)。
@@ -2709,7 +2987,7 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 		if err := s.d.Store.UpdateAIPlanStatus(planID, "applied"); err != nil {
 			log.Printf("update ai_plan status failed: %v", err)
 		}
-		s.logAction(pid, "apply_ai_plan", planID, "")
+		s.logAction(c, pid, "apply_ai_plan", planID, "")
 		result, _ := s.d.Store.ListClips(pid)
 		c.JSON(http.StatusMultiStatus, gin.H{"clips": result, "skipped": skipped})
 		return
@@ -2722,7 +3000,7 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 	if err := s.d.Store.UpdateAIPlanStatus(planID, "applied"); err != nil {
 		log.Printf("update ai_plan status failed: %v", err)
 	}
-	s.logAction(pid, "apply_ai_plan", planID, "")
+	s.logAction(c, pid, "apply_ai_plan", planID, "")
 
 	result, _ := s.d.Store.ListClips(pid)
 	if len(skipped) > 0 {

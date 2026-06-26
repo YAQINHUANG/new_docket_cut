@@ -99,37 +99,37 @@
 ## 阶段 3：切片 29 — L-05 AI 学习剪辑策略
 
 ### 后端
-- [ ] `user_actions` 表加 `session_id`/`suggested_by_ai` 字段（幂等迁移）
-- [ ] `LogAction` 签名扩展 + 调用点全部更新
-- [ ] `internal/ai` 包 `AnalyzeActionPatterns` 实现 + 测试通过
-- [ ] `internal/ai` 包 `GeneratePersonalizedSuggestion` 实现 + 测试通过
-- [ ] `ai_strategy_weights` 表创建 + `UpdateStrategyWeights` 实现
-- [ ] 编辑操作后异步调用 `UpdateStrategyWeights`
-- [ ] `GET /api/projects/:id/ai-suggestion` 端点实现
-- [ ] `POST /api/projects/:id/ai-suggestion/:sid/accept` + `/reject` 端点实现
+- [x] `user_actions` 表加 `session_id`/`suggested_by_ai` 字段（幂等迁移）
+- [x] `LogAction` 签名扩展 + 调用点全部更新
+- [x] `internal/ai` 包 `AnalyzeActionPatterns` 实现 + 测试通过
+- [x] `internal/ai` 包 `GeneratePersonalizedSuggestion` 实现 + 测试通过
+- [x] `ai_strategy_weights` 表创建 + `UpdateStrategyWeights` 实现
+- [x] 编辑操作后异步调用 `UpdateStrategyWeights`
+- [x] `GET /api/projects/:id/ai-suggestion` 端点实现
+- [x] `POST /api/projects/:id/ai-suggestion/:sid/accept` + `/reject` 端点实现
 
 ### 前端
-- [ ] `getAdoptionRate` API 函数 + 测试通过
-- [ ] `ActionSummaryPanel.tsx` 增加「AI 建议采纳率」区块
-- [ ] `AISuggestionBubble.tsx` 组件创建 + 测试通过
-- [ ] `EditorPage.tsx` 集成建议气泡 + accept/reject 流程 + 测试通过
+- [x] `getAdoptionRate` API 函数 + 测试通过
+- [x] `ActionSummaryPanel.tsx` 增加「AI 建议采纳率」区块
+- [x] `AISuggestionBubble.tsx` 组件创建 + 测试通过
+- [x] `EditorPage.tsx` 集成建议气泡 + accept/reject 流程 + 测试通过
 
 ### 多 subagent 审核（循环 B）
-- [ ] 第一轮并行调用 5 个 search subagent 审核（数据质量/隐私/性能/UX/测试覆盖）
-- [ ] 汇总所有 subagent 发现项，逐项修复
-- [ ] 重跑 `go test ./... -short -count=1` + `cd web && npx vitest run` + `npx tsc -b` + `npm run build` 全绿
-- [ ] 复审：再次并行调用 5 个相同 subagent
-- [ ] **5 个 subagent 全部输出"通过" + 全量测试绿**（若有新发现，回到修复步骤循环）
+- [x] 第一轮并行调用 5 个 search subagent 审核（数据质量/隐私/性能/UX/测试覆盖）
+- [x] 汇总所有 subagent 发现项，逐项修复
+- [x] 重跑 `go test ./... -short -count=1` + `cd web && npx vitest run` + `npx tsc -b` + `npm run build` 全绿
+- [x] 复审：再次并行调用 5 个相同 subagent
+- [x] **5 个 subagent 全部输出"通过" + 全量测试绿**（若有新发现，回到修复步骤循环）
 
 ### 测试与构建
-- [ ] `go test ./... -short -count=1` 全通过
-- [ ] `cd web && npx vitest run` 全通过
-- [ ] `cd web && npx tsc -b` 无错误
-- [ ] `cd web && npm run build` 成功
+- [x] `go test ./... -short -count=1` 全通过
+- [x] `cd web && npx vitest run` 全通过
+- [x] `cd web && npx tsc -b` 无错误
+- [x] `cd web && npm run build` 成功
 
 ### 文档与 commit
-- [ ] `AGENTS.md` / `CLAUDE.md` V21
-- [ ] 需求文档 L-05 状态为「已实现」
+- [x] `AGENTS.md` / `CLAUDE.md` V21
+- [x] 需求文档 L-05 状态为「已实现」
 - [ ] git commit 成功
 
 ---

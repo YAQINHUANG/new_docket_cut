@@ -7,12 +7,18 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
 )
 
-type Store struct{ db *sql.DB }
+// Store 封装 SQLite 数据访问。mu 用于保护需要读-改-写串行化的操作（如权重更新），避免并发丢失更新 (L-05)。
+type Store struct {
+	db *sql.DB
+	mu sync.Mutex
+}
 
 type Project struct {
 	ID          int64  `json:"id"`
@@ -216,6 +222,30 @@ func Open(path string) (*Store, error) {
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	)`)
 	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_user_actions_project ON user_actions(project_id)`)
+	// 复合索引加速按 project_id + action_type 过滤的查询（如 ListActionsByTypes）(H-2)
+	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_user_actions_project_type ON user_actions(project_id, action_type)`)
+	// user_actions 扩展字段 (L-05)：session_id 关联会话，suggested_by_ai 标记操作源自 AI 建议采纳
+	st.ensureColumnUserActions("session_id", "TEXT")
+	st.ensureColumnUserActions("suggested_by_ai", "INTEGER NOT NULL DEFAULT 0")
+	// AI 建议表 (L-05)，存储个性化建议记录，追踪采纳率
+	st.db.Exec(`CREATE TABLE IF NOT EXISTS ai_suggestions(
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		project_id INTEGER NOT NULL,
+		clip_id INTEGER NOT NULL,
+		suggestion_type TEXT NOT NULL,
+		time_sec REAL,
+		status TEXT NOT NULL DEFAULT 'pending',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+	)`)
+	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_ai_suggestions_project ON ai_suggestions(project_id)`)
+	// AI 策略权重表 (L-05)，存储项目级策略权重(指数移动平均更新)
+	st.db.Exec(`CREATE TABLE IF NOT EXISTS ai_strategy_weights(
+		project_id INTEGER PRIMARY KEY,
+		weights_json TEXT NOT NULL DEFAULT '{"split":0.2,"delete":0.2,"keep":0.2,"rotate":0.2,"zoom":0.2}',
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+	)`)
 	// AI 计划表 (L-06)，存储 LLM 生成的剪辑计划，用户可应用/拒绝
 	st.db.Exec(`CREATE TABLE IF NOT EXISTS ai_plans(
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -259,7 +289,8 @@ func (s *Store) Close() error { return s.db.Close() }
 
 // allowedEnsureTables 是 ensureColumn 允许操作的表名白名单。
 // ensureColumn 仅在 Open 中以硬编码表名调用，白名单防止任何外部输入混入 SQL 拼接 (B16)。
-var allowedEnsureTables = map[string]bool{"sources": true, "clips": true, "projects": true}
+// user_actions 在 Open 中由 ensureColumnUserActions 经硬编码列名调用，纳入白名单统一走 ensureColumn (L-1)。
+var allowedEnsureTables = map[string]bool{"sources": true, "clips": true, "projects": true, "user_actions": true}
 
 // ensureColumn 检查表是否存在指定列，不存在则添加。
 // 安全说明：SQLite 的 PRAGMA/ALTER TABLE 不支持参数占位符，故 table/col/decl 通过字符串拼接；
@@ -285,6 +316,12 @@ func (s *Store) ensureColumn(table, col, decl string) {
 		}
 	}
 	s.db.Exec("ALTER TABLE " + table + " ADD COLUMN " + col + " " + decl)
+}
+
+// ensureColumnUserActions 为 user_actions 表添加列，复用 ensureColumn 白名单校验 (L-1)。
+// 列名/声明均为硬编码常量，无注入风险 (L-05)。
+func (s *Store) ensureColumnUserActions(col, decl string) {
+	s.ensureColumn("user_actions", col, decl)
 }
 
 // nzf 零值或负值回退默认值（用于 float64 字段，如 speed/volume 历史片段未设置时回退）
@@ -340,6 +377,12 @@ func (s *Store) DeleteProject(id int64) error {
 		return err
 	}
 	if _, err := tx.Exec("DELETE FROM user_actions WHERE project_id=?", id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM ai_suggestions WHERE project_id=?", id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM ai_strategy_weights WHERE project_id=?", id); err != nil {
 		return err
 	}
 	if _, err := tx.Exec("DELETE FROM ai_plans WHERE project_id=?", id); err != nil {
@@ -1288,18 +1331,21 @@ func (s *Store) Redo(projectID int64) error {
 
 // UserAction 记录用户的一次编辑操作，为后续 AI 学习剪辑策略提供数据基础。
 type UserAction struct {
-	ID         int64  `json:"id"`
-	ProjectID  int64  `json:"project_id"`
-	ActionType string `json:"action_type"`
-	ClipID     int64  `json:"clip_id"`
-	ParamsJSON string `json:"params_json"`
-	CreatedAt  string `json:"created_at"`
+	ID            int64  `json:"id"`
+	ProjectID     int64  `json:"project_id"`
+	ActionType    string `json:"action_type"`
+	ClipID        int64  `json:"clip_id"`
+	ParamsJSON    string `json:"params_json"`
+	CreatedAt     string `json:"created_at"`
+	SessionID     string `json:"session_id"`      // 会话 ID，关联 AI 建议采纳 (L-05)
+	SuggestedByAI bool   `json:"suggested_by_ai"` // 操作是否源自 AI 建议采纳 (L-05)
 }
 
-// LogAction 记录一条用户编辑操作 (L-07)。调用方应确保主操作已成功后再调用。
-func (s *Store) LogAction(projectID int64, actionType string, clipID int64, paramsJSON string) error {
-	_, err := s.db.Exec("INSERT INTO user_actions(project_id,action_type,clip_id,params_json) VALUES(?,?,?,?)",
-		projectID, actionType, clipID, paramsJSON)
+// LogAction 记录一条用户编辑操作 (L-07/L-05)。
+// sessionID 用于关联 AI 建议采纳；suggestedByAI 标记操作是否源自 AI 建议采纳。
+func (s *Store) LogAction(projectID int64, actionType string, clipID int64, paramsJSON string, sessionID string, suggestedByAI bool) error {
+	_, err := s.db.Exec("INSERT INTO user_actions(project_id,action_type,clip_id,params_json,session_id,suggested_by_ai) VALUES(?,?,?,?,?,?)",
+		projectID, actionType, clipID, paramsJSON, sessionID, suggestedByAI)
 	return err
 }
 
@@ -1309,7 +1355,7 @@ func (s *Store) ListActions(projectID int64, limit int) ([]UserAction, error) {
 	if limit <= 0 {
 		limit = 100
 	}
-	rows, err := s.db.Query("SELECT id,project_id,action_type,clip_id,params_json,created_at FROM user_actions WHERE project_id=? ORDER BY id DESC LIMIT ?", projectID, limit)
+	rows, err := s.db.Query("SELECT id,project_id,action_type,clip_id,params_json,created_at,session_id,suggested_by_ai FROM user_actions WHERE project_id=? ORDER BY id DESC LIMIT ?", projectID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1317,7 +1363,43 @@ func (s *Store) ListActions(projectID int64, limit int) ([]UserAction, error) {
 	var out []UserAction
 	for rows.Next() {
 		var a UserAction
-		if err := rows.Scan(&a.ID, &a.ProjectID, &a.ActionType, &a.ClipID, &a.ParamsJSON, &a.CreatedAt); err != nil {
+		if err := rows.Scan(&a.ID, &a.ProjectID, &a.ActionType, &a.ClipID, &a.ParamsJSON, &a.CreatedAt, &a.SessionID, &a.SuggestedByAI); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// ListActionsByTypes 返回项目指定 action_type 集合的操作历史，按时间倒序，最多 limit 条 (H-2)。
+// 用 WHERE action_type IN (...) 在 SQL 层过滤，避免拉取全部再在 Go 层筛选；命中 idx_user_actions_project_type 索引。
+// types 为空时返回空切片。
+func (s *Store) ListActionsByTypes(projectID int64, types []string, limit int) ([]UserAction, error) {
+	if len(types) == 0 {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 100
+	}
+	// 构造 IN 占位符：types 为硬编码常量集合（调用方传入），不接收外部输入，无注入风险
+	placeholders := make([]string, len(types))
+	args := make([]any, 0, len(types)+1)
+	args = append(args, projectID)
+	for i, t := range types {
+		placeholders[i] = "?"
+		args = append(args, t)
+	}
+	args = append(args, limit)
+	q := "SELECT id,project_id,action_type,clip_id,params_json,created_at,session_id,suggested_by_ai FROM user_actions WHERE project_id=? AND action_type IN (" + strings.Join(placeholders, ",") + ") ORDER BY id DESC LIMIT ?"
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UserAction
+	for rows.Next() {
+		var a UserAction
+		if err := rows.Scan(&a.ID, &a.ProjectID, &a.ActionType, &a.ClipID, &a.ParamsJSON, &a.CreatedAt, &a.SessionID, &a.SuggestedByAI); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -1428,6 +1510,211 @@ func (s *Store) ListAIPlans(projectID int64) ([]AIPlan, error) {
 func (s *Store) UpdateAIPlanStatus(id int64, status string) error {
 	_, err := s.db.Exec("UPDATE ai_plans SET status=? WHERE id=?", status, id)
 	return err
+}
+
+// ---- AI 建议 (L-05) ----
+
+// AISuggestion 表示一条 AI 个性化剪辑建议。
+type AISuggestion struct {
+	ID             int64   `json:"id"`
+	ProjectID      int64   `json:"project_id"`
+	ClipID         int64   `json:"clip_id"`
+	SuggestionType string  `json:"suggestion_type"` // suggest_split/suggest_delete/suggest_keep/suggest_rotate/suggest_zoom
+	TimeSec        float64 `json:"time_sec"`
+	Status         string  `json:"status"` // pending/accepted/rejected
+	CreatedAt      string  `json:"created_at"`
+}
+
+// validAISuggestionTypes 是允许的建议类型白名单 (L-2)。
+var validAISuggestionTypes = map[string]bool{
+	"suggest_split": true, "suggest_delete": true, "suggest_keep": true,
+	"suggest_rotate": true, "suggest_zoom": true,
+}
+
+// CreateAISuggestion 创建一条 AI 建议记录，返回新记录 ID (L-05)。
+// suggestionType 须经白名单校验，防止任意值写入 (L-2)。
+func (s *Store) CreateAISuggestion(projectID, clipID int64, suggestionType string, timeSec float64) (int64, error) {
+	if !validAISuggestionTypes[suggestionType] {
+		return 0, fmt.Errorf("invalid suggestion_type: %q", suggestionType)
+	}
+	r, err := s.db.Exec("INSERT INTO ai_suggestions(project_id,clip_id,suggestion_type,time_sec,status) VALUES(?,?,?,?, 'pending')",
+		projectID, clipID, suggestionType, timeSec)
+	if err != nil {
+		return 0, err
+	}
+	id, _ := r.LastInsertId()
+	return id, nil
+}
+
+// GetAISuggestion 根据 ID 读取单条 AI 建议 (L-05)。
+func (s *Store) GetAISuggestion(id int64) (*AISuggestion, error) {
+	var sug AISuggestion
+	err := s.db.QueryRow("SELECT id,project_id,clip_id,suggestion_type,time_sec,status,created_at FROM ai_suggestions WHERE id=?", id).
+		Scan(&sug.ID, &sug.ProjectID, &sug.ClipID, &sug.SuggestionType, &sug.TimeSec, &sug.Status, &sug.CreatedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &sug, nil
+}
+
+// ListAISuggestions 返回项目所有 AI 建议，按 id 倒序（最新在前）(L-05)。
+func (s *Store) ListAISuggestions(projectID int64) ([]AISuggestion, error) {
+	rows, err := s.db.Query("SELECT id,project_id,clip_id,suggestion_type,time_sec,status,created_at FROM ai_suggestions WHERE project_id=? ORDER BY id DESC", projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AISuggestion
+	for rows.Next() {
+		var sug AISuggestion
+		if err := rows.Scan(&sug.ID, &sug.ProjectID, &sug.ClipID, &sug.SuggestionType, &sug.TimeSec, &sug.Status, &sug.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, sug)
+	}
+	return out, rows.Err()
+}
+
+// GetPendingAISuggestion 查询项目下指定片段+类型的 pending 建议，存在则返回，否则返回 nil (M-4)。
+// 用于 GET /ai-suggestion 复用 pending 记录，避免每次调用都新建导致采纳率分母稀释。
+func (s *Store) GetPendingAISuggestion(projectID, clipID int64, suggestionType string) (*AISuggestion, error) {
+	var sug AISuggestion
+	err := s.db.QueryRow("SELECT id,project_id,clip_id,suggestion_type,time_sec,status,created_at FROM ai_suggestions WHERE project_id=? AND clip_id=? AND suggestion_type=? AND status='pending' ORDER BY id DESC LIMIT 1",
+		projectID, clipID, suggestionType).
+		Scan(&sug.ID, &sug.ProjectID, &sug.ClipID, &sug.SuggestionType, &sug.TimeSec, &sug.Status, &sug.CreatedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &sug, nil
+}
+
+// validAISuggestionStatus 是允许的状态值白名单 (L-3)。
+var validAISuggestionStatus = map[string]bool{"pending": true, "accepted": true, "rejected": true}
+
+// UpdateAISuggestionStatus 更新建议状态（pending/accepted/rejected）(L-05)。
+// status 须经白名单校验，防止任意值写入 (L-3)。
+func (s *Store) UpdateAISuggestionStatus(id int64, status string) error {
+	if !validAISuggestionStatus[status] {
+		return fmt.Errorf("invalid status: %q", status)
+	}
+	_, err := s.db.Exec("UPDATE ai_suggestions SET status=? WHERE id=?", status, id)
+	return err
+}
+
+// GetAdoptionRate 返回项目 AI 建议的采纳统计：总数、已采纳、已拒绝、待定 (L-05)。
+// 用单条 SQL 聚合，避免全表拉取后 Go 循环统计 (H-1)。
+func (s *Store) GetAdoptionRate(projectID int64) (total, accepted, rejected, pending int, err error) {
+	err = s.db.QueryRow(`SELECT COUNT(*),
+		COALESCE(SUM(CASE WHEN status='accepted' THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN status='rejected' THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END), 0)
+		FROM ai_suggestions WHERE project_id=?`, projectID).Scan(&total, &accepted, &rejected, &pending)
+	return total, accepted, rejected, pending, err
+}
+
+// ---- AI 策略权重 (L-05) ----
+
+// StrategyWeights 表示项目级策略权重（指数移动平均更新）。
+type StrategyWeights struct {
+	ProjectID int64
+	Weights   map[string]float64 // split/delete/keep/rotate/zoom
+	UpdatedAt time.Time
+}
+
+// defaultStrategyWeights 返回均匀分布的默认权重。
+func defaultStrategyWeights() map[string]float64 {
+	return map[string]float64{
+		"split": 0.2, "delete": 0.2, "keep": 0.2, "rotate": 0.2, "zoom": 0.2,
+	}
+}
+
+// GetStrategyWeights 读取项目策略权重；不存在时返回默认权重 (L-05)。
+func (s *Store) GetStrategyWeights(projectID int64) (*StrategyWeights, error) {
+	var weightsJSON, updatedAt string
+	err := s.db.QueryRow("SELECT weights_json,updated_at FROM ai_strategy_weights WHERE project_id=?", projectID).
+		Scan(&weightsJSON, &updatedAt)
+	if err == sql.ErrNoRows {
+		return &StrategyWeights{ProjectID: projectID, Weights: defaultStrategyWeights()}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	w := make(map[string]float64)
+	if err := json.Unmarshal([]byte(weightsJSON), &w); err != nil || len(w) == 0 {
+		w = defaultStrategyWeights()
+	}
+	// 补全缺失的维度（保证向前兼容）
+	for k, v := range defaultStrategyWeights() {
+		if _, ok := w[k]; !ok {
+			w[k] = v
+		}
+	}
+	return &StrategyWeights{ProjectID: projectID, Weights: w, UpdatedAt: parseTime(updatedAt)}, nil
+}
+
+// UpdateStrategyWeights 用指数移动平均更新权重：weights[k] = weights[k]*0.9 + delta[k]*0.1 (L-05)。
+// 通过 mu 锁串行化读-改-写（SELECT→计算→UPSERT），避免并发 goroutine 丢失更新 (H-3)。
+// 事务保证 SELECT 与 UPSERT 之间的原子性；mu 锁保证多 goroutine 串行进入临界区。
+// 项目无权重记录时先以默认值初始化再更新。delta 是 5 维 one-hot 向量。
+func (s *Store) UpdateStrategyWeights(projectID int64, delta map[string]float64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var weightsJSON string
+	err = tx.QueryRow("SELECT weights_json FROM ai_strategy_weights WHERE project_id = ?", projectID).Scan(&weightsJSON)
+	if err == sql.ErrNoRows {
+		// 初始化为均匀分布
+		weights := defaultStrategyWeights()
+		for k := range weights {
+			weights[k] = weights[k]*0.9 + delta[k]*0.1
+		}
+		b, mErr := json.Marshal(weights)
+		if mErr != nil {
+			return mErr
+		}
+		_, err = tx.Exec("INSERT INTO ai_strategy_weights(project_id, weights_json, updated_at) VALUES(?, ?, CURRENT_TIMESTAMP)", projectID, string(b))
+		if err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	if err != nil {
+		return err
+	}
+
+	var cur map[string]float64
+	if err := json.Unmarshal([]byte(weightsJSON), &cur); err != nil || len(cur) == 0 {
+		cur = defaultStrategyWeights()
+	}
+	// 补全缺失维度（保证向前兼容）
+	for k, v := range defaultStrategyWeights() {
+		if _, ok := cur[k]; !ok {
+			cur[k] = v
+		}
+	}
+	for k, d := range delta {
+		cur[k] = cur[k]*0.9 + d*0.1
+	}
+	b, err := json.Marshal(cur)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec("UPDATE ai_strategy_weights SET weights_json = ?, updated_at = CURRENT_TIMESTAMP WHERE project_id = ?", string(b), projectID)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // parseTime 把 SQLite DATETIME 字符串解析为 time.Time。

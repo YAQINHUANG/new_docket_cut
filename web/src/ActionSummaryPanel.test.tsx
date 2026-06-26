@@ -8,6 +8,7 @@ vi.mock("./api", async (orig) => {
   return {
     ...actual,
     getActionSummary: vi.fn(),
+    getAdoptionRate: vi.fn(),
   };
 });
 
@@ -20,8 +21,18 @@ const summary = {
   ],
 };
 
+const adoption = {
+  total: 10, accepted: 4, rejected: 3, pending: 3, rate: 0.4,
+};
+
 describe("ActionSummaryPanel", () => {
-  beforeEach(() => { vi.clearAllMocks(); });
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // L-05 新增的 useEffect 会调用 getAdoptionRate，需默认 mock 避免返回 undefined 报错
+    (api.getAdoptionRate as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      total: 0, accepted: 0, rejected: 0, pending: 0, rate: 0,
+    });
+  });
 
   it("显示操作摘要数据(总数/类型统计/最近操作)", async () => {
     (api.getActionSummary as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(summary);
@@ -41,8 +52,11 @@ describe("ActionSummaryPanel", () => {
   it("加载中显示提示", () => {
     // 永不 resolve，保持 loading 态
     (api.getActionSummary as unknown as ReturnType<typeof vi.fn>).mockReturnValue(new Promise(() => {}));
+    // 同步永不 resolve，避免异步 setAdoption 触发 act 警告
+    (api.getAdoptionRate as unknown as ReturnType<typeof vi.fn>).mockReturnValue(new Promise(() => {}));
     render(<ActionSummaryPanel projectId={5} onClose={() => {}} />);
-    expect(screen.getByText("加载中...")).toBeTruthy();
+    // L-05 采纳率区块也有"加载中..."，使用 getAllByText 验证至少 1 个
+    expect(screen.getAllByText("加载中...").length).toBeGreaterThan(0);
   });
 
   it("加载失败显示错误", async () => {
@@ -68,5 +82,40 @@ describe("ActionSummaryPanel", () => {
     });
     render(<ActionSummaryPanel projectId={5} onClose={() => {}} />);
     await waitFor(() => expect(screen.getByText(/unknown_op: 1次/)).toBeTruthy());
+  });
+});
+
+describe("ActionSummaryPanel AI 建议采纳率 (L-05)", () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+
+  it("加载并展示采纳率：总数/已采纳/已拒绝/待处理/百分比", async () => {
+    (api.getActionSummary as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(summary);
+    (api.getAdoptionRate as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(adoption);
+    render(<ActionSummaryPanel projectId={5} onClose={() => {}} />);
+    // AI 建议采纳率区块标题
+    await waitFor(() => expect(screen.getByText(/AI 建议采纳率/)).toBeTruthy());
+    // 各项统计
+    expect(screen.getByText(/总建议数/).textContent).toMatch(/10/);
+    expect(screen.getByText(/已采纳/).textContent).toMatch(/4/);
+    expect(screen.getByText(/已拒绝/).textContent).toMatch(/3/);
+    expect(screen.getByText(/待处理/).textContent).toMatch(/3/);
+    // rate=0.4 应展示为 40%
+    expect(screen.getByText(/40%/)).toBeTruthy();
+  });
+
+  it("adoption 为 0 时显示 0% 避免除零", async () => {
+    (api.getActionSummary as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(summary);
+    (api.getAdoptionRate as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      total: 0, accepted: 0, rejected: 0, pending: 0, rate: 0,
+    });
+    render(<ActionSummaryPanel projectId={5} onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText(/0%/)).toBeTruthy());
+  });
+
+  it("getAdoptionRate 失败 → 显示加载失败", async () => {
+    (api.getActionSummary as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(summary);
+    (api.getAdoptionRate as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("boom"));
+    render(<ActionSummaryPanel projectId={5} onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText(/采纳率加载失败/)).toBeTruthy());
   });
 });

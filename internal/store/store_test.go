@@ -1,6 +1,8 @@
 package store
 
 import (
+	"math"
+	"sync"
 	"testing"
 	"time"
 )
@@ -671,7 +673,7 @@ func TestKeyframesCascadeDelete(t *testing.T) {
 func TestLogAction(t *testing.T) {
 	s := newTestStore(t)
 	p, _ := s.CreateProject("P")
-	if err := s.LogAction(p.ID, "split", 10, `{"offset":150}`); err != nil {
+	if err := s.LogAction(p.ID, "split", 10, `{"offset":150}`, "sess-1", false); err != nil {
 		t.Fatalf("log action: %v", err)
 	}
 	list, err := s.ListActions(p.ID, 100)
@@ -688,16 +690,19 @@ func TestLogAction(t *testing.T) {
 	if a.ID == 0 || a.CreatedAt == "" {
 		t.Fatalf("id/created_at should be set: %+v", a)
 	}
+	if a.SessionID != "sess-1" || a.SuggestedByAI {
+		t.Fatalf("session_id/suggested_by_ai wrong: %+v", a)
+	}
 }
 
 // TestListActions 多条记录查询、limit 与倒序、项目隔离
 func TestListActions(t *testing.T) {
 	s := newTestStore(t)
 	p, _ := s.CreateProject("P")
-	s.LogAction(p.ID, "split", 1, `{"offset":10}`)
-	s.LogAction(p.ID, "trim", 2, `{"in_frame":0,"out_frame":100}`)
-	s.LogAction(p.ID, "delete", 3, "")
-	s.LogAction(p.ID, "speed", 4, `{"speed":2}`)
+	s.LogAction(p.ID, "split", 1, `{"offset":10}`, "", false)
+	s.LogAction(p.ID, "trim", 2, `{"in_frame":0,"out_frame":100}`, "", false)
+	s.LogAction(p.ID, "delete", 3, "", "", false)
+	s.LogAction(p.ID, "speed", 4, `{"speed":2}`, "", false)
 
 	list, err := s.ListActions(p.ID, 100)
 	if err != nil {
@@ -718,7 +723,7 @@ func TestListActions(t *testing.T) {
 
 	// 项目隔离：另一项目的操作不影响本项目
 	p2, _ := s.CreateProject("P2")
-	s.LogAction(p2.ID, "merge", 5, "")
+	s.LogAction(p2.ID, "merge", 5, "", "", false)
 	listP2, _ := s.ListActions(p2.ID, 100)
 	if len(listP2) != 1 || listP2[0].ActionType != "merge" {
 		t.Fatalf("project isolation wrong: %+v", listP2)
@@ -742,10 +747,10 @@ func TestActionSummary(t *testing.T) {
 		t.Fatalf("empty summary wrong: %+v", sum)
 	}
 	// 记录操作
-	s.LogAction(p.ID, "split", 1, "")
-	s.LogAction(p.ID, "split", 2, "")
-	s.LogAction(p.ID, "trim", 3, "")
-	s.LogAction(p.ID, "delete", 4, "")
+	s.LogAction(p.ID, "split", 1, "", "", false)
+	s.LogAction(p.ID, "split", 2, "", "", false)
+	s.LogAction(p.ID, "trim", 3, "", "", false)
+	s.LogAction(p.ID, "delete", 4, "", "", false)
 	sum, err = s.ActionSummary(p.ID)
 	if err != nil {
 		t.Fatalf("summary: %v", err)
@@ -769,8 +774,8 @@ func TestActionSummary(t *testing.T) {
 func TestDeleteProjectCascadeUserActions(t *testing.T) {
 	s := newTestStore(t)
 	p, _ := s.CreateProject("P")
-	s.LogAction(p.ID, "split", 1, "")
-	s.LogAction(p.ID, "trim", 2, "")
+	s.LogAction(p.ID, "split", 1, "", "", false)
+	s.LogAction(p.ID, "trim", 2, "", "", false)
 	list, _ := s.ListActions(p.ID, 100)
 	if len(list) != 2 {
 		t.Fatalf("want 2 actions, got %d", len(list))
@@ -781,6 +786,238 @@ func TestDeleteProjectCascadeUserActions(t *testing.T) {
 	list, _ = s.ListActions(p.ID, 100)
 	if len(list) != 0 {
 		t.Fatalf("after project delete want 0 actions, got %d", len(list))
+	}
+}
+
+// ---- AI 建议 (L-05) ----
+
+// TestCreateAISuggestion 创建后应能读取所有字段
+func TestCreateAISuggestion(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	id, err := s.CreateAISuggestion(p.ID, 10, "suggest_split", 5.5)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if id == 0 {
+		t.Fatal("id should not be 0")
+	}
+	got, err := s.GetAISuggestion(id)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got == nil {
+		t.Fatal("suggestion not found")
+	}
+	if got.ProjectID != p.ID || got.ClipID != 10 || got.SuggestionType != "suggest_split" {
+		t.Fatalf("bad suggestion: %+v", got)
+	}
+	if got.TimeSec != 5.5 || got.Status != "pending" || got.CreatedAt == "" {
+		t.Fatalf("fields wrong: %+v", got)
+	}
+}
+
+// TestListAISuggestions 列表查询与项目隔离
+func TestListAISuggestions(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	p2, _ := s.CreateProject("P2")
+	s.CreateAISuggestion(p.ID, 1, "suggest_split", 1.0)
+	s.CreateAISuggestion(p.ID, 2, "suggest_delete", 0)
+	s.CreateAISuggestion(p2.ID, 3, "suggest_keep", 0)
+
+	list, err := s.ListAISuggestions(p.ID)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("want 2 suggestions for p, got %d", len(list))
+	}
+	// 倒序：最新在前
+	if list[0].ClipID != 2 || list[1].ClipID != 1 {
+		t.Fatalf("order wrong: %+v", list)
+	}
+	list2, _ := s.ListAISuggestions(p2.ID)
+	if len(list2) != 1 || list2[0].ClipID != 3 {
+		t.Fatalf("p2 isolation wrong: %+v", list2)
+	}
+}
+
+// TestUpdateAISuggestionStatus 更新状态
+func TestUpdateAISuggestionStatus(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	id, _ := s.CreateAISuggestion(p.ID, 1, "suggest_split", 0)
+	if err := s.UpdateAISuggestionStatus(id, "accepted"); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	got, _ := s.GetAISuggestion(id)
+	if got.Status != "accepted" {
+		t.Fatalf("status want accepted, got %s", got.Status)
+	}
+}
+
+// TestGetAdoptionRate 用 SQL 聚合返回 total/accepted/rejected/pending 四元组 (H-1)
+func TestGetAdoptionRate(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	// 无建议：全部为 0
+	total, accepted, rejected, pending, err := s.GetAdoptionRate(p.ID)
+	if err != nil {
+		t.Fatalf("empty adoption rate: %v", err)
+	}
+	if total != 0 || accepted != 0 || rejected != 0 || pending != 0 {
+		t.Fatalf("empty want all 0, got total=%d accepted=%d rejected=%d pending=%d", total, accepted, rejected, pending)
+	}
+	// 5 条建议：2 accepted / 3 pending → rate 0.4
+	id1, _ := s.CreateAISuggestion(p.ID, 1, "suggest_split", 0)
+	id2, _ := s.CreateAISuggestion(p.ID, 2, "suggest_delete", 0)
+	s.CreateAISuggestion(p.ID, 3, "suggest_keep", 0)
+	s.CreateAISuggestion(p.ID, 4, "suggest_rotate", 0)
+	s.CreateAISuggestion(p.ID, 5, "suggest_zoom", 0)
+	s.UpdateAISuggestionStatus(id1, "accepted")
+	s.UpdateAISuggestionStatus(id2, "accepted")
+	// 其余 3 条保持 pending
+
+	total, accepted, rejected, pending, err = s.GetAdoptionRate(p.ID)
+	if err != nil {
+		t.Fatalf("adoption rate: %v", err)
+	}
+	if total != 5 || accepted != 2 || rejected != 0 || pending != 3 {
+		t.Fatalf("counts wrong: total=%d accepted=%d rejected=%d pending=%d", total, accepted, rejected, pending)
+	}
+	if rate := float64(accepted) / float64(total); rate != 0.4 {
+		t.Fatalf("rate want 0.4, got %v", rate)
+	}
+}
+
+// TestDeleteProjectCascadesAISuggestions 删除项目应级联删除 AI 建议
+func TestDeleteProjectCascadesAISuggestions(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	s.CreateAISuggestion(p.ID, 1, "suggest_split", 0)
+	s.CreateAISuggestion(p.ID, 2, "suggest_delete", 0)
+	list, _ := s.ListAISuggestions(p.ID)
+	if len(list) != 2 {
+		t.Fatalf("want 2 suggestions, got %d", len(list))
+	}
+	if err := s.DeleteProject(p.ID); err != nil {
+		t.Fatalf("delete project: %v", err)
+	}
+	list, _ = s.ListAISuggestions(p.ID)
+	if len(list) != 0 {
+		t.Fatalf("after project delete want 0 suggestions, got %d", len(list))
+	}
+}
+
+// TestDeleteProjectCascadesStrategyWeights 删除项目应级联删除 AI 策略权重
+// ai_strategy_weights 在 store.DeleteProject 内通过显式 DELETE 清理（非依赖 FK）。
+func TestDeleteProjectCascadesStrategyWeights(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	// 写入非默认权重（split 维度 +1，其余维度 delta 为 0）
+	if err := s.UpdateStrategyWeights(p.ID, map[string]float64{"split": 1}); err != nil {
+		t.Fatalf("update weights: %v", err)
+	}
+	w, err := s.GetStrategyWeights(p.ID)
+	if err != nil {
+		t.Fatalf("get weights: %v", err)
+	}
+	// split = 0.2*0.9 + 1*0.1 = 0.28，验证已写入非默认值
+	if math.Abs(w.Weights["split"]-0.28) > 1e-9 {
+		t.Fatalf("split weight want 0.28, got %v", w.Weights["split"])
+	}
+	// 删除项目
+	if err := s.DeleteProject(p.ID); err != nil {
+		t.Fatalf("delete project: %v", err)
+	}
+	// 删除后应回退到默认均匀分布（ai_strategy_weights 行已清空）
+	w, err = s.GetStrategyWeights(p.ID)
+	if err != nil {
+		t.Fatalf("get weights after delete: %v", err)
+	}
+	if w.Weights["split"] != 0.2 || w.Weights["delete"] != 0.2 || w.Weights["keep"] != 0.2 || w.Weights["rotate"] != 0.2 || w.Weights["zoom"] != 0.2 {
+		t.Errorf("after delete, expected default weights 0.2 each, got %+v", w.Weights)
+	}
+}
+
+// TestLogActionWithSession 验证 session_id 和 suggested_by_ai 字段正确写入
+func TestLogActionWithSession(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	// 普通：sessionID="abc"，suggestedByAI=false
+	if err := s.LogAction(p.ID, "split", 1, "{}", "abc", false); err != nil {
+		t.Fatalf("log action: %v", err)
+	}
+	// AI 建议触发的操作：sessionID="xyz"，suggestedByAI=true
+	if err := s.LogAction(p.ID, "delete", 2, "{}", "xyz", true); err != nil {
+		t.Fatalf("log action ai: %v", err)
+	}
+	list, _ := s.ListActions(p.ID, 100)
+	if len(list) != 2 {
+		t.Fatalf("want 2 actions, got %d", len(list))
+	}
+	// 倒序：最近记录在前
+	aiAction := list[0]
+	if aiAction.SessionID != "xyz" || !aiAction.SuggestedByAI {
+		t.Fatalf("ai action wrong: %+v", aiAction)
+	}
+	normalAction := list[1]
+	if normalAction.SessionID != "abc" || normalAction.SuggestedByAI {
+		t.Fatalf("normal action wrong: %+v", normalAction)
+	}
+}
+
+// ---- AI 策略权重 (L-05) ----
+
+// TestGetStrategyWeightsDefault 新项目应返回默认均匀权重
+func TestGetStrategyWeightsDefault(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	w, err := s.GetStrategyWeights(p.ID)
+	if err != nil {
+		t.Fatalf("get default: %v", err)
+	}
+	if w.Weights["split"] != 0.2 || w.Weights["delete"] != 0.2 || w.Weights["keep"] != 0.2 {
+		t.Fatalf("default weights wrong: %+v", w.Weights)
+	}
+	if w.Weights["rotate"] != 0.2 || w.Weights["zoom"] != 0.2 {
+		t.Fatalf("default weights wrong: %+v", w.Weights)
+	}
+}
+
+// TestUpdateStrategyWeights 一次 split 操作后 split 权重应增加
+func TestUpdateStrategyWeights(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	delta := map[string]float64{"split": 1, "delete": 0, "keep": 0, "rotate": 0, "zoom": 0}
+	if err := s.UpdateStrategyWeights(p.ID, delta); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	w, _ := s.GetStrategyWeights(p.ID)
+	// split = 0.2 * 0.9 + 1 * 0.1 = 0.28
+	if math.Abs(w.Weights["split"]-0.28) > 1e-9 {
+		t.Fatalf("split weight want 0.28, got %v", w.Weights["split"])
+	}
+	// 其他维度 = 0.2 * 0.9 + 0 * 0.1 = 0.18
+	if math.Abs(w.Weights["delete"]-0.18) > 1e-9 {
+		t.Fatalf("delete weight want 0.18, got %v", w.Weights["delete"])
+	}
+}
+
+// TestUpdateStrategyWeightsMultiple 多次更新验证移动平均
+func TestUpdateStrategyWeightsMultiple(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	// 连续 2 次 split 操作
+	delta := map[string]float64{"split": 1, "delete": 0, "keep": 0, "rotate": 0, "zoom": 0}
+	s.UpdateStrategyWeights(p.ID, delta)
+	s.UpdateStrategyWeights(p.ID, delta)
+	w, _ := s.GetStrategyWeights(p.ID)
+	// 第1次后：split = 0.2*0.9 + 1*0.1 = 0.28
+	// 第2次后：split = 0.28*0.9 + 1*0.1 = 0.352
+	if math.Abs(w.Weights["split"]-0.352) > 1e-9 {
+		t.Fatalf("split weight want 0.352, got %v", w.Weights["split"])
 	}
 }
 
@@ -917,5 +1154,141 @@ func TestPushHistoryAndReplaceTxRollback(t *testing.T) {
 	s.db.QueryRow("SELECT COUNT(*) FROM snaps WHERE project_id=?", p2.ID).Scan(&snapCountAfter)
 	if snapCountAfter != 0 {
 		t.Fatalf("PushHistory 应已回滚, snaps 应为 0, got %d", snapCountAfter)
+	}
+}
+
+// ---- L-05 审核修复补充测试 ----
+
+// TestUpdateStrategyWeightsConcurrent 验证并发 goroutine 调用 UpdateStrategyWeights 不丢失更新 (H-3)。
+// 用串行执行的参考 store 计算期望值，并发结果应与串行完全一致。
+func TestUpdateStrategyWeightsConcurrent(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	delta := map[string]float64{"split": 1, "delete": 0, "keep": 0, "rotate": 0, "zoom": 0}
+	const N = 50
+	var wg sync.WaitGroup
+	for i := 0; i < N; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := s.UpdateStrategyWeights(p.ID, delta); err != nil {
+				t.Errorf("concurrent update: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	// 串行执行 N 次得到期望值
+	sExp := newTestStore(t)
+	pExp, _ := sExp.CreateProject("Pexp")
+	for i := 0; i < N; i++ {
+		if err := sExp.UpdateStrategyWeights(pExp.ID, delta); err != nil {
+			t.Fatalf("serial update: %v", err)
+		}
+	}
+	wExp, _ := sExp.GetStrategyWeights(pExp.ID)
+	w, _ := s.GetStrategyWeights(p.ID)
+	if math.Abs(w.Weights["split"]-wExp.Weights["split"]) > 1e-9 {
+		t.Fatalf("concurrent split weight want %v (serial), got %v (并发丢失更新)", wExp.Weights["split"], w.Weights["split"])
+	}
+}
+
+// TestCreateAISuggestionInvalidType 非法 suggestion_type 应返回错误 (L-2)
+func TestCreateAISuggestionInvalidType(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	if _, err := s.CreateAISuggestion(p.ID, 1, "invalid_type", 0); err == nil {
+		t.Fatal("invalid type should return error")
+	}
+	// 合法 type 仍可创建
+	if _, err := s.CreateAISuggestion(p.ID, 1, "suggest_split", 0); err != nil {
+		t.Fatalf("valid type should succeed: %v", err)
+	}
+}
+
+// TestUpdateAISuggestionStatusInvalidStatus 非法 status 应返回错误 (L-3)
+func TestUpdateAISuggestionStatusInvalidStatus(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	id, _ := s.CreateAISuggestion(p.ID, 1, "suggest_split", 0)
+	if err := s.UpdateAISuggestionStatus(id, "invalid"); err == nil {
+		t.Fatal("invalid status should return error")
+	}
+	// 合法 status 仍可更新
+	if err := s.UpdateAISuggestionStatus(id, "accepted"); err != nil {
+		t.Fatalf("valid status should succeed: %v", err)
+	}
+}
+
+// TestGetPendingAISuggestion 验证查询指定 clip_id+type 的 pending 建议 (M-4)
+func TestGetPendingAISuggestion(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	// 创建一条 pending 建议
+	id1, _ := s.CreateAISuggestion(p.ID, 10, "suggest_split", 5.0)
+	// 查询应返回该 pending 建议
+	got, err := s.GetPendingAISuggestion(p.ID, 10, "suggest_split")
+	if err != nil {
+		t.Fatalf("get pending: %v", err)
+	}
+	if got == nil || got.ID != id1 {
+		t.Fatalf("want pending suggestion id=%d, got %+v", id1, got)
+	}
+	// 标记为 accepted 后再查应返回 nil
+	s.UpdateAISuggestionStatus(id1, "accepted")
+	got, _ = s.GetPendingAISuggestion(p.ID, 10, "suggest_split")
+	if got != nil {
+		t.Fatalf("after accept want nil, got %+v", got)
+	}
+	// 不存在的 type 应返回 nil
+	got, _ = s.GetPendingAISuggestion(p.ID, 10, "suggest_delete")
+	if got != nil {
+		t.Fatalf("nonexistent type want nil, got %+v", got)
+	}
+	// 不存在的 clip_id 应返回 nil
+	got, _ = s.GetPendingAISuggestion(p.ID, 999, "suggest_split")
+	if got != nil {
+		t.Fatalf("nonexistent clip want nil, got %+v", got)
+	}
+}
+
+// TestListActionsByTypes 验证按 action_type 过滤查询 (H-2)
+func TestListActionsByTypes(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	// 写入不同类型的 action
+	s.LogAction(p.ID, "split", 1, "{}", "", false)
+	s.LogAction(p.ID, "delete", 2, "{}", "", false)
+	s.LogAction(p.ID, "transform", 3, `{"rotation":90}`, "", false)
+	s.LogAction(p.ID, "transform", 4, `{"scale":1.5}`, "", false)
+	s.LogAction(p.ID, "merge", 5, "{}", "", false)
+	// 只查 delete+transform
+	got, err := s.ListActionsByTypes(p.ID, []string{"delete", "transform"}, 100)
+	if err != nil {
+		t.Fatalf("list by types: %v", err)
+	}
+	if len(got) != 3 { // 1 delete + 2 transform
+		t.Fatalf("want 3 actions, got %d", len(got))
+	}
+	// 验证只包含 delete/transform
+	for _, a := range got {
+		if a.ActionType != "delete" && a.ActionType != "transform" {
+			t.Fatalf("unexpected action type: %q", a.ActionType)
+		}
+	}
+	// limit 生效
+	got, _ = s.ListActionsByTypes(p.ID, []string{"transform"}, 1)
+	if len(got) != 1 {
+		t.Fatalf("limit=1 want 1, got %d", len(got))
+	}
+	// 空 types 返回 nil
+	got, _ = s.ListActionsByTypes(p.ID, nil, 100)
+	if got != nil {
+		t.Fatalf("empty types want nil, got %d", len(got))
+	}
+	// 不存在的 type 返回空
+	got, _ = s.ListActionsByTypes(p.ID, []string{"nonexistent"}, 100)
+	if len(got) != 0 {
+		t.Fatalf("nonexistent type want 0, got %d", len(got))
 	}
 }

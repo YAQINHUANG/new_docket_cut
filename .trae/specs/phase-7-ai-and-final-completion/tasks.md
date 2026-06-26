@@ -166,14 +166,14 @@
 
 ### Task 3.1：后端操作模式分析 + 个性化建议
 
-- [ ] **Step 1：user_actions 表扩展字段 + ai_suggestions 表（TDD）**
+- [x] **Step 1：user_actions 表扩展字段 + ai_suggestions 表（TDD）**
   - `store.go`：`ALTER TABLE user_actions ADD COLUMN session_id TEXT` + `suggested_by_ai INTEGER DEFAULT 0`（幂等迁移）。
   - `store.go`：`CREATE TABLE ai_suggestions (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, clip_id INTEGER NOT NULL, suggestion_type TEXT NOT NULL, time_sec REAL, status TEXT NOT NULL DEFAULT 'pending', created_at DATETIME DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE)`。
   - 在 `internal/store/store_test.go` **追加**测试验证新字段读写 + ai_suggestions CRUD + DeleteProject 级联删除。
   - 修改 `LogAction` 签名增加 `sessionID`/`suggestedByAI` 参数。
   - 实现 `CreateAISuggestion`/`UpdateAISuggestionStatus`/`ListAISuggestions`/`GetAdoptionRate`（采纳率 = accepted/total）。
 
-- [ ] **Step 2：新增 internal/ai 包（TDD）**
+- [x] **Step 2：新增 internal/ai 包（TDD）**
   - 在 `internal/ai/ai_test.go` **新建**测试 `TestAnalyzeActionPatterns`：给定 10 条操作记录 → 验证统计结果（平均片段时长/切点频率/删除片段特征/保留片段特征/旋转分布/缩放分布/调速分布）。
   - 实现 `AnalyzeActionPatterns(projectID) (PatternStats, error)`：SQL 聚合 + Go 计算。PatternStats 结构见 spec.md 阶段 3。
   - **追加**测试 `TestGeneratePersonalizedSuggestion`：给定历史模式 + 当前片段 → 验证 5 类建议（suggest_split/suggest_delete/suggest_keep/suggest_rotate/suggest_zoom）按 spec.md 阶段 3「5 类建议的判断条件」表格触发。
@@ -185,7 +185,7 @@
     - `suggest_zoom`：历史缩放分布中 `scale > 1.5` 占比 > 30% 且当前 `clip.scale <= 1.0`
     - 不满足任何条件时默认 `suggest_keep`
 
-- [ ] **Step 3：新增 ai_strategy_weights 表 + 在线学习（TDD）**
+- [x] **Step 3：新增 ai_strategy_weights 表 + 在线学习（TDD）**
   - `store.go`：`CREATE TABLE ai_strategy_weights (project_id INTEGER PRIMARY KEY, weights_json TEXT, updated_at DATETIME)`
   - 在 `internal/store/store_test.go` **追加**测试验证权重读写 + 更新。
   - 实现 `UpdateStrategyWeights(projectID, delta)`：
@@ -194,23 +194,23 @@
     - 公式：`weights[k] = weights[k] * 0.9 + delta[k] * 0.1`（k ∈ {split,delete,keep,rotate,zoom}）。
   - 每次编辑操作后异步调用 `UpdateStrategyWeights`（在 logAction 之后 fire-and-forget，根据 action_type 映射到对应维度）。
 
-- [ ] **Step 4：AI 建议 API 端点（TDD）**
+- [x] **Step 4：AI 建议 API 端点（TDD）**
   - `GET /api/projects/:id/ai-suggestion?clip_id=X`：返回当前片段的个性化建议（写入 `ai_suggestions` 表 status='pending'）。
   - `POST /api/projects/:id/ai-suggestion/:sid/accept` + `/reject`：更新 `ai_suggestions.status` 为 'accepted'/'rejected'，并设置 `user_actions.suggested_by_ai=1`（仅 accept）。
   - 在 `internal/api/api_test.go` **追加**测试覆盖 3 个端点 + 采纳率统计。
 
 ### Task 3.2：前端 AI 建议 UI
 
-- [ ] **Step 1：ActionSummaryPanel 增强采纳率统计（TDD）**
+- [x] **Step 1：ActionSummaryPanel 增强采纳率统计（TDD）**
   - 新增 `getAdoptionRate(projectID)` API 函数。
   - `ActionSummaryPanel.tsx`：新增「AI 建议采纳率」区块（已接受数/总建议数 + 进度条）。
   - 在 `web/src/ActionSummaryPanel.test.tsx` **追加**测试验证渲染。
 
-- [ ] **Step 2：AISuggestionBubble 组件（TDD）**
+- [x] **Step 2：AISuggestionBubble 组件（TDD）**
   - 新建 `web/src/AISuggestionBubble.tsx`：浮动气泡显示 5 类建议文本（suggest_split/suggest_delete/suggest_keep/suggest_rotate/suggest_zoom）+ "接受"/"忽略"按钮。
   - 新建 `web/src/AISuggestionBubble.test.tsx` 测试验证点击接受/忽略回调。
 
-- [ ] **Step 3：EditorPage 集成建议气泡（TDD）**
+- [x] **Step 3：EditorPage 集成建议气泡（TDD）**
   - 选中片段后调用 `getAISuggestion` → 显示 `AISuggestionBubble`。
   - 接受建议 → 调用 accept API + 执行建议操作（如分割/删除/旋转/缩放）。
   - 忽略建议 → 调用 reject API。
@@ -218,18 +218,18 @@
 
 ### Task 3.3：阶段 3 多 subagent 多维度审核循环（循环 B）
 
-- [ ] **Step 1：第一轮并行调用 5 个 search subagent 审核**
+- [x] **Step 1：第一轮并行调用 5 个 search subagent 审核**
   - **subagent A（数据质量维度）**：user_actions 新字段语义、操作模式统计算法正确性（5 维度）、权重更新公式（指数移动平均）。
   - **subagent B（隐私维度）**：操作日志是否含敏感信息、AI 建议是否泄露其他项目数据。
   - **subagent C（性能维度）**：异步权重更新的延迟、建议生成的响应时间、SQL 聚合的索引使用。
   - **subagent D（UX 维度）**：建议气泡的呈现时机/位置/打扰程度、采纳率统计的可读性。
   - **subagent E（测试覆盖维度）**：边缘场景（无历史数据/权重为 0/建议冲突/5 类建议全覆盖）。
 
-- [ ] **Step 2：收集报告 → 修复 → 重跑测试 → 复审（循环）**
+- [x] **Step 2：收集报告 → 修复 → 重跑测试 → 复审（循环）**
   - 主 agent 汇总所有 subagent 发现项 → 用 `general_purpose_task` subagent 逐项修复 → 重跑 `go test ./... -short -count=1` + `cd web && npx vitest run` + `npx tsc -b` + `npm run build` → 再次并行调用 5 个相同 subagent 复审。
   - **循环直到 5 个 subagent 全部输出"通过" + 全量测试绿** 才进入 Step 3。
 
-- [ ] **Step 3：同步文档 + commit**
+- [x] **Step 3：同步文档 + commit**
   - 更新 `AGENTS.md`/`CLAUDE.md` V21。
   - 更新需求文档 L-05 状态为「已实现」。
   - `git commit -m "feat: 切片29 L-05 AI学习剪辑策略 — 操作模式分析5维度+个性化建议5类+在线学习+采纳率统计+建议气泡"`

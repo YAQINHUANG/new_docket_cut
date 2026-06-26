@@ -2,9 +2,12 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -13,6 +16,7 @@ import (
 	"testing"
 
 	"golang.org/x/crypto/bcrypt"
+	"videoeditor/internal/ai"
 	"videoeditor/internal/auth"
 	"videoeditor/internal/llm"
 	"videoeditor/internal/session"
@@ -781,13 +785,13 @@ func TestListActions(t *testing.T) {
 	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
 
 	// 通过 store 记录 3 条不同类型的操作 (L-07 埋点)
-	if err := st.LogAction(proj.ID, "split", 1, `{"offset":10}`); err != nil {
+	if err := st.LogAction(proj.ID, "split", 1, `{"offset":10}`, "", false); err != nil {
 		t.Fatalf("LogAction split: %v", err)
 	}
-	if err := st.LogAction(proj.ID, "delete", 2, `{}`); err != nil {
+	if err := st.LogAction(proj.ID, "delete", 2, `{}`, "", false); err != nil {
 		t.Fatalf("LogAction delete: %v", err)
 	}
-	if err := st.LogAction(proj.ID, "speed", 1, `{"speed":2}`); err != nil {
+	if err := st.LogAction(proj.ID, "speed", 1, `{"speed":2}`, "", false); err != nil {
 		t.Fatalf("LogAction speed: %v", err)
 	}
 
@@ -855,16 +859,16 @@ func TestActionSummaryEndpoint(t *testing.T) {
 
 	// 记录 6 条操作：3 条 split + 2 条 delete + 1 条 speed
 	for i := 0; i < 3; i++ {
-		if err := st.LogAction(proj.ID, "split", int64(i+1), `{}`); err != nil {
+		if err := st.LogAction(proj.ID, "split", int64(i+1), `{}`, "", false); err != nil {
 			t.Fatalf("LogAction split: %v", err)
 		}
 	}
 	for i := 0; i < 2; i++ {
-		if err := st.LogAction(proj.ID, "delete", int64(i+1), `{}`); err != nil {
+		if err := st.LogAction(proj.ID, "delete", int64(i+1), `{}`, "", false); err != nil {
 			t.Fatalf("LogAction delete: %v", err)
 		}
 	}
-	if err := st.LogAction(proj.ID, "speed", 1, `{}`); err != nil {
+	if err := st.LogAction(proj.ID, "speed", 1, `{}`, "", false); err != nil {
 		t.Fatalf("LogAction speed: %v", err)
 	}
 
@@ -1656,4 +1660,488 @@ func TestListAIPlans(t *testing.T) {
 	if len(resp.Plans) != 2 {
 		t.Fatalf("want 2 plans got %d", len(resp.Plans))
 	}
+}
+
+// ---- AI 学习剪辑策略 (L-05) ----
+
+// TestGetAISuggestion 验证 GET /api/projects/:id/ai-suggestion?clip_id=X 返回建议
+func TestGetAISuggestion(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
+
+	// 创建 3 个片段：
+	// c1: 0-300 frames @30fps = 10s (平均时长)
+	// c2: 0-150 frames @30fps = 5s
+	// c3: 0-1500 frames @30fps = 50s (远超 avg*1.5=15 且 >5s，应触发 suggest_split)
+	c1, _ := st.AppendClipWithFPS(proj.ID, src.ID, 0, 300, 30)
+	c2, _ := st.AppendClipWithFPS(proj.ID, src.ID, 0, 150, 30)
+	c3, _ := st.AppendClipWithFPS(proj.ID, src.ID, 0, 1500, 30)
+	_ = c1
+	_ = c2
+
+	// 请求 c3 的建议，应返回 suggest_split
+	r := get(fmt.Sprintf("/projects/%d/ai-suggestion?clip_id=%d", proj.ID, c3.ID))
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("get suggestion want 200 got %d", r.StatusCode)
+	}
+	var resp struct {
+		Type          string  `json:"type"`
+		AtSec         float64 `json:"at_sec"`
+		Message       string  `json:"message"`
+		SuggestionID  int64   `json:"suggestion_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	r.Body.Close()
+	if resp.Type != "suggest_split" {
+		t.Fatalf("type want suggest_split, got %s (msg=%s)", resp.Type, resp.Message)
+	}
+	if resp.AtSec <= 0 {
+		t.Fatalf("at_sec should be > 0 for suggest_split, got %v", resp.AtSec)
+	}
+	if resp.SuggestionID == 0 {
+		t.Fatalf("suggestion_id should be set for non-keep suggestion")
+	}
+	if resp.Message == "" {
+		t.Fatalf("message should not be empty")
+	}
+
+	// 验证建议记录已写入 DB
+	sug, _ := st.GetAISuggestion(resp.SuggestionID)
+	if sug == nil || sug.Status != "pending" {
+		t.Fatalf("suggestion record wrong: %+v", sug)
+	}
+
+	// 缺少 clip_id 参数应返回 400
+	r = get(fmt.Sprintf("/projects/%d/ai-suggestion", proj.ID))
+	if r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("missing clip_id want 400 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+
+	// 不存在的 clip_id 应返回 404
+	r = get(fmt.Sprintf("/projects/%d/ai-suggestion?clip_id=99999", proj.ID))
+	if r.StatusCode != http.StatusNotFound {
+		t.Fatalf("nonexistent clip want 404 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+}
+
+// TestAcceptAISuggestion 验证 accept 端点更新状态为 accepted
+func TestAcceptAISuggestion(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	// 直接通过 store 创建一条建议
+	sugID, _ := st.CreateAISuggestion(proj.ID, 1, "suggest_split", 5.0)
+
+	r := post(fmt.Sprintf("/projects/%d/ai-suggestion/%d/accept", proj.ID, sugID), `{}`)
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("accept want 200 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+	// 验证状态已更新
+	sug, _ := st.GetAISuggestion(sugID)
+	if sug == nil || sug.Status != "accepted" {
+		t.Fatalf("status want accepted, got %+v", sug)
+	}
+
+	// 不存在的 suggestion_id 应返回 404
+	r = post(fmt.Sprintf("/projects/%d/ai-suggestion/99999/accept", proj.ID), `{}`)
+	if r.StatusCode != http.StatusNotFound {
+		t.Fatalf("nonexistent suggestion want 404 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+}
+
+// TestRejectAISuggestion 验证 reject 端点更新状态为 rejected
+func TestRejectAISuggestion(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	sugID, _ := st.CreateAISuggestion(proj.ID, 1, "suggest_delete", 0)
+
+	r := post(fmt.Sprintf("/projects/%d/ai-suggestion/%d/reject", proj.ID, sugID), `{}`)
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("reject want 200 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+	sug, _ := st.GetAISuggestion(sugID)
+	if sug == nil || sug.Status != "rejected" {
+		t.Fatalf("status want rejected, got %+v", sug)
+	}
+
+	// 不存在的 suggestion_id 应返回 404
+	r = post(fmt.Sprintf("/projects/%d/ai-suggestion/99999/reject", proj.ID), `{}`)
+	if r.StatusCode != http.StatusNotFound {
+		t.Fatalf("nonexistent suggestion want 404 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+}
+
+// TestAISuggestionCrossProjectRejected 验证建议不能跨项目操作（A 项目的建议不能在 B 项目 accept）
+func TestAISuggestionCrossProjectRejected(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var p1 struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P1"}`).Body).Decode(&p1)
+	var p2 struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P2"}`).Body).Decode(&p2)
+	// 在 p1 创建建议，但用 p2 的 URL 尝试 accept（应 404）
+	sugID, _ := st.CreateAISuggestion(p1.ID, 1, "suggest_split", 0)
+	r := post(fmt.Sprintf("/projects/%d/ai-suggestion/%d/accept", p2.ID, sugID), `{}`)
+	if r.StatusCode != http.StatusNotFound {
+		t.Fatalf("cross-project accept want 404 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+}
+
+// TestGetAdoptionRateEndpoint 验证 GET /api/projects/:id/ai-suggestion/adoption 返回采纳率统计
+func TestGetAdoptionRateEndpoint(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 空项目采纳率：total=0, rate=0
+	r := get(fmt.Sprintf("/projects/%d/ai-suggestion/adoption", proj.ID))
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("adoption want 200 got %d", r.StatusCode)
+	}
+	var resp struct {
+		Total    int     `json:"total"`
+		Accepted int     `json:"accepted"`
+		Rejected int     `json:"rejected"`
+		Pending  int     `json:"pending"`
+		Rate     float64 `json:"rate"`
+	}
+	json.NewDecoder(r.Body).Decode(&resp)
+	r.Body.Close()
+	if resp.Total != 0 || resp.Rate != 0 {
+		t.Fatalf("empty adoption wrong: %+v", resp)
+	}
+
+	// 创建 5 条建议：2 accepted, 1 rejected, 2 pending
+	id1, _ := st.CreateAISuggestion(proj.ID, 1, "suggest_split", 0)
+	id2, _ := st.CreateAISuggestion(proj.ID, 2, "suggest_delete", 0)
+	id3, _ := st.CreateAISuggestion(proj.ID, 3, "suggest_keep", 0)
+	st.CreateAISuggestion(proj.ID, 4, "suggest_rotate", 0)
+	st.CreateAISuggestion(proj.ID, 5, "suggest_zoom", 0)
+	st.UpdateAISuggestionStatus(id1, "accepted")
+	st.UpdateAISuggestionStatus(id2, "accepted")
+	st.UpdateAISuggestionStatus(id3, "rejected")
+
+	r = get(fmt.Sprintf("/projects/%d/ai-suggestion/adoption", proj.ID))
+	json.NewDecoder(r.Body).Decode(&resp)
+	r.Body.Close()
+	if resp.Total != 5 || resp.Accepted != 2 || resp.Rejected != 1 || resp.Pending != 2 {
+		t.Fatalf("adoption counts wrong: %+v", resp)
+	}
+	// rate = 2/5 = 0.4
+	if resp.Rate != 0.4 {
+		t.Fatalf("rate want 0.4, got %v", resp.Rate)
+	}
+}
+
+// ---- L-05 审核修复补充测试 ----
+
+// TestAISuggestionProjectOwnership 验证不存在的项目 ID 访问 AI 建议端点返回 404 (M-安全)
+func TestAISuggestionProjectOwnership(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	// 不存在的项目 ID=99999，4 个端点都应返回 404
+	pid := int64(99999)
+	if r := get(fmt.Sprintf("/projects/%d/ai-suggestion?clip_id=1", pid)); r.StatusCode != http.StatusNotFound {
+		t.Fatalf("getAISuggestion nonexistent project want 404 got %d", r.StatusCode)
+	}
+	if r := get(fmt.Sprintf("/projects/%d/ai-suggestion/adoption", pid)); r.StatusCode != http.StatusNotFound {
+		t.Fatalf("getAdoptionRate nonexistent project want 404 got %d", r.StatusCode)
+	}
+	if r := post(fmt.Sprintf("/projects/%d/ai-suggestion/1/accept", pid), `{}`); r.StatusCode != http.StatusNotFound {
+		t.Fatalf("accept nonexistent project want 404 got %d", r.StatusCode)
+	}
+	if r := post(fmt.Sprintf("/projects/%d/ai-suggestion/1/reject", pid), `{}`); r.StatusCode != http.StatusNotFound {
+		t.Fatalf("reject nonexistent project want 404 got %d", r.StatusCode)
+	}
+}
+
+// TestLogActionSessionHashed 验证 logAction 写入的 session_id 是 cookie token 的 SHA-256 哈希前 16 位，而非原始 token (M-安全)
+func TestLogActionSessionHashed(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
+	// 用 store 直接创建 clip 确保存在，再通过 HTTP 触发 transform（会调 logAction）
+	// transform 路由是 PATCH 方法
+	clip, _ := st.AppendClipWithFPS(proj.ID, src.ID, 0, 300, 30)
+	cid := clip.ID
+	patchReq, _ := http.NewRequest(http.MethodPatch, apiURL(fmt.Sprintf("/projects/%d/clips/%d/transform", proj.ID, cid)), strings.NewReader(`{"scale":2.0}`))
+	patchReq.Header.Set("Content-Type", "application/json")
+	r, _ := client.Do(patchReq)
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("transform want 200 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+
+	// 拿 cookie 原值
+	cookieURL, _ := url.Parse(apiURL(""))
+	cookies := jar.Cookies(cookieURL)
+	var vsession string
+	for _, ck := range cookies {
+		if ck.Name == "vsession" {
+			vsession = ck.Value
+			break
+		}
+	}
+	if vsession == "" {
+		t.Fatal("未找到 vsession cookie")
+	}
+	// 期望的哈希值
+	h := sha256.Sum256([]byte(vsession))
+	wantHash := hex.EncodeToString(h[:])[:16]
+
+	// 读取 user_actions 验证 session_id
+	actions, _ := st.ListActions(proj.ID, 10)
+	var transformAction *store.UserAction
+	for i := range actions {
+		if actions[i].ActionType == "transform" {
+			transformAction = &actions[i]
+			break
+		}
+	}
+	if transformAction == nil {
+		t.Fatal("未找到 transform 操作日志")
+	}
+	if transformAction.SessionID != wantHash {
+		t.Fatalf("session_id want hashed %q, got %q (cookie=%q)", wantHash, transformAction.SessionID, vsession)
+	}
+	if transformAction.SessionID == vsession {
+		t.Fatal("session_id 不应等于原始 cookie token（会话劫持风险）")
+	}
+	if len(transformAction.SessionID) != 16 {
+		t.Fatalf("session_id 长度应为 16, got %d", len(transformAction.SessionID))
+	}
+}
+
+// TestUpdateWeightsForActionMapping 表驱动验证 updateWeightsForAction 的 action_type → 权重维度映射 (M-1)
+func TestUpdateWeightsForActionMapping(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	defer st.Close()
+	// 直接构造 *server 实例调用私有方法，避免走 HTTP
+	s := &server{d: Deps{Store: st, FPS: 30}, exports: map[int64]*expState{}}
+
+	tests := []struct {
+		name    string
+		action  string
+		params  string
+		wantKey string // 期望增加的维度（0.2→0.28），其他维度 0.2→0.18
+	}{
+		{"split", "split", "", "split"},
+		{"trim", "trim", "", "split"},
+		{"delete", "delete", "", "delete"},
+		{"batch_delete", "batch_delete", "", "delete"},
+		{"merge", "merge", "", "keep"},
+		{"duplicate", "duplicate", "", "keep"},
+		{"paste", "paste", "", "keep"},
+		{"speed", "speed", "", "keep"},
+		{"move", "move", "", "keep"},
+		{"freeze", "freeze", "", "keep"},
+		{"reverse", "reverse", "", "keep"},
+		{"volume", "volume", "", "keep"},
+		{"transform_rotation", "transform", `{"rotation":90}`, "rotate"},
+		{"transform_scale", "transform", `{"scale":1.5}`, "zoom"},
+		{"transform_other_keep", "transform", `{"tx":10}`, "keep"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, _ := st.CreateProject("P_" + tt.name)
+			// ai.InvalidatePatternCache 不影响权重测试，无需调用
+			s.updateWeightsForAction(p.ID, tt.action, tt.params)
+			w, _ := st.GetStrategyWeights(p.ID)
+			// 期望维度：0.2*0.9 + 1*0.1 = 0.28
+			if math.Abs(w.Weights[tt.wantKey]-0.28) > 1e-9 {
+				t.Fatalf("%q: %s weight want 0.28, got %v", tt.action, tt.wantKey, w.Weights[tt.wantKey])
+			}
+			// 其他维度：0.2*0.9 + 0*0.1 = 0.18
+			for _, k := range []string{"split", "delete", "keep", "rotate", "zoom"} {
+				if k == tt.wantKey {
+					continue
+				}
+				if math.Abs(w.Weights[k]-0.18) > 1e-9 {
+					t.Fatalf("%q: %s weight want 0.18, got %v", tt.action, k, w.Weights[k])
+				}
+			}
+		})
+	}
+
+	// 未识别的 action_type 应不更新权重（返回前即 return）
+	p, _ := st.CreateProject("P_unknown")
+	wBefore, _ := st.GetStrategyWeights(p.ID)
+	s.updateWeightsForAction(p.ID, "group_new", "")
+	wAfter, _ := st.GetStrategyWeights(p.ID)
+	// 权重应保持默认值（未写入 ai_strategy_weights 表）
+	if wBefore.Weights["split"] != wAfter.Weights["split"] {
+		t.Fatalf("unknown action should not update weights, split %v -> %v", wBefore.Weights["split"], wAfter.Weights["split"])
+	}
+}
+
+// TestGetAISuggestionReusePending 验证重复 GET 同一片段复用 pending 建议记录，不新建 (M-4)
+func TestGetAISuggestionReusePending(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
+	// 创建 3 个片段：c1=10s, c2=5s, c3=50s，avg=(10+5+50)/3≈21.67，c3=50 > avg*1.5≈32.5 且 >5s 触发 suggest_split
+	c1, _ := st.AppendClipWithFPS(proj.ID, src.ID, 0, 300, 30)
+	c2, _ := st.AppendClipWithFPS(proj.ID, src.ID, 0, 150, 30)
+	c3, _ := st.AppendClipWithFPS(proj.ID, src.ID, 0, 1500, 30)
+	_ = c1
+	_ = c2
+	// 失效缓存避免跨测试污染
+	ai.InvalidatePatternCache(proj.ID)
+
+	// 第一次 GET
+	r := get(fmt.Sprintf("/projects/%d/ai-suggestion?clip_id=%d", proj.ID, c3.ID))
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("first get want 200 got %d", r.StatusCode)
+	}
+	var resp1 struct{ SuggestionID int64 `json:"suggestion_id"` }
+	json.NewDecoder(r.Body).Decode(&resp1)
+	r.Body.Close()
+	if resp1.SuggestionID == 0 {
+		t.Fatal("first get suggestion_id should be set (suggest_split)")
+	}
+
+	// 第二次 GET 同一片段，应返回相同 suggestion_id（复用 pending）
+	r = get(fmt.Sprintf("/projects/%d/ai-suggestion?clip_id=%d", proj.ID, c3.ID))
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("second get want 200 got %d", r.StatusCode)
+	}
+	var resp2 struct{ SuggestionID int64 `json:"suggestion_id"` }
+	json.NewDecoder(r.Body).Decode(&resp2)
+	r.Body.Close()
+	if resp2.SuggestionID != resp1.SuggestionID {
+		t.Fatalf("second get should reuse pending suggestion id=%d, got %d (新建导致采纳率分母稀释)", resp1.SuggestionID, resp2.SuggestionID)
+	}
+
+	// 验证 DB 中只有 1 条 pending 建议记录
+	total, _, _, pending, _ := st.GetAdoptionRate(proj.ID)
+	if total != 1 || pending != 1 {
+		t.Fatalf("want 1 pending suggestion, got total=%d pending=%d", total, pending)
+	}
+}
+
+// TestAcceptAlreadyAcceptedReturns409 验证已 accepted 的建议再次 accept/reject 返回 409 (L-1 状态机)
+func TestAcceptAlreadyAcceptedReturns409(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	sugID, _ := st.CreateAISuggestion(proj.ID, 1, "suggest_split", 0)
+
+	// 首次 accept 成功
+	r := post(fmt.Sprintf("/projects/%d/ai-suggestion/%d/accept", proj.ID, sugID), `{}`)
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("first accept want 200 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+	// 再次 accept 应返回 409
+	r = post(fmt.Sprintf("/projects/%d/ai-suggestion/%d/accept", proj.ID, sugID), `{}`)
+	if r.StatusCode != http.StatusConflict {
+		t.Fatalf("second accept want 409 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+	// 已 accepted 后 reject 也应返回 409
+	r = post(fmt.Sprintf("/projects/%d/ai-suggestion/%d/reject", proj.ID, sugID), `{}`)
+	if r.StatusCode != http.StatusConflict {
+		t.Fatalf("reject after accept want 409 got %d", r.StatusCode)
+	}
+	r.Body.Close()
 }

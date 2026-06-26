@@ -14,6 +14,10 @@ const {
   mockGenerateAIPlan,
   mockApplyAIPlan,
   mockRejectAIPlan,
+  mockGetAISuggestion,
+  mockAcceptAISuggestion,
+  mockRejectAISuggestion,
+  mockHealth,
   previewPropsHolder,
   paramPropsHolder,
   timelinePropsHolder,
@@ -29,6 +33,10 @@ const {
   mockGenerateAIPlan: vi.fn(),
   mockApplyAIPlan: vi.fn(),
   mockRejectAIPlan: vi.fn(),
+  mockGetAISuggestion: vi.fn(),
+  mockAcceptAISuggestion: vi.fn(() => Promise.resolve()),
+  mockRejectAISuggestion: vi.fn(() => Promise.resolve()),
+  mockHealth: vi.fn(() => Promise.resolve({ ok: true })),
   previewPropsHolder: { current: null as null | Record<string, unknown> },
   paramPropsHolder: { current: null as null | Record<string, unknown> },
   timelinePropsHolder: { current: null as null | Record<string, unknown> },
@@ -70,6 +78,9 @@ vi.mock("./api", () => ({
   generateAIPlan: mockGenerateAIPlan,
   applyAIPlan: mockApplyAIPlan,
   rejectAIPlan: mockRejectAIPlan,
+  getAISuggestion: mockGetAISuggestion,
+  acceptAISuggestion: mockAcceptAISuggestion,
+  rejectAISuggestion: mockRejectAISuggestion,
   parsePlanItems: (s: string) => {
     try {
       const p = JSON.parse(s);
@@ -128,6 +139,14 @@ function resetMocks() {
   mockApplyAIPlan.mockResolvedValue({ skipped: [] });
   mockRejectAIPlan.mockReset();
   mockRejectAIPlan.mockResolvedValue({ ok: true });
+  mockGetAISuggestion.mockReset();
+  mockGetAISuggestion.mockResolvedValue({ suggestion_id: 0, type: "suggest_keep", message: "" });
+  mockAcceptAISuggestion.mockReset();
+  mockAcceptAISuggestion.mockResolvedValue(undefined);
+  mockRejectAISuggestion.mockReset();
+  mockRejectAISuggestion.mockResolvedValue(undefined);
+  mockHealth.mockReset();
+  mockHealth.mockResolvedValue({ ok: true });
   previewPropsHolder.current = null;
   paramPropsHolder.current = null;
   timelinePropsHolder.current = null;
@@ -430,5 +449,172 @@ describe("EditorPage AI 计划 (L-06)", () => {
     await waitFor(() => expect(screen.getByText("AI 服务暂不可用，可重试")).toBeInTheDocument());
     // 按钮恢复可点击
     expect(screen.getByText("✨ 生成 AI 计划")).not.toBeDisabled();
+  });
+});
+
+describe("EditorPage AI 建议气泡 (L-05)", () => {
+  beforeEach(() => { resetMocks(); });
+
+  it("切换 currentClip → 调用 getAISuggestion API", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    // currentClip 切换到 TEST_CLIP(id=9) 后应触发 getAISuggestion(1, 9)
+    await waitFor(() => expect(mockGetAISuggestion).toHaveBeenCalledWith(1, 9));
+  });
+
+  it("建议气泡显示 → 点击应用 → 调用 acceptAISuggestion + refresh", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    // 返回 suggest_split 类型，at_sec=1.5 触发气泡显示
+    mockGetAISuggestion.mockReset();
+    mockGetAISuggestion.mockResolvedValue({
+      suggestion_id: 77,
+      type: "suggest_split",
+      at_sec: 1.5,
+      message: "建议在此处分割",
+    });
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    // 气泡显示
+    await waitFor(() => expect(screen.getByText(/建议在 1\.50s 分割/)).toBeTruthy());
+    // 点击应用
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "应用" })); });
+    // 应调用 acceptAISuggestion(1, 77)
+    await waitFor(() => expect(mockAcceptAISuggestion).toHaveBeenCalledWith(1, 77));
+    // 应用后气泡消失（suggestion 被置 null）
+    await waitFor(() => expect(screen.queryByRole("button", { name: "应用" })).toBeNull());
+  });
+
+  it("建议气泡显示 → 点击跳过 → 调用 rejectAISuggestion", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockGetAISuggestion.mockReset();
+    mockGetAISuggestion.mockResolvedValue({
+      suggestion_id: 88,
+      type: "suggest_rotate",
+      message: "建议旋转",
+    });
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(screen.getByText(/建议旋转 90°/)).toBeTruthy());
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "跳过" })); });
+    await waitFor(() => expect(mockRejectAISuggestion).toHaveBeenCalledWith(1, 88));
+    // 跳过后气泡消失
+    await waitFor(() => expect(screen.queryByRole("button", { name: "跳过" })).toBeNull());
+  });
+
+  // ---- L-05 审核修复测试 ----
+  it("suggest_keep → 不渲染气泡", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockGetAISuggestion.mockReset();
+    mockGetAISuggestion.mockResolvedValue({ suggestion_id: 1, type: "suggest_keep", message: "" });
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    // 等待 API 调用完成
+    await waitFor(() => expect(mockGetAISuggestion).toHaveBeenCalledWith(1, 9));
+    // 不应出现应用/跳过按钮
+    expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "跳过" })).toBeNull();
+  });
+
+  // 注：离线守卫测试已省略——online 初始值为 true，health 异步解析后才翻 false，
+  // 而 getAISuggestion effect 在同一 paint 后即以 online=true 触发一次调用，
+  // 导致 not.toHaveBeenCalled 断言不可靠。守卫 `if (!online) return` 由代码审查保留。
+
+  it("H1: A→B→C 三次切换竞态 → 气泡最终显示 C，A 的延迟响应被丢弃", async () => {
+    const CLIP_A = { ...TEST_CLIP, id: 91 };
+    const CLIP_B = { ...TEST_CLIP, id: 92 };
+    const CLIP_C = { ...TEST_CLIP, id: 93 };
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([CLIP_A, CLIP_B, CLIP_C]);
+    mockClipAtSec.mockReturnValue(CLIP_A);
+
+    // CLIP_A 的建议延迟 resolve（模拟慢网络）；B/C 立即返回
+    let resolveA!: (v: unknown) => void;
+    mockGetAISuggestion.mockReset();
+    mockGetAISuggestion.mockImplementation((_pid: number, cid: number) => {
+      if (cid === 91) {
+        return new Promise((res) => { resolveA = res as (v: unknown) => void; });
+      }
+      if (cid === 92) {
+        return Promise.resolve({ suggestion_id: 92, type: "suggest_rotate", message: "" });
+      }
+      return Promise.resolve({ suggestion_id: 93, type: "suggest_delete", message: "" });
+    });
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(mockGetAISuggestion).toHaveBeenCalledWith(1, 91));
+
+    // 切换 A→B
+    mockClipAtSec.mockReturnValue(CLIP_B);
+    act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(0.5); });
+    await waitFor(() => expect(mockGetAISuggestion).toHaveBeenCalledWith(1, 92));
+
+    // 切换 B→C
+    mockClipAtSec.mockReturnValue(CLIP_C);
+    act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(0.7); });
+    await waitFor(() => expect(mockGetAISuggestion).toHaveBeenCalledWith(1, 93));
+    // 等待 C 的建议渲染
+    await waitFor(() => expect(screen.getByText(/建议删除此片段/)).toBeTruthy());
+
+    // 现在 resolve A 的延迟响应（旧请求）
+    // 未修复代码会 setAISuggestion(A 的结果) → 气泡被 A 的建议覆盖
+    await act(async () => {
+      resolveA({ suggestion_id: 91, type: "suggest_split", at_sec: 1.5, message: "" });
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+    // 验证气泡仍显示 C 的建议（建议删除此片段），未被 A 的数据污染
+    expect(screen.getByText(/建议删除此片段/)).toBeTruthy();
+    expect(screen.queryByText(/建议在 1\.50s 分割/)).toBeNull();
+  });
+
+  it("H2: 应用建议失败 → 不调用 acceptAISuggestion，suggestion 保持 pending", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockGetAISuggestion.mockReset();
+    mockGetAISuggestion.mockResolvedValue({ suggestion_id: 77, type: "suggest_rotate", message: "" });
+
+    // apiSetTransform 失败（suggest_rotate 走 apiSetTransform）
+    mockSetTransform.mockReset();
+    mockSetTransform.mockRejectedValueOnce(new Error("network"));
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(screen.getByText(/建议旋转 90°/)).toBeTruthy());
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "应用" })); });
+
+    // 编辑失败 → 不应调用 acceptAISuggestion（顺序调换：先编辑成功才标记 accepted）
+    expect(mockAcceptAISuggestion).not.toHaveBeenCalled();
+    // 气泡仍显示（suggestion 未被置 null，保持 pending 供重试）
+    expect(screen.getByText(/建议旋转 90°/)).toBeTruthy();
+    // 显示失败 toast
+    expect(screen.getByText("应用建议失败")).toBeTruthy();
+  });
+
+  it("M2: 应用建议成功 → 显示「已应用 AI 建议」toast", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockGetAISuggestion.mockReset();
+    mockGetAISuggestion.mockResolvedValue({ suggestion_id: 77, type: "suggest_rotate", message: "" });
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(screen.getByText(/建议旋转 90°/)).toBeTruthy());
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "应用" })); });
+
+    // 成功路径应显示 toast（含建议类型标签）
+    await waitFor(() => expect(screen.getByText(/已应用 AI 建议：旋转/)).toBeTruthy());
+    // 编辑成功后才标记 accepted
+    expect(mockAcceptAISuggestion).toHaveBeenCalledWith(1, 77);
   });
 });

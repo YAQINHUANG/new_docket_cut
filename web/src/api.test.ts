@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { login, listProjects, browse, setTransform, setAspect, copyAttrs, replaceSource, getProject,
-  listAIPlans, generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems } from "./api";
+  listAIPlans, generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems,
+  getAISuggestion, acceptAISuggestion, rejectAISuggestion, getAdoptionRate } from "./api";
 
 // 构造同时具备 text()/json() 的 Response mock，匹配真实 Response 行为
 function resMock(body: unknown, ok = true) {
@@ -136,5 +137,56 @@ describe("api AI plans (L-06)", () => {
   it("parsePlanItems 失败时返回空数组", () => {
     expect(parsePlanItems("not json")).toEqual([]);
     expect(parsePlanItems('{"version":1}')).toEqual([]);
+  });
+});
+
+describe("api AI suggestion (L-05)", () => {
+  it("getAISuggestion GET /ai-suggestion?clip_id=X 返回建议", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(resMock({
+      suggestion_id: 12,
+      type: "suggest_split",
+      at_sec: 1.23,
+      message: "建议在此处分割",
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await getAISuggestion(1, 9);
+    expect(r.suggestion_id).toBe(12);
+    expect(r.type).toBe("suggest_split");
+    expect(r.at_sec).toBe(1.23);
+    expect(fetchMock).toHaveBeenCalledWith("/api/projects/1/ai-suggestion?clip_id=9");
+  });
+
+  it("acceptAISuggestion POST /ai-suggestion/:sid/accept", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(resMock({}));
+    vi.stubGlobal("fetch", fetchMock);
+    await acceptAISuggestion(1, 12);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/1/ai-suggestion/12/accept",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("rejectAISuggestion POST /ai-suggestion/:sid/reject", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(resMock({}));
+    vi.stubGlobal("fetch", fetchMock);
+    await rejectAISuggestion(1, 12);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/1/ai-suggestion/12/reject",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("getAdoptionRate GET /ai-suggestion/adoption 返回采纳率", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(resMock({
+      total: 10, accepted: 4, rejected: 3, pending: 3, rate: 0.4,
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await getAdoptionRate(1);
+    expect(r.total).toBe(10);
+    expect(r.accepted).toBe(4);
+    expect(r.rejected).toBe(3);
+    expect(r.pending).toBe(3);
+    expect(r.rate).toBe(0.4);
+    expect(fetchMock).toHaveBeenCalledWith("/api/projects/1/ai-suggestion/adoption");
   });
 });

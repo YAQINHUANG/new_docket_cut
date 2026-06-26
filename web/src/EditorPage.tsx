@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef, useCallback } from "react";
-import type { Source, Clip, Marker, Keyframe, AIPlan, AIPlanItem } from "./api";
+import type { Source, Clip, Marker, Keyframe, AIPlan, AIPlanItem, AISuggestionResult } from "./api";
 import { listSources, listClips, importSource, appendClip, pasteClip,
   splitClip, deleteClip, mergeNext, duplicateClip, moveClipDir, undo, redo,
   newGroup, joinGroup, leaveGroup, deleteGroup, duplicateGroup, moveGroup, dissolveGroup,
@@ -7,7 +7,8 @@ import { listSources, listClips, importSource, appendClip, pasteClip,
   setSpeed as apiSetSpeed, setVolume as apiSetVolume, batchDeleteClips,
   freezeClip, setReverse as apiSetReverse, listMarkers, addMarker, deleteMarker,
   listKeyframes, addKeyframe, deleteKeyframe,
-  generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems } from "./api";
+  generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems,
+  getAISuggestion, acceptAISuggestion, rejectAISuggestion } from "./api";
 import { ExportPage } from "./ExportPage";
 import { OfflineBanner } from "./OfflineBanner";
 import { StatusToasts } from "./StatusToasts";
@@ -21,7 +22,19 @@ import { SourceLibrary } from "./SourceLibrary";
 import { Timeline } from "./Timeline";
 import { ClipToolbar } from "./ClipToolbar";
 import { GroupToolbar } from "./GroupToolbar";
+import { AISuggestionBubble } from "./AISuggestionBubble";
 import { clipAtSec, clipStartsSec, scrollSecForOffset, rulerLabelSec, totalSec, fpsOfClip } from "./timelineMath";
+
+// AI 建议类型 → 简短中文标签（用于应用成功后的 toast 反馈，M2）
+function suggestionActionLabel(t: string): string {
+  switch (t) {
+    case "suggest_split": return "分割";
+    case "suggest_delete": return "删除";
+    case "suggest_rotate": return "旋转";
+    case "suggest_zoom": return "放大";
+    default: return "调整";
+  }
+}
 
 export function EditorPage({ projectId, onBack }: { projectId: number; onBack: () => void }) {
   const [sources, setSources] = useState<Source[]>([]);
@@ -41,6 +54,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [generatingPlan, setGeneratingPlan] = useState(false);
   const [applyingPlan, setApplyingPlan] = useState(false); // apply/reject loading 态，防止重复点击
   const [planItems, setPlanItems] = useState<AIPlanItem[]>([]);
+  // AI 学习剪辑策略建议气泡 (L-05)：根据用户历史操作模式生成个性化建议
+  const [aiSuggestion, setAISuggestion] = useState<AISuggestionResult | null>(null);
+  const [suggestionLoading, setSuggestionLoading] = useState(false);
+  const aiMountedRef = useRef(true); // 卸载保护，防止 setState on unmounted
+  const aiReqId = useRef(0); // AI 建议请求序号，防快速切换片段时旧响应覆盖新结果（竞态保护，H1）
 
   // 健康检查 + 磁盘空间轮询
   useEffect(() => {
@@ -829,6 +847,98 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     setTimeout(() => setLastAction(""), 2000);
   }, [online, aiPlans, projectId]);
 
+  // ---- AI 学习剪辑策略建议 (L-05) ----
+  // 卸载保护：mountedRef 防止异步回调在卸载后 setState
+  useEffect(() => {
+    aiMountedRef.current = true;
+    return () => { aiMountedRef.current = false; };
+  }, []);
+
+  // 切换 currentClip 时自动加载该片段的 AI 建议（异步，不阻塞用户操作）
+  // 使用请求序号防竞态：快速 A→B 切换时，A 的延迟响应若晚于 B 不应覆盖 B 的结果（H1）
+  useEffect(() => {
+    if (!currentClip) { setAISuggestion(null); return; }
+    if (!online) return; // 离线时不查询
+    const clipId = currentClip.id;
+    const reqId = ++aiReqId.current;
+    setSuggestionLoading(true);
+    getAISuggestion(projectId, clipId)
+      .then((r) => {
+        if (aiMountedRef.current && reqId === aiReqId.current) setAISuggestion(r);
+      })
+      .catch(() => {
+        if (aiMountedRef.current && reqId === aiReqId.current) {
+          setAISuggestion(null);
+          setLastAction("AI 建议暂不可用"); // 加载失败提示，M1
+          setTimeout(() => setLastAction(""), 2000);
+        }
+      })
+      .finally(() => {
+        if (aiMountedRef.current && reqId === aiReqId.current) setSuggestionLoading(false);
+      });
+  }, [currentClip?.id, projectId, online]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 应用建议：根据类型执行实际编辑动作 (split/delete/rotate/zoom)
+  // 顺序调换：先执行编辑操作，成功后才标记 accepted；失败则不标记，避免采纳率虚高（M-3）
+  const handleAcceptSuggestion = useCallback(async () => {
+    if (!online || !aiSuggestion || !currentClip) return; // 离线守卫
+    setSuggestionLoading(true);
+    const sid = aiSuggestion.suggestion_id;
+    const type = aiSuggestion.type;
+    const atSec = aiSuggestion.at_sec;
+    const clipId = currentClip.id;
+    try {
+      // 1. 先执行编辑操作
+      if (type === "suggest_split" && atSec != null) {
+        // 调速片段的源帧偏移 = 时间线秒 × speed × fps（与 handleSplit 一致）
+        const offsetFrame = Math.round(atSec * (currentClip.speed ?? 1) * currentFps);
+        await splitClip(projectId, clipId, offsetFrame);
+      } else if (type === "suggest_delete") {
+        await deleteClip(projectId, clipId);
+      } else if (type === "suggest_rotate") {
+        await apiSetTransform(projectId, clipId, { ...transform, fit_mode: fitMode, rotation: transform.rotation + 90 });
+      } else if (type === "suggest_zoom") {
+        await apiSetTransform(projectId, clipId, { ...transform, fit_mode: fitMode, scale: transform.scale * 1.2 });
+      }
+      // 2. 编辑已成功，标记 accepted（失败仅记录日志，不影响 UI）
+      try {
+        await acceptAISuggestion(projectId, sid);
+      } catch (acceptErr) {
+        // 编辑已生效但 accept 失败（如网络中断），清空 suggestion 避免用户重复点击导致编辑叠加 (低危 N2)
+        console.warn("acceptAISuggestion failed:", acceptErr);
+      }
+      // 无论 accept 是否成功，编辑已生效，清空 suggestion 防止重复触发
+      if (aiMountedRef.current) {
+        setAISuggestion(null);
+        setCanUndo(true); setCanRedo(false);
+        await refresh();
+        setLastAction(`已应用 AI 建议：${suggestionActionLabel(type)}`); // 成功 toast，M2
+        setTimeout(() => setLastAction(""), 2000);
+      }
+    } catch (e) {
+      setLastAction("应用建议失败");
+      setTimeout(() => setLastAction(""), 2000);
+      // 编辑失败，suggestion 保持 pending 供重试
+    } finally {
+      if (aiMountedRef.current) setSuggestionLoading(false);
+    }
+  }, [online, aiSuggestion, currentClip, projectId, currentFps, transform, fitMode]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 拒绝建议：仅记录到后端，不执行编辑动作（静默失败）
+  const handleRejectSuggestion = useCallback(async () => {
+    if (!online || !aiSuggestion) return; // 离线守卫
+    const sid = aiSuggestion.suggestion_id;
+    try {
+      await rejectAISuggestion(projectId, sid);
+      setAISuggestion(null);
+    } catch {
+      // 静默失败，不阻塞用户
+    }
+  }, [online, aiSuggestion, projectId]);
+
+  // 关闭气泡：仅隐藏当前建议，不改变后端 status（M4，useCallback 保证 memo 有效）
+  const handleCloseSuggestion = useCallback(() => { setAISuggestion(null); }, []);
+
   // ---- 多选模式 + 批量删除 ----
   const toggleMultiSelect = useCallback(() => {
     setMultiSelectMode((prev) => {
@@ -871,29 +981,39 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       <StatusToasts sources={sources} storageLow={storageLow} onRetry={() => refresh()} />
 
       {/* PreviewPlayer with transform */}
-      <PreviewPlayer
-        clips={clips}
-        sources={sources}
-        currentSec={centerSec}
-        fps={currentFps}
-        aspect={aspect}
-        onSeekSec={(sec) => {
-          setScrollSec(clampScrollSec(sec - centerOffsetSec));
-        }}
-        transform={transform}
-        fitMode={fitMode}
-        playing={playing}
-        onPlayingChange={setPlaying}
-        onTransformChange={(t) => { setTransformState(t); setFitMode("custom"); }}
-        speed={speed}
-        onSpeedChange={handleSpeedChange}
-        brightness={color.brightness}
-        contrast={color.contrast}
-        saturation={color.saturation}
-        temperature={color.temperature}
-        tint={color.tint}
-        keyframes={keyframes}
-      />
+      <div style={{ position: "relative" }}>
+        <PreviewPlayer
+          clips={clips}
+          sources={sources}
+          currentSec={centerSec}
+          fps={currentFps}
+          aspect={aspect}
+          onSeekSec={(sec) => {
+            setScrollSec(clampScrollSec(sec - centerOffsetSec));
+          }}
+          transform={transform}
+          fitMode={fitMode}
+          playing={playing}
+          onPlayingChange={setPlaying}
+          onTransformChange={(t) => { setTransformState(t); setFitMode("custom"); }}
+          speed={speed}
+          onSpeedChange={handleSpeedChange}
+          brightness={color.brightness}
+          contrast={color.contrast}
+          saturation={color.saturation}
+          temperature={color.temperature}
+          tint={color.tint}
+          keyframes={keyframes}
+        />
+        {/* AI 建议气泡 (L-05)：绝对定位在预览区右上角，不干扰主 UI */}
+        <AISuggestionBubble
+          suggestion={aiSuggestion}
+          onAccept={handleAcceptSuggestion}
+          onReject={handleRejectSuggestion}
+          onClose={handleCloseSuggestion}
+          loading={suggestionLoading}
+        />
+      </div>
 
       {/* 时间线紧跟预览区，方便边看边操作 */}
       <h4>时间线</h4>
