@@ -20,6 +20,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
+	"golang.org/x/sync/errgroup"
 	"videoeditor/internal/ai"
 	"videoeditor/internal/auth"
 	"videoeditor/internal/diskstat"
@@ -43,6 +44,8 @@ type Deps struct {
 	WS            *wshub.Hub
 	SessionLocker SessionLocker
 	LLMClient     llm.Client // LLM 客户端，nil 时 generate 返回 503 (L-06)
+	// ProbeFn 用于测试时注入 mock probe 函数（替换 media.Probe），nil 时使用 media.Probe (Task 4.2 Step 2)
+	ProbeFn func(ctx context.Context, ffprobe, in string) (media.Meta, error)
 }
 
 // SessionLocker 抽象会话锁接口，便于测试用 mock 替换 (H-1)。
@@ -118,6 +121,9 @@ func New(d Deps) http.Handler {
 	// 用户操作日志 (L-07)
 	authed.GET("/projects/:id/actions", s.listActionsHandler)
 	authed.GET("/projects/:id/actions/summary", s.actionSummaryHandler)
+	// 操作时间线/聚合报告 (Task 4.1 Step 2/3)
+	authed.GET("/projects/:id/actions/timeline", s.actionTimelineHandler)
+	authed.GET("/projects/:id/actions/report", s.actionReportHandler)
 	// AI 计划 (L-06)
 	authed.POST("/projects/:id/ai-plans/generate", s.generateAIPlanHandler)
 	authed.POST("/projects/:id/ai-plans/:pid/apply", s.applyAIPlanHandler)
@@ -624,38 +630,68 @@ func (s *server) export(c *gin.Context) {
 		}
 	}
 
-	// 每个片段使用独立 10s 超时，避免多片段共享超时耗尽 (B10)
-	var ec []media.ExportClipV2
-	for _, cl := range clips {
+	// 每个片段使用独立 10s 超时，并行执行 probe 避免多片段串行耗时累加 (B10/Task 4.2 Step 2)
+	// 串行预先查询所有 source（SQLite MaxOpenConns=1，并发查询会序列化且占用连接）
+	type probeResult struct {
+		idx      int
+		hasAudio bool
+		srcW     int
+		srcH     int
+		rot      int
+		srcPath  string
+		srcFps   float64
+	}
+	sources := make([]*store.Source, len(clips))
+	for i, cl := range clips {
 		src, err := s.d.Store.GetSource(cl.SourceID)
 		if err != nil || src.Path == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "source missing"})
 			return
 		}
-		hasAudio := false
-		srcW, srcH := src.Width, src.Height
-		rot := src.Rotation
-		probeCtx, probeCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		if meta, err := media.Probe(probeCtx, s.d.FFprobe, src.Path); err == nil {
-			hasAudio = meta.HasAudio
-			if srcW <= 0 || srcH <= 0 { // 库存维度缺失时用探测维度，避免 scale 按输出尺寸强拉伸失真
-				srcW, srcH = meta.Width, meta.Height
+		sources[i] = src
+	}
+	probeFn := s.d.ProbeFn
+	if probeFn == nil {
+		probeFn = media.Probe
+	}
+	results := make([]probeResult, len(clips))
+	g, gctx := errgroup.WithContext(c.Request.Context())
+	for i := range clips {
+		i, src := i, sources[i]
+		g.Go(func() error {
+			r := probeResult{idx: i, srcW: src.Width, srcH: src.Height, rot: src.Rotation, srcPath: src.Path, srcFps: src.Fps}
+			probeCtx, probeCancel := context.WithTimeout(gctx, 10*time.Second)
+			defer probeCancel()
+			if meta, err := probeFn(probeCtx, s.d.FFprobe, src.Path); err == nil {
+				r.hasAudio = meta.HasAudio
+				if r.srcW <= 0 || r.srcH <= 0 { // 库存维度缺失时用探测维度，避免 scale 按输出尺寸强拉伸失真
+					r.srcW, r.srcH = meta.Width, meta.Height
+				}
+				if r.rot == 0 {
+					r.rot = meta.Rotation
+				}
 			}
-			if rot == 0 {
-				rot = meta.Rotation
-			}
-		}
-		probeCancel()
+			results[i] = r
+			return nil
+		})
+	}
+	// errgroup 用于并发控制（等待所有 probe goroutine 完成）；probe goroutine 恒返回 nil，
+	// 错误处理在 goroutine 内部完成（结果写入 results[i]），故 g.Wait() 返回值忽略 (P-6/L-4 死代码清理)。
+	_ = g.Wait()
+
+	var ec []media.ExportClipV2
+	for i, cl := range clips {
+		r := results[i]
 		// 旋转 90/270 源：ffmpeg 解码已按显示朝向自动旋转，故用显示维度算 scale，避免竖屏被拉伸成横屏(issue)
-		srcW, srcH = media.DisplayDims(srcW, srcH, rot)
+		srcW, srcH := media.DisplayDims(r.srcW, r.srcH, r.rot)
 		// 优先使用 clip 自身记录的 frame_fps 换算帧号→秒（relink 后 source.Fps 可能变化）
-		clipFps := clipEffectiveFPS(cl, src.Fps, s.d.FPS)
+		clipFps := clipEffectiveFPS(cl, r.srcFps, s.d.FPS)
 		ec = append(ec, media.ExportClipV2{
-			SrcPath: src.Path, SrcW: srcW, SrcH: srcH,
+			SrcPath: r.srcPath, SrcW: srcW, SrcH: srcH,
 			InSec:  timeline.FramesToSeconds(cl.InFrame, clipFps),
 			OutSec: timeline.FramesToSeconds(cl.OutFrame, clipFps),
 			TX:     cl.TX, TY: cl.TY, Scale: cl.Scale, Rotation: cl.Rotation,
-			FitMode: cl.FitMode, FlipH: cl.FlipH, FlipV: cl.FlipV, HasAudio: hasAudio,
+			FitMode: cl.FitMode, FlipH: cl.FlipH, FlipV: cl.FlipV, HasAudio: r.hasAudio,
 			Speed: cl.Speed, Volume: cl.Volume, Muted: cl.Muted,
 			Brightness: cl.Brightness, Contrast: cl.Contrast, Saturation: cl.Saturation, Temperature: cl.Temperature, Tint: cl.Tint,
 			FadeInSec: cl.FadeInSec, FadeOutSec: cl.FadeOutSec,
@@ -1236,13 +1272,19 @@ func (s *server) refreshSessionLock(c *gin.Context, pid int64) {
 // suggestedByAI 默认 false（除非操作源自 AI 建议采纳）。
 // 写入后失效模式缓存，并异步更新策略权重（fire-and-forget，失败仅记录日志）(L-05)。
 func (s *server) logAction(c *gin.Context, projectID int64, actionType string, clipID int64, paramsJSON string) {
+	s.logActionSnapshot(c, projectID, actionType, clipID, paramsJSON, "", "")
+}
+
+// logActionSnapshot 同 logAction，但附带结构操作前后 clips JSON 快照 (Task 4.1 Step 1)。
+// before/after 为空串时等价于 logAction（参数操作）。
+func (s *server) logActionSnapshot(c *gin.Context, projectID int64, actionType string, clipID int64, paramsJSON, before, after string) {
 	// sessionID 存储 token 的 SHA-256 哈希前 16 位，仅用于关联，不可反查原 token (M-安全)
 	sessionID := ""
 	if cookie, err := c.Cookie(cookieName); err == nil && cookie != "" {
 		h := sha256.Sum256([]byte(cookie))
 		sessionID = hex.EncodeToString(h[:])[:16]
 	}
-	if err := s.d.Store.LogAction(projectID, actionType, clipID, paramsJSON, sessionID, false); err != nil {
+	if err := s.d.Store.LogAction(projectID, actionType, clipID, paramsJSON, sessionID, false, before, after); err != nil {
 		log.Printf("log action %q failed: %v", actionType, err)
 		return
 	}
@@ -1250,6 +1292,15 @@ func (s *server) logAction(c *gin.Context, projectID int64, actionType string, c
 	ai.InvalidatePatternCache(projectID)
 	// 异步更新策略权重（不阻塞主流程）(L-05)
 	go s.updateWeightsForAction(projectID, actionType, paramsJSON)
+}
+
+// clipsSnapshotJSON 将 clips 列表序列化为 JSON 字符串，失败返回空串 (Task 4.1 Step 1)。
+func clipsSnapshotJSON(clips []store.Clip) string {
+	b, err := json.Marshal(clips)
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 // updateWeightsForAction 根据编辑操作类型映射到 5 维权重并异步更新 (L-05)。
@@ -1304,6 +1355,18 @@ func mustJSON(v any) string {
 	return string(b)
 }
 
+// parseActionTime 兼容解析 user_actions.created_at 时间字符串 (L-3)。
+// modernc 驱动对 DATETIME 列直接 SELECT 返回 RFC3339 ("2006-01-02T15:04:05Z")，
+// 但 MIN/MAX 聚合返回 SQLite 原生格式 ("2006-01-02 15:04:05")，需兼容两种。
+func parseActionTime(s string) (time.Time, error) {
+	t, err := time.Parse(time.RFC3339, s)
+	if err == nil {
+		return t, nil
+	}
+	// SQLite CURRENT_TIMESTAMP 原生格式
+	return time.Parse("2006-01-02 15:04:05", s)
+}
+
 // ---------------------------------------------------------------------------
 // Editing handlers
 
@@ -1317,6 +1380,7 @@ func (s *server) splitHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
+	before, _ := s.d.Store.ListClips(pid) // 结构操作前后快照 (Task 4.1 Step 1)
 	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.Split(tcs, body.ClipID, body.Offset)
 	})
@@ -1377,13 +1441,14 @@ func (s *server) splitHandler(c *gin.Context) {
 			}
 		}
 	}
-	s.logAction(c, pid, "split", body.ClipID, mustJSON(map[string]any{"offset": body.Offset}))
+	s.logActionSnapshot(c, pid, "split", body.ClipID, mustJSON(map[string]any{"offset": body.Offset}), clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
 func (s *server) deleteHandler(c *gin.Context) {
 	pid := pathID(c)
 	cid := pathIDFromParam(c, "cid")
+	before, _ := s.d.Store.ListClips(pid) // 结构操作前后快照 (Task 4.1 Step 1)
 	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.Delete(tcs, cid)
 	})
@@ -1391,7 +1456,7 @@ func (s *server) deleteHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	s.logAction(c, pid, "delete", cid, "")
+	s.logActionSnapshot(c, pid, "delete", cid, "", clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -1501,6 +1566,7 @@ func (s *server) moveDirHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
+	before, _ := s.d.Store.ListClips(pid) // 结构操作前后快照 (Task 4.1 Step 1)
 	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.MoveClipDir(tcs, cid, body.Dir)
 	})
@@ -1508,13 +1574,14 @@ func (s *server) moveDirHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	s.logAction(c, pid, "move", cid, mustJSON(map[string]any{"dir": body.Dir}))
+	s.logActionSnapshot(c, pid, "move", cid, mustJSON(map[string]any{"dir": body.Dir}), clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
 func (s *server) mergeHandler(c *gin.Context) {
 	pid := pathID(c)
 	cid := pathIDFromParam(c, "cid")
+	before, _ := s.d.Store.ListClips(pid) // 结构操作前后快照 (Task 4.1 Step 1)
 	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.MergeWithNext(tcs, cid)
 	})
@@ -1522,13 +1589,14 @@ func (s *server) mergeHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	s.logAction(c, pid, "merge", cid, "")
+	s.logActionSnapshot(c, pid, "merge", cid, "", clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
 func (s *server) duplicateHandler(c *gin.Context) {
 	pid := pathID(c)
 	cid := pathIDFromParam(c, "cid")
+	before, _ := s.d.Store.ListClips(pid) // 结构操作前后快照 (Task 4.1 Step 1)
 	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.Duplicate(tcs, cid)
 	})
@@ -1547,7 +1615,7 @@ func (s *server) duplicateHandler(c *gin.Context) {
 			break
 		}
 	}
-	s.logAction(c, pid, "duplicate", cid, "")
+	s.logActionSnapshot(c, pid, "duplicate", cid, "", clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -2234,7 +2302,9 @@ func (s *server) batchDeleteClips(c *gin.Context) {
 		return
 	}
 	result, _ := s.d.Store.ListClips(pid)
-	s.logAction(c, pid, "batch_delete", 0, mustJSON(map[string]any{"count": deleted, "ids": body.IDs}))
+	// batch_delete 是结构操作，写入 clips 前后快照 (Task 4.1 Step 1)
+	// clips 是删除前状态，result 是删除后状态
+	s.logActionSnapshot(c, pid, "batch_delete", 0, mustJSON(map[string]any{"count": deleted, "ids": body.IDs}), clipsSnapshotJSON(clips), clipsSnapshotJSON(result))
 	c.JSON(200, gin.H{"clips": result, "deleted": deleted})
 }
 
@@ -2272,6 +2342,7 @@ func (s *server) freezeHandler(c *gin.Context) {
 	// 捕获原片段的 In/Out/FrameFPS/Speed 用于关键帧时间换算 (H-3, M-1)
 	var origInFrame, origOutFrame, origFPS int
 	var origSpeed float64
+	before, _ := s.d.Store.ListClips(pid) // 结构操作前后快照 (Task 4.1 Step 1)
 	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		idx := -1
 		for i, tc := range tcs {
@@ -2378,7 +2449,7 @@ func (s *server) freezeHandler(c *gin.Context) {
 			}
 		}
 	}
-	s.logAction(c, pid, "freeze", cid, mustJSON(map[string]any{"frame": body.Frame}))
+	s.logActionSnapshot(c, pid, "freeze", cid, mustJSON(map[string]any{"frame": body.Frame}), clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
@@ -2410,6 +2481,8 @@ func (s *server) reverseHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "clip not found"})
 		return
 	}
+	// 先保存修改前快照，避免就地修改 clips 后 before_state 与 after_state 相同 (H3)
+	beforeSnapshot := clipsSnapshotJSON(clips)
 	clips[idx].Reverse = body.Reverse
 	// 推送历史快照 + 替换片段在事务内原子完成 (H-2)
 	if err := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); err != nil {
@@ -2417,13 +2490,20 @@ func (s *server) reverseHandler(c *gin.Context) {
 		return
 	}
 	result, _ := s.d.Store.ListClips(pid)
-	s.logAction(c, pid, "reverse", cid, mustJSON(map[string]any{"reverse": body.Reverse}))
+	// reverse 是结构操作，写入 clips 前后快照 (Task 4.1 Step 1)
+	// beforeSnapshot 是 reverse 前状态，result 是 reverse 后状态
+	s.logActionSnapshot(c, pid, "reverse", cid, mustJSON(map[string]any{"reverse": body.Reverse}), beforeSnapshot, clipsSnapshotJSON(result))
 	c.JSON(200, gin.H{"clips": result})
 }
 
 // listActionsHandler 返回项目用户操作历史 (L-07)。
 func (s *server) listActionsHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户（防越权读取他人操作历史）(M-安全)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	limit := 100
 	if l := c.Query("limit"); l != "" {
 		if n, err := strconv.Atoi(l); err == nil && n > 0 {
@@ -2441,12 +2521,96 @@ func (s *server) listActionsHandler(c *gin.Context) {
 // actionSummaryHandler 返回项目用户操作摘要统计 (L-07)。
 func (s *server) actionSummaryHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户（防越权读取他人操作摘要）(M-安全)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	sum, err := s.d.Store.ActionSummary(pid)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, sum)
+}
+
+// actionTimelineHandler 返回项目操作历史按时间升序排列（最早在前），最多 200 条 (Task 4.1 Step 2)。
+// 用于操作时间线 UI 展示。只读端点不续期会话锁。
+func (s *server) actionTimelineHandler(c *gin.Context) {
+	pid := pathID(c)
+	// 校验项目归属当前用户（防越权操作他人项目）(M-安全)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	list, err := s.d.Store.ListActionTimeline(pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"actions": list})
+}
+
+// actionReportHandler 返回项目操作历史的聚合报告 (Task 4.1 Step 3)：
+//   - adoption: AI 建议采纳统计 (total/accepted/rejected/pending)
+//   - action_distribution: 按 action_type 分组的操作计数
+//   - edit_duration_sec: 首个 user_action.created_at 到末个的总编辑时长（秒）
+//   - total_actions: 操作总数
+//
+// 只读端点不续期会话锁。
+func (s *server) actionReportHandler(c *gin.Context) {
+	pid := pathID(c)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	total, accepted, rejected, pending, err := s.d.Store.GetAdoptionRate(pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	// 复用 ActionSummary 拉取 by_type 分布与总数，避免重复实现聚合 SQL
+	sum, err := s.d.Store.ActionSummary(pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	// 计算编辑时长：首个到末个 user_action 的 created_at 差（秒）
+	// 用 MIN/MAX 聚合查询替代 ListActionTimeline 全量拉取，避免加载 before_state/after_state 大 JSON (L-3 性能优化)
+	var editDurSec float64
+	firstStr, lastStr, err := s.d.Store.ActionTimeRange(pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if firstStr != "" && lastStr != "" && firstStr != lastStr {
+		// MIN/MAX 聚合返回 SQLite 原生格式，需用 parseActionTime 兼容解析 (L-3)
+		first, err1 := parseActionTime(firstStr)
+		last, err2 := parseActionTime(lastStr)
+		if err1 == nil && err2 == nil {
+			editDurSec = last.Sub(first).Seconds()
+			if editDurSec < 0 {
+				editDurSec = 0
+			}
+		}
+	}
+	// 采纳率：accepted/total，total=0 时为 0（与 getAdoptionRateHandler 计算一致）(H2)
+	rate := 0.0
+	if total > 0 {
+		rate = float64(accepted) / float64(total)
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"adoption": gin.H{
+			"total":    total,
+			"accepted": accepted,
+			"rejected": rejected,
+			"pending":  pending,
+			"rate":     rate,
+		},
+		"action_distribution": sum.ByType,
+		"edit_duration_sec":   editDurSec,
+		"total_actions":       sum.Total,
+	})
 }
 
 // ---- AI 学习剪辑策略 handlers (L-05) ----
@@ -2829,6 +2993,11 @@ func (s *server) deleteKeyframeHandler(c *gin.Context) {
 func (s *server) generateAIPlanHandler(c *gin.Context) {
 	pid := pathID(c)
 	s.refreshSessionLock(c, pid)
+	// 校验项目归属当前用户（防越权消耗 LLM 配额）(M-安全)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	if s.d.LLMClient == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "AI service not configured"})
 		return
@@ -2882,6 +3051,11 @@ func (s *server) generateAIPlanHandler(c *gin.Context) {
 func (s *server) applyAIPlanHandler(c *gin.Context) {
 	pid := pathID(c)
 	s.refreshSessionLock(c, pid)
+	// 校验项目归属当前用户（防越权重写 clips，apply 会调用 PushHistoryAndReplaceTx）(M-安全)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	planID := pathIDFromParam(c, "pid")
 	plan, err := s.d.Store.GetAIPlan(planID)
 	if err != nil {
@@ -3046,6 +3220,11 @@ func applyTransformField(tc *timeline.TClip, name string, val float64) bool {
 func (s *server) rejectAIPlanHandler(c *gin.Context) {
 	pid := pathID(c)
 	s.refreshSessionLock(c, pid)
+	// 校验项目归属当前用户（防越权修改 AI 计划状态）(M-安全)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	planID := pathIDFromParam(c, "pid")
 	plan, err := s.d.Store.GetAIPlan(planID)
 	if err != nil {
@@ -3067,6 +3246,11 @@ func (s *server) rejectAIPlanHandler(c *gin.Context) {
 // listAIPlansHandler 返回项目的所有 AI 计划，按 id 倒序 (L-06)。
 func (s *server) listAIPlansHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户（防越权读取 AI 计划）(M-安全)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	plans, err := s.d.Store.ListAIPlans(pid)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})

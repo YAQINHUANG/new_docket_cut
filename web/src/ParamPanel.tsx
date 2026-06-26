@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { Transform } from "./transform";
 import type { Keyframe, AIPlanItem } from "./api";
 import { hasKeyframeAt } from "./keyframeMath";
@@ -42,8 +43,10 @@ interface ParamPanelProps {
 }
 
 const btnStyle: React.CSSProperties = {
-  padding: "4px 10px",
-  fontSize: 12,
+  // 触摸命中区 ≥ 44pt：padding 10px 16px + fontSize 14 + minHeight 44
+  padding: "10px 16px",
+  fontSize: 14,
+  minHeight: 44,
   cursor: "pointer",
   borderRadius: 4,
   border: "1px solid #555",
@@ -69,8 +72,10 @@ const labelStyle: React.CSSProperties = {
 
 // 关键帧开关按钮默认样式
 const kfBtnStyle: React.CSSProperties = {
-  padding: "2px 4px",
-  fontSize: 11,
+  // 触摸命中区 ≥ 44pt：padding 8px 10px + fontSize 13 + minHeight 44
+  padding: "8px 10px",
+  fontSize: 13,
+  minHeight: 44,
   cursor: "pointer",
   borderRadius: 3,
   border: "1px solid #555",
@@ -87,7 +92,7 @@ const kfBtnActiveStyle: React.CSSProperties = {
   color: "#fff",
 };
 
-export function ParamPanel({
+export const ParamPanel = memo(function ParamPanel({
   transform,
   onChange,
   onFitModeChange,
@@ -252,7 +257,7 @@ export function ParamPanel({
       </div>
 
       {/* Row 2: Transform inputs */}
-      <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
         <label style={labelStyle}>
           X
           <input
@@ -517,4 +522,4 @@ export function ParamPanel({
       })()}
     </div>
   );
-}
+});

@@ -211,7 +211,7 @@ func Open(path string) (*Store, error) {
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		FOREIGN KEY (clip_id) REFERENCES clips(id) ON DELETE CASCADE
 	)`)
-	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_keyframes_clip ON keyframes(clip_id)`)
+	// idx_keyframes_clip(clip_id) 已删除：被 idx_keyframes_clip_time(clip_id, time_sec) 覆盖（复合索引可服务前缀查询）(P-5)
 	// 用户操作日志表 (L-07)，记录用户编辑操作，为后续 AI 学习剪辑策略提供数据基础
 	st.db.Exec(`CREATE TABLE IF NOT EXISTS user_actions(
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -221,12 +221,19 @@ func Open(path string) (*Store, error) {
 		params_json TEXT DEFAULT '',
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	)`)
-	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_user_actions_project ON user_actions(project_id)`)
+	// idx_user_actions_project(project_id) 已删除：是 idx_user_actions_project_type(project_id, action_type)
+	// 和 idx_user_actions_project_created(project_id, created_at, id) 的纯左前缀，无查询收益反而增加写放大 (M-性能)
+	st.db.Exec(`DROP INDEX IF EXISTS idx_user_actions_project`)
 	// 复合索引加速按 project_id + action_type 过滤的查询（如 ListActionsByTypes）(H-2)
 	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_user_actions_project_type ON user_actions(project_id, action_type)`)
+	// 复合索引加速 ListActionTimeline 的 WHERE project_id=? ORDER BY created_at ASC, id ASC 查询 (L-2)
+	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_user_actions_project_created ON user_actions(project_id, created_at, id)`)
 	// user_actions 扩展字段 (L-05)：session_id 关联会话，suggested_by_ai 标记操作源自 AI 建议采纳
 	st.ensureColumnUserActions("session_id", "TEXT")
 	st.ensureColumnUserActions("suggested_by_ai", "INTEGER NOT NULL DEFAULT 0")
+	// before_state/after_state 存储结构操作前后的 clips JSON 快照 (Task 4.1 Step 1)
+	st.ensureColumnUserActions("before_state", "TEXT")
+	st.ensureColumnUserActions("after_state", "TEXT")
 	// AI 建议表 (L-05)，存储个性化建议记录，追踪采纳率
 	st.db.Exec(`CREATE TABLE IF NOT EXISTS ai_suggestions(
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -282,6 +289,13 @@ func Open(path string) (*Store, error) {
 		st.ensureColumn("clips", c[0], c[1])
 	}
 	st.ensureColumn("projects", "aspect_ratio", "TEXT NOT NULL DEFAULT '16:9'")
+	// 性能索引补全 (Task 4.2 Step 1)：覆盖高频查询路径
+	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_clips_project_sortorder ON clips(project_id, sort_order)`)
+	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_sources_project_hash ON sources(project_id, quick_hash)`)
+	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_exports_project ON exports(project_id)`)
+	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_markers_project_pos ON markers(project_id, position_sec)`)
+	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_snaps_project_stack_seq ON snaps(project_id, stack, seq)`)
+	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_keyframes_clip_time ON keyframes(clip_id, time_sec)`)
 	return st, nil
 }
 
@@ -1339,23 +1353,30 @@ type UserAction struct {
 	CreatedAt     string `json:"created_at"`
 	SessionID     string `json:"session_id"`      // 会话 ID，关联 AI 建议采纳 (L-05)
 	SuggestedByAI bool   `json:"suggested_by_ai"` // 操作是否源自 AI 建议采纳 (L-05)
+	// before_state/after_state 存储结构操作前后的 clips JSON 快照 (Task 4.1 Step 1)。
+	// 仅 split/delete/merge/move/duplicate/batch_delete/freeze/reverse 等结构操作写入；
+	// transform/speed/volume 等高频参数调整传空串避免数据库膨胀。
+	BeforeState string `json:"before_state"`
+	AfterState  string `json:"after_state"`
 }
 
-// LogAction 记录一条用户编辑操作 (L-07/L-05)。
+// LogAction 记录一条用户编辑操作 (L-07/L-05/Task 4.1 Step 1)。
 // sessionID 用于关联 AI 建议采纳；suggestedByAI 标记操作是否源自 AI 建议采纳。
-func (s *Store) LogAction(projectID int64, actionType string, clipID int64, paramsJSON string, sessionID string, suggestedByAI bool) error {
-	_, err := s.db.Exec("INSERT INTO user_actions(project_id,action_type,clip_id,params_json,session_id,suggested_by_ai) VALUES(?,?,?,?,?,?)",
-		projectID, actionType, clipID, paramsJSON, sessionID, suggestedByAI)
+// beforeState/afterState 是结构操作前后的 clips JSON 快照；参数调整操作传空串。
+func (s *Store) LogAction(projectID int64, actionType string, clipID int64, paramsJSON string, sessionID string, suggestedByAI bool, beforeState, afterState string) error {
+	_, err := s.db.Exec("INSERT INTO user_actions(project_id,action_type,clip_id,params_json,session_id,suggested_by_ai,before_state,after_state) VALUES(?,?,?,?,?,?,?,?)",
+		projectID, actionType, clipID, paramsJSON, sessionID, suggestedByAI, beforeState, afterState)
 	return err
 }
 
 // ListActions 返回项目最近的用户操作历史，按时间倒序，最多 limit 条 (L-07)。
 // limit<=0 时取默认 100。
+// COALESCE 兼容历史记录中 ALTER TABLE 新增列的 NULL 值 (M-1 兼容性)。
 func (s *Store) ListActions(projectID int64, limit int) ([]UserAction, error) {
 	if limit <= 0 {
 		limit = 100
 	}
-	rows, err := s.db.Query("SELECT id,project_id,action_type,clip_id,params_json,created_at,session_id,suggested_by_ai FROM user_actions WHERE project_id=? ORDER BY id DESC LIMIT ?", projectID, limit)
+	rows, err := s.db.Query("SELECT id,project_id,action_type,clip_id,params_json,created_at,COALESCE(session_id,''),suggested_by_ai,COALESCE(before_state,''),COALESCE(after_state,'') FROM user_actions WHERE project_id=? ORDER BY id DESC LIMIT ?", projectID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1363,7 +1384,28 @@ func (s *Store) ListActions(projectID int64, limit int) ([]UserAction, error) {
 	var out []UserAction
 	for rows.Next() {
 		var a UserAction
-		if err := rows.Scan(&a.ID, &a.ProjectID, &a.ActionType, &a.ClipID, &a.ParamsJSON, &a.CreatedAt, &a.SessionID, &a.SuggestedByAI); err != nil {
+		if err := rows.Scan(&a.ID, &a.ProjectID, &a.ActionType, &a.ClipID, &a.ParamsJSON, &a.CreatedAt, &a.SessionID, &a.SuggestedByAI, &a.BeforeState, &a.AfterState); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// ListActionTimeline 返回项目操作历史按时间升序排列（最早在前），最多 limit 条 (Task 4.1 Step 2)。
+// limit<=0 时取默认 200。用于操作时间线 UI 展示。
+// COALESCE 兼容历史记录中 ALTER TABLE 新增列的 NULL 值 (M-1 兼容性)。
+func (s *Store) ListActionTimeline(projectID int64) ([]UserAction, error) {
+	const limit = 200
+	rows, err := s.db.Query("SELECT id,project_id,action_type,clip_id,params_json,created_at,COALESCE(session_id,''),suggested_by_ai,COALESCE(before_state,''),COALESCE(after_state,'') FROM user_actions WHERE project_id=? ORDER BY created_at ASC, id ASC LIMIT ?", projectID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UserAction
+	for rows.Next() {
+		var a UserAction
+		if err := rows.Scan(&a.ID, &a.ProjectID, &a.ActionType, &a.ClipID, &a.ParamsJSON, &a.CreatedAt, &a.SessionID, &a.SuggestedByAI, &a.BeforeState, &a.AfterState); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -1374,6 +1416,7 @@ func (s *Store) ListActions(projectID int64, limit int) ([]UserAction, error) {
 // ListActionsByTypes 返回项目指定 action_type 集合的操作历史，按时间倒序，最多 limit 条 (H-2)。
 // 用 WHERE action_type IN (...) 在 SQL 层过滤，避免拉取全部再在 Go 层筛选；命中 idx_user_actions_project_type 索引。
 // types 为空时返回空切片。
+// COALESCE 兼容历史记录中 ALTER TABLE 新增列的 NULL 值 (M-1 兼容性)。
 func (s *Store) ListActionsByTypes(projectID int64, types []string, limit int) ([]UserAction, error) {
 	if len(types) == 0 {
 		return nil, nil
@@ -1390,7 +1433,7 @@ func (s *Store) ListActionsByTypes(projectID int64, types []string, limit int) (
 		args = append(args, t)
 	}
 	args = append(args, limit)
-	q := "SELECT id,project_id,action_type,clip_id,params_json,created_at,session_id,suggested_by_ai FROM user_actions WHERE project_id=? AND action_type IN (" + strings.Join(placeholders, ",") + ") ORDER BY id DESC LIMIT ?"
+	q := "SELECT id,project_id,action_type,clip_id,params_json,created_at,COALESCE(session_id,''),suggested_by_ai,COALESCE(before_state,''),COALESCE(after_state,'') FROM user_actions WHERE project_id=? AND action_type IN (" + strings.Join(placeholders, ",") + ") ORDER BY id DESC LIMIT ?"
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
@@ -1399,7 +1442,7 @@ func (s *Store) ListActionsByTypes(projectID int64, types []string, limit int) (
 	var out []UserAction
 	for rows.Next() {
 		var a UserAction
-		if err := rows.Scan(&a.ID, &a.ProjectID, &a.ActionType, &a.ClipID, &a.ParamsJSON, &a.CreatedAt, &a.SessionID, &a.SuggestedByAI); err != nil {
+		if err := rows.Scan(&a.ID, &a.ProjectID, &a.ActionType, &a.ClipID, &a.ParamsJSON, &a.CreatedAt, &a.SessionID, &a.SuggestedByAI, &a.BeforeState, &a.AfterState); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -1616,6 +1659,18 @@ func (s *Store) GetAdoptionRate(projectID int64) (total, accepted, rejected, pen
 		COALESCE(SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END), 0)
 		FROM ai_suggestions WHERE project_id=?`, projectID).Scan(&total, &accepted, &rejected, &pending)
 	return total, accepted, rejected, pending, err
+}
+
+// ActionTimeRange 返回项目 user_actions 的首末 created_at 时间戳字符串，
+// 用于计算编辑时长，避免拉取完整记录（含 before_state/after_state 大 JSON 字段）(L-3 性能优化)。
+// 用 MIN/MAX 聚合查询，命中 idx_user_actions_project_created 索引。
+// 注意：聚合函数返回的字符串格式可能是 SQLite 原生格式 "2006-01-02 15:04:05" 或
+// modernc 驱动转换的 RFC3339 格式，调用方需用 parseActionTime 兼容解析。
+// 无记录时 first/last 返回空串。
+func (s *Store) ActionTimeRange(projectID int64) (first, last string, err error) {
+	err = s.db.QueryRow(`SELECT COALESCE(MIN(created_at),''), COALESCE(MAX(created_at),'')
+		FROM user_actions WHERE project_id=?`, projectID).Scan(&first, &last)
+	return first, last, err
 }
 
 // ---- AI 策略权重 (L-05) ----

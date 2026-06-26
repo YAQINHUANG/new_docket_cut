@@ -1,4 +1,4 @@
-import { render, fireEvent, screen, waitFor } from "@testing-library/react";
+import { render, fireEvent, screen, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ExportPage } from "./ExportPage";
 import * as api from "./api";
@@ -18,6 +18,11 @@ vi.mock("./api", async (orig) => {
         { id: 1, project_id: 5, action_type: "split", clip_id: 3, params_json: "{}", created_at: "2026-06-25T10:00:00Z" },
       ],
     })),
+    // 阶段4：ActionSummaryPanel 新增依赖需 mock，避免 jsdom 无 fetch 报错
+    getAdoptionRate: vi.fn(() => Promise.resolve({ total: 0, accepted: 0, rejected: 0, pending: 0, rate: 0 })),
+    getActionTimeline: vi.fn(() => Promise.resolve([])),
+    // 阶段4：导出报告
+    getActionReport: vi.fn(() => Promise.resolve(null)),
   };
 });
 
@@ -102,5 +107,127 @@ describe("ExportPage", () => {
     // 再次点击隐藏面板
     fireEvent.click(btn);
     expect(screen.queryByText(/总操作数/)).toBeNull();
+  });
+});
+
+describe("ExportPage 导出报告 (阶段4)", () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+
+  it("导出完成后显示采纳率/操作分布/编辑时长", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "done", file: "/files/export/1.mp4" });
+      (api.getActionReport as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+        adoption: { total: 10, accepted: 4, rejected: 3, pending: 3, rate: 0.4 },
+        action_distribution: { split: 3, delete: 2, speed: 5 },
+        edit_duration_sec: 600,
+        total_actions: 10,
+      });
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      // 推进轮询间隔(1500ms)触发 exportStatus 调用
+      await act(async () => {
+        vi.advanceTimersByTime(1500);
+      });
+      // 等待报告区块加载完成
+      await waitFor(() => expect(screen.getByText(/导出报告/)).toBeTruthy());
+      // 采纳率：40%
+      expect(screen.getByText(/40%/)).toBeTruthy();
+      // 操作分布：分割/删除/调速
+      expect(screen.getByText(/分割/)).toBeTruthy();
+      expect(screen.getByText(/删除/)).toBeTruthy();
+      expect(screen.getByText(/调速/)).toBeTruthy();
+      // 编辑时长：600 秒 = 10:00
+      expect(screen.getByText(/10:00/)).toBeTruthy();
+      // 总操作数
+      expect(screen.getByText(/总操作数/)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("getActionReport 失败时不崩溃（静默处理，不显示报告区块）", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "done", file: "/files/export/1.mp4" });
+      (api.getActionReport as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("boom"));
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(1500);
+      });
+      // 导出完成显示视频
+      await waitFor(() => expect(screen.getByRole("button", { name: /开始导出/ })).toBeTruthy());
+      // 报告加载失败不显示"导出报告"标题
+      expect(screen.queryByText(/导出报告/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // 阶段4 切片30 循环B 第三轮 UX P1：操作分布 span title 显示百分比
+  it("操作分布 span 有 title 属性显示次数与占比", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "done", file: "/files/export/1.mp4" });
+      (api.getActionReport as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+        adoption: { total: 10, accepted: 4, rejected: 3, pending: 3, rate: 0.4 },
+        action_distribution: { split: 3, delete: 2, speed: 5 },
+        edit_duration_sec: 600,
+        total_actions: 10,
+      });
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(1500);
+      });
+      await waitFor(() => expect(screen.getByText(/导出报告/)).toBeTruthy());
+      // 每个操作分布 span 应有 title 显示「次数（百分比%）」
+      // total_actions=10：split 3/10=30%，delete 2/10=20%，speed 5/10=50%
+      const splitSpan = screen.getByText(/分割/);
+      expect(splitSpan.getAttribute("title")).toBe("3 次（30%）");
+      const deleteSpan = screen.getByText(/删除/);
+      expect(deleteSpan.getAttribute("title")).toBe("2 次（20%）");
+      const speedSpan = screen.getByText(/调速/);
+      expect(speedSpan.getAttribute("title")).toBe("5 次（50%）");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // 切片30 循环B 第五轮：total=0 时 pct 除零防御
+  it("total_actions=0 时操作分布 span 显示 0% (除零防御)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "done", file: "/files/export/1.mp4" });
+      (api.getActionReport as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+        adoption: { total: 0, accepted: 0, rejected: 0, pending: 0, rate: 0 },
+        // action_distribution 仍有条目但 total_actions=0 → 触发除零路径
+        action_distribution: { split: 0, delete: 0 },
+        edit_duration_sec: 0,
+        total_actions: 0,
+      });
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(1500);
+      });
+      await waitFor(() => expect(screen.getByText(/导出报告/)).toBeTruthy());
+      // total=0 → pct=0（不产生 NaN），每个 span 的 title 应显示「0 次（0%）」
+      const splitSpan = screen.getByText(/分割/);
+      expect(splitSpan.getAttribute("title")).toBe("0 次（0%）");
+      const deleteSpan = screen.getByText(/删除/);
+      expect(deleteSpan.getAttribute("title")).toBe("0 次（0%）");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

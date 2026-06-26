@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, memo } from "react";
 import type { Clip, Source, Keyframe } from "./api";
 import type { Transform } from "./transform";
 import { previewTransform, applyPan, applyScale, colorFilter } from "./transform";
@@ -7,7 +7,7 @@ import { interpolateKeyframes } from "./keyframeMath";
 
 const GEAR_STEPS = [1, 5, 10, 30, 60];
 
-export function PreviewPlayer({
+export const PreviewPlayer = memo(function PreviewPlayer({
   clips,
   sources,
   currentSec,
@@ -55,6 +55,10 @@ export function PreviewPlayer({
   const secRef = useRef(currentSec);
   const onSeekSecRef = useRef(onSeekSec);
   const onPlayingChangeRef = useRef(onPlayingChange);
+  // rAF seek 节流：合并快速连续 srcSec 变化（拖动时间线），仅最后一次值写入 video.currentTime。
+  // pendingSeekRafRef == null 表示无待执行 rAF；pendingSeekValueRef 总是保存最新目标值。
+  const pendingSeekRafRef = useRef<number | null>(null);
+  const pendingSeekValueRef = useRef<number>(0);
   secRef.current = currentSec;
   onSeekSecRef.current = onSeekSec;
   onPlayingChangeRef.current = onPlayingChange;
@@ -64,6 +68,8 @@ export function PreviewPlayer({
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+    // 特性检测：旧 WebView 不支持 ResizeObserver 会崩 (L-1 兼容性，与 Timeline 一致)
+    if (typeof ResizeObserver === "undefined") return;
     const update = () => {
       setContainerW(el.offsetWidth);
       setContainerH(el.offsetHeight);
@@ -112,20 +118,47 @@ export function PreviewPlayer({
   const effContrast = interpContrast ?? contrast;
   const effSaturation = interpSaturation ?? saturation;
 
-  // 拖动定位时（未播放）把代理视频 seek 到中线所在帧，让预览实时显示当前画面
+  // 拖动定位时（未播放）把代理视频 seek 到中线所在帧，让预览实时显示当前画面。
+  // rAF 节流：快速连续 srcSec 变化（如拖动时间线）合并为单次 rAF 回调，仅最后一次值生效，
+  // 避免每次 srcSec 变化都立即触发视频 seek（开销大、可能造成卡顿）。
   useEffect(() => {
     const v = videoRef.current;
     const bg = bgVideoRef.current;
-    if (!v || !clip || playing) return;
+    if (!v || !clip || playing) {
+      // 暂停→播放切换时取消待执行 rAF，避免回调把视频 seek 回旧位置导致画面回跳(M1)
+      if (playing && pendingSeekRafRef.current != null) {
+        cancelAnimationFrame(pendingSeekRafRef.current);
+        pendingSeekRafRef.current = null;
+      }
+      return;
+    }
     const t = srcSec;
-    if (Number.isFinite(t) && Math.abs(v.currentTime - t) > 0.04) {
-      try { v.currentTime = t; } catch { /* jsdom/no-op */ }
-    }
-    // 模糊背景层同步 seek
-    if (bg && Number.isFinite(t) && Math.abs(bg.currentTime - t) > 0.04) {
-      try { bg.currentTime = t; } catch { /* no-op */ }
-    }
+    if (!Number.isFinite(t)) return;
+    // 总是更新最新目标值；若已有 rAF pending 则跳过调度（节流核心）
+    pendingSeekValueRef.current = t;
+    if (pendingSeekRafRef.current != null) return;
+    pendingSeekRafRef.current = requestAnimationFrame(() => {
+      pendingSeekRafRef.current = null;
+      const latest = pendingSeekValueRef.current;
+      if (Math.abs(v.currentTime - latest) > 0.04) {
+        try { v.currentTime = latest; } catch { /* jsdom/no-op */ }
+      }
+      // 模糊背景层同步 seek
+      if (bg && Math.abs(bg.currentTime - latest) > 0.04) {
+        try { bg.currentTime = latest; } catch { /* no-op */ }
+      }
+    });
   }, [srcSec, clip?.id, playing]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 组件卸载时取消待执行的 rAF，防止泄漏
+  useEffect(() => {
+    return () => {
+      if (pendingSeekRafRef.current != null) {
+        cancelAnimationFrame(pendingSeekRafRef.current);
+        pendingSeekRafRef.current = null;
+      }
+    };
+  }, []);
 
   // 跨片段/换源时：把视频 seek 到该片段在源内的帧并续播。
   // 修复排序后播放到换源片段画面冻住（bug2）：换 src 后浏览器会暂停，需重新 seek + play。
@@ -391,4 +424,4 @@ export function PreviewPlayer({
       </div>
     </div>
   );
-}
+});

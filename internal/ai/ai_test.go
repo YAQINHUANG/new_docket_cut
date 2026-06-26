@@ -51,9 +51,9 @@ func TestAnalyzeActionPatterns(t *testing.T) {
 	}
 
 	// 记录几条 transform 操作（含 rotation/scale/tx 字段）
-	st.LogAction(p.ID, "transform", 1, `{"rotation":90}`, "", false)
-	st.LogAction(p.ID, "transform", 2, `{"scale":1.5,"tx":10}`, "", false)
-	st.LogAction(p.ID, "transform", 3, `{"rotation":180,"scale":2.0}`, "", false)
+	st.LogAction(p.ID, "transform", 1, `{"rotation":90}`, "", false, "", "")
+	st.LogAction(p.ID, "transform", 2, `{"scale":1.5,"tx":10}`, "", false, "", "")
+	st.LogAction(p.ID, "transform", 3, `{"rotation":180,"scale":2.0}`, "", false, "", "")
 
 	ps, retClips, err := AnalyzeActionPatterns(p.ID, st)
 	if err != nil {
@@ -310,7 +310,7 @@ func TestAnalyzeActionPatternsCached(t *testing.T) {
 	InvalidatePatternCache(p.ID)
 	src, _ := st.CreateSource(p.ID, "/m/1.mp4")
 	st.AppendClipWithFPS(p.ID, src.ID, 0, 300, 30) // 10s @30fps
-	st.LogAction(p.ID, "transform", 1, `{"rotation":90}`, "", false)
+	st.LogAction(p.ID, "transform", 1, `{"rotation":90}`, "", false, "", "")
 
 	ps1, clips1, err := AnalyzeActionPatterns(p.ID, st)
 	if err != nil {
@@ -328,7 +328,7 @@ func TestAnalyzeActionPatternsCached(t *testing.T) {
 		t.Fatalf("cached clips len mismatch: %d vs %d", len(clips1), len(clips2))
 	}
 	// 缓存生效后新增 transform 不应反映在缓存结果中
-	st.LogAction(p.ID, "transform", 2, `{"scale":1.5}`, "", false)
+	st.LogAction(p.ID, "transform", 2, `{"scale":1.5}`, "", false, "", "")
 	ps3, _, _ := AnalyzeActionPatterns(p.ID, st)
 	if ps3.TransformDist["scale"] != 0 {
 		t.Fatalf("cache should not reflect new action, but got scale=%d", ps3.TransformDist["scale"])
@@ -343,14 +343,14 @@ func TestInvalidatePatternCache(t *testing.T) {
 	InvalidatePatternCache(p.ID)
 	src, _ := st.CreateSource(p.ID, "/m/1.mp4")
 	st.AppendClipWithFPS(p.ID, src.ID, 0, 300, 30)
-	st.LogAction(p.ID, "transform", 1, `{"rotation":90}`, "", false)
+	st.LogAction(p.ID, "transform", 1, `{"rotation":90}`, "", false, "", "")
 
 	ps1, _, _ := AnalyzeActionPatterns(p.ID, st)
 	if ps1.TransformDist["rotation"] != 1 {
 		t.Fatalf("first analyze rotation want 1, got %d", ps1.TransformDist["rotation"])
 	}
 	// 新增数据但未失效缓存：仍返回旧值
-	st.LogAction(p.ID, "transform", 2, `{"rotation":180}`, "", false)
+	st.LogAction(p.ID, "transform", 2, `{"rotation":180}`, "", false, "", "")
 	ps2, _, _ := AnalyzeActionPatterns(p.ID, st)
 	if ps2.TransformDist["rotation"] != 1 {
 		t.Fatalf("cache should return old value 1, got %d", ps2.TransformDist["rotation"])

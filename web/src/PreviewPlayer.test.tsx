@@ -259,4 +259,107 @@ describe("PreviewPlayer", () => {
       vi.useRealTimers();
     }
   });
+
+  // ---- 阶段 4：seek rAF 节流（性能优化） ----
+  it("快速连续 seek 通过 rAF 节流合并（仅最后一次值写入 video.currentTime）", () => {
+    // 拦截 rAF：捕获回调但不自动调用，需手动 flush
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    const cancelSpy = vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation(() => {});
+
+    // 拦截 video.currentTime setter（追踪实际写入次数与值）
+    const setterCalls: number[] = [];
+    let internalTime = 0;
+    const desc = Object.getOwnPropertyDescriptor(HTMLVideoElement.prototype, "currentTime");
+    Object.defineProperty(HTMLVideoElement.prototype, "currentTime", {
+      get: () => internalTime,
+      set: (v: number) => { setterCalls.push(v); internalTime = v; },
+      configurable: true,
+    });
+
+    try {
+      const { rerender } = render(<PreviewPlayer {...baseProps} currentSec={0} />);
+      // 初始渲染应调度 1 次 rAF
+      expect(rafCallbacks.length).toBe(1);
+      // rAF 触发前 currentTime 未被写入
+      expect(setterCalls.length).toBe(0);
+      // 触发初始 rAF（srcSec=0 与 v.currentTime=0 相差 < 0.04，不写入）
+      act(() => {
+        rafCallbacks.splice(0).forEach(cb => cb(performance.now()));
+      });
+      expect(setterCalls.length).toBe(0);
+
+      // 快速连续改变 currentSec 5 次（clip1 源帧 0..3s，currentSec 直接映射 srcSec）
+      rerender(<PreviewPlayer {...baseProps} currentSec={0.5} />);
+      rerender(<PreviewPlayer {...baseProps} currentSec={1.0} />);
+      rerender(<PreviewPlayer {...baseProps} currentSec={1.5} />);
+      rerender(<PreviewPlayer {...baseProps} currentSec={2.0} />);
+      rerender(<PreviewPlayer {...baseProps} currentSec={2.5} />);
+
+      // rAF 触发前 currentTime 仍未被写入（节流后延后到 rAF 回调）
+      expect(setterCalls.length).toBe(0);
+      // rAF 仅被调度 1 次（首次 srcSec 变化时调度，后续因已有 pending 而跳过）
+      expect(rafCallbacks.length).toBe(1);
+
+      // 触发 rAF 回调（使用最新 pendingSeekValue = 2.5）
+      act(() => {
+        rafCallbacks.splice(0).forEach(cb => cb(performance.now()));
+      });
+
+      // 节流后 currentTime 仅被写入 1 次（最新值 2.5）
+      expect(setterCalls.length).toBe(1);
+      expect(setterCalls[0]).toBeCloseTo(2.5, 5);
+    } finally {
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
+      if (desc) {
+        Object.defineProperty(HTMLVideoElement.prototype, "currentTime", desc);
+      }
+    }
+  });
+
+  // ---- 阶段 4 切片 30 循环 B 第三轮审核：ResizeObserver 特性检测 ----
+  it("ResizeObserver 不支持时不抛错且仍渲染(兼容性 L-1)", () => {
+    const orig = (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+    // 模拟旧 WebView 无 ResizeObserver
+    // @ts-expect-error 测试故意赋 undefined
+    globalThis.ResizeObserver = undefined;
+    try {
+      const { container } = render(<PreviewPlayer {...baseProps} />);
+      // 当前 currentSec=0 落在 clip1(source 10)，video 应正常渲染
+      const video = container.querySelector("video");
+      expect(video).toBeTruthy();
+      expect(video?.getAttribute("src")).toBe("/files/proxy/10.mp4");
+    } finally {
+      // 恢复 polyfill，避免污染后续测试
+      if (orig !== undefined) {
+        globalThis.ResizeObserver = orig as typeof globalThis.ResizeObserver;
+      }
+    }
+  });
+
+  // ---- 切片 30 循环 B 第五轮：seek rAF 卸载时取消防泄漏 ----
+  it("组件卸载时取消 pending rAF 防泄漏", () => {
+    // 拦截 rAF/cancelAnimationFrame：rAF 仅记录不自动调用，保持 pending 状态
+    const rafSpy = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation(() => 1);
+    const cancelSpy = vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation(() => {});
+
+    try {
+      // currentSec=0.5 落在 clip1(0..3s)，srcSec=0.5 与 v.currentTime=0 相差 > 0.04 → 调度 rAF
+      const { unmount } = render(<PreviewPlayer {...baseProps} currentSec={0.5} />);
+      // useEffect 已调度 rAF
+      expect(rafSpy).toHaveBeenCalled();
+      // unmount 前 cancelAnimationFrame 不应被调用（无 pending cancel）
+      expect(cancelSpy).not.toHaveBeenCalled();
+      // unmount 触发 cleanup useEffect：cancelAnimationFrame 取消 pending rAF
+      unmount();
+      expect(cancelSpy).toHaveBeenCalled();
+    } finally {
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
+    }
+  });
 });

@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, memo } from "react";
 import { listSources, connectProgress } from "./api";
 import type { Source } from "./api";
 import { fmtDuration, fmtBitrate, fileFormat } from "./mediaFmt";
 
-export function SourceLibrary({ projectId, onAdd }: { projectId: number; onAdd: (sourceId: number) => void }) {
+export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd }: { projectId: number; onAdd: (sourceId: number) => void }) {
   const [sources, setSources] = useState<Source[]>([]);
   const [filterCodec, setFilterCodec] = useState("");
   const [previewId, setPreviewId] = useState<number | null>(null);
@@ -73,4 +73,4 @@ export function SourceLibrary({ projectId, onAdd }: { projectId: number; onAdd: 
       )}
     </>
   );
-}
+});

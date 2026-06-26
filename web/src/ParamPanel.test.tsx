@@ -1,6 +1,7 @@
 import { render, fireEvent, screen } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import { ParamPanel } from "./ParamPanel";
+import type { AIPlanItem } from "./api";
 
 describe("ParamPanel", () => {
   const baseTransform = { tx: 0, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false };
@@ -290,5 +291,58 @@ describe("ParamPanel", () => {
     render(<ParamPanel {...baseProps} hasClip={false} />);
     expect((screen.getByLabelText("淡入(秒)") as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByLabelText("淡出(秒)") as HTMLInputElement).disabled).toBe(true);
+  });
+
+  // 阶段4 切片30 循环B 第三轮 UX P1：AI 建议 接受/拒绝 按钮触摸命中区 ≥ 44pt
+  it("AI 建议 接受/拒绝 按钮 padding/minHeight 满足 44pt 触摸命中区", () => {
+    const planItems: AIPlanItem[] = [
+      { action: "split", clip_index: 0, at_sec: 1.5 },
+    ];
+    render(
+      <ParamPanel
+        {...baseProps}
+        planItems={planItems}
+        currentClipIndex={0}
+        onApplyPlanItem={vi.fn()}
+        onRejectPlanItem={vi.fn()}
+      />,
+    );
+    const applyBtn = screen.getByRole("button", { name: /Apply plan 0/ }) as HTMLButtonElement;
+    const rejectBtn = screen.getByRole("button", { name: /Reject plan 0/ }) as HTMLButtonElement;
+    // minHeight 44px 保证命中区高度
+    expect(applyBtn.style.minHeight).toBe("44px");
+    expect(rejectBtn.style.minHeight).toBe("44px");
+    // padding 10px 16px 保证水平+垂直内边距
+    expect(applyBtn.style.padding).toBe("10px 16px");
+    expect(rejectBtn.style.padding).toBe("10px 16px");
+    // fontSize 14 保证可读性
+    expect(applyBtn.style.fontSize).toBe("14px");
+    expect(rejectBtn.style.fontSize).toBe("14px");
+  });
+
+  // 切片30 循环B 第五轮：所有 btnStyle 按钮命中区 ≥ 44pt
+  it("所有 btnStyle 按钮均满足 minHeight=44px 触摸命中区", () => {
+    // 带 planItems 触发 AI 建议区块渲染，覆盖所有 btnStyle 按钮
+    const planItems: AIPlanItem[] = [
+      { action: "split", clip_index: 0, at_sec: 1.5 },
+    ];
+    const { container } = render(
+      <ParamPanel
+        {...baseProps}
+        planItems={planItems}
+        currentClipIndex={0}
+        onApplyPlanItem={vi.fn()}
+        onRejectPlanItem={vi.fn()}
+      />,
+    );
+    // 遍历所有 button 元素，验证 minHeight=44px
+    // btnStyle(↻90°/水平镜像/垂直翻转/Contain/Cover/Custom/Blur/重置/复制属性/替换素材/Reverse/Mute/AI 接受/AI 拒绝)
+    // 与 kfBtnStyle(◇ 关键帧按钮) 均设置 minHeight=44
+    const buttons = container.querySelectorAll("button");
+    expect(buttons.length).toBeGreaterThan(0);
+    buttons.forEach((btn) => {
+      const style = (btn as HTMLButtonElement).style;
+      expect(style.minHeight).toBe("44px");
+    });
   });
 });

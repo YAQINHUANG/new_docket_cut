@@ -240,23 +240,23 @@
 
 ### Task 4.1：L-07 完整版（user_actions 扩展 + 时间轴可视化）
 
-- [ ] **Step 1：user_actions 加 before_state/after_state 字段（TDD）**
+- [x] **Step 1：user_actions 加 before_state/after_state 字段（TDD）**
   - `store.go`：`ALTER TABLE user_actions ADD COLUMN before_state TEXT` + `after_state TEXT`（幂等）。
   - 修改 `LogAction` 接收 before/after 快照（JSON string）；**仅结构操作** split/delete/merge/move/duplicate/batch_delete/freeze/reverse 写入快照，transform/speed/volume/color 等参数调整复用现有 params_json 不写快照（避免高频编辑导致数据库膨胀）。
   - 在 `internal/store/store_test.go` **追加**测试验证字段读写 + 结构操作有快照/参数操作无快照。
 
-- [ ] **Step 2：ActionSummaryPanel 时间轴可视化（TDD）**
+- [x] **Step 2：ActionSummaryPanel 时间轴可视化（TDD）**
   - 新增 `getActionTimeline(projectID)` API 返回按时间分布的操作列表。
   - `ActionSummaryPanel.tsx`：新增 canvas 时间轴绘制（操作点按时间排列，颜色按 action_type 区分）。
   - 在 `web/src/ActionSummaryPanel.test.tsx` **追加**测试验证渲染。
 
-- [ ] **Step 3：导出报告增强**
+- [x] **Step 3：导出报告增强**
   - `ExportPage.tsx`：导出完成后显示完整报告（采纳率/操作分布饼图/编辑时长统计）。
   - 后端：`GET /api/projects/:id/actions/report` 返回聚合报告 JSON。
 
 ### Task 4.2：性能优化（SQLite 索引 + 并行 probe + 前端 memo）
 
-- [ ] **Step 1：SQLite 索引补全（TDD）**
+- [x] **Step 1：SQLite 索引补全（TDD）**
   - `store.go`：新增 6 个 `CREATE INDEX IF NOT EXISTS`：
     - `idx_clips_project_sortorder ON clips(project_id, sort_order)`
     - `idx_sources_project_hash ON sources(project_id, quick_hash)`
@@ -266,42 +266,42 @@
     - `idx_keyframes_clip_time ON keyframes(clip_id, time_sec)`
   - 在 `internal/store/store_test.go` **追加**测试验证索引存在（`PRAGMA index_list`）。
 
-- [ ] **Step 2：导出 probe 并行化（TDD）**
+- [x] **Step 2：导出 probe 并行化（TDD）**
   - `internal/api/api.go:602-622`：用 `errgroup.Group` 并行 N 个 probe，每个独立 10s 超时。
   - 在 `internal/api/api_test.go` **追加**测试验证 N=4 时总耗时 < 15s（mock probe sleep 10s）。
 
-- [ ] **Step 3：前端 React.memo + useMemo（TDD）**
+- [x] **Step 3：前端 React.memo + useMemo（TDD）**
   - 用 `React.memo` 包裹 `PreviewPlayer`/`Timeline`/`ParamPanel`/`ClipToolbar`/`GroupToolbar`/`SourceBrowser`/`SourceLibrary`/`ExportPage`/`ExportedList`/`ActionSummaryPanel` 10 个组件。
   - `EditorPage.tsx`：用 `useMemo` 稳定 `clipStartsSec`/`currentClip`/`currentFps`/`currentSrcFrame`。
   - `refresh` 包 `useCallback`。
   - 在 `web/src/EditorPage.test.tsx` **追加**测试验证 props 不变时不重渲染（mock 子组件统计 render 次数）。
 
-- [ ] **Step 4：Canvas 分层 + 高 DPI 适配 + resize 重建（TDD）**
+- [x] **Step 4：Canvas 分层 + 高 DPI 适配 + resize 重建（TDD）**
   - `Timeline.tsx`：拆分为静态层（离屏 canvas 缓存色块/缩略图/波形/分组框）+ 动态层（每帧重绘播放头/选中高亮/标记点）。
   - canvas 乘 `devicePixelRatio`：`canvas.width = W * dpr; ctx.scale(dpr, dpr); canvas.style.width = W + "px"`。
   - **ResizeObserver 监听容器尺寸变化时重建静态层离屏 canvas（防抖 200ms）**。
   - **数据变化检测**：用 `useRef` 缓存上一次的 clips/sources/markers/keyframes 的 JSON 哈希或长度，引用变化时标记静态层脏并重建。
   - 在 `web/src/Timeline.test.tsx` **追加**测试验证 dpr=2 时 canvas.width 是 W*2 + 数据变化后静态层重建。
 
-- [ ] **Step 5：懒加载 + seek 节流**
+- [x] **Step 5：懒加载 + seek 节流**
   - `App.tsx`：`ExportPage`/`SourceLibrary`/`SourceBrowser`/`ActionSummaryPanel` 用 `React.lazy + Suspense`。
   - `PreviewPlayer.tsx:116-128`：seek 用 `requestAnimationFrame` 节流，避免每帧 seek。
   - 在 `web/src/PreviewPlayer.test.tsx` **追加**测试验证懒加载组件不在首屏 bundle。
 
 ### Task 4.3：阶段 4 多 subagent 多维度审核循环（循环 B）
 
-- [ ] **Step 1：第一轮并行调用 5 个 search subagent 审核**
+- [x] **Step 1：第一轮并行调用 5 个 search subagent 审核**
   - **subagent A（性能维度）**：索引是否生效（EXPLAIN QUERY PLAN）、并行 probe 的 goroutine 泄漏、memo 后的 render 次数、Canvas 分层前后对比。
   - **subagent B（正确性维度）**：Canvas 分层后绘制一致性、懒加载后的路由切换、节流后的 seek 准确性、ResizeObserver 重建逻辑。
   - **subagent C（兼容性维度）**：索引迁移对历史库的影响、React.memo 对 props 透传的影响、devicePixelRatio 在不同浏览器的兼容性。
   - **subagent D（数据完整性维度）**：before_state/after_state 快照的一致性、报告聚合的准确性。
   - **subagent E（测试覆盖维度）**：性能测试的可信度、边界场景（空项目/超长项目/0 DPI/窗口 resize）。
 
-- [ ] **Step 2：收集报告 → 修复 → 重跑测试 → 复审（循环）**
+- [x] **Step 2：收集报告 → 修复 → 重跑测试 → 复审（循环）**
   - 主 agent 汇总所有 subagent 发现项 → 用 `general_purpose_task` subagent 逐项修复 → 重跑 `go test ./... -short -count=1` + `cd web && npx vitest run` + `npx tsc -b` + `npm run build` → 再次并行调用 5 个相同 subagent 复审。
   - **循环直到 5 个 subagent 全部输出"通过" + 全量测试绿** 才进入 Step 3。
 
-- [ ] **Step 3：同步文档 + commit**
+- [x] **Step 3：同步文档 + commit**
   - 更新 `AGENTS.md`/`CLAUDE.md` V22。
   - 更新需求文档 L-07 状态为「已实现」。
   - `git commit -m "feat: 切片30 L-07完整版+性能优化 — user_actions快照+时间轴可视化+导出报告+SQLite索引+并行probe+React.memo+Canvas分层+高DPI+resize重建+懒加载+seek节流"`

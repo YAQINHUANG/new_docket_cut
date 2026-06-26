@@ -1,4 +1,6 @@
-export function GroupToolbar({
+import { memo } from "react";
+
+export const GroupToolbar = memo(function GroupToolbar({
   grouped, hasActiveGroup, hasClip,
   onNew, onJoin, onLeave, onDelete, onDuplicate, onMoveLeft, onMoveRight, onDissolve,
 }: {
@@ -27,4 +29,4 @@ export function GroupToolbar({
       <button style={btn} disabled={!grouped} onClick={onDissolve}>解散分组</button>
     </div>
   );
-}
+});

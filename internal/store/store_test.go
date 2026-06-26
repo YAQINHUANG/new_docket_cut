@@ -2,6 +2,7 @@ package store
 
 import (
 	"math"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -673,7 +674,7 @@ func TestKeyframesCascadeDelete(t *testing.T) {
 func TestLogAction(t *testing.T) {
 	s := newTestStore(t)
 	p, _ := s.CreateProject("P")
-	if err := s.LogAction(p.ID, "split", 10, `{"offset":150}`, "sess-1", false); err != nil {
+	if err := s.LogAction(p.ID, "split", 10, `{"offset":150}`, "sess-1", false, "", ""); err != nil {
 		t.Fatalf("log action: %v", err)
 	}
 	list, err := s.ListActions(p.ID, 100)
@@ -699,10 +700,10 @@ func TestLogAction(t *testing.T) {
 func TestListActions(t *testing.T) {
 	s := newTestStore(t)
 	p, _ := s.CreateProject("P")
-	s.LogAction(p.ID, "split", 1, `{"offset":10}`, "", false)
-	s.LogAction(p.ID, "trim", 2, `{"in_frame":0,"out_frame":100}`, "", false)
-	s.LogAction(p.ID, "delete", 3, "", "", false)
-	s.LogAction(p.ID, "speed", 4, `{"speed":2}`, "", false)
+	s.LogAction(p.ID, "split", 1, `{"offset":10}`, "", false, "", "")
+	s.LogAction(p.ID, "trim", 2, `{"in_frame":0,"out_frame":100}`, "", false, "", "")
+	s.LogAction(p.ID, "delete", 3, "", "", false, "", "")
+	s.LogAction(p.ID, "speed", 4, `{"speed":2}`, "", false, "", "")
 
 	list, err := s.ListActions(p.ID, 100)
 	if err != nil {
@@ -723,7 +724,7 @@ func TestListActions(t *testing.T) {
 
 	// 项目隔离：另一项目的操作不影响本项目
 	p2, _ := s.CreateProject("P2")
-	s.LogAction(p2.ID, "merge", 5, "", "", false)
+	s.LogAction(p2.ID, "merge", 5, "", "", false, "", "")
 	listP2, _ := s.ListActions(p2.ID, 100)
 	if len(listP2) != 1 || listP2[0].ActionType != "merge" {
 		t.Fatalf("project isolation wrong: %+v", listP2)
@@ -747,10 +748,10 @@ func TestActionSummary(t *testing.T) {
 		t.Fatalf("empty summary wrong: %+v", sum)
 	}
 	// 记录操作
-	s.LogAction(p.ID, "split", 1, "", "", false)
-	s.LogAction(p.ID, "split", 2, "", "", false)
-	s.LogAction(p.ID, "trim", 3, "", "", false)
-	s.LogAction(p.ID, "delete", 4, "", "", false)
+	s.LogAction(p.ID, "split", 1, "", "", false, "", "")
+	s.LogAction(p.ID, "split", 2, "", "", false, "", "")
+	s.LogAction(p.ID, "trim", 3, "", "", false, "", "")
+	s.LogAction(p.ID, "delete", 4, "", "", false, "", "")
 	sum, err = s.ActionSummary(p.ID)
 	if err != nil {
 		t.Fatalf("summary: %v", err)
@@ -774,8 +775,8 @@ func TestActionSummary(t *testing.T) {
 func TestDeleteProjectCascadeUserActions(t *testing.T) {
 	s := newTestStore(t)
 	p, _ := s.CreateProject("P")
-	s.LogAction(p.ID, "split", 1, "", "", false)
-	s.LogAction(p.ID, "trim", 2, "", "", false)
+	s.LogAction(p.ID, "split", 1, "", "", false, "", "")
+	s.LogAction(p.ID, "trim", 2, "", "", false, "", "")
 	list, _ := s.ListActions(p.ID, 100)
 	if len(list) != 2 {
 		t.Fatalf("want 2 actions, got %d", len(list))
@@ -946,11 +947,11 @@ func TestLogActionWithSession(t *testing.T) {
 	s := newTestStore(t)
 	p, _ := s.CreateProject("P")
 	// 普通：sessionID="abc"，suggestedByAI=false
-	if err := s.LogAction(p.ID, "split", 1, "{}", "abc", false); err != nil {
+	if err := s.LogAction(p.ID, "split", 1, "{}", "abc", false, "", ""); err != nil {
 		t.Fatalf("log action: %v", err)
 	}
 	// AI 建议触发的操作：sessionID="xyz"，suggestedByAI=true
-	if err := s.LogAction(p.ID, "delete", 2, "{}", "xyz", true); err != nil {
+	if err := s.LogAction(p.ID, "delete", 2, "{}", "xyz", true, "", ""); err != nil {
 		t.Fatalf("log action ai: %v", err)
 	}
 	list, _ := s.ListActions(p.ID, 100)
@@ -1257,11 +1258,11 @@ func TestListActionsByTypes(t *testing.T) {
 	s := newTestStore(t)
 	p, _ := s.CreateProject("P")
 	// 写入不同类型的 action
-	s.LogAction(p.ID, "split", 1, "{}", "", false)
-	s.LogAction(p.ID, "delete", 2, "{}", "", false)
-	s.LogAction(p.ID, "transform", 3, `{"rotation":90}`, "", false)
-	s.LogAction(p.ID, "transform", 4, `{"scale":1.5}`, "", false)
-	s.LogAction(p.ID, "merge", 5, "{}", "", false)
+	s.LogAction(p.ID, "split", 1, "{}", "", false, "", "")
+	s.LogAction(p.ID, "delete", 2, "{}", "", false, "", "")
+	s.LogAction(p.ID, "transform", 3, `{"rotation":90}`, "", false, "", "")
+	s.LogAction(p.ID, "transform", 4, `{"scale":1.5}`, "", false, "", "")
+	s.LogAction(p.ID, "merge", 5, "{}", "", false, "", "")
 	// 只查 delete+transform
 	got, err := s.ListActionsByTypes(p.ID, []string{"delete", "transform"}, 100)
 	if err != nil {
@@ -1290,5 +1291,273 @@ func TestListActionsByTypes(t *testing.T) {
 	got, _ = s.ListActionsByTypes(p.ID, []string{"nonexistent"}, 100)
 	if len(got) != 0 {
 		t.Fatalf("nonexistent type want 0, got %d", len(got))
+	}
+}
+
+// TestLogActionWithSnapshot 验证 before_state/after_state 快照字段写入与读取 (Task 4.1 Step 1)。
+// 结构操作（split/delete/merge/move/duplicate/batch_delete/freeze/reverse）传入快照，
+// 参数操作（transform/speed/volume）传空串，避免高频编辑导致数据库膨胀。
+func TestLogActionWithSnapshot(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	before := `[{"id":1,"sort_order":0}]`
+	after := `[{"id":1,"sort_order":0},{"id":2,"sort_order":1}]`
+	// 结构操作：split 传入 before/after 快照
+	if err := s.LogAction(p.ID, "split", 1, `{"offset":10}`, "sess-1", false, before, after); err != nil {
+		t.Fatalf("log split with snapshot: %v", err)
+	}
+	// 参数操作：transform 不传快照（空串）
+	if err := s.LogAction(p.ID, "transform", 1, `{"scale":1.5}`, "", false, "", ""); err != nil {
+		t.Fatalf("log transform without snapshot: %v", err)
+	}
+
+	list, err := s.ListActions(p.ID, 100)
+	if err != nil {
+		t.Fatalf("list actions: %v", err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("want 2 actions, got %d", len(list))
+	}
+	// 倒序：最近记录在前，所以 list[0]=transform, list[1]=split
+	splitAction := list[1]
+	if splitAction.BeforeState != before || splitAction.AfterState != after {
+		t.Fatalf("split snapshot wrong: before=%q want %q, after=%q want %q",
+			splitAction.BeforeState, before, splitAction.AfterState, after)
+	}
+	transformAction := list[0]
+	if transformAction.BeforeState != "" || transformAction.AfterState != "" {
+		t.Fatalf("transform should have empty snapshot: before=%q after=%q",
+			transformAction.BeforeState, transformAction.AfterState)
+	}
+}
+
+// TestListActionTimeline 验证按 created_at 时间升序返回操作列表 (Task 4.1 Step 2)。
+func TestListActionTimeline(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	// 写入 3 条操作；由于 SQLite CURRENT_TIMESTAMP 精度到秒，强制间隔以稳定排序
+	s.LogAction(p.ID, "split", 1, "{}", "", false, "", "")
+	time.Sleep(1100 * time.Millisecond)
+	s.LogAction(p.ID, "delete", 2, "{}", "", false, "", "")
+	time.Sleep(1100 * time.Millisecond)
+	s.LogAction(p.ID, "trim", 3, "{}", "", false, "", "")
+
+	list, err := s.ListActionTimeline(p.ID)
+	if err != nil {
+		t.Fatalf("timeline: %v", err)
+	}
+	if len(list) != 3 {
+		t.Fatalf("want 3 actions, got %d", len(list))
+	}
+	// 时间升序：split -> delete -> trim
+	if list[0].ActionType != "split" || list[1].ActionType != "delete" || list[2].ActionType != "trim" {
+		t.Fatalf("timeline order wrong: %+v", list)
+	}
+	// limit 默认 200
+	if got := len(s.mustListActions(p.ID, 500)); got < 3 {
+		t.Fatalf("expected >=3 actions, got %d", got)
+	}
+}
+
+// mustListActions 辅助：直接调用 ListActions 取全部
+func (s *Store) mustListActions(pid int64, limit int) []UserAction {
+	list, _ := s.ListActions(pid, limit)
+	return list
+}
+
+// TestIndexesExist 验证 6 个性能索引已被创建 (Task 4.2 Step 1)。
+func TestIndexesExist(t *testing.T) {
+	s := newTestStore(t)
+	// 先插入数据触发各表创建（部分表只在有数据时才创建索引这里不需要，索引在 Open 时已建立）
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.AppendClip(p.ID, src.ID, 0, 300)
+	s.CreateExport(p.ID, "", "{}", "running")
+	s.AddMarker(p.ID, 1.5, "M", "#fff")
+	// snaps 表插入一条记录以触发索引建立（PushHistory 会调 snapshotProject）
+	if err := s.PushHistory(p.ID); err != nil {
+		t.Fatalf("PushHistory: %v", err)
+	}
+	// 关键帧需要 clip 存在；AppendClip 后 clips 表第 1 条 id=1
+	s.AddKeyframe(1, "scale", 0.5, 1.0, "linear")
+
+	cases := []struct{ table, index string }{
+		{"clips", "idx_clips_project_sortorder"},
+		{"sources", "idx_sources_project_hash"},
+		{"exports", "idx_exports_project"},
+		{"markers", "idx_markers_project_pos"},
+		{"snaps", "idx_snaps_project_stack_seq"},
+		{"keyframes", "idx_keyframes_clip_time"},
+		{"user_actions", "idx_user_actions_project_created"},
+	}
+	for _, c := range cases {
+		if !s.hasIndex(c.table, c.index) {
+			t.Errorf("index %q on %q missing", c.index, c.table)
+		}
+	}
+	// 用 PRAGMA index_info 验证 idx_user_actions_project_created 索引列正确 (L-2 字段校验)
+	cols := s.indexColumns("idx_user_actions_project_created")
+	wantCols := []string{"project_id", "created_at", "id"}
+	if len(cols) != len(wantCols) {
+		t.Fatalf("idx_user_actions_project_created columns count want %d got %d (%v)", len(wantCols), len(cols), cols)
+	}
+	for i, want := range wantCols {
+		if cols[i] != want {
+			t.Errorf("idx_user_actions_project_created col[%d] want %q got %q", i, want, cols[i])
+		}
+	}
+	// idx_keyframes_clip 应已删除（被 idx_keyframes_clip_time 覆盖）(P-5)
+	if s.hasIndex("keyframes", "idx_keyframes_clip") {
+		t.Errorf("idx_keyframes_clip should be removed (redundant with idx_keyframes_clip_time) (P-5)")
+	}
+}
+
+// TestDropIndexIdempotent 验证 DROP INDEX 迁移幂等性：在同一 DB 文件上连续两次 Open 重跑迁移不报错，
+// 且最终索引状态正确（新复合索引存在、旧 idx_user_actions_project 已被 DROP 且不会被重建）。
+// 用临时文件而非 :memory:，因为 :memory: 每次创建独立 DB，无法验证同一库上重跑迁移 (切片30 修复4)。
+func TestDropIndexIdempotent(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "test_drop_index.db")
+
+	// 第一次 Open：全新 DB 上运行迁移（DROP IF EXISTS 无操作，CREATE 建索引）
+	s1, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("first open: %v", err)
+	}
+	s1.Close()
+
+	// 第二次 Open：同一 DB 上重跑迁移，验证 DROP IF EXISTS + CREATE IF NOT EXISTS 幂等不报错
+	s2, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("second open (re-migration): %v", err)
+	}
+	t.Cleanup(func() { s2.Close() })
+
+	// 验证两个新复合索引仍存在（CREATE IF NOT EXISTS 幂等，重跑不报错也不重复创建）
+	if !s2.hasIndex("user_actions", "idx_user_actions_project_type") {
+		t.Errorf("idx_user_actions_project_type should exist after re-migration")
+	}
+	if !s2.hasIndex("user_actions", "idx_user_actions_project_created") {
+		t.Errorf("idx_user_actions_project_created should exist after re-migration")
+	}
+	// 验证旧索引 idx_user_actions_project 不存在（已被 DROP，且重跑迁移不会重建它）
+	if s2.hasIndex("user_actions", "idx_user_actions_project") {
+		t.Errorf("idx_user_actions_project should be dropped (not recreated by re-migration)")
+	}
+}
+
+// hasIndex 用 PRAGMA index_list 检查指定表是否有指定索引
+func (s *Store) hasIndex(table, index string) bool {
+	rows, err := s.db.Query("PRAGMA index_list(" + table + ")")
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var seq int
+		var name, origin string
+		var partial, unique int
+		_ = rows.Scan(&seq, &name, &unique, &origin, &partial)
+		if name == index {
+			return true
+		}
+	}
+	return false
+}
+
+// indexColumns 用 PRAGMA index_info 返回索引的列名列表（按定义顺序）(L-2 字段校验)
+func (s *Store) indexColumns(index string) []string {
+	rows, err := s.db.Query("PRAGMA index_info(" + index + ")")
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var cols []string
+	for rows.Next() {
+		var seq int
+		var cid int
+		var name string
+		_ = rows.Scan(&seq, &cid, &name)
+		cols = append(cols, name)
+	}
+	return cols
+}
+
+// TestListActionsNullHistoricalRows 验证历史 user_actions 记录（ALTER TABLE 新增列为 NULL）能被正确扫描 (M-1 兼容性)。
+// 直接 INSERT 不含 session_id/suggested_by_ai/before_state/after_state 的记录，模拟历史数据。
+func TestListActionsNullHistoricalRows(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	// 直接插入不含新列的记录，模拟历史数据（ALTER TABLE 添加列无 DEFAULT → NULL）
+	_, err := s.db.Exec(`INSERT INTO user_actions(id,project_id,action_type,clip_id,params_json,created_at) VALUES(1,?, 'split', 1, '{}', '2026-06-26T05:19:06Z')`, p.ID)
+	if err != nil {
+		t.Fatalf("insert historical row: %v", err)
+	}
+	// ListActions 应能扫描 NULL→空串，不报错
+	actions, err := s.ListActions(p.ID, 100)
+	if err != nil {
+		t.Fatalf("ListActions with NULL columns: %v", err)
+	}
+	if len(actions) != 1 {
+		t.Fatalf("want 1 action got %d", len(actions))
+	}
+	a := actions[0]
+	if a.SessionID != "" {
+		t.Errorf("SessionID want empty string (NULL) got %q", a.SessionID)
+	}
+	if a.BeforeState != "" {
+		t.Errorf("BeforeState want empty string (NULL) got %q", a.BeforeState)
+	}
+	if a.AfterState != "" {
+		t.Errorf("AfterState want empty string (NULL) got %q", a.AfterState)
+	}
+	// ListActionTimeline 同样应能扫描 NULL
+	tl, err := s.ListActionTimeline(p.ID)
+	if err != nil {
+		t.Fatalf("ListActionTimeline with NULL columns: %v", err)
+	}
+	if len(tl) != 1 {
+		t.Fatalf("timeline want 1 action got %d", len(tl))
+	}
+	if tl[0].SessionID != "" || tl[0].BeforeState != "" || tl[0].AfterState != "" {
+		t.Errorf("timeline NULL columns wrong: session=%q before=%q after=%q", tl[0].SessionID, tl[0].BeforeState, tl[0].AfterState)
+	}
+	// ListActionsByTypes 同样应能扫描 NULL
+	bt, err := s.ListActionsByTypes(p.ID, []string{"split"}, 100)
+	if err != nil {
+		t.Fatalf("ListActionsByTypes with NULL columns: %v", err)
+	}
+	if len(bt) != 1 {
+		t.Fatalf("bytypes want 1 action got %d", len(bt))
+	}
+	if bt[0].SessionID != "" || bt[0].BeforeState != "" || bt[0].AfterState != "" {
+		t.Errorf("bytypes NULL columns wrong: session=%q before=%q after=%q", bt[0].SessionID, bt[0].BeforeState, bt[0].AfterState)
+	}
+}
+
+// TestActionTimeRange 验证 ActionTimeRange 返回首末 created_at 时间戳 (L-3 性能优化)。
+func TestActionTimeRange(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	// 无记录时返回空串
+	first, last, err := s.ActionTimeRange(p.ID)
+	if err != nil {
+		t.Fatalf("empty ActionTimeRange: %v", err)
+	}
+	if first != "" || last != "" {
+		t.Fatalf("empty project want empty strings got first=%q last=%q", first, last)
+	}
+	// 插入 2 条记录
+	s.db.Exec(`INSERT INTO user_actions(project_id,action_type,clip_id,params_json,created_at) VALUES(?, 'split', 1, '{}', '2026-06-26T05:19:06Z')`, p.ID)
+	s.db.Exec(`INSERT INTO user_actions(project_id,action_type,clip_id,params_json,created_at) VALUES(?, 'delete', 2, '{}', '2026-06-26T05:20:06Z')`, p.ID)
+	first, last, err = s.ActionTimeRange(p.ID)
+	if err != nil {
+		t.Fatalf("ActionTimeRange: %v", err)
+	}
+	if first != "2026-06-26T05:19:06Z" {
+		t.Errorf("first want 2026-06-26T05:19:06Z got %q", first)
+	}
+	if last != "2026-06-26T05:20:06Z" {
+		t.Errorf("last want 2026-06-26T05:20:06Z got %q", last)
 	}
 }

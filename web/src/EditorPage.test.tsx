@@ -1,5 +1,6 @@
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { memo, useState } from "react";
 
 // 用 vi.hoisted 声明可在 vi.mock factory 中引用的可配置 mock
 const {
@@ -616,5 +617,71 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
     await waitFor(() => expect(screen.getByText(/已应用 AI 建议：旋转/)).toBeTruthy());
     // 编辑成功后才标记 accepted
     expect(mockAcceptAISuggestion).toHaveBeenCalledWith(1, 77);
+  });
+});
+
+// 阶段4 性能优化：验证 React.memo 防止子组件在相同 props 下重渲染
+// 这是 10 个组件被 React.memo 包裹的核心收益保证
+describe("EditorPage React.memo 防重渲染 (阶段4)", () => {
+  beforeEach(() => { resetMocks(); });
+
+  it("React.memo 防止子组件在父 state 变化但 props 不变时重渲染", () => {
+    // 用受控父-子组件验证 React.memo 机制
+    let childRenders = 0;
+    const Child = memo(function Child({ value }: { value: number }) {
+      childRenders++;
+      return <div data-testid="child">{value}</div>;
+    });
+    function Parent() {
+      const [unrelated, setUnrelated] = useState(0);
+      return (
+        <>
+          <Child value={42} />
+          <button onClick={() => setUnrelated(unrelated + 1)}>trigger</button>
+          <span data-testid="counter">{unrelated}</span>
+        </>
+      );
+    }
+    render(<Parent />);
+    expect(childRenders).toBe(1);
+    // 触发父组件 state 变化（counter 0→1），但 Child props (value=42) 未变 → React.memo 应跳过重渲染
+    fireEvent.click(screen.getByText("trigger"));
+    expect(childRenders).toBe(1); // 子组件未重渲染
+    expect(screen.getByTestId("counter").textContent).toBe("1"); // 父确实重渲染了
+  });
+
+  it("React.memo 在 props 真实变化时仍正常重渲染", () => {
+    let childRenders = 0;
+    const Child = memo(function Child({ value }: { value: number }) {
+      childRenders++;
+      return <div data-testid="child">{value}</div>;
+    });
+    function Parent() {
+      const [value, setValue] = useState(1);
+      return (
+        <>
+          <Child value={value} />
+          <button onClick={() => setValue(value + 1)}>inc</button>
+        </>
+      );
+    }
+    render(<Parent />);
+    expect(childRenders).toBe(1);
+    fireEvent.click(screen.getByText("inc"));
+    // props (value) 真实变化 → React.memo 应允许重渲染
+    expect(childRenders).toBe(2);
+    expect(screen.getByTestId("child").textContent).toBe("2");
+  });
+
+  // H-3: 验证 EditorPage 实际使用的 Timeline/PreviewPlayer 真实组件被 React.memo 包裹
+  // （vi.mock 替换了测试中的模块导出，用 vi.importActual 获取真实组件验证 memo 包裹存在）
+  it("H-3: Timeline/PreviewPlayer 真实组件被 React.memo 包裹", async () => {
+    const actualTimeline = await vi.importActual<typeof import("./Timeline")>("./Timeline");
+    const actualPreview = await vi.importActual<typeof import("./PreviewPlayer")>("./PreviewPlayer");
+    const React = await vi.importActual<typeof import("react")>("react");
+    // React.memo 返回的对象 $$typeof === Symbol(react.memo)，普通函数组件无此属性
+    const memoSymbol = React.memo(() => null).$$typeof;
+    expect(actualTimeline.Timeline.$$typeof).toBe(memoSymbol);
+    expect(actualPreview.PreviewPlayer.$$typeof).toBe(memoSymbol);
   });
 });

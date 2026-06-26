@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useCallback } from "react";
+import { useEffect, useState, useRef, useCallback, useMemo, lazy, Suspense } from "react";
 import type { Source, Clip, Marker, Keyframe, AIPlan, AIPlanItem, AISuggestionResult } from "./api";
 import { listSources, listClips, importSource, appendClip, pasteClip,
   splitClip, deleteClip, mergeNext, duplicateClip, moveClipDir, undo, redo,
@@ -9,7 +9,6 @@ import { listSources, listClips, importSource, appendClip, pasteClip,
   listKeyframes, addKeyframe, deleteKeyframe,
   generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems,
   getAISuggestion, acceptAISuggestion, rejectAISuggestion } from "./api";
-import { ExportPage } from "./ExportPage";
 import { OfflineBanner } from "./OfflineBanner";
 import { StatusToasts } from "./StatusToasts";
 import { health, getStorage } from "./api";
@@ -17,8 +16,10 @@ import type { Transform } from "./transform";
 import { fitScale } from "./transform";
 import { PreviewPlayer } from "./PreviewPlayer";
 import { ParamPanel } from "./ParamPanel";
-import { SourceBrowser } from "./SourceBrowser";
-import { SourceLibrary } from "./SourceLibrary";
+// 懒加载：导出/素材浏览/素材库体积较大，按需加载减少初始 bundle 大小
+const ExportPage = lazy(() => import("./ExportPage").then(m => ({ default: m.ExportPage })));
+const SourceBrowser = lazy(() => import("./SourceBrowser").then(m => ({ default: m.SourceBrowser })));
+const SourceLibrary = lazy(() => import("./SourceLibrary").then(m => ({ default: m.SourceLibrary })));
 import { Timeline } from "./Timeline";
 import { ClipToolbar } from "./ClipToolbar";
 import { GroupToolbar } from "./GroupToolbar";
@@ -108,7 +109,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [multiSelectMode, setMultiSelectMode] = useState(false);
   const [selectedClipIds, setSelectedClipIds] = useState<Set<number>>(new Set());
 
-  async function refresh() {
+  // refresh 包 useCallback 以稳定引用，避免下游 useCallback/handler 把 refresh 作为依赖时每次 render 重建(L-3)
+  const refresh = useCallback(async function refresh() {
     try {
       setSources(await listSources(projectId));
       setClips(await listClips(projectId));
@@ -117,7 +119,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastAction("刷新失败: " + (e instanceof Error ? e.message : ""));
       setTimeout(() => setLastAction(""), 2000);
     }
-  }
+  }, [projectId]);
   useEffect(() => { refresh(); }, [projectId]);
 
   // Load project aspect on mount
@@ -131,16 +133,22 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const centerOffsetSec = 195 / pxPerSecond; // 中线相对 scrollSec 的秒偏移
   const centerSec = scrollSec + centerOffsetSec; // 中线对应的时间线秒
   // 允许 scrollSec 负到 -centerOffsetSec(让播放头贴到 sec0)，但不更左(否则中线落到 sec<0)(issue1)
-  const clampScrollSec = (s: number) => Math.max(-centerOffsetSec, s);
-  const currentClip = clipAtSec(clips, sources, centerSec);
+  // 包 useCallback 稳定引用，避免下游 inline 回调每次 render 重建(L-3)
+  const clampScrollSec = useCallback((s: number) => Math.max(-centerOffsetSec, s), [centerOffsetSec]);
+  // 派生数据用 useMemo 稳定引用，避免每次 EditorPage 重渲染时子组件（React.memo 包裹）因新引用而重渲染
+  const clipStarts = useMemo(() => clipStartsSec(clips, sources), [clips, sources]);
+  const currentClip = useMemo(() => clipAtSec(clips, sources, centerSec), [clips, sources, centerSec]);
   const currentGroupId = currentClip?.group_id ?? 0;
   // 时间线/预览使用源真实 fps(四舍五入)，优先 clip.frame_fps(relink 安全)，回退 source.fps/30。
-  const currentFps = currentClip ? fpsOfClip(currentClip, sources) : 30;
+  const currentFps = useMemo(() => currentClip ? fpsOfClip(currentClip, sources) : 30, [currentClip, sources]);
   // 当前片段在源内的真实帧（播放头读数显示，贴合按真实帧编辑）
   // 调速片段时间线时长 = 源时长/speed，故时间线偏移需乘 speed 才能得到源内帧偏移
   const currentIdx = currentClip ? clips.findIndex((c) => c.id === currentClip.id) : -1;
-  const currentClipStartSec = currentIdx >= 0 ? clipStartsSec(clips, sources)[currentIdx] : 0;
-  const currentSrcFrame = currentClip ? currentClip.in_frame + Math.round((centerSec - currentClipStartSec) * (currentClip.speed ?? 1) * currentFps) : 0;
+  const currentClipStartSec = currentIdx >= 0 ? clipStarts[currentIdx] : 0;
+  const currentSrcFrame = useMemo(
+    () => currentClip ? currentClip.in_frame + Math.round((centerSec - currentClipStartSec) * (currentClip.speed ?? 1) * currentFps) : 0,
+    [currentClip, centerSec, currentClipStartSec, currentFps],
+  );
 
   // 待保存的变换（每个片段独立）。切换片段前先 flush，避免 800ms 防抖未触发就切走导致调整丢失（bug6）。
   const pendingRef = useRef<{ clipId: number; transform: Transform; fitMode: string } | null>(null);
@@ -344,10 +352,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   async function handleSplit() {
     if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
-    const starts = clipStartsSec(clips, sources);
     const clipIdx = clips.findIndex((c) => c.id === currentClip.id);
     if (clipIdx < 0) { setLastAction("找不到片段"); setTimeout(() => setLastAction(""), 2000); return; }
-    const offsetSec = centerSec - starts[clipIdx]; // 中线在片段内的偏移(秒)
+    const offsetSec = centerSec - clipStarts[clipIdx]; // 中线在片段内的偏移(秒)
     // 调速片段时间线时长 = 源时长/speed，故时间线偏移需乘 speed 才能得到源内帧偏移(H1)
     const offsetWithin = Math.round(offsetSec * (currentClip.speed ?? 1) * currentFps);
     const clipLen = currentClip.out_frame - currentClip.in_frame;
@@ -475,7 +482,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     if (!currentGroupId || !currentClip) return;
     // 记录选中片段内的相对偏移(秒)，整组移动后让播放头跟随该片段(issue2)
     const idx = clips.findIndex((c) => c.id === currentClip.id);
-    const offsetWithinSec = idx >= 0 ? centerSec - clipStartsSec(clips, sources)[idx] : 0;
+    const offsetWithinSec = idx >= 0 ? centerSec - clipStarts[idx] : 0;
     try {
       const res = await moveGroup(projectId, currentGroupId, dir);
       setCanUndo(true); setLastAction(dir < 0 ? "整组左移" : "整组右移");
@@ -957,6 +964,46 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     });
   }, [multiSelectMode]);
 
+  // ---- inline 回调 useCallback 化，避免破坏子组件 React.memo 浅比较(L-3) ----
+  // 高频组件(Timeline onScroll/onZoom、PreviewPlayer onSeekSec)优先；
+  // gMove/handleMove 依赖过多变量，保留 inline（不影响性能关键路径）
+  const handleStatusRetry = useCallback(() => { refresh(); }, [refresh]);
+  const handlePreviewSeekSec = useCallback((sec: number) => {
+    setScrollSec(clampScrollSec(sec - centerOffsetSec));
+  }, [clampScrollSec, centerOffsetSec]);
+  const handlePreviewTransformChange = useCallback((t: Transform) => {
+    setTransformState(t);
+    setFitMode("custom");
+  }, []);
+  const handleTimelineScroll = useCallback((sec: number) => {
+    setScrollSec(clampScrollSec(sec));
+  }, [clampScrollSec]);
+  const handleTimelineZoom = useCallback((px: number) => {
+    setPxPerSecond(px);
+  }, []);
+  const handleSourceBrowserImport = useCallback(async (paths: string[]) => {
+    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    for (const p of paths) {
+      await importSource(projectId, p);
+    }
+    refresh();
+  }, [online, projectId, refresh]);
+  const handleSourceLibraryAdd = useCallback(async (sourceId: number) => {
+    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    try {
+      if (currentClip) {
+        // 加到当前选中片段后面；out_frame=0 让后端按源全时长统一计算，避免前端硬编码 fps 偏差(bug5)
+        await pasteClip(projectId, { source_id: sourceId, in_frame: 0, out_frame: 0, after_clip_id: currentClip.id });
+      } else {
+        await appendClip(projectId, sourceId);
+      }
+    } catch (e) {
+      setLastAction("添加片段失败: " + (e instanceof Error ? e.message : ""));
+      setTimeout(() => setLastAction(""), 2000);
+    }
+    refresh();
+  }, [online, currentClip, projectId, refresh]);
+
   async function handleBatchDelete() {
     if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (selectedClipIds.size === 0) return;
@@ -978,7 +1025,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     <div className="phone">
       <div className="row"><button onClick={onBack}>{"←"} 项目</button><h3>编辑器</h3></div>
       <OfflineBanner online={online} />
-      <StatusToasts sources={sources} storageLow={storageLow} onRetry={() => refresh()} />
+      <StatusToasts sources={sources} storageLow={storageLow} onRetry={handleStatusRetry} />
 
       {/* PreviewPlayer with transform */}
       <div style={{ position: "relative" }}>
@@ -988,14 +1035,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           currentSec={centerSec}
           fps={currentFps}
           aspect={aspect}
-          onSeekSec={(sec) => {
-            setScrollSec(clampScrollSec(sec - centerOffsetSec));
-          }}
+          onSeekSec={handlePreviewSeekSec}
           transform={transform}
           fitMode={fitMode}
           playing={playing}
           onPlayingChange={setPlaying}
-          onTransformChange={(t) => { setTransformState(t); setFitMode("custom"); }}
+          onTransformChange={handlePreviewTransformChange}
           speed={speed}
           onSpeedChange={handleSpeedChange}
           brightness={color.brightness}
@@ -1099,8 +1144,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         pxPerSecond={pxPerSecond}
         scrollSec={scrollSec}
         projectId={projectId}
-        onScroll={(sec) => setScrollSec(clampScrollSec(sec))}
-        onZoom={(px) => setPxPerSecond(px)}
+        onScroll={handleTimelineScroll}
+        onZoom={handleTimelineZoom}
         multiSelectMode={multiSelectMode}
         selectedClipIds={selectedClipIds}
         onClipClick={handleClipClick}
@@ -1230,34 +1275,20 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       />
 
       <div style={{ height: 12 }} />
-      <ExportPage projectId={projectId} canExport={clips.length > 0} aspect={aspect} sourceFps={currentFps} durationSec={totalSec(clips, sources)} />
+      <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载导出面板...</div>}>
+        <ExportPage projectId={projectId} canExport={clips.length > 0} aspect={aspect} sourceFps={currentFps} durationSec={totalSec(clips, sources)} />
+      </Suspense>
 
       {/* 导入素材 / 素材库下移到底部（不常用） */}
       <details open>
         <summary>导入素材</summary>
-        <SourceBrowser basePath="/app/media" projectId={projectId} onUploadComplete={refresh} onImport={async (paths) => {
-          if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
-          for (const p of paths) {
-            await importSource(projectId, p);
-          }
-          refresh();
-        }} />
+        <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载素材浏览...</div>}>
+          <SourceBrowser basePath="/app/media" projectId={projectId} onUploadComplete={refresh} onImport={handleSourceBrowserImport} />
+        </Suspense>
       </details>
-      <SourceLibrary projectId={projectId} onAdd={async (sourceId) => {
-        if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
-        try {
-          if (currentClip) {
-            // 加到当前选中片段后面；out_frame=0 让后端按源全时长统一计算，避免前端硬编码 fps 偏差(bug5)
-            await pasteClip(projectId, { source_id: sourceId, in_frame: 0, out_frame: 0, after_clip_id: currentClip.id });
-          } else {
-            await appendClip(projectId, sourceId);
-          }
-        } catch (e) {
-          setLastAction("添加片段失败: " + (e instanceof Error ? e.message : ""));
-          setTimeout(() => setLastAction(""), 2000);
-        }
-        refresh();
-      }} />
+      <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载素材库...</div>}>
+        <SourceLibrary projectId={projectId} onAdd={handleSourceLibraryAdd} />
+      </Suspense>
     </div>
   );
 }

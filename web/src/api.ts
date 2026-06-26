@@ -215,6 +215,19 @@ export const listActions = (pid: number) =>
   fetch(`/api/projects/${pid}/actions`).then(j<{ actions: UserAction[] }>).then((r) => r.actions ?? []);
 export const getActionSummary = (pid: number) =>
   fetch(`/api/projects/${pid}/actions/summary`).then(j<ActionSummary>);
+// 操作时间轴：按时间排序的全部操作（用于时间轴可视化）
+export const getActionTimeline = (pid: number) =>
+  fetch(`/api/projects/${pid}/actions/timeline`).then(j<{ actions: UserAction[] }>).then((r) => r.actions ?? []);
+
+// 导出报告：采纳率 + 操作分布 + 编辑时长 + 总操作数（导出完成后展示）
+export interface ActionReport {
+  adoption: AdoptionRate;
+  action_distribution: Record<string, number>;
+  edit_duration_sec: number;
+  total_actions: number;
+}
+export const getActionReport = (pid: number) =>
+  fetch(`/api/projects/${pid}/actions/report`).then(j<ActionReport>);
 
 // AI 计划 CRUD (L-06)
 export const listAIPlans = (pid: number) =>

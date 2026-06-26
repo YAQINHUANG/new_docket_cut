@@ -13,12 +13,15 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 	"videoeditor/internal/ai"
 	"videoeditor/internal/auth"
 	"videoeditor/internal/llm"
+	"videoeditor/internal/media"
 	"videoeditor/internal/session"
 	"videoeditor/internal/store"
 )
@@ -785,13 +788,13 @@ func TestListActions(t *testing.T) {
 	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
 
 	// 通过 store 记录 3 条不同类型的操作 (L-07 埋点)
-	if err := st.LogAction(proj.ID, "split", 1, `{"offset":10}`, "", false); err != nil {
+	if err := st.LogAction(proj.ID, "split", 1, `{"offset":10}`, "", false, "", ""); err != nil {
 		t.Fatalf("LogAction split: %v", err)
 	}
-	if err := st.LogAction(proj.ID, "delete", 2, `{}`, "", false); err != nil {
+	if err := st.LogAction(proj.ID, "delete", 2, `{}`, "", false, "", ""); err != nil {
 		t.Fatalf("LogAction delete: %v", err)
 	}
-	if err := st.LogAction(proj.ID, "speed", 1, `{"speed":2}`, "", false); err != nil {
+	if err := st.LogAction(proj.ID, "speed", 1, `{"speed":2}`, "", false, "", ""); err != nil {
 		t.Fatalf("LogAction speed: %v", err)
 	}
 
@@ -859,16 +862,16 @@ func TestActionSummaryEndpoint(t *testing.T) {
 
 	// 记录 6 条操作：3 条 split + 2 条 delete + 1 条 speed
 	for i := 0; i < 3; i++ {
-		if err := st.LogAction(proj.ID, "split", int64(i+1), `{}`, "", false); err != nil {
+		if err := st.LogAction(proj.ID, "split", int64(i+1), `{}`, "", false, "", ""); err != nil {
 			t.Fatalf("LogAction split: %v", err)
 		}
 	}
 	for i := 0; i < 2; i++ {
-		if err := st.LogAction(proj.ID, "delete", int64(i+1), `{}`, "", false); err != nil {
+		if err := st.LogAction(proj.ID, "delete", int64(i+1), `{}`, "", false, "", ""); err != nil {
 			t.Fatalf("LogAction delete: %v", err)
 		}
 	}
-	if err := st.LogAction(proj.ID, "speed", 1, `{}`, "", false); err != nil {
+	if err := st.LogAction(proj.ID, "speed", 1, `{}`, "", false, "", ""); err != nil {
 		t.Fatalf("LogAction speed: %v", err)
 	}
 
@@ -919,6 +922,195 @@ func TestActionSummaryEndpoint(t *testing.T) {
 	}
 	if len(emptySum.TopActions) != 0 {
 		t.Fatalf("empty top_actions want 0 got %d", len(emptySum.TopActions))
+	}
+}
+
+// TestGetActionTimeline 验证 GET /api/projects/:id/actions/timeline 返回按时间升序排列的操作 (Task 4.1 Step 2)。
+// 校验排序、字段完整性、项目归属校验。
+func TestGetActionTimeline(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 通过 store 记录 3 条操作；强制间隔以稳定时间排序
+	st.LogAction(proj.ID, "split", 1, `{}`, "", false, "", "")
+	time.Sleep(1100 * time.Millisecond)
+	st.LogAction(proj.ID, "delete", 2, `{}`, "", false, "", "")
+	time.Sleep(1100 * time.Millisecond)
+	st.LogAction(proj.ID, "trim", 3, `{}`, "", false, "", "")
+
+	r := get(fmt.Sprintf("/projects/%d/actions/timeline", proj.ID))
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("timeline want 200 got %d", r.StatusCode)
+	}
+	var resp struct{ Actions []store.UserAction }
+	if err := json.NewDecoder(r.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	r.Body.Close()
+	if len(resp.Actions) != 3 {
+		t.Fatalf("want 3 actions, got %d", len(resp.Actions))
+	}
+	// 时间升序：split -> delete -> trim
+	if resp.Actions[0].ActionType != "split" || resp.Actions[1].ActionType != "delete" || resp.Actions[2].ActionType != "trim" {
+		t.Fatalf("timeline order wrong: %+v", resp.Actions)
+	}
+	// 校验字段完整性
+	first := resp.Actions[0]
+	if first.ProjectID != proj.ID || first.ClipID != 1 {
+		t.Fatalf("first action fields wrong: %+v", first)
+	}
+
+	// 项目归属校验：访问不存在项目应 404
+	r = get(fmt.Sprintf("/projects/99999/actions/timeline"))
+	if r.StatusCode != http.StatusNotFound {
+		t.Fatalf("nonexistent project want 404 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+}
+
+// TestGetActionReport 验证 GET /api/projects/:id/actions/report 返回聚合报告 (Task 4.1 Step 3)。
+// 校验 adoption (含 rate)/action_distribution/edit_duration_sec/total_actions 字段完整 + 项目归属校验。
+func TestGetActionReport(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 记录 5 条操作：3 条 split + 2 条 delete
+	// SQLite CURRENT_TIMESTAMP 精度到秒，强制 1.1s 间隔以稳定 edit_duration_sec > 0
+	for i := 0; i < 3; i++ {
+		st.LogAction(proj.ID, "split", int64(i+1), `{}`, "", false, "", "")
+		time.Sleep(1100 * time.Millisecond)
+	}
+	for i := 0; i < 2; i++ {
+		st.LogAction(proj.ID, "delete", int64(i+1), `{}`, "", false, "", "")
+		if i == 0 {
+			time.Sleep(1100 * time.Millisecond)
+		}
+	}
+
+	// 创建 3 条 AI 建议：1 accepted, 1 rejected, 1 pending → rate = 1/3 ≈ 0.333 (H2)
+	id1, _ := st.CreateAISuggestion(proj.ID, 1, "suggest_split", 0)
+	id2, _ := st.CreateAISuggestion(proj.ID, 2, "suggest_keep", 0)
+	st.CreateAISuggestion(proj.ID, 3, "suggest_rotate", 0)
+	st.UpdateAISuggestionStatus(id1, "accepted")
+	st.UpdateAISuggestionStatus(id2, "rejected")
+
+	r := get(fmt.Sprintf("/projects/%d/actions/report", proj.ID))
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("report want 200 got %d", r.StatusCode)
+	}
+	var rep struct {
+		Adoption struct {
+			Total, Accepted, Rejected, Pending int
+			Rate                              float64
+		}
+		ActionDistribution map[string]int `json:"action_distribution"`
+		EditDurationSec    float64        `json:"edit_duration_sec"`
+		TotalActions       int            `json:"total_actions"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&rep); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	r.Body.Close()
+	if rep.TotalActions != 5 {
+		t.Fatalf("total_actions want 5 got %d", rep.TotalActions)
+	}
+	if rep.ActionDistribution["split"] != 3 || rep.ActionDistribution["delete"] != 2 {
+		t.Fatalf("action_distribution wrong: %+v", rep.ActionDistribution)
+	}
+	if rep.EditDurationSec <= 0 {
+		t.Fatalf("edit_duration_sec should be > 0, got %v", rep.EditDurationSec)
+	}
+	// adoption 来自 ai_suggestions 表：3 条建议，1 accepted, 1 rejected, 1 pending
+	if rep.Adoption.Total != 3 {
+		t.Fatalf("adoption total want 3 got %d", rep.Adoption.Total)
+	}
+	if rep.Adoption.Accepted != 1 || rep.Adoption.Rejected != 1 || rep.Adoption.Pending != 1 {
+		t.Fatalf("adoption counts wrong: %+v", rep.Adoption)
+	}
+	// rate = 1/3 ≈ 0.3333 (H2 rate 字段)
+	wantRate := 1.0 / 3.0
+	if rep.Adoption.Rate < wantRate-1e-9 || rep.Adoption.Rate > wantRate+1e-9 {
+		t.Fatalf("adoption rate want %v got %v", wantRate, rep.Adoption.Rate)
+	}
+
+	// 项目归属校验
+	r = get("/projects/99999/actions/report")
+	if r.StatusCode != http.StatusNotFound {
+		t.Fatalf("nonexistent project want 404 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+}
+
+// TestGetActionReport_EmptyProject 验证空项目请求 report 返回全零值 (L-3 边界场景)。
+func TestGetActionReport_EmptyProject(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 空项目：无 user_actions 也无 ai_suggestions
+	r := get(fmt.Sprintf("/projects/%d/actions/report", proj.ID))
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("empty project report want 200 got %d", r.StatusCode)
+	}
+	var rep struct {
+		Adoption struct {
+			Total, Accepted, Rejected, Pending int
+			Rate                              float64
+		}
+		ActionDistribution map[string]int `json:"action_distribution"`
+		EditDurationSec    float64        `json:"edit_duration_sec"`
+		TotalActions       int            `json:"total_actions"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&rep); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	r.Body.Close()
+	if rep.TotalActions != 0 {
+		t.Errorf("total_actions want 0 got %d", rep.TotalActions)
+	}
+	if rep.Adoption.Total != 0 || rep.Adoption.Accepted != 0 || rep.Adoption.Rejected != 0 || rep.Adoption.Pending != 0 {
+		t.Errorf("adoption want all zero got %+v", rep.Adoption)
+	}
+	if rep.Adoption.Rate != 0 {
+		t.Errorf("adoption rate want 0 got %v", rep.Adoption.Rate)
+	}
+	if rep.EditDurationSec != 0 {
+		t.Errorf("edit_duration_sec want 0 got %v", rep.EditDurationSec)
+	}
+	if len(rep.ActionDistribution) != 0 {
+		t.Errorf("action_distribution want empty map got %+v", rep.ActionDistribution)
 	}
 }
 
@@ -1135,6 +1327,81 @@ func TestFreezeAtLastFrame(t *testing.T) {
 		if kf.TimeSec < 0 {
 			t.Fatalf("发现负 time_sec 关键帧: %f", kf.TimeSec)
 		}
+	}
+}
+
+// TestReverseSnapshot 验证 reverseHandler 写入的 before_state 与 after_state 不同 (H3)。
+// 修复前 clips[idx].Reverse = body.Reverse 就地修改 clips，导致 before_state == after_state。
+func TestReverseSnapshot(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	// reverse 路由是 PATCH 方法
+	doReq := func(method, p, b string) *http.Response {
+		req, _ := http.NewRequest(method, apiURL(p), strings.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		r, _ := client.Do(req)
+		return r
+	}
+	decodeClips := func(r *http.Response) []store.Clip {
+		var resp struct{ Clips []store.Clip }
+		json.NewDecoder(r.Body).Decode(&resp)
+		return resp.Clips
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready") // 10s @30fps = 300 帧
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+	clips := decodeClips(get(fmt.Sprintf("/projects/%d/clips", proj.ID)))
+	origID := clips[0].ID
+	// 初始 reverse=false
+	if clips[0].Reverse {
+		t.Fatalf("初始 reverse 应为 false")
+	}
+
+	// 调用 reverseHandler 启用倒放（PATCH 方法）
+	r := doReq("PATCH", fmt.Sprintf("/projects/%d/clips/%d/reverse", proj.ID, origID), `{"reverse":true}`)
+	if r.StatusCode != 200 {
+		t.Fatalf("reverse want 200 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+
+	// 拉取 user_actions，找到 reverse 操作
+	actions, err := st.ListActions(proj.ID, 50)
+	if err != nil {
+		t.Fatalf("ListActions: %v", err)
+	}
+	var reverseAct *store.UserAction
+	for i := range actions {
+		if actions[i].ActionType == "reverse" {
+			reverseAct = &actions[i]
+			break
+		}
+	}
+	if reverseAct == nil {
+		t.Fatalf("未找到 reverse 操作日志")
+	}
+	// before_state 应含 "reverse":false（修改前状态），after_state 应含 "reverse":true（修改后状态）(H3)
+	if reverseAct.BeforeState == "" || reverseAct.AfterState == "" {
+		t.Fatalf("before/after state 不应为空: before=%q after=%q", reverseAct.BeforeState, reverseAct.AfterState)
+	}
+	if reverseAct.BeforeState == reverseAct.AfterState {
+		t.Fatalf("before_state 与 after_state 相同（修复前 bug）：before=%q", reverseAct.BeforeState)
+	}
+	if !strings.Contains(reverseAct.BeforeState, `"reverse":false`) {
+		t.Errorf("before_state 应含 reverse:false got %q", reverseAct.BeforeState)
+	}
+	if !strings.Contains(reverseAct.AfterState, `"reverse":true`) {
+		t.Errorf("after_state 应含 reverse:true got %q", reverseAct.AfterState)
 	}
 }
 
@@ -1662,6 +1929,100 @@ func TestListAIPlans(t *testing.T) {
 	}
 }
 
+// TestListActionsNotFound 验证 GET /projects/99999/actions 对不存在项目返回 404 (M-安全)。
+func TestListActionsNotFound(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	r := get("/projects/99999/actions")
+	if r.StatusCode != http.StatusNotFound {
+		t.Fatalf("list actions nonexistent project want 404 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+}
+
+// TestListAIPlansNotFound 验证 GET /projects/99999/ai-plans 对不存在项目返回 404 (M-安全)。
+func TestListAIPlansNotFound(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	r, _ := client.Get(apiURL("/projects/99999/ai-plans"))
+	if r.StatusCode != http.StatusNotFound {
+		t.Fatalf("list ai-plans nonexistent project want 404 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+}
+
+// TestGenerateAIPlanNotFound 验证 POST /projects/99999/ai-plans/generate 对不存在项目返回 404 (M-安全)。
+// generateAIPlanHandler 先校验项目归属再检查 LLM 配置，故未配置 LLM 时仍应返回 404 而非 503。
+func TestGenerateAIPlanNotFound(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	r := post("/projects/99999/ai-plans/generate", `{}`)
+	if r.StatusCode != http.StatusNotFound {
+		t.Fatalf("generate ai-plan nonexistent project want 404 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+}
+
+// TestApplyAIPlanNotFound 验证 POST /projects/99999/ai-plans/99999/apply 对不存在项目返回 404 (M-安全)。
+// applyAIPlanHandler 先校验项目归属再查找 plan，故越权 apply 会先被 404 拦截。
+func TestApplyAIPlanNotFound(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	r := post("/projects/99999/ai-plans/99999/apply", `{}`)
+	if r.StatusCode != http.StatusNotFound {
+		t.Fatalf("apply ai-plan nonexistent project want 404 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+}
+
+// TestRejectAIPlanNotFound 验证 POST /projects/99999/ai-plans/99999/reject 对不存在项目返回 404 (M-安全)。
+func TestRejectAIPlanNotFound(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	r := post("/projects/99999/ai-plans/99999/reject", `{}`)
+	if r.StatusCode != http.StatusNotFound {
+		t.Fatalf("reject ai-plan nonexistent project want 404 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+}
+
 // ---- AI 学习剪辑策略 (L-05) ----
 
 // TestGetAISuggestion 验证 GET /api/projects/:id/ai-suggestion?clip_id=X 返回建议
@@ -2144,4 +2505,82 @@ func TestAcceptAlreadyAcceptedReturns409(t *testing.T) {
 		t.Fatalf("reject after accept want 409 got %d", r.StatusCode)
 	}
 	r.Body.Close()
+}
+
+// TestExportProbeParallel 验证导出 probe 阶段对多片段并行执行 (Task 4.2 Step 2)。
+// 注入 mock ProbeFn 使每个 probe sleep 1s；4 个片段串行需 4s，并行应在 5s 内完成。
+// 通过计时 export 端点响应时间 + 统计峰值并发数双重验证并行性（probe 阶段同步阻塞响应）。
+func TestExportProbeParallel(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+
+	// 注入 mock ProbeFn：每个 probe sleep 1s 后返回固定 Meta；同时用 atomic 统计峰值并发数
+	probeSleep := 1 * time.Second
+	var inflight int32
+	var peakInflight int32
+	mockProbe := func(ctx context.Context, ffprobe, in string) (media.Meta, error) {
+		cur := atomic.AddInt32(&inflight, 1)
+		// 更新峰值并发数（CAS 循环避免竞态）
+		for {
+			p := atomic.LoadInt32(&peakInflight)
+			if cur <= p || atomic.CompareAndSwapInt32(&peakInflight, p, cur) {
+				break
+			}
+		}
+		defer atomic.AddInt32(&inflight, -1)
+		select {
+		case <-time.After(probeSleep):
+			return media.Meta{Width: 1920, Height: 1080, Fps: 30, HasAudio: true, DurationSec: 10}, nil
+		case <-ctx.Done():
+			return media.Meta{}, ctx.Err()
+		}
+	}
+	srv := httptest.NewServer(New(Deps{
+		Store:         st,
+		Auth:          a,
+		FPS:           30,
+		SessionLocker: session.New(),
+		ProbeFn:       mockProbe,
+		FFmpegBin:     "ffmpeg-noop", // 不会被实际调用，避免污染测试环境
+	}))
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, Timeout: 30 * time.Second}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 创建 4 个 source（不同路径），各自加 1 个 clip
+	for i := 0; i < 4; i++ {
+		src, _ := st.CreateSource(proj.ID, fmt.Sprintf("/f/%d.mp4", i+1))
+		st.UpdateSourceMeta(src.ID, store.SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+		st.AppendClipWithFPS(proj.ID, src.ID, 0, 300, 30)
+	}
+
+	// 计时调用 export 端点
+	start := time.Now()
+	r := post(fmt.Sprintf("/projects/%d/export", proj.ID), `{"resolution":"720p","fps":30}`)
+	elapsed := time.Since(start)
+	r.Body.Close()
+
+	// 串行需 4s（4 × 1s），并行应在 5s 内完成（容忍 Windows CI / GOMAXPROCS=1 / GC 抖动）
+	if elapsed >= 5*time.Second {
+		t.Fatalf("probe 应并行执行，4 个 1s probe 总耗时 %v 应 < 5s（串行需 4s）", elapsed)
+	}
+	// 端点应返回 202 Accepted（probe 阶段成功后异步执行 ffmpeg，立即返回 running 状态）
+	if r.StatusCode != http.StatusAccepted {
+		t.Fatalf("export want 202 got %d (elapsed %v)", r.StatusCode, elapsed)
+	}
+	// 直接验证并行性：至少有 2 个 probe 同时在执行
+	if peak := atomic.LoadInt32(&peakInflight); peak < 2 {
+		t.Fatalf("probe 应并行执行，峰值并发数 %d 应 >= 2（串行执行则为 1）", peak)
+	}
 }

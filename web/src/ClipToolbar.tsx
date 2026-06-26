@@ -1,4 +1,6 @@
-export function ClipToolbar({
+import { memo } from "react";
+
+export const ClipToolbar = memo(function ClipToolbar({
   hasClip,
   onSplit, onDelete, onMerge, onDuplicate, onUndo, onRedo, canUndo, canRedo, onFreeze
 }: {
@@ -24,4 +26,4 @@ export function ClipToolbar({
       <button disabled={!canRedo} onClick={onRedo}>重做</button>
     </div>
   );
-}
+});

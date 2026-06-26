@@ -1,4 +1,4 @@
-import { useEffect, useRef, useCallback, useState } from "react";
+import { useEffect, useRef, useCallback, useState, memo } from "react";
 import { getWaveform, type Source, type Marker, type Keyframe, type AIPlanItem } from "./api";
 import { pinchZoom, stripTileIndex, thumbSlots,
   clipStartsSec, clipDurSec, clipAtSec, rulerLabelSec, rulerStepSec,
@@ -38,11 +38,22 @@ interface TimelineProps {
 }
 
 // 时间线 x 轴单位为「秒」：每段宽度 = (out-in)/源fps × pxPerSecond，宽度与时长成正比(混合 fps 不失真)。
-export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe, planItems, onApplyPlanItem, onRejectPlanItem, applyingPlan }: TimelineProps) {
+export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe, planItems, onApplyPlanItem, onRejectPlanItem, applyingPlan }: TimelineProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // AI 计划 overlay canvas：独立层、绝对定位、不拦截主 canvas 交互(为阶段 4 Canvas 分层预留扩展点)
   const overlayRef = useRef<HTMLCanvasElement>(null);
-  const W = 390, H = 150;
+  // 静态层离屏 canvas：缓存色块/缩略图/波形/分组框/刻度尺/关键帧（数据/视图未变时跳过重建）
+  const staticCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const staticDirtyRef = useRef(true);
+  const prevDataRef = useRef<{ clips: typeof clips | null; sources: typeof sources | null; markers: typeof markers | null; keyframes: typeof keyframes | null }>({ clips: null, sources: null, markers: null, keyframes: null });
+  // 视图参数追踪 ref 声明位置见 imgVersion/waveformVersion 之后（避免引用未初始化变量）
+  // 容器 ref（ResizeObserver 监听尺寸变化，防抖 200ms 后标记静态层脏）
+  const containerRef = useRef<HTMLDivElement>(null);
+  // 高 DPI 适配：canvas 绘图缓冲乘 dpr，CSS 尺寸保持 W/H
+  const dpr = typeof window !== "undefined" ? (window.devicePixelRatio || 1) : 1;
+  // 容器宽度响应式：通过 ResizeObserver 跟随父级宽度（解决硬编码 390px 在手机横屏/窄屏不适配问题）
+  const [W, setW] = useState(390);
+  const H = 150;
   const centerX = W / 2;
   const centerSec = scrollSec + centerX / pxPerSecond;
 
@@ -65,6 +76,53 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
   // 音频波形缓存：source_id -> number[]；加载完成后递增 waveformVersion 触发重绘 (L-04)
   const waveformCache = useRef<Map<number, number[]>>(new Map());
   const [waveformVersion, setWaveformVersion] = useState(0);
+
+  // 视图参数追踪：scrollSec/pxPerSecond/imgVersion/waveformVersion 任一变化时静态层需重建
+  // 否则滚动/缩放时静态层不重建，色块/缩略图/波形/刻度尺冻结在旧位置(H1)
+  // 声明在 imgVersion/waveformVersion 之后以避免引用未初始化变量（const TDZ）
+  const prevViewRef = useRef<{ scrollSec: number; pxPerSecond: number; imgVersion: number; waveformVersion: number }>({ scrollSec, pxPerSecond, imgVersion, waveformVersion });
+
+  // 数据变化检测：clips/sources/markers/keyframes 引用变化 或 视图参数(scrollSec/pxPerSecond/imgVersion/waveformVersion)变化
+  // 时标记静态层脏并重建。视图参数变化必须追踪，否则滚动/缩放时静态层不重建，色块/缩略图/波形/刻度尺冻结在旧位置(H1)
+  if (prevDataRef.current.clips !== clips ||
+      prevDataRef.current.sources !== sources ||
+      prevDataRef.current.markers !== markers ||
+      prevDataRef.current.keyframes !== keyframes ||
+      prevViewRef.current.scrollSec !== scrollSec ||
+      prevViewRef.current.pxPerSecond !== pxPerSecond ||
+      prevViewRef.current.imgVersion !== imgVersion ||
+      prevViewRef.current.waveformVersion !== waveformVersion) {
+    staticDirtyRef.current = true;
+    prevDataRef.current = { clips, sources, markers, keyframes };
+    prevViewRef.current = { scrollSec, pxPerSecond, imgVersion, waveformVersion };
+  }
+
+  // ResizeObserver：容器尺寸变化时防抖 200ms 后标记静态层脏（触发重建）
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    // 特性检测：旧 WebView 不支持 ResizeObserver 会崩 (L-1 兼容性)
+    if (typeof ResizeObserver === "undefined") return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const ro = new ResizeObserver((entries) => {
+      if (entries.length === 0) return; // 忽略 polyfill 空回调
+      const w = entries[0].contentRect.width;
+      if (w > 0) {
+        // 容器宽度响应式：最小 320 防过小，跟随父级宽度
+        setW(Math.max(320, Math.round(w)));
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+          staticDirtyRef.current = true;
+          setImgVersion(v => v + 1); // 触发重绘
+        }, 200);
+      }
+    });
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
 
   // 加载有音频片段的波形数据（有时长的源可能有音频）
   useEffect(() => {
@@ -100,22 +158,26 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
     return img.complete && img.naturalWidth > 0 ? img : null;
   }, [projectId]);
 
-  const draw = useCallback(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d")!;
-    ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = "#2c2c2e";
-    ctx.fillRect(0, 0, W, H);
+  // ---- 静态层绘制（离屏 canvas）：色块/缩略图/波形/分组框/刻度尺/关键帧/片段边框 ----
+  // 数据/视图未变时跳过重建（staticDirtyRef 控制），主 canvas 仅 blit 离屏图像 + 绘制动态层。
+  const drawStatic = useCallback(() => {
+    if (!staticCanvasRef.current) {
+      staticCanvasRef.current = document.createElement("canvas");
+    }
+    const sc = staticCanvasRef.current;
+    sc.width = W * dpr;
+    sc.height = H * dpr;
+    const sctx = sc.getContext("2d")!;
+    sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    sctx.clearRect(0, 0, W, H);
+    sctx.fillStyle = "#2c2c2e";
+    sctx.fillRect(0, 0, W, H);
 
     const starts = clipStartsSec(clips, sources);
     const visibleStart = scrollSec;
     const visibleEnd = scrollSec + W / pxPerSecond;
     const colors = ["#5a5a5c", "#3a3a4a", "#4a5a4a", "#5a4a3a"];
     const top = 20, bh = H - 40;
-
-    const activeClip = clipAtSec(clips, sources, centerSec);
-    const isAtCenter = (clipId: number) => activeClip?.id === clipId;
 
     clips.forEach((c, i) => {
       const s = starts[i];
@@ -124,31 +186,30 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
       const wClip = durSec * pxPerSecond;
       if (xClip + wClip < -50 || xClip > W + 50) return;
 
-      // 片段间留 2px 间隙，使边界自然可见
       const gap = 2;
       const xGap = xClip + gap / 2;
       const wGap = wClip - gap;
 
       // 底色块
-      ctx.fillStyle = colors[i % colors.length];
-      ctx.fillRect(xGap, top, wGap, bh);
+      sctx.fillStyle = colors[i % colors.length];
+      sctx.fillRect(xGap, top, wGap, bh);
       // 片段间白色分隔线（gap 中心画 1px 白线）
       if (i > 0) {
-        ctx.strokeStyle = "#fff";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(xClip, top);
-        ctx.lineTo(xClip, top + bh);
-        ctx.stroke();
+        sctx.strokeStyle = "#fff";
+        sctx.lineWidth = 1;
+        sctx.beginPath();
+        sctx.moveTo(xClip, top);
+        sctx.lineTo(xClip, top + bh);
+        sctx.stroke();
       }
 
       // 缩略图：裁剪到 clip 区域内，按"固定像素宽 thumbW"平铺，按源真实秒采样。
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(xClip, top, wClip, bh);
-      ctx.clip();
-      const probe = getSheet(c.source_id, 0); // 用第 0 张确定源比例
-      let thumbW = bh; // 比例未知前的占位（接近方形）
+      sctx.save();
+      sctx.beginPath();
+      sctx.rect(xClip, top, wClip, bh);
+      sctx.clip();
+      const probe = getSheet(c.source_id, 0);
+      let thumbW = bh;
       if (probe) {
         const aspect = (probe.naturalWidth / 10) / (probe.naturalHeight / 10);
         thumbW = Math.max(8, Math.round(bh * aspect));
@@ -162,19 +223,17 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
         if (img) {
           const tw = img.naturalWidth / 10;
           const th = img.naturalHeight / 10;
-          ctx.drawImage(img, col * tw, row * th, tw, th, segX, top, thumbW, bh);
+          sctx.drawImage(img, col * tw, row * th, tw, th, segX, top, thumbW, bh);
         }
       }
-      ctx.restore();
+      sctx.restore();
 
-      // 绘制波形 (L-04)：在色块内绘制半透明镜像波形
-      // 波形数据覆盖源全时长，需按 clip 的 in_frame/out_frame 裁取对应片段
+      // 绘制波形 (L-04)
       const waveData = waveformCache.current.get(c.source_id);
       if (waveData && waveData.length > 0) {
         const src = sources.find(s => s.id === c.source_id);
         const srcDur = src?.duration_sec ?? 0;
         const srcFps = fpsOfClip(c, sources);
-        // 计算 clip 在源中的时间范围，映射到波形索引
         let startIdx = 0, endIdx = waveData.length;
         if (srcDur > 0 && srcFps > 0) {
           const inSec = c.in_frame / srcFps;
@@ -185,101 +244,78 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
         const sliceLen = endIdx - startIdx;
         const waveY = top + bh / 2;
         const waveH = bh * 0.6;
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(xClip, top, wClip, bh);
-        ctx.clip();
-        ctx.strokeStyle = "rgba(255,255,255,0.4)";
-        ctx.lineWidth = 1;
+        sctx.save();
+        sctx.beginPath();
+        sctx.rect(xClip, top, wClip, bh);
+        sctx.clip();
+        sctx.strokeStyle = "rgba(255,255,255,0.4)";
+        sctx.lineWidth = 1;
         const samples = Math.min(sliceLen, Math.floor(wClip));
         if (samples > 1) {
-          // 上半部分
-          ctx.beginPath();
+          sctx.beginPath();
           for (let j = 0; j < samples; j++) {
             const sampleIdx = startIdx + Math.floor((j / samples) * sliceLen);
             const val = waveData[sampleIdx];
             const sx = xClip + (j / samples) * wClip;
             const sy = waveY - val * waveH / 2;
-            if (j === 0) ctx.moveTo(sx, sy);
-            else ctx.lineTo(sx, sy);
+            if (j === 0) sctx.moveTo(sx, sy);
+            else sctx.lineTo(sx, sy);
           }
-          ctx.stroke();
-          // 镜像下半部分
-          ctx.beginPath();
+          sctx.stroke();
+          sctx.beginPath();
           for (let j = 0; j < samples; j++) {
             const sampleIdx = startIdx + Math.floor((j / samples) * sliceLen);
             const val = waveData[sampleIdx];
             const sx = xClip + (j / samples) * wClip;
             const sy = waveY + val * waveH / 2;
-            if (j === 0) ctx.moveTo(sx, sy);
-            else ctx.lineTo(sx, sy);
+            if (j === 0) sctx.moveTo(sx, sy);
+            else sctx.lineTo(sx, sy);
           }
-          ctx.stroke();
+          sctx.stroke();
         }
-        ctx.restore();
+        sctx.restore();
       }
 
-      // 片段边框 — 当前片段用醒目绿色高亮
-      const isActive = isAtCenter(c.id);
-      ctx.strokeStyle = isActive ? "#32d74b" : "#aaa";
-      ctx.lineWidth = isActive ? 3 : 1;
-      ctx.strokeRect(xGap, top, wGap, bh);
-
-      // 多选模式下，选中片段加蓝色高亮边框
-      if (multiSelectMode && selectedClipIds?.has(c.id)) {
-        ctx.strokeStyle = "#0a84ff";
-        ctx.lineWidth = 4;
-        ctx.strokeRect(xGap, top, wGap, bh);
-      }
-
-      // 选中片段在右侧加小三角标记
-      if (isActive) {
-        ctx.fillStyle = "#32d74b";
-        ctx.beginPath();
-        ctx.moveTo(xGap + wGap - 8, top + bh - 8);
-        ctx.lineTo(xGap + wGap, top + bh - 8);
-        ctx.lineTo(xGap + wGap, top + bh);
-        ctx.fill();
-      }
+      // 片段边框（静态层统一灰色，激活高亮在动态层覆盖）
+      sctx.strokeStyle = "#aaa";
+      sctx.lineWidth = 1;
+      sctx.strokeRect(xGap, top, wGap, bh);
 
       // 左上角片段 id 标签（半透明底）
-      ctx.fillStyle = "rgba(0,0,0,0.55)";
-      ctx.fillRect(xClip, top, Math.min(wClip, 52), 15);
-      ctx.fillStyle = "#fff";
-      ctx.font = "bold 10px system-ui";
-      ctx.fillText(`#${c.id}`, xClip + 4, top + 11);
+      sctx.fillStyle = "rgba(0,0,0,0.55)";
+      sctx.fillRect(xClip, top, Math.min(wClip, 52), 15);
+      sctx.fillStyle = "#fff";
+      sctx.font = "bold 10px system-ui";
+      sctx.fillText(`#${c.id}`, xClip + 4, top + 11);
 
-      // 关键帧菱形标记：在片段色块上按 time_sec 定位，不同属性用不同颜色
+      // 关键帧菱形标记
       if (keyframes && wClip > 0 && durSec > 0) {
         const clipKfs = keyframes.filter(k => k.clip_id === c.id);
-        const kfY = top + bh / 2; // 垂直居中
+        const kfY = top + bh / 2;
         for (const kf of clipKfs) {
           const kfX = xClip + (kf.time_sec / durSec) * wClip;
           if (kfX < xClip - 6 || kfX > xClip + wClip + 6) continue;
-          // 颜色映射：tx/ty=蓝、scale=绿、rotation=紫、brightness/contrast/saturation=橙
           let color = "#ff9500";
           if (kf.property === "tx" || kf.property === "ty") color = "#0a84ff";
           else if (kf.property === "scale") color = "#32d74b";
           else if (kf.property === "rotation") color = "#bf5af2";
-          // 菱形 6px
           const half = 3;
-          ctx.fillStyle = color;
-          ctx.beginPath();
-          ctx.moveTo(kfX, kfY - half);
-          ctx.lineTo(kfX + half, kfY);
-          ctx.lineTo(kfX, kfY + half);
-          ctx.lineTo(kfX - half, kfY);
-          ctx.closePath();
-          ctx.fill();
-          // 白色描边增强可见性
-          ctx.strokeStyle = "#fff";
-          ctx.lineWidth = 1;
-          ctx.stroke();
+          sctx.fillStyle = color;
+          sctx.beginPath();
+          sctx.moveTo(kfX, kfY - half);
+          sctx.lineTo(kfX + half, kfY);
+          sctx.lineTo(kfX, kfY + half);
+          sctx.lineTo(kfX - half, kfY);
+          sctx.closePath();
+          sctx.fill();
+          sctx.strokeStyle = "#fff";
+          sctx.lineWidth = 1;
+          sctx.stroke();
         }
       }
     });
 
-    // 分组红框：每个非零 group_id 是一个连续块，画红框 + 组号 G{n}
+    // 分组红框
     const groupOrder: number[] = [];
     clips.forEach((c) => {
       const g = c.group_id ?? 0;
@@ -295,41 +331,96 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
         if (xe > x1) x1 = xe;
       });
       if (x1 <= 0 || x0 >= W) return;
-      ctx.strokeStyle = "#ff3b30";
-      ctx.lineWidth = 3;
-      ctx.strokeRect(x0 + 1, top - 3, x1 - x0 - 2, bh + 6);
-      ctx.fillStyle = "#ff3b30";
-      ctx.fillRect(Math.max(0, x0), top - 16, 26, 14);
-      ctx.fillStyle = "#fff";
-      ctx.font = "bold 10px system-ui";
-      ctx.fillText(`G${gi + 1}`, Math.max(0, x0) + 4, top - 5);
+      sctx.strokeStyle = "#ff3b30";
+      sctx.lineWidth = 3;
+      sctx.strokeRect(x0 + 1, top - 3, x1 - x0 - 2, bh + 6);
+      sctx.fillStyle = "#ff3b30";
+      sctx.fillRect(Math.max(0, x0), top - 16, 26, 14);
+      sctx.fillStyle = "#fff";
+      sctx.font = "bold 10px system-ui";
+      sctx.fillText(`G${gi + 1}`, Math.max(0, x0) + 4, top - 5);
     });
 
-    // Ruler: 按秒自适应步长，标签显示时间(与 fps 无关)
-    ctx.fillStyle = "#888";
-    ctx.font = "10px system-ui";
+    // Ruler
+    sctx.fillStyle = "#888";
+    sctx.font = "10px system-ui";
     const stepSec = rulerStepSec(pxPerSecond, 64);
     const startT = Math.floor(visibleStart / stepSec) * stepSec;
     for (let t = startT; t <= visibleEnd; t += stepSec) {
       const x = (t - scrollSec) * pxPerSecond;
       if (x < 0 || x > W) continue;
-      ctx.fillRect(x, 0, 1, 8);
-      ctx.fillText(rulerLabelSec(t), x + 3, 8);
+      sctx.fillRect(x, 0, 1, 8);
+      sctx.fillText(rulerLabelSec(t), x + 3, 8);
     }
+
+    staticDirtyRef.current = false;
+  }, [clips, sources, pxPerSecond, scrollSec, W, H, getSheet, imgVersion, waveformVersion, keyframes, dpr]);
+
+  // ---- 动态层绘制（主 canvas）：blit 静态层 + 播放头/选中高亮/标记点 ----
+  const draw = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d")!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+
+    // 静态层脏时先重建离屏 canvas
+    if (staticDirtyRef.current) {
+      drawStatic();
+    }
+    // blit 静态层到主 canvas（设备像素 → CSS 像素映射）
+    if (staticCanvasRef.current) {
+      ctx.drawImage(staticCanvasRef.current, 0, 0, W * dpr, H * dpr, 0, 0, W, H);
+    }
+
+    const starts = clipStartsSec(clips, sources);
+    const top = 20, bh = H - 40;
+    const activeClip = clipAtSec(clips, sources, centerSec);
+    const isAtCenter = (clipId: number) => activeClip?.id === clipId;
+
+    clips.forEach((c, i) => {
+      const s = starts[i];
+      const durSec = clipDurSec(c, sources);
+      const xClip = (s - scrollSec) * pxPerSecond;
+      const wClip = durSec * pxPerSecond;
+      if (xClip + wClip < -50 || xClip > W + 50) return;
+      const gap = 2;
+      const xGap = xClip + gap / 2;
+      const wGap = wClip - gap;
+
+      // 激活片段绿色高亮边框 + 右下角三角标记
+      const isActive = isAtCenter(c.id);
+      if (isActive) {
+        ctx.strokeStyle = "#32d74b";
+        ctx.lineWidth = 3;
+        ctx.strokeRect(xGap, top, wGap, bh);
+        ctx.fillStyle = "#32d74b";
+        ctx.beginPath();
+        ctx.moveTo(xGap + wGap - 8, top + bh - 8);
+        ctx.lineTo(xGap + wGap, top + bh - 8);
+        ctx.lineTo(xGap + wGap, top + bh);
+        ctx.fill();
+      }
+
+      // 多选模式下，选中片段加蓝色高亮边框
+      if (multiSelectMode && selectedClipIds?.has(c.id)) {
+        ctx.strokeStyle = "#0a84ff";
+        ctx.lineWidth = 4;
+        ctx.strokeRect(xGap, top, wGap, bh);
+      }
+    });
 
     // 标记点：垂直橙色线(2px 宽，全高)，顶部小菱形，非空标签显示在顶部
     if (markers && markers.length) {
       markers.forEach((m) => {
         const x = (m.position_sec - scrollSec) * pxPerSecond;
         if (x < -20 || x > W + 20) return;
-        // 垂直线
         ctx.strokeStyle = m.color || "#ff9500";
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(x, 0);
         ctx.lineTo(x, H);
         ctx.stroke();
-        // 顶部小菱形标记
         ctx.fillStyle = m.color || "#ff9500";
         ctx.beginPath();
         ctx.moveTo(x, 2);
@@ -338,7 +429,6 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
         ctx.lineTo(x - 5, 8);
         ctx.closePath();
         ctx.fill();
-        // 非空标签：显示在菱形右侧
         if (m.label) {
           ctx.fillStyle = "rgba(0,0,0,0.6)";
           const labelW = Math.min(m.label.length * 6 + 6, 80);
@@ -357,7 +447,7 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
     ctx.moveTo(centerX, 0);
     ctx.lineTo(centerX, H);
     ctx.stroke();
-  }, [clips, sources, pxPerSecond, scrollSec, W, H, centerX, centerSec, getSheet, imgVersion, waveformVersion, multiSelectMode, selectedClipIds, markers, keyframes]);
+  }, [drawStatic, clips, sources, pxPerSecond, scrollSec, W, H, centerX, centerSec, multiSelectMode, selectedClipIds, markers, dpr]);
 
   useEffect(() => { draw(); }, [draw]);
 
@@ -368,6 +458,8 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
     const canvas = overlayRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d")!;
+    // 高 DPI 适配：overlay canvas 绘图缓冲乘 dpr，逻辑坐标保持 W/H
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     if (!planItems || planItems.length === 0) return;
     const starts = clipStartsSec(clips, sources);
@@ -397,7 +489,7 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
         ctx.fillRect(xClip, top, wClip, bh);
       }
     });
-  }, [clips, sources, pxPerSecond, scrollSec, planItems, W, H]);
+  }, [clips, sources, pxPerSecond, scrollSec, planItems, W, H, dpr]);
 
   useEffect(() => { drawPlan(); }, [drawPlan]);
 
@@ -537,16 +629,21 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
         {onAddMarker && <button onClick={() => onAddMarker(centerSec)}>+ 标记</button>}
         <span style={{ marginLeft: "auto", color: "#ff9500" }}>中线: {rulerLabelSec(centerSec)}</span>
       </div>
-      {/* 相对容器：包裹主 canvas + overlay，让 overlay 精确覆盖主 canvas */}
-      <div style={{ position: "relative", width: W, height: H }}>
-        <canvas ref={canvasRef} width={W} height={H}
+      {/* 相对容器：包裹主 canvas + overlay，让 overlay 精确覆盖主 canvas。
+          containerRef 用于 ResizeObserver 监听容器尺寸变化（防抖 200ms 触发静态层重建）。
+          容器宽度 100% 跟随父级，W 状态由 ResizeObserver 更新，canvas 缓冲与 CSS 尺寸同步。 */}
+      <div ref={containerRef} style={{ position: "relative", width: "100%", height: H }}>
+        {/* 高 DPI 适配：绘图缓冲 W*dpr × H*dpr，CSS 尺寸保持 W × H */}
+        <canvas ref={canvasRef} width={W * dpr} height={H * dpr}
+          aria-label="时间线预览，显示片段色块、缩略图、波形与播放头"
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
           style={{ width: W, height: H, background: "#2c2c2e", borderRadius: 4, touchAction: "none" }} />
         {/* AI 计划 overlay：绝对定位覆盖在主 canvas 之上，不拦截触摸事件 */}
-        <canvas ref={overlayRef} width={W} height={H} data-testid="plan-overlay"
+        <canvas ref={overlayRef} width={W * dpr} height={H * dpr} data-testid="plan-overlay"
+          aria-label="AI 计划覆盖层"
           style={{ position: "absolute", left: 0, top: 0, width: W, height: H, pointerEvents: "none", borderRadius: 4 }} />
       </div>
       {/* 接受/拒绝按钮：仅当有计划条目时显示 */}
@@ -558,4 +655,4 @@ export function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, on
       )}
     </div>
   );
-}
+});

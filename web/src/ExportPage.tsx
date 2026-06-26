@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { ExportParams } from "./api";
-import { startExportV2, exportStatus } from "./api";
+import { useEffect, useMemo, useRef, useState, memo, lazy, Suspense } from "react";
+import type { ExportParams, ActionReport } from "./api";
+import { startExportV2, exportStatus, getActionReport } from "./api";
 import { ExportedList } from "./ExportedList";
-import { ActionSummaryPanel } from "./ActionSummaryPanel";
+// 懒加载：操作摘要面板仅在用户点击查看时加载，减少初始 bundle 大小
+const ActionSummaryPanel = lazy(() => import("./ActionSummaryPanel").then(m => ({ default: m.ActionSummaryPanel })));
 import { resolutionOptions, outputDims, RESOLUTION_TIERS } from "./exportDims";
 import { fmtDuration } from "./mediaFmt";
 
@@ -10,9 +11,16 @@ const FPS_OPTIONS = [20, 24, 30, 60];
 const VCODECS = ["", "libx264", "h264_qsv", "hevc_qsv"];
 const VCODEC_LABELS: Record<string, string> = { "": "自动(编码)", "libx264": "libx264(软)", "h264_qsv": "h264_qsv", "hevc_qsv": "hevc_qsv" };
 
+// 操作类型 → 中文标签（导出报告操作分布展示用）
+const REPORT_ACTION_LABELS: Record<string, string> = {
+  split: "分割", delete: "删除", move: "移动", duplicate: "复制", merge: "合并",
+  transform: "变换", speed: "调速", volume: "音量", mute: "静音", freeze: "定格",
+  reverse: "倒放", batch_delete: "批量删除",
+};
+
 // 导出页：选择参数 → 导出 → 轮询进度 → 结果/重试/降参重试 → 已导出管理。
 // aspect 用于按当前输出比例计算各分辨率档位的真实宽高(bug7)。
-export function ExportPage({ projectId, canExport, aspect = "16:9", sourceFps, durationSec = 0 }: { projectId: number; canExport: boolean; aspect?: string; sourceFps?: number; durationSec?: number }) {
+export const ExportPage = memo(function ExportPage({ projectId, canExport, aspect = "16:9", sourceFps, durationSec = 0 }: { projectId: number; canExport: boolean; aspect?: string; sourceFps?: number; durationSec?: number }) {
   const defaultFps = sourceFps && sourceFps >= 1 ? Math.round(sourceFps) : 30;
   const [resolution, setResolution] = useState("1080p");
   const [fps, setFps] = useState(defaultFps);
@@ -23,6 +31,8 @@ export function ExportPage({ projectId, canExport, aspect = "16:9", sourceFps, d
   const [file, setFile] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
   const [showSummary, setShowSummary] = useState(false);
+  // 阶段4：导出完成后加载操作报告（采纳率/操作分布/编辑时长）
+  const [report, setReport] = useState<ActionReport | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pollCountRef = useRef(0);
   const resOptions = useMemo(() => resolutionOptions(aspect), [aspect]);
@@ -48,6 +58,7 @@ export function ExportPage({ projectId, canExport, aspect = "16:9", sourceFps, d
 
   async function run(downscale?: number) {
     setStatus("running"); setFile("");
+    setReport(null); // 重置报告，避免显示上一次导出的旧数据
     try {
       await startExportV2(projectId, params(), downscale);
     } catch {
@@ -69,6 +80,8 @@ export function ExportPage({ projectId, canExport, aspect = "16:9", sourceFps, d
           setStatus("done"); setFile(st.file || "");
           setRefreshKey((k) => k + 1);
           if (pollRef.current) clearInterval(pollRef.current);
+          // 阶段4：导出完成后加载操作报告（失败不阻塞 UI）
+          getActionReport(projectId).then(setReport).catch(() => {});
         } else if (st.status === "failed") {
           setStatus("failed");
           if (pollRef.current) clearInterval(pollRef.current);
@@ -127,11 +140,57 @@ export function ExportPage({ projectId, canExport, aspect = "16:9", sourceFps, d
         <video src={file} controls style={{ width: "100%", marginTop: 8, background: "#000" }} />
       )}
 
+      {/* 阶段4：导出完成后显示操作报告（采纳率/操作分布/编辑时长） */}
+      {status === "done" && report && (
+        <div style={{ marginTop: 8, padding: 8, background: "#1c1c1e", borderRadius: 8, border: "1px solid #333", fontSize: 12 }}>
+          <div style={{ marginBottom: 6, fontWeight: "bold" }}>导出报告</div>
+          {/* 采纳率进度条 */}
+          <div style={{ marginBottom: 8 }}>
+            <div style={{ color: "#aaa", marginBottom: 4 }}>采纳率: {Math.round((report.adoption.rate ?? 0) * 100)}%</div>
+            <div style={{ background: "#333", height: 8, borderRadius: 4, overflow: "hidden" }}>
+              <div style={{ background: "#30d158", height: "100%", width: `${Math.round((report.adoption.rate ?? 0) * 100)}%` }} />
+            </div>
+            <div style={{ color: "#888", marginTop: 2 }}>
+              已采纳 {report.adoption.accepted ?? 0} / {report.adoption.total ?? 0}
+            </div>
+          </div>
+          {/* 操作分布列表（标签云形式，鼠标悬停 title 显示次数+占比） */}
+          {Object.keys(report.action_distribution ?? {}).length > 0 && (
+            <div style={{ marginBottom: 8 }}>
+              <div style={{ color: "#aaa", marginBottom: 4 }}>操作分布</div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {Object.entries(report.action_distribution).map(([type, count]) => {
+                  // 占比 = 该类型次数 / 总操作数；total=0 时避免除零
+                  const total = report.total_actions ?? 0;
+                  const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+                  return (
+                    <span
+                      key={type}
+                      title={`${count} 次（${pct}%）`}
+                      style={{ background: "#2c2c2e", padding: "2px 8px", borderRadius: 8 }}
+                    >
+                      {REPORT_ACTION_LABELS[type] ?? type}: {count}次
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {/* 编辑时长 + 总操作数 */}
+          <div style={{ color: "#aaa" }}>
+            <span>编辑时长: {fmtDuration(report.edit_duration_sec ?? 0)}</span>
+            <span style={{ marginLeft: 12 }}>总操作数: {report.total_actions ?? 0}</span>
+          </div>
+        </div>
+      )}
+
       {showSummary && (
-        <ActionSummaryPanel projectId={projectId} onClose={() => setShowSummary(false)} />
+        <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载操作摘要...</div>}>
+          <ActionSummaryPanel projectId={projectId} onClose={() => setShowSummary(false)} />
+        </Suspense>
       )}
 
       <ExportedList projectId={projectId} refreshKey={refreshKey} />
     </div>
   );
-}
+});

@@ -1,9 +1,9 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, memo } from "react";
 import type { ExportRecord } from "./api";
 import { listExports, deleteExport, deleteAllExports, renameExport } from "./api";
 
 // 已导出项目管理：列出、播放、删除、重命名、属性显示。
-export function ExportedList({ projectId, refreshKey }: { projectId: number; refreshKey?: number }) {
+export const ExportedList = memo(function ExportedList({ projectId, refreshKey }: { projectId: number; refreshKey?: number }) {
   const [items, setItems] = useState<ExportRecord[]>([]);
   const [renamingId, setRenamingId] = useState<number | null>(null);
   const [renameVal, setRenameVal] = useState("");
@@ -75,7 +75,7 @@ export function ExportedList({ projectId, refreshKey }: { projectId: number; ref
       })}
     </div>
   );
-}
+});
 
 function parseExportParams(s: string): { out_w?: number; out_h?: number; fps?: number; bitrate?: string; vcodec?: string; resolution?: string } | null {
   try { return JSON.parse(s); } catch { return null; }

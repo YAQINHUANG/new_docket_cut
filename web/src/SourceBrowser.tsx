@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, memo } from "react";
 import { browse, probeFile, uploadSource } from "./api";
 import type { BrowseEntry } from "./api";
 
-export function SourceBrowser({ basePath, onImport, projectId, onUploadComplete }: { basePath: string; onImport: (paths: string[]) => void; projectId: number; onUploadComplete?: () => void }) {
+export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, projectId, onUploadComplete }: { basePath: string; onImport: (paths: string[]) => void; projectId: number; onUploadComplete?: () => void }) {
   const [entries, setEntries] = useState<BrowseEntry[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [currentPath, setCurrentPath] = useState(basePath);
@@ -125,4 +125,4 @@ export function SourceBrowser({ basePath, onImport, projectId, onUploadComplete 
       )}
     </div>
   );
-}
+});
