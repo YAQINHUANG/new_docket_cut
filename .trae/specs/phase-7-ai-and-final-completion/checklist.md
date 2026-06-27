@@ -17,44 +17,44 @@
 ## 阶段 1：切片 27 前置审核修复
 
 ### 后端高危修复
-- [x] `internal/session/lock.go` 的 `Refresh` 方法在编辑 handler 中被调用（grep 验证至少 8 处调用点）
-- [x] `internal/store/store.go` 新增 `PushHistoryAndReplaceTx` 事务方法，单元测试覆盖回滚场景
-- [x] `transformHandler`/`copyAttrsHandler`/`replaceHandler`/`setClipSpeed`/`setClipVolume`/`batchDeleteClips`/`reverseHandler` 7 个 handler 改用 `PushHistoryAndReplaceTx`
-- [x] `freezeHandler` 关键帧转移逻辑实现，单元测试验证 timeSec >= freezeTime 的关键帧移到 right 片段
+- [ ] `internal/session/lock.go` 的 `Refresh` 方法在编辑 handler 中被调用（grep 验证至少 8 处调用点）
+- [ ] `internal/store/store.go` 新增 `PushHistoryAndReplaceTx` 事务方法，单元测试覆盖回滚场景
+- [ ] `transformHandler`/`copyAttrsHandler`/`replaceHandler`/`setClipSpeed`/`setClipVolume`/`batchDeleteClips`/`reverseHandler` 7 个 handler 改用 `PushHistoryAndReplaceTx`
+- [ ] `freezeHandler` 关键帧转移逻辑实现，单元测试验证 timeSec >= freezeTime 的关键帧移到 right 片段
 
 ### 前端高危修复
-- [x] `EditorPage.tsx:334` 的 `handleSplit` 中 `offsetWithin` 包含 `(currentClip.speed ?? 1)` 因子
-- [x] `handleSpeedChange`/`handleColorChange`/`handleFadeChange`/`handleVolumeChange` 失败时回滚 state 和 clips（参照 `handleMuteToggle` 模式）
-- [x] `keyframeMath.ts:12` 的 `interpolateKeyframes` 对 `dt <= 0` 跳过区间返回前一个值
-- [x] `handleAddKeyframe`/`handleDeleteKeyframe` 使用 `kfReqId` ref 防竞态，await 返回后比对 reqId
+- [ ] `EditorPage.tsx:334` 的 `handleSplit` 中 `offsetWithin` 包含 `(currentClip.speed ?? 1)` 因子
+- [ ] `handleSpeedChange`/`handleColorChange`/`handleFadeChange`/`handleVolumeChange` 失败时回滚 state 和 clips（参照 `handleMuteToggle` 模式）
+- [ ] `keyframeMath.ts:12` 的 `interpolateKeyframes` 对 `dt <= 0` 跳过区间返回前一个值
+- [ ] `handleAddKeyframe`/`handleDeleteKeyframe` 使用 `kfReqId` ref 防竞态，await 返回后比对 reqId
 
 ### 中危修复 + 清理
 - [x] 11 个缺失 handler 补全 `s.logAction` 埋点（copyAttrs/replace/paste/7 个分组/aspect）
-- [x] `EditorPage.tsx` 所有写 handler 开头有 `if (!online) { setLastAction("离线模式：只读"); return; }`
-- [x] `SourceBrowser.tsx:63` 上级按钮夹紧 basePath
-- [x] `Timeline.tsx` 的 `onSeek` prop 删除 + `EditorPage.tsx:850` 传值删除
+- [ ] `EditorPage.tsx` 所有写 handler 开头有 `if (!online) { setLastAction("离线模式：只读"); return; }`
+- [ ] `SourceBrowser.tsx:63` 上级按钮夹紧 basePath
+- [ ] `Timeline.tsx` 的 `onSeek` prop 删除 + `EditorPage.tsx:850` 传值删除
 - [x] `internal/media/ffmpeg.go` 的 `ProbeDurationSec` 死代码删除
-- [x] `web/src/transform.ts:21` 的 `fitScale` 加 `srcW/H <= 0` 防护
-- [x] `EditorPage.tsx` 重复 cleanup effect 合并为 1 个
+- [ ] `web/src/transform.ts:21` 的 `fitScale` 加 `srcW/H <= 0` 防护
+- [ ] `EditorPage.tsx` 重复 cleanup effect 合并为 1 个
 
 ### 测试与构建
 - [x] `go test ./... -short -count=1` 全通过
-- [x] `cd web && npx vitest run` 全通过（新增测试 ≥ 10 个）
-- [x] `cd web && npx tsc -b` 无错误
-- [x] `cd web && npm run build` 成功
+- [ ] `cd web && npx vitest run` 全通过（新增测试 ≥ 10 个）
+- [ ] `cd web && npx tsc -b` 无错误
+- [ ] `cd web && npm run build` 成功
 
 ### 多 subagent 审核（循环 B）
-- [x] 第一轮并行调用 4 个 search subagent 审核（安全/正确性/性能/测试覆盖）
-- [x] 汇总所有 subagent 发现项，逐项修复
-- [x] 重跑 `go test ./... -short -count=1` + `cd web && npx vitest run` + `npx tsc -b` + `npm run build` 全绿
-- [x] 复审：再次并行调用 4 个相同 subagent
-- [x] **4 个 subagent 全部输出"通过" + 全量测试绿**（若有新发现，回到修复步骤循环）
+- [ ] 第一轮并行调用 4 个 search subagent 审核（安全/正确性/性能/测试覆盖）
+- [ ] 汇总所有 subagent 发现项，逐项修复
+- [ ] 重跑 `go test ./... -short -count=1` + `cd web && npx vitest run` + `npx tsc -b` + `npm run build` 全绿
+- [ ] 复审：再次并行调用 4 个相同 subagent
+- [ ] **4 个 subagent 全部输出"通过" + 全量测试绿**（若有新发现，回到修复步骤循环）
 
 ### 文档与 commit
-- [x] `AGENTS.md` / `CLAUDE.md` 增加 V19 修订记录
-- [x] 需求文档 L-07 状态更新
-- [x] `docs/superpowers/plans/2026-06-25-phase7-slice27-preflight.md` 创建
-- [x] git commit 成功
+- [ ] `AGENTS.md` / `CLAUDE.md` 增加 V19 修订记录
+- [ ] 需求文档 L-07 状态更新
+- [ ] `docs/superpowers/plans/2026-06-25-phase7-slice27-preflight.md` 创建
+- [ ] git commit 成功
 
 ---
 
@@ -70,29 +70,29 @@
 - [x] `GET /api/projects/:id/ai-plans` 端点实现
 
 ### 前端
-- [x] `api.ts` 新增 `AIPlan`/`AIPlanItem` 类型 + 4 个 API 函数 + 测试通过
-- [x] `Timeline.tsx` 新增 `planItems` prop + 计划层 canvas 渲染 + 测试通过
-- [x] `EditorPage.tsx` 新增 `aiPlan` state + "生成 AI 计划"按钮 + 3 个 handler + 测试通过
-- [x] `ParamPanel.tsx` 增加计划条目预览
+- [ ] `api.ts` 新增 `AIPlan`/`AIPlanItem` 类型 + 4 个 API 函数 + 测试通过
+- [ ] `Timeline.tsx` 新增 `planItems` prop + 计划层 canvas 渲染 + 测试通过
+- [ ] `EditorPage.tsx` 新增 `aiPlan` state + "生成 AI 计划"按钮 + 3 个 handler + 测试通过
+- [ ] `ParamPanel.tsx` 增加计划条目预览
 
 ### 多 subagent 审核（循环 B）
-- [x] 第一轮并行调用 5 个 search subagent 审核（安全/正确性/性能/UX/测试覆盖）
-- [x] 汇总所有 subagent 发现项，逐项修复
-- [x] 重跑 `go test ./... -short -count=1` + `cd web && npx vitest run` + `npx tsc -b` + `npm run build` 全绿
-- [x] 复审：再次并行调用 5 个相同 subagent
-- [x] **5 个 subagent 全部输出"通过" + 全量测试绿**（若有新发现，回到修复步骤循环）
+- [ ] 第一轮并行调用 5 个 search subagent 审核（安全/正确性/性能/UX/测试覆盖）
+- [ ] 汇总所有 subagent 发现项，逐项修复
+- [ ] 重跑 `go test ./... -short -count=1` + `cd web && npx vitest run` + `npx tsc -b` + `npm run build` 全绿
+- [ ] 复审：再次并行调用 5 个相同 subagent
+- [ ] **5 个 subagent 全部输出"通过" + 全量测试绿**（若有新发现，回到修复步骤循环）
 
 ### 测试与构建
-- [x] `go test ./... -short -count=1` 全通过
-- [x] `cd web && npx vitest run` 全通过
-- [x] `cd web && npx tsc -b` 无错误
-- [x] `cd web && npm run build` 成功
+- [ ] `go test ./... -short -count=1` 全通过
+- [ ] `cd web && npx vitest run` 全通过
+- [ ] `cd web && npx tsc -b` 无错误
+- [ ] `cd web && npm run build` 成功
 
 ### 文档与 commit
-- [x] `AGENTS.md` / `CLAUDE.md` V20
-- [x] 需求文档 L-06 状态为「已实现」
-- [x] `docs/superpowers/plans/2026-06-25-phase7-slice28-ai-plan.md` 创建
-- [x] git commit 成功
+- [ ] `AGENTS.md` / `CLAUDE.md` V20
+- [ ] 需求文档 L-06 状态为「已实现」
+- [ ] `docs/superpowers/plans/2026-06-25-phase7-slice28-ai-plan.md` 创建
+- [ ] git commit 成功
 
 ---
 

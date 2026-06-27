@@ -1,8 +1,8 @@
-import { useEffect, useRef, useCallback, useState, memo } from "react";
+import { useEffect, useRef, useCallback, useState, useMemo, memo } from "react";
 import { getWaveform, type Source, type Marker, type Keyframe, type AIPlanItem } from "./api";
 import { pinchZoom, stripTileIndex, thumbSlots,
   clipStartsSec, clipDurSec, clipAtSec, rulerLabelSec, rulerStepSec,
-  zoomAnchorScrollSec, dragScrollSec, fpsOfClip } from "./timelineMath";
+  zoomAnchorScrollSec, dragScrollSec, fpsOfClip, snapSec, totalSec } from "./timelineMath";
 
 const STEP_GEARS = [1, 5, 10, 30, 60]; // 时间线步进档位(帧)，与预览区一致可调
 
@@ -35,10 +35,12 @@ interface TimelineProps {
   onApplyPlanItem?: (index: number) => void;
   onRejectPlanItem?: (index: number) => void;
   applyingPlan?: boolean;
+  onTrim?: (cid: number, params: { in_frame?: number; out_frame?: number }) => void;
+  snapEnabled?: boolean;
 }
 
 // 时间线 x 轴单位为「秒」：每段宽度 = (out-in)/源fps × pxPerSecond，宽度与时长成正比(混合 fps 不失真)。
-export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe, planItems, onApplyPlanItem, onRejectPlanItem, applyingPlan }: TimelineProps) {
+export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe, planItems, onApplyPlanItem, onRejectPlanItem, applyingPlan, onTrim, snapEnabled }: TimelineProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // AI 计划 overlay canvas：独立层、绝对定位、不拦截主 canvas 交互(为阶段 4 Canvas 分层预留扩展点)
   const overlayRef = useRef<HTMLCanvasElement>(null);
@@ -77,6 +79,13 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   const waveformCache = useRef<Map<number, number[]>>(new Map());
   const [waveformVersion, setWaveformVersion] = useState(0);
 
+  // O-05 修剪预览：拖拽期间实时记录当前修剪边的新位置(秒偏移)，驱动 overlay 重绘竖线+帧号(issue1/issue3)
+  // null 时不绘制；pointerUp 时清空，避免遗留残留指示
+  const [trimPreview, setTrimPreview] = useState<{ clipId: number; edge: "left" | "right"; deltaSec: number } | null>(null);
+  // O-06 磁吸辅助线：snap 命中时记录目标秒，draw 时绘制顶到底虚线(issue5)
+  // null 时不绘制；pointerUp 时清空，避免遗留残留指示
+  const [snapLineSec, setSnapLineSec] = useState<number | null>(null);
+
   // 视图参数追踪：scrollSec/pxPerSecond/imgVersion/waveformVersion 任一变化时静态层需重建
   // 否则滚动/缩放时静态层不重建，色块/缩略图/波形/刻度尺冻结在旧位置(H1)
   // 声明在 imgVersion/waveformVersion 之后以避免引用未初始化变量（const TDZ）
@@ -96,6 +105,14 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     prevDataRef.current = { clips, sources, markers, keyframes };
     prevViewRef.current = { scrollSec, pxPerSecond, imgVersion, waveformVersion };
   }
+
+  // O-06 磁吸目标集合：[起点0, ...各段起点, 末尾totalSec](issue4)
+  // 用 useMemo 缓存避免每次 pointermove 重复计算 clipStartsSec(issue11)
+  const snapTargets = useMemo(() => {
+    const starts = clipStartsSec(clips, sources);
+    const end = totalSec(clips, sources);
+    return [0, ...starts, end];
+  }, [clips, sources]);
 
   // ResizeObserver：容器尺寸变化时防抖 200ms 后标记静态层脏（触发重建）
   useEffect(() => {
@@ -281,6 +298,14 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       sctx.lineWidth = 1;
       sctx.strokeRect(xGap, top, wGap, bh);
 
+      // O-05 修剪手柄：左右边缘 6px 宽半透明白色竖条作为视觉指示(issue2)
+      // 宽 6px、高 = 片段高度，仅当 clip 宽度足够时绘制避免小片段视觉污染
+      if (wGap > 12) {
+        sctx.fillStyle = "rgba(255,255,255,0.4)";
+        sctx.fillRect(xGap, top, 6, bh);
+        sctx.fillRect(xGap + wGap - 6, top, 6, bh);
+      }
+
       // 左上角片段 id 标签（半透明底）
       sctx.fillStyle = "rgba(0,0,0,0.55)";
       sctx.fillRect(xClip, top, Math.min(wClip, 52), 15);
@@ -447,13 +472,31 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     ctx.moveTo(centerX, 0);
     ctx.lineTo(centerX, H);
     ctx.stroke();
-  }, [drawStatic, clips, sources, pxPerSecond, scrollSec, W, H, centerX, centerSec, multiSelectMode, selectedClipIds, markers, dpr]);
+
+    // O-06 磁吸辅助线：snapLineSec 非 null 时绘制从顶到底的虚线(issue5)
+    if (snapLineSec !== null) {
+      const sx = (snapLineSec - scrollSec) * pxPerSecond;
+      if (sx >= -20 && sx <= W + 20) {
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = "rgba(255,255,255,0.6)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, H);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+    }
+  }, [drawStatic, clips, sources, pxPerSecond, scrollSec, W, H, centerX, centerSec, multiSelectMode, selectedClipIds, markers, dpr, snapLineSec]);
 
   useEffect(() => { draw(); }, [draw]);
 
   // ---- AI 计划 overlay：在主 canvas 之上绘制半透明矩形覆盖层 (L-06) ----
   // 独立 canvas + 绝对定位 + pointer-events:none，不干扰主 canvas 触摸交互。
   // 为阶段 4 Canvas 分层预留扩展点：未来其他装饰层也可按此模式叠加。
+  // O-05 修剪预览(issue3)：复用此 overlay 在 trim 拖拽期间绘制竖线+帧号
   const drawPlan = useCallback(() => {
     const canvas = overlayRef.current;
     if (!canvas) return;
@@ -461,35 +504,69 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     // 高 DPI 适配：overlay canvas 绘图缓冲乘 dpr，逻辑坐标保持 W/H
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    if (!planItems || planItems.length === 0) return;
-    const starts = clipStartsSec(clips, sources);
     const top = 20, bh = H - 40;
-    // 按 action 选定颜色：split=蓝、delete=红、transform=紫、speed=绿
-    const colorOf = (a: AIPlanItem["action"]) =>
-      a === "split" ? "rgba(59, 130, 246, 0.3)"
-      : a === "delete" ? "rgba(239, 68, 68, 0.3)"
-      : a === "transform" ? "rgba(168, 85, 247, 0.3)"
-      : "rgba(34, 197, 94, 0.3)"; // speed
-    planItems.forEach((it) => {
-      if (it.clip_index < 0 || it.clip_index >= clips.length) return;
-      const c = clips[it.clip_index];
-      const s = starts[it.clip_index];
-      const durSec = clipDurSec(c, sources);
-      const xClip = (s - scrollSec) * pxPerSecond;
-      const wClip = durSec * pxPerSecond;
-      if (xClip + wClip < -50 || xClip > W + 50) return;
-      ctx.fillStyle = colorOf(it.action);
-      if (it.action === "split" && it.at_sec !== undefined) {
-        // split：在 clip 内 at_sec 处画 4px 宽竖线 + 小色块
-        const sx = xClip + it.at_sec * pxPerSecond;
-        if (sx < xClip - 4 || sx > xClip + wClip + 4) return;
-        ctx.fillRect(sx - 2, top, 4, bh);
-      } else {
-        // delete/transform/speed：覆盖整个片段
-        ctx.fillRect(xClip, top, wClip, bh);
+    if (planItems && planItems.length > 0) {
+      const starts = clipStartsSec(clips, sources);
+      // 按 action 选定颜色：split=蓝、delete=红、transform=紫、speed=绿
+      const colorOf = (a: AIPlanItem["action"]) =>
+        a === "split" ? "rgba(59, 130, 246, 0.3)"
+        : a === "delete" ? "rgba(239, 68, 68, 0.3)"
+        : a === "transform" ? "rgba(168, 85, 247, 0.3)"
+        : "rgba(34, 197, 94, 0.3)"; // speed
+      planItems.forEach((it) => {
+        if (it.clip_index < 0 || it.clip_index >= clips.length) return;
+        const c = clips[it.clip_index];
+        const s = starts[it.clip_index];
+        const durSec = clipDurSec(c, sources);
+        const xClip = (s - scrollSec) * pxPerSecond;
+        const wClip = durSec * pxPerSecond;
+        if (xClip + wClip < -50 || xClip > W + 50) return;
+        ctx.fillStyle = colorOf(it.action);
+        if (it.action === "split" && it.at_sec !== undefined) {
+          // split：在 clip 内 at_sec 处画 4px 宽竖线 + 小色块
+          const sx = xClip + it.at_sec * pxPerSecond;
+          if (sx < xClip - 4 || sx > xClip + wClip + 4) return;
+          ctx.fillRect(sx - 2, top, 4, bh);
+        } else {
+          // delete/transform/speed：覆盖整个片段
+          ctx.fillRect(xClip, top, wClip, bh);
+        }
+      });
+    }
+    // O-05 修剪预览：trimPreview 非 null 时在修剪边的新位置画竖线+帧号(issue3)
+    if (trimPreview) {
+      const clip = clips.find(c => c.id === trimPreview.clipId);
+      if (clip) {
+        const idx = clips.indexOf(clip);
+        const starts = clipStartsSec(clips, sources);
+        const clipStart = starts[idx];
+        const durSec = clipDurSec(clip, sources);
+        // 修剪边新位置(秒)：左边缘 = clipStart + deltaSec；右边缘 = clipStart + durSec + deltaSec
+        const edgeSec = trimPreview.edge === "left"
+          ? clipStart + trimPreview.deltaSec
+          : clipStart + durSec + trimPreview.deltaSec;
+        const x = (edgeSec - scrollSec) * pxPerSecond;
+        if (x >= -20 && x <= W + 20) {
+          ctx.strokeStyle = "#ffd60a";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, H);
+          ctx.stroke();
+          // 计算新位置的帧号用于显示：deltaSec * fps 得到帧差
+          const fps = fpsOfClip(clip, sources);
+          const startFrame = trimPreview.edge === "left" ? clip.in_frame : clip.out_frame;
+          const dFrame = Math.round(trimPreview.deltaSec * fps);
+          const newFrame = startFrame + dFrame;
+          ctx.fillStyle = "rgba(0,0,0,0.7)";
+          ctx.fillRect(x + 2, top + 2, 56, 14);
+          ctx.fillStyle = "#fff";
+          ctx.font = "10px system-ui";
+          ctx.fillText(`f${newFrame}`, x + 5, top + 12);
+        }
       }
-    });
-  }, [clips, sources, pxPerSecond, scrollSec, planItems, W, H, dpr]);
+    }
+  }, [clips, sources, pxPerSecond, scrollSec, planItems, W, H, dpr, trimPreview]);
 
   useEffect(() => { drawPlan(); }, [drawPlan]);
 
@@ -498,6 +575,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   const drag = useRef<{ startScroll: number; startX: number; startPx: number; pinchDist0: number } | null>(null);
   // 长按定时器：长按标记点删除，长按空白处添加标记点
   const longPressRef = useRef<{ timer: ReturnType<typeof setTimeout> | null; startX: number; startY: number } | null>(null);
+  // O-05 修剪手柄拖拽状态：记录正在拖拽的片段 ID、边缘、起始帧和起始 x 坐标
+  const trimDrag = useRef<{ clipId: number; edge: "left" | "right"; startFrame: number; startClientX: number } | null>(null);
   const clearLongPress = useCallback(() => {
     if (longPressRef.current?.timer) {
       clearTimeout(longPressRef.current.timer);
@@ -527,6 +606,32 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         }
       }
       return; // 点击空白区域不响应
+    }
+    // O-05 修剪手柄检测：单指按下时检查是否在片段左/右边缘 24px 命区内
+    if (onTrim && pointers.current.size === 0) {
+      const rect = (e.currentTarget as HTMLCanvasElement).getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const starts = clipStartsSec(clips, sources);
+      const TRIM_HANDLE_PX = 24;
+      for (let i = 0; i < clips.length; i++) {
+        const c = clips[i];
+        const s = starts[i];
+        const dur = clipDurSec(c, sources);
+        const xLeft = (s - scrollSec) * pxPerSecond;
+        const xRight = xLeft + dur * pxPerSecond;
+        if (Math.abs(x - xLeft) < TRIM_HANDLE_PX) {
+          trimDrag.current = { clipId: c.id, edge: "left", startFrame: c.in_frame, startClientX: e.clientX };
+          (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+          pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          return;
+        }
+        if (Math.abs(x - xRight) < TRIM_HANDLE_PX) {
+          trimDrag.current = { clipId: c.id, edge: "right", startFrame: c.out_frame, startClientX: e.clientX };
+          (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+          pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          return;
+        }
+      }
     }
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -588,6 +693,15 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   const handlePointerMove = (e: React.PointerEvent) => {
     if (!pointers.current.has(e.pointerId)) return;
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    // O-05 修剪手柄拖拽：实时计算 deltaSec 并更新 trimPreview 驱动 overlay 重绘(issue1)
+    // 不再 return：拖拽期间持续反馈新位置竖线+帧号；提交在 pointerUp 统一处理
+    if (trimDrag.current) {
+      const t = trimDrag.current;
+      const dx = e.clientX - t.startClientX;
+      const deltaSec = dx / pxPerSecond;
+      setTrimPreview({ clipId: t.clipId, edge: t.edge, deltaSec });
+      return;
+    }
     // 移动超过阈值时取消长按（判定为拖动而非长按）
     if (longPressRef.current) {
       const dx = Math.abs(e.clientX - longPressRef.current.startX);
@@ -605,12 +719,57 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       onScroll?.(zoomAnchorScrollSec(d.startScroll, centerX, d.startPx, newPx));
     } else {
       // 单指：水平拖动滚动
-      onScroll?.(dragScrollSec(d.startScroll, e.clientX - d.startX, pxPerSecond));
+      let newScrollSec = dragScrollSec(d.startScroll, e.clientX - d.startX, pxPerSecond);
+      // O-06 磁吸对齐：snapEnabled 时将中线吸附到剪辑点边界（8px 阈值）
+      if (snapEnabled) {
+        const newCenterSec = newScrollSec + centerX / pxPerSecond;
+        // 视口过滤：仅保留视口附近 [scrollSec-1, scrollSec+W/pxPerSecond+1] 的目标(issue7)
+        // 避免对大量剪辑点的全量扫描；1 秒缓冲覆盖 snap 阈值(8px≈0.2s)
+        const viewStart = scrollSec - 1;
+        const viewEnd = scrollSec + W / pxPerSecond + 1;
+        const visibleTargets = snapTargets.filter(t => t >= viewStart && t <= viewEnd);
+        const threshold = 8 / pxPerSecond;
+        const snapped = snapSec(newCenterSec, visibleTargets, threshold);
+        if (snapped !== newCenterSec) {
+          // snap 命中：记录辅助线位置(issue5) + 触觉反馈(issue6)
+          setSnapLineSec(snapped);
+          try { navigator.vibrate?.(10); } catch { /* 不支持 vibrate 的设备忽略 */ }
+        } else {
+          // 未命中时清空辅助线，避免残留
+          if (snapLineSec !== null) setSnapLineSec(null);
+        }
+        newScrollSec = snapped - centerX / pxPerSecond;
+      }
+      onScroll?.(newScrollSec);
     }
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
     clearLongPress(); // 抬起时取消长按
+    // O-05 修剪手柄释放：按拖拽位移换算帧差并提交修剪
+    if (trimDrag.current) {
+      const t = trimDrag.current;
+      trimDrag.current = null;
+      // 清空修剪预览，避免 overlay 残留竖线+帧号(issue1/issue3)
+      setTrimPreview(null);
+      const clip = clips.find(c => c.id === t.clipId);
+      if (clip) {
+        const src = sources.find(s => s.id === clip.source_id);
+        const fps = src?.fps ?? 30;
+        const dx = e.clientX - t.startClientX;
+        const dFrame = Math.round((dx / pxPerSecond) * fps);
+        if (t.edge === "left") {
+          onTrim?.(t.clipId, { in_frame: t.startFrame + dFrame });
+        } else {
+          onTrim?.(t.clipId, { out_frame: t.startFrame + dFrame });
+        }
+      }
+      pointers.current.delete(e.pointerId);
+      if (pointers.current.size === 0) drag.current = null;
+      return;
+    }
+    // O-06 磁吸辅助线在抬起时清空，避免残留(issue5)
+    if (snapLineSec !== null) setSnapLineSec(null);
     pointers.current.delete(e.pointerId);
     if (pointers.current.size === 0) {
       drag.current = null;
@@ -640,6 +799,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
+          onDoubleClick={() => onZoom?.(60)}
           style={{ width: W, height: H, background: "#2c2c2e", borderRadius: 4, touchAction: "none" }} />
         {/* AI 计划 overlay：绝对定位覆盖在主 canvas 之上，不拦截触摸事件 */}
         <canvas ref={overlayRef} width={W * dpr} height={H * dpr} data-testid="plan-overlay"

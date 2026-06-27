@@ -656,6 +656,7 @@ func (s *server) export(c *gin.Context) {
 	}
 	results := make([]probeResult, len(clips))
 	g, gctx := errgroup.WithContext(c.Request.Context())
+	g.SetLimit(4) // 限制并发 probe 数为 4，避免高峰期同时启动过多 ffprobe 子进程耗尽内存
 	for i := range clips {
 		i, src := i, sources[i]
 		g.Go(func() error {
@@ -816,7 +817,7 @@ func outputDims(aspect string, shortSide int) (int, int) {
 		return n
 	}
 	short := even(shortSide)
-	long := even(int(math.Round(float64(shortSide) * hi / lo)))
+	long := even(int(math.Round(float64(short) * hi / lo)))
 	if a >= b { // 横屏：宽为长边
 		return long, short
 	}
@@ -861,21 +862,16 @@ func (s *server) removeExportFile(file string) {
 // exportBelongsToUser 校验 export 是否属于当前用户的某个项目。
 // 当前为单用户系统，所有项目均属于唯一登录用户；此校验确保 export 的 project_id 有效，
 // 并为未来多用户场景预留归属校验入口 (B17)。
+// 使用 GetProject 单行查询替代 ListProjects 全表扫描 (P2-4)。
 func (s *server) exportBelongsToUser(eid int64) (*store.Export, bool) {
 	e, err := s.d.Store.GetExport(eid)
 	if err != nil || e == nil {
 		return nil, false
 	}
-	projs, err := s.d.Store.ListProjects()
-	if err != nil {
+	if _, err := s.d.Store.GetProject(e.ProjectID); err != nil {
 		return nil, false
 	}
-	for _, p := range projs {
-		if p.ID == e.ProjectID {
-			return e, true
-		}
-	}
-	return nil, false
+	return e, true
 }
 
 // projectBelongsToUser 校验项目是否属于当前登录用户（单用户系统等价于项目存在）(M-安全)。
@@ -1471,6 +1467,33 @@ func (s *server) trimHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
+	// P2-1: 校验 newOut 不超出源总帧数，避免拖拽右修剪手柄超出源末尾写入越界 out_frame，
+	// 导致导出时 FFmpeg 失败。
+	if body.OutFrame > 0 {
+		existing, err := s.d.Store.ListClips(pid)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "db error"})
+			return
+		}
+		var srcID int64
+		for _, cl := range existing {
+			if cl.ID == cid {
+				srcID = cl.SourceID
+				break
+			}
+		}
+		if srcID != 0 {
+			src, err := s.d.Store.GetSource(srcID)
+			if err == nil && src != nil {
+				fps := effectiveFPS(src.Fps, s.d.FPS)
+				sourceTotalFrames := int(src.DurationSec * float64(fps))
+				if body.OutFrame > sourceTotalFrames {
+					c.JSON(http.StatusBadRequest, gin.H{"error": "out_frame exceeds source total frames"})
+					return
+				}
+			}
+		}
+	}
 	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		idx := -1
 		for i, tc := range tcs {
@@ -1622,24 +1645,69 @@ func (s *server) duplicateHandler(c *gin.Context) {
 func (s *server) pasteHandler(c *gin.Context) {
 	pid := pathID(c)
 	var body struct {
-		SourceID    int64  `json:"source_id"`
-		InFrame     int    `json:"in_frame"`
-		OutFrame    int    `json:"out_frame"`
-		AfterClipID int64  `json:"after_clip_id"`
-		QuickHash   string `json:"quick_hash,omitempty"`
+		SourceID        int64  `json:"source_id"`
+		InFrame         int    `json:"in_frame"`
+		OutFrame        int    `json:"out_frame"`
+		AfterClipID     int64  `json:"after_clip_id"`
+		QuickHash       string `json:"quick_hash,omitempty"`
+		TargetProjectID int64  `json:"target_project_id,omitempty"` // O-08 跨项目粘贴：在该项目内按 quick_hash 查找源
 	}
 	if err := c.BindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
 	sid := body.SourceID
+	crossProject := body.TargetProjectID != 0 && body.TargetProjectID != pid
+	// newDupSid 记录本轮跨项目粘贴新复制的源 ID，editWithHistory 失败时用于补偿清理 (P1-A)。
+	// 0 表示未复制（复用已有源或非跨项目场景），无需清理。
+	var newDupSid int64
 	if sid == 0 && body.QuickHash != "" {
-		found, _ := s.d.Store.FindSourceByHash(pid, body.QuickHash)
-		if found == nil {
-			c.JSON(409, gin.H{"error": "source not found in target project, please import it first"})
+		// O-08: target_project_id 存在且 != pid 时，在 target_project_id 项目查找匹配源；
+		// 否则按原逻辑在当前项目查找。
+		searchPid := pid
+		if crossProject {
+			searchPid = body.TargetProjectID
+			// 校验目标项目归属当前用户（防越权探测他人项目源）(P0 安全)
+			if _, ok := s.projectBelongsToUser(body.TargetProjectID); !ok {
+				c.JSON(http.StatusNotFound, gin.H{"error": "target project not found"})
+				return
+			}
+		}
+		found, err := s.d.Store.FindSourceByHash(searchPid, body.QuickHash)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "db error"})
 			return
 		}
-		sid = found.ID
+		if found == nil {
+			if crossProject {
+				c.JSON(http.StatusNotFound, gin.H{"error": "source not found in target project, please import first"})
+			} else {
+				c.JSON(409, gin.H{"error": "source not found in target project, please import it first"})
+			}
+			return
+		}
+		if crossProject {
+			// P1-A: 跨项目粘贴时在当前项目(pid)创建源副本，避免目标项目删除后产生孤儿引用。
+			// 先检查当前项目是否已有同 quick_hash 的源，有则复用，无则复制源记录到当前项目。
+			existing, err := s.d.Store.FindSourceByHash(pid, body.QuickHash)
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "db error"})
+				return
+			}
+			if existing != nil {
+				sid = existing.ID
+			} else {
+				newSid, err := s.d.Store.DuplicateSourceToProject(found.ID, pid)
+				if err != nil {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": "duplicate source failed"})
+					return
+				}
+				sid = newSid
+				newDupSid = newSid // 标记本轮新复制，失败时需补偿清理
+			}
+		} else {
+			sid = found.ID
+		}
 	}
 	// 始终获取源信息以计算 frame_fps
 	src, err := s.d.Store.GetSource(sid)
@@ -1647,8 +1715,8 @@ func (s *server) pasteHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "source not found"})
 		return
 	}
-	// 校验 source 归属当前项目，防止跨项目引用
-	if src.ProjectID != pid {
+	// 校验 source 归属当前项目，防止跨项目引用；O-08 跨项目粘贴时显式允许（target_project_id != pid）
+	if !crossProject && src.ProjectID != pid {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "source not in project"})
 		return
 	}
@@ -1674,10 +1742,18 @@ func (s *server) pasteHandler(c *gin.Context) {
 		return timeline.InsertAfter(tcs, body.AfterClipID, timeline.TClip{SourceID: sid, In: body.InFrame, Out: outFrame, FrameFPS: clipFps})
 	})
 	if err != nil {
+		// P1-A 补偿：editWithHistory 失败时（如 PushHistoryAndReplaceTx 回滚），
+		// 清理本轮跨项目粘贴新复制的源，避免孤儿残留。复用已有源或非跨项目场景不清理。
+		if newDupSid != 0 {
+			if delErr := s.d.Store.DeleteSource(newDupSid); delErr != nil {
+				// 清理失败仅记录日志，不影响主错误响应
+				log.Printf("pasteHandler cleanup orphan source %d failed: %v", newDupSid, delErr)
+			}
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	s.logAction(c, pid, "paste", 0, mustJSON(map[string]any{"source_id": sid, "in_frame": body.InFrame, "out_frame": outFrame, "after_clip_id": body.AfterClipID}))
+	s.logAction(c, pid, "paste", 0, mustJSON(map[string]any{"source_id": sid, "in_frame": body.InFrame, "out_frame": outFrame, "after_clip_id": body.AfterClipID, "target_project_id": body.TargetProjectID, "cross_project": crossProject}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 

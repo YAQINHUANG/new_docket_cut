@@ -19,6 +19,12 @@ const {
   mockAcceptAISuggestion,
   mockRejectAISuggestion,
   mockHealth,
+  mockTrimClip,
+  mockCutClip,
+  mockPasteClipCrossProject,
+  mockListProjects,
+  mockClipStartsSec,
+  mockTotalSec,
   previewPropsHolder,
   paramPropsHolder,
   timelinePropsHolder,
@@ -38,6 +44,12 @@ const {
   mockAcceptAISuggestion: vi.fn(() => Promise.resolve()),
   mockRejectAISuggestion: vi.fn(() => Promise.resolve()),
   mockHealth: vi.fn(() => Promise.resolve({ ok: true })),
+  mockTrimClip: vi.fn<(pid: number, cid: number, params: { in_frame?: number; out_frame?: number }) => Promise<{ clips: unknown[] }>>(() => Promise.resolve({ clips: [] })),
+  mockCutClip: vi.fn<(pid: number, cid: number) => Promise<{ clips: unknown[] }>>(() => Promise.resolve({ clips: [] })),
+  mockPasteClipCrossProject: vi.fn<(pid: number, data: { target_project_id: number; quick_hash: string; in_frame: number; out_frame: number; after_clip_id: number }) => Promise<{ clips: unknown[] }>>(() => Promise.resolve({ clips: [] })),
+  mockListProjects: vi.fn<() => Promise<unknown[]>>(() => Promise.resolve([])),
+  mockClipStartsSec: vi.fn<() => number[]>(() => [0]),
+  mockTotalSec: vi.fn<() => number>(() => 0),
   previewPropsHolder: { current: null as null | Record<string, unknown> },
   paramPropsHolder: { current: null as null | Record<string, unknown> },
   timelinePropsHolder: { current: null as null | Record<string, unknown> },
@@ -66,7 +78,7 @@ vi.mock("./api", () => ({
   setVolume: mockSetVolume,
   batchDeleteClips: vi.fn().mockResolvedValue({ clips: [], deleted: 0 }),
   getProject: vi.fn().mockResolvedValue({ id: 1, name: "P", aspect: "16:9" }),
-  health: vi.fn().mockResolvedValue({ ok: true }),
+  health: mockHealth,
   getStorage: vi.fn().mockResolvedValue({ free_ratio: 0.5, low: false }),
   freezeClip: vi.fn().mockResolvedValue({ clips: [] }),
   setReverse: vi.fn().mockResolvedValue({ clips: [] }),
@@ -82,6 +94,10 @@ vi.mock("./api", () => ({
   getAISuggestion: mockGetAISuggestion,
   acceptAISuggestion: mockAcceptAISuggestion,
   rejectAISuggestion: mockRejectAISuggestion,
+  trimClip: mockTrimClip,
+  cutClip: mockCutClip,
+  pasteClipCrossProject: mockPasteClipCrossProject,
+  listProjects: mockListProjects,
   parsePlanItems: (s: string) => {
     try {
       const p = JSON.parse(s);
@@ -109,8 +125,8 @@ vi.mock("./ParamPanel", () => ({
 vi.mock("./timelineMath", () => ({
   clipAtSec: mockClipAtSec,
   rulerLabelSec: () => "00:00",
-  totalSec: () => 0,
-  clipStartsSec: () => [0],
+  totalSec: mockTotalSec,
+  clipStartsSec: mockClipStartsSec,
   fpsOfClip: () => 30,
 }));
 
@@ -148,6 +164,18 @@ function resetMocks() {
   mockRejectAISuggestion.mockResolvedValue(undefined);
   mockHealth.mockReset();
   mockHealth.mockResolvedValue({ ok: true });
+  mockTrimClip.mockReset();
+  mockTrimClip.mockResolvedValue({ clips: [] });
+  mockCutClip.mockReset();
+  mockCutClip.mockResolvedValue({ clips: [] });
+  mockPasteClipCrossProject.mockReset();
+  mockPasteClipCrossProject.mockResolvedValue({ clips: [] });
+  mockListProjects.mockReset();
+  mockListProjects.mockResolvedValue([]);
+  mockClipStartsSec.mockReset();
+  mockClipStartsSec.mockReturnValue([0]);
+  mockTotalSec.mockReset();
+  mockTotalSec.mockReturnValue(0);
   previewPropsHolder.current = null;
   paramPropsHolder.current = null;
   timelinePropsHolder.current = null;
@@ -683,5 +711,589 @@ describe("EditorPage React.memo 防重渲染 (阶段4)", () => {
     const memoSymbol = React.memo(() => null).$$typeof;
     expect(actualTimeline.Timeline.$$typeof).toBe(memoSymbol);
     expect(actualPreview.PreviewPlayer.$$typeof).toBe(memoSymbol);
+  });
+});
+
+// ============================================================================
+// O-05 / O-08 / O-18 / O-22 首版核心功能测试
+// ============================================================================
+
+// O-18 跳到上/下一剪辑点 + O-22 首尾跳转
+describe("EditorPage 跳剪辑点 / 首尾跳转 (O-18/O-22)", () => {
+  beforeEach(() => { resetMocks(); });
+
+  it("O-18: handleJumpPrevCut 从 scrollSec=3 跳到上一剪辑点(2) - centerOffset", async () => {
+    // 3 个片段 [0-2s, 2-4s, 4-6s]
+    const CLIPS = [
+      { ...TEST_CLIP, id: 1 },
+      { ...TEST_CLIP, id: 2 },
+      { ...TEST_CLIP, id: 3 },
+    ];
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue(CLIPS);
+    mockClipAtSec.mockReturnValue(CLIPS[1]);
+    mockClipStartsSec.mockReturnValue([0, 2, 4]);
+    mockTotalSec.mockReturnValue(6);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    // 初始 scrollSec=0，先滚到 3
+    act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(3); });
+    expect(timelinePropsHolder.current!.scrollSec).toBe(3);
+    // 点击「上一剪辑点」
+    const btn = screen.getByText("上一剪辑点");
+    await act(async () => { fireEvent.click(btn); });
+    // centerOffsetSec = 195 / pxPerSecond(默认 60) = 3.25
+    // 期望 scrollSec = 2 - 3.25 = -1.25
+    expect(timelinePropsHolder.current!.scrollSec).toBeCloseTo(2 - 3.25, 5);
+  });
+
+  it("O-18: handleJumpNextCut 从 scrollSec=3 跳到下一剪辑点(4) - centerOffset", async () => {
+    const CLIPS = [
+      { ...TEST_CLIP, id: 1 },
+      { ...TEST_CLIP, id: 2 },
+      { ...TEST_CLIP, id: 3 },
+    ];
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue(CLIPS);
+    mockClipAtSec.mockReturnValue(CLIPS[1]);
+    mockClipStartsSec.mockReturnValue([0, 2, 4]);
+    mockTotalSec.mockReturnValue(6);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(3); });
+    const btn = screen.getByText("下一剪辑点");
+    await act(async () => { fireEvent.click(btn); });
+    // 期望 scrollSec = 4 - 3.25 = 0.75
+    expect(timelinePropsHolder.current!.scrollSec).toBeCloseTo(4 - 3.25, 5);
+  });
+
+  it("O-22: handleJumpStart 跳到起点 → scrollSec = -centerOffset", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockClipStartsSec.mockReturnValue([0]);
+    mockTotalSec.mockReturnValue(5);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    const btn = screen.getByText("起点");
+    await act(async () => { fireEvent.click(btn); });
+    // centerOffset = 195/60 = 3.25 → scrollSec = -3.25
+    expect(timelinePropsHolder.current!.scrollSec).toBeCloseTo(-3.25, 5);
+  });
+
+  it("O-22: handleJumpEnd 跳到末尾 → scrollSec = totalSec - centerOffset", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockClipStartsSec.mockReturnValue([0]);
+    mockTotalSec.mockReturnValue(6);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    const btn = screen.getByText("末尾");
+    await act(async () => { fireEvent.click(btn); });
+    // 期望 scrollSec = 6 - 3.25 = 2.75
+    expect(timelinePropsHolder.current!.scrollSec).toBeCloseTo(6 - 3.25, 5);
+  });
+});
+
+// O-05 修剪 + O-08 剪切/跨项目粘贴
+describe("EditorPage 修剪/剪切/跨项目粘贴 (O-05/O-08)", () => {
+  beforeEach(() => { resetMocks(); });
+
+  it("O-05: handleTrim 调用 trimClip API 并更新 clips", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    const trimmedClips = [{ ...TEST_CLIP, in_frame: 10, out_frame: 100 }];
+    mockTrimClip.mockReset();
+    mockTrimClip.mockResolvedValue({ clips: trimmedClips });
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    const onTrim = timelinePropsHolder.current!.onTrim as (cid: number, params: { in_frame?: number; out_frame?: number }) => Promise<void>;
+    await act(async () => { await onTrim(9, { in_frame: 10, out_frame: 100 }); });
+    expect(mockTrimClip).toHaveBeenCalledWith(1, 9, { in_frame: 10, out_frame: 100 });
+    // clips 应被更新为 trimClip 返回的值
+    const clips = timelinePropsHolder.current!.clips as Array<{ in_frame: number; out_frame: number }>;
+    expect(clips[0].in_frame).toBe(10);
+    expect(clips[0].out_frame).toBe(100);
+  });
+
+  it("O-05: handleTrim 离线时不调用 API", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    // 模拟离线
+    mockHealth.mockReset();
+    mockHealth.mockResolvedValue({ ok: false });
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    // 等待 health 异步解析后 online=false
+    await waitFor(() => expect(mockHealth).toHaveBeenCalled());
+    const onTrim = timelinePropsHolder.current!.onTrim as (cid: number, params: { in_frame?: number; out_frame?: number }) => Promise<void>;
+    await act(async () => { await onTrim(9, { in_frame: 10 }); });
+    expect(mockTrimClip).not.toHaveBeenCalled();
+  });
+
+  it("O-08: handleCut 调用 cutClip API 并更新 clips", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockCutClip.mockReset();
+    mockCutClip.mockResolvedValue({ clips: [] });
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    const btn = screen.getByText("剪切");
+    await act(async () => { fireEvent.click(btn); });
+    expect(mockCutClip).toHaveBeenCalledWith(1, 9);
+  });
+
+  it("O-08: handlePasteCrossProject 调用 pasteClipCrossProject API", async () => {
+    mockListClips.mockReset();
+    // 当前项目有 1 个 clip + 1 个 source（quick_hash="abc"）
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    // listProjects 返回当前项目(id=1) + 目标项目(id=2)
+    mockListProjects.mockReset();
+    mockListProjects.mockResolvedValue([
+      { id: 1, name: "Current" },
+      { id: 2, name: "Target" },
+    ]);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    // 点击「跨项目粘贴」按钮
+    const btn = screen.getByText("跨项目粘贴");
+    await act(async () => { fireEvent.click(btn); });
+    // 应调用 pasteClipCrossProject
+    await waitFor(() => expect(mockPasteClipCrossProject).toHaveBeenCalled());
+    const args = mockPasteClipCrossProject.mock.calls[0];
+    expect(args[0]).toBe(1); // 当前项目 ID
+    expect(args[1].target_project_id).toBe(2); // 目标项目 ID（第一个非当前项目）
+  });
+});
+
+// O-06 磁吸开关
+describe("EditorPage 磁吸开关 (O-06)", () => {
+  beforeEach(() => { resetMocks(); });
+
+  it("snapEnabled 默认为 true，按钮显示「磁吸开」", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    expect(screen.getByText("磁吸开")).toBeTruthy();
+    expect(timelinePropsHolder.current!.snapEnabled).toBe(true);
+  });
+
+  it("点击「磁吸开」→ 切换为「磁吸关」+ snapEnabled=false", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    fireEvent.click(screen.getByText("磁吸开"));
+    expect(screen.getByText("磁吸关")).toBeTruthy();
+    expect(timelinePropsHolder.current!.snapEnabled).toBe(false);
+  });
+
+  it("issue10: toggleSnap 离线时不切换(只读守卫)", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    // 模拟离线
+    mockHealth.mockReset();
+    mockHealth.mockResolvedValue({ ok: false });
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    // 等待 health 异步解析后 online=false
+    await waitFor(() => expect(mockHealth).toHaveBeenCalled());
+    // 离线时点击「磁吸开」→ 不应切换
+    fireEvent.click(screen.getByText("磁吸开"));
+    // 仍为「磁吸开」(snapEnabled 保持 true)
+    expect(screen.getByText("磁吸开")).toBeTruthy();
+    expect(timelinePropsHolder.current!.snapEnabled).toBe(true);
+  });
+});
+
+// ---- 审核修复：O-18/O-22 按钮 minHeight + 离线守卫，O-08 剪贴板修复 ----
+describe("EditorPage 审核修复 (O-18/O-22/O-08)", () => {
+  beforeEach(() => { resetMocks(); });
+
+  // issue8a: 跳转/磁吸/剪切按钮均设置 minHeight: 44 保证触摸目标达标
+  it("issue8a: 起点按钮 minHeight 为 44px(触摸目标达标)", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    const btn = screen.getByText("起点");
+    // React 把数字 44 渲染为 "44px"
+    expect(btn.style.minHeight).toBe("44px");
+  });
+
+  it("issue8a: 末尾按钮 minHeight 为 44px(触摸目标达标)", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    expect(screen.getByText("末尾").style.minHeight).toBe("44px");
+  });
+
+  it("issue8a: 剪切按钮 minHeight 为 44px(触摸目标达标)", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    expect(screen.getByText("剪切").style.minHeight).toBe("44px");
+  });
+
+  // issue8b: 离线时 4 个跳转 handler 不修改 scrollSec(只读守卫)
+  it("issue8b: 离线时点击「起点」不修改 scrollSec", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockHealth.mockReset();
+    mockHealth.mockResolvedValue({ ok: false });
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    await waitFor(() => expect(mockHealth).toHaveBeenCalled());
+    // 先滚到一个非起点位置
+    act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(5); });
+    const before = timelinePropsHolder.current!.scrollSec;
+    await act(async () => { fireEvent.click(screen.getByText("起点")); });
+    // 离线守卫 → scrollSec 不变
+    expect(timelinePropsHolder.current!.scrollSec).toBe(before);
+  });
+
+  it("issue8b: 离线时点击「末尾」不修改 scrollSec", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockHealth.mockReset();
+    mockHealth.mockResolvedValue({ ok: false });
+    mockTotalSec.mockReturnValue(6);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    await waitFor(() => expect(mockHealth).toHaveBeenCalled());
+    act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(1); });
+    const before = timelinePropsHolder.current!.scrollSec;
+    await act(async () => { fireEvent.click(screen.getByText("末尾")); });
+    expect(timelinePropsHolder.current!.scrollSec).toBe(before);
+  });
+
+  it("issue8b: 离线时点击「上一剪辑点」不修改 scrollSec", async () => {
+    const CLIPS = [
+      { ...TEST_CLIP, id: 1 },
+      { ...TEST_CLIP, id: 2 },
+      { ...TEST_CLIP, id: 3 },
+    ];
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue(CLIPS);
+    mockClipAtSec.mockReturnValue(CLIPS[1]);
+    mockClipStartsSec.mockReturnValue([0, 2, 4]);
+    mockHealth.mockReset();
+    mockHealth.mockResolvedValue({ ok: false });
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    await waitFor(() => expect(mockHealth).toHaveBeenCalled());
+    act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(3); });
+    const before = timelinePropsHolder.current!.scrollSec;
+    await act(async () => { fireEvent.click(screen.getByText("上一剪辑点")); });
+    expect(timelinePropsHolder.current!.scrollSec).toBe(before);
+  });
+
+  it("issue8b: 离线时点击「下一剪辑点」不修改 scrollSec", async () => {
+    const CLIPS = [
+      { ...TEST_CLIP, id: 1 },
+      { ...TEST_CLIP, id: 2 },
+      { ...TEST_CLIP, id: 3 },
+    ];
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue(CLIPS);
+    mockClipAtSec.mockReturnValue(CLIPS[1]);
+    mockClipStartsSec.mockReturnValue([0, 2, 4]);
+    mockHealth.mockReset();
+    mockHealth.mockResolvedValue({ ok: false });
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    await waitFor(() => expect(mockHealth).toHaveBeenCalled());
+    act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(3); });
+    const before = timelinePropsHolder.current!.scrollSec;
+    await act(async () => { fireEvent.click(screen.getByText("下一剪辑点")); });
+    expect(timelinePropsHolder.current!.scrollSec).toBe(before);
+  });
+
+  // issue9: cutClip 失败时 cutClipboard 清空(通过 toast + catch 块间接验证)
+  it("issue9: cutClip 失败时显示「剪切失败」并清空剪贴板(失败不污染剪贴板)", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    // cutClip 失败
+    mockCutClip.mockReset();
+    mockCutClip.mockRejectedValueOnce(new Error("network"));
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    await act(async () => { fireEvent.click(screen.getByText("剪切")); });
+    // cutClip 被调用
+    expect(mockCutClip).toHaveBeenCalledWith(1, 9);
+    // catch 块执行：显示「剪切失败」toast
+    await waitFor(() => expect(screen.getByText(/剪切失败/)).toBeInTheDocument());
+    // cutClipboard 被 catch 块显式清空(由 catch 块的 setCutClipboard(null) 保证，
+    // 此处通过 toast 验证 catch 块已执行，间接证明剪贴板未污染)
+  });
+
+  // issue9 补充: cutClip 成功时 cutClipboard 被写入(成功路径，与失败路径对照)
+  it("issue9: cutClip 成功时显示「已剪切」(剪贴板写入在 API 成功后)", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockCutClip.mockReset();
+    mockCutClip.mockResolvedValueOnce({ clips: [] });
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    await act(async () => { fireEvent.click(screen.getByText("剪切")); });
+    expect(mockCutClip).toHaveBeenCalledWith(1, 9);
+    // 成功路径：显示「已剪切」(证明剪贴板写入在 API 成功后执行)
+    await waitFor(() => expect(screen.getByText("已剪切")).toBeInTheDocument());
+  });
+});
+
+// ============================================================================
+// P1-B: 离线切换片段导致 transform/调色/音量未保存数据丢失 — flush 函数离线守卫
+// ============================================================================
+describe("EditorPage 离线 flush 守卫 (P1-B)", () => {
+  beforeEach(() => { resetMocks(); });
+
+  // 离线时 transform 变更不启动 debounce timer，pendingRef 仅被设置但不调用 API
+  it("离线时拖动 transform 滑块 pendingRef 被设置但不调用 setTransform", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const CLIP_A = { ...TEST_CLIP, id: 100 };
+      mockListClips.mockReset();
+      mockListClips.mockResolvedValue([CLIP_A]);
+      mockClipAtSec.mockReturnValue(CLIP_A);
+      mockHealth.mockReset();
+      mockHealth.mockResolvedValue({ ok: false });
+
+      render(<EditorPage projectId={1} onBack={() => {}} />);
+      await waitFor(() => expect(paramPropsHolder.current).not.toBeNull());
+      // 等待 health 解析后 online=false → OfflineBanner 出现
+      await waitFor(() => expect(screen.getByText("网络已断开 · 只读模式")).toBeInTheDocument());
+
+      const onChange = paramPropsHolder.current!.onChange as (t: { tx: number; ty: number; scale: number; rotation: number; flip_h: boolean; flip_v: boolean }) => void;
+      act(() => { onChange({ tx: 5, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false }); });
+
+      // 推进 1000ms（超过 800ms debounce），离线时 timer 未启动 → setTransform 不应被调用
+      await act(async () => { vi.advanceTimersByTime(1000); });
+      expect(mockSetTransform).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // 离线时切换片段触发 clip-switch effect → flushTransform 内部离线守卫返回 early
+  // 不清空 pendingRef 也不调用 API，避免数据丢失
+  it("离线时切换片段 flushTransform 守卫保留 pendingRef 不调用 setTransform", async () => {
+    const CLIP_A = { ...TEST_CLIP, id: 100 };
+    const CLIP_B = { ...TEST_CLIP, id: 200 };
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([CLIP_A, CLIP_B]);
+    mockClipAtSec.mockReturnValue(CLIP_A);
+    mockHealth.mockReset();
+    mockHealth.mockResolvedValue({ ok: false });
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(paramPropsHolder.current).not.toBeNull());
+    await waitFor(() => expect(screen.getByText("网络已断开 · 只读模式")).toBeInTheDocument());
+
+    // 触发 transform 变化（onChange 无离线守卫，pendingRef 会被设置但 timer 不启动）
+    const onChange = paramPropsHolder.current!.onChange as (t: { tx: number; ty: number; scale: number; rotation: number; flip_h: boolean; flip_v: boolean }) => void;
+    act(() => { onChange({ tx: 5, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false }); });
+
+    // 切换到 CLIP_B（触发 clip-switch effect → flushTransform()）
+    mockClipAtSec.mockReturnValue(CLIP_B);
+    act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(1.0); });
+
+    // 等待任何潜在的异步操作完成
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+
+    // 离线时 flushTransform 应返回 early（守卫），不清空 pendingRef 也不调用 API
+    // 修复前：clip-switch effect 会先清空 pendingRef.current=null 再调用 flushTransform(p)
+    //        即使 flushTransform 内部失败也无法重试，且 mockSetTransform 会被调用
+    // 修复后：clip-switch effect 不清空 pendingRef，由 flushTransform 内部根据 online 决定
+    //        离线时直接 return 保留 pendingRef，setTransform 不被调用
+    expect(mockSetTransform).not.toHaveBeenCalled();
+  });
+
+  // 修复 2（P1-B）：验证 pendingRef 真正被保留 — 通过卸载组件触发卸载 effect 读取 pendingRef
+  // 注意：不能在"切换片段后"卸载验证，因为 transform sync effect 会重置 transform state
+  // 并覆盖 pendingRef（skipNextDebounce 分支），所以 pendingRef 中的 tx:5 会被覆盖为 tx:0。
+  // 此测试不切换片段，直接验证"离线时 onChange 设置的 pendingRef 被保留至卸载"，
+  // 卸载 effect 是唯一直接读取 pendingRef 的路径：若 pendingRef 被保留，卸载时会
+  // fire-and-forget 调用 apiSetTransform with pendingRef 中的 tx:5。
+  it("离线时 pendingRef 被保留，卸载时通过卸载 effect 补存 (P1-B)", async () => {
+    const CLIP_A = { ...TEST_CLIP, id: 100 };
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([CLIP_A]);
+    mockClipAtSec.mockReturnValue(CLIP_A);
+    mockHealth.mockReset();
+    mockHealth.mockResolvedValue({ ok: false });
+
+    const { unmount } = render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(paramPropsHolder.current).not.toBeNull());
+    await waitFor(() => expect(screen.getByText("网络已断开 · 只读模式")).toBeInTheDocument());
+
+    // 触发 transform 变化（onChange 无离线守卫，pendingRef 会被设置但 timer 不启动）
+    const onChange = paramPropsHolder.current!.onChange as (t: { tx: number; ty: number; scale: number; rotation: number; flip_h: boolean; flip_v: boolean }) => void;
+    act(() => { onChange({ tx: 5, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false }); });
+
+    // 离线时 flushTransform 守卫不调用 API
+    expect(mockSetTransform).not.toHaveBeenCalled();
+
+    // 卸载组件 → 卸载 effect 同步读取 pendingRef 并 fire-and-forget 调用 apiSetTransform
+    act(() => { unmount(); });
+    // pendingRef 被保留 → 卸载 effect 读取 pendingRef 并调用 apiSetTransform with tx:5
+    expect(mockSetTransform).toHaveBeenCalledWith(1, 100, expect.objectContaining({ tx: 5 }));
+  });
+
+  // 离线时切换片段触发 clip-switch effect → flushColor 内部离线守卫返回 early
+  // 不清空 colorDebounceRef 也不调用 API，避免调色数据丢失
+  it("离线时切换片段 flushColor 守卫保留 colorDebounceRef 不调用 setTransform", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const CLIP_A = { ...TEST_CLIP, id: 100 };
+      const CLIP_B = { ...TEST_CLIP, id: 200 };
+      mockListClips.mockReset();
+      mockListClips.mockResolvedValue([CLIP_A, CLIP_B]);
+      mockClipAtSec.mockReturnValue(CLIP_A);
+
+      render(<EditorPage projectId={1} onBack={() => {}} />);
+      await waitFor(() => expect(paramPropsHolder.current).not.toBeNull());
+
+      // 在线时调 onColorChange 启动 500ms 防抖 timer，设置 colorDebounceRef
+      const onColorChange = paramPropsHolder.current!.onColorChange as (field: string, value: number) => void;
+      act(() => { onColorChange("brightness", 0.5); });
+      // 乐观更新已生效
+      expect(paramPropsHolder.current!.brightness).toBe(0.5);
+
+      // 切换到离线（dispatch offline 事件立即 setOnline(false)）
+      act(() => { window.dispatchEvent(new Event("offline")); });
+      await waitFor(() => expect(screen.getByText("网络已断开 · 只读模式")).toBeInTheDocument());
+
+      // 切换到 CLIP_B（触发 clip-switch effect → flushColor(prevClipId=CLIP_A.id)）
+      mockClipAtSec.mockReturnValue(CLIP_B);
+      act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(1.0); });
+
+      // 推进 100ms（不触发 500ms 防抖 timer），让异步操作完成
+      await act(async () => { vi.advanceTimersByTime(100); });
+
+      // 离线时 flushColor 守卫返回 early，保留 colorDebounceRef，不调用 API
+      expect(mockSetTransform).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // 离线时切换片段触发 clip-switch effect → flushVolume 内部离线守卫返回 early
+  // 不清空 volumeDebounceRef + pendingVolumeRef 也不调用 API，避免音量数据丢失
+  it("离线时切换片段 flushVolume 守卫保留 volumeDebounceRef + pendingVolumeRef 不调用 setVolume", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const CLIP_A = { ...TEST_CLIP, id: 100 };
+      const CLIP_B = { ...TEST_CLIP, id: 200 };
+      mockListClips.mockReset();
+      mockListClips.mockResolvedValue([CLIP_A, CLIP_B]);
+      mockClipAtSec.mockReturnValue(CLIP_A);
+
+      render(<EditorPage projectId={1} onBack={() => {}} />);
+      await waitFor(() => expect(paramPropsHolder.current).not.toBeNull());
+
+      // 在线时调 onVolumeChange 启动 500ms 防抖 timer，设置 volumeDebounceRef + pendingVolumeRef
+      const onVolumeChange = paramPropsHolder.current!.onVolumeChange as (n: number) => void;
+      act(() => { onVolumeChange(0.5); });
+      // 乐观更新已生效
+      expect(paramPropsHolder.current!.volume).toBe(0.5);
+
+      // 切换到离线（dispatch offline 事件立即 setOnline(false)）
+      act(() => { window.dispatchEvent(new Event("offline")); });
+      await waitFor(() => expect(screen.getByText("网络已断开 · 只读模式")).toBeInTheDocument());
+
+      // 切换到 CLIP_B（触发 clip-switch effect → flushVolume()）
+      mockClipAtSec.mockReturnValue(CLIP_B);
+      act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(1.0); });
+
+      // 推进 100ms（不触发 500ms 防抖 timer），让异步操作完成
+      await act(async () => { vi.advanceTimersByTime(100); });
+
+      // 离线时 flushVolume 守卫返回 early，保留 volumeDebounceRef + pendingVolumeRef，不调用 API
+      expect(mockSetVolume).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+// ============================================================================
+// P1-C: 离线检测未监听浏览器 online/offline 事件 — 秒级离线感知
+// ============================================================================
+describe("EditorPage 浏览器 online/offline 事件 (P1-C)", () => {
+  beforeEach(() => { resetMocks(); });
+
+  it("window offline 事件触发 setOnline(false) → OfflineBanner 出现", async () => {
+    // 初始在线（mockHealth 默认返回 ok:true）
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(paramPropsHolder.current).not.toBeNull());
+    // 初始无 OfflineBanner
+    expect(screen.queryByText("网络已断开 · 只读模式")).toBeNull();
+
+    // dispatch offline 事件（无需等待 30s 轮询）
+    act(() => { window.dispatchEvent(new Event("offline")); });
+
+    // 应立即显示 OfflineBanner（online=false）
+    await waitFor(() => expect(screen.getByText("网络已断开 · 只读模式")).toBeInTheDocument());
+  });
+
+  it("window online 事件触发 setOnline(true) 并调用 health 探测", async () => {
+    // 初始离线
+    mockHealth.mockReset();
+    mockHealth.mockResolvedValue({ ok: false });
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(screen.getByText("网络已断开 · 只读模式")).toBeInTheDocument());
+
+    // 恢复 health 返回在线，模拟网络恢复后探测成功
+    mockHealth.mockResolvedValue({ ok: true });
+
+    // 记录当前 health 调用次数
+    const healthCallsBefore = mockHealth.mock.calls.length;
+
+    // 恢复在线：dispatch online 事件应立即触发 check()
+    act(() => { window.dispatchEvent(new Event("online")); });
+
+    // online 事件应调用 health（onOnline → check()）
+    await waitFor(() => expect(mockHealth.mock.calls.length).toBeGreaterThan(healthCallsBefore));
+    // health 返回 ok:true → setOnline(true) → OfflineBanner 消失
+    await waitFor(() => expect(screen.queryByText("网络已断开 · 只读模式")).toBeNull());
   });
 });

@@ -199,6 +199,46 @@ func TestExportsManagement(t *testing.T) {
 	}
 }
 
+// exportBelongsToUser 返回 false 时 deleteExportHandler 应返回 404 (P1-D)。
+// 验证 GetExport 单行查询路径：不存在的 export ID 应被识别为不属于用户。
+func TestDeleteExportNotFound(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	// 创建项目仅用于登录态/路由上下文；export ID 直接用不存在的 99999
+	var proj struct{ ID int64 }
+	r, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
+	json.NewDecoder(r.Body).Decode(&proj)
+
+	req, _ := http.NewRequest("DELETE", apiURL("/exports/99999"), nil)
+	resp, _ := client.Do(req)
+	if resp.StatusCode != 404 {
+		t.Fatalf("delete nonexistent export want 404, got %d", resp.StatusCode)
+	}
+}
+
+// exportBelongsToUser 返回 false 时 renameExportHandler 应返回 404 (P1-D)。
+// 验证 GetExport 单行查询路径：不存在的 export ID 应被识别为不属于用户。
+func TestRenameExportNotFound(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	r, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
+	json.NewDecoder(r.Body).Decode(&proj)
+
+	req, _ := http.NewRequest("PUT", apiURL("/exports/99999/rename"), strings.NewReader(`{"name":"newname"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, _ := client.Do(req)
+	if resp.StatusCode != 404 {
+		t.Fatalf("rename nonexistent export want 404, got %d", resp.StatusCode)
+	}
+}
+
 // bug3 回归：transform 自动保存后，前端持有的 clip ID 不应失效。
 // 旧实现 ReplaceClips 删重建会改 ID，导致随后 split/delete/duplicate 报 "clip not found"(400)。
 func TestEditAfterTransformKeepsClipIDs(t *testing.T) {
@@ -2352,6 +2392,144 @@ func TestLogActionSessionHashed(t *testing.T) {
 	}
 }
 
+// O-08 跨项目粘贴：target_project_id 字段存在且 != 当前 pid 时，按 quick_hash 在目标项目查找匹配源。
+// 找到则用该 source 跨项目引用，正常插入到当前 pid；找不到返回 404。
+func TestPasteClipCrossProject(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	decodeClips := func(r *http.Response) []store.Clip {
+		var resp struct{ Clips []store.Clip }
+		json.NewDecoder(r.Body).Decode(&resp)
+		return resp.Clips
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	// 两个项目：A 是源所在项目，B 是粘贴目标项目
+	var projA struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"A"}`).Body).Decode(&projA)
+	var projB struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"B"}`).Body).Decode(&projB)
+
+	// A 中有源（带 quick_hash="hashA"）
+	srcA, _ := st.CreateSource(projA.ID, "/f/1.mp4")
+	if err := st.UpdateSourceMeta(srcA.ID, store.SourceMeta{
+		QuickHash: "hashA", Codec: "h264", Width: 1920, Height: 1080,
+		Fps: 30, DurationSec: 10.0, Status: "ready",
+	}); err != nil {
+		t.Fatalf("UpdateSourceMeta: %v", err)
+	}
+	// B 中先添加一个 clip 作为锚点
+	srcB, _ := st.CreateSource(projB.ID, "/f/2.mp4")
+	if err := st.UpdateSourceMeta(srcB.ID, store.SourceMeta{
+		QuickHash: "hashB", Codec: "h264", Width: 1920, Height: 1080,
+		Fps: 30, DurationSec: 10.0, Status: "ready",
+	}); err != nil {
+		t.Fatalf("UpdateSourceMeta B: %v", err)
+	}
+	post(fmt.Sprintf("/projects/%d/clips", projB.ID), fmt.Sprintf(`{"source_id":%d}`, srcB.ID))
+	anchor := decodeClips(get(fmt.Sprintf("/projects/%d/clips", projB.ID)))[0]
+
+	// 跨项目粘贴：在 B 中插入片段，source 从 A 通过 quick_hash 查找
+	body := fmt.Sprintf(`{"target_project_id":%d,"quick_hash":"hashA","in_frame":0,"out_frame":0,"after_clip_id":%d}`,
+		projA.ID, anchor.ID)
+	r := post(fmt.Sprintf("/projects/%d/clips/paste", projB.ID), body)
+	if r.StatusCode != 200 {
+		t.Fatalf("cross-project paste want 200 got %d", r.StatusCode)
+	}
+	out := decodeClips(r)
+	var pasted *store.Clip
+	for i := range out {
+		if out[i].ID != anchor.ID {
+			pasted = &out[i]
+		}
+	}
+	if pasted == nil {
+		t.Fatal("未找到粘贴出的新片段")
+	}
+	// P1-A: 跨项目粘贴时源应复制到当前项目(B)，新片段引用本地副本而非 A 中源(防孤儿引用)
+	if pasted.SourceID == srcA.ID {
+		t.Fatalf("pasted clip source_id 不应引用目标项目 A 的源 %d（孤儿风险），应已复制到当前项目", srcA.ID)
+	}
+	dupSrc, err := st.GetSource(pasted.SourceID)
+	if err != nil {
+		t.Fatalf("GetSource duplicated: %v", err)
+	}
+	if dupSrc.ProjectID != projB.ID {
+		t.Fatalf("duplicated source project_id want %d (当前项目 B), got %d", projB.ID, dupSrc.ProjectID)
+	}
+	// out_frame 应按 A 中源的 fps/duration 补齐为 300（10s × 30fps）
+	if pasted.OutFrame != 300 {
+		t.Fatalf("out_frame want 300 (10s×30fps from A source), got %d", pasted.OutFrame)
+	}
+}
+
+// O-08 跨项目粘贴：target_project_id 项目内找不到 quick_hash 时返回 404 + 新错误消息
+func TestPasteClipCrossProjectSourceNotFound(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var projA struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"A"}`).Body).Decode(&projA)
+	var projB struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"B"}`).Body).Decode(&projB)
+
+	// A 中没有任何源，target_project_id=A + quick_hash="nonexistent"
+	body := fmt.Sprintf(`{"target_project_id":%d,"quick_hash":"nonexistent","in_frame":0,"out_frame":0,"after_clip_id":0}`,
+		projA.ID)
+	r := post(fmt.Sprintf("/projects/%d/clips/paste", projB.ID), body)
+	if r.StatusCode != http.StatusNotFound {
+		t.Fatalf("source not found in target project want 404 got %d", r.StatusCode)
+	}
+	var resp map[string]string
+	json.NewDecoder(r.Body).Decode(&resp)
+	if resp["error"] != "source not found in target project, please import first" {
+		t.Fatalf("error message want %q, got %q", "source not found in target project, please import first", resp["error"])
+	}
+}
+
+// O-08 跨项目粘贴：target_project_id 指向不存在的项目时应返回 404 (P0 安全)
+// 防止通过伪造 target_project_id 越权探测他人项目内是否存在某 quick_hash。
+func TestPasteClipCrossProjectNotOwned(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var projB struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"B"}`).Body).Decode(&projB)
+
+	// target_project_id 指向不存在的项目 → 应返回 404，且不得泄露源查找结果
+	body := `{"target_project_id":999999,"quick_hash":"hashA","in_frame":0,"out_frame":0,"after_clip_id":0}`
+	r := post(fmt.Sprintf("/projects/%d/clips/paste", projB.ID), body)
+	if r.StatusCode != http.StatusNotFound {
+		t.Fatalf("target project not found want 404 got %d", r.StatusCode)
+	}
+	var resp map[string]string
+	json.NewDecoder(r.Body).Decode(&resp)
+	if resp["error"] != "target project not found" {
+		t.Fatalf("error message want %q, got %q", "target project not found", resp["error"])
+	}
+}
+
 // TestUpdateWeightsForActionMapping 表驱动验证 updateWeightsForAction 的 action_type → 权重维度映射 (M-1)
 func TestUpdateWeightsForActionMapping(t *testing.T) {
 	st, _ := store.Open(":memory:")
@@ -2582,5 +2760,284 @@ func TestExportProbeParallel(t *testing.T) {
 	// 直接验证并行性：至少有 2 个 probe 同时在执行
 	if peak := atomic.LoadInt32(&peakInflight); peak < 2 {
 		t.Fatalf("probe 应并行执行，峰值并发数 %d 应 >= 2（串行执行则为 1）", peak)
+	}
+}
+
+// P1-A 跨项目粘贴：源应在当前项目创建副本，避免目标项目删除后孤儿引用。
+// 验证粘贴出的片段引用的源属于当前项目(pid)，且源元数据(quick_hash/path/fps 等)与目标项目源一致。
+func TestPasteClipCrossProjectDuplicatesSource(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	decodeClips := func(r *http.Response) []store.Clip {
+		var resp struct{ Clips []store.Clip }
+		json.NewDecoder(r.Body).Decode(&resp)
+		return resp.Clips
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	// A 是源所在项目，B 是粘贴目标项目(当前项目)
+	var projA struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"A"}`).Body).Decode(&projA)
+	var projB struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"B"}`).Body).Decode(&projB)
+
+	// A 中有源（带 quick_hash="hashA"），覆盖全部非默认字段以验证副本完整性 (P1-C)
+	srcA, _ := st.CreateSource(projA.ID, "/f/1.mp4")
+	if err := st.UpdateSourceMeta(srcA.ID, store.SourceMeta{
+		QuickHash:    "hashA",
+		Codec:        "h264",
+		Width:        1920,
+		Height:       1080,
+		Fps:          30,
+		Rotation:     90,
+		IsHDR:        true,
+		Proxy720:     "/720/1.mp4",
+		Proxy480:     "/p/1.mp4",
+		StripDir:     "/s/1",
+		DurationSec:  10.0,
+		Bitrate:      5000000,
+		Status:       "ready",
+		WaveformPath: "/w/1.json",
+	}); err != nil {
+		t.Fatalf("UpdateSourceMeta: %v", err)
+	}
+	// B 中先添加一个 clip 作为锚点
+	srcB, _ := st.CreateSource(projB.ID, "/f/2.mp4")
+	if err := st.UpdateSourceMeta(srcB.ID, store.SourceMeta{
+		QuickHash: "hashB", Codec: "h264", Width: 1920, Height: 1080,
+		Fps: 30, DurationSec: 10.0, Status: "ready",
+	}); err != nil {
+		t.Fatalf("UpdateSourceMeta B: %v", err)
+	}
+	post(fmt.Sprintf("/projects/%d/clips", projB.ID), fmt.Sprintf(`{"source_id":%d}`, srcB.ID))
+	anchor := decodeClips(get(fmt.Sprintf("/projects/%d/clips", projB.ID)))[0]
+
+	// 跨项目粘贴：在 B 中插入片段，source 从 A 通过 quick_hash 查找
+	body := fmt.Sprintf(`{"target_project_id":%d,"quick_hash":"hashA","in_frame":0,"out_frame":0,"after_clip_id":%d}`,
+		projA.ID, anchor.ID)
+	r := post(fmt.Sprintf("/projects/%d/clips/paste", projB.ID), body)
+	if r.StatusCode != 200 {
+		t.Fatalf("cross-project paste want 200 got %d", r.StatusCode)
+	}
+	out := decodeClips(r)
+	var pasted *store.Clip
+	for i := range out {
+		if out[i].ID != anchor.ID {
+			pasted = &out[i]
+		}
+	}
+	if pasted == nil {
+		t.Fatal("未找到粘贴出的新片段")
+	}
+	// 新片段引用的源应属于当前项目 B（复制副本），而不是 A 中的源 ID
+	if pasted.SourceID == srcA.ID {
+		t.Fatalf("pasted clip source_id 不应引用目标项目 A 的源 %d（孤儿风险），应已复制到当前项目", srcA.ID)
+	}
+	dupSrc, err := st.GetSource(pasted.SourceID)
+	if err != nil {
+		t.Fatalf("GetSource duplicated: %v", err)
+	}
+	if dupSrc.ProjectID != projB.ID {
+		t.Fatalf("duplicated source project_id want %d (当前项目 B), got %d", projB.ID, dupSrc.ProjectID)
+	}
+	// 副本应保留源全部元数据字段 (P1-C)：逐一比对非默认字段，确保 DuplicateSourceToProject 完整复制
+	if dupSrc.QuickHash != "hashA" {
+		t.Fatalf("duplicated source quick_hash want hashA, got %q", dupSrc.QuickHash)
+	}
+	if dupSrc.Path != "/f/1.mp4" {
+		t.Fatalf("duplicated source path want /f/1.mp4, got %q", dupSrc.Path)
+	}
+	if dupSrc.ProxyPath != "/720/1.mp4" {
+		t.Fatalf("duplicated source proxy_path want /720/1.mp4, got %q", dupSrc.ProxyPath)
+	}
+	if dupSrc.Codec != "h264" {
+		t.Fatalf("duplicated source codec want h264, got %q", dupSrc.Codec)
+	}
+	if dupSrc.Width != 1920 || dupSrc.Height != 1080 {
+		t.Fatalf("duplicated source width/height want 1920/1080, got %d/%d", dupSrc.Width, dupSrc.Height)
+	}
+	if dupSrc.Fps != 30 || dupSrc.DurationSec != 10.0 {
+		t.Fatalf("duplicated source fps/duration want 30/10.0, got %f/%f", dupSrc.Fps, dupSrc.DurationSec)
+	}
+	if dupSrc.Rotation != 90 {
+		t.Fatalf("duplicated source rotation want 90, got %d", dupSrc.Rotation)
+	}
+	if dupSrc.IsHDR != true {
+		t.Fatalf("duplicated source is_hdr want true, got %v", dupSrc.IsHDR)
+	}
+	if dupSrc.Proxy480 != "/p/1.mp4" {
+		t.Fatalf("duplicated source proxy480 want /p/1.mp4, got %q", dupSrc.Proxy480)
+	}
+	if dupSrc.StripDir != "/s/1" {
+		t.Fatalf("duplicated source strip_dir want /s/1, got %q", dupSrc.StripDir)
+	}
+	if dupSrc.Bitrate != 5000000 {
+		t.Fatalf("duplicated source bitrate want 5000000, got %d", dupSrc.Bitrate)
+	}
+	if dupSrc.Status != "ready" {
+		t.Fatalf("duplicated source status want ready, got %q", dupSrc.Status)
+	}
+	if dupSrc.WaveformPath != "/w/1.json" {
+		t.Fatalf("duplicated source waveform_path want /w/1.json, got %q", dupSrc.WaveformPath)
+	}
+	// out_frame 应按源 fps/duration 补齐为 300
+	if pasted.OutFrame != 300 {
+		t.Fatalf("out_frame want 300 (10s×30fps), got %d", pasted.OutFrame)
+	}
+	// P1-B: 删除目标项目 A 后，当前项目 B 中的片段引用的源应仍存在（不产生孤儿引用）
+	if err := st.DeleteProject(projA.ID); err != nil {
+		t.Fatalf("DeleteProject A: %v", err)
+	}
+	if _, err := st.GetSource(pasted.SourceID); err != nil {
+		t.Fatalf("delete target project 后当前项目源应仍存在: %v", err)
+	}
+}
+
+// P1-A 跨项目粘贴：当前项目已有同 quick_hash 源时应复用，不再重复复制。
+func TestPasteClipCrossProjectReusesExistingSource(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	decodeClips := func(r *http.Response) []store.Clip {
+		var resp struct{ Clips []store.Clip }
+		json.NewDecoder(r.Body).Decode(&resp)
+		return resp.Clips
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var projA struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"A"}`).Body).Decode(&projA)
+	var projB struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"B"}`).Body).Decode(&projB)
+
+	// A 中有源 hashA
+	srcA, _ := st.CreateSource(projA.ID, "/f/1.mp4")
+	st.UpdateSourceMeta(srcA.ID, store.SourceMeta{
+		QuickHash: "hashA", Codec: "h264", Width: 1920, Height: 1080,
+		Fps: 30, DurationSec: 10.0, Status: "ready",
+	})
+	// B 中已存在同 hash 的源（复用场景）
+	srcBExisting, _ := st.CreateSource(projB.ID, "/f/1.mp4")
+	st.UpdateSourceMeta(srcBExisting.ID, store.SourceMeta{
+		QuickHash: "hashA", Codec: "h264", Width: 1920, Height: 1080,
+		Fps: 30, DurationSec: 10.0, Status: "ready",
+	})
+	// B 中先添加一个 clip 作为锚点（用另一个源避免冲突）
+	srcBAnchor, _ := st.CreateSource(projB.ID, "/f/2.mp4")
+	st.UpdateSourceMeta(srcBAnchor.ID, store.SourceMeta{
+		QuickHash: "hashB", Codec: "h264", Width: 1920, Height: 1080,
+		Fps: 30, DurationSec: 10.0, Status: "ready",
+	})
+	post(fmt.Sprintf("/projects/%d/clips", projB.ID), fmt.Sprintf(`{"source_id":%d}`, srcBAnchor.ID))
+	anchor := decodeClips(get(fmt.Sprintf("/projects/%d/clips", projB.ID)))[0]
+
+	// 跨项目粘贴：B 中已有 hashA 源，应复用而非复制
+	body := fmt.Sprintf(`{"target_project_id":%d,"quick_hash":"hashA","in_frame":0,"out_frame":0,"after_clip_id":%d}`,
+		projA.ID, anchor.ID)
+	r := post(fmt.Sprintf("/projects/%d/clips/paste", projB.ID), body)
+	if r.StatusCode != 200 {
+		t.Fatalf("cross-project paste want 200 got %d", r.StatusCode)
+	}
+	out := decodeClips(r)
+	var pasted *store.Clip
+	for i := range out {
+		if out[i].ID != anchor.ID {
+			pasted = &out[i]
+		}
+	}
+	if pasted == nil {
+		t.Fatal("未找到粘贴出的新片段")
+	}
+	// 应复用 B 中已有的同 hash 源
+	if pasted.SourceID != srcBExisting.ID {
+		t.Fatalf("应复用 B 中已有源 %d，got source_id=%d", srcBExisting.ID, pasted.SourceID)
+	}
+	// 验证 B 中源数量没有增加（未创建新副本）
+	bSources, _ := st.ListSources(projB.ID)
+	if len(bSources) != 2 {
+		t.Fatalf("B 中源数量应为 2（anchor + existing），未复用导致多复制，got %d", len(bSources))
+	}
+}
+
+// P2-1 Trim：拖拽右修剪手柄超出源总帧数时应返回 400，避免导出时 FFmpeg 失败。
+func TestTrimExceedsSourceFrames(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	decodeClips := func(r *http.Response) []store.Clip {
+		var resp struct{ Clips []store.Clip }
+		json.NewDecoder(r.Body).Decode(&resp)
+		return resp.Clips
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	// 源 10s @ 30fps = 300 帧
+	src, _ := st.CreateSource(proj.ID, "/f/1.mp4")
+	st.UpdateSourceMeta(src.ID, store.SourceMeta{
+		QuickHash: "hashP", Codec: "h264", Width: 1920, Height: 1080,
+		Fps: 30, DurationSec: 10.0, Status: "ready",
+	})
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+	clip := decodeClips(get(fmt.Sprintf("/projects/%d/clips", proj.ID)))[0]
+
+	// 修剪到 out_frame=400（超出源总帧数 300）
+	r := post(fmt.Sprintf("/projects/%d/clips/%d/trim", proj.ID, clip.ID),
+		`{"in_frame":0,"out_frame":400}`)
+	if r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("trim exceeds source frames want 400 got %d", r.StatusCode)
+	}
+	var resp map[string]string
+	json.NewDecoder(r.Body).Decode(&resp)
+	if resp["error"] != "out_frame exceeds source total frames" {
+		t.Fatalf("error message want %q, got %q", "out_frame exceeds source total frames", resp["error"])
+	}
+
+	// 边界：out_frame=300（恰好等于源总帧数）应允许通过
+	r = post(fmt.Sprintf("/projects/%d/clips/%d/trim", proj.ID, clip.ID),
+		`{"in_frame":0,"out_frame":300}`)
+	if r.StatusCode != 200 {
+		t.Fatalf("trim at source boundary want 200 got %d", r.StatusCode)
+	}
+}
+
+// P2-3 outputDims：奇数 shortSide 时，后端 long 计算应基于取偶后的 short（与前端一致）。
+// 修复前：后端用 shortSide(1081) 算 long=1922，前端用 short(1082) 算 long=1924，差 2 像素。
+// 修复后：后端也用 short(1082) 算 long=1924，与前端 exportDims.ts 一致。
+func TestOutputDimsOddShortSide(t *testing.T) {
+	cases := []struct {
+		aspect string
+		short  int
+		w, h   int
+	}{
+		{"16:9", 1081, 1924, 1082}, // 奇数 shortSide：long 基于 short=1082 计算
+		{"9:16", 1081, 1082, 1924}, // 竖屏奇数 shortSide
+		{"16:9", 719, 1280, 720},   // 719→720(短边)，long=even(round(720*16/9))=even(1280)=1280
+	}
+	for _, c := range cases {
+		w, h := outputDims(c.aspect, c.short)
+		if w != c.w || h != c.h {
+			t.Fatalf("outputDims(%q,%d) = %dx%d, want %dx%d (long 应基于取偶后的 short 计算)", c.aspect, c.short, w, h, c.w, c.h)
+		}
 	}
 }

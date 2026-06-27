@@ -80,8 +80,13 @@ func parseProbe(b []byte) (Meta, error) {
 		if s.ColorTransfer == "smpte2084" || s.ColorTransfer == "arib-std-b67" {
 			m.IsHDR = true
 		}
-		if len(s.SideData) > 0 {
-			m.Rotation = normalizeRotation(s.SideData[0].Rotation)
+		// 遍历所有 side_data 条目，找 Rotation != 0 的首个：
+		// 4K HDR+旋转场景可能存在多个 side_data，仅读首个会丢失旋转信息
+		for _, sd := range s.SideData {
+			if sd.Rotation != 0 {
+				m.Rotation = normalizeRotation(sd.Rotation)
+				break
+			}
 		}
 		break
 	}

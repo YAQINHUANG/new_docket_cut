@@ -1,5 +1,5 @@
 export type Project = { id: number; name: string; aspect?: string };
-export type Source = { id: number; status: string; proxy_path: string; duration_sec: number; path: string; width?: number; height?: number; fps?: number; bitrate?: number; codec?: string };
+export type Source = { id: number; status: string; proxy_path: string; duration_sec: number; path: string; width?: number; height?: number; fps?: number; bitrate?: number; codec?: string; quick_hash?: string };
 export type Clip = { id: number; source_id: number; sort_order: number; in_frame: number; out_frame: number; group_id?: number; tx?: number; ty?: number; scale?: number; rotation?: number; fit_mode?: string; flip_h?: boolean; flip_v?: boolean; frame_fps?: number; speed?: number; volume?: number; muted?: boolean; brightness?: number; contrast?: number; saturation?: number; temperature?: number; tint?: number; fade_in_sec?: number; fade_out_sec?: number; reverse?: boolean };
 export type ClipTransform = { tx: number; ty: number; scale: number; rotation: number; fit_mode: string; flip_h: boolean; flip_v: boolean; brightness?: number; contrast?: number; saturation?: number; temperature?: number; tint?: number; fade_in_sec?: number; fade_out_sec?: number };
 
@@ -41,7 +41,16 @@ export const appendClip = (pid: number, sourceId: number) => post(`/api/projects
 // 粘贴片段：在指定片段后插入新片段（out_frame<=0 由后端按源全时长计算）
 export const pasteClip = (pid: number, data: { source_id: number; in_frame: number; out_frame: number; after_clip_id: number }) =>
   post(`/api/projects/${pid}/clips/paste`, data).then(j<{ clips: Clip[] }>);
+// O-08 跨项目粘贴：通过 quick_hash 在 target_project_id 项目查找匹配源后插入到当前项目
+export const pasteClipCrossProject = (pid: number, data: { target_project_id: number; quick_hash: string; in_frame: number; out_frame: number; after_clip_id: number }) =>
+  post(`/api/projects/${pid}/clips/paste`, data).then(j<{ clips: Clip[] }>);
 export const listClips = (pid: number) => fetch(`/api/projects/${pid}/clips`).then(j<{ clips: Clip[] }>).then((r) => r.clips ?? []);
+// O-05 修剪片段入/出点：in_frame/out_frame 至少传一个
+export const trimClip = (pid: number, cid: number, params: { in_frame?: number; out_frame?: number }) =>
+  post(`/api/projects/${pid}/clips/${cid}/trim`, params).then(j<{ clips: Clip[] }>);
+// O-08 剪切：剪切=复制到剪贴板 state（由调用方维护）+ 调用 deleteClip API
+export const cutClip = (pid: number, cid: number) =>
+  post(`/api/projects/${pid}/clips/${cid}/delete`).then(j<{ clips: Clip[] }>);
 export const splitClip = (pid: number, clipId: number, offset: number) =>
   post(`/api/projects/${pid}/clips/split`, { clip_id: clipId, offset }).then(j<{ clips: Clip[] }>);
 export const deleteClip = (pid: number, clipId: number) =>
@@ -297,9 +306,11 @@ export function connectProgress(pid: number, onMsg: (m: ProgressMsg) => void): (
   let ws: WebSocket | null = null;
   let closed = false;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let retryCount = 0; // 连续失败次数，连接成功时重置
+  const MAX_RETRY = 10; // 最大重连次数，避免服务持续不可用时无限重连耗电
 
   const connect = () => {
-    if (closed) return;
+    if (closed || retryCount >= MAX_RETRY) return;
     ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws/progress?project_id=${pid}`);
     ws.onmessage = (e) => {
       try {
@@ -308,10 +319,15 @@ export function connectProgress(pid: number, onMsg: (m: ProgressMsg) => void): (
         // 忽略解析错误
       }
     };
+    ws.onopen = () => {
+      retryCount = 0; // 连接成功后重置计数（P1-D）
+    };
     ws.onclose = () => {
-      if (!closed) {
-        reconnectTimer = setTimeout(connect, 3000);
-      }
+      if (closed || retryCount >= MAX_RETRY) return;
+      // 指数退避：1s→2s→4s→...→30s 上限，避免服务持续不可用时高频重连耗电耗带宽（P1-D）
+      const delay = Math.min(1000 * Math.pow(2, retryCount), 30000);
+      retryCount++;
+      reconnectTimer = setTimeout(connect, delay);
     };
     ws.onerror = () => {
       ws?.close();

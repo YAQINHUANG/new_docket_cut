@@ -132,22 +132,21 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 			if speed != 1.0 {
 				fmt.Fprintf(&fc, ",setpts=PTS/%s", trimNum(speed))
 			}
+			// scale 移到 reverse 之前：reverse 滤镜会缓冲整段片段到内存，
+			// 先 scale 到输出分辨率可避免 4K 源倒放时 OOM（4K 41s ≈ 15GB）
+			fmt.Fprintf(&fc, ",scale=%d:%d", o.OutW, o.OutH)
 			// 倒放：模糊背景也需 reverse，与前景保持一致 (L-15 H-3 修复)
 			if c.Reverse {
 				fc.WriteString(",reverse")
 			}
-			fmt.Fprintf(&fc, ",scale=%d:%d,boxblur=20:1[bg%d];", o.OutW, o.OutH, i)
+			fmt.Fprintf(&fc, ",boxblur=20:1[bg%d];", i)
 		} else {
 			fmt.Fprintf(&fc, "color=c=black:s=%dx%d:r=%d:d=%s[bg%d];", o.OutW, o.OutH, o.Fps, trimNum(dur0), i)
 		}
-		// 视频链：trim → setpts(归零) → setpts(调速) → fps → flip → scale → eq(色彩) → rotate
+		// 视频链：trim → setpts(归零) → setpts(调速) → fps → flip → scale → reverse → eq(色彩) → rotate
 		fmt.Fprintf(&fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS", i, trimNum(c.InSec), trimNum(c.OutSec))
 		if speed != 1.0 {
 			fmt.Fprintf(&fc, ",setpts=PTS/%s", trimNum(speed))
-		}
-		// 倒放：reverse 滤镜需要整段片段载入内存 (L-15)
-		if c.Reverse {
-			fc.WriteString(",reverse")
 		}
 		fmt.Fprintf(&fc, ",fps=%d", o.Fps)
 		if c.FlipH {
@@ -156,7 +155,13 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		if c.FlipV {
 			fc.WriteString(",vflip")
 		}
+		// scale 移到 reverse 之前：reverse 滤镜会缓冲整段片段到内存，
+		// 先 scale 到输出分辨率可避免 4K 源倒放时 OOM（4K 41s ≈ 15GB）
 		fmt.Fprintf(&fc, ",scale=%d:%d", sw, sh)
+		// 倒放：reverse 滤镜需要整段片段载入内存 (L-15)
+		if c.Reverse {
+			fc.WriteString(",reverse")
+		}
 		// 色彩调色 eq 滤镜 (L-02)
 		// contrast/saturation 的 DB 默认值为 1；从 DB 读出的 0 表示用户显式设为 0（合法值）
 		brightness := c.Brightness

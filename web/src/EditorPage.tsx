@@ -8,7 +8,8 @@ import { listSources, listClips, importSource, appendClip, pasteClip,
   freezeClip, setReverse as apiSetReverse, listMarkers, addMarker, deleteMarker,
   listKeyframes, addKeyframe, deleteKeyframe,
   generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems,
-  getAISuggestion, acceptAISuggestion, rejectAISuggestion } from "./api";
+  getAISuggestion, acceptAISuggestion, rejectAISuggestion,
+  trimClip, cutClip, pasteClipCrossProject, listProjects } from "./api";
 import { OfflineBanner } from "./OfflineBanner";
 import { StatusToasts } from "./StatusToasts";
 import { health, getStorage } from "./api";
@@ -69,7 +70,18 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     };
     check();
     const id = setInterval(check, 30000); // 每 30 秒检查
-    return () => clearInterval(id);
+    // 监听浏览器 online/offline 事件，实现秒级离线感知（P1-C）
+    // 30s 轮询间隔下，网络断开后用户最长等待 30s 才看到「断网只读」提示；
+    // 浏览器事件可在网络变化的瞬间触发，弥补轮询延迟。
+    const onOffline = () => setOnline(false);
+    const onOnline = () => { setOnline(true); check(); }; // 恢复时立即探测
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
   }, [projectId]);
 
   // Transform state (single source of truth)
@@ -108,6 +120,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // 多选模式 + 批量删除
   const [multiSelectMode, setMultiSelectMode] = useState(false);
   const [selectedClipIds, setSelectedClipIds] = useState<Set<number>>(new Set());
+
+  // O-06 磁吸对齐开关（默认开启，传给 Timeline 控制是否吸附到剪辑点/标记点）
+  const [snapEnabled, setSnapEnabled] = useState(true);
+
+  // O-08 剪切板：存储被剪切的片段信息（source_id + in/out_frame + quick_hash），供跨项目粘贴使用
+  const [cutClipboard, setCutClipboard] = useState<{ sourceId: number; inFrame: number; outFrame: number; quickHash: string } | null>(null);
 
   // refresh 包 useCallback 以稳定引用，避免下游 useCallback/handler 把 refresh 作为依赖时每次 render 重建(L-3)
   const refresh = useCallback(async function refresh() {
@@ -159,21 +177,22 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const flushTransform = useCallback(async (target?: { clipId: number; transform: Transform; fitMode: string }) => {
     const p = target ?? pendingRef.current;
     if (!p) return;
+    // 离线时保留 pendingRef，待在线时重试(P1-B)
+    if (!online) return;
     if (pendingRef.current && pendingRef.current.clipId === p.clipId) pendingRef.current = null;
     try {
       await apiSetTransform(projectId, p.clipId, { ...p.transform, fit_mode: p.fitMode });
       setCanUndo(true);
     } catch { /* 下次保存重试 */ }
-  }, [projectId]);
+  }, [projectId, online]);
 
   // flush 调色/淡入淡出待保存数据（切换片段或卸载时调用）
   const flushColor = useCallback(async (clipId: number) => {
-    if (colorDebounceRef.current) {
-      clearTimeout(colorDebounceRef.current);
-      colorDebounceRef.current = null;
-    } else {
-      return; // 无待保存的调色变更
-    }
+    if (!colorDebounceRef.current) return; // 无待保存的调色变更
+    // 离线时保留 timer，待在线时重试(P1-B)
+    if (!online) return;
+    clearTimeout(colorDebounceRef.current);
+    colorDebounceRef.current = null;
     try {
       await apiSetTransform(projectId, clipId, {
         ...transformRef.current,
@@ -188,11 +207,13 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       });
       setCanUndo(true);
     } catch { /* 下次保存重试 */ }
-  }, [projectId]);
+  }, [projectId, online]);
 
   // flush 音量待保存数据（切换片段或卸载时调用）
   const flushVolume = useCallback(async () => {
     if (!volumeDebounceRef.current) return; // 无待保存的音量变更
+    // 离线时保留待保存数据，待在线时重试(P1-B)
+    if (!online) return;
     clearTimeout(volumeDebounceRef.current);
     volumeDebounceRef.current = null;
     const p = pendingVolumeRef.current;
@@ -202,20 +223,20 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       await apiSetVolume(projectId, p.clipId, p.volume, false);
       setCanUndo(true);
     } catch { /* 下次保存重试 */ }
-  }, [projectId]);
+  }, [projectId, online]);
 
   // 切换片段时，先 flush 上一个片段未保存的变换和调色（bug6 关键：防抖未触发就切走会丢失）
+  // 不在此处清空 pendingRef — 由 flushTransform 内部根据 online 状态决定清空时机：
+  // 离线时 flushTransform 守卫返回 early 保留 pendingRef 以便后续重试；在线时清空并调用 API(P1-B)
   useEffect(() => {
     const cur = currentClip?.id ?? null;
     if (prevClipId.current !== null && prevClipId.current !== cur) {
-      const p = pendingRef.current;
-      if (p && p.clipId === prevClipId.current) {
-        pendingRef.current = null;
-        flushTransform(p);
+      if (pendingRef.current && pendingRef.current.clipId === prevClipId.current) {
+        flushTransform();
       }
-      // flush 调色/淡入淡出
+      // flush 调色/淡入淡出（离线时由 flushColor 内部守卫保留 timer）
       flushColor(prevClipId.current);
-      // flush 音量
+      // flush 音量（离线时由 flushVolume 内部守卫保留待保存数据）
       flushVolume();
     }
     prevClipId.current = cur;
@@ -1021,6 +1042,112 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     refresh();
   }
 
+  // ---- O-05 修剪片段入/出点：调用 trimClip API 并更新 clips ----
+  const handleTrim = useCallback(async (cid: number, params: { in_frame?: number; out_frame?: number }) => {
+    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    try {
+      const res = await trimClip(projectId, cid, params);
+      if (res?.clips) setClips(res.clips);
+      setCanUndo(true); setCanRedo(false);
+    } catch (e) {
+      setLastAction("修剪失败: " + (e instanceof Error ? e.message : ""));
+      setTimeout(() => setLastAction(""), 2000);
+    }
+  }, [online, projectId]);
+
+  // ---- O-08 剪切：成功后写入剪贴板，失败时清空避免污染(issue9) ----
+  const handleCut = useCallback(async () => {
+    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!currentClip) return;
+    const src = sources.find((s) => s.id === currentClip.source_id);
+    try {
+      const res = await cutClip(projectId, currentClip.id);
+      // API 成功后才写入剪贴板，避免失败时污染(issue9)
+      setCutClipboard({
+        sourceId: currentClip.source_id,
+        inFrame: currentClip.in_frame,
+        outFrame: currentClip.out_frame,
+        quickHash: src?.quick_hash ?? "",
+      });
+      if (res?.clips) setClips(res.clips);
+      setCanUndo(true); setCanRedo(false); setLastAction("已剪切");
+    } catch (e) {
+      // 失败时清空剪贴板，避免跨项目粘贴使用过期数据(issue9)
+      setCutClipboard(null);
+      setLastAction("剪切失败: " + (e instanceof Error ? e.message : ""));
+    }
+    setTimeout(() => setLastAction(""), 2000);
+    refresh();
+  }, [online, currentClip, sources, projectId]);
+
+  // ---- O-08 跨项目粘贴：从其他项目通过 quick_hash 匹配源后插入到当前项目 ----
+  const handlePasteCrossProject = useCallback(async () => {
+    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!currentClip) return;
+    // 剪贴板数据优先，否则用当前片段作为复制源
+    const cb = cutClipboard ?? {
+      sourceId: currentClip.source_id,
+      inFrame: currentClip.in_frame,
+      outFrame: currentClip.out_frame,
+      quickHash: sources.find((s) => s.id === currentClip.source_id)?.quick_hash ?? "",
+    };
+    try {
+      const projects = await listProjects();
+      const target = projects.find((p) => p.id !== projectId);
+      if (!target) {
+        setLastAction("没有其他项目可粘贴");
+        setTimeout(() => setLastAction(""), 2000);
+        return;
+      }
+      const res = await pasteClipCrossProject(projectId, {
+        target_project_id: target.id,
+        quick_hash: cb.quickHash,
+        in_frame: cb.inFrame,
+        out_frame: cb.outFrame,
+        after_clip_id: currentClip.id,
+      });
+      if (res?.clips) setClips(res.clips);
+      setCanUndo(true); setCanRedo(false); setLastAction("已跨项目粘贴");
+    } catch (e) {
+      setLastAction("跨项目粘贴失败: " + (e instanceof Error ? e.message : ""));
+    }
+    setTimeout(() => setLastAction(""), 2000);
+    refresh();
+  }, [online, currentClip, sources, cutClipboard, projectId]);
+
+  // ---- O-18 跳到上一剪辑点：跳到当前片段的起始剪辑点 ----
+  const handleJumpPrevCut = useCallback(() => {
+    if (!online) return; // 离线只读禁用导航(issue8b)
+    if (currentIdx < 0) return;
+    setScrollSec(clampScrollSec(clipStarts[currentIdx] - centerOffsetSec));
+  }, [online, currentIdx, clipStarts, centerOffsetSec, clampScrollSec]);
+
+  // ---- O-18 跳到下一剪辑点：跳到下一片段的起始剪辑点 ----
+  const handleJumpNextCut = useCallback(() => {
+    if (!online) return; // 离线只读禁用导航(issue8b)
+    if (currentIdx < 0) return;
+    const nextStart = currentIdx + 1 < clipStarts.length ? clipStarts[currentIdx + 1] : totalSec(clips, sources);
+    setScrollSec(clampScrollSec(nextStart - centerOffsetSec));
+  }, [online, currentIdx, clipStarts, clips, sources, centerOffsetSec, clampScrollSec]);
+
+  // ---- O-22 跳到起点：中线对齐到时间线起始(0s) ----
+  const handleJumpStart = useCallback(() => {
+    if (!online) return; // 离线只读禁用导航(issue8b)
+    setScrollSec(clampScrollSec(-centerOffsetSec));
+  }, [online, centerOffsetSec, clampScrollSec]);
+
+  // ---- O-22 跳到末尾：中线对齐到时间线末尾(totalSec) ----
+  const handleJumpEnd = useCallback(() => {
+    if (!online) return; // 离线只读禁用导航(issue8b)
+    setScrollSec(clampScrollSec(totalSec(clips, sources) - centerOffsetSec));
+  }, [online, clips, sources, centerOffsetSec, clampScrollSec]);
+
+  // ---- O-06 磁吸开关切换 ----
+  const toggleSnap = useCallback(() => {
+    if (!online) return; // 离线只读禁用切换(issue10)
+    setSnapEnabled((v) => !v);
+  }, [online]);
+
   return (
     <div className="phone">
       <div className="row"><button onClick={onBack}>{"←"} 项目</button><h3>编辑器</h3></div>
@@ -1078,6 +1205,16 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
         <button disabled={!currentClip || currentGroupId !== 0} onClick={() => handleMove(-1)}>◀ 左移片段</button>
         <button disabled={!currentClip || currentGroupId !== 0} onClick={() => handleMove(1)}>右移片段 ▶</button>
+      </div>
+      {/* O-18/O-22 跳剪辑点 + 首尾跳转 + O-06 磁吸开关 + O-08 剪切/跨项目粘贴 */}
+      <div style={{ display: "flex", gap: 4, marginBottom: 6, flexWrap: "wrap" }}>
+        <button disabled={!currentClip} onClick={handleJumpStart} style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>起点</button>
+        <button disabled={!currentClip} onClick={handleJumpPrevCut} style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>上一剪辑点</button>
+        <button disabled={!currentClip} onClick={handleJumpNextCut} style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>下一剪辑点</button>
+        <button disabled={!currentClip} onClick={handleJumpEnd} style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>末尾</button>
+        <button disabled={!currentClip} onClick={toggleSnap} style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>{snapEnabled ? "磁吸开" : "磁吸关"}</button>
+        <button disabled={!currentClip} onClick={handleCut} style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>剪切</button>
+        <button disabled={!currentClip} onClick={handlePasteCrossProject} style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>跨项目粘贴</button>
       </div>
       <button disabled={!currentClip || !clipboardAttrs} onClick={async () => {
         if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
@@ -1158,6 +1295,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onApplyPlanItem={handleApplyAIPlanItem}
         onRejectPlanItem={handleRejectAIPlanItem}
         applyingPlan={applyingPlan}
+        onTrim={handleTrim}
+        snapEnabled={snapEnabled}
       />
       <div style={{ fontSize: 11, color: "#888", marginTop: 4 }}>
         播放头: {rulerLabelSec(centerSec)}

@@ -40,6 +40,13 @@ func TestExportArgsV2Reverse(t *testing.T) {
 	if !strings.Contains(fc, ",areverse,") {
 		t.Errorf("expected areverse filter in audio chain, got: %s", fc)
 	}
+
+	// scale 必须在 reverse 之前：reverse 滤镜缓冲整段到内存，先 scale 到输出分辨率避免 4K 倒放 OOM (P2 顺序约束)
+	scaleIdx := strings.Index(fc, ",scale=")
+	reverseIdx := strings.Index(fc, ",reverse,")
+	if scaleIdx < 0 || scaleIdx >= reverseIdx {
+		t.Fatalf("scale must come before reverse: scaleIdx=%d reverseIdx=%d", scaleIdx, reverseIdx)
+	}
 }
 
 // TestExportArgsV2ReverseNoAudio 验证无音频片段倒放时只有 reverse 没有 areverse。
@@ -130,5 +137,43 @@ func TestExportArgsV2ReverseWithSpeed(t *testing.T) {
 	}
 	if atempoIdx > areverseIdx {
 		t.Errorf("expected atempo before areverse, got atempo at %d, areverse at %d", atempoIdx, areverseIdx)
+	}
+
+	// scale 必须在 reverse 之前：reverse 滤镜缓冲整段到内存，先 scale 避免大分辨率倒放 OOM (P2 顺序约束)
+	scaleIdx := strings.Index(fc, ",scale=")
+	if scaleIdx < 0 || scaleIdx >= reverseIdx {
+		t.Fatalf("scale must come before reverse: scaleIdx=%d reverseIdx=%d", scaleIdx, reverseIdx)
+	}
+}
+
+// TestExportArgsV2ReverseBlurBg 验证模糊背景倒放链顺序：scale → reverse → boxblur (P2 顺序约束)。
+// reverse 缓冲整段到内存，先 scale 到输出分辨率避免 4K 倒放 OOM；boxblur 在 reverse 之后以与前景倒放保持一致。
+func TestExportArgsV2ReverseBlurBg(t *testing.T) {
+	clips := []ExportClipV2{
+		{
+			SrcPath: "a.mp4", SrcW: 3840, SrcH: 2160,
+			InSec: 0, OutSec: 5,
+			HasAudio: true, Speed: 1.0, Volume: 1.0,
+			Reverse: true, FitMode: "blur",
+		},
+	}
+	opts := ExportOpts{OutW: 1920, OutH: 1080, Fps: 30, Bitrate: "8000k", VCodec: "libx264", Out: "out.mp4"}
+	fc := extractFilterComplex(ExportArgsV2(clips, opts))
+	if fc == "" {
+		t.Fatal("filter_complex not found in args")
+	}
+
+	// 模糊背景链顺序：scale → reverse → boxblur（export.go:135-142）
+	scaleIdx := strings.Index(fc, ",scale=")
+	reverseIdx := strings.Index(fc, ",reverse,")
+	boxblurIdx := strings.Index(fc, ",boxblur=")
+	if scaleIdx < 0 || reverseIdx < 0 || boxblurIdx < 0 {
+		t.Fatalf("expected scale/reverse/boxblur filters, got scaleIdx=%d reverseIdx=%d boxblurIdx=%d: %s", scaleIdx, reverseIdx, boxblurIdx, fc)
+	}
+	if scaleIdx >= reverseIdx {
+		t.Fatalf("scale must come before reverse in blur bg: scaleIdx=%d reverseIdx=%d", scaleIdx, reverseIdx)
+	}
+	if reverseIdx >= boxblurIdx {
+		t.Fatalf("reverse must come before boxblur in blur bg: reverseIdx=%d boxblurIdx=%d", reverseIdx, boxblurIdx)
 	}
 }

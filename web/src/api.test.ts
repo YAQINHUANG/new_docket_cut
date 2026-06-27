@@ -1,7 +1,8 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { login, listProjects, browse, setTransform, setAspect, copyAttrs, replaceSource, getProject,
   listAIPlans, generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems,
-  getAISuggestion, acceptAISuggestion, rejectAISuggestion, getAdoptionRate } from "./api";
+  getAISuggestion, acceptAISuggestion, rejectAISuggestion, getAdoptionRate,
+  trimClip, cutClip, pasteClipCrossProject, connectProgress } from "./api";
 
 // 构造同时具备 text()/json() 的 Response mock，匹配真实 Response 行为
 function resMock(body: unknown, ok = true) {
@@ -188,5 +189,203 @@ describe("api AI suggestion (L-05)", () => {
     expect(r.pending).toBe(3);
     expect(r.rate).toBe(0.4);
     expect(fetchMock).toHaveBeenCalledWith("/api/projects/1/ai-suggestion/adoption");
+  });
+});
+
+// O-05 trimClip: 修剪片段入/出点
+describe("api trim/cut/cross-project paste", () => {
+  it("trimClip POST /clips/:cid/trim with in_frame/out_frame", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ clips: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    // 注意：trimClip 用 post() helper，内部走 fetch POST
+    await trimClip(1, 9, { in_frame: 5, out_frame: 100 });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/1/clips/9/trim",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ in_frame: 5, out_frame: 100 }) }),
+    );
+  });
+
+  it("trimClip 仅传 in_frame 时 body 只含 in_frame", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ clips: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    await trimClip(2, 8, { in_frame: 12 });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/2/clips/8/trim",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ in_frame: 12 }) }),
+    );
+  });
+
+  it("cutClip 调用 deleteClip API（剪切=复制到剪贴板+删除）", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ clips: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    await cutClip(3, 7);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/3/clips/7/delete",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("pasteClipCrossProject POST /clips/paste 带 target_project_id + quick_hash", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ clips: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    await pasteClipCrossProject(5, { target_project_id: 1, quick_hash: "abc", in_frame: 0, out_frame: 0, after_clip_id: 10 });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/5/clips/paste",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ target_project_id: 1, quick_hash: "abc", in_frame: 0, out_frame: 0, after_clip_id: 10 }),
+      }),
+    );
+  });
+});
+
+// ============================================================================
+// P1-D: WebSocket 重连固定 3s → 改为指数退避(1s→2s→4s→...→30s 上限)+ MAX_RETRY=10
+// ============================================================================
+describe("api connectProgress 指数退避 (P1-D)", () => {
+  // FakeWebSocket：记录所有实例，便于在测试中手动触发 onopen/onclose 钩子
+  interface FakeWS {
+    url: string;
+    onopen: (() => void) | null;
+    onclose: (() => void) | null;
+    onerror: (() => void) | null;
+    onmessage: ((e: { data: string }) => void) | null;
+    close: () => void;
+  }
+  let instances: FakeWS[];
+  let timeoutCalls: Array<{ cb: () => void; delay: number }>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let setTimeoutSpy: any;
+
+  beforeEach(() => {
+    instances = [];
+    timeoutCalls = [];
+    // mock setTimeout：捕获 delay 参数但不自动执行，便于断言退避序列并手动推进重连
+    // 返回递增的非零 timer ID，模拟真实 setTimeout 行为，使 cleanup 的 if(reconnectTimer) 为真
+    let timerId = 1;
+    setTimeoutSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation((handler: TimerHandler, timeout?: number, ..._args: any[]) => {
+      // TimerHandler 可能是 string，仅在 function 时记录 cb 以便手动推进重连
+      const cb = (typeof handler === "function" ? handler : (() => {})) as () => void;
+      timeoutCalls.push({ cb, delay: timeout ?? 0 });
+      return timerId++;
+    });
+    vi.stubGlobal("WebSocket", class {
+      url = "";
+      onopen: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onmessage: ((e: { data: string }) => void) | null = null;
+      constructor(url: string) { this.url = url; instances.push(this as unknown as FakeWS); }
+      close() {}
+    });
+  });
+
+  afterEach(() => {
+    setTimeoutSpy?.mockRestore?.();
+    vi.unstubAllGlobals();
+  });
+
+  it("onclose 后重连延迟按指数退避 1000→2000→4000", () => {
+    const stop = connectProgress(1, () => {});
+    // 首次连接已同步创建第 1 个 WS
+    expect(instances.length).toBe(1);
+
+    // 第 1 次 onclose → delay = 1000 * 2^0 = 1000
+    instances[0].onclose!();
+    expect(timeoutCalls.length).toBe(1);
+    expect(timeoutCalls[0].delay).toBe(1000);
+
+    // 手动执行重连 cb → connect() 创建第 2 个 WS
+    timeoutCalls[0].cb();
+    expect(instances.length).toBe(2);
+
+    // 第 2 次 onclose → delay = 1000 * 2^1 = 2000
+    instances[1].onclose!();
+    expect(timeoutCalls.length).toBe(2);
+    expect(timeoutCalls[1].delay).toBe(2000);
+
+    // 手动执行重连 cb → connect() 创建第 3 个 WS
+    timeoutCalls[1].cb();
+    expect(instances.length).toBe(3);
+
+    // 第 3 次 onclose → delay = 1000 * 2^2 = 4000
+    instances[2].onclose!();
+    expect(timeoutCalls.length).toBe(3);
+    expect(timeoutCalls[2].delay).toBe(4000);
+
+    stop();
+  });
+
+  it("onopen 成功后 retryCount 重置为 0，下次 onclose delay 回到 1000", () => {
+    const stop = connectProgress(1, () => {});
+
+    // 第 1 次失败：delay = 1000
+    instances[0].onclose!();
+    expect(timeoutCalls[0].delay).toBe(1000);
+
+    // 重连 → 第 2 个 WS
+    timeoutCalls[0].cb();
+    expect(instances.length).toBe(2);
+
+    // 第 2 次连接先 onopen 成功（retryCount 重置为 0），再 onclose 失败
+    instances[1].onopen!();
+    instances[1].onclose!();
+
+    // 因 retryCount 已重置，delay 应回到 1000（而非 2000）
+    expect(timeoutCalls.length).toBe(2);
+    expect(timeoutCalls[1].delay).toBe(1000);
+
+    stop();
+  });
+
+  it("达到 MAX_RETRY=10 后不再创建新连接且不再调度 setTimeout", () => {
+    const stop = connectProgress(1, () => {});
+
+    // 连续失败 10 次，每次 onclose 后执行重连 cb（最后一次除外）
+    for (let i = 0; i < 10; i++) {
+      instances[i].onclose!();
+      expect(timeoutCalls.length).toBe(i + 1);
+      // 退避延迟：前几次指数增长，2^5 起被钳制到 30000 上限
+      expect(timeoutCalls[i].delay).toBe(Math.min(1000 * Math.pow(2, i), 30000));
+      if (i < 9) {
+        timeoutCalls[i].cb();
+        expect(instances.length).toBe(i + 2);
+      }
+    }
+
+    // 第 10 次 onclose 后 retryCount=10，执行重连 cb 时 connect() 提前 return，不创建新 WS
+    timeoutCalls[9].cb();
+    expect(instances.length).toBe(10);
+    // 不应再调度新的 setTimeout（connect 未创建 WS 也就不会触发 onclose）
+    expect(timeoutCalls.length).toBe(10);
+
+    stop();
+  });
+
+  it("cleanup 设置 closed=true 阻止后续重连，并 clearTimeout 清除待重连 timer", () => {
+    // spy clearTimeout 以验证 cleanup 清除了待重连 timer
+    const clearTimeoutSpy = vi.spyOn(globalThis, "clearTimeout");
+
+    const stop = connectProgress(1, () => {});
+    // 首次连接已同步创建第 1 个 WS
+    expect(instances.length).toBe(1);
+
+    // 触发 onclose → 调度 setTimeout 重连（待重连 timer 已挂起）
+    instances[0].onclose!();
+    expect(timeoutCalls.length).toBe(1);
+    expect(clearTimeoutSpy).not.toHaveBeenCalled();
+
+    // 调用 cleanup → closed=true + clearTimeout(reconnectTimer)
+    stop();
+    expect(clearTimeoutSpy).toHaveBeenCalled();
+
+    // 手动执行待重连 cb → connect() 检查 closed=true 提前 return，不创建新 WS
+    timeoutCalls[0].cb();
+    expect(instances.length).toBe(1); // 没有创建新 WS
+
+    // 不应再调度新的 setTimeout（connect 未创建 WS 也就不会触发 onclose）
+    expect(timeoutCalls.length).toBe(1);
+
+    clearTimeoutSpy.mockRestore();
   });
 });

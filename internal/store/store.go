@@ -547,6 +547,32 @@ func (s *Store) FindSourceByHash(projectID int64, hash string) (*Source, error) 
 	return &src, nil
 }
 
+// DuplicateSourceToProject 在 targetProjectID 项目内创建 srcID 源的浅拷贝：
+// 复制 DB 记录(所有元数据字段)，物理文件不复制(共享磁盘路径)，project_id 改为 targetProjectID。
+// 用于跨项目粘贴时避免孤儿引用：目标项目删除后，当前项目的片段仍引用本地副本 (P1-A)。
+func (s *Store) DuplicateSourceToProject(srcID, targetProjectID int64) (int64, error) {
+	src, err := s.GetSource(srcID)
+	if err != nil {
+		return 0, fmt.Errorf("get source: %w", err)
+	}
+	r, err := s.db.Exec(`INSERT INTO sources(project_id,path,proxy_path,duration_sec,status,quick_hash,codec,width,height,fps,rotation,is_hdr,proxy480,strip_dir,bitrate,waveform_path) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		targetProjectID, src.Path, src.ProxyPath, src.DurationSec, src.Status,
+		src.QuickHash, src.Codec, src.Width, src.Height, src.Fps, src.Rotation, src.IsHDR, src.Proxy480, src.StripDir, src.Bitrate, src.WaveformPath)
+	if err != nil {
+		return 0, fmt.Errorf("insert duplicated source: %w", err)
+	}
+	id, _ := r.LastInsertId()
+	return id, nil
+}
+
+// DeleteSource 删除指定 source 记录。
+// 用于跨项目粘贴补偿：当 editWithHistory 失败时清理本轮新复制的源，避免孤儿残留 (P1-A)。
+// 仅在无 clip 引用时调用；物理文件不在此删除(共享磁盘路径)。
+func (s *Store) DeleteSource(id int64) error {
+	_, err := s.db.Exec("DELETE FROM sources WHERE id=?", id)
+	return err
+}
+
 func (s *Store) ListSources(projectID int64) ([]Source, error) {
 	rows, err := s.db.Query("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,codec,width,height,fps,rotation,is_hdr,proxy480,strip_dir,bitrate,waveform_path FROM sources WHERE project_id=? ORDER BY id", projectID)
 	if err != nil {
