@@ -35,6 +35,9 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   const [report, setReport] = useState<ActionReport | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pollCountRef = useRef(0);
+  // 防双击触发双导出：setStatus("running") 是异步状态更新，DOM disabled 更新前
+  // 第二次 click 仍会触发 onClick → run()，用 ref 同步守卫拦截 (M-4)
+  const exportingRef = useRef(false);
   const resOptions = useMemo(() => resolutionOptions(aspect), [aspect]);
   // 当前所选档位的实际输出宽高（用于导出摘要）
   const outTier = RESOLUTION_TIERS.find((t) => t.label === resolution);
@@ -57,12 +60,16 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   }
 
   async function run(downscale?: number) {
+    // M-4：防双击触发双导出。ref 同步守卫，第二次调用直接返回。
+    if (exportingRef.current) return;
+    exportingRef.current = true;
     setStatus("running"); setFile("");
     setReport(null); // 重置报告，避免显示上一次导出的旧数据
     try {
       await startExportV2(projectId, params(), downscale);
     } catch {
       setStatus("failed");
+      exportingRef.current = false; // 允许重试
       return;
     }
     if (pollRef.current) clearInterval(pollRef.current);
@@ -71,6 +78,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       pollCountRef.current++;
       if (pollCountRef.current > 400) {
         setStatus("failed");
+        exportingRef.current = false; // 允许重试
         if (pollRef.current) clearInterval(pollRef.current);
         return;
       }
@@ -78,12 +86,14 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
         const st = await exportStatus(projectId);
         if (st.status === "done") {
           setStatus("done"); setFile(st.file || "");
+          exportingRef.current = false; // 导出完成，允许下次导出
           setRefreshKey((k) => k + 1);
           if (pollRef.current) clearInterval(pollRef.current);
           // 阶段4：导出完成后加载操作报告（失败不阻塞 UI）
           getActionReport(projectId).then(setReport).catch(() => {});
         } else if (st.status === "failed") {
           setStatus("failed");
+          exportingRef.current = false; // 允许重试
           if (pollRef.current) clearInterval(pollRef.current);
         }
       } catch { /* 继续轮询 */ }

@@ -31,3 +31,28 @@ func TestQueueConcurrencyCap(t *testing.T) {
 	}
 	q.Close()
 }
+
+// TestQueueWorkerPanicRecover 验证单个 job panic 不会导致 worker 永久退出 (P2-1)。
+// 修复前：worker panic 后会直接退出，后续所有 job 都无法被处理。
+// 修复后：worker 内部 per-job recover，panic 后继续处理下一个 job。
+func TestQueueWorkerPanicRecover(t *testing.T) {
+	var processed int32
+	q := New(1, func(j Job) {
+		if j.ID == 1 {
+			panic("simulated panic for job 1")
+		}
+		atomic.AddInt32(&processed, 1)
+	})
+	var wg sync.WaitGroup
+	// job 1 panic，job 2/3 应正常处理
+	for i := 1; i <= 3; i++ {
+		wg.Add(1)
+		idx := int64(i)
+		q.Submit(Job{ID: idx}, func() { wg.Done() })
+	}
+	wg.Wait()
+	if got := atomic.LoadInt32(&processed); got != 2 {
+		t.Fatalf("expected 2 processed jobs after panic recovery, got %d", got)
+	}
+	q.Close()
+}

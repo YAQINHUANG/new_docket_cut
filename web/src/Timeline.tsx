@@ -66,10 +66,20 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   const stepSec = stepGear / ((centerClip ? fpsOfClip(centerClip, sources) : 30) * (centerClip?.speed ?? 1));
 
   // 组件卸载标志：防止图片异步加载完成后对已卸载组件 setState (F12)
+  // StrictMode 下 effect 双调用：mount → cleanup → mount，需在 mount 时重置为 true，否则第二次 mount 后仍为 false 导致卸载保护失效 (H-1)
   const mountedRef = useRef(true);
   useEffect(() => {
+    mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
+
+  // scrollSec ref：双指切单指时用最新值重置 drag.current，避免闭包陈旧导致画面跳变 (M-5)
+  const scrollSecRef = useRef(scrollSec);
+  scrollSecRef.current = scrollSec;
+
+  // props ref：长按 setTimeout 闭包读取最新 props，避免 500ms 内父组件重渲染传入新 props 时回调用旧值 (M-6)
+  const propsRef = useRef({ clips, sources, markers, keyframes, scrollSec, pxPerSecond, onAddMarker, onDeleteMarker, onDeleteKeyframe });
+  propsRef.current = { clips, sources, markers, keyframes, scrollSec, pxPerSecond, onAddMarker, onDeleteMarker, onDeleteKeyframe };
 
   // strip 缩略图缓存：url -> Image；图片加载完成后递增 imgVersion 触发重绘
   const imgCache = useRef<Map<string, HTMLImageElement>>(new Map());
@@ -644,23 +654,29 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         const clickSec = scrollSec + x / pxPerSecond;
         longPressRef.current = { timer: null, startX: e.clientX, startY: e.clientY };
         longPressRef.current.timer = setTimeout(() => {
+          // 用 propsRef.current 读取最新 props，避免 500ms 内父组件重渲染传入新 props时回调用旧值 (M-6)
+          const {
+            clips: curClips, sources: curSources, markers: curMarkers, keyframes: curKeyframes,
+            scrollSec: curScrollSec, pxPerSecond: curPxPerSecond,
+            onAddMarker: curOnAddMarker, onDeleteMarker: curOnDeleteMarker, onDeleteKeyframe: curOnDeleteKeyframe,
+          } = propsRef.current;
           // 检查是否命中关键帧菱形（阈值 10px）
-          if (keyframes && onDeleteKeyframe) {
-            const starts = clipStartsSec(clips, sources);
-            for (let i = 0; i < clips.length; i++) {
-              const c = clips[i];
-              const clipKfs = keyframes.filter(k => k.clip_id === c.id);
+          if (curKeyframes && curOnDeleteKeyframe) {
+            const starts = clipStartsSec(curClips, curSources);
+            for (let i = 0; i < curClips.length; i++) {
+              const c = curClips[i];
+              const clipKfs = curKeyframes.filter(k => k.clip_id === c.id);
               if (clipKfs.length === 0) continue;
               const s = starts[i];
-              const durSec = clipDurSec(c, sources);
+              const durSec = clipDurSec(c, curSources);
               if (durSec <= 0) continue;
-              const xClip = (s - scrollSec) * pxPerSecond;
-              const wClip = durSec * pxPerSecond;
+              const xClip = (s - curScrollSec) * curPxPerSecond;
+              const wClip = durSec * curPxPerSecond;
               for (const kf of clipKfs) {
                 const kfX = xClip + (kf.time_sec / durSec) * wClip;
                 if (Math.abs(kfX - x) < 10) {
                   if (confirm("Delete this keyframe?")) {
-                    onDeleteKeyframe(kf.id);
+                    curOnDeleteKeyframe(kf.id);
                   }
                   longPressRef.current = null;
                   return;
@@ -669,13 +685,13 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
             }
           }
           // 检查是否命中已有标记点（阈值 10px）
-          const hit = markers?.find((m) => Math.abs((m.position_sec - scrollSec) * pxPerSecond - x) < 10);
-          if (hit && onDeleteMarker) {
+          const hit = curMarkers?.find((m) => Math.abs((m.position_sec - curScrollSec) * curPxPerSecond - x) < 10);
+          if (hit && curOnDeleteMarker) {
             if (confirm("Delete this marker?")) {
-              onDeleteMarker(hit.id);
+              curOnDeleteMarker(hit.id);
             }
-          } else if (!hit && onAddMarker) {
-            onAddMarker(clickSec);
+          } else if (!hit && curOnAddMarker) {
+            curOnAddMarker(clickSec);
           }
           longPressRef.current = null;
         }, 500);
@@ -775,7 +791,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       drag.current = null;
     } else {
       const [only] = [...pointers.current.values()];
-      drag.current = { startScroll: scrollSec, startX: only.x, startPx: pxPerSecond, pinchDist0: 0 };
+      // 用 scrollSecRef.current 而非闭包 scrollSec，避免双指拖动期间 setScrollSec 后闭包持有旧值导致切单指瞬间画面跳变 (M-5)
+      drag.current = { startScroll: scrollSecRef.current, startX: only.x, startPx: pxPerSecond, pinchDist0: 0 };
     }
   };
 

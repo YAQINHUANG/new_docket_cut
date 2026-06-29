@@ -569,7 +569,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastAction("调速失败");
       setTimeout(() => setLastAction(""), 2000);
     }
-  }, [currentClip, projectId]);
+  }, [online, currentClip, projectId]);
 
   // ---- 音量控制（防抖 500ms 持久化）----
   const handleVolumeChange = useCallback((newVolume: number) => {
@@ -600,7 +600,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         setTimeout(() => setLastAction(""), 2000);
       }
     }, 500);
-  }, [currentClip, projectId]);
+  }, [online, currentClip, projectId]);
 
   // ---- 静音切换（立即持久化，清除待处理音量防抖）----
   const handleMuteToggle = useCallback(async () => {
@@ -625,7 +625,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastAction("静音切换失败: " + (e instanceof Error ? e.message : ""));
       setTimeout(() => setLastAction(""), 2000);
     }
-  }, [currentClip, projectId, muted, volume]);
+  }, [online, currentClip, projectId, muted, volume]);
 
   // ---- 调色控制（防抖 500ms 持久化）(L-02) ----
   const handleColorChange = useCallback((field: string, value: number) => {
@@ -662,7 +662,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         setTimeout(() => setLastAction(""), 2000);
       }
     }, 500);
-  }, [currentClip, projectId]);
+  }, [online, currentClip, projectId]);
 
   // ---- 淡入淡出控制（防抖 500ms 持久化）(L-10) ----
   const handleFadeChange = useCallback((field: "fade_in_sec" | "fade_out_sec", value: number) => {
@@ -700,7 +700,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         setTimeout(() => setLastAction(""), 2000);
       }
     }, 500);
-  }, [currentClip, projectId]);
+  }, [online, currentClip, projectId]);
 
   // ---- 冻结帧：在当前帧处插入冻结帧片段(P1 第三批) ----
   const handleFreeze = useCallback(async () => {
@@ -717,7 +717,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     setTimeout(() => setLastAction(""), 2000);
     refresh();
-  }, [currentClip, projectId, currentSrcFrame, flushTransform, refresh]);
+  }, [online, currentClip, projectId, currentSrcFrame, flushTransform, refresh]);
 
   // ---- 反向播放切换(P1 第三批) ----
   const handleReverseToggle = useCallback(async () => {
@@ -740,7 +740,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastAction("反向切换失败: " + (e instanceof Error ? e.message : ""));
     }
     setTimeout(() => setLastAction(""), 2000);
-  }, [currentClip, projectId, reverse, flushTransform]);
+  }, [online, currentClip, projectId, reverse, flushTransform]);
 
   // ---- 添加标记点(P1 第三批) ----
   const handleAddMarker = useCallback(async (sec: number) => {
@@ -753,7 +753,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastAction("添加标记失败: " + (e instanceof Error ? e.message : ""));
     }
     setTimeout(() => setLastAction(""), 2000);
-  }, [projectId]);
+  }, [online, projectId]);
 
   // ---- 删除标记点(P1 第三批) ----
   const handleDeleteMarker = useCallback(async (id: number) => {
@@ -766,7 +766,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastAction("删除标记失败: " + (e instanceof Error ? e.message : ""));
     }
     setTimeout(() => setLastAction(""), 2000);
-  }, [projectId]);
+  }, [online, projectId]);
 
   // ---- 添加关键帧：在当前播放时间(片段内)为指定属性添加关键帧 ----
   const handleAddKeyframe = useCallback(async (property: string) => {
@@ -793,7 +793,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastAction("添加关键帧失败");
       setTimeout(() => setLastAction(""), 2000);
     }
-  }, [currentClip, projectId, centerSec, currentClipStartSec, transform, color]);
+  }, [online, currentClip, projectId, centerSec, currentClipStartSec, transform, color]);
 
   // ---- 删除关键帧 ----
   const handleDeleteKeyframe = useCallback(async (kid: number) => {
@@ -810,7 +810,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastAction("删除关键帧失败");
       setTimeout(() => setLastAction(""), 2000);
     }
-  }, [currentClip, projectId]);
+  }, [online, currentClip, projectId]);
 
   // ---- AI 计划：生成 / 应用 / 拒绝 (L-06) ----
   // 生成：调用后端 AI 服务，将返回的 plan_json 解析为 planItems 在时间线覆盖层展示

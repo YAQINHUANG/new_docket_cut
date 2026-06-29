@@ -2,7 +2,7 @@
 
 手机远程视频剪辑系统按"走路骨架优先"分 6 个可独立验证的切片推进。每份计划都能产出可运行、可真实浏览器验证的软件。
 
-**对应需求:** `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md` V7
+**对应需求:** `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md` V8
 
 **修订历史:**
 - V1 (2026-06-02): 初始路线图。切片 1 已实现并验证；切片 2–6 计划已撰写。
@@ -23,6 +23,8 @@
 - V16 (2026-06-25): 切片 24 P2 低危修复：B12/B14/B16/B17/B18 后端5项 + F8/F9/F10/F11/F12/F13 前端6项（B13 确认 Phase1 已修）；Go11包+前端157测试通过，subagent 审核无回归。审核修复全部完成（30项）。
 - V17 (2026-06-25): 切片 25 L-07 AI操作日志基础：user_actions表+12个handler埋点+2API+ActionSummaryPanel组件+5测试；Go11包+前端162测试通过，subagent审核通过。
 - V18 (2026-06-25): 切片 26 多轮审核打磨修复：后端中危3项+低危4项+前端中危5项(含advancePerTick/stepSec调速修复)+低危3项+补充测试3个(前端163)；同步文档(已完成功能+组件位置+P0计数修正30项)。Go11包+前端163测试通过，多轮subagent审核通过。
+- V19 (2026-06-29): 回填切片 27-33 状态为已完成。切片 27（P0前置审核修复+循环B四轮打磨，AGENTS.md V19）；切片 28（L-06 AI 策略计划生成，V20）；切片 29（L-05 AI 学习剪辑策略，V21）；切片 30（L-07 完整版+性能优化，V22）；切片 31-32（真机验证+P0 首版核心功能补齐，V23）；切片 33（P2 低危打磨项批量修复，V24）。Go13包+前端293测试通过。L-05/L-06/L-07 全部完成，仅 L-11 手机原生 App 预留后续。
+- V20 (2026-06-29): 切片 34 V24全量审核+P0/P1修复收尾：4维度subagent并行审核发现前端2高危+6中危+后端3低危打磨+文档7必须修复。前端修复 H-1（Timeline mountedRef StrictMode）/H-2（EditorPage 26处useCallback加online依赖）/M-1~M-6（PreviewPlayer seekResume闭包/SourceBrowser browse竞态/ActionSummaryPanel ResizeObserver守卫/ExportPage双击防导出/Timeline scrollSecRef/propsRef）；后端打磨 importBatch refreshSessionLock/trimHandler clipEffectiveFPS/WS OriginPatterns 注释；.gitignore 补 login.json 等敏感文件；文档同步8项（CLAUDE.md V24/需求文档 V8 状态/路线图 README/next-phase-roadmap 归档/tasks+checklist 勾选回填/review-slice19 闭环/review-slice20 移位）；恢复被误删39测试+新增18测试。Go13包+前端310测试+tsc+build 全绿。
 
 ---
 
@@ -56,8 +58,15 @@
 | 24 | P2 低危修复 | B12/B14/B16/B17/B18/F8/F9/F10/F11/F12/F13 | ✅ 已实现并审核通过 |
 | 25 | [L-07 AI操作日志基础](2026-06-25-next-phase-roadmap.md) | user_actions表+handler埋点+ActionSummaryPanel | ✅ 已实现并审核通过 |
 | 26 | 多轮审核打磨修复 | 后端中危3+低危4/前端中危5+低危3/补充测试3 | ✅ 已实现并审核通过 |
+| 27 | P0前置审核修复+循环B四轮打磨 | H-1/H-2/H-3后端3高危+H1/H2/H3/H4/H5前端5高危+M-1/M-2/M-3中危精选+死代码清理+19测试 | ✅ 已实现并审核通过（V19） |
+| 28 | L-06 AI策略计划生成 | ai_plans表+internal/llm包+4API端点+Timeline overlay+EditorPage生成按钮+ParamPanel AI建议区块 | ✅ 已实现并审核通过（V20） |
+| 29 | L-05 AI学习剪辑策略 | internal/ai包+ai_suggestions/ai_strategy_weights表+4AI建议端点+AISuggestionBubble组件+EditorPage集成 | ✅ 已实现并审核通过（V21） |
+| 30 | L-07完整版+性能优化 | user_actions before/after快照+操作时间轴+操作报告+SQLite索引+probe并行+React.memo+Canvas分层+ResizeObserver+rAF节流 | ✅ 已实现并审核通过（V22） |
+| 31-32 | 真机验证+P0首版核心功能补齐 | O-05修剪手柄/O-06磁吸/O-08跨项目粘贴/O-18跳剪辑点/O-22缩放复位+4K reverse OOM修复+8项P1+4项P2修复 | ✅ 已实现并审核通过（V23） |
+| 33 | P2低危打磨项批量修复 | jobs/queue worker recover+processImport recover+多处错误处理+execIgnoreErr闭包+3测试 | ✅ 已实现并审核通过（V24） |
+| 34 | V24全量审核+P0/P1修复收尾 | 前端H-1/H-2+M-1~M-6共8项bug修复+后端3低危打磨+.gitignore安全+文档同步8项+恢复误删39测试+新增18测试 | ✅ 已实现并审核通过（V25） |
 
-完成切片 1–6 即覆盖需求 V7 的全部首版核心(P0)。切片 7-26 已覆盖 P1 全部功能(L-01~L-16 除 L-05/L-06/L-11 外)及审核修复。后续 AI 功能(L-05/L-06)及手机原生 App(L-11)见 `2026-06-25-next-phase-roadmap.md`。
+完成切片 1–6 即覆盖需求 V8 的全部首版核心(P0)。切片 7-34 已覆盖 P1 全部功能(L-01~L-16 除 L-11 外)、L-05/L-06/L-07 AI 完整版、性能优化、真机验证及全部审核修复。仅 L-11 手机原生 App 预留后续。
 
 ## 数据模型演进（贯穿切片）
 
@@ -75,6 +84,11 @@
 - 切片 19：sources 增 `waveform_path`（音频波形 JSON 缓存路径）；新增 `internal/media/waveform.go`（FFmpeg PCM 降采样提取）；新增上传端点 `POST /sources/upload`（multipart）
 - 切片 20：新增 `keyframes(id,clip_id,property,time_sec,value,easing,created_at)` 表（外键级联删除）；新增 `internal/media/export_keyframe_test.go`（17 个插值+sendcmd 测试）；新增 `web/src/keyframeMath.ts`（插值算法+17 个测试）；导出 sendcmd 动态 eq 滤镜；Undo/Redo 快照扩展为 SnapshotData（含 keyframes，向后兼容）
 - 切片 25：新增 `user_actions(id,project_id,action_type,clip_id,params_json,created_at)` 表（索引+级联删除）；12 个编辑 handler 埋点+操作摘要 API
+- 切片 28：新增 `ai_plans(id,project_id,plan_json,status,created_at)` 表（FK CASCADE+project_id 索引）；新增 `internal/llm` 包（DeepSeek 云端 + Ollama 本地多模态）
+- 切片 29：新增 `ai_suggestions(id,project_id,clip_id,suggestion_type,time_sec,status,created_at)` 表（FK CASCADE+pending/accepted/rejected 三态）+ `ai_strategy_weights(project_id PK,weights_json,updated_at)` 表；user_actions 加 `session_id/suggested_by_ai` 字段；新增 `internal/ai` 包（操作模式分析+个性化建议+策略权重缓存）
+- 切片 30：user_actions 加 `before_state/after_state TEXT` 字段（幂等迁移）；新增 `actions/timeline` 与 `actions/report` 端点（采纳率含 rate/action_distribution/edit_duration_sec/total_actions）；SQLite 索引补全 6+1 个
+- 切片 31-32：5 项 P0 首版核心功能补齐（O-05 修剪手柄/O-06 磁吸/O-08 跨项目粘贴+DuplicateSourceToProject/O-18 跳剪辑点/O-22 缩放复位）；4K reverse OOM 修复
+- 切片 33：jobs/queue.go worker 加 per-job defer recover；api.go processImport 加 defer recover；多处错误处理加固+execIgnoreErr 闭包
 
 ## 执行方式
 

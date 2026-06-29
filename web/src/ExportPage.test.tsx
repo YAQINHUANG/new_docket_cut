@@ -108,6 +108,28 @@ describe("ExportPage", () => {
     fireEvent.click(btn);
     expect(screen.queryByText(/总操作数/)).toBeNull();
   });
+
+  // M-4：双击「开始导出」可触发双导出。run() 中 setStatus("running") 是异步状态更新，
+  // 两次 click 在同一 act 中时 React 不会在中间 re-render，DOM disabled 未更新，
+  // 第二次 click 仍触发 onClick → run() → startExportV2 重复调用。
+  it("M-4: 双击「开始导出」不触发双导出", async () => {
+    // startExportV2 首次调用返回未决 promise，模拟慢导出（防止状态推进到轮询阶段）
+    (api.startExportV2 as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(
+      () => new Promise(() => {})
+    );
+
+    render(<ExportPage projectId={5} canExport={true} />);
+    const btn = screen.getByRole("button", { name: /开始导出/ });
+
+    // 两次 click 在同一 act 中：React 不会在中间 re-render，DOM disabled 未更新
+    await act(async () => {
+      fireEvent.click(btn);
+      fireEvent.click(btn);
+    });
+
+    // 修复后 exportingRef 守卫拦截第二次 → startExportV2 只调用 1 次
+    expect(api.startExportV2).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("ExportPage 导出报告 (阶段4)", () => {

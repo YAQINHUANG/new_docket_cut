@@ -14,8 +14,17 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
   const [uploadPct, setUploadPct] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // browse 请求序号防竞态：快速切换目录（A→B→A）时，旧请求的延迟响应不应覆盖新请求的结果 (M-2)
+  const browseReqId = useRef(0);
   useEffect(() => {
-    browse(currentPath).then(setEntries).catch(() => {});
+    const reqId = ++browseReqId.current;
+    browse(currentPath)
+      .then((entries) => {
+        // 仅当本次请求仍是最新请求时才更新 state，避免乱序响应覆盖
+        if (reqId !== browseReqId.current) return;
+        setEntries(entries);
+      })
+      .catch(() => {});
   }, [currentPath]);
 
   function toggle(p: string) {

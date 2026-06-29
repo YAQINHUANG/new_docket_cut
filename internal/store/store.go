@@ -189,10 +189,18 @@ func Open(path string) (*Store, error) {
 	} {
 		st.ensureColumn("sources", c[0], c[1])
 	}
-	st.db.Exec(`CREATE TABLE IF NOT EXISTS snaps(project_id INTEGER, stack TEXT, seq INTEGER, json TEXT)`)
-	st.db.Exec(`CREATE TABLE IF NOT EXISTS exports(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, file TEXT, params TEXT, created_at TEXT, status TEXT)`)
+	// 建表/索引的 Exec 错误统一用 execIgnoreErr 包裹记录日志 (P2-7)：
+	// IF NOT EXISTS 正常不会失败，但磁盘满/权限问题会导致 SQL 执行失败；
+	// 此时记录可观测性日志便于后续排查 "no such table" 根因，不阻塞启动。
+	execIgnoreErr := func(sqlStr string) {
+		if _, err := st.db.Exec(sqlStr); err != nil {
+			log.Printf("store: migrate exec failed (sql=%q): %v", sqlStr, err)
+		}
+	}
+	execIgnoreErr(`CREATE TABLE IF NOT EXISTS snaps(project_id INTEGER, stack TEXT, seq INTEGER, json TEXT)`)
+	execIgnoreErr(`CREATE TABLE IF NOT EXISTS exports(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, file TEXT, params TEXT, created_at TEXT, status TEXT)`)
 	// 标记点表 (L-16)
-	st.db.Exec(`CREATE TABLE IF NOT EXISTS markers(
+	execIgnoreErr(`CREATE TABLE IF NOT EXISTS markers(
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		project_id INTEGER NOT NULL,
 		position_sec REAL NOT NULL,
@@ -201,7 +209,7 @@ func Open(path string) (*Store, error) {
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	)`)
 	// 关键帧动画表 (L-20)
-	st.db.Exec(`CREATE TABLE IF NOT EXISTS keyframes(
+	execIgnoreErr(`CREATE TABLE IF NOT EXISTS keyframes(
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		clip_id INTEGER NOT NULL,
 		property TEXT NOT NULL,
@@ -213,7 +221,7 @@ func Open(path string) (*Store, error) {
 	)`)
 	// idx_keyframes_clip(clip_id) 已删除：被 idx_keyframes_clip_time(clip_id, time_sec) 覆盖（复合索引可服务前缀查询）(P-5)
 	// 用户操作日志表 (L-07)，记录用户编辑操作，为后续 AI 学习剪辑策略提供数据基础
-	st.db.Exec(`CREATE TABLE IF NOT EXISTS user_actions(
+	execIgnoreErr(`CREATE TABLE IF NOT EXISTS user_actions(
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		project_id INTEGER NOT NULL,
 		action_type TEXT NOT NULL,
@@ -223,11 +231,11 @@ func Open(path string) (*Store, error) {
 	)`)
 	// idx_user_actions_project(project_id) 已删除：是 idx_user_actions_project_type(project_id, action_type)
 	// 和 idx_user_actions_project_created(project_id, created_at, id) 的纯左前缀，无查询收益反而增加写放大 (M-性能)
-	st.db.Exec(`DROP INDEX IF EXISTS idx_user_actions_project`)
+	execIgnoreErr(`DROP INDEX IF EXISTS idx_user_actions_project`)
 	// 复合索引加速按 project_id + action_type 过滤的查询（如 ListActionsByTypes）(H-2)
-	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_user_actions_project_type ON user_actions(project_id, action_type)`)
+	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_user_actions_project_type ON user_actions(project_id, action_type)`)
 	// 复合索引加速 ListActionTimeline 的 WHERE project_id=? ORDER BY created_at ASC, id ASC 查询 (L-2)
-	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_user_actions_project_created ON user_actions(project_id, created_at, id)`)
+	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_user_actions_project_created ON user_actions(project_id, created_at, id)`)
 	// user_actions 扩展字段 (L-05)：session_id 关联会话，suggested_by_ai 标记操作源自 AI 建议采纳
 	st.ensureColumnUserActions("session_id", "TEXT")
 	st.ensureColumnUserActions("suggested_by_ai", "INTEGER NOT NULL DEFAULT 0")
@@ -235,7 +243,7 @@ func Open(path string) (*Store, error) {
 	st.ensureColumnUserActions("before_state", "TEXT")
 	st.ensureColumnUserActions("after_state", "TEXT")
 	// AI 建议表 (L-05)，存储个性化建议记录，追踪采纳率
-	st.db.Exec(`CREATE TABLE IF NOT EXISTS ai_suggestions(
+	execIgnoreErr(`CREATE TABLE IF NOT EXISTS ai_suggestions(
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		project_id INTEGER NOT NULL,
 		clip_id INTEGER NOT NULL,
@@ -245,16 +253,16 @@ func Open(path string) (*Store, error) {
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 	)`)
-	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_ai_suggestions_project ON ai_suggestions(project_id)`)
+	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_ai_suggestions_project ON ai_suggestions(project_id)`)
 	// AI 策略权重表 (L-05)，存储项目级策略权重(指数移动平均更新)
-	st.db.Exec(`CREATE TABLE IF NOT EXISTS ai_strategy_weights(
+	execIgnoreErr(`CREATE TABLE IF NOT EXISTS ai_strategy_weights(
 		project_id INTEGER PRIMARY KEY,
 		weights_json TEXT NOT NULL DEFAULT '{"split":0.2,"delete":0.2,"keep":0.2,"rotate":0.2,"zoom":0.2}',
 		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 	)`)
 	// AI 计划表 (L-06)，存储 LLM 生成的剪辑计划，用户可应用/拒绝
-	st.db.Exec(`CREATE TABLE IF NOT EXISTS ai_plans(
+	execIgnoreErr(`CREATE TABLE IF NOT EXISTS ai_plans(
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		project_id INTEGER NOT NULL,
 		plan_json TEXT NOT NULL,
@@ -262,7 +270,7 @@ func Open(path string) (*Store, error) {
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 	)`)
-	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_ai_plans_project ON ai_plans(project_id)`)
+	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_ai_plans_project ON ai_plans(project_id)`)
 	st.ensureColumn("projects", "version", "INTEGER NOT NULL DEFAULT 0")
 	for _, c := range [][2]string{
 		{"tx", "REAL NOT NULL DEFAULT 0"},
@@ -290,12 +298,12 @@ func Open(path string) (*Store, error) {
 	}
 	st.ensureColumn("projects", "aspect_ratio", "TEXT NOT NULL DEFAULT '16:9'")
 	// 性能索引补全 (Task 4.2 Step 1)：覆盖高频查询路径
-	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_clips_project_sortorder ON clips(project_id, sort_order)`)
-	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_sources_project_hash ON sources(project_id, quick_hash)`)
-	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_exports_project ON exports(project_id)`)
-	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_markers_project_pos ON markers(project_id, position_sec)`)
-	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_snaps_project_stack_seq ON snaps(project_id, stack, seq)`)
-	st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_keyframes_clip_time ON keyframes(clip_id, time_sec)`)
+	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_clips_project_sortorder ON clips(project_id, sort_order)`)
+	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_sources_project_hash ON sources(project_id, quick_hash)`)
+	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_exports_project ON exports(project_id)`)
+	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_markers_project_pos ON markers(project_id, position_sec)`)
+	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_snaps_project_stack_seq ON snaps(project_id, stack, seq)`)
+	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_keyframes_clip_time ON keyframes(clip_id, time_sec)`)
 	return st, nil
 }
 

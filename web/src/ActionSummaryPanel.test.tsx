@@ -1,5 +1,5 @@
 import { render, fireEvent, screen, waitFor } from "@testing-library/react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { ActionSummaryPanel } from "./ActionSummaryPanel";
 import * as api from "./api";
 
@@ -337,5 +337,39 @@ describe("ActionSummaryPanel 操作时间轴可视化", () => {
       expect(colorSpan).toBeTruthy();
       expect(colorSpan.style.background).toBe(color);
     }
+  });
+});
+
+// ---- 切片34 V25 M-3：ResizeObserver 特性检测守卫 ----
+describe("ActionSummaryPanel ResizeObserver feature check (M-3)", () => {
+  afterEach(() => {
+    // 恢复 ResizeObserver，避免污染后续测试
+    vi.unstubAllGlobals();
+  });
+
+  it("M-3: when ResizeObserver is undefined the panel does not crash", async () => {
+    // 模拟旧 Android WebView 无 ResizeObserver：stub 为 undefined
+    vi.stubGlobal("ResizeObserver", undefined);
+
+    // 默认 mock 数据，避免加载失败干扰断言
+    (api.getActionSummary as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      total: 0,
+      by_type: {},
+      top_actions: [],
+    });
+    (api.getAdoptionRate as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      total: 0, accepted: 0, rejected: 0, pending: 0, rate: 0,
+    });
+    (api.getActionTimeline as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+
+    // 渲染不应抛错
+    expect(() => {
+      render(<ActionSummaryPanel projectId={1} onClose={() => {}} />);
+    }).not.toThrow();
+
+    // 等待数据加载完成，组件正常渲染关闭按钮
+    await waitFor(() => expect(screen.getByText("关闭")).toBeInTheDocument());
+    // 等待时间轴数据加载完毕，canvas 元素渲染出来（验证条件渲染块完整渲染）
+    await waitFor(() => expect(screen.getByLabelText("操作时间轴，按时间排列的操作点，可点击查看详情")).toBeInTheDocument());
   });
 });

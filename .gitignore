@@ -7,3 +7,20 @@ data/
 /media/
 test-results/
 project-progress-report/
+project-audit-report/
+
+# 敏感凭证
+login.json
+
+# IDE/工具产物
+.history/
+.codegraph/
+.memory/
+.codex/
+.claude/
+
+# 临时调试文件
+tmp_*.ps1
+tmp_*.json
+tmp_*.sql
+tmp_*.bat

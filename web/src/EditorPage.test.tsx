@@ -25,6 +25,10 @@ const {
   mockListProjects,
   mockClipStartsSec,
   mockTotalSec,
+  mockFreezeClip,
+  mockSetReverse,
+  mockAddMarker,
+  mockDeleteMarker,
   previewPropsHolder,
   paramPropsHolder,
   timelinePropsHolder,
@@ -50,6 +54,10 @@ const {
   mockListProjects: vi.fn<() => Promise<unknown[]>>(() => Promise.resolve([])),
   mockClipStartsSec: vi.fn<() => number[]>(() => [0]),
   mockTotalSec: vi.fn<() => number>(() => 0),
+  mockFreezeClip: vi.fn(() => Promise.resolve({ clips: [] })),
+  mockSetReverse: vi.fn(() => Promise.resolve({ clips: [] })),
+  mockAddMarker: vi.fn(() => Promise.resolve({ id: 1, project_id: 1, position_sec: 0, label: "", color: "#ff9500" })),
+  mockDeleteMarker: vi.fn(() => Promise.resolve({ ok: true })),
   previewPropsHolder: { current: null as null | Record<string, unknown> },
   paramPropsHolder: { current: null as null | Record<string, unknown> },
   timelinePropsHolder: { current: null as null | Record<string, unknown> },
@@ -80,11 +88,11 @@ vi.mock("./api", () => ({
   getProject: vi.fn().mockResolvedValue({ id: 1, name: "P", aspect: "16:9" }),
   health: mockHealth,
   getStorage: vi.fn().mockResolvedValue({ free_ratio: 0.5, low: false }),
-  freezeClip: vi.fn().mockResolvedValue({ clips: [] }),
-  setReverse: vi.fn().mockResolvedValue({ clips: [] }),
+  freezeClip: mockFreezeClip,
+  setReverse: mockSetReverse,
   listMarkers: vi.fn().mockResolvedValue([]),
-  addMarker: vi.fn().mockResolvedValue({ id: 1, project_id: 1, position_sec: 0, label: "", color: "#ff9500" }),
-  deleteMarker: vi.fn().mockResolvedValue({ ok: true }),
+  addMarker: mockAddMarker,
+  deleteMarker: mockDeleteMarker,
   listKeyframes: mockListKeyframes,
   addKeyframe: mockAddKeyframe,
   deleteKeyframe: mockDeleteKeyframe,
@@ -176,6 +184,14 @@ function resetMocks() {
   mockClipStartsSec.mockReturnValue([0]);
   mockTotalSec.mockReset();
   mockTotalSec.mockReturnValue(0);
+  mockFreezeClip.mockReset();
+  mockFreezeClip.mockResolvedValue({ clips: [] });
+  mockSetReverse.mockReset();
+  mockSetReverse.mockResolvedValue({ clips: [] });
+  mockAddMarker.mockReset();
+  mockAddMarker.mockResolvedValue({ id: 1, project_id: 1, position_sec: 0, label: "", color: "#ff9500" });
+  mockDeleteMarker.mockReset();
+  mockDeleteMarker.mockResolvedValue({ ok: true });
   previewPropsHolder.current = null;
   paramPropsHolder.current = null;
   timelinePropsHolder.current = null;
@@ -1296,4 +1312,138 @@ describe("EditorPage 浏览器 online/offline 事件 (P1-C)", () => {
     // health 返回 ok:true → setOnline(true) → OfflineBanner 消失
     await waitFor(() => expect(screen.queryByText("网络已断开 · 只读模式")).toBeNull());
   });
+});
+
+// ============================================================================
+// H-2: EditorPage 11 个 useCallback 缺 online 依赖，离线只读守卫失效
+// ----------------------------------------------------------------------------
+// 问题：每个 handler 体内首行有 `if (!online) { ... return; }` 但 useCallback
+// deps 数组未包含 online。当 online 从 true 变 false 时，因 deps 未变 handler
+// 不会被重建，闭包内捕获的仍是旧 online=true → 守卫失效，离线时仍调用 API。
+// 修复：将 `online` 加入这 11 个 useCallback 的依赖数组，handler 在 online 变化
+// 时重建，闭包捕获最新值 → 守卫正常触发。
+// ============================================================================
+describe("EditorPage 11 个 useCallback 缺 online 依赖 (H-2)", () => {
+  beforeEach(() => { resetMocks(); });
+
+  // 公共 setup：渲染组件 + 切到离线 + 清空 mock 调用记录
+  async function setupOffline() {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    // 等待三个子组件 mock 渲染就绪
+    await waitFor(() => expect(previewPropsHolder.current).not.toBeNull());
+    await waitFor(() => expect(paramPropsHolder.current).not.toBeNull());
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+
+    // dispatch offline 事件 → setOnline(false) → OfflineBanner 出现
+    act(() => { window.dispatchEvent(new Event("offline")); });
+    await waitFor(() => expect(screen.getByText("网络已断开 · 只读模式")).toBeInTheDocument());
+
+    // 清空所有相关 mock 调用记录，仅保留本次 handler 触发的调用
+    mockSetSpeed.mockClear();
+    mockSetVolume.mockClear();
+    mockSetTransform.mockClear();
+    mockAddKeyframe.mockClear();
+    mockDeleteKeyframe.mockClear();
+    mockFreezeClip.mockClear();
+    mockSetReverse.mockClear();
+    mockAddMarker.mockClear();
+    mockDeleteMarker.mockClear();
+  }
+
+  it("handleSpeedChange: 离线时不调用 setSpeed API", async () => {
+    await setupOffline();
+    const onSpeedChange = previewPropsHolder.current!.onSpeedChange as (n: number) => Promise<void>;
+    await act(async () => { await onSpeedChange(2); });
+    expect(mockSetSpeed).not.toHaveBeenCalled();
+  });
+
+  it("handleVolumeChange: 离线时不调用 setVolume API", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await setupOffline();
+      const onVolumeChange = paramPropsHolder.current!.onVolumeChange as (n: number) => void;
+      act(() => { onVolumeChange(0.5); });
+      // 推进 1000ms 验证防抖 timer 未启动（入口守卫 return）
+      await act(async () => { vi.advanceTimersByTime(1000); });
+      expect(mockSetVolume).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("handleMuteToggle: 离线时不调用 setVolume API", async () => {
+    await setupOffline();
+    const onMuteToggle = paramPropsHolder.current!.onMuteToggle as () => Promise<void>;
+    await act(async () => { await onMuteToggle(); });
+    expect(mockSetVolume).not.toHaveBeenCalled();
+  });
+
+  it("handleColorChange: 离线时不调用 setTransform API", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await setupOffline();
+      const onColorChange = paramPropsHolder.current!.onColorChange as (field: string, value: number) => void;
+      act(() => { onColorChange("brightness", 0.5); });
+      await act(async () => { vi.advanceTimersByTime(1000); });
+      expect(mockSetTransform).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("handleFadeChange: 离线时不调用 setTransform API", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await setupOffline();
+      const onFadeChange = paramPropsHolder.current!.onFadeChange as (field: "fade_in_sec" | "fade_out_sec", value: number) => void;
+      act(() => { onFadeChange("fade_out_sec", 1.5); });
+      await act(async () => { vi.advanceTimersByTime(1000); });
+      expect(mockSetTransform).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("handleReverseToggle: 离线时不调用 setReverse API", async () => {
+    await setupOffline();
+    const onReverseToggle = paramPropsHolder.current!.onReverseToggle as () => Promise<void>;
+    await act(async () => { await onReverseToggle(); });
+    expect(mockSetReverse).not.toHaveBeenCalled();
+  });
+
+  it("handleAddMarker: 离线时不调用 addMarker API", async () => {
+    await setupOffline();
+    const onAddMarker = timelinePropsHolder.current!.onAddMarker as (sec: number) => Promise<void>;
+    await act(async () => { await onAddMarker(1.5); });
+    expect(mockAddMarker).not.toHaveBeenCalled();
+  });
+
+  it("handleDeleteMarker: 离线时不调用 deleteMarker API", async () => {
+    await setupOffline();
+    const onDeleteMarker = timelinePropsHolder.current!.onDeleteMarker as (id: number) => Promise<void>;
+    await act(async () => { await onDeleteMarker(1); });
+    expect(mockDeleteMarker).not.toHaveBeenCalled();
+  });
+
+  it("handleAddKeyframe: 离线时不调用 addKeyframe API", async () => {
+    await setupOffline();
+    const onAddKeyframe = paramPropsHolder.current!.onAddKeyframe as (property: string) => Promise<void>;
+    await act(async () => { await onAddKeyframe("scale"); });
+    expect(mockAddKeyframe).not.toHaveBeenCalled();
+  });
+
+  it("handleDeleteKeyframe: 离线时不调用 deleteKeyframe API", async () => {
+    await setupOffline();
+    const onDeleteKeyframe = paramPropsHolder.current!.onDeleteKeyframe as (kid: number) => Promise<void>;
+    await act(async () => { await onDeleteKeyframe(1); });
+    expect(mockDeleteKeyframe).not.toHaveBeenCalled();
+  });
+
+  // handleFreeze 通过 ClipToolbar 触发，ClipToolbar 已被 mock 不持有 props，
+  // 无法通过 holder 调用 onFreeze。该 handler 与 handleReverseToggle 同为结构
+  // 编辑 handler，依赖数组修复方式一致（加入 online），由代码审查保证。
 });

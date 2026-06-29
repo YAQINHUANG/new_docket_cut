@@ -59,6 +59,10 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   // pendingSeekRafRef == null 表示无待执行 rAF；pendingSeekValueRef 总是保存最新目标值。
   const pendingSeekRafRef = useRef<number | null>(null);
   const pendingSeekValueRef = useRef<number>(0);
+  // seekResume 闭包防陈旧：readyState<1 时 addEventListener("loadedmetadata") 注册的回调
+  // 可能在 srcSec/playing 已变化后才触发，用 ref 同步最新值，回调读 ref.current (M-1)
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
   secRef.current = currentSec;
   onSeekSecRef.current = onSeekSec;
   onPlayingChangeRef.current = onPlayingChange;
@@ -96,6 +100,9 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   const clipStartSec = clipIdx >= 0 ? starts[clipIdx] : 0;
   const srcSec = clip ? clip.in_frame / clipFps + (currentSec - clipStartSec) * (clip.speed ?? 1) : 0;
   const srcFrame = Math.round(srcSec * clipFps); // 当前片段真实源帧(用于显示)
+  // seekResume 闭包防陈旧：同步最新 srcSec，loadedmetadata 事件触发时读 ref.current (M-1)
+  const srcSecRef = useRef(srcSec);
+  srcSecRef.current = srcSec;
 
   // 关键帧插值：根据当前片段内时间用 interpolateKeyframes 计算属性值，有结果则覆盖静态值
   const tInClip = clip ? currentSec - clipStartSec : 0;
@@ -167,12 +174,13 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     const bg = bgVideoRef.current;
     if (!v || !clip) return;
     const seekResume = () => {
-      const t = srcSec;
+      // 读 ref.current 而非闭包变量，避免事件触发延迟期间 srcSec/playing 已变化导致用旧值 seek (M-1)
+      const t = srcSecRef.current;
       if (Number.isFinite(t)) {
         try { v.currentTime = t; } catch { /* no-op */ }
         if (bg) try { bg.currentTime = t; } catch { /* no-op */ }
       }
-      if (playing) {
+      if (playingRef.current) {
         v.play().catch(() => {});
         if (bg) bg.play().catch(() => {});
       }

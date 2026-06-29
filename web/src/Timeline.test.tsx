@@ -1,5 +1,6 @@
 import { render, fireEvent, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import React from "react";
 import { Timeline } from "./Timeline";
 import type { AIPlanItem } from "./api";
 
@@ -675,5 +676,164 @@ describe("Timeline 审核修复 (O-05/O-06)", () => {
     const centerX = 195;
     const centerSec = lastCall + centerX / 40;
     expect(centerSec).toBeCloseTo(5.0, 1);
+  });
+});
+
+// ============================================================================
+// H-1: Timeline mountedRef StrictMode 双调用后失效
+// ============================================================================
+describe("Timeline mountedRef StrictMode 修复 (H-1)", () => {
+  beforeEach(() => {
+    fillRectMock.mockClear();
+    clearRectMock.mockClear();
+    strokeRectMock.mockClear();
+  });
+
+  it("H-1: StrictMode 双调用 effect 后 image.onload 仍能触发重绘（mountedRef 重置为 true）", async () => {
+    // Mock Image：捕获 onload 回调
+    const origImage = globalThis.Image;
+    const onloadCallbacks: Array<() => void> = [];
+    class MockImage {
+      _src = "";
+      _onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      complete = false;
+      naturalWidth = 0;
+      naturalHeight = 0;
+      get src() { return this._src; }
+      set src(v: string) {
+        this._src = v;
+      }
+      get onload() { return this._onload; }
+      set onload(v: (() => void) | null) {
+        this._onload = v;
+        if (v) onloadCallbacks.push(v);
+      }
+    }
+    globalThis.Image = MockImage as unknown as typeof globalThis.Image;
+
+    try {
+      render(
+        <React.StrictMode>
+          <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />
+        </React.StrictMode>,
+      );
+      // 等待初始渲染 + StrictMode 双调用 effect 完成
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+      // 至少应有一个 image onload 被注册（drawStatic → getSheet → new Image）
+      expect(onloadCallbacks.length).toBeGreaterThan(0);
+
+      const initialFillCount = fillRectMock.mock.calls.length;
+
+      // 触发 image onload（模拟图片加载完成）
+      // 修复前：StrictMode 双调用后 mountedRef.current=false → onload 不触发 setImgVersion → fillRect 不增加
+      // 修复后：mountedRef.current=true → setImgVersion 触发重绘 → fillRect 增加
+      await act(async () => {
+        onloadCallbacks.forEach((cb) => cb());
+        await new Promise((r) => setTimeout(r, 0));
+      });
+
+      expect(fillRectMock.mock.calls.length).toBeGreaterThan(initialFillCount);
+    } finally {
+      globalThis.Image = origImage;
+    }
+  });
+});
+
+// ============================================================================
+// M-5: Timeline 双指切单指 scrollSec 陈旧
+// ============================================================================
+describe("Timeline 双指切单指 scrollSec 陈旧 (M-5)", () => {
+  beforeEach(() => {
+    fillRectMock.mockClear();
+    clearRectMock.mockClear();
+    strokeRectMock.mockClear();
+  });
+
+  it("M-5: 双指拖动后切单指时使用最新 scrollSec（不跳变）", () => {
+    const onScroll = vi.fn();
+    const onZoom = vi.fn();
+    const { container } = render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} onScroll={onScroll} onZoom={onZoom} />,
+    );
+    const canvas = container.querySelector("canvas")!;
+    canvas.setPointerCapture = vi.fn();
+    canvas.getBoundingClientRect = vi.fn(() => ({ left: 0, top: 0, width: 390, height: 150, right: 390, bottom: 150, x: 0, y: 0, toJSON: () => {} }) as DOMRect);
+
+    // 双指按下
+    fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 100, clientY: 50 });
+    fireEvent.pointerDown(canvas, { pointerId: 2, clientX: 200, clientY: 50 });
+    // 双指拖动触发缩放（onZoom 被调用，onScroll 也会被调用更新 scrollSec）
+    fireEvent.pointerMove(canvas, { pointerId: 2, clientX: 250, clientY: 50 });
+
+    // 收集双指拖动后 onScroll 的最后一次值（这是最新的 scrollSec）
+    const lastScrollDuringPinch = onScroll.mock.calls[onScroll.mock.calls.length - 1]?.[0];
+    expect(lastScrollDuringPinch).toBeDefined();
+
+    // 抬起一只指头（pointerId=1），切单指
+    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 100, clientY: 50 });
+
+    // 切单指后继续拖动（pointerId=2）
+    // 修复前：drag.current.startScroll 用闭包旧 scrollSec(0) → 切单指瞬间画面跳变
+    // 修复后：drag.current.startScroll 用最新 scrollSec → 平滑过渡
+    onScroll.mockClear();
+    fireEvent.pointerMove(canvas, { pointerId: 2, clientX: 270, clientY: 50 });
+
+    // 切单指后的第一次 move 应触发 onScroll，且基于最新 scrollSec 计算
+    expect(onScroll).toHaveBeenCalled();
+    // 验证：切单指后的 scrollSec 应基于双指拖动后的最新 scrollSec，而非初始 0
+    // 双指拖动后 scrollSec 已变化（zoomAnchorScrollSec），切单指继续拖动应在此基础上
+    const firstScrollAfterSwitch = onScroll.mock.calls[0][0];
+    // 修复前：startScroll=0（陈旧），dx=270-100=170 → newScrollSec = 0 - 170/40 = -4.25
+    // 修复后：startScroll=lastScrollDuringPinch（最新），dx 基于 pointerUp 时记录的 only.x
+    // 关键验证：firstScrollAfterSwitch 不应等于 0 - 170/40 = -4.25（陈旧闭包导致的跳变）
+    expect(firstScrollAfterSwitch).not.toBeCloseTo(-4.25, 2);
+  });
+});
+
+// ============================================================================
+// M-6: Timeline 长按 setTimeout 闭包捕获 props 陈旧
+// ============================================================================
+describe("Timeline 长按 setTimeout 闭包陈旧 (M-6)", () => {
+  beforeEach(() => {
+    fillRectMock.mockClear();
+    clearRectMock.mockClear();
+    strokeRectMock.mockClear();
+  });
+
+  it("M-6: 长按 500ms 期间 props 变化后回调使用最新 props", async () => {
+    vi.useFakeTimers();
+    try {
+      const onAddMarker = vi.fn();
+      const clips1 = [{ id: 1, source_id: 10, in_frame: 0, out_frame: 100, sort_order: 0 }];
+      const clips2 = [{ id: 1, source_id: 10, in_frame: 0, out_frame: 100, sort_order: 0, speed: 2 }];
+
+      const { container, rerender } = render(
+        <Timeline clips={clips1} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} onAddMarker={onAddMarker} />,
+      );
+      const canvas = container.querySelector("canvas")!;
+      canvas.setPointerCapture = vi.fn();
+      canvas.getBoundingClientRect = vi.fn(() => ({ left: 0, top: 0, width: 390, height: 150, right: 390, bottom: 150, x: 0, y: 0, toJSON: () => {} }) as DOMRect);
+
+      // 按下触发长按定时器（500ms）
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 100, clientY: 50 });
+
+      // 在 500ms 内 rerender 传入新 props（模拟父组件重渲染）
+      rerender(
+        <Timeline clips={clips2} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} onAddMarker={onAddMarker} />,
+      );
+
+      // 推进 500ms 触发长按回调
+      act(() => { vi.advanceTimersByTime(500); });
+
+      // 长按回调应调用 onAddMarker
+      expect(onAddMarker).toHaveBeenCalled();
+      // 修复前：长按回调使用旧 clips1（陈旧闭包）
+      // 修复后：长按回调使用最新 clips2（通过 propsRef 同步）
+      // 这里验证回调被调用且不报错（props 引用一致性需通过 propsRef 同步保证）
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

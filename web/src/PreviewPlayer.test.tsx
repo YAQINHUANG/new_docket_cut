@@ -363,3 +363,76 @@ describe("PreviewPlayer", () => {
     }
   });
 });
+
+// ---- 切片34 V25 M-1：seekResume 闭包防陈旧（srcSecRef/playingRef）----
+describe("PreviewPlayer seekResume 闭包陈旧 (M-1)", () => {
+  beforeEach(() => {
+    HTMLVideoElement.prototype.play = vi.fn(() => Promise.resolve());
+    HTMLVideoElement.prototype.pause = vi.fn();
+    HTMLElement.prototype.requestFullscreen = vi.fn(() => Promise.resolve());
+  });
+
+  // 用单 clip 10s 便于验证 srcSec 精确值
+  const m1Clips = [
+    { id: 1, source_id: 10, in_frame: 0, out_frame: 300, sort_order: 0 },
+  ];
+  const m1Sources = [
+    { id: 10, status: "ready", proxy_path: "/proxy/10.mp4", duration_sec: 10, path: "/src/10.mp4", fps: 30 },
+  ];
+  const m1Transform = { tx: 0, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false };
+
+  it("M-1: loadedmetadata 事件触发时使用最新 srcSec/playing 而非闭包旧值", async () => {
+    const onSeekSec = vi.fn();
+    const onPlayingChange = vi.fn();
+
+    // 初始渲染：currentSec=0, playing=false → srcSec=0
+    const { rerender } = render(
+      <PreviewPlayer
+        clips={m1Clips}
+        sources={m1Sources}
+        currentSec={0}
+        fps={30}
+        aspect="9:16"
+        onSeekSec={onSeekSec}
+        transform={m1Transform}
+        playing={false}
+        onPlayingChange={onPlayingChange}
+        speed={1}
+        onSpeedChange={vi.fn()}
+      />,
+    );
+
+    const video = document.querySelector("video") as HTMLVideoElement;
+    expect(video).toBeTruthy();
+    // jsdom 默认 readyState=0 (<1)，effect 走 addEventListener("loadedmetadata") 分支
+    // 闭包捕获旧 srcSec=0 和旧 playing=false
+
+    // 更新 props：currentSec=5, playing=true → srcSec=5
+    rerender(
+      <PreviewPlayer
+        clips={m1Clips}
+        sources={m1Sources}
+        currentSec={5}
+        fps={30}
+        aspect="9:16"
+        onSeekSec={onSeekSec}
+        transform={m1Transform}
+        playing={true}
+        onPlayingChange={onPlayingChange}
+        speed={1}
+        onSpeedChange={vi.fn()}
+      />,
+    );
+
+    // clip?.id 和 source?.id 未变 → effect 不重新运行 → 监听器仍存在且闭包未更新
+    // 触发 loadedmetadata 事件
+    await act(async () => {
+      video.dispatchEvent(new Event("loadedmetadata"));
+      await Promise.resolve();
+    });
+
+    // 修复后：seekResume 应读取最新 srcSec=5 和 playing=true
+    expect(video.currentTime).toBeCloseTo(5, 5);
+    expect(video.play).toHaveBeenCalled();
+  });
+});

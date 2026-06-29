@@ -32,7 +32,7 @@ allowed := map[string]bool{".mp4": true, ".mov": true, ".mkv": true, ".avi": tru
 
 ### 1.3 文件大小限制
 
-**结论: FAIL — MEDIUM**
+**结论: FAIL — MEDIUM** ✅ 已修复（V11）
 
 **问题**: `uploadSourceHandler` 没有设置任何文件大小上限。Gin 的 `MaxMultipartMemory`（默认 32MB）仅控制内存 vs 临时文件的阈值，不拒绝大文件。`c.SaveUploadedFile` 会将任意大小的文件写入磁盘。`main.go` 中的 `http.Server` 也未设置 `MaxBytesReader`。
 
@@ -85,7 +85,7 @@ ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 
 ### 2.2 PCM 数据读取 OOM 风险
 
-**结论: FAIL — MEDIUM**
+**结论: FAIL — MEDIUM** ✅ 已修复（V11）
 
 **问题**: `ExtractWaveform` 使用 `cmd.Output()` 一次性读取 ffmpeg 全部 stdout 到内存。8kHz 单声道 f32le PCM 的内存消耗：
 
@@ -253,7 +253,7 @@ cmd := exec.CommandContext(ctx, ffmpegBin,
 
 ### 3.3 波形渲染坐标系
 
-**结论: FAIL — MEDIUM**
+**结论: FAIL — MEDIUM** ✅ 已修复（V11）
 
 **问题**: 波形数据代表整个源文件的音频（200 个桶覆盖源全时长），但渲染时将整个波形映射到每个 clip 的宽度内，未考虑 clip 的 `in_frame`/`out_frame` 范围。
 
@@ -367,7 +367,7 @@ useEffect(() => {
 
 ### 4.2 上传进度条竞态
 
-**结论: FAIL — LOW**
+**结论: FAIL — LOW** ✅ 已修复（V11）
 
 **问题**: 上传按钮在 `uploading` 状态下未禁用，用户可在上传过程中再次点击触发并发上传。两个上传的 `onProgress` 回调交替更新 `uploadPct`，进度条会跳跃。
 
@@ -463,7 +463,7 @@ sm := store.SourceMeta{..., WaveformPath: waveformPath}
 
 ### 6.1 上传失败后文件未清理
 
-**结论: FAIL — LOW**
+**结论: FAIL — LOW** ✅ 已修复（V11）
 
 **问题**: `uploadSourceHandler` 先保存文件到磁盘，再调用 `CreateSource`。如果 `CreateSource` 失败，已保存的文件成为孤儿文件，不会被清理。
 

@@ -114,6 +114,8 @@ export const ActionSummaryPanel = memo(function ActionSummaryPanel({ projectId, 
   useEffect(() => {
     const el = tlContainerRef.current;
     if (!el) return;
+    // 特性检测：旧 WebView 不支持 ResizeObserver 会崩 (M-3，与 PreviewPlayer/Timeline 一致)
+    if (typeof ResizeObserver === "undefined") return;
     const update = () => {
       const w = el.offsetWidth;
       if (w > 0) setTlWidth(w);

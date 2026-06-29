@@ -3041,3 +3041,161 @@ func TestOutputDimsOddShortSide(t *testing.T) {
 		}
 	}
 }
+
+// TestFrameHandlerInvalidSec 验证 frameHandler 对非法 sec 参数返回 400 (P2-6)。
+// 修复前：sec, _ := strconv.ParseFloat(...) 吞掉错误，sec=abc 静默回退到第 0 秒。
+// 修复后：返回 400 "invalid sec param"。
+func TestFrameHandlerInvalidSec(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	defer srv.Close()
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+
+	resp, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
+	json.NewDecoder(resp.Body).Decode(&proj)
+
+	src, _ := st.CreateSource(proj.ID, "/f/1.mp4")
+	st.UpdateSourceMeta(src.ID, store.SourceMeta{
+		QuickHash: "hashF", Codec: "h264", Width: 1920, Height: 1080,
+		Fps: 30, DurationSec: 10.0, Status: "ready", Proxy720: "/proxy/1.mp4",
+	})
+
+	// 非法 sec 参数应返回 400
+	r := get(fmt.Sprintf("/projects/%d/sources/%d/frame?sec=abc", proj.ID, src.ID))
+	if r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid sec=abc should return 400, got %d", r.StatusCode)
+	}
+	r.Body.Close()
+
+	// 合法 sec 参数不应返回 400
+	r2 := get(fmt.Sprintf("/projects/%d/sources/%d/frame?sec=0.5", proj.ID, src.ID))
+	defer r2.Body.Close()
+	if r2.StatusCode == http.StatusBadRequest {
+		t.Fatalf("valid sec=0.5 should not return 400, got %d", r2.StatusCode)
+	}
+}
+
+// TestPathIDInvalidParamLogs 验证 pathID 对非数字 id 参数不导致 500 (P2-8)。
+// /projects/abc 走 pathID 返回 0，下游 GetProject(0) 应返回 404（归属校验兜底）。
+func TestPathIDInvalidParamLogs(t *testing.T) {
+	srv := testServer(t)
+	defer srv.Close()
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	r := get("/projects/abc")
+	defer r.Body.Close()
+	if r.StatusCode != http.StatusNotFound && r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("/projects/abc should return 404 or 400, got %d", r.StatusCode)
+	}
+}
+
+// TestImportBatchRefreshesLock 验证调用 importBatchHandler 会续期会话锁 (打磨项 1)。
+// 与 importSource/uploadSourceHandler 保持一致，避免批量导入期间(30分钟+)会话锁 TTL 过期被其他会话抢占。
+// 参照 TestEditHandlerRefreshesLock 模式，用 mockLocker 计数 Refresh 调用。
+func TestImportBatchRefreshesLock(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+	locker := &mockLocker{}
+	srv := httptest.NewServer(New(Deps{Store: st, Auth: a, FPS: 30, SessionLocker: locker}))
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 重置计数，仅观察 import-batch 触发的 Refresh
+	locker.refreshCount = 0
+	locker.refreshPID = 0
+	locker.refreshTok = ""
+
+	// 发送空 paths 数组：不依赖文件系统，refreshSessionLock 应在循环前已调用
+	r := post(fmt.Sprintf("/projects/%d/sources/import-batch", proj.ID), `{"paths":[]}`)
+	if r.StatusCode != 202 {
+		t.Fatalf("import-batch want 202 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+	if locker.refreshCount == 0 {
+		t.Fatal("importBatchHandler 应调用 Refresh 续期会话锁, 但 refreshCount=0")
+	}
+	if locker.refreshPID != proj.ID {
+		t.Fatalf("Refresh pid want %d got %d", proj.ID, locker.refreshPID)
+	}
+	if locker.refreshTok == "" {
+		t.Fatal("Refresh token 不应为空（应取自 vsession cookie）")
+	}
+}
+
+// TestTrimValidationUsesClipFrameFPS 验证 trim 校验用 clip.frame_fps 而非 source.fps (打磨项 2)。
+// 场景：clip.frame_fps=30 但 source.fps=60（relink 后可能不一致），source 时长 10s。
+// 修复前用 source.fps=60 → sourceTotalFrames=600，out_frame=400 通过（错误）。
+// 修复后用 clip.frame_fps=30 → sourceTotalFrames=300，out_frame=400 应被拒绝。
+func TestTrimValidationUsesClipFrameFPS(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 源 fps=60，时长 10s
+	src, _ := st.CreateSource(proj.ID, "/f/1.mp4")
+	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{
+		Codec: "h264", Width: 1920, Height: 1080,
+		Fps: 60, DurationSec: 10.0, Status: "ready",
+	}); err != nil {
+		t.Fatalf("UpdateSourceMeta: %v", err)
+	}
+	// 直接通过 store 创建 frame_fps=30 的 clip（模拟 relink 后 frame_fps 与 source fps 不一致）
+	clip, err := st.AppendClipWithFPS(proj.ID, src.ID, 0, 300, 30)
+	if err != nil {
+		t.Fatalf("AppendClipWithFPS: %v", err)
+	}
+
+	// 修剪到 out_frame=400：
+	// 修复前(source fps=60)：sourceTotalFrames=int(10*60)=600，400<600 → 200（错误通过）
+	// 修复后(clip fps=30)：sourceTotalFrames=int(10*30)=300，400>300 → 400（正确拒绝）
+	r := post(fmt.Sprintf("/projects/%d/clips/%d/trim", proj.ID, clip.ID),
+		`{"in_frame":0,"out_frame":400}`)
+	defer r.Body.Close()
+	if r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("trim with out_frame=400 (clip fps=30, source 10s) want 400 got %d", r.StatusCode)
+	}
+	var resp map[string]string
+	json.NewDecoder(r.Body).Decode(&resp)
+	if resp["error"] != "out_frame exceeds source total frames" {
+		t.Fatalf("error message want %q, got %q", "out_frame exceeds source total frames", resp["error"])
+	}
+
+	// 边界：out_frame=300（按 clip fps=30 计算的源总帧数）应允许通过
+	r2 := post(fmt.Sprintf("/projects/%d/clips/%d/trim", proj.ID, clip.ID),
+		`{"in_frame":0,"out_frame":300}`)
+	defer r2.Body.Close()
+	if r2.StatusCode != 200 {
+		t.Fatalf("trim at clip-fps boundary (out_frame=300) want 200 got %d", r2.StatusCode)
+	}
+}

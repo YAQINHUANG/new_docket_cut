@@ -368,7 +368,11 @@ func (s *server) importSource(c *gin.Context) {
 	// dedup via quick_hash
 	hash, err := media.QuickHash(body.Path)
 	if err == nil && hash != "" {
-		if existing, _ := s.d.Store.FindSourceByHash(pid, hash); existing != nil {
+		// 检查 DB 错误，避免锁超时/磁盘 I/O 错误时 existing 为 nil 导致重复创建 source (P2-3)
+		existing, ferr := s.d.Store.FindSourceByHash(pid, hash)
+		if ferr != nil {
+			log.Printf("importSource: dedup check failed for %s: %v", body.Path, ferr)
+		} else if existing != nil {
 			c.JSON(http.StatusOK, existing)
 			return
 		}
@@ -388,6 +392,9 @@ func (s *server) importSource(c *gin.Context) {
 
 func (s *server) importBatchHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 续期会话锁，与 importSource/uploadSourceHandler 保持一致 (打磨项 1)。
+	// 批量导入可能持续 30 分钟+，TTL 过期会被其他会话抢占该项目。
+	s.refreshSessionLock(c, pid)
 	var body struct {
 		Paths []string `json:"paths"`
 	}
@@ -400,10 +407,18 @@ func (s *server) importBatchHandler(c *gin.Context) {
 		if !s.pathAllowed(p) {
 			continue
 		}
-		// 先计算 hash 去重，避免重复导入 (B15)
-		hash, _ := media.QuickHash(p)
+		// 先计算 hash 去重，避免重复导入 (B15)。
+		// QuickHash 文件读取错误不阻塞导入（hash 为空时跳过去重直接创建）。
+		// FindSourceByHash DB 错误记录日志但不阻塞（继续走创建流程，可能产生重复 source 记录） (P2-3)。
+		hash, qerr := media.QuickHash(p)
+		if qerr != nil {
+			log.Printf("importBatch: quickhash failed for %s: %v", p, qerr)
+		}
 		if hash != "" {
-			if existing, _ := s.d.Store.FindSourceByHash(pid, hash); existing != nil {
+			existing, ferr := s.d.Store.FindSourceByHash(pid, hash)
+			if ferr != nil {
+				log.Printf("importBatch: dedup check failed for %s: %v", p, ferr)
+			} else if existing != nil {
 				results = append(results, map[string]any{"id": existing.ID, "path": p, "status": "exists"})
 				continue
 			}
@@ -423,6 +438,16 @@ func (s *server) importBatchHandler(c *gin.Context) {
 }
 
 func (s *server) processImport(src *store.Source, path, hash string, pid int64) {
+	// 异步 goroutine panic 保护 (P2-2)：processImport 内部已有错误处理，
+	// 但外部命令/驱动调用存在理论 panic 风险，缺 recover 会拖垮整个 HTTP 服务进程。
+	// panic 时标记 source 为 failed 并广播进度，避免前端永久 loading。
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("processImport: panic src=%d path=%s: %v", src.ID, path, r)
+			s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
+			s.pubProgress(pid, src.ID, "import", "failed")
+		}
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 
@@ -700,8 +725,12 @@ func (s *server) export(c *gin.Context) {
 		})
 	}
 
-	// 加载项目所有关键帧并分配到对应片段 (L-20)
-	allKfs, _ := s.d.Store.ListKeyframesByProject(pid)
+	// 加载项目所有关键帧并分配到对应片段 (L-20)。
+	// DB 错误不阻塞导出，但记录警告日志，便于用户排查关键帧动画静默丢失问题 (P2-4)。
+	allKfs, kfErr := s.d.Store.ListKeyframesByProject(pid)
+	if kfErr != nil {
+		log.Printf("export: list keyframes for project %d failed, keyframe animation will be skipped: %v", pid, kfErr)
+	}
 	clipKfs := make(map[int64][]media.ExportKeyframe)
 	for _, kf := range allKfs {
 		clipKfs[kf.ClipID] = append(clipKfs[kf.ClipID], media.ExportKeyframe{
@@ -951,8 +980,14 @@ func (s *server) serveFile(c *gin.Context) {
 	c.File(abs)
 }
 
+// pathID 从路由 :id 参数解析项目 ID (P2-8)。
+// ParseInt 错误时不阻塞（返回 0 让下游归属校验兜底），但记录日志便于排查
+// "source not found" / "project not found" 类错误是否因 id 非数字导致。
 func pathID(c *gin.Context) int64 {
-	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil && c.Param("id") != "" {
+		log.Printf("pathID: invalid id param %q: %v", c.Param("id"), err)
+	}
 	return id
 }
 
@@ -1009,7 +1044,12 @@ func (s *server) frameHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "missing sec param"})
 		return
 	}
-	sec, _ := strconv.ParseFloat(secStr, 64)
+	// 检查 ParseFloat 错误，避免非法 sec=abc 静默回退到第 0 秒提取错误帧 (P2-6)
+	sec, perr := strconv.ParseFloat(secStr, 64)
+	if perr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid sec param"})
+		return
+	}
 	src, err := s.d.Store.GetSource(sid)
 	// 校验 source 存在且属于当前项目，防止跨项目越权访问 (B18)
 	if err != nil || src == nil || src.ProjectID != pid {
@@ -1129,7 +1169,9 @@ func (s *server) wsProgressHandler(c *gin.Context) {
 		c.String(http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	// 移除 InsecureSkipVerify，改用 OriginPatterns 进行来源校验 (B8)
+	// 移除 InsecureSkipVerify，改用 OriginPatterns 进行来源校验 (B8)。
+	// 通配符 "*" 仅在 Tailscale 内网部署可接受（SameSite=Lax cookie 提供一层防护）；
+	// 公网部署需替换为具体 Origin 列表（如 ["https://editor.example.com"]）(打磨项 3)。
 	conn, err := websocket.Accept(c.Writer, c.Request, &websocket.AcceptOptions{OriginPatterns: []string{"*"}})
 	if err != nil {
 		return
@@ -1168,8 +1210,12 @@ func (s *server) wsProgressHandler(c *gin.Context) {
 	}
 }
 
+// pathIDFromParam 从指定路由参数解析 ID (P2-8)。同 pathID 错误处理策略。
 func pathIDFromParam(c *gin.Context, name string) int64 {
-	id, _ := strconv.ParseInt(c.Param(name), 10, 64)
+	id, err := strconv.ParseInt(c.Param(name), 10, 64)
+	if err != nil && c.Param(name) != "" {
+		log.Printf("pathIDFromParam: invalid %s param %q: %v", name, c.Param(name), err)
+	}
 	return id
 }
 
@@ -1476,16 +1522,21 @@ func (s *server) trimHandler(c *gin.Context) {
 			return
 		}
 		var srcID int64
+		var foundClip store.Clip
 		for _, cl := range existing {
 			if cl.ID == cid {
 				srcID = cl.SourceID
+				foundClip = cl
 				break
 			}
 		}
 		if srcID != 0 {
 			src, err := s.d.Store.GetSource(srcID)
 			if err == nil && src != nil {
-				fps := effectiveFPS(src.Fps, s.d.FPS)
+				// 用 clip.frame_fps 而非 source.fps 计算源总帧数 (打磨项 2)：
+				// OutFrame 在 clip 的 frame_fps 坐标系下，relink 后 source.fps 可能变化，
+				// 与导出 clipEffectiveFPS 保持一致避免基准偏差。
+				fps := clipEffectiveFPS(foundClip, src.Fps, s.d.FPS)
 				sourceTotalFrames := int(src.DurationSec * float64(fps))
 				if body.OutFrame > sourceTotalFrames {
 					c.JSON(http.StatusBadRequest, gin.H{"error": "out_frame exceeds source total frames"})
@@ -3118,7 +3169,12 @@ func (s *server) generateAIPlanHandler(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	plan, _ := s.d.Store.GetAIPlan(id)
+	// 二次查询失败时返回 500，避免返回空响应体导致前端 j<AIPlan>() 解析得到 {} 后续 apply/reject 失败 (P2-5)
+	plan, gerr := s.d.Store.GetAIPlan(id)
+	if gerr != nil || plan == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "plan created but query failed", "id": id})
+		return
+	}
 	c.JSON(http.StatusCreated, plan)
 }
 
