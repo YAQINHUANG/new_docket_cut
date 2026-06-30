@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { login, listProjects, browse, setTransform, setAspect, copyAttrs, replaceSource, getProject,
   listAIPlans, generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems,
   getAISuggestion, acceptAISuggestion, rejectAISuggestion, getAdoptionRate,
-  trimClip, cutClip, pasteClipCrossProject, connectProgress } from "./api";
+  trimClip, cutClip, pasteClipCrossProject, connectProgress,
+  openProject, closeProject, relinkSource } from "./api";
 
 // 构造同时具备 text()/json() 的 Response mock，匹配真实 Response 行为
 function resMock(body: unknown, ok = true) {
@@ -387,5 +388,55 @@ describe("api connectProgress 指数退避 (P1-D)", () => {
     expect(timeoutCalls.length).toBe(1);
 
     clearTimeoutSpy.mockRestore();
+  });
+});
+
+// ============================================================================
+// F-06 会话冲突：openProject 返回 holder；closeProject 释放会话锁
+// F-07 源重链：relinkSource POST 新路径
+// ============================================================================
+describe("api openProject/closeProject/relinkSource (F-06/F-07)", () => {
+  it("F-06: openProject 成功返回 ok:true", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await openProject(1);
+    expect(r.ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/1/open",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("F-06: openProject 409 冲突时返回 holder", async () => {
+    // 409 响应：resMock 的 ok=false，body 含 holder
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ error: "project is already being edited by another session", holder: "session-abc" }, false));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await openProject(1);
+    // holder 字段应被解析返回
+    expect(r.holder).toBe("session-abc");
+    expect(r.ok).toBe(false);
+  });
+
+  it("F-06: closeProject POST /projects/:id/close", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    await closeProject(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/1/close",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("F-07: relinkSource POST /projects/:pid/sources/:sid/relink with new_path", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    await relinkSource(1, 5, "/media/new.mp4");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/1/sources/5/relink",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ new_path: "/media/new.mp4" }),
+      }),
+    );
   });
 });

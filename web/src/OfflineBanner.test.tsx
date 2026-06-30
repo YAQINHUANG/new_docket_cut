@@ -13,4 +13,12 @@ describe("OfflineBanner", () => {
     expect(screen.getByText(/断开/)).toBeTruthy();
     expect(screen.getByText(/只读/)).toBeTruthy();
   });
+
+  // ---- 切片35 Task 1.2 可访问性 ----
+  it("online=false 提示元素带 role=alert 与 aria-live=assertive（可访问性）", () => {
+    render(<OfflineBanner online={false} />);
+    const alert = screen.getByRole("alert");
+    expect(alert).toBeTruthy();
+    expect(alert.getAttribute("aria-live")).toBe("assertive");
+  });
 });

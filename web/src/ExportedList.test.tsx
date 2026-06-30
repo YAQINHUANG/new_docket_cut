@@ -1,4 +1,4 @@
-import { render, fireEvent, screen, waitFor } from "@testing-library/react";
+import { render, fireEvent, screen, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ExportedList } from "./ExportedList";
 import * as api from "./api";
@@ -39,16 +39,55 @@ describe("ExportedList", () => {
 
   it("全部删除需二次确认", async () => {
     (api.listExports as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(records);
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<ExportedList projectId={5} />);
     await waitFor(() => screen.getByText(/已导出/));
+    // 第一次点击：进入确认态，按钮文案变"再次点击确认"，不执行删除
     fireEvent.click(screen.getByRole("button", { name: "全部删除" }));
-    expect(confirmSpy).toHaveBeenCalled();
-    expect(api.deleteAllExports).not.toHaveBeenCalled(); // 取消则不删
+    expect(screen.getByRole("button", { name: "再次点击确认" })).toBeTruthy();
+    expect(api.deleteAllExports).not.toHaveBeenCalled();
 
-    confirmSpy.mockReturnValue(true);
-    fireEvent.click(screen.getByRole("button", { name: "全部删除" }));
+    // 第二次点击：执行删除
+    fireEvent.click(screen.getByRole("button", { name: "再次点击确认" }));
     await waitFor(() => expect(api.deleteAllExports).toHaveBeenCalledWith(5));
-    confirmSpy.mockRestore();
+  });
+
+  // ---- 切片35 Task 1.2 二次确认 3 秒自动复位 ----
+  it("全部删除确认态 3 秒后自动复位", async () => {
+    (api.listExports as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(records);
+    render(<ExportedList projectId={5} />);
+    await screen.findByText(/已导出/);
+    // 仅 fake setTimeout/clearTimeout，不影响 Promise 微任务
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      // 第一次点击进入确认态
+      fireEvent.click(screen.getByRole("button", { name: "全部删除" }));
+      expect(screen.getByRole("button", { name: "再次点击确认" })).toBeTruthy();
+      // 推进 3 秒，用 act 包裹触发 React setState
+      act(() => { vi.advanceTimersByTime(3000); });
+      // 自动复位
+      expect(screen.getByRole("button", { name: "全部删除" })).toBeTruthy();
+      expect(api.deleteAllExports).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // ---- 切片35 F-04 回退编辑按钮 ----
+  it("回退编辑按钮点击调用 onBackToEdit(projectId)", async () => {
+    (api.listExports as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(records);
+    const onBackToEdit = vi.fn();
+    render(<ExportedList projectId={5} onBackToEdit={onBackToEdit} />);
+    await waitFor(() => screen.getByText("#2"));
+    const btns = screen.getAllByRole("button", { name: /back to edit|回退编辑/i });
+    expect(btns.length).toBeGreaterThan(0);
+    fireEvent.click(btns[0]);
+    expect(onBackToEdit).toHaveBeenCalledWith(5);
+  });
+
+  it("未传 onBackToEdit 时不渲染回退编辑按钮", async () => {
+    (api.listExports as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(records);
+    render(<ExportedList projectId={5} />);
+    await waitFor(() => screen.getByText("#2"));
+    expect(screen.queryByRole("button", { name: /back to edit|回退编辑/i })).toBeNull();
   });
 });

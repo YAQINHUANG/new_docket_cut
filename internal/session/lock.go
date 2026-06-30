@@ -58,3 +58,10 @@ func (l *Lock) Refresh(projectID int64, token string) {
 		l.held[projectID] = e
 	}
 }
+
+// ForceAcquire 强制获取锁（覆盖他人持有的锁），用于"强制占用"场景。
+func (l *Lock) ForceAcquire(projectID int64, token string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.held[projectID] = lockEntry{token: token, acquiredAt: time.Now()}
+}

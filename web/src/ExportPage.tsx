@@ -20,7 +20,7 @@ const REPORT_ACTION_LABELS: Record<string, string> = {
 
 // 导出页：选择参数 → 导出 → 轮询进度 → 结果/重试/降参重试 → 已导出管理。
 // aspect 用于按当前输出比例计算各分辨率档位的真实宽高(bug7)。
-export const ExportPage = memo(function ExportPage({ projectId, canExport, aspect = "16:9", sourceFps, durationSec = 0 }: { projectId: number; canExport: boolean; aspect?: string; sourceFps?: number; durationSec?: number }) {
+export const ExportPage = memo(function ExportPage({ projectId, canExport, aspect = "16:9", sourceFps, durationSec = 0, onBackToEdit }: { projectId: number; canExport: boolean; aspect?: string; sourceFps?: number; durationSec?: number; onBackToEdit?: (projectId: number) => void }) {
   const defaultFps = sourceFps && sourceFps >= 1 ? Math.round(sourceFps) : 30;
   const [resolution, setResolution] = useState("1080p");
   const [fps, setFps] = useState(defaultFps);
@@ -200,7 +200,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
         </Suspense>
       )}
 
-      <ExportedList projectId={projectId} refreshKey={refreshKey} />
+      <ExportedList projectId={projectId} refreshKey={refreshKey} onBackToEdit={onBackToEdit} />
     </div>
   );
 });

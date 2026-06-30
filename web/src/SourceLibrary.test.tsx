@@ -15,7 +15,8 @@ describe("SourceLibrary", () => {
     const onAdd = vi.fn();
     render(<SourceLibrary projectId={1} onAdd={onAdd} />);
     await waitFor(() => screen.getByText(/a.mp4/));
-    expect(screen.getByText("添加到时间线")).toBeEnabled();
+    // O-10 改造后：ready 素材显示「追加到末尾」按钮且 enabled
+    expect(screen.getByRole("button", { name: /append to end|追加到末尾/i })).toBeEnabled();
     expect(screen.getByText(/pending/)).toBeTruthy();
   });
 
@@ -46,5 +47,71 @@ describe("SourceLibrary", () => {
     expect(meta.textContent).toMatch(/MP4/);     // 格式
     expect(meta.textContent).toMatch(/0:05/);    // 时长
     expect(meta.textContent).toMatch(/2\.1 Mbps/); // 码率
+  });
+
+  // ---- 切片35 O-10 添加到时间线两种模式 ----
+  it("素材项同时显示「插入到当前之后」和「追加到末尾」两个按钮(O-10)", async () => {
+    render(<SourceLibrary projectId={1} onAdd={() => {}} currentClipId={7} />);
+    await screen.findByText(/a.mp4/);
+    expect(screen.getByRole("button", { name: /insert after current|插入到当前之后/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /append to end|追加到末尾/i })).toBeTruthy();
+  });
+
+  it("点击「插入到当前之后」调用 onAdd(sourceId, 'insert')", async () => {
+    const onAdd = vi.fn();
+    render(<SourceLibrary projectId={1} onAdd={onAdd} currentClipId={7} />);
+    await screen.findByText(/a.mp4/);
+    fireEvent.click(screen.getByRole("button", { name: /insert after current|插入到当前之后/i }));
+    expect(onAdd).toHaveBeenCalledWith(5, "insert");
+  });
+
+  it("点击「追加到末尾」调用 onAdd(sourceId, 'append')", async () => {
+    const onAdd = vi.fn();
+    render(<SourceLibrary projectId={1} onAdd={onAdd} currentClipId={7} />);
+    await screen.findByText(/a.mp4/);
+    fireEvent.click(screen.getByRole("button", { name: /append to end|追加到末尾/i }));
+    expect(onAdd).toHaveBeenCalledWith(5, "append");
+  });
+
+  it("无 currentClipId 时「插入到当前之后」按钮 disabled", async () => {
+    render(<SourceLibrary projectId={1} onAdd={() => {}} />);
+    await screen.findByText(/a.mp4/);
+    expect(screen.getByRole("button", { name: /insert after current|插入到当前之后/i })).toBeDisabled();
+    // 追加按钮仍可用
+    expect(screen.getByRole("button", { name: /append to end|追加到末尾/i })).toBeEnabled();
+  });
+
+  it("追加到末尾按钮在无 currentClipId 时仍可调用 onAdd(sourceId, 'append')", async () => {
+    const onAdd = vi.fn();
+    render(<SourceLibrary projectId={1} onAdd={onAdd} />);
+    await screen.findByText(/a.mp4/);
+    fireEvent.click(screen.getByRole("button", { name: /append to end|追加到末尾/i }));
+    expect(onAdd).toHaveBeenCalledWith(5, "append");
+  });
+
+  // ---- 切片35 Task 1.2 加载态 + 离线感知 ----
+  it("首次加载时显示「加载中...」而非「暂无素材」", async () => {
+    // listSources 永不 resolve，loading 保持 true
+    const { listSources } = await import("./api");
+    (listSources as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => new Promise(() => {}));
+    render(<SourceLibrary projectId={1} onAdd={() => {}} />);
+    expect(screen.getByText("加载中...")).toBeTruthy();
+    expect(screen.queryByText("暂无素材")).toBeNull();
+  });
+
+  it("online=false 时插入/追加按钮 disabled 且 title 提示离线", async () => {
+    // 重新设置 listSources mock（前一个测试改成了永不 resolve）
+    const { listSources } = await import("./api");
+    (listSources as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { id: 5, status: "ready", proxy_path: "/p/5.mp4", duration_sec: 5, path: "/media/a.mp4", width: 1280, height: 720, fps: 30, bitrate: 2_100_000, codec: "h264" },
+    ]);
+    render(<SourceLibrary projectId={1} onAdd={() => {}} currentClipId={7} online={false} />);
+    await screen.findByText(/a.mp4/);
+    const insertBtn = screen.getByRole("button", { name: /insert after current|插入到当前之后/i });
+    const appendBtn = screen.getByRole("button", { name: /append to end|追加到末尾/i });
+    expect(insertBtn).toBeDisabled();
+    expect(appendBtn).toBeDisabled();
+    expect(insertBtn.getAttribute("title")).toMatch(/离线/);
+    expect(appendBtn.getAttribute("title")).toMatch(/离线/);
   });
 });

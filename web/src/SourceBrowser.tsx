@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, memo } from "react";
 import { browse, probeFile, uploadSource } from "./api";
 import type { BrowseEntry } from "./api";
 
-export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, projectId, onUploadComplete }: { basePath: string; onImport: (paths: string[]) => void; projectId: number; onUploadComplete?: () => void }) {
+export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, projectId, onUploadComplete, onError, online = true }: { basePath: string; onImport: (paths: string[]) => void; projectId: number; onUploadComplete?: () => void; onError?: (msg: string) => void; online?: boolean }) {
   const [entries, setEntries] = useState<BrowseEntry[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [currentPath, setCurrentPath] = useState(basePath);
@@ -59,7 +59,8 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
       await uploadSource(projectId, file, (pct) => setUploadPct(pct));
       onUploadComplete?.();
     } catch (e) {
-      alert("上传失败: " + (e instanceof Error ? e.message : ""));
+      // 上传失败通过 onError 回调通知父组件，由 EditorPage 转发到 StatusToasts 统一展示
+      onError?.("上传失败: " + (e instanceof Error ? e.message : ""));
     } finally {
       setUploading(false);
       setUploadPct(0);
@@ -69,9 +70,9 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
   return (
     <div>
       <div className="row" style={{ fontSize: 14, marginBottom: 8 }}>
-        <button onClick={() => setCurrentPath((p) => { const parent = p.substring(0, p.lastIndexOf("/")); return parent === basePath || parent.startsWith(basePath + "/") ? parent : basePath; })}>← 上级</button>
+        <button onClick={() => setCurrentPath((p) => { const parent = p.substring(0, p.lastIndexOf("/")); return parent === basePath || parent.startsWith(basePath + "/") ? parent : basePath; })} title="返回上级目录">← 上级</button>
         <span style={{ marginLeft: 8, color: "#aaa", overflow: "hidden", textOverflow: "ellipsis" }}>{currentPath}</span>
-        <button onClick={() => fileInputRef.current?.click()} disabled={uploading} style={{ marginLeft: "auto", fontSize: 12, padding: "2px 8px", opacity: uploading ? 0.5 : 1 }}>上传</button>
+        <button onClick={() => fileInputRef.current?.click()} disabled={uploading || !online} style={{ marginLeft: "auto", fontSize: 12, padding: "2px 8px", opacity: uploading || !online ? 0.5 : 1 }} title={online ? "上传视频文件" : "离线模式不可上传"}>上传</button>
         <input
           type="file"
           accept="video/*"
@@ -100,15 +101,15 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
           </span>
           {!e.is_dir && (
             <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
-              <button onClick={() => showInfo(e.path)} style={{ fontSize: 10, padding: "2px 4px" }}>ℹ</button>
-              <input type="checkbox" checked={selected.has(e.path)} onChange={() => toggle(e.path)} />
+              <button onClick={() => showInfo(e.path)} style={{ fontSize: 10, padding: "2px 4px" }} title="查看文件信息" aria-label="文件信息">ℹ</button>
+              <input type="checkbox" checked={selected.has(e.path)} onChange={() => toggle(e.path)} title="选择该文件" />
             </div>
           )}
         </div>
       ))}
       {selected.size > 0 && (
         <div style={{ marginTop: 8 }}>
-          <button onClick={() => { onImport([...selected]); setSelected(new Set()); }}>导入选中 ({selected.size})</button>
+          <button onClick={() => { onImport([...selected]); setSelected(new Set()); }} title="导入选中的文件到项目">导入选中 ({selected.size})</button>
         </div>
       )}
 
@@ -128,7 +129,7 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
               </div>
             )}
             {!info && !infoLoading && <p style={{ color: "#c4452b" }}>无法探测</p>}
-            <button onClick={() => setInfoPath(null)} style={{ marginTop: 8, width: "100%" }}>关闭</button>
+            <button onClick={() => setInfoPath(null)} style={{ marginTop: 8, width: "100%" }} title="关闭文件信息">关闭</button>
           </div>
         </div>
       )}

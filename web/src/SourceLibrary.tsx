@@ -3,19 +3,23 @@ import { listSources, connectProgress } from "./api";
 import type { Source } from "./api";
 import { fmtDuration, fmtBitrate, fileFormat } from "./mediaFmt";
 
-export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd }: { projectId: number; onAdd: (sourceId: number) => void }) {
+export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, currentClipId, online = true }: { projectId: number; onAdd: (sourceId: number, mode: "insert" | "append") => void; currentClipId?: number; online?: boolean }) {
   const [sources, setSources] = useState<Source[]>([]);
   const [filterCodec, setFilterCodec] = useState("");
   const [previewId, setPreviewId] = useState<number | null>(null);
+  // 加载态：首次加载时显示"加载中..."而非"暂无素材"，避免误导用户
+  const [loading, setLoading] = useState(true);
 
   async function refresh() {
     try {
       setSources(await listSources(projectId));
     } catch {
       // 忽略刷新失败，与 EditorPage 的 refresh 风格一致
+    } finally {
+      setLoading(false);
     }
   }
-  useEffect(() => { refresh(); }, [projectId]);
+  useEffect(() => { setLoading(true); setSources([]); refresh(); }, [projectId]);
 
   useEffect(() => {
     const disconnect = connectProgress(projectId, () => refresh());
@@ -41,7 +45,8 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd }: {
           </select>
         </div>
       )}
-      {filtered.length === 0 && <p style={{ color: "#666" }}>暂无素材</p>}
+      {loading && filtered.length === 0 && <p style={{ color: "#888" }}>加载中...</p>}
+      {!loading && filtered.length === 0 && <p style={{ color: "#666" }}>暂无素材</p>}
       {filtered.map((s) => (
         <div key={s.id} className="list-item row" style={{ justifyContent: "space-between" }}>
           <span>
@@ -57,8 +62,24 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd }: {
             </span>
           </span>
           <div>
-            {s.status === "ready" && <button onClick={() => onAdd(s.id)}>添加到时间线</button>}
-            <button onClick={() => setPreviewId(s.id)} style={{ fontSize: 11, marginLeft: 4 }}>预览</button>
+            {s.status === "ready" && (
+              <>
+                {/* O-10 两种添加模式：插入到当前片段之后 / 追加到时间线末尾 */}
+                <button
+                  onClick={() => onAdd(s.id, "insert")}
+                  disabled={currentClipId == null || !online}
+                  style={{ fontSize: 11, minHeight: 44 }}
+                  title={online ? "插入到当前片段之后" : "离线模式不可操作"}
+                >插入到当前之后</button>
+                <button
+                  onClick={() => onAdd(s.id, "append")}
+                  disabled={!online}
+                  style={{ fontSize: 11, marginLeft: 4, minHeight: 44 }}
+                  title={online ? "追加到时间线末尾" : "离线模式不可操作"}
+                >追加到末尾</button>
+              </>
+            )}
+            <button onClick={() => setPreviewId(s.id)} style={{ fontSize: 11, marginLeft: 4 }} title="预览素材">预览</button>
           </div>
         </div>
       ))}
@@ -68,7 +89,7 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd }: {
       {previewId !== null && (
         <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.85)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", zIndex: 1000 }}>
           <video src={`/files/proxy/${previewId}.mp4`} controls autoPlay playsInline style={{ maxWidth: "90%", maxHeight: "80%", borderRadius: 8 }} />
-          <button onClick={() => setPreviewId(null)} style={{ marginTop: 8, padding: "6px 20px" }}>关闭</button>
+          <button onClick={() => setPreviewId(null)} style={{ marginTop: 8, padding: "6px 20px" }} title="关闭预览">关闭</button>
         </div>
       )}
     </>

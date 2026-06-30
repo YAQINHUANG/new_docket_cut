@@ -1,5 +1,5 @@
 import { render, fireEvent, screen, act } from "@testing-library/react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { PreviewPlayer } from "./PreviewPlayer";
 
 describe("PreviewPlayer", () => {
@@ -361,6 +361,109 @@ describe("PreviewPlayer", () => {
       rafSpy.mockRestore();
       cancelSpy.mockRestore();
     }
+  });
+});
+
+// ---- 切片35 F-02 弱网自动降级 480p 代理 ----
+describe("PreviewPlayer 弱网降级 (F-02)", () => {
+  beforeEach(() => {
+    HTMLVideoElement.prototype.play = vi.fn(() => Promise.resolve());
+    HTMLVideoElement.prototype.pause = vi.fn();
+    HTMLElement.prototype.requestFullscreen = vi.fn(() => Promise.resolve());
+  });
+
+  // 单 clip 落在 source 10（带 proxy480）
+  const f02Clips = [
+    { id: 1, source_id: 10, in_frame: 0, out_frame: 90, sort_order: 0 },
+  ];
+  const f02Sources = [
+    { id: 10, status: "ready", proxy_path: "/proxy/10.mp4", proxy480: "/proxy480/10.mp4", duration_sec: 3, path: "/src/10.mp4", fps: 30 },
+  ];
+  const f02Transform = { tx: 0, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false };
+  const f02Base = {
+    clips: f02Clips,
+    sources: f02Sources,
+    currentSec: 0,
+    fps: 30,
+    aspect: "9:16",
+    onSeekSec: vi.fn(),
+    transform: f02Transform,
+    playing: false,
+    onPlayingChange: vi.fn(),
+    speed: 1,
+    onSpeedChange: vi.fn(),
+  };
+
+  // 辅助：mock navigator.connection
+  function setConnection(conn: { effectiveType: string; rtt: number } | null) {
+    const nav = navigator as unknown as { connection?: unknown };
+    if (conn === null) {
+      delete nav.connection;
+      return;
+    }
+    Object.defineProperty(nav, "connection", {
+      value: {
+        effectiveType: conn.effectiveType,
+        rtt: conn.rtt,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+      configurable: true,
+      writable: true,
+    });
+  }
+
+  afterEach(() => {
+    // 清理 mock，避免污染其他测试
+    const nav = navigator as unknown as { connection?: unknown };
+    delete nav.connection;
+  });
+
+  it("effectiveType=2g 时使用 480p 代理 URL", () => {
+    setConnection({ effectiveType: "2g", rtt: 0 });
+    const { container } = render(<PreviewPlayer {...f02Base} />);
+    const video = container.querySelector("video") as HTMLVideoElement;
+    expect(video).toBeTruthy();
+    expect(video.getAttribute("src")).toBe("/files/proxy/10_480.mp4");
+  });
+
+  it("effectiveType=4g 时使用 720p 代理 URL", () => {
+    setConnection({ effectiveType: "4g", rtt: 50 });
+    const { container } = render(<PreviewPlayer {...f02Base} />);
+    const video = container.querySelector("video") as HTMLVideoElement;
+    expect(video).toBeTruthy();
+    expect(video.getAttribute("src")).toBe("/files/proxy/10.mp4");
+  });
+
+  it("无 navigator.connection 时默认 720p 代理", () => {
+    setConnection(null);
+    const { container } = render(<PreviewPlayer {...f02Base} />);
+    const video = container.querySelector("video") as HTMLVideoElement;
+    expect(video).toBeTruthy();
+    expect(video.getAttribute("src")).toBe("/files/proxy/10.mp4");
+  });
+
+  it("rtt>500 时使用 480p 代理 URL（即便 effectiveType=4g）", () => {
+    setConnection({ effectiveType: "4g", rtt: 800 });
+    const { container } = render(<PreviewPlayer {...f02Base} />);
+    const video = container.querySelector("video") as HTMLVideoElement;
+    expect(video.getAttribute("src")).toBe("/files/proxy/10_480.mp4");
+  });
+
+  it("source 无 proxy480 时即便弱网也回退 720p", () => {
+    setConnection({ effectiveType: "2g", rtt: 0 });
+    const sourcesNo480 = [
+      { id: 10, status: "ready", proxy_path: "/proxy/10.mp4", duration_sec: 3, path: "/src/10.mp4", fps: 30 },
+    ];
+    const { container } = render(<PreviewPlayer {...f02Base} sources={sourcesNo480} />);
+    const video = container.querySelector("video") as HTMLVideoElement;
+    expect(video.getAttribute("src")).toBe("/files/proxy/10.mp4");
+  });
+
+  it("弱网时 UI 显示 480p 档位标签", () => {
+    setConnection({ effectiveType: "2g", rtt: 0 });
+    render(<PreviewPlayer {...f02Base} />);
+    expect(screen.getByText(/480p/i)).toBeTruthy();
   });
 });
 

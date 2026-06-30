@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import type { Project } from "./api";
 import { listProjects, createProject, renameProject, duplicateProject, deleteProject } from "./api";
 
@@ -8,11 +8,25 @@ export function ProjectsPage({ onOpen }: { onOpen: (id: number) => void }) {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editName, setEditName] = useState("");
   const [err, setErr] = useState("");
+  // 删除项目：二次点击确认模式，避免使用 window.confirm
+  // confirmingId 记录当前在确认态的项目 id，3 秒后自动复位
+  const [confirmingId, setConfirmingId] = useState<number | null>(null);
+  const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => { if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current); }, []);
+
   async function refresh() {
     try { setProjects(await listProjects()); }
     catch { setErr("加载项目失败"); }
   }
   useEffect(() => { refresh(); }, []);
+  // projects 列表变化后，若 confirmingId 指向的项目已不存在（如被其他途径删除），清理确认态避免 state 泄漏
+  useEffect(() => {
+    if (confirmingId !== null && !projects.some((p) => p.id === confirmingId)) {
+      setConfirmingId(null);
+      if (confirmTimerRef.current) { clearTimeout(confirmTimerRef.current); confirmTimerRef.current = null; }
+    }
+  }, [projects, confirmingId]);
   async function create() {
     if (!name) return;
     try {
@@ -32,20 +46,28 @@ export function ProjectsPage({ onOpen }: { onOpen: (id: number) => void }) {
     catch { setErr("复制失败"); }
   }
 
-  async function handleDelete(p: Project) {
-    if (!confirm(`确定删除项目「${p.name}」？此操作不可撤销。`)) return;
-    try { await deleteProject(p.id); setErr(""); refresh(); }
-    catch { setErr("删除失败"); }
+  function handleDeleteClick(p: Project) {
+    if (confirmingId !== p.id) {
+      // 第一次点击：进入确认态，3 秒后自动复位
+      setConfirmingId(p.id);
+      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+      confirmTimerRef.current = setTimeout(() => setConfirmingId(null), 3000);
+      return;
+    }
+    // 第二次点击：执行删除
+    setConfirmingId(null);
+    if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+    deleteProject(p.id).then(() => { setErr(""); refresh(); }).catch(() => setErr("删除失败"));
   }
 
   return (
     <div className="phone">
       <h2>项目</h2>
-      {err && <p style={{ color: "salmon", fontSize: 13 }}>{err}</p>}
+      {err && <p role="status" aria-live="polite" style={{ color: "salmon", fontSize: 13 }}>{err}</p>}
       <div className="row">
         <input placeholder="新项目名" value={name} onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && create()} />
-        <button onClick={create}>新建</button>
+        <button onClick={create} title="创建新项目">新建</button>
       </div>
       {projects.map((p) => (
         <div key={p.id} className="list-item" style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -53,14 +75,18 @@ export function ProjectsPage({ onOpen }: { onOpen: (id: number) => void }) {
             <>
               <input value={editName} onChange={(e) => setEditName(e.target.value)} autoFocus
                 onKeyDown={(e) => e.key === "Enter" && handleRename(p)} style={{ flex: 1 }} />
-              <button onClick={() => handleRename(p)} style={{ fontSize: 11 }}>确定</button>
+              <button onClick={() => handleRename(p)} style={{ fontSize: 11 }} title="确认重命名">确定</button>
             </>
           ) : (
             <>
               <span style={{ flex: 1, cursor: "pointer" }} onClick={() => onOpen(p.id)}>{p.name}</span>
-              <button onClick={() => { setEditingId(p.id); setEditName(p.name); }} style={{ fontSize: 11 }}>重命名</button>
-              <button onClick={() => handleDuplicate(p)} style={{ fontSize: 11 }}>复制</button>
-              <button onClick={() => handleDelete(p)} style={{ fontSize: 11, color: "#c4452b" }}>删除</button>
+              <button onClick={() => { setEditingId(p.id); setEditName(p.name); }} style={{ fontSize: 11 }} title="重命名项目">重命名</button>
+              <button onClick={() => handleDuplicate(p)} style={{ fontSize: 11 }} title="复制项目">复制</button>
+              <button
+                onClick={() => handleDeleteClick(p)}
+                style={{ fontSize: 11, color: confirmingId === p.id ? "#ff453a" : "#c4452b" }}
+                title={confirmingId === p.id ? "再次点击确认删除" : "删除项目"}
+              >{confirmingId === p.id ? "确认删除" : "删除"}</button>
             </>
           )}
         </div>

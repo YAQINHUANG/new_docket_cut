@@ -1,18 +1,83 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { describe, it, expect, vi } from "vitest";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ProjectsPage } from "./ProjectsPage";
+import * as api from "./api";
 
 vi.mock("./api", () => ({
   listProjects: vi.fn().mockResolvedValue([{ id: 1, name: "Alpha" }]),
   createProject: vi.fn().mockResolvedValue({ id: 2, name: "Beta" }),
+  renameProject: vi.fn().mockResolvedValue(undefined),
+  duplicateProject: vi.fn().mockResolvedValue(undefined),
+  deleteProject: vi.fn().mockResolvedValue(undefined),
 }));
 
 describe("ProjectsPage", () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+
   it("lists projects and opens one", async () => {
     const onOpen = vi.fn();
     render(<ProjectsPage onOpen={onOpen} />);
     await waitFor(() => screen.getByText("Alpha"));
     fireEvent.click(screen.getByText("Alpha"));
     expect(onOpen).toHaveBeenCalledWith(1);
+  });
+
+  // ---- 切片35 Task 1.2 二次点击确认模式 ----
+  it("删除项目需二次确认：第一次点击进入确认态，第二次点击执行删除", async () => {
+    render(<ProjectsPage onOpen={() => {}} />);
+    await waitFor(() => screen.getByText("Alpha"));
+    // 第一次点击：进入确认态，按钮文案变「确认删除」
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    expect(screen.getByRole("button", { name: "确认删除" })).toBeTruthy();
+    expect(api.deleteProject).not.toHaveBeenCalled();
+    // 第二次点击：执行删除
+    fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
+    await waitFor(() => expect(api.deleteProject).toHaveBeenCalledWith(1));
+  });
+
+  it("删除确认态 3 秒后自动复位", async () => {
+    render(<ProjectsPage onOpen={() => {}} />);
+    await screen.findByText("Alpha");
+    // 仅 fake setTimeout/clearTimeout，不影响 Promise 微任务
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      // 第一次点击进入确认态
+      fireEvent.click(screen.getByRole("button", { name: "删除" }));
+      expect(screen.getByRole("button", { name: "确认删除" })).toBeTruthy();
+      // 推进 3 秒，用 act 包裹触发 React setState
+      act(() => { vi.advanceTimersByTime(3000); });
+      // 自动复位为「删除」
+      expect(screen.getByRole("button", { name: "删除" })).toBeTruthy();
+      expect(api.deleteProject).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("错误提示带 role=status 与 aria-live=polite（可访问性）", async () => {
+    (api.listProjects as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("fail"));
+    render(<ProjectsPage onOpen={() => {}} />);
+    const err = await screen.findByRole("status");
+    expect(err.getAttribute("aria-live")).toBe("polite");
+  });
+
+  // ---- 切片35 Task 1.2 二次点击确认：切换确认目标 ----
+  it("切换确认目标：项目 A 确认态下点击项目 B 删除，A 复位、B 进入确认态", async () => {
+    (api.listProjects as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { id: 1, name: "Alpha" },
+      { id: 2, name: "Beta" },
+    ]);
+    render(<ProjectsPage onOpen={() => {}} />);
+    await screen.findByText("Alpha");
+    // 点击项目 1 的删除按钮 → 进入确认态
+    const del1 = screen.getAllByRole("button", { name: "删除" })[0];
+    fireEvent.click(del1);
+    expect(screen.getAllByRole("button", { name: "确认删除" }).length).toBe(1);
+    // 点击项目 2 的删除按钮 → 项目 1 复位，项目 2 进入确认态
+    const del2 = screen.getAllByRole("button", { name: "删除" })[0];
+    fireEvent.click(del2);
+    expect(screen.getAllByRole("button", { name: "确认删除" }).length).toBe(1);
+    expect(screen.getAllByRole("button", { name: "删除" }).length).toBe(1);
+    expect(api.deleteProject).not.toHaveBeenCalled();
   });
 });

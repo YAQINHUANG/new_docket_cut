@@ -38,7 +38,8 @@ describe("EditorPage 素材库追加", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
-    const addBtn = await screen.findByText("添加到时间线");
+    // O-10 改造后：点击「插入到当前之后」走 pasteClip 路径（after_clip_id=currentClip.id）
+    const addBtn = await screen.findByText("插入到当前之后");
     fireEvent.click(addBtn);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());

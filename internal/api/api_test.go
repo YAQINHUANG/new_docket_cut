@@ -12,6 +12,8 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1163,6 +1165,7 @@ type mockLocker struct {
 
 func (m *mockLocker) Acquire(int64, string) (bool, string) { return true, "" }
 func (m *mockLocker) Release(int64, string)                {}
+func (m *mockLocker) ForceAcquire(int64, string)           {}
 func (m *mockLocker) Refresh(pid int64, tok string) {
 	m.refreshCount++
 	m.refreshPID = pid
@@ -3197,5 +3200,492 @@ func TestTrimValidationUsesClipFrameFPS(t *testing.T) {
 	defer r2.Body.Close()
 	if r2.StatusCode != 200 {
 		t.Fatalf("trim at clip-fps boundary (out_frame=300) want 200 got %d", r2.StatusCode)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 切片35 安全修复 + F-07 源重链 API 测试
+// ---------------------------------------------------------------------------
+
+// testServerWithDataDir 创建带 DataDir/MediaRoots 的测试服务器（serveFile 归属校验测试需要）。
+func testServerWithDataDir(t *testing.T, probeFn func(ctx context.Context, ffprobe, in string) (media.Meta, error)) (*httptest.Server, *store.Store, string) {
+	t.Helper()
+	tmp := t.TempDir()
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+	deps := Deps{
+		Store: st, Auth: a, FPS: 30,
+		DataDir:       tmp,
+		MediaRoots:    []string{tmp},
+		SessionLocker: session.New(),
+	}
+	if probeFn != nil {
+		deps.ProbeFn = probeFn
+	}
+	srv := httptest.NewServer(New(deps))
+	t.Cleanup(srv.Close)
+	return srv, st, tmp
+}
+
+// TestServeFileOwnershipCheck 验证 serveFile 按路径前缀做归属校验 (P1-1)。
+// 单用户系统下，"其他用户" 通过 project_id 不存在的记录模拟（orphan export/source）。
+func TestServeFileOwnershipCheck(t *testing.T) {
+	srv, st, tmp := testServerWithDataDir(t, nil)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	fileURL := func(p string) string { return srv.URL + "/api/files" + p }
+
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	r, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P1"}`))
+	json.NewDecoder(r.Body).Decode(&proj)
+
+	// 创建 export 文件目录
+	os.MkdirAll(filepath.Join(tmp, "export"), 0755)
+	os.MkdirAll(filepath.Join(tmp, "proxy"), 0755)
+
+	// 1. 访问自己的 export → 200
+	e1, _ := st.CreateExport(proj.ID, "/files/export/1.mp4", `{}`, "done")
+	os.WriteFile(filepath.Join(tmp, "export", fmt.Sprintf("%d.mp4", e1.ID)), []byte("test"), 0644)
+	resp, _ := client.Get(fileURL(fmt.Sprintf("/export/%d.mp4", e1.ID)))
+	if resp.StatusCode != 200 {
+		t.Fatalf("access own export want 200 got %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	// 2. 访问 orphan export（project_id=99999 不存在）→ 403
+	e2, _ := st.CreateExport(99999, "/files/export/2.mp4", `{}`, "done")
+	os.WriteFile(filepath.Join(tmp, "export", fmt.Sprintf("%d.mp4", e2.ID)), []byte("test"), 0644)
+	resp, _ = client.Get(fileURL(fmt.Sprintf("/export/%d.mp4", e2.ID)))
+	if resp.StatusCode != 403 {
+		t.Fatalf("access orphan export want 403 got %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	// 3. 访问 orphan source 的 proxy（source.ProjectID=99999 不存在）→ 403
+	s1, _ := st.CreateSource(99999, "/f/1.mp4")
+	st.UpdateSourceMeta(s1.ID, store.SourceMeta{
+		Codec: "h264", Width: 1920, Height: 1080, Fps: 30,
+		DurationSec: 10, Status: "ready",
+	})
+	os.WriteFile(filepath.Join(tmp, "proxy", fmt.Sprintf("%d.mp4", s1.ID)), []byte("test"), 0644)
+	resp, _ = client.Get(fileURL(fmt.Sprintf("/proxy/%d.mp4", s1.ID)))
+	if resp.StatusCode != 403 {
+		t.Fatalf("access orphan proxy want 403 got %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	// 4. 访问自己的 source 的 proxy → 200
+	s2, _ := st.CreateSource(proj.ID, "/f/2.mp4")
+	st.UpdateSourceMeta(s2.ID, store.SourceMeta{
+		Codec: "h264", Width: 1920, Height: 1080, Fps: 30,
+		DurationSec: 10, Status: "ready",
+	})
+	os.WriteFile(filepath.Join(tmp, "proxy", fmt.Sprintf("%d.mp4", s2.ID)), []byte("test"), 0644)
+	resp, _ = client.Get(fileURL(fmt.Sprintf("/proxy/%d.mp4", s2.ID)))
+	if resp.StatusCode != 200 {
+		t.Fatalf("access own proxy want 200 got %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	// 5. 访问自己的 source 的 480p proxy (<sid>_480.mp4) → 200（H-1 回归测试）
+	os.WriteFile(filepath.Join(tmp, "proxy", fmt.Sprintf("%d_480.mp4", s2.ID)), []byte("test"), 0644)
+	resp, _ = client.Get(fileURL(fmt.Sprintf("/proxy/%d_480.mp4", s2.ID)))
+	if resp.StatusCode != 200 {
+		t.Fatalf("access own 480p proxy want 200 got %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	// 6. 访问 orphan source 的 480p proxy (<sid>_480.mp4) → 403（H-1 回归测试：_480 后缀不能绕过归属校验）
+	os.WriteFile(filepath.Join(tmp, "proxy", fmt.Sprintf("%d_480.mp4", s1.ID)), []byte("test"), 0644)
+	resp, _ = client.Get(fileURL(fmt.Sprintf("/proxy/%d_480.mp4", s1.ID)))
+	if resp.StatusCode != 403 {
+		t.Fatalf("access orphan 480p proxy want 403 got %d (归属校验被 _480 后缀绕过)", resp.StatusCode)
+	}
+	resp.Body.Close()
+}
+
+// TestExportRefreshesLock 验证 export handler 续期会话锁 (P1-2)。
+func TestExportRefreshesLock(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+	locker := &mockLocker{}
+	srv := httptest.NewServer(New(Deps{
+		Store: st, Auth: a, FPS: 30,
+		SessionLocker: locker,
+		FFmpegBin:     "ffmpeg-noop",
+	}))
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 创建 source + clip 使 export 至少能进入后续流程
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceMeta(src.ID, store.SourceMeta{
+		Codec: "h264", Width: 1920, Height: 1080, Fps: 30,
+		DurationSec: 10, Status: "ready", Proxy720: "/proxy/1.mp4",
+	})
+	st.AppendClipWithFPS(proj.ID, src.ID, 0, 300, 30)
+
+	locker.refreshCount = 0
+	// export 会因 ffmpeg 不可用而失败，但 refreshSessionLock 应在失败前已调用
+	r := post(fmt.Sprintf("/projects/%d/export", proj.ID), `{"resolution":"720p","fps":30}`)
+	r.Body.Close()
+	if locker.refreshCount == 0 {
+		t.Fatal("export handler 应调用 Refresh 续期会话锁, 但 refreshCount=0")
+	}
+	if locker.refreshPID != proj.ID {
+		t.Fatalf("Refresh pid want %d got %d", proj.ID, locker.refreshPID)
+	}
+}
+
+// TestListExportsProjectOwnership 验证 listExportsHandler 校验项目归属 (P1-3)。
+func TestListExportsProjectOwnership(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	// 不存在的项目 ID → 404
+	resp, _ := client.Get(apiURL("/projects/99999/exports"))
+	defer resp.Body.Close()
+	if resp.StatusCode != 404 {
+		t.Fatalf("listExports nonexistent project want 404 got %d", resp.StatusCode)
+	}
+}
+
+// TestDeleteAllExportsProjectOwnership 验证 deleteAllExportsHandler 校验项目归属 (P1-3)。
+func TestDeleteAllExportsProjectOwnership(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	req, _ := http.NewRequest("DELETE", apiURL("/projects/99999/exports"), nil)
+	resp, _ := client.Do(req)
+	defer resp.Body.Close()
+	if resp.StatusCode != 404 {
+		t.Fatalf("deleteAllExports nonexistent project want 404 got %d", resp.StatusCode)
+	}
+}
+
+// TestWSProgressProjectOwnership 验证 wsProgressHandler 校验项目归属 (P1-4)。
+// 非 WS 升级阶段（归属校验在升级前）应返回 404。
+func TestWSProgressProjectOwnership(t *testing.T) {
+	srv, st, _ := testServerWithDataDir(t, nil)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	// 创建一个有效项目（确保区别于 99999）
+	var proj struct{ ID int64 }
+	r, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
+	json.NewDecoder(r.Body).Decode(&proj)
+
+	// 不存在的项目 → 404（在 WS 升级前返回）
+	resp, err := client.Get(srv.URL + "/ws/progress?project_id=99999")
+	if err != nil {
+		t.Fatalf("GET ws/progress: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 404 {
+		t.Fatalf("wsProgress nonexistent project want 404 got %d", resp.StatusCode)
+	}
+	_ = st
+	_ = proj
+}
+
+// TestGetEndpointsProjectOwnership 验证 GET 端点校验项目归属 (P1-5)。
+func TestGetEndpointsProjectOwnership(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	tests := []struct {
+		name string
+		path string
+	}{
+		{"getProject", "/projects/99999"},
+		{"listSources", "/projects/99999/sources"},
+		{"listClips", "/projects/99999/clips"},
+		{"listMarkers", "/projects/99999/markers"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, _ := client.Get(apiURL(tc.path))
+			defer resp.Body.Close()
+			if resp.StatusCode != 404 {
+				t.Fatalf("%s nonexistent project want 404 got %d", tc.name, resp.StatusCode)
+			}
+		})
+	}
+}
+
+// TestRelinkSource 验证 F-07 源重链 API 端点。
+func TestRelinkSource(t *testing.T) {
+	// mock probe：返回与 source 元数据匹配的 Meta
+	mockProbe := func(ctx context.Context, ffprobe, in string) (media.Meta, error) {
+		return media.Meta{
+			Codec: "h264", Width: 1920, Height: 1080, Fps: 30,
+			DurationSec: 10, HasAudio: true,
+		}, nil
+	}
+	srv, st, tmp := testServerWithDataDir(t, mockProbe)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 创建 source（Width=1920, Height=1080, Fps=30, DurationSec=10 与 mock probe 匹配）
+	src, _ := st.CreateSource(proj.ID, "/old/1.mp4")
+	// 设置 Proxy720 为已存在的文件，避免 relink 后异步 processImport 改写 status 引起竞态
+	proxyPath := filepath.Join(tmp, "proxy", fmt.Sprintf("%d.mp4", src.ID))
+	os.MkdirAll(filepath.Dir(proxyPath), 0755)
+	os.WriteFile(proxyPath, []byte("proxy"), 0644)
+	st.UpdateSourceMeta(src.ID, store.SourceMeta{
+		QuickHash: "abc123", Codec: "h264", Width: 1920, Height: 1080,
+		Fps: 30, DurationSec: 10, Status: "ready", Proxy720: proxyPath,
+	})
+
+	// 新路径（在 MediaRoots 下）
+	newPath := filepath.Join(tmp, "new_video.mp4")
+	os.WriteFile(newPath, []byte("dummy"), 0644)
+
+	t.Run("success", func(t *testing.T) {
+		r := post(fmt.Sprintf("/projects/%d/sources/%d/relink", proj.ID, src.ID),
+			fmt.Sprintf(`{"new_path":%q}`, newPath))
+		defer r.Body.Close()
+		if r.StatusCode != 200 {
+			t.Fatalf("relink want 200 got %d", r.StatusCode)
+		}
+		// 验证 source 路径已更新
+		updated, _ := st.GetSource(src.ID)
+		if updated.Path != newPath {
+			t.Fatalf("source path want %q got %q", newPath, updated.Path)
+		}
+		if updated.Status != "ready" {
+			t.Fatalf("source status want 'ready' got %q", updated.Status)
+		}
+	})
+
+	t.Run("match_fail", func(t *testing.T) {
+		// 创建另一个 source（不同分辨率）
+		src2, _ := st.CreateSource(proj.ID, "/old/2.mp4")
+		st.UpdateSourceMeta(src2.ID, store.SourceMeta{
+			QuickHash: "def456", Codec: "h264", Width: 3840, Height: 2160,
+			Fps: 30, DurationSec: 10, Status: "ready",
+		})
+		// mock probe 返回 1920x1080，与 source 3840x2160 不匹配 → 409
+		r := post(fmt.Sprintf("/projects/%d/sources/%d/relink", proj.ID, src2.ID),
+			fmt.Sprintf(`{"new_path":%q}`, newPath))
+		defer r.Body.Close()
+		if r.StatusCode != 409 {
+			t.Fatalf("relink mismatch want 409 got %d", r.StatusCode)
+		}
+	})
+
+	t.Run("cross_project", func(t *testing.T) {
+		// 创建第二个项目，尝试 relink 第一个项目的 source
+		var proj2 struct{ ID int64 }
+		json.NewDecoder(post("/projects", `{"name":"P2"}`).Body).Decode(&proj2)
+		r := post(fmt.Sprintf("/projects/%d/sources/%d/relink", proj2.ID, src.ID),
+			fmt.Sprintf(`{"new_path":%q}`, newPath))
+		defer r.Body.Close()
+		// source 属于 proj 而非 proj2 → 404
+		if r.StatusCode != 404 {
+			t.Fatalf("relink cross-project want 404 got %d", r.StatusCode)
+		}
+	})
+}
+
+// TestFrameHandlerNegativeSec 验证 frameHandler 拒绝负数 sec (P2)。
+func TestFrameHandlerNegativeSec(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	r, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
+	json.NewDecoder(r.Body).Decode(&proj)
+
+	src, _ := st.CreateSource(proj.ID, "/f/1.mp4")
+	st.UpdateSourceMeta(src.ID, store.SourceMeta{
+		Codec: "h264", Width: 1920, Height: 1080, Fps: 30,
+		DurationSec: 10, Status: "ready", Proxy720: "/proxy/1.mp4",
+	})
+
+	r, _ = client.Get(apiURL(fmt.Sprintf("/projects/%d/sources/%d/frame?sec=-1", proj.ID, src.ID)))
+	defer r.Body.Close()
+	if r.StatusCode != 400 {
+		t.Fatalf("negative sec want 400 got %d", r.StatusCode)
+	}
+}
+
+// TestImportBatchPathLimit 验证 importBatchHandler 限制路径数量上限 (P2)。
+func TestImportBatchPathLimit(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	r, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
+	json.NewDecoder(r.Body).Decode(&proj)
+
+	// 构造 101 个路径
+	paths := make([]string, 101)
+	for i := range paths {
+		paths[i] = fmt.Sprintf("/f/%d.mp4", i)
+	}
+	body, _ := json.Marshal(map[string][]string{"paths": paths})
+	r, _ = client.Post(apiURL(fmt.Sprintf("/projects/%d/sources/import-batch", proj.ID)),
+		"application/json", strings.NewReader(string(body)))
+	defer r.Body.Close()
+	if r.StatusCode != 400 {
+		t.Fatalf("import-batch >100 paths want 400 got %d", r.StatusCode)
+	}
+}
+
+// TestAddMarkerLimits 验证 addMarkerHandler 参数上限校验 (P2)。
+func TestAddMarkerLimits(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// position_sec 超上限（86400*30 = 2592000 秒 ≈ 30 天）
+	r := post(fmt.Sprintf("/projects/%d/markers", proj.ID), `{"position_sec":9999999,"label":"x","color":"#fff"}`)
+	if r.StatusCode != 400 {
+		t.Fatalf("position_sec over limit want 400 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+
+	// label 过长（>200 字符）
+	longLabel := strings.Repeat("a", 201)
+	r = post(fmt.Sprintf("/projects/%d/markers", proj.ID),
+		fmt.Sprintf(`{"position_sec":1,"label":%q,"color":"#fff"}`, longLabel))
+	if r.StatusCode != 400 {
+		t.Fatalf("label over limit want 400 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+
+	// color 过长（>32 字符）
+	longColor := strings.Repeat("b", 33)
+	r = post(fmt.Sprintf("/projects/%d/markers", proj.ID),
+		fmt.Sprintf(`{"position_sec":1,"label":"x","color":%q}`, longColor))
+	if r.StatusCode != 400 {
+		t.Fatalf("color over limit want 400 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+}
+
+// TestAcceptAISuggestionLogsAction 验证 acceptAISuggestionHandler 记录操作日志 (P2)。
+func TestAcceptAISuggestionLogsAction(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 创建 source + clip + AI suggestion
+	src, _ := st.CreateSource(proj.ID, "/f/1.mp4")
+	st.UpdateSourceMeta(src.ID, store.SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	clip, _ := st.AppendClipWithFPS(proj.ID, src.ID, 0, 300, 30)
+	sid, _ := st.CreateAISuggestion(proj.ID, clip.ID, "suggest_split", 1.0)
+
+	r := post(fmt.Sprintf("/projects/%d/ai-suggestion/%d/accept", proj.ID, sid), `{}`)
+	defer r.Body.Close()
+	if r.StatusCode != 200 {
+		t.Fatalf("accept suggestion want 200 got %d", r.StatusCode)
+	}
+
+	// 验证 user_actions 表记录了 accept_suggestion
+	actions, _ := st.ListActions(proj.ID, 50)
+	found := false
+	for _, a := range actions {
+		if a.ActionType == "accept_suggestion" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("accept_suggestion action not logged in user_actions")
+	}
+}
+
+// TestRejectAISuggestionLogsAction 验证 rejectAISuggestionHandler 记录操作日志 (P2)。
+func TestRejectAISuggestionLogsAction(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	src, _ := st.CreateSource(proj.ID, "/f/1.mp4")
+	st.UpdateSourceMeta(src.ID, store.SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	clip, _ := st.AppendClipWithFPS(proj.ID, src.ID, 0, 300, 30)
+	sid, _ := st.CreateAISuggestion(proj.ID, clip.ID, "suggest_split", 1.0)
+
+	r := post(fmt.Sprintf("/projects/%d/ai-suggestion/%d/reject", proj.ID, sid), `{}`)
+	defer r.Body.Close()
+	if r.StatusCode != 200 {
+		t.Fatalf("reject suggestion want 200 got %d", r.StatusCode)
+	}
+
+	actions, _ := st.ListActions(proj.ID, 50)
+	found := false
+	for _, a := range actions {
+		if a.ActionType == "reject_suggestion" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("reject_suggestion action not logged in user_actions")
 	}
 }

@@ -170,4 +170,23 @@ describe("AISuggestionBubble", () => {
     );
     expect(screen.getByText("AI 思考中…")).toBeTruthy();
   });
+
+  // ---- 切片35 Task 1.2 触摸命中区 ----
+  it("× 关闭按钮触摸命中区 ≥ 44pt（F-01）", () => {
+    render(
+      <AISuggestionBubble
+        suggestion={makeSuggestion({ type: "suggest_split", at_sec: 1.23 })}
+        onAccept={() => {}}
+        onReject={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    const closeBtn = screen.getByRole("button", { name: "关闭" });
+    // jsdom 不布局，检查 style 中的尺寸声明 ≥ 44（minHeight 或 height 或 width 任一）
+    const style = (closeBtn as HTMLElement).style;
+    const h = parseInt(style.minHeight || style.height || "0", 10);
+    const w = parseInt(style.minWidth || style.width || "0", 10);
+    expect(h).toBeGreaterThanOrEqual(44);
+    expect(w).toBeGreaterThanOrEqual(44);
+  });
 });

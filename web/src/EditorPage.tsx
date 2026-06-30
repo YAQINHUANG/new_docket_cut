@@ -9,7 +9,8 @@ import { listSources, listClips, importSource, appendClip, pasteClip,
   listKeyframes, addKeyframe, deleteKeyframe,
   generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems,
   getAISuggestion, acceptAISuggestion, rejectAISuggestion,
-  trimClip, cutClip, pasteClipCrossProject, listProjects } from "./api";
+  trimClip, cutClip, pasteClipCrossProject, listProjects,
+  openProject, closeProject, relinkSource } from "./api";
 import { OfflineBanner } from "./OfflineBanner";
 import { StatusToasts } from "./StatusToasts";
 import { health, getStorage } from "./api";
@@ -46,6 +47,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [lastAction, setLastAction] = useState("");
+  // 错误消息独立通道（红色背景），避免错误消息显示在绿色的 lastAction 提示条上造成语义混淆
+  const [lastError, setLastError] = useState("");
   const [transformVersion, setTransformVersion] = useState(0); // 撤销/重做后递增，强制刷新 transform 同步(issue2)
   const [online, setOnline] = useState(true);
   const [storageLow, setStorageLow] = useState(false);
@@ -134,8 +137,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setClips(await listClips(projectId));
       setMarkers(await listMarkers(projectId));
     } catch (e) {
-      setLastAction("刷新失败: " + (e instanceof Error ? e.message : ""));
-      setTimeout(() => setLastAction(""), 2000);
+      setLastError("刷新失败: " + (e instanceof Error ? e.message : ""));
+      setTimeout(() => setLastError(""), 2000);
     }
   }, [projectId]);
   useEffect(() => { refresh(); }, [projectId]);
@@ -146,6 +149,65 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       if (p.aspect) setAspectState(p.aspect);
     }).catch(() => {});
   }, [projectId]);
+
+  // F-06 会话冲突：mount 时调用 openProject 获取会话锁，409 时显示冲突横幅
+  // unmount 时调用 closeProject 释放会话锁（避免锁泄漏阻止其他会话编辑）
+  const [sessionConflict, setSessionConflict] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    openProject(projectId).then((r) => {
+      if (cancelled) return;
+      if (!r.ok && r.holder) {
+        // 409 冲突：记录 holder（占用会话标识），展示冲突横幅
+        setSessionConflict(r.holder);
+      } else {
+        setSessionConflict(null);
+      }
+    }).catch(() => {
+      // 网络错误等：不阻塞编辑（后端可能未启用会话锁）
+    });
+    return () => {
+      cancelled = true;
+      // 卸载时释放会话锁（fire-and-forget，不阻塞卸载）
+      closeProject(projectId).catch(() => {});
+    };
+  }, [projectId]);
+
+  // F-06 强制占用：用户点击"Force acquire"后调用 openProject(force=true) 强制覆盖他人锁
+  const handleForceAcquire = useCallback(async () => {
+    try {
+      const r = await openProject(projectId, true);
+      if (r.ok) {
+        setSessionConflict(null);
+        setLastAction("已强制占用项目");
+      } else {
+        setLastError("占用失败: " + (r.holder ?? "unknown"));
+      }
+    } catch (e) {
+      setLastError("占用失败: " + (e instanceof Error ? e.message : String(e)));
+    }
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
+  }, [projectId]);
+
+  // F-07 源重链：用户输入新路径后调用 relinkSource API，成功后刷新素材列表
+  const handleRelink = useCallback(async (sourceId: number, newPath: string) => {
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    try {
+      await relinkSource(projectId, sourceId, newPath);
+      setLastAction("已重链源");
+      refresh();
+    } catch (e) {
+      setLastError("重链失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
+    }
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
+  }, [projectId, online, refresh]);
+
+  // SourceBrowser 上传失败等错误回调：走红色 lastError 通道（与绿色 lastAction 成功提示区分）
+  // 包 useCallback 稳定引用，避免破坏 SourceBrowser 的 React.memo（P1 性能修复）
+  const handleSourceBrowserError = useCallback((msg: string) => {
+    setLastError(msg);
+    setTimeout(() => setLastError(""), 2000);
+  }, []);
 
   // Sync transform from currentClip when it changes
   const centerOffsetSec = 195 / pxPerSecond; // 中线相对 scrollSec 的秒偏移
@@ -371,17 +433,17 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   }, [currentGroupId]);
 
   async function handleSplit() {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     const clipIdx = clips.findIndex((c) => c.id === currentClip.id);
-    if (clipIdx < 0) { setLastAction("找不到片段"); setTimeout(() => setLastAction(""), 2000); return; }
+    if (clipIdx < 0) { setLastError("找不到片段"); setTimeout(() => setLastError(""), 2000); return; }
     const offsetSec = centerSec - clipStarts[clipIdx]; // 中线在片段内的偏移(秒)
     // 调速片段时间线时长 = 源时长/speed，故时间线偏移需乘 speed 才能得到源内帧偏移(H1)
     const offsetWithin = Math.round(offsetSec * (currentClip.speed ?? 1) * currentFps);
     const clipLen = currentClip.out_frame - currentClip.in_frame;
     if (offsetWithin <= 0 || offsetWithin >= clipLen) {
-      setLastAction("分割位置无效（中线在片段边界上）");
-      setTimeout(() => setLastAction(""), 2000);
+      setLastError("分割位置无效（中线在片段边界上）");
+      setTimeout(() => setLastError(""), 2000);
       return;
     }
     await flushTransform();
@@ -389,51 +451,79 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       await splitClip(projectId, currentClip.id, offsetWithin);
       setCanUndo(true); setCanRedo(false); setLastAction("分割完成");
     } catch (e) {
-      setLastAction("分割失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
+      setLastError("分割失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
     }
-    setTimeout(() => setLastAction(""), 2000);
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
     refresh();
   }
   async function handleDelete() {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     try {
       await deleteClip(projectId, currentClip.id);
       setCanUndo(true); setCanRedo(false); setLastAction("已删除");
     } catch (e) {
-      setLastAction("删除失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
+      setLastError("删除失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
     }
-    setTimeout(() => setLastAction(""), 2000);
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
     refresh();
   }
   async function handleMerge() {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     await flushTransform();
     try {
       await mergeNext(projectId, currentClip.id);
       setCanUndo(true); setCanRedo(false); setLastAction("合并完成");
     } catch (e) {
-      setLastAction("合并失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
+      setLastError("合并失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
     }
-    setTimeout(() => setLastAction(""), 2000);
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
     refresh();
   }
   async function handleDuplicate() {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     await flushTransform();
     try {
       await duplicateClip(projectId, currentClip.id);
       setCanUndo(true); setCanRedo(false); setLastAction("已复制");
     } catch (e) {
-      setLastAction("复制失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
+      setLastError("复制失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
     }
-    setTimeout(() => setLastAction(""), 2000);
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
+    refresh();
+  }
+  // O-04 拖动排序回调：将 fromClipId 移动到 toIndex 位置
+  // 实现策略：通过循环调用 moveClipDir 逐步移动到目标位置（复用现有 API，不新增后端端点）
+  // toIndex 是目标间隙索引：0=最前，N=最后；fromIdx 是当前片段在 clips 中的索引
+  // 移动方向：toIndex <= fromIdx 时向左移(toIndex-fromIdx 次)；toIndex > fromIdx+1 时向右移(toIndex-fromIdx-1 次)
+  async function handleReorder(fromClipId: number, toIndex: number) {
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    const fromIdx = clips.findIndex((c) => c.id === fromClipId);
+    if (fromIdx < 0) return;
+    // toIndex 是间隙索引：若 toIndex===fromIdx 或 toIndex===fromIdx+1 表示位置不变（Timeline 已过滤，这里二次防御）
+    if (toIndex === fromIdx || toIndex === fromIdx + 1) return;
+    await flushTransform(); // 先保存未提交的变换，避免被结构编辑覆盖
+    try {
+      // 计算需要移动的步数和方向
+      // toIndex <= fromIdx：向左移动 (fromIdx - toIndex) 步
+      // toIndex > fromIdx + 1：向右移动 (toIndex - fromIdx - 1) 步
+      const steps = toIndex <= fromIdx ? (fromIdx - toIndex) : (toIndex - fromIdx - 1);
+      const dir: -1 | 1 = toIndex <= fromIdx ? -1 : 1;
+      // 循环调用 moveClipDir 逐步移动（每步移动 1 位）
+      for (let i = 0; i < steps; i++) {
+        await moveClipDir(projectId, fromClipId, dir);
+      }
+      setCanUndo(true); setCanRedo(false); setLastAction("已重排序");
+    } catch (e) {
+      setLastError("重排序失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
+    }
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
     refresh();
   }
   async function handleMove(dir: -1 | 1) {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     const idx = clips.findIndex((c) => c.id === currentClip.id);
     if (idx < 0) return;
@@ -456,50 +546,50 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         setScrollSec(clampScrollSec(scrollSecForOffset(newClips, sources, currentClip.id, offsetWithinSec, centerOffsetSec)));
       }
     } catch (e) {
-      setLastAction("移动失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
+      setLastError("移动失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
     }
-    setTimeout(() => setLastAction(""), 2000);
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
     refresh();
   }
   async function gNew() {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     await flushTransform();
     try { await newGroup(projectId, currentClip.id); setCanUndo(true); setLastAction("已新建分组"); }
-    catch (e) { setLastAction("新建分组失败: " + (e instanceof Error ? e.message : "")); }
-    setTimeout(() => setLastAction(""), 2000); refresh();
+    catch (e) { setLastError("新建分组失败: " + (e instanceof Error ? e.message : "")); }
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000); refresh();
   }
   async function gJoin() {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip || !activeGroupId) return;
     await flushTransform();
     try { await joinGroup(projectId, currentClip.id, activeGroupId); setCanUndo(true); setLastAction("已加入本组"); }
-    catch (e) { setLastAction("加入失败: " + (e instanceof Error ? e.message : "")); }
-    setTimeout(() => setLastAction(""), 2000); refresh();
+    catch (e) { setLastError("加入失败: " + (e instanceof Error ? e.message : "")); }
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000); refresh();
   }
   async function gLeave() {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     try { await leaveGroup(projectId, currentClip.id); setCanUndo(true); setLastAction("已移出分组"); }
-    catch (e) { setLastAction("移出失败: " + (e instanceof Error ? e.message : "")); }
-    setTimeout(() => setLastAction(""), 2000); refresh();
+    catch (e) { setLastError("移出失败: " + (e instanceof Error ? e.message : "")); }
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000); refresh();
   }
   async function gDelete() {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentGroupId) return;
     try { await deleteGroup(projectId, currentGroupId); setCanUndo(true); setLastAction("已删除整组"); }
-    catch (e) { setLastAction("删除组失败: " + (e instanceof Error ? e.message : "")); }
-    setTimeout(() => setLastAction(""), 2000); refresh();
+    catch (e) { setLastError("删除组失败: " + (e instanceof Error ? e.message : "")); }
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000); refresh();
   }
   async function gDuplicate() {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentGroupId) return;
     try { await duplicateGroup(projectId, currentGroupId); setCanUndo(true); setLastAction("已复制整组"); }
-    catch (e) { setLastAction("复制组失败: " + (e instanceof Error ? e.message : "")); }
-    setTimeout(() => setLastAction(""), 2000); refresh();
+    catch (e) { setLastError("复制组失败: " + (e instanceof Error ? e.message : "")); }
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000); refresh();
   }
   async function gMove(dir: number) {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentGroupId || !currentClip) return;
     // 记录选中片段内的相对偏移(秒)，整组移动后让播放头跟随该片段(issue2)
     const idx = clips.findIndex((c) => c.id === currentClip.id);
@@ -512,18 +602,18 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         setClips(newClips);
         setScrollSec(clampScrollSec(scrollSecForOffset(newClips, sources, currentClip.id, offsetWithinSec, centerOffsetSec)));
       }
-    } catch (e) { setLastAction("移动组失败: " + (e instanceof Error ? e.message : "")); }
-    setTimeout(() => setLastAction(""), 2000); refresh();
+    } catch (e) { setLastError("移动组失败: " + (e instanceof Error ? e.message : "")); }
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000); refresh();
   }
   async function gDissolve() {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentGroupId) return;
     try { await dissolveGroup(projectId, currentGroupId); setLastAction("已解散分组"); setActiveGroupId(0); }
-    catch (e) { setLastAction("解散失败: " + (e instanceof Error ? e.message : "")); }
-    setTimeout(() => setLastAction(""), 2000); refresh();
+    catch (e) { setLastError("解散失败: " + (e instanceof Error ? e.message : "")); }
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000); refresh();
   }
   async function handleUndo() {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     try {
       const res = await undo(projectId);
       setCanUndo(res?.can_undo ?? false);
@@ -536,7 +626,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     refresh();
   }
   async function handleRedo() {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     try {
       const res = await redo(projectId);
       setCanUndo(res?.can_undo ?? true);
@@ -551,7 +641,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
 
   // ---- 调速持久化 ----
   const handleSpeedChange = useCallback(async (newSpeed: number) => {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     const clipId = currentClip.id;
     const oldSpeed = currentClip.speed ?? 1; // 记录旧值用于失败回滚 (H2)
@@ -566,14 +656,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       // 回滚 speed state 和 clips (H2)
       setSpeedState(oldSpeed);
       setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, speed: oldSpeed } : c));
-      setLastAction("调速失败");
-      setTimeout(() => setLastAction(""), 2000);
+      setLastError("调速失败");
+      setTimeout(() => setLastError(""), 2000);
     }
   }, [online, currentClip, projectId]);
 
   // ---- 音量控制（防抖 500ms 持久化）----
   const handleVolumeChange = useCallback((newVolume: number) => {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     const clipId = currentClip.id;
     // 记录旧值用于失败回滚 (H3)
@@ -596,15 +686,15 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         setVolumeState(oldVolume);
         setMutedState(oldMuted);
         setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, volume: oldVolume, muted: oldMuted } : c));
-        setLastAction("音量保存失败");
-        setTimeout(() => setLastAction(""), 2000);
+        setLastError("音量保存失败");
+        setTimeout(() => setLastError(""), 2000);
       }
     }, 500);
   }, [online, currentClip, projectId]);
 
   // ---- 静音切换（立即持久化，清除待处理音量防抖）----
   const handleMuteToggle = useCallback(async () => {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     const clipId = currentClip.id;
     const newMuted = !muted;
@@ -622,14 +712,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch (e) {
       setMutedState(!newMuted); // 回滚按钮状态
       setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, muted: !newMuted } : c)); // 回滚 clips
-      setLastAction("静音切换失败: " + (e instanceof Error ? e.message : ""));
-      setTimeout(() => setLastAction(""), 2000);
+      setLastError("静音切换失败: " + (e instanceof Error ? e.message : ""));
+      setTimeout(() => setLastError(""), 2000);
     }
   }, [online, currentClip, projectId, muted, volume]);
 
   // ---- 调色控制（防抖 500ms 持久化）(L-02) ----
   const handleColorChange = useCallback((field: string, value: number) => {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     const clipId = currentClip.id;
     // 记录旧值用于失败回滚 (H3)
@@ -658,15 +748,15 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         // 回滚 color state 和 clips (H3)
         setColorState(oldColor);
         setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, [field]: oldVal } : c));
-        setLastAction("调色保存失败");
-        setTimeout(() => setLastAction(""), 2000);
+        setLastError("调色保存失败");
+        setTimeout(() => setLastError(""), 2000);
       }
     }, 500);
   }, [online, currentClip, projectId]);
 
   // ---- 淡入淡出控制（防抖 500ms 持久化）(L-10) ----
   const handleFadeChange = useCallback((field: "fade_in_sec" | "fade_out_sec", value: number) => {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     const clipId = currentClip.id;
     // 记录旧值用于失败回滚 (H3)
@@ -696,15 +786,15 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         if (field === "fade_in_sec") setFadeInSec(oldVal);
         else setFadeOutSec(oldVal);
         setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, [field]: oldVal } : c));
-        setLastAction("淡入淡出保存失败");
-        setTimeout(() => setLastAction(""), 2000);
+        setLastError("淡入淡出保存失败");
+        setTimeout(() => setLastError(""), 2000);
       }
     }, 500);
   }, [online, currentClip, projectId]);
 
   // ---- 冻结帧：在当前帧处插入冻结帧片段(P1 第三批) ----
   const handleFreeze = useCallback(async () => {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     const clipId = currentClip.id;
     await flushTransform(); // 先保存未提交的变换，避免被结构编辑覆盖
@@ -713,15 +803,15 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       if (res?.clips) setClips(res.clips);
       setCanUndo(true); setCanRedo(false); setLastAction("已冻结帧");
     } catch (e) {
-      setLastAction("冻结帧失败: " + (e instanceof Error ? e.message : ""));
+      setLastError("冻结帧失败: " + (e instanceof Error ? e.message : ""));
     }
-    setTimeout(() => setLastAction(""), 2000);
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
     refresh();
   }, [online, currentClip, projectId, currentSrcFrame, flushTransform, refresh]);
 
   // ---- 反向播放切换(P1 第三批) ----
   const handleReverseToggle = useCallback(async () => {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     const clipId = currentClip.id;
     const newReverse = !reverse;
@@ -737,40 +827,60 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch (e) {
       setReverseState(!newReverse); // 回滚按钮状态
       setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, reverse: !newReverse } : c)); // 回滚 clips
-      setLastAction("反向切换失败: " + (e instanceof Error ? e.message : ""));
+      setLastError("反向切换失败: " + (e instanceof Error ? e.message : ""));
     }
-    setTimeout(() => setLastAction(""), 2000);
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
   }, [online, currentClip, projectId, reverse, flushTransform]);
+
+  // ---- 替换素材(O-23 上下文工具条复用) ----
+  const handleReplace = useCallback(async () => {
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!currentClip) return;
+    const readySources = sources.filter((s) => s.status === "ready" && s.id !== currentClip.source_id);
+    if (readySources.length === 0) {
+      setLastError("没有可替换的素材");
+      setTimeout(() => setLastError(""), 2000);
+      return;
+    }
+    try {
+      await replaceSource(projectId, currentClip.id, readySources[0].id);
+      setLastAction("素材已替换");
+      refresh();
+    } catch {
+      setLastError("替换素材失败");
+    }
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
+  }, [online, currentClip, sources, projectId, refresh]);
 
   // ---- 添加标记点(P1 第三批) ----
   const handleAddMarker = useCallback(async (sec: number) => {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     try {
       await addMarker(projectId, sec, "", "#ff9500");
       setMarkers(await listMarkers(projectId));
       setLastAction("已添加标记");
     } catch (e) {
-      setLastAction("添加标记失败: " + (e instanceof Error ? e.message : ""));
+      setLastError("添加标记失败: " + (e instanceof Error ? e.message : ""));
     }
-    setTimeout(() => setLastAction(""), 2000);
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
   }, [online, projectId]);
 
   // ---- 删除标记点(P1 第三批) ----
   const handleDeleteMarker = useCallback(async (id: number) => {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     try {
       await deleteMarker(projectId, id);
       setMarkers((prev) => prev.filter((m) => m.id !== id));
       setLastAction("已删除标记");
     } catch (e) {
-      setLastAction("删除标记失败: " + (e instanceof Error ? e.message : ""));
+      setLastError("删除标记失败: " + (e instanceof Error ? e.message : ""));
     }
-    setTimeout(() => setLastAction(""), 2000);
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
   }, [online, projectId]);
 
   // ---- 添加关键帧：在当前播放时间(片段内)为指定属性添加关键帧 ----
   const handleAddKeyframe = useCallback(async (property: string) => {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     const clipId = currentClip.id; // 捕获开始时的 clipId，防止 await 期间切换片段
     const reqId = ++kfReqId.current; // 复用加载 effect 的 kfReqId 序号防竞态(H5)
@@ -790,14 +900,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       // 防竞态：await 期间若已切换到其他片段(reqId 不匹配)，丢弃旧片段的关键帧结果(H5)
       if (reqId === kfReqId.current) setKeyframes(kfs);
     } catch {
-      setLastAction("添加关键帧失败");
-      setTimeout(() => setLastAction(""), 2000);
+      setLastError("添加关键帧失败");
+      setTimeout(() => setLastError(""), 2000);
     }
   }, [online, currentClip, projectId, centerSec, currentClipStartSec, transform, color]);
 
   // ---- 删除关键帧 ----
   const handleDeleteKeyframe = useCallback(async (kid: number) => {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     const clipId = currentClip.id; // 捕获开始时的 clipId，防止 await 期间切换片段
     const reqId = ++kfReqId.current; // 复用加载 effect 的 kfReqId 序号防竞态(H5)
@@ -807,15 +917,15 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       // 防竞态：await 期间若已切换到其他片段(reqId 不匹配)，丢弃旧片段的关键帧结果(H5)
       if (reqId === kfReqId.current) setKeyframes(kfs);
     } catch {
-      setLastAction("删除关键帧失败");
-      setTimeout(() => setLastAction(""), 2000);
+      setLastError("删除关键帧失败");
+      setTimeout(() => setLastError(""), 2000);
     }
   }, [online, currentClip, projectId]);
 
   // ---- AI 计划：生成 / 应用 / 拒绝 (L-06) ----
   // 生成：调用后端 AI 服务，将返回的 plan_json 解析为 planItems 在时间线覆盖层展示
   const handleGenerateAIPlan = useCallback(async () => {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     setGeneratingPlan(true);
     try {
@@ -824,16 +934,16 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setPlanItems(parsePlanItems(plan.plan_json));
       setLastAction("AI 计划已生成");
     } catch {
-      setLastAction("AI 服务暂不可用，可重试");
+      setLastError("AI 服务暂不可用，可重试");
     } finally {
       setGeneratingPlan(false);
     }
-    setTimeout(() => setLastAction(""), 2000);
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
   }, [online, currentClip, projectId]);
 
   // 应用：把最新计划提交给后端执行(实际编辑动作)，后端可能因冲突跳过部分条目
   const handleApplyAIPlanItem = useCallback(async (_index: number) => {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     const latestPlan = aiPlans[0];
     if (!latestPlan) return;
     setApplyingPlan(true);
@@ -849,16 +959,16 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setCanUndo(true); setCanRedo(false);
       await refresh();
     } catch {
-      setLastAction("应用失败");
+      setLastError("应用失败");
     } finally {
       setApplyingPlan(false);
     }
-    setTimeout(() => setLastAction(""), 2000);
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
   }, [online, aiPlans, projectId]);
 
   // 拒绝：丢弃当前计划，通知后端标记为 rejected
   const handleRejectAIPlanItem = useCallback(async (_index: number) => {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     const latestPlan = aiPlans[0];
     if (!latestPlan) return;
     setApplyingPlan(true);
@@ -868,11 +978,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setPlanItems([]);
       setLastAction("AI 计划已拒绝");
     } catch {
-      setLastAction("操作失败");
+      setLastError("操作失败");
     } finally {
       setApplyingPlan(false);
     }
-    setTimeout(() => setLastAction(""), 2000);
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
   }, [online, aiPlans, projectId]);
 
   // ---- AI 学习剪辑策略建议 (L-05) ----
@@ -897,8 +1007,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       .catch(() => {
         if (aiMountedRef.current && reqId === aiReqId.current) {
           setAISuggestion(null);
-          setLastAction("AI 建议暂不可用"); // 加载失败提示，M1
-          setTimeout(() => setLastAction(""), 2000);
+          setLastError("AI 建议暂不可用"); // 加载失败提示，M1
+          setTimeout(() => setLastError(""), 2000);
         }
       })
       .finally(() => {
@@ -944,8 +1054,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         setTimeout(() => setLastAction(""), 2000);
       }
     } catch (e) {
-      setLastAction("应用建议失败");
-      setTimeout(() => setLastAction(""), 2000);
+      setLastError("应用建议失败");
+      setTimeout(() => setLastError(""), 2000);
       // 编辑失败，suggestion 保持 pending 供重试
     } finally {
       if (aiMountedRef.current) setSuggestionLoading(false);
@@ -1003,30 +1113,31 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     setPxPerSecond(px);
   }, []);
   const handleSourceBrowserImport = useCallback(async (paths: string[]) => {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     for (const p of paths) {
       await importSource(projectId, p);
     }
     refresh();
   }, [online, projectId, refresh]);
-  const handleSourceLibraryAdd = useCallback(async (sourceId: number) => {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+  const handleSourceLibraryAdd = useCallback(async (sourceId: number, mode: "insert" | "append") => {
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     try {
-      if (currentClip) {
-        // 加到当前选中片段后面；out_frame=0 让后端按源全时长统一计算，避免前端硬编码 fps 偏差(bug5)
+      if (mode === "insert" && currentClip) {
+        // 插入到当前选中片段后面；out_frame=0 让后端按源全时长统一计算，避免前端硬编码 fps 偏差(bug5)
         await pasteClip(projectId, { source_id: sourceId, in_frame: 0, out_frame: 0, after_clip_id: currentClip.id });
       } else {
+        // 追加到末尾
         await appendClip(projectId, sourceId);
       }
     } catch (e) {
-      setLastAction("添加片段失败: " + (e instanceof Error ? e.message : ""));
-      setTimeout(() => setLastAction(""), 2000);
+      setLastError("添加片段失败: " + (e instanceof Error ? e.message : ""));
+      setTimeout(() => setLastError(""), 2000);
     }
     refresh();
   }, [online, currentClip, projectId, refresh]);
 
   async function handleBatchDelete() {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (selectedClipIds.size === 0) return;
     try {
       const res = await batchDeleteClips(projectId, [...selectedClipIds]);
@@ -1034,30 +1145,30 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setCanUndo(true); setCanRedo(false);
       setLastAction(`已删除 ${res?.deleted ?? selectedClipIds.size} 个片段`);
     } catch (e) {
-      setLastAction("批量删除失败: " + (e instanceof Error ? e.message : ""));
+      setLastError("批量删除失败: " + (e instanceof Error ? e.message : ""));
     }
     setSelectedClipIds(new Set());
     setMultiSelectMode(false);
-    setTimeout(() => setLastAction(""), 2000);
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
     refresh();
   }
 
   // ---- O-05 修剪片段入/出点：调用 trimClip API 并更新 clips ----
   const handleTrim = useCallback(async (cid: number, params: { in_frame?: number; out_frame?: number }) => {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     try {
       const res = await trimClip(projectId, cid, params);
       if (res?.clips) setClips(res.clips);
       setCanUndo(true); setCanRedo(false);
     } catch (e) {
-      setLastAction("修剪失败: " + (e instanceof Error ? e.message : ""));
-      setTimeout(() => setLastAction(""), 2000);
+      setLastError("修剪失败: " + (e instanceof Error ? e.message : ""));
+      setTimeout(() => setLastError(""), 2000);
     }
   }, [online, projectId]);
 
   // ---- O-08 剪切：成功后写入剪贴板，失败时清空避免污染(issue9) ----
   const handleCut = useCallback(async () => {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     const src = sources.find((s) => s.id === currentClip.source_id);
     try {
@@ -1074,15 +1185,15 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch (e) {
       // 失败时清空剪贴板，避免跨项目粘贴使用过期数据(issue9)
       setCutClipboard(null);
-      setLastAction("剪切失败: " + (e instanceof Error ? e.message : ""));
+      setLastError("剪切失败: " + (e instanceof Error ? e.message : ""));
     }
-    setTimeout(() => setLastAction(""), 2000);
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
     refresh();
   }, [online, currentClip, sources, projectId]);
 
   // ---- O-08 跨项目粘贴：从其他项目通过 quick_hash 匹配源后插入到当前项目 ----
   const handlePasteCrossProject = useCallback(async () => {
-    if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     // 剪贴板数据优先，否则用当前片段作为复制源
     const cb = cutClipboard ?? {
@@ -1095,8 +1206,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       const projects = await listProjects();
       const target = projects.find((p) => p.id !== projectId);
       if (!target) {
-        setLastAction("没有其他项目可粘贴");
-        setTimeout(() => setLastAction(""), 2000);
+        setLastError("没有其他项目可粘贴");
+        setTimeout(() => setLastError(""), 2000);
         return;
       }
       const res = await pasteClipCrossProject(projectId, {
@@ -1109,9 +1220,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       if (res?.clips) setClips(res.clips);
       setCanUndo(true); setCanRedo(false); setLastAction("已跨项目粘贴");
     } catch (e) {
-      setLastAction("跨项目粘贴失败: " + (e instanceof Error ? e.message : ""));
+      setLastError("跨项目粘贴失败: " + (e instanceof Error ? e.message : ""));
     }
-    setTimeout(() => setLastAction(""), 2000);
+    setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
     refresh();
   }, [online, currentClip, sources, cutClipboard, projectId]);
 
@@ -1152,7 +1263,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     <div className="phone">
       <div className="row"><button onClick={onBack}>{"←"} 项目</button><h3>编辑器</h3></div>
       <OfflineBanner online={online} />
-      <StatusToasts sources={sources} storageLow={storageLow} onRetry={handleStatusRetry} />
+      {/* F-06 会话冲突横幅：409 时显示占用者标识 + 强制占用按钮 */}
+      {sessionConflict && (
+        <div style={{ background: "#ff3b30", color: "#fff", padding: "8px 12px", fontSize: 12, display: "flex", alignItems: "center", gap: 8 }}>
+          <span>Session conflict: held by {sessionConflict}</span>
+          <button onClick={handleForceAcquire} style={{ background: "#fff", color: "#ff3b30", border: "none", padding: "10px 12px", borderRadius: 4, fontWeight: "bold", minHeight: 44 }}>Force acquire</button>
+        </div>
+      )}
+      <StatusToasts sources={sources} storageLow={storageLow} onRetry={handleStatusRetry} onRelink={handleRelink} />
 
       {/* PreviewPlayer with transform */}
       <div style={{ position: "relative" }}>
@@ -1190,6 +1308,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       {/* 时间线紧跟预览区，方便边看边操作 */}
       <h4>时间线</h4>
       {lastAction && <div style={{ background: "#2e7d32", color: "#fff", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastAction}</div>}
+      {lastError && <div role="status" aria-live="polite" style={{ background: "#c4452b", color: "#fff", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastError}</div>}
       <ClipToolbar
         hasClip={!!currentClip && currentGroupId === 0}
         onSplit={handleSplit}
@@ -1201,6 +1320,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         canUndo={canUndo}
         canRedo={canRedo}
         onFreeze={handleFreeze}
+        onReplace={handleReplace}
       />
       <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
         <button disabled={!currentClip || currentGroupId !== 0} onClick={() => handleMove(-1)}>◀ 左移片段</button>
@@ -1217,7 +1337,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         <button disabled={!currentClip} onClick={handlePasteCrossProject} style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>跨项目粘贴</button>
       </div>
       <button disabled={!currentClip || !clipboardAttrs} onClick={async () => {
-        if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+        if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
         if (!currentClip || !clipboardAttrs) return;
         const t = { tx: clipboardAttrs.tx, ty: clipboardAttrs.ty, scale: clipboardAttrs.scale, rotation: clipboardAttrs.rotation, flip_h: clipboardAttrs.flip_h, flip_v: clipboardAttrs.flip_v };
         // 粘贴属性时已立即保存，设置标志跳过随后由 setTransformState 触发的防抖保存，避免双重历史
@@ -1231,9 +1351,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           setCanUndo(true);
           setLastAction("属性已粘贴");
         } catch {
-          setLastAction("粘贴失败");
+          setLastError("粘贴失败");
         }
-        setTimeout(() => setLastAction(""), 2000);
+        setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
       }} style={{ fontSize: 12, padding: "4px 6px" }}>粘贴属性</button>
       <GroupToolbar
         grouped={currentGroupId !== 0}
@@ -1297,6 +1417,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         applyingPlan={applyingPlan}
         onTrim={handleTrim}
         snapEnabled={snapEnabled}
+        onReorder={handleReorder}
       />
       <div style={{ fontSize: 11, color: "#888", marginTop: 4 }}>
         播放头: {rulerLabelSec(centerSec)}
@@ -1333,24 +1454,24 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
             setCanUndo(true);
             setLastAction("变换已保存");
           } catch {
-            setLastAction("保存变换失败");
+            setLastError("保存变换失败");
           }
-          setTimeout(() => setLastAction(""), 2000);
+          setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
         }}
         aspect={aspect}
         onAspectChange={async (ratio) => {
-          if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+          if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
           setAspectState(ratio);
           try {
             await apiSetAspect(projectId, ratio);
             setLastAction("比例已更新");
           } catch {
-            setLastAction("更新比例失败");
+            setLastError("更新比例失败");
           }
-          setTimeout(() => setLastAction(""), 2000);
+          setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
         }}
         onCopyAttrs={async () => {
-          if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+          if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
           if (!currentClip) return;
           setClipboardAttrs({ tx: transform.tx, ty: transform.ty, scale: transform.scale, rotation: transform.rotation, fit_mode: fitMode, flip_h: transform.flip_h, flip_v: transform.flip_v });
           try {
@@ -1361,31 +1482,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
               await copyAttrs(projectId, currentClip.id, targetIds);
               setLastAction("属性已复制到其他片段");
             } else {
-              setLastAction("没有其他片段可复制");
+              setLastError("没有其他片段可复制");
             }
           } catch {
-            setLastAction("复制属性失败");
+            setLastError("复制属性失败");
           }
-          setTimeout(() => setLastAction(""), 2000);
+          setTimeout(() => { setLastAction(""); setLastError(""); }, 2000);
         }}
-        onReplaceSource={async () => {
-          if (!online) { setLastAction("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
-          if (!currentClip) return;
-          const readySources = sources.filter((s) => s.status === "ready" && s.id !== currentClip.source_id);
-          if (readySources.length === 0) {
-            setLastAction("没有可替换的素材");
-            setTimeout(() => setLastAction(""), 2000);
-            return;
-          }
-          try {
-            await replaceSource(projectId, currentClip.id, readySources[0].id);
-            setLastAction("素材已替换");
-            refresh();
-          } catch {
-            setLastAction("替换素材失败");
-          }
-          setTimeout(() => setLastAction(""), 2000);
-        }}
+        onReplaceSource={handleReplace}
         hasClip={!!currentClip}
         volume={volume}
         muted={muted}
@@ -1415,18 +1519,18 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
 
       <div style={{ height: 12 }} />
       <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载导出面板...</div>}>
-        <ExportPage projectId={projectId} canExport={clips.length > 0} aspect={aspect} sourceFps={currentFps} durationSec={totalSec(clips, sources)} />
+        <ExportPage projectId={projectId} canExport={clips.length > 0} aspect={aspect} sourceFps={currentFps} durationSec={totalSec(clips, sources)} onBackToEdit={() => window.scrollTo({ top: 0, behavior: "smooth" })} />
       </Suspense>
 
       {/* 导入素材 / 素材库下移到底部（不常用） */}
       <details open>
         <summary>导入素材</summary>
         <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载素材浏览...</div>}>
-          <SourceBrowser basePath="/app/media" projectId={projectId} onUploadComplete={refresh} onImport={handleSourceBrowserImport} />
+          <SourceBrowser basePath="/app/media" projectId={projectId} onUploadComplete={refresh} onImport={handleSourceBrowserImport} online={online} onError={handleSourceBrowserError} />
         </Suspense>
       </details>
       <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载素材库...</div>}>
-        <SourceLibrary projectId={projectId} onAdd={handleSourceLibraryAdd} />
+        <SourceLibrary projectId={projectId} onAdd={handleSourceLibraryAdd} currentClipId={currentClip?.id} online={online} />
       </Suspense>
     </div>
   );

@@ -126,3 +126,38 @@ describe("SourceBrowser browse race M-2", () => {
     expect(screen.queryByText("fileB")).toBeNull();
   });
 });
+
+// ---- 切片35 Task 1.2 离线感知 + onError 回调 ----
+describe("SourceBrowser UX 打磨", () => {
+  beforeEach(() => {
+    mockBrowse.mockReset();
+    mockProbeFile.mockReset();
+    mockProbeFile.mockResolvedValue(null);
+    mockUploadSource.mockReset();
+    mockUploadSource.mockResolvedValue(undefined);
+  });
+
+  it("online=false 时上传按钮 disabled 且 title 提示离线", async () => {
+    mockBrowse.mockResolvedValue([]);
+    render(<SourceBrowser basePath="/A" onImport={() => {}} projectId={1} online={false} />);
+    const uploadBtn = await screen.findByRole("button", { name: /upload|上传/i });
+    expect(uploadBtn).toBeDisabled();
+    expect(uploadBtn.getAttribute("title")).toMatch(/离线/);
+  });
+
+  it("上传失败调用 onError 回调而非 alert", async () => {
+    mockBrowse.mockResolvedValue([]);
+    // 模拟上传失败（用 Once 版本避免影响后续测试）
+    mockUploadSource.mockRejectedValueOnce(new Error("网络错误"));
+    const onError = vi.fn();
+    render(<SourceBrowser basePath="/A" onImport={() => {}} projectId={1} onError={onError} />);
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(fileInput).toBeTruthy();
+    // 模拟用户选择文件
+    const file = new File(["test"], "video.mp4", { type: "video/mp4" });
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [file] } });
+    });
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining("上传失败")));
+  });
+});

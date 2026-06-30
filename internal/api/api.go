@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,7 @@ import (
 	"videoeditor/internal/jobs"
 	"videoeditor/internal/llm"
 	"videoeditor/internal/media"
+	"videoeditor/internal/relink"
 	"videoeditor/internal/store"
 	"videoeditor/internal/timeline"
 	"videoeditor/internal/wshub"
@@ -54,6 +56,7 @@ type SessionLocker interface {
 	Acquire(projectID int64, token string) (bool, string)
 	Release(projectID int64, token string)
 	Refresh(projectID int64, token string)
+	ForceAcquire(projectID int64, token string)
 }
 
 type expState struct {
@@ -157,6 +160,8 @@ func New(d Deps) http.Handler {
 	authed.GET("/projects/:id/sources/:sid/frame", s.frameHandler)
 	authed.GET("/projects/:id/sources/:sid/strip/*n", s.stripHandler)
 	authed.GET("/projects/:id/sources/:sid/waveform", s.waveformHandler)
+	// F-07 源重链：检测新路径与原源规格匹配后更新源路径
+	authed.POST("/projects/:id/sources/:sid/relink", s.relinkHandler)
 	authed.GET("/files/*path", s.serveFile)
 	r.GET("/health", s.healthHandler)
 	r.GET("/ws/progress", s.wsProgressHandler)
@@ -345,7 +350,13 @@ func (s *server) listProjects(c *gin.Context) {
 }
 
 func (s *server) getProjectHandler(c *gin.Context) {
-	p, err := s.d.Store.GetProject(pathID(c))
+	pid := pathID(c)
+	// 校验项目归属当前用户 (P1-5)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	p, err := s.d.Store.GetProject(pid)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
@@ -400,6 +411,11 @@ func (s *server) importBatchHandler(c *gin.Context) {
 	}
 	if err := c.BindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
+	// 路径数量上限，防止单次请求提交过多路径导致长时间阻塞 (P2)
+	if len(body.Paths) > 100 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "too many paths (max 100)"})
 		return
 	}
 	var results []map[string]any
@@ -548,7 +564,13 @@ func (s *server) pubProgress(pid, sid int64, phase, status string) {
 }
 
 func (s *server) listSources(c *gin.Context) {
-	list, err := s.d.Store.ListSources(pathID(c))
+	pid := pathID(c)
+	// 校验项目归属当前用户 (P1-5)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	list, err := s.d.Store.ListSources(pid)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -590,7 +612,13 @@ func (s *server) appendClip(c *gin.Context) {
 }
 
 func (s *server) listClips(c *gin.Context) {
-	list, err := s.d.Store.ListClips(pathID(c))
+	pid := pathID(c)
+	// 校验项目归属当前用户 (P1-5)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	list, err := s.d.Store.ListClips(pid)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -602,6 +630,7 @@ func (s *server) listClips(c *gin.Context) {
 // 失败自动重试 3 次（指数退避）。导出记录持久化到 exports 表。
 func (s *server) export(c *gin.Context) {
 	pid := pathID(c)
+	s.refreshSessionLock(c, pid) // (P1-2) 续期会话锁，避免长导出期间 TTL 过期被抢占
 	var body struct {
 		Resolution string `json:"resolution"` // 720p|1080p|4k
 		Fps        int    `json:"fps"`
@@ -872,7 +901,13 @@ func clipEffectiveFPS(cl store.Clip, srcFps float64, fallback int) int {
 }
 
 func (s *server) listExportsHandler(c *gin.Context) {
-	list, err := s.d.Store.ListExports(pathID(c))
+	pid := pathID(c)
+	// 校验项目归属当前用户 (P1-3)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	list, err := s.d.Store.ListExports(pid)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -930,6 +965,11 @@ func (s *server) deleteExportHandler(c *gin.Context) {
 
 func (s *server) deleteAllExportsHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户 (P1-3)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	list, err := s.d.Store.ListExports(pid)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "list exports: " + err.Error()})
@@ -968,6 +1008,42 @@ func (s *server) serveFile(c *gin.Context) {
 	if strings.HasPrefix(rel, "..") || strings.Contains(rel, string(filepath.Separator)+"..") {
 		c.JSON(http.StatusForbidden, gin.H{"error": "path not allowed"})
 		return
+	}
+	// 按路径前缀分发归属校验 (P1-1)：
+	// 使用原始 path 参数（路由通配符总是 / 分隔），不受 OS 路径分隔符影响。
+	// export/<id>.mp4 → exportBelongsToUser；proxy/strip/frames/waveform/<sid>... → source 所属项目校验；
+	// upload/... 保持现状（临时上传目录无归属概念）。
+	relSlash := strings.TrimPrefix(c.Param("path"), "/")
+	segs := strings.SplitN(relSlash, "/", 3)
+	if len(segs) >= 2 {
+		switch segs[0] {
+		case "export":
+			fname := strings.TrimSuffix(segs[1], ".mp4")
+			if eid, err := strconv.ParseInt(fname, 10, 64); err == nil {
+				if _, ok := s.exportBelongsToUser(eid); !ok {
+					c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+					return
+				}
+			}
+		case "proxy", "strip", "frames", "waveform":
+			// segs[1] 可能是 "<sid>.mp4" / "<sid>.json" / "<sid>_480.mp4"（480p 代理）/ "<sid>"（目录），
+			// 取第一个 '.' 或 '_' 前的部分作为 sid 解析（_480 后缀需剥离，否则 ParseInt 失败导致归属校验被静默绕过）。
+			sidStr := segs[1]
+			if dot := strings.IndexAny(sidStr, "._"); dot >= 0 {
+				sidStr = sidStr[:dot]
+			}
+			if sid, err := strconv.ParseInt(sidStr, 10, 64); err == nil {
+				src, err := s.d.Store.GetSource(sid)
+				if err != nil || src == nil {
+					c.JSON(http.StatusNotFound, gin.H{"error": "source not found"})
+					return
+				}
+				if _, ok := s.projectBelongsToUser(src.ProjectID); !ok {
+					c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+					return
+				}
+			}
+		}
 	}
 	abs := filepath.Join(s.d.DataDir, rel)
 	// 二次校验：解析后的绝对路径必须在 DataDir 下
@@ -1050,6 +1126,11 @@ func (s *server) frameHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid sec param"})
 		return
 	}
+	// 拒绝负数 sec，防止抽取到不存在的时间点 (P2)
+	if sec < 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "sec must be >= 0"})
+		return
+	}
 	src, err := s.d.Store.GetSource(sid)
 	// 校验 source 存在且属于当前项目，防止跨项目越权访问 (B18)
 	if err != nil || src == nil || src.ProjectID != pid {
@@ -1105,6 +1186,110 @@ func (s *server) waveformHandler(c *gin.Context) {
 		return
 	}
 	c.Data(200, "application/json", data)
+}
+
+// relinkHandler 将源指向新路径，校验新文件规格与原源匹配后更新 (F-07)。
+// 匹配规则：hash 相同直接通过；否则要求分辨率严格相等、帧率/时长在 5% 容差内。
+// 匹配失败返回 409；跨项目访问返回 404；新路径不在 MediaRoots 下返回 400。
+func (s *server) relinkHandler(c *gin.Context) {
+	pid := pathID(c)
+	sid := pathIDFromParam(c, "sid")
+	// 校验项目归属当前用户
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	src, err := s.d.Store.GetSource(sid)
+	if err != nil || src == nil || src.ProjectID != pid {
+		c.JSON(http.StatusNotFound, gin.H{"error": "source not found"})
+		return
+	}
+	var body struct {
+		NewPath string `json:"new_path"`
+	}
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
+	if body.NewPath == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "new_path required"})
+		return
+	}
+	if !s.pathAllowed(body.NewPath) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "path not under media_roots"})
+		return
+	}
+	// 探测新文件元数据
+	probeFn := s.d.ProbeFn
+	if probeFn == nil {
+		probeFn = media.Probe
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+	defer cancel()
+	meta, err := probeFn(ctx, s.d.FFprobe, body.NewPath)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "probe failed: " + err.Error()})
+		return
+	}
+	// 构建规格并匹配判定
+	oldSpec := relink.Spec{
+		Hash:        src.QuickHash,
+		Width:       src.Width,
+		Height:      src.Height,
+		Fps:         src.Fps,
+		DurationSec: src.DurationSec,
+	}
+	newSpec := relink.Spec{
+		Width:       meta.Width,
+		Height:      meta.Height,
+		Fps:         meta.Fps,
+		DurationSec: meta.DurationSec,
+	}
+	if !relink.Match(oldSpec, newSpec, 0.05) {
+		c.JSON(http.StatusConflict, gin.H{"error": "new file does not match source spec"})
+		return
+	}
+	// 匹配通过：更新源路径+元数据，状态置 ready
+	hash, _ := media.QuickHash(body.NewPath)
+	sm := store.SourceMeta{
+		QuickHash:    hash,
+		Codec:        meta.Codec,
+		Width:        meta.Width,
+		Height:       meta.Height,
+		Fps:          meta.Fps,
+		Rotation:     meta.Rotation,
+		IsHDR:        meta.IsHDR,
+		DurationSec:  meta.DurationSec,
+		Bitrate:      meta.Bitrate,
+		Proxy720:     src.ProxyPath,
+		Proxy480:     src.Proxy480,
+		StripDir:     src.StripDir,
+		Status:       "ready",
+		WaveformPath: src.WaveformPath,
+	}
+	if err := s.d.Store.RelinkSource(sid, body.NewPath, sm); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	// 代理文件缺失时异步重新生成（不阻塞响应）
+	proxyMissing := src.ProxyPath == ""
+	if !proxyMissing {
+		if _, err := os.Stat(src.ProxyPath); err != nil {
+			proxyMissing = true
+		}
+	}
+	if proxyMissing {
+		st, _ := s.d.Store.GetSource(sid)
+		if st != nil {
+			if s.d.Jobs != nil {
+				s.d.Jobs.Submit(jobs.Job{ID: sid, Kind: "import"}, func() { s.processImport(st, body.NewPath, hash, pid) })
+			} else {
+				go s.processImport(st, body.NewPath, hash, pid)
+			}
+		}
+	}
+	s.logAction(c, pid, "relink", sid, mustJSON(map[string]any{"new_path": body.NewPath}))
+	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 // uploadSourceHandler 接收手机端上传的视频文件，保存后走完整导入流水线 (L-19)。
@@ -1167,6 +1352,11 @@ func (s *server) wsProgressHandler(c *gin.Context) {
 	tok, err := c.Cookie(cookieName)
 	if err != nil || !s.d.Auth.ValidSession(tok) {
 		c.String(http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	// 校验项目归属当前用户 (P1-4)，防越权订阅他人项目进度
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.String(http.StatusNotFound, "project not found")
 		return
 	}
 	// 移除 InsecureSkipVerify，改用 OriginPatterns 进行来源校验 (B8)。
@@ -1605,15 +1795,20 @@ func (s *server) storageHandler(c *gin.Context) {
 	c.JSON(200, resp)
 }
 
-// openHandler 检测项目是否被其他会话打开。
+// openHandler 检测项目是否被其他会话打开。force=true 时强制占用（覆盖他人锁）。
 func (s *server) openHandler(c *gin.Context) {
 	pid := pathID(c)
 	tok, _ := c.Cookie(cookieName)
+	force := c.Query("force") == "true"
 	if s.d.SessionLocker != nil {
-		ok, holder := s.d.SessionLocker.Acquire(pid, tok)
-		if !ok {
-			c.JSON(409, gin.H{"error": "project is already being edited by another session", "holder": holder})
-			return
+		if force {
+			s.d.SessionLocker.ForceAcquire(pid, tok)
+		} else {
+			ok, holder := s.d.SessionLocker.Acquire(pid, tok)
+			if !ok {
+				c.JSON(409, gin.H{"error": "project is already being edited by another session", "holder": holder})
+				return
+			}
 		}
 	}
 	c.JSON(200, gin.H{"ok": true})
@@ -2888,6 +3083,8 @@ func (s *server) acceptAISuggestionHandler(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	// 记录操作日志 (P2)
+	s.logAction(c, pid, "accept_suggestion", sug.ClipID, mustJSON(map[string]any{"suggestion_id": sid, "type": sug.SuggestionType}))
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
@@ -2920,12 +3117,19 @@ func (s *server) rejectAISuggestionHandler(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	// 记录操作日志 (P2)
+	s.logAction(c, pid, "reject_suggestion", sug.ClipID, mustJSON(map[string]any{"suggestion_id": sid, "type": sug.SuggestionType}))
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 // listMarkersHandler 返回项目的所有标记点 (L-16)。
 func (s *server) listMarkersHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户 (P1-5)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	list, err := s.d.Store.ListMarkers(pid)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -2949,6 +3153,11 @@ func (s *server) addMarkerHandler(c *gin.Context) {
 	}
 	if body.PositionSec < 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "position_sec must be >= 0"})
+		return
+	}
+	// 参数上限校验：position_sec 不超过 30 天，label/color 长度限制 (P2)
+	if body.PositionSec > 86400*30 || len(body.Label) > 200 || len(body.Color) > 32 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid marker params"})
 		return
 	}
 	m, err := s.d.Store.AddMarker(pid, body.PositionSec, body.Label, body.Color)
@@ -3074,7 +3283,12 @@ func (s *server) updateKeyframeHandler(c *gin.Context) {
 	} else {
 		kf, err := s.d.Store.GetKeyframe(kid)
 		if err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "keyframe not found"})
+			// 区分 DB 错误和 not found (P2)：sql.ErrNoRows → 404，其他 DB 错误 → 500
+			if errors.Is(err, sql.ErrNoRows) {
+				c.JSON(http.StatusNotFound, gin.H{"error": "keyframe not found"})
+			} else {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			}
 			return
 		}
 		value = kf.Value

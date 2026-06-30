@@ -37,10 +37,12 @@ interface TimelineProps {
   applyingPlan?: boolean;
   onTrim?: (cid: number, params: { in_frame?: number; out_frame?: number }) => void;
   snapEnabled?: boolean;
+  // O-04 长按拾起拖动排序回调：fromClipId 拖动的源片段，toIndex 目标插入位置索引
+  onReorder?: (fromClipId: number, toIndex: number) => void;
 }
 
 // 时间线 x 轴单位为「秒」：每段宽度 = (out-in)/源fps × pxPerSecond，宽度与时长成正比(混合 fps 不失真)。
-export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe, planItems, onApplyPlanItem, onRejectPlanItem, applyingPlan, onTrim, snapEnabled }: TimelineProps) {
+export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe, planItems, onApplyPlanItem, onRejectPlanItem, applyingPlan, onTrim, snapEnabled, onReorder }: TimelineProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // AI 计划 overlay canvas：独立层、绝对定位、不拦截主 canvas 交互(为阶段 4 Canvas 分层预留扩展点)
   const overlayRef = useRef<HTMLCanvasElement>(null);
@@ -95,6 +97,9 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   // O-06 磁吸辅助线：snap 命中时记录目标秒，draw 时绘制顶到底虚线(issue5)
   // null 时不绘制；pointerUp 时清空，避免遗留残留指示
   const [snapLineSec, setSnapLineSec] = useState<number | null>(null);
+  // O-04 拖动排序：长按 500ms 拾起片段后进入拖动态，indicatorX 是插入指示线的 x 坐标(片段间隙)
+  // null 时不绘制；pointerUp 时清空，避免遗留残留指示
+  const [dragReorder, setDragReorder] = useState<{ clipId: number; indicatorX: number } | null>(null);
 
   // 视图参数追踪：scrollSec/pxPerSecond/imgVersion/waveformVersion 任一变化时静态层需重建
   // 否则滚动/缩放时静态层不重建，色块/缩略图/波形/刻度尺冻结在旧位置(H1)
@@ -499,7 +504,25 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         ctx.restore();
       }
     }
-  }, [drawStatic, clips, sources, pxPerSecond, scrollSec, W, H, centerX, centerSec, multiSelectMode, selectedClipIds, markers, dpr, snapLineSec]);
+
+    // O-04 拖动排序插入指示线：dragReorder 非 null 时在 indicatorX 位置绘制红色虚线
+    // 使用与 O-06 相同的 setLineDash([4,4]) 风格，颜色用红色 #ff3b30 区分以提示插入位置
+    if (dragReorder) {
+      const ix = dragReorder.indicatorX;
+      if (ix >= -20 && ix <= W + 20) {
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = "#ff3b30";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(ix, 0);
+        ctx.lineTo(ix, H);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+    }
+  }, [drawStatic, clips, sources, pxPerSecond, scrollSec, W, H, centerX, centerSec, multiSelectMode, selectedClipIds, markers, dpr, snapLineSec, dragReorder]);
 
   useEffect(() => { draw(); }, [draw]);
 
@@ -595,10 +618,26 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     longPressRef.current = null;
   }, []);
 
+  // O-04 拖动排序长按定时器：与标记点长按独立，仅在 onReorder 存在 + 命中片段内部时启动
+  // 500ms 触发后进入拖动态(dragReorderRef)，移动超过 10px 时取消（判定为滚动）
+  const reorderLongPressRef = useRef<{ timer: ReturnType<typeof setTimeout> | null; clipId: number; startX: number; startY: number; pointerId: number } | null>(null);
+  // O-04 拖动态：进入后 drag.current 置 null 避免滚动；onPointerMove 更新 indicatorX，onPointerUp 调用 onReorder
+  const dragReorderRef = useRef<{ clipId: number; pointerId: number } | null>(null);
+  const clearReorderLongPress = useCallback(() => {
+    if (reorderLongPressRef.current?.timer) {
+      clearTimeout(reorderLongPressRef.current.timer);
+      reorderLongPressRef.current.timer = null;
+    }
+    reorderLongPressRef.current = null;
+  }, []);
+
   // 组件卸载时清理长按定时器
   useEffect(() => {
-    return () => clearLongPress();
-  }, [clearLongPress]);
+    return () => {
+      clearLongPress();
+      clearReorderLongPress();
+    };
+  }, [clearLongPress, clearReorderLongPress]);
 
   const handlePointerDown = (e: React.PointerEvent) => {
     // 多选模式：点击选中片段，不触发滚动/缩放
@@ -647,8 +686,43 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.current.size === 1) {
       drag.current = { startScroll: scrollSec, startX: e.clientX, startPx: pxPerSecond, pinchDist0: 0 };
+      // O-04 拖动排序长按：onReorder 存在 + 命中片段内部(非边缘 24px 修剪手柄) → 启动 500ms 长按定时器
+      // 与标记点长按独立：命中片段内部时不启动原 longPressRef，避免冲突
+      let reorderArmed = false;
+      if (onReorder) {
+        const rect2 = (e.currentTarget as HTMLCanvasElement).getBoundingClientRect();
+        const x2 = e.clientX - rect2.left;
+        const starts2 = clipStartsSec(clips, sources);
+        const TRIM_HANDLE_PX = 24;
+        for (let i = 0; i < clips.length; i++) {
+          const c = clips[i];
+          const s = starts2[i];
+          const dur = clipDurSec(c, sources);
+          const xLeft = (s - scrollSec) * pxPerSecond;
+          const xRight = xLeft + dur * pxPerSecond;
+          // 命中片段内部(不在修剪手柄区域) → 启动 O-04 长按
+          if (x2 >= xLeft + TRIM_HANDLE_PX && x2 < xRight - TRIM_HANDLE_PX) {
+            const clipId = c.id;
+            const pid = e.pointerId;
+            reorderArmed = true;
+            reorderLongPressRef.current = { timer: null, clipId, startX: e.clientX, startY: e.clientY, pointerId: pid };
+            reorderLongPressRef.current.timer = setTimeout(() => {
+              if (!reorderLongPressRef.current) return;
+              // 长按触发：进入拖动排序态 + 触觉反馈
+              try { navigator.vibrate?.(10); } catch { /* 不支持 vibrate 的设备忽略 */ }
+              dragReorderRef.current = { clipId, pointerId: pid };
+              setDragReorder({ clipId, indicatorX: x2 });
+              reorderLongPressRef.current = null;
+              // 取消正常滚动 drag，避免长按后拖动同时滚动
+              drag.current = null;
+            }, 500);
+            break;
+          }
+        }
+      }
       // 单指按下且提供了标记/关键帧回调时，启动长按定时器(500ms)
-      if (onAddMarker || onDeleteMarker || (keyframes && onDeleteKeyframe)) {
+      // O-04 长按已 armed 时跳过，避免与标记点长按冲突
+      if (!reorderArmed && (onAddMarker || onDeleteMarker || (keyframes && onDeleteKeyframe))) {
         const rect = (e.currentTarget as HTMLCanvasElement).getBoundingClientRect();
         const x = e.clientX - rect.left;
         const clickSec = scrollSec + x / pxPerSecond;
@@ -675,9 +749,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
               for (const kf of clipKfs) {
                 const kfX = xClip + (kf.time_sec / durSec) * wClip;
                 if (Math.abs(kfX - x) < 10) {
-                  if (confirm("Delete this keyframe?")) {
-                    curOnDeleteKeyframe(kf.id);
-                  }
+                  // 长按 500ms 已防误触，直接删除（undo 仅能恢复至上一次快照中的关键帧集合）
+                  curOnDeleteKeyframe(kf.id);
                   longPressRef.current = null;
                   return;
                 }
@@ -687,9 +760,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
           // 检查是否命中已有标记点（阈值 10px）
           const hit = curMarkers?.find((m) => Math.abs((m.position_sec - curScrollSec) * curPxPerSecond - x) < 10);
           if (hit && curOnDeleteMarker) {
-            if (confirm("Delete this marker?")) {
-              curOnDeleteMarker(hit.id);
-            }
+            // 长按 500ms 已防误触，直接删除（标记点不在 undo 快照中，不可 undo 恢复）
+            curOnDeleteMarker(hit.id);
           } else if (!hit && curOnAddMarker) {
             curOnAddMarker(clickSec);
           }
@@ -709,6 +781,28 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   const handlePointerMove = (e: React.PointerEvent) => {
     if (!pointers.current.has(e.pointerId)) return;
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    // O-04 拖动排序：进入拖动态后计算最近间隙并更新插入指示线位置
+    if (dragReorderRef.current) {
+      const rect = (e.currentTarget as HTMLCanvasElement).getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      // 间隙位置数组：gapsX[0]=开头, gapsX[i]=clip[i-1] 末尾, ..., gapsX[N]=末尾
+      const starts = clipStartsSec(clips, sources);
+      const gapsX: number[] = [0];
+      for (let i = 0; i < clips.length; i++) {
+        const s = starts[i];
+        const dur = clipDurSec(clips[i], sources);
+        gapsX.push((s - scrollSec) * pxPerSecond + dur * pxPerSecond);
+      }
+      // 找到 x 最近的间隙
+      let nearestIdx = 0;
+      let minDist = Math.abs(x - gapsX[0]);
+      for (let i = 1; i < gapsX.length; i++) {
+        const d = Math.abs(x - gapsX[i]);
+        if (d < minDist) { minDist = d; nearestIdx = i; }
+      }
+      setDragReorder({ clipId: dragReorderRef.current.clipId, indicatorX: gapsX[nearestIdx] });
+      return;
+    }
     // O-05 修剪手柄拖拽：实时计算 deltaSec 并更新 trimPreview 驱动 overlay 重绘(issue1)
     // 不再 return：拖拽期间持续反馈新位置竖线+帧号；提交在 pointerUp 统一处理
     if (trimDrag.current) {
@@ -717,6 +811,12 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       const deltaSec = dx / pxPerSecond;
       setTrimPreview({ clipId: t.clipId, edge: t.edge, deltaSec });
       return;
+    }
+    // O-04 长按期间移动超过阈值 → 取消长按（判定为滚动而非长按拾起）
+    if (reorderLongPressRef.current) {
+      const dx = Math.abs(e.clientX - reorderLongPressRef.current.startX);
+      const dy = Math.abs(e.clientY - reorderLongPressRef.current.startY);
+      if (dx > 10 || dy > 10) clearReorderLongPress();
     }
     // 移动超过阈值时取消长按（判定为拖动而非长按）
     if (longPressRef.current) {
@@ -761,7 +861,37 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
-    clearLongPress(); // 抬起时取消长按
+    clearLongPress(); // 抬起时取消标记点长按
+    clearReorderLongPress(); // 抬起时取消 O-04 长按（如尚未触发）
+    // O-04 拖动排序释放：计算目标索引并调用 onReorder
+    if (dragReorderRef.current) {
+      const { clipId } = dragReorderRef.current;
+      dragReorderRef.current = null;
+      const indicatorX = dragReorder?.indicatorX ?? 0;
+      setDragReorder(null);
+      // 根据 indicatorX 计算目标间隙索引（在原 clips 数组中的插入位置）
+      const starts = clipStartsSec(clips, sources);
+      const gapsX: number[] = [0];
+      for (let i = 0; i < clips.length; i++) {
+        const s = starts[i];
+        const dur = clipDurSec(clips[i], sources);
+        gapsX.push((s - scrollSec) * pxPerSecond + dur * pxPerSecond);
+      }
+      let toIndex = 0;
+      let minDist = Math.abs(indicatorX - gapsX[0]);
+      for (let i = 1; i < gapsX.length; i++) {
+        const d = Math.abs(indicatorX - gapsX[i]);
+        if (d < minDist) { minDist = d; toIndex = i; }
+      }
+      const fromIdx = clips.findIndex(c => c.id === clipId);
+      // 仅当 toIndex 不等于原索引且不等于原索引+1（即插入位置不变）时调用
+      if (fromIdx >= 0 && toIndex !== fromIdx && toIndex !== fromIdx + 1) {
+        onReorder?.(clipId, toIndex);
+      }
+      pointers.current.delete(e.pointerId);
+      if (pointers.current.size === 0) drag.current = null;
+      return;
+    }
     // O-05 修剪手柄释放：按拖拽位移换算帧差并提交修剪
     if (trimDrag.current) {
       const t = trimDrag.current;

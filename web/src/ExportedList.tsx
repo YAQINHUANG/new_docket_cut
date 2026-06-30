@@ -1,13 +1,17 @@
-import { useEffect, useState, useCallback, memo } from "react";
+import { useEffect, useState, useCallback, useRef, memo } from "react";
 import type { ExportRecord } from "./api";
 import { listExports, deleteExport, deleteAllExports, renameExport } from "./api";
 
-// 已导出项目管理：列出、播放、删除、重命名、属性显示。
-export const ExportedList = memo(function ExportedList({ projectId, refreshKey }: { projectId: number; refreshKey?: number }) {
+// 已导出项目管理：列出、播放、删除、重命名、属性显示、回退编辑(F-04)。
+export const ExportedList = memo(function ExportedList({ projectId, refreshKey, onBackToEdit }: { projectId: number; refreshKey?: number; onBackToEdit?: (projectId: number) => void }) {
   const [items, setItems] = useState<ExportRecord[]>([]);
   const [renamingId, setRenamingId] = useState<number | null>(null);
   const [renameVal, setRenameVal] = useState("");
   const [err, setErr] = useState("");
+  // 删除全部：二次点击确认模式，避免使用 window.confirm
+  // 第一次点击 → confirmAll=true 显示"再次点击确认"，3 秒后自动复位
+  const [confirmAll, setConfirmAll] = useState(false);
+  const confirmAllTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -16,15 +20,24 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey }
   }, [projectId]);
 
   useEffect(() => { reload(); }, [reload, refreshKey]);
+  useEffect(() => () => { if (confirmAllTimerRef.current) clearTimeout(confirmAllTimerRef.current); }, []);
 
   async function onDelete(eid: number) {
     try { await deleteExport(eid); setErr(""); reload(); }
     catch { setErr("删除失败"); }
   }
-  async function onDeleteAll() {
-    if (!window.confirm("确定删除该项目的全部导出文件？此操作不可恢复。")) return;
-    try { await deleteAllExports(projectId); setErr(""); reload(); }
-    catch { setErr("删除失败"); }
+  function onDeleteAllClick() {
+    if (!confirmAll) {
+      // 第一次点击：进入确认态，3 秒后自动复位
+      setConfirmAll(true);
+      if (confirmAllTimerRef.current) clearTimeout(confirmAllTimerRef.current);
+      confirmAllTimerRef.current = setTimeout(() => setConfirmAll(false), 3000);
+      return;
+    }
+    // 第二次点击：执行删除
+    setConfirmAll(false);
+    if (confirmAllTimerRef.current) clearTimeout(confirmAllTimerRef.current);
+    deleteAllExports(projectId).then(() => { setErr(""); reload(); }).catch(() => setErr("删除失败"));
   }
 
   async function handleRename(eid: number) {
@@ -33,13 +46,21 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey }
     catch { setErr("重命名失败"); }
   }
 
+  // items 变空时重置 confirmAll 状态，避免 refreshKey 触发 reload 后残留确认态（移到 useEffect 避免 render 阶段副作用）
+  useEffect(() => {
+    if (items.length === 0 && confirmAll) {
+      setConfirmAll(false);
+      if (confirmAllTimerRef.current) { clearTimeout(confirmAllTimerRef.current); confirmAllTimerRef.current = null; }
+    }
+  }, [items.length, confirmAll]);
+
   if (items.length === 0) return null;
   return (
     <div style={{ marginTop: 12 }}>
       <div className="row">
         <h4>已导出 ({items.length})</h4>
-        {err && <p style={{ color: "salmon", fontSize: 12 }}>{err}</p>}
-        <button style={{ marginLeft: "auto" }} onClick={onDeleteAll}>全部删除</button>
+        {err && <p role="status" aria-live="polite" style={{ color: "salmon", fontSize: 12 }}>{err}</p>}
+        <button style={{ marginLeft: "auto", color: confirmAll ? "#ff453a" : undefined }} onClick={onDeleteAllClick} title={confirmAll ? "再次点击确认删除全部导出文件" : "删除该项目的全部导出文件"}>{confirmAll ? "再次点击确认" : "全部删除"}</button>
       </div>
       {items.map((e) => {
         const params = parseExportParams(e.params);
@@ -48,7 +69,7 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey }
           {renamingId === e.id ? (
             <div style={{ display: "flex", gap: 4, marginBottom: 4 }}>
               <input value={renameVal} onChange={(e2) => setRenameVal(e2.target.value)}
-                autoFocus onKeyDown={(e2) => e2.key === "Enter" && handleRename(e.id)} style={{ flex: 1, fontSize: 12 }} />
+                autoFocus onKeyDown={(e2) => e2.key === "Enter" && handleRename(e.id)} style={{ flex: 1, fontSize: 16 }} />
               <button onClick={() => handleRename(e.id)} style={{ fontSize: 11 }}>确定</button>
             </div>
           ) : (
@@ -64,6 +85,9 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey }
             <span>{e.created_at?.replace("T", " ").replace("Z", "")}</span>
             {renamingId !== e.id && (
               <button onClick={() => { setRenamingId(e.id); setRenameVal(e.file?.split("/").pop()?.replace(/\.mp4$/i, "") ?? ""); }} style={{ fontSize: 11 }}>重命名</button>
+            )}
+            {onBackToEdit && (
+              <button onClick={() => onBackToEdit(projectId)} style={{ fontSize: 11, minHeight: 44 }}>Back to edit</button>
             )}
             <button style={{ marginLeft: "auto" }} onClick={() => onDelete(e.id)}>删除</button>
           </div>

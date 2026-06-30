@@ -837,3 +837,135 @@ describe("Timeline 长按 setTimeout 闭包陈旧 (M-6)", () => {
     }
   });
 });
+
+// ============================================================================
+// O-04 片段拖动排序：长按 500ms 拾起 + 插入指示线 + 松手调用 onReorder
+// ============================================================================
+describe("Timeline 拖动排序 (O-04)", () => {
+  beforeEach(() => {
+    fillRectMock.mockClear();
+    clearRectMock.mockClear();
+    strokeRectMock.mockClear();
+    fillTextMock.mockClear();
+    setLineDashMock.mockClear();
+  });
+
+  it("O-04: 长按 500ms 触发拖动态（调用 navigator.vibrate）", () => {
+    vi.useFakeTimers();
+    try {
+      const vibrateSpy = vi.fn();
+      const origVibrate = (navigator as unknown as { vibrate?: unknown }).vibrate;
+      Object.defineProperty(navigator, "vibrate", { value: vibrateSpy, configurable: true, writable: true });
+
+      const onReorder = vi.fn();
+      // pxPerSecond=40, scrollSec=0 → clip1 占 0..4s(0..160px)，clip2 占 4..5s(160..200px)
+      // 在 clip1 内 x=80 按下
+      const { container } = render(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} onReorder={onReorder} />,
+      );
+      const canvas = container.querySelector("canvas")!;
+      canvas.setPointerCapture = vi.fn();
+      canvas.getBoundingClientRect = vi.fn(() => ({ left: 0, top: 0, width: 390, height: 150, right: 390, bottom: 150, x: 0, y: 0, toJSON: () => {} }) as DOMRect);
+
+      // 在 clip1 内按下
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 50 });
+
+      // 推进 500ms 触发长按拾起
+      act(() => { vi.advanceTimersByTime(500); });
+
+      // 长按拾起应触发触觉反馈
+      expect(vibrateSpy).toHaveBeenCalledWith(10);
+
+      // 释放（未拖动，仅触发长按），不应调用 onReorder
+      fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 80, clientY: 50 });
+      expect(onReorder).not.toHaveBeenCalled();
+
+      if (origVibrate !== undefined) {
+        Object.defineProperty(navigator, "vibrate", { value: origVibrate, configurable: true, writable: true });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("O-04: 拖动期间显示插入指示线（setLineDash 被调用）", () => {
+    vi.useFakeTimers();
+    try {
+      const onReorder = vi.fn();
+      const { container } = render(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} onReorder={onReorder} />,
+      );
+      const canvas = container.querySelector("canvas")!;
+      canvas.setPointerCapture = vi.fn();
+      canvas.getBoundingClientRect = vi.fn(() => ({ left: 0, top: 0, width: 390, height: 150, right: 390, bottom: 150, x: 0, y: 0, toJSON: () => {} }) as DOMRect);
+
+      // 在 clip1 内按下
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 50 });
+      // 长按触发
+      act(() => { vi.advanceTimersByTime(500); });
+
+      // 重置 mock
+      setLineDashMock.mockClear();
+
+      // 拖动到 clip2 之后（x=200）
+      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 200, clientY: 50 });
+
+      // 拖动期间 draw 应调用 setLineDash 绘制虚线指示线
+      expect(setLineDashMock).toHaveBeenCalledWith([4, 4]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("O-04: 松手时调用 onReorder(fromClipId, toIndex)", () => {
+    vi.useFakeTimers();
+    try {
+      const onReorder = vi.fn();
+      const { container } = render(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} onReorder={onReorder} />,
+      );
+      const canvas = container.querySelector("canvas")!;
+      canvas.setPointerCapture = vi.fn();
+      canvas.getBoundingClientRect = vi.fn(() => ({ left: 0, top: 0, width: 390, height: 150, right: 390, bottom: 150, x: 0, y: 0, toJSON: () => {} }) as DOMRect);
+
+      // 在 clip1(id=1) 内按下
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 50 });
+      act(() => { vi.advanceTimersByTime(500); });
+
+      // 拖动到 clip2(id=2) 之后（x=200，落在 clip2 4-5s 的 180px 位置之后）
+      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 200, clientY: 50 });
+      fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 200, clientY: 50 });
+
+      // onReorder 应被调用：fromClipId=1，toIndex=2（移到 clip2 之后）
+      expect(onReorder).toHaveBeenCalled();
+      const [fromClipId, toIndex] = onReorder.mock.calls[0];
+      expect(fromClipId).toBe(1);
+      expect(toIndex).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("O-04: 短按不触发拖动（500ms 内抬起）", () => {
+    vi.useFakeTimers();
+    try {
+      const onReorder = vi.fn();
+      const { container } = render(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} onReorder={onReorder} />,
+      );
+      const canvas = container.querySelector("canvas")!;
+      canvas.setPointerCapture = vi.fn();
+      canvas.getBoundingClientRect = vi.fn(() => ({ left: 0, top: 0, width: 390, height: 150, right: 390, bottom: 150, x: 0, y: 0, toJSON: () => {} }) as DOMRect);
+
+      // 短按（<500ms）抬起
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 50 });
+      act(() => { vi.advanceTimersByTime(300); });
+      fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 80, clientY: 50 });
+
+      // 不应触发拖动排序
+      expect(onReorder).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

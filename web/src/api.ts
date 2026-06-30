@@ -1,5 +1,5 @@
 export type Project = { id: number; name: string; aspect?: string };
-export type Source = { id: number; status: string; proxy_path: string; duration_sec: number; path: string; width?: number; height?: number; fps?: number; bitrate?: number; codec?: string; quick_hash?: string };
+export type Source = { id: number; status: string; proxy_path: string; duration_sec: number; path: string; width?: number; height?: number; fps?: number; bitrate?: number; codec?: string; quick_hash?: string; proxy480?: string };
 export type Clip = { id: number; source_id: number; sort_order: number; in_frame: number; out_frame: number; group_id?: number; tx?: number; ty?: number; scale?: number; rotation?: number; fit_mode?: string; flip_h?: boolean; flip_v?: boolean; frame_fps?: number; speed?: number; volume?: number; muted?: boolean; brightness?: number; contrast?: number; saturation?: number; temperature?: number; tint?: number; fade_in_sec?: number; fade_out_sec?: number; reverse?: boolean };
 export type ClipTransform = { tx: number; ty: number; scale: number; rotation: number; fit_mode: string; flip_h: boolean; flip_v: boolean; brightness?: number; contrast?: number; saturation?: number; temperature?: number; tint?: number; fade_in_sec?: number; fade_out_sec?: number };
 
@@ -297,6 +297,28 @@ export interface MissingItem { source_id: number; path: string; }
 export interface OrphanItem { path: string; size: number; }
 // 导出进度消息
 export interface ProgressMsg { type: string; pct?: number; msg?: string; }
+
+// F-06 会话冲突：openProject 返回 {ok, holder?}；409 时 holder 是占用会话标识
+export type OpenProjectResult = { ok: boolean; holder?: string };
+// 打开项目：获取会话锁；返回 ok=true 占用成功，ok=false+holder 表示已被其他会话占用
+// force=true 时强制占用（覆盖他人锁）；409 冲突时 res.ok=false 但 body 含 holder，需特殊解析（不抛错）
+export const openProject = async (pid: number, force?: boolean): Promise<OpenProjectResult> => {
+  const url = force ? `/api/projects/${pid}/open?force=true` : `/api/projects/${pid}/open`;
+  const res = await post(url);
+  const text = await res.text();
+  let body: { holder?: string } = {};
+  try { body = text ? JSON.parse(text) as { holder?: string } : {}; } catch { body = {}; }
+  if (res.ok) return { ok: true, holder: body.holder };
+  // 409 冲突：返回 ok=false + holder，供前端展示冲突横幅
+  return { ok: false, holder: body.holder };
+};
+// 关闭项目：释放会话锁（卸载时调用）
+export const closeProject = (pid: number) =>
+  post(`/api/projects/${pid}/close`).then(j<{ ok: boolean }>);
+
+// F-07 源重链：将缺失/失败的源指向新路径，后端校验规格匹配后更新
+export const relinkSource = (pid: number, sid: number, newPath: string) =>
+  post(`/api/projects/${pid}/sources/${sid}/relink`, { new_path: newPath }).then(j<{ ok: boolean }>);
 
 export const health = () => fetch("/health").then(j<{ ok: boolean }>).catch(() => ({ ok: false }));
 export const listMissing = (pid: number) => fetch(`/api/projects/${pid}/missing`).then(j<{ missing: MissingItem[] }>).then((r) => r.missing ?? []);

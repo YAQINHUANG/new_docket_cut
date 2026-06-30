@@ -102,18 +102,18 @@ export const AISuggestionBubble = memo(function AISuggestionBubble({
           aria-label="关闭"
           style={{
             position: "absolute",
-            top: 4,
-            right: 6,
-            width: 28,
-            height: 28,
-            minHeight: 28,
+            top: 0,
+            right: 0,
+            width: 44,
+            height: 44,
+            minHeight: 44,
             padding: 0,
             border: "none",
-            borderRadius: 14,
+            borderRadius: 22,
             background: "transparent",
             color: "#999",
             fontSize: 18,
-            lineHeight: "28px",
+            lineHeight: "44px",
             cursor: "pointer",
           }}
         >×</button>

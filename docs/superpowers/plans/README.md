@@ -25,6 +25,7 @@
 - V18 (2026-06-25): 切片 26 多轮审核打磨修复：后端中危3项+低危4项+前端中危5项(含advancePerTick/stepSec调速修复)+低危3项+补充测试3个(前端163)；同步文档(已完成功能+组件位置+P0计数修正30项)。Go11包+前端163测试通过，多轮subagent审核通过。
 - V19 (2026-06-29): 回填切片 27-33 状态为已完成。切片 27（P0前置审核修复+循环B四轮打磨，AGENTS.md V19）；切片 28（L-06 AI 策略计划生成，V20）；切片 29（L-05 AI 学习剪辑策略，V21）；切片 30（L-07 完整版+性能优化，V22）；切片 31-32（真机验证+P0 首版核心功能补齐，V23）；切片 33（P2 低危打磨项批量修复，V24）。Go13包+前端293测试通过。L-05/L-06/L-07 全部完成，仅 L-11 手机原生 App 预留后续。
 - V20 (2026-06-29): 切片 34 V24全量审核+P0/P1修复收尾：4维度subagent并行审核发现前端2高危+6中危+后端3低危打磨+文档7必须修复。前端修复 H-1（Timeline mountedRef StrictMode）/H-2（EditorPage 26处useCallback加online依赖）/M-1~M-6（PreviewPlayer seekResume闭包/SourceBrowser browse竞态/ActionSummaryPanel ResizeObserver守卫/ExportPage双击防导出/Timeline scrollSecRef/propsRef）；后端打磨 importBatch refreshSessionLock/trimHandler clipEffectiveFPS/WS OriginPatterns 注释；.gitignore 补 login.json 等敏感文件；文档同步8项（CLAUDE.md V24/需求文档 V8 状态/路线图 README/next-phase-roadmap 归档/tasks+checklist 勾选回填/review-slice19 闭环/review-slice20 移位）；恢复被误删39测试+新增18测试。Go13包+前端310测试+tsc+build 全绿。
+- V21 (2026-06-29): 切片 35 最终全面审核+UX打磨（阶段8 v1.0关闭验收第1阶段）：5维度subagent并行审核（后端安全/前端正确性/功能完整性/性能/文档一致性）发现 serveFile _480.mp4 归属校验绕过（P0）已修复；UX打磨12个文件修复（app.css select全局规则+OfflineBanner role=alert+AISuggestionBubble ×按钮触摸命中区+ClipToolbar/GroupToolbar title+Timeline 移除confirm+SourceBrowser alert→onError+SourceLibrary loading state+StatusToasts window.prompt→内联输入框+ExportedList/ProjectsPage window.confirm→二次点击确认3秒复位+EditorPage 传递online/onError prop）；循环B 4维度subagent审核（UX/正确性/性能/测试覆盖）发现5 P1+5 P2必修已全部修复+循环B复审2 subagent发现P0遗漏+P1遗漏已修复；新增16 TDD测试；Go13包+前端364测试+tsc+build全绿。
 
 ---
 
@@ -65,8 +66,9 @@
 | 31-32 | 真机验证+P0首版核心功能补齐 | O-05修剪手柄/O-06磁吸/O-08跨项目粘贴/O-18跳剪辑点/O-22缩放复位+4K reverse OOM修复+8项P1+4项P2修复 | ✅ 已实现并审核通过（V23） |
 | 33 | P2低危打磨项批量修复 | jobs/queue worker recover+processImport recover+多处错误处理+execIgnoreErr闭包+3测试 | ✅ 已实现并审核通过（V24） |
 | 34 | V24全量审核+P0/P1修复收尾 | 前端H-1/H-2+M-1~M-6共8项bug修复+后端3低危打磨+.gitignore安全+文档同步8项+恢复误删39测试+新增18测试 | ✅ 已实现并审核通过（V25） |
+| 35 | [切片35 最终全面审核+UX打磨](2026-06-29-v1-slice35-final-audit-ux.md) | 5维度subagent审核+serveFile _480归属校验P0修复+12个文件UX打磨+循环B 4维度审核+16 TDD测试 | ✅ 已实现并审核通过（V26） |
 
-完成切片 1–6 即覆盖需求 V8 的全部首版核心(P0)。切片 7-34 已覆盖 P1 全部功能(L-01~L-16 除 L-11 外)、L-05/L-06/L-07 AI 完整版、性能优化、真机验证及全部审核修复。仅 L-11 手机原生 App 预留后续。
+完成切片 1–6 即覆盖需求 V8 的全部首版核心(P0)。切片 7-35 已覆盖 P1 全部功能(L-01~L-16 除 L-11 外)、L-05/L-06/L-07 AI 完整版、性能优化、真机验证及全部审核修复。仅 L-11 手机原生 App 预留后续。
 
 ## 数据模型演进（贯穿切片）
 

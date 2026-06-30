@@ -29,4 +29,16 @@ describe("GroupToolbar", () => {
     render(<GroupToolbar {...base} hasActiveGroup={true} />);
     expect((screen.getByRole("button", { name: "加入本组" }) as HTMLButtonElement).disabled).toBe(false);
   });
+
+  // ---- 切片35 Task 1.2 可访问性 ----
+  it("所有按钮带 title 属性（可访问性）", () => {
+    render(<GroupToolbar {...base} grouped={true} />);
+    const buttons = screen.getAllByRole("button");
+    expect(buttons.length).toBeGreaterThan(0);
+    for (const btn of buttons) {
+      const title = btn.getAttribute("title");
+      expect(title).toBeTruthy();
+      expect(title!.length).toBeGreaterThan(0);
+    }
+  });
 });

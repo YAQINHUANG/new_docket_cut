@@ -52,6 +52,22 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   const bgVideoRef = useRef<HTMLVideoElement>(null); // 模糊背景层视频
   const containerRef = useRef<HTMLDivElement>(null);
   const [gear, setGear] = useState(1);
+  // F-02 弱网自动降级 480p：监听 navigator.connection，2g/3g 或 rtt>500ms 切到 proxy480
+  const [useLowProxy, setUseLowProxy] = useState(false);
+  useEffect(() => {
+    const nav = navigator as unknown as { connection?: { effectiveType?: string; rtt?: number; addEventListener?: (t: string, cb: () => void) => void; removeEventListener?: (t: string, cb: () => void) => void } };
+    const conn = nav.connection;
+    if (!conn) return;
+    const update = () => {
+      const effectiveType = conn.effectiveType ?? "";
+      const rtt = conn.rtt ?? 0;
+      // 弱网条件：2g/3g 或 rtt > 500ms
+      setUseLowProxy(effectiveType === "2g" || effectiveType === "3g" || rtt > 500);
+    };
+    update();
+    conn.addEventListener?.("change", update);
+    return () => conn.removeEventListener?.("change", update);
+  }, []);
   const secRef = useRef(currentSec);
   const onSeekSecRef = useRef(onSeekSec);
   const onPlayingChangeRef = useRef(onPlayingChange);
@@ -315,6 +331,13 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     }
   }, [transform]);
 
+  // F-02 弱网降级：弱网且 source 有 proxy480 时使用 480p 代理，否则 720p
+  // 后端 480p 代理文件路径为 proxy/<sid>_480.mp4，与 720p 同目录
+  const use480 = useLowProxy && !!source?.proxy480;
+  const proxyUrl = use480 && source
+    ? `/files/proxy/${source.id}_480.mp4`
+    : source ? `/files/proxy/${source.id}.mp4` : "";
+
   return (
     <div
       ref={containerRef}
@@ -335,7 +358,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       {source && fitMode === "blur" && (
         <video
           ref={bgVideoRef}
-          src={`/files/proxy/${source.id}.mp4`}
+          src={proxyUrl}
           playsInline
           muted
           preload="auto"
@@ -354,7 +377,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       {source && (
         <video
           ref={videoRef}
-          src={`/files/proxy/${source.id}.mp4`}
+          src={proxyUrl}
           playsInline
           muted
           preload="auto"
@@ -386,6 +409,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
         }}
       >
         {rulerLabelSec(currentSec)} (#{srcFrame}) / {rulerLabelSec(total)}
+        {/* F-02 弱网降级时显示当前代理档位标签 */}
+        {use480 && <span style={{ marginLeft: 6, fontSize: 11, color: "#ffd54f" }}>480p</span>}
       </div>
 
       {/* Controls */}
