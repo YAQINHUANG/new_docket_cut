@@ -1238,3 +1238,32 @@ Expected: 构建成功
 git add -A
 git commit -m "chore: 审核修复完成，全量测试通过"
 ```
+
+---
+
+## 闭环状态（V1 2026-07-01）
+
+✅ 本文档所有审核发现项已修复。修复记录见 AGENTS.md 修订历史 V3（第一阶段）及后续打磨版本。
+
+| 编号 | 严重度 | 问题 | 修复版本 | 状态 |
+|------|--------|------|----------|------|
+| Task 1 | P0 高危 | /files/ 路由未鉴权 + 路径穿越 | V3 | ✅已修复 |
+| Task 2 | P0 高危 | SQLite 未启用 WAL + busy_timeout | V3 | ✅已修复 |
+| Task 3 | P0 高危 | 会话锁无 TTL 永久锁死 | V3（V19 H-1 扩展 Refresh 续期至 18 个 handler） | ✅已修复 |
+| Task 4 | P0 高危 | PushHistory 非事务化可损坏历史栈 | V3（V19 H-2 改用 PushHistoryAndReplaceTx） | ✅已修复 |
+| Task 5 | P1 中危 | WebSocket 连接泄漏（goroutine 未退出） | V3（V15 B8 改用 OriginPatterns；V23 指数退避重连） | ✅已修复 |
+| Task 6 | P1 中危 | 导出 goroutine panic 后永久卡在 running | V3 | ✅已修复 |
+| Task 7 | P1 中危 | OfflineBanner 渲染期 setState | V3（V16 F8 移除 onReadonly 死逻辑；V26 添加 role=alert） | ✅已修复 |
+| Task 8 | P1 中危 | PreviewPlayer 容器尺寸为 0（首次渲染） | V3（V22 加入特性检测 + 高 DPI 适配；V25 M-3 同步 ActionSummaryPanel） | ✅已修复 |
+| Task 9 | P1 中危 | EditorPage 卸载丢失待保存 transform | V3（V25 H-1 修复 StrictMode 双调用） | ✅已修复 |
+| Task 10 | P2 低危 | 19 处 BindJSON 未检查错误 | V3 | ✅已修复 |
+| Task 11 | P2 低危 | ParamPanel 受控输入无法编辑中间态 | V3（V9 contrast/saturation 零值合法；V26 fontSize:16 防 iOS 聚焦放大） | ✅已修复 |
+| Task 12 | P2 低危 | api.ts j() 空响应崩溃 + WS 无重连 | V3（V16 F11 j 泛型化+消除 any；V23 指数退避+MAX_RETRY=10） | ✅已修复 |
+| Task 13 | P2 低危 | ExportPage 轮询无超时永久轮询 | V3 | ✅已修复 |
+| Task 14 | P2 低危 | DeleteProject 不级联删除关联数据 | V3（V20 ai_plans 表也加入级联；V21 ai_suggestions/ai_strategy_weights 同样级联） | ✅已修复 |
+| Task 15 | P3 文档 | 路线图 README.md 切片状态过时 | V3（V28 同步更新至切片36） | ✅已修复 |
+| Task 16 | P3 文档 | 需求文档状态与 F-10 描述需更新 | V3（V7 术语修正：项目帧→源帧率） | ✅已修复 |
+| Task 17 | P3 文档 | config.example.yaml 缺 vcodec + CLAUDE.md 死代码项 | V3 | ✅已修复 |
+| Task 18 | P3 稳定性 | 缺少优雅关闭 | V3（V15 B7 修正关闭顺序：importQueue 先于 st.Close） | ✅已修复 |
+
+验证：Go 11 包（V3）→ Go 13 包（V25）测试通过；前端 154（V3）→ 364（V26）测试通过；tsc + build 全绿。

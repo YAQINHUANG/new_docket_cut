@@ -1065,3 +1065,22 @@ Expected: 容器启动正常，健康检查返回 `{"ok":true}`
 
 Run: `docker logs new_docket_cut-app-1 2>&1 | Select-String "migration"`
 Expected: 无错误日志（迁移静默执行，仅在失败时输出 warning）
+
+---
+
+## 闭环状态（V1 2026-07-01）
+
+✅ 本文档所有审核发现项已修复。修复记录见 AGENTS.md 修订历史 V6（第四阶段）及后续打磨版本。
+
+| 编号 | 严重度 | 问题 | 修复版本 | 状态 |
+|------|--------|------|----------|------|
+| Task 1 | 重构 | Reorder 函数无生产调用方（死代码） | V6 | ✅已修复 |
+| Task 2 | 中危 | clips 表缺 frame_fps 列（无法记录片段帧号对应 fps） | V6 | ✅已修复 |
+| Task 3 | 中危 | 历史片段 frame_fps=0 在混合 fps 场景下导出/显示错误 | V6（V7 MigrateFrameFPS NULL 防护+事务化） | ✅已修复 |
+| Task 4 | 中危 | AppendClip 不设置 frame_fps（新片段 frame_fps=0 触发误迁移） | V6 | ✅已修复 |
+| Task 5 | 中危 | pasteHandler/replaceHandler 不设置 frame_fps | V6（V7 replaceHandler nil 检查） | ✅已修复 |
+| Task 6 | 中危 | 粘贴属性双重历史（防抖 effect 重复保存） | V6（V7 skipNextDebounce 边缘场景防护；V18 切换片段 skipNextDebounce） | ✅已修复 |
+| Task 7 | 中危 | TClip/ClipInput/转换函数不传递 frame_fps（编辑操作丢失 fps 标记） | V6 | ✅已修复 |
+| Task 8 | 中危 | 前后端 fps 取整不一致（NTSC 源 29.97/23.976 帧级偏差） | V6（V7 提取 clipEffectiveFPS 纯函数+测试覆盖；前端 timelineMath 新增 fpsOfClip 与后端对齐） | ✅已修复 |
+
+验证：Go 11 包（V6）→ Go 13 包（V25）测试通过；前端 154（V6）→ 364（V26）测试通过；tsc + build 全绿。

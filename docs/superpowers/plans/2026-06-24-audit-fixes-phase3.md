@@ -818,3 +818,26 @@ Expected: 构建成功
 git add -A
 git commit -m "chore: 第三阶段修复完成，全量测试通过"
 ```
+
+---
+
+## 闭环状态（V1 2026-07-01）
+
+✅ 本文档所有审核发现项已修复。修复记录见 AGENTS.md 修订历史 V5（第三阶段 TDD）及后续打磨版本。
+
+| 编号 | 严重度 | 问题 | 修复版本 | 状态 |
+|------|--------|------|----------|------|
+| Task 30 | 低危 | diskstat_unix 除零（total=0 返回 NaN） | V5 | ✅已修复 |
+| Task 31 | 低危 | QuickHash 忽略 Read 错误 | V5（V16 B14 hash.Seek 错误检查） | ✅已修复 |
+| Task 32 | 低危 | config.go 无必填字段校验 | V5 | ✅已修复 |
+| Task 33 | 低危 | FramesToSeconds/SecondsToFrames fps=0 返回 Inf/NaN | V5 | ✅已修复 |
+| Task 34 | 低危 | export handler 忽略 ListClips/GetProject 错误 + aspectHandler 无 ratio 格式校验 | V5（V24 P2-5 generateAIPlanHandler GetAIPlan 二次查询错误处理） | ✅已修复 |
+| Task 35 | 低危 | ProjectsPage 无错误处理 | V5（V26 二次点击确认 + role=status + 3秒复位 + fontSize:16） | ✅已修复 |
+| Task 36 | 低危 | LoginPage 无 Enter 提交 + 无 loading | V5 | ✅已修复 |
+| Task 37 | 低危 | ExportedList 无错误处理 | V5（V26 二次点击确认 + 3秒复位 + fontSize:16 + role=status） | ✅已修复 |
+| Task 38 | 低危 | exportDims long 边用未取偶的 shortSide 计算 | V5（V23 P2 修复 shortSide→short 前后端一致） | ✅已修复 |
+| Task 39 | 低危 | EditorPage aspect.split NaN + StatusToasts 无 onRetry | V5（V26 StatusToasts onRetry 文案"重链"→"重试" + Enter/Escape + memo化） | ✅已修复 |
+| Task 40 | 低危 | timelineGesture.ts 死代码未清理 | V5 | ✅已修复 |
+| Task 41 | 低危 | PreviewPlayer 高速档 interval 无下限（占满主线程） | V5（V14 F1 调速播放头推进量补偿；V18 调速片段源帧换算乘 speed；V19 H1 漏乘 speed 修复） | ✅已修复 |
+
+验证：Go 11 包（V5）→ Go 13 包（V25）测试通过；前端 154（V5）→ 364（V26）测试通过；tsc + build 全绿。

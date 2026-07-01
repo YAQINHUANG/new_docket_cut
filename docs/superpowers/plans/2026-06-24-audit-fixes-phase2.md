@@ -312,3 +312,24 @@ func (s *Store) CanUndoRedo(projectID int64) (canUndo, canRedo bool) {
 - [ ] **Step 3: 前端 EditorPage — 使用后端返回的 can_undo/can_redo**
 
 修改 `handleUndo` 和 `handleRedo` 使用返回值更新状态。
+
+---
+
+## 闭环状态（V1 2026-07-01）
+
+✅ 本文档所有审核发现项已修复。修复记录见 AGENTS.md 修订历史 V4（第二阶段）及后续打磨版本。
+
+| 编号 | 严重度 | 问题 | 修复版本 | 状态 |
+|------|--------|------|----------|------|
+| Task 20 | 中危 | AppendClip sort_order 竞态（非事务化） | V4 | ✅已修复 |
+| Task 21 | 中危 | MaxGroupID 竞态（与 editWithHistory 非同事务） | V4 | ✅已修复 |
+| Task 22 | 中危 | 导出重试共享 context 超时（一次失败后续重试无超时） | V4 | ✅已修复 |
+| Task 23 | 中危 | Cookie 未设置 SameSite | V4（V25 沙箱注释说明 Tailscale 内网可接受） | ✅已修复 |
+| Task 24 | 中危 | pasteHandler InFrame 无校验 + frameHandler 错误忽略 | V4（V24 P2-6 frameHandler sec 参数 ParseFloat 错误检查） | ✅已修复 |
+| Task 25 | 中危 | replaceHandler 替换源后无帧范围校验 | V4（V25 打磨2 改用 clipEffectiveFPS 与导出基准一致） | ✅已修复 |
+| Task 26 | 中危 | activeGroupId 离开分组后未重置 | V4 | ✅已修复 |
+| Task 27 | 中危 | Clip 类型缺 transform 字段（前端类型不完整） | V4（V6 TClip/ClipInput/转换函数全链路补 frame_fps；V8 扩展 speed/volume/muted；V9 扩展色彩/淡入淡出字段；V10 扩展 reverse） | ✅已修复 |
+| Task 28 | 中危 | SourceBrowser showInfo 竞态（旧请求覆盖新） | V4（V25 M-2 改用 browseReqId 前缀匹配防路径穿越） | ✅已修复 |
+| Task 29 | 中危 | undo/redo 前端 can_undo/can_redo 状态不准确 | V4 | ✅已修复 |
+
+验证：Go 11 包（V4）→ Go 13 包（V25）测试通过；前端 154（V4）→ 364（V26）测试通过；tsc + build 全绿。

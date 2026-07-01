@@ -1,0 +1,92 @@
+# Changelog
+
+本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
+
+## [v1.0] - 2026-07-01
+
+手机端远程视频编辑器 v1.0 首次正式发布。Go (Gin) + React (Vite/TS) + SQLite + FFmpeg，Docker 部署，手机浏览器通过 Tailscale 远程访问 NAS。
+
+### 核心功能
+- 项目 CRUD + 素材导入（QuickHash 去重、FFprobe 探测、720p/480p 代理生成、strip 缩略图 tile 10×10）
+- 时间线编辑：split/trim/delete/reorder/merge/duplicate + undo/redo（≥50 步快照栈）
+- Canvas 时间线渲染（固定中线播放头、交替色块、自适应刻度尺、单指拖动 + 双指捏合缩放）
+- Clip 变换（tx/ty/scale/rotation/fit_mode/flip_h/flip_v）入库 + CSS transform 预览
+- 持久视频分组（group_id + 7 个纯函数 + API + 前后端）：新建/加入/移出/删除/复制/整组移动/解散
+- 分辨率档位 480p/720p/1080p/2k/4K，按输出比例计算具体宽高
+- 导出：从源裁剪 + 应用变换 + 音频拼接 + 重试 + 参数配置 + exports 记录管理
+
+### P1 增强功能
+- **L-01 调速持久化**：0.5/1/2/4x 预设，导出 setpts/atempo 链式
+- **L-02 色彩调色**：亮度/对比度/饱和度/色温/色调，eq+colorbalance 导出 + CSS filter 预览
+- **L-03 每段音量/静音**：滑块 + 静音按钮 + 防抖持久化
+- **L-04 音频波形显示**：FFmpeg PCM 降采样 + JSON 缓存 + Timeline canvas 半透明镜像渲染
+- **L-05 AI 学习剪辑策略**：5 维度操作模式分析 + 5 类个性化建议 + 在线学习 EMA 权重 + 采纳率统计
+- **L-06 AI 策略计划生成**：DeepSeek 云端 + Ollama 本地多模态 + 生成/应用/拒绝 API + Timeline 计划层 overlay
+- **L-07 AI 操作日志完整版**：before/after 快照 + 12+11 个 handler 埋点 + canvas 时间轴可视化 + 导出报告
+- **L-08 关键帧动画**：keyframes 表 + CRUD API + 4 种缓动插值 + 导出 sendcmd 动态滤镜
+- **L-09 模糊背景填充**：fit_mode=blur + boxblur 导出 + 模糊 video 层预览
+- **L-10 音频淡入淡出**：afade 导出 + ParamPanel 输入
+- **L-12 手机本地上传**：multipart 端点 + 扩展名白名单 + 2GB 限制
+- **L-13 批量删除**：多选模式 + batch-delete API + 残组自动解散
+- **L-14 定格**：freezeHandler 拆分插入单帧片段
+- **L-15 倒放**：reverse 字段 + reverse/areverse 滤镜
+- **L-16 标记点**：独立 markers 表 + CRUD + Timeline canvas 渲染 + 长按添加/删除
+
+### 真机功能补齐
+- 修剪手柄 24px 命中区 + 实时预览 + 视觉手柄 6px 竖条
+- 磁吸对齐（8px 阈值 + 虚线辅助线 + 触觉反馈 + 视口过滤）
+- 跨项目粘贴/剪切（quick_hash 匹配源 + 源副本避免孤儿引用）
+- 跳剪辑点 + 缩放复位 + 首尾跳转
+
+### 性能优化
+- SQLite 11 个索引（7 核心 + 4 扩展），EXPLAIN QUERY PLAN 全部 USING INDEX
+- Canvas 分层（静态层离屏 canvas + 动态层每帧重绘 + staticDirtyRef 脏标记）
+- React.memo 包裹 11 个组件 + useMemo 稳定派生数据 + useCallback 稳定回调
+- React.lazy 懒加载 ExportPage/SourceBrowser/SourceLibrary
+- PreviewPlayer seek rAF 节流 + Timeline draw rAF 节流
+- 导出 probe 并行化（errgroup + SetLimit(4)）
+- 高 DPI 适配 + ResizeObserver 响应式
+
+### 性能基线（详见 docs/perf/baseline-v1.0.md）
+- P-03 中线帧 p95 = 286ms < 300ms ✅
+- P-04 主线程单帧 p95 = 0.05ms < 16ms ✅（mock 模式）
+- P-05 最大缩放条带渲染 100 tile JPEG 解码成功 ✅
+- P-06 SSD 余量告警 free=19.3% low=true ✅
+- P-08 1080p 导出 testsrc 19MB ✅（合成素材，真实素材待测）
+
+### 安全加固
+- /files/ 鉴权 + 路径穿越防护
+- SQLite WAL 模式 + 事务化操作
+- 会话锁 TTL + close 端点 + force acquire
+- WebSocket OriginPatterns + 指数退避重连
+- Cookie SameSite=Lax
+- 导出/源/关键帧/标记点 全链路归属校验
+- AI 计划/建议 projectBelongsToUser 校验
+- session_id SHA-256 哈希存储防 token 泄露
+
+### 测试覆盖
+- Go 13 包全量测试通过
+- 前端 364 测试通过
+- TypeScript tsc -b + npm run build 全绿
+
+### 已知限制
+- L-11 手机原生 App 预留 v1.1+
+- P-04 bench-render.ts 为 mock 模式，不反映真实 GPU/CPU 渲染时间
+- P-08 bench-export.sh 使用 testsrc 合成素材，真实素材应数分钟内
+- Canvas 分层未实测渲染次数对比
+- 真机性能数据待补充（需在真机浏览器运行 bench-touch.ts）
+- 弱网场景与 4K 导出场景未在自动化测试中覆盖
+- bench-touch.ts 双指缩放退化为单指模拟（Playwright headless 限制）
+
+### 开发历程（切片 1-37）
+- 切片 1-6：走路骨架 + 媒体管道 + 时间线编辑 + 预览变换 + 导出 + 加固
+- 切片 7-10：分组 + 第二轮功能 + 项目管理 + 秒轴改造
+- 切片 11-15：审核修复四阶段（P0/P1/P2/TDD）
+- 切片 16-21：P1 五批功能（调速/调色/定格倒放标记点/波形上传/关键帧）
+- 切片 22-24：切片21全量审核 P0/P1/P2 修复（30 项）
+- 切片 25-26：L-07 AI 操作日志 + 多轮审核打磨
+- 切片 27-30：P0 前置审核 + L-06 AI 策略 + L-05 AI 学习 + L-07 完整版 + 性能优化
+- 切片 31-33：真机验证 + 首版核心功能补齐 + P2 批量修复
+- 切片 34-35：V24 全量审核收尾 + 最终全面审核 + UX 打磨
+- 切片 36：性能量化基线 + 真机测试降级方案
+- 切片 37：v1.0 文档闭环 + tag 发布
