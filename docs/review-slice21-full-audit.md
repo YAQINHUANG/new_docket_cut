@@ -141,3 +141,17 @@
 3. **P1（安全）**：B8（WS Origin）、B17/B18（归属校验）、B1（复制项目内容）。
 4. **P1（健壮性）**：B7（优雅关闭顺序）、B10（Probe 超时）、F3/F4/F5/F6（前端错误处理与竞态）。
 5. **P2（资源/质量）**：B9（帧缓存清理）、B11（easing 单独更新）、其余低危与改进项。
+
+---
+
+## 闭环状态（V1 2026-07-01）
+
+✅ **全部 30 项问题已修复**，经多轮 subagent 审核验证通过：
+
+| 等级 | 数量 | 修复版本 | 修复内容摘要 |
+|------|------|----------|-------------|
+| P0（高危） | 7 项（后端 B1-B5 + 前端 F1-F2） | V14 | F1 调速播放头补偿、B3/B4 Undo/Redo 事务化、B5 split/duplicate 关键帧错误检查、B2 重命名导出文件、B1 复制项目数据、F2 frame_fps 推广 |
+| P1（中危） | 11 项（后端 B6-B11/B15/B17/B18 + 前端 F3-F6） | V15 | B6 CopyKeyframes 事务化、B7 优雅关闭顺序、B8 WS Origin、B9 帧缓存清理、B10 Probe 独立超时、B11 easing 单独更新、B15 importBatch 去重、B17 导出归属校验、B18 source 归属校验、F3 refresh catch、F4 关键帧竞态、F5 pasteClip 类型化、F6 静音回滚 |
+| P2（低危） | 12 项（后端 B12/B14/B16 + 前端 F8-F13，B13 确认 Phase1 已修） | V16 | B12 rand.Read panic、B14 hash.Seek 错误检查、B16 ensureColumn 白名单、F8 OfflineBanner 死逻辑移除、F9 as any 移除、F10 onBlur 双保存修复、F11 j 泛型化、F12 Image onload 卸载保护、F13 SourceBrowser catch |
+
+验证：Go 13 包 + 前端 157（V14）→ 364（V26）测试通过，tsc + build 全绿，5 维度 subagent 审核循环（安全/正确性/性能/UX/测试覆盖）全部通过。

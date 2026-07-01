@@ -633,3 +633,24 @@ func (s *Store) UpdateKeyframe(id int64, value float64, easing string) error {
 | P3 | 4.5 | keyframes 加载竞态 | 低（cancelled flag） |
 | P3 | 6.4 | UpdateKeyframe 不支持 time_sec | 低（扩展 SQL） |
 | P3 | 6.5 | confirm() 移动端兼容 | 低（自定义弹窗，非本切片范围） |
+
+---
+
+## 闭环状态（V1 2026-07-01）
+
+✅ **全部 10 项 FAIL 问题已修复**，经多轮 subagent 审核验证通过：
+
+| 优先级 | 问题编号 | 问题 | 修复版本 | 修复方式 |
+|--------|----------|------|----------|----------|
+| P0 | 3.2 | 调速时间基准不一致（outTime 不乘 speed） | V12 | Timeline/PreviewPlayer 调速时间基准修正，outTime 不乘 speed |
+| P0 | 2.4 | Undo/Redo 丢失关键帧 | V12 | SnapshotData 结构扩展含 keyframes，向后兼容 |
+| HIGH | 1.3 | IDOR 鉴权缺失（updateKeyframe/deleteKeyframe 未校验项目归属） | V12 | ClipBelongsToProject/KeyframeBelongsToProject 归属校验 |
+| MEDIUM | 6.1 | sendcmd 文件未清理 | V12 | defer os.Remove 清理临时命令文件 |
+| MEDIUM | 6.2 | Split/Duplicate 不转移关键帧 | V14（B5） | split/duplicate 关键帧坐标除以 fps*speed 正确转移 |
+| MEDIUM | 6.3 | easing 未校验 | V12 | easing 白名单校验（linear/ease_in/ease_out/ease_in_out） |
+| LOW | 5.2 | sendcmd 每帧生成命令 | V12 | sendcmd 按关键帧时间点生成，非每帧 |
+| LOW | 4.5 | keyframes 加载竞态 | V15（F4） | kfReqId ref 防 A→B→C 切换竞态 |
+| LOW | 6.4 | UpdateKeyframe 不支持单独更新 easing | V15（B11） | GetKeyframe 读现值，支持单独更新 easing |
+| LOW | 6.5 | confirm() 移动端兼容 | V26 | Timeline 移除 2 处 confirm() 改为直接删除 |
+
+验证：Go 13 包 + 前端 157（V12）→ 364（V26）测试通过，tsc + build 全绿。

@@ -87,9 +87,9 @@
 
 **前置依赖**（Step 0）：
 - Docker 容器运行中（`docker compose ps` 验证 `app-1 Up`）。
-- `./media/test-1080p.mp4` 已存在（若不存在，用 `ffmpeg -f lavfi -i testsrc=duration=60:size=1920x1080:rate=30 -c:v libx264 ./media/test-1080p.mp4` 生成）。
+- `./media/test-1080p.mp4` 已存在（若不存在，用 `ffmpeg -y -f lavfi -i testsrc=duration=60:size=1920x1080:rate=30 -c:v libx264 ./media/test-1080p.mp4` 生成，`-y` 覆盖已存在文件避免交互提示）。
 - `admin/admin` 登录创建 `benchmark` 项目并导入测试素材。
-- sqlite3 路径：`docker exec -it new_docket_cut-app-1 sqlite3 /app/data/editor.db "EXPLAIN QUERY PLAN ..."`。
+- SQLite 索引验证脚本路径：`go run docs/perf/list_indexes.go -db data/app.db`（在项目根目录运行，依赖 `go.mod` 中 `modernc.org/sqlite`，只读模式 `?mode=ro`）。**说明**：spec 原要求 `docker exec -it new_docket_cut-app-1 sqlite3 /app/data/editor.db "EXPLAIN QUERY PLAN ..."`，但容器内无 `sqlite3` 二进制，且数据库实际为 `app.db`（非 `editor.db`，见 `cmd/server/main.go:35`），改用 `list_indexes.go` 脚本以 modernc.org/sqlite 只读模式查询宿主机 `data/app.db`，结果等价。
 
 **Canvas 分层 + SQLite 7 个索引效果验证**：
 - 记录静态层/动态层渲染次数对比。
@@ -172,10 +172,10 @@
 验证命令：`grep -L "闭环状态" docs/review-slice*.md docs/superpowers/plans/2026-06-2*-audit-fixes*.md`（无输出表示全部闭环）。
 
 **需求文档 + 路线图 + AGENTS.md 同步**（版本号变更路径）：
-- 先读取当前版本号：`AGENTS.md` 当前 V25 → 切片 35+36 修订记录为 V26 → 切片 37 v1.0 发布修订记录为 V27。
-- `CLAUDE.md` 同步 V27。
+- 先读取当前版本号：`AGENTS.md` 当前 V28（V25=切片34基线 → V26=切片35 → V27=切片36 → V28=切片37 v1.0 发布修订记录）。
+- `CLAUDE.md` 同步 V28。
 - 需求文档当前 V8 → V9（L-11 状态明确「v1.0 不实现，预留 v1.1+」；其他全部 ✅）。
-- 路线图 `docs/superpowers/plans/README.md` 当前 V20 → V21（切片 35-37 状态更新 + v1.0 发布声明）。
+- 路线图 `docs/superpowers/plans/README.md` 当前 V23（V20=切片34 → V21=切片35 → V22=切片36 → V23=切片37 v1.0 发布声明）。
 - `spec/tasks/checklist` 全部勾选完成。
 
 **CHANGELOG + LICENSE + 依赖审计**：
@@ -205,7 +205,7 @@
 并行调用 4 个 search subagent 做最终发布审核：
 - **subagent A（文档完整性维度）**：所有文档闭环且一致。
 - **subagent B（代码完整性维度）**：全量测试绿 + 无死代码 + 无未追踪 TODO 残留（AGENTS.md 已记录的预留 TODO 允许，如 `suggested_by_ai` 字段 TODO）。
-- **subagent C（发布就绪维度）**：tag 信息正确 + 发布声明完整 + 版本号一致（AGENTS.md V27/需求文档 V9/路线图 V21）。
+- **subagent C（发布就绪维度）**：tag 信息正确 + 发布声明完整 + 版本号一致（AGENTS.md V28/需求文档 V9/路线图 V23）。
 - **subagent D（回归维度）**：v1.0 tag 可独立构建运行（`git clone --branch v1.0 <repo>` 后 `docker compose up --build` 全功能可用）。
 
 全部通过 + 测试绿 → v1.0 发布完成 → 同步文档 + 最终 commit。

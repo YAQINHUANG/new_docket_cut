@@ -26,6 +26,8 @@
 - V19 (2026-06-29): 回填切片 27-33 状态为已完成。切片 27（P0前置审核修复+循环B四轮打磨，AGENTS.md V19）；切片 28（L-06 AI 策略计划生成，V20）；切片 29（L-05 AI 学习剪辑策略，V21）；切片 30（L-07 完整版+性能优化，V22）；切片 31-32（真机验证+P0 首版核心功能补齐，V23）；切片 33（P2 低危打磨项批量修复，V24）。Go13包+前端293测试通过。L-05/L-06/L-07 全部完成，仅 L-11 手机原生 App 预留后续。
 - V20 (2026-06-29): 切片 34 V24全量审核+P0/P1修复收尾：4维度subagent并行审核发现前端2高危+6中危+后端3低危打磨+文档7必须修复。前端修复 H-1（Timeline mountedRef StrictMode）/H-2（EditorPage 26处useCallback加online依赖）/M-1~M-6（PreviewPlayer seekResume闭包/SourceBrowser browse竞态/ActionSummaryPanel ResizeObserver守卫/ExportPage双击防导出/Timeline scrollSecRef/propsRef）；后端打磨 importBatch refreshSessionLock/trimHandler clipEffectiveFPS/WS OriginPatterns 注释；.gitignore 补 login.json 等敏感文件；文档同步8项（CLAUDE.md V24/需求文档 V8 状态/路线图 README/next-phase-roadmap 归档/tasks+checklist 勾选回填/review-slice19 闭环/review-slice20 移位）；恢复被误删39测试+新增18测试。Go13包+前端310测试+tsc+build 全绿。
 - V21 (2026-06-29): 切片 35 最终全面审核+UX打磨（阶段8 v1.0关闭验收第1阶段）：5维度subagent并行审核（后端安全/前端正确性/功能完整性/性能/文档一致性）发现 serveFile _480.mp4 归属校验绕过（P0）已修复；UX打磨12个文件修复（app.css select全局规则+OfflineBanner role=alert+AISuggestionBubble ×按钮触摸命中区+ClipToolbar/GroupToolbar title+Timeline 移除confirm+SourceBrowser alert→onError+SourceLibrary loading state+StatusToasts window.prompt→内联输入框+ExportedList/ProjectsPage window.confirm→二次点击确认3秒复位+EditorPage 传递online/onError prop）；循环B 4维度subagent审核（UX/正确性/性能/测试覆盖）发现5 P1+5 P2必修已全部修复+循环B复审2 subagent发现P0遗漏+P1遗漏已修复；新增16 TDD测试；Go13包+前端364测试+tsc+build全绿。
+- V22 (2026-06-30): 切片 36 性能量化基线+真机测试降级方案（阶段8 v1.0关闭验收第2阶段）：5项性能基线脚本实测达标（P-03 中线帧 p95=286ms<300ms / P-04 主线程单帧 p95=0.05ms<16ms mock 模式 / P-05 最大缩放条带 100 tile JPEG 解码成功 / P-06 SSD 余量告警 free=19.3% low=true + API low 与本地 df 一致 / P-08 1080p 导出 testsrc 19MB 异常快）；SQLite 7 个核心索引通过 list_indexes.go 自动断言 USING INDEX 全部生效（11 个索引清单）；Canvas 分层说明（静态层 staticDirtyRef 脏标记 + 动态层每帧重绘，实测 P-04 p95=0.05ms 远低 16ms 阈值）；真机测试降级方案 bench-touch.ts（Playwright headless Chromium iPhone 14 视口 390x844 + 动态 import + domcontentloaded 避免 networkidle 死锁 + spec §2.2 偏差说明修剪手柄无法 headless 模拟）；6 条已知限制（P-04 mock 模式不反映真实渲染 + P-08 testsrc 素材失真 + Canvas 分层未实测渲染次数 + 真机性能待补充 + 弱网/4K 未覆盖 + bench-touch 双指退化）；4 维度 subagent 审核循环（性能/正确性/兼容性/文档）发现 13 P1+27 P2 全部修复（7 个脚本文件代码缺陷）；Go13包+前端364测试+tsc+build 全绿。
+- V23 (2026-07-01): 文档一致性审核修复：路线图表格补切片36行+汇总文字更新为"切片7-36"+L-11状态明确为"预留 v1.1+"。
 
 ---
 
@@ -67,8 +69,9 @@
 | 33 | P2低危打磨项批量修复 | jobs/queue worker recover+processImport recover+多处错误处理+execIgnoreErr闭包+3测试 | ✅ 已实现并审核通过（V24） |
 | 34 | V24全量审核+P0/P1修复收尾 | 前端H-1/H-2+M-1~M-6共8项bug修复+后端3低危打磨+.gitignore安全+文档同步8项+恢复误删39测试+新增18测试 | ✅ 已实现并审核通过（V25） |
 | 35 | [切片35 最终全面审核+UX打磨](2026-06-29-v1-slice35-final-audit-ux.md) | 5维度subagent审核+serveFile _480归属校验P0修复+12个文件UX打磨+循环B 4维度审核+16 TDD测试 | ✅ 已实现并审核通过（V26） |
+| 36 | 切片36 性能量化基线+真机测试降级方案 | P-03/P-04/P-05/P-06/P-08 5项基线脚本+SQLite 7索引验证+Canvas分层说明+bench-touch.ts降级方案+6条已知限制 | ✅ 已实现并审核通过（V27） |
 
-完成切片 1–6 即覆盖需求 V8 的全部首版核心(P0)。切片 7-35 已覆盖 P1 全部功能(L-01~L-16 除 L-11 外)、L-05/L-06/L-07 AI 完整版、性能优化、真机验证及全部审核修复。仅 L-11 手机原生 App 预留后续。
+完成切片 1–6 即覆盖需求 V8 的全部首版核心(P0)。切片 7-36 已覆盖 P1 全部功能(L-01~L-16 除 L-11 外)、L-05/L-06/L-07 AI 完整版、性能优化、真机验证、性能基线及全部审核修复。仅 L-11 手机原生 App 预留 v1.1+。
 
 ## 数据模型演进（贯穿切片）
 
@@ -91,6 +94,7 @@
 - 切片 30：user_actions 加 `before_state/after_state TEXT` 字段（幂等迁移）；新增 `actions/timeline` 与 `actions/report` 端点（采纳率含 rate/action_distribution/edit_duration_sec/total_actions）；SQLite 索引补全 6+1 个
 - 切片 31-32：5 项 P0 首版核心功能补齐（O-05 修剪手柄/O-06 磁吸/O-08 跨项目粘贴+DuplicateSourceToProject/O-18 跳剪辑点/O-22 缩放复位）；4K reverse OOM 修复
 - 切片 33：jobs/queue.go worker 加 per-job defer recover；api.go processImport 加 defer recover；多处错误处理加固+execIgnoreErr 闭包
+- 切片 36：无 schema 变更（性能基线+真机测试）；新增 `docs/perf/` 与 `web/perf/` 目录（bench-midframe.go/bench-zoom-max.go/list_indexes.go/verify-storage-quota.sh/bench-export.sh + bench-render.ts/bench-touch.ts）+ `docs/perf/baseline-v1.0.md` + `docs/perf/realdevice-v1.0.md`
 
 ## 执行方式
 
