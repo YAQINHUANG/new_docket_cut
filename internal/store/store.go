@@ -337,7 +337,10 @@ func (s *Store) ensureColumn(table, col, decl string) {
 			return
 		}
 	}
-	s.db.Exec("ALTER TABLE " + table + " ADD COLUMN " + col + " " + decl)
+	// ALTER TABLE 失败会记录日志便于排查（与 execIgnoreErr 一致），不阻塞启动
+	if _, err := s.db.Exec("ALTER TABLE " + table + " ADD COLUMN " + col + " " + decl); err != nil {
+		log.Printf("store: alter table %s add column %s failed: %v", table, col, err)
+	}
 }
 
 // ensureColumnUserActions 为 user_actions 表添加列，复用 ensureColumn 白名单校验 (L-1)。

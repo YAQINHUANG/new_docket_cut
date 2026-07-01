@@ -199,10 +199,9 @@
 
 - [ ] **Step 2：需求文档 + 路线图 + AGENTS.md 同步**（版本号变更路径）
   - 先读取当前版本号（`grep "V2[0-9]" AGENTS.md | head -1` → 当前 V28）。
-  - `AGENTS.md` V25（切片34基线）→ V26（切片35）→ V27（切片36）→ V28（切片37 v1.0 发布修订记录）。
-  - `CLAUDE.md` 同步 V28。
+  - `AGENTS.md`/`CLAUDE.md` 已同步至 V28（切片 35-36 修订记录 + 文档一致性审核修复）；切片 37 v1.0 发布时追加 V29。
   - 需求文档 V8 → V9（L-11 状态明确「v1.0 不实现，预留 v1.1+」；其他全部 ✅）。
-  - 路线图 `docs/superpowers/plans/README.md` V20 → V21（切片 35-37 状态更新 + v1.0 发布声明）。
+  - 路线图 `docs/superpowers/plans/README.md` 已同步至 V23（切片 35-36 状态更新）；切片 37 v1.0 发布时追加 V24。
   - `spec/tasks/checklist` 全部勾选完成。
 
 - [ ] **Step 3：CHANGELOG + LICENSE + 依赖审计**
@@ -228,9 +227,9 @@
 ### Task 3.3：阶段 3 多 subagent 多维度审核循环（循环 B 最终轮）
 
 - [ ] **Step 1：第一轮并行调用 4 个 search subagent 最终发布审核**
-  - **subagent A（文档完整性维度）**：所有文档闭环且一致（8 份审核报告闭环标注 + AGENTS.md V27 + 需求文档 V9 + 路线图 V21 + CHANGELOG + LICENSE）。
+  - **subagent A（文档完整性维度）**：所有文档闭环且一致（8 份审核报告闭环标注 + AGENTS.md V28 + 需求文档 V9 + 路线图 V23 + CHANGELOG + LICENSE）。
   - **subagent B（代码完整性维度）**：全量测试绿 + 无死代码 + 无未追踪 TODO 残留（AGENTS.md 已记录的预留 TODO 允许，如 `suggested_by_ai` 字段 TODO）。
-  - **subagent C（发布就绪维度）**：tag 信息正确 + 发布声明完整 + 版本号一致（AGENTS.md V27/需求文档 V9/路线图 V21）。
+  - **subagent C（发布就绪维度）**：tag 信息正确 + 发布声明完整 + 版本号一致（AGENTS.md V28/需求文档 V9/路线图 V23）。
   - **subagent D（回归维度）**：v1.0 tag 可独立构建运行（`git clone --branch v1.0 <repo>` 后 `docker compose up --build` 全功能可用）。
 
 - [ ] **Step 2：收集报告 → 修复 → 复审（循环）**

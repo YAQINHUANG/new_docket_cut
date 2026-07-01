@@ -30,6 +30,9 @@ type Source struct {
 	Status   string `json:"status"`
 }
 
+// tileCount 为 10×10 网格 tile 总数（strip_000.jpg ~ strip_099.jpg）
+const tileCount = 100
+
 func main() {
 	baseURL := flag.String("base-url", "http://localhost:8080", "后端服务地址")
 	projectID := flag.Int64("project-id", 20, "项目 ID（默认 20=benchmark 项目，需根据实际调整）")
@@ -55,7 +58,9 @@ func main() {
 	if resp.StatusCode != http.StatusOK {
 		log.Fatalf("login failed: status %d", resp.StatusCode)
 	}
-	io.Copy(io.Discard, resp.Body)
+	if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+		log.Fatalf("discard login body failed: %v", err)
+	}
 
 	// 2. 获取项目素材列表 (GET /api/projects/:id/sources)
 	resp, err = client.Get(*baseURL + "/api/projects/" + strconv.FormatInt(*projectID, 10) + "/sources")
@@ -86,13 +91,13 @@ func main() {
 		log.Fatalf("no source with strip_dir found in project %d", *projectID)
 	}
 
-	// 4. 循环请求 strip_000.jpg ~ strip_099.jpg 全部 100 个 tile（10×10 网格逐帧可见）
-	//    后端 stripHandler 返回 strip_000.jpg ~ strip_099.jpg 共 100 个 tile
+	// 4. 循环请求 strip_000.jpg ~ strip_099.jpg 全部 tileCount 个 tile（10×10 网格逐帧可见）
+	//    后端 stripHandler 返回 strip_000.jpg ~ strip_099.jpg 共 tileCount 个 tile
 	totalStart := time.Now()
 	passCount := 0
 	failCount := 0
 	var firstFail string
-	for i := 0; i < 100; i++ {
+	for i := 0; i < tileCount; i++ {
 		tileName := fmt.Sprintf("strip_%03d.jpg", i)
 		stripURL := fmt.Sprintf("%s/api/projects/%d/sources/%d/strip/%s",
 			*baseURL, *projectID, src.ID, tileName)
@@ -130,13 +135,13 @@ func main() {
 	}
 	totalElapsed := time.Since(totalStart).Milliseconds()
 
-	// 5. 输出结果 + 通过判定（100/100 才 PASS）
+	// 5. 输出结果 + 通过判定（tileCount/tileCount 才 PASS）
 	verdict := "PASS"
 	if failCount > 0 {
 		verdict = "FAIL"
 	}
-	fmt.Printf("P-05 zoom-max strip: tiles=100 pass=%d fail=%d total_latency=%dms [%s]\n",
-		passCount, failCount, totalElapsed, verdict)
+	fmt.Printf("P-05 zoom-max strip: tiles=%d pass=%d fail=%d total_latency=%dms [%s]\n",
+		tileCount, passCount, failCount, totalElapsed, verdict)
 	if firstFail != "" {
 		fmt.Fprintf(os.Stderr, "  first failure: %s\n", firstFail)
 	}

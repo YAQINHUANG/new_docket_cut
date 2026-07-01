@@ -2,6 +2,9 @@ import { useEffect, useState, useRef } from "react";
 import type { Project } from "./api";
 import { listProjects, createProject, renameProject, duplicateProject, deleteProject } from "./api";
 
+// 二次点击确认复位的自动复位延时（ms）
+const CONFIRM_RESET_MS = 3000;
+
 export function ProjectsPage({ onOpen }: { onOpen: (id: number) => void }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [name, setName] = useState("");
@@ -51,7 +54,7 @@ export function ProjectsPage({ onOpen }: { onOpen: (id: number) => void }) {
       // 第一次点击：进入确认态，3 秒后自动复位
       setConfirmingId(p.id);
       if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
-      confirmTimerRef.current = setTimeout(() => setConfirmingId(null), 3000);
+      confirmTimerRef.current = setTimeout(() => setConfirmingId(null), CONFIRM_RESET_MS);
       return;
     }
     // 第二次点击：执行删除

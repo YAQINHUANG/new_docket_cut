@@ -62,17 +62,21 @@ const DPR = 2;
 const PX_PER_SEC = 50;
 const SCROLL_SEC = 0;
 const CENTER_X = W / 2;
+// 模拟数据规模与运行参数
+const CLIP_COUNT = 10;            // Timeline 模拟 clip 数量
+const WARMUP_RUNS = 5;            // JIT 预热次数
+const FRAME_BUDGET_MS = 16;       // 60fps 单帧预算（P-04 通过阈值 p95 < 16ms）
 
 const CLIP_COLORS = ["#5a5a5c", "#3a3a4a", "#4a5a4a", "#5a4a3a"];
 const KEYFRAME_COLORS: Record<string, string> = {
   tx: "#0a84ff", ty: "#0a84ff", scale: "#32d74b", rotation: "#bf5af2", brightness: "#ff9500",
 };
 
-// 构造 10 个 clip，总时长约 60s，每个 clip 含 1-3 个 keyframe + 波形采样数组
+// 构造 CLIP_COUNT 个 clip，总时长约 60s，每个 clip 含 1-3 个 keyframe + 波形采样数组
 function buildClips(): MockClip[] {
   const clips: MockClip[] = [];
   let cursor = 0;
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < CLIP_COUNT; i++) {
     const dur = 4 + (i % 4); // 4-7s
     const kfs: { timeSec: number; property: string }[] = [];
     const kfCount = i % 3;
@@ -358,8 +362,8 @@ async function main(): Promise<void> {
   // （lastDynamicCalls 是单帧值，单帧 ratio 会与 baseline-v1.0.md 中 554 这个总比值口径不符）
   let totalDynamicCalls = 0;
 
-  // 预热 5 次（让 JIT 优化稳定）
-  for (let i = 0; i < 5; i++) {
+  // 预热 WARMUP_RUNS 次（让 JIT 优化稳定）
+  for (let i = 0; i < WARMUP_RUNS; i++) {
     const sctx = new MockCtx();
     drawStatic(sctx, clips);
     const dctx = new MockCtx();
@@ -392,8 +396,8 @@ async function main(): Promise<void> {
   const p99 = percentile(samples, 99);
 
   // mock 模式不构成 P-04 通过证据，exit code 2 表示"需真机复核"
-  // 即使 p95 < 16ms 也只输出 PASS-MOCK-INSUFFICIENT，不返回 0
-  const pass = p95 < 16;
+  // 即使 p95 < FRAME_BUDGET_MS 也只输出 PASS-MOCK-INSUFFICIENT，不返回 0
+  const pass = p95 < FRAME_BUDGET_MS;
   const verdict = pass ? "PASS-MOCK-INSUFFICIENT" : "FAIL";
   // P1-性能5：ratio = 总动态 calls / 总静态 calls（静态层仅绘 1 次，总静态 = 单次静态 calls）
   const ratio = lastStaticCalls > 0 ? (totalDynamicCalls / lastStaticCalls).toFixed(2) : "N/A";

@@ -82,6 +82,9 @@ const (
 	defaultCloudModel     = "deepseek-chat"
 	defaultOllamaEndpoint = "http://localhost:11434/api/generate"
 	defaultOllamaModel    = "qwen3-vl:4b"
+	// LLM HTTP 客户端超时与重试退避（CloudClient/OllamaClient 共用）
+	defaultLLMHTTPTimeout  = 30 * time.Second
+	defaultLLMRetryBackoff = 2 * time.Second
 )
 
 // NewCloudClient 构造 DeepSeek 云端客户端，空 endpoint/model 使用默认值 (L-06)。
@@ -96,8 +99,8 @@ func NewCloudClient(apiKey, endpoint, model string) *CloudClient {
 		apiKey:       apiKey,
 		endpoint:     endpoint,
 		model:        model,
-		httpClient:   &http.Client{Timeout: 30 * time.Second},
-		retryBackoff: 2 * time.Second,
+		httpClient:   &http.Client{Timeout: defaultLLMHTTPTimeout},
+		retryBackoff: defaultLLMRetryBackoff,
 	}
 }
 
@@ -112,8 +115,8 @@ func NewOllamaClient(endpoint, model string) *OllamaClient {
 	return &OllamaClient{
 		endpoint:     endpoint,
 		model:        model,
-		httpClient:   &http.Client{Timeout: 30 * time.Second},
-		retryBackoff: 2 * time.Second,
+		httpClient:   &http.Client{Timeout: defaultLLMHTTPTimeout},
+		retryBackoff: defaultLLMRetryBackoff,
 	}
 }
 

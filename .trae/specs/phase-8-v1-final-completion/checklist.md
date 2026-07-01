@@ -69,7 +69,7 @@
 ### Task 3.1：文档闭环
 
 - [ ] Step 1：审核报告闭环（8 份 review-slice*.md + audit-fixes*.md 末尾加闭环标注）
-- [ ] Step 2：需求文档 V9 + 路线图 V21 + AGENTS.md V27 + CLAUDE.md V27 同步
+- [ ] Step 2：需求文档 V9 + 路线图 V23 + AGENTS.md V28 + CLAUDE.md V28 同步
 - [ ] Step 3：CHANGELOG + LICENSE + 依赖审计（`docs/perf/dep-audit-v1.0.md`）
 
 ### Task 3.2：tag v1.0 发布

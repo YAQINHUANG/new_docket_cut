@@ -26,6 +26,11 @@ import { writeFileSync, readFileSync, mkdirSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 
+// 视口与等待时间常量（iPhone 14 尺寸）
+const VIEWPORT_W = 390;
+const VIEWPORT_H = 844;
+const PROJECT_OPEN_WAIT_MS = 1500;  // 项目打开后等待编辑器加载时间
+
 // 动态 import playwright（未安装时给出友好提示）
 async function loadPlaywright(): Promise<typeof import("playwright")> {
   try {
@@ -109,7 +114,7 @@ async function openProject(page: import("playwright").Page, args: Args): Promise
       throw new Error(`未找到项目（projectId=${args.projectId}），ProjectsPage 无项目 span`);
     }
   }
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(PROJECT_OPEN_WAIT_MS);
 }
 
 // 双指缩放模拟：用 page.mouse 触发 touchstart/touchmove/touchend
@@ -231,11 +236,11 @@ async function main() {
 
   const browser: Browser = await chromium.launch({ headless: true });
   const context: BrowserContext = await browser.newContext({
-    viewport: { width: 390, height: 844 }, // iPhone 14 尺寸
+    viewport: { width: VIEWPORT_W, height: VIEWPORT_H }, // iPhone 14 尺寸
     userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
     isMobile: true,
     hasTouch: true,
-    recordVideo: { dir: recordingsDir, size: { width: 390, height: 844 } },
+    recordVideo: { dir: recordingsDir, size: { width: VIEWPORT_W, height: VIEWPORT_H } },
   });
   const page: Page = await context.newPage();
 

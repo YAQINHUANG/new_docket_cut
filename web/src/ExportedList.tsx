@@ -2,6 +2,9 @@ import { useEffect, useState, useCallback, useRef, memo } from "react";
 import type { ExportRecord } from "./api";
 import { listExports, deleteExport, deleteAllExports, renameExport } from "./api";
 
+// 二次点击确认复位的自动复位延时（ms）
+const CONFIRM_RESET_MS = 3000;
+
 // 已导出项目管理：列出、播放、删除、重命名、属性显示、回退编辑(F-04)。
 export const ExportedList = memo(function ExportedList({ projectId, refreshKey, onBackToEdit }: { projectId: number; refreshKey?: number; onBackToEdit?: (projectId: number) => void }) {
   const [items, setItems] = useState<ExportRecord[]>([]);
@@ -31,7 +34,7 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey, 
       // 第一次点击：进入确认态，3 秒后自动复位
       setConfirmAll(true);
       if (confirmAllTimerRef.current) clearTimeout(confirmAllTimerRef.current);
-      confirmAllTimerRef.current = setTimeout(() => setConfirmAll(false), 3000);
+      confirmAllTimerRef.current = setTimeout(() => setConfirmAll(false), CONFIRM_RESET_MS);
       return;
     }
     // 第二次点击：执行删除

@@ -945,10 +945,10 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   return (
     <div style={{ position: "relative" }}>
       <div style={{ display: "flex", gap: 4, marginBottom: 4, fontSize: 12 }}>
-        <button onClick={() => onScroll?.(scrollSec - stepSec)}>◀ {stepGear}帧</button>
-        <button onClick={() => onScroll?.(scrollSec + stepSec)}>{stepGear}帧 ▶</button>
+        <button aria-label="Step left" onClick={() => onScroll?.(scrollSec - stepSec)}>◀ {stepGear}帧</button>
+        <button aria-label="Step right" onClick={() => onScroll?.(scrollSec + stepSec)}>{stepGear}帧 ▶</button>
         <button aria-label="Cycle timeline step" onClick={() => setStepGear(STEP_GEARS[(STEP_GEARS.indexOf(stepGear) + 1) % STEP_GEARS.length])}>步进 {stepGear}帧</button>
-        {onAddMarker && <button onClick={() => onAddMarker(centerSec)}>+ 标记</button>}
+        {onAddMarker && <button aria-label="Add marker" onClick={() => onAddMarker(centerSec)}>+ 标记</button>}
         <span style={{ marginLeft: "auto", color: "#ff9500" }}>中线: {rulerLabelSec(centerSec)}</span>
       </div>
       {/* 相对容器：包裹主 canvas + overlay，让 overlay 精确覆盖主 canvas。

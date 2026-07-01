@@ -8,6 +8,10 @@ import { resolutionOptions, outputDims, RESOLUTION_TIERS } from "./exportDims";
 import { fmtDuration } from "./mediaFmt";
 
 const FPS_OPTIONS = [20, 24, 30, 60];
+// 导出轮询参数：间隔与最大次数（超时后判定失败），降参重试的短边目标
+const POLL_INTERVAL_MS = 1500;
+const POLL_MAX_COUNT = 400;
+const DOWNSCALE_RETRY_SHORT = 1080;
 const VCODECS = ["", "libx264", "h264_qsv", "hevc_qsv"];
 const VCODEC_LABELS: Record<string, string> = { "": "自动(编码)", "libx264": "libx264(软)", "h264_qsv": "h264_qsv", "hevc_qsv": "hevc_qsv" };
 
@@ -93,7 +97,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
         return;
       }
       pollCountRef.current++;
-      if (pollCountRef.current > 400) {
+      if (pollCountRef.current > POLL_MAX_COUNT) {
         setStatus("failed");
         setErrorMessage("导出超时");
         exportingRef.current = false; // 允许重试
@@ -121,7 +125,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
           if (pollRef.current) clearInterval(pollRef.current);
         }
       } catch { /* 继续轮询 */ }
-    }, 1500);
+    }, POLL_INTERVAL_MS);
   }
 
   return (
@@ -168,7 +172,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
           <div style={{ color: "#ff453a" }}>导出失败</div>
           {errorMessage && <div style={{ color: "#ff453a", fontSize: 12, marginTop: 2 }}>{errorMessage}</div>}
           <button onClick={() => run()}>重试</button>
-          <button onClick={() => run(1080)} style={{ marginLeft: 6 }}>降参重试(1080p)</button>
+          <button onClick={() => run(DOWNSCALE_RETRY_SHORT)} style={{ marginLeft: 6 }}>降参重试(1080p)</button>
         </div>
       )}
       {status === "done" && file && (

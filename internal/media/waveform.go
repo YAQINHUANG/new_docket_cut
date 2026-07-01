@@ -10,6 +10,12 @@ import (
 	"os/exec"
 )
 
+// 波形提取默认参数
+const (
+	defaultWaveformBuckets = 200    // 默认降采样桶数
+	waveformSampleRate     = "8000" // PCM 采样率（8kHz 足够表示语音波形，-vn 跳过视频解码减少开销）
+)
+
 // WaveformJSON 是波形数据的 JSON 输出格式。
 type WaveformJSON struct {
 	Data    []float32 `json:"data"`
@@ -22,7 +28,7 @@ type WaveformJSON struct {
 // 如果源无音频轨（FFmpeg 报错），输出空数组 {"data":[],"buckets":0}。
 func ExtractWaveform(ctx context.Context, ffmpegBin, srcPath, outPath string, buckets int) error {
 	if buckets <= 0 {
-		buckets = 200
+		buckets = defaultWaveformBuckets
 	}
 
 	// ffmpeg 输出单声道 8kHz f32le PCM 到 stdout（-vn 跳过视频解码减少开销）

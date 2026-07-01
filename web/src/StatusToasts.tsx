@@ -1,6 +1,12 @@
 import { useState, useEffect, memo } from "react";
 import type { Source } from "./api";
 
+// 重链/重试按钮共享基础样式（仅 color 不同，4 处复用）
+const relinkBtnBase: React.CSSProperties = {
+  background: "#fff", border: "none", borderRadius: 3,
+  padding: "10px 12px", fontSize: 11, minHeight: 44,
+};
+
 // 失败态提示：源缺失/代理失败/导出失败/空间不足
 // F-07 源重链：onRelink 存在时"重链"按钮展开内联输入框，否则回退到 onRetry
 export const StatusToasts = memo(function StatusToasts({
@@ -63,10 +69,10 @@ export const StatusToasts = memo(function StatusToasts({
         <div key={t.key} style={{ background: "#c4452b", color: "#fff", padding: "6px 10px", borderRadius: 4, fontSize: 12 }}>
           {t.msg}
           {t.key.startsWith("missing") && onRelink && t.sourceId !== undefined && relinkingId !== t.sourceId && (
-            <button onClick={() => startRelink(t.sourceId!)} style={{ marginLeft: 8, background: "#fff", color: "#c4452b", border: "none", borderRadius: 3, padding: "10px 12px", fontSize: 11, minHeight: 44 }} title="输入新路径重链源文件">重链</button>
+            <button onClick={() => startRelink(t.sourceId!)} style={{ ...relinkBtnBase, marginLeft: 8, color: "#c4452b" }} title="输入新路径重链源文件">重链</button>
           )}
           {t.key.startsWith("missing") && !onRelink && onRetry && (
-            <button onClick={onRetry} style={{ marginLeft: 8, background: "#fff", color: "#c4452b", border: "none", borderRadius: 3, padding: "10px 12px", fontSize: 11, minHeight: 44 }} title="重试刷新素材列表">重试</button>
+            <button onClick={onRetry} style={{ ...relinkBtnBase, marginLeft: 8, color: "#c4452b" }} title="重试刷新素材列表">重试</button>
           )}
           {t.key.startsWith("missing") && relinkingId === t.sourceId && (
             <div style={{ marginTop: 6, display: "flex", gap: 4, alignItems: "center" }}>
@@ -82,8 +88,8 @@ export const StatusToasts = memo(function StatusToasts({
                 // fontSize:16 避免 iOS Safari 聚焦 input 时自动缩放页面（F-15 移动优先）
                 style={{ flex: 1, fontSize: 16, background: "#fff", color: "#000" }}
               />
-              <button onClick={confirmRelink} style={{ background: "#fff", color: "#30d158", border: "none", borderRadius: 3, padding: "10px 12px", fontSize: 11, minHeight: 44 }} title="确认重链">确认</button>
-              <button onClick={cancelRelink} style={{ background: "#fff", color: "#666", border: "none", borderRadius: 3, padding: "10px 12px", fontSize: 11, minHeight: 44 }} title="取消重链">取消</button>
+              <button onClick={confirmRelink} style={{ ...relinkBtnBase, color: "#30d158" }} title="确认重链">确认</button>
+              <button onClick={cancelRelink} style={{ ...relinkBtnBase, color: "#666" }} title="取消重链">取消</button>
             </div>
           )}
         </div>

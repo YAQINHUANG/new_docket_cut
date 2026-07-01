@@ -22,6 +22,9 @@ import (
 
 // 注意：encoding/json 仍用于解析 sources 响应（json.NewDecoder）
 
+// p95ThresholdMs 为 P-03 通过阈值（p95 < 300ms → PASS）
+const p95ThresholdMs = 300
+
 // Source 对应后端 store.Source 字段子集（仅取本脚本所需字段）
 type Source struct {
 	ID          int64   `json:"id"`
@@ -57,7 +60,9 @@ func main() {
 	if resp.StatusCode != http.StatusOK {
 		log.Fatalf("login failed: status %d", resp.StatusCode)
 	}
-	io.Copy(io.Discard, resp.Body)
+	if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+		log.Fatalf("discard login body failed: %v", err)
+	}
 
 	// 2. 获取项目素材列表 (GET /api/projects/:id/sources)
 	resp, err = client.Get(*baseURL + "/api/projects/" + strconv.FormatInt(*projectID, 10) + "/sources")
@@ -118,16 +123,16 @@ func main() {
 	p95 := percentile(latencies, 0.95)
 	p99 := percentile(latencies, 0.99)
 
-	// 6. 输出结果 + 通过判定 (p95 < 300ms → PASS)
+	// 6. 输出结果 + 通过判定 (p95 < p95ThresholdMs → PASS)
 	verdict := "PASS"
-	if p95 >= 300 {
+	if p95 >= p95ThresholdMs {
 		verdict = "FAIL"
 	}
 	fmt.Printf("P-03 midframe scrub: p50=%dms p95=%dms p99=%dms (n=%d) [%s]\n",
 		p50, p95, p99, *iterations, verdict)
 
 	if verdict == "FAIL" {
-		// 通过阈值 p95 < 300ms，失败时 exit 1
+		// 通过阈值 p95 < p95ThresholdMs，失败时 exit 1
 		os.Exit(1)
 	}
 }

@@ -1,4 +1,4 @@
-// 临时脚本：查询 SQLite 索引列表 + EXPLAIN QUERY PLAN
+// 性能基线脚本：查询 SQLite 索引列表 + EXPLAIN QUERY PLAN
 // 运行方式：go run docs/perf/list_indexes.go [-db data/app.db]
 // 需在项目根目录运行（依赖 go.mod 中 modernc.org/sqlite）
 // 退出码：0=全部查询使用索引（PASS）；1=打开/查询数据库失败；2=有查询未使用索引（FAIL）

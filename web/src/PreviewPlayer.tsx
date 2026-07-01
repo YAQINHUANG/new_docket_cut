@@ -6,6 +6,9 @@ import { clipAtSec, totalSec, clipStartsSec, rulerLabelSec, fpsOfClip } from "./
 import { interpolateKeyframes } from "./keyframeMath";
 
 const GEAR_STEPS = [1, 5, 10, 30, 60];
+// 调速循环档位 + seek 节流阈值（秒）：低于阈值不触发 seek，避免微小抖动重复定位
+const SPEED_OPTIONS = [0.5, 1, 2, 4];
+const SEEK_THRESHOLD_SEC = 0.04;
 
 export const PreviewPlayer = memo(function PreviewPlayer({
   clips,
@@ -163,11 +166,11 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     pendingSeekRafRef.current = requestAnimationFrame(() => {
       pendingSeekRafRef.current = null;
       const latest = pendingSeekValueRef.current;
-      if (Math.abs(v.currentTime - latest) > 0.04) {
+      if (Math.abs(v.currentTime - latest) > SEEK_THRESHOLD_SEC) {
         try { v.currentTime = latest; } catch { /* jsdom/no-op */ }
       }
       // 模糊背景层同步 seek
-      if (bg && Math.abs(bg.currentTime - latest) > 0.04) {
+      if (bg && Math.abs(bg.currentTime - latest) > SEEK_THRESHOLD_SEC) {
         try { bg.currentTime = latest; } catch { /* no-op */ }
       }
     });
@@ -447,9 +450,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
           {gear}
         </button>
         <button aria-label="Cycle speed" onClick={() => {
-          const speeds = [0.5, 1, 2, 4];
-          const idx = speeds.indexOf(speed);
-          onSpeedChange?.(speeds[(idx + 1) % speeds.length]);
+          const idx = SPEED_OPTIONS.indexOf(speed);
+          onSpeedChange?.(SPEED_OPTIONS[(idx + 1) % SPEED_OPTIONS.length]);
         }}>
           {speed}x
         </button>

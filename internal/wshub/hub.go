@@ -1,6 +1,9 @@
 package wshub
 
-import "sync"
+import (
+	"log"
+	"sync"
+)
 
 type Hub struct {
 	mu   sync.Mutex
@@ -36,6 +39,8 @@ func (h *Hub) Publish(projectID int64, msg []byte) {
 		select {
 		case ch <- msg:
 		default:
+			// 订阅者 channel 缓冲已满，消息被丢弃；记录日志便于排查前端收不到更新的问题
+			log.Printf("wshub: drop message for project %d (subscriber channel full)", projectID)
 		}
 	}
 }

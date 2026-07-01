@@ -12,6 +12,12 @@ import (
 // 无 QSV 设备的环境（如本地 Docker）可经配置改为 libx264 软件编码。
 var VideoCodec = "h264_qsv"
 
+// 代理视频码率（按高度分档）
+const (
+	proxyBitrate720p = "1500k"
+	proxyBitrate480p = "800k"
+)
+
 func ProxyVariantArgs(in, out string, height int, fps float64, hdr bool) []string {
 	var vf []string
 	if hdr {
@@ -19,9 +25,9 @@ func ProxyVariantArgs(in, out string, height int, fps float64, hdr bool) []strin
 			"zscale=primaries=bt709:transfer=bt709:matrix=bt709", "format=yuv420p")
 	}
 	vf = append(vf, fmt.Sprintf("scale=-2:%d", height))
-	br := "1500k"
+	br := proxyBitrate720p
 	if height <= 480 {
-		br = "800k"
+		br = proxyBitrate480p
 	}
 	return []string{
 		"-y", "-hide_banner", "-i", in,
