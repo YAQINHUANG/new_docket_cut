@@ -1406,6 +1406,13 @@ func (s *Store) LogAction(projectID int64, actionType string, clipID int64, para
 // ListActions 返回项目最近的用户操作历史，按时间倒序，最多 limit 条 (L-07)。
 // limit<=0 时取默认 100。
 // COALESCE 兼容历史记录中 ALTER TABLE 新增列的 NULL 值 (M-1 兼容性)。
+//
+// 索引匹配说明 (P1-性能6)：
+// ORDER BY id DESC 无法直接利用 idx_user_actions_project_created(project_id, created_at, id) 的有序性
+// （id 是该复合索引的第三列，仅在前两列等值条件下才能用于排序）。
+// 但 user_actions 表每个项目通常 <1000 行，SQLite 在 WHERE project_id=? 命中索引后
+// 对结果集做内存排序 + LIMIT 的开销可接受，故不新增 idx_user_actions_project_id(project_id, id DESC)
+// 索引以避免索引膨胀。如未来单项目操作历史数量级增长到 10w+，再考虑追加专用索引。
 func (s *Store) ListActions(projectID int64, limit int) ([]UserAction, error) {
 	if limit <= 0 {
 		limit = 100
@@ -1451,6 +1458,10 @@ func (s *Store) ListActionTimeline(projectID int64) ([]UserAction, error) {
 // 用 WHERE action_type IN (...) 在 SQL 层过滤，避免拉取全部再在 Go 层筛选；命中 idx_user_actions_project_type 索引。
 // types 为空时返回空切片。
 // COALESCE 兼容历史记录中 ALTER TABLE 新增列的 NULL 值 (M-1 兼容性)。
+//
+// 索引匹配说明 (P1-性能6)：与 ListActions 同理，ORDER BY id DESC 无法直接利用
+// idx_user_actions_project_created 的有序性。在 WHERE project_id=? AND action_type IN (...)
+// 过滤后结果集较小，内存排序开销可接受，不新增专用索引。
 func (s *Store) ListActionsByTypes(projectID int64, types []string, limit int) ([]UserAction, error) {
 	if len(types) == 0 {
 		return nil, nil

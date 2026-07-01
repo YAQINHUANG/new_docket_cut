@@ -63,9 +63,11 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
 
   // 步进：按中线片段源 fps 把"帧"换算为秒，优先 clip.frame_fps(relink 安全)(issue3，与预览区可调一致)
   // 调速片段 1 源帧 = 1/(fps*speed) 时间线秒，故除以 speed 与 PreviewPlayer handleStep 一致
+  // 防除零：speed=0 时回退到 0.01，避免 Infinity(P1-8)
   const [stepGear, setStepGear] = useState(1);
   const centerClip = clipAtSec(clips, sources, centerSec);
-  const stepSec = stepGear / ((centerClip ? fpsOfClip(centerClip, sources) : 30) * (centerClip?.speed ?? 1));
+  const safeSpeed = Math.max(centerClip?.speed ?? 1, 0.01);
+  const stepSec = stepGear / ((centerClip ? fpsOfClip(centerClip, sources) : 30) * safeSpeed);
 
   // 组件卸载标志：防止图片异步加载完成后对已卸载组件 setState (F12)
   // StrictMode 下 effect 双调用：mount → cleanup → mount，需在 mount 时重置为 true，否则第二次 mount 后仍为 false 导致卸载保护失效 (H-1)
@@ -524,7 +526,22 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     }
   }, [drawStatic, clips, sources, pxPerSecond, scrollSec, W, H, centerX, centerSec, multiSelectMode, selectedClipIds, markers, dpr, snapLineSec, dragReorder]);
 
-  useEffect(() => { draw(); }, [draw]);
+  // P1-性能4：draw 调度引入 rAF 节流，pointermove 高频触发 setScrollSec 时合并到下一帧绘制，
+  // 避免每次 re-render 都同步执行 draw 造成主线程阻塞。新 draw 触发时 cancel 旧的 rAF。
+  const drawRafRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (drawRafRef.current != null) cancelAnimationFrame(drawRafRef.current);
+    drawRafRef.current = requestAnimationFrame(() => {
+      draw();
+      drawRafRef.current = null;
+    });
+    return () => {
+      if (drawRafRef.current != null) {
+        cancelAnimationFrame(drawRafRef.current);
+        drawRafRef.current = null;
+      }
+    };
+  }, [draw]);
 
   // ---- AI 计划 overlay：在主 canvas 之上绘制半透明矩形覆盖层 (L-06) ----
   // 独立 canvas + 绝对定位 + pointer-events:none，不干扰主 canvas 触摸交互。
@@ -900,8 +917,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       setTrimPreview(null);
       const clip = clips.find(c => c.id === t.clipId);
       if (clip) {
-        const src = sources.find(s => s.id === clip.source_id);
-        const fps = src?.fps ?? 30;
+        const fps = fpsOfClip(clip, sources);
         const dx = e.clientX - t.startClientX;
         const dFrame = Math.round((dx / pxPerSecond) * fps);
         if (t.edge === "left") {

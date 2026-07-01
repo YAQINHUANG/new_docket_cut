@@ -215,7 +215,9 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   // interval 频率随 speed 缩放(高 speed 需更频繁更新 UI)，16ms 下限钳位时用实际 interval 计算。
   useEffect(() => {
     if (!playing) return;
-    const rawIntervalMs = 1000 / (effectiveFps * speed);
+    // 防除零：speed=0 时回退到 0.01，避免 Infinity(P1-7)
+    const safeSpeed = Math.max(speed, 0.01);
+    const rawIntervalMs = 1000 / (effectiveFps * safeSpeed);
     const intervalMs = Math.max(rawIntervalMs, 16);
     const advancePerTick = intervalMs / 1000; // 每 tick 推进时间线秒数(不含 speed，由 srcSec 换算源帧)
     const id = window.setInterval(() => {

@@ -55,6 +55,12 @@ func main() {
 		{"snaps by project+stack+seq", "SELECT * FROM snaps WHERE project_id=1 AND stack='undo' ORDER BY seq"},
 		{"keyframes by clip+time", "SELECT * FROM keyframes WHERE clip_id=1 ORDER BY time_sec"},
 		{"user_actions by project+created", "SELECT * FROM user_actions WHERE project_id=1 ORDER BY created_at"},
+		// P1-性能2：补全 L-05/L-06/L-07 相关查询覆盖
+		{"user_actions by project+id DESC (timeline)", "SELECT * FROM user_actions WHERE project_id=1 ORDER BY id DESC LIMIT 200"},
+		{"user_actions by project+type IN (analyze)", "SELECT * FROM user_actions WHERE project_id=1 AND action_type IN ('delete','batch_delete','transform') ORDER BY id DESC LIMIT 100"},
+		{"keyframes by project (join clips)", "SELECT k.* FROM keyframes k JOIN clips c ON k.clip_id = c.id WHERE c.project_id=1"},
+		{"ai_plans by project", "SELECT * FROM ai_plans WHERE project_id=1 ORDER BY id DESC"},
+		{"ai_suggestions by project", "SELECT * FROM ai_suggestions WHERE project_id=1 ORDER BY id DESC"},
 	}
 
 	// 自动断言：每个查询的 PLAN 必须包含 "USING INDEX"，否则 failCount++

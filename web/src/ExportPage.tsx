@@ -29,12 +29,16 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   const [vcodec, setVcodec] = useState("");
   const [status, setStatus] = useState<"idle" | "running" | "done" | "failed">("idle");
   const [file, setFile] = useState("");
+  // 导出失败原因（status==="failed" 时显示，P1-6）
+  const [errorMessage, setErrorMessage] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
   const [showSummary, setShowSummary] = useState(false);
   // 阶段4：导出完成后加载操作报告（采纳率/操作分布/编辑时长）
   const [report, setReport] = useState<ActionReport | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pollCountRef = useRef(0);
+  // 卸载保护：防止轮询回调在组件卸载后 setState (P1-11)
+  const mountedRef = useRef(true);
   // 防双击触发双导出：setStatus("running") 是异步状态更新，DOM disabled 更新前
   // 第二次 click 仍会触发 onClick → run()，用 ref 同步守卫拦截 (M-4)
   const exportingRef = useRef(false);
@@ -53,7 +57,13 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   // 源 fps 异步加载后同步默认帧率，除非用户已手动选择
   useEffect(() => { if (!fpsUserTouched.current) setFps(defaultFps); }, [defaultFps]);
 
-  useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current); }, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (pollRef.current) clearInterval(pollRef.current);
+    };
+  }, []);
 
   function params(): ExportParams {
     return { resolution, fps, bitrate, vcodec };
@@ -64,26 +74,39 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     if (exportingRef.current) return;
     exportingRef.current = true;
     setStatus("running"); setFile("");
+    setErrorMessage(""); // 重置错误消息，避免显示上一次的错误(P1-6)
     setReport(null); // 重置报告，避免显示上一次导出的旧数据
     try {
       await startExportV2(projectId, params(), downscale);
-    } catch {
+    } catch (e) {
       setStatus("failed");
+      setErrorMessage(e instanceof Error ? e.message : ""); // 显示具体失败原因(P1-6)
       exportingRef.current = false; // 允许重试
       return;
     }
     if (pollRef.current) clearInterval(pollRef.current);
     pollCountRef.current = 0;
     pollRef.current = setInterval(async () => {
+      // 卸载保护：组件卸载后不再 setState(P1-11)
+      if (!mountedRef.current) {
+        if (pollRef.current) clearInterval(pollRef.current);
+        return;
+      }
       pollCountRef.current++;
       if (pollCountRef.current > 400) {
         setStatus("failed");
+        setErrorMessage("导出超时");
         exportingRef.current = false; // 允许重试
         if (pollRef.current) clearInterval(pollRef.current);
         return;
       }
       try {
         const st = await exportStatus(projectId);
+        // 卸载保护：await 期间组件可能已卸载(P1-11)
+        if (!mountedRef.current) {
+          if (pollRef.current) clearInterval(pollRef.current);
+          return;
+        }
         if (st.status === "done") {
           setStatus("done"); setFile(st.file || "");
           exportingRef.current = false; // 导出完成，允许下次导出
@@ -93,6 +116,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
           getActionReport(projectId).then(setReport).catch(() => {});
         } else if (st.status === "failed") {
           setStatus("failed");
+          setErrorMessage("导出失败");
           exportingRef.current = false; // 允许重试
           if (pollRef.current) clearInterval(pollRef.current);
         }
@@ -142,6 +166,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       {status === "failed" && (
         <div style={{ marginTop: 6 }}>
           <div style={{ color: "#ff453a" }}>导出失败</div>
+          {errorMessage && <div style={{ color: "#ff453a", fontSize: 12, marginTop: 2 }}>{errorMessage}</div>}
           <button onClick={() => run()}>重试</button>
           <button onClick={() => run(1080)} style={{ marginLeft: 6 }}>降参重试(1080p)</button>
         </div>

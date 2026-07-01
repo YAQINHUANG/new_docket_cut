@@ -909,6 +909,8 @@ describe("Timeline 拖动排序 (O-04)", () => {
 
       // 拖动到 clip2 之后（x=200）
       fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 200, clientY: 50 });
+      // useFakeTimers 接管了 rAF，需手动触发让 drawRafRef 回调执行(P1-性能4 rAF 节流)
+      act(() => { vi.runAllTimers(); });
 
       // 拖动期间 draw 应调用 setLineDash 绘制虚线指示线
       expect(setLineDashMock).toHaveBeenCalledWith([4, 4]);

@@ -12,8 +12,10 @@ USERNAME="${USERNAME:-admin}"
 PASSWORD="${PASSWORD:-admin}"
 # 告警阈值：剩余空间 < 20% 触发告警
 ALERT_THRESHOLD=20
-# 磁盘检查路径（项目数据目录，可通过环境变量覆盖；WSL 上 df -P ./data 反映项目数据卷）
-DATA_DIR="${DATA_DIR:-./data}"
+# 磁盘检查路径：默认基于脚本位置推算项目根的 data/ 目录，避免依赖运行目录 (P1-性能3)
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(dirname "$(dirname "$SCRIPT_DIR")")"
+DATA_DIR="${DATA_DIR:-$PROJECT_ROOT/data}"
 
 # ---- 依赖检查 ----
 command -v curl >/dev/null 2>&1 || { echo "P-06 storage: free=N/A [ERROR]" >&2; echo "  reason: curl 未安装，请执行 apt-get install -y curl" >&2; exit 1; }

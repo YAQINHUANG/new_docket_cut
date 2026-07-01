@@ -354,6 +354,9 @@ async function main(): Promise<void> {
   const samples: number[] = [];
   let lastStaticCalls = 0;
   let lastDynamicCalls = 0;
+  // P1-性能5：累积所有帧的动态 calls，ratio 语义 = 总动态 calls / 总静态 calls
+  // （lastDynamicCalls 是单帧值，单帧 ratio 会与 baseline-v1.0.md 中 554 这个总比值口径不符）
+  let totalDynamicCalls = 0;
 
   // 预热 5 次（让 JIT 优化稳定）
   for (let i = 0; i < 5; i++) {
@@ -380,6 +383,7 @@ async function main(): Promise<void> {
     const t1 = performance.now();
     samples.push(t1 - t0);
     lastDynamicCalls = dynCtx.callCount;
+    totalDynamicCalls += dynCtx.callCount;
   }
 
   samples.sort((a, b) => a - b);
@@ -391,16 +395,17 @@ async function main(): Promise<void> {
   // 即使 p95 < 16ms 也只输出 PASS-MOCK-INSUFFICIENT，不返回 0
   const pass = p95 < 16;
   const verdict = pass ? "PASS-MOCK-INSUFFICIENT" : "FAIL";
-  const ratio = lastStaticCalls > 0 ? (lastDynamicCalls / lastStaticCalls).toFixed(2) : "N/A";
+  // P1-性能5：ratio = 总动态 calls / 总静态 calls（静态层仅绘 1 次，总静态 = 单次静态 calls）
+  const ratio = lastStaticCalls > 0 ? (totalDynamicCalls / lastStaticCalls).toFixed(2) : "N/A";
 
   console.log(
     `P-04 render: p50=${p50.toFixed(2)}ms p95=${p95.toFixed(2)}ms p99=${p99.toFixed(2)}ms (n=${N}) [${verdict}] mode=mock`
   );
   console.log(
-    `  calls: static=${lastStaticCalls} (1次/视口) dynamic=${lastDynamicCalls} (每帧) ratio=${ratio}x`
+    `  calls: static=${lastStaticCalls} (1次/视口) dynamic=${lastDynamicCalls} (每帧) total_dynamic=${totalDynamicCalls} (N=${N} 帧累积) ratio=${ratio}x (= 总动态 calls / 总静态 calls)`
   );
   console.log(
-    `  Canvas 分层效果：静态层从「每帧重绘」降为「脏时重绘」，动态层每帧 ${lastDynamicCalls} calls << 总绘制 ${lastStaticCalls + lastDynamicCalls} calls`
+    `  Canvas 分层效果：静态层从「每帧重绘」降为「脏时重绘」，动态层每帧 ${lastDynamicCalls} calls × ${N} 帧 = ${totalDynamicCalls} 总动态 calls，对比静态层 ${lastStaticCalls} calls（仅脏时重建）`
   );
   console.log(
     `  ⚠️ mock 模式仅测量 JS 函数分发开销下界，不反映真实 GPU/CPU 像素渲染时间。`

@@ -24,7 +24,7 @@ EXPORT_EID=""
 cleanup() {
   # 清理本次创建的导出记录，避免污染数据库（exports 表）和磁盘（data/export/*.mp4）
   if [[ -n "$EXPORT_EID" && -n "$COOKIE_JAR" && -f "$COOKIE_JAR" ]]; then
-    curl -s -X DELETE "$BASE_URL/exports/$EXPORT_EID" -b "$COOKIE_JAR" >/dev/null 2>&1 || true
+    curl -s -X DELETE "$BASE_URL/api/exports/$EXPORT_EID" -b "$COOKIE_JAR" >/dev/null 2>&1 || true
   fi
   if [[ -n "$COOKIE_JAR" && -f "$COOKIE_JAR" ]]; then
     rm -f "$COOKIE_JAR"

@@ -3364,8 +3364,9 @@ func (s *server) generateAIPlanHandler(c *gin.Context) {
 			HasAudio:    src.WaveformPath != "",
 		})
 	}
-	// 调用 LLM，超时 30s（client 内部已有 1 次重试）
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+	// 调用 LLM，外层超时 65s：client 内部已有 30s HTTP 超时 + 1 次重试 + 2s 退避 = 62s 最坏情况，
+	// 外层必须 > 62s 才能让重试有机会执行（之前 30s 会切断重试路径）(P1-性能1)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 65*time.Second)
 	defer cancel()
 	output, err := s.d.LLMClient.GeneratePlan(ctx, planInput)
 	if err != nil {
@@ -3487,8 +3488,8 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 			tcs = newTcs
 		case "transform":
 			for name, val := range item.Fields {
-				if !applyTransformField(&tcs[item.ClipIndex], name, val) {
-					skipped = append(skipped, map[string]any{"item_index": i, "clip_index": item.ClipIndex, "reason": "unknown field: " + name})
+				if err := applyTransformField(&tcs[item.ClipIndex], name, val); err != nil {
+					skipped = append(skipped, map[string]any{"item_index": i, "clip_index": item.ClipIndex, "reason": err.Error()})
 				}
 			}
 		case "speed":
@@ -3530,9 +3531,11 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"clips": result})
 }
 
-// applyTransformField 把单个字段应用到 TClip，返回 false 表示字段名不在白名单 (L-06)。
+// applyTransformField 把单个字段应用到 TClip，返回 error 表示字段名不在白名单或值超出范围 (L-06 + P1-后端)。
 // 白名单与 transformHandler 一致（仅数值字段；fit_mode/flip_h/flip_v 等非数值字段不在计划支持范围）。
-func applyTransformField(tc *timeline.TClip, name string, val float64) bool {
+// 范围校验与 transformHandler 一致：brightness -1~1、contrast 0~3、saturation 0~3、temperature -1~1、tint -1~1。
+// 超范围的值返回 error，调用方将该项加入 skipped 列表（不污染已应用的其他字段）。
+func applyTransformField(tc *timeline.TClip, name string, val float64) error {
 	switch name {
 	case "tx":
 		tc.TX = val
@@ -3543,23 +3546,38 @@ func applyTransformField(tc *timeline.TClip, name string, val float64) bool {
 	case "rotation":
 		tc.Rotation = val
 	case "brightness":
+		if val < -1 || val > 1 {
+			return fmt.Errorf("brightness out of range: %v (must be -1 to 1)", val)
+		}
 		tc.Brightness = val
 	case "contrast":
+		if val < 0 || val > 3 {
+			return fmt.Errorf("contrast out of range: %v (must be 0 to 3)", val)
+		}
 		tc.Contrast = val
 	case "saturation":
+		if val < 0 || val > 3 {
+			return fmt.Errorf("saturation out of range: %v (must be 0 to 3)", val)
+		}
 		tc.Saturation = val
 	case "temperature":
+		if val < -1 || val > 1 {
+			return fmt.Errorf("temperature out of range: %v (must be -1 to 1)", val)
+		}
 		tc.Temperature = val
 	case "tint":
+		if val < -1 || val > 1 {
+			return fmt.Errorf("tint out of range: %v (must be -1 to 1)", val)
+		}
 		tc.Tint = val
 	case "fade_in_sec":
 		tc.FadeInSec = val
 	case "fade_out_sec":
 		tc.FadeOutSec = val
 	default:
-		return false
+		return fmt.Errorf("unknown field: %s", name)
 	}
-	return true
+	return nil
 }
 
 // rejectAIPlanHandler 更新计划状态为 rejected (L-06)。

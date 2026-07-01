@@ -102,8 +102,9 @@ export const AISuggestionBubble = memo(function AISuggestionBubble({
           aria-label="关闭"
           style={{
             position: "absolute",
-            top: 0,
-            right: 0,
+            // 挪到容器外避免圆形按钮与容器圆角重叠(P1-9)
+            top: -8,
+            right: -8,
             width: 44,
             height: 44,
             minHeight: 44,
