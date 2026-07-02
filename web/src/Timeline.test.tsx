@@ -1,4 +1,4 @@
-import { render, fireEvent, act } from "@testing-library/react";
+import { render, fireEvent, act, screen } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import React from "react";
 import { Timeline } from "./Timeline";
@@ -968,6 +968,39 @@ describe("Timeline 拖动排序 (O-04)", () => {
       expect(onReorder).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+// ============================================================================
+// T-401/T-402: 开发模式渲染计数器（Canvas 分层 static/dynamic 调用次数）
+// ============================================================================
+describe("Timeline 渲染计数器 (DEV 模式)", () => {
+  it("T-401: DEV 模式显示渲染计数器", () => {
+    vi.stubEnv("MODE", "development");
+    try {
+      render(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+      );
+      // 开发模式下应渲染一个显示 "static:N dynamic:N" 的 div
+      const counter = screen.queryByText(/static:\s*\d+\s+dynamic:\s*\d+/i);
+      expect(counter).toBeTruthy();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("T-402: 生产模式不显示渲染计数器", () => {
+    vi.stubEnv("MODE", "production");
+    try {
+      render(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+      );
+      // 生产模式下不应渲染计数器
+      const counter = screen.queryByText(/static:/i);
+      expect(counter).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 });

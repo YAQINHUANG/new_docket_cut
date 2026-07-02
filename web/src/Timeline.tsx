@@ -49,6 +49,11 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   // 静态层离屏 canvas：缓存色块/缩略图/波形/分组框/刻度尺/关键帧（数据/视图未变时跳过重建）
   const staticCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const staticDirtyRef = useRef(true);
+  // 开发模式渲染计数器：追踪 static/dynamic 层绘制次数，便于性能调试
+  const staticCountRef = useRef(0);
+  const dynamicCountRef = useRef(0);
+  // 触发计数器 div 重渲染（ref 变化本身不触发重渲染，需 setState 驱动）
+  const [, setRenderCounts] = useState(0);
   const prevDataRef = useRef<{ clips: typeof clips | null; sources: typeof sources | null; markers: typeof markers | null; keyframes: typeof keyframes | null }>({ clips: null, sources: null, markers: null, keyframes: null });
   // 视图参数追踪 ref 声明位置见 imgVersion/waveformVersion 之后（避免引用未初始化变量）
   // 容器 ref（ResizeObserver 监听尺寸变化，防抖 200ms 后标记静态层脏）
@@ -396,12 +401,16 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     }
 
     staticDirtyRef.current = false;
+    // 开发模式渲染计数器：静态层重建后递增
+    staticCountRef.current++;
   }, [clips, sources, pxPerSecond, scrollSec, W, H, getSheet, imgVersion, waveformVersion, keyframes, dpr]);
 
   // ---- 动态层绘制（主 canvas）：blit 静态层 + 播放头/选中高亮/标记点 ----
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    // 开发模式渲染计数器：动态层每次绘制递增
+    dynamicCountRef.current++;
     const ctx = canvas.getContext("2d")!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
@@ -523,6 +532,10 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         ctx.setLineDash([]);
         ctx.restore();
       }
+    }
+    // 开发模式触发计数器 div 重渲染（ref 变化本身不触发重渲染）
+    if (import.meta.env.MODE !== "production") {
+      setRenderCounts(c => c + 1);
     }
   }, [drawStatic, clips, sources, pxPerSecond, scrollSec, W, H, centerX, centerSec, multiSelectMode, selectedClipIds, markers, dpr, snapLineSec, dragReorder]);
 
@@ -968,6 +981,12 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         <canvas ref={overlayRef} width={W * dpr} height={H * dpr} data-testid="plan-overlay"
           aria-label="AI 计划覆盖层"
           style={{ position: "absolute", left: 0, top: 0, width: W, height: H, pointerEvents: "none", borderRadius: 4 }} />
+        {/* 开发模式渲染计数器：显示 static/dynamic 层绘制次数，便于性能调试 */}
+        {import.meta.env.MODE !== "production" && (
+          <div style={{ position: "absolute", bottom: 2, left: 4, fontSize: 10, fontFamily: "monospace", color: "rgba(255,255,0,0.8)", pointerEvents: "none", zIndex: 10 }}>
+            static:{staticCountRef.current} dynamic:{dynamicCountRef.current}
+          </div>
+        )}
       </div>
       {/* 接受/拒绝按钮：仅当有计划条目时显示 */}
       {planItems && planItems.length > 0 && (onApplyPlanItem || onRejectPlanItem) && (
