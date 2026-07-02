@@ -68,6 +68,8 @@ type server struct {
 	d       Deps
 	mu      sync.Mutex
 	exports map[int64]*expState
+	// aiSessions 记录已采纳 AI 建议的 sessionID，后续操作标记 suggested_by_ai=true (P1 TODO 补全)。
+	aiSessions sync.Map
 }
 
 const cookieName = "vsession"
@@ -1501,7 +1503,7 @@ func (s *server) refreshSessionLock(c *gin.Context, pid int64) {
 
 // logAction 记录用户编辑操作到 user_actions 表，失败不阻塞主操作 (L-07/L-05)。
 // sessionID 存储 cookie token 的 SHA-256 哈希前 16 位（不可逆），避免数据库泄露导致会话劫持 (M-安全)。
-// suggestedByAI 默认 false（除非操作源自 AI 建议采纳）。
+// suggestedByAI 在该 session 已采纳 AI 建议时为 true，否则 false (P1 TODO 补全)。
 // 写入后失效模式缓存，并异步更新策略权重（fire-and-forget，失败仅记录日志）(L-05)。
 func (s *server) logAction(c *gin.Context, projectID int64, actionType string, clipID int64, paramsJSON string) {
 	s.logActionSnapshot(c, projectID, actionType, clipID, paramsJSON, "", "")
@@ -1511,12 +1513,17 @@ func (s *server) logAction(c *gin.Context, projectID int64, actionType string, c
 // before/after 为空串时等价于 logAction（参数操作）。
 func (s *server) logActionSnapshot(c *gin.Context, projectID int64, actionType string, clipID int64, paramsJSON, before, after string) {
 	// sessionID 存储 token 的 SHA-256 哈希前 16 位，仅用于关联，不可反查原 token (M-安全)
+	// 若该 session 已采纳 AI 建议，标记 suggested_by_ai=true (P1 TODO 补全)
 	sessionID := ""
+	suggestedByAI := false
 	if cookie, err := c.Cookie(cookieName); err == nil && cookie != "" {
 		h := sha256.Sum256([]byte(cookie))
 		sessionID = hex.EncodeToString(h[:])[:16]
+		if _, ok := s.aiSessions.Load(sessionID); ok {
+			suggestedByAI = true
+		}
 	}
-	if err := s.d.Store.LogAction(projectID, actionType, clipID, paramsJSON, sessionID, false, before, after); err != nil {
+	if err := s.d.Store.LogAction(projectID, actionType, clipID, paramsJSON, sessionID, suggestedByAI, before, after); err != nil {
 		log.Printf("log action %q failed: %v", actionType, err)
 		return
 	}
@@ -3053,8 +3060,7 @@ func (s *server) getAdoptionRateHandler(c *gin.Context) {
 }
 
 // acceptAISuggestionHandler 标记建议为已采纳 (L-05)。
-// TODO: 后续该 session 的操作应通过 session_id 关联，标记为 suggested_by_ai=true（当前版本未实现，
-// suggested_by_ai 列恒为 0。L-07 完整版阶段 4 会实现该机制。）
+// 采纳后该 session 后续操作标记 suggested_by_ai=true，用于统计 AI 建议实际采纳率。
 // 仅允许 pending → accepted/rejected 转换，已终态建议不可重复操作 (L-1 状态机)。
 func (s *server) acceptAISuggestionHandler(c *gin.Context) {
 	pid := pathID(c)
@@ -3082,6 +3088,12 @@ func (s *server) acceptAISuggestionHandler(c *gin.Context) {
 	if err := s.d.Store.UpdateAISuggestionStatus(sid, "accepted"); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
+	}
+	// 标记该 session 后续操作为 AI 建议来源 (P1 TODO 补全)
+	if cookie, err := c.Cookie(cookieName); err == nil && cookie != "" {
+		h := sha256.Sum256([]byte(cookie))
+		sessionID := hex.EncodeToString(h[:])[:16]
+		s.aiSessions.Store(sessionID, true)
 	}
 	// 记录操作日志 (P2)
 	s.logAction(c, pid, "accept_suggestion", sug.ClipID, mustJSON(map[string]any{"suggestion_id": sid, "type": sug.SuggestionType}))

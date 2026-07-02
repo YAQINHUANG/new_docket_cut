@@ -3689,3 +3689,96 @@ func TestRejectAISuggestionLogsAction(t *testing.T) {
 		t.Fatal("reject_suggestion action not logged in user_actions")
 	}
 }
+
+// TestAcceptSuggestionMarksSubsequentActions 验证采纳 AI 建议后，
+// 该 session 后续操作标记 suggested_by_ai=true (P1 TODO 补全)。
+func TestAcceptSuggestionMarksSubsequentActions(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	src, _ := st.CreateSource(proj.ID, "/f/1.mp4")
+	st.UpdateSourceMeta(src.ID, store.SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	clip, _ := st.AppendClipWithFPS(proj.ID, src.ID, 0, 300, 30)
+	sid, _ := st.CreateAISuggestion(proj.ID, clip.ID, "suggest_keep", 1.0)
+
+	r := post(fmt.Sprintf("/projects/%d/ai-suggestion/%d/accept", proj.ID, sid), `{}`)
+	if r.StatusCode != 200 {
+		t.Fatalf("accept want 200 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+
+	// 触发后续编辑操作（transform），应被标记 suggested_by_ai=true
+	patchReq, _ := http.NewRequest(http.MethodPatch, apiURL(fmt.Sprintf("/projects/%d/clips/%d/transform", proj.ID, clip.ID)), strings.NewReader(`{"scale":1.5}`))
+	patchReq.Header.Set("Content-Type", "application/json")
+	pr, _ := client.Do(patchReq)
+	if pr.StatusCode != http.StatusOK {
+		t.Fatalf("transform want 200 got %d", pr.StatusCode)
+	}
+	pr.Body.Close()
+
+	actions, _ := st.ListActions(proj.ID, 50)
+	var transformAction *store.UserAction
+	for i := range actions {
+		if actions[i].ActionType == "transform" {
+			transformAction = &actions[i]
+			break
+		}
+	}
+	if transformAction == nil {
+		t.Fatalf("transform action not found in %d actions", len(actions))
+	}
+	if !transformAction.SuggestedByAI {
+		t.Errorf("transform suggested_by_ai=false, want true (session has accepted AI suggestion)")
+	}
+}
+
+// TestNonAcceptedSuggestionNotMarked 验证未采纳建议的 session，操作 suggested_by_ai=false。
+func TestNonAcceptedSuggestionNotMarked(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	src, _ := st.CreateSource(proj.ID, "/f/1.mp4")
+	st.UpdateSourceMeta(src.ID, store.SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	clip, _ := st.AppendClipWithFPS(proj.ID, src.ID, 0, 300, 30)
+
+	patchReq, _ := http.NewRequest(http.MethodPatch, apiURL(fmt.Sprintf("/projects/%d/clips/%d/transform", proj.ID, clip.ID)), strings.NewReader(`{"scale":1.0}`))
+	patchReq.Header.Set("Content-Type", "application/json")
+	pr, _ := client.Do(patchReq)
+	if pr.StatusCode != http.StatusOK {
+		t.Fatalf("transform want 200 got %d", pr.StatusCode)
+	}
+	pr.Body.Close()
+
+	actions, _ := st.ListActions(proj.ID, 10)
+	var transformAction *store.UserAction
+	for i := range actions {
+		if actions[i].ActionType == "transform" {
+			transformAction = &actions[i]
+			break
+		}
+	}
+	if transformAction == nil {
+		t.Fatalf("transform action not found in %d actions", len(actions))
+	}
+	if transformAction.SuggestedByAI {
+		t.Errorf("suggested_by_ai=true, want false (no AI suggestion accepted)")
+	}
+}
