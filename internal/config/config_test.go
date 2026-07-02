@@ -43,3 +43,47 @@ func TestLoadMissingRequired(t *testing.T) {
 		t.Error("expected error for missing addr/data_dir, got nil")
 	}
 }
+
+// TestConfigInvalidLLMProvider 验证非法 LLM Provider 返回错误 (P2-10)。
+// 修复前：Provider 可为任意值（如拼写错误 "cluod"），main.go 按 provider 注入客户端，错误值可能静默不注入。
+// 修复后：校验 Provider ∈ {"", "cloud", "ollama", "hybrid"}，非法值返回错误。
+func TestConfigInvalidLLMProvider(t *testing.T) {
+	dir := t.TempDir()
+
+	// 合法 Provider 值应通过
+	validProviders := []string{"", "cloud", "ollama", "hybrid"}
+	for _, p := range validProviders {
+		p := p
+		t.Run("valid_"+p, func(t *testing.T) {
+			path := filepath.Join(dir, "valid_"+p+".yaml")
+			providerYaml := p
+			if providerYaml == "" {
+				// 空值：省略 provider 字段
+				os.WriteFile(path, []byte("server:\n  addr: \":9090\"\n  data_dir: \"d\"\nauth:\n  username: \"u\"\n  password_hash: \"h\"\n"), 0o600)
+			} else {
+				os.WriteFile(path, []byte("server:\n  addr: \":9090\"\n  data_dir: \"d\"\nauth:\n  username: \"u\"\n  password_hash: \"h\"\nllm:\n  provider: \""+providerYaml+"\"\n"), 0o600)
+			}
+			c, err := Load(path)
+			if err != nil {
+				t.Fatalf("valid provider %q should pass, got error: %v", p, err)
+			}
+			if c == nil {
+				t.Fatal("config should not be nil")
+			}
+		})
+	}
+
+	// 非法 Provider 值应返回错误
+	invalidProviders := []string{"cluod", "Cloud", "deepseek", "openai", "random"}
+	for _, p := range invalidProviders {
+		p := p
+		t.Run("invalid_"+p, func(t *testing.T) {
+			path := filepath.Join(dir, "invalid_"+p+".yaml")
+			os.WriteFile(path, []byte("server:\n  addr: \":9090\"\n  data_dir: \"d\"\nauth:\n  username: \"u\"\n  password_hash: \"h\"\nllm:\n  provider: \""+p+"\"\n"), 0o600)
+			_, err := Load(path)
+			if err == nil {
+				t.Fatalf("invalid provider %q should return error", p)
+			}
+		})
+	}
+}

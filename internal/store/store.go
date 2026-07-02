@@ -309,6 +309,11 @@ func Open(path string) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
+// Exec 执行原始 SQL 语句，返回 sql.Result。用于测试或高级运维场景（如破坏单表以触发错误路径）。
+func (s *Store) Exec(query string, args ...any) (sql.Result, error) {
+	return s.db.Exec(query, args...)
+}
+
 // allowedEnsureTables 是 ensureColumn 允许操作的表名白名单。
 // ensureColumn 仅在 Open 中以硬编码表名调用，白名单防止任何外部输入混入 SQL 拼接 (B16)。
 // user_actions 在 Open 中由 ensureColumnUserActions 经硬编码列名调用，纳入白名单统一走 ensureColumn (L-1)。
@@ -923,6 +928,16 @@ func (s *Store) MaxGroupID(projectID int64) int64 {
 	return m
 }
 
+// WithLock 在 Store.mu 互斥锁保护下执行 fn，用于串行化读-改-写操作避免并发丢失更新 (P1-后端2)。
+// groupNewHandler/groupDuplicateHandler 中的 ListClips→MaxGroupID→PushHistoryAndReplaceTx
+// 三步非原子，并发请求会读到相同 MaxGroupID 导致重复 group_id 或后写覆盖前写导致组丢失。
+// 用 WithLock 包裹整个 editWithHistory 调用确保串行执行。
+func (s *Store) WithLock(fn func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return fn()
+}
+
 // CanUndoRedo 返回项目当前可撤销/可重做的快照数量是否大于零。
 func (s *Store) CanUndoRedo(projectID int64) (canUndo, canRedo bool) {
 	if err := s.db.QueryRow("SELECT COUNT(*) > 0 FROM snaps WHERE project_id=? AND stack='undo'", projectID).Scan(&canUndo); err != nil {
@@ -1025,9 +1040,11 @@ func (s *Store) PushHistoryAndReplaceTx(projectID int64, clips []ClipInput) erro
 
 // Undo 事务化：读当前快照→插入 redo→删除 undo→restoreProject 全部在同一事务内 (T2)。
 // 任意一步出错则 tx.Rollback()，保证 undo 栈与项目数据一致。
+// 用 seq 精确删除快照，避免 json 匹配误删多条相同 JSON 的快照 (P1-后端4)。
 func (s *Store) Undo(projectID int64) error {
 	var jsonStr string
-	err := s.db.QueryRow("SELECT json FROM snaps WHERE project_id=? AND stack='undo' ORDER BY seq DESC LIMIT 1", projectID).Scan(&jsonStr)
+	var undoSeq int
+	err := s.db.QueryRow("SELECT json, seq FROM snaps WHERE project_id=? AND stack='undo' ORDER BY seq DESC LIMIT 1", projectID).Scan(&jsonStr, &undoSeq)
 	if err == sql.ErrNoRows {
 		return errors.New("nothing to undo")
 	}
@@ -1059,7 +1076,7 @@ func (s *Store) Undo(projectID int64) error {
 	if _, err := tx.Exec("INSERT INTO snaps(project_id,stack,seq,json) VALUES(?,'redo',?,?)", projectID, maxSeq+1, string(cb)); err != nil {
 		return fmt.Errorf("insert redo snap: %w", err)
 	}
-	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=? AND stack='undo' AND json=?", projectID, jsonStr); err != nil {
+	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=? AND stack='undo' AND seq=?", projectID, undoSeq); err != nil {
 		return fmt.Errorf("delete undo snap: %w", err)
 	}
 	if err := s.restoreProjectTx(tx, projectID, snap); err != nil {
@@ -1246,6 +1263,38 @@ func (s *Store) CopyKeyframes(srcClipID, dstClipID int64) error {
 	return tx.Commit()
 }
 
+// TransferKeyframesTx 事务化转移关键帧：将 fromClipID 中满足 shouldTransfer 的关键帧
+// 复制到 toClipID（经 timeShift 调整时间）并从 fromClipID 删除 (P1-后端3)。
+// 若 toClipID==0，仅删除满足条件的关键帧（freeze 无 right 片段场景）。
+// 整个操作在一个事务内完成，中途失败自动回滚，不会出现部分转移。
+func (s *Store) TransferKeyframesTx(fromClipID, toClipID int64, shouldTransfer func(Keyframe) bool, timeShift func(Keyframe) float64) error {
+	kfs, err := s.ListKeyframes(fromClipID)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, kf := range kfs {
+		if !shouldTransfer(kf) {
+			continue
+		}
+		if toClipID != 0 {
+			newTime := timeShift(kf)
+			if _, err := tx.Exec("INSERT INTO keyframes(clip_id,property,time_sec,value,easing) VALUES(?,?,?,?,?)",
+				toClipID, kf.Property, newTime, kf.Value, kf.Easing); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec("DELETE FROM keyframes WHERE id=?", kf.ID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // SnapshotData 是 undo/redo 快照的完整数据（含关键帧）(H-2)。
 type SnapshotData struct {
 	Clips     []ClipInput `json:"clips"`
@@ -1253,6 +1302,8 @@ type SnapshotData struct {
 }
 
 // snapshotProject 快照项目的完整状态（片段+关键帧）(H-2)。
+// MUST NOT be called within a tx — 会与 MaxOpenConns=1 的活动事务抢占唯一连接导致死锁。
+// 调用方如需在事务内使用快照，应在事务外先调用本函数读取快照，再开启事务执行写操作。
 func (s *Store) snapshotProject(projectID int64) (SnapshotData, error) {
 	clips, err := s.snapshotClips(projectID)
 	if err != nil {
@@ -1335,9 +1386,11 @@ func unmarshalSnapshot(jsonStr string) (SnapshotData, error) {
 
 // Redo 事务化：读当前快照→插入 undo→删除 redo→restoreProject 全部在同一事务内 (T2)。
 // 任意一步出错则 tx.Rollback()，保证 redo 栈与项目数据一致。
+// 用 seq 精确删除快照，避免 json 匹配误删多条相同 JSON 的快照 (P1-后端4)。
 func (s *Store) Redo(projectID int64) error {
 	var jsonStr string
-	err := s.db.QueryRow("SELECT json FROM snaps WHERE project_id=? AND stack='redo' ORDER BY seq DESC LIMIT 1", projectID).Scan(&jsonStr)
+	var redoSeq int
+	err := s.db.QueryRow("SELECT json, seq FROM snaps WHERE project_id=? AND stack='redo' ORDER BY seq DESC LIMIT 1", projectID).Scan(&jsonStr, &redoSeq)
 	if err == sql.ErrNoRows {
 		return errors.New("nothing to redo")
 	}
@@ -1369,7 +1422,7 @@ func (s *Store) Redo(projectID int64) error {
 	if _, err := tx.Exec("INSERT INTO snaps(project_id,stack,seq,json) VALUES(?,'undo',?,?)", projectID, maxSeq+1, string(cb)); err != nil {
 		return fmt.Errorf("insert undo snap: %w", err)
 	}
-	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=? AND stack='redo' AND json=?", projectID, jsonStr); err != nil {
+	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=? AND stack='redo' AND seq=?", projectID, redoSeq); err != nil {
 		return fmt.Errorf("delete redo snap: %w", err)
 	}
 	if err := s.restoreProjectTx(tx, projectID, snap); err != nil {

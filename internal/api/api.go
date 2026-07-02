@@ -75,6 +75,13 @@ type server struct {
 const cookieName = "vsession"
 
 func New(d Deps) http.Handler {
+	_, r := newServerWithRoutes(d)
+	return r
+}
+
+// newServerWithRoutes 创建 server 实例并注册路由，返回 server 实例和 http.Handler (P1-后端5)。
+// New 仅返回 http.Handler；newServerWithRoutes 额外返回 *server 供测试访问内部状态（如 aiSessions）。
+func newServerWithRoutes(d Deps) (*server, http.Handler) {
 	if d.FPS <= 0 {
 		d.FPS = 30
 	}
@@ -82,6 +89,12 @@ func New(d Deps) http.Handler {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(gin.Recovery())
+	s.registerRoutes(r)
+	return s, r
+}
+
+// registerRoutes 在 *server 上注册所有路由（从 New 提取，便于测试复用）。
+func (s *server) registerRoutes(r *gin.Engine) {
 	r.POST("/api/login", s.login)
 	r.POST("/api/logout", s.logout)
 	authed := r.Group("/api", s.requireAuth)
@@ -167,7 +180,6 @@ func New(d Deps) http.Handler {
 	authed.GET("/files/*path", s.serveFile)
 	r.GET("/health", s.healthHandler)
 	r.GET("/ws/progress", s.wsProgressHandler)
-	return r
 }
 
 // StaticCacheControl 包装静态文件处理器：内容哈希资源(/assets/)长缓存(immutable)，
@@ -211,6 +223,10 @@ func (s *server) login(c *gin.Context) {
 func (s *server) logout(c *gin.Context) {
 	if tok, err := c.Cookie(cookieName); err == nil {
 		s.d.Auth.DropSession(tok)
+		// 清理 aiSessions 中该 session 的条目，避免内存泄漏 (P1-后端5)。
+		// key 与 logAction/acceptAISuggestionHandler 一致：SHA-256(token) 前 16 位 hex。
+		h := sha256.Sum256([]byte(tok))
+		s.aiSessions.Delete(hex.EncodeToString(h[:])[:16])
 	}
 	c.SetSameSite(http.SameSiteLaxMode)
 	c.SetCookie(cookieName, "", -1, "/", "", false, true)
@@ -236,6 +252,11 @@ func (s *server) createProject(c *gin.Context) {
 
 func (s *server) renameProjectHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P0)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(404, gin.H{"error": "project not found"})
+		return
+	}
 	var body struct {
 		Name string `json:"name"`
 	}
@@ -256,8 +277,9 @@ func (s *server) renameProjectHandler(c *gin.Context) {
 
 func (s *server) duplicateProjectHandler(c *gin.Context) {
 	pid := pathID(c)
-	proj, err := s.d.Store.GetProject(pid)
-	if err != nil {
+	// 校验项目归属当前用户，防越权操作他人项目 (P0)
+	proj, ok := s.projectBelongsToUser(pid)
+	if !ok {
 		c.JSON(404, gin.H{"error": "project not found"})
 		return
 	}
@@ -278,6 +300,11 @@ func (s *server) duplicateProjectHandler(c *gin.Context) {
 
 func (s *server) deleteProjectHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P0)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(404, gin.H{"error": "project not found"})
+		return
+	}
 	// 删除项目前先获取所有 source IDs，删除后清理对应的帧缓存目录 (B9)
 	srcs, _ := s.d.Store.ListSources(pid)
 	if err := s.d.Store.DeleteProject(pid); err != nil {
@@ -368,6 +395,11 @@ func (s *server) getProjectHandler(c *gin.Context) {
 
 func (s *server) importSource(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P0)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(404, gin.H{"error": "project not found"})
+		return
+	}
 	s.refreshSessionLock(c, pid)
 	var body struct{ Path string }
 	if err := c.BindJSON(&body); err != nil {
@@ -405,6 +437,11 @@ func (s *server) importSource(c *gin.Context) {
 
 func (s *server) importBatchHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P0)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(404, gin.H{"error": "project not found"})
+		return
+	}
 	// 续期会话锁，与 importSource/uploadSourceHandler 保持一致 (打磨项 1)。
 	// 批量导入可能持续 30 分钟+，TTL 过期会被其他会话抢占该项目。
 	s.refreshSessionLock(c, pid)
@@ -443,6 +480,10 @@ func (s *server) importBatchHandler(c *gin.Context) {
 		}
 		src, err := s.d.Store.CreateSource(pid, p)
 		if err != nil {
+			// CreateSource 失败记录日志并在 results 中追加错误项 (P2-3)。
+			// 修复前静默 continue，前端无法看到哪些路径失败。
+			log.Printf("importBatch: create source failed for %s: %v", p, err)
+			results = append(results, map[string]any{"path": p, "status": "error", "error": err.Error()})
 			continue
 		}
 		if s.d.Jobs != nil {
@@ -582,6 +623,11 @@ func (s *server) listSources(c *gin.Context) {
 
 func (s *server) appendClip(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	s.refreshSessionLock(c, pid)
 	var body struct {
 		SourceID int64 `json:"source_id"`
@@ -632,6 +678,11 @@ func (s *server) listClips(c *gin.Context) {
 // 失败自动重试 3 次（指数退避）。导出记录持久化到 exports 表。
 func (s *server) export(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	s.refreshSessionLock(c, pid) // (P1-2) 续期会话锁，避免长导出期间 TTL 过期被抢占
 	var body struct {
 		Resolution string `json:"resolution"` // 720p|1080p|4k
@@ -1021,11 +1072,15 @@ func (s *server) serveFile(c *gin.Context) {
 		switch segs[0] {
 		case "export":
 			fname := strings.TrimSuffix(segs[1], ".mp4")
-			if eid, err := strconv.ParseInt(fname, 10, 64); err == nil {
-				if _, ok := s.exportBelongsToUser(eid); !ok {
-					c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
-					return
-				}
+			eid, err := strconv.ParseInt(fname, 10, 64)
+			if err != nil {
+				// 文件名非数字：归属校验无法执行，直接拒绝 (P2-1)
+				c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+				return
+			}
+			if _, ok := s.exportBelongsToUser(eid); !ok {
+				c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+				return
 			}
 		case "proxy", "strip", "frames", "waveform":
 			// segs[1] 可能是 "<sid>.mp4" / "<sid>.json" / "<sid>_480.mp4"（480p 代理）/ "<sid>"（目录），
@@ -1034,28 +1089,40 @@ func (s *server) serveFile(c *gin.Context) {
 			if dot := strings.IndexAny(sidStr, "._"); dot >= 0 {
 				sidStr = sidStr[:dot]
 			}
-			if sid, err := strconv.ParseInt(sidStr, 10, 64); err == nil {
-				src, err := s.d.Store.GetSource(sid)
-				if err != nil || src == nil {
-					c.JSON(http.StatusNotFound, gin.H{"error": "source not found"})
-					return
-				}
-				if _, ok := s.projectBelongsToUser(src.ProjectID); !ok {
-					c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
-					return
-				}
+			sid, err := strconv.ParseInt(sidStr, 10, 64)
+			if err != nil {
+				// 文件名非数字：归属校验无法执行，直接拒绝 (P2-1)
+				c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+				return
+			}
+			src, err := s.d.Store.GetSource(sid)
+			if err != nil || src == nil {
+				c.JSON(http.StatusNotFound, gin.H{"error": "source not found"})
+				return
+			}
+			if _, ok := s.projectBelongsToUser(src.ProjectID); !ok {
+				c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+				return
 			}
 		}
 	}
 	abs := filepath.Join(s.d.DataDir, rel)
 	// 二次校验：解析后的绝对路径必须在 DataDir 下
+	// 必须用 dataAbs + 分隔符前缀匹配，否则 DataDir=/app/data 会匹配 /app/dataevil/x.mp4 (P2-2)
 	dataAbs, _ := filepath.Abs(s.d.DataDir)
 	fileAbs, _ := filepath.Abs(abs)
-	if !strings.HasPrefix(fileAbs, dataAbs) {
+	if !isPathWithinDir(fileAbs, dataAbs) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "path not allowed"})
 		return
 	}
 	c.File(abs)
+}
+
+// isPathWithinDir 检查 fileAbs 是否在 dataAbs 目录内 (P2-2)。
+// 必须用 dataAbs + 分隔符前缀匹配，否则 DataDir=/app/data 会匹配 /app/dataevil/x.mp4。
+// 提取为独立纯函数便于测试边界逻辑。
+func isPathWithinDir(fileAbs, dataAbs string) bool {
+	return fileAbs == dataAbs || strings.HasPrefix(fileAbs, dataAbs+string(filepath.Separator))
 }
 
 // pathID 从路由 :id 参数解析项目 ID (P2-8)。
@@ -1141,6 +1208,11 @@ func (s *server) frameHandler(c *gin.Context) {
 	}
 	if src.Status != "ready" || src.ProxyPath == "" {
 		c.JSON(http.StatusNotFound, gin.H{"error": "source not ready"})
+		return
+	}
+	// 上限校验：sec 超过源时长时拒绝，避免 ffmpeg seek 到源末尾产生空帧或异常 (P2-4)
+	if src.DurationSec > 0 && sec > src.DurationSec {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "sec exceeds source duration"})
 		return
 	}
 	dir := filepath.Join(s.d.DataDir, "frames", strconv.FormatInt(sid, 10))
@@ -1297,6 +1369,11 @@ func (s *server) relinkHandler(c *gin.Context) {
 // uploadSourceHandler 接收手机端上传的视频文件，保存后走完整导入流水线 (L-19)。
 func (s *server) uploadSourceHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P0)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(404, gin.H{"error": "project not found"})
+		return
+	}
 	s.refreshSessionLock(c, pid)
 	file, err := c.FormFile("file")
 	if err != nil {
@@ -1611,6 +1688,11 @@ func parseActionTime(s string) (time.Time, error) {
 
 func (s *server) splitHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	var body struct {
 		ClipID int64 `json:"clip_id"`
 		Offset int   `json:"offset"`
@@ -1638,7 +1720,7 @@ func (s *server) splitHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	// 转移关键帧到右半片段 (M-2)
+	// 转移关键帧到右半片段 (M-2)，事务化避免部分转移 (P1-后端3)
 	// 关键帧 time_sec 是时间线坐标（已除 speed），splitTimeSec 也需用时间线坐标。
 	// 左半保留原 ID，关键帧 time_sec < splitTimeSec 的留在左半（split 点本身归 right）
 	// 右半获得新 ID，关键帧 time_sec >= splitTimeSec 的移到右半并调整时间
@@ -1654,27 +1736,13 @@ func (s *server) splitHandler(c *gin.Context) {
 		for i, cl := range clips {
 			if cl.ID == body.ClipID && i+1 < len(clips) {
 				rightID := clips[i+1].ID
-				// 获取原片段的关键帧
-				kfs, err := s.d.Store.ListKeyframes(body.ClipID)
-				if err != nil {
-					log.Printf("split clip %d list keyframes failed: %v", body.ClipID, err)
+				if err := s.d.Store.TransferKeyframesTx(body.ClipID, rightID,
+					func(kf store.Keyframe) bool { return kf.TimeSec >= splitTimeSec },
+					func(kf store.Keyframe) float64 { return kf.TimeSec - splitTimeSec },
+				); err != nil {
+					log.Printf("split clip %d transfer keyframes to %d failed: %v", body.ClipID, rightID, err)
 					c.JSON(http.StatusInternalServerError, gin.H{"error": "clip split succeeded but keyframe transfer failed"})
 					return
-				}
-				for _, kf := range kfs {
-					if kf.TimeSec >= splitTimeSec {
-						// 移到右半，调整时间
-						if _, err := s.d.Store.AddKeyframe(rightID, kf.Property, kf.TimeSec-splitTimeSec, kf.Value, kf.Easing); err != nil {
-							log.Printf("split clip %d add keyframe to %d failed: %v", body.ClipID, rightID, err)
-							c.JSON(http.StatusInternalServerError, gin.H{"error": "clip split succeeded but keyframe transfer failed"})
-							return
-						}
-						if err := s.d.Store.DeleteKeyframe(kf.ID); err != nil {
-							log.Printf("split clip %d delete keyframe %d failed: %v", body.ClipID, kf.ID, err)
-							c.JSON(http.StatusInternalServerError, gin.H{"error": "clip split succeeded but keyframe transfer failed"})
-							return
-						}
-					}
 				}
 				break
 			}
@@ -1686,6 +1754,11 @@ func (s *server) splitHandler(c *gin.Context) {
 
 func (s *server) deleteHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	cid := pathIDFromParam(c, "cid")
 	before, _ := s.d.Store.ListClips(pid) // 结构操作前后快照 (Task 4.1 Step 1)
 	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
@@ -1701,6 +1774,11 @@ func (s *server) deleteHandler(c *gin.Context) {
 
 func (s *server) trimHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	cid := pathIDFromParam(c, "cid")
 	var body struct {
 		InFrame  int `json:"in_frame"`
@@ -1771,6 +1849,11 @@ func (s *server) healthHandler(c *gin.Context) {
 // missingHandler 检测并标记项目内源文件缺失的源。
 func (s *server) missingHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	srcs, err := s.d.Store.ListSources(pid)
 	if err != nil {
 		c.JSON(500, gin.H{"error": err.Error()})
@@ -1805,6 +1888,11 @@ func (s *server) storageHandler(c *gin.Context) {
 // openHandler 检测项目是否被其他会话打开。force=true 时强制占用（覆盖他人锁）。
 func (s *server) openHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(404, gin.H{"error": "project not found"})
+		return
+	}
 	tok, _ := c.Cookie(cookieName)
 	force := c.Query("force") == "true"
 	if s.d.SessionLocker != nil {
@@ -1823,6 +1911,11 @@ func (s *server) openHandler(c *gin.Context) {
 
 func (s *server) closeHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(404, gin.H{"error": "project not found"})
+		return
+	}
 	tok, _ := c.Cookie(cookieName)
 	if s.d.SessionLocker != nil {
 		s.d.SessionLocker.Release(pid, tok)
@@ -1834,6 +1927,11 @@ func (s *server) closeHandler(c *gin.Context) {
 
 func (s *server) moveDirHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	cid := pathIDFromParam(c, "cid")
 	var body struct {
 		Dir int `json:"dir"`
@@ -1856,6 +1954,11 @@ func (s *server) moveDirHandler(c *gin.Context) {
 
 func (s *server) mergeHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	cid := pathIDFromParam(c, "cid")
 	before, _ := s.d.Store.ListClips(pid) // 结构操作前后快照 (Task 4.1 Step 1)
 	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
@@ -1871,6 +1974,11 @@ func (s *server) mergeHandler(c *gin.Context) {
 
 func (s *server) duplicateHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	cid := pathIDFromParam(c, "cid")
 	before, _ := s.d.Store.ListClips(pid) // 结构操作前后快照 (Task 4.1 Step 1)
 	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
@@ -1897,6 +2005,11 @@ func (s *server) duplicateHandler(c *gin.Context) {
 
 func (s *server) pasteHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	var body struct {
 		SourceID        int64  `json:"source_id"`
 		InFrame         int    `json:"in_frame"`
@@ -2015,6 +2128,11 @@ func (s *server) pasteHandler(c *gin.Context) {
 
 func (s *server) groupNewHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	var body struct {
 		ClipID int64 `json:"clip_id"`
 	}
@@ -2022,11 +2140,16 @@ func (s *server) groupNewHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
-	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-		newID := s.d.Store.MaxGroupID(pid) + 1
-		return timeline.NewGroup(tcs, body.ClipID, newID)
-	})
-	if err != nil {
+	// 用 Store.mu 串行化整个 editWithHistory，防止并发 group_new 读到相同 MaxGroupID (P1-后端2)
+	var clips []store.Clip
+	if err := s.d.Store.WithLock(func() error {
+		var e error
+		clips, e = s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+			newID := s.d.Store.MaxGroupID(pid) + 1
+			return timeline.NewGroup(tcs, body.ClipID, newID)
+		})
+		return e
+	}); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -2036,6 +2159,11 @@ func (s *server) groupNewHandler(c *gin.Context) {
 
 func (s *server) groupJoinHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	var body struct {
 		ClipID  int64 `json:"clip_id"`
 		GroupID int64 `json:"group_id"`
@@ -2057,6 +2185,11 @@ func (s *server) groupJoinHandler(c *gin.Context) {
 
 func (s *server) groupLeaveHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	cid := pathIDFromParam(c, "cid")
 	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.LeaveGroup(tcs, cid)
@@ -2071,6 +2204,11 @@ func (s *server) groupLeaveHandler(c *gin.Context) {
 
 func (s *server) groupDeleteHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	gid := pathIDFromParam(c, "gid")
 	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.DeleteGroup(tcs, gid)
@@ -2085,12 +2223,22 @@ func (s *server) groupDeleteHandler(c *gin.Context) {
 
 func (s *server) groupDuplicateHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	gid := pathIDFromParam(c, "gid")
-	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-		newID := s.d.Store.MaxGroupID(pid) + 1
-		return timeline.DuplicateGroup(tcs, gid, newID)
-	})
-	if err != nil {
+	// 用 Store.mu 串行化整个 editWithHistory，防止并发 group_duplicate 读到相同 MaxGroupID (P1-后端2)
+	var clips []store.Clip
+	if err := s.d.Store.WithLock(func() error {
+		var e error
+		clips, e = s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+			newID := s.d.Store.MaxGroupID(pid) + 1
+			return timeline.DuplicateGroup(tcs, gid, newID)
+		})
+		return e
+	}); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -2100,6 +2248,11 @@ func (s *server) groupDuplicateHandler(c *gin.Context) {
 
 func (s *server) groupMoveHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	gid := pathIDFromParam(c, "gid")
 	var body struct {
 		Dir int `json:"dir"`
@@ -2121,6 +2274,11 @@ func (s *server) groupMoveHandler(c *gin.Context) {
 
 func (s *server) groupDissolveHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	gid := pathIDFromParam(c, "gid")
 	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.Dissolve(tcs, gid)
@@ -2135,6 +2293,11 @@ func (s *server) groupDissolveHandler(c *gin.Context) {
 
 func (s *server) undoHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	s.refreshSessionLock(c, pid)
 	if err := s.d.Store.Undo(pid); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
@@ -2149,6 +2312,11 @@ func (s *server) undoHandler(c *gin.Context) {
 
 func (s *server) redoHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	s.refreshSessionLock(c, pid)
 	if err := s.d.Store.Redo(pid); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
@@ -2166,6 +2334,11 @@ func (s *server) redoHandler(c *gin.Context) {
 
 func (s *server) transformHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	s.refreshSessionLock(c, pid)
 	cid := pathIDFromParam(c, "cid")
 	var body struct {
@@ -2311,6 +2484,11 @@ func (s *server) transformHandler(c *gin.Context) {
 
 func (s *server) aspectHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	s.refreshSessionLock(c, pid)
 	var body struct {
 		Ratio string `json:"ratio"`
@@ -2337,6 +2515,11 @@ func (s *server) aspectHandler(c *gin.Context) {
 
 func (s *server) copyAttrsHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	s.refreshSessionLock(c, pid)
 	cid := pathIDFromParam(c, "cid")
 	var body struct {
@@ -2408,6 +2591,11 @@ func (s *server) copyAttrsHandler(c *gin.Context) {
 
 func (s *server) replaceHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	s.refreshSessionLock(c, pid)
 	cid := pathIDFromParam(c, "cid")
 	var body struct {
@@ -2475,6 +2663,11 @@ func (s *server) replaceHandler(c *gin.Context) {
 // setClipSpeed 设置片段调速（0.25-4.0），持久化并推送历史快照
 func (s *server) setClipSpeed(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	s.refreshSessionLock(c, pid)
 	cid := pathIDFromParam(c, "cid")
 	var body struct {
@@ -2518,6 +2711,11 @@ func (s *server) setClipSpeed(c *gin.Context) {
 // setClipVolume 设置片段音量(0-3.0)和静音状态，持久化并推送历史快照
 func (s *server) setClipVolume(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	s.refreshSessionLock(c, pid)
 	cid := pathIDFromParam(c, "cid")
 	var body struct {
@@ -2563,6 +2761,11 @@ func (s *server) setClipVolume(c *gin.Context) {
 // batchDeleteClips 批量删除片段，推送历史快照用于撤销
 func (s *server) batchDeleteClips(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	s.refreshSessionLock(c, pid)
 	var body struct {
 		IDs []int64 `json:"ids"`
@@ -2660,6 +2863,11 @@ func (s *server) probeFileHandler(c *gin.Context) {
 // 将原片段在 frame 处拆分为左右两半，中间插入一个单帧定格片段(in=frame, out=frame+1)。
 func (s *server) freezeHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	cid := pathIDFromParam(c, "cid")
 	var body struct {
 		Frame int `json:"frame"`
@@ -2721,7 +2929,7 @@ func (s *server) freezeHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	// 转移关键帧 (H-3, M-1)：
+	// 转移关键帧 (H-3, M-1)，事务化避免部分转移 (P1-后端3)：
 	// 关键帧 time_sec 是时间线坐标（已除 speed），freezeTimeSec 也需用时间线坐标。
 	// left 沿用原 ID，关键帧 time_sec < freezeTimeSec 的留在 left（不含 freeze 点本身）
 	// freeze 是新片段，占用 [freezeTimeSec, freezeTimeSec + frameDurSec) 时间窗口，不转移关键帧
@@ -2751,31 +2959,14 @@ func (s *server) freezeHandler(c *gin.Context) {
 				}
 			}
 		}
-		// 获取原片段的关键帧（仍关联在原 ID 上，因为 left 沿用原 ID）
-		kfs, err := s.d.Store.ListKeyframes(cid)
-		if err != nil {
-			log.Printf("freeze clip %d list keyframes failed: %v", cid, err)
+		// TransferKeyframesTx toClipID=0 时仅删除匹配关键帧（无 right 片段场景）
+		if err := s.d.Store.TransferKeyframesTx(cid, rightID,
+			func(kf store.Keyframe) bool { return kf.TimeSec >= freezeEndSec },
+			func(kf store.Keyframe) float64 { return kf.TimeSec - freezeEndSec },
+		); err != nil {
+			log.Printf("freeze clip %d transfer keyframes failed: %v", cid, err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "clip freeze succeeded but keyframe transfer failed"})
 			return
-		}
-		for _, kf := range kfs {
-			// 仅转移完全在 freeze 片段之后的关键帧；freeze 窗口内的留在 left 防止负 time_sec
-			if kf.TimeSec >= freezeEndSec {
-				// 有 right 片段时转移到 right 并调整时间；无 right 时直接丢弃（仅删除）
-				if rightID != 0 {
-					newTime := kf.TimeSec - freezeEndSec
-					if _, err := s.d.Store.AddKeyframe(rightID, kf.Property, newTime, kf.Value, kf.Easing); err != nil {
-						log.Printf("freeze clip %d add keyframe to %d failed: %v", cid, rightID, err)
-						c.JSON(http.StatusInternalServerError, gin.H{"error": "clip freeze succeeded but keyframe transfer failed"})
-						return
-					}
-				}
-				if err := s.d.Store.DeleteKeyframe(kf.ID); err != nil {
-					log.Printf("freeze clip %d delete keyframe %d failed: %v", cid, kf.ID, err)
-					c.JSON(http.StatusInternalServerError, gin.H{"error": "clip freeze succeeded but keyframe transfer failed"})
-					return
-				}
-			}
 		}
 	}
 	s.logActionSnapshot(c, pid, "freeze", cid, mustJSON(map[string]any{"frame": body.Frame}), clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
@@ -2785,6 +2976,11 @@ func (s *server) freezeHandler(c *gin.Context) {
 // reverseHandler 设置片段倒放 (L-15)。
 func (s *server) reverseHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	s.refreshSessionLock(c, pid)
 	cid := pathIDFromParam(c, "cid")
 	var body struct {
@@ -3089,7 +3285,10 @@ func (s *server) acceptAISuggestionHandler(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	// 标记该 session 后续操作为 AI 建议来源 (P1 TODO 补全)
+	// 标记该 session 后续操作为 AI 建议来源 (P1 TODO 补全)。
+	// 残留说明 (P2-5)：aiSessions 在 logout 时已清理 (P1-后端5)；
+	// session TTL 自然过期后 aiSessions 标记会残留，但 map value 为 bool，
+	// 内存占用极小（单条 <100B），且仅影响 suggested_by_ai 统计标记，无安全风险，可接受。
 	if cookie, err := c.Cookie(cookieName); err == nil && cookie != "" {
 		h := sha256.Sum256([]byte(cookie))
 		sessionID := hex.EncodeToString(h[:])[:16]
@@ -3153,6 +3352,11 @@ func (s *server) listMarkersHandler(c *gin.Context) {
 // addMarkerHandler 添加标记点 (L-16)。
 func (s *server) addMarkerHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	s.refreshSessionLock(c, pid)
 	var body struct {
 		PositionSec float64 `json:"position_sec"`
@@ -3183,6 +3387,11 @@ func (s *server) addMarkerHandler(c *gin.Context) {
 // deleteMarkerHandler 删除标记点 (L-16)。
 func (s *server) deleteMarkerHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	s.refreshSessionLock(c, pid)
 	mid := pathIDFromParam(c, "mid")
 	if err := s.d.Store.DeleteMarker(mid, pid); err != nil {
@@ -3209,6 +3418,11 @@ var keyframeEasingWhitelist = map[string]bool{
 // listKeyframesHandler 返回指定片段的所有关键帧 (L-20)。
 func (s *server) listKeyframesHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P0)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(404, gin.H{"error": "project not found"})
+		return
+	}
 	cid := pathIDFromParam(c, "cid")
 	// 校验片段归属项目 (H-3 防越权)
 	ok, _ := s.d.Store.ClipBelongsToProject(cid, pid)
@@ -3227,6 +3441,11 @@ func (s *server) listKeyframesHandler(c *gin.Context) {
 // addKeyframeHandler 为片段添加关键帧 (L-20)。
 func (s *server) addKeyframeHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P0)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(404, gin.H{"error": "project not found"})
+		return
+	}
 	s.refreshSessionLock(c, pid)
 	cid := pathIDFromParam(c, "cid")
 	// 校验片段归属项目 (H-3 防越权)
@@ -3272,6 +3491,11 @@ func (s *server) addKeyframeHandler(c *gin.Context) {
 // updateKeyframeHandler 更新关键帧的 value 和/或 easing (L-20)。
 func (s *server) updateKeyframeHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P0)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(404, gin.H{"error": "project not found"})
+		return
+	}
 	s.refreshSessionLock(c, pid)
 	kid := pathIDFromParam(c, "kid")
 	// 校验关键帧归属项目 (H-3 防越权)
@@ -3323,6 +3547,11 @@ func (s *server) updateKeyframeHandler(c *gin.Context) {
 // deleteKeyframeHandler 删除关键帧 (L-20)。
 func (s *server) deleteKeyframeHandler(c *gin.Context) {
 	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P0)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(404, gin.H{"error": "project not found"})
+		return
+	}
 	s.refreshSessionLock(c, pid)
 	kid := pathIDFromParam(c, "kid")
 	// 校验关键帧归属项目 (H-3 防越权)

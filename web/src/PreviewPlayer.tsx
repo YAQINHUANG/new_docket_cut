@@ -262,6 +262,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
 
   const handleStep = useCallback(
     (dir: number) => {
+      // 防 speed=0 除零（P2-F2）；speed 异常时禁用步进避免 NaN 污染播放头
+      if (speed <= 0) return;
       // gear 表示源帧数；时间线秒 = 源帧 / (fps * speed)，因调速片段时间线时长被压缩
       const newSec = currentSec + (dir * gear) / (effectiveFps * speed);
       onSeekSec(Math.max(0, Math.min(total, newSec)));

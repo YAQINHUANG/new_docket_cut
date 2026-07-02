@@ -669,6 +669,148 @@ func TestKeyframesCascadeDelete(t *testing.T) {
 	}
 }
 
+// TestSplitKeyframesTxRollback 验证 TransferKeyframesTx 在失败时回滚，不产生部分转移 (P1-后端3)。
+// 场景：split 后将关键帧从事原片段移到右半片段，但右半片段 ID 无效（FK 约束失败），
+// 此时原片段的关键帧不应被删除（事务回滚）。
+func TestSplitKeyframesTxRollback(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	clip, _ := s.AppendClip(p.ID, src.ID, 0, 300)
+
+	// 添加 3 个关键帧
+	s.AddKeyframe(clip.ID, "brightness", 1.0, 0.2, "linear")
+	s.AddKeyframe(clip.ID, "brightness", 3.0, 0.5, "ease_in")
+	s.AddKeyframe(clip.ID, "contrast", 5.0, 1.5, "linear")
+
+	origKfs, _ := s.ListKeyframes(clip.ID)
+	if len(origKfs) != 3 {
+		t.Fatalf("want 3 keyframes before transfer, got %d", len(origKfs))
+	}
+
+	// 调用 TransferKeyframesTx 转移到不存在的 clip ID（99999），应触发 FK 约束失败
+	splitTimeSec := 2.0
+	err := s.TransferKeyframesTx(clip.ID, 99999,
+		func(kf Keyframe) bool { return kf.TimeSec >= splitTimeSec },
+		func(kf Keyframe) float64 { return kf.TimeSec - splitTimeSec },
+	)
+	if err == nil {
+		t.Fatal("TransferKeyframesTx with invalid toClipID should fail, got nil")
+	}
+
+	// 验证原片段的关键帧仍然完整（回滚成功）
+	afterKfs, _ := s.ListKeyframes(clip.ID)
+	if len(afterKfs) != 3 {
+		t.Fatalf("rollback failed: want 3 keyframes after failed transfer, got %d", len(afterKfs))
+	}
+	// 验证关键帧内容未变（按 time_sec 排序）
+	for i, kf := range afterKfs {
+		if kf.ID != origKfs[i].ID || kf.TimeSec != origKfs[i].TimeSec {
+			t.Errorf("keyframe %d mismatch after rollback: want id=%d time=%f, got id=%d time=%f",
+				i, origKfs[i].ID, origKfs[i].TimeSec, kf.ID, kf.TimeSec)
+		}
+	}
+}
+
+// TestSplitKeyframesTxSuccess 验证 TransferKeyframesTx 正常转移关键帧 (P1-后端3)。
+func TestSplitKeyframesTxSuccess(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	left, _ := s.AppendClip(p.ID, src.ID, 0, 150)
+	right, _ := s.AppendClip(p.ID, src.ID, 150, 300)
+
+	// 添加关键帧：2 个在 split 点之前（留在 left），2 个在之后（转移到 right）
+	s.AddKeyframe(left.ID, "brightness", 1.0, 0.2, "linear")
+	s.AddKeyframe(left.ID, "contrast", 1.5, 1.0, "linear")
+	s.AddKeyframe(left.ID, "brightness", 3.0, 0.5, "ease_in")
+	s.AddKeyframe(left.ID, "contrast", 5.0, 1.5, "linear")
+
+	splitTimeSec := 2.0
+	err := s.TransferKeyframesTx(left.ID, right.ID,
+		func(kf Keyframe) bool { return kf.TimeSec >= splitTimeSec },
+		func(kf Keyframe) float64 { return kf.TimeSec - splitTimeSec },
+	)
+	if err != nil {
+		t.Fatalf("TransferKeyframesTx: %v", err)
+	}
+
+	// left 应保留 2 个关键帧（time_sec < 2.0）
+	leftKfs, _ := s.ListKeyframes(left.ID)
+	if len(leftKfs) != 2 {
+		t.Fatalf("left want 2 keyframes, got %d", len(leftKfs))
+	}
+	for _, kf := range leftKfs {
+		if kf.TimeSec >= splitTimeSec {
+			t.Errorf("left should only have keyframes < %f, got time=%f", splitTimeSec, kf.TimeSec)
+		}
+	}
+
+	// right 应获得 2 个关键帧（time_sec = 原 time - 2.0）
+	rightKfs, _ := s.ListKeyframes(right.ID)
+	if len(rightKfs) != 2 {
+		t.Fatalf("right want 2 keyframes, got %d", len(rightKfs))
+	}
+	for _, kf := range rightKfs {
+		if kf.TimeSec < 0 {
+			t.Errorf("right keyframe time should be >= 0, got %f", kf.TimeSec)
+		}
+	}
+}
+
+// TestTransferKeyframesTxToClipIDZero 验证 toClipID=0 时仅删除匹配关键帧不执行 INSERT (P1-测试1)。
+// 场景：freeze 末尾帧无 right 片段，此时需丢弃 split 点之后的关键帧而不转移。
+// 修复前若未正确处理 toClipID=0 分支，会向 clip_id=0 插入关键帧触发 FK 约束失败或产生孤儿记录。
+func TestTransferKeyframesTxToClipIDZero(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	clip, _ := s.AppendClip(p.ID, src.ID, 0, 300)
+
+	// 添加 4 个关键帧：2 个在 split 点之前（保留），2 个在之后（应被删除）
+	s.AddKeyframe(clip.ID, "brightness", 1.0, 0.2, "linear")
+	s.AddKeyframe(clip.ID, "contrast", 1.5, 1.0, "linear")
+	s.AddKeyframe(clip.ID, "brightness", 3.0, 0.5, "ease_in")
+	s.AddKeyframe(clip.ID, "contrast", 5.0, 1.5, "linear")
+
+	origKfs, _ := s.ListKeyframes(clip.ID)
+	if len(origKfs) != 4 {
+		t.Fatalf("want 4 keyframes before transfer, got %d", len(origKfs))
+	}
+
+	// toClipID=0：仅删除满足条件的关键帧，不执行 INSERT (freeze 末尾无 right 片段场景)
+	splitTimeSec := 2.0
+	err := s.TransferKeyframesTx(clip.ID, 0,
+		func(kf Keyframe) bool { return kf.TimeSec >= splitTimeSec },
+		func(kf Keyframe) float64 { return kf.TimeSec - splitTimeSec },
+	)
+	if err != nil {
+		t.Fatalf("TransferKeyframesTx toClipID=0 should succeed, got %v", err)
+	}
+
+	// 验证原片段仅保留 split 点之前的 2 个关键帧
+	afterKfs, _ := s.ListKeyframes(clip.ID)
+	if len(afterKfs) != 2 {
+		t.Fatalf("want 2 keyframes after delete-only transfer, got %d", len(afterKfs))
+	}
+	for _, kf := range afterKfs {
+		if kf.TimeSec >= splitTimeSec {
+			t.Errorf("remaining keyframe time=%f should be < %f (split point)", kf.TimeSec, splitTimeSec)
+		}
+	}
+
+	// 验证全局无 clip_id=0 的孤儿关键帧记录
+	allKfs, _ := s.ListKeyframesByProject(p.ID)
+	for _, kf := range allKfs {
+		if kf.ClipID == 0 {
+			t.Errorf("found orphan keyframe with clip_id=0 (id=%d)", kf.ID)
+		}
+	}
+}
+
 // 用户操作日志 (L-07)
 // TestLogAction 记录一条操作并查询验证字段正确
 func TestLogAction(t *testing.T) {

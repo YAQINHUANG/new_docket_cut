@@ -44,6 +44,14 @@ func main() {
 		media.VideoCodec = cfg.FFmpeg.VCodec
 	}
 	a := auth.New(cfg.Auth.Username, cfg.Auth.PasswordHash)
+	// 定期清理过期 session，避免 sess map 内存泄漏 (P1-测试2)
+	go func() {
+		ticker := time.NewTicker(1 * time.Hour)
+		defer ticker.Stop()
+		for range ticker.C {
+			a.CleanupExpiredSessions()
+		}
+	}()
 	importQueue := jobs.New(2, func(job jobs.Job) {
 		log.Printf("processing job %d kind=%s", job.ID, job.Kind)
 	})

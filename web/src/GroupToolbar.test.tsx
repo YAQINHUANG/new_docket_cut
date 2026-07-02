@@ -41,4 +41,14 @@ describe("GroupToolbar", () => {
       expect(title!.length).toBeGreaterThan(0);
     }
   });
+
+  // P2-F5: 按钮不应内联 fontSize:12，让 app.css 全局 button 规则 font-size:16px 生效（避免 iOS 聚焦放大）
+  it("P2-F5: 按钮无内联 fontSize 覆盖（继承全局 16px）", () => {
+    render(<GroupToolbar {...base} grouped={true} />);
+    const buttons = screen.getAllByRole("button");
+    for (const btn of buttons) {
+      // 内联 style 不应包含 fontSize，让全局 button { font-size: 16px } 生效
+      expect(btn.style.fontSize).toBe("");
+    }
+  });
 });

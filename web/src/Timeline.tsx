@@ -890,6 +890,12 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     }
   };
 
+  // 抬起时统一清理指针追踪 + drag 状态（P2-F4：提取 dragReorder/trimDrag 早退分支的重复清理）
+  const finishPointerUp = (pid: number) => {
+    pointers.current.delete(pid);
+    if (pointers.current.size === 0) drag.current = null;
+  };
+
   const handlePointerUp = (e: React.PointerEvent) => {
     clearLongPress(); // 抬起时取消标记点长按
     clearReorderLongPress(); // 抬起时取消 O-04 长按（如尚未触发）
@@ -918,8 +924,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       if (fromIdx >= 0 && toIndex !== fromIdx && toIndex !== fromIdx + 1) {
         onReorder?.(clipId, toIndex);
       }
-      pointers.current.delete(e.pointerId);
-      if (pointers.current.size === 0) drag.current = null;
+      finishPointerUp(e.pointerId);
       return;
     }
     // O-05 修剪手柄释放：按拖拽位移换算帧差并提交修剪
@@ -939,8 +944,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
           onTrim?.(t.clipId, { out_frame: t.startFrame + dFrame });
         }
       }
-      pointers.current.delete(e.pointerId);
-      if (pointers.current.size === 0) drag.current = null;
+      finishPointerUp(e.pointerId);
       return;
     }
     // O-06 磁吸辅助线在抬起时清空，避免残留(issue5)

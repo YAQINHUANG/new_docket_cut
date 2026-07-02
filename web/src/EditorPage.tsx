@@ -447,7 +447,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
   }, [currentGroupId]);
 
-  async function handleSplit() {
+  // 包 useCallback 稳定引用，避免破坏 ClipToolbar 的 React.memo(L-3)
+  const handleSplit = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     const clipIdx = clips.findIndex((c) => c.id === currentClip.id);
@@ -470,8 +471,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
     refresh();
-  }
-  async function handleDelete() {
+  }, [online, currentClip, clips, centerSec, clipStarts, currentFps, flushTransform, refresh, projectId]);
+  const handleDelete = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     try {
@@ -482,8 +483,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
     refresh();
-  }
-  async function handleMerge() {
+  }, [online, currentClip, projectId, refresh]);
+  const handleMerge = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     await flushTransform();
@@ -495,8 +496,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
     refresh();
-  }
-  async function handleDuplicate() {
+  }, [online, currentClip, flushTransform, projectId, refresh]);
+  const handleDuplicate = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     await flushTransform();
@@ -508,12 +509,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
     refresh();
-  }
+  }, [online, currentClip, flushTransform, projectId, refresh]);
   // O-04 拖动排序回调：将 fromClipId 移动到 toIndex 位置
   // 实现策略：通过循环调用 moveClipDir 逐步移动到目标位置（复用现有 API，不新增后端端点）
   // toIndex 是目标间隙索引：0=最前，N=最后；fromIdx 是当前片段在 clips 中的索引
   // 移动方向：toIndex <= fromIdx 时向左移(toIndex-fromIdx 次)；toIndex > fromIdx+1 时向右移(toIndex-fromIdx-1 次)
-  async function handleReorder(fromClipId: number, toIndex: number) {
+  const handleReorder = useCallback(async (fromClipId: number, toIndex: number) => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     const fromIdx = clips.findIndex((c) => c.id === fromClipId);
     if (fromIdx < 0) return;
@@ -536,8 +537,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
     refresh();
-  }
-  async function handleMove(dir: -1 | 1) {
+  }, [online, clips, flushTransform, projectId, refresh]);
+  const handleMove = useCallback(async (dir: -1 | 1) => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     const idx = clips.findIndex((c) => c.id === currentClip.id);
@@ -565,45 +566,45 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
     refresh();
-  }
-  async function gNew() {
+  }, [online, currentClip, clips, centerSec, sources, flushTransform, projectId, clampScrollSec, scrollSec, centerOffsetSec, refresh]);
+  const gNew = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     await flushTransform();
     try { await newGroup(projectId, currentClip.id); setCanUndo(true); setLastAction("已新建分组"); }
     catch (e) { setLastError("新建分组失败: " + (e instanceof Error ? e.message : "")); }
     setTimeout(() => setLastAction(""), 2000); clearErrorSoon(); refresh();
-  }
-  async function gJoin() {
+  }, [online, currentClip, flushTransform, projectId, refresh]);
+  const gJoin = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip || !activeGroupId) return;
     await flushTransform();
     try { await joinGroup(projectId, currentClip.id, activeGroupId); setCanUndo(true); setLastAction("已加入本组"); }
     catch (e) { setLastError("加入失败: " + (e instanceof Error ? e.message : "")); }
     setTimeout(() => setLastAction(""), 2000); clearErrorSoon(); refresh();
-  }
-  async function gLeave() {
+  }, [online, currentClip, activeGroupId, flushTransform, projectId, refresh]);
+  const gLeave = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     try { await leaveGroup(projectId, currentClip.id); setCanUndo(true); setLastAction("已移出分组"); }
     catch (e) { setLastError("移出失败: " + (e instanceof Error ? e.message : "")); }
     setTimeout(() => setLastAction(""), 2000); clearErrorSoon(); refresh();
-  }
-  async function gDelete() {
+  }, [online, currentClip, projectId, refresh]);
+  const gDelete = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentGroupId) return;
     try { await deleteGroup(projectId, currentGroupId); setCanUndo(true); setLastAction("已删除整组"); }
     catch (e) { setLastError("删除组失败: " + (e instanceof Error ? e.message : "")); }
     setTimeout(() => setLastAction(""), 2000); clearErrorSoon(); refresh();
-  }
-  async function gDuplicate() {
+  }, [online, currentGroupId, projectId, refresh]);
+  const gDuplicate = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentGroupId) return;
     try { await duplicateGroup(projectId, currentGroupId); setCanUndo(true); setLastAction("已复制整组"); }
     catch (e) { setLastError("复制组失败: " + (e instanceof Error ? e.message : "")); }
     setTimeout(() => setLastAction(""), 2000); clearErrorSoon(); refresh();
-  }
-  async function gMove(dir: number) {
+  }, [online, currentGroupId, projectId, refresh]);
+  const gMove = useCallback(async (dir: number) => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentGroupId || !currentClip) return;
     // 记录选中片段内的相对偏移(秒)，整组移动后让播放头跟随该片段(issue2)
@@ -619,15 +620,18 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       }
     } catch (e) { setLastError("移动组失败: " + (e instanceof Error ? e.message : "")); }
     setTimeout(() => setLastAction(""), 2000); clearErrorSoon(); refresh();
-  }
-  async function gDissolve() {
+  }, [online, currentGroupId, currentClip, clips, centerSec, clipStarts, clampScrollSec, sources, centerOffsetSec, projectId, refresh]);
+  const gDissolve = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentGroupId) return;
     try { await dissolveGroup(projectId, currentGroupId); setLastAction("已解散分组"); setActiveGroupId(0); }
     catch (e) { setLastError("解散失败: " + (e instanceof Error ? e.message : "")); }
     setTimeout(() => setLastAction(""), 2000); clearErrorSoon(); refresh();
-  }
-  async function handleUndo() {
+  }, [online, currentGroupId, projectId, refresh]);
+  // 整组左/右移稳定引用，避免 inline 箭头破坏 GroupToolbar 的 React.memo(L-3)
+  const handleGMoveLeft = useCallback(() => { gMove(-1); }, [gMove]);
+  const handleGMoveRight = useCallback(() => { gMove(1); }, [gMove]);
+  const handleUndo = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     try {
       const res = await undo(projectId);
@@ -639,8 +643,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     setTimeout(() => setLastAction(""), 1500);
     refresh();
-  }
-  async function handleRedo() {
+  }, [online, projectId, refresh]);
+  const handleRedo = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     try {
       const res = await redo(projectId);
@@ -652,7 +656,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     setTimeout(() => setLastAction(""), 1500);
     refresh();
-  }
+  }, [online, projectId, refresh]);
 
   // ---- 调速持久化 ----
   const handleSpeedChange = useCallback(async (newSpeed: number) => {
@@ -895,21 +899,22 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   }, [online, projectId]);
 
   // ---- 添加关键帧：在当前播放时间(片段内)为指定属性添加关键帧 ----
+  // transform/color 通过 ref 读取最新值，避免高频变化导致 useCallback 重建(L-3)
   const handleAddKeyframe = useCallback(async (property: string) => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     const clipId = currentClip.id; // 捕获开始时的 clipId，防止 await 期间切换片段
     const reqId = ++kfReqId.current; // 复用加载 effect 的 kfReqId 序号防竞态(H5)
     const timeInClip = centerSec - currentClipStartSec;
-    // 获取当前属性值
+    // 获取当前属性值（通过 ref 读取，避免 transform/color 进入依赖列表）
     let value = 0;
-    if (property === "scale") value = transform.scale;
-    else if (property === "rotation") value = transform.rotation;
-    else if (property === "tx") value = transform.tx;
-    else if (property === "ty") value = transform.ty;
-    else if (property === "brightness") value = color.brightness;
-    else if (property === "contrast") value = color.contrast;
-    else if (property === "saturation") value = color.saturation;
+    if (property === "scale") value = transformRef.current.scale;
+    else if (property === "rotation") value = transformRef.current.rotation;
+    else if (property === "tx") value = transformRef.current.tx;
+    else if (property === "ty") value = transformRef.current.ty;
+    else if (property === "brightness") value = colorRef.current.brightness;
+    else if (property === "contrast") value = colorRef.current.contrast;
+    else if (property === "saturation") value = colorRef.current.saturation;
     try {
       await addKeyframe(projectId, clipId, property, timeInClip, value);
       const kfs = await listKeyframes(projectId, clipId);
@@ -919,7 +924,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastError("添加关键帧失败");
       clearErrorSoon();
     }
-  }, [online, currentClip, projectId, centerSec, currentClipStartSec, transform, color]);
+  }, [online, currentClip, projectId, centerSec, currentClipStartSec]);
 
   // ---- 删除关键帧 ----
   const handleDeleteKeyframe = useCallback(async (kid: number) => {
@@ -1034,6 +1039,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
 
   // 应用建议：根据类型执行实际编辑动作 (split/delete/rotate/zoom)
   // 顺序调换：先执行编辑操作，成功后才标记 accepted；失败则不标记，避免采纳率虚高（M-3）
+  // transform/fitMode 通过 ref 读取最新值，避免高频变化导致 useCallback 重建(L-3)
   const handleAcceptSuggestion = useCallback(async () => {
     if (!online || !aiSuggestion || !currentClip) return; // 离线守卫
     setSuggestionLoading(true);
@@ -1056,9 +1062,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       } else if (type === "suggest_delete") {
         await deleteClip(projectId, clipId);
       } else if (type === "suggest_rotate") {
-        await apiSetTransform(projectId, clipId, { ...transform, fit_mode: fitMode, rotation: transform.rotation + 90 });
+        // 应用 90° 旋转并对 360 取模，避免多次应用后 rotation 持续增长超过 360（P2-F1）
+        const newRotation = (((transformRef.current.rotation ?? 0) + 90) % 360 + 360) % 360;
+        await apiSetTransform(projectId, clipId, { ...transformRef.current, fit_mode: fitModeRef.current, rotation: newRotation });
       } else if (type === "suggest_zoom") {
-        await apiSetTransform(projectId, clipId, { ...transform, fit_mode: fitMode, scale: transform.scale * 1.2 });
+        await apiSetTransform(projectId, clipId, { ...transformRef.current, fit_mode: fitModeRef.current, scale: transformRef.current.scale * 1.2 });
       }
       // 2. 编辑已成功，标记 accepted（失败仅记录日志，不影响 UI）
       try {
@@ -1082,7 +1090,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } finally {
       if (aiMountedRef.current) setSuggestionLoading(false);
     }
-  }, [online, aiSuggestion, currentClip, projectId, currentFps, transform, fitMode]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [online, aiSuggestion, currentClip, projectId, currentFps]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 拒绝建议：仅记录到后端，不执行编辑动作（静默失败）
   const handleRejectSuggestion = useCallback(async () => {
@@ -1166,7 +1174,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     refresh();
   }, [online, currentClip, projectId, refresh]);
 
-  async function handleBatchDelete() {
+  const handleBatchDelete = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (selectedClipIds.size === 0) return;
     try {
@@ -1181,7 +1189,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     setMultiSelectMode(false);
     setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
     refresh();
-  }
+  }, [online, selectedClipIds, projectId, refresh]);
 
   // ---- O-05 修剪片段入/出点：调用 trimClip API 并更新 clips ----
   const handleTrim = useCallback(async (cid: number, params: { in_frame?: number; out_frame?: number }) => {
@@ -1288,6 +1296,70 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     if (!online) return; // 离线只读禁用切换(issue10)
     setSnapEnabled((v) => !v);
   }, [online]);
+
+  // ---- ParamPanel inline 回调 useCallback 化，避免破坏 ParamPanel 的 React.memo(L-3) ----
+  // transform/fitMode 通过 ref 读取最新值，避免高频变化导致 useCallback 重建
+  const handleParamChange = useCallback((t: Transform) => {
+    setTransformState(t);
+    setFitMode("custom");
+  }, []);
+  const handleFitModeChange = useCallback((mode: string) => {
+    if ((mode === "contain" || mode === "cover" || mode === "blur") && currentClip) {
+      const src = sources.find((s) => s.id === currentClip.source_id);
+      const srcW = src?.width || 1920;
+      const srcH = src?.height || 1080;
+      const [outW, outH] = aspect.split(":").map(Number);
+      const safeW = Number.isFinite(outW) && outW > 0 ? outW : 16;
+      const safeH = Number.isFinite(outH) && outH > 0 ? outH : 9;
+      const newScale = fitScale(srcW, srcH, safeW, safeH, mode);
+      setTransformState((prev) => ({ ...prev, scale: newScale, tx: 0, ty: 0 }));
+    }
+    setFitMode(mode);
+  }, [currentClip, sources, aspect]);
+  const handleParamSave = useCallback(async () => {
+    if (!online) return; // 离线只读禁用编辑(M-1)(P1-1)
+    if (!currentClip) return;
+    // 清除防抖待保存，避免 onBlur 立即保存与 800ms 防抖重复触发(F10)
+    pendingRef.current = null;
+    try {
+      await apiSetTransform(projectId, currentClip.id, { ...transformRef.current, fit_mode: fitModeRef.current });
+      setCanUndo(true);
+      setLastAction("变换已保存");
+    } catch {
+      setLastError("保存变换失败");
+    }
+    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+  }, [online, currentClip, projectId]);
+  const handleAspectChange = useCallback(async (ratio: string) => {
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    setAspectState(ratio);
+    try {
+      await apiSetAspect(projectId, ratio);
+      setLastAction("比例已更新");
+    } catch {
+      setLastError("更新比例失败");
+    }
+    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+  }, [online, projectId]);
+  const handleCopyAttrs = useCallback(async () => {
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!currentClip) return;
+    setClipboardAttrs({ tx: transformRef.current.tx, ty: transformRef.current.ty, scale: transformRef.current.scale, rotation: transformRef.current.rotation, fit_mode: fitModeRef.current, flip_h: transformRef.current.flip_h, flip_v: transformRef.current.flip_v });
+    try {
+      const targetIds = clips
+        .filter((c) => c.id !== currentClip.id)
+        .map((c) => c.id);
+      if (targetIds.length > 0) {
+        await copyAttrs(projectId, currentClip.id, targetIds);
+        setLastAction("属性已复制到其他片段");
+      } else {
+        setLastError("没有其他片段可复制");
+      }
+    } catch {
+      setLastError("复制属性失败");
+    }
+    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+  }, [online, currentClip, clips, projectId]);
 
   return (
     <div className="phone">
@@ -1400,8 +1472,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onLeave={gLeave}
         onDelete={gDelete}
         onDuplicate={gDuplicate}
-        onMoveLeft={() => gMove(-1)}
-        onMoveRight={() => gMove(1)}
+        onMoveLeft={handleGMoveLeft}
+        onMoveRight={handleGMoveRight}
         onDissolve={gDissolve}
       />
       {/* 多选模式 + 批量删除 */}
@@ -1464,68 +1536,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       <ParamPanel
         transform={transform}
         fitMode={fitMode}
-        onChange={(t) => {
-          setTransformState(t);
-          setFitMode("custom");
-        }}
-        onFitModeChange={(mode) => {
-          if ((mode === "contain" || mode === "cover" || mode === "blur") && currentClip) {
-            const src = sources.find((s) => s.id === currentClip.source_id);
-            const srcW = src?.width || 1920;
-            const srcH = src?.height || 1080;
-            const [outW, outH] = aspect.split(":").map(Number);
-            const safeW = Number.isFinite(outW) && outW > 0 ? outW : 16;
-            const safeH = Number.isFinite(outH) && outH > 0 ? outH : 9;
-            const newScale = fitScale(srcW, srcH, safeW, safeH, mode);
-            setTransformState((prev) => ({ ...prev, scale: newScale, tx: 0, ty: 0 }));
-          }
-          setFitMode(mode);
-        }}
-        onSave={async () => {
-          if (!online) return; // 离线只读禁用编辑(M-1)(P1-1)
-          if (!currentClip) return;
-          // 清除防抖待保存，避免 onBlur 立即保存与 800ms 防抖重复触发(F10)
-          pendingRef.current = null;
-          try {
-            await apiSetTransform(projectId, currentClip.id, { ...transform, fit_mode: fitMode });
-            setCanUndo(true);
-            setLastAction("变换已保存");
-          } catch {
-            setLastError("保存变换失败");
-          }
-          setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
-        }}
+        onChange={handleParamChange}
+        onFitModeChange={handleFitModeChange}
+        onSave={handleParamSave}
         aspect={aspect}
-        onAspectChange={async (ratio) => {
-          if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
-          setAspectState(ratio);
-          try {
-            await apiSetAspect(projectId, ratio);
-            setLastAction("比例已更新");
-          } catch {
-            setLastError("更新比例失败");
-          }
-          setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
-        }}
-        onCopyAttrs={async () => {
-          if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
-          if (!currentClip) return;
-          setClipboardAttrs({ tx: transform.tx, ty: transform.ty, scale: transform.scale, rotation: transform.rotation, fit_mode: fitMode, flip_h: transform.flip_h, flip_v: transform.flip_v });
-          try {
-            const targetIds = clips
-              .filter((c) => c.id !== currentClip.id)
-              .map((c) => c.id);
-            if (targetIds.length > 0) {
-              await copyAttrs(projectId, currentClip.id, targetIds);
-              setLastAction("属性已复制到其他片段");
-            } else {
-              setLastError("没有其他片段可复制");
-            }
-          } catch {
-            setLastError("复制属性失败");
-          }
-          setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
-        }}
+        onAspectChange={handleAspectChange}
+        onCopyAttrs={handleCopyAttrs}
         onReplaceSource={handleReplace}
         hasClip={!!currentClip}
         volume={volume}

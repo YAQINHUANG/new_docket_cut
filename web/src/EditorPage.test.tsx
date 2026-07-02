@@ -683,6 +683,49 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
     // 编辑成功后才标记 accepted
     expect(mockAcceptAISuggestion).toHaveBeenCalledWith(1, 77);
   });
+
+  // P2-F1: suggest_rotate 应用后 rotation 应对 360 取模，避免多次应用后 >360
+  it("P2-F1: suggest_rotate 从 rotation=270 应用后 → rotation=0（360 取模）", async () => {
+    mockListClips.mockReset();
+    // clip 初始 rotation=270 → 270+90=360 → 取模后应为 0
+    const CLIP_ROT270 = { ...TEST_CLIP, rotation: 270 };
+    mockListClips.mockResolvedValue([CLIP_ROT270]);
+    mockClipAtSec.mockReturnValue(CLIP_ROT270);
+    mockGetAISuggestion.mockReset();
+    mockGetAISuggestion.mockResolvedValue({ suggestion_id: 78, type: "suggest_rotate", message: "" });
+    mockSetTransform.mockReset();
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(screen.getByText(/建议旋转 90°/)).toBeTruthy());
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "应用" })); });
+
+    // 验证 apiSetTransform 被调用且 rotation=0（而非 360）
+    await waitFor(() => expect(mockSetTransform).toHaveBeenCalled());
+    // mockSetTransform 类型签名不含参数，cast 取第 3 参数（transform 对象）
+    const calls = mockSetTransform.mock.calls as unknown as Array<[number, number, { rotation: number }]>;
+    expect(calls[0][2].rotation).toBe(0);
+  });
+
+  it("P2-F1: suggest_rotate 从 rotation=180 应用后 → rotation=270（正常累加）", async () => {
+    mockListClips.mockReset();
+    const CLIP_ROT180 = { ...TEST_CLIP, rotation: 180 };
+    mockListClips.mockResolvedValue([CLIP_ROT180]);
+    mockClipAtSec.mockReturnValue(CLIP_ROT180);
+    mockGetAISuggestion.mockReset();
+    mockGetAISuggestion.mockResolvedValue({ suggestion_id: 79, type: "suggest_rotate", message: "" });
+    mockSetTransform.mockReset();
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(screen.getByText(/建议旋转 90°/)).toBeTruthy());
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "应用" })); });
+
+    await waitFor(() => expect(mockSetTransform).toHaveBeenCalled());
+    const calls2 = mockSetTransform.mock.calls as unknown as Array<[number, number, { rotation: number }]>;
+    // 180+90=270，未超过 360，取模后仍为 270
+    expect(calls2[0][2].rotation).toBe(270);
+  });
 });
 
 // 阶段4 性能优化：验证 React.memo 防止子组件在相同 props 下重渲染

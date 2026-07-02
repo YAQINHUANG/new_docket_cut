@@ -60,5 +60,11 @@ func Load(path string) (*Config, error) {
 	if c.Auth.Username == "" || c.Auth.PasswordHash == "" {
 		return nil, fmt.Errorf("config: auth.username and auth.password_hash are required")
 	}
+	// 校验 LLM Provider 合法性，防止拼写错误（如 "cluod"）导致 main.go 静默不注入客户端 (P2-10)
+	switch c.LLM.Provider {
+	case "", "cloud", "ollama", "hybrid":
+	default:
+		return nil, fmt.Errorf("config: llm.provider must be one of cloud|ollama|hybrid (got %q)", c.LLM.Provider)
+	}
 	return &c, nil
 }

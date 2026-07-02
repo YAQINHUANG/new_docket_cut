@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -3780,5 +3781,370 @@ func TestNonAcceptedSuggestionNotMarked(t *testing.T) {
 	}
 	if transformAction.SuggestedByAI {
 		t.Errorf("suggested_by_ai=true, want false (no AI suggestion accepted)")
+	}
+}
+
+// TestLogoutClearsAISessions 验证 logout 清理 aiSessions 条目，避免内存泄漏 (P1-后端5)。
+// 采纳 AI 建议后 aiSessions 有条目；logout 后该条目应被删除。
+func TestLogoutClearsAISessions(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+	srvInstance, handler := newServerWithRoutes(Deps{Store: st, Auth: a, FPS: 30, SessionLocker: session.New()})
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 创建 source + clip + AI suggestion
+	src, _ := st.CreateSource(proj.ID, "/f/1.mp4")
+	st.UpdateSourceMeta(src.ID, store.SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	clip, _ := st.AppendClipWithFPS(proj.ID, src.ID, 0, 300, 30)
+	sid, _ := st.CreateAISuggestion(proj.ID, clip.ID, "suggest_keep", 1.0)
+
+	// 采纳建议 → aiSessions.Store(sessionID, true)
+	r := post(fmt.Sprintf("/projects/%d/ai-suggestion/%d/accept", proj.ID, sid), `{}`)
+	if r.StatusCode != 200 {
+		t.Fatalf("accept want 200 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+
+	// 从 cookie 提取 session token，计算 aiSessions 的 key
+	u, _ := url.Parse(srv.URL)
+	var tok string
+	for _, c := range jar.Cookies(u) {
+		if c.Name == "vsession" {
+			tok = c.Value
+			break
+		}
+	}
+	if tok == "" {
+		t.Fatal("session cookie not found")
+	}
+	h := sha256.Sum256([]byte(tok))
+	sessionKey := hex.EncodeToString(h[:])[:16]
+
+	// 验证 aiSessions 确实有条目
+	if _, ok := srvInstance.aiSessions.Load(sessionKey); !ok {
+		t.Fatal("aiSessions should have entry after accepting suggestion")
+	}
+
+	// logout → 应清理 aiSessions 条目
+	logoutResp, _ := client.Post(apiURL("/logout"), "application/json", nil)
+	logoutResp.Body.Close()
+
+	if _, ok := srvInstance.aiSessions.Load(sessionKey); ok {
+		t.Fatal("aiSessions should be cleared after logout")
+	}
+}
+
+// TestWriteHandlersProjectOwnership 验证所有写 handler 对不存在的项目返回 404 (P1-后端1)。
+// 表驱动测试覆盖 40 个代表性 handler：split/delete/transform/freeze/reverse/trim/speed/volume/
+// paste/duplicate/merge/move_dir/group_new/undo/redo/aspect/copy_attrs/replace/batch_delete/
+// add_marker/delete_marker/append_clip +
+// rename_project/duplicate_project/delete_project/import_source/import_batch/upload_source/
+// list_keyframes/add_keyframe/update_keyframe/delete_keyframe/open/close/
+// group_join/group_leave/group_delete/group_duplicate/group_move/group_dissolve。
+func TestWriteHandlersProjectOwnership(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	const nonexistentPID = 99999
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   string
+	}{
+		{"split", "POST", fmt.Sprintf("/projects/%d/clips/split", nonexistentPID), `{"clip_id":1,"offset":10}`},
+		{"delete", "POST", fmt.Sprintf("/projects/%d/clips/1/delete", nonexistentPID), `{}`},
+		{"transform", "PATCH", fmt.Sprintf("/projects/%d/clips/1/transform", nonexistentPID), `{"scale":1.5}`},
+		{"freeze", "POST", fmt.Sprintf("/projects/%d/clips/1/freeze", nonexistentPID), `{"frame":5}`},
+		{"reverse", "PATCH", fmt.Sprintf("/projects/%d/clips/1/reverse", nonexistentPID), `{"reverse":true}`},
+		{"trim", "POST", fmt.Sprintf("/projects/%d/clips/1/trim", nonexistentPID), `{"in_frame":0,"out_frame":100}`},
+		{"speed", "PATCH", fmt.Sprintf("/projects/%d/clips/1/speed", nonexistentPID), `{"speed":2.0}`},
+		{"volume", "PATCH", fmt.Sprintf("/projects/%d/clips/1/volume", nonexistentPID), `{"volume":1.0,"muted":false}`},
+		{"paste", "POST", fmt.Sprintf("/projects/%d/clips/paste", nonexistentPID), `{"source_id":1,"in_frame":0,"out_frame":100}`},
+		{"duplicate", "POST", fmt.Sprintf("/projects/%d/clips/1/duplicate", nonexistentPID), `{}`},
+		{"merge", "POST", fmt.Sprintf("/projects/%d/clips/1/merge-next", nonexistentPID), `{}`},
+		{"move_dir", "POST", fmt.Sprintf("/projects/%d/clips/1/move-dir", nonexistentPID), `{"dir":1}`},
+		{"group_new", "POST", fmt.Sprintf("/projects/%d/groups/new", nonexistentPID), `{"clip_id":1}`},
+		{"undo", "POST", fmt.Sprintf("/projects/%d/undo", nonexistentPID), `{}`},
+		{"redo", "POST", fmt.Sprintf("/projects/%d/redo", nonexistentPID), `{}`},
+		{"aspect", "PUT", fmt.Sprintf("/projects/%d/aspect", nonexistentPID), `{"ratio":"16:9"}`},
+		{"copy_attrs", "POST", fmt.Sprintf("/projects/%d/clips/1/copy-attrs-to", nonexistentPID), `{"target_clip_ids":[2]}`},
+		{"replace", "POST", fmt.Sprintf("/projects/%d/clips/1/replace", nonexistentPID), `{"source_id":1}`},
+		{"batch_delete", "POST", fmt.Sprintf("/projects/%d/clips/batch-delete", nonexistentPID), `{"ids":[1]}`},
+		{"add_marker", "POST", fmt.Sprintf("/projects/%d/markers", nonexistentPID), `{"position_sec":1.0,"label":"x","color":"#fff"}`},
+		{"delete_marker", "DELETE", fmt.Sprintf("/projects/%d/markers/1", nonexistentPID), ``},
+		{"append_clip", "POST", fmt.Sprintf("/projects/%d/clips", nonexistentPID), `{"source_id":1}`},
+		// P0 安全：项目级/source 导入/keyframe handler 归属校验回归 (P1-测试3)
+		{"rename_project", "PUT", fmt.Sprintf("/projects/%d/rename", nonexistentPID), `{"name":"x"}`},
+		{"duplicate_project", "POST", fmt.Sprintf("/projects/%d/duplicate", nonexistentPID), `{}`},
+		{"delete_project", "DELETE", fmt.Sprintf("/projects/%d", nonexistentPID), ``},
+		{"import_source", "POST", fmt.Sprintf("/projects/%d/sources/import", nonexistentPID), `{"path":"/x"}`},
+		{"import_batch", "POST", fmt.Sprintf("/projects/%d/sources/import-batch", nonexistentPID), `{"paths":[]}`},
+		{"upload_source", "POST", fmt.Sprintf("/projects/%d/sources/upload", nonexistentPID), ``},
+		{"list_keyframes", "GET", fmt.Sprintf("/projects/%d/clips/1/keyframes", nonexistentPID), ``},
+		{"add_keyframe", "POST", fmt.Sprintf("/projects/%d/clips/1/keyframes", nonexistentPID), `{"property":"brightness","time_sec":1.0,"value":0.5}`},
+		{"update_keyframe", "PATCH", fmt.Sprintf("/projects/%d/keyframes/1", nonexistentPID), `{"value":0.5}`},
+		{"delete_keyframe", "DELETE", fmt.Sprintf("/projects/%d/keyframes/1", nonexistentPID), ``},
+		// P1 中危：会话锁 handler 归属校验回归
+		{"open", "POST", fmt.Sprintf("/projects/%d/open", nonexistentPID), ``},
+		{"close", "POST", fmt.Sprintf("/projects/%d/close", nonexistentPID), ``},
+		// P1 回归：6 个 group handler 归属校验
+		{"group_join", "POST", fmt.Sprintf("/projects/%d/groups/join", nonexistentPID), `{"clip_id":1,"group_id":1}`},
+		{"group_leave", "POST", fmt.Sprintf("/projects/%d/clips/1/leave-group", nonexistentPID), ``},
+		{"group_delete", "POST", fmt.Sprintf("/projects/%d/groups/1/delete", nonexistentPID), ``},
+		{"group_duplicate", "POST", fmt.Sprintf("/projects/%d/groups/1/duplicate", nonexistentPID), ``},
+		{"group_move", "POST", fmt.Sprintf("/projects/%d/groups/1/move", nonexistentPID), `{"dir":1}`},
+		{"group_dissolve", "POST", fmt.Sprintf("/projects/%d/groups/1/dissolve", nonexistentPID), ``},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var req *http.Request
+			if c.body == "" {
+				req, _ = http.NewRequest(c.method, apiURL(c.path), nil)
+			} else {
+				req, _ = http.NewRequest(c.method, apiURL(c.path), strings.NewReader(c.body))
+				req.Header.Set("Content-Type", "application/json")
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatalf("%s request error: %v", c.name, err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusNotFound {
+				t.Fatalf("%s nonexistent project want 404 got %d", c.name, resp.StatusCode)
+			}
+		})
+	}
+}
+
+// TestMaxGroupIDConcurrent 验证并发 group_new 不会产生重复 group_id 或丢失组 (P1-后端2)。
+// 修复前：editWithHistory 中 ListClips→MaxGroupID→PushHistoryAndReplaceTx 三步非原子，
+// 并发请求读到相同 MaxGroupID 导致重复 group_id，或后写覆盖前写导致组丢失。
+// 修复后：groupNewHandler/groupDuplicateHandler 用 Store.mu 串行化整个 editWithHistory。
+func TestMaxGroupIDConcurrent(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	// 创建项目
+	var proj struct {
+		ID int64 `json:"id"`
+	}
+	r, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
+	json.NewDecoder(r.Body).Decode(&proj)
+
+	// 添加 8 个片段
+	const N = 8
+	for i := 0; i < N; i++ {
+		if _, err := st.AppendClip(proj.ID, 0, 0, 100); err != nil {
+			t.Fatalf("AppendClip %d: %v", i, err)
+		}
+	}
+	clips, _ := st.ListClips(proj.ID)
+	if len(clips) != N {
+		t.Fatalf("want %d clips, got %d", N, len(clips))
+	}
+
+	// 并发为每个片段创建组
+	var wg sync.WaitGroup
+	for i := 0; i < N; i++ {
+		wg.Add(1)
+		go func(clipID int64) {
+			defer wg.Done()
+			body := fmt.Sprintf(`{"clip_id":%d}`, clipID)
+			resp, err := client.Post(apiURL(fmt.Sprintf("/projects/%d/groups/new", proj.ID)), "application/json", strings.NewReader(body))
+			if err == nil {
+				resp.Body.Close()
+			}
+		}(clips[i].ID)
+	}
+	wg.Wait()
+
+	// 验证每个片段有唯一的非零 group_id
+	finalClips, _ := st.ListClips(proj.ID)
+	seen := make(map[int64]bool)
+	for _, c := range finalClips {
+		if c.GroupID == 0 {
+			t.Errorf("clip %d has no group (group_id=0), group lost due to race", c.ID)
+			continue
+		}
+		if seen[c.GroupID] {
+			t.Errorf("duplicate group_id %d on clip %d", c.GroupID, c.ID)
+		}
+		seen[c.GroupID] = true
+	}
+	if len(seen) != N {
+		t.Errorf("want %d unique group IDs, got %d", N, len(seen))
+	}
+}
+
+// TestServeFileNonNumericNameReturns403 验证 serveFile 对非数字文件名返回 403 (P2-1)。
+// 修复前：ParseInt 失败时静默跳过归属校验，攻击者可用 export/abc.mp4 绕过。
+func TestServeFileNonNumericNameReturns403(t *testing.T) {
+	srv, _, tmp := testServerWithDataDir(t, nil)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	fileURL := func(p string) string { return srv.URL + "/api/files" + p }
+
+	client.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	// 创建非数字文件名文件
+	os.MkdirAll(filepath.Join(tmp, "export"), 0755)
+	os.WriteFile(filepath.Join(tmp, "export", "abc.mp4"), []byte("x"), 0644)
+	os.MkdirAll(filepath.Join(tmp, "proxy"), 0755)
+	os.WriteFile(filepath.Join(tmp, "proxy", "abc.mp4"), []byte("x"), 0644)
+
+	// export/abc.mp4 → 403（非数字文件名，归属校验无法执行）
+	resp, _ := client.Get(fileURL("/export/abc.mp4"))
+	if resp.StatusCode != 403 {
+		t.Fatalf("export/abc.mp4 want 403 got %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	// proxy/abc.mp4 → 403
+	resp, _ = client.Get(fileURL("/proxy/abc.mp4"))
+	if resp.StatusCode != 403 {
+		t.Fatalf("proxy/abc.mp4 want 403 got %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+}
+
+// TestServeFilePathTraversalBoundary 验证 serveFile 路径穿越边界防护 (P2-2)。
+// 修复前：strings.HasPrefix(fileAbs, dataAbs) 在 DataDir=/app/data 时会匹配 /app/dataevil/x.mp4。
+// 修复后：要求 fileAbs == dataAbs 或以 dataAbs+分隔符 开头。
+// 直接调用 isPathWithinDir 纯函数验证边界逻辑（Go net/http 对 ".." 路径预处理返回 400，
+// 无法通过 HTTP 触发路径穿越，故改用纯函数表驱动测试覆盖边界场景）。
+func TestServeFilePathTraversalBoundary(t *testing.T) {
+	sep := string(filepath.Separator)
+	cases := []struct {
+		name    string
+		fileAbs string
+		dataAbs string
+		want    bool
+	}{
+		// 相等：目录本身
+		{"equal", "/app/data", "/app/data", true},
+		// 直接子文件
+		{"child_file", "/app/data" + sep + "x.mp4", "/app/data", true},
+		// 多层子目录
+		{"nested_file", "/app/data" + sep + "sub" + sep + "x.mp4", "/app/data", true},
+		// 前缀匹配但非目录边界：/app/dataevil 不应通过
+		{"prefix_not_boundary", "/app/dataevil" + sep + "x.mp4", "/app/data", false},
+		// 兄弟目录 data2 不应通过
+		{"sibling_dir", "/app/data2" + sep + "x.mp4", "/app/data", false},
+		// 短前缀：/app/dat 不应通过
+		{"short_prefix", "/app/dat", "/app/data", false},
+		// 完全不同路径
+		{"unrelated", "/etc/passwd", "/app/data", false},
+		// 空字符串
+		{"empty_file", "", "/app/data", false},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			got := isPathWithinDir(tc.fileAbs, tc.dataAbs)
+			if got != tc.want {
+				t.Fatalf("isPathWithinDir(%q, %q) = %v, want %v", tc.fileAbs, tc.dataAbs, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestImportBatchCreateSourceErrorLogged 验证 CreateSource 失败时记录日志并在 results 中追加 error 项 (P2-3)。
+// 修复前：CreateSource 失败静默 continue，前端无法看到哪些路径失败。
+func TestImportBatchCreateSourceErrorLogged(t *testing.T) {
+	srv, st, tmp := testServerWithDataDir(t, nil)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	r, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
+	json.NewDecoder(r.Body).Decode(&proj)
+
+	// 删除 sources 表使 CreateSource 失败，但 projects 表保留使 projectBelongsToUser 校验通过 (P0)
+	st.Exec("DROP TABLE sources")
+
+	// 传一个 pathAllowed=true 的路径（在 tmp 下），CreateSource 会因 sources 表不存在而失败
+	fakePath := filepath.Join(tmp, "nonexistent.mp4")
+	body := fmt.Sprintf(`{"paths":[%q]}`, fakePath)
+	resp, _ := client.Post(apiURL(fmt.Sprintf("/projects/%d/sources/import-batch", proj.ID)), "application/json", strings.NewReader(body))
+	defer resp.Body.Close()
+	if resp.StatusCode != 202 {
+		t.Fatalf("import-batch want 202 got %d", resp.StatusCode)
+	}
+
+	var result struct {
+		Sources []struct {
+			Path   string `json:"path"`
+			Status string `json:"status"`
+			Error  string `json:"error"`
+		} `json:"sources"`
+	}
+	json.NewDecoder(resp.Body).Decode(&result)
+
+	if len(result.Sources) != 1 {
+		t.Fatalf("want 1 result, got %d", len(result.Sources))
+	}
+	if result.Sources[0].Status != "error" {
+		t.Fatalf("want status=error, got %q", result.Sources[0].Status)
+	}
+	if result.Sources[0].Error == "" {
+		t.Fatal("want non-empty error message")
+	}
+}
+
+// TestFrameHandlerSecExceedsDuration 验证 sec 超过源时长时返回 400 (P2-4)。
+// 修复前：超大 sec 导致 ffmpeg seek 到源末尾产生空帧或异常。
+func TestFrameHandlerSecExceedsDuration(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	resp, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
+	json.NewDecoder(resp.Body).Decode(&proj)
+
+	src, _ := st.CreateSource(proj.ID, "/f/1.mp4")
+	st.UpdateSourceMeta(src.ID, store.SourceMeta{
+		Codec: "h264", Width: 1920, Height: 1080, Fps: 30,
+		DurationSec: 10.0, Status: "ready", Proxy720: "/proxy/1.mp4",
+	})
+
+	// sec=999999 超过 DurationSec=10 → 400
+	r := get(fmt.Sprintf("/projects/%d/sources/%d/frame?sec=999999", proj.ID, src.ID))
+	defer r.Body.Close()
+	if r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("sec=999999 exceeds duration want 400, got %d", r.StatusCode)
+	}
+
+	// sec=5 在 DurationSec=10 内 → 不应返回 400（可能 200 或其他）
+	r2 := get(fmt.Sprintf("/projects/%d/sources/%d/frame?sec=5", proj.ID, src.ID))
+	defer r2.Body.Close()
+	if r2.StatusCode == http.StatusBadRequest {
+		t.Fatalf("sec=5 within duration should not return 400, got %d", r2.StatusCode)
 	}
 }

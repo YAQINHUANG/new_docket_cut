@@ -127,7 +127,8 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		dur0 := rawDur / speed // 调速后实际时长
 		// 背景：blur 模式用源视频模糊版，否则用黑底
 		if c.FitMode == "blur" {
-			// 模糊背景：源视频缩放到输出尺寸 + boxblur（也需调速）
+			// 模糊背景：源视频缩放到输出尺寸 + boxblur（也需调速）。
+			// 背景层有意不应用 flip/eq/rotate，因模糊后视觉差异不可见 (P2-7)。
 			fmt.Fprintf(&fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS", i, trimNum(c.InSec), trimNum(c.OutSec))
 			if speed != 1.0 {
 				fmt.Fprintf(&fc, ",setpts=PTS/%s", trimNum(speed))

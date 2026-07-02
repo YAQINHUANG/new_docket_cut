@@ -299,7 +299,8 @@ export const ActionSummaryPanel = memo(function ActionSummaryPanel({ projectId, 
             <span style={{ color: "#30d158" }}>已采纳: <strong>{adoption.accepted}</strong></span>
             <span style={{ color: "#ff453a" }}>已拒绝: <strong>{adoption.rejected}</strong></span>
             <span style={{ color: "#aaa" }}>待处理: <strong>{adoption.pending}</strong></span>
-            <span>采纳率: <strong>{Math.round(adoption.rate * 100)}%</strong></span>
+            {/* 防 NaN：total=0 时后端兜底 rate=0，前端再防御避免 "NaN%" 渲染（P2-F3） */}
+            <span>采纳率: <strong>{Math.round((Number.isFinite(adoption.rate) ? adoption.rate : 0) * 100)}%</strong></span>
           </div>
         )}
       </div>

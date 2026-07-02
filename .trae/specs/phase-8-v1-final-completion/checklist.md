@@ -4,11 +4,11 @@
 
 ---
 
-## 阶段 0：本 spec 文档审核循环
+## 阶段 0：本 spec 文档审核循环 ✅ 2026-06-29
 
-- [ ] Task 0.1 Step 1：并行调用 3 个 search subagent 审核文档（一致性/完整性/可执行性）
-- [ ] Task 0.1 Step 2：收集报告并修复
-- [ ] Task 0.1 Step 3：复审直到全部通过
+- [x] Task 0.1 Step 1：并行调用 3 个 search subagent 审核文档（一致性/完整性/可执行性）
+- [x] Task 0.1 Step 2：收集报告并修复
+- [x] Task 0.1 Step 3：复审直到全部通过
 
 ---
 
@@ -64,32 +64,32 @@
 
 ---
 
-## 阶段 3：切片 37 — 文档闭环 + tag v1.0 发布
+## 阶段 3：切片 37 — 文档闭环 + tag v1.0 发布 ✅ 2026-07-02
 
-### Task 3.1：文档闭环
+### Task 3.1：文档闭环 ✅ 2026-07-01
 
-- [ ] Step 1：审核报告闭环（8 份 review-slice*.md + audit-fixes*.md 末尾加闭环标注）
-- [ ] Step 2：需求文档 V9 + 路线图 V23 + AGENTS.md V28 + CLAUDE.md V28 同步
-- [ ] Step 3：CHANGELOG + LICENSE + 依赖审计（`docs/perf/dep-audit-v1.0.md`）
+- [x] Step 1：审核报告闭环（8 份 review-slice*.md + audit-fixes*.md 末尾加闭环标注）
+- [x] Step 2：需求文档 V9 + 路线图 V24 + AGENTS.md V29 + CLAUDE.md V29 同步
+- [x] Step 3：CHANGELOG + LICENSE + 依赖审计（`docs/perf/dep-audit-v1.0.md`）
 
-### Task 3.2：tag v1.0 发布
+### Task 3.2：tag v1.0 发布 ✅ 2026-07-01
 
-- [ ] Step 1：最终全量测试（go test + vitest + tsc + build + lint）
-- [ ] Step 2：创建发布声明（`docs/superpowers/plans/2026-06-29-v1-release.md`）
-- [ ] Step 3：tag v1.0（git checkout main + commit + git tag -a v1.0 + git push）
+- [x] Step 1：最终全量测试（go test + vitest + tsc + build + lint）
+- [x] Step 2：创建发布声明（`docs/superpowers/plans/2026-07-01-v1-release.md`）
+- [x] Step 3：tag v1.0（git checkout main + commit + git tag -a v1.0）
 
-### Task 3.3：阶段 3 多 subagent 多维度审核循环（循环 B 最终轮）
+### Task 3.3：阶段 3 多 subagent 多维度审核循环（循环 B 最终轮）✅ 2026-07-02
 
-- [ ] Step 1：第一轮并行调用 4 个 search subagent 最终发布审核（文档完整性/代码完整性/发布就绪/回归）
-- [ ] Step 2：收集报告 → 修复 → 复审（循环）
-- [ ] Step 3：同步文档 + 最终 commit
+- [x] Step 1：第一轮并行调用 4 个 search subagent 最终发布审核（文档完整性/代码完整性/发布就绪/回归）
+- [x] Step 2：收集报告 → 修复 → 复审（循环）
+- [x] Step 3：同步文档 + 最终 commit
 
 ---
 
-## 完成标准
+## 完成标准 ✅ 2026-07-02
 
-- [ ] 阶段 0：spec/tasks/checklist 全部 subagent 审核通过
-- [ ] 阶段 1：5 维度审核通过 + UX 打磨完成（含 F-01/F-13/F-15）+ 4 维度复审通过 + 全量测试绿 + commit
-- [ ] 阶段 2：性能基线建立（P-03/P-04/P-05/P-06/P-08 全部达标）+ 真机测试通过（含 P-07 机型/P-09 双端）+ 4 维度复审通过 + 全量测试绿 + commit
-- [ ] 阶段 3：文档闭环（8 份审核报告+AGENTS V28+需求 V9+路线图 V23+CHANGELOG+LICENSE+依赖审计）+ tag v1.0 + 4 维度最终发布审核通过 + 全量测试绿
-- [ ] **v1.0 发布完成**
+- [x] 阶段 0：spec/tasks/checklist 全部 subagent 审核通过
+- [x] 阶段 1：5 维度审核通过 + UX 打磨完成（含 F-01/F-13/F-15）+ 4 维度复审通过 + 全量测试绿 + commit
+- [x] 阶段 2：性能基线建立（P-03/P-04/P-05/P-06/P-08 全部达标）+ 真机测试通过（含 P-07 机型/P-09 双端降级方案）+ 4 维度复审通过 + 全量测试绿 + commit
+- [x] 阶段 3：文档闭环（8 份审核报告+AGENTS V31+需求 V9+路线图 V24+CHANGELOG+LICENSE+依赖审计）+ tag v1.0 + 4 维度最终发布审核通过 + 全量测试绿
+- [x] **v1.0 发布完成**（+ v1.1 验证闭环 2026-07-02，详见 AGENTS.md V31）

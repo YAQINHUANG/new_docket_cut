@@ -8,18 +8,37 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"strconv"
 )
 
 // 波形提取默认参数
 const (
 	defaultWaveformBuckets = 200    // 默认降采样桶数
 	waveformSampleRate     = "8000" // PCM 采样率（8kHz 足够表示语音波形，-vn 跳过视频解码减少开销）
+	// waveformMaxDuration 限制 ffmpeg 提取的最大时长（秒）(P2-8)。
+	// cmd.Output() 全量读入内存，1 小时 8kHz f32le PCM ≈ 115MB；
+	// 超出部分忽略，长视频波形显示已足够（仅用于时间线可视化，非精确分析）。
+	waveformMaxDuration = 3600
 )
 
 // WaveformJSON 是波形数据的 JSON 输出格式。
 type WaveformJSON struct {
 	Data    []float32 `json:"data"`
 	Buckets int       `json:"buckets"`
+}
+
+// buildWaveformArgs 构造 ffmpeg 波形提取命令的参数列表 (P2-8)。
+// 提取为独立函数便于测试验证 -t 限制参数。
+func buildWaveformArgs(srcPath string) []string {
+	return []string{
+		"-i", srcPath,
+		"-vn",
+		"-ac", "1",
+		"-ar", "8000",
+		"-t", strconv.Itoa(waveformMaxDuration),
+		"-f", "f32le",
+		"-",
+	}
 }
 
 // ExtractWaveform 从源视频提取音频波形数据。
@@ -32,13 +51,8 @@ func ExtractWaveform(ctx context.Context, ffmpegBin, srcPath, outPath string, bu
 	}
 
 	// ffmpeg 输出单声道 8kHz f32le PCM 到 stdout（-vn 跳过视频解码减少开销）
-	cmd := exec.CommandContext(ctx, ffmpegBin,
-		"-i", srcPath,
-		"-vn",
-		"-ac", "1",
-		"-ar", "8000",
-		"-f", "f32le",
-		"-")
+	// -t 限制最大时长，避免长视频 PCM 输出过大导致 cmd.Output() 内存溢出 (P2-8)
+	cmd := exec.CommandContext(ctx, ffmpegBin, buildWaveformArgs(srcPath)...)
 
 	raw, err := cmd.Output()
 	if err != nil {

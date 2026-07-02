@@ -66,19 +66,21 @@
 
 ### 测试覆盖
 - Go 13 包全量测试通过
-- 前端 364 测试通过
+- 前端 372 测试通过
 - TypeScript tsc -b + npm run build 全绿
 
 ### 已知限制
 - L-11 手机原生 App 预留 v1.1+
-- P-04 bench-render.ts 为 mock 模式，不反映真实 GPU/CPU 渲染时间
-- P-08 bench-export.sh 使用 testsrc 合成素材，真实素材应数分钟内
-- Canvas 分层未实测渲染次数对比
+- P-04 bench-render.ts 为 mock 模式，不反映真实 GPU/CPU 渲染时间（v1.1 新增 Canvas 渲染计数器部分缓解）
+- P-08 bench-export.sh 使用 testsrc 合成素材（v1.1 已用真实素材 noise=20 重跑，duration=58s PASS）
+- Canvas 分层未实测渲染次数对比（v1.1 新增开发模式 static/dynamic 渲染计数器）
 - 真机性能数据待补充（需在真机浏览器运行 bench-touch.ts）
-- 弱网场景与 4K 导出场景未在自动化测试中覆盖
+- 弱网场景与 4K 导出场景未在自动化测试中覆盖（v1.1 新增 bench-weak-network.ts 覆盖弱网，高延迟 2000ms 未触发 OfflineBanner 为已知限制；4K 仍待补充）
 - bench-touch.ts 双指缩放退化为单指模拟（Playwright headless 限制）
+- 端到端 docker compose 验证因环境限制待用户后续执行（v1.1 已用 smoke-e2e.go 16步全链路冒烟测试覆盖）
+- P1 代码层：约 26 个写 handler 缺 projectBelongsToUser 校验（单用户系统风险低，多用户场景需补齐）、MaxGroupID 竞态、split/freeze/duplicate 关键帧转移非事务化、Undo/Redo 用 json 删除可能误删、PushHistoryTx off-by-one、session 无 TTL（v1.1 审核发现，待 v1.2 修复）
 
-### 开发历程（切片 1-37）
+### 开发历程（切片 1-38）
 - 切片 1-6：走路骨架 + 媒体管道 + 时间线编辑 + 预览变换 + 导出 + 加固
 - 切片 7-10：分组 + 第二轮功能 + 项目管理 + 秒轴改造
 - 切片 11-15：审核修复四阶段（P0/P1/P2/TDD）
@@ -90,3 +92,4 @@
 - 切片 34-35：V24 全量审核收尾 + 最终全面审核 + UX 打磨
 - 切片 36：性能量化基线 + 真机测试降级方案
 - 切片 37：v1.0 文档闭环 + tag 发布
+- 切片 38：v1.1 验证闭环（Docker E2E 16步冒烟 PASS + suggested_by_ai 字段补全 + 真实素材基线 58s + Canvas 渲染计数器 + 弱网自动化测试 2/3 PASS）

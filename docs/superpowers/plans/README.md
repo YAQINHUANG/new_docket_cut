@@ -2,7 +2,7 @@
 
 手机远程视频剪辑系统按"走路骨架优先"分 6 个可独立验证的切片推进。每份计划都能产出可运行、可真实浏览器验证的软件。
 
-**对应需求:** `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md` V8
+**对应需求:** `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md` V9
 
 **修订历史:**
 - V1 (2026-06-02): 初始路线图。切片 1 已实现并验证；切片 2–6 计划已撰写。
@@ -29,6 +29,7 @@
 - V22 (2026-06-30): 切片 36 性能量化基线+真机测试降级方案（阶段8 v1.0关闭验收第2阶段）：5项性能基线脚本实测达标（P-03 中线帧 p95=286ms<300ms / P-04 主线程单帧 p95=0.05ms<16ms mock 模式 / P-05 最大缩放条带 100 tile JPEG 解码成功 / P-06 SSD 余量告警 free=19.3% low=true + API low 与本地 df 一致 / P-08 1080p 导出 testsrc 19MB 异常快）；SQLite 7 个核心索引通过 list_indexes.go 自动断言 USING INDEX 全部生效（11 个索引清单）；Canvas 分层说明（静态层 staticDirtyRef 脏标记 + 动态层每帧重绘，实测 P-04 p95=0.05ms 远低 16ms 阈值）；真机测试降级方案 bench-touch.ts（Playwright headless Chromium iPhone 14 视口 390x844 + 动态 import + domcontentloaded 避免 networkidle 死锁 + spec §2.2 偏差说明修剪手柄无法 headless 模拟）；6 条已知限制（P-04 mock 模式不反映真实渲染 + P-08 testsrc 素材失真 + Canvas 分层未实测渲染次数 + 真机性能待补充 + 弱网/4K 未覆盖 + bench-touch 双指退化）；4 维度 subagent 审核循环（性能/正确性/兼容性/文档）发现 13 P1+27 P2 全部修复（7 个脚本文件代码缺陷）；Go13包+前端364测试+tsc+build 全绿。
 - V23 (2026-07-01): 文档一致性审核修复：路线图表格补切片36行+汇总文字更新为"切片7-36"+L-11状态明确为"预留 v1.1+"。
 - V24 (2026-07-01): 切片37 v1.0 发布：P0+P1+P2 修复收尾(闭包陈旧/relink fps 基准/AI 范围校验/rAF 节流/除零防护/P2 打磨19项)；8份审核报告闭环标注；CHANGELOG+LICENSE(MIT)+依赖审计(0 漏洞)；需求文档 V9(L-11 预留 v1.1+)；本地 tag v1.0。Go13包+前端364测试+tsc+build 全绿。
+- V25 (2026-07-02): 切片38 v1.1 验证闭环：P0 Docker E2E 冒烟测试(smoke-e2e.go 16步全链路实测 PASS)+P1 suggested_by_ai TODO 补全(aiSessions sync.Map+2测试)+P2 真实素材基线(noise=20 duration=58s)+Canvas 渲染计数器(开发模式 static/dynamic)+弱网自动化测试(bench-weak-network.ts 500ms/2000ms)；后续 V32 审核闭环修复(30 handler 加 projectBelongsToUser 校验+MaxGroupID WithLock 串行化+split/freeze TransferKeyframesTx 事务化+Undo/Redo seq 精确删除+auth session 7天TTL+12 handler 漏加校验补齐+EditorPage 25个 useCallback 优化+serveFile ParseInt 403+isPathWithinDir 边界+waveform -t 3600+config LLM Provider 校验+前端 suggest_rotate 取模360/handleStep 防 speed=0/adoption.rate NaN 防护)；Go13包+前端372测试+tsc+build 全绿。
 
 ---
 
@@ -74,7 +75,7 @@
 | 37 | 切片37 v1.0 发布 | P0+P1+P2 修复收尾+8份审核报告闭环+CHANGELOG+LICENSE+依赖审计+tag v1.0 | ✅ 已实现并审核通过（V29/V30） |
 | 38 | [v1.1 验证闭环与技术打磨](2026-07-02-v1.1-verification-and-polish.md) | Docker E2E 冒烟(16步PASS)+suggested_by_ai 补全+真实素材基线(58s)+Canvas 渲染计数器+弱网测试 | ✅ 已实现并审核通过（V31） |
 
-完成切片 1–6 即覆盖需求 V8 的全部首版核心(P0)。切片 7-38 已覆盖 P1 全部功能(L-01~L-16 除 L-11 外)、L-05/L-06/L-07 AI 完整版、性能优化、真机验证、性能基线、v1.0 发布及 v1.1 验证闭环。仅 L-11 手机原生 App 预留 v1.1+。
+完成切片 1–6 即覆盖需求 V9 的全部首版核心(P0)。切片 7-38 已覆盖 P1 全部功能(L-01~L-16 除 L-11 外)、L-05/L-06/L-07 AI 完整版、性能优化、真机验证、性能基线、v1.0 发布及 v1.1 验证闭环。仅 L-11 手机原生 App 预留 v1.1+。
 
 ## 数据模型演进（贯穿切片）
 

@@ -252,4 +252,32 @@ describe("ExportPage 导出报告 (阶段4)", () => {
       vi.useRealTimers();
     }
   });
+
+  // P2-F3: adoption.rate=NaN 时采纳率应显示 0% 而非 NaN%（Number.isFinite 防护）
+  it("P2-F3: adoption.rate=NaN 时采纳率显示 0%（NaN 防护）", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "done", file: "/files/export/1.mp4" });
+      (api.getActionReport as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+        // 后端理论上不会返回 NaN，但前端防御避免渲染 "NaN%"
+        adoption: { total: 0, accepted: 0, rejected: 0, pending: 0, rate: NaN },
+        action_distribution: {},
+        edit_duration_sec: 0,
+        total_actions: 0,
+      });
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(1500);
+      });
+      await waitFor(() => expect(screen.getByText(/导出报告/)).toBeTruthy());
+      // 采纳率应显示 0% 而非 NaN%
+      expect(screen.getByText(/采纳率:/).textContent).toMatch(/0%/);
+      expect(screen.getByText(/采纳率:/).textContent).not.toMatch(/NaN/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

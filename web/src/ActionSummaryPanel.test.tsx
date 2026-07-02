@@ -136,6 +136,20 @@ describe("ActionSummaryPanel AI 建议采纳率 (L-05)", () => {
     await waitFor(() => expect(screen.getByText(/0%/)).toBeTruthy());
   });
 
+  // P2-F3: adoption.rate=NaN 时采纳率应显示 0% 而非 NaN%（Number.isFinite 防护）
+  it("P2-F3: adoption.rate=NaN 时采纳率显示 0%（NaN 防护）", async () => {
+    (api.getActionSummary as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(summary);
+    (api.getAdoptionRate as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      total: 0, accepted: 0, rejected: 0, pending: 0, rate: NaN,
+    });
+    render(<ActionSummaryPanel projectId={5} onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText(/AI 建议采纳率/)).toBeTruthy());
+    // 采纳率应显示 0% 而非 NaN%
+    const rateText = screen.getByText(/采纳率:/).textContent ?? "";
+    expect(rateText).toMatch(/0%/);
+    expect(rateText).not.toMatch(/NaN/);
+  });
+
   it("getAdoptionRate 失败 → 显示加载失败", async () => {
     (api.getActionSummary as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(summary);
     (api.getAdoptionRate as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("boom"));

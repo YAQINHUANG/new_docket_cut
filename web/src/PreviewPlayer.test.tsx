@@ -81,6 +81,15 @@ describe("PreviewPlayer", () => {
     expect(onSeekSec.mock.calls[0][0]).toBeCloseTo(1.0 - 1 / 30);
   });
 
+  // P2-F2: speed=0 时 handleStep 应直接 return，不调用 onSeekSec（除零防护）
+  it("P2-F2: speed=0 时步进按钮不调用 onSeekSec（除零防护）", () => {
+    const onSeekSec = vi.fn();
+    render(<PreviewPlayer {...baseProps} currentSec={1.0} speed={0} onSeekSec={onSeekSec} />);
+    fireEvent.click(screen.getByRole("button", { name: /step forward/i }));
+    fireEvent.click(screen.getByRole("button", { name: /step back/i }));
+    expect(onSeekSec).not.toHaveBeenCalled();
+  });
+
   it("cycles gear step sizes on gear button click", () => {
     render(<PreviewPlayer {...baseProps} />);
     fireEvent.click(screen.getByRole("button", { name: /cycle gear/i }));

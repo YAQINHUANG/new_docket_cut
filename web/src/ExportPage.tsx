@@ -180,14 +180,18 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       )}
 
       {/* 阶段4：导出完成后显示操作报告（采纳率/操作分布/编辑时长） */}
-      {status === "done" && report && (
+      {status === "done" && report && (() => {
+        // 防 NaN：total=0 时后端已兜底 rate=0，但前端再防御避免异常 JSON 渲染 "NaN%"（P2-F3）
+        const adoptionRate = Number.isFinite(report.adoption.rate) ? report.adoption.rate : 0;
+        const adoptionPct = Math.round(adoptionRate * 100);
+        return (
         <div style={{ marginTop: 8, padding: 8, background: "#1c1c1e", borderRadius: 8, border: "1px solid #333", fontSize: 12 }}>
           <div style={{ marginBottom: 6, fontWeight: "bold" }}>导出报告</div>
           {/* 采纳率进度条 */}
           <div style={{ marginBottom: 8 }}>
-            <div style={{ color: "#aaa", marginBottom: 4 }}>采纳率: {Math.round((report.adoption.rate ?? 0) * 100)}%</div>
+            <div style={{ color: "#aaa", marginBottom: 4 }}>采纳率: {adoptionPct}%</div>
             <div style={{ background: "#333", height: 8, borderRadius: 4, overflow: "hidden" }}>
-              <div style={{ background: "#30d158", height: "100%", width: `${Math.round((report.adoption.rate ?? 0) * 100)}%` }} />
+              <div style={{ background: "#30d158", height: "100%", width: `${adoptionPct}%` }} />
             </div>
             <div style={{ color: "#888", marginTop: 2 }}>
               已采纳 {report.adoption.accepted ?? 0} / {report.adoption.total ?? 0}
@@ -221,7 +225,8 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
             <span style={{ marginLeft: 12 }}>总操作数: {report.total_actions ?? 0}</span>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {showSummary && (
         <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载操作摘要...</div>}>

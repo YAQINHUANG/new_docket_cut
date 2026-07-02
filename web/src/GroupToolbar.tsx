@@ -16,7 +16,8 @@ export const GroupToolbar = memo(function GroupToolbar({
   onMoveRight: () => void;
   onDissolve: () => void;
 }) {
-  const btn = { fontSize: 12, padding: "4px 6px" } as const;
+  // 移除 fontSize:12 让按钮继承 app.css 全局 button 规则的 font-size:16px（P2-F5：避免 iOS 聚焦放大）
+  const btn = { padding: "4px 6px" } as const;
   return (
     <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
       <button style={btn} disabled={!hasClip || grouped} onClick={onNew} title="新建分组">新建分组</button>
