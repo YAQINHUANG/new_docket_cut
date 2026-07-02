@@ -100,3 +100,19 @@ npx tsx perf/bench-touch.ts --base-url http://localhost:8080 --project-id 20
 - [ ] P-07 机型：华为鸿蒙 4.0 浏览器/PWA/WebView 壳
 - [ ] P-09 双端：电脑+手机双端 39 API+25 组件逐项
 
+
+## 弱网自动化测试结果
+
+**运行时间**: 2026-07-02T05:20:20.604Z
+**base-url**: http://localhost:8080
+**视口**: 390x844 (iPhone 14 headless Chromium)
+
+| 用例 | 通过 | 详情 |
+|------|------|------|
+| 中等延迟 500ms | ✅ | 页面正常加载，无离线提示 ✅ |
+| 高延迟 2000ms | ❌ | OfflineBanner 未显示（可能阈值偏高或检测逻辑未触发） |
+| 恢复正常网络 | ✅ | OfflineBanner 已消失 ✅ |
+
+**汇总**: 2 通过 / 1 失败 / 共 3 项
+
+> 录屏归档于 `docs/perf/recordings/`，文件名由 Playwright 自动生成。

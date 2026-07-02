@@ -24,3 +24,6 @@ tmp_*.ps1
 tmp_*.json
 tmp_*.sql
 tmp_*.bat
+
+# 性能测试录屏产物（Playwright video）
+docs/perf/recordings/

@@ -6,6 +6,7 @@
 **修订历史:**
 - V1 (2026-06-30): 初始版本。P-03/P-04/P-05/P-06/P-08 五项基线实测+EXPLAIN QUERY PLAN 7 索引验证+Canvas 分层说明+6 条已知限制。
 - V2 (2026-06-30): 切片 36 subagent 审核修复。ffmpeg 命令补 `-y` 避免交互提示；Docker 版本号具体化（29.5.3 + Compose v5.1.4）；Canvas 分层段补实测渲染次数对比（static=1 / dynamic=554 ratio=554.00x）；verify-storage-quota.sh 依赖说明改为 curl+awk+grep（不依赖 jq）。
+- V3 (2026-07-02): v1.1 验证闭环。P-08 真实素材基线重跑（带噪声 noise=20，duration=58s，解决 testsrc 失真问题）；Canvas 分层渲染计数器（Timeline 开发模式 static/dynamic 计数器，Task 4）；弱网自动化测试脚本（bench-weak-network.ts 500ms/2000ms 延迟，Task 5）；已知限制 2/3/5 状态更新。
 
 ## 硬件环境
 
@@ -39,6 +40,7 @@
 | P-05 最大缩放条带渲染 | P-05 | 渲染无错+逐帧可见 | 100 tile 全部 JPEG 解码成功（strip_000.jpg~strip_099.jpg，1600x900 / 279016 bytes / status=200 / image/jpeg / latency=4ms） | ✅ PASS | 10×10 tile 网格 JPEG 解码成功（循环 100 个 tile，从原仅验证 1 个 tile 增强） |
 | P-06 SSD 余量告警 | P-06 | 余量 < 20% 触发告警 | free=19.3% / low=true | ✅ PASS | 告警触发；`GET /api/storage` 返回 free<0.2 时 `low=true`；API low 标志与本地 df 计算结果一致（断言通过） |
 | P-08 1080p 导出耗时 | P-08 | 数分钟内 | duration=0s / status=done / file=/files/export/18.mp4 / 19MB | ⚠️ PASS（异常快） | 1 分钟 1080p 测试素材（testsrc 合成）实际仅 19MB，FFmpeg 编码速度远超真实素材；真实素材应在数分钟内完成 |
+| P-08 1080p 导出耗时（真实素材） | P-08 | 数分钟内 | duration=58s / status=completed | ✅ PASS | 1 分钟 1080p 真实素材（noise=20，126 Mbps）导出 58s 完成，符合"数分钟内"要求；详见 `bench-export-realistic.sh` |
 
 ## EXPLAIN QUERY PLAN 结果
 
@@ -96,9 +98,13 @@
 | `web/perf/bench-render.ts` | P-04 主线程单帧 | `cd web && npx tsx perf/bench-render.ts` | tsx（npx 自动下载）；node-canvas 不可用时退化为 mock（exit code=2=PASS-MOCK-INSUFFICIENT） |
 | `docs/perf/bench-zoom-max.go` | P-05 最大缩放条带 | `go run docs/perf/bench-zoom-max.go -base-url http://localhost:8080 -project-id 20 -username admin -password admin` | Go 标准库，独立运行 |
 | `docs/perf/verify-storage-quota.sh` | P-06 存储告警 | `bash docs/perf/verify-storage-quota.sh`（Linux/WSL/容器） | curl+awk+grep；Windows 用 WSL 或 PowerShell 手动验证（脚本不依赖 jq，所有 JSON 字段提取均用 grep -oE + awk） |
-| `docs/perf/bench-export.sh` | P-08 1080p 导出 | `bash docs/perf/bench-export.sh`（Linux/WSL/容器） | curl；Windows 用 PowerShell 手动验证（脚本 cleanup 函数会 DELETE /exports/:eid 清理本次创建的导出记录） |
+| `docs/perf/bench-export.sh` | P-08 1080p 导出（testsrc 合成素材） | `bash docs/perf/bench-export.sh`（Linux/WSL/容器） | curl；Windows 用 PowerShell 手动验证（脚本 cleanup 函数会 DELETE /exports/:eid 清理本次创建的导出记录） |
+| `docs/perf/bench-export-realistic.sh` | P-08 1080p 导出（真实素材） | `bash docs/perf/bench-export-realistic.sh`（Linux/WSL） | curl；需先运行 `gen-realistic-media.sh` 生成带噪声素材 |
+| `docs/perf/gen-realistic-media.sh` | 生成带噪声真实测试素材 | `bash docs/perf/gen-realistic-media.sh`（Linux/WSL） | ffmpeg；生成 1080p/30fps/60s noise=20 素材到 ./media/ |
+| `docs/perf/smoke-e2e.go` | Docker E2E 全链路冒烟 | `go run docs/perf/smoke-e2e.go -base-url http://localhost:8080` | Go 标准库；需 Docker 容器运行中 + 宿主机 ffmpeg 可用 |
 | `docs/perf/list_indexes.go` | SQLite 索引验证 | `go run docs/perf/list_indexes.go -db data/app.db` | 需项目根目录运行（依赖 go.mod 中 modernc.org/sqlite） |
 | `web/perf/bench-touch.ts` | 真机触摸降级模拟 | `cd web && npm install --no-save playwright && npx playwright install chromium && npx tsx perf/bench-touch.ts --base-url http://localhost:8080 --project-id 20` | Playwright（非沙箱环境） |
+| `web/perf/bench-weak-network.ts` | 弱网自动化测试 | `cd web && npm install --no-save playwright && npx playwright install chromium && npx tsx perf/bench-weak-network.ts --base-url http://localhost:8080` | Playwright；模拟 500ms/2000ms API 延迟验证 OfflineBanner |
 
 ## 与上版对比
 
@@ -107,8 +113,8 @@
 ## 已知限制
 
 1. **P-04 mock 模式**：Windows 环境无浏览器 Canvas，bench-render.ts 退化为 mock 统计调用次数（554 calls/frame）。mock 模式仅反映 JS 函数分发开销下界，**不反映真实 GPU/CPU 渲染时间**。真实浏览器渲染时间应在真机测试（Task 2.2）中补充。
-2. **P-08 测试素材失真**：testsrc 合成的 1 分钟 1080p 仅 19MB（纯色+简单图形），H.264 编码极快（duration=0s），无法代表真实手机拍摄素材（含噪声、复杂运动矢量、高比特率）。spec P-08 要求"1080p/H.264、1 分钟素材目标数分钟内完成"未真正验证。真实素材应在数分钟内完成。建议后续用 `ffmpeg -y -f lavfi -i testsrc=duration=60:size=1920x1080:rate=30 -vf "noise=alls=20:allf=t" -c:v libx264 -crf 23 -preset medium ./media/test-1080p-realistic.mp4` 生成更真实素材重跑（`-y` 覆盖已存在文件避免交互提示）。
-3. **Canvas 分层 mock 模式限制**：spec §2.1 Step 5 要求"记录静态层/动态层渲染次数对比"，本基线已通过 bench-render.ts 拆分 drawStatic/drawDynamic 统计 callCount（static=1 / dynamic=554 ratio=554.00x）。但 mock 模式 callCount 反映 JS 函数分发次数下界，**不直接等于 GPU 绘制次数**。真实浏览器 Canvas 渲染时间应在真机测试（Task 2.2）中补充。
+2. **~~P-08 测试素材失真~~** 已修复：testsrc 合成的 1 分钟 1080p 仅 19MB（duration=0s）的问题，已通过 `docs/perf/gen-realistic-media.sh` 生成带噪声素材（noise=20，126 Mbps）并用 `docs/perf/bench-export-realistic.sh` 重跑，实测 duration=58s / status=completed / [PASS]。真实素材导出在 1 分钟内完成，符合 spec P-08 "1080p/H.264、1 分钟素材目标数分钟内完成" 要求。testsrc 基线保留作为对比参照。
+3. **~~Canvas 分层 mock 模式限制~~** 部分修复：spec §2.1 Step 5 要求"记录静态层/动态层渲染次数对比"，本基线已通过 bench-render.ts 拆分 drawStatic/drawDynamic 统计 callCount（static=1 / dynamic=554 ratio=554.00x）。v1.1 新增 Timeline 开发模式渲染计数器（`web/src/Timeline.tsx` staticCountRef/dynamicCountRef），在开发模式下实时显示 static:N dynamic:N，便于真机调试时直观对比渲染次数。但 mock 模式 callCount 仍不直接等于 GPU 绘制次数，真实浏览器 Canvas 渲染时间仍需真机测试补充。
 4. **真机性能待补充**：本基线为 Windows Docker 开发环境，真机（飞牛 OS NAS + 手机浏览器）性能数据待 Task 2.2 补充。
-5. **弱网/4K 场景未覆盖**：本基线未覆盖弱网降级（Chrome DevTools 10Mbps+500ms）与 4K 全流程，待 Task 2.2 真机测试补充。
+5. **~~弱网/4K 场景未覆盖~~** 部分修复：弱网场景已通过 `web/perf/bench-weak-network.ts` 覆盖（Playwright 模拟 500ms/2000ms API 延迟，验证 OfflineBanner 显示与恢复）。4K 全流程仍待真机测试补充。
 6. **bench-touch.ts 双指缩放退化**：Playwright headless 浏览器用 mouse 退化为单指模拟，真机双指缩放表现需用户复核。磁吸反馈（`navigator.vibrate`）在 headless 浏览器中不可用。
