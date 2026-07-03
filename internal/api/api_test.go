@@ -3912,6 +3912,11 @@ func TestWriteHandlersProjectOwnership(t *testing.T) {
 		{"group_duplicate", "POST", fmt.Sprintf("/projects/%d/groups/1/duplicate", nonexistentPID), ``},
 		{"group_move", "POST", fmt.Sprintf("/projects/%d/groups/1/move", nonexistentPID), `{"dir":1}`},
 		{"group_dissolve", "POST", fmt.Sprintf("/projects/%d/groups/1/dissolve", nonexistentPID), ``},
+		// v1.1 审核闭环：export_status/storage/list_actions/relink 归属校验回归
+		{"export_status", "GET", fmt.Sprintf("/projects/%d/export", nonexistentPID), ``},
+		{"storage", "GET", fmt.Sprintf("/storage?project_id=%d", nonexistentPID), ``},
+		{"list_actions", "GET", fmt.Sprintf("/projects/%d/actions", nonexistentPID), ``},
+		{"relink", "POST", fmt.Sprintf("/projects/%d/sources/1/relink", nonexistentPID), `{"new_path":"/f/x.mp4"}`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -4146,5 +4151,97 @@ func TestFrameHandlerSecExceedsDuration(t *testing.T) {
 	defer r2.Body.Close()
 	if r2.StatusCode == http.StatusBadRequest {
 		t.Fatalf("sec=5 within duration should not return 400, got %d", r2.StatusCode)
+	}
+}
+
+// TestRelinkRefreshesLock 验证 relinkHandler 调用会续期会话锁 (v1.1 审核闭环 P2-1)。
+// 与 uploadSourceHandler/importBatchHandler 保持一致，避免 30s probe + 异步 re-import 期间会话锁 TTL 过期。
+func TestRelinkRefreshesLock(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+	locker := &mockLocker{}
+	srv := httptest.NewServer(New(Deps{Store: st, Auth: a, FPS: 30, SessionLocker: locker}))
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 创建 source（无需真实文件，relink 在 path 校验阶段就会失败，但 refreshSessionLock 应已调用）
+	src, _ := st.CreateSource(proj.ID, "/f/1.mp4")
+
+	// 重置计数，仅观察 relink 触发的 Refresh
+	locker.refreshCount = 0
+	locker.refreshPID = 0
+	locker.refreshTok = ""
+
+	// 发送 relink 请求：new_path 不在 media_roots 下会返回 400，但 refreshSessionLock 应在路径校验前已调用
+	r := post(fmt.Sprintf("/projects/%d/sources/%d/relink", proj.ID, src.ID), `{"new_path":"/nonexistent/x.mp4"}`)
+	r.Body.Close()
+	if r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("relink with invalid path want 400 got %d", r.StatusCode)
+	}
+	if locker.refreshCount == 0 {
+		t.Fatal("relinkHandler 应调用 Refresh 续期会话锁, 但 refreshCount=0")
+	}
+	if locker.refreshPID != proj.ID {
+		t.Fatalf("Refresh pid want %d got %d", proj.ID, locker.refreshPID)
+	}
+}
+
+// TestListActionsLimitCapped 验证 listActionsHandler limit 参数有上限 500 (v1.1 审核闭环 P2-4)。
+// 防止拉取整个 user_actions 表（含 before_state/after_state 大 JSON）造成内存放大。
+func TestListActionsLimitCapped(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	var proj struct{ ID int64 }
+	r, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
+	json.NewDecoder(r.Body).Decode(&proj)
+	r.Body.Close()
+
+	// 插入 10 条操作记录
+	for i := 0; i < 10; i++ {
+		st.LogAction(proj.ID, "transform", 1, "{}", "", false, "", "")
+	}
+
+	// limit=999999 应被截断为 500，但仍能返回全部 10 条记录
+	resp, _ := client.Get(apiURL(fmt.Sprintf("/projects/%d/actions?limit=999999", proj.ID)))
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("want 200 got %d", resp.StatusCode)
+	}
+	var result struct {
+		Actions []store.UserAction `json:"actions"`
+	}
+	json.NewDecoder(resp.Body).Decode(&result)
+	if len(result.Actions) != 10 {
+		t.Fatalf("limit=999999 capped to 500, want 10 actions returned, got %d", len(result.Actions))
+	}
+
+	// limit=5 应只返回 5 条
+	resp2, _ := client.Get(apiURL(fmt.Sprintf("/projects/%d/actions?limit=5", proj.ID)))
+	defer resp2.Body.Close()
+	if resp2.StatusCode != 200 {
+		t.Fatalf("want 200 got %d", resp2.StatusCode)
+	}
+	var result2 struct {
+		Actions []store.UserAction `json:"actions"`
+	}
+	json.NewDecoder(resp2.Body).Decode(&result2)
+	if len(result2.Actions) != 5 {
+		t.Fatalf("limit=5 want 5 actions, got %d", len(result2.Actions))
 	}
 }

@@ -345,4 +345,18 @@ describe("ParamPanel", () => {
       expect(style.minHeight).toBe("44px");
     });
   });
+
+  // v1.1 审核闭环 P2-5：inputStyle fontSize≥16 防 iOS Safari 聚焦自动缩放
+  it("所有 inputStyle 数字输入框 fontSize≥16 防 iOS 聚焦缩放", () => {
+    const { container } = render(<ParamPanel {...baseProps} currentClipIndex={0} />);
+    // inputStyle 应用于 <input type="number">：X/Y/rotation/scale/淡入秒/淡出秒
+    const numberInputs = container.querySelectorAll('input[type="number"]');
+    expect(numberInputs.length).toBeGreaterThan(0);
+    numberInputs.forEach((input) => {
+      const fontSize = (input as HTMLInputElement).style.fontSize;
+      // 解析为像素数值，要求 ≥16
+      const px = parseInt(fontSize, 10);
+      expect(px).toBeGreaterThanOrEqual(16);
+    });
+  });
 });

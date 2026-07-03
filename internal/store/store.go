@@ -220,6 +220,8 @@ func Open(path string) (*Store, error) {
 		FOREIGN KEY (clip_id) REFERENCES clips(id) ON DELETE CASCADE
 	)`)
 	// idx_keyframes_clip(clip_id) 已删除：被 idx_keyframes_clip_time(clip_id, time_sec) 覆盖（复合索引可服务前缀查询）(P-5)
+	// 显式 DROP 旧库残留索引，确保新库与 baseline-v1.0.md 文档一致（10 个索引）
+	execIgnoreErr(`DROP INDEX IF EXISTS idx_keyframes_clip`)
 	// 用户操作日志表 (L-07)，记录用户编辑操作，为后续 AI 学习剪辑策略提供数据基础
 	execIgnoreErr(`CREATE TABLE IF NOT EXISTS user_actions(
 		id INTEGER PRIMARY KEY AUTOINCREMENT,

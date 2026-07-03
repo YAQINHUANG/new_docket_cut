@@ -57,7 +57,7 @@ const btnStyle: React.CSSProperties = {
 const inputStyle: React.CSSProperties = {
   width: 72,
   padding: "3px 6px",
-  fontSize: 12,
+  fontSize: 16,
   borderRadius: 4,
   border: "1px solid #555",
   background: "#222",

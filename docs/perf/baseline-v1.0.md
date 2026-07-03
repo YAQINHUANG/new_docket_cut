@@ -44,11 +44,11 @@
 
 ## EXPLAIN QUERY PLAN 结果
 
-通过 `docs/perf/list_indexes.go` 脚本查询 `data/app.db`，验证 7 个核心索引全部生效（外加 4 个辅助索引）。
+通过 `docs/perf/list_indexes.go` 脚本查询 `data/app.db`，验证 7 个核心索引全部生效（外加 3 个辅助索引）。
 
 > **验证方法说明**：spec.md §2.1 与 tasks.md Step 5 原要求 `docker exec -it new_docket_cut-app-1 sqlite3 /app/data/editor.db "EXPLAIN QUERY PLAN ..."`，但容器内无 `sqlite3` 二进制，且实际数据库为 `app.db`（非 `editor.db`，见 `cmd/server/main.go:35`）。本基线改用 `list_indexes.go` 脚本以 modernc.org/sqlite 只读模式（`?mode=ro`）直接查询宿主机 `data/app.db`，结果等价。运行命令：`go run docs/perf/list_indexes.go -db data/app.db`（exit code 0=PASS / exit code 2=FAIL，自动断言 `USING INDEX`）。
 
-### 索引清单（11 个）
+### 索引清单（10 个）
 
 | 索引名 | 表 |
 |--------|---|
@@ -56,13 +56,14 @@
 | idx_ai_suggestions_project | ai_suggestions |
 | idx_clips_project_sortorder | clips |
 | idx_exports_project | exports |
-| idx_keyframes_clip | keyframes |
 | idx_keyframes_clip_time | keyframes |
 | idx_markers_project_pos | markers |
 | idx_snaps_project_stack_seq | snaps |
 | idx_sources_project_hash | sources |
 | idx_user_actions_project_created | user_actions |
 | idx_user_actions_project_type | user_actions |
+
+> 注：`idx_keyframes_clip(clip_id)` 已删除（被 `idx_keyframes_clip_time(clip_id, time_sec)` 复合索引覆盖），store.go Open 中显式 `DROP INDEX IF EXISTS idx_keyframes_clip` 清理旧库残留。
 
 ### 7 个核心查询的 EXPLAIN QUERY PLAN
 

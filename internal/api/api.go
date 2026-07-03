@@ -1039,8 +1039,14 @@ func (s *server) deleteAllExportsHandler(c *gin.Context) {
 }
 
 func (s *server) exportStatus(c *gin.Context) {
+	pid := pathID(c)
+	// 校验项目归属当前用户，防止枚举他人导出进度
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	s.mu.Lock()
-	st := s.exports[pathID(c)]
+	st := s.exports[pid]
 	s.mu.Unlock()
 	if st == nil {
 		c.JSON(http.StatusOK, gin.H{"status": "idle"})
@@ -1273,6 +1279,8 @@ func (s *server) relinkHandler(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
 	}
+	// 续期会话锁，与 uploadSourceHandler/importBatchHandler 保持一致
+	s.refreshSessionLock(c, pid)
 	src, err := s.d.Store.GetSource(sid)
 	if err != nil || src == nil || src.ProjectID != pid {
 		c.JSON(http.StatusNotFound, gin.H{"error": "source not found"})
@@ -1877,9 +1885,16 @@ func (s *server) storageHandler(c *gin.Context) {
 	low := diskstat.LowSpace(free, 0.2)
 	resp := gin.H{"free_ratio": free, "low": low}
 	if pidStr != "" {
-		pid, _ := strconv.ParseInt(pidStr, 10, 64)
-		if orphans, err := s.d.Store.OrphanSources(pid); err == nil {
-			resp["orphans"] = orphans
+		pid, perr := strconv.ParseInt(pidStr, 10, 64)
+		if perr == nil {
+			// 校验项目归属当前用户，防止枚举他人孤儿源元数据
+			if _, ok := s.projectBelongsToUser(pid); !ok {
+				c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+				return
+			}
+			if orphans, err := s.d.Store.OrphanSources(pid); err == nil {
+				resp["orphans"] = orphans
+			}
 		}
 	}
 	c.JSON(200, resp)
@@ -3029,10 +3044,15 @@ func (s *server) listActionsHandler(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
 	}
+	// limit 上限 500，防止拉取整个 user_actions 表（含 before_state/after_state 大 JSON）造成内存放大
+	const maxActionsLimit = 500
 	limit := 100
 	if l := c.Query("limit"); l != "" {
 		if n, err := strconv.Atoi(l); err == nil && n > 0 {
 			limit = n
+			if limit > maxActionsLimit {
+				limit = maxActionsLimit
+			}
 		}
 	}
 	list, err := s.d.Store.ListActions(pid, limit)

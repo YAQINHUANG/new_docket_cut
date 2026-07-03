@@ -2,6 +2,38 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v1.1] - 2026-07-02
+
+v1.1 验证闭环与技术打磨：在 v1.0 基础上补全端到端冒烟测试、AI 建议采纳率统计闭环、真实素材性能基线、Canvas 渲染计数器、弱网自动化测试，并完成 v1.1 审核闭环修复（30 handler 补 projectBelongsToUser 校验、MaxGroupID 串行化、关键帧转移事务化等）。
+
+### 新增
+- **Docker E2E 冒烟测试**：smoke-e2e.go 16 步全链路（健康→登录→建项目→ffmpeg 生成素材→导入→等代理→加片段→开会话→split→transform→undo→redo→导出→轮询→清理），实测 16/16 PASS
+- **suggested_by_ai 字段补全**：aiSessions sync.Map + acceptAISuggestionHandler 标记 + logActionSnapshot 检查，AI 建议采纳率统计闭环
+- **真实素材性能基线**：gen-realistic-media.sh (noise=20, 126Mbps) + bench-export-realistic.sh (duration=58s PASS)，解决 testsrc 0s 失真问题
+- **Canvas 渲染计数器**：Timeline 开发模式 staticCountRef/dynamicCountRef + setRenderCounts 驱动 div 显示，部分缓解 P-04 mock 模式限制
+- **弱网自动化测试**：bench-weak-network.ts (Playwright 500ms/2000ms 延迟 + OfflineBanner role=alert 检测 + 恢复验证 + 录屏)，实测 2/3 PASS
+
+### 修复
+- **P1 后端 5 项**：30 handler 加 projectBelongsToUser 校验 + MaxGroupID WithLock 串行化防竞态 + split/freeze TransferKeyframesTx 事务化 + Undo/Redo seq 精确删除 + auth session 7 天 TTL + logout 清理 aiSessions
+- **P1 前端**：EditorPage 25 个 useCallback 优化含 online 守卫 + ref 模式
+- **P2 后端 10 项**：serveFile ParseInt 403 + isPathWithinDir 边界 + importBatch 错误日志 + frameHandler sec 上限 + waveform -t 3600 + auth ConstantTimeCompare + config LLM Provider 校验等
+- **P2 前端 5 项**：suggest_rotate 取模 360 + handleStep 防 speed=0 + adoption.rate NaN 防护 + pointerUp 重复代码提取
+- **subagent 审核闭环**：4 维度（安全正确性/测试覆盖/性能回归/文档一致性）发现 12 handler 漏加 projectBelongsToUser 校验已全部补齐 + TransferKeyframesTx toClipID=0 测试 + main.go 启用 CleanupExpiredSessions 定期清理
+
+### 性能基线更新（详见 docs/perf/baseline-v1.0.md V3）
+- 限制 2（P-08 testsrc 失真）已修复：真实素材 noise=20 duration=58s PASS
+- 限制 3（Canvas 分层未实测）部分修复：开发模式渲染计数器
+- 限制 5（弱网未覆盖）部分修复：bench-weak-network.ts 覆盖 500ms/2000ms
+
+### 测试覆盖
+- Go 13 包全量测试通过
+- 前端 372 测试通过（v1.0 为 364，新增 8 测试）
+- TypeScript tsc -b + npm run build 全绿
+
+### 已知限制
+- 弱网自动化测试高延迟（2000ms）未触发 OfflineBanner（仅 500ms 触发成功，2000ms 场景待真机复核）
+- 端到端 docker compose 验证因环境限制待用户后续执行（v1.1 已用 smoke-e2e.go 16 步全链路冒烟测试覆盖，实测 16/16 PASS）
+
 ## [v1.0] - 2026-07-01
 
 手机端远程视频编辑器 v1.0 首次正式发布。Go (Gin) + React (Vite/TS) + SQLite + FFmpeg，Docker 部署，手机浏览器通过 Tailscale 远程访问 NAS。
@@ -78,7 +110,6 @@
 - 弱网场景与 4K 导出场景未在自动化测试中覆盖（v1.1 新增 bench-weak-network.ts 覆盖弱网，高延迟 2000ms 未触发 OfflineBanner 为已知限制；4K 仍待补充）
 - bench-touch.ts 双指缩放退化为单指模拟（Playwright headless 限制）
 - 端到端 docker compose 验证因环境限制待用户后续执行（v1.1 已用 smoke-e2e.go 16步全链路冒烟测试覆盖）
-- P1 代码层：约 26 个写 handler 缺 projectBelongsToUser 校验（单用户系统风险低，多用户场景需补齐）、MaxGroupID 竞态、split/freeze/duplicate 关键帧转移非事务化、Undo/Redo 用 json 删除可能误删、PushHistoryTx off-by-one、session 无 TTL（v1.1 审核发现，待 v1.2 修复）
 
 ### 开发历程（切片 1-38）
 - 切片 1-6：走路骨架 + 媒体管道 + 时间线编辑 + 预览变换 + 导出 + 加固
