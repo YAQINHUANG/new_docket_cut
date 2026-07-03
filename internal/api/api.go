@@ -68,7 +68,8 @@ type server struct {
 	d       Deps
 	mu      sync.Mutex
 	exports map[int64]*expState
-	// aiSessions 记录已采纳 AI 建议的 sessionID，后续操作标记 suggested_by_ai=true (P1 TODO 补全)。
+	// aiSessions 记录已采纳 AI 建议的 sessionID → 采纳时间，后续操作标记 suggested_by_ai=true (P1 TODO 补全)。
+	// value 为 time.Time 用于定期清理过期条目，避免 NAS 24/7 长期运行内存累积 (V33 P2-6)。
 	aiSessions sync.Map
 }
 
@@ -77,6 +78,14 @@ const cookieName = "vsession"
 func New(d Deps) http.Handler {
 	_, r := newServerWithRoutes(d)
 	return r
+}
+
+// Server 是 server 的公开别名，供外部（如 main.go）持有引用以调用清理方法 (V33 P2-6)。
+type Server = server
+
+// NewWithServer 创建 server 实例并返回 http.Handler 与 *Server，供 main.go 调用定期清理方法 (V33 P2-6)。
+func NewWithServer(d Deps) (*Server, http.Handler) {
+	return newServerWithRoutes(d)
 }
 
 // newServerWithRoutes 创建 server 实例并注册路由，返回 server 实例和 http.Handler (P1-后端5)。
@@ -231,6 +240,19 @@ func (s *server) logout(c *gin.Context) {
 	c.SetSameSite(http.SameSiteLaxMode)
 	c.SetCookie(cookieName, "", -1, "/", "", false, true)
 	c.Status(http.StatusOK)
+}
+
+// CleanupExpiredAISessions 清理 aiSessions 中超过 SessionTTL 的条目 (V33 P2-6)。
+// 由 main.go 定期调用（与 auth.CleanupExpiredSessions 同频），避免 NAS 24/7 长期运行内存累积。
+// sync.Map.Range 允许并发 Delete，最坏情况下漏删一轮，下一轮 ticker 会补上，语义可接受。
+func (s *server) CleanupExpiredAISessions() {
+	now := time.Now()
+	s.aiSessions.Range(func(key, val any) bool {
+		if t, ok := val.(time.Time); ok && now.Sub(t) > auth.SessionTTL {
+			s.aiSessions.Delete(key)
+		}
+		return true
+	})
 }
 
 func (s *server) createProject(c *gin.Context) {
@@ -738,7 +760,7 @@ func (s *server) export(c *gin.Context) {
 	}
 
 	// 每个片段使用独立 10s 超时，并行执行 probe 避免多片段串行耗时累加 (B10/Task 4.2 Step 2)
-	// 串行预先查询所有 source（SQLite MaxOpenConns=1，并发查询会序列化且占用连接）
+	// 批量查询项目所有 source（一次 SQL），内存按 ID 匹配，避免 N+1 查询 (V33 P2-7)
 	type probeResult struct {
 		idx      int
 		hasAudio bool
@@ -748,10 +770,19 @@ func (s *server) export(c *gin.Context) {
 		srcPath  string
 		srcFps   float64
 	}
+	allSources, err := s.d.Store.ListSources(pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load sources failed"})
+		return
+	}
+	srcMap := make(map[int64]*store.Source, len(allSources))
+	for i := range allSources {
+		srcMap[allSources[i].ID] = &allSources[i]
+	}
 	sources := make([]*store.Source, len(clips))
 	for i, cl := range clips {
-		src, err := s.d.Store.GetSource(cl.SourceID)
-		if err != nil || src.Path == "" {
+		src, ok := srcMap[cl.SourceID]
+		if !ok || src.Path == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "source missing"})
 			return
 		}
@@ -3306,13 +3337,11 @@ func (s *server) acceptAISuggestionHandler(c *gin.Context) {
 		return
 	}
 	// 标记该 session 后续操作为 AI 建议来源 (P1 TODO 补全)。
-	// 残留说明 (P2-5)：aiSessions 在 logout 时已清理 (P1-后端5)；
-	// session TTL 自然过期后 aiSessions 标记会残留，但 map value 为 bool，
-	// 内存占用极小（单条 <100B），且仅影响 suggested_by_ai 统计标记，无安全风险，可接受。
+	// value 为 time.Now()，定期清理超过 7 天的条目，避免 NAS 24/7 长期运行内存累积 (V33 P2-6)。
 	if cookie, err := c.Cookie(cookieName); err == nil && cookie != "" {
 		h := sha256.Sum256([]byte(cookie))
 		sessionID := hex.EncodeToString(h[:])[:16]
-		s.aiSessions.Store(sessionID, true)
+		s.aiSessions.Store(sessionID, time.Now())
 	}
 	// 记录操作日志 (P2)
 	s.logAction(c, pid, "accept_suggestion", sug.ClipID, mustJSON(map[string]any{"suggestion_id": sid, "type": sug.SuggestionType}))

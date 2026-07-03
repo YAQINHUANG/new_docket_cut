@@ -7,10 +7,10 @@
 
 ## 阶段 0：本 spec 文档审核循环（循环 A）
 
-- [ ] 第一轮并行调用 3 个 search subagent 审核 spec/tasks/checklist（一致性/完整性/可执行性）
-- [ ] 汇总所有 subagent 发现项，逐项修复 spec.md/tasks.md/checklist.md
-- [ ] 复审：再次并行调用 3 个相同 subagent
-- [ ] **3 个 subagent 全部输出"通过"**（若有新发现，回到第 2 步循环）
+- [x] 第一轮并行调用 3 个 search subagent 审核 spec/tasks/checklist（一致性/完整性/可执行性）
+- [x] 汇总所有 subagent 发现项，逐项修复 spec.md/tasks.md/checklist.md
+- [x] 复审：再次并行调用 3 个相同 subagent
+- [x] **3 个 subagent 全部输出"通过"**（若有新发现，回到第 2 步循环）
 
 ---
 

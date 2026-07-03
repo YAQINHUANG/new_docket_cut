@@ -4245,3 +4245,32 @@ func TestListActionsLimitCapped(t *testing.T) {
 		t.Fatalf("limit=5 want 5 actions, got %d", len(result2.Actions))
 	}
 }
+
+// TestCleanupExpiredAISessions 验证 aiSessions 定期清理逻辑 (V33 P2-6)。
+// 超过 SessionTTL 的条目应被清理，未过期的保留。
+func TestCleanupExpiredAISessions(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+	srv, _ := newServerWithRoutes(Deps{Store: st, Auth: a, FPS: 30})
+
+	// 写入 3 条 aiSessions：1 条过期、2 条未过期
+	srv.aiSessions.Store("expired-session", time.Now().Add(-(auth.SessionTTL + time.Hour)))
+	srv.aiSessions.Store("fresh1", time.Now())
+	srv.aiSessions.Store("fresh2", time.Now().Add(-time.Minute))
+
+	// 执行清理
+	srv.CleanupExpiredAISessions()
+
+	// 过期条目应被删除
+	if _, ok := srv.aiSessions.Load("expired-session"); ok {
+		t.Error("expired-session should be cleaned up")
+	}
+	// 未过期条目应保留
+	if _, ok := srv.aiSessions.Load("fresh1"); !ok {
+		t.Error("fresh1 should be retained")
+	}
+	if _, ok := srv.aiSessions.Load("fresh2"); !ok {
+		t.Error("fresh2 should be retained")
+	}
+}

@@ -44,12 +44,18 @@ func main() {
 		media.VideoCodec = cfg.FFmpeg.VCodec
 	}
 	a := auth.New(cfg.Auth.Username, cfg.Auth.PasswordHash)
-	// 定期清理过期 session，避免 sess map 内存泄漏 (P1-测试2)
+	// 定期清理过期 session 与 aiSessions，避免 map 内存泄漏 (P1-测试2 + V33 P2-6)
+	// apiSrv 在下方 NewWithServer 后赋值；ticker 首次触发在 1 小时后，apiSrv 早已就绪。
+	var apiSrv *api.Server
+	var h http.Handler
 	go func() {
 		ticker := time.NewTicker(1 * time.Hour)
 		defer ticker.Stop()
 		for range ticker.C {
 			a.CleanupExpiredSessions()
+			if apiSrv != nil {
+				apiSrv.CleanupExpiredAISessions()
+			}
 		}
 	}()
 	importQueue := jobs.New(2, func(job jobs.Job) {
@@ -65,7 +71,7 @@ func main() {
 	case "ollama":
 		llmClient = llm.NewOllamaClient(cfg.LLM.Endpoint, cfg.LLM.Model)
 	}
-	h := api.New(api.Deps{
+	apiSrv, h = api.NewWithServer(api.Deps{
 		Store: st, Auth: a,
 		FFmpegBin: cfg.FFmpeg.Bin, FFprobe: cfg.FFmpeg.FFprobe,
 		DataDir: cfg.Server.DataDir, MediaRoots: cfg.Server.MediaRoots,
