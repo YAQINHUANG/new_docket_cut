@@ -12,6 +12,16 @@ v1.1 验证闭环与技术打磨：在 v1.0 基础上补全端到端冒烟测试
 - **真实素材性能基线**：gen-realistic-media.sh (noise=20, 126Mbps) + bench-export-realistic.sh (duration=58s PASS)，解决 testsrc 0s 失真问题
 - **Canvas 渲染计数器**：Timeline 开发模式 staticCountRef/dynamicCountRef + setRenderCounts 驱动 div 显示，部分缓解 P-04 mock 模式限制
 - **弱网自动化测试**：bench-weak-network.ts (Playwright 500ms/2000ms 延迟 + OfflineBanner role=alert 检测 + 恢复验证 + 录屏)，实测 2/3 PASS
+- **4 Tab 模式**：EditorPage 改为剪辑/属性/素材/导出 4 Tab 切换，三区同屏不互斥，保留全部按钮/输入框不删减原有 UI
+- **素材库增强**：素材库面板改为横向卡片网格，每张卡片显示 64×48 缩略图 + 帧数 + 时长 + 大小 + 格式；点击卡片打开预览播放弹窗 SourcePreviewModal（倍数播放+进度条拖动）
+- **预览进度条**：PreviewPlayer 底部增加可拖动进度条，拖动时与 Timeline seek 联动（拖动进度条 → PreviewPlayer seek → Timeline 中线跟随）
+
+### 变更
+- **ParamPanel 高级折叠**：调色/音量/淡入淡出/倒放/调速/freeze/AI 建议等高级选项折叠到 `<details>` 元素，默认收起，点击展开；基础变换（X/Y/缩放/旋转/适配模式）保持常显
+- **组操作位置**：GroupToolbar 从片段上下文位置移到时间线下方固定区域，便于整组操作时不遮挡时间线
+
+### 移除
+- **"+ 标记" 按钮**：V37 已屏蔽标记点前端入口（保留后端 markers 表和 API 兼容旧项目），UI 上同步移除 "+ 标记" 按钮避免误触
 
 ### 修复
 - **P1 后端 5 项**：30 handler 加 projectBelongsToUser 校验 + MaxGroupID WithLock 串行化防竞态 + split/freeze TransferKeyframesTx 事务化 + Undo/Redo seq 精确删除 + auth session 7 天 TTL + logout 清理 aiSessions
