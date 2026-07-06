@@ -1389,6 +1389,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           temperature={color.temperature}
           tint={color.tint}
           keyframes={keyframes}
+          // 进度条仅在剪辑 Tab 显示（其他 Tab 迷你预览隐藏），Task 2 已为 PreviewPlayer 增加 showProgress prop
+          showProgress={activeTab === "cut"}
         />
         {/* AI 建议气泡 (L-05)：绝对定位在预览区右上角，不干扰主 UI */}
         <AISuggestionBubble

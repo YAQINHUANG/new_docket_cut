@@ -1722,4 +1722,28 @@ describe("EditorPage Tab 模式 (Task 5)", () => {
     render(<EditorPage projectId={1} onBack={() => {}} />);
     expect(screen.queryByText(/\+ 标记/)).not.toBeInTheDocument();
   });
+
+  // P0 修复：EditorPage 剪辑 Tab 须向 PreviewPlayer 传入 showProgress={true}，
+  // 否则进度条（role=slider aria-label=进度）默认不渲染。
+  // PreviewPlayer 在测试中被 mock，props 存入 previewPropsHolder，故验证 prop 值即可。
+  it("passes showProgress=true to PreviewPlayer in cut tab", async () => {
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(previewPropsHolder.current).not.toBeNull());
+    // 剪辑 Tab（默认）→ showProgress=true，进度条应渲染
+    expect(previewPropsHolder.current!.showProgress).toBe(true);
+  });
+
+  it("passes showProgress=false to PreviewPlayer in other tabs (迷你预览不显示进度条)", async () => {
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(previewPropsHolder.current).not.toBeNull());
+    // 切换到属性 Tab → showProgress=false
+    fireEvent.click(screen.getByTestId("tab-props"));
+    await waitFor(() => expect(previewPropsHolder.current!.showProgress).toBe(false));
+    // 切换到素材 Tab
+    fireEvent.click(screen.getByTestId("tab-src"));
+    await waitFor(() => expect(previewPropsHolder.current!.showProgress).toBe(false));
+    // 切换到导出 Tab
+    fireEvent.click(screen.getByTestId("tab-export"));
+    await waitFor(() => expect(previewPropsHolder.current!.showProgress).toBe(false));
+  });
 });
