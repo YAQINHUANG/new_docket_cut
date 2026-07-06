@@ -28,8 +28,8 @@ describe("SourceLibrary", () => {
     // 预览弹窗应显示视频元素
     const video = document.querySelector("video[src*='/files/proxy/']");
     expect(video).toBeTruthy();
-    // 关闭按钮应存在
-    expect(screen.getByText("关闭")).toBeTruthy();
+    // 关闭按钮应存在（× 图标 + aria-label="关闭"）
+    expect(screen.getByRole("button", { name: /关闭/ })).toBeTruthy();
   });
 
   it("可按编码格式筛选素材", async () => {

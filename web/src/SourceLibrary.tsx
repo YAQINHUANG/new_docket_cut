@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, memo } from "react";
 import { listSources, connectProgress, sourceFrameURL } from "./api";
 import type { Source } from "./api";
 import { fmtDuration, fmtBitrate, fileFormat, fmtDims, fmtSize, fmtFrames } from "./mediaFmt";
+import { SourcePreviewModal } from "./SourcePreviewModal";
 
 // 状态指示器配色：ready 绿/missing 红/failed 黄/其它灰
 const STATUS_COLOR: Record<string, string> = {
@@ -22,7 +23,8 @@ const STATUS_ICON: Record<string, string> = {
 export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, currentClipId, online = true }: { projectId: number; onAdd: (sourceId: number, mode: "insert" | "append") => void; currentClipId?: number; online?: boolean }) {
   const [sources, setSources] = useState<Source[]>([]);
   const [filterCodec, setFilterCodec] = useState("");
-  const [previewId, setPreviewId] = useState<number | null>(null);
+  // 当前预览的素材对象；非空时渲染 SourcePreviewModal 弹窗
+  const [previewSource, setPreviewSource] = useState<Source | null>(null);
   // 加载态：首次加载时显示"加载中..."而非"暂无素材"，避免误导用户
   const [loading, setLoading] = useState(true);
 
@@ -170,7 +172,7 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
                   title={online ? "追加到时间线末尾" : "离线模式不可操作"}
                 >追加到末尾</button>
                 <button
-                  onClick={() => setPreviewId(s.id)}
+                  onClick={() => setPreviewSource(s)}
                   style={{ fontSize: 11, minHeight: 44, padding: "2px 8px" }}
                   title="预览素材"
                 >预览</button>
@@ -181,12 +183,9 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
       })}
     </div>
 
-      {/* 素材预览弹窗 */}
-      {previewId !== null && (
-        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.85)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", zIndex: 1000 }}>
-          <video src={`/files/proxy/${previewId}.mp4`} controls autoPlay playsInline style={{ maxWidth: "90%", maxHeight: "80%", borderRadius: 8 }} />
-          <button onClick={() => setPreviewId(null)} style={{ marginTop: 8, padding: "6px 20px" }} title="关闭预览">关闭</button>
-        </div>
+      {/* 素材预览弹窗：自定义控制条 + 可拖动进度条 + 倍数循环 */}
+      {previewSource && (
+        <SourcePreviewModal source={previewSource} onClose={() => setPreviewSource(null)} />
       )}
     </>
   );
