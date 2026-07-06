@@ -31,6 +31,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   temperature = 0,
   tint = 0,
   keyframes = [],
+  showProgress = false,
 }: {
   clips: Clip[];
   sources: Source[];
@@ -51,6 +52,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   temperature?: number;
   tint?: number;
   keyframes?: Keyframe[];
+  // 进度条开关：仅在剪辑 Tab 显示，其他 Tab 迷你预览默认隐藏
+  showProgress?: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const bgVideoRef = useRef<HTMLVideoElement>(null); // 模糊背景层视频
@@ -288,6 +291,43 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     containerRef.current?.requestFullscreen();
   }, []);
 
+  // ---- 进度条拖动 seek (Task 2) ----
+  // 进度条仅在 showProgress=true 时渲染；通过 onSeekSec 反向同步到 currentSec
+  const [dragging, setDragging] = useState(false);
+  const barRef = useRef<HTMLDivElement>(null);
+  // 计算并触发 seek：按 clientX 在 bar 内的百分比 × total
+  const seekToPointer = (e: React.PointerEvent) => {
+    if (!barRef.current || total <= 0) return; // 除零防护：total=0 不触发 seek
+    const rect = barRef.current.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    onSeekSec(pct * total);
+  };
+  const handleProgressDown = (e: React.PointerEvent) => {
+    // stopPropagation 防止冒泡到 container 触发 transform 平移手势
+    e.stopPropagation();
+    setDragging(true);
+    // setPointerCapture 在 jsdom/旧 WebView 可能不存在，特性检测后调用
+    const el = e.currentTarget as HTMLElement & {
+      setPointerCapture?: (id: number) => void;
+    };
+    try { el.setPointerCapture?.(e.pointerId); } catch { /* no-op */ }
+    seekToPointer(e);
+  };
+  const handleProgressMove = (e: React.PointerEvent) => {
+    if (!dragging) return;
+    e.stopPropagation();
+    seekToPointer(e);
+  };
+  const handleProgressUp = (e: React.PointerEvent) => {
+    e.stopPropagation();
+    setDragging(false);
+    const el = e.currentTarget as HTMLElement & {
+      releasePointerCapture?: (id: number) => void;
+    };
+    try { el.releasePointerCapture?.(e.pointerId); } catch { /* no-op */ }
+  };
+
   // ---- 预览区触摸手势：单指平移、双指缩放 ----
   const gestureRef = useRef<{
     startTransform: Transform; startDist: number;
@@ -430,6 +470,60 @@ export const PreviewPlayer = memo(function PreviewPlayer({
         {/* F-02 弱网降级时显示当前代理档位标签 */}
         {use480 && <span style={{ marginLeft: 6, fontSize: 11, color: "#ffd54f" }}>480p</span>}
       </div>
+
+      {/* 进度条 (Task 2)：仅在 showProgress 时渲染，控制条上方 bottom:42 避开按钮 */}
+      {showProgress && (
+        <div
+          ref={barRef}
+          role="slider"
+          aria-label="进度"
+          aria-valuemin={0}
+          aria-valuemax={total}
+          aria-valuenow={currentSec}
+          onPointerDown={handleProgressDown}
+          onPointerMove={handleProgressMove}
+          onPointerUp={handleProgressUp}
+          onPointerCancel={handleProgressUp}
+          style={{
+            position: "absolute",
+            bottom: 42,
+            left: 8,
+            right: 8,
+            height: 6,
+            background: "rgba(255,255,255,0.2)",
+            borderRadius: 3,
+            touchAction: "none",
+            zIndex: 3,
+            cursor: "pointer",
+          }}
+        >
+          {/* 已填充进度 */}
+          <div
+            style={{
+              width: `${total > 0 ? (currentSec / total) * 100 : 0}%`,
+              height: "100%",
+              background: "#0a84ff",
+              borderRadius: 3,
+              position: "relative",
+            }}
+          >
+            {/* 拖动手柄 */}
+            <div
+              style={{
+                position: "absolute",
+                right: -7,
+                top: -3,
+                width: 14,
+                height: 14,
+                background: "#fff",
+                borderRadius: "50%",
+                border: "2px solid #0a84ff",
+                boxShadow: "0 0 6px #0a84ff",
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Controls */}
       <div

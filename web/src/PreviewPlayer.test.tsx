@@ -590,3 +590,94 @@ describe("PreviewPlayer seekResume 闭包陈旧 (M-1)", () => {
     expect(video.play).toHaveBeenCalled();
   });
 });
+
+// ---- Task 2: PreviewPlayer 进度条拖动 ----
+describe("PreviewPlayer 进度条 (Task 2)", () => {
+  beforeEach(() => {
+    HTMLVideoElement.prototype.play = vi.fn(() => Promise.resolve());
+    HTMLVideoElement.prototype.pause = vi.fn();
+    HTMLElement.prototype.requestFullscreen = vi.fn(() => Promise.resolve());
+  });
+
+  // clip1: 30fps 90帧=3s, clip2: 30fps 60帧=2s → 总 5s
+  const clips = [
+    { id: 1, source_id: 10, in_frame: 0, out_frame: 90, sort_order: 0 },
+    { id: 2, source_id: 11, in_frame: 0, out_frame: 60, sort_order: 1 },
+  ];
+  const sources = [
+    { id: 10, status: "ready", proxy_path: "/proxy/10.mp4", duration_sec: 3, path: "/src/10.mp4", fps: 30 },
+    { id: 11, status: "ready", proxy_path: "/proxy/11.mp4", duration_sec: 2, path: "/src/11.mp4", fps: 30 },
+  ];
+  const baseProps = {
+    clips,
+    sources,
+    currentSec: 0,
+    fps: 30,
+    aspect: "9:16",
+    onSeekSec: vi.fn(),
+    transform: { tx: 0, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false },
+    playing: false,
+    onPlayingChange: vi.fn(),
+    speed: 1,
+    onSpeedChange: vi.fn(),
+  };
+
+  it("showProgress 开启时渲染可拖动进度条 slider", () => {
+    render(<PreviewPlayer {...baseProps} showProgress />);
+    const bar = screen.getByRole("slider", { name: /进度/i });
+    expect(bar).toBeInTheDocument();
+  });
+
+  it("未传 showProgress 时不渲染进度条（默认隐藏，避免污染其他 Tab 迷你预览）", () => {
+    render(<PreviewPlayer {...baseProps} />);
+    expect(screen.queryByRole("slider", { name: /进度/i })).toBeNull();
+  });
+
+  it("拖动进度条触发 onSeekSec(百分比 * totalSec)", () => {
+    const onSeek = vi.fn();
+    render(<PreviewPlayer {...baseProps} showProgress onSeekSec={onSeek} />);
+    const bar = screen.getByRole("slider", { name: /进度/i }) as HTMLElement;
+    // 模拟 bar 的 boundingRect：left=0, width=100
+    bar.getBoundingClientRect = vi.fn(() => ({
+      left: 0, top: 0, width: 100, height: 6, right: 100, bottom: 6, x: 0, y: 0, toJSON: () => ({}),
+    }));
+    // pointerDown 在起点(clientX=0) → 拖到中点(clientX=50) → pointerUp
+    fireEvent.pointerDown(bar, { clientX: 0, pointerId: 1 });
+    fireEvent.pointerMove(bar, { clientX: 50, pointerId: 1 });
+    fireEvent.pointerUp(bar, { clientX: 50, pointerId: 1 });
+    // total=5s, 50% → 2.5s
+    expect(onSeek).toHaveBeenCalledWith(2.5);
+  });
+
+  it("进度条 width 反映 currentSec 占 totalSec 的百分比", () => {
+    // currentSec=2.5, total=5s → 50%
+    render(
+      <PreviewPlayer {...baseProps} showProgress currentSec={2.5} />,
+    );
+    const bar = screen.getByRole("slider", { name: /进度/i });
+    // bar 第一个子 div 是已填充部分，width 应为 50%
+    const filled = bar.firstChild as HTMLElement;
+    expect(filled.style.width).toBe("50%");
+  });
+
+  it("totalSec 为 0 时进度条不触发 seek（除零防护）", () => {
+    const onSeek = vi.fn();
+    // 空 clips → total=0
+    render(
+      <PreviewPlayer
+        {...baseProps}
+        clips={[]}
+        sources={sources}
+        showProgress
+        onSeekSec={onSeek}
+      />,
+    );
+    const bar = screen.getByRole("slider", { name: /进度/i }) as HTMLElement;
+    bar.getBoundingClientRect = vi.fn(() => ({
+      left: 0, top: 0, width: 100, height: 6, right: 100, bottom: 6, x: 0, y: 0, toJSON: () => ({}),
+    }));
+    fireEvent.pointerDown(bar, { clientX: 50, pointerId: 1 });
+    fireEvent.pointerUp(bar, { clientX: 50, pointerId: 1 });
+    expect(onSeek).not.toHaveBeenCalled();
+  });
+});
