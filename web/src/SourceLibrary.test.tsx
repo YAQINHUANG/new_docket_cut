@@ -8,6 +8,7 @@ vi.mock("./api", () => ({
     { id: 6, status: "pending", proxy_path: "", duration_sec: 0, path: "/media/b.mp4", codec: "" },
   ]),
   connectProgress: vi.fn().mockReturnValue(() => {}),
+  sourceFrameURL: vi.fn((pid: number, sid: number, sec: number) => `/api/projects/${pid}/sources/${sid}/frame?sec=${sec}`),
 }));
 
 describe("SourceLibrary", () => {
@@ -42,11 +43,14 @@ describe("SourceLibrary", () => {
 
   it("显示码率/格式/时长(issue3)", async () => {
     render(<SourceLibrary projectId={1} onAdd={() => {}} />);
-    // 元信息合并为一行：分辨率 · fps · 格式 · 时长 · 码率
-    const meta = await screen.findByText(/2160×3840/);
-    expect(meta.textContent).toMatch(/MP4/);     // 格式
-    expect(meta.textContent).toMatch(/0:05/);    // 时长
-    expect(meta.textContent).toMatch(/2\.1 Mbps/); // 码率
+    // 元信息分两行：行1=分辨率·帧率·格式·时长，行2=帧数·大小·码率
+    const row1 = await screen.findByText(/2160×3840/);
+    expect(row1.textContent).toMatch(/MP4/);      // 格式
+    expect(row1.textContent).toMatch(/0:05/);      // 时长
+    expect(row1.textContent).toMatch(/30fps/);     // 帧率
+    // 码率在行2
+    const row2 = screen.getByText(/2\.1 Mbps/);
+    expect(row2).toBeTruthy();
   });
 
   // ---- 切片35 O-10 添加到时间线两种模式 ----
@@ -113,5 +117,91 @@ describe("SourceLibrary", () => {
     expect(appendBtn).toBeDisabled();
     expect(insertBtn.getAttribute("title")).toMatch(/离线/);
     expect(appendBtn.getAttribute("title")).toMatch(/离线/);
+  });
+
+  // ---- Task 3 横向卡片增强 ----
+  it("renders horizontal card with thumbnail and metadata", async () => {
+    const { listSources } = await import("./api");
+    (listSources as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        id: 1,
+        name: "beach_sunset.mp4",
+        status: "ready",
+        proxy_path: "/p/1.mp4",
+        duration_sec: 83.5,
+        path: "/media/beach_sunset.mp4",
+        width: 1920,
+        height: 1080,
+        fps: 30,
+        bitrate: 8_500_000,
+        codec: "h264",
+        frame_count: 2490,
+        size_bytes: 12_300_000,
+      },
+    ]);
+    render(<SourceLibrary projectId={1} onAdd={() => {}} currentClipId={7} online={true} />);
+    await screen.findByText(/beach_sunset\.mp4/);
+    // 元信息行2：帧数 · 大小 · 码率
+    expect(screen.getByText(/2,490 帧/)).toBeInTheDocument();
+    expect(screen.getByText(/12\.3 MB/)).toBeInTheDocument();
+    // 元信息行1：分辨率 · 帧率 · 格式 · 时长
+    expect(screen.getByText(/1920×1080/)).toBeInTheDocument();
+    expect(screen.getByText(/30fps/)).toBeInTheDocument();
+    expect(screen.getByText(/MP4/)).toBeInTheDocument();
+    // 时长 1:23 (83s) — 同时显示在缩略图 badge 和元信息行1
+    expect(screen.getAllByText(/1:23/).length).toBeGreaterThan(0);
+    // 三个按钮
+    expect(screen.getByRole("button", { name: /预览/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /插入到当前之后/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /追加到末尾/ })).toBeInTheDocument();
+  });
+
+  it("renders missing source with red icon and no action buttons", async () => {
+    const { listSources } = await import("./api");
+    (listSources as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        id: 2,
+        status: "missing",
+        proxy_path: "",
+        duration_sec: 0,
+        path: "/media/old_intro.mp4",
+        width: 1920,
+        height: 1080,
+      },
+    ]);
+    render(<SourceLibrary projectId={1} onAdd={() => {}} currentClipId={7} online={true} />);
+    await screen.findByText(/old_intro\.mp4/);
+    expect(screen.getByText(/文件缺失/)).toBeInTheDocument();
+    // missing 不显示操作按钮
+    expect(screen.queryByRole("button", { name: /插入到当前之后/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /追加到末尾/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /预览/ })).not.toBeInTheDocument();
+  });
+
+  it("renders empty state when sources is empty", async () => {
+    const { listSources } = await import("./api");
+    (listSources as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    render(<SourceLibrary projectId={1} onAdd={() => {}} />);
+    expect(await screen.findByText(/暂无素材/)).toBeInTheDocument();
+  });
+
+  it("renders failed source with warning icon", async () => {
+    const { listSources } = await import("./api");
+    (listSources as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        id: 3,
+        status: "failed",
+        proxy_path: "",
+        duration_sec: 0,
+        path: "/media/corrupt.mp4",
+      },
+    ]);
+    render(<SourceLibrary projectId={1} onAdd={() => {}} currentClipId={7} online={true} />);
+    await screen.findByText(/corrupt\.mp4/);
+    // failed 状态显示 ⚠ 图标 + failed badge
+    expect(screen.getByText(/failed/i)).toBeInTheDocument();
+    // failed 不显示操作按钮
+    expect(screen.queryByRole("button", { name: /插入到当前之后/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /追加到末尾/ })).not.toBeInTheDocument();
   });
 });

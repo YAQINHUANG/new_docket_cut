@@ -1,5 +1,5 @@
 export type Project = { id: number; name: string; aspect?: string };
-export type Source = { id: number; status: string; proxy_path: string; duration_sec: number; path: string; width?: number; height?: number; rotation?: number; fps?: number; bitrate?: number; codec?: string; quick_hash?: string; proxy480?: string };
+export type Source = { id: number; status: string; proxy_path: string; duration_sec: number; path: string; width?: number; height?: number; rotation?: number; fps?: number; bitrate?: number; codec?: string; quick_hash?: string; proxy480?: string; frame_count?: number; size_bytes?: number };
 export type Clip = { id: number; source_id: number; sort_order: number; in_frame: number; out_frame: number; group_id?: number; tx?: number; ty?: number; scale?: number; rotation?: number; fit_mode?: string; flip_h?: boolean; flip_v?: boolean; frame_fps?: number; speed?: number; volume?: number; muted?: boolean; brightness?: number; contrast?: number; saturation?: number; temperature?: number; tint?: number; fade_in_sec?: number; fade_out_sec?: number; reverse?: boolean };
 export type ClipTransform = { tx: number; ty: number; scale: number; rotation: number; fit_mode: string; flip_h: boolean; flip_v: boolean; brightness?: number; contrast?: number; saturation?: number; temperature?: number; tint?: number; fade_in_sec?: number; fade_out_sec?: number };
 

@@ -37,3 +37,17 @@ export function fmtDims(width?: number, height?: number, rotation?: number): str
   const d = displayDims(width, height, rotation);
   return d.width > 0 && d.height > 0 ? `${d.width}×${d.height}` : "";
 }
+
+// 文件大小字节 → "x.x KB/MB/GB"（十进制 1000 进制，与 spec 期望 12.3MB 一致），无效返回空串。
+export function fmtSize(bytes?: number): string {
+  if (!bytes || bytes <= 0) return "";
+  if (bytes < 1000 * 1000) return `${(bytes / 1000).toFixed(1)} KB`;
+  if (bytes < 1000 * 1000 * 1000) return `${(bytes / (1000 * 1000)).toFixed(1)} MB`;
+  return `${(bytes / (1000 * 1000 * 1000)).toFixed(1)} GB`;
+}
+
+// 帧数加千位分隔符（如 2490 → "2,490"），无效返回空串。
+export function fmtFrames(n?: number): string {
+  if (!n || n <= 0) return "";
+  return n.toLocaleString("en-US");
+}

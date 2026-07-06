@@ -118,6 +118,7 @@ vi.mock("./api", () => ({
   closeProject: mockCloseProject,
   relinkSource: mockRelinkSource,
   listProjects: mockListProjects,
+  sourceFrameURL: (pid: number, sid: number, sec: number) => `/api/projects/${pid}/sources/${sid}/frame?sec=${sec}`,
   parsePlanItems: (s: string) => {
     try {
       const p = JSON.parse(s);
