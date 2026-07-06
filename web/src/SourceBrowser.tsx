@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, memo } from "react";
 import { browse, probeFile, uploadSource } from "./api";
 import type { BrowseEntry } from "./api";
+import { fmtDims } from "./mediaFmt";
 
 export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, projectId, onUploadComplete, onError, online = true }: { basePath: string; onImport: (paths: string[]) => void; projectId: number; onUploadComplete?: () => void; onError?: (msg: string) => void; online?: boolean }) {
   const [entries, setEntries] = useState<BrowseEntry[]>([]);
@@ -121,7 +122,7 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
             {infoLoading && <p>探测中…</p>}
             {info && !infoLoading && (
               <div style={{ fontSize: 13, lineHeight: 1.8 }}>
-                <div>{info.width}×{info.height} · {Math.round(info.fps)}fps</div>
+                <div>{fmtDims(info.width, info.height, info.rotation)} · {Math.round(info.fps)}fps</div>
                 <div>编码: {info.codec?.toUpperCase()}</div>
                 <div>时长: {info.duration_sec?.toFixed(1)}s</div>
                 <div>码率: {info.bitrate ? `${(info.bitrate / 1e6).toFixed(1)} Mbps` : "—"}</div>

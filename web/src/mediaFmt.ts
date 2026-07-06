@@ -22,3 +22,18 @@ export function fileFormat(path: string): string {
   const i = name.lastIndexOf(".");
   return i > 0 ? name.slice(i + 1).toUpperCase() : "";
 }
+
+export function displayDims(width?: number, height?: number, rotation?: number): { width: number; height: number } {
+  const w = width ?? 0;
+  const h = height ?? 0;
+  const r = ((rotation ?? 0) % 360 + 360) % 360;
+  if (w > 0 && h > 0 && (r === 90 || r === 270)) {
+    return { width: h, height: w };
+  }
+  return { width: w, height: h };
+}
+
+export function fmtDims(width?: number, height?: number, rotation?: number): string {
+  const d = displayDims(width, height, rotation);
+  return d.width > 0 && d.height > 0 ? `${d.width}×${d.height}` : "";
+}

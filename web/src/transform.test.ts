@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { previewTransform, timecode, fitScale, applyPan, applyScale, colorFilter } from "./transform";
+import { previewTransform, previewGeometry, timecode, fitScale, applyPan, applyScale, colorFilter } from "./transform";
 
 describe("transform", () => {
   it("timecode floors seconds", () => {
@@ -12,14 +12,30 @@ describe("transform", () => {
     );
     expect(fitScale(1920, 1080, 1080, 1920, "cover")).toBeCloseTo(1920 / 1080);
   });
-  it("previewTransform 使用与导出同源算法(居中+偏移+旋转)", () => {
+  it("previewGeometry 使用与导出同源算法(居中+偏移+旋转)", () => {
     // 16:9 源(1920×1080)在 9:16 容器(390×692)中以 contain 方式显示
-    const s = previewTransform(
+    const g = previewGeometry(
       { tx: 0.1, ty: 0, scale: 2, rotation: 90, flip_h: true, flip_v: false },
       1920, 1080, 390, 692, "contain",
     );
-    expect(s).toContain("rotate(90deg)");
-    expect(s).toContain("scale(-1"); // flip_h → 负 x
+    expect(g.width).toBeCloseTo(780);
+    expect(g.height).toBeCloseTo(438.75);
+    expect(g.left).toBeCloseTo((390 - 780) / 2 + 39);
+    expect(g.transform).toBe("rotate(90deg) scale(-1, 1)");
+  });
+  it("previewGeometry 将源视频按 contain 基础比例缩放到容器内", () => {
+    const g = previewGeometry(
+      { tx: 0, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false },
+      1920, 1080, 390, 692, "contain",
+    );
+    expect(g.width).toBeCloseTo(390);
+    expect(g.height).toBeCloseTo(219.375);
+    expect(g.left).toBeCloseTo(0);
+    expect(g.top).toBeCloseTo((692 - 219.375) / 2);
+  });
+  it("previewTransform 只负责旋转和翻转", () => {
+    expect(previewTransform({ tx: 0, ty: 0, scale: 2, rotation: 180, flip_h: true, flip_v: true }))
+      .toBe("rotate(180deg) scale(-1, -1)");
   });
   it("applyPan 把 dx/dy 比例叠加到 tx/ty，其余不变", () => {
     const t = { tx: 0.1, ty: 0.1, scale: 1, rotation: 0, flip_h: false, flip_v: false };

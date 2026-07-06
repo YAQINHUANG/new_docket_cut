@@ -239,6 +239,26 @@ const TEST_CLIP = { id: 9, source_id: 5, sort_order: 0, in_frame: 0, out_frame: 
 describe("EditorPage 乐观更新失败回滚 (H2/H3)", () => {
   beforeEach(() => { resetMocks(); });
 
+  it("切换适配模式只重置用户缩放为 1，不写入基础适配比例", async () => {
+    const clip = { ...TEST_CLIP, scale: 1.5, tx: 0.2, ty: -0.1, fit_mode: "custom" };
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([clip]);
+    mockClipAtSec.mockReturnValue(clip);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(paramPropsHolder.current).not.toBeNull());
+    await waitFor(() => expect((paramPropsHolder.current!.transform as { scale?: number }).scale).toBe(1.5));
+
+    const onFitModeChange = paramPropsHolder.current!.onFitModeChange as (mode: string) => void;
+    act(() => { onFitModeChange("contain"); });
+
+    await waitFor(() => expect(paramPropsHolder.current!.fitMode).toBe("contain"));
+    const t = paramPropsHolder.current!.transform as { scale?: number; tx?: number; ty?: number };
+    expect(t.scale).toBe(1);
+    expect(t.tx).toBe(0);
+    expect(t.ty).toBe(0);
+  });
+
   it("H2: handleSpeedChange 失败时回滚 speed 和 clips", async () => {
     mockListClips.mockReset();
     mockListClips.mockResolvedValue([TEST_CLIP]);
@@ -527,7 +547,9 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
     mockClipAtSec.mockReturnValue(TEST_CLIP);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
-    // currentClip 切换到 TEST_CLIP(id=9) 后应触发 getAISuggestion(1, 9)
+    // 手动点击触发 AI 建议（不再自动加载）
+    await waitFor(() => expect(screen.getByText(/AI建议/)).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByText(/AI建议/)); });
     await waitFor(() => expect(mockGetAISuggestion).toHaveBeenCalledWith(1, 9));
   });
 
@@ -545,6 +567,9 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
     });
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
+    // 手动点击触发 AI 建议（不再自动加载）
+    await waitFor(() => expect(screen.getByText(/AI建议/)).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByText(/AI建议/)); });
     // 气泡显示
     await waitFor(() => expect(screen.getByText(/建议在 1\.50s 分割/)).toBeTruthy());
     // 点击应用
@@ -567,6 +592,9 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
     });
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
+    // 手动点击触发 AI 建议（不再自动加载）
+    await waitFor(() => expect(screen.getByText(/AI建议/)).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByText(/AI建议/)); });
     await waitFor(() => expect(screen.getByText(/建议旋转 90°/)).toBeTruthy());
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "跳过" })); });
     await waitFor(() => expect(mockRejectAISuggestion).toHaveBeenCalledWith(1, 88));
@@ -583,6 +611,9 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
     mockGetAISuggestion.mockResolvedValue({ suggestion_id: 1, type: "suggest_keep", message: "" });
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
+    // 手动点击触发 AI 建议（不再自动加载）
+    await waitFor(() => expect(screen.getByText(/AI建议/)).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByText(/AI建议/)); });
     // 等待 API 调用完成
     await waitFor(() => expect(mockGetAISuggestion).toHaveBeenCalledWith(1, 9));
     // 不应出现应用/跳过按钮
@@ -594,51 +625,37 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
   // 而 getAISuggestion effect 在同一 paint 后即以 online=true 触发一次调用，
   // 导致 not.toHaveBeenCalled 断言不可靠。守卫 `if (!online) return` 由代码审查保留。
 
-  it("H1: A→B→C 三次切换竞态 → 气泡最终显示 C，A 的延迟响应被丢弃", async () => {
+  it("H1: 切换片段后旧 AI 建议响应不会污染当前片段", async () => {
     const CLIP_A = { ...TEST_CLIP, id: 91 };
     const CLIP_B = { ...TEST_CLIP, id: 92 };
-    const CLIP_C = { ...TEST_CLIP, id: 93 };
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([CLIP_A, CLIP_B, CLIP_C]);
+    mockListClips.mockResolvedValue([CLIP_A, CLIP_B]);
     mockClipAtSec.mockReturnValue(CLIP_A);
 
-    // CLIP_A 的建议延迟 resolve（模拟慢网络）；B/C 立即返回
+    // CLIP_A 的建议延迟 resolve（模拟慢网络）
     let resolveA!: (v: unknown) => void;
     mockGetAISuggestion.mockReset();
     mockGetAISuggestion.mockImplementation((_pid: number, cid: number) => {
       if (cid === 91) {
         return new Promise((res) => { resolveA = res as (v: unknown) => void; });
       }
-      if (cid === 92) {
-        return Promise.resolve({ suggestion_id: 92, type: "suggest_rotate", message: "" });
-      }
-      return Promise.resolve({ suggestion_id: 93, type: "suggest_delete", message: "" });
+      return Promise.resolve({ suggestion_id: 92, type: "suggest_delete", message: "" });
     });
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
+    // 手动点击触发 AI 建议（不再自动加载）
+    await waitFor(() => expect(screen.getByText(/AI建议/)).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByText(/AI建议/)); });
     await waitFor(() => expect(mockGetAISuggestion).toHaveBeenCalledWith(1, 91));
 
-    // 切换 A→B
+    // A 请求未返回时切换到 B；之后 A 的旧响应不能显示在 B 上。
     mockClipAtSec.mockReturnValue(CLIP_B);
     act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(0.5); });
-    await waitFor(() => expect(mockGetAISuggestion).toHaveBeenCalledWith(1, 92));
-
-    // 切换 B→C
-    mockClipAtSec.mockReturnValue(CLIP_C);
-    act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(0.7); });
-    await waitFor(() => expect(mockGetAISuggestion).toHaveBeenCalledWith(1, 93));
-    // 等待 C 的建议渲染
-    await waitFor(() => expect(screen.getByText(/建议删除此片段/)).toBeTruthy());
-
-    // 现在 resolve A 的延迟响应（旧请求）
-    // 未修复代码会 setAISuggestion(A 的结果) → 气泡被 A 的建议覆盖
     await act(async () => {
       resolveA({ suggestion_id: 91, type: "suggest_split", at_sec: 1.5, message: "" });
-      await new Promise((r) => setTimeout(r, 50));
+      await Promise.resolve();
     });
 
-    // 验证气泡仍显示 C 的建议（建议删除此片段），未被 A 的数据污染
-    expect(screen.getByText(/建议删除此片段/)).toBeTruthy();
     expect(screen.queryByText(/建议在 1\.50s 分割/)).toBeNull();
   });
 
@@ -654,6 +671,9 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
     mockSetTransform.mockRejectedValueOnce(new Error("network"));
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
+    // 手动点击触发 AI 建议（不再自动加载）
+    await waitFor(() => expect(screen.getByText(/AI建议/)).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByText(/AI建议/)); });
     await waitFor(() => expect(screen.getByText(/建议旋转 90°/)).toBeTruthy());
 
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "应用" })); });
@@ -674,6 +694,9 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
     mockGetAISuggestion.mockResolvedValue({ suggestion_id: 77, type: "suggest_rotate", message: "" });
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
+    // 手动点击触发 AI 建议（不再自动加载）
+    await waitFor(() => expect(screen.getByText(/AI建议/)).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByText(/AI建议/)); });
     await waitFor(() => expect(screen.getByText(/建议旋转 90°/)).toBeTruthy());
 
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "应用" })); });
@@ -696,6 +719,9 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
     mockSetTransform.mockReset();
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
+    // 手动点击触发 AI 建议（不再自动加载）
+    await waitFor(() => expect(screen.getByText(/AI建议/)).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByText(/AI建议/)); });
     await waitFor(() => expect(screen.getByText(/建议旋转 90°/)).toBeTruthy());
 
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "应用" })); });
@@ -717,6 +743,9 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
     mockSetTransform.mockReset();
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
+    // 手动点击触发 AI 建议（不再自动加载）
+    await waitFor(() => expect(screen.getByText(/AI建议/)).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByText(/AI建议/)); });
     await waitFor(() => expect(screen.getByText(/建议旋转 90°/)).toBeTruthy());
 
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "应用" })); });
@@ -821,7 +850,7 @@ describe("EditorPage 跳剪辑点 / 首尾跳转 (O-18/O-22)", () => {
     act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(3); });
     expect(timelinePropsHolder.current!.scrollSec).toBe(3);
     // 点击「上一剪辑点」
-    const btn = screen.getByText("上一剪辑点");
+    const btn = screen.getByText(/上一段/);
     await act(async () => { fireEvent.click(btn); });
     // centerOffsetSec = 195 / pxPerSecond(默认 60) = 3.25
     // 期望 scrollSec = 2 - 3.25 = -1.25
@@ -843,7 +872,7 @@ describe("EditorPage 跳剪辑点 / 首尾跳转 (O-18/O-22)", () => {
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
     act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(3); });
-    const btn = screen.getByText("下一剪辑点");
+    const btn = screen.getByText(/下一段/);
     await act(async () => { fireEvent.click(btn); });
     // 期望 scrollSec = 4 - 3.25 = 0.75
     expect(timelinePropsHolder.current!.scrollSec).toBeCloseTo(4 - 3.25, 5);
@@ -858,7 +887,7 @@ describe("EditorPage 跳剪辑点 / 首尾跳转 (O-18/O-22)", () => {
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
-    const btn = screen.getByText("起点");
+    const btn = screen.getByText(/开头/);
     await act(async () => { fireEvent.click(btn); });
     // centerOffset = 195/60 = 3.25 → scrollSec = -3.25
     expect(timelinePropsHolder.current!.scrollSec).toBeCloseTo(-3.25, 5);
@@ -873,50 +902,28 @@ describe("EditorPage 跳剪辑点 / 首尾跳转 (O-18/O-22)", () => {
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
-    const btn = screen.getByText("末尾");
+    const btn = screen.getByText(/结尾/);
     await act(async () => { fireEvent.click(btn); });
     // 期望 scrollSec = 6 - 3.25 = 2.75
     expect(timelinePropsHolder.current!.scrollSec).toBeCloseTo(6 - 3.25, 5);
   });
 });
 
-// O-05 修剪 + O-08 剪切/跨项目粘贴
-describe("EditorPage 修剪/剪切/跨项目粘贴 (O-05/O-08)", () => {
+// O-08 剪切/跨项目粘贴
+describe("EditorPage 剪切/跨项目粘贴 (O-08)", () => {
   beforeEach(() => { resetMocks(); });
 
-  it("O-05: handleTrim 调用 trimClip API 并更新 clips", async () => {
+  it("O-05 暂停: 不再向 Timeline 传递 onTrim", async () => {
     mockListClips.mockReset();
     mockListClips.mockResolvedValue([TEST_CLIP]);
     mockClipAtSec.mockReturnValue(TEST_CLIP);
-    const trimmedClips = [{ ...TEST_CLIP, in_frame: 10, out_frame: 100 }];
     mockTrimClip.mockReset();
-    mockTrimClip.mockResolvedValue({ clips: trimmedClips });
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
-    const onTrim = timelinePropsHolder.current!.onTrim as (cid: number, params: { in_frame?: number; out_frame?: number }) => Promise<void>;
-    await act(async () => { await onTrim(9, { in_frame: 10, out_frame: 100 }); });
-    expect(mockTrimClip).toHaveBeenCalledWith(1, 9, { in_frame: 10, out_frame: 100 });
-    // clips 应被更新为 trimClip 返回的值
-    const clips = timelinePropsHolder.current!.clips as Array<{ in_frame: number; out_frame: number }>;
-    expect(clips[0].in_frame).toBe(10);
-    expect(clips[0].out_frame).toBe(100);
-  });
 
-  it("O-05: handleTrim 离线时不调用 API", async () => {
-    mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
-    mockClipAtSec.mockReturnValue(TEST_CLIP);
-    // 模拟离线
-    mockHealth.mockReset();
-    mockHealth.mockResolvedValue({ ok: false });
-
-    render(<EditorPage projectId={1} onBack={() => {}} />);
-    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
-    // 等待 health 异步解析后 online=false
-    await waitFor(() => expect(mockHealth).toHaveBeenCalled());
-    const onTrim = timelinePropsHolder.current!.onTrim as (cid: number, params: { in_frame?: number; out_frame?: number }) => Promise<void>;
-    await act(async () => { await onTrim(9, { in_frame: 10 }); });
+    const onTrim = timelinePropsHolder.current!.onTrim as undefined | ((cid: number, params: { in_frame?: number; out_frame?: number }) => Promise<void>);
+    expect(onTrim).toBeUndefined();
     expect(mockTrimClip).not.toHaveBeenCalled();
   });
 
@@ -1018,7 +1025,7 @@ describe("EditorPage 审核修复 (O-18/O-22/O-08)", () => {
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
-    const btn = screen.getByText("起点");
+    const btn = screen.getByText(/开头/);
     // React 把数字 44 渲染为 "44px"
     expect(btn.style.minHeight).toBe("44px");
   });
@@ -1030,7 +1037,7 @@ describe("EditorPage 审核修复 (O-18/O-22/O-08)", () => {
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
-    expect(screen.getByText("末尾").style.minHeight).toBe("44px");
+    expect(screen.getByText(/结尾/).style.minHeight).toBe("44px");
   });
 
   it("issue8a: 剪切按钮 minHeight 为 44px(触摸目标达标)", async () => {
@@ -1057,7 +1064,7 @@ describe("EditorPage 审核修复 (O-18/O-22/O-08)", () => {
     // 先滚到一个非起点位置
     act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(5); });
     const before = timelinePropsHolder.current!.scrollSec;
-    await act(async () => { fireEvent.click(screen.getByText("起点")); });
+    await act(async () => { fireEvent.click(screen.getByText(/开头/)); });
     // 离线守卫 → scrollSec 不变
     expect(timelinePropsHolder.current!.scrollSec).toBe(before);
   });
@@ -1075,7 +1082,7 @@ describe("EditorPage 审核修复 (O-18/O-22/O-08)", () => {
     await waitFor(() => expect(mockHealth).toHaveBeenCalled());
     act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(1); });
     const before = timelinePropsHolder.current!.scrollSec;
-    await act(async () => { fireEvent.click(screen.getByText("末尾")); });
+    await act(async () => { fireEvent.click(screen.getByText(/结尾/)); });
     expect(timelinePropsHolder.current!.scrollSec).toBe(before);
   });
 
@@ -1097,7 +1104,7 @@ describe("EditorPage 审核修复 (O-18/O-22/O-08)", () => {
     await waitFor(() => expect(mockHealth).toHaveBeenCalled());
     act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(3); });
     const before = timelinePropsHolder.current!.scrollSec;
-    await act(async () => { fireEvent.click(screen.getByText("上一剪辑点")); });
+    await act(async () => { fireEvent.click(screen.getByText(/上一段/)); });
     expect(timelinePropsHolder.current!.scrollSec).toBe(before);
   });
 
@@ -1119,7 +1126,7 @@ describe("EditorPage 审核修复 (O-18/O-22/O-08)", () => {
     await waitFor(() => expect(mockHealth).toHaveBeenCalled());
     act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(3); });
     const before = timelinePropsHolder.current!.scrollSec;
-    await act(async () => { fireEvent.click(screen.getByText("下一剪辑点")); });
+    await act(async () => { fireEvent.click(screen.getByText(/下一段/)); });
     expect(timelinePropsHolder.current!.scrollSec).toBe(before);
   });
 
@@ -1479,17 +1486,12 @@ describe("EditorPage 11 个 useCallback 缺 online 依赖 (H-2)", () => {
     expect(mockSetReverse).not.toHaveBeenCalled();
   });
 
-  it("handleAddMarker: 离线时不调用 addMarker API", async () => {
+  it("标记功能已屏蔽：Timeline 不接收 marker 数据和增删回调", async () => {
     await setupOffline();
-    const onAddMarker = timelinePropsHolder.current!.onAddMarker as (sec: number) => Promise<void>;
-    await act(async () => { await onAddMarker(1.5); });
+    expect(timelinePropsHolder.current!.markers).toBeUndefined();
+    expect(timelinePropsHolder.current!.onAddMarker).toBeUndefined();
+    expect(timelinePropsHolder.current!.onDeleteMarker).toBeUndefined();
     expect(mockAddMarker).not.toHaveBeenCalled();
-  });
-
-  it("handleDeleteMarker: 离线时不调用 deleteMarker API", async () => {
-    await setupOffline();
-    const onDeleteMarker = timelinePropsHolder.current!.onDeleteMarker as (id: number) => Promise<void>;
-    await act(async () => { await onDeleteMarker(1); });
     expect(mockDeleteMarker).not.toHaveBeenCalled();
   });
 

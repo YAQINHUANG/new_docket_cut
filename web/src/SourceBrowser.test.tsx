@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const { mockBrowse, mockProbeFile, mockUploadSource } = vi.hoisted(() => ({
   mockBrowse: vi.fn<(path: string) => Promise<unknown[]>>(),
-  mockProbeFile: vi.fn(() => Promise.resolve(null)),
+  mockProbeFile: vi.fn<(path: string) => Promise<unknown | null>>(() => Promise.resolve(null)),
   mockUploadSource: vi.fn(() => Promise.resolve()),
 }));
 
@@ -159,5 +159,25 @@ describe("SourceBrowser UX 打磨", () => {
       fireEvent.change(fileInput, { target: { files: [file] } });
     });
     await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining("上传失败")));
+  });
+
+  it("文件信息弹窗按 rotation 显示素材原始显示比例", async () => {
+    mockBrowse.mockResolvedValue([makeEntry("phone.mp4", "/A/phone.mp4")]);
+    mockProbeFile.mockResolvedValue({
+      codec: "h264",
+      width: 3840,
+      height: 2160,
+      rotation: 270,
+      fps: 30,
+      duration_sec: 5,
+      bitrate: 2_100_000,
+      has_audio: true,
+    });
+
+    render(<SourceBrowser basePath="/A" onImport={() => {}} projectId={1} />);
+    await screen.findByText("phone.mp4");
+    fireEvent.click(screen.getByRole("button", { name: "文件信息" }));
+
+    await waitFor(() => expect(screen.getByText(/2160×3840/)).toBeInTheDocument());
   });
 });

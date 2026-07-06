@@ -186,7 +186,9 @@ func (s *server) registerRoutes(r *gin.Engine) {
 	authed.GET("/projects/:id/sources/:sid/waveform", s.waveformHandler)
 	// F-07 源重链：检测新路径与原源规格匹配后更新源路径
 	authed.POST("/projects/:id/sources/:sid/relink", s.relinkHandler)
-	authed.GET("/files/*path", s.serveFile)
+	// main.go mux 把 /files/ 转发给 Gin handler，因此这里注册根路径。
+	// 仍必须挂 requireAuth：serveFile 内部只校验文件归属，不能替代登录态校验。
+	r.GET("/files/*path", s.requireAuth, s.serveFile)
 	r.GET("/health", s.healthHandler)
 	r.GET("/ws/progress", s.wsProgressHandler)
 }
@@ -1094,6 +1096,10 @@ func (s *server) setExport(pid int64, st *expState) {
 
 func (s *server) serveFile(c *gin.Context) {
 	rel := filepath.Clean(c.Param("path"))
+	// 路由通配符 *path 返回的值带前导斜杠（如 "/proxy/1.mp4"），filepath.Join 当第二参数是绝对路径时会
+	// 忽略第一参数，导致 abs = "/proxy/1.mp4" 而非 "/app/data/proxy/1.mp4"，代理视频预览 404 黑屏。
+	// 统一剥离前导斜杠，使 Join 正确拼接到 DataDir 下 (P0 真机测试修复)。
+	rel = strings.TrimPrefix(rel, string(filepath.Separator))
 	// 防路径穿越：确保清理后的路径不以 .. 开头或包含 .. 段
 	if strings.HasPrefix(rel, "..") || strings.Contains(rel, string(filepath.Separator)+"..") {
 		c.JSON(http.StatusForbidden, gin.H{"error": "path not allowed"})
@@ -2899,7 +2905,7 @@ func (s *server) probeFileHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(200, gin.H{"codec": meta.Codec, "width": meta.Width, "height": meta.Height, "fps": meta.Fps, "duration_sec": meta.DurationSec, "bitrate": meta.Bitrate, "has_audio": meta.HasAudio})
+	c.JSON(200, gin.H{"codec": meta.Codec, "width": meta.Width, "height": meta.Height, "rotation": meta.Rotation, "fps": meta.Fps, "duration_sec": meta.DurationSec, "bitrate": meta.Bitrate, "has_audio": meta.HasAudio})
 }
 
 // ---------------------------------------------------------------------------

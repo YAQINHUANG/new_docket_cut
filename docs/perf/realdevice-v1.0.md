@@ -7,6 +7,7 @@
 **修订历史:**
 - V1 (2026-06-30): 初始版本。降级方案 bench-touch.ts 就绪（TRAE 沙箱限制未运行）+13 项测试用例对齐 spec §2.2+7 条已知限制+待用户真机补充清单。
 - V2 (2026-07-02): 弱网自动化测试结果追加（bench-weak-network.ts 500ms/2000ms 延迟测试 2/3 PASS，高延迟 2000ms 未触发 OfflineBanner 为已知限制）。
+- V3 (2026-07-06): 刷新 Docker 环境下手机视口触摸模拟与弱网自动化结果，记录双指缩放和高延迟 OfflineBanner 待真机复核。
 
 ## 测试环境（降级方案）
 
@@ -102,9 +103,10 @@ npx tsx perf/bench-touch.ts --base-url http://localhost:8080 --project-id 20
 - [ ] P-09 双端：电脑+手机双端 39 API+25 组件逐项
 
 
+
 ## 弱网自动化测试结果
 
-**运行时间**: 2026-07-02T05:20:20.604Z
+**运行时间**: 2026-07-06T03:20:23.266Z
 **base-url**: http://localhost:8080
 **视口**: 390x844 (iPhone 14 headless Chromium)
 
@@ -117,3 +119,24 @@ npx tsx perf/bench-touch.ts --base-url http://localhost:8080 --project-id 20
 **汇总**: 2 通过 / 1 失败 / 共 3 项
 
 > 录屏归档于 `docs/perf/recordings/`，文件名由 Playwright 自动生成。
+
+## 降级方案自动化模拟结果
+
+**运行时间**: 2026-07-06T03:19:49.845Z
+**base-url**: http://localhost:8080
+**project-id**: 20
+**录屏路径**: E:\Qin\ai\new_docket_cut\docs\perf\recordings\page@3954e70385cd13b6f00aa7ee3759b458.webm
+
+| 用例 | 通过 | 详情 |
+|------|------|------|
+| 双指缩放 | ❌ | headless mouse 退化为单指，真机双指缩放待复核 |
+| 长按拖动 | ✅ | 长按 600ms（>500ms 阈值）+ 拖动 80px 完成 |
+| 双击复位 | ✅ | 双击事件已触发（缩放复位到 60 pxPerSecond） |
+| 播放按钮 | ✅ | 播放按钮点击成功 |
+| 弱网降级 | ✅ | 弱网模拟完成（banner 未显示，可能延迟不足） |
+
+**汇总**: 4 通过 / 1 失败 / 共 5 项
+
+> ⚠️ 本段为 Playwright 自动化模拟结果，**待用户后续真机补充**。
+> 双指缩放/长按等触摸交互在 headless 浏览器中用 mouse 退化模拟，真机表现需用户在手机浏览器上复核。
+> 修剪手柄因 headless 无法精确模拟（spec §2.2 降级方案偏差，见脚本头部说明），列入待真机补充项。

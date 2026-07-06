@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, memo } from "react";
 import { listSources, connectProgress } from "./api";
 import type { Source } from "./api";
-import { fmtDuration, fmtBitrate, fileFormat } from "./mediaFmt";
+import { fmtDuration, fmtBitrate, fileFormat, fmtDims } from "./mediaFmt";
 
 export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, currentClipId, online = true }: { projectId: number; onAdd: (sourceId: number, mode: "insert" | "append") => void; currentClipId?: number; online?: boolean }) {
   const [sources, setSources] = useState<Source[]>([]);
@@ -53,7 +53,7 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
             {s.path.split("/").pop()} [{s.status}]
             <span style={{ fontSize: 10, color: "#888", marginLeft: 6 }}>
               {[
-                (s.width ?? 0) > 0 && (s.height ?? 0) > 0 ? `${s.width}×${s.height}` : "",
+                fmtDims(s.width, s.height, s.rotation),
                 (s.fps ?? 0) > 0 ? `${Math.round(s.fps!)}fps` : "",
                 fileFormat(s.path),
                 s.duration_sec > 0 ? fmtDuration(s.duration_sec) : "",

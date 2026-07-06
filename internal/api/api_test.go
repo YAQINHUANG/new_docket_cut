@@ -3236,7 +3236,7 @@ func TestServeFileOwnershipCheck(t *testing.T) {
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar}
 	apiURL := func(p string) string { return srv.URL + "/api" + p }
-	fileURL := func(p string) string { return srv.URL + "/api/files" + p }
+	fileURL := func(p string) string { return srv.URL + "/files" + p }
 
 	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
 	var proj struct{ ID int64 }
@@ -3250,7 +3250,13 @@ func TestServeFileOwnershipCheck(t *testing.T) {
 	// 1. 访问自己的 export → 200
 	e1, _ := st.CreateExport(proj.ID, "/files/export/1.mp4", `{}`, "done")
 	os.WriteFile(filepath.Join(tmp, "export", fmt.Sprintf("%d.mp4", e1.ID)), []byte("test"), 0644)
-	resp, _ := client.Get(fileURL(fmt.Sprintf("/export/%d.mp4", e1.ID)))
+	unauthClient := &http.Client{}
+	resp, _ := unauthClient.Get(fileURL(fmt.Sprintf("/export/%d.mp4", e1.ID)))
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth export access want 401 got %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+	resp, _ = client.Get(fileURL(fmt.Sprintf("/export/%d.mp4", e1.ID)))
 	if resp.StatusCode != 200 {
 		t.Fatalf("access own export want 200 got %d", resp.StatusCode)
 	}
@@ -3285,6 +3291,11 @@ func TestServeFileOwnershipCheck(t *testing.T) {
 		DurationSec: 10, Status: "ready",
 	})
 	os.WriteFile(filepath.Join(tmp, "proxy", fmt.Sprintf("%d.mp4", s2.ID)), []byte("test"), 0644)
+	resp, _ = unauthClient.Get(fileURL(fmt.Sprintf("/proxy/%d.mp4", s2.ID)))
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth proxy access want 401 got %d", resp.StatusCode)
+	}
+	resp.Body.Close()
 	resp, _ = client.Get(fileURL(fmt.Sprintf("/proxy/%d.mp4", s2.ID)))
 	if resp.StatusCode != 200 {
 		t.Fatalf("access own proxy want 200 got %d", resp.StatusCode)
@@ -4008,7 +4019,7 @@ func TestServeFileNonNumericNameReturns403(t *testing.T) {
 	srv, _, tmp := testServerWithDataDir(t, nil)
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar}
-	fileURL := func(p string) string { return srv.URL + "/api/files" + p }
+	fileURL := func(p string) string { return srv.URL + "/files" + p }
 
 	client.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
 

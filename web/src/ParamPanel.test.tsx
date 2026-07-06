@@ -81,7 +81,7 @@ describe("ParamPanel", () => {
       flip_h: false,
       flip_v: false,
     });
-    expect(onFitModeChange).toHaveBeenCalledWith("custom");
+    expect(onFitModeChange).toHaveBeenCalledWith("contain");
   });
 
   it("flip_h button toggles flip_h", () => {

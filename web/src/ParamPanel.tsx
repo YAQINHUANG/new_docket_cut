@@ -450,7 +450,7 @@ export const ParamPanel = memo(function ParamPanel({
               flip_h: false,
               flip_v: false,
             });
-            onFitModeChange("custom");
+            onFitModeChange("contain");
           }}
         >
           重置

@@ -234,6 +234,48 @@ describe("PreviewPlayer", () => {
     expect(video.style.filter).toContain("brightness(1.5)");
     expect(video.style.filter).toContain("contrast(1.5)");
   });
+  it("前景视频按导出几何直接设置显示尺寸，避免拉伸失真", () => {
+    const sizedSources = [
+      { ...sources[0], width: 1920, height: 1080 },
+      sources[1],
+    ];
+    const { container } = render(
+      <PreviewPlayer {...baseProps} sources={sizedSources} fitMode="contain" />,
+    );
+    const video = container.querySelector("video") as HTMLVideoElement;
+    expect(video.style.width).toBe("390px");
+    expect(video.style.height).toBe("219.375px");
+    expect(video.style.left).toBe("0px");
+    expect(video.style.objectFit).toBe("fill");
+    expect(video.style.transformOrigin).toBe("center center");
+  });
+
+  it("rotation=270 的手机竖屏素材按显示尺寸预览，不把 9:16 拉成 16:9", () => {
+    const rotatedSources = [
+      { ...sources[0], width: 3840, height: 2160, rotation: 270 },
+      sources[1],
+    ];
+    const { container } = render(
+      <PreviewPlayer {...baseProps} sources={rotatedSources} fitMode="contain" />,
+    );
+    const video = container.querySelector("video") as HTMLVideoElement;
+    expect(video.style.width).toBe("390px");
+    expect(parseFloat(video.style.height)).toBeCloseTo(693.333, 2);
+    expect(video.style.objectFit).toBe("fill");
+  });
+
+  it("源尺寸为 0 时回退到预览容器比例，避免 0 尺寸空画面", () => {
+    const zeroSizedSources = [
+      { ...sources[0], width: 0, height: 0 },
+      sources[1],
+    ];
+    const { container } = render(
+      <PreviewPlayer {...baseProps} sources={zeroSizedSources} fitMode="contain" />,
+    );
+    const video = container.querySelector("video") as HTMLVideoElement;
+    expect(parseFloat(video.style.width)).toBeGreaterThan(0);
+    expect(parseFloat(video.style.height)).toBeGreaterThan(0);
+  });
 
   it("高帧源×高速档 interval 被 16ms 钳位时，每 tick 推进 intervalMs/1000(speed 由 srcSec 换算)", () => {
     vi.useFakeTimers();

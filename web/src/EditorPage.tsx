@@ -1,21 +1,20 @@
 import { useEffect, useState, useRef, useCallback, useMemo, lazy, Suspense } from "react";
-import type { Source, Clip, Marker, Keyframe, AIPlan, AIPlanItem, AISuggestionResult } from "./api";
+import type { Source, Clip, Keyframe, AIPlan, AIPlanItem, AISuggestionResult } from "./api";
 import { listSources, listClips, importSource, appendClip, pasteClip,
   splitClip, deleteClip, mergeNext, duplicateClip, moveClipDir, undo, redo,
   newGroup, joinGroup, leaveGroup, deleteGroup, duplicateGroup, moveGroup, dissolveGroup,
   setTransform as apiSetTransform, setAspect as apiSetAspect, copyAttrs, replaceSource, getProject,
   setSpeed as apiSetSpeed, setVolume as apiSetVolume, batchDeleteClips,
-  freezeClip, setReverse as apiSetReverse, listMarkers, addMarker, deleteMarker,
+  freezeClip, setReverse as apiSetReverse,
   listKeyframes, addKeyframe, deleteKeyframe,
   generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems,
   getAISuggestion, acceptAISuggestion, rejectAISuggestion,
-  trimClip, cutClip, pasteClipCrossProject, listProjects,
+  cutClip, pasteClipCrossProject, listProjects,
   openProject, closeProject, relinkSource } from "./api";
 import { OfflineBanner } from "./OfflineBanner";
 import { StatusToasts } from "./StatusToasts";
 import { health, getStorage } from "./api";
 import type { Transform } from "./transform";
-import { fitScale } from "./transform";
 import { PreviewPlayer } from "./PreviewPlayer";
 import { ParamPanel } from "./ParamPanel";
 // 懒加载：导出/素材浏览/素材库体积较大，按需加载减少初始 bundle 大小
@@ -58,7 +57,6 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [transformVersion, setTransformVersion] = useState(0); // 撤销/重做后递增，强制刷新 transform 同步(issue2)
   const [online, setOnline] = useState(true);
   const [storageLow, setStorageLow] = useState(false);
-  const [markers, setMarkers] = useState<Marker[]>([]);
   const [keyframes, setKeyframes] = useState<Keyframe[]>([]);
   // AI 计划状态 (L-06)：aiPlans 保存历史计划(最新的在前)，planItems 是当前要展示的覆盖层条目
   const [aiPlans, setAIPlans] = useState<AIPlan[]>([]);
@@ -143,7 +141,6 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     try {
       setSources(await listSources(projectId));
       setClips(await listClips(projectId));
-      setMarkers(await listMarkers(projectId));
     } catch (e) {
       setLastError("刷新失败: " + (e instanceof Error ? e.message : ""));
       clearErrorSoon();
@@ -217,8 +214,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     clearErrorSoon();
   }, []);
 
+  // Timeline 实际宽度（由 ResizeObserver 通过 onWidthChange 回传），用于精确计算中线偏移
+  // 修复：原先硬编码 195，手机屏幕宽度≠390 时 split 偏移、起点按钮中线移出开头
+  const [timelineW, setTimelineW] = useState(390);
   // Sync transform from currentClip when it changes
-  const centerOffsetSec = 195 / pxPerSecond; // 中线相对 scrollSec 的秒偏移
+  const centerOffsetSec = (timelineW / 2) / pxPerSecond; // 中线相对 scrollSec 的秒偏移
   const centerSec = scrollSec + centerOffsetSec; // 中线对应的时间线秒
   // 允许 scrollSec 负到 -centerOffsetSec(让播放头贴到 sec0)，但不更左(否则中线落到 sec<0)(issue1)
   // 包 useCallback 稳定引用，避免下游 inline 回调每次 render 重建(L-3)
@@ -872,32 +872,6 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
   }, [online, currentClip, sources, projectId, refresh]);
 
-  // ---- 添加标记点(P1 第三批) ----
-  const handleAddMarker = useCallback(async (sec: number) => {
-    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
-    try {
-      await addMarker(projectId, sec, "", "#ff9500");
-      setMarkers(await listMarkers(projectId));
-      setLastAction("已添加标记");
-    } catch (e) {
-      setLastError("添加标记失败: " + (e instanceof Error ? e.message : ""));
-    }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
-  }, [online, projectId]);
-
-  // ---- 删除标记点(P1 第三批) ----
-  const handleDeleteMarker = useCallback(async (id: number) => {
-    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
-    try {
-      await deleteMarker(projectId, id);
-      setMarkers((prev) => prev.filter((m) => m.id !== id));
-      setLastAction("已删除标记");
-    } catch (e) {
-      setLastError("删除标记失败: " + (e instanceof Error ? e.message : ""));
-    }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
-  }, [online, projectId]);
-
   // ---- 添加关键帧：在当前播放时间(片段内)为指定属性添加关键帧 ----
   // transform/color 通过 ref 读取最新值，避免高频变化导致 useCallback 重建(L-3)
   const handleAddKeyframe = useCallback(async (property: string) => {
@@ -1013,29 +987,34 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     return () => { aiMountedRef.current = false; };
   }, []);
 
-  // 切换 currentClip 时自动加载该片段的 AI 建议（异步，不阻塞用户操作）
-  // 使用请求序号防竞态：快速 A→B 切换时，A 的延迟响应若晚于 B 不应覆盖 B 的结果（H1）
-  useEffect(() => {
-    if (!currentClip) { setAISuggestion(null); return; }
-    if (!online) return; // 离线时不查询
+  // AI 建议改为手动触发（用户反馈"太烦了，不要主动出来"）：切换片段时不再自动加载建议。
+  // 用户点击"获取AI建议"按钮时手动触发查询。切换片段时仅清空旧建议。
+  const handleFetchAISuggestion = useCallback(async () => {
+    if (!online || !currentClip) return;
     const clipId = currentClip.id;
     const reqId = ++aiReqId.current;
     setSuggestionLoading(true);
-    getAISuggestion(projectId, clipId)
-      .then((r) => {
-        if (aiMountedRef.current && reqId === aiReqId.current) setAISuggestion(r);
-      })
-      .catch(() => {
-        if (aiMountedRef.current && reqId === aiReqId.current) {
-          setAISuggestion(null);
-          setLastError("AI 建议暂不可用"); // 加载失败提示，M1
-          clearErrorSoon();
-        }
-      })
-      .finally(() => {
-        if (aiMountedRef.current && reqId === aiReqId.current) setSuggestionLoading(false);
-      });
-  }, [currentClip?.id, projectId, online]); // eslint-disable-line react-hooks/exhaustive-deps
+    try {
+      const r = await getAISuggestion(projectId, clipId);
+      if (aiMountedRef.current && reqId === aiReqId.current) setAISuggestion(r);
+    } catch {
+      if (aiMountedRef.current && reqId === aiReqId.current) {
+        setLastError("AI 建议暂不可用");
+        clearErrorSoon();
+      }
+    } finally {
+      if (aiMountedRef.current && reqId === aiReqId.current) setSuggestionLoading(false);
+    }
+  }, [online, currentClip, projectId, clearErrorSoon]);
+
+  useEffect(() => {
+    // 切换片段时作废未完成的手动 AI 请求，避免旧片段响应污染当前片段。
+    aiReqId.current += 1;
+    setSuggestionLoading(false);
+    if (!currentClip) { setAISuggestion(null); return; }
+    // 不再自动查询，仅清空旧建议（用户反馈自动弹出太烦）。
+    setAISuggestion(null);
+  }, [currentClip?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 应用建议：根据类型执行实际编辑动作 (split/delete/rotate/zoom)
   // 顺序调换：先执行编辑操作，成功后才标记 accepted；失败则不标记，避免采纳率虚高（M-3）
@@ -1083,7 +1062,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         setLastAction(`已应用 AI 建议：${suggestionActionLabel(type)}`); // 成功 toast，M2
         setTimeout(() => setLastAction(""), 2000);
       }
-    } catch (e) {
+    } catch {
       setLastError("应用建议失败");
       clearErrorSoon();
       // 编辑失败，suggestion 保持 pending 供重试
@@ -1191,19 +1170,6 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     refresh();
   }, [online, selectedClipIds, projectId, refresh]);
 
-  // ---- O-05 修剪片段入/出点：调用 trimClip API 并更新 clips ----
-  const handleTrim = useCallback(async (cid: number, params: { in_frame?: number; out_frame?: number }) => {
-    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
-    try {
-      const res = await trimClip(projectId, cid, params);
-      if (res?.clips) setClips(res.clips);
-      setCanUndo(true); setCanRedo(false);
-    } catch (e) {
-      setLastError("修剪失败: " + (e instanceof Error ? e.message : ""));
-      clearErrorSoon();
-    }
-  }, [online, projectId]);
-
   // ---- O-08 剪切：成功后写入剪贴板，失败时清空避免污染(issue9) ----
   const handleCut = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
@@ -1305,17 +1271,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   }, []);
   const handleFitModeChange = useCallback((mode: string) => {
     if ((mode === "contain" || mode === "cover" || mode === "blur") && currentClip) {
-      const src = sources.find((s) => s.id === currentClip.source_id);
-      const srcW = src?.width || 1920;
-      const srcH = src?.height || 1080;
-      const [outW, outH] = aspect.split(":").map(Number);
-      const safeW = Number.isFinite(outW) && outW > 0 ? outW : 16;
-      const safeH = Number.isFinite(outH) && outH > 0 ? outH : 9;
-      const newScale = fitScale(srcW, srcH, safeW, safeH, mode);
-      setTransformState((prev) => ({ ...prev, scale: newScale, tx: 0, ty: 0 }));
+      setTransformState((prev) => ({ ...prev, scale: 1, tx: 0, ty: 0 }));
     }
     setFitMode(mode);
-  }, [currentClip, sources, aspect]);
+  }, [currentClip]);
   const handleParamSave = useCallback(async () => {
     if (!online) return; // 离线只读禁用编辑(M-1)(P1-1)
     if (!currentClip) return;
@@ -1405,6 +1364,16 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           onClose={handleCloseSuggestion}
           loading={suggestionLoading}
         />
+        {/* 手动获取 AI 建议按钮（用户反馈自动弹出太烦，改为手动触发） */}
+        {currentClip && online && !aiSuggestion && (
+          <button
+            onClick={handleFetchAISuggestion}
+            disabled={suggestionLoading}
+            style={{ position: "absolute", top: 28, right: 8, fontSize: 11, padding: "6px 10px", minHeight: 32, zIndex: 3, background: "rgba(0,0,0,0.6)", color: "#fff", border: "1px solid #555", borderRadius: 4 }}
+          >
+            {suggestionLoading ? "AI思考中…" : "💡 AI建议"}
+          </button>
+        )}
       </div>
 
       {/* 时间线紧跟预览区，方便边看边操作 */}
@@ -1430,10 +1399,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       </div>
       {/* O-18/O-22 跳剪辑点 + 首尾跳转 + O-06 磁吸开关 + O-08 剪切/跨项目粘贴 */}
       <div style={{ display: "flex", gap: 4, marginBottom: 6, flexWrap: "wrap" }}>
-        <button disabled={!currentClip} onClick={handleJumpStart} style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>起点</button>
-        <button disabled={!currentClip} onClick={handleJumpPrevCut} style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>上一剪辑点</button>
-        <button disabled={!currentClip} onClick={handleJumpNextCut} style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>下一剪辑点</button>
-        <button disabled={!currentClip} onClick={handleJumpEnd} style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>末尾</button>
+        <button disabled={!currentClip} onClick={handleJumpStart} title="中线跳到时间线最开头(0秒)" style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>⏮ 开头</button>
+        <button disabled={!currentClip} onClick={handleJumpPrevCut} title="中线跳到当前片段的开头" style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>◀ 上一段</button>
+        <button disabled={!currentClip} onClick={handleJumpNextCut} title="中线跳到下一段的开头" style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>下一段 ▶</button>
+        <button disabled={!currentClip} onClick={handleJumpEnd} title="中线跳到时间线最末尾" style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>结尾 ⏭</button>
         <button disabled={!currentClip} onClick={toggleSnap} style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>{snapEnabled ? "磁吸开" : "磁吸关"}</button>
         <button disabled={!currentClip} onClick={handleCut} style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>剪切</button>
         <button disabled={!currentClip} onClick={handlePasteCrossProject} style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>跨项目粘贴</button>
@@ -1514,18 +1483,15 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         multiSelectMode={multiSelectMode}
         selectedClipIds={selectedClipIds}
         onClipClick={handleClipClick}
-        markers={markers}
-        onAddMarker={handleAddMarker}
-        onDeleteMarker={handleDeleteMarker}
         keyframes={keyframes}
         onDeleteKeyframe={handleDeleteKeyframe}
         planItems={planItems}
         onApplyPlanItem={handleApplyAIPlanItem}
         onRejectPlanItem={handleRejectAIPlanItem}
         applyingPlan={applyingPlan}
-        onTrim={handleTrim}
         snapEnabled={snapEnabled}
         onReorder={handleReorder}
+        onWidthChange={setTimelineW}
       />
       <div style={{ fontSize: 11, color: "#888", marginTop: 4 }}>
         播放头: {rulerLabelSec(centerSec)}

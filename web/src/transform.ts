@@ -63,23 +63,31 @@ export function colorFilter(
   return parts.join(" ");
 }
 
-// 预览变换：使用与导出完全相同的算法(fitScale → scale → 居中+偏移)，去掉 object-fit: contain，
-// 确保预览与导出视觉效果一致(issue: 16:9 源+9:16 输出时缩放/位移对齐)。
-export function previewTransform(
+// 预览变换只负责旋转/翻转；画面尺寸与位置由 previewGeometry 按导出公式计算。
+export function previewTransform(t: Transform): string {
+  const sx = t.flip_h ? -1 : 1;
+  const sy = t.flip_v ? -1 : 1;
+  return `rotate(${t.rotation}deg) scale(${sx}, ${sy})`;
+}
+
+export function previewGeometry(
   t: Transform,
   srcW: number, srcH: number,
   containerW: number, containerH: number,
   fitMode: string,
-): string {
-  const base = fitScale(srcW, srcH, containerW, containerH, fitMode) * t.scale;
-  const sw = srcW * base;
-  const sh = srcH * base;
-  // 居中 + 用户偏移(tx/ty 为输出宽高比例)
-  const txPx = (containerW - sw) / 2 + t.tx * containerW;
-  const tyPx = (containerH - sh) / 2 + t.ty * containerH;
-  const sx = (t.flip_h ? -1 : 1);
-  const sy = (t.flip_v ? -1 : 1);
-  return `translate(${txPx}px, ${tyPx}px) rotate(${t.rotation}deg) scale(${sx}, ${sy})`;
+): { left: number; top: number; width: number; height: number; transform: string } {
+  const visualScale = fitScale(srcW, srcH, containerW, containerH, fitMode) * t.scale;
+  const width = srcW * visualScale;
+  const height = srcH * visualScale;
+  const left = (containerW - width) / 2 + t.tx * containerW;
+  const top = (containerH - height) / 2 + t.ty * containerH;
+  return {
+    left,
+    top,
+    width,
+    height,
+    transform: previewTransform(t),
+  };
 }
 
 // 预览区单指拖动：dxRatio/dyRatio 为相对容器宽高的位移比例，叠加到平移

@@ -1,9 +1,10 @@
 import { useState, useRef, useEffect, useCallback, memo } from "react";
 import type { Clip, Source, Keyframe } from "./api";
 import type { Transform } from "./transform";
-import { previewTransform, applyPan, applyScale, colorFilter } from "./transform";
+import { previewGeometry, applyPan, applyScale, colorFilter } from "./transform";
 import { clipAtSec, totalSec, clipStartsSec, rulerLabelSec, fpsOfClip } from "./timelineMath";
 import { interpolateKeyframes } from "./keyframeMath";
+import { displayDims } from "./mediaFmt";
 
 const GEAR_STEPS = [1, 5, 10, 30, 60];
 // 调速循环档位 + seek 节流阈值（秒）：低于阈值不触发 seek，避免微小抖动重复定位
@@ -109,8 +110,14 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   // 若后端配置了非 30 的 default_fps，需从项目配置获取后传入此组件。
   const effectiveFps = fps > 0 ? fps : 30;
   const clipFps = clip ? fpsOfClip(clip, sources) : effectiveFps;
-  const srcW = source?.width ?? containerW;
-  const srcH = source?.height ?? containerH;
+  const [aspectW, aspectH] = aspect.split(":").map(Number);
+  const safeAspectW = Number.isFinite(aspectW) && aspectW > 0 ? aspectW : 16;
+  const safeAspectH = Number.isFinite(aspectH) && aspectH > 0 ? aspectH : 9;
+  const visualContainerW = containerW > 0 ? containerW : 390;
+  const visualContainerH = containerH > 0 ? containerH : visualContainerW * safeAspectH / safeAspectW;
+  const display = displayDims(source?.width, source?.height, source?.rotation);
+  const srcW = display.width > 0 ? display.width : visualContainerW;
+  const srcH = display.height > 0 ? display.height : visualContainerH;
 
   // 把中线秒映射到当前片段在源视频内的秒位置。
   // 调速片段时间线时长 = 源时长/speed，故时间线偏移需乘 speed 才能得到源内偏移。
@@ -143,6 +150,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   const effBrightness = interpBrightness ?? brightness;
   const effContrast = interpContrast ?? contrast;
   const effSaturation = interpSaturation ?? saturation;
+  const fg = previewGeometry(effTransform, srcW, srcH, visualContainerW, visualContainerH, fitMode);
 
   // 拖动定位时（未播放）把代理视频 seek 到中线所在帧，让预览实时显示当前画面。
   // rAF 节流：快速连续 srcSec 变化（如拖动时间线）合并为单次 rAF 回调，仅最后一次值生效，
@@ -389,11 +397,14 @@ export const PreviewPlayer = memo(function PreviewPlayer({
           muted
           preload="auto"
           style={{
-            position: "relative",
-            width: "100%",
-            height: "100%",
-            objectFit: "none",
-            transform: previewTransform(effTransform, srcW, srcH, containerW, containerH, fitMode),
+            position: "absolute",
+            top: `${fg.top}px`,
+            left: `${fg.left}px`,
+            width: `${fg.width}px`,
+            height: `${fg.height}px`,
+            objectFit: "fill",
+            transformOrigin: "center center",
+            transform: fg.transform,
             filter: colorFilter(effBrightness, effContrast, effSaturation, temperature, tint),
             zIndex: 1,
           }}

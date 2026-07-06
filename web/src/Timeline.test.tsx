@@ -395,55 +395,22 @@ describe("Timeline aria-label + 响应式宽度 + RO 特性检测 (切片30)", (
 
 // O-05 片段入/出点修剪手柄
 describe("Timeline 修剪手柄 (O-05)", () => {
-  it("O-05: 拖拽片段右边缘手柄 → 调用 onTrim(out_frame)", () => {
+  it("O-05 暂停: 拖拽片段右边缘不触发 onTrim", () => {
     const onTrim = vi.fn();
     // pxPerSecond=40, scrollSec=0 → clip1 占 0..4s，右边缘在 x=160
-    const { container } = render(
-      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} onTrim={onTrim} />,
-    );
+    const props = {
+      clips, sources, pxPerSecond: 40, scrollSec: 0, projectId: 1, onTrim,
+    } as any;
+    const { container } = render(<Timeline {...props} />);
     const canvas = container.querySelector("canvas")!;
     canvas.setPointerCapture = vi.fn();
     canvas.getBoundingClientRect = vi.fn(() => ({ left: 0, top: 0, width: 390, height: 150, right: 390, bottom: 150, x: 0, y: 0, toJSON: () => {} }) as DOMRect);
-    // 在右边缘 24px 内按下（clip1 右边缘 x=160，按下 x=150）
+
     fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 150, clientY: 50 });
-    // 向左拖拽 40px = 1秒 → out_frame 减少 25帧（fps=25）
     fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 110, clientY: 50 });
     fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 110, clientY: 50 });
-    expect(onTrim).toHaveBeenCalledWith(1, expect.objectContaining({ out_frame: expect.any(Number) }));
-  });
 
-  it("O-05: 拖拽片段左边缘手柄 → 调用 onTrim(in_frame)", () => {
-    const onTrim = vi.fn();
-    // pxPerSecond=40, scrollSec=0 → clip1 占 0..4s，左边缘在 x=0
-    const { container } = render(
-      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} onTrim={onTrim} />,
-    );
-    const canvas = container.querySelector("canvas")!;
-    canvas.setPointerCapture = vi.fn();
-    canvas.getBoundingClientRect = vi.fn(() => ({ left: 0, top: 0, width: 390, height: 150, right: 390, bottom: 150, x: 0, y: 0, toJSON: () => {} }) as DOMRect);
-    // 在左边缘 24px 内按下（clip1 左边缘 x=0，按下 x=5）
-    fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 5, clientY: 50 });
-    // 向右拖拽 40px = 1秒 → in_frame 增加 25帧（fps=25）
-    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 45, clientY: 50 });
-    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 45, clientY: 50 });
-    expect(onTrim).toHaveBeenCalledWith(1, expect.objectContaining({ in_frame: expect.any(Number) }));
-  });
-
-  it("O-05: 点击片段中间不触发修剪（正常滚动）", () => {
-    const onTrim = vi.fn();
-    const onScroll = vi.fn();
-    const { container } = render(
-      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} onTrim={onTrim} onScroll={onScroll} />,
-    );
-    const canvas = container.querySelector("canvas")!;
-    canvas.setPointerCapture = vi.fn();
-    canvas.getBoundingClientRect = vi.fn(() => ({ left: 0, top: 0, width: 390, height: 150, right: 390, bottom: 150, x: 0, y: 0, toJSON: () => {} }) as DOMRect);
-    // 在片段中间按下（clip1 中间 x=80）
-    fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 80, clientY: 50 });
-    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 60, clientY: 50 });
-    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 60, clientY: 50 });
     expect(onTrim).not.toHaveBeenCalled();
-    expect(onScroll).toHaveBeenCalled();
   });
 });
 
@@ -513,53 +480,15 @@ describe("Timeline 标尺双击复位 (O-22)", () => {
 });
 
 // ============================================================================
-// 审核修复：O-05 修剪预览 / O-06 磁吸辅助线+触觉+视口过滤+memo
+// 审核修复：O-06 磁吸辅助线+触觉+视口过滤+memo
 // ============================================================================
-describe("Timeline 审核修复 (O-05/O-06)", () => {
+describe("Timeline 审核修复 (O-06)", () => {
   beforeEach(() => {
     fillRectMock.mockClear();
     strokeRectMock.mockClear();
     clearRectMock.mockClear();
     fillTextMock.mockClear();
     setLineDashMock.mockClear();
-  });
-
-  // 问题1+3: onPointerMove 期间实时更新 trimPreview → overlay 重绘竖线+帧号
-  it("issue1/3: 修剪拖拽期间 pointerMove 触发 overlay 绘制帧号文字(实时反馈)", () => {
-    const onTrim = vi.fn();
-    // pxPerSecond=40, scrollSec=0 → clip1 占 0..4s，右边缘在 x=160
-    const { container } = render(
-      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} onTrim={onTrim} />,
-    );
-    const canvas = container.querySelector("canvas")!;
-    canvas.setPointerCapture = vi.fn();
-    canvas.getBoundingClientRect = vi.fn(() => ({ left: 0, top: 0, width: 390, height: 150, right: 390, bottom: 150, x: 0, y: 0, toJSON: () => {} }) as DOMRect);
-
-    // 清空初始渲染的 fillText 调用
-    fillTextMock.mockClear();
-
-    // 在右边缘 24px 内按下（clip1 右边缘 x=160，按下 x=150）
-    fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 150, clientY: 50 });
-    // 拖拽期间实时反馈：pointerMove 应触发 trimPreview → overlay 重绘 → fillText 绘制帧号
-    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 110, clientY: 50 });
-    // overlay 应绘制帧号文字（格式 "f<数字>"）
-    expect(fillTextMock).toHaveBeenCalledWith(expect.stringMatching(/^f-?\d+$/), expect.any(Number), expect.any(Number));
-    // pointerUp 前不应提交修剪（实时反馈，不提前提交）
-    expect(onTrim).not.toHaveBeenCalled();
-    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 110, clientY: 50 });
-  });
-
-  // 问题2: drawStatic 绘制修剪手柄竖条
-  it("issue2: drawStatic 在每片段左右边缘绘制 6px 宽半透明白色手柄竖条", () => {
-    // pxPerSecond=40, scrollSec=0 → clip1 占 0..4s(宽 160px)，clip2 占 4..5s(宽 40px)
-    render(
-      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
-    );
-    // clip1: xGap=1, wGap=158, top=20, bh=110 → 左手柄 fillRect(1, 20, 6, 110)，右手柄 fillRect(153, 20, 6, 110)
-    // 验证左手柄竖条被绘制（6px 宽，从 top=20 开始，高 bh=110）
-    expect(fillRectMock).toHaveBeenCalledWith(1, 20, 6, 110);
-    // 验证右手柄竖条被绘制（xGap + wGap - 6 = 1 + 158 - 6 = 153）
-    expect(fillRectMock).toHaveBeenCalledWith(153, 20, 6, 110);
   });
 
   // 问题4: snapTargets 包含起点 0 和末尾 totalSec
