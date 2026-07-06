@@ -1325,20 +1325,22 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   }, [online, currentClip, clips, projectId]);
 
   return (
-    <div className="phone">
-      <div className="row"><button onClick={onBack}>{"←"} 项目</button><h3>编辑器</h3></div>
-      <OfflineBanner online={online} />
-      {/* F-06 会话冲突横幅：409 时显示占用者标识 + 强制占用按钮 */}
-      {sessionConflict && (
-        <div style={{ background: "#ff3b30", color: "#fff", padding: "8px 12px", fontSize: 12, display: "flex", alignItems: "center", gap: 8 }}>
-          <span>Session conflict: held by {sessionConflict}</span>
-          <button onClick={handleForceAcquire} style={{ background: "#fff", color: "#ff3b30", border: "none", padding: "10px 12px", borderRadius: 4, fontWeight: "bold", minHeight: 44 }}>Force acquire</button>
-        </div>
-      )}
-      <StatusToasts sources={sources} storageLow={storageLow} onRetry={handleStatusRetry} onRelink={handleRelink} />
+    <div className="phone" style={{ display: "flex", flexDirection: "column", height: "100dvh", overflow: "hidden", padding: 8 }}>
+      {/* order 1: 顶部区域（固定不收缩） */}
+      <div style={{ order: 1, flexShrink: 0 }}>
+        <div className="row"><button onClick={onBack}>{"←"} 项目</button><h3>编辑器</h3></div>
+        <OfflineBanner online={online} />
+        {/* F-06 会话冲突横幅：409 时显示占用者标识 + 强制占用按钮 */}
+        {sessionConflict && (
+          <div style={{ background: "#ff3b30", color: "#fff", padding: "8px 12px", fontSize: 12, display: "flex", alignItems: "center", gap: 8 }}>
+            <span>Session conflict: held by {sessionConflict}</span>
+            <button onClick={handleForceAcquire} style={{ background: "#fff", color: "#ff3b30", border: "none", padding: "10px 12px", borderRadius: 4, fontWeight: "bold", minHeight: 44 }}>Force acquire</button>
+          </div>
+        )}
+        <StatusToasts sources={sources} storageLow={storageLow} onRetry={handleStatusRetry} onRelink={handleRelink} />
 
-      {/* Task 5: 4 Tab 切换栏（剪辑/属性/素材/导出） */}
-      <div style={{ display: "flex", borderBottom: "1px solid #333", position: "sticky", top: 0, background: "#1c1c1e", zIndex: 5 }}>
+        {/* Task 5: 4 Tab 切换栏（剪辑/属性/素材/导出） */}
+        <div style={{ display: "flex", borderBottom: "1px solid #333" }}>
         {(["cut", "props", "src", "export"] as TabKey[]).map((tab) => (
           <div
             key={tab}
@@ -1365,10 +1367,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
             {tab === "export" && "📤 导出"}
           </div>
         ))}
+        </div>
       </div>
 
-      {/* Task 5: 预览区（剪辑 Tab 22vh 展开 / 其他 Tab 5vh 迷你条），保留 PreviewPlayer 实例不卸载以维持播放状态 */}
-      <div data-testid="preview-area" style={{ position: "relative", height: activeTab === "cut" ? "22vh" : "5vh", overflow: "hidden", transition: "height 0.2s" }}>
+      {/* order 2: 预览区（固定不收缩，剪辑Tab 22vh展开/其他Tab 5vh迷你条） */}
+      <div data-testid="preview-area" style={{ order: 2, flexShrink: 0, position: "relative", height: activeTab === "cut" ? "22vh" : "5vh", overflow: "hidden", transition: "height 0.2s" }}>
         <PreviewPlayer
           clips={clips}
           sources={sources}
@@ -1422,8 +1425,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         )}
       </div>
 
-      {/* 共享 Timeline 层：所有 Tab 都可见，单实例保留状态（不再锁在剪辑 Tab display:none 内） */}
-      <div>
+      {/* order 根据Tab切换：剪辑Tab=4(在操作区下方)，其他Tab=3(在操作区上方) */}
+      <div style={{ order: activeTab === "cut" ? 4 : 3, flexShrink: 0 }}>
       {/* lastAction/lastError 提示条放在 Timeline 上方，所有 Tab 共享可见 */}
       {lastAction && <div style={{ background: "#2e7d32", color: "#fff", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastAction}</div>}
       {lastError && <div role="status" aria-live="polite" style={{ background: "#c4452b", color: "#fff", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastError}</div>}
@@ -1454,8 +1457,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       </div>
       </div>
 
-      {/* Task 5: 剪辑 Tab 内容区（精简核心操作：ClipToolbar + 跳剪辑点 + 磁吸/剪切/跨项目粘贴 + 粘贴属性） */}
-      <div style={{ display: activeTab === "cut" ? "block" : "none" }}>
+      {/* order 根据Tab切换：剪辑Tab=3(在Timeline上方)，其他Tab=4(在Timeline下方)；容器可滚动 */}
+      <div style={{ order: activeTab === "cut" ? 3 : 4, flex: "1 1 auto", overflowY: "auto", minHeight: 0 }}>
+        {/* 剪辑 Tab 内容区：ClipToolbar + 跳剪辑点 + 磁吸/剪切/跨项目粘贴 + 粘贴属性 */}
+        <div style={{ display: activeTab === "cut" ? "block" : "none" }}>
       <ClipToolbar
         hasClip={!!currentClip && currentGroupId === 0}
         onSplit={handleSplit}
@@ -1506,8 +1511,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       }} style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>粘贴属性</button>
       </div>
 
-      {/* Task 5: 属性 Tab 内容区（GroupToolbar + ParamPanel + 左移/右移/多选/批量删除/AI计划，从剪辑 Tab 移来） */}
-      <div style={{ display: activeTab === "props" ? "block" : "none", overflowY: "auto" }}>
+        {/* 属性 Tab 内容区：GroupToolbar + ParamPanel + 左移/右移/多选/批量删除/AI计划 */}
+        <div style={{ display: activeTab === "props" ? "block" : "none", paddingBottom: 12 }}>
       <GroupToolbar
         grouped={currentGroupId !== 0}
         hasActiveGroup={activeGroupId !== 0}
@@ -1593,8 +1598,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       />
       </div>
 
-      {/* Task 5: 素材 Tab 内容区（SourceBrowser + SourceLibrary） */}
-      <div style={{ display: activeTab === "src" ? "block" : "none" }}>
+        {/* 素材 Tab 内容区：SourceBrowser + SourceLibrary */}
+        <div style={{ display: activeTab === "src" ? "block" : "none", paddingBottom: 12 }}>
       {/* 导入素材 */}
       <details open>
         <summary>导入素材</summary>
@@ -1607,12 +1612,13 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       </Suspense>
       </div>
 
-      {/* Task 5: 导出 Tab 内容区（ExportPage） */}
-      <div style={{ display: activeTab === "export" ? "block" : "none" }}>
+        {/* 导出 Tab 内容区：ExportPage */}
+        <div style={{ display: activeTab === "export" ? "block" : "none", paddingBottom: 12 }}>
       <div style={{ height: 12 }} />
       <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载导出面板...</div>}>
-        <ExportPage projectId={projectId} canExport={clips.length > 0} aspect={aspect} sourceFps={currentFps} durationSec={totalSec(clips, sources)} onBackToEdit={() => { setActiveTab("cut"); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
+        <ExportPage projectId={projectId} canExport={clips.length > 0} aspect={aspect} sourceFps={currentFps} durationSec={totalSec(clips, sources)} onBackToEdit={() => { setActiveTab("cut"); }} />
       </Suspense>
+      </div>
       </div>
 
     </div>
