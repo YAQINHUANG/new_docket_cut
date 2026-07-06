@@ -136,6 +136,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // O-08 剪切板：存储被剪切的片段信息（source_id + in/out_frame + quick_hash），供跨项目粘贴使用
   const [cutClipboard, setCutClipboard] = useState<{ sourceId: number; inFrame: number; outFrame: number; quickHash: string } | null>(null);
 
+  // Task 5: Tab 模式（剪辑/属性/素材/导出），默认剪辑 Tab
+  type TabKey = 'cut' | 'props' | 'src' | 'export';
+  const [activeTab, setActiveTab] = useState<TabKey>('cut');
+
   // refresh 包 useCallback 以稳定引用，避免下游 useCallback/handler 把 refresh 作为依赖时每次 render 重建(L-3)
   const refresh = useCallback(async function refresh() {
     try {
@@ -1333,8 +1337,38 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       )}
       <StatusToasts sources={sources} storageLow={storageLow} onRetry={handleStatusRetry} onRelink={handleRelink} />
 
-      {/* PreviewPlayer with transform */}
-      <div style={{ position: "relative" }}>
+      {/* Task 5: 4 Tab 切换栏（剪辑/属性/素材/导出） */}
+      <div style={{ display: "flex", borderBottom: "1px solid #333", position: "sticky", top: 0, background: "#1c1c1e", zIndex: 5 }}>
+        {(["cut", "props", "src", "export"] as TabKey[]).map((tab) => (
+          <div
+            key={tab}
+            data-testid={`tab-${tab}`}
+            onClick={() => setActiveTab(tab)}
+            style={{
+              flex: 1,
+              textAlign: "center",
+              padding: "12px 0",
+              color: activeTab === tab ? "#0a84ff" : "#888",
+              borderBottom: activeTab === tab ? "2px solid #0a84ff" : "2px solid transparent",
+              fontSize: 13,
+              fontWeight: activeTab === tab ? "bold" : "normal",
+              cursor: "pointer",
+              minHeight: 44,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            {tab === "cut" && "✂ 剪辑"}
+            {tab === "props" && "🎨 属性"}
+            {tab === "src" && "📁 素材"}
+            {tab === "export" && "📤 导出"}
+          </div>
+        ))}
+      </div>
+
+      {/* Task 5: 预览区（剪辑 Tab 30vh 展开 / 其他 Tab 5vh 迷你条），保留 PreviewPlayer 实例不卸载以维持播放状态 */}
+      <div data-testid="preview-area" style={{ position: "relative", height: activeTab === "cut" ? "30vh" : "5vh", overflow: "hidden", transition: "height 0.2s" }}>
         <PreviewPlayer
           clips={clips}
           sources={sources}
@@ -1374,8 +1408,20 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
             {suggestionLoading ? "AI思考中…" : "💡 AI建议"}
           </button>
         )}
+        {/* 非 cut Tab 时显示迷你条扩展按钮，点击切回剪辑 Tab */}
+        {activeTab !== "cut" && (
+          <button
+            onClick={() => setActiveTab("cut")}
+            title="展开预览"
+            style={{ position: "absolute", right: 4, top: "50%", transform: "translateY(-50%)", fontSize: 14, padding: "4px 8px", background: "rgba(0,0,0,0.6)", color: "#fff", border: "1px solid #555", borderRadius: 4, minHeight: 32, zIndex: 4 }}
+          >
+            ⌄
+          </button>
+        )}
       </div>
 
+      {/* Task 5: 剪辑 Tab 内容区（display:none 时不卸载保留 Timeline 状态） */}
+      <div style={{ display: activeTab === "cut" ? "block" : "none" }}>
       {/* 时间线紧跟预览区，方便边看边操作 */}
       <h4>时间线</h4>
       {lastAction && <div style={{ background: "#2e7d32", color: "#fff", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastAction}</div>}
@@ -1431,20 +1477,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           setLastError("粘贴失败");
         }
         setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
-      }} style={{ fontSize: 12, padding: "4px 6px" }}>粘贴属性</button>
-      <GroupToolbar
-        grouped={currentGroupId !== 0}
-        hasActiveGroup={activeGroupId !== 0}
-        hasClip={!!currentClip}
-        onNew={gNew}
-        onJoin={gJoin}
-        onLeave={gLeave}
-        onDelete={gDelete}
-        onDuplicate={gDuplicate}
-        onMoveLeft={handleGMoveLeft}
-        onMoveRight={handleGMoveRight}
-        onDissolve={gDissolve}
-      />
+      }} style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>粘贴属性</button>
       {/* 多选模式 + 批量删除 */}
       <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
         <button onClick={toggleMultiSelect} style={{ fontSize: 12, padding: "4px 8px", borderRadius: 4, border: "1px solid #555", background: multiSelectMode ? "#0a84ff" : "#333", color: "#eee", cursor: "pointer" }}>
@@ -1497,6 +1530,23 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         播放头: {rulerLabelSec(centerSec)}
         {currentClip && ` | 选中片段 #${currentClip.id} 帧 ${currentSrcFrame}`}
       </div>
+      </div>
+
+      {/* Task 5: 属性 Tab 内容区（GroupToolbar + ParamPanel） */}
+      <div style={{ display: activeTab === "props" ? "block" : "none" }}>
+      <GroupToolbar
+        grouped={currentGroupId !== 0}
+        hasActiveGroup={activeGroupId !== 0}
+        hasClip={!!currentClip}
+        onNew={gNew}
+        onJoin={gJoin}
+        onLeave={gLeave}
+        onDelete={gDelete}
+        onDuplicate={gDuplicate}
+        onMoveLeft={handleGMoveLeft}
+        onMoveRight={handleGMoveRight}
+        onDissolve={gDissolve}
+      />
 
       {/* ParamPanel：当前片段的画面参数 */}
       <ParamPanel
@@ -1535,13 +1585,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onRejectPlanItem={handleRejectAIPlanItem}
         applyingPlan={applyingPlan}
       />
+      </div>
 
-      <div style={{ height: 12 }} />
-      <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载导出面板...</div>}>
-        <ExportPage projectId={projectId} canExport={clips.length > 0} aspect={aspect} sourceFps={currentFps} durationSec={totalSec(clips, sources)} onBackToEdit={() => window.scrollTo({ top: 0, behavior: "smooth" })} />
-      </Suspense>
-
-      {/* 导入素材 / 素材库下移到底部（不常用） */}
+      {/* Task 5: 素材 Tab 内容区（SourceBrowser + SourceLibrary） */}
+      <div style={{ display: activeTab === "src" ? "block" : "none" }}>
+      {/* 导入素材 */}
       <details open>
         <summary>导入素材</summary>
         <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载素材浏览...</div>}>
@@ -1551,6 +1599,16 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载素材库...</div>}>
         <SourceLibrary projectId={projectId} onAdd={handleSourceLibraryAdd} currentClipId={currentClip?.id} online={online} />
       </Suspense>
+      </div>
+
+      {/* Task 5: 导出 Tab 内容区（ExportPage） */}
+      <div style={{ display: activeTab === "export" ? "block" : "none" }}>
+      <div style={{ height: 12 }} />
+      <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载导出面板...</div>}>
+        <ExportPage projectId={projectId} canExport={clips.length > 0} aspect={aspect} sourceFps={currentFps} durationSec={totalSec(clips, sources)} onBackToEdit={() => { setActiveTab("cut"); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
+      </Suspense>
+      </div>
+
     </div>
   );
 }

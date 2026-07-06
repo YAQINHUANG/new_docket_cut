@@ -1680,3 +1680,46 @@ describe("EditorPage 源重链 (F-07)", () => {
     expect(mockRelinkSource).not.toHaveBeenCalled();
   });
 });
+
+// ============================================================================
+// Task 5: EditorPage Tab 模式重构（剪辑/属性/素材/导出 4 Tab）
+// ============================================================================
+describe("EditorPage Tab 模式 (Task 5)", () => {
+  beforeEach(() => { resetMocks(); });
+
+  it("renders 4 tabs and switches when clicked", async () => {
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    // 4 个 Tab 均渲染
+    expect(screen.getByTestId("tab-cut")).toBeInTheDocument();
+    expect(screen.getByTestId("tab-props")).toBeInTheDocument();
+    expect(screen.getByTestId("tab-src")).toBeInTheDocument();
+    expect(screen.getByTestId("tab-export")).toBeInTheDocument();
+    // 默认剪辑 Tab 高亮
+    expect(screen.getByTestId("tab-cut")).toHaveStyle({ color: "#0a84ff" });
+    // 切换到属性 Tab
+    fireEvent.click(screen.getByTestId("tab-props"));
+    expect(screen.getByTestId("tab-props")).toHaveStyle({ color: "#0a84ff" });
+    expect(screen.getByTestId("tab-cut")).toHaveStyle({ color: "#888" });
+    // 切换到素材 Tab
+    fireEvent.click(screen.getByTestId("tab-src"));
+    expect(screen.getByTestId("tab-src")).toHaveStyle({ color: "#0a84ff" });
+    // 切换到导出 Tab
+    fireEvent.click(screen.getByTestId("tab-export"));
+    expect(screen.getByTestId("tab-export")).toHaveStyle({ color: "#0a84ff" });
+  });
+
+  it("shows preview expanded in cut tab and mini in other tabs", async () => {
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    const previewArea = screen.getByTestId("preview-area");
+    // 剪辑 Tab：预览区高度较大（30vh）
+    expect(previewArea.style.height).toBe("30vh");
+    // 切换到属性 Tab：预览区变为迷你条（5vh）
+    fireEvent.click(screen.getByTestId("tab-props"));
+    expect(previewArea.style.height).toBe("5vh");
+  });
+
+  it("does not render + 标记 button (V37 已屏蔽)", async () => {
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    expect(screen.queryByText(/\+ 标记/)).not.toBeInTheDocument();
+  });
+});
