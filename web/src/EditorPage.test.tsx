@@ -1711,11 +1711,65 @@ describe("EditorPage Tab 模式 (Task 5)", () => {
   it("shows preview expanded in cut tab and mini in other tabs", async () => {
     render(<EditorPage projectId={1} onBack={() => {}} />);
     const previewArea = screen.getByTestId("preview-area");
-    // 剪辑 Tab：预览区高度较大（30vh）
-    expect(previewArea.style.height).toBe("30vh");
+    // 剪辑 Tab：预览区高度较大（22vh，V39 从 30vh 压缩到 22vh 实现三区同屏）
+    expect(previewArea.style.height).toBe("22vh");
     // 切换到属性 Tab：预览区变为迷你条（5vh）
     fireEvent.click(screen.getByTestId("tab-props"));
     expect(previewArea.style.height).toBe("5vh");
+  });
+
+  // V39: Timeline 提取为共享层后，所有 Tab 都应可见 Timeline
+  it("Timeline 在所有 Tab 都可见（共享层，不再 display:none 隐藏）", async () => {
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    // 默认剪辑 Tab
+    expect(screen.getByTestId("timeline-mock")).toBeInTheDocument();
+    // 切换到属性 Tab
+    fireEvent.click(screen.getByTestId("tab-props"));
+    expect(screen.getByTestId("timeline-mock")).toBeInTheDocument();
+    // 切换到素材 Tab
+    fireEvent.click(screen.getByTestId("tab-src"));
+    expect(screen.getByTestId("timeline-mock")).toBeInTheDocument();
+    // 切换到导出 Tab
+    fireEvent.click(screen.getByTestId("tab-export"));
+    expect(screen.getByTestId("timeline-mock")).toBeInTheDocument();
+  });
+
+  // V39: 剪辑 Tab 核心操作精简后仍包含 ClipToolbar + 跳剪辑点 4 按钮 + 磁吸/剪切/跨项目粘贴 + 粘贴属性
+  it("剪辑 Tab 精简后仍包含核心操作（ClipToolbar + 跳剪辑点 + 磁吸/剪切/跨项目粘贴 + 粘贴属性）", async () => {
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    // ClipToolbar
+    expect(screen.getByTestId("cliptoolbar-mock")).toBeInTheDocument();
+    // 4 个跳剪辑点按钮
+    expect(screen.getByText(/开头/)).toBeInTheDocument();
+    expect(screen.getByText(/上一段/)).toBeInTheDocument();
+    expect(screen.getByText(/下一段/)).toBeInTheDocument();
+    expect(screen.getByText(/结尾/)).toBeInTheDocument();
+    // 磁吸开关 + 剪切 + 跨项目粘贴
+    expect(screen.getByText(/磁吸/)).toBeInTheDocument();
+    expect(screen.getByText("剪切")).toBeInTheDocument();
+    expect(screen.getByText("跨项目粘贴")).toBeInTheDocument();
+    // 粘贴属性
+    expect(screen.getByText("粘贴属性")).toBeInTheDocument();
+  });
+
+  // V39: 左移/右移/多选/批量删除/AI 计划移到属性 Tab
+  it("左移/右移/多选/AI 计划按钮在属性 Tab 可见（从剪辑 Tab 移来）", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    // 等 listClips 异步加载完成（clips.length > 0 触发 AI 计划按钮渲染）
+    await waitFor(() => expect(screen.getByText(/追加到末尾|左移片段/)).toBeInTheDocument());
+    // 切换到属性 Tab
+    fireEvent.click(screen.getByTestId("tab-props"));
+    // 左移/右移片段
+    expect(screen.getByText(/左移片段/)).toBeInTheDocument();
+    expect(screen.getByText(/右移片段/)).toBeInTheDocument();
+    // 多选
+    expect(screen.getByText(/多选/)).toBeInTheDocument();
+    // AI 计划按钮（有片段时显示，等异步 clips 加载完成后渲染）
+    await waitFor(() => expect(screen.getByText("✨ 生成 AI 计划")).toBeInTheDocument());
   });
 
   it("does not render + 标记 button (V37 已屏蔽)", async () => {

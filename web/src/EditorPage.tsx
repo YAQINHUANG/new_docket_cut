@@ -1367,8 +1367,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         ))}
       </div>
 
-      {/* Task 5: 预览区（剪辑 Tab 30vh 展开 / 其他 Tab 5vh 迷你条），保留 PreviewPlayer 实例不卸载以维持播放状态 */}
-      <div data-testid="preview-area" style={{ position: "relative", height: activeTab === "cut" ? "30vh" : "5vh", overflow: "hidden", transition: "height 0.2s" }}>
+      {/* Task 5: 预览区（剪辑 Tab 22vh 展开 / 其他 Tab 5vh 迷你条），保留 PreviewPlayer 实例不卸载以维持播放状态 */}
+      <div data-testid="preview-area" style={{ position: "relative", height: activeTab === "cut" ? "22vh" : "5vh", overflow: "hidden", transition: "height 0.2s" }}>
         <PreviewPlayer
           clips={clips}
           sources={sources}
@@ -1422,12 +1422,40 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         )}
       </div>
 
-      {/* Task 5: 剪辑 Tab 内容区（display:none 时不卸载保留 Timeline 状态） */}
-      <div style={{ display: activeTab === "cut" ? "block" : "none" }}>
-      {/* 时间线紧跟预览区，方便边看边操作 */}
-      <h4>时间线</h4>
+      {/* 共享 Timeline 层：所有 Tab 都可见，单实例保留状态（不再锁在剪辑 Tab display:none 内） */}
+      <div>
+      {/* lastAction/lastError 提示条放在 Timeline 上方，所有 Tab 共享可见 */}
       {lastAction && <div style={{ background: "#2e7d32", color: "#fff", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastAction}</div>}
       {lastError && <div role="status" aria-live="polite" style={{ background: "#c4452b", color: "#fff", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastError}</div>}
+      <Timeline
+        clips={clips}
+        sources={sources}
+        pxPerSecond={pxPerSecond}
+        scrollSec={scrollSec}
+        projectId={projectId}
+        onScroll={handleTimelineScroll}
+        onZoom={handleTimelineZoom}
+        multiSelectMode={multiSelectMode}
+        selectedClipIds={selectedClipIds}
+        onClipClick={handleClipClick}
+        keyframes={keyframes}
+        onDeleteKeyframe={handleDeleteKeyframe}
+        planItems={planItems}
+        onApplyPlanItem={handleApplyAIPlanItem}
+        onRejectPlanItem={handleRejectAIPlanItem}
+        applyingPlan={applyingPlan}
+        snapEnabled={snapEnabled}
+        onReorder={handleReorder}
+        onWidthChange={setTimelineW}
+      />
+      <div style={{ fontSize: 11, color: "#888", marginTop: 4 }}>
+        播放头: {rulerLabelSec(centerSec)}
+        {currentClip && ` | 选中片段 #${currentClip.id} 帧 ${currentSrcFrame}`}
+      </div>
+      </div>
+
+      {/* Task 5: 剪辑 Tab 内容区（精简核心操作：ClipToolbar + 跳剪辑点 + 磁吸/剪切/跨项目粘贴 + 粘贴属性） */}
+      <div style={{ display: activeTab === "cut" ? "block" : "none" }}>
       <ClipToolbar
         hasClip={!!currentClip && currentGroupId === 0}
         onSplit={handleSplit}
@@ -1441,10 +1469,6 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onFreeze={handleFreeze}
         onReplace={handleReplace}
       />
-      <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
-        <button disabled={!currentClip || currentGroupId !== 0} onClick={() => handleMove(-1)}>◀ 左移片段</button>
-        <button disabled={!currentClip || currentGroupId !== 0} onClick={() => handleMove(1)}>右移片段 ▶</button>
-      </div>
       {/* O-18/O-22 跳剪辑点 + 首尾跳转 + O-06 磁吸开关 + O-08 剪切/跨项目粘贴 */}
       <div style={{ display: "flex", gap: 4, marginBottom: 6, flexWrap: "wrap" }}>
         <button disabled={!currentClip} onClick={handleJumpStart} title="中线跳到时间线最开头(0秒)" style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>⏮ 开头</button>
@@ -1480,62 +1504,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         }
         setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
       }} style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>粘贴属性</button>
-      {/* 多选模式 + 批量删除 */}
-      <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
-        <button onClick={toggleMultiSelect} style={{ fontSize: 12, padding: "4px 8px", borderRadius: 4, border: "1px solid #555", background: multiSelectMode ? "#0a84ff" : "#333", color: "#eee", cursor: "pointer" }}>
-          {multiSelectMode ? "退出多选" : "多选"}
-        </button>
-        {multiSelectMode && (
-          <button
-            disabled={selectedClipIds.size === 0}
-            onClick={handleBatchDelete}
-            style={{ fontSize: 12, padding: "4px 8px", borderRadius: 4, border: "1px solid #555", background: "#333", color: "#eee", cursor: selectedClipIds.size === 0 ? "default" : "pointer", opacity: selectedClipIds.size === 0 ? 0.4 : 1 }}
-          >
-            批量删除 ({selectedClipIds.size})
-          </button>
-        )}
-      </div>
-      {/* AI 计划按钮：仅在有片段时可见，loading 态禁用并显示"生成中..." */}
-      {clips.length > 0 && (
-        <div style={{ marginBottom: 6 }}>
-          <button
-            onClick={handleGenerateAIPlan}
-            disabled={!currentClip || generatingPlan}
-            style={{ fontSize: 12, padding: "4px 10px", borderRadius: 4, border: "1px solid #555", background: generatingPlan ? "#555" : "#333", color: "#eee", cursor: (!currentClip || generatingPlan) ? "default" : "pointer", opacity: (!currentClip || generatingPlan) ? 0.6 : 1 }}
-          >
-            {generatingPlan ? "生成中..." : "✨ 生成 AI 计划"}
-          </button>
-        </div>
-      )}
-      <Timeline
-        clips={clips}
-        sources={sources}
-        pxPerSecond={pxPerSecond}
-        scrollSec={scrollSec}
-        projectId={projectId}
-        onScroll={handleTimelineScroll}
-        onZoom={handleTimelineZoom}
-        multiSelectMode={multiSelectMode}
-        selectedClipIds={selectedClipIds}
-        onClipClick={handleClipClick}
-        keyframes={keyframes}
-        onDeleteKeyframe={handleDeleteKeyframe}
-        planItems={planItems}
-        onApplyPlanItem={handleApplyAIPlanItem}
-        onRejectPlanItem={handleRejectAIPlanItem}
-        applyingPlan={applyingPlan}
-        snapEnabled={snapEnabled}
-        onReorder={handleReorder}
-        onWidthChange={setTimelineW}
-      />
-      <div style={{ fontSize: 11, color: "#888", marginTop: 4 }}>
-        播放头: {rulerLabelSec(centerSec)}
-        {currentClip && ` | 选中片段 #${currentClip.id} 帧 ${currentSrcFrame}`}
-      </div>
       </div>
 
-      {/* Task 5: 属性 Tab 内容区（GroupToolbar + ParamPanel） */}
-      <div style={{ display: activeTab === "props" ? "block" : "none" }}>
+      {/* Task 5: 属性 Tab 内容区（GroupToolbar + ParamPanel + 左移/右移/多选/批量删除/AI计划，从剪辑 Tab 移来） */}
+      <div style={{ display: activeTab === "props" ? "block" : "none", overflowY: "auto" }}>
       <GroupToolbar
         grouped={currentGroupId !== 0}
         hasActiveGroup={activeGroupId !== 0}
@@ -1549,6 +1521,38 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onMoveRight={handleGMoveRight}
         onDissolve={gDissolve}
       />
+      {/* 左移/右移片段（从剪辑 Tab 移来，与属性语义更近，避免剪辑 Tab 拥挤） */}
+      <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+        <button disabled={!currentClip || currentGroupId !== 0} onClick={() => handleMove(-1)} style={{ minHeight: 44, padding: "8px 12px", fontSize: 12 }}>◀ 左移片段</button>
+        <button disabled={!currentClip || currentGroupId !== 0} onClick={() => handleMove(1)} style={{ minHeight: 44, padding: "8px 12px", fontSize: 12 }}>右移片段 ▶</button>
+      </div>
+      {/* 多选模式 + 批量删除（从剪辑 Tab 移来） */}
+      <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+        <button onClick={toggleMultiSelect} style={{ fontSize: 12, padding: "8px 12px", borderRadius: 4, border: "1px solid #555", background: multiSelectMode ? "#0a84ff" : "#333", color: "#eee", cursor: "pointer", minHeight: 44 }}>
+          {multiSelectMode ? "退出多选" : "多选"}
+        </button>
+        {multiSelectMode && (
+          <button
+            disabled={selectedClipIds.size === 0}
+            onClick={handleBatchDelete}
+            style={{ fontSize: 12, padding: "8px 12px", borderRadius: 4, border: "1px solid #555", background: "#333", color: "#eee", cursor: selectedClipIds.size === 0 ? "default" : "pointer", opacity: selectedClipIds.size === 0 ? 0.4 : 1, minHeight: 44 }}
+          >
+            批量删除 ({selectedClipIds.size})
+          </button>
+        )}
+      </div>
+      {/* AI 计划按钮（从剪辑 Tab 移来）：仅在有片段时可见，loading 态禁用并显示"生成中..." */}
+      {clips.length > 0 && (
+        <div style={{ marginBottom: 6 }}>
+          <button
+            onClick={handleGenerateAIPlan}
+            disabled={!currentClip || generatingPlan}
+            style={{ fontSize: 12, padding: "8px 12px", borderRadius: 4, border: "1px solid #555", background: generatingPlan ? "#555" : "#333", color: "#eee", cursor: (!currentClip || generatingPlan) ? "default" : "pointer", opacity: (!currentClip || generatingPlan) ? 0.6 : 1, minHeight: 44 }}
+          >
+            {generatingPlan ? "生成中..." : "✨ 生成 AI 计划"}
+          </button>
+        </div>
+      )}
 
       {/* ParamPanel：当前片段的画面参数 */}
       <ParamPanel
