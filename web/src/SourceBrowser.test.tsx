@@ -1,16 +1,23 @@
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { mockBrowse, mockProbeFile, mockUploadSource } = vi.hoisted(() => ({
+const { mockBrowse, mockProbeFile, mockUploadSource, mockPreviewModal } = vi.hoisted(() => ({
   mockBrowse: vi.fn<(path: string) => Promise<unknown[]>>(),
   mockProbeFile: vi.fn<(path: string) => Promise<unknown | null>>(() => Promise.resolve(null)),
   mockUploadSource: vi.fn(() => Promise.resolve()),
+  mockPreviewModal: vi.fn(({ path }: { path?: string; source?: unknown; onClose: () => void }) =>
+    path ? <div data-testid="preview-modal" data-path={path}>preview</div> : null
+  ),
 }));
 
 vi.mock("./api", () => ({
   browse: mockBrowse,
   probeFile: mockProbeFile,
   uploadSource: mockUploadSource,
+}));
+
+vi.mock("./SourcePreviewModal", () => ({
+  SourcePreviewModal: mockPreviewModal,
 }));
 
 import { SourceBrowser } from "./SourceBrowser";
@@ -179,5 +186,33 @@ describe("SourceBrowser UX 打磨", () => {
     fireEvent.click(screen.getByRole("button", { name: "文件信息" }));
 
     await waitFor(() => expect(screen.getByText(/2160×3840/)).toBeInTheDocument());
+  });
+});
+
+// ---- 预览按钮：点击后在 path 模式下弹窗播放未导入文件 ----
+describe("SourceBrowser 预览按钮", () => {
+  beforeEach(() => {
+    mockBrowse.mockReset();
+    mockProbeFile.mockReset();
+    mockProbeFile.mockResolvedValue(null);
+    mockUploadSource.mockReset();
+    mockUploadSource.mockResolvedValue(undefined);
+    mockPreviewModal.mockClear();
+  });
+
+  it("视频文件行渲染预览按钮（▶）", async () => {
+    mockBrowse.mockResolvedValue([makeEntry("clip.mp4", "/A/clip.mp4")]);
+    render(<SourceBrowser basePath="/A" onImport={() => {}} projectId={1} />);
+    await screen.findByText("clip.mp4");
+    expect(screen.getByRole("button", { name: /预览视频/ })).toBeInTheDocument();
+  });
+
+  it("点击预览按钮打开 SourcePreviewModal path 模式弹窗", async () => {
+    mockBrowse.mockResolvedValue([makeEntry("clip.mp4", "/A/clip.mp4")]);
+    render(<SourceBrowser basePath="/A" onImport={() => {}} projectId={1} />);
+    await screen.findByText("clip.mp4");
+    fireEvent.click(screen.getByRole("button", { name: /预览视频/ }));
+    expect(screen.getByTestId("preview-modal")).toBeInTheDocument();
+    expect(screen.getByTestId("preview-modal").getAttribute("data-path")).toBe("/A/clip.mp4");
   });
 });

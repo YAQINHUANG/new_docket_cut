@@ -23,11 +23,15 @@ const btnStyle: React.CSSProperties = {
 
 // 素材预览弹窗：全屏覆盖 + 自定义控制条 + 可拖动进度条
 // 用于在素材库中点击「预览」按钮时弹窗播放素材代理视频
+// 支持两种模式：source 模式（已导入素材，用代理 URL）和 path 模式（未导入文件，用 /api/preview-file）
+// source 和 path 二选一，优先 source
 export const SourcePreviewModal = memo(function SourcePreviewModal({
   source,
+  path,
   onClose,
 }: {
-  source: Source;
+  source?: Source;
+  path?: string;
   onClose: () => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -36,8 +40,8 @@ export const SourcePreviewModal = memo(function SourcePreviewModal({
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   // 初始 duration 用 source.duration_sec：jsdom 不会触发 loadedmetadata，
-  // 真机环境下 loadedmetadata 会用真实值覆盖
-  const [duration, setDuration] = useState(source.duration_sec || 0);
+  // 真机环境下 loadedmetadata 会用真实值覆盖；path 模式无元信息，初始为 0
+  const [duration, setDuration] = useState(source?.duration_sec || 0);
   const [dragging, setDragging] = useState(false);
 
   // ESC 键关闭弹窗
@@ -138,12 +142,18 @@ export const SourcePreviewModal = memo(function SourcePreviewModal({
     try { el.releasePointerCapture?.(e.pointerId); } catch { /* no-op */ }
   }, []);
 
-  // 从 path 取文件名（与 SourceLibrary 一致）
-  const fileName = source.path.split("/").pop() ?? source.path;
-  const dims = fmtDims(source.width, source.height, source.rotation);
-  const fpsLabel = (source.fps ?? 0) > 0 ? `${Math.round(source.fps!)}fps` : "";
-  // 元信息行：分辨率 · 帧率
-  const metaText = [dims, fpsLabel].filter(Boolean).join(" · ");
+  // 从 path 取文件名（source 模式从 source.path，path 模式从 path）
+  const fileName = source
+    ? (source.path.split("/").pop() ?? source.path)
+    : (path?.split("/").pop() ?? "unknown");
+  // 元信息行：source 模式显示分辨率 · 帧率，path 模式无元信息
+  const metaText = source
+    ? [fmtDims(source.width, source.height, source.rotation), (source.fps ?? 0) > 0 ? `${Math.round(source.fps!)}fps` : ""].filter(Boolean).join(" · ")
+    : "";
+  // 视频 src：source 模式用代理 URL，path 模式用 /api/preview-file
+  const videoSrc = source
+    ? `/files/proxy/${source.id}.mp4`
+    : `/api/preview-file?path=${encodeURIComponent(path ?? "")}`;
 
   return (
     <div
@@ -200,11 +210,11 @@ export const SourcePreviewModal = memo(function SourcePreviewModal({
         >×</button>
       </div>
 
-      {/* 视频区：使用 720p 代理（与原 SourceLibrary 预览一致） */}
+      {/* 视频区：source 模式用 720p 代理，path 模式用 /api/preview-file（支持 Range seek） */}
       <video
         ref={videoRef}
         data-testid="preview-video"
-        src={`/files/proxy/${source.id}.mp4`}
+        src={videoSrc}
         playsInline
         autoPlay
         onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}

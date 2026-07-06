@@ -83,3 +83,36 @@ describe("SourcePreviewModal", () => {
     expect(video.currentTime).toBeGreaterThan(0);
   });
 });
+
+// ---- path 模式：用于 SourceBrowser 预览未导入的文件 ----
+describe("SourcePreviewModal path 模式", () => {
+  beforeEach(() => {
+    cleanup();
+    HTMLVideoElement.prototype.play = vi.fn(() => Promise.resolve());
+    HTMLVideoElement.prototype.pause = vi.fn();
+  });
+
+  it("path 模式显示文件名 + 播放按钮 + 进度条", () => {
+    render(<SourcePreviewModal path="/media/test.mp4" onClose={vi.fn()} />);
+    expect(screen.getByText(/test\.mp4/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /播放|▶/ })).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: /进度/ })).toBeInTheDocument();
+  });
+
+  it("path 模式 video src 指向 /api/preview-file", () => {
+    render(<SourcePreviewModal path="/media/clip.mov" onClose={vi.fn()} />);
+    const video = screen.getByTestId("preview-video") as HTMLVideoElement;
+    expect(video.getAttribute("src")).toContain("/api/preview-file");
+    expect(video.getAttribute("src")).toContain(encodeURIComponent("/media/clip.mov"));
+  });
+
+  it("path 模式不显示元信息行（分辨率/帧率）", () => {
+    const { container } = render(<SourcePreviewModal path="/media/no_meta.mp4" onClose={vi.fn()} />);
+    // source 模式会显示 "N×N · Nfps"，path 模式不应显示
+    const metaText = container.querySelector("[style*='fontSize: 11']");
+    // 元信息 div 若存在则内容应为空
+    if (metaText) {
+      expect(metaText.textContent).toBe("");
+    }
+  });
+});

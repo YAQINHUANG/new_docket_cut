@@ -181,6 +181,8 @@ func (s *server) registerRoutes(r *gin.Engine) {
 	authed.DELETE("/exports/:eid", s.deleteExportHandler)
 	authed.GET("/browse", s.browseHandler)
 	authed.GET("/probe-file", s.probeFileHandler)
+	// 预览未导入的文件：复用 pathAllowed 校验防路径穿越，c.File 支持 Range 请求
+	authed.GET("/preview-file", s.previewFileHandler)
 	authed.GET("/projects/:id/sources/:sid/frame", s.frameHandler)
 	authed.GET("/projects/:id/sources/:sid/strip/*n", s.stripHandler)
 	authed.GET("/projects/:id/sources/:sid/waveform", s.waveformHandler)
@@ -1222,6 +1224,21 @@ func (s *server) browseHandler(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"entries": out})
+}
+
+// previewFileHandler 预览未导入的文件（复用 pathAllowed 校验防路径穿越）。
+// c.File 支持 Range 请求，video 标签可拖动 seek。
+func (s *server) previewFileHandler(c *gin.Context) {
+	path := c.Query("path")
+	if path == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "path required"})
+		return
+	}
+	if !s.pathAllowed(path) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "path not allowed"})
+		return
+	}
+	c.File(path)
 }
 
 func (s *server) frameHandler(c *gin.Context) {

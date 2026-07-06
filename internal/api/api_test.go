@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/http/cookiejar"
@@ -4283,5 +4284,55 @@ func TestCleanupExpiredAISessions(t *testing.T) {
 	}
 	if _, ok := srv.aiSessions.Load("fresh2"); !ok {
 		t.Error("fresh2 should be retained")
+	}
+}
+
+// TestPreviewFileNotAllowed 验证 previewFileHandler 复用 pathAllowed 校验，
+// 拒绝 MediaRoots 之外的路径（防路径穿越）。
+func TestPreviewFileNotAllowed(t *testing.T) {
+	srv, _, tmp := testServerWithDataDir(t, nil)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	client.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	// 1. 空 path → 400
+	resp, _ := client.Get(srv.URL + "/api/preview-file")
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("empty path want 400 got %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	// 2. 路径穿越到系统目录 → 403
+	resp, _ = client.Get(srv.URL + "/api/preview-file?path=" + url.QueryEscape(filepath.Join(tmp, "..", "..", "etc", "passwd")))
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("path traversal want 403 got %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+}
+
+// TestPreviewFileOK 验证 previewFileHandler 对 MediaRoots 内的合法文件返回文件内容，
+// 且 Content-Type 为 video/mp4（c.File 支持 Range 请求，video 标签可拖动 seek）。
+func TestPreviewFileOK(t *testing.T) {
+	srv, _, tmp := testServerWithDataDir(t, nil)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	client.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	// 在 MediaRoots 内写入一个测试 mp4 文件
+	videoPath := filepath.Join(tmp, "test.mp4")
+	os.WriteFile(videoPath, []byte("fake-mp4-content"), 0644)
+
+	resp, _ := client.Get(srv.URL + "/api/preview-file?path=" + url.QueryEscape(videoPath))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("valid path want 200 got %d", resp.StatusCode)
+	}
+	ct := resp.Header.Get("Content-Type")
+	if !strings.HasPrefix(ct, "video/mp4") {
+		t.Fatalf("want Content-Type video/mp4* got %q", ct)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if string(body) != "fake-mp4-content" {
+		t.Fatalf("want file content 'fake-mp4-content' got %q", string(body))
 	}
 }

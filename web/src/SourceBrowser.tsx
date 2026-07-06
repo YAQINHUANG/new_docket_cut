@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, memo } from "react";
 import { browse, probeFile, uploadSource } from "./api";
 import type { BrowseEntry } from "./api";
 import { fmtDims } from "./mediaFmt";
+import { SourcePreviewModal } from "./SourcePreviewModal";
 
 export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, projectId, onUploadComplete, onError, online = true }: { basePath: string; onImport: (paths: string[]) => void; projectId: number; onUploadComplete?: () => void; onError?: (msg: string) => void; online?: boolean }) {
   const [entries, setEntries] = useState<BrowseEntry[]>([]);
@@ -10,6 +11,8 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
   const [infoPath, setInfoPath] = useState<string | null>(null);
   const [info, setInfo] = useState<Awaited<ReturnType<typeof probeFile>> | null>(null);
   const [infoLoading, setInfoLoading] = useState(false);
+  // 预览未导入文件：点击 ▶ 按钮后用 path 模式弹窗播放
+  const [previewPath, setPreviewPath] = useState<string | null>(null);
   // 上传状态 (L-12)
   const [uploading, setUploading] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
@@ -102,6 +105,12 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
           </span>
           {!e.is_dir && (
             <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+              <button
+                onClick={() => setPreviewPath(e.path)}
+                title="预览视频"
+                aria-label="预览视频"
+                style={{ minHeight: 44, minWidth: 44, fontSize: 14, padding: "0 4px", border: "none", background: "transparent", cursor: "pointer", borderRadius: 4, display: "flex", alignItems: "center", justifyContent: "center" }}
+              >▶</button>
               <button onClick={() => showInfo(e.path)} style={{ fontSize: 10, padding: "2px 4px" }} title="查看文件信息" aria-label="文件信息">ℹ</button>
               <input type="checkbox" checked={selected.has(e.path)} onChange={() => toggle(e.path)} title="选择该文件" />
             </div>
@@ -133,6 +142,11 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
             <button onClick={() => setInfoPath(null)} style={{ marginTop: 8, width: "100%" }} title="关闭文件信息">关闭</button>
           </div>
         </div>
+      )}
+
+      {/* 预览弹窗：path 模式播放未导入文件 */}
+      {previewPath && (
+        <SourcePreviewModal path={previewPath} onClose={() => setPreviewPath(null)} />
       )}
     </div>
   );
