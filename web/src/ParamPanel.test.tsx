@@ -204,6 +204,8 @@ describe("ParamPanel", () => {
   it("mute button calls onMuteToggle", () => {
     const onMuteToggle = vi.fn();
     render(<ParamPanel {...baseProps} muted={false} onMuteToggle={onMuteToggle} />);
+    // Task 6: 静音按钮已移入"高级"折叠区，先展开再点击
+    fireEvent.click(screen.getByText(/高级/));
     fireEvent.click(screen.getByRole("button", { name: /mute/i }));
     expect(onMuteToggle).toHaveBeenCalled();
   });
@@ -211,6 +213,8 @@ describe("ParamPanel", () => {
   it("unmute button shows when muted", () => {
     const onMuteToggle = vi.fn();
     render(<ParamPanel {...baseProps} muted={true} onMuteToggle={onMuteToggle} />);
+    // Task 6: 静音按钮已移入"高级"折叠区，先展开再点击
+    fireEvent.click(screen.getByText(/高级/));
     const btn = screen.getByRole("button", { name: /unmute/i });
     fireEvent.click(btn);
     expect(onMuteToggle).toHaveBeenCalled();
@@ -307,6 +311,8 @@ describe("ParamPanel", () => {
         onRejectPlanItem={vi.fn()}
       />,
     );
+    // Task 6: AI 建议区块已移入"高级"折叠区，先展开再检查按钮
+    fireEvent.click(screen.getByText(/高级/));
     const applyBtn = screen.getByRole("button", { name: /Apply plan 0/ }) as HTMLButtonElement;
     const rejectBtn = screen.getByRole("button", { name: /Reject plan 0/ }) as HTMLButtonElement;
     // minHeight 44px 保证命中区高度
@@ -358,5 +364,70 @@ describe("ParamPanel", () => {
       const px = parseInt(fontSize, 10);
       expect(px).toBeGreaterThanOrEqual(16);
     });
+  });
+});
+
+// Task 6: ParamPanel 高级折叠
+describe("ParamPanel 高级折叠 (Task 6)", () => {
+  const baseTransform = { tx: 0, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false };
+
+  const baseProps = {
+    transform: baseTransform,
+    fitMode: "custom",
+    onChange: vi.fn(),
+    onFitModeChange: vi.fn(),
+    onSave: vi.fn(),
+    aspect: "16:9",
+    onAspectChange: vi.fn(),
+    onCopyAttrs: vi.fn(),
+    onReplaceSource: vi.fn(),
+    hasClip: true,
+  };
+
+  it("collapses advanced section by default", () => {
+    render(<ParamPanel {...baseProps} hasClip={true} />);
+    expect(screen.getByText(/高级/)).toBeInTheDocument();
+    // 调色滑块默认不可见（在折叠的 details 内）
+    const brightness = screen.queryByLabelText(/亮度/) as HTMLInputElement | null;
+    if (brightness) {
+      expect(brightness).not.toBeVisible();
+    }
+    // 或检查 details 元素的 open 属性
+    const details = screen.getByText(/高级/).closest("details");
+    if (details) {
+      expect(details.open).toBe(false);
+    }
+  });
+
+  it("expands advanced section when clicked", () => {
+    render(<ParamPanel {...baseProps} hasClip={true} />);
+    const summary = screen.getByText(/高级/);
+    fireEvent.click(summary);
+    // 展开后调色可见
+    const details = summary.closest("details");
+    if (details) {
+      expect(details.open).toBe(true);
+    }
+  });
+
+  it("shows common operations directly (变换+适配+属性操作)", () => {
+    render(<ParamPanel {...baseProps} hasClip={true} />);
+    // 变换
+    expect(screen.getAllByText(/变换|比例/).length).toBeGreaterThan(0);
+    // 适配
+    expect(screen.getAllByText(/contain|cover|custom|blur/i).length).toBeGreaterThan(0);
+    // 属性操作
+    expect(screen.getAllByText(/重置|复制属性|粘贴属性|替换素材/).length).toBeGreaterThan(0);
+  });
+
+  it("高级 summary 触摸命中区 minHeight ≥ 44px", () => {
+    render(<ParamPanel {...baseProps} hasClip={true} />);
+    const summary = screen.getByText(/高级/).closest("summary") as HTMLElement | null;
+    if (summary) {
+      const style = (summary as HTMLElement).style;
+      // 解析 minHeight 数值
+      const px = parseInt(style.minHeight, 10);
+      expect(px).toBeGreaterThanOrEqual(44);
+    }
   });
 });

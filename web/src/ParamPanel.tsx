@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useState } from "react";
 import type { Transform } from "./transform";
 import type { Keyframe, AIPlanItem } from "./api";
 import { hasKeyframeAt } from "./keyframeMath";
@@ -127,6 +127,9 @@ export const ParamPanel = memo(function ParamPanel({
   onRejectPlanItem,
   applyingPlan,
 }: ParamPanelProps) {
+  // Task 6: 高级折叠开关（默认折叠）。调色/音量/淡入淡出/倒放/AI建议 移入 details
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
   const handleNumChange =
     (field: keyof Transform) => (e: React.ChangeEvent<HTMLInputElement>) => {
       const raw = e.target.value;
@@ -341,102 +344,7 @@ export const ParamPanel = memo(function ParamPanel({
         </button>
       </div>
 
-      {/* Row 3.5: 调色（亮度/对比度/饱和度/色温/色调）*/}
-      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        {colorConfigs.map((cfg) => {
-          const val = colorValues[cfg.field] ?? cfg.def;
-          return (
-            <div key={cfg.field} style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <label style={{ ...labelStyle, minWidth: 48 }}>{cfg.label}</label>
-              <input
-                type="range"
-                min={cfg.min}
-                max={cfg.max}
-                step={cfg.step}
-                value={val}
-                onChange={(e) => onColorChange?.(cfg.field, Number(e.target.value))}
-                onDoubleClick={() => onColorChange?.(cfg.field, cfg.def)}
-                disabled={!hasClip}
-                style={{ flex: 1, accentColor: "#0a84ff" }}
-                aria-label={cfg.label}
-              />
-              <span style={{ fontSize: 12, color: "#aaa", minWidth: 44, textAlign: "right" }}>
-                {fmtColor(cfg.field, val)}
-              </span>
-              {["brightness", "contrast", "saturation"].includes(cfg.field) && kfButton(cfg.field)}
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Row 3.5: 音量控制 */}
-      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-        <label style={labelStyle}>音量</label>
-        <input
-          type="range"
-          min={0}
-          max={200}
-          step={5}
-          value={muted ? 0 : Math.round(volume * 100)}
-          onChange={(e) => onVolumeChange?.(Number(e.target.value) / 100)}
-          disabled={!hasClip}
-          style={{ flex: 1, accentColor: "#0a84ff" }}
-          aria-label="音量"
-        />
-        <span style={{ fontSize: 12, color: "#aaa", minWidth: 44, textAlign: "right" }}>
-          {muted ? "Muted" : `${Math.round(volume * 100)}%`}
-        </span>
-        <button
-          style={!hasClip ? { ...btnStyle, opacity: 0.4, cursor: "default" } : muted ? { ...btnStyle, borderColor: "#0a84ff", color: "#0a84ff" } : btnStyle}
-          disabled={!hasClip}
-          onClick={() => onMuteToggle?.()}
-          aria-label={muted ? "Unmute" : "Mute"}
-        >
-          {muted ? "🔇" : "🔊"}
-        </button>
-      </div>
-
-      {/* Row 3.6: 淡入淡出(L-10) */}
-      <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
-        <label style={labelStyle}>
-          淡入
-          <input
-            type="number"
-            min={0}
-            max={10}
-            step={0.1}
-            value={fadeInSec}
-            onChange={(e) => {
-              const v = parseFloat(e.target.value);
-              if (!isNaN(v)) onFadeChange?.("fade_in_sec", v);
-            }}
-            disabled={!hasClip}
-            style={{ ...inputStyle, marginLeft: 4 }}
-            aria-label="淡入(秒)"
-          />
-          s
-        </label>
-        <label style={labelStyle}>
-          淡出
-          <input
-            type="number"
-            min={0}
-            max={10}
-            step={0.1}
-            value={fadeOutSec}
-            onChange={(e) => {
-              const v = parseFloat(e.target.value);
-              if (!isNaN(v)) onFadeChange?.("fade_out_sec", v);
-            }}
-            disabled={!hasClip}
-            style={{ ...inputStyle, marginLeft: 4 }}
-            aria-label="淡出(秒)"
-          />
-          s
-        </label>
-      </div>
-
-      {/* Row 4: Actions */}
+      {/* Row 4: Actions（常用属性操作，倒放已移入高级折叠）*/}
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
         <button
           style={!hasClip ? { ...btnStyle, opacity: 0.4, cursor: "default" } : btnStyle}
@@ -469,57 +377,197 @@ export const ParamPanel = memo(function ParamPanel({
         >
           替换素材
         </button>
-        <button
-          style={!hasClip
-            ? { ...btnStyle, opacity: 0.4, cursor: "default" }
-            : reverse
-              ? { ...btnStyle, background: "#0a84ff", borderColor: "#0a84ff", color: "#fff" }
-              : btnStyle}
-          disabled={!hasClip}
-          onClick={() => onReverseToggle?.()}
-          aria-label={reverse ? "Reverse (active)" : "Reverse"}
-        >
-          {reverse ? "◀◀ Reverse" : "Reverse"}
-        </button>
       </div>
 
-      {/* AI 建议区块：仅当 planItems 中有 clip_index === currentClipIndex 的条目时显示 (L-06) */}
-      {planItems && currentClipIndex !== undefined && (() => {
-        // 收集本片段相关条目，并保留原始 index 以便回传给父组件 handler
-        const localItems = planItems
-          .map((it, idx) => ({ it, idx }))
-          .filter(({ it }) => it.clip_index === currentClipIndex);
-        if (localItems.length === 0) return null;
-        const actionLabel = (a: AIPlanItem["action"]) =>
-          a === "split" ? "分割" : a === "delete" ? "删除" : a === "transform" ? "变换" : "调速";
-        const actionColor = (a: AIPlanItem["action"]) =>
-          a === "split" ? "#3b82f6"
-          : a === "delete" ? "#ef4444"
-          : a === "transform" ? "#a855f7"
-          : "#22c55e";
-        return (
-          <div style={{ display: "flex", flexDirection: "column", gap: 4, padding: "6px 8px", border: "1px dashed #555", borderRadius: 4, background: "#1c1c1e" }}>
-            <div style={{ fontSize: 12, color: "#ff9500", fontWeight: 600 }}>AI 建议</div>
-            {localItems.map(({ it, idx }) => (
-              <div key={idx} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12 }}>
-                <span style={{ color: actionColor(it.action), minWidth: 40 }}>{actionLabel(it.action)}</span>
-                <span style={{ color: "#aaa", flex: 1 }}>
-                  {it.action === "split" && it.at_sec !== undefined && `at ${it.at_sec.toFixed(2)}s`}
-                  {it.action === "transform" && it.fields && Object.entries(it.fields).map(([k, v]) => `${k}=${v}`).join(" ")}
-                  {it.action === "speed" && it.speed !== undefined && `speed=${it.speed}x`}
-                  {it.action === "delete" && "remove this clip"}
-                </span>
-                {onApplyPlanItem && (
-                  <button style={{ ...btnStyle, opacity: applyingPlan ? 0.5 : 1 }} disabled={applyingPlan} onClick={() => onApplyPlanItem(idx)} aria-label={`Apply plan ${idx}`}>接受</button>
-                )}
-                {onRejectPlanItem && (
-                  <button style={{ ...btnStyle, opacity: applyingPlan ? 0.5 : 1 }} disabled={applyingPlan} onClick={() => onRejectPlanItem(idx)} aria-label={`Reject plan ${idx}`}>拒绝</button>
-                )}
-              </div>
-            ))}
+      {/* Task 6: 高级折叠区块（调色/音量/淡入淡出/倒放/AI建议） */}
+      <details
+        open={advancedOpen}
+        style={{ marginTop: 6 }}
+      >
+        <summary
+          // 受控切换：jsdom 不会自动 toggle details，preventDefault 后由 React 状态驱动
+          onClick={(e) => {
+            e.preventDefault();
+            setAdvancedOpen((o) => !o);
+          }}
+          style={{
+            // 触摸命中区 ≥ 44pt
+            fontSize: 12,
+            color: "#aaa",
+            padding: "10px 12px",
+            background: "#2c2c2e",
+            borderRadius: 6,
+            cursor: "pointer",
+            minHeight: 44,
+            display: "flex",
+            alignItems: "center",
+            listStyle: "none",
+          }}
+        >
+          {advancedOpen ? "▼" : "▶"} 高级（调色/音量/淡入淡出/倒放/AI建议）
+        </summary>
+        {/* 折叠时 display:none，使 jsdom 也能正确判定 toBeVisible */}
+        <div
+          style={{
+            display: advancedOpen ? "flex" : "none",
+            flexDirection: "column",
+            gap: 8,
+            padding: 6,
+            marginTop: 4,
+            background: "#0f0f12",
+            borderRadius: 6,
+          }}
+        >
+          {/* 调色（亮度/对比度/饱和度/色温/色调）+ ◇3 关键帧 */}
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            {colorConfigs.map((cfg) => {
+              const val = colorValues[cfg.field] ?? cfg.def;
+              return (
+                <div key={cfg.field} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <label style={{ ...labelStyle, minWidth: 48 }}>{cfg.label}</label>
+                  <input
+                    type="range"
+                    min={cfg.min}
+                    max={cfg.max}
+                    step={cfg.step}
+                    value={val}
+                    onChange={(e) => onColorChange?.(cfg.field, Number(e.target.value))}
+                    onDoubleClick={() => onColorChange?.(cfg.field, cfg.def)}
+                    disabled={!hasClip}
+                    style={{ flex: 1, accentColor: "#0a84ff" }}
+                    aria-label={cfg.label}
+                  />
+                  <span style={{ fontSize: 12, color: "#aaa", minWidth: 44, textAlign: "right" }}>
+                    {fmtColor(cfg.field, val)}
+                  </span>
+                  {["brightness", "contrast", "saturation"].includes(cfg.field) && kfButton(cfg.field)}
+                </div>
+              );
+            })}
           </div>
-        );
-      })()}
+
+          {/* 音量控制 */}
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <label style={labelStyle}>音量</label>
+            <input
+              type="range"
+              min={0}
+              max={200}
+              step={5}
+              value={muted ? 0 : Math.round(volume * 100)}
+              onChange={(e) => onVolumeChange?.(Number(e.target.value) / 100)}
+              disabled={!hasClip}
+              style={{ flex: 1, accentColor: "#0a84ff" }}
+              aria-label="音量"
+            />
+            <span style={{ fontSize: 12, color: "#aaa", minWidth: 44, textAlign: "right" }}>
+              {muted ? "Muted" : `${Math.round(volume * 100)}%`}
+            </span>
+            <button
+              style={!hasClip ? { ...btnStyle, opacity: 0.4, cursor: "default" } : muted ? { ...btnStyle, borderColor: "#0a84ff", color: "#0a84ff" } : btnStyle}
+              disabled={!hasClip}
+              onClick={() => onMuteToggle?.()}
+              aria-label={muted ? "Unmute" : "Mute"}
+            >
+              {muted ? "🔇" : "🔊"}
+            </button>
+          </div>
+
+          {/* 淡入淡出(L-10) */}
+          <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+            <label style={labelStyle}>
+              淡入
+              <input
+                type="number"
+                min={0}
+                max={10}
+                step={0.1}
+                value={fadeInSec}
+                onChange={(e) => {
+                  const v = parseFloat(e.target.value);
+                  if (!isNaN(v)) onFadeChange?.("fade_in_sec", v);
+                }}
+                disabled={!hasClip}
+                style={{ ...inputStyle, marginLeft: 4 }}
+                aria-label="淡入(秒)"
+              />
+              s
+            </label>
+            <label style={labelStyle}>
+              淡出
+              <input
+                type="number"
+                min={0}
+                max={10}
+                step={0.1}
+                value={fadeOutSec}
+                onChange={(e) => {
+                  const v = parseFloat(e.target.value);
+                  if (!isNaN(v)) onFadeChange?.("fade_out_sec", v);
+                }}
+                disabled={!hasClip}
+                style={{ ...inputStyle, marginLeft: 4 }}
+                aria-label="淡出(秒)"
+              />
+              s
+            </label>
+          </div>
+
+          {/* 倒放(L-15) */}
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <button
+              style={!hasClip
+                ? { ...btnStyle, opacity: 0.4, cursor: "default" }
+                : reverse
+                  ? { ...btnStyle, background: "#0a84ff", borderColor: "#0a84ff", color: "#fff" }
+                  : btnStyle}
+              disabled={!hasClip}
+              onClick={() => onReverseToggle?.()}
+              aria-label={reverse ? "Reverse (active)" : "Reverse"}
+            >
+              {reverse ? "◀◀ Reverse" : "Reverse"}
+            </button>
+          </div>
+
+          {/* AI 建议区块：仅当 planItems 中有 clip_index === currentClipIndex 的条目时显示 (L-06) */}
+          {planItems && currentClipIndex !== undefined && (() => {
+            // 收集本片段相关条目，并保留原始 index 以便回传给父组件 handler
+            const localItems = planItems
+              .map((it, idx) => ({ it, idx }))
+              .filter(({ it }) => it.clip_index === currentClipIndex);
+            if (localItems.length === 0) return null;
+            const actionLabel = (a: AIPlanItem["action"]) =>
+              a === "split" ? "分割" : a === "delete" ? "删除" : a === "transform" ? "变换" : "调速";
+            const actionColor = (a: AIPlanItem["action"]) =>
+              a === "split" ? "#3b82f6"
+              : a === "delete" ? "#ef4444"
+              : a === "transform" ? "#a855f7"
+              : "#22c55e";
+            return (
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, padding: "6px 8px", border: "1px dashed #555", borderRadius: 4, background: "#1c1c1e" }}>
+                <div style={{ fontSize: 12, color: "#ff9500", fontWeight: 600 }}>AI 建议</div>
+                {localItems.map(({ it, idx }) => (
+                  <div key={idx} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12 }}>
+                    <span style={{ color: actionColor(it.action), minWidth: 40 }}>{actionLabel(it.action)}</span>
+                    <span style={{ color: "#aaa", flex: 1 }}>
+                      {it.action === "split" && it.at_sec !== undefined && `at ${it.at_sec.toFixed(2)}s`}
+                      {it.action === "transform" && it.fields && Object.entries(it.fields).map(([k, v]) => `${k}=${v}`).join(" ")}
+                      {it.action === "speed" && it.speed !== undefined && `speed=${it.speed}x`}
+                      {it.action === "delete" && "remove this clip"}
+                    </span>
+                    {onApplyPlanItem && (
+                      <button style={{ ...btnStyle, opacity: applyingPlan ? 0.5 : 1 }} disabled={applyingPlan} onClick={() => onApplyPlanItem(idx)} aria-label={`Apply plan ${idx}`}>接受</button>
+                    )}
+                    {onRejectPlanItem && (
+                      <button style={{ ...btnStyle, opacity: applyingPlan ? 0.5 : 1 }} disabled={applyingPlan} onClick={() => onRejectPlanItem(idx)} aria-label={`Reject plan ${idx}`}>拒绝</button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+        </div>
+      </details>
     </div>
   );
 });
