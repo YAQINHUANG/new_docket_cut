@@ -1734,6 +1734,72 @@ func TestSnapshotDataMarkersBackwardCompat(t *testing.T) {
 	tx.Commit()
 }
 
+// ---- 切片42 孤儿源清理 ----
+
+// TestDeleteOrphanSourceSuccess 验证无 clip 引用的孤儿源能被删除。
+func TestDeleteOrphanSourceSuccess(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	// src 无 clip 引用 = 孤儿源
+
+	deleted, err := s.DeleteOrphanSource(src.ID, p.ID)
+	if err != nil {
+		t.Fatalf("DeleteOrphanSource: %v", err)
+	}
+	if !deleted {
+		t.Fatal("孤儿源应被删除, got deleted=false")
+	}
+	// 验证 DB 中已无该 source
+	if got, err := s.GetSource(src.ID); err == nil && got != nil {
+		t.Errorf("source 应已删除, got %+v", got)
+	}
+}
+
+// TestDeleteOrphanSourceReferencedReturnsFalse 验证有 clip 引用的源不能删除（返回 deleted=false）。
+func TestDeleteOrphanSourceReferencedReturnsFalse(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	s.AppendClip(p.ID, src.ID, 0, 100) // 创建 clip 引用
+
+	deleted, err := s.DeleteOrphanSource(src.ID, p.ID)
+	if err != nil {
+		t.Fatalf("DeleteOrphanSource: %v", err)
+	}
+	if deleted {
+		t.Fatal("有 clip 引用的源不应被删除, got deleted=true")
+	}
+	// 验证 source 仍在
+	if got, err := s.GetSource(src.ID); err != nil || got == nil {
+		t.Errorf("source 应保留, got %+v err=%v", got, err)
+	}
+}
+
+// TestDeleteOrphanSourceWrongProjectReturnsFalse 验证 projectID 不匹配时不能删除（防越权）。
+func TestDeleteOrphanSourceWrongProjectReturnsFalse(t *testing.T) {
+	s := newTestStore(t)
+	p1, _ := s.CreateProject("P1")
+	p2, _ := s.CreateProject("P2")
+	src, _ := s.CreateSource(p1.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+
+	// 用 p2.ID 尝试删除 p1 的 source
+	deleted, err := s.DeleteOrphanSource(src.ID, p2.ID)
+	if err != nil {
+		t.Fatalf("DeleteOrphanSource: %v", err)
+	}
+	if deleted {
+		t.Fatal("projectID 不匹配不应删除, got deleted=true")
+	}
+	// source 应仍在 p1 下
+	if got, err := s.GetSource(src.ID); err != nil || got == nil {
+		t.Errorf("source 应保留, got %+v err=%v", got, err)
+	}
+}
+
 // hasIndex 用 PRAGMA index_list 检查指定表是否有指定索引
 func (s *Store) hasIndex(table, index string) bool {
 	rows, err := s.db.Query("PRAGMA index_list(" + table + ")")

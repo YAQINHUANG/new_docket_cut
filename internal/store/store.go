@@ -637,6 +637,19 @@ func (s *Store) OrphanSources(projectID int64) ([]Source, error) {
 	return out, rows.Err()
 }
 
+// DeleteOrphanSource 原子删除指定孤儿源（无 clip 引用的源）(切片42)。
+// DELETE 带 NOT IN (SELECT source_id FROM clips) 子查询防并发引用：
+// 若期间另一会话 split/paste 引用了该 source，RowsAffected=0 返回 deleted=false。
+// 调用方据此返回 409 Conflict。projectID 校验防越权删除他人项目的源。
+func (s *Store) DeleteOrphanSource(id, projectID int64) (deleted bool, err error) {
+	res, err := s.db.Exec(`DELETE FROM sources WHERE id=? AND project_id=? AND id NOT IN (SELECT DISTINCT source_id FROM clips WHERE source_id IS NOT NULL)`, id, projectID)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
 // MarkSourceMissing 把源标记为缺失，用于文件不可访问时。
 func (s *Store) MarkSourceMissing(id int64) error {
 	_, err := s.db.Exec("UPDATE sources SET status='missing' WHERE id=?", id)

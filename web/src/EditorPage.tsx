@@ -26,6 +26,7 @@ import { Timeline } from "./Timeline";
 import { ClipToolbar } from "./ClipToolbar";
 import { GroupToolbar } from "./GroupToolbar";
 import { AISuggestionBubble } from "./AISuggestionBubble";
+import { StoragePanel } from "./StoragePanel"; // 切片42 存储管理面板
 import { clipAtSec, clipStartsSec, scrollSecForOffset, rulerLabelSec, totalSec, fpsOfClip } from "./timelineMath";
 
 // AI 建议类型 → 简短中文标签（用于应用成功后的 toast 反馈，M2）
@@ -1716,12 +1717,16 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       </Suspense>
       </div>
 
-        {/* 导出 Tab 内容区：ExportPage */}
+        {/* 导出 Tab 内容区：ExportPage + 存储管理面板（切片42） */}
         <div style={{ display: activeTab === "export" ? "block" : "none", paddingBottom: 12 }}>
       <div style={{ height: 12 }} />
       <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载导出面板...</div>}>
         <ExportPage projectId={projectId} canExport={clips.length > 0} aspect={aspect} sourceFps={currentFps} durationSec={totalSec(clips, sources)} onBackToEdit={() => { setActiveTab("cut"); }} />
       </Suspense>
+      <div style={{ borderTop: "1px solid #333", marginTop: 8, paddingTop: 8 }}>
+        <div style={{ fontSize: 13, color: "#aaa", marginBottom: 4 }}>存储管理</div>
+        <StoragePanel projectId={projectId} online={online} onError={handleSourceBrowserError} />
+      </div>
       </div>
       </div>
 

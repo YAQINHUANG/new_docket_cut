@@ -182,6 +182,7 @@ func (s *server) registerRoutes(r *gin.Engine) {
 	authed.PUT("/exports/:eid/rename", s.renameExportHandler)
 	authed.GET("/projects/:id/exports", s.listExportsHandler)
 	authed.DELETE("/projects/:id/exports", s.deleteAllExportsHandler)
+	authed.DELETE("/projects/:id/orphans/:sid", s.deleteOrphanSourceHandler) // 切片42 孤儿源清理
 	authed.DELETE("/exports/:eid", s.deleteExportHandler)
 	authed.GET("/browse", s.browseHandler)
 	authed.GET("/probe-file", s.probeFileHandler)
@@ -2080,6 +2081,79 @@ func (s *server) storageHandler(c *gin.Context) {
 		}
 	}
 	c.JSON(200, resp)
+}
+
+// deleteOrphanSourceHandler 删除指定孤儿源（无 clip 引用的源）及其磁盘文件 (切片42)。
+// 对抗性审核 P0-5/P1-1 修复：
+// - 原子校验：DELETE SQL 带 NOT IN (SELECT source_id FROM clips) 防并发引用
+// - 级联磁盘清理：删除 path/proxy_path/proxy480/strip_dir/waveform_path 五个路径
+// - 文件不存在不阻塞（DB 删除成功即可）
+// - projectBelongsToUser 鉴权防越权
+func (s *server) deleteOrphanSourceHandler(c *gin.Context) {
+	pid := pathID(c)
+	// 校验项目归属当前用户，防越权操作他人项目 (P1)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	s.refreshSessionLock(c, pid)
+	sid := pathIDFromParam(c, "sid")
+	// 先查 Source 拿到磁盘路径（删除 DB 记录后无法再查）
+	src, err := s.d.Store.GetSource(sid)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "source not found"})
+		return
+	}
+	if src.ProjectID != pid {
+		c.JSON(http.StatusNotFound, gin.H{"error": "source not found"})
+		return
+	}
+	// 原子删除：仅当 source 仍无 clip 引用时才删除（防并发 split/paste 引用，P1-1）
+	deleted, err := s.d.Store.DeleteOrphanSource(sid, pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if !deleted {
+		// 并发引用：source 已被 clip 引用，不能删
+		c.JSON(http.StatusConflict, gin.H{"error": "source is referenced by clips, cannot delete"})
+		return
+	}
+	// 级联清理磁盘文件（P0-5 修复：只删 DB 不删文件毫无意义）
+	// strip_dir 是目录用 RemoveAll，其余是文件用 Remove；文件不存在不阻塞
+	cleanupSourceFiles(src, s.d.DataDir)
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// cleanupSourceFiles 删除源关联的磁盘文件（path/proxy/proxy480/strip_dir/waveform）。
+// 文件不存在不报错（DB 记录已删除即视为成功）。
+func cleanupSourceFiles(src *store.Source, dataDir string) {
+	type fileTarget struct {
+		path    string
+		isDir   bool
+	}
+	targets := []fileTarget{
+		{src.Path, false},
+		{src.ProxyPath, false},
+		{src.Proxy480, false},
+		{src.WaveformPath, false},
+		{src.StripDir, true},
+	}
+	for _, t := range targets {
+		if t.path == "" {
+			continue
+		}
+		// 路径可能是相对 dataDir 的，也可能是绝对路径；优先用绝对路径
+		full := t.path
+		if !filepath.IsAbs(full) {
+			full = filepath.Join(dataDir, full)
+		}
+		if t.isDir {
+			_ = os.RemoveAll(full)
+		} else {
+			_ = os.Remove(full)
+		}
+	}
 }
 
 // openHandler 检测项目是否被其他会话打开。force=true 时强制占用（覆盖他人锁）。

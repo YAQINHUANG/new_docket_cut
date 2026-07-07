@@ -3625,6 +3625,63 @@ func TestAddMarkerLimits(t *testing.T) {
 	r.Body.Close()
 }
 
+// TestDeleteOrphanSourceEndpoint 验证 DELETE /projects/:id/orphans/:sid 端点 (切片42)。
+// 流程：导入源（无 clip）→ 调用删除 → 200 + 磁盘文件清理。
+// 对抗用例：有 clip 引用时返回 409。
+func TestDeleteOrphanSourceEndpoint(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	do := func(method, p string) *http.Response {
+		req, _ := http.NewRequest(method, apiURL(p), nil)
+		r, _ := client.Do(req)
+		return r
+	}
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 创建孤儿源（无 clip 引用）
+	src, _ := st.CreateSource(proj.ID, "/tmp/test-orphan.mp4")
+
+	// 删除孤儿源 → 200
+	r := do("DELETE", fmt.Sprintf("/projects/%d/orphans/%d", proj.ID, src.ID))
+	if r.StatusCode != 200 {
+		t.Fatalf("删除孤儿源 want 200 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+
+	// 验证 source 已删除
+	if got, _ := st.GetSource(src.ID); got != nil {
+		t.Errorf("source 应已删除, got %+v", got)
+	}
+
+	// 对抗用例：创建有 clip 引用的源，删除应返回 409
+	src2, _ := st.CreateSource(proj.ID, "/tmp/test-referenced.mp4")
+	st.AppendClip(proj.ID, src2.ID, 0, 100)
+	r = do("DELETE", fmt.Sprintf("/projects/%d/orphans/%d", proj.ID, src2.ID))
+	if r.StatusCode != 409 {
+		t.Fatalf("有 clip 引用的源删除应返回 409, got %d", r.StatusCode)
+	}
+	r.Body.Close()
+	// source2 应保留
+	if got, _ := st.GetSource(src2.ID); got == nil {
+		t.Errorf("source2 应保留（有引用不删）")
+	}
+
+	// 不存在的 source 返回 404
+	r = do("DELETE", fmt.Sprintf("/projects/%d/orphans/99999", proj.ID))
+	if r.StatusCode != 404 {
+		t.Fatalf("不存在的 source 应返回 404, got %d", r.StatusCode)
+	}
+	r.Body.Close()
+}
+
 // TestMarkerUndoRedo 验证标记点添加/删除支持 undo/redo (切片40 L-16)。
 // 流程：添加 marker → 删除 marker → Undo 恢复 marker → Redo 重新删除。
 func TestMarkerUndoRedo(t *testing.T) {

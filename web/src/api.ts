@@ -296,8 +296,8 @@ export const getAdoptionRate = (pid: number) =>
 
 // 缺失素材条目
 export interface MissingItem { source_id: number; path: string; }
-// 孤儿文件条目
-export interface OrphanItem { path: string; size: number; }
+// 孤儿文件条目（切片42 扩展：含 id 供删除用，duration_sec/codec/width/height 供展示）
+export interface OrphanItem { id: number; path: string; size: number; duration_sec?: number; codec?: string; width?: number; height?: number; }
 // 导出进度消息
 export interface ProgressMsg { type: string; pct?: number; msg?: string; }
 
@@ -326,6 +326,12 @@ export const relinkSource = (pid: number, sid: number, newPath: string) =>
 export const health = () => fetch("/health").then(j<{ ok: boolean }>).catch(() => ({ ok: false }));
 export const listMissing = (pid: number) => fetch(`/api/projects/${pid}/missing`).then(j<{ missing: MissingItem[] }>).then((r) => r.missing ?? []);
 export const getStorage = (pid?: number) => fetch(`/storage${pid ? `?project_id=${pid}` : ""}`).then(j<{ free_ratio: number; low: boolean; orphans?: OrphanItem[] }>);
+// 删除指定孤儿源及其磁盘文件 (切片42)。返回 409 表示源已被 clip 引用（并发保护）。
+export const deleteOrphanSource = (pid: number, sid: number) =>
+  fetch(`/api/projects/${pid}/orphans/${sid}`, { method: "DELETE" }).then((r) => {
+    if (!r.ok) throw new Error(`delete orphan source failed: ${r.status}`);
+    return r.json();
+  });
 
 export function connectProgress(pid: number, onMsg: (m: ProgressMsg) => void): () => void {
   let ws: WebSocket | null = null;
