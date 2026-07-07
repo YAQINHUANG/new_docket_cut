@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback, memo } from "react";
+import { createPortal } from "react-dom";
 import type { Source } from "./api";
 import { fmtDuration, fmtDims } from "./mediaFmt";
 
@@ -155,7 +156,7 @@ export const SourcePreviewModal = memo(function SourcePreviewModal({
     ? `/files/proxy/${source.id}.mp4`
     : `/api/preview-file?path=${encodeURIComponent(path ?? "")}`;
 
-  return (
+  return createPortal(
     <div
       style={{
         position: "fixed",
@@ -322,6 +323,7 @@ export const SourcePreviewModal = memo(function SourcePreviewModal({
           <button aria-label="全屏" onClick={handleFullscreen} style={btnStyle}>⛶</button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 });
