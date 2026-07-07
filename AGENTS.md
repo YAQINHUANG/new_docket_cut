@@ -45,6 +45,7 @@
 - V37 (2026-07-06): 修复预览/导出比例语义分叉：PreviewPlayer 改用 previewGeometry 按导出公式直接计算前景视频 left/top/width/height，旋转/翻转围绕中心；ParamPanel 重置恢复 contain+scale=1；EditorPage 切换 Contain/Cover/Blur 不再把基础适配比例写入 scale；按用户要求屏蔽标记点前端入口，保留后端 markers 表和 API 兼容旧项目。
 - V38 (2026-07-06): 修复竖屏手机素材显示比例错误：前端 Source 类型补 rotation，PreviewPlayer/SourceLibrary/SourceBrowser 按 rotation=90/270 计算显示宽高，/api/probe-file 返回 rotation；历史素材无需重导入，导出端原有 DisplayDims 逻辑保持不变。
 - V39 (2026-07-06): 切片 39 v1.1 UI 重排版与素材库增强：UI 重排版(EditorPage 改为 4 Tab 模式：剪辑/属性/素材/导出，三区同屏，保留全部按钮/输入框不删减原有 UI)；素材库增强(横向卡片+64×48 缩略图+帧数/时长/大小/格式+预览播放弹窗 SourcePreviewModal+倍数+进度条)；PreviewPlayer 进度条拖动(与 Timeline seek 联动)；高级折叠(调色/音量/淡入淡出/倒放/调速/freeze/AI 建议折叠到 details)；组操作移到时间线下方；移除 "+ 标记" 按钮(V37 已屏蔽标记点前端入口，按钮同步移除)；同步更新「已完成功能」段补 L-17 素材库增强+L-18 预览进度条、「组件位置」段补 SourcePreviewModal.tsx。
+- V40 (2026-07-07): v1.2 核心功能补全与 PWA 支持：切片40 L-16 标记点重新启用(SnapshotData 新增 Markers 字段+snapshotProject 读取+restoreProjectTx 事务化恢复 DELETE+INSERT+addMarkerHandler/deleteMarkerHandler 调用 PushHistory 支持 undo/redo+EditorPage markers state+listMarkers 加载+handleAddMarker/handleDeleteMarker 离线守卫+向 Timeline 传递 markers/onAddMarker/onDeleteMarker props)；切片41 PWA 支持(manifest.json standalone+192/512/maskable/180 图标+Service Worker 路由策略表 /api/*/files/*/exports/* NetworkOnly + ws/wss 放行 + 静态资源 CacheFirst + index.html NetworkFirst + skipWaiting+clients.claim+旧缓存清理+只处理同源 GET+index.html iOS meta 标签+SW 注册脚本+viewport-fit=cover+gen-pwa-icons.go 生成 4 PNG 图标+15 PWA 测试)；切片42 存储管理 UI(store.DeleteOrphanSource 原子删除 AND id NOT IN SELECT source_id FROM clips 防并发引用+api.deleteOrphanSourceHandler 鉴权+归属校验+409 并发保护+cleanupSourceFiles 清理 5 磁盘路径+StoragePanel 组件 磁盘剩余比例+孤儿源列表+清理按钮二次确认 3 秒复位+离线守卫+React.memo+EditorPage 导出 Tab 集成)；O-05 修剪手柄彻底移除(用户明确"不需要"：删除后端 trimHandler+/clips/:cid/trim 路由+timeline/ops.go Trim 纯函数+前端 api.ts trimClip 函数+全部相关测试 2 后端+2 前端+表驱动归属校验 trim 行+timeline 排序测试 trim→duplicate)；新增17测试(后端7: TestSnapshotIncludesMarkers/TestUndoRestoresMarkers/TestRedoRestoresMarkersDeletion/TestRestoreProjectTxMarkers/TestSnapshotDataMarkersBackwardCompat/TestMarkerUndoRedo/TestDeleteOrphanSourceEndpoint+3 store: TestDeleteOrphanSourceSuccess/TestDeleteOrphanSourceReferencedReturnsFalse/TestDeleteOrphanSourceWrongProject+前端15 PWA 测试)。Go13包+前端433测试+tsc+build 全绿。
 
 ## 概述
 Go (Gin) + React (Vite/TS) 视频编辑器，SQLite 存储，FFmpeg 媒体处理，Docker 部署。
@@ -70,7 +71,7 @@ cd web && npm run build         # 生产构建
 
 ## 已完成功能
 项目 CRUD、素材导入（QuickHash 去重、FFprobe 探测）、720p/480p 代理生成、strip 缩略图（tile 10x10）。
-时间线编辑：段 split/trim/delete/reorder/merge/duplicate + undo/redo（≥50 步快照栈）。
+时间线编辑：段 split/delete/reorder/merge/duplicate + undo/redo（≥50 步快照栈）。
 Canvas 时间线渲染（固定中线播放头、交替色块、自适应刻度尺）、单指拖动滚动 + 双指捏合缩放。
 Clip 变换（tx/ty/scale/rotation/fit_mode/flip_h/flip_v）入库 + 预览 CSS transform。
 ParamPanel + PreviewPlayer（代理视频预览 + playInline + seek + 手势 + 0.5/1/2/4x 调速）。
@@ -79,22 +80,23 @@ ParamPanel + PreviewPlayer（代理视频预览 + playInline + seek + 手势 + 0
 分辨率档位 480p/720p/1080p/2k/4K，**按输出比例计算具体宽高**；粘贴属性剪贴板；素材库显示分辨率/帧数。
 P1 第一批：调速持久化(0.5/1/2/4x + 导出 setpts/atempo)、每段音量/静音(滑块+静音按钮+导出 volume/anullsrc)、批量删除(多选模式+残组自动解散)。
 P1 第二批：色彩调色(亮度/对比度/饱和度/色温/色调 eq+colorbalance 导出+CSS filter 预览)、音频淡入淡出(afade 导出)、模糊背景填充(fit_mode=blur boxblur 导出+模糊 video 层预览)。
-P1 第三批：定格帧(freezeHandler 拆分插入单帧片段+ClipToolbar ❄按钮)、倒放(reverse 字段+导出 reverse/areverse 滤镜+ParamPanel 开关)、标记点后端保留(独立 markers 表+CRUD；前端入口已按 V37 暂时屏蔽)。
+P1 第三批：定格帧(freezeHandler 拆分插入单帧片段+ClipToolbar ❄按钮)、倒放(reverse 字段+导出 reverse/areverse 滤镜+ParamPanel 开关)、标记点(L-16 markers 表+CRUD+undo/redo 支持+Timeline 渲染+长按添加/删除，V40 重新启用前端入口)。
 P1 第四批：音频波形显示(FFmpeg PCM 降采样+JSON 缓存+Timeline canvas 半透明镜像渲染+按 clip 裁取)、手机本地上传(multipart 端点+扩展名白名单+2GB 限制+SourceBrowser 上传按钮+进度条)。
 P1 第五批：关键帧动画(keyframes 表+CRUD API+Timeline 菱形标记按属性着色+ParamPanel ◇开关按钮+PreviewPlayer 插值预览 4 种缓动+导出 sendcmd 动态 eq 滤镜+Undo/Redo 恢复关键帧+Split/Duplicate 关键帧转移)。
 L-06 AI策略计划生成(ai_plans表+internal/llm包 DeepSeek云端+Ollama本地多模态+生成/应用/拒绝API+Timeline计划层overlay+EditorPage按钮+冲突跳过207)。
 L-05 AI学习剪辑策略(internal/ai包+ai_suggestions/ai_strategy_weights表+5维度操作模式分析+5类个性化建议suggest_split/suggest_delete/suggest_keep/suggest_rotate/suggest_zoom+在线学习EMA权重+采纳率统计+AISuggestionBubble组件)。
 L-07 AI操作日志完整版(user_actions before/after快照+12+11个handler埋点+ActionSummaryPanel canvas时间轴可视化+触摸交互tooltip+颜色图例+ExportPage导出报告区块采纳率进度条+GET /actions/timeline+/actions/report端点)。
-真机功能补齐：修剪手柄24px命中区+磁吸虚线辅助线+触觉反馈+跨项目粘贴剪切+跳剪辑点+缩放复位+首尾跳转。
+真机功能补齐：磁吸虚线辅助线+触觉反馈+跨项目粘贴剪切+跳剪辑点+缩放复位+首尾跳转(O-05 修剪手柄已按用户要求移除)。
 性能基线：5项基线脚本(P-03中线帧p95/P-04主线程p95/P-05最大缩放条带/P-06 SSD余量/P-08 1080p导出)+SQLite索引验证+Canvas分层rAF+真机降级方案(bench-touch.ts)。
 v1.1 验证闭环：Docker E2E 冒烟测试(smoke-e2e.go 16步全链路实测 PASS)、suggested_by_ai 字段补全(AI 建议采纳率统计完整闭环)、真实素材性能基线(带噪声 noise=20，duration=58s)、Canvas 渲染计数器(开发模式 static/dynamic 渲染次数)、弱网自动化测试(500ms/2000ms 延迟+OfflineBanner 验证)。
 v1.1 UI 重排版与素材库增强：EditorPage 改 4 Tab 模式(剪辑/属性/素材/导出三区同屏)+素材库横向卡片(64×48 缩略图+帧数/时长/大小/格式)+预览播放弹窗(SourcePreviewModal 倍数+进度条)+PreviewPlayer 进度条拖动(与 Timeline seek 联动)+高级折叠(details 收纳调色/音量/淡入淡出/倒放/调速/freeze/AI 建议)+组操作移到时间线下方+移除 "+ 标记" 按钮(V37 已屏蔽)。
 L-17 素材库增强(横向卡片+64×48 缩略图+帧数/时长/大小/格式+预览播放弹窗+倍数+进度条)。
 L-18 预览播放区进度条拖动(PreviewPlayer 进度条与 Timeline seek 联动)。
+v1.2 核心功能补全与 PWA 支持：L-16 标记点重新启用(SnapshotData Markers 字段+restoreProjectTx 事务化恢复+addMarker/deleteMarker PushHistory 支持 undo/redo+EditorPage markers state+Timeline 渲染)、PWA 支持(manifest.json standalone+Service Worker 路由策略表+静态资源 CacheFirst+动态资源 NetworkOnly+ws/wss 放行+iOS meta 标签+4 PNG 图标)、存储管理 UI(DeleteOrphanSource 原子删除+cleanupSourceFiles 清理 5 磁盘路径+StoragePanel 组件 孤儿源列表+清理按钮二次确认+EditorPage 导出 Tab 集成)、O-05 修剪手柄彻底移除(删除后端 trimHandler+路由+Trim 纯函数+前端 trimClip+全部测试)。
 
 ## 组件位置
 - Go 后端：`internal/api/api.go`（路由+handlers）、`internal/api/helpers.go`（归属校验等辅助）、`internal/store/store.go`（DB CRUD）、`internal/timeline/ops.go`（段编辑纯函数）、`internal/timeline/group.go`（分组纯函数）、`internal/timeline/frame.go`（帧↔秒换算）、`internal/timeline/transform.go`（变换纯函数）、`internal/media/export.go`（导出 filter_complex）、`internal/media/probe.go`（FFprobe）、`internal/media/waveform.go`（音频波形提取）、`internal/media/ffmpeg.go`（FFmpeg命令）、`internal/media/hash.go`（QuickHash）、`internal/media/retry.go`（重试逻辑）、`internal/llm/llm.go`（LLM 客户端：DeepSeek 云端 + Ollama 本地多模态）、`internal/ai/ai.go`（AI 学习剪辑策略：操作模式分析+个性化建议+策略权重缓存）、`internal/session/lock.go`（会话锁 TTL+Refresh）、`internal/auth/auth.go`（token认证+密码哈希）、`internal/jobs/queue.go`（导入队列+worker recover）、`internal/config/config.go`（配置+LLM配置）、`internal/wshub/hub.go`（WebSocket推送）、`internal/diskstat/`（磁盘余量告警）、`internal/relink/match.go`（源重链匹配）
-- 前端：`web/src/EditorPage.tsx`（主编排）、`web/src/PreviewPlayer.tsx`（预览+手势+调速）、`web/src/Timeline.tsx`（canvas 时间线+计划层overlay+Canvas分层+高DPI适配+ResizeObserver响应式W；标记点渲染兼容代码保留但 EditorPage 当前不传入）、`web/src/ExportPage.tsx`（导出参数+报告区块）、`web/src/ExportedList.tsx`（导出记录列表）、`web/src/ActionSummaryPanel.tsx`（操作摘要面板+canvas时间轴可视化+触摸交互）、`web/src/AISuggestionBubble.tsx`（AI建议气泡）、`web/src/ProjectsPage.tsx`（项目列表页）、`web/src/LoginPage.tsx`（登录页）、`web/src/OfflineBanner.tsx`（离线提示横幅）、`web/src/StatusToasts.tsx`（状态提示）、`web/src/exportDims.ts`（分辨率档位→宽高，与后端一致）、`web/src/GroupToolbar.tsx`、`web/src/ParamPanel.tsx`、`web/src/SourceLibrary.tsx`、`web/src/SourceBrowser.tsx`（素材浏览+上传）、`web/src/SourcePreviewModal.tsx`（素材预览播放弹窗+倍数+进度条）、`web/src/timelineMath.ts`、`web/src/keyframeMath.ts`（关键帧插值算法）、`web/src/api.ts`、`web/src/ClipToolbar.tsx`（片段工具栏+定格按钮）、`web/src/transform.ts`（预览几何和色彩滤镜 CSS 生成）、`web/src/mediaFmt.ts`（媒体格式化工具）
+- 前端：`web/src/EditorPage.tsx`（主编排）、`web/src/PreviewPlayer.tsx`（预览+手势+调速）、`web/src/Timeline.tsx`（canvas 时间线+计划层overlay+Canvas分层+高DPI适配+ResizeObserver响应式W+标记点渲染+EditorPage 传入 markers/onAddMarker/onDeleteMarker）、`web/src/ExportPage.tsx`（导出参数+报告区块）、`web/src/ExportedList.tsx`（导出记录列表）、`web/src/ActionSummaryPanel.tsx`（操作摘要面板+canvas时间轴可视化+触摸交互）、`web/src/AISuggestionBubble.tsx`（AI建议气泡）、`web/src/ProjectsPage.tsx`（项目列表页）、`web/src/LoginPage.tsx`（登录页）、`web/src/OfflineBanner.tsx`（离线提示横幅）、`web/src/StatusToasts.tsx`（状态提示）、`web/src/exportDims.ts`（分辨率档位→宽高，与后端一致）、`web/src/GroupToolbar.tsx`、`web/src/ParamPanel.tsx`、`web/src/SourceLibrary.tsx`、`web/src/SourceBrowser.tsx`（素材浏览+上传）、`web/src/SourcePreviewModal.tsx`（素材预览播放弹窗+倍数+进度条）、`web/src/StoragePanel.tsx`（存储管理面板+孤儿源清理+磁盘余量）、`web/src/timelineMath.ts`、`web/src/keyframeMath.ts`（关键帧插值算法）、`web/src/api.ts`、`web/src/ClipToolbar.tsx`（片段工具栏+定格按钮）、`web/src/transform.ts`（预览几何和色彩滤镜 CSS 生成）、`web/src/mediaFmt.ts`（媒体格式化工具）、`web/public/manifest.json`（PWA manifest）、`web/public/sw.js`（Service Worker 路由策略）
 - 性能基线脚本：`docs/perf/`（bench-midframe.go/bench-zoom-max.go/list_indexes.go/verify-storage-quota.sh/bench-export.sh/smoke-e2e.go/gen-realistic-media.sh/bench-export-realistic.sh + baseline-v1.0.md + realdevice-v1.0.md + README-smoke.md + dep-audit-v1.0.md）、`web/perf/`（bench-render.ts + bench-touch.ts + bench-weak-network.ts）
 
 ## Bug 修复记录（原「已知待修复」清单）
