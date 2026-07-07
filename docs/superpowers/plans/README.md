@@ -31,6 +31,9 @@
 - V24 (2026-07-01): 切片37 v1.0 发布：P0+P1+P2 修复收尾(闭包陈旧/relink fps 基准/AI 范围校验/rAF 节流/除零防护/P2 打磨19项)；8份审核报告闭环标注；CHANGELOG+LICENSE(MIT)+依赖审计(0 漏洞)；需求文档 V9(L-11 预留 v1.1+)；本地 tag v1.0。Go13包+前端364测试+tsc+build 全绿。
 - V25 (2026-07-02): 切片38 v1.1 验证闭环：P0 Docker E2E 冒烟测试(smoke-e2e.go 16步全链路实测 PASS)+P1 suggested_by_ai TODO 补全(aiSessions sync.Map+2测试)+P2 真实素材基线(noise=20 duration=58s)+Canvas 渲染计数器(开发模式 static/dynamic)+弱网自动化测试(bench-weak-network.ts 500ms/2000ms)；后续 V32 审核闭环修复(30 handler 加 projectBelongsToUser 校验+MaxGroupID WithLock 串行化+split/freeze TransferKeyframesTx 事务化+Undo/Redo seq 精确删除+auth session 7天TTL+12 handler 漏加校验补齐+EditorPage 25个 useCallback 优化+serveFile ParseInt 403+isPathWithinDir 边界+waveform -t 3600+config LLM Provider 校验+前端 suggest_rotate 取模360/handleStep 防 speed=0/adoption.rate NaN 防护)；Go13包+前端372测试+tsc+build 全绿。
 - V26 (2026-07-06): 切片39 v1.1 UI 重排版与素材库增强：EditorPage 改 4 Tab 模式(剪辑/属性/素材/导出，三区同屏，不删减原有 UI)+素材库横向卡片(64×48 缩略图+帧数/时长/大小/格式)+预览播放弹窗 SourcePreviewModal(倍数+进度条)+PreviewPlayer 进度条拖动(与 Timeline seek 联动)+高级折叠(details 收纳调色/音量/淡入淡出/倒放/调速/freeze/AI 建议)+组操作移到时间线下方+移除 "+ 标记" 按钮(V37 已屏蔽标记点前端入口)；同步文档 AGENTS.md/CLAUDE.md V39+需求文档 V10+CHANGELOG [v1.1] 章节+next-phase-roadmap V5 归档说明。
+- V27 (2026-07-07): 切片40-42 v1.2 核心功能补全与 PWA 支持：切片40 L-16 标记点重新启用(SnapshotData Markers+restoreProjectTx 事务化+addMarker/deleteMarker PushHistory+EditorPage markers state+Timeline props)；切片41 PWA 支持(manifest.json+Service Worker 路由策略表 /api/*/files/*/exports/* NetworkOnly+ws/wss 放行+静态资源 CacheFirst+index.html NetworkFirst+skipWaiting+clients.claim+旧缓存清理+iOS meta 标签+gen-pwa-icons.go)；切片42 存储管理 UI(store.DeleteOrphanSource 原子删除+api.deleteOrphanSourceHandler 鉴权+归属校验+409 并发保护+cleanupSourceFiles 5 磁盘路径+StoragePanel 组件二次确认 3 秒复位)；O-05 修剪手柄彻底移除(用户明确"不需要")；新增17测试。Go13包+前端433测试+tsc+build 全绿。
+- V28 (2026-07-07): 切片43 v1.2 多维度交叉对抗性审核修复（2P0+13P1+13P2 → 修复 6 项 P0/P1 代码+9 项 P0/P1 测试+1 项 omitempty 缺陷）：跨项目文件共享保护(CountSourcesByPath)、旧格式快照 markers 保护、路径穿越校验、markers 数据校验、NOT IN 子查询限定、SW 缓存上限、storageHandler 错误处理；新增16测试。Go13包+前端449测试+tsc全绿。
+- V29 (2026-07-07): 切片44 v1.3 质量打磨 P2 批量修复（12 项 4 批次+4 维度对抗性审核修复 4 P1+4 P2）：批次1 正确性+SW 可靠性(EditorPage prevPidRef 切换清空防闪烁+refreshReqId 竞态保护、StoragePanel reqIdRef 竞态保护、storageHandler FreeRatio 错误返回 free_ratio=-1+low=false、lowSpaceThreshold 常量提取、SW activate 保留旧缓存防 chunk 404)；批次2-4 SW 死代码清理/trim case 移除/StoragePanel onError；4 维度审核修复测试对抗性(P2-9 改用 timelinePropsHolder.current.sources 断言)+free_ratio 语义矛盾修复(前端 fmtPct(-1) 显示"未知")+O-04 时序修复；新增10测试。Go13包+前端457测试+tsc+build 全绿。Docker 重建+smoke-e2e 16/16 PASS。
 
 ---
 
@@ -76,8 +79,13 @@
 | 37 | 切片37 v1.0 发布 | P0+P1+P2 修复收尾+8份审核报告闭环+CHANGELOG+LICENSE+依赖审计+tag v1.0 | ✅ 已实现并审核通过（V29/V30） |
 | 38 | [v1.1 验证闭环与技术打磨](2026-07-02-v1.1-verification-and-polish.md) | Docker E2E 冒烟(16步PASS)+suggested_by_ai 补全+真实素材基线(58s)+Canvas 渲染计数器+弱网自动化测试 | ✅ 已实现并审核通过（V31） |
 | 39 | v1.1 UI 重排版与素材库增强 | EditorPage 4 Tab 模式(剪辑/属性/素材/导出三区同屏)+素材库横向卡片(64×48 缩略图+帧数/时长/大小/格式)+SourcePreviewModal 预览弹窗(倍数+进度条)+PreviewPlayer 进度条拖动(与 Timeline seek 联动)+高级折叠(details 收纳调色/音量/淡入淡出/倒放/调速/freeze/AI 建议)+组操作移到时间线下方+移除 "+ 标记" 按钮(V37 已屏蔽) | ✅ 已实现（V39） |
+| 40 | [v1.2 L-16 标记点重新启用](2026-07-07-v1.2-core-completion-and-pwa.md) | SnapshotData Markers+restoreProjectTx 事务化+addMarker/deleteMarker PushHistory+EditorPage markers state+Timeline props | ✅ 已实现（V40） |
+| 41 | [v1.2 PWA 支持](2026-07-07-v1.2-core-completion-and-pwa.md) | manifest.json+Service Worker 路由策略表+skipWaiting+clients.claim+iOS meta+gen-pwa-icons.go | ✅ 已实现（V40） |
+| 42 | [v1.2 存储管理 UI](2026-07-07-v1.2-core-completion-and-pwa.md) | store.DeleteOrphanSource 原子删除+api 鉴权+409 并发保护+StoragePanel 二次确认 | ✅ 已实现（V40） |
+| 43 | v1.2 多维度交叉对抗性审核修复 | 2P0+13P1+13P2 → 6 项 P0/P1 代码+9 项 P0/P1 测试+omitempty 缺陷修复 | ✅ 已实现（V41） |
+| 44 | [v1.3 质量打磨 P2 批量修复](2026-07-07-v1.3-quality-polish-and-realdevice.md) | 12 项 P2 修复(4 批次)+4 维度对抗性审核修复 4 P1+4 P2+smoke-e2e 16/16 PASS | ✅ 已实现（V42） |
 
-完成切片 1–6 即覆盖需求 V10 的全部首版核心(P0)。切片 7-39 已覆盖 P1 全部功能(L-01~L-18 除 L-11 外)、L-05/L-06/L-07 AI 完整版、性能优化、真机验证、性能基线、v1.0 发布、v1.1 验证闭环及 v1.1 UI 重排版与素材库增强。仅 L-11 手机原生 App 预留 v1.1+。
+完成切片 1–6 即覆盖需求 V10 的全部首版核心(P0)。切片 7-44 已覆盖 P1 全部功能(L-01~L-18 除 L-11 外)、L-05/L-06/L-07 AI 完整版、性能优化、真机验证、性能基线、v1.0 发布、v1.1 验证闭环、v1.1 UI 重排版、v1.2 核心功能补全(标记点/PWA/存储管理)、v1.3 质量打磨。仅 L-11 手机原生 App 预留 v1.1+。
 
 ## 数据模型演进（贯穿切片）
 
