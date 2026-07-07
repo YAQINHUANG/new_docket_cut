@@ -2549,7 +2549,6 @@ func TestUpdateWeightsForActionMapping(t *testing.T) {
 		wantKey string // 期望增加的维度（0.2→0.28），其他维度 0.2→0.18
 	}{
 		{"split", "split", "", "split"},
-		{"trim", "trim", "", "split"},
 		{"delete", "delete", "", "delete"},
 		{"batch_delete", "batch_delete", "", "delete"},
 		{"merge", "merge", "", "keep"},
@@ -3886,7 +3885,7 @@ func TestLogoutClearsAISessions(t *testing.T) {
 }
 
 // TestWriteHandlersProjectOwnership 验证所有写 handler 对不存在的项目返回 404 (P1-后端1)。
-// 表驱动测试覆盖 40 个代表性 handler：split/delete/transform/freeze/reverse/trim/speed/volume/
+// 表驱动测试覆盖 40 个代表性 handler：split/delete/transform/freeze/reverse/speed/volume/
 // paste/duplicate/merge/move_dir/group_new/undo/redo/aspect/copy_attrs/replace/batch_delete/
 // add_marker/delete_marker/append_clip +
 // rename_project/duplicate_project/delete_project/import_source/import_batch/upload_source/
@@ -4479,6 +4478,80 @@ func TestStorageHandlerReturnsOrphans(t *testing.T) {
 	json.NewDecoder(r2.Body).Decode(&resp2)
 	if _, ok := resp2["orphans"]; ok {
 		t.Fatalf("无 project_id 时不应返回 orphans 字段")
+	}
+}
+
+// TestStorageHandlerFreeRatioError 验证 P2-4 修复：
+// diskstat.FreeRatio 错误时（DataDir 不存在），storageHandler 应返回 low=false + free_ratio=-1 避免误导用户。
+// 修复前：FreeRatio 错误被静默忽略，free=0 触发 LowSpace(0, 0.2)=true 误报低空间。
+// P2-1 修复：free_ratio=-1 表示未知，前端 fmtPct(-1) 显示"未知"，避免 0.0% 误导。
+func TestStorageHandlerFreeRatioError(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+	// DataDir 设为不存在的路径，触发 diskstat.FreeRatio 错误
+	badDir := filepath.Join(t.TempDir(), "nonexistent_subdir")
+	deps := Deps{
+		Store: st, Auth: a, FPS: 30,
+		DataDir:       badDir,
+		MediaRoots:    []string{badDir},
+		SessionLocker: session.New(),
+	}
+	srv := httptest.NewServer(New(deps))
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	client.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	resp, err := client.Get(srv.URL + "/api/storage")
+	if err != nil {
+		t.Fatalf("GET /storage error: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("FreeRatio error want 200 (不阻塞响应), got %d", resp.StatusCode)
+	}
+	var r struct {
+		FreeRatio float64 `json:"free_ratio"`
+		Low       bool    `json:"low"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+		t.Fatalf("decode error: %v", err)
+	}
+	if r.Low {
+		t.Fatalf("FreeRatio 错误时应返回 low=false 避免误报, got low=true free_ratio=%v", r.FreeRatio)
+	}
+	// P1-4 修复：断言 free_ratio=-1（未知），防止有人改为 0.99 仍 low=false 通过测试
+	if r.FreeRatio != -1 {
+		t.Fatalf("FreeRatio 错误时应返回 free_ratio=-1 (未知), got %v", r.FreeRatio)
+	}
+}
+
+// TestStorageHandlerParsePidLogs 验证 P2-6 修复：
+// storageHandler 的 project_id query 参数 ParseInt 失败时不返回 500（保留 0 兜底）。
+// 修复前：ParseInt 失败静默忽略，难以排查；修复后：log.Printf 记录但响应正常。
+func TestStorageHandlerParsePidLogs(t *testing.T) {
+	srv, _, _ := testServerWithDataDir(t, nil)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	// project_id=abc 无法解析为 int64，应不返回 500
+	resp, err := client.Get(apiURL("/storage?project_id=abc"))
+	if err != nil {
+		t.Fatalf("GET /storage?project_id=abc error: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("ParseInt 失败应返回 200 (pid=0 兜底), got %d", resp.StatusCode)
+	}
+	var r map[string]interface{}
+	json.NewDecoder(resp.Body).Decode(&r)
+	// pid=0 时不应调用 OrphanSources，orphans 字段不存在
+	if _, ok := r["orphans"]; ok {
+		t.Fatalf("project_id=abc 解析失败时不应返回 orphans 字段")
 	}
 }
 

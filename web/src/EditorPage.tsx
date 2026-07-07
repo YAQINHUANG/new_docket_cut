@@ -144,17 +144,40 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [activeTab, setActiveTab] = useState<TabKey>('cut');
 
   // refresh 包 useCallback 以稳定引用，避免下游 useCallback/handler 把 refresh 作为依赖时每次 render 重建(L-3)
+  // refreshReqId: 竞态保护，快速切换项目时旧响应不覆盖新响应（P2-10）
+  const refreshReqId = useRef(0);
   const refresh = useCallback(async function refresh() {
+    const reqId = ++refreshReqId.current;
     try {
-      setSources(await listSources(projectId));
-      setClips(await listClips(projectId));
-      setMarkers(await listMarkers(projectId)); // L-16 加载标记点（切片40）
+      const sources = await listSources(projectId);
+      if (reqId !== refreshReqId.current) return;
+      setSources(sources);
+      const clips = await listClips(projectId);
+      if (reqId !== refreshReqId.current) return;
+      setClips(clips);
+      const markers = await listMarkers(projectId); // L-16 加载标记点（切片40）
+      if (reqId !== refreshReqId.current) return;
+      setMarkers(markers);
     } catch (e) {
+      if (reqId !== refreshReqId.current) return;
       setLastError("刷新失败: " + (e instanceof Error ? e.message : ""));
       clearErrorSoon();
     }
   }, [projectId]);
-  useEffect(() => { refresh(); }, [projectId]);
+  // 切换项目时先清空 sources/clips/markers 再 refresh，防旧数据残留闪烁（P2-9）
+  // 清空放在 useEffect 回调开头而非 refresh 内部，避免每次编辑后 refresh 都清空导致闪烁
+  // 用 prevPidRef 跳过首次 mount 的清空（初始 state 已是空数组，无需再清），
+  // 避免首次 mount 时 no-op setState 导致 refresh 推迟，影响依赖 clips 的回调测试时序
+  const prevPidRef = useRef(projectId);
+  useEffect(() => {
+    if (prevPidRef.current !== projectId) {
+      setSources([]);
+      setClips([]);
+      setMarkers([]);
+      prevPidRef.current = projectId;
+    }
+    refresh();
+  }, [projectId]);
 
   // Load project aspect on mount
   useEffect(() => {

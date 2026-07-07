@@ -183,3 +183,62 @@ describe("StoragePanel", () => {
     expect(mockGetStorage).toHaveBeenCalledWith(1);
   });
 });
+
+// ============================================================================
+// P2-11 / P2-12: StoragePanel refresh 失败通知 onError + 竞态保护
+// ============================================================================
+describe("StoragePanel refresh 失败 + 竞态 (P2-11/P2-12)", () => {
+  beforeEach(() => {
+    mockGetStorage.mockReset();
+    mockDeleteOrphanSource.mockReset();
+    mockDeleteOrphanSource.mockResolvedValue({ ok: true });
+  });
+
+  // P2-11: refresh 失败时调用 onError 通知父组件
+  it("P2-11: refresh 失败时调用 onError(\"加载存储信息失败\")", async () => {
+    mockGetStorage.mockRejectedValue(new Error("network"));
+
+    const errors: string[] = [];
+    render(<StoragePanel projectId={1} online={true} onError={(msg) => errors.push(msg)} />);
+
+    await waitFor(() => expect(errors).toContain("加载存储信息失败"));
+  });
+
+  // P2-12: refresh 竞态保护 A→B 快速切换，最终渲染 B 数据
+  it("P2-12: A→B 快速切换，先 resolve B 再 resolve A，最终渲染 B 数据（A 被丢弃）", async () => {
+    const DATA_A = { free_ratio: 0.5, low: false, orphans: [] };
+    const DATA_B = { free_ratio: 0.3, low: true, orphans: [] };
+
+    let resolveA!: (v: unknown) => void;
+    let resolveB!: (v: unknown) => void;
+    mockGetStorage.mockImplementation((pid: number) => {
+      if (pid === 1) return new Promise((res) => { resolveA = res; });
+      return new Promise((res) => { resolveB = res; });
+    });
+
+    const { rerender } = render(<StoragePanel projectId={1} online={true} />);
+    // 确认 A 请求已发出
+    await waitFor(() => expect(mockGetStorage).toHaveBeenCalledWith(1));
+
+    // 快速切换到 B
+    act(() => { rerender(<StoragePanel projectId={2} online={true} />); });
+    await waitFor(() => expect(mockGetStorage).toHaveBeenCalledWith(2));
+
+    // 先 resolve B → B 数据应显示（30%）
+    await act(async () => {
+      resolveB(DATA_B);
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getByText(/30\.0%/)).toBeInTheDocument());
+
+    // 再 resolve A（旧请求晚到）→ 不应覆盖 B 数据
+    await act(async () => {
+      resolveA(DATA_A);
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+    // 仍是 B 的数据（30%），未被 A（50%）覆盖
+    expect(screen.getByText(/30\.0%/)).toBeInTheDocument();
+    expect(screen.queryByText(/50\.0%/)).not.toBeInTheDocument();
+  });
+});

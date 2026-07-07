@@ -67,6 +67,40 @@ describe("Service Worker 路由策略（对抗性审核 P0-4）", () => {
   });
 });
 
+// 切片44 P2 打磨项：SW 缓存治理修正
+describe("Service Worker P2 打磨项（切片44）", () => {
+  it("P2-1: activate 保留一个非当前缓存作为上一版本退化方案（不盲删全部）", () => {
+    // 应有注释说明保留策略（避免旧页面懒加载 chunk 404）
+    expect(swSource).toMatch(/保留|退化|fallback/i);
+    // 不应再出现"过滤后直接链式全部 delete"的旧模式
+    expect(swSource).not.toMatch(
+      /\.filter\(\(k\)\s*=>\s*k\s*!==\s*CACHE_NAME\)\s*\.map\(\(k\)\s*=>\s*caches\.delete\(k\)\)/,
+    );
+    // 应有长度判断，避免仅有一个旧缓存时也被删除
+    expect(swSource).toMatch(/\.length\s*>\s*1/);
+    // 应使用 slice 保留一个旧缓存
+    expect(swSource).toMatch(/slice\(/);
+  });
+
+  it("P2-2: CacheFirst catch 块无 if (cached) 死代码", () => {
+    // 定位 CacheFirst 区段（STATIC_ASSET_RE.test 到 index.html NetworkFirst 之间）
+    const cacheFirstStart = swSource.indexOf("STATIC_ASSET_RE.test");
+    expect(cacheFirstStart).toBeGreaterThan(-1);
+    const cacheFirstEnd = swSource.indexOf("// index.html", cacheFirstStart);
+    expect(cacheFirstEnd).toBeGreaterThan(cacheFirstStart);
+    const cacheFirstSection = swSource.slice(cacheFirstStart, cacheFirstEnd);
+    // 修复前：2 处 if (cached) return cached（外层早返回有效 + catch 块死代码）
+    // 修复后：仅 1 处（外层早返回），catch 块死代码已删除
+    const matches =
+      cacheFirstSection.match(/if\s*\(cached\)\s*return\s*cached/g) ?? [];
+    expect(matches).toHaveLength(1);
+  });
+
+  it("P2-3: trimCache 注释说明 cache.keys() 顺序未定义（非严格 LRU）", () => {
+    expect(swSource).toMatch(/非严格\s*LRU|顺序未定义|keys\(\)\s*顺序/);
+  });
+});
+
 describe("index.html PWA 配置", () => {
   it("链接 manifest.json", () => {
     expect(indexHtml).toMatch(/<link[^>]*rel=["']manifest["']/);

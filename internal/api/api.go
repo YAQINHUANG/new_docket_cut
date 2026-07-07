@@ -36,6 +36,9 @@ import (
 	"videoeditor/internal/wshub"
 )
 
+// lowSpaceThreshold 磁盘剩余比例告警阈值（20%），低于此值 storageHandler 返回 low=true (P2-5)。
+const lowSpaceThreshold = 0.2
+
 type Deps struct {
 	Store         *store.Store
 	Auth          *auth.Auth
@@ -1810,10 +1813,13 @@ func clipsSnapshotJSON(clips []store.Clip) string {
 }
 
 // updateWeightsForAction 根据编辑操作类型映射到 5 维权重并异步更新 (L-05)。
-// split/trim → split；delete/batch_delete → delete；
+// split → split；delete/batch_delete → delete；
 // merge/duplicate/paste/speed/move/freeze/reverse/volume → keep (M-1 补全)；
 // transform(含rotation) → rotate 或 zoom（根据 fields 判断）；transform 无 rotation/scale → keep。
 // goroutine 顶部 recover 防 panic 崩溃进程 (L-7)。失败仅记录日志，不影响主流程。
+// P2-7 修复：移除 "trim" case（trim handler 已被 V35 删除，不再触发 updateWeightsForAction）。
+//   - 如未来恢复 trim handler，应在 case 中添加 "trim" → "split" 映射（trim 属结构调整，与 split 语义最近），
+//     否则 trim 会命中 default 分支静默 no-op，导致策略权重不更新。
 func (s *server) updateWeightsForAction(projectID int64, actionType, paramsJSON string) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -1822,7 +1828,7 @@ func (s *server) updateWeightsForAction(projectID int64, actionType, paramsJSON 
 	}()
 	delta := map[string]float64{"split": 0, "delete": 0, "keep": 0, "rotate": 0, "zoom": 0}
 	switch actionType {
-	case "split", "trim":
+	case "split":
 		delta["split"] = 1
 	case "delete", "batch_delete":
 		delta["delete"] = 1
@@ -1992,13 +1998,28 @@ func (s *server) missingHandler(c *gin.Context) {
 }
 
 // storageHandler 返回磁盘剩余比例与孤儿源列表。
+// P2-4 修复：FreeRatio 错误时记录日志并返回 free_ratio=-1 + low=false，避免 free=0 触发 LowSpace 误报低空间。
+//   - free_ratio=-1 表示未知，前端 fmtPct(-1) 显示"未知"，避免 0.0% 误导用户
+// P2-5 修复：阈值提取为常量 lowSpaceThreshold。
+// P2-6 修复：project_id ParseInt 失败时记录日志便于排查；ParseInt 失败时跳过 orphans 查询，
+//   仅返回 free_ratio/low，不进入 projectBelongsToUser 归属校验。
 func (s *server) storageHandler(c *gin.Context) {
 	pidStr := c.Query("project_id")
-	free, _ := diskstat.FreeRatio(s.d.DataDir)
-	low := diskstat.LowSpace(free, 0.2)
-	resp := gin.H{"free_ratio": free, "low": low}
+	resp := gin.H{}
+	ratio, ferr := diskstat.FreeRatio(s.d.DataDir)
+	if ferr != nil {
+		log.Printf("storageHandler FreeRatio error: %v", ferr)
+		resp["free_ratio"] = -1
+		resp["low"] = false
+	} else {
+		resp["free_ratio"] = ratio
+		resp["low"] = ratio < lowSpaceThreshold
+	}
 	if pidStr != "" {
 		pid, perr := strconv.ParseInt(pidStr, 10, 64)
+		if perr != nil {
+			log.Printf("storageHandler parse pid=%q error: %v", pidStr, perr)
+		}
 		if perr == nil {
 			// 校验项目归属当前用户，防止枚举他人孤儿源元数据
 			if _, ok := s.projectBelongsToUser(pid); !ok {

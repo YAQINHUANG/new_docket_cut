@@ -2,7 +2,7 @@
 // 显示磁盘剩余比例 + 孤儿源列表 + 清理按钮（二次确认 3 秒复位，与 ExportedList/ProjectsPage 一致）
 // 对抗性审核 P0-5/P1-1：后端原子校验+磁盘清理，前端二次确认防误删
 
-import { memo, useEffect, useState, useCallback } from "react";
+import { memo, useEffect, useState, useCallback, useRef } from "react";
 import { getStorage, deleteOrphanSource, type OrphanItem } from "./api";
 
 interface StoragePanelProps {
@@ -19,30 +19,38 @@ function fmtSize(bytes: number): string {
 }
 
 function fmtPct(ratio: number): string {
+  // P2-1 修复：free_ratio=-1 表示未知（FreeRatio 错误），显示"未知"避免 0.0% 误导
+  if (ratio < 0) return "未知";
   return (ratio * 100).toFixed(1) + "%";
 }
 
 export const StoragePanel = memo(function StoragePanel({ projectId, online, onError }: StoragePanelProps) {
-  const [freeRatio, setFreeRatio] = useState(0);
+  // 初始值 -1 表示未知，避免首次加载前显示 0.0% 误导（与后端 free_ratio=-1 语义一致）
+  const [freeRatio, setFreeRatio] = useState(-1);
   const [low, setLow] = useState(false);
   const [orphans, setOrphans] = useState<OrphanItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [confirmingId, setConfirmingId] = useState<number | null>(null); // 二次确认状态
   const [deleting, setDeleting] = useState(false);
 
+  // reqId: 竞态保护，快速切换项目时旧响应不覆盖新响应（P2-12）
+  const reqIdRef = useRef(0);
   const refresh = useCallback(async () => {
+    const localId = ++reqIdRef.current;
     setLoading(true);
     try {
       const s = await getStorage(projectId);
+      if (localId !== reqIdRef.current) return;
       setFreeRatio(s.free_ratio);
       setLow(s.low);
       setOrphans(s.orphans ?? []);
     } catch {
-      // 静默失败，不阻塞 UI
+      if (localId !== reqIdRef.current) return;
+      onError?.("加载存储信息失败");
     } finally {
-      setLoading(false);
+      if (localId === reqIdRef.current) setLoading(false);
     }
-  }, [projectId]);
+  }, [projectId, onError]);
 
   useEffect(() => { refresh(); }, [refresh]);
 

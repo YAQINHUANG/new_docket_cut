@@ -8,6 +8,7 @@ const {
   mockSetSpeed,
   mockSetVolume,
   mockSetTransform,
+  mockListSources,
   mockListClips,
   mockAddKeyframe,
   mockListKeyframes,
@@ -41,6 +42,7 @@ const {
   mockSetSpeed: vi.fn(() => Promise.resolve({ clips: [] })),
   mockSetVolume: vi.fn(() => Promise.resolve({ clips: [] })),
   mockSetTransform: vi.fn(() => Promise.resolve({})),
+  mockListSources: vi.fn(),
   mockListClips: vi.fn(),
   mockAddKeyframe: vi.fn<(p: number, c: number, prop: string, t: number, v: number) => Promise<unknown>>(() => Promise.resolve({ id: 1, clip_id: 9, property: "scale", time_sec: 0, value: 1, easing: "linear" })),
   mockListKeyframes: vi.fn<(p: number, c: number) => Promise<unknown[]>>(() => Promise.resolve([])),
@@ -72,7 +74,7 @@ const {
 }));
 
 vi.mock("./api", () => ({
-  listSources: vi.fn().mockResolvedValue([{ id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4" }]),
+  listSources: mockListSources,
   listClips: mockListClips,
   importSource: vi.fn().mockResolvedValue({ id: 5, status: "pending" }),
   appendClip: vi.fn().mockResolvedValue({ id: 9, source_id: 5, sort_order: 0, in_frame: 0, out_frame: 150 }),
@@ -162,6 +164,8 @@ function resetMocks() {
   mockSetVolume.mockResolvedValue({ clips: [] });
   mockSetTransform.mockReset();
   mockSetTransform.mockResolvedValue({});
+  mockListSources.mockReset();
+  mockListSources.mockResolvedValue([{ id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4" }]);
   mockListClips.mockReset();
   mockListClips.mockResolvedValueOnce([]).mockResolvedValue([{ id: 9, source_id: 5, sort_order: 0, in_frame: 0, out_frame: 150 }]);
   mockAddKeyframe.mockReset();
@@ -1534,6 +1538,8 @@ describe("EditorPage 拖动排序 onReorder (O-04)", () => {
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    // 等 clips 加载完成，避免 onReorder 闭包捕获空 clips 导致 fromIdx=-1（时序敏感）
+    await waitFor(() => expect((timelinePropsHolder.current!.clips as unknown[]).length).toBe(3));
 
     const onReorder = timelinePropsHolder.current!.onReorder as (fromClipId: number, toIndex: number) => Promise<void>;
     await act(async () => { await onReorder(1, 3); });
@@ -1558,6 +1564,8 @@ describe("EditorPage 拖动排序 onReorder (O-04)", () => {
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    // 等 clips 加载完成，避免 onReorder 闭包捕获空 clips 导致 fromIdx=-1（时序敏感）
+    await waitFor(() => expect((timelinePropsHolder.current!.clips as unknown[]).length).toBe(3));
 
     const onReorder = timelinePropsHolder.current!.onReorder as (fromClipId: number, toIndex: number) => Promise<void>;
     await act(async () => { await onReorder(3, 0); });
@@ -1997,5 +2005,217 @@ describe("EditorPage trim 路由移除回归 (V35)", () => {
     expect(props.onTrim).toBeUndefined();
     expect(props.onTrimStart).toBeUndefined();
     expect(props.onTrimEnd).toBeUndefined();
+  });
+});
+
+// ============================================================================
+// P2-9 / P2-10: EditorPage 切换项目清空 state + refresh 竞态保护
+// ============================================================================
+// 辅助：按 key 缓存 Promise，确保 EditorPage + SourceLibrary 等多处调用
+// listSources(pid) 时返回同一 Promise（否则后调用会覆盖前调用的 resolver，
+// 导致 EditorPage 的 refresh 永远 pending）
+function createCachedPromises() {
+  const cache: Record<string, { p: Promise<unknown>; r: (v: unknown) => void }> = {};
+  return {
+    get(key: string): Promise<unknown> {
+      if (!cache[key]) {
+        let r!: (v: unknown) => void;
+        cache[key] = { p: new Promise((res) => { r = res; }), r };
+      }
+      return cache[key].p;
+    },
+    resolve(key: string, val: unknown) {
+      if (cache[key]) cache[key].r(val);
+    },
+  };
+}
+
+describe("EditorPage 切换项目清空 + refresh 竞态 (P2-9/P2-10)", () => {
+  beforeEach(() => { resetMocks(); });
+
+  // P2-9: 切换项目时清空 sources/clips/markers（防旧数据残留闪烁）
+  it("P2-9: 切换项目时清空 sources/clips/markers（B 数据加载前 state 为空）", async () => {
+    const SOURCES_A = [{ id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4" }];
+    const CLIPS_A = [{ id: 9, source_id: 5, sort_order: 0, in_frame: 0, out_frame: 150 }];
+    const MARKERS_A = [{ id: 1, project_id: 1, position_sec: 1, label: "M1", color: "#ff9500" }];
+
+    // 用缓存 Promise 确保同一 pid 的多次调用返回同一 Promise
+    const cp = createCachedPromises();
+
+    mockListSources.mockReset();
+    mockListSources.mockImplementation((pid: number) =>
+      pid === 1 ? Promise.resolve(SOURCES_A) : cp.get(`S${pid}`)
+    );
+    mockListClips.mockReset();
+    mockListClips.mockImplementation((pid: number) =>
+      pid === 1 ? Promise.resolve(CLIPS_A) : cp.get(`C${pid}`)
+    );
+    mockListMarkers.mockReset();
+    mockListMarkers.mockImplementation((pid: number) =>
+      pid === 1 ? Promise.resolve(MARKERS_A) : cp.get(`M${pid}`) as Promise<unknown[]>
+    );
+    mockClipAtSec.mockReturnValue(null);
+
+    const { rerender } = render(<EditorPage projectId={1} onBack={() => {}} />);
+    // 等项目 A 数据加载完成
+    await waitFor(() => expect(screen.getByText(/a\.mp4/)).toBeInTheDocument());
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    await waitFor(() => expect((timelinePropsHolder.current!.markers as unknown[]).length).toBe(1));
+
+    // 切换到项目 B
+    act(() => { rerender(<EditorPage projectId={2} onBack={() => {}} />); });
+
+    // 切换后、B 数据加载前：sources/clips/markers 应被清空
+    // P1-2 修复：直接断言 EditorPage state（timelinePropsHolder.current.sources），
+    // 不依赖 SourceLibrary 渲染文本（SourceLibrary 有独立 state，与 EditorPage 清空逻辑无关）
+    await waitFor(() => expect((timelinePropsHolder.current!.sources as unknown[]).length).toBe(0));
+    expect((timelinePropsHolder.current!.markers as unknown[]).length).toBe(0);
+    expect((timelinePropsHolder.current!.clips as unknown[]).length).toBe(0);
+
+    // 顺序 resolve B 的数据（sources → clips → markers，匹配 refresh 的顺序 await）
+    // 不能同时 resolve 三个：refresh 是顺序 await listSources→listClips→listMarkers，
+    // 在 listSources resolve 之前 listClips 尚未被调用，其 resolver 尚未创建
+    await act(async () => {
+      cp.resolve("S2", [{ id: 6, status: "ready", proxy_path: "/data/p/6.mp4", duration_sec: 3, path: "/media/b.mp4" }]);
+      await Promise.resolve();
+    });
+    // 等 listClips(2) 被调用后再 resolve clips
+    await waitFor(() => expect(mockListClips).toHaveBeenCalledWith(2));
+    await act(async () => {
+      cp.resolve("C2", []);
+      await Promise.resolve();
+    });
+    // 等 listMarkers(2) 被调用后再 resolve markers
+    await waitFor(() => expect(mockListMarkers).toHaveBeenCalledWith(2));
+    await act(async () => {
+      cp.resolve("M2", []);
+      await Promise.resolve();
+    });
+
+    // B 数据应出现
+    await waitFor(() => expect(screen.getByText(/b\.mp4/)).toBeInTheDocument());
+  });
+
+  // P2-9 防闪烁回归：非切换场景 refresh 不清空 sources（undo 触发 refresh 后数据仍在）
+  it("P2-9 防闪烁回归: undo 触发 refresh 期间 sources 不被清空", async () => {
+    const SOURCES_A = [{ id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4" }];
+    const CLIPS_A = [{ id: 9, source_id: 5, sort_order: 0, in_frame: 0, out_frame: 150 }];
+
+    // listSources 会被多次调用（EditorPage 初始 + SourceLibrary 初始 + undo refresh）
+    // 用 callCount 确保第 3 次（undo refresh）返回延迟 promise，其余立即返回 SOURCES_A
+    // 避免用 mockResolvedValueOnce/mockReturnValueOnce 因 SourceLibrary 也消费导致序号偏移
+    let resolveSourcesRefresh!: (v: unknown) => void;
+    let callCount = 0;
+    mockListSources.mockReset();
+    mockListSources.mockImplementation(() => {
+      callCount++;
+      if (callCount === 3) {
+        // 第 3 次调用 = undo 触发的 refresh，返回延迟 promise 模拟慢网络
+        return new Promise((res) => { resolveSourcesRefresh = res; });
+      }
+      return Promise.resolve(SOURCES_A);
+    });
+
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue(CLIPS_A);
+    mockListMarkers.mockReset();
+    mockListMarkers.mockResolvedValue([]);
+    mockClipAtSec.mockReturnValue(CLIPS_A[0]);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    // 等初始加载完成
+    await waitFor(() => expect(screen.getByText(/a\.mp4/)).toBeInTheDocument());
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+
+    // 触发 refresh（通过 undo handler）
+    const onUndo = timelinePropsHolder.current!.onUndo as () => Promise<void>;
+    await act(async () => {
+      onUndo();
+      await Promise.resolve();
+    });
+
+    // 等第 3 次 listSources 调用发出（undo refresh 已启动）
+    // 第 1 次=EditorPage 初始，第 2 次=SourceLibrary 初始，第 3 次=undo refresh
+    await waitFor(() => expect(mockListSources).toHaveBeenCalledTimes(3));
+
+    // refresh 期间 sources 仍在（未被清空 → 防闪烁）
+    // P2-9 修复：清空只在 useEffect[projectId] 中执行，refresh 内部不清空
+    // P1-1 修复：直接断言 EditorPage state（timelinePropsHolder.current.sources），
+    // 不依赖 SourceLibrary 渲染文本（SourceLibrary 有独立 state，不受 EditorPage refresh 清空影响）
+    // 对抗性验证：若把 setSources([]) 加回 refresh 函数开头，此断言应 FAIL
+    expect((timelinePropsHolder.current!.sources as unknown[]).length).toBeGreaterThan(0);
+
+    // resolve undo refresh 的 listSources
+    await act(async () => {
+      resolveSourcesRefresh(SOURCES_A);
+      await Promise.resolve();
+    });
+  });
+
+  // P2-10: refresh 竞态保护 A→B→C 三次快速切换，最终渲染 C 的数据
+  it("P2-10: A→B→C 三次快速切换，最终渲染 C 的数据（A/B 旧响应被丢弃）", async () => {
+    const SOURCES_A = [{ id: 1, status: "ready", proxy_path: "/data/p/1.mp4", duration_sec: 5, path: "/media/a.mp4" }];
+    const SOURCES_B = [{ id: 2, status: "ready", proxy_path: "/data/p/2.mp4", duration_sec: 5, path: "/media/b.mp4" }];
+    const SOURCES_C = [{ id: 3, status: "ready", proxy_path: "/data/p/3.mp4", duration_sec: 5, path: "/media/c.mp4" }];
+
+    // 用缓存 Promise 确保同一 key 的多次调用返回同一 Promise
+    const cp = createCachedPromises();
+
+    mockListSources.mockReset();
+    mockListSources.mockImplementation((pid: number) => cp.get(`S${pid}`));
+    mockListClips.mockReset();
+    mockListClips.mockImplementation((pid: number) => cp.get(`C${pid}`));
+    mockListMarkers.mockReset();
+    mockListMarkers.mockImplementation((pid: number) => cp.get(`M${pid}`) as Promise<unknown[]>);
+    mockClipAtSec.mockReturnValue(null);
+
+    const { rerender } = render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+
+    // 快速切换 1→2→3
+    act(() => { rerender(<EditorPage projectId={2} onBack={() => {}} />); });
+    act(() => { rerender(<EditorPage projectId={3} onBack={() => {}} />); });
+
+    // 先 resolve C 的三个 promise（按顺序：sources → clips → markers）
+    // refresh 是顺序 await，必须按顺序 resolve
+    await act(async () => {
+      cp.resolve("S3", SOURCES_C);
+      await Promise.resolve();
+    });
+    // 等 listClips(3) 被调用后再 resolve clips
+    await waitFor(() => expect(mockListClips).toHaveBeenCalledWith(3));
+    await act(async () => {
+      cp.resolve("C3", []);
+      await Promise.resolve();
+    });
+    // 等 listMarkers(3) 被调用后再 resolve markers
+    await waitFor(() => expect(mockListMarkers).toHaveBeenCalledWith(3));
+    await act(async () => {
+      cp.resolve("M3", []);
+      await Promise.resolve();
+    });
+
+    // C 数据应出现：检查 EditorPage 的 state（通过 Timeline mock 捕获的 sources prop）
+    // 注意：不用 screen.getByText(/c\.mp4/) 是因为该文本由 SourceLibrary 渲染，
+    // SourceLibrary 有独立的 sources state 且无竞态保护，旧响应晚到会覆盖其渲染结果，
+    // 干扰对 EditorPage 竞态保护的验证
+    await waitFor(() => {
+      const sources = timelinePropsHolder.current!.sources as Array<{ path?: string }>;
+      expect(sources.some(s => s.path?.includes("c.mp4"))).toBe(true);
+    });
+
+    // 再 resolve A 和 B 的 sources（模拟旧请求晚到）
+    await act(async () => {
+      cp.resolve("S1", SOURCES_A);
+      cp.resolve("S2", SOURCES_B);
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+    // 最终仍是 C 的数据（A、B 被 EditorPage 竞态保护丢弃）
+    // 检查 EditorPage 的 state 而非 SourceLibrary 渲染文本（SourceLibrary 无竞态保护）
+    const finalSources = timelinePropsHolder.current!.sources as Array<{ path?: string }>;
+    expect(finalSources.some(s => s.path?.includes("c.mp4"))).toBe(true);
+    expect(finalSources.some(s => s.path?.includes("a.mp4"))).toBe(false);
+    expect(finalSources.some(s => s.path?.includes("b.mp4"))).toBe(false);
   });
 });

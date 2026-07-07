@@ -18,23 +18,28 @@ self.addEventListener('install', (event) => {
 });
 
 // 激活：清理旧缓存 + 立即接管客户端（P1-5 修复）
+// P2-1 修复：保留一个最新的非当前缓存作为上一版本退化方案，避免旧页面懒加载 chunk 404
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(
-      keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)),
-    );
+    const otherKeys = keys.filter((k) => k !== CACHE_NAME);
+    if (otherKeys.length > 1) {
+      // 按字母序近似按版本时间排序（升序），保留最后一个（最新的非当前缓存 = 上一版本）
+      otherKeys.sort();
+      const toDelete = otherKeys.slice(0, -1);
+      await Promise.all(toDelete.map((k) => caches.delete(k)));
+    }
     await self.clients.claim();
   })());
 });
 
-// trimCache 按 LRU 策略驱逐最旧条目，确保缓存不超过 MAX_CACHE_ENTRIES (P1-5 修复)
-// 遍历缓存所有 request，按 lastUsed 时间排序，删除最旧的直到条目数 <= max
+// trimCache 驱逐最旧条目，确保缓存不超过 MAX_CACHE_ENTRIES (P1-5 修复)
+// P2-3 修复：cache.keys() 顺序未定义，此处为粗略驱逐非严格 LRU
+// 遍历缓存所有 request，按 keys() 返回顺序删除前 (length - max) 个条目
 async function trimCache(cache, max) {
   const keys = await cache.keys();
   if (keys.length <= max) return;
-  // 逐个删除最旧条目（caches API 无原生时间戳，这里用请求顺序作为近似 LRU）
-  // 删除前 (keys.length - max) 个条目
+  // cache.keys() 顺序未定义，此处为粗略驱逐非严格 LRU（实际驱逐行为不保证按访问时间）
   const toDelete = keys.length - max;
   for (let i = 0; i < toDelete; i++) {
     await cache.delete(keys[i]);
@@ -77,8 +82,9 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       } catch {
-        // P2-6 修复：fetch 失败时优先返回缓存（若存在），无缓存时返回 503 离线提示
-        if (cached) return cached;
+        // P2-2 修复：cached 在 try 前已声明且上方已早返回（真值则不会进入 try）
+        // 故 catch 中 cached 必为空，原 catch 块的 cached 早返回判断为死代码已删除
+        // P2-6 修复：fetch 失败且无缓存可返回，返回 503 离线提示
         return new Response('离线且无缓存', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
       }
     })());
