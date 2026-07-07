@@ -5,9 +5,12 @@ import { GroupToolbar } from "./GroupToolbar";
 const base = {
   grouped: false,
   hasActiveGroup: false,
+  groupOptions: [] as { id: number; label: string }[],
+  activeGroupId: 0,
   onNew: vi.fn(), onJoin: vi.fn(), onLeave: vi.fn(),
   onDelete: vi.fn(), onDuplicate: vi.fn(),
   onMoveLeft: vi.fn(), onMoveRight: vi.fn(), onDissolve: vi.fn(),
+  onSelectGroup: vi.fn(),
   hasClip: true,
 };
 
@@ -42,13 +45,49 @@ describe("GroupToolbar", () => {
     }
   });
 
-  // P2-F5: 按钮不应内联 fontSize:12，让 app.css 全局 button 规则 font-size:16px 生效（避免 iOS 聚焦放大）
-  it("P2-F5: 按钮无内联 fontSize 覆盖（继承全局 16px）", () => {
+  // 用户要求按钮缩减到 2/3 尺寸，fontSize:12 + minHeight:30
+  it("按钮内联 fontSize=12px minHeight=30px（缩减到 2/3 尺寸）", () => {
     render(<GroupToolbar {...base} grouped={true} />);
     const buttons = screen.getAllByRole("button");
     for (const btn of buttons) {
-      // 内联 style 不应包含 fontSize，让全局 button { font-size: 16px } 生效
-      expect(btn.style.fontSize).toBe("");
+      expect(btn.style.fontSize).toBe("12px");
+      expect(btn.style.minHeight).toBe("30px");
     }
+  });
+
+  // ---- 审核 P0 修复：多组场景目标组选择下拉框 ----
+  it("未分组且有多个组时: 显示目标组下拉框", () => {
+    render(<GroupToolbar {...base} hasActiveGroup={true} groupOptions={[
+      { id: 10, label: "组 #10" },
+      { id: 20, label: "组 #20" },
+    ]} activeGroupId={10} />);
+    const select = screen.getByRole("combobox", { name: "选择目标组" });
+    expect(select).toBeTruthy();
+    expect((select as HTMLSelectElement).value).toBe("10");
+  });
+
+  it("切换下拉框选项调用 onSelectGroup", () => {
+    const onSelectGroup = vi.fn();
+    render(<GroupToolbar {...base} hasActiveGroup={true} groupOptions={[
+      { id: 10, label: "组 #10" },
+      { id: 20, label: "组 #20" },
+    ]} activeGroupId={10} onSelectGroup={onSelectGroup} />);
+    fireEvent.change(screen.getByRole("combobox", { name: "选择目标组" }), { target: { value: "20" } });
+    expect(onSelectGroup).toHaveBeenCalledWith(20);
+  });
+
+  it("已分组片段: 不显示目标组下拉框（加入按钮 disabled 无意义）", () => {
+    render(<GroupToolbar {...base} grouped={true} hasActiveGroup={true} groupOptions={[
+      { id: 10, label: "组 #10" },
+    ]} activeGroupId={10} />);
+    expect(screen.queryByRole("combobox", { name: "选择目标组" })).not.toBeInTheDocument();
+  });
+
+  it("下拉框 fontSize=16px 防 iOS Safari 聚焦缩放", () => {
+    render(<GroupToolbar {...base} hasActiveGroup={true} groupOptions={[
+      { id: 10, label: "组 #10" },
+    ]} activeGroupId={10} />);
+    const select = screen.getByRole("combobox", { name: "选择目标组" }) as HTMLSelectElement;
+    expect(select.style.fontSize).toBe("16px");
   });
 });

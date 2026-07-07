@@ -84,7 +84,7 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
       {codecs.length > 0 && (
         <div style={{ marginBottom: 4 }}>
           <label htmlFor="src-filter" style={{ fontSize: 11, marginRight: 4 }}>格式</label>
-          <select id="src-filter" value={filterCodec} onChange={(e) => setFilterCodec(e.target.value)} style={{ fontSize: 11 }}>
+          <select id="src-filter" value={filterCodec} onChange={(e) => setFilterCodec(e.target.value)} style={{ fontSize: 16 }}>
             <option value="">全部</option>
             {codecs.map((c) => <option key={c} value={c}>{c.toUpperCase()}</option>)}
           </select>
@@ -115,7 +115,7 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
                   src={sourceFrameURL(projectId, s.id, 0)}
                   alt={fileName(s)}
                   loading="lazy"
-                  style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                  style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
                   onError={(e) => {
                     // 加载失败显示占位图标
                     const img = e.currentTarget;
@@ -156,26 +156,26 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
               )}
             </div>
 
-            {/* 按钮列：右垂直排列（仅 ready 显示） */}
+            {/* 按钮列：右垂直排列（仅 ready 显示） — 缩减到 2/3 尺寸与其他功能区一致 */}
             {showActions && (
               <div style={{ display: "flex", flexDirection: "column", gap: 4, flexShrink: 0 }}>
                 <button
                   onClick={() => onAdd(s.id, "insert")}
                   disabled={currentClipId == null || !online}
-                  style={{ fontSize: 11, minHeight: 44, padding: "2px 8px" }}
+                  style={{ fontSize: 12, minHeight: 30, padding: "4px 8px" }}
                   title={online ? "插入到当前片段之后" : "离线模式不可操作"}
                 >插入到当前之后</button>
                 <button
                   onClick={() => onAdd(s.id, "append")}
                   disabled={!online}
-                  style={{ fontSize: 11, minHeight: 44, padding: "2px 8px" }}
+                  style={{ fontSize: 12, minHeight: 30, padding: "4px 8px" }}
                   title={online ? "追加到时间线末尾" : "离线模式不可操作"}
                 >追加到末尾</button>
                 <button
                   onClick={() => setPreviewSource(s)}
-                  style={{ fontSize: 11, minHeight: 44, padding: "2px 8px" }}
-                  title="预览素材"
-                >预览</button>
+                  style={{ fontSize: 12, minHeight: 30, padding: "4px 8px" }}
+                  title="播放素材"
+                >▶ 播放</button>
               </div>
             )}
           </div>

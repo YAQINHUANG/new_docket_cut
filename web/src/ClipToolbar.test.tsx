@@ -52,4 +52,14 @@ describe("ClipToolbar", () => {
       expect(title!.length).toBeGreaterThan(0);
     }
   });
+
+  // 用户要求按钮缩减到 2/3 尺寸：minHeight:30, fontSize:12, padding:"4px 8px"
+  it("所有按钮 minHeight=30px fontSize=12px（缩减到 2/3 尺寸）", () => {
+    render(<ClipToolbar hasClip={true} onSplit={() => {}} onDelete={() => {}} onReplace={() => {}} />);
+    const buttons = screen.getAllByRole("button");
+    for (const btn of buttons) {
+      expect(btn.style.minHeight).toBe("30px");
+      expect(btn.style.fontSize).toBe("12px");
+    }
+  });
 });

@@ -18,6 +18,7 @@ login.json
 .memory/
 .codex/
 .claude/
+.superpowers/
 
 # 临时调试文件
 tmp_*.ps1

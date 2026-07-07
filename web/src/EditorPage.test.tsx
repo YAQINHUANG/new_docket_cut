@@ -549,8 +549,8 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     // 手动点击触发 AI 建议（不再自动加载）
-    await waitFor(() => expect(screen.getByText(/AI建议/)).toBeInTheDocument());
-    await act(async () => { fireEvent.click(screen.getByText(/AI建议/)); });
+    await waitFor(() => expect(screen.getByText(/^💡$/)).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByText(/^💡$/)); });
     await waitFor(() => expect(mockGetAISuggestion).toHaveBeenCalledWith(1, 9));
   });
 
@@ -569,8 +569,8 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     // 手动点击触发 AI 建议（不再自动加载）
-    await waitFor(() => expect(screen.getByText(/AI建议/)).toBeInTheDocument());
-    await act(async () => { fireEvent.click(screen.getByText(/AI建议/)); });
+    await waitFor(() => expect(screen.getByText(/^💡$/)).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByText(/^💡$/)); });
     // 气泡显示
     await waitFor(() => expect(screen.getByText(/建议在 1\.50s 分割/)).toBeTruthy());
     // 点击应用
@@ -594,8 +594,8 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     // 手动点击触发 AI 建议（不再自动加载）
-    await waitFor(() => expect(screen.getByText(/AI建议/)).toBeInTheDocument());
-    await act(async () => { fireEvent.click(screen.getByText(/AI建议/)); });
+    await waitFor(() => expect(screen.getByText(/^💡$/)).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByText(/^💡$/)); });
     await waitFor(() => expect(screen.getByText(/建议旋转 90°/)).toBeTruthy());
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "跳过" })); });
     await waitFor(() => expect(mockRejectAISuggestion).toHaveBeenCalledWith(1, 88));
@@ -613,8 +613,8 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     // 手动点击触发 AI 建议（不再自动加载）
-    await waitFor(() => expect(screen.getByText(/AI建议/)).toBeInTheDocument());
-    await act(async () => { fireEvent.click(screen.getByText(/AI建议/)); });
+    await waitFor(() => expect(screen.getByText(/^💡$/)).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByText(/^💡$/)); });
     // 等待 API 调用完成
     await waitFor(() => expect(mockGetAISuggestion).toHaveBeenCalledWith(1, 9));
     // 不应出现应用/跳过按钮
@@ -645,8 +645,8 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     // 手动点击触发 AI 建议（不再自动加载）
-    await waitFor(() => expect(screen.getByText(/AI建议/)).toBeInTheDocument());
-    await act(async () => { fireEvent.click(screen.getByText(/AI建议/)); });
+    await waitFor(() => expect(screen.getByText(/^💡$/)).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByText(/^💡$/)); });
     await waitFor(() => expect(mockGetAISuggestion).toHaveBeenCalledWith(1, 91));
 
     // A 请求未返回时切换到 B；之后 A 的旧响应不能显示在 B 上。
@@ -673,8 +673,8 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     // 手动点击触发 AI 建议（不再自动加载）
-    await waitFor(() => expect(screen.getByText(/AI建议/)).toBeInTheDocument());
-    await act(async () => { fireEvent.click(screen.getByText(/AI建议/)); });
+    await waitFor(() => expect(screen.getByText(/^💡$/)).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByText(/^💡$/)); });
     await waitFor(() => expect(screen.getByText(/建议旋转 90°/)).toBeTruthy());
 
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "应用" })); });
@@ -696,8 +696,8 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     // 手动点击触发 AI 建议（不再自动加载）
-    await waitFor(() => expect(screen.getByText(/AI建议/)).toBeInTheDocument());
-    await act(async () => { fireEvent.click(screen.getByText(/AI建议/)); });
+    await waitFor(() => expect(screen.getByText(/^💡$/)).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByText(/^💡$/)); });
     await waitFor(() => expect(screen.getByText(/建议旋转 90°/)).toBeTruthy());
 
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "应用" })); });
@@ -721,8 +721,8 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     // 手动点击触发 AI 建议（不再自动加载）
-    await waitFor(() => expect(screen.getByText(/AI建议/)).toBeInTheDocument());
-    await act(async () => { fireEvent.click(screen.getByText(/AI建议/)); });
+    await waitFor(() => expect(screen.getByText(/^💡$/)).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByText(/^💡$/)); });
     await waitFor(() => expect(screen.getByText(/建议旋转 90°/)).toBeTruthy());
 
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "应用" })); });
@@ -745,8 +745,8 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     // 手动点击触发 AI 建议（不再自动加载）
-    await waitFor(() => expect(screen.getByText(/AI建议/)).toBeInTheDocument());
-    await act(async () => { fireEvent.click(screen.getByText(/AI建议/)); });
+    await waitFor(() => expect(screen.getByText(/^💡$/)).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByText(/^💡$/)); });
     await waitFor(() => expect(screen.getByText(/建议旋转 90°/)).toBeTruthy());
 
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "应用" })); });
@@ -1018,8 +1018,9 @@ describe("EditorPage 磁吸开关 (O-06)", () => {
 describe("EditorPage 审核修复 (O-18/O-22/O-08)", () => {
   beforeEach(() => { resetMocks(); });
 
-  // issue8a: 跳转/磁吸/剪切按钮均设置 minHeight: 44 保证触摸目标达标
-  it("issue8a: 起点按钮 minHeight 为 44px(触摸目标达标)", async () => {
+  // issue8a: 跳转/磁吸/剪切按钮设置 minHeight 保证触摸目标达标
+  // 用户要求缩减到 2/3 尺寸，minHeight 从 44 改为 30
+  it("issue8a: 起点按钮 minHeight 为 30px(触摸目标达标)", async () => {
     mockListClips.mockReset();
     mockListClips.mockResolvedValue([TEST_CLIP]);
     mockClipAtSec.mockReturnValue(TEST_CLIP);
@@ -1027,28 +1028,28 @@ describe("EditorPage 审核修复 (O-18/O-22/O-08)", () => {
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
     const btn = screen.getByText(/开头/);
-    // React 把数字 44 渲染为 "44px"
-    expect(btn.style.minHeight).toBe("44px");
+    // React 把数字 30 渲染为 "30px"
+    expect(btn.style.minHeight).toBe("30px");
   });
 
-  it("issue8a: 末尾按钮 minHeight 为 44px(触摸目标达标)", async () => {
+  it("issue8a: 末尾按钮 minHeight 为 30px(触摸目标达标)", async () => {
     mockListClips.mockReset();
     mockListClips.mockResolvedValue([TEST_CLIP]);
     mockClipAtSec.mockReturnValue(TEST_CLIP);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
-    expect(screen.getByText(/结尾/).style.minHeight).toBe("44px");
+    expect(screen.getByText(/结尾/).style.minHeight).toBe("30px");
   });
 
-  it("issue8a: 剪切按钮 minHeight 为 44px(触摸目标达标)", async () => {
+  it("issue8a: 剪切按钮 minHeight 为 30px(触摸目标达标)", async () => {
     mockListClips.mockReset();
     mockListClips.mockResolvedValue([TEST_CLIP]);
     mockClipAtSec.mockReturnValue(TEST_CLIP);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
-    expect(screen.getByText("剪切").style.minHeight).toBe("44px");
+    expect(screen.getByText("剪切").style.minHeight).toBe("30px");
   });
 
   // issue8b: 离线时 4 个跳转 handler 不修改 scrollSec(只读守卫)
@@ -1687,11 +1688,13 @@ describe("EditorPage 源重链 (F-07)", () => {
 describe("EditorPage Tab 模式 (Task 5)", () => {
   beforeEach(() => { resetMocks(); });
 
-  it("renders 4 tabs and switches when clicked", async () => {
+  it("renders 6 tabs and switches when clicked", async () => {
     render(<EditorPage projectId={1} onBack={() => {}} />);
-    // 4 个 Tab 均渲染
+    // 6 个 Tab 均渲染（V39: 4 Tab → 6 Tab，新增 move/ai）
     expect(screen.getByTestId("tab-cut")).toBeInTheDocument();
+    expect(screen.getByTestId("tab-move")).toBeInTheDocument();
     expect(screen.getByTestId("tab-props")).toBeInTheDocument();
+    expect(screen.getByTestId("tab-ai")).toBeInTheDocument();
     expect(screen.getByTestId("tab-src")).toBeInTheDocument();
     expect(screen.getByTestId("tab-export")).toBeInTheDocument();
     // 默认剪辑 Tab 高亮
@@ -1700,6 +1703,12 @@ describe("EditorPage Tab 模式 (Task 5)", () => {
     fireEvent.click(screen.getByTestId("tab-props"));
     expect(screen.getByTestId("tab-props")).toHaveStyle({ color: "#0a84ff" });
     expect(screen.getByTestId("tab-cut")).toHaveStyle({ color: "#888" });
+    // 切换到移动 Tab
+    fireEvent.click(screen.getByTestId("tab-move"));
+    expect(screen.getByTestId("tab-move")).toHaveStyle({ color: "#0a84ff" });
+    // 切换到 AI Tab
+    fireEvent.click(screen.getByTestId("tab-ai"));
+    expect(screen.getByTestId("tab-ai")).toHaveStyle({ color: "#0a84ff" });
     // 切换到素材 Tab
     fireEvent.click(screen.getByTestId("tab-src"));
     expect(screen.getByTestId("tab-src")).toHaveStyle({ color: "#0a84ff" });
@@ -1708,34 +1717,107 @@ describe("EditorPage Tab 模式 (Task 5)", () => {
     expect(screen.getByTestId("tab-export")).toHaveStyle({ color: "#0a84ff" });
   });
 
-  it("shows preview expanded in cut tab and mini in other tabs", async () => {
+  it("shows preview with aspectRatio in all tabs", async () => {
     render(<EditorPage projectId={1} onBack={() => {}} />);
     const previewArea = screen.getByTestId("preview-area");
-    // 剪辑 Tab：预览区高度较大（22vh，V39 从 30vh 压缩到 22vh 实现三区同屏）
-    expect(previewArea.style.height).toBe("22vh");
-    // 切换到属性 Tab：预览区变为迷你条（5vh）
+    // V41: 预览区使用 aspectRatio 按输出比例自适应形状，maxHeight:45vh 封顶
+    expect(previewArea.style.aspectRatio).toBe("16/9");
+    expect(previewArea.style.maxHeight).toBe("45vh");
+    // 切换到属性 Tab：预览区保持
     fireEvent.click(screen.getByTestId("tab-props"));
-    expect(previewArea.style.height).toBe("5vh");
+    expect(previewArea.style.aspectRatio).toBe("16/9");
+    // 切换到移动 Tab
+    fireEvent.click(screen.getByTestId("tab-move"));
+    expect(previewArea.style.aspectRatio).toBe("16/9");
+    // 切换到 AI Tab
+    fireEvent.click(screen.getByTestId("tab-ai"));
+    expect(previewArea.style.aspectRatio).toBe("16/9");
+    // 素材/导出 Tab：display:none 但 aspectRatio 保留
+    fireEvent.click(screen.getByTestId("tab-src"));
+    expect(previewArea.style.display).toBe("none");
+    fireEvent.click(screen.getByTestId("tab-export"));
+    expect(previewArea.style.display).toBe("none");
+  });
+
+  // V42: 竖屏比例（9:16）走 portrait 分支：height:45vh 驱动 + maxWidth:100% + margin auto
+  it("portrait 分支：9:16 比例下预览区使用 height:45vh + maxWidth:100%", async () => {
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    const previewArea = screen.getByTestId("preview-area");
+    // 等待 Timeline mock 渲染（确认 onAspectChange 可用）
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    // 默认 16:9 横屏分支：maxHeight 生效
+    expect(previewArea.style.maxHeight).toBe("45vh");
+    expect(previewArea.style.height).toBe("");
+    // 通过 Timeline mock 的 onAspectChange 切换到 9:16（handleAspectChange 是 async，会触发 setAspectState）
+    const onAspectChange = timelinePropsHolder.current!.onAspectChange as (r: string) => Promise<void>;
+    await act(async () => { await onAspectChange("9:16"); });
+    // 等待 React 重渲染完成（state 更新后预览区样式应切换到竖屏分支）
+    await waitFor(() => expect(previewArea.style.aspectRatio).toBe("9/16"));
+    // 竖屏分支：height:45vh + maxWidth:100% + margin:0 auto，无 maxHeight
+    expect(previewArea.style.height).toBe("45vh");
+    expect(previewArea.style.maxWidth).toBe("100%");
+    expect(previewArea.style.margin).toBe("0px auto");
+    expect(previewArea.style.maxHeight).toBe("");
+  });
+
+  // 对抗性审核补测 P0：横屏分支（16:9）核心样式 width:100% + 无 height + 无 maxWidth
+  it("landscape 分支：16:9 比例下预览区使用 width:100% + maxHeight:45vh，无 height/maxWidth", async () => {
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    const previewArea = screen.getByTestId("preview-area");
+    // 默认 16:9 横屏分支
+    expect(previewArea.style.aspectRatio).toBe("16/9");
+    expect(previewArea.style.width).toBe("100%");
+    expect(previewArea.style.maxHeight).toBe("45vh");
+    // 横屏分支不应设置 height 和 maxWidth（与竖屏分支区分）
+    expect(previewArea.style.height).toBe("");
+    expect(previewArea.style.maxWidth).toBe("");
+  });
+
+  // 对抗性审核补测 P0：返回项目按钮尺寸缩减（minHeight:28 + fontSize:12）
+  it("返回项目按钮缩减到 minHeight:28 + minWidth:28 + fontSize:12", async () => {
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    const btn = screen.getByText("← 项目");
+    expect(btn.style.minHeight).toBe("28px");
+    expect(btn.style.minWidth).toBe("28px");
+    expect(btn.style.fontSize).toBe("12px");
+  });
+
+  // 对抗性审核补测 P0：AI 灯泡按钮不在预览区内（已移到标题行）
+  it("AI 灯泡按钮不在预览区内（已移到标题行）", async () => {
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    const previewArea = screen.getByTestId("preview-area");
+    // AI 按钮存在（loading 态显示💡…，非 loading 显示💡）
+    const aiBtn = screen.getByText(/^💡$/);
+    expect(aiBtn).toBeInTheDocument();
+    // AI 按钮不在预览区内（已移到标题行）
+    expect(previewArea.contains(aiBtn)).toBe(false);
   });
 
   // V39: Timeline 提取为共享层后，所有 Tab 都应可见 Timeline
-  it("Timeline 在所有 Tab 都可见（共享层，不再 display:none 隐藏）", async () => {
+  it("Timeline 在剪辑/移动/属性/AI Tab 可见，素材/导出 Tab 隐藏", async () => {
     render(<EditorPage projectId={1} onBack={() => {}} />);
-    // 默认剪辑 Tab
+    // 默认剪辑 Tab：Timeline 可见
     expect(screen.getByTestId("timeline-mock")).toBeInTheDocument();
-    // 切换到属性 Tab
+    // 切换到属性 Tab：Timeline 可见
     fireEvent.click(screen.getByTestId("tab-props"));
     expect(screen.getByTestId("timeline-mock")).toBeInTheDocument();
-    // 切换到素材 Tab
+    // 切换到移动 Tab：Timeline 可见
+    fireEvent.click(screen.getByTestId("tab-move"));
+    expect(screen.getByTestId("timeline-mock")).toBeInTheDocument();
+    // 切换到 AI Tab：Timeline 可见
+    fireEvent.click(screen.getByTestId("tab-ai"));
+    expect(screen.getByTestId("timeline-mock")).toBeInTheDocument();
+    // 切换到素材 Tab：Timeline display:none（保持挂载但不可见）
     fireEvent.click(screen.getByTestId("tab-src"));
-    expect(screen.getByTestId("timeline-mock")).toBeInTheDocument();
-    // 切换到导出 Tab
+    expect(screen.queryByTestId("timeline-mock")).toBeInTheDocument();
+    // 切换到导出 Tab：Timeline display:none（保持挂载但不可见）
     fireEvent.click(screen.getByTestId("tab-export"));
-    expect(screen.getByTestId("timeline-mock")).toBeInTheDocument();
+    expect(screen.queryByTestId("timeline-mock")).toBeInTheDocument();
   });
 
-  // V39: 剪辑 Tab 核心操作精简后仍包含 ClipToolbar + 跳剪辑点 4 按钮 + 磁吸/剪切/跨项目粘贴 + 粘贴属性
-  it("剪辑 Tab 精简后仍包含核心操作（ClipToolbar + 跳剪辑点 + 磁吸/剪切/跨项目粘贴 + 粘贴属性）", async () => {
+  // V39: 剪辑 Tab 核心操作精简后仍包含 ClipToolbar + 跳剪辑点 4 按钮 + 磁吸/剪切/跨项目粘贴
+  // 粘贴属性已移至属性 Tab ParamPanel（在复制属性旁边）
+  it("剪辑 Tab 包含核心操作（ClipToolbar + 跳剪辑点 + 磁吸/剪切/跨项目粘贴）", async () => {
     render(<EditorPage projectId={1} onBack={() => {}} />);
     // ClipToolbar
     expect(screen.getByTestId("cliptoolbar-mock")).toBeInTheDocument();
@@ -1748,12 +1830,27 @@ describe("EditorPage Tab 模式 (Task 5)", () => {
     expect(screen.getByText(/磁吸/)).toBeInTheDocument();
     expect(screen.getByText("剪切")).toBeInTheDocument();
     expect(screen.getByText("跨项目粘贴")).toBeInTheDocument();
-    // 粘贴属性
-    expect(screen.getByText("粘贴属性")).toBeInTheDocument();
   });
 
-  // V39: 左移/右移/多选/批量删除/AI 计划移到属性 Tab
-  it("左移/右移/多选/AI 计划按钮在属性 Tab 可见（从剪辑 Tab 移来）", async () => {
+  // V39: 左移/右移/多选/批量删除移到移动 Tab；AI 计划移到 AI Tab
+  it("左移/右移/多选按钮在移动 Tab 可见（从属性 Tab 移来）", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    // 等 listClips 异步加载完成
+    await waitFor(() => expect(screen.getByText(/追加到末尾|左移片段/)).toBeInTheDocument());
+    // 切换到移动 Tab
+    fireEvent.click(screen.getByTestId("tab-move"));
+    // 左移/右移片段
+    expect(screen.getByText(/左移片段/)).toBeInTheDocument();
+    expect(screen.getByText(/右移片段/)).toBeInTheDocument();
+    // 多选
+    expect(screen.getByText(/多选/)).toBeInTheDocument();
+  });
+
+  it("AI 计划按钮在 AI Tab 可见（从属性 Tab 移来）", async () => {
     mockListClips.mockReset();
     mockListClips.mockResolvedValue([TEST_CLIP]);
     mockClipAtSec.mockReturnValue(TEST_CLIP);
@@ -1761,13 +1858,8 @@ describe("EditorPage Tab 模式 (Task 5)", () => {
     render(<EditorPage projectId={1} onBack={() => {}} />);
     // 等 listClips 异步加载完成（clips.length > 0 触发 AI 计划按钮渲染）
     await waitFor(() => expect(screen.getByText(/追加到末尾|左移片段/)).toBeInTheDocument());
-    // 切换到属性 Tab
-    fireEvent.click(screen.getByTestId("tab-props"));
-    // 左移/右移片段
-    expect(screen.getByText(/左移片段/)).toBeInTheDocument();
-    expect(screen.getByText(/右移片段/)).toBeInTheDocument();
-    // 多选
-    expect(screen.getByText(/多选/)).toBeInTheDocument();
+    // 切换到 AI Tab
+    fireEvent.click(screen.getByTestId("tab-ai"));
     // AI 计划按钮（有片段时显示，等异步 clips 加载完成后渲染）
     await waitFor(() => expect(screen.getByText("✨ 生成 AI 计划")).toBeInTheDocument());
   });
@@ -1787,17 +1879,25 @@ describe("EditorPage Tab 模式 (Task 5)", () => {
     expect(previewPropsHolder.current!.showProgress).toBe(true);
   });
 
-  it("passes showProgress=false to PreviewPlayer in other tabs (迷你预览不显示进度条)", async () => {
+  it("passes showProgress=true to PreviewPlayer in all tabs", async () => {
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(previewPropsHolder.current).not.toBeNull());
-    // 切换到属性 Tab → showProgress=false
+    // V39: showProgress 始终为 true（不再按 Tab 切换）
+    expect(previewPropsHolder.current!.showProgress).toBe(true);
+    // 切换到移动 Tab → showProgress 保持 true
+    fireEvent.click(screen.getByTestId("tab-move"));
+    expect(previewPropsHolder.current!.showProgress).toBe(true);
+    // 切换到属性 Tab → showProgress 保持 true
     fireEvent.click(screen.getByTestId("tab-props"));
-    await waitFor(() => expect(previewPropsHolder.current!.showProgress).toBe(false));
-    // 切换到素材 Tab
+    expect(previewPropsHolder.current!.showProgress).toBe(true);
+    // 切换到 AI Tab → showProgress 保持 true
+    fireEvent.click(screen.getByTestId("tab-ai"));
+    expect(previewPropsHolder.current!.showProgress).toBe(true);
+    // 切换到素材 Tab → showProgress 保持 true
     fireEvent.click(screen.getByTestId("tab-src"));
-    await waitFor(() => expect(previewPropsHolder.current!.showProgress).toBe(false));
-    // 切换到导出 Tab
+    expect(previewPropsHolder.current!.showProgress).toBe(true);
+    // 切换到导出 Tab → showProgress 保持 true
     fireEvent.click(screen.getByTestId("tab-export"));
-    await waitFor(() => expect(previewPropsHolder.current!.showProgress).toBe(false));
+    expect(previewPropsHolder.current!.showProgress).toBe(true);
   });
 });

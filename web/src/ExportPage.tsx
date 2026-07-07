@@ -37,6 +37,9 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   const [errorMessage, setErrorMessage] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
   const [showSummary, setShowSummary] = useState(false);
+  // 导出进度（百分比 0-1 + 剩余时间估算），由后端 FFmpeg -progress 解析
+  const [progress, setProgress] = useState(0);
+  const [eta, setEta] = useState("");
   // 阶段4：导出完成后加载操作报告（采纳率/操作分布/编辑时长）
   const [report, setReport] = useState<ActionReport | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -80,6 +83,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     setStatus("running"); setFile("");
     setErrorMessage(""); // 重置错误消息，避免显示上一次的错误(P1-6)
     setReport(null); // 重置报告，避免显示上一次导出的旧数据
+    setProgress(0); setEta(""); // 重置进度
     try {
       await startExportV2(projectId, params(), downscale);
     } catch (e) {
@@ -113,6 +117,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
         }
         if (st.status === "done") {
           setStatus("done"); setFile(st.file || "");
+          setProgress(1); setEta(""); // 导出完成 → 100%
           exportingRef.current = false; // 导出完成，允许下次导出
           setRefreshKey((k) => k + 1);
           if (pollRef.current) clearInterval(pollRef.current);
@@ -121,8 +126,13 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
         } else if (st.status === "failed") {
           setStatus("failed");
           setErrorMessage("导出失败");
+          setProgress(0); setEta("");
           exportingRef.current = false; // 允许重试
           if (pollRef.current) clearInterval(pollRef.current);
+        } else if (st.status === "running") {
+          // 更新进度百分比和剩余时间（后端从 FFmpeg -progress 解析）
+          if (typeof st.progress === "number") setProgress(st.progress);
+          if (typeof st.eta === "string") setEta(st.eta);
         }
       } catch { /* 继续轮询 */ }
     }, POLL_INTERVAL_MS);
@@ -133,15 +143,15 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       <h4>导出</h4>
       <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: 6, alignItems: "center", fontSize: 13 }}>
         <label htmlFor="exp-res">分辨率</label>
-        <select id="exp-res" value={resolution} onChange={(e) => setResolution(e.target.value)}>
+        <select id="exp-res" style={{ fontSize: 16 }} value={resolution} onChange={(e) => setResolution(e.target.value)}>
           {resOptions.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
         </select>
         <label htmlFor="exp-fps">帧率</label>
-        <select id="exp-fps" value={fps} onChange={(e) => { fpsUserTouched.current = true; setFps(Number(e.target.value)); }}>
+        <select id="exp-fps" style={{ fontSize: 16 }} value={fps} onChange={(e) => { fpsUserTouched.current = true; setFps(Number(e.target.value)); }}>
           {fpsOptions.map((f) => <option key={f} value={f}>{f}</option>)}
         </select>
         <label htmlFor="exp-br">码率</label>
-        <select id="exp-br" value={bitrate} onChange={(e) => setBitrate(e.target.value)}>
+        <select id="exp-br" style={{ fontSize: 16 }} value={bitrate} onChange={(e) => setBitrate(e.target.value)}>
           <option value="">自动</option>
           <option value="2000k">2 Mbps</option>
           <option value="4000k">4 Mbps</option>
@@ -150,7 +160,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
           <option value="35000k">35 Mbps</option>
         </select>
         <label htmlFor="exp-vc">编码</label>
-        <select id="exp-vc" value={vcodec} onChange={(e) => setVcodec(e.target.value)}>
+        <select id="exp-vc" style={{ fontSize: 16 }} value={vcodec} onChange={(e) => setVcodec(e.target.value)}>
           {VCODECS.map((v) => <option key={v} value={v}>{VCODEC_LABELS[v] || v}</option>)}
         </select>
       </div>
@@ -160,19 +170,30 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       </div>
 
       <div style={{ marginTop: 8, display: "flex", gap: 8 }}>
-        <button disabled={!canExport || status === "running"} onClick={() => run()}>
+        <button disabled={!canExport || status === "running"} onClick={() => run()} style={{ minHeight: 36, fontSize: 14, padding: "8px 16px" }}>
           {status === "running" ? "导出中…" : "开始导出"}
         </button>
-        <button onClick={() => setShowSummary((v) => !v)}>操作摘要</button>
+        <button onClick={() => setShowSummary((v) => !v)} style={{ minHeight: 30, fontSize: 12, padding: "6px 8px" }}>操作摘要</button>
       </div>
 
-      {status === "running" && <progress style={{ width: "100%", marginTop: 6 }} />}
+      {status === "running" && (
+        <div style={{ marginTop: 6, width: "100%", boxSizing: "border-box" }}>
+          {/* 自定义进度条：与项目其他进度条（上传/采纳率）样式统一，避免原生 <progress> 跨浏览器渲染差异（审核 P0） */}
+          <div style={{ background: "#333", height: 8, borderRadius: 4, overflow: "hidden" }}>
+            <div style={{ background: "#0a84ff", height: "100%", width: `${Math.round(progress * 100)}%`, transition: "width 0.3s" }} />
+          </div>
+          <div style={{ fontSize: 12, color: "#aaa", marginTop: 2, display: "flex", justifyContent: "space-between" }}>
+            <span>{progress > 0 ? `${Math.round(progress * 100)}%` : "正在启动 FFmpeg..."}</span>
+            {eta && <span>{eta}</span>}
+          </div>
+        </div>
+      )}
       {status === "failed" && (
         <div style={{ marginTop: 6 }}>
           <div style={{ color: "#ff453a" }}>导出失败</div>
           {errorMessage && <div style={{ color: "#ff453a", fontSize: 12, marginTop: 2 }}>{errorMessage}</div>}
-          <button onClick={() => run()}>重试</button>
-          <button onClick={() => run(DOWNSCALE_RETRY_SHORT)} style={{ marginLeft: 6 }}>降参重试(1080p)</button>
+          <button onClick={() => run()} style={{ minHeight: 30, fontSize: 12, padding: "6px 8px" }}>重试</button>
+          <button onClick={() => run(DOWNSCALE_RETRY_SHORT)} style={{ marginLeft: 6, minHeight: 30, fontSize: 12, padding: "6px 8px" }}>降参重试(1080p)</button>
         </div>
       )}
       {status === "done" && file && (

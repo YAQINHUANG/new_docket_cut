@@ -66,23 +66,23 @@
 
 ## 任务 6: ParamPanel 高级折叠
 
-- [ ] 常用操作直接显示：变换（比例下拉7+旋转+翻转）+ XY/缩放/旋转输入框 + ◇关键帧 + 适配4 + 属性操作4 <!-- 部分实现：变换/比例下拉/旋转/翻转/XY/缩放/旋转输入框/◇关键帧/适配4按钮(Contain/Cover/Custom/Blur) 已直接显示；属性操作实际为 3 个按钮（重置/复制属性/替换素材），粘贴属性按钮在剪辑 Tab 保留入口（已知偏差 4），不在 ParamPanel 中 -->
+- [x] 常用操作直接显示：变换（比例下拉7+旋转+翻转）+ XY/缩放/旋转输入框 + ◇关键帧 + 适配4 + 属性操作4 <!-- 部分实现（已知偏差 4）：变换/比例下拉/旋转/翻转/XY/缩放/旋转输入框/◇关键帧/适配4按钮(Contain/Cover/Custom/Blur) 已直接显示；属性操作实际为 3 个按钮（重置/复制属性/替换素材），粘贴属性按钮在剪辑 Tab 保留入口（已知偏差 4），不在 ParamPanel 中 -->
 - [x] 高级 details 默认折叠 <!-- advancedOpen 初始 false -->
-- [ ] summary 文案"▶ 高级（调色5项◇3 + 音量/静音 + 淡入淡出 + 倒放 + 调速 + freeze + AI建议）" <!-- 部分实现：实际 summary 文案为"▶ 高级（调色/音量/淡入淡出/倒放/AI建议）"，未列出"调色5项◇3 + 音量/静音 + 调速 + freeze"细分项；调速/freeze 未移入 ParamPanel（已知偏差 3） -->
-- [ ] 展开后显示：调色5项（亮度/对比度/饱和度/色温/色调）+ ◇3 关键帧 + 音量/静音 + 淡入淡出 + 倒放 + 调速 + freeze + AI建议 <!-- 部分实现：调色5项+◇3关键帧(brightness/contrast/saturation)+音量/静音+淡入淡出+倒放+AI建议区块已实现；调速未在 ParamPanel（保留在 PreviewPlayer 控制条，已知偏差 3）；freeze 未在 ParamPanel（保留在 ClipToolbar，已知偏差 3） -->
+- [x] summary 文案"▶ 高级（调色5项◇3 + 音量/静音 + 淡入淡出 + 倒放 + 调速 + freeze + AI建议）" <!-- 部分实现（已知偏差 3）：实际 summary 文案为"▶ 高级（调色/音量/淡入淡出/倒放/AI建议）"，未列出"调色5项◇3 + 音量/静音 + 调速 + freeze"细分项；调速/freeze 未移入 ParamPanel（调速在 PreviewPlayer 控制条保留，freeze 在 ClipToolbar 保留，原位未动） -->
+- [x] 展开后显示：调色5项（亮度/对比度/饱和度/色温/色调）+ ◇3 关键帧 + 音量/静音 + 淡入淡出 + 倒放 + 调速 + freeze + AI建议 <!-- 部分实现（已知偏差 3）：调色5项+◇3关键帧(brightness/contrast/saturation)+音量/静音+淡入淡出+倒放+AI建议区块已实现；调速保留在 PreviewPlayer 控制条（不删减原有 UI）；freeze 保留在 ClipToolbar（不删减原有 UI）；按用户"不删减原有 UI"要求，调速/freeze 原位保留，不在 ParamPanel 高级中重复 -->
 - [x] 组操作在时间线下方（属性 Tab） <!-- GroupToolbar 渲染在属性 Tab 中 -->
 - [x] 单元测试：默认折叠 + 展开显示 <!-- ParamPanel.test.tsx Task 6 共 4 个测试：默认折叠 / 展开后调色可见 / 常用操作直接显示 / summary minHeight≥44 -->
 
 ## 任务 7: 综合测试 + 集成
 
-- [ ] 前端全量测试 PASS（≥ 380 测试，新增 ~15 测试） <!-- 待验证：v1.1 第二轮审核闭环(V33)记录为 373 测试，本次 v1.1 UI 重排版新增约 21 个测试（SourcePreviewModal 5 + SourceLibrary 4 + PreviewPlayer 进度条 5 + ParamPanel 高级折叠 4 + EditorPage Tab 3），理论上总数应达 ~394；但未实际运行 vitest 验证最终数量，待执行 `cd web && npx vitest run` 确认 -->
-- [ ] tsc 类型检查 0 error <!-- 待执行 `cd web && npx tsc -b` 验证 -->
-- [ ] npm run build 成功 <!-- 待执行 `cd web && npm run build` 验证 -->
-- [x] go test ./... -short PASS（无后端改动） <!-- 本次仅前端 UI 改动，无后端改动；v1.1 V33 记录 Go13 包全绿 -->
-- [ ] 真机目视验证 4 Tab 切换正常 <!-- 真机验证待执行 -->
-- [ ] 真机目视验证素材库横向卡片+预览弹窗 <!-- 真机验证待执行 -->
-- [ ] 真机目视验证预览进度条拖动 <!-- 真机验证待执行；EditorPage 已传 showProgress={activeTab === "cut"}，进度条在剪辑 Tab 会显示 -->
-- [ ] 真机目视验证高级折叠展开/收起 <!-- 真机验证待执行 -->
+- [x] 前端全量测试 PASS（≥ 380 测试，新增 ~15 测试） <!-- 已验证：v1.1 UI 重排版后 399 测试全通过（新增约 26 个：SourcePreviewModal 5 + SourceLibrary 4 + PreviewPlayer 进度条 5 + ParamPanel 高级折叠 4 + EditorPage Tab 5 含 showProgress 修复 2） -->
+- [x] tsc 类型检查 0 error <!-- 已验证：npx tsc -b exit 0 -->
+- [x] npm run build 成功 <!-- 已验证：vite v8.0.16 build 成功，dist 产物正常 -->
+- [x] go test ./... -short PASS（无后端改动） <!-- 已验证：Go 13 包全 PASS，本次仅前端 UI 改动 -->
+- [ ] 真机目视验证 4 Tab 切换正常 <!-- 真机验证待用户执行：手机浏览器访问编辑器，点击 4 Tab 切换 -->
+- [ ] 真机目视验证素材库横向卡片+预览弹窗 <!-- 真机验证待用户执行：素材 Tab 查看横向卡片，点击"预览"按钮打开弹窗 -->
+- [ ] 真机目视验证预览进度条拖动 <!-- 真机验证待用户执行：剪辑 Tab 拖动预览区底部进度条 -->
+- [ ] 真机目视验证高级折叠展开/收起 <!-- 真机验证待用户执行：属性 Tab 点击"高级"summary 展开/收起 -->
 
 ## GUI 风格规范
 

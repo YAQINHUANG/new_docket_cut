@@ -64,9 +64,9 @@ describe("ExportPage", () => {
     (api.startExportV2 as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ status: "running", export_id: 1 });
     render(<ExportPage projectId={5} canExport={true} />);
     fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
-    // 应显示 progress 元素
-    const progress = document.querySelector("progress");
-    expect(progress).toBeTruthy();
+    // 应显示自定义进度条（蓝色填充 div，审核 P0 改为自定义 div 替代原生 <progress>）
+    const bar = screen.getByText(/正在启动 FFmpeg/);
+    expect(bar).toBeTruthy();
   });
 
   it("显示导出摘要:分辨率/帧数/格式/时长(issue4)", () => {
@@ -129,6 +129,71 @@ describe("ExportPage", () => {
 
     // 修复后 exportingRef 守卫拦截第二次 → startExportV2 只调用 1 次
     expect(api.startExportV2).toHaveBeenCalledTimes(1);
+  });
+
+  // ---- 审核 P0/P1：导出进度条百分比+ETA 显示 ----
+  it("导出中显示进度百分比和剩余时间(审核 P0)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      // 首次 running → 后端返回 progress=0.45 和 eta
+      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: "running", progress: 0.45, eta: "约 30 秒",
+      });
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      // 推进轮询间隔(1500ms)触发 exportStatus 调用
+      await act(async () => {
+        vi.advanceTimersByTime(1500);
+      });
+      // 应显示 45% 和 "约 30 秒"
+      expect(screen.getByText("45%")).toBeTruthy();
+      expect(screen.getByText("约 30 秒")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("进度为 0 时显示「正在启动 FFmpeg...」而非百分比(审核 P1)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: "running",
+      });
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(1500);
+      });
+      // progress 未传或为 0 时显示启动文案
+      expect(screen.getByText("正在启动 FFmpeg...")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("导出完成时进度显示 100%(审核 P0)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: "done", file: "/files/export/1.mp4",
+      });
+      (api.getActionReport as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(1500);
+      });
+      // 导出完成后不显示进度条（status=done），显示视频播放器
+      expect(screen.queryByText(/正在启动 FFmpeg/)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

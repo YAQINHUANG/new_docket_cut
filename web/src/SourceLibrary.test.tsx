@@ -24,7 +24,8 @@ describe("SourceLibrary", () => {
   it("预览按钮点击弹出视频播放器", async () => {
     render(<SourceLibrary projectId={1} onAdd={() => {}} />);
     await screen.findByText(/a.mp4/);
-    fireEvent.click(screen.getAllByText("预览")[0]);
+    // V39: 预览按钮文字从 "预览" 改为 "▶ 播放"
+    fireEvent.click(screen.getAllByText("▶ 播放")[0]);
     // 预览弹窗应显示视频元素
     const video = document.querySelector("video[src*='/files/proxy/']");
     expect(video).toBeTruthy();
@@ -139,7 +140,7 @@ describe("SourceLibrary", () => {
         size_bytes: 12_300_000,
       },
     ]);
-    render(<SourceLibrary projectId={1} onAdd={() => {}} currentClipId={7} online={true} />);
+    const { container } = render(<SourceLibrary projectId={1} onAdd={() => {}} currentClipId={7} online={true} />);
     await screen.findByText(/beach_sunset\.mp4/);
     // 元信息行2：帧数 · 大小 · 码率
     expect(screen.getByText(/2,490 帧/)).toBeInTheDocument();
@@ -150,10 +151,14 @@ describe("SourceLibrary", () => {
     expect(screen.getByText(/MP4/)).toBeInTheDocument();
     // 时长 1:23 (83s) — 同时显示在缩略图 badge 和元信息行1
     expect(screen.getAllByText(/1:23/).length).toBeGreaterThan(0);
-    // 三个按钮
-    expect(screen.getByRole("button", { name: /预览/ })).toBeInTheDocument();
+    // 三个按钮（V39: 预览按钮文字改为 "▶ 播放"）
+    expect(screen.getByRole("button", { name: /播放/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /插入到当前之后/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /追加到末尾/ })).toBeInTheDocument();
+    // 对抗性审核补测 P0：缩略图 objectFit=contain（真实比例显示，目标 #5）
+    const thumb = container.querySelector('img[alt="beach_sunset.mp4"]') as HTMLImageElement;
+    expect(thumb).toBeTruthy();
+    expect(thumb.style.objectFit).toBe("contain");
   });
 
   it("renders missing source with red icon and no action buttons", async () => {
@@ -175,7 +180,8 @@ describe("SourceLibrary", () => {
     // missing 不显示操作按钮
     expect(screen.queryByRole("button", { name: /插入到当前之后/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /追加到末尾/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /预览/ })).not.toBeInTheDocument();
+    // V39: 预览按钮文字改为 "▶ 播放"
+    expect(screen.queryByRole("button", { name: /播放/ })).not.toBeInTheDocument();
   });
 
   it("renders empty state when sources is empty", async () => {

@@ -72,7 +72,7 @@ export const dissolveGroup = (pid: number, gid: number) => post(`/api/projects/$
 export const undo = (pid: number) => post(`/api/projects/${pid}/undo`).then(j<{ clips: Clip[]; can_undo?: boolean; can_redo?: boolean }>);
 export const redo = (pid: number) => post(`/api/projects/${pid}/redo`).then(j<{ clips: Clip[]; can_undo?: boolean; can_redo?: boolean }>);
 export const startExport = (pid: number) => post(`/api/projects/${pid}/export`);
-export const exportStatus = (pid: number) => fetch(`/api/projects/${pid}/export`).then(j<{ status: string; file?: string }>);
+export const exportStatus = (pid: number) => fetch(`/api/projects/${pid}/export`).then(j<{ status: string; file?: string; progress?: number; eta?: string }>);
 
 export type ExportParams = { resolution: string; fps: number; bitrate: string; vcodec: string };
 export type ExportRecord = { id: number; project_id: number; file: string; params: string; created_at: string; status: string };
@@ -90,6 +90,9 @@ export const browse = (path: string) =>
   fetch(`/api/browse?path=${encodeURIComponent(path)}`).then(j<{ entries: BrowseEntry[] }>).then((r) => r.entries ?? []);
 export const probeFile = (path: string) =>
   fetch(`/api/probe-file?path=${encodeURIComponent(path)}`).then(j<{ codec: string; width: number; height: number; rotation: number; fps: number; duration_sec: number; bitrate: number; has_audio: boolean }>);
+// 未导入文件的缩略图帧 URL（第 1 秒）
+export const fileFrameURL = (path: string) =>
+  `/api/file-frame?path=${encodeURIComponent(path)}`;
 export const sourceFrameURL = (pid: number, sid: number, sec: number) =>
   `/api/projects/${pid}/sources/${sid}/frame?sec=${sec}`;
 

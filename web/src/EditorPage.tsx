@@ -136,8 +136,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // O-08 剪切板：存储被剪切的片段信息（source_id + in/out_frame + quick_hash），供跨项目粘贴使用
   const [cutClipboard, setCutClipboard] = useState<{ sourceId: number; inFrame: number; outFrame: number; quickHash: string } | null>(null);
 
-  // Task 5: Tab 模式（剪辑/属性/素材/导出），默认剪辑 Tab
-  type TabKey = 'cut' | 'props' | 'src' | 'export';
+  // Task 5: Tab 模式（剪辑/移动/属性/AI/素材/导出），默认剪辑 Tab
+  type TabKey = 'cut' | 'move' | 'props' | 'ai' | 'src' | 'export';
   const [activeTab, setActiveTab] = useState<TabKey>('cut');
 
   // refresh 包 useCallback 以稳定引用，避免下游 useCallback/handler 把 refresh 作为依赖时每次 render 重建(L-3)
@@ -443,13 +443,29 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     ));
   }, [transform, fitMode]);
 
+  // 项目中所有已存在的组 ID（从 clips 派生，按 id 升序保证顺序稳定），用于"加入本组"选择目标组
+  const existingGroupIds = useMemo(
+    () => [...new Set(clips.filter(c => c.group_id).map(c => c.group_id as number))].sort((a, b) => a - b),
+    [clips],
+  );
+  // GroupToolbar 下拉框选项：组 #ID 格式
+  const groupOptions = useMemo(
+    () => existingGroupIds.map((id) => ({ id, label: `组 #${id}` })),
+    [existingGroupIds],
+  );
+  // 用户主动解散/清空活动组时标记，避免 useEffect 自动跳到其他组（审核 P1 修复）
+  const userClearedGroupRef = useRef(false);
   useEffect(() => {
     if (currentGroupId !== 0) {
+      // 当前片段已分组 → 活动组 = 当前片段所在组
+      userClearedGroupRef.current = false;
       setActiveGroupId(currentGroupId);
-    } else {
-      setActiveGroupId(0);
+    } else if (!userClearedGroupRef.current && existingGroupIds.length > 0 && !existingGroupIds.includes(activeGroupId)) {
+      // 当前片段未分组但项目中有组，且 activeGroupId 无效（未设置或组已被删除）→ 自动选第一个
+      const gid = existingGroupIds[0];
+      if (gid !== undefined) setActiveGroupId(gid);
     }
-  }, [currentGroupId]);
+  }, [currentGroupId, existingGroupIds, activeGroupId]);
 
   // 包 useCallback 稳定引用，避免破坏 ClipToolbar 的 React.memo(L-3)
   const handleSplit = useCallback(async () => {
@@ -628,13 +644,18 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const gDissolve = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentGroupId) return;
-    try { await dissolveGroup(projectId, currentGroupId); setLastAction("已解散分组"); setActiveGroupId(0); }
+    try { await dissolveGroup(projectId, currentGroupId); setLastAction("已解散分组"); setActiveGroupId(0); userClearedGroupRef.current = true; }
     catch (e) { setLastError("解散失败: " + (e instanceof Error ? e.message : "")); }
     setTimeout(() => setLastAction(""), 2000); clearErrorSoon(); refresh();
   }, [online, currentGroupId, projectId, refresh]);
   // 整组左/右移稳定引用，避免 inline 箭头破坏 GroupToolbar 的 React.memo(L-3)
   const handleGMoveLeft = useCallback(() => { gMove(-1); }, [gMove]);
   const handleGMoveRight = useCallback(() => { gMove(1); }, [gMove]);
+  // 用户在 GroupToolbar 下拉框切换目标组（审核 P0 修复：多组场景可选目标组）
+  const handleSelectGroup = useCallback((id: number) => {
+    setActiveGroupId(id);
+    userClearedGroupRef.current = false;
+  }, []);
   const handleUndo = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     try {
@@ -1324,11 +1345,56 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
   }, [online, currentClip, clips, projectId]);
 
+  // 粘贴属性 useCallback 化，避免 inline 箭头函数破坏 ParamPanel memo（审核 P1）
+  const handlePasteAttrs = useCallback(async () => {
+    if (!online) { setLastError("离线模式：只读"); return; }
+    if (!currentClip || !clipboardAttrs) return;
+    const t = { tx: clipboardAttrs.tx, ty: clipboardAttrs.ty, scale: clipboardAttrs.scale, rotation: clipboardAttrs.rotation, flip_h: clipboardAttrs.flip_h, flip_v: clipboardAttrs.flip_v };
+    const oldTransform = transform;
+    const oldFitMode = fitMode;
+    skipNextDebounce.current = true;
+    setTransformState(t);
+    setFitMode(clipboardAttrs.fit_mode);
+    pendingRef.current = null;
+    try {
+      await apiSetTransform(projectId, currentClip.id, { ...t, fit_mode: clipboardAttrs.fit_mode });
+      setCanUndo(true);
+      setLastAction("属性已粘贴");
+    } catch {
+      setTransformState(oldTransform);
+      setFitMode(oldFitMode);
+      setLastError("粘贴失败");
+    }
+    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+  }, [online, currentClip, clipboardAttrs, transform, fitMode, projectId]);
+
+  // 预览区真实比例计算：竖屏比例(ah>=aw)以高度驱动，横屏比例以宽度驱动
+  // 避免 max-height 裁切导致 aspectRatio 失效（9:16 在 width:100% 下高度超 45vh 被裁，比例失真）
+  const [aspectW, aspectH] = aspect.split(":").map(Number);
+  const isPortraitPreview = aspectH >= aspectW;
+  const previewAreaStyle: React.CSSProperties = isPortraitPreview
+    ? { flexShrink: 0, position: "relative", height: "45vh", aspectRatio: aspect.replace(":", "/"), maxWidth: "100%", margin: "0 auto", minHeight: 120, overflowX: "hidden", overflowY: "visible", display: (activeTab === "cut" || activeTab === "move" || activeTab === "props" || activeTab === "ai") ? "block" : "none" }
+    : { flexShrink: 0, position: "relative", width: "100%", aspectRatio: aspect.replace(":", "/"), maxHeight: "45vh", minHeight: 120, overflowX: "hidden", overflowY: "visible", display: (activeTab === "cut" || activeTab === "move" || activeTab === "props" || activeTab === "ai") ? "block" : "none" };
+
   return (
     <div className="phone" style={{ display: "flex", flexDirection: "column", height: "100dvh", overflow: "hidden", padding: 8 }}>
       {/* 第1区：顶部固定（导航+横幅+Tab栏），flexShrink:0 */}
       <div style={{ flexShrink: 0 }}>
-        <div className="row"><button onClick={onBack}>{"←"} 项目</button><h3>编辑器</h3></div>
+        <div className="row" style={{ minHeight: "auto", padding: "2px 0", alignItems: "center" }}>
+          <button onClick={onBack} style={{ fontSize: 12, padding: "2px 6px", minHeight: 28, minWidth: 28 }}>← 项目</button>
+          <h3 style={{ fontSize: 16, margin: 0 }}>编辑器</h3>
+          {/* AI 建议按钮移到标题行（原预览区灯泡图标，用户反馈遮挡画面）
+              始终渲染保持入口可见性，离线/无片段/已有建议时 disabled+opacity 提示
+              loading 态保持💡图标避免文字撑爆标题行布局 */}
+          <button
+            onClick={handleFetchAISuggestion}
+            disabled={!currentClip || !online || suggestionLoading || !!aiSuggestion}
+            style={{ marginLeft: "auto", fontSize: 12, padding: "0 8px", minHeight: 30, minWidth: 30, background: "rgba(0,0,0,0.4)", color: "#fff", border: "1px solid #555", borderRadius: 4, opacity: (!currentClip || !online || suggestionLoading || aiSuggestion) ? 0.4 : 1 }}
+            title={!online ? "离线模式不可用" : !currentClip ? "无当前片段" : aiSuggestion ? "已有建议，关闭后可重新获取" : "获取 AI 剪辑建议"}
+          >
+            {suggestionLoading ? "💡…" : "💡"}
+          </button>
+        </div>
         <OfflineBanner online={online} />
         {/* F-06 会话冲突横幅：409 时显示占用者标识 + 强制占用按钮 */}
         {sessionConflict && (
@@ -1339,39 +1405,51 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         )}
         <StatusToasts sources={sources} storageLow={storageLow} onRetry={handleStatusRetry} onRelink={handleRelink} />
 
-        {/* Task 5: 4 Tab 切换栏（剪辑/属性/素材/导出） */}
-        <div style={{ display: "flex", borderBottom: "1px solid #333" }}>
-        {(["cut", "props", "src", "export"] as TabKey[]).map((tab) => (
-          <div
+        {/* 6 Tab 切换栏（剪辑/移动/属性/AI/素材/导出） */}
+        <div role="tablist" style={{ display: "flex", borderBottom: "1px solid #333" }}>
+        {(["cut", "move", "props", "ai", "src", "export"] as TabKey[]).map((tab) => (
+          <button
             key={tab}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tab}
             data-testid={`tab-${tab}`}
             onClick={() => setActiveTab(tab)}
             style={{
               flex: 1,
               textAlign: "center",
-              padding: "12px 0",
+              padding: "10px 2px",
               color: activeTab === tab ? "#0a84ff" : "#888",
               borderBottom: activeTab === tab ? "2px solid #0a84ff" : "2px solid transparent",
-              fontSize: 13,
+              fontSize: 12,
               fontWeight: activeTab === tab ? "bold" : "normal",
               cursor: "pointer",
               minHeight: 44,
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              background: "transparent",
+              border: "none",
+              borderBottomWidth: 2,
+              borderBottomStyle: "solid",
+              borderBottomColor: activeTab === tab ? "#0a84ff" : "transparent",
             }}
           >
-            {tab === "cut" && "✂ 剪辑"}
-            {tab === "props" && "🎨 属性"}
-            {tab === "src" && "📁 素材"}
-            {tab === "export" && "📤 导出"}
-          </div>
+            {tab === "cut" && "✂剪辑"}
+            {tab === "move" && "🚚移动"}
+            {tab === "props" && "🎨属性"}
+            {tab === "ai" && "🤖AI"}
+            {tab === "src" && "📁素材"}
+            {tab === "export" && "📤导出"}
+          </button>
         ))}
         </div>
       </div>
 
-      {/* 第2区：预览区固定，flexShrink:0，高度按Tab切换 */}
-      <div data-testid="preview-area" style={{ flexShrink: 0, position: "relative", height: activeTab === "cut" ? "22vh" : "5vh", overflow: "hidden", transition: "height 0.2s" }}>
+      {/* 第2区：预览区固定，仅在剪辑/移动/属性/AI Tab 显示；素材/导出 Tab 隐藏以腾出空间（display:none 保持挂载状态，避免 video/canvas 重建闪烁） */}
+      <div data-testid="preview-area" style={previewAreaStyle}>
         <PreviewPlayer
           clips={clips}
           sources={sources}
@@ -1392,8 +1470,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           temperature={color.temperature}
           tint={color.tint}
           keyframes={keyframes}
-          // 进度条仅在剪辑 Tab 显示（其他 Tab 迷你预览隐藏），Task 2 已为 PreviewPlayer 增加 showProgress prop
-          showProgress={activeTab === "cut"}
+          showProgress={true}
         />
         {/* AI 建议气泡 (L-05)：绝对定位在预览区右上角，不干扰主 UI */}
         <AISuggestionBubble
@@ -1403,33 +1480,15 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           onClose={handleCloseSuggestion}
           loading={suggestionLoading}
         />
-        {/* 手动获取 AI 建议按钮（用户反馈自动弹出太烦，改为手动触发） */}
-        {currentClip && online && !aiSuggestion && (
-          <button
-            onClick={handleFetchAISuggestion}
-            disabled={suggestionLoading}
-            style={{ position: "absolute", top: 28, right: 8, fontSize: 11, padding: "6px 10px", minHeight: 32, zIndex: 3, background: "rgba(0,0,0,0.6)", color: "#fff", border: "1px solid #555", borderRadius: 4 }}
-          >
-            {suggestionLoading ? "AI思考中…" : "💡 AI建议"}
-          </button>
-        )}
-        {/* 非 cut Tab 时显示迷你条扩展按钮，点击切回剪辑 Tab */}
-        {activeTab !== "cut" && (
-          <button
-            onClick={() => setActiveTab("cut")}
-            title="展开预览"
-            style={{ position: "absolute", right: 4, top: "50%", transform: "translateY(-50%)", fontSize: 14, padding: "4px 8px", background: "rgba(0,0,0,0.6)", color: "#fff", border: "1px solid #555", borderRadius: 4, minHeight: 32, zIndex: 4 }}
-          >
-            ⌄
-          </button>
-        )}
       </div>
 
-      {/* 第3区：Timeline（固定，预览区下方） */}
-      <div style={{ flexShrink: 0 }}>
-      {/* lastAction/lastError 提示条放在 Timeline 上方，所有 Tab 共享可见 */}
+      {/* lastAction/lastError 提示条：独立于 Tab display 容器，确保在所有 Tab（含素材/导出）均可见。
+          之前嵌套在 Timeline display 容器内导致素材/导出 Tab 的上传失败/导出错误等反馈不可见。 */}
       {lastAction && <div style={{ background: "#2e7d32", color: "#fff", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastAction}</div>}
       {lastError && <div role="status" aria-live="polite" style={{ background: "#c4452b", color: "#fff", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastError}</div>}
+
+      {/* 第3区：Timeline（固定，预览区下方），仅在剪辑/移动/属性/AI Tab 显示（display:none 保持挂载） */}
+      <div style={{ flexShrink: 0, display: (activeTab === "cut" || activeTab === "move" || activeTab === "props" || activeTab === "ai") ? "block" : "none" }}>
       <Timeline
         clips={clips}
         sources={sources}
@@ -1450,16 +1509,22 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         snapEnabled={snapEnabled}
         onReorder={handleReorder}
         onWidthChange={setTimelineW}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        aspect={aspect}
+        onAspectChange={handleAspectChange}
       />
-      <div style={{ fontSize: 11, color: "#888", marginTop: 4 }}>
+      <div style={{ fontSize: 11, color: "#888", marginTop: 2 }}>
         播放头: {rulerLabelSec(centerSec)}
-        {currentClip && ` | 选中片段 #${currentClip.id} 帧 ${currentSrcFrame}`}
+        {currentClip && ` | #${currentClip.id} 帧 ${currentSrcFrame}`}
       </div>
       </div>
 
       {/* 第4区：底部控制区，flex:1 可滚动 */}
       <div style={{ flex: "1 1 auto", overflowY: "auto", minHeight: 0, WebkitOverflowScrolling: "touch" }}>
-        {/* 剪辑 Tab 内容区：ClipToolbar + 跳剪辑点 + 磁吸/剪切/跨项目粘贴 + 粘贴属性 */}
+        {/* 剪辑 Tab：ClipToolbar + 跳剪辑点 + 磁吸/剪切/跨项目粘贴 */}
         <div style={{ display: activeTab === "cut" ? "block" : "none" }}>
       <ClipToolbar
         hasClip={!!currentClip && currentGroupId === 0}
@@ -1476,47 +1541,24 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       />
       {/* O-18/O-22 跳剪辑点 + 首尾跳转 + O-06 磁吸开关 + O-08 剪切/跨项目粘贴 */}
       <div style={{ display: "flex", gap: 4, marginBottom: 6, flexWrap: "wrap" }}>
-        <button disabled={!currentClip} onClick={handleJumpStart} title="中线跳到时间线最开头(0秒)" style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>⏮ 开头</button>
-        <button disabled={!currentClip} onClick={handleJumpPrevCut} title="中线跳到当前片段的开头" style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>◀ 上一段</button>
-        <button disabled={!currentClip} onClick={handleJumpNextCut} title="中线跳到下一段的开头" style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>下一段 ▶</button>
-        <button disabled={!currentClip} onClick={handleJumpEnd} title="中线跳到时间线最末尾" style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>结尾 ⏭</button>
-        <button disabled={!currentClip} onClick={toggleSnap} style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>{snapEnabled ? "磁吸开" : "磁吸关"}</button>
-        <button disabled={!currentClip} onClick={handleCut} style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>剪切</button>
-        <button disabled={!currentClip} onClick={handlePasteCrossProject} style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>跨项目粘贴</button>
+        <button disabled={!currentClip} onClick={handleJumpStart} title="中线跳到时间线最开头(0秒)" style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }}>⏮ 开头</button>
+        <button disabled={!currentClip} onClick={handleJumpPrevCut} title="中线跳到当前片段的开头" style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }}>◀ 上一段</button>
+        <button disabled={!currentClip} onClick={handleJumpNextCut} title="中线跳到下一段的开头" style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }}>下一段 ▶</button>
+        <button disabled={!currentClip} onClick={handleJumpEnd} title="中线跳到时间线最末尾" style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }}>结尾 ⏭</button>
+        <button disabled={!currentClip} onClick={toggleSnap} style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }}>{snapEnabled ? "磁吸开" : "磁吸关"}</button>
+        <button disabled={!currentClip} onClick={handleCut} style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }}>剪切</button>
+        <button disabled={!currentClip} onClick={handlePasteCrossProject} style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }}>跨项目粘贴</button>
       </div>
-      <button disabled={!currentClip || !clipboardAttrs} onClick={async () => {
-        if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
-        if (!currentClip || !clipboardAttrs) return;
-        const t = { tx: clipboardAttrs.tx, ty: clipboardAttrs.ty, scale: clipboardAttrs.scale, rotation: clipboardAttrs.rotation, flip_h: clipboardAttrs.flip_h, flip_v: clipboardAttrs.flip_v };
-        // 保存旧值用于失败回滚(P1-4)
-        const oldTransform = transform;
-        const oldFitMode = fitMode;
-        // 粘贴属性时已立即保存，设置标志跳过随后由 setTransformState 触发的防抖保存，避免双重历史
-        skipNextDebounce.current = true;
-        setTransformState(t);
-        setFitMode(clipboardAttrs.fit_mode);
-        // 立即持久化，不依赖 800ms 防抖，避免防抖触发前切走片段导致丢失(bug4)
-        pendingRef.current = null; // 清掉防抖待保存，避免一次粘贴产生两条历史记录(双重历史)
-        try {
-          await apiSetTransform(projectId, currentClip.id, { ...t, fit_mode: clipboardAttrs.fit_mode });
-          setCanUndo(true);
-          setLastAction("属性已粘贴");
-        } catch {
-          // 失败回滚 transform state(P1-4)
-          setTransformState(oldTransform);
-          setFitMode(oldFitMode);
-          setLastError("粘贴失败");
-        }
-        setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
-      }} style={{ fontSize: 12, padding: "10px 12px", minHeight: 44 }}>粘贴属性</button>
       </div>
 
-        {/* 属性 Tab 内容区：GroupToolbar + ParamPanel + 左移/右移/多选/批量删除/AI计划 */}
-        <div style={{ display: activeTab === "props" ? "block" : "none", paddingBottom: 12 }}>
+        {/* 移动 Tab：组操作 + 左右移动片段 + 多选/批量删除 */}
+        <div style={{ display: activeTab === "move" ? "block" : "none", paddingBottom: 12 }}>
       <GroupToolbar
         grouped={currentGroupId !== 0}
         hasActiveGroup={activeGroupId !== 0}
         hasClip={!!currentClip}
+        groupOptions={groupOptions}
+        activeGroupId={activeGroupId}
         onNew={gNew}
         onJoin={gJoin}
         onLeave={gLeave}
@@ -1525,49 +1567,38 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onMoveLeft={handleGMoveLeft}
         onMoveRight={handleGMoveRight}
         onDissolve={gDissolve}
+        onSelectGroup={handleSelectGroup}
       />
-      {/* 左移/右移片段（从剪辑 Tab 移来，与属性语义更近，避免剪辑 Tab 拥挤） */}
+      {/* 左移/右移片段 */}
       <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
-        <button disabled={!currentClip || currentGroupId !== 0} onClick={() => handleMove(-1)} style={{ minHeight: 44, padding: "8px 12px", fontSize: 12 }}>◀ 左移片段</button>
-        <button disabled={!currentClip || currentGroupId !== 0} onClick={() => handleMove(1)} style={{ minHeight: 44, padding: "8px 12px", fontSize: 12 }}>右移片段 ▶</button>
+        <button disabled={!currentClip || currentGroupId !== 0} onClick={() => handleMove(-1)} style={{ minHeight: 30, padding: "6px 8px", fontSize: 12 }}>◀ 左移片段</button>
+        <button disabled={!currentClip || currentGroupId !== 0} onClick={() => handleMove(1)} style={{ minHeight: 30, padding: "6px 8px", fontSize: 12 }}>右移片段 ▶</button>
       </div>
-      {/* 多选模式 + 批量删除（从剪辑 Tab 移来） */}
+      {/* 多选模式 + 批量删除 */}
       <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
-        <button onClick={toggleMultiSelect} style={{ fontSize: 12, padding: "8px 12px", borderRadius: 4, border: "1px solid #555", background: multiSelectMode ? "#0a84ff" : "#333", color: "#eee", cursor: "pointer", minHeight: 44 }}>
+        <button onClick={toggleMultiSelect} style={{ fontSize: 12, padding: "6px 8px", borderRadius: 4, border: "1px solid #555", background: multiSelectMode ? "#0a84ff" : "#333", color: "#eee", cursor: "pointer", minHeight: 30 }}>
           {multiSelectMode ? "退出多选" : "多选"}
         </button>
         {multiSelectMode && (
           <button
             disabled={selectedClipIds.size === 0}
             onClick={handleBatchDelete}
-            style={{ fontSize: 12, padding: "8px 12px", borderRadius: 4, border: "1px solid #555", background: "#333", color: "#eee", cursor: selectedClipIds.size === 0 ? "default" : "pointer", opacity: selectedClipIds.size === 0 ? 0.4 : 1, minHeight: 44 }}
+            style={{ fontSize: 12, padding: "6px 8px", borderRadius: 4, border: "1px solid #555", background: "#333", color: "#eee", cursor: selectedClipIds.size === 0 ? "default" : "pointer", opacity: selectedClipIds.size === 0 ? 0.4 : 1, minHeight: 30 }}
           >
             批量删除 ({selectedClipIds.size})
           </button>
         )}
       </div>
-      {/* AI 计划按钮（从剪辑 Tab 移来）：仅在有片段时可见，loading 态禁用并显示"生成中..." */}
-      {clips.length > 0 && (
-        <div style={{ marginBottom: 6 }}>
-          <button
-            onClick={handleGenerateAIPlan}
-            disabled={!currentClip || generatingPlan}
-            style={{ fontSize: 12, padding: "8px 12px", borderRadius: 4, border: "1px solid #555", background: generatingPlan ? "#555" : "#333", color: "#eee", cursor: (!currentClip || generatingPlan) ? "default" : "pointer", opacity: (!currentClip || generatingPlan) ? 0.6 : 1, minHeight: 44 }}
-          >
-            {generatingPlan ? "生成中..." : "✨ 生成 AI 计划"}
-          </button>
-        </div>
-      )}
+      </div>
 
-      {/* ParamPanel：当前片段的画面参数 */}
+        {/* 属性 Tab：ParamPanel（含粘贴属性，紧邻复制属性） */}
+        <div style={{ display: activeTab === "props" ? "block" : "none", paddingBottom: 12 }}>
       <ParamPanel
         transform={transform}
         fitMode={fitMode}
         onChange={handleParamChange}
         onFitModeChange={handleFitModeChange}
         onSave={handleParamSave}
-        aspect={aspect}
-        onAspectChange={handleAspectChange}
         onCopyAttrs={handleCopyAttrs}
         onReplaceSource={handleReplace}
         hasClip={!!currentClip}
@@ -1595,7 +1626,47 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onApplyPlanItem={handleApplyAIPlanItem}
         onRejectPlanItem={handleRejectAIPlanItem}
         applyingPlan={applyingPlan}
+        onPasteAttrs={handlePasteAttrs}
+        canPaste={!!clipboardAttrs}
       />
+      </div>
+
+        {/* AI Tab：AI 计划生成/应用/拒绝 + AI 建议获取 */}
+        <div style={{ display: activeTab === "ai" ? "block" : "none", paddingBottom: 12 }}>
+      {/* AI 计划 */}
+      {clips.length > 0 && (
+        <div style={{ marginBottom: 8 }}>
+          <h4 style={{ margin: "0 0 6px" }}>AI 计划</h4>
+          <button
+            onClick={handleGenerateAIPlan}
+            disabled={!currentClip || generatingPlan}
+            style={{ fontSize: 12, padding: "6px 8px", borderRadius: 4, border: "1px solid #555", background: generatingPlan ? "#555" : "#333", color: "#eee", cursor: (!currentClip || generatingPlan) ? "default" : "pointer", opacity: (!currentClip || generatingPlan) ? 0.6 : 1, minHeight: 30 }}
+          >
+            {generatingPlan ? "生成中..." : "✨ 生成 AI 计划"}
+          </button>
+          {planItems.length > 0 && (
+            <div style={{ fontSize: 12, color: "#aaa", marginTop: 4 }}>
+              当前计划 {planItems.length} 项，在 Timeline 中查看覆盖层，点击接受/拒绝
+            </div>
+          )}
+        </div>
+      )}
+      {/* AI 学习建议 */}
+      <div style={{ marginBottom: 8 }}>
+        <h4 style={{ margin: "0 0 6px" }}>AI 学习建议</h4>
+        <button
+          onClick={handleFetchAISuggestion}
+          disabled={!currentClip || !online || suggestionLoading}
+          style={{ fontSize: 12, padding: "6px 8px", borderRadius: 4, border: "1px solid #555", background: suggestionLoading ? "#555" : "#333", color: "#eee", cursor: (!currentClip || suggestionLoading) ? "default" : "pointer", opacity: (!currentClip || suggestionLoading) ? 0.6 : 1, minHeight: 30 }}
+        >
+          {suggestionLoading ? "AI思考中…" : "💡 获取 AI 建议"}
+        </button>
+        {aiSuggestion && (
+          <div style={{ fontSize: 12, color: "#aaa", marginTop: 4 }}>
+            建议显示在预览区右上角气泡中
+          </div>
+        )}
+      </div>
       </div>
 
         {/* 素材 Tab 内容区：SourceBrowser + SourceLibrary */}

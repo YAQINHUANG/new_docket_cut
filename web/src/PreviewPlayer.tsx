@@ -59,6 +59,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   const bgVideoRef = useRef<HTMLVideoElement>(null); // 模糊背景层视频
   const containerRef = useRef<HTMLDivElement>(null);
   const [gear, setGear] = useState(1);
+  // 控制栏可隐藏，避免遮挡视频画面
+  const [controlsVisible, setControlsVisible] = useState(true);
   // F-02 弱网自动降级 480p：监听 navigator.connection，2g/3g 或 rtt>500ms 切到 proxy480
   const [useLowProxy, setUseLowProxy] = useState(false);
   useEffect(() => {
@@ -401,12 +403,13 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
       style={{
-        aspectRatio: aspect.replace(":", "/"),
         position: "relative",
         overflow: "hidden",
         background: "#000",
         borderRadius: 8,
         touchAction: "none",
+        width: "100%",
+        height: "100%",
       }}
     >
       {/* 模糊背景层：fitMode==="blur" 时铺满容器，提供模糊背景填充(L-09) */}
@@ -486,7 +489,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
           onPointerCancel={handleProgressUp}
           style={{
             position: "absolute",
-            bottom: 42,
+            bottom: 36,
             left: 8,
             right: 8,
             height: 6,
@@ -525,47 +528,59 @@ export const PreviewPlayer = memo(function PreviewPlayer({
         </div>
       )}
 
-      {/* Controls */}
-      <div
+      {/* 控制栏切换按钮：点击显示/隐藏控制栏 */}
+      <button
+        aria-label={controlsVisible ? "隐藏控制栏" : "显示控制栏"}
+        onClick={() => setControlsVisible((v) => !v)}
         style={{
           position: "absolute",
-          bottom: 0,
-          left: 0,
-          right: 0,
-          padding: "4px 8px",
-          background: "rgba(0,0,0,0.6)",
-          display: "flex",
-          gap: 8,
-          alignItems: "center",
-          justifyContent: "center",
-          zIndex: 2,
+          top: 2,
+          right: 2,
+          width: 24,
+          height: 24,
+          minHeight: 24,
+          minWidth: 24,
+          fontSize: 11,
+          padding: 0,
+          background: "rgba(0,0,0,0.5)",
+          border: "none",
+          borderRadius: 4,
+          color: "#fff",
+          cursor: "pointer",
+          zIndex: 4,
         }}
       >
-        <button aria-label="Step backward" onClick={() => handleStep(-1)}>
-          ⏪
-        </button>
-        <button
-          aria-label={playing ? "Pause" : "Play"}
-          onClick={handlePlayPause}
+        {controlsVisible ? "▾" : "▴"}
+      </button>
+
+      {/* Controls：紧凑控制栏，可隐藏 */}
+      {controlsVisible && (
+        <div
+          style={{
+            position: "absolute",
+            bottom: 0,
+            left: 0,
+            right: 0,
+            padding: "2px 4px",
+            background: "rgba(0,0,0,0.55)",
+            display: "flex",
+            gap: 4,
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 2,
+          }}
         >
-          {playing ? "⏸" : "▶️"}
-        </button>
-        <button aria-label="Step forward" onClick={() => handleStep(1)}>
-          ⏩
-        </button>
-        <button aria-label="Cycle gear" onClick={cycleGear}>
-          {gear}
-        </button>
-        <button aria-label="Cycle speed" onClick={() => {
-          const idx = SPEED_OPTIONS.indexOf(speed);
-          onSpeedChange?.(SPEED_OPTIONS[(idx + 1) % SPEED_OPTIONS.length]);
-        }}>
-          {speed}x
-        </button>
-        <button aria-label="Fullscreen" onClick={handleFullscreen}>
-          ⛶
-        </button>
-      </div>
+          <button aria-label="Step backward" onClick={() => handleStep(-1)} style={{ minHeight: 28, minWidth: 32, fontSize: 13, padding: "2px 4px" }}>⏪</button>
+          <button aria-label={playing ? "Pause" : "Play"} onClick={handlePlayPause} style={{ minHeight: 28, minWidth: 32, fontSize: 13, padding: "2px 4px" }}>{playing ? "⏸" : "▶️"}</button>
+          <button aria-label="Step forward" onClick={() => handleStep(1)} style={{ minHeight: 28, minWidth: 32, fontSize: 13, padding: "2px 4px" }}>⏩</button>
+          <button aria-label="Cycle gear" onClick={cycleGear} style={{ minHeight: 28, minWidth: 28, fontSize: 12, padding: "2px 4px" }}>{gear}</button>
+          <button aria-label="Cycle speed" onClick={() => {
+            const idx = SPEED_OPTIONS.indexOf(speed);
+            onSpeedChange?.(SPEED_OPTIONS[(idx + 1) % SPEED_OPTIONS.length]);
+          }} style={{ minHeight: 28, minWidth: 36, fontSize: 12, padding: "2px 4px" }}>{speed}x</button>
+          <button aria-label="Fullscreen" onClick={handleFullscreen} style={{ minHeight: 28, minWidth: 28, fontSize: 13, padding: "2px 4px" }}>⛶</button>
+        </div>
+      )}
     </div>
   );
 });

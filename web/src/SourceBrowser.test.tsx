@@ -14,10 +14,16 @@ vi.mock("./api", () => ({
   browse: mockBrowse,
   probeFile: mockProbeFile,
   uploadSource: mockUploadSource,
+  fileFrameURL: (path: string) => `/api/file-frame?path=${encodeURIComponent(path)}`,
 }));
 
 vi.mock("./SourcePreviewModal", () => ({
   SourcePreviewModal: mockPreviewModal,
+}));
+
+vi.mock("./mediaFmt", () => ({
+  fmtDuration: (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`,
+  fmtDims: (w?: number, h?: number) => w && h ? `${w}x${h}` : "",
 }));
 
 import { SourceBrowser } from "./SourceBrowser";
@@ -168,25 +174,7 @@ describe("SourceBrowser UX 打磨", () => {
     await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining("上传失败")));
   });
 
-  it("文件信息弹窗按 rotation 显示素材原始显示比例", async () => {
-    mockBrowse.mockResolvedValue([makeEntry("phone.mp4", "/A/phone.mp4")]);
-    mockProbeFile.mockResolvedValue({
-      codec: "h264",
-      width: 3840,
-      height: 2160,
-      rotation: 270,
-      fps: 30,
-      duration_sec: 5,
-      bitrate: 2_100_000,
-      has_audio: true,
-    });
-
-    render(<SourceBrowser basePath="/A" onImport={() => {}} projectId={1} />);
-    await screen.findByText("phone.mp4");
-    fireEvent.click(screen.getByRole("button", { name: "文件信息" }));
-
-    await waitFor(() => expect(screen.getByText(/2160×3840/)).toBeInTheDocument());
-  });
+  // V39: 文件信息弹窗（ℹ 按钮）已从 SourceBrowser 移除，相关测试已删除
 });
 
 // ---- 预览按钮：点击后在 path 模式下弹窗播放未导入文件 ----
@@ -202,16 +190,22 @@ describe("SourceBrowser 预览按钮", () => {
 
   it("视频文件行渲染预览按钮（▶）", async () => {
     mockBrowse.mockResolvedValue([makeEntry("clip.mp4", "/A/clip.mp4")]);
-    render(<SourceBrowser basePath="/A" onImport={() => {}} projectId={1} />);
+    const { container } = render(<SourceBrowser basePath="/A" onImport={() => {}} projectId={1} />);
     await screen.findByText("clip.mp4");
-    expect(screen.getByRole("button", { name: /预览视频/ })).toBeInTheDocument();
+    // V39: aria-label 从 "预览视频" 改为 "播放视频"
+    expect(screen.getByRole("button", { name: /播放视频/ })).toBeInTheDocument();
+    // 对抗性审核补测 P0：缩略图 objectFit=contain（真实比例显示，目标 #5）
+    const thumb = container.querySelector('img[alt="clip.mp4"]') as HTMLImageElement;
+    expect(thumb).toBeTruthy();
+    expect(thumb.style.objectFit).toBe("contain");
   });
 
   it("点击预览按钮打开 SourcePreviewModal path 模式弹窗", async () => {
     mockBrowse.mockResolvedValue([makeEntry("clip.mp4", "/A/clip.mp4")]);
     render(<SourceBrowser basePath="/A" onImport={() => {}} projectId={1} />);
     await screen.findByText("clip.mp4");
-    fireEvent.click(screen.getByRole("button", { name: /预览视频/ }));
+    // V39: aria-label 从 "预览视频" 改为 "播放视频"
+    fireEvent.click(screen.getByRole("button", { name: /播放视频/ }));
     expect(screen.getByTestId("preview-modal")).toBeInTheDocument();
     expect(screen.getByTestId("preview-modal").getAttribute("data-path")).toBe("/A/clip.mp4");
   });

@@ -1,22 +1,33 @@
 import { useEffect, useRef, useState, memo } from "react";
-import { browse, probeFile, uploadSource } from "./api";
+import { browse, probeFile, uploadSource, fileFrameURL } from "./api";
 import type { BrowseEntry } from "./api";
-import { fmtDims } from "./mediaFmt";
 import { SourcePreviewModal } from "./SourcePreviewModal";
+import { fmtDuration, fmtDims } from "./mediaFmt";
+
+type FileMeta = {
+  codec?: string;
+  width?: number;
+  height?: number;
+  rotation?: number;
+  fps?: number;
+  duration_sec?: number;
+  bitrate?: number;
+  has_audio?: boolean;
+};
 
 export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, projectId, onUploadComplete, onError, online = true }: { basePath: string; onImport: (paths: string[]) => void; projectId: number; onUploadComplete?: () => void; onError?: (msg: string) => void; online?: boolean }) {
   const [entries, setEntries] = useState<BrowseEntry[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [currentPath, setCurrentPath] = useState(basePath);
-  const [infoPath, setInfoPath] = useState<string | null>(null);
-  const [info, setInfo] = useState<Awaited<ReturnType<typeof probeFile>> | null>(null);
-  const [infoLoading, setInfoLoading] = useState(false);
   // 预览未导入文件：点击 ▶ 按钮后用 path 模式弹窗播放
   const [previewPath, setPreviewPath] = useState<string | null>(null);
   // 上传状态 (L-12)
   const [uploading, setUploading] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // 文件元数据缓存（probeFile 结果按 path 缓存）
+  const [metaCache, setMetaCache] = useState<Record<string, FileMeta>>({});
+  const metaReqId = useRef(0);
 
   // browse 请求序号防竞态：快速切换目录（A→B→A）时，旧请求的延迟响应不应覆盖新请求的结果 (M-2)
   const browseReqId = useRef(0);
@@ -31,28 +42,36 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
       .catch(() => {});
   }, [currentPath]);
 
+  // 列表变化后自动探测视频文件元数据（仅视频文件，并发限制 4 避免打爆服务器）
+  useEffect(() => {
+    const videoFiles = entries.filter((e) => !e.is_dir && /\.(mp4|mov|avi|mkv|webm|m4v|flv|wmv|ts|mts|3gp)$/i.test(e.name));
+    if (videoFiles.length === 0) return;
+    const reqId = ++metaReqId.current;
+    let cancelled = false;
+    const queue = videoFiles.filter((f) => !metaCache[f.path]);
+    const CONCURRENCY = 4;
+    async function run() {
+      while (queue.length > 0 && !cancelled && reqId === metaReqId.current) {
+        const batch = queue.splice(0, CONCURRENCY);
+        await Promise.all(batch.map(async (f) => {
+          try {
+            const m = await probeFile(f.path);
+            if (cancelled || reqId !== metaReqId.current) return;
+            setMetaCache((prev) => ({ ...prev, [f.path]: m }));
+          } catch { /* 静默失败，卡片仅显示文件名 */ }
+        }));
+      }
+    }
+    run();
+    return () => { cancelled = true; };
+  }, [entries]); // eslint-disable-line react-hooks/exhaustive-deps
+
   function toggle(p: string) {
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(p)) next.delete(p); else next.add(p);
       return next;
     });
-  }
-
-  const infoReqId = useRef(0);
-  async function showInfo(path: string) {
-    const reqId = ++infoReqId.current;
-    setInfoPath(path);
-    setInfoLoading(true);
-    try {
-      const data = await probeFile(path);
-      if (reqId !== infoReqId.current) return;
-      setInfo(data);
-    } catch {
-      if (reqId !== infoReqId.current) return;
-      setInfo(null);
-    }
-    if (reqId === infoReqId.current) setInfoLoading(false);
   }
 
   // 手机本地上传 (L-12)
@@ -71,12 +90,14 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
     }
   }
 
+  const isVideo = (name: string) => /\.(mp4|mov|avi|mkv|webm|m4v|flv|wmv|ts|mts|3gp)$/i.test(name);
+
   return (
     <div>
-      <div className="row" style={{ fontSize: 14, marginBottom: 8 }}>
-        <button onClick={() => setCurrentPath((p) => { const parent = p.substring(0, p.lastIndexOf("/")); return parent === basePath || parent.startsWith(basePath + "/") ? parent : basePath; })} title="返回上级目录">← 上级</button>
-        <span style={{ marginLeft: 8, color: "#aaa", overflow: "hidden", textOverflow: "ellipsis" }}>{currentPath}</span>
-        <button onClick={() => fileInputRef.current?.click()} disabled={uploading || !online} style={{ marginLeft: "auto", fontSize: 12, padding: "2px 8px", opacity: uploading || !online ? 0.5 : 1 }} title={online ? "上传视频文件" : "离线模式不可上传"}>上传</button>
+      <div className="row" style={{ fontSize: 13, marginBottom: 6 }}>
+        <button onClick={() => setCurrentPath((p) => { const parent = p.substring(0, p.lastIndexOf("/")); return parent === basePath || parent.startsWith(basePath + "/") ? parent : basePath; })} title="返回上级目录" style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }}>← 上级</button>
+        <span style={{ marginLeft: 6, color: "#aaa", overflow: "hidden", textOverflow: "ellipsis", fontSize: 11, flex: 1 }}>{currentPath}</span>
+        <button onClick={() => fileInputRef.current?.click()} disabled={uploading || !online} style={{ marginLeft: "auto", fontSize: 12, padding: "6px 8px", minHeight: 30, opacity: uploading || !online ? 0.5 : 1 }} title={online ? "上传视频文件" : "离线模式不可上传"}>上传</button>
         <input
           type="file"
           accept="video/*"
@@ -97,50 +118,76 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
           <span style={{ fontSize: 11, color: "#888" }}>上传中 {uploadPct}%</span>
         </div>
       )}
-      {entries.map((e) => (
-        <div key={e.path} className="list-item row" style={{ justifyContent: "space-between" }}>
-          <span onClick={() => e.is_dir && setCurrentPath(e.path)} style={{ flex: 1, cursor: e.is_dir ? "pointer" : "default", overflow: "hidden" }}>
-            {e.is_dir ? "📁" : "🎬"} <span>{e.name}</span>
-            {e.size && <span style={{ fontSize: 10, color: "#888", marginLeft: 4 }}>{(e.size / 1e6).toFixed(1)}MB</span>}
-          </span>
-          {!e.is_dir && (
-            <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
-              <button
-                onClick={() => setPreviewPath(e.path)}
-                title="预览视频"
-                aria-label="预览视频"
-                style={{ minHeight: 44, minWidth: 44, fontSize: 14, padding: "0 4px", border: "none", background: "transparent", cursor: "pointer", borderRadius: 4, display: "flex", alignItems: "center", justifyContent: "center" }}
-              >▶</button>
-              <button onClick={() => showInfo(e.path)} style={{ fontSize: 10, padding: "2px 4px" }} title="查看文件信息" aria-label="文件信息">ℹ</button>
-              <input type="checkbox" checked={selected.has(e.path)} onChange={() => toggle(e.path)} title="选择该文件" />
+      {/* 文件列表：横向卡片布局（与 SourceLibrary 一致） */}
+      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        {entries.map((e) => {
+          if (e.is_dir) {
+            // 目录项：简洁行布局
+            return (
+              <div key={e.path} className="list-item row" style={{ justifyContent: "space-between", padding: "6px 8px" }}>
+                <span onClick={() => setCurrentPath(e.path)} style={{ flex: 1, cursor: "pointer", overflow: "hidden", fontSize: 13 }}>
+                  📁 <span>{e.name}</span>
+                </span>
+              </div>
+            );
+          }
+          // 视频文件项：卡片布局（缩略图 + metadata + 播放 + 选择）
+          const meta = metaCache[e.path];
+          const dur = meta?.duration_sec ? fmtDuration(meta.duration_sec) : "";
+          const dims = meta ? fmtDims(meta.width, meta.height, meta.rotation) : "";
+          const codec = meta?.codec?.toUpperCase() ?? "";
+          const fps = meta?.fps ? Math.round(meta.fps) + "fps" : "";
+          const sizeStr = e.size ? (e.size / 1e6).toFixed(1) + "MB" : "";
+          const isVid = isVideo(e.name);
+          return (
+            <div key={e.path} className="list-item row" style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px", opacity: 0.95 }}>
+              {/* 缩略图区 */}
+              <div style={{ position: "relative", width: 64, height: 48, flexShrink: 0, borderRadius: 4, overflow: "hidden", background: "#000" }}>
+                {isVid ? (
+                  <>
+                    <img
+                      src={fileFrameURL(e.path)}
+                      alt={e.name}
+                      loading="lazy"
+                      style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+                      onError={(ev) => { (ev.currentTarget as HTMLImageElement).style.display = "none"; const fb = (ev.currentTarget as HTMLImageElement).nextElementSibling as HTMLElement | null; if (fb) fb.style.display = "flex"; }}
+                    />
+                    <div style={{ position: "absolute", inset: 0, display: "none", alignItems: "center", justifyContent: "center", fontSize: 22 }}>🎬</div>
+                  </>
+                ) : (
+                  <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 22 }}>📄</div>
+                )}
+                {dur && <span style={{ position: "absolute", bottom: 2, right: 2, background: "rgba(0,0,0,0.7)", color: "#fff", fontSize: 9, padding: "1px 4px", borderRadius: 2 }}>{dur}</span>}
+              </div>
+              {/* 信息区 */}
+              <div style={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
+                <div style={{ fontSize: 12, color: "#eee", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{e.name}</div>
+                <div style={{ fontSize: 10, color: "#888", marginTop: 2 }}>
+                  {dims && <span>{dims} </span>}
+                  {fps && <span>· {fps} </span>}
+                  {codec && <span>· {codec} </span>}
+                  {sizeStr && <span>· {sizeStr}</span>}
+                </div>
+              </div>
+              {/* 操作按钮 */}
+              {isVid && (
+                <div style={{ display: "flex", gap: 4, alignItems: "center", flexShrink: 0 }}>
+                  <button
+                    onClick={() => setPreviewPath(e.path)}
+                    title="播放视频"
+                    aria-label="播放视频"
+                    style={{ minHeight: 30, minWidth: 30, fontSize: 12, padding: "4px 8px", border: "none", background: "transparent", cursor: "pointer", borderRadius: 4, display: "flex", alignItems: "center", justifyContent: "center" }}
+                  >▶ 播放</button>
+                  <input type="checkbox" checked={selected.has(e.path)} onChange={() => toggle(e.path)} title="选择该文件" style={{ minWidth: 24, minHeight: 24 }} />
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      ))}
+          );
+        })}
+      </div>
       {selected.size > 0 && (
         <div style={{ marginTop: 8 }}>
-          <button onClick={() => { onImport([...selected]); setSelected(new Set()); }} title="导入选中的文件到项目">导入选中 ({selected.size})</button>
-        </div>
-      )}
-
-      {/* 文件信息弹窗 */}
-      {infoPath && (
-        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.8)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 999 }}>
-          <div style={{ background: "#1c1c1e", borderRadius: 8, padding: 16, maxWidth: "80%", minWidth: 260 }}>
-            <h4 style={{ margin: "0 0 8px" }}>{infoPath.split("/").pop()}</h4>
-            {infoLoading && <p>探测中…</p>}
-            {info && !infoLoading && (
-              <div style={{ fontSize: 13, lineHeight: 1.8 }}>
-                <div>{fmtDims(info.width, info.height, info.rotation)} · {Math.round(info.fps)}fps</div>
-                <div>编码: {info.codec?.toUpperCase()}</div>
-                <div>时长: {info.duration_sec?.toFixed(1)}s</div>
-                <div>码率: {info.bitrate ? `${(info.bitrate / 1e6).toFixed(1)} Mbps` : "—"}</div>
-                <div>音频: {info.has_audio ? "有" : "无"}</div>
-              </div>
-            )}
-            {!info && !infoLoading && <p style={{ color: "#c4452b" }}>无法探测</p>}
-            <button onClick={() => setInfoPath(null)} style={{ marginTop: 8, width: "100%" }} title="关闭文件信息">关闭</button>
-          </div>
+          <button onClick={() => { onImport([...selected]); setSelected(new Set()); }} title="导入选中的文件到项目" style={{ minHeight: 30, fontSize: 12, padding: "6px 8px" }}>导入选中 ({selected.size})</button>
         </div>
       )}
 

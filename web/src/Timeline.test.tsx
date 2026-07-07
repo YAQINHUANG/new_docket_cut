@@ -201,9 +201,9 @@ describe("Timeline Canvas 分层 + 高 DPI (阶段4)", () => {
         <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
       );
       const canvas = container.querySelector("canvas")!;
-      // W=390, H=150, dpr=2 → canvas.width=780, canvas.height=300
+      // W=390, H=100, dpr=2 → canvas.width=780, canvas.height=200（V39 H 从 150 改为 100）
       expect(canvas.width).toBe(780);
-      expect(canvas.height).toBe(300);
+      expect(canvas.height).toBe(200);
     } finally {
       Object.defineProperty(window, "devicePixelRatio", { value: orig, configurable: true });
     }
@@ -218,7 +218,7 @@ describe("Timeline Canvas 分层 + 高 DPI (阶段4)", () => {
       );
       const canvas = container.querySelector("canvas")!;
       expect(canvas.width).toBe(390);
-      expect(canvas.height).toBe(150);
+      expect(canvas.height).toBe(100);
     } finally {
       Object.defineProperty(window, "devicePixelRatio", { value: orig, configurable: true });
     }
@@ -235,7 +235,7 @@ describe("Timeline Canvas 分层 + 高 DPI (阶段4)", () => {
       const canvas = container.querySelector("canvas")!;
       // dpr=0 → 回退到 1 → canvas.width = W = 390（而非 0*390=0）
       expect(canvas.width).toBe(390);
-      expect(canvas.height).toBe(150);
+      expect(canvas.height).toBe(100);
     } finally {
       Object.defineProperty(window, "devicePixelRatio", { value: orig, configurable: true });
     }

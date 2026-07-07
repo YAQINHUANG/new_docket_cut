@@ -40,10 +40,17 @@ interface TimelineProps {
   onReorder?: (fromClipId: number, toIndex: number) => void;
   // 容器实际宽度变化时通知父组件，用于计算中线偏移（修复 centerOffsetSec 硬编码 195 导致 split 偏移/起点移出开头）
   onWidthChange?: (w: number) => void;
+  // 全局控制（所有 Tab 可见）：撤销/重做/输出比例
+  onUndo?: () => void;
+  onRedo?: () => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  aspect?: string;
+  onAspectChange?: (ratio: string) => void;
 }
 
 // 时间线 x 轴单位为「秒」：每段宽度 = (out-in)/源fps × pxPerSecond，宽度与时长成正比(混合 fps 不失真)。
-export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe, planItems, onApplyPlanItem, onRejectPlanItem, applyingPlan, snapEnabled, onReorder, onWidthChange }: TimelineProps) {
+export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe, planItems, onApplyPlanItem, onRejectPlanItem, applyingPlan, snapEnabled, onReorder, onWidthChange, onUndo, onRedo, canUndo, canRedo, aspect, onAspectChange }: TimelineProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // AI 计划 overlay canvas：独立层、绝对定位、不拦截主 canvas 交互(为阶段 4 Canvas 分层预留扩展点)
   const overlayRef = useRef<HTMLCanvasElement>(null);
@@ -63,7 +70,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   const dpr = typeof window !== "undefined" ? (window.devicePixelRatio || 1) : 1;
   // 容器宽度响应式：通过 ResizeObserver 跟随父级宽度（解决硬编码 390px 在手机横屏/窄屏不适配问题）
   const [W, setW] = useState(390);
-  const H = 150;
+  const H = 100;
   const centerX = W / 2;
   const centerSec = scrollSec + centerX / pxPerSecond;
 
@@ -861,12 +868,26 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
 
   return (
     <div style={{ position: "relative" }}>
-      <div style={{ display: "flex", gap: 4, marginBottom: 4, fontSize: 12 }}>
-        <button aria-label="Step left" onClick={() => onScroll?.(scrollSec - stepSec)}>◀ {stepGear}帧</button>
-        <button aria-label="Step right" onClick={() => onScroll?.(scrollSec + stepSec)}>{stepGear}帧 ▶</button>
-        <button aria-label="Cycle timeline step" onClick={() => setStepGear(STEP_GEARS[(STEP_GEARS.indexOf(stepGear) + 1) % STEP_GEARS.length])}>步进 {stepGear}帧</button>
-        {onAddMarker && <button aria-label="Add marker" title="在中线位置添加标记；长按已有标记可删除" onClick={() => onAddMarker(centerSec)}>+ 标记</button>}
-        {onDeleteMarker && <span style={{ fontSize: 10, color: "#888" }}>长按标记删除</span>}
+      <div style={{ display: "flex", gap: 4, marginBottom: 4, fontSize: 12, alignItems: "center", flexWrap: "wrap" }}>
+        {/* 全局控制：撤销/重做（所有 Tab 可用） — 缩减到 2/3 尺寸 */}
+        {onUndo && <button aria-label="撤销" onClick={onUndo} disabled={!canUndo} style={{ opacity: canUndo ? 1 : 0.4, padding: "4px 6px", minHeight: 30, fontSize: 12 }} title="撤销">↶</button>}
+        {onRedo && <button aria-label="重做" onClick={onRedo} disabled={!canRedo} style={{ opacity: canRedo ? 1 : 0.4, padding: "4px 6px", minHeight: 30, fontSize: 12 }} title="重做">↷</button>}
+        <button aria-label="Step left" onClick={() => onScroll?.(scrollSec - stepSec)} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12 }}>◀ {stepGear}帧</button>
+        <button aria-label="Step right" onClick={() => onScroll?.(scrollSec + stepSec)} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12 }}>{stepGear}帧 ▶</button>
+        <button aria-label="Cycle timeline step" onClick={() => setStepGear(STEP_GEARS[(STEP_GEARS.indexOf(stepGear) + 1) % STEP_GEARS.length])} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12 }}>步进 {stepGear}帧</button>
+        {onAddMarker && <button aria-label="Add marker" title="在中线位置添加标记；长按已有标记可删除" onClick={() => onAddMarker(centerSec)} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12 }}>+ 标记</button>}
+        {/* 全局控制：输出比例下拉（所有 Tab 可用） — 缩减高度但保留 fontSize:16 防 iOS Safari 聚焦自动缩放 */}
+        {aspect && onAspectChange && (
+          <select value={aspect} onChange={(e) => onAspectChange(e.target.value)} aria-label="输出比例" style={{ fontSize: 16, padding: "2px 4px", minHeight: 30 }} title="输出比例">
+            <option value="16:9">16:9</option>
+            <option value="9:16">9:16</option>
+            <option value="4:3">4:3</option>
+            <option value="3:4">3:4</option>
+            <option value="1:1">1:1</option>
+            <option value="21:9">21:9</option>
+            <option value="9:21">9:21</option>
+          </select>
+        )}
         <span style={{ marginLeft: "auto", color: "#ff9500" }}>中线: {rulerLabelSec(centerSec)}</span>
       </div>
       {/* 相对容器：包裹主 canvas + overlay，让 overlay 精确覆盖主 canvas。
@@ -893,11 +914,11 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
           </div>
         )}
       </div>
-      {/* 接受/拒绝按钮：仅当有计划条目时显示 */}
+      {/* 接受/拒绝按钮：仅当有计划条目时显示 — 缩减到 2/3 尺寸与控制行一致 */}
       {planItems && planItems.length > 0 && (onApplyPlanItem || onRejectPlanItem) && (
         <div style={{ display: "flex", gap: 6, marginTop: 4, fontSize: 12 }}>
-          {onApplyPlanItem && <button disabled={applyingPlan} onClick={() => onApplyPlanItem(0)} style={{ opacity: applyingPlan ? 0.5 : 1 }}>接受 AI 计划</button>}
-          {onRejectPlanItem && <button disabled={applyingPlan} onClick={() => onRejectPlanItem(0)} style={{ opacity: applyingPlan ? 0.5 : 1 }}>拒绝</button>}
+          {onApplyPlanItem && <button disabled={applyingPlan} onClick={() => onApplyPlanItem(0)} style={{ opacity: applyingPlan ? 0.5 : 1, padding: "4px 6px", minHeight: 30, fontSize: 12 }}>接受 AI 计划</button>}
+          {onRejectPlanItem && <button disabled={applyingPlan} onClick={() => onRejectPlanItem(0)} style={{ opacity: applyingPlan ? 0.5 : 1, padding: "4px 6px", minHeight: 30, fontSize: 12 }}>拒绝</button>}
         </div>
       )}
     </div>

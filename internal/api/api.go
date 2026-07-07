@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -12,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -60,8 +62,10 @@ type SessionLocker interface {
 }
 
 type expState struct {
-	Status string `json:"status"`
-	File   string `json:"file,omitempty"`
+	Status   string  `json:"status"`
+	File     string  `json:"file,omitempty"`
+	Progress float64 `json:"progress,omitempty"` // 0-1，导出进度百分比
+	ETA      string  `json:"eta,omitempty"`      // 剩余时间估算，如 "约 2 分 30 秒"
 }
 
 type server struct {
@@ -183,6 +187,7 @@ func (s *server) registerRoutes(r *gin.Engine) {
 	authed.GET("/probe-file", s.probeFileHandler)
 	// 预览未导入的文件：复用 pathAllowed 校验防路径穿越，c.File 支持 Range 请求
 	authed.GET("/preview-file", s.previewFileHandler)
+	authed.GET("/file-frame", s.fileFrameHandler)
 	authed.GET("/projects/:id/sources/:sid/frame", s.frameHandler)
 	authed.GET("/projects/:id/sources/:sid/strip/*n", s.stripHandler)
 	authed.GET("/projects/:id/sources/:sid/waveform", s.waveformHandler)
@@ -881,6 +886,18 @@ func (s *server) export(c *gin.Context) {
 	}
 
 	s.setExport(pid, &expState{Status: "running"})
+	// 计算成片总时长（秒），用于进度百分比和 ETA 估算
+	totalSec := 0.0
+	for _, c := range ec {
+		sp := c.Speed
+		if sp <= 0 {
+			sp = 1
+		}
+		// 防护 OutSec<=InSec 异常数据导致 totalSec 减少或负数（审核 P1）
+		if c.OutSec > c.InSec {
+			totalSec += (c.OutSec - c.InSec) / sp
+		}
+	}
 	go func() {
 		defer os.RemoveAll(cmdDir) // 清理 sendcmd 命令文件 (M-1)
 		defer func() {
@@ -892,11 +909,13 @@ func (s *server) export(c *gin.Context) {
 			}
 		}()
 		args := media.ExportArgsV2(ec, opts)
+		// 追加 -progress pipe:1，让 FFmpeg 周期性输出进度到 stdout（key=value 格式）
+		args = append(args, "-progress", "pipe:1")
 		err := media.RunWithRetry(3, func() error {
 			s.pubProgress(pid, rec.ID, "export", "running")
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 			defer cancel()
-			return media.Run(ctx, s.d.FFmpegBin, args)
+			return s.runFFmpegWithProgress(ctx, pid, args, totalSec)
 		}, time.Sleep)
 		if err != nil {
 			// 记录失败原因(含 ffmpeg stderr)，便于排查导出失败
@@ -1096,6 +1115,74 @@ func (s *server) setExport(pid int64, st *expState) {
 	s.mu.Unlock()
 }
 
+// getExportProgress 返回当前导出进度（0-1），用于重试时防止进度回跳（审核 P1）。
+func (s *server) getExportProgress(pid int64) float64 {
+	s.mu.Lock()
+	st := s.exports[pid]
+	s.mu.Unlock()
+	if st == nil {
+		return 0
+	}
+	return st.Progress
+}
+
+// runFFmpegWithProgress 启动 FFmpeg 并解析 -progress 输出，周期性更新导出进度和 ETA。
+// totalSec 是成片总时长（秒），用于计算 progress=processed/total 和 eta=remaining/speed。
+func (s *server) runFFmpegWithProgress(ctx context.Context, pid int64, args []string, totalSec float64) error {
+	cmd := exec.CommandContext(ctx, s.d.FFmpegBin, args...)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("ffmpeg stdout pipe: %w", err)
+	}
+	// stderr 保留给 RunWithRetry 的错误信息（CombinedOutput 已弃用，改用 Stderr）
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("ffmpeg start: %w", err)
+	}
+	// 解析 -progress 输出：每秒一组 key=value，最后一行 progress=continue/end
+	scanner := bufio.NewScanner(stdout)
+	var processedSec, speed float64
+	for scanner.Scan() {
+		line := scanner.Text()
+		switch {
+		case strings.HasPrefix(line, "out_time_us="):
+			us, _ := strconv.ParseInt(strings.TrimPrefix(line, "out_time_us="), 10, 64)
+			processedSec = float64(us) / 1e6
+		case strings.HasPrefix(line, "speed="):
+			v := strings.TrimSuffix(strings.TrimPrefix(line, "speed="), "x")
+			speed, _ = strconv.ParseFloat(v, 64)
+		case strings.HasPrefix(line, "progress="):
+			// 每组进度输出结束，更新 expState
+			if totalSec > 0 && processedSec > 0 {
+				p := processedSec / totalSec
+				if p > 0.99 {
+					p = 0.99
+				}
+				// 重试进度回跳防护：若当前已有更大进度（重试场景），不回退（审核 P1）
+				if cur := s.getExportProgress(pid); cur > p {
+					continue
+				}
+				eta := ""
+				if speed > 0 && processedSec < totalSec {
+					remaining := (totalSec - processedSec) / speed
+					secs := int(remaining)
+					if secs < 60 {
+						eta = "约 " + strconv.Itoa(secs) + " 秒"
+					} else {
+						eta = "约 " + strconv.Itoa(secs/60) + " 分 " + strconv.Itoa(secs%60) + " 秒"
+					}
+				}
+				s.setExport(pid, &expState{Status: "running", Progress: p, ETA: eta})
+			}
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		return fmt.Errorf("ffmpeg failed: %v\n%s", err, stderr.String())
+	}
+	return nil
+}
+
 func (s *server) serveFile(c *gin.Context) {
 	rel := filepath.Clean(c.Param("path"))
 	// 路由通配符 *path 返回的值带前导斜杠（如 "/proxy/1.mp4"），filepath.Join 当第二参数是绝对路径时会
@@ -1219,7 +1306,9 @@ func (s *server) browseHandler(c *gin.Context) {
 			continue
 		}
 		ext := strings.ToLower(filepath.Ext(name))
-		if ext == ".mp4" || ext == ".mov" {
+		// 视频格式白名单与前端 SourceBrowser isVideo 正则一致
+		switch ext {
+		case ".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v", ".flv", ".wmv", ".ts", ".mts", ".3gp":
 			out = append(out, map[string]any{"name": name, "path": full, "is_dir": false, "size": info.Size()})
 		}
 	}
@@ -1239,6 +1328,45 @@ func (s *server) previewFileHandler(c *gin.Context) {
 		return
 	}
 	c.File(path)
+}
+
+// fileFrameHandler 从未导入文件提取第 1 秒的缩略图帧。
+// 缓存到 dataDir/file_frames/<hash>.jpg 避免重复提取。
+func (s *server) fileFrameHandler(c *gin.Context) {
+	path := c.Query("path")
+	if path == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "path required"})
+		return
+	}
+	if !s.pathAllowed(path) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "path not allowed"})
+		return
+	}
+	h, err := media.QuickHash(path)
+	if err != nil || h == "" {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "hash failed"})
+		return
+	}
+	dir := filepath.Join(s.d.DataDir, "file_frames")
+	ensureDir(dir)
+	fpath := filepath.Join(dir, h+".jpg")
+	if _, err := os.Stat(fpath); os.IsNotExist(err) {
+		// 探测时长，短视频用中点而非第 1 秒避免 seek 越界
+		atSec := 1.0
+		pctx, pcancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+		meta, perr := media.Probe(pctx, s.d.FFprobe, path)
+		pcancel()
+		if perr == nil && meta.DurationSec > 0 && meta.DurationSec < 1.0 {
+			atSec = meta.DurationSec / 2
+		}
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
+		defer cancel()
+		if err := media.Run(ctx, s.d.FFmpegBin, media.FrameArgs(path, fpath, atSec)); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "frame extraction failed"})
+			return
+		}
+	}
+	c.File(fpath)
 }
 
 func (s *server) frameHandler(c *gin.Context) {

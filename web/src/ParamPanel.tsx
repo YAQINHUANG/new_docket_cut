@@ -3,16 +3,12 @@ import type { Transform } from "./transform";
 import type { Keyframe, AIPlanItem } from "./api";
 import { hasKeyframeAt } from "./keyframeMath";
 
-const ASPECTS = ["16:9", "9:16", "4:3", "3:4", "1:1", "21:9", "9:21"];
-
 interface ParamPanelProps {
   transform: Transform;
   fitMode: string;
   onChange: (t: Transform) => void;
   onFitModeChange: (mode: string) => void;
   onSave: () => void;
-  aspect: string;
-  onAspectChange: (ratio: string) => void;
   onCopyAttrs: () => void;
   onReplaceSource: () => void;
   hasClip: boolean;
@@ -40,10 +36,14 @@ interface ParamPanelProps {
   onApplyPlanItem?: (index: number) => void;
   onRejectPlanItem?: (index: number) => void;
   applyingPlan?: boolean;
+  onPasteAttrs?: () => void;
+  canPaste?: boolean;
 }
 
 const btnStyle: React.CSSProperties = {
-  // 触摸命中区 ≥ 44pt：padding 10px 16px + fontSize 14 + minHeight 44
+  // ParamPanel 按钮保留 44pt 触摸命中区（Apple HIG），不参与本轮"功能区缩减到 2/3"。
+  // 原因：属性面板含大量高频操作（粘贴/复制属性/调速/静音/倒放/关键帧/AI 建议），
+  // 且与 input/range 滑块共存于高密度表单中，44pt 保证误触率最低。
   padding: "10px 16px",
   fontSize: 14,
   minHeight: 44,
@@ -97,8 +97,6 @@ export const ParamPanel = memo(function ParamPanel({
   onChange,
   onFitModeChange,
   onSave,
-  aspect,
-  onAspectChange,
   onCopyAttrs,
   onReplaceSource,
   hasClip,
@@ -126,6 +124,8 @@ export const ParamPanel = memo(function ParamPanel({
   onApplyPlanItem,
   onRejectPlanItem,
   applyingPlan,
+  onPasteAttrs,
+  canPaste,
 }: ParamPanelProps) {
   // Task 6: 高级折叠开关（默认折叠）。调色/音量/淡入淡出/倒放/AI建议 移入 details
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -216,23 +216,8 @@ export const ParamPanel = memo(function ParamPanel({
         padding: "8px 0",
       }}
     >
-      {/* Row 1: Output ratio + Rotate + Flip */}
+      {/* Row 1: Rotate + Flip（输出比例已移至 Timeline 全局控制行） */}
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        <label style={labelStyle}>
-          输出比例
-          <select
-            value={aspect}
-            onChange={(e) => onAspectChange(e.target.value)}
-            style={{ ...inputStyle, width: 80, marginLeft: 4 }}
-            aria-label="输出比例"
-          >
-            {ASPECTS.map((a) => (
-              <option key={a} value={a}>
-                {a}
-              </option>
-            ))}
-          </select>
-        </label>
         <button
           style={btnStyle}
           onClick={() =>
@@ -370,6 +355,16 @@ export const ParamPanel = memo(function ParamPanel({
         >
           复制属性
         </button>
+        {onPasteAttrs && (
+          <button
+            style={!hasClip || !canPaste ? { ...btnStyle, opacity: 0.4, cursor: "default" } : btnStyle}
+            disabled={!hasClip || !canPaste}
+            onClick={onPasteAttrs}
+            title={canPaste ? "粘贴已复制的属性" : "先复制属性"}
+          >
+            粘贴属性
+          </button>
+        )}
         <button
           style={!hasClip ? { ...btnStyle, opacity: 0.4, cursor: "default" } : btnStyle}
           disabled={!hasClip}

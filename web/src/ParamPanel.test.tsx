@@ -131,13 +131,7 @@ describe("ParamPanel", () => {
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ rotation: 0 }));
   });
 
-  it("output ratio dropdown calls onAspectChange", () => {
-    const onAspectChange = vi.fn();
-    render(<ParamPanel {...baseProps} onAspectChange={onAspectChange} />);
-    const select = screen.getByLabelText("输出比例");
-    fireEvent.change(select, { target: { value: "9:16" } });
-    expect(onAspectChange).toHaveBeenCalledWith("9:16");
-  });
+  // V39: 输出比例下拉已从 ParamPanel 移至 Timeline 全局控制行，相关测试已删除
 
   it("copy attrs button calls onCopyAttrs", () => {
     const onCopyAttrs = vi.fn();
@@ -170,14 +164,7 @@ describe("ParamPanel", () => {
     expect(onSave).toHaveBeenCalled();
   });
 
-  it("renders current aspect as selected in dropdown", () => {
-    const { rerender } = render(<ParamPanel {...baseProps} aspect="9:16" />);
-    const select = screen.getByLabelText("输出比例") as HTMLSelectElement;
-    expect(select.value).toBe("9:16");
-
-    rerender(<ParamPanel {...baseProps} aspect="4:3" />);
-    expect(select.value).toBe("4:3");
-  });
+  // V39: renders current aspect as selected in dropdown 测试已删除（输出比例下拉移至 Timeline）
 
   it("renders volume slider with correct value", () => {
     render(<ParamPanel {...baseProps} volume={1.5} muted={false} />);
@@ -412,8 +399,8 @@ describe("ParamPanel 高级折叠 (Task 6)", () => {
 
   it("shows common operations directly (变换+适配+属性操作)", () => {
     render(<ParamPanel {...baseProps} hasClip={true} />);
-    // 变换
-    expect(screen.getAllByText(/变换|比例/).length).toBeGreaterThan(0);
+    // 变换（V39: 输出比例下拉已移至 Timeline，此处改为匹配实际可见的变换按钮/标签）
+    expect(screen.getAllByText(/水平镜像|垂直翻转|旋转|缩放/).length).toBeGreaterThan(0);
     // 适配
     expect(screen.getAllByText(/contain|cover|custom|blur/i).length).toBeGreaterThan(0);
     // 属性操作

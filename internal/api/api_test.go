@@ -4336,3 +4336,66 @@ func TestPreviewFileOK(t *testing.T) {
 		t.Fatalf("want file content 'fake-mp4-content' got %q", string(body))
 	}
 }
+
+// TestGetExportProgress 验证 getExportProgress 读取导出进度 (审核 P1)。
+func TestGetExportProgress(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+	srv, _ := NewWithServer(Deps{Store: st, Auth: a, FPS: 30, SessionLocker: session.New()})
+	s := srv // *server 实例
+
+	// 未设置时返回 0
+	if p := s.getExportProgress(999); p != 0 {
+		t.Fatalf("unset export progress want 0, got %v", p)
+	}
+
+	// 设置进度 0.45 → 读取应返回 0.45
+	s.setExport(1, &expState{Status: "running", Progress: 0.45, ETA: "约 30 秒"})
+	if p := s.getExportProgress(1); p != 0.45 {
+		t.Fatalf("after setExport(0.45) want 0.45, got %v", p)
+	}
+
+	// 更新为 0.80 → 读取应返回 0.80
+	s.setExport(1, &expState{Status: "running", Progress: 0.80, ETA: "约 10 秒"})
+	if p := s.getExportProgress(1); p != 0.80 {
+		t.Fatalf("after setExport(0.80) want 0.80, got %v", p)
+	}
+
+	// done 状态（Progress=0 因 omitempty）→ 读取返回 0
+	s.setExport(1, &expState{Status: "done", File: "/files/export/1.mp4"})
+	if p := s.getExportProgress(1); p != 0 {
+		t.Fatalf("done state progress want 0, got %v", p)
+	}
+}
+
+// TestExportStatusProgressField 验证 exportStatus API 返回 progress/eta 字段 (审核 P0)。
+func TestExportStatusProgressField(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	r, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
+	json.NewDecoder(r.Body).Decode(&proj)
+
+	// 通过 HTTP 调用 exportStatus，验证 JSON 中有 progress/eta 字段
+	r, _ = client.Get(apiURL(fmt.Sprintf("/projects/%d/export", proj.ID)))
+	var st struct {
+		Status   string  `json:"status"`
+		Progress float64 `json:"progress"`
+		ETA      string  `json:"eta"`
+	}
+	json.NewDecoder(r.Body).Decode(&st)
+	if st.Status != "idle" {
+		t.Fatalf("want idle, got %q", st.Status)
+	}
+	// idle 状态下 progress/eta 应为 0/空（omitempty 省略）
+	if st.Progress != 0 {
+		t.Fatalf("idle progress want 0, got %v", st.Progress)
+	}
+	if st.ETA != "" {
+		t.Fatalf("idle eta want empty, got %q", st.ETA)
+	}
+}
