@@ -619,8 +619,9 @@ func (s *Store) RefCount(sourceID int64) int {
 }
 
 // OrphanSources 返回 projectID 下无 clip 引用的源(供清理提示用)。
+// P1-4 修复：NOT IN 子查询加 project_id 范围限定，避免全表扫描 clips。
 func (s *Store) OrphanSources(projectID int64) ([]Source, error) {
-	rows, err := s.db.Query(`SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,codec,width,height,fps,rotation,is_hdr,proxy480,strip_dir,bitrate,waveform_path FROM sources WHERE project_id=? AND id NOT IN (SELECT DISTINCT source_id FROM clips WHERE source_id IS NOT NULL)`, projectID)
+	rows, err := s.db.Query(`SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,codec,width,height,fps,rotation,is_hdr,proxy480,strip_dir,bitrate,waveform_path FROM sources WHERE project_id=? AND id NOT IN (SELECT DISTINCT source_id FROM clips WHERE source_id IS NOT NULL AND project_id=?)`, projectID, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -638,16 +639,32 @@ func (s *Store) OrphanSources(projectID int64) ([]Source, error) {
 }
 
 // DeleteOrphanSource 原子删除指定孤儿源（无 clip 引用的源）(切片42)。
-// DELETE 带 NOT IN (SELECT source_id FROM clips) 子查询防并发引用：
+// DELETE 带 NOT IN (SELECT source_id FROM clips WHERE project_id=?) 子查询防并发引用：
 // 若期间另一会话 split/paste 引用了该 source，RowsAffected=0 返回 deleted=false。
 // 调用方据此返回 409 Conflict。projectID 校验防越权删除他人项目的源。
+// P1-4 修复：NOT IN 子查询加 project_id 范围限定，避免全表扫描 clips。
 func (s *Store) DeleteOrphanSource(id, projectID int64) (deleted bool, err error) {
-	res, err := s.db.Exec(`DELETE FROM sources WHERE id=? AND project_id=? AND id NOT IN (SELECT DISTINCT source_id FROM clips WHERE source_id IS NOT NULL)`, id, projectID)
+	res, err := s.db.Exec(`DELETE FROM sources WHERE id=? AND project_id=? AND id NOT IN (SELECT DISTINCT source_id FROM clips WHERE source_id IS NOT NULL AND project_id=?)`, id, projectID, projectID)
 	if err != nil {
 		return false, err
 	}
 	n, _ := res.RowsAffected()
 	return n == 1, nil
+}
+
+// CountSourcesByPath 返回引用指定路径的 source 数量（跨所有项目）(P0-1 修复)。
+// 用于 cleanupSourceFiles 删除磁盘文件前检查：若 count>1 表示该文件被其他 source 共享，
+// 不能物理删除（DuplicateSourceToProject 复制路径字段但不复制物理文件）。
+// 任意一个路径字段（path/proxy_path/proxy480/strip_dir/waveform_path）匹配即视为引用。
+func (s *Store) CountSourcesByPath(path string) (int, error) {
+	if path == "" {
+		return 0, nil
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sources WHERE path=? OR proxy_path=? OR proxy480=? OR strip_dir=? OR waveform_path=?`, path, path, path, path, path).Scan(&n); err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 // MarkSourceMissing 把源标记为缺失，用于文件不可访问时。
@@ -1314,7 +1331,10 @@ func (s *Store) TransferKeyframesTx(fromClipID, toClipID int64, shouldTransfer f
 type SnapshotData struct {
 	Clips     []ClipInput `json:"clips"`
 	Keyframes []Keyframe  `json:"keyframes,omitempty"`
-	Markers   []Marker    `json:"markers,omitempty"`
+	// P1-1 修复：移除 omitempty，空切片序列化为 [] 而非省略字段，
+	// 反序列化后为空切片（非 nil），区分旧格式快照（裸 []ClipInput，无 markers 字段，反序列化后 Markers == nil）。
+	// restoreProjectTx 据此判断：nil=旧格式快照保留现有 markers，空切片=新格式快照清空 markers。
+	Markers []Marker `json:"markers"`
 }
 
 // snapshotProject 快照项目的完整状态（片段+关键帧+标记点）(H-2, 切片40)。
@@ -1332,6 +1352,12 @@ func (s *Store) snapshotProject(projectID int64) (SnapshotData, error) {
 	markers, err := s.ListMarkers(projectID)
 	if err != nil {
 		return SnapshotData{}, err
+	}
+	// P1-1 修复：确保 Markers 为空切片而非 nil，
+	// 序列化为 [] 区分旧格式快照（裸 []ClipInput 无 markers 字段，反序列化为 nil）。
+	// restoreProjectTx 据此判断：nil=旧格式快照保留现有 markers，空切片=新格式快照清空 markers。
+	if markers == nil {
+		markers = []Marker{}
 	}
 	return SnapshotData{Clips: clips, Keyframes: kfs, Markers: markers}, nil
 }
@@ -1374,13 +1400,30 @@ func (s *Store) restoreProjectTx(tx *sql.Tx, projectID int64, data SnapshotData)
 		}
 	}
 	// 恢复标记点：先删除所有现有 markers，再插入快照中的 (切片40)
-	if _, err := tx.Exec("DELETE FROM markers WHERE project_id=?", projectID); err != nil {
-		return fmt.Errorf("delete markers: %w", err)
-	}
-	for _, m := range data.Markers {
-		if _, err := tx.Exec("INSERT INTO markers(project_id,position_sec,label,color) VALUES(?,?,?,?)",
-			projectID, m.PositionSec, m.Label, m.Color); err != nil {
-			return fmt.Errorf("insert marker: %w", err)
+	// P1-1 修复：旧格式快照（裸 []ClipInput）data.Markers == nil，
+	// 此时跳过 markers 的 DELETE+INSERT，保留现有 markers 不变（避免清空）
+	// P1-3 修复：markers INSERT 前校验 position_sec 范围和 label/color 长度
+	if data.Markers != nil {
+		if _, err := tx.Exec("DELETE FROM markers WHERE project_id=?", projectID); err != nil {
+			return fmt.Errorf("delete markers: %w", err)
+		}
+		for _, m := range data.Markers {
+			// P1-3 修复：position_sec 范围校验（0 ~ 86400 秒=24 小时）
+			if m.PositionSec < 0 || m.PositionSec > 86400 {
+				return fmt.Errorf("invalid marker position_sec: %f", m.PositionSec)
+			}
+			// P1-3 修复：label 长度校验（<=200 字符）
+			if len(m.Label) > 200 {
+				return fmt.Errorf("marker label too long: %d", len(m.Label))
+			}
+			// P1-3 修复：color 长度校验（<=32 字符，支持 #rgb/#rrggbb/rgba）
+			if len(m.Color) > 32 {
+				return fmt.Errorf("marker color too long: %d", len(m.Color))
+			}
+			if _, err := tx.Exec("INSERT INTO markers(project_id,position_sec,label,color) VALUES(?,?,?,?)",
+				projectID, m.PositionSec, m.Label, m.Color); err != nil {
+				return fmt.Errorf("insert marker: %w", err)
+			}
 		}
 	}
 	return nil

@@ -3,6 +3,7 @@ package store
 import (
 	"math"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1913,5 +1914,219 @@ func TestActionTimeRange(t *testing.T) {
 	}
 	if last != "2026-06-26T05:20:06Z" {
 		t.Errorf("last want 2026-06-26T05:20:06Z got %q", last)
+	}
+}
+
+// ---- P0+P1 修复回归测试 ----
+
+// TestCountSourcesByPath 验证跨项目文件共享路径计数 (P0-1 修复)。
+// DuplicateSourceToProject 复制 source 的 path 字段但不复制物理文件，
+// cleanupSourceFiles 删除磁盘文件前用本方法检查：count>1 表示文件被共享，不能物理删除。
+// 任意一个路径字段（path/proxy_path/proxy480/strip_dir/waveform_path）匹配即视为引用。
+func TestCountSourcesByPath(t *testing.T) {
+	s := newTestStore(t)
+	p1, _ := s.CreateProject("P1")
+	p2, _ := s.CreateProject("P2")
+	sharedPath := "/shared/media/video.mp4"
+	// 两个项目各有一个 source 引用同一 path（模拟 DuplicateSourceToProject）
+	src1, _ := s.CreateSource(p1.ID, sharedPath)
+	src2, _ := s.CreateSource(p2.ID, sharedPath)
+
+	t.Run("空字符串返回0", func(t *testing.T) {
+		if n, _ := s.CountSourcesByPath(""); n != 0 {
+			t.Fatalf("空 path 应返回 0, got %d", n)
+		}
+	})
+	t.Run("两个source共享同一path", func(t *testing.T) {
+		if n, _ := s.CountSourcesByPath(sharedPath); n != 2 {
+			t.Fatalf("共享 path 应返回 2, got %d", n)
+		}
+	})
+	t.Run("删除一个source后返回1", func(t *testing.T) {
+		s.DeleteSource(src1.ID)
+		if n, _ := s.CountSourcesByPath(sharedPath); n != 1 {
+			t.Fatalf("删除后应返回 1, got %d", n)
+		}
+	})
+	t.Run("删除全部后返回0", func(t *testing.T) {
+		s.DeleteSource(src2.ID)
+		if n, _ := s.CountSourcesByPath(sharedPath); n != 0 {
+			t.Fatalf("全部删除后应返回 0, got %d", n)
+		}
+	})
+	t.Run("不存在的path返回0", func(t *testing.T) {
+		if n, _ := s.CountSourcesByPath("/nonexistent/path.mp4"); n != 0 {
+			t.Fatalf("不存在的 path 应返回 0, got %d", n)
+		}
+	})
+}
+
+// TestCountSourcesByPathProxyField 验证 CountSourcesByPath 检查所有 5 个路径字段 (P0-1)。
+// 不只看 path，还要看 proxy_path/proxy480/strip_dir/waveform_path，
+// 避免只检查 path 漏掉共享代理/缩略图/波形文件的场景。
+func TestCountSourcesByPathProxyField(t *testing.T) {
+	s := newTestStore(t)
+	p1, _ := s.CreateProject("P1")
+	p2, _ := s.CreateProject("P2")
+
+	// src1 的 proxy_path 与 src2 的 path 相同（跨项目共享代理文件场景）
+	src1, _ := s.CreateSource(p1.ID, "/f/src1.mp4")
+	s.UpdateSourceMeta(src1.ID, SourceMeta{
+		QuickHash: "h1", Codec: "h264", Width: 1920, Height: 1080, Fps: 30,
+		DurationSec: 10, Status: "ready", Proxy720: "/shared/proxy.mp4",
+	})
+	// src2 的 path 直接指向同一代理文件
+	src2, _ := s.CreateSource(p2.ID, "/shared/proxy.mp4")
+	_ = src2
+
+	// CountSourcesByPath 应匹配 src1 的 proxy_path 和 src2 的 path
+	if n, _ := s.CountSourcesByPath("/shared/proxy.mp4"); n != 2 {
+		t.Fatalf("proxy_path 共享应返回 2 (src1.proxy_path + src2.path), got %d", n)
+	}
+}
+
+// TestRestoreProjectTxPreservesMarkersOnLegacySnapshot 验证 P1-1 修复：
+// 旧格式快照（裸 []ClipInput，data.Markers == nil）应用时保留现有 markers 不变。
+// 修复前：restoreProjectTx 无条件 DELETE markers 再 INSERT，旧快照无 markers 字段 → 现有 markers 被清空。
+// 修复后：data.Markers == nil 时跳过 DELETE+INSERT，保留现有 markers。
+func TestRestoreProjectTxPreservesMarkersOnLegacySnapshot(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	s.AppendClip(p.ID, src.ID, 0, 300)
+
+	// 添加 2 个 markers
+	m1, _ := s.AddMarker(p.ID, 1.0, "M1", "#ff9500")
+	m2, _ := s.AddMarker(p.ID, 2.0, "M2", "#34c759")
+
+	// 验证初始状态
+	list, _ := s.ListMarkers(p.ID)
+	if len(list) != 2 {
+		t.Fatalf("初始 markers 应为 2, got %d", len(list))
+	}
+
+	// 场景 1：旧格式快照（data.Markers == nil）→ 应保留现有 markers 不变
+	legacySnap := SnapshotData{
+		Clips:   []ClipInput{{SourceID: src.ID, InFrame: 0, OutFrame: 300}},
+		Markers: nil, // 旧格式无 markers 字段
+	}
+	if err := s.restoreProject(p.ID, legacySnap); err != nil {
+		t.Fatalf("restoreProject 旧格式: %v", err)
+	}
+	list, _ = s.ListMarkers(p.ID)
+	if len(list) != 2 {
+		t.Fatalf("旧格式快照应保留 markers=2, got %d", len(list))
+	}
+	if list[0].ID != m1.ID || list[1].ID != m2.ID {
+		t.Fatalf("markers ID 应保持不变: want %d,%d got %+v", m1.ID, m2.ID, list)
+	}
+
+	// 场景 2：新格式快照（data.Markers == []Marker{} 空切片）→ 应清空 markers
+	newSnap := SnapshotData{
+		Clips:   []ClipInput{{SourceID: src.ID, InFrame: 0, OutFrame: 300}},
+		Markers: []Marker{}, // 新格式显式空切片
+	}
+	if err := s.restoreProject(p.ID, newSnap); err != nil {
+		t.Fatalf("restoreProject 新格式空切片: %v", err)
+	}
+	list, _ = s.ListMarkers(p.ID)
+	if len(list) != 0 {
+		t.Fatalf("新格式空切片应清空 markers, got %d", len(list))
+	}
+}
+
+// TestRestoreProjectTxValidatesMarkers 验证 P1-3 修复：
+// markers INSERT 前校验 position_sec 范围和 label/color 长度。
+// 校验失败时事务回滚，不插入任何 marker。
+func TestRestoreProjectTxValidatesMarkers(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	s.AppendClip(p.ID, src.ID, 0, 300)
+
+	cases := []struct {
+		name    string
+		marker  Marker
+		wantErr bool
+	}{
+		{"position_sec负数", Marker{PositionSec: -1.0, Label: "ok", Color: "#fff"}, true},
+		{"position_sec超86400", Marker{PositionSec: 86401.0, Label: "ok", Color: "#fff"}, true},
+		{"label超200字符", Marker{PositionSec: 1.0, Label: strings.Repeat("x", 201), Color: "#fff"}, true},
+		{"color超32字符", Marker{PositionSec: 1.0, Label: "ok", Color: strings.Repeat("x", 33)}, true},
+		{"合法marker", Marker{PositionSec: 1.0, Label: "ok", Color: "#fff"}, false},
+		{"合法空label", Marker{PositionSec: 1.0, Label: "", Color: "#fff"}, false},
+		{"合法空color", Marker{PositionSec: 1.0, Label: "ok", Color: ""}, false},
+		{"position_sec=0边界", Marker{PositionSec: 0.0, Label: "ok", Color: "#fff"}, false},
+		{"position_sec=86400边界", Marker{PositionSec: 86400.0, Label: "ok", Color: "#fff"}, false},
+		{"label恰好200字符", Marker{PositionSec: 1.0, Label: strings.Repeat("x", 200), Color: "#fff"}, false},
+		{"color恰好32字符", Marker{PositionSec: 1.0, Label: "ok", Color: strings.Repeat("x", 32)}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// 每次先清空 markers，避免前一 case 残留
+			s.db.Exec("DELETE FROM markers WHERE project_id=?", p.ID)
+			snap := SnapshotData{
+				Clips:   []ClipInput{{SourceID: src.ID, InFrame: 0, OutFrame: 300}},
+				Markers: []Marker{c.marker},
+			}
+			err := s.restoreProject(p.ID, snap)
+			if c.wantErr {
+				if err == nil {
+					t.Fatalf("期望错误 but got nil")
+				}
+				// 校验失败时事务回滚，markers 表应为空
+				list, _ := s.ListMarkers(p.ID)
+				if len(list) != 0 {
+					t.Fatalf("校验失败时应无 marker 被插入, got %d", len(list))
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("合法数据应成功, got error: %v", err)
+				}
+				list, _ := s.ListMarkers(p.ID)
+				if len(list) != 1 {
+					t.Fatalf("合法数据应插入 1 marker, got %d", len(list))
+				}
+			}
+		})
+	}
+}
+
+// TestOrphanSourcesProjectScoped 验证 P1-4 修复：
+// OrphanSources 的 NOT IN 子查询加 project_id 范围限定，避免全表扫描 clips。
+// 修复前：子查询无 project_id 过滤，跨项目 clip 引用会导致本项目的 source 被误判为非孤儿。
+// 修复后：子查询只看本项目 clips，跨项目引用不影响本项目孤儿判定。
+func TestOrphanSourcesProjectScoped(t *testing.T) {
+	s := newTestStore(t)
+	pA, _ := s.CreateProject("A")
+	pB, _ := s.CreateProject("B")
+	srcA, _ := s.CreateSource(pA.ID, "/f/a.mp4")
+	s.UpdateSourceMeta(srcA.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	srcB, _ := s.CreateSource(pB.ID, "/f/b.mp4")
+	s.UpdateSourceMeta(srcB.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+
+	// 场景 1：项目 B 的 clip 引用 source_A（跨项目引用）
+	// 修复前：OrphanSources(A) 的 NOT IN 子查询无 project_id 过滤，
+	//         会把 source_A 排除（因 B 的 clip 引用了它），误判为非孤儿
+	// 修复后：子查询只看项目 A 的 clips，source_A 无 A 内 clip 引用 → 仍是孤儿
+	s.AppendClip(pB.ID, srcA.ID, 0, 100)
+
+	orphansA, _ := s.OrphanSources(pA.ID)
+	if len(orphansA) != 1 || orphansA[0].ID != srcA.ID {
+		t.Fatalf("场景1: OrphanSources(A) 应返回 srcA (跨项目引用不影响本项目孤儿判定), got %+v", orphansA)
+	}
+	// srcB 也应是孤儿（项目 B 的 clip 引用的是 srcA，不是 srcB）
+	orphansB, _ := s.OrphanSources(pB.ID)
+	if len(orphansB) != 1 || orphansB[0].ID != srcB.ID {
+		t.Fatalf("场景1: OrphanSources(B) 应返回 srcB, got %+v", orphansB)
+	}
+
+	// 场景 2：项目 A 的 clip 引用 source_A → source_A 不再是 A 的孤儿
+	s.AppendClip(pA.ID, srcA.ID, 0, 100)
+	orphansA, _ = s.OrphanSources(pA.ID)
+	if len(orphansA) != 0 {
+		t.Fatalf("场景2: 项目 A 的 clip 引用 srcA 后, OrphanSources(A) 应为空, got %+v", orphansA)
 	}
 }

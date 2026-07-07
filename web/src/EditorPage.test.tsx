@@ -32,6 +32,7 @@ const {
   mockSetReverse,
   mockAddMarker,
   mockDeleteMarker,
+  mockListMarkers,
   previewPropsHolder,
   paramPropsHolder,
   timelinePropsHolder,
@@ -64,6 +65,7 @@ const {
   mockSetReverse: vi.fn(() => Promise.resolve({ clips: [] })),
   mockAddMarker: vi.fn(() => Promise.resolve({ id: 1, project_id: 1, position_sec: 0, label: "", color: "#ff9500" })),
   mockDeleteMarker: vi.fn(() => Promise.resolve({ ok: true })),
+  mockListMarkers: vi.fn<(p: number) => Promise<unknown[]>>(() => Promise.resolve([])),
   previewPropsHolder: { current: null as null | Record<string, unknown> },
   paramPropsHolder: { current: null as null | Record<string, unknown> },
   timelinePropsHolder: { current: null as null | Record<string, unknown> },
@@ -97,7 +99,7 @@ vi.mock("./api", () => ({
   getStorage: vi.fn().mockResolvedValue({ free_ratio: 0.5, low: false }),
   freezeClip: mockFreezeClip,
   setReverse: mockSetReverse,
-  listMarkers: vi.fn().mockResolvedValue([]),
+  listMarkers: mockListMarkers,
   addMarker: mockAddMarker,
   deleteMarker: mockDeleteMarker,
   listKeyframes: mockListKeyframes,
@@ -208,6 +210,8 @@ function resetMocks() {
   mockAddMarker.mockResolvedValue({ id: 1, project_id: 1, position_sec: 0, label: "", color: "#ff9500" });
   mockDeleteMarker.mockReset();
   mockDeleteMarker.mockResolvedValue({ ok: true });
+  mockListMarkers.mockReset();
+  mockListMarkers.mockResolvedValue([]);
   previewPropsHolder.current = null;
   paramPropsHolder.current = null;
   timelinePropsHolder.current = null;
@@ -1889,5 +1893,109 @@ describe("EditorPage Tab 模式 (Task 5)", () => {
     // 切换到导出 Tab → showProgress 保持 true
     fireEvent.click(screen.getByTestId("tab-export"));
     expect(previewPropsHolder.current!.showProgress).toBe(true);
+  });
+});
+
+// ============================================================================
+// L-16 标记点端到端：addMarker → listMarkers 刷新 / deleteMarker → 刷新 / undo → 刷新
+// 验证 handleAddMarker/handleDeleteMarker/handleUndo 成功后均调用 listMarkers 刷新标记列表
+// ============================================================================
+describe("EditorPage 标记点端到端 (L-16 markers)", () => {
+  beforeEach(() => { resetMocks(); });
+
+  it("handleAddMarker: 调用 addMarker API 后刷新 markers 列表", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    // 等初始 listMarkers 调用完成（mount 时 refresh 调用）
+    await waitFor(() => expect(mockListMarkers).toHaveBeenCalledWith(1));
+
+    // 清空调用记录，仅保留 handler 触发的调用
+    mockAddMarker.mockClear();
+    mockListMarkers.mockClear();
+
+    const onAddMarker = timelinePropsHolder.current!.onAddMarker as (sec: number) => Promise<void>;
+    await act(async () => { await onAddMarker(1.5); });
+
+    // 应调用 addMarker API: (projectId, sec, label, color)
+    expect(mockAddMarker).toHaveBeenCalledWith(1, 1.5, "", "#ff9500");
+    // 应刷新 markers 列表: listMarkers(projectId)
+    await waitFor(() => expect(mockListMarkers).toHaveBeenCalledWith(1));
+  });
+
+  it("handleDeleteMarker: 调用 deleteMarker API 后刷新 markers 列表", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    await waitFor(() => expect(mockListMarkers).toHaveBeenCalledWith(1));
+
+    // 清空调用记录
+    mockDeleteMarker.mockClear();
+    mockListMarkers.mockClear();
+
+    const onDeleteMarker = timelinePropsHolder.current!.onDeleteMarker as (mid: number) => Promise<void>;
+    await act(async () => { await onDeleteMarker(42); });
+
+    // 应调用 deleteMarker API: (projectId, mid)
+    expect(mockDeleteMarker).toHaveBeenCalledWith(1, 42);
+    // 应刷新 markers 列表
+    await waitFor(() => expect(mockListMarkers).toHaveBeenCalledWith(1));
+  });
+
+  it("undo 后 markers 列表刷新（mockListMarkers 返回空数组模拟 undo 清空 markers）", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    // listMarkers 返回空数组（模拟 undo 后 markers 被清空）
+    mockListMarkers.mockResolvedValue([]);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    await waitFor(() => expect(mockListMarkers).toHaveBeenCalledWith(1));
+
+    // 清空调用记录
+    mockListMarkers.mockClear();
+
+    // 触发 undo（通过 Timeline onUndo 回调）
+    const onUndo = timelinePropsHolder.current!.onUndo as () => Promise<void>;
+    await act(async () => { await onUndo(); });
+
+    // undo 后应调用 refresh() → listMarkers(projectId) 刷新标记列表
+    await waitFor(() => expect(mockListMarkers).toHaveBeenCalledWith(1));
+    // markers 应为空数组（listMarkers 返回 []）
+    await waitFor(() => expect((timelinePropsHolder.current!.markers as unknown[]).length).toBe(0));
+  });
+});
+
+// ============================================================================
+// trim 路由移除回归测试：验证 EditorPage 不再调用 trimClip，Timeline 不接收 onTrim prop
+// V35: 按用户要求暂时屏蔽 O-05 修剪手柄前端入口，EditorPage 不再传递 onTrim
+// ============================================================================
+describe("EditorPage trim 路由移除回归 (V35)", () => {
+  beforeEach(() => { resetMocks(); });
+
+  it("Timeline 不接收 onTrim prop（trim 入口已屏蔽）", async () => {
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    // onTrim 不应存在于 Timeline props 中
+    expect(timelinePropsHolder.current!.onTrim).toBeUndefined();
+  });
+
+  it("api mock 中不存在 trimClip 函数（trim 路由已移除）", async () => {
+    // 验证 vi.mock("./api") factory 未导出 trimClip
+    // EditorPage 不应引用 trimClip — 通过验证 Timeline props 中无 onTrim 间接确认
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    // 确认 Timeline props 中不存在任何 trim 相关回调
+    const props = timelinePropsHolder.current!;
+    expect(props.onTrim).toBeUndefined();
+    expect(props.onTrimStart).toBeUndefined();
+    expect(props.onTrimEnd).toBeUndefined();
   });
 });

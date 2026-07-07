@@ -3,7 +3,8 @@ import { login, listProjects, browse, setTransform, setAspect, copyAttrs, replac
   listAIPlans, generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems,
   getAISuggestion, acceptAISuggestion, rejectAISuggestion, getAdoptionRate,
   cutClip, pasteClipCrossProject, connectProgress,
-  openProject, closeProject, relinkSource } from "./api";
+  openProject, closeProject, relinkSource,
+  deleteOrphanSource, getStorage } from "./api";
 
 // 构造同时具备 text()/json() 的 Response mock，匹配真实 Response 行为
 function resMock(body: unknown, ok = true) {
@@ -417,5 +418,35 @@ describe("api openProject/closeProject/relinkSource (F-06/F-07)", () => {
         body: JSON.stringify({ new_path: "/media/new.mp4" }),
       }),
     );
+  });
+});
+
+// ============================================================================
+// P0-2: 存储管理 API — deleteOrphanSource + getStorage
+// ============================================================================
+describe("api storage (P0-2)", () => {
+  it("deleteOrphanSource 调用 DELETE /projects/:pid/orphans/:sid 且返回 {ok:true}", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ ok: true }) });
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await deleteOrphanSource(1, 5);
+    expect(r).toEqual({ ok: true });
+    expect(fetchMock).toHaveBeenCalledWith("/api/projects/1/orphans/5", { method: "DELETE" });
+  });
+
+  it("deleteOrphanSource 409 错误时抛出包含 409 的错误", async () => {
+    // 409 响应：ok=false, status=409（deleteOrphanSource 读取 r.status 构造错误消息）
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 409, json: async () => ({}) });
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(deleteOrphanSource(1, 5)).rejects.toThrow(/409/);
+  });
+
+  it("getStorage(pid?) 返回 {free_ratio, low, orphans?}", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ free_ratio: 0.5, low: false, orphans: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await getStorage(1);
+    expect(r.free_ratio).toBe(0.5);
+    expect(r.low).toBe(false);
+    expect(r.orphans).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledWith("/storage?project_id=1");
   });
 });

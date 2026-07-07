@@ -4423,3 +4423,119 @@ func TestExportStatusProgressField(t *testing.T) {
 		t.Fatalf("idle eta want empty, got %q", st.ETA)
 	}
 }
+
+// ---- P0+P1 修复回归测试 ----
+
+// TestStorageHandlerReturnsOrphans 验证 P1-6 修复（正常路径）：
+// storageHandler 在 OrphanSources 成功时返回 orphans 字段，不再静默吞掉错误。
+//
+// 错误路径（返回 500 "failed to list orphan sources"）需要 mock store 错误，
+// 但 Deps.Store 是具体类型 *store.Store 而非接口，无法在不修改非测试文件的前提下注入错误。
+// 此处验证正常路径：项目下有孤儿源时 orphans 字段被正确返回；无 project_id 时不返回 orphans。
+func TestStorageHandlerReturnsOrphans(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	var proj struct{ ID int64 }
+	r, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
+	json.NewDecoder(r.Body).Decode(&proj)
+
+	// 创建 2 个 source，只有 src1 有 clip 引用，src2 是孤儿
+	src1, _ := st.CreateSource(proj.ID, "/f/1.mp4")
+	st.UpdateSourceMeta(src1.ID, store.SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	src2, _ := st.CreateSource(proj.ID, "/f/2.mp4")
+	st.UpdateSourceMeta(src2.ID, store.SourceMeta{Codec: "h264", Width: 1280, Height: 720, Fps: 30, DurationSec: 5, Status: "ready"})
+	st.AppendClip(proj.ID, src1.ID, 0, 100)
+
+	// 调用 storageHandler 应返回 orphans 字段包含 src2
+	r, _ = client.Get(apiURL(fmt.Sprintf("/storage?project_id=%d", proj.ID)))
+	defer r.Body.Close()
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("storage want 200, got %d", r.StatusCode)
+	}
+	var resp struct {
+		FreeRatio float64        `json:"free_ratio"`
+		Low       bool           `json:"low"`
+		Orphans   []store.Source `json:"orphans"`
+	}
+	json.NewDecoder(r.Body).Decode(&resp)
+	if len(resp.Orphans) != 1 {
+		t.Fatalf("want 1 orphan, got %d", len(resp.Orphans))
+	}
+	if resp.Orphans[0].ID != src2.ID {
+		t.Fatalf("orphan should be src2 (id=%d), got id=%d", src2.ID, resp.Orphans[0].ID)
+	}
+
+	// 无 project_id 参数时 orphans 字段不存在（不调用 OrphanSources）
+	r2, _ := client.Get(apiURL("/storage"))
+	defer r2.Body.Close()
+	if r2.StatusCode != http.StatusOK {
+		t.Fatalf("storage without project_id want 200, got %d", r2.StatusCode)
+	}
+	var resp2 map[string]interface{}
+	json.NewDecoder(r2.Body).Decode(&resp2)
+	if _, ok := resp2["orphans"]; ok {
+		t.Fatalf("无 project_id 时不应返回 orphans 字段")
+	}
+}
+
+// TestTrimRouteRemoved 验证 O-05 trim 路由未注册（回归测试）。
+// 修剪功能通过前端直接提交新 in/out_frame 经 ReplaceClipsTx 实现，不存在独立 /trim 路由。
+// 此测试确保未来不会误添加 /trim 路由，导致与前端 onTrim 屏蔽状态冲突。
+func TestTrimRouteRemoved(t *testing.T) {
+	srv := testServer(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	r, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
+	json.NewDecoder(r.Body).Decode(&proj)
+
+	// POST /projects/:id/clips/:cid/trim 应返回 404（路由未注册）
+	r, _ = client.Post(apiURL(fmt.Sprintf("/projects/%d/clips/1/trim", proj.ID)), "application/json", strings.NewReader(`{"in_frame":0,"out_frame":100}`))
+	defer r.Body.Close()
+	if r.StatusCode != http.StatusNotFound {
+		t.Fatalf("trim 路由应返回 404 (未注册), got %d", r.StatusCode)
+	}
+}
+
+// TestCleanupSourceFilesSharedPath 验证 P0-1 修复：跨项目文件共享保护。
+// DuplicateSourceToProject 复制 source 的 path 字段但不复制物理文件，
+// cleanupSourceFiles 删除前用 CountSourcesByPath 检查：count>0 表示被共享，跳过物理删除。
+// 真实流程：先从 DB 删除 source 记录，再调用 cleanupSourceFiles 清理磁盘文件。
+func TestCleanupSourceFilesSharedPath(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	_ = srv
+	dir := t.TempDir()
+
+	// 创建 2 个项目各有一个 source 引用同一物理文件（模拟 DuplicateSourceToProject）
+	p1, _ := st.CreateProject("P1")
+	p2, _ := st.CreateProject("P2")
+	sharedPath := filepath.Join(dir, "shared.mp4")
+	// 创建物理文件
+	if err := os.WriteFile(sharedPath, []byte("fake video content"), 0644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+	src1, _ := st.CreateSource(p1.ID, sharedPath)
+	src2, _ := st.CreateSource(p2.ID, sharedPath)
+
+	// 场景 1：从 DB 删除 src1 后调用 cleanupSourceFiles(src1)
+	// 由于 src2 仍引用 sharedPath（CountSourcesByPath 返回 1>0），物理文件不应被删除
+	st.DeleteSource(src1.ID)
+	cleanupSourceFiles(st, src1, dir)
+	if _, err := os.Stat(sharedPath); err != nil {
+		t.Fatalf("场景1: 共享文件不应被删除 (src2 仍引用): %v", err)
+	}
+
+	// 场景 2：从 DB 删除 src2 后调用 cleanupSourceFiles(src2)
+	// 此时 CountSourcesByPath 返回 0（两个 source 都已从 DB 删除），物理文件应被删除
+	st.DeleteSource(src2.ID)
+	cleanupSourceFiles(st, src2, dir)
+	if _, err := os.Stat(sharedPath); err == nil {
+		t.Fatalf("场景2: 无共享时文件应被删除")
+	}
+}

@@ -2005,9 +2005,14 @@ func (s *server) storageHandler(c *gin.Context) {
 				c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 				return
 			}
-			if orphans, err := s.d.Store.OrphanSources(pid); err == nil {
-				resp["orphans"] = orphans
+			// P1-6 修复：不再静默吞掉 OrphanSources 错误，返回 500 便于排查
+			orphans, err := s.d.Store.OrphanSources(pid)
+			if err != nil {
+				log.Printf("storageHandler OrphanSources(pid=%d): %v", pid, err)
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list orphan sources"})
+				return
 			}
+			resp["orphans"] = orphans
 		}
 	}
 	c.JSON(200, resp)
@@ -2019,6 +2024,8 @@ func (s *server) storageHandler(c *gin.Context) {
 // - 级联磁盘清理：删除 path/proxy_path/proxy480/strip_dir/waveform_path 五个路径
 // - 文件不存在不阻塞（DB 删除成功即可）
 // - projectBelongsToUser 鉴权防越权
+// - P0-1 修复：跨项目文件共享保护（DuplicateSourceToProject 复制路径不复制物理文件）
+// - P1-2 修复：路径穿越校验，防止清理越界
 func (s *server) deleteOrphanSourceHandler(c *gin.Context) {
 	pid := pathID(c)
 	// 校验项目归属当前用户，防越权操作他人项目 (P1)
@@ -2051,16 +2058,19 @@ func (s *server) deleteOrphanSourceHandler(c *gin.Context) {
 	}
 	// 级联清理磁盘文件（P0-5 修复：只删 DB 不删文件毫无意义）
 	// strip_dir 是目录用 RemoveAll，其余是文件用 Remove；文件不存在不阻塞
-	cleanupSourceFiles(src, s.d.DataDir)
+	// P0-1 修复：删除前检查跨项目文件共享；P1-2 修复：路径穿越校验
+	cleanupSourceFiles(s.d.Store, src, s.d.DataDir)
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 // cleanupSourceFiles 删除源关联的磁盘文件（path/proxy/proxy480/strip_dir/waveform）。
 // 文件不存在不报错（DB 记录已删除即视为成功）。
-func cleanupSourceFiles(src *store.Source, dataDir string) {
+// P0-1 修复：删除前查询 DB 确认无其他 source 引用相同路径（跨项目文件共享保护）。
+// P1-2 修复：路径穿越校验，确保文件路径在 dataDir 内，防止清理越界。
+func cleanupSourceFiles(st *store.Store, src *store.Source, dataDir string) {
 	type fileTarget struct {
-		path    string
-		isDir   bool
+		path  string
+		isDir bool
 	}
 	targets := []fileTarget{
 		{src.Path, false},
@@ -2069,8 +2079,29 @@ func cleanupSourceFiles(src *store.Source, dataDir string) {
 		{src.WaveformPath, false},
 		{src.StripDir, true},
 	}
+	// 计算绝对路径 dataDir，用于路径穿越校验
+	dataAbs, err := filepath.Abs(dataDir)
+	if err != nil {
+		log.Printf("cleanupSourceFiles: filepath.Abs(%q) error: %v", dataDir, err)
+		return
+	}
 	for _, t := range targets {
 		if t.path == "" {
+			continue
+		}
+		// P0-1 修复：跨项目文件共享保护
+		// DuplicateSourceToProject 复制路径字段但不复制物理文件，
+		// 若其他 source 引用相同路径，跳过物理删除避免数据丢失
+		if count, qerr := st.CountSourcesByPath(t.path); qerr == nil {
+			if count > 0 {
+				// DB 中仍有 source 引用该路径（理论上当前 source 已 DELETE，count 应为 0；
+				// 若 count>0 说明被其他 source 共享，跳过物理删除）
+				log.Printf("cleanupSourceFiles: skip shared file %q (referenced by %d sources)", t.path, count)
+				continue
+			}
+		} else {
+			// 查询失败，保守跳过物理删除避免误删
+			log.Printf("cleanupSourceFiles: CountSourcesByPath(%q) error: %v, skip delete", t.path, qerr)
 			continue
 		}
 		// 路径可能是相对 dataDir 的，也可能是绝对路径；优先用绝对路径
@@ -2078,10 +2109,20 @@ func cleanupSourceFiles(src *store.Source, dataDir string) {
 		if !filepath.IsAbs(full) {
 			full = filepath.Join(dataDir, full)
 		}
+		// P1-2 修复：路径穿越校验，确保文件在 dataDir 内
+		fullAbs, ferr := filepath.Abs(full)
+		if ferr != nil {
+			log.Printf("cleanupSourceFiles: filepath.Abs(%q) error: %v", full, ferr)
+			continue
+		}
+		if !isPathWithinDir(fullAbs, dataAbs) {
+			log.Printf("cleanupSourceFiles: skip path outside dataDir: %q (dataDir=%q)", fullAbs, dataAbs)
+			continue
+		}
 		if t.isDir {
-			_ = os.RemoveAll(full)
+			_ = os.RemoveAll(fullAbs)
 		} else {
-			_ = os.Remove(full)
+			_ = os.Remove(fullAbs)
 		}
 	}
 }
