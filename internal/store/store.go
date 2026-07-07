@@ -1297,13 +1297,14 @@ func (s *Store) TransferKeyframesTx(fromClipID, toClipID int64, shouldTransfer f
 	return tx.Commit()
 }
 
-// SnapshotData 是 undo/redo 快照的完整数据（含关键帧）(H-2)。
+// SnapshotData 是 undo/redo 快照的完整数据（含关键帧和标记点）(H-2, 切片40)。
 type SnapshotData struct {
 	Clips     []ClipInput `json:"clips"`
 	Keyframes []Keyframe  `json:"keyframes,omitempty"`
+	Markers   []Marker    `json:"markers,omitempty"`
 }
 
-// snapshotProject 快照项目的完整状态（片段+关键帧）(H-2)。
+// snapshotProject 快照项目的完整状态（片段+关键帧+标记点）(H-2, 切片40)。
 // MUST NOT be called within a tx — 会与 MaxOpenConns=1 的活动事务抢占唯一连接导致死锁。
 // 调用方如需在事务内使用快照，应在事务外先调用本函数读取快照，再开启事务执行写操作。
 func (s *Store) snapshotProject(projectID int64) (SnapshotData, error) {
@@ -1315,7 +1316,11 @@ func (s *Store) snapshotProject(projectID int64) (SnapshotData, error) {
 	if err != nil {
 		return SnapshotData{}, err
 	}
-	return SnapshotData{Clips: clips, Keyframes: kfs}, nil
+	markers, err := s.ListMarkers(projectID)
+	if err != nil {
+		return SnapshotData{}, err
+	}
+	return SnapshotData{Clips: clips, Keyframes: kfs, Markers: markers}, nil
 }
 
 // restoreProjectTx 恢复项目的完整状态（片段+关键帧），使用外部传入的 tx (T2)。
@@ -1353,6 +1358,16 @@ func (s *Store) restoreProjectTx(tx *sql.Tx, projectID int64, data SnapshotData)
 				kf.ClipID, kf.Property, kf.TimeSec, kf.Value, kf.Easing); err != nil {
 				return fmt.Errorf("insert keyframe: %w", err)
 			}
+		}
+	}
+	// 恢复标记点：先删除所有现有 markers，再插入快照中的 (切片40)
+	if _, err := tx.Exec("DELETE FROM markers WHERE project_id=?", projectID); err != nil {
+		return fmt.Errorf("delete markers: %w", err)
+	}
+	for _, m := range data.Markers {
+		if _, err := tx.Exec("INSERT INTO markers(project_id,position_sec,label,color) VALUES(?,?,?,?)",
+			projectID, m.PositionSec, m.Label, m.Color); err != nil {
+			return fmt.Errorf("insert marker: %w", err)
 		}
 	}
 	return nil

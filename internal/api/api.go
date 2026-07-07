@@ -3550,6 +3550,7 @@ func (s *server) listMarkersHandler(c *gin.Context) {
 }
 
 // addMarkerHandler 添加标记点 (L-16)。
+// 切片40: 调用 PushHistory 支持 undo 恢复被覆盖前的状态。
 func (s *server) addMarkerHandler(c *gin.Context) {
 	pid := pathID(c)
 	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
@@ -3576,6 +3577,10 @@ func (s *server) addMarkerHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid marker params"})
 		return
 	}
+	// 切片40: 添加前先快照当前状态，支持 undo 恢复
+	if err := s.d.Store.PushHistory(pid); err != nil {
+		log.Printf("addMarker push history: %v", err)
+	}
 	m, err := s.d.Store.AddMarker(pid, body.PositionSec, body.Label, body.Color)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -3585,6 +3590,7 @@ func (s *server) addMarkerHandler(c *gin.Context) {
 }
 
 // deleteMarkerHandler 删除标记点 (L-16)。
+// 切片40: 调用 PushHistory 支持 undo 恢复被删除的 marker。
 func (s *server) deleteMarkerHandler(c *gin.Context) {
 	pid := pathID(c)
 	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
@@ -3594,6 +3600,10 @@ func (s *server) deleteMarkerHandler(c *gin.Context) {
 	}
 	s.refreshSessionLock(c, pid)
 	mid := pathIDFromParam(c, "mid")
+	// 切片40: 删除前先快照当前状态，支持 undo 恢复
+	if err := s.d.Store.PushHistory(pid); err != nil {
+		log.Printf("deleteMarker push history: %v", err)
+	}
 	if err := s.d.Store.DeleteMarker(mid, pid); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef, useCallback, useMemo, lazy, Suspense } from "react";
-import type { Source, Clip, Keyframe, AIPlan, AIPlanItem, AISuggestionResult } from "./api";
+import type { Source, Clip, Keyframe, AIPlan, AIPlanItem, AISuggestionResult, Marker } from "./api";
 import { listSources, listClips, importSource, appendClip, pasteClip,
   splitClip, deleteClip, mergeNext, duplicateClip, moveClipDir, undo, redo,
   newGroup, joinGroup, leaveGroup, deleteGroup, duplicateGroup, moveGroup, dissolveGroup,
@@ -7,6 +7,7 @@ import { listSources, listClips, importSource, appendClip, pasteClip,
   setSpeed as apiSetSpeed, setVolume as apiSetVolume, batchDeleteClips,
   freezeClip, setReverse as apiSetReverse,
   listKeyframes, addKeyframe, deleteKeyframe,
+  listMarkers, addMarker as apiAddMarker, deleteMarker as apiDeleteMarker,
   generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems,
   getAISuggestion, acceptAISuggestion, rejectAISuggestion,
   cutClip, pasteClipCrossProject, listProjects,
@@ -58,6 +59,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [online, setOnline] = useState(true);
   const [storageLow, setStorageLow] = useState(false);
   const [keyframes, setKeyframes] = useState<Keyframe[]>([]);
+  const [markers, setMarkers] = useState<Marker[]>([]); // L-16 标记点（切片40 重新启用）
   // AI 计划状态 (L-06)：aiPlans 保存历史计划(最新的在前)，planItems 是当前要展示的覆盖层条目
   const [aiPlans, setAIPlans] = useState<AIPlan[]>([]);
   const [generatingPlan, setGeneratingPlan] = useState(false);
@@ -145,6 +147,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     try {
       setSources(await listSources(projectId));
       setClips(await listClips(projectId));
+      setMarkers(await listMarkers(projectId)); // L-16 加载标记点（切片40）
     } catch (e) {
       setLastError("刷新失败: " + (e instanceof Error ? e.message : ""));
       clearErrorSoon();
@@ -942,6 +945,33 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
   }, [online, currentClip, projectId]);
 
+  // ---- L-16 标记点：添加 / 删除（切片40 重新启用，含 undo 支持） ----
+  const handleAddMarker = useCallback(async (sec: number) => {
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    try {
+      await apiAddMarker(projectId, sec, "", "#ff9500");
+      setMarkers(await listMarkers(projectId));
+      setLastAction("已添加标记");
+    } catch {
+      setLastError("添加标记失败");
+      clearErrorSoon();
+    }
+    setTimeout(() => setLastAction(""), 2000);
+  }, [online, projectId]);
+
+  const handleDeleteMarker = useCallback(async (mid: number) => {
+    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    try {
+      await apiDeleteMarker(projectId, mid);
+      setMarkers(await listMarkers(projectId));
+      setLastAction("已删除标记");
+    } catch {
+      setLastError("删除标记失败");
+      clearErrorSoon();
+    }
+    setTimeout(() => setLastAction(""), 2000);
+  }, [online, projectId]);
+
   // ---- AI 计划：生成 / 应用 / 拒绝 (L-06) ----
   // 生成：调用后端 AI 服务，将返回的 plan_json 解析为 planItems 在时间线覆盖层展示
   const handleGenerateAIPlan = useCallback(async () => {
@@ -1500,6 +1530,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         multiSelectMode={multiSelectMode}
         selectedClipIds={selectedClipIds}
         onClipClick={handleClipClick}
+        markers={markers}
+        onAddMarker={handleAddMarker}
+        onDeleteMarker={handleDeleteMarker}
         keyframes={keyframes}
         onDeleteKeyframe={handleDeleteKeyframe}
         planItems={planItems}

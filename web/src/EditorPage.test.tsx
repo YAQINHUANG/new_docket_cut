@@ -1488,12 +1488,26 @@ describe("EditorPage 11 个 useCallback 缺 online 依赖 (H-2)", () => {
     expect(mockSetReverse).not.toHaveBeenCalled();
   });
 
-  it("标记功能已屏蔽：Timeline 不接收 marker 数据和增删回调", async () => {
+  it("L-16 标记点已重新启用：Timeline 接收 markers 数据和增删回调（切片40）", async () => {
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    // markers 已重新启用：Timeline 接收 markers 数组和 onAddMarker/onDeleteMarker 回调
+    expect(Array.isArray(timelinePropsHolder.current!.markers)).toBe(true);
+    expect(typeof timelinePropsHolder.current!.onAddMarker).toBe("function");
+    expect(typeof timelinePropsHolder.current!.onDeleteMarker).toBe("function");
+  });
+
+  it("L-16 handleAddMarker: 离线时不调用 addMarker API（只读守卫）", async () => {
     await setupOffline();
-    expect(timelinePropsHolder.current!.markers).toBeUndefined();
-    expect(timelinePropsHolder.current!.onAddMarker).toBeUndefined();
-    expect(timelinePropsHolder.current!.onDeleteMarker).toBeUndefined();
+    const onAddMarker = timelinePropsHolder.current!.onAddMarker as (sec: number) => Promise<void>;
+    await act(async () => { await onAddMarker(1.5); });
     expect(mockAddMarker).not.toHaveBeenCalled();
+  });
+
+  it("L-16 handleDeleteMarker: 离线时不调用 deleteMarker API（只读守卫）", async () => {
+    await setupOffline();
+    const onDeleteMarker = timelinePropsHolder.current!.onDeleteMarker as (mid: number) => Promise<void>;
+    await act(async () => { await onDeleteMarker(1); });
     expect(mockDeleteMarker).not.toHaveBeenCalled();
   });
 
@@ -1862,11 +1876,6 @@ describe("EditorPage Tab 模式 (Task 5)", () => {
     fireEvent.click(screen.getByTestId("tab-ai"));
     // AI 计划按钮（有片段时显示，等异步 clips 加载完成后渲染）
     await waitFor(() => expect(screen.getByText("✨ 生成 AI 计划")).toBeInTheDocument());
-  });
-
-  it("does not render + 标记 button (V37 已屏蔽)", async () => {
-    render(<EditorPage projectId={1} onBack={() => {}} />);
-    expect(screen.queryByText(/\+ 标记/)).not.toBeInTheDocument();
   });
 
   // P0 修复：EditorPage 剪辑 Tab 须向 PreviewPlayer 传入 showProgress={true}，

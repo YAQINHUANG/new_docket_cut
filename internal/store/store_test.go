@@ -1588,6 +1588,152 @@ func TestDropIndexIdempotent(t *testing.T) {
 	}
 }
 
+// ---- L-16 标记点 undo/redo 支持 (切片40) ----
+
+// TestSnapshotIncludesMarkers 验证 SnapshotData 包含 markers 字段，
+// snapshotProject 会读取项目的所有标记点。
+func TestSnapshotIncludesMarkers(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	s.AppendClip(p.ID, src.ID, 0, 300)
+
+	// 添加两个标记点
+	s.AddMarker(p.ID, 1.5, "起点", "#ff9500")
+	s.AddMarker(p.ID, 3.2, "", "#34c759")
+
+	snap, err := s.snapshotProject(p.ID)
+	if err != nil {
+		t.Fatalf("snapshotProject: %v", err)
+	}
+	if len(snap.Markers) != 2 {
+		t.Fatalf("快照应包含 2 个 markers, got %d", len(snap.Markers))
+	}
+	if snap.Markers[0].PositionSec != 1.5 || snap.Markers[0].Label != "起点" {
+		t.Errorf("第一个 marker 应 PositionSec=1.5 Label=起点, got %+v", snap.Markers[0])
+	}
+	if snap.Markers[1].PositionSec != 3.2 {
+		t.Errorf("第二个 marker 应 PositionSec=3.2, got %+v", snap.Markers[1])
+	}
+}
+
+// TestUndoRestoresMarkers 验证 Undo 能恢复被删除的 markers。
+// 流程：添加 marker → PushHistory → 删除 marker → Undo → marker 应回来。
+func TestUndoRestoresMarkers(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	s.AppendClip(p.ID, src.ID, 0, 300)
+
+	// 添加 marker
+	m1, _ := s.AddMarker(p.ID, 1.0, "M1", "#ff9500")
+	// 快照当前状态（含 marker）
+	if err := s.PushHistory(p.ID); err != nil {
+		t.Fatalf("PushHistory: %v", err)
+	}
+	// 删除 marker
+	if err := s.DeleteMarker(m1.ID, p.ID); err != nil {
+		t.Fatalf("DeleteMarker: %v", err)
+	}
+	// 验证 marker 已删除
+	list, _ := s.ListMarkers(p.ID)
+	if len(list) != 0 {
+		t.Fatalf("删除后 markers 应为 0, got %d", len(list))
+	}
+	// Undo 应恢复 marker
+	if err := s.Undo(p.ID); err != nil {
+		t.Fatalf("Undo: %v", err)
+	}
+	list, _ = s.ListMarkers(p.ID)
+	if len(list) != 1 {
+		t.Fatalf("Undo 后 markers 应恢复为 1, got %d", len(list))
+	}
+	if list[0].PositionSec != 1.0 || list[0].Label != "M1" {
+		t.Errorf("恢复的 marker 应 PositionSec=1.0 Label=M1, got %+v", list[0])
+	}
+}
+
+// TestRedoRestoresMarkersDeletion 验证 Redo 能重新删除被 Undo 恢复的 markers。
+func TestRedoRestoresMarkersDeletion(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	s.AppendClip(p.ID, src.ID, 0, 300)
+
+	m1, _ := s.AddMarker(p.ID, 2.0, "M1", "#ff9500")
+	s.PushHistory(p.ID)
+	s.DeleteMarker(m1.ID, p.ID)
+	s.Undo(p.ID) // marker 回来
+	// Redo 应重新删除 marker
+	if err := s.Redo(p.ID); err != nil {
+		t.Fatalf("Redo: %v", err)
+	}
+	list, _ := s.ListMarkers(p.ID)
+	if len(list) != 0 {
+		t.Fatalf("Redo 后 markers 应为 0, got %d", len(list))
+	}
+}
+
+// TestRestoreProjectTxMarkers 验证 restoreProjectTx 能正确恢复 markers。
+func TestRestoreProjectTxMarkers(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	s.AppendClip(p.ID, src.ID, 0, 300)
+
+	// 初始状态有 2 个 markers
+	s.AddMarker(p.ID, 1.0, "M1", "#ff9500")
+	s.AddMarker(p.ID, 2.0, "M2", "#34c759")
+	snap, _ := s.snapshotProject(p.ID)
+
+	// 清空所有 markers
+	s.db.Exec("DELETE FROM markers WHERE project_id=?", p.ID)
+	list, _ := s.ListMarkers(p.ID)
+	if len(list) != 0 {
+		t.Fatalf("清空后 markers 应为 0, got %d", len(list))
+	}
+
+	// 恢复快照
+	if err := s.restoreProject(p.ID, snap); err != nil {
+		t.Fatalf("restoreProject: %v", err)
+	}
+	list, _ = s.ListMarkers(p.ID)
+	if len(list) != 2 {
+		t.Fatalf("恢复后 markers 应为 2, got %d", len(list))
+	}
+}
+
+// TestSnapshotDataMarkersBackwardCompat 验证旧快照（无 markers 字段）能正常解析，
+// markers 字段为空切片，restoreProjectTx 不报错。
+func TestSnapshotDataMarkersBackwardCompat(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	s.AppendClip(p.ID, src.ID, 0, 300)
+
+	// 模拟旧格式快照 JSON（无 markers 字段）
+	oldJSON := `[{"id":1,"source_id":1,"in_frame":0,"out_frame":300}]`
+	snap, err := unmarshalSnapshot(oldJSON)
+	if err != nil {
+		t.Fatalf("unmarshalSnapshot 旧格式: %v", err)
+	}
+	if len(snap.Markers) != 0 {
+		t.Errorf("旧格式快照 markers 应为空, got %d", len(snap.Markers))
+	}
+	// restoreProjectTx 应能处理空 markers 不报错
+	tx, _ := s.db.Begin()
+	if err := s.restoreProjectTx(tx, p.ID, snap); err != nil {
+		tx.Rollback()
+		t.Fatalf("restoreProjectTx 旧格式: %v", err)
+	}
+	tx.Commit()
+}
+
 // hasIndex 用 PRAGMA index_list 检查指定表是否有指定索引
 func (s *Store) hasIndex(table, index string) bool {
 	rows, err := s.db.Query("PRAGMA index_list(" + table + ")")

@@ -3625,6 +3625,78 @@ func TestAddMarkerLimits(t *testing.T) {
 	r.Body.Close()
 }
 
+// TestMarkerUndoRedo 验证标记点添加/删除支持 undo/redo (切片40 L-16)。
+// 流程：添加 marker → 删除 marker → Undo 恢复 marker → Redo 重新删除。
+func TestMarkerUndoRedo(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	do := func(method, p string) *http.Response {
+		req, _ := http.NewRequest(method, apiURL(p), nil)
+		r, _ := client.Do(req)
+		return r
+	}
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 添加 marker
+	r := post(fmt.Sprintf("/projects/%d/markers", proj.ID), `{"position_sec":2.5,"label":"M1","color":"#ff9500"}`)
+	if r.StatusCode != 201 {
+		t.Fatalf("add marker want 201 got %d", r.StatusCode)
+	}
+	var m struct{ ID int64 `json:"id"` }
+	json.NewDecoder(r.Body).Decode(&m)
+	r.Body.Close()
+
+	// 删除 marker（handler 内部先 PushHistory 再删除）
+	dr := do("DELETE", fmt.Sprintf("/projects/%d/markers/%d", proj.ID, m.ID))
+	if dr.StatusCode != 200 {
+		t.Fatalf("delete marker want 200 got %d", dr.StatusCode)
+	}
+	dr.Body.Close()
+
+	// 验证 marker 已删除
+	lr := do("GET", fmt.Sprintf("/projects/%d/markers", proj.ID))
+	var listResp struct{ Markers []struct{ ID int64 `json:"id"` } `json:"markers"` }
+	json.NewDecoder(lr.Body).Decode(&listResp)
+	lr.Body.Close()
+	if len(listResp.Markers) != 0 {
+		t.Fatalf("删除后 markers 应为 0, got %d", len(listResp.Markers))
+	}
+
+	// Undo 应恢复 marker
+	ur := post(fmt.Sprintf("/projects/%d/undo", proj.ID), `{}`)
+	if ur.StatusCode != 200 {
+		t.Fatalf("undo want 200 got %d", ur.StatusCode)
+	}
+	ur.Body.Close()
+	lr = do("GET", fmt.Sprintf("/projects/%d/markers", proj.ID))
+	json.NewDecoder(lr.Body).Decode(&listResp)
+	lr.Body.Close()
+	if len(listResp.Markers) != 1 {
+		t.Fatalf("undo 后 markers 应恢复为 1, got %d", len(listResp.Markers))
+	}
+
+	// Redo 应重新删除 marker
+	rr := post(fmt.Sprintf("/projects/%d/redo", proj.ID), `{}`)
+	if rr.StatusCode != 200 {
+		t.Fatalf("redo want 200 got %d", rr.StatusCode)
+	}
+	rr.Body.Close()
+	lr = do("GET", fmt.Sprintf("/projects/%d/markers", proj.ID))
+	json.NewDecoder(lr.Body).Decode(&listResp)
+	lr.Body.Close()
+	if len(listResp.Markers) != 0 {
+		t.Fatalf("redo 后 markers 应为 0, got %d", len(listResp.Markers))
+	}
+}
+
 // TestAcceptAISuggestionLogsAction 验证 acceptAISuggestionHandler 记录操作日志 (P2)。
 func TestAcceptAISuggestionLogsAction(t *testing.T) {
 	srv, st := testServerWithStore(t)
