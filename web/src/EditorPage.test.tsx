@@ -19,7 +19,6 @@ const {
   mockAcceptAISuggestion,
   mockRejectAISuggestion,
   mockHealth,
-  mockTrimClip,
   mockCutClip,
   mockPasteClipCrossProject,
   mockMoveClipDir,
@@ -52,7 +51,6 @@ const {
   mockAcceptAISuggestion: vi.fn(() => Promise.resolve()),
   mockRejectAISuggestion: vi.fn(() => Promise.resolve()),
   mockHealth: vi.fn(() => Promise.resolve({ ok: true })),
-  mockTrimClip: vi.fn<(pid: number, cid: number, params: { in_frame?: number; out_frame?: number }) => Promise<{ clips: unknown[] }>>(() => Promise.resolve({ clips: [] })),
   mockCutClip: vi.fn<(pid: number, cid: number) => Promise<{ clips: unknown[] }>>(() => Promise.resolve({ clips: [] })),
   mockPasteClipCrossProject: vi.fn<(pid: number, data: { target_project_id: number; quick_hash: string; in_frame: number; out_frame: number; after_clip_id: number }) => Promise<{ clips: unknown[] }>>(() => Promise.resolve({ clips: [] })),
   mockMoveClipDir: vi.fn<(pid: number, cid: number, dir: number) => Promise<{ clips: unknown[] }>>(() => Promise.resolve({ clips: [] })),
@@ -111,7 +109,6 @@ vi.mock("./api", () => ({
   getAISuggestion: mockGetAISuggestion,
   acceptAISuggestion: mockAcceptAISuggestion,
   rejectAISuggestion: mockRejectAISuggestion,
-  trimClip: mockTrimClip,
   cutClip: mockCutClip,
   pasteClipCrossProject: mockPasteClipCrossProject,
   openProject: mockOpenProject,
@@ -185,8 +182,6 @@ function resetMocks() {
   mockRejectAISuggestion.mockResolvedValue(undefined);
   mockHealth.mockReset();
   mockHealth.mockResolvedValue({ ok: true });
-  mockTrimClip.mockReset();
-  mockTrimClip.mockResolvedValue({ clips: [] });
   mockCutClip.mockReset();
   mockCutClip.mockResolvedValue({ clips: [] });
   mockPasteClipCrossProject.mockReset();
@@ -913,20 +908,6 @@ describe("EditorPage 跳剪辑点 / 首尾跳转 (O-18/O-22)", () => {
 // O-08 剪切/跨项目粘贴
 describe("EditorPage 剪切/跨项目粘贴 (O-08)", () => {
   beforeEach(() => { resetMocks(); });
-
-  it("O-05 暂停: 不再向 Timeline 传递 onTrim", async () => {
-    mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
-    mockClipAtSec.mockReturnValue(TEST_CLIP);
-    mockTrimClip.mockReset();
-
-    render(<EditorPage projectId={1} onBack={() => {}} />);
-    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
-
-    const onTrim = timelinePropsHolder.current!.onTrim as undefined | ((cid: number, params: { in_frame?: number; out_frame?: number }) => Promise<void>);
-    expect(onTrim).toBeUndefined();
-    expect(mockTrimClip).not.toHaveBeenCalled();
-  });
 
   it("O-08: handleCut 调用 cutClip API 并更新 clips", async () => {
     mockListClips.mockReset();

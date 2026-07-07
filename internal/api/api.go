@@ -122,7 +122,6 @@ func (s *server) registerRoutes(r *gin.Engine) {
 	authed.GET("/projects/:id/clips", s.listClips)
 	authed.POST("/projects/:id/clips/split", s.splitHandler)
 	authed.POST("/projects/:id/clips/:cid/delete", s.deleteHandler)
-	authed.POST("/projects/:id/clips/:cid/trim", s.trimHandler)
 	authed.POST("/projects/:id/clips/:cid/move-dir", s.moveDirHandler)
 	authed.GET("/projects/:id/missing", s.missingHandler)
 	authed.GET("/storage", s.storageHandler)
@@ -1960,75 +1959,6 @@ func (s *server) deleteHandler(c *gin.Context) {
 		return
 	}
 	s.logActionSnapshot(c, pid, "delete", cid, "", clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
-	c.JSON(200, gin.H{"clips": clips})
-}
-
-func (s *server) trimHandler(c *gin.Context) {
-	pid := pathID(c)
-	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
-	if _, ok := s.projectBelongsToUser(pid); !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
-		return
-	}
-	cid := pathIDFromParam(c, "cid")
-	var body struct {
-		InFrame  int `json:"in_frame"`
-		OutFrame int `json:"out_frame"`
-	}
-	if err := c.BindJSON(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
-		return
-	}
-	// P2-1: 校验 newOut 不超出源总帧数，避免拖拽右修剪手柄超出源末尾写入越界 out_frame，
-	// 导致导出时 FFmpeg 失败。
-	if body.OutFrame > 0 {
-		existing, err := s.d.Store.ListClips(pid)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "db error"})
-			return
-		}
-		var srcID int64
-		var foundClip store.Clip
-		for _, cl := range existing {
-			if cl.ID == cid {
-				srcID = cl.SourceID
-				foundClip = cl
-				break
-			}
-		}
-		if srcID != 0 {
-			src, err := s.d.Store.GetSource(srcID)
-			if err == nil && src != nil {
-				// 用 clip.frame_fps 而非 source.fps 计算源总帧数 (打磨项 2)：
-				// OutFrame 在 clip 的 frame_fps 坐标系下，relink 后 source.fps 可能变化，
-				// 与导出 clipEffectiveFPS 保持一致避免基准偏差。
-				fps := clipEffectiveFPS(foundClip, src.Fps, s.d.FPS)
-				sourceTotalFrames := int(src.DurationSec * float64(fps))
-				if body.OutFrame > sourceTotalFrames {
-					c.JSON(http.StatusBadRequest, gin.H{"error": "out_frame exceeds source total frames"})
-					return
-				}
-			}
-		}
-	}
-	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-		idx := -1
-		for i, tc := range tcs {
-			if tc.ID == cid {
-				idx = i
-				break
-			}
-		}
-		if idx < 0 {
-			return nil, errors.New("clip not found")
-		}
-		return timeline.Trim(tcs, idx, body.InFrame, body.OutFrame)
-	})
-	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
-	s.logAction(c, pid, "trim", cid, mustJSON(map[string]any{"in_frame": body.InFrame, "out_frame": body.OutFrame}))
 	c.JSON(200, gin.H{"clips": clips})
 }
 

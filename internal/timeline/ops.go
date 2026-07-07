@@ -76,19 +76,6 @@ func Split(cs []TClip, clipID int64, offset int) ([]TClip, error) {
 	return out, nil
 }
 
-func Trim(cs []TClip, i int, newIn, newOut int) ([]TClip, error) {
-	if i < 0 || i >= len(cs) {
-		return nil, errors.New("index out of range")
-	}
-	if newIn < 0 || newOut <= newIn {
-		return nil, errors.New("invalid trim range")
-	}
-	out := slices.Clone(cs)
-	out[i].In = newIn
-	out[i].Out = newOut
-	return out, nil
-}
-
 func Delete(cs []TClip, clipID int64) ([]TClip, error) {
 	i := indexOf(cs, clipID)
 	if i < 0 {

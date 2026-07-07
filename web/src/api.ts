@@ -45,9 +45,6 @@ export const pasteClip = (pid: number, data: { source_id: number; in_frame: numb
 export const pasteClipCrossProject = (pid: number, data: { target_project_id: number; quick_hash: string; in_frame: number; out_frame: number; after_clip_id: number }) =>
   post(`/api/projects/${pid}/clips/paste`, data).then(j<{ clips: Clip[] }>);
 export const listClips = (pid: number) => fetch(`/api/projects/${pid}/clips`).then(j<{ clips: Clip[] }>).then((r) => r.clips ?? []);
-// O-05 修剪片段入/出点：in_frame/out_frame 至少传一个
-export const trimClip = (pid: number, cid: number, params: { in_frame?: number; out_frame?: number }) =>
-  post(`/api/projects/${pid}/clips/${cid}/trim`, params).then(j<{ clips: Clip[] }>);
 // O-08 剪切：剪切=复制到剪贴板 state（由调用方维护）+ 调用 deleteClip API
 export const cutClip = (pid: number, cid: number) =>
   post(`/api/projects/${pid}/clips/${cid}/delete`).then(j<{ clips: Clip[] }>);

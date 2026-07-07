@@ -991,7 +991,7 @@ func TestGetActionTimeline(t *testing.T) {
 	time.Sleep(1100 * time.Millisecond)
 	st.LogAction(proj.ID, "delete", 2, `{}`, "", false, "", "")
 	time.Sleep(1100 * time.Millisecond)
-	st.LogAction(proj.ID, "trim", 3, `{}`, "", false, "", "")
+	st.LogAction(proj.ID, "duplicate", 3, `{}`, "", false, "", "")
 
 	r := get(fmt.Sprintf("/projects/%d/actions/timeline", proj.ID))
 	if r.StatusCode != http.StatusOK {
@@ -1005,8 +1005,8 @@ func TestGetActionTimeline(t *testing.T) {
 	if len(resp.Actions) != 3 {
 		t.Fatalf("want 3 actions, got %d", len(resp.Actions))
 	}
-	// 时间升序：split -> delete -> trim
-	if resp.Actions[0].ActionType != "split" || resp.Actions[1].ActionType != "delete" || resp.Actions[2].ActionType != "trim" {
+	// 时间升序：split -> delete -> duplicate
+	if resp.Actions[0].ActionType != "split" || resp.Actions[1].ActionType != "delete" || resp.Actions[2].ActionType != "duplicate" {
 		t.Fatalf("timeline order wrong: %+v", resp.Actions)
 	}
 	// 校验字段完整性
@@ -2977,55 +2977,6 @@ func TestPasteClipCrossProjectReusesExistingSource(t *testing.T) {
 	}
 }
 
-// P2-1 Trim：拖拽右修剪手柄超出源总帧数时应返回 400，避免导出时 FFmpeg 失败。
-func TestTrimExceedsSourceFrames(t *testing.T) {
-	srv, st := testServerWithStore(t)
-	jar, _ := cookiejar.New(nil)
-	client := &http.Client{Jar: jar}
-	apiURL := func(p string) string { return srv.URL + "/api" + p }
-	post := func(p, b string) *http.Response {
-		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
-		return r
-	}
-	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
-	decodeClips := func(r *http.Response) []store.Clip {
-		var resp struct{ Clips []store.Clip }
-		json.NewDecoder(r.Body).Decode(&resp)
-		return resp.Clips
-	}
-
-	post("/login", `{"username":"admin","password":"pw"}`)
-	var proj struct{ ID int64 }
-	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
-	// 源 10s @ 30fps = 300 帧
-	src, _ := st.CreateSource(proj.ID, "/f/1.mp4")
-	st.UpdateSourceMeta(src.ID, store.SourceMeta{
-		QuickHash: "hashP", Codec: "h264", Width: 1920, Height: 1080,
-		Fps: 30, DurationSec: 10.0, Status: "ready",
-	})
-	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
-	clip := decodeClips(get(fmt.Sprintf("/projects/%d/clips", proj.ID)))[0]
-
-	// 修剪到 out_frame=400（超出源总帧数 300）
-	r := post(fmt.Sprintf("/projects/%d/clips/%d/trim", proj.ID, clip.ID),
-		`{"in_frame":0,"out_frame":400}`)
-	if r.StatusCode != http.StatusBadRequest {
-		t.Fatalf("trim exceeds source frames want 400 got %d", r.StatusCode)
-	}
-	var resp map[string]string
-	json.NewDecoder(r.Body).Decode(&resp)
-	if resp["error"] != "out_frame exceeds source total frames" {
-		t.Fatalf("error message want %q, got %q", "out_frame exceeds source total frames", resp["error"])
-	}
-
-	// 边界：out_frame=300（恰好等于源总帧数）应允许通过
-	r = post(fmt.Sprintf("/projects/%d/clips/%d/trim", proj.ID, clip.ID),
-		`{"in_frame":0,"out_frame":300}`)
-	if r.StatusCode != 200 {
-		t.Fatalf("trim at source boundary want 200 got %d", r.StatusCode)
-	}
-}
-
 // P2-3 outputDims：奇数 shortSide 时，后端 long 计算应基于取偶后的 short（与前端一致）。
 // 修复前：后端用 shortSide(1081) 算 long=1922，前端用 short(1082) 算 long=1924，差 2 像素。
 // 修复后：后端也用 short(1082) 算 long=1924，与前端 exportDims.ts 一致。
@@ -3149,61 +3100,6 @@ func TestImportBatchRefreshesLock(t *testing.T) {
 	}
 }
 
-// TestTrimValidationUsesClipFrameFPS 验证 trim 校验用 clip.frame_fps 而非 source.fps (打磨项 2)。
-// 场景：clip.frame_fps=30 但 source.fps=60（relink 后可能不一致），source 时长 10s。
-// 修复前用 source.fps=60 → sourceTotalFrames=600，out_frame=400 通过（错误）。
-// 修复后用 clip.frame_fps=30 → sourceTotalFrames=300，out_frame=400 应被拒绝。
-func TestTrimValidationUsesClipFrameFPS(t *testing.T) {
-	srv, st := testServerWithStore(t)
-	jar, _ := cookiejar.New(nil)
-	client := &http.Client{Jar: jar}
-	apiURL := func(p string) string { return srv.URL + "/api" + p }
-	post := func(p, b string) *http.Response {
-		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
-		return r
-	}
-
-	post("/login", `{"username":"admin","password":"pw"}`)
-	var proj struct{ ID int64 }
-	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
-
-	// 源 fps=60，时长 10s
-	src, _ := st.CreateSource(proj.ID, "/f/1.mp4")
-	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{
-		Codec: "h264", Width: 1920, Height: 1080,
-		Fps: 60, DurationSec: 10.0, Status: "ready",
-	}); err != nil {
-		t.Fatalf("UpdateSourceMeta: %v", err)
-	}
-	// 直接通过 store 创建 frame_fps=30 的 clip（模拟 relink 后 frame_fps 与 source fps 不一致）
-	clip, err := st.AppendClipWithFPS(proj.ID, src.ID, 0, 300, 30)
-	if err != nil {
-		t.Fatalf("AppendClipWithFPS: %v", err)
-	}
-
-	// 修剪到 out_frame=400：
-	// 修复前(source fps=60)：sourceTotalFrames=int(10*60)=600，400<600 → 200（错误通过）
-	// 修复后(clip fps=30)：sourceTotalFrames=int(10*30)=300，400>300 → 400（正确拒绝）
-	r := post(fmt.Sprintf("/projects/%d/clips/%d/trim", proj.ID, clip.ID),
-		`{"in_frame":0,"out_frame":400}`)
-	defer r.Body.Close()
-	if r.StatusCode != http.StatusBadRequest {
-		t.Fatalf("trim with out_frame=400 (clip fps=30, source 10s) want 400 got %d", r.StatusCode)
-	}
-	var resp map[string]string
-	json.NewDecoder(r.Body).Decode(&resp)
-	if resp["error"] != "out_frame exceeds source total frames" {
-		t.Fatalf("error message want %q, got %q", "out_frame exceeds source total frames", resp["error"])
-	}
-
-	// 边界：out_frame=300（按 clip fps=30 计算的源总帧数）应允许通过
-	r2 := post(fmt.Sprintf("/projects/%d/clips/%d/trim", proj.ID, clip.ID),
-		`{"in_frame":0,"out_frame":300}`)
-	defer r2.Body.Close()
-	if r2.StatusCode != 200 {
-		t.Fatalf("trim at clip-fps boundary (out_frame=300) want 200 got %d", r2.StatusCode)
-	}
-}
 
 // ---------------------------------------------------------------------------
 // 切片35 安全修复 + F-07 源重链 API 测试
@@ -4015,7 +3911,6 @@ func TestWriteHandlersProjectOwnership(t *testing.T) {
 		{"transform", "PATCH", fmt.Sprintf("/projects/%d/clips/1/transform", nonexistentPID), `{"scale":1.5}`},
 		{"freeze", "POST", fmt.Sprintf("/projects/%d/clips/1/freeze", nonexistentPID), `{"frame":5}`},
 		{"reverse", "PATCH", fmt.Sprintf("/projects/%d/clips/1/reverse", nonexistentPID), `{"reverse":true}`},
-		{"trim", "POST", fmt.Sprintf("/projects/%d/clips/1/trim", nonexistentPID), `{"in_frame":0,"out_frame":100}`},
 		{"speed", "PATCH", fmt.Sprintf("/projects/%d/clips/1/speed", nonexistentPID), `{"speed":2.0}`},
 		{"volume", "PATCH", fmt.Sprintf("/projects/%d/clips/1/volume", nonexistentPID), `{"volume":1.0,"muted":false}`},
 		{"paste", "POST", fmt.Sprintf("/projects/%d/clips/paste", nonexistentPID), `{"source_id":1,"in_frame":0,"out_frame":100}`},

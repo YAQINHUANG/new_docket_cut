@@ -390,29 +390,8 @@ describe("Timeline aria-label + 响应式宽度 + RO 特性检测 (切片30)", (
 });
 
 // ============================================================================
-// O-05 修剪手柄 / O-06 磁吸对齐 / O-22 标尺双击复位
+// O-06 磁吸对齐 / O-22 标尺双击复位
 // ============================================================================
-
-// O-05 片段入/出点修剪手柄
-describe("Timeline 修剪手柄 (O-05)", () => {
-  it("O-05 暂停: 拖拽片段右边缘不触发 onTrim", () => {
-    const onTrim = vi.fn();
-    // pxPerSecond=40, scrollSec=0 → clip1 占 0..4s，右边缘在 x=160
-    const props = {
-      clips, sources, pxPerSecond: 40, scrollSec: 0, projectId: 1, onTrim,
-    } as any;
-    const { container } = render(<Timeline {...props} />);
-    const canvas = container.querySelector("canvas")!;
-    canvas.setPointerCapture = vi.fn();
-    canvas.getBoundingClientRect = vi.fn(() => ({ left: 0, top: 0, width: 390, height: 150, right: 390, bottom: 150, x: 0, y: 0, toJSON: () => {} }) as DOMRect);
-
-    fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 150, clientY: 50 });
-    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 110, clientY: 50 });
-    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 110, clientY: 50 });
-
-    expect(onTrim).not.toHaveBeenCalled();
-  });
-});
 
 // O-06 磁吸对齐
 describe("Timeline 磁吸对齐 (O-06)", () => {

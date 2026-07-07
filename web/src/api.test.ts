@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { login, listProjects, browse, setTransform, setAspect, copyAttrs, replaceSource, getProject,
   listAIPlans, generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems,
   getAISuggestion, acceptAISuggestion, rejectAISuggestion, getAdoptionRate,
-  trimClip, cutClip, pasteClipCrossProject, connectProgress,
+  cutClip, pasteClipCrossProject, connectProgress,
   openProject, closeProject, relinkSource } from "./api";
 
 // 构造同时具备 text()/json() 的 Response mock，匹配真实 Response 行为
@@ -193,29 +193,8 @@ describe("api AI suggestion (L-05)", () => {
   });
 });
 
-// O-05 trimClip: 修剪片段入/出点
-describe("api trim/cut/cross-project paste", () => {
-  it("trimClip POST /clips/:cid/trim with in_frame/out_frame", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(resMock({ clips: [] }));
-    vi.stubGlobal("fetch", fetchMock);
-    // 注意：trimClip 用 post() helper，内部走 fetch POST
-    await trimClip(1, 9, { in_frame: 5, out_frame: 100 });
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/projects/1/clips/9/trim",
-      expect.objectContaining({ method: "POST", body: JSON.stringify({ in_frame: 5, out_frame: 100 }) }),
-    );
-  });
-
-  it("trimClip 仅传 in_frame 时 body 只含 in_frame", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(resMock({ clips: [] }));
-    vi.stubGlobal("fetch", fetchMock);
-    await trimClip(2, 8, { in_frame: 12 });
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/projects/2/clips/8/trim",
-      expect.objectContaining({ method: "POST", body: JSON.stringify({ in_frame: 12 }) }),
-    );
-  });
-
+// O-08 剪切/跨项目粘贴
+describe("api cut/cross-project paste", () => {
   it("cutClip 调用 deleteClip API（剪切=复制到剪贴板+删除）", async () => {
     const fetchMock = vi.fn().mockResolvedValue(resMock({ clips: [] }));
     vi.stubGlobal("fetch", fetchMock);
