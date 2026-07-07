@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, memo } from "react";
+import { useEffect, useMemo, useState, useRef, useCallback, memo } from "react";
 import { listSources, connectProgress, sourceFrameURL } from "./api";
 import type { Source } from "./api";
 import { fmtDuration, fmtBitrate, fileFormat, fmtDims, fmtSize, fmtFrames } from "./mediaFmt";
@@ -28,15 +28,22 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
   // 加载态：首次加载时显示"加载中..."而非"暂无素材"，避免误导用户
   const [loading, setLoading] = useState(true);
 
-  async function refresh() {
+  // reqId: 竞态保护，快速切换项目时旧响应不覆盖新响应（K-1，与 EditorPage refreshReqId / StoragePanel reqIdRef 一致）
+  const reqIdRef = useRef(0);
+  const refresh = useCallback(async function refresh() {
+    const reqId = ++reqIdRef.current;
     try {
-      setSources(await listSources(projectId));
+      const s = await listSources(projectId);
+      if (reqId !== reqIdRef.current) return;
+      setSources(s);
     } catch {
       // 忽略刷新失败，与 EditorPage 的 refresh 风格一致
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) setLoading(false);
     }
-  }
+  }, [projectId]);
+
+  // K-3: 首次 mount 时 setSources([]) 是 no-op（初始值已是 []），无闪烁风险，无需 prevPidRef 模式
   useEffect(() => { setLoading(true); setSources([]); refresh(); }, [projectId]);
 
   useEffect(() => {

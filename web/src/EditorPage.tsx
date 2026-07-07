@@ -56,6 +56,13 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
     errorTimerRef.current = setTimeout(() => { setLastError(""); }, 2000);
   }, []);
+  // lastAction 消息自动清除定时器：与 errorTimerRef 同款单 timer 复用模式（K-4）
+  // 替代 30+ 处匿名 `setTimeout(() => setLastAction(""), 2000)`，确保卸载时可清理
+  const lastActionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearLastActionSoon = useCallback(() => {
+    if (lastActionTimerRef.current) clearTimeout(lastActionTimerRef.current);
+    lastActionTimerRef.current = setTimeout(() => { setLastAction(""); }, 2000);
+  }, []);
   const [transformVersion, setTransformVersion] = useState(0); // 撤销/重做后递增，强制刷新 transform 同步(issue2)
   const [online, setOnline] = useState(true);
   const [storageLow, setStorageLow] = useState(false);
@@ -222,7 +229,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch (e) {
       setLastError("占用失败: " + (e instanceof Error ? e.message : String(e)));
     }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+    clearLastActionSoon(); clearErrorSoon();
   }, [projectId]);
 
   // F-07 源重链：用户输入新路径后调用 relinkSource API，成功后刷新素材列表
@@ -235,7 +242,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch (e) {
       setLastError("重链失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
     }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+    clearLastActionSoon(); clearErrorSoon();
   }, [projectId, online, refresh]);
 
   // SourceBrowser 上传失败等错误回调：走红色 lastError 通道（与绿色 lastAction 成功提示区分）
@@ -407,6 +414,18 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         clearTimeout(fadeDebounceRef.current);
         fadeDebounceRef.current = null;
       }
+      // 清理错误/操作提示定时器，防止卸载后 setState（K-2/K-4）
+      // 同时清空消息文本：projectId 切换时旧提示不再相关，避免 UX 残留（P2-4）
+      if (errorTimerRef.current) {
+        clearTimeout(errorTimerRef.current);
+        errorTimerRef.current = null;
+      }
+      if (lastActionTimerRef.current) {
+        clearTimeout(lastActionTimerRef.current);
+        lastActionTimerRef.current = null;
+      }
+      setLastError("");
+      setLastAction("");
     };
   }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -516,7 +535,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch (e) {
       setLastError("分割失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
     }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+    clearLastActionSoon(); clearErrorSoon();
     refresh();
   }, [online, currentClip, clips, centerSec, clipStarts, currentFps, flushTransform, refresh, projectId]);
   const handleDelete = useCallback(async () => {
@@ -528,7 +547,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch (e) {
       setLastError("删除失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
     }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+    clearLastActionSoon(); clearErrorSoon();
     refresh();
   }, [online, currentClip, projectId, refresh]);
   const handleMerge = useCallback(async () => {
@@ -541,7 +560,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch (e) {
       setLastError("合并失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
     }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+    clearLastActionSoon(); clearErrorSoon();
     refresh();
   }, [online, currentClip, flushTransform, projectId, refresh]);
   const handleDuplicate = useCallback(async () => {
@@ -554,7 +573,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch (e) {
       setLastError("复制失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
     }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+    clearLastActionSoon(); clearErrorSoon();
     refresh();
   }, [online, currentClip, flushTransform, projectId, refresh]);
   // O-04 拖动排序回调：将 fromClipId 移动到 toIndex 位置
@@ -582,7 +601,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch (e) {
       setLastError("重排序失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
     }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+    clearLastActionSoon(); clearErrorSoon();
     refresh();
   }, [online, clips, flushTransform, projectId, refresh]);
   const handleMove = useCallback(async (dir: -1 | 1) => {
@@ -592,7 +611,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     if (idx < 0) return;
     if ((dir < 0 && idx === 0) || (dir > 0 && idx === clips.length - 1)) {
       setLastAction(dir < 0 ? "已在最左" : "已在最右");
-      setTimeout(() => setLastAction(""), 1500);
+      clearLastActionSoon();
       return;
     }
     // 记录移动前播放头在该片段内的相对偏移(秒)，移动后保持不变(bug2)
@@ -611,7 +630,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch (e) {
       setLastError("移动失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
     }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+    clearLastActionSoon(); clearErrorSoon();
     refresh();
   }, [online, currentClip, clips, centerSec, sources, flushTransform, projectId, clampScrollSec, scrollSec, centerOffsetSec, refresh]);
   const gNew = useCallback(async () => {
@@ -620,7 +639,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     await flushTransform();
     try { await newGroup(projectId, currentClip.id); setCanUndo(true); setLastAction("已新建分组"); }
     catch (e) { setLastError("新建分组失败: " + (e instanceof Error ? e.message : "")); }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon(); refresh();
+    clearLastActionSoon(); clearErrorSoon(); refresh();
   }, [online, currentClip, flushTransform, projectId, refresh]);
   const gJoin = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
@@ -628,28 +647,28 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     await flushTransform();
     try { await joinGroup(projectId, currentClip.id, activeGroupId); setCanUndo(true); setLastAction("已加入本组"); }
     catch (e) { setLastError("加入失败: " + (e instanceof Error ? e.message : "")); }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon(); refresh();
+    clearLastActionSoon(); clearErrorSoon(); refresh();
   }, [online, currentClip, activeGroupId, flushTransform, projectId, refresh]);
   const gLeave = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     try { await leaveGroup(projectId, currentClip.id); setCanUndo(true); setLastAction("已移出分组"); }
     catch (e) { setLastError("移出失败: " + (e instanceof Error ? e.message : "")); }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon(); refresh();
+    clearLastActionSoon(); clearErrorSoon(); refresh();
   }, [online, currentClip, projectId, refresh]);
   const gDelete = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentGroupId) return;
     try { await deleteGroup(projectId, currentGroupId); setCanUndo(true); setLastAction("已删除整组"); }
     catch (e) { setLastError("删除组失败: " + (e instanceof Error ? e.message : "")); }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon(); refresh();
+    clearLastActionSoon(); clearErrorSoon(); refresh();
   }, [online, currentGroupId, projectId, refresh]);
   const gDuplicate = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentGroupId) return;
     try { await duplicateGroup(projectId, currentGroupId); setCanUndo(true); setLastAction("已复制整组"); }
     catch (e) { setLastError("复制组失败: " + (e instanceof Error ? e.message : "")); }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon(); refresh();
+    clearLastActionSoon(); clearErrorSoon(); refresh();
   }, [online, currentGroupId, projectId, refresh]);
   const gMove = useCallback(async (dir: number) => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
@@ -666,14 +685,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         setScrollSec(clampScrollSec(scrollSecForOffset(newClips, sources, currentClip.id, offsetWithinSec, centerOffsetSec)));
       }
     } catch (e) { setLastError("移动组失败: " + (e instanceof Error ? e.message : "")); }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon(); refresh();
+    clearLastActionSoon(); clearErrorSoon(); refresh();
   }, [online, currentGroupId, currentClip, clips, centerSec, clipStarts, clampScrollSec, sources, centerOffsetSec, projectId, refresh]);
   const gDissolve = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentGroupId) return;
     try { await dissolveGroup(projectId, currentGroupId); setLastAction("已解散分组"); setActiveGroupId(0); userClearedGroupRef.current = true; }
     catch (e) { setLastError("解散失败: " + (e instanceof Error ? e.message : "")); }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon(); refresh();
+    clearLastActionSoon(); clearErrorSoon(); refresh();
   }, [online, currentGroupId, projectId, refresh]);
   // 整组左/右移稳定引用，避免 inline 箭头破坏 GroupToolbar 的 React.memo(L-3)
   const handleGMoveLeft = useCallback(() => { gMove(-1); }, [gMove]);
@@ -693,7 +712,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch {
       setLastAction("已无可撤销");
     }
-    setTimeout(() => setLastAction(""), 1500);
+    clearLastActionSoon();
     refresh();
   }, [online, projectId, refresh]);
   const handleRedo = useCallback(async () => {
@@ -706,7 +725,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch {
       setLastAction("已无重做");
     }
-    setTimeout(() => setLastAction(""), 1500);
+    clearLastActionSoon();
     refresh();
   }, [online, projectId, refresh]);
 
@@ -877,7 +896,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch (e) {
       setLastError("冻结帧失败: " + (e instanceof Error ? e.message : ""));
     }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+    clearLastActionSoon(); clearErrorSoon();
     refresh();
   }, [online, currentClip, projectId, currentSrcFrame, flushTransform, refresh]);
 
@@ -901,7 +920,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       if (currentClipIdRef.current === clipId) setReverseState(!newReverse); // 仅当仍在原片段时回滚(P0-1)
       setLastError("反向切换失败: " + (e instanceof Error ? e.message : ""));
     }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+    clearLastActionSoon(); clearErrorSoon();
   }, [online, currentClip, projectId, reverse, flushTransform]);
 
   // ---- 替换素材(O-23 上下文工具条复用) ----
@@ -921,7 +940,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch (e) {
       setLastError("替换素材失败: " + (e instanceof Error ? e.message : ""));
     }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+    clearLastActionSoon(); clearErrorSoon();
   }, [online, currentClip, sources, projectId, refresh]);
 
   // ---- 添加关键帧：在当前播放时间(片段内)为指定属性添加关键帧 ----
@@ -980,7 +999,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastError("添加标记失败");
       clearErrorSoon();
     }
-    setTimeout(() => setLastAction(""), 2000);
+    clearLastActionSoon();
   }, [online, projectId]);
 
   const handleDeleteMarker = useCallback(async (mid: number) => {
@@ -993,7 +1012,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastError("删除标记失败");
       clearErrorSoon();
     }
-    setTimeout(() => setLastAction(""), 2000);
+    clearLastActionSoon();
   }, [online, projectId]);
 
   // ---- AI 计划：生成 / 应用 / 拒绝 (L-06) ----
@@ -1012,7 +1031,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } finally {
       setGeneratingPlan(false);
     }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+    clearLastActionSoon(); clearErrorSoon();
   }, [online, currentClip, projectId]);
 
   // 应用：把最新计划提交给后端执行(实际编辑动作)，后端可能因冲突跳过部分条目
@@ -1037,7 +1056,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } finally {
       setApplyingPlan(false);
     }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+    clearLastActionSoon(); clearErrorSoon();
   }, [online, aiPlans, projectId]);
 
   // 拒绝：丢弃当前计划，通知后端标记为 rejected
@@ -1056,7 +1075,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } finally {
       setApplyingPlan(false);
     }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+    clearLastActionSoon(); clearErrorSoon();
   }, [online, aiPlans, projectId]);
 
   // ---- AI 学习剪辑策略建议 (L-05) ----
@@ -1139,7 +1158,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         setCanUndo(true); setCanRedo(false);
         await refresh();
         setLastAction(`已应用 AI 建议：${suggestionActionLabel(type)}`); // 成功 toast，M2
-        setTimeout(() => setLastAction(""), 2000);
+        clearLastActionSoon();
       }
     } catch {
       setLastError("应用建议失败");
@@ -1245,7 +1264,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     setSelectedClipIds(new Set());
     setMultiSelectMode(false);
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+    clearLastActionSoon(); clearErrorSoon();
     refresh();
   }, [online, selectedClipIds, projectId, refresh]);
 
@@ -1270,7 +1289,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setCutClipboard(null);
       setLastError("剪切失败: " + (e instanceof Error ? e.message : ""));
     }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+    clearLastActionSoon(); clearErrorSoon();
     refresh();
   }, [online, currentClip, sources, projectId]);
 
@@ -1305,7 +1324,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch (e) {
       setLastError("跨项目粘贴失败: " + (e instanceof Error ? e.message : ""));
     }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+    clearLastActionSoon(); clearErrorSoon();
     refresh();
   }, [online, currentClip, sources, cutClipboard, projectId]);
 
@@ -1366,7 +1385,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch {
       setLastError("保存变换失败");
     }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+    clearLastActionSoon(); clearErrorSoon();
   }, [online, currentClip, projectId]);
   const handleAspectChange = useCallback(async (ratio: string) => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
@@ -1377,7 +1396,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch {
       setLastError("更新比例失败");
     }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+    clearLastActionSoon(); clearErrorSoon();
   }, [online, projectId]);
   const handleCopyAttrs = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
@@ -1396,7 +1415,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch {
       setLastError("复制属性失败");
     }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+    clearLastActionSoon(); clearErrorSoon();
   }, [online, currentClip, clips, projectId]);
 
   // 粘贴属性 useCallback 化，避免 inline 箭头函数破坏 ParamPanel memo（审核 P1）
@@ -1419,7 +1438,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setFitMode(oldFitMode);
       setLastError("粘贴失败");
     }
-    setTimeout(() => setLastAction(""), 2000); clearErrorSoon();
+    clearLastActionSoon(); clearErrorSoon();
   }, [online, currentClip, clipboardAttrs, transform, fitMode, projectId]);
 
   // 预览区真实比例计算：竖屏比例(ah>=aw)以高度驱动，横屏比例以宽度驱动

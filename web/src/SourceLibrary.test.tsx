@@ -1,17 +1,32 @@
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
-import { describe, it, expect, vi } from "vitest";
+import { render, screen, waitFor, fireEvent, act } from "@testing-library/react";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { SourceLibrary } from "./SourceLibrary";
 
-vi.mock("./api", () => ({
-  listSources: vi.fn().mockResolvedValue([
+// 默认 mock 数据：listSources 返回 ready + pending 两条；connectProgress 返回空 disconnect
+// 用 vi.hoisted 提升，使 vi.mock factory 可引用；afterEach 中恢复，防止 K-1 等测试改写 mock 后污染（P1-2）
+const { DEFAULT_SOURCES } = vi.hoisted(() => ({
+  DEFAULT_SOURCES: [
     { id: 5, status: "ready", proxy_path: "/p/5.mp4", duration_sec: 5, path: "/media/a.mp4", width: 3840, height: 2160, rotation: 270, fps: 30, bitrate: 2_100_000, codec: "h264" },
     { id: 6, status: "pending", proxy_path: "", duration_sec: 0, path: "/media/b.mp4", codec: "" },
-  ]),
+  ],
+}));
+
+vi.mock("./api", () => ({
+  listSources: vi.fn().mockResolvedValue(DEFAULT_SOURCES),
   connectProgress: vi.fn().mockReturnValue(() => {}),
   sourceFrameURL: vi.fn((pid: number, sid: number, sec: number) => `/api/projects/${pid}/sources/${sid}/frame?sec=${sec}`),
 }));
 
 describe("SourceLibrary", () => {
+  // P1-2: 恢复 listSources / connectProgress 默认 mock，防止前一个测试改写后污染后续测试
+  afterEach(async () => {
+    const { listSources, connectProgress } = await import("./api");
+    (listSources as unknown as ReturnType<typeof vi.fn>).mockReset();
+    (listSources as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(DEFAULT_SOURCES);
+    (connectProgress as unknown as ReturnType<typeof vi.fn>).mockReset();
+    (connectProgress as unknown as ReturnType<typeof vi.fn>).mockReturnValue(() => {});
+  });
+
   it("shows status and add button only for ready", async () => {
     const onAdd = vi.fn();
     render(<SourceLibrary projectId={1} onAdd={onAdd} />);
@@ -209,5 +224,123 @@ describe("SourceLibrary", () => {
     // failed 不显示操作按钮
     expect(screen.queryByRole("button", { name: /插入到当前之后/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /追加到末尾/ })).not.toBeInTheDocument();
+  });
+
+  // ---- K-1: refresh 竞态保护（reqIdRef 模式，与 EditorPage/StoragePanel 一致）----
+  // 辅助：按 key 缓存 Promise，确保多次调用 listSources(pid) 返回同一 Promise
+  function createCachedPromises() {
+    const cache: Record<string, { p: Promise<unknown>; r: (v: unknown) => void }> = {};
+    return {
+      get(key: string): Promise<unknown> {
+        if (!cache[key]) {
+          let r!: (v: unknown) => void;
+          cache[key] = { p: new Promise((res) => { r = res; }), r };
+        }
+        return cache[key].p;
+      },
+      resolve(key: string, val: unknown) {
+        cache[key]?.r(val);
+      },
+    };
+  }
+
+  it("K-1: A→B→C 三次快速切换，最终渲染 C 的素材（A/B 旧响应被丢弃）", async () => {
+    const { listSources } = await import("./api");
+    const SOURCES_A = [{ id: 1, status: "ready", proxy_path: "/p/1.mp4", duration_sec: 5, path: "/media/a.mp4" }];
+    const SOURCES_B = [{ id: 2, status: "ready", proxy_path: "/p/2.mp4", duration_sec: 5, path: "/media/b.mp4" }];
+    const SOURCES_C = [{ id: 3, status: "ready", proxy_path: "/p/3.mp4", duration_sec: 5, path: "/media/c.mp4" }];
+
+    // 用缓存 Promise 控制每个 pid 的 resolve 时机（与 EditorPage P2-10 测试一致）
+    const cp = createCachedPromises();
+    (listSources as unknown as ReturnType<typeof vi.fn>).mockReset();
+    (listSources as unknown as ReturnType<typeof vi.fn>).mockImplementation((pid: number) => cp.get(`S${pid}`));
+
+    const { rerender } = render(<SourceLibrary projectId={1} onAdd={() => {}} />);
+    // A 请求已发出（pending）
+
+    // 快速切换 1→2→3
+    act(() => { rerender(<SourceLibrary projectId={2} onAdd={() => {}} />); });
+    act(() => { rerender(<SourceLibrary projectId={3} onAdd={() => {}} />); });
+
+    // 先 resolve C，验证 C 数据显示
+    await act(async () => {
+      cp.resolve("S3", SOURCES_C);
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    await screen.findByText(/c\.mp4/);
+
+    // 再 resolve A（模拟旧请求晚到），不应覆盖 C
+    await act(async () => {
+      cp.resolve("S1", SOURCES_A);
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+    // 最终仍显示 C，不是 A（A 的旧响应被 reqIdRef 竞态保护丢弃）
+    expect(screen.getByText(/c\.mp4/)).toBeTruthy();
+    expect(screen.queryByText(/a\.mp4/)).toBeNull();
+
+    // 清理：resolve B 避免未处理 promise 影响后续测试
+    cp.resolve("S2", SOURCES_B);
+  });
+
+  it("K-1: WS 推送触发的 refresh 在 projectId 切换后不覆盖新项目素材", async () => {
+    const { listSources, connectProgress } = await import("./api");
+    const SOURCE_A = { id: 1, status: "ready", proxy_path: "/p/1.mp4", duration_sec: 5, path: "/media/a.mp4" };
+    const SOURCES_A_B = [
+      { id: 1, status: "ready", proxy_path: "/p/1.mp4", duration_sec: 5, path: "/media/a.mp4" },
+      { id: 2, status: "ready", proxy_path: "/p/2.mp4", duration_sec: 5, path: "/media/b.mp4" },
+    ];
+    const SOURCE_C = { id: 3, status: "ready", proxy_path: "/p/3.mp4", duration_sec: 5, path: "/media/c.mp4" };
+
+    // 捕获 connectProgress 回调（用于后续手动触发 WS 推送）
+    let wsCallback: ((m: unknown) => void) | null = null;
+    (connectProgress as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      (_pid: number, cb: (m: unknown) => void) => {
+        wsCallback = cb;
+        return () => {};
+      },
+    );
+
+    // 第一次 listSources（mount）立即返回 [SOURCE_A]
+    (listSources as unknown as ReturnType<typeof vi.fn>).mockReset();
+    (listSources as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce([SOURCE_A]);
+
+    const { rerender } = render(<SourceLibrary projectId={1} onAdd={() => {}} />);
+    await screen.findByText(/a\.mp4/);
+
+    // 后续 listSources 调用用 controlled promise（模拟网络延迟）
+    let resolveWSRefresh!: (v: unknown) => void;
+    let resolvePid2!: (v: unknown) => void;
+    (listSources as unknown as ReturnType<typeof vi.fn>).mockImplementation((pid: number) => {
+      if (pid === 1) {
+        // WS 推送触发的 refresh（pid=1）
+        return new Promise((res) => { resolveWSRefresh = res; });
+      }
+      // pid=2 的 refresh（projectId 切换触发）
+      return new Promise((res) => { resolvePid2 = res; });
+    });
+
+    // 触发 WS 回调（pid=1 的 refresh 开始，listSources(1) pending）
+    act(() => { wsCallback!({}); });
+
+    // 立即切换 projectId 到 2（触发新的 refresh，reqId 递增）
+    act(() => { rerender(<SourceLibrary projectId={2} onAdd={() => {}} />); });
+
+    // resolve pid=2 的请求（先返回，新项目素材显示）
+    await act(async () => {
+      resolvePid2([SOURCE_C]);
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    await screen.findByText(/c\.mp4/);
+
+    // 再 resolve WS 推送的旧 pid=1 请求（晚到），不应覆盖 pid=2 的素材
+    await act(async () => {
+      resolveWSRefresh(SOURCES_A_B);
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+    // 最终仍显示 C，不显示 B（WS 推送的旧结果被 reqIdRef 竞态保护丢弃）
+    expect(screen.getByText(/c\.mp4/)).toBeTruthy();
+    expect(screen.queryByText(/b\.mp4/)).toBeNull();
   });
 });

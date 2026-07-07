@@ -2219,3 +2219,145 @@ describe("EditorPage 切换项目清空 + refresh 竞态 (P2-9/P2-10)", () => {
     expect(finalSources.some(s => s.path?.includes("b.mp4"))).toBe(false);
   });
 });
+
+// ============================================================================
+// K-2 / K-4: errorTimerRef + lastActionTimerRef 卸载清理 + 单 timer 复用
+// ----------------------------------------------------------------------------
+// K-2: errorTimerRef 的 setTimeout 在组件卸载时未清理，可能触发 setState on unmounted
+// K-4: 30+ 处 `setTimeout(() => setLastAction(""), 2000)` 未保存 timer ID，无法在卸载时清理
+// 修复：引入 lastActionTimerRef + clearLastActionSoon 复用单 timer；卸载 effect 清理两个 ref
+// ============================================================================
+describe("EditorPage timer 清理 (K-2/K-4)", () => {
+  beforeEach(() => { resetMocks(); });
+
+  // K-2 + K-4: 卸载时清理 errorTimerRef 和 lastActionTimerRef
+  // 验证：触发设置 timer 的操作后卸载组件，所有 timeout=2000 的 timer 都应被 clearTimeout 清理
+  it("K-2/K-4: 卸载时清理 errorTimerRef 和 lastActionTimerRef", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mockListClips.mockReset();
+      mockListClips.mockResolvedValue([TEST_CLIP]);
+      mockClipAtSec.mockReturnValue(TEST_CLIP);
+
+      // wrap setTimeout/clearTimeout 记录 timeout=2000 的 timer id（即 errorTimerRef/lastActionTimerRef 的 timer）
+      const timerIds2000: unknown[] = [];
+      const clearedIds = new Set<unknown>();
+      const originalSetTimeout = global.setTimeout;
+      const originalClearTimeout = global.clearTimeout;
+
+      global.setTimeout = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+        const id = originalSetTimeout(handler, timeout, ...args);
+        if (timeout === 2000) {
+          timerIds2000.push(id);
+        }
+        return id;
+      }) as typeof setTimeout;
+      global.clearTimeout = ((id?: unknown) => {
+        if (id !== undefined && id !== null) clearedIds.add(id);
+        return originalClearTimeout(id as ReturnType<typeof setTimeout>);
+      }) as typeof clearTimeout;
+
+      try {
+        const { unmount } = render(<EditorPage projectId={1} onBack={() => {}} />);
+        await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+
+        // 清空记录（去除 mount 阶段的调用）
+        timerIds2000.length = 0;
+        clearedIds.clear();
+
+        const onAddMarker = timelinePropsHolder.current!.onAddMarker as (sec: number) => Promise<void>;
+
+        // 触发成功路径：设置 lastActionTimerRef（clearLastActionSoon 的 timer）
+        await act(async () => { await onAddMarker(1.5); });
+        // 触发失败路径：设置 errorTimerRef（clearErrorSoon 的 timer）+ lastActionTimerRef
+        mockAddMarker.mockRejectedValueOnce(new Error("fail"));
+        await act(async () => { await onAddMarker(2.0); });
+
+        // 至少应有 2 个 timeout=2000 的 timer（lastActionTimerRef + errorTimerRef）
+        expect(timerIds2000.length).toBeGreaterThanOrEqual(2);
+
+        // 卸载组件
+        act(() => { unmount(); });
+
+        // 验证所有 timeout=2000 的 timer 都被清理（K-2 + K-4 卸载清理）
+        for (const id of timerIds2000) {
+          expect(clearedIds.has(id)).toBe(true);
+        }
+
+        // 推进 2000ms 验证 timer 已被清理，不会触发 setState 警告
+        act(() => { vi.advanceTimersByTime(2000); });
+      } finally {
+        global.setTimeout = originalSetTimeout;
+        global.clearTimeout = originalClearTimeout;
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // K-4: clearLastActionSoon 单 timer 复用，连续调用只保留最后一个 timer
+  // 验证：连续 3 次调用 clearLastActionSoon，前 2 个 timer 被 clearTimeout 清理，只保留最后一个
+  it("K-4: clearLastActionSoon 单 timer 复用，连续调用只保留最后一个 timer", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mockListClips.mockReset();
+      mockListClips.mockResolvedValue([TEST_CLIP]);
+      mockClipAtSec.mockReturnValue(TEST_CLIP);
+
+      // wrap setTimeout/clearTimeout 记录 timeout=2000 的 timer id
+      const lastActionTimerIds: unknown[] = [];
+      const clearedIds = new Set<unknown>();
+      const originalSetTimeout = global.setTimeout;
+      const originalClearTimeout = global.clearTimeout;
+
+      global.setTimeout = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+        const id = originalSetTimeout(handler, timeout, ...args);
+        if (timeout === 2000) {
+          lastActionTimerIds.push(id);
+        }
+        return id;
+      }) as typeof setTimeout;
+      global.clearTimeout = ((id?: unknown) => {
+        if (id !== undefined && id !== null) clearedIds.add(id);
+        return originalClearTimeout(id as ReturnType<typeof setTimeout>);
+      }) as typeof clearTimeout;
+
+      try {
+        render(<EditorPage projectId={1} onBack={() => {}} />);
+        await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+
+        // 清空记录（去除 mount 阶段的调用）
+        lastActionTimerIds.length = 0;
+        clearedIds.clear();
+
+        const onAddMarker = timelinePropsHolder.current!.onAddMarker as (sec: number) => Promise<void>;
+
+        // 第一次调用 clearLastActionSoon（通过 handleAddMarker 成功路径触发）
+        await act(async () => { await onAddMarker(1.0); });
+        expect(lastActionTimerIds.length).toBe(1);
+
+        // 第二次调用：应清理第一次的 timer
+        await act(async () => { await onAddMarker(2.0); });
+        expect(lastActionTimerIds.length).toBe(2);
+        expect(clearedIds.has(lastActionTimerIds[0])).toBe(true);
+
+        // 第三次调用：应清理第二次的 timer
+        await act(async () => { await onAddMarker(3.0); });
+        expect(lastActionTimerIds.length).toBe(3);
+        expect(clearedIds.has(lastActionTimerIds[1])).toBe(true);
+        // 第三个 timer 不应被清理（当前活跃）
+        expect(clearedIds.has(lastActionTimerIds[2])).toBe(false);
+
+        // 推进 2000ms，最后一个 timer 触发 setLastAction("")
+        act(() => { vi.advanceTimersByTime(2000); });
+        // P1-1: 验证 setLastAction("") 副作用已生效，"已添加标记" 文本应从 DOM 消失
+        expect(screen.queryByText("已添加标记")).toBeNull();
+      } finally {
+        global.setTimeout = originalSetTimeout;
+        global.clearTimeout = originalClearTimeout;
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
