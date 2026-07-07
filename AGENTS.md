@@ -118,6 +118,8 @@ v1.2 核心功能补全与 PWA 支持：L-16 标记点重新启用(SnapshotData 
 - **帧↔秒换算改用源真实 fps**：新增 `effectiveFPS(srcFps, fallback)`（源 fps 四舍五入取整，无效回退默认）。`appendClip`/`pasteHandler`/`export` 及前端时间线/预览/导出帧率默认均改用源真实 fps，不再写死 30。
 
 ## 历史审核已修复项
+- **[已修复] SourceLibrary refresh 竞态保护（K-1，V43）**：引入 `reqIdRef` 模式（与 EditorPage `refreshReqId` / StoragePanel `reqIdRef` 一致），A→B→C 快速切换项目时旧响应不覆盖新响应。
+- **[已修复] errorTimerRef + lastActionTimerRef 卸载清理（K-2/K-4，V43）**：`EditorPage` 卸载 cleanup 中 clearTimeout 两个 timer ref；`setLastAction` 匿名 setTimeout 群（34 处）统一为 `clearLastActionSoon` 单 timer 复用模式。
 - **[已修复] 历史片段 fps 重解释**：clips 表新增 `frame_fps` 列，启动时 `MigrateFrameFPS` 自动迁移历史片段（30fps 基准→源真实 fps），幂等执行。新片段通过 `AppendClipWithFPS`/`pasteHandler`/`replaceHandler` 设置 `frame_fps`。
 - **[已修复] 导出帧率孤值**：`ExportPage` 的 `fpsOptions` 已包含当前 `fps`，切换片段后下拉不会为空。
 - **[已修复] 粘贴属性双重历史**：`EditorPage` 新增 `skipNextDebounce` ref，粘贴属性时跳过防抖 effect 的重复保存。
