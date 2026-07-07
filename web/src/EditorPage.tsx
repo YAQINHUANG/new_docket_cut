@@ -1425,7 +1425,39 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         )}
       </div>
 
-      {/* 第3区：中间控制区，flex:1 可滚动 */}
+      {/* 第3区：Timeline（固定，预览区下方） */}
+      <div style={{ flexShrink: 0 }}>
+      {/* lastAction/lastError 提示条放在 Timeline 上方，所有 Tab 共享可见 */}
+      {lastAction && <div style={{ background: "#2e7d32", color: "#fff", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastAction}</div>}
+      {lastError && <div role="status" aria-live="polite" style={{ background: "#c4452b", color: "#fff", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastError}</div>}
+      <Timeline
+        clips={clips}
+        sources={sources}
+        pxPerSecond={pxPerSecond}
+        scrollSec={scrollSec}
+        projectId={projectId}
+        onScroll={handleTimelineScroll}
+        onZoom={handleTimelineZoom}
+        multiSelectMode={multiSelectMode}
+        selectedClipIds={selectedClipIds}
+        onClipClick={handleClipClick}
+        keyframes={keyframes}
+        onDeleteKeyframe={handleDeleteKeyframe}
+        planItems={planItems}
+        onApplyPlanItem={handleApplyAIPlanItem}
+        onRejectPlanItem={handleRejectAIPlanItem}
+        applyingPlan={applyingPlan}
+        snapEnabled={snapEnabled}
+        onReorder={handleReorder}
+        onWidthChange={setTimelineW}
+      />
+      <div style={{ fontSize: 11, color: "#888", marginTop: 4 }}>
+        播放头: {rulerLabelSec(centerSec)}
+        {currentClip && ` | 选中片段 #${currentClip.id} 帧 ${currentSrcFrame}`}
+      </div>
+      </div>
+
+      {/* 第4区：底部控制区，flex:1 可滚动 */}
       <div style={{ flex: "1 1 auto", overflowY: "auto", minHeight: 0, WebkitOverflowScrolling: "touch" }}>
         {/* 剪辑 Tab 内容区：ClipToolbar + 跳剪辑点 + 磁吸/剪切/跨项目粘贴 + 粘贴属性 */}
         <div style={{ display: activeTab === "cut" ? "block" : "none" }}>
@@ -1586,38 +1618,6 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载导出面板...</div>}>
         <ExportPage projectId={projectId} canExport={clips.length > 0} aspect={aspect} sourceFps={currentFps} durationSec={totalSec(clips, sources)} onBackToEdit={() => { setActiveTab("cut"); }} />
       </Suspense>
-      </div>
-      </div>
-
-      {/* 第4区：Timeline固定在底部，flexShrink:0 */}
-      <div style={{ flexShrink: 0 }}>
-      {/* lastAction/lastError 提示条放在 Timeline 上方，所有 Tab 共享可见 */}
-      {lastAction && <div style={{ background: "#2e7d32", color: "#fff", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastAction}</div>}
-      {lastError && <div role="status" aria-live="polite" style={{ background: "#c4452b", color: "#fff", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastError}</div>}
-      <Timeline
-        clips={clips}
-        sources={sources}
-        pxPerSecond={pxPerSecond}
-        scrollSec={scrollSec}
-        projectId={projectId}
-        onScroll={handleTimelineScroll}
-        onZoom={handleTimelineZoom}
-        multiSelectMode={multiSelectMode}
-        selectedClipIds={selectedClipIds}
-        onClipClick={handleClipClick}
-        keyframes={keyframes}
-        onDeleteKeyframe={handleDeleteKeyframe}
-        planItems={planItems}
-        onApplyPlanItem={handleApplyAIPlanItem}
-        onRejectPlanItem={handleRejectAIPlanItem}
-        applyingPlan={applyingPlan}
-        snapEnabled={snapEnabled}
-        onReorder={handleReorder}
-        onWidthChange={setTimelineW}
-      />
-      <div style={{ fontSize: 11, color: "#888", marginTop: 4 }}>
-        播放头: {rulerLabelSec(centerSec)}
-        {currentClip && ` | 选中片段 #${currentClip.id} 帧 ${currentSrcFrame}`}
       </div>
       </div>
 
