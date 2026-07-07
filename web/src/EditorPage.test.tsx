@@ -2242,17 +2242,17 @@ describe("EditorPage timer 清理 (K-2/K-4)", () => {
       // wrap setTimeout/clearTimeout 记录 timeout=2000 的 timer id（即 errorTimerRef/lastActionTimerRef 的 timer）
       const timerIds2000: unknown[] = [];
       const clearedIds = new Set<unknown>();
-      const originalSetTimeout = global.setTimeout;
-      const originalClearTimeout = global.clearTimeout;
+      const originalSetTimeout = globalThis.setTimeout;
+      const originalClearTimeout = globalThis.clearTimeout;
 
-      global.setTimeout = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+      globalThis.setTimeout = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
         const id = originalSetTimeout(handler, timeout, ...args);
         if (timeout === 2000) {
           timerIds2000.push(id);
         }
         return id;
       }) as typeof setTimeout;
-      global.clearTimeout = ((id?: unknown) => {
+      globalThis.clearTimeout = ((id?: unknown) => {
         if (id !== undefined && id !== null) clearedIds.add(id);
         return originalClearTimeout(id as ReturnType<typeof setTimeout>);
       }) as typeof clearTimeout;
@@ -2287,8 +2287,8 @@ describe("EditorPage timer 清理 (K-2/K-4)", () => {
         // 推进 2000ms 验证 timer 已被清理，不会触发 setState 警告
         act(() => { vi.advanceTimersByTime(2000); });
       } finally {
-        global.setTimeout = originalSetTimeout;
-        global.clearTimeout = originalClearTimeout;
+        globalThis.setTimeout = originalSetTimeout;
+        globalThis.clearTimeout = originalClearTimeout;
       }
     } finally {
       vi.useRealTimers();
@@ -2307,17 +2307,17 @@ describe("EditorPage timer 清理 (K-2/K-4)", () => {
       // wrap setTimeout/clearTimeout 记录 timeout=2000 的 timer id
       const lastActionTimerIds: unknown[] = [];
       const clearedIds = new Set<unknown>();
-      const originalSetTimeout = global.setTimeout;
-      const originalClearTimeout = global.clearTimeout;
+      const originalSetTimeout = globalThis.setTimeout;
+      const originalClearTimeout = globalThis.clearTimeout;
 
-      global.setTimeout = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+      globalThis.setTimeout = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
         const id = originalSetTimeout(handler, timeout, ...args);
         if (timeout === 2000) {
           lastActionTimerIds.push(id);
         }
         return id;
       }) as typeof setTimeout;
-      global.clearTimeout = ((id?: unknown) => {
+      globalThis.clearTimeout = ((id?: unknown) => {
         if (id !== undefined && id !== null) clearedIds.add(id);
         return originalClearTimeout(id as ReturnType<typeof setTimeout>);
       }) as typeof clearTimeout;
@@ -2353,8 +2353,8 @@ describe("EditorPage timer 清理 (K-2/K-4)", () => {
         // P1-1: 验证 setLastAction("") 副作用已生效，"已添加标记" 文本应从 DOM 消失
         expect(screen.queryByText("已添加标记")).toBeNull();
       } finally {
-        global.setTimeout = originalSetTimeout;
-        global.clearTimeout = originalClearTimeout;
+        globalThis.setTimeout = originalSetTimeout;
+        globalThis.clearTimeout = originalClearTimeout;
       }
     } finally {
       vi.useRealTimers();

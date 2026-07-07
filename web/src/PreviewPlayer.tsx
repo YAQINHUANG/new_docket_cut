@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback, memo } from "react";
 import type { Clip, Source, Keyframe } from "./api";
+import { proxyMediaURL } from "./api";
 import type { Transform } from "./transform";
 import { previewGeometry, applyPan, applyScale, colorFilter } from "./transform";
 import { clipAtSec, totalSec, clipStartsSec, rulerLabelSec, fpsOfClip } from "./timelineMath";
@@ -392,8 +393,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   // 后端 480p 代理文件路径为 proxy/<sid>_480.mp4，与 720p 同目录
   const use480 = useLowProxy && !!source?.proxy480;
   const proxyUrl = use480 && source
-    ? `/files/proxy/${source.id}_480.mp4`
-    : source ? `/files/proxy/${source.id}.mp4` : "";
+    ? proxyMediaURL(source.id, "480")
+    : source ? proxyMediaURL(source.id) : "";
 
   return (
     <div

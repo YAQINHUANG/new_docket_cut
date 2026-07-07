@@ -78,7 +78,9 @@ func main() {
 		FPS:  cfg.Project.DefaultFPS,
 		Jobs: importQueue, WS: wsHub,
 		SessionLocker: session.NewWithTTL(30 * time.Minute),
-		LLMClient:     llmClient,
+		LLMClient:         llmClient,
+		CORSAllowedOrigins: cfg.Server.CORSAllowedOrigins, // v1.5 切片50：CORS 允许的 origin 列表
+		CookieSameSite:    cfg.Auth.CookieSameSite,        // v1.5 切片50：Cookie SameSite 策略
 	})
 	mux := http.NewServeMux()
 	mux.Handle("/api/", h)

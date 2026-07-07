@@ -53,6 +53,10 @@ type Deps struct {
 	LLMClient     llm.Client // LLM 客户端，nil 时 generate 返回 503 (L-06)
 	// ProbeFn 用于测试时注入 mock probe 函数（替换 media.Probe），nil 时使用 media.Probe (Task 4.2 Step 2)
 	ProbeFn func(ctx context.Context, ffprobe, in string) (media.Meta, error)
+	// CORSAllowedOrigins v1.5 新增：CORS 允许的 origin 列表，空=不启用 CORS（保持 PWA 同源行为）。
+	CORSAllowedOrigins []string
+	// CookieSameSite v1.5 新增：Cookie SameSite 策略 lax|none|strict，空=lax（保持 PWA 同源行为）。
+	CookieSameSite string
 }
 
 // SessionLocker 抽象会话锁接口，便于测试用 mock 替换 (H-1)。
@@ -78,6 +82,10 @@ type server struct {
 	// aiSessions 记录已采纳 AI 建议的 sessionID → 采纳时间，后续操作标记 suggested_by_ai=true (P1 TODO 补全)。
 	// value 为 time.Time 用于定期清理过期条目，避免 NAS 24/7 长期运行内存累积 (V33 P2-6)。
 	aiSessions sync.Map
+	// cookieSameSite v1.5 新增：login/logout 设置 cookie 时使用的 SameSite 模式，从 Deps 注入。
+	cookieSameSite string
+	// wsOriginPatterns v1.5 新增：WS 握手 OriginPatterns，从 CORSAllowedOrigins 派生，空时回退 ["*"]。
+	wsOriginPatterns []string
 }
 
 const cookieName = "vsession"
@@ -101,12 +109,72 @@ func newServerWithRoutes(d Deps) (*server, http.Handler) {
 	if d.FPS <= 0 {
 		d.FPS = 30
 	}
-	s := &server{d: d, exports: map[int64]*expState{}}
+	// v1.5 切片50：CookieSameSite 空值默认 lax，保持 PWA 同源行为 (P1-2 修复)
+	if d.CookieSameSite == "" {
+		d.CookieSameSite = "lax"
+	}
+	// 空 origins = PWA 同源场景，让 websocket 库执行默认同源校验 (Origin == Host)，
+	// 比 ["*"] 通配符更严格，作为 SameSite cookie 之外的第二层防御 (审核 P1 安全修复)
+	var wsOriginPatterns []string
+	if len(d.CORSAllowedOrigins) > 0 {
+		wsOriginPatterns = d.CORSAllowedOrigins
+	}
+	s := &server{d: d, exports: map[int64]*expState{}, cookieSameSite: d.CookieSameSite, wsOriginPatterns: wsOriginPatterns}
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(gin.Recovery())
+	// v1.5 切片50：CORS 中间件在 gin 层注入（非 mux.Use），仅当配置了允许的 origin 时启用 (P0-1 修复)
+	if len(d.CORSAllowedOrigins) > 0 {
+		r.Use(CORSMiddleware(d.CORSAllowedOrigins))
+	}
 	s.registerRoutes(r)
 	return s, r
+}
+
+// CORSMiddleware 返回 gin 中间件，处理 CORS 预检与响应头 (v1.5 切片50)。
+// 预构建 origin 集合加速查找；始终添加 Vary: Origin 防止缓存串域响应 (P1-2 修复)。
+// OPTIONS 预检短路必须在 requireAuth 之前 abort，否则预检被 401 拦截 (P0-4 修复)。
+func CORSMiddleware(allowedOrigins []string) gin.HandlerFunc {
+	allowed := make(map[string]bool, len(allowedOrigins))
+	for _, o := range allowedOrigins {
+		allowed[o] = true
+	}
+	return func(c *gin.Context) {
+		origin := c.Request.Header.Get("Origin")
+		// Vary: Origin 必须始终添加，防止缓存串域响应 (P1-2 修复)
+		c.Header("Vary", "Origin")
+		// 仅当 origin 非空且非 "null" 且在白名单内时回显（回显具体值，非通配符 "*"）
+		if origin != "" && origin != "null" && allowed[origin] {
+			c.Header("Access-Control-Allow-Origin", origin)
+			c.Header("Access-Control-Allow-Credentials", "true")
+			c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+			c.Header("Access-Control-Allow-Headers", "Content-Type")
+			c.Header("Access-Control-Max-Age", "3600")
+		}
+		// OPTIONS 预检短路，必须在 requireAuth 之前 abort (P0-4 修复)
+		if c.Request.Method == "OPTIONS" {
+			c.AbortWithStatus(http.StatusNoContent)
+			return
+		}
+		c.Next()
+	}
+}
+
+// setAuthCookie 统一设置鉴权 cookie，消除 login/logout 重复 (P1-1 修复)。
+// secure 由 sameSite=="none" 派生：SameSite=None 要求 Secure=true，否则浏览器拒绝设置 (P0-1 修复)。
+func setAuthCookie(c *gin.Context, name, value string, maxAge int, sameSite string) {
+	secure := sameSite == "none"
+	switch sameSite {
+	case "lax":
+		c.SetSameSite(http.SameSiteLaxMode)
+	case "none":
+		c.SetSameSite(http.SameSiteNoneMode)
+	case "strict":
+		c.SetSameSite(http.SameSiteStrictMode)
+	default:
+		c.SetSameSite(http.SameSiteLaxMode) // 防御性兜底 (审核 P2 修复)
+	}
+	c.SetCookie(name, value, maxAge, "/", "", secure, true)
 }
 
 // registerRoutes 在 *server 上注册所有路由（从 New 提取，便于测试复用）。
@@ -236,8 +304,7 @@ func (s *server) login(c *gin.Context) {
 		return
 	}
 	tok := s.d.Auth.NewSession()
-	c.SetSameSite(http.SameSiteLaxMode)
-	c.SetCookie(cookieName, tok, 7*24*3600, "/", "", false, true)
+	setAuthCookie(c, cookieName, tok, 7*24*3600, s.cookieSameSite)
 	c.JSON(http.StatusOK, gin.H{"username": body.Username})
 }
 
@@ -249,8 +316,7 @@ func (s *server) logout(c *gin.Context) {
 		h := sha256.Sum256([]byte(tok))
 		s.aiSessions.Delete(hex.EncodeToString(h[:])[:16])
 	}
-	c.SetSameSite(http.SameSiteLaxMode)
-	c.SetCookie(cookieName, "", -1, "/", "", false, true)
+	setAuthCookie(c, cookieName, "", -1, s.cookieSameSite)
 	c.Status(http.StatusOK)
 }
 
@@ -1632,9 +1698,9 @@ func (s *server) wsProgressHandler(c *gin.Context) {
 		return
 	}
 	// 移除 InsecureSkipVerify，改用 OriginPatterns 进行来源校验 (B8)。
-	// 通配符 "*" 仅在 Tailscale 内网部署可接受（SameSite=Lax cookie 提供一层防护）；
+	// v1.5 切片50：OriginPatterns 从 CORSAllowedOrigins 派生，空时回退 ["*"] 保持现有行为 (P1-6 修复)。
 	// 公网部署需替换为具体 Origin 列表（如 ["https://editor.example.com"]）(打磨项 3)。
-	conn, err := websocket.Accept(c.Writer, c.Request, &websocket.AcceptOptions{OriginPatterns: []string{"*"}})
+	conn, err := websocket.Accept(c.Writer, c.Request, &websocket.AcceptOptions{OriginPatterns: s.wsOriginPatterns})
 	if err != nil {
 		return
 	}

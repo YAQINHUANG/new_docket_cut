@@ -2,6 +2,40 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v1.5] - 2026-07-08
+
+v1.5 L-11 前置代码改造：基于第一性原理分析（完整性 > 正确性 > 交付），为 L-11 手机原生 App MVP 阶段 1 完成 3 项硬阻塞前置工作（CORS 中间件 + SameSite 可配置 + base URL 注入），通过配置开关支持跨域，PWA 行为不变。经 3 维度对抗性审核（5 P0+8 P1 计划修复）+ 4 维度代码审核（3 P0+14 P1+19 P2 代码修复 + 18 新增测试），全部通过。
+
+### 新增
+- **后端 CORS 中间件**（切片50）：`config.yaml` 新增 `server.cors_allowed_origins`（空=关闭 CORS 保持 PWA 同源行为）+ `auth.cookie_samesite`（lax/none/strict，默认 lax）。`CORSMiddleware` 在 gin 层注入（Recovery 之后、requireAuth 之前），严格白名单匹配（禁止 `*`/`null`/空字符串），OPTIONS 预检短路返回 204 绕过鉴权，Vary: Origin 防缓存串域
+- **后端 SameSite 可配置 + Secure 联动**（切片50）：`setAuthCookie` helper 统一 login/logout cookie 设置，`secure := sameSite == "none"` 派生（SameSite=None 自动 Secure=true，HTTP 后端互斥警告）。CookieSameSite=none 要求非空 CORS origins（防配置错误）
+- **后端 WS OriginPatterns 配置化**（切片50）：从 `CORSAllowedOrigins` 派生，空列表回退空切片让库执行默认同源校验（Origin==Host，作为 SameSite cookie 之外的第二层防御）
+- **前端 apiBase 注入机制**（切片51）：`setApiBase(url)` 严格校验（仅 http/https，自动去除尾斜杠/path/query/fragment，无效 URL 不污染状态）。`apiUrl(path)` helper 拼接 base + path（默认空字符串保持 PWA 相对路径）。`initApiBaseFromStorage` 启动时从 localStorage 读取（try/catch 降级防 Safari 私密浏览）。`_resetApiBaseForTest` 测试隔离
+- **前端 credentials: "include" 全链路注入**（切片51）：post helper + 所有 fetch（GET/POST/PUT/PATCH/DELETE）+ uploadSource XHR withCredentials 统一加 `credentials: "include"`，跨域发送 cookie，同源无副作用
+- **前端 URL helper 完整化**（切片51）：新增 `proxyMediaURL(sourceId, quality?)` / `exportFileURL(file)` / `previewFileURL(path)` helper，替代 PreviewPlayer/SourcePreviewModal/SourceBrowser 硬编码 `/files/proxy/` 与 `/api/preview-file` 相对路径，全部经 `apiUrl()` 拼接 apiBase
+- **前端 WebSocket URL 改造**（切片51）：`wsBase = (apiBase || location.origin).replace(/^http/, "ws")`，空 apiBase 回退 location.origin 保持 PWA 兼容
+- **前端 SettingsPanel 组件**（切片51）：后端地址配置 UI（输入框 + 保存/清除按钮 + 错误提示 + React.memo + 44pt 触摸命中区 + maxLength=2000 防超长输入）
+- **前端 LoginPage 设置入口**（切片51）：⚙ 设置按钮切换 SettingsPanel 展开/收起，首次启动 apiBase==="" 自动展开引导配置
+
+### 修复
+- **正确性 P0**: SourcePreviewModal path 模式硬编码 `/api/preview-file` 改用 `previewFileURL` helper（跨域场景预览未导入文件失败修复）
+- **测试 P0**: uploadSource XHR withCredentials 补 4 测试（withCredentials 断言+onprogress 百分比+非 2xx reject+setApiBase 后 URL 拼接）
+- **测试 P0**: fetch PATCH/PUT/DELETE 补 credentials: "include" 断言（setTransform/setAspect/copyAttrs/replaceSource/setSpeed/renameProject/deleteProject）
+- **安全 P1**: WS OriginPatterns 空列表回退从 `["*"]` 改为空切片（让库做同源校验 Origin==Host，作为 SameSite 之外的第二层防御）
+- **性能 P1**: cors_test.go bcrypt hash 提取到包级共享变量 `sharedCORSTestHash`（消除 7 次重复计算约 -400~700ms 测试耗时）
+- **正确性 P2**: setAuthCookie switch 加 default 分支兜底 SameSiteLaxMode（防御性编程）
+- **安全 P2**: SettingsPanel 输入框 maxLength={2000} 防超长输入导致 localStorage 配额溢出
+
+### 测试
+- 新增 18 测试（后端 9：config `"*"`/`"null"`/空字符串条目报错 3 + none+非空 origins 通过 + strict 通过 + CORS 多 origin 回显/拒绝 2 + login SameSite=None+Secure 端到端 + logout 清除 cookie SameSite=Lax 端到端；前端 9：uploadSource XHR 4 + setApiBase path 归整 + initApiBaseFromStorage 读取/无值 2 + WS URL 含端口 2 + SettingsPanel 清除按钮 + LoginPage 三态 3，含 4 项 PATCH/PUT/DELETE credentials 断言强化）
+- Go 13 包全绿 + 前端 491 测试全绿 + tsc 0 error + build 成功
+
+### 文档
+- L-11 设计文档 §3.2/§3.3/§3.5 标注 v1.5 前置工作已完成；§3.6 TLS CA 信任标注 v1.6 范围
+- AGENTS.md/CLAUDE.md V45 修订记录 + 启动方式段新增 cors_allowed_origins/cookie_samesite 配置说明 + 已完成功能段补 v1.5 + 组件位置补 SettingsPanel.tsx
+- 路线图 README V30 修订 + 切片 50-52 行
+- v1.5 计划文档状态更新为已完成
+
 ## [v1.4] - 2026-07-08
 
 v1.4 最终质量闭环：基于第一性原理分析（正确性 > 完整性 > 交付），关闭 v1.3 登记的 2 项已知限制，补齐 L-11 手机原生 App 设计文档，完成 v1.4 文档闭环与 tag 发布。

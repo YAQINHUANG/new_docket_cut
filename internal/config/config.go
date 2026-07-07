@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"log"
 	"os"
 
 	"gopkg.in/yaml.v3"
@@ -12,10 +13,14 @@ type Config struct {
 		Addr       string   `yaml:"addr"`
 		DataDir    string   `yaml:"data_dir"`
 		MediaRoots []string `yaml:"media_roots"`
+		// CORSAllowedOrigins v1.5 新增：CORS 允许的 origin 列表，空=不启用 CORS（默认 PWA 同源行为）。
+		CORSAllowedOrigins []string `yaml:"cors_allowed_origins"`
 	} `yaml:"server"`
 	Auth struct {
 		Username     string `yaml:"username"`
 		PasswordHash string `yaml:"password_hash"`
+		// CookieSameSite v1.5 新增：Cookie SameSite 策略，可选 lax|none|strict，默认 lax（PWA 同源行为）。
+		CookieSameSite string `yaml:"cookie_samesite"`
 	} `yaml:"auth"`
 	FFmpeg struct {
 		Bin     string `yaml:"bin"`
@@ -65,6 +70,29 @@ func Load(path string) (*Config, error) {
 	case "", "cloud", "ollama", "hybrid":
 	default:
 		return nil, fmt.Errorf("config: llm.provider must be one of cloud|ollama|hybrid (got %q)", c.LLM.Provider)
+	}
+	// v1.5 切片50：Cookie SameSite 校验，必须在校验前应用默认值，否则现有 config.yaml 加载失败 (P1-2 修复)
+	if c.Auth.CookieSameSite == "" {
+		c.Auth.CookieSameSite = "lax"
+	}
+	switch c.Auth.CookieSameSite {
+	case "lax", "none", "strict":
+	default:
+		return nil, fmt.Errorf("config: auth.cookie_samesite must be one of lax|none|strict (got %q)", c.Auth.CookieSameSite)
+	}
+	// 禁止 "*" 通配符条目，防止 CORS 与凭据组合被滥用 (P2-3 修复)
+	for _, o := range c.Server.CORSAllowedOrigins {
+		if o == "*" || o == "null" || o == "" {
+			return nil, fmt.Errorf("config: cors_allowed_origins must not contain '*', 'null', or empty string (got %q)", o)
+		}
+	}
+	// CookieSameSite=none 时要求 CORSAllowedOrigins 非空，否则跨域 cookie 无法发送 (P0-4 修复)
+	if c.Auth.CookieSameSite == "none" && len(c.Server.CORSAllowedOrigins) == 0 {
+		return nil, fmt.Errorf("config: auth.cookie_samesite=none requires non-empty server.cors_allowed_origins")
+	}
+	// CookieSameSite=none 时警告后端必须 HTTPS，Secure cookie 在 HTTP 链路下被浏览器丢弃 (P0-5 修复，非阻断)
+	if c.Auth.CookieSameSite == "none" {
+		log.Printf("warning: cookie_samesite=none requires backend served over HTTPS; Secure cookie will be rejected on HTTP backend")
 	}
 	return &c, nil
 }

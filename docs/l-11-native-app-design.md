@@ -130,7 +130,9 @@ PWA 受浏览器沙箱限制，以下场景原生 App 可提供增量价值：
 - 健康检查：`/health`（未鉴权，供 App 探测后端可达性）
 - 鉴权：现有 session/cookie 鉴权（`internal/auth`），跨域场景需调整 cookie 策略（见 §3.5）
 
-> 跨域说明：Capacitor 原生壳从 `https://localhost` 加载 Web 资源，后端 API 在 `https://nas.tail-xxxx.ts.net:8080`，属于跨域请求。现有后端（`internal/api/api.go` + `cmd/server/main.go`）未注册任何 CORS 中间件，PWA 当前与后端同源部署，不存在跨域场景。原生 App 需后端新增 CORS 中间件（允许 `https://localhost` origin），或改用 Capacitor 的 Server 插件代理请求（使 WebView 与后端同源）。这是 MVP 阶段 1 的前置工作。
+> 跨域说明：Capacitor 原生壳从 `https://localhost` 加载 Web 资源，后端 API 在 `https://nas.tail-xxxx.ts.net:8080`，属于跨域请求。**v1.5 已完成后端 CORS 中间件**（`internal/api/api.go` 的 `CORSMiddleware`，通过 `config.yaml` 的 `server.cors_allowed_origins` 配置，空=关闭 CORS 保持 PWA 同源行为，非空=严格白名单匹配 + OPTIONS 预检短路 204 绕过鉴权 + Vary: Origin 防缓存串域）。原生 App 需在 `config.yaml` 配置 `cors_allowed_origins: ["https://localhost"]` 启用 CORS。Capacitor Server 插件代理方案为备选（使 WebView 与后端同源，无需 CORS）。
+>
+> **v1.5 完成状态**：CORS 中间件已实现（切片50），含 11 单元测试 + 1 集成测试（OPTIONS 预检绕过 requireAuth）。
 
 ### 3.3 后端地址配置
 
@@ -139,9 +141,11 @@ PWA 受浏览器沙箱限制，以下场景原生 App 可提供增量价值：
 - **Tailscale 域名模式（推荐）**：如 `https://nas.tail-xxxx.ts.net:8080`（外网通过 Tailscale 访问），配合 `androidScheme: "https"` + `allowMixedContent: false`
 - **局域网 IP 模式（仅开发调试）**：如 `http://192.168.1.100:8080`（家庭/办公局域网直连），需 `androidScheme: "http"` + `allowMixedContent: true`；HTTPS 页面请求 HTTP 后端会被混合内容策略阻止，故此模式不可与 `androidScheme: "https"` 同用
 
-配置方式：在 App 内提供设置页（或首次启动引导），将后端地址持久化到 Capacitor Preferences 插件。前端需新增 base URL 注入机制：运行时从 Preferences 读取后端地址，拼接所有 fetch/WS 路径。现有 `web/src/api.ts` 全部使用相对路径（`/api/...`），无任何 base URL 配置变量，PWA 当前与后端同源部署，不存在「输入后端地址」的 UI 流程。新增 base URL 注入机制是 MVP 阶段 1 的前置工作。
+配置方式：在 App 内提供设置页（或首次启动引导），将后端地址持久化到 Capacitor Preferences 插件。**v1.5 已完成前端 base URL 注入机制**（`web/src/api.ts` 的 `setApiBase(url)` 严格校验 + `apiUrl(path)` helper + `initApiBaseFromStorage` 启动从 localStorage 读取 + `SettingsPanel` 组件 UI 配置入口集成到 `LoginPage`）。PWA 场景 `apiBase` 默认空字符串，所有 `apiUrl("/api/...")` 返回 `/api/...`（与现有相对路径一致，PWA 行为不变）。L-11 原生壳场景用户通过 SettingsPanel 配置后端地址，持久化到 localStorage（v1.6 改为 Capacitor Preferences）。
 
-> 注意：原生壳内嵌的 Web 资源从 `https://localhost`（`androidScheme: "https"`）加载，跨域请求后端需后端配置 CORS（现有后端未支持，需新增，见 §3.2 跨域说明）。
+> 注意：原生壳内嵌的 Web 资源从 `https://localhost`（`androidScheme: "https"`）加载，跨域请求后端需后端配置 CORS（**v1.5 已完成**，见 §3.2 跨域说明）。
+>
+> **v1.5 完成状态**：base URL 注入机制已实现（切片51），含 14 单元测试 + SettingsPanel 组件 + LoginPage 集成（⚙ 按钮切换 + 首次启动自动展开引导）。所有 fetch/WS/URL helper（`fileFrameURL`/`sourceFrameURL`/`proxyMediaURL`/`exportFileURL`/`previewFileURL`）均经 `apiUrl()` 拼接 apiBase，统一加 `credentials: "include"` 跨域发送 cookie。
 
 ### 3.4 与 PWA 的关系
 
@@ -163,7 +167,9 @@ Capacitor 内嵌的 Web 资源就是 `web/dist` 产物，二者同源同构：
 
 > WebSocket 鉴权同样受此影响：`/ws/progress` 升级请求依赖 cookie 鉴权，SameSite=Lax 跨域时不发送 cookie，WS 连接无法建立。无论选方案 A 还是 B，WS 鉴权需与 HTTP 请求同步调整（方案 A 下 WS 升级请求携带 cookie；方案 B 下需在 WS 握手时通过 query 参数或子协议传递 token）。
 
-### 3.6 TLS 证书信任
+### 3.6 TLS 证书信任（v1.6 范围）
+
+> **范围声明**：TLS CA 信任属原生工程侧（Android `network_security_config.xml` 或 Tailscale MagicDNS 配置），不在 v1.5 代码改造范围。v1.5 仅完成 Web 层 CORS/SameSite/base URL 前置工作，TLS CA 信任留待 v1.6 L-11 MVP 原生工程实现。
 
 Tailscale 的 `*.ts.net` HTTPS 使用 Tailscale 自签 CA，Android WebView 默认不信任该 CA。原生壳访问 `https://nas.tail-xxxx.ts.net:8080` 会 TLS 握手失败，此前未提及此问题。
 

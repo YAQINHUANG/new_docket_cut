@@ -34,6 +34,7 @@
 - V27 (2026-07-07): 切片40-42 v1.2 核心功能补全与 PWA 支持：切片40 L-16 标记点重新启用(SnapshotData Markers+restoreProjectTx 事务化+addMarker/deleteMarker PushHistory+EditorPage markers state+Timeline props)；切片41 PWA 支持(manifest.json+Service Worker 路由策略表 /api/*/files/*/exports/* NetworkOnly+ws/wss 放行+静态资源 CacheFirst+index.html NetworkFirst+skipWaiting+clients.claim+旧缓存清理+iOS meta 标签+gen-pwa-icons.go)；切片42 存储管理 UI(store.DeleteOrphanSource 原子删除+api.deleteOrphanSourceHandler 鉴权+归属校验+409 并发保护+cleanupSourceFiles 5 磁盘路径+StoragePanel 组件二次确认 3 秒复位)；O-05 修剪手柄彻底移除(用户明确"不需要")；新增17测试。Go13包+前端433测试+tsc+build 全绿。
 - V28 (2026-07-07): 切片43 v1.2 多维度交叉对抗性审核修复（2P0+13P1+13P2 → 修复 6 项 P0/P1 代码+9 项 P0/P1 测试+1 项 omitempty 缺陷）：跨项目文件共享保护(CountSourcesByPath)、旧格式快照 markers 保护、路径穿越校验、markers 数据校验、NOT IN 子查询限定、SW 缓存上限、storageHandler 错误处理；新增16测试。Go13包+前端449测试+tsc全绿。
 - V29 (2026-07-07): 切片44 v1.3 质量打磨 P2 批量修复（12 项 4 批次+4 维度对抗性审核修复 4 P1+4 P2）：批次1 正确性+SW 可靠性(EditorPage prevPidRef 切换清空防闪烁+refreshReqId 竞态保护、StoragePanel reqIdRef 竞态保护、storageHandler FreeRatio 错误返回 free_ratio=-1+low=false、lowSpaceThreshold 常量提取、SW activate 保留旧缓存防 chunk 404)；批次2-4 SW 死代码清理/trim case 移除/StoragePanel onError；4 维度审核修复测试对抗性(P2-9 改用 timelinePropsHolder.current.sources 断言)+free_ratio 语义矛盾修复(前端 fmtPct(-1) 显示"未知")+O-04 时序修复；新增10测试。Go13包+前端457测试+tsc+build 全绿。Docker 重建+smoke-e2e 16/16 PASS。
+- V30 (2026-07-08): 切片48 v1.4 L-11 设计文档+对抗性审核修复+切片50-52 v1.5 L-11 前置代码改造+tag v1.5：切片48 L-11 手机原生 App 设计文档(Capacitor WebView 壳方案 10 节)+4 维度对抗性审核修复 5 P0+9 P1 关键项(CORS/base URL/SameSite/TLS CA/路由清单修正)；切片50 后端 CORS+SameSite 可配置+WS OriginPatterns(config.go CORSAllowedOrigins/CookieSameSite 字段+api.go CORSMiddleware gin 中间件 OPTIONS 预检短路 204+setAuthCookie helper Secure 联动+WS OriginPatterns 派生)；切片51 前端 base URL 注入+credentials+URL helper+UI 设置入口(api.ts apiBase/setApiBase/apiUrl/initApiBaseFromStorage+所有 fetch credentials:"include"+WS URL 回退+5 URL helper+SettingsPanel 组件+LoginPage ⚙ 按钮集成+SourcePreviewModal previewFileURL helper)；切片52 4 维度对抗性审核(安全/正确性/性能/测试覆盖)发现 3 P0+14 P1+19 P2 已修复关键项+文档闭环+tag v1.5。新增18测试(后端11+前端7)。Go13包+前端491测试+tsc+build 全绿。
 
 ---
 
@@ -85,8 +86,12 @@
 | 43 | v1.2 多维度交叉对抗性审核修复 | 2P0+13P1+13P2 → 6 项 P0/P1 代码+9 项 P0/P1 测试+omitempty 缺陷修复 | ✅ 已实现（V41） |
 | 44 | [v1.3 质量打磨 P2 批量修复](2026-07-07-v1.3-quality-polish-and-realdevice.md) | 12 项 P2 修复(4 批次)+4 维度对抗性审核修复 4 P1+4 P2+smoke-e2e 16/16 PASS | ✅ 已实现（V42） |
 | 47 | [v1.4 最终质量闭环](2026-07-08-v1.4-final-quality-closure.md) | 切片47 已知限制关闭(K-1 SourceLibrary 竞态+K-2 errorTimerRef 卸载清理)+K-4 setLastAction 群统一 clearLastActionSoon+4 维度审核修复 2 P1+2 P2 | ✅ 已实现（V43） |
+| 48 | v1.4 L-11 设计文档+对抗性审核修复 | L-11 手机原生 App 设计文档(Capacitor WebView 壳方案 10 节)+4 维度对抗性审核修复 5 P0+9 P1 关键项(CORS/base URL/SameSite/TLS CA/路由清单修正) | ✅ 已实现（V44） |
+| 50 | [v1.5 L-11 前置代码改造](2026-07-08-v1.5-l11-frontend-prerequisite.md) | 后端 CORS+SameSite 可配置+WS OriginPatterns(config.go 字段+api.go CORSMiddleware gin 中间件 OPTIONS 预检短路 204+setAuthCookie helper Secure 联动+WS OriginPatterns 派生) | ✅ 已实现（V45） |
+| 51 | [v1.5 L-11 前置代码改造](2026-07-08-v1.5-l11-frontend-prerequisite.md) | 前端 base URL 注入+credentials+URL helper+UI 设置入口(api.ts apiBase/setApiBase/apiUrl/initApiBaseFromStorage+credentials:"include"+WS URL 回退+5 URL helper+SettingsPanel 组件+LoginPage ⚙ 按钮集成+SourcePreviewModal previewFileURL helper) | ✅ 已实现（V45） |
+| 52 | [v1.5 L-11 前置代码改造](2026-07-08-v1.5-l11-frontend-prerequisite.md) | 4 维度对抗性审核(安全/正确性/性能/测试覆盖)修复 3 P0+14 P1+19 P2 关键项+文档闭环+tag v1.5 | ✅ 已实现（V45） |
 
-完成切片 1–6 即覆盖需求 V10 的全部首版核心(P0)。切片 7-47 已覆盖 P1 全部功能(L-01~L-18 除 L-11 外)、L-05/L-06/L-07 AI 完整版、性能优化、真机验证、性能基线、v1.0 发布、v1.1 验证闭环、v1.1 UI 重排版、v1.2 核心功能补全(标记点/PWA/存储管理)、v1.3 质量打磨、v1.4 最终质量闭环(切片47)。仅 L-11 手机原生 App 预留 v1.1+。
+完成切片 1–6 即覆盖需求 V10 的全部首版核心(P0)。切片 7-52 已覆盖 P1 全部功能(L-01~L-18 除 L-11 外)、L-05/L-06/L-07 AI 完整版、性能优化、真机验证、性能基线、v1.0 发布、v1.1 验证闭环、v1.1 UI 重排版、v1.2 核心功能补全(标记点/PWA/存储管理)、v1.3 质量打磨、v1.4 最终质量闭环(切片47)+L-11 设计文档(切片48)、v1.5 L-11 前置代码改造(切片50-52 CORS/SameSite/base URL 注入)。仅 L-11 手机原生 App MVP 原生工程实现预留 v1.6+。
 
 ## 数据模型演进（贯穿切片）
 

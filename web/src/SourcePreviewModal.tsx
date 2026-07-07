@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback, memo } from "react";
 import { createPortal } from "react-dom";
 import type { Source } from "./api";
+import { proxyMediaURL, previewFileURL } from "./api";
 import { fmtDuration, fmtDims } from "./mediaFmt";
 
 // 调速循环档位（与 PreviewPlayer 一致）
@@ -153,8 +154,8 @@ export const SourcePreviewModal = memo(function SourcePreviewModal({
     : "";
   // 视频 src：source 模式用代理 URL，path 模式用 /api/preview-file
   const videoSrc = source
-    ? `/files/proxy/${source.id}.mp4`
-    : `/api/preview-file?path=${encodeURIComponent(path ?? "")}`;
+    ? proxyMediaURL(source.id)
+    : previewFileURL(path ?? "");
 
   return createPortal(
     <div

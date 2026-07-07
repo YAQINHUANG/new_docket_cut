@@ -1,3 +1,40 @@
+// v1.5 切片51：apiBase 注入机制 — 默认空字符串保持 PWA 同源行为
+// 运行时可通过 setApiBase 配置后端地址（L-11 原生壳跨域场景）
+let apiBase = "";
+
+// 设置后端 base URL，严格校验：仅允许 http/https，自动去除尾斜杠，禁止 query/fragment
+export const setApiBase = (url: string) => {
+    if (url === "") { apiBase = url; return; }
+    try {
+        const parsed = new URL(url);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            console.error("apiBase must be http/https, got", parsed.protocol);
+            return;
+        }
+        if (parsed.search || parsed.hash) {
+            console.error("apiBase must not contain query or fragment");
+            return;
+        }
+        apiBase = parsed.origin; // 仅保留 scheme://host:port，自动去除尾斜杠
+    } catch (e) {
+        console.error("Invalid apiBase:", e);
+    }
+};
+
+// 内部 helper：拼接 base URL + path（apiBase="" 时返回原 path，保持相对路径）
+const apiUrl = (path: string) => `${apiBase}${path}`;
+
+// 从 localStorage 读取 apiBase（启动时调用，try/catch 降级防 Safari 私密浏览）
+export const initApiBaseFromStorage = () => {
+    try {
+        const stored = localStorage.getItem("apiBase");
+        if (stored) setApiBase(stored);
+    } catch { /* localStorage 被禁用时静默降级 */ }
+};
+
+// 测试专用重置 helper（防止测试间 apiBase 污染）
+export const _resetApiBaseForTest = () => { apiBase = ""; };
+
 export type Project = { id: number; name: string; aspect?: string };
 export type Source = { id: number; status: string; proxy_path: string; duration_sec: number; path: string; width?: number; height?: number; rotation?: number; fps?: number; bitrate?: number; codec?: string; quick_hash?: string; proxy480?: string; frame_count?: number; size_bytes?: number };
 export type Clip = { id: number; source_id: number; sort_order: number; in_frame: number; out_frame: number; group_id?: number; tx?: number; ty?: number; scale?: number; rotation?: number; fit_mode?: string; flip_h?: boolean; flip_v?: boolean; frame_fps?: number; speed?: number; volume?: number; muted?: boolean; brightness?: number; contrast?: number; saturation?: number; temperature?: number; tint?: number; fade_in_sec?: number; fade_out_sec?: number; reverse?: boolean };
@@ -27,75 +64,84 @@ async function j<T>(res: Response): Promise<T> {
   }
 }
 
+// post helper：统一加 credentials: "include"（跨域发送 cookie，同源无副作用）
 const post = (url: string, body?: unknown) =>
-  fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: body ? JSON.stringify(body) : undefined });
 
 export const login = (username: string, password: string) =>
-  post("/api/login", { username, password }).then(j<{ username: string }>);
-export const logout = () => post("/api/logout");
-export const createProject = (name: string) => post("/api/projects", { name }).then(j<Project>);
-export const listProjects = () => fetch("/api/projects").then(j<{ projects: Project[] }>).then((r) => r.projects ?? []);
-export const importSource = (pid: number, path: string) => post(`/api/projects/${pid}/sources/import`, { path }).then(j<Source>);
-export const listSources = (pid: number) => fetch(`/api/projects/${pid}/sources`).then(j<{ sources: Source[] }>).then((r) => r.sources ?? []);
-export const appendClip = (pid: number, sourceId: number) => post(`/api/projects/${pid}/clips`, { source_id: sourceId }).then(j<Clip>);
+  post(apiUrl("/api/login"), { username, password }).then(j<{ username: string }>);
+export const logout = () => post(apiUrl("/api/logout"));
+export const createProject = (name: string) => post(apiUrl("/api/projects"), { name }).then(j<Project>);
+export const listProjects = () => fetch(apiUrl("/api/projects"), { credentials: "include" }).then(j<{ projects: Project[] }>).then((r) => r.projects ?? []);
+export const importSource = (pid: number, path: string) => post(apiUrl(`/api/projects/${pid}/sources/import`), { path }).then(j<Source>);
+export const listSources = (pid: number) => fetch(apiUrl(`/api/projects/${pid}/sources`), { credentials: "include" }).then(j<{ sources: Source[] }>).then((r) => r.sources ?? []);
+export const appendClip = (pid: number, sourceId: number) => post(apiUrl(`/api/projects/${pid}/clips`), { source_id: sourceId }).then(j<Clip>);
 // 粘贴片段：在指定片段后插入新片段（out_frame<=0 由后端按源全时长计算）
 export const pasteClip = (pid: number, data: { source_id: number; in_frame: number; out_frame: number; after_clip_id: number }) =>
-  post(`/api/projects/${pid}/clips/paste`, data).then(j<{ clips: Clip[] }>);
+  post(apiUrl(`/api/projects/${pid}/clips/paste`), data).then(j<{ clips: Clip[] }>);
 // O-08 跨项目粘贴：通过 quick_hash 在 target_project_id 项目查找匹配源后插入到当前项目
 export const pasteClipCrossProject = (pid: number, data: { target_project_id: number; quick_hash: string; in_frame: number; out_frame: number; after_clip_id: number }) =>
-  post(`/api/projects/${pid}/clips/paste`, data).then(j<{ clips: Clip[] }>);
-export const listClips = (pid: number) => fetch(`/api/projects/${pid}/clips`).then(j<{ clips: Clip[] }>).then((r) => r.clips ?? []);
+  post(apiUrl(`/api/projects/${pid}/clips/paste`), data).then(j<{ clips: Clip[] }>);
+export const listClips = (pid: number) => fetch(apiUrl(`/api/projects/${pid}/clips`), { credentials: "include" }).then(j<{ clips: Clip[] }>).then((r) => r.clips ?? []);
 // O-08 剪切：剪切=复制到剪贴板 state（由调用方维护）+ 调用 deleteClip API
 export const cutClip = (pid: number, cid: number) =>
-  post(`/api/projects/${pid}/clips/${cid}/delete`).then(j<{ clips: Clip[] }>);
+  post(apiUrl(`/api/projects/${pid}/clips/${cid}/delete`)).then(j<{ clips: Clip[] }>);
 export const splitClip = (pid: number, clipId: number, offset: number) =>
-  post(`/api/projects/${pid}/clips/split`, { clip_id: clipId, offset }).then(j<{ clips: Clip[] }>);
+  post(apiUrl(`/api/projects/${pid}/clips/split`), { clip_id: clipId, offset }).then(j<{ clips: Clip[] }>);
 export const deleteClip = (pid: number, clipId: number) =>
-  post(`/api/projects/${pid}/clips/${clipId}/delete`).then(j<{ clips: Clip[] }>);
+  post(apiUrl(`/api/projects/${pid}/clips/${clipId}/delete`)).then(j<{ clips: Clip[] }>);
 export const mergeNext = (pid: number, clipId: number) =>
-  post(`/api/projects/${pid}/clips/${clipId}/merge-next`).then(j<{ clips: Clip[] }>);
+  post(apiUrl(`/api/projects/${pid}/clips/${clipId}/merge-next`)).then(j<{ clips: Clip[] }>);
 export const duplicateClip = (pid: number, clipId: number) =>
-  post(`/api/projects/${pid}/clips/${clipId}/duplicate`).then(j<{ clips: Clip[] }>);
+  post(apiUrl(`/api/projects/${pid}/clips/${clipId}/duplicate`)).then(j<{ clips: Clip[] }>);
 // 按方向移动：相邻视频组会被整体跨越(bug6)，返回移动后的 clips。
 export const moveClipDir = (pid: number, clipId: number, dir: number) =>
-  post(`/api/projects/${pid}/clips/${clipId}/move-dir`, { dir }).then(j<{ clips: Clip[] }>);
-export const newGroup = (pid: number, clipId: number) => post(`/api/projects/${pid}/groups/new`, { clip_id: clipId });
-export const joinGroup = (pid: number, clipId: number, groupId: number) => post(`/api/projects/${pid}/groups/join`, { clip_id: clipId, group_id: groupId });
-export const leaveGroup = (pid: number, cid: number) => post(`/api/projects/${pid}/clips/${cid}/leave-group`);
-export const deleteGroup = (pid: number, gid: number) => post(`/api/projects/${pid}/groups/${gid}/delete`);
-export const duplicateGroup = (pid: number, gid: number) => post(`/api/projects/${pid}/groups/${gid}/duplicate`);
-export const moveGroup = (pid: number, gid: number, dir: number) => post(`/api/projects/${pid}/groups/${gid}/move`, { dir }).then(j<{ clips: Clip[] }>);
-export const dissolveGroup = (pid: number, gid: number) => post(`/api/projects/${pid}/groups/${gid}/dissolve`);
-export const undo = (pid: number) => post(`/api/projects/${pid}/undo`).then(j<{ clips: Clip[]; can_undo?: boolean; can_redo?: boolean }>);
-export const redo = (pid: number) => post(`/api/projects/${pid}/redo`).then(j<{ clips: Clip[]; can_undo?: boolean; can_redo?: boolean }>);
-export const startExport = (pid: number) => post(`/api/projects/${pid}/export`);
-export const exportStatus = (pid: number) => fetch(`/api/projects/${pid}/export`).then(j<{ status: string; file?: string; progress?: number; eta?: string }>);
+  post(apiUrl(`/api/projects/${pid}/clips/${clipId}/move-dir`), { dir }).then(j<{ clips: Clip[] }>);
+export const newGroup = (pid: number, clipId: number) => post(apiUrl(`/api/projects/${pid}/groups/new`), { clip_id: clipId });
+export const joinGroup = (pid: number, clipId: number, groupId: number) => post(apiUrl(`/api/projects/${pid}/groups/join`), { clip_id: clipId, group_id: groupId });
+export const leaveGroup = (pid: number, cid: number) => post(apiUrl(`/api/projects/${pid}/clips/${cid}/leave-group`));
+export const deleteGroup = (pid: number, gid: number) => post(apiUrl(`/api/projects/${pid}/groups/${gid}/delete`));
+export const duplicateGroup = (pid: number, gid: number) => post(apiUrl(`/api/projects/${pid}/groups/${gid}/duplicate`));
+export const moveGroup = (pid: number, gid: number, dir: number) => post(apiUrl(`/api/projects/${pid}/groups/${gid}/move`), { dir }).then(j<{ clips: Clip[] }>);
+export const dissolveGroup = (pid: number, gid: number) => post(apiUrl(`/api/projects/${pid}/groups/${gid}/dissolve`));
+export const undo = (pid: number) => post(apiUrl(`/api/projects/${pid}/undo`)).then(j<{ clips: Clip[]; can_undo?: boolean; can_redo?: boolean }>);
+export const redo = (pid: number) => post(apiUrl(`/api/projects/${pid}/redo`)).then(j<{ clips: Clip[]; can_undo?: boolean; can_redo?: boolean }>);
+export const startExport = (pid: number) => post(apiUrl(`/api/projects/${pid}/export`));
+export const exportStatus = (pid: number) => fetch(apiUrl(`/api/projects/${pid}/export`), { credentials: "include" }).then(j<{ status: string; file?: string; progress?: number; eta?: string }>);
 
 export type ExportParams = { resolution: string; fps: number; bitrate: string; vcodec: string };
 export type ExportRecord = { id: number; project_id: number; file: string; params: string; created_at: string; status: string };
 export const startExportV2 = (pid: number, params: ExportParams, downscale?: number) =>
-  post(`/api/projects/${pid}/export${downscale ? `?downscale=${downscale}` : ""}`, params).then(j<{ status: string; export_id: number }>);
+  post(apiUrl(`/api/projects/${pid}/export${downscale ? `?downscale=${downscale}` : ""}`), params).then(j<{ status: string; export_id: number }>);
 export const listExports = (pid: number) =>
-  fetch(`/api/projects/${pid}/exports`).then(j<{ exports: ExportRecord[] }>).then((r) => r.exports ?? []);
+  fetch(apiUrl(`/api/projects/${pid}/exports`), { credentials: "include" }).then(j<{ exports: ExportRecord[] }>).then((r) => r.exports ?? []);
 export const deleteExport = (eid: number) =>
-  fetch(`/api/exports/${eid}`, { method: "DELETE" }).then(j<{ ok: boolean }>);
+  fetch(apiUrl(`/api/exports/${eid}`), { method: "DELETE", credentials: "include" }).then(j<{ ok: boolean }>);
 export const deleteAllExports = (pid: number) =>
-  fetch(`/api/projects/${pid}/exports`, { method: "DELETE" }).then(j<{ ok: boolean }>);
+  fetch(apiUrl(`/api/projects/${pid}/exports`), { method: "DELETE", credentials: "include" }).then(j<{ ok: boolean }>);
 
 export type BrowseEntry = { name: string; path: string; is_dir: boolean; size?: number };
 export const browse = (path: string) =>
-  fetch(`/api/browse?path=${encodeURIComponent(path)}`).then(j<{ entries: BrowseEntry[] }>).then((r) => r.entries ?? []);
+  fetch(apiUrl(`/api/browse?path=${encodeURIComponent(path)}`), { credentials: "include" }).then(j<{ entries: BrowseEntry[] }>).then((r) => r.entries ?? []);
 export const probeFile = (path: string) =>
-  fetch(`/api/probe-file?path=${encodeURIComponent(path)}`).then(j<{ codec: string; width: number; height: number; rotation: number; fps: number; duration_sec: number; bitrate: number; has_audio: boolean }>);
+  fetch(apiUrl(`/api/probe-file?path=${encodeURIComponent(path)}`), { credentials: "include" }).then(j<{ codec: string; width: number; height: number; rotation: number; fps: number; duration_sec: number; bitrate: number; has_audio: boolean }>);
 // 未导入文件的缩略图帧 URL（第 1 秒）
 export const fileFrameURL = (path: string) =>
-  `/api/file-frame?path=${encodeURIComponent(path)}`;
+  apiUrl(`/api/file-frame?path=${encodeURIComponent(path)}`);
 export const sourceFrameURL = (pid: number, sid: number, sec: number) =>
-  `/api/projects/${pid}/sources/${sid}/frame?sec=${sec}`;
+  apiUrl(`/api/projects/${pid}/sources/${sid}/frame?sec=${sec}`);
+// 切片51 新增 URL helper：替代 PreviewPlayer/SourcePreviewModal 中硬编码的 /files/proxy/ 路径
+export const proxyMediaURL = (sourceId: number, quality?: "480" | "720") =>
+  apiUrl(quality ? `/files/proxy/${sourceId}_${quality}.mp4` : `/files/proxy/${sourceId}.mp4`);
+export const exportFileURL = (file: string) =>
+  apiUrl(`/files/export/${encodeURIComponent(file)}`);
+// 未导入文件的预览视频 URL（path 模式，经 apiUrl 拼接 apiBase，跨域场景必备）(审核 P0 修复)
+export const previewFileURL = (path: string) =>
+  apiUrl(`/api/preview-file?path=${encodeURIComponent(path)}`);
 
 // 音频波形数据 (L-04)
 export const getWaveform = (pid: number, sid: number) =>
-  fetch(`/api/projects/${pid}/sources/${sid}/waveform`)
+  fetch(apiUrl(`/api/projects/${pid}/sources/${sid}/waveform`), { credentials: "include" })
     .then(j<{ data: number[]; buckets: number }>)
     .then((r) => r.data ?? []);
 
@@ -103,6 +149,7 @@ export const getWaveform = (pid: number, sid: number) =>
 export const uploadSource = (pid: number, file: File, onProgress?: (pct: number) => void): Promise<Source> => {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    xhr.withCredentials = true; // 跨域时发送 cookie
     const fd = new FormData();
     fd.append("file", file);
     xhr.upload.onprogress = (e) => {
@@ -115,61 +162,61 @@ export const uploadSource = (pid: number, file: File, onProgress?: (pct: number)
       } else { reject(new Error(`HTTP ${xhr.status}`)); }
     };
     xhr.onerror = () => reject(new Error("network error"));
-    xhr.open("POST", `/api/projects/${pid}/sources/upload`);
+    xhr.open("POST", apiUrl(`/api/projects/${pid}/sources/upload`));
     xhr.send(fd);
   });
 };
 
 export const setTransform = (pid: number, cid: number, t: ClipTransform) =>
-  fetch(`/api/projects/${pid}/clips/${cid}/transform`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(t) }).then(j<{ clips: Clip[] }>);
+  fetch(apiUrl(`/api/projects/${pid}/clips/${cid}/transform`), { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify(t) }).then(j<{ clips: Clip[] }>);
 export const setAspect = (pid: number, ratio: string) =>
-  fetch(`/api/projects/${pid}/aspect`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ratio }) }).then(j<{ ok: boolean }>);
+  fetch(apiUrl(`/api/projects/${pid}/aspect`), { method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ ratio }) }).then(j<{ ok: boolean }>);
 export const copyAttrs = (pid: number, cid: number, targetClipIds: number[]) =>
-  fetch(`/api/projects/${pid}/clips/${cid}/copy-attrs-to`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ target_clip_ids: targetClipIds }) }).then(j<{ clips: Clip[] }>);
+  fetch(apiUrl(`/api/projects/${pid}/clips/${cid}/copy-attrs-to`), { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ target_clip_ids: targetClipIds }) }).then(j<{ clips: Clip[] }>);
 export const replaceSource = (pid: number, cid: number, sourceId: number) =>
-  fetch(`/api/projects/${pid}/clips/${cid}/replace`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source_id: sourceId }) }).then(j<{ clips: Clip[] }>);
+  fetch(apiUrl(`/api/projects/${pid}/clips/${cid}/replace`), { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ source_id: sourceId }) }).then(j<{ clips: Clip[] }>);
 export const setSpeed = (pid: number, cid: number, speed: number) =>
-  fetch(`/api/projects/${pid}/clips/${cid}/speed`, { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ speed }) }).then(j<{ clips: Clip[] }>);
+  fetch(apiUrl(`/api/projects/${pid}/clips/${cid}/speed`), { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ speed }) }).then(j<{ clips: Clip[] }>);
 export const setVolume = (pid: number, cid: number, volume: number, muted: boolean) =>
-  fetch(`/api/projects/${pid}/clips/${cid}/volume`, { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ volume, muted }) }).then(j<{ clips: Clip[] }>);
+  fetch(apiUrl(`/api/projects/${pid}/clips/${cid}/volume`), { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ volume, muted }) }).then(j<{ clips: Clip[] }>);
 export const batchDeleteClips = (pid: number, ids: number[]) =>
-  fetch(`/api/projects/${pid}/clips/batch-delete`, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ ids }) }).then(j<{ clips: Clip[]; deleted: number }>);
+  fetch(apiUrl(`/api/projects/${pid}/clips/batch-delete`), { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ ids }) }).then(j<{ clips: Clip[]; deleted: number }>);
 export const getProject = (pid: number) =>
-  fetch(`/api/projects/${pid}`).then(j<Project>);
+  fetch(apiUrl(`/api/projects/${pid}`), { credentials: "include" }).then(j<Project>);
 export const renameProject = (pid: number, name: string) =>
-  fetch(`/api/projects/${pid}/rename`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }).then(j<{ ok: boolean }>);
+  fetch(apiUrl(`/api/projects/${pid}/rename`), { method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ name }) }).then(j<{ ok: boolean }>);
 export const duplicateProject = (pid: number) =>
-  fetch(`/api/projects/${pid}/duplicate`, { method: "POST" }).then(j<Project>);
+  fetch(apiUrl(`/api/projects/${pid}/duplicate`), { method: "POST", credentials: "include" }).then(j<Project>);
 export const deleteProject = (pid: number) =>
-  fetch(`/api/projects/${pid}`, { method: "DELETE" }).then(j<{ ok: boolean }>);
+  fetch(apiUrl(`/api/projects/${pid}`), { method: "DELETE", credentials: "include" }).then(j<{ ok: boolean }>);
 export const renameExport = (eid: number, name: string) =>
-  fetch(`/api/exports/${eid}/rename`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }).then(j<{ file: string }>);
+  fetch(apiUrl(`/api/exports/${eid}/rename`), { method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ name }) }).then(j<{ file: string }>);
 
 // 冻结帧：在指定帧处插入冻结帧片段，返回更新后的 clips
 export const freezeClip = (pid: number, cid: number, frame: number) =>
-  post(`/api/projects/${pid}/clips/${cid}/freeze`, { frame }).then(j<{ clips: Clip[] }>);
+  post(apiUrl(`/api/projects/${pid}/clips/${cid}/freeze`), { frame }).then(j<{ clips: Clip[] }>);
 
 // 反向播放：设置片段反向播放标志，返回更新后的 clips
 export const setReverse = (pid: number, cid: number, reverse: boolean) =>
-  fetch(`/api/projects/${pid}/clips/${cid}/reverse`, { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ reverse }) }).then(j<{ clips: Clip[] }>);
+  fetch(apiUrl(`/api/projects/${pid}/clips/${cid}/reverse`), { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ reverse }) }).then(j<{ clips: Clip[] }>);
 
 // 标记点 CRUD
 export const listMarkers = (pid: number) =>
-  fetch(`/api/projects/${pid}/markers`).then(j<{ markers: Marker[] }>).then((r) => r.markers ?? []);
+  fetch(apiUrl(`/api/projects/${pid}/markers`), { credentials: "include" }).then(j<{ markers: Marker[] }>).then((r) => r.markers ?? []);
 export const addMarker = (pid: number, position_sec: number, label: string, color: string) =>
-  post(`/api/projects/${pid}/markers`, { position_sec, label, color }).then(j<Marker>);
+  post(apiUrl(`/api/projects/${pid}/markers`), { position_sec, label, color }).then(j<Marker>);
 export const deleteMarker = (pid: number, mid: number) =>
-  fetch(`/api/projects/${pid}/markers/${mid}`, { method: "DELETE" }).then(j<{ ok: boolean }>);
+  fetch(apiUrl(`/api/projects/${pid}/markers/${mid}`), { method: "DELETE", credentials: "include" }).then(j<{ ok: boolean }>);
 
 // 关键帧 CRUD
 export const listKeyframes = (pid: number, cid: number) =>
-  fetch(`/api/projects/${pid}/clips/${cid}/keyframes`).then(j<{ keyframes: Keyframe[] }>).then(r => r.keyframes ?? []);
+  fetch(apiUrl(`/api/projects/${pid}/clips/${cid}/keyframes`), { credentials: "include" }).then(j<{ keyframes: Keyframe[] }>).then(r => r.keyframes ?? []);
 export const addKeyframe = (pid: number, cid: number, property: string, time_sec: number, value: number, easing: string = "linear") =>
-  post(`/api/projects/${pid}/clips/${cid}/keyframes`, { property, time_sec, value, easing }).then(j<Keyframe>);
+  post(apiUrl(`/api/projects/${pid}/clips/${cid}/keyframes`), { property, time_sec, value, easing }).then(j<Keyframe>);
 export const updateKeyframe = (pid: number, kid: number, value: number, easing?: string) =>
-  fetch(`/api/projects/${pid}/keyframes/${kid}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(easing !== undefined ? { value, easing } : { value }) }).then(j<{ ok: boolean }>);
+  fetch(apiUrl(`/api/projects/${pid}/keyframes/${kid}`), { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify(easing !== undefined ? { value, easing } : { value }) }).then(j<{ ok: boolean }>);
 export const deleteKeyframe = (pid: number, kid: number) =>
-  fetch(`/api/projects/${pid}/keyframes/${kid}`, { method: "DELETE" }).then(j<{ ok: boolean }>);
+  fetch(apiUrl(`/api/projects/${pid}/keyframes/${kid}`), { method: "DELETE", credentials: "include" }).then(j<{ ok: boolean }>);
 
 // AI 计划条目 (L-06 AI 策略计划生成)
 // action: split(分割) / delete(删除) / transform(变换) / speed(调速)
@@ -221,12 +268,12 @@ export interface ActionSummary {
 }
 
 export const listActions = (pid: number) =>
-  fetch(`/api/projects/${pid}/actions`).then(j<{ actions: UserAction[] }>).then((r) => r.actions ?? []);
+  fetch(apiUrl(`/api/projects/${pid}/actions`), { credentials: "include" }).then(j<{ actions: UserAction[] }>).then((r) => r.actions ?? []);
 export const getActionSummary = (pid: number) =>
-  fetch(`/api/projects/${pid}/actions/summary`).then(j<ActionSummary>);
+  fetch(apiUrl(`/api/projects/${pid}/actions/summary`), { credentials: "include" }).then(j<ActionSummary>);
 // 操作时间轴：按时间排序的全部操作（用于时间轴可视化）
 export const getActionTimeline = (pid: number) =>
-  fetch(`/api/projects/${pid}/actions/timeline`).then(j<{ actions: UserAction[] }>).then((r) => r.actions ?? []);
+  fetch(apiUrl(`/api/projects/${pid}/actions/timeline`), { credentials: "include" }).then(j<{ actions: UserAction[] }>).then((r) => r.actions ?? []);
 
 // 导出报告：采纳率 + 操作分布 + 编辑时长 + 总操作数（导出完成后展示）
 export interface ActionReport {
@@ -236,17 +283,17 @@ export interface ActionReport {
   total_actions: number;
 }
 export const getActionReport = (pid: number) =>
-  fetch(`/api/projects/${pid}/actions/report`).then(j<ActionReport>);
+  fetch(apiUrl(`/api/projects/${pid}/actions/report`), { credentials: "include" }).then(j<ActionReport>);
 
 // AI 计划 CRUD (L-06)
 export const listAIPlans = (pid: number) =>
-  fetch(`/api/projects/${pid}/ai-plans`).then(j<{ plans: AIPlan[] }>).then((r) => r.plans ?? []);
+  fetch(apiUrl(`/api/projects/${pid}/ai-plans`), { credentials: "include" }).then(j<{ plans: AIPlan[] }>).then((r) => r.plans ?? []);
 export const generateAIPlan = (pid: number) =>
-  post(`/api/projects/${pid}/ai-plans/generate`).then(j<AIPlan>);
+  post(apiUrl(`/api/projects/${pid}/ai-plans/generate`)).then(j<AIPlan>);
 export const applyAIPlan = (pid: number, planId: number) =>
-  post(`/api/projects/${pid}/ai-plans/${planId}/apply`).then(j<{ clips?: Clip[]; skipped?: Array<{ item_index: number; clip_index: number; reason: string }> }>);
+  post(apiUrl(`/api/projects/${pid}/ai-plans/${planId}/apply`)).then(j<{ clips?: Clip[]; skipped?: Array<{ item_index: number; clip_index: number; reason: string }> }>);
 export const rejectAIPlan = (pid: number, planId: number) =>
-  post(`/api/projects/${pid}/ai-plans/${planId}/reject`).then(j<{ ok: boolean }>);
+  post(apiUrl(`/api/projects/${pid}/ai-plans/${planId}/reject`)).then(j<{ ok: boolean }>);
 
 // AI 学习剪辑策略 (L-05)：根据用户历史操作模式生成个性化建议
 // suggestion_type: split/delete/keep/rotate/zoom 5 类
@@ -280,16 +327,16 @@ export interface AdoptionRate {
 
 // 获取当前片段的 AI 建议（按 clip_id 查询）
 export const getAISuggestion = (pid: number, clipId: number) =>
-  fetch(`/api/projects/${pid}/ai-suggestion?clip_id=${clipId}`).then(j<AISuggestionResult>);
+  fetch(apiUrl(`/api/projects/${pid}/ai-suggestion?clip_id=${clipId}`), { credentials: "include" }).then(j<AISuggestionResult>);
 // 采纳建议：后端记录 status=accepted
 export const acceptAISuggestion = (pid: number, suggestionId: number) =>
-  post(`/api/projects/${pid}/ai-suggestion/${suggestionId}/accept`).then(j<void>);
+  post(apiUrl(`/api/projects/${pid}/ai-suggestion/${suggestionId}/accept`)).then(j<void>);
 // 拒绝建议：后端记录 status=rejected
 export const rejectAISuggestion = (pid: number, suggestionId: number) =>
-  post(`/api/projects/${pid}/ai-suggestion/${suggestionId}/reject`).then(j<void>);
+  post(apiUrl(`/api/projects/${pid}/ai-suggestion/${suggestionId}/reject`)).then(j<void>);
 // 获取采纳率：路径用 /adoption 避免与 :sid 路由冲突
 export const getAdoptionRate = (pid: number) =>
-  fetch(`/api/projects/${pid}/ai-suggestion/adoption`).then(j<AdoptionRate>);
+  fetch(apiUrl(`/api/projects/${pid}/ai-suggestion/adoption`), { credentials: "include" }).then(j<AdoptionRate>);
 
 // 缺失素材条目
 export interface MissingItem { source_id: number; path: string; }
@@ -304,7 +351,7 @@ export type OpenProjectResult = { ok: boolean; holder?: string };
 // force=true 时强制占用（覆盖他人锁）；409 冲突时 res.ok=false 但 body 含 holder，需特殊解析（不抛错）
 export const openProject = async (pid: number, force?: boolean): Promise<OpenProjectResult> => {
   const url = force ? `/api/projects/${pid}/open?force=true` : `/api/projects/${pid}/open`;
-  const res = await post(url);
+  const res = await post(apiUrl(url));
   const text = await res.text();
   let body: { holder?: string } = {};
   try { body = text ? JSON.parse(text) as { holder?: string } : {}; } catch { body = {}; }
@@ -314,18 +361,18 @@ export const openProject = async (pid: number, force?: boolean): Promise<OpenPro
 };
 // 关闭项目：释放会话锁（卸载时调用）
 export const closeProject = (pid: number) =>
-  post(`/api/projects/${pid}/close`).then(j<{ ok: boolean }>);
+  post(apiUrl(`/api/projects/${pid}/close`)).then(j<{ ok: boolean }>);
 
 // F-07 源重链：将缺失/失败的源指向新路径，后端校验规格匹配后更新
 export const relinkSource = (pid: number, sid: number, newPath: string) =>
-  post(`/api/projects/${pid}/sources/${sid}/relink`, { new_path: newPath }).then(j<{ ok: boolean }>);
+  post(apiUrl(`/api/projects/${pid}/sources/${sid}/relink`), { new_path: newPath }).then(j<{ ok: boolean }>);
 
-export const health = () => fetch("/health").then(j<{ ok: boolean }>).catch(() => ({ ok: false }));
-export const listMissing = (pid: number) => fetch(`/api/projects/${pid}/missing`).then(j<{ missing: MissingItem[] }>).then((r) => r.missing ?? []);
-export const getStorage = (pid?: number) => fetch(`/storage${pid ? `?project_id=${pid}` : ""}`).then(j<{ free_ratio: number; low: boolean; orphans?: OrphanItem[] }>);
+export const health = () => fetch(apiUrl("/health"), { credentials: "include" }).then(j<{ ok: boolean }>).catch(() => ({ ok: false }));
+export const listMissing = (pid: number) => fetch(apiUrl(`/api/projects/${pid}/missing`), { credentials: "include" }).then(j<{ missing: MissingItem[] }>).then((r) => r.missing ?? []);
+export const getStorage = (pid?: number) => fetch(apiUrl(`/storage${pid ? `?project_id=${pid}` : ""}`), { credentials: "include" }).then(j<{ free_ratio: number; low: boolean; orphans?: OrphanItem[] }>);
 // 删除指定孤儿源及其磁盘文件 (切片42)。返回 409 表示源已被 clip 引用（并发保护）。
 export const deleteOrphanSource = (pid: number, sid: number) =>
-  fetch(`/api/projects/${pid}/orphans/${sid}`, { method: "DELETE" }).then((r) => {
+  fetch(apiUrl(`/api/projects/${pid}/orphans/${sid}`), { method: "DELETE", credentials: "include" }).then((r) => {
     if (!r.ok) throw new Error(`delete orphan source failed: ${r.status}`);
     return r.json();
   });
@@ -339,7 +386,9 @@ export function connectProgress(pid: number, onMsg: (m: ProgressMsg) => void): (
 
   const connect = () => {
     if (closed || retryCount >= MAX_RETRY) return;
-    ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws/progress?project_id=${pid}`);
+    // 切片51：空 apiBase 回退 location.origin（保持 PWA 行为），http→ws / https→wss
+    const wsBase = (apiBase || location.origin).replace(/^http/, "ws");
+    ws = new WebSocket(`${wsBase}/ws/progress?project_id=${pid}`);
     ws.onmessage = (e) => {
       try {
         onMsg(JSON.parse(e.data));

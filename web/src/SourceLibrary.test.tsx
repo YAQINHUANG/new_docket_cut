@@ -15,6 +15,10 @@ vi.mock("./api", () => ({
   listSources: vi.fn().mockResolvedValue(DEFAULT_SOURCES),
   connectProgress: vi.fn().mockReturnValue(() => {}),
   sourceFrameURL: vi.fn((pid: number, sid: number, sec: number) => `/api/projects/${pid}/sources/${sid}/frame?sec=${sec}`),
+  // 切片51：SourcePreviewModal 现通过 proxyMediaURL helper 构造代理视频 URL，mock 需导出该 helper
+  proxyMediaURL: vi.fn((sourceId: number) => `/files/proxy/${sourceId}.mp4`),
+  // 审核 P0 修复：SourcePreviewModal path 模式迁移到 previewFileURL helper
+  previewFileURL: vi.fn((path: string) => `/api/preview-file?path=${encodeURIComponent(path)}`),
 }));
 
 describe("SourceLibrary", () => {

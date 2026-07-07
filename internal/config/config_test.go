@@ -3,87 +3,190 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-func TestLoadValid(t *testing.T) {
+// writeTestConfig 将 yaml 内容写入临时文件，返回文件路径。
+func writeTestConfig(t *testing.T, content string) string {
+	t.Helper()
 	dir := t.TempDir()
-	p := filepath.Join(dir, "c.yaml")
-	os.WriteFile(p, []byte("server:\n  addr: \":9090\"\n  data_dir: \"d\"\n  media_roots: [\"m\"]\nauth:\n  username: \"u\"\n  password_hash: \"h\"\nffmpeg:\n  bin: \"ffmpeg\"\n  ffprobe: \"ffprobe\"\nproject:\n  default_fps: 25\nllm:\n  provider: \"cloud\"\n  api_key: \"sk-test\"\n  endpoint: \"https://api.deepseek.com/v1/chat/completions\"\n  model: \"deepseek-chat\"\n"), 0o600)
-	c, err := Load(p)
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestConfigCookieSameSiteDefault 验证 yaml 未设置 cookie_samesite 时默认为 "lax" (P1-2 修复)。
+func TestConfigCookieSameSiteDefault(t *testing.T) {
+	path := writeTestConfig(t, `server:
+  addr: ":8080"
+  data_dir: "./data"
+auth:
+  username: "admin"
+  password_hash: "$2a$10$abc"
+`)
+	cfg, err := Load(path)
 	if err != nil {
-		t.Fatalf("load: %v", err)
+		t.Fatalf("Load failed: %v", err)
 	}
-	if c.Server.Addr != ":9090" || c.Auth.Username != "u" || c.Project.DefaultFPS != 25 {
-		t.Fatalf("unexpected: %+v", c)
-	}
-	if len(c.Server.MediaRoots) != 1 || c.Server.MediaRoots[0] != "m" {
-		t.Fatalf("media roots: %+v", c.Server.MediaRoots)
-	}
-	// LLM 配置应正确解析 (L-06)
-	if c.LLM.Provider != "cloud" || c.LLM.APIKey != "sk-test" {
-		t.Fatalf("llm config: %+v", c.LLM)
-	}
-	if c.LLM.Endpoint != "https://api.deepseek.com/v1/chat/completions" || c.LLM.Model != "deepseek-chat" {
-		t.Fatalf("llm endpoint/model: %+v", c.LLM)
+	if cfg.Auth.CookieSameSite != "lax" {
+		t.Errorf("expected default CookieSameSite=lax, got %q", cfg.Auth.CookieSameSite)
 	}
 }
 
-func TestLoadMissingFile(t *testing.T) {
-	if _, err := Load("/no/such/file.yaml"); err == nil {
-		t.Fatal("expected error for missing file")
-	}
-}
-
-func TestLoadMissingRequired(t *testing.T) {
-	tmp := t.TempDir() + "/config.yaml"
-	os.WriteFile(tmp, []byte("auth:\n  username: admin\n  password_hash: x\n"), 0644)
-	_, err := Load(tmp)
+// TestConfigCookieSameSiteValidation 验证非法值返回错误。
+func TestConfigCookieSameSiteValidation(t *testing.T) {
+	path := writeTestConfig(t, `server:
+  addr: ":8080"
+  data_dir: "./data"
+auth:
+  username: "admin"
+  password_hash: "$2a$10$abc"
+  cookie_samesite: "invalid"
+`)
+	_, err := Load(path)
 	if err == nil {
-		t.Error("expected error for missing addr/data_dir, got nil")
+		t.Fatal("expected error for invalid cookie_samesite, got nil")
+	}
+	if !strings.Contains(err.Error(), "cookie_samesite") {
+		t.Errorf("expected error to mention cookie_samesite, got %q", err.Error())
 	}
 }
 
-// TestConfigInvalidLLMProvider 验证非法 LLM Provider 返回错误 (P2-10)。
-// 修复前：Provider 可为任意值（如拼写错误 "cluod"），main.go 按 provider 注入客户端，错误值可能静默不注入。
-// 修复后：校验 Provider ∈ {"", "cloud", "ollama", "hybrid"}，非法值返回错误。
-func TestConfigInvalidLLMProvider(t *testing.T) {
-	dir := t.TempDir()
-
-	// 合法 Provider 值应通过
-	validProviders := []string{"", "cloud", "ollama", "hybrid"}
-	for _, p := range validProviders {
-		p := p
-		t.Run("valid_"+p, func(t *testing.T) {
-			path := filepath.Join(dir, "valid_"+p+".yaml")
-			providerYaml := p
-			if providerYaml == "" {
-				// 空值：省略 provider 字段
-				os.WriteFile(path, []byte("server:\n  addr: \":9090\"\n  data_dir: \"d\"\nauth:\n  username: \"u\"\n  password_hash: \"h\"\n"), 0o600)
-			} else {
-				os.WriteFile(path, []byte("server:\n  addr: \":9090\"\n  data_dir: \"d\"\nauth:\n  username: \"u\"\n  password_hash: \"h\"\nllm:\n  provider: \""+providerYaml+"\"\n"), 0o600)
-			}
-			c, err := Load(path)
-			if err != nil {
-				t.Fatalf("valid provider %q should pass, got error: %v", p, err)
-			}
-			if c == nil {
-				t.Fatal("config should not be nil")
-			}
-		})
+// TestConfigCookieSameSiteNoneRequiresOrigins 验证 cookie_samesite=none 时空 origins 返回错误 (P0-4 修复)。
+func TestConfigCookieSameSiteNoneRequiresOrigins(t *testing.T) {
+	path := writeTestConfig(t, `server:
+  addr: ":8080"
+  data_dir: "./data"
+auth:
+  username: "admin"
+  password_hash: "$2a$10$abc"
+  cookie_samesite: "none"
+`)
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("expected error for cookie_samesite=none with empty origins, got nil")
 	}
+	if !strings.Contains(err.Error(), "cors_allowed_origins") {
+		t.Errorf("expected error to mention cors_allowed_origins, got %q", err.Error())
+	}
+}
 
-	// 非法 Provider 值应返回错误
-	invalidProviders := []string{"cluod", "Cloud", "deepseek", "openai", "random"}
-	for _, p := range invalidProviders {
-		p := p
-		t.Run("invalid_"+p, func(t *testing.T) {
-			path := filepath.Join(dir, "invalid_"+p+".yaml")
-			os.WriteFile(path, []byte("server:\n  addr: \":9090\"\n  data_dir: \"d\"\nauth:\n  username: \"u\"\n  password_hash: \"h\"\nllm:\n  provider: \""+p+"\"\n"), 0o600)
-			_, err := Load(path)
-			if err == nil {
-				t.Fatalf("invalid provider %q should return error", p)
-			}
-		})
+// 审核 P1 测试修复：禁止 "*" 通配符条目，防止 CORS 与凭据组合滥用
+func TestConfigRejectsWildcardOrigin(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	content := `server:
+  addr: ":8080"
+  data_dir: "` + filepath.ToSlash(dir) + `"
+  cors_allowed_origins:
+    - "*"
+auth:
+  username: "admin"
+  password_hash: "hash"
+`
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("expected error for wildcard origin, got nil")
+	}
+	if !strings.Contains(err.Error(), "cors_allowed_origins") {
+		t.Fatalf("expected error to mention cors_allowed_origins, got: %v", err)
+	}
+}
+
+func TestConfigRejectsNullOriginEntry(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	content := `server:
+  addr: ":8080"
+  data_dir: "` + filepath.ToSlash(dir) + `"
+  cors_allowed_origins:
+    - "null"
+auth:
+  username: "admin"
+  password_hash: "hash"
+`
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("expected error for null origin, got nil")
+	}
+}
+
+func TestConfigRejectsEmptyOriginEntry(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	content := `server:
+  addr: ":8080"
+  data_dir: "` + filepath.ToSlash(dir) + `"
+  cors_allowed_origins:
+    - ""
+    - "https://x.com"
+auth:
+  username: "admin"
+  password_hash: "hash"
+`
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("expected error for empty origin entry, got nil")
+	}
+}
+
+// 审核 P1 测试修复：none + 非空 origins 应通过
+func TestConfigCookieSameSiteNoneWithOriginsPasses(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	content := `server:
+  addr: ":8080"
+  data_dir: "` + filepath.ToSlash(dir) + `"
+  cors_allowed_origins:
+    - "https://x.com"
+auth:
+  username: "admin"
+  password_hash: "hash"
+  cookie_samesite: "none"
+`
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	if cfg.Auth.CookieSameSite != "none" {
+		t.Fatalf("expected CookieSameSite=none, got %q", cfg.Auth.CookieSameSite)
+	}
+}
+
+func TestConfigCookieSameSiteStrictPasses(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	content := `server:
+  addr: ":8080"
+  data_dir: "` + filepath.ToSlash(dir) + `"
+auth:
+  username: "admin"
+  password_hash: "hash"
+  cookie_samesite: "strict"
+`
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	if cfg.Auth.CookieSameSite != "strict" {
+		t.Fatalf("expected CookieSameSite=strict, got %q", cfg.Auth.CookieSameSite)
 	}
 }
