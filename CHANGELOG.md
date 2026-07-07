@@ -2,6 +2,23 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v1.4] - 2026-07-08
+
+v1.4 最终质量闭环：基于第一性原理分析（正确性 > 完整性 > 交付），关闭 v1.3 登记的 2 项已知限制，补齐 L-11 手机原生 App 设计文档，完成 v1.4 文档闭环与 tag 发布。
+
+### 新增
+- **L-11 手机原生 App 设计文档**：Capacitor WebView 壳方案（docs/l-11-native-app-design.md），覆盖技术选型对比（Capacitor vs React Native vs 纯 WebView）、架构设计、平台支持、依赖清单、配置构建、离线支持、原生增强、实现路线图 10 节，经 4 维度对抗性审核修复 5 P0+6 P1（CORS/base URL/SameSite/TLS CA/路由清单等）
+
+### 修复
+- **K-1 SourceLibrary refresh 竞态保护**：引入 reqIdRef 模式（与 EditorPage refreshReqId/StoragePanel reqIdRef 一致），A→B→C 快速切换项目时旧响应不覆盖新响应
+- **K-2 errorTimerRef 卸载清理**：EditorPage 卸载 cleanup 中 clearTimeout errorTimerRef
+- **K-4 setLastAction 匿名 setTimeout 群统一**：引入 lastActionTimerRef 单 timer 复用模式，替换 34 处匿名 setTimeout，卸载时清理
+- **4 维度审核 P1 修复**：setLastAction("") 副作用断言 + SourceLibrary afterEach 恢复 mock + 卸载 cleanup 补 setLastError/setLastAction 清空 + 注释措辞修正
+
+### 测试
+- 新增 4 测试：SourceLibrary A→B→C 竞态 + WS 推送竞态 + EditorPage 卸载清理 timer + clearLastActionSoon 单 timer 复用
+- Go 13 包全绿 + 前端 461 测试全绿 + tsc 0 error + build 成功
+
 ## [v1.1] - 2026-07-02
 
 v1.1 验证闭环与技术打磨：在 v1.0 基础上补全端到端冒烟测试、AI 建议采纳率统计闭环、真实素材性能基线、Canvas 渲染计数器、弱网自动化测试，并完成 v1.1 审核闭环修复（30 handler 补 projectBelongsToUser 校验、MaxGroupID 串行化、关键帧转移事务化等）。
