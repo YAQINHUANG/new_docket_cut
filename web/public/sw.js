@@ -1,0 +1,84 @@
+// Service Worker for 手机视频编辑器 (切片41 PWA)
+// 路由策略表（对抗性审核 P0-4 修复）：
+// - /api/* /files/* /exports/* → NetworkOnly（不缓存动态数据，防切换项目看到旧视频）
+// - ws://* / wss://* → 直接放行（WS 升级请求不能被 SW 拦截，P1-7 修复）
+// - 静态 JS/CSS/字体（带哈希文件名）→ CacheFirst（不可变资源）
+// - index.html → NetworkFirst（确保版本更新，P1-5 修复）
+// - 其他 → NetworkFirst（默认不缓存）
+
+const CACHE_NAME = 'v1.2-pwa-20260707';
+const STATIC_ASSET_RE = /\.[0-9a-f]{8,}\.(js|css|woff2?|ttf|png|jpg|jpeg|svg|webp)$/i;
+
+// 安装：跳过等待，立即激活（P1-5 修复：新版本立即生效）
+self.addEventListener('install', (event) => {
+  event.waitUntil(self.skipWaiting());
+});
+
+// 激活：清理旧缓存 + 立即接管客户端（P1-5 修复）
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(
+      keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)),
+    );
+    await self.clients.claim();
+  })());
+});
+
+// fetch 路由策略（P0-4 修复：动态资源绝不缓存）
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  const url = new URL(req.url);
+
+  // WS 升级请求直接放行（P1-7 修复：不能被 SW 拦截）
+  if (req.url.startsWith('ws://') || req.url.startsWith('wss://')) {
+    return;
+  }
+
+  // 只处理同源 GET 请求，其他方法（POST/DELETE/PUT）直接透传
+  if (url.origin !== self.location.origin || req.method !== 'GET') {
+    return;
+  }
+
+  // 动态资源：NetworkOnly，绝不缓存（防切换项目看到旧视频/导出）
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/files/') || url.pathname.startsWith('/exports/')) {
+    event.respondWith(fetch(req));
+    return;
+  }
+
+  // 静态资源（带哈希文件名）：CacheFirst
+  if (STATIC_ASSET_RE.test(url.pathname)) {
+    event.respondWith((async () => {
+      const cached = await caches.match(req);
+      if (cached) return cached;
+      try {
+        const res = await fetch(req);
+        if (res && res.ok) {
+          const cache = await caches.open(CACHE_NAME);
+          cache.put(req, res.clone());
+        }
+        return res;
+      } catch {
+        return cached || Response.error();
+      }
+    })());
+    return;
+  }
+
+  // index.html 及其他：NetworkFirst（确保版本更新）
+  event.respondWith((async () => {
+    try {
+      const res = await fetch(req);
+      if (res && res.ok) {
+        const cache = await caches.open(CACHE_NAME);
+        cache.put(req, res.clone());
+      }
+      return res;
+    } catch {
+      const cached = await caches.match(req);
+      if (cached) return cached;
+      // 离线且无缓存：返回空白兜底避免白屏
+      return new Response('离线模式', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    }
+  })());
+});
