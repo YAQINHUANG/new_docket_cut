@@ -131,7 +131,8 @@ export const deleteExport = (eid: number) =>
 export const deleteAllExports = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/exports`), { method: "DELETE", credentials: "include" }).then(j<{ ok: boolean }>);
 
-export type BrowseEntry = { name: string; path: string; is_dir: boolean; size?: number };
+// v2.8 切片93 O-19: mod_time 用于前端按日期排序（Unix 秒，可选兼容旧数据）
+export type BrowseEntry = { name: string; path: string; is_dir: boolean; size?: number; mod_time?: number };
 export const browse = (path: string) =>
   fetchWithTimeout(apiUrl(`/api/browse?path=${encodeURIComponent(path)}`), { credentials: "include" }).then(j<{ entries: BrowseEntry[] }>).then((r) => r.entries ?? []);
 export const probeFile = (path: string) =>

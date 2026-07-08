@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { previewTransform, previewGeometry, timecode, fitScale, applyPan, applyScale, colorFilter } from "./transform";
+import { previewTransform, previewGeometry, timecode, fitScale, applyPan, applyScale, applyRotation, colorFilter } from "./transform";
 
 describe("transform", () => {
   it("timecode floors seconds", () => {
@@ -61,6 +61,25 @@ describe("transform", () => {
     expect(applyScale(t, 2, 1.5).scale).toBeCloseTo(3);
     expect(applyScale(t, 2, 100, 0.1, 10).scale).toBe(10); // 上限
     expect(applyScale(t, 2, 0.001, 0.1, 10).scale).toBe(0.1); // 下限
+  });
+  // v2.8 切片95 O-11：预览区双指旋转，在起始旋转角度上叠加角度增量
+  it("applyRotation 旋转 90 度 → rotation 增加 90", () => {
+    const t = { tx: 0, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false };
+    const r = applyRotation(t, 0, 90);
+    expect(r.rotation).toBeCloseTo(90);
+    // 其余字段不变
+    expect(r.scale).toBe(1);
+    expect(r.tx).toBe(0);
+    expect(r.ty).toBe(0);
+  });
+  it("applyRotation 旋转 -45 度 → rotation 减少 45", () => {
+    const t = { tx: 0.1, ty: 0.2, scale: 1.5, rotation: 30, flip_h: false, flip_v: false };
+    const r = applyRotation(t, 30, -45);
+    expect(r.rotation).toBeCloseTo(-15);
+    // 其余字段不变
+    expect(r.scale).toBe(1.5);
+    expect(r.tx).toBeCloseTo(0.1);
+    expect(r.ty).toBeCloseTo(0.2);
   });
 });
 

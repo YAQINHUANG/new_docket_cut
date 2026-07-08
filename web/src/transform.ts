@@ -99,3 +99,8 @@ export function applyPan(t: Transform, dxRatio: number, dyRatio: number): Transf
 export function applyScale(t: Transform, startScale: number, ratio: number, min = 0.1, max = 10): Transform {
   return { ...t, scale: Math.min(max, Math.max(min, startScale * ratio)) };
 }
+
+// 预览区双指旋转：在起始旋转角度上叠加角度增量（度）
+export function applyRotation(t: Transform, startRotation: number, angleDelta: number): Transform {
+  return { ...t, rotation: startRotation + angleDelta };
+}

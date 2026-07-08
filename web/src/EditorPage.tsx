@@ -104,6 +104,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // Transform state (single source of truth)
   const [transform, setTransformState] = useState<Transform>({ tx: 0, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false });
   const [fitMode, setFitMode] = useState("custom");
+  // v2.8 切片95 O-11: 变换模式开关（双指旋转/缩放/平移手势门控）
+  const [transformMode, setTransformMode] = useState(false);
   const [aspect, setAspectState] = useState("16:9");
   const [playing, setPlaying] = useState(false);
   const [activeGroupId, setActiveGroupId] = useState(0);
@@ -352,6 +354,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     prevClipId.current = cur;
   }, [currentClip?.id, flushTransform, flushColor, flushVolume]);
+
+  // v2.8 切片95 O-11: 切换片段时退出变换模式，避免变换手势跨片段污染
+  useEffect(() => {
+    setTransformMode(false);
+  }, [currentClip?.id]);
 
   // 参数变化后防抖自动保存（仅当 transform 已对应当前片段时记录，避免切换瞬间污染下一个片段）
   useEffect(() => {
@@ -1215,6 +1222,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     setTransformState(t);
     setFitMode("custom");
   }, []);
+  // v2.8 切片95 O-11: 切换变换模式（ClipToolbar ✋ 按钮 / PreviewPlayer 30s 自动退出）
+  const handleToggleTransformMode = useCallback((mode: boolean) => {
+    setTransformMode(mode);
+  }, []);
   const handleTimelineScroll = useCallback((sec: number) => {
     setScrollSec(clampScrollSec(sec));
   }, [clampScrollSec]);
@@ -1368,11 +1379,19 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     setFitMode("custom");
   }, []);
   const handleFitModeChange = useCallback((mode: string) => {
+    // v2.8 切片95 O-11: 变换模式下禁用 fit_mode 切换（避免手势与适配模式冲突）
+    if (transformMode) return;
+    // v2.8 切片95 O-11: 切回 contain/cover/blur 时若 transform 非默认，弹窗确认
     if ((mode === "contain" || mode === "cover" || mode === "blur") && currentClip) {
+      const isDefault = transform.scale === 1 && transform.rotation === 0
+        && transform.tx === 0 && transform.ty === 0;
+      if (!isDefault) {
+        if (!window.confirm("切换适配模式将重置画面变换，确定？")) return;
+      }
       setTransformState((prev) => ({ ...prev, scale: 1, tx: 0, ty: 0 }));
     }
     setFitMode(mode);
-  }, [currentClip]);
+  }, [currentClip, transformMode, transform]);
   const handleParamSave = useCallback(async () => {
     if (!online) return; // 离线只读禁用编辑(M-1)(P1-1)
     if (!currentClip) return;
@@ -1544,6 +1563,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           tint={color.tint}
           keyframes={keyframes}
           showProgress={true}
+          transformMode={transformMode}
+          onToggleTransformMode={handleToggleTransformMode}
         />
         {/* AI 建议气泡 (L-05)：绝对定位在预览区右上角，不干扰主 UI */}
         <AISuggestionBubble
@@ -1614,6 +1635,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         canRedo={canRedo}
         onFreeze={handleFreeze}
         onReplace={handleReplace}
+        transformMode={transformMode}
+        onToggleTransformMode={handleToggleTransformMode}
       />
       {/* O-18/O-22 跳剪辑点 + 首尾跳转 + O-06 磁吸开关 + O-08 剪切/跨项目粘贴 */}
       <div style={{ display: "flex", gap: 4, marginBottom: 6, flexWrap: "wrap" }}>

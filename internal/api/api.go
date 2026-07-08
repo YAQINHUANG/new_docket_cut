@@ -1398,15 +1398,17 @@ func (s *server) browseHandler(c *gin.Context) {
 		}
 		name := e.Name()
 		full := filepath.Join(path, name)
+		// v2.8 切片93 O-19: mod_time 用于前端按日期排序（Unix 秒，int64）
+		modTime := info.ModTime().Unix()
 		if e.IsDir() {
-			out = append(out, map[string]any{"name": name, "path": full, "is_dir": true})
+			out = append(out, map[string]any{"name": name, "path": full, "is_dir": true, "mod_time": modTime})
 			continue
 		}
 		ext := strings.ToLower(filepath.Ext(name))
 		// 视频格式白名单与前端 SourceBrowser isVideo 正则一致
 		switch ext {
 		case ".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v", ".flv", ".wmv", ".ts", ".mts", ".3gp":
-			out = append(out, map[string]any{"name": name, "path": full, "is_dir": false, "size": info.Size()})
+			out = append(out, map[string]any{"name": name, "path": full, "is_dir": false, "size": info.Size(), "mod_time": modTime})
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"entries": out})

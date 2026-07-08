@@ -245,23 +245,30 @@ describe("EditorPage 乐观更新失败回滚 (H2/H3)", () => {
   beforeEach(() => { resetMocks(); });
 
   it("切换适配模式只重置用户缩放为 1，不写入基础适配比例", async () => {
-    const clip = { ...TEST_CLIP, scale: 1.5, tx: 0.2, ty: -0.1, fit_mode: "custom" };
-    mockListClips.mockReset();
-    mockListClips.mockResolvedValue([clip]);
-    mockClipAtSec.mockReturnValue(clip);
+    // v2.8 切片95 O-11: transform 非默认时切换适配模式会弹 window.confirm，
+    // 老测试 clip.scale=1.5（非默认）需 mock confirm 返回 true 才能继续切换
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      const clip = { ...TEST_CLIP, scale: 1.5, tx: 0.2, ty: -0.1, fit_mode: "custom" };
+      mockListClips.mockReset();
+      mockListClips.mockResolvedValue([clip]);
+      mockClipAtSec.mockReturnValue(clip);
 
-    render(<EditorPage projectId={1} onBack={() => {}} />);
-    await waitFor(() => expect(paramPropsHolder.current).not.toBeNull());
-    await waitFor(() => expect((paramPropsHolder.current!.transform as { scale?: number }).scale).toBe(1.5));
+      render(<EditorPage projectId={1} onBack={() => {}} />);
+      await waitFor(() => expect(paramPropsHolder.current).not.toBeNull());
+      await waitFor(() => expect((paramPropsHolder.current!.transform as { scale?: number }).scale).toBe(1.5));
 
-    const onFitModeChange = paramPropsHolder.current!.onFitModeChange as (mode: string) => void;
-    act(() => { onFitModeChange("contain"); });
+      const onFitModeChange = paramPropsHolder.current!.onFitModeChange as (mode: string) => void;
+      act(() => { onFitModeChange("contain"); });
 
-    await waitFor(() => expect(paramPropsHolder.current!.fitMode).toBe("contain"));
-    const t = paramPropsHolder.current!.transform as { scale?: number; tx?: number; ty?: number };
-    expect(t.scale).toBe(1);
-    expect(t.tx).toBe(0);
-    expect(t.ty).toBe(0);
+      await waitFor(() => expect(paramPropsHolder.current!.fitMode).toBe("contain"));
+      const t = paramPropsHolder.current!.transform as { scale?: number; tx?: number; ty?: number };
+      expect(t.scale).toBe(1);
+      expect(t.tx).toBe(0);
+      expect(t.ty).toBe(0);
+    } finally {
+      confirmSpy.mockRestore();
+    }
   });
 
   it("H2: handleSpeedChange 失败时回滚 speed 和 clips", async () => {
@@ -2360,5 +2367,91 @@ describe("EditorPage timer 清理 (K-2/K-4)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// ============================================================================
+// v2.8 切片95 O-11：切回 contain/cover/blur 时弹窗确认（transform 非默认时）
+// ============================================================================
+describe("EditorPage 适配模式切换弹窗确认 (切片95 O-11)", () => {
+  beforeEach(() => { resetMocks(); });
+
+  // 切回 contain 时弹窗确认（transform 非默认时）— confirm 返回 true → 重置变换 + 切换
+  it("切回 contain 时弹窗确认（transform 非默认时）→ 确认后重置变换并切换", async () => {
+    const clip = { ...TEST_CLIP, scale: 2, tx: 0.1, ty: -0.1, rotation: 0, fit_mode: "custom" };
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([clip]);
+    mockClipAtSec.mockReturnValue(clip);
+
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(paramPropsHolder.current).not.toBeNull());
+    await waitFor(() => expect((paramPropsHolder.current!.transform as { scale?: number }).scale).toBe(2));
+
+    const onFitModeChange = paramPropsHolder.current!.onFitModeChange as (mode: string) => void;
+    act(() => { onFitModeChange("contain"); });
+
+    // 弹窗被调用
+    expect(confirmSpy).toHaveBeenCalled();
+    // 确认后切换到 contain
+    await waitFor(() => expect(paramPropsHolder.current!.fitMode).toBe("contain"));
+    // 变换被重置（scale=1, tx=0, ty=0）
+    const t = paramPropsHolder.current!.transform as { scale?: number; tx?: number; ty?: number };
+    expect(t.scale).toBe(1);
+    expect(t.tx).toBe(0);
+    expect(t.ty).toBe(0);
+
+    confirmSpy.mockRestore();
+  });
+
+  // 切回 contain 时不弹窗（transform 已是默认时）
+  it("切回 contain 时不弹窗（transform 已是默认时）→ 直接切换", async () => {
+    const clip = { ...TEST_CLIP, scale: 1, tx: 0, ty: 0, rotation: 0, fit_mode: "custom" };
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([clip]);
+    mockClipAtSec.mockReturnValue(clip);
+
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(paramPropsHolder.current).not.toBeNull());
+
+    const onFitModeChange = paramPropsHolder.current!.onFitModeChange as (mode: string) => void;
+    act(() => { onFitModeChange("contain"); });
+
+    // transform 已是默认 → 不应弹窗
+    expect(confirmSpy).not.toHaveBeenCalled();
+    // 直接切换到 contain
+    await waitFor(() => expect(paramPropsHolder.current!.fitMode).toBe("contain"));
+
+    confirmSpy.mockRestore();
+  });
+
+  // 弹窗取消时不切换 fit_mode
+  it("弹窗取消时不切换 fit_mode（transform 非默认 + confirm 返回 false）", async () => {
+    const clip = { ...TEST_CLIP, scale: 2, tx: 0.1, ty: 0, rotation: 0, fit_mode: "custom" };
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([clip]);
+    mockClipAtSec.mockReturnValue(clip);
+
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(paramPropsHolder.current).not.toBeNull());
+    await waitFor(() => expect((paramPropsHolder.current!.transform as { scale?: number }).scale).toBe(2));
+
+    const onFitModeChange = paramPropsHolder.current!.onFitModeChange as (mode: string) => void;
+    act(() => { onFitModeChange("contain"); });
+
+    // 弹窗被调用
+    expect(confirmSpy).toHaveBeenCalled();
+    // 取消后 fitMode 仍为 "custom"（未切换）
+    expect(paramPropsHolder.current!.fitMode).toBe("custom");
+    // 变换也未被重置（scale 仍为 2）
+    const t = paramPropsHolder.current!.transform as { scale?: number };
+    expect(t.scale).toBe(2);
+
+    confirmSpy.mockRestore();
   });
 });

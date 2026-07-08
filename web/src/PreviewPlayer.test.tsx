@@ -183,7 +183,7 @@ describe("PreviewPlayer", () => {
   it("single-finger pan in preview area calls onTransformChange with applyPan", () => {
     const onTransformChange = vi.fn();
     const { container } = render(
-      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} />,
+      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} transformMode={true} />,
     );
     const preview = container.firstChild as HTMLElement;
     fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
@@ -195,7 +195,7 @@ describe("PreviewPlayer", () => {
   it("two-finger pinch in preview area calls onTransformChange with applyScale", () => {
     const onTransformChange = vi.fn();
     const { container } = render(
-      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} />,
+      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} transformMode={true} />,
     );
     const preview = container.firstChild as HTMLElement;
     fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
@@ -679,5 +679,387 @@ describe("PreviewPlayer 进度条 (Task 2)", () => {
     fireEvent.pointerDown(bar, { clientX: 50, pointerId: 1 });
     fireEvent.pointerUp(bar, { clientX: 50, pointerId: 1 });
     expect(onSeek).not.toHaveBeenCalled();
+  });
+});
+
+// ---- v2.8 切片92 预览有声：解除 PreviewPlayer 静音，同步 clip.volume/muted ----
+describe("v2.8 切片92 预览有声", () => {
+  beforeEach(() => {
+    HTMLVideoElement.prototype.play = vi.fn(() => Promise.resolve());
+    HTMLVideoElement.prototype.pause = vi.fn();
+    HTMLElement.prototype.requestFullscreen = vi.fn(() => Promise.resolve());
+  });
+
+  // 单 clip 落在 source 10（3s 时长）
+  const clips = [
+    { id: 1, source_id: 10, in_frame: 0, out_frame: 90, sort_order: 0 },
+  ];
+  const sources = [
+    { id: 10, status: "ready", proxy_path: "/proxy/10.mp4", duration_sec: 3, path: "/src/10.mp4", fps: 30 },
+  ];
+  const transform = { tx: 0, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false };
+  const baseProps = {
+    clips,
+    sources,
+    currentSec: 0,
+    fps: 30,
+    aspect: "9:16",
+    onSeekSec: vi.fn(),
+    transform,
+    playing: false,
+    onPlayingChange: vi.fn(),
+    speed: 1,
+    onSpeedChange: vi.fn(),
+  };
+
+  it("clip.muted=undefined → 前景 video.muted=false（默认有声）", () => {
+    const { container } = render(<PreviewPlayer {...baseProps} />);
+    const video = container.querySelector("video") as HTMLVideoElement;
+    expect(video.muted).toBe(false);
+  });
+
+  it("clip.muted=true → 前景 video.muted=true", () => {
+    const clipsMuted = [{ ...clips[0], muted: true }];
+    const { container } = render(<PreviewPlayer {...baseProps} clips={clipsMuted} />);
+    const video = container.querySelector("video") as HTMLVideoElement;
+    expect(video.muted).toBe(true);
+  });
+
+  it("speed=2 → 前景 video.muted=false（边界值有声）", () => {
+    const { container } = render(<PreviewPlayer {...baseProps} speed={2} />);
+    const video = container.querySelector("video") as HTMLVideoElement;
+    expect(video.muted).toBe(false);
+  });
+
+  it("speed=4 → 前景 video.muted=true（>2 无声）", () => {
+    const { container } = render(<PreviewPlayer {...baseProps} speed={4} />);
+    const video = container.querySelector("video") as HTMLVideoElement;
+    expect(video.muted).toBe(true);
+  });
+
+  it("clip.volume=0.5 → 前景 video.volume=0.5", () => {
+    const clipsVol = [{ ...clips[0], volume: 0.5 }];
+    const { container } = render(<PreviewPlayer {...baseProps} clips={clipsVol} />);
+    const video = container.querySelector("video") as HTMLVideoElement;
+    expect(video.volume).toBe(0.5);
+  });
+
+  it("clip.volume=1.5 → 前景 video.volume=1.0（钳位上限）", () => {
+    const clipsVol = [{ ...clips[0], volume: 1.5 }];
+    const { container } = render(<PreviewPlayer {...baseProps} clips={clipsVol} />);
+    const video = container.querySelector("video") as HTMLVideoElement;
+    expect(video.volume).toBe(1.0);
+  });
+
+  it("clip.muted=true → 前景 video.volume=0（即使 volume 非 0）", () => {
+    const clipsMuted = [{ ...clips[0], muted: true, volume: 0.8 }];
+    const { container } = render(<PreviewPlayer {...baseProps} clips={clipsMuted} />);
+    const video = container.querySelector("video") as HTMLVideoElement;
+    expect(video.volume).toBe(0);
+  });
+
+  it("背景 blur video 始终 muted=true（不受 clip 影响）", () => {
+    const clipsUnmuted = [{ ...clips[0], muted: false, volume: 1.0 }];
+    const { container } = render(
+      <PreviewPlayer {...baseProps} clips={clipsUnmuted} fitMode="blur" />,
+    );
+    const videos = container.querySelectorAll("video");
+    expect(videos.length).toBe(2); // 背景模糊层 + 前景层
+    // 背景模糊层（DOM 中第一个）始终静音
+    const bgVideo = videos[0] as HTMLVideoElement;
+    expect(bgVideo.muted).toBe(true);
+  });
+});
+
+// ---- v2.8 切片94 O-14 帧步进手势 ----
+describe("v2.8 切片94 O-14 帧步进手势", () => {
+  beforeEach(() => {
+    HTMLVideoElement.prototype.play = vi.fn(() => Promise.resolve());
+    HTMLVideoElement.prototype.pause = vi.fn();
+    HTMLElement.prototype.requestFullscreen = vi.fn(() => Promise.resolve());
+    // hapticLight 浏览器降级路径用 navigator.vibrate，提供 mock 避免副作用
+    Object.defineProperty(navigator, "vibrate", { value: vi.fn(), configurable: true, writable: true });
+  });
+
+  // 单 clip 3s 便于验证帧步进精确值
+  const clips = [
+    { id: 1, source_id: 10, in_frame: 0, out_frame: 90, sort_order: 0 },
+  ];
+  const sources = [
+    { id: 10, status: "ready", proxy_path: "/proxy/10.mp4", duration_sec: 3, path: "/src/10.mp4", fps: 30 },
+  ];
+  const transform = { tx: 0, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false };
+  const baseProps = {
+    clips,
+    sources,
+    currentSec: 1.0,
+    fps: 30,
+    aspect: "9:16",
+    onSeekSec: vi.fn(),
+    transform,
+    playing: false,
+    onPlayingChange: vi.fn(),
+    speed: 1,
+    onSpeedChange: vi.fn(),
+  };
+
+  it("双指右滑 >40px → stepFrame(+1) 被调用", () => {
+    const onSeekSec = vi.fn();
+    const { container } = render(<PreviewPlayer {...baseProps} onSeekSec={onSeekSec} />);
+    const preview = container.firstChild as HTMLElement;
+    // 两指同点落下，第二指右移 50px → dx=50>40, direction=+1
+    fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerDown(preview, { pointerId: 2, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(preview, { pointerId: 2, clientX: 150, clientY: 100 });
+    // gear=1, fps=30, speed=1 → 推进 1/30 秒
+    expect(onSeekSec).toHaveBeenCalledTimes(1);
+    expect(onSeekSec.mock.calls[0][0]).toBeCloseTo(1.0 + 1 / 30, 5);
+  });
+
+  it("双指左滑 >40px → stepFrame(-1) 被调用", () => {
+    const onSeekSec = vi.fn();
+    const { container } = render(<PreviewPlayer {...baseProps} onSeekSec={onSeekSec} />);
+    const preview = container.firstChild as HTMLElement;
+    // 两指同点落在 (150,100)，第二指左移到 (100,100) → dx=50, direction=-1
+    fireEvent.pointerDown(preview, { pointerId: 1, clientX: 150, clientY: 100 });
+    fireEvent.pointerDown(preview, { pointerId: 2, clientX: 150, clientY: 100 });
+    fireEvent.pointerMove(preview, { pointerId: 2, clientX: 100, clientY: 100 });
+    expect(onSeekSec).toHaveBeenCalledTimes(1);
+    expect(onSeekSec.mock.calls[0][0]).toBeCloseTo(1.0 - 1 / 30, 5);
+  });
+
+  it("双指滑动 <40px → 不触发（防误触）", () => {
+    const onSeekSec = vi.fn();
+    const { container } = render(<PreviewPlayer {...baseProps} onSeekSec={onSeekSec} />);
+    const preview = container.firstChild as HTMLElement;
+    // 两指同点落下，第二指右移仅 30px → dx=30<40
+    fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerDown(preview, { pointerId: 2, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(preview, { pointerId: 2, clientX: 130, clientY: 100 });
+    expect(onSeekSec).not.toHaveBeenCalled();
+  });
+
+  it("双指垂直滑动（Y差>30）→ 不触发（非水平滑动）", () => {
+    const onSeekSec = vi.fn();
+    const { container } = render(<PreviewPlayer {...baseProps} onSeekSec={onSeekSec} />);
+    const preview = container.firstChild as HTMLElement;
+    // 两指同点落下，第二指移到 (150,140) → dx=50>40 但 dy=40>30（非水平）
+    fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerDown(preview, { pointerId: 2, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(preview, { pointerId: 2, clientX: 150, clientY: 140 });
+    expect(onSeekSec).not.toHaveBeenCalled();
+  });
+
+  it("触发后需手指抬起重置（不连续触发）", () => {
+    const onSeekSec = vi.fn();
+    const { container } = render(<PreviewPlayer {...baseProps} onSeekSec={onSeekSec} />);
+    const preview = container.firstChild as HTMLElement;
+    // 第一次双指右滑 → 触发
+    fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerDown(preview, { pointerId: 2, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(preview, { pointerId: 2, clientX: 150, clientY: 100 });
+    expect(onSeekSec).toHaveBeenCalledTimes(1);
+    // 继续移动 → 不应再次触发（frameSwipeTriggered=true）
+    fireEvent.pointerMove(preview, { pointerId: 2, clientX: 200, clientY: 100 });
+    expect(onSeekSec).toHaveBeenCalledTimes(1);
+    // 抬起所有手指 → 重置
+    fireEvent.pointerUp(preview, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerUp(preview, { pointerId: 2, clientX: 200, clientY: 100 });
+    // 再次双指右滑 → 应再次触发
+    fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerDown(preview, { pointerId: 2, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(preview, { pointerId: 2, clientX: 150, clientY: 100 });
+    expect(onSeekSec).toHaveBeenCalledTimes(2);
+  });
+
+  it("变换模式激活时双指滑动不触发帧步进（门控）", () => {
+    const onSeekSec = vi.fn();
+    const onTransformChange = vi.fn();
+    const { container } = render(
+      <PreviewPlayer {...baseProps} onSeekSec={onSeekSec} onTransformChange={onTransformChange} transformMode={true} />,
+    );
+    const preview = container.firstChild as HTMLElement;
+    // 两指落下并水平展开 >40px → 变换模式下应走 pinch 而非帧步进
+    fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerDown(preview, { pointerId: 2, clientX: 120, clientY: 100 });
+    fireEvent.pointerMove(preview, { pointerId: 2, clientX: 170, clientY: 100 });
+    // 帧步进被门控，onSeekSec 不应被调用
+    expect(onSeekSec).not.toHaveBeenCalled();
+    // pinch 逻辑应触发（变换模式下双指仍可缩放）
+    expect(onTransformChange).toHaveBeenCalled();
+  });
+});
+
+// ---- v2.8 切片95 O-11 片段变换手势 ----
+describe("v2.8 切片95 O-11 变换手势", () => {
+  beforeEach(() => {
+    HTMLVideoElement.prototype.play = vi.fn(() => Promise.resolve());
+    HTMLVideoElement.prototype.pause = vi.fn();
+    HTMLElement.prototype.requestFullscreen = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "vibrate", { value: vi.fn(), configurable: true, writable: true });
+  });
+
+  const clips = [
+    { id: 1, source_id: 10, in_frame: 0, out_frame: 90, sort_order: 0 },
+  ];
+  const sources = [
+    { id: 10, status: "ready", proxy_path: "/proxy/10.mp4", duration_sec: 3, path: "/src/10.mp4", fps: 30 },
+  ];
+  const transform = { tx: 0, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false };
+  const baseProps = {
+    clips,
+    sources,
+    currentSec: 0,
+    fps: 30,
+    aspect: "9:16",
+    onSeekSec: vi.fn(),
+    transform,
+    playing: false,
+    onPlayingChange: vi.fn(),
+    speed: 1,
+    onSpeedChange: vi.fn(),
+  };
+
+  // 测试 1：变换模式下双指 rotate → applyRotation 被调用 + rotation 变化
+  it("变换模式下双指 rotate → onTransformChange 收到 rotation 变化（+90）", () => {
+    const onTransformChange = vi.fn();
+    const { container } = render(
+      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} transformMode={true} />,
+    );
+    const preview = container.firstChild as HTMLElement;
+    // 两指落下：指1(100,100) 指2(200,100) → 起始角度 atan2(0,100)=0°，距离 100
+    fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerDown(preview, { pointerId: 2, clientX: 200, clientY: 100 });
+    // 指2移到(100,200) → 当前角度 atan2(100,0)=90°，距离仍 100（无 pinch 缩放）
+    fireEvent.pointerMove(preview, { pointerId: 2, clientX: 100, clientY: 200 });
+    expect(onTransformChange).toHaveBeenCalled();
+    // 最后一次调用应包含 rotation=90（起始 rotation=0 + angleDelta=90）
+    const lastCall = onTransformChange.mock.calls[onTransformChange.mock.calls.length - 1][0] as { rotation: number };
+    expect(lastCall.rotation).toBeCloseTo(90, 0);
+    fireEvent.pointerUp(preview, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerUp(preview, { pointerId: 2, clientX: 100, clientY: 200 });
+  });
+
+  // 测试 2：变换模式下单指 pan → applyPan 被调用（门控验证）
+  it("变换模式下单指 pan → onTransformChange 被调用（门控验证）", () => {
+    const onTransformChange = vi.fn();
+    const { container } = render(
+      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} transformMode={true} />,
+    );
+    const preview = container.firstChild as HTMLElement;
+    fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(preview, { pointerId: 1, clientX: 110, clientY: 105 });
+    expect(onTransformChange).toHaveBeenCalled();
+    fireEvent.pointerUp(preview, { pointerId: 1, clientX: 110, clientY: 105 });
+  });
+
+  // 测试 3：变换模式下双指 pinch → applyScale 被调用（门控验证）
+  it("变换模式下双指 pinch → onTransformChange 被调用（门控验证）", () => {
+    const onTransformChange = vi.fn();
+    const { container } = render(
+      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} transformMode={true} />,
+    );
+    const preview = container.firstChild as HTMLElement;
+    fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerDown(preview, { pointerId: 2, clientX: 200, clientY: 100 });
+    fireEvent.pointerMove(preview, { pointerId: 2, clientX: 300, clientY: 100 });
+    expect(onTransformChange).toHaveBeenCalled();
+    fireEvent.pointerUp(preview, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerUp(preview, { pointerId: 2, clientX: 300, clientY: 100 });
+  });
+
+  // 测试 4：变换模式下双指水平滑动不触发帧步进（仲裁）
+  it("变换模式下双指水平滑动不触发帧步进（仲裁）", () => {
+    const onSeekSec = vi.fn();
+    const onTransformChange = vi.fn();
+    const { container } = render(
+      <PreviewPlayer {...baseProps} onSeekSec={onSeekSec} onTransformChange={onTransformChange} transformMode={true} />,
+    );
+    const preview = container.firstChild as HTMLElement;
+    // 两指落下后水平展开 >40px → 变换模式下应走 pinch，不触发帧步进
+    fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerDown(preview, { pointerId: 2, clientX: 120, clientY: 100 });
+    fireEvent.pointerMove(preview, { pointerId: 2, clientX: 180, clientY: 100 });
+    expect(onSeekSec).not.toHaveBeenCalled();
+  });
+
+  // 测试 5：默认模式下双指 pinch 不触发 applyScale（门控验证）
+  it("默认模式下双指 pinch 不触发 onTransformChange（门控验证）", () => {
+    const onTransformChange = vi.fn();
+    const { container } = render(
+      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} />,
+    );
+    const preview = container.firstChild as HTMLElement;
+    // 默认模式（transformMode=false）：两指垂直移动避免触发帧步进，pinch 不应触发
+    fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerDown(preview, { pointerId: 2, clientX: 110, clientY: 100 });
+    fireEvent.pointerMove(preview, { pointerId: 2, clientX: 110, clientY: 200 });
+    expect(onTransformChange).not.toHaveBeenCalled();
+    fireEvent.pointerUp(preview, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerUp(preview, { pointerId: 2, clientX: 110, clientY: 200 });
+  });
+
+  // 测试 6：30s 无操作 → onToggleTransformMode(false) 被调用（自动退出）
+  it("30s 无操作 → onToggleTransformMode(false) 被调用（自动退出）", () => {
+    vi.useFakeTimers();
+    try {
+      const onToggleTransformMode = vi.fn();
+      render(
+        <PreviewPlayer {...baseProps} transformMode={true} onToggleTransformMode={onToggleTransformMode} />,
+      );
+      expect(onToggleTransformMode).not.toHaveBeenCalled();
+      act(() => { vi.advanceTimersByTime(30000); });
+      expect(onToggleTransformMode).toHaveBeenCalledWith(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // 测试 7：onTransformChange 调用时重置 30s 计时器（续期）
+  it("onTransformChange 调用时重置 30s 计时器（续期）", () => {
+    vi.useFakeTimers();
+    try {
+      const onToggleTransformMode = vi.fn();
+      const onTransformChange = vi.fn();
+      const { container } = render(
+        <PreviewPlayer {...baseProps} transformMode={true} onToggleTransformMode={onToggleTransformMode} onTransformChange={onTransformChange} />,
+      );
+      const preview = container.firstChild as HTMLElement;
+      // 推进 29s（接近超时）
+      act(() => { vi.advanceTimersByTime(29000); });
+      expect(onToggleTransformMode).not.toHaveBeenCalled();
+      // 触发 pinch → onTransformChange + resetTransformModeTimer
+      fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
+      fireEvent.pointerDown(preview, { pointerId: 2, clientX: 200, clientY: 100 });
+      fireEvent.pointerMove(preview, { pointerId: 2, clientX: 300, clientY: 100 });
+      expect(onTransformChange).toHaveBeenCalled();
+      // 再推进 29s（自上次变换仅 29s，未超 30s）
+      act(() => { vi.advanceTimersByTime(29000); });
+      expect(onToggleTransformMode).not.toHaveBeenCalled();
+      // 推进 2s（累计自上次变换 31s > 30s）→ 自动退出
+      act(() => { vi.advanceTimersByTime(2000); });
+      expect(onToggleTransformMode).toHaveBeenCalledWith(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // 测试 8：卸载时 clearTimeout transformModeTimer
+  it("卸载时 clearTimeout transformModeTimer", () => {
+    vi.useFakeTimers();
+    try {
+      const onToggleTransformMode = vi.fn();
+      const clearTimeoutSpy = vi.spyOn(globalThis, "clearTimeout");
+      const { unmount } = render(
+        <PreviewPlayer {...baseProps} transformMode={true} onToggleTransformMode={onToggleTransformMode} />,
+      );
+      // 卸载前至少有一个 setTimeout(30s) 被调度
+      const beforeUnmountCalls = clearTimeoutSpy.mock.calls.length;
+      unmount();
+      // 卸载后 clearTimeout 应被调用（清理 transformModeTimer）
+      expect(clearTimeoutSpy.mock.calls.length).toBeGreaterThan(beforeUnmountCalls);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

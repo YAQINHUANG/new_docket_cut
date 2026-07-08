@@ -165,6 +165,25 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
 
   const isVideo = (name: string) => /\.(mp4|mov|avi|mkv|webm|m4v|flv|wmv|ts|mts|3gp)$/i.test(name);
 
+  // v2.8 切片93 O-19: 搜索排序状态
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortBy, setSortBy] = useState<'name' | 'date' | 'size'>('name');
+
+  // v2.8 切片93 O-19: 目录与文件分离 —— 目录不受搜索/排序影响，始终置顶
+  const dirEntries = entries.filter((e) => e.is_dir);
+  const fileEntries = entries.filter((e) => !e.is_dir);
+  // 搜索过滤（大小写不敏感）
+  const filteredFiles = fileEntries.filter((f) =>
+    !searchQuery || f.name.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+  // 排序：name 升序 / date 降序（新在前）/ size 降序（大在前）
+  const sortedFiles = [...filteredFiles].sort((a, b) => {
+    if (sortBy === 'name') return a.name.localeCompare(b.name);
+    if (sortBy === 'date') return (b.mod_time ?? 0) - (a.mod_time ?? 0);
+    if (sortBy === 'size') return (b.size ?? 0) - (a.size ?? 0);
+    return 0;
+  });
+
   return (
     <div>
       <div className="row" style={{ fontSize: 13, marginBottom: 6 }}>
@@ -194,20 +213,37 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
           <span style={{ fontSize: 11, color: "#888" }}>上传中 {uploadPct}%</span>
         </div>
       )}
+      {/* v2.8 切片93 O-19: 搜索框 + 排序下拉（fontSize=16 防 iOS Safari 聚焦缩放） */}
+      <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="搜索素材..."
+          style={{ flex: 1, fontSize: 16, minHeight: 32, padding: "4px 8px" }}
+        />
+        <select
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as 'name' | 'date' | 'size')}
+          style={{ fontSize: 16, minHeight: 32 }}
+        >
+          <option value="name">名称</option>
+          <option value="date">日期</option>
+          <option value="size">大小</option>
+        </select>
+      </div>
       {/* 文件列表：横向卡片布局（与 SourceLibrary 一致） */}
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        {entries.map((e) => {
-          if (e.is_dir) {
-            // 目录项：简洁行布局
-            return (
-              <div key={e.path} className="list-item row" style={{ justifyContent: "space-between", padding: "6px 8px" }}>
-                <span onClick={() => setCurrentPath(e.path)} style={{ flex: 1, cursor: "pointer", overflow: "hidden", fontSize: 13 }}>
-                  📁 <span>{e.name}</span>
-                </span>
-              </div>
-            );
-          }
-          // 视频文件项：卡片布局（缩略图 + metadata + 播放 + 选择）
+        {/* v2.8 切片93 O-19: 目录条目始终置顶（不受搜索/排序影响） */}
+        {dirEntries.map((e) => (
+          <div key={e.path} className="list-item row" style={{ justifyContent: "space-between", padding: "6px 8px" }}>
+            <span onClick={() => setCurrentPath(e.path)} style={{ flex: 1, cursor: "pointer", overflow: "hidden", fontSize: 13 }}>
+              📁 <span>{e.name}</span>
+            </span>
+          </div>
+        ))}
+        {/* v2.8 切片93 O-19: 文件条目（经搜索过滤+排序） */}
+        {sortedFiles.map((e) => {
           const meta = metaCache[e.path];
           const dur = meta?.duration_sec ? fmtDuration(meta.duration_sec) : "";
           const dims = meta ? fmtDims(meta.width, meta.height, meta.rotation) : "";

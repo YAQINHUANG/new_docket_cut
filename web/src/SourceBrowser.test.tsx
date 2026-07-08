@@ -620,3 +620,183 @@ describe("SourceBrowser probeFile 超时保护（v2.2 P2-PERF-2）", () => {
     expect(screen.getByText("1920x1080")).toBeInTheDocument();
   });
 });
+
+// ============================================================================
+// v2.8 切片93 O-19: SourceBrowser 搜索排序
+// ============================================================================
+describe("v2.8 切片93 O-19 搜索排序", () => {
+  beforeEach(() => {
+    mockBrowse.mockReset();
+    mockProbeFile.mockReset();
+    mockProbeFile.mockResolvedValue(null);
+    mockUploadSource.mockReset();
+    mockUploadSource.mockResolvedValue(undefined);
+  });
+
+  // 辅助：构造带 size/mod_time 的文件条目
+  function fileEntry(name: string, size: number, modTime: number) {
+    return { name, path: `/test/${name}`, is_dir: false, size, mod_time: modTime };
+  }
+
+  // 辅助：获取指定文件名在 DOM 中的渲染顺序（getAllByText 返回 DOM 顺序的元素）
+  function renderedOrder(names: string[]): string[] {
+    const escaped = names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const re = new RegExp("^(" + escaped.join("|") + ")$");
+    return screen.getAllByText(re).map((el) => el.textContent || "");
+  }
+
+  it("搜索框输入 \"mp4\" → 只显示名称含 mp4 的文件条目（目录不受影响）", async () => {
+    const entries = [
+      { name: "SubDir", path: "/test/SubDir", is_dir: true },
+      fileEntry("clip.mp4", 1_000_000, 1000),
+      fileEntry("video.mov", 2_000_000, 2000),
+      fileEntry("trailer.mp4", 3_000_000, 3000),
+    ];
+    mockBrowse.mockResolvedValue(entries);
+    render(<SourceBrowser basePath="/test" onImport={() => {}} projectId={1} />);
+    await screen.findByText("clip.mp4");
+
+    // 搜索 "mp4"
+    const searchInput = screen.getByPlaceholderText("搜索素材...");
+    fireEvent.change(searchInput, { target: { value: "mp4" } });
+
+    // mp4 文件仍在，.mov 文件被过滤掉
+    expect(screen.getByText("clip.mp4")).toBeInTheDocument();
+    expect(screen.getByText("trailer.mp4")).toBeInTheDocument();
+    expect(screen.queryByText("video.mov")).toBeNull();
+    // 目录不受搜索影响
+    expect(screen.getByText("SubDir")).toBeInTheDocument();
+  });
+
+  it("搜索框输入空 → 显示全部", async () => {
+    const entries = [
+      fileEntry("a.mp4", 1_000_000, 1000),
+      fileEntry("b.mov", 2_000_000, 2000),
+    ];
+    mockBrowse.mockResolvedValue(entries);
+    render(<SourceBrowser basePath="/test" onImport={() => {}} projectId={1} />);
+    await screen.findByText("a.mp4");
+
+    // 先输入过滤词缩小结果
+    const searchInput = screen.getByPlaceholderText("搜索素材...");
+    fireEvent.change(searchInput, { target: { value: "mp4" } });
+    expect(screen.queryByText("b.mov")).toBeNull();
+
+    // 清空搜索 → 全部显示
+    fireEvent.change(searchInput, { target: { value: "" } });
+    expect(screen.getByText("a.mp4")).toBeInTheDocument();
+    expect(screen.getByText("b.mov")).toBeInTheDocument();
+  });
+
+  it("排序选 name → 按名称 localeCompare 升序", async () => {
+    // 初始顺序为 c, a, b（打乱），期望排序后 a, b, c
+    const entries = [
+      fileEntry("c.mp4", 3_000_000, 3000),
+      fileEntry("a.mp4", 1_000_000, 1000),
+      fileEntry("b.mp4", 2_000_000, 2000),
+    ];
+    mockBrowse.mockResolvedValue(entries);
+    render(<SourceBrowser basePath="/test" onImport={() => {}} projectId={1} />);
+    await screen.findByText("a.mp4");
+
+    // 默认 sortBy=name，验证 DOM 顺序为 a, b, c
+    expect(renderedOrder(["a.mp4", "b.mp4", "c.mp4"])).toEqual(["a.mp4", "b.mp4", "c.mp4"]);
+  });
+
+  it("排序选 date → 按 mod_time 降序（新在前）", async () => {
+    // mod_time: a=1000(旧), b=3000(新), c=2000(中)
+    // 期望降序: b(新), c(中), a(旧)
+    const entries = [
+      fileEntry("a.mp4", 1_000_000, 1000),
+      fileEntry("b.mp4", 2_000_000, 3000),
+      fileEntry("c.mp4", 3_000_000, 2000),
+    ];
+    mockBrowse.mockResolvedValue(entries);
+    const { container } = render(<SourceBrowser basePath="/test" onImport={() => {}} projectId={1} />);
+    await screen.findByText("a.mp4");
+
+    // 切换排序为 date
+    const select = container.querySelector("select") as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "date" } });
+
+    expect(renderedOrder(["a.mp4", "b.mp4", "c.mp4"])).toEqual(["b.mp4", "c.mp4", "a.mp4"]);
+  });
+
+  it("排序选 size → 按大小降序（大在前）", async () => {
+    // size: a=1MB(小), b=3MB(大), c=2MB(中)
+    // 期望降序: b(大), c(中), a(小)
+    const entries = [
+      fileEntry("a.mp4", 1_000_000, 1000),
+      fileEntry("b.mp4", 3_000_000, 2000),
+      fileEntry("c.mp4", 2_000_000, 3000),
+    ];
+    mockBrowse.mockResolvedValue(entries);
+    const { container } = render(<SourceBrowser basePath="/test" onImport={() => {}} projectId={1} />);
+    await screen.findByText("a.mp4");
+
+    // 切换排序为 size
+    const select = container.querySelector("select") as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "size" } });
+
+    expect(renderedOrder(["a.mp4", "b.mp4", "c.mp4"])).toEqual(["b.mp4", "c.mp4", "a.mp4"]);
+  });
+
+  it("搜索+排序组合 → 先过滤再排序", async () => {
+    // 搜索 "a" → 过滤出 a2.mp4(size=1), a1.mp4(size=2)
+    // 按 size 降序 → a1.mp4(2), a2.mp4(1)
+    // b1.mp4 被过滤掉
+    const entries = [
+      fileEntry("b1.mp4", 5_000_000, 5000),
+      fileEntry("a2.mp4", 1_000_000, 1000),
+      fileEntry("a1.mp4", 2_000_000, 2000),
+    ];
+    mockBrowse.mockResolvedValue(entries);
+    const { container } = render(<SourceBrowser basePath="/test" onImport={() => {}} projectId={1} />);
+    await screen.findByText("a1.mp4");
+
+    // 搜索 "a"
+    const searchInput = screen.getByPlaceholderText("搜索素材...");
+    fireEvent.change(searchInput, { target: { value: "a" } });
+
+    // 切换排序为 size
+    const select = container.querySelector("select") as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "size" } });
+
+    // a1 在 a2 前（size 降序），b1 被过滤
+    expect(renderedOrder(["a1.mp4", "a2.mp4"])).toEqual(["a1.mp4", "a2.mp4"]);
+    expect(screen.queryByText("b1.mp4")).toBeNull();
+  });
+
+  it("搜索框 fontSize=16（防 iOS 缩放）", async () => {
+    mockBrowse.mockResolvedValue([]);
+    render(<SourceBrowser basePath="/test" onImport={() => {}} projectId={1} />);
+    const searchInput = await screen.findByPlaceholderText("搜索素材...");
+    expect(searchInput.style.fontSize).toBe("16px");
+  });
+
+  it("目录条目始终置顶（不受排序影响）", async () => {
+    // 目录 SubDir 和文件 a.mp4, b.mp4 混合
+    // 按 size 降序排序文件，但目录始终在文件之前
+    const entries = [
+      fileEntry("a.mp4", 1_000_000, 1000),
+      { name: "SubDir", path: "/test/SubDir", is_dir: true },
+      fileEntry("b.mp4", 5_000_000, 2000),
+    ];
+    mockBrowse.mockResolvedValue(entries);
+    const { container } = render(<SourceBrowser basePath="/test" onImport={() => {}} projectId={1} />);
+    await screen.findByText("a.mp4");
+
+    // 切换排序为 size（文件会被重排，但目录仍置顶）
+    const select = container.querySelector("select") as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "size" } });
+
+    // 目录 SubDir 在文件 a.mp4 和 b.mp4 之前
+    const dirEl = screen.getByText("SubDir");
+    const fileA = screen.getByText("a.mp4");
+    const fileB = screen.getByText("b.mp4");
+    // SubDir 在 a.mp4 之前（a 是 following）
+    expect(dirEl.compareDocumentPosition(fileA) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // SubDir 在 b.mp4 之前（b 是 following）
+    expect(dirEl.compareDocumentPosition(fileB) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});

@@ -62,4 +62,22 @@ describe("ClipToolbar", () => {
       expect(btn.style.fontSize).toBe("12px");
     }
   });
+
+  // ---- v2.8 切片95 O-11：变换模式按钮 ----
+  it("点击 ✋ 变换按钮 → onToggleTransformMode 被调用（取反当前模式）", () => {
+    const onToggleTransformMode = vi.fn();
+    render(<ClipToolbar hasClip={true} transformMode={false} onToggleTransformMode={onToggleTransformMode} />);
+    const btn = screen.getByRole("button", { name: /变换模式/i });
+    fireEvent.click(btn);
+    // 当前 transformMode=false → 取反为 true
+    expect(onToggleTransformMode).toHaveBeenCalledWith(true);
+  });
+
+  it("变换模式激活时 ✋ 按钮高亮（background 为强调色）", () => {
+    render(<ClipToolbar hasClip={true} transformMode={true} onToggleTransformMode={() => {}} />);
+    const btn = screen.getByRole("button", { name: /变换模式/i });
+    // 激活态：背景为强调色（jsdom 会把 #4a90d9 序列化为 rgb 形式，用正则匹配）
+    expect(btn.style.background).toMatch(/#4a90d9|rgb\(74,\s*144,\s*217\)/);
+    expect(btn.style.color).toBe("white");
+  });
 });

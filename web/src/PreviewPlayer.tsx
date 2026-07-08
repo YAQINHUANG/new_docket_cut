@@ -2,10 +2,11 @@ import { useState, useRef, useEffect, useCallback, memo } from "react";
 import type { Clip, Source, Keyframe } from "./api";
 import { proxyMediaURL } from "./api";
 import type { Transform } from "./transform";
-import { previewGeometry, applyPan, applyScale, colorFilter } from "./transform";
+import { previewGeometry, applyPan, applyScale, applyRotation, colorFilter } from "./transform";
 import { clipAtSec, totalSec, clipStartsSec, rulerLabelSec, fpsOfClip } from "./timelineMath";
 import { interpolateKeyframes } from "./keyframeMath";
 import { displayDims } from "./mediaFmt";
+import { hapticLight } from "./native";
 
 const GEAR_STEPS = [1, 5, 10, 30, 60];
 // 调速循环档位 + seek 节流阈值（秒）：低于阈值不触发 seek，避免微小抖动重复定位
@@ -33,6 +34,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   tint = 0,
   keyframes = [],
   showProgress = false,
+  transformMode = false,
+  onToggleTransformMode,
 }: {
   clips: Clip[];
   sources: Source[];
@@ -55,6 +58,10 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   keyframes?: Keyframe[];
   // 进度条开关：仅在剪辑 Tab 显示，其他 Tab 迷你预览默认隐藏
   showProgress?: boolean;
+  // v2.8 切片95: 变换模式门控（受控 prop，由 EditorPage 管理 state）
+  transformMode?: boolean;
+  // v2.8 切片95: 切换变换模式（30s 无操作自动退出时调用 false）
+  onToggleTransformMode?: (mode: boolean) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const bgVideoRef = useRef<HTMLVideoElement>(null); // 模糊背景层视频
@@ -331,14 +338,46 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     try { el.releasePointerCapture?.(e.pointerId); } catch { /* no-op */ }
   };
 
-  // ---- 预览区触摸手势：单指平移、双指缩放 ----
+  // ---- v2.8 切片95: 变换模式 30s 无操作自动退出 ----
+  const transformModeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resetTransformModeTimer = useCallback(() => {
+    if (transformModeTimer.current) {
+      clearTimeout(transformModeTimer.current);
+      transformModeTimer.current = null;
+    }
+    if (transformMode && onToggleTransformMode) {
+      transformModeTimer.current = setTimeout(() => {
+        onToggleTransformMode(false);
+      }, 30000);
+    }
+  }, [transformMode, onToggleTransformMode]);
+  useEffect(() => {
+    if (transformMode) {
+      resetTransformModeTimer();
+    } else if (transformModeTimer.current) {
+      clearTimeout(transformModeTimer.current);
+      transformModeTimer.current = null;
+    }
+    return () => {
+      if (transformModeTimer.current) {
+        clearTimeout(transformModeTimer.current);
+        transformModeTimer.current = null;
+      }
+    };
+  }, [transformMode, resetTransformModeTimer]);
+
+  // ---- 预览区触摸手势：单指平移、双指缩放、双指水平滑帧步进、双指旋转 ----
   const gestureRef = useRef<{
     startTransform: Transform; startDist: number;
     startX: number; startY: number;
+    startAngle: number;
     pointerStart: Map<number, { x: number; y: number }>;
+    frameSwipeTriggered: boolean;
   }>({
     startTransform: transform, startDist: 0, startX: 0, startY: 0,
+    startAngle: 0,
     pointerStart: new Map(),
+    frameSwipeTriggered: false,
   });
 
   const onPointerDown = useCallback((e: React.PointerEvent) => {
@@ -350,23 +389,53 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     } else if (gestureRef.current.pointerStart.size === 2) {
       const pts = [...gestureRef.current.pointerStart.values()];
       gestureRef.current.startDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      // v2.8 切片95: 记录起始角度（atan2 返回弧度，转角度）
+      gestureRef.current.startAngle = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x) * 180 / Math.PI;
       gestureRef.current.startTransform = transform;
     }
   }, [transform]);
 
   const onPointerMove = useCallback((e: React.PointerEvent) => {
     if (!gestureRef.current.pointerStart.has(e.pointerId)) return;
-    if (!onTransformChange) return;
-    const st = gestureRef.current.startTransform;
-    if (gestureRef.current.pointerStart.size >= 2) {
-      const firstPos = gestureRef.current.pointerStart.get(e.pointerId);
-      if (!firstPos) return;
+    const all = [...gestureRef.current.pointerStart.values()];
+
+    if (all.length >= 2) {
+      // 更新当前指针位置
       gestureRef.current.pointerStart.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      const all = [...gestureRef.current.pointerStart.values()];
-      const dist = Math.hypot(all[0].x - all[1].x, all[0].y - all[1].y);
-      const ratio = gestureRef.current.startDist > 0 ? dist / gestureRef.current.startDist : 1;
-      onTransformChange(applyScale(st, st.scale, ratio));
-    } else {
+      const updatedAll = [...gestureRef.current.pointerStart.values()];
+
+      // v2.8 切片94: 双指水平滑动 → 帧步进（非变换模式时）
+      if (!transformMode && !gestureRef.current.frameSwipeTriggered) {
+        const dx = Math.abs(updatedAll[1].x - updatedAll[0].x);
+        const dy = Math.abs(updatedAll[1].y - updatedAll[0].y);
+        // 两指水平距离 >40px 且垂直差 <30px（近水平滑动）
+        if (dx > 40 && dy < 30) {
+          const direction = (updatedAll[1].x - updatedAll[0].x) > 0 ? 1 : -1;
+          handleStep(direction);
+          hapticLight();
+          gestureRef.current.frameSwipeTriggered = true;
+          return; // 不再走 pinch 逻辑
+        }
+      }
+
+      // 现有 pinch 逻辑（变换模式时）
+      if (transformMode && onTransformChange) {
+        const st = gestureRef.current.startTransform;
+        const dist = Math.hypot(updatedAll[0].x - updatedAll[1].x, updatedAll[0].y - updatedAll[1].y);
+        const ratio = gestureRef.current.startDist > 0 ? dist / gestureRef.current.startDist : 1;
+        onTransformChange(applyScale(st, st.scale, ratio));
+        // v2.8 切片95: 双指旋转检测（pinch 之后，组合手势）
+        const currentAngle = Math.atan2(updatedAll[1].y - updatedAll[0].y, updatedAll[1].x - updatedAll[0].x) * 180 / Math.PI;
+        const angleDelta = currentAngle - gestureRef.current.startAngle;
+        if (Math.abs(angleDelta) > 1) { // 防抖：>1度才触发
+          onTransformChange(applyRotation(st, st.rotation, angleDelta));
+        }
+        // 手势触发后续期 30s 计时器
+        resetTransformModeTimer();
+      }
+    } else if (transformMode && onTransformChange) {
+      // 现有单指 pan 逻辑（变换模式时）
+      const st = gestureRef.current.startTransform;
       const dx = e.clientX - gestureRef.current.startX;
       const dy = e.clientY - gestureRef.current.startY;
       const rect = e.currentTarget.getBoundingClientRect();
@@ -374,12 +443,18 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       const dyRatio = rect.height > 0 ? dy / rect.height : dy / 200;
       if (Math.abs(dxRatio) > 0.005 || Math.abs(dyRatio) > 0.005) {
         onTransformChange(applyPan(st, dxRatio, dyRatio));
+        // v2.8 切片95: 手势触发后续期 30s 计时器
+        resetTransformModeTimer();
       }
     }
-  }, [onTransformChange]);
+  }, [onTransformChange, transformMode, handleStep, resetTransformModeTimer]);
 
   const onPointerUp = useCallback((e: React.PointerEvent) => {
     gestureRef.current.pointerStart.delete(e.pointerId);
+    if (gestureRef.current.pointerStart.size === 0) {
+      // 全部手指抬起时重置帧步进触发标志
+      gestureRef.current.frameSwipeTriggered = false;
+    }
     // 从双指切回单指时，用剩余手指当前位置重置 pan 起点，防止跳变
     if (gestureRef.current.pointerStart.size === 1) {
       const [rem] = [...gestureRef.current.pointerStart.values()];
@@ -396,6 +471,16 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     ? proxyMediaURL(source.id, "480")
     : source ? proxyMediaURL(source.id) : "";
 
+  // v2.8 切片92 预览有声：解除静音，同步 clip.volume/muted
+  // L-01 spec：0.5x-2x 预览有声，>2x 预览无声（speed=2 边界值有声，speed=4 无声）
+  const effectiveMuted = clip?.muted === true || speed > 2;
+  const effectiveVolume = effectiveMuted ? 0 : Math.min(1, clip?.volume ?? 1.0);
+  // volume 需通过 ref 设置：React JSX volume prop 不映射到 HTMLMediaElement.volume property
+  useEffect(() => {
+    const v = videoRef.current;
+    if (v) v.volume = effectiveVolume;
+  }, [effectiveVolume]);
+
   return (
     <div
       ref={containerRef}
@@ -411,8 +496,15 @@ export const PreviewPlayer = memo(function PreviewPlayer({
         touchAction: "none",
         width: "100%",
         height: "100%",
+        // v2.8 切片95: 变换模式视觉指示（蓝色边框）
+        border: transformMode ? "2px solid #4a90d9" : "none",
+        boxSizing: "border-box",
       }}
     >
+      {/* v2.8 切片95: 变换模式角标 */}
+      {transformMode && (
+        <div style={{ position: "absolute", top: 4, left: 4, background: "#4a90d9", color: "white", fontSize: 11, padding: "2px 6px", borderRadius: 3, pointerEvents: "none", zIndex: 5 }}>变换模式</div>
+      )}
       {/* 模糊背景层：fitMode==="blur" 时铺满容器，提供模糊背景填充(L-09) */}
       {source && fitMode === "blur" && (
         <video
@@ -438,7 +530,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
           ref={videoRef}
           src={proxyUrl}
           playsInline
-          muted
+          muted={effectiveMuted}
           preload="auto"
           style={{
             position: "absolute",
