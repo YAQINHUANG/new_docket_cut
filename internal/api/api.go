@@ -626,7 +626,11 @@ func (s *server) processImport(src *store.Source, path, hash string, pid int64) 
 
 	// 2. generate 720p proxy + strips simultaneously
 	proxy720 := filepath.Join(s.d.DataDir, "proxy", strconv.FormatInt(src.ID, 10)+".mp4")
-	ensureDir(filepath.Dir(proxy720))
+	if err := ensureDir(filepath.Dir(proxy720)); err != nil {
+		s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
+		s.pubProgress(pid, src.ID, "proxy720", "failed")
+		return
+	}
 	// hdr detection from probe meta
 	hdr := meta.IsHDR
 	fps := meta.Fps
@@ -657,7 +661,9 @@ func (s *server) processImport(src *store.Source, path, hash string, pid int64) 
 
 	// 4. generate strips
 	stripDir := filepath.Join(s.d.DataDir, "strip", strconv.FormatInt(src.ID, 10))
-	ensureDir(stripDir) // ffmpeg 不会自动建目录，必须先创建否则条带生成失败
+	if err := ensureDir(stripDir); err != nil { // ffmpeg 不会自动建目录，必须先创建否则条带生成失败
+		log.Printf("ensureDir strips failed for source %d: %v", src.ID, err)
+	}
 	if err := media.Run(ctx, s.d.FFmpegBin, media.StripArgs(proxy720, filepath.Join(stripDir, "strip_%03d.jpg"), 10, 10, 160, 1.0)); err != nil {
 		log.Printf("strips failed for source %d: %v", src.ID, err)
 	} else {
@@ -668,7 +674,9 @@ func (s *server) processImport(src *store.Source, path, hash string, pid int64) 
 	waveformPath := ""
 	if meta.HasAudio {
 		wp := filepath.Join(s.d.DataDir, "waveform", strconv.FormatInt(src.ID, 10)+".json")
-		ensureDir(filepath.Dir(wp))
+		if err := ensureDir(filepath.Dir(wp)); err != nil {
+			log.Printf("ensureDir waveform failed for source %d: %v", src.ID, err)
+		}
 		if err := media.ExtractWaveform(ctx, s.d.FFmpegBin, path, wp, 200); err != nil {
 			log.Printf("waveform failed for source %d: %v", src.ID, err)
 		} else {
@@ -944,7 +952,15 @@ func (s *server) export(c *gin.Context) {
 		return
 	}
 	out := filepath.Join(s.d.DataDir, "export", strconv.FormatInt(rec.ID, 10)+".mp4")
-	ensureDir(filepath.Dir(out))
+	if err := ensureDir(filepath.Dir(out)); err != nil {
+		// P1-1 修复：ensureDir 失败时清理孤儿 "running" 记录（与 goroutine 内失败路径一致），
+		// 否则 rec.ID 永远停留 status="running"，前端列表显示永不结束的导出
+		s.d.Store.UpdateExport(rec.ID, "", "failed")
+		s.setExport(pid, &expState{Status: "failed"})
+		s.pubProgress(pid, rec.ID, "export", "failed")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "create export dir: " + err.Error()})
+		return
+	}
 	cmdDir := filepath.Join(s.d.DataDir, "sendcmd", strconv.FormatInt(rec.ID, 10))
 	opts := media.ExportOpts{OutW: outW, OutH: outH, Fps: fps, Bitrate: bitrate, VCodec: vcodec, Out: out, CmdDir: cmdDir}
 
@@ -1417,7 +1433,10 @@ func (s *server) fileFrameHandler(c *gin.Context) {
 		return
 	}
 	dir := filepath.Join(s.d.DataDir, "file_frames")
-	ensureDir(dir)
+	if err := ensureDir(dir); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "create frames dir: " + err.Error()})
+		return
+	}
 	fpath := filepath.Join(dir, h+".jpg")
 	if _, err := os.Stat(fpath); os.IsNotExist(err) {
 		// 探测时长，短视频用中点而非第 1 秒避免 seek 越界
@@ -1473,7 +1492,10 @@ func (s *server) frameHandler(c *gin.Context) {
 		return
 	}
 	dir := filepath.Join(s.d.DataDir, "frames", strconv.FormatInt(sid, 10))
-	ensureDir(dir)
+	if err := ensureDir(dir); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "create frames dir: " + err.Error()})
+		return
+	}
 	fpath := filepath.Join(dir, strconv.FormatFloat(sec, 'f', -1, 64)+".jpg")
 	if _, err := os.Stat(fpath); os.IsNotExist(err) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
@@ -1656,7 +1678,10 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 	}
 	// 保存到 media/uploads/
 	uploadDir := filepath.Join(s.d.DataDir, "uploads")
-	ensureDir(uploadDir)
+	if err := ensureDir(uploadDir); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "create uploads dir: " + err.Error()})
+		return
+	}
 	// 加时间戳防重名
 	savePath := filepath.Join(uploadDir, fmt.Sprintf("%d_%s", time.Now().Unix(), filename))
 	if err := c.SaveUploadedFile(file, savePath); err != nil {

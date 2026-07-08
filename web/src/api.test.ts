@@ -361,6 +361,7 @@ describe("api connectProgress 指数退避 (P1-D)", () => {
   });
 
   it("达到 MAX_RETRY=10 后不再创建新连接且不再调度 setTimeout", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const stop = connectProgress(1, () => {});
 
     // 连续失败 10 次，每次 onclose 后执行重连 cb（最后一次除外）
@@ -380,6 +381,10 @@ describe("api connectProgress 指数退避 (P1-D)", () => {
     expect(instances.length).toBe(10);
     // 不应再调度新的 setTimeout（connect 未创建 WS 也就不会触发 onclose）
     expect(timeoutCalls.length).toBe(10);
+
+    // 切片84：达到 MAX_RETRY 时输出诊断 warn（不含 pid/source_id）
+    expect(warnSpy).toHaveBeenCalledWith("WS reconnect gave up after", 10, "attempts; page refresh required");
+    warnSpy.mockRestore();
 
     stop();
   });

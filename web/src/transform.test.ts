@@ -12,6 +12,12 @@ describe("transform", () => {
     );
     expect(fitScale(1920, 1080, 1080, 1920, "cover")).toBeCloseTo(1920 / 1080);
   });
+  it("fitScale srcW=0/srcH=0 防御性兜底返回 1（与后端 export.go 一致）", () => {
+    expect(fitScale(0, 1080, 1920, 1080, "contain")).toBe(1);
+    expect(fitScale(1920, 0, 1920, 1080, "contain")).toBe(1);
+    expect(fitScale(0, 0, 1920, 1080, "cover")).toBe(1);
+    expect(fitScale(-1, 1080, 1920, 1080, "contain")).toBe(1); // 负数也兜底
+  });
   it("previewGeometry 使用与导出同源算法(居中+偏移+旋转)", () => {
     // 16:9 源(1920×1080)在 9:16 容器(390×692)中以 contain 方式显示
     const g = previewGeometry(

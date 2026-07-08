@@ -8,7 +8,7 @@
 // P1-5 修复：缓存条目上限 MAX_CACHE_ENTRIES=100，超过时按 LRU 策略驱逐最旧条目
 // P2-6 修复：CacheFirst fetch 失败时优先返回缓存，无缓存时返回 503 离线提示
 
-const CACHE_NAME = 'v2.0-pwa-20260708';
+const CACHE_NAME = 'v2.4-pwa-20260708';
 const STATIC_ASSET_RE = /\.[0-9a-f]{8,}\.(js|css|woff2?|ttf|png|jpg|jpeg|svg|webp)$/i;
 const MAX_CACHE_ENTRIES = 100; // P1-5 修复：缓存条目上限
 

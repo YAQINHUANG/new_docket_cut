@@ -385,7 +385,13 @@ export function connectProgress(pid: number, onMsg: (m: ProgressMsg) => void): (
   const MAX_RETRY = 10; // 最大重连次数，避免服务持续不可用时无限重连耗电
 
   const connect = () => {
-    if (closed || retryCount >= MAX_RETRY) return;
+    if (closed || retryCount >= MAX_RETRY) {
+      // 切片84：达到 MAX_RETRY 时输出诊断 warn（不含 pid/source_id），提示需刷新页面
+      if (!closed && retryCount >= MAX_RETRY) {
+        console.warn("WS reconnect gave up after", MAX_RETRY, "attempts; page refresh required");
+      }
+      return;
+    }
     // 切片51：空 apiBase 回退 location.origin（保持 PWA 行为），http→ws / https→wss
     const wsBase = (apiBase || location.origin).replace(/^http/, "ws");
     ws = new WebSocket(`${wsBase}/ws/progress?project_id=${pid}`);

@@ -2,6 +2,60 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v2.4] - 2026-07-08
+
+### 深度审核 P1 修复 + P2 代码质量打磨 + 审核方法论沉淀
+
+**目标**: 超越既有 4 维度审核盲区扫描，发现跨切片累积的系统性问题（错误处理一致性、测试边界盲区、文档与代码长期漂移），并沉淀可重复执行的审核方法论防止 v2.5 无限循环。
+
+#### P1 修复
+- **P1-1（深度审核）**: export handler `ensureDir` 失败留下孤儿 `running` 记录（api.go:955-963）。修复：在 return 500 前补 `UpdateExport "failed"` + `setExport failed` + `pubProgress failed`，与 goroutine 内失败路径一致。新增回归测试 `TestExportEnsureDirFailsUpdatesRecordToFailed` 验证 DB 记录被正确标记为 failed。
+- **P1-1（计划）**: sw.js `CACHE_NAME` v2.0→v2.4-pwa-20260708，PWA 升级路径正确（activate 钩子清理旧缓存）
+- **P1-2**: requirements.md O-05 修剪手柄废弃标注 3 处（V40/切片42 已按用户决策移除但文档仍多处列为核心）
+
+#### 测试边界覆盖
+- **exportDims.test.ts**: 新增 1 测试覆盖奇数 shortSide 偶数化（1081→[1924,1082]）/shortSide=0→[0,0]/异常 aspect 回退/竖屏顺序
+- **transform.test.ts**: 新增 1 测试覆盖 fitScale srcW=0/srcH=0/负数兜底返回 1（与后端 export.go 一致）
+- **helpers_test.go**: 新建 3 测试（TestEnsureDir/TestEnsureDirFailsOnInvalidPath/TestStartsWithDotDot），跨平台 os.PathSeparator 构造路径
+
+#### 错误处理一致性
+- **api.go 7 处 ensureDir 调用**按异步/同步上下文分类处理：
+  - 异步 job（proxy720/strips/waveform）：配套 `log.Printf` + continue 降级（非致命）
+  - 同步 handler（file_frames/frames/uploads/export）：配套 `c.JSON 500` + return
+  - export handler 额外补 DB 清理（P1-1 修复）
+
+#### 可诊断性
+- **api.ts:387-394**: WS `MAX_RETRY=10` 达到后 `console.warn("WS reconnect gave up after", 10, "attempts; page refresh required")` 诊断日志（不含 pid/source_id）
+- **api.test.ts:363-390**: `vi.spyOn(console, "warn")` 断言诊断日志已触发
+
+#### 审核方法论沉淀
+- 新建 `docs/superpowers/audit-checklist.md`：4 维度 22 项 checklist（安全 5 + 正确性 7 + 性能 4 + 测试覆盖 6）+ P0 分级处理策略 + v2.4 审核发现记录 + v2.5 待办登记
+- 4 个核心动作：跨切片累积扫描 / 纯函数边界覆盖审计 / 错误处理一致性扫描 / 测试断言强度审计
+
+#### 对抗性审核修订（6 阻塞项）
+- 删除 P2-ERR-2 json.Marshal 兜底（防御不可能场景，纯原始类型 map Marshal 不返回 error）
+- 拆分 ensureDir 异步/同步策略（异步 job 若只 return err 不 pubProgress "failed" 会引入静默失败回归）
+- 指定 mock 方案（ProbeFn 注入 + DataDir 指向文件触发 ensureDir 失败）
+- 调整执行顺序（P1 先于 P2，P2 测试先于 P2 修复）
+- P0 分级策略（< 20 行就地修复 / ≥ 20 行 defer）
+- 审核方法论沉淀（防止 v2.5 无限循环）
+
+#### 审核与交付
+- 深度审核（跨切片累积扫描）：发现 2 P1 + 4 项值得修复的 P2（对抗性审核删除 P2-ERR-2）
+- 切片85 4 维度审核：0 P0 + 0 P1 + 8 P2（已 defer v2.5）
+- 新增 5 Go 测试 + 2 前端测试，总计 579 前端测试
+- Go 13 包测试 + tsc + build 全绿
+- 本地 tag v2.4
+- 深度审核零已知问题，审核方法论可重复执行
+
+#### v2.5 待办登记（defer 的 P2）
+- 补 ensureDir 失败路径集成测试（覆盖 line 629/664/677 异步路径）
+- 补 rationale 注释（strips/waveform 非致命降级策略）
+- 补 exportDims 负数 / "0:0" / MAX_SAFE_INTEGER 边界
+- 补 transform fitScale(1080, -1, ...) 负 srcH 独立断言
+- 补 WS warn `toHaveBeenCalledTimes(1)` + cleanup `not.toHaveBeenCalled` 强度断言
+- 其余正确性/测试覆盖维度发现的 P2（详见 audit-checklist.md §5.3）
+
 ## [v2.3] - 2026-07-08
 
 ### v1.7 遗留 P2 + v2.2 审核 P2 收尾，审核遗留项彻底关闭

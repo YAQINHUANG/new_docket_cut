@@ -2767,6 +2767,74 @@ func TestExportProbeParallel(t *testing.T) {
 	}
 }
 
+// TestExportEnsureDirFailsUpdatesRecordToFailed 回归测试 P1-1：
+// export handler 中 ensureDir(export_dir) 失败时，必须更新 DB 记录为 "failed"，
+// 否则 rec.ID 永远停留 status="running"，前端列表显示永不结束的导出。
+// 通过将 DataDir 指向一个文件路径（而非目录），使 MkdirAll 遇到非目录组件返回 ENOTDIR。
+func TestExportEnsureDirFailsUpdatesRecordToFailed(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+
+	// DataDir 指向一个已存在的文件，使 filepath.Dir(out) 下的 MkdirAll 必然失败
+	tmp := t.TempDir()
+	dataDirAsFile := filepath.Join(tmp, "iamfile")
+	if err := os.WriteFile(dataDirAsFile, []byte("x"), 0o644); err != nil {
+		t.Fatalf("setup: write file: %v", err)
+	}
+
+	// ProbeFn mock：probe 阶段成功返回有效 Meta
+	mockProbe := func(ctx context.Context, ffprobe, in string) (media.Meta, error) {
+		return media.Meta{Width: 1920, Height: 1080, Fps: 30, HasAudio: true, DurationSec: 10}, nil
+	}
+	srv := httptest.NewServer(New(Deps{
+		Store:         st,
+		Auth:          a,
+		FPS:           30,
+		SessionLocker: session.New(),
+		ProbeFn:       mockProbe,
+		DataDir:       dataDirAsFile, // 故意指向文件，触发 ensureDir 失败
+		FFmpegBin:     "ffmpeg-noop",
+	}))
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 创建 source + clip，使 export 端点能走到 ensureDir 路径
+	src, _ := st.CreateSource(proj.ID, "/f/1.mp4")
+	st.UpdateSourceMeta(src.ID, store.SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	st.AppendClipWithFPS(proj.ID, src.ID, 0, 300, 30)
+
+	// 触发 export：ensureDir 必失败，handler 应返回 500
+	r := post(fmt.Sprintf("/projects/%d/export", proj.ID), `{"resolution":"720p","fps":30}`)
+	if r.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("export with bad DataDir want 500 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+
+	// P1-1 核心断言：DB 记录必须已更新为 "failed"，而非停留 "running"
+	list, err := st.ListExports(proj.ID)
+	if err != nil {
+		t.Fatalf("ListExports: %v", err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("want 1 export record, got %d", len(list))
+	}
+	if list[0].Status != "failed" {
+		t.Fatalf("P1-1 regression: export record status = %q, want \"failed\" (ensureDir 失败必须清理孤儿 running 记录)", list[0].Status)
+	}
+}
+
 // P1-A 跨项目粘贴：源应在当前项目创建副本，避免目标项目删除后孤儿引用。
 // 验证粘贴出的片段引用的源属于当前项目(pid)，且源元数据(quick_hash/path/fps 等)与目标项目源一致。
 func TestPasteClipCrossProjectDuplicatesSource(t *testing.T) {

@@ -40,6 +40,7 @@
 - V33 (2026-07-08): 切片59-65 v1.8 Timeline 性能重构+v1.9 P2 代码质量清理：切片59-61 v1.8(切片59 draw useRef+viewVersion 独立 P1-PERF-3/4+dev 模式 setRenderCounts 改 ref+节流+drawStatic 也改 useRef 模式；切片60 gapsX useMemo 缓存 P1-PERF-2+dragReorder 门控非 reorder 态返回 null；切片61 静态层视口偏移 blit P0-PERF-2+MARGIN_PX 统一常量+staticScrollSecRef+dpr 适配源坐标乘 dpr+现有测试 #13 改为超出 margin 场景)+切片62 4 维度审核+文档闭环+tag v1.8+新增~18测试；切片63-64 v1.9(切片63 正确性 P2 修复 stepSec fps=0 防护+缩略图 naturalHeight=0 防护+bootstrap 重入保护 3 测试；切片64 性能 P2 修复 metaCache 批量更新+clipStartsSec useMemo+getNativePref 去 async+P2-TEST-1 gapsX 引用相等性+P2-TEST-3 边界情况)+切片65 4 维度审核修复 1 P0+3 P1+1 P2+tag v1.9+新增9测试。Go13包+前端553测试+tsc+build 全绿。
 - V34 (2026-07-08): 切片66-68b v2.0 交付准备+tag v2.0：切片66 文档闭环(CHANGELOG v1.8/v1.9+AGENTS.md/CLAUDE.md V48/V49 双文件同步+路线图 README V33+切片59-65 行+汇总更新)+注释清理(api.go/api_test.go 5 处过时 TODO)+SW 缓存更新(sw.js CACHE_NAME→v2.0-pwa-20260708)+3 处 TS6133 修复；切片68a P2 测试补全 5 项 9 用例(P2-TEST-7 fps 29.97 不取整+P2-TEST-4 cancelled 竞态+P2-TEST-5 clipStartsSec useMemo+P2-TEST-2 React.Profiler commit 计数+P2-TEST-6 rAF 调度/清理)；切片67 性能基线降级方案(v1.8 仅前端重构无后端改造→引用 v1.0 数据+新增 baseline-v1.9.md+realdevice-v1.9-plan.md 10 项 TC+更新 baseline-v1.0.md V4)；切片68b 4 维度审核 0 P0+1 P1+8 P2，修复 1 P1(P2-TEST-4b 同路径竞态)+1 P2(api.go:1842 注释遗漏)+tag v2.0。新增1测试。Go13包+前端563测试+tsc+build 全绿。本地 tag v2.0。
 - V35 (2026-07-08): 切片77-80 v2.3 v1.7 遗留 P2+v2.2 审核 P2 收尾+tag v2.3：切片77 安全修复(P2-SEC-1 api.ts 日志脱敏 e.name+P2-SEC-8 capacitor.config.json hostname:localhost+P2-SEC-6 network_security_config.xml CI 检查注释+isNativePlatform try/catch 安全降级返回 false)；切片78 测试覆盖(P2-TEST-2 isNativePlatform 桥接异常测试+P2-TEST-4 O-04 vibrate 恢复移入 finally+P2-TEST-5 SettingsPanel 空输入测试)；切片79 可观测性+测试命名(v2.2-P2-OBS-1 getNativePref catch 补 console.warn+v2.2-P2-OBS-2 SourceBrowser rejected 补 console.debug+v2.2-P2-TEST-1 withTimeout 测试改名+v2.2-P2-TEST-2 thumbW 下限测试)；切片80 4 维度审核 0 P0+0 P1+3 P2(日志断言测试非阻断)+tag v2.3。新增3测试。Go13包+前端577测试+tsc+build 全绿。本地 tag v2.3。v1.7 审计可快速修复项全部关闭，v2.2 审核 P2 可快速修复项全部关闭。
+- V36 (2026-07-08): 切片81-85 v2.4 深度审核 P1 修复+P2 代码质量打磨+审核方法论沉淀+tag v2.4：切片81 P1 修复 2 项(sw.js CACHE_NAME v2.0→v2.4-pwa-20260708 PWA 升级路径正确+requirements.md O-05 修剪手柄废弃标注 3 处)；切片82 测试边界覆盖(exportDims.test.ts +1 测试覆盖奇数/0/异常 aspect/竖屏顺序+transform.test.ts +1 测试覆盖 srcW=0/srcH=0/负数)；切片83 ensureDir 错误处理一致性(api.go 7 处按异步/同步上下文分类处理+helpers_test.go 新建 3 测试跨平台 os.PathSeparator)；切片84 WS 可诊断性(api.ts console.warn MAX_RETRY give-up 诊断日志+测试断言)；切片85 4 维度审核 0 P0+0 P1+8 P2(已 defer v2.5)+审核方法论沉淀 docs/superpowers/audit-checklist.md(4 维度 22 项 checklist+P0 分级策略+v2.5 待办登记)+P1-1 export handler 孤儿 running 记录修复(api.go:955-963 ensureDir 失败补 UpdateExport "failed"+setExport failed+pubProgress failed)+回归测试 TestExportEnsureDirFailsUpdatesRecordToFailed。对抗性审核修订 6 阻塞项(删除 P2-ERR-2 json.Marshal 兜底+拆分 ensureDir 异步/同步策略+指定 mock 方案+调整执行顺序+P0 分级策略+审核方法论沉淀)。新增5 Go 测试+2 前端测试。Go13包+前端579测试+tsc+build 全绿。本地 tag v2.4。深度审核零已知问题，审核方法论可重复执行防止 v2.5 无限循环。
 
 ---
 
@@ -124,8 +125,13 @@
 | 78 | [v2.3 v1.7 P2+v2.2 审核 P2 收尾](2026-07-08-v2.3-v1.7-p2-cleanup.md) | 测试覆盖(P2-TEST-2 isNativePlatform 桥接异常+P2-TEST-4 O-04 vibrate finally+P2-TEST-5 SettingsPanel 空输入) | ✅ 已实现（V53） |
 | 79 | [v2.3 v1.7 P2+v2.2 审核 P2 收尾](2026-07-08-v2.3-v1.7-p2-cleanup.md) | 可观测性+测试命名(v2.2-P2-OBS-1 getNativePref warn+v2.2-P2-OBS-2 SourceBrowser debug+v2.2-P2-TEST-1 withTimeout 改名+v2.2-P2-TEST-2 thumbW 下限测试) | ✅ 已实现（V53） |
 | 80 | [v2.3 v1.7 P2+v2.2 审核 P2 收尾](2026-07-08-v2.3-v1.7-p2-cleanup.md) | 4 维度审核 0 P0+0 P1+3 P2(日志断言测试非阻断)+tag v2.3 | ✅ 已实现（V53） |
+| 81 | [v2.4 深度审核 P1 修复](2026-07-08-v2.4-deep-audit-p1-p2-fixes.md) | P1 修复 2 项(sw.js CACHE_NAME→v2.4-pwa-20260708+requirements.md O-05 废弃标注 3 处) | ✅ 已实现（V54） |
+| 82 | [v2.4 深度审核 P1 修复](2026-07-08-v2.4-deep-audit-p1-p2-fixes.md) | 测试边界覆盖(exportDims +1 测试奇数/0/异常 aspect/竖屏顺序+transform fitScale +1 测试 srcW=0/srcH=0/负数兜底) | ✅ 已实现（V54） |
+| 83 | [v2.4 深度审核 P1 修复](2026-07-08-v2.4-deep-audit-p1-p2-fixes.md) | ensureDir 错误处理一致性(api.go 7 处按异步/同步上下文分类+helpers_test.go 新建 3 测试跨平台 os.PathSeparator) | ✅ 已实现（V54） |
+| 84 | [v2.4 深度审核 P1 修复](2026-07-08-v2.4-deep-audit-p1-p2-fixes.md) | WS 可诊断性(api.ts console.warn MAX_RETRY give-up+测试断言) | ✅ 已实现（V54） |
+| 85 | [v2.4 深度审核 P1 修复](2026-07-08-v2.4-deep-audit-p1-p2-fixes.md) | 4 维度审核 0 P0+0 P1+8 P2(已 defer v2.5)+审核方法论沉淀 audit-checklist.md+P1-1 export 孤儿 running 修复+回归测试+tag v2.4 | ✅ 已实现（V54） |
 
-完成切片 1–6 即覆盖需求 V10 的全部首版核心(P0)。切片 7-80 已覆盖全部功能，v2.3 审核遗留项彻底关闭。L-11 代码层全部完成，APK 构建+真机验证留作用户手动执行。
+完成切片 1–6 即覆盖需求 V10 的全部首版核心(P0)。切片 7-85 已覆盖全部功能，v2.4 深度审核零已知问题，审核方法论可重复执行防止 v2.5 无限循环。L-11 代码层全部完成，APK 构建+真机验证留作用户手动执行。
 
 ## 数据模型演进（贯穿切片）
 
