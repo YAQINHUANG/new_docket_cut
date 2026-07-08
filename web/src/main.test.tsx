@@ -191,4 +191,23 @@ describe("main.tsx bootstrap 重入保护（v1.9 切片63 P2-CORR-7）", () => {
     await bootstrap();
     expect(createRootMock.mock.calls.length).toBe(firstCallCount);
   });
+
+  // v1.9 切片65 审核 P1-TEST-1: bootstrap 第一次失败（#root 不存在）后重试
+  // 验证 P2-CORR-1 修复：#root not found 时重置 bootstrapped，允许后续 DOM 就绪后重试
+  it("P1-TEST-1: #root 不存在时 bootstrap 失败后，#root 出现可重试（P2-CORR-1）", async () => {
+    // 第一次调用：#root 不存在 → bootstrapped 应重置为 false
+    document.body.innerHTML = ""; // 移除 #root
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    await bootstrap();
+    expect(errorSpy).toHaveBeenCalledWith("bootstrap: #root element not found, cannot render");
+    errorSpy.mockRestore();
+
+    // 第二次调用：#root 已存在 → 应成功 render（bootstrapped 已重置）
+    document.body.innerHTML = '<div id="root"></div>';
+    await bootstrap();
+    // 验证 createRoot 被调用（说明第二次 bootstrap 成功执行到 render）
+    const { createRoot } = await import("react-dom/client");
+    const createRootMock = createRoot as unknown as { mock: { calls: unknown[][] } };
+    expect(createRootMock.mock.calls.length).toBeGreaterThan(0);
+  });
 });

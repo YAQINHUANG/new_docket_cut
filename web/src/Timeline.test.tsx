@@ -1383,31 +1383,61 @@ describe("Timeline 正确性 P2 修复（v1.9 切片63）", () => {
     expect(newScroll).toBeCloseTo(1 + 1 / 30, 3);
   });
 
+  // v1.9 切片65 审核 P1-TEST-5: clip.frame_fps=0 测试（与 source.fps=0 不同路径）
+  // 场景：clip.frame_fps=0 时 fpsOfClip 应回退到 source.fps（而非 30）
+  // 验证 frame_fps=0 的 falsy 短路 + source.fps 回退路径
+  it("P1-TEST-5: clip.frame_fps=0 时 fpsOfClip 回退到 source.fps（不同路径）", () => {
+    const onScroll = vi.fn();
+    // clip.frame_fps=0 → fpsOfClip 回退到 source.fps=25 → stepSec = 1/(25*1) = 0.04
+    const badClips = [
+      { id: 1, source_id: 10, in_frame: 0, out_frame: 100, sort_order: 0, frame_fps: 0 as unknown as number },
+    ];
+    // pxPerSecond=400 → 中线偏移≈0.49s；scrollSec=1 → 中线≈1.49s 落在 clip1
+    const { getByText } = render(
+      <Timeline clips={badClips} sources={sources} pxPerSecond={400} scrollSec={1} projectId={1} onScroll={onScroll} />,
+    );
+    fireEvent.click(getByText(/帧 ▶/)); // 默认 1 帧
+    expect(onScroll).toHaveBeenCalled();
+    const newScroll = onScroll.mock.calls[0][0];
+    expect(Number.isFinite(newScroll)).toBe(true);
+    // stepSec 应为 1/25（frame_fps=0 回退到 source.fps=25），不是 1/30 也不是 Infinity
+    expect(newScroll).toBeCloseTo(1 + 1 / 25, 3);
+  });
+
   // P2-CORR-5: 缩略图 aspect 计算增加 naturalHeight=0 防护
   // 场景：图片加载完成但 naturalHeight=0（异常元数据），aspect 不应为 Infinity
   // 修复：probe.naturalHeight > 0 检查，否则回退到默认 thumbW=bh
-  it("P2-CORR-5: naturalHeight=0 时缩略图 thumbW 回退到默认 bh（不产生 Infinity 宽度）", () => {
+  // v1.9 切片65 审核 P0-TEST-1 修复：原测试 probe 始终为 null（getSheet 首次返回 null），
+  //   guard 从未被执行。修复：MockImage 在 src setter 中同步触发 onload → setImgVersion →
+  //   二次 drawStatic 时 getSheet 命中缓存返回非 null Image，probe.naturalHeight=0 guard 才生效
+  it("P2-CORR-5: naturalHeight=0 时缩略图 thumbW 回退到默认 bh（不产生 Infinity 宽度）", async () => {
     const origImage = globalThis.Image;
-    // Mock Image：naturalHeight=0 模拟异常图片元数据
+    // Mock Image：src setter 中同步触发 onload，模拟图片加载完成
     class MockImageZeroHeight {
       _src = "";
       _onload: (() => void) | null = null;
       onerror: (() => void) | null = null;
-      complete = true;
+      complete = false;
       naturalWidth = 100;  // 有宽度
       naturalHeight = 0;   // 但高度为 0（异常）
       get src() { return this._src; }
-      set src(v: string) { this._src = v; }
+      set src(v: string) {
+        this._src = v;
+        this.complete = true;  // 模拟加载完成
+        // 同步触发 onload → setImgVersion → 二次 drawStatic 时 getSheet 返回非 null
+        if (this._onload) this._onload();
+      }
       get onload() { return this._onload; }
       set onload(v: (() => void) | null) { this._onload = v; }
     }
     globalThis.Image = MockImageZeroHeight as unknown as typeof globalThis.Image;
 
     try {
-      // 渲染不应崩溃，drawImage 不应以 Infinity 宽度调用
+      // 渲染 + 等待 onload 触发的重渲染完成
       const { container } = render(
         <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
       );
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
       expect(container.querySelector("canvas")).toBeTruthy();
 
       // 验证 drawImage 调用中没有 Infinity 或 NaN 的尺寸参数

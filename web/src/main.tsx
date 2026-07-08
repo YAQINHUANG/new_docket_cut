@@ -45,6 +45,8 @@ export async function bootstrap() {
   const rootEl = document.getElementById('root');
   if (!rootEl) {
     console.error('bootstrap: #root element not found, cannot render');
+    // v1.9 切片65 审核 P2-CORR-1: #root 不存在时未创建 React Root，重置 bootstrapped 允许后续 DOM 就绪后重试
+    bootstrapped = false;
     return;
   }
   // 渲染（此时 apiBase 已正确设置或超时回退，避免 50ms 窗口误判离线）
