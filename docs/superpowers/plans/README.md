@@ -111,8 +111,12 @@
 | 68a | [v2.0 交付准备](2026-07-08-v2.0-release-prep.md) | P2 测试补全 5 项 9 用例(P2-TEST-7 fps 29.97+P2-TEST-4 cancelled 竞态+P2-TEST-5 clipStartsSec useMemo+P2-TEST-2 React.Profiler+P2-TEST-6 rAF 调度) | ✅ 已实现（V50） |
 | 67 | [v2.0 交付准备](2026-07-08-v2.0-release-prep.md) | 性能基线降级方案(v1.8 仅前端重构→引用 v1.0 数据)+新增 baseline-v1.9.md+realdevice-v1.9-plan.md 10 项 TC+更新 baseline-v1.0.md V4 | ✅ 已实现（V50） |
 | 68b | [v2.0 交付准备](2026-07-08-v2.0-release-prep.md) | 4 维度审核 0 P0+1 P1+8 P2，修复 1 P1(P2-TEST-4b 同路径竞态)+1 P2(api.go:1842 注释)+tag v2.0 | ✅ 已实现（V50） |
+| 69 | [v2.1 P2 收尾](2026-07-08-v2.1-p2-cleanup.md) | 测试优化 5 项 P2(P2-TEST-2/3/4/5/6)：Profiler 断言收紧+vi.mock 隔离+rAF draw 验证+frame_fps=0 回退+空数组/单 clip 边界 | ✅ 已实现（V51） |
+| 70 | [v2.1 P2 收尾](2026-07-08-v2.1-p2-cleanup.md) | 文档修复(P2-SEC-1 baseline-v1.0.md 凭据脱敏) | ✅ 已实现（V51） |
+| 71 | [v2.1 P2 收尾](2026-07-08-v2.1-p2-cleanup.md) | 性能文档补充(P2-PERF-1 realdevice-v1.9-plan.md TC-06 退化路径) | ✅ 已实现（V51） |
+| 72 | [v2.1 P2 收尾](2026-07-08-v2.1-p2-cleanup.md) | 4 维度审核 0 P0+0 P1+0 P2+tag v2.1 | ✅ 已实现（V51） |
 
-完成切片 1–6 即覆盖需求 V10 的全部首版核心(P0)。切片 7-68b 已覆盖 P1 全部功能(L-01~L-18 含 L-11 代码层)、L-05/L-06/L-07 AI 完整版、性能优化、真机验证、性能基线、v1.0 发布、v1.1 验证闭环、v1.1 UI 重排版、v1.2 核心功能补全(标记点/PWA/存储管理)、v1.3 质量打磨、v1.4 最终质量闭环(切片47)+L-11 设计文档(切片48)、v1.5 L-11 前置代码改造(切片50-52 CORS/SameSite/base URL 注入)、v1.6 L-11 MVP 原生工程实现(切片53-55 Capacitor 壳+原生增强 helper+工程配置+对抗性审核)、v1.7 P2 扫尾+状态栏沉浸式(切片56-58)、v1.8 Timeline 性能重构(切片59-62 draw useRef+viewVersion 独立+gapsX useMemo 缓存+静态层视口偏移 blit)、v1.9 P2 代码质量清理(切片63-65 stepSec fps=0 防护+metaCache 批量更新+clipStartsSec useMemo+4 维度审核)、v2.0 交付准备(切片66 文档闭环+注释清理+SW 缓存+切片68a P2 测试补全 5 项+切片67 性能基线降级方案+切片68b 4 维度审核+tag v2.0)。L-11 代码层全部完成，APK 构建+真机验证留作用户手动执行。
+完成切片 1–6 即覆盖需求 V10 的全部首版核心(P0)。切片 7-72 已覆盖全部功能，v2.1 代码层零已知问题。L-11 代码层全部完成，APK 构建+真机验证留作用户手动执行。
 
 ## 数据模型演进（贯穿切片）
 

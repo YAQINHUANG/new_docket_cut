@@ -170,6 +170,15 @@ describe("fpsOfClip priority", () => {
     // 2997 / 29.97 = 100，而非 2997 / 30 = 99.9
     expect(clipDurSec(clip, sources)).toBeCloseTo(100);
   });
+
+  it("P2-TEST-7c: frame_fps=0 回退到 source.fps", () => {
+    const sources: Source[] = [{ id: 1, fps: 60 } as any];
+    // fpsOfClip: frame_fps=0 视为无效，回退到 source.fps
+    expect(fpsOfClip({ source_id: 1, frame_fps: 0 } as any, sources)).toBe(60);
+    // clipDurSec: frame_fps=0 时也用 source.fps
+    const clip: Clip = { in_frame: 0, out_frame: 300, source_id: 1, frame_fps: 0 } as any;
+    expect(clipDurSec(clip, sources)).toBe(5); // 300/60=5
+  });
 });
 
 describe("clipDurSec speed factor", () => {

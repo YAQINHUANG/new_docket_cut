@@ -97,9 +97,9 @@
 
 | 脚本 | 用途 | 运行方式 | 前置依赖 |
 |------|------|---------|---------|
-| `docs/perf/bench-midframe.go` | P-03 中线帧 p95 | `go run docs/perf/bench-midframe.go -base-url http://localhost:8080 -iterations 100 -project-id 20 -username admin -password admin` | Go 标准库，独立运行 |
+| `docs/perf/bench-midframe.go` | P-03 中线帧 p95 | `go run docs/perf/bench-midframe.go -base-url http://localhost:8080 -iterations 100 -project-id 20 -username <USER> -password <PASS>` | Go 标准库，独立运行<br>**请替换为实际凭据** |
 | `web/perf/bench-render.ts` | P-04 主线程单帧 | `cd web && npx tsx perf/bench-render.ts` | tsx（npx 自动下载）；node-canvas 不可用时退化为 mock（exit code=2=PASS-MOCK-INSUFFICIENT） |
-| `docs/perf/bench-zoom-max.go` | P-05 最大缩放条带 | `go run docs/perf/bench-zoom-max.go -base-url http://localhost:8080 -project-id 20 -username admin -password admin` | Go 标准库，独立运行 |
+| `docs/perf/bench-zoom-max.go` | P-05 最大缩放条带 | `go run docs/perf/bench-zoom-max.go -base-url http://localhost:8080 -project-id 20 -username <USER> -password <PASS>` | Go 标准库，独立运行<br>**请替换为实际凭据** |
 | `docs/perf/verify-storage-quota.sh` | P-06 存储告警 | `bash docs/perf/verify-storage-quota.sh`（Linux/WSL/容器） | curl+awk+grep；Windows 用 WSL 或 PowerShell 手动验证（脚本不依赖 jq，所有 JSON 字段提取均用 grep -oE + awk） |
 | `docs/perf/bench-export.sh` | P-08 1080p 导出（testsrc 合成素材） | `bash docs/perf/bench-export.sh`（Linux/WSL/容器） | curl；Windows 用 PowerShell 手动验证（脚本 cleanup 函数会 DELETE /exports/:eid 清理本次创建的导出记录） |
 | `docs/perf/bench-export-realistic.sh` | P-08 1080p 导出（真实素材） | `bash docs/perf/bench-export-realistic.sh`（Linux/WSL） | curl；需先运行 `gen-realistic-media.sh` 生成带噪声素材 |

@@ -547,7 +547,7 @@ describe("SourceBrowser metaCache 批量更新（v1.9 切片64 P1-PERF-6）", ()
     // 8 files / 4 batch = 2 setMetaCache calls expected
     // React 18 automatic batching may coalesce further
     // Key assertion: far less than 8 (which would be 1-per-file without batching)
-    expect(updateCount).toBeLessThanOrEqual(4);
+    expect(updateCount).toBeLessThanOrEqual(3);
     expect(updateCount).toBeGreaterThanOrEqual(1);
   });
 });

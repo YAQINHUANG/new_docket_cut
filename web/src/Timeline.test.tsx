@@ -1611,6 +1611,26 @@ describe("Timeline clipStartsSec useMemo 调用次数 (P2-TEST-5)", () => {
     );
     expect(vi.mocked(timelineMath.clipStartsSec)).toHaveBeenCalled();
   });
+
+  it("P2-TEST-5c: clips 空数组时 clipStartsSec 被调用（useMemo 仍计算，返回空数组）", () => {
+    vi.mocked(timelineMath.clipStartsSec).mockClear();
+    render(
+      <Timeline clips={[]} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+    );
+    expect(vi.mocked(timelineMath.clipStartsSec)).toHaveBeenCalled();
+  });
+
+  it("P2-TEST-5d: 单 clip 时 clipStartsSec 被调用并返回正确结果", () => {
+    vi.mocked(timelineMath.clipStartsSec).mockClear();
+    const singleClip = [clips[0]];
+    render(
+      <Timeline clips={singleClip} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+    );
+    expect(vi.mocked(timelineMath.clipStartsSec)).toHaveBeenCalled();
+    const starts = vi.mocked(timelineMath.clipStartsSec).mock.results[0]?.value;
+    expect(Array.isArray(starts)).toBe(true);
+    expect(starts).toHaveLength(1);
+  });
 });
 
 // ============================================================================
@@ -1689,5 +1709,22 @@ describe("Timeline rAF 调度/清理机制 (P2-TEST-6)", () => {
     unmount();
     expect(cancelledHandles.has(lastHandle)).toBe(true);
     expect(pendingCbs.size).toBe(0);
+  });
+
+  it("P2-TEST-6d: 手动触发 rAF callback 后 draw 确实被调用", () => {
+    fillRectMock.mockClear();
+    strokeRectMock.mockClear();
+    render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+    );
+    // 取第一个 pending rAF callback 并手动触发（模拟 rAF 执行）
+    const firstCb = pendingCbs.values().next().value;
+    expect(firstCb).toBeDefined();
+    if (firstCb) {
+      firstCb(0);
+    }
+    // draw 执行后至少调用 fillRect 或 strokeRect
+    const drawCalls = fillRectMock.mock.calls.length + strokeRectMock.mock.calls.length;
+    expect(drawCalls).toBeGreaterThan(0);
   });
 });

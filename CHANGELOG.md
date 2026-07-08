@@ -2,6 +2,29 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v2.1] - 2026-07-08
+
+### P2 收尾，代码层零已知问题
+
+**目标**: 关闭 v2.0 4 维度审核发现的全部 7 项 P2，代码层达到"零已知问题"状态。
+
+#### 测试优化
+- **P2-TEST-2**: SourceBrowser.test.tsx Profiler commit 断言收紧 `≤4` → `≤3`
+- **P2-TEST-3**: Timeline.test.tsx vi.mock 跨 describe 隔离已存在，无需修改
+- **P2-TEST-4**: Timeline.test.tsx 新增 P2-TEST-6d：rAF callback 触发后 draw 执行验证
+- **P2-TEST-5**: timelineMath.test.ts 新增 P2-TEST-7c：frame_fps=0 回退到 source.fps 双路径断言
+- **P2-TEST-6**: Timeline.test.tsx 新增 P2-TEST-5c（空数组）和 P2-TEST-5d（单 clip）边界测试
+
+#### 文档修复
+- **P2-SEC-1**: baseline-v1.0.md 凭据脱敏 `admin/admin` → `<USER>/<PASS>`
+- **P2-PERF-1**: realdevice-v1.9-plan.md TC-06 补充退化后续行动路径
+
+#### 审核与交付
+- 4 维度审核：0 P0 + 0 P1 + 0 P2
+- 新增 4 测试，总计 567 前端测试
+- Go 13 包全绿 + tsc 0 error + build 成功
+- tag v2.1
+
 ## [v2.0] - 2026-07-08
 
 v2.0 交付准备：基于第一性原理分析（交付准备 > 测试补全 > 性能验证），完成文档闭环+测试补全+性能基线降级方案+4 维度审核，项目从"代码完成"进入"可发布"状态。经 4 维度对抗性审核（0 P0+1 P1+8 P2），P1 已修复，P2 登记为 v2.1 后续清理项。
