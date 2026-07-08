@@ -2,6 +2,45 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v2.7] - 2026-07-08
+
+### 韧性收口：重启恢复 + 磁盘清理 + 弱网超时 + E2E 扩展
+
+**目标**: 关闭 v2.6 后跨切片累积扫描发现的 7 项 P1 系统性假设缺陷，不新增产品功能。
+
+#### 切片 88a：后端重启孤儿状态恢复
+- `RecoverStaleStatus()`：exports `running`→`failed`、sources `pending`→`failed`，幂等
+- `main.go` 启动时调用并 `log.Printf` 记录恢复计数
+- 新增 4 store 测试（running/pending/终态保留/幂等）
+
+#### 切片 88b：deleteProject 磁盘文件对称清理
+- 删除项目前缓存 sources/exports 列表，`DeleteProject` 后复用 `cleanupSourceFiles`/`removeExportFile`
+- 共享路径 `CountSourcesByPath` 保护，磁盘清理失败仅 log
+- 新增 4 api 测试（源文件/导出文件/共享路径/404）
+
+#### 切片 88c：marker position_sec 校验统一
+- 提取 `maxMarkerPositionSec=86400` 单一常量，`addMarker` 收紧与 `restoreProjectTx` 对齐
+- 新增 4 测试（拒绝/接受/restore 一致/表驱动）
+
+#### 切片 89a：前端统一请求超时
+- `fetchWithTimeout` 默认 30s，`generateAIPlan` 90s，`AbortSignal.timeout` 特性检测降级
+- 豁免 uploadSource(XHR) 与 WS；超时抛 `TimeoutError` 走现有 catch 通道
+- 新增 5 api 测试 + sw.js CACHE_NAME 待切片 91 更新
+
+#### 切片 89b：Dockerfile ffmpeg dpkg -i 修复
+- jellyfin-ffmpeg deb 下载后 `dpkg -i`，失败 `apt-get -f` 回退链，整体失败回退 debian ffmpeg
+
+#### 切片 89c：go vet api_test.go resp 检查修复
+- 11 处 `resp, _` 补 err 守卫 + `defer Body.Close()`，`go vet ./...` 零警告
+
+#### 切片 90：Docker E2E 冒烟扩展 6 步
+- smoke-e2e 步骤 17-22：标记点 add/undo、存储管理、上传、等待 ready、孤儿清理（22/22 PASS）
+
+#### 审核与交付
+- 4 维度对抗性审核 0 P0 / 0 P1（P2 登记 v2.8）
+- Go 13 包 + 前端 586 测试 + tsc + build + go vet 全绿
+- 本地 tag v2.7
+
 ## [v2.6] - 2026-07-08
 
 ### P2-1 processImport ProbeFn 注入改造，关闭最后一项 defer P2

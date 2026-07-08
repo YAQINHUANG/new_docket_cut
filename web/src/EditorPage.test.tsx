@@ -226,6 +226,7 @@ describe("EditorPage", () => {
 
   it("renders timeline and clip toolbar after adding source", async () => {
     render(<EditorPage projectId={1} onBack={() => {}} />);
+    fireEvent.click(screen.getByTestId("tab-src"));
     await waitFor(() => screen.getByText(/a.mp4/));
     // O-10 改造后：「添加到时间线」按钮拆为「插入到当前之后」和「追加到末尾」
     fireEvent.click(screen.getByText("追加到末尾"));

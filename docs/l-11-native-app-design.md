@@ -495,16 +495,15 @@ StatusBar.setStyle({ style: Style.Dark });
 
 ## 10. 不实现项说明
 
-- **本设计文档仅明确实现路径，不引入实际 npm 依赖**。所有依赖清单（第 5 节）为设计阶段规划，不实际执行 `npm install`，避免污染当前仓库的 `package.json` / `package-lock.json`。
-- **实际实现待后续迭代**：需用户确认后启动阶段 1，预计 1-2 个切片完成 MVP。
+- **代码层已完成（v1.5-v1.7）**：CORS/SameSite、apiBase 跨域、Capacitor MVP（native.ts/haptics/camera/preferences）、状态栏沉浸式均已落地；依赖已写入 `package.json`/`package-lock.json`。**工程层待用户执行**：`npx cap add android`、APK 构建、真机验证（详见 `docs/l-11-android/BUILD.md`）。
 - **iOS 支持为可选项**：需 Mac + Xcode 环境，首版仅 Android。
 - **不重写前端**：原生壳复用现有 React 前端，不引入 React Native 或其他原生 UI 框架。
-- **后端改动最小**：Go (Gin) + SQLite + FFmpeg 后端业务逻辑零改动，但需新增 CORS 中间件与 cookie SameSite 调整以支持跨域鉴权（见 §3.2、§3.5），原生 App 复用现有 API。
+- **后端改动最小**：v1.5 已新增 CORS 中间件与 cookie SameSite 可配置以支持跨域鉴权（见 §3.2、§3.5），其余 Go (Gin) + SQLite + FFmpeg 业务逻辑零改动。
 - **不引入 Ionic UI 库**：现有前端用自研 CSS，无需替换为 Ionic 组件。
 
 ---
 
-本设计文档不引入实际依赖，仅明确未来实现路径。
+本设计文档代码层实现已完成（v2.7），工程层 APK/真机验证留作用户手动执行。
 
 ---
 

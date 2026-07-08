@@ -7,7 +7,7 @@
 **修订历史:**
 - V1 (2026-06-30): 初始版本。降级方案 bench-touch.ts 就绪（TRAE 沙箱限制未运行）+13 项测试用例对齐 spec §2.2+7 条已知限制+待用户真机补充清单。
 - V2 (2026-07-02): 弱网自动化测试结果追加（bench-weak-network.ts 500ms/2000ms 延迟测试 2/3 PASS，高延迟 2000ms 未触发 OfflineBanner 为已知限制）。
-- V3 (2026-07-06): 刷新 Docker 环境下手机视口触摸模拟与弱网自动化结果，记录双指缩放和高延迟 OfflineBanner 待真机复核。
+- V4 (2026-07-08): v2.7 fetchWithTimeout 机制说明：高延迟 2000ms 未触发 OfflineBanner 为预期行为（慢≠断；v2.7 api.ts fetchWithTimeout 30s 默认超时，>30s 明确失败走 lastError，与 navigator.onLine/OfflineBanner 断网检测语义不同）。
 
 ## 测试环境（降级方案）
 
@@ -113,7 +113,7 @@ npx tsx perf/bench-touch.ts --base-url http://localhost:8080 --project-id 20
 | 用例 | 通过 | 详情 |
 |------|------|------|
 | 中等延迟 500ms | ✅ | 页面正常加载，无离线提示 ✅ |
-| 高延迟 2000ms | ❌ | OfflineBanner 未显示（可能阈值偏高或检测逻辑未触发） |
+| 高延迟 2000ms | ❌ | OfflineBanner 未显示（v2.7：慢≠断；fetchWithTimeout 30s 后才明确失败，与 OfflineBanner 断网语义不同；待真机复核） |
 | 恢复正常网络 | ✅ | OfflineBanner 已消失 ✅ |
 
 **汇总**: 2 通过 / 1 失败 / 共 3 项

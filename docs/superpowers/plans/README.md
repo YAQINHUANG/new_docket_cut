@@ -44,6 +44,7 @@
 - V37 (2026-07-08): 切片86 v2.5 P2 清理+tag v2.5：完成 v2.4 defer 的 4/5 项 P2(P2-2 api.go:664/679 strips/waveform 非致命降级策略 rationale 注释+P2-3 exportDims.test.ts +1 测试覆盖负奇数/负偶数/"0:0"/MAX_SAFE_INTEGER 实际行为+P2-4 transform.test.ts +1 测试独立断言 fitScale 负 srcH contain/cover/blur 三模式+P2-5 api.test.ts:388 WS warn toHaveBeenCalledTimes(1) 强度断言)；P2-1 对抗性审核 defer v2.6(processImport 使用 media.Probe 直接调用而非 ProbeFn 注入，需重构属架构改动)；对抗性审核教训 2 条(测试假设需验证+P2 可因架构限制 defer)。新增2前端测试。Go13包+前端581测试+tsc+build 全绿。本地 tag v2.5。v2.4 审核 defer 项 4/5 关闭，P2-1 登记 v2.6。
 - V38 (2026-07-08): 切片87 v2.6 P2-1 关闭+tag v2.6：processImport 改用 ProbeFn 注入模式+TestProcessImportUsesProbeFn+proxy720 ensureDir 失败标记 source failed+文档闭环(CHANGELOG/AGENTS/CLAUDE/路线图/l-11-native-app-design/review-v1.7-p2-audit/BUILD.md)。Go13包+前端581测试+tsc+build 全绿。本地 tag v2.6。v2.4 审核 defer 项 5/5 全部关闭，零 defer 项。
 - V39 (2026-07-08): v2.7 韧性收口计划撰写（5 路审核综合修订）：切片88a RecoverStaleStatus 重启孤儿恢复+88b deleteProject 磁盘对称清理+88c marker position_sec 校验统一+89a fetchWithTimeout 30s/LLM 90s+89b Dockerfile ffmpeg dpkg -i+89c go vet api_test.go resp 检查+90 smoke-e2e 扩展 6 步+91 4 维度审核+文档闭环+tag v2.7；v2.8 defer 登记 5 项。计划文档 [2026-07-08-v2.7-resilience.md](2026-07-08-v2.7-resilience.md)。
+- V40 (2026-07-08): v2.7 切片88a-91 韧性收口实现+文档闭环+tag v2.7：切片88-90 全部实现+91 4 维度审核+文档 9 处同步+EditorPage tab-src 测试漂移修复 2 测试。Go13包+前端586测试+tsc+build+go vet 全绿。本地 tag v2.7。
 
 ---
 
@@ -135,16 +136,16 @@
 | 85 | [v2.4 深度审核 P1 修复](2026-07-08-v2.4-deep-audit-p1-p2-fixes.md) | 4 维度审核 0 P0+0 P1+8 P2(已 defer v2.5)+审核方法论沉淀 audit-checklist.md+P1-1 export 孤儿 running 修复+回归测试+tag v2.4 | ✅ 已实现（V54） |
 | 86 | [audit-checklist v2.5 待办登记](../audit-checklist.md) | v2.5 P2 清理(P2-2 降级策略注释+P2-3 exportDims 负数边界+P2-4 fitScale 负 srcH+P2-5 WS warn 强度断言)+P2-1 defer v2.6+tag v2.5 | ✅ 已实现（V55） |
 | 87 | [audit-checklist v2.5 待办登记](../audit-checklist.md) | v2.6 P2-1 processImport ProbeFn 注入改造+TestProcessImportUsesProbeFn+proxy720 ensureDir 失败标记 source failed+tag v2.6 | ✅ 已实现（V56） |
-| 88a | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | RecoverStaleStatus 重启孤儿恢复(exports running→failed+sources pending→failed)+main.go 启动调用+4 store 测试 | ⬜ 计划中 |
-| 88b | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | deleteProject 磁盘对称清理(复用 cleanupSourceFiles/removeExportFile+共享路径保护)+4 api 测试 | ⬜ 计划中 |
-| 88c | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | marker position_sec 校验统一(maxMarkerPositionSec=86400 单一常量+addMarker 收紧至 restore 对齐)+4 测试 | ⬜ 计划中 |
-| 89a | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | fetchWithTimeout 30s 默认+generateAIPlan 90s+AbortSignal.timeout 特性检测降级+5 api 测试 | ⬜ 计划中 |
-| 89b | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | Dockerfile ffmpeg dpkg -i 修复(wget+dpkg -i+apt-get -f 回退链)+构建验证 | ⬜ 计划中 |
-| 89c | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | go vet api_test.go 11 处 resp nil 检查修复(err 守卫+defer Body.Close)+go vet 零警告 | ⬜ 计划中 |
-| 90 | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | smoke-e2e 扩展 6 步(17 标记点 add+18 undo+19 storage+20 upload+21 等待 ready+22 孤儿清理) | ⬜ 计划中 |
-| 91 | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | 4 维度对抗性审核+文档闭环(CHANGELOG/AGENTS v1.6/v1.7 补录/requirements O-05 二次清扫/L-11 §10/sw.js v2.7)+tag v2.7 | ⬜ 计划中 |
+| 88a | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | RecoverStaleStatus 重启孤儿恢复(exports running→failed+sources pending→failed)+main.go 启动调用+4 store 测试 | ✅ 已实现（V57） |
+| 88b | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | deleteProject 磁盘对称清理(复用 cleanupSourceFiles/removeExportFile+共享路径保护)+4 api 测试 | ✅ 已实现（V57） |
+| 88c | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | marker position_sec 校验统一(maxMarkerPositionSec=86400 单一常量+addMarker 收紧至 restore 对齐)+4 测试 | ✅ 已实现（V57） |
+| 89a | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | fetchWithTimeout 30s 默认+generateAIPlan 90s+AbortSignal.timeout 特性检测降级+5 api 测试 | ✅ 已实现（V57） |
+| 89b | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | Dockerfile ffmpeg dpkg -i 修复(wget+dpkg -i+apt-get -f 回退链)+构建验证 | ✅ 已实现（V57） |
+| 89c | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | go vet api_test.go 11 处 resp nil 检查修复(err 守卫+defer Body.Close)+go vet 零警告 | ✅ 已实现（V57） |
+| 90 | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | smoke-e2e 扩展 6 步(17 标记点 add+18 undo+19 storage+20 upload+21 等待 ready+22 孤儿清理) | ✅ 已实现（V57） |
+| 91 | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | 4 维度对抗性审核+文档闭环(CHANGELOG/AGENTS v1.6/v1.7 补录/requirements O-05 二次清扫/L-11 §10/sw.js v2.7)+tag v2.7 | ✅ 已实现（V57） |
 
-完成切片 1–6 即覆盖需求 V10 的全部首版核心(P0)。切片 7-87 已覆盖全部功能，v2.6 达成零 defer 项、代码层零已知问题。切片 88a-91 为 v2.7 韧性收口（计划中）。L-11 代码层全部完成，APK 构建+真机验证留作用户手动执行。v2.8 defer：预览有声/O-19 搜索排序/O-11/O-14 手势/依赖升级/测试盲区补全。
+完成切片 1–6 即覆盖需求 V10 的全部首版核心(P0)。切片 7-91 已覆盖全部功能，v2.7 韧性收口完成。L-11 代码层全部完成，APK 构建+真机验证留作用户手动执行。v2.8 defer：预览有声/O-19 搜索排序/O-11/O-14 手势/依赖升级/测试盲区补全。
 
 ## 数据模型演进（贯穿切片）
 

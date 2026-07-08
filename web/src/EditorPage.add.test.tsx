@@ -38,8 +38,11 @@ describe("EditorPage 素材库追加", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(screen.getByText(/#1 帧/)).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("tab-src"));
+    await waitFor(() => expect(screen.getByText("10.mp4")).toBeInTheDocument());
     // O-10 改造后：点击「插入到当前之后」走 pasteClip 路径（after_clip_id=currentClip.id）
-    const addBtn = await screen.findByText("插入到当前之后");
+    const addBtn = await screen.findByRole("button", { name: /insert after current|插入到当前之后/i });
     fireEvent.click(addBtn);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
