@@ -81,13 +81,18 @@ export async function pickVideoFromGallery(): Promise<Blob | null> {
 
 // 后端地址持久化：原生壳用 Preferences，浏览器用 localStorage
 // 注意：getNativePref 在浏览器环境同步返回 localStorage，原生环境异步读 Preferences
-export async function getNativePref(key: string): Promise<string | null> {
+// P2-PERF-1: 浏览器分支去 async —— 用普通函数返回 Promise.resolve，避免 async 函数包装产生不必要的 microtask
+// 调用方代码不变（仍 await），但浏览器分支少一次 async 上下文创建
+export function getNativePref(key: string): Promise<string | null> {
   if (isNativePlatform()) {
-    const { Preferences } = await import('@capacitor/preferences');
-    const { value } = await Preferences.get({ key });
-    return value;
+    return (async () => {
+      const { Preferences } = await import('@capacitor/preferences');
+      const { value } = await Preferences.get({ key });
+      return value;
+    })();
   }
-  return localStorage.getItem(key);
+  // 浏览器分支：同步读取 localStorage，包装为已 resolved 的 Promise
+  return Promise.resolve(localStorage.getItem(key));
 }
 
 // P1-PERF-5: 浏览器环境 no-op（调用方已直接操作 localStorage，避免冗余写入）

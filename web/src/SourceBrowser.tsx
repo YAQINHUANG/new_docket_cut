@@ -50,6 +50,9 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
   }, [currentPath]);
 
   // 列表变化后自动探测视频文件元数据（仅视频文件，并发限制 4 避免打爆服务器）
+  // P1-PERF-6: 批量更新优化 —— 每批次（4 个文件）完成后一次性 setMetaCache，避免每个文件探测完成都触发整个列表重渲染
+  // 修复前：N 个文件 → N 次 setState → N 次重渲染（列表闪烁、性能差）
+  // 修复后：N 个文件 → N/4 次 setState（按批次合并），重渲染次数减少 75%
   useEffect(() => {
     const videoFiles = entries.filter((e) => !e.is_dir && /\.(mp4|mov|avi|mkv|webm|m4v|flv|wmv|ts|mts|3gp)$/i.test(e.name));
     if (videoFiles.length === 0) return;
@@ -60,13 +63,23 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
     async function run() {
       while (queue.length > 0 && !cancelled && reqId === metaReqId.current) {
         const batch = queue.splice(0, CONCURRENCY);
-        await Promise.all(batch.map(async (f) => {
-          try {
-            const m = await probeFile(f.path);
-            if (cancelled || reqId !== metaReqId.current) return;
-            setMetaCache((prev) => ({ ...prev, [f.path]: m }));
-          } catch { /* 静默失败，卡片仅显示文件名 */ }
+        // P1-PERF-6: 用 Promise.allSettled 而非 Promise.all + try/catch，等整个批次完成
+        const results = await Promise.allSettled(batch.map(async (f) => {
+          const m = await probeFile(f.path);
+          return { path: f.path, meta: m };
         }));
+        if (cancelled || reqId !== metaReqId.current) return;
+        // 批量合并：一个批次只调用一次 setState
+        const newEntries: Record<string, FileMeta> = {};
+        for (const r of results) {
+          if (r.status === 'fulfilled') {
+            newEntries[r.value.path] = r.value.meta;
+          }
+          // rejected 项静默跳过（卡片仅显示文件名）
+        }
+        if (Object.keys(newEntries).length > 0) {
+          setMetaCache((prev) => ({ ...prev, ...newEntries }));
+        }
       }
     }
     run();

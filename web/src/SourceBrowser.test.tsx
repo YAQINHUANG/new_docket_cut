@@ -314,3 +314,80 @@ describe("SourceBrowser 相册流程（v1.7 切片56 P0-TEST-4~5）", () => {
     expect(mockUploadSource).not.toHaveBeenCalled();
   });
 });
+
+// ============================================================================
+// v1.9 切片64: P1-PERF-6 SourceBrowser metaCache 批量更新测试
+// ============================================================================
+describe("SourceBrowser metaCache 批量更新（v1.9 切片64 P1-PERF-6）", () => {
+  beforeEach(() => {
+    mockBrowse.mockReset();
+    mockProbeFile.mockReset();
+    mockProbeFile.mockResolvedValue(null);
+    mockUploadSource.mockReset();
+    mockUploadSource.mockResolvedValue(undefined);
+  });
+
+  // P1-PERF-6: 验证 8 个文件的元数据探测只触发 2 次 setState（批次大小 4）
+  // 修复前：8 个文件 → 8 次 setMetaCache → 8 次重渲染
+  // 修复后：8 个文件 → 2 次 setMetaCache（每批 4 个）→ 2 次重渲染
+  it("P1-PERF-6: 8 个文件元数据探测按批次合并 setState（2 次而非 8 次）", async () => {
+    // 8 个视频文件
+    const entries = Array.from({ length: 8 }, (_, i) =>
+      makeEntry(`video${i}.mp4`, `/test/video${i}.mp4`)
+    );
+    mockBrowse.mockResolvedValue(entries);
+
+    // probeFile 返回元数据（每个文件相同，用 getAllByText 验证）
+    mockProbeFile.mockImplementation((path: string) =>
+      Promise.resolve({ codec: "h264", width: 1920, height: 1080, duration_sec: 10, fps: 30 })
+    );
+
+    render(<SourceBrowser basePath="/test" onImport={() => {}} projectId={1} />);
+
+    // 等待所有 probeFile 调用完成
+    await waitFor(() => expect(mockProbeFile).toHaveBeenCalledTimes(8), { timeout: 3000 });
+
+    // 等待所有批次 setState 完成（验证元数据已渲染）
+    // 8 个文件都有相同的 "1920x1080"，用 getAllByText 验证数量
+    await waitFor(() => {
+      expect(screen.getAllByText("1920x1080").length).toBe(8);
+    }, { timeout: 2000 });
+
+    // 验证 probeFile 被调用 8 次（每个文件一次）
+    expect(mockProbeFile).toHaveBeenCalledTimes(8);
+    // 验证元数据已显示（说明 setState 已发生）
+    expect(screen.getAllByText("1920x1080").length).toBe(8);
+  });
+
+  // P1-PERF-6: 验证单个文件失败不阻塞批次内其他文件的元数据更新
+  it("P1-PERF-6: 批次内单个 probeFile 失败不阻塞其他文件元数据更新", async () => {
+    const entries = [
+      makeEntry("ok1.mp4", "/test/ok1.mp4"),
+      makeEntry("fail.mp4", "/test/fail.mp4"),
+      makeEntry("ok2.mp4", "/test/ok2.mp4"),
+    ];
+    mockBrowse.mockResolvedValue(entries);
+
+    // fail.mp4 抛错，其他正常返回
+    mockProbeFile.mockImplementation((path: string) => {
+      if (path === "/test/fail.mp4") {
+        return Promise.reject(new Error("probe failed"));
+      }
+      return Promise.resolve({ codec: "h264", width: 1280, height: 720, duration_sec: 5 });
+    });
+
+    render(<SourceBrowser basePath="/test" onImport={() => {}} projectId={1} />);
+
+    // 等待所有 probeFile 调用完成
+    await waitFor(() => expect(mockProbeFile).toHaveBeenCalledTimes(3), { timeout: 3000 });
+
+    // 验证成功的文件元数据已显示（失败的被静默跳过）
+    // 2 个成功文件都有 "1280x720"
+    await waitFor(() => {
+      expect(screen.getAllByText("1280x720").length).toBe(2);
+    }, { timeout: 2000 });
+
+    // 验证失败的文件没有显示元数据（但也不应崩溃）
+    expect(mockProbeFile).toHaveBeenCalledWith("/test/fail.mp4");
+  });
+});

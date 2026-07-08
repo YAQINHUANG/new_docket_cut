@@ -152,26 +152,29 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     staticDirtyRef.current = true;
   }
 
+  // P2-PERF-1(v1.8): clipStartsSec useMemo 缓存 —— drawStatic/draw 每帧都调用，避免 O(N) 重复计算
+  // 复用范围：snapTargets / gapsX / drawStatic / draw / handlePointerDown 多选 / handlePointerDown reorder
+  // longPress 回调内使用 propsRef.current 的 curClips/curSources，需独立计算（无法复用此 memo）
+  const clipStarts = useMemo(() => clipStartsSec(clips, sources), [clips, sources]);
+
   // O-06 磁吸目标集合：[起点0, ...各段起点, 末尾totalSec](issue4)
   // 用 useMemo 缓存避免每次 pointermove 重复计算 clipStartsSec(issue11)
   const snapTargets = useMemo(() => {
-    const starts = clipStartsSec(clips, sources);
     const end = totalSec(clips, sources);
-    return [0, ...starts, end];
-  }, [clips, sources]);
+    return [0, ...clipStarts, end];
+  }, [clipStarts, clips, sources]);
 
   // O-04 拖动排序间隙位置缓存（P1-PERF-2：useMemo 避免每次 pointermove/up 重复计算）
   // 间隙位置数组：gapsX[0]=开头, gapsX[i]=clip[i-1] 末尾, ..., gapsX[N]=末尾
   const gapsX = useMemo(() => {
-    const starts = clipStartsSec(clips, sources);
     const gaps: number[] = [0];
     for (let i = 0; i < clips.length; i++) {
-      const s = starts[i];
+      const s = clipStarts[i];
       const dur = clipDurSec(clips[i], sources);
       gaps.push((s - scrollSec) * pxPerSecond + dur * pxPerSecond);
     }
     return gaps;
-  }, [clips, sources, scrollSec, pxPerSecond]);
+  }, [clips, sources, scrollSec, pxPerSecond, clipStarts]);
 
   // ResizeObserver：容器尺寸变化时防抖 200ms 后标记静态层脏（触发重建）
   useEffect(() => {
@@ -257,7 +260,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     // 切片61：以当前 scrollSec 为新基准绘制（重建后 staticScrollSecRef 同步）
     staticScrollSecRef.current = scrollSec;
     const baseSec = scrollSec;
-    const starts = clipStartsSec(clips, sources);
+    // P2-PERF-1(v1.8): 复用 useMemo 缓存的 clipStarts，避免每帧重新计算
+    const starts = clipStarts;
     const visibleStart = baseSec - MARGIN_PX / pxPerSecond;
     const visibleEnd = baseSec + (W + MARGIN_PX) / pxPerSecond;
     const colors = ["#5a5a5c", "#3a3a4a", "#4a5a4a", "#5a4a3a"];
@@ -480,7 +484,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         0, 0, W, H);
     }
 
-    const starts = clipStartsSec(clips, sources);
+    // P2-PERF-1(v1.8): 复用 useMemo 缓存的 clipStarts
+    const starts = clipStarts;
     const top = 20, bh = H - 40;
     const activeClip = clipAtSec(clips, sources, centerSec);
     const isAtCenter = (clipId: number) => activeClip?.id === clipId;
@@ -631,7 +636,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     ctx.clearRect(0, 0, W, H);
     const top = 20, bh = H - 40;
     if (planItems && planItems.length > 0) {
-      const starts = clipStartsSec(clips, sources);
+      // P2-PERF-1(v1.8): 复用 useMemo 缓存的 clipStarts
+      const starts = clipStarts;
       // 按 action 选定颜色：split=蓝、delete=红、transform=紫、speed=绿
       const colorOf = (a: AIPlanItem["action"]) =>
         a === "split" ? "rgba(59, 130, 246, 0.3)"
@@ -702,7 +708,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       const rect = (e.currentTarget as HTMLCanvasElement).getBoundingClientRect();
       const x = e.clientX - rect.left;
       const clickSec = scrollSec + x / pxPerSecond;
-      const starts = clipStartsSec(clips, sources);
+      // P2-PERF-1(v1.8): 复用 useMemo 缓存的 clipStarts
+      const starts = clipStarts;
       for (let i = 0; i < clips.length; i++) {
         const s = starts[i];
         const dur = clipDurSec(clips[i], sources);
@@ -723,7 +730,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       if (onReorder) {
         const rect2 = (e.currentTarget as HTMLCanvasElement).getBoundingClientRect();
         const x2 = e.clientX - rect2.left;
-        const starts2 = clipStartsSec(clips, sources);
+        // P2-PERF-1(v1.8): 复用 useMemo 缓存的 clipStarts
+        const starts2 = clipStarts;
         for (let i = 0; i < clips.length; i++) {
           const c = clips[i];
           const s = starts2[i];
