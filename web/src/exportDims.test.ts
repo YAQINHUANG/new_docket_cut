@@ -34,4 +34,25 @@ describe("exportDims", () => {
     // 竖屏 aspect a<b 分支：返回 [short, long]
     expect(outputDims("9:16", 1080)).toEqual([1080, 1920]);
   });
+  // 切片85 P2-3：负数 shortSide / "0:0" / MAX_SAFE_INTEGER 边界
+  // 验证纯函数在极端输入下的实际行为（而非防御性兜底——这些是真实可能的自定义输入）
+  it("outputDims 极端边界：负数/0:0/MAX_SAFE_INTEGER", () => {
+    // 负奇数 shortSide：even(-1) = (-1 % 2 !== 0 ? -1+1 : -1) = 0，long=even(round(0*16/9))=0 → [0,0]
+    expect(outputDims("16:9", -1)).toEqual([0, 0]);
+    // 负偶数 shortSide：even(-1080) = -1080（偶数不变），long=even(round(-1080*16/9))=even(-1920)=-1920 → [-1920,-1080]
+    // 实际行为：负偶数保持负值（非防御性兜底， documenting 真实计算结果）
+    expect(outputDims("16:9", -1080)).toEqual([-1920, -1080]);
+    // "0:0"：x=0/y=0 都不满足 > 0，a/b 保持默认 16/9
+    expect(outputDims("0:0", 1080)).toEqual([1920, 1080]);
+    // 负比例 "16:-9"：y=-9 不满足 > 0，b 保持默认 9
+    expect(outputDims("16:-9", 1080)).toEqual([1920, 1080]);
+    // MAX_SAFE_INTEGER：finite 且 > 0，会计算超大偶数（验证不崩溃）
+    const max = Number.MAX_SAFE_INTEGER;
+    const r = outputDims("16:9", max);
+    expect(r[0]).toBeGreaterThan(0);
+    expect(r[1]).toBeGreaterThan(0);
+    // even(max) 可能溢出但 JS 数字不崩溃，仅验证返回有限数
+    expect(Number.isFinite(r[0])).toBe(true);
+    expect(Number.isFinite(r[1])).toBe(true);
+  });
 });

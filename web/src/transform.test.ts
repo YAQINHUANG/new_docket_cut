@@ -18,6 +18,12 @@ describe("transform", () => {
     expect(fitScale(0, 0, 1920, 1080, "cover")).toBe(1);
     expect(fitScale(-1, 1080, 1920, 1080, "contain")).toBe(1); // 负数也兜底
   });
+  // 切片85 P2-4：独立断言负 srcH（原测试仅覆盖负 srcW，srcH 走同一 || 分支但需独立验证）
+  it("fitScale 负 srcH 独立断言返回 1", () => {
+    expect(fitScale(1080, -1, 1920, 1080, "contain")).toBe(1);
+    expect(fitScale(1080, -1, 1920, 1080, "cover")).toBe(1);
+    expect(fitScale(1080, -1, 1920, 1080, "blur")).toBe(1);
+  });
   it("previewGeometry 使用与导出同源算法(居中+偏移+旋转)", () => {
     // 16:9 源(1920×1080)在 9:16 容器(390×692)中以 contain 方式显示
     const g = previewGeometry(

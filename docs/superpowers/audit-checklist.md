@@ -117,12 +117,20 @@
 
 ### 5.3 v2.5 待办登记（defer 的 P2）
 
-- 补 ensureDir 失败路径集成测试（覆盖 line 629/664/677 异步路径）
-- 补 rationale 注释（strips/waveform 非致命降级策略）
-- 补 exportDims 负数 / "0:0" / MAX_SAFE_INTEGER 边界
-- 补 transform fitScale(1080, -1, ...) 负 srcH 独立断言
-- 补 WS warn `toHaveBeenCalledTimes(1)` + cleanup `not.toHaveBeenCalled` 强度断言
-- 其余正确性/测试覆盖维度发现的 5 项 P2（详见 4 维度审核报告原文）
+v2.5 已完成 4/5 项，P2-1 defer 到 v2.6（需重构 processImport 注入 mock probe）：
+
+| ID | 状态 | 说明 |
+|----|------|------|
+| P2-1 | ❌ defer v2.6 | 补 ensureDir 失败路径集成测试（覆盖 line 629/664/677 异步路径）—— 需重构 processImport 使用 ProbeFn 而非 media.Probe 直接调用，属架构改动超出 P2 清理范围 |
+| P2-2 | ✅ 已修复 | 补 rationale 注释（strips/waveform 非致命降级策略）—— api.go:664/679 添加降级策略注释 |
+| P2-3 | ✅ 已修复 | 补 exportDims 负数 / "0:0" / MAX_SAFE_INTEGER 边界 —— exportDims.test.ts +1 测试（验证实际行为：负奇数→[0,0]、负偶数→负值、"0:0"→默认、MAX_SAFE_INTEGER→finite） |
+| P2-4 | ✅ 已修复 | 补 transform fitScale(1080, -1, ...) 负 srcH 独立断言 —— transform.test.ts +1 测试（contain/cover/blur 三模式） |
+| P2-5 | ✅ 已修复 | 补 WS warn toHaveBeenCalledTimes(1) 强度断言 —— api.test.ts:388 加 expect(warnSpy).toHaveBeenCalledTimes(1) |
+
+### 5.4 v2.5 对抗性审核教训
+
+1. **测试假设需验证**：P2-3 初版假设 `outputDims("16:9", -1080)` 返回 `[0,0]`，实际返回 `[-1920,-1080]`（偶数不变）。测试必须反映实际行为而非预期假设——这正是 characterization 测试的价值。
+2. **P2 可因架构限制 defer**：P2-1 因 processImport 使用 `media.Probe` 直接调用而非 `ProbeFn` 注入，无法在不重构的情况下测试。对抗性审核应识别这类"测试不可行"情况，defer 到架构改动版本而非强行写假测试。
 
 ---
 

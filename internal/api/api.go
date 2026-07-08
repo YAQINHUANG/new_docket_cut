@@ -661,6 +661,8 @@ func (s *server) processImport(src *store.Source, path, hash string, pid int64) 
 
 	// 4. generate strips
 	stripDir := filepath.Join(s.d.DataDir, "strip", strconv.FormatInt(src.ID, 10))
+	// 非致命降级策略：strips 失败时降级为无条带（源仍可编辑，仅时间线缩略图缺失）。
+	// proxy720 是必需的（编辑/预览依赖），strips/waveform 是增强体验，失败不阻塞导入流程。
 	if err := ensureDir(stripDir); err != nil { // ffmpeg 不会自动建目录，必须先创建否则条带生成失败
 		log.Printf("ensureDir strips failed for source %d: %v", src.ID, err)
 	}
@@ -674,6 +676,7 @@ func (s *server) processImport(src *store.Source, path, hash string, pid int64) 
 	waveformPath := ""
 	if meta.HasAudio {
 		wp := filepath.Join(s.d.DataDir, "waveform", strconv.FormatInt(src.ID, 10)+".json")
+		// 非致命降级策略：waveform 失败时降级为无波形（源仍可编辑，仅音频波形不显示）。
 		if err := ensureDir(filepath.Dir(wp)); err != nil {
 			log.Printf("ensureDir waveform failed for source %d: %v", src.ID, err)
 		}

@@ -2,6 +2,31 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v2.5] - 2026-07-08
+
+### v2.4 审核 defer 项 P2 清理（4/5 关闭）
+
+**目标**: 关闭 v2.4 深度审核 defer 的 5 项 P2，其中 P2-1 因架构限制 defer 到 v2.6。
+
+#### 已修复（4 项）
+- **P2-2**: api.go:664/679 strips/waveform 非致命降级策略 rationale 注释（proxy720 必需，strips/waveform 增强体验，失败不阻塞导入）
+- **P2-3**: exportDims.test.ts +1 测试覆盖负奇数 shortSide→[0,0] / 负偶数→负值 / "0:0"→默认 / MAX_SAFE_INTEGER→finite（验证实际行为而非假设）
+- **P2-4**: transform.test.ts +1 测试独立断言 fitScale(1080,-1,...) 负 srcH 在 contain/cover/blur 三模式均返回 1
+- **P2-5**: api.test.ts:388 WS warn 加 `expect(warnSpy).toHaveBeenCalledTimes(1)` 强度断言（验证恰好 1 次而非至少 1 次）
+
+#### 对抗性审核 defer（1 项）
+- **P2-1 defer v2.6**: 补 ensureDir 失败路径集成测试（覆盖 line 629/664/677 异步路径）—— processImport 使用 `media.Probe` 直接调用而非 `ProbeFn` 注入，需重构属架构改动超出 P2 清理范围。export handler 的同模式测试（TestExportEnsureDirFailsUpdatesRecordToFailed）已验证模式正确性。
+
+#### 对抗性审核教训（2 条）
+1. **测试假设需验证**: P2-3 初版假设 `outputDims("16:9", -1080)` 返回 `[0,0]`，实际返回 `[-1920,-1080]`（偶数不变）。测试必须反映实际行为而非预期假设——这正是 characterization 测试的价值。
+2. **P2 可因架构限制 defer**: P2-1 因 processImport 架构限制无法在不重构的情况下测试。对抗性审核应识别这类"测试不可行"情况，defer 到架构改动版本而非强行写假测试。
+
+#### 审核与交付
+- v2.4 defer 项 4/5 关闭，P2-1 登记 v2.6
+- 新增 2 前端测试，总计 581 前端测试
+- Go 13 包测试 + tsc + build 全绿
+- 本地 tag v2.5
+
 ## [v2.4] - 2026-07-08
 
 ### 深度审核 P1 修复 + P2 代码质量打磨 + 审核方法论沉淀

@@ -383,7 +383,9 @@ describe("api connectProgress 指数退避 (P1-D)", () => {
     expect(timeoutCalls.length).toBe(10);
 
     // 切片84：达到 MAX_RETRY 时输出诊断 warn（不含 pid/source_id）
+    // 切片85 P2-5：加强断言强度 toHaveBeenCalledTimes(1)（验证恰好 1 次，而非至少 1 次）
     expect(warnSpy).toHaveBeenCalledWith("WS reconnect gave up after", 10, "attempts; page refresh required");
+    expect(warnSpy).toHaveBeenCalledTimes(1);
     warnSpy.mockRestore();
 
     stop();
