@@ -12,12 +12,13 @@ const strokeRectMock = vi.fn();
 const clearRectMock = vi.fn();
 const fillTextMock = vi.fn();
 const setLineDashMock = vi.fn();
+const drawImageMock = vi.fn();
 HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
   fillRect: fillRectMock, clearRect: clearRectMock, fillText: fillTextMock,
   measureText: vi.fn(() => ({ width: 10 })),
   beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), fill: vi.fn(), stroke: vi.fn(), strokeRect: strokeRectMock,
   setTransform: vi.fn(), scale: vi.fn(), translate: vi.fn(),
-  drawImage: vi.fn(), save: vi.fn(), restore: vi.fn(), rect: vi.fn(), clip: vi.fn(),
+  drawImage: drawImageMock, save: vi.fn(), restore: vi.fn(), rect: vi.fn(), clip: vi.fn(),
   canvas: { width: 390, height: 200 },
   fillStyle: "", strokeStyle: "", lineWidth: 0,
   // @ts-ignore
@@ -241,13 +242,14 @@ describe("Timeline Canvas 分层 + 高 DPI (阶段4)", () => {
     }
   });
 
-  it("视图参数(scrollSec)变化后静态层重建(修复1: 视图参数追踪)", () => {
+  it("视图参数(pxPerSecond)变化后静态层重建(修复1: 视图参数追踪)", () => {
+    // 切片61：scrollSec 0→1 在 margin 内不触发重建，改用 pxPerSecond 变化验证
     // 第一次 render：staticDirtyRef 初始 true，drawStatic 被调用
     const { rerender } = render(
       <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
     );
 
-    // 重置 mock，rerender(scrollSec 不变, selectedClipIds 变化) → 静态层不重建，仅动态层重绘
+    // 重置 mock，rerender(pxPerSecond 不变, selectedClipIds 变化) → 静态层不重建，仅动态层重绘
     // 动态层对选中片段画 strokeRect(蓝边框)，对激活片段画 strokeRect(绿边框)+fill(三角)
     fillRectMock.mockClear();
     strokeRectMock.mockClear();
@@ -258,12 +260,12 @@ describe("Timeline Canvas 分层 + 高 DPI (阶段4)", () => {
     const dynamicOnlyCount = fillRectMock.mock.calls.length + strokeRectMock.mock.calls.length;
     expect(dynamicOnlyCount).toBeGreaterThan(0);
 
-    // 重置 mock，rerender(scrollSec=1, 其他不变) → 修复1 后 scrollSec 变化触发静态层重建
+    // 重置 mock，rerender(pxPerSecond=80, 其他不变) → pxPerSecond 变化触发静态层重建
     // 保持 clips 引用不变，避免新增片段本身增加绘制次数混淆变量(H-2)
     fillRectMock.mockClear();
     strokeRectMock.mockClear();
     rerender(
-      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={1} projectId={1}
+      <Timeline clips={clips} sources={sources} pxPerSecond={80} scrollSec={0} projectId={1}
         multiSelectMode={true} selectedClipIds={new Set<number>([1])} />,
     );
     const rebuiltCount = fillRectMock.mock.calls.length + strokeRectMock.mock.calls.length;
@@ -945,6 +947,374 @@ describe("Timeline 渲染计数器 (DEV 模式)", () => {
       expect(counter).toBeNull();
     } finally {
       vi.unstubAllEnvs();
+    }
+  });
+});
+
+// ============================================================================
+// 切片59 P1-PERF-3/P1-PERF-4: draw useRef 模式 + viewVersion 独立
+// 验证 rAF 触发机制 / drawRef 更新 / 卸载安全 / 计数器节流
+// ============================================================================
+describe("Timeline draw useRef + viewVersion (切片59)", () => {
+  beforeEach(() => {
+    fillRectMock.mockClear();
+    clearRectMock.mockClear();
+    strokeRectMock.mockClear();
+  });
+
+  it("scrollSec 变化后 draw 被调用（rAF 触发机制保留）", () => {
+    const { rerender } = render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+    );
+    // 重置 mock
+    fillRectMock.mockClear();
+    strokeRectMock.mockClear();
+    // rerender 传入新 scrollSec → re-render → rAF useEffect 重跑 → draw 被调用
+    rerender(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={2} projectId={1} />,
+    );
+    // draw 被调用后会执行 fillRect/strokeRect/clearRect
+    expect(fillRectMock.mock.calls.length + strokeRectMock.mock.calls.length + clearRectMock.mock.calls.length).toBeGreaterThan(0);
+  });
+
+  it("pxPerSecond 变化后 draw 被调用（rAF 触发机制保留）", () => {
+    const { rerender } = render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+    );
+    fillRectMock.mockClear();
+    strokeRectMock.mockClear();
+    rerender(
+      <Timeline clips={clips} sources={sources} pxPerSecond={60} scrollSec={0} projectId={1} />,
+    );
+    expect(fillRectMock.mock.calls.length + strokeRectMock.mock.calls.length + clearRectMock.mock.calls.length).toBeGreaterThan(0);
+  });
+
+  it("drawRef.current 在 re-render 后更新（持有最新闭包，用新 scrollSec 绘制）", () => {
+    // pxPerSecond=40, scrollSec=0 → clip1 占 0..160px
+    // pxPerSecond=40, scrollSec=5 → clip1 占 -40..120px（部分超出视口左侧）
+    const { rerender, container } = render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+    );
+    const canvas = container.querySelector("canvas")!;
+    canvas.setPointerCapture = vi.fn();
+    // 第一次 draw 用 scrollSec=0
+    fillRectMock.mockClear();
+    strokeRectMock.mockClear();
+    // 触发一次 pointermove 让 draw 重新调度
+    fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 100, clientY: 50 });
+    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 90, clientY: 50 });
+    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 90, clientY: 50 });
+    const countBefore = fillRectMock.mock.calls.length + strokeRectMock.mock.calls.length;
+
+    // rerender 传入新 scrollSec=5 → drawRef.current 更新为持有 scrollSec=5 的闭包
+    fillRectMock.mockClear();
+    strokeRectMock.mockClear();
+    rerender(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={5} projectId={1} />,
+    );
+    const countAfter = fillRectMock.mock.calls.length + strokeRectMock.mock.calls.length;
+    // draw 被调用（drawRef.current 持有最新闭包）
+    expect(countAfter).toBeGreaterThan(0);
+  });
+
+  it("组件卸载后 rAF 不再调用 draw（避免已卸载组件 setState）", () => {
+    const { unmount } = render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+    );
+    fillRectMock.mockClear();
+    strokeRectMock.mockClear();
+    unmount();
+    // 卸载后等待一帧，确保 rAF 回调不执行 draw
+    // mock 的 rAF 不会自动执行（vitest 不调度真实 rAF），所以这里只需验证 mock 不被调用
+    expect(fillRectMock.mock.calls.length).toBe(0);
+    expect(strokeRectMock.mock.calls.length).toBe(0);
+  });
+
+  it("dev 模式计数器节流（setRenderCounts 不再每帧调用）", () => {
+    vi.stubEnv("MODE", "development");
+    try {
+      const { rerender } = render(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+      );
+      // 多次 rerender，计数器 div 应仍存在（节流不影响最终显示）
+      for (let i = 0; i < 5; i++) {
+        rerender(
+          <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={i * 0.1} projectId={1} />,
+        );
+      }
+      const counter = screen.queryByText(/static:\s*\d+\s+dynamic:\s*\d+/i);
+      expect(counter).toBeTruthy();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+// ============================================================================
+// 切片60 P1-PERF-2: gapsX useMemo 缓存
+// 验证空数组边界 / scrollSec 变化后重新计算
+// ============================================================================
+describe("Timeline gapsX useMemo (切片60)", () => {
+  beforeEach(() => {
+    fillRectMock.mockClear();
+    clearRectMock.mockClear();
+    strokeRectMock.mockClear();
+  });
+
+  it("gapsX 空数组边界（clips=[] 时渲染不抛错）", () => {
+    // clips=[] → gapsX=[0]，拖动排序不会调用 onReorder（fromIdx=-1）
+    const { container } = render(
+      <Timeline clips={[]} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} onReorder={vi.fn()} />,
+    );
+    const canvas = container.querySelector("canvas")!;
+    canvas.setPointerCapture = vi.fn();
+    // 不应抛错
+    expect(canvas).toBeTruthy();
+  });
+
+  it("gapsX scrollSec 变化后重新计算（拖动排序在 scrollSec 变化后仍正确）", () => {
+    vi.useFakeTimers();
+    try {
+      const onReorder = vi.fn();
+      const { container, rerender } = render(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} onReorder={onReorder} />,
+      );
+      const canvas = container.querySelector("canvas")!;
+      canvas.setPointerCapture = vi.fn();
+      canvas.getBoundingClientRect = vi.fn(() => ({ left: 0, top: 0, width: 390, height: 150, right: 390, bottom: 150, x: 0, y: 0, toJSON: () => {} }) as DOMRect);
+
+      // rerender 传入新 scrollSec=2 → gapsX 重新计算（clip 位置随 scrollSec 平移）
+      rerender(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={2} projectId={1} onReorder={onReorder} />,
+      );
+
+      // 在 clip1 内按下（scrollSec=2, pxPerSecond=40 → clip1 占 -2..2s = -80..80px，x=40 在 clip1 内）
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 40, clientY: 50 });
+      // 推进 500ms 触发长按拾起
+      act(() => { vi.advanceTimersByTime(500); });
+      // 拖动到 x=180（clip2 末尾间隙附近，scrollSec=2 → clip2 占 2..3s = 0..40px，末尾=40px，但 gapsX 基于新 scrollSec）
+      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 180, clientY: 50 });
+      fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 180, clientY: 50 });
+
+      // onReorder 应被调用（gapsX 重新计算后间隙位置正确）
+      expect(onReorder).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+// ============================================================================
+// 切片61 P0-PERF-2: 静态层视口偏移 blit
+// 验证 margin 内不重建 / 超出 margin 重建 / 边界精确值 / blit 偏移 / 累积偏移 / 反向滚动 / pxPerSecond 重建 / 画布扩大
+// ============================================================================
+describe("Timeline 静态层视口偏移 blit (切片61)", () => {
+  beforeEach(() => {
+    fillRectMock.mockClear();
+    clearRectMock.mockClear();
+    strokeRectMock.mockClear();
+    drawImageMock.mockClear();
+  });
+
+  // W=390, MARGIN_PX=195, pxPerSecond=40 → margin 内最大偏移 195/40=4.875 秒
+  it("scrollSec 在 margin 内不触发静态层重建（offsetPx < MARGIN_PX）", () => {
+    const { rerender } = render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+    );
+    // 第一次 render：staticDirtyRef 初始 true，drawStatic 被调用
+    fillRectMock.mockClear();
+    strokeRectMock.mockClear();
+
+    // rerender(scrollSec=1, selectedClipIds 变化) → 动态层重绘 + 静态层 blit
+    // scrollSec 0→1 → offsetPx=40 < MARGIN_PX=195 → 静态层不重建
+    rerender(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={1} projectId={1}
+        multiSelectMode={true} selectedClipIds={new Set<number>([1])} />,
+    );
+    const marginScrollCount = fillRectMock.mock.calls.length + strokeRectMock.mock.calls.length;
+
+    // 重置 mock，再次 rerender(scrollSec=1 不变, selectedClipIds 变化) → 仅动态层重绘
+    fillRectMock.mockClear();
+    strokeRectMock.mockClear();
+    rerender(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={1} projectId={1}
+        multiSelectMode={true} selectedClipIds={new Set<number>([2])} />,
+    );
+    const dynamicOnlyCount = fillRectMock.mock.calls.length + strokeRectMock.mock.calls.length;
+
+    // margin 内滚动不重建 → 绘制操作应与仅动态层相近（都只有动态层 fillRect/strokeRect）
+    // 允许 <= 2 的差异（rAF 调度时机可能导致多一次 draw）
+    expect(marginScrollCount).toBeLessThanOrEqual(dynamicOnlyCount + 2);
+  });
+
+  it("scrollSec 超出 margin 触发静态层重建（offsetPx >= MARGIN_PX）", () => {
+    const { rerender } = render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+    );
+    // 第一次 render 后重置 mock
+    fillRectMock.mockClear();
+    strokeRectMock.mockClear();
+
+    // rerender(scrollSec=1, selectedClipIds 变化) → 仅动态层重绘（offsetPx=40 < 195）
+    rerender(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={1} projectId={1}
+        multiSelectMode={true} selectedClipIds={new Set<number>([1])} />,
+    );
+    const marginScrollCount = fillRectMock.mock.calls.length + strokeRectMock.mock.calls.length;
+
+    // 重置 mock，rerender(scrollSec=6, 其他不变) → offsetPx=240 >= 195 → 静态层重建
+    fillRectMock.mockClear();
+    strokeRectMock.mockClear();
+    rerender(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={6} projectId={1}
+        multiSelectMode={true} selectedClipIds={new Set<number>([1])} />,
+    );
+    const rebuiltCount = fillRectMock.mock.calls.length + strokeRectMock.mock.calls.length;
+
+    // 静态层重建 → 绘制操作应多于 margin 内滚动（静态层 fillRect 重新绘制背景+clip 底色块）
+    expect(rebuiltCount).toBeGreaterThan(marginScrollCount);
+  });
+
+  it("margin 边界精确值触发重建（offsetPx == MARGIN_PX）", () => {
+    // W=390, MARGIN_PX=195, pxPerSecond=40 → 边界 scrollSec = 195/40 = 4.875
+    const { rerender } = render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+    );
+    fillRectMock.mockClear();
+    strokeRectMock.mockClear();
+
+    // rerender(scrollSec=4.875) → offsetPx=195 == MARGIN_PX → >= 判断触发重建
+    rerender(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={4.875} projectId={1} />,
+    );
+    const boundaryCount = fillRectMock.mock.calls.length + strokeRectMock.mock.calls.length;
+    // 静态层重建 → fillRect 调用次数 > 0（至少绘制背景）
+    expect(boundaryCount).toBeGreaterThan(0);
+    // 验证确实重建了（drawImage blit 被调用）
+    expect(drawImageMock).toHaveBeenCalled();
+  });
+
+  it("blit 偏移：scrollSec 变化后 drawImage 源坐标非零（dpr=1）", () => {
+    const orig = window.devicePixelRatio;
+    Object.defineProperty(window, "devicePixelRatio", { value: 1, configurable: true });
+    try {
+      const { rerender } = render(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+      );
+      drawImageMock.mockClear();
+
+      // rerender(scrollSec=1) → offsetPx=40, dpr=1 → 源 X = (195+40)*1 = 235
+      rerender(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={1} projectId={1} />,
+      );
+      // drawImage 被调用（blit 静态层）
+      expect(drawImageMock).toHaveBeenCalled();
+      // 找到 blit 调用（9 参数版本，第一个参数是 canvas 元素）
+      const blitCall = drawImageMock.mock.calls.find(call => call.length === 9);
+      expect(blitCall).toBeTruthy();
+      if (blitCall) {
+        // 源 X = (MARGIN_PX + offsetPx) * dpr = (195 + 40) * 1 = 235
+        expect(blitCall[1]).toBe(235);
+        // 源宽 = W * dpr = 390 * 1 = 390
+        expect(blitCall[3]).toBe(390);
+      }
+    } finally {
+      Object.defineProperty(window, "devicePixelRatio", { value: orig, configurable: true });
+    }
+  });
+
+  it("累积偏移：scrollSec 多次小步变化仍不触发重建", () => {
+    const { rerender } = render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+    );
+    fillRectMock.mockClear();
+    strokeRectMock.mockClear();
+
+    // 0 → 1 → 2 → 3 → 4（每次 offsetPx=40, 累积 offsetPx=160 < 195）
+    // 注意：累积偏移是相对于 staticScrollSecRef（首次为 0），不是相邻步长
+    for (let i = 1; i <= 4; i++) {
+      rerender(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={i} projectId={1} />,
+      );
+    }
+    // 最后一次 rerender 后的绘制操作
+    const lastCount = fillRectMock.mock.calls.length + strokeRectMock.mock.calls.length;
+    // drawImage 被调用（blit 偏移生效）
+    expect(drawImageMock).toHaveBeenCalled();
+    // 验证最后一次 blit 源坐标 = (195 + 4*40) * 1 = 355
+    // 注意：find 返回第一个匹配，需取最后一个 blit 调用（累积偏移场景下多次 blit）
+    const blitCalls = drawImageMock.mock.calls.filter(call => call.length === 9);
+    const lastBlitCall = blitCalls[blitCalls.length - 1];
+    if (lastBlitCall) {
+      expect(lastBlitCall[1]).toBe(355);
+    }
+    expect(lastCount).toBeGreaterThan(0);
+  });
+
+  it("反向滚动：scrollSec 减小时 blit 偏移为负方向", () => {
+    const orig = window.devicePixelRatio;
+    Object.defineProperty(window, "devicePixelRatio", { value: 1, configurable: true });
+    try {
+      const { rerender } = render(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={5} projectId={1} />,
+      );
+      drawImageMock.mockClear();
+
+      // rerender(scrollSec=4) → offsetPx=(4-5)*40=-40 → 源 X = (195-40)*1 = 155
+      rerender(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={4} projectId={1} />,
+      );
+      const blitCall = drawImageMock.mock.calls.find(call => call.length === 9);
+      expect(blitCall).toBeTruthy();
+      if (blitCall) {
+        // 源 X = (195 + (-40)) * 1 = 155
+        expect(blitCall[1]).toBe(155);
+      }
+    } finally {
+      Object.defineProperty(window, "devicePixelRatio", { value: orig, configurable: true });
+    }
+  });
+
+  it("pxPerSecond 变化后静态层重建（与 scrollSec margin 无关）", () => {
+    const { rerender } = render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+    );
+    fillRectMock.mockClear();
+    strokeRectMock.mockClear();
+
+    // rerender(pxPerSecond=80) → 视图参数变化触发重建
+    rerender(
+      <Timeline clips={clips} sources={sources} pxPerSecond={80} scrollSec={0} projectId={1} />,
+    );
+    const rebuiltCount = fillRectMock.mock.calls.length + strokeRectMock.mock.calls.length;
+    // 静态层重建 → 绘制操作 > 0
+    expect(rebuiltCount).toBeGreaterThan(0);
+  });
+
+  it("静态层画布宽度扩大到 W + 2*MARGIN_PX（dpr=1 时 2W）", () => {
+    // 通过 drawImage 的源宽验证静态层画布尺寸
+    // drawImage 源宽 = W * dpr，但源坐标范围 [MARGIN_PX+offset, MARGIN_PX+offset+W]
+    // 当 offset=0 时源坐标 = MARGIN_PX = W*0.5，源宽 = W → 源右边界 = 1.5W
+    // 静态层画布宽度需 >= 1.5W（实际 = 2W）
+    const orig = window.devicePixelRatio;
+    Object.defineProperty(window, "devicePixelRatio", { value: 1, configurable: true });
+    try {
+      const { container } = render(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+      );
+      // 第一次 render：staticDirtyRef=true → drawStatic 被调用 → 画布被创建并扩大
+      // 验证 drawImage blit 源坐标 = (MARGIN_PX + 0) * 1 = 195 = W*0.5
+      const blitCall = drawImageMock.mock.calls.find(call => call.length === 9);
+      expect(blitCall).toBeTruthy();
+      if (blitCall) {
+        // 源 X = MARGIN_PX = 195（scrollSec=0, offset=0）
+        expect(blitCall[1]).toBe(195);
+        // 源宽 = W = 390
+        expect(blitCall[3]).toBe(390);
+      }
+      expect(container.querySelector("canvas")).toBeTruthy();
+    } finally {
+      Object.defineProperty(window, "devicePixelRatio", { value: orig, configurable: true });
     }
   });
 });

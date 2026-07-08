@@ -72,6 +72,9 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   // 容器宽度响应式：通过 ResizeObserver 跟随父级宽度（解决硬编码 390px 在手机横屏/窄屏不适配问题）
   const [W, setW] = useState(390);
   const H = 100;
+  // 切片61：静态层视口偏移 blit —— margin 既是绘制扩展量也是重建触发线
+  // 静态层画布宽度 = W + 2*MARGIN_PX，scrollSec 在 ±MARGIN_PX 内不重建，draw 中用 drawImage 偏移
+  const MARGIN_PX = W * 0.5;
   const centerX = W / 2;
   const centerSec = scrollSec + centerX / pxPerSecond;
 
@@ -99,13 +102,17 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   const propsRef = useRef({ clips, sources, markers, keyframes, scrollSec, pxPerSecond, onAddMarker, onDeleteMarker, onDeleteKeyframe });
   propsRef.current = { clips, sources, markers, keyframes, scrollSec, pxPerSecond, onAddMarker, onDeleteMarker, onDeleteKeyframe };
 
-  // strip 缩略图缓存：url -> Image；图片加载完成后递增 imgVersion 触发重绘
+  // strip 缩略图缓存：url -> Image；图片加载完成后递增 imgVersion 触发静态层重建（图片内容变化）
   const imgCache = useRef<Map<string, HTMLImageElement>>(new Map());
   const [imgVersion, setImgVersion] = useState(0);
 
-  // 音频波形缓存：source_id -> number[]；加载完成后递增 waveformVersion 触发重绘 (L-04)
+  // 音频波形缓存：source_id -> number[]；加载完成后递增 waveformVersion 触发静态层重建 (L-04)
   const waveformCache = useRef<Map<number, number[]>>(new Map());
   const [waveformVersion, setWaveformVersion] = useState(0);
+
+  // 视图版本：ResizeObserver 等触发重绘但不涉及静态层内容变化的场景用（P1-PERF-4）
+  // 与 imgVersion/waveformVersion 区分：后者触发静态层重建（内容变化），前者只触发 draw（布局变化）
+  const [viewVersion, setViewVersion] = useState(0);
 
   // O-06 磁吸辅助线：snap 命中时记录目标秒，draw 时绘制顶到底虚线(issue5)
   // null 时不绘制；pointerUp 时清空，避免遗留残留指示
@@ -118,24 +125,29 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   // P1-CORR-4: ref 镜像 indicatorX，避免 draw 函数闭包陈旧导致指示线位置滞后
   const dragReorderXRef = useRef<number>(0);
 
-  // 视图参数追踪：scrollSec/pxPerSecond/imgVersion/waveformVersion 任一变化时静态层需重建
-  // 否则滚动/缩放时静态层不重建，色块/缩略图/波形/刻度尺冻结在旧位置(H1)
+  // 视图参数追踪：pxPerSecond/imgVersion/waveformVersion 变化时静态层需重建
+  // scrollSec 变化在 MARGIN_PX 内不重建（切片61：blit 偏移即可），超出 MARGIN_PX 才重建
   // 声明在 imgVersion/waveformVersion 之后以避免引用未初始化变量（const TDZ）
-  const prevViewRef = useRef<{ scrollSec: number; pxPerSecond: number; imgVersion: number; waveformVersion: number }>({ scrollSec, pxPerSecond, imgVersion, waveformVersion });
+  const prevViewRef = useRef<{ pxPerSecond: number; imgVersion: number; waveformVersion: number }>({ pxPerSecond, imgVersion, waveformVersion });
+  // 切片61：追踪静态层绘制时的 scrollSec（drawStatic 末尾同步），draw 中计算 blit 偏移
+  const staticScrollSecRef = useRef<number>(scrollSec);
 
-  // 数据变化检测：clips/sources/markers/keyframes 引用变化 或 视图参数(scrollSec/pxPerSecond/imgVersion/waveformVersion)变化
-  // 时标记静态层脏并重建。视图参数变化必须追踪，否则滚动/缩放时静态层不重建，色块/缩略图/波形/刻度尺冻结在旧位置(H1)
+  // 数据变化检测：clips/sources/markers/keyframes 引用变化 或 视图参数(pxPerSecond/imgVersion/waveformVersion)变化
+  // 或 scrollSec 偏移超出 MARGIN_PX 时标记静态层脏并重建
   if (prevDataRef.current.clips !== clips ||
       prevDataRef.current.sources !== sources ||
       prevDataRef.current.markers !== markers ||
       prevDataRef.current.keyframes !== keyframes ||
-      prevViewRef.current.scrollSec !== scrollSec ||
       prevViewRef.current.pxPerSecond !== pxPerSecond ||
       prevViewRef.current.imgVersion !== imgVersion ||
       prevViewRef.current.waveformVersion !== waveformVersion) {
     staticDirtyRef.current = true;
     prevDataRef.current = { clips, sources, markers, keyframes };
-    prevViewRef.current = { scrollSec, pxPerSecond, imgVersion, waveformVersion };
+    prevViewRef.current = { pxPerSecond, imgVersion, waveformVersion };
+  }
+  // scrollSec 偏移超出 MARGIN_PX 时触发重建（margin 内 blit 偏移即可，无需重建）
+  if (Math.abs(scrollSec - staticScrollSecRef.current) * pxPerSecond >= MARGIN_PX) {
+    staticDirtyRef.current = true;
   }
 
   // O-06 磁吸目标集合：[起点0, ...各段起点, 末尾totalSec](issue4)
@@ -145,6 +157,19 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     const end = totalSec(clips, sources);
     return [0, ...starts, end];
   }, [clips, sources]);
+
+  // O-04 拖动排序间隙位置缓存（P1-PERF-2：useMemo 避免每次 pointermove/up 重复计算）
+  // 间隙位置数组：gapsX[0]=开头, gapsX[i]=clip[i-1] 末尾, ..., gapsX[N]=末尾
+  const gapsX = useMemo(() => {
+    const starts = clipStartsSec(clips, sources);
+    const gaps: number[] = [0];
+    for (let i = 0; i < clips.length; i++) {
+      const s = starts[i];
+      const dur = clipDurSec(clips[i], sources);
+      gaps.push((s - scrollSec) * pxPerSecond + dur * pxPerSecond);
+    }
+    return gaps;
+  }, [clips, sources, scrollSec, pxPerSecond]);
 
   // ResizeObserver：容器尺寸变化时防抖 200ms 后标记静态层脏（触发重建）
   useEffect(() => {
@@ -164,7 +189,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         if (timer) clearTimeout(timer);
         timer = setTimeout(() => {
           staticDirtyRef.current = true;
-          setImgVersion(v => v + 1); // 触发重绘
+          setViewVersion(v => v + 1); // 触发重绘（P1-PERF-4：viewVersion 独立，不污染 imgVersion 语义）
         }, 200);
       }
     });
@@ -211,31 +236,38 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
 
   // ---- 静态层绘制（离屏 canvas）：色块/缩略图/波形/分组框/刻度尺/关键帧/片段边框 ----
   // 数据/视图未变时跳过重建（staticDirtyRef 控制），主 canvas 仅 blit 离屏图像 + 绘制动态层。
-  const drawStatic = useCallback(() => {
+  // P1-PERF-3：改用 useRef 模式持有最新闭包，避免 useCallback 依赖项过多导致函数引用频繁重建
+  const drawStaticRef = useRef<() => void>(() => {});
+  const drawStatic = () => {
     if (!staticCanvasRef.current) {
       staticCanvasRef.current = document.createElement("canvas");
     }
     const sc = staticCanvasRef.current;
-    sc.width = W * dpr;
+    // 切片61：画布宽度扩大到 W + 2*MARGIN_PX（左右各扩展 MARGIN_PX）
+    sc.width = (W + 2 * MARGIN_PX) * dpr;
     sc.height = H * dpr;
     const sctx = sc.getContext("2d")!;
     sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    sctx.clearRect(0, 0, W, H);
+    sctx.clearRect(0, 0, W + 2 * MARGIN_PX, H);
     sctx.fillStyle = "#2c2c2e";
-    sctx.fillRect(0, 0, W, H);
+    sctx.fillRect(0, 0, W + 2 * MARGIN_PX, H);
 
+    // 切片61：以当前 scrollSec 为新基准绘制（重建后 staticScrollSecRef 同步）
+    staticScrollSecRef.current = scrollSec;
+    const baseSec = scrollSec;
     const starts = clipStartsSec(clips, sources);
-    const visibleStart = scrollSec;
-    const visibleEnd = scrollSec + W / pxPerSecond;
+    const visibleStart = baseSec - MARGIN_PX / pxPerSecond;
+    const visibleEnd = baseSec + (W + MARGIN_PX) / pxPerSecond;
     const colors = ["#5a5a5c", "#3a3a4a", "#4a5a4a", "#5a4a3a"];
     const top = 20, bh = H - 40;
 
     clips.forEach((c, i) => {
       const s = starts[i];
       const durSec = clipDurSec(c, sources);
-      const xClip = (s - scrollSec) * pxPerSecond;
+      // 切片61：x 坐标加 MARGIN_PX 偏移（静态层画布左 margin 区）
+      const xClip = (s - baseSec) * pxPerSecond + MARGIN_PX;
       const wClip = durSec * pxPerSecond;
-      if (xClip + wClip < -50 || xClip > W + 50) return;
+      if (xClip + wClip < MARGIN_PX - 50 || xClip > W + MARGIN_PX + 50) return;
 
       const gap = 2;
       const xGap = xClip + gap / 2;
@@ -268,7 +300,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       const slots = thumbSlots(c.in_frame, c.out_frame, wClip, fpsOfClip(c, sources), thumbW);
       for (const slot of slots) {
         const segX = xClip + slot.offsetX;
-        if (segX + thumbW < 0 || segX > W) continue;
+        if (segX + thumbW < MARGIN_PX || segX > W + MARGIN_PX) continue;
         const { sheet, col, row } = stripTileIndex(slot.sec);
         const img = getSheet(c.source_id, sheet);
         if (img) {
@@ -376,20 +408,20 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       let x0 = Infinity, x1 = -Infinity;
       clips.forEach((c, i) => {
         if ((c.group_id ?? 0) !== g) return;
-        const xs = (starts[i] - scrollSec) * pxPerSecond;
+        const xs = (starts[i] - baseSec) * pxPerSecond + MARGIN_PX;
         const xe = xs + clipDurSec(c, sources) * pxPerSecond;
         if (xs < x0) x0 = xs;
         if (xe > x1) x1 = xe;
       });
-      if (x1 <= 0 || x0 >= W) return;
+      if (x1 <= MARGIN_PX || x0 >= W + MARGIN_PX) return;
       sctx.strokeStyle = "#ff3b30";
       sctx.lineWidth = 3;
       sctx.strokeRect(x0 + 1, top - 3, x1 - x0 - 2, bh + 6);
       sctx.fillStyle = "#ff3b30";
-      sctx.fillRect(Math.max(0, x0), top - 16, 26, 14);
+      sctx.fillRect(Math.max(MARGIN_PX, x0), top - 16, 26, 14);
       sctx.fillStyle = "#fff";
       sctx.font = "bold 10px system-ui";
-      sctx.fillText(`G${gi + 1}`, Math.max(0, x0) + 4, top - 5);
+      sctx.fillText(`G${gi + 1}`, Math.max(MARGIN_PX, x0) + 4, top - 5);
     });
 
     // Ruler
@@ -398,8 +430,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     const stepSec = rulerStepSec(pxPerSecond, 64);
     const startT = Math.floor(visibleStart / stepSec) * stepSec;
     for (let t = startT; t <= visibleEnd; t += stepSec) {
-      const x = (t - scrollSec) * pxPerSecond;
-      if (x < 0 || x > W) continue;
+      const x = (t - baseSec) * pxPerSecond + MARGIN_PX;
+      if (x < MARGIN_PX || x > W + MARGIN_PX) continue;
       sctx.fillRect(x, 0, 1, 8);
       sctx.fillText(rulerLabelSec(t), x + 3, 8);
     }
@@ -407,10 +439,14 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     staticDirtyRef.current = false;
     // 开发模式渲染计数器：静态层重建后递增
     staticCountRef.current++;
-  }, [clips, sources, pxPerSecond, scrollSec, W, H, getSheet, imgVersion, waveformVersion, keyframes, dpr]);
+  };
+  drawStaticRef.current = drawStatic;
 
   // ---- 动态层绘制（主 canvas）：blit 静态层 + 播放头/选中高亮/标记点 ----
-  const draw = useCallback(() => {
+  // P1-PERF-3：改用 useRef 模式，rAF 调用 drawRef.current() 持有最新闭包
+  const drawRef = useRef<() => void>(() => {});
+  const lastRenderCountUpdateRef = useRef(0);
+  const draw = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     // 开发模式渲染计数器：动态层每次绘制递增
@@ -421,11 +457,15 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
 
     // 静态层脏时先重建离屏 canvas
     if (staticDirtyRef.current) {
-      drawStatic();
+      drawStaticRef.current();
     }
-    // blit 静态层到主 canvas（设备像素 → CSS 像素映射）
+    // 切片61：blit 静态层到主 canvas，按 scrollSec 偏移计算源坐标
+    // 源坐标 = (MARGIN_PX + offsetPx) * dpr，源宽 = W * dpr（设备像素，不受 setTransform 影响）
     if (staticCanvasRef.current) {
-      ctx.drawImage(staticCanvasRef.current, 0, 0, W * dpr, H * dpr, 0, 0, W, H);
+      const offsetPx = (scrollSec - staticScrollSecRef.current) * pxPerSecond;
+      ctx.drawImage(staticCanvasRef.current,
+        (MARGIN_PX + offsetPx) * dpr, 0, W * dpr, H * dpr,
+        0, 0, W, H);
     }
 
     const starts = clipStartsSec(clips, sources);
@@ -538,19 +578,25 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         ctx.restore();
       }
     }
-    // 开发模式触发计数器 div 重渲染（ref 变化本身不触发重渲染）
+    // 开发模式触发计数器 div 重渲染（P1-PERF-3：节流 100ms 避免每帧 setState 导致 draw→re-render→draw 循环）
     if (import.meta.env.MODE !== "production") {
-      setRenderCounts(c => c + 1);
+      const now = Date.now();
+      if (now - lastRenderCountUpdateRef.current > 100) {
+        lastRenderCountUpdateRef.current = now;
+        setRenderCounts(c => c + 1);
+      }
     }
-  }, [drawStatic, clips, sources, pxPerSecond, scrollSec, W, H, centerX, centerSec, multiSelectMode, selectedClipIds, markers, dpr, snapLineSec, dragReorder]);
+  };
+  drawRef.current = draw;
 
-  // P1-性能4：draw 调度引入 rAF 节流，pointermove 高频触发 setScrollSec 时合并到下一帧绘制，
-  // 避免每次 re-render 都同步执行 draw 造成主线程阻塞。新 draw 触发时 cancel 旧的 rAF。
+  // P1-PERF-3：rAF 调度改为无依赖数组，用 drawRef.current() 持有最新闭包
+  // 每次 re-render 都 cleanup + 重新调度（React 18 自动批处理确保同帧多次 setState 只触发一次 re-render）
+  // 去掉 [draw] 依赖避免 useCallback 重建触发 effect 重跑（drawRef.current 每渲染更新）
   const drawRafRef = useRef<number | null>(null);
   useEffect(() => {
     if (drawRafRef.current != null) cancelAnimationFrame(drawRafRef.current);
     drawRafRef.current = requestAnimationFrame(() => {
-      draw();
+      drawRef.current();
       drawRafRef.current = null;
     });
     return () => {
@@ -559,7 +605,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         drawRafRef.current = null;
       }
     };
-  }, [draw]);
+  });
 
   // ---- AI 计划 overlay：在主 canvas 之上绘制半透明矩形覆盖层 (L-06) ----
   // 独立 canvas + 绝对定位 + pointer-events:none，不干扰主 canvas 触摸交互。
@@ -759,14 +805,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     if (dragReorderRef.current) {
       const rect = (e.currentTarget as HTMLCanvasElement).getBoundingClientRect();
       const x = e.clientX - rect.left;
-      // 间隙位置数组：gapsX[0]=开头, gapsX[i]=clip[i-1] 末尾, ..., gapsX[N]=末尾
-      const starts = clipStartsSec(clips, sources);
-      const gapsX: number[] = [0];
-      for (let i = 0; i < clips.length; i++) {
-        const s = starts[i];
-        const dur = clipDurSec(clips[i], sources);
-        gapsX.push((s - scrollSec) * pxPerSecond + dur * pxPerSecond);
-      }
+      // P1-PERF-2：复用 useMemo 缓存的 gapsX，避免每次 pointermove 重复计算
       // 找到 x 最近的间隙
       let nearestIdx = 0;
       let minDist = Math.abs(x - gapsX[0]);
@@ -847,14 +886,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       dragReorderRef.current = null;
       const indicatorX = dragReorder?.indicatorX ?? 0;
       setDragReorder(null);
-      // 根据 indicatorX 计算目标间隙索引（在原 clips 数组中的插入位置）
-      const starts = clipStartsSec(clips, sources);
-      const gapsX: number[] = [0];
-      for (let i = 0; i < clips.length; i++) {
-        const s = starts[i];
-        const dur = clipDurSec(clips[i], sources);
-        gapsX.push((s - scrollSec) * pxPerSecond + dur * pxPerSecond);
-      }
+      // P1-PERF-2：复用 useMemo 缓存的 gapsX，避免重复计算
       let toIndex = 0;
       let minDist = Math.abs(indicatorX - gapsX[0]);
       for (let i = 1; i < gapsX.length; i++) {
