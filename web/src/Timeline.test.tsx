@@ -1004,7 +1004,6 @@ describe("Timeline draw useRef + viewVersion (切片59)", () => {
     fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 100, clientY: 50 });
     fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 90, clientY: 50 });
     fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 90, clientY: 50 });
-    const countBefore = fillRectMock.mock.calls.length + strokeRectMock.mock.calls.length;
 
     // rerender 传入新 scrollSec=5 → drawRef.current 更新为持有 scrollSec=5 的闭包
     fillRectMock.mockClear();

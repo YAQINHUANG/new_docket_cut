@@ -114,7 +114,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
 
   // 视图版本：ResizeObserver 等触发重绘但不涉及静态层内容变化的场景用（P1-PERF-4）
   // 与 imgVersion/waveformVersion 区分：后者触发静态层重建（内容变化），前者只触发 draw（布局变化）
-  const [viewVersion, setViewVersion] = useState(0);
+  const [, setViewVersion] = useState(0);
 
   // O-06 磁吸辅助线：snap 命中时记录目标秒，draw 时绘制顶到底虚线(issue5)
   // null 时不绘制；pointerUp 时清空，避免遗留残留指示

@@ -79,7 +79,7 @@ type server struct {
 	d       Deps
 	mu      sync.Mutex
 	exports map[int64]*expState
-	// aiSessions 记录已采纳 AI 建议的 sessionID → 采纳时间，后续操作标记 suggested_by_ai=true (P1 TODO 补全)。
+	// aiSessions 记录已采纳 AI 建议的 sessionID → 采纳时间，后续操作标记 suggested_by_ai=true。
 	// value 为 time.Time 用于定期清理过期条目，避免 NAS 24/7 长期运行内存累积 (V33 P2-6)。
 	aiSessions sync.Map
 	// cookieSameSite v1.5 新增：login/logout 设置 cookie 时使用的 SameSite 模式，从 Deps 注入。
@@ -1849,7 +1849,7 @@ func (s *server) logAction(c *gin.Context, projectID int64, actionType string, c
 // before/after 为空串时等价于 logAction（参数操作）。
 func (s *server) logActionSnapshot(c *gin.Context, projectID int64, actionType string, clipID int64, paramsJSON, before, after string) {
 	// sessionID 存储 token 的 SHA-256 哈希前 16 位，仅用于关联，不可反查原 token (M-安全)
-	// 若该 session 已采纳 AI 建议，标记 suggested_by_ai=true (P1 TODO 补全)
+	// 若该 session 已采纳 AI 建议，标记 suggested_by_ai=true
 	sessionID := ""
 	suggestedByAI := false
 	if cookie, err := c.Cookie(cookieName); err == nil && cookie != "" {
@@ -3619,7 +3619,7 @@ func (s *server) acceptAISuggestionHandler(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	// 标记该 session 后续操作为 AI 建议来源 (P1 TODO 补全)。
+	// 标记该 session 后续操作为 AI 建议来源。
 	// value 为 time.Now()，定期清理超过 7 天的条目，避免 NAS 24/7 长期运行内存累积 (V33 P2-6)。
 	if cookie, err := c.Cookie(cookieName); err == nil && cookie != "" {
 		h := sha256.Sum256([]byte(cookie))

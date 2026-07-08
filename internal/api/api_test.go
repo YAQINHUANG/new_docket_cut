@@ -3728,7 +3728,7 @@ func TestRejectAISuggestionLogsAction(t *testing.T) {
 }
 
 // TestAcceptSuggestionMarksSubsequentActions 验证采纳 AI 建议后，
-// 该 session 后续操作标记 suggested_by_ai=true (P1 TODO 补全)。
+// 该 session 后续操作标记 suggested_by_ai=true。
 func TestAcceptSuggestionMarksSubsequentActions(t *testing.T) {
 	srv, st := testServerWithStore(t)
 	jar, _ := cookiejar.New(nil)

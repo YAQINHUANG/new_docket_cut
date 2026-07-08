@@ -338,7 +338,7 @@ describe("SourceBrowser metaCache 批量更新（v1.9 切片64 P1-PERF-6）", ()
     mockBrowse.mockResolvedValue(entries);
 
     // probeFile 返回元数据（每个文件相同，用 getAllByText 验证）
-    mockProbeFile.mockImplementation((path: string) =>
+    mockProbeFile.mockImplementation(() =>
       Promise.resolve({ codec: "h264", width: 1920, height: 1080, duration_sec: 10, fps: 30 })
     );
 

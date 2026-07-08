@@ -2,6 +2,54 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v1.9] - 2026-07-08
+
+v1.9 P2 代码质量清理：基于第一性原理分析（崩溃风险 > 正确性 > 性能 > 测试覆盖），针对 v1.7/v1.8 审核报告遗留的 P2 问题进行清理，修复 2 个崩溃风险（fps=0/naturalHeight=0 除零）+ 1 个重入保护 + 3 个性能优化，经 4 维度对抗性审核修复 1 P0 + 3 P1 + 1 P2。
+
+### 修复
+- **正确性 P2-CORR-4**：Timeline.tsx stepSec 计算增加 fps=0 防护（fpsOfClip 返回 0 时回退到 30fps，避免步进按钮 Infinity 崩溃）
+- **正确性 P2-CORR-5**：Timeline.tsx 缩略图 aspect 计算增加 naturalHeight=0 防护（回退到默认 thumbW=bh，避免 NaN/Infinity）
+- **正确性 P2-CORR-7**：main.tsx bootstrap 增加重入保护（模块级 bootstrapped 标志位 + __resetBootstrapForTest 编译时常量隔离）
+- **性能 P1-PERF-6**：SourceBrowser metaCache 批量更新（Promise.allSettled + 按批次(4个)合并 setMetaCache，重渲染减少 75%）
+- **性能 P2-PERF-1(v1.8)**：Timeline clipStartsSec useMemo 缓存（drawStatic/draw/handlePointerDown 复用）
+- **性能 P2-PERF-1**：native.ts getNativePref 浏览器分支去 async（Promise.resolve(localStorage.getItem(key))）
+
+### 测试
+- 新增 9 测试（切片63 3 + 切片64 6）
+- Go 13 包全绿 + 前端 553 测试全绿 + tsc 0 error + build 成功
+
+### 文档
+- CHANGELOG [v1.9] 章节
+- AGENTS.md/CLAUDE.md V49 修订记录
+- 路线图 README 切片 63-65 行
+- v1.9 审核报告 docs/review-v1.9-audit.md（1 P0 + 5 P1 + 13 P2，P0 和 3 P1 已修复）
+
+### 已知限制
+- v1.9 遗留 5 项 P2 测试缺口（P2-TEST-2/4/5/6/7），登记为 v2.0 后续处理
+
+## [v1.8] - 2026-07-08
+
+v1.8 Timeline 性能重构：基于第一性原理分析（正确性 > 交付），针对 v1.7 审核报告遗留的 4 项性能问题（P0-PERF-2 + P1-PERF-2/3/4）进行前端 Timeline 核心组件重构，通过 draw useRef 模式、gapsX useMemo 缓存、静态层视口偏移 blit 三项改造，消除滚动/拖动排序/缩放三个核心交互的性能瓶颈。
+
+### 新增
+- **切片59 draw useRef + viewVersion 独立**（P1-PERF-3 + P1-PERF-4）：draw/drawStatic 改为 useRef 模式（drawRef.current 持有最新闭包）；rAF 调度 useEffect 改为无依赖数组 + early-return coalesce（同帧多次渲染只调度一次 rAF）；新增 viewVersion state 专用于 ResizeObserver 触发重绘（不再借用 imgVersion）；imgVersion 专用于图片加载完成触发静态层重建；dev 模式 setRenderCounts 改为 ref + 节流更新避免每帧 setState 循环
+- **切片60 gapsX useMemo 缓存**（P1-PERF-2）：gapsX 计算提取为 useMemo + dragReorder 门控（非 reorder 态返回 null 避免无效重算+数组分配）；handlePointerMove/Up 复用同一 gapsX 缓存
+- **切片61 静态层视口偏移 blit**（P0-PERF-2）：scrollSec 变化不再触发静态层重建，改为 blit 偏移（MARGIN_PX = W*0.5 既是绘制扩展量也是重建触发线）；drawStatic 绘制范围扩大到视口+margin；新增 staticScrollSecRef 追踪静态层绘制时的 scrollSec；draw 动态层 blit 时源坐标乘 dpr 适配高 DPI；|offset| >= MARGIN_PX 时触发重建
+- **切片62 4 维度对抗性审核 + 文档闭环 + tag v1.8**
+
+### 测试
+- 新增 ~18 测试（切片59 7 + 切片60 5 + 切片61 8，含修改测试 #13 为超出 margin 场景）
+- Go 13 包全绿 + 前端 540+ 测试全绿 + tsc 0 error + build 成功
+
+### 文档
+- CHANGELOG [v1.8] 章节
+- AGENTS.md/CLAUDE.md V48 修订记录
+- 路线图 README V33 修订 + 切片 59-62 行
+- review-v1.7-p2-audit.md 标注 P0-PERF-2 + P1-PERF-2/3/4 已修复
+
+### 已知限制
+- v1.8 为前端 Timeline 性能重构，不涉及后端性能改造（P-03 中线帧 p95 仍为 v1.0 基线 286ms）
+
 ## [v1.6] - 2026-07-08
 
 v1.6 L-11 手机原生 App MVP 代码层实现：基于第一性原理分析（完整性 > 正确性 > 交付），完成 Capacitor WebView 壳方案代码层（切片53-55），覆盖阶段 1（原生壳集成）和阶段 2（原生增强）的代码实现。经 4 维度对抗性审核（0 P0+9 P1+19 P2），P1 全部修复，P2 留档待后续处理。工程层（`npx cap add android`、Android Studio 构建、真机签名安装）留待用户手动执行。
