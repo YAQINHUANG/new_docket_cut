@@ -291,6 +291,39 @@ v1.8 Timeline 性能重构：基于第一性原理分析（正确性 > 交付）
 ### 已知限制
 - v1.8 为前端 Timeline 性能重构，不涉及后端性能改造（P-03 中线帧 p95 仍为 v1.0 基线 286ms）
 
+## [v1.7] - 2026-07-08
+
+v1.7 P2 扫尾 + 状态栏沉浸式：基于第一性原理分析（完整性 > 正确性 > 交付），重新审核 v1.6 代码发现 68 问题（0 P0+8 P1+26 P2 跨维度去重），修复 5 P1 + 3 P2 关键项；集成 @capacitor/status-bar 8.x 实现状态栏沉浸式代码层（L-11 阶段 3 可选项提前到 v1.7）；修正 v1.6 CHANGELOG 事实性错误并完成文档闭环。
+
+### 新增
+- **状态栏沉浸式代码层集成**（切片57）：`web/package.json` 新增 `@capacitor/status-bar` 8.x 依赖；`native.ts` 新增 `setStatusBarStyle()` helper（动态 import + isNativePlatform 守卫 + try/catch 浏览器静默降级 + 模式与 hapticLight 一致）；`main.tsx` bootstrap 调用 setStatusBarStyle fire-and-forget 不阻塞首屏渲染；`capacitor.config.json` 配置 StatusBar 插件（overlaysWebView: true + style: DARK）；`native.test.ts` 新增 @capacitor/status-bar vi.mock + 3 测试（浏览器 no-op / 原生调用 setOverlaysWebView+setStyle / 桥接失败 console.warn）；`main.test.tsx` vi.mock("./native") 追加 setStatusBarStyle stub
+- **v1.7 P2 审核报告**（切片56）：`docs/review-v1.7-p2-audit.md` 持久化 4 维度对抗性审核结果（安全 0 P0+3 P1+7 P2 / 正确性 0 P0+2 P1+7 P2 / 性能 0 P0+3 P1+6 P2 / 测试覆盖 8 P0+10 P1+9 P2），跨维度去重后 0 P0+8 P1+26 P2
+- **Timeline snap 节流测试**（切片56 P0-TEST-8）：验证 ref 追踪 snap 目标避免闭包陈旧导致 haptic 误触发（同一 snap 目标连续 pointermove 仅触发一次 haptic）
+
+### 修复
+- **安全 P1**: main.tsx bootstrap 错误日志脱敏（sanitizeError 函数仅记录错误类型，避免泄露 apiBase 等敏感配置到 logcat）
+- **安全 P1**: SourceBrowser 文件类型校验修复空字符串绕过（原 `file.type && file.type.startsWith("video/")` 短路导致空类型绕过，改为 `!file.type || !file.type.startsWith("video/")`）
+- **安全 P1**: SourceBrowser blob.type 扩展名白名单校验（VIDEO_EXTS Set 防止恶意/异常 subtype 注入，非已知视频扩展名回退到 mp4）
+- **正确性 P1**: main.tsx setStatusBarStyle 改为 fire-and-forget（原 await 阻塞首屏渲染无超时，改为 `.catch()` 不阻塞 render）
+- **正确性 P1**: Timeline handlePointerUp 使用 dragReorderXRef.current 替代 dragReorder?.indicatorX state（避免闭包陈旧导致指示线位置滞后）
+- **性能 P2**: native.ts hapticsModulePromise reject 时清除缓存允许重试（原 reject 后缓存永久持有失败 promise 导致后续调用全部失败）
+- **正确性 P2**: Timeline handlePointerUp 清空 lastSnapRef.current（跨手势 re-snap 同一目标时仍触发触觉，避免首次 snap 后第二次手势同目标无触觉）
+- **正确性 P2**: SourceBrowser onUploadComplete 包裹 try/catch 避免 unhandled rejection（原 onUploadComplete 抛错会被误报为上传失败）
+
+### 测试
+- 新增 4 测试（native 3：状态栏浏览器 no-op / 原生调用 / 桥接失败；Timeline 1：P0-TEST-8 snap 节流 ref 追踪验证）
+- Go 13 包全绿 + 前端 525 测试全绿 + tsc 0 error + build 成功
+
+### 文档
+- 修正 v1.6 CHANGELOG 第 41 行"19 项 P2 问题已记录在 v1.6 计划文档"事实性错误（P0-2）
+- L-11 设计文档 §8.4 状态栏适配章节标注 v1.7 代码层完成；§9 阶段 3 状态栏从"可选增强"提前到 v1.7 代码层完成（推送通知+CI/CD 仍留阶段 3）
+- 路线图 README V32 修订 + 切片 56-58 行
+- AGENTS.md/CLAUDE.md V47 修订记录 + 已知限制段新增"状态栏沉浸式未经真机验证"
+
+### 已知限制
+- 状态栏沉浸式未经真机验证（需 Android 真机确认 overlaysWebView 行为与 safe-area 配合）
+- v1.7 P2 审核报告 26 项 P2 中 19 项为代码质量打磨（注释措辞/命名规范等），7 项已修复，其余接受现状
+
 ## [v1.6] - 2026-07-08
 
 v1.6 L-11 手机原生 App MVP 代码层实现：基于第一性原理分析（完整性 > 正确性 > 交付），完成 Capacitor WebView 壳方案代码层（切片53-55），覆盖阶段 1（原生壳集成）和阶段 2（原生增强）的代码实现。经 4 维度对抗性审核（0 P0+9 P1+19 P2），P1 全部修复，P2 留档待后续处理。工程层（`npx cap add android`、Android Studio 构建、真机签名安装）留待用户手动执行。
@@ -328,39 +361,6 @@ v1.6 L-11 手机原生 App MVP 代码层实现：基于第一性原理分析（�
 - Android Studio 构建 release APK + 签名
 - 真机安装验证：相册选片 / 触觉反馈 / Preferences 持久化 / HTTPS 自签证书信任
 - 19 项 P2 问题详情未持久化到任何文档（v1.6 CHANGELOG 原表述"已记录在 v1.6 计划文档"为事实性错误，v1.7 已修正并重新审核持久化到 docs/review-v1.7-p2-audit.md）
-
-## [v1.7] - 2026-07-08
-
-v1.7 P2 扫尾 + 状态栏沉浸式：基于第一性原理分析（完整性 > 正确性 > 交付），重新审核 v1.6 代码发现 68 问题（0 P0+8 P1+26 P2 跨维度去重），修复 5 P1 + 3 P2 关键项；集成 @capacitor/status-bar 8.x 实现状态栏沉浸式代码层（L-11 阶段 3 可选项提前到 v1.7）；修正 v1.6 CHANGELOG 事实性错误并完成文档闭环。
-
-### 新增
-- **状态栏沉浸式代码层集成**（切片57）：`web/package.json` 新增 `@capacitor/status-bar` 8.x 依赖；`native.ts` 新增 `setStatusBarStyle()` helper（动态 import + isNativePlatform 守卫 + try/catch 浏览器静默降级 + 模式与 hapticLight 一致）；`main.tsx` bootstrap 调用 setStatusBarStyle fire-and-forget 不阻塞首屏渲染；`capacitor.config.json` 配置 StatusBar 插件（overlaysWebView: true + style: DARK）；`native.test.ts` 新增 @capacitor/status-bar vi.mock + 3 测试（浏览器 no-op / 原生调用 setOverlaysWebView+setStyle / 桥接失败 console.warn）；`main.test.tsx` vi.mock("./native") 追加 setStatusBarStyle stub
-- **v1.7 P2 审核报告**（切片56）：`docs/review-v1.7-p2-audit.md` 持久化 4 维度对抗性审核结果（安全 0 P0+3 P1+7 P2 / 正确性 0 P0+2 P1+7 P2 / 性能 0 P0+3 P1+6 P2 / 测试覆盖 8 P0+10 P1+9 P2），跨维度去重后 0 P0+8 P1+26 P2
-- **Timeline snap 节流测试**（切片56 P0-TEST-8）：验证 ref 追踪 snap 目标避免闭包陈旧导致 haptic 误触发（同一 snap 目标连续 pointermove 仅触发一次 haptic）
-
-### 修复
-- **安全 P1**: main.tsx bootstrap 错误日志脱敏（sanitizeError 函数仅记录错误类型，避免泄露 apiBase 等敏感配置到 logcat）
-- **安全 P1**: SourceBrowser 文件类型校验修复空字符串绕过（原 `file.type && file.type.startsWith("video/")` 短路导致空类型绕过，改为 `!file.type || !file.type.startsWith("video/")`）
-- **安全 P1**: SourceBrowser blob.type 扩展名白名单校验（VIDEO_EXTS Set 防止恶意/异常 subtype 注入，非已知视频扩展名回退到 mp4）
-- **正确性 P1**: main.tsx setStatusBarStyle 改为 fire-and-forget（原 await 阻塞首屏渲染无超时，改为 `.catch()` 不阻塞 render）
-- **正确性 P1**: Timeline handlePointerUp 使用 dragReorderXRef.current 替代 dragReorder?.indicatorX state（避免闭包陈旧导致指示线位置滞后）
-- **性能 P2**: native.ts hapticsModulePromise reject 时清除缓存允许重试（原 reject 后缓存永久持有失败 promise 导致后续调用全部失败）
-- **正确性 P2**: Timeline handlePointerUp 清空 lastSnapRef.current（跨手势 re-snap 同一目标时仍触发触觉，避免首次 snap 后第二次手势同目标无触觉）
-- **正确性 P2**: SourceBrowser onUploadComplete 包裹 try/catch 避免 unhandled rejection（原 onUploadComplete 抛错会被误报为上传失败）
-
-### 测试
-- 新增 4 测试（native 3：状态栏浏览器 no-op / 原生调用 / 桥接失败；Timeline 1：P0-TEST-8 snap 节流 ref 追踪验证）
-- Go 13 包全绿 + 前端 525 测试全绿 + tsc 0 error + build 成功
-
-### 文档
-- 修正 v1.6 CHANGELOG 第 41 行"19 项 P2 问题已记录在 v1.6 计划文档"事实性错误（P0-2）
-- L-11 设计文档 §8.4 状态栏适配章节标注 v1.7 代码层完成；§9 阶段 3 状态栏从"可选增强"提前到 v1.7 代码层完成（推送通知+CI/CD 仍留阶段 3）
-- 路线图 README V32 修订 + 切片 56-58 行
-- AGENTS.md/CLAUDE.md V47 修订记录 + 已知限制段新增"状态栏沉浸式未经真机验证"
-
-### 已知限制
-- 状态栏沉浸式未经真机验证（需 Android 真机确认 overlaysWebView 行为与 safe-area 配合）
-- v1.7 P2 审核报告 26 项 P2 中 19 项为代码质量打磨（注释措辞/命名规范等），7 项已修复，其余接受现状
 
 ## [v1.5] - 2026-07-08
 
@@ -412,6 +412,41 @@ v1.4 最终质量闭环：基于第一性原理分析（正确性 > 完整性 > 
 ### 测试
 - 新增 4 测试：SourceLibrary A→B→C 竞态 + WS 推送竞态 + EditorPage 卸载清理 timer + clearLastActionSoon 单 timer 复用
 - Go 13 包全绿 + 前端 461 测试全绿 + tsc 0 error + build 成功
+
+## [v1.3] - 2026-07-07
+
+v1.3 质量打磨：基于第一性原理分析（正确性 > 完整性 > 交付），完成 P2 批量修复（12 项分 4 批次）+ 4 维度对抗性审核修复（4 P1+4 P2），关闭 v1.2 遗留 P2 项。
+
+### 新增
+- **切片44 批次1 正确性+SW 可靠性**: EditorPage prevPidRef 切换清空防闪烁 + refreshReqId 竞态保护 + StoragePanel reqIdRef 竞态保护 + storageHandler FreeRatio 错误返回 free_ratio=-1 + lowSpaceThreshold 常量提取 + SW activate 保留旧缓存防 chunk 404
+- **切片44 批次2 SW 代码质量**: CacheFirst catch 块死代码删除 + trimCache 注释修正
+- **切片44 批次3 代码质量**: updateWeightsForAction 移除 trim case + api_test.go trim 注释更新
+- **切片44 批次4 性能/UX**: StoragePanel refresh 失败调用 onError
+
+### 修复
+- **4 维度对抗性审核修复**（4 P1+4 P2）: 测试覆盖 P1 + 正确性 P2（free_ratio=0→-1 语义矛盾修复，前端 fmtPct(-1) 显示"未知"）+ 安全 P2 + O-04 测试时序修复
+
+### 测试
+- Go 13 包全绿 + 前端 457 测试全绿 + tsc 0 error + build 成功
+- Docker 重建 + smoke-e2e 16/16 PASS
+
+## [v1.2] - 2026-07-07
+
+v1.2 核心功能补全与 PWA 支持：基于第一性原理分析（完整性 > 正确性 > 交付），重新启用 L-16 标记点、新增 PWA 支持、存储管理 UI，并按用户要求彻底移除 O-05 修剪手柄，完成多维度交叉对抗性审核修复。
+
+### 新增
+- **切片40 L-16 标记点重新启用**: SnapshotData Markers 字段 + restoreProjectTx 事务化恢复 + addMarker/deleteMarker PushHistory（undo/redo 支持）+ EditorPage markers state + Timeline props（markers/onAddMarker/onDeleteMarker）
+- **切片41 PWA 支持**: manifest.json standalone + 192/512/maskable/180 图标 + Service Worker 路由策略表（/api/*/files/*/exports/* NetworkOnly + ws/wss 放行 + 静态资源 CacheFirst + index.html NetworkFirst + skipWaiting+clients.claim+旧缓存清理）+ iOS meta 标签 + gen-pwa-icons.go
+- **切片42 存储管理 UI**: store.DeleteOrphanSource 原子删除（AND id NOT IN SELECT source_id FROM clips）+ api.deleteOrphanSourceHandler 鉴权+归属校验+409 并发保护 + cleanupSourceFiles 5 磁盘路径 + StoragePanel 组件（二次确认+3 秒复位）
+
+### 移除
+- **O-05 修剪手柄彻底移除**（用户明确"不需要"）: 删除后端 trimHandler + /clips/:cid/trim 路由 + timeline/ops.go Trim 纯函数 + 前端 api.ts trimClip 函数 + 全部相关测试
+
+### 修复
+- **切片43 v1.2 多维度交叉对抗性审核修复**（2P0+13P1+13P2 → 修复 6 项 P0/P1 代码 + 9 项 P0/P1 测试 + 1 项 omitempty 缺陷）: 跨项目文件共享保护 CountSourcesByPath + 旧格式快照 markers 保护 + 路径穿越校验 + markers 数据校验 + NOT IN 子查询限定 + SW 缓存上限 + storageHandler 错误处理
+
+### 测试
+- Go 13 包全绿 + 前端 449 测试全绿 + tsc 0 error
 
 ## [v1.1] - 2026-07-02
 
