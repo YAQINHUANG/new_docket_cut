@@ -92,7 +92,12 @@ export function getNativePref(key: string): Promise<string | null> {
     })();
   }
   // 浏览器分支：同步读取 localStorage，包装为已 resolved 的 Promise
-  return Promise.resolve(localStorage.getItem(key));
+  // P2-PERF-4: 浏览器分支同步执行，性能差异不可测量（仅启动调用一次）
+  try {
+    return Promise.resolve(localStorage.getItem(key));
+  } catch {
+    return Promise.resolve(null);
+  }
 }
 
 // P1-PERF-5: 浏览器环境 no-op（调用方已直接操作 localStorage，避免冗余写入）

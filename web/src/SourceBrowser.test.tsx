@@ -551,3 +551,72 @@ describe("SourceBrowser metaCache 批量更新（v1.9 切片64 P1-PERF-6）", ()
     expect(updateCount).toBeGreaterThanOrEqual(1);
   });
 });
+
+// ============================================================================
+// v2.2 P2-PERF-2: probeFile 单文件超时保护测试
+// 慢文件（>10s）触发 withTimeout reject，由 Promise.allSettled 静默跳过，
+// 不拖慢同批次快速文件的元数据缓存。
+// ============================================================================
+describe("SourceBrowser probeFile 超时保护（v2.2 P2-PERF-2）", () => {
+  beforeEach(() => {
+    mockBrowse.mockReset();
+    mockProbeFile.mockReset();
+    mockProbeFile.mockResolvedValue(null);
+    mockUploadSource.mockReset();
+    mockUploadSource.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("P2-PERF-2: probeFile 超时后跳过（rejected 项静默跳过），其他快速文件正常缓存", async () => {
+    // 使用 fake timers 避免真实等待 10s 超时
+    vi.useFakeTimers();
+    const entries = [
+      makeEntry("slow.mp4", "/test/slow.mp4"),
+      makeEntry("fast.mp4", "/test/fast.mp4"),
+    ];
+    mockBrowse.mockResolvedValue(entries);
+    // slow.mp4 延迟 15s（超过 10s 超时阈值），fast.mp4 立即返回
+    mockProbeFile.mockImplementation((path: string) => {
+      if (path === "/test/slow.mp4") {
+        return new Promise((res) => setTimeout(
+          () => res({ codec: "h264", width: 640, height: 480, duration_sec: 5 }),
+          15000,
+        ));
+      }
+      return Promise.resolve({ codec: "h264", width: 1920, height: 1080, duration_sec: 10, fps: 30 });
+    });
+
+    render(<SourceBrowser basePath="/test" onImport={() => {}} projectId={1} />);
+
+    // 推进 microtask 让 useEffect 触发 + browse 完成 + probeFile 发起
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    // 两个文件的 probeFile 均已发起
+    expect(mockProbeFile).toHaveBeenCalledTimes(2);
+
+    // 批次内 slow.mp4 仍在等待超时，整个批次尚未 setState
+    expect(screen.queryByText("1920x1080")).toBeNull();
+
+    // 推进时间 10s，触发 withTimeout 的超时 reject
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10000);
+    });
+
+    // slow.mp4 超时后被 allSettled 标记为 rejected，静默跳过（不显示 640x480）
+    expect(screen.queryByText("640x480")).toBeNull();
+    // fast.mp4 正常缓存，元数据显示
+    expect(screen.getByText("1920x1080")).toBeInTheDocument();
+
+    // 继续推进时间到 15s，slow.mp4 原始 promise resolve（但已超时，不应进入 metaCache）
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(screen.queryByText("640x480")).toBeNull();
+    // fast.mp4 元数据仍稳定显示
+    expect(screen.getByText("1920x1080")).toBeInTheDocument();
+  });
+});

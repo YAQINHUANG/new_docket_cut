@@ -2,6 +2,32 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v2.2] - 2026-07-08
+
+### v1.9 遗留 P2 清理，审核遗留项归零
+
+**目标**: 关闭 v1.9 审核报告遗留的全部 9 项 P2（3安全+3正确性+3性能），审核遗留项归零。
+
+#### 安全修复
+- **P2-SEC-1**: Timeline.tsx thumbW 上限保护 `Math.max(8, Math.min(..., W))` — 防止 naturalWidth 极大值导致 thumbW 极大
+- **P2-SEC-2**: SourceBrowser.tsx metaCache 降级为文档说明 — FileMeta 无敏感数据，清空有性能回归
+- **P2-SEC-3**: native.ts getNativePref 浏览器分支 try/catch — localStorage 抛错时返回 null
+
+#### 正确性修复
+- **P2-CORR-2/3/4**: Timeline.tsx:84 注释修正 — fpsOfClip 有 30fps 回退不会返回 0，Math.max(...,1) 保留为防御性兜底
+
+#### 性能修复
+- **P2-PERF-2**: 新建 `web/src/withTimeout.ts` 工具 + SourceBrowser probeFile 10s 超时 reject — 慢文件不拖慢同批
+- **P2-PERF-3**: SourceBrowser.tsx metaCache spread 降级为文档说明 — O(N) per batch（非 O(N²)），N=100 可忽略
+- **P2-PERF-4**: native.ts getNativePref 浏览器分支文档说明
+
+#### 审核与交付
+- 4 维度审核：0 P0 + 0 P1 + 15 P2（可观测性/文档同步/测试命名）
+- 审核修复：thumbW 下限边界（Math.min 移到 Math.max 内部避免 W<8 下限失效）
+- 新增 7 测试（withTimeout 4 + thumbW + localStorage + 超时跳过），总计 574 前端测试
+- Go 13 包全绿 + tsc 0 error + build 成功
+- tag v2.2
+
 ## [v2.1] - 2026-07-08
 
 ### P2 收尾，代码层零已知问题

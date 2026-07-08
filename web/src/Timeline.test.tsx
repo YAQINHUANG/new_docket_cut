@@ -1728,3 +1728,64 @@ describe("Timeline rAF 调度/清理机制 (P2-TEST-6)", () => {
     expect(drawCalls).toBeGreaterThan(0);
   });
 });
+
+// ============================================================================
+// v2.2 P2-SEC-1: thumbW 上限保护
+// 场景：naturalWidth=10000/naturalHeight=1 → aspect=10000 → thumbW 极大值
+// 修复前：thumbW = Math.max(8, Math.round(bh * 10000)) = 600000 >> W(390)
+// 修复后：thumbW = Math.min(Math.max(8, ...), W) → 不超过画布宽度 W
+// ============================================================================
+describe("Timeline thumbW 上限保护 (v2.2 P2-SEC-1)", () => {
+  beforeEach(() => {
+    fillRectMock.mockClear();
+    clearRectMock.mockClear();
+    strokeRectMock.mockClear();
+    drawImageMock.mockClear();
+  });
+
+  it("P2-SEC-1: naturalWidth=10000/naturalHeight=1 时 thumbW 不超过画布宽度 W", async () => {
+    const origImage = globalThis.Image;
+    // Mock Image：src setter 中同步触发 onload，模拟图片加载完成
+    class MockImageWide {
+      _src = "";
+      _onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      complete = false;
+      naturalWidth = 10000;  // 极宽图片
+      naturalHeight = 1;     // 高度 1（aspect=10000 → thumbW 极大）
+      get src() { return this._src; }
+      set src(v: string) {
+        this._src = v;
+        this.complete = true;  // 模拟加载完成
+        // 同步触发 onload → setImgVersion → 二次 drawStatic 时 getSheet 返回非 null
+        if (this._onload) this._onload();
+      }
+      get onload() { return this._onload; }
+      set onload(v: (() => void) | null) { this._onload = v; }
+    }
+    globalThis.Image = MockImageWide as unknown as typeof globalThis.Image;
+
+    try {
+      const { container } = render(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+      );
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      expect(container.querySelector("canvas")).toBeTruthy();
+
+      // 缩略图 drawImage 调用：call[8] === bh === 60（区别于 blit 的 call[8] === H === 100）
+      const thumbCalls = drawImageMock.mock.calls.filter(
+        (call) => call.length === 9 && call[8] === 60,
+      );
+      // 至少有一个缩略图绘制调用（验证测试非空）
+      expect(thumbCalls.length).toBeGreaterThan(0);
+      // 修复前：thumbW = Math.round(60 * 10000) = 600000 >> W(390)
+      // 修复后：thumbW = Math.min(600000, W) = 390
+      const W = 390;
+      thumbCalls.forEach((call) => {
+        expect(call[7] as number).toBeLessThanOrEqual(W);
+      });
+    } finally {
+      globalThis.Image = origImage;
+    }
+  });
+});

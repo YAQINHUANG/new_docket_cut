@@ -259,4 +259,23 @@ describe('native.ts helper（v1.6 L-11）', () => {
     await expect(setStatusBarStyle()).resolves.toBeUndefined();
     expect(warnSpy).toHaveBeenCalledWith('setStatusBarStyle failed:', 'Error');
   });
+
+  // 20. P2-SEC-3: 浏览器环境 getNativePref localStorage.getItem 抛错时返回 null
+  // 场景：隐私模式/存储被禁用时 localStorage.getItem 可能抛 SecurityError
+  // 修复前：Promise.resolve(localStorage.getItem(key)) 同步抛错 → 函数抛异常
+  // 修复后：try/catch 捕获 → 返回 Promise.resolve(null)
+  it('TestGetNativePrefReturnsNullWhenLocalStorageThrows: localStorage.getItem 抛错时返回 null 而非 reject', async () => {
+    mockState.isNative = false;
+    // mock localStorage.getItem 抛错（模拟隐私模式或存储被禁用）
+    const getItemSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('localStorage access denied');
+    });
+    try {
+      // 修复前：localStorage.getItem 同步抛错 → getNativePref 抛异常
+      // 修复后：try/catch 捕获 → 返回 Promise.resolve(null)
+      await expect(getNativePref('testKey')).resolves.toBeNull();
+    } finally {
+      getItemSpy.mockRestore();
+    }
+  });
 });

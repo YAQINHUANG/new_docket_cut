@@ -115,8 +115,12 @@
 | 70 | [v2.1 P2 收尾](2026-07-08-v2.1-p2-cleanup.md) | 文档修复(P2-SEC-1 baseline-v1.0.md 凭据脱敏) | ✅ 已实现（V51） |
 | 71 | [v2.1 P2 收尾](2026-07-08-v2.1-p2-cleanup.md) | 性能文档补充(P2-PERF-1 realdevice-v1.9-plan.md TC-06 退化路径) | ✅ 已实现（V51） |
 | 72 | [v2.1 P2 收尾](2026-07-08-v2.1-p2-cleanup.md) | 4 维度审核 0 P0+0 P1+0 P2+tag v2.1 | ✅ 已实现（V51） |
+| 73 | [v2.2 v1.9 P2 清理](2026-07-08-v2.2-v1.9-p2-cleanup.md) | 安全 P2(P2-SEC-1 thumbW 上限+P2-SEC-2 metaCache 降级文档+P2-SEC-3 getNativePref try/catch) | ✅ 已实现（V52） |
+| 74 | [v2.2 v1.9 P2 清理](2026-07-08-v2.2-v1.9-p2-cleanup.md) | 正确性 P2(P2-CORR-2/3/4 注释修正：fpsOfClip 30fps 回退+Math.max 防御性兜底) | ✅ 已实现（V52） |
+| 75 | [v2.2 v1.9 P2 清理](2026-07-08-v2.2-v1.9-p2-cleanup.md) | 性能 P2(P2-PERF-2 withTimeout+probeFile 超时+P2-PERF-3 metaCache 降级文档+P2-PERF-4 文档) | ✅ 已实现（V52） |
+| 76 | [v2.2 v1.9 P2 清理](2026-07-08-v2.2-v1.9-p2-cleanup.md) | 4 维度审核 0 P0+0 P1+15 P2+审核修复 thumbW 下限+tag v2.2 | ✅ 已实现（V52） |
 
-完成切片 1–6 即覆盖需求 V10 的全部首版核心(P0)。切片 7-72 已覆盖全部功能，v2.1 代码层零已知问题。L-11 代码层全部完成，APK 构建+真机验证留作用户手动执行。
+完成切片 1–6 即覆盖需求 V10 的全部首版核心(P0)。切片 7-76 已覆盖全部功能，v2.2 审核遗留项归零。L-11 代码层全部完成，APK 构建+真机验证留作用户手动执行。
 
 ## 数据模型演进（贯穿切片）
 

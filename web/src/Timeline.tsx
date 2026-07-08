@@ -81,7 +81,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   // 步进：按中线片段源 fps 把"帧"换算为秒，优先 clip.frame_fps(relink 安全)(issue3，与预览区可调一致)
   // 调速片段 1 源帧 = 1/(fps*speed) 时间线秒，故除以 speed 与 PreviewPlayer handleStep 一致
   // 防除零：speed=0 时回退到 0.01，避免 Infinity(P1-8)
-  // P2-CORR-4: fps=0 防护（relink 失败或元数据缺失时 fpsOfClip 可能返回 0），回退到 30fps
+  // 防御性兜底：fpsOfClip 正常不会返回 0（有 30fps 回退），但保留 Math.max(..., 1) 作为最后一道防线 (P2-CORR-2/3/4)
   const [stepGear, setStepGear] = useState(1);
   const centerClip = clipAtSec(clips, sources, centerSec);
   const safeSpeed = Math.max(centerClip?.speed ?? 1, 0.01);
@@ -304,7 +304,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       // 此时 aspect=Infinity 会导致 thumbW 极大值，回退到默认 thumbW=bh（probe 不存在时的行为）
       if (probe && probe.naturalHeight > 0) {
         const aspect = (probe.naturalWidth / 10) / (probe.naturalHeight / 10);
-        thumbW = Math.max(8, Math.round(bh * aspect));
+        thumbW = Math.max(8, Math.min(Math.round(bh * aspect), W));
       }
       const slots = thumbSlots(c.in_frame, c.out_frame, wClip, fpsOfClip(c, sources), thumbW);
       for (const slot of slots) {

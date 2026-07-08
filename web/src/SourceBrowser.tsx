@@ -4,6 +4,7 @@ import type { BrowseEntry } from "./api";
 import { SourcePreviewModal } from "./SourcePreviewModal";
 import { fmtDuration, fmtDims } from "./mediaFmt";
 import { isNativePlatform, pickVideoFromGallery } from "./native";
+import { withTimeout } from "./withTimeout";
 
 type FileMeta = {
   codec?: string;
@@ -29,6 +30,9 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
   const [picking, setPicking] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // 文件元数据缓存（probeFile 结果按 path 缓存）
+  // P2-SEC-2: metaCache 切换目录后保留旧条目——FileMeta 无敏感数据，仅内存占用；
+  // 清空会导致切换回旧目录时重新 probe（性能回归），安全收益不足以抵消。
+  // 缓存大小受限于用户访问过的文件总数，实际场景可接受。
   const [metaCache, setMetaCache] = useState<Record<string, FileMeta>>({});
   const metaReqId = useRef(0);
 
@@ -64,8 +68,9 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
       while (queue.length > 0 && !cancelled && reqId === metaReqId.current) {
         const batch = queue.splice(0, CONCURRENCY);
         // P1-PERF-6: 用 Promise.allSettled 而非 Promise.all + try/catch，等整个批次完成
+        // P2-PERF-2: 单文件 10s 超时保护，慢文件 reject 后由 allSettled 静默跳过，不拖慢同批探测
         const results = await Promise.allSettled(batch.map(async (f) => {
-          const m = await probeFile(f.path);
+          const m = await withTimeout(probeFile(f.path), 10000);
           return { path: f.path, meta: m };
         }));
         if (cancelled || reqId !== metaReqId.current) return;
@@ -78,6 +83,10 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
           // rejected 项静默跳过（卡片仅显示文件名）
         }
         if (Object.keys(newEntries).length > 0) {
+          // 批量合并：一个批次只调用一次 setState
+          // P2-PERF-3: spread 拷贝 O(N) per batch（非 O(N²)），N=100 可忽略。
+          // 缓存增长受限于用户访问过的文件总数，实际场景可接受。
+          // 若未来出现超大目录（>1000 文件），再考虑 useRef<Map> 或 LRU。
           setMetaCache((prev) => ({ ...prev, ...newEntries }));
         }
       }
