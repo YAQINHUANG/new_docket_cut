@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const { mockBrowse, mockProbeFile, mockUploadSource, mockPreviewModal } = vi.hoisted(() => ({
   mockBrowse: vi.fn<(path: string) => Promise<unknown[]>>(),
@@ -26,10 +26,15 @@ vi.mock("./mediaFmt", () => ({
   fmtDims: (w?: number, h?: number) => w && h ? `${w}x${h}` : "",
 }));
 
-const nativeMock = vi.hoisted(() => ({ isNative: false }));
+// P1-TEST-10: pickVideoFromGallery mock 可控（用 nativeMock.pickVideo 而非裸 vi.fn）
+// P1-TEST-11: nativeMock.isNative 需在 afterEach 重置，防止跨测试污染
+const nativeMock = vi.hoisted(() => ({
+  isNative: false,
+  pickVideo: vi.fn<() => Promise<Blob | null>>().mockResolvedValue(null),
+}));
 vi.mock("./native", () => ({
   isNativePlatform: () => nativeMock.isNative,
-  pickVideoFromGallery: vi.fn(),
+  pickVideoFromGallery: nativeMock.pickVideo,
 }));
 
 import { SourceBrowser } from "./SourceBrowser";
@@ -192,6 +197,15 @@ describe("SourceBrowser 预览按钮", () => {
     mockUploadSource.mockReset();
     mockUploadSource.mockResolvedValue(undefined);
     mockPreviewModal.mockClear();
+    // P1-TEST-11: 每个测试前重置 nativeMock 状态
+    nativeMock.isNative = false;
+    nativeMock.pickVideo.mockReset();
+    nativeMock.pickVideo.mockResolvedValue(null);
+  });
+
+  afterEach(() => {
+    // P1-TEST-11: 测试后恢复 isNative，防止跨 describe 污染
+    nativeMock.isNative = false;
   });
 
   it("视频文件行渲染预览按钮（▶）", async () => {
@@ -237,5 +251,66 @@ describe("SourceBrowser 预览按钮", () => {
     const galleryBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes("相册"));
     expect(galleryBtn).toBeDefined();
     nativeMock.isNative = false; // 恢复
+  });
+});
+
+// ---- v1.7 切片56 P0-TEST-4~5: 相册选择流程测试 ----
+describe("SourceBrowser 相册流程（v1.7 切片56 P0-TEST-4~5）", () => {
+  beforeEach(() => {
+    mockBrowse.mockReset();
+    mockProbeFile.mockReset();
+    mockProbeFile.mockResolvedValue(null);
+    mockUploadSource.mockReset();
+    mockUploadSource.mockResolvedValue(undefined);
+    nativeMock.isNative = true;
+    nativeMock.pickVideo.mockReset();
+    nativeMock.pickVideo.mockResolvedValue(null);
+  });
+
+  afterEach(() => {
+    nativeMock.isNative = false;
+  });
+
+  // P0-TEST-4: 相册选择成功后上传文件
+  it("P0-TEST-4: 相册选择成功后调用 uploadSource 上传文件", async () => {
+    mockBrowse.mockResolvedValue([]);
+    const mockBlob = new Blob(['video-data'], { type: 'video/mp4' });
+    nativeMock.pickVideo.mockResolvedValue(mockBlob);
+
+    const onUploadComplete = vi.fn();
+    const { container } = render(
+      <SourceBrowser basePath="/test" onImport={() => {}} projectId={1} online={true} onUploadComplete={onUploadComplete} />,
+    );
+
+    const galleryBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes("相册"));
+    expect(galleryBtn).toBeDefined();
+
+    await act(async () => {
+      fireEvent.click(galleryBtn!);
+    });
+
+    expect(nativeMock.pickVideo).toHaveBeenCalled();
+    await waitFor(() => expect(mockUploadSource).toHaveBeenCalled());
+    // P2-CORR-6: onUploadComplete 移出 try 后仍正常调用
+    await waitFor(() => expect(onUploadComplete).toHaveBeenCalled());
+  });
+
+  // P0-TEST-5: 相册选择取消（返回 null）不触发上传
+  it("P0-TEST-5: 相册选择取消时不调用 uploadSource", async () => {
+    mockBrowse.mockResolvedValue([]);
+    nativeMock.pickVideo.mockResolvedValue(null); // 用户取消
+
+    const { container } = render(
+      <SourceBrowser basePath="/test" onImport={() => {}} projectId={1} online={true} />,
+    );
+
+    const galleryBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes("相册"));
+
+    await act(async () => {
+      fireEvent.click(galleryBtn!);
+    });
+
+    expect(nativeMock.pickVideo).toHaveBeenCalled();
+    expect(mockUploadSource).not.toHaveBeenCalled();
   });
 });

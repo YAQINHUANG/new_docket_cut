@@ -78,3 +78,64 @@ describe("main.tsx bootstrap（v1.6 L-11）", () => {
     expect(mockSetNativePref).toHaveBeenCalledWith("apiBase", "https://fallback.api:8080");
   });
 });
+
+// v1.7 切片56 P0-TEST-1~3: bootstrap 错误处理测试
+// 验证各 catch 分支不阻塞启动流程，apiBase 仍能正确设置
+describe("main.tsx bootstrap 错误处理（v1.7 切片56 P0-TEST-1~3）", () => {
+  beforeEach(() => {
+    mockInitApiBase.mockClear();
+    mockSetApiBase.mockClear();
+    mockIsNative.mockClear();
+    mockGetNativePref.mockClear();
+    mockSetNativePref.mockClear();
+    mockIsNative.mockReturnValue(false);
+    mockGetNativePref.mockResolvedValue(null);
+    mockSetNativePref.mockResolvedValue(undefined);
+    localStorage.clear();
+    // 提供 #root 元素避免 P2-CORR-8 的 console.error 噪音
+    document.body.innerHTML = '<div id="root"></div>';
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  // P0-TEST-1: getNativePref 拒绝时 bootstrap 仍从 localStorage 恢复 apiBase
+  it("P0-TEST-1: getNativePref 拒绝时仍从 localStorage 恢复 apiBase", async () => {
+    mockIsNative.mockReturnValue(true);
+    mockGetNativePref.mockRejectedValue(new Error("Preferences bridge failed"));
+    localStorage.setItem("apiBase", "https://local.api:8080");
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await bootstrap();
+    // getNativePref 失败时应记录警告
+    expect(warnSpy).toHaveBeenCalled();
+    // 应从 localStorage 恢复 apiBase（P1-CORR-2: 优先信任 localStorage）
+    expect(mockSetApiBase).toHaveBeenCalledWith("https://local.api:8080");
+    warnSpy.mockRestore();
+  });
+
+  // P0-TEST-2: setNativePref 拒绝时不阻塞 apiBase 设置
+  it("P0-TEST-2: setNativePref 拒绝时不阻塞 apiBase 设置", async () => {
+    mockIsNative.mockReturnValue(true);
+    mockGetNativePref.mockResolvedValue(null);
+    mockSetNativePref.mockRejectedValue(new Error("Preferences write failed"));
+    localStorage.setItem("apiBase", "https://local.api:8080");
+    await bootstrap();
+    // 即使 setNativePref 失败，setApiBase 仍应被调用（setApiBase 在 try/catch 之外）
+    expect(mockSetApiBase).toHaveBeenCalledWith("https://local.api:8080");
+  });
+
+  // P0-TEST-3: localStorage.setItem 抛错时不阻塞 apiBase 设置
+  it("P0-TEST-3: localStorage.setItem 抛错时不阻塞 apiBase 设置", async () => {
+    mockIsNative.mockReturnValue(true);
+    mockGetNativePref.mockResolvedValue("https://native.api:8080");
+    // 模拟 localStorage.setItem 抛错（如 QuotaExceededError）
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("QuotaExceededError");
+    });
+    await bootstrap();
+    // 即使 localStorage.setItem 失败，setApiBase 仍应被调用
+    expect(mockSetApiBase).toHaveBeenCalledWith("https://native.api:8080");
+    setItemSpy.mockRestore();
+  });
+});

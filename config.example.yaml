@@ -5,8 +5,8 @@ server:
     - "./media"
 auth:
   username: "admin"
-  # 用 `go run ./cmd/hashpw <your-password>` 重新生成
-  password_hash: "$2a$10$qZhW/C0WtUxCubsZSgr2z.4GqMLsZ6fHWPeYnN19ESrXSgO.7n.Lu"
+  # P1-SEC-1: 占位符，部署前必须用 `go run ./cmd/hashpw <your-password>` 重新生成
+  password_hash: "REPLACE_WITH_HASH_FROM_go_run_cmd_hashpw"
 ffmpeg:
   bin: "ffmpeg"
   ffprobe: "ffprobe"
@@ -24,5 +24,4 @@ llm:
 # server:
 #   cors_allowed_origins: ["https://localhost"]  # Capacitor 原生壳 origin
 # auth:
-#   cookie_samesite: "none"  # 跨站 cookie，需配合 Secure（HTTPS）生效
-#   cookie_secure: true      # SameSite=None 必须 Secure
+#   cookie_samesite: "none"  # 跨站 cookie，Secure 由后端在 sameSite=none 时自动派生（P2-SEC-2: 无需单独配置 cookie_secure）

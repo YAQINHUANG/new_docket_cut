@@ -25,6 +25,8 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
   // 上传状态 (L-12)
   const [uploading, setUploading] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
+  // P2-CORR-3: 相册选择期间禁用按钮，防止重复触发
+  const [picking, setPicking] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // 文件元数据缓存（probeFile 结果按 path 缓存）
   const [metaCache, setMetaCache] = useState<Record<string, FileMeta>>({});
@@ -40,7 +42,11 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
         if (reqId !== browseReqId.current) return;
         setEntries(entries);
       })
-      .catch(() => {});
+      .catch((e) => {
+        if (reqId !== browseReqId.current) return;
+        // P2-CORR-1: browse 失败不再静默吞掉，通过 onError 通知用户
+        onError?.("目录读取失败: " + (e instanceof Error ? e.message : ""));
+      });
   }, [currentPath]);
 
   // 列表变化后自动探测视频文件元数据（仅视频文件，并发限制 4 避免打爆服务器）
@@ -76,12 +82,25 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
   }
 
   // 手机本地上传 (L-12)
+  // P2-SEC-5: 客户端文件大小/类型校验，避免无效上传浪费带宽
+  // P2-CORR-6: onUploadComplete 移出 try，避免其抛错被误报为上传失败
+  const MAX_UPLOAD_SIZE = 500 * 1024 * 1024; // 500MB
   async function handleUpload(file: File) {
+    // P2-SEC-5: 客户端文件校验
+    if (file.size > MAX_UPLOAD_SIZE) {
+      onError?.(`文件过大: ${(file.size / 1e6).toFixed(1)}MB，上限 500MB`);
+      return;
+    }
+    if (file.type && !file.type.startsWith("video/")) {
+      onError?.(`不支持的文件类型: ${file.type}，仅支持视频文件`);
+      return;
+    }
     setUploading(true);
     setUploadPct(0);
+    let uploadOk = false;
     try {
       await uploadSource(projectId, file, (pct) => setUploadPct(pct));
-      onUploadComplete?.();
+      uploadOk = true;
     } catch (e) {
       // 上传失败通过 onError 回调通知父组件，由 EditorPage 转发到 StatusToasts 统一展示
       onError?.("上传失败: " + (e instanceof Error ? e.message : ""));
@@ -89,16 +108,25 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
       setUploading(false);
       setUploadPct(0);
     }
+    // P2-CORR-6: 移出 try，避免 onUploadComplete 抛错被误报为上传失败
+    if (uploadOk) onUploadComplete?.();
   }
 
   // 原生平台从相册选择视频（v1.6 L-11）
+  // P2-CORR-3: picking 状态防止重复触发 / P2-SEC-4: 扩展名从 blob.type 推导
   async function handlePickFromGallery() {
-    const blob = await pickVideoFromGallery();
-    if (!blob) return; // 用户取消/权限拒绝/失败已由 helper 静默处理
-    // Blob → File 转换（uploadSource 要求 File 类型，FormData.append 需要文件名）
-    const filename = `gallery-${Date.now()}.mp4`;
-    const file = new File([blob], filename, { type: blob.type || "video/mp4" });
-    await handleUpload(file);
+    setPicking(true);
+    try {
+      const blob = await pickVideoFromGallery();
+      if (!blob) return; // 用户取消/权限拒绝/失败已由 helper 静默处理
+      // P2-SEC-4: 从 blob.type 推导扩展名，避免硬编码 .mp4
+      const ext = blob.type.split('/')[1]?.split(';')[0] || 'mp4';
+      const filename = `gallery-${Date.now()}.${ext}`;
+      const file = new File([blob], filename, { type: blob.type || "video/mp4" });
+      await handleUpload(file);
+    } finally {
+      setPicking(false);
+    }
   }
 
   const isVideo = (name: string) => /\.(mp4|mov|avi|mkv|webm|m4v|flv|wmv|ts|mts|3gp)$/i.test(name);
@@ -110,7 +138,7 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
         <span style={{ marginLeft: 6, color: "#aaa", overflow: "hidden", textOverflow: "ellipsis", fontSize: 11, flex: 1 }}>{currentPath}</span>
         <button onClick={() => fileInputRef.current?.click()} disabled={uploading || !online} style={{ marginLeft: "auto", fontSize: 12, padding: "6px 8px", minHeight: 30, opacity: uploading || !online ? 0.5 : 1 }} title={online ? "上传视频文件" : "离线模式不可上传"}>上传</button>
         {isNativePlatform() && (
-          <button onClick={handlePickFromGallery} disabled={uploading || !online} style={{ marginLeft: 4, fontSize: 12, padding: "6px 8px", minHeight: 30, opacity: uploading || !online ? 0.5 : 1 }} title={online ? "从相册选择视频" : "离线模式不可上传"}>📷 相册</button>
+          <button onClick={handlePickFromGallery} disabled={uploading || picking || !online} style={{ marginLeft: 4, fontSize: 12, padding: "6px 8px", minHeight: 30, opacity: uploading || picking || !online ? 0.5 : 1 }} title={online ? "从相册选择视频" : "离线模式不可上传"}>📷 相册</button>
         )}
         <input
           type="file"

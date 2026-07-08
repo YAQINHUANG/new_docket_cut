@@ -1,10 +1,32 @@
 import { useState, memo } from "react";
 import { setApiBase } from "./api";
-import { setNativePref, removeNativePref } from "./native";
+import { isNativePlatform, setNativePref, removeNativePref } from "./native";
 
 // 后端地址设置面板（v1.5 切片51）
 // 用于 L-11 原生壳跨域场景：用户配置后端 base URL 后，所有 fetch/WS/媒体 URL 拼接该地址
 // 默认空字符串保持 PWA 同源行为，无需配置
+// v1.7 切片56 修复：P1-SEC-2 原生壳强制 https / P2-SEC-1 日志脱敏 / P2-PERF-6 validate 外提
+
+// P2-PERF-6: validate 外提到组件外，避免每次 re-render 重建函数
+// P1-SEC-2: 原生壳强制 https（http 明文在原生 WebView 中易被中间人攻击）
+function validateApiBase(url: string): string {
+  if (!url) return "请输入后端地址";
+  try {
+    const parsed = new URL(url);
+    if (isNativePlatform() && parsed.protocol !== "https:") return "原生 App 仅支持 https 协议";
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "仅支持 http/https 协议";
+    if (parsed.search || parsed.hash) return "地址不能包含查询参数或锚点";
+    return "";
+  } catch {
+    return "地址格式不合法";
+  }
+}
+
+// P2-SEC-1: 日志脱敏，仅记录错误类型避免泄露 apiBase 值
+function sanitizeError(e: unknown): string {
+  return e instanceof Error ? e.name : typeof e;
+}
+
 function SettingsPanelBase() {
   const [value, setValue] = useState("");
   const [error, setError] = useState("");
@@ -13,28 +35,15 @@ function SettingsPanelBase() {
     try { return !!localStorage.getItem("apiBase"); } catch { return false; }
   });
 
-  // 校验 URL：仅允许 http/https，禁止 query/fragment
-  const validate = (url: string): string => {
-    if (!url) return "请输入后端地址";
-    try {
-      const parsed = new URL(url);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "仅支持 http/https 协议";
-      if (parsed.search || parsed.hash) return "地址不能包含查询参数或锚点";
-      return "";
-    } catch {
-      return "地址格式不合法";
-    }
-  };
-
   const save = () => {
-    const err = validate(value);
+    const err = validateApiBase(value);
     if (err) { setError(err); return; }
     setApiBase(value); // 同步生效（api.ts 模块变量）
     try { localStorage.setItem("apiBase", value); } catch { /* localStorage 被禁用时静默降级 */ }
     setConfigured(true);
     setError("");
-    // v1.6 双写：原生壳异步持久化到 Preferences（浏览器环境内部降级到 localStorage.setItem，幂等）
-    setNativePref("apiBase", value).catch((e) => console.warn("setNativePref failed:", e));
+    // v1.6 双写：原生壳异步持久化到 Preferences（P1-PERF-5: 浏览器环境 no-op，已由上方 localStorage.setItem 处理）
+    setNativePref("apiBase", value).catch((e) => console.warn("setNativePref failed:", sanitizeError(e)));
   };
 
   const clear = () => {
@@ -43,8 +52,8 @@ function SettingsPanelBase() {
     setConfigured(false);
     setValue("");
     setError("");
-    // v1.6 双写：原生壳异步清除 Preferences
-    removeNativePref("apiBase").catch((e) => console.warn("removeNativePref failed:", e));
+    // v1.6 双写：原生壳异步清除 Preferences（P1-PERF-5: 浏览器环境 no-op）
+    removeNativePref("apiBase").catch((e) => console.warn("removeNativePref failed:", sanitizeError(e)));
   };
 
   // 触摸命中区 ≥44pt

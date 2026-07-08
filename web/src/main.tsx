@@ -6,40 +6,77 @@ import { initApiBaseFromStorage, setApiBase } from './api'
 import { isNativePlatform, getNativePref, setNativePref } from './native'
 
 // v1.6 L-11 阻塞式 bootstrap：原生壳先从 Preferences 恢复 apiBase，再 render（P-3.3/P-3.4 修复）
-// 浏览器：保持现有同步读取 localStorage（PWA 同源行为不变）
-// 原生壳：await getNativePref + setApiBase，避免 50ms 窗口 apiBase="" 误判离线
-// 双写一致性修复（审核 P1-1）：Preferences 为空时回退 localStorage + 回写 Preferences
+// v1.7 切片56 修复：
+//   P0-PERF-1: Promise.race 超时保护（500ms），避免原生桥接卡死导致白屏
+//   P1-CORR-2: 双写一致性（不一致时优先信任 localStorage，因用户最新输入先写 localStorage）
+//   P1-CORR-3: await setNativePref 回写，避免 fire-and-forget 写写竞态
+//   P1-PERF-7: localStorage 重复写优化（双方一致时仅 setApiBase，不重复写）
+//   P2-CORR-8: 非空断言防御（#root 元素不存在时 console.error 并退出）
 // 导出 bootstrap 供测试直接调用（审核 P1-5 修复：避免 main.test.tsx 使用 vi.resetModules 污染模块缓存）
+const BOOTSTRAP_TIMEOUT_MS = 500;
+
 export async function bootstrap() {
+  // P0-PERF-1: Promise.race 超时保护，原生桥接卡死时 500ms 后强制 render 防白屏
+  try {
+    await Promise.race([
+      setupApiBase(),
+      new Promise<void>((resolve) => setTimeout(resolve, BOOTSTRAP_TIMEOUT_MS)),
+    ]);
+  } catch (e) {
+    console.warn('bootstrap setup failed:', e);
+  }
+
+  // P2-CORR-8: 非空断言防御
+  const rootEl = document.getElementById('root');
+  if (!rootEl) {
+    console.error('bootstrap: #root element not found, cannot render');
+    return;
+  }
+  // 渲染（此时 apiBase 已正确设置或超时回退，避免 50ms 窗口误判离线）
+  createRoot(rootEl).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+}
+
+// 原生壳 apiBase 恢复 + 双写一致性修复（P1-CORR-2/P1-CORR-3/P1-PERF-7）
+async function setupApiBase(): Promise<void> {
   if (isNativePlatform()) {
-    // 原生壳：优先从 Preferences 读取，为空时回退 localStorage（双写一致性修复 P1-1）
     try {
-      let v = await getNativePref('apiBase');
-      if (!v) {
-        // Preferences 为空时回退 localStorage（SettingsPanel.save 已同步写入）
-        try { v = localStorage.getItem('apiBase'); } catch { /* 静默降级 */ }
-        if (v) {
-          // 回写 Preferences 修复不一致（SettingsPanel.save 的异步写入可能未完成）
-          setNativePref('apiBase', v).catch(() => { /* 静默降级，不阻塞启动 */ });
-        }
+      // P1-CORR-2: 不一致时优先信任 localStorage（用户最新输入先写 localStorage）
+      let localV: string | null = null;
+      try { localV = localStorage.getItem('apiBase'); } catch { /* 静默降级 */ }
+      let nativeV: string | null = null;
+      try { nativeV = await getNativePref('apiBase'); } catch (e) {
+        console.warn('bootstrap getNativePref failed:', e);
       }
-      if (v) {
-        try { localStorage.setItem('apiBase', v); } catch { /* 静默降级 */ }
-        setApiBase(v); // 显式同步设置 apiBase 模块变量（P-3.3 修复）
+
+      if (localV && !nativeV) {
+        // localStorage 有值，Preferences 为空：回写 Preferences 修复不一致
+        // P1-CORR-3: await 写入而非 fire-and-forget，避免写写竞态
+        try { await setNativePref('apiBase', localV); } catch { /* 静默降级，不阻塞启动 */ }
+        setApiBase(localV);
+      } else if (nativeV && !localV) {
+        // Preferences 有值，localStorage 为空：同步到 localStorage（P1-PERF-7: 仅写一次）
+        try { localStorage.setItem('apiBase', nativeV); } catch { /* 静默降级 */ }
+        setApiBase(nativeV);
+      } else if (localV && nativeV && localV !== nativeV) {
+        // 双方都有值但不一致：优先信任 localStorage（用户最新输入）
+        // Preferences 旧值可能由 SettingsPanel.save 异步写入延迟导致
+        try { await setNativePref('apiBase', localV); } catch { /* 静默降级 */ }
+        setApiBase(localV);
+      } else if (localV) {
+        // P1-PERF-7: 双方一致，仅设置 apiBase，避免重复写 localStorage
+        setApiBase(localV);
       }
     } catch (e) {
-      console.warn('bootstrap getNativePref failed:', e);
+      console.warn('bootstrap native setup failed:', e);
     }
   } else {
     // 浏览器：保持现有同步读取 localStorage（PWA 同源行为不变）
     initApiBaseFromStorage();
   }
-  // 渲染（此时 apiBase 已正确设置，避免 50ms 窗口误判离线）
-  createRoot(document.getElementById('root')!).render(
-    <StrictMode>
-      <App />
-    </StrictMode>,
-  );
 }
 
 // 仅在生产环境自动调用 bootstrap（测试环境由 main.test.tsx 显式调用，避免加载时副作用污染其他测试文件）

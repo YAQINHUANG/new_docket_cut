@@ -113,6 +113,10 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   // O-04 拖动排序：长按 500ms 拾起片段后进入拖动态，indicatorX 是插入指示线的 x 坐标(片段间隙)
   // null 时不绘制；pointerUp 时清空，避免遗留残留指示
   const [dragReorder, setDragReorder] = useState<{ clipId: number; indicatorX: number } | null>(null);
+  // P1-CORR-1: ref 追踪 snap 目标，避免 useState 闭包陈旧导致 haptic 误触发
+  const lastSnapRef = useRef<number | null>(null);
+  // P1-CORR-4: ref 镜像 indicatorX，避免 draw 函数闭包陈旧导致指示线位置滞后
+  const dragReorderXRef = useRef<number>(0);
 
   // 视图参数追踪：scrollSec/pxPerSecond/imgVersion/waveformVersion 任一变化时静态层需重建
   // 否则滚动/缩放时静态层不重建，色块/缩略图/波形/刻度尺冻结在旧位置(H1)
@@ -518,8 +522,9 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
 
     // O-04 拖动排序插入指示线：dragReorder 非 null 时在 indicatorX 位置绘制红色虚线
     // 使用与 O-06 相同的 setLineDash([4,4]) 风格，颜色用红色 #ff3b30 区分以提示插入位置
+    // P1-CORR-4: 使用 ref 镜像的 indicatorX，避免 draw 函数闭包陈旧导致指示线位置滞后
     if (dragReorder) {
-      const ix = dragReorder.indicatorX;
+      const ix = dragReorderXRef.current;
       if (ix >= -20 && ix <= W + 20) {
         ctx.save();
         ctx.setLineDash([4, 4]);
@@ -678,6 +683,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
               // 长按触发：进入拖动排序态 + 触觉反馈
               hapticLight(); // v1.6 改用 native helper（浏览器降级 navigator.vibrate，原生用 Haptics）
               dragReorderRef.current = { clipId, pointerId: pid };
+              // P1-CORR-4: 同步更新 ref 镜像，draw 函数读取 ref 避免 indicatorX 闭包陈旧
+              dragReorderXRef.current = x2;
               setDragReorder({ clipId, indicatorX: x2 });
               reorderLongPressRef.current = null;
               // 取消正常滚动 drag，避免长按后拖动同时滚动
@@ -768,6 +775,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         if (d < minDist) { minDist = d; nearestIdx = i; }
       }
       setDragReorder({ clipId: dragReorderRef.current.clipId, indicatorX: gapsX[nearestIdx] });
+      // P1-CORR-4: 同步更新 ref 镜像
+      dragReorderXRef.current = gapsX[nearestIdx];
       return;
     }
     // O-04 长按期间移动超过阈值 → 取消长按（判定为滚动而非长按拾起）
@@ -806,13 +815,15 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         const snapped = snapSec(newCenterSec, visibleTargets, threshold);
         if (snapped !== newCenterSec) {
           // snap 命中：记录辅助线位置(issue5) + 触觉反馈(issue6)
-          // 仅当 snap 目标变化时触发 haptic，避免高频 pointermove 导致触觉机枪（审核 P1-1）
-          if (snapped !== snapLineSec) {
+          // P1-CORR-1: 使用 ref 追踪避免闭包陈旧（useState 在 pointermove 闭包中是旧值，导致 haptic 误触发）
+          if (snapped !== lastSnapRef.current) {
             hapticLight(); // v1.6 改用 native helper（浏览器降级 navigator.vibrate，原生用 Haptics）
           }
+          lastSnapRef.current = snapped;
           setSnapLineSec(snapped);
         } else {
           // 未命中时清空辅助线，避免残留
+          if (lastSnapRef.current !== null) lastSnapRef.current = null;
           if (snapLineSec !== null) setSnapLineSec(null);
         }
         newScrollSec = snapped - centerX / pxPerSecond;

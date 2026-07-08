@@ -536,6 +536,42 @@ describe("Timeline 审核修复 (O-06)", () => {
     }
   });
 
+  // P0-TEST-8: P1-CORR-1 修复验证 — snap 节流改用 lastSnapRef 避免闭包陈旧导致 haptic 误触发
+  // 旧代码（useState snapLineSec）在批处理中闭包陈旧 → 同一 snap 目标重复触发 haptic
+  // 新代码（useRef lastSnapRef）同步更新 → 同一 snap 目标仅触发 1 次 haptic
+  it("P0-TEST-8: 同一 snap 目标连续 pointermove 仅触发一次 haptic（ref 节流避免闭包陈旧）", () => {
+    const vibrateSpy = vi.fn();
+    const origVibrate = (navigator as unknown as { vibrate?: unknown }).vibrate;
+    try {
+      Object.defineProperty(navigator, "vibrate", { value: vibrateSpy, configurable: true, writable: true });
+      const onScroll = vi.fn();
+      const { container } = render(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} onScroll={onScroll} snapEnabled={true} />,
+      );
+      const canvas = container.querySelector("canvas")!;
+      canvas.setPointerCapture = vi.fn();
+      canvas.getBoundingClientRect = vi.fn(() => ({ left: 0, top: 0, width: 390, height: 150, right: 390, bottom: 150, x: 0, y: 0, toJSON: () => {} }) as DOMRect);
+      // pointerDown 后 clear，排除 pointerDown 可能触发的 vibrate
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 200, clientY: 50 });
+      vibrateSpy.mockClear();
+      // 在单个 act() 中连续触发 3 次 pointermove，模拟快速拖动（React 批处理，不中途 re-render）
+      // 3 次 move 的 centerSec 均在 5.0 附近（4.85~4.9），全部 snap 到同一目标 5.0
+      // 旧代码（useState）：3 次闭包均看到 snapLineSec=null → 3 次 haptic
+      // 新代码（useRef）：首次同步更新 lastSnapRef.current=5.0 → 仅 1 次 haptic
+      act(() => {
+        fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 200, clientY: 50 });
+        fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 199, clientY: 50 });
+        fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 201, clientY: 50 });
+      });
+      // ref 节流：同一 snap 目标仅触发 1 次 haptic（navigator.vibrate(10)）
+      expect(vibrateSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      if (origVibrate !== undefined) {
+        Object.defineProperty(navigator, "vibrate", { value: origVibrate, configurable: true, writable: true });
+      }
+    }
+  });
+
   // 问题7: snapSec 视口过滤 — 视口内 targets 仍正确吸附，视口外被过滤不影响正确性
   it("issue7: 视口过滤后视口内 targets 仍正确吸附(性能优化不影响正确性)", () => {
     // 三个片段，clip3 的起点在 5s；scrollSec=0 → 视口 0..9.75s 包含所有 targets

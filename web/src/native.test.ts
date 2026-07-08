@@ -104,20 +104,22 @@ describe('native.ts helper（v1.6 L-11）', () => {
     expect(mockState.preferencesGet).not.toHaveBeenCalled();
   });
 
-  // 6. 浏览器环境 setNativePref 写入 localStorage
-  it('TestSetNativePrefWritesLocalStorageInBrowser: 浏览器环境写入 localStorage', async () => {
+  // 6. 浏览器环境 setNativePref no-op（P1-PERF-5: 调用方负责 localStorage）
+  it('TestSetNativePrefNoOpInBrowser: 浏览器环境 no-op，不写 localStorage 也不调 Preferences', async () => {
     mockState.isNative = false;
     await setNativePref('testKey', 'testValue');
-    expect(localStorage.getItem('testKey')).toBe('testValue');
+    // 浏览器环境 no-op：不写 localStorage，也不调 Preferences
+    expect(localStorage.getItem('testKey')).toBeNull();
     expect(mockState.preferencesSet).not.toHaveBeenCalled();
   });
 
-  // 7. 浏览器环境 removeNativePref 删除 localStorage
-  it('TestRemoveNativePrefDeletesLocalStorageInBrowser: 浏览器环境删除 localStorage', async () => {
+  // 7. 浏览器环境 removeNativePref no-op（P1-PERF-5: 调用方负责 localStorage）
+  it('TestRemoveNativePrefNoOpInBrowser: 浏览器环境 no-op，不删 localStorage 也不调 Preferences', async () => {
     mockState.isNative = false;
     localStorage.setItem('testKey', 'testValue');
     await removeNativePref('testKey');
-    expect(localStorage.getItem('testKey')).toBeNull();
+    // 浏览器环境 no-op：不删 localStorage，也不调 Preferences
+    expect(localStorage.getItem('testKey')).toBe('testValue');
     expect(mockState.preferencesRemove).not.toHaveBeenCalled();
   });
 
@@ -206,12 +208,13 @@ describe('native.ts helper（v1.6 L-11）', () => {
     expect(mockState.preferencesRemove).toHaveBeenCalledWith({ key: 'apiBase' });
   });
 
-  // 16. 原生环境 hapticLight 桥接失败时 console.warn 不抛错
+  // 16. 原生环境 hapticLight 桥接失败时 console.warn 不抛错（P2-SEC-1: 日志脱敏为错误类型）
   it('TestHapticLightWarnsOnNativeBridgeFail: 原生桥接失败时 console.warn 不抛错', async () => {
     mockState.isNative = true;
     mockState.hapticsImpact.mockRejectedValue(new Error('bridge failed'));
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await expect(hapticLight()).resolves.toBeUndefined();
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('hapticLight failed:'), expect.any(Error));
+    // P2-SEC-1: 日志脱敏，第二个参数是错误类型字符串（Error.name）而非 Error 对象
+    expect(warnSpy).toHaveBeenCalledWith('hapticLight failed:', 'Error');
   });
 });
