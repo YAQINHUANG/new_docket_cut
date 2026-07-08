@@ -42,6 +42,8 @@
 - V35 (2026-07-08): 切片77-80 v2.3 v1.7 遗留 P2+v2.2 审核 P2 收尾+tag v2.3：切片77 安全修复(P2-SEC-1 api.ts 日志脱敏 e.name+P2-SEC-8 capacitor.config.json hostname:localhost+P2-SEC-6 network_security_config.xml CI 检查注释+isNativePlatform try/catch 安全降级返回 false)；切片78 测试覆盖(P2-TEST-2 isNativePlatform 桥接异常测试+P2-TEST-4 O-04 vibrate 恢复移入 finally+P2-TEST-5 SettingsPanel 空输入测试)；切片79 可观测性+测试命名(v2.2-P2-OBS-1 getNativePref catch 补 console.warn+v2.2-P2-OBS-2 SourceBrowser rejected 补 console.debug+v2.2-P2-TEST-1 withTimeout 测试改名+v2.2-P2-TEST-2 thumbW 下限测试)；切片80 4 维度审核 0 P0+0 P1+3 P2(日志断言测试非阻断)+tag v2.3。新增3测试。Go13包+前端577测试+tsc+build 全绿。本地 tag v2.3。v1.7 审计可快速修复项全部关闭，v2.2 审核 P2 可快速修复项全部关闭。
 - V36 (2026-07-08): 切片81-85 v2.4 深度审核 P1 修复+P2 代码质量打磨+审核方法论沉淀+tag v2.4：切片81 P1 修复 2 项(sw.js CACHE_NAME v2.0→v2.4-pwa-20260708 PWA 升级路径正确+requirements.md O-05 修剪手柄废弃标注 3 处)；切片82 测试边界覆盖(exportDims.test.ts +1 测试覆盖奇数/0/异常 aspect/竖屏顺序+transform.test.ts +1 测试覆盖 srcW=0/srcH=0/负数)；切片83 ensureDir 错误处理一致性(api.go 7 处按异步/同步上下文分类处理+helpers_test.go 新建 3 测试跨平台 os.PathSeparator)；切片84 WS 可诊断性(api.ts console.warn MAX_RETRY give-up 诊断日志+测试断言)；切片85 4 维度审核 0 P0+0 P1+8 P2(已 defer v2.5)+审核方法论沉淀 docs/superpowers/audit-checklist.md(4 维度 22 项 checklist+P0 分级策略+v2.5 待办登记)+P1-1 export handler 孤儿 running 记录修复(api.go:955-963 ensureDir 失败补 UpdateExport "failed"+setExport failed+pubProgress failed)+回归测试 TestExportEnsureDirFailsUpdatesRecordToFailed。对抗性审核修订 6 阻塞项(删除 P2-ERR-2 json.Marshal 兜底+拆分 ensureDir 异步/同步策略+指定 mock 方案+调整执行顺序+P0 分级策略+审核方法论沉淀)。新增5 Go 测试+2 前端测试。Go13包+前端579测试+tsc+build 全绿。本地 tag v2.4。深度审核零已知问题，审核方法论可重复执行防止 v2.5 无限循环。
 - V37 (2026-07-08): 切片86 v2.5 P2 清理+tag v2.5：完成 v2.4 defer 的 4/5 项 P2(P2-2 api.go:664/679 strips/waveform 非致命降级策略 rationale 注释+P2-3 exportDims.test.ts +1 测试覆盖负奇数/负偶数/"0:0"/MAX_SAFE_INTEGER 实际行为+P2-4 transform.test.ts +1 测试独立断言 fitScale 负 srcH contain/cover/blur 三模式+P2-5 api.test.ts:388 WS warn toHaveBeenCalledTimes(1) 强度断言)；P2-1 对抗性审核 defer v2.6(processImport 使用 media.Probe 直接调用而非 ProbeFn 注入，需重构属架构改动)；对抗性审核教训 2 条(测试假设需验证+P2 可因架构限制 defer)。新增2前端测试。Go13包+前端581测试+tsc+build 全绿。本地 tag v2.5。v2.4 审核 defer 项 4/5 关闭，P2-1 登记 v2.6。
+- V38 (2026-07-08): 切片87 v2.6 P2-1 关闭+tag v2.6：processImport 改用 ProbeFn 注入模式+TestProcessImportUsesProbeFn+proxy720 ensureDir 失败标记 source failed+文档闭环(CHANGELOG/AGENTS/CLAUDE/路线图/l-11-native-app-design/review-v1.7-p2-audit/BUILD.md)。Go13包+前端581测试+tsc+build 全绿。本地 tag v2.6。v2.4 审核 defer 项 5/5 全部关闭，零 defer 项。
+- V39 (2026-07-08): v2.7 韧性收口计划撰写（5 路审核综合修订）：切片88a RecoverStaleStatus 重启孤儿恢复+88b deleteProject 磁盘对称清理+88c marker position_sec 校验统一+89a fetchWithTimeout 30s/LLM 90s+89b Dockerfile ffmpeg dpkg -i+89c go vet api_test.go resp 检查+90 smoke-e2e 扩展 6 步+91 4 维度审核+文档闭环+tag v2.7；v2.8 defer 登记 5 项。计划文档 [2026-07-08-v2.7-resilience.md](2026-07-08-v2.7-resilience.md)。
 
 ---
 
@@ -133,8 +135,16 @@
 | 85 | [v2.4 深度审核 P1 修复](2026-07-08-v2.4-deep-audit-p1-p2-fixes.md) | 4 维度审核 0 P0+0 P1+8 P2(已 defer v2.5)+审核方法论沉淀 audit-checklist.md+P1-1 export 孤儿 running 修复+回归测试+tag v2.4 | ✅ 已实现（V54） |
 | 86 | [audit-checklist v2.5 待办登记](../audit-checklist.md) | v2.5 P2 清理(P2-2 降级策略注释+P2-3 exportDims 负数边界+P2-4 fitScale 负 srcH+P2-5 WS warn 强度断言)+P2-1 defer v2.6+tag v2.5 | ✅ 已实现（V55） |
 | 87 | [audit-checklist v2.5 待办登记](../audit-checklist.md) | v2.6 P2-1 processImport ProbeFn 注入改造+TestProcessImportUsesProbeFn+proxy720 ensureDir 失败标记 source failed+tag v2.6 | ✅ 已实现（V56） |
+| 88a | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | RecoverStaleStatus 重启孤儿恢复(exports running→failed+sources pending→failed)+main.go 启动调用+4 store 测试 | ⬜ 计划中 |
+| 88b | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | deleteProject 磁盘对称清理(复用 cleanupSourceFiles/removeExportFile+共享路径保护)+4 api 测试 | ⬜ 计划中 |
+| 88c | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | marker position_sec 校验统一(maxMarkerPositionSec=86400 单一常量+addMarker 收紧至 restore 对齐)+4 测试 | ⬜ 计划中 |
+| 89a | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | fetchWithTimeout 30s 默认+generateAIPlan 90s+AbortSignal.timeout 特性检测降级+5 api 测试 | ⬜ 计划中 |
+| 89b | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | Dockerfile ffmpeg dpkg -i 修复(wget+dpkg -i+apt-get -f 回退链)+构建验证 | ⬜ 计划中 |
+| 89c | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | go vet api_test.go 11 处 resp nil 检查修复(err 守卫+defer Body.Close)+go vet 零警告 | ⬜ 计划中 |
+| 90 | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | smoke-e2e 扩展 6 步(17 标记点 add+18 undo+19 storage+20 upload+21 等待 ready+22 孤儿清理) | ⬜ 计划中 |
+| 91 | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | 4 维度对抗性审核+文档闭环(CHANGELOG/AGENTS v1.6/v1.7 补录/requirements O-05 二次清扫/L-11 §10/sw.js v2.7)+tag v2.7 | ⬜ 计划中 |
 
-完成切片 1–6 即覆盖需求 V10 的全部首版核心(P0)。切片 7-87 已覆盖全部功能，v2.6 达成零 defer 项、代码层零已知问题。L-11 代码层全部完成，APK 构建+真机验证留作用户手动执行。
+完成切片 1–6 即覆盖需求 V10 的全部首版核心(P0)。切片 7-87 已覆盖全部功能，v2.6 达成零 defer 项、代码层零已知问题。切片 88a-91 为 v2.7 韧性收口（计划中）。L-11 代码层全部完成，APK 构建+真机验证留作用户手动执行。v2.8 defer：预览有声/O-19 搜索排序/O-11/O-14 手势/依赖升级/测试盲区补全。
 
 ## 数据模型演进（贯穿切片）
 
