@@ -3,6 +3,7 @@ import { browse, probeFile, uploadSource, fileFrameURL } from "./api";
 import type { BrowseEntry } from "./api";
 import { SourcePreviewModal } from "./SourcePreviewModal";
 import { fmtDuration, fmtDims } from "./mediaFmt";
+import { isNativePlatform, pickVideoFromGallery } from "./native";
 
 type FileMeta = {
   codec?: string;
@@ -90,6 +91,16 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
     }
   }
 
+  // 原生平台从相册选择视频（v1.6 L-11）
+  async function handlePickFromGallery() {
+    const blob = await pickVideoFromGallery();
+    if (!blob) return; // 用户取消/权限拒绝/失败已由 helper 静默处理
+    // Blob → File 转换（uploadSource 要求 File 类型，FormData.append 需要文件名）
+    const filename = `gallery-${Date.now()}.mp4`;
+    const file = new File([blob], filename, { type: blob.type || "video/mp4" });
+    await handleUpload(file);
+  }
+
   const isVideo = (name: string) => /\.(mp4|mov|avi|mkv|webm|m4v|flv|wmv|ts|mts|3gp)$/i.test(name);
 
   return (
@@ -98,6 +109,9 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
         <button onClick={() => setCurrentPath((p) => { const parent = p.substring(0, p.lastIndexOf("/")); return parent === basePath || parent.startsWith(basePath + "/") ? parent : basePath; })} title="返回上级目录" style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }}>← 上级</button>
         <span style={{ marginLeft: 6, color: "#aaa", overflow: "hidden", textOverflow: "ellipsis", fontSize: 11, flex: 1 }}>{currentPath}</span>
         <button onClick={() => fileInputRef.current?.click()} disabled={uploading || !online} style={{ marginLeft: "auto", fontSize: 12, padding: "6px 8px", minHeight: 30, opacity: uploading || !online ? 0.5 : 1 }} title={online ? "上传视频文件" : "离线模式不可上传"}>上传</button>
+        {isNativePlatform() && (
+          <button onClick={handlePickFromGallery} disabled={uploading || !online} style={{ marginLeft: 4, fontSize: 12, padding: "6px 8px", minHeight: 30, opacity: uploading || !online ? 0.5 : 1 }} title={online ? "从相册选择视频" : "离线模式不可上传"}>📷 相册</button>
+        )}
         <input
           type="file"
           accept="video/*"

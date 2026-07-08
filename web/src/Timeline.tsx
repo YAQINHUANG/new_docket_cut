@@ -3,6 +3,7 @@ import { getWaveform, type Source, type Marker, type Keyframe, type AIPlanItem }
 import { pinchZoom, stripTileIndex, thumbSlots,
   clipStartsSec, clipDurSec, clipAtSec, rulerLabelSec, rulerStepSec,
   zoomAnchorScrollSec, dragScrollSec, fpsOfClip, snapSec, totalSec } from "./timelineMath";
+import { hapticLight } from "./native";
 
 const STEP_GEARS = [1, 5, 10, 30, 60]; // 时间线步进档位(帧)，与预览区一致可调
 
@@ -675,7 +676,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
             reorderLongPressRef.current.timer = setTimeout(() => {
               if (!reorderLongPressRef.current) return;
               // 长按触发：进入拖动排序态 + 触觉反馈
-              try { navigator.vibrate?.(10); } catch { /* 不支持 vibrate 的设备忽略 */ }
+              hapticLight(); // v1.6 改用 native helper（浏览器降级 navigator.vibrate，原生用 Haptics）
               dragReorderRef.current = { clipId, pointerId: pid };
               setDragReorder({ clipId, indicatorX: x2 });
               reorderLongPressRef.current = null;
@@ -805,8 +806,11 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         const snapped = snapSec(newCenterSec, visibleTargets, threshold);
         if (snapped !== newCenterSec) {
           // snap 命中：记录辅助线位置(issue5) + 触觉反馈(issue6)
+          // 仅当 snap 目标变化时触发 haptic，避免高频 pointermove 导致触觉机枪（审核 P1-1）
+          if (snapped !== snapLineSec) {
+            hapticLight(); // v1.6 改用 native helper（浏览器降级 navigator.vibrate，原生用 Haptics）
+          }
           setSnapLineSec(snapped);
-          try { navigator.vibrate?.(10); } catch { /* 不支持 vibrate 的设备忽略 */ }
         } else {
           // 未命中时清空辅助线，避免残留
           if (snapLineSec !== null) setSnapLineSec(null);

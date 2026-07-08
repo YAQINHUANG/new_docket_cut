@@ -513,7 +513,7 @@ describe("Timeline 审核修复 (O-06)", () => {
   });
 
   // 问题6: snap 命中时调用 navigator.vibrate
-  it("issue6: snap 命中时调用 navigator.vibrate(10) 触觉反馈", () => {
+  it("issue6: snap 命中时触发触觉反馈（hapticLight → navigator.vibrate 降级）", () => {
     const vibrateSpy = vi.fn();
     const origVibrate = (navigator as unknown as { vibrate?: unknown }).vibrate;
     try {
@@ -781,7 +781,7 @@ describe("Timeline 拖动排序 (O-04)", () => {
       // 推进 500ms 触发长按拾起
       act(() => { vi.advanceTimersByTime(500); });
 
-      // 长按拾起应触发触觉反馈
+      // 长按拾起应触发触觉反馈（hapticLight → navigator.vibrate 降级）
       expect(vibrateSpy).toHaveBeenCalledWith(10);
 
       // 释放（未拖动，仅触发长按），不应调用 onReorder

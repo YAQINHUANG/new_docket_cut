@@ -26,6 +26,12 @@ vi.mock("./mediaFmt", () => ({
   fmtDims: (w?: number, h?: number) => w && h ? `${w}x${h}` : "",
 }));
 
+const nativeMock = vi.hoisted(() => ({ isNative: false }));
+vi.mock("./native", () => ({
+  isNativePlatform: () => nativeMock.isNative,
+  pickVideoFromGallery: vi.fn(),
+}));
+
 import { SourceBrowser } from "./SourceBrowser";
 
 function makeEntry(name: string, path: string, isDir = false) {
@@ -208,5 +214,28 @@ describe("SourceBrowser 预览按钮", () => {
     fireEvent.click(screen.getByRole("button", { name: /播放视频/ }));
     expect(screen.getByTestId("preview-modal")).toBeInTheDocument();
     expect(screen.getByTestId("preview-modal").getAttribute("data-path")).toBe("/A/clip.mp4");
+  });
+
+  it("TestSourceBrowserHidesGalleryButtonInBrowser: 浏览器环境不渲染相册按钮", () => {
+    nativeMock.isNative = false;
+    mockBrowse.mockResolvedValue([]);
+    const { container } = render(
+      <SourceBrowser basePath="/test" onImport={() => {}} projectId={1} online={true} />,
+    );
+    // 浏览器环境 isNativePlatform()=false，不应渲染"📷 相册"按钮
+    const galleryBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes("相册"));
+    expect(galleryBtn).toBeUndefined();
+  });
+
+  it("TestSourceBrowserShowsGalleryButtonInNative: 原生环境渲染相册按钮", () => {
+    nativeMock.isNative = true;
+    mockBrowse.mockResolvedValue([]);
+    const { container } = render(
+      <SourceBrowser basePath="/test" onImport={() => {}} projectId={1} online={true} />,
+    );
+    // 原生环境 isNativePlatform()=true，应渲染"📷 相册"按钮
+    const galleryBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes("相册"));
+    expect(galleryBtn).toBeDefined();
+    nativeMock.isNative = false; // 恢复
   });
 });

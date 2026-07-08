@@ -442,28 +442,31 @@ StatusBar.setBackgroundColor({ color: '#0a0a0a' });
 
 **目标**：Capacitor 壳打包现有 PWA，验证基本编辑流程。
 
-- 安装 Capacitor 依赖（core + cli + android）
-- 新增 `capacitor.config.json`
-- `npx cap add android` + `npx cap sync`
-- Android Studio 构建 APK
-- 真机验证：启动 App → 配置后端地址 → 登录 → 编辑时间线 → 导出
-- 验证 SW 离线缓存生效（飞行模式下加载界面）
-- 验证 OfflineBanner 只读守卫生效
+- ✅ 安装 Capacitor 依赖（core + cli + haptics + camera + preferences，v1.6 代码层完成）
+- ✅ 新增 `capacitor.config.json`（v1.6 完成，appId/webDir/androidScheme 配置）
+- ⬜ `npx cap add android` + `npx cap sync`（用户手动执行，需 JDK 17+）
+- ⬜ Android Studio 构建 APK（用户手动执行）
+- ⬜ 真机验证：启动 App → 配置后端地址 → 登录 → 编辑时间线 → 导出
+- ⬜ 验证 SW 离线缓存生效（飞行模式下加载界面）
+- ⬜ 验证 OfflineBanner 只读守卫生效
 
-**验收标准**：在华为鸿蒙 4.0 真机上完成一个完整编辑+导出流程，体验与浏览器 PWA 一致。
+**代码层状态**：v1.6 已完成（capacitor.config.json + network_security_config.xml 模板 + BUILD.md 构建文档）
+**工程层状态**：需用户升级 JDK 17+ 后按 `docs/l-11-android/BUILD.md` 手动执行
 
 ### 阶段 2：原生增强
 
 **目标**：引入触觉反馈 + 文件选择器原生能力。
 
-- 安装 `@capacitor/haptics` + `@capacitor/camera` + `@capacitor/preferences`
-- Timeline.tsx 中 `navigator.vibrate` → `hapticLight()` 封装（运行时平台判断）
-- SourceBrowser.tsx 中 `<input type="file">` → Camera 插件（运行时平台判断）
-- 后端地址配置改用 Preferences 插件持久化
-- 真机验证触觉反馈在磁吸/长按时触发
-- 真机验证相册选视频上传到 NAS
+- ✅ 安装 `@capacitor/haptics` + `@capacitor/camera` + `@capacitor/preferences`（v1.6 完成）
+- ✅ Timeline.tsx 中 `navigator.vibrate` → `hapticLight()` 封装（运行时平台判断，v1.6 完成，含 snap 节流优化）
+- ✅ SourceBrowser.tsx 新增"📷 相册"按钮（Camera.chooseFromGallery + 运行时平台判断，v1.6 完成）
+- ✅ 后端地址配置双写策略（localStorage 同步 + Preferences 异步，v1.6 完成）
+- ✅ main.tsx bootstrap 阻塞式启动（原生壳先从 Preferences 恢复 apiBase 再 render，v1.6 完成）
+- ⬜ 真机验证触觉反馈在磁吸/长按时触发
+- ⬜ 真机验证相册选视频上传到 NAS
 
-**验收标准**：磁吸与长按触觉反馈稳定触发；相册视频可上传到 NAS 并在时间线中使用。
+**代码层状态**：v1.6 已完成（native.ts helper + 16 测试 + Timeline/SourceBrowser/SettingsPanel/main.tsx 改造）
+**工程层状态**：需真机验证
 
 ### 阶段 3：可选增强
 

@@ -1,5 +1,6 @@
 import { useState, memo } from "react";
 import { setApiBase } from "./api";
+import { setNativePref, removeNativePref } from "./native";
 
 // 后端地址设置面板（v1.5 切片51）
 // 用于 L-11 原生壳跨域场景：用户配置后端 base URL 后，所有 fetch/WS/媒体 URL 拼接该地址
@@ -28,10 +29,12 @@ function SettingsPanelBase() {
   const save = () => {
     const err = validate(value);
     if (err) { setError(err); return; }
-    setApiBase(value);
+    setApiBase(value); // 同步生效（api.ts 模块变量）
     try { localStorage.setItem("apiBase", value); } catch { /* localStorage 被禁用时静默降级 */ }
     setConfigured(true);
     setError("");
+    // v1.6 双写：原生壳异步持久化到 Preferences（浏览器环境内部降级到 localStorage.setItem，幂等）
+    setNativePref("apiBase", value).catch((e) => console.warn("setNativePref failed:", e));
   };
 
   const clear = () => {
@@ -40,6 +43,8 @@ function SettingsPanelBase() {
     setConfigured(false);
     setValue("");
     setError("");
+    // v1.6 双写：原生壳异步清除 Preferences
+    removeNativePref("apiBase").catch((e) => console.warn("removeNativePref failed:", e));
   };
 
   // 触摸命中区 ≥44pt

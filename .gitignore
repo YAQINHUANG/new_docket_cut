@@ -28,3 +28,6 @@ tmp_*.bat
 
 # 性能测试录屏产物（Playwright video）
 docs/perf/recordings/
+
+# L-11 原生 Android 工程（npx cap add android 生成，本地构建产物不入库）
+/android/

@@ -6,6 +6,16 @@ import { setApiBase } from "./api";
 // mock ./api：仅提供 setApiBase，便于断言是否被调用
 vi.mock("./api", () => ({ setApiBase: vi.fn() }));
 
+// mock ./native：setNativePref/removeNativePref 可追踪调用（审核 P1-4 双写测试）
+const { mockSetNativePref, mockRemoveNativePref } = vi.hoisted(() => ({
+  mockSetNativePref: vi.fn(() => Promise.resolve()),
+  mockRemoveNativePref: vi.fn(() => Promise.resolve()),
+}));
+vi.mock("./native", () => ({
+  setNativePref: mockSetNativePref,
+  removeNativePref: mockRemoveNativePref,
+}));
+
 describe("SettingsPanel (切片51)", () => {
   beforeEach(() => {
     cleanup();
@@ -61,5 +71,35 @@ describe("SettingsPanel (切片51)", () => {
     expect(mockSetApiBase).toHaveBeenCalledWith("");
     expect(removeItemSpy).toHaveBeenCalledWith("apiBase");
     removeItemSpy.mockRestore();
+  });
+});
+
+// v1.6 L-11 双写策略测试（审核 P1-4）：原生壳保存/清除时同步写入 Preferences
+describe("SettingsPanel 双写策略（v1.6 L-11）", () => {
+  beforeEach(() => {
+    cleanup();
+    mockSetNativePref.mockClear();
+    mockRemoveNativePref.mockClear();
+    vi.mocked(setApiBase).mockClear();
+    localStorage.clear();
+  });
+
+  it("保存按钮调用 setNativePref 双写到 Preferences", () => {
+    render(<SettingsPanel />);
+    const input = screen.getByPlaceholderText("https://nas.tail-xxxx.ts.net:8080");
+    fireEvent.change(input, { target: { value: "http://x.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(vi.mocked(setApiBase)).toHaveBeenCalledWith("http://x.com");
+    expect(mockSetNativePref).toHaveBeenCalledWith("apiBase", "http://x.com");
+    expect(localStorage.getItem("apiBase")).toBe("http://x.com");
+  });
+
+  it("清除按钮调用 removeNativePref 双写清除 Preferences", () => {
+    localStorage.setItem("apiBase", "http://x.com");
+    render(<SettingsPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "清除" }));
+    expect(vi.mocked(setApiBase)).toHaveBeenCalledWith("");
+    expect(mockRemoveNativePref).toHaveBeenCalledWith("apiBase");
+    expect(localStorage.getItem("apiBase")).toBeNull();
   });
 });

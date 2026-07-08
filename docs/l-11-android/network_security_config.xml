@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- L-11 TLS CA 信任配置模板（v1.6）
+     用途：信任 Tailscale 自签 CA，使 Android WebView 能访问 https://nas.tail-xxxx.ts.net:8080
+     使用方法：
+     1. 在 Tailscale 管理后台导出 CA 证书（Base64 PEM 格式），保存为 res/raw/tailscale_ca.pem
+     2. 将此文件复制到 android/app/src/main/res/xml/network_security_config.xml
+     3. 在 AndroidManifest.xml 的 <application> 标签添加 android:networkSecurityConfig="@xml/network_security_config"
+     安全说明：已移除 <certificates src="user" />，仅信任系统 CA + 打包的 Tailscale CA，防中间人攻击
+     参考：https://developer.android.com/training/articles/security-config -->
+<network-security-config>
+  <!-- Tailscale 域名配置：仅信任系统 CA + 打包的 Tailscale CA，禁止明文流量（审核 P1-1）-->
+  <domain-config cleartextTrafficPermitted="false">
+    <!-- Tailscale 域名（替换 tail-xxxx 为你的 Tailscale tailnet 名称）-->
+    <domain includeSubdomains="true">tail-xxxx.ts.net</domain>
+    <trust-anchors>
+      <!-- 系统默认 CA（保留公网信任链）-->
+      <certificates src="system" />
+      <!-- Tailscale CA（打包进 APK，用户需导出后放入 res/raw/tailscale_ca.pem）-->
+      <certificates src="@raw/tailscale_ca" />
+    </trust-anchors>
+  </domain-config>
+  <!-- 其他域名使用系统默认 CA，显式禁止明文流量（深度防御，Android 7/8 默认值为 true）-->
+  <base-config cleartextTrafficPermitted="false">
+    <trust-anchors>
+      <certificates src="system" />
+    </trust-anchors>
+  </base-config>
+</network-security-config>

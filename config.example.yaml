@@ -18,3 +18,11 @@ llm:
   api_key: ""
   endpoint: "https://api.deepseek.com/v1/chat/completions"
   model: "deepseek-chat"
+
+# === L-11 原生壳跨域配置示例（v1.6，按需启用，默认关闭保持 PWA 同源行为）===
+# 启用原生壳访问时取消注释并填写实际值：
+# server:
+#   cors_allowed_origins: ["https://localhost"]  # Capacitor 原生壳 origin
+# auth:
+#   cookie_samesite: "none"  # 跨站 cookie，需配合 Secure（HTTPS）生效
+#   cookie_secure: true      # SameSite=None 必须 Secure
