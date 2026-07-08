@@ -4732,3 +4732,217 @@ func TestCleanupSourceFilesSharedPath(t *testing.T) {
 		t.Fatalf("场景2: 无共享时文件应被删除")
 	}
 }
+
+// TestDeleteProjectCleansProxyStripWaveformExport 验证删项目后清理 proxy/strip/waveform 等源磁盘文件。
+func TestDeleteProjectCleansProxyStripWaveformExport(t *testing.T) {
+	srv, st, tmp := testServerWithDataDir(t, nil)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	r, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
+	json.NewDecoder(r.Body).Decode(&proj)
+
+	proxy := filepath.Join(tmp, "proxy", "1.mp4")
+	proxy480 := filepath.Join(tmp, "proxy", "1_480.mp4")
+	stripDir := filepath.Join(tmp, "strip", "1")
+	waveform := filepath.Join(tmp, "waveform", "1.json")
+	sourcePath := filepath.Join(tmp, "media", "src.mp4")
+	for _, p := range []string{proxy, proxy480, waveform, sourcePath} {
+		if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0644); err != nil {
+			t.Fatalf("write %s: %v", p, err)
+		}
+	}
+	if err := os.MkdirAll(stripDir, 0755); err != nil {
+		t.Fatalf("mkdir strip: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(stripDir, "tile.jpg"), []byte("x"), 0644); err != nil {
+		t.Fatalf("write strip: %v", err)
+	}
+
+	src, _ := st.CreateSource(proj.ID, sourcePath)
+	st.UpdateSourceMeta(src.ID, store.SourceMeta{
+		Status: "ready", Proxy720: proxy, Proxy480: proxy480, StripDir: stripDir, WaveformPath: waveform,
+	})
+
+	req, _ := http.NewRequest("DELETE", apiURL(fmt.Sprintf("/projects/%d", proj.ID)), nil)
+	for _, c := range jar.Cookies(req.URL) {
+		req.AddCookie(c)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("delete want 200 got %d", resp.StatusCode)
+	}
+
+	for _, p := range []string{proxy, proxy480, waveform, sourcePath} {
+		if _, err := os.Stat(p); err == nil {
+			t.Fatalf("file should be removed: %s", p)
+		}
+	}
+	if _, err := os.Stat(stripDir); err == nil {
+		t.Fatalf("strip dir should be removed")
+	}
+}
+
+// TestDeleteProjectCleansExportFiles 验证删项目后清理导出磁盘文件。
+func TestDeleteProjectCleansExportFiles(t *testing.T) {
+	srv, st, tmp := testServerWithDataDir(t, nil)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	r, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
+	json.NewDecoder(r.Body).Decode(&proj)
+
+	exportPath := filepath.Join(tmp, "export", "out.mp4")
+	if err := os.MkdirAll(filepath.Dir(exportPath), 0755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(exportPath, []byte("export"), 0644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	st.CreateExport(proj.ID, "/files/export/out.mp4", `{}`, "done")
+
+	req, _ := http.NewRequest("DELETE", apiURL(fmt.Sprintf("/projects/%d", proj.ID)), nil)
+	for _, c := range jar.Cookies(req.URL) {
+		req.AddCookie(c)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("delete want 200 got %d", resp.StatusCode)
+	}
+	if _, err := os.Stat(exportPath); err == nil {
+		t.Fatalf("export file should be removed")
+	}
+}
+
+// TestDeleteProjectPreservesSharedSourcePath 验证删项目时跨项目共享路径不被误删。
+func TestDeleteProjectPreservesSharedSourcePath(t *testing.T) {
+	srv, st, tmp := testServerWithDataDir(t, nil)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var p1, p2 struct{ ID int64 }
+	r, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P1"}`))
+	json.NewDecoder(r.Body).Decode(&p1)
+	r, _ = client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P2"}`))
+	json.NewDecoder(r.Body).Decode(&p2)
+
+	sharedPath := filepath.Join(tmp, "shared.mp4")
+	if err := os.WriteFile(sharedPath, []byte("shared"), 0644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	st.CreateSource(p1.ID, sharedPath)
+	st.CreateSource(p2.ID, sharedPath)
+
+	req, _ := http.NewRequest("DELETE", apiURL(fmt.Sprintf("/projects/%d", p1.ID)), nil)
+	for _, c := range jar.Cookies(req.URL) {
+		req.AddCookie(c)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("delete want 200 got %d", resp.StatusCode)
+	}
+	if _, err := os.Stat(sharedPath); err != nil {
+		t.Fatalf("shared file should remain: %v", err)
+	}
+}
+
+// TestDeleteProjectNotFound 验证 404 不触发磁盘清理。
+func TestDeleteProjectNotFound(t *testing.T) {
+	srv, st, tmp := testServerWithDataDir(t, nil)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	r, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
+	json.NewDecoder(r.Body).Decode(&proj)
+
+	keepPath := filepath.Join(tmp, "keep.mp4")
+	if err := os.WriteFile(keepPath, []byte("keep"), 0644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	st.CreateSource(proj.ID, keepPath)
+
+	req, _ := http.NewRequest("DELETE", apiURL("/projects/999999"), nil)
+	for _, c := range jar.Cookies(req.URL) {
+		req.AddCookie(c)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 404 {
+		t.Fatalf("delete missing project want 404 got %d", resp.StatusCode)
+	}
+	if _, err := os.Stat(keepPath); err != nil {
+		t.Fatalf("file should remain after 404 delete: %v", err)
+	}
+	if _, err := st.GetProject(proj.ID); err != nil {
+		t.Fatalf("project should still exist")
+	}
+}
+
+// TestAddMarkerRejectsPositionSecAboveMax 验证 position_sec 超上限返回 400。
+func TestAddMarkerRejectsPositionSecAboveMax(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	r := post(fmt.Sprintf("/projects/%d/markers", proj.ID),
+		fmt.Sprintf(`{"position_sec":%v,"label":"x","color":"#fff"}`, store.MaxMarkerPositionSec+1))
+	defer r.Body.Close()
+	if r.StatusCode != 400 {
+		t.Fatalf("position_sec over max want 400 got %d", r.StatusCode)
+	}
+}
+
+// TestAddMarkerAcceptsPositionSecAtMax 验证 position_sec 边界值 86400 可添加。
+func TestAddMarkerAcceptsPositionSecAtMax(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	r := post(fmt.Sprintf("/projects/%d/markers", proj.ID),
+		fmt.Sprintf(`{"position_sec":%v,"label":"x","color":"#fff"}`, store.MaxMarkerPositionSec))
+	defer r.Body.Close()
+	if r.StatusCode != 201 {
+		t.Fatalf("position_sec at max want 201 got %d", r.StatusCode)
+	}
+}

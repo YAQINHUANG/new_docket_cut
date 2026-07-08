@@ -40,6 +40,11 @@ func main() {
 	if err := st.MigrateFrameFPS(cfg.Project.DefaultFPS); err != nil {
 		log.Printf("warning: migrate frame_fps failed: %v", err)
 	}
+	if exportsN, sourcesN, err := st.RecoverStaleStatus(); err != nil {
+		log.Printf("warning: recover stale status failed: %v", err)
+	} else {
+		log.Printf("recovered stale status: exports=%d sources=%d", exportsN, sourcesN)
+	}
 	if cfg.FFmpeg.VCodec != "" {
 		media.VideoCodec = cfg.FFmpeg.VCodec
 	}

@@ -405,8 +405,9 @@ func (s *server) deleteProjectHandler(c *gin.Context) {
 		c.JSON(404, gin.H{"error": "project not found"})
 		return
 	}
-	// 删除项目前先获取所有 source IDs，删除后清理对应的帧缓存目录 (B9)
+	// 删除项目前先缓存 sources/exports，删库后清理磁盘文件（切片 88b）
 	srcs, _ := s.d.Store.ListSources(pid)
+	exports, _ := s.d.Store.ListExports(pid)
 	if err := s.d.Store.DeleteProject(pid); err != nil {
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
@@ -415,6 +416,10 @@ func (s *server) deleteProjectHandler(c *gin.Context) {
 	ai.InvalidatePatternCache(pid)
 	for _, src := range srcs {
 		os.RemoveAll(filepath.Join(s.d.DataDir, "frames", strconv.FormatInt(src.ID, 10)))
+		cleanupSourceFiles(s.d.Store, &src, s.d.DataDir)
+	}
+	for _, e := range exports {
+		s.removeExportFile(e.File)
 	}
 	c.JSON(200, gin.H{"ok": true})
 }
@@ -3736,8 +3741,8 @@ func (s *server) addMarkerHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "position_sec must be >= 0"})
 		return
 	}
-	// 参数上限校验：position_sec 不超过 30 天，label/color 长度限制 (P2)
-	if body.PositionSec > 86400*30 || len(body.Label) > 200 || len(body.Color) > 32 {
+	// 参数上限校验：position_sec 不超过 MaxMarkerPositionSec，label/color 长度限制
+	if body.PositionSec > store.MaxMarkerPositionSec || len(body.Label) > 200 || len(body.Color) > 32 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid marker params"})
 		return
 	}

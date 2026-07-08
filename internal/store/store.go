@@ -14,6 +14,9 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// MaxMarkerPositionSec 标记点 position_sec 上限（24 小时），addMarker 与 restoreProjectTx 共用。
+const MaxMarkerPositionSec = 86400
+
 // Store 封装 SQLite 数据访问。mu 用于保护需要读-改-写串行化的操作（如权重更新），避免并发丢失更新 (L-05)。
 type Store struct {
 	db *sql.DB
@@ -787,6 +790,22 @@ func (s *Store) MigrateFrameFPS(fallbackFPS int) error {
 	return tx.Commit()
 }
 
+// RecoverStaleStatus 进程启动时将不可能仍在进行的中间态标记为 failed（切片 88a）。
+// exports running→failed；sources pending→failed。幂等，重复调用无副作用。
+func (s *Store) RecoverStaleStatus() (exportsN, sourcesN int64, err error) {
+	r, err := s.db.Exec("UPDATE exports SET status='failed' WHERE status='running'")
+	if err != nil {
+		return 0, 0, err
+	}
+	exportsN, _ = r.RowsAffected()
+	r, err = s.db.Exec("UPDATE sources SET status='failed' WHERE status='pending'")
+	if err != nil {
+		return exportsN, 0, err
+	}
+	sourcesN, _ = r.RowsAffected()
+	return exportsN, sourcesN, nil
+}
+
 // ReplaceClipsTx 是 ReplaceClips 的事务版本，使用外部传入的 tx，不自行提交 (T2)。
 // 这样 Undo/Redo 可把片段替换与快照表操作放在同一事务内原子完成。
 // 行为：ID!=0 且已存在→UPDATE；ID!=0 且不存在→按显式 ID 插入；ID==0→自动分配；
@@ -1408,8 +1427,8 @@ func (s *Store) restoreProjectTx(tx *sql.Tx, projectID int64, data SnapshotData)
 			return fmt.Errorf("delete markers: %w", err)
 		}
 		for _, m := range data.Markers {
-			// P1-3 修复：position_sec 范围校验（0 ~ 86400 秒=24 小时）
-			if m.PositionSec < 0 || m.PositionSec > 86400 {
+			// P1-3 修复：position_sec 范围校验（0 ~ MaxMarkerPositionSec）
+			if m.PositionSec < 0 || m.PositionSec > MaxMarkerPositionSec {
 				return fmt.Errorf("invalid marker position_sec: %f", m.PositionSec)
 			}
 			// P1-3 修复：label 长度校验（<=200 字符）

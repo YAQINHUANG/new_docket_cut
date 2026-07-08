@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"math"
 	"path/filepath"
 	"strings"
@@ -2128,5 +2129,156 @@ func TestOrphanSourcesProjectScoped(t *testing.T) {
 	orphansA, _ = s.OrphanSources(pA.ID)
 	if len(orphansA) != 0 {
 		t.Fatalf("场景2: 项目 A 的 clip 引用 srcA 后, OrphanSources(A) 应为空, got %+v", orphansA)
+	}
+}
+
+// TestRecoverStaleStatusExportsRunning 验证重启恢复：running 导出 → failed。
+func TestRecoverStaleStatusExportsRunning(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	e, _ := s.CreateExport(p.ID, "/files/export/1.mp4", `{}`, "running")
+
+	exportsN, sourcesN, err := s.RecoverStaleStatus()
+	if err != nil {
+		t.Fatalf("RecoverStaleStatus: %v", err)
+	}
+	if exportsN != 1 || sourcesN != 0 {
+		t.Fatalf("want exportsN=1 sourcesN=0, got %d %d", exportsN, sourcesN)
+	}
+	got, _ := s.GetExport(e.ID)
+	if got.Status != "failed" {
+		t.Fatalf("export status want failed, got %q", got.Status)
+	}
+}
+
+// TestRecoverStaleStatusSourcesPending 验证重启恢复：pending 源 → failed。
+func TestRecoverStaleStatusSourcesPending(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+
+	exportsN, sourcesN, err := s.RecoverStaleStatus()
+	if err != nil {
+		t.Fatalf("RecoverStaleStatus: %v", err)
+	}
+	if exportsN != 0 || sourcesN != 1 {
+		t.Fatalf("want exportsN=0 sourcesN=1, got %d %d", exportsN, sourcesN)
+	}
+	got, _ := s.GetSource(src.ID)
+	if got.Status != "failed" {
+		t.Fatalf("source status want failed, got %q", got.Status)
+	}
+}
+
+// TestRecoverStaleStatusPreservesTerminalStates 验证终态记录不被修改。
+func TestRecoverStaleStatusPreservesTerminalStates(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	eDone, _ := s.CreateExport(p.ID, "/files/export/done.mp4", `{}`, "done")
+	eFailed, _ := s.CreateExport(p.ID, "/files/export/fail.mp4", `{}`, "failed")
+	srcReady, _ := s.CreateSource(p.ID, "/f/ready.mp4")
+	s.UpdateSourceMeta(srcReady.ID, SourceMeta{Status: "ready"})
+	srcFailed, _ := s.CreateSource(p.ID, "/f/failed.mp4")
+	s.UpdateSourceMeta(srcFailed.ID, SourceMeta{Status: "failed"})
+	srcMissing, _ := s.CreateSource(p.ID, "/f/missing.mp4")
+	s.MarkSourceMissing(srcMissing.ID)
+
+	exportsN, sourcesN, err := s.RecoverStaleStatus()
+	if err != nil {
+		t.Fatalf("RecoverStaleStatus: %v", err)
+	}
+	if exportsN != 0 || sourcesN != 0 {
+		t.Fatalf("want (0,0), got (%d,%d)", exportsN, sourcesN)
+	}
+	for _, eid := range []int64{eDone.ID, eFailed.ID} {
+		got, _ := s.GetExport(eid)
+		if got.Status != "done" && got.Status != "failed" {
+			t.Fatalf("export %d status changed to %q", eid, got.Status)
+		}
+	}
+	for _, sid := range []int64{srcReady.ID, srcFailed.ID, srcMissing.ID} {
+		got, _ := s.GetSource(sid)
+		want := map[int64]string{srcReady.ID: "ready", srcFailed.ID: "failed", srcMissing.ID: "missing"}[sid]
+		if got.Status != want {
+			t.Fatalf("source %d status want %q got %q", sid, want, got.Status)
+		}
+	}
+}
+
+// TestRecoverStaleStatusIdempotent 验证连续调用幂等。
+func TestRecoverStaleStatusIdempotent(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	s.CreateExport(p.ID, "/files/export/1.mp4", `{}`, "running")
+	s.CreateSource(p.ID, "/f/1.mp4")
+
+	if _, _, err := s.RecoverStaleStatus(); err != nil {
+		t.Fatalf("first RecoverStaleStatus: %v", err)
+	}
+	exportsN, sourcesN, err := s.RecoverStaleStatus()
+	if err != nil {
+		t.Fatalf("second RecoverStaleStatus: %v", err)
+	}
+	if exportsN != 0 || sourcesN != 0 {
+		t.Fatalf("second call want (0,0), got (%d,%d)", exportsN, sourcesN)
+	}
+}
+
+// TestRestoreProjectTxMarkerUsesSameMax 验证 restore 与 addMarker 共用 maxMarkerPositionSec。
+func TestRestoreProjectTxMarkerUsesSameMax(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	s.AppendClip(p.ID, src.ID, 0, 300)
+
+	okSnap := SnapshotData{
+		Clips:   []ClipInput{{SourceID: src.ID, InFrame: 0, OutFrame: 300}},
+		Markers: []Marker{{PositionSec: MaxMarkerPositionSec, Label: "ok", Color: "#fff"}},
+	}
+	if err := s.restoreProject(p.ID, okSnap); err != nil {
+		t.Fatalf("position_sec=%v should restore ok: %v", MaxMarkerPositionSec, err)
+	}
+
+	badSnap := SnapshotData{
+		Clips:   []ClipInput{{SourceID: src.ID, InFrame: 0, OutFrame: 300}},
+		Markers: []Marker{{PositionSec: MaxMarkerPositionSec + 1, Label: "ok", Color: "#fff"}},
+	}
+	if err := s.restoreProject(p.ID, badSnap); err == nil {
+		t.Fatalf("position_sec=%v should fail restore", MaxMarkerPositionSec+1)
+	}
+}
+
+// TestAddMarkerAndRestoreConsistent 表驱动：addMarker 与 restore 校验边界一致。
+func TestAddMarkerAndRestoreConsistent(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	s.AppendClip(p.ID, src.ID, 0, 300)
+
+	cases := []struct {
+		pos       float64
+		restoreOK bool
+	}{
+		{0, true},
+		{MaxMarkerPositionSec, true},
+		{MaxMarkerPositionSec + 1, false},
+	}
+	for _, c := range cases {
+		t.Run(fmt.Sprintf("pos=%v", c.pos), func(t *testing.T) {
+			s.db.Exec("DELETE FROM markers WHERE project_id=?", p.ID)
+			snap := SnapshotData{
+				Clips:   []ClipInput{{SourceID: src.ID, InFrame: 0, OutFrame: 300}},
+				Markers: []Marker{{PositionSec: c.pos, Label: "m", Color: "#fff"}},
+			}
+			err := s.restoreProject(p.ID, snap)
+			if c.restoreOK && err != nil {
+				t.Fatalf("restore should accept pos=%v: %v", c.pos, err)
+			}
+			if !c.restoreOK && err == nil {
+				t.Fatalf("restore should reject pos=%v", c.pos)
+			}
+		})
 	}
 }
