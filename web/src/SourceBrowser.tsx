@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, memo } from "react";
+import { useEffect, useRef, useState, memo, useMemo } from "react";
 import { browse, probeFile, uploadSource, fileFrameURL } from "./api";
 import type { BrowseEntry } from "./api";
 import { SourcePreviewModal } from "./SourcePreviewModal";
@@ -170,19 +170,19 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
   const [sortBy, setSortBy] = useState<'name' | 'date' | 'size'>('name');
 
   // v2.8 切片93 O-19: 目录与文件分离 —— 目录不受搜索/排序影响，始终置顶
-  const dirEntries = entries.filter((e) => e.is_dir);
-  const fileEntries = entries.filter((e) => !e.is_dir);
-  // 搜索过滤（大小写不敏感）
-  const filteredFiles = fileEntries.filter((f) =>
-    !searchQuery || f.name.toLowerCase().includes(searchQuery.toLowerCase())
-  );
-  // 排序：name 升序 / date 降序（新在前）/ size 降序（大在前）
-  const sortedFiles = [...filteredFiles].sort((a, b) => {
-    if (sortBy === 'name') return a.name.localeCompare(b.name);
-    if (sortBy === 'date') return (b.mod_time ?? 0) - (a.mod_time ?? 0);
-    if (sortBy === 'size') return (b.size ?? 0) - (a.size ?? 0);
-    return 0;
-  });
+  // v2.8 切片98优化 P2-1: useMemo 避免每次渲染重算过滤+排序
+  const dirEntries = useMemo(() => entries.filter((e) => e.is_dir), [entries]);
+  const sortedFiles = useMemo(() => {
+    const fileEntries = entries.filter((e) => !e.is_dir);
+    const q = searchQuery.toLowerCase();
+    const filtered = fileEntries.filter((f) => !q || f.name.toLowerCase().includes(q));
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'name') return a.name.localeCompare(b.name);
+      if (sortBy === 'date') return (b.mod_time ?? 0) - (a.mod_time ?? 0);
+      if (sortBy === 'size') return (b.size ?? 0) - (a.size ?? 0);
+      return 0;
+    });
+  }, [entries, searchQuery, sortBy]);
 
   return (
     <div>

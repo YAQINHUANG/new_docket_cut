@@ -751,6 +751,13 @@ describe("v2.8 切片92 预览有声", () => {
     expect(video.volume).toBe(1.0);
   });
 
+  it("clip.volume=-0.5 → 前景 video.volume=0（负值 clamp 下限）", () => {
+    const clipsNeg = [{ ...clips[0], volume: -0.5 }];
+    const { container } = render(<PreviewPlayer {...baseProps} clips={clipsNeg} />);
+    const video = container.querySelector("video") as HTMLVideoElement;
+    expect(video.volume).toBe(0);
+  });
+
   it("clip.muted=true → 前景 video.volume=0（即使 volume 非 0）", () => {
     const clipsMuted = [{ ...clips[0], muted: true, volume: 0.8 }];
     const { container } = render(<PreviewPlayer {...baseProps} clips={clipsMuted} />);
@@ -938,6 +945,28 @@ describe("v2.8 切片95 O-11 变换手势", () => {
     expect(lastCall.rotation).toBeCloseTo(90, 0);
     fireEvent.pointerUp(preview, { pointerId: 1, clientX: 100, clientY: 100 });
     fireEvent.pointerUp(preview, { pointerId: 2, clientX: 100, clientY: 200 });
+  });
+
+  // 测试 1b：变换模式下双指微小旋转(<1°) → rotation 不变化（防抖阈值）
+  it("变换模式下双指微小旋转(<1°) → rotation 不变化（防抖）", () => {
+    const onTransformChange = vi.fn();
+    const { container } = render(
+      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} transformMode={true} />,
+    );
+    const preview = container.firstChild as HTMLElement;
+    // 两指落下：指1(100,100) 指2(200,100) → 起始角度 atan2(0,100)=0°，距离 100
+    fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerDown(preview, { pointerId: 2, clientX: 200, clientY: 100 });
+    // 指2移到(200,100.5) → 当前角度 atan2(0.5,100)≈0.286°，angleDelta≈0.286°<1°（防抖不触发）
+    // 距离≈100（ratio≈1，scale 也不变）
+    fireEvent.pointerMove(preview, { pointerId: 2, clientX: 200, clientY: 100.5 });
+    // onTransformChange 可能被调用，但 rotation 应保持初始值 0（防抖阈值内不变化）
+    if (onTransformChange.mock.calls.length > 0) {
+      const lastCall = onTransformChange.mock.calls[onTransformChange.mock.calls.length - 1][0] as { rotation: number };
+      expect(lastCall.rotation).toBe(0);
+    }
+    fireEvent.pointerUp(preview, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerUp(preview, { pointerId: 2, clientX: 200, clientY: 100.5 });
   });
 
   // 测试 2：变换模式下单指 pan → applyPan 被调用（门控验证）

@@ -423,13 +423,18 @@ export const PreviewPlayer = memo(function PreviewPlayer({
         const st = gestureRef.current.startTransform;
         const dist = Math.hypot(updatedAll[0].x - updatedAll[1].x, updatedAll[0].y - updatedAll[1].y);
         const ratio = gestureRef.current.startDist > 0 ? dist / gestureRef.current.startDist : 1;
-        onTransformChange(applyScale(st, st.scale, ratio));
+        // v2.8 切片98修复 P0-1: 合并 scale+rotation 为单次 onTransformChange，避免 scale 被覆盖
+        let next = applyScale(st, st.scale, ratio);
         // v2.8 切片95: 双指旋转检测（pinch 之后，组合手势）
         const currentAngle = Math.atan2(updatedAll[1].y - updatedAll[0].y, updatedAll[1].x - updatedAll[0].x) * 180 / Math.PI;
-        const angleDelta = currentAngle - gestureRef.current.startAngle;
+        let angleDelta = currentAngle - gestureRef.current.startAngle;
+        // v2.8 切片98修复 P1-1: 归一化到 [-180, 180]，防止跨边界时角度计算错误
+        if (angleDelta > 180) angleDelta -= 360;
+        else if (angleDelta < -180) angleDelta += 360;
         if (Math.abs(angleDelta) > 1) { // 防抖：>1度才触发
-          onTransformChange(applyRotation(st, st.rotation, angleDelta));
+          next = applyRotation(next, next.rotation, angleDelta);
         }
+        onTransformChange(next);
         // 手势触发后续期 30s 计时器
         resetTransformModeTimer();
       }
@@ -474,7 +479,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   // v2.8 切片92 预览有声：解除静音，同步 clip.volume/muted
   // L-01 spec：0.5x-2x 预览有声，>2x 预览无声（speed=2 边界值有声，speed=4 无声）
   const effectiveMuted = clip?.muted === true || speed > 2;
-  const effectiveVolume = effectiveMuted ? 0 : Math.min(1, clip?.volume ?? 1.0);
+  const effectiveVolume = effectiveMuted ? 0 : Math.max(0, Math.min(1, clip?.volume ?? 1.0));
   // volume 需通过 ref 设置：React JSX volume prop 不映射到 HTMLMediaElement.volume property
   useEffect(() => {
     const v = videoRef.current;

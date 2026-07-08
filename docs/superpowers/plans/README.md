@@ -45,6 +45,7 @@
 - V38 (2026-07-08): 切片87 v2.6 P2-1 关闭+tag v2.6：processImport 改用 ProbeFn 注入模式+TestProcessImportUsesProbeFn+proxy720 ensureDir 失败标记 source failed+文档闭环(CHANGELOG/AGENTS/CLAUDE/路线图/l-11-native-app-design/review-v1.7-p2-audit/BUILD.md)。Go13包+前端581测试+tsc+build 全绿。本地 tag v2.6。v2.4 审核 defer 项 5/5 全部关闭，零 defer 项。
 - V39 (2026-07-08): v2.7 韧性收口计划撰写（5 路审核综合修订）：切片88a RecoverStaleStatus 重启孤儿恢复+88b deleteProject 磁盘对称清理+88c marker position_sec 校验统一+89a fetchWithTimeout 30s/LLM 90s+89b Dockerfile ffmpeg dpkg -i+89c go vet api_test.go resp 检查+90 smoke-e2e 扩展 6 步+91 4 维度审核+文档闭环+tag v2.7；v2.8 defer 登记 5 项。计划文档 [2026-07-08-v2.7-resilience.md](2026-07-08-v2.7-resilience.md)。
 - V40 (2026-07-08): v2.7 切片88a-91 韧性收口实现+文档闭环+tag v2.7：切片88-90 全部实现+91 4 维度审核+文档 9 处同步+EditorPage tab-src 测试漂移修复 2 测试。Go13包+前端586测试+tsc+build+go vet 全绿。本地 tag v2.7。
+- V41 (2026-07-09): v2.8 切片92-98 产品功能补全+4维度审核+文档闭环+tag v2.8。切片92预览有声+切片93 O-19搜索排序+切片94 O-14帧步进手势+切片95 O-11变换手势+切片96依赖升级+切片97测试盲区补全+切片98 4维度审核修复(P0-1 scale覆盖/P1-1 angleDelta归一化/P1-2 rotation重置)+文档闭环。Go13包+前端664测试+tsc+build全绿。tag v2.8。
 
 ---
 
@@ -144,8 +145,15 @@
 | 89c | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | go vet api_test.go 11 处 resp nil 检查修复(err 守卫+defer Body.Close)+go vet 零警告 | ✅ 已实现（V57） |
 | 90 | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | smoke-e2e 扩展 6 步(17 标记点 add+18 undo+19 storage+20 upload+21 等待 ready+22 孤儿清理) | ✅ 已实现（V57） |
 | 91 | [v2.7 韧性收口](2026-07-08-v2.7-resilience.md) | 4 维度对抗性审核+文档闭环(CHANGELOG/AGENTS v1.6/v1.7 补录/requirements O-05 二次清扫/L-11 §10/sw.js v2.7)+tag v2.7 | ✅ 已实现（V57） |
+| 92 | v2.8 产品功能补全 | 预览有声(PreviewPlayer effectiveMuted/effectiveVolume+useEffect ref设置+speed>2静音+volume负值clamp) | ✅ 已实现（V58） |
+| 93 | v2.8 产品功能补全 | O-19 搜索排序(SourceBrowser搜索框+排序下拉+后端browseHandler mod_time+目录置顶) | ✅ 已实现（V58） |
+| 94 | v2.8 产品功能补全 | O-14 帧步进手势(双指水平滑检测dx>40/dy<30+frameSwipeTriggered防重复+默认模式生效) | ✅ 已实现（V58） |
+| 95 | v2.8 产品功能补全 | O-11 变换手势(transform.ts applyRotation+PreviewPlayer 30s计时器+rotation手势atan2+>1°防抖+ClipToolbar✋按钮+EditorPage transformMode集成+弹窗确认门控+手势仲裁矩阵) | ✅ 已实现（V58） |
+| 96 | v2.8 产品功能补全 | 依赖升级(npm audit fix undici high漏洞0漏洞+go get -u=patch 14包patch升级)+全量验证通过 | ✅ 已实现（V58） |
+| 97 | v2.8 产品功能补全 | 测试盲区补全(前端623→660 +37测试+后端+8 browse测试 mod_time/size/扩展名白名单/空目录/鉴权/大小写) | ✅ 已实现（V58） |
+| 98 | v2.8 产品功能补全 | 4 维度对抗性审核修复(P0-1 scale覆盖+P1-1 angleDelta归一化+P1-2 rotation重置+P2 SourceBrowser useMemo搜索排序优化)+4测试补全+tag v2.8 | ✅ 已实现（V58） |
 
-完成切片 1–6 即覆盖需求 V10 的全部首版核心(P0)。切片 7-91 已覆盖全部功能，v2.7 韧性收口完成。L-11 代码层全部完成，APK 构建+真机验证留作用户手动执行。v2.8 defer：预览有声/O-19 搜索排序/O-11/O-14 手势/依赖升级/测试盲区补全。
+完成切片 1–6 即覆盖需求 V10 的全部首版核心(P0)。切片 7-98 已覆盖全部功能，v2.8 产品功能补全+4维度审核完成。L-11 代码层全部完成，APK 构建+真机验证留作用户手动执行。v2.8 defer清单6项全部关闭，零defer项。
 
 ## 数据模型演进（贯穿切片）
 

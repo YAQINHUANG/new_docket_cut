@@ -2,6 +2,55 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v2.8] - 2026-07-09
+
+### 产品功能补全：预览有声 + 搜索排序 + 变换手势 + 帧步进手势 + 依赖升级 + 测试盲区
+
+**目标**: 关闭 v2.8 defer 清单 6 项，补全用户可见功能。
+
+#### 切片 92：预览有声
+- PreviewPlayer 移除硬编码 muted，改为 effectiveMuted/effectiveVolume
+- speed>2 自动静音，clip.volume 0-1浮点同步预览，负值clamp [0,1]
+- useEffect + videoRef.current.volume 设置（JSX volume prop无效）
+- 新增 8 测试
+
+#### 切片 93：O-19 搜索排序
+- SourceBrowser 新增搜索框+排序下拉(名称/日期/大小)
+- 后端 browseHandler 补 mod_time 字段(os.Stat)
+- 目录条目置顶不受搜索/排序影响
+- 新增 8 测试
+
+#### 切片 94：O-14 帧步进手势
+- PreviewPlayer 双指水平滑检测(dx>40,dy<30)触发 stepFile
+- 防误触：垂直滑动不触发，frameSwipeTriggered 防重复
+- 默认模式生效，变换模式禁用
+- 新增 6 测试
+
+#### 切片 95：O-11 变换手势
+- transform.ts 新增 applyRotation
+- PreviewPlayer 30s无操作自动退出变换模式+rotation手势(atan2+>1°防抖)
+- ClipToolbar 新增✋变换按钮(高亮#4a90d9)
+- EditorPage transformMode state集成+handleFitModeChange弹窗确认门控
+- 手势仲裁矩阵：默认模式帧步进 vs 变换模式pan/pinch/rotate
+- 新增 15 测试
+
+#### 切片 96：依赖升级
+- npm audit fix: 修复undici high漏洞(TLS证书验证绕过)，0漏洞
+- go get -u=patch: 14个Go依赖patch升级(gin/validator/sonic/websocket等)
+- 全量验证通过
+
+#### 切片 97：测试盲区补全
+- 前端623→660测试(+37): PreviewPlayer/transform/ClipToolbar/EditorPage/SourceBrowser
+- 后端+8测试: browseHandler mod_time/size/扩展名白名单/空目录/鉴权/大小写
+
+#### 切片 98：4维度对抗性审核+文档闭环+tag v2.8
+- 安全审核：通过(0 P0/P1/P2)
+- 正确性审核修复：P0-1(双指scale被rotation覆盖→合并为单次onTransformChange)+P1-1(angleDelta跨±180°边界→归一化)+P1-2(弹窗未重置rotation→补rotation:0)
+- 性能审核修复：P1(合并onTransformChange)+P2(SourceBrowser useMemo搜索排序优化)
+- 测试覆盖审核补全：4测试(volume负值clamp/rotation防抖<1°/切换片段退出变换模式/搜索无匹配)
+- 文档闭环：CHANGELOG/AGENTS V58/README/audit-checklist/sw.js v2.8/requirements状态
+- 前端664测试+Go13包+tsc+build全绿
+
 ## [v2.7] - 2026-07-08
 
 ### 韧性收口：重启恢复 + 磁盘清理 + 弱网超时 + E2E 扩展

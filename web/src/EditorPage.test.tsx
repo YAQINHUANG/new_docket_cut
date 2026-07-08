@@ -2565,4 +2565,29 @@ describe("EditorPage transformMode 集成 (切片97)", () => {
     expect(t.ty).toBeCloseTo(0.2);
     expect(t.rotation).toBe(30);
   });
+
+  // 切换 currentClip → transformMode 自动重置为 false（避免变换手势跨片段污染）
+  it("切换 currentClip → transformMode 重置为 false（避免跨片段污染）", async () => {
+    const CLIP_A = { ...TEST_CLIP, id: 9 };
+    const CLIP_B = { ...TEST_CLIP, id: 10 };
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([CLIP_A, CLIP_B]);
+    mockClipAtSec.mockReturnValue(CLIP_A);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(previewPropsHolder.current).not.toBeNull());
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+
+    // 激活变换模式
+    const onToggle = previewPropsHolder.current!.onToggleTransformMode as (mode: boolean) => void;
+    act(() => { onToggle(true); });
+    await waitFor(() => expect(previewPropsHolder.current!.transformMode).toBe(true));
+
+    // 切换 currentClip 到 CLIP_B（通过 timeline onScroll 触发 scrollSec 变化 → currentClip 重新计算）
+    mockClipAtSec.mockReturnValue(CLIP_B);
+    act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(0.5); });
+
+    // 切换片段后 transformMode 应被重置为 false
+    await waitFor(() => expect(previewPropsHolder.current!.transformMode).toBe(false));
+  });
 });

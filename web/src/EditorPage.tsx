@@ -1388,7 +1388,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       if (!isDefault) {
         if (!window.confirm("切换适配模式将重置画面变换，确定？")) return;
       }
-      setTransformState((prev) => ({ ...prev, scale: 1, tx: 0, ty: 0 }));
+      setTransformState((prev) => ({ ...prev, scale: 1, tx: 0, ty: 0, rotation: 0 }));
     }
     setFitMode(mode);
   }, [currentClip, transformMode, transform]);

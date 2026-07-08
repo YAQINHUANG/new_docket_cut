@@ -668,6 +668,18 @@ describe("v2.8 切片93 O-19 搜索排序", () => {
     expect(screen.getByText("SubDir")).toBeInTheDocument();
   });
 
+  it("搜索无匹配字符串 → 文件列表为空（目录仍显示）", async () => {
+    mockBrowse.mockResolvedValue([
+      { name: "SubDir", path: "/test/SubDir", is_dir: true },
+      fileEntry("clip.mp4", 1_000_000, 1000),
+    ]);
+    render(<SourceBrowser basePath="/test" onImport={() => {}} projectId={1} />);
+    await screen.findByText("clip.mp4");
+    fireEvent.change(screen.getByPlaceholderText("搜索素材..."), { target: { value: "xyz_nomatch" } });
+    expect(screen.queryByText("clip.mp4")).toBeNull();
+    expect(screen.getByText("SubDir")).toBeInTheDocument();
+  });
+
   it("搜索框输入空 → 显示全部", async () => {
     const entries = [
       fileEntry("a.mp4", 1_000_000, 1000),
