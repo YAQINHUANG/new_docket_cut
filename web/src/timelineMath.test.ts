@@ -156,6 +156,20 @@ describe("fpsOfClip priority", () => {
     expect(fpsOfClip({ source_id: 2 } as any, sources)).toBe(30); // 29.97→Math.round=30
     expect(fpsOfClip({ source_id: 999 } as any, sources)).toBe(30); // 源不存在→30
   });
+
+  it("P2-TEST-7: frame_fps 小数(29.97)不四舍五入，原样返回（与 source.fps 路径有意不对称）", () => {
+    const sources: Source[] = [{ id: 1, fps: 30 } as any];
+    // frame_fps 路径：原样返回 29.97，不 Math.round
+    expect(fpsOfClip({ source_id: 1, frame_fps: 29.97 } as any, sources)).toBe(29.97);
+    // 对比：source.fps=29.97 经 fpsOf 会被 Math.round 成 30（已在上一用例覆盖）
+  });
+
+  it("P2-TEST-7b: frame_fps=29.97 时 clipDurSec 用 29.97 计算（不取整为 30）", () => {
+    const sources: Source[] = [{ id: 1, fps: 30 } as any];
+    const clip: Clip = { in_frame: 0, out_frame: 2997, source_id: 1, frame_fps: 29.97 } as any;
+    // 2997 / 29.97 = 100，而非 2997 / 30 = 99.9
+    expect(clipDurSec(clip, sources)).toBeCloseTo(100);
+  });
 });
 
 describe("clipDurSec speed factor", () => {

@@ -1,8 +1,19 @@
 import { render, fireEvent, act, screen } from "@testing-library/react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React from "react";
 import { Timeline } from "./Timeline";
 import type { AIPlanItem } from "./api";
+import * as timelineMath from "./timelineMath";
+
+// vi.mock 被 vitest 自动提升到文件顶部，因此可被 spy 的 clipStartsSec 实例
+// 会在 Timeline.tsx 的 import 解析阶段就被注入。`...actual` 保证其余函数原样可用。
+vi.mock("./timelineMath", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./timelineMath")>();
+  return {
+    ...actual,
+    clipStartsSec: vi.fn(actual.clipStartsSec),
+  };
+});
 
 // Mock Canvas context — 主 canvas 与 overlay canvas 共享同一 mock
 // strokeRect 与 fillRect 一起追踪（静态层重建测试需要统计所有绘制操作）
@@ -1553,5 +1564,130 @@ describe("Timeline 性能 P2 测试补全（v1.9 切片64）", () => {
         }
       }
     });
+  });
+});
+
+// ============================================================================
+// P2-TEST-5: clipStartsSec useMemo 调用次数
+// 验证 clips/sources 引用不变时（仅 scrollSec 变化）useMemo 缓存命中，
+// clipStartsSec 不被重复调用；clips 引用变化时缓存失效重新调用。
+// ============================================================================
+describe("Timeline clipStartsSec useMemo 调用次数 (P2-TEST-5)", () => {
+  beforeEach(() => {
+    fillRectMock.mockClear();
+    clearRectMock.mockClear();
+    strokeRectMock.mockClear();
+    vi.mocked(timelineMath.clipStartsSec).mockClear();
+  });
+
+  it("P2-TEST-5: clips/sources 不变时 clipStartsSec 不被重复调用（useMemo 缓存生效）", () => {
+    const { rerender } = render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+    );
+    // 首次渲染调用至少 1 次（useMemo 计算）
+    const firstCount = vi.mocked(timelineMath.clipStartsSec).mock.calls.length;
+    expect(firstCount).toBeGreaterThanOrEqual(1);
+
+    vi.mocked(timelineMath.clipStartsSec).mockClear();
+
+    // rerender 仅改变 scrollSec（clipStarts 不依赖 scrollSec）
+    rerender(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={1} projectId={1} />,
+    );
+    // useMemo 缓存命中 → clipStartsSec 不应被再次调用
+    expect(vi.mocked(timelineMath.clipStartsSec)).not.toHaveBeenCalled();
+  });
+
+  it("P2-TEST-5b: clips 引用变化时 clipStartsSec 被重新调用（缓存失效）", () => {
+    const { rerender } = render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+    );
+    vi.mocked(timelineMath.clipStartsSec).mockClear();
+
+    // 新 clips 引用（即使内容相同）→ useMemo 重新计算
+    const newClips = [...clips];
+    rerender(
+      <Timeline clips={newClips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+    );
+    expect(vi.mocked(timelineMath.clipStartsSec)).toHaveBeenCalled();
+  });
+});
+
+// ============================================================================
+// P2-TEST-6: rAF 调度/清理机制
+// 验证每次 re-render 调度新 rAF + 清理旧 rAF + 卸载时清理最后一个 pending rAF。
+// 注意：setupTests.ts 把 rAF 改为同步 + cancelAnimationFrame 置为 no-op，
+// 此 describe 内部用 beforeEach/afterEach 覆盖全局 rAF/cancel 以模拟真实异步调度。
+// ============================================================================
+describe("Timeline rAF 调度/清理机制 (P2-TEST-6)", () => {
+  let rafHandles: number[];
+  let cancelledHandles: Set<number>;
+  let pendingCbs: Map<number, FrameRequestCallback>;
+  let origRAF: typeof requestAnimationFrame;
+  let origCancel: typeof cancelAnimationFrame;
+  let nextHandle: number;
+
+  beforeEach(() => {
+    fillRectMock.mockClear();
+    clearRectMock.mockClear();
+    strokeRectMock.mockClear();
+    rafHandles = [];
+    cancelledHandles = new Set();
+    pendingCbs = new Map();
+    nextHandle = 1;
+    origRAF = globalThis.requestAnimationFrame;
+    origCancel = globalThis.cancelAnimationFrame;
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      const handle = nextHandle++;
+      rafHandles.push(handle);
+      pendingCbs.set(handle, cb);
+      return handle;
+    }) as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((handle: number) => {
+      cancelledHandles.add(handle);
+      pendingCbs.delete(handle);
+    }) as typeof cancelAnimationFrame;
+  });
+
+  afterEach(() => {
+    globalThis.requestAnimationFrame = origRAF;
+    globalThis.cancelAnimationFrame = origCancel;
+  });
+
+  it("P2-TEST-6a: 每次 re-render 调度新 rAF（handle 递增）", () => {
+    const { rerender } = render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+    );
+    const initialCount = rafHandles.length;
+    expect(initialCount).toBeGreaterThanOrEqual(1);
+
+    rerender(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={1} projectId={1} />,
+    );
+    expect(rafHandles.length).toBeGreaterThan(initialCount);
+  });
+
+  it("P2-TEST-6b: re-render 前清理旧 rAF（pending 最多 1 个）", () => {
+    const { rerender } = render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+    );
+    for (let i = 0; i < 5; i++) {
+      rerender(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={i * 0.1} projectId={1} />,
+      );
+    }
+    // 关键：pending rAF 最多 1 个（cleanup 已取消之前所有）
+    expect(pendingCbs.size).toBeLessThanOrEqual(1);
+    expect(cancelledHandles.size).toBeGreaterThanOrEqual(1);
+  });
+
+  it("P2-TEST-6c: 卸载时清理最后一个 pending rAF（无泄漏）", () => {
+    const { unmount } = render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+    );
+    const lastHandle = rafHandles[rafHandles.length - 1];
+    unmount();
+    expect(cancelledHandles.has(lastHandle)).toBe(true);
+    expect(pendingCbs.size).toBe(0);
   });
 });

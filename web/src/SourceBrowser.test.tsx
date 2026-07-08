@@ -1,5 +1,6 @@
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { Profiler } from "react";
 
 const { mockBrowse, mockProbeFile, mockUploadSource, mockPreviewModal } = vi.hoisted(() => ({
   mockBrowse: vi.fn<(path: string) => Promise<unknown[]>>(),
@@ -148,6 +149,72 @@ describe("SourceBrowser browse race M-2", () => {
 
     expect(screen.getByText("fileA2")).toBeInTheDocument();
     expect(screen.queryByText("fileB")).toBeNull();
+  });
+});
+
+// ---- P2-TEST-4: metaReqId/cancelled 目录切换时旧 probeFile 不覆盖新 metaCache ----
+describe("SourceBrowser meta probe race (P2-TEST-4)", () => {
+  beforeEach(() => {
+    mockBrowse.mockReset();
+    mockProbeFile.mockReset();
+    mockProbeFile.mockResolvedValue(null);
+    mockUploadSource.mockReset();
+    mockUploadSource.mockResolvedValue(undefined);
+  });
+
+  it("P2-TEST-4: 切换目录时旧目录的 pending probeFile 不覆盖新目录的 metaCache", async () => {
+    const entriesA = [
+      makeEntry("B", "/B", true),
+      makeEntry("vA1.mp4", "/A/vA1.mp4"),
+      makeEntry("vA2.mp4", "/A/vA2.mp4"),
+    ];
+    const entriesB = [makeEntry("vB1.mp4", "/B/vB1.mp4")];
+
+    const aResolvers: Array<(v: unknown) => void> = [];
+    mockBrowse.mockImplementation((path: string) => {
+      if (path === "/A") return Promise.resolve(entriesA);
+      if (path === "/B") return Promise.resolve(entriesB);
+      return Promise.resolve([]);
+    });
+
+    mockProbeFile.mockImplementation((path: string) => {
+      if (path.startsWith("/A/")) {
+        return new Promise((res) => { aResolvers.push(res as (v: unknown) => void); });
+      }
+      // /B/ 文件立即返回元数据
+      return Promise.resolve({ codec: "h264", width: 1920, height: 1080, duration_sec: 10, fps: 30 });
+    });
+
+    render(<SourceBrowser basePath="/A" onImport={() => {}} projectId={1} />);
+
+    // 等待 /A 条目渲染
+    await waitFor(() => expect(screen.getByText("vA1.mp4")).toBeInTheDocument());
+    // probeFile 已对 /A 文件发起调用（pending）
+    await waitFor(() => expect(mockProbeFile).toHaveBeenCalledWith("/A/vA1.mp4"));
+
+    // 点击 "B" 目录项切换到 /B
+    fireEvent.click(screen.getByText("B"));
+
+    // 等待 /B 条目渲染及元数据显示
+    await waitFor(() => expect(screen.getByText("vB1.mp4")).toBeInTheDocument(), { timeout: 3000 });
+    await waitFor(() => {
+      expect(screen.getByText("1920x1080")).toBeInTheDocument();
+    }, { timeout: 3000 });
+
+    // 现在 resolve /A 的 pending probeFile —— 不应覆盖 /B 的 metaCache
+    await act(async () => {
+      aResolvers.forEach((r) => r({ codec: "h264", width: 640, height: 480, duration_sec: 5, fps: 24 }));
+      await Promise.resolve();
+    });
+    await Promise.resolve();
+
+    // /B 的元数据 "1920x1080" 仍然可见（未被旧请求覆盖）
+    expect(screen.getByText("1920x1080")).toBeInTheDocument();
+    // /A 的元数据 "640x480" 不应泄漏到 DOM
+    expect(screen.queryByText("640x480")).toBeNull();
+    // vA1/vA2 不在 DOM 中（已切换目录）
+    expect(screen.queryByText("vA1.mp4")).toBeNull();
+    expect(screen.queryByText("vA2.mp4")).toBeNull();
   });
 });
 
@@ -389,5 +456,36 @@ describe("SourceBrowser metaCache 批量更新（v1.9 切片64 P1-PERF-6）", ()
 
     // 验证失败的文件没有显示元数据（但也不应崩溃）
     expect(mockProbeFile).toHaveBeenCalledWith("/test/fail.mp4");
+  });
+
+  // P2-TEST-2: 用 React.Profiler 验证 setState 次数在批量范围内（远小于 8 次）
+  it("P2-TEST-2: 8 文件元数据探测 commit 次数在批量范围内（远小于 8 次）", async () => {
+    const entries = Array.from({ length: 8 }, (_, i) =>
+      makeEntry(`video${i}.mp4`, `/test/video${i}.mp4`)
+    );
+    mockBrowse.mockResolvedValue(entries);
+    mockProbeFile.mockImplementation(() =>
+      Promise.resolve({ codec: "h264", width: 1920, height: 1080, duration_sec: 10, fps: 30 })
+    );
+
+    let updateCount = 0;
+    render(
+      <Profiler id="sb-test" onRender={(_id, phase) => {
+        if (phase === "update") updateCount++;
+      }}>
+        <SourceBrowser basePath="/test" onImport={() => {}} projectId={1} />
+      </Profiler>
+    );
+
+    await waitFor(() => expect(mockProbeFile).toHaveBeenCalledTimes(8), { timeout: 3000 });
+    await waitFor(() => {
+      expect(screen.getAllByText("1920x1080").length).toBe(8);
+    }, { timeout: 2000 });
+
+    // 8 files / 4 batch = 2 setMetaCache calls expected
+    // React 18 automatic batching may coalesce further
+    // Key assertion: far less than 8 (which would be 1-per-file without batching)
+    expect(updateCount).toBeLessThanOrEqual(4);
+    expect(updateCount).toBeGreaterThanOrEqual(1);
   });
 });
