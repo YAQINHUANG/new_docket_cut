@@ -2,6 +2,44 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v1.6] - 2026-07-08
+
+v1.6 L-11 手机原生 App MVP 代码层实现：基于第一性原理分析（完整性 > 正确性 > 交付），完成 Capacitor WebView 壳方案代码层（切片53-55），覆盖阶段 1（原生壳集成）和阶段 2（原生增强）的代码实现。经 4 维度对抗性审核（0 P0+9 P1+19 P2），P1 全部修复，P2 留档待后续处理。工程层（`npx cap add android`、Android Studio 构建、真机签名安装）留待用户手动执行。
+
+### 新增
+- **Capacitor 依赖与工程配置**（切片53/54）：`web/package.json` 新增 @capacitor/core、@capacitor/cli、@capacitor/haptics、@capacitor/camera、@capacitor/preferences 8.x；`capacitor.config.json` 配置 appId/webDir/server (cleartext=false+_scheme=https)；`docs/l-11-android/network_security_config.xml`（cleartextTrafficPermitted=false，仅信任 HTTPS）；`docs/l-11-android/BUILD.md` 构建说明；`config.example.yaml` 追加 L-11 跨域配置注释；`.gitignore` 追加 `/android/`
+- **前端原生增强 helper**（切片53）：`native.ts` 提供 `isNativePlatform()` 运行时平台判断（`Capacitor.isNativePlatform()` + try/catch 降级）；`hapticLight()` 动态 import('@capacitor/haptics')（Vite code-splitting + 浏览器静默降级 + 错误日志脱敏）；`pickVideoFromGallery()` 调用 Camera 8.x `chooseFromGallery`；`getNativePref/setNativePref/removeNativePref` 包装 Preferences API（双写策略基础）
+- **Timeline 触觉反馈集成**（切片53）：snap 磁吸对齐与标记点删除集成 `hapticLight()`；snap 节流（仅 snap 目标变化时触发，避免高频触觉疲劳）
+- **SourceBrowser 相册入口**（切片53）：相册按钮调用 `pickVideoFromGallery()`，原生壳走系统选择器，浏览器走 `<input type=file>` 回退
+- **SettingsPanel 双写策略**（切片53）：`apiBase` 保存同时写入 localStorage + Preferences，原生壳 Preferences 持久化 + localStorage 同步，浏览器 localStorage 单写保持 PWA 兼容
+- **main.tsx 阻塞式 bootstrap 启动**（切片53）：原生壳先从 Preferences 恢复 `apiBase` 再 render，消除 50ms 窗口 apiBase="" 误判离线；浏览器保持同步读取 localStorage（PWA 同源行为不变）；Preferences 为空时回退 localStorage 并回写 Preferences（双写一致性）；导出 `bootstrap` 函数供测试显式调用 + `import.meta.env.TEST` 守卫跳过自动调用（避免测试模块加载副作用）
+
+### 修复
+- **正确性 P1**: bootstrap Preferences 为空时回退 localStorage 并回写 Preferences（消除原生壳首次启动 apiBase="" 离线误判）
+- **正确性 P1**: Timeline snap 触觉节流（仅 snap 目标变化时触发，避免高频触觉疲劳与性能损耗）
+- **安全 P1**: `network_security_config.xml` `cleartextTrafficPermitted=false`（强制 HTTPS，拒绝明文流量）
+- **安全 P1**: native.ts 错误日志脱敏（避免泄露 apiBase 等敏感配置）
+- **测试 P1**: native.test.ts 8 原生分支测试 + 8 浏览器分支测试（16 测试覆盖 isNativePlatform/hapticLight/pickVideoFromGallery/Preferences 三态）
+- **测试 P1**: SettingsPanel 双写策略测试（原生壳 Preferences 写入 + localStorage 同步断言）
+- **测试 P1**: main.test.tsx 测试隔离修复（导出 bootstrap + import.meta.env.TEST 守卫，避免 vi.resetModules 污染全局模块缓存导致 EditorPage.test.tsx 全量运行失败）
+- **测试 P1**: SourceBrowser 相册按钮测试（原生壳 chooseFromGallery 调用 + 浏览器 input 回退）
+
+### 测试
+- 新增 23 测试（native 16：8 浏览器 + 8 原生分支；SourceBrowser 2：相册按钮原生/浏览器路径；SettingsPanel 2：双写策略；main bootstrap 3：浏览器路径 + 原生 Preferences 恢复 + 回退 localStorage）
+- Go 13 包全绿 + 前端 514 测试全绿 + tsc 0 error + build 成功
+
+### 文档
+- L-11 设计文档 §9 实现路线图阶段 1/2 标注代码层完成状态（✅）与工程层待执行（⬜）
+- v1.6 计划文档 `2026-07-08-v1.6-l11-mvp-native.md` 状态更新为已完成（代码层）+ 任务清单全部勾选
+- 路线图 README V31 修订 + 切片 53/54/55 行（均标 ✅ 已实现 V46）
+- AGENTS.md/CLAUDE.md V46 修订记录 + 已完成功能段补 L-11（代码层）+ 组件位置补 native.ts
+
+### 已知限制（工程层验收待用户手动执行）
+- `npx cap add android` 生成 Android 原生工程
+- Android Studio 构建 release APK + 签名
+- 真机安装验证：相册选片 / 触觉反馈 / Preferences 持久化 / HTTPS 自签证书信任
+- 19 项 P2 问题已记录在 v1.6 计划文档，留待后续版本处理
+
 ## [v1.5] - 2026-07-08
 
 v1.5 L-11 前置代码改造：基于第一性原理分析（完整性 > 正确性 > 交付），为 L-11 手机原生 App MVP 阶段 1 完成 3 项硬阻塞前置工作（CORS 中间件 + SameSite 可配置 + base URL 注入），通过配置开关支持跨域，PWA 行为不变。经 3 维度对抗性审核（5 P0+8 P1 计划修复）+ 4 维度代码审核（3 P0+14 P1+19 P2 代码修复 + 18 新增测试），全部通过。
