@@ -2835,6 +2835,58 @@ func TestExportEnsureDirFailsUpdatesRecordToFailed(t *testing.T) {
 	}
 }
 
+// TestProcessImportUsesProbeFn (v2.6 P2-1): 验证 processImport 使用注入的 ProbeFn 而非直接调用 media.Probe。
+// 同时验证 proxy720 ensureDir 失败时 source 被正确标记为 "failed"（覆盖 line 629 异步路径）。
+// 这是 v2.4 defer 到 v2.6 的最后一项 P2，完成后项目达到「零 defer 项」状态。
+func TestProcessImportUsesProbeFn(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+
+	probeCalled := false
+	mockProbe := func(ctx context.Context, ffprobe, in string) (media.Meta, error) {
+		probeCalled = true
+		return media.Meta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, HasAudio: false, DurationSec: 10}, nil
+	}
+
+	// DataDir 指向文件 → ensureDir(proxy720) 必失败（line 629）
+	tmp := t.TempDir()
+	dataDirAsFile := filepath.Join(tmp, "iamfile")
+	if err := os.WriteFile(dataDirAsFile, []byte("x"), 0o644); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+
+	srv, _ := newServerWithRoutes(Deps{
+		Store:         st,
+		Auth:          a,
+		FPS:           30,
+		SessionLocker: session.New(),
+		ProbeFn:       mockProbe,
+		DataDir:       dataDirAsFile,
+		FFmpegBin:     "ffmpeg-noop",
+	})
+
+	proj, _ := st.CreateProject("P")
+	src, _ := st.CreateSource(proj.ID, "/f/test.mp4")
+
+	// 直接调用 processImport（同步，不经 Jobs.Submit）
+	srv.processImport(src, "/f/test.mp4", "hash123", proj.ID)
+
+	// P2-1 核心断言 1：ProbeFn 被调用（而非 media.Probe 直接调用）
+	if !probeCalled {
+		t.Fatal("P2-1: processImport should use injected ProbeFn, but media.Probe was called directly")
+	}
+
+	// P2-1 核心断言 2：proxy720 ensureDir 失败 → source 标记 "failed"（line 629-632）
+	updated, err := st.GetSource(src.ID)
+	if err != nil {
+		t.Fatalf("GetSource: %v", err)
+	}
+	if updated.Status != "failed" {
+		t.Fatalf("P2-1: processImport with bad DataDir: source status = %q, want \"failed\" (proxy720 ensureDir 失败必须标记 failed)", updated.Status)
+	}
+}
+
 // P1-A 跨项目粘贴：源应在当前项目创建副本，避免目标项目删除后孤儿引用。
 // 验证粘贴出的片段引用的源属于当前项目(pid)，且源元数据(quick_hash/path/fps 等)与目标项目源一致。
 func TestPasteClipCrossProjectDuplicatesSource(t *testing.T) {

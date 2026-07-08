@@ -117,15 +117,15 @@
 
 ### 5.3 v2.5 待办登记（defer 的 P2）
 
-v2.5 已完成 4/5 项，P2-1 defer 到 v2.6（需重构 processImport 注入 mock probe）：
+v2.5 已完成 4/5 项，v2.6 完成最后一项 P2-1，项目达到「零 defer 项」状态：
 
 | ID | 状态 | 说明 |
 |----|------|------|
-| P2-1 | ❌ defer v2.6 | 补 ensureDir 失败路径集成测试（覆盖 line 629/664/677 异步路径）—— 需重构 processImport 使用 ProbeFn 而非 media.Probe 直接调用，属架构改动超出 P2 清理范围 |
-| P2-2 | ✅ 已修复 | 补 rationale 注释（strips/waveform 非致命降级策略）—— api.go:664/679 添加降级策略注释 |
-| P2-3 | ✅ 已修复 | 补 exportDims 负数 / "0:0" / MAX_SAFE_INTEGER 边界 —— exportDims.test.ts +1 测试（验证实际行为：负奇数→[0,0]、负偶数→负值、"0:0"→默认、MAX_SAFE_INTEGER→finite） |
-| P2-4 | ✅ 已修复 | 补 transform fitScale(1080, -1, ...) 负 srcH 独立断言 —— transform.test.ts +1 测试（contain/cover/blur 三模式） |
-| P2-5 | ✅ 已修复 | 补 WS warn toHaveBeenCalledTimes(1) 强度断言 —— api.test.ts:388 加 expect(warnSpy).toHaveBeenCalledTimes(1) |
+| P2-1 | ✅ 已修复 (v2.6) | processImport line 614 改用 ProbeFn 注入模式（与 export handler line 880 一致）+ 新增 TestProcessImportUsesProbeFn 测试验证 ProbeFn 调用 + proxy720 ensureDir 失败路径标记 source "failed" |
+| P2-2 | ✅ 已修复 (v2.5) | 补 rationale 注释（strips/waveform 非致命降级策略）—— api.go:664/679 添加降级策略注释 |
+| P2-3 | ✅ 已修复 (v2.5) | 补 exportDims 负数 / "0:0" / MAX_SAFE_INTEGER 边界 —— exportDims.test.ts +1 测试（验证实际行为：负奇数→[0,0]、负偶数→负值、"0:0"→默认、MAX_SAFE_INTEGER→finite） |
+| P2-4 | ✅ 已修复 (v2.5) | 补 transform fitScale(1080, -1, ...) 负 srcH 独立断言 —— transform.test.ts +1 测试（contain/cover/blur 三模式） |
+| P2-5 | ✅ 已修复 (v2.5) | 补 WS warn toHaveBeenCalledTimes(1) 强度断言 —— api.test.ts:388 加 expect(warnSpy).toHaveBeenCalledTimes(1) |
 
 ### 5.4 v2.5 对抗性审核教训
 

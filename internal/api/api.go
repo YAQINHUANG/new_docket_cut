@@ -610,8 +610,12 @@ func (s *server) processImport(src *store.Source, path, hash string, pid int64) 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 
-	// 1. probe
-	meta, err := media.Probe(ctx, s.d.FFprobe, path)
+	// 1. probe (v2.6 P2-1: 使用 ProbeFn 注入模式，与 export handler line 880 一致，便于测试 mock)
+	probeFn := s.d.ProbeFn
+	if probeFn == nil {
+		probeFn = media.Probe
+	}
+	meta, err := probeFn(ctx, s.d.FFprobe, path)
 	if err != nil {
 		s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
 		s.pubProgress(pid, src.ID, "probe", "failed")
