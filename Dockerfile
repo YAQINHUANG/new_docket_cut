@@ -16,17 +16,26 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -o /out/server ./cmd/server
 
-# Runtime with ffmpeg (jellyfin-ffmpeg for QSV)
+# Runtime with ffmpeg（Debian 包为主；可选 jellyfin QSV，失败则回退 apt 且构建必须验证 ffmpeg）
 FROM debian:bookworm-slim
 # 替换为清华镜像源（避免 Tailscale MagicDNS 网络层拦截 deb.debian.org）
 RUN sed -i 's|deb.debian.org|mirrors.tuna.tsinghua.edu.cn|g; s|security.debian.org|mirrors.tuna.tsinghua.edu.cn|g' /etc/apt/sources.list.d/debian.sources 2>/dev/null || \
     sed -i 's|deb.debian.org|mirrors.tuna.tsinghua.edu.cn|g; s|security.debian.org|mirrors.tuna.tsinghua.edu.cn|g' /etc/apt/sources.list 2>/dev/null || true
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates wget gnupg && \
-    (wget -O /tmp/ff.deb https://repo.jellyfin.org/files/ffmpeg/debian/latest-6.x/amd64/jellyfin-ffmpeg6_6.0.1-7-bookworm_amd64.deb && \
-     dpkg -i /tmp/ff.deb || apt-get install -y -f) || \
-    apt-get install -y ffmpeg && \
-    rm -f /tmp/ff.deb && \
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates wget; \
+    JELLYFIN_OK=0; \
+    if wget -q -O /tmp/ff.deb "https://repo.jellyfin.org/files/ffmpeg/debian/latest-7.x/amd64/jellyfin-ffmpeg7_7.1.2-1-bookworm_amd64.deb" \
+       && dpkg -i /tmp/ff.deb; then \
+      JELLYFIN_OK=1; \
+    fi; \
+    rm -f /tmp/ff.deb; \
+    if [ "$JELLYFIN_OK" = "0" ]; then \
+      apt-get install -y --no-install-recommends ffmpeg; \
+    fi; \
+    export PATH="/usr/lib/jellyfin-ffmpeg:${PATH}"; \
+    command -v ffmpeg; \
+    ffmpeg -version; \
     rm -rf /var/lib/apt/lists/*
 ENV PATH="/usr/lib/jellyfin-ffmpeg:${PATH}"
 COPY --from=gobuild /out/server /app/server

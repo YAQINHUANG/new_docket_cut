@@ -443,9 +443,9 @@ func main() {
 		return nil
 	})
 
-	// ---- 19. 存储管理 GET /storage ----
-	record("存储管理 GET /storage", func() error {
-		data, code, err := get(fmt.Sprintf("/storage?project_id=%d", projectID))
+	// ---- 19. 存储管理 GET /api/storage ----
+	record("存储管理 GET /api/storage", func() error {
+		data, code, err := get(fmt.Sprintf("/api/storage?project_id=%d", projectID))
 		if err != nil {
 			return fmt.Errorf("storage: %w", err)
 		}
@@ -528,7 +528,7 @@ func main() {
 		if code != 200 {
 			return fmt.Errorf("delete orphan status=%d, want 200", code)
 		}
-		data, listCode, err := get(fmt.Sprintf("/storage?project_id=%d", projectID))
+		data, listCode, err := get(fmt.Sprintf("/api/storage?project_id=%d", projectID))
 		if err != nil {
 			return fmt.Errorf("storage after orphan delete: %w", err)
 		}

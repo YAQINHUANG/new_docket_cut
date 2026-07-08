@@ -2136,6 +2136,9 @@ func (s *server) storageHandler(c *gin.Context) {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list orphan sources"})
 				return
 			}
+			if orphans == nil {
+				orphans = []store.Source{}
+			}
 			resp["orphans"] = orphans
 		}
 	}
