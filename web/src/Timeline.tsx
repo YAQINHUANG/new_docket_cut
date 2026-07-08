@@ -871,6 +871,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     }
     // O-06 磁吸辅助线在抬起时清空，避免残留(issue5)
     if (snapLineSec !== null) setSnapLineSec(null);
+    lastSnapRef.current = null; // v1.7 切片58: 审核 P2-2 修复，清空 snap 追踪以便下次手势重新触发触觉
     pointers.current.delete(e.pointerId);
     if (pointers.current.size === 0) {
       drag.current = null;

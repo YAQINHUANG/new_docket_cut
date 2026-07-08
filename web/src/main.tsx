@@ -15,6 +15,11 @@ import { isNativePlatform, getNativePref, setNativePref, setStatusBarStyle } fro
 // 导出 bootstrap 供测试直接调用（审核 P1-5 修复：避免 main.test.tsx 使用 vi.resetModules 污染模块缓存）
 const BOOTSTRAP_TIMEOUT_MS = 500;
 
+// v1.7 切片58: 日志脱敏（审核 P1-1: bootstrap 错误日志不应打印完整错误对象到 logcat）
+function sanitizeError(e: unknown): string {
+  return e instanceof Error ? e.name : typeof e;
+}
+
 export async function bootstrap() {
   // P0-PERF-1: Promise.race 超时保护，原生桥接卡死时 500ms 后强制 render 防白屏
   try {
@@ -23,15 +28,11 @@ export async function bootstrap() {
       new Promise<void>((resolve) => setTimeout(resolve, BOOTSTRAP_TIMEOUT_MS)),
     ]);
   } catch (e) {
-    console.warn('bootstrap setup failed:', e);
+    console.warn('bootstrap setup failed:', sanitizeError(e));
   }
 
-  // v1.7 切片57: 状态栏沉浸式（原生壳设置，浏览器 no-op）
-  try {
-    await setStatusBarStyle();
-  } catch (e) {
-    console.warn('bootstrap setStatusBarStyle failed:', e);
-  }
+  // v1.7 切片58: 状态栏沉浸式 fire-and-forget（不阻塞首屏渲染，审核 P1-1 修复）
+  setStatusBarStyle().catch((e) => console.warn('setStatusBarStyle failed:', sanitizeError(e)));
   // P2-CORR-8: 非空断言防御
   const rootEl = document.getElementById('root');
   if (!rootEl) {
@@ -55,7 +56,7 @@ async function setupApiBase(): Promise<void> {
       try { localV = localStorage.getItem('apiBase'); } catch { /* 静默降级 */ }
       let nativeV: string | null = null;
       try { nativeV = await getNativePref('apiBase'); } catch (e) {
-        console.warn('bootstrap getNativePref failed:', e);
+        console.warn('bootstrap getNativePref failed:', sanitizeError(e));
       }
 
       if (localV && !nativeV) {
@@ -77,7 +78,7 @@ async function setupApiBase(): Promise<void> {
         setApiBase(localV);
       }
     } catch (e) {
-      console.warn('bootstrap native setup failed:', e);
+      console.warn('bootstrap native setup failed:', sanitizeError(e));
     }
   } else {
     // 浏览器：保持现有同步读取 localStorage（PWA 同源行为不变）

@@ -10,7 +10,13 @@ export const isNativePlatform = (): boolean => Capacitor.isNativePlatform();
 // P1-PERF-1: 缓存动态 import 结果，避免每次 hapticLight 调用都重新加载模块
 let hapticsModulePromise: Promise<typeof import('@capacitor/haptics')> | null = null;
 function getHapticsModule(): Promise<typeof import('@capacitor/haptics')> {
-  if (!hapticsModulePromise) hapticsModulePromise = import('@capacitor/haptics');
+  if (!hapticsModulePromise) {
+    // v1.7 切片58: 审核 P2-1 修复，reject 时清除缓存允许重试
+    hapticsModulePromise = import('@capacitor/haptics').catch((e) => {
+      hapticsModulePromise = null;
+      throw e;
+    });
+  }
   return hapticsModulePromise;
 }
 

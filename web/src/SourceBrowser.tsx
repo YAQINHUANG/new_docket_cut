@@ -84,6 +84,7 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
   // 手机本地上传 (L-12)
   // P2-SEC-5: 客户端文件大小/类型校验，避免无效上传浪费带宽
   // P2-CORR-6: onUploadComplete 移出 try，避免其抛错被误报为上传失败
+  // v1.7 切片58: 审核 P1-2 修复空字符串绕过 + P1-3 扩展名白名单 + P2-3 onUploadComplete 错误包裹
   const MAX_UPLOAD_SIZE = 500 * 1024 * 1024; // 500MB
   async function handleUpload(file: File) {
     // P2-SEC-5: 客户端文件校验
@@ -91,8 +92,9 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
       onError?.(`文件过大: ${(file.size / 1e6).toFixed(1)}MB，上限 500MB`);
       return;
     }
-    if (file.type && !file.type.startsWith("video/")) {
-      onError?.(`不支持的文件类型: ${file.type}，仅支持视频文件`);
+    // v1.7 切片58: 审核 P1-2 修复 — file.type 为空也拒绝（原 `file.type &&` 短路导致空类型绕过）
+    if (!file.type || !file.type.startsWith("video/")) {
+      onError?.(`不支持的文件类型: ${file.type || "未知"}，仅支持视频文件`);
       return;
     }
     setUploading(true);
@@ -109,18 +111,26 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
       setUploadPct(0);
     }
     // P2-CORR-6: 移出 try，避免 onUploadComplete 抛错被误报为上传失败
-    if (uploadOk) onUploadComplete?.();
+    // v1.7 切片58: 审核 P2-3 修复 — 单独包裹避免 unhandled rejection
+    if (uploadOk) {
+      try { onUploadComplete?.(); }
+      catch (e) { console.warn('onUploadComplete failed:', e instanceof Error ? e.name : typeof e); }
+    }
   }
 
   // 原生平台从相册选择视频（v1.6 L-11）
   // P2-CORR-3: picking 状态防止重复触发 / P2-SEC-4: 扩展名从 blob.type 推导
+  // v1.7 切片58: 审核 P1-3 修复 — 扩展名白名单校验，防止恶意/异常 subtype 注入
   async function handlePickFromGallery() {
     setPicking(true);
     try {
       const blob = await pickVideoFromGallery();
       if (!blob) return; // 用户取消/权限拒绝/失败已由 helper 静默处理
       // P2-SEC-4: 从 blob.type 推导扩展名，避免硬编码 .mp4
-      const ext = blob.type.split('/')[1]?.split(';')[0] || 'mp4';
+      // v1.7 切片58: 审核 P1-3 白名单校验，非已知视频扩展名回退到 mp4
+      const VIDEO_EXTS = new Set(['mp4','mov','avi','mkv','webm','m4v','flv','wmv','ts','mts','3gp']);
+      const rawExt = blob.type.split('/')[1]?.split(';')[0] ?? '';
+      const ext = VIDEO_EXTS.has(rawExt) ? rawExt : 'mp4';
       const filename = `gallery-${Date.now()}.${ext}`;
       const file = new File([blob], filename, { type: blob.type || "video/mp4" });
       await handleUpload(file);

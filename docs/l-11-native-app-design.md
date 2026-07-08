@@ -420,7 +420,7 @@ async function pickVideoFromGallery() {
 - **方案**：`@capacitor/local-notifications`（本地通知，无需 FCM）或 `@capacitor/push-notifications`（FCM 推送，需 Google 服务，鸿蒙需替代方案）
 - **触发点**：后端 WebSocket 推送 `export.complete` 事件 → 前端检测到 App 在后台 → 调用本地通知
 
-### 8.4 状态栏沉浸式适配
+### 8.4 状态栏沉浸式适配（v1.7 代码层完成）
 
 现有 index.html 已配置 `viewport-fit=cover`，PWA 在浏览器中由 `theme-color` meta 控制状态栏颜色。原生壳中通过 `@capacitor/status-bar` 精确控制：
 
@@ -428,11 +428,19 @@ async function pickVideoFromGallery() {
 import { StatusBar, Style } from '@capacitor/status-bar';
 
 // App 启动时设置状态栏暗色
+StatusBar.setOverlaysWebView({ overlay: true });  // 沉浸式，内容延伸到状态栏下方
 StatusBar.setStyle({ style: Style.Dark });
-StatusBar.setBackgroundColor({ color: '#0a0a0a' });
 ```
 
+**v1.7 代码层实现**（`web/src/native.ts::setStatusBarStyle`）：
+- 动态 import + isNativePlatform 守卫 + try/catch 浏览器静默降级（模式与 hapticLight 一致）
+- main.tsx bootstrap 中 fire-and-forget 调用（不阻塞首屏渲染）
+- capacitor.config.json 配置 StatusBar 插件（overlaysWebView: true + style: DARK）
+- 不调用 setBackgroundColor（overlay 模式下靠 theme-color + safe-area 配合）
+
 安全区适配：现有 CSS 已用 `env(safe-area-inset-*)`，原生壳中 viewport-fit=cover 生效，安全区行为与浏览器一致。
+
+**真机验证待办**：overlaysWebView 行为 + setStyle(Style.Dark) + env(safe-area-inset-top) 配合需 Android 真机确认。
 
 ---
 
@@ -470,14 +478,18 @@ StatusBar.setBackgroundColor({ color: '#0a0a0a' });
 
 ### 阶段 3：可选增强
 
-**目标**：推送通知 + 状态栏适配（按需）。
+**目标**：推送通知 + CI/CD（按需）。状态栏沉浸式已提前到 v1.7 代码层完成。
 
-- 安装 `@capacitor/local-notifications` + `@capacitor/status-bar`
-- 导出完成本地通知（后台检测 WebSocket 事件）
-- 状态栏沉浸式适配
-- CI/CD GitHub Actions 自动构建 APK
+- ✅ 安装 `@capacitor/status-bar`（v1.7 完成，状态栏沉浸式代码层集成）
+- ✅ `native.ts::setStatusBarStyle` helper（v1.7 完成，动态 import + isNativePlatform 守卫 + try/catch 浏览器静默降级）
+- ✅ `main.tsx` bootstrap 调用 setStatusBarStyle fire-and-forget（v1.7 完成）
+- ✅ `capacitor.config.json` 配置 StatusBar 插件（v1.7 完成，overlaysWebView: true + style: DARK）
+- ⬜ 状态栏沉浸式真机验证（需 Android 真机确认 overlaysWebView 行为 + safe-area 配合）
+- ⬜ 安装 `@capacitor/local-notifications`（推送通知，首版不实现）
+- ⬜ 导出完成本地通知（后台检测 WebSocket 事件）
+- ⬜ CI/CD GitHub Actions 自动构建 APK
 
-**验收标准**：App 后台时导出完成收到通知；状态栏颜色与暗色主题一致。
+**验收标准**：状态栏颜色与暗色主题一致（v1.7 代码层完成，真机验证待办）；App 后台时导出完成收到通知（首版不实现）。
 
 ---
 
@@ -499,3 +511,4 @@ StatusBar.setBackgroundColor({ color: '#0a0a0a' });
 ## 修订记录
 
 - 2026-07-08：对抗性审核修复 5 P0 + 6 P1（CORS/base URL/SameSite/TLS CA/路由清单/复用率/vibrate/OfflineBanner/androidScheme/混合内容/WS 鉴权）
+- 2026-07-08（v1.7）：§8.4 状态栏沉浸式标注 v1.7 代码层完成（setStatusBarStyle helper + fire-and-forget + capacitor.config.json StatusBar 插件）；§9 阶段 3 状态栏从"可选增强"提前到 v1.7 代码层完成（推送通知+CI/CD 仍留阶段 3）

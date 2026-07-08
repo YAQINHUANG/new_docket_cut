@@ -38,7 +38,40 @@ v1.6 L-11 手机原生 App MVP 代码层实现：基于第一性原理分析（�
 - `npx cap add android` 生成 Android 原生工程
 - Android Studio 构建 release APK + 签名
 - 真机安装验证：相册选片 / 触觉反馈 / Preferences 持久化 / HTTPS 自签证书信任
-- 19 项 P2 问题已记录在 v1.6 计划文档，留待后续版本处理
+- 19 项 P2 问题详情未持久化到任何文档（v1.6 CHANGELOG 原表述"已记录在 v1.6 计划文档"为事实性错误，v1.7 已修正并重新审核持久化到 docs/review-v1.7-p2-audit.md）
+
+## [v1.7] - 2026-07-08
+
+v1.7 P2 扫尾 + 状态栏沉浸式：基于第一性原理分析（完整性 > 正确性 > 交付），重新审核 v1.6 代码发现 68 问题（0 P0+8 P1+26 P2 跨维度去重），修复 5 P1 + 3 P2 关键项；集成 @capacitor/status-bar 8.x 实现状态栏沉浸式代码层（L-11 阶段 3 可选项提前到 v1.7）；修正 v1.6 CHANGELOG 事实性错误并完成文档闭环。
+
+### 新增
+- **状态栏沉浸式代码层集成**（切片57）：`web/package.json` 新增 `@capacitor/status-bar` 8.x 依赖；`native.ts` 新增 `setStatusBarStyle()` helper（动态 import + isNativePlatform 守卫 + try/catch 浏览器静默降级 + 模式与 hapticLight 一致）；`main.tsx` bootstrap 调用 setStatusBarStyle fire-and-forget 不阻塞首屏渲染；`capacitor.config.json` 配置 StatusBar 插件（overlaysWebView: true + style: DARK）；`native.test.ts` 新增 @capacitor/status-bar vi.mock + 3 测试（浏览器 no-op / 原生调用 setOverlaysWebView+setStyle / 桥接失败 console.warn）；`main.test.tsx` vi.mock("./native") 追加 setStatusBarStyle stub
+- **v1.7 P2 审核报告**（切片56）：`docs/review-v1.7-p2-audit.md` 持久化 4 维度对抗性审核结果（安全 0 P0+3 P1+7 P2 / 正确性 0 P0+2 P1+7 P2 / 性能 0 P0+3 P1+6 P2 / 测试覆盖 8 P0+10 P1+9 P2），跨维度去重后 0 P0+8 P1+26 P2
+- **Timeline snap 节流测试**（切片56 P0-TEST-8）：验证 ref 追踪 snap 目标避免闭包陈旧导致 haptic 误触发（同一 snap 目标连续 pointermove 仅触发一次 haptic）
+
+### 修复
+- **安全 P1**: main.tsx bootstrap 错误日志脱敏（sanitizeError 函数仅记录错误类型，避免泄露 apiBase 等敏感配置到 logcat）
+- **安全 P1**: SourceBrowser 文件类型校验修复空字符串绕过（原 `file.type && file.type.startsWith("video/")` 短路导致空类型绕过，改为 `!file.type || !file.type.startsWith("video/")`）
+- **安全 P1**: SourceBrowser blob.type 扩展名白名单校验（VIDEO_EXTS Set 防止恶意/异常 subtype 注入，非已知视频扩展名回退到 mp4）
+- **正确性 P1**: main.tsx setStatusBarStyle 改为 fire-and-forget（原 await 阻塞首屏渲染无超时，改为 `.catch()` 不阻塞 render）
+- **正确性 P1**: Timeline handlePointerUp 使用 dragReorderXRef.current 替代 dragReorder?.indicatorX state（避免闭包陈旧导致指示线位置滞后）
+- **性能 P2**: native.ts hapticsModulePromise reject 时清除缓存允许重试（原 reject 后缓存永久持有失败 promise 导致后续调用全部失败）
+- **正确性 P2**: Timeline handlePointerUp 清空 lastSnapRef.current（跨手势 re-snap 同一目标时仍触发触觉，避免首次 snap 后第二次手势同目标无触觉）
+- **正确性 P2**: SourceBrowser onUploadComplete 包裹 try/catch 避免 unhandled rejection（原 onUploadComplete 抛错会被误报为上传失败）
+
+### 测试
+- 新增 4 测试（native 3：状态栏浏览器 no-op / 原生调用 / 桥接失败；Timeline 1：P0-TEST-8 snap 节流 ref 追踪验证）
+- Go 13 包全绿 + 前端 525 测试全绿 + tsc 0 error + build 成功
+
+### 文档
+- 修正 v1.6 CHANGELOG 第 41 行"19 项 P2 问题已记录在 v1.6 计划文档"事实性错误（P0-2）
+- L-11 设计文档 §8.4 状态栏适配章节标注 v1.7 代码层完成；§9 阶段 3 状态栏从"可选增强"提前到 v1.7 代码层完成（推送通知+CI/CD 仍留阶段 3）
+- 路线图 README V32 修订 + 切片 56-58 行
+- AGENTS.md/CLAUDE.md V47 修订记录 + 已知限制段新增"状态栏沉浸式未经真机验证"
+
+### 已知限制
+- 状态栏沉浸式未经真机验证（需 Android 真机确认 overlaysWebView 行为与 safe-area 配合）
+- v1.7 P2 审核报告 26 项 P2 中 19 项为代码质量打磨（注释措辞/命名规范等），7 项已修复，其余接受现状
 
 ## [v1.5] - 2026-07-08
 
