@@ -102,3 +102,18 @@ export async function removeNativePref(key: string): Promise<void> {
   }
   // 浏览器环境 no-op：调用方已直接操作 localStorage
 }
+
+// v1.7 切片57: 状态栏沉浸式适配（L-11 阶段 3 可选增强，提前到代码层）
+// overlaysWebView(true) 让内容延伸到状态栏下方，setStyle(Dark) 配合 theme-color #0a0a0a
+// 浏览器 no-op，原生壳在 bootstrap 中 await 调用（启动时一次性设置）
+export async function setStatusBarStyle(): Promise<void> {
+  if (!isNativePlatform()) return;
+  try {
+    const { StatusBar, Style } = await import('@capacitor/status-bar');
+    await StatusBar.setOverlaysWebView({ overlay: true });
+    await StatusBar.setStyle({ style: Style.Dark });
+  } catch (e) {
+    const errType = e instanceof Error ? e.name : typeof e;
+    console.warn('setStatusBarStyle failed:', errType);
+  }
+}

@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
 import { initApiBaseFromStorage, setApiBase } from './api'
-import { isNativePlatform, getNativePref, setNativePref } from './native'
+import { isNativePlatform, getNativePref, setNativePref, setStatusBarStyle } from './native'
 
 // v1.6 L-11 阻塞式 bootstrap：原生壳先从 Preferences 恢复 apiBase，再 render（P-3.3/P-3.4 修复）
 // v1.7 切片56 修复：
@@ -26,6 +26,12 @@ export async function bootstrap() {
     console.warn('bootstrap setup failed:', e);
   }
 
+  // v1.7 切片57: 状态栏沉浸式（原生壳设置，浏览器 no-op）
+  try {
+    await setStatusBarStyle();
+  } catch (e) {
+    console.warn('bootstrap setStatusBarStyle failed:', e);
+  }
   // P2-CORR-8: 非空断言防御
   const rootEl = document.getElementById('root');
   if (!rootEl) {

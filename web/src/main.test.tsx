@@ -1,7 +1,7 @@
 // v1.6 L-11 main.tsx bootstrap 测试（审核 P1-5）
 // 修复方案：导出 bootstrap 函数，测试直接调用，避免 vi.resetModules 污染全局模块缓存
 // （原 vi.resetModules + vi.doMock 方案导致 EditorPage.test.tsx 全量运行时失败）
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // mock ./api：initApiBaseFromStorage/setApiBase 可追踪
 const { mockInitApiBase, mockSetApiBase } = vi.hoisted(() => ({
@@ -13,16 +13,18 @@ vi.mock("./api", () => ({
   setApiBase: mockSetApiBase,
 }));
 
-// mock ./native：isNativePlatform/getNativePref/setNativePref 可追踪
-const { mockIsNative, mockGetNativePref, mockSetNativePref } = vi.hoisted(() => ({
-  mockIsNative: vi.fn(() => false),
-  mockGetNativePref: vi.fn(() => Promise.resolve(null)),
-  mockSetNativePref: vi.fn(() => Promise.resolve()),
+// mock ./native：isNativePlatform/getNativePref/setNativePref/setStatusBarStyle 可追踪
+const { mockIsNative, mockGetNativePref, mockSetNativePref, mockSetStatusBarStyle } = vi.hoisted(() => ({
+  mockIsNative: vi.fn<() => boolean>(() => false),
+  mockGetNativePref: vi.fn<(key: string) => Promise<string | null>>(() => Promise.resolve(null)),
+  mockSetNativePref: vi.fn<(key: string, value: string) => Promise<void>>(() => Promise.resolve()),
+  mockSetStatusBarStyle: vi.fn<() => Promise<void>>(() => Promise.resolve()),
 }));
 vi.mock("./native", () => ({
   isNativePlatform: mockIsNative,
   getNativePref: mockGetNativePref,
   setNativePref: mockSetNativePref,
+  setStatusBarStyle: mockSetStatusBarStyle,
 }));
 
 // mock react-dom/client createRoot 避免实际渲染
@@ -46,6 +48,8 @@ describe("main.tsx bootstrap（v1.6 L-11）", () => {
     mockIsNative.mockClear();
     mockGetNativePref.mockClear();
     mockSetNativePref.mockClear();
+    mockSetStatusBarStyle.mockClear();
+    mockSetStatusBarStyle.mockResolvedValue(undefined);
     mockIsNative.mockReturnValue(false);
     mockGetNativePref.mockResolvedValue(null);
     localStorage.clear();

@@ -1,7 +1,7 @@
 // v1.6 L-11 原生增强 helper 测试（切片53 TDD）
 // Vitest mock 策略（F-1.4）：vi.mock 所有 @capacitor/* 模块 + vi.hoisted 变量控制 isNativePlatform
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { isNativePlatform, hapticLight, pickVideoFromGallery, getNativePref, setNativePref, removeNativePref } from './native';
+import { isNativePlatform, hapticLight, pickVideoFromGallery, getNativePref, setNativePref, removeNativePref, setStatusBarStyle } from './native';
 
 // vi.hoisted 创建可变变量（vi.mock 工厂函数在 hoist 阶段执行，需用 hoisted 变量）
 const mockState = vi.hoisted(() => ({
@@ -11,6 +11,8 @@ const mockState = vi.hoisted(() => ({
   preferencesGet: vi.fn(),
   preferencesSet: vi.fn(),
   preferencesRemove: vi.fn(),
+  statusBarOverlaysWebView: vi.fn(),
+  statusBarSetStyle: vi.fn(),
 }));
 
 // mock @capacitor/core：isNativePlatform 由 mockState.isNative 控制
@@ -41,6 +43,15 @@ vi.mock('@capacitor/preferences', () => ({
   },
 }));
 
+// v1.7 切片57: mock @capacitor/status-bar
+vi.mock('@capacitor/status-bar', () => ({
+  StatusBar: {
+    setOverlaysWebView: mockState.statusBarOverlaysWebView,
+    setStyle: mockState.statusBarSetStyle,
+  },
+  Style: { Dark: 'DARK', Light: 'LIGHT', Default: 'DEFAULT' },
+}));
+
 describe('native.ts helper（v1.6 L-11）', () => {
   beforeEach(() => {
     // 每个测试前重置 mock 状态
@@ -50,6 +61,8 @@ describe('native.ts helper（v1.6 L-11）', () => {
     mockState.preferencesGet.mockClear();
     mockState.preferencesSet.mockClear();
     mockState.preferencesRemove.mockClear();
+    mockState.statusBarOverlaysWebView.mockClear();
+    mockState.statusBarSetStyle.mockClear();
     // 清空 localStorage
     localStorage.clear();
   });
@@ -216,5 +229,34 @@ describe('native.ts helper（v1.6 L-11）', () => {
     await expect(hapticLight()).resolves.toBeUndefined();
     // P2-SEC-1: 日志脱敏，第二个参数是错误类型字符串（Error.name）而非 Error 对象
     expect(warnSpy).toHaveBeenCalledWith('hapticLight failed:', 'Error');
+  });
+
+  // === v1.7 切片57: 状态栏沉浸式 setStatusBarStyle 测试 ===
+
+  // 17. 浏览器环境 setStatusBarStyle no-op（不调用 StatusBar API）
+  it('TestSetStatusBarStyleNoOpInBrowser: 浏览器环境 no-op', async () => {
+    mockState.isNative = false;
+    await setStatusBarStyle();
+    expect(mockState.statusBarOverlaysWebView).not.toHaveBeenCalled();
+    expect(mockState.statusBarSetStyle).not.toHaveBeenCalled();
+  });
+
+  // 18. 原生环境 setStatusBarStyle 调用 setOverlaysWebView + setStyle
+  it('TestSetStatusBarStyleCallsApiInNative: 原生环境设置 overlaysWebView + Dark style', async () => {
+    mockState.isNative = true;
+    mockState.statusBarOverlaysWebView.mockResolvedValue(undefined);
+    mockState.statusBarSetStyle.mockResolvedValue(undefined);
+    await setStatusBarStyle();
+    expect(mockState.statusBarOverlaysWebView).toHaveBeenCalledWith({ overlay: true });
+    expect(mockState.statusBarSetStyle).toHaveBeenCalledWith({ style: 'DARK' });
+  });
+
+  // 19. 原生环境 setStatusBarStyle 桥接失败时 console.warn 不抛错（日志脱敏）
+  it('TestSetStatusBarStyleWarnsOnBridgeFail: 桥接失败时 console.warn 不抛错', async () => {
+    mockState.isNative = true;
+    mockState.statusBarOverlaysWebView.mockRejectedValue(new Error('bridge failed'));
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await expect(setStatusBarStyle()).resolves.toBeUndefined();
+    expect(warnSpy).toHaveBeenCalledWith('setStatusBarStyle failed:', 'Error');
   });
 });
