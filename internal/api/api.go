@@ -1839,7 +1839,7 @@ func (s *server) refreshSessionLock(c *gin.Context, pid int64) {
 
 // logAction 记录用户编辑操作到 user_actions 表，失败不阻塞主操作 (L-07/L-05)。
 // sessionID 存储 cookie token 的 SHA-256 哈希前 16 位（不可逆），避免数据库泄露导致会话劫持 (M-安全)。
-// suggestedByAI 在该 session 已采纳 AI 建议时为 true，否则 false (P1 TODO 补全)。
+// suggestedByAI 在该 session 已采纳 AI 建议时为 true，否则 false。
 // 写入后失效模式缓存，并异步更新策略权重（fire-and-forget，失败仅记录日志）(L-05)。
 func (s *server) logAction(c *gin.Context, projectID int64, actionType string, clipID int64, paramsJSON string) {
 	s.logActionSnapshot(c, projectID, actionType, clipID, paramsJSON, "", "")

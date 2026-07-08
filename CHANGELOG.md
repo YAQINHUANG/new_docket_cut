@@ -2,6 +2,35 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v2.0] - 2026-07-08
+
+v2.0 交付准备：基于第一性原理分析（交付准备 > 测试补全 > 性能验证），完成文档闭环+测试补全+性能基线降级方案+4 维度审核，项目从"代码完成"进入"可发布"状态。经 4 维度对抗性审核（0 P0+1 P1+8 P2），P1 已修复，P2 登记为 v2.1 后续清理项。
+
+### 新增
+- **切片66 文档闭环+注释清理+SW 缓存更新**：CHANGELOG v1.8/v1.9 章节+AGENTS.md/CLAUDE.md V48/V49 双文件同步+路线图 README V33+切片 59-65 行+汇总文字更新；api.go/api_test.go 5 处过时"(P1 TODO 补全)"注释清理；sw.js CACHE_NAME 更新为 `v2.0-pwa-20260708`；3 处 TS6133 未使用变量修复（Timeline.tsx viewVersion / SourceBrowser.test.tsx 未使用参数 / Timeline.test.tsx 未使用变量）
+- **切片68a P2 测试补全 5 项 9 用例**：P2-TEST-7（fps 29.97 不取整行为覆盖）+ P2-TEST-4（SourceBrowser 目录切换 cancelled 竞态）+ P2-TEST-5（clipStartsSec useMemo 缓存 vi.mock+spy）+ P2-TEST-2（React.Profiler commit 计数 8 文件/4 批次 ≤4）+ P2-TEST-6（rAF 调度/清理机制 early-return coalesce）
+- **切片67 性能基线降级方案**：v1.8 仅为前端重构无后端改造→不重复采集后端基线，引用 v1.0 数据。新增 `docs/perf/baseline-v1.9.md`（降级方案：v1.8 前端重构说明+v1.0 基线引用+v1.9 前端优化影响分析+4 条已知限制）+ `docs/perf/realdevice-v1.9-plan.md`（P-04 真机验证方案设计：Chrome DevTools Performance 录制 6 步+React Profiler 量化+Timeline 渲染计数器对比+10 项测试用例 TC-01~TC-10）+ 更新 `docs/perf/baseline-v1.0.md`（V4 修订+v1.9 引用说明+下版对比段）
+- **切片68b 4 维度审核+tag v2.0**：4 维度并行 subagent 审核（安全/正确性/性能/测试覆盖）0 P0+1 P1+8 P2，修复 1 P1（P2-TEST-4b 同路径竞态 /A→/B→/A 旧 probe 不覆盖新 probe 结果，验证 cancelled 机制真正价值）+ 1 P2（api.go:1842 注释清理遗漏补齐）+ 创建 `docs/review-v2.0-audit.md` 审核报告
+
+### 修复
+- **测试 P1-TEST-1**：P2-TEST-4 假阳性修复——原 /A→/B 场景 metaCache 按 path 键存储天然隔离无法验证 cancelled 价值，新增 P2-TEST-4b（/A→/B→/A 同路径竞态）切回 /A 后旧 probe（640x480）若未被 cancelled 阻止会覆盖新 probe（1920x1080），真正验证 cancelled 机制
+- **正确性 P2-CORR-1**：api.go:1842 注释清理遗漏补齐（切片66 计划清理 4 处但实际只清理 3 处，line 1842 的 `(P1 TODO 补全)` 残留已删除）
+
+### 测试
+- 新增 1 测试（切片68b P2-TEST-4b 同路径竞态）
+- Go 13 包全绿 + 前端 563 测试全绿 + tsc 0 error + build 成功
+
+### 文档
+- CHANGELOG [v2.0] 章节
+- AGENTS.md/CLAUDE.md V50 修订记录
+- 路线图 README V34 修订 + 切片 66-68b 行 + 汇总文字更新至切片 68b
+- v2.0 审核报告 docs/review-v2.0-audit.md（0 P0+1 P1+8 P2，P1 已修复）
+- 性能基线 docs/perf/baseline-v1.9.md（降级方案）+ docs/perf/realdevice-v1.9-plan.md（真机验证方案设计）
+
+### 已知限制
+- v2.0 为代码层可发布；真机可发布需用户完成 P-07/P-09 真机验证后自行 tag v2.1
+- 8 项 P2 审核发现登记为 v2.1 后续清理项（文档内网地址/TC-06 退化处置/P2-TEST-2 断言收紧/P2-TEST-5 mockClear/P2-TEST-6 draw 验证/P2-TEST-7 自包含/P2-TEST-5 边界覆盖）
+
 ## [v1.9] - 2026-07-08
 
 v1.9 P2 代码质量清理：基于第一性原理分析（崩溃风险 > 正确性 > 性能 > 测试覆盖），针对 v1.7/v1.8 审核报告遗留的 P2 问题进行清理，修复 2 个崩溃风险（fps=0/naturalHeight=0 除零）+ 1 个重入保护 + 3 个性能优化，经 4 维度对抗性审核修复 1 P0 + 3 P1 + 1 P2。

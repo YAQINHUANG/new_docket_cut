@@ -216,6 +216,68 @@ describe("SourceBrowser meta probe race (P2-TEST-4)", () => {
     expect(screen.queryByText("vA1.mp4")).toBeNull();
     expect(screen.queryByText("vA2.mp4")).toBeNull();
   });
+
+  // P2-TEST-4b: 同路径竞态（/A→/B→/A）—— 验证 cancelled 真正阻止旧 probe 覆盖新 probe 结果
+  // P2-TEST-4 的 /A→/B 场景中 metaCache 按 path 键存储天然隔离，无法区分 cancelled 与 path-keying；
+  // 本用例切回 /A 后同一 path 的旧 probe（640x480）若未被 cancelled 阻止会覆盖新 probe（1920x1080）。
+  it("P2-TEST-4b: 同路径竞态 /A→/B→/A 旧 probe 不覆盖新 probe 结果", async () => {
+    const entriesA = [
+      makeEntry("B", "/B", true),
+      makeEntry("vA1.mp4", "/A/vA1.mp4"),
+    ];
+    const entriesB = [
+      makeEntry("A", "/A", true),
+      makeEntry("vB1.mp4", "/B/vB1.mp4"),
+    ];
+    let aCallCount = 0;
+    let aResolver1: (v: unknown) => void = () => {};
+    mockBrowse.mockImplementation((path: string) => {
+      if (path === "/A") return Promise.resolve(entriesA);
+      if (path === "/B") return Promise.resolve(entriesB);
+      return Promise.resolve([]);
+    });
+
+    mockProbeFile.mockImplementation((path: string) => {
+      if (path === "/A/vA1.mp4") {
+        aCallCount++;
+        if (aCallCount === 1) {
+          // 第一次 /A 的 probe 挂起（模拟慢响应）
+          return new Promise((res) => { aResolver1 = res as (v: unknown) => void; });
+        }
+        // 第二次（切回 /A 后）立即返回 1920x1080
+        return Promise.resolve({ codec: "h264", width: 1920, height: 1080, duration_sec: 10, fps: 30 });
+      }
+      // /B/vB1.mp4 立即返回
+      return Promise.resolve({ codec: "h264", width: 1280, height: 720, duration_sec: 5, fps: 24 });
+    });
+
+    render(<SourceBrowser basePath="/A" onImport={() => {}} projectId={1} />);
+
+    // 等待 /A 条目渲染 + 第一次 probe 发起（挂起）
+    await waitFor(() => expect(screen.getByText("vA1.mp4")).toBeInTheDocument());
+    await waitFor(() => expect(aCallCount).toBe(1));
+
+    // 切到 /B：旧 effect cleanup（cancelled=true），/B probe 立即返回
+    fireEvent.click(screen.getByText("B"));
+    await waitFor(() => expect(screen.getByText("vB1.mp4")).toBeInTheDocument(), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByText("1280x720")).toBeInTheDocument(), { timeout: 3000 });
+
+    // 切回 /A：新 effect（新 reqId），第二次 probe /A/vA1.mp4 立即返回 1920x1080
+    fireEvent.click(screen.getByText("A"));
+    await waitFor(() => expect(screen.getByText("vA1.mp4")).toBeInTheDocument(), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByText("1920x1080")).toBeInTheDocument(), { timeout: 3000 });
+
+    // resolve 第一次 /A 的挂起 probe（640x480）—— 旧 effect 已 cancelled，不应覆盖 1920x1080
+    await act(async () => {
+      aResolver1({ codec: "h264", width: 640, height: 480, duration_sec: 5, fps: 24 });
+      await Promise.resolve();
+    });
+    await Promise.resolve();
+
+    // /A 卡片仍显示 1920x1080（第二次 probe 结果），不是 640x480（第一次 probe 结果）
+    expect(screen.getByText("1920x1080")).toBeInTheDocument();
+    expect(screen.queryByText("640x480")).toBeNull();
+  });
 });
 
 // ---- 切片35 Task 1.2 离线感知 + onError 回调 ----
