@@ -78,6 +78,15 @@ describe('native.ts helper（v1.6 L-11）', () => {
     expect(isNativePlatform()).toBe(false);
   });
 
+  // 1b. P2-TEST-2(v1.7): isNativePlatform 桥接异常时返回 false（安全降级）
+  // 场景：原生壳 Capacitor 桥接初始化失败/异常时，isNativePlatform 不应抛错，降级为 false
+  it('isNativePlatform 桥接异常时返回 false（安全降级）', async () => {
+    const { Capacitor } = await import('@capacitor/core');
+    vi.spyOn(Capacitor, 'isNativePlatform').mockImplementation(() => { throw new Error('bridge error'); });
+    expect(isNativePlatform()).toBe(false);
+    vi.restoreAllMocks();
+  });
+
   // 2. 浏览器环境 hapticLight 降级调用 navigator.vibrate
   it('TestHapticLightFallsBackToVibrateInBrowser: 浏览器环境调用 navigator.vibrate(10)', async () => {
     mockState.isNative = false;

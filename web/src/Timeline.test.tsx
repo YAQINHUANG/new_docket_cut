@@ -809,9 +809,10 @@ describe("Timeline 拖动排序 (O-04)", () => {
 
   it("O-04: 长按 500ms 触发拖动态（调用 navigator.vibrate）", () => {
     vi.useFakeTimers();
+    // P2-TEST-4(v1.7): vibrate 恢复移入 finally，避免 expect 抛错时 vibrate 未恢复污染后续测试
+    const vibrateSpy = vi.fn();
+    const origVibrate = (navigator as unknown as { vibrate?: unknown }).vibrate;
     try {
-      const vibrateSpy = vi.fn();
-      const origVibrate = (navigator as unknown as { vibrate?: unknown }).vibrate;
       Object.defineProperty(navigator, "vibrate", { value: vibrateSpy, configurable: true, writable: true });
 
       const onReorder = vi.fn();
@@ -836,11 +837,10 @@ describe("Timeline 拖动排序 (O-04)", () => {
       // 释放（未拖动，仅触发长按），不应调用 onReorder
       fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 80, clientY: 50 });
       expect(onReorder).not.toHaveBeenCalled();
-
+    } finally {
       if (origVibrate !== undefined) {
         Object.defineProperty(navigator, "vibrate", { value: origVibrate, configurable: true, writable: true });
       }
-    } finally {
       vi.useRealTimers();
     }
   });
@@ -1783,6 +1783,56 @@ describe("Timeline thumbW 上限保护 (v2.2 P2-SEC-1)", () => {
       const W = 390;
       thumbCalls.forEach((call) => {
         expect(call[7] as number).toBeLessThanOrEqual(W);
+      });
+    } finally {
+      globalThis.Image = origImage;
+    }
+  });
+
+  // P2-SEC-1b: aspect 极小时 thumbW 下限保护
+  // 场景：naturalWidth=1/naturalHeight=10000 → aspect=0.0001 → thumbW 计算值趋近 0
+  // 修复前：thumbW = Math.round(60 * 0.0001) = 0 → 缩略图宽度为 0（不可见）
+  // 修复后：thumbW = Math.max(8, Math.min(0, W)) = Math.max(8, 0) = 8
+  it('P2-SEC-1b: aspect 极小时 thumbW 下限为 8', async () => {
+    const origImage = globalThis.Image;
+    // Mock Image：src setter 中同步触发 onload，模拟图片加载完成
+    class MockImageTall {
+      _src = "";
+      _onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      complete = false;
+      naturalWidth = 1;      // 极窄图片
+      naturalHeight = 10000; // 高度极大（aspect=0.0001 → thumbW 计算值趋近 0）
+      get src() { return this._src; }
+      set src(v: string) {
+        this._src = v;
+        this.complete = true;  // 模拟加载完成
+        // 同步触发 onload → setImgVersion → 二次 drawStatic 时 getSheet 返回非 null
+        if (this._onload) this._onload();
+      }
+      get onload() { return this._onload; }
+      set onload(v: (() => void) | null) { this._onload = v; }
+    }
+    globalThis.Image = MockImageTall as unknown as typeof globalThis.Image;
+
+    try {
+      const { container } = render(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+      );
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      expect(container.querySelector("canvas")).toBeTruthy();
+
+      // 缩略图 drawImage 调用：call[8] === bh === 60（区别于 blit 的 call[8] === H === 100）
+      const thumbCalls = drawImageMock.mock.calls.filter(
+        (call) => call.length === 9 && call[8] === 60,
+      );
+      // 至少有一个缩略图绘制调用（验证测试非空）
+      expect(thumbCalls.length).toBeGreaterThan(0);
+      // 修复前：thumbW = Math.round(60 * 0.0001) = 0（不可见）
+      // 修复后：thumbW = Math.max(8, 0) = 8（下限保护）
+      const THUMB_W_MIN = 8;
+      thumbCalls.forEach((call) => {
+        expect(call[7] as number).toBeGreaterThanOrEqual(THUMB_W_MIN);
       });
     } finally {
       globalThis.Image = origImage;

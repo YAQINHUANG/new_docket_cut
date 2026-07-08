@@ -59,6 +59,16 @@ describe("SettingsPanel (切片51)", () => {
     expect(screen.getByText(/不合法/)).toBeInTheDocument();
   });
 
+  // P2-TEST-5(v1.7): 空输入显示请输入后端地址（validateApiBase 对空串返回该提示）
+  it("空输入显示请输入后端地址", () => {
+    const mockSetApiBase = vi.mocked(setApiBase);
+    render(<SettingsPanel />);
+    // 不输入任何内容，直接点击保存
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(mockSetApiBase).not.toHaveBeenCalled();
+    expect(screen.getByText("请输入后端地址")).toBeInTheDocument();
+  });
+
   // 审核 P1 测试修复：清除按钮调用 setApiBase('') + localStorage.removeItem
   it("清除按钮调用 setApiBase('') + localStorage.removeItem (审核 P1 测试修复)", () => {
     // 先设置已配置状态

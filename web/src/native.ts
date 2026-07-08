@@ -5,7 +5,13 @@
 import { Capacitor } from '@capacitor/core';
 
 // 平台判断：浏览器返回 false，原生壳返回 true
-export const isNativePlatform = (): boolean => Capacitor.isNativePlatform();
+export const isNativePlatform = (): boolean => {
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false; // 桥接异常时安全降级到浏览器模式
+  }
+};
 
 // P1-PERF-1: 缓存动态 import 结果，避免每次 hapticLight 调用都重新加载模块
 let hapticsModulePromise: Promise<typeof import('@capacitor/haptics')> | null = null;
@@ -95,7 +101,8 @@ export function getNativePref(key: string): Promise<string | null> {
   // P2-PERF-4: 浏览器分支同步执行，性能差异不可测量（仅启动调用一次）
   try {
     return Promise.resolve(localStorage.getItem(key));
-  } catch {
+  } catch (e) {
+    console.warn("getNativePref localStorage access denied:", e instanceof Error ? e.name : typeof e);
     return Promise.resolve(null);
   }
 }

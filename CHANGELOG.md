@@ -2,6 +2,36 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v2.3] - 2026-07-08
+
+### v1.7 遗留 P2 + v2.2 审核 P2 收尾，审核遗留项彻底关闭
+
+**目标**: 关闭 v1.7 审计报告遗留的可快速修复项 + v2.2 审核新发现的可快速修复 P2（共 10 项），审核遗留项从"归零"升级为"彻底关闭"。
+
+#### 安全修复
+- **P2-SEC-1（v1.7 部分修复）**: api.ts:20 日志脱敏 `e instanceof Error ? e.name : typeof e` — 不泄露 apiBase 值到 logcat
+- **P2-SEC-8（v1.7）**: capacitor.config.json 添加 `server.hostname: "localhost"` 固定默认值
+- **P2-SEC-6（v1.7）**: network_security_config.xml 顶部注释补充 CI 检查部署说明
+- **isNativePlatform 安全降级**: native.ts try/catch 返回 false，桥接异常时回退到浏览器模式
+
+#### 测试覆盖
+- **P2-TEST-2（v1.7）**: native.test.ts 新增 isNativePlatform 桥接异常返回 false 测试
+- **P2-TEST-4（v1.7 部分修复）**: Timeline.test.tsx O-04 vibrate 恢复移入 finally 块
+- **P2-TEST-5（v1.7）**: SettingsPanel.test.tsx 新增空输入显示"请输入后端地址"测试
+
+#### 可观测性 + 测试命名
+- **v2.2-P2-OBS-1**: native.ts getNativePref catch 补 `console.warn` 日志
+- **v2.2-P2-OBS-2**: SourceBrowser.tsx rejected 项补 `console.debug` 诊断日志
+- **v2.2-P2-TEST-1**: withTimeout.test.ts 测试 #4 改名为"超时不取消底层 Promise（回调仍执行）"
+- **v2.2-P2-TEST-2**: Timeline.test.tsx 新增 thumbW 下限测试（naturalWidth=1/naturalHeight=10000 → thumbW >= 8）
+
+#### 审核与交付
+- 4 维度审核：0 P0 + 0 P1 + 3 P2（日志断言测试非阻断）
+- 新增 3 测试（isNativePlatform 桥接 + thumbW 下限 + 空输入），总计 577 前端测试
+- Go 13 包全绿 + tsc 0 error + build 成功
+- tag v2.3
+- v1.7 审计可快速修复项全部关闭，v2.2 审核 P2 可快速修复项全部关闭
+
 ## [v2.2] - 2026-07-08
 
 ### v1.9 遗留 P2 清理，审核遗留项归零

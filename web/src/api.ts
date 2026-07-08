@@ -17,7 +17,7 @@ export const setApiBase = (url: string) => {
         }
         apiBase = parsed.origin; // 仅保留 scheme://host:port，自动去除尾斜杠
     } catch (e) {
-        console.error("Invalid apiBase:", e);
+        console.error("Invalid apiBase:", e instanceof Error ? e.name : typeof e);
     }
 };
 

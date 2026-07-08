@@ -16,7 +16,7 @@ describe('withTimeout', () => {
     await expect(withTimeout(Promise.reject(new Error('fail')), 1000)).rejects.toThrow('fail');
   });
 
-  it('超时后 clearTimeout 避免内存泄漏', async () => {
+  it('超时不取消底层 Promise（回调仍执行）', async () => {
     const fn = vi.fn();
     const promise = new Promise<string>((resolve) => setTimeout(() => { fn(); resolve('late'); }, 200));
     await expect(withTimeout(promise, 50)).rejects.toThrow('Timeout after 50ms');

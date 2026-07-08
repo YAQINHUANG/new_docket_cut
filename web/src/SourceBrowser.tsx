@@ -79,8 +79,10 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
         for (const r of results) {
           if (r.status === 'fulfilled') {
             newEntries[r.value.path] = r.value.meta;
+          } else {
+            // rejected 项静默跳过（卡片仅显示文件名），debug 日志便于诊断
+            console.debug("probeFile failed:", r.reason instanceof Error ? r.reason.message : String(r.reason));
           }
-          // rejected 项静默跳过（卡片仅显示文件名）
         }
         if (Object.keys(newEntries).length > 0) {
           // 批量合并：一个批次只调用一次 setState

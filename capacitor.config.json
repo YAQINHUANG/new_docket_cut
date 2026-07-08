@@ -3,7 +3,8 @@
   "appName": "手机视频编辑器",
   "webDir": "web/dist",
   "server": {
-    "androidScheme": "https"
+    "androidScheme": "https",
+    "hostname": "localhost"
   },
   "android": {
     "allowMixedContent": false
