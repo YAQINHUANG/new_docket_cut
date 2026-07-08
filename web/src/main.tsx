@@ -15,12 +15,20 @@ import { isNativePlatform, getNativePref, setNativePref, setStatusBarStyle } fro
 // 导出 bootstrap 供测试直接调用（审核 P1-5 修复：避免 main.test.tsx 使用 vi.resetModules 污染模块缓存）
 const BOOTSTRAP_TIMEOUT_MS = 500;
 
+// v1.9 切片63: bootstrap 重入保护（P2-CORR-7）
+// 模块级标志位：bootstrap 在生产环境由 main.tsx 末尾自动调用一次，但 HMR/路由错误兜底/原生壳事件可能重复触发
+// 重复调用会创建多个 React Root 并 render 多份 <App />，导致事件监听器泄漏、状态混乱
+let bootstrapped = false;
+
 // v1.7 切片58: 日志脱敏（审核 P1-1: bootstrap 错误日志不应打印完整错误对象到 logcat）
 function sanitizeError(e: unknown): string {
   return e instanceof Error ? e.name : typeof e;
 }
 
 export async function bootstrap() {
+  // P2-CORR-7: 重入保护——已 bootstrap 过则直接返回，避免重复 render
+  if (bootstrapped) return;
+  bootstrapped = true;
   // P0-PERF-1: Promise.race 超时保护，原生桥接卡死时 500ms 后强制 render 防白屏
   try {
     await Promise.race([
@@ -45,6 +53,15 @@ export async function bootstrap() {
       <App />
     </StrictMode>,
   );
+}
+
+// v1.9 切片63: 测试专用 reset（P2-CORR-7 配套）
+// 模块级 bootstrapped 标志位在测试间需重置，否则首个测试后所有 bootstrap() 调用都会被短路
+// 仅在测试环境生效，生产环境调用为 no-op
+export function __resetBootstrapForTest(): void {
+  if (import.meta.env.TEST) {
+    bootstrapped = false;
+  }
 }
 
 // 原生壳 apiBase 恢复 + 双写一致性修复（P1-CORR-2/P1-CORR-3/P1-PERF-7）

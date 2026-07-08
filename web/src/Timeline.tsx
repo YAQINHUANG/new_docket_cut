@@ -81,10 +81,12 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   // 步进：按中线片段源 fps 把"帧"换算为秒，优先 clip.frame_fps(relink 安全)(issue3，与预览区可调一致)
   // 调速片段 1 源帧 = 1/(fps*speed) 时间线秒，故除以 speed 与 PreviewPlayer handleStep 一致
   // 防除零：speed=0 时回退到 0.01，避免 Infinity(P1-8)
+  // P2-CORR-4: fps=0 防护（relink 失败或元数据缺失时 fpsOfClip 可能返回 0），回退到 30fps
   const [stepGear, setStepGear] = useState(1);
   const centerClip = clipAtSec(clips, sources, centerSec);
   const safeSpeed = Math.max(centerClip?.speed ?? 1, 0.01);
-  const stepSec = stepGear / ((centerClip ? fpsOfClip(centerClip, sources) : 30) * safeSpeed);
+  const safeFps = Math.max(centerClip ? fpsOfClip(centerClip, sources) : 30, 1);
+  const stepSec = stepGear / (safeFps * safeSpeed);
 
   // 组件卸载标志：防止图片异步加载完成后对已卸载组件 setState (F12)
   // StrictMode 下 effect 双调用：mount → cleanup → mount，需在 mount 时重置为 true，否则第二次 mount 后仍为 false 导致卸载保护失效 (H-1)
@@ -294,7 +296,9 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       sctx.clip();
       const probe = getSheet(c.source_id, 0);
       let thumbW = bh;
-      if (probe) {
+      // P2-CORR-5: naturalHeight=0 防护（图片加载异常或元数据缺失时 naturalHeight 可能为 0）
+      // 此时 aspect=Infinity 会导致 thumbW 极大值，回退到默认 thumbW=bh（probe 不存在时的行为）
+      if (probe && probe.naturalHeight > 0) {
         const aspect = (probe.naturalWidth / 10) / (probe.naturalHeight / 10);
         thumbW = Math.max(8, Math.round(bh * aspect));
       }

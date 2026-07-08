@@ -39,10 +39,13 @@ vi.mock("./App.tsx", () => ({ default: () => null }));
 vi.mock("./index.css", () => ({}));
 
 // 直接导入 bootstrap（vi.mock 已在 hoisted 阶段生效，main.tsx 加载时的自动 bootstrap() 调用会使用 mock，无害）
-import { bootstrap } from "./main";
+// v1.9 切片63: 同时导入 __resetBootstrapForTest 用于重置模块级 bootstrapped 标志位（P2-CORR-7 配套）
+import { bootstrap, __resetBootstrapForTest } from "./main";
 
 describe("main.tsx bootstrap（v1.6 L-11）", () => {
   beforeEach(() => {
+    // P2-CORR-7: 每个测试前重置 bootstrapped 标志位，避免重入保护短路后续测试
+    __resetBootstrapForTest();
     mockInitApiBase.mockClear();
     mockSetApiBase.mockClear();
     mockIsNative.mockClear();
@@ -87,6 +90,8 @@ describe("main.tsx bootstrap（v1.6 L-11）", () => {
 // 验证各 catch 分支不阻塞启动流程，apiBase 仍能正确设置
 describe("main.tsx bootstrap 错误处理（v1.7 切片56 P0-TEST-1~3）", () => {
   beforeEach(() => {
+    // P2-CORR-7: 每个测试前重置 bootstrapped 标志位，避免重入保护短路后续测试
+    __resetBootstrapForTest();
     mockInitApiBase.mockClear();
     mockSetApiBase.mockClear();
     mockIsNative.mockClear();
@@ -141,5 +146,49 @@ describe("main.tsx bootstrap 错误处理（v1.7 切片56 P0-TEST-1~3）", () =>
     // 即使 localStorage.setItem 失败，setApiBase 仍应被调用
     expect(mockSetApiBase).toHaveBeenCalledWith("https://native.api:8080");
     setItemSpy.mockRestore();
+  });
+});
+
+// v1.9 切片63: bootstrap 重入保护测试（P2-CORR-7）
+// 验证重复调用 bootstrap() 不会重复创建 React Root / 重复执行 setupApiBase
+describe("main.tsx bootstrap 重入保护（v1.9 切片63 P2-CORR-7）", () => {
+  beforeEach(() => {
+    __resetBootstrapForTest();
+    mockInitApiBase.mockClear();
+    mockSetApiBase.mockClear();
+    mockIsNative.mockClear();
+    mockGetNativePref.mockClear();
+    mockSetNativePref.mockClear();
+    mockSetStatusBarStyle.mockClear();
+    mockSetStatusBarStyle.mockResolvedValue(undefined);
+    mockIsNative.mockReturnValue(false);
+    mockGetNativePref.mockResolvedValue(null);
+    localStorage.clear();
+    document.body.innerHTML = '<div id="root"></div>';
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("P2-CORR-7: 重复调用 bootstrap() 时第二次不重复执行 setupApiBase", async () => {
+    await bootstrap();
+    expect(mockInitApiBase).toHaveBeenCalledTimes(1);
+
+    // 第二次调用应被重入保护短路
+    await bootstrap();
+    expect(mockInitApiBase).toHaveBeenCalledTimes(1); // 仍为 1，未重复执行
+  });
+
+  it("P2-CORR-7: 重复调用 bootstrap() 时第二次不重复创建 React Root", async () => {
+    const { createRoot } = await import("react-dom/client");
+    const createRootMock = createRoot as unknown as { mock: { calls: unknown[][] } };
+
+    await bootstrap();
+    const firstCallCount = createRootMock.mock.calls.length;
+
+    // 第二次调用应被重入保护短路，createRoot 调用次数不增加
+    await bootstrap();
+    expect(createRootMock.mock.calls.length).toBe(firstCallCount);
   });
 });

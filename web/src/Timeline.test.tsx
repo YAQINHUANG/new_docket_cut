@@ -1346,3 +1346,84 @@ describe("Timeline 静态层视口偏移 blit (切片61)", () => {
     }
   });
 });
+
+// ============================================================================
+// v1.9 切片63: 正确性 P2 修复测试（P2-CORR-4 / P2-CORR-5）
+// ============================================================================
+describe("Timeline 正确性 P2 修复（v1.9 切片63）", () => {
+  beforeEach(() => {
+    fillRectMock.mockClear();
+    clearRectMock.mockClear();
+    strokeRectMock.mockClear();
+    drawImageMock.mockClear();
+  });
+
+  // P2-CORR-4: stepSec 计算增加 fps=0 防护
+  // 场景：source.fps=0 时 fpsOfClip 回退到 30，stepSec 应为有限值而非 Infinity
+  // Math.max(..., 1) 作为额外防御层，即使 fpsOfClip 未来回归 0 也不会除零
+  it("P2-CORR-4: source.fps=0 时步进按钮仍产生有限 stepSec（不产生 Infinity）", () => {
+    const onScroll = vi.fn();
+    // source.fps=0 → fpsOfClip 回退 30 → stepSec = 1/(30*1) ≈ 0.033
+    const badSources = [
+      { id: 10, status: "ready", proxy_path: "", duration_sec: 4, path: "", fps: 0 },
+    ];
+    const badClips = [
+      { id: 1, source_id: 10, in_frame: 0, out_frame: 100, sort_order: 0 },
+    ];
+    // pxPerSecond=400 → 中线偏移≈0.49s；scrollSec=1 → 中线≈1.49s 落在 clip1
+    const { getByText } = render(
+      <Timeline clips={badClips} sources={badSources} pxPerSecond={400} scrollSec={1} projectId={1} onScroll={onScroll} />,
+    );
+    fireEvent.click(getByText(/帧 ▶/)); // 默认 1 帧
+    // stepSec 应为 1/30（fps 回退到 30），不是 Infinity
+    expect(onScroll).toHaveBeenCalled();
+    const newScroll = onScroll.mock.calls[0][0];
+    expect(Number.isFinite(newScroll)).toBe(true);
+    // scrollSec 应从 1 前进 1/30 秒（不是 +Infinity）
+    expect(newScroll).toBeCloseTo(1 + 1 / 30, 3);
+  });
+
+  // P2-CORR-5: 缩略图 aspect 计算增加 naturalHeight=0 防护
+  // 场景：图片加载完成但 naturalHeight=0（异常元数据），aspect 不应为 Infinity
+  // 修复：probe.naturalHeight > 0 检查，否则回退到默认 thumbW=bh
+  it("P2-CORR-5: naturalHeight=0 时缩略图 thumbW 回退到默认 bh（不产生 Infinity 宽度）", () => {
+    const origImage = globalThis.Image;
+    // Mock Image：naturalHeight=0 模拟异常图片元数据
+    class MockImageZeroHeight {
+      _src = "";
+      _onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      complete = true;
+      naturalWidth = 100;  // 有宽度
+      naturalHeight = 0;   // 但高度为 0（异常）
+      get src() { return this._src; }
+      set src(v: string) { this._src = v; }
+      get onload() { return this._onload; }
+      set onload(v: (() => void) | null) { this._onload = v; }
+    }
+    globalThis.Image = MockImageZeroHeight as unknown as typeof globalThis.Image;
+
+    try {
+      // 渲染不应崩溃，drawImage 不应以 Infinity 宽度调用
+      const { container } = render(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+      );
+      expect(container.querySelector("canvas")).toBeTruthy();
+
+      // 验证 drawImage 调用中没有 Infinity 或 NaN 的尺寸参数
+      // 修复前：aspect = (100/10) / (0/10) = Infinity → thumbW = Infinity
+      // 修复后：naturalHeight=0 → 跳过 aspect 计算 → thumbW = bh（默认值）
+      drawImageMock.mock.calls.forEach(call => {
+        // drawImage 9 参数形式：img, sx, sy, sw, sh, dx, dy, dw, dh
+        if (call.length === 9) {
+          const dw = call[7]; // 目标宽
+          const dh = call[8]; // 目标高
+          expect(Number.isFinite(dw)).toBe(true);
+          expect(Number.isFinite(dh)).toBe(true);
+        }
+      });
+    } finally {
+      globalThis.Image = origImage;
+    }
+  });
+});
