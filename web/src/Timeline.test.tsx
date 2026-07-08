@@ -347,7 +347,7 @@ describe("Timeline aria-label + 响应式宽度 + RO 特性检测 (切片30)", (
       // 记录初始绘制次数（首次 render 已重建静态层一次）
       const initialFill = fillRectMock.mock.calls.length;
 
-      // 触发防抖 setTimeout：标记静态层脏 + setImgVersion 触发重绘
+      // 触发防抖 setTimeout：标记静态层脏 + setViewVersion 触发重绘（切片59：viewVersion 独立）
       act(() => { vi.advanceTimersByTime(200); });
 
       // 静态层重建后 fillRect 调用次数应增加（重新绘制每个 clip 的底色块+边框）
@@ -1245,6 +1245,7 @@ describe("Timeline 静态层视口偏移 blit (切片61)", () => {
     // 注意：find 返回第一个匹配，需取最后一个 blit 调用（累积偏移场景下多次 blit）
     const blitCalls = drawImageMock.mock.calls.filter(call => call.length === 9);
     const lastBlitCall = blitCalls[blitCalls.length - 1];
+    expect(lastBlitCall).toBeTruthy();
     if (lastBlitCall) {
       expect(lastBlitCall[1]).toBe(355);
     }
@@ -1313,6 +1314,33 @@ describe("Timeline 静态层视口偏移 blit (切片61)", () => {
         expect(blitCall[3]).toBe(390);
       }
       expect(container.querySelector("canvas")).toBeTruthy();
+    } finally {
+      Object.defineProperty(window, "devicePixelRatio", { value: orig, configurable: true });
+    }
+  });
+
+  it("P0-1 修复：dpr=2 时 blit 源坐标和源宽乘以 dpr（Retina 屏适配）", () => {
+    const orig = window.devicePixelRatio;
+    Object.defineProperty(window, "devicePixelRatio", { value: 2, configurable: true });
+    try {
+      const { rerender } = render(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} />,
+      );
+      drawImageMock.mockClear();
+
+      // rerender(scrollSec=1) → offsetPx=40, dpr=2 → 源 X = (195+40)*2 = 470, 源宽 = 390*2 = 780
+      rerender(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={1} projectId={1} />,
+      );
+      expect(drawImageMock).toHaveBeenCalled();
+      const blitCall = drawImageMock.mock.calls.find(call => call.length === 9);
+      expect(blitCall).toBeTruthy();
+      if (blitCall) {
+        // 源 X = (MARGIN_PX + offsetPx) * dpr = (195 + 40) * 2 = 470
+        expect(blitCall[1]).toBe(470);
+        // 源宽 = W * dpr = 390 * 2 = 780
+        expect(blitCall[3]).toBe(780);
+      }
     } finally {
       Object.defineProperty(window, "devicePixelRatio", { value: orig, configurable: true });
     }

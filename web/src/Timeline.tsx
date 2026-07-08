@@ -267,7 +267,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       // 切片61：x 坐标加 MARGIN_PX 偏移（静态层画布左 margin 区）
       const xClip = (s - baseSec) * pxPerSecond + MARGIN_PX;
       const wClip = durSec * pxPerSecond;
-      if (xClip + wClip < MARGIN_PX - 50 || xClip > W + MARGIN_PX + 50) return;
+      // 切片61 修复 P1-1：裁剪扩展到全画布 [0, W+2*MARGIN_PX]，确保 margin 区域有内容（blit 偏移时不出现空白带）
+      if (xClip + wClip < -50 || xClip > W + 2 * MARGIN_PX + 50) return;
 
       const gap = 2;
       const xGap = xClip + gap / 2;
@@ -300,7 +301,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       const slots = thumbSlots(c.in_frame, c.out_frame, wClip, fpsOfClip(c, sources), thumbW);
       for (const slot of slots) {
         const segX = xClip + slot.offsetX;
-        if (segX + thumbW < MARGIN_PX || segX > W + MARGIN_PX) continue;
+        // 切片61 修复 P1-1：缩略图裁剪扩展到全画布范围
+        if (segX + thumbW < 0 || segX > W + 2 * MARGIN_PX) continue;
         const { sheet, col, row } = stripTileIndex(slot.sec);
         const img = getSheet(c.source_id, sheet);
         if (img) {
@@ -413,7 +415,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         if (xs < x0) x0 = xs;
         if (xe > x1) x1 = xe;
       });
-      if (x1 <= MARGIN_PX || x0 >= W + MARGIN_PX) return;
+      // 切片61 修复 P1-1：分组框裁剪扩展到全画布范围
+      if (x1 <= 0 || x0 >= W + 2 * MARGIN_PX) return;
       sctx.strokeStyle = "#ff3b30";
       sctx.lineWidth = 3;
       sctx.strokeRect(x0 + 1, top - 3, x1 - x0 - 2, bh + 6);
@@ -431,7 +434,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     const startT = Math.floor(visibleStart / stepSec) * stepSec;
     for (let t = startT; t <= visibleEnd; t += stepSec) {
       const x = (t - baseSec) * pxPerSecond + MARGIN_PX;
-      if (x < MARGIN_PX || x > W + MARGIN_PX) continue;
+      // 切片61 修复 P1-1：刻度尺裁剪扩展到全画布范围
+      if (x < 0 || x > W + 2 * MARGIN_PX) continue;
       sctx.fillRect(x, 0, 1, 8);
       sctx.fillText(rulerLabelSec(t), x + 3, 8);
     }
@@ -456,6 +460,10 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     ctx.clearRect(0, 0, W, H);
 
     // 静态层脏时先重建离屏 canvas
+    // 切片61 修复 P1-2：W 变化时静态画布尺寸可能不匹配，强制重建（避免 blit 越界）
+    if (staticCanvasRef.current && staticCanvasRef.current.width !== (W + 2 * MARGIN_PX) * dpr) {
+      staticDirtyRef.current = true;
+    }
     if (staticDirtyRef.current) {
       drawStaticRef.current();
     }
