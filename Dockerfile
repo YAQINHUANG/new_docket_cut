@@ -23,8 +23,10 @@ RUN sed -i 's|deb.debian.org|mirrors.tuna.tsinghua.edu.cn|g; s|security.debian.o
     sed -i 's|deb.debian.org|mirrors.tuna.tsinghua.edu.cn|g; s|security.debian.org|mirrors.tuna.tsinghua.edu.cn|g' /etc/apt/sources.list 2>/dev/null || true
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates wget gnupg && \
-    wget -O /tmp/ff.deb https://repo.jellyfin.org/files/ffmpeg/debian/latest-6.x/amd64/jellyfin-ffmpeg6_6.0.1-7-bookworm_amd64.deb || \
+    (wget -O /tmp/ff.deb https://repo.jellyfin.org/files/ffmpeg/debian/latest-6.x/amd64/jellyfin-ffmpeg6_6.0.1-7-bookworm_amd64.deb && \
+     dpkg -i /tmp/ff.deb || apt-get install -y -f) || \
     apt-get install -y ffmpeg && \
+    rm -f /tmp/ff.deb && \
     rm -rf /var/lib/apt/lists/*
 ENV PATH="/usr/lib/jellyfin-ffmpeg:${PATH}"
 COPY --from=gobuild /out/server /app/server

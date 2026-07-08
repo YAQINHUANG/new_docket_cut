@@ -3389,7 +3389,10 @@ func TestListExportsProjectOwnership(t *testing.T) {
 	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
 
 	// 不存在的项目 ID → 404
-	resp, _ := client.Get(apiURL("/projects/99999/exports"))
+	resp, err := client.Get(apiURL("/projects/99999/exports"))
+	if err != nil {
+		t.Fatalf("listExports request: %v", err)
+	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 404 {
 		t.Fatalf("listExports nonexistent project want 404 got %d", resp.StatusCode)
@@ -3405,7 +3408,10 @@ func TestDeleteAllExportsProjectOwnership(t *testing.T) {
 	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
 
 	req, _ := http.NewRequest("DELETE", apiURL("/projects/99999/exports"), nil)
-	resp, _ := client.Do(req)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("deleteAllExports request: %v", err)
+	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 404 {
 		t.Fatalf("deleteAllExports nonexistent project want 404 got %d", resp.StatusCode)
@@ -3458,7 +3464,10 @@ func TestGetEndpointsProjectOwnership(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			resp, _ := client.Get(apiURL(tc.path))
+			resp, err := client.Get(apiURL(tc.path))
+			if err != nil {
+				t.Fatalf("%s request: %v", tc.name, err)
+			}
 			defer resp.Body.Close()
 			if resp.StatusCode != 404 {
 				t.Fatalf("%s nonexistent project want 404 got %d", tc.name, resp.StatusCode)
@@ -3568,7 +3577,10 @@ func TestFrameHandlerNegativeSec(t *testing.T) {
 		DurationSec: 10, Status: "ready", Proxy720: "/proxy/1.mp4",
 	})
 
-	r, _ = client.Get(apiURL(fmt.Sprintf("/projects/%d/sources/%d/frame?sec=-1", proj.ID, src.ID)))
+	r, err := client.Get(apiURL(fmt.Sprintf("/projects/%d/sources/%d/frame?sec=-1", proj.ID, src.ID)))
+	if err != nil {
+		t.Fatalf("frame request: %v", err)
+	}
 	defer r.Body.Close()
 	if r.StatusCode != 400 {
 		t.Fatalf("negative sec want 400 got %d", r.StatusCode)
@@ -3592,8 +3604,12 @@ func TestImportBatchPathLimit(t *testing.T) {
 		paths[i] = fmt.Sprintf("/f/%d.mp4", i)
 	}
 	body, _ := json.Marshal(map[string][]string{"paths": paths})
-	r, _ = client.Post(apiURL(fmt.Sprintf("/projects/%d/sources/import-batch", proj.ID)),
+	var err error
+	r, err = client.Post(apiURL(fmt.Sprintf("/projects/%d/sources/import-batch", proj.ID)),
 		"application/json", strings.NewReader(string(body)))
+	if err != nil {
+		t.Fatalf("import-batch request: %v", err)
+	}
 	defer r.Body.Close()
 	if r.StatusCode != 400 {
 		t.Fatalf("import-batch >100 paths want 400 got %d", r.StatusCode)
@@ -4248,7 +4264,10 @@ func TestImportBatchCreateSourceErrorLogged(t *testing.T) {
 	// 传一个 pathAllowed=true 的路径（在 tmp 下），CreateSource 会因 sources 表不存在而失败
 	fakePath := filepath.Join(tmp, "nonexistent.mp4")
 	body := fmt.Sprintf(`{"paths":[%q]}`, fakePath)
-	resp, _ := client.Post(apiURL(fmt.Sprintf("/projects/%d/sources/import-batch", proj.ID)), "application/json", strings.NewReader(body))
+	resp, err := client.Post(apiURL(fmt.Sprintf("/projects/%d/sources/import-batch", proj.ID)), "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("import-batch request: %v", err)
+	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 202 {
 		t.Fatalf("import-batch want 202 got %d", resp.StatusCode)
@@ -4373,7 +4392,10 @@ func TestListActionsLimitCapped(t *testing.T) {
 	}
 
 	// limit=999999 应被截断为 500，但仍能返回全部 10 条记录
-	resp, _ := client.Get(apiURL(fmt.Sprintf("/projects/%d/actions?limit=999999", proj.ID)))
+	resp, err := client.Get(apiURL(fmt.Sprintf("/projects/%d/actions?limit=999999", proj.ID)))
+	if err != nil {
+		t.Fatalf("list actions request: %v", err)
+	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
 		t.Fatalf("want 200 got %d", resp.StatusCode)
@@ -4387,7 +4409,10 @@ func TestListActionsLimitCapped(t *testing.T) {
 	}
 
 	// limit=5 应只返回 5 条
-	resp2, _ := client.Get(apiURL(fmt.Sprintf("/projects/%d/actions?limit=5", proj.ID)))
+	resp2, err := client.Get(apiURL(fmt.Sprintf("/projects/%d/actions?limit=5", proj.ID)))
+	if err != nil {
+		t.Fatalf("list actions limit=5 request: %v", err)
+	}
 	defer resp2.Body.Close()
 	if resp2.StatusCode != 200 {
 		t.Fatalf("want 200 got %d", resp2.StatusCode)
@@ -4570,7 +4595,10 @@ func TestStorageHandlerReturnsOrphans(t *testing.T) {
 	st.AppendClip(proj.ID, src1.ID, 0, 100)
 
 	// 调用 storageHandler 应返回 orphans 字段包含 src2
-	r, _ = client.Get(apiURL(fmt.Sprintf("/storage?project_id=%d", proj.ID)))
+	r, err := client.Get(apiURL(fmt.Sprintf("/storage?project_id=%d", proj.ID)))
+	if err != nil {
+		t.Fatalf("storage request: %v", err)
+	}
 	defer r.Body.Close()
 	if r.StatusCode != http.StatusOK {
 		t.Fatalf("storage want 200, got %d", r.StatusCode)
@@ -4589,7 +4617,10 @@ func TestStorageHandlerReturnsOrphans(t *testing.T) {
 	}
 
 	// 无 project_id 参数时 orphans 字段不存在（不调用 OrphanSources）
-	r2, _ := client.Get(apiURL("/storage"))
+	r2, err := client.Get(apiURL("/storage"))
+	if err != nil {
+		t.Fatalf("storage without project_id request: %v", err)
+	}
 	defer r2.Body.Close()
 	if r2.StatusCode != http.StatusOK {
 		t.Fatalf("storage without project_id want 200, got %d", r2.StatusCode)
@@ -4689,10 +4720,13 @@ func TestTrimRouteRemoved(t *testing.T) {
 	json.NewDecoder(r.Body).Decode(&proj)
 
 	// POST /projects/:id/clips/:cid/trim 应返回 404（路由未注册）
-	r, _ = client.Post(apiURL(fmt.Sprintf("/projects/%d/clips/1/trim", proj.ID)), "application/json", strings.NewReader(`{"in_frame":0,"out_frame":100}`))
-	defer r.Body.Close()
-	if r.StatusCode != http.StatusNotFound {
-		t.Fatalf("trim 路由应返回 404 (未注册), got %d", r.StatusCode)
+	trimResp, err := client.Post(apiURL(fmt.Sprintf("/projects/%d/clips/1/trim", proj.ID)), "application/json", strings.NewReader(`{"in_frame":0,"out_frame":100}`))
+	if err != nil {
+		t.Fatalf("trim request: %v", err)
+	}
+	defer trimResp.Body.Close()
+	if trimResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("trim 路由应返回 404 (未注册), got %d", trimResp.StatusCode)
 	}
 }
 

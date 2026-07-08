@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
 	"os"
@@ -96,11 +97,42 @@ func main() {
 		defer resp.Body.Close()
 		return resp.StatusCode, nil
 	}
+	uploadFile := func(path string, filePath string) ([]byte, int, error) {
+		f, err := os.Open(filePath)
+		if err != nil {
+			return nil, 0, err
+		}
+		defer f.Close()
+		var buf bytes.Buffer
+		w := multipart.NewWriter(&buf)
+		part, err := w.CreateFormFile("file", filepath.Base(filePath))
+		if err != nil {
+			return nil, 0, err
+		}
+		if _, err := io.Copy(part, f); err != nil {
+			return nil, 0, err
+		}
+		w.Close()
+		req, err := http.NewRequest("POST", *baseURL+path, &buf)
+		if err != nil {
+			return nil, 0, err
+		}
+		req.Header.Set("Content-Type", w.FormDataContentType())
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, 0, err
+		}
+		defer resp.Body.Close()
+		data, _ := io.ReadAll(resp.Body)
+		return data, resp.StatusCode, nil
+	}
 
 	var projectID int64
 	var sourceID int64
 	var clipID int64
 	var exportID int64
+	var markerID int64
+	var uploadSourceID int64
 
 	// ---- 0. 健康检查 ----
 	record("健康检查", func() error {
@@ -340,7 +372,184 @@ func main() {
 		return fmt.Errorf("export timeout after 60s")
 	})
 
-	// ---- 14. 清理：删除导出记录 + 删除项目 ----
+	// ---- 17. 标记点 add + list 验证 ----
+	record("标记点 add + list", func() error {
+		data, code, err := post(fmt.Sprintf("/api/projects/%d/markers", projectID),
+			map[string]any{"position_sec": 1.5, "label": "smoke", "color": "#ff0000"})
+		if err != nil {
+			return fmt.Errorf("add marker: %w", err)
+		}
+		if code != 200 && code != 201 {
+			return fmt.Errorf("add marker status=%d, want 200/201, body=%s", code, string(data))
+		}
+		var m struct{ ID int64 `json:"id"` }
+		if err := json.Unmarshal(data, &m); err != nil {
+			return fmt.Errorf("parse marker: %w", err)
+		}
+		markerID = m.ID
+		listData, listCode, err := get(fmt.Sprintf("/api/projects/%d/markers", projectID))
+		if err != nil {
+			return fmt.Errorf("list markers: %w", err)
+		}
+		if listCode != 200 {
+			return fmt.Errorf("list markers status=%d", listCode)
+		}
+		var listResp struct {
+			Markers []struct{ ID int64 `json:"id"` } `json:"markers"`
+		}
+		if err := json.Unmarshal(listData, &listResp); err != nil {
+			return fmt.Errorf("parse markers list: %w", err)
+		}
+		found := false
+		for _, mk := range listResp.Markers {
+			if mk.ID == markerID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("marker %d not in list", markerID)
+		}
+		return nil
+	})
+
+	// ---- 18. 标记点 undo → list 验证消失 ----
+	record("标记点 undo", func() error {
+		_, code, err := post(fmt.Sprintf("/api/projects/%d/undo", projectID), map[string]any{})
+		if err != nil {
+			return fmt.Errorf("undo marker: %w", err)
+		}
+		if code != 200 {
+			return fmt.Errorf("undo status=%d, want 200", code)
+		}
+		listData, listCode, err := get(fmt.Sprintf("/api/projects/%d/markers", projectID))
+		if err != nil {
+			return fmt.Errorf("list markers after undo: %w", err)
+		}
+		if listCode != 200 {
+			return fmt.Errorf("list markers status=%d", listCode)
+		}
+		var listResp struct {
+			Markers []struct{ ID int64 `json:"id"` } `json:"markers"`
+		}
+		if err := json.Unmarshal(listData, &listResp); err != nil {
+			return fmt.Errorf("parse markers list: %w", err)
+		}
+		for _, mk := range listResp.Markers {
+			if mk.ID == markerID {
+				return fmt.Errorf("marker %d still present after undo", markerID)
+			}
+		}
+		return nil
+	})
+
+	// ---- 19. 存储管理 GET /storage ----
+	record("存储管理 GET /storage", func() error {
+		data, code, err := get(fmt.Sprintf("/storage?project_id=%d", projectID))
+		if err != nil {
+			return fmt.Errorf("storage: %w", err)
+		}
+		if code != 200 {
+			return fmt.Errorf("storage status=%d, want 200", code)
+		}
+		var resp struct {
+			FreeRatio float64     `json:"free_ratio"`
+			Orphans   interface{} `json:"orphans"`
+		}
+		if err := json.Unmarshal(data, &resp); err != nil {
+			return fmt.Errorf("parse storage: %w", err)
+		}
+		if resp.Orphans == nil {
+			return fmt.Errorf("storage response missing orphans field")
+		}
+		return nil
+	})
+
+	// ---- 20. 手机上传 multipart ----
+	record("手机上传 multipart", func() error {
+		uploadPath := filepath.Join(*mediaDir, "test-upload-smoke.mp4")
+		cmd := exec.Command("ffmpeg", "-y", "-f", "lavfi",
+			"-i", "testsrc=duration=3:size=640x360:rate=30",
+			"-c:v", "libx264", "-crf", "28", "-preset", "ultrafast",
+			uploadPath)
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("ffmpeg upload video: %w", err)
+		}
+		data, code, err := uploadFile(fmt.Sprintf("/api/projects/%d/sources/upload", projectID), uploadPath)
+		if err != nil {
+			return fmt.Errorf("upload: %w", err)
+		}
+		if code != 202 {
+			return fmt.Errorf("upload status=%d, want 202, body=%s", code, string(data))
+		}
+		var src struct{ ID int64 `json:"id"` }
+		if err := json.Unmarshal(data, &src); err != nil {
+			return fmt.Errorf("parse upload response: %w", err)
+		}
+		uploadSourceID = src.ID
+		return nil
+	})
+
+	// ---- 21. 等待上传源 ready ----
+	record("等待上传源 ready", func() error {
+		for i := 0; i < 15; i++ {
+			data, code, err := get(fmt.Sprintf("/api/projects/%d/sources", projectID))
+			if err != nil || code != 200 {
+				time.Sleep(2 * time.Second)
+				continue
+			}
+			var resp struct {
+				Sources []struct {
+					ID     int64  `json:"id"`
+					Status string `json:"status"`
+				} `json:"sources"`
+			}
+			if err := json.Unmarshal(data, &resp); err != nil {
+				return fmt.Errorf("parse sources: %w", err)
+			}
+			for _, s := range resp.Sources {
+				if s.ID == uploadSourceID && s.Status == "ready" {
+					return nil
+				}
+			}
+			time.Sleep(2 * time.Second)
+		}
+		return fmt.Errorf("upload source %d not ready after 30s", uploadSourceID)
+	})
+
+	// ---- 22. 孤儿源清理 ----
+	record("孤儿源清理", func() error {
+		code, err := del(fmt.Sprintf("/api/projects/%d/orphans/%d", projectID, uploadSourceID))
+		if err != nil {
+			return fmt.Errorf("delete orphan: %w", err)
+		}
+		if code != 200 {
+			return fmt.Errorf("delete orphan status=%d, want 200", code)
+		}
+		data, listCode, err := get(fmt.Sprintf("/storage?project_id=%d", projectID))
+		if err != nil {
+			return fmt.Errorf("storage after orphan delete: %w", err)
+		}
+		if listCode != 200 {
+			return fmt.Errorf("storage status=%d", listCode)
+		}
+		var resp struct {
+			Orphans []struct{ ID int64 `json:"id"` } `json:"orphans"`
+		}
+		if err := json.Unmarshal(data, &resp); err != nil {
+			return fmt.Errorf("parse storage: %w", err)
+		}
+		for _, o := range resp.Orphans {
+			if o.ID == uploadSourceID {
+				return fmt.Errorf("orphan %d still in list after delete", uploadSourceID)
+			}
+		}
+		return nil
+	})
+
+	// ---- 23. 清理：删除导出记录 + 删除项目 ----
 	record("清理：删除导出记录", func() error {
 		code, err := del(fmt.Sprintf("/api/exports/%d", exportID))
 		if err != nil {

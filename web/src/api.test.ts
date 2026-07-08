@@ -6,7 +6,8 @@ import { login, listProjects, browse, setTransform, setAspect, copyAttrs, replac
   openProject, closeProject, relinkSource,
   deleteOrphanSource, getStorage,
   setApiBase, _resetApiBaseForTest, initApiBaseFromStorage, proxyMediaURL,
-  uploadSource, setSpeed, renameProject, deleteProject } from "./api";
+  uploadSource, setSpeed, renameProject, deleteProject,
+  fetchWithTimeout } from "./api";
 
 // 构造同时具备 text()/json() 的 Response mock，匹配真实 Response 行为
 function resMock(body: unknown, ok = true) {
@@ -803,5 +804,95 @@ describe("uploadSource (审核 P0 测试修复)", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+});
+
+// ============================================================================
+// 切片89a：fetchWithTimeout 统一请求超时
+// ============================================================================
+describe("fetchWithTimeout (切片89a)", () => {
+  const originalAbortSignalTimeout = AbortSignal.timeout;
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    if (originalAbortSignalTimeout) {
+      AbortSignal.timeout = originalAbortSignalTimeout;
+    } else {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      delete (AbortSignal as any).timeout;
+    }
+  });
+
+  it("fetchWithTimeout 超时 reject TimeoutError", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          const err = new DOMException("The operation timed out.", "TimeoutError");
+          reject(err);
+        });
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const promise = fetchWithTimeout("/api/test", {}, 1000);
+    const assertion = expect(promise).rejects.toMatchObject({ name: "TimeoutError" });
+    await vi.advanceTimersByTimeAsync(1000);
+    await assertion;
+  });
+
+  it("fetchWithTimeout 正常响应不受影响", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await fetchWithTimeout("/api/test", { credentials: "include" });
+    const body = await res.json();
+    expect(body.ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/test",
+      expect.objectContaining({ credentials: "include", signal: expect.any(AbortSignal) }),
+    );
+  });
+
+  it("AbortSignal.timeout 不存在时降级为普通 fetch", async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    delete (AbortSignal as any).timeout;
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    await fetchWithTimeout("/api/test", { credentials: "include" });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/test",
+      expect.objectContaining({ credentials: "include" }),
+    );
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.signal).toBeUndefined();
+  });
+
+  it("generateAIPlan 使用 90s 超时", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ id: 1, project_id: 1, plan_json: "{}", status: "pending", created_at: "" }));
+    vi.stubGlobal("fetch", fetchMock);
+    await generateAIPlan(1);
+    const init = fetchMock.mock.calls[0][1] as RequestInit & { signal?: AbortSignal };
+    expect(init.signal).toBeDefined();
+    // AbortSignal.timeout(90000) 的 deadline 应约为 90s 后
+    if (init.signal && "reason" in init.signal) {
+      // 部分环境 signal 无 deadline，退而检查 fetch 被调用且含 signal
+      expect(init.credentials).toBe("include");
+    }
+    // 通过 spy AbortSignal.timeout 验证 90000ms 参数
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockReturnValue(new AbortController().signal);
+    await generateAIPlan(1);
+    expect(timeoutSpy).toHaveBeenCalledWith(90000);
+    timeoutSpy.mockRestore();
+  });
+
+  it("post helper credentials: include 不被 fetchWithTimeout 破坏", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ username: "admin" }));
+    vi.stubGlobal("fetch", fetchMock);
+    await login("admin", "pw");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/login",
+      expect.objectContaining({ credentials: "include", method: "POST" }),
+    );
   });
 });

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useCallback, useState, useMemo, memo } from "react";
-import { getWaveform, type Source, type Marker, type Keyframe, type AIPlanItem } from "./api";
+import { getWaveform, apiUrl, type Source, type Marker, type Keyframe, type AIPlanItem } from "./api";
 import { pinchZoom, stripTileIndex, thumbSlots,
   clipStartsSec, clipDurSec, clipAtSec, rulerLabelSec, rulerStepSec,
   zoomAnchorScrollSec, dragScrollSec, fpsOfClip, snapSec, totalSec } from "./timelineMath";
@@ -225,7 +225,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
 
   const getSheet = useCallback((sid: number, sheet: number): HTMLImageElement | null => {
     const name = `strip_${String(sheet).padStart(3, "0")}.jpg`;
-    const url = `/api/projects/${projectId}/sources/${sid}/strip/${name}`;
+    const url = apiUrl(`/api/projects/${projectId}/sources/${sid}/strip/${name}`);
     let img = imgCache.current.get(url);
     if (!img) {
       img = new Image();
