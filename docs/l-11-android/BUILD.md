@@ -44,12 +44,11 @@ server:
   cors_allowed_origins: ["https://localhost"]
 auth:
   cookie_samesite: "none"
-  cookie_secure: true
 ```
 
 说明：
 - `cors_allowed_origins` 必须包含 `https://localhost`（Capacitor 原生壳的 origin）
-- `cookie_samesite: "none"` 允许跨站 cookie，必须配合 `cookie_secure: true`（仅 HTTPS 生效）
+- `cookie_samesite: "none"` 允许跨站 cookie，`Secure` 属性由后端自动派生（sameSite=none 时强制 Secure=true，无需单独配置，要求后端 HTTPS）
 - 默认 PWA 同源场景下无需此配置，仅原生壳访问时启用
 
 ## 真机验证步骤

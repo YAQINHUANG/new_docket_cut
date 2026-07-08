@@ -131,8 +131,10 @@
 | 83 | [v2.4 深度审核 P1 修复](2026-07-08-v2.4-deep-audit-p1-p2-fixes.md) | ensureDir 错误处理一致性(api.go 7 处按异步/同步上下文分类+helpers_test.go 新建 3 测试跨平台 os.PathSeparator) | ✅ 已实现（V54） |
 | 84 | [v2.4 深度审核 P1 修复](2026-07-08-v2.4-deep-audit-p1-p2-fixes.md) | WS 可诊断性(api.ts console.warn MAX_RETRY give-up+测试断言) | ✅ 已实现（V54） |
 | 85 | [v2.4 深度审核 P1 修复](2026-07-08-v2.4-deep-audit-p1-p2-fixes.md) | 4 维度审核 0 P0+0 P1+8 P2(已 defer v2.5)+审核方法论沉淀 audit-checklist.md+P1-1 export 孤儿 running 修复+回归测试+tag v2.4 | ✅ 已实现（V54） |
+| 86 | [audit-checklist v2.5 待办登记](../audit-checklist.md) | v2.5 P2 清理(P2-2 降级策略注释+P2-3 exportDims 负数边界+P2-4 fitScale 负 srcH+P2-5 WS warn 强度断言)+P2-1 defer v2.6+tag v2.5 | ✅ 已实现（V55） |
+| 87 | [audit-checklist v2.5 待办登记](../audit-checklist.md) | v2.6 P2-1 processImport ProbeFn 注入改造+TestProcessImportUsesProbeFn+proxy720 ensureDir 失败标记 source failed+tag v2.6 | ✅ 已实现（V56） |
 
-完成切片 1–6 即覆盖需求 V10 的全部首版核心(P0)。切片 7-85 已覆盖全部功能，v2.4 深度审核零已知问题，审核方法论可重复执行防止 v2.5 无限循环。L-11 代码层全部完成，APK 构建+真机验证留作用户手动执行。
+完成切片 1–6 即覆盖需求 V10 的全部首版核心(P0)。切片 7-87 已覆盖全部功能，v2.6 达成零 defer 项、代码层零已知问题。L-11 代码层全部完成，APK 构建+真机验证留作用户手动执行。
 
 ## 数据模型演进（贯穿切片）
 

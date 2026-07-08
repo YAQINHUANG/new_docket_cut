@@ -2,6 +2,21 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v2.6] - 2026-07-08
+
+### P2-1 processImport ProbeFn 注入改造，关闭最后一项 defer P2
+
+**目标**: 关闭 v2.4 深度审核 defer 的最后一项 P2-1（v2.5 因架构限制 defer），项目达到「零 defer 项」状态。
+
+#### 已修复（1 项）
+- **P2-1**: processImport line 614 改用 `ProbeFn` 注入模式（与 export handler line 880 一致），可测试性重构 + 新增 `TestProcessImportUsesProbeFn` 测试验证 ProbeFn 被调用 + proxy720 ensureDir 失败路径标记 source "failed"
+
+#### 审核与交付
+- v2.4 审核 defer 项 5/5 全部关闭，零 defer 项
+- 新增 1 Go 测试（TestProcessImportUsesProbeFn）
+- Go 13 包测试 + 前端 581 测试 + tsc + build 全绿
+- 本地 tag v2.6
+
 ## [v2.5] - 2026-07-08
 
 ### v2.4 审核 defer 项 P2 清理（4/5 关闭）

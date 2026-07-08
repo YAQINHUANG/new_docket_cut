@@ -24,7 +24,7 @@
 | ID | 文件 | 问题 | 修复方案 |
 |----|------|------|----------|
 | P0-PERF-1 | main.tsx:13-43 | bootstrap 无超时保护，原生壳可能永久白屏（getNativePref hang 时 render 永不执行） | Promise.race 加 500ms 超时，超时降级 localStorage |
-| P0-PERF-2 | Timeline.tsx:124-135 | 静态层每次滚动都全量重建（scrollSec 变化触发 drawStatic 重建+全量重绘缩略图/波形） | 留待后续版本（涉及 Timeline 核心渲染重构，风险高） |
+| P0-PERF-2 | Timeline.tsx:124-135 | 静态层每次滚动都全量重建（scrollSec 变化触发 drawStatic 重建+全量重绘缩略图/波形） | ✅ v1.8 切片61 已修复（静态层视口偏移 blit + MARGIN_PX 重建触发线） |
 
 ### 测试覆盖 P0
 
@@ -160,9 +160,9 @@
 - P2-CORR-7: bootstrap 重入保护
 - P2-CORR-8: 非空断言防御
 
-### 留待后续版本
-- P0-PERF-2: 静态层重建优化（Timeline 核心渲染重构，风险高）
-- P1-PERF-2/3/4: pointermove memo / draw useRef / viewVersion（Timeline 性能重构，风险高）
-- P1-PERF-6: metaCache 批量更新（SourceBrowser 重构）
-- P2-CORR-10: 大文件 OOM（需 Capacitor Filesystem API 改造）
-- 其他 P2 代码质量项
+### 留待后续版本（闭环状态更新于 v2.6）
+- P0-PERF-2: 静态层重建优化 —— ✅ v1.8 切片61 已修复（静态层视口偏移 blit）
+- P1-PERF-2/3/4: pointermove memo / draw useRef / viewVersion —— ✅ v1.8 切片59/60 已修复
+- P1-PERF-6: metaCache 批量更新 —— ✅ v1.9 切片64 已修复
+- P2-CORR-10: 大文件 OOM（需 Capacitor Filesystem API 改造）—— ⬜ 仍待实现（登记 v2.7 计划）
+- 其他 P2 代码质量项 —— 接受现状
