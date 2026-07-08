@@ -2,11 +2,13 @@
 
 > 本文档记录 v1.0 发布前的性能基线指标，用于发布后回归对比与已知限制声明。
 > 所有指标均在 Windows Docker 开发环境下测得，与真机生产环境（飞牛 OS NAS）可能存在差异。
+> **v1.9 引用说明**：v1.8/v1.9 无后端性能改造，后端基线（P-03/P-05/P-06/P-08）数据直接引用本文档，详见 `baseline-v1.9.md`（降级方案）。v1.9 真机性能验证方案见 `realdevice-v1.9-plan.md`。
 
 **修订历史:**
 - V1 (2026-06-30): 初始版本。P-03/P-04/P-05/P-06/P-08 五项基线实测+EXPLAIN QUERY PLAN 7 索引验证+Canvas 分层说明+6 条已知限制。
 - V2 (2026-06-30): 切片 36 subagent 审核修复。ffmpeg 命令补 `-y` 避免交互提示；Docker 版本号具体化（29.5.3 + Compose v5.1.4）；Canvas 分层段补实测渲染次数对比（static=1 / dynamic=554 ratio=554.00x）；verify-storage-quota.sh 依赖说明改为 curl+awk+grep（不依赖 jq）。
 - V3 (2026-07-02): v1.1 验证闭环。P-08 真实素材基线重跑（带噪声 noise=20，duration=58s，解决 testsrc 失真问题）；Canvas 分层渲染计数器（Timeline 开发模式 static/dynamic 计数器，Task 4）；弱网自动化测试脚本（bench-weak-network.ts 500ms/2000ms 延迟，Task 5）；已知限制 2/3/5 状态更新。
+- V4 (2026-07-08): v1.9 降级方案引用。v1.8 仅为前端 Timeline 性能重构（切片59-62），v1.9 为 P2 代码质量清理含 2 项前端优化（切片63-65），均无后端改造。后端基线（P-03/P-05/P-06/P-08）直接引用本文档，不重复采集。新增 `baseline-v1.9.md`（降级方案）+ `realdevice-v1.9-plan.md`（真机验证方案设计）。
 
 ## 硬件环境
 
@@ -110,6 +112,14 @@
 ## 与上版对比
 
 无（v1.0 为首次建立性能基线）。
+
+## 下版对比（v1.9）
+
+v1.9 采用降级方案，不重复采集后端基线，直接引用本文档数据。对比详见 `baseline-v1.9.md`：
+
+- **后端基线**（P-03/P-05/P-06/P-08）：无变化（v1.8/v1.9 无后端改造）
+- **前端基线**：v1.8 Timeline 性能重构（draw useRef + 静态层 blit + gapsX useMemo）+ v1.9 SourceBrowser 批量更新 + clipStartsSec useMemo，收益待真机量化（方案见 `realdevice-v1.9-plan.md`）
+- **测试覆盖**：553 → 562 测试（切片68a +9）
 
 ## 已知限制
 
