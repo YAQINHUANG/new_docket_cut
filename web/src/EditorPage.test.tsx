@@ -2455,3 +2455,114 @@ describe("EditorPage 适配模式切换弹窗确认 (切片95 O-11)", () => {
     confirmSpy.mockRestore();
   });
 });
+
+// ---- v2.8 切片97 测试盲区补全：transformMode 集成 ----
+describe("EditorPage transformMode 集成 (切片97)", () => {
+  beforeEach(() => { resetMocks(); });
+
+  // 初始 transformMode=false 通过 previewPropsHolder 验证
+  it("初始渲染时 transformMode=false 通过 previewProps 传递", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(previewPropsHolder.current).not.toBeNull());
+    expect(previewPropsHolder.current!.transformMode).toBe(false);
+  });
+
+  // 通过 onToggleTransformMode(true) 切换后 previewProps.transformMode 变为 true
+  it("调用 onToggleTransformMode(true) → previewProps.transformMode 变为 true", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(previewPropsHolder.current).not.toBeNull());
+    expect(previewPropsHolder.current!.transformMode).toBe(false);
+
+    const onToggle = previewPropsHolder.current!.onToggleTransformMode as (mode: boolean) => void;
+    act(() => { onToggle(true); });
+
+    await waitFor(() => expect(previewPropsHolder.current!.transformMode).toBe(true));
+  });
+
+  // transformMode 激活时 fitMode 切换被禁用（onFitModeChange 直接 return）
+  it("transformMode=true 时 onFitModeChange 不切换 fitMode（门控）", async () => {
+    const clip = { ...TEST_CLIP, fit_mode: "contain" };
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([clip]);
+    mockClipAtSec.mockReturnValue(clip);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(previewPropsHolder.current).not.toBeNull());
+    await waitFor(() => expect(paramPropsHolder.current).not.toBeNull());
+    const initialFitMode = paramPropsHolder.current!.fitMode;
+
+    // 先激活 transformMode
+    const onToggle = previewPropsHolder.current!.onToggleTransformMode as (mode: boolean) => void;
+    act(() => { onToggle(true); });
+    await waitFor(() => expect(previewPropsHolder.current!.transformMode).toBe(true));
+
+    // 在 transformMode 激活时切换 fitMode → 应被门控忽略
+    const onFitModeChange = paramPropsHolder.current!.onFitModeChange as (mode: string) => void;
+    act(() => { onFitModeChange("cover"); });
+
+    // fitMode 不变（门控生效）
+    expect(paramPropsHolder.current!.fitMode).toBe(initialFitMode);
+  });
+
+  // transformMode 通过 onToggleTransformMode(false) 关闭后恢复 fitMode 切换
+  it("transformMode 关闭后 onFitModeChange 恢复切换能力", async () => {
+    const clip = { ...TEST_CLIP, scale: 1, tx: 0, ty: 0, rotation: 0, fit_mode: "contain" };
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([clip]);
+    mockClipAtSec.mockReturnValue(clip);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(previewPropsHolder.current).not.toBeNull());
+    await waitFor(() => expect(paramPropsHolder.current).not.toBeNull());
+
+    // 激活 transformMode
+    const onToggle = previewPropsHolder.current!.onToggleTransformMode as (mode: boolean) => void;
+    act(() => { onToggle(true); });
+    await waitFor(() => expect(previewPropsHolder.current!.transformMode).toBe(true));
+
+    // 关闭 transformMode
+    act(() => { onToggle(false); });
+    await waitFor(() => expect(previewPropsHolder.current!.transformMode).toBe(false));
+
+    // 现在切换 fitMode 应生效（transform 默认，不弹窗）
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      const onFitModeChange = paramPropsHolder.current!.onFitModeChange as (mode: string) => void;
+      act(() => { onFitModeChange("cover"); });
+      await waitFor(() => expect(paramPropsHolder.current!.fitMode).toBe("cover"));
+    } finally {
+      confirmSpy.mockRestore();
+    }
+  });
+
+  // 切换 transformMode 不影响 transform 状态（仅切换模式标志）
+  it("切换 transformMode 不重置 transform（仅切换模式）", async () => {
+    const clip = { ...TEST_CLIP, scale: 1.5, tx: 0.1, ty: 0.2, rotation: 30, fit_mode: "custom" };
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([clip]);
+    mockClipAtSec.mockReturnValue(clip);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(previewPropsHolder.current).not.toBeNull());
+    await waitFor(() => expect((previewPropsHolder.current!.transform as { scale?: number }).scale).toBe(1.5));
+
+    const onToggle = previewPropsHolder.current!.onToggleTransformMode as (mode: boolean) => void;
+    act(() => { onToggle(true); });
+    await waitFor(() => expect(previewPropsHolder.current!.transformMode).toBe(true));
+
+    // transform 不变
+    const t = previewPropsHolder.current!.transform as { scale?: number; tx?: number; ty?: number; rotation?: number };
+    expect(t.scale).toBe(1.5);
+    expect(t.tx).toBeCloseTo(0.1);
+    expect(t.ty).toBeCloseTo(0.2);
+    expect(t.rotation).toBe(30);
+  });
+});

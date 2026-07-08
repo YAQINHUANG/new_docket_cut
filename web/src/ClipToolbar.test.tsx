@@ -80,4 +80,49 @@ describe("ClipToolbar", () => {
     expect(btn.style.background).toMatch(/#4a90d9|rgb\(74,\s*144,\s*217\)/);
     expect(btn.style.color).toBe("white");
   });
+
+  // ---- v2.8 切片97 测试盲区补全 ----
+  it("hasClip=false 时 ✋ 变换按钮也 disabled（与剪辑相关按钮一致）", () => {
+    render(<ClipToolbar hasClip={false} transformMode={false} onToggleTransformMode={() => {}} />);
+    const btn = screen.getByRole("button", { name: /变换模式/i });
+    expect(btn).toBeDisabled();
+  });
+
+  it("transformMode 激活时 ✋ 按钮再次点击 → onToggleTransformMode(false) 取反", () => {
+    const onToggleTransformMode = vi.fn();
+    render(<ClipToolbar hasClip={true} transformMode={true} onToggleTransformMode={onToggleTransformMode} />);
+    fireEvent.click(screen.getByRole("button", { name: /变换模式/i }));
+    // 当前 transformMode=true → 取反为 false
+    expect(onToggleTransformMode).toHaveBeenCalledWith(false);
+  });
+
+  it("未传 transformMode 时默认 false → 点击调用 onToggleTransformMode(true)", () => {
+    const onToggleTransformMode = vi.fn();
+    render(<ClipToolbar hasClip={true} onToggleTransformMode={onToggleTransformMode} />);
+    fireEvent.click(screen.getByRole("button", { name: /变换模式/i }));
+    expect(onToggleTransformMode).toHaveBeenCalledWith(true);
+  });
+
+  it("变换按钮带 title 属性（可访问性，与其他按钮一致）", () => {
+    render(<ClipToolbar hasClip={true} transformMode={false} onToggleTransformMode={() => {}} />);
+    const btn = screen.getByRole("button", { name: /变换模式/i });
+    expect(btn.getAttribute("title")).toBe("变换模式");
+  });
+
+  it("未传 onToggleTransformMode 时点击变换按钮不抛错（防御）", () => {
+    render(<ClipToolbar hasClip={true} transformMode={false} />);
+    expect(() => {
+      fireEvent.click(screen.getByRole("button", { name: /变换模式/i }));
+    }).not.toThrow();
+  });
+
+  it("变换按钮 disabled 时点击不调用 onToggleTransformMode", () => {
+    const onToggleTransformMode = vi.fn();
+    render(<ClipToolbar hasClip={false} transformMode={false} onToggleTransformMode={onToggleTransformMode} />);
+    const btn = screen.getByRole("button", { name: /变换模式/i });
+    expect(btn).toBeDisabled();
+    fireEvent.click(btn);
+    // disabled 按钮点击不会触发 onClick
+    expect(onToggleTransformMode).not.toHaveBeenCalled();
+  });
 });

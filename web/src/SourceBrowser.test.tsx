@@ -774,6 +774,91 @@ describe("v2.8 切片93 O-19 搜索排序", () => {
     expect(searchInput.style.fontSize).toBe("16px");
   });
 
+  // ---- v2.8 切片97 测试盲区补全 ----
+  it("搜索大小写不敏感：输入 \"MP4\" 匹配到 \"clip.mp4\"", async () => {
+    const entries = [
+      fileEntry("clip.mp4", 1_000_000, 1000),
+      fileEntry("notes.txt", 2_000_000, 2000),
+    ];
+    mockBrowse.mockResolvedValue(entries);
+    render(<SourceBrowser basePath="/test" onImport={() => {}} projectId={1} />);
+    await screen.findByText("clip.mp4");
+
+    // 搜索大写 "MP4"
+    const searchInput = screen.getByPlaceholderText("搜索素材...");
+    fireEvent.change(searchInput, { target: { value: "MP4" } });
+
+    // mp4 文件仍显示（大小写不敏感）
+    expect(screen.getByText("clip.mp4")).toBeInTheDocument();
+    // txt 文件被过滤
+    expect(screen.queryByText("notes.txt")).toBeNull();
+  });
+
+  it("mod_time 为 undefined 时排序回退到 0（不抛错）", async () => {
+    // 模拟旧版后端未返回 mod_time 的情况
+    const entries = [
+      { name: "no_mod.mp4", path: "/test/no_mod.mp4", is_dir: false, size: 1_000_000 },
+      { name: "with_mod.mp4", path: "/test/with_mod.mp4", is_dir: false, size: 2_000_000, mod_time: 1000 },
+    ];
+    mockBrowse.mockResolvedValue(entries);
+    const { container } = render(<SourceBrowser basePath="/test" onImport={() => {}} projectId={1} />);
+    await screen.findByText("no_mod.mp4");
+
+    // 切换排序为 date（mod_time 为 undefined 时回退到 0）
+    const select = container.querySelector("select") as HTMLSelectElement;
+    expect(() => {
+      fireEvent.change(select, { target: { value: "date" } });
+    }).not.toThrow();
+
+    // 两个文件都应仍渲染
+    expect(screen.getByText("no_mod.mp4")).toBeInTheDocument();
+    expect(screen.getByText("with_mod.mp4")).toBeInTheDocument();
+  });
+
+  it("size 为 undefined 时排序回退到 0（不抛错）", async () => {
+    const entries = [
+      { name: "no_size.mp4", path: "/test/no_size.mp4", is_dir: false, mod_time: 1000 },
+      { name: "with_size.mp4", path: "/test/with_size.mp4", is_dir: false, size: 2_000_000, mod_time: 2000 },
+    ];
+    mockBrowse.mockResolvedValue(entries);
+    const { container } = render(<SourceBrowser basePath="/test" onImport={() => {}} projectId={1} />);
+    await screen.findByText("no_size.mp4");
+
+    // 切换排序为 size（size 为 undefined 时回退到 0）
+    const select = container.querySelector("select") as HTMLSelectElement;
+    expect(() => {
+      fireEvent.change(select, { target: { value: "size" } });
+    }).not.toThrow();
+
+    expect(screen.getByText("no_size.mp4")).toBeInTheDocument();
+    expect(screen.getByText("with_size.mp4")).toBeInTheDocument();
+  });
+
+  it("搜索框与排序下拉 fontSize=16（防 iOS 缩放）", async () => {
+    mockBrowse.mockResolvedValue([]);
+    const { container } = render(<SourceBrowser basePath="/test" onImport={() => {}} projectId={1} />);
+    await screen.findByPlaceholderText("搜索素材...");
+    const select = container.querySelector("select") as HTMLSelectElement;
+    expect(select.style.fontSize).toBe("16px");
+  });
+
+  it("目录条目不显示选择 checkbox（仅文件可选）", async () => {
+    const entries = [
+      { name: "SubDir", path: "/test/SubDir", is_dir: true },
+      fileEntry("a.mp4", 1_000_000, 1000),
+    ];
+    mockBrowse.mockResolvedValue(entries);
+    render(<SourceBrowser basePath="/test" onImport={() => {}} projectId={1} />);
+    await screen.findByText("a.mp4");
+
+    // 目录行不应包含 checkbox
+    const dirRow = screen.getByText("SubDir").closest(".list-item") as HTMLElement;
+    expect(dirRow.querySelector('input[type="checkbox"]')).toBeNull();
+    // 文件行应包含 checkbox
+    const fileRow = screen.getByText("a.mp4").closest(".list-item") as HTMLElement;
+    expect(fileRow.querySelector('input[type="checkbox"]')).toBeTruthy();
+  });
+
   it("目录条目始终置顶（不受排序影响）", async () => {
     // 目录 SubDir 和文件 a.mp4, b.mp4 混合
     // 按 size 降序排序文件，但目录始终在文件之前

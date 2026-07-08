@@ -4980,3 +4980,308 @@ func TestAddMarkerAcceptsPositionSecAtMax(t *testing.T) {
 		t.Fatalf("position_sec at max want 201 got %d", r.StatusCode)
 	}
 }
+
+// ---- v2.8 切片97 测试盲区补全：browseHandler mod_time/size/视频扩展名过滤 ----
+
+// TestBrowseReturnsModTimeAndSize 验证 browseHandler 在响应中包含 mod_time/size 字段（v2.8 切片93 O-19）。
+// mod_time 用于前端按日期排序，size 用于显示文件大小。
+func TestBrowseReturnsModTimeAndSize(t *testing.T) {
+	srv, _, tmp := testServerWithDataDir(t, nil)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	client.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	// 在 MediaRoots 内创建测试视频文件
+	videoPath := filepath.Join(tmp, "test.mp4")
+	if err := os.WriteFile(videoPath, []byte("fake mp4 content"), 0644); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	// 调整 mtime 到固定时刻便于断言
+	fixedTime := time.Date(2025, 6, 15, 12, 30, 0, 0, time.UTC)
+	if err := os.Chtimes(videoPath, fixedTime, fixedTime); err != nil {
+		t.Fatalf("Chtimes: %v", err)
+	}
+
+	resp, _ := client.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(tmp))
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("browse want 200 got %d", resp.StatusCode)
+	}
+
+	var result struct {
+		Entries []struct {
+			Name    string `json:"name"`
+			Path    string `json:"path"`
+			IsDir   bool   `json:"is_dir"`
+			Size    int64  `json:"size"`
+			ModTime int64  `json:"mod_time"`
+		} `json:"entries"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+
+	if len(result.Entries) != 1 {
+		t.Fatalf("want 1 entry, got %d", len(result.Entries))
+	}
+	e := result.Entries[0]
+	if e.Name != "test.mp4" {
+		t.Errorf("name want test.mp4 got %q", e.Name)
+	}
+	if e.IsDir {
+		t.Errorf("is_dir want false got true")
+	}
+	if e.Size != int64(len("fake mp4 content")) {
+		t.Errorf("size want %d got %d", len("fake mp4 content"), e.Size)
+	}
+	// mod_time 应为 fixedTime 的 Unix 秒
+	wantMod := fixedTime.Unix()
+	if e.ModTime != wantMod {
+		t.Errorf("mod_time want %d got %d", wantMod, e.ModTime)
+	}
+}
+
+// TestBrowseDirEntryHasModTime 验证目录条目包含 mod_time 字段。
+func TestBrowseDirEntryHasModTime(t *testing.T) {
+	srv, _, tmp := testServerWithDataDir(t, nil)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	client.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	// 在 MediaRoots 内创建子目录
+	subDir := filepath.Join(tmp, "subdir")
+	if err := os.Mkdir(subDir, 0755); err != nil {
+		t.Fatalf("Mkdir: %v", err)
+	}
+	fixedTime := time.Date(2025, 7, 1, 9, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(subDir, fixedTime, fixedTime); err != nil {
+		t.Fatalf("Chtimes: %v", err)
+	}
+
+	resp, _ := client.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(tmp))
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("browse want 200 got %d", resp.StatusCode)
+	}
+
+	var result struct {
+		Entries []struct {
+			Name    string `json:"name"`
+			IsDir   bool   `json:"is_dir"`
+			ModTime int64  `json:"mod_time"`
+			Size    int64  `json:"size"`
+		} `json:"entries"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+
+	if len(result.Entries) != 1 {
+		t.Fatalf("want 1 entry, got %d", len(result.Entries))
+	}
+	e := result.Entries[0]
+	if e.Name != "subdir" {
+		t.Errorf("name want subdir got %q", e.Name)
+	}
+	if !e.IsDir {
+		t.Errorf("is_dir want true got false")
+	}
+	wantMod := fixedTime.Unix()
+	if e.ModTime != wantMod {
+		t.Errorf("mod_time want %d got %d", wantMod, e.ModTime)
+	}
+	// 目录条目不应包含 size 字段（按代码逻辑只在文件条目添加 size）
+	// JSON 解码后零值表示字段未返回或返回 0
+	// 注意：目录条目 JSON 中无 "size" 键，反序列化后为零值
+}
+
+// TestBrowseFiltersNonVideoExtensions 验证 browseHandler 只返回视频扩展名白名单内的文件。
+// 非视频文件（如 .txt/.jpg/.json）应被过滤掉。
+func TestBrowseFiltersNonVideoExtensions(t *testing.T) {
+	srv, _, tmp := testServerWithDataDir(t, nil)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	client.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	// 创建各种文件
+	files := []struct {
+		name    string
+		content string
+	}{
+		{"video.mp4", "mp4 content"},
+		{"clip.mov", "mov content"},
+		{"notes.txt", "text content"},
+		{"image.jpg", "jpg content"},
+		{"config.json", "json content"},
+		{"doc.pdf", "pdf content"},
+	}
+	for _, f := range files {
+		if err := os.WriteFile(filepath.Join(tmp, f.name), []byte(f.content), 0644); err != nil {
+			t.Fatalf("WriteFile %s: %v", f.name, err)
+		}
+	}
+
+	resp, _ := client.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(tmp))
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("browse want 200 got %d", resp.StatusCode)
+	}
+
+	var result struct {
+		Entries []struct {
+			Name string `json:"name"`
+		} `json:"entries"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+
+	// 只应返回 .mp4 和 .mov 两个视频文件
+	if len(result.Entries) != 2 {
+		t.Fatalf("want 2 video entries, got %d: %+v", len(result.Entries), result.Entries)
+	}
+	names := map[string]bool{}
+	for _, e := range result.Entries {
+		names[e.Name] = true
+	}
+	if !names["video.mp4"] {
+		t.Errorf("missing video.mp4 in entries: %+v", names)
+	}
+	if !names["clip.mov"] {
+		t.Errorf("missing clip.mov in entries: %+v", names)
+	}
+}
+
+// TestBrowseNonExistentPathReturns400 验证 browseHandler 对不存在路径返回 400。
+func TestBrowseNonExistentPathReturns400(t *testing.T) {
+	srv, _, tmp := testServerWithDataDir(t, nil)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	client.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	// 不存在的子目录路径
+	nonExist := filepath.Join(tmp, "does_not_exist")
+	resp, _ := client.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(nonExist))
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("non-existent path want 400 got %d", resp.StatusCode)
+	}
+}
+
+// TestBrowseEmptyDirReturnsEmptyEntries 验证 browseHandler 对空目录返回空 entries 数组。
+func TestBrowseEmptyDirReturnsEmptyEntries(t *testing.T) {
+	srv, _, tmp := testServerWithDataDir(t, nil)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	client.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	resp, _ := client.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(tmp))
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("browse want 200 got %d", resp.StatusCode)
+	}
+
+	var result struct {
+		Entries []struct {
+			Name string `json:"name"`
+		} `json:"entries"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(result.Entries) != 0 {
+		t.Errorf("empty dir want 0 entries got %d", len(result.Entries))
+	}
+}
+
+// TestBrowseVideoExtensionWhitelist 验证 browseHandler 接受所有视频扩展名白名单内的文件。
+// 白名单：.mp4 .mov .avi .mkv .webm .m4v .flv .wmv .ts .mts .3gp
+func TestBrowseVideoExtensionWhitelist(t *testing.T) {
+	srv, _, tmp := testServerWithDataDir(t, nil)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	client.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	videoExts := []string{".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v", ".flv", ".wmv", ".ts", ".mts", ".3gp"}
+	for _, ext := range videoExts {
+		name := "video" + ext
+		if err := os.WriteFile(filepath.Join(tmp, name), []byte("content"), 0644); err != nil {
+			t.Fatalf("WriteFile %s: %v", name, err)
+		}
+	}
+
+	resp, _ := client.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(tmp))
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("browse want 200 got %d", resp.StatusCode)
+	}
+
+	var result struct {
+		Entries []struct {
+			Name string `json:"name"`
+		} `json:"entries"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(result.Entries) != len(videoExts) {
+		t.Fatalf("want %d entries got %d", len(videoExts), len(result.Entries))
+	}
+}
+
+// TestBrowseRequiresAuth 验证 browseHandler 需要登录认证（未登录返回 401）。
+func TestBrowseRequiresAuth(t *testing.T) {
+	srv, _, tmp := testServerWithDataDir(t, nil)
+	// 不登录直接请求
+	resp, _ := http.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(tmp))
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated want 401 got %d", resp.StatusCode)
+	}
+}
+
+// TestBrowseUpperCaseExtensionFiltered 验证 browseHandler 大小写不敏感过滤视频扩展名。
+// 后端使用 strings.ToLower 转换扩展名，所以 .MP4 应被接受。
+func TestBrowseUpperCaseExtensionFiltered(t *testing.T) {
+	srv, _, tmp := testServerWithDataDir(t, nil)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	client.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	// 创建大写扩展名的视频文件
+	files := []string{"video.MP4", "clip.MOV", "notes.TXT"}
+	for _, name := range files {
+		if err := os.WriteFile(filepath.Join(tmp, name), []byte("content"), 0644); err != nil {
+			t.Fatalf("WriteFile %s: %v", name, err)
+		}
+	}
+
+	resp, _ := client.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(tmp))
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("browse want 200 got %d", resp.StatusCode)
+	}
+
+	var result struct {
+		Entries []struct {
+			Name string `json:"name"`
+		} `json:"entries"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	// 大写视频扩展名也应被识别（.MP4 和 .MOV），.TXT 应被过滤
+	if len(result.Entries) != 2 {
+		t.Fatalf("want 2 entries (MP4/MOV), got %d: %+v", len(result.Entries), result.Entries)
+	}
+	names := map[string]bool{}
+	for _, e := range result.Entries {
+		names[e.Name] = true
+	}
+	if !names["video.MP4"] {
+		t.Errorf("missing video.MP4: %+v", names)
+	}
+	if !names["clip.MOV"] {
+		t.Errorf("missing clip.MOV: %+v", names)
+	}
+}

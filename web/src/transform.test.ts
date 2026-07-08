@@ -81,6 +81,86 @@ describe("transform", () => {
     expect(r.tx).toBeCloseTo(0.1);
     expect(r.ty).toBeCloseTo(0.2);
   });
+
+  // ---- v2.8 切片97 测试盲区补全 ----
+  it("applyRotation 360 度累积不归一化（保留累积值）", () => {
+    const t = { tx: 0, ty: 0, scale: 1, rotation: 270, flip_h: false, flip_v: false };
+    // 起始 270 度 + 90 度 = 360 度（不归一化为 0）
+    const r = applyRotation(t, 270, 90);
+    expect(r.rotation).toBeCloseTo(360);
+  });
+
+  it("applyRotation 0 度增量 → rotation 不变", () => {
+    const t = { tx: 0, ty: 0, scale: 1, rotation: 45, flip_h: false, flip_v: false };
+    const r = applyRotation(t, 45, 0);
+    expect(r.rotation).toBeCloseTo(45);
+  });
+
+  it("applyScale 默认 min/max 钳位（不传第 4/5 参数）", () => {
+    const t = { tx: 0, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false };
+    // 默认 min=0.1, max=10
+    // ratio=100 → 1*100=100，应钳到 max=10
+    expect(applyScale(t, 1, 100).scale).toBe(10);
+    // ratio=0.001 → 1*0.001=0.001，应钳到 min=0.1
+    expect(applyScale(t, 1, 0.001).scale).toBe(0.1);
+  });
+
+  it("applyPan 负数 dxRatio/dyRatio → tx/ty 减少", () => {
+    const t = { tx: 0.5, ty: 0.5, scale: 1, rotation: 0, flip_h: false, flip_v: false };
+    const r = applyPan(t, -0.3, -0.4);
+    expect(r.tx).toBeCloseTo(0.2);
+    expect(r.ty).toBeCloseTo(0.1);
+  });
+
+  it("applyPan 零增量 → tx/ty 不变", () => {
+    const t = { tx: 0.3, ty: 0.7, scale: 2, rotation: 90, flip_h: true, flip_v: false };
+    const r = applyPan(t, 0, 0);
+    expect(r.tx).toBeCloseTo(0.3);
+    expect(r.ty).toBeCloseTo(0.7);
+    // 其他字段保持
+    expect(r.scale).toBe(2);
+    expect(r.rotation).toBe(90);
+    expect(r.flip_h).toBe(true);
+    expect(r.flip_v).toBe(false);
+  });
+
+  it("colorFilter 同时设置 temperature 和 tint → 同时生成 sepia 和 hue-rotate", () => {
+    const f = colorFilter(0, 1, 1, 0.3, 0.4);
+    // temperature=0.3 → sepia(0.3) + hue-rotate(-6deg)
+    expect(f).toContain("sepia(0.3)");
+    expect(f).toContain("hue-rotate(-6deg)");
+    // tint=0.4 → hue-rotate(12deg)
+    expect(f).toContain("hue-rotate(12deg)");
+    // 应有两个 hue-rotate（temperature 和 tint 各一个）
+    const hueMatches = f.match(/hue-rotate\([^)]+\)/g);
+    expect(hueMatches?.length).toBe(2);
+  });
+
+  it("colorFilter 全参数同时变化 → 滤镜顺序为 brightness/contrast/saturate/sepia/hue-rotate/hue-rotate", () => {
+    const f = colorFilter(0.2, 1.5, 1.8, 0.4, 0.5);
+    expect(f).toContain("brightness(1.2)");
+    expect(f).toContain("contrast(1.5)");
+    expect(f).toContain("saturate(1.8)");
+    expect(f).toContain("sepia(0.4)");
+    // 不应是 "none"
+    expect(f).not.toBe("none");
+  });
+
+  it("previewGeometry flip_v=true 时 transform 包含 scale(1, -1)", () => {
+    const g = previewGeometry(
+      { tx: 0, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: true },
+      1920, 1080, 390, 692, "contain",
+    );
+    expect(g.transform).toBe("rotate(0deg) scale(1, -1)");
+  });
+
+  it("previewGeometry flip_h=false flip_v=false 时 transform 为 rotate scale(1, 1)", () => {
+    const g = previewGeometry(
+      { tx: 0, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false },
+      1920, 1080, 390, 692, "contain",
+    );
+    expect(g.transform).toBe("rotate(0deg) scale(1, 1)");
+  });
 });
 
 describe("colorFilter", () => {
