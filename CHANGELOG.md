@@ -2,6 +2,52 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v3.3] - 2026-07-09
+
+### 持续审查循环第 4 轮：AI 计划下标漂移跨层修复（F2）
+
+**目标**：修复 AI 策略计划生成后因「数组下标（`clip_index`）」而非「稳定 ID（`clip_id`）」引用片段
+导致的两种漂移：(a) 跨会话漂移——用户在计划生成到应用之间编辑时间线后下标失效；
+(b) 同批次漂移——计划内 `split`/`delete` 改变数组长度后后续 item 下标错位。
+
+#### 修复项（1 项：P1，跨 3 层）
+
+**LLM 层**（`internal/llm/llm.go`）：
+- `PlanInput` 新增 `Clips []ClipMeta{ID, DurationSec}`，向 LLM 传入真实片段列表
+- `PlanItem` 新增 `ClipID int64` 字段（`clip_index` 保留为兼容字段）
+- 系统提示词从「用下标」改为「必须用 `clip_id`」
+- `generateAIPlanHandler` 从 `ListClips` 填充 `planInput.Clips`
+
+**apply Handler**（`internal/api/api.go`）：
+- 新增 `resolvePlanClip()` 按 `clip_id` 解析（优先）→ `clip_index` 回退（旧版兼容）
+- apply 循环内每次迭代在**当前** `tcs` 上重新解析（`split`/`delete` 修改数组后不影响后续 item）
+- 片段已删除 → 优雅 `skipped`，不越界崩溃
+
+**前端 Timeline overlay**（`web/src/api.ts` + `web/src/Timeline.tsx`）：
+- `AIPlanItem` 新增 `clip_id?: number`
+- 绘制 plan overlay 时优先通过 `clip_id` 查找片段，回退 `clip_index`
+
+#### 新增测试（3 Go 测试）
+- `TestResolvePlanClipPrefersClipID`：ID 优先、下标回退、未命中、split 后仍命中
+- `TestApplyAIPlanNoIndexDrift`：split c0 后 speed c1——clip_id 命中 c1，非下标漂移到错误片段；反向强制 clip_index 验证失败，证可捕获回归
+- `TestApplyAIPlanClipDeletedSkipped`：ghost clip_id → 全部 skipped，无 panic
+
+#### 审查文档
+- `docs/review-v3.3-report.md`（多维度审查报告）
+- `docs/review-v3.3-adversarial.md`（对抗性红队报告，AI 计划正确性维度）
+
+#### 验证
+- `go test ./... -short` 全绿（13 包 ok，含 llm 包），新增 3 测试通过
+- 前端 `tsc -b` 全绿；`vitest` 待跑（665 基线）
+- F2 正式关闭。
+
+#### 登记 v3.4 后续轮次
+- F5 上传归属 + 关键帧校验 / 动画一致性
+- F9 relink codec 匹配
+- F7 快照内存放大
+- F10/F11 关键帧范围 + 负时长片段
+- B11 前端对抗用例补全
+
 ## [v3.2] - 2026-07-09
 
 ### 持续审查循环第 3 轮：并发安全加固（F4-conc）

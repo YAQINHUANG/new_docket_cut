@@ -645,9 +645,16 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         : a === "transform" ? "rgba(168, 85, 247, 0.3)"
         : "rgba(34, 197, 94, 0.3)"; // speed
       planItems.forEach((it) => {
-        if (it.clip_index < 0 || it.clip_index >= clips.length) return;
-        const c = clips[it.clip_index];
-        const s = starts[it.clip_index];
+        // F2 修复：优先用稳定 clip_id 定位片段，clip_index 仅作旧版兼容回退。
+        // 避免生成计划后用户编辑时间线导致下标漂移，画错片段。
+        let ci = -1;
+        if (it.clip_id != null) {
+          ci = clips.findIndex((cl) => cl.id === it.clip_id);
+        }
+        if (ci < 0) ci = it.clip_index;
+        if (ci < 0 || ci >= clips.length) return;
+        const c = clips[ci];
+        const s = starts[ci];
         const durSec = clipDurSec(c, sources);
         const xClip = (s - scrollSec) * pxPerSecond;
         const wClip = durSec * pxPerSecond;

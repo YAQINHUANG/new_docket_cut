@@ -232,12 +232,14 @@ export const deleteKeyframe = (pid: number, kid: number) =>
 
 // AI 计划条目 (L-06 AI 策略计划生成)
 // action: split(分割) / delete(删除) / transform(变换) / speed(调速)
-// clip_index: 目标片段在时间线中的索引
+// clip_id: 目标片段的稳定 ID（优先于 clip_index，F2 修复：避免编辑后下标漂移）
+// clip_index: 旧版兼容字段，目标片段在时间线中的索引
 // at_sec: split 时的分割点(秒)，相对于片段起始
 // fields: transform 时的属性键值表
 // speed: speed 时的目标速度
 export interface AIPlanItem {
   action: 'split' | 'delete' | 'transform' | 'speed';
+  clip_id?: number;
   clip_index: number;
   at_sec?: number;
   fields?: Record<string, number>;

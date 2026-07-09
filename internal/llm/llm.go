@@ -36,17 +36,25 @@ type WaveSummary struct {
 	SilentRanges  [][2]float64 `json:"silent_ranges"` // [startSec, endSec]
 }
 
-// PlanInput 是 GeneratePlan 的输入，包含素材元数据、缩略图描述与波形特征 (L-06)。
+// PlanInput 是 GeneratePlan 的输入，包含素材元数据、片段列表、缩略图描述与波形特征 (L-06)。
 type PlanInput struct {
-	Sources []SourceMeta  `json:"sources"`
-	Strips  []string      `json:"strips"` // 缩略图描述（由 Ollama 生成）
+	Sources []SourceMeta `json:"sources"`
+	Clips   []ClipMeta   `json:"clips"` // 时间线片段（含稳定 id），供模型用 clip_id 引用 (F2 修复)
+	Strips  []string     `json:"strips"` // 缩略图描述（由 Ollama 生成）
 	Waves   []WaveSummary `json:"waves"`
+}
+
+// ClipMeta 是单个时间线片段的摘要，作为 GeneratePlan 输入，使模型能引用稳定 clip_id (F2 修复)。
+type ClipMeta struct {
+	ID          int64   `json:"id"`
+	DurationSec float64 `json:"duration_sec"` // 片段时长（秒）
 }
 
 // PlanItem 是剪辑计划的单个操作项 (L-06)。
 type PlanItem struct {
 	Action    string             `json:"action"` // split/delete/transform/speed
-	ClipIndex int                `json:"clip_index"`
+	ClipID    int64              `json:"clip_id"` // 稳定片段 ID，优先于 clip_index (F2 修复)
+	ClipIndex int                `json:"clip_index,omitempty"` // 仅旧版兼容，索引在编辑后会漂移
 	AtSec     float64            `json:"at_sec,omitempty"`
 	Fields    map[string]float64 `json:"fields,omitempty"`
 	Speed     float64            `json:"speed,omitempty"`
@@ -121,7 +129,9 @@ func NewOllamaClient(endpoint, model string) *OllamaClient {
 }
 
 // cloudSystemPrompt 是 DeepSeek 系统提示词，约束输出 JSON 剪辑计划。
-const cloudSystemPrompt = "你是视频剪辑助手，根据素材元数据和缩略图描述生成 JSON 剪辑计划"
+// F2 修复：明确要求用稳定 clip_id 引用片段，避免数组下标在用户编辑后漂移。
+const cloudSystemPrompt = "你是视频剪辑助手，根据素材元数据、片段列表（含稳定 id）与缩略图描述生成 JSON 剪辑计划。" +
+	"每个操作项必须用 clip_id 引用目标片段（不要用数组下标 clip_index，因为时间线可能已被用户编辑导致下标漂移）。"
 
 // cloudUserPrompt 构造用户消息：输入数据 + 输出格式约束。
 func cloudUserPrompt(in PlanInput) string {
@@ -129,7 +139,7 @@ func cloudUserPrompt(in PlanInput) string {
 	if err != nil {
 		b = []byte("{}")
 	}
-	return string(b) + ` 输出格式：{"version":"1","items":[...]}`
+	return string(b) + ` 输出格式：{"version":"1","items":[{"action":"split|delete|transform|speed","clip_id":<稳定id>,"at_sec":<相对片段起点的秒>, "fields":{...}, "speed":<0.25-4>}]}`
 }
 
 // cloudResponse 是 DeepSeek chat/completions 响应的最小解析结构。

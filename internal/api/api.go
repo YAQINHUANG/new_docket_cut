@@ -4128,6 +4128,18 @@ func (s *server) generateAIPlanHandler(c *gin.Context) {
 			HasAudio:    src.WaveformPath != "",
 		})
 	}
+	// F2 修复：将当前时间线片段（含稳定 id 与时长）一并交给 LLM，使其以 clip_id 引用目标片段，
+	// 避免 plan 生成后用户编辑导致数组下标漂移（clip_index 失真）。
+	if cls, lerr := s.d.Store.ListClips(pid); lerr == nil {
+		for _, cl := range cls {
+			fps := effectiveFPS(float64(cl.FrameFPS), s.d.FPS)
+			dur := 0.0
+			if fps > 0 {
+				dur = float64(cl.OutFrame-cl.InFrame) / float64(fps)
+			}
+			planInput.Clips = append(planInput.Clips, llm.ClipMeta{ID: cl.ID, DurationSec: dur})
+		}
+	}
 	// 调用 LLM，外层超时 65s：client 内部已有 30s HTTP 超时 + 1 次重试 + 2s 退避 = 62s 最坏情况，
 	// 外层必须 > 62s 才能让重试有机会执行（之前 30s 会切断重试路径）(P1-性能1)
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 65*time.Second)
@@ -4155,6 +4167,24 @@ func (s *server) generateAIPlanHandler(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, plan)
+}
+
+// resolvePlanClip 按稳定 clip_id 解析目标片段（优先），clip_index 仅作旧版兼容回退 (F2 修复)。
+// 返回命中的片段副本、其在当前 tcs 中的下标，以及是否命中。
+// 每次应用前都应在「当前」tcs 上重新调用，避免 split/delete 改变数组长度后引用漂移。
+func resolvePlanClip(tcs []timeline.TClip, clipID int64, clipIndex int) (timeline.TClip, int, bool) {
+	if clipID != 0 {
+		for k := range tcs {
+			if tcs[k].ID == clipID {
+				return tcs[k], k, true
+			}
+		}
+		return timeline.TClip{}, 0, false
+	}
+	if clipIndex < 0 || clipIndex >= len(tcs) {
+		return timeline.TClip{}, 0, false
+	}
+	return tcs[clipIndex], clipIndex, true
 }
 
 // applyAIPlanHandler 解析 plan_json + schema 校验 + 逐项执行 split/delete/transform/speed (L-06)。
@@ -4186,6 +4216,7 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 		Version string `json:"version"`
 		Items   []struct {
 			Action    string             `json:"action"`
+			ClipID    int64              `json:"clip_id"` // 稳定片段 ID，优先于 clip_index (F2 修复)
 			ClipIndex int                `json:"clip_index"`
 			AtSec     float64            `json:"at_sec"`
 			Fields    map[string]float64 `json:"fields"`
@@ -4215,13 +4246,21 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 	// 逐项应用
 	var skipped []map[string]any
 	for i, item := range planData.Items {
-		if item.ClipIndex < 0 || item.ClipIndex >= len(tcs) {
-			skipped = append(skipped, map[string]any{"item_index": i, "clip_index": item.ClipIndex, "reason": "clip_index out of range"})
+		// F2 修复：按稳定 clip_id 解析目标片段（优先），clip_index 仅作旧版兼容回退。
+		// 每次都在「当前」tcs 上重新解析，使 split/delete 等改变数组长度的操作不会
+		// 导致后续 item 的引用漂移（intra-apply drift），且跨生成→应用间隙的编辑
+		// （cross-session drift）也能通过稳定 ID 正确命中，片段已删除则跳过。
+		clip, idx, ok := resolvePlanClip(tcs, item.ClipID, item.ClipIndex)
+		if !ok {
+			if item.ClipID != 0 {
+				skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "clip not found (may have been deleted)"})
+			} else {
+				skipped = append(skipped, map[string]any{"item_index": i, "clip_index": item.ClipIndex, "reason": "clip_index out of range"})
+			}
 			continue
 		}
 		switch item.Action {
 		case "split":
-			clip := tcs[item.ClipIndex]
 			fps := clip.FrameFPS
 			if fps <= 0 {
 				fps = s.d.FPS
@@ -4233,37 +4272,36 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 			// at_sec 是时间线秒，需乘 fps*speed 得到源帧偏移（与 freezeHandler 一致）
 			offset := int(item.AtSec * float64(fps) * speed)
 			if offset <= 0 || offset >= clip.Len() {
-				skipped = append(skipped, map[string]any{"item_index": i, "clip_index": item.ClipIndex, "reason": "at_sec out of range"})
+				skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "at_sec out of range"})
 				continue
 			}
 			newTcs, splitErr := timeline.Split(tcs, clip.ID, offset)
 			if splitErr != nil {
-				skipped = append(skipped, map[string]any{"item_index": i, "clip_index": item.ClipIndex, "reason": splitErr.Error()})
+				skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": splitErr.Error()})
 				continue
 			}
 			tcs = newTcs
 		case "delete":
-			clip := tcs[item.ClipIndex]
 			newTcs, delErr := timeline.Delete(tcs, clip.ID)
 			if delErr != nil {
-				skipped = append(skipped, map[string]any{"item_index": i, "clip_index": item.ClipIndex, "reason": delErr.Error()})
+				skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": delErr.Error()})
 				continue
 			}
 			tcs = newTcs
 		case "transform":
 			for name, val := range item.Fields {
-				if err := applyTransformField(&tcs[item.ClipIndex], name, val); err != nil {
-					skipped = append(skipped, map[string]any{"item_index": i, "clip_index": item.ClipIndex, "reason": err.Error()})
+				if err := applyTransformField(&tcs[idx], name, val); err != nil {
+					skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": err.Error()})
 				}
 			}
 		case "speed":
 			if item.Speed < 0.25 || item.Speed > 4.0 {
-				skipped = append(skipped, map[string]any{"item_index": i, "clip_index": item.ClipIndex, "reason": "speed out of range"})
+				skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "speed out of range"})
 				continue
 			}
-			tcs[item.ClipIndex].Speed = item.Speed
+			tcs[idx].Speed = item.Speed
 		default:
-			skipped = append(skipped, map[string]any{"item_index": i, "clip_index": item.ClipIndex, "reason": "unknown action: " + item.Action})
+			skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "unknown action: " + item.Action})
 		}
 	}
 	// 全部冲突时（len(items)>0 且全部 skipped）不修改任何片段，
