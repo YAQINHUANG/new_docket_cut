@@ -8,6 +8,7 @@ data/
 test-results/
 project-progress-report/
 project-audit-report/
+.npm-cache/
 
 # 敏感凭证
 login.json
