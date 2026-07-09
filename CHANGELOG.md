@@ -2,6 +2,38 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v3.2] - 2026-07-09
+
+### 持续审查循环第 3 轮：并发安全加固（F4-conc）
+
+**目标**：修复同项目并发编辑的丢失更新 / 片段状态撕裂。
+
+#### 修复项（1 项：P1）
+- **P1 F4-conc 并发读改写串行化**：`editWithHistory` 的 `ListClips → fn → PushHistoryAndReplaceTx` 临界区原本未加锁——仅 `group_new` / `group_duplicate` 两个 handler 在外层包裹 `Store.WithLock`，其余 12 个编辑入口（`split`/`delete`/`move`/`merge`/`paste`/`speed`/`transform`/`freeze`/`reverse`/`volume` 等）直接裸调，同项目并发编辑会读到相同片段列表、各自写回导致最后一次写覆盖前一次。
+  - 将 `Store.mu`（`WithLock`）移入 `editWithHistory` 内部，覆盖整段临界区，使全部 14 个编辑入口获得一致串行化语义。
+  - 移除 `group_new` / `group_duplicate` 外层两处 `WithLock` 包裹（`Store.mu` 为**非可重入**互斥锁，保留会形成双重加锁死锁）。
+  - 会话锁 `SessionLocker` 为软锁（仅协作提示），**不**对同 token 并发请求互斥，故无法替代此修复。
+
+#### 新增测试
+- `TestEditWithHistoryConcurrentNoLostUpdate`：16 goroutine 并发编辑同项目、各自把不同片段 `speed` 设为唯一值，结束后断言全部保留；`go test -race` 无数据竞争。
+- 反向验证：临时移除 `editWithHistory` 内 `WithLock` 重跑该测试 → 15/16 更新丢失、测试失败，证明测试能真实捕获回归。
+
+#### 审查文档
+- `docs/review-v3.2-report.md`（多维度审查报告）
+- `docs/review-v3.2-adversarial.md`（对抗性红队报告，并发维度）
+
+#### 验证
+- `go test ./... -short` 全绿（13 包 ok）；`go test -race` 无竞争。
+- 前端无改动（665 测试基线，`tsc`/`build` 绿）。
+
+#### 登记 v3.3 后续轮次
+- F2 AI 计划 `clip_index` 漂移（split 后索引失效）
+- F5 上传归属 + 关键帧校验 / 动画一致性
+- F9 relink codec 匹配
+- F7 快照内存放大
+- F10/F11 关键帧范围 + 负时长片段
+- B11 前端对抗用例补全
+
 ## [v3.1] - 2026-07-09
 
 ### 持续审查循环第 2 轮：后端安全加固（F1 / F14 / F4）

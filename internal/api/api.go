@@ -1979,20 +1979,31 @@ func clipsToInputs(clips []store.Clip) []store.ClipInput {
 func (s *server) editWithHistory(c *gin.Context, pid int64, fn func([]timeline.TClip) ([]timeline.TClip, error)) ([]store.Clip, error) {
 	// 入口处续期会话锁，防止长编辑操作期间 TTL 过期被他人抢占 (H-1)
 	s.refreshSessionLock(c, pid)
-	cs, err := s.d.Store.ListClips(pid)
-	if err != nil {
+	// F4-conc 并发安全：用 Store.mu 串行化「读 clips → 内存变换 → 事务写回」整段临界区，
+	// 防止同项目并发两次编辑读到相同片段列表、各自变换后最后一次写覆盖前一次
+	// （丢失更新 / 片段状态撕裂）。原仅 group_new/group_duplicate 在外层包裹 WithLock，
+	// 其余编辑入口未串行化；此处集中到 editWithHistory 内部，使全部编辑入口获得一致语义。
+	var clips []store.Clip
+	if err := s.d.Store.WithLock(func() error {
+		cs, err := s.d.Store.ListClips(pid)
+		if err != nil {
+			return err
+		}
+		tcs := toTClips(cs)
+		result, ferr := fn(tcs)
+		if ferr != nil {
+			return ferr
+		}
+		// 事务化推送快照并替换片段，避免二者中间失败导致状态不一致 (M-3)
+		if perr := s.d.Store.PushHistoryAndReplaceTx(pid, toClipInputs(result)); perr != nil {
+			return perr
+		}
+		clips, err = s.d.Store.ListClips(pid)
+		return err
+	}); err != nil {
 		return nil, err
 	}
-	tcs := toTClips(cs)
-	result, err := fn(tcs)
-	if err != nil {
-		return nil, err
-	}
-	// 事务化推送快照并替换片段，避免二者中间失败导致状态不一致 (M-3)
-	if err := s.d.Store.PushHistoryAndReplaceTx(pid, toClipInputs(result)); err != nil {
-		return nil, err
-	}
-	return s.d.Store.ListClips(pid)
+	return clips, nil
 }
 
 // refreshSessionLock 从 cookie 取 token 续期会话锁，失败不阻塞主流程 (H-1)。
@@ -2645,16 +2656,13 @@ func (s *server) groupNewHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
-	// 用 Store.mu 串行化整个 editWithHistory，防止并发 group_new 读到相同 MaxGroupID (P1-后端2)
-	var clips []store.Clip
-	if err := s.d.Store.WithLock(func() error {
-		var e error
-		clips, e = s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-			newID := s.d.Store.MaxGroupID(pid) + 1
-			return timeline.NewGroup(tcs, body.ClipID, newID)
-		})
-		return e
-	}); err != nil {
+	// F4-conc：editWithHistory 内部已用 Store.mu 串行化整段临界区（含 MaxGroupID 读），
+	// 此处不再重复包裹，避免非可重入锁双重加锁死锁。
+	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		newID := s.d.Store.MaxGroupID(pid) + 1
+		return timeline.NewGroup(tcs, body.ClipID, newID)
+	})
+	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -2734,16 +2742,13 @@ func (s *server) groupDuplicateHandler(c *gin.Context) {
 		return
 	}
 	gid := pathIDFromParam(c, "gid")
-	// 用 Store.mu 串行化整个 editWithHistory，防止并发 group_duplicate 读到相同 MaxGroupID (P1-后端2)
-	var clips []store.Clip
-	if err := s.d.Store.WithLock(func() error {
-		var e error
-		clips, e = s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-			newID := s.d.Store.MaxGroupID(pid) + 1
-			return timeline.DuplicateGroup(tcs, gid, newID)
-		})
-		return e
-	}); err != nil {
+	// F4-conc：editWithHistory 内部已用 Store.mu 串行化整段临界区（含 MaxGroupID 读），
+	// 此处不再重复包裹，避免非可重入锁双重加锁死锁。
+	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		newID := s.d.Store.MaxGroupID(pid) + 1
+		return timeline.DuplicateGroup(tcs, gid, newID)
+	})
+	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
