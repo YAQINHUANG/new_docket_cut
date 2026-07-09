@@ -83,11 +83,31 @@
 - 前端 `ParamPanel.test.tsx` 42 测试全绿
 - `tsc -b` + `npm run build` 全绿
 
+### 第 3 轮对抗性复核（收敛关闭）
+
+**目标**：对 Round 2 三项修复做最终交叉对抗性验证（非虚性 + 4 维度最终审核），由 1 个独立子代理执行。
+
+#### 复核结果
+- **Round 2 三项修复全部非虚** ✅
+  - C1 注释与断言、`ParamPanel.tsx` 实际 clamp 三方一致（`[0, 60]`）
+  - CONCERN-1 D14 测试：`keyframePropertyWhitelist` map / `Open()` 迁移 SQL / 测试 expected 三方一致；删除迁移语句后 `nonWhitelistCount` 会变为 2，测试能捕获回归
+  - CONCERN-2 错误传播：`var lerr error; ...; return lerr` 闭包链通到外层 `c.JSON(500, ...)`，成功时返回 nil 语义未破坏
+- **4 维度最终审核**：安全/正确性/性能均无新增缺陷；测试覆盖发现 3 项 P2 级边缘场景缺失（不影响功能）
+- **新增 P0 / P1：无**
+
+#### 收敛判定
+- Round 1：1 P0 + 6 P1 修复
+- Round 2：0 P0 / 0 P1，4 项 P2 Concern（3 修复 + 1 遗留）
+- Round 3：0 P0 / 0 P1，3 项 P2 测试覆盖缺失（不阻塞）
+- **v3.5 审核循环正式收敛关闭** ✅
+
 #### 遗留事项（登记 v3.6）
 - D14 WS 协议字段对齐
 - D13 多用户 source 归属
 - B11 Playwright 端到端集成测试
 - CONCERN-3 / CONCERN-4 定向测试补充
+- CONCERN-2 定向回归测试（需引入 store interface mock 注入能力）
+- D14 边缘场景：空 keyframes clip / 无 keyframes clip / saturation 行为层显式验证
 
 ## [v3.4] - 2026-07-09
 
