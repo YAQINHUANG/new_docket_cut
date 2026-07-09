@@ -29,6 +29,7 @@ const {
   mockListProjects,
   mockClipStartsSec,
   mockTotalSec,
+  mockClipDurSec,
   mockFreezeClip,
   mockSetReverse,
   mockAddMarker,
@@ -63,6 +64,8 @@ const {
   mockListProjects: vi.fn<() => Promise<unknown[]>>(() => Promise.resolve([])),
   mockClipStartsSec: vi.fn<() => number[]>(() => [0]),
   mockTotalSec: vi.fn<() => number>(() => 0),
+  // P1-6 v3.5: 改为可配置 mock，使 D4 测试能设小值触发真实钳制（非 virtual pass）
+  mockClipDurSec: vi.fn<() => number>(() => 5),
   mockFreezeClip: vi.fn(() => Promise.resolve({ clips: [] })),
   mockSetReverse: vi.fn(() => Promise.resolve({ clips: [] })),
   mockAddMarker: vi.fn(() => Promise.resolve({ id: 1, project_id: 1, position_sec: 0, label: "", color: "#ff9500" })),
@@ -151,7 +154,8 @@ vi.mock("./timelineMath", () => ({
   clipStartsSec: mockClipStartsSec,
   fpsOfClip: () => 30,
   // D4 v3.4: handleAddKeyframe 调用 clipDurSec 兜底防 keyframe 超出片段时长
-  clipDurSec: () => 5,
+  // P1-6 v3.5: 改为可配置 mock
+  clipDurSec: mockClipDurSec,
 }));
 
 import { EditorPage } from "./EditorPage";
@@ -208,6 +212,9 @@ function resetMocks() {
   mockClipStartsSec.mockReturnValue([0]);
   mockTotalSec.mockReset();
   mockTotalSec.mockReturnValue(0);
+  // P1-6 v3.5: 重置 clipDurSec 默认返回 5s
+  mockClipDurSec.mockReset();
+  mockClipDurSec.mockReturnValue(5);
   mockFreezeClip.mockReset();
   mockFreezeClip.mockResolvedValue({ clips: [] });
   mockSetReverse.mockReset();
@@ -2605,26 +2612,29 @@ describe("EditorPage D16 对抗性回归 (v3.4)", () => {
   beforeEach(() => { resetMocks(); });
 
   // D4: handleAddKeyframe 钳制 timeInClip 到 [0, clipDurSec]
-  it("D4: handleAddKeyframe 在 scrollSec 超出片段时长时 → timeInClip 被钳到 clipDur", async () => {
+  // P1-6 v3.5: 重写为非 virtual-pass——设 clipDurSec=1 使 timeInClip(1.75) > clipDur(1) 触发真实钳制
+  it("D4: handleAddKeyframe 在 timeInClip > clipDur 时 → timeInClip 被钳到 clipDur（非 virtual pass）", async () => {
     const clip = { ...TEST_CLIP, id: 9, in_frame: 0, out_frame: 150 }; // 5s @ 30fps
     mockListClips.mockReset();
     mockListClips.mockResolvedValue([clip]);
     mockClipAtSec.mockReturnValue(clip);
     mockTotalSec.mockReturnValue(5);
+    // 关键：clipDurSec 返回 1（模拟短片段），使 timeInClip(1.75) > clipDur(1) → 钳制必须触发
+    mockClipDurSec.mockReturnValue(1);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(paramPropsHolder.current).not.toBeNull());
 
-    // 滚动到 100s（远超片段时长 5s），clampScrollSec 会钳到上限
+    // 滚动到 100s，clampScrollSec 钳到上限 = totalSec(5) - centerOffsetSec(3.25) = 1.75
     act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(100); });
 
     const onAddKeyframe = paramPropsHolder.current!.onAddKeyframe as (p: string) => Promise<void>;
     await act(async () => { await onAddKeyframe("contrast"); });
 
-    // addKeyframe 第 4 参数 timeInClip 应 <= clipDur(5)，不超
+    // timeInClip = min(clipDur=1, max(0, scrollSec=1.75)) = 1
+    // 若无 D4 钳制，timeInClip 会是 1.75 > 1 → 测试失败，证明非 virtual pass
     const callArgs = mockAddKeyframe.mock.calls[0];
-    expect(callArgs[3]).toBeLessThanOrEqual(5);
-    expect(callArgs[3]).toBeGreaterThanOrEqual(0);
+    expect(callArgs[3]).toBe(1);
   });
 
   // D5: handleBatchDelete 双击防护 - 第一次 await 期间第二次点击被忽略
@@ -2692,5 +2702,27 @@ describe("EditorPage D16 对抗性回归 (v3.4)", () => {
     // 空项目时应能滚到任意正数（不被钳到 -centerOffsetSec）
     act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(5); });
     expect(timelinePropsHolder.current!.scrollSec).toBe(5);
+  });
+
+  // P1-7 v3.5: D6 极端 case — timelineEndSec < centerOffsetSec 时 upper 不应为负
+  it("D6: totalSec=2 < centerOffsetSec=3.25 → scrollSec 不被锁到负值（P1-7 v3.5）", async () => {
+    const clip = { ...TEST_CLIP, id: 9, in_frame: 0, out_frame: 60 }; // 2s @ 30fps
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([clip]);
+    mockClipAtSec.mockReturnValue(clip);
+    mockTotalSec.mockReturnValue(2); // timelineEndSec=2 < centerOffsetSec=3.25
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+
+    // 修复前：upper = 2 - 3.25 = -1.25，scrollSec 会被锁到 -1.25
+    // 修复后：timelineEndSec < centerOffsetSec → 不加上限，scrollSec 仅受下限约束
+    act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(0); });
+    // scrollSec=0 应不被钳到负值（下限 -centerOffsetSec=-3.25，0 在范围内）
+    expect(timelinePropsHolder.current!.scrollSec).toBe(0);
+
+    // 滚到 1 也应正常（不被负的 upper 锁死）
+    act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(1); });
+    expect(timelinePropsHolder.current!.scrollSec).toBe(1);
   });
 });

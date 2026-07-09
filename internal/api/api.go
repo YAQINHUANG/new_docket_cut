@@ -2016,6 +2016,12 @@ func clipsToInputs(clips []store.Clip) []store.ClipInput {
 	return out
 }
 
+// errNoMatchingClips 是 batchDeleteClips 在锁内发现无匹配片段时返回的哨兵错误 (P1-2 v3.5)。
+var errNoMatchingClips = errors.New("no matching clips found")
+
+// errClipNotFound 是 transformHandler 在锁内未找到目标片段时返回的哨兵错误 (P1-3 v3.5)。
+var errClipNotFound = errors.New("clip not found")
+
 func (s *server) editWithHistory(c *gin.Context, pid int64, fn func([]timeline.TClip) ([]timeline.TClip, error)) ([]store.Clip, error) {
 	// 入口处续期会话锁，防止长编辑操作期间 TTL 过期被他人抢占 (H-1)
 	s.refreshSessionLock(c, pid)
@@ -2943,77 +2949,86 @@ func (s *server) transformHandler(c *gin.Context) {
 		return
 	}
 
-	clips, err := s.d.Store.ListClips(pid)
-	if err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
-		return
-	}
-	idx := -1
-	for i, cl := range clips {
-		if cl.ID == cid {
-			idx = i
-			break
+	// P1-3 v3.5: 用 WithLock 串行化「读 clips → 修改字段 → 写回」整段临界区，防 TOCTOU 丢失更新（与 editWithHistory 对齐）。
+	var result []store.Clip
+	if err := s.d.Store.WithLock(func() error {
+		clips, err := s.d.Store.ListClips(pid)
+		if err != nil {
+			return err
 		}
-	}
-	if idx < 0 {
-		c.JSON(400, gin.H{"error": "clip not found"})
+		idx := -1
+		for i, cl := range clips {
+			if cl.ID == cid {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return errClipNotFound
+		}
+
+		manualChanged := body.Scale != nil || body.Rotation != nil || body.TX != nil || body.TY != nil
+		if body.TX != nil {
+			clips[idx].TX = *body.TX
+		}
+		if body.TY != nil {
+			clips[idx].TY = *body.TY
+		}
+		if body.Scale != nil {
+			clips[idx].Scale = *body.Scale
+		}
+		if body.Rotation != nil {
+			clips[idx].Rotation = *body.Rotation
+		}
+		if body.FlipH != nil {
+			clips[idx].FlipH = *body.FlipH
+		}
+		if body.FlipV != nil {
+			clips[idx].FlipV = *body.FlipV
+		}
+		if body.FitMode != nil {
+			clips[idx].FitMode = *body.FitMode
+		} else if manualChanged {
+			clips[idx].FitMode = "custom"
+		}
+		// 色彩调色字段 (L-02)
+		if body.Brightness != nil {
+			clips[idx].Brightness = *body.Brightness
+		}
+		if body.Contrast != nil {
+			clips[idx].Contrast = *body.Contrast
+		}
+		if body.Saturation != nil {
+			clips[idx].Saturation = *body.Saturation
+		}
+		if body.Temperature != nil {
+			clips[idx].Temperature = *body.Temperature
+		}
+		if body.Tint != nil {
+			clips[idx].Tint = *body.Tint
+		}
+		// 音频淡入淡出字段 (L-10)
+		if body.FadeInSec != nil {
+			clips[idx].FadeInSec = *body.FadeInSec
+		}
+		if body.FadeOutSec != nil {
+			clips[idx].FadeOutSec = *body.FadeOutSec
+		}
+
+		// 推送历史快照 + 替换片段在事务内原子完成 (H-2)
+		if err := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); err != nil {
+			return err
+		}
+		result, _ = s.d.Store.ListClips(pid)
+		return nil
+	}); err != nil {
+		if errors.Is(err, errClipNotFound) {
+			c.JSON(400, gin.H{"error": err.Error()})
+		} else {
+			c.JSON(500, gin.H{"error": err.Error()})
+		}
 		return
 	}
-
-	manualChanged := body.Scale != nil || body.Rotation != nil || body.TX != nil || body.TY != nil
-	if body.TX != nil {
-		clips[idx].TX = *body.TX
-	}
-	if body.TY != nil {
-		clips[idx].TY = *body.TY
-	}
-	if body.Scale != nil {
-		clips[idx].Scale = *body.Scale
-	}
-	if body.Rotation != nil {
-		clips[idx].Rotation = *body.Rotation
-	}
-	if body.FlipH != nil {
-		clips[idx].FlipH = *body.FlipH
-	}
-	if body.FlipV != nil {
-		clips[idx].FlipV = *body.FlipV
-	}
-	if body.FitMode != nil {
-		clips[idx].FitMode = *body.FitMode
-	} else if manualChanged {
-		clips[idx].FitMode = "custom"
-	}
-	// 色彩调色字段 (L-02)
-	if body.Brightness != nil {
-		clips[idx].Brightness = *body.Brightness
-	}
-	if body.Contrast != nil {
-		clips[idx].Contrast = *body.Contrast
-	}
-	if body.Saturation != nil {
-		clips[idx].Saturation = *body.Saturation
-	}
-	if body.Temperature != nil {
-		clips[idx].Temperature = *body.Temperature
-	}
-	if body.Tint != nil {
-		clips[idx].Tint = *body.Tint
-	}
-	// 音频淡入淡出字段 (L-10)
-	if body.FadeInSec != nil {
-		clips[idx].FadeInSec = *body.FadeInSec
-	}
-	if body.FadeOutSec != nil {
-		clips[idx].FadeOutSec = *body.FadeOutSec
-	}
-
-	// 推送历史快照 + 替换片段在事务内原子完成 (H-2)
-	if err := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
-		return
-	}
-	result, _ := s.d.Store.ListClips(pid)
 	// 把 transform 字段变更打包到 params，供策略权重判断 rotate/zoom 维度 (L-05)
 	transformParams := map[string]any{}
 	if body.Rotation != nil {
@@ -3328,62 +3343,72 @@ func (s *server) batchDeleteClips(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "no ids provided"})
 		return
 	}
-	clips, err := s.d.Store.ListClips(pid)
-	if err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
-		return
-	}
-	delSet := make(map[int64]bool)
-	for _, id := range body.IDs {
-		delSet[id] = true
-	}
-	// 先收集 surviving clips，再检测残组
-	var surviving []store.Clip
+	// P1-2 v3.5: 用 WithLock 串行化「读 clips → 过滤 → 写回」整段临界区，防 TOCTOU 丢失更新（与 editWithHistory 对齐）。
+	var clips, result []store.Clip
 	deleted := 0
-	for _, cl := range clips {
-		if delSet[cl.ID] {
-			deleted++
-			continue
+	if err := s.d.Store.WithLock(func() error {
+		cs, err := s.d.Store.ListClips(pid)
+		if err != nil {
+			return err
 		}
-		surviving = append(surviving, cl)
-	}
-	if deleted == 0 {
-		c.JSON(400, gin.H{"error": "no matching clips found"})
+		clips = cs
+		delSet := make(map[int64]bool)
+		for _, id := range body.IDs {
+			delSet[id] = true
+		}
+		// 先收集 surviving clips，再检测残组
+		var surviving []store.Clip
+		for _, cl := range clips {
+			if delSet[cl.ID] {
+				deleted++
+				continue
+			}
+			surviving = append(surviving, cl)
+		}
+		if deleted == 0 {
+			return errNoMatchingClips
+		}
+		// 检测残组：如果某 group_id 的成员被部分删除，剩余成员不再连续 → 清零 group_id
+		affectedGroups := make(map[int64]int) // group_id → 剩余成员数
+		for _, cl := range surviving {
+			if cl.GroupID != 0 {
+				affectedGroups[cl.GroupID]++
+			}
+		}
+		// 收集被删除片段的 group_id
+		deletedGroupIDs := make(map[int64]bool)
+		for _, cl := range clips {
+			if delSet[cl.ID] && cl.GroupID != 0 {
+				deletedGroupIDs[cl.GroupID] = true
+			}
+		}
+		// 如果被删除片段属于某组，且该组剩余成员 <= 1，清零剩余成员的 group_id
+		groupsToDissolve := make(map[int64]bool)
+		for gid := range deletedGroupIDs {
+			if affectedGroups[gid] <= 1 {
+				groupsToDissolve[gid] = true
+			}
+		}
+		inputs := clipsToInputs(surviving)
+		for i := range inputs {
+			if groupsToDissolve[inputs[i].GroupID] {
+				inputs[i].GroupID = 0
+			}
+		}
+		// 推送历史快照 + 替换片段在事务内原子完成 (H-2)
+		if err := s.d.Store.PushHistoryAndReplaceTx(pid, inputs); err != nil {
+			return err
+		}
+		result, _ = s.d.Store.ListClips(pid)
+		return nil
+	}); err != nil {
+		if errors.Is(err, errNoMatchingClips) {
+			c.JSON(400, gin.H{"error": err.Error()})
+		} else {
+			c.JSON(500, gin.H{"error": err.Error()})
+		}
 		return
 	}
-	// 检测残组：如果某 group_id 的成员被部分删除，剩余成员不再连续 → 清零 group_id
-	affectedGroups := make(map[int64]int) // group_id → 剩余成员数
-	for _, cl := range surviving {
-		if cl.GroupID != 0 {
-			affectedGroups[cl.GroupID]++
-		}
-	}
-	// 收集被删除片段的 group_id
-	deletedGroupIDs := make(map[int64]bool)
-	for _, cl := range clips {
-		if delSet[cl.ID] && cl.GroupID != 0 {
-			deletedGroupIDs[cl.GroupID] = true
-		}
-	}
-	// 如果被删除片段属于某组，且该组剩余成员 <= 1，清零剩余成员的 group_id
-	groupsToDissolve := make(map[int64]bool)
-	for gid := range deletedGroupIDs {
-		if affectedGroups[gid] <= 1 {
-			groupsToDissolve[gid] = true
-		}
-	}
-	inputs := clipsToInputs(surviving)
-	for i := range inputs {
-		if groupsToDissolve[inputs[i].GroupID] {
-			inputs[i].GroupID = 0
-		}
-	}
-	// 推送历史快照 + 替换片段在事务内原子完成 (H-2)
-	if err := s.d.Store.PushHistoryAndReplaceTx(pid, inputs); err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
-		return
-	}
-	result, _ := s.d.Store.ListClips(pid)
 	// batch_delete 是结构操作，写入 clips 前后快照 (Task 4.1 Step 1)
 	// clips 是删除前状态，result 是删除后状态
 	s.logActionSnapshot(c, pid, "batch_delete", 0, mustJSON(map[string]any{"count": deleted, "ids": body.IDs}), clipsSnapshotJSON(clips), clipsSnapshotJSON(result))
@@ -4022,7 +4047,15 @@ func (s *server) listKeyframesHandler(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"keyframes": list})
+	// P1-5 v3.5: 过滤非白名单属性的孤儿关键帧（D2 收窄白名单后残留的 scale/rotation/tx/ty 等）。
+	// 启动迁移已 DELETE 绝大多数，此处作为运行时双重保险防止旧数据残留或外部写入。
+	filtered := list[:0]
+	for _, kf := range list {
+		if keyframePropertyWhitelist[kf.Property] {
+			filtered = append(filtered, kf)
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"keyframes": filtered})
 }
 
 // addKeyframeHandler 为片段添加关键帧 (L-20)。

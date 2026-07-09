@@ -286,11 +286,11 @@ describe("ParamPanel", () => {
     expect(onFadeChange).toHaveBeenCalledWith("fade_in_sec", 0);
   });
 
-  it("D3: 淡出输入 999 → onFadeChange 收到 10（钳到上限）", () => {
+  it("D3: 淡出输入 999 → onFadeChange 收到 60（钳到上限，P1-4 v3.5 对齐后端 [0,60]）", () => {
     const onFadeChange = vi.fn();
     render(<ParamPanel {...baseProps} fadeOutSec={0} onFadeChange={onFadeChange} />);
     fireEvent.change(screen.getByLabelText("淡出(秒)"), { target: { value: "999" } });
-    expect(onFadeChange).toHaveBeenCalledWith("fade_out_sec", 10);
+    expect(onFadeChange).toHaveBeenCalledWith("fade_out_sec", 60);
   });
 
   it("D3: 淡入输入 NaN → onFadeChange 不被调用（isNaN 守卫）", () => {

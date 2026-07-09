@@ -475,13 +475,13 @@ export const ParamPanel = memo(function ParamPanel({
               <input
                 type="number"
                 min={0}
-                max={10}
+                max={60}
                 step={0.1}
                 value={fadeInSec}
                 onChange={(e) => {
                   const v = parseFloat(e.target.value);
-                  // D3 v3.4: 钳制 [0, 10] 防负数（HTML min/max 仅为浏览器提示，用户可直接输入负数）
-                  if (!isNaN(v)) onFadeChange?.("fade_in_sec", Math.min(10, Math.max(0, v)));
+                  // D3 v3.4: 钳制 [0, 60] 防负数（与后端 transformHandler 校验对齐，P1-4 v3.5 修正）
+                  if (!isNaN(v)) onFadeChange?.("fade_in_sec", Math.min(60, Math.max(0, v)));
                 }}
                 disabled={!hasClip}
                 style={{ ...inputStyle, marginLeft: 4 }}
@@ -494,13 +494,13 @@ export const ParamPanel = memo(function ParamPanel({
               <input
                 type="number"
                 min={0}
-                max={10}
+                max={60}
                 step={0.1}
                 value={fadeOutSec}
                 onChange={(e) => {
                   const v = parseFloat(e.target.value);
-                  // D3 v3.4: 钳制 [0, 10] 防负数
-                  if (!isNaN(v)) onFadeChange?.("fade_out_sec", Math.min(10, Math.max(0, v)));
+                  // D3 v3.4: 钳制 [0, 60] 防负数（P1-4 v3.5 修正，与后端对齐）
+                  if (!isNaN(v)) onFadeChange?.("fade_out_sec", Math.min(60, Math.max(0, v)));
                 }}
                 disabled={!hasClip}
                 style={{ ...inputStyle, marginLeft: 4 }}

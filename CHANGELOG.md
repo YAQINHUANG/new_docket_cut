@@ -2,6 +2,66 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v3.5] - 2026-07-09
+
+### 持续审查循环第 6 轮：多维度对抗性审核修复（P0 回归测试 + P1 修复 6 项）
+
+**目标**：执行 4 维度（安全/正确性/性能/测试覆盖）深度代码审核，修复 1 项 P0（D7-D13 零回归测试）+ 6 项 P1 缺陷，
+关闭 v3.4 遗留的 P1 修复项，补全对抗性回归测试护栏。
+
+#### 审查文档
+- `docs/review-v3.5-report.md`（4 维度审查报告，1 P0 + 6 P1 + ~25 P2）
+
+#### 修复项（7 项：1 P0 + 6 P1）
+
+**P0（1 项）**：
+- **P0-1 D7-D13 零回归测试**：v3.4 修复的 D7-D13 共 7 项缺陷无对应回归测试。新增 7 个后端测试：
+  `TestD7KeyframeTimeSecUpperLimit`（time_sec 99999→400 / -1→400 / 86400→201 边界）、
+  `TestD8ApplyTransformFieldFadeRange`（fade_in_sec/fade_out_sec [0,60] 校验）、
+  `TestD9AppendClipRejectsNonPositiveDuration`（outFrame≤inFrame 拒绝）、
+  `TestD10KeyframeValueRange`（brightness=2→400 / contrast=-1→400 / saturation=1.5→201）、
+  `TestD11ActionTimelineNoBeforeAfterState`（timeline 响应不含 before_state/after_state）、
+  `TestD12RestoreProjectKeyframesNilGuard`（nil=保留 keyframes / 空切片=清空 / omitempty round-trip）、
+  `TestD13ProcessImportUploadCleanupGuard`（导入失败不删除 upload 文件）。
+
+**P1（6 项）**：
+- **P1-1 undo 无法清空 keyframes**：`SnapshotData.Keyframes` 移除 `omitempty` 标签，空切片序列化为 `[]` 而非省略字段，
+  反序列化后为空切片（非 nil），区分旧格式快照（裸 `[]ClipInput`，Keyframes==nil）；`snapshotProject` 增加 nil→空切片守卫。
+- **P1-2 batchDeleteClips TOCTOU 竞态**：`ListClips`→过滤→`PushHistoryAndReplaceTx` 临界区原未串行化，并发编辑存在丢失更新；
+  重写为整个读-过滤-写序列包入 `WithLock`，用 `errNoMatchingClips` sentinel 错误在锁内信号"无匹配"。
+- **P1-3 transformHandler TOCTOU 竞态**：`GetClip`→修改→`editWithHistory` 读-改-写临界区原未串行化；
+  重写为 `WithLock` 包裹，用 `errClipNotFound` sentinel 错误信号"片段不存在"。
+- **P1-4 前端 fade 钳制范围与后端不对齐**：`ParamPanel` fade_in_sec/fade_out_sec 钳制从 `[0,10]` 改为 `[0,60]`，
+  与后端 `applyTransformField` 校验范围对齐，防前端放行 11-60s 但后端拒绝的不一致。
+- **P1-5 孤儿关键帧数据**：D2 v3.4 将白名单从 7 属性收窄到 3 属性后，旧库残留 scale/rotation/tx/ty 关键帧无 UI 删除入口；
+  `Open()` 新增 `DELETE FROM keyframes WHERE property NOT IN ('brightness','contrast','saturation')` 迁移（幂等）；
+  `listKeyframesHandler` 新增运行时白名单过滤作为 defense-in-depth。
+- **P1-6 D4 测试虚通过**：原 D4 测试用 `toBeLessThanOrEqual(5)` 断言，即使修复未生效（timeInClip 未被钳制）也通过；
+  重写为用 `mockClipDurSec` 可配置 mock 设 clipDur=1，timeInClip=1.75→断言 `toBe(1)`，非虚通过。
+- **P1-7 clampScrollSec 极端负值**：`timelineEndSec > 0` 条件下 `timelineEndSec - centerOffsetSec` 可能为负（如 totalSec=2 < centerOffsetSec=3.25），
+  导致 upper 为负数，scrollSec 被锁到负值；改为 `timelineEndSec > centerOffsetSec` 条件。
+
+#### 新增测试（后端 7 + 前端 2 = 9）
+
+**后端**（`internal/api/api_test.go` 7）：
+- `TestD7KeyframeTimeSecUpperLimit` / `TestD8ApplyTransformFieldFadeRange` / `TestD9AppendClipRejectsNonPositiveDuration` /
+  `TestD10KeyframeValueRange` / `TestD11ActionTimelineNoBeforeAfterState` / `TestD12RestoreProjectKeyframesNilGuard` /
+  `TestD13ProcessImportUploadCleanupGuard`
+
+**前端**（`EditorPage.test.tsx` 1 修改 + 1 新增）：
+- D4 重写为非虚通过（`mockClipDurSec` 可配置 mock）
+- D6 新增极端 case（totalSec=2 < centerOffsetSec=3.25 → scrollSec 不被锁到负值）
+
+#### 验证
+- `go test ./... -short` 全绿（13 包 ok，含 7 个 D7-D13 回归测试）
+- 前端 `vitest run` 674 测试全绿（含 D4 重写 + D6 极端 case）
+- `tsc -b` + `npm run build` 全绿
+
+#### 遗留事项（登记 v3.6）
+- D14 WS 协议字段对齐
+- D13 多用户 source 归属
+- B11 Playwright 端到端集成测试
+
 ## [v3.4] - 2026-07-09
 
 ### 持续审查循环第 5 轮：多维度对抗性审核修复（D1-D16）

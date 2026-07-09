@@ -313,6 +313,9 @@ func Open(path string) (*Store, error) {
 	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_markers_project_pos ON markers(project_id, position_sec)`)
 	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_snaps_project_stack_seq ON snaps(project_id, stack, seq)`)
 	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_keyframes_clip_time ON keyframes(clip_id, time_sec)`)
+	// P1-5 v3.5: 清理 D2 收窄白名单后的孤儿关键帧（scale/rotation/tx/ty 等已不在白名单内）。
+	// 这些关键帧无 UI 删除入口，且导出时可能被 interpolateKeyframes 误应用。迁移幂等，仅执行一次即清空。
+	execIgnoreErr(`DELETE FROM keyframes WHERE property NOT IN ('brightness','contrast','saturation')`)
 	return st, nil
 }
 
@@ -1364,7 +1367,10 @@ func (s *Store) TransferKeyframesTx(fromClipID, toClipID int64, shouldTransfer f
 // SnapshotData 是 undo/redo 快照的完整数据（含关键帧和标记点）(H-2, 切片40)。
 type SnapshotData struct {
 	Clips     []ClipInput `json:"clips"`
-	Keyframes []Keyframe  `json:"keyframes,omitempty"`
+	// P1-1 v3.5: 移除 omitempty，空切片序列化为 [] 而非省略字段，
+	// 反序列化后为空切片（非 nil），区分旧格式快照（裸 []ClipInput，无 keyframes 字段，反序列化后 Keyframes == nil）。
+	// restoreProjectTx 据此判断：nil=旧格式快照保留现有 keyframes，空切片=新格式快照清空 keyframes。
+	Keyframes []Keyframe `json:"keyframes"`
 	// P1-1 修复：移除 omitempty，空切片序列化为 [] 而非省略字段，
 	// 反序列化后为空切片（非 nil），区分旧格式快照（裸 []ClipInput，无 markers 字段，反序列化后 Markers == nil）。
 	// restoreProjectTx 据此判断：nil=旧格式快照保留现有 markers，空切片=新格式快照清空 markers。
@@ -1382,6 +1388,12 @@ func (s *Store) snapshotProject(projectID int64) (SnapshotData, error) {
 	kfs, err := s.ListKeyframesByProject(projectID)
 	if err != nil {
 		return SnapshotData{}, err
+	}
+	// P1-1 v3.5: 确保 Keyframes 为空切片而非 nil，与 Markers 对称。
+	// 序列化为 [] 区分旧格式快照（裸 []ClipInput 无 keyframes 字段，反序列化为 nil）。
+	// restoreProjectTx 据此判断：nil=旧格式快照保留现有 keyframes，空切片=新格式快照清空 keyframes。
+	if kfs == nil {
+		kfs = []Keyframe{}
 	}
 	markers, err := s.ListMarkers(projectID)
 	if err != nil {

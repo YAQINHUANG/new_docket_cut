@@ -28,6 +28,7 @@ import (
 	"videoeditor/internal/media"
 	"videoeditor/internal/session"
 	"videoeditor/internal/store"
+	"videoeditor/internal/timeline"
 )
 
 func testServer(t *testing.T) *httptest.Server {
@@ -5449,5 +5450,286 @@ func TestBrowseUpperCaseExtensionFiltered(t *testing.T) {
 	}
 	if !names["clip.MOV"] {
 		t.Errorf("missing clip.MOV: %+v", names)
+	}
+}
+
+// ===== v3.5 P0 回归测试：D7-D13 后端修复护栏 =====
+
+// TestD7KeyframeTimeSecUpperLimit 验证关键帧 time_sec 上限 MaxKeyframeTimeSec=86400 (D7 v3.4)。
+// 超出范围应被 addKeyframeHandler 拒绝，边界值 86400 应通过。
+func TestD7KeyframeTimeSecUpperLimit(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
+	clip, _ := st.AppendClipWithFPS(proj.ID, src.ID, 0, 100, 30)
+	cid := clip.ID
+
+	// time_sec=99999 → 400
+	r := post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, cid),
+		`{"property":"brightness","time_sec":99999,"value":0.5,"easing":"linear"}`)
+	if r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("D7: time_sec=99999 want 400 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+
+	// time_sec=-1 → 400
+	r = post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, cid),
+		`{"property":"brightness","time_sec":-1,"value":0.5,"easing":"linear"}`)
+	if r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("D7: time_sec=-1 want 400 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+
+	// time_sec=86400 → 201 (边界值)
+	r = post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, cid),
+		`{"property":"brightness","time_sec":86400,"value":0.5,"easing":"linear"}`)
+	if r.StatusCode != http.StatusCreated {
+		t.Fatalf("D7: time_sec=86400 want 201 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+}
+
+// TestD8ApplyTransformFieldFadeRange 验证 AI 计划 applyTransformField 对 fade_in_sec/fade_out_sec 校验 [0,60] (D8 v3.4)。
+func TestD8ApplyTransformFieldFadeRange(t *testing.T) {
+	// 超出上限
+	if err := applyTransformField(&timeline.TClip{}, "fade_in_sec", 70); err == nil {
+		t.Fatal("D8: fade_in_sec=70 should return error")
+	}
+	if err := applyTransformField(&timeline.TClip{}, "fade_out_sec", 70); err == nil {
+		t.Fatal("D8: fade_out_sec=70 should return error")
+	}
+	// 负数
+	if err := applyTransformField(&timeline.TClip{}, "fade_in_sec", -1); err == nil {
+		t.Fatal("D8: fade_in_sec=-1 should return error")
+	}
+	// 边界值 60 → 通过
+	if err := applyTransformField(&timeline.TClip{}, "fade_in_sec", 60); err != nil {
+		t.Fatalf("D8: fade_in_sec=60 should pass: %v", err)
+	}
+	if err := applyTransformField(&timeline.TClip{}, "fade_out_sec", 0); err != nil {
+		t.Fatalf("D8: fade_out_sec=0 should pass: %v", err)
+	}
+}
+
+// TestD9AppendClipRejectsNonPositiveDuration 验证 AppendClipWithFPS 拒绝 outFrame <= inFrame (D9 v3.4)。
+func TestD9AppendClipRejectsNonPositiveDuration(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	defer st.Close()
+	proj, _ := st.CreateProject("P")
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+
+	// outFrame == inFrame → 错误
+	if _, err := st.AppendClipWithFPS(proj.ID, src.ID, 100, 100, 30); err == nil {
+		t.Fatal("D9: outFrame==inFrame should return error")
+	}
+	// outFrame < inFrame → 错误
+	if _, err := st.AppendClipWithFPS(proj.ID, src.ID, 200, 100, 30); err == nil {
+		t.Fatal("D9: outFrame<inFrame should return error")
+	}
+	// outFrame > inFrame → 成功
+	if _, err := st.AppendClipWithFPS(proj.ID, src.ID, 100, 200, 30); err != nil {
+		t.Fatalf("D9: outFrame>inFrame should succeed: %v", err)
+	}
+}
+
+// TestD10KeyframeValueRange 验证关键帧 value 范围校验 (D10 v3.4)。
+// brightness [-1,1] / contrast [0,3] / saturation [0,3]；NaN/Inf 拒绝。
+func TestD10KeyframeValueRange(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
+	clip, _ := st.AppendClipWithFPS(proj.ID, src.ID, 0, 100, 30)
+	cid := clip.ID
+
+	// brightness=2 → 400（超上限 1）
+	r := post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, cid),
+		`{"property":"brightness","time_sec":1,"value":2,"easing":"linear"}`)
+	if r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("D10: brightness=2 want 400 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+
+	// contrast=-1 → 400（超下限 0）
+	r = post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, cid),
+		`{"property":"contrast","time_sec":1,"value":-1,"easing":"linear"}`)
+	if r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("D10: contrast=-1 want 400 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+
+	// saturation=1.5 → 201（在 [0,3] 范围内）
+	r = post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, cid),
+		`{"property":"saturation","time_sec":1,"value":1.5,"easing":"linear"}`)
+	if r.StatusCode != http.StatusCreated {
+		t.Fatalf("D10: saturation=1.5 want 201 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+}
+
+// TestD11ActionTimelineNoBeforeAfterState 验证 ListActionTimeline SQL 不加载 before_state/after_state (D11 v3.4)。
+// 避免 200 条 × 数百 KB JSON 的内存放大。
+func TestD11ActionTimelineNoBeforeAfterState(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 记录一条带 before/after 快照的操作
+	st.LogAction(proj.ID, "split", 1, `{"count":1}`, "", false,
+		`{"clips":[{"id":1}]}`, `{"clips":[{"id":1},{"id":2}]}`)
+
+	r := get(fmt.Sprintf("/projects/%d/actions/timeline", proj.ID))
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("D11: timeline want 200 got %d", r.StatusCode)
+	}
+	body, _ := io.ReadAll(r.Body)
+	r.Body.Close()
+
+	// before_state/after_state 应不在响应中（SQL 不 SELECT 这两列，反序列化为空字符串）
+	var resp struct{ Actions []store.UserAction }
+	json.Unmarshal(body, &resp)
+	if len(resp.Actions) != 1 {
+		t.Fatalf("D11: want 1 action got %d", len(resp.Actions))
+	}
+	if resp.Actions[0].BeforeState != "" || resp.Actions[0].AfterState != "" {
+		t.Fatalf("D11: timeline should not load before_state/after_state, got before=%q after=%q",
+			resp.Actions[0].BeforeState, resp.Actions[0].AfterState)
+	}
+}
+
+// TestD12RestoreProjectKeyframesNilGuard 验证 restoreProjectTx 的 keyframes nil 守卫 (D12 v3.4 + P1-1 v3.5)。
+// nil=旧格式快照保留现有 keyframes；空切片=新格式快照清空 keyframes。
+// 通过 st.Exec 手动插入旧/新格式快照到 snaps 表，再用 Undo 触发 restoreProjectTx，测试真实路径。
+func TestD12RestoreProjectKeyframesNilGuard(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	defer st.Close()
+	proj, _ := st.CreateProject("P")
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	clip, _ := st.AppendClipWithFPS(proj.ID, src.ID, 0, 100, 30)
+
+	// 场景 1：旧格式快照（Keyframes=nil）→ Undo 应保留现有 keyframes
+	st.AddKeyframe(clip.ID, "brightness", 1.0, 0.5, "linear")
+	// 构造旧格式快照（裸 []ClipInput JSON，无 keyframes 字段），保留 clip.ID 避免 ReplaceClipsTx 级联删除
+	oldClips := []store.ClipInput{{ID: clip.ID, SourceID: src.ID, InFrame: 0, OutFrame: 100, FrameFPS: 30}}
+	oldJSON, _ := json.Marshal(oldClips)
+	if _, err := st.Exec(`INSERT INTO snaps(project_id,stack,seq,json) VALUES(?,'undo',1,?)`, proj.ID, string(oldJSON)); err != nil {
+		t.Fatalf("D12: insert old-format snap: %v", err)
+	}
+	// Undo → unmarshalSnapshot 返回 SnapshotData{Clips: inputs, Keyframes: nil}
+	// → restoreProjectTx 跳过 keyframes DELETE → 保留现有 keyframes
+	if err := st.Undo(proj.ID); err != nil {
+		t.Fatalf("D12: Undo with old-format snapshot: %v", err)
+	}
+	kfs, _ := st.ListKeyframes(clip.ID)
+	if len(kfs) != 1 {
+		t.Fatalf("D12: after undo with nil Keyframes, want 1 keyframe preserved, got %d", len(kfs))
+	}
+
+	// 场景 2：新格式快照（Keyframes=空切片）→ Undo 应清空 keyframes
+	if len(kfs) == 0 {
+		st.AddKeyframe(clip.ID, "brightness", 1.0, 0.5, "linear")
+	}
+	newSnap := store.SnapshotData{
+		Clips:     []store.ClipInput{{ID: clip.ID, SourceID: src.ID, InFrame: 0, OutFrame: 100, FrameFPS: 30}},
+		Keyframes: []store.Keyframe{}, // 空切片 → 清空
+	}
+	newJSON, _ := json.Marshal(newSnap)
+	if _, err := st.Exec(`INSERT INTO snaps(project_id,stack,seq,json) VALUES(?,'undo',2,?)`, proj.ID, string(newJSON)); err != nil {
+		t.Fatalf("D12: insert new-format snap: %v", err)
+	}
+	if err := st.Undo(proj.ID); err != nil {
+		t.Fatalf("D12: Undo with new-format snapshot: %v", err)
+	}
+	kfs2, _ := st.ListKeyframes(clip.ID)
+	if len(kfs2) != 0 {
+		t.Fatalf("D12: after undo with empty Keyframes, want 0 keyframes (cleared), got %d", len(kfs2))
+	}
+
+	// 场景 3：omitempty 移除后的 json round-trip（空切片序列化为 [] → 反序列化为空切片，非 nil）
+	raw, _ := json.Marshal(newSnap)
+	var decoded store.SnapshotData
+	json.Unmarshal(raw, &decoded)
+	if decoded.Keyframes == nil {
+		t.Fatal("D12: P1-1: empty slice should not be nil after round-trip (omitempty removed)")
+	}
+	if len(decoded.Keyframes) != 0 {
+		t.Fatalf("D12: decoded Keyframes should be empty slice, got %d items", len(decoded.Keyframes))
+	}
+}
+
+// TestD13ProcessImportUploadCleanupGuard 验证 processImport 的 uploads 文件清理 (D13 v3.4)。
+// 导入失败时（ffmpeg 不可用）不应删除 upload 文件；仅成功后才删除。
+func TestD13ProcessImportUploadCleanupGuard(t *testing.T) {
+	tmp := t.TempDir()
+	uploadsDir := filepath.Join(tmp, "uploads")
+	os.MkdirAll(uploadsDir, 0o755)
+	uploadFile := filepath.Join(uploadsDir, "test_video.mp4")
+	os.WriteFile(uploadFile, []byte("fake video content"), 0o644)
+
+	st, _ := store.Open(":memory:")
+	defer st.Close()
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+
+	mockProbe := func(ctx context.Context, ffprobe, in string) (media.Meta, error) {
+		return media.Meta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, HasAudio: false, DurationSec: 10}, nil
+	}
+
+	srv, _ := newServerWithRoutes(Deps{
+		Store:         st,
+		Auth:          a,
+		FPS:           30,
+		SessionLocker: session.New(),
+		ProbeFn:       mockProbe,
+		DataDir:       tmp,
+		FFmpegBin:     "ffmpeg-nonexistent-binary",
+	})
+
+	proj, _ := st.CreateProject("P")
+	src, _ := st.CreateSource(proj.ID, uploadFile)
+
+	// 调用 processImport — ffmpeg 不存在 → proxy720 失败 → 导入失败
+	srv.processImport(src, uploadFile, "hash123", proj.ID)
+
+	// D13: 导入失败时 upload 文件不应被删除（清理仅在成功后执行）
+	if _, err := os.Stat(uploadFile); os.IsNotExist(err) {
+		t.Fatal("D13: upload file should NOT be deleted when import fails (cleanup only on success)")
+	}
+
+	// source 应为 failed 状态
+	updated, _ := st.GetSource(src.ID)
+	if updated.Status != "failed" {
+		t.Fatalf("D13: source status = %q, want \"failed\" (ffmpeg not found)", updated.Status)
 	}
 }

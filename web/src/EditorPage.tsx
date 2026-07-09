@@ -270,11 +270,13 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // （handleAddKeyframe 计算 timeInClip = centerSec - clipStartSec 时会超出片段时长 → 无效关键帧）
   // 包 useCallback 稳定引用，避免下游 inline 回调每次 render 重建(L-3)
   // timelineEndSec=0(空项目/初始化中)时不加上限，避免 scrollSec 被锁死在 -centerOffsetSec
+  // P1-7 v3.5: 当 timelineEndSec < centerOffsetSec（时间线短于半屏宽度）时 upper 为负，
+  // 会导致 scrollSec 被锁到负值无法滚动。此时不加上限，仅保留下限。
   const timelineEndSec = useMemo(() => totalSec(clips, sources), [clips, sources]);
   const clampScrollSec = useCallback(
     (s: number) => {
       const lower = -centerOffsetSec;
-      const upper = timelineEndSec > 0 ? timelineEndSec - centerOffsetSec : Number.MAX_SAFE_INTEGER;
+      const upper = timelineEndSec > centerOffsetSec ? timelineEndSec - centerOffsetSec : Number.MAX_SAFE_INTEGER;
       return Math.min(upper, Math.max(lower, s));
     },
     [centerOffsetSec, timelineEndSec]
