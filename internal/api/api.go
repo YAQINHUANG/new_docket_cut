@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -86,7 +87,24 @@ type server struct {
 	cookieSameSite string
 	// wsOriginPatterns v1.5 新增：WS 握手 OriginPatterns，从 CORSAllowedOrigins 派生，空时回退 ["*"]。
 	wsOriginPatterns []string
+	// loginFails 记录各用户名登录失败计数与锁定截止时间，防暴力破解 (F14 安全)。
+	// 使用独立 mutex 避免与导出状态锁 s.mu 竞争；map 在 login 内惰性初始化以支持测试直接构造 server。
+	loginMu    sync.Mutex
+	loginFails map[string]*loginFailInfo
 }
+
+// loginFailInfo 记录单用户名的登录失败状态 (F14 安全)。
+type loginFailInfo struct {
+	count       int       // 当前连续失败次数，达到阈值后置 0 并进入锁定
+	firstTime   time.Time // 首次失败时间（用于滑动窗口统计，预留）
+	lockedUntil time.Time // 锁定截止时间，之前拒绝登录
+}
+
+// 登录暴力防护参数 (F14 安全)。
+const (
+	loginMaxFails     = 5                // 连续失败次数上限
+	loginLockDuration = 5 * time.Minute  // 达到上限后的锁定时长
+)
 
 const cookieName = "vsession"
 
@@ -119,7 +137,7 @@ func newServerWithRoutes(d Deps) (*server, http.Handler) {
 	if len(d.CORSAllowedOrigins) > 0 {
 		wsOriginPatterns = d.CORSAllowedOrigins
 	}
-	s := &server{d: d, exports: map[int64]*expState{}, cookieSameSite: d.CookieSameSite, wsOriginPatterns: wsOriginPatterns}
+	s := &server{d: d, exports: map[int64]*expState{}, cookieSameSite: d.CookieSameSite, wsOriginPatterns: wsOriginPatterns, loginFails: make(map[string]*loginFailInfo)}
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(gin.Recovery())
@@ -299,10 +317,40 @@ func (s *server) login(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
+	// F14 安全：登录暴力防护。惰性初始化 loginFails（测试可能直接构造 server 未初始化），
+	// 锁定期内直接拒绝，无需校验凭据即可避免凭据探测。
+	s.loginMu.Lock()
+	if s.loginFails == nil {
+		s.loginFails = make(map[string]*loginFailInfo)
+	}
+	if fi, ok := s.loginFails[body.Username]; ok && time.Now().Before(fi.lockedUntil) {
+		s.loginMu.Unlock()
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many failed attempts, try later"})
+		return
+	}
+	s.loginMu.Unlock()
+
 	if !s.d.Auth.Check(body.Username, body.Password) {
+		s.loginMu.Lock()
+		fi := s.loginFails[body.Username]
+		if fi == nil {
+			fi = &loginFailInfo{firstTime: time.Now()}
+			s.loginFails[body.Username] = fi
+		}
+		fi.count++
+		if fi.count >= loginMaxFails {
+			fi.lockedUntil = time.Now().Add(loginLockDuration)
+			fi.count = 0
+			log.Printf("login locked for user %q until %v (F14 brute-force protection)", body.Username, fi.lockedUntil)
+		}
+		s.loginMu.Unlock()
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credentials"})
 		return
 	}
+	// 登录成功：清除该用户名失败计数与锁定。
+	s.loginMu.Lock()
+	delete(s.loginFails, body.Username)
+	s.loginMu.Unlock()
 	tok := s.d.Auth.NewSession()
 	setAuthCookie(c, cookieName, tok, 7*24*3600, s.cookieSameSite)
 	c.JSON(http.StatusOK, gin.H{"username": body.Username})
@@ -858,6 +906,17 @@ func (s *server) export(c *gin.Context) {
 			vcodec = "hevc_qsv" // 4K 默认 H.265
 		}
 	}
+	// F4 安全：导出 vcodec/bitrate 白名单与格式校验。
+	// 二者最终以单参数形式传给 ffmpeg 的 -c:v / -b:v（argv 非 shell，无命令注入风险），
+	// 但历史值未加限制，攻击者可传入异常编码参数触发资源耗尽或加载异常 bsf/codec。
+	if !allowedVideoCodecs[vcodec] {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported vcodec"})
+		return
+	}
+	if !validBitrate(bitrate) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid bitrate"})
+		return
+	}
 
 	// 每个片段使用独立 10s 超时，并行执行 probe 避免多片段串行耗时累加 (B10/Task 4.2 Step 2)
 	// 批量查询项目所有 source（一次 SQL），内存按 ID 匹配，避免 N+1 查询 (V33 P2-7)
@@ -1045,6 +1104,47 @@ func resolutionShortSide(res string) int {
 		return 2160
 	default:
 		return 1080
+	}
+}
+
+// allowedVideoCodecs 是导出接口允许的视频编码器白名单 (F4 安全)。
+// 防止客户端传入任意 ffmpeg -c:v 字符串（如加载异常 bsf/codec 造成资源耗尽或服务异常）。
+var allowedVideoCodecs = map[string]bool{
+	"h264_qsv": true,
+	"hevc_qsv": true,
+	"libx264":  true,
+	"libx265":  true,
+	"mpeg4":    true,
+	"vp9":      true,
+	"av1":      true,
+}
+
+// bitrateRe 校验导出码率格式：纯数字（单位 bps）或数字 + k/K/M/m 后缀（单位 kbps/Mbps）(F4 安全)。
+var bitrateRe = regexp.MustCompile(`^\d{1,9}[kKmM]?$`)
+
+// validBitrate 在格式合法基础上额外限制量级上限，避免极端值导致 ffmpeg 资源异常 (F4 安全)。
+// 上限：k 后缀 ≤ 1_000_000 kbps，M 后缀 ≤ 1_000 Mbps，无后缀 ≤ 1_000_000_000 bps（约 1 Gbps）。
+func validBitrate(s string) bool {
+	if !bitrateRe.MatchString(s) {
+		return false
+	}
+	numStr := s
+	suffix := ""
+	if last := s[len(s)-1]; last == 'k' || last == 'K' || last == 'M' || last == 'm' {
+		numStr = s[:len(s)-1]
+		suffix = strings.ToLower(string(last))
+	}
+	n, err := strconv.Atoi(numStr)
+	if err != nil {
+		return false
+	}
+	switch suffix {
+	case "k":
+		return n <= 1000000
+	case "m":
+		return n <= 1000
+	default:
+		return n <= 1000000000
 	}
 }
 
@@ -2482,8 +2582,12 @@ func (s *server) pasteHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "source not found"})
 		return
 	}
-	// 校验 source 归属当前项目，防止跨项目引用；O-08 跨项目粘贴时显式允许（target_project_id != pid）
-	if !crossProject && src.ProjectID != pid {
+	// 校验 source 归属当前项目，防止跨项目引用（F1 安全修复）。
+	// 原逻辑在 crossProject 为 true 时跳过校验，攻击者可通过直传 source_id + target_project_id
+	// 引用他人项目的源（IDOR），进而把受害者媒体文件贴入自己项目/触发导出读取。
+	// 合法的跨项目粘贴（O-08）一律经 quick_hash 分支在当前项目内复制源（sid 最终归属 pid），
+	// 因此此处无论 crossProject 与否均强制校验 src.ProjectID == pid。
+	if src.ProjectID != pid {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "source not in project"})
 		return
 	}

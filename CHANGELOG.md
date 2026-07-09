@@ -2,6 +2,39 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v3.1] - 2026-07-09
+
+### 持续审查循环第 2 轮：后端安全加固（F1 / F14 / F4）
+
+**目标**：在 v3.0 首轮修复基础上，从登记清单选取确属真实控制失效的安全缺陷进行修复，并补充对抗性测试闭环。
+
+#### 修复项（3 项：1×P0 + 2×P1）
+- **P0 F1 跨项目 paste 源 IDOR**：`pasteHandler` 源归属校验由 `!crossProject && src.ProjectID != pid` 改为无条件 `src.ProjectID != pid`。原逻辑在 crossProject 为 true 时跳过校验，攻击者可直传他人 `source_id` + `target_project_id` 引用受害者源（越权 + 媒体文件泄露）。合法 O-08 跨项目粘贴经 `quick_hash` 在当前项目内复制源（sid 最终归属 pid），不受影响。
+- **P1 F14 登录暴力防护**：`server` 新增 `loginFails map[string]*loginFailInfo` + 独立 `loginMu`；连续失败达 `loginMaxFails=5` 次锁定 `loginLockDuration=5min`，期间返回 429，登录成功清零计数；惰性初始化兼容测试直接构造 `server`。
+- **P1 F4 导出 vcodec/bitrate 白名单**：新增 `allowedVideoCodecs`（h264_qsv/hevc_qsv/libx264/libx265/mpeg4/vp9/av1）与 `validBitrate`（正则 `^\d{1,9}[kKmM]?$` + 量级上限）；非法值在 ffmpeg 构造前返回 400，杜绝异常编码参数导致的资源耗尽。
+
+#### 新增测试（6 Go 测试）
+- `TestLoginRateLimit` / `TestLoginRateLimitResetsOnSuccess`：F14 锁定触发、锁定期拒绝、成功后清零
+- `TestPasteRejectsForeignSource`：F1 外来源拒绝 + 合法源放行
+- `TestExportRejectsBadCodecAndBitrate` / `TestValidBitrateWhitelist` / `TestAllowedVideoCodecsWhitelist`：F4 白名单与边界
+
+#### 审查文档
+- `docs/review-v3.1-report.md`（多维度审查报告）
+- `docs/review-v3.1-adversarial.md`（对抗性红队报告）
+
+#### 验证
+- `go test ./... -short` 全绿（13 包 ok），新增 6 测试通过。
+- 前端本轮无改动（665 测试基线，`tsc`/`build` 绿）。
+
+#### 登记 v3.2 后续轮次
+- F2 AI 计划 `clip_index` 漂移（split 后索引失效）
+- F4-conc 并发读改写串行化（`editWithHistory` 不在 `WithLock` 内）
+- F5 上传归属 + 关键帧校验 / 动画一致性
+- F9 relink codec 匹配
+- F7 快照内存放大
+- F10/F11 关键帧范围 + 负时长片段
+- B11 前端对抗用例补全
+
 ## [v3.0] - 2026-07-09
 
 ### 多维度对抗性审查 + 首轮修复（持续审查循环第 1 轮）
