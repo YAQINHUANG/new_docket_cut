@@ -25,6 +25,10 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey, 
   useEffect(() => { reload(); }, [reload, refreshKey]);
   useEffect(() => () => { if (confirmAllTimerRef.current) clearTimeout(confirmAllTimerRef.current); }, []);
 
+  // 对抗性审查 B2：projectId 同挂载切换时复位 confirmAll，避免切到新项目后
+  // 残留的「再次点击确认」态导致误删新项目的全部导出(静默数据丢失)。
+  useEffect(() => { setConfirmAll(false); }, [projectId]);
+
   async function onDelete(eid: number) {
     try { await deleteExport(eid); setErr(""); reload(); }
     catch { setErr("删除失败"); }

@@ -297,18 +297,23 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     if (!p) return;
     // 离线时保留 pendingRef，待在线时重试(P1-B)
     if (!online) return;
+    // 对抗性审查 B1：跨项目污染防护 — 仅当片段仍属于当前项目时才落库，
+    // 避免 projectId 同挂载切换后把 A 项目的变换写入 B 项目的同名片段(静默损坏另一项目数据)。
+    if (!clips.some(c => c.id === p.clipId)) return;
     if (pendingRef.current && pendingRef.current.clipId === p.clipId) pendingRef.current = null;
     try {
       await apiSetTransform(projectId, p.clipId, { ...p.transform, fit_mode: p.fitMode });
       setCanUndo(true);
     } catch { /* 下次保存重试 */ }
-  }, [projectId, online]);
+  }, [projectId, online, clips]);
 
   // flush 调色/淡入淡出待保存数据（切换片段或卸载时调用）
   const flushColor = useCallback(async (clipId: number) => {
     if (!colorDebounceRef.current && !fadeDebounceRef.current) return; // 无待保存的调色/淡入淡出变更
     // 离线时保留 timer，待在线时重试(P1-B)
     if (!online) return;
+    // 对抗性审查 B1：跨项目污染防护
+    if (!clips.some(c => c.id === clipId)) return;
     if (colorDebounceRef.current) { clearTimeout(colorDebounceRef.current); colorDebounceRef.current = null; }
     if (fadeDebounceRef.current) { clearTimeout(fadeDebounceRef.current); fadeDebounceRef.current = null; }
     try {
@@ -325,7 +330,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       });
       setCanUndo(true);
     } catch { /* 下次保存重试 */ }
-  }, [projectId, online]);
+  }, [projectId, online, clips]);
 
   // flush 音量待保存数据（切换片段或卸载时调用）
   const flushVolume = useCallback(async () => {
@@ -337,11 +342,13 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     const p = pendingVolumeRef.current;
     pendingVolumeRef.current = null;
     if (!p) return;
+    // 对抗性审查 B1：跨项目污染防护
+    if (!clips.some(c => c.id === p.clipId)) return;
     try {
       await apiSetVolume(projectId, p.clipId, p.volume, false);
       setCanUndo(true);
     } catch { /* 下次保存重试 */ }
-  }, [projectId, online]);
+  }, [projectId, online, clips]);
 
   // 切换片段时，先 flush 上一个片段未保存的变换和调色（bug6 关键：防抖未触发就切走会丢失）
   // 不在此处清空 pendingRef — 由 flushTransform 内部根据 online 状态决定清空时机：
@@ -1790,7 +1797,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         <div style={{ display: activeTab === "export" ? "block" : "none", paddingBottom: 12 }}>
       <div style={{ height: 12 }} />
       <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载导出面板...</div>}>
-        <ExportPage projectId={projectId} canExport={clips.length > 0} aspect={aspect} sourceFps={currentFps} durationSec={totalSec(clips, sources)} onBackToEdit={() => { setActiveTab("cut"); }} />
+        <ExportPage key={projectId} projectId={projectId} canExport={clips.length > 0} aspect={aspect} sourceFps={currentFps} durationSec={totalSec(clips, sources)} onBackToEdit={() => { setActiveTab("cut"); }} />
       </Suspense>
       <div style={{ borderTop: "1px solid #333", marginTop: 8, paddingTop: 8 }}>
         <div style={{ fontSize: 13, color: "#aaa", marginBottom: 4 }}>存储管理</div>

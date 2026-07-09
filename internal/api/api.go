@@ -460,15 +460,17 @@ func (s *server) renameExportHandler(c *gin.Context) {
 		ext = rec.File[i:]
 	}
 	newDiskPath := filepath.Join(filepath.Dir(oldDiskPath), body.Name+ext)
-	// 先重命名磁盘文件，失败则不更新 DB (T4)
-	if err := os.Rename(oldDiskPath, newDiskPath); err != nil {
-		log.Printf("rename export %d disk file failed: %v", eid, err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "rename disk file failed"})
-		return
-	}
 	newFile := "/files/export/" + body.Name + ext
+	// review-v3.0 F8：先更新 DB 再重命名磁盘文件，磁盘失败则回滚 DB，
+	// 避免「磁盘已改名而 DB 仍指向旧名」导致导出既无法播放也无法按旧名清理(残留孤立文件)。
 	if err := s.d.Store.UpdateExport(eid, newFile, rec.Status); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if err := os.Rename(oldDiskPath, newDiskPath); err != nil {
+		log.Printf("rename export %d disk file failed, rolling back db: %v", eid, err)
+		_ = s.d.Store.UpdateExport(eid, rec.File, rec.Status)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "rename disk file failed"})
 		return
 	}
 	c.JSON(200, gin.H{"file": newFile})
@@ -1347,11 +1349,33 @@ func (s *server) serveFile(c *gin.Context) {
 	c.File(abs)
 }
 
+// resolveExistingPrefix 解析路径中真实存在的父目录(跟随符号链接)，
+// 对尚不存在的末端文件仅追加，用于路径归属校验的纵深防御：
+// 若 media_root 内存在指向目录外的软链接，EvalSymlinks 会展开真实路径，
+// 使越界路径在归属校验时失败(对抗 review-v3.0 F3：pathAllowed 原仅用 filepath.Abs 不解析软链接，可被软链接穿越)。
+func resolveExistingPrefix(p string) string {
+	p = filepath.Clean(p)
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return real
+	}
+	dir := filepath.Dir(p)
+	if dir == p {
+		return p
+	}
+	return filepath.Join(resolveExistingPrefix(dir), filepath.Base(p))
+}
+
 // isPathWithinDir 检查 fileAbs 是否在 dataAbs 目录内 (P2-2)。
 // 必须用 dataAbs + 分隔符前缀匹配，否则 DataDir=/app/data 会匹配 /app/dataevil/x.mp4。
 // 提取为独立纯函数便于测试边界逻辑。
+// review-v3.0 F3：增加符号链接解析，避免 media_root 内软链接指向目录外导致越界(P0 纵深防御)。
 func isPathWithinDir(fileAbs, dataAbs string) bool {
-	return fileAbs == dataAbs || strings.HasPrefix(fileAbs, dataAbs+string(filepath.Separator))
+	dataReal, err := filepath.EvalSymlinks(dataAbs)
+	if err != nil {
+		dataReal = filepath.Clean(dataAbs)
+	}
+	fileReal := resolveExistingPrefix(fileAbs)
+	return fileReal == dataReal || strings.HasPrefix(fileReal, dataReal+string(filepath.Separator))
 }
 
 // pathID 从路由 :id 参数解析项目 ID (P2-8)。
@@ -1370,9 +1394,15 @@ func (s *server) pathAllowed(p string) bool {
 	if err != nil {
 		return false
 	}
+	// review-v3.0 F3：解析符号链接，避免 media_root 内软链接指向目录外导致越界读取。
+	abs = resolveExistingPrefix(abs)
 	for _, root := range s.d.MediaRoots {
 		rabs, _ := filepath.Abs(root)
-		if rel, err := filepath.Rel(rabs, abs); err == nil && !startsWithDotDot(rel) {
+		rReal, err := filepath.EvalSymlinks(rabs)
+		if err != nil {
+			rReal = filepath.Clean(rabs)
+		}
+		if rel, err := filepath.Rel(rReal, abs); err == nil && !startsWithDotDot(rel) {
 			return true
 		}
 	}

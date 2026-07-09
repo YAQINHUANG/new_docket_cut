@@ -90,4 +90,20 @@ describe("ExportedList", () => {
     await waitFor(() => screen.getByText("#2"));
     expect(screen.queryByRole("button", { name: /back to edit|回退编辑/i })).toBeNull();
   });
+
+  // ---- 对抗性审查 B2：projectId 同挂载切换时复位 confirmAll，避免误删新项目全部导出 ----
+  it("切换 projectId 时复位 confirmAll（对抗 B2）", async () => {
+    (api.listExports as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(records);
+    const { rerender } = render(<ExportedList projectId={5} />);
+    await waitFor(() => screen.getByText(/已导出/));
+    // 第一次点击进入确认态
+    fireEvent.click(screen.getByRole("button", { name: "全部删除" }));
+    expect(screen.getByRole("button", { name: "再次点击确认" })).toBeTruthy();
+    // 同挂载切换到新项目
+    rerender(<ExportedList projectId={6} />);
+    // 确认态必须复位，且不得误删新项目
+    expect(screen.queryByRole("button", { name: "再次点击确认" })).toBeNull();
+    expect(screen.getByRole("button", { name: "全部删除" })).toBeTruthy();
+    expect(api.deleteAllExports).not.toHaveBeenCalled();
+  });
 });

@@ -61,6 +61,9 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
     return () => clearTimeout(id);
   }, [confirmingId]);
 
+  // 对抗性审查 B8：切换项目时复位二次确认态，避免误操作新项目的孤儿源。
+  useEffect(() => { setConfirmingId(null); }, [projectId]);
+
   const handleDelete = useCallback(async (sid: number) => {
     if (!online) {
       onError?.("离线模式：只读");

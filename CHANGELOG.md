@@ -2,6 +2,40 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v3.0] - 2026-07-09
+
+### 多维度对抗性审查 + 首轮修复（持续审查循环第 1 轮）
+
+**目标**: 在 v2.9 已闭环全部历史审计项的基础上，执行**新鲜对抗性复核**，发现仍真实存在的缺陷并修复，建立「审查→报告→修复→文档→commit」持续循环。
+
+#### 审查流程
+- 3 个独立子代理并行审查（后端安全/正确性、前端正确性/性能、跨层攻击面）+ 人工交叉复核
+- 4 维度：安全 / 正确性 / 性能 / 测试覆盖；对抗假设：多租户低权限账号、弱网、低端机、狂点、快速切项目、混合 fps/旋转素材
+- 输出 `docs/review-v3.0-report.md`（多维度审查报告）+ `docs/review-v3.0-adversarial.md`（对抗性红队报告）
+- 发现：**P0×2 / P1×6 / P2×12**
+
+#### 首轮修复（6 项）
+- **P0 B1 跨项目变换污染**：`flushTransform`/`flushColor`/`flushVolume` 增加「片段必须仍属于当前 `clips`」守卫（依赖加入 `clips`），杜绝把 A 项目变换静默写成 B 项目同名片段。
+- **P0 B2 跨项目误删全部导出**：`ExportedList` 增加 `useEffect(()=>setConfirmAll(false),[projectId])`，切项目后复位二次确认态。
+- **P1 F3 符号链接路径穿越**：`isPathWithinDir`/`pathAllowed` 增加 `EvalSymlinks` 解析 + `resolveExistingPrefix` 辅助（仅解析已有父链、保留末端不存在文件）；v2.9 声称「路径穿越防护已完成」此处存在真实控制失效。
+- **P1 B3 导出轮询串项目**：`<ExportPage>` 增加 `key={projectId}`，切换即卸载并清理 `setInterval` 闭包。
+- **P2 F8 renameExport 非原子**：改为先更新 DB 再重命名磁盘文件，磁盘失败回滚 DB，避免「磁盘新名 + DB 旧名」孤立文件。
+- **P2 B8 StoragePanel confirmingId 切换复位**：增加 `useEffect(()=>setConfirmingId(null),[projectId])`。
+
+#### 新增测试
+- `TestIsPathWithinDirSymlink`：锁定软链接越界被拦截（受限环境自动 skip）
+- `ExportedList` 切换 projectId 复位 confirmAll 对抗用例
+
+#### 登记后续轮次（v3.1+）
+- F1 跨项目粘贴源 IDOR（pasteHandler crossProject 跳过源归属校验）
+- F2 AI 计划 clip_index 漂移（split 后索引失效）
+- F14 登录暴力防护（无失败计数/锁定）
+- F4-conc 并发读改写串行化（editWithHistory 不在 WithLock 内）
+- F4 codec/bitrate 白名单、F5 上传归属 + 关键帧校验/动画一致性、F9 relink codec 匹配、F7 快照内存放大、F10/F11 关键帧范围 + 负时长片段、B11 前端对抗用例补全
+
+#### 验证
+- 前端 665 测试 + `tsc` + `build` 全绿；`go test ./... -short` 全绿。
+
 ## [v2.9] - 2026-07-09
 
 ### 深度审核全面审查：CSS冲突修复 + 代码质量打磨
@@ -28,7 +62,7 @@
 
 #### 后端安全验证（确认完善）
 - 归属校验：所有关键 handler 均已调用 `projectBelongsToUser`
-- 路径穿越：`isPathWithinDir` 使用 `filepath.Abs` + `filepath.Rel` + `strings.HasPrefix`
+- 路径穿越：`isPathWithinDir` 使用 `filepath.Abs` + `filepath.Rel` + `strings.HasPrefix`（**注：v3.0 发现 `filepath.Abs` 不解析符号链接，media_root 内软链接可越界，已在 v3.0 F3 修复为 `EvalSymlinks` 解析**）
 - SQL注入：全部参数化查询，无字符串拼接
 - 会话锁：TTL、Refresh、force acquire 均已实现
 - 事务完整性：`PushHistoryAndReplaceTx`、`restoreProjectTx`、`TransferKeyframesTx` 回滚路径完整

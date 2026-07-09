@@ -56,3 +56,27 @@ func TestStartsWithDotDot(t *testing.T) {
 		}
 	}
 }
+
+// TestIsPathWithinDirSymlink 验证 review-v3.0 F3：media_root 内的软链接指向目录外时，
+// isPathWithinDir 必须返回 false(符号链接越界穿越被拦截)。
+// 软链接创建在 Windows 需管理员/开发者模式，受限时跳过(与既有 t.Skip 模式一致)。
+func TestIsPathWithinDirSymlink(t *testing.T) {
+	dataDir := t.TempDir()
+	outside := t.TempDir() // 与 dataDir 平级但位于其外
+	link := filepath.Join(dataDir, "evil-link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlink creation unsupported in this environment: %v", err)
+	}
+	// 软链接内部的文件不应被判为在 dataDir 内
+	if isPathWithinDir(filepath.Join(link, "secret.txt"), dataDir) {
+		t.Errorf("symlinked-outside path should NOT be within dataDir")
+	}
+	// 正常位于 dataDir 内的文件应判定为在内
+	if !isPathWithinDir(filepath.Join(dataDir, "ok.txt"), dataDir) {
+		t.Errorf("normal inside path should be within dataDir")
+	}
+	// 边界：dataDir 自身应判定为在内
+	if !isPathWithinDir(dataDir, dataDir) {
+		t.Errorf("dataDir itself should be within dataDir")
+	}
+}
