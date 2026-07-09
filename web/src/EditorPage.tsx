@@ -196,7 +196,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // Load project aspect on mount
   useEffect(() => {
     getProject(projectId).then((p) => {
-      if (p.aspect) setAspectState(p.aspect);
+      if (p.aspect_ratio) setAspectState(p.aspect_ratio);
     }).catch(() => {});
   }, [projectId]);
 

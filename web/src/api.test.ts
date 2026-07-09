@@ -86,10 +86,10 @@ describe("api transform", () => {
   });
 
   it("getProject fetches project details", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(resMock({ id: 1, name: "P", aspect: "16:9" }));
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ id: 1, name: "P", aspect_ratio: "16:9" }));
     vi.stubGlobal("fetch", fetchMock);
     const r = await getProject(1);
-    expect(r.aspect).toBe("16:9");
+    expect(r.aspect_ratio).toBe("16:9");
     // 切片51：GET 请求统一加 credentials: "include"
     expect(fetchMock).toHaveBeenCalledWith("/api/projects/1", expect.objectContaining({ credentials: "include" }));
   });

@@ -3096,61 +3096,66 @@ func (s *server) copyAttrsHandler(c *gin.Context) {
 		return
 	}
 
-	clips, err := s.d.Store.ListClips(pid)
-	if err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
-		return
-	}
-
-	var srcClip *store.Clip
-	for i := range clips {
-		if clips[i].ID == cid {
-			srcClip = &clips[i]
-			break
+	// P1-1 v3.6: 用 WithLock 串行化「读 clips → 拷贝属性到 targets → 写回」整段临界区
+	var result []store.Clip
+	if err := s.d.Store.WithLock(func() error {
+		clips, err := s.d.Store.ListClips(pid)
+		if err != nil {
+			return err
 		}
-	}
-	if srcClip == nil {
-		c.JSON(400, gin.H{"error": "source clip not found"})
-		return
-	}
 
-	targetSet := make(map[int64]bool, len(body.TargetClipIDs))
-	for _, tid := range body.TargetClipIDs {
-		targetSet[tid] = true
-	}
-	for i := range clips {
-		if targetSet[clips[i].ID] {
-			// 变换属性
-			clips[i].TX = srcClip.TX
-			clips[i].TY = srcClip.TY
-			clips[i].Scale = srcClip.Scale
-			clips[i].Rotation = srcClip.Rotation
-			clips[i].FitMode = srcClip.FitMode
-			clips[i].FlipH = srcClip.FlipH
-			clips[i].FlipV = srcClip.FlipV
-			// 色彩调色 (L-02)
-			clips[i].Brightness = srcClip.Brightness
-			clips[i].Contrast = srcClip.Contrast
-			clips[i].Saturation = srcClip.Saturation
-			clips[i].Temperature = srcClip.Temperature
-			clips[i].Tint = srcClip.Tint
-			// 音频 (L-03/L-10)
-			clips[i].Volume = srcClip.Volume
-			clips[i].Muted = srcClip.Muted
-			clips[i].FadeInSec = srcClip.FadeInSec
-			clips[i].FadeOutSec = srcClip.FadeOutSec
-			// 调速与倒放 (L-01/L-15)
-			clips[i].Speed = srcClip.Speed
-			clips[i].Reverse = srcClip.Reverse
+		var srcClip *store.Clip
+		for i := range clips {
+			if clips[i].ID == cid {
+				srcClip = &clips[i]
+				break
+			}
 		}
-	}
+		if srcClip == nil {
+			return errClipNotFound
+		}
 
-	// 推送历史快照 + 替换片段在事务内原子完成 (H-2)
-	if err := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
+		targetSet := make(map[int64]bool, len(body.TargetClipIDs))
+		for _, tid := range body.TargetClipIDs {
+			targetSet[tid] = true
+		}
+		for i := range clips {
+			if targetSet[clips[i].ID] {
+				clips[i].TX = srcClip.TX
+				clips[i].TY = srcClip.TY
+				clips[i].Scale = srcClip.Scale
+				clips[i].Rotation = srcClip.Rotation
+				clips[i].FitMode = srcClip.FitMode
+				clips[i].FlipH = srcClip.FlipH
+				clips[i].FlipV = srcClip.FlipV
+				clips[i].Brightness = srcClip.Brightness
+				clips[i].Contrast = srcClip.Contrast
+				clips[i].Saturation = srcClip.Saturation
+				clips[i].Temperature = srcClip.Temperature
+				clips[i].Tint = srcClip.Tint
+				clips[i].Volume = srcClip.Volume
+				clips[i].Muted = srcClip.Muted
+				clips[i].FadeInSec = srcClip.FadeInSec
+				clips[i].FadeOutSec = srcClip.FadeOutSec
+				clips[i].Speed = srcClip.Speed
+				clips[i].Reverse = srcClip.Reverse
+			}
+		}
+
+		if err := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); err != nil {
+			return err
+		}
+		var lerr error
+		result, lerr = s.d.Store.ListClips(pid)
+		return lerr
+	}); err != nil {
+		if errors.Is(err, errClipNotFound) {
+			c.JSON(400, gin.H{"error": "source clip not found"})
+		} else {
+			c.JSON(500, gin.H{"error": err.Error()})
+		}
 		return
 	}
-	result, _ := s.d.Store.ListClips(pid)
 	s.logAction(c, pid, "copy_attrs", cid, mustJSON(map[string]any{"target_ids": body.TargetClipIDs}))
 	c.JSON(200, gin.H{"clips": result})
 }
@@ -3187,41 +3192,50 @@ func (s *server) replaceHandler(c *gin.Context) {
 		return
 	}
 
-	clips, err := s.d.Store.ListClips(pid)
-	if err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
-		return
-	}
-	idx := -1
-	for i, cl := range clips {
-		if cl.ID == cid {
-			idx = i
-			break
+	// P1-1 v3.6: 用 WithLock 串行化「读 clips → 替换 source → 写回」整段临界区
+	// GetSource 和源校验在锁外完成（source 元数据 ready 后不可变，无需锁保护）
+	var result []store.Clip
+	if err := s.d.Store.WithLock(func() error {
+		clips, lerr := s.d.Store.ListClips(pid)
+		if lerr != nil {
+			return lerr
 		}
-	}
-	if idx < 0 {
-		c.JSON(400, gin.H{"error": "clip not found"})
+		idx := -1
+		for i, cl := range clips {
+			if cl.ID == cid {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return errClipNotFound
+		}
+
+		newSrcFps := effectiveFPS(src.Fps, s.d.FPS)
+		clips[idx].SourceID = body.SourceID
+		clips[idx].FrameFPS = newSrcFps
+		maxFrame := timeline.SecondsToFrames(src.DurationSec, newSrcFps)
+		if clips[idx].InFrame >= maxFrame {
+			clips[idx].InFrame = 0
+		}
+		if clips[idx].OutFrame > maxFrame || clips[idx].OutFrame <= clips[idx].InFrame {
+			clips[idx].OutFrame = maxFrame
+		}
+
+		if perr := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); perr != nil {
+			return perr
+		}
+		var rlerr error
+		result, rlerr = s.d.Store.ListClips(pid)
+		return rlerr
+	}); err != nil {
+		if errors.Is(err, errClipNotFound) {
+			c.JSON(400, gin.H{"error": err.Error()})
+		} else {
+			c.JSON(500, gin.H{"error": err.Error()})
+		}
 		return
 	}
-
-	// 校验新源时长，裁剪 in/out 到有效范围
-	newSrcFps := effectiveFPS(src.Fps, s.d.FPS)
-	clips[idx].SourceID = body.SourceID
-	clips[idx].FrameFPS = newSrcFps
-	maxFrame := timeline.SecondsToFrames(src.DurationSec, newSrcFps)
-	if clips[idx].InFrame >= maxFrame {
-		clips[idx].InFrame = 0
-	}
-	if clips[idx].OutFrame > maxFrame || clips[idx].OutFrame <= clips[idx].InFrame {
-		clips[idx].OutFrame = maxFrame
-	}
-
-	// 推送历史快照 + 替换片段在事务内原子完成 (H-2)
-	if err := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
-		return
-	}
-	result, _ := s.d.Store.ListClips(pid)
 	s.logAction(c, pid, "replace", cid, mustJSON(map[string]any{"source_id": body.SourceID}))
 	c.JSON(200, gin.H{"clips": result})
 }
@@ -3247,29 +3261,38 @@ func (s *server) setClipSpeed(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "speed must be between 0.25 and 4.0"})
 		return
 	}
-	clips, err := s.d.Store.ListClips(pid)
-	if err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
-		return
-	}
-	idx := -1
-	for i, cl := range clips {
-		if cl.ID == cid {
-			idx = i
-			break
+	// P1-1 v3.6: 用 WithLock 串行化「读 clips → 修改 Speed → 写回」整段临界区，防 TOCTOU 丢失更新
+	var result []store.Clip
+	if err := s.d.Store.WithLock(func() error {
+		clips, err := s.d.Store.ListClips(pid)
+		if err != nil {
+			return err
 		}
-	}
-	if idx < 0 {
-		c.JSON(400, gin.H{"error": "clip not found"})
+		idx := -1
+		for i, cl := range clips {
+			if cl.ID == cid {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return errClipNotFound
+		}
+		clips[idx].Speed = body.Speed
+		if err := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); err != nil {
+			return err
+		}
+		var lerr error
+		result, lerr = s.d.Store.ListClips(pid)
+		return lerr
+	}); err != nil {
+		if errors.Is(err, errClipNotFound) {
+			c.JSON(400, gin.H{"error": err.Error()})
+		} else {
+			c.JSON(500, gin.H{"error": err.Error()})
+		}
 		return
 	}
-	clips[idx].Speed = body.Speed
-	// 推送历史快照 + 替换片段在事务内原子完成 (H-2)
-	if err := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
-		return
-	}
-	result, _ := s.d.Store.ListClips(pid)
 	s.logAction(c, pid, "speed", cid, mustJSON(map[string]any{"speed": body.Speed}))
 	c.JSON(200, gin.H{"clips": result})
 }
@@ -3296,30 +3319,39 @@ func (s *server) setClipVolume(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "volume must be between 0 and 3.0"})
 		return
 	}
-	clips, err := s.d.Store.ListClips(pid)
-	if err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
-		return
-	}
-	idx := -1
-	for i, cl := range clips {
-		if cl.ID == cid {
-			idx = i
-			break
+	// P1-1 v3.6: 用 WithLock 串行化「读 clips → 修改 Volume/Muted → 写回」整段临界区
+	var result []store.Clip
+	if err := s.d.Store.WithLock(func() error {
+		clips, err := s.d.Store.ListClips(pid)
+		if err != nil {
+			return err
 		}
-	}
-	if idx < 0 {
-		c.JSON(400, gin.H{"error": "clip not found"})
+		idx := -1
+		for i, cl := range clips {
+			if cl.ID == cid {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return errClipNotFound
+		}
+		clips[idx].Volume = body.Volume
+		clips[idx].Muted = body.Muted
+		if err := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); err != nil {
+			return err
+		}
+		var lerr error
+		result, lerr = s.d.Store.ListClips(pid)
+		return lerr
+	}); err != nil {
+		if errors.Is(err, errClipNotFound) {
+			c.JSON(400, gin.H{"error": err.Error()})
+		} else {
+			c.JSON(500, gin.H{"error": err.Error()})
+		}
 		return
 	}
-	clips[idx].Volume = body.Volume
-	clips[idx].Muted = body.Muted
-	// 推送历史快照 + 替换片段在事务内原子完成 (H-2)
-	if err := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
-		return
-	}
-	result, _ := s.d.Store.ListClips(pid)
 	s.logAction(c, pid, "volume", cid, mustJSON(map[string]any{"volume": body.Volume, "muted": body.Muted}))
 	c.JSON(200, gin.H{"clips": result})
 }
@@ -3567,33 +3599,40 @@ func (s *server) reverseHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
-	clips, err := s.d.Store.ListClips(pid)
-	if err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
-		return
-	}
-	idx := -1
-	for i, cl := range clips {
-		if cl.ID == cid {
-			idx = i
-			break
+	// P1-1 v3.6: 用 WithLock 串行化「读 clips → beforeSnapshot → 修改 Reverse → 写回」整段临界区
+	var result []store.Clip
+	var beforeSnapshot string
+	if err := s.d.Store.WithLock(func() error {
+		clips, lerr := s.d.Store.ListClips(pid)
+		if lerr != nil {
+			return lerr
 		}
-	}
-	if idx < 0 {
-		c.JSON(400, gin.H{"error": "clip not found"})
+		idx := -1
+		for i, cl := range clips {
+			if cl.ID == cid {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return errClipNotFound
+		}
+		beforeSnapshot = clipsSnapshotJSON(clips)
+		clips[idx].Reverse = body.Reverse
+		if perr := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); perr != nil {
+			return perr
+		}
+		var rlerr error
+		result, rlerr = s.d.Store.ListClips(pid)
+		return rlerr
+	}); err != nil {
+		if errors.Is(err, errClipNotFound) {
+			c.JSON(400, gin.H{"error": err.Error()})
+		} else {
+			c.JSON(500, gin.H{"error": err.Error()})
+		}
 		return
 	}
-	// 先保存修改前快照，避免就地修改 clips 后 before_state 与 after_state 相同 (H3)
-	beforeSnapshot := clipsSnapshotJSON(clips)
-	clips[idx].Reverse = body.Reverse
-	// 推送历史快照 + 替换片段在事务内原子完成 (H-2)
-	if err := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
-		return
-	}
-	result, _ := s.d.Store.ListClips(pid)
-	// reverse 是结构操作，写入 clips 前后快照 (Task 4.1 Step 1)
-	// beforeSnapshot 是 reverse 前状态，result 是 reverse 后状态
 	s.logActionSnapshot(c, pid, "reverse", cid, mustJSON(map[string]any{"reverse": body.Reverse}), beforeSnapshot, clipsSnapshotJSON(result))
 	c.JSON(200, gin.H{"clips": result})
 }
@@ -4347,96 +4386,113 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "too many plan items (max 200)"})
 		return
 	}
-	// 获取当前 clips 转为 TClip 以便调用纯函数
-	cs, err := s.d.Store.ListClips(pid)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	tcs := toTClips(cs)
-	// 逐项应用
+	// P1-2 v3.6: 用 WithLock 串行化「读 clips → 逐项应用计划 → 写回」整段临界区，防 TOCTOU 丢失更新。
+	// 锁内二次校验 plan.Status，防止两个并发请求都在锁外看到 'pending' 导致重复应用。
+	var result []store.Clip
 	var skipped []map[string]any
-	for i, item := range planData.Items {
-		// F2 修复：按稳定 clip_id 解析目标片段（优先），clip_index 仅作旧版兼容回退。
-		// 每次都在「当前」tcs 上重新解析，使 split/delete 等改变数组长度的操作不会
-		// 导致后续 item 的引用漂移（intra-apply drift），且跨生成→应用间隙的编辑
-		// （cross-session drift）也能通过稳定 ID 正确命中，片段已删除则跳过。
-		clip, idx, ok := resolvePlanClip(tcs, item.ClipID, item.ClipIndex)
-		if !ok {
-			if item.ClipID != 0 {
-				skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "clip not found (may have been deleted)"})
-			} else {
-				skipped = append(skipped, map[string]any{"item_index": i, "clip_index": item.ClipIndex, "reason": "clip_index out of range"})
-			}
-			continue
+	var alreadyApplied bool
+	if err := s.d.Store.WithLock(func() error {
+		p, gerr := s.d.Store.GetAIPlan(planID)
+		if gerr != nil {
+			return gerr
 		}
-		switch item.Action {
-		case "split":
-			fps := clip.FrameFPS
-			if fps <= 0 {
-				fps = s.d.FPS
-			}
-			speed := clip.Speed
-			if speed <= 0 {
-				speed = 1.0
-			}
-			// at_sec 是时间线秒，需乘 fps*speed 得到源帧偏移（与 freezeHandler 一致）
-			offset := int(item.AtSec * float64(fps) * speed)
-			if offset <= 0 || offset >= clip.Len() {
-				skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "at_sec out of range"})
-				continue
-			}
-			newTcs, splitErr := timeline.Split(tcs, clip.ID, offset)
-			if splitErr != nil {
-				skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": splitErr.Error()})
-				continue
-			}
-			tcs = newTcs
-		case "delete":
-			newTcs, delErr := timeline.Delete(tcs, clip.ID)
-			if delErr != nil {
-				skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": delErr.Error()})
-				continue
-			}
-			tcs = newTcs
-		case "transform":
-			for name, val := range item.Fields {
-				if err := applyTransformField(&tcs[idx], name, val); err != nil {
-					skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": err.Error()})
+		if p == nil {
+			return errors.New("plan not found")
+		}
+		if p.Status != "pending" {
+			// 并发 apply：另一个请求已经成功应用了此 plan，返回当前 clips 即可（幂等）
+			alreadyApplied = true
+			var lerr error
+			result, lerr = s.d.Store.ListClips(pid)
+			return lerr
+		}
+		cs, lerr := s.d.Store.ListClips(pid)
+		if lerr != nil {
+			return lerr
+		}
+		tcs := toTClips(cs)
+		for i, item := range planData.Items {
+			clip, idx, ok := resolvePlanClip(tcs, item.ClipID, item.ClipIndex)
+			if !ok {
+				if item.ClipID != 0 {
+					skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "clip not found (may have been deleted)"})
+				} else {
+					skipped = append(skipped, map[string]any{"item_index": i, "clip_index": item.ClipIndex, "reason": "clip_index out of range"})
 				}
-			}
-		case "speed":
-			if item.Speed < 0.25 || item.Speed > 4.0 {
-				skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "speed out of range"})
 				continue
 			}
-			tcs[idx].Speed = item.Speed
-		default:
-			skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "unknown action: " + item.Action})
+			switch item.Action {
+			case "split":
+				fps := clip.FrameFPS
+				if fps <= 0 {
+					fps = s.d.FPS
+				}
+				speed := clip.Speed
+				if speed <= 0 {
+					speed = 1.0
+				}
+				offset := int(item.AtSec * float64(fps) * speed)
+				if offset <= 0 || offset >= clip.Len() {
+					skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "at_sec out of range"})
+					continue
+				}
+				newTcs, splitErr := timeline.Split(tcs, clip.ID, offset)
+				if splitErr != nil {
+					skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": splitErr.Error()})
+					continue
+				}
+				tcs = newTcs
+			case "delete":
+				newTcs, delErr := timeline.Delete(tcs, clip.ID)
+				if delErr != nil {
+					skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": delErr.Error()})
+					continue
+				}
+				tcs = newTcs
+			case "transform":
+				for name, val := range item.Fields {
+					if aerr := applyTransformField(&tcs[idx], name, val); aerr != nil {
+						skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": aerr.Error()})
+					}
+				}
+			case "speed":
+				if item.Speed < 0.25 || item.Speed > 4.0 {
+					skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "speed out of range"})
+					continue
+				}
+				tcs[idx].Speed = item.Speed
+			default:
+				skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "unknown action: " + item.Action})
+			}
 		}
-	}
-	// 全部冲突时（len(items)>0 且全部 skipped）不修改任何片段，
-	// 跳过 PushHistoryAndReplaceTx 避免写入无意义的快照；仍更新 plan 状态并返回 207 (L-06 审核修复)。
-	if len(planData.Items) > 0 && len(skipped) == len(planData.Items) {
-		if err := s.d.Store.UpdateAIPlanStatus(planID, "applied"); err != nil {
-			log.Printf("update ai_plan status failed: %v", err)
+		if len(planData.Items) > 0 && len(skipped) == len(planData.Items) {
+			if uerr := s.d.Store.UpdateAIPlanStatus(planID, "applied"); uerr != nil {
+				log.Printf("update ai_plan status failed (all-skipped path): %v", uerr)
+			}
+			var rlerr error
+			result, rlerr = s.d.Store.ListClips(pid)
+			return rlerr
 		}
-		s.logAction(c, pid, "apply_ai_plan", planID, "")
-		result, _ := s.d.Store.ListClips(pid)
-		c.JSON(http.StatusMultiStatus, gin.H{"clips": result, "skipped": skipped})
-		return
-	}
-	// 推送历史快照 + 替换片段在事务内原子完成 (H-2)
-	if err := s.d.Store.PushHistoryAndReplaceTx(pid, toClipInputs(tcs)); err != nil {
+		if perr := s.d.Store.PushHistoryAndReplaceTx(pid, toClipInputs(tcs)); perr != nil {
+			return perr
+		}
+		if uerr := s.d.Store.UpdateAIPlanStatus(planID, "applied"); uerr != nil {
+			// clips 已写入成功但 plan 状态更新失败，记录日志但不返回错误给客户端
+			// （下次 apply 会因 Status != "pending" 走 alreadyApplied 幂等路径）
+			log.Printf("update ai_plan status failed after push: %v", uerr)
+		}
+		var rlerr error
+		result, rlerr = s.d.Store.ListClips(pid)
+		return rlerr
+	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
-	}
-	if err := s.d.Store.UpdateAIPlanStatus(planID, "applied"); err != nil {
-		log.Printf("update ai_plan status failed: %v", err)
 	}
 	s.logAction(c, pid, "apply_ai_plan", planID, "")
-
-	result, _ := s.d.Store.ListClips(pid)
+	if alreadyApplied {
+		c.JSON(http.StatusOK, gin.H{"clips": result, "skipped": []map[string]any{{"reason": "plan already applied"}}})
+		return
+	}
 	if len(skipped) > 0 {
 		c.JSON(http.StatusMultiStatus, gin.H{"clips": result, "skipped": skipped})
 		return

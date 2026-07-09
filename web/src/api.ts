@@ -35,7 +35,7 @@ export const initApiBaseFromStorage = () => {
 // 测试专用重置 helper（防止测试间 apiBase 污染）
 export const _resetApiBaseForTest = () => { apiBase = ""; };
 
-export type Project = { id: number; name: string; aspect?: string };
+export type Project = { id: number; name: string; aspect_ratio?: string };
 export type Source = { id: number; status: string; proxy_path: string; duration_sec: number; path: string; width?: number; height?: number; rotation?: number; fps?: number; bitrate?: number; codec?: string; quick_hash?: string; proxy480?: string; frame_count?: number; size_bytes?: number };
 export type Clip = { id: number; source_id: number; sort_order: number; in_frame: number; out_frame: number; group_id?: number; tx?: number; ty?: number; scale?: number; rotation?: number; fit_mode?: string; flip_h?: boolean; flip_v?: boolean; frame_fps?: number; speed?: number; volume?: number; muted?: boolean; brightness?: number; contrast?: number; saturation?: number; temperature?: number; tint?: number; fade_in_sec?: number; fade_out_sec?: number; reverse?: boolean };
 export type ClipTransform = { tx: number; ty: number; scale: number; rotation: number; fit_mode: string; flip_h: boolean; flip_v: boolean; brightness?: number; contrast?: number; saturation?: number; temperature?: number; tint?: number; fade_in_sec?: number; fade_out_sec?: number };
@@ -47,10 +47,11 @@ export type Marker = { id: number; project_id: number; position_sec: number; lab
 export type Keyframe = {
   id: number;
   clip_id: number;
-  property: string;   // tx/ty/scale/rotation/brightness/contrast/saturation
-  time_sec: number;   // 片段内时间位置（秒）
+  property: string;
+  time_sec: number;
   value: number;
-  easing: string;     // linear/ease_in/ease_out/ease_in_out
+  easing: string;
+  created_at?: string;
 };
 
 async function j<T>(res: Response): Promise<T> {
@@ -356,8 +357,8 @@ export const getAdoptionRate = (pid: number) =>
 export interface MissingItem { source_id: number; path: string; }
 // 孤儿文件条目（切片42 扩展：含 id 供删除用，duration_sec/codec/width/height 供展示）
 export interface OrphanItem { id: number; path: string; size: number; duration_sec?: number; codec?: string; width?: number; height?: number; }
-// 导出进度消息
-export interface ProgressMsg { type: string; pct?: number; msg?: string; }
+// 素材处理进度 WS 消息：后端 pubProgress 发送 {source_id, phase, status}
+export interface ProgressMsg { source_id: number; phase: string; status: string; }
 
 // F-06 会话冲突：openProject 返回 {ok, holder?}；409 时 holder 是占用会话标识
 export type OpenProjectResult = { ok: boolean; holder?: string };
@@ -391,22 +392,21 @@ export const deleteOrphanSource = (pid: number, sid: number) =>
     return r.json();
   });
 
-export function connectProgress(pid: number, onMsg: (m: ProgressMsg) => void): () => void {
+export function connectProgress(pid: number, onMsg: (m: ProgressMsg) => void, onOpen?: () => void): () => void {
   let ws: WebSocket | null = null;
   let closed = false;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  let retryCount = 0; // 连续失败次数，连接成功时重置
-  const MAX_RETRY = 10; // 最大重连次数，避免服务持续不可用时无限重连耗电
+  let retryCount = 0;
+  const MAX_RETRY = 10;
+  let firstOpen = true;
 
   const connect = () => {
     if (closed || retryCount >= MAX_RETRY) {
-      // 切片84：达到 MAX_RETRY 时输出诊断 warn（不含 pid/source_id），提示需刷新页面
       if (!closed && retryCount >= MAX_RETRY) {
         console.warn("WS reconnect gave up after", MAX_RETRY, "attempts; page refresh required");
       }
       return;
     }
-    // 切片51：空 apiBase 回退 location.origin（保持 PWA 行为），http→ws / https→wss
     const wsBase = (apiBase || location.origin).replace(/^http/, "ws");
     ws = new WebSocket(`${wsBase}/ws/progress?project_id=${pid}`);
     ws.onmessage = (e) => {
@@ -417,11 +417,12 @@ export function connectProgress(pid: number, onMsg: (m: ProgressMsg) => void): (
       }
     };
     ws.onopen = () => {
-      retryCount = 0; // 连接成功后重置计数（P1-D）
+      retryCount = 0;
+      // P2-1 v3.6: 首次连接不触发（mount 时已有 refresh），重连后触发补偿刷新以追回断连期间错过的终态消息
+      if (firstOpen) { firstOpen = false; } else { onOpen?.(); }
     };
     ws.onclose = () => {
       if (closed || retryCount >= MAX_RETRY) return;
-      // 指数退避：1s→2s→4s→...→30s 上限，避免服务持续不可用时高频重连耗电耗带宽（P1-D）
       const delay = Math.min(1000 * Math.pow(2, retryCount), 30000);
       retryCount++;
       reconnectTimer = setTimeout(connect, delay);

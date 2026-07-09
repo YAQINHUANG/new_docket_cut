@@ -2,6 +2,57 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v3.6] - 2026-07-10
+
+### 持续审查循环第 7 轮：并发 TOCTOU 修复 + 前后端协议对齐（P1 修复 6 项 + R2 修复 5 项）
+
+**目标**：执行 3 维度（安全/并发/前后端一致性）深度对抗审核，修复并发 TOCTOU 丢失更新漏洞、前后端字段不一致、WS 消息协议错位、素材库健壮性等问题，补全错误日志和防御性幂等保护。
+
+#### 审查文档
+- `docs/review-v3.6-report.md`（3 维度审查报告，5 P1 + 7 P2；R2 复审 0 P0/0 新增 P1）
+
+#### Round 1 修复项（6 项 P1）
+
+**后端（P1-1 / P1-2）**：
+- **P1-1 5 个 handler TOCTOU 丢失更新**：`setClipSpeed`、`setClipVolume`、`reverseHandler`、`copyAttrsHandler`、`replaceHandler` 的「ListClips→修改→PushHistoryAndReplaceTx」临界区未加锁，并发请求可丢失更新。统一用 `WithLock` 包裹整段读改写，返回 400/500 正确 HTTP 语义，同时修复 `result, _ = ListClips()` 错误吞噬。
+- **P1-2 applyAIPlanHandler 并发安全**：锁内二次校验 `p.Status == "pending"`（防重复 apply）；恢复 `UpdateAIPlanStatus` 错误日志（不再 `_ =` 吞噬）；幂等响应 non-pending plan 返回 200 + `skipped` 原因。
+
+**前端（P1-3 / P1-4 / P1-5）**：
+- **P1-3 aspect_ratio 字段名不一致**：`Project` 接口 `aspect?` → `aspect_ratio?`，与后端 `ProjectResp.AspectRatio` json tag 对齐，修复宽高比持久化失效。
+- **P1-4 ProgressMsg 类型错误**：`ProgressMsg` 从 `{type, pct?, msg?}` 改为 `{source_id, phase, status}`，与后端 pubProgress 发送格式对齐；SourceLibrary 订阅正确字段。
+- **P1-5 SourceLibrary 错误态 + WS 节流**：fetch 失败展示错误信息+重试按钮；WS 消息 500ms 节流（防导入风暴）；终态正确识别（ready/failed/unsupported:*）；WS 重连后补偿刷新（onOpen 回调），追回断连期间错过的终态。
+
+**P2 附带修复**：
+- **P2-2 Keyframe 类型补充**：为 Keyframe 接口添加 `created_at: string` 字段，与后端 json tag 对齐。
+
+#### Round 2 对抗修复（5 项 R2 发现）
+
+- **R2-BE-1 applyAIPlan HTTP 语义**：nil plan 返回 500（而非 207 MultiStatus），non-pending plan 返回 200 幂等响应（正确 REST 语义）
+- **R2-BE-2 UpdateAIPlanStatus 错误日志**：恢复 log.Printf 输出错误上下文；注释说明下次 apply 走幂等路径
+- **R2-BE-3 冗余代码清理**：删除无意义的 `skipped = nil` 赋值
+- **R2-FE-1 WS 终态覆盖**：终态判断从 `ready/failed` 扩展为 `ready/failed/unsupported:*`，覆盖 codec 不支持场景
+- **R2-FE-2 WS 重连补偿**：connectProgress 新增 onOpen 可选回调，重连时触发 scheduleRefresh 追赶断连期间终态
+
+#### 验证
+- `go build ./...` 编译通过
+- `go test ./... -count=1` 全绿（13 包 ok，api 包 23.6s）
+- `npx tsc --noEmit` 零错误
+- `npx vitest run` 674 测试全绿（34 个测试文件）
+
+#### 审查轮次
+- Round 1：3 维度审查，5 P1 + 7 P2 发现
+- Round 2：2 subagent 对抗复审，0 P0 / 0 新增 P1，R2 发现 5 项中等级问题全部修复
+- **v3.6 审核循环正式收敛关闭** ✅
+
+#### 遗留事项（登记 v3.7）
+- R2-BE UpdateAIPlanStatus 失败导致 plan 保持 pending 的极端边界（当前锁内二次校验已幂等防护）
+- R2-FE refresh 无 mounted 守卫（React warning，与 EditorPage 行为一致）
+- R2-FE Source frame_count/size_bytes 字段后端未返回（优雅降级为空字符串）
+- D13 多用户 source 归属（v3.5 遗留）
+- B11 Playwright 端到端测试（v3.5 遗留）
+
+---
+
 ## [v3.5] - 2026-07-09
 
 ### 持续审查循环第 6 轮：多维度对抗性审核修复（P0 回归测试 + P1 修复 6 项）

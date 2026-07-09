@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, useRef, useCallback, memo } from "react";
 import { listSources, connectProgress, sourceFrameURL } from "./api";
-import type { Source } from "./api";
+import type { Source, ProgressMsg } from "./api";
 import { fmtDuration, fmtBitrate, fileFormat, fmtDims, fmtSize, fmtFrames } from "./mediaFmt";
 import { SourcePreviewModal } from "./SourcePreviewModal";
 
@@ -23,12 +23,11 @@ const STATUS_ICON: Record<string, string> = {
 export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, currentClipId, online = true }: { projectId: number; onAdd: (sourceId: number, mode: "insert" | "append") => void; currentClipId?: number; online?: boolean }) {
   const [sources, setSources] = useState<Source[]>([]);
   const [filterCodec, setFilterCodec] = useState("");
-  // 当前预览的素材对象；非空时渲染 SourcePreviewModal 弹窗
   const [previewSource, setPreviewSource] = useState<Source | null>(null);
-  // 加载态：首次加载时显示"加载中..."而非"暂无素材"，避免误导用户
   const [loading, setLoading] = useState(true);
+  // P1-5 v3.6: 错误态——listSources 失败时展示提示+重试按钮，不再静默吞错让用户看到永远转圈
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  // reqId: 竞态保护，快速切换项目时旧响应不覆盖新响应（K-1，与 EditorPage refreshReqId / StoragePanel reqIdRef 一致）
   const reqIdRef = useRef(0);
   const refresh = useCallback(async function refresh() {
     const reqId = ++reqIdRef.current;
@@ -36,20 +35,47 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
       const s = await listSources(projectId);
       if (reqId !== reqIdRef.current) return;
       setSources(s);
-    } catch {
-      // 忽略刷新失败，与 EditorPage 的 refresh 风格一致
+      setLoadError(null);
+    } catch (e) {
+      if (reqId !== reqIdRef.current) return;
+      setLoadError(e instanceof Error ? e.message : "加载失败");
     } finally {
       if (reqId === reqIdRef.current) setLoading(false);
     }
   }, [projectId]);
 
-  // K-3: 首次 mount 时 setSources([]) 是 no-op（初始值已是 []），无闪烁风险，无需 prevPidRef 模式
-  useEffect(() => { setLoading(true); setSources([]); refresh(); }, [projectId]);
+  useEffect(() => { setLoading(true); setLoadError(null); setSources([]); refresh(); }, [projectId]);
 
+  // P2-1 v3.6: WS 消息节流 500ms，且仅在素材到达终态（ready/failed）时触发 refresh，
+  // 避免批量转码时每条 progress 消息都全量刷新列表造成抖动
+  const wsThrottleRef = useRef<number | null>(null);
+  const wsPendingRef = useRef(false);
+  const scheduleRefresh = useCallback(() => {
+    if (wsThrottleRef.current !== null) { wsPendingRef.current = true; return; }
+    refresh();
+    wsThrottleRef.current = window.setTimeout(() => {
+      wsThrottleRef.current = null;
+      if (wsPendingRef.current) { wsPendingRef.current = false; refresh(); }
+    }, 500);
+  }, [refresh]);
   useEffect(() => {
-    const disconnect = connectProgress(projectId, () => refresh());
-    return () => disconnect();
-  }, [projectId]);
+    // isTerminalMsg: 判断是否为终态消息（需要刷新列表）
+    // ready=素材就绪；failed=失败；unsupported:xxx=编码不支持（均为终态）
+    // done=子阶段完成（probe/proxy/strips 等中间态，不需要刷新）
+    const isTerminal = (msg: ProgressMsg) =>
+      msg.status === "ready" || msg.status === "failed" || msg.status.startsWith("unsupported:");
+    const disconnect = connectProgress(projectId, (msg: ProgressMsg) => {
+      if (isTerminal(msg)) scheduleRefresh();
+    }, () => {
+      // WS 重连后补偿刷新，追回断连期间错过的终态消息
+      scheduleRefresh();
+    });
+    return () => {
+      disconnect();
+      if (wsThrottleRef.current !== null) { clearTimeout(wsThrottleRef.current); wsThrottleRef.current = null; }
+      wsPendingRef.current = false;
+    };
+  }, [projectId, scheduleRefresh]);
 
   const codecs = useMemo(() => [...new Set(sources.map((s) => s.codec).filter((c): c is string => !!c))], [sources]);
   const filtered = useMemo(
@@ -97,8 +123,14 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
           </select>
         </div>
       )}
-      {loading && filtered.length === 0 && <p style={{ color: "#888" }}>加载中...</p>}
-      {!loading && filtered.length === 0 && <p style={{ color: "#666" }}>暂无素材</p>}
+      {loading && filtered.length === 0 && !loadError && <p style={{ color: "#888" }}>加载中...</p>}
+      {loadError && (
+        <div style={{ color: "#ff6b6b", fontSize: 12 }}>
+          <p style={{ margin: "4px 0" }}>素材列表加载失败：{loadError}</p>
+          <button onClick={() => { setLoading(true); setLoadError(null); refresh(); }} style={{ fontSize: 12, minHeight: 30, padding: "4px 10px" }}>重试</button>
+        </div>
+      )}
+      {!loading && !loadError && filtered.length === 0 && <p style={{ color: "#666" }}>暂无素材</p>}
       {filtered.map((s) => {
         const isReady = s.status === "ready";
         const isMissing = s.status === "missing";

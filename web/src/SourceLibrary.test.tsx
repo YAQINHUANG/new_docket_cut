@@ -325,7 +325,8 @@ describe("SourceLibrary", () => {
     });
 
     // 触发 WS 回调（pid=1 的 refresh 开始，listSources(1) pending）
-    act(() => { wsCallback!({}); });
+    // P1-5/P2-1 v3.6: 必须传 status=ready 才会触发 refresh，且首次调用立即执行（throttle 首跳不延迟）
+    act(() => { wsCallback!({ source_id: 1, phase: "proxy", status: "ready" }); });
 
     // 立即切换 projectId 到 2（触发新的 refresh，reqId 递增）
     act(() => { rerender(<SourceLibrary projectId={2} onAdd={() => {}} />); });
