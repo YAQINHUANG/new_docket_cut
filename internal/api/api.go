@@ -766,6 +766,20 @@ func (s *server) processImport(src *store.Source, path, hash string, pid int64) 
 	}
 	s.d.Store.UpdateSourceMeta(src.ID, sm)
 	s.pubProgress(pid, src.ID, "complete", "ready")
+
+	// D13 v3.4: 导入流水线成功后删除 uploads 原文件（proxy720/480/strips/waveform 已基于其生成）。
+	// 消除 /files/uploads/* 的 IDOR 攻击面（多用户场景下用户 B 可猜测时间戳+文件名读取 A 的上传）。
+	// 仅删除 DataDir/uploads/ 下的文件（不影响 media_roots 下的导入文件，那些是用户自有文件）。
+	uploadDir := filepath.Join(s.d.DataDir, "uploads")
+	if absPath, err := filepath.Abs(path); err == nil {
+		if absUpload, err := filepath.Abs(uploadDir); err == nil {
+			if rel, err := filepath.Rel(absUpload, absPath); err == nil && !strings.HasPrefix(rel, "..") && rel != "." {
+				if err := os.Remove(absPath); err != nil {
+					log.Printf("D13: delete upload original failed src=%d path=%s: %v", src.ID, absPath, err)
+				}
+			}
+		}
+	}
 }
 
 func (s *server) pubProgress(pid, sid int64, phase, status string) {
@@ -1730,15 +1744,17 @@ func (s *server) relinkHandler(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "probe failed: " + err.Error()})
 		return
 	}
-	// 构建规格并匹配判定
+	// 构建规格并匹配判定（D1 v3.4: 新增 Codec 字段，防止 h264→hevc 同规格误匹配后 proxy 错误复用）
 	oldSpec := relink.Spec{
 		Hash:        src.QuickHash,
+		Codec:       src.Codec,
 		Width:       src.Width,
 		Height:      src.Height,
 		Fps:         src.Fps,
 		DurationSec: src.DurationSec,
 	}
 	newSpec := relink.Spec{
+		Codec:       meta.Codec,
 		Width:       meta.Width,
 		Height:      meta.Height,
 		Fps:         meta.Fps,
@@ -1750,6 +1766,30 @@ func (s *server) relinkHandler(c *gin.Context) {
 	}
 	// 匹配通过：更新源路径+元数据，状态置 ready
 	hash, _ := media.QuickHash(body.NewPath)
+
+	// D1 (v3.4): hash 不匹配（不同文件，即使规格匹配）必须强制重新生成 proxy，
+	// 否则会复用基于旧源生成的代理 → 预览与源不符（hash 不匹配即内容不同，proxy 必失效）。
+	// hash 完全相同（同一文件，仅路径变化）则保留 proxy。
+	forceRegenProxy := oldSpec.Hash == "" || oldSpec.Hash != hash
+	proxy720 := src.ProxyPath
+	proxy480 := src.Proxy480
+	stripDir := src.StripDir
+	waveformPath := src.WaveformPath
+	if forceRegenProxy {
+		// 删除旧 proxy/strip/waveform 文件（best-effort，失败不阻断；processImport 会重生成）
+		for _, p := range []string{src.ProxyPath, src.Proxy480, src.StripDir} {
+			if p != "" {
+				_ = os.Remove(p)
+			}
+		}
+		if src.WaveformPath != "" {
+			_ = os.Remove(src.WaveformPath)
+		}
+		proxy720 = ""
+		proxy480 = ""
+		stripDir = ""
+		waveformPath = ""
+	}
 	sm := store.SourceMeta{
 		QuickHash:    hash,
 		Codec:        meta.Codec,
@@ -1760,20 +1800,20 @@ func (s *server) relinkHandler(c *gin.Context) {
 		IsHDR:        meta.IsHDR,
 		DurationSec:  meta.DurationSec,
 		Bitrate:      meta.Bitrate,
-		Proxy720:     src.ProxyPath,
-		Proxy480:     src.Proxy480,
-		StripDir:     src.StripDir,
+		Proxy720:     proxy720,
+		Proxy480:     proxy480,
+		StripDir:     stripDir,
 		Status:       "ready",
-		WaveformPath: src.WaveformPath,
+		WaveformPath: waveformPath,
 	}
 	if err := s.d.Store.RelinkSource(sid, body.NewPath, sm); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	// 代理文件缺失时异步重新生成（不阻塞响应）
-	proxyMissing := src.ProxyPath == ""
+	// 代理文件缺失（或 D1 强制重生成）时异步重新生成（不阻塞响应）
+	proxyMissing := proxy720 == "" || forceRegenProxy
 	if !proxyMissing {
-		if _, err := os.Stat(src.ProxyPath); err != nil {
+		if _, err := os.Stat(proxy720); err != nil {
 			proxyMissing = true
 		}
 	}
@@ -3927,10 +3967,34 @@ func (s *server) deleteMarkerHandler(c *gin.Context) {
 // ---------------------------------------------------------------------------
 // Keyframe handlers (L-20)
 
-// keyframePropertyWhitelist 允许的关键帧属性白名单。
+// keyframePropertyWhitelist 允许的关键帧属性白名单 (D2 v3.4)。
+// 仅保留导出滤镜链能实现的色彩属性（brightness/contrast/saturation 通过 sendcmd 动态修改 eq 滤镜）。
+// tx/ty/scale/rotation 移除：导出 scale 用片段静态值、无 sendcmd 覆盖，
+// 允许这些属性会导致"预览动而导出静"的语义分叉（export.go:hasColorKeyframes 已正确过滤）。
 var keyframePropertyWhitelist = map[string]bool{
-	"tx": true, "ty": true, "scale": true, "rotation": true,
 	"brightness": true, "contrast": true, "saturation": true,
+}
+
+// keyframeValueRange 关键帧 value 的合法范围（按属性分组）(D10 v3.4)。
+// 与 transformHandler 的范围校验保持一致：brightness -1~1、contrast/saturation 0~3。
+// 防止 AI 计划或绕过前端的攻击者传入极端值（如 brightness=9999 → 全白帧）。
+var keyframeValueRange = map[string][2]float64{
+	"brightness":  {-1, 1},
+	"contrast":    {0, 3},
+	"saturation":  {0, 3},
+}
+
+// validateKeyframeValue 校验关键帧 value 是否在属性对应范围内 (D10 v3.4)。
+// 同时拒绝 NaN/Infinity（JSON 解码可能产生），防止污染 sendcmd 文件导致 ffmpeg 失败。
+func validateKeyframeValue(property string, value float64) bool {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return false
+	}
+	rng, ok := keyframeValueRange[property]
+	if !ok {
+		return false // 未在白名单的属性（已在 keyframePropertyWhitelist 拒绝）
+	}
+	return value >= rng[0] && value <= rng[1]
 }
 
 // keyframeEasingWhitelist 允许的缓动函数白名单 (M-3)。
@@ -3991,8 +4055,14 @@ func (s *server) addKeyframeHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid property"})
 		return
 	}
-	if body.TimeSec < 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "time_sec must be >= 0"})
+	// D7 v3.4: time_sec 双向校验 [0, MaxKeyframeTimeSec]，与 addMarkerHandler 一致
+	if body.TimeSec < 0 || body.TimeSec > store.MaxKeyframeTimeSec {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "time_sec out of range"})
+		return
+	}
+	// D10 v3.4: value 范围校验（按属性分组）+ 拒绝 NaN/Infinity
+	if !validateKeyframeValue(body.Property, body.Value) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "value out of range for property"})
 		return
 	}
 	easing := body.Easing
@@ -4036,21 +4106,27 @@ func (s *server) updateKeyframeHandler(c *gin.Context) {
 		return
 	}
 	// value 为 nil 时从 DB 读取当前值，避免单独更新 easing 时误置 0 (B11)
+	// 始终先 GetKeyframe 以获取 property（D10 v3.4 value 范围校验需要按属性分组）
+	existing, err := s.d.Store.GetKeyframe(kid)
+	if err != nil {
+		// 区分 DB 错误和 not found (P2)：sql.ErrNoRows → 404，其他 DB 错误 → 500
+		if errors.Is(err, sql.ErrNoRows) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "keyframe not found"})
+		} else {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		}
+		return
+	}
 	var value float64
 	if body.Value != nil {
 		value = *body.Value
-	} else {
-		kf, err := s.d.Store.GetKeyframe(kid)
-		if err != nil {
-			// 区分 DB 错误和 not found (P2)：sql.ErrNoRows → 404，其他 DB 错误 → 500
-			if errors.Is(err, sql.ErrNoRows) {
-				c.JSON(http.StatusNotFound, gin.H{"error": "keyframe not found"})
-			} else {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			}
+		// D10 v3.4: value 范围校验（按 existing.Property 分组）+ 拒绝 NaN/Infinity
+		if !validateKeyframeValue(existing.Property, value) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "value out of range for property"})
 			return
 		}
-		value = kf.Value
+	} else {
+		value = existing.Value
 	}
 	easing := ""
 	if body.Easing != nil {
@@ -4373,8 +4449,17 @@ func applyTransformField(tc *timeline.TClip, name string, val float64) error {
 		}
 		tc.Tint = val
 	case "fade_in_sec":
+		// D8 v3.4: fade 范围校验 [0, 60]，与 transformHandler 一致
+		// 防止 AI 计划传入极端值（如 fade_out_sec=999999 → afade=t=out:d=999999 → 音频完全静音）
+		if val < 0 || val > 60 {
+			return fmt.Errorf("fade_in_sec out of range: %v (must be 0 to 60)", val)
+		}
 		tc.FadeInSec = val
 	case "fade_out_sec":
+		// D8 v3.4: fade 范围校验 [0, 60]
+		if val < 0 || val > 60 {
+			return fmt.Errorf("fade_out_sec out of range: %v (must be 0 to 60)", val)
+		}
 		tc.FadeOutSec = val
 	default:
 		return fmt.Errorf("unknown field: %s", name)

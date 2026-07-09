@@ -1256,8 +1256,8 @@ func TestFreezeTransfersKeyframes(t *testing.T) {
 
 	// 添加 2 个关键帧：一个在 freeze 之前（2.0s），一个在 freeze 之后（5.0s）
 	// freeze 在 frame=90（即 3.0s 处）→ freezeTimeSec=3.0
-	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"scale","time_sec":2.0,"value":1.2,"easing":"linear"}`)
-	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"scale","time_sec":5.0,"value":1.8,"easing":"linear"}`)
+	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"contrast","time_sec":2.0,"value":1.2,"easing":"linear"}`)
+	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"contrast","time_sec":5.0,"value":1.8,"easing":"linear"}`)
 
 	// 调用 freeze handler
 	r := post(fmt.Sprintf("/projects/%d/clips/%d/freeze", proj.ID, origID), `{"frame":90}`)
@@ -1336,8 +1336,8 @@ func TestFreezeAtLastFrame(t *testing.T) {
 	// freeze 在 frame=299 (clip.Out=300, frame+1=300 >= Out → 无 right 片段)
 	// freezeTimeSec = (299-0)/30 = 9.9667s，freezeEndSec = 9.9667 + 1/30 ≈ 10.0s
 	// 关键帧 time_sec < 10.0 时留在 left（沿用原 ID，防止负 time_sec）
-	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"scale","time_sec":9.97,"value":2.0,"easing":"linear"}`)
-	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"scale","time_sec":9.99,"value":2.5,"easing":"linear"}`)
+	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"contrast","time_sec":9.97,"value":2.0,"easing":"linear"}`)
+	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"contrast","time_sec":9.99,"value":2.5,"easing":"linear"}`)
 
 	// 调用 freeze handler
 	r := post(fmt.Sprintf("/projects/%d/clips/%d/freeze", proj.ID, origID), `{"frame":299}`)
@@ -1553,8 +1553,8 @@ func TestSplitTransfersKeyframes(t *testing.T) {
 
 	// 添加 2 个关键帧：split 前（2.0s）和 split 后（5.0s）
 	// split 在 frame=90 → splitTimeSec = 90/(30*1) = 3.0s
-	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"scale","time_sec":2.0,"value":1.2,"easing":"linear"}`)
-	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"scale","time_sec":5.0,"value":1.8,"easing":"linear"}`)
+	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"contrast","time_sec":2.0,"value":1.2,"easing":"linear"}`)
+	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"contrast","time_sec":5.0,"value":1.8,"easing":"linear"}`)
 
 	// 调用 splitHandler
 	r := post(fmt.Sprintf("/projects/%d/clips/split", proj.ID), fmt.Sprintf(`{"clip_id":%d,"offset":90}`, origID))
@@ -1642,8 +1642,8 @@ func TestSplitTransfersKeyframesWithSpeed(t *testing.T) {
 
 	// 添加 2 个关键帧：split 前（1.0s 时间线）和 split 后（4.0s 时间线）
 	// split 在源 frame=120 → splitTimeSec = 120/(30*2) = 2.0s（时间线秒）
-	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"scale","time_sec":1.0,"value":1.2,"easing":"linear"}`)
-	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"scale","time_sec":4.0,"value":1.8,"easing":"linear"}`)
+	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"contrast","time_sec":1.0,"value":1.2,"easing":"linear"}`)
+	post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, origID), `{"property":"contrast","time_sec":4.0,"value":1.8,"easing":"linear"}`)
 
 	// 调用 splitHandler
 	r = post(fmt.Sprintf("/projects/%d/clips/split", proj.ID), fmt.Sprintf(`{"clip_id":%d,"offset":120}`, origID))
@@ -3504,14 +3504,20 @@ func TestRelinkSource(t *testing.T) {
 	proxyPath := filepath.Join(tmp, "proxy", fmt.Sprintf("%d.mp4", src.ID))
 	os.MkdirAll(filepath.Dir(proxyPath), 0755)
 	os.WriteFile(proxyPath, []byte("proxy"), 0644)
-	st.UpdateSourceMeta(src.ID, store.SourceMeta{
-		QuickHash: "abc123", Codec: "h264", Width: 1920, Height: 1080,
-		Fps: 30, DurationSec: 10, Status: "ready", Proxy720: proxyPath,
-	})
-
-	// 新路径（在 MediaRoots 下）
+	// 新路径（在 MediaRoots 下）—— 先创建以便计算真实 hash
 	newPath := filepath.Join(tmp, "new_video.mp4")
 	os.WriteFile(newPath, []byte("dummy"), 0644)
+	// D1 v3.4: 用新文件的真实 hash 作为 source.QuickHash，模拟"同文件移动/改名"场景。
+	// 这样 relink 时 hash 匹配 → forceRegenProxy=false → 不触发异步 processImport → status 保持 ready。
+	// （若用假 hash "abc123"，D1 修复后会强制重生成 proxy，触发 processImport 在 dummy 文件上失败）
+	realHash, err := media.QuickHash(newPath)
+	if err != nil {
+		t.Fatalf("compute real hash: %v", err)
+	}
+	st.UpdateSourceMeta(src.ID, store.SourceMeta{
+		QuickHash: realHash, Codec: "h264", Width: 1920, Height: 1080,
+		Fps: 30, DurationSec: 10, Status: "ready", Proxy720: proxyPath,
+	})
 
 	t.Run("success", func(t *testing.T) {
 		r := post(fmt.Sprintf("/projects/%d/sources/%d/relink", proj.ID, src.ID),
@@ -3558,6 +3564,121 @@ func TestRelinkSource(t *testing.T) {
 			t.Fatalf("relink cross-project want 404 got %d", r.StatusCode)
 		}
 	})
+}
+
+// TestRelinkDifferentHashForcesProxyRegen (D1 v3.4) 验证 relink 到不同文件（hash 不匹配）时，
+// 即使规格匹配，旧 proxy 文件应被删除、DB 中 proxy 路径应被清空。
+// 修复前：sm.Proxy720 = src.ProxyPath 直接复用旧 proxy，导致预览与源不符。
+func TestRelinkDifferentHashForcesProxyRegen(t *testing.T) {
+	// mock probe：返回与 source 元数据匹配的 Meta（同 codec/分辨率/帧率/时长）
+	mockProbe := func(ctx context.Context, ffprobe, in string) (media.Meta, error) {
+		return media.Meta{
+			Codec: "h264", Width: 1920, Height: 1080, Fps: 30,
+			DurationSec: 10, HasAudio: true,
+		}, nil
+	}
+	srv, st, tmp := testServerWithDataDir(t, mockProbe)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 创建 source，QuickHash="abc123"（与新文件 hash 必然不同，因新文件内容为 "dummy"）
+	src, _ := st.CreateSource(proj.ID, "/old/1.mp4")
+	proxyPath := filepath.Join(tmp, "proxy", fmt.Sprintf("%d.mp4", src.ID))
+	os.MkdirAll(filepath.Dir(proxyPath), 0755)
+	os.WriteFile(proxyPath, []byte("old proxy content"), 0644)
+	st.UpdateSourceMeta(src.ID, store.SourceMeta{
+		QuickHash: "abc123", Codec: "h264", Width: 1920, Height: 1080,
+		Fps: 30, DurationSec: 10, Status: "ready", Proxy720: proxyPath,
+	})
+
+	// 新路径（在 tmp 下，pathAllowed 通过；hash 与 "abc123" 不同）
+	newPath := filepath.Join(tmp, "new_video.mp4")
+	os.WriteFile(newPath, []byte("dummy"), 0644)
+
+	r := post(fmt.Sprintf("/projects/%d/sources/%d/relink", proj.ID, src.ID),
+		fmt.Sprintf(`{"new_path":%q}`, newPath))
+	defer r.Body.Close()
+	if r.StatusCode != 200 {
+		t.Fatalf("relink want 200 got %d", r.StatusCode)
+	}
+
+	// 验证 DB 中 Proxy720 已被清空（强制重生成）
+	updated, _ := st.GetSource(src.ID)
+	if updated.ProxyPath != "" {
+		t.Fatalf("after relink with different hash, Proxy720 should be empty (force regen), got %q", updated.ProxyPath)
+	}
+
+	// 验证旧 proxy 文件已被删除
+	if _, err := os.Stat(proxyPath); !os.IsNotExist(err) {
+		t.Fatalf("old proxy file should be deleted, but stat err=%v", err)
+	}
+}
+
+// TestRelinkSameHashKeepsProxy (D1 v3.4) 验证 relink 到同一文件（hash 相同）时，proxy 应被保留。
+// 通过预先用 media.QuickHash 计算新文件的真实 hash，并设为 source.QuickHash，构造 hash 一致场景。
+func TestRelinkSameHashKeepsProxy(t *testing.T) {
+	mockProbe := func(ctx context.Context, ffprobe, in string) (media.Meta, error) {
+		return media.Meta{
+			Codec: "h264", Width: 1920, Height: 1080, Fps: 30,
+			DurationSec: 10, HasAudio: true,
+		}, nil
+	}
+	srv, st, tmp := testServerWithDataDir(t, mockProbe)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 先创建新文件并计算其真实 hash
+	newPath := filepath.Join(tmp, "same_video.mp4")
+	os.WriteFile(newPath, []byte("identical content for hash"), 0644)
+	realHash, err := media.QuickHash(newPath)
+	if err != nil {
+		t.Fatalf("compute real hash: %v", err)
+	}
+
+	// 创建 source，QuickHash 设为新文件的真实 hash（模拟同文件移动/改名场景）
+	src, _ := st.CreateSource(proj.ID, "/old/1.mp4")
+	proxyPath := filepath.Join(tmp, "proxy", fmt.Sprintf("%d.mp4", src.ID))
+	os.MkdirAll(filepath.Dir(proxyPath), 0755)
+	os.WriteFile(proxyPath, []byte("proxy"), 0644)
+	st.UpdateSourceMeta(src.ID, store.SourceMeta{
+		QuickHash: realHash, Codec: "h264", Width: 1920, Height: 1080,
+		Fps: 30, DurationSec: 10, Status: "ready", Proxy720: proxyPath,
+	})
+
+	r := post(fmt.Sprintf("/projects/%d/sources/%d/relink", proj.ID, src.ID),
+		fmt.Sprintf(`{"new_path":%q}`, newPath))
+	defer r.Body.Close()
+	if r.StatusCode != 200 {
+		t.Fatalf("relink want 200 got %d", r.StatusCode)
+	}
+
+	// hash 相同 → proxy 应被保留
+	updated, _ := st.GetSource(src.ID)
+	if updated.ProxyPath != proxyPath {
+		t.Fatalf("same hash should keep proxy, want %q got %q", proxyPath, updated.ProxyPath)
+	}
+	// proxy 文件应仍存在
+	if _, err := os.Stat(proxyPath); err != nil {
+		t.Fatalf("proxy file should still exist, stat err=%v", err)
+	}
 }
 
 // TestFrameHandlerNegativeSec 验证 frameHandler 拒绝负数 sec (P2)。
@@ -4107,6 +4228,51 @@ func TestWriteHandlersProjectOwnership(t *testing.T) {
 				t.Fatalf("%s nonexistent project want 404 got %d", c.name, resp.StatusCode)
 			}
 		})
+	}
+}
+
+// TestKeyframeWhitelistRejectsNonColor (D2 v3.4) 验证后端拒绝 tx/ty/scale/rotation 关键帧。
+// 修复前：白名单包含这 4 个属性，但导出不实现它们的动画 → 预览动而导出静。
+// 修复后：仅 brightness/contrast/saturation 允许。
+func TestKeyframeWhitelistRejectsNonColor(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+	var listResp struct{ Clips []store.Clip }
+	json.NewDecoder(get(fmt.Sprintf("/projects/%d/clips", proj.ID)).Body).Decode(&listResp)
+	clipID := listResp.Clips[0].ID
+
+	// 这 4 个属性应被拒绝（导出无法实现动画，禁止创建防预览导出分叉）
+	for _, prop := range []string{"tx", "ty", "scale", "rotation"} {
+		r := post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, clipID),
+			fmt.Sprintf(`{"property":%q,"time_sec":1.0,"value":0.5,"easing":"linear"}`, prop))
+		r.Body.Close()
+		if r.StatusCode != 400 {
+			t.Fatalf("property %q want 400 (rejected by whitelist) got %d", prop, r.StatusCode)
+		}
+	}
+
+	// 这 3 个色彩属性应被接受
+	for _, prop := range []string{"brightness", "contrast", "saturation"} {
+		r := post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, clipID),
+			fmt.Sprintf(`{"property":%q,"time_sec":1.0,"value":0.5,"easing":"linear"}`, prop))
+		r.Body.Close()
+		if r.StatusCode != 200 && r.StatusCode != 201 {
+			t.Fatalf("property %q want 200/201 (color keyframe allowed) got %d", prop, r.StatusCode)
+		}
 	}
 }
 

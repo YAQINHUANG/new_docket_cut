@@ -2,6 +2,68 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v3.4] - 2026-07-09
+
+### 持续审查循环第 5 轮：多维度对抗性审核修复（D1-D16）
+
+**目标**：执行 4 维度（安全/正确性/性能/测试覆盖）深度代码审核 + 9 场景红队对抗性审查，
+修复 5 项 P1（D1-D5）+ 10 项 P2（D7-D16）缺陷，补全 6 类对抗性回归测试，
+关闭 v3.3 登记的 F5-kf / F9 / F10 / F11 / B11 五项遗留事项。
+
+#### 修复项（15 项：5 P1 + 10 P2）
+
+**P1（5 项）**：
+- **D1 relink codec 污染**（F9 关闭）：`relink.Spec` 新增 `Codec` 字段，`Match()` 在 hash 不匹配时强制 codec 一致；`relinkHandler` hash 变化时 `forceRegenProxy` 删除旧 720p/480p/strip/waveform 并重生成，防止 h264→hevc 误匹配导致代理污染。
+- **D2 关键帧属性白名单收窄**（F5-kf 关闭）：`keyframePropertyWhitelist` 从 7 属性（tx/ty/scale/rotation/brightness/contrast/saturation）收窄到 3 属性（brightness/contrast/saturation），前端 `ParamPanel` 移除 scale/rotation 的 kfButton，与后端白名单对齐防越权写入。
+- **D3 fade 负数/超大值**：`ParamPanel` 淡入/淡出 onChange 钳制到 `[0, 10]`，`Math.min(10, Math.max(0, v))`，防止负数或 999s 传后端。
+- **D4 关键帧时间超出片段时长**：`handleAddKeyframe` 用 `clipDurSec(currentClip, sources)` 钳制 `timeInClip` 到 `[0, clipDur]`，防滚动到末尾后 centerSec 超出片段时长产生无效关键帧。
+- **D5 批量删除双击**：`handleBatchDelete` 用 `deletingRef` 防双击，第一次 await 期间第二次点击直接 return，防 `selectedClipIds` 未清空时复用闭包发起第二次 API 导致状态不一致。
+
+**P2（10 项）**：
+- **D7 关键帧 time_sec 上限**：`store.MaxKeyframeTimeSec = 86400` 常量，`addKeyframeHandler` 校验 `time_sec ∈ [0, 86400]`，防 99999s 无效关键帧。
+- **D8 AI 计划 fade 范围**：`applyTransformField` 对 `fade_in_sec`/`fade_out_sec` 校验 `[0, 60]`，防 LLM 生成负数或超大值。
+- **D9 零/负时长片段**：`AppendClipWithFPS` 拒绝 `outFrame <= inFrame` 返回错误；`ReplaceClipsTx` 对非正时长日志警告（不阻塞兼容旧数据）。
+- **D10 关键帧值范围**：`keyframeValueRange` 表（brightness [-1,1] / contrast [0,3] / saturation [0,3]）+ `validateKeyframeValue` 防 NaN/Inf；`addKeyframeHandler`/`updateKeyframeHandler` 校验（update 先 GetKeyframe 读 property 再按类型校验）。
+- **D11 操作日志内存放大**：`ListActionTimeline` SQL 移除 `before_state`/`after_state` SELECT，避免大 JSON 加载到内存（200 条 × 数百 KB）。
+- **D12 旧快照 keyframes nil 守卫**（F10/F11 关闭）：`restoreProjectTx` 的 keyframes DELETE+INSERT 包 `if data.Keyframes != nil`，旧格式快照（无 keyframes 字段）不误删现有 keyframes。
+- **D13 IDOR 上传文件清理**：`processImport` 成功后删除 `uploads/` 原始文件（`filepath.Rel` 校验在 uploads 目录内），缩小 IDOR 攻击面。
+- **D15 手势期间 30s 定时器暂停**：`PreviewPlayer.onPointerDown`（size===1）`clearTimeout(transformModeTimer)`，`onPointerUp`（size===0）`resetTransformModeTimer()`，防双指缩放/旋转中途被自动退出变换模式。
+- **D6 clampScrollSec 上限**：`clampScrollSec` 增加 `timelineEndSec - centerOffsetSec` 上限，防滚动到末尾后继续拖拽导致 centerSec 超出片段时长；`timelineEndSec=0`（空项目）时不加上限防锁死。
+- **D16 对抗性回归测试**（B11 部分关闭）：新增 6 类 8 个测试覆盖 D3/D4/D5/D6/D15 边缘场景。
+
+#### 新增测试（后端 8 + 前端 8 = 16）
+
+**后端**（`internal/relink/match_test.go` 4 + `internal/api/api_test.go` 4）：
+- `TestMatchCodecMismatchRejects` / `TestMatchCodecSameButHashDiffersMatches` / `TestMatchHashSameIgnoresCodec` / `TestMatchEmptyCodecBackwardCompat`（D1）
+- `TestRelinkDifferentHashForcesProxyRegen` / `TestRelinkSameHashKeepsProxy`（D1）
+- `TestKeyframeWhitelistRejectsNonColor`（D2）
+- 8 个 freeze/split 关键帧转移测试 fixture 从 `scale` 改为 `contrast`（D2 对齐）
+
+**前端**（`EditorPage.test.tsx` 4 + `ParamPanel.test.tsx` 3 + `PreviewPlayer.test.tsx` 1）：
+- `D4: handleAddKeyframe 在 scrollSec 超出片段时长时 → timeInClip 被钳到 clipDur`
+- `D5: handleBatchDelete 双击 → batchDeleteClips 只被调用 1 次`
+- `D6: onScroll(999) 当 totalSec=6 → scrollSec 钳到 6-3.25=2.75`
+- `D6: totalSec=0(空项目) → scrollSec 不被锁死，可自由滚动`
+- `D3: 淡入输入 -5 → onFadeChange 收到 0（钳到下限）`
+- `D3: 淡出输入 999 → onFadeChange 收到 10（钳到上限）`
+- `D3: 淡入输入 NaN → onFadeChange 不被调用（isNaN 守卫）`
+- `D15: 手势期间 30s 定时器暂停 → 推进 30s 不触发 onToggleTransformMode(false)`
+
+#### 审查文档
+- `docs/review-v3.4-report.md`（4 维度审查报告，16 项发现 D1-D16）
+- `docs/review-v3.4-adversarial.md`（9 场景红队对抗性报告 A1-A9）
+
+#### 验证
+- `go test ./... -short` 全绿（13 包 ok，含 relink/api 包新增测试）
+- 前端 `vitest run` 673 测试全绿（含 8 个 D16 对抗测试）
+- `tsc -b` + `npm run build` 全绿
+- v3.3 登记的 F5-kf / F9 / F10 / F11 / B11 五项遗留事项正式关闭。
+
+#### 登记 v3.5 后续轮次
+- D14 WS 协议字段对齐（前端类型 vs 后端 JSON 字段命名一致性）
+- D13 多用户场景 source 归属（当前单用户假设）
+- B11 Playwright 端到端集成测试（D16 已补单元层对抗测试）
+
 ## [v3.3] - 2026-07-09
 
 ### 持续审查循环第 4 轮：AI 计划下标漂移跨层修复（F2）

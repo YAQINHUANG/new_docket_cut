@@ -1091,6 +1091,41 @@ describe("v2.8 切片95 O-11 变换手势", () => {
       vi.useRealTimers();
     }
   });
+
+  // D15 v3.4: 手势期间（pointerDown→pointerUp 之间）30s 定时器暂停，推进 30s 不退出
+  it("D15: 手势期间 30s 定时器暂停 → 推进 30s 不触发 onToggleTransformMode(false)", () => {
+    vi.useFakeTimers();
+    try {
+      const onToggleTransformMode = vi.fn();
+      const { container } = render(
+        <PreviewPlayer {...baseProps} transformMode={true} onToggleTransformMode={onToggleTransformMode} />,
+      );
+      // 等待初始 30s 计时器调度
+      expect(onToggleTransformMode).not.toHaveBeenCalled();
+
+      // 模拟单指按下（pointerDown）→ 暂停 30s 计时器
+      const previewArea = container.querySelector('[data-testid="preview-area"]') as HTMLElement
+        ?? container.firstChild as HTMLElement;
+      act(() => {
+        previewArea.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, clientX: 100, clientY: 100, bubbles: true }));
+      });
+
+      // 推进 30s → 因手势期间定时器被暂停，不应触发退出
+      act(() => { vi.advanceTimersByTime(30000); });
+      expect(onToggleTransformMode).not.toHaveBeenCalled();
+
+      // 模拟手指抬起（pointerUp）→ 恢复 30s 计时器
+      act(() => {
+        previewArea.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, clientX: 100, clientY: 100, bubbles: true }));
+      });
+
+      // 再推进 30s → 恢复后应触发退出
+      act(() => { vi.advanceTimersByTime(30000); });
+      expect(onToggleTransformMode).toHaveBeenCalledWith(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 // ---- v2.8 切片97 测试盲区补全：transformMode UI 指示、gear 完整循环、volume clamp、进度条边界 ----

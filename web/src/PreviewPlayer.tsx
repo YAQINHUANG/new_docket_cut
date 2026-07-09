@@ -386,6 +386,11 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       gestureRef.current.startTransform = transform;
       gestureRef.current.startX = e.clientX;
       gestureRef.current.startY = e.clientY;
+      // D15 v3.4: 手势开始时暂停 30s 计时器，防止用户在双指缩放/旋转中途被自动退出变换模式
+      if (transformModeTimer.current) {
+        clearTimeout(transformModeTimer.current);
+        transformModeTimer.current = null;
+      }
     } else if (gestureRef.current.pointerStart.size === 2) {
       const pts = [...gestureRef.current.pointerStart.values()];
       gestureRef.current.startDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
@@ -459,6 +464,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     if (gestureRef.current.pointerStart.size === 0) {
       // 全部手指抬起时重置帧步进触发标志
       gestureRef.current.frameSwipeTriggered = false;
+      // D15 v3.4: 手势结束恢复 30s 计时器（onPointerDown 时已暂停）
+      resetTransformModeTimer();
     }
     // 从双指切回单指时，用剩余手指当前位置重置 pan 起点，防止跳变
     if (gestureRef.current.pointerStart.size === 1) {
@@ -467,7 +474,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       gestureRef.current.startY = rem.y;
       gestureRef.current.startTransform = transform;
     }
-  }, [transform]);
+  }, [transform, resetTransformModeTimer]);
 
   // F-02 弱网降级：弱网且 source 有 proxy480 时使用 480p 代理，否则 720p
   // 后端 480p 代理文件路径为 proxy/<sid>_480.mp4，与 720p 同目录

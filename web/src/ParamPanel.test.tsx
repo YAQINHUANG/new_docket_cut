@@ -278,6 +278,28 @@ describe("ParamPanel", () => {
     expect(onFadeChange).toHaveBeenCalledWith("fade_out_sec", 2);
   });
 
+  // D3 v3.4: fade_in_sec/fade_out_sec onChange 钳制到 [0, 10]，防止负数或超大值传后端
+  it("D3: 淡入输入 -5 → onFadeChange 收到 0（钳到下限）", () => {
+    const onFadeChange = vi.fn();
+    render(<ParamPanel {...baseProps} fadeInSec={0} onFadeChange={onFadeChange} />);
+    fireEvent.change(screen.getByLabelText("淡入(秒)"), { target: { value: "-5" } });
+    expect(onFadeChange).toHaveBeenCalledWith("fade_in_sec", 0);
+  });
+
+  it("D3: 淡出输入 999 → onFadeChange 收到 10（钳到上限）", () => {
+    const onFadeChange = vi.fn();
+    render(<ParamPanel {...baseProps} fadeOutSec={0} onFadeChange={onFadeChange} />);
+    fireEvent.change(screen.getByLabelText("淡出(秒)"), { target: { value: "999" } });
+    expect(onFadeChange).toHaveBeenCalledWith("fade_out_sec", 10);
+  });
+
+  it("D3: 淡入输入 NaN → onFadeChange 不被调用（isNaN 守卫）", () => {
+    const onFadeChange = vi.fn();
+    render(<ParamPanel {...baseProps} fadeInSec={0} onFadeChange={onFadeChange} />);
+    fireEvent.change(screen.getByLabelText("淡入(秒)"), { target: { value: "abc" } });
+    expect(onFadeChange).not.toHaveBeenCalled();
+  });
+
   it("fade inputs are disabled when no clip", () => {
     render(<ParamPanel {...baseProps} hasClip={false} />);
     expect((screen.getByLabelText("淡入(秒)") as HTMLInputElement).disabled).toBe(true);

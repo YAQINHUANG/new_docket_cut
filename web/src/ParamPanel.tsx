@@ -282,7 +282,8 @@ export const ParamPanel = memo(function ParamPanel({
             aria-label="缩放"
           />
         </label>
-        {kfButton("scale")}
+        {/* D2 v3.4: scale/rotation 关键帧按钮移除 —— 导出滤镜链不实现这些属性的动画，
+            保留会导致"预览动而导出静"的语义分叉。仅 brightness/contrast/saturation 有关键帧。 */}
         <label style={labelStyle}>
           旋转
           <input
@@ -295,7 +296,6 @@ export const ParamPanel = memo(function ParamPanel({
             aria-label="旋转"
           />
         </label>
-        {kfButton("rotation")}
       </div>
 
       {/* Row 3: Fit mode */}
@@ -480,7 +480,8 @@ export const ParamPanel = memo(function ParamPanel({
                 value={fadeInSec}
                 onChange={(e) => {
                   const v = parseFloat(e.target.value);
-                  if (!isNaN(v)) onFadeChange?.("fade_in_sec", v);
+                  // D3 v3.4: 钳制 [0, 10] 防负数（HTML min/max 仅为浏览器提示，用户可直接输入负数）
+                  if (!isNaN(v)) onFadeChange?.("fade_in_sec", Math.min(10, Math.max(0, v)));
                 }}
                 disabled={!hasClip}
                 style={{ ...inputStyle, marginLeft: 4 }}
@@ -498,7 +499,8 @@ export const ParamPanel = memo(function ParamPanel({
                 value={fadeOutSec}
                 onChange={(e) => {
                   const v = parseFloat(e.target.value);
-                  if (!isNaN(v)) onFadeChange?.("fade_out_sec", v);
+                  // D3 v3.4: 钳制 [0, 10] 防负数
+                  if (!isNaN(v)) onFadeChange?.("fade_out_sec", Math.min(10, Math.max(0, v)));
                 }}
                 disabled={!hasClip}
                 style={{ ...inputStyle, marginLeft: 4 }}

@@ -150,6 +150,8 @@ vi.mock("./timelineMath", () => ({
   totalSec: mockTotalSec,
   clipStartsSec: mockClipStartsSec,
   fpsOfClip: () => 30,
+  // D4 v3.4: handleAddKeyframe 调用 clipDurSec 兜底防 keyframe 超出片段时长
+  clipDurSec: () => 5,
 }));
 
 import { EditorPage } from "./EditorPage";
@@ -859,8 +861,9 @@ describe("EditorPage 跳剪辑点 / 首尾跳转 (O-18/O-22)", () => {
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
     // 初始 scrollSec=0，先滚到 3
+    // D6 v3.4: clampScrollSec 上限 = totalSec(6) - centerOffsetSec(3.25) = 2.75，3 被钳到 2.75
     act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(3); });
-    expect(timelinePropsHolder.current!.scrollSec).toBe(3);
+    expect(timelinePropsHolder.current!.scrollSec).toBe(2.75);
     // 点击「上一剪辑点」
     const btn = screen.getByText(/上一段/);
     await act(async () => { fireEvent.click(btn); });
@@ -883,6 +886,7 @@ describe("EditorPage 跳剪辑点 / 首尾跳转 (O-18/O-22)", () => {
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    // D6 v3.4: clampScrollSec 上限 = totalSec(6) - centerOffsetSec(3.25) = 2.75，3 被钳到 2.75
     act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(3); });
     const btn = screen.getByText(/下一段/);
     await act(async () => { fireEvent.click(btn); });
@@ -2589,5 +2593,104 @@ describe("EditorPage transformMode 集成 (切片97)", () => {
 
     // 切换片段后 transformMode 应被重置为 false
     await waitFor(() => expect(previewPropsHolder.current!.transformMode).toBe(false));
+  });
+});
+
+// ============================================================================
+// D16 v3.4 对抗性回归测试：验证 D1-D15 修复在边缘场景下不被绕过
+// ============================================================================
+import { batchDeleteClips as mockBatchDeleteClipsImport } from "./api";
+
+describe("EditorPage D16 对抗性回归 (v3.4)", () => {
+  beforeEach(() => { resetMocks(); });
+
+  // D4: handleAddKeyframe 钳制 timeInClip 到 [0, clipDurSec]
+  it("D4: handleAddKeyframe 在 scrollSec 超出片段时长时 → timeInClip 被钳到 clipDur", async () => {
+    const clip = { ...TEST_CLIP, id: 9, in_frame: 0, out_frame: 150 }; // 5s @ 30fps
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([clip]);
+    mockClipAtSec.mockReturnValue(clip);
+    mockTotalSec.mockReturnValue(5);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(paramPropsHolder.current).not.toBeNull());
+
+    // 滚动到 100s（远超片段时长 5s），clampScrollSec 会钳到上限
+    act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(100); });
+
+    const onAddKeyframe = paramPropsHolder.current!.onAddKeyframe as (p: string) => Promise<void>;
+    await act(async () => { await onAddKeyframe("contrast"); });
+
+    // addKeyframe 第 4 参数 timeInClip 应 <= clipDur(5)，不超
+    const callArgs = mockAddKeyframe.mock.calls[0];
+    expect(callArgs[3]).toBeLessThanOrEqual(5);
+    expect(callArgs[3]).toBeGreaterThanOrEqual(0);
+  });
+
+  // D5: handleBatchDelete 双击防护 - 第一次 await 期间第二次点击被忽略
+  it("D5: handleBatchDelete 双击 → batchDeleteClips 只被调用 1 次", async () => {
+    const clip = { ...TEST_CLIP, id: 9 };
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([clip]);
+    mockClipAtSec.mockReturnValue(clip);
+
+    // 控制 batchDeleteClips 的 Promise，等手动 resolve
+    let resolveBatch!: () => void;
+    const batchMock = vi.mocked(mockBatchDeleteClipsImport);
+    batchMock.mockReset();
+    batchMock.mockReturnValueOnce(new Promise((res) => { resolveBatch = () => res({ clips: [], deleted: 1 }); }));
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+
+    // 开启多选模式
+    const multiBtn = screen.getByText("多选");
+    act(() => { fireEvent.click(multiBtn); });
+
+    // 通过 onClipClick 选中片段（EditorPage 传给 Timeline 的回调）
+    const onClipClick = timelinePropsHolder.current!.onClipClick as (id: number) => void;
+    act(() => { onClipClick(9); });
+
+    // 双击「批量删除」
+    const delBtn = screen.getByText(/批量删除/);
+    await act(async () => {
+      fireEvent.click(delBtn);
+      fireEvent.click(delBtn); // 第二次应在 deletingRef.current=true 时被忽略
+    });
+
+    expect(batchMock).toHaveBeenCalledTimes(1);
+
+    // resolve 让 finally 执行
+    await act(async () => { resolveBatch(); await new Promise((r) => setTimeout(r, 10)); });
+  });
+
+  // D6: clampScrollSec 上限 - scrollSec 不能超过 timelineEndSec - centerOffsetSec
+  it("D6: onScroll(999) 当 totalSec=6 → scrollSec 钳到 6-3.25=2.75", async () => {
+    const CLIPS = [{ ...TEST_CLIP, id: 1 }, { ...TEST_CLIP, id: 2 }, { ...TEST_CLIP, id: 3 }];
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue(CLIPS);
+    mockClipAtSec.mockReturnValue(CLIPS[0]);
+    mockClipStartsSec.mockReturnValue([0, 2, 4]);
+    mockTotalSec.mockReturnValue(6);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+
+    act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(999); });
+    // centerOffsetSec = 195/60 = 3.25, 上限 = 6 - 3.25 = 2.75
+    expect(timelinePropsHolder.current!.scrollSec).toBe(2.75);
+  });
+
+  it("D6: totalSec=0(空项目) → scrollSec 不被锁死，可自由滚动", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([]);
+    mockTotalSec.mockReturnValue(0);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+
+    // 空项目时应能滚到任意正数（不被钳到 -centerOffsetSec）
+    act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(5); });
+    expect(timelinePropsHolder.current!.scrollSec).toBe(5);
   });
 });

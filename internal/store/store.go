@@ -17,6 +17,10 @@ import (
 // MaxMarkerPositionSec 标记点 position_sec 上限（24 小时），addMarker 与 restoreProjectTx 共用。
 const MaxMarkerPositionSec = 86400
 
+// MaxKeyframeTimeSec 关键帧 time_sec 上限（24 小时），与 MaxMarkerPositionSec 对齐 (D7 v3.4)。
+// 防止存储明显无效值（如 99999s 的关键帧，远超任何片段时长，插值永远不到达）。
+const MaxKeyframeTimeSec = 86400
+
 // Store 封装 SQLite 数据访问。mu 用于保护需要读-改-写串行化的操作（如权重更新），避免并发丢失更新 (L-05)。
 type Store struct {
 	db *sql.DB
@@ -690,6 +694,11 @@ func (s *Store) AppendClip(projectID, sourceID int64, inFrame, outFrame int) (*C
 // AppendClipWithFPS 创建新片段并记录 frame_fps（帧号对应的源真实 fps）。
 // frame_fps=0 表示未指定（历史片段，由 MigrateFrameFPS 补全）。
 func (s *Store) AppendClipWithFPS(projectID, sourceID int64, inFrame, outFrame, frameFPS int) (*Clip, error) {
+	// D9 v3.4: 负时长片段兜底校验。outFrame 必须 > inFrame，否则片段时长 <=0 是无效片段。
+	// 防止上游 bug（如 split/paste 计算错误）写入无效片段到 DB。
+	if outFrame <= inFrame {
+		return nil, fmt.Errorf("AppendClipWithFPS: outFrame (%d) must be > inFrame (%d)", outFrame, inFrame)
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -851,6 +860,12 @@ func (s *Store) ReplaceClipsTx(tx *sql.Tx, projectID int64, clips []ClipInput) e
 	}
 
 	for i, c := range clips {
+		// D9 v3.4: 负时长片段日志警告（不阻断，避免历史快照恢复失败）。
+		// AppendClipWithFPS 已硬拒绝负时长；ReplaceClipsTx 走日志路径是因为它承载 undo/redo 快照恢复，
+		// 旧快照可能含历史无效数据，硬拒会导致用户无法 undo 回安全状态。
+		if c.OutFrame <= c.InFrame {
+			log.Printf("store: ReplaceClipsTx warning - clip id=%d has non-positive duration (in=%d out=%d)", c.ID, c.InFrame, c.OutFrame)
+		}
 		scale := c.Scale
 		if scale == 0 {
 			scale = 1
@@ -1389,8 +1404,13 @@ func (s *Store) restoreProjectTx(tx *sql.Tx, projectID int64, data SnapshotData)
 	}
 	// 恢复关键帧：先删除所有现有关键帧，再插入快照中的
 	// ReplaceClipsTx 已处理被移除片段的级联删除，这里处理存活片段的关键帧恢复
-	if _, err := tx.Exec("DELETE FROM keyframes WHERE clip_id IN (SELECT id FROM clips WHERE project_id=?)", projectID); err != nil {
-		return fmt.Errorf("delete keyframes: %w", err)
+	// D12 v3.4: 旧格式快照（pre-L-20 裸 []ClipInput）data.Keyframes == nil，
+	// 此时跳过 keyframes 的 DELETE+INSERT，保留现有关键帧不变（与下方 markers nil 守卫对称）。
+	// 修复前：无条件 DELETE 会清空现有关键帧，遍历 nil Keyframes（0 次迭代）→ 关键帧被清空且不恢复。
+	if data.Keyframes != nil {
+		if _, err := tx.Exec("DELETE FROM keyframes WHERE clip_id IN (SELECT id FROM clips WHERE project_id=?)", projectID); err != nil {
+			return fmt.Errorf("delete keyframes: %w", err)
+		}
 	}
 	// 获取当前所有片段 ID（用于过滤已不存在的片段）
 	rows, err := tx.Query("SELECT id FROM clips WHERE project_id=?", projectID)
@@ -1584,9 +1604,13 @@ func (s *Store) ListActions(projectID int64, limit int) ([]UserAction, error) {
 // ListActionTimeline 返回项目操作历史按时间升序排列（最早在前），最多 limit 条 (Task 4.1 Step 2)。
 // limit<=0 时取默认 200。用于操作时间线 UI 展示。
 // COALESCE 兼容历史记录中 ALTER TABLE 新增列的 NULL 值 (M-1 兼容性)。
+//
+// D11 v3.4: SQL 不 SELECT before_state/after_state 大 JSON 字段——前端 ActionSummaryPanel
+// 仅用 created_at + action_type，拉取这两列是纯内存放大（200 条 × 每条可能数 KB clips JSON）。
+// BeforeState/AfterState 字段留空字符串，调用方需要时用 ListActions 取。
 func (s *Store) ListActionTimeline(projectID int64) ([]UserAction, error) {
 	const limit = 200
-	rows, err := s.db.Query("SELECT id,project_id,action_type,clip_id,params_json,created_at,COALESCE(session_id,''),suggested_by_ai,COALESCE(before_state,''),COALESCE(after_state,'') FROM user_actions WHERE project_id=? ORDER BY created_at ASC, id ASC LIMIT ?", projectID, limit)
+	rows, err := s.db.Query("SELECT id,project_id,action_type,clip_id,params_json,created_at,COALESCE(session_id,''),suggested_by_ai FROM user_actions WHERE project_id=? ORDER BY created_at ASC, id ASC LIMIT ?", projectID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1594,7 +1618,7 @@ func (s *Store) ListActionTimeline(projectID int64) ([]UserAction, error) {
 	var out []UserAction
 	for rows.Next() {
 		var a UserAction
-		if err := rows.Scan(&a.ID, &a.ProjectID, &a.ActionType, &a.ClipID, &a.ParamsJSON, &a.CreatedAt, &a.SessionID, &a.SuggestedByAI, &a.BeforeState, &a.AfterState); err != nil {
+		if err := rows.Scan(&a.ID, &a.ProjectID, &a.ActionType, &a.ClipID, &a.ParamsJSON, &a.CreatedAt, &a.SessionID, &a.SuggestedByAI); err != nil {
 			return nil, err
 		}
 		out = append(out, a)

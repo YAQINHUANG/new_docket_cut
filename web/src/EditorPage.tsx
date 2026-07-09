@@ -32,7 +32,7 @@ import { ClipToolbar } from "./ClipToolbar";
 import { GroupToolbar } from "./GroupToolbar";
 import { AISuggestionBubble } from "./AISuggestionBubble";
 import { StoragePanel } from "./StoragePanel"; // 切片42 存储管理面板
-import { clipAtSec, clipStartsSec, scrollSecForOffset, rulerLabelSec, totalSec, fpsOfClip } from "./timelineMath";
+import { clipAtSec, clipStartsSec, scrollSecForOffset, rulerLabelSec, totalSec, fpsOfClip, clipDurSec } from "./timelineMath";
 
 // AI 建议类型 → 简短中文标签（用于应用成功后的 toast 反馈，M2）
 function suggestionActionLabel(t: string): string {
@@ -266,8 +266,19 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const centerOffsetSec = (timelineW / 2) / pxPerSecond; // 中线相对 scrollSec 的秒偏移
   const centerSec = scrollSec + centerOffsetSec; // 中线对应的时间线秒
   // 允许 scrollSec 负到 -centerOffsetSec(让播放头贴到 sec0)，但不更左(否则中线落到 sec<0)(issue1)
+  // D6 v3.4: 增加上限 totalSec-centerOffsetSec，防止滚动到末尾后继续拖拽导致 centerSec 超出片段时长
+  // （handleAddKeyframe 计算 timeInClip = centerSec - clipStartSec 时会超出片段时长 → 无效关键帧）
   // 包 useCallback 稳定引用，避免下游 inline 回调每次 render 重建(L-3)
-  const clampScrollSec = useCallback((s: number) => Math.max(-centerOffsetSec, s), [centerOffsetSec]);
+  // timelineEndSec=0(空项目/初始化中)时不加上限，避免 scrollSec 被锁死在 -centerOffsetSec
+  const timelineEndSec = useMemo(() => totalSec(clips, sources), [clips, sources]);
+  const clampScrollSec = useCallback(
+    (s: number) => {
+      const lower = -centerOffsetSec;
+      const upper = timelineEndSec > 0 ? timelineEndSec - centerOffsetSec : Number.MAX_SAFE_INTEGER;
+      return Math.min(upper, Math.max(lower, s));
+    },
+    [centerOffsetSec, timelineEndSec]
+  );
   // 派生数据用 useMemo 稳定引用，避免每次 EditorPage 重渲染时子组件（React.memo 包裹）因新引用而重渲染
   const clipStarts = useMemo(() => clipStartsSec(clips, sources), [clips, sources]);
   const currentClip = useMemo(() => clipAtSec(clips, sources, centerSec), [clips, sources, centerSec]);
@@ -520,6 +531,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   );
   // 用户主动解散/清空活动组时标记，避免 useEffect 自动跳到其他组（审核 P1 修复）
   const userClearedGroupRef = useRef(false);
+  // D5 v3.4: 批量删除防双击 ref。第一次点击 await 期间 selectedClipIds 未清空，
+  // 第二次点击会复用闭包内相同 selectedClipIds 发起第二次 API → 状态不一致。
+  const deletingRef = useRef(false);
   useEffect(() => {
     if (currentGroupId !== 0) {
       // 当前片段已分组 → 活动组 = 当前片段所在组
@@ -969,7 +983,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     if (!currentClip) return;
     const clipId = currentClip.id; // 捕获开始时的 clipId，防止 await 期间切换片段
     const reqId = ++kfReqId.current; // 复用加载 effect 的 kfReqId 序号防竞态(H5)
-    const timeInClip = centerSec - currentClipStartSec;
+    // D4 v3.4: 钳制 timeInClip 到 [0, clipDurSec]，防止滚动到末尾后 centerSec 超出片段时长
+    // 导致无效关键帧（即使 clampScrollSec 上限已加，仍保留兜底防御）
+    const clipDur = clipDurSec(currentClip, sources);
+    const timeInClip = Math.min(clipDur, Math.max(0, centerSec - currentClipStartSec));
     // 获取当前属性值（通过 ref 读取，避免 transform/color 进入依赖列表）
     let value = 0;
     if (property === "scale") value = transformRef.current.scale;
@@ -988,7 +1005,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastError("添加关键帧失败");
       clearErrorSoon();
     }
-  }, [online, currentClip, projectId, centerSec, currentClipStartSec]);
+  }, [online, currentClip, projectId, centerSec, currentClipStartSec, sources]);
 
   // ---- 删除关键帧 ----
   const handleDeleteKeyframe = useCallback(async (kid: number) => {
@@ -1277,6 +1294,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const handleBatchDelete = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (selectedClipIds.size === 0) return;
+    // D5 v3.4: 防双击。第一次 await 期间 selectedClipIds 未清空，第二次点击会复用闭包内
+    // 相同 selectedClipIds 发起第二次 API → setClips 覆盖第一次 → 片段状态不一致。
+    if (deletingRef.current) return;
+    deletingRef.current = true;
     try {
       const res = await batchDeleteClips(projectId, [...selectedClipIds]);
       if (res?.clips) setClips(res.clips);
@@ -1284,11 +1305,13 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastAction(`已删除 ${res?.deleted ?? selectedClipIds.size} 个片段`);
     } catch (e) {
       setLastError("批量删除失败: " + (e instanceof Error ? e.message : ""));
+    } finally {
+      setSelectedClipIds(new Set());
+      setMultiSelectMode(false);
+      clearLastActionSoon(); clearErrorSoon();
+      deletingRef.current = false;
+      refresh();
     }
-    setSelectedClipIds(new Set());
-    setMultiSelectMode(false);
-    clearLastActionSoon(); clearErrorSoon();
-    refresh();
   }, [online, selectedClipIds, projectId, refresh]);
 
   // ---- O-08 剪切：成功后写入剪贴板，失败时清空避免污染(issue9) ----
