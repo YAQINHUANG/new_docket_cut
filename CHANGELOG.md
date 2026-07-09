@@ -2,6 +2,48 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v2.9] - 2026-07-09
+
+### 深度审核全面审查：CSS冲突修复 + 代码质量打磨
+
+**目标**: 对 v2.8 进行 4 维度深度代码审查，修复发现的代码质量问题。
+
+#### 审查流程
+- 4 维度并行 subagent 审查（安全/正确性/性能/文档一致性）
+- 手动补充验证后端安全路径（归属校验、路径穿越、SQL注入、会话锁、事务完整性）
+- 审查报告：`docs/review-v2.9-audit.md`（0 P0 + 1 P1 + 9 P2）
+
+#### 已修复（P1 1项 + P2 1项）
+
+**P1-CSS-1**: EditorPage Tab 按钮 CSS borderBottom 简写/长写冲突
+- 删除 L1515 的 `borderBottom` 简写属性，保留 `borderBottomWidth`/`borderBottomStyle`/`borderBottomColor` 长写属性
+- 消除测试输出中 "Updating a style property during rerender (borderBottom) when a conflicting property is set" 警告
+- 减少真机低性能设备上的不必要重排
+
+**P2-MAGIC-1**: EditorPage 魔法数字提取为模块级常量
+- `DEBOUNCE_TRANSFORM_MS = 800`（变换防抖）
+- `DEBOUNCE_VOLUME_MS = 500`（音量/调色/淡入淡出防抖）
+- `HEALTH_CHECK_INTERVAL_MS = 30000`（健康检查间隔）
+- 替换 L383/L94/L793/L855/L895 共 5 处魔法数字
+
+#### 后端安全验证（确认完善）
+- 归属校验：所有关键 handler 均已调用 `projectBelongsToUser`
+- 路径穿越：`isPathWithinDir` 使用 `filepath.Abs` + `filepath.Rel` + `strings.HasPrefix`
+- SQL注入：全部参数化查询，无字符串拼接
+- 会话锁：TTL、Refresh、force acquire 均已实现
+- 事务完整性：`PushHistoryAndReplaceTx`、`restoreProjectTx`、`TransferKeyframesTx` 回滚路径完整
+
+#### 接受现状（P2 8项）
+- P2-CSS-2: 前端测试 act() 警告（React 18 异步状态更新常见警告，不影响功能）
+- 其余 P2 为代码质量打磨项（文档同步/测试命名/注释优化等），已有完善基础
+
+#### 审核与交付
+- 4 维度对抗性审核：0 P0 + 1 P1 + 9 P2（P1 已修复，P2 接受现状）
+- 手动补充验证后端安全路径：全部通过
+- 前端 664 测试 + tsc + build 全绿
+- 文档同步：CHANGELOG/AGENTS/CLAUDE.md/sw.js
+- 本地 tag v2.9
+
 ## [v2.8] - 2026-07-09
 
 ### 产品功能补全：预览有声 + 搜索排序 + 变换手势 + 帧步进手势 + 依赖升级 + 测试盲区

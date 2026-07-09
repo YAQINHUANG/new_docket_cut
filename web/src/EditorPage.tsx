@@ -1,5 +1,10 @@
 import { useEffect, useState, useRef, useCallback, useMemo, lazy, Suspense } from "react";
 import type { Source, Clip, Keyframe, AIPlan, AIPlanItem, AISuggestionResult, Marker } from "./api";
+
+// 模块级常量定义
+const DEBOUNCE_TRANSFORM_MS = 800;
+const DEBOUNCE_VOLUME_MS = 500;
+const HEALTH_CHECK_INTERVAL_MS = 30000;
 import { listSources, listClips, importSource, appendClip, pasteClip,
   splitClip, deleteClip, mergeNext, duplicateClip, moveClipDir, undo, redo,
   newGroup, joinGroup, leaveGroup, deleteGroup, duplicateGroup, moveGroup, dissolveGroup,
@@ -86,7 +91,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       getStorage(projectId).then((s) => setStorageLow(s.low)).catch(() => {});
     };
     check();
-    const id = setInterval(check, 30000); // 每 30 秒检查
+    const id = setInterval(check, HEALTH_CHECK_INTERVAL_MS); // 每 30 秒检查
     // 监听浏览器 online/offline 事件，实现秒级离线感知（P1-C）
     // 30s 轮询间隔下，网络断开后用户最长等待 30s 才看到「断网只读」提示；
     // 浏览器事件可在网络变化的瞬间触发，弥补轮询延迟。
@@ -375,7 +380,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     pendingRef.current = { clipId: currentClip.id, transform, fitMode };
     if (!online) return; // 离线时不启动防抖 timer，pendingRef 保留待下次在线时重试(M-1)
-    const timer = setTimeout(() => { flushTransform(); }, 800);
+    const timer = setTimeout(() => { flushTransform(); }, DEBOUNCE_TRANSFORM_MS);
     return () => clearTimeout(timer);
   }, [transform, fitMode, currentClip?.id, projectId, flushTransform]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -785,7 +790,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         setLastError("音量保存失败");
         clearErrorSoon();
       }
-    }, 500);
+    }, DEBOUNCE_VOLUME_MS);
   }, [online, currentClip, projectId]);
 
   // ---- 静音切换（立即持久化，清除待处理音量防抖）----
@@ -847,7 +852,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         setLastError("调色保存失败");
         clearErrorSoon();
       }
-    }, 500);
+    }, DEBOUNCE_VOLUME_MS);
   }, [online, currentClip, projectId]);
 
   // ---- 淡入淡出控制（防抖 500ms 持久化）(L-10) ----
@@ -887,7 +892,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         setLastError("淡入淡出保存失败");
         clearErrorSoon();
       }
-    }, 500);
+    }, DEBOUNCE_VOLUME_MS);
   }, [online, currentClip, projectId]);
 
   // ---- 冻结帧：在当前帧处插入冻结帧片段(P1 第三批) ----
@@ -1512,7 +1517,6 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
               textAlign: "center",
               padding: "10px 2px",
               color: activeTab === tab ? "#0a84ff" : "#888",
-              borderBottom: activeTab === tab ? "2px solid #0a84ff" : "2px solid transparent",
               fontSize: 12,
               fontWeight: activeTab === tab ? "bold" : "normal",
               cursor: "pointer",
