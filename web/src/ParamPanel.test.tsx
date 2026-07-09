@@ -278,7 +278,7 @@ describe("ParamPanel", () => {
     expect(onFadeChange).toHaveBeenCalledWith("fade_out_sec", 2);
   });
 
-  // D3 v3.4: fade_in_sec/fade_out_sec onChange 钳制到 [0, 10]，防止负数或超大值传后端
+  // D3 v3.4/v3.5: fade_in_sec/fade_out_sec onChange 钳制到 [0, 60]，防止负数或超大值传后端
   it("D3: 淡入输入 -5 → onFadeChange 收到 0（钳到下限）", () => {
     const onFadeChange = vi.fn();
     render(<ParamPanel {...baseProps} fadeInSec={0} onFadeChange={onFadeChange} />);

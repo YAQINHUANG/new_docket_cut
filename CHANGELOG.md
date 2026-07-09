@@ -57,10 +57,37 @@
 - 前端 `vitest run` 674 测试全绿（含 D4 重写 + D6 极端 case）
 - `tsc -b` + `npm run build` 全绿
 
+### 第 2 轮对抗性审核修复（P2×3）
+
+**目标**：对 Round 1 修复进行交叉对抗性复核（并发安全/正确性/测试虚通过维度），由 2 个独立子代理并行验证。
+
+#### 复核结果
+- 2 个 subagent 一致确认：Round 1 全部 7 项修复正确，无死锁、无回归、无虚通过
+- 发现 4 项 P2 级 Concern（0 P0 / 0 P1）
+
+#### 修复项（3 项 P2）
+
+- **C1 ParamPanel.test.tsx D3 注释陈旧**：原注释 `[0, 10]` 与 P1-4 修改后的实际钳制范围 `[0, 60]` 不一致，更新为 `[0, 60]`，避免误导后续维护者。
+- **CONCERN-1 D14 白名单一致性测试**：新增 `TestD14KeyframeWhitelistMigrationConsistency` 后端测试，验证 `keyframePropertyWhitelist` map 与 `Open()` 迁移 SQL 的白名单完全对齐（map 集合 == SQL IN 集合），并补充行为测试（插入 scale/rotation 非白名单关键帧 → 重启 → 迁移 DELETE 生效）。防止未来白名单变更时 SQL 遗漏导致静默数据丢失。
+- **CONCERN-2 ListClips 错误吞噬**：`transformHandler` / `batchDeleteClips` 在 `PushHistoryAndReplaceTx` 成功后回读片段列表时用 `result, _ = s.d.Store.ListClips(pid)` 吞噬错误，与 `editWithHistory` 的错误传播模式不一致；改为 `var lerr error; result, lerr = ...; return lerr`，确保回读失败时 HTTP 响应能正确返回 500 而非返回空数据 200。
+
+#### 遗留 P2（记录为低优先级）
+- **CONCERN-3**：P1-2/P1-3/P1-5 缺少定向单元测试（目前由 D7-D14 + 并发 race 测试间接覆盖）
+- **CONCERN-4**：D13 仅覆盖失败路径，未覆盖成功路径
+
+#### 新增测试（后端 1）
+- `TestD14KeyframeWhitelistMigrationConsistency`（白名单一致性 + 行为测试）
+
+#### 验证
+- `go test ./... -short` 全绿（13 包 ok，D7-D14 共 8 测试）
+- 前端 `ParamPanel.test.tsx` 42 测试全绿
+- `tsc -b` + `npm run build` 全绿
+
 #### 遗留事项（登记 v3.6）
 - D14 WS 协议字段对齐
 - D13 多用户 source 归属
 - B11 Playwright 端到端集成测试
+- CONCERN-3 / CONCERN-4 定向测试补充
 
 ## [v3.4] - 2026-07-09
 

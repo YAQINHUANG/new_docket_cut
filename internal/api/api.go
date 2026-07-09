@@ -3019,8 +3019,9 @@ func (s *server) transformHandler(c *gin.Context) {
 		if err := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); err != nil {
 			return err
 		}
-		result, _ = s.d.Store.ListClips(pid)
-		return nil
+		var lerr error
+		result, lerr = s.d.Store.ListClips(pid)
+		return lerr
 	}); err != nil {
 		if errors.Is(err, errClipNotFound) {
 			c.JSON(400, gin.H{"error": err.Error()})
@@ -3399,8 +3400,9 @@ func (s *server) batchDeleteClips(c *gin.Context) {
 		if err := s.d.Store.PushHistoryAndReplaceTx(pid, inputs); err != nil {
 			return err
 		}
-		result, _ = s.d.Store.ListClips(pid)
-		return nil
+		var lerr error
+		result, lerr = s.d.Store.ListClips(pid)
+		return lerr
 	}); err != nil {
 		if errors.Is(err, errNoMatchingClips) {
 			c.JSON(400, gin.H{"error": err.Error()})

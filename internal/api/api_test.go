@@ -5733,3 +5733,71 @@ func TestD13ProcessImportUploadCleanupGuard(t *testing.T) {
 		t.Fatalf("D13: source status = %q, want \"failed\" (ffmpeg not found)", updated.Status)
 	}
 }
+
+// TestD14KeyframeWhitelistMigrationConsistency 验证 Open() 迁移 SQL 白名单与 keyframePropertyWhitelist 一致 (CONCERN-1 v3.5 R2)。
+// 迁移 DELETE FROM keyframes WHERE property NOT IN ('brightness','contrast','saturation') 应与
+// keyframePropertyWhitelist map 完全对齐，防止未来白名单变更时 SQL 遗漏导致静默数据丢失。
+func TestD14KeyframeWhitelistMigrationConsistency(t *testing.T) {
+	// 1. 验证 keyframePropertyWhitelist 包含且仅包含 brightness/contrast/saturation
+	expected := map[string]bool{"brightness": true, "contrast": true, "saturation": true}
+	for prop := range keyframePropertyWhitelist {
+		if !expected[prop] {
+			t.Fatalf("D14: keyframePropertyWhitelist contains unexpected property %q not in SQL whitelist", prop)
+		}
+	}
+	for prop := range expected {
+		if !keyframePropertyWhitelist[prop] {
+			t.Fatalf("D14: keyframePropertyWhitelist missing expected property %q", prop)
+		}
+	}
+
+	// 2. 行为测试：插入非白名单属性关键帧 → 重启 → 应被迁移删除
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "test.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("D14: Open: %v", err)
+	}
+	proj, _ := st.CreateProject("P")
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	clip, _ := st.AppendClipWithFPS(proj.ID, src.ID, 0, 100, 30)
+
+	// 插入白名单和非白名单关键帧
+	st.AddKeyframe(clip.ID, "brightness", 1.0, 0.5, "linear") // 白名单
+	st.AddKeyframe(clip.ID, "scale", 2.0, 1.0, "linear")     // 非白名单
+	st.AddKeyframe(clip.ID, "rotation", 90, 2.0, "linear")   // 非白名单
+	st.AddKeyframe(clip.ID, "contrast", 1.5, 0.3, "linear")  // 白名单
+
+	// 关闭并重新打开 → 触发迁移 DELETE
+	st.Close()
+	st2, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("D14: reopen: %v", err)
+	}
+	defer st2.Close()
+
+	// 验证：白名单属性保留，非白名单属性被删除
+	kfs, _ := st2.ListKeyframes(clip.ID)
+	brightnessCount := 0
+	contrastCount := 0
+	nonWhitelistCount := 0
+	for _, kf := range kfs {
+		switch kf.Property {
+		case "brightness":
+			brightnessCount++
+		case "contrast":
+			contrastCount++
+		default:
+			nonWhitelistCount++
+		}
+	}
+	if brightnessCount != 1 {
+		t.Fatalf("D14: brightness keyframes want 1, got %d", brightnessCount)
+	}
+	if contrastCount != 1 {
+		t.Fatalf("D14: contrast keyframes want 1, got %d", contrastCount)
+	}
+	if nonWhitelistCount != 0 {
+		t.Fatalf("D14: non-whitelist keyframes want 0 (migration should delete), got %d", nonWhitelistCount)
+	}
+}
