@@ -321,10 +321,12 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   // 进度条仅在 showProgress=true 时渲染；通过 onSeekSec 反向同步到 currentSec
   const [dragging, setDragging] = useState(false);
   const barRef = useRef<HTMLDivElement>(null);
+  // v4.4 P1-FE-4: 缓存进度条 getBoundingClientRect，pointermove 时复用避免每帧强制回流
+  const barRectRef = useRef<DOMRect | null>(null);
   // 计算并触发 seek：按 clientX 在 bar 内的百分比 × total
   const seekToPointer = (e: React.PointerEvent) => {
     if (!barRef.current || total <= 0) return; // 除零防护：total=0 不触发 seek
-    const rect = barRef.current.getBoundingClientRect();
+    const rect = barRectRef.current ?? barRef.current.getBoundingClientRect();
     if (rect.width <= 0) return;
     const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     onSeekSec(pct * total);
@@ -333,6 +335,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     // stopPropagation 防止冒泡到 container 触发 transform 平移手势
     e.stopPropagation();
     setDragging(true);
+    // v4.4 P1-FE-4: down 时缓存 rect，move 时复用，消除每帧 getBoundingClientRect 强制回流
+    barRectRef.current = barRef.current!.getBoundingClientRect();
     // setPointerCapture 在 jsdom/旧 WebView 可能不存在，特性检测后调用
     const el = e.currentTarget as HTMLElement & {
       setPointerCapture?: (id: number) => void;
@@ -348,6 +352,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   const handleProgressUp = (e: React.PointerEvent) => {
     e.stopPropagation();
     setDragging(false);
+    // v4.4 P1-FE-4: 清除缓存的 rect，防止跨手势/布局位移后使用 stale 值
+    barRectRef.current = null;
     const el = e.currentTarget as HTMLElement & {
       releasePointerCapture?: (id: number) => void;
     };

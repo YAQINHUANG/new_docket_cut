@@ -319,6 +319,8 @@ func Open(path string) (*Store, error) {
 	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_keyframes_clip_time ON keyframes(clip_id, time_sec)`)
 	// v4.2 P1-INDEX-1: clips.source_id 索引，消除 RefCount 全表扫描
 	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_clips_source ON clips(source_id)`)
+	// v4.4 P2-7: sources.path 索引，加速 CountSourcesByPath 跨项目共享检查
+	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_sources_path ON sources(path)`)
 	// P1-5 v3.5: 清理 D2 收窄白名单后的孤儿关键帧（scale/rotation/tx/ty 等已不在白名单内）。
 	// 这些关键帧无 UI 删除入口，且导出时可能被 interpolateKeyframes 误应用。
 	// 迁移幂等：非白名单行已清空时 DELETE 影响 0 行，开销可忽略；保留每次启动执行作为安全网，
@@ -407,10 +409,8 @@ func (s *Store) DeleteProject(id int64) error {
 		return err
 	}
 	defer tx.Rollback()
-	// 级联删除关键帧（通过子查询定位项目下所有片段的关键帧）(L-20)
-	if _, err := tx.Exec("DELETE FROM keyframes WHERE clip_id IN (SELECT id FROM clips WHERE project_id=?)", id); err != nil {
-		return err
-	}
+	// v4.4 P2-2: keyframes 由 clips 的 FK ON DELETE CASCADE 自动级联删除，无需手动 DELETE
+	// ai_suggestions/ai_strategy_weights/ai_plans 由 projects 的 FK ON DELETE CASCADE 自动级联删除
 	if _, err := tx.Exec("DELETE FROM clips WHERE project_id=?", id); err != nil {
 		return err
 	}
@@ -427,15 +427,6 @@ func (s *Store) DeleteProject(id int64) error {
 		return err
 	}
 	if _, err := tx.Exec("DELETE FROM user_actions WHERE project_id=?", id); err != nil {
-		return err
-	}
-	if _, err := tx.Exec("DELETE FROM ai_suggestions WHERE project_id=?", id); err != nil {
-		return err
-	}
-	if _, err := tx.Exec("DELETE FROM ai_strategy_weights WHERE project_id=?", id); err != nil {
-		return err
-	}
-	if _, err := tx.Exec("DELETE FROM ai_plans WHERE project_id=?", id); err != nil {
 		return err
 	}
 	if _, err := tx.Exec("DELETE FROM projects WHERE id=?", id); err != nil {
@@ -526,7 +517,7 @@ func (s *Store) ListProjects() ([]Project, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Project
+	out := make([]Project, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
 		var p Project
 		if err := rows.Scan(&p.ID, &p.Name); err != nil {
@@ -615,7 +606,7 @@ func (s *Store) ListSources(projectID int64) ([]Source, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Source
+	out := make([]Source, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
 		var src Source
 		if err := rows.Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
@@ -644,7 +635,7 @@ func (s *Store) OrphanSources(projectID int64) ([]Source, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Source
+	out := make([]Source, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
 		var src Source
 		if err := rows.Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
@@ -761,7 +752,7 @@ func (s *Store) ListClips(projectID int64) ([]Clip, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Clip
+	out := make([]Clip, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
 		var c Clip
 		if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder, &c.TX, &c.TY, &c.Scale, &c.Rotation, &c.FitMode, &c.FlipH, &c.FlipV, &c.GroupID, &c.FrameFPS, &c.Speed, &c.Volume, &c.Muted, &c.Brightness, &c.Contrast, &c.Saturation, &c.Temperature, &c.Tint, &c.FadeInSec, &c.FadeOutSec, &c.Reverse); err != nil {
@@ -972,7 +963,7 @@ func (s *Store) ListExports(projectID int64) ([]Export, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Export
+	out := make([]Export, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
 		var e Export
 		if err := rows.Scan(&e.ID, &e.ProjectID, &e.File, &e.Params, &e.CreatedAt, &e.Status); err != nil {
@@ -1209,7 +1200,7 @@ func (s *Store) ListMarkers(projectID int64) ([]Marker, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Marker
+	out := make([]Marker, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
 		var m Marker
 		if err := rows.Scan(&m.ID, &m.ProjectID, &m.PositionSec, &m.Label, &m.Color, &m.CreatedAt); err != nil {
@@ -1249,7 +1240,7 @@ func (s *Store) ListKeyframes(clipID int64) ([]Keyframe, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Keyframe
+	out := make([]Keyframe, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
 		var kf Keyframe
 		if err := rows.Scan(&kf.ID, &kf.ClipID, &kf.Property, &kf.TimeSec, &kf.Value, &kf.Easing, &kf.CreatedAt); err != nil {
@@ -1269,7 +1260,7 @@ func (s *Store) ListKeyframesByProject(projectID int64) ([]Keyframe, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Keyframe
+	out := make([]Keyframe, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
 		var kf Keyframe
 		if err := rows.Scan(&kf.ID, &kf.ClipID, &kf.Property, &kf.TimeSec, &kf.Value, &kf.Easing, &kf.CreatedAt); err != nil {
@@ -1642,7 +1633,7 @@ func (s *Store) ListActions(projectID int64, limit int) ([]UserAction, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []UserAction
+	out := make([]UserAction, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
 		var a UserAction
 		if err := rows.Scan(&a.ID, &a.ProjectID, &a.ActionType, &a.ClipID, &a.ParamsJSON, &a.CreatedAt, &a.SessionID, &a.SuggestedByAI, &a.BeforeState, &a.AfterState); err != nil {
@@ -1667,7 +1658,7 @@ func (s *Store) ListActionTimeline(projectID int64) ([]UserAction, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []UserAction
+	out := make([]UserAction, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
 		var a UserAction
 		if err := rows.Scan(&a.ID, &a.ProjectID, &a.ActionType, &a.ClipID, &a.ParamsJSON, &a.CreatedAt, &a.SessionID, &a.SuggestedByAI); err != nil {
@@ -1708,7 +1699,7 @@ func (s *Store) ListActionsByTypes(projectID int64, types []string, limit int) (
 		return nil, err
 	}
 	defer rows.Close()
-	var out []UserAction
+	out := make([]UserAction, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
 		var a UserAction
 		if err := rows.Scan(&a.ID, &a.ProjectID, &a.ActionType, &a.ClipID, &a.ParamsJSON, &a.CreatedAt, &a.SessionID, &a.SuggestedByAI, &a.BeforeState, &a.AfterState); err != nil {
@@ -1799,12 +1790,13 @@ func (s *Store) GetAIPlan(id int64) (*AIPlan, error) {
 
 // ListAIPlans 返回项目的所有 AI 计划，按 id 倒序（最新在前）(L-06)。
 func (s *Store) ListAIPlans(projectID int64) ([]AIPlan, error) {
-	rows, err := s.db.Query("SELECT id,project_id,plan_json,status,created_at FROM ai_plans WHERE project_id=? ORDER BY id DESC", projectID)
+	// v4.4 P2-3: 加 LIMIT 100 防止长期项目累积过多计划记录导致内存放大
+	rows, err := s.db.Query("SELECT id,project_id,plan_json,status,created_at FROM ai_plans WHERE project_id=? ORDER BY id DESC LIMIT 100", projectID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []AIPlan
+	out := make([]AIPlan, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
 		var p AIPlan
 		var createdAt string
@@ -1878,7 +1870,7 @@ func (s *Store) ListAISuggestions(projectID int64) ([]AISuggestion, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []AISuggestion
+	out := make([]AISuggestion, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
 		var sug AISuggestion
 		if err := rows.Scan(&sug.ID, &sug.ProjectID, &sug.ClipID, &sug.SuggestionType, &sug.TimeSec, &sug.Status, &sug.CreatedAt); err != nil {

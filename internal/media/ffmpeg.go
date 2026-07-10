@@ -73,16 +73,19 @@ func ExportArgs(clips []ExportClip, out string) []string {
 }
 
 func FrameArgs(in, out string, atSec float64) []string {
+	// v4.4 P2-3: -an 跳过音频解码（单帧提取无需音频），-loglevel error 减少 CombinedOutput
 	return []string{
-		"-y", "-hide_banner", "-ss", trimNum(atSec), "-i", in,
-		"-frames:v", "1", "-q:v", "3", out,
+		"-y", "-hide_banner", "-loglevel", "error", "-ss", trimNum(atSec), "-i", in,
+		"-frames:v", "1", "-an", "-q:v", "3", out,
 	}
 }
 
 func StripArgs(in, outPattern string, cols, rows, thumbW int, everySec float64) []string {
 	// v4.3 BE-4: -loglevel error 减少 CombinedOutput 内存占用
+	// v4.4 P2-3: -an 跳过音频解码（条带缩略图无需音频），放在 -i 之后为标准输出选项位置
 	return []string{
 		"-y", "-hide_banner", "-loglevel", "error", "-i", in,
+		"-an",
 		"-vf", fmt.Sprintf("fps=1/%s,scale=%d:-1,tile=%dx%d", trimNum(everySec), thumbW, cols, rows),
 		"-q:v", "4",
 		"-start_number", "0", // 从 strip_000.jpg 开始，与前端 sheet 索引(0基)对齐

@@ -1,11 +1,13 @@
 package media
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -110,7 +112,8 @@ func DisplayDims(w, h, rotation int) (int, int) {
 //   - 视频：trim → setpts → fps → flip → scale(fit*scale) → rotate/transpose → overlay 居中+偏移
 //   - 音频：有则 atrim，无则 anullsrc 静音占位，保证 concat 音画轨数一致
 func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
-	args := []string{"-y", "-hide_banner"}
+	// v4.4 P1-1: -nostats 抑制每秒统计行输出，避免 stderr strings.Builder 积累 3.6-15MB
+	args := []string{"-y", "-hide_banner", "-nostats"}
 	for _, c := range clips {
 		args = append(args, "-i", c.SrcPath)
 	}
@@ -308,13 +311,14 @@ func interpolateKeyframes(kfs []ExportKeyframe, property string, t float64) (flo
 	if len(filtered) == 1 {
 		return filtered[0].Value, true // 单关键帧，恒定
 	}
-	// 按 time_sec 排序
-	sort.Slice(filtered, func(i, j int) bool { return filtered[i].TimeSec < filtered[j].TimeSec })
+	// v4.4 P2-6: slices.SortFunc 替代 sort.Slice，泛型零反射
+	slices.SortFunc(filtered, func(a, b ExportKeyframe) int { return cmp.Compare(a.TimeSec, b.TimeSec) })
 	return interpolateSortedKeyframes(filtered, t)
 }
 
 // interpolateSortedKeyframes 对已按 TimeSec 排序的关键帧切片进行插值。
 // v4.2 4.1: 提取此函数使 GenerateSendcmdFiles 可预排序一次、每帧零分配插值。
+// v4.4 R1: 线性扫描改 sort.Search 二分搜索，O(N)→O(log N)，导出热路径 F×K→F×log K。
 func interpolateSortedKeyframes(kfs []ExportKeyframe, t float64) (float64, bool) {
 	if len(kfs) == 0 {
 		return 0, false
@@ -328,29 +332,30 @@ func interpolateSortedKeyframes(kfs []ExportKeyframe, t float64) (float64, bool)
 	if t >= kfs[len(kfs)-1].TimeSec {
 		return kfs[len(kfs)-1].Value, true
 	}
-	for i := 0; i < len(kfs)-1; i++ {
-		if t >= kfs[i].TimeSec && t < kfs[i+1].TimeSec {
-			denom := kfs[i+1].TimeSec - kfs[i].TimeSec
-			if denom == 0 {
-				return kfs[i].Value, true
-			}
-			progress := (t - kfs[i].TimeSec) / denom
-			switch kfs[i].Easing {
-			case "ease_in":
-				progress = progress * progress
-			case "ease_out":
-				progress = 1 - (1-progress)*(1-progress)
-			case "ease_in_out":
-				if progress < 0.5 {
-					progress = 2 * progress * progress
-				} else {
-					progress = 1 - math.Pow(-2*progress+2, 2)/2
-				}
-			}
-			return kfs[i].Value + (kfs[i+1].Value - kfs[i].Value) * progress, true
+	// 二分搜索第一个 TimeSec > t 的索引；区间为 [idx-1, idx)
+	idx := sort.Search(len(kfs), func(i int) bool { return kfs[i].TimeSec > t })
+	if idx == 0 {
+		return kfs[0].Value, true
+	}
+	i := idx - 1
+	denom := kfs[i+1].TimeSec - kfs[i].TimeSec
+	if denom == 0 {
+		return kfs[i].Value, true
+	}
+	progress := (t - kfs[i].TimeSec) / denom
+	switch kfs[i].Easing {
+	case "ease_in":
+		progress = progress * progress
+	case "ease_out":
+		progress = 1 - (1-progress)*(1-progress)
+	case "ease_in_out":
+		if progress < 0.5 {
+			progress = 2 * progress * progress
+		} else {
+			progress = 1 - math.Pow(-2*progress+2, 2)/2
 		}
 	}
-	return kfs[len(kfs)-1].Value, true
+	return kfs[i].Value + (kfs[i+1].Value-kfs[i].Value)*progress, true
 }
 
 // hasColorKeyframes 检查关键帧列表中是否包含 brightness/contrast/saturation 属性。
@@ -400,7 +405,8 @@ func GenerateSendcmdFiles(clips []ExportClipV2, cmdDir string, fps int) error {
 			kfByProp[kf.Property] = append(kfByProp[kf.Property], kf)
 		}
 		for prop := range kfByProp {
-			sort.Slice(kfByProp[prop], func(i, j int) bool { return kfByProp[prop][i].TimeSec < kfByProp[prop][j].TimeSec })
+			// v4.4 P2-6: slices.SortFunc 替代 sort.Slice，泛型零反射
+			slices.SortFunc(kfByProp[prop], func(a, b ExportKeyframe) int { return cmp.Compare(a.TimeSec, b.TimeSec) })
 		}
 		brightnessKFs := kfByProp["brightness"]
 		contrastKFs := kfByProp["contrast"]

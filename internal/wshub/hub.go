@@ -6,7 +6,7 @@ import (
 )
 
 type Hub struct {
-	mu   sync.Mutex
+	mu   sync.RWMutex
 	subs map[int64]map[chan []byte]struct{}
 }
 
@@ -33,14 +33,17 @@ func (h *Hub) Unsubscribe(projectID int64, ch chan []byte) {
 }
 
 func (h *Hub) Publish(projectID int64, msg []byte) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	// v4.4 P2-5: RLock 内遍历发送，select default 保证非阻塞（不因慢订阅者长持锁）。
+	// v4.4 R1 修复：原方案在 RUnlock 后锁外发送，与 Unsubscribe 的 close(ch) 竞态导致
+	// send-on-closed-channel panic。恢复锁内发送后，Unsubscribe 的 Lock 必须等所有 RLock
+	// 释放才能 close，消除竞态。
+	h.mu.RLock()
 	for ch := range h.subs[projectID] {
 		select {
 		case ch <- msg:
 		default:
-			// 订阅者 channel 缓冲已满，消息被丢弃；记录日志便于排查前端收不到更新的问题
 			log.Printf("wshub: drop message for project %d (subscriber channel full)", projectID)
 		}
 	}
+	h.mu.RUnlock()
 }

@@ -177,6 +177,16 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     clips.forEach((c, i) => m.set(c.id, i));
     return m;
   }, [clips]);
+  // v4.4 P2-FE-5: keyframesByClip 预构建 O(1) 查找，drawStatic 中避免 O(C×K) filter
+  const keyframesByClip = useMemo(() => {
+    const m = new Map<number, Keyframe[]>();
+    if (!keyframes) return m;
+    for (const k of keyframes) {
+      const arr = m.get(k.clip_id);
+      if (arr) arr.push(k); else m.set(k.clip_id, [k]);
+    }
+    return m;
+  }, [keyframes]);
 
   // O-06 磁吸目标集合：[起点0, ...各段起点, 末尾totalSec](issue4)
   // 用 useMemo 缓存避免每次 pointermove 重复计算 clipStartsSec(issue11)
@@ -403,8 +413,9 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       sctx.fillText(`#${c.id}`, xClip + 4, top + 11);
 
       // 关键帧菱形标记
-      if (keyframes && wClip > 0 && durSec > 0) {
-        const clipKfs = keyframes.filter(k => k.clip_id === c.id);
+      // v4.4 P2-FE-5: 用 keyframesByClip O(1) 查找替代 keyframes.filter O(K) 遍历
+      const clipKfs = keyframesByClip.get(c.id);
+      if (clipKfs && wClip > 0 && durSec > 0) {
         const kfY = top + bh / 2;
         for (const kf of clipKfs) {
           const kfX = xClip + (kf.time_sec / durSec) * wClip;
@@ -429,31 +440,35 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       }
     });
 
-    // 分组红框
+    // v4.4 P2-FE-6: 单次遍历预计算分组边界，消除 O(G²) includes + O(G×C) 嵌套 forEach
+    const groupBounds = new Map<number, {x0: number; x1: number}>();
     const groupOrder: number[] = [];
-    clips.forEach((c) => {
+    clips.forEach((c, i) => {
       const g = c.group_id ?? 0;
-      if (g !== 0 && !groupOrder.includes(g)) groupOrder.push(g);
+      if (g === 0) return;
+      const xs = (starts[i] - baseSec) * pxPerSecond + MARGIN_PX;
+      const xe = xs + clipDurSec(c, sources) * pxPerSecond;
+      const b = groupBounds.get(g);
+      if (b) {
+        if (xs < b.x0) b.x0 = xs;
+        if (xe > b.x1) b.x1 = xe;
+      } else {
+        groupBounds.set(g, {x0: xs, x1: xe});
+        groupOrder.push(g);
+      }
     });
     groupOrder.forEach((g, gi) => {
-      let x0 = Infinity, x1 = -Infinity;
-      clips.forEach((c, i) => {
-        if ((c.group_id ?? 0) !== g) return;
-        const xs = (starts[i] - baseSec) * pxPerSecond + MARGIN_PX;
-        const xe = xs + clipDurSec(c, sources) * pxPerSecond;
-        if (xs < x0) x0 = xs;
-        if (xe > x1) x1 = xe;
-      });
+      const b = groupBounds.get(g)!;
       // 切片61 修复 P1-1：分组框裁剪扩展到全画布范围
-      if (x1 <= 0 || x0 >= W + 2 * MARGIN_PX) return;
+      if (b.x1 <= 0 || b.x0 >= W + 2 * MARGIN_PX) return;
       sctx.strokeStyle = "#ff3b30";
       sctx.lineWidth = 3;
-      sctx.strokeRect(x0 + 1, top - 3, x1 - x0 - 2, bh + 6);
+      sctx.strokeRect(b.x0 + 1, top - 3, b.x1 - b.x0 - 2, bh + 6);
       sctx.fillStyle = "#ff3b30";
-      sctx.fillRect(Math.max(MARGIN_PX, x0), top - 16, 26, 14);
+      sctx.fillRect(Math.max(MARGIN_PX, b.x0), top - 16, 26, 14);
       sctx.fillStyle = "#fff";
       sctx.font = "bold 10px system-ui";
-      sctx.fillText(`G${gi + 1}`, Math.max(MARGIN_PX, x0) + 4, top - 5);
+      sctx.fillText(`G${gi + 1}`, Math.max(MARGIN_PX, b.x0) + 4, top - 5);
     });
 
     // Ruler
@@ -508,8 +523,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     // P2-PERF-1(v1.8): 复用 useMemo 缓存的 clipStarts
     const starts = clipStarts;
     const top = 20, bh = H - 40;
-    const activeClip = clipAtSec(clips, sources, centerSec);
-    const isAtCenter = (clipId: number) => activeClip?.id === clipId;
+    // v4.4 P2-FE-1: 复用 useMemo 缓存的 centerClip，避免 draw 每帧重复 O(N) clipAtSec
+    const isAtCenter = (clipId: number) => centerClip?.id === clipId;
 
     clips.forEach((c, i) => {
       const s = starts[i];

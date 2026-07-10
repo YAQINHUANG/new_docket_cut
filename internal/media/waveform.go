@@ -87,10 +87,10 @@ func downsampleWaveform(raw []byte, sampleCount, buckets int) []float32 {
 		var peak float32
 		for j := i; j < end; j++ {
 			bits := binary.LittleEndian.Uint32(raw[j*4 : j*4+4])
-			s := math.Float32frombits(bits)
-			abs := float32(math.Abs(float64(s)))
-			if abs > peak {
-				peak = abs
+			// v4.4 P2-1: 清除符号位取绝对值，避免 float32→float64→math.Abs→float32 冗余转换
+			s := math.Float32frombits(bits & 0x7FFFFFFF)
+			if s > peak {
+				peak = s
 			}
 		}
 		out = append(out, peak)

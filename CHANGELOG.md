@@ -2,6 +2,32 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v4.4] - 2026-07-10
+
+### 持续审查循环第 14 轮：性能深度对抗性审查（1 P0 + 6 P1 + 22 P2，15 R1 修复 + 3 R2 对抗性修复）
+
+**目标**：在 v4.3 收敛基础上执行第 8 轮性能深度对抗性审查，3 个并行子代理覆盖后端/前端/媒体三维度，28 发现。
+
+#### 审查文档
+- `docs/review-v4.4-report.md`（性能审查报告，28 发现 / 8 变更文件）
+- `docs/review-v4.4-adversarial.md`（红队对抗性审查，5 个新攻击面全部闭合，累计 44 个）
+
+#### R1 修复项（15 项）
+- **后端** P1-1 ExportArgsV2 `-nostats` + P1-2 importBatch 并行 QuickHash + P2-1 editWithHistorySnapshot 6 handler 迁移 + P2-2 DeleteProject 冗余 DELETE + P2-3 ListAIPlans LIMIT + P2-4 13 List 预分配 + P2-5 wshub RWMutex + P2-7 sources.path 索引
+- **前端** P1-FE-4 barRectRef 缓存 + P2-FE-1 centerClip 复用 + P2-FE-5 keyframesByClip Map + P2-FE-6 groupBounds 单次遍历
+- **媒体** P2-1 位运算 abs + P2-3 FrameArgs/StripArgs `-an` + P2-6 slices.SortFunc
+
+#### 对抗性复审修复（3 项）
+- **ASP-1** wshub Publish 锁外发送 + Unsubscribe close 竞态 send-on-closed-channel panic（P0）→ 恢复 RLock 内发送
+- **ASP-2** interpolateSortedKeyframes O(N) 线性扫描 → sort.Search 二分搜索 O(log N)
+- **ASP-3** StripArgs `-an` 位置从 -i 前移到 -i 后
+
+#### 验证
+- `go build ./...` ✅
+- `go test ./...` ✅（13 包 ok）
+- `npx tsc --noEmit` ✅
+- `npx vitest run` ✅（677 测试，34 文件）
+
 ## [v4.3] - 2026-07-10
 
 ### 持续审查循环第 13 轮：性能深度对抗性审查（0 P0 + 15 P1 + 32 P2，15 修复 + 4 对抗性修复）
