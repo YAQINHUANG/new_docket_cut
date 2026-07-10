@@ -3,6 +3,15 @@ import type { Transform } from "./transform";
 import type { Keyframe, AIPlanItem } from "./api";
 import { hasKeyframeAt } from "./keyframeMath";
 
+// v4.2 P2-FE-3: 静态配置提升到模块级，避免每次渲染重建
+const COLOR_CONFIGS = [
+  { field: "brightness" as const, label: "亮度", min: -1, max: 1, step: 0.05, def: 0 },
+  { field: "contrast" as const, label: "对比度", min: 0, max: 2, step: 0.05, def: 1 },
+  { field: "saturation" as const, label: "饱和度", min: 0, max: 3, step: 0.05, def: 1 },
+  { field: "temperature" as const, label: "色温", min: -1, max: 1, step: 0.05, def: 0 },
+  { field: "tint" as const, label: "色调", min: -1, max: 1, step: 0.05, def: 0 },
+];
+
 interface ParamPanelProps {
   transform: Transform;
   fitMode: string;
@@ -145,22 +154,6 @@ export const ParamPanel = memo(function ParamPanel({
         onFitModeChange("custom");
       }
     };
-
-  // 调色滑块配置：字段/标签/范围/步长/默认值
-  const colorConfigs: {
-    field: "brightness" | "contrast" | "saturation" | "temperature" | "tint";
-    label: string;
-    min: number;
-    max: number;
-    step: number;
-    def: number;
-  }[] = [
-    { field: "brightness", label: "亮度", min: -1, max: 1, step: 0.05, def: 0 },
-    { field: "contrast", label: "对比度", min: 0, max: 2, step: 0.05, def: 1 },
-    { field: "saturation", label: "饱和度", min: 0, max: 3, step: 0.05, def: 1 },
-    { field: "temperature", label: "色温", min: -1, max: 1, step: 0.05, def: 0 },
-    { field: "tint", label: "色调", min: -1, max: 1, step: 0.05, def: 0 },
-  ];
 
   const colorValues: Record<string, number> = { brightness, contrast, saturation, temperature, tint };
 
@@ -417,7 +410,7 @@ export const ParamPanel = memo(function ParamPanel({
         >
           {/* 调色（亮度/对比度/饱和度/色温/色调）+ ◇3 关键帧 */}
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            {colorConfigs.map((cfg) => {
+            {COLOR_CONFIGS.map((cfg) => {
               const val = colorValues[cfg.field] ?? cfg.def;
               return (
                 <div key={cfg.field} style={{ display: "flex", gap: 8, alignItems: "center" }}>

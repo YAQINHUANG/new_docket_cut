@@ -799,7 +799,13 @@ func (s *server) processImport(src *store.Source, path, hash string, pid int64) 
 		Status:       "ready",
 		WaveformPath: waveformPath,
 	}
-	s.d.Store.UpdateSourceMeta(src.ID, sm)
+	// v4.2 E1: UpdateSourceMeta 失败时标记 source 为 failed，否则前端收到 "ready" 但无 proxy/缩略图，用户卡死
+	if err := s.d.Store.UpdateSourceMeta(src.ID, sm); err != nil {
+		log.Printf("processImport: UpdateSourceMeta failed src=%d: %v", src.ID, err)
+		s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
+		s.pubProgress(pid, src.ID, "complete", "failed")
+		return
+	}
 	s.pubProgress(pid, src.ID, "complete", "ready")
 
 	// D13 v3.4: 导入流水线成功后删除 uploads 原文件（proxy720/480/strips/waveform 已基于其生成）。
@@ -1458,6 +1464,10 @@ func (s *server) runFFmpegWithProgress(ctx context.Context, pid int64, args []st
 				s.setExport(pid, &expState{Status: "running", Progress: p, ETA: eta})
 			}
 		}
+	}
+	// v4.2 E3: 检查 scanner 错误（如 bufio.ErrTooLong），否则可能 pipe 未排空导致 cmd.Wait 失败或 ffmpeg SIGPIPE
+	if err := scanner.Err(); err != nil {
+		log.Printf("export: progress scanner error pid=%d: %v", pid, err)
 	}
 	if err := cmd.Wait(); err != nil {
 		return fmt.Errorf("ffmpeg failed: %v\n%s", err, stderr.String())
@@ -2361,12 +2371,17 @@ func (s *server) missingHandler(c *gin.Context) {
 		return
 	}
 	var missing []store.Source
+	var missingIDs []int64
 	for _, src := range srcs {
 		// 检测所有 IO 错误（不仅限文件不存在），包括权限不足等
 		if _, err := os.Stat(src.Path); err != nil {
-			s.d.Store.MarkSourceMissing(src.ID)
 			missing = append(missing, src)
+			missingIDs = append(missingIDs, src.ID)
 		}
+	}
+	// v4.2 P1-DB-3: 批量 UPDATE 替代 N+1 逐条写入
+	if len(missingIDs) > 0 {
+		s.d.Store.MarkSourcesMissingBatch(missingIDs)
 	}
 	c.JSON(200, gin.H{"missing": missing})
 }

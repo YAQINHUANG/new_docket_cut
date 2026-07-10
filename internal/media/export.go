@@ -305,22 +305,32 @@ func interpolateKeyframes(kfs []ExportKeyframe, property string, t float64) (flo
 	}
 	// 按 time_sec 排序
 	sort.Slice(filtered, func(i, j int) bool { return filtered[i].TimeSec < filtered[j].TimeSec })
-	if t <= filtered[0].TimeSec {
-		return filtered[0].Value, true
+	return interpolateSortedKeyframes(filtered, t)
+}
+
+// interpolateSortedKeyframes 对已按 TimeSec 排序的关键帧切片进行插值。
+// v4.2 4.1: 提取此函数使 GenerateSendcmdFiles 可预排序一次、每帧零分配插值。
+func interpolateSortedKeyframes(kfs []ExportKeyframe, t float64) (float64, bool) {
+	if len(kfs) == 0 {
+		return 0, false
 	}
-	if t >= filtered[len(filtered)-1].TimeSec {
-		return filtered[len(filtered)-1].Value, true
+	if len(kfs) == 1 {
+		return kfs[0].Value, true
 	}
-	// 找到 t 所在的两个关键帧
-	for i := 0; i < len(filtered)-1; i++ {
-		if t >= filtered[i].TimeSec && t < filtered[i+1].TimeSec {
-			// 防止除零：两个关键帧时间相同
-			denom := filtered[i+1].TimeSec - filtered[i].TimeSec
+	if t <= kfs[0].TimeSec {
+		return kfs[0].Value, true
+	}
+	if t >= kfs[len(kfs)-1].TimeSec {
+		return kfs[len(kfs)-1].Value, true
+	}
+	for i := 0; i < len(kfs)-1; i++ {
+		if t >= kfs[i].TimeSec && t < kfs[i+1].TimeSec {
+			denom := kfs[i+1].TimeSec - kfs[i].TimeSec
 			if denom == 0 {
-				return filtered[i].Value, true
+				return kfs[i].Value, true
 			}
-			progress := (t - filtered[i].TimeSec) / denom
-			switch filtered[i].Easing {
+			progress := (t - kfs[i].TimeSec) / denom
+			switch kfs[i].Easing {
 			case "ease_in":
 				progress = progress * progress
 			case "ease_out":
@@ -332,10 +342,10 @@ func interpolateKeyframes(kfs []ExportKeyframe, property string, t float64) (flo
 					progress = 1 - math.Pow(-2*progress+2, 2)/2
 				}
 			}
-			return filtered[i].Value + (filtered[i+1].Value - filtered[i].Value) * progress, true
+			return kfs[i].Value + (kfs[i+1].Value - kfs[i].Value) * progress, true
 		}
 	}
-	return filtered[len(filtered)-1].Value, true
+	return kfs[len(kfs)-1].Value, true
 }
 
 // hasColorKeyframes 检查关键帧列表中是否包含 brightness/contrast/saturation 属性。
@@ -374,7 +384,25 @@ func GenerateSendcmdFiles(clips []ExportClipV2, cmdDir string, fps int) error {
 		if totalFrames < 1 {
 			totalFrames = 1
 		}
+		// v4.2 D1: 上限保护，防止超长视频（如 24h@60fps=5.18M 帧）导致 sb.Grow 分配 ~311MB OOM
+		const maxSendcmdFrames = 200000 // ~55min@60fps，色彩关键帧精度足够
+		if totalFrames > maxSendcmdFrames {
+			totalFrames = maxSendcmdFrames
+		}
+		// v4.2 4.1: 预分区+预排序关键帧，避免每帧 filter+sort+分配（3 属性 × N 帧 = 3N 次分配）
+		kfByProp := make(map[string][]ExportKeyframe)
+		for _, kf := range c.Keyframes {
+			kfByProp[kf.Property] = append(kfByProp[kf.Property], kf)
+		}
+		for prop := range kfByProp {
+			sort.Slice(kfByProp[prop], func(i, j int) bool { return kfByProp[prop][i].TimeSec < kfByProp[prop][j].TimeSec })
+		}
+		brightnessKFs := kfByProp["brightness"]
+		contrastKFs := kfByProp["contrast"]
+		saturationKFs := kfByProp["saturation"]
 		var sb strings.Builder
+		// v4.2 P2-MEM-3: 预分配估计容量，避免循环内扩容拷贝
+		sb.Grow(totalFrames * 60)
 		for frame := 0; frame <= totalFrames; frame++ {
 			outTime := float64(frame) / float64(fps) // sendcmd 滤镜处的时间戳
 			if outTime > dur0 {
@@ -382,13 +410,13 @@ func GenerateSendcmdFiles(clips []ExportClipV2, cmdDir string, fps int) error {
 			}
 			// 关键帧 TimeSec 基准为输出时间（与前端 PreviewPlayer 一致），无需乘 speed
 			// 对每个色彩属性插值；无关键帧的属性跳过（保持静态值）
-			if v, ok := interpolateKeyframes(c.Keyframes, "brightness", outTime); ok {
+			if v, ok := interpolateSortedKeyframes(brightnessKFs, outTime); ok {
 				fmt.Fprintf(&sb, "%s eq brightness %s;\n", trimNum(outTime), trimNum(v))
 			}
-			if v, ok := interpolateKeyframes(c.Keyframes, "contrast", outTime); ok {
+			if v, ok := interpolateSortedKeyframes(contrastKFs, outTime); ok {
 				fmt.Fprintf(&sb, "%s eq contrast %s;\n", trimNum(outTime), trimNum(v))
 			}
-			if v, ok := interpolateKeyframes(c.Keyframes, "saturation", outTime); ok {
+			if v, ok := interpolateSortedKeyframes(saturationKFs, outTime); ok {
 				fmt.Fprintf(&sb, "%s eq saturation %s;\n", trimNum(outTime), trimNum(v))
 			}
 		}

@@ -317,8 +317,12 @@ func Open(path string) (*Store, error) {
 	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_markers_project_pos ON markers(project_id, position_sec)`)
 	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_snaps_project_stack_seq ON snaps(project_id, stack, seq)`)
 	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_keyframes_clip_time ON keyframes(clip_id, time_sec)`)
+	// v4.2 P1-INDEX-1: clips.source_id 索引，消除 RefCount 全表扫描
+	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_clips_source ON clips(source_id)`)
 	// P1-5 v3.5: 清理 D2 收窄白名单后的孤儿关键帧（scale/rotation/tx/ty 等已不在白名单内）。
-	// 这些关键帧无 UI 删除入口，且导出时可能被 interpolateKeyframes 误应用。迁移幂等，仅执行一次即清空。
+	// 这些关键帧无 UI 删除入口，且导出时可能被 interpolateKeyframes 误应用。
+	// 迁移幂等：非白名单行已清空时 DELETE 影响 0 行，开销可忽略；保留每次启动执行作为安全网，
+	// 可兜底捕获未来代码路径意外写入的非白名单关键帧 (v4.2 复审：版本化跳过会丢失此安全网，故保留无条件执行)。
 	execIgnoreErr(`DELETE FROM keyframes WHERE property NOT IN ('brightness','contrast','saturation')`)
 	return st, nil
 }
@@ -685,6 +689,29 @@ func (s *Store) CountSourcesByPath(path string) (int, error) {
 func (s *Store) MarkSourceMissing(id int64) error {
 	_, err := s.db.Exec("UPDATE sources SET status='missing' WHERE id=?", id)
 	return err
+}
+
+// MarkSourcesMissingBatch 批量标记多个 source 为 missing（v4.2 P1-DB-3: 替代 N+1 逐条 UPDATE）。
+func (s *Store) MarkSourcesMissingBatch(ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	// SQLite 参数上限 999，分批处理
+	for i := 0; i < len(ids); i += 500 {
+		end := i + 500
+		if end > len(ids) {
+			end = len(ids)
+		}
+		placeholders := strings.Repeat("?,", end-i-1) + "?"
+		args := make([]interface{}, end-i)
+		for j, id := range ids[i:end] {
+			args[j] = id
+		}
+		if _, err := s.db.Exec("UPDATE sources SET status='missing' WHERE id IN ("+placeholders+")", args...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RelinkSource 把源指向新路径并更新元数据(重链匹配后调用)。

@@ -2,6 +2,57 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v4.2] - 2026-07-10
+
+### 持续审查循环第 12 轮：性能深度对抗性审查（1 P1 + 12 P2 修复 + 1 回退）
+
+**目标**：在 v4.1 收敛基础上执行第 6 轮性能+正确性深度对抗性审查，3 个并行子代理覆盖后端性能、前端渲染、正确性/竞态三个维度。
+
+#### 审查文档
+- `docs/review-v4.2-report.md`（性能+正确性审查报告，13 可修复 / 10 已知债务）
+- `docs/review-v4.2-adversarial.md`（红队对抗性审查，8 个攻击面全部闭合，累计 35 个）
+
+#### R1 修复项（6 项性能 + 1 项回退）
+
+**后端性能**：
+- **P1-INDEX-1** `clips.source_id` 无索引 → 添加 `idx_clips_source` 索引，消除 RefCount 全表扫描
+- **P1-DB-3** `missingHandler` N+1 逐条 UPDATE → `MarkSourcesMissingBatch` 批量 UPDATE（500 条/批）
+- **P2-MEM-3** `strings.Builder` 未预分配 → `sb.Grow(totalFrames * 60)`
+
+**前端渲染**：
+- **P1-FE-1** PreviewPlayer 7 个 `interpolateKeyframes` 每帧 filter+sort+分配 → keyframeMap 预排序 + `interpolateSorted` + 7 个 useMemo
+- **P1-FE-3** `onPointerMove` 中 `getBoundingClientRect` 强制回流 → `onPointerDown` 缓存尺寸到 gestureRef
+- **P2-FE-3** ParamPanel `colorConfigs` 静态数组每次渲染重建 → 提升到模块级 `COLOR_CONFIGS`
+
+**复审回退**：
+- **P1-MIGR-2** keyframes 清理版本化迁移 → 回退为无条件 DELETE（版本化丢失安全网，过度工程化）
+
+#### 扩展深度审查修复（7 项）
+
+**后端正确性**：
+- **E1** (P1) `UpdateSourceMeta` 错误被忽略 → 失败时标记 source "failed" + pubProgress "failed"
+- **E3** `scanner.Err()` 未检查 → 添加日志，防止 ffmpeg SIGPIPE
+- **D1** `totalFrames` 无上限 → 上限 200,000 帧（防 24h 视频 OOM）
+- **4.1-BE** 导出关键帧每帧 filter+sort+分配 → 预分区+预排序+`interpolateSortedKeyframes`
+
+**前端性能**：
+- **2.2** PreviewPlayer `effTransform`+`previewGeometry` 每帧重建 → useMemo
+- **2.3** PreviewPlayer `clipIdx` O(N) findIndex 每帧 → useMemo
+- **F1+F2** health check/getProject `fetch().then()` 无 mount guard → `cancelled` 标志
+- **1.1-FE** ExportPage `onBackToEdit` inline 闭包击穿 memo → useCallback + 复用 `timelineEndSec`
+
+#### 变更文件（7 个）
+
+| 文件 | 变更 |
+|------|------|
+| internal/store/store.go | +idx_clips_source +MarkSourcesMissingBatch +P1-MIGR-2 回退 |
+| internal/api/api.go | +E1 UpdateSourceMeta 错误处理 +E3 scanner.Err +P1-DB-3 批量 UPDATE |
+| internal/media/export.go | +D1 totalFrames 上限 +4.1 interpolateSortedKeyframes +P2-MEM-3 sb.Grow |
+| web/src/PreviewPlayer.tsx | +P1-FE-1 keyframeMap +P1-FE-3 getBoundingClientRect 缓存 +2.2/2.3 useMemo |
+| web/src/ParamPanel.tsx | +P2-FE-3 COLOR_CONFIGS 模块级 |
+| web/src/EditorPage.tsx | +F1/F2 mount guard +1.1-FE useCallback |
+| web/src/keyframeMath.ts | +interpolateSorted 导出 |
+
 ## [v4.1] - 2026-07-10
 
 ### 持续审查循环第 11 轮：5 轴对抗性审查（0 P0 + 1 P1 + 3 P2 全部修复）

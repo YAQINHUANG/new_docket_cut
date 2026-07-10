@@ -86,9 +86,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
 
   // 健康检查 + 磁盘空间轮询
   useEffect(() => {
+    // v4.2 F1: cancelled 标志防止 unmount/projectId 切换后旧 fetch 回调 setState 到已卸载组件
+    let cancelled = false;
     const check = () => {
-      health().then((h) => setOnline(h.ok));
-      getStorage(projectId).then((s) => setStorageLow(s.low)).catch(() => {});
+      health().then((h) => { if (!cancelled) setOnline(h.ok); }).catch(() => { if (!cancelled) setOnline(false); });
+      getStorage(projectId).then((s) => { if (!cancelled) setStorageLow(s.low); }).catch(() => {});
     };
     check();
     const id = setInterval(check, HEALTH_CHECK_INTERVAL_MS); // 每 30 秒检查
@@ -100,6 +102,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
     return () => {
+      cancelled = true;
       clearInterval(id);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('online', onOnline);
@@ -197,9 +200,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
 
   // Load project aspect on mount
   useEffect(() => {
+    // v4.2 F2: cancelled 标志防止 projectId 切换后旧项目 aspect 覆盖新项目
+    let cancelled = false;
     getProject(projectId).then((p) => {
-      if (p.aspect_ratio) setAspectState(p.aspect_ratio);
+      if (!cancelled && p.aspect_ratio) setAspectState(p.aspect_ratio);
     }).catch(() => {});
+    return () => { cancelled = true; };
   }, [projectId]);
 
   // F-06 会话冲突：mount 时调用 openProject 获取会话锁，409 时显示冲突横幅
@@ -275,6 +281,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // P1-7 v3.5: 当 timelineEndSec < centerOffsetSec（时间线短于半屏宽度）时 upper 为负，
   // 会导致 scrollSec 被锁到负值无法滚动。此时不加上限，仅保留下限。
   const timelineEndSec = useMemo(() => totalSec(clips, sources), [clips, sources]);
+  // v4.2 1.1: 稳定 onBackToEdit 引用，避免 ExportPage memo 被 inline 闭包击穿
+  const handleBackToEdit = useCallback(() => { setActiveTab("cut"); }, []);
   const clampScrollSec = useCallback(
     (s: number) => {
       const lower = -centerOffsetSec;
@@ -1869,7 +1877,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         <div style={{ display: activeTab === "export" ? "block" : "none", paddingBottom: 12 }}>
       <div style={{ height: 12 }} />
       <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载导出面板...</div>}>
-        <ExportPage key={projectId} projectId={projectId} canExport={clips.length > 0} aspect={aspect} sourceFps={currentFps} durationSec={totalSec(clips, sources)} onBackToEdit={() => { setActiveTab("cut"); }} />
+        <ExportPage key={projectId} projectId={projectId} canExport={clips.length > 0} aspect={aspect} sourceFps={currentFps} durationSec={timelineEndSec} onBackToEdit={handleBackToEdit} />
       </Suspense>
       <div style={{ borderTop: "1px solid #333", marginTop: 8, paddingTop: 8 }}>
         <div style={{ fontSize: 13, color: "#aaa", marginBottom: 4 }}>存储管理</div>

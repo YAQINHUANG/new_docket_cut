@@ -1,10 +1,10 @@
-import { useState, useRef, useEffect, useCallback, memo } from "react";
+import { useState, useRef, useEffect, useCallback, useMemo, memo } from "react";
 import type { Clip, Source, Keyframe } from "./api";
 import { proxyMediaURL } from "./api";
 import type { Transform } from "./transform";
 import { previewGeometry, applyPan, applyScale, applyRotation, colorFilter } from "./transform";
 import { clipAtSec, totalSec, clipStartsSec, rulerLabelSec, fpsOfClip } from "./timelineMath";
-import { interpolateKeyframes } from "./keyframeMath";
+import { interpolateSorted } from "./keyframeMath";
 import { displayDims } from "./mediaFmt";
 import { hapticLight } from "./native";
 
@@ -116,9 +116,9 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const clip = clipAtSec(clips, sources, currentSec);
-  const source = clip ? sources.find((s) => s.id === clip.source_id) : null;
-  const total = totalSec(clips, sources);
+  const clip = useMemo(() => clipAtSec(clips, sources, currentSec), [clips, sources, currentSec]);
+  const source = useMemo(() => clip ? sources.find((s) => s.id === clip.source_id) ?? null : null, [clip, sources]);
+  const total = useMemo(() => totalSec(clips, sources), [clips, sources]);
   // 与后端 effectiveFPS 一致：fps 无效时回退 30（后端 default_fps 默认 30）。
   // 若后端配置了非 30 的 default_fps，需从项目配置获取后传入此组件。
   const effectiveFps = fps > 0 ? fps : 30;
@@ -134,8 +134,9 @@ export const PreviewPlayer = memo(function PreviewPlayer({
 
   // 把中线秒映射到当前片段在源视频内的秒位置。
   // 调速片段时间线时长 = 源时长/speed，故时间线偏移需乘 speed 才能得到源内偏移。
-  const starts = clipStartsSec(clips, sources);
-  const clipIdx = clip ? clips.findIndex((c) => c.id === clip.id) : -1;
+  const starts = useMemo(() => clipStartsSec(clips, sources), [clips, sources]);
+  // v4.2 2.3: clipIdx O(N) findIndex 提升到 useMemo，播放时每帧不再重复线性扫描
+  const clipIdx = useMemo(() => clip ? clips.findIndex((c) => c.id === clip.id) : -1, [clip, clips]);
   const clipStartSec = clipIdx >= 0 ? starts[clipIdx] : 0;
   const srcSec = clip ? (clipFps > 0 ? clip.in_frame / clipFps : 0) + (currentSec - clipStartSec) * (clip.speed ?? 1) : 0;
   const srcFrame = clipFps > 0 ? Math.round(srcSec * clipFps) : 0; // 当前片段真实源帧(用于显示), v4.0 P1-SRC-1 防NaN
@@ -145,25 +146,39 @@ export const PreviewPlayer = memo(function PreviewPlayer({
 
   // 关键帧插值：根据当前片段内时间用 interpolateKeyframes 计算属性值，有结果则覆盖静态值
   const tInClip = clip ? currentSec - clipStartSec : 0;
-  const interpTx = interpolateKeyframes(keyframes, "tx", tInClip);
-  const interpTy = interpolateKeyframes(keyframes, "ty", tInClip);
-  const interpScale = interpolateKeyframes(keyframes, "scale", tInClip);
-  const interpRotation = interpolateKeyframes(keyframes, "rotation", tInClip);
-  const interpBrightness = interpolateKeyframes(keyframes, "brightness", tInClip);
-  const interpContrast = interpolateKeyframes(keyframes, "contrast", tInClip);
-  const interpSaturation = interpolateKeyframes(keyframes, "saturation", tInClip);
+  // v4.2 P1-FE-1: 预排序 keyframeMap，避免每帧 7 次 filter+sort+分配
+  const keyframeMap = useMemo(() => {
+    const map = new Map<string, Keyframe[]>();
+    for (const k of keyframes) {
+      const arr = map.get(k.property);
+      if (arr) arr.push(k);
+      else map.set(k.property, [k]);
+    }
+    for (const arr of map.values()) arr.sort((a, b) => a.time_sec - b.time_sec);
+    return map;
+  }, [keyframes]);
+  const interpTx = useMemo(() => { const s = keyframeMap.get("tx"); return s ? interpolateSorted(s, tInClip) : null; }, [keyframeMap, tInClip]);
+  const interpTy = useMemo(() => { const s = keyframeMap.get("ty"); return s ? interpolateSorted(s, tInClip) : null; }, [keyframeMap, tInClip]);
+  const interpScale = useMemo(() => { const s = keyframeMap.get("scale"); return s ? interpolateSorted(s, tInClip) : null; }, [keyframeMap, tInClip]);
+  const interpRotation = useMemo(() => { const s = keyframeMap.get("rotation"); return s ? interpolateSorted(s, tInClip) : null; }, [keyframeMap, tInClip]);
+  const interpBrightness = useMemo(() => { const s = keyframeMap.get("brightness"); return s ? interpolateSorted(s, tInClip) : null; }, [keyframeMap, tInClip]);
+  const interpContrast = useMemo(() => { const s = keyframeMap.get("contrast"); return s ? interpolateSorted(s, tInClip) : null; }, [keyframeMap, tInClip]);
+  const interpSaturation = useMemo(() => { const s = keyframeMap.get("saturation"); return s ? interpolateSorted(s, tInClip) : null; }, [keyframeMap, tInClip]);
   // 有效变换：有插值结果则覆盖静态值，无则保持原值
-  const effTransform: Transform = {
-    ...transform,
-    tx: interpTx ?? transform.tx,
-    ty: interpTy ?? transform.ty,
-    scale: interpScale ?? transform.scale,
-    rotation: interpRotation ?? transform.rotation,
-  };
+  // v4.2 2.2: effTransform + previewGeometry 提升到 useMemo，播放 60fps rAF 时避免每帧对象分配+重算
+  const fg = useMemo(() => {
+    const effTransform: Transform = {
+      ...transform,
+      tx: interpTx ?? transform.tx,
+      ty: interpTy ?? transform.ty,
+      scale: interpScale ?? transform.scale,
+      rotation: interpRotation ?? transform.rotation,
+    };
+    return previewGeometry(effTransform, srcW, srcH, visualContainerW, visualContainerH, fitMode);
+  }, [transform, interpTx, interpTy, interpScale, interpRotation, srcW, srcH, visualContainerW, visualContainerH, fitMode]);
   const effBrightness = interpBrightness ?? brightness;
   const effContrast = interpContrast ?? contrast;
   const effSaturation = interpSaturation ?? saturation;
-  const fg = previewGeometry(effTransform, srcW, srcH, visualContainerW, visualContainerH, fitMode);
 
   // 拖动定位时（未播放）把代理视频 seek 到中线所在帧，让预览实时显示当前画面。
   // rAF 节流：快速连续 srcSec 变化（如拖动时间线）合并为单次 rAF 回调，仅最后一次值生效，
@@ -373,11 +388,14 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     startAngle: number;
     pointerStart: Map<number, { x: number; y: number }>;
     frameSwipeTriggered: boolean;
+    // v4.2 P1-FE-3: 缓存容器尺寸，避免 onPointerMove 中每帧 getBoundingClientRect 强制回流
+    containerW: number; containerH: number;
   }>({
     startTransform: transform, startDist: 0, startX: 0, startY: 0,
     startAngle: 0,
     pointerStart: new Map(),
     frameSwipeTriggered: false,
+    containerW: 0, containerH: 0,
   });
 
   const onPointerDown = useCallback((e: React.PointerEvent) => {
@@ -386,6 +404,10 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       gestureRef.current.startTransform = transform;
       gestureRef.current.startX = e.clientX;
       gestureRef.current.startY = e.clientY;
+      // v4.2 P1-FE-3: 手势开始时缓存容器尺寸，避免 onPointerMove 中每帧 getBoundingClientRect
+      const rect = e.currentTarget.getBoundingClientRect();
+      gestureRef.current.containerW = rect.width;
+      gestureRef.current.containerH = rect.height;
       // D15 v3.4: 手势开始时暂停 30s 计时器，防止用户在双指缩放/旋转中途被自动退出变换模式
       if (transformModeTimer.current) {
         clearTimeout(transformModeTimer.current);
@@ -448,9 +470,11 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       const st = gestureRef.current.startTransform;
       const dx = e.clientX - gestureRef.current.startX;
       const dy = e.clientY - gestureRef.current.startY;
-      const rect = e.currentTarget.getBoundingClientRect();
-      const dxRatio = rect.width > 0 ? dx / rect.width : dx / 200;
-      const dyRatio = rect.height > 0 ? dy / rect.height : dy / 200;
+      // v4.2 P1-FE-3: 使用手势开始时缓存的容器尺寸，避免每帧 getBoundingClientRect 强制回流
+      const cw = gestureRef.current.containerW;
+      const ch = gestureRef.current.containerH;
+      const dxRatio = cw > 0 ? dx / cw : dx / 200;
+      const dyRatio = ch > 0 ? dy / ch : dy / 200;
       if (Math.abs(dxRatio) > 0.005 || Math.abs(dyRatio) > 0.005) {
         onTransformChange(applyPan(st, dxRatio, dyRatio));
         // v2.8 切片95: 手势触发后续期 30s 计时器
