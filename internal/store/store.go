@@ -27,6 +27,10 @@ type Store struct {
 	mu sync.Mutex
 }
 
+// maxHistoryStack 是 undo/redo 栈各自的最大深度，超过此数量自动裁剪最旧记录，
+// 防止 snaps 表长期运行无限制膨胀 (P1-4 v3.7)。
+const maxHistoryStack = 50
+
 type Project struct {
 	ID          int64  `json:"id"`
 	Name        string `json:"name"`
@@ -1075,7 +1079,8 @@ func (s *Store) PushHistoryTx(tx *sql.Tx, projectID int64, snapJSON []byte) erro
 	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=? AND stack='redo'", projectID); err != nil {
 		return fmt.Errorf("delete redo: %w", err)
 	}
-	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=? AND stack='undo' AND seq <= ?", projectID, maxSeq-50+1); err != nil {
+	// P1-4 v3.7: 使用 maxHistoryStack 常量，公式：保留最近 N 条（含刚插入的），删除更早的
+	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=? AND stack='undo' AND seq <= ?", projectID, maxSeq-maxHistoryStack+1); err != nil {
 		return fmt.Errorf("delete old undo: %w", err)
 	}
 	return nil
@@ -1144,6 +1149,10 @@ func (s *Store) Undo(projectID int64) error {
 	}
 	if _, err := tx.Exec("INSERT INTO snaps(project_id,stack,seq,json) VALUES(?,'redo',?,?)", projectID, maxSeq+1, string(cb)); err != nil {
 		return fmt.Errorf("insert redo snap: %w", err)
+	}
+	// P1-4 v3.7: 裁剪 redo 栈深度，连续 undo 超过 maxHistoryStack 次时丢弃最旧记录
+	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=? AND stack='redo' AND seq <= ?", projectID, maxSeq-maxHistoryStack+1); err != nil {
+		return fmt.Errorf("trim redo stack: %w", err)
 	}
 	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=? AND stack='undo' AND seq=?", projectID, undoSeq); err != nil {
 		return fmt.Errorf("delete undo snap: %w", err)
@@ -1545,6 +1554,10 @@ func (s *Store) Redo(projectID int64) error {
 	}
 	if _, err := tx.Exec("INSERT INTO snaps(project_id,stack,seq,json) VALUES(?,'undo',?,?)", projectID, maxSeq+1, string(cb)); err != nil {
 		return fmt.Errorf("insert undo snap: %w", err)
+	}
+	// P1-4 v3.7: Redo 插入 undo 后裁剪深度，与 PushHistoryTx 公式一致：保留最近 maxHistoryStack 条
+	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=? AND stack='undo' AND seq <= ?", projectID, maxSeq-maxHistoryStack+1); err != nil {
+		return fmt.Errorf("trim undo stack: %w", err)
 	}
 	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=? AND stack='redo' AND seq=?", projectID, redoSeq); err != nil {
 		return fmt.Errorf("delete redo snap: %w", err)

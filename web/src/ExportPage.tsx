@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, memo, lazy, Suspense } from "react";
 import type { ExportParams, ActionReport } from "./api";
-import { startExportV2, exportStatus, getActionReport } from "./api";
+import { startExportV2, exportStatus, getActionReport, exportFileURL } from "./api";
 import { ExportedList } from "./ExportedList";
 // 懒加载：操作摘要面板仅在用户点击查看时加载，减少初始 bundle 大小
 const ActionSummaryPanel = lazy(() => import("./ActionSummaryPanel").then(m => ({ default: m.ActionSummaryPanel })));
@@ -197,7 +197,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
         </div>
       )}
       {status === "done" && file && (
-        <video src={file} controls style={{ width: "100%", marginTop: 8, background: "#000" }} />
+        <video src={exportFileURL(file)} controls style={{ width: "100%", marginTop: 8, background: "#000" }} />
       )}
 
       {/* 阶段4：导出完成后显示操作报告（采纳率/操作分布/编辑时长） */}

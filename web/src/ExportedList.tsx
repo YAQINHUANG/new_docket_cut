@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useRef, memo } from "react";
 import type { ExportRecord } from "./api";
-import { listExports, deleteExport, deleteAllExports, renameExport } from "./api";
+import { listExports, deleteExport, deleteAllExports, renameExport, exportFileURL } from "./api";
 
 // 二次点击确认复位的自动复位延时（ms）
 const CONFIRM_RESET_MS = 3000;
@@ -99,7 +99,7 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey, 
             <button style={{ marginLeft: "auto" }} onClick={() => onDelete(e.id)}>删除</button>
           </div>
           {e.status === "done" && e.file && (
-            <video src={e.file} controls style={{ width: "100%", marginTop: 4, background: "#000" }} />
+            <video src={exportFileURL(e.file)} controls style={{ width: "100%", marginTop: 4, background: "#000" }} />
           )}
         </div>
         );

@@ -36,12 +36,12 @@ export const initApiBaseFromStorage = () => {
 export const _resetApiBaseForTest = () => { apiBase = ""; };
 
 export type Project = { id: number; name: string; aspect_ratio?: string };
-export type Source = { id: number; status: string; proxy_path: string; duration_sec: number; path: string; width?: number; height?: number; rotation?: number; fps?: number; bitrate?: number; codec?: string; quick_hash?: string; proxy480?: string; frame_count?: number; size_bytes?: number };
+export type Source = { id: number; project_id?: number; status: string; path: string; proxy_path?: string; duration_sec: number; width?: number; height?: number; rotation?: number; fps?: number; bitrate?: number; codec?: string; quick_hash?: string; proxy480?: string; strip_dir?: string; waveform_path?: string; is_hdr?: boolean };
 export type Clip = { id: number; source_id: number; sort_order: number; in_frame: number; out_frame: number; group_id?: number; tx?: number; ty?: number; scale?: number; rotation?: number; fit_mode?: string; flip_h?: boolean; flip_v?: boolean; frame_fps?: number; speed?: number; volume?: number; muted?: boolean; brightness?: number; contrast?: number; saturation?: number; temperature?: number; tint?: number; fade_in_sec?: number; fade_out_sec?: number; reverse?: boolean };
 export type ClipTransform = { tx: number; ty: number; scale: number; rotation: number; fit_mode: string; flip_h: boolean; flip_v: boolean; brightness?: number; contrast?: number; saturation?: number; temperature?: number; tint?: number; fade_in_sec?: number; fade_out_sec?: number };
 
 // 标记点：时间线上的位置标记，用于快速定位
-export type Marker = { id: number; project_id: number; position_sec: number; label: string; color: string };
+export type Marker = { id: number; project_id: number; position_sec: number; label: string; color: string; created_at?: string };
 
 // 关键帧：片段内某属性在指定时间点的值，用于动画插值
 export type Keyframe = {
@@ -55,7 +55,16 @@ export type Keyframe = {
 };
 
 async function j<T>(res: Response): Promise<T> {
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    // P1-1 v3.7 R2: 解析后端 {"error": "..."} 响应体，抛出带具体错误消息的 Error
+    // （而非统一 "HTTP xxx"），让上层 catch 可直接展示给用户（如 "export already in progress"）
+    let msg = `HTTP ${res.status}`;
+    try {
+      const err = await res.json();
+      if (err?.error) msg = err.error;
+    } catch { /* 非 JSON 响应时用默认 msg */ }
+    throw new Error(msg);
+  }
   const text = await res.text();
   if (!text) return {} as T;
   try {
@@ -146,8 +155,9 @@ export const sourceFrameURL = (pid: number, sid: number, sec: number) =>
 // 切片51 新增 URL helper：替代 PreviewPlayer/SourcePreviewModal 中硬编码的 /files/proxy/ 路径
 export const proxyMediaURL = (sourceId: number, quality?: "480" | "720") =>
   apiUrl(quality ? `/files/proxy/${sourceId}_${quality}.mp4` : `/files/proxy/${sourceId}.mp4`);
-export const exportFileURL = (file: string) =>
-  apiUrl(`/files/export/${encodeURIComponent(file)}`);
+// P0-1 v3.7 R2: 导出文件 URL 直接拼接 apiBase（后端返回的 file 已是 /files/export/xxx.mp4 完整路径），
+// 避免原生壳跨域部署（apiBase 非空）时视频请求发到错误 origin
+export const exportFileURL = (file: string) => apiUrl(file);
 // 未导入文件的预览视频 URL（path 模式，经 apiUrl 拼接 apiBase，跨域场景必备）(审核 P0 修复)
 export const previewFileURL = (path: string) =>
   apiUrl(`/api/preview-file?path=${encodeURIComponent(path)}`);

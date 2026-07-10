@@ -155,15 +155,12 @@ describe("SourceLibrary", () => {
         fps: 30,
         bitrate: 8_500_000,
         codec: "h264",
-        frame_count: 2490,
-        size_bytes: 12_300_000,
       },
     ]);
     const { container } = render(<SourceLibrary projectId={1} onAdd={() => {}} currentClipId={7} online={true} />);
     await screen.findByText(/beach_sunset\.mp4/);
-    // 元信息行2：帧数 · 大小 · 码率
-    expect(screen.getByText(/2,490 帧/)).toBeInTheDocument();
-    expect(screen.getByText(/12\.3 MB/)).toBeInTheDocument();
+    // 元信息行2：码率（帧数/大小字段后端未返回，v3.7 P1-3 移除）
+    expect(screen.getByText(/8\.5 Mbps/)).toBeInTheDocument();
     // 元信息行1：分辨率 · 帧率 · 格式 · 时长
     expect(screen.getByText(/1920×1080/)).toBeInTheDocument();
     expect(screen.getByText(/30fps/)).toBeInTheDocument();

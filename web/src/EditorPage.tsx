@@ -738,27 +738,41 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     userClearedGroupRef.current = false;
   }, []);
   const handleUndo = useCallback(async () => {
-    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; }
     try {
       const res = await undo(projectId);
       setCanUndo(res?.can_undo ?? false);
       setCanRedo(res?.can_redo ?? true);
       setTransformVersion((v) => v + 1);
-    } catch {
-      setLastAction("已无可撤销");
+    } catch (e) {
+      // P1-2 v3.7 R2: 区分"已无可撤销"(后端 400 nothing to undo)和服务器错误(500)
+      const msg = e instanceof Error ? e.message : "";
+      if (msg.includes("nothing to undo")) {
+        setLastAction("已无可撤销");
+      } else {
+        setLastError("撤销失败: " + msg);
+        clearErrorSoon();
+      }
     }
     clearLastActionSoon();
     refresh();
   }, [online, projectId, refresh]);
   const handleRedo = useCallback(async () => {
-    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; }
     try {
       const res = await redo(projectId);
       setCanUndo(res?.can_undo ?? true);
       setCanRedo(res?.can_redo ?? false);
       setTransformVersion((v) => v + 1);
-    } catch {
-      setLastAction("已无重做");
+    } catch (e) {
+      // P1-2 v3.7 R2: 同 handleUndo，区分业务错误和服务器错误
+      const msg = e instanceof Error ? e.message : "";
+      if (msg.includes("nothing to redo")) {
+        setLastAction("已无重做");
+      } else {
+        setLastError("重做失败: " + msg);
+        clearErrorSoon();
+      }
     }
     clearLastActionSoon();
     refresh();

@@ -454,8 +454,15 @@ func (s *server) deleteProjectHandler(c *gin.Context) {
 		return
 	}
 	// 删除项目前先缓存 sources/exports，删库后清理磁盘文件（切片 88b）
-	srcs, _ := s.d.Store.ListSources(pid)
-	exports, _ := s.d.Store.ListExports(pid)
+	// P1-3 v3.7: ListSources/ListExports 出错记录日志（cleanup 是 best-effort，不阻塞项目删除）
+	srcs, err := s.d.Store.ListSources(pid)
+	if err != nil {
+		log.Printf("deleteProject %d: list sources for cleanup failed: %v", pid, err)
+	}
+	exports, ferr := s.d.Store.ListExports(pid)
+	if ferr != nil {
+		log.Printf("deleteProject %d: list exports for cleanup failed: %v", pid, ferr)
+	}
 	if err := s.d.Store.DeleteProject(pid); err != nil {
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
@@ -1040,8 +1047,6 @@ func (s *server) export(c *gin.Context) {
 	}
 	out := filepath.Join(s.d.DataDir, "export", strconv.FormatInt(rec.ID, 10)+".mp4")
 	if err := ensureDir(filepath.Dir(out)); err != nil {
-		// P1-1 修复：ensureDir 失败时清理孤儿 "running" 记录（与 goroutine 内失败路径一致），
-		// 否则 rec.ID 永远停留 status="running"，前端列表显示永不结束的导出
 		s.d.Store.UpdateExport(rec.ID, "", "failed")
 		s.setExport(pid, &expState{Status: "failed"})
 		s.pubProgress(pid, rec.ID, "export", "failed")
@@ -1051,56 +1056,74 @@ func (s *server) export(c *gin.Context) {
 	cmdDir := filepath.Join(s.d.DataDir, "sendcmd", strconv.FormatInt(rec.ID, 10))
 	opts := media.ExportOpts{OutW: outW, OutH: outH, Fps: fps, Bitrate: bitrate, VCodec: vcodec, Out: out, CmdDir: cmdDir}
 
-	// 为有色彩关键帧的片段生成 sendcmd 命令文件 (L-20)
 	if err := media.GenerateSendcmdFiles(ec, cmdDir, fps); err != nil {
 		log.Printf("export %d generate sendcmd files failed: %v", rec.ID, err)
-		// 非致命：sendcmd 文件生成失败时退化为静态 eq 值
 	}
 
-	s.setExport(pid, &expState{Status: "running"})
-	// 计算成片总时长（秒），用于进度百分比和 ETA 估算
+	// P0-2 v3.7: 同项目并发导出检查——若已有 running 导出则返回 409 Conflict，
+	// 避免后启动的导出覆盖前者状态、进度错乱、多 ffmpeg 进程耗尽资源
+	s.mu.Lock()
+	if existing := s.exports[pid]; existing != nil && existing.Status == "running" {
+		s.mu.Unlock()
+		s.d.Store.UpdateExport(rec.ID, "", "failed")
+		os.RemoveAll(cmdDir)
+		c.JSON(http.StatusConflict, gin.H{"error": "export already in progress"})
+		return
+	}
+	s.exports[pid] = &expState{Status: "running", Progress: 0}
+	s.mu.Unlock()
+
+	// P1-2 v3.7: 在 for 循环（会遮蔽 c）之前捕获 requestCtx，
+	// 传给 goroutine 用于客户端断开时的取消传播；60 分钟硬超时兜底。
+	reqCtx := c.Request.Context()
 	totalSec := 0.0
-	for _, c := range ec {
-		sp := c.Speed
+	for _, clp := range ec {
+		sp := clp.Speed
 		if sp <= 0 {
 			sp = 1
 		}
-		// 防护 OutSec<=InSec 异常数据导致 totalSec 减少或负数（审核 P1）
-		if c.OutSec > c.InSec {
-			totalSec += (c.OutSec - c.InSec) / sp
+		if clp.OutSec > clp.InSec {
+			totalSec += (clp.OutSec - clp.InSec) / sp
 		}
 	}
 	go func() {
-		defer os.RemoveAll(cmdDir) // 清理 sendcmd 命令文件 (M-1)
+		defer os.RemoveAll(cmdDir)
+		success := false
+		defer func() {
+			if !success {
+				os.Remove(out)
+			}
+		}()
 		defer func() {
 			if r := recover(); r != nil {
 				log.Printf("export %d panic: %v", rec.ID, r)
 				s.d.Store.UpdateExport(rec.ID, "", "failed")
-				s.setExport(pid, &expState{Status: "failed"})
+				s.setExport(pid, &expState{Status: "failed", Progress: s.getExportProgress(pid)})
 				s.pubProgress(pid, rec.ID, "export", "failed")
 			}
 		}()
 		args := media.ExportArgsV2(ec, opts)
-		// 追加 -progress pipe:1，让 FFmpeg 周期性输出进度到 stdout（key=value 格式）
 		args = append(args, "-progress", "pipe:1")
+		ctx, cancel := context.WithTimeout(reqCtx, 60*time.Minute)
+		defer cancel()
 		err := media.RunWithRetry(3, func() error {
 			s.pubProgress(pid, rec.ID, "export", "running")
-			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
-			defer cancel()
 			return s.runFFmpegWithProgress(ctx, pid, args, totalSec)
 		}, time.Sleep)
 		if err != nil {
-			// 记录失败原因(含 ffmpeg stderr)，便于排查导出失败
 			log.Printf("export %d failed: %v\nargs: %v", rec.ID, err, args)
 			s.d.Store.UpdateExport(rec.ID, "", "failed")
-			s.setExport(pid, &expState{Status: "failed"})
+			// P1-2 v3.7: 终态 Progress 保持最后已知进度（不重置为 0），避免进度条回跳
+			s.setExport(pid, &expState{Status: "failed", Progress: s.getExportProgress(pid)})
 			s.pubProgress(pid, rec.ID, "export", "failed")
 			return
 		}
 		file := "/files/export/" + strconv.FormatInt(rec.ID, 10) + ".mp4"
 		s.d.Store.UpdateExport(rec.ID, file, "done")
-		s.setExport(pid, &expState{Status: "done", File: file})
+		// P1-2 v3.7: done 终态 Progress=1.0，避免前端进度条从 99% 回跳到 0%
+		s.setExport(pid, &expState{Status: "done", File: file, Progress: 1.0})
 		s.pubProgress(pid, rec.ID, "export", "done")
+		success = true
 	}()
 	c.JSON(http.StatusAccepted, gin.H{"status": "running", "export_id": rec.ID})
 }
@@ -1669,14 +1692,17 @@ func (s *server) frameHandler(c *gin.Context) {
 func (s *server) stripHandler(c *gin.Context) {
 	pid := pathID(c)
 	sid := pathIDFromParam(c, "sid")
-	n := strings.TrimPrefix(c.Param("n"), "/") // *n 通配带前导斜杠
-	src, _ := s.d.Store.GetSource(sid)
-	// 校验 source 存在且属于当前项目，防止跨项目越权访问 (B18)
+	n := strings.TrimPrefix(c.Param("n"), "/")
+	src, err := s.d.Store.GetSource(sid)
+	// P1-3 v3.7: GetSource 出错返回 500（而非静默 404），便于排查 DB 异常
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
 	if src == nil || src.ProjectID != pid || src.StripDir == "" {
 		c.JSON(http.StatusNotFound, gin.H{"error": "strips not available"})
 		return
 	}
-	// 只取文件名，防路径逃逸；前端传完整文件名(如 strip_000.jpg)
 	c.File(filepath.Join(src.StripDir, filepath.Base(n)))
 }
 
@@ -2849,39 +2875,67 @@ func (s *server) groupDissolveHandler(c *gin.Context) {
 
 func (s *server) undoHandler(c *gin.Context) {
 	pid := pathID(c)
-	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
 	if _, ok := s.projectBelongsToUser(pid); !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
 	}
 	s.refreshSessionLock(c, pid)
-	if err := s.d.Store.Undo(pid); err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
+	var cs []store.Clip
+	var canUndo, canRedo bool
+	err := s.d.Store.WithLock(func() error {
+		if err := s.d.Store.Undo(pid); err != nil {
+			return err
+		}
+		var lerr error
+		cs, lerr = s.d.Store.ListClips(pid)
+		if lerr != nil {
+			return lerr
+		}
+		canUndo, canRedo = s.d.Store.CanUndoRedo(pid)
+		return nil
+	})
+	if err != nil {
+		if err.Error() == "nothing to undo" {
+			c.JSON(400, gin.H{"error": err.Error()})
+		} else {
+			c.JSON(500, gin.H{"error": err.Error()})
+		}
 		return
 	}
-	// undo 通过 restoreProjectTx 替换 clips，patternCache 持有的旧 clips 已过时 (低危 N3)。
 	ai.InvalidatePatternCache(pid)
-	cs, _ := s.d.Store.ListClips(pid)
-	canUndo, canRedo := s.d.Store.CanUndoRedo(pid)
 	c.JSON(200, gin.H{"clips": cs, "can_undo": canUndo, "can_redo": canRedo})
 }
 
 func (s *server) redoHandler(c *gin.Context) {
 	pid := pathID(c)
-	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
 	if _, ok := s.projectBelongsToUser(pid); !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
 	}
 	s.refreshSessionLock(c, pid)
-	if err := s.d.Store.Redo(pid); err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
+	var cs []store.Clip
+	var canUndo, canRedo bool
+	err := s.d.Store.WithLock(func() error {
+		if err := s.d.Store.Redo(pid); err != nil {
+			return err
+		}
+		var lerr error
+		cs, lerr = s.d.Store.ListClips(pid)
+		if lerr != nil {
+			return lerr
+		}
+		canUndo, canRedo = s.d.Store.CanUndoRedo(pid)
+		return nil
+	})
+	if err != nil {
+		if err.Error() == "nothing to redo" {
+			c.JSON(400, gin.H{"error": err.Error()})
+		} else {
+			c.JSON(500, gin.H{"error": err.Error()})
+		}
 		return
 	}
-	// redo 同样通过 restoreProjectTx 替换 clips，patternCache 需失效 (低危 N3)。
 	ai.InvalidatePatternCache(pid)
-	cs, _ := s.d.Store.ListClips(pid)
-	canUndo, canRedo := s.d.Store.CanUndoRedo(pid)
 	c.JSON(200, gin.H{"clips": cs, "can_undo": canUndo, "can_redo": canRedo})
 }
 
@@ -3792,7 +3846,11 @@ func (s *server) getAISuggestionHandler(c *gin.Context) {
 		return
 	}
 	// 校验片段归属项目 (H-3 防越权)
-	ok, _ := s.d.Store.ClipBelongsToProject(clipID, pid)
+	ok, err := s.d.Store.ClipBelongsToProject(clipID, pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "clip not found"})
 		return
@@ -4078,20 +4136,24 @@ func (s *server) listKeyframesHandler(c *gin.Context) {
 	}
 	cid := pathIDFromParam(c, "cid")
 	// 校验片段归属项目 (H-3 防越权)
-	ok, _ := s.d.Store.ClipBelongsToProject(cid, pid)
+	ok, err := s.d.Store.ClipBelongsToProject(cid, pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "clip not found"})
 		return
 	}
-	list, err := s.d.Store.ListKeyframes(cid)
+	kfs, err := s.d.Store.ListKeyframes(cid)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 	// P1-5 v3.5: 过滤非白名单属性的孤儿关键帧（D2 收窄白名单后残留的 scale/rotation/tx/ty 等）。
 	// 启动迁移已 DELETE 绝大多数，此处作为运行时双重保险防止旧数据残留或外部写入。
-	filtered := list[:0]
-	for _, kf := range list {
+	filtered := kfs[:0]
+	for _, kf := range kfs {
 		if keyframePropertyWhitelist[kf.Property] {
 			filtered = append(filtered, kf)
 		}
@@ -4110,7 +4172,11 @@ func (s *server) addKeyframeHandler(c *gin.Context) {
 	s.refreshSessionLock(c, pid)
 	cid := pathIDFromParam(c, "cid")
 	// 校验片段归属项目 (H-3 防越权)
-	ok, _ := s.d.Store.ClipBelongsToProject(cid, pid)
+	ok, err := s.d.Store.ClipBelongsToProject(cid, pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "clip not found"})
 		return
@@ -4166,7 +4232,11 @@ func (s *server) updateKeyframeHandler(c *gin.Context) {
 	s.refreshSessionLock(c, pid)
 	kid := pathIDFromParam(c, "kid")
 	// 校验关键帧归属项目 (H-3 防越权)
-	ok, _ := s.d.Store.KeyframeBelongsToProject(kid, pid)
+	ok, err := s.d.Store.KeyframeBelongsToProject(kid, pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "keyframe not found"})
 		return
@@ -4228,7 +4298,11 @@ func (s *server) deleteKeyframeHandler(c *gin.Context) {
 	s.refreshSessionLock(c, pid)
 	kid := pathIDFromParam(c, "kid")
 	// 校验关键帧归属项目 (H-3 防越权)
-	ok, _ := s.d.Store.KeyframeBelongsToProject(kid, pid)
+	ok, err := s.d.Store.KeyframeBelongsToProject(kid, pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "keyframe not found"})
 		return

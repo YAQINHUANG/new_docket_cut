@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useRef, useCallback, memo } from "react";
 import { listSources, connectProgress, sourceFrameURL } from "./api";
 import type { Source, ProgressMsg } from "./api";
-import { fmtDuration, fmtBitrate, fileFormat, fmtDims, fmtSize, fmtFrames } from "./mediaFmt";
+import { fmtDuration, fmtBitrate, fileFormat, fmtDims } from "./mediaFmt";
 import { SourcePreviewModal } from "./SourcePreviewModal";
 
 // 状态指示器配色：ready 绿/missing 红/failed 黄/其它灰
@@ -98,13 +98,9 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
     return parts.join(" · ");
   };
 
-  // 行2元信息：帧数 · 大小 · 码率
+  // 行2元信息：码率（帧数/大小字段后端未返回，暂不显示）
   const metaRow2 = (s: Source): string => {
     const parts: string[] = [];
-    const frames = fmtFrames(s.frame_count);
-    if (frames) parts.push(`${frames} 帧`);
-    const size = fmtSize(s.size_bytes);
-    if (size) parts.push(size);
     const br = fmtBitrate(s.bitrate);
     if (br) parts.push(br);
     return parts.join(" · ");
