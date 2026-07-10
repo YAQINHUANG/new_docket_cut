@@ -96,7 +96,7 @@ export const createProject = (name: string) => post(apiUrl("/api/projects"), { n
 export const listProjects = () => fetchWithTimeout(apiUrl("/api/projects"), { credentials: "include" }).then(j<{ projects: Project[] }>).then((r) => r.projects ?? []);
 export const importSource = (pid: number, path: string) => post(apiUrl(`/api/projects/${pid}/sources/import`), { path }).then(j<Source>);
 export const listSources = (pid: number) => fetchWithTimeout(apiUrl(`/api/projects/${pid}/sources`), { credentials: "include" }).then(j<{ sources: Source[] }>).then((r) => r.sources ?? []);
-export const appendClip = (pid: number, sourceId: number) => post(apiUrl(`/api/projects/${pid}/clips`), { source_id: sourceId }).then(j<Clip>);
+export const appendClip = (pid: number, sourceId: number) => post(apiUrl(`/api/projects/${pid}/clips`), { source_id: sourceId }).then(j<{ clips: Clip[] }>);
 // 粘贴片段：在指定片段后插入新片段（out_frame<=0 由后端按源全时长计算）
 export const pasteClip = (pid: number, data: { source_id: number; in_frame: number; out_frame: number; after_clip_id: number }) =>
   post(apiUrl(`/api/projects/${pid}/clips/paste`), data).then(j<{ clips: Clip[] }>);
@@ -118,16 +118,17 @@ export const duplicateClip = (pid: number, clipId: number) =>
 // 按方向移动：相邻视频组会被整体跨越(bug6)，返回移动后的 clips。
 export const moveClipDir = (pid: number, clipId: number, dir: number) =>
   post(apiUrl(`/api/projects/${pid}/clips/${clipId}/move-dir`), { dir }).then(j<{ clips: Clip[] }>);
-export const newGroup = (pid: number, clipId: number) => post(apiUrl(`/api/projects/${pid}/groups/new`), { clip_id: clipId });
-export const joinGroup = (pid: number, clipId: number, groupId: number) => post(apiUrl(`/api/projects/${pid}/groups/join`), { clip_id: clipId, group_id: groupId });
-export const leaveGroup = (pid: number, cid: number) => post(apiUrl(`/api/projects/${pid}/clips/${cid}/leave-group`));
-export const deleteGroup = (pid: number, gid: number) => post(apiUrl(`/api/projects/${pid}/groups/${gid}/delete`));
-export const duplicateGroup = (pid: number, gid: number) => post(apiUrl(`/api/projects/${pid}/groups/${gid}/duplicate`));
+export const newGroup = (pid: number, clipId: number) => post(apiUrl(`/api/projects/${pid}/groups/new`), { clip_id: clipId }).then(j<{ clips: Clip[]; group_id: number }>);
+export const joinGroup = (pid: number, clipId: number, groupId: number) => post(apiUrl(`/api/projects/${pid}/groups/join`), { clip_id: clipId, group_id: groupId }).then(j<{ clips: Clip[] }>);
+export const leaveGroup = (pid: number, cid: number) => post(apiUrl(`/api/projects/${pid}/clips/${cid}/leave-group`)).then(j<{ clips: Clip[] }>);
+export const deleteGroup = (pid: number, gid: number) => post(apiUrl(`/api/projects/${pid}/groups/${gid}/delete`)).then(j<{ clips: Clip[] }>);
+export const duplicateGroup = (pid: number, gid: number) => post(apiUrl(`/api/projects/${pid}/groups/${gid}/duplicate`)).then(j<{ clips: Clip[] }>);
 export const moveGroup = (pid: number, gid: number, dir: number) => post(apiUrl(`/api/projects/${pid}/groups/${gid}/move`), { dir }).then(j<{ clips: Clip[] }>);
-export const dissolveGroup = (pid: number, gid: number) => post(apiUrl(`/api/projects/${pid}/groups/${gid}/dissolve`));
+export const dissolveGroup = (pid: number, gid: number) => post(apiUrl(`/api/projects/${pid}/groups/${gid}/dissolve`)).then(j<{ clips: Clip[] }>);
 export const undo = (pid: number) => post(apiUrl(`/api/projects/${pid}/undo`)).then(j<{ clips: Clip[]; can_undo?: boolean; can_redo?: boolean }>);
 export const redo = (pid: number) => post(apiUrl(`/api/projects/${pid}/redo`)).then(j<{ clips: Clip[]; can_undo?: boolean; can_redo?: boolean }>);
-export const startExport = (pid: number) => post(apiUrl(`/api/projects/${pid}/export`));
+// P0-5 v3.7 R3: 旧版 startExport 补 .then(j())，非 2xx 时正确解析后端 error 消息并抛错
+export const startExport = (pid: number) => post(apiUrl(`/api/projects/${pid}/export`)).then(j<{ status: string }>);
 export const exportStatus = (pid: number) => fetchWithTimeout(apiUrl(`/api/projects/${pid}/export`), { credentials: "include" }).then(j<{ status: string; file?: string; progress?: number; eta?: string }>);
 
 export type ExportParams = { resolution: string; fps: number; bitrate: string; vcodec: string };
@@ -182,7 +183,15 @@ export const uploadSource = (pid: number, file: File, onProgress?: (pct: number)
       if (xhr.status >= 200 && xhr.status < 300) {
         try { resolve(JSON.parse(xhr.responseText) as Source); }
         catch { reject(new Error("parse error")); }
-      } else { reject(new Error(`HTTP ${xhr.status}`)); }
+      } else {
+        // P1-7 v3.7 R3: 尝试解析后端 {"error":"..."} 响应体，让用户看到具体业务错误
+        let msg = `HTTP ${xhr.status}`;
+        try {
+          const err = JSON.parse(xhr.responseText);
+          if (err?.error) msg = err.error;
+        } catch { /* 非 JSON 响应保持默认 */ }
+        reject(new Error(msg));
+      }
     };
     xhr.onerror = () => reject(new Error("network error"));
     xhr.open("POST", apiUrl(`/api/projects/${pid}/sources/upload`));
@@ -396,19 +405,18 @@ export const health = () => fetchWithTimeout(apiUrl("/health"), { credentials: "
 export const listMissing = (pid: number) => fetchWithTimeout(apiUrl(`/api/projects/${pid}/missing`), { credentials: "include" }).then(j<{ missing: MissingItem[] }>).then((r) => r.missing ?? []);
 export const getStorage = (pid?: number) => fetchWithTimeout(apiUrl(`/storage${pid ? `?project_id=${pid}` : ""}`), { credentials: "include" }).then(j<{ free_ratio: number; low: boolean; orphans?: OrphanItem[] }>);
 // 删除指定孤儿源及其磁盘文件 (切片42)。返回 409 表示源已被 clip 引用（并发保护）。
+// P1-8 v3.7 R3: 复用 j() 解析错误体，非 2xx 时展示后端 error 消息（如"源正在被使用"）
 export const deleteOrphanSource = (pid: number, sid: number) =>
-  fetchWithTimeout(apiUrl(`/api/projects/${pid}/orphans/${sid}`), { method: "DELETE", credentials: "include" }).then((r) => {
-    if (!r.ok) throw new Error(`delete orphan source failed: ${r.status}`);
-    return r.json();
-  });
+  fetchWithTimeout(apiUrl(`/api/projects/${pid}/orphans/${sid}`), { method: "DELETE", credentials: "include" }).then(j<{ ok: boolean }>);
 
-export function connectProgress(pid: number, onMsg: (m: ProgressMsg) => void, onOpen?: () => void): () => void {
+export function connectProgress(pid: number, onMsg: (m: ProgressMsg) => void, onOpen?: () => void, onAuthFail?: () => void): () => void {
   let ws: WebSocket | null = null;
   let closed = false;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let retryCount = 0;
   const MAX_RETRY = 10;
   let firstOpen = true;
+  let everOpened = false; // P1-10 v3.7 R3: 记录是否曾成功连接，用于区分鉴权失败与网络中断
 
   const connect = () => {
     if (closed || retryCount >= MAX_RETRY) {
@@ -427,11 +435,21 @@ export function connectProgress(pid: number, onMsg: (m: ProgressMsg) => void, on
       }
     };
     ws.onopen = () => {
+      everOpened = true;
       retryCount = 0;
       // P2-1 v3.6: 首次连接不触发（mount 时已有 refresh），重连后触发补偿刷新以追回断连期间错过的终态消息
       if (firstOpen) { firstOpen = false; } else { onOpen?.(); }
     };
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
+      // P1-10 v3.7 R3: 首次连接从未 open 就因服务端拒绝而关闭(close code 1008=policy violation/鉴权失败)
+      // → 判定为鉴权/权限错误，停止重连。其他首次失败（如网络瞬断）仍走指数退避重连。
+      // ev.code === 1008 是服务端主动发送的明确拒绝码（后端若实现可直接使用）；
+      // 旧测试可能不传 ev，需用 ?. 兜底并走原重连路径。
+      if (!everOpened && ev?.code === 1008) {
+        console.warn("WS closed by server policy (code 1008), stopping retries");
+        onAuthFail?.();
+        return;
+      }
       if (closed || retryCount >= MAX_RETRY) return;
       const delay = Math.min(1000 * Math.pow(2, retryCount), 30000);
       retryCount++;

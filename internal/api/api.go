@@ -439,7 +439,10 @@ func (s *server) duplicateProjectHandler(c *gin.Context) {
 	// 复制片段、标记点、关键帧等关联数据 (T5)
 	if err := s.d.Store.DuplicateProjectData(pid, dup.ID); err != nil {
 		// 复制失败时清理已创建的空壳项目，避免残留无效项目
-		s.d.Store.DeleteProject(dup.ID)
+		// P1-9 v3.7 R3: 检查 DeleteProject 返回值，清理失败记录日志（best-effort，不影响主错误返回）
+		if derr := s.d.Store.DeleteProject(dup.ID); derr != nil {
+			log.Printf("duplicateProject %d: cleanup orphan project %d failed: %v", pid, dup.ID, derr)
+		}
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
 	}
@@ -841,13 +844,31 @@ func (s *server) appendClip(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "source has zero duration, cannot append"})
 		return
 	}
-	outFrame := timeline.SecondsToFrames(src.DurationSec, effectiveFPS(src.Fps, s.d.FPS))
-	clip, err := s.d.Store.AppendClipWithFPS(pid, body.SourceID, 0, outFrame, effectiveFPS(src.Fps, s.d.FPS))
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	// P0-1 v3.7 R3: 用 WithLock 串行化「读 clips 算 sort_order → AppendClip → 推送 undo 快照」整段临界区，
+	// 防止并发 append 读到相同 MAX(sort_order) 导致片段顺序错乱、undo 栈相互覆盖（TOCTOU 丢失更新）
+	var clips []store.Clip
+	if werr := s.d.Store.WithLock(func() error {
+		fps := effectiveFPS(src.Fps, s.d.FPS)
+		outFrame := timeline.SecondsToFrames(src.DurationSec, fps)
+		if _, aerr := s.d.Store.AppendClipWithFPS(pid, body.SourceID, 0, outFrame, fps); aerr != nil {
+			return aerr
+		}
+		// 追加后推送完整快照到 undo 栈，使 append 操作可撤销
+		cs, lerr := s.d.Store.ListClips(pid)
+		if lerr != nil {
+			return lerr
+		}
+		if perr := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(cs)); perr != nil {
+			return perr
+		}
+		var lerr2 error
+		clips, lerr2 = s.d.Store.ListClips(pid)
+		return lerr2
+	}); werr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": werr.Error()})
 		return
 	}
-	c.JSON(http.StatusCreated, clip)
+	c.JSON(http.StatusCreated, gin.H{"clips": clips})
 }
 
 func (s *server) listClips(c *gin.Context) {
@@ -2254,8 +2275,12 @@ func (s *server) splitHandler(c *gin.Context) {
 					func(kf store.Keyframe) bool { return kf.TimeSec >= splitTimeSec },
 					func(kf store.Keyframe) float64 { return kf.TimeSec - splitTimeSec },
 				); err != nil {
+					// P0-6 v3.7 R3: 片段已分割成功（事务已提交），关键帧转移失败不能再回滚。
+					// 改为返回 200 + warning 字段，前端提示"操作成功但关键帧转移部分失败"并刷新状态，
+					// 避免前端收到 500 不刷新导致前后端状态永久不一致。
 					log.Printf("split clip %d transfer keyframes to %d failed: %v", body.ClipID, rightID, err)
-					c.JSON(http.StatusInternalServerError, gin.H{"error": "clip split succeeded but keyframe transfer failed"})
+					s.logActionSnapshot(c, pid, "split", body.ClipID, mustJSON(map[string]any{"offset": body.Offset}), clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
+					c.JSON(200, gin.H{"clips": clips, "warning": "keyframe transfer failed"})
 					return
 				}
 				break
@@ -2572,12 +2597,14 @@ func (s *server) duplicateHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	// 复制关键帧到新片段 (M-2)。失败时记录错误并返回 500（片段已复制无法回滚）(T3)
+	// P0-6 v3.7 R3: 复制关键帧到新片段。片段已复制成功（事务已提交），关键帧复制失败不能回滚。
+	// 改为返回 200 + warning，前端刷新后显示提示，避免前端收到 500 不刷新导致前后端不一致。
 	for i, cl := range clips {
 		if cl.ID == cid && i+1 < len(clips) {
 			if err := s.d.Store.CopyKeyframes(cid, clips[i+1].ID); err != nil {
 				log.Printf("duplicate clip %d copy keyframes failed: %v", cid, err)
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "clip duplicated but keyframe copy failed"})
+				s.logActionSnapshot(c, pid, "duplicate", cid, "", clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
+				c.JSON(200, gin.H{"clips": clips, "warning": "keyframe copy failed"})
 				return
 			}
 			break
@@ -3128,7 +3155,11 @@ func (s *server) aspectHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "ratio must be positive integers W:H"})
 		return
 	}
-	s.d.Store.SetAspectRatio(pid, body.Ratio)
+	// P0-4 v3.7 R3: 检查 SetAspectRatio 返回值，DB 错误返回 500 而非静默吞掉
+	if err := s.d.Store.SetAspectRatio(pid, body.Ratio); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
 	s.logAction(c, pid, "aspect", 0, mustJSON(map[string]any{"ratio": body.Ratio}))
 	c.JSON(200, gin.H{"ok": true})
 }
@@ -3622,13 +3653,15 @@ func (s *server) freezeHandler(c *gin.Context) {
 				}
 			}
 		}
-		// TransferKeyframesTx toClipID=0 时仅删除匹配关键帧（无 right 片段场景）
+		// P0-6 v3.7 R3: TransferKeyframesTx 失败时片段已分割/插入成功（事务已提交无法回滚）。
+		// 改为返回 200 + warning，前端刷新状态，避免前后端不一致。
 		if err := s.d.Store.TransferKeyframesTx(cid, rightID,
 			func(kf store.Keyframe) bool { return kf.TimeSec >= freezeEndSec },
 			func(kf store.Keyframe) float64 { return kf.TimeSec - freezeEndSec },
 		); err != nil {
 			log.Printf("freeze clip %d transfer keyframes failed: %v", cid, err)
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "clip freeze succeeded but keyframe transfer failed"})
+			s.logActionSnapshot(c, pid, "freeze", cid, mustJSON(map[string]any{"frame": body.Frame}), clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
+			c.JSON(200, gin.H{"clips": clips, "warning": "keyframe transfer failed"})
 			return
 		}
 	}
@@ -4054,20 +4087,27 @@ func (s *server) addMarkerHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid marker params"})
 		return
 	}
-	// 切片40: 添加前先快照当前状态，支持 undo 恢复
-	if err := s.d.Store.PushHistory(pid); err != nil {
-		log.Printf("addMarker push history: %v", err)
-	}
-	m, err := s.d.Store.AddMarker(pid, body.PositionSec, body.Label, body.Color)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	// P0-2 v3.7 R3: 用 WithLock 串行化「快照 → AddMarker」整段临界区，防止两个并发 addMarker
+	// 各自独立 PushHistory 拍到相同 before 快照，后写覆盖前写 undo 点，导致 undo 栈错乱。
+	var m store.Marker
+	if werr := s.d.Store.WithLock(func() error {
+		if err := s.d.Store.PushHistory(pid); err != nil {
+			return fmt.Errorf("push history: %w", err)
+		}
+		mk, err := s.d.Store.AddMarker(pid, body.PositionSec, body.Label, body.Color)
+		if err != nil {
+			return err
+		}
+		m = *mk
+		return nil
+	}); werr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": werr.Error()})
 		return
 	}
 	c.JSON(http.StatusCreated, m)
 }
 
 // deleteMarkerHandler 删除标记点 (L-16)。
-// 切片40: 调用 PushHistory 支持 undo 恢复被删除的 marker。
 func (s *server) deleteMarkerHandler(c *gin.Context) {
 	pid := pathID(c)
 	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
@@ -4077,12 +4117,14 @@ func (s *server) deleteMarkerHandler(c *gin.Context) {
 	}
 	s.refreshSessionLock(c, pid)
 	mid := pathIDFromParam(c, "mid")
-	// 切片40: 删除前先快照当前状态，支持 undo 恢复
-	if err := s.d.Store.PushHistory(pid); err != nil {
-		log.Printf("deleteMarker push history: %v", err)
-	}
-	if err := s.d.Store.DeleteMarker(mid, pid); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	// P0-2 v3.7 R3: 同 addMarker，WithLock 串行化快照+删除，PushHistory 错误不吞
+	if werr := s.d.Store.WithLock(func() error {
+		if err := s.d.Store.PushHistory(pid); err != nil {
+			return fmt.Errorf("push history: %w", err)
+		}
+		return s.d.Store.DeleteMarker(mid, pid)
+	}); werr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": werr.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
@@ -4213,9 +4255,21 @@ func (s *server) addKeyframeHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid easing"})
 		return
 	}
-	kf, err := s.d.Store.AddKeyframe(cid, body.Property, body.TimeSec, body.Value, easing)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	// P0-3 v3.7 R3: 关键帧写操作纳入 WithLock 串行化+PushHistory 记录快照，使关键帧增删改可撤销。
+	// 此前关键帧修改完全无快照、无锁，undo 时关键帧不会回滚导致片段与关键帧状态错位。
+	var kf store.Keyframe
+	if werr := s.d.Store.WithLock(func() error {
+		if err := s.d.Store.PushHistory(pid); err != nil {
+			return fmt.Errorf("push history: %w", err)
+		}
+		k, err := s.d.Store.AddKeyframe(cid, body.Property, body.TimeSec, body.Value, easing)
+		if err != nil {
+			return err
+		}
+		kf = *k
+		return nil
+	}); werr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": werr.Error()})
 		return
 	}
 	c.JSON(http.StatusCreated, kf)
@@ -4280,8 +4334,14 @@ func (s *server) updateKeyframeHandler(c *gin.Context) {
 			return
 		}
 	}
-	if err := s.d.Store.UpdateKeyframe(kid, value, easing); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	// P0-3 v3.7 R3: 关键帧更新纳入 WithLock 串行化+PushHistory，使关键帧修改可撤销
+	if werr := s.d.Store.WithLock(func() error {
+		if err := s.d.Store.PushHistory(pid); err != nil {
+			return fmt.Errorf("push history: %w", err)
+		}
+		return s.d.Store.UpdateKeyframe(kid, value, easing)
+	}); werr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": werr.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
@@ -4307,8 +4367,14 @@ func (s *server) deleteKeyframeHandler(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "keyframe not found"})
 		return
 	}
-	if err := s.d.Store.DeleteKeyframe(kid); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	// P0-3 v3.7 R3: 关键帧删除纳入 WithLock+PushHistory
+	if werr := s.d.Store.WithLock(func() error {
+		if err := s.d.Store.PushHistory(pid); err != nil {
+			return fmt.Errorf("push history: %w", err)
+		}
+		return s.d.Store.DeleteKeyframe(kid)
+	}); werr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": werr.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})

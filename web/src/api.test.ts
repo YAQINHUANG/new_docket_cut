@@ -475,7 +475,8 @@ describe("api openProject/closeProject/relinkSource (F-06/F-07)", () => {
 // ============================================================================
 describe("api storage (P0-2)", () => {
   it("deleteOrphanSource 调用 DELETE /projects/:pid/orphans/:sid 且返回 {ok:true}", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ ok: true }) });
+    // P1-8 v3.7 R3: deleteOrphanSource 改用 j() 解析，mock 需提供 text() 方法
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => JSON.stringify({ ok: true }), json: async () => ({ ok: true }) });
     vi.stubGlobal("fetch", fetchMock);
     const r = await deleteOrphanSource(1, 5);
     expect(r).toEqual({ ok: true });
@@ -484,8 +485,8 @@ describe("api storage (P0-2)", () => {
   });
 
   it("deleteOrphanSource 409 错误时抛出包含 409 的错误", async () => {
-    // 409 响应：ok=false, status=409（deleteOrphanSource 读取 r.status 构造错误消息）
-    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 409, json: async () => ({}) });
+    // 409 响应：ok=false, status=409；j() 解析后端 {"error":"..."}，无 error 时回退到 "HTTP 409"
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 409, text: async () => JSON.stringify({}), json: async () => ({}) });
     vi.stubGlobal("fetch", fetchMock);
     await expect(deleteOrphanSource(1, 5)).rejects.toThrow(/409/);
   });
