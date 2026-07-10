@@ -317,11 +317,25 @@ func (s *server) login(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
+	// v3.8 SEC-3: 限制用户名长度，防止超长用户名作为 map key 导致内存膨胀
+	if len(body.Username) > 256 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "username too long"})
+		return
+	}
 	// F14 安全：登录暴力防护。惰性初始化 loginFails（测试可能直接构造 server 未初始化），
 	// 锁定期内直接拒绝，无需校验凭据即可避免凭据探测。
 	s.loginMu.Lock()
 	if s.loginFails == nil {
 		s.loginFails = make(map[string]*loginFailInfo)
+	}
+	// v3.8 SEC-3: loginFails map 无界增长防护——超过上限时清理已过期的条目
+	if len(s.loginFails) > 10000 {
+		now := time.Now()
+		for u, fi := range s.loginFails {
+			if !now.Before(fi.lockedUntil) {
+				delete(s.loginFails, u)
+			}
+		}
 	}
 	if fi, ok := s.loginFails[body.Username]; ok && time.Now().Before(fi.lockedUntil) {
 		s.loginMu.Unlock()
@@ -1094,9 +1108,9 @@ func (s *server) export(c *gin.Context) {
 	s.exports[pid] = &expState{Status: "running", Progress: 0}
 	s.mu.Unlock()
 
-	// P1-2 v3.7: 在 for 循环（会遮蔽 c）之前捕获 requestCtx，
-	// 传给 goroutine 用于客户端断开时的取消传播；60 分钟硬超时兜底。
-	reqCtx := c.Request.Context()
+	// v3.8 P0-1: 修复 v3.7 P1-2 引入的回归——c.Request.Context() 在 handler
+	// 返回（ServeHTTP 结束）时即被取消，会导致 goroutine 内 ffmpeg 立即被 SIGKILL。
+	// 改用 context.Background()，与 processImport（line 675）对齐；60 分钟硬超时兜底。
 	totalSec := 0.0
 	for _, clp := range ec {
 		sp := clp.Speed
@@ -1125,7 +1139,7 @@ func (s *server) export(c *gin.Context) {
 		}()
 		args := media.ExportArgsV2(ec, opts)
 		args = append(args, "-progress", "pipe:1")
-		ctx, cancel := context.WithTimeout(reqCtx, 60*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 		defer cancel()
 		err := media.RunWithRetry(3, func() error {
 			s.pubProgress(pid, rec.ID, "export", "running")
@@ -3151,8 +3165,9 @@ func (s *server) aspectHandler(c *gin.Context) {
 	}
 	w, e1 := strconv.Atoi(parts[0])
 	h, e2 := strconv.Atoi(parts[1])
-	if e1 != nil || e2 != nil || w <= 0 || h <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "ratio must be positive integers W:H"})
+	// v3.8 SEC-1: 限制比例分量上界，防止 100000:1 等极端值导致导出 OOM（4K 短边 2160 × 100000 = 216M 像素/帧）
+	if e1 != nil || e2 != nil || w <= 0 || h <= 0 || w > 32 || h > 32 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ratio components must be positive integers 1-32"})
 		return
 	}
 	// P0-4 v3.7 R3: 检查 SetAspectRatio 返回值，DB 错误返回 500 而非静默吞掉
@@ -3862,12 +3877,13 @@ func clipDurationSec(c store.Clip) float64 {
 // 返回：建议类型、分割点（仅 suggest_split）、提示消息、suggestion_id（仅非 suggest_keep）
 func (s *server) getAISuggestionHandler(c *gin.Context) {
 	pid := pathID(c)
-	s.refreshSessionLock(c, pid)
 	// 校验项目归属当前用户（防越权操作他人项目）(M-安全)
 	if _, ok := s.projectBelongsToUser(pid); !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
 	}
+	// v3.8 SEC-4: refreshSessionLock 移到归属校验之后，与 importSource/export 等 handler 一致
+	s.refreshSessionLock(c, pid)
 	clipIDStr := c.Query("clip_id")
 	if clipIDStr == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "clip_id required"})
@@ -3943,12 +3959,12 @@ func (s *server) getAISuggestionHandler(c *gin.Context) {
 // 用 SQL 聚合（GetAdoptionRate）避免全表拉取后 Go 循环统计 (H-1)。
 func (s *server) getAdoptionRateHandler(c *gin.Context) {
 	pid := pathID(c)
-	s.refreshSessionLock(c, pid) // 与其他 3 个 ai-suggestion handler 保持一致，防止轮询时锁过期
 	// 校验项目归属当前用户 (M-安全)
 	if _, ok := s.projectBelongsToUser(pid); !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
 	}
+	s.refreshSessionLock(c, pid) // v3.8 SEC-4: 移到归属校验之后，防止轮询时锁过期
 	total, accepted, rejected, pending, err := s.d.Store.GetAdoptionRate(pid)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -3972,12 +3988,12 @@ func (s *server) getAdoptionRateHandler(c *gin.Context) {
 // 仅允许 pending → accepted/rejected 转换，已终态建议不可重复操作 (L-1 状态机)。
 func (s *server) acceptAISuggestionHandler(c *gin.Context) {
 	pid := pathID(c)
-	s.refreshSessionLock(c, pid)
 	// 校验项目归属当前用户 (M-安全)
 	if _, ok := s.projectBelongsToUser(pid); !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
 	}
+	s.refreshSessionLock(c, pid) // v3.8 SEC-4: 移到归属校验之后
 	sid := pathIDFromParam(c, "sid")
 	sug, err := s.d.Store.GetAISuggestion(sid)
 	if err != nil || sug == nil {
@@ -4013,12 +4029,12 @@ func (s *server) acceptAISuggestionHandler(c *gin.Context) {
 // 仅允许 pending → accepted/rejected 转换，已终态建议不可重复操作 (L-1 状态机)。
 func (s *server) rejectAISuggestionHandler(c *gin.Context) {
 	pid := pathID(c)
-	s.refreshSessionLock(c, pid)
 	// 校验项目归属当前用户 (M-安全)
 	if _, ok := s.projectBelongsToUser(pid); !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
 	}
+	s.refreshSessionLock(c, pid) // v3.8 SEC-4: 移到归属校验之后
 	sid := pathIDFromParam(c, "sid")
 	sug, err := s.d.Store.GetAISuggestion(sid)
 	if err != nil || sug == nil {
@@ -4305,27 +4321,7 @@ func (s *server) updateKeyframeHandler(c *gin.Context) {
 	}
 	// value 为 nil 时从 DB 读取当前值，避免单独更新 easing 时误置 0 (B11)
 	// 始终先 GetKeyframe 以获取 property（D10 v3.4 value 范围校验需要按属性分组）
-	existing, err := s.d.Store.GetKeyframe(kid)
-	if err != nil {
-		// 区分 DB 错误和 not found (P2)：sql.ErrNoRows → 404，其他 DB 错误 → 500
-		if errors.Is(err, sql.ErrNoRows) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "keyframe not found"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		}
-		return
-	}
-	var value float64
-	if body.Value != nil {
-		value = *body.Value
-		// D10 v3.4: value 范围校验（按 existing.Property 分组）+ 拒绝 NaN/Infinity
-		if !validateKeyframeValue(existing.Property, value) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "value out of range for property"})
-			return
-		}
-	} else {
-		value = existing.Value
-	}
+	// v3.8 P2-6: GetKeyframe 移入 WithLock 内，消除 TOCTOU（并发 deleteKeyframe 会导致 UpdateKeyframe 静默更新 0 行）
 	easing := ""
 	if body.Easing != nil {
 		easing = *body.Easing
@@ -4335,13 +4331,38 @@ func (s *server) updateKeyframeHandler(c *gin.Context) {
 		}
 	}
 	// P0-3 v3.7 R3: 关键帧更新纳入 WithLock 串行化+PushHistory，使关键帧修改可撤销
+	var validationErr *httpError
 	if werr := s.d.Store.WithLock(func() error {
+		existing, err := s.d.Store.GetKeyframe(kid)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				validationErr = &httpError{code: http.StatusNotFound, msg: "keyframe not found"}
+			} else {
+				return err
+			}
+			return nil
+		}
+		var value float64
+		if body.Value != nil {
+			value = *body.Value
+			// D10 v3.4: value 范围校验（按 existing.Property 分组）+ 拒绝 NaN/Infinity
+			if !validateKeyframeValue(existing.Property, value) {
+				validationErr = &httpError{code: http.StatusBadRequest, msg: "value out of range for property"}
+				return nil
+			}
+		} else {
+			value = existing.Value
+		}
 		if err := s.d.Store.PushHistory(pid); err != nil {
 			return fmt.Errorf("push history: %w", err)
 		}
 		return s.d.Store.UpdateKeyframe(kid, value, easing)
 	}); werr != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": werr.Error()})
+		return
+	}
+	if validationErr != nil {
+		c.JSON(validationErr.code, gin.H{"error": validationErr.msg})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
@@ -4387,12 +4408,12 @@ func (s *server) deleteKeyframeHandler(c *gin.Context) {
 // LLM 客户端未配置或调用失败时返回 503，不阻塞编辑流程。
 func (s *server) generateAIPlanHandler(c *gin.Context) {
 	pid := pathID(c)
-	s.refreshSessionLock(c, pid)
 	// 校验项目归属当前用户（防越权消耗 LLM 配额）(M-安全)
 	if _, ok := s.projectBelongsToUser(pid); !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
 	}
+	s.refreshSessionLock(c, pid) // v3.8 SEC-4: 移到归属校验之后
 	if s.d.LLMClient == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "AI service not configured"})
 		return
@@ -4481,12 +4502,12 @@ func resolvePlanClip(tcs []timeline.TClip, clipID int64, clipIndex int) (timelin
 // 冲突项跳过并记录到 skipped 数组；全部冲突或部分冲突时返回 207 多状态。
 func (s *server) applyAIPlanHandler(c *gin.Context) {
 	pid := pathID(c)
-	s.refreshSessionLock(c, pid)
 	// 校验项目归属当前用户（防越权重写 clips，apply 会调用 PushHistoryAndReplaceTx）(M-安全)
 	if _, ok := s.projectBelongsToUser(pid); !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
 	}
+	s.refreshSessionLock(c, pid) // v3.8 SEC-4: 移到归属校验之后
 	planID := pathIDFromParam(c, "pid")
 	plan, err := s.d.Store.GetAIPlan(planID)
 	if err != nil {
@@ -4701,12 +4722,12 @@ func applyTransformField(tc *timeline.TClip, name string, val float64) error {
 // rejectAIPlanHandler 更新计划状态为 rejected (L-06)。
 func (s *server) rejectAIPlanHandler(c *gin.Context) {
 	pid := pathID(c)
-	s.refreshSessionLock(c, pid)
 	// 校验项目归属当前用户（防越权修改 AI 计划状态）(M-安全)
 	if _, ok := s.projectBelongsToUser(pid); !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
 	}
+	s.refreshSessionLock(c, pid) // v3.8 SEC-4: 移到归属校验之后
 	planID := pathIDFromParam(c, "pid")
 	plan, err := s.d.Store.GetAIPlan(planID)
 	if err != nil {

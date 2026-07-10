@@ -193,3 +193,27 @@ func TestAllowedVideoCodecsWhitelist(t *testing.T) {
 		}
 	}
 }
+
+// TestLoginUsernameTooLong 验证 v3.8 SEC-3：用户名超过 256 字符应返回 400，
+// 防止超长用户名作为 map key 导致内存膨胀。
+func TestLoginUsernameTooLong(t *testing.T) {
+	srv := testServer(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+
+	// 构造 257 字符用户名（超过 256 上限）
+	longName := strings.Repeat("a", 257)
+	body := fmt.Sprintf(`{"username":%q,"password":"pw"}`, longName)
+	r, _ := client.Post(srv.URL+"/api/login", "application/json", strings.NewReader(body))
+	if r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("username >256 chars: want 400 got %d", r.StatusCode)
+	}
+
+	// 对照组：恰好 256 字符用户名应不被该项拦截（返回 401 凭据错误而非 400）
+	exactName := strings.Repeat("b", 256)
+	body = fmt.Sprintf(`{"username":%q,"password":"pw"}`, exactName)
+	r, _ = client.Post(srv.URL+"/api/login", "application/json", strings.NewReader(body))
+	if r.StatusCode == http.StatusBadRequest {
+		t.Fatalf("username ==256 chars should not be rejected with 400, got %d", r.StatusCode)
+	}
+}

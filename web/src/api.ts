@@ -108,13 +108,13 @@ export const listClips = (pid: number) => fetchWithTimeout(apiUrl(`/api/projects
 export const cutClip = (pid: number, cid: number) =>
   post(apiUrl(`/api/projects/${pid}/clips/${cid}/delete`)).then(j<{ clips: Clip[] }>);
 export const splitClip = (pid: number, clipId: number, offset: number) =>
-  post(apiUrl(`/api/projects/${pid}/clips/split`), { clip_id: clipId, offset }).then(j<{ clips: Clip[] }>);
+  post(apiUrl(`/api/projects/${pid}/clips/split`), { clip_id: clipId, offset }).then(j<{ clips: Clip[]; warning?: string }>);
 export const deleteClip = (pid: number, clipId: number) =>
   post(apiUrl(`/api/projects/${pid}/clips/${clipId}/delete`)).then(j<{ clips: Clip[] }>);
 export const mergeNext = (pid: number, clipId: number) =>
   post(apiUrl(`/api/projects/${pid}/clips/${clipId}/merge-next`)).then(j<{ clips: Clip[] }>);
 export const duplicateClip = (pid: number, clipId: number) =>
-  post(apiUrl(`/api/projects/${pid}/clips/${clipId}/duplicate`)).then(j<{ clips: Clip[] }>);
+  post(apiUrl(`/api/projects/${pid}/clips/${clipId}/duplicate`)).then(j<{ clips: Clip[]; warning?: string }>);
 // 按方向移动：相邻视频组会被整体跨越(bug6)，返回移动后的 clips。
 export const moveClipDir = (pid: number, clipId: number, dir: number) =>
   post(apiUrl(`/api/projects/${pid}/clips/${clipId}/move-dir`), { dir }).then(j<{ clips: Clip[] }>);
@@ -226,7 +226,7 @@ export const renameExport = (eid: number, name: string) =>
 
 // 冻结帧：在指定帧处插入冻结帧片段，返回更新后的 clips
 export const freezeClip = (pid: number, cid: number, frame: number) =>
-  post(apiUrl(`/api/projects/${pid}/clips/${cid}/freeze`), { frame }).then(j<{ clips: Clip[] }>);
+  post(apiUrl(`/api/projects/${pid}/clips/${cid}/freeze`), { frame }).then(j<{ clips: Clip[]; warning?: string }>);
 
 // 反向播放：设置片段反向播放标志，返回更新后的 clips
 export const setReverse = (pid: number, cid: number, reverse: boolean) =>
@@ -293,6 +293,10 @@ export interface UserAction {
   clip_id: number;
   params_json: string;
   created_at: string;
+  session_id?: string;
+  suggested_by_ai?: boolean;
+  before_state?: string;
+  after_state?: string;
 }
 // 操作摘要
 export interface ActionSummary {
@@ -344,7 +348,7 @@ export interface AISuggestion {
 
 // AI 建议结果：API 返回的单条建议，前端用于展示气泡
 export interface AISuggestionResult {
-  suggestion_id: number;
+  suggestion_id?: number; // suggest_keep 类型时后端不返回此字段
   type: string;       // 与 AISuggestion.suggestion_type 一致
   at_sec?: number;    // split 时的分割点(秒)
   message: string;    // 给用户看的中文描述
@@ -375,7 +379,8 @@ export const getAdoptionRate = (pid: number) =>
 // 缺失素材条目
 export interface MissingItem { source_id: number; path: string; }
 // 孤儿文件条目（切片42 扩展：含 id 供删除用，duration_sec/codec/width/height 供展示）
-export interface OrphanItem { id: number; path: string; size: number; duration_sec?: number; codec?: string; width?: number; height?: number; }
+// v3.8 FE-V38-001: size 改为可选——后端 Source 结构体无 size 字段，之前声明为非可选导致类型幻觉
+export interface OrphanItem { id: number; path: string; size?: number; duration_sec?: number; codec?: string; width?: number; height?: number; }
 // 素材处理进度 WS 消息：后端 pubProgress 发送 {source_id, phase, status}
 export interface ProgressMsg { source_id: number; phase: string; status: string; }
 

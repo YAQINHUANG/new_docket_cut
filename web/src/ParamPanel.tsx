@@ -139,7 +139,9 @@ export const ParamPanel = memo(function ParamPanel({
       }
       const val = parseFloat(raw);
       if (!isNaN(val)) {
-        onChange({ ...transform, [field]: val });
+        // v3.8 FE-V38-010: scale 下限钳制到 0.1，与手势路径 applyScale 一致，防 0/负值导致画面消失
+        const clamped = field === "scale" ? Math.max(0.1, val) : val;
+        onChange({ ...transform, [field]: clamped });
         onFitModeChange("custom");
       }
     };

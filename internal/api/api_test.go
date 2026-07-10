@@ -5801,3 +5801,85 @@ func TestD14KeyframeWhitelistMigrationConsistency(t *testing.T) {
 		t.Fatalf("D14: non-whitelist keyframes want 0 (migration should delete), got %d", nonWhitelistCount)
 	}
 }
+
+// TestAspectRatioValidation 验证 aspectHandler 的比例分量范围校验 (v3.8 SEC-1)：
+// w>32 或 h<=0 应返回 400，合法比例仍返回 200。
+func TestAspectRatioValidation(t *testing.T) {
+	srv, _ := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	doReq := func(method, path, body string) *http.Response {
+		req, _ := http.NewRequest(method, apiURL(path), strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		r, _ := client.Do(req)
+		return r
+	}
+
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	r, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
+	json.NewDecoder(r.Body).Decode(&proj)
+	base := fmt.Sprintf("/projects/%d/aspect", proj.ID)
+
+	// w=33 超过上限 32 → 400
+	r = doReq("PUT", base, `{"ratio":"33:9"}`)
+	if r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("ratio 33:9 (w>32): want 400 got %d", r.StatusCode)
+	}
+
+	// h=0 非正整数 → 400
+	r = doReq("PUT", base, `{"ratio":"9:0"}`)
+	if r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("ratio 9:0 (h<=0): want 400 got %d", r.StatusCode)
+	}
+
+	// 合法比例 16:9 → 200
+	r = doReq("PUT", base, `{"ratio":"16:9"}`)
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("ratio 16:9 (valid): want 200 got %d", r.StatusCode)
+	}
+}
+
+// TestExportConflictWhileRunning 验证 export 并发冲突检查 (P0-2 v3.7)：
+// 已有 running 导出时，再次发起应返回 409 Conflict，不启动第二个 ffmpeg。
+func TestExportConflictWhileRunning(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+	s, handler := newServerWithRoutes(Deps{
+		Store:         st,
+		Auth:          a,
+		FPS:           30,
+		DataDir:       t.TempDir(),
+		SessionLocker: session.New(),
+		ProbeFn: func(ctx context.Context, ffprobe, in string) (media.Meta, error) {
+			return media.Meta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10}, nil
+		},
+	})
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
+	st.AppendClipWithFPS(proj.ID, src.ID, 0, 300, 30)
+
+	// 预置 running 导出状态，模拟已有导出进行中
+	s.exports[proj.ID] = &expState{Status: "running"}
+
+	r := post(fmt.Sprintf("/projects/%d/export", proj.ID), `{}`)
+	if r.StatusCode != http.StatusConflict {
+		t.Fatalf("export while running: want 409 got %d", r.StatusCode)
+	}
+}

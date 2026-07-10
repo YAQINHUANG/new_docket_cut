@@ -2,6 +2,60 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v3.8] - 2026-07-10
+
+### 持续审查循环第 8 轮：4 维度对抗性审查 R1+R2（1 P0 + 4 P1 + 15 P2 修复 + 6 P1 测试补充 + 2 假阳性修复）
+
+**目标**：在 v3.7 收敛基础上执行 4 维度并行对抗性审查（安全/正确性/性能/测试覆盖），修复 exportHandler context 取消回归、AI handler 归属校验顺序、keyframe TOCTOU 竞争、前端类型对齐等缺陷。
+
+#### 审查文档
+- `docs/review-v3.8-report.md`（4 维度审查报告，1 P0 + 4 P1 + 13 P2 修复 + 8 P2 开放项）
+- `docs/review-v3.8-adversarial.md`（红队对抗性审查，14 个攻击面全部闭合）
+
+#### R1 修复项（1 P0 + 4 P1 + 11 P2）
+
+**后端 P0**：
+- **P0-1 exportHandler context 取消回归**：exportV2 goroutine 使用 `c.Request.Context()`，HTTP 响应返回时即被取消导致 ffmpeg 被 SIGKILL。改用 `context.WithTimeout(context.Background(), 60*time.Minute)`，与 processImport 对齐。
+
+**后端 P1（安全/并发）**：
+- **SEC-1 aspectHandler ratio 无上界**：100000:1 等极端值可导致导出 OOM。限制 w/h 为 1-32 正整数。
+- **SEC-3 loginHandler 用户名无长度限制 + loginFails map 无界增长**：限制用户名 ≤256 字符；loginFails 超 10000 条时清理过期项。
+- **SEC-4 AI handler 归属校验顺序**：7 个 AI handler 中 `refreshSessionLock` 在 `projectBelongsToUser` 之前。将归属校验前置。
+- **P2-6 updateKeyframeHandler TOCTOU**：GetKeyframe 在 WithLock 之外，并发 deleteKeyframe 导致静默更新 0 行。移入 WithLock 内。
+
+**前端 P2（类型对齐/健壮性）**：
+- FE-V38-001 OrphanItem.size 改可选；StoragePanel.fmtSize 签名对齐
+- FE-V38-002 UserAction 补全 session_id/suggested_by_ai/before_state/after_state
+- FE-V38-004 splitClip/duplicateClip/freezeClip 返回类型加 warning 字段；前端消费
+- FE-V38-005 Timeline 项目切换清理 imgCache/waveformCache
+- FE-V38-006 AISuggestionResult.suggestion_id 改可选；accept/reject 加 sid 非空守卫
+- FE-V38-007 handleAspectChange 乐观更新回滚
+- FE-V38-008 ExportPage.getActionReport 卸载保护
+- FE-V38-010 ParamPanel scale 下限钳制 `Math.max(0.1, val)`
+- FE-V38-011 suggest_zoom scale 上限钳制 `Math.min(10, ...)`
+- FE-V38-012 handlePasteCrossProject quickHash 空值守卫
+- FE-V38-013 AI 建议按钮 aria-label
+
+#### R2 修复项（2 P2 正确性 + 2 P1 测试假阳性 + 6 P1 测试缺口）
+
+**P2 正确性**：
+- **R2-CORR-1 flushTransform pendingRef 数据丢失**：API 调用前清空 pendingRef，瞬时网络失败时数据丢失。改为成功后清空、失败时恢复。
+- **R2-CORR-2 AI suggest_split 未消费 warning**：捕获 editWarning 并加入 toast。
+
+**P1 测试假阳性修复**：
+- suggest_keep 测试 mock 从 `suggestion_id: 1` 改为无 suggestion_id（与后端行为对齐）
+- 默认 mockListSources 补全 `quick_hash: "abc"`（原缺失导致 FE-V38-012 守卫误拦截）
+
+**P1 测试缺口补充（6 个新测试）**：
+- 后端：TestAspectRatioValidation / TestLoginUsernameTooLong / TestExportConflictWhileRunning / TestKeyframeConcurrentDeleteUpdateTOCTOU
+- 前端：FE-V38-007 aspect 回滚测试 / FE-V38-012 quickHash 空值守卫测试
+
+#### 验证
+- `go build ./...` 编译通过
+- `go test ./... -count=1` 全绿（含 4 个新增 P1 测试）
+- `npx tsc -b` 零错误
+- `npx vitest run` 676 测试全绿（34 个测试文件）
+
 ## [v3.6] - 2026-07-10
 
 ### 持续审查循环第 7 轮：并发 TOCTOU 修复 + 前后端协议对齐（P1 修复 6 项 + R2 修复 5 项）

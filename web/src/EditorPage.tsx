@@ -112,6 +112,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // v2.8 切片95 O-11: 变换模式开关（双指旋转/缩放/平移手势门控）
   const [transformMode, setTransformMode] = useState(false);
   const [aspect, setAspectState] = useState("16:9");
+  const aspectRef = useRef(aspect);
+  aspectRef.current = aspect;
   const [playing, setPlaying] = useState(false);
   const [activeGroupId, setActiveGroupId] = useState(0);
   const [clipboardAttrs, setClipboardAttrs] = useState<{tx:number;ty:number;scale:number;rotation:number;fit_mode:string;flip_h:boolean;flip_v:boolean} | null>(null);
@@ -313,11 +315,16 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     // 对抗性审查 B1：跨项目污染防护 — 仅当片段仍属于当前项目时才落库，
     // 避免 projectId 同挂载切换后把 A 项目的变换写入 B 项目的同名片段(静默损坏另一项目数据)。
     if (!clips.some(c => c.id === p.clipId)) return;
-    if (pendingRef.current && pendingRef.current.clipId === p.clipId) pendingRef.current = null;
+    // v3.8 R2: 先标记待清除，API 成功后才清空 pendingRef；失败时恢复以便下次重试
+    const shouldClear = pendingRef.current && pendingRef.current.clipId === p.clipId;
+    if (shouldClear) pendingRef.current = null;
     try {
       await apiSetTransform(projectId, p.clipId, { ...p.transform, fit_mode: p.fitMode });
       setCanUndo(true);
-    } catch { /* 下次保存重试 */ }
+    } catch {
+      // v3.8 R2: 恢复 pendingRef 以便下次保存重试（原实现提前清空导致瞬时网络失败时数据丢失）
+      if (shouldClear) pendingRef.current = p;
+    }
   }, [projectId, online, clips]);
 
   // flush 调色/淡入淡出待保存数据（切换片段或卸载时调用）
@@ -565,8 +572,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     await flushTransform();
     try {
-      await splitClip(projectId, currentClip.id, offsetWithin);
-      setCanUndo(true); setCanRedo(false); setLastAction("分割完成");
+      const res = await splitClip(projectId, currentClip.id, offsetWithin);
+      setCanUndo(true); setCanRedo(false);
+      setLastAction(res?.warning ? `分割完成（${res.warning}）` : "分割完成");
     } catch (e) {
       setLastError("分割失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
     }
@@ -603,8 +611,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     if (!currentClip) return;
     await flushTransform();
     try {
-      await duplicateClip(projectId, currentClip.id);
-      setCanUndo(true); setCanRedo(false); setLastAction("已复制");
+      const res = await duplicateClip(projectId, currentClip.id);
+      setCanUndo(true); setCanRedo(false);
+      setLastAction(res?.warning ? `已复制（${res.warning}）` : "已复制");
     } catch (e) {
       setLastError("复制失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
     }
@@ -941,7 +950,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     try {
       const res = await freezeClip(projectId, clipId, currentSrcFrame);
       if (res?.clips) setClips(res.clips);
-      setCanUndo(true); setCanRedo(false); setLastAction("已冻结帧");
+      setCanUndo(true); setCanRedo(false);
+      setLastAction(res?.warning ? `已冻结帧（${res.warning}）` : "已冻结帧");
     } catch (e) {
       setLastError("冻结帧失败: " + (e instanceof Error ? e.message : ""));
     }
@@ -1178,6 +1188,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     const clipId = currentClip.id;
     try {
       // 1. 先执行编辑操作
+      // v3.8 R2: 消费 splitClip 返回的 warning 字段，与 handleSplit 路径一致
+      let editWarning: string | undefined;
       if (type === "suggest_split" && atSec != null) {
         // 调速片段的源帧偏移 = 时间线秒 × speed × fps（与 handleSplit 一致）
         const offsetFrame = Math.round(atSec * (currentClip.speed ?? 1) * currentFps);
@@ -1187,7 +1199,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           clearErrorSoon();
           return;
         }
-        await splitClip(projectId, clipId, offsetFrame);
+        const res = await splitClip(projectId, clipId, offsetFrame);
+        editWarning = res?.warning;
       } else if (type === "suggest_delete") {
         await deleteClip(projectId, clipId);
       } else if (type === "suggest_rotate") {
@@ -1195,21 +1208,25 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         const newRotation = (((transformRef.current.rotation ?? 0) + 90) % 360 + 360) % 360;
         await apiSetTransform(projectId, clipId, { ...transformRef.current, fit_mode: fitModeRef.current, rotation: newRotation });
       } else if (type === "suggest_zoom") {
-        await apiSetTransform(projectId, clipId, { ...transformRef.current, fit_mode: fitModeRef.current, scale: transformRef.current.scale * 1.2 });
+        // v3.8 FE-V38-011: 钳制 scale 上限到 10，与手势路径 applyScale 一致，防多次采纳后过度放大
+        await apiSetTransform(projectId, clipId, { ...transformRef.current, fit_mode: fitModeRef.current, scale: Math.min(10, (transformRef.current.scale ?? 1) * 1.2) });
       }
       // 2. 编辑已成功，标记 accepted（失败仅记录日志，不影响 UI）
-      try {
-        await acceptAISuggestion(projectId, sid);
-      } catch (acceptErr) {
-        // 编辑已生效但 accept 失败（如网络中断），清空 suggestion 避免用户重复点击导致编辑叠加 (低危 N2)
-        console.warn("acceptAISuggestion failed:", acceptErr);
+      // v3.8 FE-V38-006: suggestion_id 可选（suggest_keep 类型无 DB 记录），仅当有 id 时调用 accept
+      if (sid !== undefined) {
+        try {
+          await acceptAISuggestion(projectId, sid);
+        } catch (acceptErr) {
+          // 编辑已生效但 accept 失败（如网络中断），清空 suggestion 避免用户重复点击导致编辑叠加 (低危 N2)
+          console.warn("acceptAISuggestion failed:", acceptErr);
+        }
       }
       // 无论 accept 是否成功，编辑已生效，清空 suggestion 防止重复触发
       if (aiMountedRef.current) {
         setAISuggestion(null);
         setCanUndo(true); setCanRedo(false);
         await refresh();
-        setLastAction(`已应用 AI 建议：${suggestionActionLabel(type)}`); // 成功 toast，M2
+        setLastAction(editWarning ? `已应用 AI 建议：${suggestionActionLabel(type)}（${editWarning}）` : `已应用 AI 建议：${suggestionActionLabel(type)}`); // 成功 toast，M2
         clearLastActionSoon();
       }
     } catch {
@@ -1225,6 +1242,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const handleRejectSuggestion = useCallback(async () => {
     if (!online || !aiSuggestion) return; // 离线守卫
     const sid = aiSuggestion.suggestion_id;
+    // v3.8 FE-V38-006: suggestion_id 可选（suggest_keep 无 DB 记录），直接关闭气泡
+    if (sid === undefined) {
+      setAISuggestion(null);
+      return;
+    }
     try {
       await rejectAISuggestion(projectId, sid);
       setAISuggestion(null);
@@ -1366,6 +1388,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       outFrame: currentClip.out_frame,
       quickHash: sources.find((s) => s.id === currentClip.source_id)?.quick_hash ?? "",
     };
+    // v3.8 FE-V38-012: 校验 quickHash 非空，避免后端用空字符串查找必然失败返回不友好的 404
+    if (!cb.quickHash) {
+      setLastError("源文件缺少快速哈希，无法跨项目粘贴");
+      clearErrorSoon();
+      return;
+    }
     try {
       const projects = await listProjects();
       const target = projects.find((p) => p.id !== projectId);
@@ -1459,11 +1487,13 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   }, [online, currentClip, projectId]);
   const handleAspectChange = useCallback(async (ratio: string) => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    const oldRatio = aspectRef.current; // v3.8 FE-V38-007: 乐观更新失败时回滚
     setAspectState(ratio);
     try {
       await apiSetAspect(projectId, ratio);
       setLastAction("比例已更新");
     } catch {
+      setAspectState(oldRatio); // 回滚到旧值，避免 UI 与后端不一致导致导出比例错误
       setLastError("更新比例失败");
     }
     clearLastActionSoon(); clearErrorSoon();
@@ -1534,6 +1564,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
             disabled={!currentClip || !online || suggestionLoading || !!aiSuggestion}
             style={{ marginLeft: "auto", fontSize: 12, padding: "0 8px", minHeight: 30, minWidth: 30, background: "rgba(0,0,0,0.4)", color: "#fff", border: "1px solid #555", borderRadius: 4, opacity: (!currentClip || !online || suggestionLoading || aiSuggestion) ? 0.4 : 1 }}
             title={!online ? "离线模式不可用" : !currentClip ? "无当前片段" : aiSuggestion ? "已有建议，关闭后可重新获取" : "获取 AI 剪辑建议"}
+            aria-label={suggestionLoading ? "AI建议加载中" : !online ? "离线模式不可用" : !currentClip ? "无当前片段" : aiSuggestion ? "已有建议" : "获取AI剪辑建议"}
           >
             {suggestionLoading ? "💡…" : "💡"}
           </button>

@@ -122,7 +122,8 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
           setRefreshKey((k) => k + 1);
           if (pollRef.current) clearInterval(pollRef.current);
           // 阶段4：导出完成后加载操作报告（失败不阻塞 UI）
-          getActionReport(projectId).then(setReport).catch(() => {});
+          // v3.8 FE-V38-008: 补 mountedRef 卸载保护，避免 ExportPage 卸载后 setState
+          getActionReport(projectId).then((r) => { if (mountedRef.current) setReport(r); }).catch(() => {});
         } else if (st.status === "failed") {
           setStatus("failed");
           setErrorMessage("导出失败");

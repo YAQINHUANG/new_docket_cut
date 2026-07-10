@@ -8,6 +8,7 @@ const {
   mockSetSpeed,
   mockSetVolume,
   mockSetTransform,
+  mockSetAspect,
   mockListSources,
   mockListClips,
   mockAddKeyframe,
@@ -43,6 +44,7 @@ const {
   mockSetSpeed: vi.fn(() => Promise.resolve({ clips: [] })),
   mockSetVolume: vi.fn(() => Promise.resolve({ clips: [] })),
   mockSetTransform: vi.fn(() => Promise.resolve({})),
+  mockSetAspect: vi.fn(() => Promise.resolve({})),
   mockListSources: vi.fn(),
   mockListClips: vi.fn(),
   mockAddKeyframe: vi.fn<(p: number, c: number, prop: string, t: number, v: number) => Promise<unknown>>(() => Promise.resolve({ id: 1, clip_id: 9, property: "scale", time_sec: 0, value: 1, easing: "linear" })),
@@ -93,7 +95,7 @@ vi.mock("./api", () => ({
   undo: vi.fn().mockResolvedValue({}),
   redo: vi.fn().mockResolvedValue({}),
   setTransform: mockSetTransform,
-  setAspect: vi.fn().mockResolvedValue({}),
+  setAspect: mockSetAspect,
   copyAttrs: vi.fn().mockResolvedValue({}),
   replaceSource: vi.fn().mockResolvedValue({}),
   setSpeed: mockSetSpeed,
@@ -170,8 +172,11 @@ function resetMocks() {
   mockSetVolume.mockResolvedValue({ clips: [] });
   mockSetTransform.mockReset();
   mockSetTransform.mockResolvedValue({});
+  mockSetAspect.mockReset();
+  mockSetAspect.mockResolvedValue({});
   mockListSources.mockReset();
-  mockListSources.mockResolvedValue([{ id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4" }]);
+  // v3.8 R2: 默认 mock 补全 quick_hash，与后端 Source 结构对齐（原缺失导致 FE-V38-012 守卫误拦截）
+  mockListSources.mockResolvedValue([{ id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4", quick_hash: "abc" }]);
   mockListClips.mockReset();
   mockListClips.mockResolvedValueOnce([]).mockResolvedValue([{ id: 9, source_id: 5, sort_order: 0, in_frame: 0, out_frame: 150 }]);
   mockAddKeyframe.mockReset();
@@ -629,7 +634,8 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
     mockListClips.mockResolvedValue([TEST_CLIP]);
     mockClipAtSec.mockReturnValue(TEST_CLIP);
     mockGetAISuggestion.mockReset();
-    mockGetAISuggestion.mockResolvedValue({ suggestion_id: 1, type: "suggest_keep", message: "" });
+    // v3.8 R2: suggest_keep 后端不返回 suggestion_id，mock 应与之对齐（原 suggestion_id:1 是假阳性）
+    mockGetAISuggestion.mockResolvedValue({ type: "suggest_keep", message: "" });
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     // 手动点击触发 AI 建议（不再自动加载）
@@ -954,6 +960,8 @@ describe("EditorPage 剪切/跨项目粘贴 (O-08)", () => {
     mockListClips.mockReset();
     // 当前项目有 1 个 clip + 1 个 source（quick_hash="abc"）
     mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListSources.mockReset();
+    mockListSources.mockResolvedValue([{ id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4", quick_hash: "abc" }]);
     mockClipAtSec.mockReturnValue(TEST_CLIP);
     // listProjects 返回当前项目(id=1) + 目标项目(id=2)
     mockListProjects.mockReset();
@@ -972,6 +980,25 @@ describe("EditorPage 剪切/跨项目粘贴 (O-08)", () => {
     const args = mockPasteClipCrossProject.mock.calls[0];
     expect(args[0]).toBe(1); // 当前项目 ID
     expect(args[1].target_project_id).toBe(2); // 目标项目 ID（第一个非当前项目）
+  });
+
+  // v3.8 FE-V38-012: quickHash 为空时应阻止跨项目粘贴并提示错误
+  it("FE-V38-012: quick_hash 为空时阻止跨项目粘贴", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    // source 无 quick_hash 字段
+    mockListSources.mockReset();
+    mockListSources.mockResolvedValue([{ id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4" }]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    const btn = screen.getByText("跨项目粘贴");
+    await act(async () => { fireEvent.click(btn); });
+    // 不应调用 API
+    expect(mockPasteClipCrossProject).not.toHaveBeenCalled();
+    // 应显示错误提示
+    await waitFor(() => expect(screen.getByText("源文件缺少快速哈希，无法跨项目粘贴")).toBeTruthy());
   });
 });
 
@@ -1797,6 +1824,28 @@ describe("EditorPage Tab 模式 (Task 5)", () => {
     // 横屏分支不应设置 height 和 maxWidth（与竖屏分支区分）
     expect(previewArea.style.height).toBe("");
     expect(previewArea.style.maxWidth).toBe("");
+  });
+
+  // v3.8 FE-V38-007: aspect 乐观更新失败时回滚到旧值
+  it("FE-V38-007: setAspect API 失败时比例回滚到旧值并显示错误", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockSetAspect.mockReset();
+    mockSetAspect.mockRejectedValueOnce(new Error("server error"));
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    const previewArea = screen.getByTestId("preview-area");
+    // 初始 16:9
+    expect(previewArea.style.aspectRatio).toBe("16/9");
+    // 切换到 9:16（会触发 setAspect 失败）
+    const onAspectChange = timelinePropsHolder.current!.onAspectChange as (r: string) => Promise<void>;
+    await act(async () => { await onAspectChange("9:16"); });
+    // 等待回滚完成
+    await waitFor(() => expect(previewArea.style.aspectRatio).toBe("16/9"));
+    // 应显示错误提示
+    await waitFor(() => expect(screen.getByText("更新比例失败")).toBeTruthy());
   });
 
   // 对抗性审核补测 P0：返回项目按钮尺寸缩减（minHeight:28 + fontSize:12）

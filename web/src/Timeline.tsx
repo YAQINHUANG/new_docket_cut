@@ -112,6 +112,14 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   const waveformCache = useRef<Map<number, number[]>>(new Map());
   const [waveformVersion, setWaveformVersion] = useState(0);
 
+  // v3.8 FE-V38-005: 项目切换时清理缓存，避免历史项目的 Image/波形数据驻留内存
+  const prevPidRef = useRef(projectId);
+  if (prevPidRef.current !== projectId) {
+    prevPidRef.current = projectId;
+    imgCache.current.clear();
+    waveformCache.current.clear();
+  }
+
   // 视图版本：ResizeObserver 等触发重绘但不涉及静态层内容变化的场景用（P1-PERF-4）
   // 与 imgVersion/waveformVersion 区分：后者触发静态层重建（内容变化），前者只触发 draw（布局变化）
   const [, setViewVersion] = useState(0);

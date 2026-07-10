@@ -11,7 +11,8 @@ interface StoragePanelProps {
   onError?: (msg: string) => void;
 }
 
-function fmtSize(bytes: number): string {
+// v3.8 FE-V38-001: size 可选（后端孤儿扫描时 stat 可能失败），与 mediaFmt.fmtSize 签名对齐
+function fmtSize(bytes?: number): string {
   if (!bytes || bytes <= 0) return "未知";
   if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
   if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + " MB";
