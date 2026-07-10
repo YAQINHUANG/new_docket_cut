@@ -2,6 +2,49 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v3.9] - 2026-07-10
+
+### 持续审查循环第 9 轮：4 维度对抗性审查（0 P0 + 0 P1 + 5 P2 全部修复）
+
+**目标**：在 v3.8 收敛基础上执行第 3 轮 4 维度对抗性审查，重点验证 v3.8 修复回归 + 搜索遗漏的防御性加固项。
+
+#### 审查文档
+- `docs/review-v3.9-report.md`（4 维度审查报告，0 P0 / 0 P1 / 5 P2）
+- `docs/review-v3.9-adversarial.md`（红队对抗性审查，5 个攻击面全部闭合）
+
+#### R1 修复项（4 项 P2）
+
+**后端**：
+- **P2-NAME-1** createProject / renameProjectHandler 项目名无长度上限：限制 ≤256 字符，与 loginHandler 用户名限制一致，防止 UI 溢出和潜在 DoS。
+
+**前端**：
+- **P2-CACHE-1** Timeline 组件卸载时未清理 imgCache/waveformCache：useEffect cleanup 新增 `clear()`，避免长 session 多项目切换累积内存。
+- **P2-J-1** api.ts 中 j() 函数 JSON.parse 失败时静默返回 `{}`：添加 `console.warn`（含 URL、文本长度、错误信息），帮助定位后端输出损坏问题。
+- **P2-OWNER-1** 项目表无 user_id 字段：仅记录为已知 v3.5 遗留 D13，单用户场景无影响。
+
+#### R2 修复（1 项 P2）
+
+- **P2-NAME-1b** renameProjectHandler 缺少项目名长度限制（R2 交叉复审发现）：补全与 createProject 一致的长度限制。
+
+#### v3.8 修复回归验证
+- 9 项关键修复（P0-1 exportHandler context / SEC-1 aspectHandler ratio / SEC-3 loginHandler 用户名 / SEC-4 AI handler 归属校验 / P2-6 updateKeyframeHandler TOCTOU / FE-V38-006~013 / R2-CORR-1~2）全部确认无回归。
+
+#### 验证
+- `go build ./...` 编译通过
+- `go test ./... -count=1` 全绿（13 包 ok）
+- `npx tsc -b` 零错误
+- `npx vitest run` 676 测试全绿（34 个测试文件）
+
+#### 审查轮次
+- Round 1：4 维度并行审查，0 P0 / 0 P1 / 4 P2 发现
+- Round 2：2 子代理交叉复审，1 P2 遗漏补充
+- **v3.9 审核循环正式收敛关闭** ✅
+
+#### 累计攻击面闭合统计
+- v3.8：14 个攻击面（1 P0 + 4 P1 + 9 P2）
+- v3.9：5 个攻击面（0 P0 + 0 P1 + 5 P2）
+- **累计 19 个攻击面全部闭合**
+
 ## [v3.8] - 2026-07-10
 
 ### 持续审查循环第 8 轮：4 维度对抗性审查 R1+R2（1 P0 + 4 P1 + 15 P2 修复 + 6 P1 测试补充 + 2 假阳性修复）

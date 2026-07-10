@@ -93,7 +93,12 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; };
+    return () => {
+      mountedRef.current = false;
+      // v3.9 P2-CACHE-1: 组件卸载时清空缩略图和波形缓存，避免长 session 多项目切换累积内存
+      imgCache.current.clear();
+      waveformCache.current.clear();
+    };
   }, []);
 
   // scrollSec ref：双指切单指时用最新值重置 drag.current，避免闭包陈旧导致画面跳变 (M-5)

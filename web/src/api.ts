@@ -69,7 +69,9 @@ async function j<T>(res: Response): Promise<T> {
   if (!text) return {} as T;
   try {
     return JSON.parse(text) as T;
-  } catch {
+  } catch (e) {
+    // v3.9 P2-J-1: JSON.parse 失败添加警告日志，帮助定位后端输出损坏问题
+    console.warn("j: JSON parse failed for", res.url, "text length", text.length, "error:", e);
     return {} as T;
   }
 }

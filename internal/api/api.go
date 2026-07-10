@@ -404,6 +404,12 @@ func (s *server) createProject(c *gin.Context) {
 	if body.Name == "" {
 		body.Name = "Untitled"
 	}
+	// v3.9 P2-NAME-1: 限制项目名长度 ≤256 字符，与 loginHandler 用户名限制一致，
+	// 防止 UI 溢出和潜在的 DoS 风险。
+	if len(body.Name) > 256 {
+		c.JSON(400, gin.H{"error": "项目名过长"})
+		return
+	}
 	p, err := s.d.Store.CreateProject(body.Name)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -428,6 +434,11 @@ func (s *server) renameProjectHandler(c *gin.Context) {
 	}
 	if body.Name == "" {
 		c.JSON(400, gin.H{"error": "name required"})
+		return
+	}
+	// v3.9 P2-NAME-1: 与 createProject 对齐，限制重命名长度 ≤256 字符
+	if len(body.Name) > 256 {
+		c.JSON(400, gin.H{"error": "项目名过长"})
 		return
 	}
 	if err := s.d.Store.RenameProject(pid, body.Name); err != nil {
