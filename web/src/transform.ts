@@ -49,16 +49,19 @@ export function colorFilter(
   parts.push(`brightness(${1 + brightness})`);
   parts.push(`contrast(${contrast})`);
   parts.push(`saturate(${saturation})`);
+  // v4.0 P2-COLOR-1: 钳制 temperature/tint 到 [-1, 1]，防止极端CSS filter
+  const t = Math.max(-1, Math.min(1, temperature));
+  const ti = Math.max(-1, Math.min(1, tint));
   // 色温：正值偏暖(sepia + 负 hue)，负值偏冷(正 hue)
-  if (temperature > 0) {
-    parts.push(`sepia(${temperature})`);
-    parts.push(`hue-rotate(${-temperature * 20}deg)`);
-  } else if (temperature < 0) {
-    parts.push(`hue-rotate(${-temperature * 20}deg)`);
+  if (t > 0) {
+    parts.push(`sepia(${t})`);
+    parts.push(`hue-rotate(${-t * 20}deg)`);
+  } else if (t < 0) {
+    parts.push(`hue-rotate(${-t * 20}deg)`);
   }
   // 色调：正值/负值对应不同色偏
-  if (tint !== 0) {
-    parts.push(`hue-rotate(${tint * 30}deg)`);
+  if (ti !== 0) {
+    parts.push(`hue-rotate(${ti * 30}deg)`);
   }
   return parts.join(" ");
 }

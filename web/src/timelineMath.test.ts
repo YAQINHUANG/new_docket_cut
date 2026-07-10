@@ -83,8 +83,14 @@ describe("timelineMath 秒基准", () => {
     expect(rulerStepSec(0)).toBe(1);
   });
   it("snapSec: 阈值内吸附", () => {
-    expect(snapSec(9.9, [0, 10, 16], 0.2)).toBeCloseTo(10);
-    expect(snapSec(9.0, [0, 10, 16], 0.2)).toBeCloseTo(9);
+    expect(snapSec(9.9, [0, 10, 16], 0.2).value).toBeCloseTo(10);
+    expect(snapSec(9.9, [0, 10, 16], 0.2).snapped).toBe(true);
+    expect(snapSec(9.0, [0, 10, 16], 0.2).snapped).toBe(false);
+  });
+  it("snapSec: 空targets", () => {
+    const r = snapSec(5, [], 0.2);
+    expect(r.value).toBeCloseTo(5);
+    expect(r.snapped).toBe(false);
   });
   it("scrollSecForOffset: 移动后让目标片段内同一相对秒落回中线(允许负值贴到开头)", () => {
     expect(scrollSecForOffset(secClips, secSources, 2, 2, 4.875)).toBeCloseTo(7.125);

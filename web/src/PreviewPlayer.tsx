@@ -137,8 +137,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   const starts = clipStartsSec(clips, sources);
   const clipIdx = clip ? clips.findIndex((c) => c.id === clip.id) : -1;
   const clipStartSec = clipIdx >= 0 ? starts[clipIdx] : 0;
-  const srcSec = clip ? clip.in_frame / clipFps + (currentSec - clipStartSec) * (clip.speed ?? 1) : 0;
-  const srcFrame = Math.round(srcSec * clipFps); // 当前片段真实源帧(用于显示)
+  const srcSec = clip ? (clipFps > 0 ? clip.in_frame / clipFps : 0) + (currentSec - clipStartSec) * (clip.speed ?? 1) : 0;
+  const srcFrame = clipFps > 0 ? Math.round(srcSec * clipFps) : 0; // 当前片段真实源帧(用于显示), v4.0 P1-SRC-1 防NaN
   // seekResume 闭包防陈旧：同步最新 srcSec，loadedmetadata 事件触发时读 ref.current (M-1)
   const srcSecRef = useRef(srcSec);
   srcSecRef.current = srcSec;

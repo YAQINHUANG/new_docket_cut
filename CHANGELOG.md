@@ -2,6 +2,51 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v4.0] - 2026-07-10
+
+### 持续审查循环第 10 轮：4 维度对抗性审查（0 P0 + 2 P1 + 6 P2 全部修复）
+
+**目标**：在 v3.9 收敛基础上执行第 4 轮 4 维度对抗性审查，搜索遗漏的防御性加固项。
+
+#### 审查文档
+- `docs/review-v4.0-report.md`（4 维度审查报告，0 P0 / 2 P1 / 6 P2）
+- `docs/review-v4.0-adversarial.md`（红队对抗性审查，6 个攻击面全部闭合，累计 25 个）
+
+#### R1 修复项（2 P1 + 6 P2）
+
+**安全**：
+- **P1-DOCKER-1** Dockerfile 以 root 运行：添加 `useradd -M -s /bin/false app && chown -R app:app /app` 和 `USER app`，降低容器逃逸后权限。
+- **P2-ERR-1** 错误信息泄露内部路径：新增 `logInternalError` 辅助函数（helpers.go），对客户端 500 错误使用通用 "internal error"，完整错误仅记录到服务端日志。覆盖 7 处关键路径泄露点（list clips / get project / create export dir / create frames dir / create file_frames dir / create uploads dir / probe / list exports）。
+
+**正确性**：
+- **P1-SRC-1** PreviewPlayer srcSec NaN/Infinity：`clip.in_frame / clipFps` 当 clipFps 为 0 时产生 NaN，添加 `clipFps > 0` 守卫，srcFrame 使用 `clipFps > 0 ? Math.round(srcSec * clipFps) : 0` 兜底。
+- **P2-KF-1** handleAddKeyframe clipDur NaN：`clipDurSec` 返回值未校验，添加 `isFinite` 检查，无效时提前 return。
+- **P2-COLOR-1** colorFilter 无界 CSS：temperature/tint 钳制到 [-1, 1]，防止极端 CSS filter 值。
+- **P2-FETCH-1** fetchWithTimeout 信号与超时组合：使用 `AbortSignal.any` 组合，并添加 `AbortSignal.any` 兼容性降级（Chrome 103-115 不可用）。
+- **P2-SNAP-1** snapSec 返回类型：返回 `{ value, snapped }` 结构，让调用方明确知道吸附是否成功。同步更新 Timeline.tsx 调用方和测试。
+
+**测试覆盖**：
+- **P2-TEST-1** snapSec 空 targets 测试：新增 `snapSec: 空targets` 测试用例，验证 snapped 标志正确性。
+
+#### R2 交叉复审
+
+R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`AbortSignal.any` 在 Chrome 103-115 不可用），已添加降级逻辑。v3.9 全部闭合攻击面回归通过。
+
+#### 变更文件（10 个）
+
+| 文件 | 变更 |
+|------|------|
+| Dockerfile | +3 行（非 root 用户） |
+| internal/api/helpers.go | +7 行（logInternalError） |
+| internal/api/api.go | 7 处 err.Error() → logInternalError |
+| web/src/PreviewPlayer.tsx | 2 行防 NaN |
+| web/src/EditorPage.tsx | +2 行防 NaN |
+| web/src/transform.ts | +3 行钳制 |
+| web/src/api.ts | +5 行 AbortSignal.any + 降级 |
+| web/src/timelineMath.ts | 返回类型变更 |
+| web/src/Timeline.tsx | 调用方适配 |
+| web/src/timelineMath.test.ts | +6 行新测试 |
+
 ## [v3.9] - 2026-07-10
 
 ### 持续审查循环第 9 轮：4 维度对抗性审查（0 P0 + 0 P1 + 5 P2 全部修复）

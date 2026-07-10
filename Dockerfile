@@ -40,6 +40,9 @@ RUN set -eux; \
 ENV PATH="/usr/lib/jellyfin-ffmpeg:${PATH}"
 COPY --from=gobuild /out/server /app/server
 COPY --from=web /web/dist /app/web/dist
+# v4.0 P1-DOCKER-1: 创建非root用户运行，降低容器逃逸后权限
+RUN useradd -M -s /bin/false app && chown -R app:app /app
+USER app
 WORKDIR /app
 EXPOSE 8080
 CMD ["/app/server"]

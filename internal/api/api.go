@@ -937,7 +937,7 @@ func (s *server) export(c *gin.Context) {
 
 	clips, err := s.d.Store.ListClips(pid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "list clips: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("list clips", err)})
 		return
 	}
 	if len(clips) == 0 {
@@ -946,7 +946,7 @@ func (s *server) export(c *gin.Context) {
 	}
 	proj, err := s.d.Store.GetProject(pid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "get project: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("get project", err)})
 		return
 	}
 	aspect := "16:9"
@@ -1096,7 +1096,7 @@ func (s *server) export(c *gin.Context) {
 		s.d.Store.UpdateExport(rec.ID, "", "failed")
 		s.setExport(pid, &expState{Status: "failed"})
 		s.pubProgress(pid, rec.ID, "export", "failed")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "create export dir: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("create export dir", err)})
 		return
 	}
 	cmdDir := filepath.Join(s.d.DataDir, "sendcmd", strconv.FormatInt(rec.ID, 10))
@@ -1361,7 +1361,7 @@ func (s *server) deleteAllExportsHandler(c *gin.Context) {
 	}
 	list, err := s.d.Store.ListExports(pid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "list exports: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("list exports", err)})
 		return
 	}
 	for _, e := range list {
@@ -1661,7 +1661,7 @@ func (s *server) fileFrameHandler(c *gin.Context) {
 	}
 	dir := filepath.Join(s.d.DataDir, "file_frames")
 	if err := ensureDir(dir); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "create frames dir: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("create file_frames dir", err)})
 		return
 	}
 	fpath := filepath.Join(dir, h+".jpg")
@@ -1720,7 +1720,7 @@ func (s *server) frameHandler(c *gin.Context) {
 	}
 	dir := filepath.Join(s.d.DataDir, "frames", strconv.FormatInt(sid, 10))
 	if err := ensureDir(dir); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "create frames dir: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("create frames dir", err)})
 		return
 	}
 	fpath := filepath.Join(dir, strconv.FormatFloat(sec, 'f', -1, 64)+".jpg")
@@ -1813,7 +1813,7 @@ func (s *server) relinkHandler(c *gin.Context) {
 	defer cancel()
 	meta, err := probeFn(ctx, s.d.FFprobe, body.NewPath)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "probe failed: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("probe", err)})
 		return
 	}
 	// 构建规格并匹配判定（D1 v3.4: 新增 Codec 字段，防止 h264→hevc 同规格误匹配后 proxy 错误复用）
@@ -1935,7 +1935,7 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 	// 保存到 media/uploads/
 	uploadDir := filepath.Join(s.d.DataDir, "uploads")
 	if err := ensureDir(uploadDir); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "create uploads dir: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("create uploads dir", err)})
 		return
 	}
 	// 加时间戳防重名

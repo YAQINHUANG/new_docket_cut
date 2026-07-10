@@ -1012,6 +1012,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     // D4 v3.4: 钳制 timeInClip 到 [0, clipDurSec]，防止滚动到末尾后 centerSec 超出片段时长
     // 导致无效关键帧（即使 clampScrollSec 上限已加，仍保留兜底防御）
     const clipDur = clipDurSec(currentClip, sources);
+    // v4.0 P2-KF-1: 防NaN——若clipDur无效（source未加载），丢弃本次关键帧添加
+    if (!isFinite(clipDur) || clipDur <= 0) return;
     const timeInClip = Math.min(clipDur, Math.max(0, centerSec - currentClipStartSec));
     // 获取当前属性值（通过 ref 读取，避免 transform/color 进入依赖列表）
     let value = 0;

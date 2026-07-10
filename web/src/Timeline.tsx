@@ -891,8 +891,9 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         const viewEnd = scrollSec + W / pxPerSecond + 1;
         const visibleTargets = snapTargets.filter(t => t >= viewStart && t <= viewEnd);
         const threshold = 8 / pxPerSecond;
-        const snapped = snapSec(newCenterSec, visibleTargets, threshold);
-        if (snapped !== newCenterSec) {
+        const snapResult = snapSec(newCenterSec, visibleTargets, threshold);
+        if (snapResult.snapped) {
+          const snapped = snapResult.value;
           // snap 命中：记录辅助线位置(issue5) + 触觉反馈(issue6)
           // P1-CORR-1: 使用 ref 追踪避免闭包陈旧（useState 在 pointermove 闭包中是旧值，导致 haptic 误触发）
           if (snapped !== lastSnapRef.current) {
@@ -900,12 +901,12 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
           }
           lastSnapRef.current = snapped;
           setSnapLineSec(snapped);
+          newScrollSec = snapped - centerX / pxPerSecond;
         } else {
           // 未命中时清空辅助线，避免残留
           if (lastSnapRef.current !== null) lastSnapRef.current = null;
           if (snapLineSec !== null) setSnapLineSec(null);
         }
-        newScrollSec = snapped - centerX / pxPerSecond;
       }
       onScroll?.(newScrollSec);
     }

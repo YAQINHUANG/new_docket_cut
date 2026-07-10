@@ -77,11 +77,15 @@ async function j<T>(res: Response): Promise<T> {
 }
 
 // 切片89a：统一 fetch 超时；AbortSignal.timeout 不可用时降级为无超时普通 fetch
+// v4.0 P2-FETCH-1: 当调用方传入 signal 时，组合超时与外部 signal 共同 abort
+// AbortSignal.any 在 Chrome 116+ 可用（晚于 timeout 的 Chrome 103+），因此需额外检查
 export async function fetchWithTimeout(url: string, init?: RequestInit, timeoutMs = 30000): Promise<Response> {
-  if (init?.signal) {
-    return fetch(url, init);
-  }
   if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+    if (typeof AbortSignal.any === "function") {
+      const combined = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(init?.signal ? [init.signal] : [])]);
+      return fetch(url, { ...init, signal: combined });
+    }
+    // AbortSignal.any 不可用：仅使用 timeout，丢弃外部 signal（信号丢失但保留超时）
     return fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
   }
   return fetch(url, init);

@@ -111,14 +111,15 @@ export function rulerStepSec(pxPerSec: number, minLabelPx = 48): number {
   for (const c of cands) { if (c * pxPerSec >= minLabelPx) return c; }
   return cands[cands.length - 1];
 }
-// 秒吸附：阈值内吸到最近目标。
-export function snapSec(sec: number, targets: number[], thresholdSec: number): number {
+// 秒吸附：阈值内吸到最近目标。返回 { value, snapped } 表示是否成功吸附。
+// v4.0 P2-SNAP-1: 返回 snapped 标志，让调用方明确知道是否吸附成功。
+export function snapSec(sec: number, targets: number[], thresholdSec: number): { value: number; snapped: boolean } {
   let best = sec, bestD = thresholdSec + 1;
   for (const t of targets) {
     const d = Math.abs(t - sec);
     if (d <= thresholdSec && d < bestD) { best = t; bestD = d; }
   }
-  return best;
+  return { value: best, snapped: best !== sec };
 }
 // 移动片段后，按(移动后的)顺序计算 scrollSec，使目标片段内同一相对秒落回中线。
 export function scrollSecForOffset(clips: Clip[], sources: Source[], clipId: number, offsetWithinClipSec: number, centerOffsetSec: number): number {
