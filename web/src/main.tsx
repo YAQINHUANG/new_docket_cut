@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
+import { ErrorBoundary } from './ErrorBoundary'
 import { initApiBaseFromStorage, setApiBase } from './api'
 import { isNativePlatform, getNativePref, setNativePref, setStatusBarStyle } from './native'
 
@@ -49,10 +50,12 @@ export async function bootstrap() {
     bootstrapped = false;
     return;
   }
-  // 渲染（此时 apiBase 已正确设置或超时回退，避免 50ms 窗口误判离线）
+  // v4.1 P1-ERR-BOUNDARY-1: ErrorBoundary 包裹 App，防止未捕获渲染异常导致白屏
   createRoot(rootEl).render(
     <StrictMode>
-      <App />
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>
     </StrictMode>,
   );
 }

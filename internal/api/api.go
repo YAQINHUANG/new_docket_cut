@@ -1995,8 +1995,14 @@ func (s *server) wsProgressHandler(c *gin.Context) {
 	defer cancel()
 
 	// read 循环：检测客户端断开
+	// v4.1 P2-SSE-1: defer recover 保护，极端网络异常时防止 goroutine 静默崩溃
 	go func() {
-		defer cancel()
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("SSE read loop panic: %v", r)
+			}
+			cancel()
+		}()
 		for {
 			if _, _, err := conn.Read(ctx); err != nil {
 				return

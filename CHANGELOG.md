@@ -2,6 +2,43 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v4.1] - 2026-07-10
+
+### 持续审查循环第 11 轮：5 轴对抗性审查（0 P0 + 1 P1 + 3 P2 全部修复）
+
+**目标**：在 v4.0 收敛基础上执行第 5 轮 5 轴对抗性审查，重点检视 v4.0 未覆盖的结构性维度（架构设计、可读性、深层正确性、错误处理）。
+
+#### 审查文档
+- `docs/review-v4.1-report.md`（5 轴审查报告，0 P0 / 1 P1 / 3 P2）
+- `docs/review-v4.1-adversarial.md`（红队对抗性审查，2 个攻击面全部闭合，累计 27 个）
+
+#### R1 修复项（1 P1 + 1 P2）
+
+**深层正确性**：
+- **P1-ERR-BOUNDARY-1** 无 React ErrorBoundary：新增 `ErrorBoundary.tsx` 组件，包裹 `<App />`，捕获未捕获渲染异常后渲染友好错误提示（含"刷新页面"按钮），防止白屏崩溃。
+
+**错误处理**：
+- **P2-SSE-1** SSE goroutine 无 panic 恢复：`conn.Read` 循环添加 `defer recover()` 保护，记录 panic 日志并确保 `cancel()` 被调用。
+
+#### 已知债务（记录跟踪）
+
+- **P2-SIZE-1** internal/api/api.go 4590 行单文件，建议按功能域拆分
+- **P2-SIZE-2** web/src/EditorPage.tsx 1804 行单组件，建议拆分为自定义 hooks
+
+#### 正面发现
+
+- 无循环依赖 / 无 `any` 滥用 / 无死代码 / 无重复 handler 模式
+- 外键约束完整 / 状态机转换完整 / 无错误吞噬 / 无 token 泄露
+- 命名清晰一致 / 控制流无深层嵌套 / 注释质量高
+
+#### 变更文件（3 个）
+
+| 文件 | 变更 |
+|------|------|
+| web/src/ErrorBoundary.tsx | 新增（React ErrorBoundary 组件） |
+| web/src/main.tsx | +4 行（导入 ErrorBoundary 并包裹 App） |
+| internal/api/api.go | +6 行（SSE goroutine defer recover） |
+
 ## [v4.0] - 2026-07-10
 
 ### 持续审查循环第 10 轮：4 维度对抗性审查（0 P0 + 2 P1 + 6 P2 全部修复）
