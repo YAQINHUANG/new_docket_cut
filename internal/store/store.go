@@ -319,8 +319,12 @@ func Open(path string) (*Store, error) {
 	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_keyframes_clip_time ON keyframes(clip_id, time_sec)`)
 	// v4.2 P1-INDEX-1: clips.source_id 索引，消除 RefCount 全表扫描
 	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_clips_source ON clips(source_id)`)
-	// v4.4 P2-7: sources.path 索引，加速 CountSourcesByPath 跨项目共享检查
+	// v4.4 P2-7 / v4.5 P1-PERF-1: sources 各路径列索引，配合 CountSourcesByPath UNION 查询
 	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_sources_path ON sources(path)`)
+	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_sources_proxy_path ON sources(proxy_path)`)
+	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_sources_proxy480 ON sources(proxy480)`)
+	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_sources_strip_dir ON sources(strip_dir)`)
+	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_sources_waveform_path ON sources(waveform_path)`)
 	// P1-5 v3.5: 清理 D2 收窄白名单后的孤儿关键帧（scale/rotation/tx/ty 等已不在白名单内）。
 	// 这些关键帧无 UI 删除入口，且导出时可能被 interpolateKeyframes 误应用。
 	// 迁移幂等：非白名单行已清空时 DELETE 影响 0 行，开销可忽略；保留每次启动执行作为安全网，
@@ -669,8 +673,17 @@ func (s *Store) CountSourcesByPath(path string) (int, error) {
 	if path == "" {
 		return 0, nil
 	}
+	// v4.5 P1-PERF-1: 五列 OR 无法使用单列索引，改 UNION 让每段走独立索引；
+	// UNION（非 ALL）按 id 去重，避免同一行多列碰巧同值时重复计数。
 	var n int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sources WHERE path=? OR proxy_path=? OR proxy480=? OR strip_dir=? OR waveform_path=?`, path, path, path, path, path).Scan(&n); err != nil {
+	if err := s.db.QueryRow(`
+SELECT COUNT(*) FROM (
+  SELECT id FROM sources WHERE path=?
+  UNION SELECT id FROM sources WHERE proxy_path=?
+  UNION SELECT id FROM sources WHERE proxy480=?
+  UNION SELECT id FROM sources WHERE strip_dir=?
+  UNION SELECT id FROM sources WHERE waveform_path=?
+)`, path, path, path, path, path).Scan(&n); err != nil {
 		return 0, err
 	}
 	return n, nil

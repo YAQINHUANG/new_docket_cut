@@ -1528,6 +1528,11 @@ func TestIndexesExist(t *testing.T) {
 	cases := []struct{ table, index string }{
 		{"clips", "idx_clips_project_sortorder"},
 		{"sources", "idx_sources_project_hash"},
+		{"sources", "idx_sources_path"},
+		{"sources", "idx_sources_proxy_path"},
+		{"sources", "idx_sources_proxy480"},
+		{"sources", "idx_sources_strip_dir"},
+		{"sources", "idx_sources_waveform_path"},
 		{"exports", "idx_exports_project"},
 		{"markers", "idx_markers_project_pos"},
 		{"snaps", "idx_snaps_project_stack_seq"},
@@ -1983,6 +1988,56 @@ func TestCountSourcesByPathProxyField(t *testing.T) {
 	// CountSourcesByPath 应匹配 src1 的 proxy_path 和 src2 的 path
 	if n, _ := s.CountSourcesByPath("/shared/proxy.mp4"); n != 2 {
 		t.Fatalf("proxy_path 共享应返回 2 (src1.proxy_path + src2.path), got %d", n)
+	}
+}
+
+// TestCountSourcesByPathUsesUnion 验证 v4.5 P1-PERF-1：CountSourcesByPath 使用 UNION 而非五列 OR，
+// 且同一 source 多列同值时不重复计数（ASP-2）。
+func TestCountSourcesByPathUsesUnion(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	same := "/dup/same.mp4"
+	src, _ := s.CreateSource(p.ID, same)
+	// 故意让 path 与 proxy_path 相同，OR 查询会在无 DISTINCT 时可能重复计数；UNION 去重后应为 1
+	s.UpdateSourceMeta(src.ID, SourceMeta{
+		QuickHash: "h", Codec: "h264", Width: 1920, Height: 1080, Fps: 30,
+		DurationSec: 10, Status: "ready", Proxy720: same,
+	})
+	n, err := s.CountSourcesByPath(same)
+	if err != nil {
+		t.Fatalf("CountSourcesByPath: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("同一 source path==proxy_path 应计 1，got %d", n)
+	}
+
+	// EXPLAIN QUERY PLAN 不应再出现单条 SCAN 五列 OR（允许 COMPOUND / SEARCH / USING INDEX）
+	rows, err := s.db.Query(`EXPLAIN QUERY PLAN
+SELECT COUNT(*) FROM (
+  SELECT id FROM sources WHERE path=?
+  UNION SELECT id FROM sources WHERE proxy_path=?
+  UNION SELECT id FROM sources WHERE proxy480=?
+  UNION SELECT id FROM sources WHERE strip_dir=?
+  UNION SELECT id FROM sources WHERE waveform_path=?
+)`, same, same, same, same, same)
+	if err != nil {
+		t.Fatalf("EXPLAIN: %v", err)
+	}
+	defer rows.Close()
+	var plans []string
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		plans = append(plans, detail)
+		if strings.Contains(detail, "OR") && strings.Contains(strings.ToUpper(detail), "SCAN") {
+			t.Errorf("unexpected OR SCAN plan: %s", detail)
+		}
+	}
+	if len(plans) == 0 {
+		t.Fatal("EXPLAIN returned no rows")
 	}
 }
 

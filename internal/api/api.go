@@ -1627,11 +1627,13 @@ func (s *server) browseHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "path not allowed"})
 		return
 	}
-	entries, err := os.ReadDir(path)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
+		entries, err := os.ReadDir(path)
+		if err != nil {
+			// v4.5 P1-SEC-1: 不回传 OS 错误（可能含绝对路径）
+			log.Printf("browseHandler: ReadDir %q: %v", path, err)
+			c.JSON(http.StatusBadRequest, gin.H{"error": "path not readable"})
+			return
+		}
 	var out []map[string]any
 	for _, e := range entries {
 		info, err := e.Info()
@@ -2502,11 +2504,11 @@ func (s *server) deleteOrphanSourceHandler(c *gin.Context) {
 		return
 	}
 	// 原子删除：仅当 source 仍无 clip 引用时才删除（防并发 split/paste 引用，P1-1）
-	deleted, err := s.d.Store.DeleteOrphanSource(sid, pid)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
+		deleted, err := s.d.Store.DeleteOrphanSource(sid, pid)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("delete orphan source", err)})
+			return
+		}
 	if !deleted {
 		// 并发引用：source 已被 clip 引用，不能删
 		c.JSON(http.StatusConflict, gin.H{"error": "source is referenced by clips, cannot delete"})
@@ -3629,11 +3631,13 @@ func (s *server) probeFileHandler(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 	defer cancel()
-	meta, err := media.Probe(ctx, s.d.FFprobe, path)
-	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
+		meta, err := media.Probe(ctx, s.d.FFprobe, path)
+		if err != nil {
+			// v4.5 P1-SEC-1: 不回传 FFprobe 内部错误（可能含绝对路径）
+			log.Printf("probeFileHandler: Probe %q: %v", path, err)
+			c.JSON(400, gin.H{"error": "probe failed"})
+			return
+		}
 	c.JSON(200, gin.H{"codec": meta.Codec, "width": meta.Width, "height": meta.Height, "rotation": meta.Rotation, "fps": meta.Fps, "duration_sec": meta.DurationSec, "bitrate": meta.Bitrate, "has_audio": meta.HasAudio})
 }
 

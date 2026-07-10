@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { SourcePreviewModal } from "./SourcePreviewModal";
+import modalSource from "./SourcePreviewModal.tsx?raw";
 import type { Source } from "./api";
 
 // 测试用素材：从 path 取文件名；分辨率/帧率用于元信息展示
@@ -81,6 +82,12 @@ describe("SourcePreviewModal", () => {
     // 验证 video.currentTime 被设置（duration=83.5，50% → ~41.75）
     const video = screen.getByTestId("preview-video") as HTMLVideoElement;
     expect(video.currentTime).toBeGreaterThan(0);
+  });
+
+  it("v4.5 P2-FE-1: 源码含 barRectRef 缓存，避免 pointermove 每帧 getBoundingClientRect", () => {
+    expect(modalSource).toContain("barRectRef");
+    expect(modalSource).toMatch(/barRectRef\.current\s*=\s*null/);
+    expect(modalSource).toMatch(/barRectRef\.current\s*\?\?/);
   });
 });
 

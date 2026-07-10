@@ -38,6 +38,8 @@ export const SourcePreviewModal = memo(function SourcePreviewModal({
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
+  // v4.5 P2-FE-1: 与 PreviewPlayer 对齐，pointermove 复用 down 时缓存的 rect，避免每帧强制回流
+  const barRectRef = useRef<DOMRect | null>(null);
   const [speed, setSpeed] = useState(1);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -107,7 +109,8 @@ export const SourcePreviewModal = memo(function SourcePreviewModal({
   // ---- 进度条拖动 seek（与 PreviewPlayer 实现模式一致）----
   const seekToPointer = useCallback((e: React.PointerEvent) => {
     if (!barRef.current || duration <= 0) return; // 除零防护
-    const rect = barRef.current.getBoundingClientRect();
+    // v4.5 P2-FE-1: 优先复用 down 时缓存的 rect
+    const rect = barRectRef.current ?? barRef.current.getBoundingClientRect();
     if (rect.width <= 0) return;
     const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     const t = pct * duration;
@@ -126,6 +129,10 @@ export const SourcePreviewModal = memo(function SourcePreviewModal({
       setPointerCapture?: (id: number) => void;
     };
     try { el.setPointerCapture?.(e.pointerId); } catch { /* no-op */ }
+    // v4.5 P2-FE-1: down 时缓存 rect，move 时复用
+    if (barRef.current) {
+      barRectRef.current = barRef.current.getBoundingClientRect();
+    }
     seekToPointer(e);
   }, [seekToPointer]);
 
@@ -138,6 +145,7 @@ export const SourcePreviewModal = memo(function SourcePreviewModal({
   const handleProgressUp = useCallback((e: React.PointerEvent) => {
     e.stopPropagation();
     setDragging(false);
+    barRectRef.current = null;
     const el = e.currentTarget as HTMLElement & {
       releasePointerCapture?: (id: number) => void;
     };

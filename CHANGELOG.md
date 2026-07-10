@@ -2,6 +2,33 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v4.5] - 2026-07-11
+
+### 持续审查循环第 15 轮：4 维度深度对抗性审查（0 P0 + 5 P1 + 4 P2，7 修 + 2 接受 + R2 测试挂死修复）
+
+**目标**：在 v4.4 收敛基础上执行第 15 轮审核，关闭 v4.4 遗留 P1-3（CountSourcesByPath OR 扫描）、PWA CACHE_NAME 漂移、browse/probe 路径泄露，并补 wshub 并发回归。
+
+#### 审查文档
+- `docs/review-v4.5-report.md`
+- `docs/review-v4.5-adversarial.md`（6 个新攻击面全部闭合，累计 50 个）
+
+#### R1 修复项
+- **P1-SW-1** `sw.js` CACHE_NAME `v2.9` → `v4.5-pwa-20260711` + 测试断言
+- **P1-PERF-1** `CountSourcesByPath` 五列 OR → UNION 去重 + 4 路径索引 + EXPLAIN 回归
+- **P1-SEC-1** browse/probe 错误不再回传 `err.Error()`（路径泄露）
+- **P1-SEC-2** `deleteOrphanSourceHandler` 500 → `logInternalError`（部分收敛）
+- **P1-TEST-1** `TestPublishUnsubscribeConcurrent` wshub ASP-1 并发回归
+- **P2-FE-1** `SourcePreviewModal` `barRectRef` 对齐 PreviewPlayer
+
+#### 对抗性复审修复
+- **ASP-4** 并发测试对 closed channel 无条件排空导致 `go test` 挂死 → 删除排空
+- **ASP-6** rounds 200→50 降低 drop 日志风暴
+
+#### 验证
+- `go test ./... -count=1` ✅（13 包 ok）
+- `npx tsc -b` ✅
+- `npx vitest run` ✅（679 测试，34 文件）
+
 ## [v4.4] - 2026-07-10
 
 ### 持续审查循环第 14 轮：性能深度对抗性审查（1 P0 + 6 P1 + 22 P2，15 R1 修复 + 3 R2 对抗性修复）

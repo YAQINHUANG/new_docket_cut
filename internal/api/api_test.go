@@ -5320,6 +5320,7 @@ func TestBrowseFiltersNonVideoExtensions(t *testing.T) {
 }
 
 // TestBrowseNonExistentPathReturns400 验证 browseHandler 对不存在路径返回 400。
+// v4.5 P1-SEC-1: 错误文案为通用 "path not readable"，不得回传绝对路径。
 func TestBrowseNonExistentPathReturns400(t *testing.T) {
 	srv, _, tmp := testServerWithDataDir(t, nil)
 	jar, _ := cookiejar.New(nil)
@@ -5332,6 +5333,17 @@ func TestBrowseNonExistentPathReturns400(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("non-existent path want 400 got %d", resp.StatusCode)
+	}
+	var body map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	errMsg, _ := body["error"].(string)
+	if errMsg != "path not readable" {
+		t.Fatalf("error want %q got %q", "path not readable", errMsg)
+	}
+	if strings.Contains(errMsg, tmp) || strings.Contains(errMsg, "does_not_exist") {
+		t.Fatalf("error must not leak path: %q", errMsg)
 	}
 }
 

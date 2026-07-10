@@ -99,6 +99,11 @@ describe("Service Worker P2 打磨项（切片44）", () => {
   it("P2-3: trimCache 注释说明 cache.keys() 顺序未定义（非严格 LRU）", () => {
     expect(swSource).toMatch(/非严格\s*LRU|顺序未定义|keys\(\)\s*顺序/);
   });
+
+  it("v4.5 P1-SW-1: CACHE_NAME 与产品版本同步（不得停在 v2.9）", () => {
+    expect(swSource).toMatch(/const CACHE_NAME\s*=\s*['"]v4\.5-pwa-/);
+    expect(swSource).not.toMatch(/CACHE_NAME\s*=\s*['"]v2\.9-pwa-/);
+  });
 });
 
 describe("index.html PWA 配置", () => {
