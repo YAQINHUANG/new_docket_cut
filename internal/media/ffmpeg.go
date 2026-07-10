@@ -29,8 +29,9 @@ func ProxyVariantArgs(in, out string, height int, fps float64, hdr bool) []strin
 	if height <= 480 {
 		br = proxyBitrate480p
 	}
+	// v4.3 BE-4: -loglevel error 减少 CombinedOutput 内存占用（代理生成 stderr 可达数 MB）
 	return []string{
-		"-y", "-hide_banner", "-i", in,
+		"-y", "-hide_banner", "-loglevel", "error", "-i", in,
 		"-vf", strings.Join(vf, ","),
 		"-r", trimNum(fps), "-vsync", "cfr",
 		"-c:v", VideoCodec, "-b:v", br,
@@ -79,8 +80,9 @@ func FrameArgs(in, out string, atSec float64) []string {
 }
 
 func StripArgs(in, outPattern string, cols, rows, thumbW int, everySec float64) []string {
+	// v4.3 BE-4: -loglevel error 减少 CombinedOutput 内存占用
 	return []string{
-		"-y", "-hide_banner", "-i", in,
+		"-y", "-hide_banner", "-loglevel", "error", "-i", in,
 		"-vf", fmt.Sprintf("fps=1/%s,scale=%d:-1,tile=%dx%d", trimNum(everySec), thumbW, cols, rows),
 		"-q:v", "4",
 		"-start_number", "0", // 从 strip_000.jpg 开始，与前端 sheet 索引(0基)对齐

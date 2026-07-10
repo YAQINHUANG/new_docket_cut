@@ -168,14 +168,15 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const refresh = useCallback(async function refresh() {
     const reqId = ++refreshReqId.current;
     try {
-      const sources = await listSources(projectId);
+      // v4.3 FE-2: 三个独立 GET 并行请求，消除串行 RTT 延迟（手机 4G 省 200-600ms/次）
+      const [sources, clips, markers] = await Promise.all([
+        listSources(projectId),
+        listClips(projectId),
+        listMarkers(projectId), // L-16 加载标记点（切片40）
+      ]);
       if (reqId !== refreshReqId.current) return;
       setSources(sources);
-      const clips = await listClips(projectId);
-      if (reqId !== refreshReqId.current) return;
       setClips(clips);
-      const markers = await listMarkers(projectId); // L-16 加载标记点（切片40）
-      if (reqId !== refreshReqId.current) return;
       setMarkers(markers);
     } catch (e) {
       if (reqId !== refreshReqId.current) return;
@@ -302,7 +303,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const currentFps = useMemo(() => currentClip ? fpsOfClip(currentClip, sources) : 30, [currentClip, sources]);
   // 当前片段在源内的真实帧（播放头读数显示，贴合按真实帧编辑）
   // 调速片段时间线时长 = 源时长/speed，故时间线偏移需乘 speed 才能得到源内帧偏移
-  const currentIdx = currentClip ? clips.findIndex((c) => c.id === currentClip.id) : -1;
+  // v4.3 FE-1: currentIdx 提升到 useMemo，播放时每帧不再重复 O(N) findIndex
+  const currentIdx = useMemo(() => currentClip ? clips.findIndex((c) => c.id === currentClip.id) : -1, [currentClip, clips]);
   const currentClipStartSec = currentIdx >= 0 ? clipStarts[currentIdx] : 0;
   const currentSrcFrame = useMemo(
     () => currentClip ? currentClip.in_frame + Math.round((centerSec - currentClipStartSec) * (currentClip.speed ?? 1) * currentFps) : 0,

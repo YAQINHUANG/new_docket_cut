@@ -2370,11 +2370,29 @@ func (s *server) missingHandler(c *gin.Context) {
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
 	}
+	// v4.3 BE-6: 并行 os.Stat（8 并发），100 个 source 从 ~1s 降到 ~125ms
+	// 对抗性复审：用 map 收集结果后按 srcs 原顺序输出，保持 API 响应顺序确定性
+	missingMap := make(map[int64]store.Source)
+	var mu sync.Mutex
+	g := new(errgroup.Group)
+	g.SetLimit(8)
+	for _, src := range srcs {
+		g.Go(func() error {
+			// 检测所有 IO 错误（不仅限文件不存在），包括权限不足等
+			if _, err := os.Stat(src.Path); err != nil {
+				mu.Lock()
+				missingMap[src.ID] = src
+				mu.Unlock()
+			}
+			return nil
+		})
+	}
+	_ = g.Wait()
+	// 按 srcs 原顺序收集，保持 API 响应顺序确定性
 	var missing []store.Source
 	var missingIDs []int64
 	for _, src := range srcs {
-		// 检测所有 IO 错误（不仅限文件不存在），包括权限不足等
-		if _, err := os.Stat(src.Path); err != nil {
+		if _, ok := missingMap[src.ID]; ok {
 			missing = append(missing, src)
 			missingIDs = append(missingIDs, src.ID)
 		}

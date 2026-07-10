@@ -2,6 +2,56 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v4.3] - 2026-07-10
+
+### 持续审查循环第 13 轮：性能深度对抗性审查（0 P0 + 15 P1 + 32 P2，15 修复 + 4 对抗性修复）
+
+**目标**：在 v4.2 收敛基础上执行第 7 轮性能深度对抗性审查，3 个并行子代理覆盖 Go 后端性能、React 前端渲染、媒体导出管线三个维度。
+
+#### 审查文档
+- `docs/review-v4.3-report.md`（性能审查报告，47 发现 / 24 已知债务 / 9 变更文件）
+- `docs/review-v4.3-adversarial.md`（红队对抗性审查，4 个新攻击面全部闭合，累计 39 个）
+
+#### R1 修复项（15 项）
+
+**前端渲染（8 项）**：
+- **P1 FE-1** EditorPage `currentIdx` 未 useMemo，播放时每帧 O(N) findIndex → 提升到 useMemo
+- **P1 FE-2** EditorPage `refresh()` 三个 API 串行 await → Promise.all 并行（省 200-600ms/次）
+- **P1 FE-4** Timeline `handlePointerMove` 每帧 `getBoundingClientRect` 强制回流 → `canvasRectRef` 缓存
+- **P1 FE-7** Timeline `handlePointerDown` 3 处重复 `getBoundingClientRect` → 合并为 1 处 + 缓存到 ref
+- **P2 FE-3** PreviewPlayer `handleStep` 依赖 `currentSec`，播放时每帧重建 → 改读 `secRef.current`
+- **P2 FE-4b** ExportPage 进度条用 `width` 动画触发 layout → `transform: scaleX()` GPU 合成
+- **P2 FE-5** Timeline `centerClip` 未 useMemo → 提升（注：滚动场景 centerSec 每帧变，memo 非热点优化）
+- **P2 FE-8** Timeline `drawPlan` 中 `findIndex` O(P×N) → `clipIdxMap` useMemo O(1) 查找
+
+**后端性能（7 项）**：
+- **P1 BE-6** `missingHandler` 串行 `os.Stat` 遍历所有 source → `errgroup.SetLimit(8)` 并行（100 source 从 ~1s 降到 ~125ms）
+- **P2 BE-1** `downsampleWaveform` `var out []float32` 未预分配 → `make([]float32, 0, ceil(n/g))`
+- **P2 BE-2** `ExportArgsV2` `var fc strings.Builder` 未 Grow → `fc.Grow(len(clips) * 512)`
+- **P2 BE-3** sendcmd 文件 `os.WriteFile([]byte(sb.String()))` 12MB 额外拷贝 → `os.OpenFile` + `io.WriteString`
+- **P2 BE-4** `ProxyVariantArgs`/`StripArgs` 无 `-loglevel error` → 添加，减少 CombinedOutput 内存
+- **P2 BE-5** 导出无 `-movflags +faststart` → 添加，Web 播放无需全量下载
+- **P2 BE-7** `ActionSummary` 执行 COUNT + GROUP BY 两次查询 → 合并为单次查询 + Go 累加
+
+#### 对抗性复审修复（4 项）
+
+- **BE-3R** `os.Create` 权限 0666（umask=000 时不安全）→ `os.OpenFile(..., 0o644)` + Close 错误检查
+- **BE-6R** 并行 os.Stat 导致 `missing` 数组顺序非确定 → map 收集后按 `srcs` 原顺序输出
+- **FE-7R** `canvasRectRef` stale rect 风险 → `handlePointerUp` 时清除 ref
+- **FE-5R** centerClip useMemo 注释误导 → 修正为"静止状态下避免重渲染重复计算"
+
+#### 已知债务（24 项，未修复记录跟踪）
+
+后端 10 项（锁持有过长/FK CASCADE/批量 DELETE/多值 INSERT/全表扫描合并/不可变视图/server context/锁外 unmarshal/分页/子查询合并）
+前端 6 项（transform 延迟同步/虚拟滚动/LRU 上限/滑块延迟同步/Map+LRU/ResizeObserver 防抖）
+媒体管线 8 项（快速 seek/编码器配置/导入并行化/worker 提升/has_audio 字段/流式波形/proxy480 转码/原子写入）
+
+#### 验证
+- `go build ./...` 编译通过
+- `go test ./... -count=1 -short` 全绿（13 包 ok）
+- `npx tsc -b` 零错误
+- `npx vitest run` 677 测试全绿（34 个测试文件）
+
 ## [v4.2] - 2026-07-10
 
 ### 持续审查循环第 12 轮：性能深度对抗性审查（1 P1 + 12 P2 修复 + 1 回退）

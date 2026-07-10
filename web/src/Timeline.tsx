@@ -83,7 +83,9 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   // 防除零：speed=0 时回退到 0.01，避免 Infinity(P1-8)
   // 防御性兜底：fpsOfClip 正常不会返回 0（有 30fps 回退），但保留 Math.max(..., 1) 作为最后一道防线 (P2-CORR-2/3/4)
   const [stepGear, setStepGear] = useState(1);
-  const centerClip = clipAtSec(clips, sources, centerSec);
+  // v4.3 FE-5: centerClip 提升到 useMemo，静止状态下重渲染时避免重复 O(N) clipAtSec
+  // 注：centerSec 在滚动时每帧变化，memo 在滚动场景下仍每帧重算（非热点优化）
+  const centerClip = useMemo(() => clipAtSec(clips, sources, centerSec), [clips, sources, centerSec]);
   const safeSpeed = Math.max(centerClip?.speed ?? 1, 0.01);
   const safeFps = Math.max(centerClip ? fpsOfClip(centerClip, sources) : 30, 1);
   const stepSec = stepGear / (safeFps * safeSpeed);
@@ -169,6 +171,12 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   // 复用范围：snapTargets / gapsX / drawStatic / draw / handlePointerDown 多选 / handlePointerDown reorder
   // longPress 回调内使用 propsRef.current 的 curClips/curSources，需独立计算（无法复用此 memo）
   const clipStarts = useMemo(() => clipStartsSec(clips, sources), [clips, sources]);
+  // v4.3 FE-8: clipIdxMap 预构建 O(1) 查找，drawPlan 中避免 O(P×N) findIndex
+  const clipIdxMap = useMemo(() => {
+    const m = new Map<number, number>();
+    clips.forEach((c, i) => m.set(c.id, i));
+    return m;
+  }, [clips]);
 
   // O-06 磁吸目标集合：[起点0, ...各段起点, 末尾totalSec](issue4)
   // 用 useMemo 缓存避免每次 pointermove 重复计算 clipStartsSec(issue11)
@@ -660,9 +668,10 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       planItems.forEach((it) => {
         // F2 修复：优先用稳定 clip_id 定位片段，clip_index 仅作旧版兼容回退。
         // 避免生成计划后用户编辑时间线导致下标漂移，画错片段。
+        // v4.3 FE-8: 用 clipIdxMap O(1) 查找替代 findIndex O(N)
         let ci = -1;
         if (it.clip_id != null) {
-          ci = clips.findIndex((cl) => cl.id === it.clip_id);
+          ci = clipIdxMap.get(it.clip_id) ?? -1;
         }
         if (ci < 0) ci = it.clip_index;
         if (ci < 0 || ci >= clips.length) return;
@@ -706,6 +715,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   const reorderLongPressRef = useRef<{ timer: ReturnType<typeof setTimeout> | null; clipId: number; startX: number; startY: number; pointerId: number } | null>(null);
   // O-04 拖动态：进入后 drag.current 置 null 避免滚动；onPointerMove 更新 indicatorX，onPointerUp 调用 onReorder
   const dragReorderRef = useRef<{ clipId: number; pointerId: number } | null>(null);
+  // v4.3 FE-6: 缓存 canvas getBoundingClientRect，handlePointerMove 复用避免每帧强制回流
+  const canvasRectRef = useRef<DOMRect | null>(null);
   const clearReorderLongPress = useCallback(() => {
     if (reorderLongPressRef.current?.timer) {
       clearTimeout(reorderLongPressRef.current.timer);
@@ -723,9 +734,11 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   }, [clearLongPress, clearReorderLongPress]);
 
   const handlePointerDown = (e: React.PointerEvent) => {
+    // v4.3 FE-7: 获取一次 rect 缓存到 ref，handlePointerMove 复用，消除每帧 getBoundingClientRect 强制回流
+    const rect = (e.currentTarget as HTMLCanvasElement).getBoundingClientRect();
+    canvasRectRef.current = rect;
     // 多选模式：点击选中片段，不触发滚动/缩放
     if (multiSelectMode && onClipClick) {
-      const rect = (e.currentTarget as HTMLCanvasElement).getBoundingClientRect();
       const x = e.clientX - rect.left;
       const clickSec = scrollSec + x / pxPerSecond;
       // P2-PERF-1(v1.8): 复用 useMemo 缓存的 clipStarts
@@ -748,8 +761,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       // 与标记点长按独立：命中片段内部时不启动原 longPressRef，避免冲突
       let reorderArmed = false;
       if (onReorder) {
-        const rect2 = (e.currentTarget as HTMLCanvasElement).getBoundingClientRect();
-        const x2 = e.clientX - rect2.left;
+        // v4.3 FE-7: 复用顶部缓存的 rect
+        const x2 = e.clientX - rect.left;
         // P2-PERF-1(v1.8): 复用 useMemo 缓存的 clipStarts
         const starts2 = clipStarts;
         for (let i = 0; i < clips.length; i++) {
@@ -783,7 +796,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       // 单指按下且提供了标记/关键帧回调时，启动长按定时器(500ms)
       // O-04 长按已 armed 时跳过，避免与标记点长按冲突
       if (!reorderArmed && (onAddMarker || onDeleteMarker || (keyframes && onDeleteKeyframe))) {
-        const rect = (e.currentTarget as HTMLCanvasElement).getBoundingClientRect();
+        // v4.3 FE-7: 复用顶部缓存的 rect
         const x = e.clientX - rect.left;
         const clickSec = scrollSec + x / pxPerSecond;
         longPressRef.current = { timer: null, startX: e.clientX, startY: e.clientY };
@@ -843,8 +856,9 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     // O-04 拖动排序：进入拖动态后计算最近间隙并更新插入指示线位置
     if (dragReorderRef.current) {
-      const rect = (e.currentTarget as HTMLCanvasElement).getBoundingClientRect();
-      const x = e.clientX - rect.left;
+      // v4.3 FE-6: 复用 handlePointerDown 缓存的 rect，避免每帧 getBoundingClientRect 强制回流
+      const rect = canvasRectRef.current;
+      const x = rect ? e.clientX - rect.left : 0;
       // P1-PERF-2：复用 useMemo 缓存的 gapsX，避免每次 pointermove 重复计算
       // 找到 x 最近的间隙
       let nearestIdx = 0;
@@ -921,6 +935,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   const handlePointerUp = (e: React.PointerEvent) => {
     clearLongPress(); // 抬起时取消标记点长按
     clearReorderLongPress(); // 抬起时取消 O-04 长按（如尚未触发）
+    // v4.3 FE-7 对抗性复审：清除缓存的 rect，防止跨手势/布局位移后使用 stale 值
+    canvasRectRef.current = null;
     // O-04 拖动排序释放：计算目标索引并调用 onReorder
     if (dragReorderRef.current) {
       const { clipId } = dragReorderRef.current;

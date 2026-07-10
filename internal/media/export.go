@@ -2,6 +2,7 @@ package media
 
 import (
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -113,7 +114,9 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 	for _, c := range clips {
 		args = append(args, "-i", c.SrcPath)
 	}
+	// v4.3 BE-2: 预分配 filter_complex 字符串容量（每片段约 400-500 字符）
 	var fc strings.Builder
+	fc.Grow(len(clips) * 512)
 	var avLabels []string
 	for i, c := range clips {
 		srcW, srcH := c.SrcW, c.SrcH
@@ -253,6 +256,8 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		"-c:v", o.VCodec, "-b:v", o.Bitrate, "-r", strconv.Itoa(o.Fps),
 		"-c:a", "aac", "-b:a", "192k",
 		"-max_muxing_queue_size", "1024",
+		// v4.3 BE-5: faststart 将 moov atom 移到文件开头，Web 播放无需全量下载即可开始
+		"-movflags", "+faststart",
 		o.Out,
 	)
 	return args
@@ -421,8 +426,18 @@ func GenerateSendcmdFiles(clips []ExportClipV2, cmdDir string, fps int) error {
 			}
 		}
 		fpath := filepath.Join(cmdDir, fmt.Sprintf("clip_%d.cmd", i))
-		if err := os.WriteFile(fpath, []byte(sb.String()), 0o644); err != nil {
+		// v4.3 BE-3: 用 os.OpenFile + WriteString 替代 os.WriteFile([]byte(sb.String()))，
+		// 避免 string→[]byte 的额外 12MB 内存拷贝；显式 0o644 保持原权限（对抗性复审：os.Create 用 0666，umask=000 时不安全）
+		f, err := os.OpenFile(fpath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+		if err != nil {
+			return fmt.Errorf("create sendcmd file for clip %d: %w", i, err)
+		}
+		if _, err := io.WriteString(f, sb.String()); err != nil {
+			f.Close()
 			return fmt.Errorf("write sendcmd file for clip %d: %w", i, err)
+		}
+		if err := f.Close(); err != nil {
+			return fmt.Errorf("close sendcmd file for clip %d: %w", i, err)
 		}
 		clips[i].CmdFile = fpath
 	}

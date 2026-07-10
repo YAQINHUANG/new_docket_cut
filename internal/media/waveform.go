@@ -77,7 +77,8 @@ func downsampleWaveform(raw []byte, sampleCount, buckets int) []float32 {
 	if groupSize < 1 {
 		groupSize = 1
 	}
-	var out []float32
+	// v4.3 BE-1: 预分配容量，消除 append grow 时的多次内存分配+复制
+	out := make([]float32, 0, (sampleCount+groupSize-1)/groupSize)
 	for i := 0; i < sampleCount; i += groupSize {
 		end := i + groupSize
 		if end > sampleCount {

@@ -1729,12 +1729,7 @@ type ActionSummary struct {
 // ActionSummary 返回项目用户操作的摘要统计 (L-07)：总数、按类型计数、最近5条。
 func (s *Store) ActionSummary(projectID int64) (*ActionSummary, error) {
 	sum := &ActionSummary{ByType: map[string]int{}, TopActions: []UserAction{}}
-	if err := s.db.QueryRow("SELECT COUNT(*) FROM user_actions WHERE project_id=?", projectID).Scan(&sum.Total); err != nil {
-		return nil, err
-	}
-	if sum.Total == 0 {
-		return sum, nil
-	}
+	// v4.3 BE-7: 合并 COUNT(*) 和 GROUP BY 为单次查询，减少一次 SQL 往返
 	rows, err := s.db.Query("SELECT action_type, COUNT(*) FROM user_actions WHERE project_id=? GROUP BY action_type", projectID)
 	if err != nil {
 		return nil, err
@@ -1747,10 +1742,14 @@ func (s *Store) ActionSummary(projectID int64) (*ActionSummary, error) {
 			return nil, err
 		}
 		sum.ByType[at] = n
+		sum.Total += n
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if sum.Total == 0 {
+		return sum, nil
 	}
 	top, err := s.ListActions(projectID, 5)
 	if err != nil {

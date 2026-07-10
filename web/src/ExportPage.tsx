@@ -181,7 +181,8 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
         <div style={{ marginTop: 6, width: "100%", boxSizing: "border-box" }}>
           {/* 自定义进度条：与项目其他进度条（上传/采纳率）样式统一，避免原生 <progress> 跨浏览器渲染差异（审核 P0） */}
           <div style={{ background: "#333", height: 8, borderRadius: 4, overflow: "hidden" }}>
-            <div style={{ background: "#0a84ff", height: "100%", width: `${Math.round(progress * 100)}%`, transition: "width 0.3s" }} />
+            {/* v4.3 FE-4: 用 transform: scaleX 替代 width 动画，GPU 合成层零回流 */}
+            <div style={{ background: "#0a84ff", height: "100%", transform: `scaleX(${progress})`, transformOrigin: "left center", transition: "transform 0.3s" }} />
           </div>
           <div style={{ fontSize: 12, color: "#aaa", marginTop: 2, display: "flex", justifyContent: "space-between" }}>
             <span>{progress > 0 ? `${Math.round(progress * 100)}%` : "正在启动 FFmpeg..."}</span>
