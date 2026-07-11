@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, act } from "@testing-library/react";
 import { LoginPage } from "./LoginPage";
+import * as api from "./api";
 
 // mock api 模块：避免真实网络请求；SettingsPanel 内部依赖 setApiBase
 vi.mock("./api", () => ({
@@ -40,5 +41,22 @@ describe("LoginPage SettingsPanel 引导 (审核 P1 测试修复)", () => {
     // 再点击收起
     fireEvent.click(gear);
     expect(screen.queryByPlaceholderText(/https:\/\//)).not.toBeInTheDocument();
+  });
+
+  // v5.2 P2-FE-1：卸载后迟到的 login 响应不得 setState
+  it("卸载后迟到的 login 失败不更新错误态", async () => {
+    let rejectLogin!: (e: Error) => void;
+    (api.login as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(
+      () => new Promise((_, reject) => { rejectLogin = reject; }),
+    );
+    const { unmount } = render(<LoginPage onLoggedIn={() => {}} />);
+    fireEvent.change(screen.getByPlaceholderText("用户名"), { target: { value: "a" } });
+    fireEvent.change(screen.getByPlaceholderText("密码"), { target: { value: "b" } });
+    fireEvent.click(screen.getByRole("button", { name: "登录" }));
+    unmount();
+    await act(async () => {
+      rejectLogin(new Error("fail"));
+    });
+    expect(screen.queryByText("登录失败")).toBeNull();
   });
 });

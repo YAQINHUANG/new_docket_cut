@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import { login } from "./api";
 import { SettingsPanel } from "./SettingsPanel";
 
@@ -7,16 +7,28 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
   const [p, setP] = useState("");
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
+  const mountedRef = useRef(true);
   // 首次启动且未配置 apiBase 时自动展开 SettingsPanel 引导配置（切片51）
   const [showSettings, setShowSettings] = useState(() => {
     try { return !localStorage.getItem("apiBase"); } catch { return false; }
   });
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   async function submit() {
     if (loading) return;
     setLoading(true);
-    try { await login(u, p); onLoggedIn(); }
-    catch { setErr("登录失败"); }
-    finally { setLoading(false); }
+    try {
+      await login(u, p);
+      if (!mountedRef.current) return;
+      onLoggedIn();
+    } catch {
+      if (!mountedRef.current) return;
+      setErr("登录失败");
+    } finally {
+      if (mountedRef.current) setLoading(false);
+    }
   }
   return (
     <div className="phone">

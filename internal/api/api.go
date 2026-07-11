@@ -95,6 +95,8 @@ type server struct {
 	// importWG 追踪所有 processImport（含队列 done 与队列满 fallback goroutine），
 	// 优雅关闭时 WaitImports 须在 Store.Close 之前等待，避免写已关库 (v5.1 P1-JOB-1)。
 	importWG sync.WaitGroup
+	// bgWG 追踪导出 ffmpeg goroutine 与 AI 权重更新等后台写库任务 (v5.2 P1-JOB-1)。
+	bgWG sync.WaitGroup
 }
 
 // loginFailInfo 记录单用户名的登录失败状态 (F14 安全)。
@@ -420,6 +422,20 @@ func (s *server) scheduleImport(srcID int64, run func()) {
 // WaitImports 等待所有在途导入（含队列满 fallback）完成，须在 Store.Close 之前调用。
 func (s *server) WaitImports() {
 	s.importWG.Wait()
+}
+
+// goBackground 启动受控后台任务（导出/权重更新等），计入 bgWG。
+func (s *server) goBackground(fn func()) {
+	s.bgWG.Add(1)
+	go func() {
+		defer s.bgWG.Done()
+		fn()
+	}()
+}
+
+// WaitBackground 等待导出与其它后台写库任务完成，须在 Store.Close 之前调用 (v5.2)。
+func (s *server) WaitBackground() {
+	s.bgWG.Wait()
 }
 
 func (s *server) createProject(c *gin.Context) {
@@ -1176,7 +1192,7 @@ func (s *server) export(c *gin.Context) {
 			totalSec += (clp.OutSec - clp.InSec) / sp
 		}
 	}
-	go func() {
+	s.goBackground(func() {
 		defer os.RemoveAll(cmdDir)
 		success := false
 		defer func() {
@@ -1214,7 +1230,7 @@ func (s *server) export(c *gin.Context) {
 		s.setExport(pid, &expState{Status: "done", File: file, Progress: 1.0})
 		s.pubProgress(pid, rec.ID, "export", "done")
 		success = true
-	}()
+	})
 	c.JSON(http.StatusAccepted, gin.H{"status": "running", "export_id": rec.ID})
 }
 
@@ -2273,8 +2289,8 @@ func (s *server) logActionSnapshot(c *gin.Context, projectID int64, actionType s
 	}
 	// 失效模式缓存（user_actions 变更后模式画像需重算）(H-2)
 	ai.InvalidatePatternCache(projectID)
-	// 异步更新策略权重（不阻塞主流程）(L-05)
-	go s.updateWeightsForAction(projectID, actionType, paramsJSON)
+	// 异步更新策略权重（不阻塞主流程）；计入 bgWG 以便优雅关闭等待 (L-05 / v5.2)
+	s.goBackground(func() { s.updateWeightsForAction(projectID, actionType, paramsJSON) })
 }
 
 // clipsSnapshotJSON 将 clips 列表序列化为 JSON 字符串，失败返回空串 (Task 4.1 Step 1)。

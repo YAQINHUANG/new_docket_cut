@@ -6059,11 +6059,44 @@ func TestWaitImportsTracksFallback(t *testing.T) {
 	if !ran.Load() {
 		t.Fatal("fallback import must run")
 	}
+}
+
+// TestWaitBackgroundTracksTask v5.2 P1-JOB-1：导出/权重等后台任务须被 WaitBackground 等待。
+func TestWaitBackgroundTracksTask(t *testing.T) {
+	s := &server{}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var ran atomic.Bool
+	s.goBackground(func() {
+		close(started)
+		<-release
+		ran.Store(true)
+	})
+	<-started
+	done := make(chan struct{})
+	go func() {
+		s.WaitBackground()
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Fatal("WaitBackground returned before background task finished")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("WaitBackground did not return after task finished")
+	}
+	if !ran.Load() {
+		t.Fatal("background task must run")
+	}
 	// #region agent log
 	{
 		f, err := os.OpenFile(`E:\Qin\ai\new_docket_cut\debug-804b7d.log`, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 		if err == nil {
-			fmt.Fprintf(f, `{"sessionId":"804b7d","runId":"v5.1","hypothesisId":"H1","location":"api_test.go:WaitImports","message":"WaitImports waited for fallback","data":{"ran":%v},"timestamp":%d}`+"\n", ran.Load(), time.Now().UnixMilli())
+			fmt.Fprintf(f, `{"sessionId":"804b7d","runId":"v5.2","hypothesisId":"H1","location":"api_test.go:WaitBackground","message":"WaitBackground waited for task","data":{"ran":%v},"timestamp":%d}`+"\n", ran.Load(), time.Now().UnixMilli())
 			_ = f.Close()
 		}
 	}
