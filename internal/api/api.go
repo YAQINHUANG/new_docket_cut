@@ -428,6 +428,20 @@ func (s *server) WaitImports() {
 	s.importWG.Wait()
 }
 
+// WaitImportsTimeout 同 WaitImports，但超过 d 后打日志并返回，避免 ffmpeg 无视取消时关停永久挂起 (v5.4 P1-JOB-1)。
+func (s *server) WaitImportsTimeout(d time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		s.importWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(d):
+		log.Printf("WaitImportsTimeout: timed out after %v, proceeding to close store", d)
+	}
+}
+
 // goBackground 启动受控后台任务（导出/权重更新等），计入 bgWG。
 func (s *server) goBackground(fn func()) {
 	s.bgWG.Add(1)
@@ -440,6 +454,20 @@ func (s *server) goBackground(fn func()) {
 // WaitBackground 等待导出与其它后台写库任务完成，须在 Store.Close 之前调用 (v5.2)。
 func (s *server) WaitBackground() {
 	s.bgWG.Wait()
+}
+
+// WaitBackgroundTimeout 同 WaitBackground，带超时兜底 (v5.4 P1-JOB-1)。
+func (s *server) WaitBackgroundTimeout(d time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		s.bgWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(d):
+		log.Printf("WaitBackgroundTimeout: timed out after %v, proceeding to close store", d)
+	}
 }
 
 // BeginShutdown 取消后台导入/导出 context，使 ffmpeg 尽快退出以便 Wait* 返回 (v5.3 P1-JOB-1)。

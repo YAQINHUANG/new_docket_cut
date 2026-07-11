@@ -115,8 +115,9 @@ func main() {
 	}
 	importQueue.Close()
 	if apiSrv != nil {
-		apiSrv.WaitImports()
-		apiSrv.WaitBackground()
+		// v5.4: 超时兜底，防止个别 ffmpeg 无视取消导致关停永久阻塞
+		apiSrv.WaitImportsTimeout(30 * time.Second)
+		apiSrv.WaitBackgroundTimeout(30 * time.Second)
 	}
 	st.Close()
 	log.Println("server stopped")

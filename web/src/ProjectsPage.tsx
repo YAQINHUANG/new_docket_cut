@@ -47,20 +47,35 @@ export function ProjectsPage({ onOpen }: { onOpen: (id: number) => void }) {
   async function create() {
     if (!name) return;
     try {
-      await createProject(name); setName(""); setErr(""); refresh();
-    } catch { setErr("创建失败"); }
+      await createProject(name);
+      if (!mountedRef.current) return;
+      setName(""); setErr(""); refresh();
+    } catch {
+      if (!mountedRef.current) return;
+      setErr("创建失败");
+    }
   }
 
   async function handleRename(p: Project) {
     try {
       await renameProject(p.id, editName);
+      if (!mountedRef.current) return;
       setEditingId(null); setErr(""); refresh();
-    } catch { setErr("重命名失败"); }
+    } catch {
+      if (!mountedRef.current) return;
+      setErr("重命名失败");
+    }
   }
 
   async function handleDuplicate(p: Project) {
-    try { await duplicateProject(p.id); setErr(""); refresh(); }
-    catch { setErr("复制失败"); }
+    try {
+      await duplicateProject(p.id);
+      if (!mountedRef.current) return;
+      setErr(""); refresh();
+    } catch {
+      if (!mountedRef.current) return;
+      setErr("复制失败");
+    }
   }
 
   function handleDeleteClick(p: Project) {
@@ -74,7 +89,13 @@ export function ProjectsPage({ onOpen }: { onOpen: (id: number) => void }) {
     // 第二次点击：执行删除
     setConfirmingId(null);
     if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
-    deleteProject(p.id).then(() => { setErr(""); refresh(); }).catch(() => setErr("删除失败"));
+    deleteProject(p.id).then(() => {
+      if (!mountedRef.current) return;
+      setErr(""); refresh();
+    }).catch(() => {
+      if (!mountedRef.current) return;
+      setErr("删除失败");
+    });
   }
 
   return (

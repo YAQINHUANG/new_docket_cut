@@ -75,6 +75,23 @@ describe("ProjectsPage", () => {
     expect(screen.queryByText("Late")).toBeNull();
   });
 
+  // v5.4 P2-FE-1：卸载后迟到的 create 失败不得 setErr
+  it("卸载后迟到的 create 失败不更新错误态", async () => {
+    let rejectCreate!: (e: Error) => void;
+    (api.createProject as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(
+      () => new Promise((_, reject) => { rejectCreate = reject; }),
+    );
+    const { unmount } = render(<ProjectsPage onOpen={() => {}} />);
+    await screen.findByText("Alpha");
+    fireEvent.change(screen.getByPlaceholderText("新项目名"), { target: { value: "X" } });
+    fireEvent.click(screen.getByRole("button", { name: "新建" }));
+    unmount();
+    await act(async () => {
+      rejectCreate(new Error("fail"));
+    });
+    expect(screen.queryByText("创建失败")).toBeNull();
+  });
+
   // ---- 切片35 Task 1.2 二次点击确认：切换确认目标 ----
   it("切换确认目标：项目 A 确认态下点击项目 B 删除，A 复位、B 进入确认态", async () => {
     (api.listProjects as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([

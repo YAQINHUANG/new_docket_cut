@@ -6106,13 +6106,30 @@ func TestBeginShutdownCancelsJobContext(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("jobContext was not cancelled by BeginShutdown")
 	}
+}
+
+// TestWaitImportsTimeoutReturns v5.4 P1-JOB-1：超时后 WaitImportsTimeout 必须返回，不永久阻塞。
+func TestWaitImportsTimeoutReturns(t *testing.T) {
+	s := &server{}
+	s.importWG.Add(1) // 故意不 Done，模拟卡住的导入
+	start := time.Now()
+	s.WaitImportsTimeout(80 * time.Millisecond)
+	elapsed := time.Since(start)
+	if elapsed < 50*time.Millisecond {
+		t.Fatalf("returned too early: %v", elapsed)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("did not time out promptly: %v", elapsed)
+	}
 	// #region agent log
 	{
 		f, err := os.OpenFile(`E:\Qin\ai\new_docket_cut\debug-804b7d.log`, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 		if err == nil {
-			fmt.Fprintf(f, `{"sessionId":"804b7d","runId":"v5.3","hypothesisId":"H1","location":"api_test.go:BeginShutdown","message":"BeginShutdown cancelled jobContext","data":{"err":%q},"timestamp":%d}`+"\n", jobCtx.Err().Error(), time.Now().UnixMilli())
+			fmt.Fprintf(f, `{"sessionId":"804b7d","runId":"v5.4","hypothesisId":"H1","location":"api_test.go:WaitImportsTimeout","message":"WaitImportsTimeout returned","data":{"elapsedMs":%d},"timestamp":%d}`+"\n", elapsed.Milliseconds(), time.Now().UnixMilli())
 			_ = f.Close()
 		}
 	}
 	// #endregion
+	// 释放以免测试进程泄漏 WaitGroup（不影响断言）
+	s.importWG.Done()
 }
