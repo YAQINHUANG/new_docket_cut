@@ -1,10 +1,38 @@
 package api
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 )
+
+// TestLogInternalErrorReturnsGenericMessage v4.6：500 响应不得回传内部 err.Error()。
+func TestLogInternalErrorReturnsGenericMessage(t *testing.T) {
+	msg := logInternalError("test context", errors.New(`open /secret/path/db.sqlite: access denied`))
+	if msg != "internal error" {
+		t.Fatalf("want %q got %q", "internal error", msg)
+	}
+	if strings.Contains(msg, "/secret") || strings.Contains(msg, "access denied") {
+		t.Fatalf("message must not leak internal detail: %q", msg)
+	}
+}
+
+// TestNoInternalServerErrorLeaksErrError v4.6：api.go 中 500 响应不得直接使用 err.Error()。
+// 允许 400 领域错误继续回传 err.Error()；静态扫描防回归。
+func TestNoInternalServerErrorLeaksErrError(t *testing.T) {
+	src, err := os.ReadFile("api.go")
+	if err != nil {
+		t.Fatalf("read api.go: %v", err)
+	}
+	re := regexp.MustCompile(`(?m)c\.JSON\(\s*(?:http\.StatusInternalServerError|500)\s*,\s*gin\.H\{"error":\s*\w+\.Error\(\)`)
+	if loc := re.FindIndex(src); loc != nil {
+		snippet := string(src[loc[0]:min(loc[1]+40, len(src))])
+		t.Fatalf("500 response still leaks *.Error(): %s", snippet)
+	}
+}
 
 // TestEnsureDir 验证 ensureDir 在正常路径下创建目录（characterization）
 func TestEnsureDir(t *testing.T) {

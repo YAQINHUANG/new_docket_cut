@@ -85,7 +85,8 @@ type server struct {
 	aiSessions sync.Map
 	// cookieSameSite v1.5 新增：login/logout 设置 cookie 时使用的 SameSite 模式，从 Deps 注入。
 	cookieSameSite string
-	// wsOriginPatterns v1.5 新增：WS 握手 OriginPatterns，从 CORSAllowedOrigins 派生，空时回退 ["*"]。
+	// wsOriginPatterns v1.5 新增：WS 握手 OriginPatterns，从 CORSAllowedOrigins 派生；
+	// 空列表时不回退 ["*"]，由 websocket 库做默认同源校验（比通配更严）。
 	wsOriginPatterns []string
 	// loginFails 记录各用户名登录失败计数与锁定截止时间，防暴力破解 (F14 安全)。
 	// 使用独立 mutex 避免与导出状态锁 s.mu 竞争；map 在 login 内惰性初始化以支持测试直接构造 server。
@@ -412,7 +413,7 @@ func (s *server) createProject(c *gin.Context) {
 	}
 	p, err := s.d.Store.CreateProject(body.Name)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	c.JSON(http.StatusCreated, p)
@@ -442,7 +443,7 @@ func (s *server) renameProjectHandler(c *gin.Context) {
 		return
 	}
 	if err := s.d.Store.RenameProject(pid, body.Name); err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
+		c.JSON(500, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	c.JSON(200, gin.H{"ok": true})
@@ -458,7 +459,7 @@ func (s *server) duplicateProjectHandler(c *gin.Context) {
 	}
 	dup, err := s.d.Store.CreateProject(proj.Name + "(副本)")
 	if err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
+		c.JSON(500, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	// 复制片段、标记点、关键帧等关联数据 (T5)
@@ -468,7 +469,7 @@ func (s *server) duplicateProjectHandler(c *gin.Context) {
 		if derr := s.d.Store.DeleteProject(dup.ID); derr != nil {
 			log.Printf("duplicateProject %d: cleanup orphan project %d failed: %v", pid, dup.ID, derr)
 		}
-		c.JSON(500, gin.H{"error": err.Error()})
+		c.JSON(500, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	c.JSON(200, dup)
@@ -492,7 +493,7 @@ func (s *server) deleteProjectHandler(c *gin.Context) {
 		log.Printf("deleteProject %d: list exports for cleanup failed: %v", pid, ferr)
 	}
 	if err := s.d.Store.DeleteProject(pid); err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
+		c.JSON(500, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	// 失效模式缓存：项目已删，patternCache 残留会指向不存在的 projectID (低危 N6)。
@@ -547,7 +548,7 @@ func (s *server) renameExportHandler(c *gin.Context) {
 	// review-v3.0 F8：先更新 DB 再重命名磁盘文件，磁盘失败则回滚 DB，
 	// 避免「磁盘已改名而 DB 仍指向旧名」导致导出既无法播放也无法按旧名清理(残留孤立文件)。
 	if err := s.d.Store.UpdateExport(eid, newFile, rec.Status); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	if err := os.Rename(oldDiskPath, newDiskPath); err != nil {
@@ -562,7 +563,7 @@ func (s *server) renameExportHandler(c *gin.Context) {
 func (s *server) listProjects(c *gin.Context) {
 	list, err := s.d.Store.ListProjects()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"projects": list})
@@ -614,7 +615,7 @@ func (s *server) importSource(c *gin.Context) {
 	}
 	src, err := s.d.Store.CreateSource(pid, body.Path)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	if s.d.Jobs != nil {
@@ -690,9 +691,9 @@ func (s *server) importBatchHandler(c *gin.Context) {
 		src, err := s.d.Store.CreateSource(pid, p)
 		if err != nil {
 			// CreateSource 失败记录日志并在 results 中追加错误项 (P2-3)。
-			// 修复前静默 continue，前端无法看到哪些路径失败。
+			// v4.6: 不回传 err.Error()（可能含内部路径/SQL），仅返回通用文案。
 			log.Printf("importBatch: create source failed for %s: %v", p, err)
-			results = append(results, map[string]any{"path": p, "status": "error", "error": err.Error()})
+			results = append(results, map[string]any{"path": p, "status": "error", "error": "create failed"})
 			continue
 		}
 		if s.d.Jobs != nil {
@@ -859,7 +860,7 @@ func (s *server) listSources(c *gin.Context) {
 	}
 	list, err := s.d.Store.ListSources(pid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"sources": list})
@@ -915,7 +916,7 @@ func (s *server) appendClip(c *gin.Context) {
 		clips, lerr2 = s.d.Store.ListClips(pid)
 		return lerr2
 	}); werr != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": werr.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", werr)})
 		return
 	}
 	c.JSON(http.StatusCreated, gin.H{"clips": clips})
@@ -930,7 +931,7 @@ func (s *server) listClips(c *gin.Context) {
 	}
 	list, err := s.d.Store.ListClips(pid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"clips": list})
@@ -1113,7 +1114,7 @@ func (s *server) export(c *gin.Context) {
 	})
 	rec, err := s.d.Store.CreateExport(pid, "", string(params), "running")
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	out := filepath.Join(s.d.DataDir, "export", strconv.FormatInt(rec.ID, 10)+".mp4")
@@ -1323,7 +1324,7 @@ func (s *server) listExportsHandler(c *gin.Context) {
 	}
 	list, err := s.d.Store.ListExports(pid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"exports": list})
@@ -1371,7 +1372,7 @@ func (s *server) deleteExportHandler(c *gin.Context) {
 	}
 	s.removeExportFile(e.File)
 	if err := s.d.Store.DeleteExport(eid); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
@@ -1393,7 +1394,7 @@ func (s *server) deleteAllExportsHandler(c *gin.Context) {
 		s.removeExportFile(e.File)
 	}
 	if err := s.d.Store.DeleteAllExports(pid); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
@@ -1768,12 +1769,17 @@ func (s *server) frameHandler(c *gin.Context) {
 
 func (s *server) stripHandler(c *gin.Context) {
 	pid := pathID(c)
+	// v4.6: 与 frame/waveform 对齐，先做项目归属校验
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	sid := pathIDFromParam(c, "sid")
 	n := strings.TrimPrefix(c.Param("n"), "/")
 	src, err := s.d.Store.GetSource(sid)
 	// P1-3 v3.7: GetSource 出错返回 500（而非静默 404），便于排查 DB 异常
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("strip get source", err)})
 		return
 	}
 	if src == nil || src.ProjectID != pid || src.StripDir == "" {
@@ -1910,7 +1916,7 @@ func (s *server) relinkHandler(c *gin.Context) {
 		WaveformPath: waveformPath,
 	}
 	if err := s.d.Store.RelinkSource(sid, body.NewPath, sm); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	// 代理文件缺失（或 D1 强制重生成）时异步重新生成（不阻塞响应）
@@ -1972,15 +1978,18 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 	// 加时间戳防重名
 	savePath := filepath.Join(uploadDir, fmt.Sprintf("%d_%s", time.Now().Unix(), filename))
 	if err := c.SaveUploadedFile(file, savePath); err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
+		c.JSON(500, gin.H{"error": logInternalError("save upload", err)})
 		return
 	}
-	// 走完整导入流水线
-	hash, _ := media.QuickHash(savePath)
+	// 走完整导入流水线；QuickHash 失败不阻塞（与 importSource 一致），记录日志
+	hash, herr := media.QuickHash(savePath)
+	if herr != nil {
+		log.Printf("uploadSource: QuickHash failed: %v", herr)
+	}
 	src, err := s.d.Store.CreateSource(pid, savePath)
 	if err != nil {
 		os.Remove(savePath) // 清理残留文件
-		c.JSON(500, gin.H{"error": err.Error()})
+		c.JSON(500, gin.H{"error": logInternalError("create upload source", err)})
 		return
 	}
 	if s.d.Jobs != nil {
@@ -2010,8 +2019,8 @@ func (s *server) wsProgressHandler(c *gin.Context) {
 		return
 	}
 	// 移除 InsecureSkipVerify，改用 OriginPatterns 进行来源校验 (B8)。
-	// v1.5 切片50：OriginPatterns 从 CORSAllowedOrigins 派生，空时回退 ["*"] 保持现有行为 (P1-6 修复)。
-	// 公网部署需替换为具体 Origin 列表（如 ["https://editor.example.com"]）(打磨项 3)。
+	// v1.5：OriginPatterns 从 CORSAllowedOrigins 派生；空切片时由库做默认同源校验（非 ["*"]）。
+	// 公网部署需配置具体 Origin 列表（如 ["https://editor.example.com"]）。
 	conn, err := websocket.Accept(c.Writer, c.Request, &websocket.AcceptOptions{OriginPatterns: s.wsOriginPatterns})
 	if err != nil {
 		return
@@ -2394,7 +2403,7 @@ func (s *server) missingHandler(c *gin.Context) {
 	}
 	srcs, err := s.d.Store.ListSources(pid)
 	if err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
+		c.JSON(500, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	// v4.3 BE-6: 并行 os.Stat（8 并发），100 个 source 从 ~1s 降到 ~125ms
@@ -3013,7 +3022,7 @@ func (s *server) undoHandler(c *gin.Context) {
 		if err.Error() == "nothing to undo" {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
-			c.JSON(500, gin.H{"error": err.Error()})
+			c.JSON(500, gin.H{"error": logInternalError("api", err)})
 		}
 		return
 	}
@@ -3046,7 +3055,7 @@ func (s *server) redoHandler(c *gin.Context) {
 		if err.Error() == "nothing to redo" {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
-			c.JSON(500, gin.H{"error": err.Error()})
+			c.JSON(500, gin.H{"error": logInternalError("api", err)})
 		}
 		return
 	}
@@ -3195,7 +3204,7 @@ func (s *server) transformHandler(c *gin.Context) {
 		if errors.Is(err, errClipNotFound) {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
-			c.JSON(500, gin.H{"error": err.Error()})
+			c.JSON(500, gin.H{"error": logInternalError("api", err)})
 		}
 		return
 	}
@@ -3246,7 +3255,7 @@ func (s *server) aspectHandler(c *gin.Context) {
 	}
 	// P0-4 v3.7 R3: 检查 SetAspectRatio 返回值，DB 错误返回 500 而非静默吞掉
 	if err := s.d.Store.SetAspectRatio(pid, body.Ratio); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	s.logAction(c, pid, "aspect", 0, mustJSON(map[string]any{"ratio": body.Ratio}))
@@ -3326,7 +3335,7 @@ func (s *server) copyAttrsHandler(c *gin.Context) {
 		if errors.Is(err, errClipNotFound) {
 			c.JSON(400, gin.H{"error": "source clip not found"})
 		} else {
-			c.JSON(500, gin.H{"error": err.Error()})
+			c.JSON(500, gin.H{"error": logInternalError("api", err)})
 		}
 		return
 	}
@@ -3406,7 +3415,7 @@ func (s *server) replaceHandler(c *gin.Context) {
 		if errors.Is(err, errClipNotFound) {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
-			c.JSON(500, gin.H{"error": err.Error()})
+			c.JSON(500, gin.H{"error": logInternalError("api", err)})
 		}
 		return
 	}
@@ -3463,7 +3472,7 @@ func (s *server) setClipSpeed(c *gin.Context) {
 		if errors.Is(err, errClipNotFound) {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
-			c.JSON(500, gin.H{"error": err.Error()})
+			c.JSON(500, gin.H{"error": logInternalError("api", err)})
 		}
 		return
 	}
@@ -3522,7 +3531,7 @@ func (s *server) setClipVolume(c *gin.Context) {
 		if errors.Is(err, errClipNotFound) {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
-			c.JSON(500, gin.H{"error": err.Error()})
+			c.JSON(500, gin.H{"error": logInternalError("api", err)})
 		}
 		return
 	}
@@ -3613,7 +3622,7 @@ func (s *server) batchDeleteClips(c *gin.Context) {
 		if errors.Is(err, errNoMatchingClips) {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
-			c.JSON(500, gin.H{"error": err.Error()})
+			c.JSON(500, gin.H{"error": logInternalError("api", err)})
 		}
 		return
 	}
@@ -3806,7 +3815,7 @@ func (s *server) reverseHandler(c *gin.Context) {
 		if errors.Is(err, errClipNotFound) {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
-			c.JSON(500, gin.H{"error": err.Error()})
+			c.JSON(500, gin.H{"error": logInternalError("api", err)})
 		}
 		return
 	}
@@ -3835,7 +3844,7 @@ func (s *server) listActionsHandler(c *gin.Context) {
 	}
 	list, err := s.d.Store.ListActions(pid, limit)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"actions": list})
@@ -3851,7 +3860,7 @@ func (s *server) actionSummaryHandler(c *gin.Context) {
 	}
 	sum, err := s.d.Store.ActionSummary(pid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	c.JSON(http.StatusOK, sum)
@@ -3868,7 +3877,7 @@ func (s *server) actionTimelineHandler(c *gin.Context) {
 	}
 	list, err := s.d.Store.ListActionTimeline(pid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"actions": list})
@@ -3889,13 +3898,13 @@ func (s *server) actionReportHandler(c *gin.Context) {
 	}
 	total, accepted, rejected, pending, err := s.d.Store.GetAdoptionRate(pid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	// 复用 ActionSummary 拉取 by_type 分布与总数，避免重复实现聚合 SQL
 	sum, err := s.d.Store.ActionSummary(pid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	// 计算编辑时长：首个到末个 user_action 的 created_at 差（秒）
@@ -3903,7 +3912,7 @@ func (s *server) actionReportHandler(c *gin.Context) {
 	var editDurSec float64
 	firstStr, lastStr, err := s.d.Store.ActionTimeRange(pid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	if firstStr != "" && lastStr != "" && firstStr != lastStr {
@@ -3972,7 +3981,7 @@ func (s *server) getAISuggestionHandler(c *gin.Context) {
 	// 校验片段归属项目 (H-3 防越权)
 	ok, err := s.d.Store.ClipBelongsToProject(clipID, pid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	if !ok {
@@ -3982,7 +3991,7 @@ func (s *server) getAISuggestionHandler(c *gin.Context) {
 	// 分析项目历史模式（返回 clips 一并供查找当前片段，避免重复 ListClips）(M-1)
 	stats, clips, err := ai.AnalyzeActionPatterns(pid, s.d.Store)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	var clip *store.Clip
@@ -4042,7 +4051,7 @@ func (s *server) getAdoptionRateHandler(c *gin.Context) {
 	s.refreshSessionLock(c, pid) // v3.8 SEC-4: 移到归属校验之后，防止轮询时锁过期
 	total, accepted, rejected, pending, err := s.d.Store.GetAdoptionRate(pid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	rate := 0.0
@@ -4085,7 +4094,7 @@ func (s *server) acceptAISuggestionHandler(c *gin.Context) {
 		return
 	}
 	if err := s.d.Store.UpdateAISuggestionStatus(sid, "accepted"); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	// 标记该 session 后续操作为 AI 建议来源。
@@ -4126,7 +4135,7 @@ func (s *server) rejectAISuggestionHandler(c *gin.Context) {
 		return
 	}
 	if err := s.d.Store.UpdateAISuggestionStatus(sid, "rejected"); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	// 记录操作日志 (P2)
@@ -4144,7 +4153,7 @@ func (s *server) listMarkersHandler(c *gin.Context) {
 	}
 	list, err := s.d.Store.ListMarkers(pid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"markers": list})
@@ -4192,7 +4201,7 @@ func (s *server) addMarkerHandler(c *gin.Context) {
 		m = *mk
 		return nil
 	}); werr != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": werr.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", werr)})
 		return
 	}
 	c.JSON(http.StatusCreated, m)
@@ -4215,7 +4224,7 @@ func (s *server) deleteMarkerHandler(c *gin.Context) {
 		}
 		return s.d.Store.DeleteMarker(mid, pid)
 	}); werr != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": werr.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", werr)})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
@@ -4271,7 +4280,7 @@ func (s *server) listKeyframesHandler(c *gin.Context) {
 	// 校验片段归属项目 (H-3 防越权)
 	ok, err := s.d.Store.ClipBelongsToProject(cid, pid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	if !ok {
@@ -4280,7 +4289,7 @@ func (s *server) listKeyframesHandler(c *gin.Context) {
 	}
 	kfs, err := s.d.Store.ListKeyframes(cid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	// P1-5 v3.5: 过滤非白名单属性的孤儿关键帧（D2 收窄白名单后残留的 scale/rotation/tx/ty 等）。
@@ -4307,7 +4316,7 @@ func (s *server) addKeyframeHandler(c *gin.Context) {
 	// 校验片段归属项目 (H-3 防越权)
 	ok, err := s.d.Store.ClipBelongsToProject(cid, pid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	if !ok {
@@ -4360,7 +4369,7 @@ func (s *server) addKeyframeHandler(c *gin.Context) {
 		kf = *k
 		return nil
 	}); werr != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": werr.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", werr)})
 		return
 	}
 	c.JSON(http.StatusCreated, kf)
@@ -4379,7 +4388,7 @@ func (s *server) updateKeyframeHandler(c *gin.Context) {
 	// 校验关键帧归属项目 (H-3 防越权)
 	ok, err := s.d.Store.KeyframeBelongsToProject(kid, pid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	if !ok {
@@ -4433,7 +4442,7 @@ func (s *server) updateKeyframeHandler(c *gin.Context) {
 		}
 		return s.d.Store.UpdateKeyframe(kid, value, easing)
 	}); werr != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": werr.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", werr)})
 		return
 	}
 	if validationErr != nil {
@@ -4456,7 +4465,7 @@ func (s *server) deleteKeyframeHandler(c *gin.Context) {
 	// 校验关键帧归属项目 (H-3 防越权)
 	ok, err := s.d.Store.KeyframeBelongsToProject(kid, pid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	if !ok {
@@ -4470,7 +4479,7 @@ func (s *server) deleteKeyframeHandler(c *gin.Context) {
 		}
 		return s.d.Store.DeleteKeyframe(kid)
 	}); werr != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": werr.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", werr)})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
@@ -4496,7 +4505,7 @@ func (s *server) generateAIPlanHandler(c *gin.Context) {
 	// 收集 ready 状态素材的元数据
 	srcs, err := s.d.Store.ListSources(pid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	var planInput llm.PlanInput
@@ -4538,12 +4547,12 @@ func (s *server) generateAIPlanHandler(c *gin.Context) {
 	// 序列化计划并存储
 	planBytes, err := json.Marshal(output)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	id, err := s.d.Store.CreateAIPlan(pid, string(planBytes))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	// 二次查询失败时返回 500，避免返回空响应体导致前端 j<AIPlan>() 解析得到 {} 后续 apply/reject 失败 (P2-5)
@@ -4586,7 +4595,7 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 	planID := pathIDFromParam(c, "pid")
 	plan, err := s.d.Store.GetAIPlan(planID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	if plan == nil || plan.ProjectID != pid {
@@ -4721,7 +4730,7 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 		result, rlerr = s.d.Store.ListClips(pid)
 		return rlerr
 	}); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	s.logAction(c, pid, "apply_ai_plan", planID, "")
@@ -4806,7 +4815,7 @@ func (s *server) rejectAIPlanHandler(c *gin.Context) {
 	planID := pathIDFromParam(c, "pid")
 	plan, err := s.d.Store.GetAIPlan(planID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	if plan == nil || plan.ProjectID != pid {
@@ -4814,7 +4823,7 @@ func (s *server) rejectAIPlanHandler(c *gin.Context) {
 		return
 	}
 	if err := s.d.Store.UpdateAIPlanStatus(planID, "rejected"); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	plan.Status = "rejected"
@@ -4831,7 +4840,7 @@ func (s *server) listAIPlansHandler(c *gin.Context) {
 	}
 	plans, err := s.d.Store.ListAIPlans(pid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"plans": plans})

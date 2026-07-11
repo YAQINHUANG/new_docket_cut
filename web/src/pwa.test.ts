@@ -100,9 +100,10 @@ describe("Service Worker P2 打磨项（切片44）", () => {
     expect(swSource).toMatch(/非严格\s*LRU|顺序未定义|keys\(\)\s*顺序/);
   });
 
-  it("v4.5 P1-SW-1: CACHE_NAME 与产品版本同步（不得停在 v2.9）", () => {
-    expect(swSource).toMatch(/const CACHE_NAME\s*=\s*['"]v4\.5-pwa-/);
+  it("v4.6 P1-SW-1: CACHE_NAME 与产品版本同步（不得停在旧版本）", () => {
+    expect(swSource).toMatch(/const CACHE_NAME\s*=\s*['"]v4\.6-pwa-/);
     expect(swSource).not.toMatch(/CACHE_NAME\s*=\s*['"]v2\.9-pwa-/);
+    expect(swSource).not.toMatch(/CACHE_NAME\s*=\s*['"]v4\.5-pwa-/);
   });
 });
 

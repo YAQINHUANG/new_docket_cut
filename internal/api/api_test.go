@@ -4210,6 +4210,8 @@ func TestWriteHandlersProjectOwnership(t *testing.T) {
 		{"storage", "GET", fmt.Sprintf("/storage?project_id=%d", nonexistentPID), ``},
 		{"list_actions", "GET", fmt.Sprintf("/projects/%d/actions", nonexistentPID), ``},
 		{"relink", "POST", fmt.Sprintf("/projects/%d/sources/1/relink", nonexistentPID), `{"new_path":"/f/x.mp4"}`},
+		// v4.6: stripHandler 补 projectBelongsToUser，与 frame/waveform 对齐
+		{"strip", "GET", fmt.Sprintf("/projects/%d/sources/1/strip/0.jpg", nonexistentPID), ``},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
