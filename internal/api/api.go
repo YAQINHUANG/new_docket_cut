@@ -983,15 +983,19 @@ func (s *server) appendClip(c *gin.Context) {
 	if werr := s.d.Store.WithLock(func() error {
 		fps := effectiveFPS(src.Fps, s.d.FPS)
 		outFrame := timeline.SecondsToFrames(src.DurationSec, fps)
-		if _, aerr := s.d.Store.AppendClipWithFPS(pid, body.SourceID, 0, outFrame, fps); aerr != nil {
-			return aerr
-		}
-		// 追加后推送完整快照到 undo 栈，使 append 操作可撤销
-		cs, lerr := s.d.Store.ListClips(pid)
+		// v5.6 P1-BE-1: 先读当前 clips，再 PushHistoryAndReplaceTx 追加新片段。
+		// 旧逻辑先 AppendClipWithFPS 再 PushHistoryAndReplaceTx，快照会拍到「已含新片段」的状态，
+		// undo 无法移除刚追加的片段。
+		before, lerr := s.d.Store.ListClips(pid)
 		if lerr != nil {
 			return lerr
 		}
-		if perr := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(cs)); perr != nil {
+		inputs := clipsToInputs(before)
+		inputs = append(inputs, store.ClipInput{
+			SourceID: body.SourceID, InFrame: 0, OutFrame: outFrame, FrameFPS: fps,
+			Scale: 1, FitMode: "contain", Speed: 1, Volume: 1, Contrast: 1, Saturation: 1,
+		})
+		if perr := s.d.Store.PushHistoryAndReplaceTx(pid, inputs); perr != nil {
 			return perr
 		}
 		var lerr2 error
@@ -4725,7 +4729,13 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 		return
 	}
 	if plan.Status != "pending" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "plan already " + plan.Status})
+		// v5.6 P1-BE-2: 与锁内 alreadyApplied 对齐，返回 200 幂等而非 400，避免客户端重试误报失败
+		cs, lerr := s.d.Store.ListClips(pid)
+		if lerr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", lerr)})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"clips": cs, "skipped": []map[string]any{{"reason": "plan already " + plan.Status}}})
 		return
 	}
 	// 解析 plan_json
@@ -4837,19 +4847,15 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 		}
 		if len(planData.Items) > 0 && len(skipped) == len(planData.Items) {
 			if uerr := s.d.Store.UpdateAIPlanStatus(planID, "applied"); uerr != nil {
-				log.Printf("update ai_plan status failed (all-skipped path): %v", uerr)
+				return uerr
 			}
 			var rlerr error
 			result, rlerr = s.d.Store.ListClips(pid)
 			return rlerr
 		}
-		if perr := s.d.Store.PushHistoryAndReplaceTx(pid, toClipInputs(tcs)); perr != nil {
+		// v5.6 P1-BE-2: clips 替换与 plan 状态更新同一事务，失败整体回滚
+		if perr := s.d.Store.PushHistoryReplaceAndSetAIPlanTx(pid, toClipInputs(tcs), planID, "applied"); perr != nil {
 			return perr
-		}
-		if uerr := s.d.Store.UpdateAIPlanStatus(planID, "applied"); uerr != nil {
-			// clips 已写入成功但 plan 状态更新失败，记录日志但不返回错误给客户端
-			// （下次 apply 会因 Status != "pending" 走 alreadyApplied 幂等路径）
-			log.Printf("update ai_plan status failed after push: %v", uerr)
 		}
 		var rlerr error
 		result, rlerr = s.d.Store.ListClips(pid)

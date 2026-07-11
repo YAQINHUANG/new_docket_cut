@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import App from "./App";
 import * as api from "./api";
+import { AuthError } from "./api";
 
 vi.mock("./api", async () => {
   const actual = await vi.importActual<typeof import("./api")>("./api");
@@ -9,6 +10,7 @@ vi.mock("./api", async () => {
     ...actual,
     listProjects: vi.fn(),
     health: vi.fn().mockResolvedValue({ ok: true }),
+    logout: vi.fn().mockResolvedValue(undefined),
   };
 });
 
@@ -19,14 +21,19 @@ vi.mock("./LoginPage", () => ({
 }));
 
 vi.mock("./ProjectsPage", () => ({
-  ProjectsPage: () => <div>mock-projects</div>,
+  ProjectsPage: ({ onLogout }: { onLogout?: () => void }) => (
+    <div>
+      <span>mock-projects</span>
+      {onLogout && <button type="button" onClick={onLogout}>mock-logout</button>}
+    </div>
+  ),
 }));
 
 vi.mock("./EditorPage", () => ({
   EditorPage: () => <div>mock-editor</div>,
 }));
 
-describe("App 会话恢复 (v5.5 P1-FE-1)", () => {
+describe("App 会话恢复 (v5.5/v5.6)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -39,10 +46,20 @@ describe("App 会话恢复 (v5.5 P1-FE-1)", () => {
     expect(screen.queryByText("mock-login")).toBeNull();
   });
 
-  it("无会话时 listProjects 失败 → 显示登录页", async () => {
-    (api.listProjects as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("401"));
+  it("AuthError(401) → 显示登录页", async () => {
+    (api.listProjects as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new AuthError());
     render(<App />);
     await waitFor(() => expect(screen.getByText("mock-login")).toBeInTheDocument());
     expect(screen.queryByText("mock-projects")).toBeNull();
+  });
+
+  it("v5.6 网络错误不误判为未登录 → 显示重试", async () => {
+    (api.listProjects as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("Failed to fetch"));
+    render(<App />);
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("网络错误"));
+    expect(screen.queryByText("mock-login")).toBeNull();
+    (api.listProjects as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce([]);
+    fireEvent.click(screen.getByText("重试"));
+    await waitFor(() => expect(screen.getByText("mock-projects")).toBeInTheDocument());
   });
 });

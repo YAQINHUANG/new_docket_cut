@@ -174,12 +174,13 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         listClips(projectId),
         listMarkers(projectId), // L-16 加载标记点（切片40）
       ]);
-      if (reqId !== refreshReqId.current) return;
+      // v5.6 P1-FE-3: 卸载后不 setState（复用 aiMountedRef）
+      if (!aiMountedRef.current || reqId !== refreshReqId.current) return;
       setSources(sources);
       setClips(clips);
       setMarkers(markers);
     } catch (e) {
-      if (reqId !== refreshReqId.current) return;
+      if (!aiMountedRef.current || reqId !== refreshReqId.current) return;
       setLastError("刷新失败: " + (e instanceof Error ? e.message : ""));
       clearErrorSoon();
     }
@@ -234,6 +235,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
 
   // F-06 强制占用：用户点击"Force acquire"后调用 openProject(force=true) 强制覆盖他人锁
   const handleForceAcquire = useCallback(async () => {
+    if (!online) { setLastError("离线模式：只读"); clearErrorSoon(); return; } // v5.6 P1-FE-4
     try {
       const r = await openProject(projectId, true);
       if (r.ok) {
@@ -246,7 +248,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastError("占用失败: " + (e instanceof Error ? e.message : String(e)));
     }
     clearLastActionSoon(); clearErrorSoon();
-  }, [projectId]);
+  }, [projectId, online]);
 
   // F-07 源重链：用户输入新路径后调用 relinkSource API，成功后刷新素材列表
   const handleRelink = useCallback(async (sourceId: number, newPath: string) => {

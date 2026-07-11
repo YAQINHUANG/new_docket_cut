@@ -56,6 +56,10 @@ export type Keyframe = {
 
 async function j<T>(res: Response): Promise<T> {
   if (!res.ok) {
+    // v5.6 P1-FE-1: 401 抛 AuthError，便于 App 会话恢复区分「未登录」与「网络错误」
+    if (res.status === 401) {
+      throw new AuthError();
+    }
     // P1-1 v3.7 R2: 解析后端 {"error": "..."} 响应体，抛出带具体错误消息的 Error
     // （而非统一 "HTTP xxx"），让上层 catch 可直接展示给用户（如 "export already in progress"）
     let msg = `HTTP ${res.status}`;
@@ -73,6 +77,14 @@ async function j<T>(res: Response): Promise<T> {
     // v3.9 P2-J-1: JSON.parse 失败添加警告日志，帮助定位后端输出损坏问题
     console.warn("j: JSON parse failed for", res.url, "text length", text.length, "error:", e);
     return {} as T;
+  }
+}
+
+/** 鉴权失败（HTTP 401），与普通网络/业务错误区分 (v5.6) */
+export class AuthError extends Error {
+  constructor(message = "unauthorized") {
+    super(message);
+    this.name = "AuthError";
   }
 }
 

@@ -1,11 +1,11 @@
 import { useEffect, useState, useRef } from "react";
 import type { Project } from "./api";
-import { listProjects, createProject, renameProject, duplicateProject, deleteProject } from "./api";
+import { listProjects, createProject, renameProject, duplicateProject, deleteProject, logout } from "./api";
 
 // 二次点击确认复位的自动复位延时（ms）
 const CONFIRM_RESET_MS = 3000;
 
-export function ProjectsPage({ onOpen }: { onOpen: (id: number) => void }) {
+export function ProjectsPage({ onOpen, onLogout }: { onOpen: (id: number) => void; onLogout?: () => void }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [name, setName] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -98,9 +98,24 @@ export function ProjectsPage({ onOpen }: { onOpen: (id: number) => void }) {
     });
   }
 
+  async function handleLogout() {
+    try {
+      await logout();
+    } catch { /* 即使失败也清本地会话态 */ }
+    if (!mountedRef.current) return;
+    onLogout?.();
+  }
+
   return (
     <div className="phone">
-      <h2>项目</h2>
+      <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+        <h2 style={{ margin: 0 }}>项目</h2>
+        {onLogout && (
+          <button type="button" onClick={handleLogout} title="退出登录" style={{ fontSize: 12, minHeight: 44 }}>
+            退出
+          </button>
+        )}
+      </div>
       {err && <p role="status" aria-live="polite" style={{ color: "salmon", fontSize: 13 }}>{err}</p>}
       <div className="row">
         <input placeholder="新项目名" value={name} onChange={(e) => setName(e.target.value)}

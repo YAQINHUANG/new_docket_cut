@@ -9,6 +9,7 @@ vi.mock("./api", () => ({
   renameProject: vi.fn().mockResolvedValue(undefined),
   duplicateProject: vi.fn().mockResolvedValue(undefined),
   deleteProject: vi.fn().mockResolvedValue(undefined),
+  logout: vi.fn().mockResolvedValue(undefined),
 }));
 
 describe("ProjectsPage", () => {
@@ -110,5 +111,14 @@ describe("ProjectsPage", () => {
     expect(screen.getAllByRole("button", { name: "确认删除" }).length).toBe(1);
     expect(screen.getAllByRole("button", { name: "删除" }).length).toBe(1);
     expect(api.deleteProject).not.toHaveBeenCalled();
+  });
+
+  it("v5.6 退出按钮调用 logout 并触发 onLogout", async () => {
+    const onLogout = vi.fn();
+    render(<ProjectsPage onOpen={() => {}} onLogout={onLogout} />);
+    await screen.findByText("Alpha");
+    fireEvent.click(screen.getByTitle("退出登录"));
+    await waitFor(() => expect(api.logout).toHaveBeenCalled());
+    expect(onLogout).toHaveBeenCalled();
   });
 });

@@ -6124,3 +6124,83 @@ func TestWaitImportsTimeoutReturns(t *testing.T) {
 	// 释放以免测试进程泄漏 WaitGroup（不影响断言）
 	s.importWG.Done()
 }
+
+// TestAppendClipUndoRemovesClip v5.6 P1-BE-1：追加片段后 undo 必须移除该片段。
+func TestAppendClipUndoRemovesClip(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, err := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		if err != nil {
+			t.Fatalf("post %s: %v", p, err)
+		}
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`).Body.Close()
+	var proj struct{ ID int64 }
+	pr := post("/projects", `{"name":"P"}`)
+	json.NewDecoder(pr.Body).Decode(&proj)
+	pr.Body.Close()
+	src, _ := st.CreateSource(proj.ID, "/f/append-undo.mp4")
+	st.UpdateSourceMeta(src.ID, store.SourceMeta{Fps: 30, DurationSec: 5, Codec: "h264", Width: 1280, Height: 720, Status: "ready"})
+
+	ar := post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+	if ar.StatusCode != http.StatusCreated {
+		t.Fatalf("append status=%d", ar.StatusCode)
+	}
+	ar.Body.Close()
+	beforeUndo, _ := st.ListClips(proj.ID)
+	if len(beforeUndo) != 1 {
+		t.Fatalf("want 1 clip after append, got %d", len(beforeUndo))
+	}
+	ur := post(fmt.Sprintf("/projects/%d/undo", proj.ID), `{}`)
+	ur.Body.Close()
+	afterUndo, _ := st.ListClips(proj.ID)
+	// #region agent log
+	{
+		f, err := os.OpenFile(`E:\Qin\ai\new_docket_cut\debug-804b7d.log`, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+		if err == nil {
+			fmt.Fprintf(f, `{"sessionId":"804b7d","runId":"v5.6","hypothesisId":"H1","location":"api_test.go:AppendClipUndo","message":"append undo clip counts","data":{"before":%d,"after":%d},"timestamp":%d}`+"\n", len(beforeUndo), len(afterUndo), time.Now().UnixMilli())
+			_ = f.Close()
+		}
+	}
+	// #endregion
+	if len(afterUndo) != 0 {
+		t.Fatalf("undo after append must remove clip, got %d clips", len(afterUndo))
+	}
+}
+
+// TestApplyAIPlanAlreadyAppliedReturns200 v5.6 P1-BE-2：非 pending 计划返回 200 幂等而非 400。
+func TestApplyAIPlanAlreadyAppliedReturns200(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, err := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		if err != nil {
+			t.Fatalf("post: %v", err)
+		}
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`).Body.Close()
+	var proj struct{ ID int64 }
+	pr := post("/projects", `{"name":"P"}`)
+	json.NewDecoder(pr.Body).Decode(&proj)
+	pr.Body.Close()
+	planJSON := `{"version":"1","items":[]}`
+	planID, err := st.CreateAIPlan(proj.ID, planJSON)
+	if err != nil {
+		t.Fatalf("CreateAIPlan: %v", err)
+	}
+	if err := st.UpdateAIPlanStatus(planID, "applied"); err != nil {
+		t.Fatalf("UpdateAIPlanStatus: %v", err)
+	}
+	r := post(fmt.Sprintf("/projects/%d/ai-plans/%d/apply", proj.ID, planID), `{}`)
+	defer r.Body.Close()
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("want 200 for already-applied plan, got %d", r.StatusCode)
+	}
+}

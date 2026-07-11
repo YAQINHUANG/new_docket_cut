@@ -1149,6 +1149,34 @@ func (s *Store) PushHistoryAndReplaceTx(projectID int64, clips []ClipInput) erro
 	return tx.Commit()
 }
 
+// PushHistoryReplaceAndSetAIPlanTx 原子地：推送 undo 快照 + 替换 clips + 更新 AI 计划状态 (v5.6 P1-BE-2)。
+// 避免 clips 已写入但 plan 仍 pending 时客户端重试导致重复编辑。
+func (s *Store) PushHistoryReplaceAndSetAIPlanTx(projectID int64, clips []ClipInput, planID int64, status string) error {
+	snap, err := s.snapshotProject(projectID)
+	if err != nil {
+		return fmt.Errorf("snapshot: %w", err)
+	}
+	b, err := json.Marshal(snap)
+	if err != nil {
+		return fmt.Errorf("marshal snap: %w", err)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+	if err := s.PushHistoryTx(tx, projectID, b); err != nil {
+		return err
+	}
+	if err := s.ReplaceClipsTx(tx, projectID, clips); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("UPDATE ai_plans SET status=? WHERE id=?", status, planID); err != nil {
+		return fmt.Errorf("update ai_plan status: %w", err)
+	}
+	return tx.Commit()
+}
+
 // Undo 事务化：读当前快照→插入 redo→删除 undo→restoreProject 全部在同一事务内 (T2)。
 // 任意一步出错则 tx.Rollback()，保证 undo 栈与项目数据一致。
 // 用 seq 精确删除快照，避免 json 匹配误删多条相同 JSON 的快照 (P1-后端4)。

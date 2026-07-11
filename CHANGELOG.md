@@ -2,6 +2,28 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.6] - 2026-07-11
+
+### 持续审查循环第 26 轮：4 维度深度对抗性审查（0 P0 + 6 P1，6 修）
+
+**目标**：修复 appendClip 撤销失效、AI 计划状态非原子、会话恢复误杀与无登出入口。
+
+#### 审查文档
+- `docs/review-v5.6-report.md`
+- `docs/review-v5.6-adversarial.md`（7 个新攻击面全部闭合，累计 118 个）
+
+#### R1 修复项
+- **P1-BE-1** appendClip：ListClips → PushHistoryAndReplaceTx 追加（undo 可移除）
+- **P1-BE-2** `PushHistoryReplaceAndSetAIPlanTx` + 非 pending 200 幂等
+- **P1-FE-1/2** `AuthError` + App 网络错误重试
+- **P1-FE-3/4** EditorPage.refresh 卸载守卫 + Force acquire 离线守卫 + 退出登录
+- **P1-SW-1** CACHE_NAME → `v5.6-pwa-20260711`
+
+#### 验证
+- `TestAppendClipUndoRemovesClip` ✅（NDJSON before=1 after=0）
+- `go test ./... -short` ✅
+- App / ProjectsPage / pwa vitest ✅
+
 ## [v5.5] - 2026-07-11
 
 ### 持续审查循环第 25 轮：4 维度深度对抗性审查（1 P0 + 2 P1，3 修 + 埋点清理）
