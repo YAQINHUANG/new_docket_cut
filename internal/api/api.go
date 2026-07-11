@@ -1598,6 +1598,23 @@ func isPathWithinDir(fileAbs, dataAbs string) bool {
 	return fileReal == dataReal || strings.HasPrefix(fileReal, dataReal+string(filepath.Separator))
 }
 
+// pathInDataDir 判断路径是否落在 DataDir 内（纵深防御：DB 中 strip/waveform/proxy 被污染时拒绝读盘）(v4.8)。
+// DataDir 未配置时返回 true（兼容未注入 DataDir 的单测）；生产环境 main 始终注入 DataDir。
+func (s *server) pathInDataDir(p string) bool {
+	if s.d.DataDir == "" || p == "" {
+		return true
+	}
+	dataAbs, err := filepath.Abs(s.d.DataDir)
+	if err != nil {
+		return false
+	}
+	fileAbs, err := filepath.Abs(p)
+	if err != nil {
+		return false
+	}
+	return isPathWithinDir(fileAbs, dataAbs)
+}
+
 // pathID 从路由 :id 参数解析项目 ID (P2-8)。
 // ParseInt 错误时不阻塞（返回 0 让下游归属校验兜底），但记录日志便于排查
 // "source not found" / "project not found" 类错误是否因 id 非数字导致。
@@ -1757,6 +1774,11 @@ func (s *server) frameHandler(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "source not ready"})
 		return
 	}
+	// v4.8: proxy 路径必须在 DataDir 内，防止 DB 污染后 ffmpeg 读任意文件
+	if !s.pathInDataDir(src.ProxyPath) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "path not allowed"})
+		return
+	}
 	// 上限校验：sec 超过源时长时拒绝，避免 ffmpeg seek 到源末尾产生空帧或异常 (P2-4)
 	if src.DurationSec > 0 && sec > src.DurationSec {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "sec exceeds source duration"})
@@ -1798,7 +1820,13 @@ func (s *server) stripHandler(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "strips not available"})
 		return
 	}
-	c.File(filepath.Join(src.StripDir, filepath.Base(n)))
+	abs := filepath.Join(src.StripDir, filepath.Base(n))
+	// v4.8: strip 文件必须在 DataDir 内
+	if !s.pathInDataDir(abs) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "path not allowed"})
+		return
+	}
+	c.File(abs)
 }
 
 // waveformHandler 返回源音频波形 JSON 数据 (L-19)。
@@ -1814,6 +1842,11 @@ func (s *server) waveformHandler(c *gin.Context) {
 	src, err := s.d.Store.GetSource(sid)
 	// 校验 source 存在且属于当前项目，防止跨项目越权访问 (B18)
 	if err != nil || src == nil || src.ProjectID != pid || src.WaveformPath == "" {
+		c.JSON(200, gin.H{"data": []float32{}, "buckets": 0})
+		return
+	}
+	// v4.8: waveform 路径必须在 DataDir 内
+	if !s.pathInDataDir(src.WaveformPath) {
 		c.JSON(200, gin.H{"data": []float32{}, "buckets": 0})
 		return
 	}
@@ -4708,21 +4741,22 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 				}
 				newTcs, splitErr := timeline.Split(tcs, clip.ID, offset)
 				if splitErr != nil {
-					skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": splitErr.Error()})
+					skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "split failed"})
 					continue
 				}
 				tcs = newTcs
 			case "delete":
 				newTcs, delErr := timeline.Delete(tcs, clip.ID)
 				if delErr != nil {
-					skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": delErr.Error()})
+					skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "delete failed"})
 					continue
 				}
 				tcs = newTcs
 			case "transform":
 				for name, val := range item.Fields {
 					if aerr := applyTransformField(&tcs[idx], name, val); aerr != nil {
-						skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": aerr.Error()})
+						log.Printf("applyAIPlan transform field %s: %v", name, aerr)
+						skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "transform failed"})
 					}
 				}
 			case "speed":

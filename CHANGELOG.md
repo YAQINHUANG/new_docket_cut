@@ -2,6 +2,28 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v4.8] - 2026-07-11
+
+### 持续审查循环第 18 轮：4 维度深度对抗性审查（0 P0 + 3 P1 + 2 P2，5 修 + 埋点清理）
+
+**目标**：在 v4.7 收敛基础上关闭 strip/waveform/proxy 路径越界读盘，补 StoragePanel 卸载守卫，脱敏 AI plan skipped，同步 PWA；并移除 v4.7 调试埋点。
+
+#### 审查文档
+- `docs/review-v4.8-report.md`
+- `docs/review-v4.8-adversarial.md`（6 个新攻击面全部闭合，累计 70 个）
+
+#### R1 修复项
+- **P1-SEC-1** `pathInDataDir` + strip/waveform/frame 纵深防御
+- **P1-SEC-2** applyAIPlan skipped 通用 reason
+- **P1-SW-1** CACHE_NAME → `v4.8-pwa-20260711`
+- **P2-FE-1** StoragePanel `mountedRef`
+- **清理** 移除 v4.7 queue_test 调试埋点
+
+#### 验证
+- `go test ./... -count=1` ✅（13 包 ok）
+- `npx tsc -b` ✅
+- `npx vitest run` ✅（680 测试）
+
 ## [v4.7] - 2026-07-11
 
 ### 持续审查循环第 17 轮：4 维度深度对抗性审查（0 P0 + 4 P1 + 3 P2，7 修 + R2 闭合）

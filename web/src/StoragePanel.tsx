@@ -36,20 +36,26 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
 
   // reqId: 竞态保护，快速切换项目时旧响应不覆盖新响应（P2-12）
   const reqIdRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const refresh = useCallback(async () => {
     const localId = ++reqIdRef.current;
     setLoading(true);
     try {
       const s = await getStorage(projectId);
-      if (localId !== reqIdRef.current) return;
+      // v4.8 P2-FE-1: 卸载后不 setState
+      if (!mountedRef.current || localId !== reqIdRef.current) return;
       setFreeRatio(s.free_ratio);
       setLow(s.low);
       setOrphans(s.orphans ?? []);
     } catch {
-      if (localId !== reqIdRef.current) return;
+      if (!mountedRef.current || localId !== reqIdRef.current) return;
       onError?.("加载存储信息失败");
     } finally {
-      if (localId === reqIdRef.current) setLoading(false);
+      if (mountedRef.current && localId === reqIdRef.current) setLoading(false);
     }
   }, [projectId, onError]);
 

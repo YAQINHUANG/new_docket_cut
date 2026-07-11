@@ -1,8 +1,6 @@
 package jobs
 
 import (
-	"fmt"
-	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -84,13 +82,6 @@ func TestQueueTrySubmitFull(t *testing.T) {
 		if ok {
 			t.Error("TrySubmit on full queue should return false")
 		}
-		// #region agent log
-		f, err := os.OpenFile(`E:\Qin\ai\new_docket_cut\debug-804b7d.log`, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-		if err == nil {
-			fmt.Fprintf(f, `{"sessionId":"804b7d","runId":"v4.7","hypothesisId":"H1","location":"queue_test.go:TrySubmitFull","message":"TrySubmit full queue","data":{"ok":%v},"timestamp":%d}`+"\n", ok, time.Now().UnixMilli())
-			_ = f.Close()
-		}
-		// #endregion
 		close(done)
 	}()
 	select {

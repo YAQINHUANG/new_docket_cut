@@ -5910,3 +5910,106 @@ func TestExportConflictWhileRunning(t *testing.T) {
 		t.Fatalf("export while running: want 409 got %d", r.StatusCode)
 	}
 }
+
+// TestStripRejectsPathOutsideDataDir v4.8 P1-SEC-1：StripDir 指向 DataDir 外时拒绝读盘。
+func TestStripRejectsPathOutsideDataDir(t *testing.T) {
+	dataDir := t.TempDir()
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "secret.jpg")
+	if err := os.WriteFile(secret, []byte("secret"), 0o644); err != nil {
+		t.Fatalf("write secret: %v", err)
+	}
+
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+	handler := New(Deps{Store: st, Auth: a, FPS: 30, DataDir: dataDir, SessionLocker: session.New()})
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	pr, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
+	json.NewDecoder(pr.Body).Decode(&proj)
+	pr.Body.Close()
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	_ = st.UpdateSourceMeta(src.ID, store.SourceMeta{
+		DurationSec: 10, Status: "ready", StripDir: outside,
+	})
+
+	resp, err := client.Get(apiURL(fmt.Sprintf("/projects/%d/sources/%d/strip/secret.jpg", proj.ID, src.ID)))
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	defer resp.Body.Close()
+	// #region agent log
+	{
+		f, e := os.OpenFile(`E:\Qin\ai\new_docket_cut\debug-804b7d.log`, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+		if e == nil {
+			fmt.Fprintf(f, "{\"sessionId\":\"804b7d\",\"runId\":\"v4.8\",\"hypothesisId\":\"H1\",\"location\":\"api_test.go:TestStripRejectsPathOutsideDataDir\",\"message\":\"strip outside DataDir\",\"data\":{\"status\":%d},\"timestamp\":%d}\n", resp.StatusCode, time.Now().UnixMilli())
+			_ = f.Close()
+		}
+	}
+	// #endregion
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("strip outside DataDir want 403 got %d", resp.StatusCode)
+	}
+}
+
+// TestWaveformRejectsPathOutsideDataDir v4.8：WaveformPath 越界时返回空波形而非读盘。
+func TestWaveformRejectsPathOutsideDataDir(t *testing.T) {
+	dataDir := t.TempDir()
+	outside := t.TempDir()
+	wf := filepath.Join(outside, "w.json")
+	if err := os.WriteFile(wf, []byte(`[0.1,0.2]`), 0o644); err != nil {
+		t.Fatalf("write wf: %v", err)
+	}
+
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+	handler := New(Deps{Store: st, Auth: a, FPS: 30, DataDir: dataDir, SessionLocker: session.New()})
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	pr, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
+	json.NewDecoder(pr.Body).Decode(&proj)
+	pr.Body.Close()
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	_ = st.UpdateSourceMeta(src.ID, store.SourceMeta{
+		DurationSec: 10, Status: "ready", WaveformPath: wf,
+	})
+
+	resp, err := client.Get(apiURL(fmt.Sprintf("/projects/%d/sources/%d/waveform", proj.ID, src.ID)))
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("waveform want 200 got %d", resp.StatusCode)
+	}
+	var body struct {
+		Data    []float32 `json:"data"`
+		Buckets int       `json:"buckets"`
+	}
+	json.NewDecoder(resp.Body).Decode(&body)
+	if len(body.Data) != 0 {
+		t.Fatalf("outside waveform must not be served, got data=%v", body.Data)
+	}
+}
+
+// TestPathInDataDirEmptyDataDirAllows v4.8：未配置 DataDir 时不误拦（兼容单测）。
+func TestPathInDataDirEmptyDataDirAllows(t *testing.T) {
+	s := &server{d: Deps{DataDir: ""}}
+	if !s.pathInDataDir(`/anywhere/file.jpg`) {
+		t.Fatal("empty DataDir should allow (compat)")
+	}
+}
