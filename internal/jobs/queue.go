@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"log"
+	"sync"
 	"sync/atomic"
 )
 
@@ -18,13 +19,16 @@ type item struct {
 type Queue struct {
 	ch      chan item
 	handler func(Job)
-	closed  atomic.Bool // v4.9: Close 后禁止再入队，避免向已关闭 channel 发送 panic
+	closed  atomic.Bool // Close 后禁止再入队，避免向已关闭 channel 发送 panic (v4.9)
+	wg      sync.WaitGroup
 }
 
 func New(workers int, handler func(Job)) *Queue {
 	q := &Queue{ch: make(chan item, 256), handler: handler}
 	for i := 0; i < workers; i++ {
+		q.wg.Add(1)
 		go func() {
+			defer q.wg.Done()
 			// 每个 job 包一层 recover，避免单任务 panic 导致 worker 永久退出 (P2-1)。
 			// panic 后继续处理下一个 job，避免 channel 阻塞拖垮整个导入流程。
 			for it := range q.ch {
@@ -72,8 +76,11 @@ func (q *Queue) TrySubmit(j Job, done func()) (ok bool) {
 	}
 }
 
+// Close 关闭入队通道并等待所有 worker 退出（含在途 job 的 done 回调）(v5.0 P1-JOB-1)。
+// 幂等：重复 Close 安全。须在 Store.Close 之前调用，避免导入写库与关库竞态。
 func (q *Queue) Close() {
 	if q.closed.CompareAndSwap(false, true) {
 		close(q.ch)
 	}
+	q.wg.Wait()
 }

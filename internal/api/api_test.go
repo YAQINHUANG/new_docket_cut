@@ -3346,6 +3346,29 @@ func TestServeFileOwnershipCheck(t *testing.T) {
 	resp.Body.Close()
 }
 
+// TestServeFileUploadsForbidden v5.0 P1-SEC-1：禁止经 /files/uploads/* 直读上传暂存文件。
+func TestServeFileUploadsForbidden(t *testing.T) {
+	srv, _, tmp := testServerWithDataDir(t, nil)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	fileURL := func(p string) string { return srv.URL + "/files" + p }
+
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	uploadsDir := filepath.Join(tmp, "uploads")
+	os.MkdirAll(uploadsDir, 0755)
+	os.WriteFile(filepath.Join(uploadsDir, "leak.mp4"), []byte("secret"), 0644)
+
+	resp, err := client.Get(fileURL("/uploads/leak.mp4"))
+	if err != nil {
+		t.Fatalf("GET uploads: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("uploads path want 403 got %d", resp.StatusCode)
+	}
+}
+
 // TestExportRefreshesLock 验证 export handler 续期会话锁 (P1-2)。
 func TestExportRefreshesLock(t *testing.T) {
 	st, _ := store.Open(":memory:")

@@ -61,6 +61,20 @@ describe("ProjectsPage", () => {
     expect(err.getAttribute("aria-live")).toBe("polite");
   });
 
+  // v5.0 P2-FE-1：卸载后迟到的 listProjects 响应不得 setState
+  it("卸载后迟到的 listProjects 不触发更新", async () => {
+    let resolveList!: (v: { id: number; name: string }[]) => void;
+    (api.listProjects as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(
+      () => new Promise((resolve) => { resolveList = resolve; }),
+    );
+    const { unmount } = render(<ProjectsPage onOpen={() => {}} />);
+    unmount();
+    await act(async () => {
+      resolveList([{ id: 9, name: "Late" }]);
+    });
+    expect(screen.queryByText("Late")).toBeNull();
+  });
+
   // ---- 切片35 Task 1.2 二次点击确认：切换确认目标 ----
   it("切换确认目标：项目 A 确认态下点击项目 B 删除，A 复位、B 进入确认态", async () => {
     (api.listProjects as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([

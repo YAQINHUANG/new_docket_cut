@@ -15,12 +15,26 @@ export function ProjectsPage({ onOpen }: { onOpen: (id: number) => void }) {
   // confirmingId 记录当前在确认态的项目 id，3 秒后自动复位
   const [confirmingId, setConfirmingId] = useState<number | null>(null);
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
 
-  useEffect(() => () => { if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current); }, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+    };
+  }, []);
 
   async function refresh() {
-    try { setProjects(await listProjects()); }
-    catch { setErr("加载项目失败"); }
+    try {
+      const list = await listProjects();
+      // v5.0 P2-FE-1: 卸载后不 setState
+      if (!mountedRef.current) return;
+      setProjects(list);
+    } catch {
+      if (!mountedRef.current) return;
+      setErr("加载项目失败");
+    }
   }
   useEffect(() => { refresh(); }, []);
   // projects 列表变化后，若 confirmingId 指向的项目已不存在（如被其他途径删除），清理确认态避免 state 泄漏

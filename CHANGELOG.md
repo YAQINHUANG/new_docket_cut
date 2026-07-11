@@ -2,6 +2,27 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.0] - 2026-07-11
+
+### 持续审查循环第 20 轮：4 维度深度对抗性审查（0 P0 + 3 P1 + 1 P2，4 修）
+
+**目标**：在 v4.9 收敛基础上关闭优雅关闭时 Queue 不等待在途 job、禁止 `/files/uploads` 直读、补 ProjectsPage 卸载守卫，同步 PWA。
+
+#### 审查文档
+- `docs/review-v5.0-report.md`
+- `docs/review-v5.0-adversarial.md`（6 个新攻击面全部闭合，累计 82 个）
+
+#### R1 修复项
+- **P1-JOB-1** Queue `WaitGroup`：`Close` 等待在途 job（含 done）后再返回
+- **P1-SEC-1** serveFile 拒绝 `uploads/` 前缀（403）
+- **P1-SW-1** CACHE_NAME → `v5.0-pwa-20260711`
+- **P2-FE-1** ProjectsPage `mountedRef`
+
+#### 验证
+- `go test ./... -short -count=1` ✅（13 包 ok）
+- `npx tsc -b` ✅
+- `npx vitest run` ✅（682 测试）
+
 ## [v4.9] - 2026-07-11
 
 ### 持续审查循环第 19 轮：4 维度深度对抗性审查（0 P0 + 2 P1 + 3 P2，5 修 + 埋点清理）

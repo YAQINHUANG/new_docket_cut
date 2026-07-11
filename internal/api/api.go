@@ -1521,6 +1521,10 @@ func (s *server) serveFile(c *gin.Context) {
 	segs := strings.SplitN(relSlash, "/", 3)
 	if len(segs) >= 2 {
 		switch segs[0] {
+		case "uploads":
+			// v5.0 P1-SEC-1：禁止经 /files/uploads/* 直读上传暂存文件（导入成功后会删，窗口期内无归属校验）
+			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+			return
 		case "export":
 			fname := strings.TrimSuffix(segs[1], ".mp4")
 			eid, err := strconv.ParseInt(fname, 10, 64)

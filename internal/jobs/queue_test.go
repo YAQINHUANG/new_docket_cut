@@ -102,18 +102,51 @@ func TestQueueTrySubmitAfterClose(t *testing.T) {
 	// 连续多次：验证幂等 Close + 关闭后入队安全
 	q.Close()
 	ok := q.TrySubmit(Job{ID: 1}, nil)
-	// #region agent log
-	{
-		f, err := os.OpenFile(`E:\Qin\ai\new_docket_cut\debug-804b7d.log`, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-		if err == nil {
-			fmt.Fprintf(f, `{"sessionId":"804b7d","runId":"v4.9","hypothesisId":"H1","location":"queue_test.go:TrySubmitAfterClose","message":"TrySubmit after Close","data":{"ok":%v},"timestamp":%d}`+"\n", ok, time.Now().UnixMilli())
-			_ = f.Close()
-		}
-	}
-	// #endregion
 	if ok {
 		t.Fatal("TrySubmit after Close should return false")
 	}
 	// Submit 也不应 panic
 	q.Submit(Job{ID: 2}, nil)
+}
+
+// TestQueueCloseWaitsForInFlight v5.0 P1-JOB-1：Close 须等在途 job（含 done）完成后再返回。
+func TestQueueCloseWaitsForInFlight(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var doneRan atomic.Bool
+	q := New(1, func(j Job) {
+		close(started)
+		<-release
+	})
+	q.Submit(Job{ID: 1}, func() { doneRan.Store(true) })
+	<-started
+	closed := make(chan struct{})
+	go func() {
+		q.Close()
+		close(closed)
+	}()
+	// Close 应阻塞直到 release
+	select {
+	case <-closed:
+		t.Fatal("Close returned before in-flight job finished")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close did not return after job finished")
+	}
+	if !doneRan.Load() {
+		t.Fatal("done callback must run before Close returns")
+	}
+	// #region agent log
+	{
+		f, err := os.OpenFile(`E:\Qin\ai\new_docket_cut\debug-804b7d.log`, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+		if err == nil {
+			fmt.Fprintf(f, `{"sessionId":"804b7d","runId":"v5.0","hypothesisId":"H1","location":"queue_test.go:CloseWaits","message":"Close waited for in-flight","data":{"doneRan":%v},"timestamp":%d}`+"\n", doneRan.Load(), time.Now().UnixMilli())
+			_ = f.Close()
+		}
+	}
+	// #endregion
 }
