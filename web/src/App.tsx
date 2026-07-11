@@ -13,18 +13,8 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     listProjects()
-      .then(() => {
-        // #region agent log
-        fetch('http://127.0.0.1:7265/ingest/64104a82-6361-4e25-b909-29ba867002a8',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'804b7d'},body:JSON.stringify({sessionId:'804b7d',runId:'v5.5',hypothesisId:'H2',location:'App.tsx:sessionRestore',message:'session restore ok',data:{authed:true},timestamp:Date.now()})}).catch(()=>{});
-        // #endregion
-        if (!cancelled) setAuthed(true);
-      })
-      .catch(() => {
-        // #region agent log
-        fetch('http://127.0.0.1:7265/ingest/64104a82-6361-4e25-b909-29ba867002a8',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'804b7d'},body:JSON.stringify({sessionId:'804b7d',runId:'v5.5',hypothesisId:'H2',location:'App.tsx:sessionRestore',message:'session restore fail→login',data:{authed:false},timestamp:Date.now()})}).catch(()=>{});
-        // #endregion
-        if (!cancelled) setAuthed(false);
-      });
+      .then(() => { if (!cancelled) setAuthed(true); })
+      .catch(() => { if (!cancelled) setAuthed(false); });
     return () => { cancelled = true; };
   }, []);
 

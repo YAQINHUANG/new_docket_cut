@@ -414,13 +414,7 @@ export const relinkSource = (pid: number, sid: number, newPath: string) =>
 
 export const health = () => fetchWithTimeout(apiUrl("/health"), { credentials: "include" }).then(j<{ ok: boolean }>).catch(() => ({ ok: false }));
 export const listMissing = (pid: number) => fetchWithTimeout(apiUrl(`/api/projects/${pid}/missing`), { credentials: "include" }).then(j<{ missing: MissingItem[] }>).then((r) => r.missing ?? []);
-export const getStorage = (pid?: number) => {
-  const url = apiUrl(`/api/storage${pid ? `?project_id=${pid}` : ""}`);
-  // #region agent log
-  fetch('http://127.0.0.1:7265/ingest/64104a82-6361-4e25-b909-29ba867002a8',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'804b7d'},body:JSON.stringify({sessionId:'804b7d',runId:'v5.5',hypothesisId:'H1',location:'api.ts:getStorage',message:'getStorage url',data:{url,hasApiPrefix:url.includes('/api/storage')},timestamp:Date.now()})}).catch(()=>{});
-  // #endregion
-  return fetchWithTimeout(url, { credentials: "include" }).then(j<{ free_ratio: number; low: boolean; orphans?: OrphanItem[] }>);
-};
+export const getStorage = (pid?: number) => fetchWithTimeout(apiUrl(`/api/storage${pid ? `?project_id=${pid}` : ""}`), { credentials: "include" }).then(j<{ free_ratio: number; low: boolean; orphans?: OrphanItem[] }>);
 // 删除指定孤儿源及其磁盘文件 (切片42)。返回 409 表示源已被 clip 引用（并发保护）。
 // P1-8 v3.7 R3: 复用 j() 解析错误体，非 2xx 时展示后端 error 消息（如"源正在被使用"）
 export const deleteOrphanSource = (pid: number, sid: number) =>
