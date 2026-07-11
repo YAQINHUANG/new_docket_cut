@@ -499,7 +499,7 @@ describe("api storage (P0-2)", () => {
     expect(r.low).toBe(false);
     expect(r.orphans).toEqual([]);
     // 切片51：GET 请求统一加 credentials: "include"
-    expect(fetchMock).toHaveBeenCalledWith("/storage?project_id=1", expect.objectContaining({ credentials: "include" }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/storage?project_id=1", expect.objectContaining({ credentials: "include" }));
   });
 });
 

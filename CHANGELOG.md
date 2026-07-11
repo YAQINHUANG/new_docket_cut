@@ -2,6 +2,27 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.5] - 2026-07-11
+
+### 持续审查循环第 25 轮：4 维度深度对抗性审查（1 P0 + 2 P1，3 修 + 埋点清理）
+
+**目标**：对齐存储 API 路径、恢复刷新后会话、同步 PWA；并移除 v5.4 调试埋点。
+
+#### 审查文档
+- `docs/review-v5.5-report.md`
+- `docs/review-v5.5-adversarial.md`（5 个新攻击面全部闭合，累计 111 个）
+
+#### R1 修复项
+- **P0-API-1** `getStorage` `/storage` → `/api/storage`（与后端 authed 组 + Vite proxy 对齐）
+- **P1-FE-1** App 启动用 `listProjects` 探测 cookie 会话（`authed: null|boolean`）
+- **P1-SW-1** CACHE_NAME → `v5.5-pwa-20260711`
+- **清理** 移除 v5.4 WaitImportsTimeout 调试埋点
+
+#### 验证
+- `go test ./internal/api -short` ✅
+- `npx vitest run` App + api + pwa ✅
+- `npx tsc -b` ✅
+
 ## [v5.4] - 2026-07-11
 
 ### 持续审查循环第 24 轮：4 维度深度对抗性审查（0 P0 + 2 P1 + 1 P2，3 修 + 埋点清理）

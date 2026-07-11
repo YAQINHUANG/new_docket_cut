@@ -6121,15 +6121,6 @@ func TestWaitImportsTimeoutReturns(t *testing.T) {
 	if elapsed > 2*time.Second {
 		t.Fatalf("did not time out promptly: %v", elapsed)
 	}
-	// #region agent log
-	{
-		f, err := os.OpenFile(`E:\Qin\ai\new_docket_cut\debug-804b7d.log`, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-		if err == nil {
-			fmt.Fprintf(f, `{"sessionId":"804b7d","runId":"v5.4","hypothesisId":"H1","location":"api_test.go:WaitImportsTimeout","message":"WaitImportsTimeout returned","data":{"elapsedMs":%d},"timestamp":%d}`+"\n", elapsed.Milliseconds(), time.Now().UnixMilli())
-			_ = f.Close()
-		}
-	}
-	// #endregion
 	// 释放以免测试进程泄漏 WaitGroup（不影响断言）
 	s.importWG.Done()
 }
