@@ -2,6 +2,27 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.1] - 2026-07-11
+
+### 持续审查循环第 21 轮：4 维度深度对抗性审查（0 P0 + 2 P1 + 1 P2，3 修 + 埋点清理）
+
+**目标**：在 v5.0 收敛基础上关闭队列满 fallback 导入不被优雅关闭等待的关库竞态，补 ExportPage 启动失败卸载守卫，同步 PWA；并移除 v5.0 调试埋点。
+
+#### 审查文档
+- `docs/review-v5.1-report.md`
+- `docs/review-v5.1-adversarial.md`（6 个新攻击面全部闭合，累计 88 个）
+
+#### R1 修复项
+- **P1-JOB-1** `scheduleImport` + `importWG` + `WaitImports`；main 关库前等待
+- **P1-SW-1** CACHE_NAME → `v5.1-pwa-20260711`
+- **P2-FE-1** ExportPage 导出启动失败路径 mounted 守卫
+- **清理** 移除 v5.0 Queue Close 调试埋点
+
+#### 验证
+- `go test ./... -short -count=1` ✅（13 包 ok）
+- `npx tsc -b` ✅
+- `npx vitest run` ✅（见提交说明）
+
 ## [v5.0] - 2026-07-11
 
 ### 持续审查循环第 20 轮：4 维度深度对抗性审查（0 P0 + 3 P1 + 1 P2，4 修）

@@ -92,6 +92,9 @@ type server struct {
 	// 使用独立 mutex 避免与导出状态锁 s.mu 竞争；map 在 login 内惰性初始化以支持测试直接构造 server。
 	loginMu    sync.Mutex
 	loginFails map[string]*loginFailInfo
+	// importWG 追踪所有 processImport（含队列 done 与队列满 fallback goroutine），
+	// 优雅关闭时 WaitImports 须在 Store.Close 之前等待，避免写已关库 (v5.1 P1-JOB-1)。
+	importWG sync.WaitGroup
 }
 
 // loginFailInfo 记录单用户名的登录失败状态 (F14 安全)。
@@ -396,6 +399,29 @@ func (s *server) CleanupExpiredAISessions() {
 	})
 }
 
+// scheduleImport 调度素材导入：优先入队；队列满/已关闭/无 Jobs 时降级为受控 goroutine。
+// 所有路径均计入 importWG，优雅关闭时 WaitImports 等待完成后再关库 (v5.1 P1-JOB-1)。
+func (s *server) scheduleImport(srcID int64, run func()) {
+	// Add 必须在 go/入队之前，避免 WaitImports 与启动之间的竞态
+	s.importWG.Add(1)
+	wrapped := func() {
+		defer s.importWG.Done()
+		run()
+	}
+	if s.d.Jobs != nil {
+		if s.d.Jobs.TrySubmit(jobs.Job{ID: srcID, Kind: "import"}, wrapped) {
+			return
+		}
+		log.Printf("scheduleImport: job queue full or closed, fallback goroutine src=%d", srcID)
+	}
+	go wrapped()
+}
+
+// WaitImports 等待所有在途导入（含队列满 fallback）完成，须在 Store.Close 之前调用。
+func (s *server) WaitImports() {
+	s.importWG.Wait()
+}
+
 func (s *server) createProject(c *gin.Context) {
 	var body struct{ Name string }
 	if err := c.BindJSON(&body); err != nil {
@@ -618,15 +644,7 @@ func (s *server) importSource(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
-	if s.d.Jobs != nil {
-		if !s.d.Jobs.TrySubmit(jobs.Job{ID: src.ID, Kind: "import"}, func() { s.processImport(src, body.Path, hash, pid) }) {
-			// v4.7 P1-JOB-1：队列满时降级为直接 goroutine，避免阻塞 HTTP
-			log.Printf("importSource: job queue full, fallback goroutine src=%d", src.ID)
-			go s.processImport(src, body.Path, hash, pid)
-		}
-	} else {
-		go s.processImport(src, body.Path, hash, pid)
-	}
+	s.scheduleImport(src.ID, func() { s.processImport(src, body.Path, hash, pid) })
 	c.JSON(http.StatusAccepted, src)
 }
 
@@ -700,14 +718,7 @@ func (s *server) importBatchHandler(c *gin.Context) {
 			results = append(results, map[string]any{"path": p, "status": "error", "error": "create failed"})
 			continue
 		}
-		if s.d.Jobs != nil {
-			if !s.d.Jobs.TrySubmit(jobs.Job{ID: src.ID, Kind: "import"}, func() { s.processImport(src, p, hash, pid) }) {
-				log.Printf("importBatch: job queue full, fallback goroutine src=%d", src.ID)
-				go s.processImport(src, p, hash, pid)
-			}
-		} else {
-			go s.processImport(src, p, hash, pid)
-		}
+		s.scheduleImport(src.ID, func() { s.processImport(src, p, hash, pid) })
 		results = append(results, map[string]any{"id": src.ID, "path": p, "status": "importing"})
 	}
 	c.JSON(202, gin.H{"sources": results})
@@ -1983,14 +1994,7 @@ func (s *server) relinkHandler(c *gin.Context) {
 	if proxyMissing {
 		st, _ := s.d.Store.GetSource(sid)
 		if st != nil {
-			if s.d.Jobs != nil {
-				if !s.d.Jobs.TrySubmit(jobs.Job{ID: sid, Kind: "import"}, func() { s.processImport(st, body.NewPath, hash, pid) }) {
-					log.Printf("relink: job queue full, fallback goroutine sid=%d", sid)
-					go s.processImport(st, body.NewPath, hash, pid)
-				}
-			} else {
-				go s.processImport(st, body.NewPath, hash, pid)
-			}
+			s.scheduleImport(sid, func() { s.processImport(st, body.NewPath, hash, pid) })
 		}
 	}
 	s.logAction(c, pid, "relink", sid, mustJSON(map[string]any{"new_path": body.NewPath}))
@@ -2049,14 +2053,7 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 		c.JSON(500, gin.H{"error": logInternalError("create upload source", err)})
 		return
 	}
-	if s.d.Jobs != nil {
-		if !s.d.Jobs.TrySubmit(jobs.Job{ID: src.ID, Kind: "import"}, func() { s.processImport(src, savePath, hash, pid) }) {
-			log.Printf("uploadSource: job queue full, fallback goroutine src=%d", src.ID)
-			go s.processImport(src, savePath, hash, pid)
-		}
-	} else {
-		go s.processImport(src, savePath, hash, pid)
-	}
+	s.scheduleImport(src.ID, func() { s.processImport(src, savePath, hash, pid) })
 	c.JSON(202, src)
 }
 

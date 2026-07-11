@@ -87,6 +87,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     try {
       await startExportV2(projectId, params(), downscale);
     } catch (e) {
+      if (!mountedRef.current) { exportingRef.current = false; return; }
       setStatus("failed");
       setErrorMessage(e instanceof Error ? e.message : ""); // 显示具体失败原因(P1-6)
       exportingRef.current = false; // 允许重试

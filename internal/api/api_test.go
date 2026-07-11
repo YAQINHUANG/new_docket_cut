@@ -6027,3 +6027,45 @@ func TestPathInDataDirEmptyDataDirAllows(t *testing.T) {
 		t.Fatal("empty DataDir should allow (compat)")
 	}
 }
+
+// TestWaitImportsTracksFallback v5.1 P1-JOB-1：队列满/无 Jobs 时的 fallback 导入须被 WaitImports 等待。
+func TestWaitImportsTracksFallback(t *testing.T) {
+	s := &server{} // Jobs=nil → scheduleImport 走 fallback goroutine
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var ran atomic.Bool
+	s.scheduleImport(1, func() {
+		close(started)
+		<-release
+		ran.Store(true)
+	})
+	<-started
+	done := make(chan struct{})
+	go func() {
+		s.WaitImports()
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Fatal("WaitImports returned before fallback import finished")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("WaitImports did not return after fallback finished")
+	}
+	if !ran.Load() {
+		t.Fatal("fallback import must run")
+	}
+	// #region agent log
+	{
+		f, err := os.OpenFile(`E:\Qin\ai\new_docket_cut\debug-804b7d.log`, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+		if err == nil {
+			fmt.Fprintf(f, `{"sessionId":"804b7d","runId":"v5.1","hypothesisId":"H1","location":"api_test.go:WaitImports","message":"WaitImports waited for fallback","data":{"ran":%v},"timestamp":%d}`+"\n", ran.Load(), time.Now().UnixMilli())
+			_ = f.Close()
+		}
+	}
+	// #endregion
+}

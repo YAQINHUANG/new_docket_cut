@@ -109,8 +109,11 @@ func main() {
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Printf("shutdown: %v", err)
 	}
-	// 先关闭导入队列（等待在途 job 完成），再关闭数据库 (B7)
+	// 先关闭导入队列（等待在途 job 完成），再等待队列满 fallback 导入，最后关库 (B7 / v5.1)
 	importQueue.Close()
+	if apiSrv != nil {
+		apiSrv.WaitImports()
+	}
 	st.Close()
 	log.Println("server stopped")
 }

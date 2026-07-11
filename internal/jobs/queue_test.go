@@ -1,8 +1,6 @@
 package jobs
 
 import (
-	"fmt"
-	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -140,13 +138,4 @@ func TestQueueCloseWaitsForInFlight(t *testing.T) {
 	if !doneRan.Load() {
 		t.Fatal("done callback must run before Close returns")
 	}
-	// #region agent log
-	{
-		f, err := os.OpenFile(`E:\Qin\ai\new_docket_cut\debug-804b7d.log`, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-		if err == nil {
-			fmt.Fprintf(f, `{"sessionId":"804b7d","runId":"v5.0","hypothesisId":"H1","location":"queue_test.go:CloseWaits","message":"Close waited for in-flight","data":{"doneRan":%v},"timestamp":%d}`+"\n", doneRan.Load(), time.Now().UnixMilli())
-			_ = f.Close()
-		}
-	}
-	// #endregion
 }
