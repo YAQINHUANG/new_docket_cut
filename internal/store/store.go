@@ -21,6 +21,12 @@ const MaxMarkerPositionSec = 86400
 // 防止存储明显无效值（如 99999s 的关键帧，远超任何片段时长，插值永远不到达）。
 const MaxKeyframeTimeSec = 86400
 
+// ErrNothingToUndo / ErrNothingToRedo 供 API 层 errors.Is 区分 400 与 500 (v4.7 P2-CORR-1)。
+var (
+	ErrNothingToUndo = errors.New("nothing to undo")
+	ErrNothingToRedo = errors.New("nothing to redo")
+)
+
 // Store 封装 SQLite 数据访问。mu 用于保护需要读-改-写串行化的操作（如权重更新），避免并发丢失更新 (L-05)。
 type Store struct {
 	db *sql.DB
@@ -1151,7 +1157,7 @@ func (s *Store) Undo(projectID int64) error {
 	var undoSeq int
 	err := s.db.QueryRow("SELECT json, seq FROM snaps WHERE project_id=? AND stack='undo' ORDER BY seq DESC LIMIT 1", projectID).Scan(&jsonStr, &undoSeq)
 	if err == sql.ErrNoRows {
-		return errors.New("nothing to undo")
+		return ErrNothingToUndo
 	}
 	if err != nil {
 		return err
@@ -1556,7 +1562,7 @@ func (s *Store) Redo(projectID int64) error {
 	var redoSeq int
 	err := s.db.QueryRow("SELECT json, seq FROM snaps WHERE project_id=? AND stack='redo' ORDER BY seq DESC LIMIT 1", projectID).Scan(&jsonStr, &redoSeq)
 	if err == sql.ErrNoRows {
-		return errors.New("nothing to redo")
+		return ErrNothingToRedo
 	}
 	if err != nil {
 		return err

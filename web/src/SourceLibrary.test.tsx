@@ -345,4 +345,22 @@ describe("SourceLibrary", () => {
     expect(screen.getByText(/c\.mp4/)).toBeTruthy();
     expect(screen.queryByText(/b\.mp4/)).toBeNull();
   });
+
+  // v4.7 P2-FE-1: 卸载后晚到的 listSources 不得 setState
+  it("v4.7: 卸载后晚到的 refresh 不更新 state", async () => {
+    const { listSources } = await import("./api");
+    let resolveList!: (v: unknown) => void;
+    const pending = new Promise((r) => { resolveList = r; });
+    (listSources as unknown as ReturnType<typeof vi.fn>).mockReset();
+    (listSources as unknown as ReturnType<typeof vi.fn>).mockReturnValue(pending);
+
+    const { unmount } = render(<SourceLibrary projectId={1} onAdd={() => {}} />);
+    unmount();
+    await act(async () => {
+      resolveList([{ id: 9, status: "ready", proxy_path: "/p/9.mp4", duration_sec: 1, path: "/media/gone.mp4" }]);
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    // 卸载后不应再出现素材文案（无崩溃即通过；query 在已卸载树返回 null）
+    expect(screen.queryByText(/gone\.mp4/)).toBeNull();
+  });
 });

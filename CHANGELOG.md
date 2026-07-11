@@ -2,6 +2,29 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v4.7] - 2026-07-11
+
+### 持续审查循环第 17 轮：4 维度深度对抗性审查（0 P0 + 4 P1 + 3 P2，7 修 + R2 闭合）
+
+**目标**：在 v4.6 收敛基础上关闭导入队列阻塞、frame/waveform 归属缺口、plan_json 错误泄露，并补 SourceLibrary 卸载守卫。
+
+#### 审查文档
+- `docs/review-v4.7-report.md`
+- `docs/review-v4.7-adversarial.md`（7 个新攻击面全部闭合，累计 64 个）
+
+#### R1 修复项
+- **P1-JOB-1** `Queue.TrySubmit` 非阻塞；队列满降级 `go processImport`
+- **P1-SEC-1** frame/waveform 补 `projectBelongsToUser`
+- **P1-SEC-2** applyAIPlan `invalid plan_json` 脱敏
+- **P1-SW-1** CACHE_NAME → `v4.7-pwa-20260711`
+- **P2-CORR-1** `ErrNothingToUndo/Redo` + `errors.Is`
+- **P2-FE-1** SourceLibrary `mountedRef`
+
+#### 验证
+- `go test ./... -count=1` ✅（13 包 ok）
+- `npx tsc -b` ✅
+- `npx vitest run` ✅（680 测试，34 文件）
+
 ## [v4.6] - 2026-07-11
 
 ### 持续审查循环第 16 轮：4 维度深度对抗性审查（0 P0 + 5 P1 + 2 P2，7 修 + R2 对抗性闭合）

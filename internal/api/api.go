@@ -619,7 +619,11 @@ func (s *server) importSource(c *gin.Context) {
 		return
 	}
 	if s.d.Jobs != nil {
-		s.d.Jobs.Submit(jobs.Job{ID: src.ID, Kind: "import"}, func() { s.processImport(src, body.Path, hash, pid) })
+		if !s.d.Jobs.TrySubmit(jobs.Job{ID: src.ID, Kind: "import"}, func() { s.processImport(src, body.Path, hash, pid) }) {
+			// v4.7 P1-JOB-1：队列满时降级为直接 goroutine，避免阻塞 HTTP
+			log.Printf("importSource: job queue full, fallback goroutine src=%d", src.ID)
+			go s.processImport(src, body.Path, hash, pid)
+		}
 	} else {
 		go s.processImport(src, body.Path, hash, pid)
 	}
@@ -697,7 +701,10 @@ func (s *server) importBatchHandler(c *gin.Context) {
 			continue
 		}
 		if s.d.Jobs != nil {
-			s.d.Jobs.Submit(jobs.Job{ID: src.ID, Kind: "import"}, func() { s.processImport(src, p, hash, pid) })
+			if !s.d.Jobs.TrySubmit(jobs.Job{ID: src.ID, Kind: "import"}, func() { s.processImport(src, p, hash, pid) }) {
+				log.Printf("importBatch: job queue full, fallback goroutine src=%d", src.ID)
+				go s.processImport(src, p, hash, pid)
+			}
 		} else {
 			go s.processImport(src, p, hash, pid)
 		}
@@ -1718,6 +1725,11 @@ func (s *server) fileFrameHandler(c *gin.Context) {
 
 func (s *server) frameHandler(c *gin.Context) {
 	pid := pathID(c)
+	// v4.7: 与 strip 对齐，先做项目归属校验
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	sid := pathIDFromParam(c, "sid")
 	secStr := c.Query("sec")
 	if secStr == "" {
@@ -1793,6 +1805,11 @@ func (s *server) stripHandler(c *gin.Context) {
 // 无波形文件时返回空数组，前端据此判断是否显示波形。
 func (s *server) waveformHandler(c *gin.Context) {
 	pid := pathID(c)
+	// v4.7: 与 strip/frame 对齐，先做项目归属校验
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
 	sid := pathIDFromParam(c, "sid")
 	src, err := s.d.Store.GetSource(sid)
 	// 校验 source 存在且属于当前项目，防止跨项目越权访问 (B18)
@@ -1930,7 +1947,10 @@ func (s *server) relinkHandler(c *gin.Context) {
 		st, _ := s.d.Store.GetSource(sid)
 		if st != nil {
 			if s.d.Jobs != nil {
-				s.d.Jobs.Submit(jobs.Job{ID: sid, Kind: "import"}, func() { s.processImport(st, body.NewPath, hash, pid) })
+				if !s.d.Jobs.TrySubmit(jobs.Job{ID: sid, Kind: "import"}, func() { s.processImport(st, body.NewPath, hash, pid) }) {
+					log.Printf("relink: job queue full, fallback goroutine sid=%d", sid)
+					go s.processImport(st, body.NewPath, hash, pid)
+				}
 			} else {
 				go s.processImport(st, body.NewPath, hash, pid)
 			}
@@ -1993,7 +2013,10 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 		return
 	}
 	if s.d.Jobs != nil {
-		s.d.Jobs.Submit(jobs.Job{ID: src.ID, Kind: "import"}, func() { s.processImport(src, savePath, hash, pid) })
+		if !s.d.Jobs.TrySubmit(jobs.Job{ID: src.ID, Kind: "import"}, func() { s.processImport(src, savePath, hash, pid) }) {
+			log.Printf("uploadSource: job queue full, fallback goroutine src=%d", src.ID)
+			go s.processImport(src, savePath, hash, pid)
+		}
 	} else {
 		go s.processImport(src, savePath, hash, pid)
 	}
@@ -3019,7 +3042,7 @@ func (s *server) undoHandler(c *gin.Context) {
 		return nil
 	})
 	if err != nil {
-		if err.Error() == "nothing to undo" {
+		if errors.Is(err, store.ErrNothingToUndo) {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
 			c.JSON(500, gin.H{"error": logInternalError("api", err)})
@@ -3052,7 +3075,7 @@ func (s *server) redoHandler(c *gin.Context) {
 		return nil
 	})
 	if err != nil {
-		if err.Error() == "nothing to redo" {
+		if errors.Is(err, store.ErrNothingToRedo) {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
 			c.JSON(500, gin.H{"error": logInternalError("api", err)})
@@ -4619,7 +4642,9 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 		} `json:"items"`
 	}
 	if err := json.Unmarshal([]byte(plan.PlanJSON), &planData); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid plan_json: " + err.Error()})
+		// v4.7: 不回传 json.Unmarshal 细节（可能含超长片段），仅通用文案
+		log.Printf("applyAIPlan: invalid plan_json plan=%d: %v", planID, err)
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid plan_json"})
 		return
 	}
 	if planData.Version != "1" {

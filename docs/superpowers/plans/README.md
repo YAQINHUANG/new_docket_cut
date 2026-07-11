@@ -46,6 +46,7 @@
 - V39 (2026-07-08): v2.7 韧性收口计划撰写（5 路审核综合修订）：切片88a RecoverStaleStatus 重启孤儿恢复+88b deleteProject 磁盘对称清理+88c marker position_sec 校验统一+89a fetchWithTimeout 30s/LLM 90s+89b Dockerfile ffmpeg dpkg -i+89c go vet api_test.go resp 检查+90 smoke-e2e 扩展 6 步+91 4 维度审核+文档闭环+tag v2.7；v2.8 defer 登记 5 项。计划文档 [2026-07-08-v2.7-resilience.md](2026-07-08-v2.7-resilience.md)。
 - V40 (2026-07-08): v2.7 切片88a-91 韧性收口实现+文档闭环+tag v2.7：切片88-90 全部实现+91 4 维度审核+文档 9 处同步+EditorPage tab-src 测试漂移修复 2 测试。Go13包+前端586测试+tsc+build+go vet 全绿。本地 tag v2.7。
 - V41 (2026-07-09): v2.8 切片92-98 产品功能补全+4维度审核+文档闭环+tag v2.8。切片92预览有声+切片93 O-19搜索排序+切片94 O-14帧步进手势+切片95 O-11变换手势+切片96依赖升级+切片97测试盲区补全+切片98 4维度审核修复(P0-1 scale覆盖/P1-1 angleDelta归一化/P1-2 rotation重置)+文档闭环。Go13包+前端664测试+tsc+build全绿。tag v2.8。
+- V44 (2026-07-11): v4.7 持续审查第17轮：TrySubmit非阻塞+frame/waveform归属+plan_json脱敏+undo sentinel+SourceLibrary mountedRef+CACHE_NAME v4.7；docs/review-v4.7-report.md+adversarial.md；Go13包+前端测试全绿。
 - V43 (2026-07-11): v4.6 持续审查第16轮：500 err.Error()批量logInternalError+importBatch/upload脱敏+strip归属校验+CACHE_NAME v4.6+wsOriginPatterns注释；docs/review-v4.6-report.md+adversarial.md；Go13包+前端679测试全绿。
 - V42 (2026-07-11): v4.5 持续审查第15轮：CACHE_NAME 同步+CountSourcesByPath UNION+browse/probe 路径泄露修复+wshub 并发回归+SourcePreviewModal barRectRef；docs/review-v4.5-report.md+adversarial.md；Go13包+前端679测试全绿。
 
@@ -157,8 +158,9 @@
 | — | v3.0–v4.4 持续审查 | 多轮安全/正确性/性能对抗性审查（见 docs/review-v3.* / review-v4.*） | ✅ 已收敛 |
 | — | [v4.5 持续审查第15轮](../review-v4.5-report.md) | CACHE_NAME+CountSourcesByPath UNION+browse/probe 路径泄露+wshub 并发+barRectRef；[对抗性报告](../review-v4.5-adversarial.md) | ✅ 已实现（V76） |
 | — | [v4.6 持续审查第16轮](../review-v4.6-report.md) | 500 err.Error()批量脱敏+strip归属+CACHE_NAME v4.6；[对抗性报告](../review-v4.6-adversarial.md) | ✅ 已实现（V77） |
+| — | [v4.7 持续审查第17轮](../review-v4.7-report.md) | TrySubmit非阻塞+frame/waveform归属+plan_json脱敏；[对抗性报告](../review-v4.7-adversarial.md) | ✅ 已实现（V78） |
 
-完成切片 1–6 即覆盖需求 V10 的全部首版核心(P0)。切片 7-98 + v3.0–v4.6 持续审查已覆盖功能与质量闭环。L-11 代码层全部完成，APK 构建+真机验证留作用户手动执行。
+完成切片 1–6 即覆盖需求 V10 的全部首版核心(P0)。切片 7-98 + v3.0–v4.7 持续审查已覆盖功能与质量闭环。L-11 代码层全部完成，APK 构建+真机验证留作用户手动执行。
 ## 数据模型演进（贯穿切片）
 
 - 切片 1：`projects(id,name)`、`sources(id,project_id,path,proxy_path,duration_sec,status)`、`clips(id,project_id,source_id,in_frame,out_frame,sort_order)`

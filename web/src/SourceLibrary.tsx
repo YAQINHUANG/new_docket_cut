@@ -29,22 +29,28 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const reqIdRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const refresh = useCallback(async function refresh() {
     const reqId = ++reqIdRef.current;
     try {
       const s = await listSources(projectId);
-      if (reqId !== reqIdRef.current) return;
+      // v4.7 P2-FE-1: 卸载后不 setState（与 reqId 竞态守卫叠加）
+      if (!mountedRef.current || reqId !== reqIdRef.current) return;
       setSources(s);
       setLoadError(null);
     } catch (e) {
-      if (reqId !== reqIdRef.current) return;
+      if (!mountedRef.current || reqId !== reqIdRef.current) return;
       setLoadError(e instanceof Error ? e.message : "加载失败");
     } finally {
-      if (reqId === reqIdRef.current) setLoading(false);
+      if (mountedRef.current && reqId === reqIdRef.current) setLoading(false);
     }
   }, [projectId]);
 
-  useEffect(() => { setLoading(true); setLoadError(null); setSources([]); refresh(); }, [projectId]);
+  useEffect(() => { setLoading(true); setLoadError(null); setSources([]); refresh(); }, [projectId, refresh]);
 
   // P2-1 v3.6: WS 消息节流 500ms，且仅在素材到达终态（ready/failed）时触发 refresh，
   // 避免批量转码时每条 progress 消息都全量刷新列表造成抖动

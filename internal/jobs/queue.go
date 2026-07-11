@@ -42,4 +42,15 @@ func New(workers int, handler func(Job)) *Queue {
 }
 
 func (q *Queue) Submit(j Job, done func()) { q.ch <- item{job: j, done: done} }
-func (q *Queue) Close()                    { close(q.ch) }
+
+// TrySubmit 非阻塞入队；通道已满时立即返回 false，避免 HTTP handler 被导入风暴挂死 (v4.7 P1-JOB-1)。
+func (q *Queue) TrySubmit(j Job, done func()) bool {
+	select {
+	case q.ch <- item{job: j, done: done}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (q *Queue) Close() { close(q.ch) }

@@ -1881,6 +1881,16 @@ func TestApplyAIPlanInvalidJSON(t *testing.T) {
 	if r.StatusCode != http.StatusBadRequest {
 		t.Fatalf("apply invalid JSON want 400 got %d", r.StatusCode)
 	}
+	var body map[string]any
+	json.NewDecoder(r.Body).Decode(&body)
+	r.Body.Close()
+	errMsg, _ := body["error"].(string)
+	if errMsg != "invalid plan_json" {
+		t.Fatalf("error want %q got %q", "invalid plan_json", errMsg)
+	}
+	if strings.Contains(errMsg, "invalid character") || strings.Contains(errMsg, "{") {
+		t.Fatalf("error must not leak unmarshal detail: %q", errMsg)
+	}
 }
 
 // TestApplyAIPlanConflictSkipped 验证 clip_index 越界时返回 207 + skipped 数组 (L-06)。
@@ -4212,6 +4222,9 @@ func TestWriteHandlersProjectOwnership(t *testing.T) {
 		{"relink", "POST", fmt.Sprintf("/projects/%d/sources/1/relink", nonexistentPID), `{"new_path":"/f/x.mp4"}`},
 		// v4.6: stripHandler 补 projectBelongsToUser，与 frame/waveform 对齐
 		{"strip", "GET", fmt.Sprintf("/projects/%d/sources/1/strip/0.jpg", nonexistentPID), ``},
+		// v4.7: frame/waveform 补 projectBelongsToUser
+		{"frame", "GET", fmt.Sprintf("/projects/%d/sources/1/frame?sec=0", nonexistentPID), ``},
+		{"waveform", "GET", fmt.Sprintf("/projects/%d/sources/1/waveform", nonexistentPID), ``},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

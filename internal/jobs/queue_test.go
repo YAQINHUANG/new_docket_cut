@@ -1,6 +1,8 @@
 package jobs
 
 import (
+	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -54,5 +56,48 @@ func TestQueueWorkerPanicRecover(t *testing.T) {
 	if got := atomic.LoadInt32(&processed); got != 2 {
 		t.Fatalf("expected 2 processed jobs after panic recovery, got %d", got)
 	}
+	q.Close()
+}
+
+// TestQueueTrySubmitFull v4.7 P1-JOB-1：通道满时 TrySubmit 立即返回 false，不阻塞。
+func TestQueueTrySubmitFull(t *testing.T) {
+	started := make(chan struct{})
+	block := make(chan struct{})
+	q := New(1, func(j Job) {
+		close(started)
+		<-block // 卡住唯一 worker，填满缓冲
+	})
+	// 先塞满：1 个在跑 + 256 缓冲
+	if !q.TrySubmit(Job{ID: 0}, nil) {
+		t.Fatal("first TrySubmit should succeed")
+	}
+	<-started
+	for i := 1; i <= 256; i++ {
+		if !q.TrySubmit(Job{ID: int64(i)}, nil) {
+			t.Fatalf("buffer fill TrySubmit #%d should succeed", i)
+		}
+	}
+	// 再提交应立即失败且不阻塞
+	done := make(chan struct{})
+	go func() {
+		ok := q.TrySubmit(Job{ID: 999}, nil)
+		if ok {
+			t.Error("TrySubmit on full queue should return false")
+		}
+		// #region agent log
+		f, err := os.OpenFile(`E:\Qin\ai\new_docket_cut\debug-804b7d.log`, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+		if err == nil {
+			fmt.Fprintf(f, `{"sessionId":"804b7d","runId":"v4.7","hypothesisId":"H1","location":"queue_test.go:TrySubmitFull","message":"TrySubmit full queue","data":{"ok":%v},"timestamp":%d}`+"\n", ok, time.Now().UnixMilli())
+			_ = f.Close()
+		}
+		// #endregion
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("TrySubmit blocked on full queue (expected non-blocking)")
+	}
+	close(block)
 	q.Close()
 }
