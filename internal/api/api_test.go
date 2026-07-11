@@ -5945,15 +5945,6 @@ func TestStripRejectsPathOutsideDataDir(t *testing.T) {
 		t.Fatalf("request: %v", err)
 	}
 	defer resp.Body.Close()
-	// #region agent log
-	{
-		f, e := os.OpenFile(`E:\Qin\ai\new_docket_cut\debug-804b7d.log`, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-		if e == nil {
-			fmt.Fprintf(f, "{\"sessionId\":\"804b7d\",\"runId\":\"v4.8\",\"hypothesisId\":\"H1\",\"location\":\"api_test.go:TestStripRejectsPathOutsideDataDir\",\"message\":\"strip outside DataDir\",\"data\":{\"status\":%d},\"timestamp\":%d}\n", resp.StatusCode, time.Now().UnixMilli())
-			_ = f.Close()
-		}
-	}
-	// #endregion
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("strip outside DataDir want 403 got %d", resp.StatusCode)
 	}

@@ -106,4 +106,31 @@ describe("ExportedList", () => {
     expect(screen.getByRole("button", { name: "全部删除" })).toBeTruthy();
     expect(api.deleteAllExports).not.toHaveBeenCalled();
   });
+
+  // v4.9 P2-FE-1: A→B→C 竞态，旧 listExports 不覆盖新项目
+  it("v4.9: 快速切换 projectId 时旧 listExports 不覆盖新列表", async () => {
+    let resolveA!: (v: unknown) => void;
+    let resolveC!: (v: unknown) => void;
+    const pendingA = new Promise((r) => { resolveA = r; });
+    const pendingC = new Promise((r) => { resolveC = r; });
+    (api.listExports as unknown as ReturnType<typeof vi.fn>).mockImplementation((pid: number) => {
+      if (pid === 1) return pendingA;
+      if (pid === 2) return Promise.resolve([{ id: 20, project_id: 2, file: "/files/export/20.mp4", params: "{}", created_at: "2026-07-11T00:00:00Z", status: "done" }]);
+      return pendingC;
+    });
+    const { rerender } = render(<ExportedList projectId={1} />);
+    act(() => { rerender(<ExportedList projectId={2} />); });
+    act(() => { rerender(<ExportedList projectId={3} />); });
+    await act(async () => {
+      resolveC([{ id: 30, project_id: 3, file: "/files/export/30.mp4", params: "{}", created_at: "2026-07-11T00:00:00Z", status: "done" }]);
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    await waitFor(() => expect(screen.getByText("#30")).toBeTruthy());
+    await act(async () => {
+      resolveA(records);
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(screen.getByText("#30")).toBeTruthy();
+    expect(screen.queryByText("#2")).toBeNull();
+  });
 });

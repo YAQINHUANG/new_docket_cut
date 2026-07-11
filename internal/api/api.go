@@ -4766,7 +4766,7 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 				}
 				tcs[idx].Speed = item.Speed
 			default:
-				skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "unknown action: " + item.Action})
+				skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "unknown action"})
 			}
 		}
 		if len(planData.Items) > 0 && len(skipped) == len(planData.Items) {

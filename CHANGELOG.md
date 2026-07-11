@@ -2,6 +2,29 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v4.9] - 2026-07-11
+
+### 持续审查循环第 19 轮：4 维度深度对抗性审查（0 P0 + 2 P1 + 3 P2，5 修 + 埋点清理）
+
+**目标**：在 v4.8 收敛基础上关闭优雅关闭后 Queue 入队 panic，补 ExportedList/SourceBrowser 卸载竞态，同步 PWA；并移除 v4.8 调试埋点。
+
+#### 审查文档
+- `docs/review-v4.9-report.md`
+- `docs/review-v4.9-adversarial.md`（6 个新攻击面全部闭合，累计 76 个）
+
+#### R1 修复项
+- **P1-JOB-1** Queue `closed` 原子标志 + recover，Close 后入队安全
+- **P1-SW-1** CACHE_NAME → `v4.9-pwa-20260711`
+- **P2-FE-1** ExportedList `mountedRef` + `reqIdRef`
+- **P2-FE-2** SourceBrowser `mountedRef`
+- **P2-SEC-1** applyAIPlan unknown action 脱敏
+- **清理** 移除 v4.8 strip 测试调试埋点
+
+#### 验证
+- `go test ./... -count=1` ✅（13 包 ok）
+- `npx tsc -b` ✅
+- `npx vitest run` ✅（681 测试）
+
 ## [v4.8] - 2026-07-11
 
 ### 持续审查循环第 18 轮：4 维度深度对抗性审查（0 P0 + 3 P1 + 2 P2，5 修 + 埋点清理）

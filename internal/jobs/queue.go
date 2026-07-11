@@ -1,6 +1,9 @@
 package jobs
 
-import "log"
+import (
+	"log"
+	"sync/atomic"
+)
 
 type Job struct {
 	ID   int64
@@ -15,6 +18,7 @@ type item struct {
 type Queue struct {
 	ch      chan item
 	handler func(Job)
+	closed  atomic.Bool // v4.9: Close 后禁止再入队，避免向已关闭 channel 发送 panic
 }
 
 func New(workers int, handler func(Job)) *Queue {
@@ -41,10 +45,25 @@ func New(workers int, handler func(Job)) *Queue {
 	return q
 }
 
-func (q *Queue) Submit(j Job, done func()) { q.ch <- item{job: j, done: done} }
+func (q *Queue) Submit(j Job, done func()) {
+	if q.closed.Load() {
+		return
+	}
+	// 关闭竞态：Load 后 Close 仍可能 panic，recover 兜底 (v4.9 P1-JOB-1)
+	defer func() { _ = recover() }()
+	q.ch <- item{job: j, done: done}
+}
 
-// TrySubmit 非阻塞入队；通道已满时立即返回 false，避免 HTTP handler 被导入风暴挂死 (v4.7 P1-JOB-1)。
-func (q *Queue) TrySubmit(j Job, done func()) bool {
+// TrySubmit 非阻塞入队；通道已满或已关闭时立即返回 false，避免 HTTP handler 挂死/panic (v4.7/v4.9)。
+func (q *Queue) TrySubmit(j Job, done func()) (ok bool) {
+	if q.closed.Load() {
+		return false
+	}
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
 	select {
 	case q.ch <- item{job: j, done: done}:
 		return true
@@ -53,4 +72,8 @@ func (q *Queue) TrySubmit(j Job, done func()) bool {
 	}
 }
 
-func (q *Queue) Close() { close(q.ch) }
+func (q *Queue) Close() {
+	if q.closed.CompareAndSwap(false, true) {
+		close(q.ch)
+	}
+}

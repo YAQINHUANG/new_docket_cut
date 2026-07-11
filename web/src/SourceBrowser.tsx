@@ -38,20 +38,25 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
 
   // browse 请求序号防竞态：快速切换目录（A→B→A）时，旧请求的延迟响应不应覆盖新请求的结果 (M-2)
   const browseReqId = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   useEffect(() => {
     const reqId = ++browseReqId.current;
     browse(currentPath)
       .then((entries) => {
-        // 仅当本次请求仍是最新请求时才更新 state，避免乱序响应覆盖
-        if (reqId !== browseReqId.current) return;
+        // 仅当本次请求仍是最新请求且组件仍挂载时才更新 state
+        if (!mountedRef.current || reqId !== browseReqId.current) return;
         setEntries(entries);
       })
       .catch((e) => {
-        if (reqId !== browseReqId.current) return;
+        if (!mountedRef.current || reqId !== browseReqId.current) return;
         // P2-CORR-1: browse 失败不再静默吞掉，通过 onError 通知用户
         onError?.("目录读取失败: " + (e instanceof Error ? e.message : ""));
       });
-  }, [currentPath]);
+  }, [currentPath, onError]);
 
   // 列表变化后自动探测视频文件元数据（仅视频文件，并发限制 4 避免打爆服务器）
   // P1-PERF-6: 批量更新优化 —— 每批次（4 个文件）完成后一次性 setMetaCache，避免每个文件探测完成都触发整个列表重渲染
@@ -73,7 +78,7 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
           const m = await withTimeout(probeFile(f.path), 10000);
           return { path: f.path, meta: m };
         }));
-        if (cancelled || reqId !== metaReqId.current) return;
+        if (cancelled || !mountedRef.current || reqId !== metaReqId.current) return;
         // 批量合并：一个批次只调用一次 setState
         const newEntries: Record<string, FileMeta> = {};
         for (const r of results) {

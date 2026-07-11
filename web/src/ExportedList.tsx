@@ -15,10 +15,21 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey, 
   // 第一次点击 → confirmAll=true 显示"再次点击确认"，3 秒后自动复位
   const [confirmAll, setConfirmAll] = useState(false);
   const confirmAllTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const reqIdRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const reload = useCallback(async () => {
+    const reqId = ++reqIdRef.current;
     try {
-      setItems(await listExports(projectId));
+      const list = await listExports(projectId);
+      // v4.9 P2-FE-1: 卸载/切换项目后不覆盖 state
+      if (!mountedRef.current || reqId !== reqIdRef.current) return;
+      setItems(list);
     } catch { /* 忽略 */ }
   }, [projectId]);
 

@@ -1,6 +1,8 @@
 package jobs
 
 import (
+	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -91,4 +93,27 @@ func TestQueueTrySubmitFull(t *testing.T) {
 	}
 	close(block)
 	q.Close()
+}
+
+// TestQueueTrySubmitAfterClose v4.9 P1-JOB-1：Close 后 TrySubmit 返回 false 且不 panic。
+func TestQueueTrySubmitAfterClose(t *testing.T) {
+	q := New(1, func(j Job) {})
+	q.Close()
+	// 连续多次：验证幂等 Close + 关闭后入队安全
+	q.Close()
+	ok := q.TrySubmit(Job{ID: 1}, nil)
+	// #region agent log
+	{
+		f, err := os.OpenFile(`E:\Qin\ai\new_docket_cut\debug-804b7d.log`, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+		if err == nil {
+			fmt.Fprintf(f, `{"sessionId":"804b7d","runId":"v4.9","hypothesisId":"H1","location":"queue_test.go:TrySubmitAfterClose","message":"TrySubmit after Close","data":{"ok":%v},"timestamp":%d}`+"\n", ok, time.Now().UnixMilli())
+			_ = f.Close()
+		}
+	}
+	// #endregion
+	if ok {
+		t.Fatal("TrySubmit after Close should return false")
+	}
+	// Submit 也不应 panic
+	q.Submit(Job{ID: 2}, nil)
 }
