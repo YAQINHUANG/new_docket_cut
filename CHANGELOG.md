@@ -2,6 +2,26 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.3] - 2026-07-11
+
+### 持续审查循环第 23 轮：4 维度深度对抗性审查（0 P0 + 2 P1，2 修 + 埋点清理）
+
+**目标**：在 v5.2 收敛基础上关闭优雅关闭时 Wait* 阻塞至导入/导出硬超时的问题，同步 PWA；并移除 v5.2 调试埋点。
+
+#### 审查文档
+- `docs/review-v5.3-report.md`
+- `docs/review-v5.3-adversarial.md`（6 个新攻击面全部闭合，累计 100 个）
+
+#### R1 修复项
+- **P1-JOB-1** `shutdownCtx` + `BeginShutdown` + `jobContext`；导入/导出可被 SIGTERM 取消
+- **P1-SW-1** CACHE_NAME → `v5.3-pwa-20260711`
+- **清理** 移除 v5.2 WaitBackground 调试埋点
+
+#### 验证
+- `go test ./... -short -count=1` ✅（13 包 ok）
+- `npx tsc -b` ✅
+- `npx vitest run` pwa ✅
+
 ## [v5.2] - 2026-07-11
 
 ### 持续审查循环第 22 轮：4 维度深度对抗性审查（0 P0 + 2 P1 + 1 P2，3 修 + 埋点清理）

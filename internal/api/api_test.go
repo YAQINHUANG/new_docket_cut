@@ -6092,11 +6092,25 @@ func TestWaitBackgroundTracksTask(t *testing.T) {
 	if !ran.Load() {
 		t.Fatal("background task must run")
 	}
+}
+
+// TestBeginShutdownCancelsJobContext v5.3 P1-JOB-1：BeginShutdown 须取消 jobContext，避免 Wait* 卡死。
+func TestBeginShutdownCancelsJobContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &server{shutdownCtx: ctx, shutdownCancel: cancel}
+	jobCtx, jobCancel := s.jobContext(30 * time.Minute)
+	defer jobCancel()
+	s.BeginShutdown()
+	select {
+	case <-jobCtx.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("jobContext was not cancelled by BeginShutdown")
+	}
 	// #region agent log
 	{
 		f, err := os.OpenFile(`E:\Qin\ai\new_docket_cut\debug-804b7d.log`, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 		if err == nil {
-			fmt.Fprintf(f, `{"sessionId":"804b7d","runId":"v5.2","hypothesisId":"H1","location":"api_test.go:WaitBackground","message":"WaitBackground waited for task","data":{"ran":%v},"timestamp":%d}`+"\n", ran.Load(), time.Now().UnixMilli())
+			fmt.Fprintf(f, `{"sessionId":"804b7d","runId":"v5.3","hypothesisId":"H1","location":"api_test.go:BeginShutdown","message":"BeginShutdown cancelled jobContext","data":{"err":%q},"timestamp":%d}`+"\n", jobCtx.Err().Error(), time.Now().UnixMilli())
 			_ = f.Close()
 		}
 	}

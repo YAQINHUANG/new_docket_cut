@@ -97,6 +97,9 @@ type server struct {
 	importWG sync.WaitGroup
 	// bgWG 追踪导出 ffmpeg goroutine 与 AI 权重更新等后台写库任务 (v5.2 P1-JOB-1)。
 	bgWG sync.WaitGroup
+	// shutdownCtx 在 BeginShutdown 时取消，使导入/导出 ffmpeg 尽快退出，避免 Wait* 阻塞至硬超时 (v5.3 P1-JOB-1)。
+	shutdownCtx    context.Context
+	shutdownCancel context.CancelFunc
 }
 
 // loginFailInfo 记录单用户名的登录失败状态 (F14 安全)。
@@ -144,6 +147,7 @@ func newServerWithRoutes(d Deps) (*server, http.Handler) {
 		wsOriginPatterns = d.CORSAllowedOrigins
 	}
 	s := &server{d: d, exports: map[int64]*expState{}, cookieSameSite: d.CookieSameSite, wsOriginPatterns: wsOriginPatterns, loginFails: make(map[string]*loginFailInfo)}
+	s.shutdownCtx, s.shutdownCancel = context.WithCancel(context.Background())
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(gin.Recovery())
@@ -436,6 +440,22 @@ func (s *server) goBackground(fn func()) {
 // WaitBackground 等待导出与其它后台写库任务完成，须在 Store.Close 之前调用 (v5.2)。
 func (s *server) WaitBackground() {
 	s.bgWG.Wait()
+}
+
+// BeginShutdown 取消后台导入/导出 context，使 ffmpeg 尽快退出以便 Wait* 返回 (v5.3 P1-JOB-1)。
+func (s *server) BeginShutdown() {
+	if s.shutdownCancel != nil {
+		s.shutdownCancel()
+	}
+}
+
+// jobContext 返回受优雅关闭取消的超时 context；测试构造的空 server 回退 Background。
+func (s *server) jobContext(timeout time.Duration) (context.Context, context.CancelFunc) {
+	parent := context.Background()
+	if s.shutdownCtx != nil {
+		parent = s.shutdownCtx
+	}
+	return context.WithTimeout(parent, timeout)
 }
 
 func (s *server) createProject(c *gin.Context) {
@@ -751,7 +771,7 @@ func (s *server) processImport(src *store.Source, path, hash string, pid int64) 
 			s.pubProgress(pid, src.ID, "import", "failed")
 		}
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	ctx, cancel := s.jobContext(30 * time.Minute)
 	defer cancel()
 
 	// 1. probe (v2.6 P2-1: 使用 ProbeFn 注入模式，与 export handler line 880 一致，便于测试 mock)
@@ -1181,7 +1201,7 @@ func (s *server) export(c *gin.Context) {
 
 	// v3.8 P0-1: 修复 v3.7 P1-2 引入的回归——c.Request.Context() 在 handler
 	// 返回（ServeHTTP 结束）时即被取消，会导致 goroutine 内 ffmpeg 立即被 SIGKILL。
-	// 改用 context.Background()，与 processImport（line 675）对齐；60 分钟硬超时兜底。
+	// v5.3: 改用 jobContext（父为 shutdownCtx），HTTP 返回不取消；优雅关闭时 BeginShutdown 取消。
 	totalSec := 0.0
 	for _, clp := range ec {
 		sp := clp.Speed
@@ -1210,7 +1230,8 @@ func (s *server) export(c *gin.Context) {
 		}()
 		args := media.ExportArgsV2(ec, opts)
 		args = append(args, "-progress", "pipe:1")
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
+		// v5.3: 派生自 shutdownCtx，优雅关闭时取消以尽快结束 WaitBackground
+		ctx, cancel := s.jobContext(60 * time.Minute)
 		defer cancel()
 		err := media.RunWithRetry(3, func() error {
 			s.pubProgress(pid, rec.ID, "export", "running")
