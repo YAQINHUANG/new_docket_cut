@@ -6158,15 +6158,6 @@ func TestAppendClipUndoRemovesClip(t *testing.T) {
 	ur := post(fmt.Sprintf("/projects/%d/undo", proj.ID), `{}`)
 	ur.Body.Close()
 	afterUndo, _ := st.ListClips(proj.ID)
-	// #region agent log
-	{
-		f, err := os.OpenFile(`E:\Qin\ai\new_docket_cut\debug-804b7d.log`, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-		if err == nil {
-			fmt.Fprintf(f, `{"sessionId":"804b7d","runId":"v5.6","hypothesisId":"H1","location":"api_test.go:AppendClipUndo","message":"append undo clip counts","data":{"before":%d,"after":%d},"timestamp":%d}`+"\n", len(beforeUndo), len(afterUndo), time.Now().UnixMilli())
-			_ = f.Close()
-		}
-	}
-	// #endregion
 	if len(afterUndo) != 0 {
 		t.Fatalf("undo after append must remove clip, got %d clips", len(afterUndo))
 	}

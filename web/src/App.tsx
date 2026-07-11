@@ -18,15 +18,9 @@ export default function App() {
     setBootError(false);
     listProjects()
       .then(() => {
-        // #region agent log
-        fetch('http://127.0.0.1:7265/ingest/64104a82-6361-4e25-b909-29ba867002a8',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'804b7d'},body:JSON.stringify({sessionId:'804b7d',runId:'v5.6',hypothesisId:'H2',location:'App.tsx:sessionRestore',message:'session ok',data:{authed:true},timestamp:Date.now()})}).catch(()=>{});
-        // #endregion
         if (!cancelled) setAuthed(true);
       })
       .catch((e) => {
-        // #region agent log
-        fetch('http://127.0.0.1:7265/ingest/64104a82-6361-4e25-b909-29ba867002a8',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'804b7d'},body:JSON.stringify({sessionId:'804b7d',runId:'v5.6',hypothesisId:'H2',location:'App.tsx:sessionRestore',message:'session fail',data:{isAuth:e instanceof AuthError,name:e instanceof Error?e.name:typeof e},timestamp:Date.now()})}).catch(()=>{});
-        // #endregion
         if (cancelled) return;
         if (e instanceof AuthError) {
           setAuthed(false);
