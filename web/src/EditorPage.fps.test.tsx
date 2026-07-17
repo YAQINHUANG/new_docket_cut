@@ -24,9 +24,9 @@ vi.mock("./api", async (orig) => {
     listSources: vi.fn(() => Promise.resolve([
       { id: 10, status: "ready", proxy_path: "", duration_sec: 10, path: "/s/10.mp4", width: 1920, height: 1080, fps: 60 },
     ])),
-    listClips: vi.fn(() => Promise.resolve([
+    listClips: vi.fn(() => Promise.resolve({ clips: [
       { id: 1, source_id: 10, sort_order: 0, in_frame: 0, out_frame: 600 },
-    ])),
+    ], can_undo: false, can_redo: false })),
     listMarkers: vi.fn(() => Promise.resolve([])),
     listKeyframes: vi.fn(() => Promise.resolve([])),
     splitClip: splitClipMock,
@@ -50,9 +50,9 @@ describe("EditorPage fps", () => {
   it("H1: speed=2 片段在中线分割 → splitClip 收到的 at_frame 按源帧 1/2 处而非 1/4 处", async () => {
     // 重写 listClips mock 返回 speed=2 的片段
     const { listClips } = await import("./api");
-    (listClips as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+    (listClips as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ clips: [
       { id: 1, source_id: 10, sort_order: 0, in_frame: 0, out_frame: 600, speed: 2 },
-    ]);
+    ], can_undo: false, can_redo: false });
     render(<EditorPage projectId={1} onBack={() => {}} />);
     // 等 PreviewPlayer 拿到 fps(说明 clips 已加载并完成首次渲染)
     await waitFor(() => expect(previewProps?.fps).toBe(60));
@@ -69,9 +69,9 @@ describe("EditorPage fps", () => {
 
   it("H1: speed=0.5 片段在中线分割 → at_frame 按源帧 1/2 处", async () => {
     const { listClips } = await import("./api");
-    (listClips as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+    (listClips as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ clips: [
       { id: 1, source_id: 10, sort_order: 0, in_frame: 0, out_frame: 600, speed: 0.5 },
-    ]);
+    ], can_undo: false, can_redo: false });
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(previewProps?.fps).toBe(60));
     // speed=0.5 时片段时间线时长 = 10/0.5 = 20s；中线 = 10s
@@ -86,9 +86,9 @@ describe("EditorPage fps", () => {
 
   it("H1: speed=1 片段在中线分割 → at_frame 按源帧 1/2 处", async () => {
     const { listClips } = await import("./api");
-    (listClips as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+    (listClips as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ clips: [
       { id: 1, source_id: 10, sort_order: 0, in_frame: 0, out_frame: 600, speed: 1 },
-    ]);
+    ], can_undo: false, can_redo: false });
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(previewProps?.fps).toBe(60));
     // speed=1 时片段时间线时长 = 10s；中线 = 5s
@@ -103,9 +103,9 @@ describe("EditorPage fps", () => {
 
   it("H1: speed=4 片段在中线分割 → at_frame 按源帧 1/2 处", async () => {
     const { listClips } = await import("./api");
-    (listClips as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+    (listClips as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ clips: [
       { id: 1, source_id: 10, sort_order: 0, in_frame: 0, out_frame: 600, speed: 4 },
-    ]);
+    ], can_undo: false, can_redo: false });
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(previewProps?.fps).toBe(60));
     // speed=4 时片段时间线时长 = 10/4 = 2.5s；中线 = 1.25s

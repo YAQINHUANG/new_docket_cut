@@ -121,7 +121,7 @@ export const pasteClip = (pid: number, data: { source_id: number; in_frame: numb
 // O-08 跨项目粘贴：通过 quick_hash 在 target_project_id 项目查找匹配源后插入到当前项目
 export const pasteClipCrossProject = (pid: number, data: { target_project_id: number; quick_hash: string; in_frame: number; out_frame: number; after_clip_id: number }) =>
   post(apiUrl(`/api/projects/${pid}/clips/paste`), data).then(j<{ clips: Clip[] }>);
-export const listClips = (pid: number) => fetchWithTimeout(apiUrl(`/api/projects/${pid}/clips`), { credentials: "include" }).then(j<{ clips: Clip[] }>).then((r) => r.clips ?? []);
+export const listClips = (pid: number) => fetchWithTimeout(apiUrl(`/api/projects/${pid}/clips`), { credentials: "include" }).then(j<{ clips: Clip[]; can_undo?: boolean; can_redo?: boolean }>);
 // O-08 剪切：剪切=复制到剪贴板 state（由调用方维护）+ 调用 deleteClip API
 export const cutClip = (pid: number, cid: number) =>
   post(apiUrl(`/api/projects/${pid}/clips/${cid}/delete`)).then(j<{ clips: Clip[] }>);
@@ -148,6 +148,7 @@ export const redo = (pid: number) => post(apiUrl(`/api/projects/${pid}/redo`)).t
 // P0-5 v3.7 R3: 旧版 startExport 补 .then(j())，非 2xx 时正确解析后端 error 消息并抛错
 export const startExport = (pid: number) => post(apiUrl(`/api/projects/${pid}/export`)).then(j<{ status: string }>);
 export const exportStatus = (pid: number) => fetchWithTimeout(apiUrl(`/api/projects/${pid}/export`), { credentials: "include" }).then(j<{ status: string; file?: string; progress?: number; eta?: string }>);
+export const exportCheck = (pid: number) => fetchWithTimeout(apiUrl(`/api/projects/${pid}/export/check`), { credentials: "include" }).then(j<{ missing: number; fallback_proxy: number; ok: boolean }>);
 
 export type ExportParams = { resolution: string; fps: number; bitrate: string; vcodec: string };
 export type ExportRecord = { id: number; project_id: number; file: string; params: string; created_at: string; status: string };
@@ -162,6 +163,9 @@ export const deleteAllExports = (pid: number) =>
 
 // v2.8 切片93 O-19: mod_time 用于前端按日期排序（Unix 秒，可选兼容旧数据）
 export type BrowseEntry = { name: string; path: string; is_dir: boolean; size?: number; mod_time?: number };
+export type MediaRoot = { name: string; path: string };
+export const mediaRoots = () =>
+  fetchWithTimeout(apiUrl(`/api/media-roots`), { credentials: "include" }).then(j<{ roots: MediaRoot[] }>).then((r) => r.roots ?? []);
 export const browse = (path: string) =>
   fetchWithTimeout(apiUrl(`/api/browse?path=${encodeURIComponent(path)}`), { credentials: "include" }).then(j<{ entries: BrowseEntry[] }>).then((r) => r.entries ?? []);
 export const probeFile = (path: string) =>

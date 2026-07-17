@@ -15,9 +15,9 @@ vi.mock("./api", async (orig) => {
     listSources: vi.fn(() => Promise.resolve([
       { id: 10, status: "ready", proxy_path: "", duration_sec: 10, path: "/s/10.mp4", width: 1920, height: 1080 },
     ])),
-    listClips: vi.fn(() => Promise.resolve([
+    listClips: vi.fn(() => Promise.resolve({ clips: [
       { id: 1, source_id: 10, sort_order: 0, in_frame: 0, out_frame: 300 },
-    ])),
+    ], can_undo: false, can_redo: false })),
     listMarkers: vi.fn(() => Promise.resolve([])),
     listKeyframes: vi.fn(() => Promise.resolve([])),
     connectProgress: vi.fn(() => () => {}),

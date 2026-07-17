@@ -87,6 +87,10 @@ vi.mock("./api", () => ({
   exportStatus: vi.fn().mockResolvedValue({ status: "done", file: "/files/export/1.mp4" }),
   connectProgress: vi.fn().mockReturnValue(() => {}),
   browse: vi.fn().mockResolvedValue([]),
+  mediaRoots: vi.fn().mockResolvedValue([{ name: "Media", path: "/app/media" }]),
+  probeFile: vi.fn().mockResolvedValue(null),
+  uploadSource: vi.fn().mockResolvedValue({}),
+  fileFrameURL: (path: string) => `/api/file-frame?path=${encodeURIComponent(path)}`,
   splitClip: vi.fn().mockResolvedValue({}),
   deleteClip: vi.fn().mockResolvedValue({}),
   mergeNext: vi.fn().mockResolvedValue({}),
@@ -138,7 +142,35 @@ vi.mock("./Timeline", () => ({
 }));
 
 vi.mock("./ClipToolbar", () => ({
-  ClipToolbar: () => <div data-testid="cliptoolbar-mock" />,
+  ClipToolbar: ({ hasClip, onCut, onCopy, onPaste, onSplit, onDelete, onMerge, onDuplicate, onFreeze, onReplace, transformMode, onSetTransformMode }: {
+    hasClip: boolean;
+    onSplit?: () => void;
+    onDelete?: () => void;
+    onMerge?: () => void;
+    onDuplicate?: () => void;
+    onFreeze?: () => void;
+    onReplace?: () => void;
+    onCut?: () => void;
+    onCopy?: () => void;
+    onPaste?: () => void;
+    canPaste?: boolean;
+    transformMode?: string;
+    onSetTransformMode?: (mode: string) => void;
+  }) => (
+    <div data-testid="cliptoolbar-mock">
+      <button disabled={!hasClip} onClick={onSplit} style={{ minHeight: 30 }}>分割</button>
+      <button disabled={!hasClip} onClick={onDelete} style={{ minHeight: 30 }}>删除</button>
+      <button disabled={!hasClip} onClick={onMerge} style={{ minHeight: 30 }}>合并</button>
+      <button disabled={!hasClip} onClick={onCut} style={{ minHeight: 30 }}>剪切</button>
+      <button disabled={!hasClip} onClick={onCopy} style={{ minHeight: 30 }}>复制</button>
+      <button disabled={!hasClip} onClick={onPaste} style={{ minHeight: 30 }}>粘贴</button>
+      <button disabled={!hasClip} onClick={onDuplicate} style={{ minHeight: 30 }}>副本</button>
+      <button disabled={!hasClip} onClick={onFreeze} style={{ minHeight: 30 }}>❄ 定格</button>
+      <button disabled={!hasClip} onClick={onReplace} style={{ minHeight: 30 }}>替换</button>
+      <button disabled={!hasClip} onClick={() => onSetTransformMode?.(transformMode === 'scale' ? 'off' : 'scale')} style={{ minHeight: 30 }} aria-label="缩放模式">🔍 缩放</button>
+      <button disabled={!hasClip} onClick={() => onSetTransformMode?.(transformMode === 'rotate' ? 'off' : 'rotate')} style={{ minHeight: 30 }} aria-label="旋转模式">🔄 旋转</button>
+    </div>
+  ),
 }));
 
 vi.mock("./PreviewPlayer", () => ({
@@ -178,7 +210,7 @@ function resetMocks() {
   // v3.8 R2: 默认 mock 补全 quick_hash，与后端 Source 结构对齐（原缺失导致 FE-V38-012 守卫误拦截）
   mockListSources.mockResolvedValue([{ id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4", quick_hash: "abc" }]);
   mockListClips.mockReset();
-  mockListClips.mockResolvedValueOnce([]).mockResolvedValue([{ id: 9, source_id: 5, sort_order: 0, in_frame: 0, out_frame: 150 }]);
+  mockListClips.mockResolvedValueOnce({ clips: [], can_undo: false, can_redo: false }).mockResolvedValue({ clips: [{ id: 9, source_id: 5, sort_order: 0, in_frame: 0, out_frame: 150 }], can_undo: false, can_redo: false });
   mockAddKeyframe.mockReset();
   mockAddKeyframe.mockResolvedValue({ id: 1, clip_id: 9, property: "scale", time_sec: 0, value: 1, easing: "linear" });
   mockListKeyframes.mockReset();
@@ -265,7 +297,7 @@ describe("EditorPage 乐观更新失败回滚 (H2/H3)", () => {
     try {
       const clip = { ...TEST_CLIP, scale: 1.5, tx: 0.2, ty: -0.1, fit_mode: "custom" };
       mockListClips.mockReset();
-      mockListClips.mockResolvedValue([clip]);
+      mockListClips.mockResolvedValue({ clips: [clip], can_undo: false, can_redo: false });
       mockClipAtSec.mockReturnValue(clip);
 
       render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -287,7 +319,7 @@ describe("EditorPage 乐观更新失败回滚 (H2/H3)", () => {
 
   it("H2: handleSpeedChange 失败时回滚 speed 和 clips", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
     mockSetSpeed.mockRejectedValueOnce(new Error("network"));
 
@@ -309,7 +341,7 @@ describe("EditorPage 乐观更新失败回滚 (H2/H3)", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       mockListClips.mockReset();
-      mockListClips.mockResolvedValue([TEST_CLIP]);
+      mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
       mockClipAtSec.mockReturnValue(TEST_CLIP);
       mockSetVolume.mockRejectedValueOnce(new Error("network"));
 
@@ -336,7 +368,7 @@ describe("EditorPage 乐观更新失败回滚 (H2/H3)", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       mockListClips.mockReset();
-      mockListClips.mockResolvedValue([TEST_CLIP]);
+      mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
       mockClipAtSec.mockReturnValue(TEST_CLIP);
       mockSetTransform.mockRejectedValueOnce(new Error("network"));
 
@@ -364,7 +396,7 @@ describe("EditorPage 乐观更新失败回滚 (H2/H3)", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       mockListClips.mockReset();
-      mockListClips.mockResolvedValue([TEST_CLIP]);
+      mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
       mockClipAtSec.mockReturnValue(TEST_CLIP);
       mockSetTransform.mockRejectedValueOnce(new Error("network"));
 
@@ -391,7 +423,7 @@ describe("EditorPage 关键帧切换片段竞态 (H5)", () => {
     const CLIP_A = { ...TEST_CLIP, id: 9 };
     const CLIP_B = { ...TEST_CLIP, id: 10 };
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([CLIP_A]);
+    mockListClips.mockResolvedValue({ clips: [CLIP_A], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(CLIP_A);
 
     // 控制 addKeyframe 的 Promise，等手动 resolve 模拟网络延迟
@@ -445,7 +477,7 @@ describe("EditorPage 关键帧切换片段竞态 (H5)", () => {
     const CLIP_B = { ...TEST_CLIP, id: 92 };
     const CLIP_C = { ...TEST_CLIP, id: 93 };
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([CLIP_A]);
+    mockListClips.mockResolvedValue({ clips: [CLIP_A], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(CLIP_A);
 
     // 控制 addKeyframe 的 Promise，等手动 resolve 模拟网络延迟
@@ -503,7 +535,7 @@ describe("EditorPage AI 计划 (L-06)", () => {
 
   it("点击「生成 AI 计划」→ 调用 generateAIPlan API + Timeline 收到 planItems", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -528,7 +560,7 @@ describe("EditorPage AI 计划 (L-06)", () => {
 
   it("生成中显示「生成中...」loading 态 + 按钮禁用", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
     // 让 generateAIPlan 返回未 resolve 的 Promise，保持 loading 态
     let resolveGen!: (v: unknown) => void;
@@ -549,7 +581,7 @@ describe("EditorPage AI 计划 (L-06)", () => {
 
   it("generateAIPlan 失败 → 显示「AI 服务暂不可用，可重试」", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
     mockGenerateAIPlan.mockReset();
     mockGenerateAIPlan.mockRejectedValueOnce(new Error("network"));
@@ -569,7 +601,7 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
 
   it("切换 currentClip → 调用 getAISuggestion API", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -581,7 +613,7 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
 
   it("建议气泡显示 → 点击应用 → 调用 acceptAISuggestion + refresh", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
     // 返回 suggest_split 类型，at_sec=1.5 触发气泡显示
     mockGetAISuggestion.mockReset();
@@ -608,7 +640,7 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
 
   it("建议气泡显示 → 点击跳过 → 调用 rejectAISuggestion", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
     mockGetAISuggestion.mockReset();
     mockGetAISuggestion.mockResolvedValue({
@@ -631,7 +663,7 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
   // ---- L-05 审核修复测试 ----
   it("suggest_keep → 不渲染气泡", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
     mockGetAISuggestion.mockReset();
     // v3.8 R2: suggest_keep 后端不返回 suggestion_id，mock 应与之对齐（原 suggestion_id:1 是假阳性）
@@ -656,7 +688,7 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
     const CLIP_A = { ...TEST_CLIP, id: 91 };
     const CLIP_B = { ...TEST_CLIP, id: 92 };
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([CLIP_A, CLIP_B]);
+    mockListClips.mockResolvedValue({ clips: [CLIP_A, CLIP_B], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(CLIP_A);
 
     // CLIP_A 的建议延迟 resolve（模拟慢网络）
@@ -688,7 +720,7 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
 
   it("H2: 应用建议失败 → 不调用 acceptAISuggestion，suggestion 保持 pending", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
     mockGetAISuggestion.mockReset();
     mockGetAISuggestion.mockResolvedValue({ suggestion_id: 77, type: "suggest_rotate", message: "" });
@@ -715,7 +747,7 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
 
   it("M2: 应用建议成功 → 显示「已应用 AI 建议」toast", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
     mockGetAISuggestion.mockReset();
     mockGetAISuggestion.mockResolvedValue({ suggestion_id: 77, type: "suggest_rotate", message: "" });
@@ -739,7 +771,7 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
     mockListClips.mockReset();
     // clip 初始 rotation=270 → 270+90=360 → 取模后应为 0
     const CLIP_ROT270 = { ...TEST_CLIP, rotation: 270 };
-    mockListClips.mockResolvedValue([CLIP_ROT270]);
+    mockListClips.mockResolvedValue({ clips: [CLIP_ROT270], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(CLIP_ROT270);
     mockGetAISuggestion.mockReset();
     mockGetAISuggestion.mockResolvedValue({ suggestion_id: 78, type: "suggest_rotate", message: "" });
@@ -763,7 +795,7 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
   it("P2-F1: suggest_rotate 从 rotation=180 应用后 → rotation=270（正常累加）", async () => {
     mockListClips.mockReset();
     const CLIP_ROT180 = { ...TEST_CLIP, rotation: 180 };
-    mockListClips.mockResolvedValue([CLIP_ROT180]);
+    mockListClips.mockResolvedValue({ clips: [CLIP_ROT180], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(CLIP_ROT180);
     mockGetAISuggestion.mockReset();
     mockGetAISuggestion.mockResolvedValue({ suggestion_id: 79, type: "suggest_rotate", message: "" });
@@ -866,7 +898,7 @@ describe("EditorPage 跳剪辑点 / 首尾跳转 (O-18/O-22)", () => {
       { ...TEST_CLIP, id: 3 },
     ];
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue(CLIPS);
+    mockListClips.mockResolvedValue({ clips: CLIPS, can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(CLIPS[1]);
     mockClipStartsSec.mockReturnValue([0, 2, 4]);
     mockTotalSec.mockReturnValue(6);
@@ -892,7 +924,7 @@ describe("EditorPage 跳剪辑点 / 首尾跳转 (O-18/O-22)", () => {
       { ...TEST_CLIP, id: 3 },
     ];
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue(CLIPS);
+    mockListClips.mockResolvedValue({ clips: CLIPS, can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(CLIPS[1]);
     mockClipStartsSec.mockReturnValue([0, 2, 4]);
     mockTotalSec.mockReturnValue(6);
@@ -909,7 +941,7 @@ describe("EditorPage 跳剪辑点 / 首尾跳转 (O-18/O-22)", () => {
 
   it("O-22: handleJumpStart 跳到起点 → scrollSec = -centerOffset", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
     mockClipStartsSec.mockReturnValue([0]);
     mockTotalSec.mockReturnValue(5);
@@ -924,7 +956,7 @@ describe("EditorPage 跳剪辑点 / 首尾跳转 (O-18/O-22)", () => {
 
   it("O-22: handleJumpEnd 跳到末尾 → scrollSec = totalSec - centerOffset", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
     mockClipStartsSec.mockReturnValue([0]);
     mockTotalSec.mockReturnValue(6);
@@ -944,7 +976,7 @@ describe("EditorPage 剪切/跨项目粘贴 (O-08)", () => {
 
   it("O-08: handleCut 调用 cutClip API 并更新 clips", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
     mockCutClip.mockReset();
     mockCutClip.mockResolvedValue({ clips: [] });
@@ -959,7 +991,7 @@ describe("EditorPage 剪切/跨项目粘贴 (O-08)", () => {
   it("O-08: handlePasteCrossProject 调用 pasteClipCrossProject API", async () => {
     mockListClips.mockReset();
     // 当前项目有 1 个 clip + 1 个 source（quick_hash="abc"）
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockListSources.mockReset();
     mockListSources.mockResolvedValue([{ id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4", quick_hash: "abc" }]);
     mockClipAtSec.mockReturnValue(TEST_CLIP);
@@ -969,9 +1001,14 @@ describe("EditorPage 剪切/跨项目粘贴 (O-08)", () => {
       { id: 1, name: "Current" },
       { id: 2, name: "Target" },
     ]);
+    mockCutClip.mockReset();
+    mockCutClip.mockResolvedValue({ clips: [TEST_CLIP] });
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    // 先点击「剪切」按钮设置 cutClipboard
+    await act(async () => { fireEvent.click(screen.getByText("剪切")); });
+    await waitFor(() => expect(screen.getByText("已剪切")).toBeInTheDocument());
     // 点击「跨项目粘贴」按钮
     const btn = screen.getByText("跨项目粘贴");
     await act(async () => { fireEvent.click(btn); });
@@ -985,14 +1022,19 @@ describe("EditorPage 剪切/跨项目粘贴 (O-08)", () => {
   // v3.8 FE-V38-012: quickHash 为空时应阻止跨项目粘贴并提示错误
   it("FE-V38-012: quick_hash 为空时阻止跨项目粘贴", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     // source 无 quick_hash 字段
     mockListSources.mockReset();
     mockListSources.mockResolvedValue([{ id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4" }]);
     mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockCutClip.mockReset();
+    mockCutClip.mockResolvedValue({ clips: [TEST_CLIP] });
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    // 先点击「剪切」按钮设置 cutClipboard（quickHash 为空）
+    await act(async () => { fireEvent.click(screen.getByText("剪切")); });
+    await waitFor(() => expect(screen.getByText("已剪切")).toBeInTheDocument());
     const btn = screen.getByText("跨项目粘贴");
     await act(async () => { fireEvent.click(btn); });
     // 不应调用 API
@@ -1008,7 +1050,7 @@ describe("EditorPage 磁吸开关 (O-06)", () => {
 
   it("snapEnabled 默认为 true，按钮显示「磁吸开」", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -1019,7 +1061,7 @@ describe("EditorPage 磁吸开关 (O-06)", () => {
 
   it("点击「磁吸开」→ 切换为「磁吸关」+ snapEnabled=false", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -1031,7 +1073,7 @@ describe("EditorPage 磁吸开关 (O-06)", () => {
 
   it("issue10: toggleSnap 离线时不切换(只读守卫)", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
     // 模拟离线
     mockHealth.mockReset();
@@ -1057,7 +1099,7 @@ describe("EditorPage 审核修复 (O-18/O-22/O-08)", () => {
   // 用户要求缩减到 2/3 尺寸，minHeight 从 44 改为 30
   it("issue8a: 起点按钮 minHeight 为 30px(触摸目标达标)", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -1069,7 +1111,7 @@ describe("EditorPage 审核修复 (O-18/O-22/O-08)", () => {
 
   it("issue8a: 末尾按钮 minHeight 为 30px(触摸目标达标)", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -1079,7 +1121,7 @@ describe("EditorPage 审核修复 (O-18/O-22/O-08)", () => {
 
   it("issue8a: 剪切按钮 minHeight 为 30px(触摸目标达标)", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -1090,7 +1132,7 @@ describe("EditorPage 审核修复 (O-18/O-22/O-08)", () => {
   // issue8b: 离线时 4 个跳转 handler 不修改 scrollSec(只读守卫)
   it("issue8b: 离线时点击「起点」不修改 scrollSec", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
     mockHealth.mockReset();
     mockHealth.mockResolvedValue({ ok: false });
@@ -1108,7 +1150,7 @@ describe("EditorPage 审核修复 (O-18/O-22/O-08)", () => {
 
   it("issue8b: 离线时点击「末尾」不修改 scrollSec", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
     mockHealth.mockReset();
     mockHealth.mockResolvedValue({ ok: false });
@@ -1130,7 +1172,7 @@ describe("EditorPage 审核修复 (O-18/O-22/O-08)", () => {
       { ...TEST_CLIP, id: 3 },
     ];
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue(CLIPS);
+    mockListClips.mockResolvedValue({ clips: CLIPS, can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(CLIPS[1]);
     mockClipStartsSec.mockReturnValue([0, 2, 4]);
     mockHealth.mockReset();
@@ -1152,7 +1194,7 @@ describe("EditorPage 审核修复 (O-18/O-22/O-08)", () => {
       { ...TEST_CLIP, id: 3 },
     ];
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue(CLIPS);
+    mockListClips.mockResolvedValue({ clips: CLIPS, can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(CLIPS[1]);
     mockClipStartsSec.mockReturnValue([0, 2, 4]);
     mockHealth.mockReset();
@@ -1170,7 +1212,7 @@ describe("EditorPage 审核修复 (O-18/O-22/O-08)", () => {
   // issue9: cutClip 失败时 cutClipboard 清空(通过 toast + catch 块间接验证)
   it("issue9: cutClip 失败时显示「剪切失败」并清空剪贴板(失败不污染剪贴板)", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
     // cutClip 失败
     mockCutClip.mockReset();
@@ -1190,7 +1232,7 @@ describe("EditorPage 审核修复 (O-18/O-22/O-08)", () => {
   // issue9 补充: cutClip 成功时 cutClipboard 被写入(成功路径，与失败路径对照)
   it("issue9: cutClip 成功时显示「已剪切」(剪贴板写入在 API 成功后)", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
     mockCutClip.mockReset();
     mockCutClip.mockResolvedValueOnce({ clips: [] });
@@ -1216,7 +1258,7 @@ describe("EditorPage 离线 flush 守卫 (P1-B)", () => {
     try {
       const CLIP_A = { ...TEST_CLIP, id: 100 };
       mockListClips.mockReset();
-      mockListClips.mockResolvedValue([CLIP_A]);
+      mockListClips.mockResolvedValue({ clips: [CLIP_A], can_undo: false, can_redo: false });
       mockClipAtSec.mockReturnValue(CLIP_A);
       mockHealth.mockReset();
       mockHealth.mockResolvedValue({ ok: false });
@@ -1243,7 +1285,7 @@ describe("EditorPage 离线 flush 守卫 (P1-B)", () => {
     const CLIP_A = { ...TEST_CLIP, id: 100 };
     const CLIP_B = { ...TEST_CLIP, id: 200 };
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([CLIP_A, CLIP_B]);
+    mockListClips.mockResolvedValue({ clips: [CLIP_A, CLIP_B], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(CLIP_A);
     mockHealth.mockReset();
     mockHealth.mockResolvedValue({ ok: false });
@@ -1280,7 +1322,7 @@ describe("EditorPage 离线 flush 守卫 (P1-B)", () => {
   it("离线时 pendingRef 被保留，卸载时通过卸载 effect 补存 (P1-B)", async () => {
     const CLIP_A = { ...TEST_CLIP, id: 100 };
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([CLIP_A]);
+    mockListClips.mockResolvedValue({ clips: [CLIP_A], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(CLIP_A);
     mockHealth.mockReset();
     mockHealth.mockResolvedValue({ ok: false });
@@ -1310,7 +1352,7 @@ describe("EditorPage 离线 flush 守卫 (P1-B)", () => {
       const CLIP_A = { ...TEST_CLIP, id: 100 };
       const CLIP_B = { ...TEST_CLIP, id: 200 };
       mockListClips.mockReset();
-      mockListClips.mockResolvedValue([CLIP_A, CLIP_B]);
+      mockListClips.mockResolvedValue({ clips: [CLIP_A, CLIP_B], can_undo: false, can_redo: false });
       mockClipAtSec.mockReturnValue(CLIP_A);
 
       render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -1348,7 +1390,7 @@ describe("EditorPage 离线 flush 守卫 (P1-B)", () => {
       const CLIP_A = { ...TEST_CLIP, id: 100 };
       const CLIP_B = { ...TEST_CLIP, id: 200 };
       mockListClips.mockReset();
-      mockListClips.mockResolvedValue([CLIP_A, CLIP_B]);
+      mockListClips.mockResolvedValue({ clips: [CLIP_A, CLIP_B], can_undo: false, can_redo: false });
       mockClipAtSec.mockReturnValue(CLIP_A);
 
       render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -1437,7 +1479,7 @@ describe("EditorPage 11 个 useCallback 缺 online 依赖 (H-2)", () => {
   // 公共 setup：渲染组件 + 切到离线 + 清空 mock 调用记录
   async function setupOffline() {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -1579,7 +1621,7 @@ describe("EditorPage 拖动排序 onReorder (O-04)", () => {
       { ...TEST_CLIP, id: 3 },
     ];
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue(CLIPS);
+    mockListClips.mockResolvedValue({ clips: CLIPS, can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(CLIPS[0]);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -1605,7 +1647,7 @@ describe("EditorPage 拖动排序 onReorder (O-04)", () => {
       { ...TEST_CLIP, id: 3 },
     ];
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue(CLIPS);
+    mockListClips.mockResolvedValue({ clips: CLIPS, can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(CLIPS[2]);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -1626,7 +1668,7 @@ describe("EditorPage 拖动排序 onReorder (O-04)", () => {
   it("O-04: onReorder 位置不变 (toIndex === fromIdx) 不调用 moveClipDir", async () => {
     const CLIPS = [{ ...TEST_CLIP, id: 1 }];
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue(CLIPS);
+    mockListClips.mockResolvedValue({ clips: CLIPS, can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(CLIPS[0]);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -1704,7 +1746,7 @@ describe("EditorPage 源重链 (F-07)", () => {
 
   it("F-07: handleRelink 调用 relinkSource API 并刷新", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -1720,7 +1762,7 @@ describe("EditorPage 源重链 (F-07)", () => {
 
   it("F-07: 离线时 handleRelink 不调用 relinkSource API", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -1829,7 +1871,7 @@ describe("EditorPage Tab 模式 (Task 5)", () => {
   // v3.8 FE-V38-007: aspect 乐观更新失败时回滚到旧值
   it("FE-V38-007: setAspect API 失败时比例回滚到旧值并显示错误", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
     mockSetAspect.mockReset();
     mockSetAspect.mockRejectedValueOnce(new Error("server error"));
@@ -1910,7 +1952,7 @@ describe("EditorPage Tab 模式 (Task 5)", () => {
   // V39: 左移/右移/多选/批量删除移到移动 Tab；AI 计划移到 AI Tab
   it("左移/右移/多选按钮在移动 Tab 可见（从属性 Tab 移来）", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -1927,7 +1969,7 @@ describe("EditorPage Tab 模式 (Task 5)", () => {
 
   it("AI 计划按钮在 AI Tab 可见（从属性 Tab 移来）", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -1981,7 +2023,7 @@ describe("EditorPage 标记点端到端 (L-16 markers)", () => {
 
   it("handleAddMarker: 调用 addMarker API 后刷新 markers 列表", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -2004,7 +2046,7 @@ describe("EditorPage 标记点端到端 (L-16 markers)", () => {
 
   it("handleDeleteMarker: 调用 deleteMarker API 后刷新 markers 列表", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -2026,7 +2068,7 @@ describe("EditorPage 标记点端到端 (L-16 markers)", () => {
 
   it("undo 后 markers 列表刷新（mockListMarkers 返回空数组模拟 undo 清空 markers）", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
     // listMarkers 返回空数组（模拟 undo 后 markers 被清空）
     mockListMarkers.mockResolvedValue([]);
@@ -2185,7 +2227,7 @@ describe("EditorPage 切换项目清空 + refresh 竞态 (P2-9/P2-10)", () => {
     });
 
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue(CLIPS_A);
+    mockListClips.mockResolvedValue({ clips: CLIPS_A, can_undo: false, can_redo: false });
     mockListMarkers.mockReset();
     mockListMarkers.mockResolvedValue([]);
     mockClipAtSec.mockReturnValue(CLIPS_A[0]);
@@ -2304,7 +2346,7 @@ describe("EditorPage timer 清理 (K-2/K-4)", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       mockListClips.mockReset();
-      mockListClips.mockResolvedValue([TEST_CLIP]);
+      mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
       mockClipAtSec.mockReturnValue(TEST_CLIP);
 
       // wrap setTimeout/clearTimeout 记录 timeout=2000 的 timer id（即 errorTimerRef/lastActionTimerRef 的 timer）
@@ -2369,7 +2411,7 @@ describe("EditorPage timer 清理 (K-2/K-4)", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       mockListClips.mockReset();
-      mockListClips.mockResolvedValue([TEST_CLIP]);
+      mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
       mockClipAtSec.mockReturnValue(TEST_CLIP);
 
       // wrap setTimeout/clearTimeout 记录 timeout=2000 的 timer id
@@ -2440,7 +2482,7 @@ describe("EditorPage 适配模式切换弹窗确认 (切片95 O-11)", () => {
   it("切回 contain 时弹窗确认（transform 非默认时）→ 确认后重置变换并切换", async () => {
     const clip = { ...TEST_CLIP, scale: 2, tx: 0.1, ty: -0.1, rotation: 0, fit_mode: "custom" };
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([clip]);
+    mockListClips.mockResolvedValue({ clips: [clip], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(clip);
 
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
@@ -2469,7 +2511,7 @@ describe("EditorPage 适配模式切换弹窗确认 (切片95 O-11)", () => {
   it("切回 contain 时不弹窗（transform 已是默认时）→ 直接切换", async () => {
     const clip = { ...TEST_CLIP, scale: 1, tx: 0, ty: 0, rotation: 0, fit_mode: "custom" };
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([clip]);
+    mockListClips.mockResolvedValue({ clips: [clip], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(clip);
 
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
@@ -2492,7 +2534,7 @@ describe("EditorPage 适配模式切换弹窗确认 (切片95 O-11)", () => {
   it("弹窗取消时不切换 fit_mode（transform 非默认 + confirm 返回 false）", async () => {
     const clip = { ...TEST_CLIP, scale: 2, tx: 0.1, ty: 0, rotation: 0, fit_mode: "custom" };
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([clip]);
+    mockListClips.mockResolvedValue({ clips: [clip], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(clip);
 
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
@@ -2520,38 +2562,38 @@ describe("EditorPage 适配模式切换弹窗确认 (切片95 O-11)", () => {
 describe("EditorPage transformMode 集成 (切片97)", () => {
   beforeEach(() => { resetMocks(); });
 
-  // 初始 transformMode=false 通过 previewPropsHolder 验证
-  it("初始渲染时 transformMode=false 通过 previewProps 传递", async () => {
+  // 初始 transformMode='off' 通过 previewPropsHolder 验证
+  it("初始渲染时 transformMode='off' 通过 previewProps 传递", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(previewPropsHolder.current).not.toBeNull());
-    expect(previewPropsHolder.current!.transformMode).toBe(false);
+    expect(previewPropsHolder.current!.transformMode).toBe('off');
   });
 
-  // 通过 onToggleTransformMode(true) 切换后 previewProps.transformMode 变为 true
-  it("调用 onToggleTransformMode(true) → previewProps.transformMode 变为 true", async () => {
+  // 通过 onToggleTransformMode('scale') 切换后 previewProps.transformMode 变为 'scale'
+  it("调用 onToggleTransformMode('scale') → previewProps.transformMode 变为 'scale'", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([TEST_CLIP]);
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(previewPropsHolder.current).not.toBeNull());
-    expect(previewPropsHolder.current!.transformMode).toBe(false);
+    expect(previewPropsHolder.current!.transformMode).toBe('off');
 
-    const onToggle = previewPropsHolder.current!.onToggleTransformMode as (mode: boolean) => void;
-    act(() => { onToggle(true); });
+    const onToggle = previewPropsHolder.current!.onToggleTransformMode as (mode: 'off'|'scale'|'rotate') => void;
+    act(() => { onToggle('scale'); });
 
-    await waitFor(() => expect(previewPropsHolder.current!.transformMode).toBe(true));
+    await waitFor(() => expect(previewPropsHolder.current!.transformMode).toBe('scale'));
   });
 
   // transformMode 激活时 fitMode 切换被禁用（onFitModeChange 直接 return）
-  it("transformMode=true 时 onFitModeChange 不切换 fitMode（门控）", async () => {
+  it("transformMode='scale' 时 onFitModeChange 不切换 fitMode（门控）", async () => {
     const clip = { ...TEST_CLIP, fit_mode: "contain" };
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([clip]);
+    mockListClips.mockResolvedValue({ clips: [clip], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(clip);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -2560,9 +2602,9 @@ describe("EditorPage transformMode 集成 (切片97)", () => {
     const initialFitMode = paramPropsHolder.current!.fitMode;
 
     // 先激活 transformMode
-    const onToggle = previewPropsHolder.current!.onToggleTransformMode as (mode: boolean) => void;
-    act(() => { onToggle(true); });
-    await waitFor(() => expect(previewPropsHolder.current!.transformMode).toBe(true));
+    const onToggle = previewPropsHolder.current!.onToggleTransformMode as (mode: 'off'|'scale'|'rotate') => void;
+    act(() => { onToggle('scale'); });
+    await waitFor(() => expect(previewPropsHolder.current!.transformMode).toBe('scale'));
 
     // 在 transformMode 激活时切换 fitMode → 应被门控忽略
     const onFitModeChange = paramPropsHolder.current!.onFitModeChange as (mode: string) => void;
@@ -2572,11 +2614,11 @@ describe("EditorPage transformMode 集成 (切片97)", () => {
     expect(paramPropsHolder.current!.fitMode).toBe(initialFitMode);
   });
 
-  // transformMode 通过 onToggleTransformMode(false) 关闭后恢复 fitMode 切换
+  // transformMode 通过 onToggleTransformMode('off') 关闭后恢复 fitMode 切换
   it("transformMode 关闭后 onFitModeChange 恢复切换能力", async () => {
     const clip = { ...TEST_CLIP, scale: 1, tx: 0, ty: 0, rotation: 0, fit_mode: "contain" };
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([clip]);
+    mockListClips.mockResolvedValue({ clips: [clip], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(clip);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -2584,13 +2626,13 @@ describe("EditorPage transformMode 集成 (切片97)", () => {
     await waitFor(() => expect(paramPropsHolder.current).not.toBeNull());
 
     // 激活 transformMode
-    const onToggle = previewPropsHolder.current!.onToggleTransformMode as (mode: boolean) => void;
-    act(() => { onToggle(true); });
-    await waitFor(() => expect(previewPropsHolder.current!.transformMode).toBe(true));
+    const onToggle = previewPropsHolder.current!.onToggleTransformMode as (mode: 'off'|'scale'|'rotate') => void;
+    act(() => { onToggle('scale'); });
+    await waitFor(() => expect(previewPropsHolder.current!.transformMode).toBe('scale'));
 
     // 关闭 transformMode
-    act(() => { onToggle(false); });
-    await waitFor(() => expect(previewPropsHolder.current!.transformMode).toBe(false));
+    act(() => { onToggle('off'); });
+    await waitFor(() => expect(previewPropsHolder.current!.transformMode).toBe('off'));
 
     // 现在切换 fitMode 应生效（transform 默认，不弹窗）
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
@@ -2607,16 +2649,16 @@ describe("EditorPage transformMode 集成 (切片97)", () => {
   it("切换 transformMode 不重置 transform（仅切换模式）", async () => {
     const clip = { ...TEST_CLIP, scale: 1.5, tx: 0.1, ty: 0.2, rotation: 30, fit_mode: "custom" };
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([clip]);
+    mockListClips.mockResolvedValue({ clips: [clip], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(clip);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(previewPropsHolder.current).not.toBeNull());
     await waitFor(() => expect((previewPropsHolder.current!.transform as { scale?: number }).scale).toBe(1.5));
 
-    const onToggle = previewPropsHolder.current!.onToggleTransformMode as (mode: boolean) => void;
-    act(() => { onToggle(true); });
-    await waitFor(() => expect(previewPropsHolder.current!.transformMode).toBe(true));
+    const onToggle = previewPropsHolder.current!.onToggleTransformMode as (mode: 'off'|'scale'|'rotate') => void;
+    act(() => { onToggle('scale'); });
+    await waitFor(() => expect(previewPropsHolder.current!.transformMode).toBe('scale'));
 
     // transform 不变
     const t = previewPropsHolder.current!.transform as { scale?: number; tx?: number; ty?: number; rotation?: number };
@@ -2626,12 +2668,12 @@ describe("EditorPage transformMode 集成 (切片97)", () => {
     expect(t.rotation).toBe(30);
   });
 
-  // 切换 currentClip → transformMode 自动重置为 false（避免变换手势跨片段污染）
-  it("切换 currentClip → transformMode 重置为 false（避免跨片段污染）", async () => {
+  // 切换 currentClip → transformMode 自动重置为 'off'（避免变换手势跨片段污染）
+  it("切换 currentClip → transformMode 重置为 'off'（避免跨片段污染）", async () => {
     const CLIP_A = { ...TEST_CLIP, id: 9 };
     const CLIP_B = { ...TEST_CLIP, id: 10 };
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([CLIP_A, CLIP_B]);
+    mockListClips.mockResolvedValue({ clips: [CLIP_A, CLIP_B], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(CLIP_A);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -2639,16 +2681,16 @@ describe("EditorPage transformMode 集成 (切片97)", () => {
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
 
     // 激活变换模式
-    const onToggle = previewPropsHolder.current!.onToggleTransformMode as (mode: boolean) => void;
-    act(() => { onToggle(true); });
-    await waitFor(() => expect(previewPropsHolder.current!.transformMode).toBe(true));
+    const onToggle = previewPropsHolder.current!.onToggleTransformMode as (mode: 'off'|'scale'|'rotate') => void;
+    act(() => { onToggle('scale'); });
+    await waitFor(() => expect(previewPropsHolder.current!.transformMode).toBe('scale'));
 
     // 切换 currentClip 到 CLIP_B（通过 timeline onScroll 触发 scrollSec 变化 → currentClip 重新计算）
     mockClipAtSec.mockReturnValue(CLIP_B);
     act(() => { (timelinePropsHolder.current!.onScroll as (s: number) => void)(0.5); });
 
-    // 切换片段后 transformMode 应被重置为 false
-    await waitFor(() => expect(previewPropsHolder.current!.transformMode).toBe(false));
+    // 切换片段后 transformMode 应被重置为 'off'
+    await waitFor(() => expect(previewPropsHolder.current!.transformMode).toBe('off'));
   });
 });
 
@@ -2665,7 +2707,7 @@ describe("EditorPage D16 对抗性回归 (v3.4)", () => {
   it("D4: handleAddKeyframe 在 timeInClip > clipDur 时 → timeInClip 被钳到 clipDur（非 virtual pass）", async () => {
     const clip = { ...TEST_CLIP, id: 9, in_frame: 0, out_frame: 150 }; // 5s @ 30fps
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([clip]);
+    mockListClips.mockResolvedValue({ clips: [clip], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(clip);
     mockTotalSec.mockReturnValue(5);
     // 关键：clipDurSec 返回 1（模拟短片段），使 timeInClip(1.75) > clipDur(1) → 钳制必须触发
@@ -2690,7 +2732,7 @@ describe("EditorPage D16 对抗性回归 (v3.4)", () => {
   it("D5: handleBatchDelete 双击 → batchDeleteClips 只被调用 1 次", async () => {
     const clip = { ...TEST_CLIP, id: 9 };
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([clip]);
+    mockListClips.mockResolvedValue({ clips: [clip], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(clip);
 
     // 控制 batchDeleteClips 的 Promise，等手动 resolve
@@ -2727,7 +2769,7 @@ describe("EditorPage D16 对抗性回归 (v3.4)", () => {
   it("D6: onScroll(999) 当 totalSec=6 → scrollSec 钳到 6-3.25=2.75", async () => {
     const CLIPS = [{ ...TEST_CLIP, id: 1 }, { ...TEST_CLIP, id: 2 }, { ...TEST_CLIP, id: 3 }];
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue(CLIPS);
+    mockListClips.mockResolvedValue({ clips: CLIPS, can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(CLIPS[0]);
     mockClipStartsSec.mockReturnValue([0, 2, 4]);
     mockTotalSec.mockReturnValue(6);
@@ -2742,7 +2784,7 @@ describe("EditorPage D16 对抗性回归 (v3.4)", () => {
 
   it("D6: totalSec=0(空项目) → scrollSec 不被锁死，可自由滚动", async () => {
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([]);
+    mockListClips.mockResolvedValue({ clips: [], can_undo: false, can_redo: false });
     mockTotalSec.mockReturnValue(0);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -2757,7 +2799,7 @@ describe("EditorPage D16 对抗性回归 (v3.4)", () => {
   it("D6: totalSec=2 < centerOffsetSec=3.25 → scrollSec 不被锁到负值（P1-7 v3.5）", async () => {
     const clip = { ...TEST_CLIP, id: 9, in_frame: 0, out_frame: 60 }; // 2s @ 30fps
     mockListClips.mockReset();
-    mockListClips.mockResolvedValue([clip]);
+    mockListClips.mockResolvedValue({ clips: [clip], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(clip);
     mockTotalSec.mockReturnValue(2); // timelineEndSec=2 < centerOffsetSec=3.25
 

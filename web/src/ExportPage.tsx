@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, memo, lazy, Suspense } from "react";
 import type { ExportParams, ActionReport } from "./api";
-import { startExportV2, exportStatus, getActionReport, exportFileURL } from "./api";
+import { startExportV2, exportStatus, getActionReport, exportFileURL, exportCheck } from "./api";
 import { ExportedList } from "./ExportedList";
 // 懒加载：操作摘要面板仅在用户点击查看时加载，减少初始 bundle 大小
 const ActionSummaryPanel = lazy(() => import("./ActionSummaryPanel").then(m => ({ default: m.ActionSummaryPanel })));
@@ -49,6 +49,10 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   // 防双击触发双导出：setStatus("running") 是异步状态更新，DOM disabled 更新前
   // 第二次 click 仍会触发 onClick → run()，用 ref 同步守卫拦截 (M-4)
   const exportingRef = useRef(false);
+  // 导出前检查结果：当 fallbackProxy>0 时弹窗确认是否用 720p proxy 继续
+  const [exportCheckResult, setExportCheckResult] = useState<{ missing: number; fallback_proxy: number } | null>(null);
+  // 用户确认降级导出后，跳过检查直接执行；downscale 参数透传(降参重试场景)
+  const pendingDownscaleRef = useRef<number | undefined>(undefined);
   const resOptions = useMemo(() => resolutionOptions(aspect), [aspect]);
   // 当前所选档位的实际输出宽高（用于导出摘要）
   const outTier = RESOLUTION_TIERS.find((t) => t.label === resolution);
@@ -76,7 +80,54 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     return { resolution, fps, bitrate, vcodec };
   }
 
+  // 导出入口：先调用 exportCheck 检测源文件可用性
+  // - missing>0 且无 proxy：直接失败提示
+  // - fallback_proxy>0：弹窗询问是否用 720p proxy 继续
+  // - ok：直接导出
   async function run(downscale?: number) {
+    if (exportingRef.current) return;
+    if (exportCheckResult) return;
+    exportingRef.current = true;
+    try {
+      const r = await exportCheck(projectId);
+      if (!mountedRef.current) { exportingRef.current = false; return; }
+      if (r.missing > 0) {
+        setStatus("failed");
+        setErrorMessage(`有 ${r.missing} 个片段的源文件缺失且无代理文件可用，无法导出。请重新上传或重链源文件。`);
+        exportingRef.current = false;
+        return;
+      }
+      if (r.fallback_proxy > 0) {
+        pendingDownscaleRef.current = downscale;
+        setExportCheckResult({ missing: r.missing, fallback_proxy: r.fallback_proxy });
+        return;
+      }
+    } catch (e) {
+      console.warn("exportCheck failed, fallback to direct export:", e instanceof Error ? e.message : e);
+      pendingDownscaleRef.current = undefined;
+    }
+    exportingRef.current = false;
+    await doExport(downscale);
+  }
+
+  // 用户确认用 proxy 降级导出
+  async function confirmFallbackExport() {
+    const ds = pendingDownscaleRef.current;
+    pendingDownscaleRef.current = undefined;
+    setExportCheckResult(null);
+    exportingRef.current = false;
+    await doExport(ds);
+  }
+
+  // 用户取消降级导出
+  function cancelFallbackExport() {
+    pendingDownscaleRef.current = undefined;
+    setExportCheckResult(null);
+    exportingRef.current = false;
+  }
+
+  // 实际执行导出（已通过检查或用户已确认）。startExportV2 + 启动轮询。
+  async function doExport(downscale?: number) {
     // M-4：防双击触发双导出。ref 同步守卫，第二次调用直接返回。
     if (exportingRef.current) return;
     exportingRef.current = true;
@@ -172,7 +223,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       </div>
 
       <div style={{ marginTop: 8, display: "flex", gap: 8 }}>
-        <button disabled={!canExport || status === "running"} onClick={() => run()} style={{ minHeight: 36, fontSize: 14, padding: "8px 16px" }}>
+        <button disabled={!canExport || status === "running" || !!exportCheckResult} onClick={() => run()} style={{ minHeight: 36, fontSize: 14, padding: "8px 16px" }}>
           {status === "running" ? "导出中…" : "开始导出"}
         </button>
         <button onClick={() => setShowSummary((v) => !v)} style={{ minHeight: 30, fontSize: 12, padding: "6px 8px" }}>操作摘要</button>
@@ -197,6 +248,23 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
           {errorMessage && <div style={{ color: "#ff453a", fontSize: 12, marginTop: 2 }}>{errorMessage}</div>}
           <button onClick={() => run()} style={{ minHeight: 30, fontSize: 12, padding: "6px 8px" }}>重试</button>
           <button onClick={() => run(DOWNSCALE_RETRY_SHORT)} style={{ marginLeft: 6, minHeight: 30, fontSize: 12, padding: "6px 8px" }}>降参重试(1080p)</button>
+        </div>
+      )}
+      {/* 导出前检查：部分源文件缺失但有 720p proxy 可用，弹窗询问是否降级导出 */}
+      {exportCheckResult && (
+        <div style={{ marginTop: 8, padding: 10, background: "#3a2a10", border: "1px solid #ff9800", borderRadius: 8, fontSize: 12 }}>
+          <div style={{ color: "#ffb74d", fontWeight: "bold", marginBottom: 6 }}>⚠ 源文件缺失提示</div>
+          <div style={{ color: "#ddd", marginBottom: 8 }}>
+            有 <b>{exportCheckResult.fallback_proxy}</b> 个片段的源文件缺失，将使用 720p 代理文件导出，画质可能降低。是否继续导出？
+          </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button onClick={confirmFallbackExport} style={{ minHeight: 32, fontSize: 13, padding: "6px 14px", background: "#ff9800", color: "#000", border: "none", borderRadius: 4, cursor: "pointer" }}>
+              继续导出（720p）
+            </button>
+            <button onClick={cancelFallbackExport} style={{ minHeight: 32, fontSize: 13, padding: "6px 14px", background: "#444", color: "#ddd", border: "none", borderRadius: 4, cursor: "pointer" }}>
+              取消
+            </button>
+          </div>
         </div>
       )}
       {status === "done" && file && (

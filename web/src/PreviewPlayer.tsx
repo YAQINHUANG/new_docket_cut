@@ -34,7 +34,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   tint = 0,
   keyframes = [],
   showProgress = false,
-  transformMode = false,
+  transformMode = 'off' as const,
   onToggleTransformMode,
 }: {
   clips: Clip[];
@@ -56,12 +56,9 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   temperature?: number;
   tint?: number;
   keyframes?: Keyframe[];
-  // 进度条开关：仅在剪辑 Tab 显示，其他 Tab 迷你预览默认隐藏
   showProgress?: boolean;
-  // v2.8 切片95: 变换模式门控（受控 prop，由 EditorPage 管理 state）
-  transformMode?: boolean;
-  // v2.8 切片95: 切换变换模式（30s 无操作自动退出时调用 false）
-  onToggleTransformMode?: (mode: boolean) => void;
+  transformMode?: 'off' | 'scale' | 'rotate';
+  onToggleTransformMode?: (mode: 'off' | 'scale' | 'rotate') => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const bgVideoRef = useRef<HTMLVideoElement>(null); // 模糊背景层视频
@@ -367,14 +364,14 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       clearTimeout(transformModeTimer.current);
       transformModeTimer.current = null;
     }
-    if (transformMode && onToggleTransformMode) {
+    if (transformMode !== 'off' && onToggleTransformMode) {
       transformModeTimer.current = setTimeout(() => {
-        onToggleTransformMode(false);
+        onToggleTransformMode('off');
       }, 30000);
     }
   }, [transformMode, onToggleTransformMode]);
   useEffect(() => {
-    if (transformMode) {
+    if (transformMode !== 'off') {
       resetTransformModeTimer();
     } else if (transformModeTimer.current) {
       clearTimeout(transformModeTimer.current);
@@ -438,53 +435,47 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       gestureRef.current.pointerStart.set(e.pointerId, { x: e.clientX, y: e.clientY });
       const updatedAll = [...gestureRef.current.pointerStart.values()];
 
-      // v2.8 切片94: 双指水平滑动 → 帧步进（非变换模式时）
-      if (!transformMode && !gestureRef.current.frameSwipeTriggered) {
+      if (transformMode === 'off' && !gestureRef.current.frameSwipeTriggered) {
         const dx = Math.abs(updatedAll[1].x - updatedAll[0].x);
         const dy = Math.abs(updatedAll[1].y - updatedAll[0].y);
-        // 两指水平距离 >40px 且垂直差 <30px（近水平滑动）
         if (dx > 40 && dy < 30) {
           const direction = (updatedAll[1].x - updatedAll[0].x) > 0 ? 1 : -1;
           handleStep(direction);
           hapticLight();
           gestureRef.current.frameSwipeTriggered = true;
-          return; // 不再走 pinch 逻辑
+          return;
         }
       }
 
-      // 现有 pinch 逻辑（变换模式时）
-      if (transformMode && onTransformChange) {
+      if (transformMode !== 'off' && onTransformChange) {
         const st = gestureRef.current.startTransform;
-        const dist = Math.hypot(updatedAll[0].x - updatedAll[1].x, updatedAll[0].y - updatedAll[1].y);
-        const ratio = gestureRef.current.startDist > 0 ? dist / gestureRef.current.startDist : 1;
-        // v2.8 切片98修复 P0-1: 合并 scale+rotation 为单次 onTransformChange，避免 scale 被覆盖
-        let next = applyScale(st, st.scale, ratio);
-        // v2.8 切片95: 双指旋转检测（pinch 之后，组合手势）
-        const currentAngle = Math.atan2(updatedAll[1].y - updatedAll[0].y, updatedAll[1].x - updatedAll[0].x) * 180 / Math.PI;
-        let angleDelta = currentAngle - gestureRef.current.startAngle;
-        // v2.8 切片98修复 P1-1: 归一化到 [-180, 180]，防止跨边界时角度计算错误
-        if (angleDelta > 180) angleDelta -= 360;
-        else if (angleDelta < -180) angleDelta += 360;
-        if (Math.abs(angleDelta) > 1) { // 防抖：>1度才触发
-          next = applyRotation(next, next.rotation, angleDelta);
+        let next = st;
+        if (transformMode === 'scale') {
+          const dist = Math.hypot(updatedAll[0].x - updatedAll[1].x, updatedAll[0].y - updatedAll[1].y);
+          const ratio = gestureRef.current.startDist > 0 ? dist / gestureRef.current.startDist : 1;
+          next = applyScale(st, st.scale, ratio);
+        } else if (transformMode === 'rotate') {
+          const currentAngle = Math.atan2(updatedAll[1].y - updatedAll[0].y, updatedAll[1].x - updatedAll[0].x) * 180 / Math.PI;
+          let angleDelta = currentAngle - gestureRef.current.startAngle;
+          if (angleDelta > 180) angleDelta -= 360;
+          else if (angleDelta < -180) angleDelta += 360;
+          if (Math.abs(angleDelta) > 1) {
+            next = applyRotation(st, st.rotation, angleDelta);
+          }
         }
         onTransformChange(next);
-        // 手势触发后续期 30s 计时器
         resetTransformModeTimer();
       }
-    } else if (transformMode && onTransformChange) {
-      // 现有单指 pan 逻辑（变换模式时）
+    } else if (transformMode !== 'off' && onTransformChange) {
       const st = gestureRef.current.startTransform;
       const dx = e.clientX - gestureRef.current.startX;
       const dy = e.clientY - gestureRef.current.startY;
-      // v4.2 P1-FE-3: 使用手势开始时缓存的容器尺寸，避免每帧 getBoundingClientRect 强制回流
       const cw = gestureRef.current.containerW;
       const ch = gestureRef.current.containerH;
       const dxRatio = cw > 0 ? dx / cw : dx / 200;
       const dyRatio = ch > 0 ? dy / ch : dy / 200;
       if (Math.abs(dxRatio) > 0.005 || Math.abs(dyRatio) > 0.005) {
         onTransformChange(applyPan(st, dxRatio, dyRatio));
-        // v2.8 切片95: 手势触发后续期 30s 计时器
         resetTransformModeTimer();
       }
     }
@@ -539,14 +530,14 @@ export const PreviewPlayer = memo(function PreviewPlayer({
         touchAction: "none",
         width: "100%",
         height: "100%",
-        // v2.8 切片95: 变换模式视觉指示（蓝色边框）
-        border: transformMode ? "2px solid #4a90d9" : "none",
+        border: transformMode !== 'off' ? `2px solid ${transformMode === 'scale' ? '#4a90d9' : '#e67e22'}` : "none",
         boxSizing: "border-box",
       }}
     >
-      {/* v2.8 切片95: 变换模式角标 */}
-      {transformMode && (
-        <div style={{ position: "absolute", top: 4, left: 4, background: "#4a90d9", color: "white", fontSize: 11, padding: "2px 6px", borderRadius: 3, pointerEvents: "none", zIndex: 5 }}>变换模式</div>
+      {transformMode !== 'off' && (
+        <div style={{ position: "absolute", top: 4, left: 4, background: transformMode === 'scale' ? "#4a90d9" : "#e67e22", color: "white", fontSize: 11, padding: "2px 6px", borderRadius: 3, pointerEvents: "none", zIndex: 5 }}>
+          {transformMode === 'scale' ? "🔍 缩放模式" : "🔄 旋转模式"}
+        </div>
       )}
       {/* 模糊背景层：fitMode==="blur" 时铺满容器，提供模糊背景填充(L-09) */}
       {source && fitMode === "blur" && (

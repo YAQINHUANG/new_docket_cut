@@ -283,6 +283,8 @@ func (s *server) registerRoutes(r *gin.Engine) {
 	authed.DELETE("/projects/:id/orphans/:sid", s.deleteOrphanSourceHandler) // 切片42 孤儿源清理
 	authed.DELETE("/exports/:eid", s.deleteExportHandler)
 	authed.GET("/browse", s.browseHandler)
+	authed.GET("/media-roots", s.mediaRootsHandler)
+	authed.GET("/projects/:id/export/check", s.exportCheckHandler)
 	authed.GET("/probe-file", s.probeFileHandler)
 	// 预览未导入的文件：复用 pathAllowed 校验防路径穿越，c.File 支持 Range 请求
 	authed.GET("/preview-file", s.previewFileHandler)
@@ -910,15 +912,19 @@ func (s *server) processImport(src *store.Source, path, hash string, pid int64) 
 	}
 	s.pubProgress(pid, src.ID, "complete", "ready")
 
-	// D13 v3.4: 导入流水线成功后删除 uploads 原文件（proxy720/480/strips/waveform 已基于其生成）。
-	// 消除 /files/uploads/* 的 IDOR 攻击面（多用户场景下用户 B 可猜测时间戳+文件名读取 A 的上传）。
-	// 仅删除 DataDir/uploads/ 下的文件（不影响 media_roots 下的导入文件，那些是用户自有文件）。
+	// 清理 uploads 目录中的非视频文件（视频文件保留供导出使用）。
 	uploadDir := filepath.Join(s.d.DataDir, "uploads")
 	if absPath, err := filepath.Abs(path); err == nil {
 		if absUpload, err := filepath.Abs(uploadDir); err == nil {
 			if rel, err := filepath.Rel(absUpload, absPath); err == nil && !strings.HasPrefix(rel, "..") && rel != "." {
-				if err := os.Remove(absPath); err != nil {
-					log.Printf("D13: delete upload original failed src=%d path=%s: %v", src.ID, absPath, err)
+				ext := strings.ToLower(filepath.Ext(absPath))
+				videoExts := map[string]bool{".mp4": true, ".mov": true, ".mkv": true, ".avi": true, ".webm": true, ".m4v": true, ".3gp": true, ".flv": true, ".wmv": true, ".ts": true, ".mts": true}
+				if !videoExts[ext] {
+					if err := os.Remove(absPath); err != nil {
+						log.Printf("cleanup non-video file failed src=%d path=%s: %v", src.ID, absPath, err)
+					} else {
+						log.Printf("cleanup non-video file: %s (not a video format)", absPath)
+					}
 				}
 			}
 		}
@@ -1010,7 +1016,6 @@ func (s *server) appendClip(c *gin.Context) {
 
 func (s *server) listClips(c *gin.Context) {
 	pid := pathID(c)
-	// 校验项目归属当前用户 (P1-5)
 	if _, ok := s.projectBelongsToUser(pid); !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
@@ -1020,7 +1025,8 @@ func (s *server) listClips(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"clips": list})
+	canUndo, canRedo := s.d.Store.CanUndoRedo(pid)
+	c.JSON(http.StatusOK, gin.H{"clips": list, "can_undo": canUndo, "can_redo": canRedo})
 }
 
 // export 从源按时间裁剪并应用每片段变换，拼接原音，按参数编码导出成片。
@@ -1136,12 +1142,20 @@ func (s *server) export(c *gin.Context) {
 	for i := range clips {
 		i, src := i, sources[i]
 		g.Go(func() error {
-			r := probeResult{idx: i, srcW: src.Width, srcH: src.Height, rot: src.Rotation, srcPath: src.Path, srcFps: src.Fps}
+			exportPath := src.Path
+			usingProxy := false
+			if _, err := os.Stat(exportPath); err != nil && src.ProxyPath != "" {
+				if _, perr := os.Stat(src.ProxyPath); perr == nil {
+					exportPath = src.ProxyPath
+					usingProxy = true
+				}
+			}
+			r := probeResult{idx: i, srcW: src.Width, srcH: src.Height, rot: src.Rotation, srcPath: exportPath, srcFps: src.Fps}
 			probeCtx, probeCancel := context.WithTimeout(gctx, 10*time.Second)
 			defer probeCancel()
-			if meta, err := probeFn(probeCtx, s.d.FFprobe, src.Path); err == nil {
+			if meta, err := probeFn(probeCtx, s.d.FFprobe, exportPath); err == nil {
 				r.hasAudio = meta.HasAudio
-				if r.srcW <= 0 || r.srcH <= 0 { // 库存维度缺失时用探测维度，避免 scale 按输出尺寸强拉伸失真
+				if usingProxy || r.srcW <= 0 || r.srcH <= 0 {
 					r.srcW, r.srcH = meta.Width, meta.Height
 				}
 				if r.rot == 0 {
@@ -1728,6 +1742,67 @@ func (s *server) pathAllowed(p string) bool {
 		}
 	}
 	return false
+}
+
+func (s *server) exportCheckHandler(c *gin.Context) {
+	pid := pathID(c)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	clips, err := s.d.Store.ListClips(pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load clips failed"})
+		return
+	}
+	allSources, err := s.d.Store.ListSources(pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load sources failed"})
+		return
+	}
+	srcMap := make(map[int64]*store.Source, len(allSources))
+	for i := range allSources {
+		srcMap[allSources[i].ID] = &allSources[i]
+	}
+	missing := 0
+	fallbackProxy := 0
+	for _, cl := range clips {
+		src, ok := srcMap[cl.SourceID]
+		if !ok {
+			missing++
+			continue
+		}
+		if _, err := os.Stat(src.Path); err != nil {
+			if src.ProxyPath != "" {
+				if _, perr := os.Stat(src.ProxyPath); perr == nil {
+					fallbackProxy++
+					continue
+				}
+			}
+			missing++
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"missing":        missing,
+		"fallback_proxy": fallbackProxy,
+		"ok":             missing == 0,
+	})
+}
+
+func (s *server) mediaRootsHandler(c *gin.Context) {
+	roots := make([]map[string]string, 0, len(s.d.MediaRoots))
+	for _, r := range s.d.MediaRoots {
+		abs, err := filepath.Abs(r)
+		if err != nil {
+			abs = r
+		}
+		name := filepath.Base(abs)
+		if name == "." || name == "" {
+			name = abs
+		}
+		roots = append(roots, map[string]string{"name": name, "path": abs})
+	}
+	c.JSON(http.StatusOK, gin.H{"roots": roots})
 }
 
 func (s *server) browseHandler(c *gin.Context) {

@@ -183,7 +183,7 @@ describe("PreviewPlayer", () => {
   it("single-finger pan in preview area calls onTransformChange with applyPan", () => {
     const onTransformChange = vi.fn();
     const { container } = render(
-      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} transformMode={true} />,
+      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} transformMode="scale" />,
     );
     const preview = container.firstChild as HTMLElement;
     fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
@@ -195,7 +195,7 @@ describe("PreviewPlayer", () => {
   it("two-finger pinch in preview area calls onTransformChange with applyScale", () => {
     const onTransformChange = vi.fn();
     const { container } = render(
-      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} transformMode={true} />,
+      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} transformMode="scale" />,
     );
     const preview = container.firstChild as HTMLElement;
     fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
@@ -883,7 +883,7 @@ describe("v2.8 切片94 O-14 帧步进手势", () => {
     const onSeekSec = vi.fn();
     const onTransformChange = vi.fn();
     const { container } = render(
-      <PreviewPlayer {...baseProps} onSeekSec={onSeekSec} onTransformChange={onTransformChange} transformMode={true} />,
+      <PreviewPlayer {...baseProps} onSeekSec={onSeekSec} onTransformChange={onTransformChange} transformMode="scale" />,
     );
     const preview = container.firstChild as HTMLElement;
     // 两指落下并水平展开 >40px → 变换模式下应走 pinch 而非帧步进
@@ -931,7 +931,7 @@ describe("v2.8 切片95 O-11 变换手势", () => {
   it("变换模式下双指 rotate → onTransformChange 收到 rotation 变化（+90）", () => {
     const onTransformChange = vi.fn();
     const { container } = render(
-      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} transformMode={true} />,
+      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} transformMode="rotate" />,
     );
     const preview = container.firstChild as HTMLElement;
     // 两指落下：指1(100,100) 指2(200,100) → 起始角度 atan2(0,100)=0°，距离 100
@@ -951,7 +951,7 @@ describe("v2.8 切片95 O-11 变换手势", () => {
   it("变换模式下双指微小旋转(<1°) → rotation 不变化（防抖）", () => {
     const onTransformChange = vi.fn();
     const { container } = render(
-      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} transformMode={true} />,
+      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} transformMode="rotate" />,
     );
     const preview = container.firstChild as HTMLElement;
     // 两指落下：指1(100,100) 指2(200,100) → 起始角度 atan2(0,100)=0°，距离 100
@@ -973,7 +973,7 @@ describe("v2.8 切片95 O-11 变换手势", () => {
   it("变换模式下单指 pan → onTransformChange 被调用（门控验证）", () => {
     const onTransformChange = vi.fn();
     const { container } = render(
-      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} transformMode={true} />,
+      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} transformMode="scale" />,
     );
     const preview = container.firstChild as HTMLElement;
     fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
@@ -986,7 +986,7 @@ describe("v2.8 切片95 O-11 变换手势", () => {
   it("变换模式下双指 pinch → onTransformChange 被调用（门控验证）", () => {
     const onTransformChange = vi.fn();
     const { container } = render(
-      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} transformMode={true} />,
+      <PreviewPlayer {...baseProps} onTransformChange={onTransformChange} transformMode="scale" />,
     );
     const preview = container.firstChild as HTMLElement;
     fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
@@ -1002,7 +1002,7 @@ describe("v2.8 切片95 O-11 变换手势", () => {
     const onSeekSec = vi.fn();
     const onTransformChange = vi.fn();
     const { container } = render(
-      <PreviewPlayer {...baseProps} onSeekSec={onSeekSec} onTransformChange={onTransformChange} transformMode={true} />,
+      <PreviewPlayer {...baseProps} onSeekSec={onSeekSec} onTransformChange={onTransformChange} transformMode="scale" />,
     );
     const preview = container.firstChild as HTMLElement;
     // 两指落下后水平展开 >40px → 变换模式下应走 pinch，不触发帧步进
@@ -1034,11 +1034,11 @@ describe("v2.8 切片95 O-11 变换手势", () => {
     try {
       const onToggleTransformMode = vi.fn();
       render(
-        <PreviewPlayer {...baseProps} transformMode={true} onToggleTransformMode={onToggleTransformMode} />,
+        <PreviewPlayer {...baseProps} transformMode="scale" onToggleTransformMode={onToggleTransformMode} />,
       );
       expect(onToggleTransformMode).not.toHaveBeenCalled();
       act(() => { vi.advanceTimersByTime(30000); });
-      expect(onToggleTransformMode).toHaveBeenCalledWith(false);
+      expect(onToggleTransformMode).toHaveBeenCalledWith("off");
     } finally {
       vi.useRealTimers();
     }
@@ -1051,7 +1051,7 @@ describe("v2.8 切片95 O-11 变换手势", () => {
       const onToggleTransformMode = vi.fn();
       const onTransformChange = vi.fn();
       const { container } = render(
-        <PreviewPlayer {...baseProps} transformMode={true} onToggleTransformMode={onToggleTransformMode} onTransformChange={onTransformChange} />,
+        <PreviewPlayer {...baseProps} transformMode="scale" onToggleTransformMode={onToggleTransformMode} onTransformChange={onTransformChange} />,
       );
       const preview = container.firstChild as HTMLElement;
       // 推进 29s（接近超时）
@@ -1067,7 +1067,7 @@ describe("v2.8 切片95 O-11 变换手势", () => {
       expect(onToggleTransformMode).not.toHaveBeenCalled();
       // 推进 2s（累计自上次变换 31s > 30s）→ 自动退出
       act(() => { vi.advanceTimersByTime(2000); });
-      expect(onToggleTransformMode).toHaveBeenCalledWith(false);
+      expect(onToggleTransformMode).toHaveBeenCalledWith("off");
     } finally {
       vi.useRealTimers();
     }
@@ -1080,7 +1080,7 @@ describe("v2.8 切片95 O-11 变换手势", () => {
       const onToggleTransformMode = vi.fn();
       const clearTimeoutSpy = vi.spyOn(globalThis, "clearTimeout");
       const { unmount } = render(
-        <PreviewPlayer {...baseProps} transformMode={true} onToggleTransformMode={onToggleTransformMode} />,
+        <PreviewPlayer {...baseProps} transformMode="scale" onToggleTransformMode={onToggleTransformMode} />,
       );
       // 卸载前至少有一个 setTimeout(30s) 被调度
       const beforeUnmountCalls = clearTimeoutSpy.mock.calls.length;
@@ -1098,7 +1098,7 @@ describe("v2.8 切片95 O-11 变换手势", () => {
     try {
       const onToggleTransformMode = vi.fn();
       const { container } = render(
-        <PreviewPlayer {...baseProps} transformMode={true} onToggleTransformMode={onToggleTransformMode} />,
+        <PreviewPlayer {...baseProps} transformMode="scale" onToggleTransformMode={onToggleTransformMode} />,
       );
       // 等待初始 30s 计时器调度
       expect(onToggleTransformMode).not.toHaveBeenCalled();
@@ -1121,7 +1121,7 @@ describe("v2.8 切片95 O-11 变换手势", () => {
 
       // 再推进 30s → 恢复后应触发退出
       act(() => { vi.advanceTimersByTime(30000); });
-      expect(onToggleTransformMode).toHaveBeenCalledWith(false);
+      expect(onToggleTransformMode).toHaveBeenCalledWith("off");
     } finally {
       vi.useRealTimers();
     }
@@ -1159,7 +1159,7 @@ describe("v2.8 切片97 transformMode UI 指示与边界补全", () => {
 
   it("transformMode=true 时容器显示蓝色边框（视觉指示）", () => {
     const { container } = render(
-      <PreviewPlayer {...baseProps} transformMode={true} onToggleTransformMode={() => {}} />,
+      <PreviewPlayer {...baseProps} transformMode="scale" onToggleTransformMode={() => {}} />,
     );
     const preview = container.firstChild as HTMLElement;
     // 激活态：边框为强调色（jsdom 可能序列化为 rgb 形式）
@@ -1168,7 +1168,7 @@ describe("v2.8 切片97 transformMode UI 指示与边界补全", () => {
 
   it("transformMode=false 时容器无边框（默认状态）", () => {
     const { container } = render(
-      <PreviewPlayer {...baseProps} transformMode={false} onToggleTransformMode={() => {}} />,
+      <PreviewPlayer {...baseProps} transformMode="off" onToggleTransformMode={() => {}} />,
     );
     const preview = container.firstChild as HTMLElement;
     // transformMode=false 时 border="none" → borderStyle="none"（jsdom 序列化 border 属性时返回 "medium"）
@@ -1176,18 +1176,28 @@ describe("v2.8 切片97 transformMode UI 指示与边界补全", () => {
     expect(preview.style.borderStyle).toBe("none");
   });
 
-  it("transformMode=true 时显示「变换模式」角标", () => {
+  it("transformMode=scale 时显示「🔍 缩放模式」角标", () => {
     render(
-      <PreviewPlayer {...baseProps} transformMode={true} onToggleTransformMode={() => {}} />,
+      <PreviewPlayer {...baseProps} transformMode="scale" onToggleTransformMode={() => {}} />,
     );
-    expect(screen.getByText("变换模式")).toBeTruthy();
+    expect(screen.getByText("🔍 缩放模式")).toBeTruthy();
+    expect(screen.queryByText("🔄 旋转模式")).toBeNull();
   });
 
-  it("transformMode=false 时不显示「变换模式」角标", () => {
+  it("transformMode=rotate 时显示「🔄 旋转模式」角标", () => {
     render(
-      <PreviewPlayer {...baseProps} transformMode={false} onToggleTransformMode={() => {}} />,
+      <PreviewPlayer {...baseProps} transformMode="rotate" onToggleTransformMode={() => {}} />,
     );
-    expect(screen.queryByText("变换模式")).toBeNull();
+    expect(screen.getByText("🔄 旋转模式")).toBeTruthy();
+    expect(screen.queryByText("🔍 缩放模式")).toBeNull();
+  });
+
+  it("transformMode=off 时不显示缩放/旋转模式角标", () => {
+    render(
+      <PreviewPlayer {...baseProps} transformMode="off" onToggleTransformMode={() => {}} />,
+    );
+    expect(screen.queryByText("🔍 缩放模式")).toBeNull();
+    expect(screen.queryByText("🔄 旋转模式")).toBeNull();
   });
 
   // gear 完整循环：1 → 5 → 10 → 30 → 60 → 1（验证回到起点）
@@ -1286,7 +1296,7 @@ describe("v2.8 切片97 transformMode UI 指示与边界补全", () => {
       const onToggleTransformMode = vi.fn();
       const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
       render(
-        <PreviewPlayer {...baseProps} transformMode={false} onToggleTransformMode={onToggleTransformMode} />,
+        <PreviewPlayer {...baseProps} transformMode="off" onToggleTransformMode={onToggleTransformMode} />,
       );
       // transformMode=false 不应调度 30s 计时器
       const has30sTimer = setTimeoutSpy.mock.calls.some(

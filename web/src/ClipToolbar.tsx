@@ -1,50 +1,62 @@
 import { memo } from "react";
 
+export type TransformMode = 'off' | 'scale' | 'rotate';
+
 export const ClipToolbar = memo(function ClipToolbar({
   hasClip,
-  onSplit, onDelete, onMerge, onDuplicate, onUndo, onRedo, canUndo, canRedo, onFreeze, onReplace,
-  transformMode, onToggleTransformMode,
+  onSplit, onDelete, onMerge, onDuplicate, onFreeze, onReplace, onCut, onCopy, onPaste, canPaste,
+  transformMode, onSetTransformMode,
 }: {
   hasClip: boolean;
   onSplit?: () => void;
   onDelete?: () => void;
   onMerge?: () => void;
   onDuplicate?: () => void;
-  onUndo?: () => void;
-  onRedo?: () => void;
-  canUndo?: boolean;
-  canRedo?: boolean;
   onFreeze?: () => void;
   onReplace?: () => void;
-  // v2.8 切片95 O-11: 变换模式开关 + 切换回调
-  transformMode?: boolean;
-  onToggleTransformMode?: (mode: boolean) => void;
+  onCut?: () => void;
+  onCopy?: () => void;
+  onPaste?: () => void;
+  canPaste?: boolean;
+  transformMode?: TransformMode;
+  onSetTransformMode?: (mode: TransformMode) => void;
 }) {
-  // 按钮缩减到 2/3 尺寸（用户要求），minHeight:30≈44×2/3，fontSize:12
   const btn = { minHeight: 30, fontSize: 12, padding: "4px 8px" } as const;
+  const activeBtnScale = {
+    ...btn,
+    background: transformMode === 'scale' ? "#4a90d9" : undefined,
+    color: transformMode === 'scale' ? "white" : undefined,
+  };
+  const activeBtnRotate = {
+    ...btn,
+    background: transformMode === 'rotate' ? "#e67e22" : undefined,
+    color: transformMode === 'rotate' ? "white" : undefined,
+  };
   return (
     <div className="row" style={{ flexWrap: "wrap", gap: 4, margin: "8px 0" }}>
       <button style={btn} disabled={!hasClip} onClick={onSplit} title="分割当前片段">分割</button>
       <button style={btn} disabled={!hasClip} onClick={onDelete} title="删除当前片段">删除</button>
       <button style={btn} disabled={!hasClip} onClick={onMerge} title="与下一段合并">合并</button>
-      <button style={btn} disabled={!hasClip} onClick={onDuplicate} title="复制当前片段">复制片段</button>
-      <button style={btn} disabled={!hasClip} onClick={onFreeze} title="定格当前帧">❄ 定格</button>
-      {/* O-23 上下文工具条替换按钮：复用 ParamPanel 的 onReplaceSource 逻辑（由 EditorPage 传递） */}
-      <button style={btn} disabled={!hasClip} onClick={onReplace} title="替换素材源">替换</button>
-      {/* v2.8 切片95 O-11: 变换模式按钮，激活时高亮 */}
+      <button style={btn} disabled={!hasClip} onClick={onCut} title="剪切当前片段到剪贴板">剪切</button>
+      <button style={btn} disabled={!hasClip} onClick={onCopy} title="复制当前片段到剪贴板">复制</button>
+      <button style={btn} disabled={!canPaste} onClick={onPaste} title="粘贴剪贴板片段到当前位置">粘贴</button>
+      <button style={btn} disabled={!hasClip} onClick={onDuplicate} title="快速复制当前片段（就地副本）">副本</button>
+      <button style={btn} disabled={!hasClip} onClick={onFreeze} title="定格当前帧：在当前位置插入一张静止图片片段，常用于强调某个画面">❄ 定格</button>
+      <button style={btn} disabled={!hasClip} onClick={onReplace} title="替换素材源：保留时间线位置和变换，只替换视频素材">替换</button>
       <button
-        style={{
-          ...btn,
-          background: transformMode ? "#4a90d9" : undefined,
-          color: transformMode ? "white" : undefined,
-        }}
+        style={activeBtnScale}
         disabled={!hasClip}
-        aria-label="变换模式"
-        title="变换模式"
-        onClick={() => onToggleTransformMode?.(!transformMode)}
-      >✋</button>
-      <button style={btn} disabled={!canUndo} onClick={onUndo} title="撤销上一步">撤销</button>
-      <button style={btn} disabled={!canRedo} onClick={onRedo} title="重做">重做</button>
+        aria-label="缩放模式"
+        title="缩放模式：双指捏合缩放画面大小，单指拖动平移"
+        onClick={() => onSetTransformMode?.(transformMode === 'scale' ? 'off' : 'scale')}
+      >🔍 缩放</button>
+      <button
+        style={activeBtnRotate}
+        disabled={!hasClip}
+        aria-label="旋转模式"
+        title="旋转模式：双指旋转画面角度，单指拖动平移"
+        onClick={() => onSetTransformMode?.(transformMode === 'rotate' ? 'off' : 'rotate')}
+      >🔄 旋转</button>
     </div>
   );
 });

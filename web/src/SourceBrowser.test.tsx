@@ -2,19 +2,21 @@ import { render, screen, fireEvent, waitFor, act } from "@testing-library/react"
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Profiler } from "react";
 
-const { mockBrowse, mockProbeFile, mockUploadSource, mockPreviewModal } = vi.hoisted(() => ({
+const { mockBrowse, mockProbeFile, mockUploadSource, mockPreviewModal, mockMediaRoots } = vi.hoisted(() => ({
   mockBrowse: vi.fn<(path: string) => Promise<unknown[]>>(),
   mockProbeFile: vi.fn<(path: string) => Promise<unknown | null>>(() => Promise.resolve(null)),
   mockUploadSource: vi.fn(() => Promise.resolve()),
   mockPreviewModal: vi.fn(({ path }: { path?: string; source?: unknown; onClose: () => void }) =>
     path ? <div data-testid="preview-modal" data-path={path}>preview</div> : null
   ),
+  mockMediaRoots: vi.fn(() => Promise.resolve([{ name: "Media", path: "/app/media" }])),
 }));
 
 vi.mock("./api", () => ({
   browse: mockBrowse,
   probeFile: mockProbeFile,
   uploadSource: mockUploadSource,
+  mediaRoots: mockMediaRoots,
   fileFrameURL: (path: string) => `/api/file-frame?path=${encodeURIComponent(path)}`,
 }));
 
@@ -51,6 +53,8 @@ describe("SourceBrowser browse race M-2", () => {
     mockProbeFile.mockResolvedValue(null);
     mockUploadSource.mockReset();
     mockUploadSource.mockResolvedValue(undefined);
+    mockMediaRoots.mockReset();
+    mockMediaRoots.mockResolvedValue([{ name: "Media", path: "/app/media" }]);
   });
 
   it("M-2a: A delayed response does not overwrite B when B is the latest", async () => {
@@ -92,14 +96,14 @@ describe("SourceBrowser browse race M-2", () => {
 
   it("M-2b: A to B to A with B delayed does not overwrite A2 latest", async () => {
     const entriesA1 = [
-      makeEntry("B", "/B", true),
+      makeEntry("B", "/A/B", true),
       makeEntry("fileA1", "/A/fileA1"),
     ];
     const entriesA2 = [
-      makeEntry("B", "/B", true),
+      makeEntry("B", "/A/B", true),
       makeEntry("fileA2", "/A/fileA2"),
     ];
-    const entriesB = [makeEntry("fileB", "/B/fileB")];
+    const entriesB = [makeEntry("fileB", "/A/B/fileB")];
 
     let resolveA1!: (v: unknown[]) => void;
     let resolveB!: (v: unknown[]) => void;
@@ -115,7 +119,7 @@ describe("SourceBrowser browse race M-2", () => {
         }
         return new Promise((res) => { resolveA2 = res as (v: unknown[]) => void; });
       }
-      if (path === "/B") {
+      if (path === "/A/B") {
         return new Promise((res) => { resolveB = res as (v: unknown[]) => void; });
       }
       return Promise.resolve([]);
@@ -131,7 +135,7 @@ describe("SourceBrowser browse race M-2", () => {
     await waitFor(() => expect(screen.getByText("fileA1")).toBeInTheDocument());
 
     fireEvent.click(screen.getByText("B"));
-    await waitFor(() => expect(mockBrowse).toHaveBeenCalledWith("/B"));
+    await waitFor(() => expect(mockBrowse).toHaveBeenCalledWith("/A/B"));
 
     fireEvent.click(screen.getByText("← 上级"));
     await waitFor(() => expect(mockBrowse.mock.calls.length).toBeGreaterThanOrEqual(3));
@@ -160,6 +164,8 @@ describe("SourceBrowser meta probe race (P2-TEST-4)", () => {
     mockProbeFile.mockResolvedValue(null);
     mockUploadSource.mockReset();
     mockUploadSource.mockResolvedValue(undefined);
+    mockMediaRoots.mockReset();
+    mockMediaRoots.mockResolvedValue([{ name: "Media", path: "/app/media" }]);
   });
 
   it("P2-TEST-4: 切换目录时旧目录的 pending probeFile 不覆盖新目录的 metaCache", async () => {
@@ -288,6 +294,8 @@ describe("SourceBrowser UX 打磨", () => {
     mockProbeFile.mockResolvedValue(null);
     mockUploadSource.mockReset();
     mockUploadSource.mockResolvedValue(undefined);
+    mockMediaRoots.mockReset();
+    mockMediaRoots.mockResolvedValue([{ name: "Media", path: "/app/media" }]);
   });
 
   it("online=false 时上传按钮 disabled 且 title 提示离线", async () => {
@@ -326,6 +334,8 @@ describe("SourceBrowser 预览按钮", () => {
     mockUploadSource.mockReset();
     mockUploadSource.mockResolvedValue(undefined);
     mockPreviewModal.mockClear();
+    mockMediaRoots.mockReset();
+    mockMediaRoots.mockResolvedValue([{ name: "Media", path: "/app/media" }]);
     // P1-TEST-11: 每个测试前重置 nativeMock 状态
     nativeMock.isNative = false;
     nativeMock.pickVideo.mockReset();
@@ -391,6 +401,8 @@ describe("SourceBrowser 相册流程（v1.7 切片56 P0-TEST-4~5）", () => {
     mockProbeFile.mockResolvedValue(null);
     mockUploadSource.mockReset();
     mockUploadSource.mockResolvedValue(undefined);
+    mockMediaRoots.mockReset();
+    mockMediaRoots.mockResolvedValue([{ name: "Media", path: "/app/media" }]);
     nativeMock.isNative = true;
     nativeMock.pickVideo.mockReset();
     nativeMock.pickVideo.mockResolvedValue(null);
@@ -454,6 +466,8 @@ describe("SourceBrowser metaCache 批量更新（v1.9 切片64 P1-PERF-6）", ()
     mockProbeFile.mockResolvedValue(null);
     mockUploadSource.mockReset();
     mockUploadSource.mockResolvedValue(undefined);
+    mockMediaRoots.mockReset();
+    mockMediaRoots.mockResolvedValue([{ name: "Media", path: "/app/media" }]);
   });
 
   // P1-PERF-6: 验证 8 个文件的元数据探测只触发 2 次 setState（批次大小 4）
@@ -564,6 +578,8 @@ describe("SourceBrowser probeFile 超时保护（v2.2 P2-PERF-2）", () => {
     mockProbeFile.mockResolvedValue(null);
     mockUploadSource.mockReset();
     mockUploadSource.mockResolvedValue(undefined);
+    mockMediaRoots.mockReset();
+    mockMediaRoots.mockResolvedValue([{ name: "Media", path: "/app/media" }]);
   });
 
   afterEach(() => {
@@ -631,6 +647,8 @@ describe("v2.8 切片93 O-19 搜索排序", () => {
     mockProbeFile.mockResolvedValue(null);
     mockUploadSource.mockReset();
     mockUploadSource.mockResolvedValue(undefined);
+    mockMediaRoots.mockReset();
+    mockMediaRoots.mockResolvedValue([{ name: "Media", path: "/app/media" }]);
   });
 
   // 辅助：构造带 size/mod_time 的文件条目

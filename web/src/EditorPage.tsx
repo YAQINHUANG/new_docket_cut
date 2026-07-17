@@ -113,7 +113,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [transform, setTransformState] = useState<Transform>({ tx: 0, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false });
   const [fitMode, setFitMode] = useState("custom");
   // v2.8 切片95 O-11: 变换模式开关（双指旋转/缩放/平移手势门控）
-  const [transformMode, setTransformMode] = useState(false);
+  const [transformMode, setTransformMode] = useState<'off'|'scale'|'rotate'>('off');
   const [aspect, setAspectState] = useState("16:9");
   const aspectRef = useRef(aspect);
   aspectRef.current = aspect;
@@ -168,16 +168,16 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const refresh = useCallback(async function refresh() {
     const reqId = ++refreshReqId.current;
     try {
-      // v4.3 FE-2: 三个独立 GET 并行请求，消除串行 RTT 延迟（手机 4G 省 200-600ms/次）
-      const [sources, clips, markers] = await Promise.all([
+      const [sources, clipsResult, markers] = await Promise.all([
         listSources(projectId),
         listClips(projectId),
-        listMarkers(projectId), // L-16 加载标记点（切片40）
+        listMarkers(projectId),
       ]);
-      // v5.6 P1-FE-3: 卸载后不 setState（复用 aiMountedRef）
       if (!aiMountedRef.current || reqId !== refreshReqId.current) return;
       setSources(sources);
-      setClips(clips);
+      setClips(clipsResult.clips ?? []);
+      setCanUndo(clipsResult.can_undo ?? false);
+      setCanRedo(clipsResult.can_redo ?? false);
       setMarkers(markers);
     } catch (e) {
       if (!aiMountedRef.current || reqId !== refreshReqId.current) return;
@@ -401,7 +401,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
 
   // v2.8 切片95 O-11: 切换片段时退出变换模式，避免变换手势跨片段污染
   useEffect(() => {
-    setTransformMode(false);
+    setTransformMode('off');
   }, [currentClip?.id]);
 
   // 参数变化后防抖自动保存（仅当 transform 已对应当前片段时记录，避免切换瞬间污染下一个片段）
@@ -763,7 +763,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     try {
       const res = await undo(projectId);
       setCanUndo(res?.can_undo ?? false);
-      setCanRedo(res?.can_redo ?? true);
+      setCanRedo(res?.can_redo ?? false);
       setTransformVersion((v) => v + 1);
     } catch (e) {
       // P1-2 v3.7 R2: 区分"已无可撤销"(后端 400 nothing to undo)和服务器错误(500)
@@ -1304,7 +1304,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     setFitMode("custom");
   }, []);
   // v2.8 切片95 O-11: 切换变换模式（ClipToolbar ✋ 按钮 / PreviewPlayer 30s 自动退出）
-  const handleToggleTransformMode = useCallback((mode: boolean) => {
+  const handleSetTransformMode = useCallback((mode: 'off'|'scale'|'rotate') => {
     setTransformMode(mode);
   }, []);
   const handleTimelineScroll = useCallback((sec: number) => {
@@ -1432,6 +1432,40 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     refresh();
   }, [online, currentClip, sources, cutClipboard, projectId]);
 
+  const handleCopy = useCallback(() => {
+    if (!currentClip) return;
+    const src = sources.find((s) => s.id === currentClip.source_id);
+    setCutClipboard({
+      sourceId: currentClip.source_id,
+      inFrame: currentClip.in_frame,
+      outFrame: currentClip.out_frame,
+      quickHash: src?.quick_hash ?? "",
+    });
+    setLastAction("已复制到剪贴板");
+    clearLastActionSoon();
+  }, [currentClip, sources]);
+
+  const handlePaste = useCallback(async () => {
+    if (!online) { setLastError("离线模式：只读"); return; }
+    if (!cutClipboard) return;
+    const afterId = currentClip ? currentClip.id : 0;
+    try {
+      const res = await pasteClip(projectId, {
+        source_id: cutClipboard.sourceId,
+        in_frame: cutClipboard.inFrame,
+        out_frame: cutClipboard.outFrame,
+        after_clip_id: afterId,
+      });
+      if (res?.clips) setClips(res.clips);
+      setCanUndo(true); setCanRedo(false); setLastAction("已粘贴");
+    } catch (e) {
+      setLastError("粘贴失败: " + (e instanceof Error ? e.message : ""));
+      clearErrorSoon();
+    }
+    clearLastActionSoon();
+    refresh();
+  }, [online, cutClipboard, currentClip, projectId]);
+
   // ---- O-18 跳到上一剪辑点：跳到当前片段的起始剪辑点 ----
   const handleJumpPrevCut = useCallback(() => {
     if (!online) return; // 离线只读禁用导航(issue8b)
@@ -1472,8 +1506,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     setFitMode("custom");
   }, []);
   const handleFitModeChange = useCallback((mode: string) => {
-    // v2.8 切片95 O-11: 变换模式下禁用 fit_mode 切换（避免手势与适配模式冲突）
-    if (transformMode) return;
+    if (transformMode !== 'off') return;
     // v2.8 切片95 O-11: 切回 contain/cover/blur 时若 transform 非默认，弹窗确认
     if ((mode === "contain" || mode === "cover" || mode === "blur") && currentClip) {
       const isDefault = transform.scale === 1 && transform.rotation === 0
@@ -1659,7 +1692,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           keyframes={keyframes}
           showProgress={true}
           transformMode={transformMode}
-          onToggleTransformMode={handleToggleTransformMode}
+          onToggleTransformMode={handleSetTransformMode}
         />
         {/* AI 建议气泡 (L-05)：绝对定位在预览区右上角，不干扰主 UI */}
         <AISuggestionBubble
@@ -1724,14 +1757,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onDelete={handleDelete}
         onMerge={handleMerge}
         onDuplicate={handleDuplicate}
-        onUndo={handleUndo}
-        onRedo={handleRedo}
-        canUndo={canUndo}
-        canRedo={canRedo}
         onFreeze={handleFreeze}
         onReplace={handleReplace}
+        onCut={handleCut}
+        onCopy={handleCopy}
+        onPaste={handlePaste}
+        canPaste={!!cutClipboard}
         transformMode={transformMode}
-        onToggleTransformMode={handleToggleTransformMode}
+        onSetTransformMode={handleSetTransformMode}
       />
       {/* O-18/O-22 跳剪辑点 + 首尾跳转 + O-06 磁吸开关 + O-08 剪切/跨项目粘贴 */}
       <div style={{ display: "flex", gap: 4, marginBottom: 6, flexWrap: "wrap" }}>
@@ -1740,8 +1773,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         <button disabled={!currentClip} onClick={handleJumpNextCut} title="中线跳到下一段的开头" style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }}>下一段 ▶</button>
         <button disabled={!currentClip} onClick={handleJumpEnd} title="中线跳到时间线最末尾" style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }}>结尾 ⏭</button>
         <button disabled={!currentClip} onClick={toggleSnap} style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }}>{snapEnabled ? "磁吸开" : "磁吸关"}</button>
-        <button disabled={!currentClip} onClick={handleCut} style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }}>剪切</button>
-        <button disabled={!currentClip} onClick={handlePasteCrossProject} style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }}>跨项目粘贴</button>
+        <button disabled={!currentClip || !cutClipboard} onClick={handlePasteCrossProject} style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }} title="将剪贴板内容粘贴到其他项目">跨项目粘贴</button>
       </div>
       </div>
 
@@ -1869,7 +1901,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       <details open>
         <summary>导入素材</summary>
         <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载素材浏览...</div>}>
-          <SourceBrowser basePath="/app/media" projectId={projectId} onUploadComplete={refresh} onImport={handleSourceBrowserImport} online={online} onError={handleSourceBrowserError} />
+          <SourceBrowser projectId={projectId} onUploadComplete={refresh} onImport={handleSourceBrowserImport} online={online} onError={handleSourceBrowserError} />
         </Suspense>
       </details>
       <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载素材库...</div>}>

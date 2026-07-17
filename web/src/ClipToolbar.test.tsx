@@ -18,7 +18,7 @@ describe("ClipToolbar", () => {
     expect(screen.getByText("分割")).toBeDisabled();
     expect(screen.getByText("删除")).toBeDisabled();
     expect(screen.getByText("合并")).toBeDisabled();
-    expect(screen.getByText("复制片段")).toBeDisabled();
+    expect(screen.getByText("复制")).toBeDisabled();
   });
 
   // ---- 切片35 O-23 替换按钮 ----
@@ -63,66 +63,72 @@ describe("ClipToolbar", () => {
     }
   });
 
-  // ---- v2.8 切片95 O-11：变换模式按钮 ----
-  it("点击 ✋ 变换按钮 → onToggleTransformMode 被调用（取反当前模式）", () => {
-    const onToggleTransformMode = vi.fn();
-    render(<ClipToolbar hasClip={true} transformMode={false} onToggleTransformMode={onToggleTransformMode} />);
-    const btn = screen.getByRole("button", { name: /变换模式/i });
+  // ---- v2.8 切片95 O-11：变换模式按钮（拆分为缩放/旋转两个按钮） ----
+  it("点击 🔍 缩放按钮 → onSetTransformMode('scale') 被调用", () => {
+    const onSetTransformMode = vi.fn();
+    render(<ClipToolbar hasClip={true} transformMode="off" onSetTransformMode={onSetTransformMode} />);
+    const btn = screen.getByRole("button", { name: /缩放模式/i });
     fireEvent.click(btn);
-    // 当前 transformMode=false → 取反为 true
-    expect(onToggleTransformMode).toHaveBeenCalledWith(true);
+    expect(onSetTransformMode).toHaveBeenCalledWith("scale");
   });
 
-  it("变换模式激活时 ✋ 按钮高亮（background 为强调色）", () => {
-    render(<ClipToolbar hasClip={true} transformMode={true} onToggleTransformMode={() => {}} />);
-    const btn = screen.getByRole("button", { name: /变换模式/i });
-    // 激活态：背景为强调色（jsdom 会把 #4a90d9 序列化为 rgb 形式，用正则匹配）
+  it("缩放模式激活时 🔍 按钮高亮（background 为强调色）", () => {
+    render(<ClipToolbar hasClip={true} transformMode="scale" onSetTransformMode={() => {}} />);
+    const btn = screen.getByRole("button", { name: /缩放模式/i });
     expect(btn.style.background).toMatch(/#4a90d9|rgb\(74,\s*144,\s*217\)/);
     expect(btn.style.color).toBe("white");
   });
 
+  it("旋转模式激活时 🔄 按钮高亮（background 为橙色）", () => {
+    render(<ClipToolbar hasClip={true} transformMode="rotate" onSetTransformMode={() => {}} />);
+    const btn = screen.getByRole("button", { name: /旋转模式/i });
+    expect(btn.style.background).toMatch(/#e67e22|rgb\(230,\s*126,\s*34\)/);
+    expect(btn.style.color).toBe("white");
+  });
+
   // ---- v2.8 切片97 测试盲区补全 ----
-  it("hasClip=false 时 ✋ 变换按钮也 disabled（与剪辑相关按钮一致）", () => {
-    render(<ClipToolbar hasClip={false} transformMode={false} onToggleTransformMode={() => {}} />);
-    const btn = screen.getByRole("button", { name: /变换模式/i });
-    expect(btn).toBeDisabled();
+  it("hasClip=false 时缩放/旋转按钮也 disabled（与剪辑相关按钮一致）", () => {
+    render(<ClipToolbar hasClip={false} transformMode="off" onSetTransformMode={() => {}} />);
+    expect(screen.getByRole("button", { name: /缩放模式/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /旋转模式/i })).toBeDisabled();
   });
 
-  it("transformMode 激活时 ✋ 按钮再次点击 → onToggleTransformMode(false) 取反", () => {
-    const onToggleTransformMode = vi.fn();
-    render(<ClipToolbar hasClip={true} transformMode={true} onToggleTransformMode={onToggleTransformMode} />);
-    fireEvent.click(screen.getByRole("button", { name: /变换模式/i }));
-    // 当前 transformMode=true → 取反为 false
-    expect(onToggleTransformMode).toHaveBeenCalledWith(false);
+  it("缩放模式激活时再次点击 → onSetTransformMode('off') 关闭", () => {
+    const onSetTransformMode = vi.fn();
+    render(<ClipToolbar hasClip={true} transformMode="scale" onSetTransformMode={onSetTransformMode} />);
+    fireEvent.click(screen.getByRole("button", { name: /缩放模式/i }));
+    expect(onSetTransformMode).toHaveBeenCalledWith("off");
   });
 
-  it("未传 transformMode 时默认 false → 点击调用 onToggleTransformMode(true)", () => {
-    const onToggleTransformMode = vi.fn();
-    render(<ClipToolbar hasClip={true} onToggleTransformMode={onToggleTransformMode} />);
-    fireEvent.click(screen.getByRole("button", { name: /变换模式/i }));
-    expect(onToggleTransformMode).toHaveBeenCalledWith(true);
+  it("点击 🔄 旋转按钮 → onSetTransformMode('rotate') 被调用", () => {
+    const onSetTransformMode = vi.fn();
+    render(<ClipToolbar hasClip={true} transformMode="off" onSetTransformMode={onSetTransformMode} />);
+    fireEvent.click(screen.getByRole("button", { name: /旋转模式/i }));
+    expect(onSetTransformMode).toHaveBeenCalledWith("rotate");
   });
 
-  it("变换按钮带 title 属性（可访问性，与其他按钮一致）", () => {
-    render(<ClipToolbar hasClip={true} transformMode={false} onToggleTransformMode={() => {}} />);
-    const btn = screen.getByRole("button", { name: /变换模式/i });
-    expect(btn.getAttribute("title")).toBe("变换模式");
+  it("缩放/旋转按钮带 title 属性（可访问性，与其他按钮一致）", () => {
+    render(<ClipToolbar hasClip={true} transformMode="off" onSetTransformMode={() => {}} />);
+    const scaleBtn = screen.getByRole("button", { name: /缩放模式/i });
+    const rotateBtn = screen.getByRole("button", { name: /旋转模式/i });
+    expect(scaleBtn.getAttribute("title")).toBeTruthy();
+    expect(rotateBtn.getAttribute("title")).toBeTruthy();
   });
 
-  it("未传 onToggleTransformMode 时点击变换按钮不抛错（防御）", () => {
-    render(<ClipToolbar hasClip={true} transformMode={false} />);
+  it("未传 onSetTransformMode 时点击缩放/旋转按钮不抛错（防御）", () => {
+    render(<ClipToolbar hasClip={true} transformMode="off" />);
     expect(() => {
-      fireEvent.click(screen.getByRole("button", { name: /变换模式/i }));
+      fireEvent.click(screen.getByRole("button", { name: /缩放模式/i }));
+      fireEvent.click(screen.getByRole("button", { name: /旋转模式/i }));
     }).not.toThrow();
   });
 
-  it("变换按钮 disabled 时点击不调用 onToggleTransformMode", () => {
-    const onToggleTransformMode = vi.fn();
-    render(<ClipToolbar hasClip={false} transformMode={false} onToggleTransformMode={onToggleTransformMode} />);
-    const btn = screen.getByRole("button", { name: /变换模式/i });
-    expect(btn).toBeDisabled();
-    fireEvent.click(btn);
-    // disabled 按钮点击不会触发 onClick
-    expect(onToggleTransformMode).not.toHaveBeenCalled();
+  it("缩放/旋转按钮 disabled 时点击不调用 onSetTransformMode", () => {
+    const onSetTransformMode = vi.fn();
+    render(<ClipToolbar hasClip={false} transformMode="off" onSetTransformMode={onSetTransformMode} />);
+    const scaleBtn = screen.getByRole("button", { name: /缩放模式/i });
+    expect(scaleBtn).toBeDisabled();
+    fireEvent.click(scaleBtn);
+    expect(onSetTransformMode).not.toHaveBeenCalled();
   });
 });

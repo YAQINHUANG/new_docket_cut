@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, memo, useMemo } from "react";
-import { browse, probeFile, uploadSource, fileFrameURL } from "./api";
-import type { BrowseEntry } from "./api";
+import { browse, probeFile, uploadSource, fileFrameURL, mediaRoots } from "./api";
+import type { BrowseEntry, MediaRoot } from "./api";
 import { SourcePreviewModal } from "./SourcePreviewModal";
 import { fmtDuration, fmtDims } from "./mediaFmt";
 import { isNativePlatform, pickVideoFromGallery } from "./native";
@@ -17,10 +17,13 @@ type FileMeta = {
   has_audio?: boolean;
 };
 
-export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, projectId, onUploadComplete, onError, online = true }: { basePath: string; onImport: (paths: string[]) => void; projectId: number; onUploadComplete?: () => void; onError?: (msg: string) => void; online?: boolean }) {
+export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, projectId, onUploadComplete, onError, online = true }: { basePath?: string; onImport: (paths: string[]) => void; projectId: number; onUploadComplete?: () => void; onError?: (msg: string) => void; online?: boolean }) {
   const [entries, setEntries] = useState<BrowseEntry[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [currentPath, setCurrentPath] = useState(basePath);
+  // basePath 可选：未提供时由 mediaRoots 第一个根目录填充（避免硬编码 /app/media 在 Windows 等环境失效）
+  const [currentPath, setCurrentPath] = useState(basePath ?? "");
+  const [roots, setRoots] = useState<MediaRoot[]>([]);
+  const [showRoots, setShowRoots] = useState(false);
   // 预览未导入文件：点击 ▶ 按钮后用 path 模式弹窗播放
   const [previewPath, setPreviewPath] = useState<string | null>(null);
   // 上传状态 (L-12)
@@ -29,6 +32,7 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
   // P2-CORR-3: 相册选择期间禁用按钮，防止重复触发
   const [picking, setPicking] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
   // 文件元数据缓存（probeFile 结果按 path 缓存）
   // P2-SEC-2: metaCache 切换目录后保留旧条目——FileMeta 无敏感数据，仅内存占用；
   // 清空会导致切换回旧目录时重新 probe（性能回归），安全收益不足以抵消。
@@ -44,6 +48,8 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
     return () => { mountedRef.current = false; };
   }, []);
   useEffect(() => {
+    // currentPath 为空时跳过 browse（等待 mediaRoots 填充初始路径）
+    if (!currentPath) return;
     const reqId = ++browseReqId.current;
     browse(currentPath)
       .then((entries) => {
@@ -57,6 +63,20 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
         onError?.("目录读取失败: " + (e instanceof Error ? e.message : ""));
       });
   }, [currentPath, onError]);
+
+  useEffect(() => {
+    mediaRoots().then((r) => {
+      if (!mountedRef.current) return;
+      setRoots(r);
+      if (!currentPath && r.length > 0) {
+        setCurrentPath(r[0].path);
+      }
+    }).catch((e) => {
+      if (!mountedRef.current) return;
+      onError?.("无法获取媒体根目录: " + (e instanceof Error ? e.message : ""));
+      if (!currentPath) setCurrentPath("/app/media");
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 列表变化后自动探测视频文件元数据（仅视频文件，并发限制 4 避免打爆服务器）
   // P1-PERF-6: 批量更新优化 —— 每批次（4 个文件）完成后一次性 setMetaCache，避免每个文件探测完成都触发整个列表重渲染
@@ -116,12 +136,10 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
   // v1.7 切片58: 审核 P1-2 修复空字符串绕过 + P1-3 扩展名白名单 + P2-3 onUploadComplete 错误包裹
   const MAX_UPLOAD_SIZE = 500 * 1024 * 1024; // 500MB
   async function handleUpload(file: File) {
-    // P2-SEC-5: 客户端文件校验
     if (file.size > MAX_UPLOAD_SIZE) {
       onError?.(`文件过大: ${(file.size / 1e6).toFixed(1)}MB，上限 500MB`);
       return;
     }
-    // v1.7 切片58: 审核 P1-2 修复 — file.type 为空也拒绝（原 `file.type &&` 短路导致空类型绕过）
     if (!file.type || !file.type.startsWith("video/")) {
       onError?.(`不支持的文件类型: ${file.type || "未知"}，仅支持视频文件`);
       return;
@@ -133,15 +151,48 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
       await uploadSource(projectId, file, (pct) => setUploadPct(pct));
       uploadOk = true;
     } catch (e) {
-      // 上传失败通过 onError 回调通知父组件，由 EditorPage 转发到 StatusToasts 统一展示
       onError?.("上传失败: " + (e instanceof Error ? e.message : ""));
     } finally {
       setUploading(false);
       setUploadPct(0);
     }
-    // P2-CORR-6: 移出 try，避免 onUploadComplete 抛错被误报为上传失败
-    // v1.7 切片58: 审核 P2-3 修复 — 单独包裹避免 unhandled rejection
     if (uploadOk) {
+      try { onUploadComplete?.(); }
+      catch (e) { console.warn('onUploadComplete failed:', e instanceof Error ? e.name : typeof e); }
+    }
+  }
+
+  async function handleUploadMultiple(files: FileList) {
+    const allFiles = Array.from(files);
+    const videoFiles = allFiles.filter(f => f.type.startsWith("video/"));
+    const skipped = allFiles.length - videoFiles.length;
+    if (skipped > 0) {
+      onError?.(`已跳过 ${skipped} 个非视频文件（仅支持视频格式）`);
+    }
+    if (videoFiles.length === 0) {
+      onError?.("未找到视频文件");
+      return;
+    }
+    setUploading(true);
+    setUploadPct(0);
+    let okCount = 0;
+    for (let i = 0; i < videoFiles.length; i++) {
+      const file = videoFiles[i];
+      if (file.size > MAX_UPLOAD_SIZE) {
+        onError?.(`跳过 ${file.name}: 超过 500MB`);
+        continue;
+      }
+      setUploadPct(Math.round((i / videoFiles.length) * 100));
+      try {
+        await uploadSource(projectId, file, () => {});
+        okCount++;
+      } catch (e) {
+        onError?.(`上传 ${file.name} 失败: ${e instanceof Error ? e.message : ""}`);
+      }
+    }
+    setUploading(false);
+    setUploadPct(0);
+    if (okCount > 0) {
       try { onUploadComplete?.(); }
       catch (e) { console.warn('onUploadComplete failed:', e instanceof Error ? e.name : typeof e); }
     }
@@ -191,23 +242,58 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
 
   return (
     <div>
-      <div className="row" style={{ fontSize: 13, marginBottom: 6 }}>
-        <button onClick={() => setCurrentPath((p) => { const parent = p.substring(0, p.lastIndexOf("/")); return parent === basePath || parent.startsWith(basePath + "/") ? parent : basePath; })} title="返回上级目录" style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }}>← 上级</button>
-        <span style={{ marginLeft: 6, color: "#aaa", overflow: "hidden", textOverflow: "ellipsis", fontSize: 11, flex: 1 }}>{currentPath}</span>
-        <button onClick={() => fileInputRef.current?.click()} disabled={uploading || !online} style={{ marginLeft: "auto", fontSize: 12, padding: "6px 8px", minHeight: 30, opacity: uploading || !online ? 0.5 : 1 }} title={online ? "上传视频文件" : "离线模式不可上传"}>上传</button>
+      <div className="row" style={{ fontSize: 13, marginBottom: 6, position: "relative" }}>
+        <button onClick={() => {
+          // 同时处理 / 和 \ 分隔符（Windows 路径使用 \，Linux/Docker 使用 /）
+          const lastSep = Math.max(currentPath.lastIndexOf("/"), currentPath.lastIndexOf("\\"));
+          const parent = lastSep > 0 ? currentPath.substring(0, lastSep) : "";
+          const isRoot = roots.some(r => r.path === currentPath);
+          if (!isRoot && parent) setCurrentPath(parent);
+        }} title="返回上级目录" style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }}>← 上级</button>
+        <span onClick={() => setShowRoots(!showRoots)} style={{ marginLeft: 6, color: "#aaa", overflow: "hidden", textOverflow: "ellipsis", fontSize: 11, flex: 1, cursor: "pointer" }} title="点击切换根目录">
+          {currentPath || "加载中..."} {roots.length > 1 && <span style={{ color: "#4a90d9" }}>▾</span>}
+        </span>
+        {showRoots && roots.length > 0 && (
+          <div style={{ position: "absolute", top: 36, left: 30, background: "#2a2a2a", border: "1px solid #444", borderRadius: 4, padding: 4, zIndex: 10, maxHeight: 200, overflowY: "auto" }}>
+            {roots.map((r) => (
+              <div key={r.path} onClick={() => { setCurrentPath(r.path); setShowRoots(false); }} style={{ padding: "6px 10px", cursor: "pointer", fontSize: 12, borderRadius: 3, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: 250 }}>
+                📁 {r.name}
+              </div>
+            ))}
+          </div>
+        )}
+        <button onClick={() => fileInputRef.current?.click()} disabled={uploading || !online} style={{ marginLeft: "auto", fontSize: 12, padding: "6px 8px", minHeight: 30, opacity: uploading || !online ? 0.5 : 1 }} title={online ? "选择一个或多个视频文件上传" : "离线模式不可上传"}>上传文件</button>
+        <button onClick={() => folderInputRef.current?.click()} disabled={uploading || !online} style={{ marginLeft: 4, fontSize: 12, padding: "6px 8px", minHeight: 30, opacity: uploading || !online ? 0.5 : 1 }} title={online ? "选择文件夹，批量上传其中所有视频" : "离线模式不可上传"}>📁 文件夹</button>
         {isNativePlatform() && (
           <button onClick={handlePickFromGallery} disabled={uploading || picking || !online} style={{ marginLeft: 4, fontSize: 12, padding: "6px 8px", minHeight: 30, opacity: uploading || picking || !online ? 0.5 : 1 }} title={online ? "从相册选择视频" : "离线模式不可上传"}>📷 相册</button>
         )}
         <input
           type="file"
           accept="video/*"
+          multiple
           ref={fileInputRef}
           style={{ display: "none" }}
           onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) handleUpload(file);
-            e.target.value = ""; // reset
+            const files = e.target.files;
+            if (files && files.length > 0) {
+              if (files.length === 1) handleUpload(files[0]);
+              else handleUploadMultiple(files);
+            }
+            e.target.value = "";
           }}
+        />
+        <input
+          type="file"
+          ref={folderInputRef}
+          style={{ display: "none" }}
+          onChange={(e) => {
+            const files = e.target.files;
+            if (files && files.length > 0) handleUploadMultiple(files);
+            e.target.value = "";
+          }}
+          // @ts-expect-error webkitdirectory is non-standard
+          webkitdirectory=""
+          directory=""
         />
       </div>
       {uploading && (
@@ -239,6 +325,13 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
       </div>
       {/* 文件列表：横向卡片布局（与 SourceLibrary 一致） */}
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        {sortedFiles.length > 0 && (
+          <div style={{ display: "flex", gap: 6, marginBottom: 4 }}>
+            <button onClick={() => { const allVidPaths = sortedFiles.filter(e => isVideo(e.name)).map(e => e.path); setSelected(new Set(allVidPaths)); }} style={{ fontSize: 12, padding: "4px 8px", minHeight: 28 }}>全选视频</button>
+            <button onClick={() => setSelected(new Set())} style={{ fontSize: 12, padding: "4px 8px", minHeight: 28 }}>取消选择</button>
+            <button onClick={() => { const allVidPaths = sortedFiles.filter(e => isVideo(e.name)).map(e => e.path); if (allVidPaths.length > 0) onImport(allVidPaths); }} style={{ fontSize: 12, padding: "4px 8px", minHeight: 28 }} title="导入当前目录所有视频文件">导入本目录全部视频</button>
+          </div>
+        )}
         {/* v2.8 切片93 O-19: 目录条目始终置顶（不受搜索/排序影响） */}
         {dirEntries.map((e) => (
           <div key={e.path} className="list-item row" style={{ justifyContent: "space-between", padding: "6px 8px" }}>
