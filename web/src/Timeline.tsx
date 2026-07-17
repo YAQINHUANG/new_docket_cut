@@ -207,6 +207,18 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     return gaps;
   }, [clips, sources, scrollSec, pxPerSecond, clipStarts]);
 
+  // v5.8 P2-PERF: 最近标记缓存 useMemo —— 避免每次 render 遍历 markers O(N) 查找
+  const nearestMarker = useMemo(() => {
+    if (!markers || markers.length === 0) return null;
+    let nearest: Marker | null = null;
+    let minDist = Infinity;
+    for (const m of markers) {
+      const d = Math.abs(m.position_sec - centerSec);
+      if (d < minDist) { minDist = d; nearest = m; }
+    }
+    return minDist < 1.0 ? nearest : null;
+  }, [markers, centerSec]);
+
   // ResizeObserver：容器尺寸变化时防抖 200ms 后标记静态层脏（触发重建）
   useEffect(() => {
     const el = containerRef.current;
@@ -996,17 +1008,9 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         <button aria-label="Step right" onClick={() => onScroll?.(scrollSec + stepSec)} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12 }}>{stepGear}帧 ▶</button>
         <button aria-label="Cycle timeline step" onClick={() => setStepGear(STEP_GEARS[(STEP_GEARS.indexOf(stepGear) + 1) % STEP_GEARS.length])} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12 }}>步进 {stepGear}帧</button>
         {onAddMarker && <button aria-label="Add marker" title="标记点：在中线位置添加一个标记点，用于快速定位重要时间点" onClick={() => onAddMarker(centerSec)} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12 }}>+ 标记</button>}
-        {onDeleteMarker && markers && markers.length > 0 && (() => {
-          let nearest: Marker | null = null;
-          let minDist = Infinity;
-          for (const m of markers) {
-            const d = Math.abs(m.position_sec - centerSec);
-            if (d < minDist) { minDist = d; nearest = m; }
-          }
-          return nearest && minDist < 1.0
-            ? <button aria-label="Delete nearest marker" title="删除中线上最近的标记点" onClick={() => onDeleteMarker(nearest!.id)} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12, color: "#ff3b30" }}>× 标记</button>
-            : null;
-        })()}
+        {onDeleteMarker && nearestMarker && (
+          <button aria-label="Delete nearest marker" title="删除中线上最近的标记点" onClick={() => onDeleteMarker(nearestMarker.id)} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12, color: "#ff3b30" }}>× 标记</button>
+        )}
         {/* 全局控制：输出比例下拉（所有 Tab 可用） — 缩减高度但保留 fontSize:16 防 iOS Safari 聚焦自动缩放 */}
         {aspect && onAspectChange && (
           <select value={aspect} onChange={(e) => onAspectChange(e.target.value)} aria-label="输出比例" style={{ fontSize: 16, padding: "2px 4px", minHeight: 30 }} title="输出比例">

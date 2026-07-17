@@ -1433,6 +1433,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   }, [online, currentClip, sources, cutClipboard, projectId]);
 
   const handleCopy = useCallback(() => {
+    if (!online) { setLastError("离线模式：只读"); return; }
     if (!currentClip) return;
     const src = sources.find((s) => s.id === currentClip.source_id);
     setCutClipboard({
@@ -1443,7 +1444,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     });
     setLastAction("已复制到剪贴板");
     clearLastActionSoon();
-  }, [currentClip, sources]);
+  }, [online, currentClip, sources, clearLastActionSoon]);
 
   const handlePaste = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; }

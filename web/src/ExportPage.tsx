@@ -100,6 +100,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       if (r.fallback_proxy > 0) {
         pendingDownscaleRef.current = downscale;
         setExportCheckResult({ missing: r.missing, fallback_proxy: r.fallback_proxy });
+        exportingRef.current = false; // P2: 弹窗等待用户输入时重置，并非正在导出
         return;
       }
     } catch (e) {
@@ -112,10 +113,10 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
 
   // 用户确认用 proxy 降级导出
   async function confirmFallbackExport() {
+    if (exportingRef.current) return; // P2: 防双击（doExport 同步设置 exportingRef=true 阻止二次进入）
     const ds = pendingDownscaleRef.current;
     pendingDownscaleRef.current = undefined;
     setExportCheckResult(null);
-    exportingRef.current = false;
     await doExport(ds);
   }
 
@@ -246,8 +247,8 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
         <div style={{ marginTop: 6 }}>
           <div style={{ color: "#ff453a" }}>导出失败</div>
           {errorMessage && <div style={{ color: "#ff453a", fontSize: 12, marginTop: 2 }}>{errorMessage}</div>}
-          <button onClick={() => run()} style={{ minHeight: 30, fontSize: 12, padding: "6px 8px" }}>重试</button>
-          <button onClick={() => run(DOWNSCALE_RETRY_SHORT)} style={{ marginLeft: 6, minHeight: 30, fontSize: 12, padding: "6px 8px" }}>降参重试(1080p)</button>
+          <button disabled={!!exportCheckResult} onClick={() => run()} style={{ minHeight: 30, fontSize: 12, padding: "6px 8px" }}>重试</button>
+          <button disabled={!!exportCheckResult} onClick={() => run(DOWNSCALE_RETRY_SHORT)} style={{ marginLeft: 6, minHeight: 30, fontSize: 12, padding: "6px 8px" }}>降参重试(1080p)</button>
         </div>
       )}
       {/* 导出前检查：部分源文件缺失但有 720p proxy 可用，弹窗询问是否降级导出 */}

@@ -43,10 +43,23 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
   // browse 请求序号防竞态：快速切换目录（A→B→A）时，旧请求的延迟响应不应覆盖新请求的结果 (M-2)
   const browseReqId = useRef(0);
   const mountedRef = useRef(true);
+  // P2: showRoots 下拉菜单容器 ref，用于点击外部自动关闭
+  const rootsMenuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
+  // P2: showRoots 下拉菜单点击外部自动关闭
+  useEffect(() => {
+    if (!showRoots) return;
+    function handleClickOutside(e: MouseEvent) {
+      if (rootsMenuRef.current && !rootsMenuRef.current.contains(e.target as Node)) {
+        setShowRoots(false);
+      }
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, [showRoots]);
   useEffect(() => {
     // currentPath 为空时跳过 browse（等待 mediaRoots 填充初始路径）
     if (!currentPath) return;
@@ -164,7 +177,8 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
 
   async function handleUploadMultiple(files: FileList) {
     const allFiles = Array.from(files);
-    const videoFiles = allFiles.filter(f => f.type.startsWith("video/"));
+    // P2: 与单文件上传一致，过滤 !f.type（空/未知类型）和非 video/* 文件
+    const videoFiles = allFiles.filter(f => f.type && f.type.startsWith("video/"));
     const skipped = allFiles.length - videoFiles.length;
     if (skipped > 0) {
       onError?.(`已跳过 ${skipped} 个非视频文件（仅支持视频格式）`);
@@ -173,25 +187,29 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
       onError?.("未找到视频文件");
       return;
     }
+    // P2: try/finally 确保 setUploading(false) 总能执行（防异常泄漏）
     setUploading(true);
     setUploadPct(0);
     let okCount = 0;
-    for (let i = 0; i < videoFiles.length; i++) {
-      const file = videoFiles[i];
-      if (file.size > MAX_UPLOAD_SIZE) {
-        onError?.(`跳过 ${file.name}: 超过 500MB`);
-        continue;
+    try {
+      for (let i = 0; i < videoFiles.length; i++) {
+        const file = videoFiles[i];
+        if (file.size > MAX_UPLOAD_SIZE) {
+          onError?.(`跳过 ${file.name}: 超过 500MB`);
+          continue;
+        }
+        setUploadPct(Math.round((i / videoFiles.length) * 100));
+        try {
+          await uploadSource(projectId, file, () => {});
+          okCount++;
+        } catch (e) {
+          onError?.(`上传 ${file.name} 失败: ${e instanceof Error ? e.message : ""}`);
+        }
       }
-      setUploadPct(Math.round((i / videoFiles.length) * 100));
-      try {
-        await uploadSource(projectId, file, () => {});
-        okCount++;
-      } catch (e) {
-        onError?.(`上传 ${file.name} 失败: ${e instanceof Error ? e.message : ""}`);
-      }
+    } finally {
+      setUploading(false);
+      setUploadPct(0);
     }
-    setUploading(false);
-    setUploadPct(0);
     if (okCount > 0) {
       try { onUploadComplete?.(); }
       catch (e) { console.warn('onUploadComplete failed:', e instanceof Error ? e.name : typeof e); }
@@ -242,14 +260,14 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
 
   return (
     <div>
-      <div className="row" style={{ fontSize: 13, marginBottom: 6, position: "relative" }}>
+      <div className="row" style={{ fontSize: 13, marginBottom: 6, position: "relative" }} ref={rootsMenuRef}>
         <button onClick={() => {
           // 同时处理 / 和 \ 分隔符（Windows 路径使用 \，Linux/Docker 使用 /）
           const lastSep = Math.max(currentPath.lastIndexOf("/"), currentPath.lastIndexOf("\\"));
           const parent = lastSep > 0 ? currentPath.substring(0, lastSep) : "";
           const isRoot = roots.some(r => r.path === currentPath);
           if (!isRoot && parent) setCurrentPath(parent);
-        }} title="返回上级目录" style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }}>← 上级</button>
+        }} disabled={roots.some(r => r.path === currentPath)} title={roots.some(r => r.path === currentPath) ? "已是根目录" : "返回上级目录"} style={{ fontSize: 12, padding: "6px 8px", minHeight: 30, opacity: roots.some(r => r.path === currentPath) ? 0.4 : 1 }}>← 上级</button>
         <span onClick={() => setShowRoots(!showRoots)} style={{ marginLeft: 6, color: "#aaa", overflow: "hidden", textOverflow: "ellipsis", fontSize: 11, flex: 1, cursor: "pointer" }} title="点击切换根目录">
           {currentPath || "加载中..."} {roots.length > 1 && <span style={{ color: "#4a90d9" }}>▾</span>}
         </span>

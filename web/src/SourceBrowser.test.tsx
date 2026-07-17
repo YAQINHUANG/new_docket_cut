@@ -915,3 +915,140 @@ describe("v2.8 切片93 O-19 搜索排序", () => {
     expect(dirEl.compareDocumentPosition(fileB) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
+
+// ============================================================================
+// v5.8 P2: SourceBrowser 健壮性增强测试
+// ============================================================================
+describe("v5.8 P2: SourceBrowser 健壮性增强", () => {
+  beforeEach(() => {
+    mockBrowse.mockReset();
+    mockProbeFile.mockReset();
+    mockProbeFile.mockResolvedValue(null);
+    mockUploadSource.mockReset();
+    mockUploadSource.mockResolvedValue(undefined);
+    mockMediaRoots.mockReset();
+    mockMediaRoots.mockResolvedValue([{ name: "Media", path: "/app/media" }]);
+  });
+
+  // P2-1: 根目录下「←上级」按钮 disabled
+  it("P2-1: 根目录下「←上级」按钮 disabled 且 opacity=0.4", async () => {
+    mockBrowse.mockResolvedValue([]);
+    mockMediaRoots.mockResolvedValue([{ name: "Media", path: "/app/media" }]);
+    render(<SourceBrowser basePath="/app/media" onImport={() => {}} projectId={1} />);
+    await waitFor(() => expect(mockBrowse).toHaveBeenCalledWith("/app/media"));
+    // ← 上级按钮
+    const upBtns = Array.from(document.querySelectorAll("button")).filter(b => b.textContent?.includes("← 上级"));
+    expect(upBtns.length).toBe(1);
+    expect(upBtns[0]).toBeDisabled();
+    expect(upBtns[0].getAttribute("title")).toBe("已是根目录");
+  });
+
+  // P2-2: 非根目录下「←上级」按钮可点击
+  it("P2-2: 子目录下「←上级」按钮 enabled", async () => {
+    mockBrowse.mockResolvedValue([]);
+    mockMediaRoots.mockResolvedValue([{ name: "Media", path: "/app/media" }]);
+    render(<SourceBrowser basePath="/app/media/subdir" onImport={() => {}} projectId={1} />);
+    await waitFor(() => expect(mockBrowse).toHaveBeenCalledWith("/app/media/subdir"));
+    const upBtns = Array.from(document.querySelectorAll("button")).filter(b => b.textContent?.includes("← 上级"));
+    expect(upBtns.length).toBe(1);
+    expect(upBtns[0]).not.toBeDisabled();
+    expect(upBtns[0].getAttribute("title")).toBe("返回上级目录");
+  });
+
+  // P2-3: showRoots 下拉菜单点击外部自动关闭
+  it("P2-3: 点击下拉菜单外部区域自动关闭菜单", async () => {
+    mockBrowse.mockResolvedValue([]);
+    mockMediaRoots.mockResolvedValue([
+      { name: "Media", path: "/app/media" },
+      { name: "Downloads", path: "/app/downloads" },
+    ]);
+    const { container } = render(<SourceBrowser basePath="/app/media" onImport={() => {}} projectId={1} />);
+    await waitFor(() => expect(mockBrowse).toHaveBeenCalled());
+
+    // 点击路径文本展开下拉
+    const pathSpan = Array.from(container.querySelectorAll("span")).find(s => s.textContent?.includes("▾"));
+    expect(pathSpan).toBeTruthy();
+    fireEvent.click(pathSpan!);
+    await waitFor(() => expect(screen.getByText("📁 Downloads")).toBeInTheDocument());
+
+    // 模拟点击外部（派发 mousedown 到 document body）
+    await act(async () => {
+      const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      document.body.dispatchEvent(event);
+      await Promise.resolve();
+    });
+
+    // 下拉菜单应已关闭
+    expect(screen.queryByText("📁 Downloads")).toBeNull();
+  });
+
+  // P2-4: handleUploadMultiple try/finally 保护——即使循环中抛异常，setUploading(false) 也执行
+  it("P2-4: 多文件上传异常时 uploading 状态仍被重置（finally 保护）", async () => {
+    mockBrowse.mockResolvedValue([]);
+    // 第一个文件上传抛出异常
+    mockUploadSource
+      .mockRejectedValueOnce(new Error("网络中断"))
+      .mockResolvedValue(undefined);
+    const onError = vi.fn();
+    render(<SourceBrowser basePath="/test" onImport={() => {}} projectId={1} onError={onError} />);
+    await waitFor(() => expect(mockBrowse).toHaveBeenCalled());
+
+    // 获取多文件 input（第一个 input 是多文件上传 multiple）
+    const inputs = document.querySelectorAll('input[type="file"]');
+    const multiInput = inputs[0] as HTMLInputElement;
+
+    const file1 = new File(["data1"], "v1.mp4", { type: "video/mp4" });
+    const file2 = new File(["data2"], "v2.mp4", { type: "video/mp4" });
+    // jsdom 无 DataTransfer，用 mock FileList（length + 索引访问）
+    const fileList = {
+      0: file1,
+      1: file2,
+      length: 2,
+      [Symbol.iterator]: function* () { yield file1; yield file2; },
+    } as unknown as FileList;
+
+    await act(async () => {
+      fireEvent.change(multiInput, { target: { files: fileList } });
+      await Promise.resolve();
+      await new Promise(resolve => setTimeout(resolve, 50));
+    });
+
+    // uploading 应为 false（finally 重置），上传进度条不显示
+    expect(screen.queryByText(/上传中/)).toBeNull();
+    // onError 应被调用报告第一个文件失败
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining("上传 v1.mp4 失败"));
+  });
+
+  // P2-5: 多文件上传过滤空类型文件（与单文件一致）
+  it("P2-5: 多文件上传过滤空类型/未知类型文件", async () => {
+    mockBrowse.mockResolvedValue([]);
+    mockUploadSource.mockResolvedValue(undefined);
+    const onError = vi.fn();
+    render(<SourceBrowser basePath="/test" onImport={() => {}} projectId={1} onError={onError} />);
+    await waitFor(() => expect(mockBrowse).toHaveBeenCalled());
+
+    const multiInput = document.querySelectorAll('input[type="file"]')[0] as HTMLInputElement;
+    // 1个视频文件 + 1个空类型文件 + 1个图片文件
+    const videoFile = new File(["v"], "video.mp4", { type: "video/mp4" });
+    const emptyTypeFile = new File(["x"], "no_type.bin", { type: "" });
+    const imageFile = new File(["img"], "pic.png", { type: "image/png" });
+    const fileList = {
+      0: videoFile,
+      1: emptyTypeFile,
+      2: imageFile,
+      length: 3,
+      [Symbol.iterator]: function* () { yield videoFile; yield emptyTypeFile; yield imageFile; },
+    } as unknown as FileList;
+
+    await act(async () => {
+      fireEvent.change(multiInput, { target: { files: fileList } });
+      await Promise.resolve();
+      await new Promise(resolve => setTimeout(resolve, 50));
+    });
+
+    // 只有视频文件被上传（1次调用）
+    expect(mockUploadSource).toHaveBeenCalledTimes(1);
+    // 2个文件被跳过
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining("已跳过 2 个非视频文件"));
+  });
+});

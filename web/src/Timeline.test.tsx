@@ -27,11 +27,11 @@ const drawImageMock = vi.fn();
 HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
   fillRect: fillRectMock, clearRect: clearRectMock, fillText: fillTextMock,
   measureText: vi.fn(() => ({ width: 10 })),
-  beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), fill: vi.fn(), stroke: vi.fn(), strokeRect: strokeRectMock,
+  beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), fill: vi.fn(), stroke: vi.fn(), strokeRect: strokeRectMock, closePath: vi.fn(),
   setTransform: vi.fn(), scale: vi.fn(), translate: vi.fn(),
   drawImage: drawImageMock, save: vi.fn(), restore: vi.fn(), rect: vi.fn(), clip: vi.fn(),
   canvas: { width: 390, height: 200 },
-  fillStyle: "", strokeStyle: "", lineWidth: 0,
+  fillStyle: "", strokeStyle: "", lineWidth: 0, font: "",
   // @ts-ignore
   setLineDash: setLineDashMock,
 } as any));
@@ -1837,5 +1837,57 @@ describe("Timeline thumbW 上限保护 (v2.2 P2-SEC-1)", () => {
     } finally {
       globalThis.Image = origImage;
     }
+  });
+});
+
+// ============================================================================
+// v5.8 P2-PERF: nearestMarker useMemo 缓存 + 删除标记按钮
+// ============================================================================
+describe("Timeline v5.8 P2-PERF: nearestMarker useMemo", () => {
+  const markers = [
+    { id: 1, project_id: 1, position_sec: 5.0, label: "", color: "#ff9500" },
+    { id: 2, project_id: 1, position_sec: 10.0, label: "", color: "#ff9500" },
+    { id: 3, project_id: 1, position_sec: 15.0, label: "", color: "#ff9500" },
+  ];
+
+  it("nearestMarker: 中线在标记 1s 内时显示「× 标记」按钮", () => {
+    // pxPerSecond=40, canvas中心≈195px → centerSec = scrollSec + 195/40 = scrollSec + 4.875
+    // scrollSec=0.125 → centerSec=5.0 → 距离m1=0，<1s，应显示
+    const onDeleteMarker = vi.fn();
+    const { container } = render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0.125} projectId={1} markers={markers} onDeleteMarker={onDeleteMarker} />,
+    );
+    const delBtn = container.querySelector('button[aria-label="Delete nearest marker"]');
+    expect(delBtn).toBeTruthy();
+    expect(delBtn!.textContent).toBe("× 标记");
+  });
+
+  it("nearestMarker: 中线离所有标记超过 1s 时不显示删除按钮", () => {
+    // scrollSec=2 → centerSec=6.875 → 距离m1=1.875, 距离m2=3.125，均>1s
+    const onDeleteMarker = vi.fn();
+    const { container } = render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={2} projectId={1} markers={markers} onDeleteMarker={onDeleteMarker} />,
+    );
+    const delBtn = container.querySelector('button[aria-label="Delete nearest marker"]');
+    expect(delBtn).toBeNull();
+  });
+
+  it("nearestMarker: markers 为空数组时不显示删除按钮", () => {
+    const { container } = render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0.125} projectId={1} markers={[]} onDeleteMarker={() => {}} />,
+    );
+    const delBtn = container.querySelector('button[aria-label="Delete nearest marker"]');
+    expect(delBtn).toBeNull();
+  });
+
+  it("nearestMarker: 点击删除按钮调用 onDeleteMarker 并传入最近标记 id", () => {
+    const onDeleteMarker = vi.fn();
+    const { container } = render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0.125} projectId={1} markers={markers} onDeleteMarker={onDeleteMarker} />,
+    );
+    const delBtn = container.querySelector('button[aria-label="Delete nearest marker"]') as HTMLButtonElement;
+    expect(delBtn).toBeTruthy();
+    fireEvent.click(delBtn);
+    expect(onDeleteMarker).toHaveBeenCalledWith(1);
   });
 });

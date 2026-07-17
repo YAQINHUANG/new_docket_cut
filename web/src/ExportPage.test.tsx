@@ -9,6 +9,7 @@ vi.mock("./api", async (orig) => {
     ...actual,
     startExportV2: vi.fn(() => Promise.resolve({ status: "running", export_id: 1 })),
     exportStatus: vi.fn(() => Promise.resolve({ status: "running" })),
+    exportCheck: vi.fn(() => Promise.resolve({ missing: 0, fallback_proxy: 0, ok: true })),
     listExports: vi.fn(() => Promise.resolve([])),
     // ActionSummaryPanel 依赖 getActionSummary，需 mock 以避免 jsdom 无 fetch
     getActionSummary: vi.fn(() => Promise.resolve({
@@ -346,5 +347,83 @@ describe("ExportPage 导出报告 (阶段4)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// ============================================================================
+// v5.8 P2: ExportPage 健壮性收尾
+// ============================================================================
+describe("ExportPage v5.8 P2 健壮性", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (api.exportCheck as unknown as ReturnType<typeof vi.fn>).mockReset();
+    (api.startExportV2 as unknown as ReturnType<typeof vi.fn>).mockReset();
+    (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockReset();
+    (api.exportCheck as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ missing: 0, fallback_proxy: 0, ok: true });
+    (api.startExportV2 as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "running", export_id: 1 });
+    (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "running" });
+  });
+
+  it("P2: 降级弹窗期间重试按钮 disabled", async () => {
+    // 第一次导出：exportCheck 通过 → startExportV2 失败 → status=failed
+    (api.startExportV2 as unknown as ReturnType<typeof vi.fn>)
+      .mockRejectedValueOnce(new Error("encode failed"));
+
+    render(<ExportPage projectId={5} canExport={true} />);
+
+    // 第一次导出失败
+    fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+    await waitFor(() => expect(screen.getByText("导出失败")).toBeInTheDocument());
+
+    // 点击重试：exportCheck 返回 fallback_proxy → 弹窗出现
+    (api.exportCheck as unknown as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce({ missing: 0, fallback_proxy: 2, ok: false });
+    fireEvent.click(screen.getByText("重试"));
+    await waitFor(() => expect(screen.getByText(/源文件缺失提示/)).toBeInTheDocument());
+
+    // 弹窗期间重试按钮和降参重试按钮应 disabled
+    const retryBtn = screen.getByText("重试") as HTMLButtonElement;
+    const downscaleBtn = screen.getByText("降参重试(1080p)") as HTMLButtonElement;
+    expect(retryBtn.disabled).toBe(true);
+    expect(downscaleBtn.disabled).toBe(true);
+  });
+
+  it("P2: confirmFallbackExport 防双击守卫（startExportV2 只调用一次）", async () => {
+    (api.exportCheck as unknown as ReturnType<typeof vi.fn>)
+      .mockResolvedValue({ missing: 0, fallback_proxy: 2, ok: false });
+    (api.startExportV2 as unknown as ReturnType<typeof vi.fn>)
+      .mockResolvedValue({ status: "running", export_id: 1 });
+
+    render(<ExportPage projectId={5} canExport={true} />);
+
+    // 点击开始导出 → 弹窗出现
+    fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+    await waitFor(() => expect(screen.getByText(/源文件缺失提示/)).toBeInTheDocument());
+
+    // 快速双击「继续导出」按钮
+    const confirmBtn = screen.getByText("继续导出（720p）");
+    fireEvent.click(confirmBtn);
+    fireEvent.click(confirmBtn); // 第二次点击
+
+    await waitFor(() => expect(api.startExportV2).toHaveBeenCalledTimes(1));
+  });
+
+  it("P2: 取消降级弹窗后可重新导出", async () => {
+    (api.exportCheck as unknown as ReturnType<typeof vi.fn>)
+      .mockResolvedValue({ missing: 0, fallback_proxy: 2, ok: false });
+
+    render(<ExportPage projectId={5} canExport={true} />);
+
+    // 点击开始导出 → 弹窗出现
+    fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+    await waitFor(() => expect(screen.getByText(/源文件缺失提示/)).toBeInTheDocument());
+
+    // 取消
+    fireEvent.click(screen.getByText("取消"));
+    await waitFor(() => expect(screen.queryByText(/源文件缺失提示/)).toBeNull());
+
+    // 开始导出按钮重新 enabled
+    const startBtn = screen.getByRole("button", { name: /开始导出/ }) as HTMLButtonElement;
+    expect(startBtn.disabled).toBe(false);
   });
 });
