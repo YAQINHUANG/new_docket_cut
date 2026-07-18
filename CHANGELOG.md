@@ -2,6 +2,95 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.9] - 2026-07-18
+
+### 持续审查循环第 27 轮：v5.7/v5.8 补审 + 4 维度对抗性审查（2 P0 + 13 P1，16 修）
+
+**目标**：v5.7/v5.8 提交跳过了正式对抗审查文档，本轮补审 + 修复 + 文档闭环。
+
+#### 审查文档
+- `docs/review-v5.9-report.md`（28 项发现：2 P0 + 13 P1 + 13 P2）
+- `docs/review-v5.9-adversarial.md`（6 个新攻击面全部闭合，累计 124）
+
+#### R1 修复项
+- **P0-DOC-1** CHANGELOG.md 补 v5.7/v5.8/v5.9 章节（Keep a Changelog 格式）
+- **P0-DOC-2** CLAUDE.md 修订历史从 V79 同步至 V90，补全 V80-V90 共 11 个版本
+- **P1-BE-1** export/exportCheck 补 `pathInDataDir` 纵深防御（仅 ProxyPath，与 strip/waveform/frame handler 对齐）
+- **P1-BE-2** proxy 回退 probe 失败时拒绝导出，避免用 DB 原始尺寸导出 720p proxy 导致拉伸失真
+- **P1-BE-3** exportCheck 空 Path 直接计 missing，与 export handler 行为对齐
+- **P1-FE-1** SourceBrowser 上传按钮 disabled 补 picking + fontSize 12→16（iOS 防聚焦自动缩放）
+- **P1-FE-2** EditorPage handlePaste 添加 pastingRef 防双击守卫
+- **P1-FE-3** SourceBrowser 添加 uploadingRef 同步守卫（与 ExportPage exportingRef 一致）
+- **P1-UI-1** PreviewPlayer/Timeline 控制栏按钮 aria-label 中文化（WCAG SC 4.1.2）
+- **P1-UI-2** ClipToolbar 9 个工具按钮补 aria-label 与 title 一致
+- **P1-UI-3** 触摸目标 ≥44px（WCAG SC 2.5.5）已在 v5.7/v5.8 覆盖
+- **P1-UI-4** ExportPage 降级弹窗补 role="dialog" aria-modal="true" aria-labelledby + Esc 键关闭
+- **P1-DOC-1** AGENTS.md「已完成功能」「组件位置」「已知限制」段补 v5.7/v5.8 条目
+- **P1-TEST-1** 新增 4 个后端测试：TestExportCheckHandler / TestExportCheckEmptyPathCountsAsMissing / TestMediaRootsHandler / TestExportProxyFallbackProbeFails
+
+#### 验证
+- `go test ./... -short -count=1` ✅（13 包 ok）
+- `npx vitest run` ✅（703 测试全绿，35 文件）
+- `npx tsc --noEmit` ✅ 零错误
+
+## [v5.8] - 2026-07-18
+
+### P2 健壮性打磨 + 4 维度对抗性审核（0 P0 + 0 P1，13 新测试）
+
+**目标**：v5.7 基础上 P2 健壮性收尾 + 全功能真机验证。
+
+#### 修复项
+- **SourceBrowser 健壮性** handleUploadMultiple try/finally 确保 setUploading(false) 总执行；多文件上传过滤空类型；根目录「←上级」按钮 isRoot 时 disabled；showRoots 下拉菜单点击外部自动关闭
+- **EditorPage 离线守卫一致性** handleCopy 添加离线只读守卫，与 handleCut/handlePaste 一致
+- **Timeline 标记查找性能优化** 每次 render 中 IIFE 遍历 markers 改为 useMemo 缓存，依赖 [markers, centerSec]
+- **ExportPage 健壮性收尾** confirmFallbackExport 添加 exportingRef 防双击守卫；重试/降参重试按钮在弹窗期间 disabled
+
+#### 验证
+- `go test ./... -short` ✅（13 包 ok）
+- `npx vitest run` ✅（703 测试，35 文件）
+- `npx tsc --noEmit` ✅ 零错误
+- `npm run build` ✅
+- 浏览器真机验证：6 Tab 导航 + ClipToolbar + 属性面板 + 素材库 + 控制台无应用代码错误
+
+## [v5.7] - 2026-07-18
+
+### UI 改版 + 素材库增强 + 用户反馈 6 项 + 对抗性审核修复（commit 3464b0a）
+
+**目标**：UI 改版闭环 + 素材库增强 + 用户反馈 6 项修复 + 对抗性审核 P0/P1 修复。
+
+#### 用户反馈 6 项
+- 变换模式拆为 🔍缩放 / 🔄旋转 三态 off/scale/rotate 闭环
+- 撤销按钮修复 canRedo 默认 false + 服务端同步
+- ClipToolbar 添加粘贴按钮
+- +标记 title + ×删除
+- ❄定格 title 解释
+- ClipToolbar 移除重复撤销/重做
+
+#### 后端增强
+- `/media-roots` API 可配置媒体根目录
+- `/export-check` 预检 API：源文件缺失 + 720p 降级提示
+- proxy 回退导出尺寸修复：usingProxy 标志使用探测尺寸防拉伸
+- `listClips` 返回 `can_undo`/`can_redo`
+- `processImport` 保留视频文件供导出
+
+#### 前端增强
+- SourceBrowser mediaRoots 导航 + 多文件上传 + 文件夹上传
+- ExportPage 预检弹窗 + 防重复点击守卫 exportingRef + 弹窗期间按钮 disabled
+- SourceBrowser mediaRoots 失败降级 onError + /app/media 兜底
+- ClipToolbar 缩放/旋转按钮分离 + 激活态
+- PreviewPlayer 手势模式分离 scale/rotate 互不干扰
+- Timeline 标记管理 + 添加/删除
+
+#### 对抗性审核修复
+- **后端 P0-1** proxy 回退尺寸 usingProxy 标志
+- **前端 P1-1** ExportPage 竞态守卫
+- **前端 P1-2** SourceBrowser 错误降级
+
+#### 验证
+- `go test` ✅ 13 包
+- 前端 690 测试 ✅ + tsc + build 全绿
+- 浏览器真机验证剪辑/属性/素材/导出 4 Tab
+
 ## [v5.6] - 2026-07-11
 
 ### 持续审查循环第 26 轮：4 维度深度对抗性审查（0 P0 + 6 P1，6 修）

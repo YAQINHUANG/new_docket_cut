@@ -1004,12 +1004,12 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         {/* 全局控制：撤销/重做（所有 Tab 可用） — 缩减到 2/3 尺寸 */}
         {onUndo && <button aria-label="撤销" onClick={onUndo} disabled={!canUndo} style={{ opacity: canUndo ? 1 : 0.4, padding: "4px 6px", minHeight: 30, fontSize: 12 }} title="撤销">↶</button>}
         {onRedo && <button aria-label="重做" onClick={onRedo} disabled={!canRedo} style={{ opacity: canRedo ? 1 : 0.4, padding: "4px 6px", minHeight: 30, fontSize: 12 }} title="重做">↷</button>}
-        <button aria-label="Step left" onClick={() => onScroll?.(scrollSec - stepSec)} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12 }}>◀ {stepGear}帧</button>
-        <button aria-label="Step right" onClick={() => onScroll?.(scrollSec + stepSec)} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12 }}>{stepGear}帧 ▶</button>
-        <button aria-label="Cycle timeline step" onClick={() => setStepGear(STEP_GEARS[(STEP_GEARS.indexOf(stepGear) + 1) % STEP_GEARS.length])} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12 }}>步进 {stepGear}帧</button>
-        {onAddMarker && <button aria-label="Add marker" title="标记点：在中线位置添加一个标记点，用于快速定位重要时间点" onClick={() => onAddMarker(centerSec)} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12 }}>+ 标记</button>}
+        <button aria-label="向左步进" onClick={() => onScroll?.(scrollSec - stepSec)} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12 }}>◀ {stepGear}帧</button>
+        <button aria-label="向右步进" onClick={() => onScroll?.(scrollSec + stepSec)} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12 }}>{stepGear}帧 ▶</button>
+        <button aria-label="切换时间线步进" onClick={() => setStepGear(STEP_GEARS[(STEP_GEARS.indexOf(stepGear) + 1) % STEP_GEARS.length])} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12 }}>步进 {stepGear}帧</button>
+        {onAddMarker && <button aria-label="添加标记点" title="标记点：在中线位置添加一个标记点，用于快速定位重要时间点" onClick={() => onAddMarker(centerSec)} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12 }}>+ 标记</button>}
         {onDeleteMarker && nearestMarker && (
-          <button aria-label="Delete nearest marker" title="删除中线上最近的标记点" onClick={() => onDeleteMarker(nearestMarker.id)} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12, color: "#ff3b30" }}>× 标记</button>
+          <button aria-label="删除最近标记点" title="删除中线上最近的标记点" onClick={() => onDeleteMarker(nearestMarker.id)} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12, color: "#ff3b30" }}>× 标记</button>
         )}
         {/* 全局控制：输出比例下拉（所有 Tab 可用） — 缩减高度但保留 fontSize:16 防 iOS Safari 聚焦自动缩放 */}
         {aspect && onAspectChange && (

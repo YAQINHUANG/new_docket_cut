@@ -1142,9 +1142,14 @@ func (s *server) export(c *gin.Context) {
 	for i := range clips {
 		i, src := i, sources[i]
 		g.Go(func() error {
+			// P1-BE-1 (v5.9): pathInDataDir 纵深防御仅校验系统生成的 ProxyPath（与 strip/waveform/frame handler 对齐）。
+			// src.Path 是用户原始文件，可能位于 media_root 而非 DataDir，不强制校验（os.Stat + probe 失败自然兜底）。
 			exportPath := src.Path
 			usingProxy := false
 			if _, err := os.Stat(exportPath); err != nil && src.ProxyPath != "" {
+				if !s.pathInDataDir(src.ProxyPath) {
+					return fmt.Errorf("export: proxy path outside data dir: %s", src.ProxyPath)
+				}
 				if _, perr := os.Stat(src.ProxyPath); perr == nil {
 					exportPath = src.ProxyPath
 					usingProxy = true
@@ -1161,14 +1166,19 @@ func (s *server) export(c *gin.Context) {
 				if r.rot == 0 {
 					r.rot = meta.Rotation
 				}
+			} else if usingProxy {
+				// P1-BE-2 (v5.9): probe 失败且 usingProxy=true 时拒绝导出，避免用 DB 原始尺寸（如 4K）导出 720p proxy 导致拉伸失真
+				return fmt.Errorf("export: probe failed for proxy %s: %w", exportPath, err)
 			}
 			results[i] = r
 			return nil
 		})
 	}
-	// errgroup 用于并发控制（等待所有 probe goroutine 完成）；probe goroutine 恒返回 nil，
-	// 错误处理在 goroutine 内部完成（结果写入 results[i]），故 g.Wait() 返回值忽略 (P-6/L-4 死代码清理)。
-	_ = g.Wait()
+	// P1-BE-1/2 (v5.9): probe goroutine 现在可能返回 error（pathInDataDir 校验失败 / proxy probe 失败）
+	if werr := g.Wait(); werr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "export probe failed: " + werr.Error()})
+		return
+	}
 
 	var ec []media.ExportClipV2
 	for i, cl := range clips {
@@ -1772,8 +1782,15 @@ func (s *server) exportCheckHandler(c *gin.Context) {
 			missing++
 			continue
 		}
+		// P1-BE-3 (v5.9): 空 Path 直接计 missing，与 export handler 行为对齐（export 对空 Path 直接 400，不尝试 proxy 回退）
+		if src.Path == "" {
+			missing++
+			continue
+		}
+		// P1-BE-1 (v5.9): pathInDataDir 纵深防御仅校验系统生成的 ProxyPath。
+		// src.Path 是用户原始文件，可能位于 media_root 而非 DataDir，不强制校验（os.Stat 失败自然兜底）。
 		if _, err := os.Stat(src.Path); err != nil {
-			if src.ProxyPath != "" {
+			if src.ProxyPath != "" && s.pathInDataDir(src.ProxyPath) {
 				if _, perr := os.Stat(src.ProxyPath); perr == nil {
 					fallbackProxy++
 					continue

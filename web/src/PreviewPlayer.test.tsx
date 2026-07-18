@@ -48,7 +48,7 @@ describe("PreviewPlayer", () => {
     const { rerender } = render(
       <PreviewPlayer {...baseProps} playing={false} onPlayingChange={onPlayingChange} />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /play/i }));
+    fireEvent.click(screen.getByRole("button", { name: /播放/i }));
     expect(onPlayingChange).toHaveBeenCalledWith(true);
     rerender(<PreviewPlayer {...baseProps} playing={true} onPlayingChange={onPlayingChange} />);
     expect(play).toHaveBeenCalled();
@@ -61,7 +61,7 @@ describe("PreviewPlayer", () => {
     const { rerender } = render(
       <PreviewPlayer {...baseProps} playing={true} onPlayingChange={onPlayingChange} />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /pause/i }));
+    fireEvent.click(screen.getByRole("button", { name: /暂停/i }));
     expect(onPlayingChange).toHaveBeenCalledWith(false);
     rerender(<PreviewPlayer {...baseProps} playing={false} onPlayingChange={onPlayingChange} />);
     expect(pause).toHaveBeenCalled();
@@ -70,14 +70,14 @@ describe("PreviewPlayer", () => {
   it("step forward calls onSeekSec with currentSec + gear/fps (default 1 帧)", () => {
     const onSeekSec = vi.fn();
     render(<PreviewPlayer {...baseProps} currentSec={1.0} onSeekSec={onSeekSec} />);
-    fireEvent.click(screen.getByRole("button", { name: /step forward/i }));
+    fireEvent.click(screen.getByRole("button", { name: /下一帧/i }));
     expect(onSeekSec.mock.calls[0][0]).toBeCloseTo(1.0 + 1 / 30);
   });
 
   it("step backward calls onSeekSec with currentSec - gear/fps", () => {
     const onSeekSec = vi.fn();
     render(<PreviewPlayer {...baseProps} currentSec={1.0} onSeekSec={onSeekSec} />);
-    fireEvent.click(screen.getByRole("button", { name: /step back/i }));
+    fireEvent.click(screen.getByRole("button", { name: /上一帧/i }));
     expect(onSeekSec.mock.calls[0][0]).toBeCloseTo(1.0 - 1 / 30);
   });
 
@@ -85,41 +85,41 @@ describe("PreviewPlayer", () => {
   it("P2-F2: speed=0 时步进按钮不调用 onSeekSec（除零防护）", () => {
     const onSeekSec = vi.fn();
     render(<PreviewPlayer {...baseProps} currentSec={1.0} speed={0} onSeekSec={onSeekSec} />);
-    fireEvent.click(screen.getByRole("button", { name: /step forward/i }));
-    fireEvent.click(screen.getByRole("button", { name: /step back/i }));
+    fireEvent.click(screen.getByRole("button", { name: /下一帧/i }));
+    fireEvent.click(screen.getByRole("button", { name: /上一帧/i }));
     expect(onSeekSec).not.toHaveBeenCalled();
   });
 
   it("cycles gear step sizes on gear button click", () => {
     render(<PreviewPlayer {...baseProps} />);
-    fireEvent.click(screen.getByRole("button", { name: /cycle gear/i }));
-    expect(screen.getByRole("button", { name: /cycle gear/i })).toHaveTextContent("5");
-    fireEvent.click(screen.getByRole("button", { name: /cycle gear/i }));
-    expect(screen.getByRole("button", { name: /cycle gear/i })).toHaveTextContent("10");
+    fireEvent.click(screen.getByRole("button", { name: /切换齿轮/i }));
+    expect(screen.getByRole("button", { name: /切换齿轮/i })).toHaveTextContent("5");
+    fireEvent.click(screen.getByRole("button", { name: /切换齿轮/i }));
+    expect(screen.getByRole("button", { name: /切换齿轮/i })).toHaveTextContent("10");
   });
 
   it("calls container.requestFullscreen on fullscreen click", () => {
     const fs = vi.fn(() => Promise.resolve());
     HTMLElement.prototype.requestFullscreen = fs;
     render(<PreviewPlayer {...baseProps} />);
-    fireEvent.click(screen.getByRole("button", { name: /fullscreen/i }));
+    fireEvent.click(screen.getByRole("button", { name: /全屏/i }));
     expect(fs).toHaveBeenCalled();
   });
 
   it("clicking speed button calls onSpeedChange with next speed value", () => {
     const onSpeedChange = vi.fn();
     render(<PreviewPlayer {...baseProps} speed={1} onSpeedChange={onSpeedChange} />);
-    fireEvent.click(screen.getByRole("button", { name: /speed/i }));
+    fireEvent.click(screen.getByRole("button", { name: /切换倍速/i }));
     expect(onSpeedChange).toHaveBeenCalledWith(2);
   });
 
   it("speed button cycles through 0.5/1/2/4 via onSpeedChange", () => {
     const onSpeedChange = vi.fn();
     const { rerender } = render(<PreviewPlayer {...baseProps} speed={0.5} onSpeedChange={onSpeedChange} />);
-    fireEvent.click(screen.getByRole("button", { name: /speed/i }));
+    fireEvent.click(screen.getByRole("button", { name: /切换倍速/i }));
     expect(onSpeedChange).toHaveBeenLastCalledWith(1);
     rerender(<PreviewPlayer {...baseProps} speed={2} onSpeedChange={onSpeedChange} />);
-    fireEvent.click(screen.getByRole("button", { name: /speed/i }));
+    fireEvent.click(screen.getByRole("button", { name: /切换倍速/i }));
     expect(onSpeedChange).toHaveBeenLastCalledWith(4);
   });
 
@@ -165,7 +165,7 @@ describe("PreviewPlayer", () => {
       act(() => { vi.advanceTimersByTime(110); });
       const at1x = onSeekSec.mock.calls.length;
       onSeekSec.mockClear();
-      act(() => { fireEvent.click(screen.getByRole("button", { name: /speed/i })); });
+      act(() => { fireEvent.click(screen.getByRole("button", { name: /切换倍速/i })); });
       // onSpeedChange 被调用，模拟父组件更新 speed 后 rerender
       expect(onSpeedChange).toHaveBeenCalled();
       speed = onSpeedChange.mock.calls[0][0] as number;
@@ -1203,7 +1203,7 @@ describe("v2.8 切片97 transformMode UI 指示与边界补全", () => {
   // gear 完整循环：1 → 5 → 10 → 30 → 60 → 1（验证回到起点）
   it("gear 完整循环 5 次后回到 1", () => {
     render(<PreviewPlayer {...baseProps} />);
-    const gearBtn = screen.getByRole("button", { name: /cycle gear/i });
+    const gearBtn = screen.getByRole("button", { name: /切换齿轮/i });
     expect(gearBtn).toHaveTextContent("1");
     fireEvent.click(gearBtn);
     expect(gearBtn).toHaveTextContent("5");
@@ -1278,15 +1278,15 @@ describe("v2.8 切片97 transformMode UI 指示与边界补全", () => {
     render(<PreviewPlayer {...baseProps} />);
     const toggleBtn = screen.getByRole("button", { name: /隐藏控制栏/i });
     // 初始显示控制栏
-    expect(screen.getByRole("button", { name: /step back/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /上一帧/i })).toBeTruthy();
     fireEvent.click(toggleBtn);
     // 隐藏后控制栏按钮不可见
-    expect(screen.queryByRole("button", { name: /step back/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /上一帧/i })).toBeNull();
     // 此时按钮 aria-label 变为「显示控制栏」
     const showBtn = screen.getByRole("button", { name: /显示控制栏/i });
     fireEvent.click(showBtn);
     // 再次显示后控制栏按钮可见
-    expect(screen.getByRole("button", { name: /step back/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /上一帧/i })).toBeTruthy();
   });
 
   // transformMode 关闭时无 30s 计时器调度

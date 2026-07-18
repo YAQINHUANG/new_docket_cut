@@ -28,6 +28,9 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
   const [previewPath, setPreviewPath] = useState<string | null>(null);
   // 上传状态 (L-12)
   const [uploading, setUploading] = useState(false);
+  // P1-FE-3 (v5.9): uploadingRef 同步守卫，与 ExportPage exportingRef 模式一致
+  // 防止 picking 期间通过"上传文件"按钮触发并发上传（P1-FE-1 disabled 是第一道防线，ref 是第二道）
+  const uploadingRef = useRef(false);
   const [uploadPct, setUploadPct] = useState(0);
   // P2-CORR-3: 相册选择期间禁用按钮，防止重复触发
   const [picking, setPicking] = useState(false);
@@ -157,6 +160,9 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
       onError?.(`不支持的文件类型: ${file.type || "未知"}，仅支持视频文件`);
       return;
     }
+    // P1-FE-3 (v5.9): uploadingRef 同步守卫，防止并发上传
+    if (uploadingRef.current) return;
+    uploadingRef.current = true;
     setUploading(true);
     setUploadPct(0);
     let uploadOk = false;
@@ -166,6 +172,7 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
     } catch (e) {
       onError?.("上传失败: " + (e instanceof Error ? e.message : ""));
     } finally {
+      uploadingRef.current = false;
       setUploading(false);
       setUploadPct(0);
     }
@@ -187,6 +194,9 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
       onError?.("未找到视频文件");
       return;
     }
+    // P1-FE-3 (v5.9): uploadingRef 同步守卫，防止并发上传
+    if (uploadingRef.current) return;
+    uploadingRef.current = true;
     // P2: try/finally 确保 setUploading(false) 总能执行（防异常泄漏）
     setUploading(true);
     setUploadPct(0);
@@ -207,6 +217,7 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
         }
       }
     } finally {
+      uploadingRef.current = false;
       setUploading(false);
       setUploadPct(0);
     }
@@ -280,10 +291,10 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
             ))}
           </div>
         )}
-        <button onClick={() => fileInputRef.current?.click()} disabled={uploading || !online} style={{ marginLeft: "auto", fontSize: 12, padding: "6px 8px", minHeight: 30, opacity: uploading || !online ? 0.5 : 1 }} title={online ? "选择一个或多个视频文件上传" : "离线模式不可上传"}>上传文件</button>
-        <button onClick={() => folderInputRef.current?.click()} disabled={uploading || !online} style={{ marginLeft: 4, fontSize: 12, padding: "6px 8px", minHeight: 30, opacity: uploading || !online ? 0.5 : 1 }} title={online ? "选择文件夹，批量上传其中所有视频" : "离线模式不可上传"}>📁 文件夹</button>
+        <button onClick={() => fileInputRef.current?.click()} disabled={uploading || picking || !online} style={{ marginLeft: "auto", fontSize: 16, padding: "6px 8px", minHeight: 30, opacity: uploading || picking || !online ? 0.5 : 1 }} title={online ? "选择一个或多个视频文件上传" : "离线模式不可上传"}>上传文件</button>
+        <button onClick={() => folderInputRef.current?.click()} disabled={uploading || picking || !online} style={{ marginLeft: 4, fontSize: 16, padding: "6px 8px", minHeight: 30, opacity: uploading || picking || !online ? 0.5 : 1 }} title={online ? "选择文件夹，批量上传其中所有视频" : "离线模式不可上传"}>📁 文件夹</button>
         {isNativePlatform() && (
-          <button onClick={handlePickFromGallery} disabled={uploading || picking || !online} style={{ marginLeft: 4, fontSize: 12, padding: "6px 8px", minHeight: 30, opacity: uploading || picking || !online ? 0.5 : 1 }} title={online ? "从相册选择视频" : "离线模式不可上传"}>📷 相册</button>
+          <button onClick={handlePickFromGallery} disabled={uploading || picking || !online} style={{ marginLeft: 4, fontSize: 16, padding: "6px 8px", minHeight: 30, opacity: uploading || picking || !online ? 0.5 : 1 }} title={online ? "从相册选择视频" : "离线模式不可上传"}>📷 相册</button>
         )}
         <input
           type="file"

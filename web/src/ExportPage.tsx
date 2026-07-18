@@ -76,6 +76,18 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     };
   }, []);
 
+  // P1-UI-4 (v5.9): 降级弹窗 Esc 键关闭
+  useEffect(() => {
+    if (!exportCheckResult) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        cancelFallbackExport();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [exportCheckResult]);
+
   function params(): ExportParams {
     return { resolution, fps, bitrate, vcodec };
   }
@@ -253,16 +265,16 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       )}
       {/* 导出前检查：部分源文件缺失但有 720p proxy 可用，弹窗询问是否降级导出 */}
       {exportCheckResult && (
-        <div style={{ marginTop: 8, padding: 10, background: "#3a2a10", border: "1px solid #ff9800", borderRadius: 8, fontSize: 12 }}>
-          <div style={{ color: "#ffb74d", fontWeight: "bold", marginBottom: 6 }}>⚠ 源文件缺失提示</div>
+        <div role="dialog" aria-modal="true" aria-labelledby="export-fallback-title" style={{ marginTop: 8, padding: 10, background: "#3a2a10", border: "1px solid #ff9800", borderRadius: 8, fontSize: 12 }}>
+          <div id="export-fallback-title" style={{ color: "#ffb74d", fontWeight: "bold", marginBottom: 6 }}>⚠ 源文件缺失提示</div>
           <div style={{ color: "#ddd", marginBottom: 8 }}>
             有 <b>{exportCheckResult.fallback_proxy}</b> 个片段的源文件缺失，将使用 720p 代理文件导出，画质可能降低。是否继续导出？
           </div>
           <div style={{ display: "flex", gap: 8 }}>
-            <button onClick={confirmFallbackExport} style={{ minHeight: 32, fontSize: 13, padding: "6px 14px", background: "#ff9800", color: "#000", border: "none", borderRadius: 4, cursor: "pointer" }}>
+            <button onClick={confirmFallbackExport} aria-label="继续导出（720p）" style={{ minHeight: 32, fontSize: 13, padding: "6px 14px", background: "#ff9800", color: "#000", border: "none", borderRadius: 4, cursor: "pointer" }}>
               继续导出（720p）
             </button>
-            <button onClick={cancelFallbackExport} style={{ minHeight: 32, fontSize: 13, padding: "6px 14px", background: "#444", color: "#ddd", border: "none", borderRadius: 4, cursor: "pointer" }}>
+            <button onClick={cancelFallbackExport} aria-label="取消导出" style={{ minHeight: 32, fontSize: 13, padding: "6px 14px", background: "#444", color: "#ddd", border: "none", borderRadius: 4, cursor: "pointer" }}>
               取消
             </button>
           </div>

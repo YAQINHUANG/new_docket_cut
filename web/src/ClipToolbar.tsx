@@ -34,15 +34,15 @@ export const ClipToolbar = memo(function ClipToolbar({
   };
   return (
     <div className="row" style={{ flexWrap: "wrap", gap: 4, margin: "8px 0" }}>
-      <button style={btn} disabled={!hasClip} onClick={onSplit} title="分割当前片段">分割</button>
-      <button style={btn} disabled={!hasClip} onClick={onDelete} title="删除当前片段">删除</button>
-      <button style={btn} disabled={!hasClip} onClick={onMerge} title="与下一段合并">合并</button>
-      <button style={btn} disabled={!hasClip} onClick={onCut} title="剪切当前片段到剪贴板">剪切</button>
-      <button style={btn} disabled={!hasClip} onClick={onCopy} title="复制当前片段到剪贴板">复制</button>
-      <button style={btn} disabled={!canPaste} onClick={onPaste} title="粘贴剪贴板片段到当前位置">粘贴</button>
-      <button style={btn} disabled={!hasClip} onClick={onDuplicate} title="快速复制当前片段（就地副本）">副本</button>
-      <button style={btn} disabled={!hasClip} onClick={onFreeze} title="定格当前帧：在当前位置插入一张静止图片片段，常用于强调某个画面">❄ 定格</button>
-      <button style={btn} disabled={!hasClip} onClick={onReplace} title="替换素材源：保留时间线位置和变换，只替换视频素材">替换</button>
+      <button style={btn} disabled={!hasClip} onClick={onSplit} title="分割当前片段" aria-label="分割当前片段">分割</button>
+      <button style={btn} disabled={!hasClip} onClick={onDelete} title="删除当前片段" aria-label="删除当前片段">删除</button>
+      <button style={btn} disabled={!hasClip} onClick={onMerge} title="与下一段合并" aria-label="与下一段合并">合并</button>
+      <button style={btn} disabled={!hasClip} onClick={onCut} title="剪切当前片段到剪贴板" aria-label="剪切当前片段到剪贴板">剪切</button>
+      <button style={btn} disabled={!hasClip} onClick={onCopy} title="复制当前片段到剪贴板" aria-label="复制当前片段到剪贴板">复制</button>
+      <button style={btn} disabled={!canPaste} onClick={onPaste} title="粘贴剪贴板片段到当前位置" aria-label="粘贴剪贴板片段到当前位置">粘贴</button>
+      <button style={btn} disabled={!hasClip} onClick={onDuplicate} title="快速复制当前片段（就地副本）" aria-label="快速复制当前片段">副本</button>
+      <button style={btn} disabled={!hasClip} onClick={onFreeze} title="定格当前帧：在当前位置插入一张静止图片片段，常用于强调某个画面" aria-label="定格当前帧">❄ 定格</button>
+      <button style={btn} disabled={!hasClip} onClick={onReplace} title="替换素材源：保留时间线位置和变换，只替换视频素材" aria-label="替换素材源">替换</button>
       <button
         style={activeBtnScale}
         disabled={!hasClip}

@@ -1857,7 +1857,7 @@ describe("Timeline v5.8 P2-PERF: nearestMarker useMemo", () => {
     const { container } = render(
       <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0.125} projectId={1} markers={markers} onDeleteMarker={onDeleteMarker} />,
     );
-    const delBtn = container.querySelector('button[aria-label="Delete nearest marker"]');
+    const delBtn = container.querySelector('button[aria-label="删除最近标记点"]');
     expect(delBtn).toBeTruthy();
     expect(delBtn!.textContent).toBe("× 标记");
   });
@@ -1868,7 +1868,7 @@ describe("Timeline v5.8 P2-PERF: nearestMarker useMemo", () => {
     const { container } = render(
       <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={2} projectId={1} markers={markers} onDeleteMarker={onDeleteMarker} />,
     );
-    const delBtn = container.querySelector('button[aria-label="Delete nearest marker"]');
+    const delBtn = container.querySelector('button[aria-label="删除最近标记点"]');
     expect(delBtn).toBeNull();
   });
 
@@ -1876,7 +1876,7 @@ describe("Timeline v5.8 P2-PERF: nearestMarker useMemo", () => {
     const { container } = render(
       <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0.125} projectId={1} markers={[]} onDeleteMarker={() => {}} />,
     );
-    const delBtn = container.querySelector('button[aria-label="Delete nearest marker"]');
+    const delBtn = container.querySelector('button[aria-label="删除最近标记点"]');
     expect(delBtn).toBeNull();
   });
 
@@ -1885,7 +1885,7 @@ describe("Timeline v5.8 P2-PERF: nearestMarker useMemo", () => {
     const { container } = render(
       <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0.125} projectId={1} markers={markers} onDeleteMarker={onDeleteMarker} />,
     );
-    const delBtn = container.querySelector('button[aria-label="Delete nearest marker"]') as HTMLButtonElement;
+    const delBtn = container.querySelector('button[aria-label="删除最近标记点"]') as HTMLButtonElement;
     expect(delBtn).toBeTruthy();
     fireEvent.click(delBtn);
     expect(onDeleteMarker).toHaveBeenCalledWith(1);

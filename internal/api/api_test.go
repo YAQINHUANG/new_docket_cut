@@ -6195,3 +6195,230 @@ func TestApplyAIPlanAlreadyAppliedReturns200(t *testing.T) {
 		t.Fatalf("want 200 for already-applied plan, got %d", r.StatusCode)
 	}
 }
+
+// P1-TEST-1 (v5.9): v5.7/v5.8 新增 API 回归测试
+
+// TestExportCheckHandler 验证 exportCheck 的 missing/fallback_proxy 计数 + 跨项目 404
+func TestExportCheckHandler(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 创建 3 个 source：1 个文件存在、1 个文件缺失但有 proxy、1 个文件缺失且无 proxy
+	dir := t.TempDir()
+	src1Path := filepath.Join(dir, "src1.mp4")
+	src2Path := filepath.Join(dir, "src2.mp4")
+	src2Proxy := filepath.Join(dir, "src2_proxy.mp4")
+	src3Path := filepath.Join(dir, "src3.mp4")
+	os.WriteFile(src1Path, []byte("dummy"), 0644)
+	os.WriteFile(src2Proxy, []byte("dummy"), 0644)
+
+	s1, _ := st.CreateSource(proj.ID, src1Path)
+	st.UpdateSourceMeta(s1.ID, store.SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	st.AppendClipWithFPS(proj.ID, s1.ID, 0, 300, 30)
+
+	s2, _ := st.CreateSource(proj.ID, src2Path)
+	st.UpdateSourceMeta(s2.ID, store.SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	st.UpdateSourceProxy(s2.ID, src2Proxy, 10, "ready")
+	st.AppendClipWithFPS(proj.ID, s2.ID, 0, 300, 30)
+
+	s3, _ := st.CreateSource(proj.ID, src3Path)
+	st.UpdateSourceMeta(s3.ID, store.SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	st.AppendClipWithFPS(proj.ID, s3.ID, 0, 300, 30)
+
+	r := get(fmt.Sprintf("/projects/%d/export/check", proj.ID))
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("want 200 got %d", r.StatusCode)
+	}
+	var result struct {
+		Missing       int  `json:"missing"`
+		FallbackProxy int  `json:"fallback_proxy"`
+		OK            bool `json:"ok"`
+	}
+	json.NewDecoder(r.Body).Decode(&result)
+	r.Body.Close()
+
+	if result.Missing != 1 {
+		t.Errorf("missing want 1 (src3) got %d", result.Missing)
+	}
+	if result.FallbackProxy != 1 {
+		t.Errorf("fallback_proxy want 1 (src2) got %d", result.FallbackProxy)
+	}
+	if result.OK {
+		t.Errorf("ok want false (missing=1) got true")
+	}
+
+	// 跨项目 404
+	r2 := get("/projects/99999/export/check")
+	if r2.StatusCode != http.StatusNotFound {
+		t.Errorf("cross-project want 404 got %d", r2.StatusCode)
+	}
+	r2.Body.Close()
+}
+
+// TestExportCheckEmptyPathCountsAsMissing 验证 P1-BE-3：空 Path 直接计 missing（与 export 行为对齐）
+func TestExportCheckEmptyPathCountsAsMissing(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 创建 source 但 Path 为空，ProxyPath 存在
+	dir := t.TempDir()
+	proxyPath := filepath.Join(dir, "proxy.mp4")
+	os.WriteFile(proxyPath, []byte("dummy"), 0644)
+
+	s, _ := st.CreateSource(proj.ID, "")
+	st.UpdateSourceMeta(s.ID, store.SourceMeta{Codec: "h264", Width: 1280, Height: 720, Fps: 30, DurationSec: 10, Status: "ready"})
+	st.UpdateSourceProxy(s.ID, proxyPath, 10, "ready")
+	st.AppendClipWithFPS(proj.ID, s.ID, 0, 300, 30)
+
+	r := get(fmt.Sprintf("/projects/%d/export/check", proj.ID))
+	var result struct {
+		Missing       int  `json:"missing"`
+		FallbackProxy int  `json:"fallback_proxy"`
+		OK            bool `json:"ok"`
+	}
+	json.NewDecoder(r.Body).Decode(&result)
+	r.Body.Close()
+
+	// P1-BE-3: 空 Path 应直接计 missing，不进入 proxy 回退分支
+	if result.Missing != 1 {
+		t.Errorf("empty Path should count as missing, got missing=%d", result.Missing)
+	}
+	if result.FallbackProxy != 0 {
+		t.Errorf("empty Path should not enter proxy fallback, got fallback_proxy=%d", result.FallbackProxy)
+	}
+}
+
+// TestMediaRootsHandler 验证 mediaRoots 返回 name/path + 未认证 401
+func TestMediaRootsHandler(t *testing.T) {
+	dir := t.TempDir()
+	root1 := filepath.Join(dir, "videos")
+	os.MkdirAll(root1, 0755)
+	root2 := filepath.Join(dir, "clips")
+	os.MkdirAll(root2, 0755)
+
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+	srv := httptest.NewServer(New(Deps{
+		Store:         st,
+		Auth:          a,
+		FPS:           30,
+		SessionLocker: session.New(),
+		MediaRoots:    []string{root1, root2},
+	}))
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	// 未认证 401
+	r := get("/media-roots")
+	if r.StatusCode != http.StatusUnauthorized {
+		t.Errorf("unauthenticated want 401 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+
+	// 登录后获取 roots
+	post("/login", `{"username":"admin","password":"pw"}`)
+	r2 := get("/media-roots")
+	if r2.StatusCode != http.StatusOK {
+		t.Fatalf("want 200 got %d", r2.StatusCode)
+	}
+	var result struct {
+		Roots []struct {
+			Name string `json:"name"`
+			Path string `json:"path"`
+		} `json:"roots"`
+	}
+	json.NewDecoder(r2.Body).Decode(&result)
+	r2.Body.Close()
+
+	if len(result.Roots) != 2 {
+		t.Fatalf("want 2 roots got %d", len(result.Roots))
+	}
+	if result.Roots[0].Name != "videos" {
+		t.Errorf("root[0] name want 'videos' got %q", result.Roots[0].Name)
+	}
+	if result.Roots[1].Name != "clips" {
+		t.Errorf("root[1] name want 'clips' got %q", result.Roots[1].Name)
+	}
+}
+
+// TestExportProxyFallbackProbeFails 验证 P1-BE-2：proxy 回退 probe 失败时导出失败
+func TestExportProxyFallbackProbeFails(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+
+	// mock ProbeFn 总是返回 error
+	mockProbe := func(ctx context.Context, ffprobe, in string) (media.Meta, error) {
+		return media.Meta{}, errors.New("probe failed")
+	}
+	srv := httptest.NewServer(New(Deps{
+		Store:         st,
+		Auth:          a,
+		FPS:           30,
+		SessionLocker: session.New(),
+		ProbeFn:       mockProbe,
+		FFmpegBin:     "ffmpeg-noop",
+	}))
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, Timeout: 30 * time.Second}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 创建 source：原始文件不存在，proxy 文件存在（触发 usingProxy=true）
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "src.mp4")
+	proxyPath := filepath.Join(dir, "proxy.mp4")
+	os.WriteFile(proxyPath, []byte("dummy"), 0644)
+
+	s, _ := st.CreateSource(proj.ID, srcPath)
+	st.UpdateSourceMeta(s.ID, store.SourceMeta{Codec: "h264", Width: 3840, Height: 2160, Fps: 30, DurationSec: 10, Status: "ready"})
+	st.UpdateSourceProxy(s.ID, proxyPath, 10, "ready")
+	st.AppendClipWithFPS(proj.ID, s.ID, 0, 300, 30)
+
+	// 调用 export：probe 失败 + usingProxy=true 应返回 500
+	r := post(fmt.Sprintf("/projects/%d/export", proj.ID), `{"resolution":"720p","fps":30}`)
+	defer r.Body.Close()
+	if r.StatusCode != http.StatusInternalServerError {
+		t.Errorf("probe fail + usingProxy want 500 got %d", r.StatusCode)
+	}
+}

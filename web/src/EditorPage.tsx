@@ -555,6 +555,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // D5 v3.4: 批量删除防双击 ref。第一次点击 await 期间 selectedClipIds 未清空，
   // 第二次点击会复用闭包内相同 selectedClipIds 发起第二次 API → 状态不一致。
   const deletingRef = useRef(false);
+  // P1-FE-2 (v5.9): 粘贴防双击 ref，与 deletingRef 模式一致。
+  // 第一次点击 await 期间 cutClipboard 未清空，第二次点击会用相同 after_clip_id 插入重复片段。
+  const pastingRef = useRef(false);
   useEffect(() => {
     if (currentGroupId !== 0) {
       // 当前片段已分组 → 活动组 = 当前片段所在组
@@ -1449,6 +1452,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const handlePaste = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; }
     if (!cutClipboard) return;
+    // P1-FE-2 (v5.9): 防双击守卫，与 handleDelete deletingRef 模式一致
+    if (pastingRef.current) return;
+    pastingRef.current = true;
     const afterId = currentClip ? currentClip.id : 0;
     try {
       const res = await pasteClip(projectId, {
@@ -1462,10 +1468,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch (e) {
       setLastError("粘贴失败: " + (e instanceof Error ? e.message : ""));
       clearErrorSoon();
+    } finally {
+      pastingRef.current = false;
     }
     clearLastActionSoon();
     refresh();
-  }, [online, cutClipboard, currentClip, projectId]);
+  }, [online, cutClipboard, currentClip, projectId, clearErrorSoon, clearLastActionSoon, refresh]);
 
   // ---- O-18 跳到上一剪辑点：跳到当前片段的起始剪辑点 ----
   const handleJumpPrevCut = useCallback(() => {
