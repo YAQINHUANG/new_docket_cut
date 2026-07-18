@@ -27,6 +27,7 @@ import (
 	"golang.org/x/sync/errgroup"
 	"videoeditor/internal/ai"
 	"videoeditor/internal/auth"
+	"videoeditor/internal/cleanup"
 	"videoeditor/internal/diskstat"
 	"videoeditor/internal/jobs"
 	"videoeditor/internal/llm"
@@ -58,6 +59,13 @@ type Deps struct {
 	CORSAllowedOrigins []string
 	// CookieSameSite v1.5 新增：Cookie SameSite 策略 lax|none|strict，空=lax（保持 PWA 同源行为）。
 	CookieSameSite string
+	// v5.10: 存储配额与 LRU 清理配置（全部为 0 时禁用自动清理，保持向后兼容）
+	// StorageQuotaBytes 存储配额上限字节数，0=不限制
+	StorageQuotaBytes int64
+	// MinFreeBytes 最小剩余空间阈值，低于此值触发紧急清理
+	MinFreeBytes int64
+	// CleanupThresholdBytes 清理触发阈值，dataDir 占用超过此值触发 LRU 清理
+	CleanupThresholdBytes int64
 }
 
 // SessionLocker 抽象会话锁接口，便于测试用 mock 替换 (H-1)。
@@ -100,6 +108,9 @@ type server struct {
 	// shutdownCtx 在 BeginShutdown 时取消，使导入/导出 ffmpeg 尽快退出，避免 Wait* 阻塞至硬超时 (v5.3 P1-JOB-1)。
 	shutdownCtx    context.Context
 	shutdownCancel context.CancelFunc
+	// cleanupMu v5.10 P1 修复：cleanup 互斥锁，防止启动/导入/导出/手动 POST 四路并发触发清理。
+	// 使用 TryLock 避免手动触发端点长时间阻塞；占用方释放后其他触发点自然跳过本次。
+	cleanupMu sync.Mutex
 }
 
 // loginFailInfo 记录单用户名的登录失败状态 (F14 安全)。
@@ -224,6 +235,9 @@ func (s *server) registerRoutes(r *gin.Engine) {
 	authed.POST("/projects/:id/clips/:cid/move-dir", s.moveDirHandler)
 	authed.GET("/projects/:id/missing", s.missingHandler)
 	authed.GET("/storage", s.storageHandler)
+	// v5.10: 存储详情（分类统计 + 配额信息）与手动清理触发
+	authed.GET("/storage/details", s.storageDetailsHandler)
+	authed.POST("/storage/cleanup", s.storageCleanupHandler)
 	authed.POST("/projects/:id/clips/:cid/merge-next", s.mergeHandler)
 	authed.POST("/projects/:id/clips/:cid/duplicate", s.duplicateHandler)
 	authed.POST("/projects/:id/clips/paste", s.pasteHandler)
@@ -929,6 +943,9 @@ func (s *server) processImport(src *store.Source, path, hash string, pid int64) 
 			}
 		}
 	}
+
+	// v5.10: 导入完成后异步触发 LRU 清理（best-effort，避免长期运行后磁盘膨胀）
+	s.runCleanupAsync("import")
 }
 
 func (s *server) pubProgress(pid, sid int64, phase, status string) {
@@ -1302,12 +1319,14 @@ func (s *server) export(c *gin.Context) {
 			return
 		}
 		file := "/files/export/" + strconv.FormatInt(rec.ID, 10) + ".mp4"
-		s.d.Store.UpdateExport(rec.ID, file, "done")
-		// P1-2 v3.7: done 终态 Progress=1.0，避免前端进度条从 99% 回跳到 0%
-		s.setExport(pid, &expState{Status: "done", File: file, Progress: 1.0})
-		s.pubProgress(pid, rec.ID, "export", "done")
-		success = true
-	})
+	s.d.Store.UpdateExport(rec.ID, file, "done")
+	// P1-2 v3.7: done 终态 Progress=1.0，避免前端进度条从 99% 回跳到 0%
+	s.setExport(pid, &expState{Status: "done", File: file, Progress: 1.0})
+	s.pubProgress(pid, rec.ID, "export", "done")
+	success = true
+	// v5.10: 导出完成后异步触发 LRU 清理（best-effort，避免导出文件长期堆积）
+	s.runCleanupAsync("export")
+})
 	c.JSON(http.StatusAccepted, gin.H{"status": "running", "export_id": rec.ID})
 }
 
@@ -2810,6 +2829,190 @@ func cleanupSourceFiles(st *store.Store, src *store.Source, dataDir string) {
 			_ = os.Remove(fullAbs)
 		}
 	}
+}
+
+// v5.10: 存储配额管理 — 分类统计详情 + 手动清理触发 + 自动清理钩子
+
+// storageDetailsHandler 返回 dataDir 各分类占用详情与配额信息 (v5.10)。
+// 前端 StoragePanel 据此渲染分类饼图、配额进度条与低空间告警。
+func (s *server) storageDetailsHandler(c *gin.Context) {
+	usage, err := diskstat.GetDataDirUsage(s.d.DataDir)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("storage details", err)})
+		return
+	}
+	resp := gin.H{
+		"total_bytes":             usage.Total,
+		"free_bytes":              usage.Free,
+		"disk_total_bytes":        usage.TotalDisk,
+		"by_category":             usage.ByCategory,
+		"count_by_category":       usage.CountByCat,
+		"storage_quota_bytes":     s.d.StorageQuotaBytes,
+		"min_free_bytes":          s.d.MinFreeBytes,
+		"cleanup_threshold_bytes": s.d.CleanupThresholdBytes,
+	}
+	// 紧急空间告警：剩余 < MinFreeBytes 时标记
+	if s.d.MinFreeBytes > 0 && usage.Free < s.d.MinFreeBytes {
+		resp["emergency"] = true
+	}
+	// 配额使用率（仅配额启用时返回）
+	if s.d.StorageQuotaBytes > 0 {
+		resp["quota_usage_ratio"] = float64(usage.Total) / float64(s.d.StorageQuotaBytes)
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+// storageCleanupHandler 手动触发 LRU 清理 (v5.10)。
+// 请求体可选：{"target_gb": 50} — 清理到目标占用 GB；未指定则用配置的 cleanup_threshold。
+// 同步执行（用户主动触发，等待结果返回），2 分钟超时兜底。
+func (s *server) storageCleanupHandler(c *gin.Context) {
+	var body struct {
+		TargetGB *int64 `json:"target_gb"`
+	}
+	// 允许空 body：使用 ShouldBindJSON 不自动写 400 响应
+	_ = c.ShouldBindJSON(&body)
+
+	cleanupThreshold := s.d.CleanupThresholdBytes
+	if body.TargetGB != nil && *body.TargetGB > 0 {
+		cleanupThreshold = *body.TargetGB * 1024 * 1024 * 1024
+	}
+	if cleanupThreshold == 0 && s.d.MinFreeBytes == 0 && s.d.StorageQuotaBytes == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "cleanup not configured (set storage_quota_gb / min_free_gb / cleanup_threshold_gb in config)"})
+		return
+	}
+
+	cfg := cleanup.Config{
+		DataDir:               s.d.DataDir,
+		MinFreeBytes:          s.d.MinFreeBytes,
+		CleanupThresholdBytes: cleanupThreshold,
+		StorageQuotaBytes:     s.d.StorageQuotaBytes,
+		ShouldDelete:          s.shouldDeleteCleanupFile,
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Minute)
+	defer cancel()
+	// P1 修复：手动触发与后台触发共用互斥锁；占用中返回 skipped
+	result, err := s.tryRunCleanup(ctx, cfg, "manual")
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("cleanup", err), "result": result})
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+// tryRunCleanup 用互斥锁串行化清理执行 (v5.10 P1 修复)。
+// TryLock 失败时返回 Skipped=true，避免手动触发端点长时间阻塞。
+// 调用方包括：storageCleanupHandler（手动 POST）、runCleanupAsync（导入/导出后）、RunStartupCleanup（启动）。
+func (s *server) tryRunCleanup(ctx context.Context, cfg cleanup.Config, reason string) (*cleanup.Result, error) {
+	if !s.cleanupMu.TryLock() {
+		log.Printf("tryRunCleanup (%s): already running, skipping", reason)
+		return &cleanup.Result{Skipped: true, Reason: "already running"}, nil
+	}
+	defer s.cleanupMu.Unlock()
+	return cleanup.Run(ctx, cfg)
+}
+
+// runCleanupAsync 异步触发 LRU 清理（best-effort，失败仅日志）。
+// 在导入/导出完成后调用，避免长期运行后磁盘膨胀。
+// 清理未配置（所有阈值=0）时直接跳过，不启动 goroutine。
+func (s *server) runCleanupAsync(reason string) {
+	if s.d.MinFreeBytes == 0 && s.d.CleanupThresholdBytes == 0 && s.d.StorageQuotaBytes == 0 {
+		return
+	}
+	s.goBackground(func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("runCleanupAsync (%s): panic recovered: %v", reason, r)
+			}
+		}()
+		ctx, cancel := s.jobContext(5 * time.Minute)
+		defer cancel()
+		cfg := cleanup.Config{
+			DataDir:               s.d.DataDir,
+			MinFreeBytes:          s.d.MinFreeBytes,
+			CleanupThresholdBytes: s.d.CleanupThresholdBytes,
+			StorageQuotaBytes:     s.d.StorageQuotaBytes,
+			ShouldDelete:          s.shouldDeleteCleanupFile,
+		}
+		// P1 修复：与手动触发共用互斥锁，避免并发清理冲突
+		result, err := s.tryRunCleanup(ctx, cfg, reason)
+		if err != nil {
+			log.Printf("runCleanupAsync (%s): error: %v", reason, err)
+			return
+		}
+		if !result.Skipped {
+			log.Printf("runCleanupAsync (%s): deleted=%d freed=%d bytes emergency=%v",
+				reason, result.DeletedFiles, result.FreedBytes, result.EmergencyMode)
+		}
+	})
+}
+
+// shouldDeleteCleanupFile 由 cleanup.Run 调用，判断文件是否可删除 (v5.10)。
+// proxy/strip/waveform 三类文件可能对应仍在 DB 中的 source，删除前需校验：
+//   - 提取 source ID 失败（非数字命名）→ 允许删除（兜底）
+//   - source 已从 DB 删除（ErrNoRows）→ 允许删除（孤儿文件）
+//   - source 仍在 DB 中 → 拒绝删除（活跃源文件，避免影响正在编辑的项目）
+//   - DB 查询出错（锁竞争/瞬时故障）→ 拒绝删除（保守保留，避免误删活跃源）
+//
+// export/frames/file_frames 三类始终允许（按年龄/优先级规则清理，可重新生成）。
+func (s *server) shouldDeleteCleanupFile(category, absPath string) bool {
+	switch category {
+	case diskstat.CategoryProxy, diskstat.CategoryStrip, diskstat.CategoryWaveform:
+		sid := cleanup.ExtractSourceID(absPath, s.d.DataDir)
+		if sid <= 0 {
+			return true // 无法提取 ID（如非数字命名），按可删处理
+		}
+		src, err := s.d.Store.GetSource(sid)
+		if err != nil {
+			// P1 修复：DB 错误（锁竞争/瞬时故障）保守保留，避免误删活跃源文件
+			// 仅 ErrNoRows（source 真正不存在）才视为孤儿可删
+			if errors.Is(err, sql.ErrNoRows) {
+				return true
+			}
+			log.Printf("shouldDeleteCleanupFile: GetSource(%d) error: %v (skip delete for safety)", sid, err)
+			return false
+		}
+		if src == nil {
+			return true // source 已从 DB 删除，文件为孤儿
+		}
+		return false // source 仍在 DB，保留文件
+	default:
+		return true
+	}
+}
+
+// RunStartupCleanup 在服务启动时执行一次磁盘清理 (v5.10)。
+// 由 main.go 在路由注册后调用；best-effort，失败仅日志。
+// 清理未配置时直接跳过；启动清理异步执行不阻塞主流程。
+func (s *Server) RunStartupCleanup() {
+	if s.d.MinFreeBytes == 0 && s.d.CleanupThresholdBytes == 0 && s.d.StorageQuotaBytes == 0 {
+		return
+	}
+	s.goBackground(func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("RunStartupCleanup: panic recovered: %v", r)
+			}
+		}()
+		ctx, cancel := s.jobContext(5 * time.Minute)
+		defer cancel()
+		cfg := cleanup.Config{
+			DataDir:               s.d.DataDir,
+			MinFreeBytes:          s.d.MinFreeBytes,
+			CleanupThresholdBytes: s.d.CleanupThresholdBytes,
+			StorageQuotaBytes:     s.d.StorageQuotaBytes,
+			ShouldDelete:          s.shouldDeleteCleanupFile,
+		}
+		// P1 修复：与手动/异步触发共用互斥锁，避免启动清理与导入后清理并发
+		result, err := s.tryRunCleanup(ctx, cfg, "startup")
+		if err != nil {
+			log.Printf("RunStartupCleanup: error: %v", err)
+			return
+		}
+		if !result.Skipped {
+			log.Printf("RunStartupCleanup: deleted=%d freed=%d bytes emergency=%v",
+				result.DeletedFiles, result.FreedBytes, result.EmergencyMode)
+		}
+	})
 }
 
 // openHandler 检测项目是否被其他会话打开。force=true 时强制占用（覆盖他人锁）。

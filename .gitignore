@@ -20,6 +20,14 @@ login.json
 .codex/
 .claude/
 .superpowers/
+.cursor/
+
+# Go 构建产物（本地编译的二进制不入库）
+*.exe
+*.exe~
+
+# 临时调试日志
+server_log.txt
 
 # 临时调试文件
 tmp_*.ps1

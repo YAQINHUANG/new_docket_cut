@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -15,6 +17,14 @@ type Config struct {
 		MediaRoots []string `yaml:"media_roots"`
 		// CORSAllowedOrigins v1.5 新增：CORS 允许的 origin 列表，空=不启用 CORS（默认 PWA 同源行为）。
 		CORSAllowedOrigins []string `yaml:"cors_allowed_origins"`
+		// StorageQuotaGB v5.10 新增：存储配额上限（GB），0=不限制（默认，向后兼容）。
+		// cleanup 包据此判断是否超配额触发 LRU 清理。
+		StorageQuotaGB int `yaml:"storage_quota_gb"`
+		// MinFreeGB v5.10 新增：最小剩余空间阈值（GB），默认 5GB，低于此值触发紧急清理。
+		MinFreeGB int `yaml:"min_free_gb"`
+		// CleanupThresholdGB v5.10 新增：清理触发阈值（GB），默认 10GB。
+		// dataDir 占用超过此值时触发 LRU 清理，清理到阈值以下停止。
+		CleanupThresholdGB int `yaml:"cleanup_threshold_gb"`
 	} `yaml:"server"`
 	Auth struct {
 		Username     string `yaml:"username"`
@@ -94,5 +104,106 @@ func Load(path string) (*Config, error) {
 	if c.Auth.CookieSameSite == "none" {
 		log.Printf("warning: cookie_samesite=none requires backend served over HTTPS; Secure cookie will be rejected on HTTP backend")
 	}
+	// v5.10 存储配额默认值与校验：向后兼容——仅在显式配置 storage_quota_gb > 0 时启用自动清理。
+	// storage_quota_gb=0（默认）时三字段全部保持 0，cleanup 完全禁用，符合"quota=0=不限制"约定。
+	// 这避免了现有部署升级到 v5.10 后因默认值非 0 而被强制启用清理导致行为变更。
+	if c.Server.StorageQuotaGB > 0 {
+		if c.Server.MinFreeGB == 0 {
+			c.Server.MinFreeGB = 5
+		}
+		if c.Server.CleanupThresholdGB == 0 {
+			c.Server.CleanupThresholdGB = 10
+		}
+		// 校验阈值关系：min_free < cleanup_threshold（否则永远触发紧急模式，无意义）
+		if c.Server.MinFreeGB >= c.Server.CleanupThresholdGB {
+			return nil, fmt.Errorf("config: server.min_free_gb (%d) must be less than cleanup_threshold_gb (%d)",
+				c.Server.MinFreeGB, c.Server.CleanupThresholdGB)
+		}
+		// 启用配额时校验：cleanup_threshold < storage_quota（否则永远超配额）
+		if c.Server.CleanupThresholdGB >= c.Server.StorageQuotaGB {
+			return nil, fmt.Errorf("config: server.cleanup_threshold_gb (%d) must be less than storage_quota_gb (%d)",
+				c.Server.CleanupThresholdGB, c.Server.StorageQuotaGB)
+		}
+	}
+	// v5.10 P1: MediaRoots 路径校验（警告但不阻断，允许 media root 暂时不可用）
+	c.validateMediaRoots()
 	return &c, nil
+}
+
+// validateMediaRoots 校验 MediaRoots 配置合法性 (v5.10 P1)。
+// 仅记录警告日志不阻断启动，允许 media root 暂时不可用（如 NAS 卷未挂载）。
+// 校验项：
+//  1. 路径非空且必须是绝对路径（避免相对路径歧义）
+//  2. 路径不能在 data_dir 之内（防止 data_dir 被当作 media root 误扫描）
+//  3. 路径不能是其他 media root 的子目录（避免重复扫描）
+//  4. 路径必须存在且可读（仅警告，允许暂时不可用）
+func (c *Config) validateMediaRoots() {
+	if len(c.Server.MediaRoots) == 0 {
+		return
+	}
+	dataAbs, err := filepath.Abs(c.Server.DataDir)
+	if err != nil {
+		log.Printf("warning: media_roots validate: cannot resolve data_dir %q: %v", c.Server.DataDir, err)
+		return
+	}
+	seenAbs := make([]string, 0, len(c.Server.MediaRoots))
+	for _, r := range c.Server.MediaRoots {
+		if r == "" {
+			log.Printf("warning: media_roots contains empty string, skipped")
+			continue
+		}
+		if !filepath.IsAbs(r) {
+			log.Printf("warning: media_root %q is not absolute path, recommend using absolute path", r)
+			// 不跳过，继续校验其他项
+		}
+		abs, err := filepath.Abs(r)
+		if err != nil {
+			log.Printf("warning: media_root %q resolve error: %v", r, err)
+			continue
+		}
+		// 校验 2：路径不能在 data_dir 之内
+		if isPathWithinDir(abs, dataAbs) {
+			log.Printf("warning: media_root %q is inside data_dir %q, skipped to avoid scanning data_dir", abs, dataAbs)
+			continue
+		}
+		// 校验 3：路径不能是其他 media root 的子目录（避免重复扫描）
+		duplicate := false
+		for _, seen := range seenAbs {
+			if isPathWithinDir(abs, seen) {
+				log.Printf("warning: media_root %q is subdirectory of another media_root %q, skipped to avoid duplicate scan", abs, seen)
+				duplicate = true
+				break
+			}
+			if isPathWithinDir(seen, abs) {
+				log.Printf("warning: media_root %q is parent of another media_root %q, recommend removing the sub entry", abs, seen)
+			}
+		}
+		if duplicate {
+			continue
+		}
+		// 校验 4：路径必须存在且可读（仅警告）
+		info, err := os.Stat(abs)
+		if err != nil {
+			log.Printf("warning: media_root %q not accessible: %v (allowed at startup, may fail at runtime)", abs, err)
+			continue
+		}
+		if !info.IsDir() {
+			log.Printf("warning: media_root %q is not a directory", abs)
+			continue
+		}
+		seenAbs = append(seenAbs, abs)
+	}
+}
+
+// isPathWithinDir 判断 path 是否在 dir 之内（含等于，与 api.go isPathWithinDir 语义一致）。
+// 用于 media_roots 与 data_dir 关系校验，防止 data_dir 被当作 media root 误扫描。
+func isPathWithinDir(path, dir string) bool {
+	// 归一化：filepath.Clean 处理 ./ ../ 等
+	p := filepath.Clean(path)
+	d := filepath.Clean(dir)
+	if p == d {
+		return true
+	}
+	// windows 路径分隔符不敏感，统一用 string(os.PathSeparator) 比较
+	return strings.HasPrefix(p, d+string(os.PathSeparator))
 }

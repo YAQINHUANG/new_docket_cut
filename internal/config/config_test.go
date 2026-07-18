@@ -190,3 +190,261 @@ auth:
 		t.Fatalf("expected CookieSameSite=strict, got %q", cfg.Auth.CookieSameSite)
 	}
 }
+
+// v5.10 存储配额默认值与校验测试
+
+// TestConfigStorageDefaults 验证未配置存储字段时三字段全 0（向后兼容，cleanup 完全禁用）。
+// v5.10 P1 修复：仅在显式配置 storage_quota_gb > 0 时才应用默认值与校验，避免现有部署升级即行为变更。
+func TestConfigStorageDefaults(t *testing.T) {
+	path := writeTestConfig(t, `server:
+  addr: ":8080"
+  data_dir: "./data"
+auth:
+  username: "admin"
+  password_hash: "$2a$10$abc"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if cfg.Server.StorageQuotaGB != 0 {
+		t.Errorf("expected default StorageQuotaGB=0, got %d", cfg.Server.StorageQuotaGB)
+	}
+	if cfg.Server.MinFreeGB != 0 {
+		t.Errorf("expected default MinFreeGB=0 (cleanup disabled when quota=0), got %d", cfg.Server.MinFreeGB)
+	}
+	if cfg.Server.CleanupThresholdGB != 0 {
+		t.Errorf("expected default CleanupThresholdGB=0 (cleanup disabled when quota=0), got %d", cfg.Server.CleanupThresholdGB)
+	}
+}
+
+// TestConfigStorageMinFreeMustBeLessThanThreshold 验证 min_free < cleanup_threshold 校验。
+// v5.10 P1 修复：需配合 storage_quota_gb > 0 才触发校验（quota=0 时校验整体跳过）。
+func TestConfigStorageMinFreeMustBeLessThanThreshold(t *testing.T) {
+	path := writeTestConfig(t, `server:
+  addr: ":8080"
+  data_dir: "./data"
+  min_free_gb: 10
+  cleanup_threshold_gb: 5
+  storage_quota_gb: 100
+auth:
+  username: "admin"
+  password_hash: "$2a$10$abc"
+`)
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("expected error for min_free >= cleanup_threshold, got nil")
+	}
+	if !strings.Contains(err.Error(), "min_free_gb") {
+		t.Errorf("expected error to mention min_free_gb, got %q", err.Error())
+	}
+}
+
+// TestConfigStorageThresholdMustBeLessThanQuota 验证 cleanup_threshold < storage_quota 校验。
+func TestConfigStorageThresholdMustBeLessThanQuota(t *testing.T) {
+	path := writeTestConfig(t, `server:
+  addr: ":8080"
+  data_dir: "./data"
+  min_free_gb: 1
+  cleanup_threshold_gb: 10
+  storage_quota_gb: 5
+auth:
+  username: "admin"
+  password_hash: "$2a$10$abc"
+`)
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("expected error for cleanup_threshold >= storage_quota, got nil")
+	}
+	if !strings.Contains(err.Error(), "cleanup_threshold_gb") {
+		t.Errorf("expected error to mention cleanup_threshold_gb, got %q", err.Error())
+	}
+}
+
+// TestConfigStorageQuotaZeroSkipsQuotaCheck 验证 storage_quota_gb=0 跳过上限校验（向后兼容）。
+func TestConfigStorageQuotaZeroSkipsQuotaCheck(t *testing.T) {
+	path := writeTestConfig(t, `server:
+  addr: ":8080"
+  data_dir: "./data"
+  min_free_gb: 5
+  cleanup_threshold_gb: 10
+  storage_quota_gb: 0
+auth:
+  username: "admin"
+  password_hash: "$2a$10$abc"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("expected no error when quota=0, got: %v", err)
+	}
+	if cfg.Server.StorageQuotaGB != 0 {
+		t.Errorf("expected StorageQuotaGB=0, got %d", cfg.Server.StorageQuotaGB)
+	}
+}
+
+// TestConfigStorageValidConfigPasses 验证合法配额配置通过校验。
+func TestConfigStorageValidConfigPasses(t *testing.T) {
+	path := writeTestConfig(t, `server:
+  addr: ":8080"
+  data_dir: "./data"
+  min_free_gb: 2
+  cleanup_threshold_gb: 10
+  storage_quota_gb: 100
+auth:
+  username: "admin"
+  password_hash: "$2a$10$abc"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	if cfg.Server.MinFreeGB != 2 || cfg.Server.CleanupThresholdGB != 10 || cfg.Server.StorageQuotaGB != 100 {
+		t.Errorf("unexpected values: min=%d threshold=%d quota=%d",
+			cfg.Server.MinFreeGB, cfg.Server.CleanupThresholdGB, cfg.Server.StorageQuotaGB)
+	}
+}
+
+// v5.10 P1: MediaRoots 路径校验测试（仅警告不阻断）
+
+// TestConfigMediaRootsEmptyPasses 验证空 media_roots 不触发校验。
+func TestConfigMediaRootsEmptyPasses(t *testing.T) {
+	path := writeTestConfig(t, `server:
+  addr: ":8080"
+  data_dir: "./data"
+auth:
+  username: "admin"
+  password_hash: "$2a$10$abc"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if len(cfg.Server.MediaRoots) != 0 {
+		t.Errorf("expected empty media_roots, got %v", cfg.Server.MediaRoots)
+	}
+}
+
+// TestConfigMediaRootsInsideDataDirWarns 验证 media_root 在 data_dir 内时仅警告不阻断。
+func TestConfigMediaRootsInsideDataDirWarns(t *testing.T) {
+	dir := t.TempDir()
+	dataDir := filepath.Join(dir, "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mediaRoot := filepath.Join(dataDir, "media")
+	if err := os.MkdirAll(mediaRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.yaml")
+	content := `server:
+  addr: ":8080"
+  data_dir: "` + filepath.ToSlash(dataDir) + `"
+  media_roots:
+    - "` + filepath.ToSlash(mediaRoot) + `"
+auth:
+  username: "admin"
+  password_hash: "hash"
+`
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 仅警告不阻断
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("media_root inside data_dir should warn not block, got: %v", err)
+	}
+	if len(cfg.Server.MediaRoots) != 1 {
+		t.Errorf("expected 1 media_root preserved, got %d", len(cfg.Server.MediaRoots))
+	}
+}
+
+// TestConfigMediaRootsNonExistentPathWarns 验证不存在的 media_root 仅警告不阻断。
+func TestConfigMediaRootsNonExistentPathWarns(t *testing.T) {
+	dir := t.TempDir()
+	dataDir := filepath.Join(dir, "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// nonexistent 路径位于 data_dir 之外，避免被 "inside data_dir" 校验拦截
+	nonExist := filepath.Join(dir, "nonexistent_root")
+	path := filepath.Join(dir, "config.yaml")
+	content := `server:
+  addr: ":8080"
+  data_dir: "` + filepath.ToSlash(dataDir) + `"
+  media_roots:
+    - "` + filepath.ToSlash(nonExist) + `"
+auth:
+  username: "admin"
+  password_hash: "hash"
+`
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 仅警告不阻断
+	_, err := Load(path)
+	if err != nil {
+		t.Fatalf("non-existent media_root should warn not block, got: %v", err)
+	}
+}
+
+// TestConfigMediaRootsValidPasses 验证合法的 media_root 配置通过校验。
+func TestConfigMediaRootsValidPasses(t *testing.T) {
+	dir := t.TempDir()
+	mediaRoot := filepath.Join(dir, "media")
+	if err := os.MkdirAll(mediaRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(dir, "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.yaml")
+	content := `server:
+  addr: ":8080"
+  data_dir: "` + filepath.ToSlash(dataDir) + `"
+  media_roots:
+    - "` + filepath.ToSlash(mediaRoot) + `"
+auth:
+  username: "admin"
+  password_hash: "hash"
+`
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("valid media_root should pass, got: %v", err)
+	}
+	if len(cfg.Server.MediaRoots) != 1 {
+		t.Errorf("expected 1 media_root, got %d", len(cfg.Server.MediaRoots))
+	}
+}
+
+// TestConfigIsPathWithinDir 验证 isPathWithinDir 边界判断。
+func TestConfigIsPathWithinDir(t *testing.T) {
+	tests := []struct {
+		name string
+		path string
+		dir  string
+		want bool
+	}{
+		{"equal", "/a/b", "/a/b", true},
+		{"subdir", "/a/b/c", "/a/b", true},
+		{"parent", "/a", "/a/b", false},
+		{"sibling_prefix", "/a/bbb", "/a/b", false}, // 关键：前缀匹配但非子目录
+		{"with_dot", "/a/./b", "/a/b", true},
+		{"with_dotdot", "/a/x/../b", "/a/b", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// 仅在非 windows 路径上运行 unix 风格用例
+			if filepath.Separator != '/' && (strings.Contains(tt.path, "/") || strings.Contains(tt.dir, "/")) {
+				t.Skip("skip unix-style path on windows")
+			}
+			got := isPathWithinDir(tt.path, tt.dir)
+			if got != tt.want {
+				t.Errorf("isPathWithinDir(%q, %q) = %v, want %v", tt.path, tt.dir, got, tt.want)
+			}
+		})
+	}
+}

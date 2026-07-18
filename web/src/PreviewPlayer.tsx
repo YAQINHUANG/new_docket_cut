@@ -359,6 +359,9 @@ export const PreviewPlayer = memo(function PreviewPlayer({
 
   // ---- v2.8 切片95: 变换模式 30s 无操作自动退出 ----
   const transformModeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // P2-FE-2: 记录最后一次指针事件时间戳，用于区分"活跃手势"与"遗留未释放指针"
+  // 活跃手势（5s 内有指针事件）禁止自动退出；超过 5s 无事件视为遗留状态，允许退出
+  const lastPointerAtRef = useRef(0);
   const resetTransformModeTimer = useCallback(() => {
     if (transformModeTimer.current) {
       clearTimeout(transformModeTimer.current);
@@ -366,6 +369,14 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     }
     if (transformMode !== 'off' && onToggleTransformMode) {
       transformModeTimer.current = setTimeout(() => {
+        // P2-FE-2: 手势进行中（指针仍按下且 5s 内有事件）禁止切换 transformMode，避免打断用户操作导致视觉跳变
+        // 5s 阈值避免遗留未释放指针（如测试场景无 pointerUp）无限续期导致 transformMode 卡死
+        const gestureActive = gestureRef.current.pointerStart.size > 0
+          && (Date.now() - lastPointerAtRef.current) < 5000;
+        if (gestureActive) {
+          resetTransformModeTimer();
+          return;
+        }
         onToggleTransformMode('off');
       }, 30000);
     }
@@ -404,6 +415,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
 
   const onPointerDown = useCallback((e: React.PointerEvent) => {
     gestureRef.current.pointerStart.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    // P2-FE-2: 更新最后一次指针事件时间戳，用于 30s 自动退出时的活跃手势判断
+    lastPointerAtRef.current = Date.now();
     if (gestureRef.current.pointerStart.size === 1) {
       gestureRef.current.startTransform = transform;
       gestureRef.current.startX = e.clientX;
@@ -428,6 +441,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
 
   const onPointerMove = useCallback((e: React.PointerEvent) => {
     if (!gestureRef.current.pointerStart.has(e.pointerId)) return;
+    // P2-FE-2: 更新最后一次指针事件时间戳，用于 30s 自动退出时的活跃手势判断
+    lastPointerAtRef.current = Date.now();
     const all = [...gestureRef.current.pointerStart.values()];
 
     if (all.length >= 2) {
@@ -483,6 +498,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
 
   const onPointerUp = useCallback((e: React.PointerEvent) => {
     gestureRef.current.pointerStart.delete(e.pointerId);
+    // P2-FE-2: 更新最后一次指针事件时间戳，用于 30s 自动退出时的活跃手势判断
+    lastPointerAtRef.current = Date.now();
     if (gestureRef.current.pointerStart.size === 0) {
       // 全部手指抬起时重置帧步进触发标志
       gestureRef.current.frameSwipeTriggered = false;

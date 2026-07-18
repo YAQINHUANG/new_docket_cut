@@ -4,14 +4,19 @@ import { render, screen, fireEvent, waitFor, act } from "@testing-library/react"
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // 用 vi.hoisted 声明可在 vi.mock factory 中引用的可配置 mock
-const { mockGetStorage, mockDeleteOrphanSource } = vi.hoisted(() => ({
+// v5.10: 新增 getStorageDetails / cleanupStorage mock
+const { mockGetStorage, mockDeleteOrphanSource, mockGetStorageDetails, mockCleanupStorage } = vi.hoisted(() => ({
   mockGetStorage: vi.fn(),
   mockDeleteOrphanSource: vi.fn(),
+  mockGetStorageDetails: vi.fn(),
+  mockCleanupStorage: vi.fn(),
 }));
 
 vi.mock("./api", () => ({
   getStorage: mockGetStorage,
   deleteOrphanSource: mockDeleteOrphanSource,
+  getStorageDetails: mockGetStorageDetails,
+  cleanupStorage: mockCleanupStorage,
 }));
 
 import { StoragePanel } from "./StoragePanel";
@@ -29,11 +34,35 @@ const ORPHANS = [
   },
 ];
 
+// v5.10: 默认 StorageDetails（未配置配额，零字节占用）和 CleanupResult（skipped）
+const DEFAULT_DETAILS = {
+  total_bytes: 0,
+  free_bytes: 0,
+  disk_total_bytes: 0,
+  by_category: {} as Record<string, number>,
+  count_by_category: {} as Record<string, number>,
+  storage_quota_bytes: 0,
+  min_free_bytes: 0,
+  cleanup_threshold_bytes: 0,
+};
+const DEFAULT_CLEANUP_RESULT = {
+  deleted_files: 0,
+  freed_bytes: 0,
+  emergency_mode: false,
+  categories: {},
+  skipped: true,
+  reason: "not configured",
+};
+
 describe("StoragePanel", () => {
   beforeEach(() => {
     mockGetStorage.mockReset();
     mockDeleteOrphanSource.mockReset();
+    mockGetStorageDetails.mockReset();
+    mockCleanupStorage.mockReset();
     mockDeleteOrphanSource.mockResolvedValue({ ok: true });
+    mockGetStorageDetails.mockResolvedValue(DEFAULT_DETAILS);
+    mockCleanupStorage.mockResolvedValue(DEFAULT_CLEANUP_RESULT);
   });
 
   // a. 加载中显示 loading 提示
@@ -191,7 +220,11 @@ describe("StoragePanel refresh 失败 + 竞态 (P2-11/P2-12)", () => {
   beforeEach(() => {
     mockGetStorage.mockReset();
     mockDeleteOrphanSource.mockReset();
+    mockGetStorageDetails.mockReset();
+    mockCleanupStorage.mockReset();
     mockDeleteOrphanSource.mockResolvedValue({ ok: true });
+    mockGetStorageDetails.mockResolvedValue(DEFAULT_DETAILS);
+    mockCleanupStorage.mockResolvedValue(DEFAULT_CLEANUP_RESULT);
   });
 
   // P2-11: refresh 失败时调用 onError 通知父组件
@@ -240,5 +273,198 @@ describe("StoragePanel refresh 失败 + 竞态 (P2-11/P2-12)", () => {
     // 仍是 B 的数据（30%），未被 A（50%）覆盖
     expect(screen.getByText(/30\.0%/)).toBeInTheDocument();
     expect(screen.queryByText(/50\.0%/)).not.toBeInTheDocument();
+  });
+});
+
+// ============================================================================
+// v5.10: 配额进度条 + 分类统计 + 一键清理（LRU）
+// ============================================================================
+describe("StoragePanel v5.10 配额+清理", () => {
+  beforeEach(() => {
+    mockGetStorage.mockReset();
+    mockDeleteOrphanSource.mockReset();
+    mockGetStorageDetails.mockReset();
+    mockCleanupStorage.mockReset();
+    mockDeleteOrphanSource.mockResolvedValue({ ok: true });
+    mockGetStorageDetails.mockResolvedValue(DEFAULT_DETAILS);
+    mockCleanupStorage.mockResolvedValue(DEFAULT_CLEANUP_RESULT);
+    mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: [] });
+  });
+
+  // v5.10-1: 配额启用时显示进度条
+  it("v5.10-1: 配额启用时显示进度条和已用/配额文本", async () => {
+    mockGetStorageDetails.mockResolvedValue({
+      total_bytes: 30 * 1024 * 1024 * 1024, // 30 GB used
+      free_bytes: 5 * 1024 * 1024 * 1024,
+      disk_total_bytes: 100 * 1024 * 1024 * 1024,
+      by_category: {},
+      count_by_category: {},
+      storage_quota_bytes: 50 * 1024 * 1024 * 1024, // 50 GB quota
+      min_free_bytes: 5 * 1024 * 1024 * 1024,
+      cleanup_threshold_bytes: 40 * 1024 * 1024 * 1024,
+    });
+
+    render(<StoragePanel projectId={1} online={true} />);
+
+    await waitFor(() => expect(screen.getByText("存储配额使用")).toBeInTheDocument());
+    // fmtSize(30GB) = "30.00 GB", fmtSize(50GB) = "50.00 GB", fmtPct(0.6) = "60.0%"
+    expect(screen.getByText(/30\.00 GB.*50\.00 GB.*60\.0%/)).toBeInTheDocument();
+  });
+
+  // v5.10-2: 分类占用列表显示
+  it("v5.10-2: 显示分类占用列表（代理/条带/帧 等）", async () => {
+    mockGetStorageDetails.mockResolvedValue({
+      total_bytes: 1024 * 1024 * 200, // 200 MB
+      free_bytes: 1024 * 1024 * 1024,
+      disk_total_bytes: 100 * 1024 * 1024 * 1024,
+      by_category: {
+        proxy: 1024 * 1024 * 100, // 100 MB
+        strip: 1024 * 1024 * 50, // 50 MB
+        frames: 1024 * 1024 * 50, // 50 MB
+      },
+      count_by_category: {
+        proxy: 5,
+        strip: 10,
+        frames: 20,
+      },
+      storage_quota_bytes: 0, // 不启用配额
+      min_free_bytes: 0,
+      cleanup_threshold_bytes: 0,
+    });
+
+    render(<StoragePanel projectId={1} online={true} />);
+
+    await waitFor(() => expect(screen.getByText("分类占用详情")).toBeInTheDocument());
+    expect(screen.getByText("代理视频")).toBeInTheDocument();
+    // fmtSize(100MB) = "100.0 MB"（MB 用 1 位小数）
+    expect(screen.getByText(/100\.0 MB/)).toBeInTheDocument();
+    expect(screen.getByText("条带缩略图")).toBeInTheDocument();
+    expect(screen.getByText("项目帧截图")).toBeInTheDocument();
+    // strip 和 frames 都是 50MB，应有两个匹配元素
+    expect(screen.getAllByText(/50\.0 MB/).length).toBe(2);
+    // 合计 200 MB
+    expect(screen.getAllByText(/200\.0 MB/).length).toBeGreaterThan(0);
+  });
+
+  // v5.10-3: 紧急模式显示红色警告
+  it("v5.10-3: emergency=true 显示紧急清理模式警告", async () => {
+    mockGetStorageDetails.mockResolvedValue({
+      total_bytes: 0,
+      free_bytes: 0,
+      disk_total_bytes: 0,
+      by_category: {},
+      count_by_category: {},
+      storage_quota_bytes: 0,
+      min_free_bytes: 0,
+      cleanup_threshold_bytes: 0,
+      emergency: true,
+    });
+
+    render(<StoragePanel projectId={1} online={true} />);
+
+    await waitFor(() => expect(screen.getByText(/剩余空间不足，已触发紧急清理模式/)).toBeInTheDocument());
+  });
+
+  // v5.10-4: 一键清理按钮二次确认 + 调用 cleanupStorage API
+  it("v5.10-4: 一键清理按钮二次确认后调用 cleanupStorage", async () => {
+    mockCleanupStorage.mockResolvedValue({
+      deleted_files: 3,
+      freed_bytes: 1024 * 1024 * 100,
+      emergency_mode: false,
+      categories: { frames: { deleted: 3, bytes: 1024 * 1024 * 100 } },
+    });
+
+    render(<StoragePanel projectId={1} online={true} />);
+    await waitFor(() => expect(screen.getByText("一键清理（LRU）")).toBeInTheDocument());
+
+    // 第一次点击 → 确认态
+    act(() => { fireEvent.click(screen.getByLabelText("一键清理（LRU 自动清理可重新生成的文件）")); });
+    expect(screen.getByText("确认执行清理？")).toBeInTheDocument();
+
+    // 第二次点击 → 执行清理
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("再次点击确认执行 LRU 清理"));
+    });
+
+    // 应调用 cleanupStorage（无参数）
+    expect(mockCleanupStorage).toHaveBeenCalled();
+  });
+
+  // v5.10-5: 一键清理按钮离线时被禁用（disabled 守卫，不触发 onClick）
+  it("v5.10-5: 离线时一键清理按钮被禁用，不调用 cleanupStorage", async () => {
+    render(<StoragePanel projectId={1} online={false} />);
+    await waitFor(() => expect(screen.getByText("一键清理（LRU）")).toBeInTheDocument());
+
+    const btn = screen.getByLabelText("一键清理（LRU 自动清理可重新生成的文件）") as HTMLButtonElement;
+    // 离线时按钮 disabled，阻止点击
+    expect(btn.disabled).toBe(true);
+    // 即使尝试点击，也不应调用 cleanupStorage
+    act(() => { fireEvent.click(btn); });
+    expect(mockCleanupStorage).not.toHaveBeenCalled();
+  });
+
+  // v5.10-6: 清理被跳过（未配置）时显示 onError 提示
+  it("v5.10-6: cleanupStorage 返回 skipped 时 onError 提示无需清理", async () => {
+    mockCleanupStorage.mockResolvedValue({
+      deleted_files: 0,
+      freed_bytes: 0,
+      emergency_mode: false,
+      categories: {},
+      skipped: true,
+      reason: "not configured",
+    });
+
+    const errors: string[] = [];
+    render(<StoragePanel projectId={1} online={true} onError={(msg) => errors.push(msg)} />);
+    await waitFor(() => expect(screen.getByText("一键清理（LRU）")).toBeInTheDocument());
+
+    // 第一次点击 → 确认态
+    act(() => { fireEvent.click(screen.getByLabelText("一键清理（LRU 自动清理可重新生成的文件）")); });
+
+    // 第二次点击 → 执行清理（返回 skipped）
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("再次点击确认执行 LRU 清理"));
+    });
+
+    await waitFor(() => expect(errors.some((m) => m.includes("无需清理"))).toBe(true));
+  });
+
+  // v5.10-7: 一键清理二次确认 3 秒自动复位
+  it("v5.10-7: 一键清理二次确认 3 秒后自动复位", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<StoragePanel projectId={1} online={true} />);
+      await waitFor(() => expect(screen.getByText("一键清理（LRU）")).toBeInTheDocument());
+
+      // 第一次点击 → 确认态
+      act(() => { fireEvent.click(screen.getByLabelText("一键清理（LRU 自动清理可重新生成的文件）")); });
+      expect(screen.getByText("确认执行清理？")).toBeInTheDocument();
+
+      // 推进 3 秒 → 自动复位
+      act(() => { vi.advanceTimersByTime(3000); });
+      expect(screen.getByText("一键清理（LRU）")).toBeInTheDocument();
+      expect(screen.queryByText("确认执行清理？")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // v5.10-8: cleanupStorage 失败时 onError 提示
+  it("v5.10-8: cleanupStorage 失败时 onError 提示清理失败", async () => {
+    mockCleanupStorage.mockRejectedValue(new Error("disk error"));
+
+    const errors: string[] = [];
+    render(<StoragePanel projectId={1} online={true} onError={(msg) => errors.push(msg)} />);
+    await waitFor(() => expect(screen.getByText("一键清理（LRU）")).toBeInTheDocument());
+
+    // 第一次点击 → 确认态
+    act(() => { fireEvent.click(screen.getByLabelText("一键清理（LRU 自动清理可重新生成的文件）")); });
+
+    // 第二次点击 → 执行清理（失败）
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("再次点击确认执行 LRU 清理"));
+    });
+
+    await waitFor(() => expect(errors.some((m) => m.includes("清理失败"))).toBe(true));
   });
 });

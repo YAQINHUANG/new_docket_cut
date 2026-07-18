@@ -50,7 +50,8 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   // 第二次 click 仍会触发 onClick → run()，用 ref 同步守卫拦截 (M-4)
   const exportingRef = useRef(false);
   // 导出前检查结果：当 fallbackProxy>0 时弹窗确认是否用 720p proxy 继续
-  const [exportCheckResult, setExportCheckResult] = useState<{ missing: number; fallback_proxy: number } | null>(null);
+  // P2-FE-1: 类型与后端 exportCheck 返回对齐（含 ok 字段）
+  const [exportCheckResult, setExportCheckResult] = useState<{ missing: number; fallback_proxy: number; ok: boolean } | null>(null);
   // 用户确认降级导出后，跳过检查直接执行；downscale 参数透传(降参重试场景)
   const pendingDownscaleRef = useRef<number | undefined>(undefined);
   const resOptions = useMemo(() => resolutionOptions(aspect), [aspect]);
@@ -111,7 +112,8 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       }
       if (r.fallback_proxy > 0) {
         pendingDownscaleRef.current = downscale;
-        setExportCheckResult({ missing: r.missing, fallback_proxy: r.fallback_proxy });
+        // P2-FE-1: 直接透传 r（含 ok 字段），避免类型不匹配
+        setExportCheckResult(r);
         exportingRef.current = false; // P2: 弹窗等待用户输入时重置，并非正在导出
         return;
       }

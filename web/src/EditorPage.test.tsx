@@ -108,6 +108,18 @@ vi.mock("./api", () => ({
   getProject: vi.fn().mockResolvedValue({ id: 1, name: "P", aspect: "16:9" }),
   health: mockHealth,
   getStorage: vi.fn().mockResolvedValue({ free_ratio: 0.5, low: false }),
+  // v5.10: StoragePanel 新增的存储详情/清理 API mock（返回未配置配额的默认空详情）
+  getStorageDetails: vi.fn().mockResolvedValue({
+    total_bytes: 0,
+    free_bytes: 0,
+    disk_total_bytes: 0,
+    by_category: {},
+    count_by_category: {},
+    storage_quota_bytes: 0,
+    min_free_bytes: 0,
+    cleanup_threshold_bytes: 0,
+  }),
+  cleanupStorage: vi.fn().mockResolvedValue({ deleted_files: 0, freed_bytes: 0, emergency_mode: false, categories: {}, skipped: true, reason: "not configured" }),
   freezeClip: mockFreezeClip,
   setReverse: mockSetReverse,
   listMarkers: mockListMarkers,

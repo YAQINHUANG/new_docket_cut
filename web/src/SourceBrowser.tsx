@@ -269,6 +269,9 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
     });
   }, [entries, searchQuery, sortBy]);
 
+  // v5.10 P2: isRoot 缓存，避免"上级"按钮 disabled/title/opacity 重复计算 4 次 roots.some()
+  const isCurrentRoot = useMemo(() => roots.some((r) => r.path === currentPath), [roots, currentPath]);
+
   return (
     <div>
       <div className="row" style={{ fontSize: 13, marginBottom: 6, position: "relative" }} ref={rootsMenuRef}>
@@ -276,9 +279,8 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
           // 同时处理 / 和 \ 分隔符（Windows 路径使用 \，Linux/Docker 使用 /）
           const lastSep = Math.max(currentPath.lastIndexOf("/"), currentPath.lastIndexOf("\\"));
           const parent = lastSep > 0 ? currentPath.substring(0, lastSep) : "";
-          const isRoot = roots.some(r => r.path === currentPath);
-          if (!isRoot && parent) setCurrentPath(parent);
-        }} disabled={roots.some(r => r.path === currentPath)} title={roots.some(r => r.path === currentPath) ? "已是根目录" : "返回上级目录"} style={{ fontSize: 12, padding: "6px 8px", minHeight: 30, opacity: roots.some(r => r.path === currentPath) ? 0.4 : 1 }}>← 上级</button>
+          if (!isCurrentRoot && parent) setCurrentPath(parent);
+        }} disabled={isCurrentRoot} title={isCurrentRoot ? "已是根目录" : "返回上级目录"} style={{ fontSize: 12, padding: "6px 8px", minHeight: 30, opacity: isCurrentRoot ? 0.4 : 1 }}>← 上级</button>
         <span onClick={() => setShowRoots(!showRoots)} style={{ marginLeft: 6, color: "#aaa", overflow: "hidden", textOverflow: "ellipsis", fontSize: 11, flex: 1, cursor: "pointer" }} title="点击切换根目录">
           {currentPath || "加载中..."} {roots.length > 1 && <span style={{ color: "#4a90d9" }}>▾</span>}
         </span>

@@ -436,6 +436,44 @@ export const getStorage = (pid?: number) => fetchWithTimeout(apiUrl(`/api/storag
 export const deleteOrphanSource = (pid: number, sid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/orphans/${sid}`), { method: "DELETE", credentials: "include" }).then(j<{ ok: boolean }>);
 
+// v5.10: 存储配额管理 — 分类统计详情 + 手动清理触发
+
+// StorageCategory 分类标识，与后端 diskstat.CategoryXxx 常量对齐
+export type StorageCategory = "proxy" | "strip" | "frames" | "file_frames" | "waveform" | "export" | "uploads" | "other";
+
+// StorageDetails /api/storage/details 返回结构
+export type StorageDetails = {
+  total_bytes: number;
+  free_bytes: number;
+  disk_total_bytes: number;
+  by_category: Record<StorageCategory, number>;
+  count_by_category: Record<StorageCategory, number>;
+  storage_quota_bytes: number;
+  min_free_bytes: number;
+  cleanup_threshold_bytes: number;
+  emergency?: boolean; // 剩余空间低于 min_free_bytes 时为 true
+  quota_usage_ratio?: number; // 配额启用时的使用率（0-1）
+};
+
+// CleanupResult /api/storage/cleanup 返回结构（与后端 cleanup.Result 对齐）
+export type CleanupResult = {
+  deleted_files: number;
+  freed_bytes: number;
+  emergency_mode: boolean;
+  categories: Record<string, { deleted: number; bytes: number }>;
+  skipped?: boolean;
+  reason?: string;
+};
+
+// getStorageDetails 拉取 dataDir 各分类占用详情与配额信息 (v5.10)。
+export const getStorageDetails = () =>
+  fetchWithTimeout(apiUrl("/api/storage/details"), { credentials: "include" }).then(j<StorageDetails>);
+
+// cleanupStorage 手动触发 LRU 清理 (v5.10)。
+// targetGB 可选：清理到目标占用 GB；未指定则用配置的 cleanup_threshold_gb。
+export const cleanupStorage = (targetGB?: number) =>
+  post(apiUrl("/api/storage/cleanup"), targetGB ? { target_gb: targetGB } : {}).then(j<CleanupResult>);
+
 export function connectProgress(pid: number, onMsg: (m: ProgressMsg) => void, onOpen?: () => void, onAuthFail?: () => void): () => void {
   let ws: WebSocket | null = null;
   let closed = false;

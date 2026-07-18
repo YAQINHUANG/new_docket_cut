@@ -1,0 +1,106 @@
+package diskstat
+
+import (
+	"os"
+	"path/filepath"
+)
+
+// 数据目录分类常量（与 dataDir 子目录命名一致）
+const (
+	CategoryProxy      = "proxy"      // 代理视频文件（可重新生成，成本高）
+	CategoryStrip      = "strip"      // 条带缩略图（可重新生成）
+	CategoryFrames     = "frames"     // 帧截图（项目内，可重新生成）
+	CategoryFileFrames = "file_frames" // 未导入文件的帧预览（可重新生成）
+	CategoryWaveform   = "waveform"   // 波形数据（可重新生成）
+	CategoryExport     = "export"     // 导出文件（30 天后可清理）
+	CategoryUploads    = "uploads"    // 上传源文件（永不自动清理）
+	CategoryOther      = "other"      // 其他未分类文件
+)
+
+// DataDirUsage 表示 dataDir 各分类的磁盘占用情况 (v5.10)。
+type DataDirUsage struct {
+	Total      int64            // dataDir 总占用字节数（所有分类之和）
+	ByCategory map[string]int64 // 分类占用字节数，key 为 CategoryXxx 常量
+	CountByCat map[string]int   // 分类文件数量
+	Free       int64            // 磁盘剩余字节数
+	TotalDisk  int64            // 磁盘总容量字节数
+}
+
+// classifyByRelPath 根据文件相对于 dataDir 的路径返回分类名。
+// 第一级子目录决定分类，未匹配的归入 other。
+func classifyByRelPath(rel string) string {
+	// rel 形如 "proxy/1.mp4" 或 "strip/12/strip_001.jpg"
+	if rel == "" || rel == "." {
+		return CategoryOther
+	}
+	first := rel
+	if idx := indexByte(rel, os.PathSeparator); idx >= 0 {
+		first = rel[:idx]
+	}
+	// 兼容 windows 反斜杠分隔符（filepath.Walk 已归一为 Separator，但保险起见）
+	if idx := indexByte(rel, '/'); idx >= 0 && idx < len(first) {
+		first = rel[:idx]
+	}
+	switch first {
+	case CategoryProxy, CategoryStrip, CategoryFrames, CategoryFileFrames,
+		CategoryWaveform, CategoryExport, CategoryUploads:
+		return first
+	default:
+		return CategoryOther
+	}
+}
+
+// indexByte 返回 b 在 s 中首次出现的位置，未找到返回 -1。
+// 不使用 strings.IndexByte 是为了避免引入 strings 包（diskstat 原本无此依赖，保持最小化）。
+func indexByte(s string, b byte) int {
+	for i := 0; i < len(s); i++ {
+		if s[i] == b {
+			return i
+		}
+	}
+	return -1
+}
+
+// GetDataDirUsage 遍历 dataDir 计算各分类磁盘占用 (v5.10)。
+// 仅统计常规文件大小，跳过目录自身（目录 inode 不计入）。
+// 失败时返回错误，部分统计结果仍可用于诊断。
+func GetDataDirUsage(dataDir string) (*DataDirUsage, error) {
+	u := &DataDirUsage{
+		ByCategory: make(map[string]int64, 8),
+		CountByCat: make(map[string]int, 8),
+	}
+	// 根目录不存在时返回错误（filepath.Walk 会调用 walkFn(root,nil,err) 但返回 nil，吞掉根错误）
+	if _, statErr := os.Stat(dataDir); statErr != nil {
+		return u, statErr
+	}
+	// 磁盘剩余/总容量（跨平台）
+	if free, total, err := DiskStats(dataDir); err == nil {
+		u.Free = free
+		u.TotalDisk = total
+	}
+	// 遍历 dataDir 计算分类占用
+	// Walk 不跟随符号链接（默认行为），避免符号链接循环或越界
+	walkErr := filepath.Walk(dataDir, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			// 单个文件访问错误（如权限不足）不中断整体统计
+			return nil
+		}
+		if info == nil || info.IsDir() {
+			return nil
+		}
+		rel, relErr := filepath.Rel(dataDir, path)
+		if relErr != nil {
+			return nil
+		}
+		cat := classifyByRelPath(rel)
+		size := info.Size()
+		u.ByCategory[cat] += size
+		u.CountByCat[cat]++
+		u.Total += size
+		return nil
+	})
+	if walkErr != nil {
+		return u, walkErr
+	}
+	return u, nil
+}
