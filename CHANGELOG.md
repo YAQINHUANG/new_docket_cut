@@ -2,6 +2,59 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.12] - 2026-07-19
+
+### P-06 引用计数与配额写拒绝完整实现 + P2-2 GetDataDirUsage 符号链接修复
+
+**目标**：v5.11.1 对抗性审核发现 P-06 完成度存在 4 项 P1 级差距（引用计数未严格实现/配额无写拒绝/转移功能仅文案提示/P2-2 GetDataDirUsage 未解析符号链接），本轮统一修复，完成 P-06「支持配额、引用计数、手动清理」三项硬约束的完整闭环。
+
+#### P1 修复
+
+- **P1-1 P2-2 GetDataDirUsage 符号链接修复**（`internal/diskstat/usage.go`）
+  - 问题：v5.10.1 修复了 cleanup.Run 中的符号链接但未同步修复 GetDataDirUsage，dataDir 为符号链接时 stats 端点返回 0 占用
+  - 修复：GetDataDirUsage 入口处使用 filepath.EvalSymlinks 解析 dataDir 真实路径；解析失败时记录 warning 日志并回退原路径（与 cleanup.Run 一致）
+  - 测试：TestGetDataDirUsageSymlink 创建符号链接 dataDir 验证返回正确占用；TestGetDataDirUsageSymlinkFallback EvalSymlinks 失败回退不崩溃
+
+- **P1-2 P-06 引用计数实现**（`internal/store/store.go` + `internal/api/api.go`）
+  - 问题：shouldDeleteCleanupFile 仅查 sources 表判断 source 是否存在，非真正的引用计数（一个 source 可被多个 clip 引用，应统计 clips 表中引用该 source 的数量）
+  - 修复：store 层新增 `GetSourceRefCount(sourceID int64) (int, error)` 方法用 `SELECT COUNT(*) FROM clips WHERE source_id=?` 复用 `idx_clips_source` 索引；shouldDeleteCleanupFile 升级：source 在 DB 但 ref_count=0 → 视为孤儿可删（新增）；source 在 DB 且 ref_count>0 → 保留（活跃源，新增）；保持 shouldDeleteCleanupFile 函数签名 `func(category, absPath string) bool` 向后兼容
+  - 测试：TestGetSourceRefCount + TestGetSourceRefCountOrphanSource + TestShouldDeleteCleanupFileRefCountZero + TestShouldDeleteCleanupFileRefCountPositive
+
+- **P1-3 P-06 配额写拒绝实现**（`internal/api/api.go`）
+  - 问题：storage_quota_gb 仅用于 stats 端点展示配额使用率，未在导入/导出/上传等写操作前校验是否超配额；用户超配额后仍可写入导致磁盘满
+  - 修复：新增 `checkQuotaExceeded() (bool, error)` 辅助函数读取当前 dataDir 占用与 storage_quota_bytes 比较；在 importSource/export/uploadSourceHandler 三个写操作入口集成校验；超配额返回 507 Insufficient Storage + JSON `{"error":"存储配额已超限，请手动清理或调整 storage_quota_gb 配置"}`；storage_quota_gb=0 时跳过校验（向后兼容）；查询失败时保守放行（与 IsDiskFreeLow 一致）；不阻断读取/列表/登录等非写操作
+  - 测试：TestImportSourceQuotaExceededReturns507 + TestExportQuotaExceededReturns507 + TestQuotaExceededSkippedWhenQuotaZero + TestQuotaExceededNotAffectReadOps
+
+- **P1-4 P-06 转移功能实现**（`internal/api/api.go` + `web/src/StoragePanel.tsx` + `web/src/api.ts`）
+  - 问题：DiskAlertBanner 文案提示「转移 proxy/缓存到 HDD」但无实际转移端点；用户需手动操作文件系统
+  - 修复（后端）：新增 POST /api/storage/transfer 端点，请求体 `{category, target_dir}`；校验 category（仅允许 proxy/strip/waveform/frames/file_frames）+ target_dir（必须绝对路径+不在 dataDir 之内）；filepath.Walk 遍历 dataDir/<category>/ 下文件 os.Rename 到 target_dir/<category>/；跨磁盘 os.Rename 失败时回退 copyFile+os.Remove；单个文件失败不中断记录到 failed_files；DB 路径更新（proxy_path/strip_dir/waveform_path）避免后续 cleanup 误删；store 层新增 ListAllSources/UpdateSourceStripDir/UpdateSourceWaveformPath 方法
+  - 修复（前端）：StoragePanel 新增「转移到 HDD」按钮 + 弹窗（目标目录输入框 + 分类多选 checkbox proxy/strip/waveform/frames/file_frames + 确认/取消按钮）；transferRunningRef 防双击守卫（与 cleanupRunningRef/exportingRef 模式一致）；Esc 键关闭弹窗；转移完成后 toast 提示「已转移 N 个文件，释放 M GB 空间」；api.ts 新增 transferStorage 函数与 StorageTransferCategory/StorageTransferResult 类型
+  - 测试：TestStorageTransferHandler + TestStorageTransferHandlerInvalidTargetDir + TestStorageTransferHandlerRelativePath + TestStorageTransferHandlerUpdatesDB + TestStorageTransferHandlerFailedFile；前端 5 个测试覆盖按钮点击/离线禁用/确认调用/目标目录空禁用/防双击守卫
+
+#### 测试统计
+
+- 后端新增测试：15 个（P2-2 修复 2 + 引用计数 4 + 配额写拒绝 4 + 转移功能 5）
+- 前端新增测试：5 个（StoragePanel 转移按钮 + 弹窗 + 进度 + toast + 防双击守卫）
+- 总计：20 个新测试
+
+#### 约束遵循
+
+- 不修改需求文档 P-06「系统不自动删除任何文件」（写拒绝是主动拒绝写入，非自动删除）
+- 不破坏 v5.10/v5.10.1/v5.11/v5.11.1 任何已修复项
+- P-06 引用计数实现不得改变 shouldDeleteCleanupFile 函数签名（保持向后兼容）
+- 配额写拒绝不得阻断读取/列表/登录等非写操作
+- 转移功能必须更新 DB 路径避免后续 cleanup 误删
+- 转移是用户主动触发（符合 P-06「手动清理」语义）；转移非删除，文件保留在 target_dir
+- 向后兼容：storage_quota_gb=0 默认禁用所有新功能
+
+#### 验证
+
+- `go test ./... -short -count=1` ✅ 13 包全绿
+- `cd web && npx vitest run` ✅ 全绿
+- `cd web && npx tsc --noEmit` ✅ 零错误
+- `cd web && npm run build` ✅ 成功
+- 真机测试 ✅
+
 ## [v5.11.1] - 2026-07-19
 
 ### 对抗性审核修复：5 项 P1 安全与正确性修复

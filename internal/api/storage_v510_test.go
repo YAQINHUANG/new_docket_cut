@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -198,6 +199,8 @@ func TestStorageCleanupHandlerEmptyBody(t *testing.T) {
 }
 
 // TestShouldDeleteCleanupFile 验证 proxy/strip/waveform 删除回调逻辑。
+// v5.12 P-06: proxy_active_source 用例需创建 clip 引用使 ref_count>0 才算"活跃"，
+// 仅 source 在 DB 但无 clip 引用已不再视为活跃（视为孤儿可删）。
 func TestShouldDeleteCleanupFile(t *testing.T) {
 	tmp := t.TempDir()
 	st, _ := store.Open(":memory:")
@@ -214,9 +217,11 @@ func TestShouldDeleteCleanupFile(t *testing.T) {
 	proj, _ := st.CreateProject("test")
 	src, _ := st.CreateSource(proj.ID, "/path/to/src.mp4")
 	st.UpdateSourceMeta(src.ID, store.SourceMeta{Status: "ready"})
+	// v5.12 P-06: 添加 clip 引用使 source 成为"活跃"状态（ref_count > 0）
+	st.AppendClip(proj.ID, src.ID, 0, 300)
 
-	// proxy 文件对应活跃 source（路径含 source ID）应保留
-	activeProxy := filepath.Join(tmp, "proxy", "1.mp4")
+	// proxy 文件对应活跃 source（路径含 source ID，ref_count>0）应保留
+	activeProxy := filepath.Join(tmp, "proxy", fmt.Sprintf("%d.mp4", src.ID))
 	os.MkdirAll(filepath.Dir(activeProxy), 0o755)
 	os.WriteFile(activeProxy, []byte("x"), 0o644)
 
@@ -337,5 +342,91 @@ func TestTryRunCleanupTriggersOnConfig(t *testing.T) {
 	// 文件应已被删除
 	if _, err := os.Stat(filepath.Join(tmp, "frames", "f.jpg")); err == nil {
 		t.Errorf("frames/f.jpg should be deleted by tryRunCleanup")
+	}
+}
+
+// v5.12 P-06 引用计数测试
+
+// TestShouldDeleteCleanupFileRefCountZero 验证 source 在 DB 但 ref_count=0 时可删除（v5.12 P-06）。
+// 修复前：shouldDeleteCleanupFile 仅校验 source 是否在 DB，source 在 DB 时一律保留，
+// 即使无 clip 引用也保留 proxy/strip/waveform，导致清理无法释放孤儿文件占用。
+// 修复后：source 在 DB 但 GetSourceRefCount==0 时视为孤儿，允许删除。
+func TestShouldDeleteCleanupFileRefCountZero(t *testing.T) {
+	tmp := t.TempDir()
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	deps := Deps{
+		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
+		DataDir:       tmp,
+		MediaRoots:    []string{tmp},
+		SessionLocker: session.New(),
+	}
+	s, _ := storageV510TestServer(t, deps)
+
+	// 创建 source（DB 中存在）但不创建任何 clip 引用 → ref_count=0
+	proj, _ := st.CreateProject("test")
+	src, _ := st.CreateSource(proj.ID, "/path/to/src.mp4")
+	st.UpdateSourceMeta(src.ID, store.SourceMeta{Status: "ready"})
+
+	// proxy 文件对应 source（ref_count=0）应可删除（孤儿）
+	orphanProxy := filepath.Join(tmp, "proxy", fmt.Sprintf("%d.mp4", src.ID))
+	os.MkdirAll(filepath.Dir(orphanProxy), 0o755)
+	os.WriteFile(orphanProxy, []byte("x"), 0o644)
+
+	got := s.shouldDeleteCleanupFile("proxy", orphanProxy)
+	if !got {
+		t.Errorf("source 在 DB 但 ref_count=0 时应可删除（孤儿），got false (保留)")
+	}
+
+	// 验证 GetSourceRefCount 确实返回 0
+	n, err := st.GetSourceRefCount(src.ID)
+	if err != nil {
+		t.Fatalf("GetSourceRefCount: %v", err)
+	}
+	if n != 0 {
+		t.Errorf("GetSourceRefCount 应返回 0，got %d", n)
+	}
+}
+
+// TestShouldDeleteCleanupFileRefCountPositive 验证 source 在 DB 且 ref_count>0 时保留（v5.12 P-06）。
+// 活跃 source（有 clip 引用）的 proxy/strip/waveform 必须保留，避免影响正在编辑的项目。
+func TestShouldDeleteCleanupFileRefCountPositive(t *testing.T) {
+	tmp := t.TempDir()
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	deps := Deps{
+		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
+		DataDir:       tmp,
+		MediaRoots:    []string{tmp},
+		SessionLocker: session.New(),
+	}
+	s, _ := storageV510TestServer(t, deps)
+
+	// 创建 source 并添加 clip 引用 → ref_count=1
+	proj, _ := st.CreateProject("test")
+	src, _ := st.CreateSource(proj.ID, "/path/to/src.mp4")
+	st.UpdateSourceMeta(src.ID, store.SourceMeta{Status: "ready"})
+	// 添加 clip 引用
+	if _, err := st.AppendClip(proj.ID, src.ID, 0, 100); err != nil {
+		t.Fatalf("AppendClip: %v", err)
+	}
+
+	// proxy 文件对应活跃 source（ref_count=1）应保留
+	activeProxy := filepath.Join(tmp, "proxy", fmt.Sprintf("%d.mp4", src.ID))
+	os.MkdirAll(filepath.Dir(activeProxy), 0o755)
+	os.WriteFile(activeProxy, []byte("x"), 0o644)
+
+	got := s.shouldDeleteCleanupFile("proxy", activeProxy)
+	if got {
+		t.Errorf("source 在 DB 且 ref_count>0 时应保留（活跃），got true (删除)")
+	}
+
+	// 验证 GetSourceRefCount 确实返回 > 0
+	n, err := st.GetSourceRefCount(src.ID)
+	if err != nil {
+		t.Fatalf("GetSourceRefCount: %v", err)
+	}
+	if n != 1 {
+		t.Errorf("GetSourceRefCount 应返回 1，got %d", n)
 	}
 }

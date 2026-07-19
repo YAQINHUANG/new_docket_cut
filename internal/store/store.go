@@ -628,6 +628,41 @@ func (s *Store) ListSources(projectID int64) ([]Source, error) {
 	return out, rows.Err()
 }
 
+// ListAllSources 返回所有项目的 source 列表（v5.12 P-06 转移功能用）。
+// 转移功能需扫描全部 source 更新 proxy_path/strip_dir/waveform_path，
+// 不限项目范围（与 cleanup.Run 全盘扫描 shouldDeleteCleanupFile 一致）。
+func (s *Store) ListAllSources() ([]Source, error) {
+	rows, err := s.db.Query("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,codec,width,height,fps,rotation,is_hdr,proxy480,strip_dir,bitrate,waveform_path FROM sources ORDER BY id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]Source, 0, 64)
+	for rows.Next() {
+		var src Source
+		if err := rows.Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
+			&src.QuickHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath); err != nil {
+			return nil, err
+		}
+		out = append(out, src)
+	}
+	return out, rows.Err()
+}
+
+// UpdateSourceStripDir 更新 source 的 strip_dir 字段（v5.12 P-06 转移功能用）。
+// 转移 strip 目录到 HDD 后需更新 DB 中 strip_dir 路径，避免后续 cleanup 误删。
+func (s *Store) UpdateSourceStripDir(id int64, stripDir string) error {
+	_, err := s.db.Exec("UPDATE sources SET strip_dir=? WHERE id=?", stripDir, id)
+	return err
+}
+
+// UpdateSourceWaveformPath 更新 source 的 waveform_path 字段（v5.12 P-06 转移功能用）。
+// 转移 waveform 文件到 HDD 后需更新 DB 中 waveform_path 路径，避免后续 cleanup 误删。
+func (s *Store) UpdateSourceWaveformPath(id int64, waveformPath string) error {
+	_, err := s.db.Exec("UPDATE sources SET waveform_path=? WHERE id=?", waveformPath, id)
+	return err
+}
+
 // RefCount 返回引用 sourceID 的 clip 数量。
 func (s *Store) RefCount(sourceID int64) int {
 	var n int
@@ -635,6 +670,19 @@ func (s *Store) RefCount(sourceID int64) int {
 		return 0 // 查询失败视为无引用
 	}
 	return n
+}
+
+// GetSourceRefCount 返回引用 sourceID 的 clip 数量（v5.12 P-06 引用计数）。
+// 与 RefCount 语义相同但返回 error，便于调用方保守处理 DB 错误：
+// shouldDeleteCleanupFile 在 DB 错误时需保守保留文件（避免误删活跃源）。
+// SQL 使用 COUNT(*) 聚合函数，source 不存在时返回 (0, nil)（非 ErrNoRows）。
+// 复用 idx_clips_source 索引（v4.2 P1-INDEX-1 已添加），避免全表扫描。
+func (s *Store) GetSourceRefCount(sourceID int64) (int, error) {
+	var n int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM clips WHERE source_id=?", sourceID).Scan(&n); err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 // OrphanSources 返回 projectID 下无 clip 引用的源(供清理提示用)。

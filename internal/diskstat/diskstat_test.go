@@ -237,3 +237,71 @@ func TestGetDataDirUsageDiskFreePercent(t *testing.T) {
 		t.Errorf("DiskFreePercent should be rounded to 2 decimals, got %f (expected %f)", u.DiskFreePercent, rounded)
 	}
 }
+
+// v5.12 P2-2 修复：GetDataDirUsage 应解析符号链接，与 cleanup.Run 行为一致
+
+// TestGetDataDirUsageSymlink 验证 dataDir 为符号链接时返回正确占用（v5.12 P2-2 修复）。
+// v5.10.1 仅修复了 cleanup.Run 中的符号链接，GetDataDirUsage 未同步修复，
+// 导致 dataDir 为符号链接时 stats 端点返回 0 占用。
+// 本次修复在 GetDataDirUsage 入口处使用 EvalSymlinks 解析真实路径。
+func TestGetDataDirUsageSymlink(t *testing.T) {
+	// 真实目录写入测试文件
+	realDir := t.TempDir()
+	os.MkdirAll(filepath.Join(realDir, "proxy"), 0o755)
+	os.WriteFile(filepath.Join(realDir, "proxy", "1.mp4"), make([]byte, 1500), 0o644)
+	os.WriteFile(filepath.Join(realDir, "export", "out.mp4"), make([]byte, 800), 0o644)
+	if err := os.MkdirAll(filepath.Join(realDir, "export"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realDir, "export", "out.mp4"), make([]byte, 800), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 创建符号链接指向真实目录
+	symlinkDir := filepath.Join(t.TempDir(), "data-symlink")
+	if err := os.Symlink(realDir, symlinkDir); err != nil {
+		// Windows 非管理员或无开发者模式时 Symlink 会失败，跳过测试
+		t.Skipf("os.Symlink failed (need admin or developer mode on Windows): %v", err)
+	}
+
+	u, err := GetDataDirUsage(symlinkDir)
+	if err != nil {
+		t.Fatalf("GetDataDirUsage via symlink: %v", err)
+	}
+	// 期望总占用 = 1500 + 800 = 2300 字节
+	// 修复前：filepath.Walk 不跟随符号链接，dataDir 为符号链接时返回 0 占用
+	// 修复后：入口处 EvalSymlinks 解析为真实路径，Walk 真实目录
+	if u.Total != 2300 {
+		t.Errorf("Total via symlink: want 2300, got %d (symlink not resolved?)", u.Total)
+	}
+	if u.ByCategory[CategoryProxy] != 1500 {
+		t.Errorf("ByCategory[proxy] via symlink: want 1500, got %d", u.ByCategory[CategoryProxy])
+	}
+	if u.ByCategory[CategoryExport] != 800 {
+		t.Errorf("ByCategory[export] via symlink: want 800, got %d", u.ByCategory[CategoryExport])
+	}
+}
+
+// TestGetDataDirUsageSymlinkFallback 验证 EvalSymlinks 失败时回退到原路径不崩溃（v5.12 P2-2 修复）。
+// 与 cleanup.Run 行为一致：EvalSymlinks 失败时记录 warning 日志并使用原路径继续。
+// 此场景发生在路径包含无效符号链接时（如符号链接目标已删除）。
+func TestGetDataDirUsageSymlinkFallback(t *testing.T) {
+	// 创建一个指向不存在目标的符号链接
+	tmpDir := t.TempDir()
+	brokenSymlink := filepath.Join(tmpDir, "broken-symlink")
+	// 指向不存在的目标
+	if err := os.Symlink(filepath.Join(tmpDir, "nonexistent-target"), brokenSymlink); err != nil {
+		t.Skipf("os.Symlink failed (need admin or developer mode on Windows): %v", err)
+	}
+
+	// GetDataDirUsage 入口处 EvalSymlinks(brokenSymlink) 会失败（目标不存在），
+	// 应记录 warning 日志并回退到原路径，然后 os.Stat 也会失败返回错误。
+	// 关键是不应 panic 或卡死。
+	_, err := GetDataDirUsage(brokenSymlink)
+	if err == nil {
+		// 在某些系统上 broken symlink 的 os.Stat 可能行为不同，不强制要求错误
+		// 但若返回 nil err，Total 应为 0（无法访问内容）
+		t.Logf("GetDataDirUsage(brokenSymlink) returned nil err (platform-dependent behavior)")
+	}
+	// 关键断言：函数不 panic 即视为通过（fallback 逻辑生效）
+}

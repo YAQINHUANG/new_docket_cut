@@ -68,20 +68,34 @@ func indexByte(s string, b byte) int {
 // GetDataDirUsage 遍历 dataDir 计算各分类磁盘占用 (v5.10)。
 // 仅统计常规文件大小，跳过目录自身（目录 inode 不计入）。
 // 失败时返回错误，部分统计结果仍可用于诊断。
+//
+// v5.12 P2-2 修复: 入口处使用 EvalSymlinks 解析 dataDir 真实路径，
+// 与 cleanup.Run 行为一致。修复前 dataDir 为符号链接时 filepath.Walk 不跟随，
+// 导致 stats 端点返回 0 占用（cleanup 已在 v5.10.1 P1-BE-3 修复，此处同步）。
+// EvalSymlinks 失败时记录 warning 日志并回退到原路径（与 cleanup.Run fallback 一致）。
 func GetDataDirUsage(dataDir string) (*DataDirUsage, error) {
 	u := &DataDirUsage{
 		ByCategory: make(map[string]int64, 8),
 		CountByCat: make(map[string]int, 8),
 	}
+	// v5.12 P2-2: 解析符号链接得到真实路径（与 cleanup.Run 一致）。
+	// 失败时 fallback 到原路径，由后续 os.Stat 返回明确错误。
+	resolvedDataDir := dataDir
+	if resolved, evalErr := filepath.EvalSymlinks(dataDir); evalErr == nil {
+		resolvedDataDir = resolved
+	} else {
+		// EvalSymlinks 失败时记录 warning，回退到原路径（与 cleanup.Run 一致）
+		log.Printf("GetDataDirUsage: EvalSymlinks(%q) failed: %v (fallthrough to original path)", dataDir, evalErr)
+	}
 	// 根目录不存在时返回错误（filepath.Walk 会调用 walkFn(root,nil,err) 但返回 nil，吞掉根错误）
-	if _, statErr := os.Stat(dataDir); statErr != nil {
+	if _, statErr := os.Stat(resolvedDataDir); statErr != nil {
 		return u, statErr
 	}
 	// 磁盘剩余/总容量（跨平台）
 	// P1-BE-2: DiskStats 失败不再静默吞掉，记录警告日志便于诊断；
 	// Free/TotalDisk 保持 0 值，由调用方（如 cleanup.Run）检测 TotalDisk==0
 	// 时跳过紧急判断，避免假紧急清理误删用户近期文件。
-	if free, total, err := DiskStats(dataDir); err == nil {
+	if free, total, err := DiskStats(resolvedDataDir); err == nil {
 		u.Free = free
 		u.TotalDisk = total
 		// v5.11: 计算剩余空间百分比，TotalDisk==0 时保持 0（DiskStats 失败已记录 warning）
@@ -91,11 +105,13 @@ func GetDataDirUsage(dataDir string) (*DataDirUsage, error) {
 			u.DiskFreePercent = float64(int(pct*100+0.5)) / 100.0
 		}
 	} else {
-		log.Printf("warning: DiskStats(%q) failed: %v (Free/TotalDisk reported as 0)", dataDir, err)
+		log.Printf("warning: DiskStats(%q) failed: %v (Free/TotalDisk reported as 0)", resolvedDataDir, err)
 	}
-	// 遍历 dataDir 计算分类占用
+	// 遍历 resolvedDataDir 计算分类占用
 	// Walk 不跟随符号链接（默认行为），避免符号链接循环或越界
-	walkErr := filepath.Walk(dataDir, func(path string, info os.FileInfo, err error) error {
+	// 注：resolvedDataDir 已是真实路径，子目录通过 filepath.Join 拼接得到真实路径，
+	// 故不会出现"dataDir 为 symlink 时静默失效"。
+	walkErr := filepath.Walk(resolvedDataDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			// 单个文件访问错误（如权限不足）不中断整体统计
 			return nil
@@ -103,7 +119,7 @@ func GetDataDirUsage(dataDir string) (*DataDirUsage, error) {
 		if info == nil || info.IsDir() {
 			return nil
 		}
-		rel, relErr := filepath.Rel(dataDir, path)
+		rel, relErr := filepath.Rel(resolvedDataDir, path)
 		if relErr != nil {
 			return nil
 		}

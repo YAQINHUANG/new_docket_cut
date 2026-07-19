@@ -20,6 +20,19 @@ server:
   # 0=禁用告警 banner（默认，向后兼容）；如 20 表示余量 < 20GB 触发告警
   # 不合理配置提示：若 disk_alert_threshold_gb > storage_quota_gb 会输出 warning 日志（不阻断启动）
   disk_alert_threshold_gb: 0
+  # === v5.12 P-06 引用计数与配额写拒绝完整实现 ===
+  # 引用计数：cleanup 时 shouldDeleteCleanupFile 调用 GetSourceRefCount 统计 clips 表引用数
+  #   - source 在 DB 但 ref_count=0 → 视为孤儿可删
+  #   - source 在 DB 且 ref_count>0 → 保留（活跃源）
+  # 配额写拒绝：当 storage_quota_gb > 0 时，import/export/uploadSource 三类写操作前调用
+  #   checkQuotaExceeded 校验，超配额返回 507 Insufficient Storage + 中文错误提示
+  #   storage_quota_gb=0 时跳过校验（向后兼容，默认禁用）
+  # 转移功能：用户可通过 POST /api/storage/transfer 或前端 StoragePanel「转移到 HDD」按钮
+  #   将 proxy/strip/waveform/frames/file_frames 类别转移到 target_dir
+  #   - target_dir 必须是绝对路径且不在 data_dir 之内
+  #   - 跨磁盘 os.Rename 失败时回退 copyFile+os.Remove
+  #   - 转移后 DB 中 proxy_path/strip_dir/waveform_path 自动更新到新路径，避免 cleanup 误删
+  #   - 转移是用户主动触发（符合 P-06「手动清理」语义），转移非删除，文件保留在 target_dir
 auth:
   username: "admin"
   # P1-SEC-1: 占位符，部署前必须用 `go run ./cmd/hashpw <your-password>` 重新生成

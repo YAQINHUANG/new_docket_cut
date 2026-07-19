@@ -482,6 +482,23 @@ export const getStorageDetails = () =>
 export const cleanupStorage = (targetGB?: number) =>
   post(apiUrl("/api/storage/cleanup"), targetGB ? { target_gb: targetGB } : {}, 130000).then(j<CleanupResult>);
 
+// v5.12 P-06: 转移功能类型定义
+// StorageTransferCategory 可转移分类，与后端 diskstat.CategoryXxx 对齐
+export type StorageTransferCategory = "proxy" | "strip" | "waveform" | "frames" | "file_frames";
+
+// StorageTransferResult /api/storage/transfer 返回结构（与后端 handler 响应体对齐）
+export type StorageTransferResult = {
+  transferred_files: number;
+  transferred_bytes: number;
+  failed_files: string[];
+};
+
+// transferStorage 手动转移 dataDir/<category> 下文件到 target_dir/<category>/ (v5.12 P-06)。
+// 用户主动触发（符合 P-06「手动清理」要求）；转移非删除，文件保留在 target_dir。
+// 后端 filepath.Walk + os.Rename 可能耗时较长，前端超时 130s 对齐 cleanupStorage。
+export const transferStorage = (category: StorageTransferCategory, targetDir: string) =>
+  post(apiUrl("/api/storage/transfer"), { category, target_dir: targetDir }, 130000).then(j<StorageTransferResult>);
+
 export function connectProgress(pid: number, onMsg: (m: ProgressMsg) => void, onOpen?: () => void, onAuthFail?: () => void): () => void {
   let ws: WebSocket | null = null;
   let closed = false;

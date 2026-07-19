@@ -1,11 +1,12 @@
-// 存储管理面板 (切片42 + v5.10 配额管理 + v5.11 清理预估弹窗)
-// 显示磁盘剩余比例 + 配额进度条 + 分类占用 + 孤儿源列表 + 一键清理按钮
+// 存储管理面板 (切片42 + v5.10 配额管理 + v5.11 清理预估弹窗 + v5.12 转移到 HDD)
+// 显示磁盘剩余比例 + 配额进度条 + 分类占用 + 孤儿源列表 + 一键清理按钮 + 转移到 HDD 按钮
 // 对抗性审核 P0-5/P1-1：后端原子校验+磁盘清理，前端二次确认防误删
 // v5.10：新增分类统计、配额进度条、一键 LRU 清理（二次确认 3 秒复位）
 // v5.11：清理预估弹窗（点击后先显示预计释放大小+分类列表，确认后再调用 cleanupStorage）
+// v5.12：转移到 HDD 弹窗（手动转移 proxy/strip/waveform/frames/file_frames 到 target_dir）
 
 import { memo, useEffect, useState, useCallback, useRef } from "react";
-import { getStorage, deleteOrphanSource, getStorageDetails, cleanupStorage, type OrphanItem, type StorageDetails, type StorageCategory } from "./api";
+import { getStorage, deleteOrphanSource, getStorageDetails, cleanupStorage, transferStorage, type OrphanItem, type StorageDetails, type StorageCategory, type StorageTransferCategory } from "./api";
 
 interface StoragePanelProps {
   projectId: number;
@@ -60,6 +61,13 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
   const [cleanupEstimate, setCleanupEstimate] = useState<{ categories: { cat: StorageCategory; bytes: number; note?: string }[]; totalBytes: number; emergency: boolean } | null>(null);
   const cleanupRunningRef = useRef(false);
 
+  // v5.12: 转移到 HDD 弹窗状态
+  // transferDialog 非 null 时显示弹窗，含 target_dir 输入框 + 可选分类列表
+  // transferRunningRef 防双击守卫（与 cleanupRunningRef 模式一致）
+  const [transferDialog, setTransferDialog] = useState<{ targetDir: string; selectedCats: StorageTransferCategory[] } | null>(null);
+  const [transferRunning, setTransferRunning] = useState(false);
+  const transferRunningRef = useRef(false);
+
   // reqId: 竞态保护，快速切换项目时旧响应不覆盖新响应（P2-12）
   const reqIdRef = useRef(0);
   const mountedRef = useRef(true);
@@ -108,9 +116,21 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
     return () => window.removeEventListener("keydown", onKey);
   }, [cleanupEstimate]);
 
+  // v5.12: Esc 键关闭转移弹窗（与 cleanupEstimate 弹窗一致）
+  useEffect(() => {
+    if (!transferDialog) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !transferRunningRef.current) {
+        if (mountedRef.current) setTransferDialog(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [transferDialog]);
+
   // 对抗性审查 B8：切换项目时复位二次确认态，避免误操作新项目的孤儿源。
-  // v5.11: 同时复位预估弹窗状态。
-  useEffect(() => { setConfirmingId(null); setCleanupEstimate(null); }, [projectId]);
+  // v5.11: 同时复位预估弹窗状态。v5.12: 同时复位转移弹窗状态。
+  useEffect(() => { setConfirmingId(null); setCleanupEstimate(null); setTransferDialog(null); }, [projectId]);
 
   const handleDelete = useCallback(async (sid: number) => {
     if (!online) {
@@ -223,6 +243,98 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
     if (mountedRef.current) setCleanupEstimate(null);
   }, []);
 
+  // v5.12 P-06: 转移到 HDD - 打开弹窗
+  // 点击「转移到 HDD」→ 显示弹窗（默认选中 proxy + 输入框为空）
+  // transferRunningRef 防双击守卫
+  const handleTransferClick = useCallback(() => {
+    if (!online) {
+      onError?.("离线模式：只读");
+      return;
+    }
+    if (transferRunningRef.current || transferDialog || transferRunning) return;
+    if (mountedRef.current) {
+      setTransferDialog({ targetDir: "", selectedCats: ["proxy"] });
+    }
+  }, [online, transferDialog, transferRunning, onError]);
+
+  // 切换分类选择（多选）
+  const handleToggleTransferCat = useCallback((cat: StorageTransferCategory) => {
+    setTransferDialog((prev) => {
+      if (!prev) return prev;
+      const has = prev.selectedCats.includes(cat);
+      return {
+        ...prev,
+        selectedCats: has ? prev.selectedCats.filter((c) => c !== cat) : [...prev.selectedCats, cat],
+      };
+    });
+  }, []);
+
+  // 更新 target_dir 输入
+  const handleTransferTargetChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = e.target.value;
+    setTransferDialog((prev) => prev ? { ...prev, targetDir: val } : prev);
+  }, []);
+
+  // 确认转移：逐个分类调用 transferStorage，汇总结果
+  // 校验：target_dir 必须非空 + 至少选择一个分类
+  const handleConfirmTransfer = useCallback(async () => {
+    if (!transferDialog) return;
+    if (transferRunningRef.current) return;
+    const { targetDir, selectedCats } = transferDialog;
+    if (!targetDir.trim()) {
+      onError?.("请填写目标目录");
+      return;
+    }
+    if (selectedCats.length === 0) {
+      onError?.("请至少选择一个分类");
+      return;
+    }
+    transferRunningRef.current = true;
+    if (mountedRef.current) {
+      setTransferRunning(true);
+      setTransferDialog(null);
+    }
+    let totalFiles = 0;
+    let totalBytes = 0;
+    const failedCats: string[] = [];
+    try {
+      for (const cat of selectedCats) {
+        try {
+          const result = await transferStorage(cat, targetDir.trim());
+          if (mountedRef.current) {
+            totalFiles += result.transferred_files;
+            totalBytes += result.transferred_bytes;
+            if (result.failed_files.length > 0) {
+              failedCats.push(`${cat}: ${result.failed_files.length} 个失败`);
+            }
+          }
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          failedCats.push(`${cat}: ${msg}`);
+        }
+      }
+      if (!mountedRef.current) return;
+      // 转移完成后刷新详情
+      await refresh();
+      if (totalFiles > 0) {
+        onError?.(`已转移 ${totalFiles} 个文件，释放 ${fmtSize(totalBytes)} 空间`);
+      } else if (failedCats.length > 0) {
+        onError?.(`转移失败: ${failedCats.join("; ")}`);
+      } else {
+        onError?.("无可转移文件");
+      }
+    } finally {
+      transferRunningRef.current = false;
+      if (mountedRef.current) setTransferRunning(false);
+    }
+  }, [transferDialog, refresh, onError]);
+
+  // 取消转移：关闭弹窗
+  const handleCancelTransfer = useCallback(() => {
+    if (transferRunningRef.current) return; // 转移进行中不允许取消
+    if (mountedRef.current) setTransferDialog(null);
+  }, []);
+
   // v5.10: 配额进度条计算
   const quotaBytes = details?.storage_quota_bytes ?? 0;
   const usedBytes = details?.total_bytes ?? 0;
@@ -315,6 +427,143 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
           自动清理可重新生成的文件（导出/帧/波形/条带/代理），保留 uploads 上传源文件
         </div>
       </div>
+
+      {/* v5.12 P-06: 转移到 HDD 按钮 */}
+      <div style={{ marginBottom: 12 }}>
+        <button
+          onClick={handleTransferClick}
+          disabled={!online || transferRunning || loading || !!transferDialog}
+          aria-label="转移到 HDD（手动转移 proxy/缓存到 HDD 释放 SSD 空间）"
+          data-testid="transfer-button"
+          style={{
+            padding: "6px 12px",
+            minHeight: 32,
+            fontSize: 12,
+            borderRadius: 4,
+            border: "1px solid #555",
+            background: "#3a3a3a",
+            color: "#eee",
+            cursor: !online || transferRunning || transferDialog ? "not-allowed" : "pointer",
+            width: "100%",
+          }}
+        >
+          {transferRunning ? "转移中…" : "转移到 HDD"}
+        </button>
+        <div style={{ color: "#666", fontSize: 11, marginTop: 4 }}>
+          手动转移 proxy/strip/waveform/frames 到 HDD（保留文件，DB 路径自动更新）
+        </div>
+      </div>
+
+      {/* v5.12 P-06: 转移到 HDD 弹窗 */}
+      {transferDialog && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="transfer-dialog-title"
+          data-testid="transfer-dialog"
+          style={{
+            marginTop: 8,
+            marginBottom: 12,
+            padding: 10,
+            background: "#2a2a2a",
+            border: "1px solid #4a8c4a",
+            borderRadius: 8,
+            fontSize: 12,
+          }}
+        >
+          <div id="transfer-dialog-title" style={{ color: "#4a8c4a", fontWeight: "bold", marginBottom: 6 }}>
+            转移到 HDD
+          </div>
+          <div style={{ color: "#ddd", marginBottom: 8 }}>
+            选择目标目录（绝对路径，必须在 data_dir 之外）与要转移的分类：
+          </div>
+          <div style={{ marginBottom: 8 }}>
+            <label style={{ display: "block", color: "#aaa", marginBottom: 4 }}>目标目录</label>
+            <input
+              type="text"
+              value={transferDialog.targetDir}
+              onChange={handleTransferTargetChange}
+              placeholder="/mnt/hdd/video_editor_cache"
+              aria-label="目标目录（绝对路径）"
+              data-testid="transfer-target-input"
+              style={{
+                width: "100%",
+                padding: "6px 8px",
+                fontSize: 12,
+                background: "#1a1a1a",
+                color: "#eee",
+                border: "1px solid #555",
+                borderRadius: 4,
+                boxSizing: "border-box",
+              }}
+            />
+          </div>
+          <div style={{ marginBottom: 8 }}>
+            <label style={{ display: "block", color: "#aaa", marginBottom: 4 }}>选择分类（可多选）</label>
+            {(["proxy", "strip", "waveform", "frames", "file_frames"] as StorageTransferCategory[]).map((cat) => {
+              const checked = transferDialog.selectedCats.includes(cat);
+              return (
+                <label
+                  key={cat}
+                  data-testid={`transfer-cat-${cat}`}
+                  style={{ display: "flex", alignItems: "center", gap: 6, padding: "3px 0", cursor: "pointer" }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => handleToggleTransferCat(cat)}
+                    aria-label={`分类 ${cat}`}
+                  />
+                  <span style={{ color: "#ddd" }}>{CATEGORY_LABELS[cat]}</span>
+                  <span style={{ color: "#666", fontSize: 11 }}>
+                    {fmtSize(details?.by_category?.[cat] ?? 0)}
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              type="button"
+              onClick={handleConfirmTransfer}
+              disabled={transferRunning || !transferDialog.targetDir.trim() || transferDialog.selectedCats.length === 0}
+              aria-label="确认转移"
+              data-testid="transfer-confirm"
+              style={{
+                minHeight: 32,
+                fontSize: 13,
+                padding: "6px 14px",
+                background: transferRunning ? "#555" : "#4a8c4a",
+                color: "#1a1a1a",
+                border: "none",
+                borderRadius: 4,
+                cursor: transferRunning ? "not-allowed" : "pointer",
+                fontWeight: 600,
+              }}
+            >
+              {transferRunning ? "转移中…" : "确认转移"}
+            </button>
+            <button
+              type="button"
+              onClick={handleCancelTransfer}
+              disabled={transferRunning}
+              aria-label="取消转移"
+              style={{
+                minHeight: 32,
+                fontSize: 13,
+                padding: "6px 14px",
+                background: "#444",
+                color: "#ddd",
+                border: "none",
+                borderRadius: 4,
+                cursor: transferRunning ? "not-allowed" : "pointer",
+              }}
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* v5.11: 清理预估弹窗（role="dialog" aria-modal="true" aria-labelledby + Esc 关闭） */}
       {cleanupEstimate && (

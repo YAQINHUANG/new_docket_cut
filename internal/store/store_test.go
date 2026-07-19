@@ -35,6 +35,51 @@ func TestRefCount(t *testing.T) {
 	}
 }
 
+// v5.12 P-06 引用计数：GetSourceRefCount 单元测试
+
+// TestGetSourceRefCount 验证引用计数 SQL 正确性（v5.12 P-06）。
+// GetSourceRefCount 与 RefCount 语义相同但返回 error，便于调用方保守处理 DB 错误。
+func TestGetSourceRefCount(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
+	// 无 clip 引用 → 0
+	n, err := s.GetSourceRefCount(src.ID)
+	if err != nil {
+		t.Fatalf("GetSourceRefCount 无引用时不应返回 error: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("无 clip 引用应返回 0, got %d", n)
+	}
+	// 添加 3 个 clip 引用
+	s.AppendClip(p.ID, src.ID, 0, 300)
+	s.AppendClip(p.ID, src.ID, 0, 150)
+	s.AppendClip(p.ID, src.ID, 0, 100)
+	n, err = s.GetSourceRefCount(src.ID)
+	if err != nil {
+		t.Fatalf("GetSourceRefCount 有引用时不应返回 error: %v", err)
+	}
+	if n != 3 {
+		t.Fatalf("3 个 clip 引用应返回 3, got %d", n)
+	}
+}
+
+// TestGetSourceRefCountOrphanSource 验证 source 不存在时返回 (0, nil)（v5.12 P-06）。
+// 与 RefCount 静默返回 0 不同，GetSourceRefCount 显式区分 ErrNoRows 与 DB 错误。
+// source 不存在时 COUNT(*) 返回 0 而非 ErrNoRows（聚合函数特性）。
+func TestGetSourceRefCountOrphanSource(t *testing.T) {
+	s := newTestStore(t)
+	// 不存在的 source ID
+	n, err := s.GetSourceRefCount(99999)
+	if err != nil {
+		t.Fatalf("GetSourceRefCount(不存在) 不应返回 error: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("不存在的 source 应返回 0, got %d", n)
+	}
+}
+
 func TestOrphanSources(t *testing.T) {
 	s := newTestStore(t)
 	p, _ := s.CreateProject("P")

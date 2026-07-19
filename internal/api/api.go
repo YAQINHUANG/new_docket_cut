@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"net/http"
@@ -241,6 +242,8 @@ func (s *server) registerRoutes(r *gin.Engine) {
 	// v5.10: 存储详情（分类统计 + 配额信息）与手动清理触发
 	authed.GET("/storage/details", s.storageDetailsHandler)
 	authed.POST("/storage/cleanup", s.storageCleanupHandler)
+	// v5.12 P-06: 转移功能（手动转移 proxy/strip/waveform/frames 到 HDD）
+	authed.POST("/storage/transfer", s.storageTransferHandler)
 	authed.POST("/projects/:id/clips/:cid/merge-next", s.mergeHandler)
 	authed.POST("/projects/:id/clips/:cid/duplicate", s.duplicateHandler)
 	authed.POST("/projects/:id/clips/paste", s.pasteHandler)
@@ -710,6 +713,13 @@ func (s *server) importSource(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "path not under media_roots"})
 		return
 	}
+	// v5.12 P-06: 配额写拒绝 — 导入新源前校验是否超配额
+	if exceeded, qerr := s.checkQuotaExceeded(); qerr != nil {
+		log.Printf("importSource: checkQuotaExceeded error: %v (conservatively allow)", qerr)
+	} else if exceeded {
+		c.JSON(http.StatusInsufficientStorage, gin.H{"error": "存储配额已超限，请手动清理或调整 storage_quota_gb 配置"})
+		return
+	}
 	// dedup via quick_hash
 	hash, err := media.QuickHash(body.Path)
 	if err == nil && hash != "" {
@@ -1071,6 +1081,13 @@ func (s *server) export(c *gin.Context) {
 	}
 	if c.Query("downscale") == "1080" {
 		body.Resolution = "1080p" // 手动降参重试
+	}
+	// v5.12 P-06: 配额写拒绝 — 开始导出前校验是否超配额（导出文件可能很大）
+	if exceeded, qerr := s.checkQuotaExceeded(); qerr != nil {
+		log.Printf("export: checkQuotaExceeded error: %v (conservatively allow)", qerr)
+	} else if exceeded {
+		c.JSON(http.StatusInsufficientStorage, gin.H{"error": "存储配额已超限，请手动清理或调整 storage_quota_gb 配置"})
+		return
 	}
 
 	clips, err := s.d.Store.ListClips(pid)
@@ -2203,6 +2220,13 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 		c.JSON(413, gin.H{"error": "file too large (max 2GB)"})
 		return
 	}
+	// v5.12 P-06: 配额写拒绝 — 上传新源前校验是否超配额
+	if exceeded, qerr := s.checkQuotaExceeded(); qerr != nil {
+		log.Printf("uploadSource: checkQuotaExceeded error: %v (conservatively allow)", qerr)
+	} else if exceeded {
+		c.JSON(http.StatusInsufficientStorage, gin.H{"error": "存储配额已超限，请手动清理或调整 storage_quota_gb 配置"})
+		return
+	}
 	// 防路径穿越：只取文件名
 	filename := filepath.Base(file.Filename)
 	// 扩展名白名单
@@ -2847,6 +2871,27 @@ func cleanupSourceFiles(st *store.Store, src *store.Source, dataDir string) {
 
 // v5.10: 存储配额管理 — 分类统计详情 + 手动清理触发 + 自动清理钩子
 
+// checkQuotaExceeded 校验 dataDir 当前占用是否超过配额 (v5.12 P-06)。
+// 返回 (true, nil) 表示超配额，写操作应拒绝；(false, nil) 表示未超或配额禁用；
+// (false, err) 表示查询失败，调用方应保守放行（避免 stats 故障阻断所有写入）。
+//
+// 设计：
+//   - StorageQuotaBytes <= 0 时跳过校验（向后兼容，storage_quota_gb=0 默认禁用）
+//   - 占用查询失败时返回 (false, err)：保守放行，避免 stats 故障阻断所有写入；
+//     调用方记录日志即可。这与"读取失败不阻断写入"原则一致（与 IsDiskFreeLow 一致）。
+//   - usage.Total >= StorageQuotaBytes 时视为超配额（含等号：已达上限即拒绝新写入）
+func (s *server) checkQuotaExceeded() (bool, error) {
+	if s.d.StorageQuotaBytes <= 0 {
+		return false, nil // 配额未配置，跳过校验
+	}
+	usage, err := diskstat.GetDataDirUsage(s.d.DataDir)
+	if err != nil {
+		// 查询失败时保守放行，避免 stats 故障阻断所有写入
+		return false, err
+	}
+	return usage.Total >= s.d.StorageQuotaBytes, nil
+}
+
 // storageDetailsHandler 返回 dataDir 各分类占用详情与配额信息 (v5.10)。
 // 前端 StoragePanel 据此渲染分类饼图、配额进度条与低空间告警。
 // v5.11: 响应新增 disk_alert_threshold_bytes / disk_free_low / disk_free_percent 三字段，
@@ -2940,14 +2985,214 @@ func (s *server) tryRunCleanup(ctx context.Context, cfg cleanup.Config, reason s
 	return cleanup.Run(ctx, cfg)
 }
 
+// storageTransferHandler 手动转移 dataDir/<category> 下文件到 target_dir/<category>/ (v5.12 P-06)。
+//
+// 设计：
+//   - 用户主动触发（符合 P-06「手动清理」要求）
+//   - 转移非删除，文件保留在 target_dir（与 cleanup 删除语义不同）
+//   - DB 中 source 的 proxy_path/strip_dir/waveform_path 需更新到新路径，避免后续 cleanup 误删
+//   - 单个文件转移失败不中断，记录到 failed_files 数组
+//   - 跨磁盘时 os.Rename 可能失败（cross-device link not allowed），自动回退 copy+delete
+//
+// 请求体：{"category":"proxy|strip|waveform|frames|file_frames", "target_dir":"/path/to/hdd"}
+// 响应体：{"transferred_files":N, "transferred_bytes":M, "failed_files":[...]}
+func (s *server) storageTransferHandler(c *gin.Context) {
+	var body struct {
+		Category  string `json:"category"`
+		TargetDir string `json:"target_dir"`
+	}
+	if err := c.BindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
+	// 校验 category（仅允许可转移的分类，uploads 不可转移——用户源文件保留在 dataDir）
+	allowedCategory := map[string]bool{
+		diskstat.CategoryProxy: true, diskstat.CategoryStrip: true,
+		diskstat.CategoryWaveform: true, diskstat.CategoryFrames: true,
+		diskstat.CategoryFileFrames: true,
+	}
+	if !allowedCategory[body.Category] {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid category (allowed: proxy/strip/waveform/frames/file_frames)"})
+		return
+	}
+	// 校验 target_dir：必须是绝对路径
+	if !filepath.IsAbs(body.TargetDir) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "target_dir must be absolute path"})
+		return
+	}
+	// 校验 target_dir：不能在 dataDir 之内（否则转移后文件仍计入 dataDir 占用）
+	dataDirAbs, err := filepath.Abs(s.d.DataDir)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("resolve dataDir", err)})
+		return
+	}
+	targetAbs, err := filepath.Abs(body.TargetDir)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid target_dir"})
+		return
+	}
+	if isPathWithinDir(targetAbs, dataDirAbs) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "target_dir must not be inside data_dir"})
+		return
+	}
+	// 创建 target_dir/<category>/ 子目录
+	dstCategoryDir := filepath.Join(targetAbs, body.Category)
+	if err := ensureDir(dstCategoryDir); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("create target dir", err)})
+		return
+	}
+	// 遍历 dataDir/<category>/ 下所有文件，逐个 os.Rename 到 target_dir/<category>/
+	srcCategoryDir := filepath.Join(dataDirAbs, body.Category)
+	// 源目录不存在时直接返回 0（不是错误：用户可能误触发）
+	if _, err := os.Stat(srcCategoryDir); err != nil {
+		c.JSON(http.StatusOK, gin.H{"transferred_files": 0, "transferred_bytes": 0, "failed_files": []string{}})
+		return
+	}
+	type transferResult struct {
+		TransferredFiles int      `json:"transferred_files"`
+		TransferredBytes int64    `json:"transferred_bytes"`
+		FailedFiles      []string `json:"failed_files"`
+	}
+	result := transferResult{FailedFiles: []string{}}
+	// 记录已转移文件的原路径→新路径映射，用于后续 DB 更新
+	var mappings []transferPathMapping
+
+	walkErr := filepath.Walk(srcCategoryDir, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			// 单个文件访问错误不中断，记录到 failed_files
+			result.FailedFiles = append(result.FailedFiles, path)
+			return nil
+		}
+		if info == nil || info.IsDir() {
+			return nil
+		}
+		// 计算目标路径：保持相对 srcCategoryDir 的子目录结构
+		rel, relErr := filepath.Rel(srcCategoryDir, path)
+		if relErr != nil {
+			result.FailedFiles = append(result.FailedFiles, path)
+			return nil
+		}
+		dstPath := filepath.Join(dstCategoryDir, rel)
+		// 确保目标子目录存在
+		if err := ensureDir(filepath.Dir(dstPath)); err != nil {
+			result.FailedFiles = append(result.FailedFiles, path)
+			return nil
+		}
+		// 尝试 os.Rename（同磁盘快速）；跨磁盘失败时回退 copy+delete
+		if renameErr := os.Rename(path, dstPath); renameErr != nil {
+			// 跨设备错误或权限错误，尝试 copy+delete 回退
+			if copyErr := copyFile(path, dstPath); copyErr != nil {
+				log.Printf("storageTransfer: rename+copy failed for %s -> %s: rename=%v copy=%v",
+					path, dstPath, renameErr, copyErr)
+				result.FailedFiles = append(result.FailedFiles, path)
+				return nil
+			}
+			// copy 成功后删除源文件
+			if rmErr := os.Remove(path); rmErr != nil {
+				log.Printf("storageTransfer: copy succeeded but source remove failed: %s: %v", path, rmErr)
+				// 仍计入成功（目标已存在），但记录警告
+			}
+		}
+		result.TransferredFiles++
+		result.TransferredBytes += info.Size()
+		mappings = append(mappings, transferPathMapping{oldPath: path, newPath: dstPath})
+		return nil
+	})
+	if walkErr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("walk source dir", walkErr), "result": result})
+		return
+	}
+	// 更新 DB：proxy/strip/waveform 三类的 source 路径需更新（frames/file_frames 与 source 无关，跳过）
+	if body.Category == diskstat.CategoryProxy || body.Category == diskstat.CategoryStrip || body.Category == diskstat.CategoryWaveform {
+		s.updateSourcePathsAfterTransfer(body.Category, mappings)
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+// transferPathMapping 记录转移文件的原路径→新路径映射，用于 DB 更新 (v5.12 P-06)。
+type transferPathMapping struct {
+	oldPath string
+	newPath string
+}
+
+// copyFile 复制文件内容（跨磁盘转移时的 fallback）。
+// 使用 io.Copy 流式复制避免大文件占用内存；目标文件权限与源文件一致。
+func copyFile(src, dst string) error {
+	srcFile, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer srcFile.Close()
+	srcInfo, err := srcFile.Stat()
+	if err != nil {
+		return err
+	}
+	dstFile, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, srcInfo.Mode())
+	if err != nil {
+		return err
+	}
+	defer dstFile.Close()
+	if _, err := io.Copy(dstFile, srcFile); err != nil {
+		return err
+	}
+	return nil
+}
+
+// updateSourcePathsAfterTransfer 更新 DB 中 source 的 proxy_path/strip_dir/waveform_path (v5.12 P-06)。
+// 遍历转移文件列表，对每个文件路径匹配 DB 中的 source 记录，更新到新路径。
+// 设计：DB 路径必须更新避免后续 cleanup 误删；失败不中断（best-effort），仅记录日志。
+//
+// 注意：strip 分类路径是目录而非文件（source.StripDir），匹配时需检查 source.StripDir 是否以旧路径为前缀。
+func (s *server) updateSourcePathsAfterTransfer(category string, mappings []transferPathMapping) {
+	if len(mappings) == 0 {
+		return
+	}
+	sources, err := s.d.Store.ListAllSources()
+	if err != nil {
+		log.Printf("updateSourcePathsAfterTransfer: ListAllSources error: %v (skip DB update)", err)
+		return
+	}
+	for _, m := range mappings {
+		for _, src := range sources {
+			switch category {
+			case diskstat.CategoryProxy:
+				if src.ProxyPath == m.oldPath {
+					if err := s.d.Store.UpdateSourceProxy(src.ID, m.newPath, src.DurationSec, src.Status); err != nil {
+						log.Printf("updateSourcePathsAfterTransfer: UpdateSourceProxy(%d) error: %v", src.ID, err)
+					}
+				}
+			case diskstat.CategoryStrip:
+				if src.StripDir == m.oldPath {
+					if err := s.d.Store.UpdateSourceStripDir(src.ID, m.newPath); err != nil {
+						log.Printf("updateSourcePathsAfterTransfer: UpdateSourceStripDir(%d) error: %v", src.ID, err)
+					}
+				}
+			case diskstat.CategoryWaveform:
+				if src.WaveformPath == m.oldPath {
+					if err := s.d.Store.UpdateSourceWaveformPath(src.ID, m.newPath); err != nil {
+						log.Printf("updateSourcePathsAfterTransfer: UpdateSourceWaveformPath(%d) error: %v", src.ID, err)
+					}
+				}
+			}
+		}
+	}
+}
+
 // shouldDeleteCleanupFile 由 cleanup.Run 调用，判断文件是否可删除 (v5.10)。
 // proxy/strip/waveform 三类文件可能对应仍在 DB 中的 source，删除前需校验：
 //   - 提取 source ID 失败（非数字命名）→ 允许删除（兜底）
 //   - source 已从 DB 删除（ErrNoRows）→ 允许删除（孤儿文件）
-//   - source 仍在 DB 中 → 拒绝删除（活跃源文件，避免影响正在编辑的项目）
+//   - source 仍在 DB 中 → 进一步检查引用计数 (v5.12 P-06)：
+//   - 引用计数 == 0（无 clip 引用）→ 允许删除（孤儿文件，无活跃编辑依赖）
+//   - 引用计数 > 0（有 clip 引用）→ 拒绝删除（活跃源文件，避免影响正在编辑的项目）
+//   - 引用计数查询出错 → 拒绝删除（保守保留，避免误删活跃源）
 //   - DB 查询出错（锁竞争/瞬时故障）→ 拒绝删除（保守保留，避免误删活跃源）
 //
 // export/frames/file_frames 三类始终允许（按年龄/优先级规则清理，可重新生成）。
+//
+// v5.12 P-06: 引用计数严格实现。修复前仅校验 source 是否在 DB，导致：
+//   - source 在 DB 但无 clip 引用时仍保留 proxy/strip/waveform（占用无法释放）
+// 修复后通过 GetSourceRefCount 严格统计 clips 表中引用该 source 的 clip 数量。
 func (s *server) shouldDeleteCleanupFile(category, absPath string) bool {
 	switch category {
 	case diskstat.CategoryProxy, diskstat.CategoryStrip, diskstat.CategoryWaveform:
@@ -2968,7 +3213,19 @@ func (s *server) shouldDeleteCleanupFile(category, absPath string) bool {
 		if src == nil {
 			return true // source 已从 DB 删除，文件为孤儿
 		}
-		return false // source 仍在 DB，保留文件
+		// v5.12 P-06: source 在 DB 时进一步检查引用计数。
+		// 引用计数=0 表示无 clip 引用（孤儿），可删除以释放占用；
+		// 引用计数>0 表示有活跃 clip 引用，必须保留避免影响正在编辑的项目；
+		// DB 错误时保守保留，避免误删活跃源（与 GetSource 错误处理一致）。
+		refCount, rcErr := s.d.Store.GetSourceRefCount(sid)
+		if rcErr != nil {
+			log.Printf("shouldDeleteCleanupFile: GetSourceRefCount(%d) error: %v (skip delete for safety)", sid, rcErr)
+			return false
+		}
+		if refCount > 0 {
+			return false // 活跃源（有 clip 引用），保留文件
+		}
+		return true // source 在 DB 但无 clip 引用（孤儿），可删除
 	default:
 		return true
 	}

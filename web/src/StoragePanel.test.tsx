@@ -5,11 +5,13 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // 用 vi.hoisted 声明可在 vi.mock factory 中引用的可配置 mock
 // v5.10: 新增 getStorageDetails / cleanupStorage mock
-const { mockGetStorage, mockDeleteOrphanSource, mockGetStorageDetails, mockCleanupStorage } = vi.hoisted(() => ({
+// v5.12: 新增 transferStorage mock
+const { mockGetStorage, mockDeleteOrphanSource, mockGetStorageDetails, mockCleanupStorage, mockTransferStorage } = vi.hoisted(() => ({
   mockGetStorage: vi.fn(),
   mockDeleteOrphanSource: vi.fn(),
   mockGetStorageDetails: vi.fn(),
   mockCleanupStorage: vi.fn(),
+  mockTransferStorage: vi.fn(),
 }));
 
 vi.mock("./api", () => ({
@@ -17,6 +19,7 @@ vi.mock("./api", () => ({
   deleteOrphanSource: mockDeleteOrphanSource,
   getStorageDetails: mockGetStorageDetails,
   cleanupStorage: mockCleanupStorage,
+  transferStorage: mockTransferStorage,
 }));
 
 import { StoragePanel } from "./StoragePanel";
@@ -60,9 +63,11 @@ describe("StoragePanel", () => {
     mockDeleteOrphanSource.mockReset();
     mockGetStorageDetails.mockReset();
     mockCleanupStorage.mockReset();
+    mockTransferStorage.mockReset();
     mockDeleteOrphanSource.mockResolvedValue({ ok: true });
     mockGetStorageDetails.mockResolvedValue(DEFAULT_DETAILS);
     mockCleanupStorage.mockResolvedValue(DEFAULT_CLEANUP_RESULT);
+    mockTransferStorage.mockResolvedValue({ transferred_files: 0, transferred_bytes: 0, failed_files: [] });
   });
 
   // a. 加载中显示 loading 提示
@@ -526,6 +531,8 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
     mockDeleteOrphanSource.mockReset();
     mockGetStorageDetails.mockReset();
     mockCleanupStorage.mockReset();
+    // v5.12: 同样需重置 mockTransferStorage，避免跨测试 mock.calls 累积污染
+    mockTransferStorage.mockReset();
     mockDeleteOrphanSource.mockResolvedValue({ ok: true });
     mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: [] });
     mockCleanupStorage.mockResolvedValue({
@@ -535,6 +542,7 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
       categories: {},
       skipped: false,
     });
+    mockTransferStorage.mockResolvedValue({ transferred_files: 0, transferred_bytes: 0, failed_files: [] });
   });
 
   // v5.11-1: 点击「一键清理」先调用 getStorageDetails 获取最新详情
@@ -695,6 +703,127 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
 
     // 无可清理文件提示
     expect(screen.getByText("无可清理文件")).toBeInTheDocument();
+  });
+
+  // ============ v5.12 P-06 转移到 HDD 测试 ============
+
+  // v5.12-1: 点击「转移到 HDD」按钮显示弹窗
+  it("v5.12-1: 点击转移到 HDD 按钮显示弹窗", async () => {
+    mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: [] });
+    render(<StoragePanel projectId={1} online={true} />);
+    await waitFor(() => expect(screen.getByText("转移到 HDD")).toBeInTheDocument());
+
+    act(() => { fireEvent.click(screen.getByTestId("transfer-button")); });
+    await waitFor(() => expect(screen.getByTestId("transfer-dialog")).toBeInTheDocument());
+
+    // 弹窗打开后按钮文案 + 弹窗标题都含 "转移到 HDD"，应共有 2 个匹配元素
+    expect(screen.getAllByText("转移到 HDD").length).toBe(2);
+    expect(screen.getByTestId("transfer-target-input")).toBeInTheDocument();
+    expect(screen.getByTestId("transfer-cat-proxy")).toBeInTheDocument();
+  });
+
+  // v5.12-2: 离线模式下禁用转移到 HDD 按钮
+  it("v5.12-2: 离线模式下禁用转移到 HDD 按钮", async () => {
+    mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: [] });
+    render(<StoragePanel projectId={1} online={false} />);
+    await waitFor(() => expect(screen.getByText("转移到 HDD")).toBeInTheDocument());
+
+    const btn = screen.getByTestId("transfer-button") as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+  });
+
+  // v5.12-3: 输入目标目录 + 选择分类 + 点击确认 → 调用 transferStorage
+  it("v5.12-3: 确认转移调用 transferStorage", async () => {
+    mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: [] });
+    mockGetStorageDetails.mockResolvedValue({
+      total_bytes: 1024 * 1024 * 100,
+      free_bytes: 1024 * 1024 * 1024 * 50,
+      disk_total_bytes: 100 * 1024 * 1024 * 1024,
+      by_category: { proxy: 1024 * 1024 * 100 },
+      count_by_category: { proxy: 5 },
+      storage_quota_bytes: 0,
+      min_free_bytes: 0,
+      cleanup_threshold_bytes: 0,
+    });
+    mockTransferStorage.mockResolvedValue({ transferred_files: 5, transferred_bytes: 1024 * 1024 * 100, failed_files: [] });
+
+    const onError = vi.fn();
+    render(<StoragePanel projectId={1} online={true} onError={onError} />);
+    await waitFor(() => expect(screen.getByText("转移到 HDD")).toBeInTheDocument());
+
+    // 点击按钮打开弹窗
+    act(() => { fireEvent.click(screen.getByTestId("transfer-button")); });
+    await waitFor(() => expect(screen.getByTestId("transfer-dialog")).toBeInTheDocument());
+
+    // 输入目标目录
+    const input = screen.getByTestId("transfer-target-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "/mnt/hdd/cache" } });
+    expect(input.value).toBe("/mnt/hdd/cache");
+
+    // 默认已选中 proxy，点击确认
+    act(() => { fireEvent.click(screen.getByTestId("transfer-confirm")); });
+
+    // 应调用 transferStorage
+    await waitFor(() => expect(mockTransferStorage).toHaveBeenCalled());
+    expect(mockTransferStorage.mock.calls[0][0]).toBe("proxy");
+    expect(mockTransferStorage.mock.calls[0][1]).toBe("/mnt/hdd/cache");
+
+    // 应显示成功 toast
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining("已转移 5 个文件")));
+  });
+
+  // v5.12-4: target_dir 为空时点击确认不调用 transferStorage
+  it("v5.12-4: 目标目录为空时禁用确认按钮", async () => {
+    mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: [] });
+    render(<StoragePanel projectId={1} online={true} />);
+    await waitFor(() => expect(screen.getByText("转移到 HDD")).toBeInTheDocument());
+
+    act(() => { fireEvent.click(screen.getByTestId("transfer-button")); });
+    await waitFor(() => expect(screen.getByTestId("transfer-dialog")).toBeInTheDocument());
+
+    // 确认按钮应禁用（target_dir 为空 + 默认选中 proxy 但目录为空）
+    const confirmBtn = screen.getByTestId("transfer-confirm") as HTMLButtonElement;
+    expect(confirmBtn.disabled).toBe(true);
+  });
+
+  // v5.12-5: 转移进行中按钮显示「转移中…」+ 防双击守卫
+  it("v5.12-5: 转移进行中显示进度 + 防双击守卫", async () => {
+    mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: [] });
+    mockGetStorageDetails.mockResolvedValue({
+      total_bytes: 1024 * 1024 * 100,
+      free_bytes: 1024 * 1024 * 1024 * 50,
+      disk_total_bytes: 100 * 1024 * 1024 * 1024,
+      by_category: { proxy: 1024 * 1024 * 100 },
+      count_by_category: { proxy: 5 },
+      storage_quota_bytes: 0,
+      min_free_bytes: 0,
+      cleanup_threshold_bytes: 0,
+    });
+    // 用 controlled promise 阻止 transferStorage 立即 resolve，保持 transferRunning 态
+    let resolveTransfer!: (v: unknown) => void;
+    mockTransferStorage.mockReturnValueOnce(new Promise((res) => { resolveTransfer = res; }));
+
+    const onError = vi.fn();
+    render(<StoragePanel projectId={1} online={true} onError={onError} />);
+    await waitFor(() => expect(screen.getByText("转移到 HDD")).toBeInTheDocument());
+
+    act(() => { fireEvent.click(screen.getByTestId("transfer-button")); });
+    await waitFor(() => expect(screen.getByTestId("transfer-dialog")).toBeInTheDocument());
+
+    const input = screen.getByTestId("transfer-target-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "/mnt/hdd/cache" } });
+
+    act(() => { fireEvent.click(screen.getByTestId("transfer-confirm")); });
+
+    // 转移中按钮显示「转移中…」
+    await waitFor(() => expect(screen.getByText("转移中…")).toBeInTheDocument());
+
+    // 防双击守卫：再次调用应只有 1 次
+    expect(mockTransferStorage.mock.calls.length).toBe(1);
+
+    // resolve 后状态复位
+    act(() => { resolveTransfer({ transferred_files: 5, transferred_bytes: 1024 * 1024 * 100, failed_files: [] }); });
+    await waitFor(() => expect(screen.getByText("转移到 HDD")).toBeInTheDocument());
   });
 });
 
