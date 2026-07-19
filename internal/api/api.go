@@ -66,6 +66,9 @@ type Deps struct {
 	MinFreeBytes int64
 	// CleanupThresholdBytes 清理触发阈值，dataDir 占用超过此值触发 LRU 清理
 	CleanupThresholdBytes int64
+	// DiskAlertThresholdBytes v5.11 新增：磁盘剩余空间告警阈值字节数，0=禁用告警 banner。
+	// 前端 DiskAlertBanner 据此判断是否显示告警，提示用户手动清理或转移 proxy/缓存到 HDD。
+	DiskAlertThresholdBytes int64
 }
 
 // SessionLocker 抽象会话锁接口，便于测试用 mock 替换 (H-1)。
@@ -2682,6 +2685,8 @@ func (s *server) missingHandler(c *gin.Context) {
 // P2-5 修复：阈值提取为常量 lowSpaceThreshold。
 // P2-6 修复：project_id ParseInt 失败时记录日志便于排查；ParseInt 失败时跳过 orphans 查询，
 //   仅返回 free_ratio/low，不进入 projectBelongsToUser 归属校验。
+// v5.11: 响应新增 disk_alert_threshold_bytes / disk_free_low / disk_free_percent 三字段，
+//   供前端 DiskAlertBanner 在 30s 健康检查轮询中读取（无需额外拉 /storage/details）。
 func (s *server) storageHandler(c *gin.Context) {
 	pidStr := c.Query("project_id")
 	resp := gin.H{}
@@ -2693,6 +2698,16 @@ func (s *server) storageHandler(c *gin.Context) {
 	} else {
 		resp["free_ratio"] = ratio
 		resp["low"] = ratio < lowSpaceThreshold
+	}
+	// v5.11: 磁盘空间告警字段（前端 DiskAlertBanner 据此渲染）
+	resp["disk_alert_threshold_bytes"] = s.d.DiskAlertThresholdBytes
+	resp["disk_free_low"] = diskstat.IsDiskFreeLow(s.d.DataDir, s.d.DiskAlertThresholdBytes)
+	// disk_free_percent 复用 FreeRatio 结果（已 [0,1]），转换为百分比保留 2 位
+	if ferr == nil && ratio >= 0 {
+		pct := ratio * 100.0
+		resp["disk_free_percent"] = float64(int(pct*100+0.5)) / 100.0
+	} else {
+		resp["disk_free_percent"] = 0
 	}
 	if pidStr != "" {
 		pid, perr := strconv.ParseInt(pidStr, 10, 64)
@@ -2834,6 +2849,8 @@ func cleanupSourceFiles(st *store.Store, src *store.Source, dataDir string) {
 
 // storageDetailsHandler 返回 dataDir 各分类占用详情与配额信息 (v5.10)。
 // 前端 StoragePanel 据此渲染分类饼图、配额进度条与低空间告警。
+// v5.11: 响应新增 disk_alert_threshold_bytes / disk_free_low / disk_free_percent 三字段，
+// 供前端 DiskAlertBanner 判断是否显示告警 banner。
 func (s *server) storageDetailsHandler(c *gin.Context) {
 	usage, err := diskstat.GetDataDirUsage(s.d.DataDir)
 	if err != nil {
@@ -2849,6 +2866,10 @@ func (s *server) storageDetailsHandler(c *gin.Context) {
 		"storage_quota_bytes":     s.d.StorageQuotaBytes,
 		"min_free_bytes":          s.d.MinFreeBytes,
 		"cleanup_threshold_bytes": s.d.CleanupThresholdBytes,
+		// v5.11: 磁盘空间告警字段（前端 DiskAlertBanner 据此渲染）
+		"disk_alert_threshold_bytes": s.d.DiskAlertThresholdBytes,
+		"disk_free_low":              diskstat.IsDiskFreeLow(s.d.DataDir, s.d.DiskAlertThresholdBytes),
+		"disk_free_percent":          usage.DiskFreePercent,
 	}
 	// 紧急空间告警：剩余 < MinFreeBytes 时标记
 	if s.d.MinFreeBytes > 0 && usage.Free < s.d.MinFreeBytes {

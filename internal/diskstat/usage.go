@@ -25,6 +25,9 @@ type DataDirUsage struct {
 	CountByCat map[string]int   // 分类文件数量
 	Free       int64            // 磁盘剩余字节数
 	TotalDisk  int64            // 磁盘总容量字节数
+	// DiskFreePercent v5.11 新增：剩余空间百分比（Free / TotalDisk * 100，保留 2 位小数）。
+	// TotalDisk==0 时为 0（DiskStats 失败或根目录不可访问）。
+	DiskFreePercent float64
 }
 
 // classifyByRelPath 根据文件相对于 dataDir 的路径返回分类名。
@@ -81,6 +84,12 @@ func GetDataDirUsage(dataDir string) (*DataDirUsage, error) {
 	if free, total, err := DiskStats(dataDir); err == nil {
 		u.Free = free
 		u.TotalDisk = total
+		// v5.11: 计算剩余空间百分比，TotalDisk==0 时保持 0（DiskStats 失败已记录 warning）
+		if total > 0 {
+			// 保留 2 位小数：Free/Total*100 后四舍五入到 0.01
+			pct := float64(free) * 100.0 / float64(total)
+			u.DiskFreePercent = float64(int(pct*100+0.5)) / 100.0
+		}
 	} else {
 		log.Printf("warning: DiskStats(%q) failed: %v (Free/TotalDisk reported as 0)", dataDir, err)
 	}
@@ -109,4 +118,19 @@ func GetDataDirUsage(dataDir string) (*DataDirUsage, error) {
 		return u, walkErr
 	}
 	return u, nil
+}
+
+// IsDiskFreeLow 判断 dataDir 所在磁盘剩余空间是否低于阈值 (v5.11)。
+// thresholdBytes <= 0 时永远返回 false（禁用告警，向后兼容）。
+// DiskStats 失败时返回 false（保守不告警，与 v5.10.1 P1-BE-2 修复一致：
+// 避免基于 Free=0 的假告警打扰用户；同时 TotalDisk==0 时也无法判定真实剩余）。
+func IsDiskFreeLow(dataDir string, thresholdBytes int64) bool {
+	if thresholdBytes <= 0 {
+		return false
+	}
+	free, total, err := DiskStats(dataDir)
+	if err != nil || total <= 0 {
+		return false
+	}
+	return free < thresholdBytes
 }

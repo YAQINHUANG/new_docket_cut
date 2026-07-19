@@ -430,7 +430,7 @@ export const relinkSource = (pid: number, sid: number, newPath: string) =>
 
 export const health = () => fetchWithTimeout(apiUrl("/health"), { credentials: "include" }).then(j<{ ok: boolean }>).catch(() => ({ ok: false }));
 export const listMissing = (pid: number) => fetchWithTimeout(apiUrl(`/api/projects/${pid}/missing`), { credentials: "include" }).then(j<{ missing: MissingItem[] }>).then((r) => r.missing ?? []);
-export const getStorage = (pid?: number) => fetchWithTimeout(apiUrl(`/api/storage${pid ? `?project_id=${pid}` : ""}`), { credentials: "include" }).then(j<{ free_ratio: number; low: boolean; orphans?: OrphanItem[] }>);
+export const getStorage = (pid?: number) => fetchWithTimeout(apiUrl(`/api/storage${pid ? `?project_id=${pid}` : ""}`), { credentials: "include" }).then(j<{ free_ratio: number; low: boolean; orphans?: OrphanItem[]; disk_alert_threshold_bytes?: number; disk_free_low?: boolean; disk_free_percent?: number }>);
 // 删除指定孤儿源及其磁盘文件 (切片42)。返回 409 表示源已被 clip 引用（并发保护）。
 // P1-8 v3.7 R3: 复用 j() 解析错误体，非 2xx 时展示后端 error 消息（如"源正在被使用"）
 export const deleteOrphanSource = (pid: number, sid: number) =>
@@ -453,6 +453,10 @@ export type StorageDetails = {
   cleanup_threshold_bytes: number;
   emergency?: boolean; // 剩余空间低于 min_free_bytes 时为 true
   quota_usage_ratio?: number; // 配额启用时的使用率（0-1）
+  // v5.11 P-06 新增：磁盘剩余空间告警 banner 字段
+  disk_alert_threshold_bytes?: number; // 告警阈值（字节），0=禁用告警
+  disk_free_low?: boolean; // 当前剩余空间是否低于阈值
+  disk_free_percent?: number; // 剩余空间百分比（0-100，2 位小数）
 };
 
 // CleanupResult /api/storage/cleanup 返回结构（与后端 cleanup.Result 对齐）

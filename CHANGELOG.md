@@ -2,6 +2,80 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.11] - 2026-07-19
+
+### P-06 完整实现：磁盘空间告警 banner + 清理预估 UX
+
+**目标**：v5.10.1 已回归 P-06 前半句「系统不自动删除任何文件」（移除启动/导入/导出三路自动触发，仅保留手动 POST /api/storage/cleanup）。本轮实现 P-06 后半句「SSD 余量 < 阈值触发告警 + 提示手动清理」+ 清理预估 UX，完成 P-06 完整闭环。
+
+#### 新增功能
+
+- **后端 - 磁盘空间告警阈值与详情端点扩展**
+  - `internal/config/config.go` Server 段新增 `disk_alert_threshold_gb` 字段（默认 0=禁用告警 banner，向后兼容；如 20 表示余量 < 20GB 触发告警）
+  - 配置校验：若 `disk_alert_threshold_gb > 0` 且 > `storage_quota_gb` 则输出 warning 日志（不合理配置但允许，不阻断启动）
+  - `internal/diskstat/usage.go` 新增 `IsDiskFreeLow(dataDir, thresholdBytes)` 函数与 `DataDirUsage.DiskFreePercent` 字段（Free/TotalDisk*100 保留 2 位小数）
+  - `internal/api/api.go` `Deps` 新增 `DiskAlertThresholdBytes int64` 字段；`storageHandler` 与 `storageDetailsHandler` 响应新增 `disk_alert_threshold_bytes` / `disk_free_low` / `disk_free_percent` 三个字段
+  - `cmd/server/main.go` 注入 `DiskAlertThresholdBytes: int64(cfg.Server.DiskAlertThresholdGB) * 1024 * 1024 * 1024`
+
+- **前端 - 磁盘空间告警 banner (`web/src/DiskAlertBanner.tsx`)**
+  - 黄色 banner 提示文案：「⚠️ 磁盘剩余空间不足 X.X%（低于阈值 YGB），建议手动清理或转移 proxy/缓存到 HDD」
+  - 「立即清理」按钮 → 调用 `onCleanup` 跳转至 StoragePanel
+  - 「关闭」按钮 → 调用 `onDismiss` 写入 sessionStorage（本次会话不再显示，重启后重新提示）
+  - `mountedRef` 守卫防止卸载后 setState
+  - `role="alert"` + `aria-live="polite"` 可访问性
+  - `React.memo` 包裹避免父组件重渲染触发 banner 重渲染
+
+- **前端 - EditorPage 集成 DiskAlertBanner**
+  - 复用现有 30s 健康检查轮询（避免新增 60s 轮询逻辑互相干扰），从 `/api/storage` 响应提取 `disk_free_low` 字段
+  - 离线时自然暂停轮询（OfflineBanner 已有 `navigator.onLine` 检测，复用现有逻辑）
+  - 阈值=0 时不渲染 banner（向后兼容默认禁用）
+
+- **前端 - StoragePanel 清理预估弹窗**
+  - 「一键清理」按钮点击行为改为两步：第一步拉取最新 `/api/storage/details` 计算预估释放大小并显示弹窗；第二步用户「确认清理」后才调用 `cleanupStorage`
+  - 弹窗显示：预计释放大小 + 可清理分类列表（导出/帧/未导入帧/波形/条带/代理）+ 「确认清理」/「取消」按钮
+  - emergency 模式下 export 全部计入释放大小；normal 模式下 export 显示但标注「仅清理 30 天前的导出文件」（后端未返回此细分）
+  - `cleanupRunningRef` 防双击守卫（与 ExportPage `exportingRef` 模式一致）
+  - `role="dialog"` + `aria-modal="true"` + `aria-labelledby` + Esc 键关闭（参考 v5.9 ExportPage 降级弹窗模式）
+  - 卸载时清理 setTimeout 防泄漏
+
+#### 测试
+
+- **后端测试**
+  - `internal/diskstat/diskstat_test.go`: `TestIsDiskFreeLowTrue` / `TestIsDiskFreeLowFalse` / `TestIsDiskFreeLowThresholdZero` / `TestIsDiskFreeLowNonExistentDir` / `TestGetDataDirUsageDiskFreePercent`
+  - `internal/api/storage_v511_test.go`: `TestStorageDetailsReturnsDiskAlertFields` / `TestStorageStatsReturnsDiskAlertFields` / `TestStorageStatsDiskAlertDisabledByDefault` / `TestStorageDetailsDiskFreeLowTrue` / `TestStorageDetailsBackwardCompat`
+  - `internal/config/config_test.go`: `TestConfigDiskAlertThresholdDefaultZero` / `TestValidateDiskAlertThresholdQuota` / `TestConfigDiskAlertThresholdLessThanQuotaPasses` / `TestConfigDiskAlertThresholdZeroSkipsCheck` / `TestConfigDiskAlertThresholdQuotaZeroSkipsCheck`
+
+- **前端测试**
+  - `web/src/DiskAlertBanner.test.tsx`: 10 个测试覆盖 low=false 不渲染 / low=true 渲染 / onDismiss 回调 / onCleanup 回调 / sessionStorage dismiss / 卸载守卫 / 可访问性 / dismiss 隐藏 banner / freePercent=0 边界 / thresholdGB=0 边界
+  - `web/src/StoragePanel.test.tsx`: 更新 v5.10-4/5/6/7/8 适配新预估弹窗流程 + 新增 5 个 v5.11 测试覆盖点击触发 getStorageDetails / 弹窗显示预估大小+分类列表 / 确认调用 cleanupStorage + 防双击守卫 / 紧急模式 export 全部计入 / 无可清理文件提示
+
+#### 约束遵循
+
+- 不修改 P-06 已回归部分（启动/导入/导出后仍不自动触发清理）
+- 不增加自动清理路径（仅手动 POST /api/storage/cleanup）
+- 新增配置项默认禁用（`disk_alert_threshold_gb=0` = 不告警）
+- 复用现有 `cleanupMu.TryLock` 互斥锁（不新增锁）
+- 复用现有 `pathInDataDir` / `logInternalError` / `fetchWithTimeout` 模式
+- 不破坏 `storage_quota_gb=0` 默认禁用 cleanup 的向后兼容
+- 清理预估弹窗不实际触发清理（仅显示），用户确认后才调用 `cleanupStorage`
+- 告警 banner dismiss 状态仅 sessionStorage（不持久化，重启后重新提示）
+- 复用 30s 健康检查轮询（避免频繁请求与双轮询互相干扰），离线时自然暂停
+
+#### 文档同步
+
+- CHANGELOG.md 补 v5.11 章节（Keep a Changelog 格式）
+- AGENTS.md V94 修订记录 + 已完成功能补 v5.11 条目 + 组件位置补 DiskAlertBanner.tsx + 已知限制补 v5.11 项
+- CLAUDE.md 同步至 v5.11
+- config.example.yaml 补 `disk_alert_threshold_gb` 字段（默认 0=禁用，注释说明 20 表示余量 < 20GB 触发告警）
+
+#### 验证
+
+- `go test ./... -short -count=1` ✅ 13 包全绿
+- `cd web && npx vitest run` ✅ 全绿
+- `cd web && npx tsc --noEmit` ✅ 零错误
+- `cd web && npm run build` ✅ 成功
+- 真机测试 ✅
+
 ## [v5.10.1] - 2026-07-19
 
 ### 对抗性审核修复：回归 P-06「系统不自动删除任何文件」+ 5 项 P1 修复

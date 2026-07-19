@@ -172,3 +172,68 @@ func TestDiskStats(t *testing.T) {
 		t.Errorf("expected total > 0, got %d", total)
 	}
 }
+
+// v5.11 IsDiskFreeLow 测试
+
+// TestIsDiskFreeLowThresholdZero 验证 threshold<=0 时永远返回 false（禁用告警）。
+func TestIsDiskFreeLowThresholdZero(t *testing.T) {
+	dir := t.TempDir()
+	// threshold=0 → 禁用告警
+	if IsDiskFreeLow(dir, 0) {
+		t.Errorf("IsDiskFreeLow(dir, 0) should be false (disabled)")
+	}
+	// threshold<0 → 也视为禁用
+	if IsDiskFreeLow(dir, -1) {
+		t.Errorf("IsDiskFreeLow(dir, -1) should be false (disabled)")
+	}
+}
+
+// TestIsDiskFreeLowTrue 验证剩余空间低于阈值时返回 true。
+// 设置一个超大阈值（如 1TB），任何真实磁盘的剩余空间都会低于此值。
+func TestIsDiskFreeLowTrue(t *testing.T) {
+	dir := t.TempDir()
+	// 1TB 阈值，确保 Free < threshold
+	var hugeThreshold int64 = 1 * 1024 * 1024 * 1024 * 1024
+	if !IsDiskFreeLow(dir, hugeThreshold) {
+		t.Errorf("IsDiskFreeLow(dir, 1TB) should be true (free < 1TB)")
+	}
+}
+
+// TestIsDiskFreeLowFalse 验证剩余空间高于阈值时返回 false。
+// 设置阈值为 1 字节，任何真实磁盘的剩余空间都会高于此值。
+func TestIsDiskFreeLowFalse(t *testing.T) {
+	dir := t.TempDir()
+	// 1 字节阈值，确保 Free > threshold
+	if IsDiskFreeLow(dir, 1) {
+		t.Errorf("IsDiskFreeLow(dir, 1) should be false (free > 1 byte)")
+	}
+}
+
+// TestIsDiskFreeLowNonExistentDir 验证不存在的目录返回 false（保守不告警）。
+// 与 v5.10.1 P1-BE-2 修复一致：DiskStats 失败时不触发假告警。
+func TestIsDiskFreeLowNonExistentDir(t *testing.T) {
+	if IsDiskFreeLow("/nonexistent/path/that/should/not/exist", 1) {
+		t.Errorf("IsDiskFreeLow(nonexistent, 1) should be false (DiskStats fail → conservative no alert)")
+	}
+}
+
+// TestGetDataDirUsageDiskFreePercent 验证 DiskFreePercent 字段在 [0, 100] 区间。
+func TestGetDataDirUsageDiskFreePercent(t *testing.T) {
+	dir := t.TempDir()
+	u, err := GetDataDirUsage(dir)
+	if err != nil {
+		t.Fatalf("GetDataDirUsage: %v", err)
+	}
+	if u.DiskFreePercent < 0 || u.DiskFreePercent > 100 {
+		t.Errorf("DiskFreePercent should be in [0, 100], got %f", u.DiskFreePercent)
+	}
+	// 真实磁盘剩余空间百分比应 > 0（t.TempDir 在系统盘，通常剩余空间非零）
+	if u.TotalDisk > 0 && u.DiskFreePercent <= 0 {
+		t.Errorf("DiskFreePercent should be > 0 when TotalDisk > 0, got %f", u.DiskFreePercent)
+	}
+	// 保留 2 位小数：检查没有超过 2 位小数
+	rounded := float64(int(u.DiskFreePercent*100+0.5)) / 100.0
+	if u.DiskFreePercent != rounded {
+		t.Errorf("DiskFreePercent should be rounded to 2 decimals, got %f (expected %f)", u.DiskFreePercent, rounded)
+	}
+}

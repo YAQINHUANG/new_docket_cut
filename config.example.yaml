@@ -12,6 +12,12 @@ server:
   storage_quota_gb: 0          # 0=不限制；如 500 表示配额 500GB（仅展示用，不自动清理）
   min_free_gb: 0               # 0=禁用紧急模式；如 20 表示剩余 < 20GB 时启用紧急模式
   cleanup_threshold_gb: 0      # 0=禁用普通清理；如 400 表示占用 > 400GB 时触发清理
+  # === v5.11 磁盘空间告警 banner 配置（P-06 完整实现）===
+  # 剩余字节数阈值（GB 单位），磁盘剩余空间低于此值时前端 DiskAlertBanner 显示黄色告警
+  # 提示用户手动清理或转移 proxy/缓存到 HDD（系统不自动删除任何文件，仅提示）
+  # 0=禁用告警 banner（默认，向后兼容）；如 20 表示余量 < 20GB 触发告警
+  # 不合理配置提示：若 disk_alert_threshold_gb > storage_quota_gb 会输出 warning 日志（不阻断启动）
+  disk_alert_threshold_gb: 0
 auth:
   username: "admin"
   # P1-SEC-1: 占位符，部署前必须用 `go run ./cmd/hashpw <your-password>` 重新生成

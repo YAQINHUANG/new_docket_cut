@@ -22,6 +22,7 @@ import { StatusToasts } from "./StatusToasts";
 import { health, getStorage } from "./api";
 import type { Transform } from "./transform";
 import { PreviewPlayer } from "./PreviewPlayer";
+import { DiskAlertBanner } from "./DiskAlertBanner"; // v5.11 P-06 磁盘空间告警 banner
 import { ParamPanel } from "./ParamPanel";
 // 懒加载：导出/素材浏览/素材库体积较大，按需加载减少初始 bundle 大小
 const ExportPage = lazy(() => import("./ExportPage").then(m => ({ default: m.ExportPage })));
@@ -71,6 +72,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [transformVersion, setTransformVersion] = useState(0); // 撤销/重做后递增，强制刷新 transform 同步(issue2)
   const [online, setOnline] = useState(true);
   const [storageLow, setStorageLow] = useState(false);
+  // v5.11 P-06: 磁盘剩余空间告警 banner 状态（与 storageLow 解耦，独立字段便于扩展）
+  const [diskAlert, setDiskAlert] = useState<{ low: boolean; freePercent: number; thresholdGB: number }>({ low: false, freePercent: 0, thresholdGB: 0 });
   const [keyframes, setKeyframes] = useState<Keyframe[]>([]);
   const [markers, setMarkers] = useState<Marker[]>([]); // L-16 标记点（切片40 重新启用）
   // AI 计划状态 (L-06)：aiPlans 保存历史计划(最新的在前)，planItems 是当前要展示的覆盖层条目
@@ -90,7 +93,25 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     let cancelled = false;
     const check = () => {
       health().then((h) => { if (!cancelled) setOnline(h.ok); }).catch(() => { if (!cancelled) setOnline(false); });
-      getStorage(projectId).then((s) => { if (!cancelled) setStorageLow(s.low); }).catch(() => {});
+      // v5.11 P-06: 复用现有 30s 健康检查轮询，避免新增 60s 轮询；
+      // 同一次 getStorage 请求既覆盖 storageLow 又覆盖 disk_alert_threshold_bytes/disk_free_low/disk_free_percent
+      getStorage(projectId).then((s) => {
+        if (cancelled) return;
+        setStorageLow(s.low);
+        // v5.11: 仅当后端配置了 disk_alert_threshold_bytes > 0 时才更新告警状态
+        const thresholdBytes = s.disk_alert_threshold_bytes ?? 0;
+        if (thresholdBytes > 0) {
+          setDiskAlert({
+            low: s.disk_free_low === true,
+            // 剩余百分比（0-100）：后端已保留 2 位小数，前端直接展示
+            freePercent: s.disk_free_percent ?? 0,
+            thresholdGB: thresholdBytes / (1024 * 1024 * 1024),
+          });
+        } else {
+          // 阈值禁用时强制清除告警状态（避免上次配置残留）
+          setDiskAlert({ low: false, freePercent: 0, thresholdGB: 0 });
+        }
+      }).catch(() => {});
     };
     check();
     const id = setInterval(check, HEALTH_CHECK_INTERVAL_MS); // 每 30 秒检查
@@ -286,6 +307,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const timelineEndSec = useMemo(() => totalSec(clips, sources), [clips, sources]);
   // v4.2 1.1: 稳定 onBackToEdit 引用，避免 ExportPage memo 被 inline 闭包击穿
   const handleBackToEdit = useCallback(() => { setActiveTab("cut"); }, []);
+  // v5.11 P1-1: 稳定 DiskAlertBanner onCleanup 引用，避免 inline 闭包击穿 React.memo
+  const handleDiskAlertCleanup = useCallback(() => { setActiveTab("export"); }, []);
   const clampScrollSec = useCallback(
     (s: number) => {
       const lower = -centerOffsetSec;
@@ -1626,6 +1649,13 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           </button>
         </div>
         <OfflineBanner online={online} />
+        {/* v5.11 P-06: 磁盘剩余空间告警 banner（仅 disk_alert_threshold_gb > 0 且剩余 < 阈值时显示） */}
+        <DiskAlertBanner
+          low={diskAlert.low}
+          freePercent={diskAlert.freePercent}
+          thresholdGB={diskAlert.thresholdGB}
+          onCleanup={handleDiskAlertCleanup}
+        />
         {/* F-06 会话冲突横幅：409 时显示占用者标识 + 强制占用按钮 */}
         {sessionConflict && (
           <div style={{ background: "#ff3b30", color: "#fff", padding: "8px 12px", fontSize: 12, display: "flex", alignItems: "center", gap: 8 }}>

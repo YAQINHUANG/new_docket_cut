@@ -1,7 +1,8 @@
-// 存储管理面板 (切片42 + v5.10 配额管理)
+// 存储管理面板 (切片42 + v5.10 配额管理 + v5.11 清理预估弹窗)
 // 显示磁盘剩余比例 + 配额进度条 + 分类占用 + 孤儿源列表 + 一键清理按钮
 // 对抗性审核 P0-5/P1-1：后端原子校验+磁盘清理，前端二次确认防误删
 // v5.10：新增分类统计、配额进度条、一键 LRU 清理（二次确认 3 秒复位）
+// v5.11：清理预估弹窗（点击后先显示预计释放大小+分类列表，确认后再调用 cleanupStorage）
 
 import { memo, useEffect, useState, useCallback, useRef } from "react";
 import { getStorage, deleteOrphanSource, getStorageDetails, cleanupStorage, type OrphanItem, type StorageDetails, type StorageCategory } from "./api";
@@ -52,8 +53,12 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
 
   // v5.10: 分类详情与配额信息
   const [details, setDetails] = useState<StorageDetails | null>(null);
-  const [cleanupConfirming, setCleanupConfirming] = useState(false); // 一键清理二次确认
   const [cleanupRunning, setCleanupRunning] = useState(false);
+  // v5.11: 清理预估弹窗状态
+  // cleanupEstimate 非 null 时显示弹窗，含可清理分类与预计释放大小
+  // cleanupRunningRef 防双击守卫（与 exportingRef 模式一致）
+  const [cleanupEstimate, setCleanupEstimate] = useState<{ categories: { cat: StorageCategory; bytes: number; note?: string }[]; totalBytes: number; emergency: boolean } | null>(null);
+  const cleanupRunningRef = useRef(false);
 
   // reqId: 竞态保护，快速切换项目时旧响应不覆盖新响应（P2-12）
   const reqIdRef = useRef(0);
@@ -91,15 +96,21 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
     return () => clearTimeout(id);
   }, [confirmingId]);
 
-  // 一键清理二次确认 3 秒复位（v5.10）
+  // v5.11: Esc 键关闭清理预估弹窗（参考 ExportPage 降级弹窗模式 P1-UI-4）
   useEffect(() => {
-    if (!cleanupConfirming) return;
-    const id = setTimeout(() => setCleanupConfirming(false), 3000);
-    return () => clearTimeout(id);
-  }, [cleanupConfirming]);
+    if (!cleanupEstimate) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !cleanupRunningRef.current) {
+        if (mountedRef.current) setCleanupEstimate(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [cleanupEstimate]);
 
   // 对抗性审查 B8：切换项目时复位二次确认态，避免误操作新项目的孤儿源。
-  useEffect(() => { setConfirmingId(null); setCleanupConfirming(false); }, [projectId]);
+  // v5.11: 同时复位预估弹窗状态。
+  useEffect(() => { setConfirmingId(null); setCleanupEstimate(null); }, [projectId]);
 
   const handleDelete = useCallback(async (sid: number) => {
     if (!online) {
@@ -129,20 +140,65 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
     }
   }, [online, confirmingId, projectId, refresh, onError]);
 
-  // v5.10: 一键 LRU 清理（二次确认防误操作）
-  const handleCleanup = useCallback(async () => {
+  // v5.11: 一键 LRU 清理 - 预估弹窗两步流程
+  // 第一步：点击「一键清理」→ 拉取最新 details → 计算预估释放大小 → 显示弹窗
+  // 第二步：用户在弹窗中点击「确认清理」→ 调用 cleanupStorage → 关闭弹窗
+  // cleanupRunningRef 防双击守卫（与 ExportPage exportingRef 模式一致）
+  const handleCleanupClick = useCallback(async () => {
     if (!online) {
       onError?.("离线模式：只读");
       return;
     }
-    // 第一次点击：进入确认态
-    if (!cleanupConfirming) {
-      setCleanupConfirming(true);
-      return;
+    // 防双击守卫：弹窗已显示或清理进行中时忽略后续点击
+    if (cleanupRunningRef.current || cleanupEstimate || cleanupRunning) return;
+    try {
+      // 拉取最新 details（避免使用陈旧 state 中的 details，确保预估准确）
+      const d = await getStorageDetails();
+      if (!mountedRef.current) return;
+      setDetails(d);
+      // 计算可清理分类（与后端 cleanup.go Run() 优先级一致）：
+      // 1. export > 30 天（normal 模式）/ export 全部（emergency 模式）
+      // 2. frames + file_frames + waveform + strip + proxy（全部可重新生成）
+      // uploads 永不清理
+      const isEmergency = d.emergency === true;
+      const cleanupCats: StorageCategory[] = ["frames", "file_frames", "waveform", "strip", "proxy"];
+      const categories: { cat: StorageCategory; bytes: number; note?: string }[] = [];
+      let totalBytes = 0;
+      // export 类别：normal 模式仅显示并标注「仅清理 > 30 天」，emergency 模式全部计入
+      const exportBytes = d.by_category?.export ?? 0;
+      if (exportBytes > 0) {
+        if (isEmergency) {
+          categories.push({ cat: "export", bytes: exportBytes });
+          totalBytes += exportBytes;
+        } else {
+          // normal 模式：显示但仅标注，不计入 totalBytes（后端未返回 > 30 天细分）
+          categories.push({ cat: "export", bytes: exportBytes, note: "仅清理 30 天前的导出文件" });
+        }
+      }
+      for (const cat of cleanupCats) {
+        const bytes = d.by_category?.[cat] ?? 0;
+        if (bytes > 0) {
+          categories.push({ cat, bytes });
+          totalBytes += bytes;
+        }
+      }
+      if (mountedRef.current) {
+        setCleanupEstimate({ categories, totalBytes, emergency: isEmergency });
+      }
+    } catch {
+      if (mountedRef.current) onError?.("加载清理预估失败");
     }
-    // 第二次点击：执行清理
-    setCleanupConfirming(false);
-    setCleanupRunning(true);
+  }, [online, cleanupEstimate, cleanupRunning, onError]);
+
+  // 第二步：用户确认清理 → 调用 cleanupStorage
+  const handleConfirmCleanup = useCallback(async () => {
+    // 防双击守卫：清理进行中时忽略后续点击
+    if (cleanupRunningRef.current) return;
+    cleanupRunningRef.current = true;
+    if (mountedRef.current) {
+      setCleanupRunning(true);
+      setCleanupEstimate(null);
+    }
     try {
       const result = await cleanupStorage();
       if (!mountedRef.current) return;
@@ -156,9 +212,16 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       const msg = e instanceof Error ? e.message : String(e);
       onError?.("清理失败: " + msg);
     } finally {
+      cleanupRunningRef.current = false;
       if (mountedRef.current) setCleanupRunning(false);
     }
-  }, [online, cleanupConfirming, refresh, onError]);
+  }, [refresh, onError]);
+
+  // 取消清理：关闭弹窗
+  const handleCancelCleanup = useCallback(() => {
+    if (cleanupRunningRef.current) return; // 清理进行中不允许取消
+    if (mountedRef.current) setCleanupEstimate(null);
+  }, []);
 
   // v5.10: 配额进度条计算
   const quotaBytes = details?.storage_quota_bytes ?? 0;
@@ -228,30 +291,114 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
         </div>
       )}
 
-      {/* v5.10: 一键清理按钮（二次确认防误操作） */}
+      {/* v5.11: 一键清理按钮（点击后显示预估弹窗，确认后才执行清理） */}
       <div style={{ marginBottom: 12 }}>
         <button
-          onClick={handleCleanup}
-          disabled={!online || cleanupRunning || loading}
-          aria-label={cleanupConfirming ? "再次点击确认执行 LRU 清理" : "一键清理（LRU 自动清理可重新生成的文件）"}
+          onClick={handleCleanupClick}
+          disabled={!online || cleanupRunning || loading || !!cleanupEstimate}
+          aria-label="一键清理（点击查看预估释放空间）"
           style={{
             padding: "6px 12px",
             minHeight: 32,
             fontSize: 12,
             borderRadius: 4,
             border: "1px solid #555",
-            background: cleanupConfirming ? "#c4452b" : "#3a3a3a",
+            background: "#3a3a3a",
             color: "#eee",
-            cursor: !online || cleanupRunning ? "not-allowed" : "pointer",
+            cursor: !online || cleanupRunning || cleanupEstimate ? "not-allowed" : "pointer",
             width: "100%",
           }}
         >
-          {cleanupRunning ? "清理中…" : cleanupConfirming ? "确认执行清理？" : "一键清理（LRU）"}
+          {cleanupRunning ? "清理中…" : "一键清理（LRU）"}
         </button>
         <div style={{ color: "#666", fontSize: 11, marginTop: 4 }}>
           自动清理可重新生成的文件（导出/帧/波形/条带/代理），保留 uploads 上传源文件
         </div>
       </div>
+
+      {/* v5.11: 清理预估弹窗（role="dialog" aria-modal="true" aria-labelledby + Esc 关闭） */}
+      {cleanupEstimate && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cleanup-estimate-title"
+          data-testid="cleanup-estimate-dialog"
+          style={{
+            marginTop: 8,
+            marginBottom: 12,
+            padding: 10,
+            background: "#2a2a2a",
+            border: "1px solid #d4a017",
+            borderRadius: 8,
+            fontSize: 12,
+          }}
+        >
+          <div id="cleanup-estimate-title" style={{ color: "#d4a017", fontWeight: "bold", marginBottom: 6 }}>
+            ⚠ 清理预估
+          </div>
+          <div style={{ color: "#ddd", marginBottom: 8 }}>
+            预计释放 <b style={{ color: "#ffb74d" }}>{fmtSize(cleanupEstimate.totalBytes)}</b>
+            {cleanupEstimate.emergency && (
+              <span style={{ color: "#ff6b6b", marginLeft: 6 }}>（紧急模式：将清理全部导出文件）</span>
+            )}
+            ，将清理以下分类：
+          </div>
+          {cleanupEstimate.categories.length === 0 ? (
+            <div style={{ color: "#888", marginBottom: 8 }}>无可清理文件</div>
+          ) : (
+            <div style={{ marginBottom: 8 }}>
+              {cleanupEstimate.categories.map(({ cat, bytes, note }) => (
+                <div key={cat} style={{ display: "flex", justifyContent: "space-between", padding: "3px 0", borderBottom: "1px solid #222" }}>
+                  <span style={{ color: "#ddd" }}>
+                    {CATEGORY_LABELS[cat]}
+                    {note && <span style={{ color: "#888", marginLeft: 6, fontSize: 11 }}>（{note}）</span>}
+                  </span>
+                  <span style={{ color: "#888" }}>{fmtSize(bytes)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              type="button"
+              onClick={handleConfirmCleanup}
+              disabled={cleanupRunning}
+              aria-label="确认执行清理"
+              style={{
+                minHeight: 32,
+                fontSize: 13,
+                padding: "6px 14px",
+                background: cleanupRunning ? "#555" : "#d4a017",
+                color: "#1a1a1a",
+                border: "none",
+                borderRadius: 4,
+                cursor: cleanupRunning ? "not-allowed" : "pointer",
+                fontWeight: 600,
+              }}
+            >
+              {cleanupRunning ? "清理中…" : "确认清理"}
+            </button>
+            <button
+              type="button"
+              onClick={handleCancelCleanup}
+              disabled={cleanupRunning}
+              aria-label="取消清理"
+              style={{
+                minHeight: 32,
+                fontSize: 13,
+                padding: "6px 14px",
+                background: "#444",
+                color: "#ddd",
+                border: "none",
+                borderRadius: 4,
+                cursor: cleanupRunning ? "not-allowed" : "pointer",
+              }}
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* v5.10: 分类占用列表 */}
       {details && categoryList.length > 0 && (

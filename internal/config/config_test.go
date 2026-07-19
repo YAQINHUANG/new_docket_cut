@@ -448,3 +448,108 @@ func TestConfigIsPathWithinDir(t *testing.T) {
 		})
 	}
 }
+
+// v5.11 磁盘空间告警阈值测试
+
+// TestConfigDiskAlertThresholdDefaultZero 验证未配置 disk_alert_threshold_gb 时默认 0（告警禁用，向后兼容）。
+func TestConfigDiskAlertThresholdDefaultZero(t *testing.T) {
+	path := writeTestConfig(t, `server:
+  addr: ":8080"
+  data_dir: "./data"
+auth:
+  username: "admin"
+  password_hash: "$2a$10$abc"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if cfg.Server.DiskAlertThresholdGB != 0 {
+		t.Errorf("expected default DiskAlertThresholdGB=0 (alert disabled), got %d", cfg.Server.DiskAlertThresholdGB)
+	}
+}
+
+// TestValidateDiskAlertThresholdQuota 验证 disk_alert_threshold_gb > storage_quota_gb（均 > 0）时仅警告不阻断。
+// 这是 v5.11 P-06 任务指定的边界用例：不合理配置应被检测但不阻塞启动。
+func TestValidateDiskAlertThresholdQuota(t *testing.T) {
+	path := writeTestConfig(t, `server:
+  addr: ":8080"
+  data_dir: "./data"
+  storage_quota_gb: 50
+  disk_alert_threshold_gb: 100
+auth:
+  username: "admin"
+  password_hash: "$2a$10$abc"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("threshold > quota should warn not block, got: %v", err)
+	}
+	if cfg.Server.DiskAlertThresholdGB != 100 {
+		t.Errorf("expected DiskAlertThresholdGB=100 preserved, got %d", cfg.Server.DiskAlertThresholdGB)
+	}
+	if cfg.Server.StorageQuotaGB != 50 {
+		t.Errorf("expected StorageQuotaGB=50 preserved, got %d", cfg.Server.StorageQuotaGB)
+	}
+}
+
+// TestConfigDiskAlertThresholdLessThanQuotaPasses 验证 disk_alert_threshold_gb < storage_quota_gb 正常通过。
+func TestConfigDiskAlertThresholdLessThanQuotaPasses(t *testing.T) {
+	path := writeTestConfig(t, `server:
+  addr: ":8080"
+  data_dir: "./data"
+  storage_quota_gb: 100
+  disk_alert_threshold_gb: 20
+auth:
+  username: "admin"
+  password_hash: "$2a$10$abc"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("expected no error for valid threshold < quota, got: %v", err)
+	}
+	if cfg.Server.DiskAlertThresholdGB != 20 {
+		t.Errorf("expected DiskAlertThresholdGB=20, got %d", cfg.Server.DiskAlertThresholdGB)
+	}
+}
+
+// TestConfigDiskAlertThresholdZeroSkipsCheck 验证 disk_alert_threshold_gb=0 跳过校验（向后兼容，告警禁用）。
+func TestConfigDiskAlertThresholdZeroSkipsCheck(t *testing.T) {
+	path := writeTestConfig(t, `server:
+  addr: ":8080"
+  data_dir: "./data"
+  storage_quota_gb: 100
+  disk_alert_threshold_gb: 0
+auth:
+  username: "admin"
+  password_hash: "$2a$10$abc"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("expected no error when threshold=0, got: %v", err)
+	}
+	if cfg.Server.DiskAlertThresholdGB != 0 {
+		t.Errorf("expected DiskAlertThresholdGB=0, got %d", cfg.Server.DiskAlertThresholdGB)
+	}
+}
+
+// TestConfigDiskAlertThresholdQuotaZeroSkipsCheck 验证 storage_quota_gb=0 跳过校验（即使配置了 threshold 也只警告）。
+// v5.10 P1 修复：quota=0 时整体校验跳过，避免现有部署升级即行为变更。
+func TestConfigDiskAlertThresholdQuotaZeroSkipsCheck(t *testing.T) {
+	path := writeTestConfig(t, `server:
+  addr: ":8080"
+  data_dir: "./data"
+  storage_quota_gb: 0
+  disk_alert_threshold_gb: 20
+auth:
+  username: "admin"
+  password_hash: "$2a$10$abc"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("expected no error when quota=0, got: %v", err)
+	}
+	if cfg.Server.DiskAlertThresholdGB != 20 {
+		t.Errorf("expected DiskAlertThresholdGB=20 preserved, got %d", cfg.Server.DiskAlertThresholdGB)
+	}
+}

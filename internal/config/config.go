@@ -25,6 +25,10 @@ type Config struct {
 		// CleanupThresholdGB v5.10 新增：清理触发阈值（GB），默认 10GB。
 		// dataDir 占用超过此值时触发 LRU 清理，清理到阈值以下停止。
 		CleanupThresholdGB int `yaml:"cleanup_threshold_gb"`
+		// DiskAlertThresholdGB v5.11 新增：磁盘剩余空间告警阈值（GB），0=禁用告警 banner（默认，向后兼容）。
+		// 例如 20 表示剩余 < 20GB 时前端 DiskAlertBanner 显示告警，提示用户手动清理或转移 proxy/缓存到 HDD。
+		// 语义为「剩余字节数阈值」而非百分比，简化跨磁盘场景（500GB SSD 与 4TB HDD 的 20% 含义差异大）。
+		DiskAlertThresholdGB int `yaml:"disk_alert_threshold_gb"`
 	} `yaml:"server"`
 	Auth struct {
 		Username     string `yaml:"username"`
@@ -127,6 +131,14 @@ func Load(path string) (*Config, error) {
 	}
 	// v5.10 P1: MediaRoots 路径校验（警告但不阻断，允许 media root 暂时不可用）
 	c.validateMediaRoots()
+	// v5.11: 告警阈值与配额关系校验（警告不阻断）。
+	// disk_alert_threshold_gb > storage_quota_gb（且均 > 0）属于不合理配置：
+	// 告警阈值高于配额意味着「磁盘剩余还很多时已超配额」，逻辑矛盾。
+	if c.Server.DiskAlertThresholdGB > 0 && c.Server.StorageQuotaGB > 0 &&
+		c.Server.DiskAlertThresholdGB > c.Server.StorageQuotaGB {
+		log.Printf("warning: disk_alert_threshold_gb (%d) > storage_quota_gb (%d): alert threshold higher than quota is likely misconfiguration",
+			c.Server.DiskAlertThresholdGB, c.Server.StorageQuotaGB)
+	}
 	return &c, nil
 }
 
