@@ -622,7 +622,8 @@ func (s *server) deleteProjectHandler(c *gin.Context) {
 	ai.InvalidatePatternCache(pid)
 	for _, src := range srcs {
 		os.RemoveAll(filepath.Join(s.d.DataDir, "frames", strconv.FormatInt(src.ID, 10)))
-		cleanupSourceFiles(s.d.Store, &src, s.d.DataDir)
+		// v5.12.2 P1 修复：传入 ExternalStorageDirs 支持 cleanupSourceFiles 清理已转移文件
+		cleanupSourceFiles(s.d.Store, &src, s.d.DataDir, s.d.ExternalStorageDirs)
 	}
 	for _, e := range exports {
 		s.removeExportFile(e.File)
@@ -771,6 +772,14 @@ func (s *server) importBatchHandler(c *gin.Context) {
 	// 路径数量上限，防止单次请求提交过多路径导致长时间阻塞 (P2)
 	if len(body.Paths) > 100 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "too many paths (max 100)"})
+		return
+	}
+	// v5.12.2 P0 修复：P-06 配额写拒绝 — 批量导入前校验是否超配额
+	// （规格文档 §2.3 第 4 处写操作集成 checkQuotaExceeded，与 importSource L727 / export L1096 / uploadSourceHandler L2306 对齐）。
+	if exceeded, qerr := s.checkQuotaExceeded(); qerr != nil {
+		log.Printf("importBatch: checkQuotaExceeded error: %v (conservatively allow)", qerr)
+	} else if exceeded {
+		c.JSON(http.StatusInsufficientStorage, gin.H{"error": "存储配额已超限，请手动清理或调整 storage_quota_gb 配置"})
 		return
 	}
 	// v4.4 P1-2: 并行 QuickHash（文件 IO 密集），DB 操作保持串行（SQLite MaxOpenConns=1）
@@ -1189,13 +1198,14 @@ func (s *server) export(c *gin.Context) {
 	for i := range clips {
 		i, src := i, sources[i]
 		g.Go(func() error {
-			// P1-BE-1 (v5.9): pathInDataDir 纵深防御仅校验系统生成的 ProxyPath（与 strip/waveform/frame handler 对齐）。
+			// v5.12.2 P0 修复：proxy 转移到 ExternalStorageDirs 后需用 pathInAllowedDirs 校验
+			// （与 stripHandler/waveformHandler/frameHandler 对齐）。
 			// src.Path 是用户原始文件，可能位于 media_root 而非 DataDir，不强制校验（os.Stat + probe 失败自然兜底）。
 			exportPath := src.Path
 			usingProxy := false
 			if _, err := os.Stat(exportPath); err != nil && src.ProxyPath != "" {
-				if !s.pathInDataDir(src.ProxyPath) {
-					return fmt.Errorf("export: proxy path outside data dir: %s", src.ProxyPath)
+				if !s.pathInAllowedDirs(src.ProxyPath) {
+					return fmt.Errorf("export: proxy path outside allowed dirs: %s", src.ProxyPath)
 				}
 				if _, perr := os.Stat(src.ProxyPath); perr == nil {
 					exportPath = src.ProxyPath
@@ -1221,7 +1231,7 @@ func (s *server) export(c *gin.Context) {
 			return nil
 		})
 	}
-	// P1-BE-1/2 (v5.9): probe goroutine 现在可能返回 error（pathInDataDir 校验失败 / proxy probe 失败）
+	// P1-BE-1/2 (v5.9): probe goroutine 现在可能返回 error（pathInAllowedDirs 校验失败 / proxy probe 失败）
 	if werr := g.Wait(); werr != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "export probe failed: " + werr.Error()})
 		return
@@ -1905,10 +1915,10 @@ func (s *server) exportCheckHandler(c *gin.Context) {
 			missing++
 			continue
 		}
-		// P1-BE-1 (v5.9): pathInDataDir 纵深防御仅校验系统生成的 ProxyPath。
+		// v5.12.2 P1 修复：pathInDataDir → pathInAllowedDirs（与 exportHandler probe / frameHandler 对齐）。
 		// src.Path 是用户原始文件，可能位于 media_root 而非 DataDir，不强制校验（os.Stat 失败自然兜底）。
 		if _, err := os.Stat(src.Path); err != nil {
-			if src.ProxyPath != "" && s.pathInDataDir(src.ProxyPath) {
+			if src.ProxyPath != "" && s.pathInAllowedDirs(src.ProxyPath) {
 				if _, perr := os.Stat(src.ProxyPath); perr == nil {
 					fallbackProxy++
 					continue
@@ -2068,8 +2078,9 @@ func (s *server) frameHandler(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "source not ready"})
 		return
 	}
-	// v4.8: proxy 路径必须在 DataDir 内，防止 DB 污染后 ffmpeg 读任意文件
-	if !s.pathInDataDir(src.ProxyPath) {
+	// v5.12.2 P0 修复：proxy 转移到 ExternalStorageDirs 后需用 pathInAllowedDirs 校验
+	// （与 stripHandler L2120 / waveformHandler L2145 / serveFile L1744 对齐）。
+	if !s.pathInAllowedDirs(src.ProxyPath) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "path not allowed"})
 		return
 	}
@@ -2883,7 +2894,8 @@ func (s *server) deleteOrphanSourceHandler(c *gin.Context) {
 	// 级联清理磁盘文件（P0-5 修复：只删 DB 不删文件毫无意义）
 	// strip_dir 是目录用 RemoveAll，其余是文件用 Remove；文件不存在不阻塞
 	// P0-1 修复：删除前检查跨项目文件共享；P1-2 修复：路径穿越校验
-	cleanupSourceFiles(s.d.Store, src, s.d.DataDir)
+	// v5.12.2 P1 修复：传入 ExternalStorageDirs 支持 cleanupSourceFiles 清理已转移文件
+	cleanupSourceFiles(s.d.Store, src, s.d.DataDir, s.d.ExternalStorageDirs)
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
@@ -2891,7 +2903,8 @@ func (s *server) deleteOrphanSourceHandler(c *gin.Context) {
 // 文件不存在不报错（DB 记录已删除即视为成功）。
 // P0-1 修复：删除前查询 DB 确认无其他 source 引用相同路径（跨项目文件共享保护）。
 // P1-2 修复：路径穿越校验，确保文件路径在 dataDir 内，防止清理越界。
-func cleanupSourceFiles(st *store.Store, src *store.Source, dataDir string) {
+// v5.12.2 P1 修复：支持 ExternalStorageDirs 白名单，清理已转移到 HDD 的文件，避免孤儿文件残留。
+func cleanupSourceFiles(st *store.Store, src *store.Source, dataDir string, externalDirs []string) {
 	type fileTarget struct {
 		path  string
 		isDir bool
@@ -2903,11 +2916,29 @@ func cleanupSourceFiles(st *store.Store, src *store.Source, dataDir string) {
 		{src.WaveformPath, false},
 		{src.StripDir, true},
 	}
-	// 计算绝对路径 dataDir，用于路径穿越校验
+	// 计算绝对路径 dataDir 与 ExternalStorageDirs，用于路径穿越校验
 	dataAbs, err := filepath.Abs(dataDir)
 	if err != nil {
 		log.Printf("cleanupSourceFiles: filepath.Abs(%q) error: %v", dataDir, err)
 		return
+	}
+	externalAbs := make([]string, 0, len(externalDirs))
+	for _, d := range externalDirs {
+		if abs, e := filepath.Abs(d); e == nil {
+			externalAbs = append(externalAbs, abs)
+		}
+	}
+	// isPathInAnyDir 判断路径是否在任一允许目录内（dataDir 或 ExternalStorageDirs）
+	isPathInAnyDir := func(fileAbs string) bool {
+		if isPathWithinDir(fileAbs, dataAbs) {
+			return true
+		}
+		for _, dir := range externalAbs {
+			if isPathWithinDir(fileAbs, dir) {
+				return true
+			}
+		}
+		return false
 	}
 	for _, t := range targets {
 		if t.path == "" {
@@ -2933,14 +2964,14 @@ func cleanupSourceFiles(st *store.Store, src *store.Source, dataDir string) {
 		if !filepath.IsAbs(full) {
 			full = filepath.Join(dataDir, full)
 		}
-		// P1-2 修复：路径穿越校验，确保文件在 dataDir 内
+		// P1-2 修复：路径穿越校验，确保文件在 dataDir 或 ExternalStorageDirs 内
 		fullAbs, ferr := filepath.Abs(full)
 		if ferr != nil {
 			log.Printf("cleanupSourceFiles: filepath.Abs(%q) error: %v", full, ferr)
 			continue
 		}
-		if !isPathWithinDir(fullAbs, dataAbs) {
-			log.Printf("cleanupSourceFiles: skip path outside dataDir: %q (dataDir=%q)", fullAbs, dataAbs)
+		if !isPathInAnyDir(fullAbs) {
+			log.Printf("cleanupSourceFiles: skip path outside allowed dirs: %q (dataDir=%q externalDirs=%v)", fullAbs, dataAbs, externalAbs)
 			continue
 		}
 		if t.isDir {
@@ -3189,20 +3220,30 @@ func (s *server) storageTransferHandler(c *gin.Context) {
 		return
 	}
 	type transferResult struct {
-		TransferredFiles int      `json:"transferred_files"`
-		TransferredBytes int64    `json:"transferred_bytes"`
-		FailedFiles      []string `json:"failed_files"`
-		UpdatedSources   int      `json:"updated_sources"`
-		DBUpdateError    bool     `json:"db_update_error"`
+		TransferredFiles      int      `json:"transferred_files"`
+		TransferredBytes      int64    `json:"transferred_bytes"`
+		FailedFiles           []string `json:"failed_files"`
+		FailedFilesTruncated  int      `json:"failed_files_truncated"`
+		UpdatedSources        int      `json:"updated_sources"`
+		DBUpdateError         bool     `json:"db_update_error"`
 	}
+	// v5.12.2 P2 修复：failed_files 数组上限，防 10 万级文件批量失败导致响应体过大（>10MB）
+	const maxFailedFiles = 1000
 	result := transferResult{FailedFiles: []string{}}
+	appendFailed := func(path string) {
+		if len(result.FailedFiles) < maxFailedFiles {
+			result.FailedFiles = append(result.FailedFiles, path)
+		} else {
+			result.FailedFilesTruncated++
+		}
+	}
 	// 记录已转移文件的原路径→新路径映射，用于后续 DB 更新
 	var mappings []transferPathMapping
 
 	walkErr := filepath.Walk(srcCategoryDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			// 单个文件访问错误不中断，记录到 failed_files
-			result.FailedFiles = append(result.FailedFiles, path)
+			appendFailed(path)
 			return nil
 		}
 		if info == nil || info.IsDir() {
@@ -3211,13 +3252,13 @@ func (s *server) storageTransferHandler(c *gin.Context) {
 		// 计算目标路径：保持相对 srcCategoryDir 的子目录结构
 		rel, relErr := filepath.Rel(srcCategoryDir, path)
 		if relErr != nil {
-			result.FailedFiles = append(result.FailedFiles, path)
+			appendFailed(path)
 			return nil
 		}
 		dstPath := filepath.Join(dstCategoryDir, rel)
 		// 确保目标子目录存在
 		if err := ensureDir(filepath.Dir(dstPath)); err != nil {
-			result.FailedFiles = append(result.FailedFiles, path)
+			appendFailed(path)
 			return nil
 		}
 		// 尝试 os.Rename（同磁盘快速）；跨磁盘失败时回退 copy+delete
@@ -3226,13 +3267,16 @@ func (s *server) storageTransferHandler(c *gin.Context) {
 			if copyErr := copyFile(path, dstPath); copyErr != nil {
 				log.Printf("storageTransfer: rename+copy failed for %s -> %s: rename=%v copy=%v",
 					path, dstPath, renameErr, copyErr)
-				result.FailedFiles = append(result.FailedFiles, path)
+				appendFailed(path)
 				return nil
 			}
 			// copy 成功后删除源文件
+			// v5.12.2 P1 修复：copy 成功但 Remove 失败时，源文件未释放空间，不应计入成功，
+			// 也不应更新 DB 路径（保持 DB 与 dataDir 一致，避免后续 cleanup 误删新路径文件）。
 			if rmErr := os.Remove(path); rmErr != nil {
 				log.Printf("storageTransfer: copy succeeded but source remove failed: %s: %v", path, rmErr)
-				// 仍计入成功（目标已存在），但记录警告
+				appendFailed(path + " (copied but source remove failed)")
+				return nil
 			}
 		}
 		result.TransferredFiles++

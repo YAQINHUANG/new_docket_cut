@@ -291,6 +291,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     clearErrorSoon();
   }, []);
 
+  // v5.12.2 P1-3 修复：StoragePanel 成功 toast 走绿色 lastAction 通道（与 onError 红色通道区分）
+  const handleStorageSuccess = useCallback((msg: string) => {
+    setLastAction(msg);
+    clearLastActionSoon();
+  }, [clearLastActionSoon]);
+
   // Timeline 实际宽度（由 ResizeObserver 通过 onWidthChange 回传），用于精确计算中线偏移
   // 修复：原先硬编码 195，手机屏幕宽度≠390 时 split 偏移、起点按钮中线移出开头
   const [timelineW, setTimelineW] = useState(390);
@@ -1956,7 +1962,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       </Suspense>
       <div style={{ borderTop: "1px solid #333", marginTop: 8, paddingTop: 8 }}>
         <div style={{ fontSize: 13, color: "#aaa", marginBottom: 4 }}>存储管理</div>
-        <StoragePanel projectId={projectId} online={online} onError={handleSourceBrowserError} />
+        <StoragePanel projectId={projectId} online={online} onError={handleSourceBrowserError} onSuccess={handleStorageSuccess} />
       </div>
       </div>
       </div>

@@ -13,6 +13,8 @@ interface StoragePanelProps {
   projectId: number;
   online: boolean;
   onError?: (msg: string) => void;
+  // v5.12.2 P1-3 修复：成功 toast 走独立 onSuccess 通道，避免走 onError 红色错误通道误导用户
+  onSuccess?: (msg: string) => void;
 }
 
 // v3.8 FE-V38-001: size 可选（后端孤儿扫描时 stat 可能失败），与 mediaFmt.fmtSize 签名对齐
@@ -44,7 +46,7 @@ const CATEGORY_LABELS: Record<StorageCategory, string> = {
 // 分类显示顺序（按可清理优先级从高到低，便于用户判断清理价值）
 const CATEGORY_ORDER: StorageCategory[] = ["export", "frames", "file_frames", "waveform", "strip", "proxy", "uploads", "other"];
 
-export const StoragePanel = memo(function StoragePanel({ projectId, online, onError }: StoragePanelProps) {
+export const StoragePanel = memo(function StoragePanel({ projectId, online, onError, onSuccess }: StoragePanelProps) {
   // 初始值 -1 表示未知，避免首次加载前显示 0.0% 误导（与后端 free_ratio=-1 语义一致）
   const [freeRatio, setFreeRatio] = useState(-1);
   const [low, setLow] = useState(false);
@@ -68,6 +70,16 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
   const [transferDialog, setTransferDialog] = useState<{ targetDir: string; selectedCats: StorageTransferCategory[] } | null>(null);
   const [transferRunning, setTransferRunning] = useState(false);
   const transferRunningRef = useRef(false);
+
+  // v5.12.2 P1-9 修复：handleCleanupClick 双击竞态守卫
+  // handleCleanupClick 是 async 函数，await getStorageDetails() 期间 cleanupEstimate/cleanupRunning 均未 set，
+  // 现有守卫完全失效，用户可连点触发多个并发请求。
+  const cleanupFetchingRef = useRef(false);
+
+  // v5.12.2 P1-4 修复：弹窗焦点管理（aria-modal 契约）
+  // 打开时自动聚焦弹窗，关闭时恢复焦点到触发按钮
+  const transferDialogRef = useRef<HTMLDivElement>(null);
+  const cleanupDialogRef = useRef<HTMLDivElement>(null);
 
   // reqId: 竞态保护，快速切换项目时旧响应不覆盖新响应（P2-12）
   const reqIdRef = useRef(0);
@@ -131,7 +143,36 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
 
   // 对抗性审查 B8：切换项目时复位二次确认态，避免误操作新项目的孤儿源。
   // v5.11: 同时复位预估弹窗状态。v5.12: 同时复位转移弹窗状态。
-  useEffect(() => { setConfirmingId(null); setCleanupEstimate(null); setTransferDialog(null); }, [projectId]);
+  // v5.12.2 P1-8 修复：同时复位 running 状态与 ref，避免跨项目状态泄漏（A 项目清理中切到 B 仍显示清理中）。
+  useEffect(() => {
+    setConfirmingId(null);
+    setCleanupEstimate(null);
+    setTransferDialog(null);
+    setCleanupRunning(false);
+    setTransferRunning(false);
+    cleanupRunningRef.current = false;
+    transferRunningRef.current = false;
+    cleanupFetchingRef.current = false;
+  }, [projectId]);
+
+  // v5.12.2 P1-4 修复：弹窗焦点管理（aria-modal 契约）
+  // 打开时聚焦弹窗容器（tabIndex={-1}），关闭时恢复焦点到触发按钮
+  useEffect(() => {
+    if (transferDialog) {
+      const prevActive = document.activeElement as HTMLElement | null;
+      // 异步聚焦避免与浏览器初始 focus 竞争
+      requestAnimationFrame(() => transferDialogRef.current?.focus());
+      return () => { prevActive?.focus?.(); };
+    }
+  }, [transferDialog]);
+
+  useEffect(() => {
+    if (cleanupEstimate) {
+      const prevActive = document.activeElement as HTMLElement | null;
+      requestAnimationFrame(() => cleanupDialogRef.current?.focus());
+      return () => { prevActive?.focus?.(); };
+    }
+  }, [cleanupEstimate]);
 
   const handleDelete = useCallback(async (sid: number) => {
     if (!online) {
@@ -171,13 +212,21 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       onError?.("离线模式：只读");
       return;
     }
+    // v5.12.2 P1-9 修复：双击竞态守卫（async await 期间现有守卫不生效）
+    if (cleanupFetchingRef.current) return;
     // 防双击守卫：弹窗已显示或清理进行中时忽略后续点击
     if (cleanupRunningRef.current || cleanupEstimate || cleanupRunning) return;
+    // v5.12.2 P1-1 修复：跨弹窗互斥渲染——转移弹窗已打开时禁止打开清理弹窗
+    if (transferDialog) {
+      onError?.("请先关闭转移弹窗后再清理");
+      return;
+    }
     // P1-fe-1: 转移进行中时禁止打开清理弹窗（避免 cleanup 误删转移中文件）
     if (transferRunningRef.current || transferRunning) {
       onError?.("转移进行中，请等待完成后再清理");
       return;
     }
+    cleanupFetchingRef.current = true;
     try {
       // 拉取最新 details（避免使用陈旧 state 中的 details，确保预估准确）
       const d = await getStorageDetails();
@@ -214,13 +263,27 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       }
     } catch {
       if (mountedRef.current) onError?.("加载清理预估失败");
+    } finally {
+      cleanupFetchingRef.current = false;
     }
-  }, [online, cleanupEstimate, cleanupRunning, onError]);
+  }, [online, cleanupEstimate, cleanupRunning, transferDialog, transferRunning, onError]);
 
   // 第二步：用户确认清理 → 调用 cleanupStorage
+  // v5.12.2 P0-1 修复：跨弹窗守卫对称——handleConfirmCleanup 也要校验 transferRunningRef
+  // （原仅 handleConfirmTransfer 校验 cleanupRunningRef，不对称导致 cleanup 与 transfer 可并发执行）
   const handleConfirmCleanup = useCallback(async () => {
+    // v5.12.2 P1-6 修复：离线守卫（与 handleCleanupClick 对齐）
+    if (!online) {
+      onError?.("离线模式：只读");
+      return;
+    }
     // 防双击守卫：清理进行中时忽略后续点击
     if (cleanupRunningRef.current) return;
+    // P0-1 对称守卫：转移进行中时禁止清理（与 handleConfirmTransfer L307 校验 cleanupRunningRef 对称）
+    if (transferRunningRef.current || transferRunning) {
+      onError?.("转移进行中，请等待完成后再清理");
+      return;
+    }
     cleanupRunningRef.current = true;
     if (mountedRef.current) {
       setCleanupRunning(true);
@@ -234,6 +297,13 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       } else {
         // 清理完成后刷新详情
         await refresh();
+        // v5.12.2 P1-3 修复：成功信息走 onSuccess 通道（绿色 toast），不再走 onError 红色错误通道
+        const freed = result.deleted_files ?? 0;
+        if (freed > 0) {
+          onSuccess?.(`清理完成：删除 ${freed} 个文件`);
+        } else {
+          onSuccess?.("清理完成：无文件需要删除");
+        }
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -242,7 +312,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       cleanupRunningRef.current = false;
       if (mountedRef.current) setCleanupRunning(false);
     }
-  }, [refresh, onError]);
+  }, [online, transferRunning, refresh, onError, onSuccess]);
 
   // 取消清理：关闭弹窗
   const handleCancelCleanup = useCallback(() => {
@@ -260,6 +330,11 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       return;
     }
     if (transferRunningRef.current || transferDialog || transferRunning) return;
+    // v5.12.2 P1-1 修复：跨弹窗互斥渲染——清理弹窗已打开时禁止打开转移弹窗
+    if (cleanupEstimate) {
+      onError?.("请先关闭清理弹窗后再转移");
+      return;
+    }
     // P1-fe-1: 清理进行中时禁止打开转移弹窗（避免转移误删清理中文件）
     if (cleanupRunningRef.current || cleanupRunning) {
       onError?.("清理进行中，请等待完成后再转移");
@@ -268,7 +343,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
     if (mountedRef.current) {
       setTransferDialog({ targetDir: "", selectedCats: ["proxy"] });
     }
-  }, [online, transferDialog, transferRunning, cleanupRunning, onError]);
+  }, [online, transferDialog, transferRunning, cleanupEstimate, cleanupRunning, onError]);
 
   // 切换分类选择（多选）
   const handleToggleTransferCat = useCallback((cat: StorageTransferCategory) => {
@@ -295,14 +370,31 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
   const handleConfirmTransfer = useCallback(async () => {
     if (!transferDialog) return;
     if (transferRunningRef.current) return;
+    // v5.12.2 P1-6 修复：离线守卫（与 handleTransferClick 对齐）
+    if (!online) {
+      onError?.("离线模式：只读");
+      return;
+    }
     // P1-fe-1: 双重校验——防点击后到执行前 cleanup 被触发
     if (cleanupRunningRef.current || cleanupRunning) {
       onError?.("清理进行中，请等待完成后再转移");
       return;
     }
     const { targetDir, selectedCats } = transferDialog;
-    if (!targetDir.trim()) {
+    const trimmed = targetDir.trim();
+    if (!trimmed) {
       onError?.("请填写目标目录");
+      return;
+    }
+    // v5.12.2 P1-5 修复：target_dir 客户端校验——必须绝对路径 + 禁止路径穿越
+    // 后端已有 ExternalStorageDirs 白名单校验，前端先短路避免无谓请求
+    const isAbsolute = trimmed.startsWith("/") || /^[A-Za-z]:[\\/]/.test(trimmed);
+    if (!isAbsolute) {
+      onError?.("目标目录必须是绝对路径（如 /mnt/hdd/cache 或 D:\\cache）");
+      return;
+    }
+    if (/\.\.[\\/]/.test(trimmed)) {
+      onError?.("目标目录不允许包含 .. 路径穿越");
       return;
     }
     if (selectedCats.length === 0) {
@@ -322,14 +414,17 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
     try {
       for (const cat of selectedCats) {
         try {
-          const result = await transferStorage(cat, targetDir.trim());
+          const result = await transferStorage(cat, trimmed);
           if (mountedRef.current) {
-            totalFiles += result.transferred_files;
-            totalBytes += result.transferred_bytes;
+            totalFiles += result.transferred_files ?? 0;
+            totalBytes += result.transferred_bytes ?? 0;
             totalUpdated += result.updated_sources ?? 0;
             if (result.db_update_error) dbError = true;
-            if (result.failed_files.length > 0) {
-              failedCats.push(`${cat}: ${result.failed_files.length} 个失败`);
+            // v5.12.2 P1-7 修复：failed_files 防御性 fallback
+            // 后端 JSON.parse 失败时 api.ts j() 返回 {}，result.failed_files 为 undefined
+            const failedFiles = Array.isArray(result.failed_files) ? result.failed_files : [];
+            if (failedFiles.length > 0) {
+              failedCats.push(`${cat}: ${failedFiles.length} 个失败`);
             }
           }
         } catch (e) {
@@ -354,16 +449,25 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       if (failedCats.length > 0) {
         parts.push(`失败: ${failedCats.join("; ")}`);
       }
+      // v5.12.2 P1-3 修复：成功信息走 onSuccess 通道（绿色 toast），失败信息走 onError 通道
       if (parts.length === 0) {
         onError?.("无可转移文件");
-      } else {
+      } else if (failedCats.length > 0 && totalFiles === 0) {
+        // 全部失败：走 onError 红色通道
         onError?.(parts.join("；"));
+      } else {
+        // 有成功（含部分失败）：走 onSuccess 绿色通道
+        onSuccess?.(parts.join("；"));
       }
+    } catch (e) {
+      // v5.12.2 P2-2 修复：外层 catch 防御 refresh 等异常冒泡到 React 错误边界
+      const msg = e instanceof Error ? e.message : String(e);
+      onError?.("转移失败: " + msg);
     } finally {
       transferRunningRef.current = false;
       if (mountedRef.current) setTransferRunning(false);
     }
-  }, [transferDialog, cleanupRunning, refresh, onError]);
+  }, [online, transferDialog, cleanupRunning, refresh, onError, onSuccess]);
 
   // 取消转移：关闭弹窗
   const handleCancelTransfer = useCallback(() => {
@@ -493,6 +597,8 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       {/* v5.12 P-06: 转移到 HDD 弹窗 */}
       {transferDialog && (
         <div
+          ref={transferDialogRef}
+          tabIndex={-1}
           role="dialog"
           aria-modal="true"
           aria-labelledby="transfer-dialog-title"
@@ -505,6 +611,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
             border: "1px solid #4a8c4a",
             borderRadius: 8,
             fontSize: 12,
+            outline: "none",
           }}
         >
           <div id="transfer-dialog-title" style={{ color: "#4a8c4a", fontWeight: "bold", marginBottom: 6 }}>
@@ -522,6 +629,10 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
               placeholder="/mnt/hdd/video_editor_cache"
               aria-label="目标目录（绝对路径）"
               data-testid="transfer-target-input"
+              autoFocus
+              spellCheck={false}
+              autoComplete="off"
+              maxLength={4096}
               style={{
                 width: "100%",
                 padding: "6px 8px",
@@ -548,7 +659,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
                     type="checkbox"
                     checked={checked}
                     onChange={() => handleToggleTransferCat(cat)}
-                    aria-label={`分类 ${cat}`}
+                    aria-label={`分类 ${CATEGORY_LABELS[cat]}`}
                   />
                   <span style={{ color: "#ddd" }}>{CATEGORY_LABELS[cat]}</span>
                   <span style={{ color: "#666", fontSize: 11 }}>
@@ -562,7 +673,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
             <button
               type="button"
               onClick={handleConfirmTransfer}
-              disabled={transferRunning || !transferDialog.targetDir.trim() || transferDialog.selectedCats.length === 0}
+              disabled={!online || transferRunning || !transferDialog.targetDir.trim() || transferDialog.selectedCats.length === 0}
               aria-label="确认转移"
               data-testid="transfer-confirm"
               style={{
@@ -604,6 +715,8 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       {/* v5.11: 清理预估弹窗（role="dialog" aria-modal="true" aria-labelledby + Esc 关闭） */}
       {cleanupEstimate && (
         <div
+          ref={cleanupDialogRef}
+          tabIndex={-1}
           role="dialog"
           aria-modal="true"
           aria-labelledby="cleanup-estimate-title"
@@ -616,6 +729,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
             border: "1px solid #d4a017",
             borderRadius: 8,
             fontSize: 12,
+            outline: "none",
           }}
         >
           <div id="cleanup-estimate-title" style={{ color: "#d4a017", fontWeight: "bold", marginBottom: 6 }}>
@@ -647,7 +761,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
             <button
               type="button"
               onClick={handleConfirmCleanup}
-              disabled={cleanupRunning}
+              disabled={!online || cleanupRunning}
               aria-label="确认执行清理"
               style={{
                 minHeight: 32,

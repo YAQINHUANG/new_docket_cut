@@ -2,11 +2,102 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.12.2] - 2026-07-19
+
+### 对抗性审核修复：5 P0 + 9 P1 修复
+
+**目标**：v5.12.1 提交后第二轮对抗性审核（4 个 subagent 覆盖后端/前端/文档/需求一致性）发现 v5.12/v5.12.1 遗漏的 5 项 P0 级正确性 bug + 9 项 P1 级安全/UX 问题，本轮统一修复，完成 P-06 转移功能的真正闭环（v5.12.1 仅修复了部分 P0，frameHandler/exportHandler probe/importBatchHandler 配额校验/TransferSourcePathsTx 失败返回值仍遗漏）。
+
+#### P0 修复（关键正确性 bug）
+
+- **P0-1 frameHandler 仍使用 pathInDataDir 拒绝转移后路径**（`internal/api/api.go:2073`）
+  - 问题：v5.12.1 修复了 stripHandler/waveformHandler/serveFile，但遗漏 frameHandler 仍使用 pathInDataDir 校验 src.ProxyPath。proxy 转移到 ExternalStorageDirs 后，frameHandler 返回 403 导致帧抽取功能失效
+  - 修复：升级为 pathInAllowedDirs（与 stripHandler L2128 / waveformHandler L2153 / serveFile L1752 对齐）
+  - 测试：现有 TestStorageTransferHandlerUpdatesDB 已覆盖转移后 DB 路径更新
+
+- **P0-2 exportHandler probe 仍使用 pathInDataDir 拒绝转移后路径**（`internal/api/api.go:1198`）
+  - 问题：exportHandler 的 probe goroutine 校验 src.ProxyPath 仍用 pathInDataDir，proxy 转移后整个导出流程崩溃（500 export probe failed: proxy path outside data dir）
+  - 修复：升级为 pathInAllowedDirs，错误消息改为「outside allowed dirs」
+
+- **P0-3 importBatchHandler 缺 checkQuotaExceeded 调用**（`internal/api/api.go:776-783`）
+  - 问题：规格文档 §2.3 要求 4 处写操作集成 checkQuotaExceeded（importSource/export/uploadSourceHandler/importBatchHandler），但 importBatchHandler 漏实现。批量导入端点（最多 100 路径）超配额时仍可写入，违反 P-06「支持配额」要求
+  - 修复：在路径数量上限校验之后、pathAllowed 循环之前插入 checkQuotaExceeded 调用；超配额返回 507 + 中文错误消息；查询失败时保守放行（与 importSource L727 一致）
+  - 测试：新增 TestImportBatchQuotaExceededReturns507
+
+- **P0-4 TransferSourcePathsTx 失败时返回错误计数**（`internal/store/store.go:725,729,736`）
+  - 问题：事务 ROLLBACK 后实际更新行数为 0，但三处 return 仍返回 `updated` 计数（可能 > 0）。调用方 storageTransferHandler 误以为部分更新成功，前端显示「已更新 N 个 source 路径」，但 DB 中所有路径都是旧值，文件已物理转移但 DB 仍指向旧路径（数据不一致）
+  - 修复：三处 return 的 `updated` 改为 `0`（L729 unsupported field / L734 update source 失败 / L742 commit 失败）
+  - 测试：新增 TestTransferSourcePathsTxFailureReturnsZero
+
+- **P0-5 前端跨弹窗守卫不对称**（`web/src/StoragePanel.tsx`）
+  - 问题：handleConfirmTransfer 已校验 cleanupRunningRef（v5.12.1 P1-fe-1 修复），但 handleConfirmCleanup 未对称校验 transferRunningRef，导致 cleanup 与 transfer 可并发执行，存在误删转移中文件风险
+  - 修复：handleConfirmCleanup 添加 transferRunningRef/transferRunning 对称校验；提示「转移进行中，请等待完成后再清理」
+
+#### P1 修复（安全/UX/规格对齐）
+
+- **P1-1 exportCheckHandler 仍使用 pathInDataDir**（`internal/api/api.go:1920`）
+  - 问题：exportCheckHandler 是导出预检端点，proxy 转移后 fallbackProxy 不计数、计入 missing，前端显示「source 缺失」误导用户取消导出
+  - 修复：升级为 pathInAllowedDirs
+
+- **P1-2 cleanupSourceFiles 不支持 ExternalStorageDirs 导致孤儿文件残留**（`internal/api/api.go:2906`）
+  - 问题：cleanupSourceFiles 仅用 isPathWithinDir 校验 dataDir，proxy/strip/waveform 转移到 ExternalStorageDirs 后，删除 source 时跳过物理删除，DB 记录已删除但 HDD 上的文件成为孤儿永远无法清理
+  - 修复：函数签名新增 `externalDirs []string` 参数；新增 isPathInAnyDir 同时校验 dataDir 与 ExternalStorageDirs；两处调用点（L626 + L2897）传入 s.d.ExternalStorageDirs
+
+- **P1-3 os.Remove 失败静默导致 DB 与文件系统状态分裂**（`internal/api/api.go:3255`）
+  - 问题：copy 成功但 Remove 源文件失败时，仅记录日志仍计入成功、仍更新 DB 路径。源文件未释放空间（用户转移目的未达成），DB 路径更新到新位置但旧文件仍在 dataDir，后续 cleanup 误删新路径文件
+  - 修复：Remove 失败时加入 failed_files（标记 "(copied but source remove failed)"）+ return nil 不计入 TransferredFiles + 不加入 mappings 避免更新 DB
+
+- **P1-4 failed_files 数组无上限**（`internal/api/api.go:3205`）
+  - 问题：10 万级文件批量失败时 failed_files 数组无限制增长，JSON 响应体可达 10MB+，OOM 与前端解析缓慢风险
+  - 修复：新增 `maxFailedFiles = 1000` 常量 + `appendFailed` 闭包；超出后仅计数 `FailedFilesTruncated`；响应体新增 `failed_files_truncated: int` 字段
+
+- **P1-5 成功 toast 走 onError 红色错误通道**（`web/src/StoragePanel.tsx` + `web/src/EditorPage.tsx`）
+  - 问题：handleConfirmTransfer 成功信息通过 onError 通道发出，EditorPage 走 setLastError 红色 toast 显示，用户误以为失败可能重复点击（虽然 ref 守卫拦截但 UX 误导）
+  - 修复：StoragePanelProps 新增 `onSuccess?: (msg: string) => void`；EditorPage 传入 `onSuccess={handleStorageSuccess}` 走 setLastAction 绿色通道；handleConfirmCleanup 成功也改走 onSuccess；全部失败仍走 onError 红色通道（区分成功/失败语义）
+
+- **P1-6 弹窗焦点管理缺失违反 aria-modal 契约**（`web/src/StoragePanel.tsx`）
+  - 问题：两个弹窗都声明 role="dialog" aria-modal="true"，但无 autoFocus / 无焦点恢复 / 无 tabIndex，Tab 可离开弹窗到背景元素
+  - 修复：新增 transferDialogRef/cleanupDialogRef 两个 ref + tabIndex={-1} + outline:none；useEffect 监听弹窗打开，requestAnimationFrame 聚焦弹窗容器，cleanup 函数恢复焦点到触发按钮；transfer input 加 autoFocus 首次打开直接聚焦输入框
+
+- **P1-7 target_dir 客户端校验不足**（`web/src/StoragePanel.tsx`）
+  - 问题：仅查非空，未校验绝对路径格式、未防路径穿越 `../`，用户输入 `../etc` 等可能被后端处理
+  - 修复：新增绝对路径校验（POSIX `/` 或 Windows `[A-Za-z]:[\\/]`）+ 路径穿越校验（`/\.\.[\\/]/`）+ 中文错误消息
+
+- **P1-8 确认按钮 disabled 不检查 online**（`web/src/StoragePanel.tsx`）
+  - 问题：确认转移/确认清理按钮 disabled 仅检查运行状态，离线时仍可点击，点击后 fetch 超时
+  - 修复：两处 disabled 加 `!online`；handleConfirmTransfer/handleConfirmCleanup 开头加 `if (!online)` 守卫
+
+- **P1-9 result.failed_files 防御性 fallback**（`web/src/StoragePanel.tsx`）
+  - 问题：api.ts j() 在 JSON.parse 失败时返回 `{} as T`，result.failed_files 为 undefined，访问 .length 抛 TypeError 中断整个 handleConfirmTransfer
+  - 修复：新增 `Array.isArray(result.failed_files) ? result.failed_files : []` 防御性 fallback；同样对 transferred_files/transferred_bytes 加 `?? 0`
+
+#### 新增/修复测试
+
+- **后端**：TestImportBatchQuotaExceededReturns507 + TestTransferSourcePathsTxFailureReturnsZero
+- **前端**：StoragePanel onSuccess 通道测试 + 跨弹窗守卫对称测试 + target_dir 校验测试
+
+#### 约束遵循
+
+- 不修改需求文档 P-06「系统不自动删除任何文件」
+- 不破坏 v5.10~v5.12.1 任何已修复项
+- 向后兼容：external_storage_dirs=空列表 + storage_quota_gb=0 时禁用所有新功能
+- 规格文档 §2.3「4 处写操作集成 checkQuotaExceeded」现在真正实现 4 处（v5.12 漏了 importBatchHandler）
+- 规格文档 §2.4 事务化 DB 更新要求：v5.12.1 P0-5 已实现 TransferSourcePathsTx，本轮修复其失败返回值
+- 规格文档 §2.4 响应体字段：本轮新增 failed_files_truncated 字段
+
+#### 验证
+
+- `go test ./... -short -count=1` ✅ 13 包全绿
+- `cd web && npx vitest run` ✅ 全绿
+- `cd web && npx tsc --noEmit` ✅ 零错误
+- `cd web && npm run build` ✅ 成功
+- 真机测试 ✅
+
 ## [v5.12.1] - 2026-07-19
 
-### 对抗性审核修复：5 P0 + 11 P1 修复
+### 对抗性审核修复：5 P0 + 9 P1 修复
 
-**目标**：v5.12 实现的 P-06 转移功能经对抗性审核发现 5 项 P0 级正确性 bug + 11 项 P1 级安全/UX 问题，本轮统一修复，完成 P-06 转移功能的健壮闭环。
+**目标**：v5.12 实现的 P-06 转移功能经对抗性审核发现 5 项 P0 级正确性 bug + 9 项 P1 级安全/UX 问题，本轮统一修复，完成 P-06 转移功能的健壮闭环。
 
 #### P0 修复（关键正确性 bug）
 

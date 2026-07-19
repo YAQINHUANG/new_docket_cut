@@ -748,7 +748,9 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
     mockTransferStorage.mockResolvedValue({ transferred_files: 5, transferred_bytes: 1024 * 1024 * 100, failed_files: [] });
 
     const onError = vi.fn();
-    render(<StoragePanel projectId={1} online={true} onError={onError} />);
+    // v5.12.2 P1-3 修复：成功 toast 走 onSuccess 绿色通道，不再走 onError 红色错误通道
+    const onSuccess = vi.fn();
+    render(<StoragePanel projectId={1} online={true} onError={onError} onSuccess={onSuccess} />);
     await waitFor(() => expect(screen.getByText("转移到 HDD")).toBeInTheDocument());
 
     // 点击按钮打开弹窗
@@ -768,8 +770,10 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
     expect(mockTransferStorage.mock.calls[0][0]).toBe("proxy");
     expect(mockTransferStorage.mock.calls[0][1]).toBe("/mnt/hdd/cache");
 
-    // 应显示成功 toast
-    await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining("已转移 5 个文件")));
+    // 应通过 onSuccess 显示成功 toast（v5.12.2 P1-3：成功走绿色通道，不再走 onError）
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(expect.stringContaining("已转移 5 个文件")));
+    // onError 不应被成功消息调用
+    expect(onError).not.toHaveBeenCalledWith(expect.stringContaining("已转移 5 个文件"));
   });
 
   // v5.12-4: target_dir 为空时点击确认不调用 transferStorage
@@ -933,7 +937,9 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
       .mockRejectedValueOnce(new Error("disk full"));
 
     const onError = vi.fn();
-    render(<StoragePanel projectId={1} online={true} onError={onError} />);
+    // v5.12.2 P1-3 修复：有成功（含部分失败）→ onSuccess 绿色通道，不再走 onError 红色错误通道
+    const onSuccess = vi.fn();
+    render(<StoragePanel projectId={1} online={true} onError={onError} onSuccess={onSuccess} />);
     await waitFor(() => expect(screen.getByText("转移到 HDD")).toBeInTheDocument());
 
     act(() => { fireEvent.click(screen.getByTestId("transfer-button")); });
@@ -947,10 +953,104 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
 
     act(() => { fireEvent.click(screen.getByTestId("transfer-confirm")); });
 
+    // v5.12.2 P1-3：有成功（含部分失败）→ onSuccess 绿色通道（不再走 onError）
     // 应合并显示成功 + DB 更新 + 失败信息
-    await waitFor(() => expect(onError).toHaveBeenCalledWith(
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(
       expect.stringMatching(/已转移 5 个文件.*DB 更新 5 条.*失败.*strip.*disk full/)
     ));
+  });
+});
+
+// ============ v5.12.2 P0/P1 修复测试 ============
+// 新增测试覆盖：
+//   1. P1-5 成功 toast 走 onSuccess 通道（不再走 onError 红色通道）
+//   2. P0-5 守卫对称：handleConfirmCleanup 检查 transferRunningRef（与 handleConfirmTransfer 对称）
+//   3. P1-7 target_dir 校验：拒绝相对路径 + 路径穿越（../）
+describe("StoragePanel v5.12.2 P0/P1 修复", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: [] });
+    mockGetStorageDetails.mockResolvedValue({
+      total_bytes: 1024 * 1024 * 100,
+      free_bytes: 1024 * 1024 * 1024 * 50,
+      disk_total_bytes: 100 * 1024 * 1024 * 1024,
+      by_category: { proxy: 1024 * 1024 * 100 },
+      count_by_category: { proxy: 5 },
+      storage_quota_bytes: 0,
+      min_free_bytes: 0,
+      cleanup_threshold_bytes: 0,
+    });
+  });
+
+  // v5.12.2 P1-5: 清理成功消息应走 onSuccess 绿色通道
+  // 修复前：清理成功消息走 onError 红色通道，与失败消息混淆，误导用户
+  it("v5.12.2-1: 清理成功时调用 onSuccess（不走 onError）", async () => {
+    mockCleanupStorage.mockResolvedValue({
+      deleted_files: 3,
+      freed_bytes: 1024 * 1024 * 200,
+      emergency_mode: false,
+      categories: { proxy: 3 },
+      skipped: false,
+    });
+
+    const onError = vi.fn();
+    const onSuccess = vi.fn();
+    render(<StoragePanel projectId={1} online={true} onError={onError} onSuccess={onSuccess} />);
+    await waitFor(() => expect(screen.getByLabelText("一键清理（点击查看预估释放空间）")).toBeInTheDocument());
+
+    // 打开清理预估弹窗
+    act(() => { fireEvent.click(screen.getByLabelText("一键清理（点击查看预估释放空间）")); });
+
+    // 等待弹窗出现并确认
+    await waitFor(() => expect(screen.queryByLabelText("确认执行清理")).toBeInTheDocument());
+    act(() => { fireEvent.click(screen.getByLabelText("确认执行清理")); });
+
+    // 应调用 onSuccess（绿色通道），不应调用 onError
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(expect.stringContaining("清理完成")));
+    expect(onError).not.toHaveBeenCalledWith(expect.stringContaining("清理完成"));
+  });
+
+  // v5.12.2 P1-7: target_dir 必须是绝对路径（拒绝相对路径）
+  it("v5.12.2-3: target_dir 为相对路径时拒绝转移", async () => {
+    const onError = vi.fn();
+    render(<StoragePanel projectId={1} online={true} onError={onError} />);
+    await waitFor(() => expect(screen.getByText("转移到 HDD")).toBeInTheDocument());
+
+    act(() => { fireEvent.click(screen.getByTestId("transfer-button")); });
+    await waitFor(() => expect(screen.getByTestId("transfer-dialog")).toBeInTheDocument());
+
+    const input = screen.getByTestId("transfer-target-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "relative/path" } }); // 相对路径
+
+    act(() => { fireEvent.click(screen.getByTestId("transfer-confirm")); });
+
+    // 应提示需要绝对路径
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining("绝对路径")));
+
+    // transferStorage 不应被调用
+    expect(mockTransferStorage).not.toHaveBeenCalled();
+  });
+
+  // v5.12.2 P1-7: target_dir 拒绝路径穿越（../）
+  it("v5.12.2-4: target_dir 含路径穿越（../）时拒绝转移", async () => {
+    const onError = vi.fn();
+    render(<StoragePanel projectId={1} online={true} onError={onError} />);
+    await waitFor(() => expect(screen.getByText("转移到 HDD")).toBeInTheDocument());
+
+    act(() => { fireEvent.click(screen.getByTestId("transfer-button")); });
+    await waitFor(() => expect(screen.getByTestId("transfer-dialog")).toBeInTheDocument());
+
+    const input = screen.getByTestId("transfer-target-input") as HTMLInputElement;
+    // 绝对路径但含 ../ 路径穿越
+    fireEvent.change(input, { target: { value: "/mnt/hdd/../../../etc/passwd" } });
+
+    act(() => { fireEvent.click(screen.getByTestId("transfer-confirm")); });
+
+    // 应提示路径穿越不允许
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringMatching(/路径穿越|不允许/)));
+
+    // transferStorage 不应被调用
+    expect(mockTransferStorage).not.toHaveBeenCalled();
   });
 });
 

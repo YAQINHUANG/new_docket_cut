@@ -693,8 +693,11 @@ type TransferPathUpdate struct {
 // 用 BEGIN / COMMIT 包裹所有 UPDATE，避免逐字段独立提交导致部分更新：
 //   - 全部成功 → COMMIT
 //   - 任一失败 → ROLLBACK 并返回 error（已转移的文件不回滚，文件系统不可逆，由调用方标记 db_update_error）
+//
 // 调用方需在 WithLock 内调用确保与 editWithHistory 等串行化模式一致（规格文档 §2.4 + §5）。
-// 返回成功更新的行数（仅 COMMIT 后统计）。
+// v5.12.2 P0 修复：失败时返回 0 而非 updated 计数。事务 ROLLBACK 后实际更新行数为 0，
+// 若返回 updated 会导致调用方误以为部分更新成功，前端显示「已更新 N 个 source 路径」
+// 但 DB 中所有路径都是旧值，文件已物理转移但 DB 仍指向旧路径。
 func (s *Store) TransferSourcePathsTx(updates []TransferPathUpdate) (int, error) {
 	if len(updates) == 0 {
 		return 0, nil
@@ -722,18 +725,21 @@ func (s *Store) TransferSourcePathsTx(updates []TransferPathUpdate) (int, error)
 		case "waveform_path":
 			q = "UPDATE sources SET waveform_path=? WHERE id=?"
 		default:
-			return updated, fmt.Errorf("unsupported field %q (allowed: proxy_path|proxy480|strip_dir|waveform_path)", u.Field)
+			// v5.12.2 P0-4: 失败时返回 0（事务 ROLLBACK 后无任何更新）
+			return 0, fmt.Errorf("unsupported field %q (allowed: proxy_path|proxy480|strip_dir|waveform_path)", u.Field)
 		}
 		res, err := tx.Exec(q, u.NewPath, u.SourceID)
 		if err != nil {
-			return updated, fmt.Errorf("update source %d field %s: %w", u.SourceID, u.Field, err)
+			// v5.12.2 P0-4: 失败时返回 0（事务 ROLLBACK 后无任何更新）
+			return 0, fmt.Errorf("update source %d field %s: %w", u.SourceID, u.Field, err)
 		}
 		if n, err := res.RowsAffected(); err == nil && n > 0 {
 			updated++
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return updated, fmt.Errorf("commit tx: %w", err)
+		// v5.12.2 P0-4: 失败时返回 0（COMMIT 失败时事务已被自动回滚）
+		return 0, fmt.Errorf("commit tx: %w", err)
 	}
 	committed = true
 	return updated, nil

@@ -80,6 +80,91 @@ func TestGetSourceRefCountOrphanSource(t *testing.T) {
 	}
 }
 
+// v5.12.2 P0-4 修复测试：TransferSourcePathsTx 失败时返回 0 而非 updated 计数
+//
+// 设计：事务 ROLLBACK 后实际更新行数为 0，若返回 updated 会导致调用方误以为部分更新成功，
+// 前端显示「已更新 N 个 source 路径」但 DB 中所有路径都是旧值，
+// 文件已物理转移但 DB 仍指向旧路径 → 后续 cleanup 误删已转移文件。
+//
+// 三种失败路径均应返回 (0, error)：
+//   1. unsupported field — Field 不在白名单内
+//   2. update source 失败 — SQL 执行错误
+//   3. commit tx 失败 — COMMIT 失败时事务已被自动回滚
+
+// TestTransferSourcePathsTxFailureReturnsZero 验证 unsupported field 时返回 (0, error)（v5.12.2 P0-4）。
+func TestTransferSourcePathsTxFailureReturnsZero(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	s.UpdateSourceMeta(src.ID, SourceMeta{Status: "ready"})
+
+	// Field 不在白名单内 → 应返回 (0, error)，事务 ROLLBACK
+	updates := []TransferPathUpdate{
+		{SourceID: src.ID, Field: "invalid_field", NewPath: "/new/path"},
+	}
+	n, err := s.TransferSourcePathsTx(updates)
+	if err == nil {
+		t.Fatalf("unsupported field 应返回 error, got nil")
+	}
+	if n != 0 {
+		t.Fatalf("失败时应返回 0, got %d (事务 ROLLBACK 后实际更新行数为 0)", n)
+	}
+	if !strings.Contains(err.Error(), "unsupported field") {
+		t.Fatalf("error 应包含 'unsupported field', got: %v", err)
+	}
+
+	// 验证 source 路径未被修改（事务 ROLLBACK）
+	got, _ := s.GetSource(src.ID)
+	if got.ProxyPath != "" {
+		t.Errorf("失败后 source.ProxyPath 应为空（事务 ROLLBACK）, got %q", got.ProxyPath)
+	}
+}
+
+// TestTransferSourcePathsTxSuccessReturnsCount 验证正常更新返回正确计数（v5.12.2 P0-4 回归）。
+// 此测试确保 P0-4 修复未破坏正常路径：成功时仍返回 updated 计数。
+func TestTransferSourcePathsTxSuccessReturnsCount(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src1, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	src2, _ := s.CreateSource(p.ID, "/f/2.mp4")
+	s.UpdateSourceMeta(src1.ID, SourceMeta{Status: "ready"})
+	s.UpdateSourceMeta(src2.ID, SourceMeta{Status: "ready"})
+
+	updates := []TransferPathUpdate{
+		{SourceID: src1.ID, Field: "proxy_path", NewPath: "/hdd/proxy/1.mp4"},
+		{SourceID: src2.ID, Field: "proxy_path", NewPath: "/hdd/proxy/2.mp4"},
+	}
+	n, err := s.TransferSourcePathsTx(updates)
+	if err != nil {
+		t.Fatalf("正常更新不应返回 error: %v", err)
+	}
+	if n != 2 {
+		t.Fatalf("应返回 2（两个 source 都更新成功）, got %d", n)
+	}
+
+	// 验证 DB 路径已更新
+	got1, _ := s.GetSource(src1.ID)
+	if got1.ProxyPath != "/hdd/proxy/1.mp4" {
+		t.Errorf("src1.ProxyPath: want /hdd/proxy/1.mp4, got %q", got1.ProxyPath)
+	}
+	got2, _ := s.GetSource(src2.ID)
+	if got2.ProxyPath != "/hdd/proxy/2.mp4" {
+		t.Errorf("src2.ProxyPath: want /hdd/proxy/2.mp4, got %q", got2.ProxyPath)
+	}
+}
+
+// TestTransferSourcePathsTxEmptyReturnsZero 验证空 updates 返回 (0, nil)（边界用例）。
+func TestTransferSourcePathsTxEmptyReturnsZero(t *testing.T) {
+	s := newTestStore(t)
+	n, err := s.TransferSourcePathsTx(nil)
+	if err != nil {
+		t.Fatalf("空 updates 不应返回 error: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("空 updates 应返回 0, got %d", n)
+	}
+}
+
 func TestOrphanSources(t *testing.T) {
 	s := newTestStore(t)
 	p, _ := s.CreateProject("P")

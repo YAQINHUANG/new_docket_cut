@@ -4958,7 +4958,8 @@ func TestCleanupSourceFilesSharedPath(t *testing.T) {
 	// 场景 1：从 DB 删除 src1 后调用 cleanupSourceFiles(src1)
 	// 由于 src2 仍引用 sharedPath（CountSourcesByPath 返回 1>0），物理文件不应被删除
 	st.DeleteSource(src1.ID)
-	cleanupSourceFiles(st, src1, dir)
+	// v5.12.2 P1-2: cleanupSourceFiles 新增 externalDirs 参数（同时校验 dataDir 与 ExternalStorageDirs）
+	cleanupSourceFiles(st, src1, dir, nil)
 	if _, err := os.Stat(sharedPath); err != nil {
 		t.Fatalf("场景1: 共享文件不应被删除 (src2 仍引用): %v", err)
 	}
@@ -4966,7 +4967,7 @@ func TestCleanupSourceFilesSharedPath(t *testing.T) {
 	// 场景 2：从 DB 删除 src2 后调用 cleanupSourceFiles(src2)
 	// 此时 CountSourcesByPath 返回 0（两个 source 都已从 DB 删除），物理文件应被删除
 	st.DeleteSource(src2.ID)
-	cleanupSourceFiles(st, src2, dir)
+	cleanupSourceFiles(st, src2, dir, nil)
 	if _, err := os.Stat(sharedPath); err == nil {
 		t.Fatalf("场景2: 无共享时文件应被删除")
 	}
