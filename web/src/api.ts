@@ -471,8 +471,10 @@ export const getStorageDetails = () =>
 
 // cleanupStorage 手动触发 LRU 清理 (v5.10)。
 // targetGB 可选：清理到目标占用 GB；未指定则用配置的 cleanup_threshold_gb。
+// v5.10.1 P1-FE-1: 后端清理可能耗时较长（filepath.Walk + 多次 os.Remove），
+// 后端 HTTP 超时为 2min，前端需对齐避免大仓库清理时 30s 默认超时"假失败"。
 export const cleanupStorage = (targetGB?: number) =>
-  post(apiUrl("/api/storage/cleanup"), targetGB ? { target_gb: targetGB } : {}).then(j<CleanupResult>);
+  post(apiUrl("/api/storage/cleanup"), targetGB ? { target_gb: targetGB } : {}, 120000).then(j<CleanupResult>);
 
 export function connectProgress(pid: number, onMsg: (m: ProgressMsg) => void, onOpen?: () => void, onAuthFail?: () => void): () => void {
   let ws: WebSocket | null = null;

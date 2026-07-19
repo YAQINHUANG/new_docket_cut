@@ -944,8 +944,8 @@ func (s *server) processImport(src *store.Source, path, hash string, pid int64) 
 		}
 	}
 
-	// v5.10: 导入完成后异步触发 LRU 清理（best-effort，避免长期运行后磁盘膨胀）
-	s.runCleanupAsync("import")
+	// v5.10.1: 移除导入后自动触发清理（回归 P-06 "系统不自动删除任何文件"）
+	// 清理仅通过手动 POST /api/storage/cleanup 端点触发
 }
 
 func (s *server) pubProgress(pid, sid int64, phase, status string) {
@@ -1324,8 +1324,7 @@ func (s *server) export(c *gin.Context) {
 	s.setExport(pid, &expState{Status: "done", File: file, Progress: 1.0})
 	s.pubProgress(pid, rec.ID, "export", "done")
 	success = true
-	// v5.10: 导出完成后异步触发 LRU 清理（best-effort，避免导出文件长期堆积）
-	s.runCleanupAsync("export")
+	// v5.10.1: 移除导出后自动触发清理（回归 P-06 "系统不自动删除任何文件"）
 })
 	c.JSON(http.StatusAccepted, gin.H{"status": "running", "export_id": rec.ID})
 }
@@ -2885,8 +2884,9 @@ func (s *server) storageCleanupHandler(c *gin.Context) {
 		DataDir:               s.d.DataDir,
 		MinFreeBytes:          s.d.MinFreeBytes,
 		CleanupThresholdBytes: cleanupThreshold,
-		StorageQuotaBytes:     s.d.StorageQuotaBytes,
-		ShouldDelete:          s.shouldDeleteCleanupFile,
+		// v5.10.1: cleanup.Config.StorageQuotaBytes 字段已删除（Run() 从未引用，死代码）。
+		// 配额由 api.Deps.StorageQuotaBytes 在 storage stats 端点单独报告。
+		ShouldDelete: s.shouldDeleteCleanupFile,
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Minute)
 	defer cancel()
@@ -2901,7 +2901,7 @@ func (s *server) storageCleanupHandler(c *gin.Context) {
 
 // tryRunCleanup 用互斥锁串行化清理执行 (v5.10 P1 修复)。
 // TryLock 失败时返回 Skipped=true，避免手动触发端点长时间阻塞。
-// 调用方包括：storageCleanupHandler（手动 POST）、runCleanupAsync（导入/导出后）、RunStartupCleanup（启动）。
+// v5.10.1: 仅手动 POST /api/storage/cleanup 调用（回归 P-06，移除自动触发）。
 func (s *server) tryRunCleanup(ctx context.Context, cfg cleanup.Config, reason string) (*cleanup.Result, error) {
 	if !s.cleanupMu.TryLock() {
 		log.Printf("tryRunCleanup (%s): already running, skipping", reason)
@@ -2909,41 +2909,6 @@ func (s *server) tryRunCleanup(ctx context.Context, cfg cleanup.Config, reason s
 	}
 	defer s.cleanupMu.Unlock()
 	return cleanup.Run(ctx, cfg)
-}
-
-// runCleanupAsync 异步触发 LRU 清理（best-effort，失败仅日志）。
-// 在导入/导出完成后调用，避免长期运行后磁盘膨胀。
-// 清理未配置（所有阈值=0）时直接跳过，不启动 goroutine。
-func (s *server) runCleanupAsync(reason string) {
-	if s.d.MinFreeBytes == 0 && s.d.CleanupThresholdBytes == 0 && s.d.StorageQuotaBytes == 0 {
-		return
-	}
-	s.goBackground(func() {
-		defer func() {
-			if r := recover(); r != nil {
-				log.Printf("runCleanupAsync (%s): panic recovered: %v", reason, r)
-			}
-		}()
-		ctx, cancel := s.jobContext(5 * time.Minute)
-		defer cancel()
-		cfg := cleanup.Config{
-			DataDir:               s.d.DataDir,
-			MinFreeBytes:          s.d.MinFreeBytes,
-			CleanupThresholdBytes: s.d.CleanupThresholdBytes,
-			StorageQuotaBytes:     s.d.StorageQuotaBytes,
-			ShouldDelete:          s.shouldDeleteCleanupFile,
-		}
-		// P1 修复：与手动触发共用互斥锁，避免并发清理冲突
-		result, err := s.tryRunCleanup(ctx, cfg, reason)
-		if err != nil {
-			log.Printf("runCleanupAsync (%s): error: %v", reason, err)
-			return
-		}
-		if !result.Skipped {
-			log.Printf("runCleanupAsync (%s): deleted=%d freed=%d bytes emergency=%v",
-				reason, result.DeletedFiles, result.FreedBytes, result.EmergencyMode)
-		}
-	})
 }
 
 // shouldDeleteCleanupFile 由 cleanup.Run 调用，判断文件是否可删除 (v5.10)。
@@ -2980,40 +2945,8 @@ func (s *server) shouldDeleteCleanupFile(category, absPath string) bool {
 	}
 }
 
-// RunStartupCleanup 在服务启动时执行一次磁盘清理 (v5.10)。
-// 由 main.go 在路由注册后调用；best-effort，失败仅日志。
-// 清理未配置时直接跳过；启动清理异步执行不阻塞主流程。
-func (s *Server) RunStartupCleanup() {
-	if s.d.MinFreeBytes == 0 && s.d.CleanupThresholdBytes == 0 && s.d.StorageQuotaBytes == 0 {
-		return
-	}
-	s.goBackground(func() {
-		defer func() {
-			if r := recover(); r != nil {
-				log.Printf("RunStartupCleanup: panic recovered: %v", r)
-			}
-		}()
-		ctx, cancel := s.jobContext(5 * time.Minute)
-		defer cancel()
-		cfg := cleanup.Config{
-			DataDir:               s.d.DataDir,
-			MinFreeBytes:          s.d.MinFreeBytes,
-			CleanupThresholdBytes: s.d.CleanupThresholdBytes,
-			StorageQuotaBytes:     s.d.StorageQuotaBytes,
-			ShouldDelete:          s.shouldDeleteCleanupFile,
-		}
-		// P1 修复：与手动/异步触发共用互斥锁，避免启动清理与导入后清理并发
-		result, err := s.tryRunCleanup(ctx, cfg, "startup")
-		if err != nil {
-			log.Printf("RunStartupCleanup: error: %v", err)
-			return
-		}
-		if !result.Skipped {
-			log.Printf("RunStartupCleanup: deleted=%d freed=%d bytes emergency=%v",
-				result.DeletedFiles, result.FreedBytes, result.EmergencyMode)
-		}
-	})
-}
+// v5.10.1: RunStartupCleanup 已移除（回归 P-06 "系统不自动删除任何文件"）
+// 清理仅通过手动 POST /api/storage/cleanup 端点触发
 
 // openHandler 检测项目是否被其他会话打开。force=true 时强制占用（覆盖他人锁）。
 func (s *server) openHandler(c *gin.Context) {

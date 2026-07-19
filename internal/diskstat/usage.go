@@ -1,6 +1,7 @@
 package diskstat
 
 import (
+	"log"
 	"os"
 	"path/filepath"
 )
@@ -74,9 +75,14 @@ func GetDataDirUsage(dataDir string) (*DataDirUsage, error) {
 		return u, statErr
 	}
 	// 磁盘剩余/总容量（跨平台）
+	// P1-BE-2: DiskStats 失败不再静默吞掉，记录警告日志便于诊断；
+	// Free/TotalDisk 保持 0 值，由调用方（如 cleanup.Run）检测 TotalDisk==0
+	// 时跳过紧急判断，避免假紧急清理误删用户近期文件。
 	if free, total, err := DiskStats(dataDir); err == nil {
 		u.Free = free
 		u.TotalDisk = total
+	} else {
+		log.Printf("warning: DiskStats(%q) failed: %v (Free/TotalDisk reported as 0)", dataDir, err)
 	}
 	// 遍历 dataDir 计算分类占用
 	// Walk 不跟随符号链接（默认行为），避免符号链接循环或越界

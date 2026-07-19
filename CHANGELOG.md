@@ -2,6 +2,63 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.10.1] - 2026-07-19
+
+### 对抗性审核修复：回归 P-06「系统不自动删除任何文件」+ 5 项 P1 修复
+
+**目标**：v5.10 实现了 LRU 自动清理并在启动/导入/导出后自动触发，违反需求文档 P-06「系统不自动删除任何文件；支持配额、引用计数、手动清理」。本轮回归 P-06，移除所有自动触发路径，仅保留手动 POST /api/storage/cleanup 端点；同时修复对抗性审核发现的 5 项 P1 后端/前端问题。
+
+#### P0 修复（需求回归）
+- **P0-回归-P-06** 移除启动清理（`cmd/server/main.go` `RunStartupCleanup` 调用）
+- **P0-回归-P-06** 移除导入后自动清理（`internal/api/api.go` `runCleanupAsync("import")` 调用）
+- **P0-回归-P-06** 移除导出后自动清理（`internal/api/api.go` `runCleanupAsync("export")` 调用）
+- **P0-回归-P-06** 移除 `RunStartupCleanup` 与 `runCleanupAsync` 函数本身（保留 `tryRunCleanup`/`shouldDeleteCleanupFile`/`storageCleanupHandler` 用于手动清理端点）
+- 保留手动 POST /api/storage/cleanup 端点（用户主动触发，符合 P-06「手动清理」）
+
+#### P1 修复（后端安全）
+- **P1-BE-1** `cleanup.Config.StorageQuotaBytes` 字段为死代码（`Run()` 从未引用），删除字段；配额由 `api.Deps.StorageQuotaBytes` 在 storage stats 端点单独报告
+- **P1-BE-2** `diskstat/usage.go` DiskStats 失败时不再静默吞掉错误，记录 warning 日志便于诊断；Free/TotalDisk 保持 0 值
+- **P1-BE-2** `cleanup.go` Run() 检测 `usage.TotalDisk==0`（DiskStats 失败）时跳过紧急模式，避免基于 Free=0 假紧急清理误删用户近期 export 文件
+- **P1-BE-3** `cleanup.go` Run() 使用 `filepath.EvalSymlinks` 解析 dataDir 符号链接，避免 dataDir 为符号链接时 `filepath.Walk` 不跟随导致 cleanup 静默失效
+- **P1-BE-4** `cleanup.go` `isPathWithinDir` 与 `api.go` 版本对齐：使用 `EvalSymlinks` 解析真实路径，防止通过 symlink 逃逸 dataDir 边界
+
+#### P1 修复（前端正确性）
+- **P1-FE-1** `web/src/api.ts` `cleanupStorage` 超时从默认 30s 提升至 120s，与后端 HTTP 超时 2min 对齐，避免大仓库清理时「假失败」
+
+#### 文档同步
+- CHANGELOG.md 补 v5.10.1 章节
+- AGENTS.md V92 修订记录 + 已完成功能 + 组件位置 + 已知限制
+- CLAUDE.md 同步至 v5.10.1
+- config.example.yaml 补 `storage_quota_gb` / `min_free_gb` / `cleanup_threshold_gb` 字段
+
+#### 验证
+- `go test ./... -short -count=1` ✅
+- `npx vitest run` ✅
+- `npx tsc --noEmit` ✅ 零错误
+- `npm run build` ✅
+- 真机测试 ✅
+
+## [v5.10] - 2026-07-19
+
+### 存储配额与 LRU 清理（手动触发）
+
+**目标**：实现 P-06「支持配额、引用计数、手动清理」的存储管理基础设施，包含 diskstat 占用统计、cleanup LRU 清理、前端 StoragePanel 可视化与手动清理触发。
+
+#### 新增功能
+- `internal/diskstat` 数据目录分类占用统计（proxy/strip/frames/file_frames/waveform/export/uploads/other）
+- `internal/cleanup` LRU 清理策略：export > 30 天 → frames → file_frames → waveform → strip → proxy（uploads 永不清理）
+- `internal/api` storage stats / details / cleanup 三个端点（POST /api/storage/cleanup 手动触发）
+- 前端 `StoragePanel` 组件：占用饼图、配额进度条、分类明细、手动清理按钮
+- 配置项：`storage_quota_gb` / `min_free_gb` / `cleanup_threshold_gb`（GB 单位，0=禁用）
+- 清理互斥锁 `cleanupMu.TryLock` 串行化，三层 recover 保护（cleanup.Run + tryRunCleanup + gin.Recovery）
+
+#### 已知问题（v5.10.1 修复）
+- ❌ 启动/导入/导出后自动触发清理违反 P-06 → v5.10.1 回归
+- ❌ DiskStats 静默失败可能误删 → v5.10.1 修复
+- ❌ dataDir 符号链接静默失效 → v5.10.1 修复
+- ❌ StorageQuotaBytes 死代码 → v5.10.1 清理
+- ❌ 前端超时不匹配 → v5.10.1 对齐
+
 ## [v5.9] - 2026-07-18
 
 ### 持续审查循环第 27 轮：v5.7/v5.8 补审 + 4 维度对抗性审查（2 P0 + 13 P1，16 修）

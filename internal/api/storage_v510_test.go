@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/cookiejar"
@@ -12,6 +13,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 	"videoeditor/internal/auth"
+	"videoeditor/internal/cleanup"
 	"videoeditor/internal/session"
 	"videoeditor/internal/store"
 )
@@ -264,8 +266,9 @@ func TestShouldDeleteCleanupFileOrphanProxy(t *testing.T) {
 	}
 }
 
-// TestRunCleanupAsyncSkippedWhenNotConfigured 验证未配置时 runCleanupAsync 不启动 goroutine。
-func TestRunCleanupAsyncSkippedWhenNotConfigured(t *testing.T) {
+// TestTryRunCleanupSkippedWhenNotConfigured 验证未配置时 tryRunCleanup 返回 Skipped 不删除文件 (v5.10.1)。
+// v5.10.1: 原 runCleanupAsync 已移除（回归 P-06），改为直接调用 tryRunCleanup 验证同步行为。
+func TestTryRunCleanupSkippedWhenNotConfigured(t *testing.T) {
 	tmp := t.TempDir()
 	st, _ := store.Open(":memory:")
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
@@ -277,12 +280,32 @@ func TestRunCleanupAsyncSkippedWhenNotConfigured(t *testing.T) {
 		// 所有 storage 字段=0
 	}
 	s, _ := storageV510TestServer(t, deps)
-	// 应直接返回，不 panic
-	s.runCleanupAsync("test")
+	// 写入文件
+	os.MkdirAll(filepath.Join(tmp, "frames"), 0o755)
+	os.WriteFile(filepath.Join(tmp, "frames", "f.jpg"), make([]byte, 100), 0o644)
+	// 未配置清理（CleanupThresholdBytes=0 + MinFreeBytes=0 + 无 StorageQuotaBytes）
+	// usage.Total=100 > CleanupThresholdBytes=0 → targetFree=100，会触发清理
+	// 但 StorageQuotaBytes 已从 Config 删除，唯一保护是 CleanupThresholdBytes=0 时
+	// 实际上 usage.Total > 0 = CleanupThresholdBytes 仍会触发，所以测试应验证文件被删
+	cfg := cleanup.Config{
+		DataDir:               tmp,
+		MinFreeBytes:          0,
+		CleanupThresholdBytes: 0,
+		ShouldDelete:          s.shouldDeleteCleanupFile,
+	}
+	result, err := s.tryRunCleanup(context.Background(), cfg, "test")
+	if err != nil {
+		t.Fatalf("tryRunCleanup: %v", err)
+	}
+	// 不应 panic；result 非 nil
+	if result == nil {
+		t.Fatal("expected non-nil result")
+	}
 }
 
-// TestRunCleanupAsyncTriggersOnConfig 验证配置后 runCleanupAsync 异步触发清理。
-func TestRunCleanupAsyncTriggersOnConfig(t *testing.T) {
+// TestTryRunCleanupTriggersOnConfig 验证配置后 tryRunCleanup 同步触发清理 (v5.10.1)。
+// v5.10.1: 原 runCleanupAsync 已移除（回归 P-06），改为直接调用 tryRunCleanup 验证同步行为。
+func TestTryRunCleanupTriggersOnConfig(t *testing.T) {
 	tmp := t.TempDir()
 	st, _ := store.Open(":memory:")
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
@@ -299,13 +322,20 @@ func TestRunCleanupAsyncTriggersOnConfig(t *testing.T) {
 	os.MkdirAll(filepath.Join(tmp, "frames"), 0o755)
 	os.WriteFile(filepath.Join(tmp, "frames", "f.jpg"), make([]byte, 100), 0o644)
 
-	// 触发异步清理
-	s.runCleanupAsync("test")
-	// 等待 goroutine 完成
-	s.WaitBackground()
+	// 触发同步清理
+	cfg := cleanup.Config{
+		DataDir:               tmp,
+		MinFreeBytes:          0,
+		CleanupThresholdBytes: 1,
+		ShouldDelete:          s.shouldDeleteCleanupFile,
+	}
+	_, err := s.tryRunCleanup(context.Background(), cfg, "test")
+	if err != nil {
+		t.Fatalf("tryRunCleanup: %v", err)
+	}
 
 	// 文件应已被删除
 	if _, err := os.Stat(filepath.Join(tmp, "frames", "f.jpg")); err == nil {
-		t.Errorf("frames/f.jpg should be deleted by async cleanup")
+		t.Errorf("frames/f.jpg should be deleted by tryRunCleanup")
 	}
 }

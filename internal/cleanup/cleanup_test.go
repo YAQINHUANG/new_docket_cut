@@ -98,7 +98,8 @@ func TestCleanupExportAgeLimit(t *testing.T) {
 		DataDir:              dir,
 		MinFreeBytes:         1,
 		CleanupThresholdBytes: 1,
-		// StorageQuotaBytes=0 + usage > threshold 触发普通清理
+		// v5.10.1: StorageQuotaBytes 字段已删除（cleanup.Config 死代码）；
+		// 配额由 api.Deps.StorageQuotaBytes 在 storage stats 端点单独报告。
 	}
 	// 让普通模式触发：MinFreeBytes=1（远小于实际 free），不触发紧急
 	// usage=800 > threshold=1，触发普通清理

@@ -87,12 +87,12 @@ func main() {
 		CORSAllowedOrigins: cfg.Server.CORSAllowedOrigins, // v1.5 切片50：CORS 允许的 origin 列表
 		CookieSameSite:    cfg.Auth.CookieSameSite,        // v1.5 切片50：Cookie SameSite 策略
 		// v5.10: 存储配额与 LRU 清理配置（GB → Bytes 转换）
-		StorageQuotaBytes:     int64(cfg.Server.StorageQuotaGB) * 1024 * 1024 * 1024,
-		MinFreeBytes:          int64(cfg.Server.MinFreeGB) * 1024 * 1024 * 1024,
-		CleanupThresholdBytes: int64(cfg.Server.CleanupThresholdGB) * 1024 * 1024 * 1024,
-	})
-	// v5.10: 启动时执行一次磁盘清理（best-effort，异步执行不阻塞监听）
-	apiSrv.RunStartupCleanup()
+	// v5.10.1: 移除自动触发（回归 P-06），配置仅用于手动 POST /api/storage/cleanup
+	StorageQuotaBytes:     int64(cfg.Server.StorageQuotaGB) * 1024 * 1024 * 1024,
+	MinFreeBytes:          int64(cfg.Server.MinFreeGB) * 1024 * 1024 * 1024,
+	CleanupThresholdBytes: int64(cfg.Server.CleanupThresholdGB) * 1024 * 1024 * 1024,
+})
+	// v5.10.1: RunStartupCleanup 已移除（回归 P-06 "系统不自动删除任何文件"）
 	mux := http.NewServeMux()
 	mux.Handle("/api/", h)
 	mux.Handle("/files/", h)

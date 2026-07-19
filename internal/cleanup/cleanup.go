@@ -1,4 +1,7 @@
-// Package cleanup 实现 dataDir 的 LRU 自动清理策略 (v5.10)。
+// Package cleanup 实现 dataDir 的 LRU 清理策略 (v5.10)。
+//
+// v5.10.1: 仅由手动 POST /api/storage/cleanup 端点触发，启动/导入/导出后不再自动调用
+// （回归需求文档 P-06「系统不自动删除任何文件」）。
 //
 // 清理优先级（从低到高保留价值）：
 //  1. export/ 中超过 30 天的导出文件（紧急模式跳过 30 天限制）
@@ -7,11 +10,12 @@
 //  4. waveform/ 波形数据（可重新生成，需 ShouldDelete 校验防误删活跃源）
 //  5. strip/ 条带缩略图（可重新生成，需 ShouldDelete 校验）
 //  6. proxy/ 代理视频文件（可重新生成但成本高，需 ShouldDelete 校验，最后清理）
-//  7. uploads/ 上传源文件（永不自动清理）
+//  7. uploads/ 上传源文件（永不清理）
 //
 // 安全保证：
-//   - 路径穿越校验：所有删除路径必须在 dataDir 内
+//   - 路径穿越校验：所有删除路径必须在 dataDir 内（EvalSymlinks 解析符号链接）
 //   - 共享文件保护：通过 ShouldDelete 回调由调用方实现 DB 校验
+//   - DiskStats 失败保护：TotalDisk==0 时不触发紧急模式，避免假清理误删活跃文件
 //   - recover 保护：所有清理操作 defer recover，不因清理失败导致主流程崩溃
 //   - context 取消：长时间清理支持 context 取消
 package cleanup
@@ -37,12 +41,11 @@ const exportRetentionAge = 30 * 24 * time.Hour
 type Config struct {
 	DataDir string
 	// MinFreeBytes 最小剩余空间阈值，低于此值触发紧急清理（跳过 30 天限制）。
+	// 当 DiskStats 失败（usage.TotalDisk==0）时，紧急模式被跳过，
+	// 避免基于 Free=0 的假紧急清理误删用户近期 export 文件 (P1-BE-2)。
 	MinFreeBytes int64
 	// CleanupThresholdBytes 清理触发阈值，dataDir 占用超过此值触发 LRU 清理。
 	CleanupThresholdBytes int64
-	// StorageQuotaBytes 存储配额上限，0=不限制。
-	// 配额启用时，dataDir 占用超过配额的 (quota - threshold) 也触发清理。
-	StorageQuotaBytes int64
 	// ShouldDelete 由调用方提供的回调，用于判断文件是否可删除。
 	// 返回 false 时跳过该文件（如 proxy 文件对应的 source 仍在 DB 中）。
 	// nil = 始终允许删除（仅按分类规则和年龄判断）。
@@ -104,10 +107,18 @@ func Run(ctx context.Context, cfg Config) (result *Result, err error) {
 	result = &Result{Categories: make(map[string]CategoryStats)}
 
 	// 配置校验：dataDir 必须存在
+	// P1-BE-3: 使用 EvalSymlinks 解析符号链接，避免 dataDir 为符号链接时
+	// filepath.Walk 不跟随导致 cleanup 静默失效（参考 filepath.Walk 默认不跟随 symlink）。
 	dataAbs, absErr := filepath.Abs(cfg.DataDir)
 	if absErr != nil {
 		result.Reason = fmt.Sprintf("invalid data_dir: %v", absErr)
 		return result, absErr
+	}
+	if resolved, evalErr := filepath.EvalSymlinks(dataAbs); evalErr == nil {
+		dataAbs = resolved
+	} else {
+		// EvalSymlinks 失败时（如路径不存在），fallthrough 到 Stat 检查并返回明确错误
+		log.Printf("cleanup: EvalSymlinks(%q) failed: %v (fallthrough to Stat)", dataAbs, evalErr)
 	}
 	if info, statErr := os.Stat(dataAbs); statErr != nil || !info.IsDir() {
 		result.Reason = fmt.Sprintf("data_dir not accessible: %v", statErr)
@@ -124,11 +135,16 @@ func Run(ctx context.Context, cfg Config) (result *Result, err error) {
 	// 判断是否需要清理
 	emergency := false
 	var targetFree int64 // 需要释放的字节数
-	if usage.Free < cfg.MinFreeBytes {
+	// P1-BE-2: DiskStats 失败时 usage.TotalDisk==0 且 usage.Free==0，
+	// 此时不能基于 Free==0 触发紧急模式（会误删用户近期 export 文件）。
+	// 仅在 TotalDisk>0 时（即 DiskStats 成功）才允许紧急模式判断。
+	if usage.TotalDisk > 0 && usage.Free < cfg.MinFreeBytes {
 		// 紧急模式：剩余空间低于阈值，需释放 (deficit + 10% buffer) 以恢复到 MinFreeBytes 以上
 		emergency = true
 		deficit := cfg.MinFreeBytes - usage.Free
 		targetFree = deficit + deficit/10
+	} else if usage.TotalDisk == 0 && cfg.MinFreeBytes > 0 {
+		log.Printf("cleanup: skip emergency mode, DiskStats unavailable (TotalDisk=0, MinFreeBytes=%d)", cfg.MinFreeBytes)
 	}
 	// 超清理阈值（无论是否配额）：释放到 CleanupThresholdBytes 以下
 	if usage.Total > cfg.CleanupThresholdBytes {
@@ -204,7 +220,11 @@ func Run(ctx context.Context, cfg Config) (result *Result, err error) {
 //  4. waveform/
 //  5. strip/
 //  6. proxy/
-// uploads/ 不收集（永不自动清理）
+// uploads/ 不收集（永不清理）
+//
+// P1-BE-3: dataDir 已由 Run() 中 EvalSymlinks 解析为真实路径，
+// 子目录通过 filepath.Join 拼接得到真实路径，filepath.Walk 默认不跟随 symlink
+// 但 dataDir 本身已是真实路径，故不会出现"dataDir 为 symlink 时静默失效"。
 func collectCandidates(ctx context.Context, dataDir string, emergency bool) []fileEntry {
 	var out []fileEntry
 	// 按优先级顺序收集
@@ -231,6 +251,8 @@ func collectCandidates(ctx context.Context, dataDir string, emergency bool) []fi
 				return nil
 			}
 			// 路径穿越校验：确保文件在 dataDir 内（防御性，正常情况下不会越界）
+			// P1-BE-4: 与 api.go isPathWithinDir 保持一致，使用 EvalSymlinks 解析真实路径，
+			// 防止通过符号链接逃逸 dataDir 边界。
 			if !isPathWithinDir(path, dataDir) {
 				log.Printf("cleanup: skip path outside dataDir: %q", path)
 				return nil
@@ -255,10 +277,19 @@ func collectCandidates(ctx context.Context, dataDir string, emergency bool) []fi
 }
 
 // isPathWithinDir 判断 path 是否在 dir 之内（含等于）。
-// 与 api.go isPathWithinDir 语义一致，用于路径穿越防护。
+// P1-BE-4: 与 api.go isPathWithinDir 语义一致，使用 EvalSymlinks 解析符号链接，
+// 防止通过 symlink 逃逸 dataDir 边界。EvalSymlinks 失败时降级为 filepath.Clean 比较
+// （保持原有行为，避免破坏正常场景）。
 func isPathWithinDir(path, dir string) bool {
 	p := filepath.Clean(path)
 	d := filepath.Clean(dir)
+	// 尝试解析符号链接得到真实路径
+	if realPath, err := filepath.EvalSymlinks(p); err == nil {
+		p = realPath
+	}
+	if realDir, err := filepath.EvalSymlinks(d); err == nil {
+		d = realDir
+	}
 	if p == d {
 		return true
 	}
