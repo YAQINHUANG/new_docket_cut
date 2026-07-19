@@ -2,6 +2,50 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.14] - 2026-07-20
+
+### P-07 导出任务取消与失败恢复 预研阶段
+
+**目标**：在 v5.13 P2 收尾完成后，进入 P-07「导出任务取消与失败恢复」的预研阶段。本阶段不实现任何业务代码，仅产出一份决策型规格设计文档，供 v5.15+ 实现阶段引用。
+
+#### 产出物
+
+- **规格文档**：`docs/superpowers/plans/2026-07-20-v5.14-p07-export-cancel-recovery-research.md`
+  - §1 R1 取消机制后端设计（双信号组合方案：context.CancelFunc + per-export channel + SIGTERM→SIGKILL 优雅终止）
+  - §2 R2 取消机制前端设计（红色取消按钮+确认弹窗+取消中状态+cancelled 展示）
+  - §3 R3 失败原因持久化设计（exports 表新增 error_code/last_error/finished_at/retry_count/progress 字段 + 错误分类函数）
+  - §4 R4 进度持久化与崩溃恢复设计（v5.15 做 A+D 最小方案：running→failed/interrupted + progress 节流持久化 + 启动恢复终态；resume 推迟到 v5.16+）
+  - §5 R5 重试机制持久化设计（保留自动重试+持久化 retry_count+前端展示「第 N 次重试中」）
+  - §6 R6 并发互斥粒度优化（v5.15 做 B：POST 新导出自动取消旧的，替代 409；ExportID guard 防覆盖）
+  - §7 R7 前端轮询超时与状态一致性（WS 推送为主+轮询兜底+移除前端硬超时失败+10 分钟无进展弹窗）
+  - §8 R8 与 v5.13 transferCancelCh 模式对比（幂等 close/mutex/defer 清理模式直接复用；双信号+per-export map+进程信号为新设计）
+  - §9 工程约束 + §10 完成标准 + §11 v5.15 实现路线图建议
+  - 附录 A：DB 迁移 SQL 草案
+  - 附录 B：API 扩展草案（新增 POST /api/exports/:eid/cancel + 响应字段扩展 + WS 消息扩展）
+  - 附录 C：状态机图
+
+#### v5.15 MVP 范围推荐
+
+| 优先级 | 任务 | 对应研究项 |
+|---|---|---|
+| P0 | DB schema 迁移 + cancel 端点 + 错误分类 + progress 持久化 + 前端取消按钮/弹窗 + 自动取消旧导出 + 单元测试 | R1-R6 |
+| P1 | 前端失败展示升级 + 重试状态展示 + WS 推送进度 + 移除前端硬超时 + 启动恢复终态 | R3-R7 |
+
+#### 推迟到 v5.16+
+
+- 断点续编（resume）：ffmpeg -segment/concat 方案 POC
+- 并发多版本导出（per-export 状态列表 UI）
+- 独立 export_errors 表
+- 动态超时计算
+- WS 推送完善（主推送，轮询完全退避为兜底）
+
+#### 本阶段约束
+
+- **无功能变更**：不修改 api.go/store.go/ExportPage.tsx 等业务文件
+- **无 DB 迁移**：SQL 仅写在文档中作为示例
+- **向后兼容**：所有设计考虑旧客户端兼容
+- **文档同步**：AGENTS.md V100 / CLAUDE.md V100 / CHANGELOG.md v5.14
+
 ## [v5.13] - 2026-07-19
 
 ### P2 收尾 + 可观测性增强（5 P2 + 2 P3）
