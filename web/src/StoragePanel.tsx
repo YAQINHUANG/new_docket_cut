@@ -7,7 +7,7 @@
 // v5.12.1 P1-doc-1 修复：对齐规格文档 4 类（不含 file_frames）
 
 import { memo, useEffect, useState, useCallback, useRef } from "react";
-import { getStorage, deleteOrphanSource, getStorageDetails, cleanupStorage, transferStorage, type OrphanItem, type StorageDetails, type StorageCategory, type StorageTransferCategory } from "./api";
+import { getStorage, deleteOrphanSource, getStorageDetails, cleanupStorage, transferStorage, cancelTransferStorage, type OrphanItem, type StorageDetails, type StorageCategory, type StorageTransferCategory } from "./api";
 
 interface StoragePanelProps {
   projectId: number;
@@ -46,6 +46,31 @@ const CATEGORY_LABELS: Record<StorageCategory, string> = {
 // 分类显示顺序（按可清理优先级从高到低，便于用户判断清理价值）
 const CATEGORY_ORDER: StorageCategory[] = ["export", "frames", "file_frames", "waveform", "strip", "proxy", "uploads", "other"];
 
+// v5.13 P3-2: 转移历史本地缓存常量与类型（localStorage 持久化，最多 10 条 LRU）
+// 设计：每次转移成功后追加一条历史记录，UI 显示「最近转移」折叠面板（默认折叠）。
+// 持久化到 localStorage key `storage_transfer_history_<projectId>`，切项目时加载对应历史。
+// 隐私模式 localStorage 禁用时降级为内存数组（try-catch 包裹所有 localStorage 操作）。
+// 历史 LRU 淘汰：超过 10 条时丢弃最旧记录（unshift 新记录到队首，pop 最旧）。
+const STORAGE_HISTORY_MAX = 10;
+
+// TransferHistoryEntry: 转移历史单条记录
+// 字段说明：
+//   - timestamp: 转移完成时间戳（Date.now()）
+//   - category: 转移分类（proxy|strip|waveform|frames）；多分类合并时用「+」连接
+//   - targetDir: 目标目录绝对路径
+//   - transferred: 成功转移文件数
+//   - failed: 失败文件数（含截断计数）
+//   - dbError: DB 更新是否出错
+// localStorage 兼容：旧客户端无此字段时不显示历史面板，向后兼容。
+type TransferHistoryEntry = {
+  timestamp: number;
+  category: string;
+  targetDir: string;
+  transferred: number;
+  failed: number;
+  dbError: boolean;
+};
+
 export const StoragePanel = memo(function StoragePanel({ projectId, online, onError, onSuccess }: StoragePanelProps) {
   // 初始值 -1 表示未知，避免首次加载前显示 0.0% 误导（与后端 free_ratio=-1 语义一致）
   const [freeRatio, setFreeRatio] = useState(-1);
@@ -75,6 +100,68 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
   // handleCleanupClick 是 async 函数，await getStorageDetails() 期间 cleanupEstimate/cleanupRunning 均未 set，
   // 现有守卫完全失效，用户可连点触发多个并发请求。
   const cleanupFetchingRef = useRef(false);
+
+  // v5.13 P2-5: 转移取消守卫
+  // transferCancelRef 防止取消按钮双击：用户点击「取消转移」后立即 disable，等待 cancelTransferStorage 返回。
+  // 取消信号发送后 transferStorage 的 await 仍需等待后端 Walk 回调检测到信号后退出（可能耗数毫秒到数秒），
+  // 此期间按钮显示「取消中…」禁用状态，避免重复发送 cancel 请求。
+  const transferCancelRef = useRef(false);
+  // transferCanceling: cancel API 进行中状态（用于按钮显示「取消中…」文案）
+  const [transferCanceling, setTransferCanceling] = useState(false);
+
+  // v5.13 P3-2: 转移历史本地缓存（localStorage 持久化，最多 STORAGE_HISTORY_MAX 条 LRU）
+  // 设计：每次转移成功后追加一条历史记录，UI 显示「最近转移」折叠面板（默认折叠）。
+  // 持久化到 localStorage key `storage_transfer_history_<projectId>`，切项目时加载对应历史。
+  // 隐私模式 localStorage 禁用时降级为内存数组（try-catch 包裹所有 localStorage 操作）。
+  // 历史 LRU 淘汰：超过 STORAGE_HISTORY_MAX 条时丢弃最旧记录（unshift 新记录到队首，pop 最旧）。
+  const storageHistoryKey = `storage_transfer_history_${projectId}`;
+  const [transferHistory, setTransferHistory] = useState<TransferHistoryEntry[]>([]);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
+
+  // loadTransferHistory: 从 localStorage 加载对应项目的历史记录（P3-2）
+  // 隐私模式 localStorage 禁用时 try-catch 降级为空数组，不抛异常。
+  // JSON.parse 失败也降级为空数组（旧版本数据格式可能不兼容）。
+  const loadTransferHistory = useCallback((key: string): TransferHistoryEntry[] => {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      // 过滤无效条目（防止旧版本数据格式异常）
+      return parsed.filter((e: unknown): e is TransferHistoryEntry => {
+        if (typeof e !== "object" || e === null) return false;
+        const entry = e as Record<string, unknown>;
+        return typeof entry.timestamp === "number" &&
+          typeof entry.category === "string" &&
+          typeof entry.targetDir === "string" &&
+          typeof entry.transferred === "number" &&
+          typeof entry.failed === "number";
+      });
+    } catch {
+      // 隐私模式禁用 localStorage 或 JSON.parse 失败 → 降级为空数组
+      return [];
+    }
+  }, []);
+
+  // saveTransferHistory: 保存历史记录到 localStorage（P3-2）
+  // 隐私模式或 QuotaExceededError 时 try-catch 静默失败，仅保留内存数组。
+  const saveTransferHistory = useCallback((key: string, history: TransferHistoryEntry[]): void => {
+    try {
+      localStorage.setItem(key, JSON.stringify(history));
+    } catch {
+      // QuotaExceededError 或隐私模式禁用 localStorage → 静默降级，仅保留内存数组
+    }
+  }, []);
+
+  // 切项目时加载对应历史（P3-2）
+  useEffect(() => {
+    const history = loadTransferHistory(storageHistoryKey);
+    if (mountedRef.current) {
+      setTransferHistory(history);
+      setHistoryExpanded(false); // 切项目时折叠历史面板
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
 
   // v5.12.2 P1-4 修复：弹窗焦点管理（aria-modal 契约）
   // 打开时自动聚焦弹窗，关闭时恢复焦点到触发按钮
@@ -144,15 +231,18 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
   // 对抗性审查 B8：切换项目时复位二次确认态，避免误操作新项目的孤儿源。
   // v5.11: 同时复位预估弹窗状态。v5.12: 同时复位转移弹窗状态。
   // v5.12.2 P1-8 修复：同时复位 running 状态与 ref，避免跨项目状态泄漏（A 项目清理中切到 B 仍显示清理中）。
+  // v5.13 P2-5: 同时复位取消状态与 ref（避免 A 项目取消中切到 B 仍显示取消中）。
   useEffect(() => {
     setConfirmingId(null);
     setCleanupEstimate(null);
     setTransferDialog(null);
     setCleanupRunning(false);
     setTransferRunning(false);
+    setTransferCanceling(false);
     cleanupRunningRef.current = false;
     transferRunningRef.current = false;
     cleanupFetchingRef.current = false;
+    transferCancelRef.current = false;
   }, [projectId]);
 
   // v5.12.2 P1-4 修复：弹窗焦点管理（aria-modal 契约）
@@ -409,23 +499,37 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
     let totalFiles = 0;
     let totalBytes = 0;
     let totalUpdated = 0;
+    let totalFailed = 0;
     let dbError = false;
     const failedCats: string[] = [];
+    // v5.13 P3-2: 跟踪本次转移成功的分类列表，用于历史记录 category 字段
+    // 转移失败（无成功分类）→ 不追加到历史；至少一个分类成功才追加
+    const successCats: string[] = [];
     try {
       for (const cat of selectedCats) {
         try {
           const result = await transferStorage(cat, trimmed);
           if (mountedRef.current) {
-            totalFiles += result.transferred_files ?? 0;
+            const transferred = result.transferred_files ?? 0;
+            totalFiles += transferred;
             totalBytes += result.transferred_bytes ?? 0;
             totalUpdated += result.updated_sources ?? 0;
             if (result.db_update_error) dbError = true;
             // v5.12.2 P1-7 修复：failed_files 防御性 fallback
             // 后端 JSON.parse 失败时 api.ts j() 返回 {}，result.failed_files 为 undefined
             const failedFiles = Array.isArray(result.failed_files) ? result.failed_files : [];
+            totalFailed += failedFiles.length;
             if (failedFiles.length > 0) {
-              failedCats.push(`${cat}: ${failedFiles.length} 个失败`);
+              // v5.13 P2-1: 消费 failed_files_truncated 字段
+              // 后端超 1000 条会截断 failed_files 数组并通过 failed_files_truncated 字段告知前端截断数；
+              // 0 或 undefined 表示无截断；> 0 时 toast 追加「(已截断 N 条)」提示用户。
+              const truncated = result.failed_files_truncated ?? 0;
+              const truncatedSuffix = truncated > 0 ? `（已截断 ${truncated} 条）` : "";
+              failedCats.push(`${cat}: ${failedFiles.length} 个失败${truncatedSuffix}`);
             }
+            // v5.13 P3-2: 记录成功分类（transferred > 0 或无失败均为成功）
+            // category 在成功调用 API 且无异常时视为成功（即使 transferred=0 也算成功调用）
+            successCats.push(cat);
           }
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
@@ -459,6 +563,22 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
         // 有成功（含部分失败）：走 onSuccess 绿色通道
         onSuccess?.(parts.join("；"));
       }
+      // v5.13 P3-2: 转移成功后追加到历史记录（仅当至少一个分类成功时）
+      // 失败的转移（API 全部抛异常或全部失败）不追加历史
+      if (successCats.length > 0 && mountedRef.current) {
+        const entry: TransferHistoryEntry = {
+          timestamp: Date.now(),
+          category: successCats.join("+"),
+          targetDir: trimmed,
+          transferred: totalFiles,
+          failed: totalFailed,
+          dbError,
+        };
+        // LRU 策略：新记录插入队首，超 STORAGE_HISTORY_MAX 时丢弃最旧
+        const newHistory = [entry, ...transferHistory].slice(0, STORAGE_HISTORY_MAX);
+        setTransferHistory(newHistory);
+        saveTransferHistory(storageHistoryKey, newHistory);
+      }
     } catch (e) {
       // v5.12.2 P2-2 修复：外层 catch 防御 refresh 等异常冒泡到 React 错误边界
       const msg = e instanceof Error ? e.message : String(e);
@@ -467,13 +587,45 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       transferRunningRef.current = false;
       if (mountedRef.current) setTransferRunning(false);
     }
-  }, [online, transferDialog, cleanupRunning, refresh, onError, onSuccess]);
+  }, [online, transferDialog, cleanupRunning, refresh, onError, onSuccess, transferHistory, storageHistoryKey, saveTransferHistory]);
 
-  // 取消转移：关闭弹窗
+  // 取消转移：关闭弹窗（仅在弹窗打开且未开始转移时可用）
   const handleCancelTransfer = useCallback(() => {
-    if (transferRunningRef.current) return; // 转移进行中不允许取消
+    if (transferRunningRef.current) return; // 转移进行中不允许取消（仅可走 handleCancelRunningTransfer）
     if (mountedRef.current) setTransferDialog(null);
   }, []);
+
+  // v5.13 P2-5: 取消进行中的转移任务（用户主动中止长耗时转移）
+  // 调用 POST /api/storage/transfer/cancel 后端 close(transferCancelCh)，
+  // Walk 回调检测到信号立即 return filepath.SkipAll；已转移文件保留不回滚。
+  // 取消信号发送后 transferStorage 的 await 仍需等待后端响应（可能耗数秒），
+  // 此期间按钮显示「取消中…」禁用状态，避免重复发送 cancel 请求。
+  // transferCancelRef 防双击守卫（与 exportingRef 模式一致）。
+  const handleCancelRunningTransfer = useCallback(async () => {
+    // 防双击：cancel 请求进行中时忽略后续点击
+    if (transferCancelRef.current) return;
+    if (!transferRunningRef.current) return; // 无转移进行中，不应显示按钮
+    transferCancelRef.current = true;
+    if (mountedRef.current) setTransferCanceling(true);
+    try {
+      await cancelTransferStorage();
+      // 成功提示用户取消信号已发送，等待转移响应返回后 toast 会更新最终结果
+      if (mountedRef.current) {
+        onSuccess?.("已发送取消信号，等待转移中止...");
+      }
+    } catch (e) {
+      // 409 表示无转移进行中（可能刚结束），其他错误显示具体消息
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.includes("no transfer in progress") || msg.includes("HTTP 409")) {
+        // 转移刚结束，无需提示错误
+      } else {
+        onError?.("取消转移失败: " + msg);
+      }
+    } finally {
+      transferCancelRef.current = false;
+      if (mountedRef.current) setTransferCanceling(false);
+    }
+  }, [onError, onSuccess]);
 
   // v5.10: 配额进度条计算
   const quotaBytes = details?.storage_quota_bytes ?? 0;
@@ -592,7 +744,99 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
         <div style={{ color: "#666", fontSize: 11, marginTop: 4 }}>
           手动转移 proxy/strip/waveform/frames 到 HDD（保留文件，DB 路径自动更新）
         </div>
+        {/* v5.13 P2-5: 转移进行中显示「取消转移」按钮，用户主动中止长耗时转移 */}
+        {transferRunning && (
+          <button
+            onClick={handleCancelRunningTransfer}
+            disabled={transferCanceling}
+            aria-label="取消转移中（已转移文件保留，剩余文件保持原位置）"
+            data-testid="transfer-cancel-running-button"
+            style={{
+              marginTop: 6,
+              padding: "6px 12px",
+              minHeight: 32,
+              fontSize: 12,
+              borderRadius: 4,
+              border: "1px solid #b00020",
+              background: transferCanceling ? "#555" : "#5a1a1a",
+              color: "#eee",
+              cursor: transferCanceling ? "not-allowed" : "pointer",
+              width: "100%",
+            }}
+          >
+            {transferCanceling ? "取消中…" : "取消转移"}
+          </button>
+        )}
       </div>
+
+      {/* v5.13 P3-2: 转移历史本地缓存（折叠面板，默认折叠） */}
+      {transferHistory.length > 0 && (
+        <div style={{ marginBottom: 12 }}>
+          <button
+            type="button"
+            onClick={() => setHistoryExpanded(!historyExpanded)}
+            aria-expanded={historyExpanded}
+            aria-label="展开/折叠最近转移历史"
+            data-testid="transfer-history-toggle"
+            style={{
+              padding: "4px 10px",
+              minHeight: 28,
+              fontSize: 11,
+              borderRadius: 4,
+              border: "1px solid #444",
+              background: "#2a2a2a",
+              color: "#bbb",
+              cursor: "pointer",
+              width: "100%",
+              textAlign: "left",
+            }}
+          >
+            {historyExpanded ? "▼" : "▶"} 最近转移（{transferHistory.length} 条）
+          </button>
+          {historyExpanded && (
+            <div
+              data-testid="transfer-history-panel"
+              style={{
+                marginTop: 4,
+                padding: 8,
+                background: "#1a1a1a",
+                border: "1px solid #333",
+                borderRadius: 4,
+                fontSize: 11,
+                color: "#aaa",
+                maxHeight: 200,
+                overflowY: "auto",
+              }}
+            >
+              {transferHistory.map((entry, idx) => {
+                const date = new Date(entry.timestamp);
+                const timeStr = date.toLocaleString("zh-CN", { hour12: false });
+                const dbErrorTag = entry.dbError ? " ⚠DB错误" : "";
+                const failedTag = entry.failed > 0 ? ` 失败${entry.failed}` : "";
+                return (
+                  <div
+                    key={`${entry.timestamp}-${idx}`}
+                    data-testid={`transfer-history-item-${idx}`}
+                    style={{
+                      padding: "3px 0",
+                      borderBottom: idx < transferHistory.length - 1 ? "1px solid #2a2a2a" : "none",
+                    }}
+                  >
+                    <span style={{ color: "#888" }}>{timeStr}</span>{" "}
+                    <span style={{ color: "#4a8c4a" }}>{entry.category}</span>{" "}
+                    <span style={{ color: "#ddd" }}>→ {entry.transferred} 个</span>
+                    {failedTag && <span style={{ color: "#d4a017" }}>{failedTag}</span>}
+                    {dbErrorTag && <span style={{ color: "#b00020" }}>{dbErrorTag}</span>}
+                    <div style={{ color: "#666", fontSize: 10, marginTop: 2, wordBreak: "break-all" }}>
+                      {entry.targetDir}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* v5.12 P-06: 转移到 HDD 弹窗 */}
       {transferDialog && (

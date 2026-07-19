@@ -489,10 +489,14 @@ export type StorageTransferCategory = "proxy" | "strip" | "waveform" | "frames";
 
 // StorageTransferResult /api/storage/transfer 返回结构（与后端 handler 响应体对齐）
 // v5.12.1 新增 updated_sources / db_update_error 字段（对齐规格文档 §2.4 + 后端事务化更新）
+// v5.13 P2-1: 新增 failed_files_truncated 字段消费（后端 v5.12.2 已实现，超 1000 条截断计数）
 export type StorageTransferResult = {
   transferred_files: number;
   transferred_bytes: number;
   failed_files: string[];
+  // failed_files_truncated 表示 failed_files 数组因超过 1000 项上限被截断的数量；
+  // 0 或 undefined 表示无截断；> 0 时前端应在 toast 中追加「(已截断 N 条)」提示用户。
+  failed_files_truncated?: number;
   updated_sources: number;
   db_update_error: boolean;
 };
@@ -502,6 +506,14 @@ export type StorageTransferResult = {
 // 后端 filepath.Walk + os.Rename 可能耗时较长，前端超时 130s 对齐 cleanupStorage。
 export const transferStorage = (category: StorageTransferCategory, targetDir: string) =>
   post(apiUrl("/api/storage/transfer"), { category, target_dir: targetDir }, 130000).then(j<StorageTransferResult>);
+
+// cancelTransferStorage 取消进行中的转移任务 (v5.13 P2-5)。
+// 后端 close(transferCancelCh) 后 Walk 回调检测到信号立即 return filepath.SkipAll，
+// 已转移文件保留在 target_dir 不回滚；未转移文件保留在源位置。
+// 多次调用幂等（已取消时仍返回 200）；无转移进行时返回 409。
+// 短超时 10s（仅发送 close 信号，不阻塞用户）。
+export const cancelTransferStorage = () =>
+  post(apiUrl("/api/storage/transfer/cancel"), {}, 10000).then(j<{ ok: boolean; canceled: boolean }>);
 
 export function connectProgress(pid: number, onMsg: (m: ProgressMsg) => void, onOpen?: () => void, onAuthFail?: () => void): () => void {
   let ws: WebSocket | null = null;

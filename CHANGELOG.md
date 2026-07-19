@@ -2,6 +2,95 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.13] - 2026-07-19
+
+### P2 收尾 + 可观测性增强（5 P2 + 2 P3）
+
+**目标**：v5.12.2 三轮对抗性审核闭环后识别出 5 项 P2 级技术债与 2 项 P3 级非功能性增强，本轮统一收尾避免技术债累积进入 P-07 阶段。
+
+#### P2 修复（技术债收尾）
+
+- **P2-1 failed_files_truncated 前端消费**（`web/src/api.ts` + `web/src/StoragePanel.tsx`）
+  - 问题：v5.12.2 后端已实现 `failed_files_truncated` 字段（超 1000 条截断计数），但前端未消费，用户无法感知「失败列表已被截断」
+  - 修复：`StorageTransferResult` 类型新增 `failed_files_truncated?: number`；`handleConfirmTransfer` 在 `failedCats` 中追加 `（已截断 N 条）` 提示
+  - 测试：`StoragePanel.test.tsx` 新增 `v5.13-1` 测试，mock 返回 `failed_files_truncated=5` 验证 toast 包含「已截断」
+
+- **P2-2 pathInAllowedDirs 函数提取到 helpers.go**（`internal/api/helpers.go`）
+  - 问题：`api.go` 中 `pathInAllowedDirs(target, dataDir, externalDirs)` 模式多处重复实现，未来扩展新写操作时易遗漏
+  - 修复：提取为 helpers.go 纯函数 `pathInAllowedDirs(path string, dataDir string, externalDirs []string) bool` + `pathInExternalDirsOnly(path string, externalDirs []string) bool`（仅校验白名单不含 DataDir，用于转移目标校验）
+  - 测试：`helpers_test.go` 新增 `TestPathInAllowedDirs`（11 个子用例）+ `TestPathInExternalDirsOnly`（5 个子用例），覆盖 dataDir 内/外、ExternalStorageDirs 内/外、空 ExternalStorageDirs、符号链接场景
+
+- **P2-3 copyFile 跨设备错误识别优化**（`internal/api/api.go` `storageTransferHandler`）
+  - 问题：v5.12.2 `copyFile` fallback 仅在 `os.Rename` 失败时触发，但未区分「跨设备」错误（EXDEV）与「权限」错误。权限错误时尝试 copy+delete 会再次失败，浪费 IO 与日志噪声
+  - 修复：新增 `shouldFallbackToCopy(err error) bool` 纯函数检查 `errors.Is(err, syscall.EXDEV)`，仅跨设备时 fallback；其他错误直接 `appendFailed` 并输出 `rename failed (non-EXDEV, skip copy fallback)` 日志
+  - 测试：`storage_v513_transfer_test.go` 新增 `TestShouldFallbackToCopy`（4 子用例：EXDEV/权限/nil/其他）+ `TestStorageTransferHandlerNonExdevSkipsFallback`
+
+- **P2-4 转移完成后 refresh 时机优化**（`web/src/StoragePanel.tsx` `handleConfirmTransfer`）
+  - 问题：v5.12.2 `handleConfirmTransfer` 在 `for cat of selectedCats` 循环中每个分类都调用 `refresh()`，多次刷新导致 UI 闪烁与 IO 浪费
+  - 修复：移除循环内 `refresh()`，统一在 try 块末尾调用一次 `await refresh()`
+  - 测试：`v5.12-5` 测试调整期望（`mockGetStorageDetails` 应只被调用 1 次最终刷新而非 N 次）
+
+- **P2-5 转移任务取消机制**（`internal/api/api.go` + `web/src/StoragePanel.tsx` + `web/src/api.ts`）
+  - 问题：转移大文件时 UI 显示「转移中…」但无法取消，用户误操作或发现配置错误时只能等待完成
+  - 修复：
+    - 后端：`server` struct 新增 `transferCancelMu sync.Mutex` + `transferCancelCh chan struct{}` 字段；`storageTransferHandler` 进入时创建 `cancelCh` 存入 server，defer 清理；`filepath.Walk` 回调添加 `select { case <-cancelCh: return filepath.SkipAll; default: }` 检查；新增 `POST /api/storage/transfer/cancel` 端点 `storageTransferCancelHandler` 调用 `close(transferCancelCh)`
+    - 前端：新增 `cancelTransferStorage()` API 函数（10s 短超时）；`StoragePanel` 新增 `transferCancelRef` 防双击守卫 + `transferCanceling` 状态；转移中显示「取消转移」按钮（红色边框，aria-label 完整描述）
+    - 并发安全：`transferCancelMu` 仅保护 channel 字段读写（不保护 Walk 循环，Walk 用本地 ch 引用避免锁竞争）；多次 cancel 幂等（已关闭时仍返回 200，不重复 close 避免 panic）；cancel 与 transfer 入口互不阻塞（cancel 不获取 transferMu）
+  - 测试：后端新增 `TestStorageTransferCancelNoTransferInProgress` + `TestStorageTransferCancelDuringTransfer` + `TestStorageTransferCancelIdempotent`；前端新增 `v5.13-5` + `v5.13-5b` 测试
+
+#### P3 增强（可观测性 + UX）
+
+- **P3-1 转移与清理结构化日志**（`internal/api/api.go` + `internal/observability/metrics.go`）
+  - 问题：v5.12.2 `log.Printf` 使用纯文本日志，难以被日志系统（ELK/Loki）解析与告警
+  - 修复：
+    - `storageTransferHandler` 输出 `storage_transfer category=%s target=%s transferred=%d failed=%d failed_truncated=%d updated=%d db_error=%t elapsed_ms=%d` 结构化 key=value 日志
+    - `storageCleanupHandler` 输出 `cleanup deleted=%d freed_bytes=%d emergency_mode=%t skipped=%t reason=%s elapsed_ms=%d` 结构化日志
+    - 新增 `internal/observability/metrics.go` 占位文件，定义 `TransferCounter` / `CleanupCounter` 接口与 `DefaultTransferCounter` / `DefaultCleanupCounter` no-op 实现（不引入 Prometheus 依赖，为未来接入预留扩展点）
+  - 测试：`storage_v513_logging_test.go` 新增 `TestStorageTransferStructuredLog` + `TestCleanupStructuredLog`，使用 `log.SetOutput + bytes.Buffer` 捕获日志输出验证 key=value 格式
+
+- **P3-2 StoragePanel 转移历史本地缓存**（`web/src/StoragePanel.tsx`）
+  - 问题：用户多次转移后无法回顾历史，需查后端日志，体验差
+  - 修复：
+    - 新增 `TransferHistoryEntry` 类型（timestamp/category/targetDir/transferred/failed/dbError）+ `STORAGE_HISTORY_MAX = 10` 常量
+    - `transferHistory` useState 维护历史数组，`loadTransferHistory` / `saveTransferHistory` 回调 try-catch 包裹 localStorage 操作（隐私模式或 QuotaExceededError 时降级为内存数组）
+    - useEffect 在 `projectId` 变化时加载对应历史（key: `storage_transfer_history_<projectId>`），切项目时折叠历史面板
+    - 转移成功后（至少一个分类成功）追加到队首，超 10 条 LRU 淘汰最旧
+    - UI 显示「最近转移」折叠面板（默认折叠，aria-expanded 受控），展开后显示完整记录（时间/分类/转移数/失败数/DB 错误标记/目标路径）
+    - 项目切换时 reset effect 同时清理 `transferCancelRef` / `transferCanceling` 状态（避免 A 项目取消中切到 B 仍显示取消中）
+  - 测试：`StoragePanel.test.tsx` 新增 `v5.13-7` / `v5.13-7b` / `v5.13-7c` / `v5.13-7d` 共 4 个测试（连续转移 2 次显示历史 / 切项目历史切换 / localStorage 失败降级 / 失败转移不追加历史）
+
+#### 新增测试统计
+
+- 后端新增 8 个测试：
+  - `TestPathInAllowedDirs`（11 子用例）+ `TestPathInExternalDirsOnly`（5 子用例）
+  - `TestShouldFallbackToCopy`（4 子用例）+ `TestStorageTransferHandlerNonExdevSkipsFallback`
+  - `TestStorageTransferCancelNoTransferInProgress` + `TestStorageTransferCancelDuringTransfer` + `TestStorageTransferCancelIdempotent`
+  - `TestStorageTransferStructuredLog` + `TestCleanupStructuredLog`
+- 前端新增 7 个测试：v5.13-1（P2-1）+ v5.13-5/5b（P2-5）+ v5.13-7/7b/7c/7d（P3-2）+ v5.12-5 调整
+
+#### 约束遵循
+
+- 向后兼容：所有新字段 optional（`failed_files_truncated?` / `TransferHistoryEntry.dbError` 等），旧客户端不传不报错
+- 不修改 P-06 已回归部分（系统不自动删除任何文件）
+- 不破坏 v5.10~v5.12.2 任何已修复项
+- 代码风格：中文注释、英文标识符、中文 commit message
+- 异步守卫：`transferCancelRef` 防止取消后继续 setState（与 `mountedRef` / `exportingRef` 模式一致）
+- P3-1 不引入 Prometheus 依赖，仅做日志格式化与接口占位
+- P3-2 localStorage 必须有 try-catch（隐私模式禁用 localStorage 时降级为内存数组）
+
+#### 已知限制（P2 记录）
+
+- P2-5 取消机制仅支持单次转移串行（受 `transferMu` 限制），并发转移场景下取消信号可能错位（v5.14 评估是否需要 per-transfer 唯一 ID）
+- P3-2 历史记录仅存 localStorage 不跨设备同步（多端使用时各自独立，符合「UX 增强」定位非数据同步）
+
+#### 验证
+
+- `go test ./... -short -count=1` ✅ 13 包全绿
+- `cd web && npx vitest run` ✅ 747 测试全绿（含新增 7 测试）
+- `cd web && npx tsc --noEmit` ✅ 零错误
+- `cd web && npm run build` ✅ 成功
+- 真机测试项写入 `docs/manual-test-guide.md` §9 v5.13 章节
+
 ## [v5.12.2] - 2026-07-19
 
 ### 对抗性审核修复：5 P0 + 9 P1 修复

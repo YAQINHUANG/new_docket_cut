@@ -125,6 +125,15 @@ type server struct {
 	// quotaCheckMu v5.12.1 P1-be-2 修复：配额校验互斥锁，串行化 checkQuotaExceeded 调用缩小 TOCTOU 窗口。
 	// 并发写操作（如同时导入两个源）可能同时通过校验，导致双倍写入超配额；加锁后串行化检查。
 	quotaCheckMu sync.Mutex
+	// transferCancelCh + transferCancelMu v5.13 P2-5: 转移任务取消机制。
+	// storageTransferHandler 进入时（持有 transferMu 后）创建新 channel 并存到 transferCancelCh；
+	// storageTransferCancelHandler 调用 close(transferCancelCh) 发出取消信号；
+	// Walk 回调中 select { case <-ch: return filepath.SkipAll } 中断遍历。
+	// transferCancelMu 保护 transferCancelCh 字段的并发读写（cancel 端点与 transfer 入口/退出均需加锁）。
+	// nil 表示当前无转移进行中，cancel 端点返回 409；非 nil（含已关闭）表示有转移进行中，cancel 返回 200。
+	// 多次 cancel 幂等：channel 已关闭时再次 cancel 返回 200（idempotent），不重复 close 避免 panic。
+	transferCancelMu sync.Mutex
+	transferCancelCh chan struct{}
 }
 
 // loginFailInfo 记录单用户名的登录失败状态 (F14 安全)。
@@ -254,6 +263,8 @@ func (s *server) registerRoutes(r *gin.Engine) {
 	authed.POST("/storage/cleanup", s.storageCleanupHandler)
 	// v5.12 P-06: 转移功能（手动转移 proxy/strip/waveform/frames 到 HDD）
 	authed.POST("/storage/transfer", s.storageTransferHandler)
+	// v5.13 P2-5: 转移任务取消（用户主动中止长耗时转移，已转移文件保留）
+	authed.POST("/storage/transfer/cancel", s.storageTransferCancelHandler)
 	authed.POST("/projects/:id/clips/:cid/merge-next", s.mergeHandler)
 	authed.POST("/projects/:id/clips/:cid/duplicate", s.duplicateHandler)
 	authed.POST("/projects/:id/clips/paste", s.pasteHandler)
@@ -1813,42 +1824,9 @@ func (s *server) pathInDataDir(p string) bool {
 //   - 转移后：文件在 ExternalStorageDirs 内（如 /mnt/hdd/proxy/1.mp4）→ 需 pathInAllowedDirs 校验
 // 空字符串路径返回 true（兼容无路径场景）；空 DataDir 且空 ExternalStorageDirs 返回 true（兼容单测）。
 // 任意一个允许目录校验通过即返回 true；全部失败返回 false。
+// v5.13 P2-2: method 改为委托 helpers.go 中的 pathInAllowedDirs 纯函数，消除重复实现。
 func (s *server) pathInAllowedDirs(p string) bool {
-	if p == "" {
-		return true
-	}
-	// DataDir 校验（向后兼容：未配置 DataDir 时跳过）
-	if s.d.DataDir != "" {
-		dataAbs, err := filepath.Abs(s.d.DataDir)
-		if err == nil {
-			fileAbs, ferr := filepath.Abs(p)
-			if ferr == nil && isPathWithinDir(fileAbs, dataAbs) {
-				return true
-			}
-		}
-	}
-	// ExternalStorageDirs 校验（v5.12.1 新增：允许读取转移后的文件）
-	for _, dir := range s.d.ExternalStorageDirs {
-		if dir == "" {
-			continue
-		}
-		dirAbs, err := filepath.Abs(dir)
-		if err != nil {
-			continue
-		}
-		fileAbs, ferr := filepath.Abs(p)
-		if ferr != nil {
-			continue
-		}
-		if isPathWithinDir(fileAbs, dirAbs) {
-			return true
-		}
-	}
-	// 兼容：DataDir 与 ExternalStorageDirs 均未配置时返回 true（单测场景）
-	if s.d.DataDir == "" && len(s.d.ExternalStorageDirs) == 0 {
-		return true
-	}
-	return false
+	return pathInAllowedDirs(p, s.d.DataDir, s.d.ExternalStorageDirs)
 }
 
 // pathID 从路由 :id 参数解析项目 ID (P2-8)。
@@ -2916,7 +2894,7 @@ func cleanupSourceFiles(st *store.Store, src *store.Source, dataDir string, exte
 		{src.WaveformPath, false},
 		{src.StripDir, true},
 	}
-	// 计算绝对路径 dataDir 与 ExternalStorageDirs，用于路径穿越校验
+	// 计算绝对路径 dataDir 与 ExternalStorageDirs，用于日志输出
 	dataAbs, err := filepath.Abs(dataDir)
 	if err != nil {
 		log.Printf("cleanupSourceFiles: filepath.Abs(%q) error: %v", dataDir, err)
@@ -2928,18 +2906,8 @@ func cleanupSourceFiles(st *store.Store, src *store.Source, dataDir string, exte
 			externalAbs = append(externalAbs, abs)
 		}
 	}
-	// isPathInAnyDir 判断路径是否在任一允许目录内（dataDir 或 ExternalStorageDirs）
-	isPathInAnyDir := func(fileAbs string) bool {
-		if isPathWithinDir(fileAbs, dataAbs) {
-			return true
-		}
-		for _, dir := range externalAbs {
-			if isPathWithinDir(fileAbs, dir) {
-				return true
-			}
-		}
-		return false
-	}
+	// v5.13 P2-2: isPathInAnyDir 闭包替换为 pathInAllowedDirs 纯函数调用
+	// （消除重复实现，与 server.pathInAllowedDirs method 语义一致）
 	for _, t := range targets {
 		if t.path == "" {
 			continue
@@ -2970,7 +2938,7 @@ func cleanupSourceFiles(st *store.Store, src *store.Source, dataDir string, exte
 			log.Printf("cleanupSourceFiles: filepath.Abs(%q) error: %v", full, ferr)
 			continue
 		}
-		if !isPathInAnyDir(fullAbs) {
+		if !pathInAllowedDirs(fullAbs, dataDir, externalDirs) {
 			log.Printf("cleanupSourceFiles: skip path outside allowed dirs: %q (dataDir=%q externalDirs=%v)", fullAbs, dataAbs, externalAbs)
 			continue
 		}
@@ -3085,11 +3053,21 @@ func (s *server) storageCleanupHandler(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Minute)
 	defer cancel()
+	// v5.13 P3-1: 清理开始时间，用于结束时输出 elapsed_ms 结构化日志
+	cleanupStart := time.Now()
 	// P1 修复：手动触发与后台触发共用互斥锁；占用中返回 skipped
 	result, err := s.tryRunCleanup(ctx, cfg, "manual")
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("cleanup", err), "result": result})
 		return
+	}
+	// v5.13 P3-1: 结构化日志 key=value 格式（ELK/Loki 友好，便于告警与解析）
+	// 字段：deleted / freed_bytes / emergency_mode / skipped / reason / elapsed_ms
+	// skipped=true 时 reason 含跳过原因（如 "already running"）；deleted/freed_bytes 在 skipped 时为 0
+	if result != nil {
+		log.Printf("cleanup deleted=%d freed_bytes=%d emergency_mode=%t skipped=%t reason=%s elapsed_ms=%d",
+			result.DeletedFiles, result.FreedBytes, result.EmergencyMode, result.Skipped, result.Reason,
+			time.Since(cleanupStart).Milliseconds())
 	}
 	c.JSON(http.StatusOK, result)
 }
@@ -3172,26 +3150,10 @@ func (s *server) storageTransferHandler(c *gin.Context) {
 	// P1-be-1 修复：target_dir 必须在 ExternalStorageDirs 白名单内（防任意系统目录写入）。
 	// 白名单为空时跳过此校验（向后兼容：默认未配置 ExternalStorageDirs 时不强制白名单）。
 	// 推荐部署：配置 ExternalStorageDirs 列出允许转移的目标目录（如 HDD 挂载点）。
-	if len(s.d.ExternalStorageDirs) > 0 {
-		allowed := false
-		for _, dir := range s.d.ExternalStorageDirs {
-			dirAbs, err := filepath.Abs(dir)
-			if err != nil {
-				continue
-			}
-			dirReal, err := filepath.EvalSymlinks(dirAbs)
-			if err != nil {
-				dirReal = dirAbs
-			}
-			if isPathWithinDir(targetReal, dirReal) {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "target_dir not in external_storage_dirs whitelist"})
-			return
-		}
+	// v5.13 P2-2: 提取为 pathInExternalDirsOnly 纯函数（与 pathInAllowedDirs 区别：仅校验白名单不含 DataDir）
+	if len(s.d.ExternalStorageDirs) > 0 && !pathInExternalDirsOnly(targetReal, s.d.ExternalStorageDirs) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "target_dir not in external_storage_dirs whitelist"})
+		return
 	}
 	// P1-be-2 修复：transferMu 互斥锁串行化，避免并发转移冲突（与 cleanupMu 模式一致）。
 	// TryLock 失败时返回 409 + skipped:true，避免长时间阻塞用户请求。
@@ -3200,6 +3162,24 @@ func (s *server) storageTransferHandler(c *gin.Context) {
 		return
 	}
 	defer s.transferMu.Unlock()
+	// v5.13 P2-5: 创建本次转移的取消信号 channel，存入 server.transferCancelCh 供 cancel 端点访问。
+	// 在 transferMu 持有期间创建，保证同一时刻只有一个活跃 transferCancelCh。
+	// transferCancelMu 仅保护 channel 字段读写，不保护 Walk 循环（Walk 用本地 ch 引用避免锁竞争）。
+	cancelCh := make(chan struct{})
+	s.transferCancelMu.Lock()
+	s.transferCancelCh = cancelCh
+	s.transferCancelMu.Unlock()
+	// defer 顺序：先清理 transferCancelCh（让 cancel 端点返回 409），再释放 transferMu（允许下次转移）
+	defer func() {
+		s.transferCancelMu.Lock()
+		// 仅当仍是本次 channel 时才清空，避免覆盖下一次转移的 channel（虽然 defer 在 transferMu Unlock 前执行，理论不会发生）
+		if s.transferCancelCh == cancelCh {
+			s.transferCancelCh = nil
+		}
+		s.transferCancelMu.Unlock()
+	}()
+	// v5.13 P3-1: 转移开始时间，用于结束时输出 elapsed_ms 结构化日志
+	transferStart := time.Now()
 	// 创建 target_dir/<category>/ 子目录
 	dstCategoryDir := filepath.Join(targetAbs, body.Category)
 	if err := ensureDir(dstCategoryDir); err != nil {
@@ -3241,6 +3221,13 @@ func (s *server) storageTransferHandler(c *gin.Context) {
 	var mappings []transferPathMapping
 
 	walkErr := filepath.Walk(srcCategoryDir, func(path string, info os.FileInfo, err error) error {
+		// v5.13 P2-5: 检查取消信号，收到信号立即停止遍历（filepath.SkipAll 跳过剩余文件）
+		// 使用本地 cancelCh 引用避免每次循环都加锁（cancel 端点 close 后此 case 立即触发）
+		select {
+		case <-cancelCh:
+			return filepath.SkipAll
+		default:
+		}
 		if err != nil {
 			// 单个文件访问错误不中断，记录到 failed_files
 			appendFailed(path)
@@ -3263,7 +3250,15 @@ func (s *server) storageTransferHandler(c *gin.Context) {
 		}
 		// 尝试 os.Rename（同磁盘快速）；跨磁盘失败时回退 copy+delete
 		if renameErr := os.Rename(path, dstPath); renameErr != nil {
-			// 跨设备错误或权限错误，尝试 copy+delete 回退
+			// v5.13 P2-3: 仅跨设备错误 (EXDEV) 时 fallback copy+delete；
+			// 其他错误（权限不足/目标已存在/磁盘满等）直接 appendFailed 避免无效 IO 与日志噪声。
+			if !shouldFallbackToCopy(renameErr) {
+				log.Printf("storageTransfer: rename failed (non-EXDEV, skip copy fallback): %s -> %s: %v",
+					path, dstPath, renameErr)
+				appendFailed(path)
+				return nil
+			}
+			// EXDEV: 跨设备错误，回退 copy+delete
 			if copyErr := copyFile(path, dstPath); copyErr != nil {
 				log.Printf("storageTransfer: rename+copy failed for %s -> %s: rename=%v copy=%v",
 					path, dstPath, renameErr, copyErr)
@@ -3297,7 +3292,46 @@ func (s *server) storageTransferHandler(c *gin.Context) {
 			result.DBUpdateError = true
 		}
 	}
+	// v5.13 P3-1: 结构化日志 key=value 格式（ELK/Loki 友好，便于告警与解析）
+	// 字段：category / target / transferred / failed / failed_truncated / updated / db_error / elapsed_ms
+	// elapsed_ms 用 time.Since(transferStart).Milliseconds() 精确到毫秒
+	log.Printf("storage_transfer category=%s target=%s transferred=%d failed=%d failed_truncated=%d updated=%d db_error=%t elapsed_ms=%d",
+		body.Category, targetAbs, result.TransferredFiles, len(result.FailedFiles),
+		result.FailedFilesTruncated, result.UpdatedSources, result.DBUpdateError,
+		time.Since(transferStart).Milliseconds())
 	c.JSON(http.StatusOK, result)
+}
+
+// storageTransferCancelHandler v5.13 P2-5: 用户主动取消进行中的转移任务。
+//
+// 设计：
+//   - 取消信号通过 server.transferCancelCh channel 传递（由 storageTransferHandler 创建）
+//   - 收到请求时 close(transferCancelCh)，Walk 回调检测到 channel 关闭后 return filepath.SkipAll
+//   - 已转移文件保留在 target_dir，不回滚；未转移文件保留在源位置
+//   - 取消信号不持久化（下次转移开始时由 storageTransferHandler 重建 channel）
+//
+// 响应：
+//   - 200: 取消成功（或已取消，幂等）
+//   - 409: 当前无转移进行中（transferCancelCh == nil）
+//
+// 并发安全：
+//   - transferCancelMu 保护 transferCancelCh 字段读写
+//   - 多次 cancel 幂等：channel 已关闭时再次 cancel 返回 200（不重复 close 避免 panic）
+//   - cancel 与 transfer 入口互不阻塞（cancel 不获取 transferMu，避免长时间阻塞用户请求）
+func (s *server) storageTransferCancelHandler(c *gin.Context) {
+	s.transferCancelMu.Lock()
+	defer s.transferCancelMu.Unlock()
+	if s.transferCancelCh == nil {
+		c.JSON(http.StatusConflict, gin.H{"error": "no transfer in progress"})
+		return
+	}
+	select {
+	case <-s.transferCancelCh:
+		// channel 已关闭：cancel 幂等，仍返回 200（用户感知一致）
+	default:
+		close(s.transferCancelCh)
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "canceled": true})
 }
 
 // transferPathMapping 记录转移文件的原路径→新路径映射，用于 DB 更新 (v5.12 P-06)。

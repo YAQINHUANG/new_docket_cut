@@ -108,3 +108,139 @@ func TestIsPathWithinDirSymlink(t *testing.T) {
 		t.Errorf("dataDir itself should be within dataDir")
 	}
 }
+
+// TestPathInAllowedDirs v5.13 P2-2: 表驱动测试覆盖纯函数 pathInAllowedDirs 的所有边界场景。
+// 修复前：pathInAllowedDirs 仅作为 server method 存在，cleanupSourceFiles 等非 method 场景需复制实现。
+// 修复后：提取为 helpers.go 纯函数，server method 委托调用，cleanupSourceFiles 直接使用纯函数。
+func TestPathInAllowedDirs(t *testing.T) {
+	dataDir := t.TempDir()
+	extDir1 := t.TempDir()
+	extDir2 := t.TempDir()
+	outside := t.TempDir() // 与所有允许目录平级但位于其外
+
+	// 符号链接到 dataDir 外的目录（指向 outside）
+	linkToOutside := filepath.Join(dataDir, "evil-link")
+	if err := os.Symlink(outside, linkToOutside); err != nil {
+		t.Skipf("symlink creation unsupported in this environment: %v", err)
+	}
+	// 符号链接到 ExternalStorageDirs 内的目录（指向 extDir1 内部子目录）
+	linkToExt := filepath.Join(dataDir, "ext-link")
+	if err := os.Symlink(extDir1, linkToExt); err != nil {
+		t.Skipf("symlink creation unsupported in this environment: %v", err)
+	}
+
+	cases := []struct {
+		name         string
+		path         string
+		dataDir      string
+		externalDirs []string
+		want         bool
+	}{
+		{
+			name:    "path_in_dataDir",
+			path:    filepath.Join(dataDir, "proxy", "1.mp4"),
+			dataDir: dataDir, externalDirs: []string{extDir1, extDir2},
+			want: true,
+		},
+		{
+			name:    "path_in_external_dir_1",
+			path:    filepath.Join(extDir1, "proxy", "1.mp4"),
+			dataDir: dataDir, externalDirs: []string{extDir1, extDir2},
+			want: true,
+		},
+		{
+			name:    "path_in_external_dir_2",
+			path:    filepath.Join(extDir2, "strip", "2.jpg"),
+			dataDir: dataDir, externalDirs: []string{extDir1, extDir2},
+			want: true,
+		},
+		{
+			name:    "path_outside_all_dirs",
+			path:    filepath.Join(outside, "secret.mp4"),
+			dataDir: dataDir, externalDirs: []string{extDir1, extDir2},
+			want: false,
+		},
+		{
+			name:    "empty_external_dirs_path_in_dataDir",
+			path:    filepath.Join(dataDir, "x.mp4"),
+			dataDir: dataDir, externalDirs: []string{},
+			want: true,
+		},
+		{
+			name:    "empty_external_dirs_path_outside_dataDir",
+			path:    filepath.Join(outside, "x.mp4"),
+			dataDir: dataDir, externalDirs: []string{},
+			want: false,
+		},
+		{
+			name:    "empty_path_returns_true",
+			path:    "",
+			dataDir: dataDir, externalDirs: []string{extDir1},
+			want: true,
+		},
+		{
+			name:    "empty_dataDir_and_empty_external_dirs_returns_true",
+			path:    "/some/arbitrary/path",
+			dataDir: "", externalDirs: []string{},
+			want: true,
+		},
+		{
+			name:    "dataDir_prefix_collision_rejected",
+			path:    filepath.Join(filepath.Dir(dataDir), filepath.Base(dataDir)+"evil", "x.mp4"),
+			dataDir: dataDir, externalDirs: []string{},
+			want: false,
+		},
+		{
+			name:    "symlink_to_outside_rejected",
+			path:    filepath.Join(linkToOutside, "secret.txt"),
+			dataDir: dataDir, externalDirs: []string{extDir1, extDir2},
+			want: false,
+		},
+		{
+			name:    "symlink_to_external_dir_accepted",
+			path:    filepath.Join(linkToExt, "proxy", "1.mp4"),
+			dataDir: dataDir, externalDirs: []string{extDir1, extDir2},
+			want: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := pathInAllowedDirs(tc.path, tc.dataDir, tc.externalDirs)
+			if got != tc.want {
+				t.Errorf("pathInAllowedDirs(%q, dataDir=%q, ext=%v) = %v, want %v",
+					tc.path, tc.dataDir, tc.externalDirs, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestPathInExternalDirsOnly v5.13 P2-2: 纯函数 pathInExternalDirsOnly 仅校验 ExternalStorageDirs（不含 DataDir）。
+// 用于 storageTransferHandler 中 target_dir 必须在 ExternalStorageDirs 白名单内的场景
+// （不与 pathInAllowedDirs 的 OR 语义混淆，因为转移目标必须显式在白名单内且不在 DataDir 内）。
+func TestPathInExternalDirsOnly(t *testing.T) {
+	dataDir := t.TempDir()
+	extDir := t.TempDir()
+	outside := t.TempDir()
+
+	cases := []struct {
+		name         string
+		path         string
+		externalDirs []string
+		want         bool
+	}{
+		{name: "in_external_dir", path: filepath.Join(extDir, "1.mp4"), externalDirs: []string{extDir}, want: true},
+		{name: "in_dataDir_not_external", path: filepath.Join(dataDir, "1.mp4"), externalDirs: []string{extDir}, want: false},
+		{name: "outside_all", path: filepath.Join(outside, "1.mp4"), externalDirs: []string{extDir}, want: false},
+		{name: "empty_external_dirs", path: "/anywhere", externalDirs: []string{}, want: false},
+		{name: "empty_path", path: "", externalDirs: []string{extDir}, want: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := pathInExternalDirsOnly(tc.path, tc.externalDirs)
+			if got != tc.want {
+				t.Errorf("pathInExternalDirsOnly(%q, ext=%v) = %v, want %v",
+					tc.path, tc.externalDirs, got, tc.want)
+			}
+		})
+	}
+}

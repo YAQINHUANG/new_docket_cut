@@ -30,12 +30,14 @@ type storageTransferRequest struct {
 
 // storageTransferResponse 转移响应体
 // v5.12.1 新增 updated_sources / db_update_error 字段，对齐规格文档 §2.4
+// v5.13 P2-1: 新增 failed_files_truncated 字段（后端 v5.12.2 已实现，超 1000 条截断计数）
 type storageTransferResponse struct {
-	TransferredFiles int      `json:"transferred_files"`
-	TransferredBytes int64    `json:"transferred_bytes"`
-	FailedFiles      []string `json:"failed_files"`
-	UpdatedSources   int      `json:"updated_sources"`
-	DBUpdateError    bool     `json:"db_update_error"`
+	TransferredFiles     int      `json:"transferred_files"`
+	TransferredBytes     int64    `json:"transferred_bytes"`
+	FailedFiles          []string `json:"failed_files"`
+	FailedFilesTruncated int      `json:"failed_files_truncated"`
+	UpdatedSources       int      `json:"updated_sources"`
+	DBUpdateError        bool     `json:"db_update_error"`
 }
 
 // TestStorageTransferHandler 验证正常转移 proxy 文件到 target_dir（v5.12 P-06）。
