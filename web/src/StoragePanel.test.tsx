@@ -1,4 +1,4 @@
-﻿// StoragePanel 组件测试 (P0-2 必须项)
+// StoragePanel 组件测试 (P0-2 必须项)
 // 覆盖：加载态、磁盘比例显示、低空间警告、二次确认、删除 API、409 冲突、离线守卫、卸载安全
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -824,6 +824,133 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
     // resolve 后状态复位
     act(() => { resolveTransfer({ transferred_files: 5, transferred_bytes: 1024 * 1024 * 100, failed_files: [] }); });
     await waitFor(() => expect(screen.getByText("转移到 HDD")).toBeInTheDocument());
+  });
+
+  // ============ v5.12.1 P0/P1 修复测试 ============
+
+  // v5.12.1 P1-fe-1: 转移进行中时点击清理按钮应被拒绝
+  it("v5.12.1-1: 转移进行中时禁止打开清理弹窗", async () => {
+    mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: [] });
+    mockGetStorageDetails.mockResolvedValue({
+      total_bytes: 1024 * 1024 * 100,
+      free_bytes: 1024 * 1024 * 1024 * 50,
+      disk_total_bytes: 100 * 1024 * 1024 * 1024,
+      by_category: { proxy: 1024 * 1024 * 100 },
+      count_by_category: { proxy: 5 },
+      storage_quota_bytes: 0,
+      min_free_bytes: 0,
+      cleanup_threshold_bytes: 0,
+    });
+    // 用 controlled promise 阻止 transferStorage 立即 resolve，保持 transferRunning 态
+    let resolveTransfer!: (v: unknown) => void;
+    mockTransferStorage.mockReturnValueOnce(new Promise((res) => { resolveTransfer = res; }));
+
+    const onError = vi.fn();
+    render(<StoragePanel projectId={1} online={true} onError={onError} />);
+    await waitFor(() => expect(screen.getByText("转移到 HDD")).toBeInTheDocument());
+
+    // 打开转移弹窗并确认
+    act(() => { fireEvent.click(screen.getByTestId("transfer-button")); });
+    await waitFor(() => expect(screen.getByTestId("transfer-dialog")).toBeInTheDocument());
+    const input = screen.getByTestId("transfer-target-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "/mnt/hdd/cache" } });
+    act(() => { fireEvent.click(screen.getByTestId("transfer-confirm")); });
+
+    // 等待转移进行中
+    await waitFor(() => expect(screen.getByText("转移中…")).toBeInTheDocument());
+
+    // 此时点击清理按钮应被拒绝（不会打开清理弹窗）
+    act(() => { fireEvent.click(screen.getByLabelText("一键清理（点击查看预估释放空间）")); });
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining("转移进行中")));
+
+    // 不应出现清理预估弹窗
+    expect(screen.queryByText(/清理预估/)).not.toBeInTheDocument();
+
+    // resolve 后清理守卫释放
+    act(() => { resolveTransfer({ transferred_files: 5, transferred_bytes: 1024 * 1024 * 100, failed_files: [] }); });
+    await waitFor(() => expect(screen.getByText("转移到 HDD")).toBeInTheDocument());
+  });
+
+  // v5.12.1 P1-fe-1: 清理进行中时点击转移按钮应被拒绝
+  it("v5.12.1-2: 清理进行中时禁止打开转移弹窗", async () => {
+    mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: [] });
+    mockGetStorageDetails.mockResolvedValue({
+      total_bytes: 1024 * 1024 * 100,
+      free_bytes: 1024 * 1024 * 1024 * 50,
+      disk_total_bytes: 100 * 1024 * 1024 * 1024,
+      by_category: { proxy: 1024 * 1024 * 100 },
+      count_by_category: { proxy: 5 },
+      storage_quota_bytes: 0,
+      min_free_bytes: 0,
+      cleanup_threshold_bytes: 0,
+    });
+    // 用 controlled promise 阻止 cleanupStorage 立即 resolve，保持 cleanupRunning 态
+    let resolveCleanup!: (v: unknown) => void;
+    mockCleanupStorage.mockReturnValueOnce(new Promise((res) => { resolveCleanup = res; }));
+
+    const onError = vi.fn();
+    render(<StoragePanel projectId={1} online={true} onError={onError} />);
+    await waitFor(() => expect(screen.getByText("转移到 HDD")).toBeInTheDocument());
+
+    // 打开清理预估弹窗
+    act(() => { fireEvent.click(screen.getByLabelText("一键清理（点击查看预估释放空间）")); });
+    await waitFor(() => expect(screen.getByText(/清理预估/)).toBeInTheDocument());
+
+    // 点击确认清理按钮
+    act(() => { fireEvent.click(screen.getByLabelText("确认执行清理")); });
+
+    // 等待清理进行中
+    await waitFor(() => expect(screen.getByText("清理中…")).toBeInTheDocument());
+
+    // 此时点击转移按钮应被拒绝
+    act(() => { fireEvent.click(screen.getByTestId("transfer-button")); });
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining("清理进行中")));
+
+    // 不应出现转移弹窗
+    expect(screen.queryByTestId("transfer-dialog")).not.toBeInTheDocument();
+
+    // resolve 后守卫释放
+    act(() => { resolveCleanup({ deleted_files: 0, freed_bytes: 0, emergency_mode: false, categories: {}, skipped: true }); });
+    await waitFor(() => expect(screen.getByText("转移到 HDD")).toBeInTheDocument());
+  });
+
+  // v5.12.1 P1-fe-2: 部分失败合并 toast 显示成功+失败信息
+  it("v5.12.1-3: 部分失败时合并显示成功+DB更新+失败信息", async () => {
+    mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: [] });
+    mockGetStorageDetails.mockResolvedValue({
+      total_bytes: 1024 * 1024 * 100,
+      free_bytes: 1024 * 1024 * 1024 * 50,
+      disk_total_bytes: 100 * 1024 * 1024 * 1024,
+      by_category: { proxy: 1024 * 1024 * 100, strip: 1024 * 1024 * 50 },
+      count_by_category: { proxy: 5, strip: 3 },
+      storage_quota_bytes: 0,
+      min_free_bytes: 0,
+      cleanup_threshold_bytes: 0,
+    });
+    // proxy 成功 + DB 更新；strip 抛错
+    mockTransferStorage
+      .mockResolvedValueOnce({ transferred_files: 5, transferred_bytes: 1024 * 1024 * 100, failed_files: [], updated_sources: 5, db_update_error: false })
+      .mockRejectedValueOnce(new Error("disk full"));
+
+    const onError = vi.fn();
+    render(<StoragePanel projectId={1} online={true} onError={onError} />);
+    await waitFor(() => expect(screen.getByText("转移到 HDD")).toBeInTheDocument());
+
+    act(() => { fireEvent.click(screen.getByTestId("transfer-button")); });
+    await waitFor(() => expect(screen.getByTestId("transfer-dialog")).toBeInTheDocument());
+
+    const input = screen.getByTestId("transfer-target-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "/mnt/hdd/cache" } });
+
+    // 同时选中 proxy + strip
+    act(() => { fireEvent.click(screen.getByTestId("transfer-cat-strip")); });
+
+    act(() => { fireEvent.click(screen.getByTestId("transfer-confirm")); });
+
+    // 应合并显示成功 + DB 更新 + 失败信息
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(
+      expect.stringMatching(/已转移 5 个文件.*DB 更新 5 条.*失败.*strip.*disk full/)
+    ));
   });
 });
 

@@ -93,6 +93,9 @@ func main() {
 	CleanupThresholdBytes: int64(cfg.Server.CleanupThresholdGB) * 1024 * 1024 * 1024,
 	// v5.11: 磁盘空间告警阈值（GB → Bytes），0=禁用告警 banner（向后兼容）
 	DiskAlertThresholdBytes: int64(cfg.Server.DiskAlertThresholdGB) * 1024 * 1024 * 1024,
+	// v5.12.1: 外部存储目录白名单（转移后的 proxy/strip/waveform 文件所在目录）
+	// 配置后 serveFile/stripHandler/waveformHandler 通过 pathInAllowedDirs 同时校验 DataDir 与此列表
+	ExternalStorageDirs: cfg.Server.ExternalStorageDirs,
 })
 	// v5.10.1: RunStartupCleanup 已移除（回归 P-06 "系统不自动删除任何文件"）
 	mux := http.NewServeMux()

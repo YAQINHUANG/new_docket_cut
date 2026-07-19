@@ -28,11 +28,21 @@ server:
   #   checkQuotaExceeded 校验，超配额返回 507 Insufficient Storage + 中文错误提示
   #   storage_quota_gb=0 时跳过校验（向后兼容，默认禁用）
   # 转移功能：用户可通过 POST /api/storage/transfer 或前端 StoragePanel「转移到 HDD」按钮
-  #   将 proxy/strip/waveform/frames/file_frames 类别转移到 target_dir
+  #   将 proxy/strip/waveform/frames 类别转移到 target_dir
   #   - target_dir 必须是绝对路径且不在 data_dir 之内
-  #   - 跨磁盘 os.Rename 失败时回退 copyFile+os.Remove
-  #   - 转移后 DB 中 proxy_path/strip_dir/waveform_path 自动更新到新路径，避免 cleanup 误删
+  #   - 跨磁盘 os.Rename 失败时回退 copyFile+os.Remove（v5.12.1 添加 Sync+Close 错误检查）
+  #   - 转移后 DB 中 proxy_path/proxy480/strip_dir/waveform_path 自动事务化更新到新路径
   #   - 转移是用户主动触发（符合 P-06「手动清理」语义），转移非删除，文件保留在 target_dir
+  # === v5.12.1 P0 修复：外部存储目录白名单 ===
+  # external_storage_dirs：列出允许转移目标目录的绝对路径白名单（如 HDD 挂载点）。
+  # 配置后：
+  #   1. storageTransferHandler 校验 target_dir 必须在 external_storage_dirs 之内（防任意目录写入）
+  #   2. serveFile/stripHandler/waveformHandler 通过 pathInAllowedDirs 同时校验 DataDir 与 external_storage_dirs
+  #      允许读取转移后的文件（修复 v5.12 P0-1/P0-2/P0-4：转移后 proxy/strip/waveform 404/403/空数据）
+  # 不配置时：仅允许 DataDir（向后兼容，转移后文件无法读取，需手动恢复）
+  # 推荐部署：配置 HDD 挂载点，如 external_storage_dirs: ["/mnt/hdd/video_editor"]
+  external_storage_dirs: []
+  # 例如：external_storage_dirs: ["/mnt/hdd/video_editor"]
 auth:
   username: "admin"
   # P1-SEC-1: 占位符，部署前必须用 `go run ./cmd/hashpw <your-password>` 重新生成

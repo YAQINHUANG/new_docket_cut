@@ -484,13 +484,17 @@ export const cleanupStorage = (targetGB?: number) =>
 
 // v5.12 P-06: 转移功能类型定义
 // StorageTransferCategory 可转移分类，与后端 diskstat.CategoryXxx 对齐
-export type StorageTransferCategory = "proxy" | "strip" | "waveform" | "frames" | "file_frames";
+// v5.12.1 P1-doc-1 修复：对齐规格文档 4 类（不含 file_frames）
+export type StorageTransferCategory = "proxy" | "strip" | "waveform" | "frames";
 
 // StorageTransferResult /api/storage/transfer 返回结构（与后端 handler 响应体对齐）
+// v5.12.1 新增 updated_sources / db_update_error 字段（对齐规格文档 §2.4 + 后端事务化更新）
 export type StorageTransferResult = {
   transferred_files: number;
   transferred_bytes: number;
   failed_files: string[];
+  updated_sources: number;
+  db_update_error: boolean;
 };
 
 // transferStorage 手动转移 dataDir/<category> 下文件到 target_dir/<category>/ (v5.12 P-06)。

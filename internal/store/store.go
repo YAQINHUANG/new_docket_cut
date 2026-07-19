@@ -663,6 +663,82 @@ func (s *Store) UpdateSourceWaveformPath(id int64, waveformPath string) error {
 	return err
 }
 
+// UpdateSourceProxyPath 仅更新 source 的 proxy_path 字段（v5.12.1 P1-5 修复）。
+// 转移 proxy 文件后需更新 DB 中 proxy_path 路径，避免后续 cleanup 误删。
+// 与 UpdateSourceProxy 区别：仅更新 proxy_path 一列，不覆盖 duration_sec/status，
+// 避免转移操作意外重置 source 的元数据（v5.12 P0-5 审核发现 UpdateSourceProxy 会用 src.DurationSec/src.Status 覆盖，
+// 而 src 是转移前从 DB 读取的快照，期间若 probe/transfer 改了 status 会丢失更新）。
+func (s *Store) UpdateSourceProxyPath(id int64, proxyPath string) error {
+	_, err := s.db.Exec("UPDATE sources SET proxy_path=? WHERE id=?", proxyPath, id)
+	return err
+}
+
+// UpdateSourceProxy480Path 仅更新 source 的 proxy480 字段（v5.12.1 需求/UI P1-1 修复）。
+// 转移 proxy_480 文件后需更新 DB 中 proxy480 路径，避免后续 cleanup 误删。
+// v5.12 转移功能未更新 proxy480，导致转移后的 480p 代理仍指向旧路径 → 前端预览 404。
+func (s *Store) UpdateSourceProxy480Path(id int64, proxy480Path string) error {
+	_, err := s.db.Exec("UPDATE sources SET proxy480=? WHERE id=?", proxy480Path, id)
+	return err
+}
+
+// TransferPathUpdate 描述单个 source 的单字段路径更新（v5.12.1 P0-5 修复）。
+// Field 取值：proxy_path / proxy480 / strip_dir / waveform_path
+type TransferPathUpdate struct {
+	SourceID int64
+	Field    string // proxy_path | proxy480 | strip_dir | waveform_path
+	NewPath  string
+}
+
+// TransferSourcePathsTx 事务化批量更新 source 路径字段（v5.12.1 P0-5 修复）。
+// 用 BEGIN / COMMIT 包裹所有 UPDATE，避免逐字段独立提交导致部分更新：
+//   - 全部成功 → COMMIT
+//   - 任一失败 → ROLLBACK 并返回 error（已转移的文件不回滚，文件系统不可逆，由调用方标记 db_update_error）
+// 调用方需在 WithLock 内调用确保与 editWithHistory 等串行化模式一致（规格文档 §2.4 + §5）。
+// 返回成功更新的行数（仅 COMMIT 后统计）。
+func (s *Store) TransferSourcePathsTx(updates []TransferPathUpdate) (int, error) {
+	if len(updates) == 0 {
+		return 0, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, fmt.Errorf("begin tx: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback()
+		}
+	}()
+	updated := 0
+	for _, u := range updates {
+		var q string
+		switch u.Field {
+		case "proxy_path":
+			q = "UPDATE sources SET proxy_path=? WHERE id=?"
+		case "proxy480":
+			q = "UPDATE sources SET proxy480=? WHERE id=?"
+		case "strip_dir":
+			q = "UPDATE sources SET strip_dir=? WHERE id=?"
+		case "waveform_path":
+			q = "UPDATE sources SET waveform_path=? WHERE id=?"
+		default:
+			return updated, fmt.Errorf("unsupported field %q (allowed: proxy_path|proxy480|strip_dir|waveform_path)", u.Field)
+		}
+		res, err := tx.Exec(q, u.NewPath, u.SourceID)
+		if err != nil {
+			return updated, fmt.Errorf("update source %d field %s: %w", u.SourceID, u.Field, err)
+		}
+		if n, err := res.RowsAffected(); err == nil && n > 0 {
+			updated++
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return updated, fmt.Errorf("commit tx: %w", err)
+	}
+	committed = true
+	return updated, nil
+}
+
 // RefCount 返回引用 sourceID 的 clip 数量。
 func (s *Store) RefCount(sourceID int64) int {
 	var n int

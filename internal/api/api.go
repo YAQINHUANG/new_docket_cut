@@ -70,6 +70,10 @@ type Deps struct {
 	// DiskAlertThresholdBytes v5.11 新增：磁盘剩余空间告警阈值字节数，0=禁用告警 banner。
 	// 前端 DiskAlertBanner 据此判断是否显示告警，提示用户手动清理或转移 proxy/缓存到 HDD。
 	DiskAlertThresholdBytes int64
+	// ExternalStorageDirs v5.12.1 新增：外部存储目录白名单（绝对路径）。
+	// serveFile/stripHandler/waveformHandler 读取转移后的文件时，pathInAllowedDirs 同时校验
+	// DataDir 与 ExternalStorageDirs。空列表=仅允许 DataDir（向后兼容）。
+	ExternalStorageDirs []string
 }
 
 // SessionLocker 抽象会话锁接口，便于测试用 mock 替换 (H-1)。
@@ -115,6 +119,12 @@ type server struct {
 	// cleanupMu v5.10 P1 修复：cleanup 互斥锁，防止启动/导入/导出/手动 POST 四路并发触发清理。
 	// 使用 TryLock 避免手动触发端点长时间阻塞；占用方释放后其他触发点自然跳过本次。
 	cleanupMu sync.Mutex
+	// transferMu v5.12.1 P1-be-2 修复：转移操作互斥锁，防止并发转移冲突（与 cleanupMu 模式一致）。
+	// TryLock 失败时返回 409 + skipped:true，避免长时间阻塞用户请求。
+	transferMu sync.Mutex
+	// quotaCheckMu v5.12.1 P1-be-2 修复：配额校验互斥锁，串行化 checkQuotaExceeded 调用缩小 TOCTOU 窗口。
+	// 并发写操作（如同时导入两个源）可能同时通过校验，导致双倍写入超配额；加锁后串行化检查。
+	quotaCheckMu sync.Mutex
 }
 
 // loginFailInfo 记录单用户名的登录失败状态 (F14 安全)。
@@ -1661,6 +1671,9 @@ func (s *server) serveFile(c *gin.Context) {
 	// upload/... 保持现状（临时上传目录无归属概念）。
 	relSlash := strings.TrimPrefix(c.Param("path"), "/")
 	segs := strings.SplitN(relSlash, "/", 3)
+	// resolvedAbs 表示最终读盘的绝对路径，默认按 dataDir/<rel> 拼接（向后兼容未转移场景）。
+	// 对 proxy/strip/waveform 三类，若 DB 中 source 已记录转移后的路径，则使用 DB 路径 (v5.12.1 P0-1 修复)。
+	resolvedAbs := filepath.Join(s.d.DataDir, rel)
 	if len(segs) >= 2 {
 		switch segs[0] {
 		case "uploads":
@@ -1701,18 +1714,38 @@ func (s *server) serveFile(c *gin.Context) {
 				c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 				return
 			}
+			// v5.12.1 P0-1 修复：转移后的文件路径从 DB 读取，避免 serveFile 硬编码 DataDir 导致 404。
+			// 仅当 DB 中有对应路径时才覆盖 resolvedAbs；DB 路径为空时保持 dataDir/<rel> 兜底（新建未转移的源）。
+			switch segs[0] {
+			case "proxy":
+				// proxy/<sid>.mp4 → src.ProxyPath；proxy/<sid>_480.mp4 → src.Proxy480
+				if strings.HasSuffix(segs[1], "_480.mp4") && src.Proxy480 != "" {
+					resolvedAbs = src.Proxy480
+				} else if src.ProxyPath != "" && !strings.HasSuffix(segs[1], "_480.mp4") {
+					resolvedAbs = src.ProxyPath
+				}
+			case "strip":
+				// strip/<sid>/<filename> → src.StripDir + base(filename)
+				// segs[2] 是 <filename>（如 "strip_001.jpg"）；StripDir 是目录路径
+				if src.StripDir != "" && len(segs) >= 3 {
+					resolvedAbs = filepath.Join(src.StripDir, filepath.Base(segs[2]))
+				}
+			case "waveform":
+				// waveform/<sid>.json → src.WaveformPath
+				if src.WaveformPath != "" {
+					resolvedAbs = src.WaveformPath
+				}
+			}
 		}
 	}
-	abs := filepath.Join(s.d.DataDir, rel)
-	// 二次校验：解析后的绝对路径必须在 DataDir 下
-	// 必须用 dataAbs + 分隔符前缀匹配，否则 DataDir=/app/data 会匹配 /app/dataevil/x.mp4 (P2-2)
-	dataAbs, _ := filepath.Abs(s.d.DataDir)
-	fileAbs, _ := filepath.Abs(abs)
-	if !isPathWithinDir(fileAbs, dataAbs) {
+	// 二次校验：解析后的绝对路径必须在 DataDir 或 ExternalStorageDirs 下 (v5.12.1 P0-1 修复)。
+	// v5.12 前仅校验 DataDir，导致转移后的文件（位于 HDD）被拒绝 → 404。
+	// v5.12.1 升级为 pathInAllowedDirs，同时校验 DataDir 与 ExternalStorageDirs。
+	if !s.pathInAllowedDirs(resolvedAbs) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "path not allowed"})
 		return
 	}
-	c.File(abs)
+	c.File(resolvedAbs)
 }
 
 // resolveExistingPrefix 解析路径中真实存在的父目录(跟随符号链接)，
@@ -1746,6 +1779,9 @@ func isPathWithinDir(fileAbs, dataAbs string) bool {
 
 // pathInDataDir 判断路径是否落在 DataDir 内（纵深防御：DB 中 strip/waveform/proxy 被污染时拒绝读盘）(v4.8)。
 // DataDir 未配置时返回 true（兼容未注入 DataDir 的单测）；生产环境 main 始终注入 DataDir。
+// v5.12.1 P0 修复：转移后的文件位于 ExternalStorageDirs 时也允许读取，但 pathInDataDir 保持原语义
+// （仅校验 DataDir）；新增 pathInAllowedDirs 同时校验 DataDir 与 ExternalStorageDirs。
+// 调用方应优先使用 pathInAllowedDirs，pathInDataDir 仅保留用于不涉及转移文件的场景（如 exportCheckHandler）。
 func (s *server) pathInDataDir(p string) bool {
 	if s.d.DataDir == "" || p == "" {
 		return true
@@ -1759,6 +1795,50 @@ func (s *server) pathInDataDir(p string) bool {
 		return false
 	}
 	return isPathWithinDir(fileAbs, dataAbs)
+}
+
+// pathInAllowedDirs 判断路径是否落在 DataDir 或 ExternalStorageDirs 之内 (v5.12.1 P0 修复)。
+// 用于 serveFile/stripHandler/waveformHandler 读取转移后文件的场景：
+//   - 转移前：文件在 DataDir 内（如 dataDir/proxy/1.mp4）→ pathInDataDir 返回 true
+//   - 转移后：文件在 ExternalStorageDirs 内（如 /mnt/hdd/proxy/1.mp4）→ 需 pathInAllowedDirs 校验
+// 空字符串路径返回 true（兼容无路径场景）；空 DataDir 且空 ExternalStorageDirs 返回 true（兼容单测）。
+// 任意一个允许目录校验通过即返回 true；全部失败返回 false。
+func (s *server) pathInAllowedDirs(p string) bool {
+	if p == "" {
+		return true
+	}
+	// DataDir 校验（向后兼容：未配置 DataDir 时跳过）
+	if s.d.DataDir != "" {
+		dataAbs, err := filepath.Abs(s.d.DataDir)
+		if err == nil {
+			fileAbs, ferr := filepath.Abs(p)
+			if ferr == nil && isPathWithinDir(fileAbs, dataAbs) {
+				return true
+			}
+		}
+	}
+	// ExternalStorageDirs 校验（v5.12.1 新增：允许读取转移后的文件）
+	for _, dir := range s.d.ExternalStorageDirs {
+		if dir == "" {
+			continue
+		}
+		dirAbs, err := filepath.Abs(dir)
+		if err != nil {
+			continue
+		}
+		fileAbs, ferr := filepath.Abs(p)
+		if ferr != nil {
+			continue
+		}
+		if isPathWithinDir(fileAbs, dirAbs) {
+			return true
+		}
+	}
+	// 兼容：DataDir 与 ExternalStorageDirs 均未配置时返回 true（单测场景）
+	if s.d.DataDir == "" && len(s.d.ExternalStorageDirs) == 0 {
+		return true
+	}
+	return false
 }
 
 // pathID 从路由 :id 参数解析项目 ID (P2-8)。
@@ -2035,8 +2115,9 @@ func (s *server) stripHandler(c *gin.Context) {
 		return
 	}
 	abs := filepath.Join(src.StripDir, filepath.Base(n))
-	// v4.8: strip 文件必须在 DataDir 内
-	if !s.pathInDataDir(abs) {
+	// v5.12.1 P0-2 修复：strip 文件转移后位于 ExternalStorageDirs，校验升级为 pathInAllowedDirs。
+	// v4.8 原仅校验 DataDir，导致转移后的 StripDir 指向 HDD 时返回 403。
+	if !s.pathInAllowedDirs(abs) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "path not allowed"})
 		return
 	}
@@ -2059,8 +2140,9 @@ func (s *server) waveformHandler(c *gin.Context) {
 		c.JSON(200, gin.H{"data": []float32{}, "buckets": 0})
 		return
 	}
-	// v4.8: waveform 路径必须在 DataDir 内
-	if !s.pathInDataDir(src.WaveformPath) {
+	// v5.12.1 P0-4 修复：waveform 文件转移后位于 ExternalStorageDirs，校验升级为 pathInAllowedDirs。
+	// v4.8 原仅校验 DataDir，导致转移后的 WaveformPath 指向 HDD 时静默返回空数据（前端误以为无波形）。
+	if !s.pathInAllowedDirs(src.WaveformPath) {
 		c.JSON(200, gin.H{"data": []float32{}, "buckets": 0})
 		return
 	}
@@ -2880,10 +2962,18 @@ func cleanupSourceFiles(st *store.Store, src *store.Source, dataDir string) {
 //   - 占用查询失败时返回 (false, err)：保守放行，避免 stats 故障阻断所有写入；
 //     调用方记录日志即可。这与"读取失败不阻断写入"原则一致（与 IsDiskFreeLow 一致）。
 //   - usage.Total >= StorageQuotaBytes 时视为超配额（含等号：已达上限即拒绝新写入）
+//
+// v5.12.1 P1-be-2 修复：添加 quotaCheckMu 互斥锁串行化配额校验，缩小 TOCTOU 窗口。
+// 原实现无锁，并发写操作（如同时导入两个源）可能同时通过校验，导致双倍写入超配额。
+// 加锁后并发检查串行化，但仍存在「检查通过→写入」间的窗口（无法完全消除，因为写入包含 ffmpeg 长耗时操作）。
+// 完全消除 TOCTOU 需将检查+写入包裹在同一锁内，但会严重降低并发性能，与单用户 NAS 场景不匹配。
+// 当前实现是「性能 vs 严格性」的合理取舍：极端情况下可能超配额一个文件，由后续 checkQuotaExceeded 拒绝后续写入。
 func (s *server) checkQuotaExceeded() (bool, error) {
 	if s.d.StorageQuotaBytes <= 0 {
 		return false, nil // 配额未配置，跳过校验
 	}
+	s.quotaCheckMu.Lock()
+	defer s.quotaCheckMu.Unlock()
 	usage, err := diskstat.GetDataDirUsage(s.d.DataDir)
 	if err != nil {
 		// 查询失败时保守放行，避免 stats 故障阻断所有写入
@@ -2990,12 +3080,20 @@ func (s *server) tryRunCleanup(ctx context.Context, cfg cleanup.Config, reason s
 // 设计：
 //   - 用户主动触发（符合 P-06「手动清理」要求）
 //   - 转移非删除，文件保留在 target_dir（与 cleanup 删除语义不同）
-//   - DB 中 source 的 proxy_path/strip_dir/waveform_path 需更新到新路径，避免后续 cleanup 误删
+//   - DB 中 source 的 proxy_path/proxy480/strip_dir/waveform_path 需更新到新路径，避免后续 cleanup 误删
 //   - 单个文件转移失败不中断，记录到 failed_files 数组
 //   - 跨磁盘时 os.Rename 可能失败（cross-device link not allowed），自动回退 copy+delete
 //
-// 请求体：{"category":"proxy|strip|waveform|frames|file_frames", "target_dir":"/path/to/hdd"}
-// 响应体：{"transferred_files":N, "transferred_bytes":M, "failed_files":[...]}
+// v5.12.1 修复：
+//   - P1-doc-1: allowedCategory 对齐规格文档 4 类（proxy|strip|waveform|frames），不含 file_frames
+//   - P1-be-1: target_dir 校验使用 EvalSymlinks 解析后比较，并要求在 ExternalStorageDirs 白名单内
+//   - P1-be-2: 串行化保护（transferMu 互斥锁），与 cleanupMu 模式一致
+//   - P1-be-3: copyFile 添加 Sync + Close 错误检查，跨磁盘大文件转移避免丢数据
+//   - P0-5: updateSourcePathsAfterTransfer 事务化（Store.WithLock + TransferSourcePathsTx）
+//   - 响应体新增 updated_sources / db_update_error 字段（对齐规格文档 §2.4）
+//
+// 请求体：{"category":"proxy|strip|waveform|frames", "target_dir":"/path/to/hdd"}
+// 响应体：{"transferred_files":N, "transferred_bytes":M, "failed_files":[...], "updated_sources":K, "db_update_error":false}
 func (s *server) storageTransferHandler(c *gin.Context) {
 	var body struct {
 		Category  string `json:"category"`
@@ -3005,14 +3103,14 @@ func (s *server) storageTransferHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
-	// 校验 category（仅允许可转移的分类，uploads 不可转移——用户源文件保留在 dataDir）
+	// P1-doc-1 修复：allowedCategory 对齐规格文档 4 类（不含 file_frames）。
+	// file_frames 是「未导入文件的帧预览」，不属于 source 元数据，转移意义不大；保留 frames（项目内帧截图）。
 	allowedCategory := map[string]bool{
 		diskstat.CategoryProxy: true, diskstat.CategoryStrip: true,
 		diskstat.CategoryWaveform: true, diskstat.CategoryFrames: true,
-		diskstat.CategoryFileFrames: true,
 	}
 	if !allowedCategory[body.Category] {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid category (allowed: proxy/strip/waveform/frames/file_frames)"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid category (allowed: proxy/strip/waveform/frames)"})
 		return
 	}
 	// 校验 target_dir：必须是绝对路径
@@ -3021,20 +3119,56 @@ func (s *server) storageTransferHandler(c *gin.Context) {
 		return
 	}
 	// 校验 target_dir：不能在 dataDir 之内（否则转移后文件仍计入 dataDir 占用）
-	dataDirAbs, err := filepath.Abs(s.d.DataDir)
+	// 规格文档 §2.4：使用 EvalSymlinks 解析后比较，避免符号链接绕过校验
+	dataDirReal, err := filepath.EvalSymlinks(s.d.DataDir)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("resolve dataDir", err)})
-		return
+		dataDirReal, _ = filepath.Abs(s.d.DataDir)
 	}
 	targetAbs, err := filepath.Abs(body.TargetDir)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid target_dir"})
 		return
 	}
-	if isPathWithinDir(targetAbs, dataDirAbs) {
+	// EvalSymlinks 解析 target_dir（不存在时回退到 filepath.Abs）
+	targetReal, terr := filepath.EvalSymlinks(targetAbs)
+	if terr != nil {
+		targetReal = targetAbs // 目录可能尚不存在，回退到 abs 路径
+	}
+	if isPathWithinDir(targetReal, dataDirReal) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "target_dir must not be inside data_dir"})
 		return
 	}
+	// P1-be-1 修复：target_dir 必须在 ExternalStorageDirs 白名单内（防任意系统目录写入）。
+	// 白名单为空时跳过此校验（向后兼容：默认未配置 ExternalStorageDirs 时不强制白名单）。
+	// 推荐部署：配置 ExternalStorageDirs 列出允许转移的目标目录（如 HDD 挂载点）。
+	if len(s.d.ExternalStorageDirs) > 0 {
+		allowed := false
+		for _, dir := range s.d.ExternalStorageDirs {
+			dirAbs, err := filepath.Abs(dir)
+			if err != nil {
+				continue
+			}
+			dirReal, err := filepath.EvalSymlinks(dirAbs)
+			if err != nil {
+				dirReal = dirAbs
+			}
+			if isPathWithinDir(targetReal, dirReal) {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "target_dir not in external_storage_dirs whitelist"})
+			return
+		}
+	}
+	// P1-be-2 修复：transferMu 互斥锁串行化，避免并发转移冲突（与 cleanupMu 模式一致）。
+	// TryLock 失败时返回 409 + skipped:true，避免长时间阻塞用户请求。
+	if !s.transferMu.TryLock() {
+		c.JSON(http.StatusConflict, gin.H{"error": "transfer already running", "skipped": true})
+		return
+	}
+	defer s.transferMu.Unlock()
 	// 创建 target_dir/<category>/ 子目录
 	dstCategoryDir := filepath.Join(targetAbs, body.Category)
 	if err := ensureDir(dstCategoryDir); err != nil {
@@ -3042,16 +3176,24 @@ func (s *server) storageTransferHandler(c *gin.Context) {
 		return
 	}
 	// 遍历 dataDir/<category>/ 下所有文件，逐个 os.Rename 到 target_dir/<category>/
-	srcCategoryDir := filepath.Join(dataDirAbs, body.Category)
+	srcCategoryDir := filepath.Join(dataDirReal, body.Category)
 	// 源目录不存在时直接返回 0（不是错误：用户可能误触发）
 	if _, err := os.Stat(srcCategoryDir); err != nil {
-		c.JSON(http.StatusOK, gin.H{"transferred_files": 0, "transferred_bytes": 0, "failed_files": []string{}})
+		c.JSON(http.StatusOK, gin.H{
+			"transferred_files":  0,
+			"transferred_bytes":  0,
+			"failed_files":       []string{},
+			"updated_sources":    0,
+			"db_update_error":    false,
+		})
 		return
 	}
 	type transferResult struct {
 		TransferredFiles int      `json:"transferred_files"`
 		TransferredBytes int64    `json:"transferred_bytes"`
 		FailedFiles      []string `json:"failed_files"`
+		UpdatedSources   int      `json:"updated_sources"`
+		DBUpdateError    bool     `json:"db_update_error"`
 	}
 	result := transferResult{FailedFiles: []string{}}
 	// 记录已转移文件的原路径→新路径映射，用于后续 DB 更新
@@ -3102,9 +3244,14 @@ func (s *server) storageTransferHandler(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("walk source dir", walkErr), "result": result})
 		return
 	}
-	// 更新 DB：proxy/strip/waveform 三类的 source 路径需更新（frames/file_frames 与 source 无关，跳过）
+	// 更新 DB：proxy/strip/waveform 三类的 source 路径需更新（frames 与 source 无关，跳过）
+	// P0-5 修复：使用事务化更新（updateSourcePathsAfterTransfer 内部用 Store.WithLock + TransferSourcePathsTx）
 	if body.Category == diskstat.CategoryProxy || body.Category == diskstat.CategoryStrip || body.Category == diskstat.CategoryWaveform {
-		s.updateSourcePathsAfterTransfer(body.Category, mappings)
+		updated, dbErr := s.updateSourcePathsAfterTransfer(body.Category, mappings)
+		result.UpdatedSources = updated
+		if dbErr != nil {
+			result.DBUpdateError = true
+		}
 	}
 	c.JSON(http.StatusOK, result)
 }
@@ -3117,6 +3264,10 @@ type transferPathMapping struct {
 
 // copyFile 复制文件内容（跨磁盘转移时的 fallback）。
 // 使用 io.Copy 流式复制避免大文件占用内存；目标文件权限与源文件一致。
+// v5.12.1 P1-be-3 修复：添加 Sync + Close 错误检查，跨磁盘大文件转移避免丢数据。
+// 原实现仅 io.Copy 后 return nil，未 Sync 也未检查 Close 错误，可能导致：
+//   - 内核页缓存未刷盘，跨设备故障时丢失数据
+//   - Close 错误（如磁盘满）被 defer 静默吞掉，UI 误以为转移成功
 func copyFile(src, dst string) error {
 	srcFile, err := os.Open(src)
 	if err != nil {
@@ -3131,51 +3282,109 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer dstFile.Close()
-	if _, err := io.Copy(dstFile, srcFile); err != nil {
-		return err
+	// 不用 defer dstFile.Close()：需在 Sync 后显式 Close 并检查错误
+	written, err := io.Copy(dstFile, srcFile)
+	if err != nil {
+		_ = dstFile.Close()
+		return fmt.Errorf("copy bytes: %w", err)
+	}
+	// Sync 刷盘到磁盘（非页缓存），跨设备故障时确保数据已落盘
+	if err := dstFile.Sync(); err != nil {
+		_ = dstFile.Close()
+		return fmt.Errorf("sync dst: %w", err)
+	}
+	if err := dstFile.Close(); err != nil {
+		return fmt.Errorf("close dst: %w", err)
+	}
+	// 校验写入字节数与源文件大小一致（防止 io.Copy 静默截断）
+	if written != srcInfo.Size() {
+		return fmt.Errorf("copy size mismatch: written=%d, want=%d", written, srcInfo.Size())
 	}
 	return nil
 }
 
-// updateSourcePathsAfterTransfer 更新 DB 中 source 的 proxy_path/strip_dir/waveform_path (v5.12 P-06)。
-// 遍历转移文件列表，对每个文件路径匹配 DB 中的 source 记录，更新到新路径。
-// 设计：DB 路径必须更新避免后续 cleanup 误删；失败不中断（best-effort），仅记录日志。
+// updateSourcePathsAfterTransfer 更新 DB 中 source 的 proxy_path/proxy480/strip_dir/waveform_path (v5.12 P-06 + v5.12.1 P0 修复)。
+// 遍历转移文件列表，对每个文件路径匹配 DB 中的 source 记录，收集到 TransferPathUpdate 列表，
+// 然后用 TransferSourcePathsTx 一次性事务化更新（P0-5 修复：避免逐字段独立提交导致部分更新）。
+// 在 Store.WithLock 内执行事务，与 editWithHistory 串行化模式一致（规格文档 §2.4 + §5）。
 //
-// 注意：strip 分类路径是目录而非文件（source.StripDir），匹配时需检查 source.StripDir 是否以旧路径为前缀。
-func (s *server) updateSourcePathsAfterTransfer(category string, mappings []transferPathMapping) {
+// v5.12.1 P0-3 修复：strip 路径匹配使用前缀匹配（m.oldPath 是文件，src.StripDir 是目录，== 比较永远 false）。
+// v5.12.1 P1-5 修复：proxy 改用 UpdateSourceProxyPath（仅更新 proxy_path 一列），不再覆盖 duration_sec/status。
+// v5.12.1 需求/UI P1-1 修复：proxy480 文件转移后也更新 DB 的 proxy480 字段（_480.mp4 后缀匹配）。
+//
+// 返回：成功更新的 source 路径数量（事务 COMMIT 后统计）；DB 错误时返回 0 + error。
+func (s *server) updateSourcePathsAfterTransfer(category string, mappings []transferPathMapping) (int, error) {
 	if len(mappings) == 0 {
-		return
+		return 0, nil
 	}
 	sources, err := s.d.Store.ListAllSources()
 	if err != nil {
 		log.Printf("updateSourcePathsAfterTransfer: ListAllSources error: %v (skip DB update)", err)
-		return
+		return 0, err
 	}
+	// 收集所有需要更新的 (sourceID, field, newPath) 元组
+	var updates []store.TransferPathUpdate
 	for _, m := range mappings {
 		for _, src := range sources {
 			switch category {
 			case diskstat.CategoryProxy:
-				if src.ProxyPath == m.oldPath {
-					if err := s.d.Store.UpdateSourceProxy(src.ID, m.newPath, src.DurationSec, src.Status); err != nil {
-						log.Printf("updateSourcePathsAfterTransfer: UpdateSourceProxy(%d) error: %v", src.ID, err)
+				// proxy/<sid>.mp4 → src.ProxyPath；proxy/<sid>_480.mp4 → src.Proxy480
+				// 通过 m.oldPath 后缀区分（转移时记录的是完整文件路径）
+				if strings.HasSuffix(m.oldPath, "_480.mp4") {
+					// P1-1 修复：proxy480 DB 路径未在转移时更新 → 前端预览 404
+					if src.Proxy480 == m.oldPath {
+						updates = append(updates, store.TransferPathUpdate{
+							SourceID: src.ID, Field: "proxy480", NewPath: m.newPath,
+						})
+					}
+				} else {
+					// P1-5 修复：用 UpdateSourceProxyPath 仅更新 proxy_path 一列，避免覆盖 duration_sec/status
+					if src.ProxyPath == m.oldPath {
+						updates = append(updates, store.TransferPathUpdate{
+							SourceID: src.ID, Field: "proxy_path", NewPath: m.newPath,
+						})
 					}
 				}
 			case diskstat.CategoryStrip:
-				if src.StripDir == m.oldPath {
-					if err := s.d.Store.UpdateSourceStripDir(src.ID, m.newPath); err != nil {
-						log.Printf("updateSourcePathsAfterTransfer: UpdateSourceStripDir(%d) error: %v", src.ID, err)
-					}
+				// P0-3 修复：strip 路径匹配使用前缀匹配。
+				// m.oldPath 是文件路径（如 dataDir/strip/<sid>/strip_001.jpg）；
+				// src.StripDir 是目录路径（如 dataDir/strip/<sid>）。
+				// v5.12 用 == 比较目录与文件路径，永远 false，导致 UpdateSourceStripDir 从不执行。
+				// v5.12.1 改用前缀匹配：m.oldPath 必须以 src.StripDir + 分隔符 开头。
+				if src.StripDir != "" && strings.HasPrefix(m.oldPath, src.StripDir+string(filepath.Separator)) {
+					// 转移到新目录：保留文件名，新 StripDir = dstPath 的目录部分
+					// m.newPath = target_dir/strip/<sid>/strip_001.jpg
+					// 新 StripDir = target_dir/strip/<sid>
+					newStripDir := filepath.Dir(m.newPath)
+					updates = append(updates, store.TransferPathUpdate{
+						SourceID: src.ID, Field: "strip_dir", NewPath: newStripDir,
+					})
 				}
 			case diskstat.CategoryWaveform:
 				if src.WaveformPath == m.oldPath {
-					if err := s.d.Store.UpdateSourceWaveformPath(src.ID, m.newPath); err != nil {
-						log.Printf("updateSourcePathsAfterTransfer: UpdateSourceWaveformPath(%d) error: %v", src.ID, err)
-					}
+					updates = append(updates, store.TransferPathUpdate{
+						SourceID: src.ID, Field: "waveform_path", NewPath: m.newPath,
+					})
 				}
 			}
 		}
 	}
+	if len(updates) == 0 {
+		return 0, nil
+	}
+	// P0-5 修复：用 Store.WithLock + TransferSourcePathsTx 事务化批量更新，
+	// 避免逐字段独立提交导致部分更新（与 editWithHistory 串行化模式一致，规格文档 §2.4 + §5）。
+	var updated int
+	txErr := s.d.Store.WithLock(func() error {
+		n, err := s.d.Store.TransferSourcePathsTx(updates)
+		updated = n
+		return err
+	})
+	if txErr != nil {
+		log.Printf("updateSourcePathsAfterTransfer: TransferSourcePathsTx error: %v (updates=%d)", txErr, len(updates))
+		return updated, txErr
+	}
+	return updated, nil
 }
 
 // shouldDeleteCleanupFile 由 cleanup.Run 调用，判断文件是否可删除 (v5.10)。

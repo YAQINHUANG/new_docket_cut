@@ -29,6 +29,12 @@ type Config struct {
 		// 例如 20 表示剩余 < 20GB 时前端 DiskAlertBanner 显示告警，提示用户手动清理或转移 proxy/缓存到 HDD。
 		// 语义为「剩余字节数阈值」而非百分比，简化跨磁盘场景（500GB SSD 与 4TB HDD 的 20% 含义差异大）。
 		DiskAlertThresholdGB int `yaml:"disk_alert_threshold_gb"`
+		// ExternalStorageDirs v5.12.1 新增：外部存储目录白名单（绝对路径），允许 serveFile/stripHandler/waveformHandler
+		// 读取转移后的文件（如 HDD 上的 proxy/strip/waveform）。配置此列表后，pathInDataDir 校验升级为
+		// pathInAllowedDirs 同时校验 DataDir 与 ExternalStorageDirs。
+		// 空列表=禁用（默认，向后兼容）；典型配置：["/mnt/hdd/video_editor"]
+		// 校验：路径必须绝对、不能在 data_dir 之内、不能与其他外部目录互为父子（避免重复校验）
+		ExternalStorageDirs []string `yaml:"external_storage_dirs"`
 	} `yaml:"server"`
 	Auth struct {
 		Username     string `yaml:"username"`
@@ -156,6 +162,8 @@ func Load(path string) (*Config, error) {
 	}
 	// v5.10 P1: MediaRoots 路径校验（警告但不阻断，允许 media root 暂时不可用）
 	c.validateMediaRoots()
+	// v5.12.1 P0 修复：外部存储目录白名单校验（仅警告不阻断，允许 HDD 暂时不可用）
+	c.validateExternalStorageDirs()
 	// v5.11: 告警阈值与配额关系校验（警告不阻断）。
 	// disk_alert_threshold_gb > storage_quota_gb（且均 > 0）属于不合理配置：
 	// 告警阈值高于配额意味着「磁盘剩余还很多时已超配额」，逻辑矛盾。
@@ -243,4 +251,84 @@ func isPathWithinDir(path, dir string) bool {
 	}
 	// windows 路径分隔符不敏感，统一用 string(os.PathSeparator) 比较
 	return strings.HasPrefix(p, d+string(os.PathSeparator))
+}
+
+// validateExternalStorageDirs 校验 ExternalStorageDirs 配置合法性 (v5.12.1 P0 修复)。
+// 仅记录警告日志不阻断启动，允许外部存储目录暂时不可用（如 HDD 未挂载）。
+// 校验项：
+//  1. 路径非空且必须是绝对路径（避免相对路径歧义）
+//  2. 路径不能在 data_dir 之内（外部存储应独立于 data_dir，否则失去转移意义）
+//  3. 路径不能在 media_roots 之内（避免与媒体浏览路径混淆）
+//  4. 路径不能是其他外部存储目录的子目录（避免重复校验）
+//  5. 路径存在性仅警告（允许暂时不可用）
+func (c *Config) validateExternalStorageDirs() {
+	if len(c.Server.ExternalStorageDirs) == 0 {
+		return
+	}
+	dataAbs, err := filepath.Abs(c.Server.DataDir)
+	if err != nil {
+		log.Printf("warning: external_storage_dirs validate: cannot resolve data_dir %q: %v", c.Server.DataDir, err)
+		return
+	}
+	seenAbs := make([]string, 0, len(c.Server.ExternalStorageDirs))
+	for _, r := range c.Server.ExternalStorageDirs {
+		if r == "" {
+			log.Printf("warning: external_storage_dirs contains empty string, skipped")
+			continue
+		}
+		if !filepath.IsAbs(r) {
+			log.Printf("warning: external_storage_dir %q is not absolute path, skipped", r)
+			continue
+		}
+		abs, err := filepath.Abs(r)
+		if err != nil {
+			log.Printf("warning: external_storage_dir %q resolve error: %v", r, err)
+			continue
+		}
+		// 校验 2：路径不能在 data_dir 之内（外部存储应独立于 data_dir）
+		if isPathWithinDir(abs, dataAbs) {
+			log.Printf("warning: external_storage_dir %q is inside data_dir %q, skipped (must be outside data_dir)", abs, dataAbs)
+			continue
+		}
+		// 校验 3：路径不能在 media_roots 之内（避免与媒体浏览路径混淆）
+		mediaConflict := false
+		for _, mr := range c.Server.MediaRoots {
+			mrAbs, err := filepath.Abs(mr)
+			if err != nil {
+				continue
+			}
+			if isPathWithinDir(abs, mrAbs) {
+				log.Printf("warning: external_storage_dir %q is inside media_root %q, skipped (avoid conflict with media browsing)", abs, mrAbs)
+				mediaConflict = true
+				break
+			}
+		}
+		if mediaConflict {
+			continue
+		}
+		// 校验 4：路径不能是其他外部存储目录的子目录（避免重复校验）
+		duplicate := false
+		for _, seen := range seenAbs {
+			if isPathWithinDir(abs, seen) {
+				log.Printf("warning: external_storage_dir %q is subdirectory of another external_storage_dir %q, skipped", abs, seen)
+				duplicate = true
+				break
+			}
+			if isPathWithinDir(seen, abs) {
+				log.Printf("warning: external_storage_dir %q is parent of another external_storage_dir %q, recommend removing the sub entry", abs, seen)
+			}
+		}
+		if duplicate {
+			continue
+		}
+		// 校验 5：路径存在性仅警告（允许暂时不可用）
+		info, err := os.Stat(abs)
+		if err != nil {
+			log.Printf("warning: external_storage_dir %q not accessible: %v (allowed at startup, transfer may fail at runtime)", abs, err)
+		} else if !info.IsDir() {
+			log.Printf("warning: external_storage_dir %q is not a directory, skipped", abs)
+			continue
+		}
+		seenAbs = append(seenAbs, abs)
+	}
 }

@@ -3,7 +3,8 @@
 // 对抗性审核 P0-5/P1-1：后端原子校验+磁盘清理，前端二次确认防误删
 // v5.10：新增分类统计、配额进度条、一键 LRU 清理（二次确认 3 秒复位）
 // v5.11：清理预估弹窗（点击后先显示预计释放大小+分类列表，确认后再调用 cleanupStorage）
-// v5.12：转移到 HDD 弹窗（手动转移 proxy/strip/waveform/frames/file_frames 到 target_dir）
+// v5.12：转移到 HDD 弹窗（手动转移 proxy/strip/waveform/frames 到 target_dir）
+// v5.12.1 P1-doc-1 修复：对齐规格文档 4 类（不含 file_frames）
 
 import { memo, useEffect, useState, useCallback, useRef } from "react";
 import { getStorage, deleteOrphanSource, getStorageDetails, cleanupStorage, transferStorage, type OrphanItem, type StorageDetails, type StorageCategory, type StorageTransferCategory } from "./api";
@@ -164,6 +165,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
   // 第一步：点击「一键清理」→ 拉取最新 details → 计算预估释放大小 → 显示弹窗
   // 第二步：用户在弹窗中点击「确认清理」→ 调用 cleanupStorage → 关闭弹窗
   // cleanupRunningRef 防双击守卫（与 ExportPage exportingRef 模式一致）
+  // v5.12.1 P1-fe-1 修复：跨弹窗守卫——转移进行中时禁止打开清理弹窗，反之亦然
   const handleCleanupClick = useCallback(async () => {
     if (!online) {
       onError?.("离线模式：只读");
@@ -171,6 +173,11 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
     }
     // 防双击守卫：弹窗已显示或清理进行中时忽略后续点击
     if (cleanupRunningRef.current || cleanupEstimate || cleanupRunning) return;
+    // P1-fe-1: 转移进行中时禁止打开清理弹窗（避免 cleanup 误删转移中文件）
+    if (transferRunningRef.current || transferRunning) {
+      onError?.("转移进行中，请等待完成后再清理");
+      return;
+    }
     try {
       // 拉取最新 details（避免使用陈旧 state 中的 details，确保预估准确）
       const d = await getStorageDetails();
@@ -246,16 +253,22 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
   // v5.12 P-06: 转移到 HDD - 打开弹窗
   // 点击「转移到 HDD」→ 显示弹窗（默认选中 proxy + 输入框为空）
   // transferRunningRef 防双击守卫
+  // v5.12.1 P1-fe-1 修复：跨弹窗守卫——清理进行中时禁止打开转移弹窗，反之亦然
   const handleTransferClick = useCallback(() => {
     if (!online) {
       onError?.("离线模式：只读");
       return;
     }
     if (transferRunningRef.current || transferDialog || transferRunning) return;
+    // P1-fe-1: 清理进行中时禁止打开转移弹窗（避免转移误删清理中文件）
+    if (cleanupRunningRef.current || cleanupRunning) {
+      onError?.("清理进行中，请等待完成后再转移");
+      return;
+    }
     if (mountedRef.current) {
       setTransferDialog({ targetDir: "", selectedCats: ["proxy"] });
     }
-  }, [online, transferDialog, transferRunning, onError]);
+  }, [online, transferDialog, transferRunning, cleanupRunning, onError]);
 
   // 切换分类选择（多选）
   const handleToggleTransferCat = useCallback((cat: StorageTransferCategory) => {
@@ -277,9 +290,16 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
 
   // 确认转移：逐个分类调用 transferStorage，汇总结果
   // 校验：target_dir 必须非空 + 至少选择一个分类
+  // v5.12.1 P1-fe-2 修复：部分失败时合并显示成功+失败信息，避免失败被吞掉
+  // v5.12.1 P1-fe-1 修复：执行前再次校验 cleanup 未在进行（防双击窗口期间 cleanup 被触发）
   const handleConfirmTransfer = useCallback(async () => {
     if (!transferDialog) return;
     if (transferRunningRef.current) return;
+    // P1-fe-1: 双重校验——防点击后到执行前 cleanup 被触发
+    if (cleanupRunningRef.current || cleanupRunning) {
+      onError?.("清理进行中，请等待完成后再转移");
+      return;
+    }
     const { targetDir, selectedCats } = transferDialog;
     if (!targetDir.trim()) {
       onError?.("请填写目标目录");
@@ -296,6 +316,8 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
     }
     let totalFiles = 0;
     let totalBytes = 0;
+    let totalUpdated = 0;
+    let dbError = false;
     const failedCats: string[] = [];
     try {
       for (const cat of selectedCats) {
@@ -304,6 +326,8 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
           if (mountedRef.current) {
             totalFiles += result.transferred_files;
             totalBytes += result.transferred_bytes;
+            totalUpdated += result.updated_sources ?? 0;
+            if (result.db_update_error) dbError = true;
             if (result.failed_files.length > 0) {
               failedCats.push(`${cat}: ${result.failed_files.length} 个失败`);
             }
@@ -316,18 +340,30 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       if (!mountedRef.current) return;
       // 转移完成后刷新详情
       await refresh();
+      // P1-fe-2 修复：合并显示成功+失败信息，不再仅显示成功 toast
+      const parts: string[] = [];
       if (totalFiles > 0) {
-        onError?.(`已转移 ${totalFiles} 个文件，释放 ${fmtSize(totalBytes)} 空间`);
-      } else if (failedCats.length > 0) {
-        onError?.(`转移失败: ${failedCats.join("; ")}`);
-      } else {
+        parts.push(`已转移 ${totalFiles} 个文件，释放 ${fmtSize(totalBytes)} 空间`);
+        if (totalUpdated > 0) {
+          parts.push(`DB 更新 ${totalUpdated} 条`);
+        }
+      }
+      if (dbError) {
+        parts.push("部分 DB 路径更新失败（已转移文件不回滚，建议重新转移或检查日志）");
+      }
+      if (failedCats.length > 0) {
+        parts.push(`失败: ${failedCats.join("; ")}`);
+      }
+      if (parts.length === 0) {
         onError?.("无可转移文件");
+      } else {
+        onError?.(parts.join("；"));
       }
     } finally {
       transferRunningRef.current = false;
       if (mountedRef.current) setTransferRunning(false);
     }
-  }, [transferDialog, refresh, onError]);
+  }, [transferDialog, cleanupRunning, refresh, onError]);
 
   // 取消转移：关闭弹窗
   const handleCancelTransfer = useCallback(() => {
@@ -500,7 +536,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
           </div>
           <div style={{ marginBottom: 8 }}>
             <label style={{ display: "block", color: "#aaa", marginBottom: 4 }}>选择分类（可多选）</label>
-            {(["proxy", "strip", "waveform", "frames", "file_frames"] as StorageTransferCategory[]).map((cat) => {
+            {(["proxy", "strip", "waveform", "frames"] as StorageTransferCategory[]).map((cat) => {
               const checked = transferDialog.selectedCats.includes(cat);
               return (
                 <label

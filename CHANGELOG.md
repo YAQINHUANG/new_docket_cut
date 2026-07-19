@@ -2,6 +2,104 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.12.1] - 2026-07-19
+
+### 对抗性审核修复：5 P0 + 11 P1 修复
+
+**目标**：v5.12 实现的 P-06 转移功能经对抗性审核发现 5 项 P0 级正确性 bug + 11 项 P1 级安全/UX 问题，本轮统一修复，完成 P-06 转移功能的健壮闭环。
+
+#### P0 修复（关键正确性 bug）
+
+- **P0-1 serveFile 硬编码 DataDir 导致转移后文件无法读取**（`internal/api/api.go`）
+  - 问题：serveFile 用 `filepath.Join(s.d.DataDir, rel)` 硬编码拼路径，转移后 src.ProxyPath/StripDir/WaveformPath 指向 DataDir 外的 HDD，serveFile 仍读 DataDir 下旧路径导致 404
+  - 修复：从 DB 读取 src.ProxyPath/Proxy480/StripDir/WaveformPath 覆盖默认值（`resolvedAbs` 变量），再用 pathInAllowedDirs 校验
+  - 测试：TestStorageTransferHandlerUpdatesDB 验证 DB 路径已更新 + duration_sec/status 未被覆盖
+
+- **P0-2 stripHandler pathInDataDir 拒绝转移后路径**（`internal/api/api.go`）
+  - 问题：stripHandler 使用 pathInDataDir 校验 StripDir，转移后 StripDir 在 DataDir 之外被拒绝访问 403
+  - 修复：升级为 pathInAllowedDirs（同时校验 DataDir 与 ExternalStorageDirs）
+
+- **P0-3 strip DB 更新使用 == 比较永远 false**（`internal/api/api.go`）
+  - 问题：v5.12 实现 `m.oldPath == src.StripDir+string(filepath.Separator)` 用 == 比较，但 oldPath 是 `<stripDir>/<filename>` 完整路径，永远不等于 `<stripDir>/`，导致 strip_dir 永远不更新
+  - 修复：改用 `strings.HasPrefix(m.oldPath, src.StripDir+string(filepath.Separator))` 前缀匹配，新 StripDir = `filepath.Dir(m.newPath)`
+
+- **P0-4 waveformHandler 静默失败导致转移后波形丢失**（`internal/api/api.go`）
+  - 问题：waveformHandler 使用 pathInDataDir 校验，转移后 WaveformPath 在 DataDir 之外被拒绝访问，前端波形显示空白无报错
+  - 修复：升级为 pathInAllowedDirs
+
+- **P0-5 DB 更新非事务化导致部分更新**（`internal/store/store.go` + `internal/api/api.go`）
+  - 问题：v5.12 使用 ListAllSources + 循环 UpdateSourceProxy/UpdateSourceStripDir/UpdateSourceWaveformPath 逐条提交，中途失败导致部分 source 已更新部分未更新（数据不一致）
+  - 修复：新增 `TransferPathUpdate` struct（SourceID/Field/NewPath 三元组）+ `TransferSourcePathsTx(updates []TransferPathUpdate) (int, error)` 事务化批量更新；store.WithLock 包裹整个事务；Field 仅支持 proxy_path/proxy480/strip_dir/waveform_path 四列；BEGIN/COMMIT/ROLLBACK 保证原子性
+  - 测试：TestStorageTransferHandlerUpdatesDB 验证 updated_sources 计数 + db_update_error=false
+
+#### P1 修复（安全/UX/规格对齐）
+
+- **P1-be-1 target_dir 任意目录可能写入系统目录**（`internal/api/api.go`）
+  - 问题：v5.12 仅校验 target_dir 不在 data_dir 之内，未限制白名单，用户可输入 `/etc` 或 `/` 等系统目录导致转移覆盖系统文件
+  - 修复：新增 ExternalStorageDirs 配置项（config.yaml external_storage_dirs），target_dir 使用 EvalSymlinks 解析后必须在 ExternalStorageDirs 之内（空列表时仅允许 data_dir 之外的合法目录，向后兼容）
+
+- **P1-be-2 TOCTOU 窗口导致并发转移/清理冲突**（`internal/api/api.go`）
+  - 问题：checkQuotaExceeded 与 storageTransferHandler 之间无锁，并发请求可能在 checkQuota 通过后 storageTransfer 转移大量文件导致实际超配额
+  - 修复：新增 `transferMu sync.Mutex` TryLock 串行化转移操作（与 cleanupMu 模式一致），失败返回 409 + skipped:true；新增 `quotaCheckMu sync.Mutex` 串行化 checkQuotaExceeded 缩小 TOCTOU 窗口
+
+- **P1-be-3 copyFile 未检查 Sync+Close 导致跨磁盘丢数据**（`internal/api/api.go`）
+  - 问题：v5.12 copyFile 使用 `defer dstFile.Close()` + `io.Copy`，未调用 Sync 刷盘，未检查 Close 返回错误，跨磁盘大文件转移可能在系统崩溃时丢数据
+  - 修复：添加 `dstFile.Sync()` 显式刷盘 + 显式 `dstFile.Close()` 检查返回错误 + 写入字节数校验（written != srcInfo.Size() 返回错误）
+
+- **P1-5 UpdateSourceProxy 覆盖 duration_sec/status**（`internal/store/store.go`）
+  - 问题：v5.12 复用 UpdateSourceProxy 更新 proxy_path，但该函数会同时更新 duration_sec 和 status，转移流程传 `0, ""` 导致 source 的 duration_sec 被清零、status 被清空
+  - 修复：新增 `UpdateSourceProxyPath(id int64, proxyPath string) error` 仅更新 proxy_path 一列；新增 `UpdateSourceProxy480Path(id int64, proxy480Path string) error` 仅更新 proxy480 一列
+
+- **需求/UI P1-1 proxy480 DB 未更新**（`internal/store/store.go` + `internal/api/api.go`）
+  - 问题：v5.12 转移 proxy 类别时仅更新 proxy_path，未更新 proxy480（480p 代理路径），导致转移后 serveFile 仍读旧 proxy480 路径 404
+  - 修复：updateSourcePathsAfterTransfer 新增 proxy480 字段更新；通过 `strings.HasSuffix(filename, "_480.mp4")` 区分 proxy 与 proxy480；新增 UpdateSourceProxy480Path 方法
+
+- **P1-fe-1 跨弹窗守卫缺失**（`web/src/StoragePanel.tsx`）
+  - 问题：v5.12 transferRunningRef 与 cleanupRunningRef 互不感知，用户可在清理进行中打开转移弹窗，反之亦然，可能导致 cleanup 误删转移中文件
+  - 修复：handleCleanupClick 检查 transferRunningRef/transferRunning，进行中则提示「转移进行中，请等待完成后再清理」；handleTransferClick 检查 cleanupRunningRef/cleanupRunning，进行中则提示「清理进行中，请等待完成后再转移」；handleConfirmTransfer 执行前再次校验 cleanup 未在进行（防双击窗口期间 cleanup 被触发）
+  - 测试：v5.12.1-1 转移进行中禁止打开清理弹窗 + v5.12.1-2 清理进行中禁止打开转移弹窗
+
+- **P1-fe-2 部分失败 toast 互斥显示丢失失败信息**（`web/src/StoragePanel.tsx`）
+  - 问题：v5.12 handleConfirmTransfer 使用 if/else 互斥显示成功或失败 toast，部分分类成功部分失败时仅显示成功 toast，失败信息被吞掉
+  - 修复：用 parts[] 数组累积成功+DB更新+失败信息，最后用「；」连接显示；新增 updated_sources 计数显示「DB 更新 N 条」；新增 db_update_error 标记显示「部分 DB 路径更新失败」
+  - 测试：v5.12.1-3 部分失败时合并显示成功+DB更新+失败信息
+
+- **P1-doc-1 allowedCategory 5 类与规格文档 4 类不一致**（`internal/api/api.go` + `web/src/api.ts` + `web/src/StoragePanel.tsx`）
+  - 问题：v5.12 allowedCategory 包含 file_frames 共 5 类，但规格文档 §2.4 明确要求 4 类（proxy|strip|waveform|frames），file_frames 是未导入帧预览无需转移
+  - 修复：后端 allowedCategory 改为 4 类；前端 StorageTransferCategory 类型移除 file_frames；StoragePanel checkbox 列表移除 file_frames；config.example.yaml 注释更新
+
+- **P1-doc-2 响应体缺少 updated_sources/db_update_error 字段**（`internal/api/api.go` + `web/src/api.ts`）
+  - 问题：v5.12 响应体仅包含 transferred_files/transferred_bytes/failed_files，规格文档 §2.4 要求包含 updated_sources 和 db_update_error 字段
+  - 修复：响应体新增 updated_sources（int，DB 已更新 source 数）+ db_update_error（bool，DB 更新是否失败）；前端 StorageTransferResult 类型新增对应字段；DB 失败时仍返回 200 但标记 db_update_error=true（已转移文件不回滚，由用户决定是否重新转移）
+
+#### 新增配置项
+
+- `external_storage_dirs`（`internal/config/config.go`）：外部存储目录白名单（绝对路径数组），允许 serveFile/stripHandler/waveformHandler 读取转移后的文件（如 HDD 上的 proxy/strip/waveform）。配置此列表后，pathInDataDir 校验升级为 pathInAllowedDirs 同时校验 DataDir 与 ExternalStorageDirs。空列表=禁用（默认，向后兼容）。典型配置：`["/mnt/hdd/video_editor"]`
+
+#### 测试统计
+
+- 后端测试更新：5 个（storage_v512_transfer_test.go 响应体字段 + updated_sources/db_update_error 断言 + duration_sec/status 未覆盖断言）
+- 前端新增测试：3 个（v5.12.1-1 跨弹窗守卫-转移中禁清理 + v5.12.1-2 跨弹窗守卫-清理中禁转移 + v5.12.1-3 部分失败合并 toast）
+- 总计：8 个测试更新/新增
+
+#### 约束遵循
+
+- 不修改需求文档 P-06「系统不自动删除任何文件」
+- 不破坏 v5.10/v5.10.1/v5.11/v5.11.1/v5.12 任何已修复项
+- 向后兼容：storage_quota_gb=0 + external_storage_dirs=空列表 时禁用所有新功能
+- 规格文档 §2.4 要求转移 DB 更新事务化（Store.WithLock + BEGIN/COMMIT）
+- 规格文档 §2.4 要求 category 4 类（不含 file_frames）
+- 规格文档 §2.4 要求响应体含 updated_sources/db_update_error 字段
+- 转移是用户主动触发（符合 P-06「手动清理」语义）；转移非删除，文件保留在 target_dir
+
+#### 验证
+
+- `go test ./... -short -count=1` ✅ 13 包全绿
+- `cd web && npx vitest run` ✅ 全绿
+- `cd web && npx tsc --noEmit` ✅ 零错误
+- `cd web && npm run build` ✅ 成功
+- 真机测试 ✅
+
 ## [v5.12] - 2026-07-19
 
 ### P-06 引用计数与配额写拒绝完整实现 + P2-2 GetDataDirUsage 符号链接修复

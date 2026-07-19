@@ -29,10 +29,13 @@ type storageTransferRequest struct {
 }
 
 // storageTransferResponse 转移响应体
+// v5.12.1 新增 updated_sources / db_update_error 字段，对齐规格文档 §2.4
 type storageTransferResponse struct {
 	TransferredFiles int      `json:"transferred_files"`
 	TransferredBytes int64    `json:"transferred_bytes"`
 	FailedFiles      []string `json:"failed_files"`
+	UpdatedSources   int      `json:"updated_sources"`
+	DBUpdateError    bool     `json:"db_update_error"`
 }
 
 // TestStorageTransferHandler 验证正常转移 proxy 文件到 target_dir（v5.12 P-06）。
@@ -198,12 +201,30 @@ func TestStorageTransferHandlerUpdatesDB(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("want 200, got %d", resp.StatusCode)
 	}
+	var r storageTransferResponse
+	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+		t.Fatalf("decode error: %v", err)
+	}
+	// v5.12.1: 验证 updated_sources 计数与 db_update_error=false
+	if r.UpdatedSources != 1 {
+		t.Errorf("UpdatedSources: want 1, got %d", r.UpdatedSources)
+	}
+	if r.DBUpdateError {
+		t.Errorf("DBUpdateError: want false, got true")
+	}
 
 	// 验证 DB 中 proxy_path 已更新到 target_dir/proxy/<id>.mp4
 	updated, _ := st.GetSource(src.ID)
 	expectedPath := filepath.Join(targetDir, "proxy", fmt.Sprintf("%d.mp4", src.ID))
 	if updated.ProxyPath != expectedPath {
 		t.Errorf("proxy_path: want %s, got %s", expectedPath, updated.ProxyPath)
+	}
+	// v5.12.1 P1-5: 验证 duration_sec 与 status 未被覆盖（旧 UpdateSourceProxy 会覆盖）
+	if updated.DurationSec != 5.0 {
+		t.Errorf("duration_sec: want 5.0, got %v (UpdateSourceProxyPath should not overwrite duration)", updated.DurationSec)
+	}
+	if updated.Status != "ready" {
+		t.Errorf("status: want ready, got %s (UpdateSourceProxyPath should not overwrite status)", updated.Status)
 	}
 }
 
