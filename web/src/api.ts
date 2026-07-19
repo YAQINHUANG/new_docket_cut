@@ -477,8 +477,10 @@ export const getStorageDetails = () =>
 // targetGB 可选：清理到目标占用 GB；未指定则用配置的 cleanup_threshold_gb。
 // v5.10.1 P1-FE-1: 后端清理可能耗时较长（filepath.Walk + 多次 os.Remove），
 // 后端 HTTP 超时为 2min，前端需对齐避免大仓库清理时 30s 默认超时"假失败"。
+// v5.11.1 P1-FE-1 修复：前端超时从 120s 提升至 130s，避免与后端 120s 边界竞态
+// （前端先 abort 后端仍可能成功导致 UI 显示失败但实际清理已执行）。
 export const cleanupStorage = (targetGB?: number) =>
-  post(apiUrl("/api/storage/cleanup"), targetGB ? { target_gb: targetGB } : {}, 120000).then(j<CleanupResult>);
+  post(apiUrl("/api/storage/cleanup"), targetGB ? { target_gb: targetGB } : {}, 130000).then(j<CleanupResult>);
 
 export function connectProgress(pid: number, onMsg: (m: ProgressMsg) => void, onOpen?: () => void, onAuthFail?: () => void): () => void {
   let ws: WebSocket | null = null;

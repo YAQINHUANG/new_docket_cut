@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -227,5 +229,82 @@ func TestStorageDetailsBackwardCompat(t *testing.T) {
 	json.NewDecoder(resp2.Body).Decode(&r2)
 	if r2.ByCategory == nil {
 		t.Errorf("ByCategory should not be nil (v5.10 compat)")
+	}
+}
+
+// v5.11.1 对抗性审核修复测试
+
+// TestStorageCleanupRejectsTargetGBOverflow (P1-1) 验证 target_gb 过大值返回 400 而非触发溢出。
+// 修复前：target_gb * 1024^3 在大值时溢出为负数，导致 cleanupThreshold 变为负值→触发全量删除。
+// 修复后：超过 1<<20 GB（1EB）上界返回 400。
+func TestStorageCleanupRejectsTargetGBOverflow(t *testing.T) {
+	tmp := t.TempDir()
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	deps := Deps{
+		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
+		DataDir:               tmp,
+		MediaRoots:            []string{tmp},
+		SessionLocker:         session.New(),
+		CleanupThresholdBytes: 1, // 极低阈值，确保不触发 400 not configured
+	}
+	srv := storageV511TestServer(t, deps)
+
+	// 创建测试文件
+	os.MkdirAll(filepath.Join(tmp, "frames"), 0o755)
+	os.WriteFile(filepath.Join(tmp, "frames", "f.jpg"), make([]byte, 100), 0o644)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	// target_gb = 1<<20 + 1 = 1048577 GB，超过 1EB 上界
+	resp, err := client.Post(apiURL("/storage/cleanup"), "application/json", strings.NewReader(`{"target_gb":1048577}`))
+	if err != nil {
+		t.Fatalf("POST /storage/cleanup error: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("want 400 for overflow target_gb, got %d", resp.StatusCode)
+	}
+
+	// 验证文件未被删除（清理未执行）
+	if _, err := os.Stat(filepath.Join(tmp, "frames", "f.jpg")); err != nil {
+		t.Errorf("frames/f.jpg should NOT be deleted when target_gb overflow rejected: %v", err)
+	}
+}
+
+// TestStorageCleanupAcceptsValidTargetGB (P1-1) 验证合理 target_gb 正常触发清理。
+// 确保上界校验不影响正常使用。
+func TestStorageCleanupAcceptsValidTargetGB(t *testing.T) {
+	tmp := t.TempDir()
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	deps := Deps{
+		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
+		DataDir:               tmp,
+		MediaRoots:            []string{tmp},
+		SessionLocker:         session.New(),
+		CleanupThresholdBytes: 1,
+	}
+	srv := storageV511TestServer(t, deps)
+
+	os.MkdirAll(filepath.Join(tmp, "frames"), 0o755)
+	os.WriteFile(filepath.Join(tmp, "frames", "f.jpg"), make([]byte, 100), 0o644)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	// target_gb = 50，合理值
+	resp, err := client.Post(apiURL("/storage/cleanup"), "application/json", strings.NewReader(`{"target_gb":50}`))
+	if err != nil {
+		t.Fatalf("POST /storage/cleanup error: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("want 200 for valid target_gb, got %d", resp.StatusCode)
 	}
 }

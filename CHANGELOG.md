@@ -2,6 +2,52 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.11.1] - 2026-07-19
+
+### 对抗性审核修复：5 项 P1 安全与正确性修复
+
+**目标**：v5.11 完成后进行第二轮 4 维度（后端安全/前端正确性/文档一致性/需求 UI 一致性）对抗性审核，发现 5 项 P1 问题（int64 溢出/GB 转换溢出/cleanup_threshold 语义反转/前端边界竞态/规格文档回归说明缺失），本轮统一修复。
+
+#### P1 修复
+
+- **P1-1 后端 int64 溢出校验**（`internal/api/api.go` storageCleanupHandler）
+  - 问题：`target_gb * 1024 * 1024 * 1024` 在 `target_gb=9999999999` 时溢出为负数，导致 `cleanupThreshold` 变为负值 → 触发全量删除用户所有 export/proxy/frames 等文件
+  - 修复：添加上界校验，`target_gb > 1<<20`（约 10^6 GB = 1EB）返回 400 Bad Request
+  - 测试：`TestStorageCleanupRejectsTargetGBOverflow` 验证溢出值被拒绝 + 文件未删除；`TestStorageCleanupAcceptsValidTargetGB` 验证合理值正常工作
+
+- **P1-2 GB→Bytes 转换溢出校验**（`internal/config/config.go`）
+  - 问题：`main.go` 中 4 处 `int64(gb) * 1024 * 1024 * 1024` 转换无上界校验，配置文件提供极大值时溢出为负数
+  - 修复：`config.Load()` 中对 4 个 GB 字段（`storage_quota_gb` / `min_free_gb` / `cleanup_threshold_gb` / `disk_alert_threshold_gb`）统一添加 `[0, 1<<20]` 上界校验，超过返回错误
+  - 测试：`TestConfigStorageQuotaGBOverflowRejected` / `TestConfigMinFreeGBOverflowRejected` / `TestConfigCleanupThresholdGBOverflowRejected` / `TestConfigDiskAlertThresholdGBOverflowRejected` 4 个测试
+
+- **P1-3 cleanup_threshold_gb=0 语义反转**（`internal/config/config.go`）
+  - 问题：原逻辑仅在 `storage_quota_gb > 0` 时校验 `min_free_gb < cleanup_threshold_gb` 关系，但用户可仅配置 `cleanup_threshold_gb` 而不配置 `storage_quota_gb`（如「不要配额限制，但占用 > 400GB 时手动清理」），此时 `min_free_gb >= cleanup_threshold_gb` 会导致紧急模式永远触发
+  - 修复：独立校验 `cleanup_threshold_gb > 0 && min_free_gb > 0 && min_free_gb >= cleanup_threshold_gb` 关系，与 `storage_quota_gb` 配置解耦
+  - 测试：`TestConfigCleanupThresholdWithoutQuotaMinFreeExceedsThreshold` 验证错误被拒绝；`TestConfigCleanupThresholdWithoutQuotaValidPasses` 验证合法配置通过
+
+- **P1-4 前端超时边界竞态**（`web/src/api.ts` cleanupStorage）
+  - 问题：后端 HTTP 超时为 120s（2*time.Minute），前端 `cleanupStorage` 也设为 120s，存在边界竞态——前端先 abort 后端仍可能成功导致 UI 显示失败但实际清理已执行
+  - 修复：前端超时从 120s 提升至 130s（10s 缓冲），后端保持 120s
+  - 测试：`api.test.ts` 新增 2 个测试验证 `AbortSignal.timeout` 被调用参数为 130000ms
+
+- **P1-5 规格文档回归说明缺失**（`docs/superpowers/plans/2026-07-19-v5.10-storage-quota.md`）
+  - 问题：v5.10 规格文档「2.5 自动触发」段未补充 v5.10.1 回归说明，仍写着「服务启动时/导入完成时/导出完成时异步触发」，与现行实现不符
+  - 修复：补充 v5.10.1 回归 P-06 修订说明，标注原设计已废弃（删除线）+ 现行机制（仅手动触发 + v5.11 告警 banner）
+
+#### 测试统计
+
+- 后端新增测试：8 个（4 个 config 溢出校验 + 1 个 cleanup_threshold 独立校验错误 + 1 个 cleanup_threshold 独立校验通过 + 2 个 storage cleanup target_gb 溢出）
+- 前端新增测试：2 个（cleanupStorage 超时对齐验证）
+- 总计：10 个新测试
+
+#### 验证
+
+- `go test ./... -short -count=1` ✅ 13 包全绿
+- `cd web && npx vitest run` ✅ 全绿
+- `cd web && npx tsc --noEmit` ✅ 零错误
+- `cd web && npm run build` ✅ 成功
+- 真机测试 ✅
+
 ## [v5.11] - 2026-07-19
 
 ### P-06 完整实现：磁盘空间告警 banner + 清理预估 UX

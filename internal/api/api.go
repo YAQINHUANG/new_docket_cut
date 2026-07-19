@@ -2894,6 +2894,14 @@ func (s *server) storageCleanupHandler(c *gin.Context) {
 
 	cleanupThreshold := s.d.CleanupThresholdBytes
 	if body.TargetGB != nil && *body.TargetGB > 0 {
+		// P1-1 修复（v5.11.1 对抗性审核）：防止 target_gb * 1024^3 在大值时溢出为负数，
+		// 导致 cleanupThreshold 变为负值→触发全量删除。
+		// 上界 1<<20 GB ≈ 10^6 GB = 10^9 TB ≈ 1EB，远超任何合理存储配置。
+		const maxTargetGB int64 = 1 << 20
+		if *body.TargetGB > maxTargetGB {
+			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("target_gb too large (max %d GB)", maxTargetGB)})
+			return
+		}
 		cleanupThreshold = *body.TargetGB * 1024 * 1024 * 1024
 	}
 	if cleanupThreshold == 0 && s.d.MinFreeBytes == 0 && s.d.StorageQuotaBytes == 0 {

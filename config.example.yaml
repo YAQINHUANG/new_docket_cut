@@ -9,6 +9,8 @@ server:
   #   - storage_quota_gb: dataDir 占用上限（仅用于 stats 端点展示配额使用率，0=不限制展示）
   #   - min_free_gb: 紧急清理阈值，磁盘剩余低于此值时清理会跳过 export 30 天年龄限制
   #   - cleanup_threshold_gb: 普通清理阈值，dataDir 占用超过此值时触发 LRU 清理
+  # v5.11.1 P1-2 修复：4 个 GB 字段上界校验 [0, 1<<20]（约 10^6 GB = 1EB），超过 config.Load() 返回错误
+  # v5.11.1 P1-3 修复：min_free_gb < cleanup_threshold_gb 关系独立校验（不依赖 storage_quota_gb > 0）
   storage_quota_gb: 0          # 0=不限制；如 500 表示配额 500GB（仅展示用，不自动清理）
   min_free_gb: 0               # 0=禁用紧急模式；如 20 表示剩余 < 20GB 时启用紧急模式
   cleanup_threshold_gb: 0      # 0=禁用普通清理；如 400 表示占用 > 400GB 时触发清理

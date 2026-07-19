@@ -111,6 +111,22 @@ func Load(path string) (*Config, error) {
 	// v5.10 存储配额默认值与校验：向后兼容——仅在显式配置 storage_quota_gb > 0 时启用自动清理。
 	// storage_quota_gb=0（默认）时三字段全部保持 0，cleanup 完全禁用，符合"quota=0=不限制"约定。
 	// 这避免了现有部署升级到 v5.10 后因默认值非 0 而被强制启用清理导致行为变更。
+	// P1-2 修复（v5.11.1 对抗性审核）：4 个 GB 字段添加上界校验，防止 main.go 中
+	// `int64(gb) * 1024 * 1024 * 1024` 在大值时溢出为负数（int64 最大约 9.2*10^18，
+	// 1024^3 ≈ 1.07*10^9，溢出阈值约 8*10^9 GB = 8 EB，这里取 1<<20 ≈ 10^6 GB 作为合理上界）。
+	const maxGB = 1 << 20 // 1EB 上界，远超任何合理存储配置
+	if c.Server.StorageQuotaGB < 0 || c.Server.StorageQuotaGB > maxGB {
+		return nil, fmt.Errorf("config: server.storage_quota_gb (%d) out of range [0, %d]", c.Server.StorageQuotaGB, maxGB)
+	}
+	if c.Server.MinFreeGB < 0 || c.Server.MinFreeGB > maxGB {
+		return nil, fmt.Errorf("config: server.min_free_gb (%d) out of range [0, %d]", c.Server.MinFreeGB, maxGB)
+	}
+	if c.Server.CleanupThresholdGB < 0 || c.Server.CleanupThresholdGB > maxGB {
+		return nil, fmt.Errorf("config: server.cleanup_threshold_gb (%d) out of range [0, %d]", c.Server.CleanupThresholdGB, maxGB)
+	}
+	if c.Server.DiskAlertThresholdGB < 0 || c.Server.DiskAlertThresholdGB > maxGB {
+		return nil, fmt.Errorf("config: server.disk_alert_threshold_gb (%d) out of range [0, %d]", c.Server.DiskAlertThresholdGB, maxGB)
+	}
 	if c.Server.StorageQuotaGB > 0 {
 		if c.Server.MinFreeGB == 0 {
 			c.Server.MinFreeGB = 5
@@ -128,6 +144,15 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("config: server.cleanup_threshold_gb (%d) must be less than storage_quota_gb (%d)",
 				c.Server.CleanupThresholdGB, c.Server.StorageQuotaGB)
 		}
+	}
+	// P1-3 修复（v5.11.1 对抗性审核）：cleanup_threshold_gb 与 min_free_gb 关系独立校验。
+	// 原逻辑仅在 storage_quota_gb > 0 时校验阈值关系，但用户可仅配置 cleanup_threshold_gb
+	// 而不配置 storage_quota_gb（如「不要配额限制，但占用 > 400GB 时手动清理」）。
+	// 此时 min_free_gb 若 >= cleanup_threshold_gb 会导致紧急模式永远触发，逻辑矛盾。
+	if c.Server.CleanupThresholdGB > 0 && c.Server.MinFreeGB > 0 &&
+		c.Server.MinFreeGB >= c.Server.CleanupThresholdGB {
+		return nil, fmt.Errorf("config: server.min_free_gb (%d) must be less than cleanup_threshold_gb (%d) even when storage_quota_gb is 0",
+			c.Server.MinFreeGB, c.Server.CleanupThresholdGB)
 	}
 	// v5.10 P1: MediaRoots 路径校验（警告但不阻断，允许 media root 暂时不可用）
 	c.validateMediaRoots()

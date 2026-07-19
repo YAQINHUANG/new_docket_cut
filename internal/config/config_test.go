@@ -553,3 +553,123 @@ auth:
 		t.Errorf("expected DiskAlertThresholdGB=20 preserved, got %d", cfg.Server.DiskAlertThresholdGB)
 	}
 }
+
+// v5.11.1 对抗性审核修复测试
+
+// TestConfigStorageQuotaGBOverflowRejected (P1-2) 验证 storage_quota_gb 过大值被拒绝。
+// 防止 main.go 中 int64(gb) * 1024 * 1024 * 1024 在大值时溢出为负数。
+func TestConfigStorageQuotaGBOverflowRejected(t *testing.T) {
+	// 1<<20 = 1048576 GB ≈ 1EB 上界；超过应被拒绝
+	path := writeTestConfig(t, `server:
+  addr: ":8080"
+  data_dir: "./data"
+  storage_quota_gb: 1048577
+auth:
+  username: "admin"
+  password_hash: "$2a$10$abc"
+`)
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("expected error for storage_quota_gb overflow, got nil")
+	}
+	if !strings.Contains(err.Error(), "out of range") {
+		t.Errorf("expected 'out of range' error, got: %v", err)
+	}
+}
+
+// TestConfigMinFreeGBOverflowRejected (P1-2) 验证 min_free_gb 过大值被拒绝。
+func TestConfigMinFreeGBOverflowRejected(t *testing.T) {
+	path := writeTestConfig(t, `server:
+  addr: ":8080"
+  data_dir: "./data"
+  storage_quota_gb: 100
+  min_free_gb: 2000000
+auth:
+  username: "admin"
+  password_hash: "$2a$10$abc"
+`)
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("expected error for min_free_gb overflow, got nil")
+	}
+}
+
+// TestConfigCleanupThresholdGBOverflowRejected (P1-2) 验证 cleanup_threshold_gb 过大值被拒绝。
+func TestConfigCleanupThresholdGBOverflowRejected(t *testing.T) {
+	path := writeTestConfig(t, `server:
+  addr: ":8080"
+  data_dir: "./data"
+  cleanup_threshold_gb: 2000000
+auth:
+  username: "admin"
+  password_hash: "$2a$10$abc"
+`)
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("expected error for cleanup_threshold_gb overflow, got nil")
+	}
+}
+
+// TestConfigDiskAlertThresholdGBOverflowRejected (P1-2) 验证 disk_alert_threshold_gb 过大值被拒绝。
+func TestConfigDiskAlertThresholdGBOverflowRejected(t *testing.T) {
+	path := writeTestConfig(t, `server:
+  addr: ":8080"
+  data_dir: "./data"
+  disk_alert_threshold_gb: 2000000
+auth:
+  username: "admin"
+  password_hash: "$2a$10$abc"
+`)
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("expected error for disk_alert_threshold_gb overflow, got nil")
+	}
+}
+
+// TestConfigCleanupThresholdWithoutQuotaMinFreeExceedsThreshold (P1-3) 验证
+// storage_quota_gb=0 但 cleanup_threshold_gb > 0 且 min_free_gb > 0 时仍校验阈值关系。
+// 修复前：仅 storage_quota_gb > 0 时校验，导致 min_free_gb >= cleanup_threshold_gb 永远触发紧急模式。
+func TestConfigCleanupThresholdWithoutQuotaMinFreeExceedsThreshold(t *testing.T) {
+	path := writeTestConfig(t, `server:
+  addr: ":8080"
+  data_dir: "./data"
+  storage_quota_gb: 0
+  min_free_gb: 50
+  cleanup_threshold_gb: 30
+auth:
+  username: "admin"
+  password_hash: "$2a$10$abc"
+`)
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("expected error for min_free_gb >= cleanup_threshold_gb, got nil")
+	}
+	if !strings.Contains(err.Error(), "must be less than cleanup_threshold_gb") {
+		t.Errorf("expected threshold relation error, got: %v", err)
+	}
+}
+
+// TestConfigCleanupThresholdWithoutQuotaValidPasses (P1-3) 验证
+// storage_quota_gb=0 + cleanup_threshold_gb > 0 + min_free_gb < cleanup_threshold_gb 合法配置通过。
+func TestConfigCleanupThresholdWithoutQuotaValidPasses(t *testing.T) {
+	path := writeTestConfig(t, `server:
+  addr: ":8080"
+  data_dir: "./data"
+  storage_quota_gb: 0
+  min_free_gb: 20
+  cleanup_threshold_gb: 400
+auth:
+  username: "admin"
+  password_hash: "$2a$10$abc"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("expected no error for valid config, got: %v", err)
+	}
+	if cfg.Server.CleanupThresholdGB != 400 {
+		t.Errorf("expected CleanupThresholdGB=400 preserved, got %d", cfg.Server.CleanupThresholdGB)
+	}
+	if cfg.Server.MinFreeGB != 20 {
+		t.Errorf("expected MinFreeGB=20 preserved, got %d", cfg.Server.MinFreeGB)
+	}
+}

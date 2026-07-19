@@ -4,7 +4,7 @@ import { login, listProjects, browse, setTransform, setAspect, copyAttrs, replac
   getAISuggestion, acceptAISuggestion, rejectAISuggestion, getAdoptionRate,
   cutClip, pasteClipCrossProject, connectProgress,
   openProject, closeProject, relinkSource,
-  deleteOrphanSource, getStorage,
+  deleteOrphanSource, getStorage, cleanupStorage,
   setApiBase, _resetApiBaseForTest, initApiBaseFromStorage, proxyMediaURL,
   uploadSource, setSpeed, renameProject, deleteProject,
   fetchWithTimeout } from "./api";
@@ -895,5 +895,50 @@ describe("fetchWithTimeout (切片89a)", () => {
       "/api/login",
       expect.objectContaining({ credentials: "include", method: "POST" }),
     );
+  });
+});
+
+// ============================================================================
+// v5.11.1 对抗性审核修复：cleanupStorage 超时对齐测试（P1-FE-1）
+// 后端 /api/storage/cleanup 超时为 120s（2*time.Minute），前端需对齐避免大仓库清理
+// 时 30s 默认超时"假失败"。v5.10.1 设为 120s，v5.11.1 修复为 130s 避免边界竞态。
+// ============================================================================
+describe("api cleanupStorage 超时对齐 (v5.11.1 P1-FE-1)", () => {
+  it("cleanupStorage 默认调用使用 130000ms 超时（避免与后端 120s 边界竞态）", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ ok: true, deleted_files: 0, freed_bytes: 0 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockReturnValue(new AbortController().signal);
+
+    await cleanupStorage();
+
+    // 验证 AbortSignal.timeout 被调用，参数为 130000ms
+    expect(timeoutSpy).toHaveBeenCalledWith(130000);
+    // 验证 fetch URL 与方法
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/storage/cleanup",
+      expect.objectContaining({ method: "POST", credentials: "include" }),
+    );
+
+    timeoutSpy.mockRestore();
+  });
+
+  it("cleanupStorage 带 targetGB 时传递 target_gb 字段且仍使用 130000ms 超时", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ ok: true, deleted_files: 5, freed_bytes: 1000 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockReturnValue(new AbortController().signal);
+
+    await cleanupStorage(50);
+
+    expect(timeoutSpy).toHaveBeenCalledWith(130000);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/storage/cleanup",
+      expect.objectContaining({
+        method: "POST",
+        credentials: "include",
+        body: JSON.stringify({ target_gb: 50 }),
+      }),
+    );
+
+    timeoutSpy.mockRestore();
   });
 });
