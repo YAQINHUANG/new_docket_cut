@@ -2,6 +2,32 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.15.1] - 2026-07-20
+
+### P-07 对抗性审核修复（取消终态 / 取消后不重试 / retry_count）
+
+**目标**：对 v5.15 MVP 做 4 维度对抗性审核 + 需求/UI drift 检查 + 真机 E2E；修复阻塞取消 UX 的 P1，文档闭环。
+
+#### 修复（5 项 P1）
+
+- **P1-1** 取消终态改为 `status=cancelled`（不再写 `failed`+`error_code=cancelled`），前端橙色「导出已取消」可触发
+- **P1-2** 用户取消后不再 `RunWithRetry` 重启 ffmpeg（取消感知 sleep + `isCancelled` 短路）
+- **P1-3** 自动重试时调用 `UpdateExportRetryCount` 并同步内存，前端可展示「第 N 次重试中…」
+- **P1-4** `runFFmpegWithProgress` 使用标签 `break scanLoop`（修复 Go select 内裸 break 无效）
+- **P1-5** 前端兼容旧后端 `failed`+`error_code=cancelled`；取消确认弹窗支持 Esc
+
+#### 测试 / 文档
+
+- 后端新增 `TestFinalizeExportStateCancelledStatus`；前端新增兼容用例
+- `docs/review-v5.15-report.md` + `docs/review-v5.15-adversarial.md`
+- `docs/manual-test-guide.md` §11 真机记录（导出取消 E2E PASS）
+- AGENTS.md / CLAUDE.md → V102
+
+#### 接受现状（P2）
+
+- 「查看详情」展开 last_error、WS 主推送进度 → 登记 v5.16
+- Docker Desktop 本机不可用时用本地 `bin/server` 做 API/浏览器冒烟
+
 ## [v5.15] - 2026-07-20
 
 ### P-07 导出任务取消与失败恢复 MVP 实现

@@ -120,6 +120,18 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     return () => window.removeEventListener("keydown", onKey);
   }, [exportCheckResult]);
 
+  // v5.15.1: 取消确认弹窗 Esc → 继续导出（与降级弹窗一致）
+  useEffect(() => {
+    if (!confirmCancel) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !canceling) {
+        abortCancel();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [confirmCancel, canceling]);
+
   function params(): ExportParams {
     return { resolution, fps, bitrate, vcodec };
   }
@@ -229,23 +241,8 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
           // 阶段4：导出完成后加载操作报告（失败不阻塞 UI）
           // v3.8 FE-V38-008: 补 mountedRef 卸载保护，避免 ExportPage 卸载后 setState
           getActionReport(projectId).then((r) => { if (mountedRef.current) setReport(r); }).catch(() => {});
-        } else if (st.status === "failed") {
-          // v5.15 P-07: 优先使用 error_code 映射的友好文案；无 error_code 时回退到 error_message 原文
-          const code = st.error_code ?? "";
-          const friendlyMsg = code ? (EXPORT_ERROR_CODE_MSG[code] ?? st.error_message ?? "导出失败") : (st.error_message ?? "导出失败");
-          setStatus("failed");
-          setErrorCode(code);
-          setErrorMessage(friendlyMsg);
-          // v5.15 P-07: 保留最后已知进度（与后端 finalizeExportState 一致，不重置为 0）
-          if (typeof st.progress === "number") setProgress(st.progress);
-          setEta("");
-          if (typeof st.retry_count === "number") setRetryCount(st.retry_count);
-          exportingRef.current = false; // 允许重试
-          exportIdRef.current = undefined;
-          setStalled(false);
-          if (pollRef.current) clearInterval(pollRef.current);
-        } else if (st.status === "cancelled") {
-          // v5.15 P-07: cancelled 状态独立处理（与 failed 区分，文案更友好）
+        } else if (st.status === "cancelled" || (st.status === "failed" && st.error_code === "cancelled")) {
+          // v5.15 P-07 / v5.15.1: cancelled 独立展示；兼容旧后端误写 failed+error_code=cancelled
           setStatus("cancelled");
           setErrorCode(st.error_code ?? "cancelled");
           setErrorMessage(st.error_message ?? "导出已取消");
@@ -254,6 +251,21 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
           exportingRef.current = false;
           exportIdRef.current = undefined;
           setCanceling(false);
+          setStalled(false);
+          if (pollRef.current) clearInterval(pollRef.current);
+        } else if (st.status === "failed") {
+          // v5.15 P-07: 优先使用 error_code 映射的友好文案；无 error_code 时回退到 error_message 原文
+          const code = st.error_code ?? "";
+          const friendlyMsg = code ? (EXPORT_ERROR_CODE_MSG[code] ?? st.error_message ?? "导出失败") : (st.error_message ?? "导出失败");
+          setStatus("failed");
+          setErrorCode(code);
+          setErrorMessage(friendlyMsg);
+          // 保留最后已知进度（与后端 finalizeExportState 一致，不重置为 0）
+          if (typeof st.progress === "number") setProgress(st.progress);
+          setEta("");
+          if (typeof st.retry_count === "number") setRetryCount(st.retry_count);
+          exportingRef.current = false; // 允许重试
+          exportIdRef.current = undefined;
           setStalled(false);
           if (pollRef.current) clearInterval(pollRef.current);
         } else if (st.status === "running") {

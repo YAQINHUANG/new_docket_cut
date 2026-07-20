@@ -471,7 +471,8 @@ func TestFinalizeExportStateGuardSkipStaleGoroutine(t *testing.T) {
 	s.mu.Unlock()
 
 	// 旧 goroutine 退出时调用 finalizeExportState（应被 ExportID guard 跳过内存更新）
-	s.finalizeExportState(pid, oldRec.ID, "", "failed", ExportErrCancelled, "导出已取消", 0.3)
+	// v5.15.1: 取消终态 status 为 cancelled（非 failed）
+	s.finalizeExportState(pid, oldRec.ID, "", "cancelled", ExportErrCancelled, "导出已取消", 0.3)
 
 	// 验证内存状态仍是新导出（未被旧 goroutine 覆盖）
 	s.mu.Lock()
@@ -486,11 +487,58 @@ func TestFinalizeExportStateGuardSkipStaleGoroutine(t *testing.T) {
 
 	// 验证旧 export 记录在 DB 中仍被更新（保留终态供历史查询，不被 guard 阻断）
 	oldE, _ := st.GetExport(oldRec.ID)
-	if oldE.Status != "failed" {
-		t.Errorf("DB old export status: want failed, got %s", oldE.Status)
+	if oldE.Status != "cancelled" {
+		t.Errorf("DB old export status: want cancelled, got %s", oldE.Status)
 	}
 	if oldE.ErrorCode != ExportErrCancelled {
 		t.Errorf("DB old export error_code: want %q, got %q", ExportErrCancelled, oldE.ErrorCode)
+	}
+}
+
+// TestFinalizeExportStateCancelledStatus v5.15.1: 用户取消必须写入 status=cancelled（非 failed）。
+// 对抗性回归：v5.15 MVP 误写 failed+error_code=cancelled，导致前端橙色「导出已取消」UI 不触发。
+func TestFinalizeExportStateCancelledStatus(t *testing.T) {
+	tmp := t.TempDir()
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	deps := Deps{
+		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
+		DataDir:       tmp,
+		MediaRoots:    []string{tmp},
+		SessionLocker: session.New(),
+	}
+	s, srv := exportV515TestServer(t, deps)
+	pid := loginAndCreateProject(t, srv)
+
+	rec, _ := st.CreateExport(pid, "", `{}`, "running")
+	s.mu.Lock()
+	s.exports[pid] = &expState{Status: "running", ExportID: rec.ID, Progress: 0.42}
+	s.mu.Unlock()
+
+	s.finalizeExportState(pid, rec.ID, "", "cancelled", ExportErrCancelled, "导出已取消", 0.42)
+
+	s.mu.Lock()
+	cur := s.exports[pid]
+	s.mu.Unlock()
+	if cur.Status != "cancelled" {
+		t.Errorf("memory status: want cancelled, got %s", cur.Status)
+	}
+	if cur.ErrorCode != ExportErrCancelled {
+		t.Errorf("memory error_code: want %q, got %q", ExportErrCancelled, cur.ErrorCode)
+	}
+
+	e, err := st.GetExport(rec.ID)
+	if err != nil || e == nil {
+		t.Fatalf("GetExport: %v", err)
+	}
+	if e.Status != "cancelled" {
+		t.Errorf("DB status: want cancelled, got %s", e.Status)
+	}
+	if e.ErrorCode != ExportErrCancelled {
+		t.Errorf("DB error_code: want %q, got %q", ExportErrCancelled, e.ErrorCode)
+	}
+	if e.Progress < 0.41 || e.Progress > 0.43 {
+		t.Errorf("DB progress: want ~0.42, got %v", e.Progress)
 	}
 }
 

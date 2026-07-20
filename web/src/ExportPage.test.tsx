@@ -581,6 +581,28 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
     }
   });
 
+  it("v5.15.1: 兼容旧后端 failed+error_code=cancelled 仍展示橙色取消态", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: "failed", error_code: "cancelled", error_message: "导出已取消", progress: 0.3,
+      });
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(1500);
+      });
+      await waitFor(() => expect(screen.getByText("导出已取消")).toBeTruthy());
+      expect(screen.getByRole("button", { name: "重新导出" })).toBeTruthy();
+      // 不应落入红色「导出失败」区
+      expect(screen.queryByText("导出失败")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("cancelled 状态点击「重新导出」重新调用 startExportV2", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

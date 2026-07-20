@@ -295,6 +295,28 @@
 
 ---
 
+## 十一、v5.15 / v5.15.1 导出取消与失败恢复 真机验证
+
+**环境**: Windows 本地 `.\bin\server.exe`（Docker Desktop 不可用时降级）；`admin/admin`；素材 `media/1.mp4`。
+
+| 编号 | 测试项 | 步骤要点 | 期望 | 结果 |
+|------|--------|----------|------|------|
+| 11.1 | 登录 | POST `/api/login` | 200 + cookie | ✅ 通过 |
+| 11.2 | 建项目 / 导入 | POST sources/import → 等 ready | status=ready | ✅ 通过（~24s） |
+| 11.3 | 加片段 | POST clips | clips≥1 | ✅ 通过 |
+| 11.4 | 开始导出 | POST export 480p/libx264 | 202 + export_id | ✅ 通过 |
+| 11.5 | 取消导出 | POST `/api/exports/:eid/cancel` | 200 ok | ✅ 通过 |
+| 11.6 | 终态轮询 | GET `/api/projects/:id/export` | **status=cancelled**, error_code=cancelled | ✅ 通过（v5.15.1） |
+| 11.7 | 无 eid cancel | POST `/exports/999999/cancel` | 404 | ✅ 通过 |
+| 11.8 | 前端壳 | GET `/` | 200 + `#root` | ✅ 通过 |
+| 11.9 | 清理 | DELETE project | 200 | ✅ 通过 |
+
+**说明**: Playwright MCP Bridge 未安装，浏览器交互以 API E2E + 前端静态壳冒烟为准；手机浏览器目视建议用户在 Tailscale 地址复验取消按钮/确认弹窗。
+
+**记录日期**: 2026-07-20 | **版本**: v5.15.1
+
+---
+
 ## 十、测试记录
 
 | 编号 | 测试项 | 通过/失败 | 备注 |

@@ -1455,39 +1455,70 @@ func (s *server) export(c *gin.Context) {
 		// v5.3: 派生自 shutdownCtx，优雅关闭时取消以尽快结束 WaitBackground
 		ctx, cancel := s.jobContext(60 * time.Minute)
 		defer cancel()
-		// v5.15 P-07: 记录最后一次失败的 errStr（含 stderr），供 classifyExportErr 分类使用
+		// v5.15.1 P-07 对抗性修复：
+		// 1) 用户取消后不得再 RunWithRetry（否则会重启 ffmpeg，取消形同失效）
+		// 2) 取消终态 status 必须为 cancelled（非 failed），与前端橙色「导出已取消」UI 对齐
+		// 3) 自动重试时持久化并推送 retry_count，供前端展示「第 N 次重试中…」
 		var lastErrStr string
-		var retryErr error
+		attempt := 0
+		isCancelled := func() bool {
+			select {
+			case <-cancelCh:
+				return true
+			default:
+				return false
+			}
+		}
+		// 取消感知 sleep：取消后立即返回，避免 1s/2s 退避拖慢取消响应
+		cancelAwareSleep := func(d time.Duration) {
+			timer := time.NewTimer(d)
+			defer timer.Stop()
+			select {
+			case <-cancelCh:
+			case <-timer.C:
+			}
+		}
 		err := media.RunWithRetry(3, func() error {
+			if isCancelled() {
+				return context.Canceled
+			}
+			attempt++
+			if attempt > 1 {
+				// retry_count=attempt-1：第 2 次执行为第 1 次重试
+				rc := attempt - 1
+				if uerr := s.d.Store.UpdateExportRetryCount(thisExportID, rc); uerr != nil {
+					log.Printf("export %d: UpdateExportRetryCount failed: %v", thisExportID, uerr)
+				}
+				// 内存同步 retry_count，供轮询立刻展示
+				s.mu.Lock()
+				if cur := s.exports[pid]; cur != nil && cur.ExportID == thisExportID {
+					cur.RetryCount = rc
+				}
+				s.mu.Unlock()
+			}
 			s.pubProgress(pid, thisExportID, "export", "running")
-			retryErr = s.runFFmpegWithProgress(ctx, pid, thisExportID, args, totalSec, cancelCh)
+			retryErr := s.runFFmpegWithProgress(ctx, pid, thisExportID, args, totalSec, cancelCh)
 			if retryErr != nil {
 				lastErrStr = retryErr.Error()
 			}
 			return retryErr
-		}, time.Sleep)
-		// v5.15 P-07: 检测是否被用户主动取消（cancelCh 已关闭）
-		cancelled := false
-		select {
-		case <-cancelCh:
-			cancelled = true
-		default:
+		}, cancelAwareSleep)
+		if isCancelled() {
+			log.Printf("export %d cancelled by user\nargs: %v", thisExportID, args)
+			s.finalizeExportState(pid, thisExportID, "", "cancelled", ExportErrCancelled, "导出已取消", s.getExportProgress(pid))
+			s.pubProgress(pid, thisExportID, "export", "cancelled")
+			return
 		}
 		if err != nil {
 			log.Printf("export %d failed: %v\nargs: %v", thisExportID, err, args)
-			var code, msg string
-			if cancelled {
-				code, msg = ExportErrCancelled, "导出已取消"
-			} else {
-				code, msg = classifyExportErr(err, lastErrStr)
-			}
-			// v5.15 P-07: 终态 progress 保持最后已知值（不重置为 0），避免进度条回跳
+			code, msg := classifyExportErr(err, lastErrStr)
+			// 终态 progress 保持最后已知值（不重置为 0），避免进度条回跳
 			s.finalizeExportState(pid, thisExportID, "", "failed", code, msg, s.getExportProgress(pid))
 			s.pubProgress(pid, thisExportID, "export", "failed")
 			return
 		}
 		file := "/files/export/" + strconv.FormatInt(thisExportID, 10) + ".mp4"
-		// v5.15 P-07: done 终态 progress=1.0，错误字段留空（向后兼容旧客户端不展示错误区）
+		// done 终态 progress=1.0，错误字段留空（向后兼容旧客户端不展示错误区）
 		s.finalizeExportState(pid, thisExportID, file, "done", "", "", 1.0)
 		s.pubProgress(pid, thisExportID, "export", "done")
 		success = true
@@ -1937,20 +1968,22 @@ func (s *server) runFFmpegWithProgress(ctx context.Context, pid, eid int64, args
 		lastPersistedProgress = p
 		lastPersistAt = time.Now()
 	}
-	// 解析 -progress 输出：每秒一组 key=value，最后一行 progress=continue/end
-	scanner := bufio.NewScanner(stdout)
-	var processedSec, speed float64
-	for scanner.Scan() {
-		// v5.15 P-07: 快速检测取消信号（cancelCh 已关闭），避免 ffmpeg stdout 阻塞读取导致取消响应延迟。
-		// 收到取消信号后主动 break，让 cmd.Wait 返回（cancel 端点会发送 SIGTERM/SIGKILL 终止 ffmpeg）。
-		select {
-		case <-cancelCh:
-			log.Printf("export %d: cancel signal detected in progress loop, breaking scan", eid)
-			// 排空 stdout 防止 ffmpeg 因 SIGPIPE 异常退出（但不再解析进度）
-			go func() { _, _ = io.Copy(io.Discard, stdout) }()
-			break
-		default:
-		}
+		// 解析 -progress 输出：每秒一组 key=value，最后一行 progress=continue/end
+		scanner := bufio.NewScanner(stdout)
+		var processedSec, speed float64
+		// v5.15.1: 使用标签 break——Go 的 select 内裸 break 只跳出 select 不跳出 for（P1 正确性）
+	scanLoop:
+		for scanner.Scan() {
+			// 快速检测取消信号（cancelCh 已关闭），避免 ffmpeg stdout 阻塞读取导致取消响应延迟。
+			// 收到取消信号后主动跳出扫描循环，让 cmd.Wait 返回（cancel 端点会发送 SIGTERM/SIGKILL）。
+			select {
+			case <-cancelCh:
+				log.Printf("export %d: cancel signal detected in progress loop, breaking scan", eid)
+				// 排空 stdout 防止 ffmpeg 因 SIGPIPE 异常退出（但不再解析进度）
+				go func() { _, _ = io.Copy(io.Discard, stdout) }()
+				break scanLoop
+			default:
+			}
 		line := scanner.Text()
 		switch {
 		case strings.HasPrefix(line, "out_time_us="):
