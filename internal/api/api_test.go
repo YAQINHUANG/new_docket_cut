@@ -1690,12 +1690,25 @@ func TestSplitTransfersKeyframesWithSpeed(t *testing.T) {
 // AI 计划端点测试 (L-06)
 
 // mockLLMClient 实现 llm.Client 接口，返回预设的 PlanOutput 或 error，用于 AI 计划生成测试 (L-06)。
+// v5.20 P2-Perf-1: 新增 delay 字段模拟慢速 LLM，验证 POST 立即返回 202 不等待 goroutine。
 type mockLLMClient struct {
 	planOutput llm.PlanOutput
 	planError  error
+	delay      time.Duration // v5.20 P2-Perf-1: 模拟 LLM 调用耗时，默认 0 = 立即返回
+	panicMsg   interface{}   // v5.20 对抗审核 TC-1: 模拟 LLM panic，验证 runAIPlanGeneration 的 defer recover()
 }
 
 func (m *mockLLMClient) GeneratePlan(ctx context.Context, in llm.PlanInput) (llm.PlanOutput, error) {
+	if m.delay > 0 {
+		select {
+		case <-time.After(m.delay):
+		case <-ctx.Done():
+			return llm.PlanOutput{}, ctx.Err()
+		}
+	}
+	if m.panicMsg != nil {
+		panic(m.panicMsg) // 模拟 LLM 实现内部 panic（如 nil 解引用、slice 越界）
+	}
 	if m.planError != nil {
 		return llm.PlanOutput{}, m.planError
 	}
@@ -1718,7 +1731,9 @@ func testServerWithLLM(t *testing.T, client llm.Client) (*httptest.Server, *stor
 	return srv, st
 }
 
-// TestGenerateAIPlan 验证 mock LLM 返回计划后，POST /ai-plans/generate 创建 ai_plans 记录 (L-06)。
+// TestGenerateAIPlan v5.20 P2-Perf-1: POST /ai-plans/generate 立即返回 202 + {id, status:'generating'}，
+// 后台 goroutine 完成 LLM 调用后通过 UpdateAIPlanResult 更新为 'pending'。
+// 测试轮询 GET /ai-plans/:pid 验证最终状态转换。
 func TestGenerateAIPlan(t *testing.T) {
 	mock := &mockLLMClient{
 		planOutput: llm.PlanOutput{
@@ -1745,16 +1760,39 @@ func TestGenerateAIPlan(t *testing.T) {
 	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
 
 	r := post(fmt.Sprintf("/projects/%d/ai-plans/generate", proj.ID), `{}`)
-	if r.StatusCode != http.StatusCreated {
-		t.Fatalf("generate want 201 got %d", r.StatusCode)
+	if r.StatusCode != http.StatusAccepted {
+		t.Fatalf("generate want 202 got %d", r.StatusCode)
 	}
+	var resp struct {
+		ID     int64  `json:"id"`
+		Status string `json:"status"`
+	}
+	json.NewDecoder(r.Body).Decode(&resp)
+	if resp.ID == 0 {
+		t.Fatal("id should not be 0")
+	}
+	if resp.Status != "generating" {
+		t.Fatalf("status want generating got %s", resp.Status)
+	}
+
+	// 轮询 GET /ai-plans/:pid 等待 goroutine 完成（最多 5s）
+	deadline := time.Now().Add(5 * time.Second)
 	var plan store.AIPlan
-	json.NewDecoder(r.Body).Decode(&plan)
+	for time.Now().Before(deadline) {
+		g, _ := client.Get(apiURL(fmt.Sprintf("/projects/%d/ai-plans/%d", proj.ID, resp.ID)))
+		if g.StatusCode == 200 {
+			json.NewDecoder(g.Body).Decode(&plan)
+			if plan.Status != "generating" {
+				break
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	if plan.Status != "pending" {
-		t.Fatalf("status want pending got %s", plan.Status)
+		t.Fatalf("final status want pending got %s", plan.Status)
 	}
 	if plan.PlanJSON == "" {
-		t.Fatal("plan_json should not be empty")
+		t.Fatal("plan_json should not be empty after goroutine completes")
 	}
 
 	// 验证 GET 列表能取到刚生成的计划
@@ -1771,39 +1809,81 @@ func TestGenerateAIPlan(t *testing.T) {
 	}
 }
 
-// TestGenerateAIPlanLLMFailure 表驱动覆盖 nil client 与 mock error 两种失败场景，
-// 均应返回 503 (L-06)。
+// TestGenerateAIPlanLLMFailure v5.20 P2-Perf-1:
+//   - nil client：未配置 LLM 时同步返回 503（保持原行为，不预创建记录）
+//   - mock error：预创建记录返回 202，goroutine 失败后将 status 升级为 'failed' + last_error
 func TestGenerateAIPlanLLMFailure(t *testing.T) {
-	cases := []struct {
-		name   string
-		client llm.Client
-	}{
-		{"nil client", nil},
-		{"mock error", &mockLLMClient{planError: errors.New("LLM timeout")}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			srv, st := testServerWithLLM(t, tc.client)
-			jar, _ := cookiejar.New(nil)
-			client := &http.Client{Jar: jar}
-			apiURL := func(p string) string { return srv.URL + "/api" + p }
-			post := func(p, b string) *http.Response {
-				r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
-				return r
-			}
-			post("/login", `{"username":"admin","password":"pw"}`)
-			var proj struct{ ID int64 }
-			json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
-			src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
-			st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
-			post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+	t.Run("nil client returns 503", func(t *testing.T) {
+		srv, st := testServerWithLLM(t, nil)
+		jar, _ := cookiejar.New(nil)
+		client := &http.Client{Jar: jar}
+		apiURL := func(p string) string { return srv.URL + "/api" + p }
+		post := func(p, b string) *http.Response {
+			r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+			return r
+		}
+		post("/login", `{"username":"admin","password":"pw"}`)
+		var proj struct{ ID int64 }
+		json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+		src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+		st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
+		post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
 
-			r := post(fmt.Sprintf("/projects/%d/ai-plans/generate", proj.ID), `{}`)
-			if r.StatusCode != http.StatusServiceUnavailable {
-				t.Fatalf("%s: generate want 503 got %d", tc.name, r.StatusCode)
+		r := post(fmt.Sprintf("/projects/%d/ai-plans/generate", proj.ID), `{}`)
+		if r.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("nil client: generate want 503 got %d", r.StatusCode)
+		}
+	})
+
+	t.Run("mock error returns 202 then async failed", func(t *testing.T) {
+		srv, st := testServerWithLLM(t, &mockLLMClient{planError: errors.New("LLM timeout")})
+		jar, _ := cookiejar.New(nil)
+		client := &http.Client{Jar: jar}
+		apiURL := func(p string) string { return srv.URL + "/api" + p }
+		post := func(p, b string) *http.Response {
+			r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+			return r
+		}
+		post("/login", `{"username":"admin","password":"pw"}`)
+		var proj struct{ ID int64 }
+		json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+		src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+		st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
+		post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+
+		r := post(fmt.Sprintf("/projects/%d/ai-plans/generate", proj.ID), `{}`)
+		if r.StatusCode != http.StatusAccepted {
+			t.Fatalf("mock error: generate want 202 got %d", r.StatusCode)
+		}
+		var resp struct {
+			ID     int64  `json:"id"`
+			Status string `json:"status"`
+		}
+		json.NewDecoder(r.Body).Decode(&resp)
+		if resp.Status != "generating" {
+			t.Fatalf("status want generating got %s", resp.Status)
+		}
+
+		// 轮询等待 goroutine 将 status 升级为 'failed'
+		deadline := time.Now().Add(5 * time.Second)
+		var plan store.AIPlan
+		for time.Now().Before(deadline) {
+			g, _ := client.Get(apiURL(fmt.Sprintf("/projects/%d/ai-plans/%d", proj.ID, resp.ID)))
+			if g.StatusCode == 200 {
+				json.NewDecoder(g.Body).Decode(&plan)
+				if plan.Status != "generating" {
+					break
+				}
 			}
-		})
-	}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if plan.Status != "failed" {
+			t.Fatalf("final status want failed got %s", plan.Status)
+		}
+		if plan.LastError == "" {
+			t.Fatal("last_error should not be empty on failure")
+		}
+	})
 }
 
 // TestApplyAIPlan 验证 apply 端点逐项执行 split/transform/speed 操作 (L-06)。

@@ -688,3 +688,160 @@ func TestExportTerminalOutcome(t *testing.T) {
 		})
 	}
 }
+
+// TestExportRetryCountIncrementOnRetry v5.20 P2-TC-11 回归测试：
+// 验证 v5.15.1 retry_count 短路路径——attempt > 1 时正确递增 retry_count 并持久化到 DB。
+// 复刻 api.go:1527-1544 RunWithRetry 闭包逻辑：前 2 次失败 + 第 3 次成功。
+// 期望：attempt=2 时写 retry_count=1；attempt=3 时写 retry_count=2；DB 最终 retry_count=2。
+// 此测试填补 v5.15.1 关键路径无单测的盲区（v5.19 audit P2-TC-11）。
+func TestExportRetryCountIncrementOnRetry(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	proj, _ := st.CreateProject("test")
+	rec, err := st.CreateExport(proj.ID, "", `{}`, "running")
+	if err != nil {
+		t.Fatalf("CreateExport: %v", err)
+	}
+
+	// 复刻 api.go:1527-1544 的 RunWithRetry 闭包逻辑
+	attempt := 0
+	var retryCountWritten []int // 记录每次写入的 retry_count 值
+
+	err = media.RunWithRetry(3, func() error {
+		attempt++
+		if attempt > 1 {
+			// 短路路径：第 2 次及以上执行时，更新 retry_count
+			rc := attempt - 1
+			if uerr := st.UpdateExportRetryCount(rec.ID, rc); uerr != nil {
+				t.Errorf("UpdateExportRetryCount: %v", uerr)
+			}
+			retryCountWritten = append(retryCountWritten, rc)
+		}
+		// 前 2 次失败，第 3 次成功
+		if attempt < 3 {
+			return errors.New("ffmpeg failed")
+		}
+		return nil
+	}, func(d time.Duration) {})
+
+	if err != nil {
+		t.Fatalf("RunWithRetry: %v", err)
+	}
+	if attempt != 3 {
+		t.Errorf("attempt count = %d, want 3 (2 failures + 1 success)", attempt)
+	}
+	// 第 2 次执行写 retry_count=1，第 3 次执行写 retry_count=2
+	if len(retryCountWritten) != 2 {
+		t.Errorf("retry_count write count = %d, want 2 (attempt=2 and attempt=3)", len(retryCountWritten))
+	}
+	if len(retryCountWritten) >= 1 && retryCountWritten[0] != 1 {
+		t.Errorf("first retry_count write = %d, want 1 (attempt=2, rc=attempt-1=1)", retryCountWritten[0])
+	}
+	if len(retryCountWritten) >= 2 && retryCountWritten[1] != 2 {
+		t.Errorf("second retry_count write = %d, want 2 (attempt=3, rc=attempt-1=2)", retryCountWritten[1])
+	}
+
+	// 验证 DB 最终持久化（最后一次写入胜出）
+	e, gerr := st.GetExport(rec.ID)
+	if gerr != nil || e == nil {
+		t.Fatalf("GetExport: %v (e=%v)", gerr, e)
+	}
+	if e.RetryCount != 2 {
+		t.Errorf("DB retry_count = %d, want 2 (last write wins)", e.RetryCount)
+	}
+}
+
+// TestExportRetryCountZeroOnFirstSuccess v5.20 P2-TC-11 回归测试：
+// 验证首次成功时 retry_count=0（attempt > 1 分支不触发，不应写入 retry_count）。
+// 防止回归：误在首次成功时写入 retry_count=1 之类。
+func TestExportRetryCountZeroOnFirstSuccess(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	proj, _ := st.CreateProject("test")
+	rec, err := st.CreateExport(proj.ID, "", `{}`, "running")
+	if err != nil {
+		t.Fatalf("CreateExport: %v", err)
+	}
+
+	attempt := 0
+	writtenCalled := false
+	err = media.RunWithRetry(3, func() error {
+		attempt++
+		if attempt > 1 {
+			// 不应进入此分支
+			writtenCalled = true
+			_ = st.UpdateExportRetryCount(rec.ID, attempt-1)
+		}
+		return nil // 首次成功
+	}, func(d time.Duration) {})
+
+	if err != nil {
+		t.Fatalf("RunWithRetry: %v", err)
+	}
+	if attempt != 1 {
+		t.Errorf("attempt count = %d, want 1 (first success)", attempt)
+	}
+	if writtenCalled {
+		t.Error("UpdateExportRetryCount should NOT be called on first success (attempt > 1 branch should not trigger)")
+	}
+
+	e, gerr := st.GetExport(rec.ID)
+	if gerr != nil || e == nil {
+		t.Fatalf("GetExport: %v (e=%v)", gerr, e)
+	}
+	if e.RetryCount != 0 {
+		t.Errorf("DB retry_count = %d, want 0 (first success, no retry)", e.RetryCount)
+	}
+}
+
+// TestExportRetryCountCancelledShortCircuit v5.20 P2-TC-11 回归测试：
+// 验证 cancelCh 关闭后 isCancelled() 短路立即返回，不再执行 fn 主体，
+// 不更新 retry_count（防止取消后误写 retry_count 破坏终态一致性）。
+// 对应 api.go:1510-1517 isCancelled + api.go:1528-1530 短路逻辑。
+func TestExportRetryCountCancelledShortCircuit(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	proj, _ := st.CreateProject("test")
+	rec, err := st.CreateExport(proj.ID, "", `{}`, "running")
+	if err != nil {
+		t.Fatalf("CreateExport: %v", err)
+	}
+
+	// 模拟 cancelCh 已关闭（用户取消或 auto-cancel 顶替）
+	cancelCh := make(chan struct{})
+	close(cancelCh)
+
+	attempt := 0
+	isCancelled := func() bool {
+		select {
+		case <-cancelCh:
+			return true
+		default:
+			return false
+		}
+	}
+
+	err = media.RunWithRetry(3, func() error {
+		// 模拟 api.go:1528-1530 短路逻辑
+		if isCancelled() {
+			return context.Canceled
+		}
+		attempt++
+		if attempt > 1 {
+			_ = st.UpdateExportRetryCount(rec.ID, attempt-1)
+		}
+		return nil
+	}, func(d time.Duration) {})
+
+	if err == nil {
+		t.Fatal("RunWithRetry should return error when cancelled (got nil)")
+	}
+	if attempt != 0 {
+		t.Errorf("attempt = %d, want 0 (cancelled before any execution, isCancelled short-circuit)", attempt)
+	}
+
+	e, gerr := st.GetExport(rec.ID)
+	if gerr != nil || e == nil {
+		t.Fatalf("GetExport: %v (e=%v)", gerr, e)
+	}
+	if e.RetryCount != 0 {
+		t.Errorf("DB retry_count = %d, want 0 (cancelled, no retry write should happen)", e.RetryCount)
+	}
+}

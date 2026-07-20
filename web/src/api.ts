@@ -324,12 +324,22 @@ export interface AIPlanItem {
 }
 
 // AI 计划：plan_json 是序列化的 {version, items} 字符串
+// v5.20 P2-Perf-1: status 新增 'generating'（异步生成中）/ 'failed'（生成失败）；
+// last_error 字段记录异步生成失败原因，前端展示「重试」提示。
 export interface AIPlan {
   id: number;
   project_id: number;
   plan_json: string;
-  status: 'pending' | 'applied' | 'rejected';
+  status: 'pending' | 'applied' | 'rejected' | 'generating' | 'failed';
   created_at: string;
+  last_error?: string;
+}
+
+// v5.20 P2-Perf-1: generateAIPlan 立即返回 {id, status}，不等待 LLM 完成。
+// 后台 goroutine 完成后通过 getAIPlanStatus 轮询获取最终状态。
+export interface AIPlanGenerationHandle {
+  id: number;
+  status: 'generating';
 }
 
 // 解析 plan_json 为 AIPlanItem[]，失败返回空数组
@@ -383,8 +393,13 @@ export const getActionReport = (pid: number) =>
 // AI 计划 CRUD (L-06)
 export const listAIPlans = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/ai-plans`), { credentials: "include" }).then(j<{ plans: AIPlan[] }>).then((r) => r.plans ?? []);
+// v5.20 P2-Perf-1: generateAIPlan 异步任务化——POST 仅预创建 ai_plans 记录，
+// 立即返回 {id, status:'generating'}（10s 超时足够）；前端轮询 getAIPlanStatus 获取最终状态。
 export const generateAIPlan = (pid: number) =>
-  post(apiUrl(`/api/projects/${pid}/ai-plans/generate`), undefined, 90000).then(j<AIPlan>);
+  post(apiUrl(`/api/projects/${pid}/ai-plans/generate`), undefined, 10000).then(j<AIPlanGenerationHandle>);
+// v5.20 P2-Perf-1: 查询异步生成进度，返回完整 AIPlan（含 status / plan_json / last_error）。
+export const getAIPlanStatus = (pid: number, planId: number) =>
+  fetchWithTimeout(apiUrl(`/api/projects/${pid}/ai-plans/${planId}`), { credentials: "include" }, 5000).then(j<AIPlan>);
 export const applyAIPlan = (pid: number, planId: number) =>
   post(apiUrl(`/api/projects/${pid}/ai-plans/${planId}/apply`)).then(j<{ clips?: Clip[]; skipped?: Array<{ item_index: number; clip_index: number; reason: string }> }>);
 export const rejectAIPlan = (pid: number, planId: number) =>

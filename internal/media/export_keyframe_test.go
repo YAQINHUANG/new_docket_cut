@@ -365,3 +365,66 @@ func TestGenerateSendcmdFilePath(t *testing.T) {
 		t.Fatalf("CmdFile basename should be clip_0.cmd, got %s", filepath.Base(clips[0].CmdFile))
 	}
 }
+
+// TestGenerateSendcmdFilesTruncation v5.20 P2-TC-5 回归测试：
+// 验证 totalFrames > maxSendcmdFrames(200000) 时被截断为 200000，防止超长视频 OOM。
+// 构造：1 个 clip，brightness 关键帧覆盖 0~4000s，InSec=0, OutSec=4000, Speed=1.0, fps=60
+// 未截断时 totalFrames = 4000*60 = 240000 > 200000 → 应截断为 200000
+// 循环 frame=0..200000（共 200001 次迭代），每次迭代生成 1 行 brightness 命令
+// 断言：cmd 文件中 "eq brightness" 出现次数 == 200001，且最后一行时间戳为 200000/60=3333.333...s
+func TestGenerateSendcmdFilesTruncation(t *testing.T) {
+	tmpDir := t.TempDir()
+	clips := []ExportClipV2{
+		{
+			InSec: 0, OutSec: 4000, Speed: 1.0,
+			Keyframes: []ExportKeyframe{
+				{Property: "brightness", TimeSec: 0, Value: 0.0, Easing: "linear"},
+				{Property: "brightness", TimeSec: 4000, Value: 1.0, Easing: "linear"},
+			},
+		},
+	}
+	if err := GenerateSendcmdFiles(clips, tmpDir, 60); err != nil {
+		t.Fatalf("generate sendcmd files: %v", err)
+	}
+	if clips[0].CmdFile == "" {
+		t.Fatal("clip 0 with keyframes should have CmdFile set")
+	}
+	data, err := os.ReadFile(clips[0].CmdFile)
+	if err != nil {
+		t.Fatalf("read cmd file: %v", err)
+	}
+	content := string(data)
+
+	// 截断后期望帧数 = maxSendcmdFrames = 200000
+	// 循环 frame=0..200000 共 200001 次迭代，每次生成 1 行 brightness 命令
+	const expectedLines = 200001
+	gotLines := strings.Count(content, "eq brightness")
+	if gotLines != expectedLines {
+		t.Errorf("truncated cmd file should have exactly %d 'eq brightness' lines, got %d (truncation failed?)",
+			expectedLines, gotLines)
+	}
+
+	// 验证最后一行时间戳：frame=200000, outTime=200000/60=3333.333...
+	// trimNum(3333.3333...) = "3333.3333333333335"（Go strconv.FormatFloat 'g' -1 64）
+	// 用 strings.Contains 验证最后一行包含此时间戳
+	expectedLastTime := trimNum(float64(200000) / float64(60))
+	// 最后一行格式："3333.33... eq brightness <value>;\n"
+	lastLine := strings.LastIndex(content, "eq brightness")
+	if lastLine < 0 {
+		t.Fatal("no 'eq brightness' line found")
+	}
+	// 取最后一行起始位置（往前找上一个 \n）
+	lineStart := strings.LastIndexByte(content[:lastLine], '\n')
+	if lineStart < 0 {
+		lineStart = -1
+	}
+	lastLineStr := content[lineStart+1:]
+	if !strings.HasPrefix(lastLineStr, expectedLastTime+" ") {
+		t.Errorf("last line should start with timestamp %q, got: %q", expectedLastTime, lastLineStr)
+	}
+
+	// 反向验证：未截断时应有 240001 行，截断后必须 < 240001
+	if gotLines >= 240001 {
+		t.Errorf("truncation failed: got %d lines >= 240001 (untruncated count)", gotLines)
+	}
+}

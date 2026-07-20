@@ -1394,6 +1394,174 @@ func TestDeleteProjectCascadesAIPlans(t *testing.T) {
 	}
 }
 
+// ---- v5.20 P2-Perf-1 AI 计划异步任务化 ----
+
+// TestCreateAIPlanWithStatus v5.20 P2-Perf-1：创建指定 status 的 ai_plans 记录。
+// 异步任务化场景：generateAIPlanHandler 预创建 status='generating' 记录，立即返回 202。
+// 验证：status 参数正确写入 DB（不强制 'pending'）。
+func TestCreateAIPlanWithStatus(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	id, err := s.CreateAIPlanWithStatus(p.ID, "{}", "generating")
+	if err != nil {
+		t.Fatalf("create with status=generating: %v", err)
+	}
+	if id == 0 {
+		t.Fatal("id should not be 0")
+	}
+	got, _ := s.GetAIPlan(id)
+	if got == nil {
+		t.Fatal("GetAIPlan returned nil")
+	}
+	if got.Status != "generating" {
+		t.Errorf("status: want generating, got %q", got.Status)
+	}
+	if got.PlanJSON != "{}" {
+		t.Errorf("plan_json: want {}, got %q", got.PlanJSON)
+	}
+
+	// 也应支持 'pending' 兼容旧调用
+	id2, _ := s.CreateAIPlanWithStatus(p.ID, `{"v":1}`, "pending")
+	got2, _ := s.GetAIPlan(id2)
+	if got2.Status != "pending" {
+		t.Errorf("status: want pending, got %q", got2.Status)
+	}
+}
+
+// TestUpdateAIPlanResult v5.20 P2-Perf-1：更新 plan_json + status + last_error。
+// 异步 goroutine 完成时调用：成功 → status='pending' + plan_json=LLM 输出；失败 → status='failed' + last_error=错误。
+func TestUpdateAIPlanResult(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	id, _ := s.CreateAIPlanWithStatus(p.ID, "{}", "generating")
+
+	// 成功路径：goroutine 完成时调用
+	planJSON := `{"version":"1","items":[{"action":"split","clip_index":0,"at_sec":2.5}]}`
+	if err := s.UpdateAIPlanResult(id, planJSON, "pending", ""); err != nil {
+		t.Fatalf("update to pending: %v", err)
+	}
+	got, _ := s.GetAIPlan(id)
+	if got.Status != "pending" {
+		t.Errorf("status: want pending, got %q", got.Status)
+	}
+	if got.PlanJSON != planJSON {
+		t.Errorf("plan_json: want %s, got %s", planJSON, got.PlanJSON)
+	}
+	if got.LastError != "" {
+		t.Errorf("last_error: want empty, got %q", got.LastError)
+	}
+
+	// 失败路径：goroutine 失败时调用
+	id2, _ := s.CreateAIPlanWithStatus(p.ID, "{}", "generating")
+	if err := s.UpdateAIPlanResult(id2, "", "failed", "LLM timeout"); err != nil {
+		t.Fatalf("update to failed: %v", err)
+	}
+	got2, _ := s.GetAIPlan(id2)
+	if got2.Status != "failed" {
+		t.Errorf("status: want failed, got %q", got2.Status)
+	}
+	if got2.LastError != "LLM timeout" {
+		t.Errorf("last_error: want 'LLM timeout', got %q", got2.LastError)
+	}
+}
+
+// TestGetAIPlanIncludesLastError v5.20 P2-Perf-1：GetAIPlan 返回 last_error 字段。
+// 防回归：未扩展 SELECT 列时 got.LastError 始终为空字符串，无法展示失败原因。
+func TestGetAIPlanIncludesLastError(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	id, _ := s.CreateAIPlanWithStatus(p.ID, "{}", "generating")
+	_ = s.UpdateAIPlanResult(id, "", "failed", "context deadline exceeded")
+
+	got, _ := s.GetAIPlan(id)
+	if got == nil {
+		t.Fatal("GetAIPlan returned nil")
+	}
+	if got.LastError != "context deadline exceeded" {
+		t.Errorf("last_error: want 'context deadline exceeded', got %q", got.LastError)
+	}
+}
+
+// TestListAIPlansIncludesLastError v5.20 P2-Perf-1：ListAIPlans 返回 last_error 字段。
+// 防回归：前端历史列表展示失败原因需要此字段。
+func TestListAIPlansIncludesLastError(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	id, _ := s.CreateAIPlanWithStatus(p.ID, "{}", "generating")
+	_ = s.UpdateAIPlanResult(id, "", "failed", "network error")
+
+	list, _ := s.ListAIPlans(p.ID)
+	if len(list) != 1 {
+		t.Fatalf("want 1 plan, got %d", len(list))
+	}
+	if list[0].LastError != "network error" {
+		t.Errorf("last_error: want 'network error', got %q", list[0].LastError)
+	}
+}
+
+// TestRecoverStaleGeneratingPlans v5.20 P2-Perf-1：将 'generating' 记录升级为 'failed'。
+// 模拟场景：进程崩溃重启后，残留 'generating' 记录无对应 goroutine，需在启动期升级为 'failed'。
+func TestRecoverStaleGeneratingPlans(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	// 预置 3 条 'generating' 记录（模拟崩溃前活跃 goroutine）
+	id1, _ := s.CreateAIPlanWithStatus(p.ID, "{}", "generating")
+	id2, _ := s.CreateAIPlanWithStatus(p.ID, "{}", "generating")
+	id3, _ := s.CreateAIPlanWithStatus(p.ID, "{}", "generating")
+	// 预置 1 条 'pending' 记录（不受影响）
+	idPending, _ := s.CreateAIPlanWithStatus(p.ID, `{"v":1}`, "pending")
+	// 预置 1 条 'failed' 记录（不受影响）
+	idFailed, _ := s.CreateAIPlanWithStatus(p.ID, "{}", "generating")
+	_ = s.UpdateAIPlanResult(idFailed, "", "failed", "previous error")
+
+	n, err := s.RecoverStaleGeneratingPlans()
+	if err != nil {
+		t.Fatalf("RecoverStaleGeneratingPlans: %v", err)
+	}
+	if n != 3 {
+		t.Errorf("recovered count: want 3, got %d", n)
+	}
+
+	// 验证 'generating' 记录已升级为 'failed'
+	for _, id := range []int64{id1, id2, id3} {
+		got, _ := s.GetAIPlan(id)
+		if got.Status != "failed" {
+			t.Errorf("plan %d: status want failed, got %q", id, got.Status)
+		}
+		if got.LastError != "程序异常中断，请重试" {
+			t.Errorf("plan %d: last_error want '程序异常中断，请重试', got %q", id, got.LastError)
+		}
+	}
+
+	// 验证 'pending' 记录不受影响
+	gotPending, _ := s.GetAIPlan(idPending)
+	if gotPending.Status != "pending" {
+		t.Errorf("pending plan should not be affected: status=%q", gotPending.Status)
+	}
+
+	// 验证已 'failed' 记录的 last_error 不被覆盖
+	gotFailed, _ := s.GetAIPlan(idFailed)
+	if gotFailed.LastError != "previous error" {
+		t.Errorf("existing failed plan last_error should not be overwritten: got %q", gotFailed.LastError)
+	}
+}
+
+// TestRecoverStaleGeneratingPlansEmpty v5.20 P2-Perf-1：无 'generating' 记录时返回 0，无错误。
+func TestRecoverStaleGeneratingPlansEmpty(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	// 仅创建 'pending' 记录
+	s.CreateAIPlanWithStatus(p.ID, `{"v":1}`, "pending")
+
+	n, err := s.RecoverStaleGeneratingPlans()
+	if err != nil {
+		t.Fatalf("RecoverStaleGeneratingPlans: %v", err)
+	}
+	if n != 0 {
+		t.Errorf("recovered count: want 0, got %d", n)
+	}
+}
+
 // TestPushHistoryAndReplaceTxRollback 验证 PushHistoryAndReplaceTx 的原子性：
 // 当 ReplaceClipsTx 失败时，PushHistoryTx 已写入的 snaps 记录也应回滚 (H-2)。
 // 通过让 ReplaceClipsTx INSERT 一个已被其他项目占用的 clip ID 触发 PRIMARY KEY 冲突。

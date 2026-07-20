@@ -13,7 +13,7 @@ import { listSources, listClips, importSource, appendClip, pasteClip,
   freezeClip, setReverse as apiSetReverse,
   listKeyframes, addKeyframe, deleteKeyframe,
   listMarkers, addMarker as apiAddMarker, deleteMarker as apiDeleteMarker,
-  generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems,
+  generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems, getAIPlanStatus,
   getAISuggestion, acceptAISuggestion, rejectAISuggestion,
   cutClip, pasteClipCrossProject, listProjects,
   openProject, closeProject, relinkSource } from "./api";
@@ -86,6 +86,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [suggestionLoading, setSuggestionLoading] = useState(false);
   const aiMountedRef = useRef(true); // 卸载保护，防止 setState on unmounted
   const aiReqId = useRef(0); // AI 建议请求序号，防快速切换片段时旧响应覆盖新结果（竞态保护，H1）
+  // v5.20 P2-Perf-1: AI 计划异步轮询序号，防止多次点击「生成」时旧轮询覆盖新结果
+  const aiPlanPollId = useRef(0);
 
   // 健康检查 + 磁盘空间轮询
   useEffect(() => {
@@ -1124,22 +1126,68 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   }, [online, projectId]);
 
   // ---- AI 计划：生成 / 应用 / 拒绝 (L-06) ----
-  // 生成：调用后端 AI 服务，将返回的 plan_json 解析为 planItems 在时间线覆盖层展示
+  // v5.20 P2-Perf-1: 生成改为异步任务化——POST 立即返回 {id, status:'generating'}，
+  // 前端每 2s 轮询 getAIPlanStatus 直到 status != 'generating'（最多 2min）。
+  // 使用 aiMountedRef 防止 unmount 后 setState；aiPlanPollId 防止多次点击时旧 poll 覆盖新结果。
   const handleGenerateAIPlan = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     setGeneratingPlan(true);
+    // 取消任何正在进行的轮询（用户重新点击「生成」时旧轮询失效）
+    aiPlanPollId.current += 1;
+    const pollId = aiPlanPollId.current;
     try {
-      const plan = await generateAIPlan(projectId);
-      setAIPlans((prev) => [plan, ...prev]);
-      setPlanItems(parsePlanItems(plan.plan_json));
-      setLastAction("AI 计划已生成");
+      const handle = await generateAIPlan(projectId);
+      if (!aiMountedRef.current || pollId !== aiPlanPollId.current) return;
+      // 启动轮询循环（不 await，让 UI 立即响应）
+      const deadline = Date.now() + 120000; // 2min 整体超时
+      const poll = async () => {
+        while (Date.now() < deadline) {
+          if (!aiMountedRef.current || pollId !== aiPlanPollId.current) return;
+          await new Promise<void>((r) => setTimeout(r, 2000));
+          if (!aiMountedRef.current || pollId !== aiPlanPollId.current) return;
+          try {
+            const plan = await getAIPlanStatus(projectId, handle.id);
+            if (!aiMountedRef.current || pollId !== aiPlanPollId.current) return;
+            if (plan.status === "generating") continue; // 继续轮询
+            if (plan.status === "pending") {
+              setAIPlans((prev) => [plan, ...prev]);
+              setPlanItems(parsePlanItems(plan.plan_json));
+              setLastAction("AI 计划已生成");
+            } else if (plan.status === "failed") {
+              setLastError(`AI 计划生成失败：${plan.last_error || "未知错误"}，可重试`);
+            } else {
+              // applied / rejected 等终态（理论上轮询期不应出现，做幂等处理）
+              setAIPlans((prev) => [plan, ...prev]);
+              setPlanItems(parsePlanItems(plan.plan_json));
+              setLastAction("AI 计划已就绪");
+            }
+            if (aiMountedRef.current && pollId === aiPlanPollId.current) {
+              setGeneratingPlan(false);
+            }
+            clearLastActionSoon(); clearErrorSoon();
+            return;
+          } catch {
+            // 单次轮询失败不致命（网络抖动），继续重试直到超时
+            continue;
+          }
+        }
+        // 超时
+        if (aiMountedRef.current && pollId === aiPlanPollId.current) {
+          setLastError("AI 计划生成超时，可重试");
+          setGeneratingPlan(false);
+          clearErrorSoon();
+        }
+      };
+      void poll();
     } catch {
-      setLastError("AI 服务暂不可用，可重试");
-    } finally {
-      setGeneratingPlan(false);
+      if (aiMountedRef.current && pollId === aiPlanPollId.current) {
+        setLastError("AI 服务暂不可用，可重试");
+        setGeneratingPlan(false);
+        clearErrorSoon();
+      }
     }
-    clearLastActionSoon(); clearErrorSoon();
+    // 注意：不在此处 setGeneratingPlan(false)，因为轮询异步进行；统一在 poll 完成或超时时重置
   }, [online, currentClip, projectId]);
 
   // 应用：把最新计划提交给后端执行(实际编辑动作)，后端可能因冲突跳过部分条目

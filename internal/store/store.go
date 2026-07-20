@@ -287,15 +287,19 @@ func Open(path string) (*Store, error) {
 		FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 	)`)
 	// AI 计划表 (L-06)，存储 LLM 生成的剪辑计划，用户可应用/拒绝
+	// v5.20 P2-Perf-1: status 新增 'generating' 中间态；last_error 字段记录异步生成失败原因
 	execIgnoreErr(`CREATE TABLE IF NOT EXISTS ai_plans(
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		project_id INTEGER NOT NULL,
 		plan_json TEXT NOT NULL,
 		status TEXT NOT NULL DEFAULT 'pending',
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		last_error TEXT NOT NULL DEFAULT '',
 		FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 	)`)
 	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_ai_plans_project ON ai_plans(project_id)`)
+	// v5.20 P2-Perf-1: 旧库迁移——为已存在的 ai_plans 表添加 last_error 列
+	st.ensureColumn("ai_plans", "last_error", "TEXT NOT NULL DEFAULT ''")
 	st.ensureColumn("projects", "version", "INTEGER NOT NULL DEFAULT 0")
 	for _, c := range [][2]string{
 		{"tx", "REAL NOT NULL DEFAULT 0"},
@@ -372,7 +376,7 @@ func (s *Store) Exec(query string, args ...any) (sql.Result, error) {
 // ensureColumn 仅在 Open 中以硬编码表名调用，白名单防止任何外部输入混入 SQL 拼接 (B16)。
 // user_actions 在 Open 中由 ensureColumnUserActions 经硬编码列名调用，纳入白名单统一走 ensureColumn (L-1)。
 // v5.15 P-07: 新增 exports 表，用于新增 error_code/last_error/finished_at/retry_count/progress 字段。
-var allowedEnsureTables = map[string]bool{"sources": true, "clips": true, "projects": true, "user_actions": true, "exports": true}
+var allowedEnsureTables = map[string]bool{"sources": true, "clips": true, "projects": true, "user_actions": true, "exports": true, "ai_plans": true}
 
 // ensureColumn 检查表是否存在指定列，不存在则添加。
 // 安全说明：SQLite 的 PRAGMA/ALTER TABLE 不支持参数占位符，故 table/col/decl 通过字符串拼接；
@@ -2008,12 +2012,15 @@ func (s *Store) ActionSummary(projectID int64) (*ActionSummary, error) {
 // ---- AI 计划 (L-06) ----
 
 // AIPlan 表示 LLM 生成的剪辑计划，用户可应用或拒绝 (L-06)。
+// v5.20 P2-Perf-1: Status 新增 'generating'（异步生成中）/ 'failed'（生成失败）；
+// LastError 记录异步生成失败原因，供前端展示「重试」提示。
 type AIPlan struct {
 	ID        int64     `json:"id"`
 	ProjectID int64     `json:"project_id"`
 	PlanJSON  string    `json:"plan_json"`
-	Status    string    `json:"status"` // pending/applied/rejected
+	Status    string    `json:"status"` // pending/applied/rejected/generating/failed
 	CreatedAt time.Time `json:"created_at"`
+	LastError string    `json:"last_error,omitempty"` // v5.20 P2-Perf-1: 异步生成失败原因
 }
 
 // CreateAIPlan 为项目创建一条 AI 计划记录，status 默认 pending (L-06)。
@@ -2027,12 +2034,36 @@ func (s *Store) CreateAIPlan(projectID int64, planJSON string) (int64, error) {
 	return id, nil
 }
 
+// CreateAIPlanWithStatus 创建指定 status 的 ai_plans 记录 (v5.20 P2-Perf-1)。
+// 用于异步任务化：generateAIPlanHandler 预创建 status='generating' 记录后立即返回 202，
+// 后台 goroutine 完成后调用 UpdateAIPlanResult 更新为 'pending' / 'failed'。
+// status 取值：pending / generating / applied / rejected / failed。
+func (s *Store) CreateAIPlanWithStatus(projectID int64, planJSON string, status string) (int64, error) {
+	r, err := s.db.Exec("INSERT INTO ai_plans(project_id,plan_json,status,last_error) VALUES(?,?,?,'')",
+		projectID, planJSON, status)
+	if err != nil {
+		return 0, err
+	}
+	id, _ := r.LastInsertId()
+	return id, nil
+}
+
+// UpdateAIPlanResult 更新 plan_json + status + last_error (v5.20 P2-Perf-1)。
+// 后台 goroutine 完成时调用：成功 → status='pending' + planJSON=LLM 输出 + lastError='';
+// 失败 → status='failed' + planJSON='' + lastError=错误描述。
+func (s *Store) UpdateAIPlanResult(planID int64, planJSON string, status string, lastError string) error {
+	_, err := s.db.Exec("UPDATE ai_plans SET plan_json=?, status=?, last_error=? WHERE id=?",
+		planJSON, status, lastError, planID)
+	return err
+}
+
 // GetAIPlan 根据 ID 读取单条 AI 计划，记录不存在时返回 (nil, nil) (L-06)。
+// v5.20 P2-Perf-1: SELECT 扩展 last_error 列，前端可展示失败原因。
 func (s *Store) GetAIPlan(id int64) (*AIPlan, error) {
 	var p AIPlan
 	var createdAt string
-	err := s.db.QueryRow("SELECT id,project_id,plan_json,status,created_at FROM ai_plans WHERE id=?", id).
-		Scan(&p.ID, &p.ProjectID, &p.PlanJSON, &p.Status, &createdAt)
+	err := s.db.QueryRow("SELECT id,project_id,plan_json,status,created_at,last_error FROM ai_plans WHERE id=?", id).
+		Scan(&p.ID, &p.ProjectID, &p.PlanJSON, &p.Status, &createdAt, &p.LastError)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -2044,9 +2075,10 @@ func (s *Store) GetAIPlan(id int64) (*AIPlan, error) {
 }
 
 // ListAIPlans 返回项目的所有 AI 计划，按 id 倒序（最新在前）(L-06)。
+// v5.20 P2-Perf-1: SELECT 扩展 last_error 列。
 func (s *Store) ListAIPlans(projectID int64) ([]AIPlan, error) {
 	// v4.4 P2-3: 加 LIMIT 100 防止长期项目累积过多计划记录导致内存放大
-	rows, err := s.db.Query("SELECT id,project_id,plan_json,status,created_at FROM ai_plans WHERE project_id=? ORDER BY id DESC LIMIT 100", projectID)
+	rows, err := s.db.Query("SELECT id,project_id,plan_json,status,created_at,last_error FROM ai_plans WHERE project_id=? ORDER BY id DESC LIMIT 100", projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -2055,7 +2087,7 @@ func (s *Store) ListAIPlans(projectID int64) ([]AIPlan, error) {
 	for rows.Next() {
 		var p AIPlan
 		var createdAt string
-		if err := rows.Scan(&p.ID, &p.ProjectID, &p.PlanJSON, &p.Status, &createdAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.ProjectID, &p.PlanJSON, &p.Status, &createdAt, &p.LastError); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = parseTime(createdAt)
@@ -2068,6 +2100,32 @@ func (s *Store) ListAIPlans(projectID int64) ([]AIPlan, error) {
 func (s *Store) UpdateAIPlanStatus(id int64, status string) error {
 	_, err := s.db.Exec("UPDATE ai_plans SET status=? WHERE id=?", status, id)
 	return err
+}
+
+// RecoverStaleGeneratingPlans 启动期恢复：将残留 'generating' 记录升级为 'failed' (v5.20 P2-Perf-1)。
+// 场景：进程崩溃重启后，'generating' 状态记录对应的 goroutine 已不存在，前端会无限轮询；
+// 启动时同步调用此方法将这些记录置为 'failed' 并写入 last_error，前端展示「重试」按钮。
+// 返回受影响行数。已 'failed' / 'pending' / 'applied' / 'rejected' 记录不受影响。
+func (s *Store) RecoverStaleGeneratingPlans() (int, error) {
+	r, err := s.db.Exec("UPDATE ai_plans SET status='failed', last_error='程序异常中断，请重试' WHERE status='generating'")
+	if err != nil {
+		return 0, err
+	}
+	n, _ := r.RowsAffected()
+	return int(n), nil
+}
+
+// CountActiveGeneratingPlans 统计项目内活跃的 'generating' 记录数 (v5.20 对抗审核 PERF-2 修复)。
+// 用于 generateAIPlanHandler 在预创建新记录前检查是否已有 LLM 调用在进行中，
+// 避免用户连续点击「生成 AI 计划」触发多个并发 LLM 请求消耗配额（DeepSeek QPS 限制）+ 残留多条 generating。
+// 返回 project_id=? AND status='generating' 的记录数。
+func (s *Store) CountActiveGeneratingPlans(projectID int64) (int, error) {
+	var n int
+	err := s.db.QueryRow("SELECT COUNT(*) FROM ai_plans WHERE project_id=? AND status='generating'", projectID).Scan(&n)
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 // ---- AI 建议 (L-05) ----

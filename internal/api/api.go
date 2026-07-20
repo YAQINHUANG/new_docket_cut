@@ -314,6 +314,7 @@ func (s *server) registerRoutes(r *gin.Engine) {
 	authed.POST("/projects/:id/ai-plans/:pid/apply", s.applyAIPlanHandler)
 	authed.POST("/projects/:id/ai-plans/:pid/reject", s.rejectAIPlanHandler)
 	authed.GET("/projects/:id/ai-plans", s.listAIPlansHandler)
+	authed.GET("/projects/:id/ai-plans/:pid", s.getAIPlanStatusHandler) // v5.20 P2-Perf-1: 异步生成进度查询
 	// 关键帧动画 (L-20)
 	authed.GET("/projects/:id/clips/:cid/keyframes", s.listKeyframesHandler)
 	authed.POST("/projects/:id/clips/:cid/keyframes", s.addKeyframeHandler)
@@ -5856,8 +5857,9 @@ func (s *server) deleteKeyframeHandler(c *gin.Context) {
 // ---------------------------------------------------------------------------
 // AI 计划端点 (L-06)
 
-// generateAIPlanHandler 收集素材元数据，调用 LLM 生成剪辑计划，存入 ai_plans 表 (L-06)。
-// LLM 客户端未配置或调用失败时返回 503，不阻塞编辑流程。
+// generateAIPlanHandler 收集素材元数据，预创建 ai_plans 记录（status='generating'），
+// 立即返回 202 + {id, status}，后台 goroutine 调用 LLM 完成生成 (v5.20 P2-Perf-1)。
+// LLM 客户端未配置时同步返回 503（保持原行为，不预创建记录避免脏数据）。
 func (s *server) generateAIPlanHandler(c *gin.Context) {
 	pid := pathID(c)
 	// 校验项目归属当前用户（防越权消耗 LLM 配额）(M-安全)
@@ -5868,6 +5870,13 @@ func (s *server) generateAIPlanHandler(c *gin.Context) {
 	s.refreshSessionLock(c, pid) // v3.8 SEC-4: 移到归属校验之后
 	if s.d.LLMClient == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "AI service not configured"})
+		return
+	}
+	// v5.20 对抗审核 PERF-2 修复：检查项目内是否已有 'generating' 记录，
+	// 避免用户连续点击「生成」触发多个并发 LLM 请求消耗配额（DeepSeek QPS 限制）+ 残留多条 generating。
+	// 返回 409 Conflict 让前端展示「正在生成中...」提示。
+	if n, gerr := s.d.Store.CountActiveGeneratingPlans(pid); gerr == nil && n > 0 {
+		c.JSON(http.StatusConflict, gin.H{"error": "AI plan is already generating, please wait"})
 		return
 	}
 	// 收集 ready 状态素材的元数据
@@ -5903,33 +5912,90 @@ func (s *server) generateAIPlanHandler(c *gin.Context) {
 			planInput.Clips = append(planInput.Clips, llm.ClipMeta{ID: cl.ID, DurationSec: dur})
 		}
 	}
-	// 调用 LLM，外层超时 65s：client 内部已有 30s HTTP 超时 + 1 次重试 + 2s 退避 = 62s 最坏情况，
-	// 外层必须 > 62s 才能让重试有机会执行（之前 30s 会切断重试路径）(P1-性能1)
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 65*time.Second)
+	// v5.20 P2-Perf-1: 预创建 ai_plans 记录（status='generating'），立即返回 202。
+	// 后台 goroutine 调用 LLM 完成后通过 UpdateAIPlanResult 更新为 'pending' / 'failed'。
+	planID, err := s.d.Store.CreateAIPlanWithStatus(pid, "{}", "generating")
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
+		return
+	}
+	// 启动后台 goroutine 异步调用 LLM；context 派生自 shutdownCtx，进程关闭时取消。
+	go s.runAIPlanGeneration(pid, planID, planInput)
+	c.JSON(http.StatusAccepted, gin.H{"id": planID, "status": "generating"})
+}
+
+// runAIPlanGeneration 后台 goroutine：调用 LLM 生成计划并更新 ai_plans 记录 (v5.20 P2-Perf-1)。
+// 成功 → status='pending' + plan_json=LLM 输出 + last_error='';
+// 失败 → status='failed' + plan_json='' + last_error=错误描述。
+// 90s 超时：覆盖 LLM client 内部 30s HTTP 超时 + 1 次重试 + 2s 退避 = 62s 最坏情况 (P1-性能1)。
+// v5.20 对抗审核 CORR-1/SEC-1/PERF-6/TC-1/DRIFT-1 修复：补 defer recover() panic 兜底，
+// 与既有 4 处 goroutine（processImport/export/SSE/updateWeightsForAction）模式一致；
+// panic 时将 status 升级为 'failed' + last_error='internal panic: ...'，避免记录永久卡在 'generating'。
+func (s *server) runAIPlanGeneration(projectID int64, planID int64, planInput llm.PlanInput) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("runAIPlanGeneration panic planID=%d: %v", planID, r)
+			// panic 时强制将 status 升级为 'failed'，避免记录永久卡在 'generating'
+			_ = s.d.Store.UpdateAIPlanResult(planID, "", "failed", fmt.Sprintf("internal panic: %v", r))
+		}
+	}()
+	ctx, cancel := s.jobContext(90 * time.Second)
 	defer cancel()
+
 	output, err := s.d.LLMClient.GeneratePlan(ctx, planInput)
 	if err != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "AI service temporarily unavailable, please retry"})
+		// 失败：将 status 升级为 'failed'，写入 last_error 供前端展示「重试」提示
+		// v5.20 SEC-2 修复：LLM 错误消息可能含 4MB 响应体，截断至 500 字符与 export 惯例对齐
+		errMsg := err.Error()
+		if len(errMsg) > 500 {
+			errMsg = errMsg[:500] + "...(truncated)"
+		}
+		if errMsg == "" {
+			errMsg = "unknown error"
+		}
+		if uerr := s.d.Store.UpdateAIPlanResult(planID, "", "failed", errMsg); uerr != nil {
+			log.Printf("runAIPlanGeneration: UpdateAIPlanResult failed (planID=%d): %v", planID, uerr)
+		}
 		return
 	}
-	// 序列化计划并存储
-	planBytes, err := json.Marshal(output)
+	// 成功：序列化 plan_json 并更新为 'pending'（前端看到 pending 即可 apply/reject）
+	planBytes, merr := json.Marshal(output)
+	if merr != nil {
+		if uerr := s.d.Store.UpdateAIPlanResult(planID, "", "failed", "marshal plan output: "+merr.Error()); uerr != nil {
+			log.Printf("runAIPlanGeneration: UpdateAIPlanResult failed (planID=%d): %v", planID, uerr)
+		}
+		return
+	}
+	if uerr := s.d.Store.UpdateAIPlanResult(planID, string(planBytes), "pending", ""); uerr != nil {
+		log.Printf("runAIPlanGeneration: UpdateAIPlanResult failed (planID=%d): %v", planID, uerr)
+	}
+}
+
+// getAIPlanStatusHandler GET /api/projects/:id/ai-plans/:pid：返回 plan 完整信息 (v5.20 P2-Perf-1)。
+// 用于前端轮询异步生成进度：'generating' 表示进行中，'pending' 表示完成可 apply/reject，
+// 'failed' 表示生成失败（last_error 含原因），'applied' / 'rejected' 表示已处置。
+// v5.20 对抗审核 PERF-1 修复：响应头设置 Cache-Control: no-store 防止浏览器/代理缓存轮询响应，
+// 避免前端拿到旧 status='generating' 直到 304 失效导致 UX 卡顿或误判超时。
+func (s *server) getAIPlanStatusHandler(c *gin.Context) {
+	c.Header("Cache-Control", "no-store, no-cache, must-revalidate")
+	c.Header("Pragma", "no-cache")
+	pid := pathID(c)
+	// 校验项目归属当前用户（防越权读取 plan）(M-安全)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	planID := pathIDFromParam(c, "pid")
+	plan, err := s.d.Store.GetAIPlan(planID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
-	id, err := s.d.Store.CreateAIPlan(pid, string(planBytes))
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
+	if plan == nil || plan.ProjectID != pid {
+		c.JSON(http.StatusNotFound, gin.H{"error": "plan not found"})
 		return
 	}
-	// 二次查询失败时返回 500，避免返回空响应体导致前端 j<AIPlan>() 解析得到 {} 后续 apply/reject 失败 (P2-5)
-	plan, gerr := s.d.Store.GetAIPlan(id)
-	if gerr != nil || plan == nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "plan created but query failed", "id": id})
-		return
-	}
-	c.JSON(http.StatusCreated, plan)
+	c.JSON(http.StatusOK, plan)
 }
 
 // resolvePlanClip 按稳定 clip_id 解析目标片段（优先），clip_index 仅作旧版兼容回退 (F2 修复)。
@@ -5970,14 +6036,21 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "plan not found"})
 		return
 	}
+	// v5.20 对抗审核 CORR-7/CORR-12 修复：拒绝 'generating' 状态计划 apply，
+	// 避免 plan_json='{}' 时 apply 解析失败 + 误导性 skipped reason。
+	if plan.Status == "generating" {
+		c.JSON(http.StatusConflict, gin.H{"error": "plan is still generating, please wait"})
+		return
+	}
 	if plan.Status != "pending" {
 		// v5.6 P1-BE-2: 与锁内 alreadyApplied 对齐，返回 200 幂等而非 400，避免客户端重试误报失败
+		// v5.20 对抗审核 CORR-7：文案改为 "plan not ready, status=..." 更清晰（原 "plan already ..." 语义不通）
 		cs, lerr := s.d.Store.ListClips(pid)
 		if lerr != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", lerr)})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"clips": cs, "skipped": []map[string]any{{"reason": "plan already " + plan.Status}}})
+		c.JSON(http.StatusOK, gin.H{"clips": cs, "skipped": []map[string]any{{"reason": "plan not ready, status=" + plan.Status}}})
 		return
 	}
 	// 解析 plan_json
@@ -6193,6 +6266,19 @@ func (s *server) rejectAIPlanHandler(c *gin.Context) {
 	}
 	if plan == nil || plan.ProjectID != pid {
 		c.JSON(http.StatusNotFound, gin.H{"error": "plan not found"})
+		return
+	}
+	// v5.20 对抗审核 CORR-12 修复：拒绝 'generating' 状态计划，
+	// 避免后台 goroutine 完成后 UpdateAIPlanResult(planID, planJSON, "pending", "") 覆盖 'rejected' → 丢失更新。
+	// 状态机守卫：仅允许 'pending' 状态被 reject（与 applyAIPlanHandler 锁内二次校验对齐）。
+	if plan.Status == "generating" {
+		c.JSON(http.StatusConflict, gin.H{"error": "plan is still generating, please wait"})
+		return
+	}
+	if plan.Status != "pending" {
+		// 已 'applied' / 'rejected' 状态：幂等返回当前状态（与 applyAIPlan 模式一致）
+		plan.Status = "rejected"
+		c.JSON(http.StatusOK, plan)
 		return
 	}
 	if err := s.d.Store.UpdateAIPlanStatus(planID, "rejected"); err != nil {

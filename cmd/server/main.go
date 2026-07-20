@@ -45,6 +45,13 @@ func main() {
 	} else {
 		log.Printf("recovered stale status: exports=%d sources=%d", exportsN, sourcesN)
 	}
+	// v5.20 P2-Perf-1: 启动期恢复崩溃残留的 ai_plans 'generating' 记录，
+	// 升级为 'failed' + last_error='程序异常中断，请重试'，前端可展示「重试」按钮。
+	if plansN, err := st.RecoverStaleGeneratingPlans(); err != nil {
+		log.Printf("warning: recover stale ai_plans failed: %v", err)
+	} else if plansN > 0 {
+		log.Printf("recovered stale ai_plans: generating=%d", plansN)
+	}
 	if cfg.FFmpeg.VCodec != "" {
 		media.VideoCodec = cfg.FFmpeg.VCodec
 	}

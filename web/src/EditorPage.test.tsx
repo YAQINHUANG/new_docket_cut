@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { memo, useState } from "react";
 
 // 用 vi.hoisted 声明可在 vi.mock factory 中引用的可配置 mock
@@ -15,6 +15,7 @@ const {
   mockListKeyframes,
   mockDeleteKeyframe,
   mockGenerateAIPlan,
+  mockGetAIPlanStatus,
   mockApplyAIPlan,
   mockRejectAIPlan,
   mockGetAISuggestion,
@@ -51,6 +52,7 @@ const {
   mockListKeyframes: vi.fn<(p: number, c: number) => Promise<unknown[]>>(() => Promise.resolve([])),
   mockDeleteKeyframe: vi.fn(() => Promise.resolve({ ok: true })),
   mockGenerateAIPlan: vi.fn(),
+  mockGetAIPlanStatus: vi.fn(),
   mockApplyAIPlan: vi.fn(),
   mockRejectAIPlan: vi.fn(),
   mockGetAISuggestion: vi.fn(),
@@ -129,6 +131,7 @@ vi.mock("./api", () => ({
   addKeyframe: mockAddKeyframe,
   deleteKeyframe: mockDeleteKeyframe,
   generateAIPlan: mockGenerateAIPlan,
+  getAIPlanStatus: mockGetAIPlanStatus,
   applyAIPlan: mockApplyAIPlan,
   rejectAIPlan: mockRejectAIPlan,
   getAISuggestion: mockGetAISuggestion,
@@ -230,7 +233,11 @@ function resetMocks() {
   mockDeleteKeyframe.mockReset();
   mockDeleteKeyframe.mockResolvedValue({ ok: true });
   mockGenerateAIPlan.mockReset();
-  mockGenerateAIPlan.mockResolvedValue({ id: 1, project_id: 1, plan_json: '{"version":1,"items":[{"action":"delete","clip_index":0}]}', status: "pending", created_at: "t" });
+  // v5.20 P2-Perf-1: POST 立即返回 {id, status:'generating'}
+  mockGenerateAIPlan.mockResolvedValue({ id: 1, status: "generating" });
+  mockGetAIPlanStatus.mockReset();
+  // v5.20 P2-Perf-1: 轮询默认返回 pending 计划
+  mockGetAIPlanStatus.mockResolvedValue({ id: 1, project_id: 1, plan_json: '{"version":1,"items":[{"action":"delete","clip_index":0}]}', status: "pending", created_at: "t" });
   mockApplyAIPlan.mockReset();
   mockApplyAIPlan.mockResolvedValue({ skipped: [] });
   mockRejectAIPlan.mockReset();
@@ -544,8 +551,16 @@ describe("EditorPage 关键帧切换片段竞态 (H5)", () => {
 
 describe("EditorPage AI 计划 (L-06)", () => {
   beforeEach(() => { resetMocks(); });
+  // v5.20 P2-Perf-1: 部分测试用 vi.useFakeTimers 控制轮询；确保每个测试后恢复 real timers，
+  // 防止 fake timers 泄漏到后续 describe（导致 mock Promise 永不 resolve、测试 5s 超时）。
+  afterEach(() => { vi.useRealTimers(); });
 
-  it("点击「生成 AI 计划」→ 调用 generateAIPlan API + Timeline 收到 planItems", async () => {
+  // v5.20 P2-Perf-1: 异步任务化——POST 立即返回 {id, status:'generating'}，
+  // 前端每 2s 轮询 getAIPlanStatus 直到 status != 'generating'。
+  // 由于轮询使用 setTimeout(2000)，本测试用 vi.useFakeTimers + advanceTimersByTimeAsync 推进。
+  // 注意：fake timers 会使 @testing-library 的 waitFor（依赖真实 setTimeout 轮询）卡死，
+  // 因此仅在 advanceTimersByTimeAsync 期间启用，waitFor 前必须切回 real timers。
+  it("点击「生成 AI 计划」→ POST + 轮询 getAIPlanStatus → Timeline 收到 planItems", async () => {
     mockListClips.mockReset();
     mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
@@ -554,10 +569,19 @@ describe("EditorPage AI 计划 (L-06)", () => {
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
 
     const btn = await screen.findByText("✨ 生成 AI 计划");
+    // 启用 fake timers 仅用于推进 2s 轮询 setTimeout
+    vi.useFakeTimers();
     await act(async () => { fireEvent.click(btn); });
+    // POST 应被调用，立即返回 {id, status:'generating'}
+    expect(mockGenerateAIPlan).toHaveBeenCalledWith(1);
+    // 推进 2s 触发首次轮询
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    // 切回 real timers 让后续 waitFor 正常工作
+    vi.useRealTimers();
 
-    // 应调用 generateAIPlan
-    await waitFor(() => expect(mockGenerateAIPlan).toHaveBeenCalledWith(1));
+    // getAIPlanStatus 应被调用
+    await waitFor(() => expect(mockGetAIPlanStatus).toHaveBeenCalledWith(1, 1));
+
     // Timeline 应收到 planItems（来自 mock 返回的 plan_json）
     await waitFor(() => {
       const planItems = timelinePropsHolder.current!.planItems as Array<{ action: string; clip_index: number }>;
@@ -575,9 +599,8 @@ describe("EditorPage AI 计划 (L-06)", () => {
     mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
     // 让 generateAIPlan 返回未 resolve 的 Promise，保持 loading 态
-    let resolveGen!: (v: unknown) => void;
     mockGenerateAIPlan.mockReset();
-    mockGenerateAIPlan.mockReturnValueOnce(new Promise((res) => { resolveGen = res; }));
+    mockGenerateAIPlan.mockReturnValueOnce(new Promise(() => { /* never resolves */ }));
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(screen.getByText("✨ 生成 AI 计划")).toBeInTheDocument());
@@ -585,13 +608,9 @@ describe("EditorPage AI 计划 (L-06)", () => {
     await act(async () => { fireEvent.click(screen.getByText("✨ 生成 AI 计划")); });
     // 应显示 loading 文案
     await waitFor(() => expect(screen.getByText("生成中...")).toBeInTheDocument());
-
-    // resolve 后恢复
-    await act(async () => { resolveGen({ id: 1, project_id: 1, plan_json: '{"items":[]}', status: "pending", created_at: "t" }); });
-    await waitFor(() => expect(screen.getByText("✨ 生成 AI 计划")).toBeInTheDocument());
   });
 
-  it("generateAIPlan 失败 → 显示「AI 服务暂不可用，可重试」", async () => {
+  it("generateAIPlan POST 失败 → 显示「AI 服务暂不可用，可重试」", async () => {
     mockListClips.mockReset();
     mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
@@ -605,6 +624,66 @@ describe("EditorPage AI 计划 (L-06)", () => {
     await waitFor(() => expect(screen.getByText("AI 服务暂不可用，可重试")).toBeInTheDocument());
     // 按钮恢复可点击
     expect(screen.getByText("✨ 生成 AI 计划")).not.toBeDisabled();
+  });
+
+  // v5.20 P2-Perf-1: 新增——轮询返回 'failed' 状态时显示错误
+  it("轮询返回 failed → 显示「AI 计划生成失败」错误", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockGenerateAIPlan.mockReset();
+    mockGenerateAIPlan.mockResolvedValue({ id: 5, status: "generating" });
+    mockGetAIPlanStatus.mockReset();
+    mockGetAIPlanStatus.mockResolvedValue({ id: 5, project_id: 1, plan_json: "", status: "failed", created_at: "t", last_error: "LLM timeout" });
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+
+    const btn = await screen.findByText("✨ 生成 AI 计划");
+    // 启用 fake timers 仅用于推进 2s 轮询 setTimeout
+    vi.useFakeTimers();
+    await act(async () => { fireEvent.click(btn); });
+    expect(mockGenerateAIPlan).toHaveBeenCalledWith(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    // 切回 real timers 让后续 waitFor 正常工作
+    vi.useRealTimers();
+
+    // 应显示含 last_error 的失败提示
+    await waitFor(() => expect(screen.getByText(/AI 计划生成失败：LLM timeout/)).toBeInTheDocument());
+    // 按钮恢复可点击
+    expect(screen.getByText("✨ 生成 AI 计划")).not.toBeDisabled();
+  });
+
+  // v5.20 P2-Perf-1: 新增——unmount 后轮询停止，不触发 setState 警告
+  it("轮询中 unmount → 不再调用 getAIPlanStatus（防泄漏）", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockGenerateAIPlan.mockReset();
+    mockGenerateAIPlan.mockResolvedValue({ id: 7, status: "generating" });
+    mockGetAIPlanStatus.mockReset();
+    // 始终返回 'generating' 让轮询不停止
+    mockGetAIPlanStatus.mockResolvedValue({ id: 7, project_id: 1, plan_json: "{}", status: "generating", created_at: "t" });
+
+    const { unmount } = render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+
+    const btn = await screen.findByText("✨ 生成 AI 计划");
+    // 启用 fake timers 仅用于推进 2s 轮询 setTimeout
+    vi.useFakeTimers();
+    await act(async () => { fireEvent.click(btn); });
+    expect(mockGenerateAIPlan).toHaveBeenCalledWith(1);
+    // 推进 2s 触发首次轮询
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    const callsAfterFirstPoll = mockGetAIPlanStatus.mock.calls.length;
+    expect(callsAfterFirstPoll).toBeGreaterThanOrEqual(1);
+
+    // unmount 后再推进时间，getAIPlanStatus 不应被再次调用
+    unmount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+    expect(mockGetAIPlanStatus.mock.calls.length).toBe(callsAfterFirstPoll);
+    // 切回 real timers（与 afterEach 双保险）
+    vi.useRealTimers();
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { login, listProjects, browse, setTransform, setAspect, copyAttrs, replaceSource, getProject,
-  listAIPlans, generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems,
+  listAIPlans, generateAIPlan, getAIPlanStatus, applyAIPlan, rejectAIPlan, parsePlanItems,
   getAISuggestion, acceptAISuggestion, rejectAISuggestion, getAdoptionRate,
   cutClip, pasteClipCrossProject, connectProgress,
   openProject, closeProject, relinkSource,
@@ -138,13 +138,28 @@ describe("api AI plans (L-06)", () => {
   });
 
   it("generateAIPlan POST /ai-plans/generate", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(resMock({ id: 9, project_id: 1, plan_json: '{"items":[]}', status: "pending", created_at: "t" }));
+    // v5.20 P2-Perf-1: 异步任务化，POST 立即返回 {id, status:'generating'}
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ id: 9, status: "generating" }));
     vi.stubGlobal("fetch", fetchMock);
     const r = await generateAIPlan(1);
     expect(r.id).toBe(9);
+    expect(r.status).toBe("generating");
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/projects/1/ai-plans/generate",
       expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("getAIPlanStatus GET /ai-plans/:pid returns AIPlan", async () => {
+    // v5.20 P2-Perf-1: 轮询异步生成进度
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ id: 9, project_id: 1, plan_json: '{"items":[]}', status: "pending", created_at: "t" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await getAIPlanStatus(1, 9);
+    expect(r.id).toBe(9);
+    expect(r.status).toBe("pending");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/1/ai-plans/9",
+      expect.objectContaining({ credentials: "include" }),
     );
   });
 
@@ -869,21 +884,20 @@ describe("fetchWithTimeout (切片89a)", () => {
     expect(init.signal).toBeUndefined();
   });
 
-  it("generateAIPlan 使用 90s 超时", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(resMock({ id: 1, project_id: 1, plan_json: "{}", status: "pending", created_at: "" }));
+  it("generateAIPlan 使用 10s 超时", async () => {
+    // v5.20 P2-Perf-1: POST 仅预创建记录，10s 超时足够（原 90s 是同步等 LLM）
+    const fetchMock = vi.fn().mockResolvedValue(resMock({ id: 1, status: "generating" }));
     vi.stubGlobal("fetch", fetchMock);
     await generateAIPlan(1);
     const init = fetchMock.mock.calls[0][1] as RequestInit & { signal?: AbortSignal };
     expect(init.signal).toBeDefined();
-    // AbortSignal.timeout(90000) 的 deadline 应约为 90s 后
     if (init.signal && "reason" in init.signal) {
-      // 部分环境 signal 无 deadline，退而检查 fetch 被调用且含 signal
       expect(init.credentials).toBe("include");
     }
-    // 通过 spy AbortSignal.timeout 验证 90000ms 参数
+    // 通过 spy AbortSignal.timeout 验证 10000ms 参数
     const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockReturnValue(new AbortController().signal);
     await generateAIPlan(1);
-    expect(timeoutSpy).toHaveBeenCalledWith(90000);
+    expect(timeoutSpy).toHaveBeenCalledWith(10000);
     timeoutSpy.mockRestore();
   });
 

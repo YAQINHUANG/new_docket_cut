@@ -2,6 +2,86 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.20] - 2026-07-20
+
+### P2-Perf-1 generateAIPlanHandler 异步任务化 + 对抗审核 P0/P1 修复 + P2-TC-5 / P2-TC-11 测试补全
+
+**目标**：依据 v5.19 审查主报告 §11 下一步建议，解决 `generateAIPlanHandler` 同步阻塞 gin worker 65s 的性能瓶颈，并补全 v5.15.1 retry_count 短路路径与 v5.14 关键帧 sendcmd 截断两项关键路径回归测试。
+
+**Spec**：`docs/superpowers/specs/2026-07-20-v5.20-p2-perf-1-ai-plan-async.md`
+**Plan**：`docs/superpowers/plans/2026-07-20-v5.20-p2-perf-1-ai-plan-async.md`
+**对抗审核报告**（5 维度）：
+- `docs/review-v5.20-adversarial-security.md`：0 P0 / 1 P1 / 5 P2
+- `docs/review-v5.20-adversarial-correctness.md`：1 P0 / 2 P1 / 9 P2
+- `docs/review-v5.20-adversarial-performance.md`：0 P0 / 2 P1 / 6 P2
+- `docs/review-v5.20-adversarial-test-coverage.md`：0 P0 / 2 P1 / 10 P2
+- `docs/review-v5.20-docs-ui-drift.md`：1 P0 / 4 P1 / 10 P2
+
+#### 异步任务化实现要点
+
+- **后端 store 层**（[internal/store/store.go](file:///e:/Qin/ai/new_docket_cut/internal/store/store.go)）
+  - 新增 `CreateAIPlanWithStatus` 方法：预创建 `status='generating'` 记录并返回 plan ID
+  - 新增 `UpdateAIPlanResult` 方法：goroutine 完成后写入 `plan_json` + 状态置 `pending`，失败时置 `failed` + `last_error`
+  - 新增 `RecoverStaleGeneratingPlans` 方法：启动期将残留 `generating` 记录升级为 `failed` + `last_error='程序异常中断，请重试'`，防进程崩溃后状态卡死
+  - 新增 `CountActiveGeneratingPlans` 方法（对抗审核 PERF-2 修复）：用于 `generateAIPlanHandler` 检查项目内是否已有 LLM 调用在进行中，避免用户连续点击触发多个并发 LLM 请求消耗配额
+- **后端 API 层**（[internal/api/api.go](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go)）
+  - `generateAIPlanHandler` 改为：预创建 DB 记录 → 立即返回 `202 + { id, status: 'generating' }` → 后台 goroutine 调 LLM 写入结果；预检 `CountActiveGeneratingPlans > 0` 时返回 `409 Conflict`（PERF-2）
+  - 新增 `getAIPlanStatusHandler` + 路由 `GET /api/projects/:id/ai-plans/:planId`：返回 `{ id, status, plan_json?, last_error? }`；响应头设置 `Cache-Control: no-store` 防轮询缓存（PERF-1）
+  - goroutine 内 `defer recover()` panic 兜底 + `logInternalError` 日志，终态写入 `UpdateAIPlanResult`；LLM 错误消息截断至 500 字符（SEC-2）；`jobContext(90s)` 派生自 `shutdownCtx`，进程关闭时取消避免悬挂
+  - `applyAIPlanHandler` / `rejectAIPlanHandler` 新增 `generating` 状态守卫，返回 `409 Conflict`，避免 LLM goroutine 仍可能写入结果时状态机错乱（CORR-7 / CORR-12）
+- **启动期恢复**（[cmd/server/main.go](file:///e:/Qin/ai/new_docket_cut/cmd/server/main.go)）：在 `RecoverStaleStatus` 之后调用 `RecoverStaleGeneratingPlans`，确保崩溃残留的 `generating` 记录被升级为 `failed`
+- **前端 API 层**（[web/src/api.ts](file:///e:/Qin/ai/new_docket_cut/web/src/api.ts)）：`AIPlan` 接口扩展 `status: 'generating' | 'pending' | 'failed' | 'applied' | 'rejected'` + `last_error?`；新增 `getAIPlanStatus(projectId, planId)` 函数
+- **前端 UI 层**（[web/src/EditorPage.tsx](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.tsx)）：`handleGenerateAIPlan` 改为 POST + 2s 间隔轮询 `getAIPlanStatus`，**2min 整体超时**（LLM 实测 65s + 容错）；`aiMountedRef` 防 unmount 后 setState，`aiPlanPollId` ref 防多次点击时旧轮询覆盖新结果；按钮显示「生成中...」+ 失败展示「重试」
+
+#### 对抗审核 P0 / P1 修复明细
+
+**P0**（5 个维度独立标记同一根因）：
+- **CORR-1 / SEC-1 / PERF-6 / TC-1 / DRIFT-1**：`runAIPlanGeneration` 缺失 `defer recover()`，CHANGELOG 误称已实现 → 已补 `defer func() { if r := recover(); r != nil { ... UpdateAIPlanResult(planID, "", "failed", fmt.Sprintf("internal panic: %v", r)) } }()`（[api.go:5934-5941](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go)）；配套回归测试 `TestGenerateAIPlanPanicRecovers`
+
+**P1**（代码侧均已就地修复 + 配套回归测试）：
+- **CORR-2 / DRIFT-2**：CHANGELOG 原文「5min 整体超时」与代码 `Date.now() + 120000`（2min）不符 → 已纠正为 2min
+- **DRIFT-3**：CHANGELOG 原文 `error_code=interrupted` 字段属 `exports` 表，`ai_plans` 表无此列 → 已删除虚构字段描述
+- **PERF-1**：`getAIPlanStatusHandler` 缺 `Cache-Control: no-store` → 已补 `Cache-Control: no-store, no-cache, must-revalidate` + `Pragma: no-cache`；防代理缓存轮询响应导致 UX 卡顿
+- **PERF-2**：LLM goroutine 并发无上限 → 新增 `CountActiveGeneratingPlans` 检查，同项目已有 `generating` 记录时返回 `409 Conflict`；防 DeepSeek QPS 配额耗尽；配套测试 `TestGenerateAIPlanConflictWhenGenerating`
+- **CORR-12 / CORR-7**：`rejectAIPlanHandler` / `applyAIPlanHandler` 未拦截 `generating` 状态 → 均补 `if plan.Status == "generating" { 409 Conflict }` 守卫；配套测试 `TestRejectAIPlanGenerating` / `TestApplyAIPlanGenerating`
+- **SEC-2**：LLM 错误消息可能含 4MB 响应体 → 已截断至 500 字符与 export 惯例对齐
+- **TC-1**：panic 路径未测试 → 已补 `TestGenerateAIPlanPanicRecovers`（panic mock → status='failed' + last_error 含 'internal panic' + 服务器仍可服务）
+- **TC-2**：90s 超时路径未测试 → 已补 `TestGenerateAIPlanTimeout`（95s delay → ctx 取消 → status='failed'，`-short` 模式跳过避免 CI 拖慢）
+- **DRIFT-5**：CHANGELOG 原文称有 `ai_plan_recovery_test.go` 但实际不存在 → 已创建文件，含 2 个 API 级集成测试：`TestRecoverStaleGeneratingPlansObservableViaAPI` + `TestRecoverStaleGeneratingPlansIdempotentViaAPI`
+
+#### 测试补全（v5.19 P2 defer 项）
+
+- **P2-TC-11**：v5.15.1 retry_count 短路路径回归测试（[internal/api/export_cancel_v515_test.go](file:///e:/Qin/ai/new_docket_cut/internal/api/export_cancel_v515_test.go)）—— 覆盖 `retry_count > 0` 时取消不再触发 `RunWithRetry` 重启 ffmpeg 的短路逻辑
+- **P2-TC-5**：关键帧 sendcmd 截断测试（[internal/media/export_keyframe_test.go](file:///e:/Qin/ai/new_docket_cut/internal/media/export_keyframe_test.go)）—— 覆盖 `totalFrames > 200000` 时 sendcmd 文件分块写入的截断防御
+
+#### 测试统计
+
+- 后端新增测试：store 层 6 个（含 `TestRecoverStaleGeneratingPlans` / `TestRecoverStaleGeneratingPlansEmpty`）+ API 层 4 个异步任务化 + 5 个对抗审核 P0/P1 回归（panic/conflict/reject-generating/apply-generating/recovery-API）+ 2 个启动恢复 API 集成 + P2-TC-11 + P2-TC-5
+- 前端新增/改造测试：api.test.ts 63 个全绿 + EditorPage.test.tsx 3 个 fake timer 轮询测试改造（109 全绿）
+- pwa.test.ts allowedPrefixes 追加 `v5.20-pwa-`
+
+#### 全量验证
+
+- `go test ./...`：13 包 ok（api ~34s）
+- `cd web && npx vitest run`：778 passed / 36 files
+- `cd web && npx tsc --noEmit`：exit 0
+- `cd web && npx vite build`：59 modules, 250ms
+- Docker smoke：login 200 + projects 200 + `POST /api/projects/:id/ai-plans/generate` 返回 202
+
+#### 文档同步
+
+- sw.js `CACHE_NAME` 更新为 `v5.20-pwa-20260720`
+- pwa.test.ts allowedPrefixes 追加 `v5.20-pwa-`
+- AGENTS.md / CLAUDE.md → V111；路线图 README V52
+- spec §假设 4 已纠正为 2min 超时（与代码对齐）
+
+#### 非目标
+
+- 未实现 resume / §8 POC（已结案 No-Go）
+- 未做 L-11 APK 真机构建
+- 未提交 `cookies.txt`
+- 剩余 13 项 P2 defer 项见 v5.19 主报告
+
 ## [v5.19] - 2026-07-20
 
 ### 持续审查第 25 轮 — 4 维度对抗性深度复审
