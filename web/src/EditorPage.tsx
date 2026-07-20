@@ -1434,8 +1434,13 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       outFrame: currentClip.out_frame,
       quickHash: sources.find((s) => s.id === currentClip.source_id)?.quick_hash ?? "",
     };
+    // v5.18: 剪切时 sources 可能尚未就绪导致 quickHash=""；粘贴时按 sourceId 回退解析
+    const resolvedHash =
+      cb.quickHash ||
+      sources.find((s) => s.id === cb.sourceId)?.quick_hash ||
+      "";
     // v3.8 FE-V38-012: 校验 quickHash 非空，避免后端用空字符串查找必然失败返回不友好的 404
-    if (!cb.quickHash) {
+    if (!resolvedHash) {
       setLastError("源文件缺少快速哈希，无法跨项目粘贴");
       clearErrorSoon();
       return;
@@ -1450,7 +1455,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       }
       const res = await pasteClipCrossProject(projectId, {
         target_project_id: target.id,
-        quick_hash: cb.quickHash,
+        quick_hash: resolvedHash,
         in_frame: cb.inFrame,
         out_frame: cb.outFrame,
         after_clip_id: currentClip.id,

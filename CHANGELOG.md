@@ -2,6 +2,28 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.18] - 2026-07-20
+
+### O-08 跨项目粘贴 flake 加固
+
+**目标**：消除全量 vitest 下 `handlePasteCrossProject` 偶发失败（单独重跑常绿），与 resume 无关。
+
+#### 修复
+
+- **P0-1 测试**：剪切前等待 `timelineProps.sources` 含 `quick_hash`，避免 sources 未就绪竞态
+- **P0-2 产品**：`handlePasteCrossProject` 对空 `quickHash` 按 `sourceId` 从当前 `sources` 回退解析
+- **P0-3 回归**：覆盖「剪切时无 hash → 粘贴时 sources 已有 hash」仍调用 API
+
+#### 文档
+
+- 规格：`docs/superpowers/plans/2026-07-20-v5.18-o08-paste-flake.md`
+- Agent 提示词：`docs/agent-prompt-v5.18.md`
+- AGENTS/CLAUDE → V108；路线图 README V49
+
+#### 非目标
+
+- 未实现 resume；未开动态超时 / 历史「仅失败」筛选；勿提交 `cookies.txt`
+
 ## [v5.17.1] - 2026-07-20
 
 ### 进度梳理 + 对抗性短审（文档漂移收口）

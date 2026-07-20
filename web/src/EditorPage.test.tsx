@@ -1018,6 +1018,11 @@ describe("EditorPage 剪切/跨项目粘贴 (O-08)", () => {
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    // v5.18 P0-1: 全量套件下须等 sources 写入后再剪切，避免 quickHash="" 触发 FE-V38-012
+    await waitFor(() => {
+      const srcs = timelinePropsHolder.current!.sources as Array<{ quick_hash?: string }>;
+      expect(srcs?.some((s) => s.quick_hash === "abc")).toBe(true);
+    });
     // 先点击「剪切」按钮设置 cutClipboard
     await act(async () => { fireEvent.click(screen.getByText("剪切")); });
     await waitFor(() => expect(screen.getByText("已剪切")).toBeInTheDocument());
@@ -1030,13 +1035,53 @@ describe("EditorPage 剪切/跨项目粘贴 (O-08)", () => {
     const args = mockPasteClipCrossProject.mock.calls[0];
     expect(args[0]).toBe(1); // 当前项目 ID
     expect(args[1].target_project_id).toBe(2); // 目标项目 ID（第一个非当前项目）
+    expect(args[1].quick_hash).toBe("abc");
+  });
+
+  // v5.18 P0-3: 剪切时 sources 尚未带 hash，粘贴时已就绪 → 按 sourceId 回退解析仍调用 API
+  it("v5.18: 剪切时 quickHash 空、粘贴时 sources 已有 hash 仍可跨项目粘贴", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
+    mockListSources.mockReset();
+    // 首次加载无 quick_hash（模拟迟到）；后续 refresh 带上 hash
+    mockListSources
+      .mockResolvedValueOnce([{ id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4" }])
+      .mockResolvedValue([{ id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4", quick_hash: "abc" }]);
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockListProjects.mockReset();
+    mockListProjects.mockResolvedValue([
+      { id: 1, name: "Current" },
+      { id: 2, name: "Target" },
+    ]);
+    mockCutClip.mockReset();
+    mockCutClip.mockResolvedValue({ clips: [TEST_CLIP] });
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    await waitFor(() => {
+      const srcs = timelinePropsHolder.current!.sources as Array<{ id: number }>;
+      expect(srcs?.some((s) => s.id === 5)).toBe(true);
+    });
+    // 此时 source 无 hash → 剪切写入空 quickHash
+    await act(async () => { fireEvent.click(screen.getByText("剪切")); });
+    await waitFor(() => expect(screen.getByText("已剪切")).toBeInTheDocument());
+    // cut 后的 refresh 会拉到带 hash 的 sources
+    await waitFor(() => {
+      const srcs = timelinePropsHolder.current!.sources as Array<{ quick_hash?: string }>;
+      expect(srcs?.some((s) => s.quick_hash === "abc")).toBe(true);
+    });
+    const btn = screen.getByText("跨项目粘贴");
+    await waitFor(() => expect(btn).not.toBeDisabled());
+    await act(async () => { fireEvent.click(btn); });
+    await waitFor(() => expect(mockPasteClipCrossProject).toHaveBeenCalled());
+    expect(mockPasteClipCrossProject.mock.calls[0][1].quick_hash).toBe("abc");
   });
 
   // v3.8 FE-V38-012: quickHash 为空时应阻止跨项目粘贴并提示错误
   it("FE-V38-012: quick_hash 为空时阻止跨项目粘贴", async () => {
     mockListClips.mockReset();
     mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
-    // source 无 quick_hash 字段
+    // source 无 quick_hash 字段（且始终无 hash，回退也失败）
     mockListSources.mockReset();
     mockListSources.mockResolvedValue([{ id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4" }]);
     mockClipAtSec.mockReturnValue(TEST_CLIP);
@@ -1045,6 +1090,10 @@ describe("EditorPage 剪切/跨项目粘贴 (O-08)", () => {
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    await waitFor(() => {
+      const srcs = timelinePropsHolder.current!.sources as Array<{ id: number }>;
+      expect(srcs?.some((s) => s.id === 5)).toBe(true);
+    });
     // 先点击「剪切」按钮设置 cutClipboard（quickHash 为空）
     await act(async () => { fireEvent.click(screen.getByText("剪切")); });
     await waitFor(() => expect(screen.getByText("已剪切")).toBeInTheDocument());

@@ -13,7 +13,7 @@
 |----|------|
 | 当前版本 | **v5.17** 预研结案（用户确认 **跳过 resume / No-Go**）+ 本轮 **v5.17.1** 进度梳理 |
 | 已交付边界 | 至 v5.16.1 的导出体验（cancel / WS / 详情 / 历史 / stalled）完整可用；v5.17 **无** resume 业务代码 |
-| 下一阶段 | **与 resume 无关的其他 backlog**；规格 §8 可选 POC 仅在长视频反馈 **且** 另行批准后评估 |
+| 下一阶段 | ~~与 resume 无关的其他 backlog~~ → **v5.18 O-08 flake 加固已交付**；其后仍为其他 backlog；规格 §8 可选 POC 仅在长视频反馈 **且** 另行批准后评估 |
 | 工作区 | 除 `cookies.txt`（勿提交）外，基线干净；本轮仅文档漂移 + 1 处 UI 文案 |
 
 ---
@@ -71,7 +71,7 @@
 
 ## 4. 风险 / 已知 flake
 
-- 前端偶发 `EditorPage` O-08 `handlePasteCrossProject` 全量 flake（单独重跑常绿）— 与本轮无关
+- ~~前端偶发 `EditorPage` O-08 `handlePasteCrossProject` 全量 flake~~ → **v5.18 已加固**（见 `2026-07-20-v5.18-o08-paste-flake.md`）
 - stalled 弹窗浏览器目视需真等约 10min；手机导出 Tab 建议用户抽查
 - L-11 APK / 状态栏真机仍待用户工程层执行
 - resume §8 可选 POC：**未获单独批准前禁止实现**

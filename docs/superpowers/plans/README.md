@@ -5,6 +5,7 @@
 **对应需求:** `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md` V10
 
 **修订历史:**
+- V49 (2026-07-20): **v5.18** O-08 跨项目粘贴 flake 加固：测试剪切前等 sources 含 `quick_hash`；`handlePasteCrossProject` 空 hash 按 sourceId 回退解析；回归测试。规格 `2026-07-20-v5.18-o08-paste-flake.md` + `agent-prompt-v5.18.md`。非目标：resume / 动态超时 / 仅失败筛选。
 - V48 (2026-07-20): **v5.17.1** 进度梳理 + 对抗性短审：旧审查文档「下一阶段=resume POC」加 superseded/结案注脚；ExportedList「回退编辑」中文化；代码导出路径 0 P0/P1。下一阶段仍：与 resume 无关的其他 backlog（长视频反馈后再评估可选 POC）。详见 `review-v5.17.1-progress.md`。
 - V47 (2026-07-20): **v5.17** 用户确认锁定：跳过 resume — **No-Go 生产开启**；本轮及当前阶段跳过代码 POC；规格 V2 / CHANGELOG / review 状态已确认；§8 未获单独批准前不实现。下一阶段：与 resume 无关的其他 backlog（长视频反馈后再评估可选 POC）。
 - V46 (2026-07-20): **v5.17** resume 预研闭环：可行性规格 `2026-07-20-v5.17-export-resume-poc.md`；结论 **不推荐生产开启、本轮不做代码 POC**；Docker 基线冒烟 `review-v5.17-docker-e2e.md`；审查 `review-v5.17-report.md` / adversarial。**用户确认见 V47。**
