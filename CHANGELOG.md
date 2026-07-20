@@ -2,6 +2,27 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.16.1] - 2026-07-20
+
+### 验收复审（文档债 + 可观测性 + 晚到取消竞态）
+
+**背景**：工作区已落地 v5.16；本轮按「对抗性复审 + 进度与需求一致」收口，**非**重新实现 v5.16。
+
+#### 修复
+
+- **EXP-P1-1** 成片写完后晚到 cancel 不再误标 cancelled / 误删文件：`exportTerminalOutcome`（`err==nil` → `done`）
+- **P2-LOG-1** 导出 goroutine 取消日志不再硬编码「cancelled by user」（auto-cancel 顶替时误导）；改为 `cancelled (cancelCh closed)`，`reason=user|auto` 仍由 `cancelExportByID` 记录
+- **P2-DOC** 需求文档 V12：6 Tab 演进说明 + P-07 编号分叉脚注；`review-v5.15-adversarial` A14–A16 标为 v5.16 已闭合；AGENTS「已完成功能」Tab 措辞与实现一致
+
+#### 文档
+
+- `docs/review-v5.16.1-report.md`
+- `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md` V12
+
+#### 非目标
+
+- 未改 WS/历史/查看详情/stalled 行为；未实现 resume（仍 v5.17）
+
 ## [v5.16] - 2026-07-20
 
 ### P-07 导出体验增强（WS 进度 / 查看详情 / 历史 / stalled）

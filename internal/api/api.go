@@ -1201,6 +1201,19 @@ func classifyExportErr(err error, errStr string) (code, message string) {
 	}
 }
 
+// exportTerminalOutcome v5.16.1 EXP-P1-1: RunWithRetry 返回后决定终态分支。
+// err==nil 表示成片已写完 → 优先 done（忽略晚到的 cancel，避免误删成功文件）；
+// 否则若 cancelCh 已关闭 → cancelled；其余 → failed（再经 classifyExportErr）。
+func exportTerminalOutcome(err error, cancelled bool) string {
+	if err == nil {
+		return "done"
+	}
+	if cancelled {
+		return "cancelled"
+	}
+	return "failed"
+}
+
 // export 从源按时间裁剪并应用每片段变换，拼接原音，按参数编码导出成片。
 // 失败自动重试 3 次（指数退避）。导出记录持久化到 exports 表。
 func (s *server) export(c *gin.Context) {
@@ -1540,14 +1553,15 @@ func (s *server) export(c *gin.Context) {
 			}
 			return retryErr
 		}, cancelAwareSleep)
-		if isCancelled() {
-			log.Printf("export %d cancelled by user\nargs: %v", thisExportID, args)
+		switch exportTerminalOutcome(err, isCancelled()) {
+		case "cancelled":
+			// cancelCh 关闭可能来自用户取消或 auto-cancel 顶替；具体 reason 已由 cancelExportByID 记录
+			log.Printf("export %d cancelled (cancelCh closed)\nargs: %v", thisExportID, args)
 			prog := s.getExportProgress(pid)
 			s.finalizeExportState(pid, thisExportID, "", "cancelled", ExportErrCancelled, "导出已取消", prog)
 			s.pubExportProgress(pid, thisExportID, "cancelled", prog, "", 0, ExportErrCancelled, "导出已取消")
 			return
-		}
-		if err != nil {
+		case "failed":
 			log.Printf("export %d failed: %v\nargs: %v", thisExportID, err, args)
 			code, msg := classifyExportErr(err, lastErrStr)
 			// last_error 存技术原文；error_message 由 finalize 内 friendly 映射
@@ -1559,12 +1573,13 @@ func (s *server) export(c *gin.Context) {
 			s.finalizeExportState(pid, thisExportID, "", "failed", code, raw, prog)
 			s.pubExportProgress(pid, thisExportID, "failed", prog, "", 0, code, friendlyExportErrMsg(code, raw))
 			return
+		default: // done：成片已成功，忽略晚到 cancel（EXP-P1-1）
+			file := "/files/export/" + strconv.FormatInt(thisExportID, 10) + ".mp4"
+			// done 终态 progress=1.0，错误字段留空（向后兼容旧客户端不展示错误区）
+			s.finalizeExportState(pid, thisExportID, file, "done", "", "", 1.0)
+			s.pubExportProgress(pid, thisExportID, "done", 1.0, "", 0, "", "")
+			success = true
 		}
-		file := "/files/export/" + strconv.FormatInt(thisExportID, 10) + ".mp4"
-		// done 终态 progress=1.0，错误字段留空（向后兼容旧客户端不展示错误区）
-		s.finalizeExportState(pid, thisExportID, file, "done", "", "", 1.0)
-		s.pubExportProgress(pid, thisExportID, "done", 1.0, "", 0, "", "")
-		success = true
 		// v5.10.1: 移除导出后自动触发清理（回归 P-06 "系统不自动删除任何文件"）
 	})
 	c.JSON(http.StatusAccepted, gin.H{"status": "running", "export_id": rec.ID})

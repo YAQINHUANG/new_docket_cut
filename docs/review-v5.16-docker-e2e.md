@@ -38,8 +38,10 @@ Docker 日志摘录：
 ```
 export cancel: eid=33 reason=user
 export 33: cancel signal detected in progress loop, breaking scan
-export 33 cancelled by user
+export 33 cancelled (cancelCh closed)
 ```
+
+> v5.16.1：goroutine 终态日志由「cancelled by user」改为「cancelled (cancelCh closed)」；`cancelExportByID` 仍打印 `reason=user|auto`。上表摘录为 v5.16 构建日志；rebuild 后应见新措辞。
 
 ---
 

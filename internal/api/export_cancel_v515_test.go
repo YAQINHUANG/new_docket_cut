@@ -597,3 +597,34 @@ func TestFinalizeExportStateUpdatesMemoryAndDB(t *testing.T) {
 		t.Errorf("DB finished_at should be set")
 	}
 }
+
+// TestExportTerminalOutcomeLateCancelAfterSuccess v5.16.1 EXP-P1-1:
+// RunWithRetry 已成功（err==nil）后若 cancelCh 才关闭，必须仍判为 done，
+// 否则会 finalize cancelled 且 defer 删除已写完的成片。
+func TestExportTerminalOutcomeLateCancelAfterSuccess(t *testing.T) {
+	if got := exportTerminalOutcome(nil, true); got != "done" {
+		t.Fatalf("err=nil cancelled=true: want done, got %q", got)
+	}
+}
+
+func TestExportTerminalOutcome(t *testing.T) {
+	cases := []struct {
+		name      string
+		err       error
+		cancelled bool
+		want      string
+	}{
+		{"success", nil, false, "done"},
+		{"success_late_cancel", nil, true, "done"},
+		{"user_cancel", context.Canceled, true, "cancelled"},
+		{"failed_no_cancel", context.DeadlineExceeded, false, "failed"},
+		{"failed_but_cancel_wins", errors.New("ffmpeg boom"), true, "cancelled"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := exportTerminalOutcome(tc.err, tc.cancelled); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
