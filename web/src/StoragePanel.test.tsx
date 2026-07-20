@@ -1344,7 +1344,8 @@ describe("StoragePanel v5.13 P3-2 转移历史 localStorage 缓存", () => {
   // v5.13-7: 连续 2 次转移后展开历史面板，显示 2 条记录
   it("v5.13-7: 连续 2 次转移后展开历史面板显示 2 条记录", async () => {
     render(<StoragePanel projectId={1} online={true} />);
-    await waitFor(() => expect(screen.getByText("转移到 HDD")).toBeInTheDocument());
+    // loading 期间 transfer-button disabled，jsdom 下点击不会触发 onClick → 全量套件易 flake
+    await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled());
 
     // 第 1 次转移
     act(() => { fireEvent.click(screen.getByTestId("transfer-button")); });
@@ -1352,7 +1353,7 @@ describe("StoragePanel v5.13 P3-2 转移历史 localStorage 缓存", () => {
     const input = screen.getByTestId("transfer-target-input") as HTMLInputElement;
     fireEvent.change(input, { target: { value: "/mnt/hdd/cache1" } });
     act(() => { fireEvent.click(screen.getByTestId("transfer-confirm")); });
-    await waitFor(() => expect(screen.getByText("转移到 HDD")).toBeInTheDocument()); // 等待转移完成
+    await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled());
 
     // 第 2 次转移
     act(() => { fireEvent.click(screen.getByTestId("transfer-button")); });
@@ -1360,7 +1361,7 @@ describe("StoragePanel v5.13 P3-2 转移历史 localStorage 缓存", () => {
     const input2 = screen.getByTestId("transfer-target-input") as HTMLInputElement;
     fireEvent.change(input2, { target: { value: "/mnt/hdd/cache2" } });
     act(() => { fireEvent.click(screen.getByTestId("transfer-confirm")); });
-    await waitFor(() => expect(screen.getByText("转移到 HDD")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled());
 
     // 历史按钮应显示「最近转移（2 条）」
     await waitFor(() => expect(screen.getByText(/最近转移（2 条）/)).toBeInTheDocument());

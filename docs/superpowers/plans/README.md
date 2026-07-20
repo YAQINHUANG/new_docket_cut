@@ -5,6 +5,7 @@
 **对应需求:** `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md` V10
 
 **修订历史:**
+- V43 (2026-07-20): v5.15.1 Docker 全量复验通过（含真实 export cancel→cancelled）+ 前端 2 处 disabled-click flake 加固；对抗性复审无新 P0/P1，新增 P2 关机误标 cancelled / cancel 日志 auto-cancel。下一阶段仍为 **v5.16**。
 - V42 (2026-07-20): 补录 v5.14 预研 / v5.15 MVP / v5.15.1 对抗性修复。下一阶段 **v5.16**：WS 推送完善（主推送+轮询退避）+ 动态超时 + 导出历史列表 UI；resume POC 仍属 v5.17（见 `2026-07-20-v5.14-p07-export-cancel-recovery-research.md` §11.2）。
 - V1 (2026-06-02): 初始路线图。切片 1 已实现并验证；切片 2–6 计划已撰写。
 - V2 (2026-06-24): 更新切片 2-6 状态为已实现；补录切片 7-10（分组/第二轮功能/项目管理/秒轴改造）；新增切片 11-12（审核修复两阶段）。

@@ -38,7 +38,10 @@
 | P2-2 | CHANGELOG 写「toast 提示」但 UI 用状态区展示 | 文档措辞可忽略；行为正确 |
 | P2-3 | `UpdateExportResult` 注释称 file 空则保持，实现会写成空串 | 接受；running 记录本就无 file |
 | P2-4 | v5.15 规格 P1「WS 推送进度」未做（CHANGELOG 已标明推迟） | 明确为 v5.16 P0 |
-| P2-5 | Docker Desktop 本机不可用，真机用本地 `go run`/`bin/server` | 环境限制；API E2E 已通过 |
+| P2-5 | ~~Docker Desktop 本机不可用~~ → **已恢复**；本轮 Docker E2E 含真实 cancel→cancelled | 见 `review-v5.15-docker-e2e.md` |
+| P2-6 | 关机 `jobContext` 取消可能 `error_code=cancelled`（非 interrupted） | 登记 v5.16 |
+| P2-7 | `cancelExportByID` 日志 `auto-cancel` 恒 true | 登记 v5.16 |
+
 
 ## 3. 需求 / UI drift 检查
 

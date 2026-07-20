@@ -1021,8 +1021,9 @@ describe("EditorPage 剪切/跨项目粘贴 (O-08)", () => {
     // 先点击「剪切」按钮设置 cutClipboard
     await act(async () => { fireEvent.click(screen.getByText("剪切")); });
     await waitFor(() => expect(screen.getByText("已剪切")).toBeInTheDocument());
-    // 点击「跨项目粘贴」按钮
+    // 跨项目粘贴在 !cutClipboard 时 disabled，全量套件负载下需等启用后再点
     const btn = screen.getByText("跨项目粘贴");
+    await waitFor(() => expect(btn).not.toBeDisabled());
     await act(async () => { fireEvent.click(btn); });
     // 应调用 pasteClipCrossProject
     await waitFor(() => expect(mockPasteClipCrossProject).toHaveBeenCalled());

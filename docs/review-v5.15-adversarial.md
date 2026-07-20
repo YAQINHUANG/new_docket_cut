@@ -21,8 +21,17 @@
 | A12 | select 内 break 无效 | 取消扫描延迟 | 标签 break | ✅ 已修 |
 | A13 | P-06 自动删 | 违规删用户文件 | 无自动 cleanup 路径 | ✅ 闭合 |
 | A14 | WS 进度为主（规格 R7） | 轮询浪费/弱网 | 仍轮询；登记 v5.16 | ⬜ 推迟 |
+| A15 | 关机 jobContext 取消误标 cancelled | 前端当成用户取消 | 复审确认（P2）；登记 v5.16 区分 interrupted | ⬜ P2 |
+| A16 | cancel 日志 auto-cancel 恒 true | 可观测性混淆 | 复审确认（P2）；登记 v5.16 | ⬜ P2 |
 
-**累计闭合攻击面（本轮）**: A1–A13（A14 登记下一阶段）
+**累计闭合攻击面**: A1–A13（A14–A16 登记 v5.16）
+
+### 2026-07-20 复验（Docker）
+
+- 未登录 cancel → **401**；不存在 eid → **404**
+- 真实导出 `export_id=32` → cancel → GET status=`cancelled` + `error_code=cancelled` **PASS**
+- 后端短审：[后端对抗性短审](4a2401ad-ad7f-4714-8ddc-f2c267d66b02)；UI 漂移短审：[前端UI漂移短审](77668f1a-a9b9-42f1-91ec-d2706b3924f5)
+
 
 ## 红队场景摘要
 
