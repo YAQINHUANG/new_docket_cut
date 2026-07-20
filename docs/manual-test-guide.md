@@ -317,6 +317,29 @@
 
 ---
 
+## 十二、v5.16 导出 WS / 查看详情 / 历史 / stalled 真机验证
+
+**环境**: Docker Desktop `docker compose -f docker-compose.yml -f docker-compose.local.yml`；http://localhost:8080；admin/admin；素材 `media/1.mp4`。
+
+| 编号 | 测试项 | 步骤要点 | 期望 | 结果 |
+|------|--------|----------|------|------|
+| 12.1 | 登录 | POST `/api/login` | 200 + cookie | ✅ 通过 |
+| 12.2 | 建项目 / 导入 / 加片段 | import → ready → clips | ready + clips≥1 | ✅ 通过（project=60） |
+| 12.3 | 开始导出 | POST export 480p | running + export_id | ✅ 通过（eid=33） |
+| 12.4 | 取消导出 | POST `/api/exports/:eid/cancel` | cancelled | ✅ 通过 |
+| 12.5 | 终态 + last_error | GET `/api/projects/:id/export` | status=cancelled，含 last_error/error_message | ✅ 通过 |
+| 12.6 | 历史列表字段 | GET `/api/projects/:id/exports` | status/error_code/finished_at/progress | ✅ 通过 |
+| 12.7 | WS 导出进度 | Dial `/ws/progress?project_id=` + Cookie | phase=export、export_id、progress、终态 cancelled | ✅ 通过（eid=34，3 条消息） |
+| 12.8 | 存储冒烟 | GET `/api/storage` | free_ratio / low 字段存在 | ✅ 通过 |
+| 12.9 | 清理 | DELETE project | 200 | ✅ 通过 |
+
+**浏览器建议复验**（未强制 Playwright）：导出 Tab 进度条随 WS 更新；失败「查看详情」；stalled 弹窗「继续等待 / 取消→二次确认」；ExportedList 中文状态行。
+
+**证据**: `docs/review-v5.16-docker-e2e.md`  
+**记录日期**: 2026-07-20 | **版本**: v5.16
+
+---
+
 ## 十、测试记录
 
 | 编号 | 测试项 | 通过/失败 | 备注 |

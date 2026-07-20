@@ -117,7 +117,7 @@ func TestExportCancelIdempotent(t *testing.T) {
 	s.exportMu.Unlock()
 
 	// 第一次取消：应返回 true 并 close channel
-	if !s.cancelExportByID(eid) {
+	if !s.cancelExportByID(eid, "user") {
 		t.Errorf("first cancelExportByID(%d) = false, want true", eid)
 	}
 	// 验证 channel 已关闭
@@ -128,11 +128,11 @@ func TestExportCancelIdempotent(t *testing.T) {
 		t.Errorf("channel should be closed after cancelExportByID")
 	}
 	// 第二次取消：应返回 true（幂等，不 panic，不重复 close）
-	if !s.cancelExportByID(eid) {
+	if !s.cancelExportByID(eid, "user") {
 		t.Errorf("second cancelExportByID(%d) = false, want true (idempotent)", eid)
 	}
 	// 第三次取消：仍应幂等返回 true
-	if !s.cancelExportByID(eid) {
+	if !s.cancelExportByID(eid, "user") {
 		t.Errorf("third cancelExportByID(%d) = false, want true (idempotent)", eid)
 	}
 }
@@ -151,7 +151,7 @@ func TestExportCancelNonExistentEID(t *testing.T) {
 	s, _ := exportV515TestServer(t, deps)
 
 	// eid 不在 cancel map 中，应返回 false
-	if s.cancelExportByID(99999) {
+	if s.cancelExportByID(99999, "user") {
 		t.Errorf("cancelExportByID(non-existent) = true, want false")
 	}
 }
@@ -166,8 +166,9 @@ func TestClassifyExportErr(t *testing.T) {
 		wantCode string
 	}{
 		{"nil_error", nil, "", ""},
-		{"context_canceled", context.Canceled, "context canceled", ExportErrCancelled},
-		{"signal_terminated", errors.New("signal: terminated"), "signal: terminated", ExportErrCancelled},
+		// v5.16 P1-1: context.Canceled / SIGTERM 且未走用户 cancelCh → interrupted（用户取消由 isCancelled 短路）
+		{"context_canceled", context.Canceled, "context canceled", ExportErrInterrupted},
+		{"signal_terminated", errors.New("signal: terminated"), "signal: terminated", ExportErrInterrupted},
 		{"deadline_exceeded", context.DeadlineExceeded, "context deadline exceeded", ExportErrTimeout},
 		{"signal_killed_oom", errors.New("signal: killed"), "signal: killed", ExportErrOOM},
 		{"out_of_memory_text", errors.New("ffmpeg oom"), "ffmpeg out of memory", ExportErrOOM},

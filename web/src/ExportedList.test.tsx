@@ -133,4 +133,44 @@ describe("ExportedList", () => {
     expect(screen.getByText("#30")).toBeTruthy();
     expect(screen.queryByText("#2")).toBeNull();
   });
+
+  // ---- v5.16 P0-3: 历史列表展示五字段 ----
+  it("v5.16: 展示 status/error_code/finished_at/progress", async () => {
+    (api.listExports as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        id: 9,
+        project_id: 5,
+        file: "",
+        params: "{}",
+        created_at: "2026-07-20T10:00:00Z",
+        status: "failed",
+        error_code: "oom",
+        last_error: "signal: killed out of memory",
+        finished_at: "2026-07-20T10:05:00Z",
+        progress: 0.33,
+        retry_count: 1,
+      },
+    ]);
+    render(<ExportedList projectId={5} />);
+    await waitFor(() => expect(screen.getByText("#9")).toBeTruthy());
+    expect(screen.getByTestId("export-status-9").textContent).toBe("失败");
+    expect(screen.getByTestId("export-errcode-9").textContent).toMatch(/内存不足/);
+    expect(screen.getByTestId("export-progress-9").textContent).toBe("33%");
+    expect(screen.getByTestId("export-time-9").textContent).toMatch(/2026-07-20/);
+    // 详情展开 last_error
+    fireEvent.click(screen.getByRole("button", { name: "详情" }));
+    await waitFor(() => expect(screen.getByText(/out of memory/)).toBeTruthy());
+  });
+
+  it("v5.16: done 记录显示完成且无进度百分比", async () => {
+    (api.listExports as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        id: 2, project_id: 5, file: "/files/export/2.mp4", params: "{}",
+        created_at: "2026-07-20T09:00:00Z", status: "done", progress: 1, finished_at: "2026-07-20T09:01:00Z",
+      },
+    ]);
+    render(<ExportedList projectId={5} />);
+    await waitFor(() => expect(screen.getByTestId("export-status-2").textContent).toBe("完成"));
+    expect(screen.queryByTestId("export-progress-2")).toBeNull();
+  });
 });

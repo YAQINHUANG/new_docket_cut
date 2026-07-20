@@ -673,8 +673,11 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
 
     render(<StoragePanel projectId={1} online={true} />);
     await waitFor(() => expect(screen.getByText("一键清理（LRU）")).toBeInTheDocument());
+    // loading 期间按钮 disabled，全量套件下需等启用再点（与 v5.13-7 同模式）
+    const cleanupBtn = screen.getByLabelText("一键清理（点击查看预估释放空间）");
+    await waitFor(() => expect(cleanupBtn).not.toBeDisabled());
 
-    act(() => { fireEvent.click(screen.getByLabelText("一键清理（点击查看预估释放空间）")); });
+    act(() => { fireEvent.click(cleanupBtn); });
     await waitFor(() => expect(screen.getByText(/清理预估/)).toBeInTheDocument());
 
     // 紧急模式：预计释放 = frames 200MB + export 100MB = 300MB
@@ -1353,7 +1356,9 @@ describe("StoragePanel v5.13 P3-2 转移历史 localStorage 缓存", () => {
     const input = screen.getByTestId("transfer-target-input") as HTMLInputElement;
     fireEvent.change(input, { target: { value: "/mnt/hdd/cache1" } });
     act(() => { fireEvent.click(screen.getByTestId("transfer-confirm")); });
-    await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled());
+    // 等弹窗关闭 + 按钮重新可用（全量负载下 mock 完成可能更慢）
+    await waitFor(() => expect(screen.queryByTestId("transfer-dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled(), { timeout: 5000 });
 
     // 第 2 次转移
     act(() => { fireEvent.click(screen.getByTestId("transfer-button")); });
@@ -1361,7 +1366,8 @@ describe("StoragePanel v5.13 P3-2 转移历史 localStorage 缓存", () => {
     const input2 = screen.getByTestId("transfer-target-input") as HTMLInputElement;
     fireEvent.change(input2, { target: { value: "/mnt/hdd/cache2" } });
     act(() => { fireEvent.click(screen.getByTestId("transfer-confirm")); });
-    await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled());
+    await waitFor(() => expect(screen.queryByTestId("transfer-dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled(), { timeout: 5000 });
 
     // 历史按钮应显示「最近转移（2 条）」
     await waitFor(() => expect(screen.getByText(/最近转移（2 条）/)).toBeInTheDocument());

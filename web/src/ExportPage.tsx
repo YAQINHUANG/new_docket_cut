@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, memo, lazy, Suspense } from "react";
-import type { ExportParams, ActionReport } from "./api";
-import { startExportV2, exportStatus, cancelExport, getActionReport, exportFileURL, exportCheck } from "./api";
+import { useEffect, useMemo, useRef, useState, useCallback, memo, lazy, Suspense } from "react";
+import type { ExportParams, ActionReport, ExportStatus, ProgressMsg } from "./api";
+import { startExportV2, exportStatus, cancelExport, getActionReport, exportFileURL, exportCheck, connectProgress } from "./api";
 import { ExportedList } from "./ExportedList";
 // 懒加载：操作摘要面板仅在用户点击查看时加载，减少初始 bundle 大小
 const ActionSummaryPanel = lazy(() => import("./ActionSummaryPanel").then(m => ({ default: m.ActionSummaryPanel })));
@@ -8,10 +8,26 @@ import { resolutionOptions, outputDims, RESOLUTION_TIERS } from "./exportDims";
 import { fmtDuration } from "./mediaFmt";
 
 const FPS_OPTIONS = [20, 24, 30, 60];
-// 导出轮询参数：间隔与无进展告警阈值（v5.15 P-07: 仅展示"无进展"提示，不再直接判失败，允许用户选择继续等待或取消）
-const POLL_INTERVAL_MS = 1500;
-const POLL_MAX_COUNT = 400;
+// v5.16: 轮询退避 1.5s → 3s → 5s → 10s；有 progress 变化时重置到 1.5s
+const POLL_INTERVALS_MS = [1500, 3000, 5000, 10000] as const;
+// v5.16 P0-4: 自上次进度变化起超过 STALL_MS 弹出可交互 stalled 弹窗（禁止硬失败）
+const STALL_MS = 10 * 60 * 1000;
 const DOWNSCALE_RETRY_SHORT = 1080;
+
+/** 按已运行时长选择轮询间隔（阶梯退避，上限 10s） */
+export function pollIntervalForElapsed(elapsedMs: number): number {
+  if (elapsedMs < 15_000) return POLL_INTERVALS_MS[0];
+  if (elapsedMs < 60_000) return POLL_INTERVALS_MS[1];
+  if (elapsedMs < 180_000) return POLL_INTERVALS_MS[2];
+  return POLL_INTERVALS_MS[3];
+}
+
+/** 解析导出 WS 的 export_id（新字段优先；兼容旧消息 source_id=eid） */
+export function resolveExportIdFromMsg(m: ProgressMsg): number | undefined {
+  if (typeof m.export_id === "number" && m.export_id > 0) return m.export_id;
+  if (typeof m.source_id === "number" && m.source_id > 0) return m.source_id;
+  return undefined;
+}
 const VCODECS = ["", "libx264", "h264_qsv", "hevc_qsv"];
 const VCODEC_LABELS: Record<string, string> = { "": "自动(编码)", "libx264": "libx264(软)", "h264_qsv": "h264_qsv", "hevc_qsv": "hevc_qsv" };
 
@@ -60,17 +76,23 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   const [canceling, setCanceling] = useState(false);
   // v5.15 P-07: 取消确认弹窗（与 transferCancelRef/降级弹窗模式一致，避免误触）
   const [confirmCancel, setConfirmCancel] = useState(false);
-  // v5.15 P-07: 无进展告警（POLL_MAX_COUNT 超时后仅提示，不再直接判失败，允许用户选择继续等待或取消）
-  const [stalled, setStalled] = useState(false);
+  // v5.16 P0-4: stalled 可交互弹窗（继续等待 / 取消→二次确认）；禁止 10 分钟硬失败
+  const [stalledDialog, setStalledDialog] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [showSummary, setShowSummary] = useState(false);
   // 导出进度（百分比 0-1 + 剩余时间估算），由后端 FFmpeg -progress 解析
   const [progress, setProgress] = useState(0);
   const [eta, setEta] = useState("");
+  // v5.16 P0-2: 失败「查看详情」展开 last_error
+  const [lastError, setLastError] = useState("");
+  const [showErrorDetail, setShowErrorDetail] = useState(false);
   // 阶段4：导出完成后加载操作报告（采纳率/操作分布/编辑时长）
   const [report, setReport] = useState<ActionReport | null>(null);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const pollCountRef = useRef(0);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pollStartedAtRef = useRef(0);
+  const lastProgressChangeAtRef = useRef(0);
+  const lastProgressValRef = useRef(-1);
+  const stallCheckTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   // 卸载保护：防止轮询回调在组件卸载后 setState (P1-11)
   const mountedRef = useRef(true);
   // 防双击触发双导出：setStatus("running") 是异步状态更新，DOM disabled 更新前
@@ -80,6 +102,8 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   const exportIdRef = useRef<number | undefined>(undefined);
   // v5.15 P-07: 防双击取消按钮（与 exportingRef 模式一致，ref 同步守卫避免重复触发 cancel API）
   const exportCancelRef = useRef(false);
+  const wsDisconnectRef = useRef<(() => void) | null>(null);
+  const stopTrackingRef = useRef<() => void>(() => {});
   // 导出前检查结果：当 fallbackProxy>0 时弹窗确认是否用 720p proxy 继续
   // P2-FE-1: 类型与后端 exportCheck 返回对齐（含 ok 字段）
   const [exportCheckResult, setExportCheckResult] = useState<{ missing: number; fallback_proxy: number; ok: boolean } | null>(null);
@@ -100,11 +124,27 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   // 源 fps 异步加载后同步默认帧率，除非用户已手动选择
   useEffect(() => { if (!fpsUserTouched.current) setFps(defaultFps); }, [defaultFps]);
 
+  const stopTracking = useCallback(() => {
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    if (stallCheckTimerRef.current) {
+      clearInterval(stallCheckTimerRef.current);
+      stallCheckTimerRef.current = null;
+    }
+    if (wsDisconnectRef.current) {
+      wsDisconnectRef.current();
+      wsDisconnectRef.current = null;
+    }
+  }, []);
+  stopTrackingRef.current = stopTracking;
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (pollRef.current) clearInterval(pollRef.current);
+      stopTrackingRef.current();
     };
   }, []);
 
@@ -131,6 +171,19 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [confirmCancel, canceling]);
+
+  // v5.16: stalled 弹窗 Esc = 继续等待
+  useEffect(() => {
+    if (!stalledDialog) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setStalledDialog(false);
+        lastProgressChangeAtRef.current = Date.now();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [stalledDialog]);
 
   function params(): ExportParams {
     return { resolution, fps, bitrate, vcodec };
@@ -184,106 +237,195 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     exportingRef.current = false;
   }
 
-  // 实际执行导出（已通过检查或用户已确认）。startExportV2 + 启动轮询。
+  /** 进度数值变化时重置无进展计时，并重置轮询退避起点 */
+  function noteProgressUpdate(p: number | undefined) {
+    if (typeof p !== "number" || !Number.isFinite(p)) return;
+    if (p !== lastProgressValRef.current) {
+      lastProgressValRef.current = p;
+      lastProgressChangeAtRef.current = Date.now();
+      // 有 progress 变化时重置退避计时起点 → 下一轮回到 1.5s
+      pollStartedAtRef.current = Date.now();
+      setStalledDialog(false);
+    }
+    setProgress(p);
+  }
+
+  /** 应用终态/运行态（WS 与轮询共用） */
+  function applyExportStatus(st: ExportStatus) {
+    if (!mountedRef.current) return;
+    if (st.status === "done") {
+      setStatus("done");
+      setFile(st.file || "");
+      setProgress(1);
+      setEta("");
+      setStalledDialog(false);
+      setLastError("");
+      setShowErrorDetail(false);
+      exportingRef.current = false;
+      exportIdRef.current = undefined;
+      setRefreshKey((k) => k + 1);
+      stopTrackingRef.current();
+      getActionReport(projectId).then((r) => { if (mountedRef.current) setReport(r); }).catch(() => {});
+    } else if (st.status === "cancelled" || (st.status === "failed" && st.error_code === "cancelled")) {
+      setStatus("cancelled");
+      setErrorCode(st.error_code ?? "cancelled");
+      setErrorMessage(st.error_message ?? "导出已取消");
+      if (typeof st.progress === "number") setProgress(st.progress);
+      setEta("");
+      setLastError("");
+      setShowErrorDetail(false);
+      exportingRef.current = false;
+      exportIdRef.current = undefined;
+      setCanceling(false);
+      setStalledDialog(false);
+      stopTrackingRef.current();
+    } else if (st.status === "failed") {
+      const code = st.error_code ?? "";
+      const friendlyMsg = code ? (EXPORT_ERROR_CODE_MSG[code] ?? st.error_message ?? "导出失败") : (st.error_message ?? "导出失败");
+      setStatus("failed");
+      setErrorCode(code);
+      setErrorMessage(friendlyMsg);
+      setLastError(st.last_error ?? "");
+      setShowErrorDetail(false);
+      if (typeof st.progress === "number") setProgress(st.progress);
+      setEta("");
+      if (typeof st.retry_count === "number") setRetryCount(st.retry_count);
+      exportingRef.current = false;
+      exportIdRef.current = undefined;
+      setStalledDialog(false);
+      stopTrackingRef.current();
+    } else if (st.status === "running") {
+      noteProgressUpdate(st.progress);
+      if (typeof st.eta === "string") setEta(st.eta);
+      if (typeof st.retry_count === "number") setRetryCount(st.retry_count);
+      if (typeof st.export_id === "number") exportIdRef.current = st.export_id;
+    }
+  }
+
+  function schedulePoll() {
+    if (!mountedRef.current) return;
+    const elapsed = Date.now() - pollStartedAtRef.current;
+    const delay = pollIntervalForElapsed(elapsed);
+    pollTimerRef.current = setTimeout(async () => {
+      if (!mountedRef.current) return;
+      try {
+        const st = await exportStatus(projectId);
+        if (!mountedRef.current) return;
+        applyExportStatus(st);
+        // 仅 running 继续退避轮询（终态由 applyExportStatus 内 stopTracking）
+        if (st.status === "running") {
+          schedulePoll();
+        }
+      } catch {
+        if (mountedRef.current && exportingRef.current) schedulePoll();
+      }
+    }, delay);
+  }
+
+  function startStallWatcher() {
+    if (stallCheckTimerRef.current) clearInterval(stallCheckTimerRef.current);
+    stallCheckTimerRef.current = setInterval(() => {
+      if (!mountedRef.current || !exportingRef.current) return;
+      if (Date.now() - lastProgressChangeAtRef.current >= STALL_MS) {
+        setStalledDialog(true);
+      }
+    }, 5000);
+  }
+
+  function handleExportWsMsg(m: ProgressMsg) {
+    if (m.phase !== "export") return;
+    const eid = resolveExportIdFromMsg(m);
+    const want = exportIdRef.current;
+    // export_id 未设置或与当前一致才处理；兼容旧消息无 export_id 时用 source_id
+    if (want != null && eid != null && eid !== want) return;
+    if (want == null && eid != null) exportIdRef.current = eid;
+
+    if (m.status === "running") {
+      noteProgressUpdate(m.progress);
+      if (typeof m.eta === "string") setEta(m.eta);
+      if (typeof m.retry_count === "number") setRetryCount(m.retry_count);
+      return;
+    }
+    // 终态：补拉 exportStatus 以获取 last_error 原文（WS 不推 last_error）
+    exportStatus(projectId).then((st) => {
+      if (mountedRef.current) applyExportStatus(st);
+    }).catch(() => {
+      if (!mountedRef.current) return;
+      applyExportStatus({
+        status: m.status,
+        progress: m.progress,
+        eta: m.eta,
+        export_id: eid,
+        retry_count: m.retry_count,
+        error_code: m.error_code,
+        error_message: m.error_message,
+      });
+    });
+  }
+
+  // 实际执行导出（已通过检查或用户已确认）。startExportV2 + WS 订阅 + 退避轮询。
   async function doExport(downscale?: number) {
     // M-4：防双击触发双导出。ref 同步守卫，第二次调用直接返回。
     if (exportingRef.current) return;
     exportingRef.current = true;
     setStatus("running"); setFile("");
-    setErrorMessage(""); // 重置错误消息，避免显示上一次的错误(P1-6)
-    setErrorCode(""); // v5.15 P-07: 重置错误代码
-    setRetryCount(0); // v5.15 P-07: 重置重试次数
-    setCanceling(false); // v5.15 P-07: 重置取消状态
-    setStalled(false); // v5.15 P-07: 重置无进展告警
-    exportIdRef.current = undefined; // v5.15 P-07: 重置 exportId
-    setReport(null); // 重置报告，避免显示上一次导出的旧数据
-    setProgress(0); setEta(""); // 重置进度
+    setErrorMessage("");
+    setErrorCode("");
+    setRetryCount(0);
+    setCanceling(false);
+    setStalledDialog(false);
+    setLastError("");
+    setShowErrorDetail(false);
+    exportIdRef.current = undefined;
+    setReport(null);
+    setProgress(0); setEta("");
+    lastProgressValRef.current = -1;
+    lastProgressChangeAtRef.current = Date.now();
+    pollStartedAtRef.current = Date.now();
+    stopTrackingRef.current();
     try {
       const r = await startExportV2(projectId, params(), downscale);
-      // v5.15 P-07: 保存 export_id 供 cancel 端点使用
       exportIdRef.current = r.export_id;
     } catch (e) {
       if (!mountedRef.current) { exportingRef.current = false; return; }
       setStatus("failed");
-      setErrorMessage(e instanceof Error ? e.message : ""); // 显示具体失败原因(P1-6)
-      exportingRef.current = false; // 允许重试
+      setErrorMessage(e instanceof Error ? e.message : "");
+      exportingRef.current = false;
       return;
     }
-    if (pollRef.current) clearInterval(pollRef.current);
-    pollCountRef.current = 0;
-    pollRef.current = setInterval(async () => {
-      // 卸载保护：组件卸载后不再 setState(P1-11)
-      if (!mountedRef.current) {
-        if (pollRef.current) clearInterval(pollRef.current);
-        return;
-      }
-      pollCountRef.current++;
-      // v5.15 P-07 P1: 移除10分钟硬超时失败，改为仅展示"无进展"提示。
-      // 用户可选择继续等待（轮询继续）或点击「取消导出」主动终止，避免误判长时间正常导出为失败。
-      if (pollCountRef.current > POLL_MAX_COUNT && !stalled) {
-        setStalled(true);
-      }
-      try {
-        const st = await exportStatus(projectId);
-        // 卸载保护：await 期间组件可能已卸载(P1-11)
-        if (!mountedRef.current) {
-          if (pollRef.current) clearInterval(pollRef.current);
-          return;
-        }
-        if (st.status === "done") {
-          setStatus("done"); setFile(st.file || "");
-          setProgress(1); setEta(""); // 导出完成 → 100%
-          setStalled(false); // v5.15 P-07: 清除无进展告警
-          exportingRef.current = false; // 导出完成，允许下次导出
-          exportIdRef.current = undefined; // v5.15 P-07: 清除 exportId
-          setRefreshKey((k) => k + 1);
-          if (pollRef.current) clearInterval(pollRef.current);
-          // 阶段4：导出完成后加载操作报告（失败不阻塞 UI）
-          // v3.8 FE-V38-008: 补 mountedRef 卸载保护，避免 ExportPage 卸载后 setState
-          getActionReport(projectId).then((r) => { if (mountedRef.current) setReport(r); }).catch(() => {});
-        } else if (st.status === "cancelled" || (st.status === "failed" && st.error_code === "cancelled")) {
-          // v5.15 P-07 / v5.15.1: cancelled 独立展示；兼容旧后端误写 failed+error_code=cancelled
-          setStatus("cancelled");
-          setErrorCode(st.error_code ?? "cancelled");
-          setErrorMessage(st.error_message ?? "导出已取消");
-          if (typeof st.progress === "number") setProgress(st.progress);
-          setEta("");
-          exportingRef.current = false;
-          exportIdRef.current = undefined;
-          setCanceling(false);
-          setStalled(false);
-          if (pollRef.current) clearInterval(pollRef.current);
-        } else if (st.status === "failed") {
-          // v5.15 P-07: 优先使用 error_code 映射的友好文案；无 error_code 时回退到 error_message 原文
-          const code = st.error_code ?? "";
-          const friendlyMsg = code ? (EXPORT_ERROR_CODE_MSG[code] ?? st.error_message ?? "导出失败") : (st.error_message ?? "导出失败");
-          setStatus("failed");
-          setErrorCode(code);
-          setErrorMessage(friendlyMsg);
-          // 保留最后已知进度（与后端 finalizeExportState 一致，不重置为 0）
-          if (typeof st.progress === "number") setProgress(st.progress);
-          setEta("");
-          if (typeof st.retry_count === "number") setRetryCount(st.retry_count);
-          exportingRef.current = false; // 允许重试
-          exportIdRef.current = undefined;
-          setStalled(false);
-          if (pollRef.current) clearInterval(pollRef.current);
-        } else if (st.status === "running") {
-          // 更新进度百分比和剩余时间（后端从 FFmpeg -progress 解析）
-          if (typeof st.progress === "number") setProgress(st.progress);
-          if (typeof st.eta === "string") setEta(st.eta);
-          // v5.15 P-07 P1: 展示重试状态（后端 RunWithRetry 内部计数）
-          if (typeof st.retry_count === "number") setRetryCount(st.retry_count);
-        }
-      } catch { /* 继续轮询 */ }
-    }, POLL_INTERVAL_MS);
+    if (!mountedRef.current) { exportingRef.current = false; return; }
+
+    // v5.16 P0-1: 首次订阅导出进度；重连 onOpen → 立即补一次 exportStatus
+    wsDisconnectRef.current = connectProgress(
+      projectId,
+      handleExportWsMsg,
+      () => {
+        if (!mountedRef.current || !exportingRef.current) return;
+        exportStatus(projectId).then((st) => {
+          if (mountedRef.current) applyExportStatus(st);
+        }).catch(() => {});
+      },
+    );
+    startStallWatcher();
+    schedulePoll();
   }
 
   // v5.15 P-07: 用户点击「取消导出」按钮 → 弹出确认弹窗（防误触）
   function onCancelClick() {
-    if (exportCancelRef.current) return; // 防双击
-    if (!exportIdRef.current) return; // 无活跃导出
+    if (exportCancelRef.current) return;
+    if (!exportIdRef.current) return;
     setConfirmCancel(true);
+  }
+
+  // v5.16 P0-4: stalled 弹窗「取消导出」→ 必须二次确认（打开现有取消确认框，不直接打 API）
+  function onStalledCancelClick() {
+    setStalledDialog(false);
+    setConfirmCancel(true);
+  }
+
+  function onStalledContinue() {
+    setStalledDialog(false);
+    lastProgressChangeAtRef.current = Date.now();
   }
 
   // v5.15 P-07: 用户确认取消 → 调用 cancelExport API
@@ -298,21 +440,17 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     setCanceling(true);
     try {
       await cancelExport(eid);
-      // 不立即 setStatus("cancelled")，等待轮询返回 cancelled 终态（避免状态不一致）
-      // 后端 goroutine 收到 cancel 信号后通过 finalizeExportState 写入 cancelled 终态
+      // 不立即 setStatus("cancelled")，等待 WS/轮询终态
     } catch (e) {
       if (!mountedRef.current) { exportCancelRef.current = false; setCanceling(false); return; }
-      // cancel 失败：恢复按钮状态，允许重试
       setCanceling(false);
       console.error("cancelExport failed:", e instanceof Error ? e.message : e);
-      // 用户可再次点击按钮重试取消
     } finally {
       exportCancelRef.current = false;
       setConfirmCancel(false);
     }
   }
 
-  // v5.15 P-07: 用户取消「取消导出」操作（关闭确认弹窗）
   function abortCancel() {
     setConfirmCancel(false);
   }
@@ -389,10 +527,34 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
             </span>
             {eta && <span>{eta}</span>}
           </div>
-          {/* v5.15 P-07 P1: 无进展告警（替代 10 分钟硬超时失败），允许用户选择继续等待或取消 */}
-          {stalled && (
-            <div style={{ fontSize: 12, color: "#ffb74d", marginTop: 4 }}>
-              长时间未进展，建议取消后重试。如确信仍在导出可继续等待。
+          {/* v5.16 P0-4: stalled 可交互弹窗（禁止硬失败） */}
+          {stalledDialog && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="export-stalled-title"
+              style={{ marginTop: 8, padding: 10, background: "#3a2a10", border: "1px solid #ffb74d", borderRadius: 8, fontSize: 12 }}
+            >
+              <div id="export-stalled-title" style={{ color: "#ffb74d", fontWeight: "bold", marginBottom: 6 }}>导出进度停滞</div>
+              <div style={{ color: "#ddd", marginBottom: 8 }}>
+                导出仍在进行中，长时间未检测到进度。是否继续等待？
+              </div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  onClick={onStalledContinue}
+                  aria-label="继续等待导出"
+                  style={{ minHeight: 44, fontSize: 13, padding: "6px 14px", background: "#ff9800", color: "#000", border: "none", borderRadius: 4, cursor: "pointer" }}
+                >
+                  继续等待
+                </button>
+                <button
+                  onClick={onStalledCancelClick}
+                  aria-label="取消导出，将二次确认"
+                  style={{ minHeight: 44, fontSize: 13, padding: "6px 14px", background: "transparent", color: "#ff453a", border: "1px solid #ff453a", borderRadius: 4, cursor: "pointer" }}
+                >
+                  取消导出
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -428,7 +590,34 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
         <div style={{ marginTop: 6 }}>
           <div style={{ color: "#ff453a" }}>导出失败</div>
           {errorMessage && <div style={{ color: "#ff453a", fontSize: 12, marginTop: 2 }}>{errorMessage}</div>}
-          <button disabled={!!exportCheckResult} onClick={() => run()} style={{ minHeight: 30, fontSize: 12, padding: "6px 8px" }}>重试</button>
+          {/* v5.16 P0-2: 失败「查看详情」展开 last_error */}
+          {lastError && (
+            <div style={{ marginTop: 6 }}>
+              <button
+                type="button"
+                aria-expanded={showErrorDetail}
+                aria-controls="export-error-detail"
+                onClick={() => setShowErrorDetail((v) => !v)}
+                style={{ minHeight: 44, fontSize: 13, padding: "6px 12px", background: "#333", color: "#ddd", border: "1px solid #555", borderRadius: 4, cursor: "pointer" }}
+              >
+                {showErrorDetail ? "收起详情" : "查看详情"}
+              </button>
+              {showErrorDetail && (
+                <pre
+                  id="export-error-detail"
+                  role="region"
+                  aria-label="错误详情"
+                  style={{
+                    marginTop: 6, padding: 8, background: "#1c1c1e", border: "1px solid #444", borderRadius: 4,
+                    fontSize: 11, color: "#ccc", whiteSpace: "pre-wrap", wordBreak: "break-all", maxHeight: 160, overflow: "auto",
+                  }}
+                >
+                  {lastError}
+                </pre>
+              )}
+            </div>
+          )}
+          <button disabled={!!exportCheckResult} onClick={() => run()} style={{ minHeight: 30, fontSize: 12, padding: "6px 8px", marginTop: 6 }}>重试</button>
           <button disabled={!!exportCheckResult} onClick={() => run(DOWNSCALE_RETRY_SHORT)} style={{ marginLeft: 6, minHeight: 30, fontSize: 12, padding: "6px 8px" }}>降参重试(1080p)</button>
         </div>
       )}

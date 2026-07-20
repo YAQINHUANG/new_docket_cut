@@ -149,22 +149,37 @@ export const redo = (pid: number) => post(apiUrl(`/api/projects/${pid}/redo`)).t
 export const startExport = (pid: number) => post(apiUrl(`/api/projects/${pid}/export`)).then(j<{ status: string; export_id?: number }>);
 // v5.15 P-07: ExportStatus 扩展 error_code/error_message/retry_count/export_id/progress 字段，从 DB 终态恢复时携带。
 // 旧字段 status/file/progress/eta 保持向后兼容；新字段 omitempty 兼容旧后端响应。
-export type ExportStatus = {
-  status: string;
-  file?: string;
-  progress?: number;
-  eta?: string;
-  export_id?: number;
-  retry_count?: number;
-  error_code?: string;
-  error_message?: string;
-};
-export const exportStatus = (pid: number) =>
-  fetchWithTimeout(apiUrl(`/api/projects/${pid}/export`), { credentials: "include" }).then(j<ExportStatus>);
-export const exportCheck = (pid: number) => fetchWithTimeout(apiUrl(`/api/projects/${pid}/export/check`), { credentials: "include" }).then(j<{ missing: number; fallback_proxy: number; ok: boolean }>);
-
-export type ExportParams = { resolution: string; fps: number; bitrate: string; vcodec: string };
-export type ExportRecord = { id: number; project_id: number; file: string; params: string; created_at: string; status: string };
+  export type ExportStatus = {
+    status: string;
+    file?: string;
+    progress?: number;
+    eta?: string;
+    export_id?: number;
+    retry_count?: number;
+    error_code?: string;
+    error_message?: string;
+    /** v5.16 P0-2: DB 技术原文（≤500），供「查看详情」展开 */
+    last_error?: string;
+  };
+  export const exportStatus = (pid: number) =>
+    fetchWithTimeout(apiUrl(`/api/projects/${pid}/export`), { credentials: "include" }).then(j<ExportStatus>);
+  export const exportCheck = (pid: number) => fetchWithTimeout(apiUrl(`/api/projects/${pid}/export/check`), { credentials: "include" }).then(j<{ missing: number; fallback_proxy: number; ok: boolean }>);
+  
+  export type ExportParams = { resolution: string; fps: number; bitrate: string; vcodec: string };
+  /** v5.16 P0-3: 历史列表展示 status/error_code/finished_at/progress/last_error */
+  export type ExportRecord = {
+    id: number;
+    project_id: number;
+    file: string;
+    params: string;
+    created_at: string;
+    status: string;
+    error_code?: string;
+    last_error?: string;
+    finished_at?: string;
+    retry_count?: number;
+    progress?: number;
+  };
 export const startExportV2 = (pid: number, params: ExportParams, downscale?: number) =>
   post(apiUrl(`/api/projects/${pid}/export${downscale ? `?downscale=${downscale}` : ""}`), params).then(j<{ status: string; export_id: number }>);
 export const listExports = (pid: number) =>
@@ -424,7 +439,18 @@ export interface MissingItem { source_id: number; path: string; }
 // v3.8 FE-V38-001: size 改为可选——后端 Source 结构体无 size 字段，之前声明为非可选导致类型幻觉
 export interface OrphanItem { id: number; path: string; size?: number; duration_sec?: number; codec?: string; width?: number; height?: number; }
 // 素材处理进度 WS 消息：后端 pubProgress 发送 {source_id, phase, status}
-export interface ProgressMsg { source_id: number; phase: string; status: string; }
+/** v5.16: 导入仍用三字段；导出扩展 export_id/progress/eta…（phase==="export"） */
+export interface ProgressMsg {
+  source_id: number;
+  phase: string;
+  status: string;
+  export_id?: number;
+  progress?: number;
+  eta?: string;
+  retry_count?: number;
+  error_code?: string;
+  error_message?: string;
+}
 
 // F-06 会话冲突：openProject 返回 {ok, holder?}；409 时 holder 是占用会话标识
 export type OpenProjectResult = { ok: boolean; holder?: string };

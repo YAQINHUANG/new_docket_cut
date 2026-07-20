@@ -26,6 +26,8 @@ vi.mock("./api", async (orig) => {
     getActionReport: vi.fn(() => Promise.resolve(null)),
     // v5.15 P-07: 取消导出 API mock（默认成功）
     cancelExport: vi.fn(() => Promise.resolve({ ok: true, export_id: 1, status: "cancelled" })),
+    // v5.16: ExportPage 订阅 WS；默认返回空 disconnect
+    connectProgress: vi.fn(() => () => {}),
   };
 });
 
@@ -758,5 +760,196 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // ---- v5.16 P0-1/P0-2/P0-4 ----
+  it("v5.16: 启动导出后调用 connectProgress 订阅 WS", async () => {
+    render(<ExportPage projectId={5} canExport={true} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+    });
+    await waitFor(() => expect(api.connectProgress).toHaveBeenCalled());
+    const call = (api.connectProgress as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(call[0]).toBe(5);
+    expect(typeof call[1]).toBe("function");
+  });
+
+  it("v5.16: WS phase=export 更新进度条；忽略 import phase", async () => {
+    let onMsg: ((m: { source_id: number; phase: string; status: string; export_id?: number; progress?: number }) => void) | undefined;
+    (api.connectProgress as unknown as ReturnType<typeof vi.fn>).mockImplementation((_pid, cb) => {
+      onMsg = cb;
+      return () => {};
+    });
+    render(<ExportPage projectId={5} canExport={true} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+    });
+    await waitFor(() => expect(onMsg).toBeTruthy());
+    await act(async () => {
+      onMsg!({ source_id: 0, phase: "export", status: "running", export_id: 1, progress: 0.42 });
+    });
+    await waitFor(() => expect(screen.getByText("42%")).toBeTruthy());
+    // import 消息不应覆盖进度
+    await act(async () => {
+      onMsg!({ source_id: 9, phase: "complete", status: "ready" });
+    });
+    expect(screen.getByText("42%")).toBeTruthy();
+  });
+
+  it("v5.16: 兼容旧 WS 消息 source_id 作为 export_id", async () => {
+    let onMsg: ((m: { source_id: number; phase: string; status: string; progress?: number }) => void) | undefined;
+    (api.connectProgress as unknown as ReturnType<typeof vi.fn>).mockImplementation((_pid, cb) => {
+      onMsg = cb;
+      return () => {};
+    });
+    render(<ExportPage projectId={5} canExport={true} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+    });
+    await waitFor(() => expect(onMsg).toBeTruthy());
+    await act(async () => {
+      // 无 export_id，source_id=1 与当前 export_id 一致
+      onMsg!({ source_id: 1, phase: "export", status: "running", progress: 0.55 });
+    });
+    await waitFor(() => expect(screen.getByText("55%")).toBeTruthy());
+  });
+
+  it("v5.16: WS onOpen 触发 exportStatus 补偿", async () => {
+    let onOpen: (() => void) | undefined;
+    (api.connectProgress as unknown as ReturnType<typeof vi.fn>).mockImplementation((_pid, _cb, open) => {
+      onOpen = open;
+      return () => {};
+    });
+    (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      status: "running", progress: 0.2,
+    });
+    render(<ExportPage projectId={5} canExport={true} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+    });
+    await waitFor(() => expect(onOpen).toBeTruthy());
+    (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockClear();
+    await act(async () => { onOpen!(); });
+    await waitFor(() => expect(api.exportStatus).toHaveBeenCalled());
+  });
+
+  it("v5.16: 失败 + last_error 显示「查看详情」并展开原文", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: "failed",
+        error_code: "probe",
+        error_message: "源文件损坏或格式不支持",
+        last_error: "Invalid data found when processing input",
+        progress: 0.1,
+      });
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      await act(async () => { vi.advanceTimersByTime(1500); });
+      await waitFor(() => expect(screen.getByText("导出失败")).toBeTruthy());
+      const detailBtn = screen.getByRole("button", { name: /查看详情/ });
+      expect(detailBtn.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(detailBtn);
+      await waitFor(() => expect(screen.getByText(/Invalid data found/)).toBeTruthy());
+      expect(screen.getByRole("region", { name: "错误详情" })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("v5.16: 失败无 last_error 时不渲染「查看详情」", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: "failed", error_code: "oom", error_message: "内存不足", progress: 0.5,
+      });
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      await act(async () => { vi.advanceTimersByTime(1500); });
+      await waitFor(() => expect(screen.getByText(/内存不足/)).toBeTruthy());
+      expect(screen.queryByRole("button", { name: /查看详情/ })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("v5.16: stalled 弹窗继续等待不改 status；取消走二次确认", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      // 推进超过 STALL_MS（10min）触发 stalled 弹窗（stall watcher 每 5s 检查）
+      await act(async () => {
+        vi.advanceTimersByTime(10 * 60 * 1000 + 6000);
+      });
+      await waitFor(() => expect(screen.getByRole("dialog", { name: /导出进度停滞/ })).toBeTruthy());
+      // 继续等待 → 关闭弹窗，status 仍为 running，无「导出失败」
+      fireEvent.click(screen.getByRole("button", { name: /继续等待导出/ }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: /导出进度停滞/ })).toBeNull());
+      expect(screen.queryByText("导出失败")).toBeNull();
+      expect(screen.getByText(/正在启动 FFmpeg|%/)).toBeTruthy();
+
+      // 再次触发 stalled，点取消 → 打开二次确认，不直接 cancelExport
+      (api.cancelExport as unknown as ReturnType<typeof vi.fn>).mockClear();
+      await act(async () => {
+        vi.advanceTimersByTime(10 * 60 * 1000 + 6000);
+      });
+      await waitFor(() => expect(screen.getByRole("dialog", { name: /导出进度停滞/ })).toBeTruthy());
+      fireEvent.click(screen.getByRole("button", { name: /取消导出，将二次确认/ }));
+      await waitFor(() => expect(screen.getByRole("dialog", { name: /取消导出确认/ })).toBeTruthy());
+      expect(api.cancelExport).not.toHaveBeenCalled();
+      // 二次确认后才调用 API
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /确认取消导出/ }));
+      });
+      await waitFor(() => expect(api.cancelExport).toHaveBeenCalledTimes(1));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("v5.16: stalled 后继续等待不会 setStatus failed（禁止硬失败）", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(10 * 60 * 1000 + 6000);
+      });
+      await waitFor(() => expect(screen.getByText(/长时间未检测到进度/)).toBeTruthy());
+      fireEvent.click(screen.getByRole("button", { name: /继续等待导出/ }));
+      // 再推进一轮轮询：仍为 running，无「导出失败」
+      await act(async () => { vi.advanceTimersByTime(1500); });
+      expect(screen.queryByText("导出失败")).toBeNull();
+      expect(screen.getByRole("button", { name: /取消当前导出任务/ })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("v5.16 pollIntervalForElapsed / resolveExportIdFromMsg", () => {
+  it("退避阶梯 1.5→3→5→10s", async () => {
+    const { pollIntervalForElapsed } = await import("./ExportPage");
+    expect(pollIntervalForElapsed(0)).toBe(1500);
+    expect(pollIntervalForElapsed(14_999)).toBe(1500);
+    expect(pollIntervalForElapsed(15_000)).toBe(3000);
+    expect(pollIntervalForElapsed(60_000)).toBe(5000);
+    expect(pollIntervalForElapsed(180_000)).toBe(10000);
+  });
+
+  it("resolveExportIdFromMsg 优先 export_id，兼容 source_id", async () => {
+    const { resolveExportIdFromMsg } = await import("./ExportPage");
+    expect(resolveExportIdFromMsg({ source_id: 0, phase: "export", status: "running", export_id: 9 })).toBe(9);
+    expect(resolveExportIdFromMsg({ source_id: 7, phase: "export", status: "running" })).toBe(7);
+    expect(resolveExportIdFromMsg({ source_id: 0, phase: "export", status: "running" })).toBeUndefined();
   });
 });

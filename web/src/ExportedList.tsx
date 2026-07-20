@@ -5,12 +5,34 @@ import { listExports, deleteExport, deleteAllExports, renameExport, exportFileUR
 // 二次点击确认复位的自动复位延时（ms）
 const CONFIRM_RESET_MS = 3000;
 
+/** v5.16: 导出 status → 中文短标签 */
+const EXPORT_STATUS_LABEL: Record<string, string> = {
+  done: "完成",
+  failed: "失败",
+  cancelled: "已取消",
+  running: "进行中",
+};
+
+const EXPORT_ERROR_SHORT: Record<string, string> = {
+  cancelled: "已取消",
+  timeout: "超时",
+  oom: "内存不足",
+  codec: "编码失败",
+  io: "磁盘/IO",
+  probe: "源损坏",
+  panic: "异常崩溃",
+  interrupted: "异常中断",
+  unknown: "未知错误",
+};
+
 // 已导出项目管理：列出、播放、删除、重命名、属性显示、回退编辑(F-04)。
 export const ExportedList = memo(function ExportedList({ projectId, refreshKey, onBackToEdit }: { projectId: number; refreshKey?: number; onBackToEdit?: (projectId: number) => void }) {
   const [items, setItems] = useState<ExportRecord[]>([]);
   const [renamingId, setRenamingId] = useState<number | null>(null);
   const [renameVal, setRenameVal] = useState("");
   const [err, setErr] = useState("");
+  // v5.16: 行内展开 last_error 详情
+  const [detailId, setDetailId] = useState<number | null>(null);
   // 删除全部：二次点击确认模式，避免使用 window.confirm
   // 第一次点击 → confirmAll=true 显示"再次点击确认"，3 秒后自动复位
   const [confirmAll, setConfirmAll] = useState(false);
@@ -38,7 +60,7 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey, 
 
   // 对抗性审查 B2：projectId 同挂载切换时复位 confirmAll，避免切到新项目后
   // 残留的「再次点击确认」态导致误删新项目的全部导出(静默数据丢失)。
-  useEffect(() => { setConfirmAll(false); }, [projectId]);
+  useEffect(() => { setConfirmAll(false); setDetailId(null); }, [projectId]);
 
   async function onDelete(eid: number) {
     try { await deleteExport(eid); setErr(""); reload(); }
@@ -82,6 +104,12 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey, 
       </div>
       {items.map((e) => {
         const params = parseExportParams(e.params);
+        const statusLabel = EXPORT_STATUS_LABEL[e.status] ?? e.status;
+        const timeStr = (e.finished_at || e.created_at)?.replace("T", " ").replace("Z", "") ?? "";
+        const showPct = e.status !== "done" && typeof e.progress === "number";
+        const errShort = e.status === "failed" && e.error_code
+          ? (EXPORT_ERROR_SHORT[e.error_code] ?? e.error_code)
+          : "";
         return (
         <div key={e.id} style={{ borderTop: "1px solid #333", padding: "6px 0" }}>
           {renamingId === e.id ? (
@@ -97,10 +125,24 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey, 
               )}
             </div>
           )}
-          <div style={{ fontSize: 12, color: "#aaa", display: "flex", gap: 8, marginTop: 2 }}>
+          {/* v5.16 P0-3: #id · status · progress% · finished_at/created_at */}
+          <div style={{ fontSize: 12, color: "#aaa", display: "flex", flexWrap: "wrap", gap: 8, marginTop: 2, alignItems: "center" }}>
             <span>#{e.id}</span>
-            <span>{e.status}</span>
-            <span>{e.created_at?.replace("T", " ").replace("Z", "")}</span>
+            <span data-testid={`export-status-${e.id}`}>{statusLabel}</span>
+            {showPct && <span data-testid={`export-progress-${e.id}`}>{Math.round((e.progress ?? 0) * 100)}%</span>}
+            {errShort && <span data-testid={`export-errcode-${e.id}`} style={{ color: "#ff453a" }}>{errShort}</span>}
+            <span data-testid={`export-time-${e.id}`}>{timeStr}</span>
+            {e.status === "failed" && e.last_error && (
+              <button
+                type="button"
+                aria-expanded={detailId === e.id}
+                aria-controls={`export-hist-detail-${e.id}`}
+                onClick={() => setDetailId((id) => id === e.id ? null : e.id)}
+                style={{ fontSize: 11, minHeight: 44, padding: "4px 8px" }}
+              >
+                {detailId === e.id ? "收起" : "详情"}
+              </button>
+            )}
             {renamingId !== e.id && (
               <button onClick={() => { setRenamingId(e.id); setRenameVal(e.file?.split("/").pop()?.replace(/\.mp4$/i, "") ?? ""); }} style={{ fontSize: 11 }}>重命名</button>
             )}
@@ -109,6 +151,16 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey, 
             )}
             <button style={{ marginLeft: "auto" }} onClick={() => onDelete(e.id)}>删除</button>
           </div>
+          {detailId === e.id && e.last_error && (
+            <pre
+              id={`export-hist-detail-${e.id}`}
+              role="region"
+              aria-label="错误详情"
+              style={{ marginTop: 4, padding: 6, background: "#1c1c1e", fontSize: 11, color: "#ccc", whiteSpace: "pre-wrap", wordBreak: "break-all" }}
+            >
+              {e.last_error}
+            </pre>
+          )}
           {e.status === "done" && e.file && (
             <video src={exportFileURL(e.file)} controls style={{ width: "100%", marginTop: 4, background: "#000" }} />
           )}

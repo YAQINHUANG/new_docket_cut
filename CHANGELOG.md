@@ -2,6 +2,35 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.16] - 2026-07-20
+
+### P-07 导出体验增强（WS 进度 / 查看详情 / 历史 / stalled）
+
+**目标**：按已批准规格 `2026-07-20-v5.16-export-ws-history.md` 闭环 v5.14 §11.2 中「WS 主推送 + 查看详情 + 历史列表 + stalled 可交互」；**不做**后端动态超时、历史「仅失败」筛选、resume。
+
+#### P0
+
+- **P0-1 WS 导出进度**：`pubExportProgress`（`phase=export`、`source_id=0`、显式 `export_id`/`progress`/`eta`…）；与 DB 同节奏节流；ExportPage 首次 `connectProgress`；轮询 1.5→3→5→10s 退避；兼容旧 `source_id=eid`
+- **P0-2 查看详情**：`exportStatus` / 内存态暴露 `last_error`；失败态「查看详情」展开原文
+- **P0-3 历史列表**：`ExportedList` + `ExportRecord` 展示 status/error_code/finished_at/progress（及行内详情）；不新建端点
+- **P0-4 stalled**：可交互弹窗（继续等待 / 取消→**二次确认**）；禁止 10 分钟硬失败
+
+#### P1
+
+- 关机/context 取消分类为 `interrupted`（用户取消仍 `cancelled`）
+- `cancelExportByID(eid, reason)` 日志区分 `user` / `auto`
+- StoragePanel 全量 vitest disabled 点击 flake 加固
+
+#### 测试 / 文档
+
+- 后端 `export_ws_v516_test.go`；前端 ExportPage / ExportedList / api 用例
+- `docs/review-v5.16-report.md` + `review-v5.16-adversarial.md` + `review-v5.16-docker-e2e.md`
+- `docs/manual-test-guide.md` §12；AGENTS/CLAUDE → V103
+
+#### 非目标（明确未做）
+
+- resume / 多导出 UI / `export_errors` 表 / 后端动态超时 / 历史「仅失败」筛选 / 削弱 P-06
+
 ## [v5.15.1] - 2026-07-20
 
 ### P-07 对抗性审核修复（取消终态 / 取消后不重试 / retry_count）
