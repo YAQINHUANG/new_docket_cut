@@ -2,6 +2,37 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.18.1] - 2026-07-20
+
+### v5.18 对抗性短审 + v5.19 任务规划
+
+**目标**：在 HEAD 已为 v5.18（O-08 flake 加固）的前提下，做代码/文档/UI 对抗性短审，确认 v5.18 实现未跑偏需求/UI，并产出下一阶段 agent 提示词。
+
+#### 发现与处置
+
+- **代码（`handlePasteCrossProject` 空 hash 回退）**：0 P0 / 0 P1 / 0 P2（保留旧 `cb.quickHash` 优先、回退失败仍落入 FE-V38-012 错误路径，对外契约不变）
+- **文档**：CHANGELOG `[v5.18]` / AGENTS V108 / CLAUDE V108 / 路线图 V49 / 规格 / agent-prompt 全部一致
+- **需求/UI drift**：0（O-08 描述「按 `quick_hash` 匹配源视频」未变；纯 flake 加固无 UI 改动）
+
+#### 验证证据
+
+- `go test ./...`：13 包 ok（api ~34s）
+- `cd web && npx vitest run`：774 passed / 36 files（v5.17.1 基线 773 → +1 P0-3）
+- `cd web && npx tsc --noEmit`：exit 0
+- `cd web && npx vite build`：59 modules, 778ms
+- Docker `new_docket_cut-app-1` 冒烟：login 200 + projects 200 + `POST /api/exports/999999/cancel` 404
+
+#### 文档
+
+- `docs/review-v5.18-report.md`（主审查报告）
+- `docs/agent-prompt-v5.19.md`（下一阶段任务：持续审查第 25 轮 4 维度对抗性深度复审）
+- AGENTS/CLAUDE → V109；路线图 README V50
+
+#### 非目标
+
+- 未实现 resume；未改业务逻辑；未扩大范围修 `.gitignore` 加 `cookies.txt`（与项目记忆一致）
+- 下一阶段：见 `docs/agent-prompt-v5.19.md`（重心：AI 模块 + 时间线编辑核心 + 关键帧动画 + markers）
+
 ## [v5.18] - 2026-07-20
 
 ### O-08 跨项目粘贴 flake 加固
