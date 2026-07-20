@@ -147,7 +147,7 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey, 
               <button onClick={() => { setRenamingId(e.id); setRenameVal(e.file?.split("/").pop()?.replace(/\.mp4$/i, "") ?? ""); }} style={{ fontSize: 11 }}>重命名</button>
             )}
             {onBackToEdit && (
-              <button onClick={() => onBackToEdit(projectId)} style={{ fontSize: 11, minHeight: 44 }}>Back to edit</button>
+              <button onClick={() => onBackToEdit(projectId)} style={{ fontSize: 11, minHeight: 44 }} aria-label="回退编辑">回退编辑</button>
             )}
             <button style={{ marginLeft: "auto" }} onClick={() => onDelete(e.id)}>删除</button>
           </div>

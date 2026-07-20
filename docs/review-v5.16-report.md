@@ -15,7 +15,7 @@
 | P0-3 历史列表 | ✅ `ExportedList` / `ExportRecord` 展示 status/error_code/finished_at/progress |
 | P0-4 stalled | ✅ 可交互弹窗；取消→二次确认；禁止 10 分钟硬失败 |
 | 锁定决定 | ✅ 动态超时不做（仍 60min）；历史「仅失败」筛选不做 |
-| 下一阶段 | **v5.17**：resume POC（按需）；并发多导出 UI 仍非目标 |
+| 下一阶段（当时） | **v5.17**：resume 预研（按需）→ **现已结案 No-Go / 跳过 POC**（见 `review-v5.17-report.md` / AGENTS V106）；并发多导出 UI 仍非目标 |
 
 ## 2. 发现清单
 

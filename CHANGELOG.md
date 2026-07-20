@@ -2,6 +2,27 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.17.1] - 2026-07-20
+
+### 进度梳理 + 对抗性短审（文档漂移收口）
+
+**目标**：在 HEAD 已为 v5.17（resume No-Go）的前提下，做代码/文档/UI 对抗性短审，消除「下一阶段仍 = resume POC」误导，并复验导出基线。
+
+#### 发现与处置
+
+- **代码（导出/WS/取消）**：0 P0 / 0 P1（cancel=`cancelled`、取消短路重试、`exportTerminalOutcome`、`pubExportProgress`、ExportPage WS+退避+stalled 二次确认、无 resume 业务泄漏）
+- **文档漂移 P1**：`review-v5.15-progress-drift` / `review-v5.16.1-report` / `review-v5.16-report` 加 superseded / 结案注脚；CHANGELOG `[v5.16.1]`「仍 v5.17」措辞修正
+- **UI P2**：`ExportedList`「Back to edit」→「回退编辑」
+
+#### 文档
+
+- `docs/review-v5.17.1-progress.md`
+- AGENTS/CLAUDE → V107；路线图 README V48
+
+#### 非目标
+
+- 未实现 resume；未改导出业务逻辑；勿提交 `cookies.txt`
+
 ## [v5.17] - 2026-07-20
 
 ### P-07 断点续编（resume）可行性预研
@@ -48,7 +69,7 @@
 
 #### 非目标
 
-- 未改 WS/历史/查看详情/stalled 行为；未实现 resume（仍 v5.17）
+- 未改 WS/历史/查看详情/stalled 行为；未实现 resume（后由 v5.17 预研结案为 No-Go / 跳过 POC）
 
 ## [v5.16] - 2026-07-20
 
