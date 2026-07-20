@@ -1,3 +1,5 @@
+> **已过时**：v5.17 预研已结案（用户确认跳过 resume / No-Go）。历史任务见 [`docs/agent-prompt-v5.17.md`](./agent-prompt-v5.17.md)。本文仅作 v5.16 历史任务记录。
+
 # Agent 任务：new_docket_cut v5.16 — P-07 导出体验增强
 
 工作区：`E:\Qin\ai\new_docket_cut`  

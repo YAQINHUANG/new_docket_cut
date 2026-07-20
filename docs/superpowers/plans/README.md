@@ -5,8 +5,10 @@
 **对应需求:** `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md` V10
 
 **修订历史:**
-- V44 (2026-07-20): **v5.16** 已实现并 Docker 真机验收：WS 导出进度（`pubExportProgress` + ExportPage 订阅 + 轮询退避）+ 失败「查看详情」+ ExportedList 历史字段 + stalled 可交互（取消二次确认）。后端动态超时 / 历史「仅失败」筛选按批准规格不做。下一阶段 **v5.17**：resume POC（按需）。详见 `2026-07-20-v5.16-export-ws-history.md` + `review-v5.16-*`。
+- V47 (2026-07-20): **v5.17** 用户确认锁定：跳过 resume — **No-Go 生产开启**；本轮及当前阶段跳过代码 POC；规格 V2 / CHANGELOG / review 状态已确认；§8 未获单独批准前不实现。下一阶段：与 resume 无关的其他 backlog（长视频反馈后再评估可选 POC）。
+- V46 (2026-07-20): **v5.17** resume 预研闭环：可行性规格 `2026-07-20-v5.17-export-resume-poc.md`；结论 **不推荐生产开启、本轮不做代码 POC**；Docker 基线冒烟 `review-v5.17-docker-e2e.md`；审查 `review-v5.17-report.md` / adversarial。**用户确认见 V47。**
 - V45 (2026-07-20): **v5.16.1** 验收复审：文档债（需求 6 Tab + P-07 编号分叉）+ 取消日志措辞；无新 P0/P1。下一阶段仍 **v5.17**。详见 `review-v5.16.1-report.md`。
+- V44 (2026-07-20): **v5.16** 已实现并 Docker 真机验收：WS 导出进度（`pubExportProgress` + ExportPage 订阅 + 轮询退避）+ 失败「查看详情」+ ExportedList 历史字段 + stalled 可交互（取消二次确认）。后端动态超时 / 历史「仅失败」筛选按批准规格不做。下一阶段 **v5.17**：resume POC（按需）。详见 `2026-07-20-v5.16-export-ws-history.md` + `review-v5.16-*`。
 - V43 (2026-07-20): v5.15.1 Docker 全量复验通过（含真实 export cancel→cancelled）+ 前端 2 处 disabled-click flake 加固；对抗性复审无新 P0/P1，新增 P2 关机误标 cancelled / cancel 日志 auto-cancel。下一阶段仍为 **v5.16**。
 - V42 (2026-07-20): 补录 v5.14 预研 / v5.15 MVP / v5.15.1 对抗性修复。下一阶段 **v5.16**：WS 推送完善（主推送+轮询退避）+ 动态超时 + 导出历史列表 UI；resume POC 仍属 v5.17（见 `2026-07-20-v5.14-p07-export-cancel-recovery-research.md` §11.2）。
 - V1 (2026-06-02): 初始路线图。切片 1 已实现并验证；切片 2–6 计划已撰写。
@@ -173,6 +175,9 @@
 | — | [v4.6 持续审查第16轮](../review-v4.6-report.md) | 500 err.Error()批量脱敏+strip归属+CACHE_NAME v4.6；[对抗性报告](../review-v4.6-adversarial.md) | ✅ 已实现（V77） |
 | — | [v4.7 持续审查第17轮](../review-v4.7-report.md) | TrySubmit非阻塞+frame/waveform归属+plan_json脱敏；[对抗性报告](../review-v4.7-adversarial.md) | ✅ 已实现（V78） |
 | — | [v4.8 持续审查第18轮](../review-v4.8-report.md) | pathInDataDir纵深防御+skipped脱敏+StoragePanel mounted；[对抗性报告](../review-v4.8-adversarial.md) | ✅ 已实现（V79） |
+| — | [v5.17 resume 预研](2026-07-20-v5.17-export-resume-poc.md) | No-Go 生产开启；跳过代码 POC；Docker 基线；[审查](../review-v5.17-report.md) / [对抗](../review-v5.17-adversarial.md) / [E2E](../review-v5.17-docker-e2e.md) | ✅ 预研结案（用户确认） |
+| — | [v5.16 导出体验增强](2026-07-20-v5.16-export-ws-history.md) | WS 进度+查看详情+ExportedList 历史+stalled；[审查](../review-v5.16-report.md) | ✅ 已实现 |
+| — | [v5.15 导出取消与失败恢复](2026-07-20-v5.14-p07-export-cancel-recovery-research.md) | MVP cancel/cancelled/retry_count；v5.15.1 对抗修复；预研见同目录 v5.14 规格 | ✅ 已实现 |
 | — | [v5.4 持续审查第24轮](../review-v5.4-report.md) | Wait*Timeout+ProjectsPage写操作mounted；[对抗性报告](../review-v5.4-adversarial.md) | ✅ 已实现（V85） |
 | — | [v5.3 持续审查第23轮](../review-v5.3-report.md) | BeginShutdown取消导入/导出；[对抗性报告](../review-v5.3-adversarial.md) | ✅ 已实现（V84） |
 | — | [v5.2 持续审查第22轮](../review-v5.2-report.md) | goBackground+WaitBackground+LoginPage mounted；[对抗性报告](../review-v5.2-adversarial.md) | ✅ 已实现（V83） |

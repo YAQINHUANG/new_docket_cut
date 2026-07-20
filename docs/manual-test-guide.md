@@ -340,6 +340,28 @@
 
 ---
 
+## 十三、v5.17 resume 预研 — 基线冒烟（无 resume 功能）
+
+**环境**: Docker Desktop `docker compose -f docker-compose.yml -f docker-compose.local.yml`；http://localhost:8080；admin/admin；素材 `media/1.mp4`。  
+**说明**: 本轮仅验证 v5.16 导出路径未回归；**无**「继续导出」UI / resume API。
+
+| 编号 | 测试项 | 步骤要点 | 期望 | 结果 |
+|------|--------|----------|------|------|
+| 13.1 | 登录 | POST `/api/login` | 200 + cookie | ✅ 通过 |
+| 13.2 | 建项目 / 导入 / 加片段 | import → ready → clips | ready + clips≥1 | ✅ 通过（project=63） |
+| 13.3 | 开始导出 | POST export 480p | running + export_id | ✅ 通过（eid=35） |
+| 13.4 | 取消导出 | POST `/api/exports/:eid/cancel` | cancelled | ✅ 通过 |
+| 13.5 | 终态 + 详情字段 | GET `/api/projects/:id/export` | status=cancelled，含 last_error/error_message | ✅ 通过 |
+| 13.6 | 历史列表字段 | GET `/api/projects/:id/exports` | status/error_code/finished_at/progress | ✅ 通过 |
+| 13.7 | 存储冒烟 | GET `/api/storage` | free_ratio / low 字段存在 | ✅ 通过 |
+| 13.8 | 清理 | DELETE project | 200 | ✅ 通过 |
+| 13.9 | 规格审阅 | 阅读 `2026-07-20-v5.17-export-resume-poc.md` | 用户确认 No-Go / 是否启动 POC | ✅ **用户已确认跳过 resume / No-Go**（2026-07-20；§8 未获单独批准前不实现） |
+
+**证据**: `docs/review-v5.17-docker-e2e.md`  
+**记录日期**: 2026-07-20 | **版本**: v5.17（预研）
+
+---
+
 ## 十、测试记录
 
 | 编号 | 测试项 | 通过/失败 | 备注 |

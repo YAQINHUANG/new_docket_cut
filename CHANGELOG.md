@@ -2,6 +2,33 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.17] - 2026-07-20
+
+### P-07 断点续编（resume）可行性预研
+
+**目标**：按 v5.14 §4 R4 / §11.2 完成 resume **可行性报告与规格**；**不等于**生产默认开启，也**不**落地代码 POC。
+
+**获批结论（2026-07-20）**：用户已确认 **跳过 resume** — **No-Go 生产开启**；本轮及当前阶段 **跳过代码 POC**；规格 §8 可选 POC 设计保留供未来长视频反馈后再评估，**未获单独批准前不实现**。
+
+#### 交付
+
+- 规格+可行性报告：`docs/superpowers/plans/2026-07-20-v5.17-export-resume-poc.md`（V2 已锁定用户确认）
+  - 对比 R4-B（`-segment`+concat）/ R4-C（`-ss` 关键帧）/ 不做真 resume
+  - **书面结论 + 用户确认**：不推荐进生产；本轮及当前阶段**跳过**代码 POC（§8 设计默认关闭且未获单独批准前不实现）
+  - 音画同步列为 go/nogo；API/DB 草案不默认迁移生产 schema
+- 审查：`docs/review-v5.17-report.md` + `docs/review-v5.17-adversarial.md`
+- Docker 基线冒烟：`docs/review-v5.17-docker-e2e.md` + `manual-test-guide.md` §13
+
+#### 非目标 / 未做
+
+- 无 resume 业务实现代码（用户已确认跳过；§8 未获单独批准前禁止）
+- 无生产「继续导出」UI、无默认开启、无动态超时 / 多导出 UI / `export_errors` / 削弱 P-06
+- 未重做 v5.16 已交付项
+
+#### 复测触发
+
+- 出现真实长视频导出中断反馈，**且**用户另行批准规格 §8 后，再开可选 POC（配置默认关闭）
+
 ## [v5.16.1] - 2026-07-20
 
 ### 验收复审（文档债 + 可观测性 + 晚到取消竞态）
