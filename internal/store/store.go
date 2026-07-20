@@ -83,6 +83,12 @@ type Export struct {
 	Params    string `json:"params"`
 	CreatedAt string `json:"created_at"`
 	Status    string `json:"status"`
+	// v5.15 P-07: 导出取消与失败恢复相关字段（向后兼容，旧记录 NULL/0）
+	ErrorCode   string  `json:"error_code,omitempty"`   // 错误分类枚举（cancelled/timeout/oom/codec/io/probe/panic/interrupted/unknown）
+	LastError   string  `json:"last_error,omitempty"`   // 截断后的错误描述（≤500 字符）
+	FinishedAt  string  `json:"finished_at,omitempty"`  // 结束时间 RFC3339
+	RetryCount  int     `json:"retry_count,omitempty"`  // 自动重试次数
+	Progress    float64 `json:"progress,omitempty"`     // 进度 0-1
 }
 
 type Clip struct {
@@ -316,6 +322,22 @@ func Open(path string) (*Store, error) {
 		st.ensureColumn("clips", c[0], c[1])
 	}
 	st.ensureColumn("projects", "aspect_ratio", "TEXT NOT NULL DEFAULT '16:9'")
+	// v5.15 P-07: exports 表扩展字段，支持导出取消与失败恢复。
+	// 使用 ALTER TABLE ADD COLUMN（默认 NULL/0），向后兼容旧版本数据：
+	//   - error_code: 错误分类枚举（cancelled/timeout/oom/codec/io/probe/panic/interrupted/unknown）
+	//   - last_error: 截断后的 ffmpeg stderr 关键错误信息（≤500 字符）
+	//   - finished_at: 导出结束时间（RFC3339），用于审计与超时统计
+	//   - retry_count: 自动重试次数（首次执行=0，重试一次=1，依此类推）
+	//   - progress: 进度持久化（0-1），崩溃恢复时前端可见最后进度
+	for _, c := range [][2]string{
+		{"error_code", "TEXT"},
+		{"last_error", "TEXT"},
+		{"finished_at", "DATETIME"},
+		{"retry_count", "INTEGER NOT NULL DEFAULT 0"},
+		{"progress", "REAL NOT NULL DEFAULT 0"},
+	} {
+		st.ensureColumn("exports", c[0], c[1])
+	}
 	// 性能索引补全 (Task 4.2 Step 1)：覆盖高频查询路径
 	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_clips_project_sortorder ON clips(project_id, sort_order)`)
 	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_sources_project_hash ON sources(project_id, quick_hash)`)
@@ -349,7 +371,8 @@ func (s *Store) Exec(query string, args ...any) (sql.Result, error) {
 // allowedEnsureTables 是 ensureColumn 允许操作的表名白名单。
 // ensureColumn 仅在 Open 中以硬编码表名调用，白名单防止任何外部输入混入 SQL 拼接 (B16)。
 // user_actions 在 Open 中由 ensureColumnUserActions 经硬编码列名调用，纳入白名单统一走 ensureColumn (L-1)。
-var allowedEnsureTables = map[string]bool{"sources": true, "clips": true, "projects": true, "user_actions": true}
+// v5.15 P-07: 新增 exports 表，用于新增 error_code/last_error/finished_at/retry_count/progress 字段。
+var allowedEnsureTables = map[string]bool{"sources": true, "clips": true, "projects": true, "user_actions": true, "exports": true}
 
 // ensureColumn 检查表是否存在指定列，不存在则添加。
 // 安全说明：SQLite 的 PRAGMA/ALTER TABLE 不支持参数占位符，故 table/col/decl 通过字符串拼接；
@@ -974,9 +997,13 @@ func (s *Store) MigrateFrameFPS(fallbackFPS int) error {
 }
 
 // RecoverStaleStatus 进程启动时将不可能仍在进行的中间态标记为 failed（切片 88a）。
-// exports running→failed；sources pending→failed。幂等，重复调用无副作用。
+// exports running→failed（v5.15 P-07: 同时写入 error_code=interrupted + finished_at，前端可展示「程序异常中断」）；
+// sources pending→failed。幂等，重复调用无副作用。
 func (s *Store) RecoverStaleStatus() (exportsN, sourcesN int64, err error) {
-	r, err := s.db.Exec("UPDATE exports SET status='failed' WHERE status='running'")
+	// v5.15 P-07: 标记 interrupted 错误码，便于前端展示「程序异常中断，请重新导出」。
+	// finished_at 设为当前时间，便于审计与超时统计。
+	now := time.Now().UTC().Format(time.RFC3339)
+	r, err := s.db.Exec(`UPDATE exports SET status='failed', error_code='interrupted', last_error='程序异常中断，请重新导出', finished_at=? WHERE status='running'`, now)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -1107,7 +1134,7 @@ func (s *Store) CreateExport(projectID int64, file, params, status string) (*Exp
 }
 
 func (s *Store) ListExports(projectID int64) ([]Export, error) {
-	rows, err := s.db.Query("SELECT id,project_id,file,params,created_at,status FROM exports WHERE project_id=? ORDER BY id DESC", projectID)
+	rows, err := s.db.Query("SELECT id,project_id,file,params,created_at,status,error_code,last_error,finished_at,retry_count,progress FROM exports WHERE project_id=? ORDER BY id DESC", projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -1115,9 +1142,14 @@ func (s *Store) ListExports(projectID int64) ([]Export, error) {
 	out := make([]Export, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
 		var e Export
-		if err := rows.Scan(&e.ID, &e.ProjectID, &e.File, &e.Params, &e.CreatedAt, &e.Status); err != nil {
+		// error_code/last_error/finished_at 可能为 NULL（旧记录或成功导出），用 sql.NullString 容错扫描
+		var ec, le, fa sql.NullString
+		if err := rows.Scan(&e.ID, &e.ProjectID, &e.File, &e.Params, &e.CreatedAt, &e.Status, &ec, &le, &fa, &e.RetryCount, &e.Progress); err != nil {
 			return nil, err
 		}
+		e.ErrorCode = ec.String
+		e.LastError = le.String
+		e.FinishedAt = fa.String
 		out = append(out, e)
 	}
 	return out, rows.Err()
@@ -1125,20 +1157,66 @@ func (s *Store) ListExports(projectID int64) ([]Export, error) {
 
 func (s *Store) GetExport(id int64) (*Export, error) {
 	var e Export
-	err := s.db.QueryRow("SELECT id,project_id,file,params,created_at,status FROM exports WHERE id=?", id).
-		Scan(&e.ID, &e.ProjectID, &e.File, &e.Params, &e.CreatedAt, &e.Status)
+	var ec, le, fa sql.NullString
+	err := s.db.QueryRow("SELECT id,project_id,file,params,created_at,status,error_code,last_error,finished_at,retry_count,progress FROM exports WHERE id=?", id).
+		Scan(&e.ID, &e.ProjectID, &e.File, &e.Params, &e.CreatedAt, &e.Status, &ec, &le, &fa, &e.RetryCount, &e.Progress)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	e.ErrorCode = ec.String
+	e.LastError = le.String
+	e.FinishedAt = fa.String
 	return &e, nil
 }
 
 func (s *Store) UpdateExport(id int64, file, status string) error {
 	_, err := s.db.Exec("UPDATE exports SET file=?,status=? WHERE id=?", file, status, id)
 	return err
+}
+
+// UpdateExportResult v5.15 P-07: 更新导出终态结果（status/file/error_code/last_error/finished_at/progress）。
+// 用于导出 done/failed/cancelled 终态时一次性写入所有结果字段。
+// file 为空表示保持原值不变；errorCode/lastError 为空字符串表示清空（成功导出时清空错误信息）。
+// finishedAt 为空表示不设置结束时间（一般调用方传入 time.Now().UTC().Format(time.RFC3339)）。
+func (s *Store) UpdateExportResult(id int64, file, status, errorCode, lastError, finishedAt string, progress float64) error {
+	_, err := s.db.Exec(`UPDATE exports SET file=?,status=?,error_code=?,last_error=?,finished_at=?,progress=? WHERE id=?`,
+		file, status, errorCode, lastError, finishedAt, progress, id)
+	return err
+}
+
+// UpdateExportProgress v5.15 P-07: 节流持久化导出进度（每 5% 或每 10s 调用一次）。
+// progress 取值 0-1；调用方负责节流策略，本方法仅执行一次 UPDATE。
+func (s *Store) UpdateExportProgress(id int64, progress float64) error {
+	_, err := s.db.Exec("UPDATE exports SET progress=? WHERE id=?", progress, id)
+	return err
+}
+
+// UpdateExportRetryCount v5.15 P-07: 更新自动重试次数（重试期间 +1）。
+func (s *Store) UpdateExportRetryCount(id int64, retryCount int) error {
+	_, err := s.db.Exec("UPDATE exports SET retry_count=? WHERE id=?", retryCount, id)
+	return err
+}
+
+// GetLastExport v5.15 P-07: 查询项目最近一条导出记录（用于 exportStatus 内存无状态时从 DB 恢复终态）。
+// 按 id DESC 排序取首条；项目无导出记录时返回 (nil, nil)。
+func (s *Store) GetLastExport(projectID int64) (*Export, error) {
+	var e Export
+	var ec, le, fa sql.NullString
+	err := s.db.QueryRow("SELECT id,project_id,file,params,created_at,status,error_code,last_error,finished_at,retry_count,progress FROM exports WHERE project_id=? ORDER BY id DESC LIMIT 1", projectID).
+		Scan(&e.ID, &e.ProjectID, &e.File, &e.Params, &e.CreatedAt, &e.Status, &ec, &le, &fa, &e.RetryCount, &e.Progress)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	e.ErrorCode = ec.String
+	e.LastError = le.String
+	e.FinishedAt = fa.String
+	return &e, nil
 }
 
 func (s *Store) DeleteExport(id int64) error {

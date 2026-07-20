@@ -24,6 +24,8 @@ vi.mock("./api", async (orig) => {
     getActionTimeline: vi.fn(() => Promise.resolve([])),
     // 阶段4：导出报告
     getActionReport: vi.fn(() => Promise.resolve(null)),
+    // v5.15 P-07: 取消导出 API mock（默认成功）
+    cancelExport: vi.fn(() => Promise.resolve({ ok: true, export_id: 1, status: "cancelled" })),
   };
 });
 
@@ -425,5 +427,314 @@ describe("ExportPage v5.8 P2 健壮性", () => {
     // 开始导出按钮重新 enabled
     const startBtn = screen.getByRole("button", { name: /开始导出/ }) as HTMLButtonElement;
     expect(startBtn.disabled).toBe(false);
+  });
+});
+
+// ============================================================================
+// v5.15 P-07: 导出取消与失败恢复 MVP 测试
+// 覆盖：取消按钮显示、确认弹窗、cancelled 状态展示、防双击守卫、error_code 友好文案
+// ============================================================================
+describe("ExportPage v5.15 P-07 导出取消", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (api.exportCheck as unknown as ReturnType<typeof vi.fn>).mockReset();
+    (api.startExportV2 as unknown as ReturnType<typeof vi.fn>).mockReset();
+    (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockReset();
+    (api.cancelExport as unknown as ReturnType<typeof vi.fn>).mockReset();
+    (api.exportCheck as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ missing: 0, fallback_proxy: 0, ok: true });
+    (api.startExportV2 as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "running", export_id: 1 });
+    (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "running" });
+    (api.cancelExport as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, export_id: 1, status: "cancelled" });
+  });
+
+  it("导出进行中显示「取消导出」按钮（红色边框，触摸目标≥36pt）", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      // 导出进行中应显示「取消导出」按钮
+      const cancelBtn = screen.getByRole("button", { name: /取消当前导出任务/ });
+      expect(cancelBtn).toBeTruthy();
+      expect(cancelBtn.textContent).toBe("取消导出");
+      // 触摸目标 minHeight ≥ 36
+      expect((cancelBtn as HTMLButtonElement).style.minHeight).toMatch(/36/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("点击「取消导出」弹出确认弹窗（防误触）", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      // 初始无确认弹窗
+      expect(screen.queryByRole("dialog")).toBeNull();
+      // 点击「取消导出」
+      fireEvent.click(screen.getByRole("button", { name: /取消当前导出任务/ }));
+      // 应显示确认弹窗
+      await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
+      expect(screen.getByText(/确定要取消导出吗/)).toBeTruthy();
+      expect(screen.getByText(/当前进度将丢失/)).toBeTruthy();
+      // 弹窗应有「确认取消」和「继续导出」两个按钮
+      expect(screen.getByRole("button", { name: /确认取消导出/ })).toBeTruthy();
+      expect(screen.getByRole("button", { name: /不取消，继续导出/ })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("点击「继续导出」关闭确认弹窗，不调用 cancelExport", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      // 打开弹窗
+      fireEvent.click(screen.getByRole("button", { name: /取消当前导出任务/ }));
+      await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
+      // 点击「继续导出」
+      fireEvent.click(screen.getByRole("button", { name: /不取消，继续导出/ }));
+      // 弹窗关闭
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      // 未调用 cancelExport
+      expect(api.cancelExport).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("点击「确认取消」调用 cancelExport API（export_id 来自 startExportV2 返回值）", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      // 打开弹窗
+      fireEvent.click(screen.getByRole("button", { name: /取消当前导出任务/ }));
+      await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
+      // 点击「确认取消」
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /确认取消导出/ }));
+      });
+      // 应以 export_id=1 调用 cancelExport
+      await waitFor(() => expect(api.cancelExport).toHaveBeenCalledWith(1));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("确认取消后按钮显示「取消中…」并 disabled", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      // cancelExport 返回未决 promise，模拟慢请求保持 canceling=true
+      (api.cancelExport as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(
+        () => new Promise(() => {})
+      );
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      // 打开弹窗
+      fireEvent.click(screen.getByRole("button", { name: /取消当前导出任务/ }));
+      await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
+      // 点击「确认取消」
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /确认取消导出/ }));
+      });
+      // 弹窗内按钮显示「取消中…」并 disabled
+      const confirmBtn = screen.getByRole("button", { name: /确认取消导出/ }) as HTMLButtonElement;
+      expect(confirmBtn.textContent).toBe("取消中…");
+      expect(confirmBtn.disabled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("轮询返回 cancelled 状态时展示「导出已取消」+「重新导出」按钮", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: "cancelled", error_code: "cancelled", error_message: "导出已取消", progress: 0.3,
+      });
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(1500);
+      });
+      // 应展示「导出已取消」
+      await waitFor(() => expect(screen.getByText("导出已取消")).toBeTruthy());
+      // 应有「重新导出」按钮
+      expect(screen.getByRole("button", { name: "重新导出" })).toBeTruthy();
+      // 取消导出按钮消失（status 不再是 running）
+      expect(screen.queryByRole("button", { name: /取消当前导出任务/ })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancelled 状态点击「重新导出」重新调用 startExportV2", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: "cancelled", error_code: "cancelled", error_message: "导出已取消", progress: 0.3,
+      });
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(1500);
+      });
+      await waitFor(() => expect(screen.getByText("导出已取消")).toBeTruthy());
+      // 重置 startExportV2 计数器
+      (api.startExportV2 as unknown as ReturnType<typeof vi.fn>).mockClear();
+      (api.startExportV2 as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "running", export_id: 2 });
+      // 点击「重新导出」
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "重新导出" }));
+      });
+      await waitFor(() => expect(api.startExportV2).toHaveBeenCalledTimes(1));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("error_code=oom 时展示「内存不足」友好文案", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: "failed", error_code: "oom", error_message: "ffmpeg oom", progress: 0.5,
+      });
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(1500);
+      });
+      // 应展示 oom 对应的中文友好文案
+      await waitFor(() => expect(screen.getByText(/内存不足/)).toBeTruthy());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("error_code=codec 时展示「编码失败」友好文案", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: "failed", error_code: "codec", error_message: "raw", progress: 0.1,
+      });
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(1500);
+      });
+      await waitFor(() => expect(screen.getByText(/编码参数错误/)).toBeTruthy());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("error_code=interrupted 时展示「程序异常中断」友好文案", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: "failed", error_code: "interrupted", error_message: "raw", progress: 0,
+      });
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(1500);
+      });
+      await waitFor(() => expect(screen.getByText(/程序异常中断/)).toBeTruthy());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("exportCancelRef 防双击守卫：cancelExport 只调用一次", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      // cancelExport 返回未决 promise，保持 canceling=true
+      (api.cancelExport as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(
+        () => new Promise(() => {})
+      );
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      // 打开弹窗
+      fireEvent.click(screen.getByRole("button", { name: /取消当前导出任务/ }));
+      await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
+      // 快速双击「确认取消」按钮
+      const confirmBtn = screen.getByRole("button", { name: /确认取消导出/ });
+      await act(async () => {
+        fireEvent.click(confirmBtn);
+        fireEvent.click(confirmBtn);
+      });
+      // exportCancelRef 守卫拦截第二次 → cancelExport 只调用 1 次
+      expect(api.cancelExport).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("轮询返回 retry_count>0 时展示「第 N 次重试中…」", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: "running", progress: 0.3, retry_count: 2,
+      });
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(1500);
+      });
+      // 应展示「第 2 次重试中…」
+      expect(screen.getByText(/第 2 次重试中/)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancelExport 失败时按钮恢复可点击状态（允许重试取消）", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      (api.cancelExport as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("network"));
+      render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+      });
+      // 打开弹窗并确认取消（失败）
+      fireEvent.click(screen.getByRole("button", { name: /取消当前导出任务/ }));
+      await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /确认取消导出/ }));
+      });
+      // cancelExport 失败后弹窗关闭、按钮恢复可点击（status 仍为 running）
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      // 「取消导出」按钮应可再次点击（未 disabled）
+      const cancelBtn = screen.getByRole("button", { name: /取消当前导出任务/ }) as HTMLButtonElement;
+      expect(cancelBtn.disabled).toBe(false);
+      expect(cancelBtn.textContent).toBe("取消导出");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -146,8 +146,21 @@ export const dissolveGroup = (pid: number, gid: number) => post(apiUrl(`/api/pro
 export const undo = (pid: number) => post(apiUrl(`/api/projects/${pid}/undo`)).then(j<{ clips: Clip[]; can_undo?: boolean; can_redo?: boolean }>);
 export const redo = (pid: number) => post(apiUrl(`/api/projects/${pid}/redo`)).then(j<{ clips: Clip[]; can_undo?: boolean; can_redo?: boolean }>);
 // P0-5 v3.7 R3: 旧版 startExport 补 .then(j())，非 2xx 时正确解析后端 error 消息并抛错
-export const startExport = (pid: number) => post(apiUrl(`/api/projects/${pid}/export`)).then(j<{ status: string }>);
-export const exportStatus = (pid: number) => fetchWithTimeout(apiUrl(`/api/projects/${pid}/export`), { credentials: "include" }).then(j<{ status: string; file?: string; progress?: number; eta?: string }>);
+export const startExport = (pid: number) => post(apiUrl(`/api/projects/${pid}/export`)).then(j<{ status: string; export_id?: number }>);
+// v5.15 P-07: ExportStatus 扩展 error_code/error_message/retry_count/export_id/progress 字段，从 DB 终态恢复时携带。
+// 旧字段 status/file/progress/eta 保持向后兼容；新字段 omitempty 兼容旧后端响应。
+export type ExportStatus = {
+  status: string;
+  file?: string;
+  progress?: number;
+  eta?: string;
+  export_id?: number;
+  retry_count?: number;
+  error_code?: string;
+  error_message?: string;
+};
+export const exportStatus = (pid: number) =>
+  fetchWithTimeout(apiUrl(`/api/projects/${pid}/export`), { credentials: "include" }).then(j<ExportStatus>);
 export const exportCheck = (pid: number) => fetchWithTimeout(apiUrl(`/api/projects/${pid}/export/check`), { credentials: "include" }).then(j<{ missing: number; fallback_proxy: number; ok: boolean }>);
 
 export type ExportParams = { resolution: string; fps: number; bitrate: string; vcodec: string };
@@ -160,6 +173,13 @@ export const deleteExport = (eid: number) =>
   fetchWithTimeout(apiUrl(`/api/exports/${eid}`), { method: "DELETE", credentials: "include" }).then(j<{ ok: boolean }>);
 export const deleteAllExports = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/exports`), { method: "DELETE", credentials: "include" }).then(j<{ ok: boolean }>);
+
+// cancelExport v5.15 P-07: 取消运行中的导出任务。
+// 后端 close(exportCancelChs[eid]) 后 goroutine 检测到信号退出 ffmpeg；
+// 多次调用幂等（已取消时仍返回 200）；无活跃导出时返回 409。
+// 短超时 10s（仅发送 close 信号，不阻塞用户）。
+export const cancelExport = (eid: number) =>
+  post(apiUrl(`/api/exports/${eid}/cancel`), {}, 10000).then(j<{ ok: boolean; export_id: number; status: string }>);
 
 // v2.8 切片93 O-19: mod_time 用于前端按日期排序（Unix 秒，可选兼容旧数据）
 export type BrowseEntry = { name: string; path: string; is_dir: boolean; size?: number; mod_time?: number };

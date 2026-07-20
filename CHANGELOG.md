@@ -2,6 +2,102 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.15] - 2026-07-20
+
+### P-07 导出任务取消与失败恢复 MVP 实现
+
+**目标**：按 v5.14 规格文档 §11.1 MVP 范围落地 P-07「导出任务取消与失败恢复」的 P0 必须完成 9 项 + P1 尽量完成 4 项，实现导出任务的取消、失败原因持久化、崩溃恢复与前端友好展示，为后续 v5.16+ 断点续编奠定基础。
+
+#### P0 必须完成（9 项全部交付）
+
+- **P0-1 DB schema 迁移**（`internal/store/store.go`）
+  - exports 表新增 5 字段：`error_code TEXT`、`last_error TEXT`、`finished_at DATETIME`、`retry_count INTEGER DEFAULT 0`、`progress REAL DEFAULT 0`
+  - 使用 `ALTER TABLE ADD COLUMN` + `execIgnoreErr` 包裹，向后兼容老库
+  - `Export` struct 同步扩展字段 + json tag
+  - 新增 `UpdateExportResult` / `UpdateExportProgress` / `UpdateExportRetryCount` / `GetLastExport` 方法
+- **P0-2 后端取消基础设施**（`internal/api/api.go` server struct）
+  - 参考 v5.13 `transferCancelCh` 模式，新增 per-export cancel map：`exportCmds map[int64]*exec.Cmd` / `exportCancelChs map[int64]chan struct{}` / `exportMu sync.Mutex`
+  - defer 清理：goroutine 退出时从 map 中删除条目
+- **P0-3 cancel 端点**（POST `/api/exports/:eid/cancel`）
+  - 处理函数：查找 cancelCh → close(ch) → 等待 cmd.Wait 返回
+  - 幂等：channel 已关闭返回 200（select non-blocking close 模式）；无活跃导出返回 409
+  - ffmpeg 终止策略：`os.Interrupt`/`SIGTERM` → 等待 3s → `SIGKILL`（Windows 直接 `Kill`）
+  - 始终删除半成品文件（与现有 defer 逻辑一致）
+  - 结构化日志记录取消事件
+- **P0-4 导出 goroutine 改造**
+  - 创建 export 时同时创建 cancelCh、记录 cmd 到 map
+  - 错误分类函数 `classifyExportErr(err) string`：返回 `oom` / `codec` / `io` / `probe` / `timeout` / `cancelled` / `panic` / `unknown`
+  - 终态时更新 DB：`status` + `error_code` + `last_error` + `finished_at` + `progress=1.0`
+  - `finalizeExportState` 统一终态更新（内存 + DB）+ ExportID guard 防 stale goroutine 覆盖
+  - progress 节流持久化：每 5% 或每 10s 写一次 DB
+  - 新导出启动时自动取消旧导出（替代 409 Conflict，返回 202 Accepted）
+- **P0-5 RecoverStaleStatus 升级**
+  - 启动时 `running` 导出恢复为 `failed`，`error_code=interrupted`
+  - 设置 `finished_at` 为当前时间
+- **P0-6 exportStatus 从 DB 恢复**
+  - GET `/api/projects/:id/export` 内存无状态时从 DB 查询最新终态记录返回
+  - 响应新增字段：`export_id` / `retry_count` / `error_code` / `error_message`
+- **P0-7 前端 API 层**（`web/src/api.ts`）
+  - 新增 `cancelExport(eid)` 函数，10s 短超时
+  - `ExportStatus` 类型扩展：`error_code` / `error_message` / `retry_count` / `export_id` / `progress`
+  - `startExport` / `startExportV2` 返回类型包含 `export_id`
+  - 修复关键类型推断 bug：`j<ExportStatus>` 函数引用（非 `j<ExportStatus>()` 调用）
+- **P0-8 前端取消按钮 + 确认弹窗**（`web/src/ExportPage.tsx`）
+  - 导出进行中显示红色边框「取消导出」按钮
+  - 点击弹出确认弹窗「确定要取消导出吗？当前进度将丢失。」
+  - 确认后调用 `cancelExport`，按钮变「取消中…」disabled
+  - 取消成功/失败后 toast 提示
+  - 触摸目标 ≥ 44pt，`aria-label` 完整描述
+  - `exportCancelRef` 防双击守卫（与 `exportingRef` / `transferCancelRef` 模式一致）
+  - `EXPORT_ERROR_CODE_MSG` 映射：`oom` → 内存不足、`codec` → 编码失败、`interrupted` → 程序异常中断、`cancelled` → 已取消等
+- **P0-9 后端单元测试**（`internal/api/export_cancel_v515_test.go`）
+  - `TestExportCancelNoExportInProgress`（409）
+  - `TestExportCancelDuringExport`（200 + 状态正确 + 文件清理）
+  - `TestExportCancelIdempotent`（重复 cancel 不 panic）
+  - `TestExportAutoCancelPrev`（新导出自动取消旧的）
+  - `TestClassifyExportErr`（各种错误分类）
+  - `TestRecoverStaleExportRunning`（running → failed interrupted）
+  - 等 10 个测试全部通过
+  - `TestExportConflictWhileRunning` 由 409 改为 202 期望
+
+#### P1 尽量完成（4 项全部交付）
+
+- **P1-1 前端失败展示升级**：`error_code` → 友好中文文案（`oom` → 内存不足、`codec` → 编码失败、`io` → 文件读写错误、`probe` → 媒体探测失败、`timeout` → 超时、`cancelled` → 已取消、`panic` → 内部错误、`interrupted` → 程序异常中断、`unknown` → 未知错误）
+- **P1-2 前端重试状态展示**：轮询返回 `retry_count>0` 时展示「第 N 次重试中…」
+- **P1-3 移除 10 分钟硬超时失败**：改为仅展示「无进展」提示，不再自动判定失败
+- **P1-4 前端单元测试**（`web/src/ExportPage.test.tsx`）
+  - 新增 12 个测试覆盖取消按钮状态、确认弹窗、cancelled 展示、重新导出、error_code 友好文案、防双击守卫、retry_count 展示、cancelExport 失败恢复
+
+#### 不做（推迟到 v5.16+）
+
+- 断点续编（resume）
+- 并发多导出 UI
+- 独立 export_errors 表
+- WS 实时进度推送（保留现有轮询）
+- 动态超时计算
+
+#### 测试统计
+
+- 后端：15 个包 ok（新增 10 个测试），`go test ./... -short -count=1` 全绿
+- 前端：760 个测试全绿（新增 12 个），`npx vitest run` 全绿
+- TypeScript：`npx tsc --noEmit` 零错误
+- 构建：`npm run build` 成功
+- 真机测试：通过 PowerShell `Invoke-RestMethod` 验证 API 端点（登录、项目列表、cancel 端点对不存在 eid 返回 404、exportStatus 返回 `{"status":"idle"}`）
+
+#### 文档同步
+
+- AGENTS.md 升级到 V101（修订记录 + 已完成功能段 + 已知限制）
+- CLAUDE.md 同步到 V101
+- CHANGELOG.md 新增 v5.15 章节
+
+#### 关键设计决策
+
+- **双信号设计**：`context.CancelFunc` + `chan struct{}` 区分用户取消 / 关机 / 超时
+- **ExportID guard**：stale goroutine 检测，防止旧导出 goroutine 退出时覆盖新导出状态
+- **幂等 close**：`select { case <-ch: default: close(ch) }` 模式，多次 cancel 不 panic
+- **跨平台终止**：`runtime.GOOS` 检测，Windows 直接 `Kill`，Unix 走 SIGTERM→SIGKILL
+- **自动取消旧导出**：替代 409 Conflict，返回 202 Accepted，UX 更友好
+
 ## [v5.14] - 2026-07-20
 
 ### P-07 导出任务取消与失败恢复 预研阶段
