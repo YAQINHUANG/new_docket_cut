@@ -5,6 +5,7 @@
 **对应需求:** `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md` V10
 
 **修订历史:**
+- V51 (2026-07-20): **v5.19** 持续审查第 25 轮 4 维度对抗性深度复审：依据 `docs/superpowers/audit-checklist.md` §2 22 项 checklist，对 L-05/L-06/L-07 AI / 关键帧 / markers / 时间线核心 + v5.14-v5.18 改动做安全/正确性/性能/测试覆盖 4 维度并行审核。**0 P0 / 2 P1（均已修复 + 回归测试）/ 20 P2（5 项就地修复，15 项 defer v5.20）**。P1-1 `cancelExportByID` close race（移入 exportMu 锁内）+ `TestExportCancelConcurrentNoPanic`；P1-2 PWA `CACHE_NAME` 漂移 13 版本（v5.6→v5.19）+ pwa.test.ts 防漂移。4 份分维度报告 + 主报告 `docs/review-v5.19-report.md`；CHANGELOG `[v5.19]`；AGENTS/CLAUDE V110。非目标：resume / 动态超时 / 仅失败筛选 / L-11 APK 真机构建。勿提交 cookies.txt。
 - V50 (2026-07-20): **v5.18.1** v5.18 对抗性短审 + v5.19 任务规划：代码/文档/UI 三维度审核 **0 P0/P1/P2**；需求 O-08 无 drift；全量验证 Go 13 包 + 前端 774 测试 + tsc + build + Docker smoke 全 PASS；产出 `docs/review-v5.18-report.md` + `docs/agent-prompt-v5.19.md`（持续审查第 25 轮：4 维度对抗性深度复审，重心 AI 模块 + 时间线编辑核心 + 关键帧动画 + markers）。非目标：未改业务逻辑、未实现 resume、未提交 `cookies.txt`。
 - V49 (2026-07-20): **v5.18** O-08 跨项目粘贴 flake 加固：测试剪切前等 sources 含 `quick_hash`；`handlePasteCrossProject` 空 hash 按 sourceId 回退解析；回归测试。规格 `2026-07-20-v5.18-o08-paste-flake.md` + `agent-prompt-v5.18.md`。非目标：resume / 动态超时 / 仅失败筛选。
 - V48 (2026-07-20): **v5.17.1** 进度梳理 + 对抗性短审：旧审查文档「下一阶段=resume POC」加 superseded/结案注脚；ExportedList「回退编辑」中文化；代码导出路径 0 P0/P1。下一阶段仍：与 resume 无关的其他 backlog（长视频反馈后再评估可选 POC）。详见 `review-v5.17.1-progress.md`。

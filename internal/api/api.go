@@ -1590,21 +1590,28 @@ func (s *server) export(c *gin.Context) {
 // reason: "user"（用户点取消）| "auto"（新导出顶替旧导出）；写入结构化日志 reason= 字段（v5.16 P1-2）。
 // 行为幂等：channel 已关闭时再次调用不会 panic，无活跃导出时返回 false。
 // 返回值：true 表示成功发出取消信号；false 表示无活跃导出（map 中无此 eid 条目）。
+//
+// v5.19 P1-1 修复：close(ch) 移入 exportMu 锁内。
+// 旧实现 close 在 Unlock() 之后执行，两个并发调用（auto-cancel + user cancel）
+// 可能同时进入 select-default 分支并 close 同一 channel，触发 "close of closed channel" panic。
+// 现将 close 整个收敛到锁内，因 close 不阻塞不会死锁；cmd 终止在锁外异步执行避免长时间持锁。
 func (s *server) cancelExportByID(eid int64, reason string) bool {
 	s.exportMu.Lock()
 	ch, ok := s.exportCancelChs[eid]
 	cmd := s.exportCmds[eid]
-	s.exportMu.Unlock()
 	if !ok || ch == nil {
+		s.exportMu.Unlock()
 		return false
 	}
 	// 幂等 close channel（select default 防止重复 close panic）
+	// v5.19 P1-1: close 在锁内执行，消除并发双 close race
 	select {
 	case <-ch:
 		// channel 已关闭，幂等返回 true
 	default:
 		close(ch)
 	}
+	s.exportMu.Unlock()
 	// 终止 ffmpeg 进程：SIGTERM → 3s → SIGKILL（Windows 直接 Kill）
 	if cmd != nil && cmd.Process != nil {
 		go terminateFFmpegCmd(cmd)
@@ -1828,11 +1835,11 @@ func (s *server) cancelExportHandler(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "export not found"})
 		return
 	}
-		if !s.cancelExportByID(eid, "user") {
-			// map 中无此 eid 条目：无活跃导出可取消
-			c.JSON(http.StatusConflict, gin.H{"error": "no export in progress", "export_id": eid})
-			return
-		}
+	if !s.cancelExportByID(eid, "user") {
+		// map 中无此 eid 条目：无活跃导出可取消
+		c.JSON(http.StatusConflict, gin.H{"error": "no export in progress", "export_id": eid})
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"ok": true, "export_id": eid, "status": "cancelled"})
 }
 

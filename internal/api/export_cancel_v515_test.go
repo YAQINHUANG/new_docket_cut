@@ -21,6 +21,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -134,6 +136,64 @@ func TestExportCancelIdempotent(t *testing.T) {
 	// 第三次取消：仍应幂等返回 true
 	if !s.cancelExportByID(eid, "user") {
 		t.Errorf("third cancelExportByID(%d) = false, want true (idempotent)", eid)
+	}
+}
+
+// TestExportCancelConcurrentNoPanic v5.19 P1-1 回归：并发调用 cancelExportByID 同一 eid 不得 panic。
+// 触发场景：auto-cancel（新导出顶替旧导出）与 user cancel（用户点取消按钮）几乎同时到达，
+// 两个 goroutine 同时进入 select-default 分支并 close 同一 channel 触发 "close of closed channel" panic。
+// 验证：100 个 goroutine 并发调用，无 panic，至少 1 个返回 true，channel 最终被关闭。
+// 配合 `go test -race` 可同时验证无 data race。
+func TestExportCancelConcurrentNoPanic(t *testing.T) {
+	tmp := t.TempDir()
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	deps := Deps{
+		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
+		DataDir:       tmp,
+		MediaRoots:    []string{tmp},
+		SessionLocker: session.New(),
+	}
+	s, _ := exportV515TestServer(t, deps)
+
+	const eid = int64(7)
+	const goroutines = 100
+	ch := make(chan struct{})
+	s.exportMu.Lock()
+	s.exportCancelChs[eid] = ch
+	s.exportMu.Unlock()
+
+	var wg sync.WaitGroup
+	var panicCnt int32
+	var trueCnt int32
+	wg.Add(goroutines)
+	for i := 0; i < goroutines; i++ {
+		go func() {
+			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					atomic.AddInt32(&panicCnt, 1)
+				}
+			}()
+			if s.cancelExportByID(eid, "concurrent") {
+				atomic.AddInt32(&trueCnt, 1)
+			}
+		}()
+	}
+	wg.Wait()
+
+	if panicCnt > 0 {
+		t.Fatalf("concurrent cancelExportByID panicked %d times (race: close of closed channel)", panicCnt)
+	}
+	if trueCnt == 0 {
+		t.Errorf("no goroutine returned true; expected at least one cancel signal sent")
+	}
+	// 验证 channel 已关闭
+	select {
+	case <-ch:
+		// ok
+	default:
+		t.Errorf("channel should be closed after concurrent cancelExportByID")
 	}
 }
 

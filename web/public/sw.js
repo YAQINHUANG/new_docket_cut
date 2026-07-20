@@ -8,7 +8,10 @@
 // P1-5 修复：缓存条目上限 MAX_CACHE_ENTRIES=100，超过时按 LRU 策略驱逐最旧条目
 // P2-6 修复：CacheFirst fetch 失败时优先返回缓存，无缓存时返回 503 离线提示
 
-const CACHE_NAME = 'v5.6-pwa-20260711';
+// v5.19 P1-2: CACHE_NAME 与项目版本同步（旧值 v5.6-pwa-20260711 漂移 13 版本）。
+// 每次发版必须同步此版本号，否则 Service Worker 不会触发 activate 清理旧缓存，
+// 旧 SW 缓存的 JS 可能调用新后端 API 失败（如 v5.15 export cancel、v5.16 WS progress）。
+const CACHE_NAME = 'v5.19-pwa-20260720';
 const STATIC_ASSET_RE = /\.[0-9a-f]{8,}\.(js|css|woff2?|ttf|png|jpg|jpeg|svg|webp)$/i;
 const MAX_CACHE_ENTRIES = 100; // P1-5 修复：缓存条目上限
 

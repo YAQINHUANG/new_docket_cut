@@ -273,6 +273,10 @@ func GeneratePersonalizedSuggestion(stats PatternStats, clipDurSec, clipRotation
 
 // TopTransforms 返回常用变换 top N（按出现次数降序）(L-05 辅助函数)。
 func TopTransforms(stats PatternStats, n int) []string {
+	// v5.19 P2-TC-3 防御：n<0 时返回空 slice，避免 make([]string, n) 触发 makeslice: len out of range panic
+	if n < 0 {
+		n = 0
+	}
 	type kv struct {
 		k string
 		v int

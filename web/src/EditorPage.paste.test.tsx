@@ -1,6 +1,10 @@
 import { render, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
+// v5.19 P2-TC-12 注释：v5.18 P0-3 回归测试「剪切时 quickHash 空、粘贴时 sources 已有 hash 仍可跨项目粘贴」
+// 位于 EditorPage.test.tsx L1041-1078（因需要 EditorPage 完整 fixture，与本文件轻量 mock 不同）。
+// 本文件仅覆盖 bug4（粘贴属性立即持久化），跨项目粘贴 hash 回退见上述位置。
+
 // 屏蔽依赖 canvas/video/网络的重型子组件；保留真实 ParamPanel(提供"复制属性")与真实 timelineMath。
 vi.mock("./Timeline", () => ({ Timeline: () => null }));
 vi.mock("./PreviewPlayer", () => ({ PreviewPlayer: () => null }));

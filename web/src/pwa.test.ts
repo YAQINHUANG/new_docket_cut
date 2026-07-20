@@ -100,8 +100,18 @@ describe("Service Worker P2 打磨项（切片44）", () => {
     expect(swSource).toMatch(/非严格\s*LRU|顺序未定义|keys\(\)\s*顺序/);
   });
 
-  it("v5.6 P1-SW-1: CACHE_NAME 与产品版本同步（不得停在旧版本）", () => {
-    expect(swSource).toMatch(/const CACHE_NAME\s*=\s*['"]v5\.6-pwa-/);
+  // v5.19 P1-2 回归：旧测试硬编码 v5.6-pwa- 前缀导致 CACHE_NAME 漂移 13 版本未被发现。
+  // 新策略：使用当前已发布版本号列表 + 排除远古版本，发版时只需追加新版本号。
+  // 同时排除明显的旧版本前缀，防止再次漂移。
+  it("v5.19 P1-2: CACHE_NAME 与产品版本同步（不得停在旧版本）", () => {
+    // 当前允许的版本前缀（每次发版追加）
+    const allowedPrefixes = ["v5.19-pwa-", "v5.18-pwa-", "v5.17-pwa-", "v5.16-pwa-"];
+    const matched = allowedPrefixes.some((p) =>
+      new RegExp(`const CACHE_NAME\\s*=\\s*['"]${p.replace(/\./g, "\\.")}`).test(swSource),
+    );
+    expect(matched).toBe(true);
+    // 排除明显漂移的旧版本（v5.6 漂移 13 版本）
+    expect(swSource).not.toMatch(/CACHE_NAME\s*=\s*['"]v5\.6-pwa-/);
     expect(swSource).not.toMatch(/CACHE_NAME\s*=\s*['"]v2\.9-pwa-/);
     expect(swSource).not.toMatch(/CACHE_NAME\s*=\s*['"]v5\.5-pwa-/);
   });

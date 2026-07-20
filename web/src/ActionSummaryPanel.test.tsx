@@ -83,6 +83,11 @@ describe("ActionSummaryPanel", () => {
     (api.getActionSummary as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("boom"));
     render(<ActionSummaryPanel projectId={5} onClose={() => {}} />);
     await waitFor(() => expect(screen.getByText("加载失败")).toBeTruthy());
+    // v5.19 P2-TC-7 回归：三个 useEffect 独立运行，getActionSummary 失败时
+    // getAdoptionRate/getActionTimeline 仍应被调用一次。
+    // 强断言防止未来重构错误地把三者耦合（如把 getAdoptionRate 放到 getActionSummary.then 里）。
+    expect(api.getAdoptionRate as unknown as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(1);
+    expect(api.getActionTimeline as unknown as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(1);
   });
 
   it("关闭按钮调用 onClose", async () => {

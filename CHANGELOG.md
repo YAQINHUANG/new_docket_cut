@@ -2,6 +2,52 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.19] - 2026-07-20
+
+### 持续审查第 25 轮 — 4 维度对抗性深度复审
+
+**目标**：依据 `docs/superpowers/audit-checklist.md` §2 4 维度 22 项 checklist，对 L-05/L-06/L-07 AI 模块、关键帧动画、markers、时间线编辑核心等 v3.x 之后未深度复审的模块做对抗性审核；并复核 v5.14-v5.18 改动（export cancel MVP / WS 推送 / stalled 弹窗 / exportTerminalOutcome / handlePasteCrossProject 空 hash 回退）。
+
+#### 4 维度审核结果
+
+| 维度 | P0 | P1 | P2 | 报告 |
+|------|----|----|----|------|
+| 安全 | 0 | 0 | 3 | `docs/review-v5.19-adversarial-security.md` |
+| 正确性 | 0 | 1（已修复） | 0 | `docs/review-v5.19-adversarial-correctness.md` |
+| 性能 | 0 | 1（已修复） | 5 | `docs/review-v5.19-adversarial-performance.md` |
+| 测试覆盖 | 0 | 0 | 12（5 项已修复，7 项 defer v5.20） | `docs/review-v5.19-adversarial-test-coverage.md` |
+| **合计** | **0** | **2（均已修复）** | **20** | 主报告 `docs/review-v5.19-report.md` |
+
+#### 修复明细
+
+**P1**（均就地修复 + 配套回归测试）：
+
+- **P1-1 正确性**：`cancelExportByID` 的 `close(ch)` 在 `exportMu.Unlock()` 之后执行，两个并发调用（auto-cancel + user cancel）可能同时进入 select-default 分支触发 `close of closed channel` panic。修复：将 `close(ch)` 移入 `exportMu` 锁内（[api.go:1598-1624](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go)）。回归测试 `TestExportCancelConcurrentNoPanic`（100 goroutine 并发调用）
+- **P1-2 安全+性能**：PWA `CACHE_NAME` 漂移 13 版本（v5.6-pwa-20260711 vs v5.19），Service Worker 不触发 activate 清理旧缓存，旧 SW 缓存的 JS 可能调用新后端 API 失败。修复：[sw.js:14](file:///e:/Qin/ai/new_docket_cut/web/public/sw.js) 改为 `v5.19-pwa-20260720`；旧测试 `v5.6 P1-SW-1` 硬编码 v5.6 前缀导致漂移未被发现，更新为允许版本列表 + 排除远古版本
+
+**P2 就地修复**（5 项）：
+
+- **P2-S-3 安全**：`cancelExportHandler` 缩进异常（[api.go:1838-1842](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go) 多一层 tab）
+- **P2-TC-1 测试覆盖**：`clipDurationSec(FrameFPS=0/-1)` 边界回退测试 `TestClipDurationSecZeroFPSFallback`
+- **P2-TC-3 测试覆盖**：`TopTransforms n=0/n=-1` 边界防御 + 测试 `TestTopTransformsZeroAndNegative`（n=-1 旧实现会触发 makeslice panic）
+- **P2-TC-7 测试覆盖**：`ActionSummaryPanel.test.tsx` 加 `toHaveBeenCalledTimes(1)` 强断言，锁定 `getActionSummary` 失败时 `getAdoptionRate`/`getActionTimeline` 仍独立调用
+- **P2-TC-9 测试覆盖**：`ExportPage.test.tsx` 加 unmount 调用 disconnect 测试，防 WS 订阅泄漏
+- **P2-TC-12 测试覆盖**：`EditorPage.paste.test.tsx` 顶部注释标注 v5.18 P0-3 回归测试位置
+
+#### 非目标
+
+- 未实现 resume / §8 POC（已结案 No-Go）
+- 未开启动态超时 / 历史「仅失败」筛选（v5.16 规格锁定不做）
+- 未做 L-11 APK 真机构建
+- 未做需求文档/UI 原型图变更
+- 勿提交 `cookies.txt`
+
+#### 文档
+
+- 4 份分维度报告：`docs/review-v5.19-adversarial-{security,correctness,performance,test-coverage}.md`
+- 主报告：`docs/review-v5.19-report.md`
+- AGENTS/CLAUDE → V110；路线图 README V51
+
 ## [v5.18.1] - 2026-07-20
 
 ### v5.18 对抗性短审 + v5.19 任务规划

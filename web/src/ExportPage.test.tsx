@@ -934,6 +934,21 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
       vi.useRealTimers();
     }
   });
+
+  // v5.19 P2-TC-9 回归：unmount 时必须调用 connectProgress 返回的 disconnect 函数，
+  // 否则 WS 订阅泄漏，组件卸载后仍接收推送触发 setState on unmounted component 警告。
+  it("v5.19: unmount 时调用 connectProgress 返回的 disconnect", async () => {
+    const disconnectSpy = vi.fn();
+    (api.connectProgress as unknown as ReturnType<typeof vi.fn>).mockReturnValue(disconnectSpy);
+    const { unmount } = render(<ExportPage projectId={5} canExport={true} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+    });
+    await waitFor(() => expect(api.connectProgress).toHaveBeenCalled());
+    expect(disconnectSpy).not.toHaveBeenCalled();
+    unmount();
+    expect(disconnectSpy).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("v5.16 pollIntervalForElapsed / resolveExportIdFromMsg", () => {

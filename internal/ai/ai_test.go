@@ -302,6 +302,49 @@ func TestTopTransforms(t *testing.T) {
 	}
 }
 
+// TestTopTransformsZeroAndNegative v5.19 P2-TC-3 回归：n=0 返回空 slice，n=-1 不 panic。
+// 旧实现 n=-1 时 `make([]string, -1)` 会触发 runtime error: makeslice: len out of range。
+func TestTopTransformsZeroAndNegative(t *testing.T) {
+	stats := PatternStats{
+		TransformDist: map[string]int{"rotation": 5, "scale": 3},
+	}
+	// n=0 应返回空 slice（合法行为，原实现已支持）
+	top0 := TopTransforms(stats, 0)
+	if len(top0) != 0 {
+		t.Errorf("TopTransforms(n=0) should return empty slice, got %v", top0)
+	}
+	// n=-1 不应 panic，应防御性返回空 slice
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("TopTransforms(n=-1) panicked: %v", r)
+		}
+	}()
+	topNeg := TopTransforms(stats, -1)
+	if len(topNeg) != 0 {
+		t.Errorf("TopTransforms(n=-1) should return empty slice, got %v", topNeg)
+	}
+}
+
+// TestClipDurationSecZeroFPSFallback v5.19 P2-TC-1 回归：FrameFPS<=0 时回退到 30 fps。
+// 旧实现仅通过 TestAnalyzeActionPatterns 间接覆盖（frame_fps=30），未独立验证回退分支。
+func TestClipDurationSecZeroFPSFallback(t *testing.T) {
+	// FrameFPS=0 时回退 30：30 帧 / 30 fps = 1.0s
+	got := clipDurationSec(store.Clip{InFrame: 0, OutFrame: 30, FrameFPS: 0})
+	if got != 1.0 {
+		t.Errorf("clipDurationSec(FrameFPS=0) = %v, want 1.0 (fallback to 30fps)", got)
+	}
+	// FrameFPS=-1（异常值）同样回退 30
+	gotNeg := clipDurationSec(store.Clip{InFrame: 0, OutFrame: 60, FrameFPS: -1})
+	if gotNeg != 2.0 {
+		t.Errorf("clipDurationSec(FrameFPS=-1) = %v, want 2.0 (fallback to 30fps)", gotNeg)
+	}
+	// FrameFPS=60 正常路径：60 帧 / 60 fps = 1.0s
+	gotNormal := clipDurationSec(store.Clip{InFrame: 0, OutFrame: 60, FrameFPS: 60})
+	if gotNormal != 1.0 {
+		t.Errorf("clipDurationSec(FrameFPS=60) = %v, want 1.0", gotNormal)
+	}
+}
+
 // TestAnalyzeActionPatternsCached 验证第二次调用命中缓存返回相同结果，且不反映缓存写入后的新增数据 (H-2)
 func TestAnalyzeActionPatternsCached(t *testing.T) {
 	st, _ := store.Open(":memory:")
