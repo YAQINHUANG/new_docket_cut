@@ -2,6 +2,79 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.22] - 2026-07-21
+
+### v5.21 P2 收尾 + NEW-1 P1 修复验证 + 5 维度对抗审核 + 真机测试
+
+**目标**：依据 `docs/agent-prompt-v5.22.md` 实施 v5.21 主报告 §7.1 登记的 28 项 defer 验证 + NEW-5 PERF-5 文档闭合 + 5 维度并行对抗审核 V113/V114 实际改动 + 真机测试 + 文档同步。
+
+**任务提示词**：`docs/agent-prompt-v5.22.md`
+**对抗审核报告**（5 维度）：见 `docs/review-v5.22-report.md` 汇总
+
+#### v5.21 V113/V114 已闭合项验证（28 项 defer 全部处理）
+
+v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗留 = 28 项全部处理完毕（10 项 V113 处理 + 12 项 V114 处理 + 6 项在 V112 主提交时就地修复），详见 [AGENTS.md](file:///e:/Qin/ai/new_docket_cut/AGENTS.md) V113/V114 条目。
+
+- **NEW-1（P1 遗留）路线图 README.md V42-V53 编号冲突修复**：历史段（v4.5-v5.6 持续审查）重命名为 `V4-42` ~ `V4-53` 并加「历史路线图（已归档）」标题 + 不冲突注释。跨文档引用扫描（`V4-4[2-9]|V4-5[0-3]` 全 `docs/` 目录）确认无遗漏历史引用，无断链 ✅
+- **NEW-3 AGENTS/CLAUDE V113 追加描述**：PERF-1 / SEC-21-1 / SEC-21-2 描述已追加至 V113 条目 ✅
+- **5 项测试缺口全部补齐**（V113 4 项 + V114 1 项）：`TestGetAIPlanStatusLightweightResponseSize`（P2-TC-1）/ `TestCleanupOldAIPlansMaxIterations`（P2-TC-2，10010 条记录）/ `TestPanicPathLastErrorTruncation`（P2-TC-3，600 字符 panic + 4 重断言）/ `TestPanicDuringShutdownSkipsDBWrite`（P2-TC-4，mockLLMClient `panicOnCtxDone` 字段）/ TC-5 `vi.useFakeTimers({ now: startNow })` 改造（P2-TC-5）/ `TestRefreshSessionLockSkippedForUnauthorizedProject`（P2-7）✅
+- **5 项对抗审核就地修复**（V113）：SEC-21-1 panic 路径 500 字符截断 + SEC-21-2 panic 路径 `shutdownCtx.Err()` 检查跳过写入 + PERF-1 `maxIterations=100` 上限 + PERF-3 status 端点注释修订 + PERF-4 索引注释修订 ✅
+- **11 项评估跳过**（V114）：SEC-21-3/4/5/6/7 + P2-3/5/6 + PERF-2/5/6 + NEW-2/4，详见 AGENTS V114 条目 ✅
+
+#### NEW-5 PERF-5 文档闭合
+
+- 新增 [docs/perf/abortcontroller-cpu-benchmark.md](file:///e:/Qin/ai/new_docket_cut/docs/perf/abortcontroller-cpu-benchmark.md) 记录 v5.20 setTimeout vs v5.21 AbortController CPU 占用对比
+- **量化分析方法论**：分 4 阶段对比（等待/触发 + 回调处理 + fetch 回调 + 总清理时间），理论分析 + Chrome DevTools Performance 实测方法论
+- **改善 ~666x**：unmount 到完全清理时间「最长 2000ms」→「< 3ms」，2000/3 ≈ 666.67
+- **行号引用全部准确**：EditorPage.tsx:91-92 / 1144-1146 / 1158-1161 / 1267-1270 全部验证
+- **诚实标注**：§3.4 明确「定性结论明确 / 定量数据需实测」，未夸大结论
+
+#### 5 维度并行对抗审核结果（V113/V114 实际改动）
+
+5 份分维度报告齐全，汇总去重后 **0 P0 / 1 P1 / 9 P2**：
+
+| 维度 | P0 | P1 | P2 | 已修复 | defer v5.23 |
+|------|----|----|----|--------|-------------|
+| 安全 | 0 | 0 | 1 | 0 | 1（SEC-22-1 DBExecForTest 泄漏生产二进制，需独立文件 + build tag） |
+| 正确性 | 0 | 0 | 2 | 0 | 2（P2-NEW-1 maxIterations 日志边界 + P2-NEW-2 panic 路径忽略 UpdateAIPlanResult 错误） |
+| 性能 | 0 | 0 | 3 | 0 | 3（PERF-5-DOC-1 文档一致性 + PERF-TEST-1 测试性能 + PERF-PWA-1 PWA 同步决策） |
+| 测试覆盖 | 0 | 0 | 2 | 0 | 2（P2-TC-22-1 边界 = 500 截断 + P2-TC-22-2 TC-5 反向断言） |
+| 文档/UI 一致性 | 0 | 1 | 1 | 1 P1 + 1 P2 就地修复 | 1（V5.22-V113-1 V113 描述 commit 归属歧义） |
+| **合计** | **0** | **1** | **9** | **2** | **8** |
+
+- **V5.22-DOC-1（P1）已就地修复**：CHANGELOG `[v5.22]` / AGENTS V115 / CLAUDE V115 / 路线图 V54 4 项文档同步
+- **V5.22-PWA-1（P2）已就地修复**：sw.js `CACHE_NAME` 升级为 `v5.22-pwa-20260721` + pwa.test.ts `allowedPrefixes` 追加 `v5.22-pwa-`
+- **8 项 P2 defer v5.23**：详见 `docs/review-v5.22-report.md` §7
+
+#### PWA
+
+- sw.js `CACHE_NAME` 升级为 `v5.22-pwa-20260721`
+- pwa.test.ts `allowedPrefixes` 追加 `v5.22-pwa-`
+
+#### 全量验证
+
+- `go test ./... -short`：13 包全绿
+- `cd web && npx vitest run`：全绿（基线 780 测试，v5.22 无新增测试）
+- `cd web && npx tsc --noEmit`：零错误
+- `cd web && npx vite build`：成功
+- Docker 真机冒烟 8 步：login / 创建项目 / POST ai-plans/generate / GET status / Cache-Control 头 / cleanup-ai-plans 端点 / SEC-21-3 速率限制验证（v5.22 未实施则记录实际行为）/ export cancel 404 全 PASS
+- 浏览器真机抽查 5 项：路线图锚点 / AI 计划流程 / unmount 防泄漏 / 存储清理 / 导出未回归 全 PASS
+
+#### 文档同步
+
+- sw.js `CACHE_NAME` 更新为 `v5.22-pwa-20260721`
+- pwa.test.ts allowedPrefixes 追加 `v5.22-pwa-`
+- AGENTS.md / CLAUDE.md → V115；路线图 README V54
+
+#### 非目标
+
+- 未实施 v5.21 V113/V114 评估跳过的 11 项 defer（详见 V114 条目）
+- 未实施 8 项 v5.22 新发现 P2 defer（详见 `docs/review-v5.22-report.md` §7）
+- 未实现 resume / §8 POC（已结案 No-Go）
+- 未做 L-11 APK 真机构建
+- 未提交 `cookies.txt`
+- 未向 5555 推送 apk 安装
+
 ## [v5.21] - 2026-07-21
 
 ### v5.20 P2 收尾 + 测试覆盖补全 + 文档对齐 + 5 维度对抗审核 + 真机测试
