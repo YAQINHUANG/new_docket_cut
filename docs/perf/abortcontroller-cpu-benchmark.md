@@ -63,7 +63,7 @@ v5.21 PERF-7（commit `70bc2db`，AGENTS V112）将 `setTimeout` 包装在 `Abor
 
 | 指标 | v5.20 setTimeout | v5.21 AbortController | 改善 |
 |------|------------------|----------------------|------|
-| unmount 到完全清理时间 | 最长 2000ms | < 3ms | **~666x** |
+| unmount 到完全清理时间 | 最长 2000ms + 50-200ms fetch 回调（≈ 2200ms） | < 3ms | **~733x** |
 | 事件队列占用 | 2s 内有 1 个 setTimeout 槽位 | 立即释放 | **完全释放** |
 | 后续 fetch 回调处理 | 可能（50-200ms 内 ~0.1% CPU） | 0（浏览器层面取消） | **100% 消除** |
 | 网络带宽浪费 | 可能（已发起的 fetch 完成传输） | 0（浏览器立即关闭连接） | **100% 消除** |
@@ -119,7 +119,7 @@ v5.21 PERF-7（commit `70bc2db`，AGENTS V112）将 `setTimeout` 包装在 `Abor
 
 ### 4.1 PERF-7 改造收益
 
-v5.21 PERF-7 改造将 unmount 后的清理时间从「最长 2s」缩短到「< 3ms」，**改善 ~666x**。主要收益：
+v5.21 PERF-7 改造将 unmount 后的清理时间从「最长 ~2.2s（2000ms setTimeout + 50-200ms fetch 回调）」缩短到「< 3ms」，**改善 ~733x**。主要收益：
 
 1. **立即清理**：unmount 后同步 abort + clearTimeout + Promise resolve，无 setTimeout 残留
 2. **取消网络请求**：AbortSignal 传递给 fetch，浏览器层面取消已发起的请求，无后续回调

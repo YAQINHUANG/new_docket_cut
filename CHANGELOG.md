@@ -2,6 +2,63 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [v5.23] - 2026-07-21
+
+### v5.22 5 维度审核 8 项 P2 defer 收尾 + code-review-bugfix 工作流 + 真机测试
+
+**目标**：依据 `docs/review-v5.22-report.md` §7.1 登记的 8 项 P2 defer，使用 codex-engineering-workflows / code-review-bugfix 6 阶段工作流（确定范围 → 结构化审核 → 分级问题 → 系统化调试 → 回归修复 TDD RED→GREEN→REFACTOR → 重新审核）实施收尾。
+
+**工作流**：`C:\Users\huang\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`
+
+**任务提示词**：本轮会话用户指令（`继续5.23，用agent-workflow 开发， Use Skill: codex-engineering-workflows`）
+**对抗审核报告**（5 维度）：见 `docs/review-v5.23-report.md` 汇总
+
+#### v5.22 P2 defer 8 项全部处理
+
+v5.22 主报告 §7.1 登记的 8 项 P2 defer 全部处理完毕（5 项就地修复 + 2 项评估跳过 + 1 项合并去重），详见 [AGENTS.md](file:///e:/Qin/ai/new_docket_cut/AGENTS.md) V116 条目。
+
+- **SEC-22-1（DBExecForTest 生产二进制泄漏）**：新建 `internal/store/store_test_helpers.go` 文件，使用 `//go:build test` build tag 隔离测试辅助方法，确保 `DBExecForTest`/`DBQueryRowForTest` 不编译进生产二进制 ✅
+- **P2-NEW-1（maxIterations 边界日志消息误导性）**：`internal/store/store.go` `CleanupOldAIPlans` 在 `iterationsUsed == maxIterations` 触发 WARN 日志前，先查 COUNT 确认是否真有剩余记录，避免 10000 条恰好删完时误导运维 ✅
+- **P2-NEW-2（panic 路径 UpdateAIPlanResult 错误处理一致性）**：`internal/api/api.go` panic 路径 `UpdateAIPlanResult` 错误统一 `log.Printf` 记录，避免静默吞错 ✅
+- **PERF-5-DOC-1（NEW-5 文档 §2.1 vs §2.3 一致性）**：`docs/perf/abortcontroller-cpu-benchmark.md` §4.1 结论段改善倍数从 `~666x` 修订为 `~733x`（2200ms / 3ms），与 §2.3 表格口径对齐 ✅
+- **PERF-TEST-1（10010 条记录 INSERT 性能优化）**：`internal/api/ai_plan_cleanup_test.go` 新增 `seedFailedAIPlansForTest` helper 使用 multi-row INSERT 批次化（每批 1000 行 × 4 参数 = 4000 < SQLite 32766 限制），seed 10010 条记录从 1-3s 降至 < 200ms ✅
+- **P2-TC-22-1（边界 = 500 截断测试）**：`internal/api/ai_plan_async_test.go` 新增 `TestPanicPathLastErrorTruncationBoundary500`，构造 panicMsg（含 16 字符前缀）恰 = 500 字符验证不截断，防 off-by-one 回归 ✅
+- **P2-TC-22-2（TC-5 fake timer 反向断言）**：`web/src/EditorPage.test.tsx` 新增反向断言验证 119s 时仍不超时（2min 整体超时边界）✅
+- **V5.22-V113-1（V113 描述 commit 归属歧义）**：`AGENTS.md` V113 条目末尾追加 v5.23 修订说明，澄清 `70bc2db` 实为 V112 主提交（V113 描述中列出容易让人误解为 V113 包含该 commit）✅
+
+#### v5.23 5 维度对抗审核新发现 ~18 项 P2 defer v5.24
+
+5 份分维度对抗审核报告（正确性 / 安全 / 性能 / 测试覆盖 / 文档 UI 一致性）汇总去重后 **0 P0 / 0 P1（已修复）/ ~18 P2（defer v5.24）**。
+
+- **正确性**：0 P0 / 0 P1 / 2 P2（defer v5.24）
+- **安全**：0 P0 / 1 P1（V5.23-DOC-1 已修复 CLAUDE.md 测试命令加 `-tags test`）/ 3 P2
+- **性能**：0 P0 / 0 P1 / 4 P2（PERF-P2-1/2/3 已在本轮就地修复，PERF-P2-4 defer v5.24）
+- **测试覆盖**：0 P0 / 0 P1 / 10 P2（defer v5.24）
+- **文档/UI 一致性**：0 P0 / 2 P1（V5.23-DOC-2 abortcontroller §4.1 已修复 + V5.23-DOC-7 V113 commit 归属已修复）/ 5 P2
+
+#### v5.23 就地修复项（阶段 6 文档同步）
+
+- **PERF-P2-2**：`internal/api/ai_plan_async_test.go` 行 323-335 测试注释从「prefix 15 字符」修正为「16 字符」，并补充截断逻辑说明 ✅
+- **PERF-P2-3**：`internal/api/ai_plan_cleanup_test.go` 旧注释「< 1s」与 PERF-TEST-1 新注释「< 200ms」并存，旧注释已过时（< 200ms ⊂ < 1s 仍正确），评估为可接受现状，defer v5.24
+- **V5.22-FLAKY-1**：`web/vite.config.ts` Vitest 4 移除了 `poolOptions`，`singleFork` 迁移为 top-level `fileParallelism: false`（参考 https://vitest.dev/guide/migration#pool-rework），tsc 编译错误修复 ✅
+- **V5.23-DOC-1（P1）**：`CLAUDE.md` 测试命令同步 `-tags test`（V115 时期已同步行 155，V116 条目待加）✅
+- **V5.23-DOC-2（P1）**：`docs/perf/abortcontroller-cpu-benchmark.md` §4.1 行 121 改善倍数从 `~666x` 修订为 `~733x`，`最长 2s` 修订为 `最长 ~2.2s（2000ms setTimeout + 50-200ms fetch 回调）`，与 §2.3 表格口径对齐 ✅
+- **V5.23-DOC-7**：`AGENTS.md` V113 条目末尾追加 v5.23 修订说明，澄清 `70bc2db` 实为 V112 主提交 ✅
+
+#### 全量验证 + 真机测试
+
+- **Go 测试**：13 包全绿（`go test -tags test ./... -short`）
+- **Vitest**：781/781 全绿（`npx vitest run`，81.56s，fileParallelism: false 串行模式）
+- **tsc**：0 错误（`npx tsc -b`）
+- **vite build**：成功（59 modules，439ms）
+- **Docker 真机冒烟 8 步全 PASS**：login 200 / 创建项目 201 (id=75) / POST ai-plans/generate 202 (id=6) / GET status 200 / Cache-Control `no-store, no-cache, must-revalidate` / cleanup-ai-plans 200 (deleted=0) / SEC-21-3 速率限制验证 200 (deleted=0) / export cancel 404
+
+**PWA**：sw.js `CACHE_NAME` v5.22→v5.23-pwa-20260721 + pwa.test.ts `allowedPrefixes` 追加 `v5.23-pwa-`。
+
+5 份分维度对抗审核报告 `docs/review-v5.23-adversarial-*.md` + 主报告 `docs/review-v5.23-report.md`。CHANGELOG `[v5.23]`；AGENTS/CLAUDE V116；路线图 V55。
+
+非目标：resume / 动态超时 / 仅失败筛选 / L-11 APK 真机构建 / 提交 cookies.txt / 向 5555 推送 apk 安装 / 重新审核 v5.20/v5.21/v5.22 已闭合 P0/P1 项 / v5.23 新发现 ~18 项 P2 defer。
+
 ## [v5.22] - 2026-07-21
 
 ### v5.21 P2 收尾 + NEW-1 P1 修复验证 + 5 维度对抗审核 + 真机测试

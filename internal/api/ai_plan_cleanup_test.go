@@ -190,20 +190,14 @@ func TestCleanupAIPlansEndpointPendingKept(t *testing.T) {
 //   - 日志含 "reached maxIterations" WARN 提示
 //   - 数据库中仍有 10 条 failed 记录未删除
 //
-// 该测试在内存 SQLite 中执行，事务批量 INSERT 10010 条记录 < 1s。
+// 该测试在内存 SQLite 中执行，v5.23 PERF-TEST-1 multi-row INSERT 10010 条记录 < 200ms。
 func TestCleanupOldAIPlansMaxIterations(t *testing.T) {
 	st, _ := store.Open(":memory:")
 	// 先创建一个 project，满足 ai_plans.project_id 外键约束
 	st.DBExecForTest("INSERT INTO projects(id, name) VALUES(1, 'test')")
 	pid := int64(1)
-	// 预置 10010 条过期 failed 记录（批量事务加速）
-	st.DBExecForTest("BEGIN")
-	for i := 0; i < 10010; i++ {
-		st.DBExecForTest(
-			"INSERT INTO ai_plans(project_id,plan_json,status,last_error,created_at) VALUES(?,?,?,?,'2020-01-01 00:00:00')",
-			pid, `{"v":1}`, "failed", "")
-	}
-	st.DBExecForTest("COMMIT")
+	// v5.23 PERF-TEST-1: 改用 multi-row INSERT 加速预置（原 for 循环单条 INSERT 1-3s → multi-row < 200ms）
+	seedFailedAIPlansForTest(t, st, pid, 10010)
 
 	// 捕获日志验证 WARN 提示
 	var logBuf strings.Builder
@@ -251,4 +245,96 @@ func newTestServerWithStoreDeps(t *testing.T, st *store.Store, hash []byte) *htt
 	}))
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+// TestCleanupOldAIPlansExact10000Boundary v5.23 P2-NEW-1：
+// 验证 maxIterations 边界日志 bug——恰好 10000 条记录（100 批 * 100 条）时，
+// 循环跑满 100 次（iterationsUsed == maxIterations == 100），最后一次 n=100 != 0 不 break，
+// 但实际数据库剩余 0 条。当前代码（store.go:2178-2179）仅检查 iterationsUsed == maxIterations
+// 就打 WARN 日志 "remaining records will be cleaned next run"，误导运维以为有剩余记录。
+//
+// 防回归：修复后应在打 WARN 前检查最后一次 n 是否为 0，或额外查 COUNT；
+// 若仅删除日志而不修复边界判断，会丢失 maxIterations 真正触发时的运维提示。
+//
+// 构造方式：预置恰好 10000 条过期 failed 记录，调用 CleanupOldAIPlans(0)。
+// 核心断言：
+//   - deleted == 10000（100 批全部删除成功）
+//   - remaining == 0（数据库无剩余）
+//   - 日志不包含 "remaining records will be cleaned next run"（实际剩余 0 条时不应误导）
+func TestCleanupOldAIPlansExact10000Boundary(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	// 先创建一个 project，满足 ai_plans.project_id 外键约束
+	st.DBExecForTest("INSERT INTO projects(id, name) VALUES(1, 'test')")
+	pid := int64(1)
+	// v5.23 PERF-TEST-1: 改用 multi-row INSERT 加速预置（原 for 循环单条 INSERT 1-3s → multi-row < 200ms）
+	// 预置恰好 10000 条过期 failed 记录
+	seedFailedAIPlansForTest(t, st, pid, 10000)
+
+	// 捕获日志验证 WARN 提示
+	var logBuf strings.Builder
+	origOut := log.Writer()
+	origFlags := log.Flags()
+	log.SetOutput(&logBuf)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(origOut)
+		log.SetFlags(origFlags)
+	})
+
+	deleted, err := st.CleanupOldAIPlans(0)
+	if err != nil {
+		t.Fatalf("CleanupOldAIPlans error: %v", err)
+	}
+	// 核心断言 1：100 批全部删除成功
+	if deleted != 10000 {
+		t.Fatalf("exact 10000 boundary: want deleted=10000, got %d", deleted)
+	}
+	// 核心断言 2：数据库无剩余
+	var remaining int
+	row := st.DBQueryRowForTest("SELECT COUNT(*) FROM ai_plans WHERE status='failed' AND project_id=?", pid)
+	if err := row.Scan(&remaining); err != nil {
+		t.Fatalf("query remaining: %v", err)
+	}
+	if remaining != 0 {
+		t.Fatalf("exact 10000 boundary: want remaining=0, got %d (all should be deleted)", remaining)
+	}
+	// 核心断言 3：实际剩余 0 条时，日志不应包含 "remaining records will be cleaned next run"
+	// v5.23 P2-NEW-1 修复：原代码 iterationsUsed == maxIterations 即打 WARN，未检查是否真有剩余，
+	// 误导运维以为有剩余记录。修复后查 COUNT 确认 remaining > 0 才打 WARN。
+	logStr := logBuf.String()
+	if strings.Contains(logStr, "remaining records will be cleaned next run") {
+		t.Fatalf("P2-NEW-1: log should NOT contain 'remaining records will be cleaned next run' "+
+			"when actual remaining=0, but got: %s", logStr)
+	}
+}
+
+// seedFailedAIPlansForTest v5.23 PERF-TEST-1: multi-row INSERT 加速预置大量过期 failed 记录。
+// 原 for 循环单条 INSERT 10010 条耗时 1-3s，改用每批 1000 行 multi-row VALUES 后 < 200ms。
+// 事务包裹确保原子性，失败时回滚。
+func seedFailedAIPlansForTest(t *testing.T, st *store.Store, pid int64, count int) {
+	t.Helper()
+	st.DBExecForTest("BEGIN")
+	const insertBatch = 1000 // 每批 1000 行，1000*4=4000 参数 < SQLite 32766 限制
+	for start := 0; start < count; start += insertBatch {
+		end := start + insertBatch
+		if end > count {
+			end = count
+		}
+		rows := end - start
+		// 构造 multi-row VALUES 占位符：每行 "(?,?,?,?,'2020-01-01 00:00:00'),"
+		placeholders := strings.Repeat("(?,?,?,?,'2020-01-01 00:00:00'),", rows)
+		placeholders = placeholders[:len(placeholders)-1] // 去掉末尾逗号
+		args := make([]interface{}, 0, rows*4)
+		for j := 0; j < rows; j++ {
+			args = append(args, pid, `{"v":1}`, "failed", "")
+		}
+		if err := st.DBExecForTest(
+			"INSERT INTO ai_plans(project_id,plan_json,status,last_error,created_at) VALUES "+placeholders,
+			args...,
+		); err != nil {
+			st.DBExecForTest("ROLLBACK")
+			t.Fatalf("seedFailedAIPlansForTest: multi-row INSERT failed at start=%d: %v", start, err)
+		}
+	}
+	st.DBExecForTest("COMMIT")
 }

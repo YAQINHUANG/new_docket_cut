@@ -321,7 +321,8 @@ func TestPanicPathLastErrorTruncation(t *testing.T) {
 		t.Fatalf("panic recovery: final status want failed got %s", plan.Status)
 	}
 	// SEC-21-1 核心断言：last_error 应截断至 500 字符 + "...(truncated)" = 514 字符
-	// 前缀 "internal panic: " (15 字符) + 截断后的 message
+	// 前缀 "internal panic: " (16 字符) + 截断后的 message (484 字符) = 500 字符
+	// v5.23 PERF-P2-2: 修正注释——前缀实际 16 字符（非 15），截断作用于 panicMsg 整体（含前缀）
 	expectedPrefix := "internal panic: "
 	if !strings.HasPrefix(plan.LastError, expectedPrefix) {
 		t.Fatalf("last_error should start with %q, got: %s", expectedPrefix, plan.LastError)
@@ -329,14 +330,89 @@ func TestPanicPathLastErrorTruncation(t *testing.T) {
 	if !strings.HasSuffix(plan.LastError, "...(truncated)") {
 		t.Fatalf("last_error should end with '...(truncated)', got length=%d", len(plan.LastError))
 	}
-	// 总长度限制：prefix(15) + 截断 message(500) + 后缀(14) = 529 字符
-	// 允许 <= 529（截断阈值可能微调），但严格 < 600（原始长度）
+	// 总长度限制：截断 panicMsg(500，含前缀 16 + message 484) + 后缀(14) = 514 字符
+	// 允许 <= 529（历史宽松上界，实际最坏 514），但严格 < 600（原始长度）
 	if len(plan.LastError) >= len(longPanicMsg) {
 		t.Fatalf("last_error should be truncated, got length=%d (>= original %d)",
 			len(plan.LastError), len(longPanicMsg))
 	}
 	if len(plan.LastError) > 529 {
 		t.Fatalf("last_error too long after truncation: got %d, want <= 529", len(plan.LastError))
+	}
+}
+
+// TestPanicPathLastErrorTruncationBoundary500 v5.23 P2-TC-22-1：
+// 验证 SEC-21-1 截断逻辑边界——panicMsg（含 "internal panic: " 前缀）恰好 = 500 字符时不截断。
+// 防回归：若截断条件误改为 >= 500（off-by-one），500 字符 message 会被错误截断，
+// 但当前 600 字符测试不会发现（仍满足 > 500 触发截断）。
+// 截断逻辑在 api.go:5985-5986: if len(panicMsg) > 500（严格大于）。
+// 注意："internal panic: " 是 16 字符（i-n-t-e-r-n-a-l-空格-p-a-n-i-c-:-空格），非 15 字符。
+func TestPanicPathLastErrorTruncationBoundary500(t *testing.T) {
+	// 构造 panicMsg 使含前缀 "internal panic: "（16 字符）后恰 = 500 字符
+	// 即 panic 原始 message = 500 - 16 = 484 字符
+	boundaryMsg := strings.Repeat("B", 484)
+	mock := &mockLLMClient{
+		panicMsg: boundaryMsg,
+	}
+	srv, st := testServerWithLLM(t, mock)
+	_ = st
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+
+	r := post(fmt.Sprintf("/projects/%d/ai-plans/generate", proj.ID), `{}`)
+	if r.StatusCode != http.StatusAccepted {
+		t.Fatalf("generate want 202 got %d", r.StatusCode)
+	}
+	var resp struct {
+		ID     int64  `json:"id"`
+		Status string `json:"status"`
+	}
+	json.NewDecoder(r.Body).Decode(&resp)
+
+	// 轮询等待 goroutine recover 将 status 升级为 'failed'（最多 5s）
+	deadline := time.Now().Add(5 * time.Second)
+	var plan store.AIPlan
+	for time.Now().Before(deadline) {
+		g, _ := client.Get(apiURL(fmt.Sprintf("/projects/%d/ai-plans/%d", proj.ID, resp.ID)))
+		if g == nil || g.StatusCode != http.StatusOK {
+			if g != nil {
+				g.Body.Close()
+			}
+			t.Fatalf("GET /ai-plans/:pid want 200 got nil or status=%v", g)
+		}
+		json.NewDecoder(g.Body).Decode(&plan)
+		g.Body.Close()
+		if plan.Status != "generating" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if plan.Status != "failed" {
+		t.Fatalf("panic recovery: final status want failed got %s", plan.Status)
+	}
+	// 核心断言：恰 500 字符时不截断，last_error 应 = "internal panic: " + 484 'B' = 500 字符
+	expectedPrefix := "internal panic: "
+	if !strings.HasPrefix(plan.LastError, expectedPrefix) {
+		t.Fatalf("last_error should start with %q, got: %s", expectedPrefix, plan.LastError)
+	}
+	// 不应含截断后缀
+	if strings.HasSuffix(plan.LastError, "...(truncated)") {
+		t.Fatalf("last_error should NOT be truncated at boundary=500, but got '...(truncated)' suffix, length=%d", len(plan.LastError))
+	}
+	// 总长度应恰 = 500（prefix 16 + message 484）
+	if len(plan.LastError) != 500 {
+		t.Fatalf("last_error at boundary=500: want length=500 (prefix 16 + msg 484), got %d", len(plan.LastError))
 	}
 }
 

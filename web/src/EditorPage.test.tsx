@@ -778,6 +778,51 @@ describe("EditorPage AI 计划 (L-06)", () => {
     // 按钮恢复可点击
     expect(screen.getByText("✨ 生成 AI 计划")).not.toBeDisabled();
   });
+
+  // v5.23 P2-TC-22-2: TC-5 反向断言——轮询接近 2min 但未超过 → 不显示超时文案
+  // TC-5 只验证推进 121s > 120s 触发超时，缺「推进 < 120s 不触发超时」反向断言。
+  // 防回归：若 deadline 误改为更短（如 119s 或 60s），TC-5 不会失败（121s 仍 > 119s/60s），
+  // 但本测试会在推进 119s 时提前看到超时文案而失败。
+  // 实施方式：先推进 119s 断言超时文案不存在，再推进 2s（总 121s）断言超时文案出现。
+  it("v5.23 P2-TC-22-2: 轮询接近 2min 但未超过 → 不显示超时文案（反向断言）", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockGenerateAIPlan.mockReset();
+    mockGenerateAIPlan.mockResolvedValue({ id: 22, status: "generating" });
+    // v5.21 PERF-4: 轻量端点始终返回 generating，让 deadline 唯一能终止循环
+    mockGetAIPlanLightweightStatus.mockReset();
+    mockGetAIPlanLightweightStatus.mockResolvedValue({ status: "generating" });
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+
+    // v5.21 P2-TC-5: 先在 real timers 下 findByText（避免 fake timers 卡 findByText）
+    const btn = await screen.findByText("✨ 生成 AI 计划");
+    // 固定起始时间，确保 deadline = start + 120000 确定性
+    const startNow = new Date("2026-07-21T00:00:00Z").getTime();
+    vi.useFakeTimers({ now: startNow });
+    await act(async () => { fireEvent.click(btn); });
+    expect(mockGenerateAIPlan).toHaveBeenCalledWith(1);
+
+    // 反向断言核心：推进 119s（< 120s deadline），不应触发超时
+    // 分两次推进避免单次大跳跃引发 microtask 队列堆积：60s + 59s = 119s
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(59000); });
+    // 关键反向断言：119s < 120s deadline，超时文案不应出现
+    expect(screen.queryByText(/AI 计划生成超时/)).toBeNull();
+    // 按钮仍应禁用（仍在 generating 中，文案为"生成中..."）
+    expect(screen.getByText("生成中...")).toBeDisabled();
+
+    // 再推进 2s（总 121s > 120s deadline），触发超时分支
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    // 切回 real timers 让 waitFor 正常工作
+    vi.useRealTimers();
+
+    // 正向断言：121s > 120s，超时文案应出现
+    await waitFor(() => expect(screen.getByText(/AI 计划生成超时/)).toBeInTheDocument());
+    expect(screen.getByText("✨ 生成 AI 计划")).not.toBeDisabled();
+  });
 });
 
 describe("EditorPage AI 建议气泡 (L-05)", () => {

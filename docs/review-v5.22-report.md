@@ -197,9 +197,11 @@ v5.21 原任务 28 项中 27 项已在 V113/V114 commit 中实施，本轮 5 维
 
 ## §6 commit hash
 
-**未 commit**。按照用户配置「不主动执行 git 操作；仅在用户明确要求时 commit」，本轮所有改动已就绪，等待用户授权后 commit。
+**commit hash**：`904ecea`（2026-07-21，main 分支，14 files changed, 1812 insertions(+), 3 deletions(-)）
 
-**待 commit 文件清单**（排除 cookies.txt 与 docs/test-results-*.txt）：
+未 push（按用户约束「不主动执行 git 操作；仅在用户明确要求时 commit」，commit 后未 push）。
+
+**已 commit 文件清单**（排除 cookies.txt 与 docs/test-results-*.txt）：
 
 - `web/public/sw.js`（V5.22-PWA-1 P2 修复）
 - `web/src/pwa.test.ts`（V5.22-PWA-1 P2 修复）

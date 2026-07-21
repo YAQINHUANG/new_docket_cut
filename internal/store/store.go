@@ -2175,27 +2175,31 @@ func (s *Store) CleanupOldAIPlans(keepDays int) (int, error) {
 		}
 	}
 	// v5.21 P2-4: 达到迭代上限时加 WARN 提示，便于运维发现异常库
+	// v5.23 P2-NEW-1 修复：iterationsUsed == maxIterations 不等价于「有剩余记录」。
+	// 恰好 10000 条记录（100 批 * 100 条）时循环跑满 100 次，最后一次 n=100 != 0 不 break，
+	// 但实际剩余 0 条。原日志 "remaining records will be cleaned next run" 误导运维。
+	// 修复：打 WARN 前查 COUNT 确认是否真有剩余，仅在 remaining > 0 时打 WARN。
 	if iterationsUsed == maxIterations {
-		log.Printf("CleanupOldAIPlans: reached maxIterations=%d (deleted=%d), remaining records will be cleaned next run", maxIterations, totalDeleted)
+		var remaining int
+		if qerr := s.db.QueryRow(`
+			SELECT COUNT(*) FROM ai_plans
+			WHERE status IN ('applied','rejected','failed')
+			  AND created_at < datetime('now', ?)`,
+			fmt.Sprintf("-%d days", keepDays)).Scan(&remaining); qerr == nil && remaining > 0 {
+			log.Printf("CleanupOldAIPlans: reached maxIterations=%d (deleted=%d), %d remaining records will be cleaned next run", maxIterations, totalDeleted, remaining)
+		} else if qerr != nil {
+			log.Printf("CleanupOldAIPlans: reached maxIterations=%d (deleted=%d), failed to query remaining: %v", maxIterations, totalDeleted, qerr)
+		}
+		// remaining == 0 时不打 WARN（恰好 10000 条删完，无剩余）
 	} else if totalDeleted > 0 {
 		log.Printf("CleanupOldAIPlans: completed in %d batches, deleted=%d", iterationsUsed, totalDeleted)
 	}
 	return totalDeleted, nil
 }
 
-// DBExecForTest v5.21 SEC-4 测试辅助：直接执行 SQL，绕过封装方法。
-// 仅用于测试修改 created_at 等内部字段（生产代码不应调用）。
-// 导出以便 api 包测试能从外部修改 store 内部状态。
-func (s *Store) DBExecForTest(query string, args ...interface{}) error {
-	_, err := s.db.Exec(query, args...)
-	return err
-}
-
-// DBQueryRowForTest v5.21 P2-TC-2 测试辅助：直接查询单行，绕过封装方法。
-// 仅用于测试断言内部状态（如剩余记录数）。生产代码不应调用。
-func (s *Store) DBQueryRowForTest(query string, args ...interface{}) *sql.Row {
-	return s.db.QueryRow(query, args...)
-}
+// v5.23 SEC-22-1: DBExecForTest/DBQueryRowForTest 已移至 store_test_helpers.go
+// （//go:build test build tag），防止编译进生产二进制。
+// 测试运行时需加 -tags test：go test -tags test ./... -short
 
 // ---- AI 建议 (L-05) ----
 

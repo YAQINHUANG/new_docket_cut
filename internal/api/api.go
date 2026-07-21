@@ -5985,7 +5985,11 @@ func (s *server) runAIPlanGeneration(projectID int64, planID int64, planInput ll
 			if len(panicMsg) > 500 {
 				panicMsg = panicMsg[:500] + "...(truncated)"
 			}
-			_ = s.d.Store.UpdateAIPlanResult(planID, "", "failed", panicMsg)
+			// v5.23 P2-NEW-2: 与其他 3 处路径（LLM 错误/marshal 失败/成功）一致，
+			// 记录 UpdateAIPlanResult 错误而非忽略，便于诊断 DB 写入失败。
+			if uerr := s.d.Store.UpdateAIPlanResult(planID, "", "failed", panicMsg); uerr != nil {
+				log.Printf("runAIPlanGeneration: UpdateAIPlanResult failed after panic (planID=%d): %v", planID, uerr)
+			}
 		}
 	}()
 	ctx, cancel := s.jobContext(90 * time.Second)
