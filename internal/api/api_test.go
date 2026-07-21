@@ -1696,6 +1696,7 @@ type mockLLMClient struct {
 	planError  error
 	delay      time.Duration // v5.20 P2-Perf-1: 模拟 LLM 调用耗时，默认 0 = 立即返回
 	panicMsg   interface{}   // v5.20 对抗审核 TC-1: 模拟 LLM panic，验证 runAIPlanGeneration 的 defer recover()
+	panicOnCtxDone bool      // v5.21 P2-TC-4: ctx 取消后 panic 而非返回 error，模拟 shutdown 期间 LLM 内部 panic
 }
 
 func (m *mockLLMClient) GeneratePlan(ctx context.Context, in llm.PlanInput) (llm.PlanOutput, error) {
@@ -1703,6 +1704,10 @@ func (m *mockLLMClient) GeneratePlan(ctx context.Context, in llm.PlanInput) (llm
 		select {
 		case <-time.After(m.delay):
 		case <-ctx.Done():
+			// v5.21 P2-TC-4: 模拟 shutdown 期间 LLM 内部 panic（如 ctx 取消后清理资源触发 nil 解引用）
+			if m.panicOnCtxDone && m.panicMsg != nil {
+				panic(m.panicMsg)
+			}
 			return llm.PlanOutput{}, ctx.Err()
 		}
 	}

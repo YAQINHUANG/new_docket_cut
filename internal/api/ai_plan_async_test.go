@@ -263,6 +263,83 @@ func TestGenerateAIPlanPanicRecovers(t *testing.T) {
 	}
 }
 
+// TestPanicPathLastErrorTruncation v5.21 P2-TC-3：
+// 验证 SEC-21-1 修复——panic 路径 last_error 应截断至 500 字符 + "...(truncated)" 后缀。
+// 防回归：若 panic 路径截断逻辑被移除，> 500 字符的 panic message 会原样写入 DB，
+// 可能撑爆 last_error 列（理论无上限，4MB LLM 响应体 + stack trace 风险）。
+// 与正常错误路径（行 5996-5998）的 500 字符截断保持一致。
+func TestPanicPathLastErrorTruncation(t *testing.T) {
+	// 构造 > 500 字符的 panic message（600 字符的 'A' 字符串）
+	longPanicMsg := strings.Repeat("A", 600)
+	mock := &mockLLMClient{
+		panicMsg: longPanicMsg,
+	}
+	srv, st := testServerWithLLM(t, mock)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+
+	r := post(fmt.Sprintf("/projects/%d/ai-plans/generate", proj.ID), `{}`)
+	if r.StatusCode != http.StatusAccepted {
+		t.Fatalf("generate want 202 got %d", r.StatusCode)
+	}
+	var resp struct {
+		ID     int64  `json:"id"`
+		Status string `json:"status"`
+	}
+	json.NewDecoder(r.Body).Decode(&resp)
+
+	// 轮询等待 goroutine recover 将 status 升级为 'failed'（最多 5s）
+	deadline := time.Now().Add(5 * time.Second)
+	var plan store.AIPlan
+	for time.Now().Before(deadline) {
+		g, _ := client.Get(apiURL(fmt.Sprintf("/projects/%d/ai-plans/%d", proj.ID, resp.ID)))
+		if g == nil || g.StatusCode != http.StatusOK {
+			if g != nil {
+				g.Body.Close()
+			}
+			t.Fatalf("GET /ai-plans/:pid want 200 got nil or status=%v", g)
+		}
+		json.NewDecoder(g.Body).Decode(&plan)
+		g.Body.Close()
+		if plan.Status != "generating" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if plan.Status != "failed" {
+		t.Fatalf("panic recovery: final status want failed got %s", plan.Status)
+	}
+	// SEC-21-1 核心断言：last_error 应截断至 500 字符 + "...(truncated)" = 514 字符
+	// 前缀 "internal panic: " (15 字符) + 截断后的 message
+	expectedPrefix := "internal panic: "
+	if !strings.HasPrefix(plan.LastError, expectedPrefix) {
+		t.Fatalf("last_error should start with %q, got: %s", expectedPrefix, plan.LastError)
+	}
+	if !strings.HasSuffix(plan.LastError, "...(truncated)") {
+		t.Fatalf("last_error should end with '...(truncated)', got length=%d", len(plan.LastError))
+	}
+	// 总长度限制：prefix(15) + 截断 message(500) + 后缀(14) = 529 字符
+	// 允许 <= 529（截断阈值可能微调），但严格 < 600（原始长度）
+	if len(plan.LastError) >= len(longPanicMsg) {
+		t.Fatalf("last_error should be truncated, got length=%d (>= original %d)",
+			len(plan.LastError), len(longPanicMsg))
+	}
+	if len(plan.LastError) > 529 {
+		t.Fatalf("last_error too long after truncation: got %d, want <= 529", len(plan.LastError))
+	}
+}
+
 // TestGenerateAIPlanTimeout v5.20 对抗审核 TC-2（P1）：
 // LLM mock delay=95s 超过 jobContext 90s timeout，goroutine 应被 ctx 取消，
 // status 升级为 'failed'，last_error 含 context deadline exceeded。

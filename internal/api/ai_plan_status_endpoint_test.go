@@ -17,6 +17,7 @@ package api
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"strconv"
@@ -129,5 +130,100 @@ func TestGetAIPlanStatusLightweightEndpointNotFound(t *testing.T) {
 	defer r.Body.Close()
 	if r.StatusCode != http.StatusNotFound {
 		t.Fatalf("not found plan want 404 got %d", r.StatusCode)
+	}
+}
+
+// TestGetAIPlanStatusLightweightResponseSize v5.21 P2-TC-1：
+// 验证 PERF-4 轻量端点响应体字节数 < 600 字节。
+// last_error 截断至 500 字符后，最坏响应体 = {"status":"failed","last_error":"<500 chars>"}
+// ≈ 15 (status) + 500 (last_error) + 引号/分隔符 ≈ 520 字节，上限 600 容错。
+// 防回归：若端点误返回完整 plan_json（4-20KB），断言失败。
+func TestGetAIPlanStatusLightweightResponseSize(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	srv := newTestServerWithStoreDeps(t, st, hash)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response {
+		r, _ := client.Get(apiURL(p))
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 构造 last_error = 500 字符的 failed 记录（最坏场景）
+	longError := strings.Repeat("E", 500)
+	failedID, _ := st.CreateAIPlanWithStatus(proj.ID, `{"v":1,"items":[]}`, "failed")
+	_ = st.UpdateAIPlanResult(failedID, "", "failed", longError)
+
+	r := get("/projects/" + strconv.FormatInt(proj.ID, 10) + "/ai-plans/" + strconv.FormatInt(failedID, 10) + "/status")
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("status want 200 got %d", r.StatusCode)
+	}
+	body, _ := io.ReadAll(r.Body)
+	r.Body.Close()
+
+	// 核心断言：响应体 < 600 字节（验证轻量性）
+	if len(body) >= 600 {
+		t.Fatalf("P2-TC-1: lightweight response too large: got %d bytes, want < 600 (body=%s)",
+			len(body), string(body))
+	}
+
+	// 验证关键字段存在
+	var resp map[string]json.RawMessage
+	if err := json.Unmarshal(body, &resp); err != nil {
+		t.Fatalf("invalid JSON: %v (body=%s)", err, string(body))
+	}
+	if _, ok := resp["plan_json"]; ok {
+		t.Errorf("P2-TC-1: response should NOT contain plan_json")
+	}
+	if string(resp["status"]) != `"failed"` {
+		t.Errorf("status want \"failed\", got %s", string(resp["status"]))
+	}
+}
+
+// TestRefreshSessionLockSkippedForUnauthorizedProject v5.21 P2-7：
+// 验证 refreshSessionLock 在 projectBelongsToUser 校验失败时不被调用。
+// 防回归：若 refreshSessionLock 在 projectBelongsToUser 之前调用，未授权用户可续期他人会话锁。
+func TestRefreshSessionLockSkippedForUnauthorizedProject(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	// 使用 fakeSessionLocker 捕获 Refresh 调用
+	fakeLocker := &fakeSessionLocker{}
+	srv := newTestServerWithStoreDepsAndLocker(t, st, hash, fakeLocker)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	get := func(p string) *http.Response {
+		r, _ := client.Get(apiURL(p))
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	// 预置一条 plan
+	planID, _ := st.CreateAIPlanWithStatus(proj.ID, `{"v":1,"items":[]}`, "pending")
+
+	// 用另一个项目 ID（不存在）访问 status 端点，应返回 404
+	r := get("/projects/999999/ai-plans/" + strconv.FormatInt(planID, 10) + "/status")
+	defer r.Body.Close()
+	if r.StatusCode != http.StatusNotFound {
+		t.Fatalf("unauthorized project want 404 got %d", r.StatusCode)
+	}
+
+	// 核心断言：refreshSessionLock 不应被调用（projectBelongsToUser 失败时直接 return）
+	if fakeLocker.refreshCount > 0 {
+		t.Fatalf("P2-7: refreshSessionLock should NOT be called for unauthorized project, but Refresh was invoked %d times (pid=999999)",
+			fakeLocker.refreshCount)
 	}
 }
