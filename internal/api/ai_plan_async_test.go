@@ -11,6 +11,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/cookiejar"
 	"strings"
@@ -21,9 +22,14 @@ import (
 	"videoeditor/internal/store"
 )
 
-// TestGenerateAIPlanReturns202Immediately v5.20 P2-Perf-1：
+// TestGenerateAIPlanReturns202Immediately v5.20 P2-Perf-1 + v5.21 TC-11 扩展：
 // 使用慢速 LLM mock（delay=2s）验证 POST /ai-plans/generate 在 < 1s 内返回 202 + {id, status:'generating'}。
 // 防回归：若 handler 仍同步等待 LLM，POST 会阻塞 2s+ 才返回。
+//
+// v5.21 TC-11 扩展：末尾追加轮询 GET 验证 final status='pending' + plan_json 含 items 数组，
+// 模拟「mock LLM 立即返回成功」场景，确保 goroutine 完成 LLM 调用后正确写入 plan_json 与 status='pending'。
+// 防回归：若 runAIPlanGeneration 漏写 status='pending' 升级或 plan_json 序列化失败被静默吞掉，
+// 前端会卡在 'generating' 永不进入可 apply 终态。
 func TestGenerateAIPlanReturns202Immediately(t *testing.T) {
 	mock := &mockLLMClient{
 		delay: 2 * time.Second, // 模拟慢速 LLM
@@ -64,6 +70,39 @@ func TestGenerateAIPlanReturns202Immediately(t *testing.T) {
 	}
 	if resp.Status != "generating" {
 		t.Fatalf("status want generating got %s", resp.Status)
+	}
+
+	// v5.21 TC-11: 末尾追加轮询验证 final status='pending' + plan_json 含 items。
+	// delay=2s + 容错 → 轮询超时设 5s，覆盖 goroutine 写 DB 的时间窗口。
+	deadline := time.Now().Add(5 * time.Second)
+	var plan store.AIPlan
+	for time.Now().Before(deadline) {
+		g, _ := client.Get(apiURL(fmt.Sprintf("/projects/%d/ai-plans/%d", proj.ID, resp.ID)))
+		// v5.21 TC-7: 强断言避免静默跳过
+		if g == nil || g.StatusCode != http.StatusOK {
+			if g != nil {
+				g.Body.Close()
+			}
+			t.Fatalf("GET /ai-plans/:pid want 200 got nil or status=%v", g)
+		}
+		json.NewDecoder(g.Body).Decode(&plan)
+		g.Body.Close()
+		if plan.Status != "generating" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if plan.Status != "pending" {
+		t.Fatalf("TC-11: final status want pending got %s (goroutine did not write 'pending'?)", plan.Status)
+	}
+	if plan.PlanJSON == "" {
+		t.Fatal("TC-11: plan_json should not be empty on success (marshal missing?)")
+	}
+	if !strings.Contains(plan.PlanJSON, "items") {
+		t.Fatalf("TC-11: plan_json should contain 'items' array, got: %s", plan.PlanJSON)
+	}
+	if plan.LastError != "" {
+		t.Errorf("TC-11: last_error should be empty on success, got: %s", plan.LastError)
 	}
 }
 
@@ -196,11 +235,17 @@ func TestGenerateAIPlanPanicRecovers(t *testing.T) {
 	var plan store.AIPlan
 	for time.Now().Before(deadline) {
 		g, _ := client.Get(apiURL(fmt.Sprintf("/projects/%d/ai-plans/%d", proj.ID, resp.ID)))
-		if g.StatusCode == 200 {
-			json.NewDecoder(g.Body).Decode(&plan)
-			if plan.Status != "generating" {
-				break
+		// v5.21 TC-7: 强断言避免静默跳过
+		if g == nil || g.StatusCode != http.StatusOK {
+			if g != nil {
+				g.Body.Close()
 			}
+			t.Fatalf("GET /ai-plans/:pid want 200 got nil or status=%v", g)
+		}
+		json.NewDecoder(g.Body).Decode(&plan)
+		g.Body.Close()
+		if plan.Status != "generating" {
+			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -263,11 +308,17 @@ func TestGenerateAIPlanTimeout(t *testing.T) {
 	var plan store.AIPlan
 	for time.Now().Before(deadline) {
 		g, _ := client.Get(apiURL(fmt.Sprintf("/projects/%d/ai-plans/%d", proj.ID, resp.ID)))
-		if g.StatusCode == 200 {
-			json.NewDecoder(g.Body).Decode(&plan)
-			if plan.Status != "generating" {
-				break
+		// v5.21 TC-7: 强断言避免静默跳过
+		if g == nil || g.StatusCode != http.StatusOK {
+			if g != nil {
+				g.Body.Close()
 			}
+			t.Fatalf("GET /ai-plans/:pid want 200 got nil or status=%v", g)
+		}
+		json.NewDecoder(g.Body).Decode(&plan)
+		g.Body.Close()
+		if plan.Status != "generating" {
+			break
 		}
 		time.Sleep(500 * time.Millisecond) // 长轮询间隔降低 DB 压力
 	}
@@ -378,5 +429,109 @@ func TestApplyAIPlanGenerating(t *testing.T) {
 	r := post(fmt.Sprintf("/projects/%d/ai-plans/%d/apply", proj.ID, planID), `{}`)
 	if r.StatusCode != http.StatusConflict {
 		t.Fatalf("apply generating plan want 409 got %d", r.StatusCode)
+	}
+}
+
+// TestGenerateAIPlanMarshalFailure v5.21 TC-9：
+// 注入 mockLLMClient 返回含 NaN 的 PlanOutput（json.Marshal 对 NaN/Inf 返回 "unsupported value" error），
+// 验证 runAIPlanGeneration (api.go:5974-5980) 的 marshal 失败分支：
+//   - status 升级为 'failed'（非 'pending'）
+//   - last_error 含 "marshal" 前缀（与代码 "marshal plan output: " 一致）
+//   - plan_json 留空（不写入部分序列化结果）
+//
+// 防回归：若 marshal 失败分支被误删，goroutine 会 panic 或 status 永久卡在 'generating'。
+func TestGenerateAIPlanMarshalFailure(t *testing.T) {
+	// NaN 让 json.Marshal 返回 "json: unsupported value: NaN" 错误
+	mock := &mockLLMClient{
+		planOutput: llm.PlanOutput{
+			Version: "1",
+			Items: []llm.PlanItem{
+				{Action: "split", AtSec: math.NaN()},
+			},
+		},
+	}
+	srv, _ := testServerWithLLM(t, mock)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 触发 AI 计划生成
+	r := post(fmt.Sprintf("/projects/%d/ai-plans/generate", proj.ID), `{}`)
+	if r.StatusCode != http.StatusAccepted {
+		t.Fatalf("generate want 202 got %d", r.StatusCode)
+	}
+	var resp struct {
+		ID     int64  `json:"id"`
+		Status string `json:"status"`
+	}
+	json.NewDecoder(r.Body).Decode(&resp)
+	r.Body.Close()
+	if resp.Status != "generating" {
+		t.Fatalf("initial status want generating got %s", resp.Status)
+	}
+
+	// 轮询等待 marshal 失败分支将 status 升级为 'failed'
+	deadline := time.Now().Add(5 * time.Second)
+	var plan store.AIPlan
+	for time.Now().Before(deadline) {
+		g, _ := client.Get(apiURL(fmt.Sprintf("/projects/%d/ai-plans/%d", proj.ID, resp.ID)))
+		// v5.21 TC-7: 强断言避免静默跳过
+		if g == nil || g.StatusCode != http.StatusOK {
+			if g != nil {
+				g.Body.Close()
+			}
+			t.Fatalf("GET /ai-plans/:pid want 200 got nil or status=%v", g)
+		}
+		json.NewDecoder(g.Body).Decode(&plan)
+		g.Body.Close()
+		if plan.Status != "generating" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if plan.Status != "failed" {
+		t.Fatalf("marshal failure: final status want failed got %s (marshal branch not triggered?)", plan.Status)
+	}
+	if !strings.Contains(plan.LastError, "marshal") {
+		t.Fatalf("last_error should contain 'marshal', got: %s", plan.LastError)
+	}
+	if plan.PlanJSON != "" {
+		t.Errorf("plan_json should be empty on marshal failure, got: %s", plan.PlanJSON)
+	}
+}
+
+// TestGetAIPlanStatusUnauth v5.21 TC-10：
+// 未登录（无 session cookie）直接 GET /api/projects/:id/ai-plans/:pid 应返回 401 Unauthorized。
+// 防回归：若 requireAuth 中间件被误从 authed 组移除，未登录用户可读到他人 plan 内容（敏感：含 LLM 生成策略）。
+// 注意：本测试不调 /login，使用全新 http.Client（无 cookiejar），模拟外部攻击者直接访问端点。
+func TestGetAIPlanStatusUnauth(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	// 登录态 client 仅用于预置数据（创建 project + plan），不参与 401 断言
+	jar, _ := cookiejar.New(nil)
+	authedClient := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	authedClient.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	var proj struct{ ID int64 }
+	presp, _ := authedClient.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
+	json.NewDecoder(presp.Body).Decode(&proj)
+	presp.Body.Close()
+	planID, _ := st.CreateAIPlanWithStatus(proj.ID, `{"v":1}`, "pending")
+
+	// 未登录 client：无 jar，无 cookie，直接 GET 端点
+	unauthClient := &http.Client{}
+	r, _ := unauthClient.Get(apiURL(fmt.Sprintf("/projects/%d/ai-plans/%d", proj.ID, planID)))
+	if r == nil {
+		t.Fatal("response is nil")
+	}
+	defer r.Body.Close()
+	if r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth GET want 401 got %d (requireAuth missing or bypassed?)", r.StatusCode)
 	}
 }

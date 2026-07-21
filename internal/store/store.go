@@ -298,6 +298,11 @@ func Open(path string) (*Store, error) {
 		FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 	)`)
 	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_ai_plans_project ON ai_plans(project_id)`)
+	// v5.21 SEC-4 + PERF-3: 复合索引加速 WHERE status='generating'（RecoverStaleGeneratingPlans）
+	// 与 CleanupOldAIPlans 的 status IN(...) AND created_at < ? 查询。
+	// v5.21 PERF-4 修订：原注释提及 CountActiveGeneratingPlans 不准确——该函数查询
+	// 条件为 project_id=? AND status='generating'，实际走 idx_ai_plans_project 索引。
+	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_ai_plans_status_created ON ai_plans(status, created_at)`)
 	// v5.20 P2-Perf-1: 旧库迁移——为已存在的 ai_plans 表添加 last_error 列
 	st.ensureColumn("ai_plans", "last_error", "TEXT NOT NULL DEFAULT ''")
 	st.ensureColumn("projects", "version", "INTEGER NOT NULL DEFAULT 0")
@@ -2126,6 +2131,52 @@ func (s *Store) CountActiveGeneratingPlans(projectID int64) (int, error) {
 		return 0, err
 	}
 	return n, nil
+}
+
+// CleanupOldAIPlans v5.21 SEC-4 + PERF-3: 清理过期的 ai_plans 终态记录。
+// 删除 status IN ('applied','rejected','failed') 且 created_at < now-keepDays*24h 的记录，
+// 保留 'pending'（用户可 apply 的活跃计划）和 'generating'（由 RecoverStaleGeneratingPlans 处理）。
+// 分批 LIMIT 100 删除，避免单次大事务锁表；循环至 affected=0 返回总删除数。
+// v5.21 PERF-1: 加 maxIterations=100 上限（最坏 10000 行）防异常库无限循环阻塞启动。
+// 启动期由 main.go 在 RecoverStaleGeneratingPlans 后调用一次（keepDays=7），
+// 也可通过 POST /api/storage/cleanup-ai-plans 手动触发。
+func (s *Store) CleanupOldAIPlans(keepDays int) (int, error) {
+	if keepDays < 0 {
+		keepDays = 0
+	}
+	totalDeleted := 0
+	// v5.21 PERF-1: 防御性迭代上限。10000 条终态记录已远超单项目合理量级；
+	// 异常情况（如外部脚本批量注入）下避免阻塞 main.go 启动或 HTTP 请求。
+	const maxIterations = 100
+	for i := 0; i < maxIterations; i++ {
+		// datetime('now', '-N days') 计算截止时间；LIMIT 100 分批避免锁表
+		res, err := s.db.Exec(`
+			DELETE FROM ai_plans
+			WHERE id IN (
+				SELECT id FROM ai_plans
+				WHERE status IN ('applied','rejected','failed')
+				  AND created_at < datetime('now', ?)
+				LIMIT 100
+			)`,
+			fmt.Sprintf("-%d days", keepDays))
+		if err != nil {
+			return totalDeleted, err
+		}
+		n, _ := res.RowsAffected()
+		totalDeleted += int(n)
+		if n == 0 {
+			break
+		}
+	}
+	return totalDeleted, nil
+}
+
+// DBExecForTest v5.21 SEC-4 测试辅助：直接执行 SQL，绕过封装方法。
+// 仅用于测试修改 created_at 等内部字段（生产代码不应调用）。
+// 导出以便 api 包测试能从外部修改 store 内部状态。
+func (s *Store) DBExecForTest(query string, args ...interface{}) error {
+	_, err := s.db.Exec(query, args...)
+	return err
 }
 
 // ---- AI 建议 (L-05) ----

@@ -689,64 +689,116 @@ func TestExportTerminalOutcome(t *testing.T) {
 	}
 }
 
-// TestExportRetryCountIncrementOnRetry v5.20 P2-TC-11 回归测试：
-// 验证 v5.15.1 retry_count 短路路径——attempt > 1 时正确递增 retry_count 并持久化到 DB。
-// 复刻 api.go:1527-1544 RunWithRetry 闭包逻辑：前 2 次失败 + 第 3 次成功。
-// 期望：attempt=2 时写 retry_count=1；attempt=3 时写 retry_count=2；DB 最终 retry_count=2。
-// 此测试填补 v5.15.1 关键路径无单测的盲区（v5.19 audit P2-TC-11）。
+// TestExportRetryCountIncrementOnRetry v5.21 TC-3 端到端回归测试：
+// 验证 v5.15.1 retry_count 短路路径——通过 HTTP POST /api/projects/:id/export 触发真实导出流程，
+// 注入 Deps.RunExportFn mock（前 2 次失败 + 第 3 次成功），验证：
+//   - RunExportFn 被调用 3 次（2 失败 + 1 成功）
+//   - DB retry_count 持久化为 2（attempt=3 时 rc=attempt-1=2）
+//   - 终态 status='done'（成功路径）
+//
+// 此测试替换 v5.20 的闭包逻辑复刻版本，走真实生产代码路径（api.go:1477-1585 goroutine + RunWithRetry 闭包 + runExport helper），
+// 填补 v5.15.1 关键路径无端到端单测的盲区（v5.19 audit P2-TC-11 / v5.20 P2-TC-3）。
 func TestExportRetryCountIncrementOnRetry(t *testing.T) {
+	tmp := t.TempDir()
 	st, _ := store.Open(":memory:")
-	proj, _ := st.CreateProject("test")
-	rec, err := st.CreateExport(proj.ID, "", `{}`, "running")
-	if err != nil {
-		t.Fatalf("CreateExport: %v", err)
-	}
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
 
-	// 复刻 api.go:1527-1544 的 RunWithRetry 闭包逻辑
-	attempt := 0
-	var retryCountWritten []int // 记录每次写入的 retry_count 值
-
-	err = media.RunWithRetry(3, func() error {
-		attempt++
-		if attempt > 1 {
-			// 短路路径：第 2 次及以上执行时，更新 retry_count
-			rc := attempt - 1
-			if uerr := st.UpdateExportRetryCount(rec.ID, rc); uerr != nil {
-				t.Errorf("UpdateExportRetryCount: %v", uerr)
-			}
-			retryCountWritten = append(retryCountWritten, rc)
+	// RunExportFn mock：失败 2 次后成功，记录调用次数
+	var callCount int32
+	runExportFn := func(ctx context.Context, pid, eid int64, args []string, totalSec float64, cancelCh chan struct{}) error {
+		n := atomic.AddInt32(&callCount, 1)
+		if n < 3 {
+			return errors.New("ffmpeg mock failure (simulated)")
 		}
-		// 前 2 次失败，第 3 次成功
-		if attempt < 3 {
-			return errors.New("ffmpeg failed")
-		}
-		return nil
-	}, func(d time.Duration) {})
+		return nil // 第 3 次成功
+	}
 
+	deps := Deps{
+		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
+		DataDir:       tmp,
+		MediaRoots:    []string{tmp},
+		SessionLocker: session.New(),
+		FFmpegBin:     "ffmpeg-noop", // 不实际使用，由 RunExportFn 替代
+		ProbeFn: func(ctx context.Context, ffprobe, in string) (media.Meta, error) {
+			return media.Meta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10}, nil
+		},
+		RunExportFn: runExportFn,
+	}
+	_, srv := exportV515TestServer(t, deps)
+	pid := loginAndCreateProject(t, srv)
+
+	// 创建 source + clip 满足 export handler 前置条件
+	src, _ := st.CreateSource(pid, "/fake/src.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
+	st.AppendClipWithFPS(pid, src.ID, 0, 300, 30)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	// 触发导出（异步 goroutine 立即返回 202）
+	resp, err := client.Post(apiURL(fmt.Sprintf("/projects/%d/export", pid)), "application/json",
+		strings.NewReader(`{"resolution":"720p","fps":30}`))
 	if err != nil {
-		t.Fatalf("RunWithRetry: %v", err)
+		t.Fatalf("POST /export: %v", err)
 	}
-	if attempt != 3 {
-		t.Errorf("attempt count = %d, want 3 (2 failures + 1 success)", attempt)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("want 202, got %d", resp.StatusCode)
 	}
-	// 第 2 次执行写 retry_count=1，第 3 次执行写 retry_count=2
-	if len(retryCountWritten) != 2 {
-		t.Errorf("retry_count write count = %d, want 2 (attempt=2 and attempt=3)", len(retryCountWritten))
+	var r struct {
+		ExportID int64 `json:"export_id"`
 	}
-	if len(retryCountWritten) >= 1 && retryCountWritten[0] != 1 {
-		t.Errorf("first retry_count write = %d, want 1 (attempt=2, rc=attempt-1=1)", retryCountWritten[0])
-	}
-	if len(retryCountWritten) >= 2 && retryCountWritten[1] != 2 {
-		t.Errorf("second retry_count write = %d, want 2 (attempt=3, rc=attempt-1=2)", retryCountWritten[1])
+	json.NewDecoder(resp.Body).Decode(&r)
+	resp.Body.Close()
+	if r.ExportID == 0 {
+		t.Fatal("export_id should not be 0")
 	}
 
-	// 验证 DB 最终持久化（最后一次写入胜出）
-	e, gerr := st.GetExport(rec.ID)
+	// 轮询 GET /export 直到 status != "running"（mock 退避 1s+2s=3s，留 15s 余量）
+	deadline := time.Now().Add(15 * time.Second)
+	var finalStatus string
+	for time.Now().Before(deadline) {
+		gr, gerr := client.Get(apiURL(fmt.Sprintf("/projects/%d/export", pid)))
+		if gerr != nil {
+			t.Fatalf("GET /export: %v", gerr)
+		}
+		var gs struct {
+			Status string `json:"status"`
+		}
+		json.NewDecoder(gr.Body).Decode(&gs)
+		gr.Body.Close()
+		if gs.Status != "running" {
+			finalStatus = gs.Status
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if finalStatus == "" {
+		t.Fatalf("export did not finish within 15s (callCount=%d)", atomic.LoadInt32(&callCount))
+	}
+
+	// 验证 RunExportFn 调用 3 次（2 失败 + 1 成功）
+	if got := atomic.LoadInt32(&callCount); got != 3 {
+		t.Errorf("RunExportFn call count = %d, want 3 (2 failures + 1 success)", got)
+	}
+	// 验证终态 = done（成功路径）
+	if finalStatus != "done" {
+		t.Errorf("final status = %q, want done", finalStatus)
+	}
+	// 验证 DB retry_count=2（UpdateExportRetryCount 在 attempt=3 时写入 rc=2，
+	// finalizeExportState 调用 UpdateExportResult 不重置 retry_count，DB 保留 2）
+	// 注意：内存 expState 在 done 终态由 finalizeExportState 重写，RetryCount 字段未设置（zero value 0），
+	// 故仅通过 DB 验证 retry_count 持久化。
+	e, gerr := st.GetExport(r.ExportID)
 	if gerr != nil || e == nil {
 		t.Fatalf("GetExport: %v (e=%v)", gerr, e)
 	}
 	if e.RetryCount != 2 {
-		t.Errorf("DB retry_count = %d, want 2 (last write wins)", e.RetryCount)
+		t.Errorf("DB retry_count = %d, want 2 (last write wins, attempt=3 rc=attempt-1)", e.RetryCount)
+	}
+	if e.Status != "done" {
+		t.Errorf("DB status = %q, want done", e.Status)
 	}
 }
 

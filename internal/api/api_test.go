@@ -1780,11 +1780,17 @@ func TestGenerateAIPlan(t *testing.T) {
 	var plan store.AIPlan
 	for time.Now().Before(deadline) {
 		g, _ := client.Get(apiURL(fmt.Sprintf("/projects/%d/ai-plans/%d", proj.ID, resp.ID)))
-		if g.StatusCode == 200 {
-			json.NewDecoder(g.Body).Decode(&plan)
-			if plan.Status != "generating" {
-				break
+		// v5.21 TC-7: 强断言避免静默跳过——若 GET 非 200 立即 Fatal 暴露端点故障
+		if g == nil || g.StatusCode != http.StatusOK {
+			if g != nil {
+				g.Body.Close()
 			}
+			t.Fatalf("GET /ai-plans/:pid want 200 got nil or status=%v", g)
+		}
+		json.NewDecoder(g.Body).Decode(&plan)
+		g.Body.Close()
+		if plan.Status != "generating" {
+			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -1869,11 +1875,17 @@ func TestGenerateAIPlanLLMFailure(t *testing.T) {
 		var plan store.AIPlan
 		for time.Now().Before(deadline) {
 			g, _ := client.Get(apiURL(fmt.Sprintf("/projects/%d/ai-plans/%d", proj.ID, resp.ID)))
-			if g.StatusCode == 200 {
-				json.NewDecoder(g.Body).Decode(&plan)
-				if plan.Status != "generating" {
-					break
+			// v5.21 TC-7: 强断言避免静默跳过
+			if g == nil || g.StatusCode != http.StatusOK {
+				if g != nil {
+					g.Body.Close()
 				}
+				t.Fatalf("GET /ai-plans/:pid want 200 got nil or status=%v", g)
+			}
+			json.NewDecoder(g.Body).Decode(&plan)
+			g.Body.Close()
+			if plan.Status != "generating" {
+				break
 			}
 			time.Sleep(50 * time.Millisecond)
 		}

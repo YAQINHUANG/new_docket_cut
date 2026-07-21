@@ -58,6 +58,9 @@ type Deps struct {
 	LLMClient     llm.Client // LLM 客户端，nil 时 generate 返回 503 (L-06)
 	// ProbeFn 用于测试时注入 mock probe 函数（替换 media.Probe），nil 时使用 media.Probe (Task 4.2 Step 2)
 	ProbeFn func(ctx context.Context, ffprobe, in string) (media.Meta, error)
+	// RunExportFn v5.21 TC-3: 用于测试时注入 mock ffmpeg 执行函数（替换 runFFmpegWithProgress），
+	// nil 时使用 runFFmpegWithProgress。允许端到端测试在不依赖真实 ffmpeg 的前提下验证 retry_count 递增路径。
+	RunExportFn func(ctx context.Context, pid, eid int64, args []string, totalSec float64, cancelCh chan struct{}) error
 	// CORSAllowedOrigins v1.5 新增：CORS 允许的 origin 列表，空=不启用 CORS（保持 PWA 同源行为）。
 	CORSAllowedOrigins []string
 	// CookieSameSite v1.5 新增：Cookie SameSite 策略 lax|none|strict，空=lax（保持 PWA 同源行为）。
@@ -120,6 +123,10 @@ type server struct {
 	importWG sync.WaitGroup
 	// bgWG 追踪导出 ffmpeg goroutine 与 AI 权重更新等后台写库任务 (v5.2 P1-JOB-1)。
 	bgWG sync.WaitGroup
+	// aiPlanWg v5.21 CORR-8: 追踪 runAIPlanGeneration goroutine。
+	// 进程关闭时 WaitBackgroundTimeout 内部并行 wait bgWG + aiPlanWg，确保 goroutine 完成
+	// 或被 shutdownCtx 取消后才关闭 store，避免 st.Close() 之后写已关 DB 触发 panic。
+	aiPlanWg sync.WaitGroup
 	// shutdownCtx 在 BeginShutdown 时取消，使导入/导出 ffmpeg 尽快退出，避免 Wait* 阻塞至硬超时 (v5.3 P1-JOB-1)。
 	shutdownCtx    context.Context
 	shutdownCancel context.CancelFunc
@@ -276,6 +283,8 @@ func (s *server) registerRoutes(r *gin.Engine) {
 	// v5.10: 存储详情（分类统计 + 配额信息）与手动清理触发
 	authed.GET("/storage/details", s.storageDetailsHandler)
 	authed.POST("/storage/cleanup", s.storageCleanupHandler)
+	// v5.21 SEC-4 + PERF-3: 手动触发 ai_plans 表清理（删除 applied/rejected/failed 终态记录）
+	authed.POST("/storage/cleanup-ai-plans", s.cleanupAIPlansHandler)
 	// v5.12 P-06: 转移功能（手动转移 proxy/strip/waveform/frames 到 HDD）
 	authed.POST("/storage/transfer", s.storageTransferHandler)
 	// v5.13 P2-5: 转移任务取消（用户主动中止长耗时转移，已转移文件保留）
@@ -315,6 +324,8 @@ func (s *server) registerRoutes(r *gin.Engine) {
 	authed.POST("/projects/:id/ai-plans/:pid/reject", s.rejectAIPlanHandler)
 	authed.GET("/projects/:id/ai-plans", s.listAIPlansHandler)
 	authed.GET("/projects/:id/ai-plans/:pid", s.getAIPlanStatusHandler) // v5.20 P2-Perf-1: 异步生成进度查询
+	// v5.21 PERF-4: 轻量状态轮询端点（仅 status + last_error，不含 plan_json，< 100 字节）
+	authed.GET("/projects/:id/ai-plans/:pid/status", s.getAIPlanLightweightStatusHandler)
 	// 关键帧动画 (L-20)
 	authed.GET("/projects/:id/clips/:cid/keyframes", s.listKeyframesHandler)
 	authed.POST("/projects/:id/clips/:cid/keyframes", s.addKeyframeHandler)
@@ -517,10 +528,16 @@ func (s *server) WaitBackground() {
 }
 
 // WaitBackgroundTimeout 同 WaitBackground，带超时兜底 (v5.4 P1-JOB-1)。
+// v5.21 CORR-8: 内部并行 wait bgWG + aiPlanWg，确保 AI 计划 goroutine 也被等待。
 func (s *server) WaitBackgroundTimeout(d time.Duration) {
 	done := make(chan struct{})
 	go func() {
-		s.bgWG.Wait()
+		// 并行等待两个 WaitGroup（任一未完成都阻塞）
+		var inner sync.WaitGroup
+		inner.Add(2)
+		go func() { defer inner.Done(); s.bgWG.Wait() }()
+		go func() { defer inner.Done(); s.aiPlanWg.Wait() }()
+		inner.Wait()
 		close(done)
 	}()
 	select {
@@ -1548,7 +1565,7 @@ func (s *server) export(c *gin.Context) {
 				rc = attempt - 1
 			}
 			s.pubExportProgress(pid, thisExportID, "running", s.getExportProgress(pid), "", rc, "", "")
-			retryErr := s.runFFmpegWithProgress(ctx, pid, thisExportID, args, totalSec, cancelCh)
+			retryErr := s.runExport(ctx, pid, thisExportID, args, totalSec, cancelCh)
 			if retryErr != nil {
 				lastErrStr = retryErr.Error()
 			}
@@ -2005,8 +2022,17 @@ func (s *server) getExportProgress(pid int64) float64 {
 	return st.Progress
 }
 
-// runFFmpegWithProgress 启动 FFmpeg 并解析 -progress 输出，周期性更新导出进度和 ETA。
-// totalSec 是成片总时长（秒），用于计算 progress=processed/total 和 eta=remaining/speed。
+// runExport v5.21 TC-3: RunWithRetry 闭包内调用的导出执行入口。
+// 优先使用 Deps.RunExportFn（测试 mock 注入点），nil 时回退到 runFFmpegWithProgress。
+// 抽离此 helper 是为了让端到端测试能注入会失败 N 次后成功的 mock，验证 retry_count 真实递增路径。
+func (s *server) runExport(ctx context.Context, pid, eid int64, args []string, totalSec float64, cancelCh chan struct{}) error {
+	if s.d.RunExportFn != nil {
+		return s.d.RunExportFn(ctx, pid, eid, args, totalSec, cancelCh)
+	}
+	return s.runFFmpegWithProgress(ctx, pid, eid, args, totalSec, cancelCh)
+}
+
+// runFFmpegWithProgress 启动 ffmpeg 子进程并通过 stdout 解析 progress 事件。
 // v5.15 P-07: 新增 eid（export_id）与 cancelCh 参数：
 //   - eid 用于将运行中的 *exec.Cmd 注册到 s.exportCmds map，供 cancel 端点查找并发送信号
 //   - eid 用于 progress 节流持久化（每5%或每10s写一次 DB exports.progress 字段）
@@ -5920,8 +5946,20 @@ func (s *server) generateAIPlanHandler(c *gin.Context) {
 		return
 	}
 	// 启动后台 goroutine 异步调用 LLM；context 派生自 shutdownCtx，进程关闭时取消。
-	go s.runAIPlanGeneration(pid, planID, planInput)
+	// v5.21 CORR-8: 通过 goAIPlanGeneration 跟踪到 aiPlanWg，shutdown 时 WaitBackgroundTimeout 等待完成。
+	s.goAIPlanGeneration(pid, planID, planInput)
 	c.JSON(http.StatusAccepted, gin.H{"id": planID, "status": "generating"})
+}
+
+// goAIPlanGeneration v5.21 CORR-8: 启动 runAIPlanGeneration goroutine 并计入 aiPlanWg。
+// WaitBackgroundTimeout 内部并行 wait bgWG + aiPlanWg，确保进程关闭前 goroutine 完成
+// 或被 shutdownCtx 取消后才关闭 store，避免 st.Close() 之后写已关 DB 触发 panic。
+func (s *server) goAIPlanGeneration(projectID int64, planID int64, planInput llm.PlanInput) {
+	s.aiPlanWg.Add(1)
+	go func() {
+		defer s.aiPlanWg.Done()
+		s.runAIPlanGeneration(projectID, planID, planInput)
+	}()
 }
 
 // runAIPlanGeneration 后台 goroutine：调用 LLM 生成计划并更新 ai_plans 记录 (v5.20 P2-Perf-1)。
@@ -5935,8 +5973,19 @@ func (s *server) runAIPlanGeneration(projectID int64, planID int64, planInput ll
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("runAIPlanGeneration panic planID=%d: %v", planID, r)
-			// panic 时强制将 status 升级为 'failed'，避免记录永久卡在 'generating'
-			_ = s.d.Store.UpdateAIPlanResult(planID, "", "failed", fmt.Sprintf("internal panic: %v", r))
+			// v5.21 SEC-21-2: shutdownCtx 取消（进程关闭）时跳过写入，
+			// 避免 st.Close() 之后写已关 DB 触发 "sql: database is closed" 二次 panic。
+			if s.shutdownCtx != nil && s.shutdownCtx.Err() != nil {
+				log.Printf("runAIPlanGeneration panic during shutdown (planID=%d), skip UpdateAIPlanResult", planID)
+				return
+			}
+			// v5.21 SEC-21-1: panic 时强制将 status 升级为 'failed'，避免记录永久卡在 'generating'。
+			// 与正常错误路径一致，last_error 截断至 500 字符防 4MB 响应体撑爆 DB。
+			panicMsg := fmt.Sprintf("internal panic: %v", r)
+			if len(panicMsg) > 500 {
+				panicMsg = panicMsg[:500] + "...(truncated)"
+			}
+			_ = s.d.Store.UpdateAIPlanResult(planID, "", "failed", panicMsg)
 		}
 	}()
 	ctx, cancel := s.jobContext(90 * time.Second)
@@ -5944,6 +5993,14 @@ func (s *server) runAIPlanGeneration(projectID int64, planID int64, planInput ll
 
 	output, err := s.d.LLMClient.GeneratePlan(ctx, planInput)
 	if err != nil {
+		// v5.21 CORR-8: shutdownCtx 取消（进程关闭）时跳过写入，
+		// 避免 st.Close() 之后写已关 DB 触发 "sql: database is closed" panic。
+		// 残留 'generating' 记录会在下次启动期被 RecoverStaleGeneratingPlans 升级为 'failed'。
+		// 注意：仅检查 shutdownCtx.Err()，jobContext 自身 90s 超时仍应写入 'failed' 供前端展示。
+		if s.shutdownCtx != nil && s.shutdownCtx.Err() != nil {
+			log.Printf("runAIPlanGeneration: shutdownCtx canceled (planID=%d), skip UpdateAIPlanResult", planID)
+			return
+		}
 		// 失败：将 status 升级为 'failed'，写入 last_error 供前端展示「重试」提示
 		// v5.20 SEC-2 修复：LLM 错误消息可能含 4MB 响应体，截断至 500 字符与 export 惯例对齐
 		errMsg := err.Error()
@@ -5956,6 +6013,12 @@ func (s *server) runAIPlanGeneration(projectID int64, planID int64, planInput ll
 		if uerr := s.d.Store.UpdateAIPlanResult(planID, "", "failed", errMsg); uerr != nil {
 			log.Printf("runAIPlanGeneration: UpdateAIPlanResult failed (planID=%d): %v", planID, uerr)
 		}
+		return
+	}
+	// v5.21 CORR-8: LLM 成功返回，但 shutdownCtx 可能在 GeneratePlan 期间被取消（进程关闭），
+	// 此时仍跳过写入，避免写已关 DB。
+	if s.shutdownCtx != nil && s.shutdownCtx.Err() != nil {
+		log.Printf("runAIPlanGeneration: shutdownCtx canceled after LLM success (planID=%d), skip UpdateAIPlanResult", planID)
 		return
 	}
 	// 成功：序列化 plan_json 并更新为 'pending'（前端看到 pending 即可 apply/reject）
@@ -5985,6 +6048,9 @@ func (s *server) getAIPlanStatusHandler(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
 	}
+	// v5.21 SEC-6: 与 listClips 轮询场景惯例对齐，长时间轮询期间刷新 session lock，
+	// 避免用户在另一端被踢下线导致轮询 401。
+	s.refreshSessionLock(c, pid)
 	planID := pathIDFromParam(c, "pid")
 	plan, err := s.d.Store.GetAIPlan(planID)
 	if err != nil {
@@ -5996,6 +6062,71 @@ func (s *server) getAIPlanStatusHandler(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, plan)
+}
+
+// cleanupAIPlansHandler v5.21 SEC-4 + PERF-3: 手动触发 ai_plans 表清理。
+// 删除 applied/rejected/failed 且 created_at < now-keepDays 的记录，分批 LIMIT 100 避免锁表。
+// 鉴权：requireAuth 中间件已保证登录；body.keep_days 可选，默认 7，范围 [0, 365]。
+// 响应：200 + {deleted: N}。
+func (s *server) cleanupAIPlansHandler(c *gin.Context) {
+	var body struct {
+		KeepDays *int `json:"keep_days"`
+	}
+	// 允许空 body：使用 ShouldBindJSON 不自动写 400 响应
+	_ = c.ShouldBindJSON(&body)
+	keepDays := 7
+	if body.KeepDays != nil {
+		// 范围校验：负数视为默认 7；上界 365 天避免误删全表
+		if *body.KeepDays < 0 {
+			keepDays = 7
+		} else if *body.KeepDays > 365 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "keep_days too large (max 365)"})
+			return
+		} else {
+			keepDays = *body.KeepDays
+		}
+	}
+	n, err := s.d.Store.CleanupOldAIPlans(keepDays)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("cleanup-ai-plans", err)})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"deleted": n})
+}
+
+// getAIPlanLightweightStatusHandler v5.21 PERF-4: 轻量状态轮询端点。
+// 仅返回 { status, last_error? }，不含 plan_json，适合前端 2s 轮询。
+// v5.21 PERF-3 修订：原注释「< 100 字节」不准确——last_error 截断至 500 字符后，
+// 最坏响应体可达 ~520 字节（仍远小于完整 plan_json 通常的 4-20KB）。
+// 完成时（status=pending/failed）前端再调原 GET /ai-plans/:pid 获取完整 plan_json 一次。
+// 保留原端点不变以兼容 v5.20 客户端；新端点同样设 Cache-Control: no-store。
+func (s *server) getAIPlanLightweightStatusHandler(c *gin.Context) {
+	c.Header("Cache-Control", "no-store, no-cache, must-revalidate")
+	c.Header("Pragma", "no-cache")
+	pid := pathID(c)
+	// 校验项目归属当前用户（防越权读取 plan status）(M-安全)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	// v5.21 SEC-6: 与 getAIPlanStatusHandler 一致，长时间轮询期间刷新 session lock
+	s.refreshSessionLock(c, pid)
+	planID := pathIDFromParam(c, "pid")
+	plan, err := s.d.Store.GetAIPlan(planID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
+		return
+	}
+	if plan == nil || plan.ProjectID != pid {
+		c.JSON(http.StatusNotFound, gin.H{"error": "plan not found"})
+		return
+	}
+	// 仅返回 status + last_error，不含 plan_json
+	resp := gin.H{"status": plan.Status}
+	if plan.LastError != "" {
+		resp["last_error"] = plan.LastError
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // resolvePlanClip 按稳定 clip_id 解析目标片段（优先），clip_index 仅作旧版兼容回退 (F2 修复)。

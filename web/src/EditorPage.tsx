@@ -13,7 +13,7 @@ import { listSources, listClips, importSource, appendClip, pasteClip,
   freezeClip, setReverse as apiSetReverse,
   listKeyframes, addKeyframe, deleteKeyframe,
   listMarkers, addMarker as apiAddMarker, deleteMarker as apiDeleteMarker,
-  generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems, getAIPlanStatus,
+  generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems, getAIPlanStatus, getAIPlanLightweightStatus,
   getAISuggestion, acceptAISuggestion, rejectAISuggestion,
   cutClip, pasteClipCrossProject, listProjects,
   openProject, closeProject, relinkSource } from "./api";
@@ -88,6 +88,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const aiReqId = useRef(0); // AI 建议请求序号，防快速切换片段时旧响应覆盖新结果（竞态保护，H1）
   // v5.20 P2-Perf-1: AI 计划异步轮询序号，防止多次点击「生成」时旧轮询覆盖新结果
   const aiPlanPollId = useRef(0);
+  // v5.21 PERF-7: AbortController 引用，unmount 或重新点击「生成」时立即 abort 当前 sleep + fetch
+  const aiPlanAbortRef = useRef<AbortController | null>(null);
 
   // 健康检查 + 磁盘空间轮询
   useEffect(() => {
@@ -1127,7 +1129,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
 
   // ---- AI 计划：生成 / 应用 / 拒绝 (L-06) ----
   // v5.20 P2-Perf-1: 生成改为异步任务化——POST 立即返回 {id, status:'generating'}，
-  // 前端每 2s 轮询 getAIPlanStatus 直到 status != 'generating'（最多 2min）。
+  // 前端每 2s 轮询轻量 status 端点直到 status != 'generating'（最多 2min）。
+  // v5.21 PERF-4: 改用轻量 /status 端点（仅 status + last_error，< 100 字节），完成时再调原端点获取 plan_json 一次。
+  // v5.21 PERF-7: setTimeout 改用 AbortController + signal.aborted 检查，unmount 立即 abort 而非等 2s sleep 完成。
   // 使用 aiMountedRef 防止 unmount 后 setState；aiPlanPollId 防止多次点击时旧 poll 覆盖新结果。
   const handleGenerateAIPlan = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
@@ -1136,6 +1140,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     // 取消任何正在进行的轮询（用户重新点击「生成」时旧轮询失效）
     aiPlanPollId.current += 1;
     const pollId = aiPlanPollId.current;
+    // v5.21 PERF-7: 先 abort 旧轮询（若有），再创建新 AbortController
+    if (aiPlanAbortRef.current) {
+      aiPlanAbortRef.current.abort();
+    }
+    const abortCtrl = new AbortController();
+    aiPlanAbortRef.current = abortCtrl;
     try {
       const handle = await generateAIPlan(projectId);
       if (!aiMountedRef.current || pollId !== aiPlanPollId.current) return;
@@ -1144,20 +1154,31 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       const poll = async () => {
         while (Date.now() < deadline) {
           if (!aiMountedRef.current || pollId !== aiPlanPollId.current) return;
-          await new Promise<void>((r) => setTimeout(r, 2000));
+          // v5.21 PERF-7: 用 AbortController 包装 setTimeout，unmount 立即 abort 而非等 2s 完成
+          await new Promise<void>((r) => {
+            const t = setTimeout(r, 2000);
+            abortCtrl.signal.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true });
+          });
           if (!aiMountedRef.current || pollId !== aiPlanPollId.current) return;
+          if (abortCtrl.signal.aborted) return; // unmount 或重新点击后立即退出
           try {
-            const plan = await getAIPlanStatus(projectId, handle.id);
+            // v5.21 PERF-4: 轻量端点仅返回 {status, last_error?}，不含 plan_json
+            const status = await getAIPlanLightweightStatus(projectId, handle.id, abortCtrl.signal);
             if (!aiMountedRef.current || pollId !== aiPlanPollId.current) return;
-            if (plan.status === "generating") continue; // 继续轮询
-            if (plan.status === "pending") {
+            if (status.status === "generating") continue; // 继续轮询
+            if (status.status === "pending") {
+              // v5.21 PERF-4: 完成时调原端点获取完整 plan_json 一次
+              const plan = await getAIPlanStatus(projectId, handle.id);
+              if (!aiMountedRef.current || pollId !== aiPlanPollId.current) return;
               setAIPlans((prev) => [plan, ...prev]);
               setPlanItems(parsePlanItems(plan.plan_json));
               setLastAction("AI 计划已生成");
-            } else if (plan.status === "failed") {
-              setLastError(`AI 计划生成失败：${plan.last_error || "未知错误"}，可重试`);
+            } else if (status.status === "failed") {
+              setLastError(`AI 计划生成失败：${status.last_error || "未知错误"}，可重试`);
             } else {
               // applied / rejected 等终态（理论上轮询期不应出现，做幂等处理）
+              const plan = await getAIPlanStatus(projectId, handle.id);
+              if (!aiMountedRef.current || pollId !== aiPlanPollId.current) return;
               setAIPlans((prev) => [plan, ...prev]);
               setPlanItems(parsePlanItems(plan.plan_json));
               setLastAction("AI 计划已就绪");
@@ -1168,7 +1189,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
             clearLastActionSoon(); clearErrorSoon();
             return;
           } catch {
-            // 单次轮询失败不致命（网络抖动），继续重试直到超时
+            // 单次轮询失败不致命（网络抖动），继续重试直到超时；
+            // 若是 abort 引发的 AbortError，signal.aborted 会 true，下一轮 while 检查会退出
+            if (abortCtrl.signal.aborted) return;
             continue;
           }
         }
@@ -1236,9 +1259,16 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
 
   // ---- AI 学习剪辑策略建议 (L-05) ----
   // 卸载保护：mountedRef 防止异步回调在卸载后 setState
+  // v5.21 PERF-7: unmount 时 abort 当前 AI 计划轮询的 sleep + fetch，立即释放资源
   useEffect(() => {
     aiMountedRef.current = true;
-    return () => { aiMountedRef.current = false; };
+    return () => {
+      aiMountedRef.current = false;
+      if (aiPlanAbortRef.current) {
+        aiPlanAbortRef.current.abort();
+        aiPlanAbortRef.current = null;
+      }
+    };
   }, []);
 
   // AI 建议改为手动触发（用户反馈"太烦了，不要主动出来"）：切换片段时不再自动加载建议。

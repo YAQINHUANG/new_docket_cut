@@ -52,6 +52,13 @@ func main() {
 	} else if plansN > 0 {
 		log.Printf("recovered stale ai_plans: generating=%d", plansN)
 	}
+	// v5.21 SEC-4 + PERF-3: 启动期清理 7 天前的 applied/rejected/failed 终态记录，
+	// 控制 ai_plans 表大小，避免长期运行后查询变慢。pending/generating 不受影响。
+	if cleanupN, err := st.CleanupOldAIPlans(7); err != nil {
+		log.Printf("warning: cleanup old ai_plans failed: %v", err)
+	} else if cleanupN > 0 {
+		log.Printf("cleanup old ai_plans: deleted=%d (keepDays=7)", cleanupN)
+	}
 	if cfg.FFmpeg.VCodec != "" {
 		media.VideoCodec = cfg.FFmpeg.VCodec
 	}

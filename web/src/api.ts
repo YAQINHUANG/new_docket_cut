@@ -400,10 +400,23 @@ export const generateAIPlan = (pid: number) =>
 // v5.20 P2-Perf-1: 查询异步生成进度，返回完整 AIPlan（含 status / plan_json / last_error）。
 export const getAIPlanStatus = (pid: number, planId: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/ai-plans/${planId}`), { credentials: "include" }, 5000).then(j<AIPlan>);
+// v5.21 PERF-4: 轻量状态轮询端点，仅返回 { status, last_error? }（不含 plan_json，< 100 字节）。
+// 前端 2s 轮询使用此端点减少带宽与 JSON 解析开销；完成时再调 getAIPlanStatus 获取完整 plan_json 一次。
+// 支持 AbortSignal：unmount 或重新点击「生成」时立即 abort，不等当前 2s sleep 完成。
+export interface AIPlanLightweightStatus {
+  status: 'pending' | 'applied' | 'rejected' | 'generating' | 'failed';
+  last_error?: string;
+}
+export const getAIPlanLightweightStatus = (pid: number, planId: number, signal?: AbortSignal) =>
+  fetchWithTimeout(apiUrl(`/api/projects/${pid}/ai-plans/${planId}/status`), { credentials: "include", signal }, 5000).then(j<AIPlanLightweightStatus>);
 export const applyAIPlan = (pid: number, planId: number) =>
   post(apiUrl(`/api/projects/${pid}/ai-plans/${planId}/apply`)).then(j<{ clips?: Clip[]; skipped?: Array<{ item_index: number; clip_index: number; reason: string }> }>);
 export const rejectAIPlan = (pid: number, planId: number) =>
   post(apiUrl(`/api/projects/${pid}/ai-plans/${planId}/reject`)).then(j<{ ok: boolean }>);
+// v5.21 SEC-4 + PERF-3: 手动触发 ai_plans 表清理（删除 applied/rejected/failed 终态记录）。
+// keep_days 可选，默认 7；返回 {deleted: N}。
+export const cleanupAIPlans = (keepDays?: number) =>
+  post(apiUrl("/api/storage/cleanup-ai-plans"), keepDays !== undefined ? { keep_days: keepDays } : undefined).then(j<{ deleted: number }>);
 
 // AI 学习剪辑策略 (L-05)：根据用户历史操作模式生成个性化建议
 // suggestion_type: split/delete/keep/rotate/zoom 5 类

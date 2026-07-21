@@ -2635,3 +2635,116 @@ func TestAddMarkerAndRestoreConsistent(t *testing.T) {
 		})
 	}
 }
+
+// TestCleanupOldAIPlansDeletesOldTerminalStates v5.21 SEC-4 + PERF-3：
+// 验证 CleanupOldAIPlans 删除 applied/rejected/failed 终态且 created_at < now-keepDays 的记录，
+// 保留近期的终态记录与所有 'generating'/'pending' 记录。
+// 防回归：若 WHERE 子句漏掉 status IN(...) 条件，会误删 pending 计划导致用户数据丢失。
+func TestCleanupOldAIPlansDeletesOldTerminalStates(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	// 预置 4 条「过期」终态记录（created_at 通过 SQL 直接改写为 10 天前）
+	oldApplied, _ := s.CreateAIPlanWithStatus(p.ID, `{"v":1}`, "applied")
+	oldRejected, _ := s.CreateAIPlanWithStatus(p.ID, `{"v":1}`, "rejected")
+	oldFailed, _ := s.CreateAIPlanWithStatus(p.ID, `{"v":1}`, "failed")
+	// 预置 1 条「近期」failed 记录（应保留）
+	recentFailed, _ := s.CreateAIPlanWithStatus(p.ID, `{"v":1}`, "failed")
+	// 预置 1 条「过期」pending 记录（应保留——pending 是用户可 apply 的活跃计划）
+	oldPending, _ := s.CreateAIPlanWithStatus(p.ID, `{"v":1}`, "pending")
+	// 预置 1 条「过期」generating 记录（应保留——generating 由 RecoverStaleGeneratingPlans 处理）
+	oldGenerating, _ := s.CreateAIPlanWithStatus(p.ID, `{"v":1}`, "generating")
+
+	// 改写 created_at：applied/rejected/failed/pending/generating 5 条设为 10 天前
+	oldDate := "2020-01-01 00:00:00"
+	for _, id := range []int64{oldApplied, oldRejected, oldFailed, oldPending, oldGenerating} {
+		if _, err := s.db.Exec("UPDATE ai_plans SET created_at=? WHERE id=?", oldDate, id); err != nil {
+			t.Fatalf("update created_at for plan %d: %v", id, err)
+		}
+	}
+
+	// 调用 CleanupOldAIPlans(keepDays=7)
+	n, err := s.CleanupOldAIPlans(7)
+	if err != nil {
+		t.Fatalf("CleanupOldAIPlans: %v", err)
+	}
+	// 应删除 3 条：applied/rejected/failed（pending/generating 保留）
+	if n != 3 {
+		t.Fatalf("deleted count: want 3, got %d", n)
+	}
+
+	// 验证 applied/rejected/failed 已删除
+	for _, id := range []int64{oldApplied, oldRejected, oldFailed} {
+		got, _ := s.GetAIPlan(id)
+		if got != nil {
+			t.Errorf("plan %d should be deleted, still exists: status=%s", id, got.Status)
+		}
+	}
+	// 验证近期 failed 保留
+	gotRecent, _ := s.GetAIPlan(recentFailed)
+	if gotRecent == nil {
+		t.Errorf("recent failed plan should be kept")
+	}
+	// 验证 pending 保留（即使过期）
+	gotOldPending, _ := s.GetAIPlan(oldPending)
+	if gotOldPending == nil {
+		t.Errorf("old pending plan should be kept (pending is active state)")
+	}
+	// 验证 generating 保留（即使过期）
+	gotOldGen, _ := s.GetAIPlan(oldGenerating)
+	if gotOldGen == nil {
+		t.Errorf("old generating plan should be kept (handled by RecoverStaleGeneratingPlans)")
+	}
+}
+
+// TestCleanupOldAIPlansBatchesAt100 v5.21 SEC-4 + PERF-3：
+// 验证 CleanupOldAIPlans 分批 LIMIT 100 删除，避免单次大事务锁表。
+// 预置 250 条过期 failed 记录，调用 CleanupOldAIPlans(keepDays=7) 应全部删除，
+// 但每次 DELETE LIMIT 100，需要多次循环。
+// 防回归：若未分批，250 条记录单次 DELETE 可能在大表上锁表数秒。
+func TestCleanupOldAIPlansBatchesAt100(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	// 预置 250 条过期 failed 记录
+	oldDate := "2020-01-01 00:00:00"
+	for i := 0; i < 250; i++ {
+		id, _ := s.CreateAIPlanWithStatus(p.ID, `{"v":1}`, "failed")
+		if _, err := s.db.Exec("UPDATE ai_plans SET created_at=? WHERE id=?", oldDate, id); err != nil {
+			t.Fatalf("update created_at: %v", err)
+		}
+	}
+
+	n, err := s.CleanupOldAIPlans(7)
+	if err != nil {
+		t.Fatalf("CleanupOldAIPlans: %v", err)
+	}
+	if n != 250 {
+		t.Fatalf("deleted count: want 250, got %d", n)
+	}
+	// 验证全部删除（COUNT failed 应为 0）
+	var remaining int
+	s.db.QueryRow("SELECT COUNT(*) FROM ai_plans WHERE status='failed'").Scan(&remaining)
+	if remaining != 0 {
+		t.Errorf("remaining failed plans: want 0, got %d", remaining)
+	}
+}
+
+// TestCleanupOldAIPlansKeepsRecent v5.21 SEC-4 + PERF-3：
+// 验证 keepDays 边界——created_at = now-keepDays 应保留（>=now-keepDays*24h 不删）。
+func TestCleanupOldAIPlansKeepsRecent(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	// 创建 1 条 failed（created_at = 当前时间，刚创建）
+	id, _ := s.CreateAIPlanWithStatus(p.ID, `{"v":1}`, "failed")
+
+	n, err := s.CleanupOldAIPlans(7)
+	if err != nil {
+		t.Fatalf("CleanupOldAIPlans: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("deleted count: want 0 (recent plan), got %d", n)
+	}
+	got, _ := s.GetAIPlan(id)
+	if got == nil {
+		t.Errorf("recent failed plan should be kept")
+	}
+}

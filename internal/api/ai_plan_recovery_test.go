@@ -19,9 +19,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"golang.org/x/crypto/bcrypt"
+	"videoeditor/internal/auth"
+	"videoeditor/internal/session"
 	"videoeditor/internal/store"
 )
 
@@ -121,5 +126,85 @@ func TestRecoverStaleGeneratingPlansIdempotentViaAPI(t *testing.T) {
 		if p.Status != "failed" {
 			t.Errorf("plan %d: status want failed, got %s", p.ID, p.Status)
 		}
+	}
+}
+
+// TestRecoverStaleGeneratingPlansOnStartup v5.21 TC-8 端到端启动期恢复测试：
+// 模拟真实崩溃 → 重启场景（与 main.go:50 启动期调用顺序一致）：
+//  1. Phase 1 (崩溃前)：用文件 SQLite 创建 project + 预置 'generating' 记录 → Close 模拟进程崩溃
+//  2. Phase 2 (重启)：重新 Open 同一 DB → 调用 st.RecoverStaleGeneratingPlans() (模拟 main.go:50)
+//  3. 启动 httptest server
+//  4. GET /api/projects/:id/ai-plans/:pid 验证 status='failed' + last_error 含「程序异常中断」
+//
+// 与 TestRecoverStaleGeneratingPlansObservableViaAPI 的区别：
+//   - 后者在已运行的 server 上预置记录后手动调用恢复，未覆盖「进程重启 + DB 重开」路径
+//   - 本测试通过文件 SQLite + Close + Open 完整复现启动期恢复场景，验证 RecoverStaleGeneratingPlans
+//     在新进程对旧 DB 的实际效果（包含 schema 一致性 / 事务边界 / 状态升级）
+func TestRecoverStaleGeneratingPlansOnStartup(t *testing.T) {
+	// 使用文件 SQLite 模拟进程崩溃重启（:memory: 进程退出即丢）
+	tmp := t.TempDir()
+	dbPath := filepath.Join(tmp, "test.db")
+
+	// Phase 1：崩溃前预置 'generating' 记录
+	st1, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("phase1 store.Open: %v", err)
+	}
+	proj, _ := st1.CreateProject("crash-test")
+	planID, err := st1.CreateAIPlanWithStatus(proj.ID, "{}", "generating")
+	if err != nil {
+		t.Fatalf("phase1 CreateAIPlanWithStatus: %v", err)
+	}
+	if err := st1.Close(); err != nil {
+		t.Fatalf("phase1 store.Close (simulate crash): %v", err)
+	}
+
+	// Phase 2：进程重启——启动期调用 RecoverStaleGeneratingPlans（与 main.go:50 顺序一致）
+	st2, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("phase2 store.Open (restart): %v", err)
+	}
+	t.Cleanup(func() { st2.Close() })
+	n, err := st2.RecoverStaleGeneratingPlans()
+	if err != nil {
+		t.Fatalf("phase2 RecoverStaleGeneratingPlans: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("recovered count: want 1, got %d (stale generating not detected)", n)
+	}
+
+	// 启动 httptest server（模拟 main.go 启动 gin 路由）
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	deps := Deps{
+		Store:         st2,
+		Auth:          auth.New("admin", string(hash)),
+		FPS:           30,
+		SessionLocker: session.New(),
+	}
+	srv := httptest.NewServer(New(deps))
+	t.Cleanup(srv.Close)
+
+	// 登录 + GET 验证
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	r, _ := client.Get(apiURL(fmt.Sprintf("/projects/%d/ai-plans/%d", proj.ID, planID)))
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("GET want 200 got %d", r.StatusCode)
+	}
+	var plan store.AIPlan
+	json.NewDecoder(r.Body).Decode(&plan)
+	r.Body.Close()
+
+	if plan.ID != planID {
+		t.Errorf("plan id: want %d got %d", planID, plan.ID)
+	}
+	if plan.Status != "failed" {
+		t.Errorf("status: want failed, got %s (RecoverStaleGeneratingPlans not effective on restart)", plan.Status)
+	}
+	if !strings.Contains(plan.LastError, "程序异常中断") {
+		t.Errorf("last_error should contain '程序异常中断', got: %s", plan.LastError)
 	}
 }
