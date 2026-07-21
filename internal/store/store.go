@@ -2148,7 +2148,12 @@ func (s *Store) CleanupOldAIPlans(keepDays int) (int, error) {
 	// v5.21 PERF-1: 防御性迭代上限。10000 条终态记录已远超单项目合理量级；
 	// 异常情况（如外部脚本批量注入）下避免阻塞 main.go 启动或 HTTP 请求。
 	const maxIterations = 100
+	// v5.21 P2-4: 加批次日志便于诊断异常库场景（如外部脚本批量注入）。
+	// 日志级别 log.Printf（非 logInternalError），因为清理是正常操作非错误。
+	// 达到 maxIterations 上限时加 WARN 级别提示，剩余记录下次启动或手动触发清理。
+	iterationsUsed := 0
 	for i := 0; i < maxIterations; i++ {
+		iterationsUsed = i + 1
 		// datetime('now', '-N days') 计算截止时间；LIMIT 100 分批避免锁表
 		res, err := s.db.Exec(`
 			DELETE FROM ai_plans
@@ -2160,6 +2165,7 @@ func (s *Store) CleanupOldAIPlans(keepDays int) (int, error) {
 			)`,
 			fmt.Sprintf("-%d days", keepDays))
 		if err != nil {
+			log.Printf("CleanupOldAIPlans: batch %d failed (deleted so far=%d): %v", i+1, totalDeleted, err)
 			return totalDeleted, err
 		}
 		n, _ := res.RowsAffected()
@@ -2167,6 +2173,12 @@ func (s *Store) CleanupOldAIPlans(keepDays int) (int, error) {
 		if n == 0 {
 			break
 		}
+	}
+	// v5.21 P2-4: 达到迭代上限时加 WARN 提示，便于运维发现异常库
+	if iterationsUsed == maxIterations {
+		log.Printf("CleanupOldAIPlans: reached maxIterations=%d (deleted=%d), remaining records will be cleaned next run", maxIterations, totalDeleted)
+	} else if totalDeleted > 0 {
+		log.Printf("CleanupOldAIPlans: completed in %d batches, deleted=%d", iterationsUsed, totalDeleted)
 	}
 	return totalDeleted, nil
 }

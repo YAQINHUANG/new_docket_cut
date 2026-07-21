@@ -58,18 +58,23 @@
 - V39 (2026-07-08): v2.7 韧性收口计划撰写（5 路审核综合修订）：切片88a RecoverStaleStatus 重启孤儿恢复+88b deleteProject 磁盘对称清理+88c marker position_sec 校验统一+89a fetchWithTimeout 30s/LLM 90s+89b Dockerfile ffmpeg dpkg -i+89c go vet api_test.go resp 检查+90 smoke-e2e 扩展 6 步+91 4 维度审核+文档闭环+tag v2.7；v2.8 defer 登记 5 项。计划文档 [2026-07-08-v2.7-resilience.md](2026-07-08-v2.7-resilience.md)。
 - V40 (2026-07-08): v2.7 切片88a-91 韧性收口实现+文档闭环+tag v2.7：切片88-90 全部实现+91 4 维度审核+文档 9 处同步+EditorPage tab-src 测试漂移修复 2 测试。Go13包+前端586测试+tsc+build+go vet 全绿。本地 tag v2.7。
 - V41 (2026-07-09): v2.8 切片92-98 产品功能补全+4维度审核+文档闭环+tag v2.8。切片92预览有声+切片93 O-19搜索排序+切片94 O-14帧步进手势+切片95 O-11变换手势+切片96依赖升级+切片97测试盲区补全+切片98 4维度审核修复(P0-1 scale覆盖/P1-1 angleDelta归一化/P1-2 rotation重置)+文档闭环。Go13包+前端664测试+tsc+build全绿。tag v2.8。
-- V53 (2026-07-11): v5.6 持续审查第26轮：appendClip undo+AI计划原子状态+AuthError/退出登录；docs/review-v5.6-report.md+adversarial.md；累计攻击面 118。
-- V52 (2026-07-11): v5.5 持续审查第25轮：getStorage `/api/storage`+App 会话恢复+CACHE_NAME v5.5；docs/review-v5.5-report.md+adversarial.md；累计攻击面 111。
-- V51 (2026-07-11): v5.4 持续审查第24轮：Wait*Timeout+ProjectsPage写操作mounted+CACHE_NAME v5.4；docs/review-v5.4-report.md+adversarial.md；Go13包全绿。
-- V50 (2026-07-11): v5.3 持续审查第23轮：BeginShutdown取消导入/导出+CACHE_NAME v5.3；docs/review-v5.3-report.md+adversarial.md；Go13包全绿。
-- V49 (2026-07-11): v5.2 持续审查第22轮：goBackground+WaitBackground+LoginPage mounted+CACHE_NAME v5.2；docs/review-v5.2-report.md+adversarial.md；Go13包全绿。
-- V48 (2026-07-11): v5.1 持续审查第21轮：scheduleImport+WaitImports+ExportPage mounted+CACHE_NAME v5.1；docs/review-v5.1-report.md+adversarial.md；Go13包全绿。
-- V47 (2026-07-11): v5.0 持续审查第20轮：Queue Close等在途job+serveFile拒绝uploads+ProjectsPage mountedRef+CACHE_NAME v5.0；docs/review-v5.0-report.md+adversarial.md；Go13包+前端682测试全绿。
-- V46 (2026-07-11): v4.9 持续审查第19轮：Queue Close后入队安全+ExportedList/SourceBrowser mountedRef+CACHE_NAME v4.9；docs/review-v4.9-report.md+adversarial.md；Go13包+前端681测试全绿。
-- V45 (2026-07-11): v4.8 持续审查第18轮：pathInDataDir纵深防御+applyAIPlan skipped脱敏+StoragePanel mountedRef+CACHE_NAME v4.8；docs/review-v4.8-report.md+adversarial.md；Go13包+前端680测试全绿。
-- V44 (2026-07-11): v4.7 持续审查第17轮：TrySubmit非阻塞+frame/waveform归属+plan_json脱敏+undo sentinel+SourceLibrary mountedRef+CACHE_NAME v4.7；docs/review-v4.7-report.md+adversarial.md；Go13包+前端测试全绿。
-- V43 (2026-07-11): v4.6 持续审查第16轮：500 err.Error()批量logInternalError+importBatch/upload脱敏+strip归属校验+CACHE_NAME v4.6+wsOriginPatterns注释；docs/review-v4.6-report.md+adversarial.md；Go13包+前端679测试全绿。
-- V42 (2026-07-11): v4.5 持续审查第15轮：CACHE_NAME 同步+CountSourcesByPath UNION+browse/probe 路径泄露修复+wshub 并发回归+SourcePreviewModal barRectRef；docs/review-v4.5-report.md+adversarial.md；Go13包+前端679测试全绿。
+
+### 历史路线图（v4.5-v5.6 持续审查，已归档）
+
+> 注：以下 V4-42 ~ V4-53 编号为 v5.14 起路线图重置前的历史记录，与上方 V42-V53（v5.14-v5.21 段）不冲突。
+
+- V4-53 (2026-07-11): v5.6 持续审查第26轮：appendClip undo+AI计划原子状态+AuthError/退出登录；docs/review-v5.6-report.md+adversarial.md；累计攻击面 118。
+- V4-52 (2026-07-11): v5.5 持续审查第25轮：getStorage `/api/storage`+App 会话恢复+CACHE_NAME v5.5；docs/review-v5.5-report.md+adversarial.md；累计攻击面 111。
+- V4-51 (2026-07-11): v5.4 持续审查第24轮：Wait*Timeout+ProjectsPage写操作mounted+CACHE_NAME v5.4；docs/review-v5.4-report.md+adversarial.md；Go13包全绿。
+- V4-50 (2026-07-11): v5.3 持续审查第23轮：BeginShutdown取消导入/导出+CACHE_NAME v5.3；docs/review-v5.3-report.md+adversarial.md；Go13包全绿。
+- V4-49 (2026-07-11): v5.2 持续审查第22轮：goBackground+WaitBackground+LoginPage mounted+CACHE_NAME v5.2；docs/review-v5.2-report.md+adversarial.md；Go13包全绿。
+- V4-48 (2026-07-11): v5.1 持续审查第21轮：scheduleImport+WaitImports+ExportPage mounted+CACHE_NAME v5.1；docs/review-v5.1-report.md+adversarial.md；Go13包全绿。
+- V4-47 (2026-07-11): v5.0 持续审查第20轮：Queue Close等在途job+serveFile拒绝uploads+ProjectsPage mountedRef+CACHE_NAME v5.0；docs/review-v5.0-report.md+adversarial.md；Go13包+前端682测试全绿。
+- V4-46 (2026-07-11): v4.9 持续审查第19轮：Queue Close后入队安全+ExportedList/SourceBrowser mountedRef+CACHE_NAME v4.9；docs/review-v4.9-report.md+adversarial.md；Go13包+前端681测试全绿。
+- V4-45 (2026-07-11): v4.8 持续审查第18轮：pathInDataDir纵深防御+applyAIPlan skipped脱敏+StoragePanel mountedRef+CACHE_NAME v4.8；docs/review-v4.8-report.md+adversarial.md；Go13包+前端680测试全绿。
+- V4-44 (2026-07-11): v4.7 持续审查第17轮：TrySubmit非阻塞+frame/waveform归属+plan_json脱敏+undo sentinel+SourceLibrary mountedRef+CACHE_NAME v4.7；docs/review-v4.7-report.md+adversarial.md；Go13包+前端测试全绿。
+- V4-43 (2026-07-11): v4.6 持续审查第16轮：500 err.Error()批量logInternalError+importBatch/upload脱敏+strip归属校验+CACHE_NAME v4.6+wsOriginPatterns注释；docs/review-v4.6-report.md+adversarial.md；Go13包+前端679测试全绿。
+- V4-42 (2026-07-11): v4.5 持续审查第15轮：CACHE_NAME 同步+CountSourcesByPath UNION+browse/probe 路径泄露修复+wshub 并发回归+SourcePreviewModal barRectRef；docs/review-v4.5-report.md+adversarial.md；Go13包+前端679测试全绿。
 
 ---
 

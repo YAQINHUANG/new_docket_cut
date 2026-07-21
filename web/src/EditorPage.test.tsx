@@ -743,6 +743,9 @@ describe("EditorPage AI 计划 (L-06)", () => {
   // 触发 setLastError("AI 计划生成超时，可重试") + setGeneratingPlan(false)。
   // 防回归：若 deadline 被误改为更短（如 60s），用户在 LLM 慢响应时会过早看到超时。
   // v5.21 PERF-4: 轻量端点始终返回 generating，让 deadline 唯一能终止循环。
+  // v5.21 P2-TC-5: 改用 vi.setSystemTime 显式控制 Date.now()，避免 fake timer 与
+  // Date.now() 不同步导致的 flaky。原实现仅靠 advanceTimersByTimeAsync 推进，
+  // 若代码引入 performance.now() 或其他时间源可能失配。
   it("轮询超过 2min → 显示「AI 计划生成超时，可重试」", async () => {
     mockListClips.mockReset();
     mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
@@ -756,8 +759,11 @@ describe("EditorPage AI 计划 (L-06)", () => {
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
 
+    // v5.21 P2-TC-5: 先在 real timers 下 findByText（避免 fake timers 卡 findByText）
     const btn = await screen.findByText("✨ 生成 AI 计划");
-    vi.useFakeTimers();
+    // 然后固定起始时间，确保 deadline = start + 120000 确定性
+    const startNow = new Date("2026-07-21T00:00:00Z").getTime();
+    vi.useFakeTimers({ now: startNow });
     await act(async () => { fireEvent.click(btn); });
     expect(mockGenerateAIPlan).toHaveBeenCalledWith(1);
     // 推进 121s（> 120s deadline），触发 while 循环退出 + 超时分支
