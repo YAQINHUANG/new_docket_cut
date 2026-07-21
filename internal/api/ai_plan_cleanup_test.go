@@ -15,6 +15,7 @@ package api
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -178,6 +179,64 @@ func TestCleanupAIPlansEndpointPendingKept(t *testing.T) {
 	got, _ := st.GetAIPlan(pendingID)
 	if got == nil {
 		t.Errorf("pending plan should be kept even when expired")
+	}
+}
+
+// TestCleanupOldAIPlansMaxIterations v5.21 P2-TC-2:
+// 验证 PERF-1 修复——CleanupOldAIPlans 在 maxIterations=100 上限处停止，
+// 最坏清理 100*100=10000 行，剩余记录下次清理周期处理。
+// 预置 10010 条过期 failed 记录，调用 CleanupOldAIPlans(0)：
+//   - 返回 totalDeleted == 10000（达到上限，不继续清理剩余 10 条）
+//   - 日志含 "reached maxIterations" WARN 提示
+//   - 数据库中仍有 10 条 failed 记录未删除
+//
+// 该测试在内存 SQLite 中执行，事务批量 INSERT 10010 条记录 < 1s。
+func TestCleanupOldAIPlansMaxIterations(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	// 先创建一个 project，满足 ai_plans.project_id 外键约束
+	st.DBExecForTest("INSERT INTO projects(id, name) VALUES(1, 'test')")
+	pid := int64(1)
+	// 预置 10010 条过期 failed 记录（批量事务加速）
+	st.DBExecForTest("BEGIN")
+	for i := 0; i < 10010; i++ {
+		st.DBExecForTest(
+			"INSERT INTO ai_plans(project_id,plan_json,status,last_error,created_at) VALUES(?,?,?,?,'2020-01-01 00:00:00')",
+			pid, `{"v":1}`, "failed", "")
+	}
+	st.DBExecForTest("COMMIT")
+
+	// 捕获日志验证 WARN 提示
+	var logBuf strings.Builder
+	origOut := log.Writer()
+	origFlags := log.Flags()
+	log.SetOutput(&logBuf)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(origOut)
+		log.SetFlags(origFlags)
+	})
+
+	deleted, err := st.CleanupOldAIPlans(0)
+	if err != nil {
+		t.Fatalf("CleanupOldAIPlans error: %v", err)
+	}
+	// 核心断言：maxIterations=100 * LIMIT 100 = 10000 行
+	if deleted != 10000 {
+		t.Fatalf("maxIterations upper bound: want deleted=10000 (100 iterations * 100 batch), got %d", deleted)
+	}
+	// 日志应含 WARN 提示
+	logStr := logBuf.String()
+	if !strings.Contains(logStr, "reached maxIterations") {
+		t.Fatalf("log should contain 'reached maxIterations' WARN, got: %s", logStr)
+	}
+	// 数据库应剩 10 条 failed（未达删除条件，等待下次清理）
+	var remaining int
+	row := st.DBQueryRowForTest("SELECT COUNT(*) FROM ai_plans WHERE status='failed' AND project_id=?", pid)
+	if err := row.Scan(&remaining); err != nil {
+		t.Fatalf("query remaining: %v", err)
+	}
+	if remaining != 10 {
+		t.Fatalf("remaining failed records: want 10 (10010 - 10000 deleted), got %d", remaining)
 	}
 }
 

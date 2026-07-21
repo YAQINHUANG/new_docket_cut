@@ -2191,6 +2191,12 @@ func (s *Store) DBExecForTest(query string, args ...interface{}) error {
 	return err
 }
 
+// DBQueryRowForTest v5.21 P2-TC-2 测试辅助：直接查询单行，绕过封装方法。
+// 仅用于测试断言内部状态（如剩余记录数）。生产代码不应调用。
+func (s *Store) DBQueryRowForTest(query string, args ...interface{}) *sql.Row {
+	return s.db.QueryRow(query, args...)
+}
+
 // ---- AI 建议 (L-05) ----
 
 // AISuggestion 表示一条 AI 个性化剪辑建议。
