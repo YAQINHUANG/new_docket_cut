@@ -784,6 +784,11 @@ describe("EditorPage AI 计划 (L-06)", () => {
   // 防回归：若 deadline 误改为更短（如 119s 或 60s），TC-5 不会失败（121s 仍 > 119s/60s），
   // 但本测试会在推进 119s 时提前看到超时文案而失败。
   // 实施方式：先推进 119s 断言超时文案不存在，再推进 2s（总 121s）断言超时文案出现。
+  //
+  // v5.24 P2-TC-COV-10: 本测试推进量 60s + 59s + 2s = 121s 隐式耦合 EditorPage.tsx:1159
+  // poll 间隔 = 2000ms。最后一次推进 2s 是为了让至少一轮 poll 跑完触发 deadline 检查
+  // （poll 循环顶部判断 Date.now() < deadline）。若修改 EditorPage.tsx 的 poll 间隔，
+  // 需同步调整本测试最后一次推进量（保持 ≥ 1 个 poll 周期）以确保 deadline 检查被触发。
   it("v5.23 P2-TC-22-2: 轮询接近 2min 但未超过 → 不显示超时文案（反向断言）", async () => {
     mockListClips.mockReset();
     mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });

@@ -306,6 +306,22 @@ func TestCleanupOldAIPlansExact10000Boundary(t *testing.T) {
 		t.Fatalf("P2-NEW-1: log should NOT contain 'remaining records will be cleaned next run' "+
 			"when actual remaining=0, but got: %s", logStr)
 	}
+	// v5.24 P2-TC-COV-7: 加强日志断言——remaining=0 时所有 maxIterations 相关日志都不应出现
+	// 防回归：若 P2-NEW-1 修复误将 remaining == 0 分支打 WARN（如条件写成 >= 0），
+	// 仅 "remaining records" 断言无法发现 "reached maxIterations" 或 "failed to query remaining" 日志。
+	if strings.Contains(logStr, "failed to query remaining") {
+		t.Fatalf("P2-TC-COV-7: log should NOT contain 'failed to query remaining' "+
+			"when COUNT query succeeds (remaining=0), but got: %s", logStr)
+	}
+	if strings.Contains(logStr, "reached maxIterations") {
+		t.Fatalf("P2-TC-COV-7: log should NOT contain 'reached maxIterations' "+
+			"when remaining=0 (silent path), but got: %s", logStr)
+	}
+	// 正向断言：remaining=0 时不应进入 else if totalDeleted > 0 分支（因 iterationsUsed == maxIterations）
+	if strings.Contains(logStr, "completed in") {
+		t.Fatalf("P2-TC-COV-7: log should NOT contain 'completed in' "+
+			"when iterationsUsed == maxIterations (else-if branch not taken), but got: %s", logStr)
+	}
 }
 
 // seedFailedAIPlansForTest v5.23 PERF-TEST-1: multi-row INSERT 加速预置大量过期 failed 记录。
@@ -337,4 +353,48 @@ func seedFailedAIPlansForTest(t *testing.T, st *store.Store, pid int64, count in
 		}
 	}
 	st.DBExecForTest("COMMIT")
+}
+
+// TestSeedFailedAIPlansForTestBoundary v5.24 P2-TC-COV-6：
+// 验证 seedFailedAIPlansForTest helper 的边界行为——0/1/1000/1001/9999 条记录预置正确。
+// 防回归：multi-row INSERT 的批次切分逻辑（insertBatch=1000）在边界处可能有 off-by-one：
+//   - count=0：for 循环不执行，BEGIN/COMMIT 空事务，应预置 0 条
+//   - count=1：单行 multi-row INSERT，应预置 1 条
+//   - count=1000：恰好 1 批，1000 行 multi-row INSERT，应预置 1000 条
+//   - count=1001：2 批（1000 + 1），应预置 1001 条
+//   - count=9999：10 批（9*1000 + 999），应预置 9999 条
+//
+// 仅长度断言无法发现批次切分错误（如 count=1001 误写为 end=start+insertBatch 不截断），
+// 需通过实际 COUNT 验证。
+func TestSeedFailedAIPlansForTestBoundary(t *testing.T) {
+	cases := []struct {
+		name  string
+		count int
+		want  int
+	}{
+		{"zero", 0, 0},
+		{"one", 1, 1},
+		{"exact_batch", 1000, 1000},
+		{"batch_plus_one", 1001, 1001},
+		{"multi_batch_partial", 9999, 9999},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st, _ := store.Open(":memory:")
+			st.DBExecForTest("INSERT INTO projects(id, name) VALUES(1, 'test')")
+			pid := int64(1)
+
+			seedFailedAIPlansForTest(t, st, pid, tc.count)
+
+			var got int
+			row := st.DBQueryRowForTest("SELECT COUNT(*) FROM ai_plans WHERE status='failed' AND project_id=?", pid)
+			if err := row.Scan(&got); err != nil {
+				t.Fatalf("query count: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("P2-TC-COV-6 [%s]: seedFailedAIPlansForTest(count=%d) want %d records, got %d",
+					tc.name, tc.count, tc.want, got)
+			}
+		})
+	}
 }

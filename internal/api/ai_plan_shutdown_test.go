@@ -16,6 +16,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -272,5 +273,108 @@ func TestPanicDuringShutdownSkipsDBWrite(t *testing.T) {
 	}
 	if plan.LastError != "" {
 		t.Fatalf("SEC-21-2: last_error should be empty (skip DB write), got: %s", plan.LastError)
+	}
+}
+
+// TestMarshalFailureWritesFailedStatus v5.24 P2-CORR-2 正向测试：
+// 验证 marshal 失败路径（api.go:6029-6034）在 shutdownCtx 未取消时正确写入 status='failed'。
+//
+// 背景：v5.23 P2-CORR-2 登记了 marshal 失败路径缺 shutdownCtx 检查（与其他 3 处路径不一致）。
+// v5.24 GREEN 阶段将在 marshal 失败分支内、UpdateAIPlanResult 调用前补充 shutdownCtx 检查
+// （与 panic 路径 5978-5981 / LLM 错误路径 6004-6007 / 成功路径 6024-6027 一致）。
+//
+// TOCTOU 限制说明：
+//  P2-CORR-2 描述的 TOCTOU 竞态窗口（success-path 检查 6024-6027 通过后、marshal 失败前
+//  shutdownCtx 被取消）在实际代码中无法精确模拟。原因：success-path 检查（6024-6027）
+//  总是先于 marshal 失败路径（6029-6034），若 shutdownCtx 已取消，success-path 检查会 return，
+//  永远到不了 marshal 失败路径。因此 P2-CORR-2 的修复是「防御性深度」+「4 处路径一致性」，
+//  而非修复实际可触发的 bug。
+//
+// 本测试验证 marshal 失败路径的正向行为（shutdownCtx 未取消时写入 failed），
+// 确保 P2-CORR-2 修复（新增 shutdownCtx 检查）不破坏现有行为：
+//   - 修复前：shutdownCtx 未取消 → 跳过新增检查 → 调用 UpdateAIPlanResult 写入 failed
+//   - 修复后：shutdownCtx 未取消 → 新增检查通过（Err()==nil）→ 调用 UpdateAIPlanResult 写入 failed
+//   两者行为一致，本测试在修复前后均应 PASS。
+//
+// 防回归：若 P2-CORR-2 修复误将 shutdownCtx 检查条件写反（如 != nil 写成 == nil），
+// 会导致 shutdownCtx 未取消时跳过 UpdateAIPlanResult，plan 保持 'generating'，
+// 断言 plan.Status == "failed" 失败。
+func TestMarshalFailureWritesFailedStatus(t *testing.T) {
+	// NaN 让 json.Marshal 返回 "json: unsupported value: NaN" 错误
+	mock := &mockLLMClient{
+		planOutput: llm.PlanOutput{
+			Version: "1",
+			Items: []llm.PlanItem{
+				{Action: "split", AtSec: math.NaN()},
+			},
+		},
+	}
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	apiSrv, h := NewWithServer(Deps{
+		Store:         st,
+		Auth:          auth.New("admin", string(hash)),
+		FPS:           30,
+		SessionLocker: session.New(),
+		LLMClient:     mock,
+	})
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	_ = apiSrv // 防止 unused（本测试不调 BeginShutdown，shutdownCtx 保持未取消）
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	// 触发 AI 计划生成（mock 无 delay，立即返回含 NaN 的 PlanOutput）
+	r := post(fmt.Sprintf("/projects/%d/ai-plans/generate", proj.ID), `{}`)
+	if r.StatusCode != http.StatusAccepted {
+		t.Fatalf("generate want 202 got %d", r.StatusCode)
+	}
+	var resp struct {
+		ID     int64  `json:"id"`
+		Status string `json:"status"`
+	}
+	json.NewDecoder(r.Body).Decode(&resp)
+	r.Body.Close()
+
+	// 轮询等待 goroutine 处理完成（marshal 失败 → 写入 'failed'）
+	deadline := time.Now().Add(5 * time.Second)
+	var plan store.AIPlan
+	for time.Now().Before(deadline) {
+		g, _ := client.Get(apiURL(fmt.Sprintf("/projects/%d/ai-plans/%d", proj.ID, resp.ID)))
+		if g == nil || g.StatusCode != http.StatusOK {
+			if g != nil {
+				g.Body.Close()
+			}
+			t.Fatalf("GET /ai-plans/:pid want 200 got nil or status=%v", g)
+		}
+		json.NewDecoder(g.Body).Decode(&plan)
+		g.Body.Close()
+		if plan.Status != "generating" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// 核心断言 1：marshal 失败应写入 status='failed'
+	if plan.Status != "failed" {
+		t.Fatalf("P2-CORR-2: marshal failure should write status=failed, got %s (marshal path not taken?)", plan.Status)
+	}
+	// 核心断言 2：last_error 应含 "marshal plan output" 前缀（与 api.go:6031 一致）
+	expectedPrefix := "marshal plan output: "
+	if !strings.HasPrefix(plan.LastError, expectedPrefix) {
+		t.Fatalf("P2-CORR-2: last_error should start with %q, got: %s", expectedPrefix, plan.LastError)
+	}
+	// 核心断言 3：last_error 应含 "NaN"（json.Marshal 对 NaN 的错误消息）
+	if !strings.Contains(plan.LastError, "NaN") {
+		t.Fatalf("P2-CORR-2: last_error should contain 'NaN' (json.Marshal error), got: %s", plan.LastError)
 	}
 }

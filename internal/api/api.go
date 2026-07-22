@@ -5972,7 +5972,14 @@ func (s *server) goAIPlanGeneration(projectID int64, planID int64, planInput llm
 func (s *server) runAIPlanGeneration(projectID int64, planID int64, planInput llm.PlanInput) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("runAIPlanGeneration panic planID=%d: %v", planID, r)
+			// v5.24 P2-SEC-1: 既有 panic 日志未截断，与 panicMsg 截断逻辑（下方 line 5985-5987）不一致。
+			// 若 LLM client panic 的 r 是 4MB 响应体，整段会被写入日志文件，日志膨胀风险。
+			// 提取 r 的字符串表示并截断至 500 字符 + "...(truncated)" 后缀，与 panicMsg 截断一致。
+			panicLogMsg := fmt.Sprintf("%v", r)
+			if len(panicLogMsg) > 500 {
+				panicLogMsg = panicLogMsg[:500] + "...(truncated)"
+			}
+			log.Printf("runAIPlanGeneration panic planID=%d: %s", planID, panicLogMsg)
 			// v5.21 SEC-21-2: shutdownCtx 取消（进程关闭）时跳过写入，
 			// 避免 st.Close() 之后写已关 DB 触发 "sql: database is closed" 二次 panic。
 			if s.shutdownCtx != nil && s.shutdownCtx.Err() != nil {
@@ -6028,6 +6035,13 @@ func (s *server) runAIPlanGeneration(projectID int64, planID int64, planInput ll
 	// 成功：序列化 plan_json 并更新为 'pending'（前端看到 pending 即可 apply/reject）
 	planBytes, merr := json.Marshal(output)
 	if merr != nil {
+		// v5.24 P2-CORR-2: 与 panic/LLM 错误/成功 3 处路径一致，marshal 失败也检查 shutdownCtx。
+		// 防御性深度：实际 TOCTOU 窗口被上方 success-path 检查（line 6031-6034）消除，
+		// 但与其他 3 处路径保持一致，未来若 success-path 检查被移除或重构仍有保护。
+		if s.shutdownCtx != nil && s.shutdownCtx.Err() != nil {
+			log.Printf("runAIPlanGeneration: shutdownCtx canceled at marshal failure (planID=%d), skip UpdateAIPlanResult", planID)
+			return
+		}
 		if uerr := s.d.Store.UpdateAIPlanResult(planID, "", "failed", "marshal plan output: "+merr.Error()); uerr != nil {
 			log.Printf("runAIPlanGeneration: UpdateAIPlanResult failed (planID=%d): %v", planID, uerr)
 		}

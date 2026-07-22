@@ -11,6 +11,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"net/http/cookiejar"
@@ -331,13 +332,15 @@ func TestPanicPathLastErrorTruncation(t *testing.T) {
 		t.Fatalf("last_error should end with '...(truncated)', got length=%d", len(plan.LastError))
 	}
 	// 总长度限制：截断 panicMsg(500，含前缀 16 + message 484) + 后缀(14) = 514 字符
-	// 允许 <= 529（历史宽松上界，实际最坏 514），但严格 < 600（原始长度）
+	// v5.24 P2-TC-COV-5: 加强断言——从宽松 529 改为严格 514（实际最坏情况）
+	// 原宽松 529 来自历史估算误差，实际 500 截断 + 14 后缀 = 514 是数学上限。
+	// 若截断逻辑误改为 > 500 不截断或后缀长度变化，514 断言会立即失败。
 	if len(plan.LastError) >= len(longPanicMsg) {
 		t.Fatalf("last_error should be truncated, got length=%d (>= original %d)",
 			len(plan.LastError), len(longPanicMsg))
 	}
-	if len(plan.LastError) > 529 {
-		t.Fatalf("last_error too long after truncation: got %d, want <= 529", len(plan.LastError))
+	if len(plan.LastError) > 514 {
+		t.Fatalf("P2-TC-COV-5: last_error too long after truncation: got %d, want <= 514 (500 trunc + 14 suffix)", len(plan.LastError))
 	}
 }
 
@@ -413,6 +416,14 @@ func TestPanicPathLastErrorTruncationBoundary500(t *testing.T) {
 	// 总长度应恰 = 500（prefix 16 + message 484）
 	if len(plan.LastError) != 500 {
 		t.Fatalf("last_error at boundary=500: want length=500 (prefix 16 + msg 484), got %d", len(plan.LastError))
+	}
+	// v5.24 P2-TC-COV-9: 加 message 内容全等断言，防止前缀/后缀正确但中间内容错误
+	// 防回归：若 panicMsg 构造被误改为 Repeat("B", 485) 或前缀拼接顺序错乱，
+	// 仅长度断言无法发现，需全等比较。
+	expectedMsg := "internal panic: " + strings.Repeat("B", 484)
+	if plan.LastError != expectedMsg {
+		t.Fatalf("P2-TC-COV-9: last_error should equal 'internal panic: ' + 484 'B' (500 chars), got len=%d: %s",
+			len(plan.LastError), plan.LastError)
 	}
 }
 
@@ -686,5 +697,93 @@ func TestGetAIPlanStatusUnauth(t *testing.T) {
 	defer r.Body.Close()
 	if r.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("unauth GET want 401 got %d (requireAuth missing or bypassed?)", r.StatusCode)
+	}
+}
+
+// TestPanicPathUpdateAIPlanResultErrorLogged v5.24 P2-TC-COV-2:
+// 验证 panic 路径 UpdateAIPlanResult 失败时，日志含 "UpdateAIPlanResult failed after panic"。
+// 防回归：若 P2-NEW-2 修复被回退（删除 if uerr != nil 分支），本测试应失败。
+//
+// 测试策略：
+//  1. mockLLMClient 设 delay=100ms + panicMsg，让 goroutine 进入 defer recover() 路径
+//  2. POST /ai-plans/generate 返回 202 后立即关闭 st（不调 BeginShutdown，保持 shutdownCtx 不取消）
+//  3. goroutine 等 100ms 后 panic，defer recover() 检查 shutdownCtx.Err() == nil（未取消）
+//  4. 调用 UpdateAIPlanResult → 失败（db 已关，sql.ErrConnDone）
+//  5. log.Printf 输出 "UpdateAIPlanResult failed after panic"
+//
+// 注意：仅关闭 st 不调 BeginShutdown，确保 shutdownCtx.Err() == nil，让代码进入
+// UpdateAIPlanResult 调用路径（而非 shutdown skip 路径）。
+func TestPanicPathUpdateAIPlanResultErrorLogged(t *testing.T) {
+	mock := &mockLLMClient{
+		delay:    100 * time.Millisecond, // 让主线程有时间关闭 st
+		panicMsg: "test panic for uerr coverage",
+	}
+	srv, st := testServerWithLLM(t, mock)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+
+	// 捕获日志验证 "UpdateAIPlanResult failed after panic"
+	var logBuf strings.Builder
+	origOut := log.Writer()
+	origFlags := log.Flags()
+	log.SetOutput(&logBuf)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(origOut)
+		log.SetFlags(origFlags)
+	})
+
+	r := post(fmt.Sprintf("/projects/%d/ai-plans/generate", proj.ID), `{}`)
+	if r.StatusCode != http.StatusAccepted {
+		t.Fatalf("generate want 202 got %d", r.StatusCode)
+	}
+	var resp struct {
+		ID     int64  `json:"id"`
+		Status string `json:"status"`
+	}
+	json.NewDecoder(r.Body).Decode(&resp)
+	r.Body.Close()
+
+	// 立即关闭 st（不调 BeginShutdown，保持 shutdownCtx 不取消）
+	// 让 mock 100ms delay 后 panic，进入 defer recover() 路径
+	// shutdownCtx 未取消，调用 UpdateAIPlanResult 失败（db 已关，sql.ErrConnDone）
+	st.Close()
+
+	// 等待 goroutine 完成轮询日志（最多 3s）
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(logBuf.String(), "UpdateAIPlanResult failed after panic") {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	logStr := logBuf.String()
+	// 核心断言 1：日志应含 "UpdateAIPlanResult failed after panic"（P2-NEW-2 修复的 uerr 分支）
+	if !strings.Contains(logStr, "UpdateAIPlanResult failed after panic") {
+		t.Fatalf("P2-TC-COV-2: log should contain 'UpdateAIPlanResult failed after panic', got: %s", logStr)
+	}
+	// 核心断言 2：日志应含 planID（uerr 分支 log.Printf 格式串含 planID=%d）
+	if !strings.Contains(logStr, "planID=") {
+		t.Fatalf("P2-TC-COV-2: log should contain 'planID=', got: %s", logStr)
+	}
+	// 核心断言 3：panic 日志应含 panic 消息（P2-SEC-1 截断后保留前 500 字符）
+	if !strings.Contains(logStr, "test panic for uerr coverage") {
+		t.Fatalf("P2-TC-COV-2: log should contain panic message 'test panic for uerr coverage', got: %s", logStr)
+	}
+	// 核心断言 4：不应触发 shutdownCtx skip 路径（未调 BeginShutdown）
+	if strings.Contains(logStr, "panic during shutdown") {
+		t.Fatalf("P2-TC-COV-2: log should NOT contain 'panic during shutdown' (shutdownCtx not canceled), got: %s", logStr)
 	}
 }

@@ -2,6 +2,63 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+<!-- v5.24 P2-DOC-2: 测试命令变更提示 -->
+<!-- 自 v5.23 起，Go 测试命令必须加 `-tags test` 激活 `internal/store/store_test_helpers.go`， -->
+<!-- 否则 `DBExecForTest`/`DBQueryRowForTest` 不会编译，internal/api 包测试报 undefined。 -->
+<!-- 完整测试命令见 AGENTS.md §测试命令。 -->
+
+## [v5.24] - 2026-07-21
+
+### v5.23 5 维度审核 ~18 项 P2 defer 收尾 + code-review-bugfix 工作流 + 真机测试
+
+**目标**：依据 `docs/review-v5.23-report.md` §7.1 登记的 ~18 项 P2 defer，使用 codex-engineering-workflows / code-review-bugfix 6 阶段工作流（确定范围 → 结构化审核 → 分级问题 → 系统化调试 → 回归修复 TDD RED→GREEN→REFACTOR → 重新审核）实施收尾。
+
+**工作流**：`C:\Users\huang\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`
+
+**任务提示词**：本轮会话用户指令（`进入5.24 按照agent workflow，Use Skill: codex-engineering-workflows`）
+**对抗审核报告**（5 维度）：见 `docs/review-v5.24-report.md` 汇总
+
+#### v5.24 阶段 2 GREEN（14 项修复完成）
+
+- **P2-SEC-1（panic 路径日志截断）**：`internal/api/api.go:5975` panic 路径 `log.Printf("...panic...: %v", planID, r)` 的 `r` 未截断，与 panicMsg 截断逻辑不一致，4MB LLM 响应体可能撑爆日志；补 500 字符截断与既有 panicMsg 截断对齐 ✅
+- **P2-CORR-2（marshal 失败路径 shutdownCtx 检查 + 正向测试）**：`internal/api/api.go:6036-6049` `runAIPlanGeneration` 4 条路径中 marshal 失败路径缺失 `shutdownCtx.Err()` 检查（panic/LLM 错误/成功路径均有），补防御性深度检查实现 4 处路径一致性 + `internal/api/ai_plan_shutdown_test.go` 新增 `TestMarshalFailureWritesFailedStatus` 正向测试（mock NaN PlanOutput 触发 marshal 失败，验证 shutdownCtx 未取消时写入 status='failed' + last_error 含 "marshal plan output: " + "NaN"）✅（注：TOCTOU 限制——success-path 检查总先于 marshal 失败路径，若 shutdownCtx 已取消 success-path 会 return，故本修复为防御性深度而非修复实际可触发 bug）
+- **P2-TC-COV-2（panic 路径 uerr 分支测试）**：`internal/api/ai_plan_async_test.go` 新增 `TestPanicPathUpdateAIPlanResultErrorLogged`（mock delay=100ms + panicMsg，st.Close() 不调 BeginShutdown 让 goroutine 进 defer recover 路径，验证 uerr 分支 log.Printf 含 "UpdateAIPlanResult failed after panic" + planID= + panic 消息）✅
+- **P2-TC-COV-3（SEC-22-1 生产构建验证脚本）**：新建 `scripts/verify_no_test_helpers_in_prod.sh`（go build → go tool nm 扫描 → 符号检查 DBExecForTest/DBQueryRowForTest）+ `AGENTS.md` 集成 ✅
+- **P2-TC-COV-4（注释字符数计算修正）**：`internal/api/ai_plan_async_test.go:416` 注释从 "prefix 15 字符" 修正为 "prefix 16 字符"（"internal panic: " 长度实为 16）✅
+- **P2-TC-COV-5（断言阈值收紧）**：`internal/api/ai_plan_async_test.go:342` 断言从宽松 `> 529` 改为严格 `> 514`（500 截断 + 14 后缀的数学上限）✅
+- **P2-TC-COV-6（helper 边界测试）**：`internal/api/ai_plan_cleanup_test.go` 新增 `TestSeedFailedAIPlansForTestBoundary`（5 个用例：0/1/1000/1001/9999，验证 multi-row INSERT 批次切分逻辑的边界行为；999/10000 边界遗漏已登记 P2-TC-COV-17 defer v5.25+）✅
+- **P2-TC-COV-7（日志强断言）**：`internal/api/ai_plan_cleanup_test.go:309-324` `TestCleanupOldAIPlansExact10000Boundary` 加 3 项日志反向断言（remaining=0 时不打 "failed to query remaining" / "reached maxIterations" / "completed in"）✅
+- **P2-TC-COV-8（test:stress 脚本）**：`web/package.json` 新增 `"test:stress": "vitest run --repeat 10 src/EditorPage.test.tsx"` + `AGENTS.md` 测试命令块集成 ✅
+- **P2-TC-COV-9（message 内容全等断言）**：`internal/api/ai_plan_async_test.go:420-427` 加 `expectedMsg := "internal panic: " + strings.Repeat("B", 484)` 全等断言（防止前缀/后缀正确但中间内容错误）✅
+- **P2-TC-COV-10（poll 间隔耦合注释）**：`web/src/EditorPage.test.tsx` v5.23 P2-TC-22-2 反向断言测试末尾追加耦合说明（推进量 60s+59s+2s=121s 隐式耦合 EditorPage.tsx:1159 poll 间隔 2000ms，修改 poll 间隔需同步调整测试推进量）✅
+- **P2-DOC-2（测试命令变更提示）**：`CHANGELOG.md` 顶部追加 HTML 注释块提示自 v5.23 起 Go 测试命令必须加 `-tags test` 激活 `internal/store/store_test_helpers.go` ✅
+- **PERF-P2-4（Vitest 实测基准数据）**：`web/vite.config.ts` 注释从「< 10s」修订为实测数据（781 tests / tests 31.06s / environment 57.83s / 总耗时 108.11s）+ 新建 `docs/perf/vitest-singlefork-benchmark.md` 详细文档 ✅
+- **P2-SAFE-2（静态扫描测试评估）**：评估结论为 P2-TC-COV-3 已覆盖 SEC-22-1 生产二进制验证，无需额外静态扫描测试 ✅
+
+#### v5.24 5 维度对抗审核新发现 28 项 P2 defer v5.25+
+
+5 份分维度对抗审核报告汇总去重后 **0 P0 / 0 P1 / 28 P2（defer v5.25+）**。
+
+- **正确性**：0 P0 / 0 P1 / 3 P2
+- **安全**：0 P0 / 0 P1 / 4 P2（P2-SEC-3 marshal merr 未截断 / P2-SAFE-3 CI 集成缺失 / P2-SHELL-1 mktemp/trap 兼容性 / P2-LOG-1 既有 uerr 日志未截断）
+- **性能**：0 P0 / 0 P1 / 6 P2
+- **测试覆盖**：0 P0 / 0 P1 / 8 P2
+- **文档/UI 一致性**：0 P0 / 0 P1 / 7 P2 + 1 既有基线
+
+#### 全量验证 + 真机测试
+
+- **Go 测试**：13 包全绿（`go test -tags test ./... -short`，api 包 42.4s）
+- **Vitest**：781/781 全绿（`npx vitest run`，108.11s，fileParallelism: false 串行模式）
+- **tsc**：0 错误（`npx tsc -b`）
+- **vite build**：成功（59 modules，374ms）
+- **Docker 真机冒烟 8 步全 PASS**：login 200 / 创建项目 201 (id=77) / POST ai-plans/generate 202 (id=7) / GET status=generating 200 / Cache-Control `no-store, no-cache, must-revalidate` / cleanup-ai-plans 200 (deleted=0) / 第 2 次 cleanup 200 (deleted=0) / export cancel 404
+
+**PWA**：sw.js `CACHE_NAME` v5.23→v5.24-pwa-20260721 + pwa.test.ts `allowedPrefixes` 追加 `v5.24-pwa-`。
+
+5 份分维度对抗审核报告 `docs/review-v5.24-adversarial-*.md` + 主报告 `docs/review-v5.24-report.md`。CHANGELOG `[v5.24]`；AGENTS/CLAUDE V117；路线图 V56。
+
+非目标：resume / 动态超时 / 仅失败筛选 / L-11 APK 真机构建 / 提交 cookies.txt / 向 5555 推送 apk 安装 / 重新审核 v5.20-v5.23 已闭合 P0/P1 项 / v5.24 新发现 28 项 P2 defer。
+
 ## [v5.23] - 2026-07-21
 
 ### v5.22 5 维度审核 8 项 P2 defer 收尾 + code-review-bugfix 工作流 + 真机测试

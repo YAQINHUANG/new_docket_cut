@@ -105,7 +105,7 @@ describe("Service Worker P2 打磨项（切片44）", () => {
   // 同时排除明显的旧版本前缀，防止再次漂移。
   it("v5.19 P1-2: CACHE_NAME 与产品版本同步（不得停在旧版本）", () => {
     // 当前允许的版本前缀（每次发版追加）
-    const allowedPrefixes = ["v5.23-pwa-", "v5.22-pwa-", "v5.21-pwa-", "v5.20-pwa-", "v5.19-pwa-", "v5.18-pwa-", "v5.17-pwa-"];
+    const allowedPrefixes = ["v5.24-pwa-", "v5.23-pwa-", "v5.22-pwa-", "v5.21-pwa-", "v5.20-pwa-", "v5.19-pwa-", "v5.18-pwa-", "v5.17-pwa-"];
     const matched = allowedPrefixes.some((p) =>
       new RegExp(`const CACHE_NAME\\s*=\\s*['"]${p.replace(/\./g, "\\.")}`).test(swSource),
     );
