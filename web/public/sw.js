@@ -11,7 +11,7 @@
 // v5.26: CACHE_NAME 与项目版本同步（v5.19 P1-2 修复后每版更新）。
 // 每次发版必须同步此版本号，否则 Service Worker 不会触发 activate 清理旧缓存，
 // 旧 SW 缓存的 JS 可能调用新后端 API 失败（如 v5.15 export cancel、v5.16 WS progress、v5.20 AI plan 异步轮询、v5.21 轻量 status 端点）。
-const CACHE_NAME = 'v5.27-pwa-20260722';
+const CACHE_NAME = 'v5.28-pwa-20260722';
 const STATIC_ASSET_RE = /\.[0-9a-f]{8,}\.(js|css|woff2?|ttf|png|jpg|jpeg|svg|webp)$/i;
 const MAX_CACHE_ENTRIES = 100; // P1-5 修复：缓存条目上限
 

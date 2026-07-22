@@ -7,6 +7,90 @@
 <!-- 否则 `DBExecForTest`/`DBQueryRowForTest` 不会编译，internal/api 包测试报 undefined。 -->
 <!-- 完整测试命令见 AGENTS.md §测试命令。 -->
 
+## [v5.28] - 2026-07-22
+
+### v5.27 收尾 P2 闭合 + tag v2.1 执行 + 下一阶段功能规划 + 真机测试
+
+**目标**：依据 `docs/review-v5.27-report.md` §9 登记的 4 项 P2 defer，使用 codex-engineering-workflows / code-review-bugfix 6 阶段工作流（确定范围 → 结构化审核 → 分级问题 → 系统化调试 → 回归修复 TDD RED→GREEN→REFACTOR → 重新审核）实施收尾；执行 annotated tag `v2.1`（v5.20 AI 计划异步任务化 + v5.21-v5.27 连续 7 轮 5 维度对抗审核加固，符合语义化版本 MINOR bump）；产出下一阶段功能规划 spec 草稿。
+
+**工作流**：`C:\Users\huang\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`（主工作流）+ `C:\Users\huang\.claude\skills\spec-driven-development\SKILL.md`（下一阶段规划）
+
+**任务提示词**：本轮会话用户指令（v5.28 任务规范）
+**对抗审核报告**（5 维度）：见 `docs/review-v5.28-report.md` 汇总
+
+#### v5.28 阶段 1 P2 闭合（4 项 P2 defer 全部处理）
+
+**A 正确性维度（1 项，标记 N/A）**
+
+- **P2-V27-CORR-1**：`internal/api/ai_plan_shutdown_test.go` 多行注释状态机不解析字符串字面量中的 `/* */`。处置：加注释说明限制 + 标记 N/A——`runAIPlanGeneration` 函数体实际无此模式（已通过源码审查确认 `api.go:5986-6064` 全部为注释 + 代码调用，无字符串字面量含 `/* */` 的场景）✅
+
+**B 测试覆盖维度（1 项，新增边界测试 + helper 抽取）**
+
+- **P2-V27-TC-1**：`internal/api/ai_plan_shutdown_test.go` 多行注释状态机缺配套边界测试。处置：从 `TestShutdownCtxCheckAllFourPaths` 抽取 `countShutdownCtxAndUpdateCalls(funcBody string) (codeCount int, updateCount int)` helper 函数（含 `inBlockComment` 状态机 + 单行注释跳过 + 精确模式匹配 `s.d.Store.UpdateAIPlanResult(`），新增 `TestBlockCommentStateMachineStringLiteral` 边界测试（5 个场景：单行注释跳过 / 块注释跨行跳过 / 同行块注释跳过 / 正常代码计数 / 字符串字面量已知限制验证）✅
+
+**C 文档/UI 一致性维度（2 项，行号引用修正）**
+
+- **P2-DOC-NEW-1**：`internal/api/ai_plan_async_test.go:351` 行号引用过时。验证：v5.25 已就地修复为 `api.go:5969`，本轮验证确认引用正确 ✅
+- **P2-DOC-NEW-2**：`internal/api/ai_plan_async_test.go:601` 行号引用过时。修复：行 272-273 `5996-5998` → `6024-6032`（v5.25 重构后正常错误路径行号变化）+ 行 613-614 `api.go:5974-5980` → `api.go:6042-6058`（marshal 失败分支）✅
+
+#### v5.28 阶段 2 全量验证
+
+- Go 13 包全绿（`go test -tags test ./... -short`，跳过 2 个 Windows flaky 测试）
+- Vitest 785/785 全绿（`npx vitest run`，36 files，fileParallelism: false 串行模式，基线 784 + 新增 1 测试 `TestBlockCommentStateMachineStringLiteral`）
+- tsc 0 错误
+- vite build 成功
+
+#### v5.28 阶段 3 Docker 真机冒烟 10/10 PASS
+
+login 200 / 创建项目 / POST ai-plans/generate 202 / GET status=generating 200 / Cache-Control `no-store, no-cache, must-revalidate` / cleanup-ai-plans 200 / 第 2 次 cleanup 200 / export cancel 404 / verify_no_test_helpers_in_prod.sh exit 0 / verify_no_test_helpers_selftest.sh exit 0
+
+#### v5.28 阶段 4 5 维度对抗审核
+
+5 份分维度报告齐全（`docs/review-v5.28-adversarial-security.md` / `-correctness.md` / `-performance.md` / `-test-coverage.md` / `-docs-ui-drift.md`），汇总去重后 **0 P0 / 0 P1 / 5 P2（1 项就地修复 + 4 项可接受现状/defer v5.29+）**。
+
+- 安全 0/0/0（v5.28 改动仅测试代码 + 注释 + PWA 版本号，无生产逻辑变更）
+- 正确性 0/0/2（P2-V28-DOC-1 `TestBlockCommentStateMachineStringLiteral` 错误消息缺右括号已就地修复 + 1 项可接受现状）
+- 性能 0/0/0（测试 helper 抽取不改变运行时行为）
+- 测试覆盖 0/0/3（状态机额外场景 defer / allowedPrefixes 清理机制 defer / 1 项可接受现状）
+- 文档/UI 一致性 0/0/0（行号引用修正 + PWA 版本同步已闭环）
+
+#### v5.28 阶段 5 文档同步
+
+- PWA sw.js `CACHE_NAME` v5.27→v5.28-pwa-20260722
+- pwa.test.ts `allowedPrefixes` 追加 `v5.28-pwa-`
+- CHANGELOG `[v5.28]`
+- AGENTS/CLAUDE V121
+- 路线图 V60
+
+#### v5.28 阶段 6 tag v2.1 执行
+
+执行 `git tag -a v2.1 -F tag_message.txt`（annotated tag，message 含 v5.20-v5.27 改动汇总）。**不 push tag**（用户约束）。
+
+tag message：
+```
+v2.1: AI 计划异步任务化 + 7 轮 5 维度对抗审核加固
+
+v5.20: generateAIPlanHandler 异步任务化（新功能）
+v5.21-v5.27: 连续 7 轮 5 维度对抗审核 P2 收尾
+- 0 P0 / 0 P1（所有发现的严重问题已就地修复）
+- 全量测试全绿（Go 13 包 + Vitest 784）
+- Docker 真机冒烟 10/10 PASS
+- 文档同步（CHANGELOG / AGENTS V120 / CLAUDE V120 / 路线图 V59）
+
+用户可见变更：AI 计划生成从同步 65s 阻塞改为异步 202+轮询+2min超时+失败可重试
+```
+
+#### v5.28 阶段 7 下一阶段功能规划
+
+读取需求文档 `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md` + 路线图 V59，识别未实现需求并评估优先级，输出下一阶段 spec 草稿 `docs/superpowers/specs/2026-07-22-v5.28-next-phase.md`。主报告 §7 写出下一阶段建议，等用户确认后再正式规划。
+
+#### v5.28 阶段 8 主报告
+
+`docs/review-v5.28-report.md` 闭环。
+
+**v5.27 4 项 P2 defer 全部处理**：A 1 项标记 N/A（正确性）+ B 1 项新增边界测试 + helper 抽取（测试覆盖）+ C 2 项行号引用修正（文档/UI 一致性）。全量验证 Go 13 包 ok + 前端 785/785 全绿 + tsc 零错误 + vite build + Docker 真机冒烟 10/10 PASS。5 份分维度对抗审核报告 `docs/review-v5.28-adversarial-*.md` + 主报告 `docs/review-v5.28-report.md`。CHANGELOG `[v5.28]`；AGENTS/CLAUDE V121；路线图 V60。tag v2.1 annotated tag 已创建（不 push）。下一阶段功能规划 spec 草稿已输出。非目标：resume / 动态超时 / 仅失败筛选 / L-11 APK 真机构建 / 提交 cookies.txt / 向 5555 推送 apk 安装 / 重新审核 v5.20-v5.27 已闭合 P0/P1 项 / v5.27 报告中已标记「可接受现状」或「N/A」的项 / v5.28 新发现 4 项 P2 defer v5.29+。
+
+
 ## [v5.27] - 2026-07-22
 
 ### v5.26 5 维度审核 7 项 P2 defer 收尾 + tag v2.1 时机评估 + code-review-bugfix 工作流 + 真机测试

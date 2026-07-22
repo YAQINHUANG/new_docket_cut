@@ -269,7 +269,8 @@ func TestGenerateAIPlanPanicRecovers(t *testing.T) {
 // 验证 SEC-21-1 修复——panic 路径 last_error 应截断至 500 字符 + "...(truncated)" 后缀。
 // 防回归：若 panic 路径截断逻辑被移除，> 500 字符的 panic message 会原样写入 DB，
 // 可能撑爆 last_error 列（理论无上限，4MB LLM 响应体 + stack trace 风险）。
-// 与正常错误路径（行 5996-5998）的 500 字符截断保持一致。
+// 与正常错误路径（行 6024-6032）的 500 字符截断保持一致。
+// v5.28 P2-DOC-NEW-2: 修正注释行号引用 行 5996-5998 → 行 6024-6032（v5.25 重构后行号变化）。
 //
 // v5.26 P2-V25-TC-7 覆盖点差异说明（runAIPlanGeneration 4 路径 × 3 维度覆盖矩阵）：
 //   | 测试 | 路径 | 覆盖点 | 不覆盖 |
@@ -609,7 +610,8 @@ func TestApplyAIPlanGenerating(t *testing.T) {
 
 // TestGenerateAIPlanMarshalFailure v5.21 TC-9：
 // 注入 mockLLMClient 返回含 NaN 的 PlanOutput（json.Marshal 对 NaN/Inf 返回 "unsupported value" error），
-// 验证 runAIPlanGeneration (api.go:5974-5980) 的 marshal 失败分支：
+// 验证 runAIPlanGeneration (api.go:6042-6058) 的 marshal 失败分支：
+// v5.28 P2-DOC-NEW-2: 修正注释行号引用 api.go:5974-5980 → api.go:6042-6058（v5.25 重构后行号变化）。
 //   - status 升级为 'failed'（非 'pending'）
 //   - last_error 含 "marshal" 前缀（与代码 "marshal plan output: " 一致）
 //   - plan_json 留空（不写入部分序列化结果）
