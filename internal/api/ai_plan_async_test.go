@@ -15,6 +15,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/cookiejar"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1111,6 +1112,31 @@ func TestPanicPathLogTruncation(t *testing.T) {
 	logStr := logBuf.String()
 	if !strings.Contains(logStr, "runAIPlanGeneration panic planID=") {
 		t.Fatalf("P2-V25-TC-1: log should contain 'runAIPlanGeneration panic planID=' (panic path log.Printf triggered), got: %s", logStr)
+	}
+	// v5.27 P2-V26-TC-3: 验证 planID 参数格式——log.Printf("...planID=%d: ...", planID, ...)
+	// planID 应为正整数（> 0）且与 POST 返回的 resp.ID 一致。
+	// 防回归：若 planID 被误改为 0 或负数（如未初始化），log 会打印 planID=0 但前端 404 无法定位。
+	panicLogPrefix := "runAIPlanGeneration panic planID="
+	panicStart := strings.Index(logStr, panicLogPrefix)
+	if panicStart < 0 {
+		t.Fatalf("P2-V26-TC-3: cannot locate panic log prefix in log output")
+	}
+	// 提取 planID= 之后的数字部分（到 ":" 或空格为止）
+	afterPrefix := logStr[panicStart+len(panicLogPrefix):]
+	endIdx := strings.IndexAny(afterPrefix, ": \n")
+	if endIdx < 0 {
+		endIdx = len(afterPrefix)
+	}
+	planIDStr := afterPrefix[:endIdx]
+	loggedPlanID, err := strconv.ParseInt(planIDStr, 10, 64)
+	if err != nil {
+		t.Fatalf("P2-V26-TC-3: planID in log should be a valid integer, got %q (parse error: %v)", planIDStr, err)
+	}
+	if loggedPlanID <= 0 {
+		t.Fatalf("P2-V26-TC-3: planID in log should be > 0, got %d", loggedPlanID)
+	}
+	if loggedPlanID != resp.ID {
+		t.Fatalf("P2-V26-TC-3: planID in log (%d) should match resp.ID (%d)", loggedPlanID, resp.ID)
 	}
 	// 核心断言 2：log 含 "...(truncated)" 后缀（r 被 truncateForLog 截断）
 	if !strings.Contains(logStr, "...(truncated)") {

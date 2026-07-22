@@ -452,16 +452,49 @@ func TestShutdownCtxCheckAllFourPaths(t *testing.T) {
 	//   即使未来有人误删某一路径的真实检查，只要注释还在，count 仍 >= 4，测试假绿。
 	//   新实现：逐行扫描，先 TrimSpace 再 HasPrefix "//" 判断注释行，跳过后再 Count，
 	//   确保只计代码行中的真实调用。
+	// v5.27 P2-V26-TC-2: 新增多行注释块状态机——旧实现仅跳 // 单行注释，若函数体中存在
+	//   /*
+	//     防御：检查 s.shutdownCtx.Err() 是否已取消
+	//   */
+	//   形式的块注释，块注释内的字面量会被计入，导致 count 虚高。新实现跟踪 /* */ 状态，
+	//   块注释内的行一律跳过。已知限制：不解析字符串字面量中的 /* */（runAIPlanGeneration
+	//   实际无此模式，可接受）。
+	// v5.27 P2-CORR-v5.26-2 / P2-V26-TC-1: UpdateAIPlanResult 计数改为行扫描 + 精确模式
+	//   s.d.Store.UpdateAIPlanResult(——旧实现 strings.Count(funcBody, "UpdateAIPlanResult")
+	//   会把 log.Printf 中的字面量也计入（如 log.Printf("...UpdateAIPlanResult...")），
+	//   导致 count 虚高。新实现只匹配实际代码调用模式 s.d.Store.UpdateAIPlanResult(。
 	// 4 条路径：panic / LLM 错误 / 成功 / marshal 失败
 	// v5.25 P2-V25-TC-4: 改为 >= 4 而非 == 4，避免新增第 5 路径（含检查）时假阳性失败。
 	lines := strings.Split(funcBody, "\n")
-	codeCount := 0
+	codeCount := 0          // s.shutdownCtx.Err() 调用次数
+	updateCount := 0        // s.d.Store.UpdateAIPlanResult( 调用次数
+	inBlockComment := false // 多行注释块状态机：true 表示当前位于 /* ... */ 块内
 	for _, line := range lines {
 		trimmedLine := strings.TrimSpace(line)
+		// 多行注释块状态机
+		if inBlockComment {
+			// 当前在块注释内，检查是否有结束符 */
+			if strings.Contains(trimmedLine, "*/") {
+				inBlockComment = false
+				// */ 之后的剩余部分理论上可能含代码，但 runAIPlanGeneration 实际无
+				// */ 后紧跟 shutdownCtx.Err()/UpdateAIPlanResult 调用的模式，整行跳过可接受
+			}
+			continue // 块注释内的行一律跳过
+		}
+		// 检查是否进入块注释（同行有 /* 但无 */）
+		if strings.Contains(trimmedLine, "/*") {
+			if !strings.Contains(trimmedLine, "*/") {
+				inBlockComment = true
+			}
+			continue // 块注释行跳过（含同行 /* ... */ 完整块）
+		}
+		// 跳过单行注释
 		if strings.HasPrefix(trimmedLine, "//") {
-			continue // 跳过注释行，不计入字面量
+			continue
 		}
 		codeCount += strings.Count(line, "s.shutdownCtx.Err()")
+		// 精确匹配实际代码调用模式 s.d.Store.UpdateAIPlanResult(，排除 log.Printf 字面量
+		updateCount += strings.Count(line, "s.d.Store.UpdateAIPlanResult(")
 	}
 	if codeCount < 4 {
 		t.Fatalf("P2-TC-COV-16: runAIPlanGeneration should have >= 4 s.shutdownCtx.Err() checks "+
@@ -470,10 +503,11 @@ func TestShutdownCtxCheckAllFourPaths(t *testing.T) {
 	}
 
 	// 额外验证：4 处检查均在 UpdateAIPlanResult 调用前（防御性深度）
-	// 通过确认 shutdownCtx.Err() 出现次数 >= 4 且 UpdateAIPlanResult 出现次数 >= 4
-	updateCount := strings.Count(funcBody, "UpdateAIPlanResult")
+	// 通过确认 shutdownCtx.Err() 出现次数 >= 4 且 s.d.Store.UpdateAIPlanResult( 出现次数 >= 4
+	// v5.27 P2-CORR-v5.26-2: 精确模式 s.d.Store.UpdateAIPlanResult( 排除 log.Printf 字面量，
+	// 避免日志语句中的 "UpdateAIPlanResult" 字符串导致 count 虚高、测试假绿。
 	if updateCount < 4 {
-		t.Fatalf("P2-TC-COV-16: runAIPlanGeneration should have >= 4 UpdateAIPlanResult calls "+
-			"(one per path), got %d.", updateCount)
+		t.Fatalf("P2-TC-COV-16: runAIPlanGeneration should have >= 4 s.d.Store.UpdateAIPlanResult( calls "+
+			"(one per path), got %d (precise pattern, log.Printf literals excluded).", updateCount)
 	}
 }

@@ -698,6 +698,40 @@ describe("EditorPage AI 计划 (L-06)", () => {
     expect(screen.getByText("✨ 生成 AI 计划")).not.toBeDisabled();
   });
 
+  // v5.27 P2-V26-TC-5: 新增——验证 last_error 为空时回退文案为「未知错误」。
+  // 生产代码 EditorPage.tsx:1177: setLastError(`AI 计划生成失败：${status.last_error || "未知错误"}，可重试`)
+  // 当后端返回 failed 但 last_error 为空字符串时，前端应回退显示「未知错误」而非空值。
+  // 防回归：若有人将 `|| "未知错误"` 回退逻辑误删，last_error 为空时会显示「AI 计划生成失败：，可重试」
+  // （冒号后无内容），用户体验降级。本测试守住空值回退契约。
+  it("v5.27 P2-V26-TC-5: last_error 为空 → 显示「未知错误」回退文案", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockGenerateAIPlan.mockReset();
+    mockGenerateAIPlan.mockResolvedValue({ id: 9, status: "generating" });
+    mockGetAIPlanLightweightStatus.mockReset();
+    // last_error 为空字符串，触发回退逻辑
+    mockGetAIPlanLightweightStatus.mockResolvedValue({ status: "failed", last_error: "" });
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+
+    const btn = await screen.findByText("✨ 生成 AI 计划");
+    vi.useFakeTimers();
+    await act(async () => { fireEvent.click(btn); });
+    expect(mockGenerateAIPlan).toHaveBeenCalledWith(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    vi.useRealTimers();
+
+    // 验证回退文案含「未知错误」
+    const errorEl = await screen.findByText(/AI 计划生成失败/);
+    expect(errorEl.textContent).toContain("未知错误");
+    expect(errorEl.textContent).toContain("失败");
+    expect(errorEl.textContent).toContain("重试");
+    // 按钮恢复可点击
+    expect(screen.getByText("✨ 生成 AI 计划")).not.toBeDisabled();
+  });
+
   // v5.20 P2-Perf-1: 新增——unmount 后轮询停止，不触发 setState 警告
   // v5.21 TC-6 + TC-12: 强化断言——首次轮询 toHaveBeenCalledTimes(1) 强断言（替代 toBeGreaterThanOrEqual(1)），
   // unmount 后再 toHaveBeenCalledTimes(1) 验证调用次数未增加（防 aiMountedRef/aiPlanPollId 失效导致泄漏）。

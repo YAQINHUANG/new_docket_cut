@@ -7,6 +7,81 @@
 <!-- 否则 `DBExecForTest`/`DBQueryRowForTest` 不会编译，internal/api 包测试报 undefined。 -->
 <!-- 完整测试命令见 AGENTS.md §测试命令。 -->
 
+## [v5.27] - 2026-07-22
+
+### v5.26 5 维度审核 7 项 P2 defer 收尾 + tag v2.1 时机评估 + code-review-bugfix 工作流 + 真机测试
+
+**目标**：依据 `docs/review-v5.26-report.md` §9 登记的 7 项 P2 defer，使用 codex-engineering-workflows / code-review-bugfix 6 阶段工作流（确定范围 → 结构化审核 → 分级问题 → 系统化调试 → 回归修复 TDD RED→GREEN→REFACTOR → 重新审核）实施收尾，并评估 tag v2.1 时机。
+
+**工作流**：`C:\Users\huang\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`
+
+**任务提示词**：本轮会话用户指令（v5.27 任务规范）
+**对抗审核报告**（5 维度）：见 `docs/review-v5.27-report.md` 汇总
+
+#### v5.27 阶段 2 GREEN（7 项 P2 defer 全部处理）
+
+**A 安全/正确性维度（2 项，重叠）**
+
+- **P2-V26-SEC-2 / P2-CORR-v5.26-1**：`scripts/verify_no_test_helpers_selftest.sh:41-52` cleanup 新增 `[ -s "$BACKUP_FILE" ]` 非空检查——备份文件为空时不恢复（避免空覆盖原始 HELPERS_FILE）✅
+
+**B 正确性/测试覆盖维度（2 项，重叠）**
+
+- **P2-CORR-v5.26-2 / P2-V26-TC-1**：`internal/api/ai_plan_shutdown_test.go:445-513` UpdateAIPlanResult 计数从 `strings.Count(funcBody, "UpdateAIPlanResult")` 改为行扫描 + 精确模式 `s.d.Store.UpdateAIPlanResult(`（与 P2-CORR-v5.25-1 同模式，排除 log.Printf 字符串字面量）✅
+- **P2-V26-TC-2**：`internal/api/ai_plan_shutdown_test.go:472-498` 行扫描跳过多行注释块 `/* ... */`——新增 `inBlockComment` 状态机，避免块注释内匹配虚高计数 ✅
+
+**C 测试覆盖维度（4 项）**
+
+- **P2-V26-TC-3**：`internal/api/ai_plan_async_test.go:1110-1139` TestPanicPathLogTruncation 新增 planID 参数格式断言——`strconv.ParseInt` 解析 + 断言 `> 0` 且与 `resp.ID` 一致 ✅
+- **P2-V26-TC-4**：`scripts/verify_no_test_helpers_selftest.sh:71` sed 模式从 `'/^\/\/go:build test$/d'` 宽松化为 `'/^\/\/go:build[[:space:]]\+test/d'`——容忍尾部空格/tab 和复杂 build constraint 表达式 ✅
+- **P2-V26-TC-5**：`web/src/EditorPage.test.tsx:701-733` 新增测试验证 `last_error` 为空时回退文案含「未知错误」+「失败」+「重试」——与 v5.26 TC-5 互补（v5.26 验证有错误信息，v5.27 验证空值回退）✅
+- **P2-V26-TC-6**：`scripts/verify_no_test_helpers_selftest.sh:74-158` Windows verify 脚本检测泄漏——首版 GOOS=linux 交叉编译 + `go tool nm` 因 Go 死码消除平台无关而失败，最终改用 `go list -f '{{.GoFiles}}'` 检查编译集（平台无关、快速 < 1s、可靠）✅
+
+**方案演进说明**：P2-V26-TC-6 首版采用 `GOOS=linux go build` 交叉编译 + `go tool nm` 扫描符号，但实测发现 Go 死码消除是平台无关的——交叉编译同样消除未调用函数，`go tool nm` 无法检测。最终改用 `go list` 检查编译集，更可靠且更快。
+
+#### v5.27 阶段 3 5 维度对抗审核
+
+5 份分维度报告齐全（`docs/review-v5.27-adversarial-security.md` / `-correctness.md` / `-performance.md` / `-test-coverage.md` / `-docs-ui-drift.md`），汇总去重后 **0 P0 / 0 P1 / 1 P2（可接受现状，defer 至 v5.28+）**。
+
+- 安全 0/0/0（v5.26 P2-V26-SEC-2 已正确修复；go list 方案无安全风险）
+- 正确性 0/0/1（P2-V27-CORR-1 多行注释状态机不解析字符串字面量，可接受现状——runAIPlanGeneration 无此模式）
+- 性能 0/0/0（go list 方案 < 1s vs GOOS=linux 10-30s）
+- 测试覆盖 0/0/1（P2-V27-TC-1 多行注释状态机缺配套边界测试，可接受现状）
+- 文档/UI 一致性 0/0/0（v5.26 2 项 P2-DOC-NEW 已在 v5.26 阶段 10 就地修复；本轮无新发现）
+
+#### v5.27 阶段 7 全量验证
+
+- Go 13 包全绿（`go test -tags test ./... -short`，跳过 2 个 Windows flaky 测试）
+- Vitest 784/784 全绿（`npx vitest run`，36 files，fileParallelism: false 串行模式，基线 783 + 新增 1 测试）
+- tsc 0 错误
+- vite build 成功
+
+#### v5.27 阶段 8 Docker 真机冒烟 10/10 PASS
+
+login 200 / 创建项目 / POST ai-plans/generate 202 / GET status=generating 200 / Cache-Control `no-store, no-cache, must-revalidate` / cleanup-ai-plans 200 / 第 2 次 cleanup 200 / export cancel 404 / verify_no_test_helpers_in_prod.sh exit 0 / verify_no_test_helpers_selftest.sh exit 0（go list 方案修复后通过）
+
+#### v5.27 阶段 9 浏览器真机抽查
+
+1 PASS / 4 BLOCKED（项目无 clips + 存储管理无前端 UI；后端 API 已通过 Docker smoke 间接验证，前端已通过 Vitest 784 测试验证）：PWA 缓存更新 PASS（v5.27-pwa-20260722）
+
+#### v5.27 阶段 10 文档同步
+
+- PWA sw.js `CACHE_NAME` v5.26→v5.27-pwa-20260722
+- pwa.test.ts `allowedPrefixes` 追加 `v5.27-pwa-`
+- CHANGELOG `[v5.27]`
+- AGENTS/CLAUDE V120
+- 路线图 V59
+
+#### v5.27 阶段 11 tag v2.1 评估
+
+详见 `docs/review-v5.27-report.md` §6。
+
+#### v5.27 阶段 12 主报告
+
+`docs/review-v5.27-report.md` 闭环。
+
+**v5.26 7 项 P2 defer 全部处理**：A 1 项就地修复（安全/正确性重叠）+ B 2 项就地修复（正确性/测试覆盖重叠）+ C 4 项测试补全 + 脚本健壮性。全量验证 Go 13 包 ok + 前端 784/784 全绿 + tsc 零错误 + vite build + Docker 真机冒烟 10/10 PASS + 浏览器真机抽查 1 PASS / 4 BLOCKED。5 份分维度对抗审核报告 `docs/review-v5.27-adversarial-*.md` + 主报告 `docs/review-v5.27-report.md`。CHANGELOG `[v5.27]`；AGENTS/CLAUDE V120；路线图 V59。非目标：resume / 动态超时 / 仅失败筛选 / L-11 APK 真机构建 / 提交 cookies.txt / 向 5555 推送 apk 安装 / 重新审核 v5.20-v5.26 已闭合 P0/P1 项 / v5.26 报告中已标记「可接受现状」或「N/A」的项 / v5.27 新发现 1 项 P2 defer v5.28。
+
+
 ## [v5.26] - 2026-07-22
 
 ### v5.25 5 维度审核 8 项 P2 defer 收尾 + code-review-bugfix 工作流 + 真机测试
