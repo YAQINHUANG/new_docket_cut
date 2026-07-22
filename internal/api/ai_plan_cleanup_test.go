@@ -355,14 +355,24 @@ func seedFailedAIPlansForTest(t *testing.T, st *store.Store, pid int64, count in
 	st.DBExecForTest("COMMIT")
 }
 
-// TestSeedFailedAIPlansForTestBoundary v5.24 P2-TC-COV-6：
-// 验证 seedFailedAIPlansForTest helper 的边界行为——0/1/1000/1001/9999 条记录预置正确。
+// TestSeedFailedAIPlansForTestBoundary v5.24 P2-TC-COV-6 + v5.25 P2-TC-COV-17:
+// 验证 seedFailedAIPlansForTest helper 的边界行为——0/1/999/1000/1001/9999/10000 条记录预置正确。
 // 防回归：multi-row INSERT 的批次切分逻辑（insertBatch=1000）在边界处可能有 off-by-one：
 //   - count=0：for 循环不执行，BEGIN/COMMIT 空事务，应预置 0 条
 //   - count=1：单行 multi-row INSERT，应预置 1 条
+//   - count=999：1 批 999 行（不足 insertBatch=1000），应预置 999 条（v5.25 P2-TC-COV-17 新增）
 //   - count=1000：恰好 1 批，1000 行 multi-row INSERT，应预置 1000 条
 //   - count=1001：2 批（1000 + 1），应预置 1001 条
 //   - count=9999：10 批（9*1000 + 999），应预置 9999 条
+//   - count=10000：10 批（10*1000），应预置 10000 条（v5.25 P2-TC-COV-17 新增，与 maxIterations=100 * LIMIT 100 对齐）
+//
+// v5.25 P2-CORR-3 清理顺序契约：测试 teardown 应遵循「先删数据再删表」顺序。
+// 本测试使用 :memory: SQLite，t.Cleanup(srv.Close) 关闭 httptest.Server 后 store 自动释放，
+// 无需手动删除数据/表。但新增测试若使用文件 DB，teardown 必须：
+//   1. 先 DELETE FROM ai_plans（删数据）
+//   2. 再 DROP TABLE ai_plans（删表）
+//   3. 最后 st.Close()（关连接）
+// 反序会导致外键约束失败或 DROP 时锁表。
 //
 // 仅长度断言无法发现批次切分错误（如 count=1001 误写为 end=start+insertBatch 不截断），
 // 需通过实际 COUNT 验证。
@@ -374,9 +384,11 @@ func TestSeedFailedAIPlansForTestBoundary(t *testing.T) {
 	}{
 		{"zero", 0, 0},
 		{"one", 1, 1},
+		{"sub_batch_999", 999, 999},       // v5.25 P2-TC-COV-17: 不足 1 批
 		{"exact_batch", 1000, 1000},
 		{"batch_plus_one", 1001, 1001},
 		{"multi_batch_partial", 9999, 9999},
+		{"exact_10_batches_10000", 10000, 10000}, // v5.25 P2-TC-COV-17: 与 maxIterations=100 * LIMIT 100 对齐
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -394,6 +406,100 @@ func TestSeedFailedAIPlansForTestBoundary(t *testing.T) {
 			if got != tc.want {
 				t.Fatalf("P2-TC-COV-6 [%s]: seedFailedAIPlansForTest(count=%d) want %d records, got %d",
 					tc.name, tc.count, tc.want, got)
+			}
+		})
+	}
+}
+
+// TestCleanupOldAIPlansMaxIterationsBoundary v5.25 P2-TC-COV-15:
+// 验证 maxIterations=100 边界值——99/100/100 iterations（9800/10000/10010 条记录）的行为。
+//
+// maxIterations=100，每批 LIMIT 100，最坏删除 100*100=10000 行。
+// - 9800 条：98 批删完（删 9800），第 99 批 n=0 break，iterationsUsed=99 < 100 → 走 else if 分支打 "completed in 99 batches"
+// - 10000 条：100 批删完（删 10000），循环跑满 i=0..99，iterationsUsed=100 == maxIterations，但 remaining=0 → 不打 WARN（v5.23 P2-NEW-1 修复）
+// - 10010 条：100 批删除（删 10000），循环跑满 i=0..99，iterationsUsed=100 == maxIterations，remaining=10 → 打 WARN（剩余下次清理）
+//
+// v5.25 P1-CORR-v5.25-1 修复：原 case seedCount=9900 期望 iterationsUsed=99，
+// 但实际 9900 条需 99 批删完 + 第 100 批 n=0 break → iterationsUsed=100 == maxIterations，
+// remaining=0 不打日志，断言 wantLogContains="completed in 99 batches" 失败。
+// 改为 seedCount=9800（98 批删完 + 1 批空检测 = iterationsUsed=99 < 100）。
+//
+// 既有测试覆盖：
+//   - TestCleanupOldAIPlansMaxIterations：10010 条（100 iterations 场景）
+//   - TestCleanupOldAIPlansExact10000Boundary：10000 条（100 iterations 场景）
+// 本测试新增 99 iterations（9800 条）场景，并将三者合并为表驱动测试便于回归。
+func TestCleanupOldAIPlansMaxIterationsBoundary(t *testing.T) {
+	cases := []struct {
+		name              string
+		seedCount         int
+		wantDeleted       int
+		wantRemaining     int
+		wantLogContains   string // 期望日志含此子串（空 = 无期望）
+		wantLogNotContain string // 期望日志不含此子串（空 = 无期望）
+	}{
+		{
+			name:            "99_iterations_9800_records_below_max",
+			seedCount:       9800,
+			wantDeleted:     9800,
+			wantRemaining:   0,
+			wantLogContains: "completed in 99 batches", // 98 批删除 + 1 批空检测 = iterationsUsed=99 < 100，走 else if 分支
+		},
+		{
+			name:              "100_batches_10000_exact_max_no_remaining",
+			seedCount:         10000,
+			wantDeleted:       10000,
+			wantRemaining:     0,
+			wantLogNotContain: "reached maxIterations", // P2-NEW-1: remaining=0 不打 WARN
+		},
+		{
+			name:            "101_batches_10010_above_max",
+			seedCount:       10010,
+			wantDeleted:     10000, // maxIterations=100 * 100 = 10000
+			wantRemaining:   10,
+			wantLogContains: "reached maxIterations", // remaining=10 > 0 打 WARN
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st, _ := store.Open(":memory:")
+			st.DBExecForTest("INSERT INTO projects(id, name) VALUES(1, 'test')")
+			pid := int64(1)
+			seedFailedAIPlansForTest(t, st, pid, tc.seedCount)
+
+			// 捕获日志
+			var logBuf strings.Builder
+			origOut := log.Writer()
+			origFlags := log.Flags()
+			log.SetOutput(&logBuf)
+			log.SetFlags(0)
+			t.Cleanup(func() {
+				log.SetOutput(origOut)
+				log.SetFlags(origFlags)
+			})
+
+			deleted, err := st.CleanupOldAIPlans(0)
+			if err != nil {
+				t.Fatalf("CleanupOldAIPlans error: %v", err)
+			}
+			if deleted != tc.wantDeleted {
+				t.Fatalf("[%s] deleted: want %d, got %d", tc.name, tc.wantDeleted, deleted)
+			}
+
+			var remaining int
+			row := st.DBQueryRowForTest("SELECT COUNT(*) FROM ai_plans WHERE status='failed' AND project_id=?", pid)
+			if err := row.Scan(&remaining); err != nil {
+				t.Fatalf("query remaining: %v", err)
+			}
+			if remaining != tc.wantRemaining {
+				t.Fatalf("[%s] remaining: want %d, got %d", tc.name, tc.wantRemaining, remaining)
+			}
+
+			logStr := logBuf.String()
+			if tc.wantLogContains != "" && !strings.Contains(logStr, tc.wantLogContains) {
+				t.Fatalf("[%s] log should contain %q, got: %s", tc.name, tc.wantLogContains, logStr)
+			}
+			if tc.wantLogNotContain != "" && strings.Contains(logStr, tc.wantLogNotContain) {
+				t.Fatalf("[%s] log should NOT contain %q, got: %s", tc.name, tc.wantLogNotContain, logStr)
 			}
 		})
 	}

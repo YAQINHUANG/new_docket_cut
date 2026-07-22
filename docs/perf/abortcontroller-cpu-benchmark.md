@@ -109,7 +109,7 @@ v5.21 PERF-7（commit `70bc2db`，AGENTS V112）将 `setTimeout` 包装在 `Abor
 
 ### 3.4 实测限制
 
-- **定性结论明确**：v5.21 AbortController 在 unmount 后立即清理，v5.20 setTimeout 最坏 2s 后才清理
+- **定性结论明确**：v5.21 AbortController 在 unmount 后立即清理，v5.20 setTimeout 最坏 ~2.2s（2000ms setTimeout + 50-200ms fetch 回调）后才清理（v5.25 P2-DOC-4 / 既有基线-1 修正：原「最坏 2s」与 §2.1/§4.1 的 ~2.2s 口径不一致）
 - **定量数据需实测**：本表数值为理论估算，实际数值依赖设备/CPU/网络条件
 - **未实测原因**：v5.22 范围内未做 Chrome DevTools 实测，因 AbortController 是浏览器原生 API，CPU 开销可忽略（< 0.001%），实测收益主要是「unmount 立即清理」的定性改善
 

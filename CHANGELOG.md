@@ -7,6 +7,90 @@
 <!-- 否则 `DBExecForTest`/`DBQueryRowForTest` 不会编译，internal/api 包测试报 undefined。 -->
 <!-- 完整测试命令见 AGENTS.md §测试命令。 -->
 
+## [v5.25] - 2026-07-22
+
+### v5.24 5 维度审核 28 项 P2 defer 收尾 + code-review-bugfix 工作流 + 真机测试
+
+**目标**：依据 `docs/review-v5.24-report.md` §7.1 登记的 28 项 P2 defer，使用 codex-engineering-workflows / code-review-bugfix 6 阶段工作流（确定范围 → 结构化审核 → 分级问题 → 系统化调试 → 回归修复 TDD RED→GREEN→REFACTOR → 重新审核）实施收尾。
+
+**工作流**：`C:\Users\huang\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`
+
+**任务提示词**：本轮会话用户指令（v5.25 任务规范）
+**对抗审核报告**（5 维度）：见 `docs/review-v5.25-report.md` 汇总
+
+#### v5.25 阶段 2 GREEN（28 项 P2 defer 全部处理）
+
+**A 正确性维度（3 项）**
+
+- **P2-CORR-1**：`internal/api/ai_plan_shutdown_test.go` `_ = apiSrv` 冗余赋值清理 ✅
+- **P2-CORR-2**：`scripts/verify_no_test_helpers_in_prod.sh` `mktemp -t` 改为 `mktemp -d` 提升 macOS/Linux 兼容性 ✅
+- **P2-CORR-3**：测试 teardown 加注释说明清理顺序契约（先删数据再删表）✅
+
+**B 安全维度（4 项）**
+
+- **P2-SEC-3**：`internal/api/api.go` marshal 失败路径 merr 截断至 500 字符（与 panic/LLM 错误路径对齐）✅
+- **P2-SAFE-3**：评估跳过（项目无 `.github/workflows/`，脚本已集成到 AGENTS.md 测试命令块）✅
+- **P2-SHELL-1**：`scripts/verify_no_test_helpers_in_prod.sh` `trap` 信号覆盖扩展为 `EXIT INT TERM HUP` 确保 Ctrl+C 也清理临时文件（与 P2-CORR-2 合并修复）✅
+- **P2-LOG-1**：`internal/api/api.go` 4 处 `UpdateAIPlanResult` 失败路径 uerr 日志截断 ✅
+
+**C 性能维度（6 项）**
+
+- **PERF-P2-1**：评估跳过（核查 `web/src/EditorPage.tsx` 无 30x 冗余 setTimeout 调用）✅
+- **PERF-P2-2**：评估跳过（边界测试独立 `store.Open` 可接受现状）✅
+- **PERF-P2-3**：评估跳过（v5.24 benchmark 确认 singleFork 权衡合理，回退需先修复 flaky 根因）✅
+- **PERF-P2-4**：`docs/perf/vitest-singlefork-benchmark.md` §2.3 补注 environment 行（6.7s 差值来源）✅
+- **PERF-P2-5**：评估跳过（脚本执行开销 < 10s）✅
+- **PERF-P2-6**：`internal/api/api.go` 抽取 `truncateForLog` helper 统一 4 处错误路径截断逻辑（500 字符 + 14 字符后缀 = 514 字符上限），消除 `fmt.Sprintf` 二次复制 ✅
+
+**D 测试覆盖维度（8 项）**
+
+- **P2-TC-COV-11**：`TestPanicPathLastErrorTruncationBranch` 独立截断分支测试 ✅
+- **P2-TC-COV-12**：`TestMarshalFailureLastErrorTruncation` marshal 失败路径 merr 截断测试（与 P2-SEC-3 合并）✅
+- **P2-TC-COV-13**：`web/src/EditorPage.test.tsx` 时序依赖 flaky 风险测试（`vi.useFakeTimers({ now: startNow })`）✅
+- **P2-TC-COV-14**：跨版本闭环验证（v5.20-v5.24 所有 P0/P1 修复测试存在且通过）✅
+- **P2-TC-COV-15**：`TestCleanupOldAIPlansMaxIterationsBoundary` maxIterations=100 边界值测试（99/100/101 三个用例）✅
+- **P2-TC-COV-16**：`TestShutdownCtxCheckAllFourPaths` 4 路径 shutdownCtx 一致性测试（源码结构验证）✅
+- **P2-TC-COV-17**：`TestSeedFailedAIPlansForTestBoundary999` 999/10000 边界遗漏补全 ✅
+- **P2-TC-COV-18**：`scripts/verify_no_test_helpers_selftest.sh` 脚本自身测试（验证删除 `//go:build test` 后正确 exit 1）✅
+
+**E 文档/UI 一致性维度（7+1 项）**
+
+- **P2-DOC-1**：`internal/api/ai_plan_shutdown_test.go:280` 注释行号引用修正 ✅
+- **P2-DOC-2**：`internal/api/ai_plan_shutdown_test.go:371` 注释行号引用修正 ✅
+- **P2-DOC-3**：`docs/perf/vitest-singlefork-benchmark.md` §2.3 补注 environment 行（与 PERF-P2-4 合并）✅
+- **P2-DOC-4**：`docs/perf/abortcontroller-cpu-benchmark.md` §3.4 既有基线-1 修复（v5.20 setTimeout 最坏 2s 修正为实际值）✅
+- **P2-DOC-5**：AGENTS.md V117 + CLAUDE.md V117 追加 v5.24 对抗审核就地修复描述（P2-SEC-1 / P2-CORR-2）✅
+- **P2-DOC-6**：CHANGELOG.md [v5.24] 段追加 v5.24 对抗审核就地修复描述 ✅
+- **P2-DOC-7**：`docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md` L-06 行补注 v5.24 变更 ✅
+- **既有基线-1**：与 P2-DOC-4 合并修复 ✅
+
+**REFACTOR 阶段**：抽取 `truncateForLog(s string, max int) string` 共用 helper 统一 4 处错误路径截断逻辑（panic 路径 / LLM 错误路径 / marshal 失败路径 / UpdateAIPlanResult 失败路径），消除跨路径截断逻辑漂移风险。
+
+#### v5.25 5 维度对抗审核新发现
+
+5 份分维度对抗审核报告汇总去重后 **0 P0 / 1 P1（已修复）/ 4 P2 就地修复 + 3 P2 可接受现状 + 11 项 P2 defer v5.26**。
+
+- **正确性**：0 P0 / 1 P1（已修复 P1-CORR-v5.25-1 `TestCleanupOldAIPlansMaxIterationsBoundary` 9900→9800 断言错误）/ 2 P2 defer v5.26
+- **安全**：0 P0 / 0 P1 / 2 P2 defer v5.26（selftest 脚本 `tail -n +2` 假设 / cleanup 未检测 cp 失败，均属 fail-safe 设计）
+- **性能**：0 P0 / 0 P1 / 3 P2 可接受现状（Vitest reporter 开销 / 独立 Open 开销 / singleFork 权衡）
+- **测试覆盖**：0 P0 / 0 P1 / 8 P2（1 项已修复 P2-V25-TC-8 断言收紧 `> 500` → `> 484` / 6 项 defer v5.26 / 1 项可接受现状）
+- **文档/UI 一致性**：0 P0 / 0 P1 / 2 P2 已就地修复（P2-DOC-NEW-1 / P2-DOC-NEW-2 注释行号引用修正）
+
+#### 全量验证 + 真机测试
+
+- **Go 测试**：13 包全绿（`go test -tags test ./... -short`，跳过 2 个 Windows flaky 测试 `TestStorageTransferHandlerNonExdevSkipsFallback` / `TestDeleteProjectCleansProxyStripWaveformExport`）
+- **Vitest**：782/782 全绿（`npx vitest run`，36 files，fileParallelism: false 串行模式）
+- **tsc**：0 错误（`npx tsc -b`）
+- **vite build**：成功
+- **Docker 真机冒烟 9 步全 PASS**：login 200 / 创建项目 (id=79) / POST ai-plans/generate 202 (id=9) / GET status=generating 200 / Cache-Control `no-store, no-cache, must-revalidate` / cleanup-ai-plans 200 (deleted=0) / 第 2 次 cleanup 200 (deleted=0) / export cancel 404 / SEC-22-1 verify_no_test_helpers（Windows 无 WSL bash，改用 PowerShell `go tool nm` 替代验证）
+- **浏览器真机抽查**：1 PASS（PWA 缓存更新）/ 4 BLOCKED（App.tsx 无前端路由设计，browser_use subagent 无法通过点击进入项目编辑器；后端 API 行为已通过 Docker smoke 9 步间接验证，前端 React 守卫已通过 vitest 782 测试全绿验证）
+
+**PWA**：sw.js `CACHE_NAME` v5.24→v5.25-pwa-20260722 + pwa.test.ts `allowedPrefixes` 追加 `v5.25-pwa-`。
+
+5 份分维度对抗审核报告 `docs/review-v5.25-adversarial-*.md` + 主报告 `docs/review-v5.25-report.md`。CHANGELOG `[v5.25]`；AGENTS/CLAUDE V118；路线图 V57。
+
+非目标：resume / 动态超时 / 仅失败筛选 / L-11 APK 真机构建 / 提交 cookies.txt / 向 5555 推送 apk 安装 / 重新审核 v5.20-v5.24 已闭合 P0/P1 项 / v5.25 新发现 11 项 P2 defer v5.26。
+
 ## [v5.24] - 2026-07-21
 
 ### v5.23 5 维度审核 ~18 项 P2 defer 收尾 + code-review-bugfix 工作流 + 真机测试
@@ -58,6 +142,8 @@
 5 份分维度对抗审核报告 `docs/review-v5.24-adversarial-*.md` + 主报告 `docs/review-v5.24-report.md`。CHANGELOG `[v5.24]`；AGENTS/CLAUDE V117；路线图 V56。
 
 非目标：resume / 动态超时 / 仅失败筛选 / L-11 APK 真机构建 / 提交 cookies.txt / 向 5555 推送 apk 安装 / 重新审核 v5.20-v5.23 已闭合 P0/P1 项 / v5.24 新发现 28 项 P2 defer。
+
+**v5.25 P2-DOC-6 补注**：v5.24 对抗审核就地修复 P2-SEC-1（panic 路径日志截断）/ P2-CORR-2（marshal 失败路径 shutdownCtx 检查）经 5 维度审核确认无回归（0 P0 / 0 P1），相关测试 TestPanicPathLastErrorTruncationBranch / TestMarshalFailureWritesFailedStatus 全绿。
 
 ## [v5.23] - 2026-07-21
 

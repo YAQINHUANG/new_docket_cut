@@ -828,6 +828,44 @@ describe("EditorPage AI 计划 (L-06)", () => {
     await waitFor(() => expect(screen.getByText(/AI 计划生成超时/)).toBeInTheDocument());
     expect(screen.getByText("✨ 生成 AI 计划")).not.toBeDisabled();
   });
+
+  // v5.25 P2-TC-COV-13: 时序依赖 flaky 风险测试
+  // 验证轮询超时测试不依赖真实时间——用 fake timers 推进 121s 应在 < 5s 真实时间内完成。
+  // 防回归：若有人误删 vi.useFakeTimers 或引入 await sleep(120000) 等真实等待，
+  // 本测试会在真实时间 > 5s 时失败，立即暴露 flaky 风险。
+  // 核心断言：
+  //   1. 真实耗时 < 5s（证明用 fake timers 而非真实等待）
+  //   2. 超时文案出现（证明场景正确触发）
+  it("v5.25 P2-TC-COV-13: 轮询超时测试不依赖真实时间（fake timers 确定性验证）", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockGenerateAIPlan.mockReset();
+    mockGenerateAIPlan.mockResolvedValue({ id: 13, status: "generating" });
+    mockGetAIPlanLightweightStatus.mockReset();
+    mockGetAIPlanLightweightStatus.mockResolvedValue({ status: "generating" });
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+
+    const btn = await screen.findByText("✨ 生成 AI 计划");
+    const startNow = new Date("2026-07-21T00:00:00Z").getTime();
+    // 记录真实开始时间
+    const realStart = Date.now();
+    vi.useFakeTimers({ now: startNow });
+    await act(async () => { fireEvent.click(btn); });
+    // 推进 121s（fake timers 瞬时完成，不消耗真实时间）
+    await act(async () => { await vi.advanceTimersByTimeAsync(121000); });
+    vi.useRealTimers();
+    // 记录真实结束时间
+    const realElapsed = Date.now() - realStart;
+
+    // 核心断言 1：超时文案出现（场景正确触发）
+    await waitFor(() => expect(screen.getByText(/AI 计划生成超时/)).toBeInTheDocument());
+    // 核心断言 2：真实耗时 < 5s（证明用 fake timers 而非真实等待 121s）
+    // 阈值 5s 留足 jsdom render + mock resolve + waitFor 轮询的容错空间
+    expect(realElapsed).toBeLessThan(5000);
+  });
 });
 
 describe("EditorPage AI 建议气泡 (L-05)", () => {

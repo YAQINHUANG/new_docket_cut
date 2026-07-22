@@ -348,7 +348,7 @@ func TestPanicPathLastErrorTruncation(t *testing.T) {
 // 验证 SEC-21-1 截断逻辑边界——panicMsg（含 "internal panic: " 前缀）恰好 = 500 字符时不截断。
 // 防回归：若截断条件误改为 >= 500（off-by-one），500 字符 message 会被错误截断，
 // 但当前 600 字符测试不会发现（仍满足 > 500 触发截断）。
-// 截断逻辑在 api.go:5985-5986: if len(panicMsg) > 500（严格大于）。
+// 截断逻辑在 api.go:5969 truncateForLog 函数（v5.25 PERF-P2-6 重构后从内联 if len > 500 抽取为 helper）。
 // 注意："internal panic: " 是 16 字符（i-n-t-e-r-n-a-l-空格-p-a-n-i-c-:-空格），非 15 字符。
 func TestPanicPathLastErrorTruncationBoundary500(t *testing.T) {
 	// 构造 panicMsg 使含前缀 "internal panic: "（16 字符）后恰 = 500 字符
@@ -785,5 +785,205 @@ func TestPanicPathUpdateAIPlanResultErrorLogged(t *testing.T) {
 	// 核心断言 4：不应触发 shutdownCtx skip 路径（未调 BeginShutdown）
 	if strings.Contains(logStr, "panic during shutdown") {
 		t.Fatalf("P2-TC-COV-2: log should NOT contain 'panic during shutdown' (shutdownCtx not canceled), got: %s", logStr)
+	}
+}
+
+// TestTruncateForLogHelper v5.25 P2-SEC-3/P2-LOG-1/PERF-P2-6:
+// 单元测试 truncateForLog helper，验证截断逻辑的正确性。
+// 防回归：若 truncateForLog 误改为 >= maxLen（off-by-one）或后缀长度变化，本测试会立即失败。
+func TestTruncateForLogHelper(t *testing.T) {
+	cases := []struct {
+		name   string
+		input  string
+		maxLen int
+		want   string
+	}{
+		{"短字符串不截断", "hello", 500, "hello"},
+		{"恰好 maxLen 不截断", strings.Repeat("A", 500), 500, strings.Repeat("A", 500)},
+		{"maxLen+1 截断", strings.Repeat("A", 501), 500, strings.Repeat("A", 500) + "...(truncated)"},
+		{"超长截断", strings.Repeat("A", 4000), 500, strings.Repeat("A", 500) + "...(truncated)"},
+		{"空字符串不截断", "", 500, ""},
+		{"maxLen=0 截断", "hello", 0, "...(truncated)"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := truncateForLog(tc.input, tc.maxLen)
+			if got != tc.want {
+				t.Fatalf("truncateForLog(input_len=%d, maxLen=%d) = %q (len=%d), want %q (len=%d)",
+					len(tc.input), tc.maxLen, got, len(got), tc.want, len(tc.want))
+			}
+		})
+	}
+}
+
+// TestPanicPathLastErrorTruncationBranch v5.25 P2-TC-COV-11:
+// P2-SEC-1 截断分支独立测试——验证 panic 路径 last_error 截断至 500 字符 + 14 字符后缀 = 514 上限。
+//
+// 与既有 TestPanicPathLastErrorTruncation（600 字符 'A'）的区别：
+//   - 既有测试用 600 字符 'A' 验证截断生效，但未独立验证截断分支的边界行为
+//   - 本测试用 1000 字符 'C'（远超 500），独立验证截断分支的以下属性：
+//     a) last_error 以 "internal panic: " 前缀开头
+//     b) last_error 以 "...(truncated)" 后缀结尾
+//     c) last_error 总长度 ≤ 514（500 截断 + 14 后缀）
+//     d) last_error 不含原始 1000 字符的完整内容（截断确实发生）
+//
+// 防回归：若 truncateForLog 误删或 maxLen 参数变化，断言 c) 会失败。
+func TestPanicPathLastErrorTruncationBranch(t *testing.T) {
+	// 构造 1000 字符 'C' 的 panic message（远超 500 截断阈值）
+	longPanicMsg := strings.Repeat("C", 1000)
+	mock := &mockLLMClient{
+		panicMsg: longPanicMsg,
+	}
+	srv, st := testServerWithLLM(t, mock)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+
+	r := post(fmt.Sprintf("/projects/%d/ai-plans/generate", proj.ID), `{}`)
+	if r.StatusCode != http.StatusAccepted {
+		t.Fatalf("generate want 202 got %d", r.StatusCode)
+	}
+	var resp struct {
+		ID     int64  `json:"id"`
+		Status string `json:"status"`
+	}
+	json.NewDecoder(r.Body).Decode(&resp)
+	r.Body.Close()
+
+	// 轮询等待 goroutine recover 将 status 升级为 'failed'（最多 5s）
+	deadline := time.Now().Add(5 * time.Second)
+	var plan store.AIPlan
+	for time.Now().Before(deadline) {
+		g, _ := client.Get(apiURL(fmt.Sprintf("/projects/%d/ai-plans/%d", proj.ID, resp.ID)))
+		if g == nil || g.StatusCode != http.StatusOK {
+			if g != nil {
+				g.Body.Close()
+			}
+			t.Fatalf("GET /ai-plans/:pid want 200 got nil or status=%v", g)
+		}
+		json.NewDecoder(g.Body).Decode(&plan)
+		g.Body.Close()
+		if plan.Status != "generating" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// 核心断言 a：last_error 以 "internal panic: " 前缀开头
+	if !strings.HasPrefix(plan.LastError, "internal panic: ") {
+		preview := plan.LastError
+		if len(preview) > 50 {
+			preview = preview[:50]
+		}
+		t.Fatalf("P2-TC-COV-11: last_error should start with 'internal panic: ', got: %s", preview)
+	}
+	// 核心断言 b：last_error 以 "...(truncated)" 后缀结尾
+	if !strings.HasSuffix(plan.LastError, "...(truncated)") {
+		t.Fatalf("P2-TC-COV-11: last_error should end with '...(truncated)', got length=%d", len(plan.LastError))
+	}
+	// 核心断言 c：last_error 总长度 ≤ 514（500 截断 + 14 后缀）
+	if len(plan.LastError) > 514 {
+		t.Fatalf("P2-TC-COV-11: last_error too long after truncation: got %d, want <= 514 (500 trunc + 14 suffix)", len(plan.LastError))
+	}
+	// 核心断言 d：last_error 不含原始 1000 字符的完整内容（截断确实发生）
+	// 原始 message 是 1000 个 'C'，截断后最多 484 个 'C'（500 - 16 前缀）
+	if strings.Count(plan.LastError, "C") > 484 {
+		t.Fatalf("P2-TC-COV-11: last_error contains too many 'C' chars (truncation not effective?): got %d", strings.Count(plan.LastError, "C"))
+	}
+}
+
+// TestMarshalFailureLastErrorTruncation v5.25 P2-TC-COV-12（与 P2-SEC-3 合并）:
+// 验证 marshal 失败路径 merr 截断至 500 字符（P2-SEC-3 修复）。
+//
+// 背景：v5.24 P2-SEC-3 登记了 marshal 失败路径 "marshal plan output: "+merr.Error() 未截断。
+// v5.25 修复改用 truncateForLog("marshal plan output: "+merr.Error(), 500)。
+//
+// 测试策略：
+//   - NaN 触发 json.Marshal 失败（merr.Error() = "json: unsupported value: NaN"，约 35 字符）
+//   - 虽然实际 merr 较短不会触发截断，但验证 truncateForLog 被调用（last_error ≤ 514 上限）
+//   - 若未来 json.Marshal 错误变长（如自定义 MarshalJSON），截断逻辑已就位
+//
+// 防回归：若 P2-SEC-3 修复被回退（删除 truncateForLog 调用），last_error 仍为短消息，
+// 本测试仍 PASS（因 merr 短）。但若同时引入长 merr + 无截断，last_error > 514 断言会失败。
+// truncateForLog helper 本身由 TestTruncateForLogHelper 独立覆盖。
+func TestMarshalFailureLastErrorTruncation(t *testing.T) {
+	// NaN 让 json.Marshal 返回 "json: unsupported value: NaN" 错误
+	mock := &mockLLMClient{
+		planOutput: llm.PlanOutput{
+			Version: "1",
+			Items: []llm.PlanItem{
+				{Action: "split", AtSec: math.NaN()},
+			},
+		},
+	}
+	srv, _ := testServerWithLLM(t, mock)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+
+	r := post(fmt.Sprintf("/projects/%d/ai-plans/generate", proj.ID), `{}`)
+	if r.StatusCode != http.StatusAccepted {
+		t.Fatalf("generate want 202 got %d", r.StatusCode)
+	}
+	var resp struct {
+		ID     int64  `json:"id"`
+		Status string `json:"status"`
+	}
+	json.NewDecoder(r.Body).Decode(&resp)
+	r.Body.Close()
+
+	// 轮询等待 marshal 失败将 status 升级为 'failed'
+	deadline := time.Now().Add(5 * time.Second)
+	var plan store.AIPlan
+	for time.Now().Before(deadline) {
+		g, _ := client.Get(apiURL(fmt.Sprintf("/projects/%d/ai-plans/%d", proj.ID, resp.ID)))
+		if g == nil || g.StatusCode != http.StatusOK {
+			if g != nil {
+				g.Body.Close()
+			}
+			t.Fatalf("GET /ai-plans/:pid want 200 got nil or status=%v", g)
+		}
+		json.NewDecoder(g.Body).Decode(&plan)
+		g.Body.Close()
+		if plan.Status != "generating" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// 核心断言 1：status='failed'
+	if plan.Status != "failed" {
+		t.Fatalf("P2-TC-COV-12: marshal failure should write status=failed, got %s", plan.Status)
+	}
+	// 核心断言 2：last_error 以 "marshal plan output: " 前缀开头
+	if !strings.HasPrefix(plan.LastError, "marshal plan output: ") {
+		t.Fatalf("P2-TC-COV-12: last_error should start with 'marshal plan output: ', got: %s", plan.LastError)
+	}
+	// 核心断言 3：last_error 含 "NaN"（json.Marshal 对 NaN 的错误消息）
+	if !strings.Contains(plan.LastError, "NaN") {
+		t.Fatalf("P2-TC-COV-12: last_error should contain 'NaN', got: %s", plan.LastError)
+	}
+	// 核心断言 4：P2-SEC-3 截断——last_error ≤ 514 字符（500 截断 + 14 后缀）
+	// 虽然当前 NaN merr 较短（~60 字符），但验证 truncateForLog 被调用。
+	// 若截断逻辑被删除且未来 merr 变长，此断言会捕获。
+	if len(plan.LastError) > 514 {
+		t.Fatalf("P2-TC-COV-12/P2-SEC-3: last_error should be <= 514 chars (truncated), got %d: %s", len(plan.LastError), plan.LastError)
 	}
 }

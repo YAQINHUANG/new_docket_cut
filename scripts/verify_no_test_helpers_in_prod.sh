@@ -24,8 +24,12 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_ROOT"
 
 # 临时输出文件
-TMP_BIN="$(mktemp -t videoeditor_prod_XXXXXX)"
-trap 'rm -f "$TMP_BIN"' EXIT
+# v5.25 P2-CORR-2/P2-SHELL-1: mktemp -t 在 macOS/Linux 语义不同（macOS 视为模板前缀可能创建文件，
+# Linux 视为完整路径模板）。改用 mktemp -d 创建临时目录 + 二进制文件，兼容 bash/dash/zsh。
+TMP_DIR="$(mktemp -d)"
+TMP_BIN="$TMP_DIR/videoeditor_prod"
+# v5.25 P2-SHELL-1: trap 覆盖 EXIT + INT/TERM/HUP 信号，Ctrl+C 时也清理临时目录。
+trap 'rm -rf "$TMP_DIR"' EXIT INT TERM HUP
 
 echo "[1/3] Building production binary (no -tags test)..."
 if ! go build -o "$TMP_BIN" ./cmd/server; then

@@ -20,6 +20,8 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -277,16 +279,16 @@ func TestPanicDuringShutdownSkipsDBWrite(t *testing.T) {
 }
 
 // TestMarshalFailureWritesFailedStatus v5.24 P2-CORR-2 正向测试：
-// 验证 marshal 失败路径（api.go:6029-6034）在 shutdownCtx 未取消时正确写入 status='failed'。
+// 验证 marshal 失败路径（api.go:6042-6058）在 shutdownCtx 未取消时正确写入 status='failed'。
 //
 // 背景：v5.23 P2-CORR-2 登记了 marshal 失败路径缺 shutdownCtx 检查（与其他 3 处路径不一致）。
 // v5.24 GREEN 阶段将在 marshal 失败分支内、UpdateAIPlanResult 调用前补充 shutdownCtx 检查
-// （与 panic 路径 5978-5981 / LLM 错误路径 6004-6007 / 成功路径 6024-6027 一致）。
+// （与 panic 路径 / LLM 错误路径 / 成功路径 一致）。
 //
 // TOCTOU 限制说明：
-//  P2-CORR-2 描述的 TOCTOU 竞态窗口（success-path 检查 6024-6027 通过后、marshal 失败前
-//  shutdownCtx 被取消）在实际代码中无法精确模拟。原因：success-path 检查（6024-6027）
-//  总是先于 marshal 失败路径（6029-6034），若 shutdownCtx 已取消，success-path 检查会 return，
+//  P2-CORR-2 描述的 TOCTOU 竞态窗口（success-path 检查通过后、marshal 失败前
+//  shutdownCtx 被取消）在实际代码中无法精确模拟。原因：success-path 检查
+//  总是先于 marshal 失败路径，若 shutdownCtx 已取消，success-path 检查会 return，
 //  永远到不了 marshal 失败路径。因此 P2-CORR-2 的修复是「防御性深度」+「4 处路径一致性」，
 //  而非修复实际可触发的 bug。
 //
@@ -299,6 +301,10 @@ func TestPanicDuringShutdownSkipsDBWrite(t *testing.T) {
 // 防回归：若 P2-CORR-2 修复误将 shutdownCtx 检查条件写反（如 != nil 写成 == nil），
 // 会导致 shutdownCtx 未取消时跳过 UpdateAIPlanResult，plan 保持 'generating'，
 // 断言 plan.Status == "failed" 失败。
+//
+// v5.25 P2-CORR-1: 删除 _ = apiSrv 冗余赋值（apiSrv 在本测试不调 BeginShutdown，
+// 但 NewWithServer 返回的 Server 需保留引用以避免编译器 unused 报错，改用 blank identifier 注释说明）。
+// v5.25 P2-DOC-1: 修正注释行号引用 api.go:6029-6034 → api.go:6042-6058（v5.25 重构后行号变化）。
 func TestMarshalFailureWritesFailedStatus(t *testing.T) {
 	// NaN 让 json.Marshal 返回 "json: unsupported value: NaN" 错误
 	mock := &mockLLMClient{
@@ -311,7 +317,9 @@ func TestMarshalFailureWritesFailedStatus(t *testing.T) {
 	}
 	st, _ := store.Open(":memory:")
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
-	apiSrv, h := NewWithServer(Deps{
+	// v5.25 P2-CORR-1: apiSrv 在本测试不调 BeginShutdown（shutdownCtx 保持未取消），
+	// NewWithServer 返回值需保留以避免 unused 编译错误，用 blank identifier 显式标注。
+	_, h := NewWithServer(Deps{
 		Store:         st,
 		Auth:          auth.New("admin", string(hash)),
 		FPS:           30,
@@ -320,7 +328,6 @@ func TestMarshalFailureWritesFailedStatus(t *testing.T) {
 	})
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	_ = apiSrv // 防止 unused（本测试不调 BeginShutdown，shutdownCtx 保持未取消）
 
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar}
@@ -368,7 +375,8 @@ func TestMarshalFailureWritesFailedStatus(t *testing.T) {
 	if plan.Status != "failed" {
 		t.Fatalf("P2-CORR-2: marshal failure should write status=failed, got %s (marshal path not taken?)", plan.Status)
 	}
-	// 核心断言 2：last_error 应含 "marshal plan output" 前缀（与 api.go:6031 一致）
+	// 核心断言 2：last_error 应含 "marshal plan output" 前缀（与 api.go:6053 一致）
+	// v5.25 P2-DOC-2: 修正注释行号引用 api.go:6031 → api.go:6053（v5.25 重构后行号变化）。
 	expectedPrefix := "marshal plan output: "
 	if !strings.HasPrefix(plan.LastError, expectedPrefix) {
 		t.Fatalf("P2-CORR-2: last_error should start with %q, got: %s", expectedPrefix, plan.LastError)
@@ -376,5 +384,71 @@ func TestMarshalFailureWritesFailedStatus(t *testing.T) {
 	// 核心断言 3：last_error 应含 "NaN"（json.Marshal 对 NaN 的错误消息）
 	if !strings.Contains(plan.LastError, "NaN") {
 		t.Fatalf("P2-CORR-2: last_error should contain 'NaN' (json.Marshal error), got: %s", plan.LastError)
+	}
+}
+
+// TestShutdownCtxCheckAllFourPaths v5.25 P2-TC-COV-16：
+// 验证 runAIPlanGeneration 的 4 条错误/成功路径（panic / LLM 错误 / 成功 / marshal 失败）
+// 均在 UpdateAIPlanResult 调用前检查 shutdownCtx.Err()，保证 4 处路径一致性。
+//
+// 背景：v5.23 P2-CORR-2 登记 marshal 失败路径缺 shutdownCtx 检查（与其他 3 处不一致），
+// v5.24 GREEN 阶段补齐。本测试为结构性验证——读取 api.go 源码确认 4 处检查均存在。
+//
+// 为何用源码检查而非运行时触发：
+//  1. panic 路径：TestPanicDuringShutdownSkipsDBWrite 已覆盖（mock panicOnCtxDone）
+//  2. LLM 错误/成功路径：TestShutdownCtxCancelSkipsDBWrite 已覆盖（mock delay + BeginShutdown）
+//  3. marshal 失败路径：TOCTOU 限制（success-path 检查总先于 marshal 失败，若 shutdownCtx
+//     已取消 success-path 会 return，永远到不了 marshal 失败路径）——无法运行时触发 shutdown + marshal 失败组合
+//
+// 因此 marshal 失败路径的 shutdownCtx 检查只能通过源码结构验证。本测试读取 api.go 源码，
+// 定位 runAIPlanGeneration 函数体，计数 shutdownCtx.Err() 调用次数，断言恰好 4 次。
+//
+// 防回归：若未来重构误删任一路径的 shutdownCtx 检查，计数 < 4 断言失败。
+func TestShutdownCtxCheckAllFourPaths(t *testing.T) {
+	// 定位 api.go 源码（测试文件位于 internal/api/，api.go 同目录）
+	srcPath := filepath.Join(".", "api.go")
+	src, err := os.ReadFile(srcPath)
+	if err != nil {
+		t.Fatalf("read api.go: %v", err)
+	}
+	srcStr := string(src)
+
+	// 定位 runAIPlanGeneration 函数体（支持方法形式 func (s *server) runAIPlanGeneration）
+	funcPattern := "func (s *server) runAIPlanGeneration("
+	funcStart := strings.Index(srcStr, funcPattern)
+	if funcStart < 0 {
+		funcPattern = "func runAIPlanGeneration("
+		funcStart = strings.Index(srcStr, funcPattern)
+	}
+	if funcStart < 0 {
+		t.Fatal("runAIPlanGeneration function not found in api.go")
+	}
+	// 从 funcStart 开始找下一个顶层 "func "（非方法、非闭包）
+	rest := srcStr[funcStart:]
+	// 查找函数体结束：下一个 "\nfunc " 或文件末尾
+	nextFunc := strings.Index(rest[len(funcPattern):], "\nfunc ")
+	var funcBody string
+	if nextFunc < 0 {
+		funcBody = rest // 最后一个函数，取到文件末尾
+	} else {
+		funcBody = rest[:len(funcPattern)+nextFunc]
+	}
+
+	// 计数 s.shutdownCtx.Err() 调用次数（用 s. 前缀排除注释中的 "shutdownCtx.Err()" 文字提及）
+	// 4 条路径：panic / LLM 错误 / 成功 / marshal 失败
+	// v5.25 P2-V25-TC-4: 改为 >= 4 而非 == 4，避免新增第 5 路径（含检查）时假阳性失败。
+	count := strings.Count(funcBody, "s.shutdownCtx.Err()")
+	if count < 4 {
+		t.Fatalf("P2-TC-COV-16: runAIPlanGeneration should have >= 4 s.shutdownCtx.Err() checks "+
+			"(panic/LLM error/success/marshal failure paths), got %d.\n"+
+			"Possible regression: one path's check was removed during refactor.", count)
+	}
+
+	// 额外验证：4 处检查均在 UpdateAIPlanResult 调用前（防御性深度）
+	// 通过确认 shutdownCtx.Err() 出现次数 >= 4 且 UpdateAIPlanResult 出现次数 >= 4
+	updateCount := strings.Count(funcBody, "UpdateAIPlanResult")
+	if updateCount < 4 {
+		t.Fatalf("P2-TC-COV-16: runAIPlanGeneration should have >= 4 UpdateAIPlanResult calls "+
+			"(one per path), got %d.", updateCount)
 	}
 }

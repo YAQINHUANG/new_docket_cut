@@ -5962,6 +5962,17 @@ func (s *server) goAIPlanGeneration(projectID int64, planID int64, planInput llm
 	}()
 }
 
+// truncateForLog 截断字符串至 maxLen 字符，超出则追加 "...(truncated)" 后缀（14 字符）。
+// 用于错误日志/DB last_error 字段，防 4MB LLM 响应体撑爆日志文件或 DB。
+// v5.25 P2-SEC-3/P2-LOG-1/PERF-P2-6: 统一 4 处错误路径的截断逻辑，避免重复 if-truncate 模式。
+// 截断后总长度 = maxLen + 14（后缀），调用方按 maxLen=500 → 总长 514 预期。
+func truncateForLog(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen] + "...(truncated)"
+}
+
 // runAIPlanGeneration 后台 goroutine：调用 LLM 生成计划并更新 ai_plans 记录 (v5.20 P2-Perf-1)。
 // 成功 → status='pending' + plan_json=LLM 输出 + last_error='';
 // 失败 → status='failed' + plan_json='' + last_error=错误描述。
@@ -5969,17 +5980,16 @@ func (s *server) goAIPlanGeneration(projectID int64, planID int64, planInput llm
 // v5.20 对抗审核 CORR-1/SEC-1/PERF-6/TC-1/DRIFT-1 修复：补 defer recover() panic 兜底，
 // 与既有 4 处 goroutine（processImport/export/SSE/updateWeightsForAction）模式一致；
 // panic 时将 status 升级为 'failed' + last_error='internal panic: ...'，避免记录永久卡在 'generating'。
+// v5.25 P2-SEC-3/P2-LOG-1/PERF-P2-6: 统一用 truncateForLog 截断 merr/uerr/panicMsg，
+// marshal 失败路径 merr 新增截断（原遗漏），4 处 uerr 日志新增截断（原遗漏），
+// panic 路径 r 仅 Sprintf 一次复用（原两次 Sprintf 产生 4MB 二次复制）。
 func (s *server) runAIPlanGeneration(projectID int64, planID int64, planInput llm.PlanInput) {
 	defer func() {
 		if r := recover(); r != nil {
-			// v5.24 P2-SEC-1: 既有 panic 日志未截断，与 panicMsg 截断逻辑（下方 line 5985-5987）不一致。
-			// 若 LLM client panic 的 r 是 4MB 响应体，整段会被写入日志文件，日志膨胀风险。
-			// 提取 r 的字符串表示并截断至 500 字符 + "...(truncated)" 后缀，与 panicMsg 截断一致。
-			panicLogMsg := fmt.Sprintf("%v", r)
-			if len(panicLogMsg) > 500 {
-				panicLogMsg = panicLogMsg[:500] + "...(truncated)"
-			}
-			log.Printf("runAIPlanGeneration panic planID=%d: %s", planID, panicLogMsg)
+			// v5.25 PERF-P2-6: r 仅 Sprintf 一次复用，避免原两次 Sprintf（panicLogMsg + panicMsg）产生 4MB 二次复制。
+			// v5.24 P2-SEC-1: panic 日志截断至 500 字符，与 panicMsg 截断逻辑一致。
+			rStr := fmt.Sprintf("%v", r)
+			log.Printf("runAIPlanGeneration panic planID=%d: %s", planID, truncateForLog(rStr, 500))
 			// v5.21 SEC-21-2: shutdownCtx 取消（进程关闭）时跳过写入，
 			// 避免 st.Close() 之后写已关 DB 触发 "sql: database is closed" 二次 panic。
 			if s.shutdownCtx != nil && s.shutdownCtx.Err() != nil {
@@ -5988,14 +5998,12 @@ func (s *server) runAIPlanGeneration(projectID int64, planID int64, planInput ll
 			}
 			// v5.21 SEC-21-1: panic 时强制将 status 升级为 'failed'，避免记录永久卡在 'generating'。
 			// 与正常错误路径一致，last_error 截断至 500 字符防 4MB 响应体撑爆 DB。
-			panicMsg := fmt.Sprintf("internal panic: %v", r)
-			if len(panicMsg) > 500 {
-				panicMsg = panicMsg[:500] + "...(truncated)"
-			}
+			panicMsg := truncateForLog("internal panic: "+rStr, 500)
 			// v5.23 P2-NEW-2: 与其他 3 处路径（LLM 错误/marshal 失败/成功）一致，
 			// 记录 UpdateAIPlanResult 错误而非忽略，便于诊断 DB 写入失败。
+			// v5.25 P2-LOG-1: uerr 日志截断至 500 字符，防 DB 错误消息撑爆日志文件。
 			if uerr := s.d.Store.UpdateAIPlanResult(planID, "", "failed", panicMsg); uerr != nil {
-				log.Printf("runAIPlanGeneration: UpdateAIPlanResult failed after panic (planID=%d): %v", planID, uerr)
+				log.Printf("runAIPlanGeneration: UpdateAIPlanResult failed after panic (planID=%d): %s", planID, truncateForLog(uerr.Error(), 500))
 			}
 		}
 	}()
@@ -6014,15 +6022,13 @@ func (s *server) runAIPlanGeneration(projectID int64, planID int64, planInput ll
 		}
 		// 失败：将 status 升级为 'failed'，写入 last_error 供前端展示「重试」提示
 		// v5.20 SEC-2 修复：LLM 错误消息可能含 4MB 响应体，截断至 500 字符与 export 惯例对齐
-		errMsg := err.Error()
-		if len(errMsg) > 500 {
-			errMsg = errMsg[:500] + "...(truncated)"
-		}
+		errMsg := truncateForLog(err.Error(), 500)
 		if errMsg == "" {
 			errMsg = "unknown error"
 		}
+		// v5.25 P2-LOG-1: uerr 日志截断至 500 字符，防 DB 错误消息撑爆日志文件。
 		if uerr := s.d.Store.UpdateAIPlanResult(planID, "", "failed", errMsg); uerr != nil {
-			log.Printf("runAIPlanGeneration: UpdateAIPlanResult failed (planID=%d): %v", planID, uerr)
+			log.Printf("runAIPlanGeneration: UpdateAIPlanResult failed (planID=%d): %s", planID, truncateForLog(uerr.Error(), 500))
 		}
 		return
 	}
@@ -6036,19 +6042,24 @@ func (s *server) runAIPlanGeneration(projectID int64, planID int64, planInput ll
 	planBytes, merr := json.Marshal(output)
 	if merr != nil {
 		// v5.24 P2-CORR-2: 与 panic/LLM 错误/成功 3 处路径一致，marshal 失败也检查 shutdownCtx。
-		// 防御性深度：实际 TOCTOU 窗口被上方 success-path 检查（line 6031-6034）消除，
+		// 防御性深度：实际 TOCTOU 窗口被上方 success-path 检查消除，
 		// 但与其他 3 处路径保持一致，未来若 success-path 检查被移除或重构仍有保护。
 		if s.shutdownCtx != nil && s.shutdownCtx.Err() != nil {
 			log.Printf("runAIPlanGeneration: shutdownCtx canceled at marshal failure (planID=%d), skip UpdateAIPlanResult", planID)
 			return
 		}
-		if uerr := s.d.Store.UpdateAIPlanResult(planID, "", "failed", "marshal plan output: "+merr.Error()); uerr != nil {
-			log.Printf("runAIPlanGeneration: UpdateAIPlanResult failed (planID=%d): %v", planID, uerr)
+		// v5.25 P2-SEC-3: marshal 失败路径 merr 截断至 500 字符，与 panic/LLM 错误路径截断一致。
+		// 原 "marshal plan output: "+merr.Error() 未截断，若 merr 含 4MB 响应体会撑爆 DB last_error。
+		marshalErrMsg := truncateForLog("marshal plan output: "+merr.Error(), 500)
+		// v5.25 P2-LOG-1: uerr 日志截断至 500 字符，防 DB 错误消息撑爆日志文件。
+		if uerr := s.d.Store.UpdateAIPlanResult(planID, "", "failed", marshalErrMsg); uerr != nil {
+			log.Printf("runAIPlanGeneration: UpdateAIPlanResult failed (planID=%d): %s", planID, truncateForLog(uerr.Error(), 500))
 		}
 		return
 	}
+	// v5.25 P2-LOG-1: uerr 日志截断至 500 字符，防 DB 错误消息撑爆日志文件。
 	if uerr := s.d.Store.UpdateAIPlanResult(planID, string(planBytes), "pending", ""); uerr != nil {
-		log.Printf("runAIPlanGeneration: UpdateAIPlanResult failed (planID=%d): %v", planID, uerr)
+		log.Printf("runAIPlanGeneration: UpdateAIPlanResult failed (planID=%d): %s", planID, truncateForLog(uerr.Error(), 500))
 	}
 }
 
