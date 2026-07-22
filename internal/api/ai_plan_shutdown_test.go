@@ -403,6 +403,14 @@ func TestMarshalFailureWritesFailedStatus(t *testing.T) {
 // 因此 marshal 失败路径的 shutdownCtx 检查只能通过源码结构验证。本测试读取 api.go 源码，
 // 定位 runAIPlanGeneration 函数体，计数 shutdownCtx.Err() 调用次数，断言恰好 4 次。
 //
+// v5.26 P2-V25-TC-7 覆盖点差异说明（runAIPlanGeneration 4 路径 × 3 维度覆盖矩阵）：
+//   详见 ai_plan_async_test.go TestPanicPathLastErrorTruncation 注释中的 4×4 矩阵表
+//   （本测试为矩阵第 3 行）。
+//   本测试覆盖 4 路径 shutdownCtx.Err() 调用计数（源码结构验证），不覆盖截断逻辑
+//   （见 TestPanicPathLastErrorTruncation panic 路径 DB / TestMarshalFailureLastErrorTruncation marshal 路径 DB /
+//   TestPanicPathLogTruncation panic 路径 log）。
+//   v5.26 P2-CORR-v5.25-1: 计数逻辑已改为行扫描 + 跳过注释行，避免注释中的字面量计入（见下方代码）。
+//
 // 防回归：若未来重构误删任一路径的 shutdownCtx 检查，计数 < 4 断言失败。
 func TestShutdownCtxCheckAllFourPaths(t *testing.T) {
 	// 定位 api.go 源码（测试文件位于 internal/api/，api.go 同目录）
@@ -434,14 +442,31 @@ func TestShutdownCtxCheckAllFourPaths(t *testing.T) {
 		funcBody = rest[:len(funcPattern)+nextFunc]
 	}
 
-	// 计数 s.shutdownCtx.Err() 调用次数（用 s. 前缀排除注释中的 "shutdownCtx.Err()" 文字提及）
+	// 计数 s.shutdownCtx.Err() 调用次数（跳过注释行，避免字面量计入）
+	// v5.26 P2-CORR-v5.25-1: 改为行扫描 + 跳过注释行，修复 strings.Count 把注释中的
+	// "s.shutdownCtx.Err()" 字面量也计入的脆弱性。
+	//   旧实现：count := strings.Count(funcBody, "s.shutdownCtx.Err()")
+	//   问题：若 runAIPlanGeneration 函数体中存在形如
+	//     // 防御：检查 s.shutdownCtx.Err() 是否已取消
+	//   的注释行，旧实现会把注释中的字面量也计入，导致 count > 实际代码调用次数，
+	//   即使未来有人误删某一路径的真实检查，只要注释还在，count 仍 >= 4，测试假绿。
+	//   新实现：逐行扫描，先 TrimSpace 再 HasPrefix "//" 判断注释行，跳过后再 Count，
+	//   确保只计代码行中的真实调用。
 	// 4 条路径：panic / LLM 错误 / 成功 / marshal 失败
 	// v5.25 P2-V25-TC-4: 改为 >= 4 而非 == 4，避免新增第 5 路径（含检查）时假阳性失败。
-	count := strings.Count(funcBody, "s.shutdownCtx.Err()")
-	if count < 4 {
+	lines := strings.Split(funcBody, "\n")
+	codeCount := 0
+	for _, line := range lines {
+		trimmedLine := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmedLine, "//") {
+			continue // 跳过注释行，不计入字面量
+		}
+		codeCount += strings.Count(line, "s.shutdownCtx.Err()")
+	}
+	if codeCount < 4 {
 		t.Fatalf("P2-TC-COV-16: runAIPlanGeneration should have >= 4 s.shutdownCtx.Err() checks "+
-			"(panic/LLM error/success/marshal failure paths), got %d.\n"+
-			"Possible regression: one path's check was removed during refactor.", count)
+			"(panic/LLM error/success/marshal failure paths), got %d (code lines only, comments skipped).\n"+
+			"Possible regression: one path's check was removed during refactor.", codeCount)
 	}
 
 	// 额外验证：4 处检查均在 UpdateAIPlanResult 调用前（防御性深度）

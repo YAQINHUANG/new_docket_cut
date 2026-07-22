@@ -269,6 +269,16 @@ func TestGenerateAIPlanPanicRecovers(t *testing.T) {
 // 防回归：若 panic 路径截断逻辑被移除，> 500 字符的 panic message 会原样写入 DB，
 // 可能撑爆 last_error 列（理论无上限，4MB LLM 响应体 + stack trace 风险）。
 // 与正常错误路径（行 5996-5998）的 500 字符截断保持一致。
+//
+// v5.26 P2-V25-TC-7 覆盖点差异说明（runAIPlanGeneration 4 路径 × 3 维度覆盖矩阵）：
+//   | 测试 | 路径 | 覆盖点 | 不覆盖 |
+//   |------|------|--------|--------|
+//   | 本测试（PanicPath-LastErrorTruncation）| panic | DB last_error 截断（500 + 后缀）| log.Printf 输出；shutdownCtx 计数 |
+//   | TestMarshalFailureLastErrorTruncation | marshal 失败 | DB last_error 截断（集成）+ truncateForLog 单元（截断分支） | panic 路径；shutdownCtx 计数 |
+//   | TestShutdownCtxCheckAllFourPaths（ai_plan_shutdown_test.go）| 4 路径 | shutdownCtx.Err() 调用计数（源码结构验证） | 截断逻辑；DB last_error 内容 |
+//   | TestPanicPathLogTruncation（本文件 TC-1）| panic | log.Printf 输出截断 | DB last_error；shutdownCtx 计数 |
+//   4 个测试互补：panic 路径 DB + panic 路径 log + marshal 路径 DB + 4 路径 shutdownCtx 计数，
+//   共同覆盖 runAIPlanGeneration 的 4 条错误路径的 3 个维度（截断 / shutdownCtx / log）。
 func TestPanicPathLastErrorTruncation(t *testing.T) {
 	// 构造 > 500 字符的 panic message（600 字符的 'A' 字符串）
 	longPanicMsg := strings.Repeat("A", 600)
@@ -916,6 +926,14 @@ func TestPanicPathLastErrorTruncationBranch(t *testing.T) {
 // 防回归：若 P2-SEC-3 修复被回退（删除 truncateForLog 调用），last_error 仍为短消息，
 // 本测试仍 PASS（因 merr 短）。但若同时引入长 merr + 无截断，last_error > 514 断言会失败。
 // truncateForLog helper 本身由 TestTruncateForLogHelper 独立覆盖。
+//
+// v5.26 P2-V25-TC-7 覆盖点差异说明（runAIPlanGeneration 4 路径 × 3 维度覆盖矩阵）：
+//   详见 TestPanicPathLastErrorTruncation 注释中的 4×4 矩阵表（本测试为矩阵第 2 行）。
+//   本测试覆盖 marshal 失败路径 DB last_error 截断（集成）+ truncateForLog 单元（截断分支），
+//   不覆盖 panic 路径（见 TestPanicPathLastErrorTruncation）与 shutdownCtx 计数
+//   （见 ai_plan_shutdown_test.go TestShutdownCtxCheckAllFourPaths）。
+//   v5.26 新增的 TC-2 单元断言（上方断言 5-7）通过直接调用 truncateForLog 构造 600 字符
+//   merr，验证截断分支被真实触发——弥补了 NaN 集成路径 merr 仅 ~35 字符无法触发截断的覆盖盲区。
 func TestMarshalFailureLastErrorTruncation(t *testing.T) {
 	// NaN 让 json.Marshal 返回 "json: unsupported value: NaN" 错误
 	mock := &mockLLMClient{
@@ -985,5 +1003,154 @@ func TestMarshalFailureLastErrorTruncation(t *testing.T) {
 	// 若截断逻辑被删除且未来 merr 变长，此断言会捕获。
 	if len(plan.LastError) > 514 {
 		t.Fatalf("P2-TC-COV-12/P2-SEC-3: last_error should be <= 514 chars (truncated), got %d: %s", len(plan.LastError), plan.LastError)
+	}
+
+	// v5.26 P2-V25-TC-2: 验证截断分支被真实触发。
+	// v5.25 P2-V25-TC-2 登记：NaN merr 仅 ~35 字符，500 截断分支不触发。
+	// 本段用 600 字符模拟 marshal error，验证 truncateForLog 截断分支。
+	// 注意：PlanOutput 字段全为具体类型（string/[]PlanItem），无法注入自定义 MarshalJSON
+	// 返回 600 字符 error，因此采用「集成 + 单元」双重策略：
+	//   - 集成部分（上方断言 1-4）：NaN 触发真实 marshal 失败路径，验证 status=failed + 前缀 + last_error ≤ 514
+	//   - 单元部分（下方断言 5-7）：直接调用 truncateForLog 构造 600 字符 merr，验证截断分支被触发
+	longMerrStr := strings.Repeat("X", 600)
+	marshalErrMsg := truncateForLog("marshal plan output: "+longMerrStr, 500)
+
+	// 核心断言 5：截断后长度 ≤ 514（500 截断 + 14 后缀）
+	if len(marshalErrMsg) > 514 {
+		t.Fatalf("P2-V25-TC-2: marshalErrMsg should be <= 514 chars (500 trunc + 14 suffix), got %d", len(marshalErrMsg))
+	}
+	// 核心断言 6：以 "...(truncated)" 后缀结尾（截断分支被触发）
+	if !strings.HasSuffix(marshalErrMsg, "...(truncated)") {
+		t.Fatalf("P2-V25-TC-2: marshalErrMsg should end with '...(truncated)' (truncation branch triggered), got length=%d", len(marshalErrMsg))
+	}
+	// 核心断言 7：X 计数 ≤ 500（截断确实发生，不是 600）
+	if strings.Count(marshalErrMsg, "X") > 500 {
+		t.Fatalf("P2-V25-TC-2: marshalErrMsg contains too many 'X' chars (truncation not effective?): got %d, want <= 500", strings.Count(marshalErrMsg, "X"))
+	}
+}
+
+// TestPanicPathLogTruncation v5.26 P2-V25-TC-1:
+// 验证 panic 路径 log.Printf 的 r 截断至 500 字符。
+// v5.25 P2-V25-TC-1 登记：TestPanicPathLastErrorTruncationBranch 测试 DB 路径（plan.LastError）而非 log 路径（log.Printf）。
+// 本测试用 log.SetOutput 捕获日志，验证 log.Printf 的 r 参数被 truncateForLog 截断。
+//
+// 与 TestPanicPathLastErrorTruncationBranch（DB 路径）的区别：
+//   - 既有测试验证 plan.LastError（DB 路径，api.go:6001 panicMsg = truncateForLog("internal panic: "+rStr, 500)）
+//   - 本测试验证 logBuf（log 路径，api.go:5992 log.Printf("runAIPlanGeneration panic planID=%d: %s", planID, truncateForLog(rStr, 500))））
+//   - 两条路径独立：DB 路径写 last_error 供前端展示，log 路径写日志供运维诊断
+//
+// v5.26 P2-V25-TC-7 覆盖点差异说明（runAIPlanGeneration 4 路径 × 3 维度覆盖矩阵）：
+//   详见 TestPanicPathLastErrorTruncation 注释中的 4×4 矩阵表（本测试为矩阵第 4 行）。
+//   本测试覆盖 panic 路径 log.Printf 输出截断，不覆盖 DB last_error（见 TestPanicPathLastErrorTruncation）
+//   与 shutdownCtx 计数（见 ai_plan_shutdown_test.go TestShutdownCtxCheckAllFourPaths）。
+//
+// 防回归：若有人删除 api.go:5992 的 truncateForLog 调用改回 rStr，本测试会失败（log 含 600 个 X 而非 500 + 后缀）。
+func TestPanicPathLogTruncation(t *testing.T) {
+	// 构造 600 字符 'X' 的 panic message（超过 500 截断阈值）
+	longPanicMsg := strings.Repeat("X", 600)
+	mock := &mockLLMClient{
+		panicMsg: longPanicMsg,
+	}
+	srv, st := testServerWithLLM(t, mock)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+
+	// 捕获日志验证 panic 路径 log.Printf 的 r 截断
+	var logBuf strings.Builder
+	origOut := log.Writer()
+	origFlags := log.Flags()
+	log.SetOutput(&logBuf)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(origOut)
+		log.SetFlags(origFlags)
+	})
+
+	r := post(fmt.Sprintf("/projects/%d/ai-plans/generate", proj.ID), `{}`)
+	if r.StatusCode != http.StatusAccepted {
+		t.Fatalf("generate want 202 got %d", r.StatusCode)
+	}
+	var resp struct {
+		ID     int64  `json:"id"`
+		Status string `json:"status"`
+	}
+	json.NewDecoder(r.Body).Decode(&resp)
+	r.Body.Close()
+
+	// 轮询等待 goroutine recover 将 status 升级为 'failed'（最多 5s）
+	deadline := time.Now().Add(5 * time.Second)
+	var plan store.AIPlan
+	for time.Now().Before(deadline) {
+		g, _ := client.Get(apiURL(fmt.Sprintf("/projects/%d/ai-plans/%d", proj.ID, resp.ID)))
+		if g == nil || g.StatusCode != http.StatusOK {
+			if g != nil {
+				g.Body.Close()
+			}
+			t.Fatalf("GET /ai-plans/:pid want 200 got nil or status=%v", g)
+		}
+		json.NewDecoder(g.Body).Decode(&plan)
+		g.Body.Close()
+		if plan.Status != "generating" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// 核心断言 1：log 含 "runAIPlanGeneration panic planID="（panic 路径 log.Printf 被触发）
+	logStr := logBuf.String()
+	if !strings.Contains(logStr, "runAIPlanGeneration panic planID=") {
+		t.Fatalf("P2-V25-TC-1: log should contain 'runAIPlanGeneration panic planID=' (panic path log.Printf triggered), got: %s", logStr)
+	}
+	// 核心断言 2：log 含 "...(truncated)" 后缀（r 被 truncateForLog 截断）
+	if !strings.Contains(logStr, "...(truncated)") {
+		t.Fatalf("P2-V25-TC-1: log should contain '...(truncated)' suffix (r truncation via truncateForLog), got: %s", logStr)
+	}
+	// 核心断言 3：log 行中 r 部分（": " 之后到行尾）≤ 514 字符（500 截断 + 14 后缀）
+	// 提取 panic 行的 r 部分
+	panicLineIdx := strings.Index(logStr, "runAIPlanGeneration panic planID=")
+	if panicLineIdx < 0 {
+		t.Fatalf("P2-V25-TC-1: cannot find panic line in log")
+	}
+	panicLine := logStr[panicLineIdx:]
+	// 截取到行尾
+	if newlineIdx := strings.Index(panicLine, "\n"); newlineIdx >= 0 {
+		panicLine = panicLine[:newlineIdx]
+	}
+	// 提取 r 部分：": " 之后
+	colonIdx := strings.Index(panicLine, ": ")
+	if colonIdx < 0 {
+		t.Fatalf("P2-V25-TC-1: cannot find ': ' separator in panic line: %s", panicLine)
+	}
+	rPart := panicLine[colonIdx+2:]
+	if len(rPart) > 514 {
+		preview := rPart
+		if len(preview) > 50 {
+			preview = preview[:50]
+		}
+		t.Fatalf("P2-V25-TC-1: r portion in log should be <= 514 chars (500 trunc + 14 suffix), got %d: %s...", len(rPart), preview)
+	}
+	// 核心断言 4：log 行中 "X" 计数 ≤ 500（截断确实发生，不是 600）
+	xCount := strings.Count(rPart, "X")
+	if xCount > 500 {
+		t.Fatalf("P2-V25-TC-1: r portion in log contains too many 'X' chars (truncation not effective?): got %d, want <= 500", xCount)
+	}
+	// 核心断言 5：r 部分以 "...(truncated)" 后缀结尾
+	if !strings.HasSuffix(rPart, "...(truncated)") {
+		preview := rPart
+		if len(preview) > 50 {
+			preview = preview[:50]
+		}
+		t.Fatalf("P2-V25-TC-1: r portion in log should end with '...(truncated)', got: %s...", preview)
 	}
 }

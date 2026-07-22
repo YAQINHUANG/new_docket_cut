@@ -665,6 +665,39 @@ describe("EditorPage AI 计划 (L-06)", () => {
     expect(screen.getByText("✨ 生成 AI 计划")).not.toBeDisabled();
   });
 
+  // v5.26 P2-V25-TC-5: 新增——显式断言 failed 状态文案同时含「失败」+「重试」两个关键词。
+  // 既有 sibling 测试（上一个 it "轮询返回 failed"）用 regex /AI 计划生成失败：LLM timeout/ 匹配，
+  // 隐式覆盖了「失败」关键词但未显式断言「重试」存在。若未来有人把 setLastError 文案里的「，可重试」
+  // 后缀误删（例如改为 "AI 计划生成失败：${last_error}"），regex 测试仍会通过，但用户将失去「可重试」
+  // 这个引导性文案——本测试直接 toContain 两个关键词，守住文案契约。
+  // 关联生产代码：EditorPage.tsx:1177 setLastError(`AI 计划生成失败：${status.last_error || "未知错误"}，可重试`)。
+  it("v5.26 P2-V25-TC-5: failed 文案显式含「失败」+「重试」两个关键词", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockGenerateAIPlan.mockReset();
+    mockGenerateAIPlan.mockResolvedValue({ id: 8, status: "generating" });
+    mockGetAIPlanLightweightStatus.mockReset();
+    mockGetAIPlanLightweightStatus.mockResolvedValue({ status: "failed", last_error: "LLM timeout" });
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+
+    const btn = await screen.findByText("✨ 生成 AI 计划");
+    vi.useFakeTimers();
+    await act(async () => { fireEvent.click(btn); });
+    expect(mockGenerateAIPlan).toHaveBeenCalledWith(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    vi.useRealTimers();
+
+    // 显式断言「失败」+「重试」两个关键词同时存在（文案契约）
+    const errorEl = await screen.findByText(/AI 计划生成失败/);
+    expect(errorEl.textContent).toContain("失败");
+    expect(errorEl.textContent).toContain("重试");
+    // 按钮恢复可点击
+    expect(screen.getByText("✨ 生成 AI 计划")).not.toBeDisabled();
+  });
+
   // v5.20 P2-Perf-1: 新增——unmount 后轮询停止，不触发 setState 警告
   // v5.21 TC-6 + TC-12: 强化断言——首次轮询 toHaveBeenCalledTimes(1) 强断言（替代 toBeGreaterThanOrEqual(1)），
   // unmount 后再 toHaveBeenCalledTimes(1) 验证调用次数未增加（防 aiMountedRef/aiPlanPollId 失效导致泄漏）。

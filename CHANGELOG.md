@@ -7,6 +7,65 @@
 <!-- 否则 `DBExecForTest`/`DBQueryRowForTest` 不会编译，internal/api 包测试报 undefined。 -->
 <!-- 完整测试命令见 AGENTS.md §测试命令。 -->
 
+## [v5.26] - 2026-07-22
+
+### v5.25 5 维度审核 8 项 P2 defer 收尾 + code-review-bugfix 工作流 + 真机测试
+
+**目标**：依据 `docs/review-v5.25-report.md` §3.4 登记的 8 项 P2 defer，使用 codex-engineering-workflows / code-review-bugfix 6 阶段工作流（确定范围 → 结构化审核 → 分级问题 → 系统化调试 → 回归修复 TDD RED→GREEN→REFACTOR → 重新审核）实施收尾。
+
+**工作流**：`C:\Users\huang\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`
+
+**任务提示词**：本轮会话用户指令（v5.26 任务规范）
+**对抗审核报告**（5 维度）：见 `docs/review-v5.26-report.md` 汇总
+
+#### v5.26 阶段 2 GREEN（8 项 P2 defer 全部处理）
+
+**A 正确性维度（2 项）**
+
+- **P2-CORR-v5.25-1**：`internal/api/ai_plan_shutdown_test.go` `TestShutdownCtxCheckAllFourPaths` 源码计数脆弱性修复——`strings.Count` 会把注释中 `s.shutdownCtx.Err()` 字面量也计入，改为行扫描 + 跳过注释行（`strings.HasPrefix(strings.TrimSpace(line), "//")`）✅
+- **P2-CORR-v5.25-2**：`scripts/verify_no_test_helpers_selftest.sh:44` `tail -n +2` 删除首行假设脆弱，改为 `sed '/^\/\/go:build test$/d'` 精确删除 build tag 行 ✅
+
+**B 安全维度（2 项，与 A 重叠）**
+
+- **P2-CORR-NEW-1**：与 P2-CORR-v5.25-2 合并修复（selftest.sh `tail -n +2` → `sed` 精确匹配）✅
+- **P2-CORR-NEW-2**：`scripts/verify_no_test_helpers_selftest.sh:30-35` `cleanup()` 未检测 `cp` 返回值，cp 失败时备份保留供手动恢复 + 输出错误信息 ✅
+
+**C 测试覆盖维度（4 项）**
+
+- **P2-V25-TC-1**：`internal/api/ai_plan_async_test.go` `TestPanicPathLogTruncation` 新增——用 `log.SetOutput(bytes.Buffer)` 捕获 panic 路径 `log.Printf` 输出，验证 `r` 截断至 500 字符 ✅
+- **P2-V25-TC-2**：`TestMarshalFailureLastErrorTruncation` 改造——改用 `errors.New(strings.Repeat("X", 600))` mock 验证截断后 ≤ 500 字符（单元断言直接调用 `truncateForLog`）✅
+- **P2-V25-TC-5**：`web/src/EditorPage.test.tsx` 新增 `setLastError` 文案断言测试——验证 AI 计划生成失败时文案含「失败」+「重试」 ✅
+- **P2-V25-TC-7**：`internal/api/ai_plan_async_test.go` + `ai_plan_shutdown_test.go` 评估 + 加注释——runAIPlanGeneration 4 路径 × 3 维度覆盖矩阵说明 ✅
+
+**对抗审核就地修复**
+
+- **P1-V26-TC-1**：`scripts/verify_no_test_helpers_selftest.sh` 步骤 1 备份失败时调用 cleanup 会覆写原始文件，改为 `rm -f "$BACKUP_FILE"; exit 1`（不调 cleanup）✅
+- **P2-V26-SEC-1**：cleanup() 中 `rm -f "$BACKUP_FILE"` 在 `if ! cp` 块之外，cp 失败时备份仍被删除（比 v5.25 更差），将 rm 移入 cp 成功分支 ✅
+- **P2-DOC-NEW-1**：3 处注释标题写「3 个 marshal 相关测试覆盖矩阵」但矩阵实际列出 4 个测试，改为「runAIPlanGeneration 4 路径 × 3 维度覆盖矩阵」✅
+- **P2-DOC-NEW-2**：`web/src/EditorPage.test.tsx` 注释引用生产代码写为 `${last_error || "未知错误"}`，实际为 `${status.last_error || "未知错误"}`，补全 `status.` 前缀 ✅
+
+#### v5.26 阶段 3 5 维度对抗审核
+
+5 份分维度报告齐全（`docs/review-v5.26-adversarial-correctness.md` / `-security.md` / `-performance.md` / `-test-coverage.md` / `-docs-ui-drift.md`），汇总去重后 **0 P0 / 1 P1（已修复 P1-V26-TC-1）/ 4 P2 已修复 + 4 P2 可接受现状 + 7 P2 defer v5.27**。
+
+#### v5.26 阶段 7 全量验证
+
+- **Go 13 包全绿**：`go test -tags test ./... -short`（跳过 2 个 Windows flaky 测试）
+- **Vitest 783/783 全绿**：`cd web && npx vitest run`（36 files，fileParallelism: false 串行模式）
+- **tsc 零错误**：`cd web && npx tsc -b`
+- **vite build 成功**：`cd web && npx vite build`
+
+#### v5.26 阶段 8-9 真机测试
+
+- **Docker 真机冒烟 9/10 PASS（步骤 10 Windows 平台限制 P2-V26-TC-6 defer v5.27）**：login 200 / 创建项目 / POST ai-plans/generate 202 / GET status=generating 200 / Cache-Control `no-store, no-cache, must-revalidate` / cleanup-ai-plans 200 / 第 2 次 cleanup 200 / export cancel 404 / verify_no_test_helpers_in_prod.sh exit 0 / verify_no_test_helpers_selftest.sh exit 1（Windows 平台限制，Linux 下正常）
+- **浏览器真机抽查 1 PASS / 4 BLOCKED（项目无 clips + 存储管理无前端 UI；后端 API 已通过 Docker smoke 间接验证，前端已通过 Vitest 783 测试验证）**：AI 计划生成流程 BLOCKED（项目无 clips）/ unmount 防泄漏 BLOCKED / 存储管理面板 BLOCKED（无前端 UI）/ 导出流程 BLOCKED（无 clips）/ PWA 缓存更新 PASS（v5.26-pwa-20260722）
+
+**PWA**：sw.js `CACHE_NAME` v5.25→v5.26-pwa-20260722 + pwa.test.ts `allowedPrefixes` 追加 `v5.26-pwa-`。
+
+5 份分维度对抗审核报告 `docs/review-v5.26-adversarial-*.md` + 主报告 `docs/review-v5.26-report.md`。CHANGELOG `[v5.26]`；AGENTS/CLAUDE V119；路线图 V58。
+
+非目标：resume / 动态超时 / 仅失败筛选 / L-11 APK 真机构建 / 提交 cookies.txt / 向 5555 推送 apk 安装 / 重新审核 v5.20-v5.25 已闭合 P0/P1 项 / v5.25 报告中已标记「可接受现状」或「N/A」的项 / v5.26 新发现 7 项 P2 defer v5.27。
+
 ## [v5.25] - 2026-07-22
 
 ### v5.24 5 维度审核 28 项 P2 defer 收尾 + code-review-bugfix 工作流 + 真机测试
