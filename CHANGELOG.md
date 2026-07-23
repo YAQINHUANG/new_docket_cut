@@ -7,6 +7,16 @@
 <!-- 否则 `DBExecForTest`/`DBQueryRowForTest` 不会编译，internal/api 包测试报 undefined。 -->
 <!-- 完整测试命令见 AGENTS.md §测试命令。 -->
 
+## [v5.30.2] - 2026-07-23
+
+### 对抗性短审 + 文档对齐 + 进度梳理
+
+- 对抗性短审 **0 新未修 P0/P1**（发现 1 项 P1 已就地修复）
+- **P1-DOC-VNUM**：v5.31 specs 四件套收尾文档号与 agent-prompt 冲突（曾写 V125/V64）→ 统一为 **V127 / V66**（本轮 v5.30.2 占用 V126/V65）
+- 对齐 specs 基线至 v5.30.2；冒烟凭据措辞改为优先 admin/admin；`agent-prompt-v5.30.md` 加 Superseded 注脚
+- 需求/进度审查：**未跑偏**（6 Tab / P-06 / resume No-Go；方向 E 分批正确）
+- 产出 `docs/review-v5.30.2-report.md`；下一阶段仍为 `docs/agent-prompt-v5.31.md`
+
 ## [v5.30.1] - 2026-07-23
 
 ### 进度同步 + 对抗性短审 + 文档勘误 + 真机冒烟

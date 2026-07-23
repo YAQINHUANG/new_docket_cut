@@ -2,7 +2,7 @@
 
 **版本**：v5.31
 **创建日期**：2026-07-23
-**基线**：v5.30.1（commit `777d939`；功能基线仍为 v5.30 `c90c92e`）
+**基线**：v5.30.2（内容基线 v5.30.1；功能基线仍为 v5.30 `c90c92e`；开干前 `git rev-parse HEAD`）
 **工作流**：`codex-engineering-workflows` → `feature-addition`（主工作流）
 **Subagent 模型**：优先 `cursor-grok-4.5-high-fast`；失败回退 `composer-2.5-fast` / `inherit`
 
@@ -16,7 +16,7 @@
 4. `C:\Users\huang\.claude\skills\test-driven-development\SKILL.md`（RED→GREEN→REFACTOR）
 5. `C:\Users\huang\.claude\skills\frontend-ui-engineering\SKILL.md`（UI 工程最佳实践）
 6. 方法论：`docs/superpowers/audit-checklist.md`
-7. 基线：`AGENTS.md` V125 / `CHANGELOG.md` `[v5.30.1]` / `docs/review-v5.30.1-report.md`
+7. 基线：`AGENTS.md` V126 / `CHANGELOG.md` `[v5.30.2]` / `docs/review-v5.30.2-report.md`
 8. 规划参考：`docs/superpowers/specs/2026-07-22-v5.28-next-phase.md` §3 方向 E + 正式 spec `docs/superpowers/specs/2026-07-23-v5.31-error-prompt-optimization.md`
 
 **勿** 重新审核 v5.20-v5.30 已闭合的 P0/P1/P2。
@@ -29,7 +29,7 @@
 
 | 项 | 值 |
 |----|-----|
-| 当前版本 | **v5.30.1**（HEAD `777d939`；功能代码同 v5.30） |
+| 当前版本 | **v5.30.2**（文档对齐短审；功能代码同 v5.30） |
 | 本轮 | **v5.31** — 方向 E 第二批：错误提示优化 + v5.30 P2 defer 收尾 |
 | Vitest 基线 | **784** |
 | Go 测试 | 必须 `go test -tags test ./... -short` |
@@ -137,8 +137,8 @@ v5.30 完成了 UI 文案中文化首批（23 处文案 + PWA 版本号同步）
 ### 2.4 文档同步（本轮结束时）
 
 - `CHANGELOG.md` `[v5.31]`
-- `AGENTS.md` / `CLAUDE.md` 新 V 条（V126）
-- 路线图 `docs/superpowers/plans/README.md` 新 V 行（V65）
+- `AGENTS.md` / `CLAUDE.md` 新 V 条（V127）
+- 路线图 `docs/superpowers/plans/README.md` 新 V 行（V66）
 - 主报告 `docs/review-v5.31-report.md` + 5 份 `docs/review-v5.31-adversarial-*.md`
 
 ### 2.5 真机测试（强制，完成后）
@@ -225,8 +225,8 @@ Docker 已起时：
 - `web/src/EditorPage.test.tsx` — v5.30 已中文化断言，本轮中文化描述（P2-V30-TC-2）
 - `docs/superpowers/specs/2026-07-22-v5.28-next-phase.md` §3 方向 E
 - `docs/review-v5.30-report.md` §6.2 — P2 defer 登记
-- `AGENTS.md` V125 — 工程约定 + v5.30.1 短审基线
-- `docs/review-v5.30.1-report.md` — 短审结论（Docker PASS）
+- `AGENTS.md` V126 — 工程约定 + v5.30.2 文档对齐短审基线
+- `docs/review-v5.30.2-report.md` — 短审结论（specs V 编号已对齐）
 
 ---
 
