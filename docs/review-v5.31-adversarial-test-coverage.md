@@ -39,7 +39,7 @@
 ### 1.6 已知 BLOCKED 项
 **结论**：⚠️ BLOCKED（非测试失败）
 - test:stress：Vitest 4.x 不支持 --repeat 选项
-- verify_no_test_helpers：脚本不存在
+- verify_no_test_helpers：脚本存在（`scripts/verify_no_test_helpers_in_prod.sh` / `scripts/verify_no_test_helpers_selftest.sh`），但为 bash 脚本，Windows 平台需 WSL/git bash；Docker 真机冒烟（Linux 容器）中已验证
 
 ## 2. 汇总
 | 严重度 | 数量 | 状态 |

@@ -49,7 +49,7 @@ export function formatError(
 - DEV 守卫：`import.meta.env.DEV && rawError != null` 时 console.error 记录原始错误，生产模式完全不暴露
 - 向后兼容：返回 string，不改变 `setLastError`/`setErr`/`setErrorMessage` 等回调签名（仍接受 string）
 
-### 2.2 测试（8 项）
+### 2.2 测试（7 项）
 
 `web/src/utils/formatError.test.ts`：
 - 格式正确（全角冒号分隔）
@@ -253,7 +253,7 @@ export function formatError(
 
 ## 12. 闭环声明
 
-- ✅ formatError 工具函数：统一错误格式 + DEV 守卫 + 向后兼容 + 8 项测试
+- ✅ formatError 工具函数：统一错误格式 + DEV 守卫 + 向后兼容 + 7 项测试
 - ✅ 错误提示优化：7 个组件约 45 处 catch 块文案统一
 - ✅ v5.30 P2 defer 闭合：P2-V30-TC-1（ErrorBoundary + SourcePreviewModal）+ P2-V30-TC-2（ParamPanel 测试描述中文化）
 - ✅ 全量验证：Go 13 包 + Vitest 全绿 + tsc 0 错误 + vite build

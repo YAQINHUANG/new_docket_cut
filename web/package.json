@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "test": "vitest run --passWithNoTests",
-    "test:stress": "vitest run --repeat 10 src/EditorPage.test.tsx",
+    "test:stress": "node scripts/test-stress.mjs src/EditorPage.test.tsx --repeat 10",
     "lint": "eslint ."
   },
   "dependencies": {

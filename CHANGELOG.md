@@ -7,6 +7,59 @@
 <!-- 否则 `DBExecForTest`/`DBQueryRowForTest` 不会编译，internal/api 包测试报 undefined。 -->
 <!-- 完整测试命令见 AGENTS.md §测试命令。 -->
 
+## [v5.32] - 2026-07-23
+
+### v5.31 P2 defer 收尾 — test:stress 脚本修复 + 文档漂移修正 + 5 维度对抗审核 + 真机测试
+
+**目标**：闭合 v5.31 登记的 P2 defer（test:stress `--repeat` Vitest 4.x 不支持）+ 修正 v5.31 文档中 formatError 测试计数漂移（8→7）。
+
+**工作流**：`codex-engineering-workflows` / `code-review-bugfix`（主工作流，6 阶段）
+
+#### 阶段 1 P2 defer 闭合
+
+- **P2-V31-TC-1**：Vitest 4.x 移除 `--repeat` 选项，导致 `npm run test:stress` 失败
+  - 新增 `web/scripts/test-stress.mjs`：跨平台 Node.js 循环实现，复刻 `vitest run --repeat N <file>` 语义
+  - 参数解析：`--repeat N` / `--repeat=N` / `STRESS_REPEAT` 环境变量 / 默认 10
+  - Windows 兼容：`shell: process.platform === "win32"`（npx 是 .cmd 批处理）
+  - 退出码：全轮通过 0，任一轮失败 1
+- `web/package.json` test:stress 脚本更新：`node scripts/test-stress.mjs src/EditorPage.test.tsx --repeat 10`
+- 手动验证：10/10 PASS
+
+#### 阶段 2 文档漂移修正
+
+- formatError 测试计数 8→7 修正（实测 7 项）：AGENTS V127 / CLAUDE V127 / CHANGELOG [v5.31] / 路线图 V66 / v5.31 主报告 / v5.31 test-coverage 报告（6 处）
+- v5.31 test-coverage 报告 §1.6「verify_no_test_helpers：脚本不存在」修正为「脚本存在」（Windows 无 bash 无法直接运行，Docker Linux 中已验证）
+
+#### 阶段 3 全量验证
+
+| 测试套件 | 结果 |
+|----------|------|
+| Go 13 包（`go test -tags test ./... -short`） | 全绿 |
+| Vitest（`npx vitest run`） | 813/813 PASS（38 files） |
+| tsc（`npx tsc --noEmit`） | 0 错误 |
+| vite build | 成功 |
+| test:stress（10 轮） | 10/10 PASS |
+
+#### 阶段 4 5 维度对抗审核
+
+5 份分维度报告齐全，汇总去重后 **0 P0 / 0 P1 / 0 P2**。
+
+- 安全 0/0/0（纯 CLI 工具 + 文档勘误，无生产逻辑变更）
+- 正确性 0/0/0（spawnSync 参数数组传递，Number.parseInt 严格解析）
+- 性能 0/0/0（开发者工具，无运行时性能影响）
+- 测试覆盖 0/0/0（CLI 工具手动验证充分，v5.31 P2 defer 已闭合）
+- 文档/UI 一致性 0/0/0（测试计数一致性已修正，需求 6 Tab 无跑偏）
+
+#### 阶段 5 Docker 真机冒烟 9/9 PASS（步骤 10 BLOCKED — Windows 无 bash）
+
+login OK / 创建项目 / POST ai-plans/generate 202 / GET status=generating / Cache-Control `no-store, no-cache, must-revalidate` / cleanup-ai-plans `{"deleted":0}` / 第 2 次 cleanup `{"deleted":0}` / export cancel 404 / health `{"ok":true}`。verify 脚本 BLOCKED（Windows 平台无 bash，Docker Linux 中历次已验证）。
+
+#### 阶段 6 文档同步
+
+CHANGELOG `[v5.32]` + AGENTS/CLAUDE V128 + 路线图 V67 + 主报告 `docs/review-v5.32-report.md`。
+
+详见 `docs/review-v5.32-report.md`。
+
 ## [v5.31] - 2026-07-23
 
 ### UX 打磨第二批 — 错误提示优化 + v5.30 P2 defer 收尾 + 5 维度对抗审核 + 真机测试
@@ -20,7 +73,7 @@
 - 新增 `web/src/utils/formatError.ts`：统一错误格式 `${errorType}：${recoveryTip}`（全角冒号分隔）
 - DEV 守卫：`import.meta.env.DEV && rawError !== undefined && rawError !== null` 时 `console.error` 记录原始错误，生产模式完全不暴露
 - 向后兼容：返回 string，不改变 `setLastError`/`setErr`/`setErrorMessage` 等回调签名
-- 新增 `web/src/utils/formatError.test.ts`：8 项测试覆盖格式/DEV 守卫/空值/中文冒号
+- 新增 `web/src/utils/formatError.test.ts`：7 项测试覆盖格式/DEV 守卫/空值/中文冒号
 
 #### 阶段 2 ErrorBoundary.test.tsx 新建（P2-V30-TC-1）
 
