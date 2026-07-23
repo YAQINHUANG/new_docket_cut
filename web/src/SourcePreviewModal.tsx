@@ -155,7 +155,7 @@ export const SourcePreviewModal = memo(function SourcePreviewModal({
   // 从 path 取文件名（source 模式从 source.path，path 模式从 path）
   const fileName = source
     ? (source.path.split("/").pop() ?? source.path)
-    : (path?.split("/").pop() ?? "unknown");
+    : (path?.split("/").pop() ?? "未知文件");
   // 元信息行：source 模式显示分辨率 · 帧率，path 模式无元信息
   const metaText = source
     ? [fmtDims(source.width, source.height, source.rotation), (source.fps ?? 0) > 0 ? `${Math.round(source.fps!)}fps` : ""].filter(Boolean).join(" · ")

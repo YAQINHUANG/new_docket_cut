@@ -103,8 +103,8 @@ describe("Service Worker P2 打磨项（切片44）", () => {
   // v5.19 P1-2 回归：旧测试硬编码 v5.6-pwa- 前缀导致 CACHE_NAME 漂移 13 版本未被发现。
   // v5.29 P2-V28-TC-3: allowedPrefixes 改为动态生成最近 5 个版本，自动清理旧版本，防止列表无限膨胀。
   it("v5.19 P1-2: CACHE_NAME 与产品版本同步（不得停在旧版本）", () => {
-    // v5.29 P2-V28-TC-3: 动态生成最近 5 个版本前缀（当前 v5.24-v5.28），自动清理旧版本
-    const currentVersion = 28; // 当前版本号（v5.28）
+    // v5.29 P2-V28-TC-3: 动态生成最近 5 个版本前缀（当前 v5.26-v5.30），自动清理旧版本
+    const currentVersion = 30; // 当前版本号（v5.30）
     const keepRecent = 5; // 保留最近 5 个版本
     const allowedPrefixes = Array.from({ length: keepRecent }, (_, i) => `v5.${currentVersion - i}-pwa-`);
     const matched = allowedPrefixes.some((p) =>

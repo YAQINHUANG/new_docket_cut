@@ -267,7 +267,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         setSessionConflict(null);
         setLastAction("已强制占用项目");
       } else {
-        setLastError("占用失败: " + (r.holder ?? "unknown"));
+        setLastError("占用失败: " + (r.holder ?? "未知"));
       }
     } catch (e) {
       setLastError("占用失败: " + (e instanceof Error ? e.message : String(e)));
@@ -1748,8 +1748,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         {/* F-06 会话冲突横幅：409 时显示占用者标识 + 强制占用按钮 */}
         {sessionConflict && (
           <div style={{ background: "#ff3b30", color: "#fff", padding: "8px 12px", fontSize: 12, display: "flex", alignItems: "center", gap: 8 }}>
-            <span>Session conflict: held by {sessionConflict}</span>
-            <button onClick={handleForceAcquire} style={{ background: "#fff", color: "#ff3b30", border: "none", padding: "10px 12px", borderRadius: 4, fontWeight: "bold", minHeight: 44 }}>Force acquire</button>
+            <span>会话冲突：被 {sessionConflict} 占用</span>
+            <button onClick={handleForceAcquire} style={{ background: "#fff", color: "#ff3b30", border: "none", padding: "10px 12px", borderRadius: 4, fontWeight: "bold", minHeight: 44 }}>强制占用</button>
           </div>
         )}
         <StatusToasts sources={sources} storageLow={storageLow} onRetry={handleStatusRetry} onRelink={handleRelink} />

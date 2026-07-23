@@ -300,27 +300,27 @@ export const ParamPanel = memo(function ParamPanel({
           disabled={!hasClip}
           onClick={() => onFitModeChange("contain")}
         >
-          Contain
+          包含
         </button>
         <button
           style={!hasClip ? { ...btnStyle, opacity: 0.4, cursor: "default" } : btnStyle}
           disabled={!hasClip}
           onClick={() => onFitModeChange("cover")}
         >
-          Cover
+          覆盖
         </button>
         <button
           style={{ ...btnStyle, opacity: 0.6, cursor: "default" }}
           disabled
         >
-          Custom
+          自定义
         </button>
         <button
           style={!hasClip ? { ...btnStyle, opacity: 0.4, cursor: "default" } : btnStyle}
           disabled={!hasClip}
           onClick={() => onFitModeChange("blur")}
         >
-          Blur
+          模糊
         </button>
       </div>
 
@@ -451,13 +451,13 @@ export const ParamPanel = memo(function ParamPanel({
               aria-label="音量"
             />
             <span style={{ fontSize: 12, color: "#aaa", minWidth: 44, textAlign: "right" }}>
-              {muted ? "Muted" : `${Math.round(volume * 100)}%`}
+              {muted ? "已静音" : `${Math.round(volume * 100)}%`}
             </span>
             <button
               style={!hasClip ? { ...btnStyle, opacity: 0.4, cursor: "default" } : muted ? { ...btnStyle, borderColor: "#0a84ff", color: "#0a84ff" } : btnStyle}
               disabled={!hasClip}
               onClick={() => onMuteToggle?.()}
-              aria-label={muted ? "Unmute" : "Mute"}
+              aria-label={muted ? "取消静音" : "静音"}
             >
               {muted ? "🔇" : "🔊"}
             </button>
@@ -515,9 +515,9 @@ export const ParamPanel = memo(function ParamPanel({
                   : btnStyle}
               disabled={!hasClip}
               onClick={() => onReverseToggle?.()}
-              aria-label={reverse ? "Reverse (active)" : "Reverse"}
+              aria-label={reverse ? "倒放（已开启）" : "倒放"}
             >
-              {reverse ? "◀◀ Reverse" : "Reverse"}
+              {reverse ? "◀◀ 倒放" : "倒放"}
             </button>
           </div>
 
@@ -542,16 +542,16 @@ export const ParamPanel = memo(function ParamPanel({
                   <div key={idx} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12 }}>
                     <span style={{ color: actionColor(it.action), minWidth: 40 }}>{actionLabel(it.action)}</span>
                     <span style={{ color: "#aaa", flex: 1 }}>
-                      {it.action === "split" && it.at_sec !== undefined && `at ${it.at_sec.toFixed(2)}s`}
+                      {it.action === "split" && it.at_sec !== undefined && `${it.at_sec.toFixed(2)}秒`}
                       {it.action === "transform" && it.fields && Object.entries(it.fields).map(([k, v]) => `${k}=${v}`).join(" ")}
-                      {it.action === "speed" && it.speed !== undefined && `speed=${it.speed}x`}
-                      {it.action === "delete" && "remove this clip"}
+                      {it.action === "speed" && it.speed !== undefined && `速度${it.speed}倍`}
+                      {it.action === "delete" && "删除此片段"}
                     </span>
                     {onApplyPlanItem && (
-                      <button style={{ ...btnStyle, opacity: applyingPlan ? 0.5 : 1 }} disabled={applyingPlan} onClick={() => onApplyPlanItem(idx)} aria-label={`Apply plan ${idx}`}>接受</button>
+                      <button style={{ ...btnStyle, opacity: applyingPlan ? 0.5 : 1 }} disabled={applyingPlan} onClick={() => onApplyPlanItem(idx)} aria-label={`接受建议 ${idx}`}>接受</button>
                     )}
                     {onRejectPlanItem && (
-                      <button style={{ ...btnStyle, opacity: applyingPlan ? 0.5 : 1 }} disabled={applyingPlan} onClick={() => onRejectPlanItem(idx)} aria-label={`Reject plan ${idx}`}>拒绝</button>
+                      <button style={{ ...btnStyle, opacity: applyingPlan ? 0.5 : 1 }} disabled={applyingPlan} onClick={() => onRejectPlanItem(idx)} aria-label={`拒绝建议 ${idx}`}>拒绝</button>
                     )}
                   </div>
                 ))}

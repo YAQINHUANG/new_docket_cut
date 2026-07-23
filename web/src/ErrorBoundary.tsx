@@ -33,9 +33,9 @@ export class ErrorBoundary extends Component<Props, State> {
           display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
           minHeight: '100vh', padding: '2rem', fontFamily: 'system-ui, sans-serif', color: '#ccc', background: '#1a1a2e',
         }}>
-          <h1 style={{ fontSize: '1.5rem', marginBottom: '1rem' }}>Something went wrong</h1>
+          <h1 style={{ fontSize: '1.5rem', marginBottom: '1rem' }}>出错了</h1>
           <p style={{ marginBottom: '0.5rem', color: '#888', maxWidth: '400px', textAlign: 'center' }}>
-            The application encountered an unexpected error. Please refresh the page to continue.
+            应用遇到意外错误，请刷新页面以继续。
           </p>
           <button
             onClick={() => window.location.reload()}
@@ -44,7 +44,7 @@ export class ErrorBoundary extends Component<Props, State> {
               border: 'none', borderRadius: '6px', background: '#4a6cf7', color: '#fff', cursor: 'pointer',
             }}
           >
-            Refresh Page
+            刷新页面
           </button>
         </div>
       );

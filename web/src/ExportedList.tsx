@@ -121,7 +121,7 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey, 
           ) : (
             <div style={{ fontSize: 12, color: "#aaa" }}>
               {params && (
-                <span>{params.out_w}×{params.out_h} · {params.fps}fps · {params.bitrate || "auto"} · {params.vcodec || "auto"}</span>
+                <span>{params.out_w}×{params.out_h} · {params.fps}fps · {params.bitrate || "自动"} · {params.vcodec || "自动"}</span>
               )}
             </div>
           )}

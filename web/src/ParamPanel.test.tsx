@@ -29,9 +29,9 @@ describe("ParamPanel", () => {
 
   it("renders Contain/Cover/Custom fit mode buttons", () => {
     render(<ParamPanel {...baseProps} />);
-    expect(screen.getByText("Contain")).toBeInTheDocument();
-    expect(screen.getByText("Cover")).toBeInTheDocument();
-    expect(screen.getByText("Custom")).toBeInTheDocument();
+    expect(screen.getByText("包含")).toBeInTheDocument();
+    expect(screen.getByText("覆盖")).toBeInTheDocument();
+    expect(screen.getByText("自定义")).toBeInTheDocument();
   });
 
   it("changing 缩放 triggers onChange and onFitModeChange('custom')", () => {
@@ -150,8 +150,8 @@ describe("ParamPanel", () => {
   it("disables buttons when no clip", () => {
     render(<ParamPanel {...baseProps} hasClip={false} />);
     expect(screen.getByText("重置")).toBeDisabled();
-    expect(screen.getByText("Contain")).toBeDisabled();
-    expect(screen.getByText("Cover")).toBeDisabled();
+    expect(screen.getByText("包含")).toBeDisabled();
+    expect(screen.getByText("覆盖")).toBeDisabled();
     expect(screen.getByText("复制属性")).toBeDisabled();
     expect(screen.getByText("替换素材")).toBeDisabled();
   });
@@ -177,7 +177,7 @@ describe("ParamPanel", () => {
     render(<ParamPanel {...baseProps} volume={1.5} muted={true} />);
     const slider = screen.getByLabelText("音量") as HTMLInputElement;
     expect(slider.value).toBe("0");
-    expect(screen.getByText("Muted")).toBeInTheDocument();
+    expect(screen.getByText("已静音")).toBeInTheDocument();
   });
 
   it("changing volume slider calls onVolumeChange", () => {
@@ -193,7 +193,7 @@ describe("ParamPanel", () => {
     render(<ParamPanel {...baseProps} muted={false} onMuteToggle={onMuteToggle} />);
     // Task 6: 静音按钮已移入"高级"折叠区，先展开再点击
     fireEvent.click(screen.getByText(/高级/));
-    fireEvent.click(screen.getByRole("button", { name: /mute/i }));
+    fireEvent.click(screen.getByRole("button", { name: /静音/ }));
     expect(onMuteToggle).toHaveBeenCalled();
   });
 
@@ -202,7 +202,7 @@ describe("ParamPanel", () => {
     render(<ParamPanel {...baseProps} muted={true} onMuteToggle={onMuteToggle} />);
     // Task 6: 静音按钮已移入"高级"折叠区，先展开再点击
     fireEvent.click(screen.getByText(/高级/));
-    const btn = screen.getByRole("button", { name: /unmute/i });
+    const btn = screen.getByRole("button", { name: /取消静音/ });
     fireEvent.click(btn);
     expect(onMuteToggle).toHaveBeenCalled();
   });
@@ -215,19 +215,19 @@ describe("ParamPanel", () => {
 
   it("renders Blur fit mode button", () => {
     render(<ParamPanel {...baseProps} />);
-    expect(screen.getByText("Blur")).toBeInTheDocument();
+    expect(screen.getByText("模糊")).toBeInTheDocument();
   });
 
   it("Blur button calls onFitModeChange('blur')", () => {
     const onFitModeChange = vi.fn();
     render(<ParamPanel {...baseProps} onFitModeChange={onFitModeChange} />);
-    fireEvent.click(screen.getByText("Blur"));
+    fireEvent.click(screen.getByText("模糊"));
     expect(onFitModeChange).toHaveBeenCalledWith("blur");
   });
 
   it("Blur button is disabled when no clip", () => {
     render(<ParamPanel {...baseProps} hasClip={false} />);
-    expect(screen.getByText("Blur")).toBeDisabled();
+    expect(screen.getByText("模糊")).toBeDisabled();
   });
 
   it("renders 5 color grading sliders", () => {
@@ -322,8 +322,8 @@ describe("ParamPanel", () => {
     );
     // Task 6: AI 建议区块已移入"高级"折叠区，先展开再检查按钮
     fireEvent.click(screen.getByText(/高级/));
-    const applyBtn = screen.getByRole("button", { name: /Apply plan 0/ }) as HTMLButtonElement;
-    const rejectBtn = screen.getByRole("button", { name: /Reject plan 0/ }) as HTMLButtonElement;
+    const applyBtn = screen.getByRole("button", { name: /接受建议 0/ }) as HTMLButtonElement;
+    const rejectBtn = screen.getByRole("button", { name: /拒绝建议 0/ }) as HTMLButtonElement;
     // minHeight 44px 保证命中区高度
     expect(applyBtn.style.minHeight).toBe("44px");
     expect(rejectBtn.style.minHeight).toBe("44px");
@@ -424,7 +424,7 @@ describe("ParamPanel 高级折叠 (Task 6)", () => {
     // 变换（V39: 输出比例下拉已移至 Timeline，此处改为匹配实际可见的变换按钮/标签）
     expect(screen.getAllByText(/水平镜像|垂直翻转|旋转|缩放/).length).toBeGreaterThan(0);
     // 适配
-    expect(screen.getAllByText(/contain|cover|custom|blur/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/包含|覆盖|自定义|模糊/).length).toBeGreaterThan(0);
     // 属性操作
     expect(screen.getAllByText(/重置|复制属性|粘贴属性|替换素材/).length).toBeGreaterThan(0);
   });

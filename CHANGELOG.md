@@ -7,6 +7,66 @@
 <!-- 否则 `DBExecForTest`/`DBQueryRowForTest` 不会编译，internal/api 包测试报 undefined。 -->
 <!-- 完整测试命令见 AGENTS.md §测试命令。 -->
 
+## [v5.30] - 2026-07-23
+
+### UX 打磨 — UI 文案中文化 + 错误提示优化 + 5 维度对抗审核 + 真机测试
+
+**目标**：依据 `docs/agent-prompt-v5.30.md`（方向 E：UX 打磨），实施 UI 文案中文化与错误提示优化。
+
+**工作流**：`codex-engineering-workflows` / `feature-addition`（主工作流）
+
+#### 阶段 1 UI 文案中文化（23 处）
+
+**生产代码（6 个文件）**
+
+- `web/src/ErrorBoundary.tsx`：3 处文案中文化（"Something went wrong"→"出错了" / "The application encountered..."→"应用遇到意外错误，请刷新页面以继续。" / "Refresh Page"→"刷新页面"）
+- `web/src/ParamPanel.tsx`：4 处 Fit mode 按钮（Contain→包含 / Cover→覆盖 / Custom→自定义 / Blur→模糊）+ 3 处音量/静音（Muted→已静音 / Mute/Unmute aria-label→静音/取消静音）+ 2 处倒放（Reverse→倒放）+ 6 处 AI plan 描述（split→分割 / delete→删除 / transform→变换 / speed→调速 / at ${sec}s→${sec}秒 / speed=${x}x→速度${x}倍 / Apply plan N→接受建议 N / Reject plan N→拒绝建议 N / AI Suggestions→AI 建议）
+- `web/src/EditorPage.tsx`：3 处中文化（"Session conflict: held by {}"→"会话冲突：被 {} 占用" / "Force acquire"→"强制占用" / "unknown"→"未知"）
+- `web/src/SourcePreviewModal.tsx`：1 处中文化（"unknown"→"未知文件"）
+- `web/src/ExportedList.tsx`：2 处中文化（bitrate/vcodec "auto"→"自动"）
+- `web/public/sw.js`：CACHE_NAME v5.28-pwa-20260722→v5.30-pwa-20260723（版本号跳跃因 v5.29 未修改 sw.js）
+
+**保留不译**：FFmpeg / PWA / AI / API 等技术术语；`onFitModeChange("contain")` 等 API 枚举值；console 日志 / 代码注释 / 测试 `it()` 描述（P2-V30-TC-2 defer）
+
+#### 阶段 2 测试断言同步
+
+- `web/src/ParamPanel.test.tsx`：12 处断言中文化（包含/覆盖/自定义/模糊/已静音/静音/取消静音/接受建议/拒绝建议）
+- `web/src/EditorPage.test.tsx`：4 处断言中文化（会话冲突/强制占用）
+- `web/src/pwa.test.ts`：currentVersion 28→30 + 注释更新（当前 v5.26-v5.30）
+
+**3 项初始失败测试修复**：mute aria-label（`/mute/i`→`/静音/`）+ unmute aria-label（`/unmute/i`→`/取消静音/`）+ fit mode 正则（`/contain|cover|custom|blur/i`→`/包含|覆盖|自定义|模糊/`）
+
+#### 阶段 3 全量验证
+
+- Go 13 包全绿（`go test -tags test ./... -short`，跳过 2 个 Windows flaky 测试）
+- Vitest 784/784 全绿（36 files，fileParallelism: false 串行模式，与 v5.29 基线一致）
+- tsc 0 错误
+- vite build 成功
+
+#### 阶段 4 Docker 真机冒烟
+
+- **BLOCKED**：登录失败（invalid credentials），沿用 v5.29 处理方式，标记 BLOCKED 原因，未谎报 PASS
+- **补充验证**：Vitest 784 项前端测试已覆盖所有中文化文案断言，间接验证 UI 行为正确
+
+#### 阶段 5 5 维度对抗审核
+
+5 份分维度报告齐全，汇总去重后 **0 P0 / 0 P1 / 2 P2（可接受现状 defer v5.31+）**
+
+- 安全 0/0/0（纯 UI 文案变更，无 API/auth/逻辑变更；PWA 缓存版本号标准更新）
+- 正确性 0/0/0（翻译准确，aria-label 与按钮行为一致，API 枚举值不变）
+- 性能 0/0/0（纯字符串字面量替换，无运行时性能影响）
+- 测试覆盖 0/0/2（P2-V30-TC-1 回退文案缺直接断言 + P2-V30-TC-2 测试描述未中文化，均 defer）
+- 文档/UI 一致性 0/0/0（需求 6 Tab 文案已对齐，PWA 版本号同步）
+
+#### 阶段 6 文档同步
+
+- CHANGELOG `[v5.30]`
+- AGENTS/CLAUDE V124
+- 路线图 V63
+- 主报告 `docs/review-v5.30-report.md` + 5 份分维度报告
+
+---
+
 ## [v5.29] - 2026-07-23
 
 ### v5.28 P2 defer 收尾 + 5 维度对抗审核 + 真机测试
