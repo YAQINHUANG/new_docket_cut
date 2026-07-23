@@ -10,6 +10,7 @@ vi.mock("./api", async (orig) => {
     listExports: vi.fn(),
     deleteExport: vi.fn(() => Promise.resolve({ ok: true })),
     deleteAllExports: vi.fn(() => Promise.resolve({ ok: true })),
+    renameExport: vi.fn(() => Promise.resolve({ ok: true })),
   };
 });
 
@@ -172,5 +173,72 @@ describe("ExportedList", () => {
     render(<ExportedList projectId={5} />);
     await waitFor(() => expect(screen.getByTestId("export-status-2").textContent).toBe("完成"));
     expect(screen.queryByTestId("export-progress-2")).toBeNull();
+  });
+
+  // v5.31 错误提示优化：统一格式 [错误类型]：[描述 + 建议]
+  it("删除单条失败时显示统一格式错误提示", async () => {
+    (api.listExports as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(records);
+    (api.deleteExport as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("fail"));
+    render(<ExportedList projectId={5} />);
+    await waitFor(() => screen.getByText("#2"));
+    fireEvent.click(screen.getAllByRole("button", { name: "删除" })[0]);
+    const errEl = await screen.findByText(/删除失败：/);
+    expect(errEl).toBeInTheDocument();
+    expect(errEl.textContent).toContain("建议：");
+  });
+
+  it("全部删除失败时显示统一格式错误提示", async () => {
+    (api.listExports as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(records);
+    (api.deleteAllExports as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("fail"));
+    render(<ExportedList projectId={5} />);
+    await waitFor(() => screen.getByText(/已导出/));
+    // 第一次点击进入确认态
+    fireEvent.click(screen.getByRole("button", { name: "全部删除" }));
+    // 第二次点击执行删除（失败）
+    fireEvent.click(screen.getByRole("button", { name: "再次点击确认" }));
+    const errEl = await screen.findByText(/删除失败：/);
+    expect(errEl).toBeInTheDocument();
+    expect(errEl.textContent).toContain("建议：");
+  });
+
+  it("重命名失败时显示统一格式错误提示", async () => {
+    (api.listExports as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(records);
+    (api.renameExport as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("fail"));
+    render(<ExportedList projectId={5} />);
+    await waitFor(() => screen.getByText("#2"));
+    // 点击"重命名"进入编辑态
+    fireEvent.click(screen.getAllByRole("button", { name: "重命名" })[0]);
+    // 点击"确定"触发 handleRename
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+    const errEl = await screen.findByText(/重命名失败：/);
+    expect(errEl).toBeInTheDocument();
+    expect(errEl.textContent).toContain("建议：");
+  });
+
+  // v5.30 P2-V30-TC-1：bitrate/vcodec 空字符串时回退显示"自动"
+  it("P2-V30-TC-1: bitrate 空字符串时回退显示\"自动\"", async () => {
+    (api.listExports as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        id: 11, project_id: 5, file: "/files/export/11.mp4",
+        params: JSON.stringify({ out_w: 1920, out_h: 1080, fps: 30, bitrate: "", vcodec: "libx264" }),
+        created_at: "2026-07-23T10:00:00Z", status: "done",
+      },
+    ]);
+    render(<ExportedList projectId={5} />);
+    await waitFor(() => screen.getByText("#11"));
+    expect(screen.getByText(/1920×1080 · 30fps · 自动 · libx264/)).toBeInTheDocument();
+  });
+
+  it("P2-V30-TC-1: vcodec 空字符串时回退显示\"自动\"", async () => {
+    (api.listExports as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        id: 12, project_id: 5, file: "/files/export/12.mp4",
+        params: JSON.stringify({ out_w: 1280, out_h: 720, fps: 24, bitrate: "2M", vcodec: "" }),
+        created_at: "2026-07-23T11:00:00Z", status: "done",
+      },
+    ]);
+    render(<ExportedList projectId={5} />);
+    await waitFor(() => screen.getByText("#12"));
+    expect(screen.getByText(/1280×720 · 24fps · 2M · 自动/)).toBeInTheDocument();
   });
 });

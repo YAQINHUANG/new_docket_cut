@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from "react";
 import type { Project } from "./api";
 import { listProjects, createProject, renameProject, duplicateProject, deleteProject, logout } from "./api";
+import { formatError } from "./utils/formatError";
 
 // 二次点击确认复位的自动复位延时（ms）
 const CONFIRM_RESET_MS = 3000;
@@ -31,9 +32,9 @@ export function ProjectsPage({ onOpen, onLogout }: { onOpen: (id: number) => voi
       // v5.0 P2-FE-1: 卸载后不 setState
       if (!mountedRef.current) return;
       setProjects(list);
-    } catch {
+    } catch (e) {
       if (!mountedRef.current) return;
-      setErr("加载项目失败");
+      setErr(formatError("加载项目失败", "项目列表加载失败。建议：刷新页面后重试。", e));
     }
   }
   useEffect(() => { refresh(); }, []);
@@ -50,9 +51,9 @@ export function ProjectsPage({ onOpen, onLogout }: { onOpen: (id: number) => voi
       await createProject(name);
       if (!mountedRef.current) return;
       setName(""); setErr(""); refresh();
-    } catch {
+    } catch (e) {
       if (!mountedRef.current) return;
-      setErr("创建失败");
+      setErr(formatError("创建失败", "项目创建失败。建议：检查项目名称是否重复，或稍后重试。", e));
     }
   }
 
@@ -61,9 +62,9 @@ export function ProjectsPage({ onOpen, onLogout }: { onOpen: (id: number) => voi
       await renameProject(p.id, editName);
       if (!mountedRef.current) return;
       setEditingId(null); setErr(""); refresh();
-    } catch {
+    } catch (e) {
       if (!mountedRef.current) return;
-      setErr("重命名失败");
+      setErr(formatError("重命名失败", "项目重命名失败。建议：刷新页面后重试，或检查名称是否重复。", e));
     }
   }
 
@@ -72,9 +73,9 @@ export function ProjectsPage({ onOpen, onLogout }: { onOpen: (id: number) => voi
       await duplicateProject(p.id);
       if (!mountedRef.current) return;
       setErr(""); refresh();
-    } catch {
+    } catch (e) {
       if (!mountedRef.current) return;
-      setErr("复制失败");
+      setErr(formatError("复制失败", "项目复制失败。建议：稍后重试，或检查磁盘空间。", e));
     }
   }
 
@@ -92,9 +93,9 @@ export function ProjectsPage({ onOpen, onLogout }: { onOpen: (id: number) => voi
     deleteProject(p.id).then(() => {
       if (!mountedRef.current) return;
       setErr(""); refresh();
-    }).catch(() => {
+    }).catch((e) => {
       if (!mountedRef.current) return;
-      setErr("删除失败");
+      setErr(formatError("删除失败", "项目删除失败。建议：检查项目是否被其他设备占用，或稍后重试。", e));
     });
   }
 

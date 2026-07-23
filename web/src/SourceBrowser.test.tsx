@@ -322,6 +322,33 @@ describe("SourceBrowser UX 打磨", () => {
     await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining("上传失败")));
   });
 
+  // v5.31 错误提示优化：统一格式 [错误类型]：[描述 + 建议]
+  it("v5.31: 上传失败时 onError 收到统一格式提示（含建议）", async () => {
+    mockBrowse.mockResolvedValue([]);
+    mockUploadSource.mockRejectedValueOnce(new Error("网络错误"));
+    const onError = vi.fn();
+    render(<SourceBrowser basePath="/A" onImport={() => {}} projectId={1} onError={onError} />);
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(["test"], "v5.mp4", { type: "video/mp4" });
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [file] } });
+    });
+    await waitFor(() => expect(onError).toHaveBeenCalled());
+    const msg = onError.mock.calls[0][0] as string;
+    expect(msg).toMatch(/上传失败：/);
+    expect(msg).toContain("建议：");
+  });
+
+  it("v5.31: 目录读取失败时 onError 收到统一格式提示（含建议）", async () => {
+    mockBrowse.mockRejectedValueOnce(new Error("io error"));
+    const onError = vi.fn();
+    render(<SourceBrowser basePath="/A" onImport={() => {}} projectId={1} onError={onError} />);
+    await waitFor(() => expect(onError).toHaveBeenCalled());
+    const msg = onError.mock.calls[0][0] as string;
+    expect(msg).toMatch(/目录读取失败：/);
+    expect(msg).toContain("建议：");
+  });
+
   // V39: 文件信息弹窗（ℹ 按钮）已从 SourceBrowser 移除，相关测试已删除
 });
 
@@ -1016,7 +1043,7 @@ describe("v5.8 P2: SourceBrowser 健壮性增强", () => {
     // uploading 应为 false（finally 重置），上传进度条不显示
     expect(screen.queryByText(/上传中/)).toBeNull();
     // onError 应被调用报告第一个文件失败
-    expect(onError).toHaveBeenCalledWith(expect.stringContaining("上传 v1.mp4 失败"));
+    expect(onError).toHaveBeenCalledWith(expect.stringMatching(/上传失败.*v1\.mp4.*建议/));
   });
 
   // P2-5: 多文件上传过滤空类型文件（与单文件一致）

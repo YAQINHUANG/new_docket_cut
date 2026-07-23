@@ -24,6 +24,9 @@ const {
   mockRejectAISuggestion,
   mockHealth,
   mockCutClip,
+  mockSplitClip,
+  mockDeleteClip,
+  mockMergeNext,
   mockPasteClipCrossProject,
   mockMoveClipDir,
   mockOpenProject,
@@ -63,6 +66,10 @@ const {
   mockRejectAISuggestion: vi.fn(() => Promise.resolve()),
   mockHealth: vi.fn(() => Promise.resolve({ ok: true })),
   mockCutClip: vi.fn<(pid: number, cid: number) => Promise<{ clips: unknown[] }>>(() => Promise.resolve({ clips: [] })),
+  // v5.31 错误提示优化：splitClip/deleteClip/mergeNext 失败文案断言所需的 mock
+  mockSplitClip: vi.fn(() => Promise.resolve({})),
+  mockDeleteClip: vi.fn(() => Promise.resolve({})),
+  mockMergeNext: vi.fn(() => Promise.resolve({})),
   mockPasteClipCrossProject: vi.fn<(pid: number, data: { target_project_id: number; quick_hash: string; in_frame: number; out_frame: number; after_clip_id: number }) => Promise<{ clips: unknown[] }>>(() => Promise.resolve({ clips: [] })),
   mockMoveClipDir: vi.fn<(pid: number, cid: number, dir: number) => Promise<{ clips: unknown[] }>>(() => Promise.resolve({ clips: [] })),
   mockOpenProject: vi.fn<(pid: number) => Promise<{ ok: boolean; holder?: string }>>(() => Promise.resolve({ ok: true })),
@@ -96,9 +103,9 @@ vi.mock("./api", () => ({
   probeFile: vi.fn().mockResolvedValue(null),
   uploadSource: vi.fn().mockResolvedValue({}),
   fileFrameURL: (path: string) => `/api/file-frame?path=${encodeURIComponent(path)}`,
-  splitClip: vi.fn().mockResolvedValue({}),
-  deleteClip: vi.fn().mockResolvedValue({}),
-  mergeNext: vi.fn().mockResolvedValue({}),
+  splitClip: mockSplitClip,
+  deleteClip: mockDeleteClip,
+  mergeNext: mockMergeNext,
   duplicateClip: vi.fn().mockResolvedValue({}),
   moveClipDir: mockMoveClipDir,
   undo: vi.fn().mockResolvedValue({}),
@@ -259,6 +266,12 @@ function resetMocks() {
   mockHealth.mockResolvedValue({ ok: true });
   mockCutClip.mockReset();
   mockCutClip.mockResolvedValue({ clips: [] });
+  mockSplitClip.mockReset();
+  mockSplitClip.mockResolvedValue({});
+  mockDeleteClip.mockReset();
+  mockDeleteClip.mockResolvedValue({});
+  mockMergeNext.mockReset();
+  mockMergeNext.mockResolvedValue({});
   mockPasteClipCrossProject.mockReset();
   mockPasteClipCrossProject.mockResolvedValue({ clips: [] });
   mockMoveClipDir.mockReset();
@@ -296,7 +309,7 @@ function resetMocks() {
 describe("EditorPage", () => {
   beforeEach(() => { resetMocks(); });
 
-  it("renders timeline and clip toolbar after adding source", async () => {
+  it("添加素材后渲染时间线和剪辑工具栏", async () => {
     render(<EditorPage projectId={1} onBack={() => {}} />);
     fireEvent.click(screen.getByTestId("tab-src"));
     await waitFor(() => screen.getByText(/a.mp4/));
@@ -630,7 +643,7 @@ describe("EditorPage AI 计划 (L-06)", () => {
     await waitFor(() => expect(screen.getByText("✨ 生成 AI 计划")).toBeInTheDocument());
 
     await act(async () => { fireEvent.click(screen.getByText("✨ 生成 AI 计划")); });
-    await waitFor(() => expect(screen.getByText("AI 服务暂不可用，可重试")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/AI 计划生成失败：/)).toBeInTheDocument());
     // 按钮恢复可点击
     expect(screen.getByText("✨ 生成 AI 计划")).not.toBeDisabled();
   });
@@ -659,18 +672,18 @@ describe("EditorPage AI 计划 (L-06)", () => {
     // 切回 real timers 让后续 waitFor 正常工作
     vi.useRealTimers();
 
-    // 应显示含 last_error 的失败提示
-    await waitFor(() => expect(screen.getByText(/AI 计划生成失败：LLM timeout/)).toBeInTheDocument());
+    // v5.31 错误提示优化：last_error 不再嵌入用户可见文案（作为 rawError 传给 formatError，仅 DEV 记录），
+    // 用户看到统一文案 "AI 计划生成失败：服务暂时不可用。建议：..."，断言改为匹配前缀即可。
+    await waitFor(() => expect(screen.getByText(/AI 计划生成失败：/)).toBeInTheDocument());
     // 按钮恢复可点击
     expect(screen.getByText("✨ 生成 AI 计划")).not.toBeDisabled();
   });
 
   // v5.26 P2-V25-TC-5: 新增——显式断言 failed 状态文案同时含「失败」+「重试」两个关键词。
-  // 既有 sibling 测试（上一个 it "轮询返回 failed"）用 regex /AI 计划生成失败：LLM timeout/ 匹配，
-  // 隐式覆盖了「失败」关键词但未显式断言「重试」存在。若未来有人把 setLastError 文案里的「，可重试」
-  // 后缀误删（例如改为 "AI 计划生成失败：${last_error}"），regex 测试仍会通过，但用户将失去「可重试」
-  // 这个引导性文案——本测试直接 toContain 两个关键词，守住文案契约。
-  // 关联生产代码：EditorPage.tsx:1177 setLastError(`AI 计划生成失败：${status.last_error || "未知错误"}，可重试`)。
+  // v5.31 错误提示优化：文案改为 formatError 统一格式 "AI 计划生成失败：服务暂时不可用。建议：稍后重试，或手动创建编辑计划。"
+  // last_error 不再嵌入用户可见文案（仅 DEV 模式 console.error 记录），sibling 测试改为匹配前缀。
+  // 本测试直接 toContain 两个关键词，守住「失败」+「重试」引导性文案契约。
+  // 关联生产代码：EditorPage.tsx:1178 setLastError(formatError("AI 计划生成失败", "服务暂时不可用。建议：稍后重试，或手动创建编辑计划。", status.last_error))。
   it("v5.26 P2-V25-TC-5: failed 文案显式含「失败」+「重试」两个关键词", async () => {
     mockListClips.mockReset();
     mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
@@ -698,12 +711,13 @@ describe("EditorPage AI 计划 (L-06)", () => {
     expect(screen.getByText("✨ 生成 AI 计划")).not.toBeDisabled();
   });
 
-  // v5.27 P2-V26-TC-5: 新增——验证 last_error 为空时回退文案为「未知错误」。
-  // 生产代码 EditorPage.tsx:1177: setLastError(`AI 计划生成失败：${status.last_error || "未知错误"}，可重试`)
-  // 当后端返回 failed 但 last_error 为空字符串时，前端应回退显示「未知错误」而非空值。
-  // 防回归：若有人将 `|| "未知错误"` 回退逻辑误删，last_error 为空时会显示「AI 计划生成失败：，可重试」
-  // （冒号后无内容），用户体验降级。本测试守住空值回退契约。
-  it("v5.27 P2-V26-TC-5: last_error 为空 → 显示「未知错误」回退文案", async () => {
+  // v5.27 P2-V26-TC-5: 新增——验证 last_error 为空时仍显示完整失败文案（不崩溃、不出现空值）。
+  // v5.31 错误提示优化：新方案下 last_error 不再嵌入用户可见文案（作为 rawError 传给 formatError，
+  // 仅 DEV 模式 console.error 记录），所以无论 last_error 是 "LLM timeout" 还是 ""，用户看到的都是
+  // 统一文案 "AI 计划生成失败：服务暂时不可用。建议：稍后重试，或手动创建编辑计划。"
+  // 防回归：若有人误把 last_error 重新嵌入文案且未做空值回退，last_error 为空时会出现冒号后无内容，
+  // 本测试断言「失败」+「重试」+「建议」三个关键词同时存在，守住文案完整性契约。
+  it("v5.27 P2-V26-TC-5: last_error 为空 → 仍显示完整失败文案（含建议）", async () => {
     mockListClips.mockReset();
     mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
@@ -723,11 +737,11 @@ describe("EditorPage AI 计划 (L-06)", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
     vi.useRealTimers();
 
-    // 验证回退文案含「未知错误」
+    // 验证文案含「失败」+「重试」+「建议」三个关键词（v5.31 统一格式契约）
     const errorEl = await screen.findByText(/AI 计划生成失败/);
-    expect(errorEl.textContent).toContain("未知错误");
     expect(errorEl.textContent).toContain("失败");
     expect(errorEl.textContent).toContain("重试");
+    expect(errorEl.textContent).toContain("建议");
     // 按钮恢复可点击
     expect(screen.getByText("✨ 生成 AI 计划")).not.toBeDisabled();
   });
@@ -1081,7 +1095,8 @@ describe("EditorPage AI 建议气泡 (L-05)", () => {
     // 气泡仍显示（suggestion 未被置 null，保持 pending 供重试）
     expect(screen.getByText(/建议旋转 90°/)).toBeTruthy();
     // 显示失败 toast
-    expect(screen.getByText("应用建议失败")).toBeTruthy();
+    // v5.31 错误提示优化：文案改为 formatError 统一格式 "应用建议失败：AI 建议应用失败。建议：..."
+    expect(screen.getByText(/应用建议失败：/)).toBeTruthy();
   });
 
   it("M2: 应用建议成功 → 显示「已应用 AI 建议」toast", async () => {
@@ -1612,8 +1627,9 @@ describe("EditorPage 审核修复 (O-18/O-22/O-08)", () => {
     await act(async () => { fireEvent.click(screen.getByText("剪切")); });
     // cutClip 被调用
     expect(mockCutClip).toHaveBeenCalledWith(1, 9);
-    // catch 块执行：显示「剪切失败」toast
-    await waitFor(() => expect(screen.getByText(/剪切失败/)).toBeInTheDocument());
+    // catch 块执行：显示「剪切失败」toast（v5.31 统一格式含「建议」）
+    const cutErrEl = await screen.findByText(/剪切失败/);
+    expect(cutErrEl.textContent).toContain("建议");
     // cutClipboard 被 catch 块显式清空(由 catch 块的 setCutClipboard(null) 保证，
     // 此处通过 toast 验证 catch 块已执行，间接证明剪贴板未污染)
   });
@@ -1632,6 +1648,46 @@ describe("EditorPage 审核修复 (O-18/O-22/O-08)", () => {
     expect(mockCutClip).toHaveBeenCalledWith(1, 9);
     // 成功路径：显示「已剪切」(证明剪贴板写入在 API 成功后执行)
     await waitFor(() => expect(screen.getByText("已剪切")).toBeInTheDocument());
+  });
+
+  // v5.31 错误提示优化：splitClip/deleteClip/mergeNext 失败时显示统一格式文案（含「建议」）
+  it("v5.31: splitClip 失败 → 显示「分割失败：」统一格式（含建议）", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockSplitClip.mockReset();
+    mockSplitClip.mockRejectedValueOnce(new Error("network"));
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    await act(async () => { fireEvent.click(screen.getByText("分割")); });
+    const errEl = await screen.findByText(/分割失败：/);
+    expect(errEl.textContent).toContain("建议");
+  });
+
+  it("v5.31: deleteClip 失败 → 显示「删除失败：」统一格式（含建议）", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockDeleteClip.mockReset();
+    mockDeleteClip.mockRejectedValueOnce(new Error("network"));
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    await act(async () => { fireEvent.click(screen.getByText("删除")); });
+    const errEl = await screen.findByText(/删除失败：/);
+    expect(errEl.textContent).toContain("建议");
+  });
+
+  it("v5.31: mergeNext 失败 → 显示「合并失败：」统一格式（含建议）", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockMergeNext.mockReset();
+    mockMergeNext.mockRejectedValueOnce(new Error("network"));
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    await act(async () => { fireEvent.click(screen.getByText("合并")); });
+    const errEl = await screen.findByText(/合并失败：/);
+    expect(errEl.textContent).toContain("建议");
   });
 });
 
@@ -2276,7 +2332,8 @@ describe("EditorPage Tab 模式 (Task 5)", () => {
     // 等待回滚完成
     await waitFor(() => expect(previewArea.style.aspectRatio).toBe("16/9"));
     // 应显示错误提示
-    await waitFor(() => expect(screen.getByText("更新比例失败")).toBeTruthy());
+    // v5.31 错误提示优化：文案改为 formatError 统一格式 "更新比例失败：参数保存失败。建议：..."
+    await waitFor(() => expect(screen.getByText(/更新比例失败：/)).toBeTruthy());
   });
 
   // 对抗性审核补测 P0：返回项目按钮尺寸缩减（minHeight:28 + fontSize:12）

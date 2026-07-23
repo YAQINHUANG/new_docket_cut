@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import { login } from "./api";
 import { SettingsPanel } from "./SettingsPanel";
+import { formatError } from "./utils/formatError";
 
 export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
   const [u, setU] = useState("");
@@ -23,9 +24,9 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
       await login(u, p);
       if (!mountedRef.current) return;
       onLoggedIn();
-    } catch {
+    } catch (e) {
       if (!mountedRef.current) return;
-      setErr("登录失败");
+      setErr(formatError("登录失败", "账号或密码错误，或服务暂时不可用。建议：检查凭据后重试，或联系管理员。", e));
     } finally {
       if (mountedRef.current) setLoading(false);
     }

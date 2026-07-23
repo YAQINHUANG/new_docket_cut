@@ -6,6 +6,7 @@ import { ExportedList } from "./ExportedList";
 const ActionSummaryPanel = lazy(() => import("./ActionSummaryPanel").then(m => ({ default: m.ActionSummaryPanel })));
 import { resolutionOptions, outputDims, RESOLUTION_TIERS } from "./exportDims";
 import { fmtDuration } from "./mediaFmt";
+import { formatError } from "./utils/formatError";
 
 const FPS_OPTIONS = [20, 24, 30, 60];
 // v5.16: 轮询退避 1.5s → 3s → 5s → 10s；有 progress 变化时重置到 1.5s
@@ -389,7 +390,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     } catch (e) {
       if (!mountedRef.current) { exportingRef.current = false; return; }
       setStatus("failed");
-      setErrorMessage(e instanceof Error ? e.message : "");
+      setErrorMessage(formatError("导出失败", "导出启动失败。建议：检查参数后重试，或刷新页面。", e));
       exportingRef.current = false;
       return;
     }
@@ -603,17 +604,24 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
                 {showErrorDetail ? "收起详情" : "查看详情"}
               </button>
               {showErrorDetail && (
-                <pre
+                <div
                   id="export-error-detail"
                   role="region"
-                  aria-label="错误详情"
+                  aria-label="技术错误详情"
                   style={{
                     marginTop: 6, padding: 8, background: "#1c1c1e", border: "1px solid #444", borderRadius: 4,
-                    fontSize: 11, color: "#ccc", whiteSpace: "pre-wrap", wordBreak: "break-all", maxHeight: 160, overflow: "auto",
+                    fontSize: 11, color: "#ccc",
                   }}
                 >
-                  {lastError}
-                </pre>
+                  <p style={{ margin: "0 0 6px 0", color: "#888", fontSize: 10 }}>以下为技术错误详情，供调试参考：</p>
+                  <pre
+                    style={{
+                      margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-all", maxHeight: 160, overflow: "auto",
+                    }}
+                  >
+{lastError}
+                  </pre>
+                </div>
               )}
             </div>
           )}

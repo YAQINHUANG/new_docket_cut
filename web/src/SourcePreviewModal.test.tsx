@@ -61,7 +61,7 @@ describe("SourcePreviewModal", () => {
     expect(screen.getByRole("button", { name: /1x/ })).toBeInTheDocument();
   });
 
-  it("progress bar has draggable handle and seeking calls video.currentTime", () => {
+  it("进度条支持拖动手柄并调用 video.currentTime 跳转", () => {
     render(<SourcePreviewModal source={testSource} onClose={vi.fn()} />);
     const bar = screen.getByRole("slider", { name: /进度/ });
     // 模拟拖动：bar 宽度 100px，从 clientX=0 拖到 clientX=50（50%）
@@ -121,5 +121,51 @@ describe("SourcePreviewModal path 模式", () => {
     if (metaText) {
       expect(metaText.textContent).toBe("");
     }
+  });
+
+  // P2-V30-TC-1（v5.31 收尾）：path 模式 path 为 undefined 时回退显示「未知文件」
+  // 注：源码 `path?.split("/").pop() ?? "未知文件"`，空字符串("")不触发 ?? 回退（非 null/undefined），
+  // 仅 undefined 才回退。本测试验证 undefined 场景的回退契约。
+  it("v5.31 P2-V30-TC-1: path 为 undefined → 文件名回退显示「未知文件」", () => {
+    render(<SourcePreviewModal path={undefined} onClose={vi.fn()} />);
+    expect(screen.getByText("未知文件")).toBeInTheDocument();
+  });
+
+  // P2-V30-TC-1（v5.31 收尾）：source 模式 fps 为 0 时不显示 fps（filter Boolean 守卫）
+  it("v5.31 P2-V30-TC-1: source.fps=0 → 元信息不显示 fps（仅显示分辨率）", () => {
+    const noFpsSource: Source = {
+      id: 2,
+      status: "ready",
+      proxy_path: "/p/2.mp4",
+      duration_sec: 10,
+      path: "/media/no_fps.mp4",
+      width: 1280,
+      height: 720,
+      fps: 0,
+    };
+    render(<SourcePreviewModal source={noFpsSource} onClose={vi.fn()} />);
+    // 分辨率仍显示，但 fps=0 时 filter Boolean 过滤掉空字符串
+    expect(screen.getByText(/1280×720/)).toBeInTheDocument();
+    expect(screen.queryByText(/0fps/)).not.toBeInTheDocument();
+  });
+
+  // P2-V30-TC-1（v5.31 收尾）：source 模式 duration_sec 缺失时初始 duration=0 不崩溃
+  // 验证进度条 slider 的 aria-valuenow=0 且 aria-valuemax=0，渲染未崩溃
+  it("v5.31 P2-V30-TC-1: source.duration_sec 缺失 → 进度条渲染不崩溃（aria 值为 0）", () => {
+    const noDurSource: Source = {
+      id: 3,
+      status: "ready",
+      proxy_path: "/p/3.mp4",
+      duration_sec: 0,
+      path: "/media/no_dur.mp4",
+      width: 1920,
+      height: 1080,
+      fps: 30,
+    };
+    render(<SourcePreviewModal source={noDurSource} onClose={vi.fn()} />);
+    // duration=0 时 slider 仍渲染，aria-valuenow=0 不触发除零错误
+    const slider = screen.getByRole("slider", { name: /进度/ });
+    expect(slider.getAttribute("aria-valuenow")).toBe("0");
+    expect(slider.getAttribute("aria-valuemax")).toBe("0");
   });
 });

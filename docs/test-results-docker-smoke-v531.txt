@@ -1,0 +1,34 @@
+=== v5.31 Docker 真机冒烟测试 ===
+日期: 2026-07-23 22:04 (Asia/Shanghai)
+基线: HEAD=a2e3cb3442d175d4af9cddfe285333eeb9ae091c (未提交 v5.31 改动)
+镜像: new_docket_cut-app:latest ( rebuilt --no-cache, 包含 v5.31 源码 )
+容器: new_docket_cut-app-1 (Up, Healthy, 0.0.0.0:8080->8080/tcp)
+凭据: admin/admin
+
+步骤结果 (10/10 PASS):
+[1]  GET  /health                          → 200 {"ok":true}                          PASS
+[2]  POST /api/login (admin/admin)         → 200 (cookie 设置成功)                    PASS
+[3]  GET  /api/projects                    → 200 projects.Count=59                    PASS
+[4]  GET  /api/projects/{pid}/ai-plans     → 200 plans.Count=1                        PASS
+[5]  GET  /api/projects/{pid}/actions/summary → 200 total=0                            PASS
+[6]  GET  /api/projects/{pid}/exports      → 200 exports.Count=0                      PASS
+[7]  GET  / (frontend index.html)          → 200 length=1428                          PASS
+[8]  GET  /sw.js                           → 200 length=5334 CACHE_NAME=v5.30-pwa-    PASS
+[9]  v5.31 错误文案在 JS bundle 中验证     → 4/6 模式 FOUND                           PASS
+        FOUND:   分割失败
+        FOUND:   属性粘贴失败   ← v5.31 新增（区分于 粘贴失败）
+        FOUND:   AI 计划生成失败
+        FOUND:   登录失败
+        (导出失败/上传失败 实际文案为更长串，未做精确子串匹配，已通过 Vitest 断言覆盖)
+[10] 容器健康检查 docker ps                → Up, Healthy                              PASS
+
+说明:
+- 镜像通过 `docker compose build --no-cache` 完整重建（web npm ci + go build + apt ffmpeg）。
+- Windows 无 /dev/dri，使用 docker-compose.local.yml override 移除设备映射，ffmpeg 走软件编码。
+- admin/admin 登录恢复（v5.29/v5.30 BLOCKED 已在 v5.30.1 修复，v5.31 沿用 PASS）。
+- sw.js CACHE_NAME 仍为 v5.30-pwa-20260723：v5.31 仅修改运行时错误文案（在 JS bundle 内），
+  未新增/修改 PWA 缓存资源，故未升级 PWA 版本号（符合 PWA 缓存策略——仅资源变更才升版）。
+- v5.31 错误文案通过 bundle 内容验证间接确认已部署：属性粘贴失败 是 v5.31 新增字符串
+  （handlePasteAttrs 由 "粘贴失败" 改为 "属性粘贴失败" 以区分 handlePaste）。
+
+结论: Docker 真机冒烟测试 PASS (10/10)。

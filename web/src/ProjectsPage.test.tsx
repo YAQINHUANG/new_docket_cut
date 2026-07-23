@@ -121,4 +121,36 @@ describe("ProjectsPage", () => {
     await waitFor(() => expect(api.logout).toHaveBeenCalled());
     expect(onLogout).toHaveBeenCalled();
   });
+
+  // v5.31 错误提示优化：统一格式 [错误类型]：[描述 + 建议]
+  it("加载项目失败时显示统一格式错误提示", async () => {
+    (api.listProjects as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("fail"));
+    render(<ProjectsPage onOpen={() => {}} />);
+    const errEl = await screen.findByText(/加载项目失败：/);
+    expect(errEl).toBeInTheDocument();
+    expect(errEl.textContent).toContain("建议：");
+  });
+
+  it("创建项目失败时显示统一格式错误提示", async () => {
+    (api.createProject as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("fail"));
+    render(<ProjectsPage onOpen={() => {}} />);
+    await screen.findByText("Alpha");
+    fireEvent.change(screen.getByPlaceholderText("新项目名"), { target: { value: "X" } });
+    fireEvent.click(screen.getByRole("button", { name: "新建" }));
+    const errEl = await screen.findByText(/创建失败：/);
+    expect(errEl).toBeInTheDocument();
+    expect(errEl.textContent).toContain("建议：");
+  });
+
+  it("删除项目失败时显示统一格式错误提示", async () => {
+    (api.listProjects as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([{ id: 1, name: "Alpha" }]);
+    (api.deleteProject as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("fail"));
+    render(<ProjectsPage onOpen={() => {}} />);
+    await screen.findByText("Alpha");
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
+    const errEl = await screen.findByText(/删除失败：/);
+    expect(errEl).toBeInTheDocument();
+    expect(errEl.textContent).toContain("建议：");
+  });
 });

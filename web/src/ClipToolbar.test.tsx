@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 import { ClipToolbar } from "./ClipToolbar";
 
 describe("ClipToolbar", () => {
-  it("calls callbacks when buttons clicked", () => {
+  it("点击按钮时调用对应回调", () => {
     const onSplit = vi.fn();
     const onDelete = vi.fn();
     render(<ClipToolbar hasClip={true} onSplit={onSplit} onDelete={onDelete} />);

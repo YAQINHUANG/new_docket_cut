@@ -99,6 +99,16 @@ describe("ExportPage", () => {
     expect(screen.getByRole("button", { name: /降参重试/ })).toBeTruthy();
   });
 
+  // v5.31 错误提示优化：startExportV2 失败时 errorMessage 含统一格式（含建议）
+  it("v5.31: startExportV2 失败时显示统一格式错误提示（含建议）", async () => {
+    (api.startExportV2 as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("boom"));
+    render(<ExportPage projectId={5} canExport={true} />);
+    fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+    const errEl = await screen.findByText(/导出失败：/);
+    expect(errEl).toBeInTheDocument();
+    expect(errEl.textContent).toContain("建议：");
+  });
+
   it("点击「操作摘要」按钮显示/隐藏 ActionSummaryPanel", async () => {
     render(<ExportPage projectId={5} canExport={true} />);
     const btn = screen.getByRole("button", { name: "操作摘要" });
@@ -853,7 +863,9 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
       expect(detailBtn.getAttribute("aria-expanded")).toBe("false");
       fireEvent.click(detailBtn);
       await waitFor(() => expect(screen.getByText(/Invalid data found/)).toBeTruthy());
-      expect(screen.getByRole("region", { name: "错误详情" })).toBeTruthy();
+      expect(screen.getByRole("region", { name: "技术错误详情" })).toBeTruthy();
+      // v5.31: 展开时显示技术免责声明文案
+      expect(screen.getByText(/以下为技术错误详情/)).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }

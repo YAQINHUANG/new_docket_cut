@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useRef, memo } from "react";
 import type { ExportRecord } from "./api";
 import { listExports, deleteExport, deleteAllExports, renameExport, exportFileURL } from "./api";
+import { formatError } from "./utils/formatError";
 
 // 二次点击确认复位的自动复位延时（ms）
 const CONFIRM_RESET_MS = 3000;
@@ -64,7 +65,7 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey, 
 
   async function onDelete(eid: number) {
     try { await deleteExport(eid); setErr(""); reload(); }
-    catch { setErr("删除失败"); }
+    catch (e) { setErr(formatError("删除失败", "导出记录删除失败。建议：刷新页面后重试。", e)); }
   }
   function onDeleteAllClick() {
     if (!confirmAll) {
@@ -77,13 +78,13 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey, 
     // 第二次点击：执行删除
     setConfirmAll(false);
     if (confirmAllTimerRef.current) clearTimeout(confirmAllTimerRef.current);
-    deleteAllExports(projectId).then(() => { setErr(""); reload(); }).catch(() => setErr("删除失败"));
+    deleteAllExports(projectId).then(() => { setErr(""); reload(); }).catch((e) => setErr(formatError("删除失败", "全部删除失败。建议：刷新页面后重试，或检查记录是否被占用。", e)));
   }
 
   async function handleRename(eid: number) {
     const name = renameVal.replace(/\.mp4$/i, "");
     try { await renameExport(eid, name); setRenamingId(null); setErr(""); reload(); }
-    catch { setErr("重命名失败"); }
+    catch (e) { setErr(formatError("重命名失败", "导出记录重命名失败。建议：刷新页面后重试。", e)); }
   }
 
   // items 变空时重置 confirmAll 状态，避免 refreshKey 触发 reload 后残留确认态（移到 useEffect 避免 render 阶段副作用）

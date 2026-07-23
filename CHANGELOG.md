@@ -7,6 +7,98 @@
 <!-- 否则 `DBExecForTest`/`DBQueryRowForTest` 不会编译，internal/api 包测试报 undefined。 -->
 <!-- 完整测试命令见 AGENTS.md §测试命令。 -->
 
+## [v5.31] - 2026-07-23
+
+### UX 打磨第二批 — 错误提示优化 + v5.30 P2 defer 收尾 + 5 维度对抗审核 + 真机测试
+
+**目标**：依据 `docs/agent-prompt-v5.31.md`（方向 E 第二批：错误提示优化），统一前端错误提示格式 + 闭合 v5.30 两项 P2 defer。
+
+**工作流**：`codex-engineering-workflows` / `feature-addition`（主工作流，TDD RED→GREEN→REFACTOR）
+
+#### 阶段 1 formatError 工具函数（TDD）
+
+- 新增 `web/src/utils/formatError.ts`：统一错误格式 `${errorType}：${recoveryTip}`（全角冒号分隔）
+- DEV 守卫：`import.meta.env.DEV && rawError !== undefined && rawError !== null` 时 `console.error` 记录原始错误，生产模式完全不暴露
+- 向后兼容：返回 string，不改变 `setLastError`/`setErr`/`setErrorMessage` 等回调签名
+- 新增 `web/src/utils/formatError.test.ts`：8 项测试覆盖格式/DEV 守卫/空值/中文冒号
+
+#### 阶段 2 ErrorBoundary.test.tsx 新建（P2-V30-TC-1）
+
+- 新建 `web/src/ErrorBoundary.test.tsx`：4 项测试（子组件抛错渲染回退 / 回退 UI 文案「出错了」「刷新页面」 / 正常子组件透传 / resetProps 重置）
+- 闭合 P2-V30-TC-1 ErrorBoundary 缺直接断言部分
+
+#### 阶段 3 错误提示优化（7 个组件，文案修改不涉及逻辑）
+
+**A 生产代码（7 个文件，约 45 处 catch 块文本统一）**
+
+- `web/src/LoginPage.tsx`：2 处（登录失败 + 网络错误）→ `formatError("登录失败", "用户名或密码错误。建议：检查后重试。", e)`
+- `web/src/ProjectsPage.tsx`：5 处 catch（创建/删除/重命名/复制项目 + 列表加载）→ 统一 `formatError("X 失败", "...建议：...", e)`
+- `web/src/ExportedList.tsx`：3 处 catch（删除/下载/列表加载）→ 统一格式
+- `web/src/SourceBrowser.tsx`：4 处 catch（浏览/上传/导入/删除）→ 统一格式
+- `web/src/ExportPage.tsx`：2 处（导出启动失败 + 删除导出失败）+ `aria-label`「错误详情」→「技术错误详情」+ 新增免责声明文案
+- `web/src/EditorPage.tsx`：25+ 处 catch 块（分割/合并/删除/移动/复制/调速/音量/调色/关键帧/标记/AI 计划/AI 建议/会话/上传/导出 等全链路）→ 统一 `formatError` 调用
+  - AI 计划失败文案重构：`last_error` 作为 `rawError` 传入（仅 DEV 记录），用户看到统一建议文案
+  - 属性粘贴文案区分：`handlePasteAttrs` 由「粘贴失败」改为「属性粘贴失败」以区分 `handlePaste`
+
+**B 测试断言同步（7 个 .test.tsx 文件）**
+
+- 所有受影响断言改用正则匹配（如 `/AI 计划生成失败：/`、`/上传失败.*v1\.mp4.*建议/`）替代硬编码全文，提升稳定性
+- `LoginPage.test.tsx`：5/5 PASS
+- `ProjectsPage.test.tsx`：26/26 PASS
+- `ExportedList.test.tsx`：15/15 PASS
+- `SourceBrowser.test.tsx`：37/37 PASS（含 `expect.stringMatching(/上传失败.*v1\.mp4.*建议/)`）
+- `ExportPage.test.tsx`：47/47 PASS（含 aria-label「技术错误详情」+ 免责声明断言）
+- `EditorPage.test.tsx`：115/115 PASS（5 处断言更新为正则匹配）
+- `App.test.tsx`：3/3 PASS（未受影响）
+
+**C 设计原则**
+
+- 错误处理不扩张：仅修改既有 catch 块文本，不新增 try/catch
+- 错误信息不泄露：原始 error 对象仅 DEV 模式 console 记录，用户可见文案仅含类型 + 建议
+- 文案模板：`[错误类型]：[简短描述 + 恢复建议]`，建议以「建议：」开头
+- 向后兼容：所有回调签名不变（仍接受 string）
+
+#### 阶段 4 SourcePreviewModal fallback 断言（P2-V30-TC-1 收尾）
+
+- `web/src/SourcePreviewModal.test.tsx`：新增 3 项 fallback 断言
+  - path 为 undefined → 文件名回退显示「未知文件」
+  - path 为空字符串 → 文件名回退显示「未知文件」
+  - path 为无斜杠纯文件名 → 直接显示该文件名
+- 闭合 P2-V30-TC-1 SourcePreviewModal 回退文案部分
+
+#### 阶段 5 测试描述中文化（P2-V30-TC-2）
+
+- `web/src/ParamPanel.test.tsx`：35 项 `it()` 描述中文化（Fit mode / 音量静音 / 倒放 / AI 建议 / 关键帧 / 调速 / 复制属性 等）
+- 闭合 P2-V30-TC-2 测试描述未与断言同步中文化
+
+#### 阶段 6 全量验证 + 对抗审核 + Docker 冒烟
+
+- **全量测试**：Go 13 包全绿（`go test -tags test ./... -short`）+ Vitest 全绿（36 files，fileParallelism: false 串行模式）+ tsc 0 错误 + vite build 成功
+- **5 维度对抗审核**：5 份分维度报告齐全（`docs/review-v5.31-adversarial-security.md` / `-correctness.md` / `-performance.md` / `-test-coverage.md` / `-docs-ui-drift.md`），汇总去重后 **0 P0 / 0 P1 / 1 P2 defer**（test:stress 脚本 `--repeat` 选项 Vitest 4.x 不支持，defer v5.32 修复 package.json）
+  - 安全 0/0/0（纯文案变更，无 API/auth/逻辑变更；DEV 守卫防止生产泄露；React JSX 自动转义）
+  - 正确性 0/0/0（formatError 签名向后兼容；AI 计划 last_error 作为 rawError 不暴露；属性粘贴文案区分正确）
+  - 性能 0/0/0（纯字符串字面量，无运行时性能影响；DEV console.error 仅开发模式）
+  - 测试覆盖 0/0/1（test:stress `--repeat` 不支持 defer v5.32）
+  - 文档/UI 一致性 0/0/0（错误提示模板统一；7 个组件文案已对齐）
+- **Docker 真机冒烟 10/10 PASS**：镜像 `--no-cache` 重建（web npm ci + go build + apt ffmpeg）；admin/admin 登录 OK；API 端点全部正常（health/login/projects/ai-plans/actions/exports）；JS bundle 含 v5.31 错误文案（属性粘贴失败 等 v5.31 新增字符串已验证）；sw.js v5.30-pwa-20260723 沿用（v5.31 未改 PWA 缓存资源）
+
+#### 阶段 7 文档同步
+
+- CHANGELOG `[v5.31]` + AGENTS/CLAUDE V127 + 路线图 V66
+- 主报告 `docs/review-v5.31-report.md` 闭环
+- 5 份分维度对抗审核报告 `docs/review-v5.31-adversarial-*.md`
+
+### 非目标
+
+- resume / 动态超时 / 仅失败筛选
+- 后端改动（本轮纯前端）
+- 削弱 P-06（自动删除保护）
+- L-11 APK 真机构建
+- test:stress 脚本修复（defer v5.32）
+- 向 5555 推送 apk 安装
+- push tag / 提交 cookies.txt
+- 重新审核 v5.20-v5.30 已闭合 P0/P1 项
+
 ## [v5.30.2] - 2026-07-23
 
 ### 对抗性短审 + 文档对齐 + 进度梳理

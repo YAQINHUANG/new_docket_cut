@@ -24,6 +24,7 @@ import type { Transform } from "./transform";
 import { PreviewPlayer } from "./PreviewPlayer";
 import { DiskAlertBanner } from "./DiskAlertBanner"; // v5.11 P-06 磁盘空间告警 banner
 import { ParamPanel } from "./ParamPanel";
+import { formatError } from "./utils/formatError";
 // 懒加载：导出/素材浏览/素材库体积较大，按需加载减少初始 bundle 大小
 const ExportPage = lazy(() => import("./ExportPage").then(m => ({ default: m.ExportPage })));
 const SourceBrowser = lazy(() => import("./SourceBrowser").then(m => ({ default: m.SourceBrowser })));
@@ -206,7 +207,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setMarkers(markers);
     } catch (e) {
       if (!aiMountedRef.current || reqId !== refreshReqId.current) return;
-      setLastError("刷新失败: " + (e instanceof Error ? e.message : ""));
+      setLastError(formatError("刷新失败", "刷新失败。建议：稍后重试，或检查网络连接。", e));
       clearErrorSoon();
     }
   }, [projectId]);
@@ -267,10 +268,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         setSessionConflict(null);
         setLastAction("已强制占用项目");
       } else {
-        setLastError("占用失败: " + (r.holder ?? "未知"));
+        setLastError(formatError("占用失败", `项目被其他会话占用（${r.holder ?? "未知"}）。建议：稍后重试，或点击「强制占用」。`));
       }
     } catch (e) {
-      setLastError("占用失败: " + (e instanceof Error ? e.message : String(e)));
+      setLastError(formatError("占用失败", "强制占用失败。建议：稍后重试，或检查网络连接。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
   }, [projectId, online]);
@@ -283,7 +284,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastAction("已重链源");
       refresh();
     } catch (e) {
-      setLastError("重链失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
+      setLastError(formatError("重链失败", "源重链失败。建议：检查路径是否正确，或稍后重试。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
   }, [projectId, online, refresh]);
@@ -624,7 +625,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setCanUndo(true); setCanRedo(false);
       setLastAction(res?.warning ? `分割完成（${res.warning}）` : "分割完成");
     } catch (e) {
-      setLastError("分割失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
+      setLastError(formatError("分割失败", "操作未能完成。建议：稍后重试，或刷新页面后再次尝试。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
     refresh();
@@ -636,7 +637,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       await deleteClip(projectId, currentClip.id);
       setCanUndo(true); setCanRedo(false); setLastAction("已删除");
     } catch (e) {
-      setLastError("删除失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
+      setLastError(formatError("删除失败", "操作未能完成。建议：稍后重试，或刷新页面后再次尝试。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
     refresh();
@@ -649,7 +650,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       await mergeNext(projectId, currentClip.id);
       setCanUndo(true); setCanRedo(false); setLastAction("合并完成");
     } catch (e) {
-      setLastError("合并失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
+      setLastError(formatError("合并失败", "操作未能完成。建议：稍后重试，或刷新页面后再次尝试。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
     refresh();
@@ -663,7 +664,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setCanUndo(true); setCanRedo(false);
       setLastAction(res?.warning ? `已复制（${res.warning}）` : "已复制");
     } catch (e) {
-      setLastError("复制失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
+      setLastError(formatError("复制失败", "操作未能完成。建议：稍后重试，或刷新页面后再次尝试。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
     refresh();
@@ -691,7 +692,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       }
       setCanUndo(true); setCanRedo(false); setLastAction("已重排序");
     } catch (e) {
-      setLastError("重排序失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
+      setLastError(formatError("重排序失败", "操作未能完成。建议：稍后重试，或刷新页面后再次尝试。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
     refresh();
@@ -720,7 +721,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         setScrollSec(clampScrollSec(scrollSecForOffset(newClips, sources, currentClip.id, offsetWithinSec, centerOffsetSec)));
       }
     } catch (e) {
-      setLastError("移动失败: " + ((e instanceof Error ? e.message : String(e)) || ""));
+      setLastError(formatError("移动失败", "操作未能完成。建议：稍后重试，或刷新页面后再次尝试。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
     refresh();
@@ -730,7 +731,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     if (!currentClip) return;
     await flushTransform();
     try { await newGroup(projectId, currentClip.id); setCanUndo(true); setLastAction("已新建分组"); }
-    catch (e) { setLastError("新建分组失败: " + (e instanceof Error ? e.message : "")); }
+    catch (e) { setLastError(formatError("新建分组失败", "操作未能完成。建议：稍后重试。", e)); }
     clearLastActionSoon(); clearErrorSoon(); refresh();
   }, [online, currentClip, flushTransform, projectId, refresh]);
   const gJoin = useCallback(async () => {
@@ -738,28 +739,28 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     if (!currentClip || !activeGroupId) return;
     await flushTransform();
     try { await joinGroup(projectId, currentClip.id, activeGroupId); setCanUndo(true); setLastAction("已加入本组"); }
-    catch (e) { setLastError("加入失败: " + (e instanceof Error ? e.message : "")); }
+    catch (e) { setLastError(formatError("加入失败", "操作未能完成。建议：稍后重试。", e)); }
     clearLastActionSoon(); clearErrorSoon(); refresh();
   }, [online, currentClip, activeGroupId, flushTransform, projectId, refresh]);
   const gLeave = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     try { await leaveGroup(projectId, currentClip.id); setCanUndo(true); setLastAction("已移出分组"); }
-    catch (e) { setLastError("移出失败: " + (e instanceof Error ? e.message : "")); }
+    catch (e) { setLastError(formatError("移出失败", "操作未能完成。建议：稍后重试。", e)); }
     clearLastActionSoon(); clearErrorSoon(); refresh();
   }, [online, currentClip, projectId, refresh]);
   const gDelete = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentGroupId) return;
     try { await deleteGroup(projectId, currentGroupId); setCanUndo(true); setLastAction("已删除整组"); }
-    catch (e) { setLastError("删除组失败: " + (e instanceof Error ? e.message : "")); }
+    catch (e) { setLastError(formatError("删除组失败", "操作未能完成。建议：稍后重试。", e)); }
     clearLastActionSoon(); clearErrorSoon(); refresh();
   }, [online, currentGroupId, projectId, refresh]);
   const gDuplicate = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentGroupId) return;
     try { await duplicateGroup(projectId, currentGroupId); setCanUndo(true); setLastAction("已复制整组"); }
-    catch (e) { setLastError("复制组失败: " + (e instanceof Error ? e.message : "")); }
+    catch (e) { setLastError(formatError("复制组失败", "操作未能完成。建议：稍后重试。", e)); }
     clearLastActionSoon(); clearErrorSoon(); refresh();
   }, [online, currentGroupId, projectId, refresh]);
   const gMove = useCallback(async (dir: number) => {
@@ -776,14 +777,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         setClips(newClips);
         setScrollSec(clampScrollSec(scrollSecForOffset(newClips, sources, currentClip.id, offsetWithinSec, centerOffsetSec)));
       }
-    } catch (e) { setLastError("移动组失败: " + (e instanceof Error ? e.message : "")); }
+    } catch (e) { setLastError(formatError("移动组失败", "操作未能完成。建议：稍后重试。", e)); }
     clearLastActionSoon(); clearErrorSoon(); refresh();
   }, [online, currentGroupId, currentClip, clips, centerSec, clipStarts, clampScrollSec, sources, centerOffsetSec, projectId, refresh]);
   const gDissolve = useCallback(async () => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentGroupId) return;
     try { await dissolveGroup(projectId, currentGroupId); setLastAction("已解散分组"); setActiveGroupId(0); userClearedGroupRef.current = true; }
-    catch (e) { setLastError("解散失败: " + (e instanceof Error ? e.message : "")); }
+    catch (e) { setLastError(formatError("解散失败", "操作未能完成。建议：稍后重试。", e)); }
     clearLastActionSoon(); clearErrorSoon(); refresh();
   }, [online, currentGroupId, projectId, refresh]);
   // 整组左/右移稳定引用，避免 inline 箭头破坏 GroupToolbar 的 React.memo(L-3)
@@ -807,7 +808,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       if (msg.includes("nothing to undo")) {
         setLastAction("已无可撤销");
       } else {
-        setLastError("撤销失败: " + msg);
+        setLastError(formatError("撤销失败", "撤销失败。建议：稍后重试，或刷新页面后再次尝试。", e));
         clearErrorSoon();
       }
     }
@@ -827,7 +828,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       if (msg.includes("nothing to redo")) {
         setLastAction("已无重做");
       } else {
-        setLastError("重做失败: " + msg);
+        setLastError(formatError("重做失败", "重做失败。建议：稍后重试，或刷新页面后再次尝试。", e));
         clearErrorSoon();
       }
     }
@@ -848,11 +849,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       const res = await apiSetSpeed(projectId, clipId, newSpeed);
       if (res?.clips) setClips(res.clips);
       setCanUndo(true);
-    } catch {
+    } catch (e) {
       // 回滚 clips（用 clipId 过滤，安全）；仅当仍在原片段时回滚本地 state(P0-1)
       setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, speed: oldSpeed } : c));
       if (currentClipIdRef.current === clipId) setSpeedState(oldSpeed);
-      setLastError("调速失败");
+      setLastError(formatError("调速失败", "参数保存失败。建议：稍后重试。", e));
       clearErrorSoon();
     }
   }, [online, currentClip, projectId]);
@@ -877,11 +878,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         await apiSetVolume(projectId, clipId, newVolume, false);
         setCanUndo(true);
         // 不调用 setClips(res.clips)，避免覆盖切换片段后其他片段的乐观更新
-      } catch {
+      } catch (e) {
         // 回滚 clips（用 clipId 过滤，安全）；仅当仍在原片段时回滚本地 state(P0-1)
         setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, volume: oldVolume, muted: oldMuted } : c));
         if (currentClipIdRef.current === clipId) { setVolumeState(oldVolume); setMutedState(oldMuted); }
-        setLastError("音量保存失败");
+        setLastError(formatError("音量保存失败", "参数保存失败。建议：稍后重试。", e));
         clearErrorSoon();
       }
     }, DEBOUNCE_VOLUME_MS);
@@ -907,7 +908,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch (e) {
       setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, muted: !newMuted } : c)); // 回滚 clips
       if (currentClipIdRef.current === clipId) setMutedState(!newMuted); // 仅当仍在原片段时回滚(P0-1)
-      setLastError("静音切换失败: " + (e instanceof Error ? e.message : ""));
+      setLastError(formatError("静音切换失败", "参数保存失败。建议：稍后重试。", e));
       clearErrorSoon();
     }
   }, [online, currentClip, projectId, muted, volume]);
@@ -939,11 +940,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           fade_out_sec: fadeOutRef.current,
         });
         setCanUndo(true);
-      } catch {
+      } catch (e) {
         // 回滚 clips（用 clipId 过滤，安全）；仅当仍在原片段时回滚本地 state(P0-1)
         setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, [field]: oldVal } : c));
         if (currentClipIdRef.current === clipId) setColorState(oldColor);
-        setLastError("调色保存失败");
+        setLastError(formatError("调色保存失败", "参数保存失败。建议：稍后重试。", e));
         clearErrorSoon();
       }
     }, DEBOUNCE_VOLUME_MS);
@@ -976,14 +977,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           fade_out_sec: fadeOutRef.current,
         });
         setCanUndo(true);
-      } catch {
+      } catch (e) {
         // 回滚 clips（用 clipId 过滤，安全）；仅当仍在原片段时回滚本地 state(P0-1)
         setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, [field]: oldVal } : c));
         if (currentClipIdRef.current === clipId) {
           if (field === "fade_in_sec") setFadeInSec(oldVal);
           else setFadeOutSec(oldVal);
         }
-        setLastError("淡入淡出保存失败");
+        setLastError(formatError("淡入淡出保存失败", "参数保存失败。建议：稍后重试。", e));
         clearErrorSoon();
       }
     }, DEBOUNCE_VOLUME_MS);
@@ -1001,7 +1002,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setCanUndo(true); setCanRedo(false);
       setLastAction(res?.warning ? `已冻结帧（${res.warning}）` : "已冻结帧");
     } catch (e) {
-      setLastError("冻结帧失败: " + (e instanceof Error ? e.message : ""));
+      setLastError(formatError("冻结帧失败", "操作未能完成。建议：稍后重试。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
     refresh();
@@ -1025,7 +1026,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch (e) {
       setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, reverse: !newReverse } : c)); // 回滚 clips
       if (currentClipIdRef.current === clipId) setReverseState(!newReverse); // 仅当仍在原片段时回滚(P0-1)
-      setLastError("反向切换失败: " + (e instanceof Error ? e.message : ""));
+      setLastError(formatError("反向切换失败", "参数保存失败。建议：稍后重试。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
   }, [online, currentClip, projectId, reverse, flushTransform]);
@@ -1045,7 +1046,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastAction("素材已替换");
       refresh();
     } catch (e) {
-      setLastError("替换素材失败: " + (e instanceof Error ? e.message : ""));
+      setLastError(formatError("替换素材失败", "操作未能完成。建议：稍后重试，或检查素材状态。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
   }, [online, currentClip, sources, projectId, refresh]);
@@ -1077,8 +1078,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       const kfs = await listKeyframes(projectId, clipId);
       // 防竞态：await 期间若已切换到其他片段(reqId 不匹配)，丢弃旧片段的关键帧结果(H5)
       if (reqId === kfReqId.current) setKeyframes(kfs);
-    } catch {
-      setLastError("添加关键帧失败");
+    } catch (e) {
+      setLastError(formatError("添加关键帧失败", "操作未能完成。建议：稍后重试。", e));
       clearErrorSoon();
     }
   }, [online, currentClip, projectId, centerSec, currentClipStartSec, sources]);
@@ -1094,8 +1095,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       const kfs = await listKeyframes(projectId, clipId);
       // 防竞态：await 期间若已切换到其他片段(reqId 不匹配)，丢弃旧片段的关键帧结果(H5)
       if (reqId === kfReqId.current) setKeyframes(kfs);
-    } catch {
-      setLastError("删除关键帧失败");
+    } catch (e) {
+      setLastError(formatError("删除关键帧失败", "操作未能完成。建议：稍后重试。", e));
       clearErrorSoon();
     }
   }, [online, currentClip, projectId]);
@@ -1107,8 +1108,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       await apiAddMarker(projectId, sec, "", "#ff9500");
       setMarkers(await listMarkers(projectId));
       setLastAction("已添加标记");
-    } catch {
-      setLastError("添加标记失败");
+    } catch (e) {
+      setLastError(formatError("添加标记失败", "操作未能完成。建议：稍后重试。", e));
       clearErrorSoon();
     }
     clearLastActionSoon();
@@ -1120,8 +1121,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       await apiDeleteMarker(projectId, mid);
       setMarkers(await listMarkers(projectId));
       setLastAction("已删除标记");
-    } catch {
-      setLastError("删除标记失败");
+    } catch (e) {
+      setLastError(formatError("删除标记失败", "操作未能完成。建议：稍后重试。", e));
       clearErrorSoon();
     }
     clearLastActionSoon();
@@ -1174,7 +1175,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
               setPlanItems(parsePlanItems(plan.plan_json));
               setLastAction("AI 计划已生成");
             } else if (status.status === "failed") {
-              setLastError(`AI 计划生成失败：${status.last_error || "未知错误"}，可重试`);
+              setLastError(formatError("AI 计划生成失败", "服务暂时不可用。建议：稍后重试，或手动创建编辑计划。", status.last_error));
             } else {
               // applied / rejected 等终态（理论上轮询期不应出现，做幂等处理）
               const plan = await getAIPlanStatus(projectId, handle.id);
@@ -1197,15 +1198,15 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         }
         // 超时
         if (aiMountedRef.current && pollId === aiPlanPollId.current) {
-          setLastError("AI 计划生成超时，可重试");
+          setLastError(formatError("AI 计划生成超时", "服务暂时不可用。建议：稍后重试，或手动创建编辑计划。"));
           setGeneratingPlan(false);
           clearErrorSoon();
         }
       };
       void poll();
-    } catch {
+    } catch (e) {
       if (aiMountedRef.current && pollId === aiPlanPollId.current) {
-        setLastError("AI 服务暂不可用，可重试");
+        setLastError(formatError("AI 计划生成失败", "服务暂时不可用。建议：稍后重试，或手动创建编辑计划。", e));
         setGeneratingPlan(false);
         clearErrorSoon();
       }
@@ -1230,8 +1231,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setPlanItems([]);
       setCanUndo(true); setCanRedo(false);
       await refresh();
-    } catch {
-      setLastError("应用失败");
+    } catch (e) {
+      setLastError(formatError("应用失败", "AI 计划应用失败。建议：稍后重试，或手动应用条目。", e));
     } finally {
       setApplyingPlan(false);
     }
@@ -1249,8 +1250,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setAIPlans(prev => prev.map(p => p.id === latestPlan.id ? { ...p, status: 'rejected' } : p));
       setPlanItems([]);
       setLastAction("AI 计划已拒绝");
-    } catch {
-      setLastError("操作失败");
+    } catch (e) {
+      setLastError(formatError("操作失败", "AI 计划拒绝失败。建议：稍后重试。", e));
     } finally {
       setApplyingPlan(false);
     }
@@ -1281,9 +1282,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     try {
       const r = await getAISuggestion(projectId, clipId);
       if (aiMountedRef.current && reqId === aiReqId.current) setAISuggestion(r);
-    } catch {
+    } catch (e) {
       if (aiMountedRef.current && reqId === aiReqId.current) {
-        setLastError("AI 建议暂不可用");
+        setLastError(formatError("AI 建议暂不可用", "服务暂时不可用。建议：稍后重试，或手动操作。", e));
         clearErrorSoon();
       }
     } finally {
@@ -1353,8 +1354,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         setLastAction(editWarning ? `已应用 AI 建议：${suggestionActionLabel(type)}（${editWarning}）` : `已应用 AI 建议：${suggestionActionLabel(type)}`); // 成功 toast，M2
         clearLastActionSoon();
       }
-    } catch {
-      setLastError("应用建议失败");
+    } catch (e) {
+      setLastError(formatError("应用建议失败", "AI 建议应用失败。建议：稍后重试，或手动操作。", e));
       clearErrorSoon();
       // 编辑失败，suggestion 保持 pending 供重试
     } finally {
@@ -1374,9 +1375,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     try {
       await rejectAISuggestion(projectId, sid);
       setAISuggestion(null);
-    } catch {
+    } catch (e) {
       // 失败提示，避免静默(P1-10)
-      setLastError("拒绝失败");
+      setLastError(formatError("拒绝失败", "AI 建议拒绝失败。建议：稍后重试。", e));
       clearErrorSoon();
     }
   }, [online, aiSuggestion, projectId]);
@@ -1433,7 +1434,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         lastErr = e instanceof Error ? e.message : String(e);
       }
     }
-    if (lastErr) setLastError("部分导入失败: " + lastErr);
+    if (lastErr) setLastError(formatError("部分导入失败", `部分素材导入失败（${lastErr}）。建议：检查文件路径后重试。`));
     refresh();
   }, [online, projectId, refresh]);
   const handleSourceLibraryAdd = useCallback(async (sourceId: number, mode: "insert" | "append") => {
@@ -1447,7 +1448,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         await appendClip(projectId, sourceId);
       }
     } catch (e) {
-      setLastError("添加片段失败: " + (e instanceof Error ? e.message : ""));
+      setLastError(formatError("添加片段失败", "操作未能完成。建议：稍后重试。", e));
       clearErrorSoon();
     }
     refresh();
@@ -1466,7 +1467,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setCanUndo(true); setCanRedo(false);
       setLastAction(`已删除 ${res?.deleted ?? selectedClipIds.size} 个片段`);
     } catch (e) {
-      setLastError("批量删除失败: " + (e instanceof Error ? e.message : ""));
+      setLastError(formatError("批量删除失败", "操作未能完成。建议：稍后重试。", e));
     } finally {
       setSelectedClipIds(new Set());
       setMultiSelectMode(false);
@@ -1495,7 +1496,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch (e) {
       // 失败时清空剪贴板，避免跨项目粘贴使用过期数据(issue9)
       setCutClipboard(null);
-      setLastError("剪切失败: " + (e instanceof Error ? e.message : ""));
+      setLastError(formatError("剪切失败", "操作未能完成。建议：稍后重试。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
     refresh();
@@ -1541,7 +1542,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       if (res?.clips) setClips(res.clips);
       setCanUndo(true); setCanRedo(false); setLastAction("已跨项目粘贴");
     } catch (e) {
-      setLastError("跨项目粘贴失败: " + (e instanceof Error ? e.message : ""));
+      setLastError(formatError("跨项目粘贴失败", "操作未能完成。建议：稍后重试，或检查源文件是否可访问。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
     refresh();
@@ -1578,7 +1579,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       if (res?.clips) setClips(res.clips);
       setCanUndo(true); setCanRedo(false); setLastAction("已粘贴");
     } catch (e) {
-      setLastError("粘贴失败: " + (e instanceof Error ? e.message : ""));
+      setLastError(formatError("粘贴失败", "操作未能完成。建议：稍后重试。", e));
       clearErrorSoon();
     } finally {
       pastingRef.current = false;
@@ -1648,8 +1649,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       await apiSetTransform(projectId, currentClip.id, { ...transformRef.current, fit_mode: fitModeRef.current });
       setCanUndo(true);
       setLastAction("变换已保存");
-    } catch {
-      setLastError("保存变换失败");
+    } catch (e) {
+      setLastError(formatError("保存变换失败", "参数保存失败。建议：稍后重试。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
   }, [online, currentClip, projectId]);
@@ -1660,9 +1661,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     try {
       await apiSetAspect(projectId, ratio);
       setLastAction("比例已更新");
-    } catch {
+    } catch (e) {
       setAspectState(oldRatio); // 回滚到旧值，避免 UI 与后端不一致导致导出比例错误
-      setLastError("更新比例失败");
+      setLastError(formatError("更新比例失败", "参数保存失败。建议：稍后重试。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
   }, [online, projectId]);
@@ -1680,8 +1681,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       } else {
         setLastError("没有其他片段可复制");
       }
-    } catch {
-      setLastError("复制属性失败");
+    } catch (e) {
+      setLastError(formatError("复制属性失败", "操作未能完成。建议：稍后重试。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
   }, [online, currentClip, clips, projectId]);
@@ -1701,10 +1702,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       await apiSetTransform(projectId, currentClip.id, { ...t, fit_mode: clipboardAttrs.fit_mode });
       setCanUndo(true);
       setLastAction("属性已粘贴");
-    } catch {
+    } catch (e) {
       setTransformState(oldTransform);
       setFitMode(oldFitMode);
-      setLastError("粘贴失败");
+      setLastError(formatError("属性粘贴失败", "操作未能完成。建议：稍后重试。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
   }, [online, currentClip, clipboardAttrs, transform, fitMode, projectId]);

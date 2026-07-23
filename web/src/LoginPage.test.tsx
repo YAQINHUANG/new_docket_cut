@@ -59,4 +59,16 @@ describe("LoginPage SettingsPanel 引导 (审核 P1 测试修复)", () => {
     });
     expect(screen.queryByText("登录失败")).toBeNull();
   });
+
+  // v5.31 错误提示优化：统一格式 [错误类型]：[描述 + 建议]
+  it("登录失败时显示统一格式错误提示（含建议）", async () => {
+    (api.login as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("fail"));
+    render(<LoginPage onLoggedIn={() => {}} />);
+    fireEvent.change(screen.getByPlaceholderText("用户名"), { target: { value: "a" } });
+    fireEvent.change(screen.getByPlaceholderText("密码"), { target: { value: "b" } });
+    fireEvent.click(screen.getByRole("button", { name: "登录" }));
+    const errEl = await screen.findByText(/登录失败：/);
+    expect(errEl).toBeInTheDocument();
+    expect(errEl.textContent).toContain("建议：");
+  });
 });

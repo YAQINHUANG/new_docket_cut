@@ -5,6 +5,7 @@ import { SourcePreviewModal } from "./SourcePreviewModal";
 import { fmtDuration, fmtDims } from "./mediaFmt";
 import { isNativePlatform, pickVideoFromGallery } from "./native";
 import { withTimeout } from "./withTimeout";
+import { formatError } from "./utils/formatError";
 
 type FileMeta = {
   codec?: string;
@@ -76,7 +77,7 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
       .catch((e) => {
         if (!mountedRef.current || reqId !== browseReqId.current) return;
         // P2-CORR-1: browse 失败不再静默吞掉，通过 onError 通知用户
-        onError?.("目录读取失败: " + (e instanceof Error ? e.message : ""));
+        onError?.(formatError("目录读取失败", "无法读取目录。建议：刷新页面后重试，或检查目录权限。", e));
       });
   }, [currentPath, onError]);
 
@@ -89,7 +90,7 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
       }
     }).catch((e) => {
       if (!mountedRef.current) return;
-      onError?.("无法获取媒体根目录: " + (e instanceof Error ? e.message : ""));
+      onError?.(formatError("目录读取失败", "无法获取媒体根目录。建议：检查后端服务是否正常，或刷新页面后重试。", e));
       if (!currentPath) setCurrentPath("/app/media");
     });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -170,7 +171,7 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
       await uploadSource(projectId, file, (pct) => setUploadPct(pct));
       uploadOk = true;
     } catch (e) {
-      onError?.("上传失败: " + (e instanceof Error ? e.message : ""));
+      onError?.(formatError("上传失败", `文件 ${file.name} 上传失败。建议：稍后重试，或检查网络连接。`, e));
     } finally {
       uploadingRef.current = false;
       setUploading(false);
@@ -213,7 +214,7 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
           await uploadSource(projectId, file, () => {});
           okCount++;
         } catch (e) {
-          onError?.(`上传 ${file.name} 失败: ${e instanceof Error ? e.message : ""}`);
+          onError?.(formatError("上传失败", `文件 ${file.name} 上传失败。建议：稍后重试，或检查网络连接。`, e));
         }
       }
     } finally {

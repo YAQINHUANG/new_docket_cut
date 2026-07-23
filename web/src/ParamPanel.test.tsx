@@ -19,7 +19,7 @@ describe("ParamPanel", () => {
     hasClip: true,
   };
 
-  it("renders X/Y/缩放/旋转 controls", () => {
+  it("渲染 X/Y/缩放/旋转 控件", () => {
     render(<ParamPanel {...baseProps} />);
     expect(screen.getByLabelText("X")).toBeInTheDocument();
     expect(screen.getByLabelText("Y")).toBeInTheDocument();
@@ -27,14 +27,14 @@ describe("ParamPanel", () => {
     expect(screen.getByLabelText("旋转")).toBeInTheDocument();
   });
 
-  it("renders Contain/Cover/Custom fit mode buttons", () => {
+  it("渲染 Contain/Cover/Custom 适配模式按钮", () => {
     render(<ParamPanel {...baseProps} />);
     expect(screen.getByText("包含")).toBeInTheDocument();
     expect(screen.getByText("覆盖")).toBeInTheDocument();
     expect(screen.getByText("自定义")).toBeInTheDocument();
   });
 
-  it("changing 缩放 triggers onChange and onFitModeChange('custom')", () => {
+  it("修改缩放触发 onChange 和 onFitModeChange('custom')", () => {
     const onChange = vi.fn();
     const onFitModeChange = vi.fn();
     render(<ParamPanel {...baseProps} onChange={onChange} onFitModeChange={onFitModeChange} />);
@@ -43,7 +43,7 @@ describe("ParamPanel", () => {
     expect(onFitModeChange).toHaveBeenCalledWith("custom");
   });
 
-  it("changing X triggers onChange and onFitModeChange('custom')", () => {
+  it("修改 X 触发 onChange 和 onFitModeChange('custom')", () => {
     const onChange = vi.fn();
     const onFitModeChange = vi.fn();
     render(<ParamPanel {...baseProps} onChange={onChange} onFitModeChange={onFitModeChange} />);
@@ -52,7 +52,7 @@ describe("ParamPanel", () => {
     expect(onFitModeChange).toHaveBeenCalledWith("custom");
   });
 
-  it("external value changes update inputs", () => {
+  it("外部值变化时更新输入框", () => {
     const { rerender } = render(<ParamPanel {...baseProps} />);
     const scaleInput = screen.getByLabelText("缩放") as HTMLInputElement;
     expect(scaleInput.value).toBe("1");
@@ -61,7 +61,7 @@ describe("ParamPanel", () => {
     expect(scaleInput.value).toBe("2");
   });
 
-  it("reset button restores default transform", () => {
+  it("重置按钮恢复默认 transform", () => {
     const onChange = vi.fn();
     const onFitModeChange = vi.fn();
     render(
@@ -84,21 +84,21 @@ describe("ParamPanel", () => {
     expect(onFitModeChange).toHaveBeenCalledWith("contain");
   });
 
-  it("flip_h button toggles flip_h", () => {
+  it("flip_h 按钮切换 flip_h 状态", () => {
     const onChange = vi.fn();
     render(<ParamPanel {...baseProps} onChange={onChange} />);
     fireEvent.click(screen.getByText("水平镜像"));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ flip_h: true }));
   });
 
-  it("flip_v button toggles flip_v", () => {
+  it("flip_v 按钮切换 flip_v 状态", () => {
     const onChange = vi.fn();
     render(<ParamPanel {...baseProps} onChange={onChange} />);
     fireEvent.click(screen.getByText("垂直翻转"));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ flip_v: true }));
   });
 
-  it("flip_h un-toggles when already flipped", () => {
+  it("已翻转时再次点击 flip_h 取消翻转", () => {
     const onChange = vi.fn();
     render(
       <ParamPanel
@@ -111,14 +111,14 @@ describe("ParamPanel", () => {
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ flip_h: false }));
   });
 
-  it("↻90° adds 90 to rotation", () => {
+  it("↻90° 按钮将旋转增加 90", () => {
     const onChange = vi.fn();
     render(<ParamPanel {...baseProps} onChange={onChange} />);
     fireEvent.click(screen.getByText("↻90°"));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ rotation: 90 }));
   });
 
-  it("↻90° wraps at 360", () => {
+  it("↻90° 在 360 时归零", () => {
     const onChange = vi.fn();
     render(
       <ParamPanel
@@ -133,21 +133,21 @@ describe("ParamPanel", () => {
 
   // V39: 输出比例下拉已从 ParamPanel 移至 Timeline 全局控制行，相关测试已删除
 
-  it("copy attrs button calls onCopyAttrs", () => {
+  it("复制属性按钮调用 onCopyAttrs", () => {
     const onCopyAttrs = vi.fn();
     render(<ParamPanel {...baseProps} onCopyAttrs={onCopyAttrs} />);
     fireEvent.click(screen.getByText("复制属性"));
     expect(onCopyAttrs).toHaveBeenCalled();
   });
 
-  it("replace source button calls onReplaceSource", () => {
+  it("替换素材按钮调用 onReplaceSource", () => {
     const onReplaceSource = vi.fn();
     render(<ParamPanel {...baseProps} onReplaceSource={onReplaceSource} />);
     fireEvent.click(screen.getByText("替换素材"));
     expect(onReplaceSource).toHaveBeenCalled();
   });
 
-  it("disables buttons when no clip", () => {
+  it("无选中片段时按钮 disabled", () => {
     render(<ParamPanel {...baseProps} hasClip={false} />);
     expect(screen.getByText("重置")).toBeDisabled();
     expect(screen.getByText("包含")).toBeDisabled();
@@ -156,7 +156,7 @@ describe("ParamPanel", () => {
     expect(screen.getByText("替换素材")).toBeDisabled();
   });
 
-  it("calls onSave on blur of scale input", () => {
+  it("缩放输入框失焦时调用 onSave", () => {
     const onSave = vi.fn();
     render(<ParamPanel {...baseProps} onSave={onSave} />);
     const input = screen.getByLabelText("缩放");
@@ -166,21 +166,21 @@ describe("ParamPanel", () => {
 
   // V39: renders current aspect as selected in dropdown 测试已删除（输出比例下拉移至 Timeline）
 
-  it("renders volume slider with correct value", () => {
+  it("渲染音量滑块并显示正确值", () => {
     render(<ParamPanel {...baseProps} volume={1.5} muted={false} />);
     const slider = screen.getByLabelText("音量") as HTMLInputElement;
     expect(slider.type).toBe("range");
     expect(slider.value).toBe("150");
   });
 
-  it("volume slider shows 0 when muted", () => {
+  it("静音时音量滑块显示 0", () => {
     render(<ParamPanel {...baseProps} volume={1.5} muted={true} />);
     const slider = screen.getByLabelText("音量") as HTMLInputElement;
     expect(slider.value).toBe("0");
     expect(screen.getByText("已静音")).toBeInTheDocument();
   });
 
-  it("changing volume slider calls onVolumeChange", () => {
+  it("修改音量滑块调用 onVolumeChange", () => {
     const onVolumeChange = vi.fn();
     render(<ParamPanel {...baseProps} volume={1} muted={false} onVolumeChange={onVolumeChange} />);
     const slider = screen.getByLabelText("音量");
@@ -188,7 +188,7 @@ describe("ParamPanel", () => {
     expect(onVolumeChange).toHaveBeenCalledWith(0.75);
   });
 
-  it("mute button calls onMuteToggle", () => {
+  it("静音按钮调用 onMuteToggle", () => {
     const onMuteToggle = vi.fn();
     render(<ParamPanel {...baseProps} muted={false} onMuteToggle={onMuteToggle} />);
     // Task 6: 静音按钮已移入"高级"折叠区，先展开再点击
@@ -197,7 +197,7 @@ describe("ParamPanel", () => {
     expect(onMuteToggle).toHaveBeenCalled();
   });
 
-  it("unmute button shows when muted", () => {
+  it("静音时显示取消静音按钮", () => {
     const onMuteToggle = vi.fn();
     render(<ParamPanel {...baseProps} muted={true} onMuteToggle={onMuteToggle} />);
     // Task 6: 静音按钮已移入"高级"折叠区，先展开再点击
@@ -207,30 +207,30 @@ describe("ParamPanel", () => {
     expect(onMuteToggle).toHaveBeenCalled();
   });
 
-  it("volume slider is disabled when no clip", () => {
+  it("无选中片段时音量滑块 disabled", () => {
     render(<ParamPanel {...baseProps} hasClip={false} />);
     const slider = screen.getByLabelText("音量") as HTMLInputElement;
     expect(slider.disabled).toBe(true);
   });
 
-  it("renders Blur fit mode button", () => {
+  it("渲染 Blur 适配模式按钮", () => {
     render(<ParamPanel {...baseProps} />);
     expect(screen.getByText("模糊")).toBeInTheDocument();
   });
 
-  it("Blur button calls onFitModeChange('blur')", () => {
+  it("Blur 按钮调用 onFitModeChange('blur')", () => {
     const onFitModeChange = vi.fn();
     render(<ParamPanel {...baseProps} onFitModeChange={onFitModeChange} />);
     fireEvent.click(screen.getByText("模糊"));
     expect(onFitModeChange).toHaveBeenCalledWith("blur");
   });
 
-  it("Blur button is disabled when no clip", () => {
+  it("无选中片段时 Blur 按钮 disabled", () => {
     render(<ParamPanel {...baseProps} hasClip={false} />);
     expect(screen.getByText("模糊")).toBeDisabled();
   });
 
-  it("renders 5 color grading sliders", () => {
+  it("渲染 5 个调色滑块", () => {
     render(<ParamPanel {...baseProps} />);
     expect(screen.getByLabelText("亮度")).toBeInTheDocument();
     expect(screen.getByLabelText("对比度")).toBeInTheDocument();
@@ -239,39 +239,39 @@ describe("ParamPanel", () => {
     expect(screen.getByLabelText("色调")).toBeInTheDocument();
   });
 
-  it("changing brightness slider calls onColorChange", () => {
+  it("修改亮度滑块调用 onColorChange", () => {
     const onColorChange = vi.fn();
     render(<ParamPanel {...baseProps} brightness={0} onColorChange={onColorChange} />);
     fireEvent.change(screen.getByLabelText("亮度"), { target: { value: "0.5" } });
     expect(onColorChange).toHaveBeenCalledWith("brightness", 0.5);
   });
 
-  it("double-click brightness slider resets to default", () => {
+  it("双击亮度滑块重置为默认值", () => {
     const onColorChange = vi.fn();
     render(<ParamPanel {...baseProps} brightness={0.5} onColorChange={onColorChange} />);
     fireEvent.doubleClick(screen.getByLabelText("亮度"));
     expect(onColorChange).toHaveBeenCalledWith("brightness", 0);
   });
 
-  it("color sliders are disabled when no clip", () => {
+  it("无选中片段时调色滑块 disabled", () => {
     render(<ParamPanel {...baseProps} hasClip={false} />);
     expect((screen.getByLabelText("亮度") as HTMLInputElement).disabled).toBe(true);
   });
 
-  it("renders fade in/out inputs", () => {
+  it("渲染淡入/淡出输入框", () => {
     render(<ParamPanel {...baseProps} />);
     expect(screen.getByLabelText("淡入(秒)")).toBeInTheDocument();
     expect(screen.getByLabelText("淡出(秒)")).toBeInTheDocument();
   });
 
-  it("changing fade in input calls onFadeChange", () => {
+  it("修改淡入输入框调用 onFadeChange", () => {
     const onFadeChange = vi.fn();
     render(<ParamPanel {...baseProps} fadeInSec={0} onFadeChange={onFadeChange} />);
     fireEvent.change(screen.getByLabelText("淡入(秒)"), { target: { value: "1.5" } });
     expect(onFadeChange).toHaveBeenCalledWith("fade_in_sec", 1.5);
   });
 
-  it("changing fade out input calls onFadeChange", () => {
+  it("修改淡出输入框调用 onFadeChange", () => {
     const onFadeChange = vi.fn();
     render(<ParamPanel {...baseProps} fadeOutSec={0} onFadeChange={onFadeChange} />);
     fireEvent.change(screen.getByLabelText("淡出(秒)"), { target: { value: "2" } });
@@ -300,7 +300,7 @@ describe("ParamPanel", () => {
     expect(onFadeChange).not.toHaveBeenCalled();
   });
 
-  it("fade inputs are disabled when no clip", () => {
+  it("无选中片段时淡入/淡出输入框 disabled", () => {
     render(<ParamPanel {...baseProps} hasClip={false} />);
     expect((screen.getByLabelText("淡入(秒)") as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByLabelText("淡出(秒)") as HTMLInputElement).disabled).toBe(true);
@@ -393,7 +393,7 @@ describe("ParamPanel 高级折叠 (Task 6)", () => {
     hasClip: true,
   };
 
-  it("collapses advanced section by default", () => {
+  it("默认折叠高级区域", () => {
     render(<ParamPanel {...baseProps} hasClip={true} />);
     expect(screen.getByText(/高级/)).toBeInTheDocument();
     // 调色滑块默认不可见（在折叠的 details 内）
@@ -408,7 +408,7 @@ describe("ParamPanel 高级折叠 (Task 6)", () => {
     }
   });
 
-  it("expands advanced section when clicked", () => {
+  it("点击时展开高级区域", () => {
     render(<ParamPanel {...baseProps} hasClip={true} />);
     const summary = screen.getByText(/高级/);
     fireEvent.click(summary);
@@ -419,7 +419,7 @@ describe("ParamPanel 高级折叠 (Task 6)", () => {
     }
   });
 
-  it("shows common operations directly (变换+适配+属性操作)", () => {
+  it("直接显示常用操作（变换+适配+属性操作）", () => {
     render(<ParamPanel {...baseProps} hasClip={true} />);
     // 变换（V39: 输出比例下拉已移至 Timeline，此处改为匹配实际可见的变换按钮/标签）
     expect(screen.getAllByText(/水平镜像|垂直翻转|旋转|缩放/).length).toBeGreaterThan(0);
