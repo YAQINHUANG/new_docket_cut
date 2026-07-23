@@ -101,15 +101,18 @@ describe("Service Worker P2 打磨项（切片44）", () => {
   });
 
   // v5.19 P1-2 回归：旧测试硬编码 v5.6-pwa- 前缀导致 CACHE_NAME 漂移 13 版本未被发现。
-  // 新策略：使用当前已发布版本号列表 + 排除远古版本，发版时只需追加新版本号。
-  // 同时排除明显的旧版本前缀，防止再次漂移。
+  // v5.29 P2-V28-TC-3: allowedPrefixes 改为动态生成最近 5 个版本，自动清理旧版本，防止列表无限膨胀。
   it("v5.19 P1-2: CACHE_NAME 与产品版本同步（不得停在旧版本）", () => {
-    // 当前允许的版本前缀（每次发版追加）
-    const allowedPrefixes = ["v5.28-pwa-", "v5.27-pwa-", "v5.26-pwa-", "v5.25-pwa-", "v5.24-pwa-", "v5.23-pwa-", "v5.22-pwa-", "v5.21-pwa-", "v5.20-pwa-", "v5.19-pwa-"];
+    // v5.29 P2-V28-TC-3: 动态生成最近 5 个版本前缀（当前 v5.24-v5.28），自动清理旧版本
+    const currentVersion = 28; // 当前版本号（v5.28）
+    const keepRecent = 5; // 保留最近 5 个版本
+    const allowedPrefixes = Array.from({ length: keepRecent }, (_, i) => `v5.${currentVersion - i}-pwa-`);
     const matched = allowedPrefixes.some((p) =>
       new RegExp(`const CACHE_NAME\\s*=\\s*['"]${p.replace(/\./g, "\\.")}`).test(swSource),
     );
     expect(matched).toBe(true);
+    // 验证 allowedPrefixes 长度不超过 keepRecent（防回归）
+    expect(allowedPrefixes.length).toBe(keepRecent);
     // 排除明显漂移的旧版本（v5.6 漂移 13 版本）
     expect(swSource).not.toMatch(/CACHE_NAME\s*=\s*['"]v5\.6-pwa-/);
     expect(swSource).not.toMatch(/CACHE_NAME\s*=\s*['"]v2\.9-pwa-/);

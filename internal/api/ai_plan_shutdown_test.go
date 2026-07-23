@@ -463,8 +463,8 @@ func TestShutdownCtxCheckAllFourPaths(t *testing.T) {
 	//   /* */ 当作真块注释跳过，导致该行被误跳过、count 偏低。
 	//   标记 N/A 理由：runAIPlanGeneration 函数体实际无此模式（已通过源码审查确认，
 	//   api.go:5986-6064 全部为注释 + 代码调用，无字符串字面量含 /* */ 的场景）。
-	//   若未来重构引入此类模式，TestBlockCommentStateMachineStringLiteral 边界测试
-	//   会捕获并失败（v5.28 P2-V27-TC-1 新增）。
+	//   回归捕获：若函数体引入此类模式导致 count<4，TestShutdownCtxCheckAllFourPaths 会捕获；
+	//   若状态机逻辑变更（如新增字符串感知），TestBlockCommentStateMachineStringLiteral 场景 5 期望值会失配。
 	// v5.27 P2-CORR-v5.26-2 / P2-V26-TC-1: UpdateAIPlanResult 计数改为行扫描 + 精确模式
 	//   s.d.Store.UpdateAIPlanResult(——旧实现 strings.Count(funcBody, "UpdateAIPlanResult")
 	//   会把 log.Printf 中的字面量也计入（如 log.Printf("...UpdateAIPlanResult...")），
@@ -523,7 +523,7 @@ func countShutdownCtxAndUpdateCalls(funcBody string) (codeCount int, updateCount
 	return codeCount, updateCount
 }
 
-// TestBlockCommentStateMachineStringLiteral v5.28 P2-V27-TC-1:
+// TestBlockCommentStateMachineStringLiteral v5.28 P2-V27-TC-1 / v5.29 P2-V28-TC-1/TC-2:
 // 多行注释块状态机边界测试——验证状态机对各种 /* */ 模式的计数行为。
 //
 // 测试场景：
@@ -533,6 +533,14 @@ func countShutdownCtxAndUpdateCalls(funcBody string) (codeCount int, updateCount
 //  4. 代码行含目标字面量 → 计入
 //  5. 已知限制（P2-V27-CORR-1 N/A）：字符串字面量含 /* */ → 状态机误跳过该行，
 //     导致 /* 之后的代码行被跳过、count 偏低。runAIPlanGeneration 无此模式，可接受。
+//  6-8. 已知限制（P2-V28-TC-1）：代码+行内块注释组合 → 状态机因行含 /* 跳过整行，
+//     导致代码部分被误跳过、count 偏低。runAIPlanGeneration 无此模式，可接受。
+//
+// 基本边界（v5.29 P2-V28-TC-2）：
+//  - 空字符串 → (0,0)
+//  - 纯注释函数体 → (0,0)
+//  - 未闭合块注释 → (0,0)（状态机进入块注释后直到结束仍未闭合）
+//  - 无目标字面量代码 → (0,0)
 //
 // 防回归：若未来重构修改状态机逻辑（如新增字符串感知），更新场景 5 的期望值。
 func TestBlockCommentStateMachineStringLiteral(t *testing.T) {
@@ -572,4 +580,74 @@ s.d.Store.UpdateAIPlanResult(
 			"(line 2 skipped due to string-literal /* */, known limitation), got %d. "+
 			"If state machine was fixed to handle string literals, update this expectation to 3.", limitCodeCount)
 	}
+
+	// v5.29 P2-V28-TC-1: 场景 6-8 — 代码+行内块注释组合（已知限制：状态机误跳过整行）
+	// 状态机逻辑：只要行含 /* 就 continue 跳过，无论是否含 */ 或同行是否有代码。
+	// runAIPlanGeneration 实际无此模式（api.go:5986-6064 无 code /* comment */ 形式），可接受。
+
+	// 场景 6：代码后跟行内块注释
+	inlineTrailing := `	s.shutdownCtx.Err() /* trailing comment */`
+	trailingCodeCount, _ := countShutdownCtxAndUpdateCalls(inlineTrailing)
+	// 期望：0（状态机因含 /* 跳过整行，已知限制）
+	if trailingCodeCount != 0 {
+		t.Fatalf("scenario 6 (known limitation): codeCount want 0 (line skipped due to /* ), got %d", trailingCodeCount)
+	}
+
+	// 场景 7：行内块注释后跟代码
+	inlineLeading := `/* leading */ s.shutdownCtx.Err()`
+	leadingCodeCount, _ := countShutdownCtxAndUpdateCalls(inlineLeading)
+	// 期望：0（状态机因含 /* 跳过整行，已知限制）
+	if leadingCodeCount != 0 {
+		t.Fatalf("scenario 7 (known limitation): codeCount want 0 (line skipped due to /* ), got %d", leadingCodeCount)
+	}
+
+	// 场景 8：多个行内块注释夹代码
+	inlineMultiple := `/* a */ s.shutdownCtx.Err() /* b */`
+	multiCodeCount, _ := countShutdownCtxAndUpdateCalls(inlineMultiple)
+	// 期望：0（状态机因含 /* 跳过整行，已知限制）
+	if multiCodeCount != 0 {
+		t.Fatalf("scenario 8 (known limitation): codeCount want 0 (line skipped due to /* ), got %d", multiCodeCount)
+	}
+
+	// v5.29 P2-V28-TC-2: 基本边界测试
+	t.Run("empty string", func(t *testing.T) {
+		codeCount, updateCount := countShutdownCtxAndUpdateCalls("")
+		if codeCount != 0 || updateCount != 0 {
+			t.Fatalf("empty string: want (0,0), got (%d,%d)", codeCount, updateCount)
+		}
+	})
+
+	t.Run("pure comments", func(t *testing.T) {
+		pureCommentBody := `// only comments
+/* block comment */
+/* multi
+line
+block
+*/`
+		codeCount, updateCount := countShutdownCtxAndUpdateCalls(pureCommentBody)
+		if codeCount != 0 || updateCount != 0 {
+			t.Fatalf("pure comments: want (0,0), got (%d,%d)", codeCount, updateCount)
+		}
+	})
+
+	t.Run("unclosed block comment", func(t *testing.T) {
+		unclosedBody := `/* unclosed
+s.shutdownCtx.Err()
+s.d.Store.UpdateAIPlanResult(`
+		codeCount, updateCount := countShutdownCtxAndUpdateCalls(unclosedBody)
+		// 期望：(0,0) — 状态机进入块注释模式后直到函数体结束仍未闭合，块注释内字面量被跳过
+		if codeCount != 0 || updateCount != 0 {
+			t.Fatalf("unclosed block comment: want (0,0), got (%d,%d)", codeCount, updateCount)
+		}
+	})
+
+	t.Run("no target literals", func(t *testing.T) {
+		noTargetBody := `x := 1
+y := 2
+z := x + y`
+		codeCount, updateCount := countShutdownCtxAndUpdateCalls(noTargetBody)
+		if codeCount != 0 || updateCount != 0 {
+			t.Fatalf("no target literals: want (0,0), got (%d,%d)", codeCount, updateCount)
+		}
+	})
 }

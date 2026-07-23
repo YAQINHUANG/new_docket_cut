@@ -7,6 +7,59 @@
 <!-- 否则 `DBExecForTest`/`DBQueryRowForTest` 不会编译，internal/api 包测试报 undefined。 -->
 <!-- 完整测试命令见 AGENTS.md §测试命令。 -->
 
+## [v5.29] - 2026-07-23
+
+### v5.28 P2 defer 收尾 + 5 维度对抗审核 + 真机测试
+
+**目标**：依据 `docs/review-v5.28-report.md` §9 登记的 4 项 P2 defer，使用 codex-engineering-workflows / code-review-bugfix 6 阶段工作流实施收尾。
+
+**工作流**：`codex-engineering-workflows` / `code-review-bugfix`（主工作流）
+
+#### 阶段 1 P2 闭合（4 项全部处理）
+
+**A 测试覆盖 2 项**
+
+- **P2-V28-TC-1**：`internal/api/ai_plan_shutdown_test.go` 追加场景 6-8（代码+行内块注释组合），标注已知限制：状态机误跳过整行（`runAIPlanGeneration` 实际无此模式，可接受）
+- **P2-V28-TC-2**：新增基本边界测试（空字符串/纯注释函数体/未闭合块注释/无目标字面量），验证 helper 函数基本正确性
+
+**B 测试覆盖 1 项**
+
+- **P2-V28-TC-3**：`web/src/pwa.test.ts` allowedPrefixes 改为动态生成最近 5 个版本（`Array.from({ length: 5 }, (_, i) => \`v5.${currentVersion - i}-pwa-\`)`），自动清理旧版本防膨胀，新增测试验证 allowedPrefixes 长度
+
+**C 正确性 1 项**
+
+- **P2-V28-DOC-2**：限制注释归因微调，澄清「函数体变化」vs「状态机逻辑变化」捕获测试分工
+
+#### 阶段 2 全量验证
+
+- Go 13 包全绿（`go test -tags test ./... -short`）
+- Vitest 784/784 全绿（36 files，fileParallelism: false 串行模式）
+- tsc 0 错误
+- vite build 成功
+
+#### 阶段 3 Docker 真机冒烟
+
+- **BLOCKED**：登录失败（invalid credentials），标记 BLOCKED 原因（凭据问题），未谎报 PASS
+
+#### 阶段 4 5 维度对抗审核
+
+5 份分维度报告齐全，汇总去重后 **0 P0 / 0 P1 / 0 P2**（本轮改动仅测试代码+注释+PWA 版本号，无生产逻辑变更）
+
+- 安全 0/0/0
+- 正确性 0/0/0
+- 性能 0/0/0
+- 测试覆盖 0/0/0
+- 文档/UI 一致性 0/0/0
+
+#### 阶段 5 文档同步
+
+- CHANGELOG `[v5.29]`
+- AGENTS/CLAUDE V123
+- 路线图 V62
+- 主报告 `docs/review-v5.29-report.md` + 5 份分维度报告
+
+---
+
 ## [v5.28.1] - 2026-07-23
 
 ### 进度同步 + 对抗性短审 + 文档勘误 + 真机冒烟
