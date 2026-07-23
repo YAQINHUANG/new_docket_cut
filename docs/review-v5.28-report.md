@@ -2,10 +2,11 @@
 
 **创建日期:** 2026-07-22
 **版本:** v5.28
-**HEAD:** cd622826d886b65c86065bf0ef4689fb9cc45018
-**tag:** v2.1（annotated tag，target cd62282，不 push）
+**HEAD（v5.28 提交）:** 44eb1b51b67859624e7179b832f0641a0f36ebbf
+**tag:** v2.1（annotated tag，target **cd62282** = v5.27，刻意不含 v5.28 测试收尾；不 push）
 **工作流:** codex-engineering-workflows / code-review-bugfix 6 阶段（主工作流）+ spec-driven-development（下一阶段规划）
 **对应任务:** 本轮会话用户指令（v5.28 任务规范）
+**v5.28.1 勘误（2026-07-23）:** 原报告误写「HEAD=cd62282」；Vitest 基线实为 **784**（v5.28 新增为 Go 测试 `TestBlockCommentStateMachineStringLiteral`，非前端 +1）；§9 P2 ID 与分维度报告对齐见下表修订。
 
 ---
 
@@ -16,7 +17,7 @@ v5.28 完成 v5.27 收尾 4 项 P2 闭合 + tag v2.1 执行 + 下一阶段功能
 | 项 | 值 |
 |----|----|
 | P2 闭合 | 4 项全部处理（1 标记 N/A + 1 新增边界测试 + helper 抽取 + 2 行号引用修正） |
-| 全量验证 | Go 13 包全绿 + Vitest 785/785 + tsc 0 错误 + vite build 成功 |
+| 全量验证 | Go 13 包全绿 + Vitest 784/784 + tsc 0 错误 + vite build 成功（v5.28.1 勘误：非 785） |
 | Docker 真机冒烟 | 10/10 PASS |
 | 5 维度对抗审核 | 0 P0 / 0 P1 / 5 P2（1 就地修复 + 4 可接受现状/defer v5.29+） |
 | tag v2.1 | annotated tag 已创建（target cd62282，不 push） |
@@ -191,12 +192,14 @@ v5.28 完成后，需求文档 V11 全部 L-01~L-18 已实现，代码层零已�
 
 ## 9. v5.29+ 待办 P2（4 项 defer）
 
+> **v5.28.1 勘误**：以下 ID/描述与 `docs/review-v5.28-adversarial-test-coverage.md` / `-correctness.md` 对齐（原汇总表曾把 TC-2 与 TC-3 对调，且把 DOC-2/TC-3 误标为笼统「可接受现状」）。
+
 | ID | 维度 | 文件 | 任务 | 处置 |
 |----|------|------|------|------|
-| P2-V28-TC-1 | 测试覆盖 | ai_plan_shutdown_test.go | 状态机额外场景 defer（如嵌套块注释、单行块注释+代码混合） | defer v5.29+ |
-| P2-V28-TC-2 | 测试覆盖 | pwa.test.ts | allowedPrefixes 清理机制 defer（历史版本 prefix 累积，建议增加上限或自动清理） | defer v5.29+ |
-| P2-V28-DOC-2 | 正确性 | ai_plan_shutdown_test.go | 1 项正确性可接受现状（详见 `docs/review-v5.28-adversarial-correctness.md`） | 可接受现状 |
-| P2-V28-TC-3 | 测试覆盖 | ai_plan_shutdown_test.go | 1 项测试覆盖可接受现状（详见 `docs/review-v5.28-adversarial-test-coverage.md`） | 可接受现状 |
+| P2-V28-TC-1 | 测试覆盖 | ai_plan_shutdown_test.go | 状态机遗漏「代码 + 行内块注释」组合场景（追加场景 6-8 或标注已知限制） | defer v5.29+ |
+| P2-V28-TC-2 | 测试覆盖 | ai_plan_shutdown_test.go | 未覆盖空字符串 / 纯注释函数体 / 未闭合块注释等基本边界 | defer v5.29+ |
+| P2-V28-TC-3 | 测试覆盖 | pwa.test.ts | allowedPrefixes 列表持续膨胀无清理机制（建议最近 N 个版本上限） | defer v5.29+ |
+| P2-V28-DOC-2 | 正确性 | ai_plan_shutdown_test.go | P2-V27-CORR-1 限制注释对回归捕获测试的归因略含糊 | 可接受现状（可不实施） |
 
 ## 10. 非目标
 

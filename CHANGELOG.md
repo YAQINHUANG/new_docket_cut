@@ -7,6 +7,33 @@
 <!-- 否则 `DBExecForTest`/`DBQueryRowForTest` 不会编译，internal/api 包测试报 undefined。 -->
 <!-- 完整测试命令见 AGENTS.md §测试命令。 -->
 
+## [v5.28.1] - 2026-07-23
+
+### 进度同步 + 对抗性短审 + 文档勘误 + 真机冒烟
+
+**目标**：在 v5.28 基线上更新进度；对抗性短审代码/文档/UI；对照需求与 UI 原型查漂移；全量测试 + Docker 冒烟通过后 commit；输出 v5.29 agent 提示词（方向 B：P2 defer 收尾）。
+
+**工作流**：`codex-engineering-workflows` / `code-review-bugfix`
+
+**结论**：0 新 P0/P1；需求 6 Tab / 导出取消链路已对齐；`.trae` 4 Tab 为文档债。
+
+#### 勘误
+
+- `review-v5.28-report.md`：HEAD 澄清为 v5.28 提交 `44eb1b5`（tag `v2.1` 仍指向 v5.27 `cd62282`）；Vitest 基线更正为 **784**（非 785）；§9 P2 ID 与分维度报告对齐（TC-1/TC-2=状态机边界，TC-3=allowedPrefixes，DOC-2=可接受现状）
+- `2026-07-22-v5.28-next-phase.md`：同步 defer 表与基线叙述
+
+#### 验证
+
+- Go 13 包 ok（`-tags test`）+ Vitest 784/784 + tsc 0 错误
+- Docker 冒烟：login / 建项目 / AI generate 202 / status+Cache-Control / cleanup-ai-plans×2 / export cancel 404 — PASS
+
+#### 文档
+
+- `docs/review-v5.28.1-report.md` + `docs/agent-prompt-v5.29.md`
+- AGENTS/CLAUDE V122；路线图 V61
+
+---
+
 ## [v5.28] - 2026-07-22
 
 ### v5.27 收尾 P2 闭合 + tag v2.1 执行 + 下一阶段功能规划 + 真机测试
