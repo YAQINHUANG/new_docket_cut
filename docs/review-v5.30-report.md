@@ -1,22 +1,23 @@
-# v5.30 主报告 — UX 打磨（UI 文案中文化 + 错误提示优化）+ 5 维度对抗审核 + 真机测试
+# v5.30 主报告 — UX 打磨（UI 文案中文化）+ 5 维度对抗审核 + 真机测试
 
 **创建日期:** 2026-07-23
 **版本:** v5.30
 **工作流:** codex-engineering-workflows / feature-addition（主工作流）
 **对应任务:** `docs/agent-prompt-v5.30.md`（方向 E：UX 打磨）
+**v5.30.1 勘误:** 标题曾误写「错误提示优化」已完成；实际仅完成 UI 文案中文化，错误提示优化归属 v5.31。Docker 冒烟在 v5.30.1 已复验 PASS。
 
 ---
 
 ## 1. 概览
 
-v5.30 完成方向 E（UX 打磨）首批任务：UI 文案中文化 + 错误提示优化 + 5 维度对抗审核 + 真机测试。
+v5.30 完成方向 E（UX 打磨）首批任务：UI 文案中文化 + 5 维度对抗审核 + 真机测试。
 
 | 项 | 值 |
 |----|----|
 | 文案中文化 | 23 处英文文案（6 个生产组件 + 1 个 PWA 缓存版本号） |
 | 测试同步 | ParamPanel.test.tsx + EditorPage.test.tsx + pwa.test.ts 三处断言同步 |
 | 全量验证 | Go 13 包全绿 + Vitest 784/784 + tsc 0 错误 + vite build 成功 |
-| Docker 真机冒烟 | BLOCKED（登录失败，凭据问题，沿用 v5.29 处理方式） |
+| Docker 真机冒烟 | 当时 BLOCKED（登录失败）；**v5.30.1 复验 PASS**（admin/admin） |
 | 5 维度对抗审核 | 0 P0 / 0 P1 / 2 P2（可接受现状 defer v5.31+） |
 | 文档同步 | CHANGELOG [v5.30] / AGENTS V124 / CLAUDE V124 / 路线图 V63 |
 
@@ -288,10 +289,10 @@ v5.30 任务闭环：
 - ✅ 对抗审核：5 份分维度报告 + 主报告齐全
 - ✅ 零 P0/P1：所有新发现 P0/P1 已就地修复（本轮 0 P0 / 0 P1 / 2 P2 defer）
 - ✅ 全量测试：go test -tags test ./... -short 13 包全绿；cd web && npx vitest run 全绿（784）；npx tsc -b 零错误；npx vite build 成功
-- ⚠️ Docker 真机冒烟：BLOCKED（登录失败，凭据问题，沿用 v5.29 处理方式）
+- ⚠️ Docker 真机冒烟：当时 BLOCKED（登录失败）；**v5.30.1 已复验 PASS**
 - ✅ 文档同步：CHANGELOG [v5.30] / AGENTS V124 / CLAUDE V124 / 路线图 V63
-- ⏳ commit：待用户授权（排除 cookies.txt 与 docs/test-results-*.txt，不 push）
+- ✅ commit：`c90c92e`（v5.30 主提交）
 
 ---
 
-**主报告闭环。下一阶段：等用户确认方向后，按 spec-driven-development 流程输出正式 spec + plan + tasks.md + checklist.md。**
+**主报告闭环。下一阶段：见 `docs/agent-prompt-v5.31.md`（错误提示优化 + P2 defer 收尾）；短审见 `docs/review-v5.30.1-report.md`。**

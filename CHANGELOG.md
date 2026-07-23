@@ -7,11 +7,21 @@
 <!-- 否则 `DBExecForTest`/`DBQueryRowForTest` 不会编译，internal/api 包测试报 undefined。 -->
 <!-- 完整测试命令见 AGENTS.md §测试命令。 -->
 
+## [v5.30.1] - 2026-07-23
+
+### 进度同步 + 对抗性短审 + 文档勘误 + 真机冒烟
+
+- 对抗性短审 **0 新 P0/P1**；确认 v5.30 生产文案中文化落地正确
+- **文档漂移勘误**：v5.30 标题/摘要曾写「错误提示优化」已完成，但实际仅完成 UI 文案中文化；错误提示优化正式归属 **v5.31**（见 `docs/agent-prompt-v5.31.md`）
+- Docker 真机冒烟 **PASS**（login admin/admin 恢复；v5.29/v5.30 曾 BLOCKED 为凭据问题）
+- 登记 Vitest 全量套件偶发 StoragePanel 超时 flake（单独复跑 42/42 PASS，非 v5.30 回归）
+- 产出 `docs/review-v5.30.1-report.md` + 确认下一阶段提示词 `docs/agent-prompt-v5.31.md`
+
 ## [v5.30] - 2026-07-23
 
-### UX 打磨 — UI 文案中文化 + 错误提示优化 + 5 维度对抗审核 + 真机测试
+### UX 打磨 — UI 文案中文化 + 5 维度对抗审核 + 真机测试
 
-**目标**：依据 `docs/agent-prompt-v5.30.md`（方向 E：UX 打磨），实施 UI 文案中文化与错误提示优化。
+**目标**：依据 `docs/agent-prompt-v5.30.md`（方向 E：UX 打磨），实施 UI 文案中文化首批。**说明（v5.30.1 勘误）**：提示词原含「错误提示优化」，本轮未实施，已 defer 至 v5.31。
 
 **工作流**：`codex-engineering-workflows` / `feature-addition`（主工作流）
 
