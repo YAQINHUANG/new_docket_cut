@@ -297,6 +297,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     const sctx = sc.getContext("2d")!;
     sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     sctx.clearRect(0, 0, W + 2 * MARGIN_PX, H);
+    // 底色镜像 --color-viz-timeline-bg，canvas 不支持 CSS 变量
     sctx.fillStyle = "#2c2c2e";
     sctx.fillRect(0, 0, W + 2 * MARGIN_PX, H);
 
@@ -432,10 +433,11 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         for (const kf of clipKfs) {
           const kfX = xClip + (kf.time_sec / durSec) * wClip;
           if (kfX < xClip - 6 || kfX > xClip + wClip + 6) continue;
-          let color = "#ff9500";
-          if (kf.property === "tx" || kf.property === "ty") color = "#0a84ff";
+          // 关键帧色镜像 --color-viz-* 变量，canvas 不支持 CSS 变量
+          let color = "#ff9500"; // move (--color-viz-move)
+          if (kf.property === "tx" || kf.property === "ty") color = "#0a84ff"; // split (--color-viz-split)
           else if (kf.property === "scale") color = "#32d74b";
-          else if (kf.property === "rotation") color = "#bf5af2";
+          else if (kf.property === "rotation") color = "#bf5af2"; // duplicate (--color-viz-duplicate)
           const half = 3;
           sctx.fillStyle = color;
           sctx.beginPath();
@@ -483,7 +485,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       sctx.fillText(`G${gi + 1}`, Math.max(MARGIN_PX, b.x0) + 4, top - 5);
     });
 
-    // Ruler
+    // Ruler（颜色镜像 --color-viz-fallback，canvas 不支持 CSS 变量）
     sctx.fillStyle = "#888";
     sctx.font = "10px system-ui";
     const stepSec = rulerStepSec(pxPerSecond, 64);
@@ -562,7 +564,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         ctx.fill();
       }
 
-      // 多选模式下，选中片段加蓝色高亮边框
+      // 多选模式下，选中片段加蓝色高亮边框（色镜像 --color-viz-split，canvas 不支持 CSS 变量）
       if (multiSelectMode && selectedClipIds?.has(c.id)) {
         ctx.strokeStyle = "#0a84ff";
         ctx.lineWidth = 4;
@@ -571,6 +573,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     });
 
     // 标记点：垂直橙色线(2px 宽，全高)，顶部小菱形，非空标签显示在顶部
+    // 颜色镜像 --color-viz-move，canvas 不支持 CSS 变量；m.color 来自 API 数据
     if (markers && markers.length) {
       markers.forEach((m) => {
         const x = (m.position_sec - scrollSec) * pxPerSecond;
@@ -600,7 +603,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       });
     }
 
-    // Center line (playhead)
+    // Center line (playhead)（色镜像 --color-viz-move，canvas 不支持 CSS 变量）
     ctx.strokeStyle = "#ff9500";
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -1023,7 +1026,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
             <option value="9:21">9:21</option>
           </select>
         )}
-        <span style={{ marginLeft: "auto", color: "#ff9500" }}>中线: {rulerLabelSec(centerSec)}</span>
+        <span style={{ marginLeft: "auto", color: "var(--color-viz-move)" }}>中线: {rulerLabelSec(centerSec)}</span>
       </div>
       {/* 相对容器：包裹主 canvas + overlay，让 overlay 精确覆盖主 canvas。
           containerRef 用于 ResizeObserver 监听容器尺寸变化（防抖 200ms 触发静态层重建）。
@@ -1037,7 +1040,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
           onDoubleClick={() => onZoom?.(60)}
-          style={{ width: W, height: H, background: "#2c2c2e", borderRadius: 4, touchAction: "none" }} />
+          style={{ width: W, height: H, background: "var(--color-viz-timeline-bg)", borderRadius: 4, touchAction: "none" }} />
         {/* AI 计划 overlay：绝对定位覆盖在主 canvas 之上，不拦截触摸事件 */}
         <canvas ref={overlayRef} width={W * dpr} height={H * dpr} data-testid="plan-overlay"
           aria-label="AI 计划覆盖层"

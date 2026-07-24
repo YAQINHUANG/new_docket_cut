@@ -305,7 +305,7 @@ describe("api connectProgress 指数退避 (P1-D)", () => {
       // TimerHandler 可能是 string，仅在 function 时记录 cb 以便手动推进重连
       const cb = (typeof handler === "function" ? handler : (() => {})) as () => void;
       timeoutCalls.push({ cb, delay: timeout ?? 0 });
-      return timerId++;
+      return timerId++ as unknown as ReturnType<typeof setTimeout>;
     });
     vi.stubGlobal("WebSocket", class {
       url = "";

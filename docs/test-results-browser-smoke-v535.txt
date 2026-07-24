@@ -1,0 +1,76 @@
+﻿[v5.35] 启动 Chromium 真机浏览器测试...
+
+=== S-5 CSP nonce 验证 ===
+[S-5] 找到 3 个 script 标签
+  [0] inline=true nonce="csp-nonce-placeholder" src="" text="
+      (function () {
+        try {
+          var "
+  [1] inline=false nonce="" src="/assets/index-9jxsCq9q.js" text=""
+  [2] inline=true nonce="csp-nonce-placeholder" src="" text="
+      if ('serviceWorker' in navigator) {
+       "
+[S-5] 内联 script 数: 2, 全部有 nonce: true
+[S-5] 结果: PASS
+
+=== C-8/D-8 数据可视化色变量化验证 ===
+[C-8] 深色模式数据可视化色： {
+  split: '#0a84ff',
+  delete: '#ff453a',
+  merge: '#30d158',
+  move: '#ff9500',
+  statusReady: '#34c759',
+  statusMissing: '#ff453a'
+}
+[C-8] 浅色模式数据可视化色： {
+  split: '#0a84ff',
+  delete: '#ff453a',
+  merge: '#30d158',
+  move: '#ff9500',
+  statusReady: '#34c759',
+  statusMissing: '#ff453a'
+}
+[C-8] 全部已定义: true, 跨主题一致: true
+[C-8] 结果: PASS
+
+=== C-9 密集工具栏响应式验证 ===
+[C-9 移动端 375px] --toolbar-min-h = "44px"
+[C-9 桌面端 1024px] --toolbar-min-h = "30px"
+[C-9] 移动端 44px: true, 桌面端 30px: true
+[C-9] 结果: PASS
+
+=== 回归 TC-1 FOUC 验证（深色模式无首屏闪烁） ===
+[TC-1 第1次] beforePaint=dark | afterRender=dark | bodyBg=rgb(17, 17, 17)
+[TC-1 第2次] beforePaint=dark | afterRender=dark | bodyBg=rgb(17, 17, 17)
+[TC-1 第3次] beforePaint=dark | afterRender=dark | bodyBg=rgb(17, 17, 17)
+[TC-1] 结果: PASS
+
+=== 回归 TC-3 WCAG AA 对比度验证 ===
+[TC-3] 对比度数值：
+  dark_body: 16.275 (需 ≥4.5) [PASS]
+  dark_button: 5.169 (需 ≥4.5) [PASS]
+  dark_muted: 7.324 (需 ≥4.5) [PASS]
+  light_body: 15.626 (需 ≥4.5) [PASS]
+  light_button: 5.169 (需 ≥4.5) [PASS]
+  light_muted: 5.742 (需 ≥4.5) [PASS]
+[TC-3] 结果: PASS
+
+=== 回归 深色模式功能验证 ===
+[深色模式] 状态序列：
+  system_default: theme=dark, stored=null
+  explicit_dark: theme=dark, stored=dark
+  explicit_light: theme=light, stored=light
+  system_restore: theme=dark, stored=null
+[深色模式] 结果: PASS
+
+[v5.35] 测试报告已保存: E:\Qin\ai\new_docket_cut\docs\test-results-browser-v535\report-v535.json
+
+=== v5.35 测试汇总 ===
+S-5 CSP nonce:           PASS
+C-8/D-8 数据可视化色:    PASS
+C-9 密集工具栏响应式:    PASS
+TC-1 FOUC 回归:          PASS
+TC-3 WCAG AA 回归:       PASS
+深色模式功能回归:         PASS
+
+总体: ALL PASS

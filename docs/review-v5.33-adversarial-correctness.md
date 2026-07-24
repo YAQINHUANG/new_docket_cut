@@ -57,12 +57,14 @@
   - EditorPage: `#ff9500` 标记色 — 数据色，API 存储
   - ExportPage: `#3a1010`/`#3a2a10`/`#5a1f1f` 对话框暗色背景 — 警告/错误对话框，暗色背景在两套主题中均为"告警"语义
 - **结论**: ⚠️ P2 — 部分硬编码暗色在浅色模式下非最优，但不影响功能。语义数据色设计意图为跨主题一致。
+- **v5.35 闭合**: ✅ 已闭合 — `web/src/app.css` 新增 `--color-viz-*` 系列 22 个 CSS 变量（定义在 `:root, [data-theme="dark"]` 共享块，`[data-theme="light"]` 不覆盖确保跨主题一致）；`ActionSummaryPanel.tsx` 保留 `ACTION_COLORS` TS 常量作为 canvas 渲染镜像；多组件硬编码色替换为 `var(--color-viz-*)`。详见 `docs/review-v5.35-report.md` §七。
 
 ### C-9: 触摸命中区全局规则
 - **文件**: web/src/app.css
 - **分析**: `button { min-height: 44px; min-width: 44px; }` 全局规则确保未显式覆盖尺寸的按钮达标。部分按钮显式设置 `minHeight: 30`（如 ClipToolbar 工具按钮）低于 44px — 这些是密集工具栏按钮，桌面端为主，移动端通过 padding 补偿。
 - **测试**: A11Y-TC-2（全局规则断言）
 - **结论**: ⚠️ P2 — 部分工具栏按钮显式 30px 低于 44pt。密集工具栏场景可接受，但非严格 WCAG 合规。
+- **v5.35 闭合**: ✅ 已闭合 — `web/src/app.css` 新增 `--toolbar-min-h` 变量桌面端 30px + media query `@media (max-width: 768px)` 覆盖为 44px；`ClipToolbar.tsx` + `EditorPage.tsx` 将 `minHeight: 30` 替换为 `var(--toolbar-min-h)`。详见 `docs/review-v5.35-report.md` §七。
 
 ## 汇总
 

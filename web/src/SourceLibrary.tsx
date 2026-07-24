@@ -4,12 +4,13 @@ import type { Source, ProgressMsg } from "./api";
 import { fmtDuration, fmtBitrate, fileFormat, fmtDims } from "./mediaFmt";
 import { SourcePreviewModal } from "./SourcePreviewModal";
 
-// 状态指示器配色：ready 绿/missing 红/failed 黄/其它灰
+// v5.35 C-8/D-8: 状态指示器配色镜像 app.css 中 --color-viz-status-* 变量
+// 跨主题一致：深色/浅色模式使用相同值，确保状态可读性一致
 const STATUS_COLOR: Record<string, string> = {
-  ready: "#34c759",
-  missing: "#ff453a",
-  failed: "#ffcc00",
-  pending: "#8e8e93",
+  ready: "var(--color-viz-status-ready)",
+  missing: "var(--color-viz-status-missing)",
+  failed: "var(--color-viz-status-failed)",
+  pending: "var(--color-viz-status-pending)",
 };
 
 // 状态图标（缩略图左上角）
@@ -127,9 +128,9 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
       )}
       {loading && filtered.length === 0 && !loadError && <p style={{ color: "var(--color-text-muted)" }}>加载中...</p>}
       {loadError && (
-        <div style={{ color: "#ff6b6b", fontSize: 12 }}>
+        <div style={{ color: "var(--color-viz-warning-text)", fontSize: 12 }}>
           <p style={{ margin: "4px 0" }}>素材列表加载失败：{loadError}</p>
-          <button onClick={() => { setLoading(true); setLoadError(null); refresh(); }} style={{ fontSize: 12, minHeight: 30, padding: "4px 10px" }}>重试</button>
+          <button onClick={() => { setLoading(true); setLoadError(null); refresh(); }} style={{ fontSize: 12, minHeight: "var(--toolbar-min-h)", padding: "4px 10px" }}>重试</button>
         </div>
       )}
       {!loading && !loadError && filtered.length === 0 && <p style={{ color: "var(--color-text-muted)" }}>暂无素材</p>}
@@ -139,7 +140,7 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
         const isFailed = s.status === "failed";
         // 非就绪状态不显示操作按钮（missing/failed/pending 等）
         const showActions = isReady;
-        const statusColor = STATUS_COLOR[s.status] ?? "#8e8e93";
+        const statusColor = STATUS_COLOR[s.status] ?? "var(--color-viz-status-pending)";
         const statusIcon = STATUS_ICON[s.status] ?? "";
         const dur = s.duration_sec > 0 ? fmtDuration(s.duration_sec) : "";
 

@@ -16,8 +16,11 @@
     <link rel="apple-touch-icon" href="/icon-180.png" />
     <!-- v5.33 DM-7: FOUC 无闪烁主题初始化脚本
          在 React 渲染前根据 localStorage/系统偏好设置 data-theme，避免首屏深→浅闪烁。
-         默认深色（向后兼容）；localStorage "theme" 为 "light"/"dark" 时用显式值，缺省跟随系统。 -->
-    <script>
+         默认深色（向后兼容）；localStorage "theme" 为 "light"/"dark" 时用显式值，缺省跟随系统。
+         v5.35 S-5: 添加 nonce 属性作为 CSP 预防性支持。
+         当前后端未下发 CSP 头部，nonce 属性被浏览器忽略，不影响运行。
+         未来部署 CSP 时，后端需生成每次请求唯一的 nonce 并注入此处 + 设置 CSP 头部。 -->
+    <script nonce="csp-nonce-placeholder">
       (function () {
         try {
           var t = localStorage.getItem('theme');
@@ -35,8 +38,9 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
-    <!-- Service Worker 注册（切片41 PWA：离线壳，动态资源不缓存） -->
-    <script>
+    <!-- Service Worker 注册（切片41 PWA：离线壳，动态资源不缓存）
+         v5.35 S-5: nonce 属性预防性支持（同 FOUC 脚本） -->
+    <script nonce="csp-nonce-placeholder">
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', function () {
           navigator.serviceWorker.register('/sw.js').catch(function (err) {

@@ -42,13 +42,14 @@ function suggestionIcon(s: AISuggestionResult): string {
 }
 
 // 建议类型 → 主题色（与 Timeline plan overlay 一致）
+// v5.35 C-8/D-8: 使用 CSS 变量（跨主题一致），与 ACTION_COLORS 共享色值
 function suggestionColor(s: AISuggestionResult): string {
   switch (s.type) {
-    case "suggest_split": return "#0a84ff";   // 蓝
-    case "suggest_delete": return "#ff453a";  // 红
-    case "suggest_rotate": return "#bf5af2";  // 紫
-    case "suggest_zoom": return "#30d158";    // 绿
-    default: return "#0a84ff";
+    case "suggest_split": return "var(--color-viz-split)";       // 蓝
+    case "suggest_delete": return "var(--color-viz-delete)";     // 红
+    case "suggest_rotate": return "var(--color-viz-duplicate)";  // 紫
+    case "suggest_zoom": return "var(--color-viz-merge)";        // 绿
+    default: return "var(--color-viz-split)";
   }
 }
 

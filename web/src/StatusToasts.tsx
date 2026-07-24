@@ -88,7 +88,7 @@ export const StatusToasts = memo(function StatusToasts({
                 // fontSize:16 避免 iOS Safari 聚焦 input 时自动缩放页面（F-15 移动优先）
                 style={{ flex: 1, fontSize: 16, background: "#fff", color: "var(--color-bg)" }}
               />
-              <button onClick={confirmRelink} style={{ ...relinkBtnBase, color: "#30d158" }} title="确认重链">确认</button>
+              <button onClick={confirmRelink} style={{ ...relinkBtnBase, color: "var(--color-viz-merge)" }} title="确认重链">确认</button>
               <button onClick={cancelRelink} style={{ ...relinkBtnBase, color: "#666" }} title="取消重链">取消</button>
             </div>
           )}

@@ -7,6 +7,72 @@
 <!-- 否则 `DBExecForTest`/`DBQueryRowForTest` 不会编译，internal/api 包测试报 undefined。 -->
 <!-- 完整测试命令见 AGENTS.md §测试命令。 -->
 
+## [v5.35] - 2026-07-24
+
+### v5.33 可接受现状项收尾 + 真机浏览器测试 + 自动 commit
+
+**目标**：依据 `docs/agent-prompt-v5.35.md`，闭合 v5.33 对抗审核登记的 4 项「可接受现状」P2（S-5 CSP nonce / C-8 数据可视化色变量化 / D-8 数据可视化色可变量化 / C-9 密集工具栏响应式），通过真机浏览器验证 CSP nonce + 跨主题色一致性 + 响应式工具栏，全量测试通过 + 5 维度对抗审核 + 自动 commit。
+
+**工作流**：`codex-engineering-workflows` / `code-review-bugfix`（6 阶段）
+
+#### 阶段 1-2 范围确认 + 结构化审核
+
+读取 v5.33 三份分维度报告（S-5/C-8/C-9/D-8 明细）+ v5.34.1 复核报告 §6.3 + `web/index.html` + `web/src/app.css` + `web/src/EditorPage.tsx` 确认闭合标准。后端无模板渲染（`http.FileServer` 静态服务 index.html），S-5 仅前端添加 nonce 属性作为预防性措施。
+
+#### 阶段 3-4 分级与调试
+
+4 项均为 P2（可接受现状），本阶段为预防性收尾。CSP3 规范对照确认 nonce 用法；CSS media query 规范确认断点选择（768px 与需求 F-15 一致）。
+
+#### 阶段 5 回归修复 TDD（RED → GREEN → REFACTOR）
+
+**RED**：新增 `web/src/v535.test.ts` 6 项失败测试（S-5-TC-1 内联 script nonce 属性 / C-8-TC-1 `:root` 定义 viz 变量 / C-8-TC-2 `[data-theme="light"]` 不覆盖 / C-8-TC-3 工具栏变量 / C-9-TC-1 移动端 44px / C-9-TC-2 桌面端 30px）。
+
+**GREEN**：
+- **S-5 CSP nonce**：`web/index.html` 两个内联 script（FOUC 主题初始化 + SW 注册）添加 `nonce="csp-nonce-placeholder"` 属性。当前无 CSP 头部，浏览器忽略 nonce，不影响运行。注释明确未来 CSP 部署约束。
+- **C-8/D-8 数据可视化色变量化**：`web/src/app.css` 新增 `--color-viz-*` 系列 22 个变量（操作类型色 11 + 状态色 4 + 模式色 2 + 其他 5），定义在 `:root, [data-theme="dark"]` 共享块，`[data-theme="light"]` 不覆盖（设计意图：跨主题一致）。`web/src/ActionSummaryPanel.tsx` 保留 `ACTION_COLORS` TS 常量作为 canvas 渲染镜像（canvas 不支持 CSS 变量），注释明确双源维护约束。多个组件硬编码色替换为 `var(--color-viz-*)`。
+- **C-9 密集工具栏响应式**：`web/src/app.css` 新增 `--toolbar-min-h` 变量（桌面端默认 30px）+ media query `@media (max-width: 768px) { :root { --toolbar-min-h: 44px; } }`。`web/src/ClipToolbar.tsx` + `web/src/EditorPage.tsx` 将 `minHeight: 30` 替换为 `var(--toolbar-min-h)`。
+
+**REFACTOR**：CSS 变量命名统一（`--color-viz-*` / `--toolbar-min-h`）；media query 断点 768px 与需求 F-15 一致；移除调试代码。
+
+#### 阶段 6 真机浏览器测试（6/6 PASS）
+
+新增 `web/scripts/browser-smoke-v535.mjs` Playwright + 本地 Chromium 真机浏览器测试脚本，测试结果存入 `docs/test-results-browser-v535/report-v535.json` + 14 张截图：
+
+| 用例 | 状态 | 证据 |
+|------|------|------|
+| S-5 CSP nonce | PASS | 3 个 script 标签中 2 个内联 script 均有 `nonce="csp-nonce-placeholder"` 属性，外部 script（有 src）正确无 nonce。截图 `S-5-csp-nonce.png` |
+| C-8/D-8 数据可视化色 | PASS | 深色/浅色模式 `--color-viz-split/delete/merge/move/statusReady/statusMissing` 6 个变量值完全相同（`#0a84ff` / `#ff453a` / `#30d158` / `#ff9500` / `#34c759` / `#ff453a`），跨主题一致性保留。截图 `C-8-viz-{dark,light}.png` |
+| C-9 密集工具栏响应式 | PASS | 移动端 375px `--toolbar-min-h = "44px"`（触摸命中区达标），桌面端 1024px `--toolbar-min-h = "30px"`（密集布局保留）。截图 `C-9-toolbar-{mobile-375,desktop-1024}.png` |
+| TC-1 FOUC 回归 | PASS | 3 轮硬刷新，`beforePaint=dark` / `afterRender=dark` / `bodyBg=rgb(17,17,17)` |
+| TC-3 WCAG AA 回归 | PASS | 6 组文本对比度全部 ≥4.5:1（深色 body 16.275/button 5.169/muted 7.324，浅色 body 15.626/button 5.169/muted 5.742） |
+| 深色模式功能回归 | PASS | 4 步状态机（system_default → explicit_dark → explicit_light → system_restore），localStorage 持久化 + 系统跟随正确 |
+
+#### 全量验证
+
+| 测试套件 | 结果 |
+|----------|------|
+| Go 13 包（`go test -tags test ./... -short -timeout 300s`） | 全绿 |
+| Vitest（`npx vitest run`） | 832/832 PASS（41 files，v5.34 基线 826 + 新增 6）|
+| tsc（`npx tsc --noEmit`） | 0 错误 |
+| vite build | 成功（61 modules，535ms）|
+| test:stress（10 轮） | 10/10 PASS |
+
+#### 5 维度对抗审核
+
+5 份分维度报告齐全（`docs/review-v5.35-adversarial-security.md` / `-correctness.md` / `-performance.md` / `-test-coverage.md` / `-docs-ui-drift.md`），汇总去重后 **0 P0 / 0 P1 / 3 P2（均为已知技术债，非本阶段范围）**：
+
+- 安全 0/0/1（S-5-后续-1: 部署 CSP 时需后端注入真实 nonce，占位符为已知技术债）
+- 正确性 0/0/1（C-8-后续-1: ACTION_COLORS TS 常量与 CSS 变量双源维护，注释已约束）
+- 性能 0/0/0（nonce 属性不影响脚本执行时机，CSS 变量查找 O(1)，media query 仅视口变化时求值，构建产物体积增长 < 1%）
+- 测试覆盖 0/0/1（TC-后续-1: C-8 未单独测试 canvas 颜色镜像与 CSS 变量值一致性，人工核对）
+- 文档/UI 一致性 0/0/0（4 项闭合实现与登记一致，UI 无视觉差异，注释清晰）
+
+#### 文档同步
+
+CHANGELOG `[v5.35]` + AGENTS/CLAUDE V131 + 路线图 V70 + 主报告 `docs/review-v5.35-report.md` + 更新 v5.33 三份分维度报告标记 S-5/C-8/C-9/D-8 已闭合。PWA sw.js `CACHE_NAME` v5.33-pwa-20260724 → v5.35-pwa-20260724（index.html + app.css + 组件 TSX 变更）+ `web/src/pwa.test.ts` `currentVersion` 33 → 35（allowedPrefixes 覆盖 v5.31-v5.35）。
+
+详见 `docs/review-v5.35-report.md`。
+
 ## [v5.34] - 2026-07-24
 
 ### v5.33 P2 defer 收尾 + 真机浏览器测试 + 自动 commit

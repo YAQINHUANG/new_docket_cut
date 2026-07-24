@@ -500,7 +500,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
             style={{
               minHeight: 36, fontSize: 14, padding: "8px 16px",
               background: canceling ? "#5a1f1f" : "transparent",
-              color: canceling ? "#888" : "#ff453a",
+              color: canceling ? "var(--color-viz-fallback)" : "var(--color-viz-delete)",
               border: "1px solid var(--color-error)",
               borderRadius: 4,
               cursor: canceling ? "not-allowed" : "pointer",

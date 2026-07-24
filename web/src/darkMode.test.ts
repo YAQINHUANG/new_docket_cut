@@ -123,7 +123,7 @@ describe("深色模式 useTheme", () => {
   });
 
   it("DM-TC-5c: setPref('system') 清除 localStorage 并恢复跟随系统", async () => {
-    const mq = installMatchMedia(true); // 系统深色
+    installMatchMedia(true); // 系统深色（mq 不需引用，仅安装 mock）
     const { useTheme } = await import("./theme");
     const { result } = renderHook(() => useTheme());
     act(() => result.current.setPref("light")); // 先显式选浅色

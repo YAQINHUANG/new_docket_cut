@@ -184,17 +184,17 @@ vi.mock("./ClipToolbar", () => ({
     onSetTransformMode?: (mode: string) => void;
   }) => (
     <div data-testid="cliptoolbar-mock">
-      <button disabled={!hasClip} onClick={onSplit} style={{ minHeight: 30 }}>分割</button>
-      <button disabled={!hasClip} onClick={onDelete} style={{ minHeight: 30 }}>删除</button>
-      <button disabled={!hasClip} onClick={onMerge} style={{ minHeight: 30 }}>合并</button>
-      <button disabled={!hasClip} onClick={onCut} style={{ minHeight: 30 }}>剪切</button>
-      <button disabled={!hasClip} onClick={onCopy} style={{ minHeight: 30 }}>复制</button>
-      <button disabled={!hasClip} onClick={onPaste} style={{ minHeight: 30 }}>粘贴</button>
-      <button disabled={!hasClip} onClick={onDuplicate} style={{ minHeight: 30 }}>副本</button>
-      <button disabled={!hasClip} onClick={onFreeze} style={{ minHeight: 30 }}>❄ 定格</button>
-      <button disabled={!hasClip} onClick={onReplace} style={{ minHeight: 30 }}>替换</button>
-      <button disabled={!hasClip} onClick={() => onSetTransformMode?.(transformMode === 'scale' ? 'off' : 'scale')} style={{ minHeight: 30 }} aria-label="缩放模式">🔍 缩放</button>
-      <button disabled={!hasClip} onClick={() => onSetTransformMode?.(transformMode === 'rotate' ? 'off' : 'rotate')} style={{ minHeight: 30 }} aria-label="旋转模式">🔄 旋转</button>
+      <button disabled={!hasClip} onClick={onSplit} style={{ minHeight: "var(--toolbar-min-h)" }}>分割</button>
+      <button disabled={!hasClip} onClick={onDelete} style={{ minHeight: "var(--toolbar-min-h)" }}>删除</button>
+      <button disabled={!hasClip} onClick={onMerge} style={{ minHeight: "var(--toolbar-min-h)" }}>合并</button>
+      <button disabled={!hasClip} onClick={onCut} style={{ minHeight: "var(--toolbar-min-h)" }}>剪切</button>
+      <button disabled={!hasClip} onClick={onCopy} style={{ minHeight: "var(--toolbar-min-h)" }}>复制</button>
+      <button disabled={!hasClip} onClick={onPaste} style={{ minHeight: "var(--toolbar-min-h)" }}>粘贴</button>
+      <button disabled={!hasClip} onClick={onDuplicate} style={{ minHeight: "var(--toolbar-min-h)" }}>副本</button>
+      <button disabled={!hasClip} onClick={onFreeze} style={{ minHeight: "var(--toolbar-min-h)" }}>❄ 定格</button>
+      <button disabled={!hasClip} onClick={onReplace} style={{ minHeight: "var(--toolbar-min-h)" }}>替换</button>
+      <button disabled={!hasClip} onClick={() => onSetTransformMode?.(transformMode === 'scale' ? 'off' : 'scale')} style={{ minHeight: "var(--toolbar-min-h)" }} aria-label="缩放模式">🔍 缩放</button>
+      <button disabled={!hasClip} onClick={() => onSetTransformMode?.(transformMode === 'rotate' ? 'off' : 'rotate')} style={{ minHeight: "var(--toolbar-min-h)" }} aria-label="旋转模式">🔄 旋转</button>
     </div>
   ),
 }));
@@ -1500,8 +1500,9 @@ describe("EditorPage 审核修复 (O-18/O-22/O-08)", () => {
   beforeEach(() => { resetMocks(); });
 
   // issue8a: 跳转/磁吸/剪切按钮设置 minHeight 保证触摸目标达标
-  // 用户要求缩减到 2/3 尺寸，minHeight 从 44 改为 30
-  it("issue8a: 起点按钮 minHeight 为 30px(触摸目标达标)", async () => {
+  // v5.35 C-9: minHeight 改为 CSS 变量 var(--toolbar-min-h)
+  // 桌面端 :root 默认 30px，移动端 media query (max-width:768px) 覆盖为 44px
+  it("issue8a: 起点按钮 minHeight 为 var(--toolbar-min-h)(响应式触摸目标)", async () => {
     mockListClips.mockReset();
     mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
@@ -1509,28 +1510,28 @@ describe("EditorPage 审核修复 (O-18/O-22/O-08)", () => {
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
     const btn = screen.getByText(/开头/);
-    // React 把数字 30 渲染为 "30px"
-    expect(btn.style.minHeight).toBe("30px");
+    // jsdom 不解析 CSS 变量，style.minHeight 为变量名字符串
+    expect(btn.style.minHeight).toBe("var(--toolbar-min-h)");
   });
 
-  it("issue8a: 末尾按钮 minHeight 为 30px(触摸目标达标)", async () => {
+  it("issue8a: 末尾按钮 minHeight 为 var(--toolbar-min-h)(响应式触摸目标)", async () => {
     mockListClips.mockReset();
     mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
-    expect(screen.getByText(/结尾/).style.minHeight).toBe("30px");
+    expect(screen.getByText(/结尾/).style.minHeight).toBe("var(--toolbar-min-h)");
   });
 
-  it("issue8a: 剪切按钮 minHeight 为 30px(触摸目标达标)", async () => {
+  it("issue8a: 剪切按钮 minHeight 为 var(--toolbar-min-h)(响应式触摸目标)", async () => {
     mockListClips.mockReset();
     mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
-    expect(screen.getByText("剪切").style.minHeight).toBe("30px");
+    expect(screen.getByText("剪切").style.minHeight).toBe("var(--toolbar-min-h)");
   });
 
   // issue8b: 离线时 4 个跳转 handler 不修改 scrollSec(只读守卫)

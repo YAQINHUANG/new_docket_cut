@@ -655,18 +655,18 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
           onClick={refresh}
           disabled={loading}
           aria-label="刷新存储信息"
-          style={{ padding: "4px 8px", minHeight: 30, fontSize: 11, borderRadius: 4, border: "1px solid var(--color-border-2)", background: "var(--color-border)", color: "var(--color-text)", cursor: loading ? "wait" : "pointer" }}
+          style={{ padding: "4px 8px", minHeight: "var(--toolbar-min-h)", fontSize: 11, borderRadius: 4, border: "1px solid var(--color-border-2)", background: "var(--color-border)", color: "var(--color-text)", cursor: loading ? "wait" : "pointer" }}
         >
           {loading ? "刷新中…" : "刷新"}
         </button>
-        <span style={{ color: spaceWarning ? "#ff6b6b" : "#888" }}>
+        <span style={{ color: spaceWarning ? "var(--color-viz-warning-text)" : "var(--color-viz-fallback)" }}>
           磁盘剩余 {fmtPct(freeRatio)}{spaceWarning ? "（不足）" : ""}
         </span>
       </div>
 
       {/* v5.10: 紧急空间告警 */}
       {emergency && (
-        <div style={{ padding: "6px 8px", marginBottom: 8, background: "#3a1515", border: "1px solid #c4452b", borderRadius: 4, color: "#ff6b6b" }}>
+        <div style={{ padding: "6px 8px", marginBottom: 8, background: "#3a1515", border: "1px solid #c4452b", borderRadius: 4, color: "var(--color-viz-warning-text)" }}>
           剩余空间不足，已触发紧急清理模式。请释放磁盘空间或联系管理员调整 min_free_gb 配置。
         </div>
       )}
@@ -982,7 +982,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
           <div style={{ color: "#ddd", marginBottom: 8 }}>
             预计释放 <b style={{ color: "#ffb74d" }}>{fmtSize(cleanupEstimate.totalBytes)}</b>
             {cleanupEstimate.emergency && (
-              <span style={{ color: "#ff6b6b", marginLeft: 6 }}>（紧急模式：将清理全部导出文件）</span>
+              <span style={{ color: "var(--color-viz-warning-text)", marginLeft: 6 }}>（紧急模式：将清理全部导出文件）</span>
             )}
             ，将清理以下分类：
           </div>
@@ -1084,7 +1084,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
                 aria-label={confirmingId === o.id ? "再次点击确认清理" : "清理孤儿素材"}
                 style={{
                   padding: "4px 8px",
-                  minHeight: 30,
+                  minHeight: "var(--toolbar-min-h)",
                   fontSize: 11,
                   borderRadius: 4,
                   border: "1px solid var(--color-border-2)",

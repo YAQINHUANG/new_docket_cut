@@ -1731,7 +1731,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           <button
             onClick={handleFetchAISuggestion}
             disabled={!currentClip || !online || suggestionLoading || !!aiSuggestion}
-            style={{ marginLeft: "auto", fontSize: 12, padding: "0 8px", minHeight: 30, minWidth: 30, background: "rgba(0,0,0,0.4)", color: "var(--color-accent-text)", border: "1px solid var(--color-border-2)", borderRadius: 4, opacity: (!currentClip || !online || suggestionLoading || aiSuggestion) ? 0.4 : 1 }}
+            style={{ marginLeft: "auto", fontSize: 12, padding: "0 8px", minHeight: "var(--toolbar-min-h)", minWidth: "var(--toolbar-min-h)", background: "rgba(0,0,0,0.4)", color: "var(--color-accent-text)", border: "1px solid var(--color-border-2)", borderRadius: 4, opacity: (!currentClip || !online || suggestionLoading || aiSuggestion) ? 0.4 : 1 }}
             title={!online ? "离线模式不可用" : !currentClip ? "无当前片段" : aiSuggestion ? "已有建议，关闭后可重新获取" : "获取 AI 剪辑建议"}
             aria-label={suggestionLoading ? "AI建议加载中" : !online ? "离线模式不可用" : !currentClip ? "无当前片段" : aiSuggestion ? "已有建议" : "获取AI剪辑建议"}
           >
@@ -1897,12 +1897,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       />
       {/* O-18/O-22 跳剪辑点 + 首尾跳转 + O-06 磁吸开关 + O-08 剪切/跨项目粘贴 */}
       <div style={{ display: "flex", gap: 4, marginBottom: 6, flexWrap: "wrap" }}>
-        <button disabled={!currentClip} onClick={handleJumpStart} title="中线跳到时间线最开头(0秒)" style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }}>⏮ 开头</button>
-        <button disabled={!currentClip} onClick={handleJumpPrevCut} title="中线跳到当前片段的开头" style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }}>◀ 上一段</button>
-        <button disabled={!currentClip} onClick={handleJumpNextCut} title="中线跳到下一段的开头" style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }}>下一段 ▶</button>
-        <button disabled={!currentClip} onClick={handleJumpEnd} title="中线跳到时间线最末尾" style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }}>结尾 ⏭</button>
-        <button disabled={!currentClip} onClick={toggleSnap} style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }}>{snapEnabled ? "磁吸开" : "磁吸关"}</button>
-        <button disabled={!currentClip || !cutClipboard} onClick={handlePasteCrossProject} style={{ fontSize: 12, padding: "6px 8px", minHeight: 30 }} title="将剪贴板内容粘贴到其他项目">跨项目粘贴</button>
+        <button disabled={!currentClip} onClick={handleJumpStart} title="中线跳到时间线最开头(0秒)" style={{ fontSize: 12, padding: "6px 8px", minHeight: "var(--toolbar-min-h)" }}>⏮ 开头</button>
+        <button disabled={!currentClip} onClick={handleJumpPrevCut} title="中线跳到当前片段的开头" style={{ fontSize: 12, padding: "6px 8px", minHeight: "var(--toolbar-min-h)" }}>◀ 上一段</button>
+        <button disabled={!currentClip} onClick={handleJumpNextCut} title="中线跳到下一段的开头" style={{ fontSize: 12, padding: "6px 8px", minHeight: "var(--toolbar-min-h)" }}>下一段 ▶</button>
+        <button disabled={!currentClip} onClick={handleJumpEnd} title="中线跳到时间线最末尾" style={{ fontSize: 12, padding: "6px 8px", minHeight: "var(--toolbar-min-h)" }}>结尾 ⏭</button>
+        <button disabled={!currentClip} onClick={toggleSnap} style={{ fontSize: 12, padding: "6px 8px", minHeight: "var(--toolbar-min-h)" }}>{snapEnabled ? "磁吸开" : "磁吸关"}</button>
+        <button disabled={!currentClip || !cutClipboard} onClick={handlePasteCrossProject} style={{ fontSize: 12, padding: "6px 8px", minHeight: "var(--toolbar-min-h)" }} title="将剪贴板内容粘贴到其他项目">跨项目粘贴</button>
       </div>
       </div>
 
@@ -1926,19 +1926,19 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       />
       {/* 左移/右移片段 */}
       <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
-        <button disabled={!currentClip || currentGroupId !== 0} onClick={() => handleMove(-1)} style={{ minHeight: 30, padding: "6px 8px", fontSize: 12 }}>◀ 左移片段</button>
-        <button disabled={!currentClip || currentGroupId !== 0} onClick={() => handleMove(1)} style={{ minHeight: 30, padding: "6px 8px", fontSize: 12 }}>右移片段 ▶</button>
+        <button disabled={!currentClip || currentGroupId !== 0} onClick={() => handleMove(-1)} style={{ minHeight: "var(--toolbar-min-h)", padding: "6px 8px", fontSize: 12 }}>◀ 左移片段</button>
+        <button disabled={!currentClip || currentGroupId !== 0} onClick={() => handleMove(1)} style={{ minHeight: "var(--toolbar-min-h)", padding: "6px 8px", fontSize: 12 }}>右移片段 ▶</button>
       </div>
       {/* 多选模式 + 批量删除 */}
       <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
-        <button onClick={toggleMultiSelect} style={{ fontSize: 12, padding: "6px 8px", borderRadius: 4, border: "1px solid var(--color-border-2)", background: multiSelectMode ? "var(--color-accent-blue)" : "var(--color-border)", color: "var(--color-text)", cursor: "pointer", minHeight: 30 }}>
+        <button onClick={toggleMultiSelect} style={{ fontSize: 12, padding: "6px 8px", borderRadius: 4, border: "1px solid var(--color-border-2)", background: multiSelectMode ? "var(--color-accent-blue)" : "var(--color-border)", color: "var(--color-text)", cursor: "pointer", minHeight: "var(--toolbar-min-h)" }}>
           {multiSelectMode ? "退出多选" : "多选"}
         </button>
         {multiSelectMode && (
           <button
             disabled={selectedClipIds.size === 0}
             onClick={handleBatchDelete}
-            style={{ fontSize: 12, padding: "6px 8px", borderRadius: 4, border: "1px solid var(--color-border-2)", background: "var(--color-border)", color: "var(--color-text)", cursor: selectedClipIds.size === 0 ? "default" : "pointer", opacity: selectedClipIds.size === 0 ? 0.4 : 1, minHeight: 30 }}
+            style={{ fontSize: 12, padding: "6px 8px", borderRadius: 4, border: "1px solid var(--color-border-2)", background: "var(--color-border)", color: "var(--color-text)", cursor: selectedClipIds.size === 0 ? "default" : "pointer", opacity: selectedClipIds.size === 0 ? 0.4 : 1, minHeight: "var(--toolbar-min-h)" }}
           >
             批量删除 ({selectedClipIds.size})
           </button>
@@ -1995,7 +1995,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           <button
             onClick={handleGenerateAIPlan}
             disabled={!currentClip || generatingPlan}
-            style={{ fontSize: 12, padding: "6px 8px", borderRadius: 4, border: "1px solid var(--color-border-2)", background: generatingPlan ? "var(--color-border-2)" : "var(--color-border)", color: "var(--color-text)", cursor: (!currentClip || generatingPlan) ? "default" : "pointer", opacity: (!currentClip || generatingPlan) ? 0.6 : 1, minHeight: 30 }}
+            style={{ fontSize: 12, padding: "6px 8px", borderRadius: 4, border: "1px solid var(--color-border-2)", background: generatingPlan ? "var(--color-border-2)" : "var(--color-border)", color: "var(--color-text)", cursor: (!currentClip || generatingPlan) ? "default" : "pointer", opacity: (!currentClip || generatingPlan) ? 0.6 : 1, minHeight: "var(--toolbar-min-h)" }}
           >
             {generatingPlan ? "生成中..." : "✨ 生成 AI 计划"}
           </button>
@@ -2012,7 +2012,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         <button
           onClick={handleFetchAISuggestion}
           disabled={!currentClip || !online || suggestionLoading}
-          style={{ fontSize: 12, padding: "6px 8px", borderRadius: 4, border: "1px solid var(--color-border-2)", background: suggestionLoading ? "var(--color-border-2)" : "var(--color-border)", color: "var(--color-text)", cursor: (!currentClip || suggestionLoading) ? "default" : "pointer", opacity: (!currentClip || suggestionLoading) ? 0.6 : 1, minHeight: 30 }}
+          style={{ fontSize: 12, padding: "6px 8px", borderRadius: 4, border: "1px solid var(--color-border-2)", background: suggestionLoading ? "var(--color-border-2)" : "var(--color-border)", color: "var(--color-text)", cursor: (!currentClip || suggestionLoading) ? "default" : "pointer", opacity: (!currentClip || suggestionLoading) ? 0.6 : 1, minHeight: "var(--toolbar-min-h)" }}
         >
           {suggestionLoading ? "AI思考中…" : "💡 获取 AI 建议"}
         </button>

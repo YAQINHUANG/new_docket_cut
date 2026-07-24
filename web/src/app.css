@@ -25,6 +25,33 @@
   --color-success: #4ade80;
   --color-error: salmon;
   --color-warning: #ffb74d;
+
+  /* v5.35 C-8/D-8: 数据可视化色（跨主题一致——设计意图：确保数据可读性一致）
+     不在 [data-theme="light"] 中覆盖，深色/浅色模式使用相同值。
+     TS 常量（ACTION_COLORS / STATUS_COLOR 等）镜像这些变量供 canvas 使用。 */
+  --color-viz-split: #0a84ff;
+  --color-viz-delete: #ff453a;
+  --color-viz-merge: #30d158;
+  --color-viz-move: #ff9500;
+  --color-viz-duplicate: #bf5af2;
+  --color-viz-transform: #5ac8fa;
+  --color-viz-speed: #ffd60a;
+  --color-viz-volume: #ff375f;
+  --color-viz-freeze: #64d2ff;
+  --color-viz-reverse: #00875a;
+  --color-viz-batch-delete: #a02020;
+  --color-viz-fallback: #888;
+  --color-viz-mode-scale: #4a90d9;
+  --color-viz-mode-rotate: #e67e22;
+  --color-viz-status-ready: #34c759;
+  --color-viz-status-missing: #ff453a;
+  --color-viz-status-failed: #ffcc00;
+  --color-viz-status-pending: #8e8e93;
+  --color-viz-timeline-bg: #2c2c2e;
+  --color-viz-warning-text: #ff6b6b;
+
+  /* v5.35 C-9: 密集工具栏最小尺寸（桌面端 30px / 移动端 44px via media query） */
+  --toolbar-min-h: 30px;
 }
 
 [data-theme="light"] {
@@ -45,6 +72,14 @@
   --color-success: #15803d;
   --color-error: #dc2626;
   --color-warning: #b45309;
+  /* v5.35 C-8/D-8: 数据可视化色不在浅色模式覆盖——跨主题一致（设计意图） */
+}
+
+/* v5.35 C-9: 移动端密集工具栏响应式（≥44px 触摸命中区，对应需求 F-15 手机竖屏视口） */
+@media (max-width: 768px) {
+  :root {
+    --toolbar-min-h: 44px;
+  }
 }
 
 body { margin: 0; background: var(--color-bg); font-family: system-ui, sans-serif; color: var(--color-text); }

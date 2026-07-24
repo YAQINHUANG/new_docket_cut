@@ -21,15 +21,17 @@ export const ClipToolbar = memo(function ClipToolbar({
   transformMode?: TransformMode;
   onSetTransformMode?: (mode: TransformMode) => void;
 }) {
-  const btn = { minHeight: 30, fontSize: 12, padding: "4px 8px" } as const;
+  // v5.35 C-9: minHeight 使用 CSS 变量响应式（桌面端 30px / 移动端 44px via media query）
+  const btn = { minHeight: "var(--toolbar-min-h)", fontSize: 12, padding: "4px 8px" } as const;
+  // v5.35 C-8/D-8: 模式激活色镜像 --color-viz-mode-* 变量
   const activeBtnScale = {
     ...btn,
-    background: transformMode === 'scale' ? "#4a90d9" : undefined,
+    background: transformMode === 'scale' ? "var(--color-viz-mode-scale)" : undefined,
     color: transformMode === 'scale' ? "white" : undefined,
   };
   const activeBtnRotate = {
     ...btn,
-    background: transformMode === 'rotate' ? "#e67e22" : undefined,
+    background: transformMode === 'rotate' ? "var(--color-viz-mode-rotate)" : undefined,
     color: transformMode === 'rotate' ? "white" : undefined,
   };
   return (

@@ -29,6 +29,7 @@
 ### S-5: CSP 兼容性
 - **分析**: 内联脚本 `<script>` 在 index.html 中使用。若部署 CSP（Content-Security-Policy），需允许 `script-src 'unsafe-inline'` 或使用 nonce。当前项目无 CSP 头配置（Docker 部署未设置 CSP），不影响现有行为。
 - **结论**: ⚠️ P2 — 内联脚本与 CSP 不兼容。建议后续使用 nonce 或将主题初始化移至外部脚本。（与 v5.33 前的 PWA 内联脚本一致，非本次引入的新问题）
+- **v5.35 闭合**: ✅ 已闭合 — `web/index.html` 两个内联 script 添加 `nonce="csp-nonce-placeholder"` 属性（占位符，待后端部署 CSP 时注入真实 nonce）。详见 `docs/review-v5.35-report.md` §七。
 
 ## 汇总
 

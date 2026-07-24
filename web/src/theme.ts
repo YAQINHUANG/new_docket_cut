@@ -83,10 +83,9 @@ export function useTheme(): UseThemeResult {
       mq.addEventListener("change", handler);
       return () => mq.removeEventListener("change", handler);
     }
-    // @ts-expect-error 旧 API 兼容
+    // 旧 API 兼容（addListener/removeListener 已废弃但仍存在于部分 WebView）
     mq.addListener(handler);
     return () => {
-      // @ts-expect-error 旧 API 兼容
       mq.removeListener(handler);
     };
   }, [pref]);

@@ -537,7 +537,7 @@ export const ParamPanel = memo(function ParamPanel({
               : "#22c55e";
             return (
               <div style={{ display: "flex", flexDirection: "column", gap: 4, padding: "6px 8px", border: "1px dashed var(--color-border-2)", borderRadius: 4, background: "var(--color-surface)" }}>
-                <div style={{ fontSize: 12, color: "#ff9500", fontWeight: 600 }}>AI 建议</div>
+                <div style={{ fontSize: 12, color: "var(--color-viz-move)", fontWeight: 600 }}>AI 建议</div>
                 {localItems.map(({ it, idx }) => (
                   <div key={idx} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12 }}>
                     <span style={{ color: actionColor(it.action), minWidth: 40 }}>{actionLabel(it.action)}</span>

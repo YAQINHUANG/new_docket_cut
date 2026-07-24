@@ -101,7 +101,7 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey, 
       <div className="row">
         <h4>已导出 ({items.length})</h4>
         {err && <p role="status" aria-live="polite" style={{ color: "var(--color-error)", fontSize: 12 }}>{err}</p>}
-        <button style={{ marginLeft: "auto", color: confirmAll ? "#ff453a" : undefined }} onClick={onDeleteAllClick} title={confirmAll ? "再次点击确认删除全部导出文件" : "删除该项目的全部导出文件"}>{confirmAll ? "再次点击确认" : "全部删除"}</button>
+        <button style={{ marginLeft: "auto", color: confirmAll ? "var(--color-viz-delete)" : undefined }} onClick={onDeleteAllClick} title={confirmAll ? "再次点击确认删除全部导出文件" : "删除该项目的全部导出文件"}>{confirmAll ? "再次点击确认" : "全部删除"}</button>
       </div>
       {items.map((e) => {
         const params = parseExportParams(e.params);

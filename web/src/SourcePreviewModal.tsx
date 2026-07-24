@@ -284,7 +284,7 @@ export const SourcePreviewModal = memo(function SourcePreviewModal({
             style={{
               width: `${duration > 0 ? (currentTime / duration) * 100 : 0}%`,
               height: "100%",
-              background: "#0a84ff",
+              background: "var(--color-viz-split)",
               borderRadius: 3,
               position: "relative",
             }}
@@ -299,8 +299,8 @@ export const SourcePreviewModal = memo(function SourcePreviewModal({
                 height: 14,
                 background: "#fff",
                 borderRadius: "50%",
-                border: "2px solid #0a84ff",
-                boxShadow: "0 0 6px #0a84ff",
+                border: "2px solid var(--color-viz-split)",
+                boxShadow: "0 0 6px var(--color-viz-split)",
               }}
             />
           </div>

@@ -23,22 +23,27 @@ function actionLabel(type: string): string {
   return ACTION_LABELS[type] ?? type;
 }
 
-// 操作类型 → 时间轴点颜色映射
+// v5.35 C-8/D-8: 操作类型 → 时间轴点颜色映射
+// canvas 2D context 不支持 CSS 变量，因此保留 TS 常量作为 CSS 变量 --color-viz-* 的镜像。
+// 单一数据源：app.css 中 :root 定义的 --color-viz-* 与本常量值保持一致；
+// 跨主题一致性：深色/浅色模式使用相同值（app.css 不在 [data-theme="light"] 覆盖）。
+// 修改任一处时需同步另一处。DOM 元素应使用 var(--color-viz-*)，canvas 渲染使用本常量。
 const ACTION_COLORS: Record<string, string> = {
-  split: "#0a84ff",       // 蓝
-  delete: "#ff453a",      // 红
-  merge: "#30d158",       // 绿
-  move: "#ff9500",        // 橙
-  duplicate: "#bf5af2",   // 紫
-  transform: "#5ac8fa",   // 青
-  speed: "#ffd60a",       // 黄
-  volume: "#ff375f",      // 粉
-  freeze: "#64d2ff",      // 浅蓝
-  reverse: "#00875a",     // 深绿
-  batch_delete: "#a02020",// 深红
+  split: "#0a84ff",       // 蓝   (--color-viz-split)
+  delete: "#ff453a",      // 红   (--color-viz-delete)
+  merge: "#30d158",       // 绿   (--color-viz-merge)
+  move: "#ff9500",        // 橙   (--color-viz-move)
+  duplicate: "#bf5af2",   // 紫   (--color-viz-duplicate)
+  transform: "#5ac8fa",   // 青   (--color-viz-transform)
+  speed: "#ffd60a",       // 黄   (--color-viz-speed)
+  volume: "#ff375f",      // 粉   (--color-viz-volume)
+  freeze: "#64d2ff",      // 浅蓝 (--color-viz-freeze)
+  reverse: "#00875a",     // 深绿 (--color-viz-reverse)
+  batch_delete: "#a02020",// 深红 (--color-viz-batch-delete)
 };
 
 function actionColor(type: string): string {
+  // canvas fallback 与 --color-viz-fallback 镜像
   return ACTION_COLORS[type] ?? "#888";
 }
 
@@ -145,7 +150,7 @@ export const ActionSummaryPanel = memo(function ActionSummaryPanel({ projectId, 
     const H = 60;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    // 底色
+    // 底色（镜像 --color-viz-timeline-bg，canvas 不支持 CSS 变量）
     ctx.fillStyle = "#2c2c2e";
     ctx.fillRect(0, 0, W, H);
     if (!timeline || timeline.length === 0) {
@@ -178,6 +183,7 @@ export const ActionSummaryPanel = memo(function ActionSummaryPanel({ projectId, 
       ctx.fillRect(x - dotSize / 2, y - dotSize / 2, dotSize, dotSize);
     });
     // 时间刻度标签（阶段4 第三轮审核 修复 3）：0% / 25% / 50% / 75% / 100% 位置
+    // 颜色镜像 --color-viz-fallback，canvas 不支持 CSS 变量
     ctx.fillStyle = "#888";
     ctx.font = "10px sans-serif";
     const ticks = [0, 0.25, 0.5, 0.75, 1];
@@ -236,7 +242,7 @@ export const ActionSummaryPanel = memo(function ActionSummaryPanel({ projectId, 
       </div>
 
       {loading && <p style={{ color: "var(--color-text-muted)", fontSize: 13, margin: 0 }}>加载中...</p>}
-      {error && <p style={{ color: "#ff453a", fontSize: 13, margin: 0 }}>加载失败</p>}
+      {error && <p style={{ color: "var(--color-viz-delete)", fontSize: 13, margin: 0 }}>加载失败</p>}
 
       {!loading && !error && data && (
         <>
@@ -291,13 +297,13 @@ export const ActionSummaryPanel = memo(function ActionSummaryPanel({ projectId, 
       {/* AI 建议采纳率区块 (L-05) */}
       <div style={{ marginTop: 12, paddingTop: 8, borderTop: "1px solid var(--color-border)" }}>
         <div style={{ fontSize: 12, color: "var(--color-text-muted)", marginBottom: 4 }}>AI 建议采纳率</div>
-        {adoptionError && <p style={{ color: "#ff453a", fontSize: 12, margin: 0 }}>采纳率加载失败</p>}
+        {adoptionError && <p style={{ color: "var(--color-viz-delete)", fontSize: 12, margin: 0 }}>采纳率加载失败</p>}
         {!adoptionError && !adoption && <p style={{ color: "var(--color-text-muted)", fontSize: 12, margin: 0 }}>采纳率加载中...</p>}
         {!adoptionError && adoption && (
           <div style={{ fontSize: 12, display: "flex", flexWrap: "wrap", gap: 8 }}>
             <span>总建议数: <strong>{adoption.total}</strong></span>
-            <span style={{ color: "#30d158" }}>已采纳: <strong>{adoption.accepted}</strong></span>
-            <span style={{ color: "#ff453a" }}>已拒绝: <strong>{adoption.rejected}</strong></span>
+            <span style={{ color: "var(--color-viz-merge)" }}>已采纳: <strong>{adoption.accepted}</strong></span>
+            <span style={{ color: "var(--color-viz-delete)" }}>已拒绝: <strong>{adoption.rejected}</strong></span>
             <span style={{ color: "var(--color-text-muted)" }}>待处理: <strong>{adoption.pending}</strong></span>
             {/* 防 NaN：total=0 时后端兜底 rate=0，前端再防御避免 "NaN%" 渲染（P2-F3） */}
             <span>采纳率: <strong>{Math.round((Number.isFinite(adoption.rate) ? adoption.rate : 0) * 100)}%</strong></span>
@@ -311,7 +317,7 @@ export const ActionSummaryPanel = memo(function ActionSummaryPanel({ projectId, 
         {timelineLoading && <p style={{ color: "var(--color-text-muted)", fontSize: 12, margin: 0 }}>加载时间轴...</p>}
         {/* 时间轴加载失败 UI 反馈（阶段4 第三轮审核 修复 4） */}
         {!timelineLoading && timelineError && (
-          <div style={{ padding: 12, color: "#ff6b6b", fontSize: 12 }}>{timelineError}</div>
+          <div style={{ padding: 12, color: "var(--color-viz-warning-text)", fontSize: 12 }}>{timelineError}</div>
         )}
         {!timelineLoading && !timelineError && (
           <div ref={tlContainerRef} style={{ width: "100%", position: "relative" }}>

@@ -1,0 +1,155 @@
+{
+  "s5_csp_nonce": {
+    "status": "PASS",
+    "evidence": [
+      {
+        "src": "",
+        "nonce": "csp-nonce-placeholder",
+        "isInline": true,
+        "textPreview": "\n      (function () {\n        try {\n          var "
+      },
+      {
+        "src": "/assets/index-9jxsCq9q.js",
+        "nonce": "",
+        "isInline": false,
+        "textPreview": ""
+      },
+      {
+        "src": "",
+        "nonce": "csp-nonce-placeholder",
+        "isInline": true,
+        "textPreview": "\n      if ('serviceWorker' in navigator) {\n       "
+      }
+    ],
+    "inlineCount": 2,
+    "allHaveNonce": true
+  },
+  "c8_viz_colors": {
+    "status": "PASS",
+    "evidence": [],
+    "dark": {
+      "split": "#0a84ff",
+      "delete": "#ff453a",
+      "merge": "#30d158",
+      "move": "#ff9500",
+      "statusReady": "#34c759",
+      "statusMissing": "#ff453a"
+    },
+    "light": {
+      "split": "#0a84ff",
+      "delete": "#ff453a",
+      "merge": "#30d158",
+      "move": "#ff9500",
+      "statusReady": "#34c759",
+      "statusMissing": "#ff453a"
+    },
+    "allDefined": true,
+    "crossThemeEqual": true
+  },
+  "c9_toolbar_responsive": {
+    "status": "PASS",
+    "evidence": [],
+    "mobile": {
+      "viewport": "375px",
+      "toolbarMinH": "44px"
+    },
+    "desktop": {
+      "viewport": "1024px",
+      "toolbarMinH": "30px"
+    },
+    "mobilePass": true,
+    "desktopPass": true
+  },
+  "tc1_fouc": {
+    "status": "PASS",
+    "evidence": [
+      {
+        "round": 1,
+        "themeBeforePaint": "dark",
+        "themeAfterRender": "dark",
+        "bodyBg": "rgb(17, 17, 17)",
+        "screenshot": "TC-1-fouc-dark-1.png"
+      },
+      {
+        "round": 2,
+        "themeBeforePaint": "dark",
+        "themeAfterRender": "dark",
+        "bodyBg": "rgb(17, 17, 17)",
+        "screenshot": "TC-1-fouc-dark-2.png"
+      },
+      {
+        "round": 3,
+        "themeBeforePaint": "dark",
+        "themeAfterRender": "dark",
+        "bodyBg": "rgb(17, 17, 17)",
+        "screenshot": "TC-1-fouc-dark-3.png"
+      }
+    ]
+  },
+  "tc3_contrast": {
+    "status": "PASS",
+    "ratios": [
+      {
+        "name": "dark_body",
+        "fg": "#eee",
+        "bg": "#111",
+        "ratio": 16.275
+      },
+      {
+        "name": "dark_button",
+        "fg": "#fff",
+        "bg": "#2563eb",
+        "ratio": 5.169
+      },
+      {
+        "name": "dark_muted",
+        "fg": "#aaa",
+        "bg": "#1c1c1e",
+        "ratio": 7.324
+      },
+      {
+        "name": "light_body",
+        "fg": "#1c1c1e",
+        "bg": "#f5f5f7",
+        "ratio": 15.626
+      },
+      {
+        "name": "light_button",
+        "fg": "#fff",
+        "bg": "#2563eb",
+        "ratio": 5.169
+      },
+      {
+        "name": "light_muted",
+        "fg": "#666",
+        "bg": "#ffffff",
+        "ratio": 5.742
+      }
+    ]
+  },
+  "dark_mode": {
+    "status": "PASS",
+    "evidence": [
+      {
+        "step": "system_default",
+        "theme": "dark",
+        "stored": null
+      },
+      {
+        "step": "explicit_dark",
+        "theme": "dark",
+        "stored": "dark"
+      },
+      {
+        "step": "explicit_light",
+        "theme": "light",
+        "stored": "light"
+      },
+      {
+        "step": "system_restore",
+        "theme": "dark",
+        "stored": null
+      }
+    ]
+  }
+}

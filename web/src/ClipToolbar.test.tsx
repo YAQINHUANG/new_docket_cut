@@ -53,12 +53,13 @@ describe("ClipToolbar", () => {
     }
   });
 
-  // 用户要求按钮缩减到 2/3 尺寸：minHeight:30, fontSize:12, padding:"4px 8px"
-  it("所有按钮 minHeight=30px fontSize=12px（缩减到 2/3 尺寸）", () => {
+  // v5.35 C-9: minHeight 改为 CSS 变量 var(--toolbar-min-h)
+  // 桌面端 :root 默认 30px，移动端 media query (max-width:768px) 覆盖为 44px
+  it("所有按钮 minHeight=var(--toolbar-min-h) fontSize=12px（响应式触摸目标）", () => {
     render(<ClipToolbar hasClip={true} onSplit={() => {}} onDelete={() => {}} onReplace={() => {}} />);
     const buttons = screen.getAllByRole("button");
     for (const btn of buttons) {
-      expect(btn.style.minHeight).toBe("30px");
+      expect(btn.style.minHeight).toBe("var(--toolbar-min-h)");
       expect(btn.style.fontSize).toBe("12px");
     }
   });
@@ -72,17 +73,18 @@ describe("ClipToolbar", () => {
     expect(onSetTransformMode).toHaveBeenCalledWith("scale");
   });
 
+  // v5.35 C-8/D-8: 模式激活色改用 CSS 变量 var(--color-viz-mode-*)
   it("缩放模式激活时 🔍 按钮高亮（background 为强调色）", () => {
     render(<ClipToolbar hasClip={true} transformMode="scale" onSetTransformMode={() => {}} />);
     const btn = screen.getByRole("button", { name: /缩放模式/i });
-    expect(btn.style.background).toMatch(/#4a90d9|rgb\(74,\s*144,\s*217\)/);
+    expect(btn.style.background).toBe("var(--color-viz-mode-scale)");
     expect(btn.style.color).toBe("white");
   });
 
   it("旋转模式激活时 🔄 按钮高亮（background 为橙色）", () => {
     render(<ClipToolbar hasClip={true} transformMode="rotate" onSetTransformMode={() => {}} />);
     const btn = screen.getByRole("button", { name: /旋转模式/i });
-    expect(btn.style.background).toMatch(/#e67e22|rgb\(230,\s*126,\s*34\)/);
+    expect(btn.style.background).toBe("var(--color-viz-mode-rotate)");
     expect(btn.style.color).toBe("white");
   });
 
