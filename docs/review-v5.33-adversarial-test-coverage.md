@@ -51,11 +51,14 @@
 9. **Tab 可达**: tabindex 审计
 
 ### 未覆盖路径（P2 defer）⚠️
-1. **FOUC 内联脚本**: index.html 中的内联脚本未单元测试（需浏览器环境，jsdom 无法测试 `<head>` 内联脚本执行时序）
-2. **旧 Safari addListener API**: theme.ts 有降级路径但测试使用现代 API mock
-3. **颜色对比度 WCAG AA**: 未自动化测试对比度比值（需计算工具）
-4. **键盘导航全流程**: Tab 键遍历所有交互元素未端到端测试（jsdom 不模拟 Tab 键序列）
-5. **可点击 span 键盘可达性**: ProjectsPage/SourceBrowser 中 4 个 `onClick` span 未有键盘 handler 测试
+
+> **v5.34 闭合状态**：TC-1 / TC-2 / TC-3 三项 defer 已于 v5.34 通过真机浏览器测试全部闭合，详见 `docs/review-v5.34-report.md` 与 `docs/test-results-browser-v534/report-v534.json`。剩余 TC-4 / TC-5 为既有覆盖盲区非本次引入，保留登记。
+
+1. ~~**FOUC 内联脚本**: index.html 中的内联脚本未单元测试（需浏览器环境，jsdom 无法测试 `<head>` 内联脚本执行时序）~~ **[v5.34 已闭合 TC-1]** 真机浏览器 3 轮硬刷新验证 `document.documentElement.dataset.theme === "dark"` 在 DOMContentLoaded 即设置，首屏无白色闪烁，截图 `docs/test-results-browser-v534/TC-1-fouc-dark-{1,2,3}.png` 为证。
+2. **旧 Safari addListener API**: theme.ts 有降级路径但测试使用现代 API mock（既有盲区，非本次引入）
+3. ~~**颜色对比度 WCAG AA**: 未自动化测试对比度比值（需计算工具）~~ **[v5.34 已闭合 TC-3]** 真机浏览器 Playwright 脚本计算 8 组文本/背景对比度，深色模式 body 16.275 / button 5.169 / muted 7.324，浅色模式 body 15.626 / button 5.169 / muted 5.742，均 ≥4.5:1（WCAG AA 正常文本），边框为装饰性仅记录比值。
+4. ~~**键盘导航全流程**: Tab 键遍历所有交互元素未端到端测试（jsdom 不模拟 Tab 键序列）~~ **[v5.34 已闭合 TC-2]** 真机浏览器 30 次 Tab 正向遍历 + 5 次 Shift+Tab 反向遍历，所有交互元素（退出/新建/重命名/复制/删除按钮 + 新项目名输入框）可达，焦点可见 `:focus-visible` 轮廓 `rgb(37, 99, 235)`。
+5. **可点击 span 键盘可达性**: ProjectsPage/SourceBrowser 中 4 个 `onClick` span 未有键盘 handler 测试（既有盲区，非本次引入）
 
 ## 测试质量评估
 
@@ -77,6 +80,6 @@
 |--------|------|------|
 | P0     | 0    | 无测试覆盖阻断 |
 | P1     | 0    | 无高优先级覆盖缺失 |
-| P2     | 3    | FOUC 脚本/E2E 键盘导航/对比度自动化（需浏览器环境或外部工具） |
+| P2     | 3 → 0 (v5.34 闭合) | ~~TC-1 FOUC / TC-2 Tab 导航 / TC-3 对比度~~ → v5.34 真机浏览器测试全部 PASS，详见 `docs/review-v5.34-report.md`。剩余 2 项（旧 Safari API / 可点击 span 键盘可达性）为既有盲区非本次引入，保留登记。 |
 
-**结论**: v5.33 新增 13 个测试覆盖深色模式全路径和无障碍核心要求。测试 826/826 全绿。未覆盖路径均为需浏览器环境或外部工具的 P2 项。
+**结论**: v5.33 新增 13 个测试覆盖深色模式全路径和无障碍核心要求。测试 826/826 全绿。**v5.34 已闭合 3 项浏览器环境依赖的 P2 defer（TC-1/TC-2/TC-3）**，剩余 2 项为既有覆盖盲区。

@@ -7,6 +7,70 @@
 <!-- 否则 `DBExecForTest`/`DBQueryRowForTest` 不会编译，internal/api 包测试报 undefined。 -->
 <!-- 完整测试命令见 AGENTS.md §测试命令。 -->
 
+## [v5.34] - 2026-07-24
+
+### v5.33 P2 defer 收尾 + 真机浏览器测试 + 自动 commit
+
+**目标**：依据 `docs/agent-prompt-v5.34.md`，闭合 v5.33 登记的 3 项 P2 defer（TC-1 FOUC / TC-2 Tab 导航 / TC-3 WCAG AA 对比度），通过真机浏览器验证深色模式与无障碍功能，闭合 v5.33.1 程序性问题（spec 验收标准未验证即归档）。
+
+**工作流**：`codex-engineering-workflows` / `code-review-bugfix`（6 阶段）
+
+#### 阶段 1-2 范围确认 + 结构化审核
+
+读取 `docs/review-v5.33-adversarial-test-coverage.md`（TC-1/TC-2/TC-3 明细）+ `docs/review-v5.33-report.md` §7.1 + `docs/review-v5.33.1-report.md` §6（程序性问题）+ `web/src/theme.ts` + `web/index.html` + `web/src/app.css` + `web/src/SettingsPanel.tsx` 确认 defer 闭合标准。
+
+#### 阶段 3-4 分级与调试
+
+真机浏览器测试中未发现新问题（0 P0 / 0 P1 / 0 P2）。
+
+#### 阶段 5 回归修复 TDD
+
+无代码修复（纯测试任务，零新增产品功能）。
+
+#### 阶段 6 真机浏览器测试（4/4 PASS）
+
+新增 `web/scripts/browser-smoke-v534.mjs` Playwright + 本地 Chromium 真机浏览器测试脚本，测试结果存入 `docs/test-results-browser-v534/report-v534.json` + 12 张截图：
+
+| 用例 | 状态 | 证据 |
+|------|------|------|
+| TC-1 FOUC（深色模式无首屏闪烁）| PASS | 3 轮硬刷新，`dataset.theme === "dark"` 在 DOMContentLoaded 即设置，body 背景色 `rgb(17, 17, 17)`。截图 `TC-1-fouc-dark-{1,2,3}.png` |
+| TC-2 Tab 键导航 E2E | PASS | 30 步正向 Tab + 5 步反向 Shift+Tab，所有交互元素可达，`:focus-visible` 轮廓 `rgb(37, 99, 235)`。截图 `TC-2-tab-traversal.png` |
+| TC-3 WCAG AA 对比度 | PASS | 8 组对比度计算，6 组文本 ≥4.5:1（深色 body 16.275/button 5.169/muted 7.324，浅色 body 15.626/button 5.169/muted 5.742），2 组边框装饰性仅记录。截图 `TC-3-contrast-{dark,light}.png` |
+| 深色模式功能验证 | PASS | 6 步状态机：system_default → explicit_dark → dark_after_refresh → explicit_light → light_after_refresh → system_restore。localStorage 持久化 + 系统跟随正确。截图 `TC-dark-mode-{1~6}-*.png` |
+
+#### 全量验证
+
+| 测试套件 | 结果 |
+|----------|------|
+| Go 13 包（`go test -tags test ./... -short -timeout 300s`） | 全绿 |
+| Vitest（`npx vitest run`） | 826/826 PASS（40 files，与 v5.33 基线一致）|
+| tsc（`npx tsc --noEmit`） | 0 错误 |
+| vite build | 成功 |
+| test:stress（10 轮） | 10/10 PASS |
+
+#### 5 维度对抗审核
+
+5 份分维度报告齐全（`docs/review-v5.34-adversarial-security.md` / `-correctness.md` / `-performance.md` / `-test-coverage.md` / `-docs-ui-drift.md`），汇总去重后 **0 P0 / 0 P1 / 0 P2**：
+
+- 安全 0/0/0（测试脚本与生产代码隔离，无凭证硬编码，无信息泄露）
+- 正确性 0/0/0（3 项 defer 闭合标准达成，截图/JSON 报告为证）
+- 性能 0/0/0（无生产代码改动，性能零影响）
+- 测试覆盖 0/0/0（3 项 defer 全部闭合，证据充分）
+- 文档/UI 一致性 0/0/0（主报告登记 defer 闭合状态，v5.33 test-coverage 报告已更新，验收标准与实际验证对齐）
+
+#### 程序性问题闭合（v5.33.1）
+
+| 程序性问题 | 闭合方式 | 证据 |
+|-----------|---------|------|
+| spec 验收标准 A11Y-5 WCAG AA 实际未验证即归档 | TC-3 真机浏览器对比度计算 | 6 组文本 ≥4.5:1 |
+| spec 验收标准 A11Y-TC-3 Tab 导航实际未验证即归档 | TC-2 真机浏览器 Tab 遍历 | 30 元素可达 |
+
+#### 文档同步
+
+CHANGELOG `[v5.34]` + AGENTS/CLAUDE V130 + 路线图 V69 + 主报告 `docs/review-v5.34-report.md` + 更新 `docs/review-v5.33-adversarial-test-coverage.md` 标记 TC-1/TC-2/TC-3 已闭合。PWA sw.js `CACHE_NAME` 沿用 v5.33-pwa-20260724（v5.34 无生产代码改动，无 PWA 资源变更）。
+
+详见 `docs/review-v5.34-report.md`。
+
 ## [v5.33] - 2026-07-24
 
 ### UX 打磨第三批 — 深色模式 + 无障碍增强 + 5 维度对抗审核 + 真机测试

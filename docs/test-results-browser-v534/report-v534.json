@@ -1,0 +1,468 @@
+{
+  "tc1_fouc": {
+    "status": "PASS",
+    "evidence": [
+      {
+        "round": 1,
+        "themeBeforePaint": "dark",
+        "themeAfterRender": "dark",
+        "bodyBg": "rgb(17, 17, 17)",
+        "screenshot": "TC-1-fouc-dark-1.png"
+      },
+      {
+        "round": 2,
+        "themeBeforePaint": "dark",
+        "themeAfterRender": "dark",
+        "bodyBg": "rgb(17, 17, 17)",
+        "screenshot": "TC-1-fouc-dark-2.png"
+      },
+      {
+        "round": 3,
+        "themeBeforePaint": "dark",
+        "themeAfterRender": "dark",
+        "bodyBg": "rgb(17, 17, 17)",
+        "screenshot": "TC-1-fouc-dark-3.png"
+      }
+    ]
+  },
+  "tc2_tab": {
+    "status": "PASS",
+    "evidence": [],
+    "focusSequence": [
+      {
+        "step": 1,
+        "tag": "button",
+        "text": "退出",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 2,
+        "tag": "input",
+        "text": "新项目名",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 3,
+        "tag": "button",
+        "text": "新建",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 4,
+        "tag": "button",
+        "text": "重命名",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 5,
+        "tag": "button",
+        "text": "复制",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 6,
+        "tag": "button",
+        "text": "删除",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 7,
+        "tag": "button",
+        "text": "重命名",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 8,
+        "tag": "button",
+        "text": "复制",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 9,
+        "tag": "button",
+        "text": "删除",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 10,
+        "tag": "button",
+        "text": "重命名",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 11,
+        "tag": "button",
+        "text": "复制",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 12,
+        "tag": "button",
+        "text": "删除",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 13,
+        "tag": "button",
+        "text": "重命名",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 14,
+        "tag": "button",
+        "text": "复制",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 15,
+        "tag": "button",
+        "text": "删除",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 16,
+        "tag": "button",
+        "text": "重命名",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 17,
+        "tag": "button",
+        "text": "复制",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 18,
+        "tag": "button",
+        "text": "删除",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 19,
+        "tag": "button",
+        "text": "重命名",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 20,
+        "tag": "button",
+        "text": "复制",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 21,
+        "tag": "button",
+        "text": "删除",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 22,
+        "tag": "button",
+        "text": "重命名",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 23,
+        "tag": "button",
+        "text": "复制",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 24,
+        "tag": "button",
+        "text": "删除",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 25,
+        "tag": "button",
+        "text": "重命名",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 26,
+        "tag": "button",
+        "text": "复制",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 27,
+        "tag": "button",
+        "text": "删除",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 28,
+        "tag": "button",
+        "text": "重命名",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 29,
+        "tag": "button",
+        "text": "复制",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      },
+      {
+        "step": 30,
+        "tag": "button",
+        "text": "删除",
+        "ariaLabel": "",
+        "ariaPressed": "",
+        "tabindex": "",
+        "hasFocusVisible": true,
+        "outlineColor": "rgb(37, 99, 235)"
+      }
+    ],
+    "reverseSequence": [
+      {
+        "step": 1,
+        "tag": "button",
+        "text": "复制",
+        "ariaLabel": ""
+      },
+      {
+        "step": 2,
+        "tag": "button",
+        "text": "重命名",
+        "ariaLabel": ""
+      },
+      {
+        "step": 3,
+        "tag": "button",
+        "text": "删除",
+        "ariaLabel": ""
+      },
+      {
+        "step": 4,
+        "tag": "button",
+        "text": "复制",
+        "ariaLabel": ""
+      },
+      {
+        "step": 5,
+        "tag": "button",
+        "text": "重命名",
+        "ariaLabel": ""
+      }
+    ],
+    "reachableCount": 30,
+    "focusVisibleCount": 30
+  },
+  "tc3_contrast": {
+    "status": "PASS",
+    "ratios": [
+      {
+        "name": "dark_body",
+        "fg": "#eee",
+        "bg": "#111",
+        "ratio": 16.275
+      },
+      {
+        "name": "dark_button",
+        "fg": "#fff",
+        "bg": "#2563eb",
+        "ratio": 5.169
+      },
+      {
+        "name": "dark_muted",
+        "fg": "#aaa",
+        "bg": "#1c1c1e",
+        "ratio": 7.324
+      },
+      {
+        "name": "dark_border",
+        "fg": "#333",
+        "bg": "#111",
+        "ratio": 1.495
+      },
+      {
+        "name": "light_body",
+        "fg": "#1c1c1e",
+        "bg": "#f5f5f7",
+        "ratio": 15.626
+      },
+      {
+        "name": "light_button",
+        "fg": "#fff",
+        "bg": "#2563eb",
+        "ratio": 5.169
+      },
+      {
+        "name": "light_muted",
+        "fg": "#666",
+        "bg": "#ffffff",
+        "ratio": 5.742
+      },
+      {
+        "name": "light_border",
+        "fg": "#d1d1d6",
+        "bg": "#f5f5f7",
+        "ratio": 1.397
+      }
+    ],
+    "borderNote": [
+      {
+        "name": "dark_border",
+        "ratio": 1.495,
+        "classification": "decorative"
+      },
+      {
+        "name": "light_border",
+        "ratio": 1.397,
+        "classification": "decorative"
+      }
+    ]
+  },
+  "dark_mode": {
+    "status": "PASS",
+    "evidence": [
+      {
+        "step": "system_default",
+        "theme": "dark",
+        "stored": null
+      },
+      {
+        "step": "explicit_dark",
+        "theme": "dark",
+        "stored": "dark"
+      },
+      {
+        "step": "dark_after_refresh",
+        "theme": "dark",
+        "stored": "dark"
+      },
+      {
+        "step": "explicit_light",
+        "theme": "light",
+        "stored": "light"
+      },
+      {
+        "step": "light_after_refresh",
+        "theme": "light",
+        "stored": "light"
+      },
+      {
+        "step": "system_restore",
+        "theme": "dark",
+        "stored": null
+      }
+    ]
+  }
+}
