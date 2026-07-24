@@ -1,0 +1,28 @@
+{
+  "timestamp": "2026-07-24T13:50:41.074Z",
+  "baseline": "v5.35 (26467fe)",
+  "reviewVersion": "v5.35.1",
+  "results": {
+    "coldLoad": {
+      "ttfb": 25,
+      "domInteractive": 92,
+      "domContentLoaded": 126,
+      "loadComplete": 127,
+      "fcp": 324,
+      "transferSizeKB": null
+    },
+    "themeSwitch": {
+      "samples": 1,
+      "times": [
+        2.5
+      ],
+      "avg": 2.5,
+      "max": 2.5
+    },
+    "memory": {
+      "usedJSMB": "2.33",
+      "totalJSMB": "3.57",
+      "limitMB": "4192"
+    }
+  }
+}
