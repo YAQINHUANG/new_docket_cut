@@ -7,6 +7,75 @@
 <!-- 否则 `DBExecForTest`/`DBQueryRowForTest` 不会编译，internal/api 包测试报 undefined。 -->
 <!-- 完整测试命令见 AGENTS.md §测试命令。 -->
 
+## [v5.33] - 2026-07-24
+
+### UX 打磨第三批 — 深色模式 + 无障碍增强 + 5 维度对抗审核 + 真机测试
+
+**目标**：依据 `docs/agent-prompt-v5.33.md`（方向 E 第三批：深色模式 + 无障碍增强），从「功能完整」迈向「体验完整」，实现 CSS 变量主题切换 + 用户偏好持久化 + 系统偏好跟随（prefers-color-scheme），以及 ARIA 标签补全 + 触摸命中区审计（≥44pt）+ 键盘导航支持。
+
+**工作流**：`codex-engineering-workflows` / `feature-addition`（主工作流，TDD RED→GREEN→REFACTOR）
+
+#### 阶段 1 spec-driven-development — 规范文档
+
+- 新增 `docs/superpowers/specs/2026-07-23-v5.33-darkmode-a11y.md`：功能需求（深色模式 CSS 变量体系 + 切换 toggle + 持久化 + 系统跟随）+ 非功能需求（ARIA 补全清单 + 触摸命中区审计标准 ≥44pt）+ 验收标准（9 项测试用例）+ 非目标 + 影响范围
+
+#### 阶段 2 TDD RED — 失败测试编写
+
+- 新增 `web/src/darkMode.test.ts`：7 项测试覆盖主题初始化、切换、持久化、系统跟随、CSS 变量体系
+- 新增 `web/src/a11y.test.tsx`：6 项测试覆盖触摸命中区、焦点样式、ARIA 标签、Tab 可达
+
+#### 阶段 3 TDD GREEN — 功能实现
+
+**A 深色模式实现**：
+
+- 新增 `web/src/theme.ts`：`useTheme` hook 实现 — `ThemePref = "system" | "light" | "dark"` 三态，localStorage 持久化（"theme" 键），系统跟随（matchMedia `(prefers-color-scheme: dark)` change 监听，仅 system 模式下跟随），旧 Safari `addListener` 降级，localStorage 禁用 try-catch 静默降级
+- 修改 `web/index.html`：内联主题初始化脚本（`<head>` 内 `<script>` 读取 localStorage + matchMedia → `document.documentElement.dataset.theme`），避免 FOUC 首屏闪烁
+- 修改 `web/src/app.css`：抽取 CSS 变量体系（`--color-bg` / `--color-surface` / `--color-text` / `--color-border` / `--color-accent` / `--color-success` / `--color-error` / `--color-warning` 等 14 个变量），`:root` + `[data-theme="dark"]` 默认深色（向后兼容），`[data-theme="light"]` 覆盖浅色
+- 新增 `web/src/SettingsPanel.tsx` ThemeToggle 组件：三态按钮组（深色/浅色/跟随系统），触摸命中区 ≥44pt，aria-label + aria-pressed
+- 修改 13 个核心组件内联硬编码颜色为 CSS 变量：EditorPage / ParamPanel / PreviewPlayer / ExportPage / SourceBrowser / SourceLibrary / ExportedList / ActionSummaryPanel / AISuggestionBubble / OfflineBanner / ProjectsPage / ErrorBoundary / DiskAlertBanner
+
+**B 无障碍增强**：
+
+- `web/src/app.css` 新增全局 `button { min-height: 44px; min-width: 44px; }` 规则（移动端触摸命中区 ≥44pt）
+- `web/src/app.css` 新增 `:focus-visible` 全局样式（`outline: 2px solid var(--color-accent); outline-offset: 2px`，键盘导航焦点可见，鼠标点击不显示）
+- `web/src/SettingsPanel.tsx` ThemeToggle 三态按钮均有 aria-label + aria-pressed
+
+#### 阶段 4 TDD REFACTOR — 代码精简
+
+- 提取 `useTheme` hook 统一主题管理逻辑（readStoredPref / storedToPref / resolveTheme / applyTheme helper）
+- CSS 变量命名统一（`--color-*` 体系）
+- 全局 button 44px 规则替代逐组件设置
+
+#### 阶段 5 全量验证
+
+| 测试套件 | 结果 |
+|----------|------|
+| Go 13 包（`go test -tags test ./... -short`） | 全绿 |
+| Vitest（`npx vitest run`） | 826/826 PASS（40 files，基线 813 + 新增 13） |
+| tsc（`npx tsc --noEmit`） | 0 错误 |
+| vite build | 成功 |
+| test:stress（10 轮） | 10/10 PASS |
+
+#### 阶段 6 5 维度对抗审核
+
+5 份分维度报告齐全（`docs/review-v5.33-adversarial-security.md` / `-correctness.md` / `-performance.md` / `-test-coverage.md` / `-docs-ui-drift.md`），汇总去重后 **0 P0 / 0 P1 / 7 P2（均为可接受现状或需外部工具，非阻断）**：
+
+- 安全 0/0/1（S-5 内联脚本与 CSP 不兼容 — 既有问题，非本次引入）
+- 正确性 0/0/2（C-8 残留硬编码色为设计意图 + C-9 密集工具栏按钮 30px 桌面端场景可接受）
+- 性能 0/0/0（CSS 变量切换仅重绘不重排，初始化脚本 <1ms，构建产物增量 ~3 kB）
+- 测试覆盖 0/0/3（FOUC 脚本/E2E 键盘导航/对比度自动化 — 需浏览器环境或外部工具）
+- 文档/UI 一致性 0/0/1（D-8 数据可视化色可变量化 — 设计意图保留，非遗漏）
+
+#### 阶段 7 Docker 真机冒烟 9/9 PASS（步骤 10 BLOCKED — Windows 无 bash）
+
+login OK (HTTP 200) / 创建项目 (id=100) / POST ai-plans/generate 202 (id=27, status=generating) / GET ai-plans/:pid status=generating / Cache-Control `no-store, no-cache, must-revalidate` / cleanup-ai-plans `{"deleted":0}` / 第 2 次 cleanup `{"deleted":0}` / export cancel 404 / health `{"ok":true}`。verify 脚本 BLOCKED（Windows 平台无 bash，与历次 v5.25~v5.32 一致）。
+
+#### 阶段 8 文档同步
+
+CHANGELOG `[v5.33]` + AGENTS/CLAUDE V129 + 路线图 V68 + 主报告 `docs/review-v5.33-report.md` + PWA sw.js `CACHE_NAME` v5.30-pwa-20260723 → v5.33-pwa-20260724 + pwa.test.ts `currentVersion` 30 → 33（动态生成 allowedPrefixes 自动覆盖 v5.29-v5.33）。
+
+详见 `docs/review-v5.33-report.md`。
+
 ## [v5.32] - 2026-07-23
 
 ### v5.31 P2 defer 收尾 — test:stress 脚本修复 + 文档漂移修正 + 5 维度对抗审核 + 真机测试

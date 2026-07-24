@@ -282,11 +282,11 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
           const parent = lastSep > 0 ? currentPath.substring(0, lastSep) : "";
           if (!isCurrentRoot && parent) setCurrentPath(parent);
         }} disabled={isCurrentRoot} title={isCurrentRoot ? "已是根目录" : "返回上级目录"} style={{ fontSize: 12, padding: "6px 8px", minHeight: 30, opacity: isCurrentRoot ? 0.4 : 1 }}>← 上级</button>
-        <span onClick={() => setShowRoots(!showRoots)} style={{ marginLeft: 6, color: "#aaa", overflow: "hidden", textOverflow: "ellipsis", fontSize: 11, flex: 1, cursor: "pointer" }} title="点击切换根目录">
-          {currentPath || "加载中..."} {roots.length > 1 && <span style={{ color: "#4a90d9" }}>▾</span>}
+        <span onClick={() => setShowRoots(!showRoots)} style={{ marginLeft: 6, color: "var(--color-text-muted)", overflow: "hidden", textOverflow: "ellipsis", fontSize: 11, flex: 1, cursor: "pointer" }} title="点击切换根目录">
+          {currentPath || "加载中..."} {roots.length > 1 && <span style={{ color: "var(--color-accent-blue)" }}>▾</span>}
         </span>
         {showRoots && roots.length > 0 && (
-          <div style={{ position: "absolute", top: 36, left: 30, background: "#2a2a2a", border: "1px solid #444", borderRadius: 4, padding: 4, zIndex: 10, maxHeight: 200, overflowY: "auto" }}>
+          <div style={{ position: "absolute", top: 36, left: 30, background: "var(--color-surface-3)", border: "1px solid var(--color-border-2)", borderRadius: 4, padding: 4, zIndex: 10, maxHeight: 200, overflowY: "auto" }}>
             {roots.map((r) => (
               <div key={r.path} onClick={() => { setCurrentPath(r.path); setShowRoots(false); }} style={{ padding: "6px 10px", cursor: "pointer", fontSize: 12, borderRadius: 3, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: 250 }}>
                 📁 {r.name}
@@ -330,10 +330,10 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
       </div>
       {uploading && (
         <div style={{ marginBottom: 8 }}>
-          <div style={{ background: "#333", height: 4, borderRadius: 2, overflow: "hidden" }}>
-            <div style={{ background: "#0a84ff", height: "100%", width: `${uploadPct}%`, transition: "width 0.2s" }} />
+          <div style={{ background: "var(--color-border)", height: 4, borderRadius: 2, overflow: "hidden" }}>
+            <div style={{ background: "var(--color-accent-blue)", height: "100%", width: `${uploadPct}%`, transition: "width 0.2s" }} />
           </div>
-          <span style={{ fontSize: 11, color: "#888" }}>上传中 {uploadPct}%</span>
+          <span style={{ fontSize: 11, color: "var(--color-text-muted)" }}>上传中 {uploadPct}%</span>
         </div>
       )}
       {/* v2.8 切片93 O-19: 搜索框 + 排序下拉（fontSize=16 防 iOS Safari 聚焦缩放） */}
@@ -384,7 +384,7 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
           return (
             <div key={e.path} className="list-item row" style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px", opacity: 0.95 }}>
               {/* 缩略图区 */}
-              <div style={{ position: "relative", width: 64, height: 48, flexShrink: 0, borderRadius: 4, overflow: "hidden", background: "#000" }}>
+              <div style={{ position: "relative", width: 64, height: 48, flexShrink: 0, borderRadius: 4, overflow: "hidden", background: "var(--color-bg)" }}>
                 {isVid ? (
                   <>
                     <img
@@ -399,12 +399,12 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
                 ) : (
                   <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 22 }}>📄</div>
                 )}
-                {dur && <span style={{ position: "absolute", bottom: 2, right: 2, background: "rgba(0,0,0,0.7)", color: "#fff", fontSize: 9, padding: "1px 4px", borderRadius: 2 }}>{dur}</span>}
+                {dur && <span style={{ position: "absolute", bottom: 2, right: 2, background: "rgba(0,0,0,0.7)", color: "var(--color-accent-text)", fontSize: 9, padding: "1px 4px", borderRadius: 2 }}>{dur}</span>}
               </div>
               {/* 信息区 */}
               <div style={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
-                <div style={{ fontSize: 12, color: "#eee", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{e.name}</div>
-                <div style={{ fontSize: 10, color: "#888", marginTop: 2 }}>
+                <div style={{ fontSize: 12, color: "var(--color-text)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{e.name}</div>
+                <div style={{ fontSize: 10, color: "var(--color-text-muted)", marginTop: 2 }}>
                   {dims && <span>{dims} </span>}
                   {fps && <span>· {fps} </span>}
                   {codec && <span>· {codec} </span>}

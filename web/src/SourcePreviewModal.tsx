@@ -13,7 +13,7 @@ const btnStyle: React.CSSProperties = {
   minWidth: 44,
   border: "none",
   background: "transparent",
-  color: "#fff",
+  color: "var(--color-accent-text)",
   fontSize: 18,
   cursor: "pointer",
   padding: "0 8px",
@@ -190,7 +190,7 @@ export const SourcePreviewModal = memo(function SourcePreviewModal({
           alignItems: "center",
           gap: 12,
           background: "rgba(0,0,0,0.7)",
-          color: "#fff",
+          color: "var(--color-accent-text)",
           zIndex: 2,
         }}
       >
@@ -209,7 +209,7 @@ export const SourcePreviewModal = memo(function SourcePreviewModal({
             minWidth: 44,
             border: "none",
             background: "transparent",
-            color: "#fff",
+            color: "var(--color-accent-text)",
             fontSize: 22,
             cursor: "pointer",
             borderRadius: "50%",
@@ -237,7 +237,7 @@ export const SourcePreviewModal = memo(function SourcePreviewModal({
         style={{
           maxWidth: "100vw",
           maxHeight: "80vh",
-          background: "#000",
+          background: "var(--color-bg)",
           borderRadius: 8,
         }}
       />
@@ -312,7 +312,7 @@ export const SourcePreviewModal = memo(function SourcePreviewModal({
             display: "flex",
             alignItems: "center",
             gap: 8,
-            color: "#fff",
+            color: "var(--color-accent-text)",
             fontSize: 12,
             fontFamily: "monospace",
           }}

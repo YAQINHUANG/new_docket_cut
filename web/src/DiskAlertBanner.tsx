@@ -79,7 +79,7 @@ export const DiskAlertBanner = memo(function DiskAlertBanner({ low, freePercent,
       data-testid="disk-alert-banner"
       style={{
         background: "#d4a017",
-        color: "#1a1a1a",
+        color: "var(--color-surface-2)",
         padding: "8px 12px",
         fontSize: 12,
         display: "flex",
@@ -102,7 +102,7 @@ export const DiskAlertBanner = memo(function DiskAlertBanner({ low, freePercent,
           borderRadius: 4,
           border: "1px solid #6a4a0a",
           background: "#fff",
-          color: "#1a1a1a",
+          color: "var(--color-surface-2)",
           cursor: "pointer",
           fontWeight: 600,
         }}
@@ -120,7 +120,7 @@ export const DiskAlertBanner = memo(function DiskAlertBanner({ low, freePercent,
           borderRadius: 4,
           border: "1px solid #6a4a0a",
           background: "transparent",
-          color: "#1a1a1a",
+          color: "var(--color-surface-2)",
           cursor: "pointer",
         }}
       >

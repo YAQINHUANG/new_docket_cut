@@ -542,7 +542,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       style={{
         position: "relative",
         overflow: "hidden",
-        background: "#000",
+        background: "var(--color-bg)",
         borderRadius: 8,
         touchAction: "none",
         width: "100%",
@@ -552,7 +552,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       }}
     >
       {transformMode !== 'off' && (
-        <div style={{ position: "absolute", top: 4, left: 4, background: transformMode === 'scale' ? "#4a90d9" : "#e67e22", color: "white", fontSize: 11, padding: "2px 6px", borderRadius: 3, pointerEvents: "none", zIndex: 5 }}>
+        <div style={{ position: "absolute", top: 4, left: 4, background: transformMode === 'scale' ? "#4a90d9" : "#e67e22", color: "var(--color-accent-text)", fontSize: 11, padding: "2px 6px", borderRadius: 3, pointerEvents: "none", zIndex: 5 }}>
           {transformMode === 'scale' ? "🔍 缩放模式" : "🔄 旋转模式"}
         </div>
       )}
@@ -607,7 +607,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
           right: 0,
           padding: "4px 8px",
           background: "rgba(0,0,0,0.6)",
-          color: "#fff",
+          color: "var(--color-accent-text)",
           fontSize: 14,
           fontFamily: "monospace",
           zIndex: 2,
@@ -649,7 +649,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
             style={{
               width: `${total > 0 ? (currentSec / total) * 100 : 0}%`,
               height: "100%",
-              background: "#0a84ff",
+              background: "var(--color-accent-blue)",
               borderRadius: 3,
               position: "relative",
             }}
@@ -662,10 +662,10 @@ export const PreviewPlayer = memo(function PreviewPlayer({
                 top: -3,
                 width: 14,
                 height: 14,
-                background: "#fff",
+                background: "var(--color-surface)",
                 borderRadius: "50%",
-                border: "2px solid #0a84ff",
-                boxShadow: "0 0 6px #0a84ff",
+                border: "2px solid var(--color-accent-blue)",
+                boxShadow: "0 0 6px var(--color-accent-blue)",
               }}
             />
           </div>
@@ -689,7 +689,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
           background: "rgba(0,0,0,0.5)",
           border: "none",
           borderRadius: 4,
-          color: "#fff",
+          color: "var(--color-accent-text)",
           cursor: "pointer",
           zIndex: 4,
         }}

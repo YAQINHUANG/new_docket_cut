@@ -1,11 +1,13 @@
 import { useState, memo } from "react";
 import { setApiBase } from "./api";
 import { isNativePlatform, setNativePref, removeNativePref } from "./native";
+import { useTheme, type ThemePref } from "./theme";
 
 // 后端地址设置面板（v1.5 切片51）
 // 用于 L-11 原生壳跨域场景：用户配置后端 base URL 后，所有 fetch/WS/媒体 URL 拼接该地址
 // 默认空字符串保持 PWA 同源行为，无需配置
 // v1.7 切片56 修复：P1-SEC-2 原生壳强制 https / P2-SEC-1 日志脱敏 / P2-PERF-6 validate 外提
+// v5.33：新增主题切换三态（深色/浅色/跟随系统）+ 内联配色变量化
 
 // P2-PERF-6: validate 外提到组件外，避免每次 re-render 重建函数
 // P1-SEC-2: 原生壳强制 https（http 明文在原生 WebView 中易被中间人攻击）
@@ -25,6 +27,38 @@ function validateApiBase(url: string): string {
 // P2-SEC-1: 日志脱敏，仅记录错误类型避免泄露 apiBase 值
 function sanitizeError(e: unknown): string {
   return e instanceof Error ? e.name : typeof e;
+}
+
+// v5.33 主题切换三态按钮组
+function ThemeToggle() {
+  const { pref, setPref } = useTheme();
+  // 触摸命中区 ≥44pt
+  const touchStyle: React.CSSProperties = { minHeight: 44, minWidth: 44, padding: "8px 12px", flex: 1, borderRadius: 6, fontSize: 14, border: "none" };
+  const options: { value: ThemePref; label: string }[] = [
+    { value: "dark", label: "深色" },
+    { value: "light", label: "浅色" },
+    { value: "system", label: "跟随系统" },
+  ];
+  return (
+    <div style={{ display: "flex", gap: 8 }}>
+      {options.map((opt) => (
+        <button
+          key={opt.value}
+          type="button"
+          onClick={() => setPref(opt.value)}
+          aria-label={opt.label}
+          aria-pressed={pref === opt.value}
+          style={{
+            ...touchStyle,
+            background: pref === opt.value ? "var(--color-accent)" : "var(--color-muted)",
+            color: pref === opt.value ? "var(--color-accent-text)" : "var(--color-muted-text)",
+          }}
+        >
+          {opt.label}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 function SettingsPanelBase() {
@@ -60,22 +94,25 @@ function SettingsPanelBase() {
   const touchStyle: React.CSSProperties = { minHeight: 44, padding: "8px 16px" };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: 12, border: "1px solid #333", borderRadius: 8, background: "#1a1a1a", color: "#eee" }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: 12, border: "1px solid var(--color-border)", borderRadius: 8, background: "var(--color-surface-2)", color: "var(--color-text)" }}>
       <h3 style={{ margin: 0, fontSize: 14 }}>后端地址设置</h3>
-      {configured && <p style={{ margin: 0, color: "#4ade80", fontSize: 12 }}>后端地址已配置</p>}
+      {configured && <p style={{ margin: 0, color: "var(--color-success)", fontSize: 12 }}>后端地址已配置</p>}
       <input
         type="text"
         maxLength={2000}
         value={value}
         onChange={(e) => setValue(e.target.value)}
         placeholder="https://nas.tail-xxxx.ts.net:8080"
-        style={{ ...touchStyle, background: "#000", color: "#eee", border: "1px solid #444", borderRadius: 6, fontSize: 14 }}
+        style={{ ...touchStyle, background: "var(--color-bg)", color: "var(--color-text)", border: "1px solid var(--color-border-2)", borderRadius: 6, fontSize: 14 }}
       />
-      {error && <p style={{ margin: 0, color: "salmon", fontSize: 12 }}>{error}</p>}
+      {error && <p style={{ margin: 0, color: "var(--color-error)", fontSize: 12 }}>{error}</p>}
       <div style={{ display: "flex", gap: 8 }}>
-        <button onClick={save} style={{ ...touchStyle, flex: 1, background: "#2563eb", color: "#fff", border: "none", borderRadius: 6, fontSize: 14 }}>保存</button>
-        <button onClick={clear} style={{ ...touchStyle, flex: 1, background: "#374151", color: "#eee", border: "none", borderRadius: 6, fontSize: 14 }}>清除</button>
+        <button onClick={save} style={{ ...touchStyle, flex: 1, background: "var(--color-accent)", color: "var(--color-accent-text)", border: "none", borderRadius: 6, fontSize: 14 }}>保存</button>
+        <button onClick={clear} style={{ ...touchStyle, flex: 1, background: "var(--color-muted)", color: "var(--color-muted-text)", border: "none", borderRadius: 6, fontSize: 14 }}>清除</button>
       </div>
+      {/* v5.33 主题切换 */}
+      <h3 style={{ margin: "8px 0 0", fontSize: 14 }}>主题</h3>
+      <ThemeToggle />
     </div>
   );
 }

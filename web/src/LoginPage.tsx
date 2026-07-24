@@ -39,7 +39,7 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
         <button
           onClick={() => setShowSettings((s) => !s)}
           aria-label="设置"
-          style={{ minHeight: 44, minWidth: 44, background: "transparent", border: "1px solid #333", borderRadius: 8, color: "#eee", fontSize: 18, cursor: "pointer" }}
+          style={{ minHeight: 44, minWidth: 44, background: "transparent", border: "1px solid var(--color-border)", borderRadius: 8, color: "var(--color-text)", fontSize: 18, cursor: "pointer" }}
         >
           ⚙
         </button>
@@ -56,7 +56,7 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
         onKeyDown={(e) => e.key === "Enter" && submit()} />
       <div style={{ height: 12 }} />
       <button onClick={submit} disabled={loading}>{loading ? "登录中..." : "登录"}</button>
-      {err && <p style={{ color: "salmon" }}>{err}</p>}
+      {err && <p style={{ color: "var(--color-error)" }}>{err}</p>}
     </div>
   );
 }

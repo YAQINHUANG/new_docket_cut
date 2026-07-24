@@ -58,9 +58,9 @@ const btnStyle: React.CSSProperties = {
   minHeight: 44,
   cursor: "pointer",
   borderRadius: 4,
-  border: "1px solid #555",
-  background: "#333",
-  color: "#eee",
+  border: "1px solid var(--color-border-2)",
+  background: "var(--color-border)",
+  color: "var(--color-text)",
 };
 
 const inputStyle: React.CSSProperties = {
@@ -68,14 +68,14 @@ const inputStyle: React.CSSProperties = {
   padding: "3px 6px",
   fontSize: 16,
   borderRadius: 4,
-  border: "1px solid #555",
-  background: "#222",
-  color: "#eee",
+  border: "1px solid var(--color-border-2)",
+  background: "var(--color-surface-2)",
+  color: "var(--color-text)",
 };
 
 const labelStyle: React.CSSProperties = {
   fontSize: 12,
-  color: "#aaa",
+  color: "var(--color-text-muted)",
   marginRight: 4,
 };
 
@@ -87,18 +87,18 @@ const kfBtnStyle: React.CSSProperties = {
   minHeight: 44,
   cursor: "pointer",
   borderRadius: 3,
-  border: "1px solid #555",
-  background: "#333",
-  color: "#eee",
+  border: "1px solid var(--color-border-2)",
+  background: "var(--color-border)",
+  color: "var(--color-text)",
   lineHeight: 1,
 };
 
 // 关键帧开关按钮高亮样式（当前时间已有关键帧）
 const kfBtnActiveStyle: React.CSSProperties = {
   ...kfBtnStyle,
-  background: "#0a84ff",
-  borderColor: "#0a84ff",
-  color: "#fff",
+  background: "var(--color-accent-blue)",
+  borderColor: "var(--color-accent-blue)",
+  color: "var(--color-accent-text)",
 };
 
 export const ParamPanel = memo(function ParamPanel({
@@ -383,9 +383,9 @@ export const ParamPanel = memo(function ParamPanel({
           style={{
             // 触摸命中区 ≥ 44pt
             fontSize: 12,
-            color: "#aaa",
+            color: "var(--color-text-muted)",
             padding: "10px 12px",
-            background: "#2c2c2e",
+            background: "var(--color-surface-3)",
             borderRadius: 6,
             cursor: "pointer",
             minHeight: 44,
@@ -404,7 +404,7 @@ export const ParamPanel = memo(function ParamPanel({
             gap: 8,
             padding: 6,
             marginTop: 4,
-            background: "#0f0f12",
+            background: "var(--color-surface-2)",
             borderRadius: 6,
           }}
         >
@@ -424,10 +424,10 @@ export const ParamPanel = memo(function ParamPanel({
                     onChange={(e) => onColorChange?.(cfg.field, Number(e.target.value))}
                     onDoubleClick={() => onColorChange?.(cfg.field, cfg.def)}
                     disabled={!hasClip}
-                    style={{ flex: 1, accentColor: "#0a84ff" }}
+                    style={{ flex: 1, accentColor: "var(--color-accent-blue)" }}
                     aria-label={cfg.label}
                   />
-                  <span style={{ fontSize: 12, color: "#aaa", minWidth: 44, textAlign: "right" }}>
+                  <span style={{ fontSize: 12, color: "var(--color-text-muted)", minWidth: 44, textAlign: "right" }}>
                     {fmtColor(cfg.field, val)}
                   </span>
                   {["brightness", "contrast", "saturation"].includes(cfg.field) && kfButton(cfg.field)}
@@ -447,14 +447,14 @@ export const ParamPanel = memo(function ParamPanel({
               value={muted ? 0 : Math.round(volume * 100)}
               onChange={(e) => onVolumeChange?.(Number(e.target.value) / 100)}
               disabled={!hasClip}
-              style={{ flex: 1, accentColor: "#0a84ff" }}
+              style={{ flex: 1, accentColor: "var(--color-accent-blue)" }}
               aria-label="音量"
             />
-            <span style={{ fontSize: 12, color: "#aaa", minWidth: 44, textAlign: "right" }}>
+            <span style={{ fontSize: 12, color: "var(--color-text-muted)", minWidth: 44, textAlign: "right" }}>
               {muted ? "已静音" : `${Math.round(volume * 100)}%`}
             </span>
             <button
-              style={!hasClip ? { ...btnStyle, opacity: 0.4, cursor: "default" } : muted ? { ...btnStyle, borderColor: "#0a84ff", color: "#0a84ff" } : btnStyle}
+              style={!hasClip ? { ...btnStyle, opacity: 0.4, cursor: "default" } : muted ? { ...btnStyle, borderColor: "var(--color-accent-blue)", color: "var(--color-accent-blue)" } : btnStyle}
               disabled={!hasClip}
               onClick={() => onMuteToggle?.()}
               aria-label={muted ? "取消静音" : "静音"}
@@ -511,7 +511,7 @@ export const ParamPanel = memo(function ParamPanel({
               style={!hasClip
                 ? { ...btnStyle, opacity: 0.4, cursor: "default" }
                 : reverse
-                  ? { ...btnStyle, background: "#0a84ff", borderColor: "#0a84ff", color: "#fff" }
+                  ? { ...btnStyle, background: "var(--color-accent-blue)", borderColor: "var(--color-accent-blue)", color: "var(--color-accent-text)" }
                   : btnStyle}
               disabled={!hasClip}
               onClick={() => onReverseToggle?.()}
@@ -536,12 +536,12 @@ export const ParamPanel = memo(function ParamPanel({
               : a === "transform" ? "#a855f7"
               : "#22c55e";
             return (
-              <div style={{ display: "flex", flexDirection: "column", gap: 4, padding: "6px 8px", border: "1px dashed #555", borderRadius: 4, background: "#1c1c1e" }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, padding: "6px 8px", border: "1px dashed var(--color-border-2)", borderRadius: 4, background: "var(--color-surface)" }}>
                 <div style={{ fontSize: 12, color: "#ff9500", fontWeight: 600 }}>AI 建议</div>
                 {localItems.map(({ it, idx }) => (
                   <div key={idx} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12 }}>
                     <span style={{ color: actionColor(it.action), minWidth: 40 }}>{actionLabel(it.action)}</span>
-                    <span style={{ color: "#aaa", flex: 1 }}>
+                    <span style={{ color: "var(--color-text-muted)", flex: 1 }}>
                       {it.action === "split" && it.at_sec !== undefined && `${it.at_sec.toFixed(2)}秒`}
                       {it.action === "transform" && it.fields && Object.entries(it.fields).map(([k, v]) => `${k}=${v}`).join(" ")}
                       {it.action === "speed" && it.speed !== undefined && `速度${it.speed}倍`}

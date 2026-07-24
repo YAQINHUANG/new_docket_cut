@@ -2,7 +2,7 @@
 export function OfflineBanner({ online }: { online: boolean }) {
   if (online) return null;
   return (
-    <div role="alert" aria-live="assertive" style={{ background: "#c4452b", color: "#fff", textAlign: "center", padding: "6px", fontSize: 13, fontWeight: "bold" }}>
+    <div role="alert" aria-live="assertive" style={{ background: "var(--color-error)", color: "var(--color-accent-text)", textAlign: "center", padding: "6px", fontSize: 13, fontWeight: "bold" }}>
       网络已断开 · 只读模式
     </div>
   );

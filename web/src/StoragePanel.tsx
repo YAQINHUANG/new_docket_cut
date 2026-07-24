@@ -655,7 +655,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
           onClick={refresh}
           disabled={loading}
           aria-label="刷新存储信息"
-          style={{ padding: "4px 8px", minHeight: 30, fontSize: 11, borderRadius: 4, border: "1px solid #555", background: "#333", color: "#eee", cursor: loading ? "wait" : "pointer" }}
+          style={{ padding: "4px 8px", minHeight: 30, fontSize: 11, borderRadius: 4, border: "1px solid var(--color-border-2)", background: "var(--color-border)", color: "var(--color-text)", cursor: loading ? "wait" : "pointer" }}
         >
           {loading ? "刷新中…" : "刷新"}
         </button>
@@ -678,7 +678,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
             <span>存储配额使用</span>
             <span>{fmtSize(usedBytes)} / {fmtSize(quotaBytes)}（{fmtPct(quotaRatio)}）</span>
           </div>
-          <div style={{ height: 8, background: "#222", borderRadius: 4, overflow: "hidden", border: "1px solid #333" }}>
+          <div style={{ height: 8, background: "var(--color-surface-2)", borderRadius: 4, overflow: "hidden", border: "1px solid var(--color-border)" }}>
             <div
               style={{
                 width: `${Math.min(100, quotaRatio * 100).toFixed(1)}%`,
@@ -706,9 +706,9 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
             minHeight: 32,
             fontSize: 12,
             borderRadius: 4,
-            border: "1px solid #555",
+            border: "1px solid var(--color-border-2)",
             background: "#3a3a3a",
-            color: "#eee",
+            color: "var(--color-text)",
             cursor: !online || cleanupRunning || cleanupEstimate ? "not-allowed" : "pointer",
             width: "100%",
           }}
@@ -732,9 +732,9 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
             minHeight: 32,
             fontSize: 12,
             borderRadius: 4,
-            border: "1px solid #555",
+            border: "1px solid var(--color-border-2)",
             background: "#3a3a3a",
-            color: "#eee",
+            color: "var(--color-text)",
             cursor: !online || transferRunning || transferDialog ? "not-allowed" : "pointer",
             width: "100%",
           }}
@@ -759,7 +759,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
               borderRadius: 4,
               border: "1px solid #b00020",
               background: transferCanceling ? "#555" : "#5a1a1a",
-              color: "#eee",
+              color: "var(--color-text)",
               cursor: transferCanceling ? "not-allowed" : "pointer",
               width: "100%",
             }}
@@ -783,7 +783,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
               minHeight: 28,
               fontSize: 11,
               borderRadius: 4,
-              border: "1px solid #444",
+              border: "1px solid var(--color-border-2)",
               background: "#2a2a2a",
               color: "#bbb",
               cursor: "pointer",
@@ -800,7 +800,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
                 marginTop: 4,
                 padding: 8,
                 background: "#1a1a1a",
-                border: "1px solid #333",
+                border: "1px solid var(--color-border)",
                 borderRadius: 4,
                 fontSize: 11,
                 color: "#aaa",
@@ -882,8 +882,8 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
                 padding: "6px 8px",
                 fontSize: 12,
                 background: "#1a1a1a",
-                color: "#eee",
-                border: "1px solid #555",
+                color: "var(--color-text)",
+                border: "1px solid var(--color-border-2)",
                 borderRadius: 4,
                 boxSizing: "border-box",
               }}
@@ -943,7 +943,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
                 minHeight: 32,
                 fontSize: 13,
                 padding: "6px 14px",
-                background: "#444",
+                background: "var(--color-border-2)",
                 color: "#ddd",
                 border: "none",
                 borderRadius: 4,
@@ -1030,7 +1030,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
                 minHeight: 32,
                 fontSize: 13,
                 padding: "6px 14px",
-                background: "#444",
+                background: "var(--color-border-2)",
                 color: "#ddd",
                 border: "none",
                 borderRadius: 4,
@@ -1055,9 +1055,9 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
               </span>
             </div>
           ))}
-          <div style={{ display: "flex", justifyContent: "space-between", padding: "4px 0", fontWeight: 600, borderTop: "1px solid #444", marginTop: 2 }}>
-            <span style={{ color: "#eee" }}>合计</span>
-            <span style={{ color: "#eee" }}>{fmtSize(usedBytes)}</span>
+          <div style={{ display: "flex", justifyContent: "space-between", padding: "4px 0", fontWeight: 600, borderTop: "1px solid var(--color-border-2)", marginTop: 2 }}>
+            <span style={{ color: "var(--color-text)" }}>合计</span>
+            <span style={{ color: "var(--color-text)" }}>{fmtSize(usedBytes)}</span>
           </div>
         </div>
       )}
@@ -1087,9 +1087,9 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
                   minHeight: 30,
                   fontSize: 11,
                   borderRadius: 4,
-                  border: "1px solid #555",
-                  background: confirmingId === o.id ? "#c4452b" : "#333",
-                  color: "#eee",
+                  border: "1px solid var(--color-border-2)",
+                  background: confirmingId === o.id ? "#c4452b" : "var(--color-border)",
+                  color: "var(--color-text)",
                   cursor: deleting ? "wait" : "pointer",
                   flexShrink: 0,
                 }}

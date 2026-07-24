@@ -58,13 +58,13 @@ const containerStyle: React.CSSProperties = {
   right: 12,
   top: 36,
   maxWidth: 220,
-  background: "#1c1c1e",
+  background: "var(--color-surface)",
   borderRadius: 10,
   padding: "8px 10px",
   boxShadow: "0 2px 8px rgba(0,0,0,0.4)",
   zIndex: 50,
   fontSize: 12,
-  color: "#eee",
+  color: "var(--color-text)",
 };
 
 // 按钮基础样式：minHeight:44 满足手机端最小触摸目标（H1）
@@ -85,7 +85,7 @@ export const AISuggestionBubble = memo(function AISuggestionBubble({
   if (loading && !suggestion) {
     return (
       <div style={containerStyle}>
-        <div style={{ padding: "8px 12px", fontSize: 12, color: "#888" }}>AI 思考中…</div>
+        <div style={{ padding: "8px 12px", fontSize: 12, color: "var(--color-text-muted)" }}>AI 思考中…</div>
       </div>
     );
   }
@@ -112,7 +112,7 @@ export const AISuggestionBubble = memo(function AISuggestionBubble({
             border: "none",
             borderRadius: 22,
             background: "transparent",
-            color: "#999",
+            color: "var(--color-text-muted)",
             fontSize: 18,
             lineHeight: "44px",
             cursor: "pointer",
@@ -130,7 +130,7 @@ export const AISuggestionBubble = memo(function AISuggestionBubble({
           style={{
             ...btnBase,
             background: color,
-            color: "#fff",
+            color: "var(--color-accent-text)",
             cursor: loading ? "default" : "pointer",
             opacity: loading ? 0.5 : 1,
           }}
@@ -140,9 +140,9 @@ export const AISuggestionBubble = memo(function AISuggestionBubble({
           disabled={loading}
           style={{
             ...btnBase,
-            border: "1px solid #555",
-            background: "#333",
-            color: "#eee",
+            border: "1px solid var(--color-border-2)",
+            background: "var(--color-border)",
+            color: "var(--color-text)",
             cursor: loading ? "default" : "pointer",
             opacity: loading ? 0.5 : 1,
           }}

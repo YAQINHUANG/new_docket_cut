@@ -483,7 +483,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
         </select>
       </div>
 
-      <div style={{ fontSize: 12, color: "#aaa", marginTop: 6 }}>
+      <div style={{ fontSize: 12, color: "var(--color-text-muted)", marginTop: 6 }}>
         将导出: {outW}×{outH} · {fps}fps · {bitrate || "自动码率"} · MP4 · 时长 {fmtDuration(durationSec)}
       </div>
 
@@ -501,7 +501,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
               minHeight: 36, fontSize: 14, padding: "8px 16px",
               background: canceling ? "#5a1f1f" : "transparent",
               color: canceling ? "#888" : "#ff453a",
-              border: "1px solid #ff453a",
+              border: "1px solid var(--color-error)",
               borderRadius: 4,
               cursor: canceling ? "not-allowed" : "pointer",
               minWidth: 88, // 触摸目标≥44pt
@@ -516,15 +516,15 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       {status === "running" && (
         <div style={{ marginTop: 6, width: "100%", boxSizing: "border-box" }}>
           {/* 自定义进度条：与项目其他进度条（上传/采纳率）样式统一，避免原生 <progress> 跨浏览器渲染差异（审核 P0） */}
-          <div style={{ background: "#333", height: 8, borderRadius: 4, overflow: "hidden" }}>
+          <div style={{ background: "var(--color-border)", height: 8, borderRadius: 4, overflow: "hidden" }}>
             {/* v4.3 FE-4: 用 transform: scaleX 替代 width 动画，GPU 合成层零回流 */}
-            <div style={{ background: "#0a84ff", height: "100%", transform: `scaleX(${progress})`, transformOrigin: "left center", transition: "transform 0.3s" }} />
+            <div style={{ background: "var(--color-accent-blue)", height: "100%", transform: `scaleX(${progress})`, transformOrigin: "left center", transition: "transform 0.3s" }} />
           </div>
-          <div style={{ fontSize: 12, color: "#aaa", marginTop: 2, display: "flex", justifyContent: "space-between" }}>
+          <div style={{ fontSize: 12, color: "var(--color-text-muted)", marginTop: 2, display: "flex", justifyContent: "space-between" }}>
             <span>
               {progress > 0 ? `${Math.round(progress * 100)}%` : "正在启动 FFmpeg..."}
               {/* v5.15 P-07 P1: 展示重试状态（后端 RunWithRetry 内部计数，首次=0不展示） */}
-              {retryCount > 0 && <span style={{ marginLeft: 8, color: "#ffb74d" }}>第 {retryCount} 次重试中…</span>}
+              {retryCount > 0 && <span style={{ marginLeft: 8, color: "var(--color-warning)" }}>第 {retryCount} 次重试中…</span>}
             </span>
             {eta && <span>{eta}</span>}
           </div>
@@ -534,24 +534,24 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
               role="dialog"
               aria-modal="true"
               aria-labelledby="export-stalled-title"
-              style={{ marginTop: 8, padding: 10, background: "#3a2a10", border: "1px solid #ffb74d", borderRadius: 8, fontSize: 12 }}
+              style={{ marginTop: 8, padding: 10, background: "#3a2a10", border: "1px solid var(--color-warning)", borderRadius: 8, fontSize: 12 }}
             >
-              <div id="export-stalled-title" style={{ color: "#ffb74d", fontWeight: "bold", marginBottom: 6 }}>导出进度停滞</div>
-              <div style={{ color: "#ddd", marginBottom: 8 }}>
+              <div id="export-stalled-title" style={{ color: "var(--color-warning)", fontWeight: "bold", marginBottom: 6 }}>导出进度停滞</div>
+              <div style={{ color: "var(--color-text)", marginBottom: 8 }}>
                 导出仍在进行中，长时间未检测到进度。是否继续等待？
               </div>
               <div style={{ display: "flex", gap: 8 }}>
                 <button
                   onClick={onStalledContinue}
                   aria-label="继续等待导出"
-                  style={{ minHeight: 44, fontSize: 13, padding: "6px 14px", background: "#ff9800", color: "#000", border: "none", borderRadius: 4, cursor: "pointer" }}
+                  style={{ minHeight: 44, fontSize: 13, padding: "6px 14px", background: "var(--color-warning)", color: "var(--color-bg)", border: "none", borderRadius: 4, cursor: "pointer" }}
                 >
                   继续等待
                 </button>
                 <button
                   onClick={onStalledCancelClick}
                   aria-label="取消导出，将二次确认"
-                  style={{ minHeight: 44, fontSize: 13, padding: "6px 14px", background: "transparent", color: "#ff453a", border: "1px solid #ff453a", borderRadius: 4, cursor: "pointer" }}
+                  style={{ minHeight: 44, fontSize: 13, padding: "6px 14px", background: "transparent", color: "var(--color-error)", border: "1px solid var(--color-error)", borderRadius: 4, cursor: "pointer" }}
                 >
                   取消导出
                 </button>
@@ -562,9 +562,9 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       )}
       {/* v5.15 P-07: 取消确认弹窗（与降级弹窗模式一致，防误触） */}
       {confirmCancel && (
-        <div role="dialog" aria-modal="true" aria-labelledby="export-cancel-title" style={{ marginTop: 8, padding: 10, background: "#3a1010", border: "1px solid #ff453a", borderRadius: 8, fontSize: 12 }}>
-          <div id="export-cancel-title" style={{ color: "#ff453a", fontWeight: "bold", marginBottom: 6 }}>取消导出确认</div>
-          <div style={{ color: "#ddd", marginBottom: 8 }}>
+        <div role="dialog" aria-modal="true" aria-labelledby="export-cancel-title" style={{ marginTop: 8, padding: 10, background: "#3a1010", border: "1px solid var(--color-error)", borderRadius: 8, fontSize: 12 }}>
+          <div id="export-cancel-title" style={{ color: "var(--color-error)", fontWeight: "bold", marginBottom: 6 }}>取消导出确认</div>
+          <div style={{ color: "var(--color-text)", marginBottom: 8 }}>
             确定要取消导出吗？当前进度将丢失。
           </div>
           <div style={{ display: "flex", gap: 8 }}>
@@ -572,7 +572,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
               onClick={confirmCancelExport}
               disabled={canceling}
               aria-label="确认取消导出，当前进度将丢失"
-              style={{ minHeight: 32, fontSize: 13, padding: "6px 14px", background: "#ff453a", color: "#fff", border: "none", borderRadius: 4, cursor: canceling ? "not-allowed" : "pointer" }}
+              style={{ minHeight: 32, fontSize: 13, padding: "6px 14px", background: "var(--color-error)", color: "var(--color-accent-text)", border: "none", borderRadius: 4, cursor: canceling ? "not-allowed" : "pointer" }}
             >
               {canceling ? "取消中…" : "确认取消"}
             </button>
@@ -580,7 +580,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
               onClick={abortCancel}
               disabled={canceling}
               aria-label="不取消，继续导出"
-              style={{ minHeight: 32, fontSize: 13, padding: "6px 14px", background: "#444", color: "#ddd", border: "none", borderRadius: 4, cursor: canceling ? "not-allowed" : "pointer" }}
+              style={{ minHeight: 32, fontSize: 13, padding: "6px 14px", background: "var(--color-border-2)", color: "var(--color-text)", border: "none", borderRadius: 4, cursor: canceling ? "not-allowed" : "pointer" }}
             >
               继续导出
             </button>
@@ -589,8 +589,8 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       )}
       {status === "failed" && (
         <div style={{ marginTop: 6 }}>
-          <div style={{ color: "#ff453a" }}>导出失败</div>
-          {errorMessage && <div style={{ color: "#ff453a", fontSize: 12, marginTop: 2 }}>{errorMessage}</div>}
+          <div style={{ color: "var(--color-error)" }}>导出失败</div>
+          {errorMessage && <div style={{ color: "var(--color-error)", fontSize: 12, marginTop: 2 }}>{errorMessage}</div>}
           {/* v5.16 P0-2: 失败「查看详情」展开 last_error */}
           {lastError && (
             <div style={{ marginTop: 6 }}>
@@ -599,7 +599,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
                 aria-expanded={showErrorDetail}
                 aria-controls="export-error-detail"
                 onClick={() => setShowErrorDetail((v) => !v)}
-                style={{ minHeight: 44, fontSize: 13, padding: "6px 12px", background: "#333", color: "#ddd", border: "1px solid #555", borderRadius: 4, cursor: "pointer" }}
+                style={{ minHeight: 44, fontSize: 13, padding: "6px 12px", background: "var(--color-border)", color: "var(--color-text)", border: "1px solid var(--color-border-2)", borderRadius: 4, cursor: "pointer" }}
               >
                 {showErrorDetail ? "收起详情" : "查看详情"}
               </button>
@@ -609,11 +609,11 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
                   role="region"
                   aria-label="技术错误详情"
                   style={{
-                    marginTop: 6, padding: 8, background: "#1c1c1e", border: "1px solid #444", borderRadius: 4,
-                    fontSize: 11, color: "#ccc",
+                    marginTop: 6, padding: 8, background: "var(--color-surface)", border: "1px solid var(--color-border-2)", borderRadius: 4,
+                    fontSize: 11, color: "var(--color-text-muted)",
                   }}
                 >
-                  <p style={{ margin: "0 0 6px 0", color: "#888", fontSize: 10 }}>以下为技术错误详情，供调试参考：</p>
+                  <p style={{ margin: "0 0 6px 0", color: "var(--color-text-muted)", fontSize: 10 }}>以下为技术错误详情，供调试参考：</p>
                   <pre
                     style={{
                       margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-all", maxHeight: 160, overflow: "auto",
@@ -632,32 +632,32 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       {/* v5.15 P-07: cancelled 状态展示（与 failed 区分，文案更友好） */}
       {status === "cancelled" && (
         <div style={{ marginTop: 6 }}>
-          <div style={{ color: "#ffb74d" }}>导出已取消</div>
+          <div style={{ color: "var(--color-warning)" }}>导出已取消</div>
           {errorMessage && errorMessage !== "导出已取消" && (
-            <div style={{ color: "#aaa", fontSize: 12, marginTop: 2 }}>{errorMessage}</div>
+            <div style={{ color: "var(--color-text-muted)", fontSize: 12, marginTop: 2 }}>{errorMessage}</div>
           )}
           <button disabled={!!exportCheckResult} onClick={() => run()} style={{ minHeight: 30, fontSize: 12, padding: "6px 8px", marginTop: 4 }}>重新导出</button>
         </div>
       )}
       {/* 导出前检查：部分源文件缺失但有 720p proxy 可用，弹窗询问是否降级导出 */}
       {exportCheckResult && (
-        <div role="dialog" aria-modal="true" aria-labelledby="export-fallback-title" style={{ marginTop: 8, padding: 10, background: "#3a2a10", border: "1px solid #ff9800", borderRadius: 8, fontSize: 12 }}>
-          <div id="export-fallback-title" style={{ color: "#ffb74d", fontWeight: "bold", marginBottom: 6 }}>⚠ 源文件缺失提示</div>
-          <div style={{ color: "#ddd", marginBottom: 8 }}>
+        <div role="dialog" aria-modal="true" aria-labelledby="export-fallback-title" style={{ marginTop: 8, padding: 10, background: "#3a2a10", border: "1px solid var(--color-warning)", borderRadius: 8, fontSize: 12 }}>
+          <div id="export-fallback-title" style={{ color: "var(--color-warning)", fontWeight: "bold", marginBottom: 6 }}>⚠ 源文件缺失提示</div>
+          <div style={{ color: "var(--color-text)", marginBottom: 8 }}>
             有 <b>{exportCheckResult.fallback_proxy}</b> 个片段的源文件缺失，将使用 720p 代理文件导出，画质可能降低。是否继续导出？
           </div>
           <div style={{ display: "flex", gap: 8 }}>
-            <button onClick={confirmFallbackExport} aria-label="继续导出（720p）" style={{ minHeight: 32, fontSize: 13, padding: "6px 14px", background: "#ff9800", color: "#000", border: "none", borderRadius: 4, cursor: "pointer" }}>
+            <button onClick={confirmFallbackExport} aria-label="继续导出（720p）" style={{ minHeight: 32, fontSize: 13, padding: "6px 14px", background: "var(--color-warning)", color: "var(--color-bg)", border: "none", borderRadius: 4, cursor: "pointer" }}>
               继续导出（720p）
             </button>
-            <button onClick={cancelFallbackExport} aria-label="取消导出" style={{ minHeight: 32, fontSize: 13, padding: "6px 14px", background: "#444", color: "#ddd", border: "none", borderRadius: 4, cursor: "pointer" }}>
+            <button onClick={cancelFallbackExport} aria-label="取消导出" style={{ minHeight: 32, fontSize: 13, padding: "6px 14px", background: "var(--color-border-2)", color: "var(--color-text)", border: "none", borderRadius: 4, cursor: "pointer" }}>
               取消
             </button>
           </div>
         </div>
       )}
       {status === "done" && file && (
-        <video src={exportFileURL(file)} controls style={{ width: "100%", marginTop: 8, background: "#000" }} />
+        <video src={exportFileURL(file)} controls style={{ width: "100%", marginTop: 8, background: "var(--color-bg)" }} />
       )}
 
       {/* 阶段4：导出完成后显示操作报告（采纳率/操作分布/编辑时长） */}
@@ -666,22 +666,22 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
         const adoptionRate = Number.isFinite(report.adoption.rate) ? report.adoption.rate : 0;
         const adoptionPct = Math.round(adoptionRate * 100);
         return (
-        <div style={{ marginTop: 8, padding: 8, background: "#1c1c1e", borderRadius: 8, border: "1px solid #333", fontSize: 12 }}>
+        <div style={{ marginTop: 8, padding: 8, background: "var(--color-surface)", borderRadius: 8, border: "1px solid var(--color-border)", fontSize: 12 }}>
           <div style={{ marginBottom: 6, fontWeight: "bold" }}>导出报告</div>
           {/* 采纳率进度条 */}
           <div style={{ marginBottom: 8 }}>
-            <div style={{ color: "#aaa", marginBottom: 4 }}>采纳率: {adoptionPct}%</div>
-            <div style={{ background: "#333", height: 8, borderRadius: 4, overflow: "hidden" }}>
-              <div style={{ background: "#30d158", height: "100%", width: `${adoptionPct}%` }} />
+            <div style={{ color: "var(--color-text-muted)", marginBottom: 4 }}>采纳率: {adoptionPct}%</div>
+            <div style={{ background: "var(--color-border)", height: 8, borderRadius: 4, overflow: "hidden" }}>
+              <div style={{ background: "var(--color-success)", height: "100%", width: `${adoptionPct}%` }} />
             </div>
-            <div style={{ color: "#888", marginTop: 2 }}>
+            <div style={{ color: "var(--color-text-muted)", marginTop: 2 }}>
               已采纳 {report.adoption.accepted ?? 0} / {report.adoption.total ?? 0}
             </div>
           </div>
           {/* 操作分布列表（标签云形式，鼠标悬停 title 显示次数+占比） */}
           {Object.keys(report.action_distribution ?? {}).length > 0 && (
             <div style={{ marginBottom: 8 }}>
-              <div style={{ color: "#aaa", marginBottom: 4 }}>操作分布</div>
+              <div style={{ color: "var(--color-text-muted)", marginBottom: 4 }}>操作分布</div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                 {Object.entries(report.action_distribution).map(([type, count]) => {
                   // 占比 = 该类型次数 / 总操作数；total=0 时避免除零
@@ -691,7 +691,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
                     <span
                       key={type}
                       title={`${count} 次（${pct}%）`}
-                      style={{ background: "#2c2c2e", padding: "2px 8px", borderRadius: 8 }}
+                      style={{ background: "var(--color-surface-3)", padding: "2px 8px", borderRadius: 8 }}
                     >
                       {REPORT_ACTION_LABELS[type] ?? type}: {count}次
                     </span>
@@ -701,7 +701,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
             </div>
           )}
           {/* 编辑时长 + 总操作数 */}
-          <div style={{ color: "#aaa" }}>
+          <div style={{ color: "var(--color-text-muted)" }}>
             <span>编辑时长: {fmtDuration(report.edit_duration_sec ?? 0)}</span>
             <span style={{ marginLeft: 12 }}>总操作数: {report.total_actions ?? 0}</span>
           </div>
@@ -710,7 +710,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       })()}
 
       {showSummary && (
-        <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载操作摘要...</div>}>
+        <Suspense fallback={<div style={{ padding: 12, color: "var(--color-text-muted)" }}>加载操作摘要...</div>}>
           <ActionSummaryPanel projectId={projectId} onClose={() => setShowSummary(false)} />
         </Suspense>
       )}

@@ -125,14 +125,14 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
           </select>
         </div>
       )}
-      {loading && filtered.length === 0 && !loadError && <p style={{ color: "#888" }}>加载中...</p>}
+      {loading && filtered.length === 0 && !loadError && <p style={{ color: "var(--color-text-muted)" }}>加载中...</p>}
       {loadError && (
         <div style={{ color: "#ff6b6b", fontSize: 12 }}>
           <p style={{ margin: "4px 0" }}>素材列表加载失败：{loadError}</p>
           <button onClick={() => { setLoading(true); setLoadError(null); refresh(); }} style={{ fontSize: 12, minHeight: 30, padding: "4px 10px" }}>重试</button>
         </div>
       )}
-      {!loading && !loadError && filtered.length === 0 && <p style={{ color: "#666" }}>暂无素材</p>}
+      {!loading && !loadError && filtered.length === 0 && <p style={{ color: "var(--color-text-muted)" }}>暂无素材</p>}
       {filtered.map((s) => {
         const isReady = s.status === "ready";
         const isMissing = s.status === "missing";
@@ -146,7 +146,7 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
         return (
           <div key={s.id} className="list-item row" style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 4px", opacity: isMissing ? 0.6 : 1 }}>
             {/* 缩略图区 */}
-            <div style={{ position: "relative", width: 64, height: 48, flexShrink: 0, borderRadius: 4, overflow: "hidden", background: isMissing ? "#3a1a1a" : "#000" }}>
+            <div style={{ position: "relative", width: 64, height: 48, flexShrink: 0, borderRadius: 4, overflow: "hidden", background: isMissing ? "#3a1a1a" : "var(--color-bg)" }}>
               {isMissing ? (
                 <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 22 }}>🚫</div>
               ) : isFailed ? (
@@ -170,13 +170,13 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
               )}
               {/* 缩略图加载失败时的占位 */}
               {isReady && (
-                <div style={{ position: "absolute", inset: 0, display: "none", alignItems: "center", justifyContent: "center", fontSize: 22, background: "#000" }}>🎬</div>
+                <div style={{ position: "absolute", inset: 0, display: "none", alignItems: "center", justifyContent: "center", fontSize: 22, background: "var(--color-bg)" }}>🎬</div>
               )}
               {/* 状态指示器：缩略图左上角 */}
               <div style={{ position: "absolute", top: 2, left: 2, width: 8, height: 8, borderRadius: "50%", background: statusColor, border: "1px solid rgba(0,0,0,0.5)" }} title={s.status} />
               {/* 时长 badge：缩略图右下角 */}
               {dur && (
-                <div style={{ position: "absolute", bottom: 2, right: 2, background: "rgba(0,0,0,0.7)", color: "#fff", fontSize: 9, padding: "1px 4px", borderRadius: 3, lineHeight: 1.2 }}>{dur}</div>
+                <div style={{ position: "absolute", bottom: 2, right: 2, background: "rgba(0,0,0,0.7)", color: "var(--color-accent-text)", fontSize: 9, padding: "1px 4px", borderRadius: 3, lineHeight: 1.2 }}>{dur}</div>
               )}
             </div>
 
@@ -190,10 +190,10 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
                 </div>
               )}
               {metaRow1(s) && (
-                <div style={{ fontSize: 10, color: "#aaa", marginTop: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{metaRow1(s)}</div>
+                <div style={{ fontSize: 10, color: "var(--color-text-muted)", marginTop: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{metaRow1(s)}</div>
               )}
               {metaRow2(s) && (
-                <div style={{ fontSize: 10, color: "#888", marginTop: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{metaRow2(s)}</div>
+                <div style={{ fontSize: 10, color: "var(--color-text-muted)", marginTop: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{metaRow2(s)}</div>
               )}
             </div>
 

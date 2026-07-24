@@ -1731,7 +1731,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           <button
             onClick={handleFetchAISuggestion}
             disabled={!currentClip || !online || suggestionLoading || !!aiSuggestion}
-            style={{ marginLeft: "auto", fontSize: 12, padding: "0 8px", minHeight: 30, minWidth: 30, background: "rgba(0,0,0,0.4)", color: "#fff", border: "1px solid #555", borderRadius: 4, opacity: (!currentClip || !online || suggestionLoading || aiSuggestion) ? 0.4 : 1 }}
+            style={{ marginLeft: "auto", fontSize: 12, padding: "0 8px", minHeight: 30, minWidth: 30, background: "rgba(0,0,0,0.4)", color: "var(--color-accent-text)", border: "1px solid var(--color-border-2)", borderRadius: 4, opacity: (!currentClip || !online || suggestionLoading || aiSuggestion) ? 0.4 : 1 }}
             title={!online ? "离线模式不可用" : !currentClip ? "无当前片段" : aiSuggestion ? "已有建议，关闭后可重新获取" : "获取 AI 剪辑建议"}
             aria-label={suggestionLoading ? "AI建议加载中" : !online ? "离线模式不可用" : !currentClip ? "无当前片段" : aiSuggestion ? "已有建议" : "获取AI剪辑建议"}
           >
@@ -1748,15 +1748,15 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         />
         {/* F-06 会话冲突横幅：409 时显示占用者标识 + 强制占用按钮 */}
         {sessionConflict && (
-          <div style={{ background: "#ff3b30", color: "#fff", padding: "8px 12px", fontSize: 12, display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={{ background: "var(--color-error)", color: "var(--color-text-h)", padding: "8px 12px", fontSize: 12, display: "flex", alignItems: "center", gap: 8 }}>
             <span>会话冲突：被 {sessionConflict} 占用</span>
-            <button onClick={handleForceAcquire} style={{ background: "#fff", color: "#ff3b30", border: "none", padding: "10px 12px", borderRadius: 4, fontWeight: "bold", minHeight: 44 }}>强制占用</button>
+            <button onClick={handleForceAcquire} style={{ background: "var(--color-surface)", color: "var(--color-error)", border: "none", padding: "10px 12px", borderRadius: 4, fontWeight: "bold", minHeight: 44 }}>强制占用</button>
           </div>
         )}
         <StatusToasts sources={sources} storageLow={storageLow} onRetry={handleStatusRetry} onRelink={handleRelink} />
 
         {/* 6 Tab 切换栏（剪辑/移动/属性/AI/素材/导出） */}
-        <div role="tablist" style={{ display: "flex", borderBottom: "1px solid #333" }}>
+        <div role="tablist" style={{ display: "flex", borderBottom: "1px solid var(--color-border)" }}>
         {(["cut", "move", "props", "ai", "src", "export"] as TabKey[]).map((tab) => (
           <button
             key={tab}
@@ -1769,7 +1769,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
               flex: 1,
               textAlign: "center",
               padding: "10px 2px",
-              color: activeTab === tab ? "#0a84ff" : "#888",
+              color: activeTab === tab ? "var(--color-accent-blue)" : "var(--color-text-muted)",
               fontSize: 12,
               fontWeight: activeTab === tab ? "bold" : "normal",
               cursor: "pointer",
@@ -1783,7 +1783,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
               border: "none",
               borderBottomWidth: 2,
               borderBottomStyle: "solid",
-              borderBottomColor: activeTab === tab ? "#0a84ff" : "transparent",
+              borderBottomColor: activeTab === tab ? "var(--color-accent-blue)" : "transparent",
             }}
           >
             {tab === "cut" && "✂剪辑"}
@@ -1835,8 +1835,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
 
       {/* lastAction/lastError 提示条：独立于 Tab display 容器，确保在所有 Tab（含素材/导出）均可见。
           之前嵌套在 Timeline display 容器内导致素材/导出 Tab 的上传失败/导出错误等反馈不可见。 */}
-      {lastAction && <div style={{ background: "#2e7d32", color: "#fff", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastAction}</div>}
-      {lastError && <div role="status" aria-live="polite" style={{ background: "#c4452b", color: "#fff", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastError}</div>}
+      {lastAction && <div style={{ background: "var(--color-success)", color: "var(--color-text-h)", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastAction}</div>}
+      {lastError && <div role="status" aria-live="polite" style={{ background: "var(--color-error)", color: "var(--color-text-h)", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastError}</div>}
 
       {/* 第3区：Timeline（固定，预览区下方），仅在剪辑/移动/属性/AI Tab 显示（display:none 保持挂载） */}
       <div style={{ flexShrink: 0, display: (activeTab === "cut" || activeTab === "move" || activeTab === "props" || activeTab === "ai") ? "block" : "none" }}>
@@ -1870,7 +1870,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         aspect={aspect}
         onAspectChange={handleAspectChange}
       />
-      <div style={{ fontSize: 11, color: "#888", marginTop: 2 }}>
+      <div style={{ fontSize: 11, color: "var(--color-text-muted)", marginTop: 2 }}>
         播放头: {rulerLabelSec(centerSec)}
         {currentClip && ` | #${currentClip.id} 帧 ${currentSrcFrame}`}
       </div>
@@ -1931,14 +1931,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       </div>
       {/* 多选模式 + 批量删除 */}
       <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
-        <button onClick={toggleMultiSelect} style={{ fontSize: 12, padding: "6px 8px", borderRadius: 4, border: "1px solid #555", background: multiSelectMode ? "#0a84ff" : "#333", color: "#eee", cursor: "pointer", minHeight: 30 }}>
+        <button onClick={toggleMultiSelect} style={{ fontSize: 12, padding: "6px 8px", borderRadius: 4, border: "1px solid var(--color-border-2)", background: multiSelectMode ? "var(--color-accent-blue)" : "var(--color-border)", color: "var(--color-text)", cursor: "pointer", minHeight: 30 }}>
           {multiSelectMode ? "退出多选" : "多选"}
         </button>
         {multiSelectMode && (
           <button
             disabled={selectedClipIds.size === 0}
             onClick={handleBatchDelete}
-            style={{ fontSize: 12, padding: "6px 8px", borderRadius: 4, border: "1px solid #555", background: "#333", color: "#eee", cursor: selectedClipIds.size === 0 ? "default" : "pointer", opacity: selectedClipIds.size === 0 ? 0.4 : 1, minHeight: 30 }}
+            style={{ fontSize: 12, padding: "6px 8px", borderRadius: 4, border: "1px solid var(--color-border-2)", background: "var(--color-border)", color: "var(--color-text)", cursor: selectedClipIds.size === 0 ? "default" : "pointer", opacity: selectedClipIds.size === 0 ? 0.4 : 1, minHeight: 30 }}
           >
             批量删除 ({selectedClipIds.size})
           </button>
@@ -1995,12 +1995,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           <button
             onClick={handleGenerateAIPlan}
             disabled={!currentClip || generatingPlan}
-            style={{ fontSize: 12, padding: "6px 8px", borderRadius: 4, border: "1px solid #555", background: generatingPlan ? "#555" : "#333", color: "#eee", cursor: (!currentClip || generatingPlan) ? "default" : "pointer", opacity: (!currentClip || generatingPlan) ? 0.6 : 1, minHeight: 30 }}
+            style={{ fontSize: 12, padding: "6px 8px", borderRadius: 4, border: "1px solid var(--color-border-2)", background: generatingPlan ? "var(--color-border-2)" : "var(--color-border)", color: "var(--color-text)", cursor: (!currentClip || generatingPlan) ? "default" : "pointer", opacity: (!currentClip || generatingPlan) ? 0.6 : 1, minHeight: 30 }}
           >
             {generatingPlan ? "生成中..." : "✨ 生成 AI 计划"}
           </button>
           {planItems.length > 0 && (
-            <div style={{ fontSize: 12, color: "#aaa", marginTop: 4 }}>
+            <div style={{ fontSize: 12, color: "var(--color-text-muted)", marginTop: 4 }}>
               当前计划 {planItems.length} 项，在 Timeline 中查看覆盖层，点击接受/拒绝
             </div>
           )}
@@ -2012,12 +2012,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         <button
           onClick={handleFetchAISuggestion}
           disabled={!currentClip || !online || suggestionLoading}
-          style={{ fontSize: 12, padding: "6px 8px", borderRadius: 4, border: "1px solid #555", background: suggestionLoading ? "#555" : "#333", color: "#eee", cursor: (!currentClip || suggestionLoading) ? "default" : "pointer", opacity: (!currentClip || suggestionLoading) ? 0.6 : 1, minHeight: 30 }}
+          style={{ fontSize: 12, padding: "6px 8px", borderRadius: 4, border: "1px solid var(--color-border-2)", background: suggestionLoading ? "var(--color-border-2)" : "var(--color-border)", color: "var(--color-text)", cursor: (!currentClip || suggestionLoading) ? "default" : "pointer", opacity: (!currentClip || suggestionLoading) ? 0.6 : 1, minHeight: 30 }}
         >
           {suggestionLoading ? "AI思考中…" : "💡 获取 AI 建议"}
         </button>
         {aiSuggestion && (
-          <div style={{ fontSize: 12, color: "#aaa", marginTop: 4 }}>
+          <div style={{ fontSize: 12, color: "var(--color-text-muted)", marginTop: 4 }}>
             建议显示在预览区右上角气泡中
           </div>
         )}
@@ -2029,11 +2029,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       {/* 导入素材 */}
       <details open>
         <summary>导入素材</summary>
-        <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载素材浏览...</div>}>
+        <Suspense fallback={<div style={{ padding: 12, color: "var(--color-text-muted)" }}>加载素材浏览...</div>}>
           <SourceBrowser projectId={projectId} onUploadComplete={refresh} onImport={handleSourceBrowserImport} online={online} onError={handleSourceBrowserError} />
         </Suspense>
       </details>
-      <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载素材库...</div>}>
+      <Suspense fallback={<div style={{ padding: 12, color: "var(--color-text-muted)" }}>加载素材库...</div>}>
         <SourceLibrary projectId={projectId} onAdd={handleSourceLibraryAdd} currentClipId={currentClip?.id} online={online} />
       </Suspense>
       </div>
@@ -2041,11 +2041,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         {/* 导出 Tab 内容区：ExportPage + 存储管理面板（切片42） */}
         <div style={{ display: activeTab === "export" ? "block" : "none", paddingBottom: 12 }}>
       <div style={{ height: 12 }} />
-      <Suspense fallback={<div style={{ padding: 12, color: "#888" }}>加载导出面板...</div>}>
+      <Suspense fallback={<div style={{ padding: 12, color: "var(--color-text-muted)" }}>加载导出面板...</div>}>
         <ExportPage key={projectId} projectId={projectId} canExport={clips.length > 0} aspect={aspect} sourceFps={currentFps} durationSec={timelineEndSec} onBackToEdit={handleBackToEdit} />
       </Suspense>
-      <div style={{ borderTop: "1px solid #333", marginTop: 8, paddingTop: 8 }}>
-        <div style={{ fontSize: 13, color: "#aaa", marginBottom: 4 }}>存储管理</div>
+      <div style={{ borderTop: "1px solid var(--color-border)", marginTop: 8, paddingTop: 8 }}>
+        <div style={{ fontSize: 13, color: "var(--color-text-muted)", marginBottom: 4 }}>存储管理</div>
         <StoragePanel projectId={projectId} online={online} onError={handleSourceBrowserError} onSuccess={handleStorageSuccess} />
       </div>
       </div>

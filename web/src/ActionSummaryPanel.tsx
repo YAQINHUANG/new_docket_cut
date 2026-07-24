@@ -224,18 +224,18 @@ export const ActionSummaryPanel = memo(function ActionSummaryPanel({ projectId, 
 
   return (
     <div style={{
-      background: "#1c1c1e",
+      background: "var(--color-surface)",
       borderRadius: 10,
       padding: 12,
       marginTop: 8,
-      border: "1px solid #333",
+      border: "1px solid var(--color-border)",
     }}>
       <div style={{ display: "flex", alignItems: "center", marginBottom: 8 }}>
         <h4 style={{ margin: 0 }}>操作摘要</h4>
         <button onClick={onClose} style={{ marginLeft: "auto", fontSize: 12 }}>关闭</button>
       </div>
 
-      {loading && <p style={{ color: "#aaa", fontSize: 13, margin: 0 }}>加载中...</p>}
+      {loading && <p style={{ color: "var(--color-text-muted)", fontSize: 13, margin: 0 }}>加载中...</p>}
       {error && <p style={{ color: "#ff453a", fontSize: 13, margin: 0 }}>加载失败</p>}
 
       {!loading && !error && data && (
@@ -246,12 +246,12 @@ export const ActionSummaryPanel = memo(function ActionSummaryPanel({ projectId, 
 
           {Object.keys(data.by_type ?? {}).length > 0 && (
             <div style={{ marginBottom: 8 }}>
-              <div style={{ fontSize: 12, color: "#aaa", marginBottom: 4 }}>按类型统计</div>
+              <div style={{ fontSize: 12, color: "var(--color-text-muted)", marginBottom: 4 }}>按类型统计</div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                 {Object.entries(data.by_type).map(([type, count]) => (
                   <span key={type} style={{
                     fontSize: 12,
-                    background: "#2c2c2e",
+                    background: "var(--color-surface-3)",
                     padding: "2px 8px",
                     borderRadius: 8,
                     display: "inline-flex",
@@ -268,19 +268,19 @@ export const ActionSummaryPanel = memo(function ActionSummaryPanel({ projectId, 
 
           {(data.top_actions ?? []).length > 0 && (
             <div>
-              <div style={{ fontSize: 12, color: "#aaa", marginBottom: 4 }}>最近操作</div>
+              <div style={{ fontSize: 12, color: "var(--color-text-muted)", marginBottom: 4 }}>最近操作</div>
               {(data.top_actions ?? []).slice(0, 5).map((a) => (
                 <div key={a.id} style={{
                   fontSize: 12,
                   padding: "4px 0",
-                  borderTop: "1px solid #333",
+                  borderTop: "1px solid var(--color-border)",
                   display: "flex",
                   gap: 8,
                   flexWrap: "wrap",
                 }}>
-                  <span style={{ color: "#888" }}>{fmtTime(a.created_at)}</span>
+                  <span style={{ color: "var(--color-text-muted)" }}>{fmtTime(a.created_at)}</span>
                   <span>{actionLabel(a.action_type)}</span>
-                  <span style={{ color: "#888" }}>#{a.clip_id}</span>
+                  <span style={{ color: "var(--color-text-muted)" }}>#{a.clip_id}</span>
                 </div>
               ))}
             </div>
@@ -289,16 +289,16 @@ export const ActionSummaryPanel = memo(function ActionSummaryPanel({ projectId, 
       )}
 
       {/* AI 建议采纳率区块 (L-05) */}
-      <div style={{ marginTop: 12, paddingTop: 8, borderTop: "1px solid #333" }}>
-        <div style={{ fontSize: 12, color: "#aaa", marginBottom: 4 }}>AI 建议采纳率</div>
+      <div style={{ marginTop: 12, paddingTop: 8, borderTop: "1px solid var(--color-border)" }}>
+        <div style={{ fontSize: 12, color: "var(--color-text-muted)", marginBottom: 4 }}>AI 建议采纳率</div>
         {adoptionError && <p style={{ color: "#ff453a", fontSize: 12, margin: 0 }}>采纳率加载失败</p>}
-        {!adoptionError && !adoption && <p style={{ color: "#aaa", fontSize: 12, margin: 0 }}>采纳率加载中...</p>}
+        {!adoptionError && !adoption && <p style={{ color: "var(--color-text-muted)", fontSize: 12, margin: 0 }}>采纳率加载中...</p>}
         {!adoptionError && adoption && (
           <div style={{ fontSize: 12, display: "flex", flexWrap: "wrap", gap: 8 }}>
             <span>总建议数: <strong>{adoption.total}</strong></span>
             <span style={{ color: "#30d158" }}>已采纳: <strong>{adoption.accepted}</strong></span>
             <span style={{ color: "#ff453a" }}>已拒绝: <strong>{adoption.rejected}</strong></span>
-            <span style={{ color: "#aaa" }}>待处理: <strong>{adoption.pending}</strong></span>
+            <span style={{ color: "var(--color-text-muted)" }}>待处理: <strong>{adoption.pending}</strong></span>
             {/* 防 NaN：total=0 时后端兜底 rate=0，前端再防御避免 "NaN%" 渲染（P2-F3） */}
             <span>采纳率: <strong>{Math.round((Number.isFinite(adoption.rate) ? adoption.rate : 0) * 100)}%</strong></span>
           </div>
@@ -306,9 +306,9 @@ export const ActionSummaryPanel = memo(function ActionSummaryPanel({ projectId, 
       </div>
 
       {/* 操作时间轴可视化（阶段4 新增）：canvas 按时间排列操作点，颜色区分类型 */}
-      <div style={{ marginTop: 12, paddingTop: 8, borderTop: "1px solid #333" }}>
-        <div style={{ fontSize: 12, color: "#aaa", marginBottom: 4 }}>操作时间轴</div>
-        {timelineLoading && <p style={{ color: "#aaa", fontSize: 12, margin: 0 }}>加载时间轴...</p>}
+      <div style={{ marginTop: 12, paddingTop: 8, borderTop: "1px solid var(--color-border)" }}>
+        <div style={{ fontSize: 12, color: "var(--color-text-muted)", marginBottom: 4 }}>操作时间轴</div>
+        {timelineLoading && <p style={{ color: "var(--color-text-muted)", fontSize: 12, margin: 0 }}>加载时间轴...</p>}
         {/* 时间轴加载失败 UI 反馈（阶段4 第三轮审核 修复 4） */}
         {!timelineLoading && timelineError && (
           <div style={{ padding: 12, color: "#ff6b6b", fontSize: 12 }}>{timelineError}</div>
@@ -332,8 +332,8 @@ export const ActionSummaryPanel = memo(function ActionSummaryPanel({ projectId, 
                 position: "absolute",
                 left: Math.min(Math.max(hoverAction.x - 60, 0), tlWidth - 120),
                 top: 0,
-                background: "#3a3a3c",
-                color: "#fff",
+                background: "var(--color-surface-3)",
+                color: "var(--color-text-h)",
                 fontSize: 11,
                 padding: "4px 8px",
                 borderRadius: 4,
@@ -342,7 +342,7 @@ export const ActionSummaryPanel = memo(function ActionSummaryPanel({ projectId, 
                 boxShadow: "0 2px 6px rgba(0,0,0,0.4)",
               }}>
                 <div>{actionLabel(hoverAction.action.action_type)} #{hoverAction.action.clip_id}</div>
-                <div style={{ color: "#bbb" }}>{fmtTime(hoverAction.action.created_at)}</div>
+                <div style={{ color: "var(--color-text)" }}>{fmtTime(hoverAction.action.created_at)}</div>
               </div>
             )}
           </div>

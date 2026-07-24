@@ -2237,24 +2237,24 @@ describe("EditorPage Tab 模式 (Task 5)", () => {
     expect(screen.getByTestId("tab-ai")).toBeInTheDocument();
     expect(screen.getByTestId("tab-src")).toBeInTheDocument();
     expect(screen.getByTestId("tab-export")).toBeInTheDocument();
-    // 默认剪辑 Tab 高亮
-    expect(screen.getByTestId("tab-cut")).toHaveStyle({ color: "#0a84ff" });
+    // 默认剪辑 Tab 高亮（v5.33: CSS 变量主题化）
+    expect(screen.getByTestId("tab-cut")).toHaveStyle({ color: "var(--color-accent-blue)" });
     // 切换到属性 Tab
     fireEvent.click(screen.getByTestId("tab-props"));
-    expect(screen.getByTestId("tab-props")).toHaveStyle({ color: "#0a84ff" });
-    expect(screen.getByTestId("tab-cut")).toHaveStyle({ color: "#888" });
+    expect(screen.getByTestId("tab-props")).toHaveStyle({ color: "var(--color-accent-blue)" });
+    expect(screen.getByTestId("tab-cut")).toHaveStyle({ color: "var(--color-text-muted)" });
     // 切换到移动 Tab
     fireEvent.click(screen.getByTestId("tab-move"));
-    expect(screen.getByTestId("tab-move")).toHaveStyle({ color: "#0a84ff" });
+    expect(screen.getByTestId("tab-move")).toHaveStyle({ color: "var(--color-accent-blue)" });
     // 切换到 AI Tab
     fireEvent.click(screen.getByTestId("tab-ai"));
-    expect(screen.getByTestId("tab-ai")).toHaveStyle({ color: "#0a84ff" });
+    expect(screen.getByTestId("tab-ai")).toHaveStyle({ color: "var(--color-accent-blue)" });
     // 切换到素材 Tab
     fireEvent.click(screen.getByTestId("tab-src"));
-    expect(screen.getByTestId("tab-src")).toHaveStyle({ color: "#0a84ff" });
+    expect(screen.getByTestId("tab-src")).toHaveStyle({ color: "var(--color-accent-blue)" });
     // 切换到导出 Tab
     fireEvent.click(screen.getByTestId("tab-export"));
-    expect(screen.getByTestId("tab-export")).toHaveStyle({ color: "#0a84ff" });
+    expect(screen.getByTestId("tab-export")).toHaveStyle({ color: "var(--color-accent-blue)" });
   });
 
   it("shows preview with aspectRatio in all tabs", async () => {

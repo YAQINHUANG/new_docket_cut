@@ -14,6 +14,23 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="剪辑" />
     <link rel="apple-touch-icon" href="/icon-180.png" />
+    <!-- v5.33 DM-7: FOUC 无闪烁主题初始化脚本
+         在 React 渲染前根据 localStorage/系统偏好设置 data-theme，避免首屏深→浅闪烁。
+         默认深色（向后兼容）；localStorage "theme" 为 "light"/"dark" 时用显式值，缺省跟随系统。 -->
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('theme');
+          if (t !== 'light' && t !== 'dark') {
+            t = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+          }
+          document.documentElement.dataset.theme = t;
+        } catch (e) {
+          // localStorage/matchMedia 不可用时默认深色（向后兼容）
+          document.documentElement.dataset.theme = 'dark';
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

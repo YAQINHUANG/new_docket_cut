@@ -31,17 +31,17 @@ export class ErrorBoundary extends Component<Props, State> {
       return (
         <div style={{
           display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-          minHeight: '100vh', padding: '2rem', fontFamily: 'system-ui, sans-serif', color: '#ccc', background: '#1a1a2e',
+          minHeight: '100vh', padding: '2rem', fontFamily: 'system-ui, sans-serif', color: 'var(--color-text)', background: 'var(--color-bg)',
         }}>
           <h1 style={{ fontSize: '1.5rem', marginBottom: '1rem' }}>出错了</h1>
-          <p style={{ marginBottom: '0.5rem', color: '#888', maxWidth: '400px', textAlign: 'center' }}>
+          <p style={{ marginBottom: '0.5rem', color: 'var(--color-text-muted)', maxWidth: '400px', textAlign: 'center' }}>
             应用遇到意外错误，请刷新页面以继续。
           </p>
           <button
             onClick={() => window.location.reload()}
             style={{
               marginTop: '1rem', padding: '0.6rem 1.5rem', fontSize: '1rem',
-              border: 'none', borderRadius: '6px', background: '#4a6cf7', color: '#fff', cursor: 'pointer',
+              border: 'none', borderRadius: '6px', background: 'var(--color-accent)', color: 'var(--color-accent-text)', cursor: 'pointer',
             }}
           >
             刷新页面

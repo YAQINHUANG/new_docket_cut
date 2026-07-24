@@ -117,7 +117,7 @@ export function ProjectsPage({ onOpen, onLogout }: { onOpen: (id: number) => voi
           </button>
         )}
       </div>
-      {err && <p role="status" aria-live="polite" style={{ color: "salmon", fontSize: 13 }}>{err}</p>}
+      {err && <p role="status" aria-live="polite" style={{ color: "var(--color-error)", fontSize: 13 }}>{err}</p>}
       <div className="row">
         <input placeholder="新项目名" value={name} onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && create()} />
@@ -138,7 +138,7 @@ export function ProjectsPage({ onOpen, onLogout }: { onOpen: (id: number) => voi
               <button onClick={() => handleDuplicate(p)} style={{ fontSize: 11 }} title="复制项目">复制</button>
               <button
                 onClick={() => handleDeleteClick(p)}
-                style={{ fontSize: 11, color: confirmingId === p.id ? "#ff453a" : "#c4452b" }}
+                style={{ fontSize: 11, color: "var(--color-error)", fontWeight: confirmingId === p.id ? "bold" : "normal" }}
                 title={confirmingId === p.id ? "再次点击确认删除" : "删除项目"}
               >{confirmingId === p.id ? "确认删除" : "删除"}</button>
             </>

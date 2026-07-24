@@ -100,7 +100,7 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey, 
     <div style={{ marginTop: 12 }}>
       <div className="row">
         <h4>已导出 ({items.length})</h4>
-        {err && <p role="status" aria-live="polite" style={{ color: "salmon", fontSize: 12 }}>{err}</p>}
+        {err && <p role="status" aria-live="polite" style={{ color: "var(--color-error)", fontSize: 12 }}>{err}</p>}
         <button style={{ marginLeft: "auto", color: confirmAll ? "#ff453a" : undefined }} onClick={onDeleteAllClick} title={confirmAll ? "再次点击确认删除全部导出文件" : "删除该项目的全部导出文件"}>{confirmAll ? "再次点击确认" : "全部删除"}</button>
       </div>
       {items.map((e) => {
@@ -112,7 +112,7 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey, 
           ? (EXPORT_ERROR_SHORT[e.error_code] ?? e.error_code)
           : "";
         return (
-        <div key={e.id} style={{ borderTop: "1px solid #333", padding: "6px 0" }}>
+        <div key={e.id} style={{ borderTop: "1px solid var(--color-border)", padding: "6px 0" }}>
           {renamingId === e.id ? (
             <div style={{ display: "flex", gap: 4, marginBottom: 4 }}>
               <input value={renameVal} onChange={(e2) => setRenameVal(e2.target.value)}
@@ -120,18 +120,18 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey, 
               <button onClick={() => handleRename(e.id)} style={{ fontSize: 11 }}>确定</button>
             </div>
           ) : (
-            <div style={{ fontSize: 12, color: "#aaa" }}>
+            <div style={{ fontSize: 12, color: "var(--color-text-muted)" }}>
               {params && (
                 <span>{params.out_w}×{params.out_h} · {params.fps}fps · {params.bitrate || "自动"} · {params.vcodec || "自动"}</span>
               )}
             </div>
           )}
           {/* v5.16 P0-3: #id · status · progress% · finished_at/created_at */}
-          <div style={{ fontSize: 12, color: "#aaa", display: "flex", flexWrap: "wrap", gap: 8, marginTop: 2, alignItems: "center" }}>
+          <div style={{ fontSize: 12, color: "var(--color-text-muted)", display: "flex", flexWrap: "wrap", gap: 8, marginTop: 2, alignItems: "center" }}>
             <span>#{e.id}</span>
             <span data-testid={`export-status-${e.id}`}>{statusLabel}</span>
             {showPct && <span data-testid={`export-progress-${e.id}`}>{Math.round((e.progress ?? 0) * 100)}%</span>}
-            {errShort && <span data-testid={`export-errcode-${e.id}`} style={{ color: "#ff453a" }}>{errShort}</span>}
+            {errShort && <span data-testid={`export-errcode-${e.id}`} style={{ color: "var(--color-error)" }}>{errShort}</span>}
             <span data-testid={`export-time-${e.id}`}>{timeStr}</span>
             {e.status === "failed" && e.last_error && (
               <button
@@ -157,13 +157,13 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey, 
               id={`export-hist-detail-${e.id}`}
               role="region"
               aria-label="错误详情"
-              style={{ marginTop: 4, padding: 6, background: "#1c1c1e", fontSize: 11, color: "#ccc", whiteSpace: "pre-wrap", wordBreak: "break-all" }}
+              style={{ marginTop: 4, padding: 6, background: "var(--color-surface)", fontSize: 11, color: "var(--color-text-muted)", whiteSpace: "pre-wrap", wordBreak: "break-all" }}
             >
               {e.last_error}
             </pre>
           )}
           {e.status === "done" && e.file && (
-            <video src={exportFileURL(e.file)} controls style={{ width: "100%", marginTop: 4, background: "#000" }} />
+            <video src={exportFileURL(e.file)} controls style={{ width: "100%", marginTop: 4, background: "var(--color-bg)" }} />
           )}
         </div>
         );

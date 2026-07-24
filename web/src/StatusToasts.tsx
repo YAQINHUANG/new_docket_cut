@@ -66,7 +66,7 @@ export const StatusToasts = memo(function StatusToasts({
   return (
     <div role="status" aria-live="polite" style={{ display: "flex", flexDirection: "column", gap: 4, margin: "6px 0" }}>
       {toasts.map((t) => (
-        <div key={t.key} style={{ background: "#c4452b", color: "#fff", padding: "6px 10px", borderRadius: 4, fontSize: 12 }}>
+        <div key={t.key} style={{ background: "#c4452b", color: "var(--color-accent-text)", padding: "6px 10px", borderRadius: 4, fontSize: 12 }}>
           {t.msg}
           {t.key.startsWith("missing") && onRelink && t.sourceId !== undefined && relinkingId !== t.sourceId && (
             <button onClick={() => startRelink(t.sourceId!)} style={{ ...relinkBtnBase, marginLeft: 8, color: "#c4452b" }} title="输入新路径重链源文件">重链</button>
@@ -86,7 +86,7 @@ export const StatusToasts = memo(function StatusToasts({
                   if (e.key === "Escape") cancelRelink();
                 }}
                 // fontSize:16 避免 iOS Safari 聚焦 input 时自动缩放页面（F-15 移动优先）
-                style={{ flex: 1, fontSize: 16, background: "#fff", color: "#000" }}
+                style={{ flex: 1, fontSize: 16, background: "#fff", color: "var(--color-bg)" }}
               />
               <button onClick={confirmRelink} style={{ ...relinkBtnBase, color: "#30d158" }} title="确认重链">确认</button>
               <button onClick={cancelRelink} style={{ ...relinkBtnBase, color: "#666" }} title="取消重链">取消</button>

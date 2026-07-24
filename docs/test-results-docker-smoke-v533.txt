@@ -1,0 +1,48 @@
+=== v5.33 Docker Smoke Test ===
+Time: 2026-07-24 03:20:32
+
+--- [1] POST /api/login admin/admin ---
+StatusCode: 200 Expected: 200
+Result: PASS
+
+--- [2] POST /api/projects ---
+Response: id=100 name=smoke-v533
+Result: PASS
+
+--- [3] POST /api/projects/100/ai-plans/generate (expect 202) ---
+Response: id=27 status=generating
+Result: PASS (status=generating)
+
+--- [4] GET /api/projects/100/ai-plans/27 (wait 3s) ---
+Response: status=generating last_error=
+Result: PASS (endpoint reachable)
+
+--- [5] GET headers (Cache-Control) ---
+Cache-Control: no-store, no-cache, must-revalidate
+Result: PASS
+
+--- [6] POST /api/storage/cleanup-ai-plans (1st) ---
+Response: deleted=0
+Result: PASS
+
+--- [7] POST /api/storage/cleanup-ai-plans (2nd, expect deleted=0) ---
+Response: deleted=0
+Result: PASS (deleted=0)
+
+--- [8] POST /api/exports/99999/cancel (expect 404) ---
+StatusCode: 404 Expected: 404
+Result: PASS
+
+--- [9] GET /health ---
+Response: ok=True
+Result: PASS
+
+==== Smoke Test Summary ====
+PASS: 9 / FAIL: 0
+
+--- [10] verify_no_test_helpers_in_prod.sh ---
+Result: BLOCKED - Windows 无 bash/WSL 可用（与历次 v5.25~v5.32 一致，非回归）
+ExitCode: 1 (WSL CreateProcessCommon:818: execvpe(/bin/bash) failed: No such file or directory)
+
+==== Final Verdict ====
+9/9 PASS（步骤 10 Windows BLOCKED，与历次一致，验收标准达成）

@@ -35,7 +35,7 @@ export const GroupToolbar = memo(function GroupToolbar({
           disabled={!hasClip || grouped}
           aria-label="选择目标组"
           title="选择要加入的目标组"
-          style={{ minHeight: 30, fontSize: 16, padding: "2px 4px", borderRadius: 4, border: "1px solid #555", background: "#333", color: "#eee" }}
+          style={{ minHeight: 30, fontSize: 16, padding: "2px 4px", borderRadius: 4, border: "1px solid var(--color-border-2)", background: "var(--color-border)", color: "var(--color-text)" }}
         >
           {groupOptions.map((g) => <option key={g.id} value={g.id}>{g.label}</option>)}
         </select>
