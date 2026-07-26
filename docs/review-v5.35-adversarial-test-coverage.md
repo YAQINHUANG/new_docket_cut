@@ -222,6 +222,8 @@ npm run test:stress
 | P2 | 1 | TC-后续-1: C-8 未单独测试 canvas 颜色镜像与 CSS 变量值一致性（人工核对，未来可加构建时校验） |
 | P3 | 0 | — |
 
+**v5.36 闭合**: ✅ 已闭合 — 新增 `web/src/v536.test.ts` 第 1 个 describe 块 4 项 canvas/CSS 一致性测试（读取 app.css + ActionSummaryPanel.tsx，正则提取 `--color-viz-*` 变量与 `ACTION_COLORS` TS 常量，逐项比对，正向 + 反向 + 单项严格断言）。详见 `docs/review-v5.36-report.md` §七。
+
 ## 八、结论
 
 ✅ v5.35 测试覆盖维度审核通过，0 P0 / 0 P1 / 1 P2（已知技术债）。

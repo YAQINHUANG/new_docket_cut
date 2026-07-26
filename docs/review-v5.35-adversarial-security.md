@@ -118,6 +118,8 @@
 | P2 | 1 | S-5-后续-1: 部署 CSP 时需后端注入真实 nonce（占位符为已知技术债，已在 index.html 注释与主报告中记录） |
 | P3 | 0 | — |
 
+**v5.36 闭合**: ✅ 已闭合 — 新增 `internal/api/csp_nonce.go` CSPNonceInjector 中间件（懒加载模板 sync.Once + crypto/rand 128 位熵 nonce + 字符串替换占位符 + CSP 头部 `default-src 'self'; script-src 'self' 'nonce-%s'; ...` + Cache-Control: no-cache）；`cmd/server/main.go` 路由整合 `mux.Handle("/", api.CSPNonceInjector(...))`；真机浏览器测试 3 次请求 nonce 全部不同 + CSP 头部含 nonce + 外部 script 不被注入。详见 `docs/review-v5.36-report.md` §七。
+
 ## 六、结论
 
 ✅ v5.35 安全维度审核通过，0 P0 / 0 P1 / 1 P2（已知技术债，非本阶段范围）。

@@ -14,7 +14,9 @@
 // v5.33: 深色模式 + 无障碍增强，CSS/JS/HTML 变更需触发 SW 更新。
 // v5.35: 闭合 v5.33 可接受现状项（CSP nonce + 数据可视化色变量化 + 密集工具栏响应式），
 //        index.html / app.css / 组件 TSX 变更需触发 SW 更新。
-const CACHE_NAME = 'v5.35-pwa-20260724';
+// v5.36: 闭合 v5.35 P2 defer（CSP nonce 后端注入 + container query 改进 + 双源校验脚本），
+//        index.html / app.css / csp_nonce.go / main.go 变更需触发 SW 更新。
+const CACHE_NAME = 'v5.36-pwa-20260727';
 const STATIC_ASSET_RE = /\.[0-9a-f]{8,}\.(js|css|woff2?|ttf|png|jpg|jpeg|svg|webp)$/i;
 const MAX_CACHE_ENTRIES = 100; // P1-5 修复：缓存条目上限
 

@@ -158,6 +158,8 @@
 | P2 | 1 | C-8-后续-1: ACTION_COLORS TS 常量与 CSS 变量双源维护，需人工同步（注释已约束，未来可构建时校验） |
 | P3 | 0 | — |
 
+**v5.36 闭合**: ✅ 已闭合 — 新增 `web/scripts/verify-viz-colors-sync.mjs` 构建期双源校验脚本（CSS hex 值 + TS 注释格式 + 大小写统一转小写后比对，正向 + 反向校验覆盖）；`web/package.json` 新增 `"verify:viz-colors"` script；CI 集成验证 exit 0（11 项双源一致）。详见 `docs/review-v5.36-report.md` §七。
+
 ## 七、结论
 
 ✅ v5.35 正确性维度审核通过，0 P0 / 0 P1 / 1 P2（已知技术债，注释约束已就位）。

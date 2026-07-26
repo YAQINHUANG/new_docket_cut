@@ -7,6 +7,90 @@
 <!-- 否则 `DBExecForTest`/`DBQueryRowForTest` 不会编译，internal/api 包测试报 undefined。 -->
 <!-- 完整测试命令见 AGENTS.md §测试命令。 -->
 
+## [v5.36] - 2026-07-27
+
+### v5.35 P2 defer 收尾 + container query 改进 + 真机浏览器测试 + 自动 commit
+
+**目标**：依据 `docs/agent-prompt-v5.36.md`，闭合 v5.35 对抗审核登记的 3 项 P2 defer（TC-后续-1 canvas/CSS 一致性测试 / C-8-后续-1 双源维护校验脚本 / S-5-后续-1 CSP nonce 后端注入）+ v5.35.1 提出的 2 项改进建议（CQ-1 container query / P2-4 断点 rationale 文档说明），通过真机浏览器验证，全量测试通过 + 5 维度对抗审核 + 自动 commit。
+
+**工作流**：`codex-engineering-workflows` / `code-review-bugfix`（6 阶段）
+
+#### 阶段 1-2 范围确认 + 结构化审核
+
+读取 v5.35 主报告 + 三份分维度报告（defer 明细）+ v5.35.1 复核报告 §7/§8（CQ-1 + P2-4 改进建议）+ `web/src/app.css` + `web/src/ActionSummaryPanel.tsx` + `web/index.html` + `cmd/server/main.go` + `internal/api/` 确认闭合标准。后端使用 `http.FileServer` 静态服务 index.html，S-5-后续-1 通过新增 CSPNonceInjector 中间件实现 per-request nonce 注入。CSS Containment Module Level 3 spec 确认 container query 仅能样式化容器后代（影响选择器选择，使用 `*` 而非 `:root`）。
+
+#### 阶段 3-4 分级与调试
+
+5 项均为 P2（defer/改进）。container query 兼容性验证（Chrome 105+ / Safari 16+ / Edge 105+ 支持）；CSP nonce 注入方案可行性评估（最小改造 + 不破坏 SPA 路由）。
+
+#### 阶段 5 回归修复 TDD（RED → GREEN → REFACTOR）
+
+**RED**：
+- `web/src/v536.test.ts` 11 项失败测试（TC-后续-1 4 项一致性测试 + CQ-1 5 项 container query + P2-4 2 项文档说明）
+- `internal/api/csp_nonce_v536_test.go` 10 项 Go 测试（S-5-后续-1 nonce 注入 + 路由 + 头部 + 唯一性）
+
+**GREEN**：
+- TC-后续-1：新增 `web/src/v536.test.ts` 第 1 个 describe 块，读取 app.css + ActionSummaryPanel.tsx，正则提取 + 逐项比对（正向 + 反向 + 单项严格断言）
+- C-8-后续-1：新增 `web/scripts/verify-viz-colors-sync.mjs` 构建期校验脚本，`web/package.json` 新增 `"verify:viz-colors"` script
+- S-5-后续-1：新增 `internal/api/csp_nonce.go` CSPNonceInjector 中间件（懒加载模板 + crypto/rand 128 位熵 nonce + 字符串替换 + CSP 头部），`cmd/server/main.go` 路由整合
+- CQ-1：`web/src/app.css` `.phone` 添加 `container-type: inline-size`，新增 `@container (max-width: 768px) { * { --toolbar-min-h: 44px; } }`，保留 `@media` fallback
+- P2-4：`web/src/app.css` 注释补注断点 768px 选择 rationale（与需求 F-15 一致 + 区分 media/container query 断点 + 兼容性回退说明）
+
+**REFACTOR**：测试与校验脚本命名统一（v536 前缀）；container query 兼容性回退策略文档化；CSP nonce 注入方案注释清晰。
+
+#### 阶段 6 真机浏览器测试
+
+执行 `web/scripts/browser-smoke-v536.mjs`，7/7 PASS：
+- S-5-后续-1 CSP nonce 后端注入：CSP 头部含 nonce / 原始 HTML 含 2 个 nonce / 外部 script 不带 nonce / 3 次请求 nonce 唯一
+- C-8/D-8 数据可视化色：深色/浅色模式 6 个 --color-viz-* 值一致
+- C-9 密集工具栏响应式：移动端 375px 44px / 桌面端 1024px 30px
+- CQ-1 container query：.phone container-type: inline-size / .phone 后代 44px / :root 30px（证明 container query 生效而非 media query）
+- TC-1 FOUC：3 轮硬刷新无闪烁
+- TC-3 WCAG AA：6 组对比度 ≥4.5:1
+- 深色模式：三态切换 + localStorage 持久化
+
+测试结果存于 `docs/test-results-browser-v536/`（report-v536.json + 16 张截图）。
+
+#### 全量验证
+
+- Go 13 包：`go test -tags test ./... -short -timeout 300s` ok（全绿）
+- Vitest 42 files 843 tests：`npx vitest run` 全绿（v5.35 基线 832 + v5.36 新增 11）
+- tsc：`npx tsc --noEmit` 0 错误
+- vite build：`npx vite build` 成功（282ms，61 modules）
+- test:stress：`npm run test:stress` 10/10 PASS
+- verify:viz-colors：`npm run verify:viz-colors` exit 0（11 项双源一致）
+
+#### 5 维度对抗审核
+
+5 份分维度报告齐全（`docs/review-v5.36-adversarial-{security,correctness,performance,test-coverage,docs-ui-drift}.md`），汇总去重后 **0 P0 / 0 P1 / 0 P2**：
+- 安全：CSP nonce 注入符合 CSP3 规范，SPA 路由完整性未破坏
+- 正确性：container query 修复 :root 选择器无效问题，双源校验脚本正则严格
+- 性能：CSP nonce 注入 <1ms，container query 求值开销可忽略
+- 测试覆盖：5 项闭合全部有测试支撑（28 项新增测试），双源校验脚本自身可靠性已审核
+- 文档/UI 一致性：文档与实现一致，UI 改进符合 v5.35.1 建议
+
+#### 文档同步
+
+- `CHANGELOG.md`：新增 `[v5.36]` 条目
+- `AGENTS.md` / `CLAUDE.md`：新增 V132 条目
+- `docs/superpowers/plans/README.md`：新增 V71 条目
+- 主报告：`docs/review-v5.36-report.md`
+- 更新 v5.35 三份分维度报告标记 S-5-后续-1 / C-8-后续-1 / TC-后续-1 已闭合
+- PWA `web/public/sw.js`：`CACHE_NAME` v5.35-pwa-20260724 → v5.36-pwa-20260727
+- PWA `web/src/pwa.test.ts`：`currentVersion` 35 → 36（allowedPrefixes 覆盖 v5.32-v5.36）
+
+#### v5.35 P2 defer 闭合状态
+
+| 项 ID | 维度 | v5.35 登记 | v5.36 闭合实现 | 闭合判定 |
+|-------|------|-----------|---------------|---------|
+| TC-后续-1 | 测试覆盖 | C-8 未单独测试 canvas 颜色镜像与 CSS 变量值一致性 | 新增 4 项一致性测试（正向 + 反向 + 单项严格断言） | ✅ 已闭合 |
+| C-8-后续-1 | 正确性 | ACTION_COLORS TS 常量与 --color-viz-* CSS 变量双源维护 | 新增构建期校验脚本 + npm script 集成 | ✅ 已闭合 |
+| S-5-后续-1 | 安全 | 部署 CSP 时需后端注入真实 nonce | 新增 CSPNonceInjector 中间件，per-request nonce + CSP 头部 | ✅ 已闭合 |
+| CQ-1 | 正确性 | media query 基于 viewport，桌面端「手机画框」内部未按移动端规则渲染 | 改用 container query + 保留 media query fallback | ✅ 已闭合 |
+| P2-4 | 文档/UI | media query 断点 768px 选择说明可加强 | app.css 注释补注断点选择 rationale | ✅ 已闭合 |
+
+---
+
 ## [v5.35] - 2026-07-24
 
 ### v5.33 可接受现状项收尾 + 真机浏览器测试 + 自动 commit

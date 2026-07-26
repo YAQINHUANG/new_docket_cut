@@ -50,7 +50,7 @@
   --color-viz-timeline-bg: #2c2c2e;
   --color-viz-warning-text: #ff6b6b;
 
-  /* v5.35 C-9: 密集工具栏最小尺寸（桌面端 30px / 移动端 44px via media query） */
+  /* v5.35 C-9: 密集工具栏最小尺寸（桌面端 30px / 移动端 44px via container query + media query fallback） */
   --toolbar-min-h: 30px;
 }
 
@@ -75,7 +75,31 @@
   /* v5.35 C-8/D-8: 数据可视化色不在浅色模式覆盖——跨主题一致（设计意图） */
 }
 
-/* v5.35 C-9: 移动端密集工具栏响应式（≥44px 触摸命中区，对应需求 F-15 手机竖屏视口） */
+/* v5.35 C-9 / v5.36 CQ-1: 密集工具栏响应式断点
+   断点 768px 选择 rationale（v5.36 P2-4 补注）：
+   - 与需求 F-15 手机竖屏视口（375px~768px）一致，覆盖主流手机竖屏宽度
+     （iPhone SE 375px / iPhone Pro Max 430px / Android 大屏 768px）
+   - 区分两种断点语义：
+     * media query 基于 viewport——旧 WebView 兼容 fallback（不支持 container query 时生效）；
+       作用于 :root（viewport 级别变量覆盖）
+     * container query 基于 .phone 容器——桌面端「手机画框」内部按容器宽度求值；
+       作用于 .phone 后代元素（CSS Containment Module Level 3 限制：container query
+       仅能样式化 query container 的后代，不能样式化 :root 或 container 自身）
+   - 桌面端 viewport ≥ 769px 但 .phone 容器宽度 ≤ 384px 时，仅 container query 生效，
+     让画框内工具栏满足移动端 44px 触摸命中区；media query 不生效（viewport 未触发）。
+   - container query 内使用通用选择器 * 覆盖 .phone 所有后代的 --toolbar-min-h，
+     子元素经 CSS 自定义属性继承获得 44px 值（与 media query 在 :root 上覆盖语义等价）。
+   - 不支持 container query 的旧环境退化到 media query 行为（v5.35 已验证）。 */
+@container (max-width: 768px) {
+  /* container query 仅能样式化 .phone 后代元素，不能样式化 :root 或 .phone 自身。
+     使用通用选择器在 .phone 所有后代上覆盖 --toolbar-min-h，子元素继承此值。 */
+  * {
+    --toolbar-min-h: 44px;
+  }
+}
+
+/* v5.35 fallback：旧 WebView（不支持 CSS Containment Module Level 3）保留 media query。
+   media query 作用于 :root（viewport 级别），覆盖所有元素的 --toolbar-min-h 继承值。 */
 @media (max-width: 768px) {
   :root {
     --toolbar-min-h: 44px;
@@ -84,7 +108,13 @@
 
 body { margin: 0; background: var(--color-bg); font-family: system-ui, sans-serif; color: var(--color-text); }
 #root { display: flex; justify-content: center; }
+/* v5.36 CQ-1: container-type: inline-size 让 .phone 容器成为 container query 的查询容器，
+   使 @container (max-width: 768px) 基于容器宽度而非 viewport 宽度求值。
+   兼容性：Chrome 105+ / Safari 16+ / Edge 105+ 支持 CSS Containment Module Level 3。
+   旧 WebView 不识别 container-type 时该属性被忽略，@container 规则不生效，
+   退化到上方 @media (max-width: 768px) fallback。 */
 .phone {
+  container-type: inline-size;
   width: min(100vw, max(384px, calc(100vh * 384 / 792)));
   min-height: min(100vh, max(792px, calc(100vw * 792 / 384)));
   background: var(--color-surface); color: var(--color-text); padding: 12px;

@@ -117,7 +117,9 @@ func main() {
 	mux.Handle("/files/", h)
 	mux.Handle("/ws/", h)
 	mux.Handle("/health", h)
-	mux.Handle("/", api.StaticCacheControl(http.FileServer(http.Dir("web/dist"))))
+	// v5.36 S-5-后续-1: CSPNonceInjector 包装 StaticCacheControl(FileServer)，
+	// 拦截 GET / 和 GET /index.html 注入 per-request nonce + CSP 头部；其他静态资源透传
+	mux.Handle("/", api.CSPNonceInjector("web/dist/index.html", api.StaticCacheControl(http.FileServer(http.Dir("web/dist")))))
 	srv := &http.Server{Addr: cfg.Server.Addr, Handler: mux}
 	log.Printf("listening on %s", cfg.Server.Addr)
 	go func() {
