@@ -2,16 +2,16 @@
   "s5_csp_nonce_backend": {
     "status": "PASS",
     "evidence": [],
-    "cspHeader": "default-src 'self'; script-src 'self' 'nonce-Lq1AzRSty3Mnrn8WLqMOlg=='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' ws: wss:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'",
-    "cspNonce": "Lq1AzRSty3Mnrn8WLqMOlg==",
+    "cspHeader": "default-src 'self'; script-src 'self' 'nonce-DOCDG2hVH9oP1dFK/EAfRA=='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' ws: wss:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'",
+    "cspNonce": "DOCDG2hVH9oP1dFK/EAfRA==",
     "rawHtmlNonces": [
-      "Lq1AzRSty3Mnrn8WLqMOlg==",
-      "Lq1AzRSty3Mnrn8WLqMOlg=="
+      "DOCDG2hVH9oP1dFK/EAfRA==",
+      "DOCDG2hVH9oP1dFK/EAfRA=="
     ],
     "scriptTags": [
       {
         "src": "",
-        "nonce": "Lq1AzRSty3Mnrn8WLqMOlg==",
+        "nonce": "DOCDG2hVH9oP1dFK/EAfRA==",
         "isInline": true,
         "textPreview": "\n      (function () {\n        try {\n          var "
       },
@@ -23,7 +23,7 @@
       },
       {
         "src": "",
-        "nonce": "Lq1AzRSty3Mnrn8WLqMOlg==",
+        "nonce": "DOCDG2hVH9oP1dFK/EAfRA==",
         "isInline": true,
         "textPreview": "\n      if ('serviceWorker' in navigator) {\n       "
       }
@@ -34,9 +34,9 @@
     "nonceConsistent": true,
     "uniquenessCheck": {
       "nonces": [
-        "R6wYKjgIZHZTZbH2fpU//w==",
-        "c7TScG7CNXGY/GTItOd2CQ==",
-        "jYb+xEGuSb7h6XOkfBRhkA=="
+        "7mtVsv36fNQb7GJCMMJKxA==",
+        "BwAAO9UZsvA7ESyo2fFHZg==",
+        "I/M/WW6e8/za4twQooKmnQ=="
       ],
       "unique": 3,
       "allUnique": true
