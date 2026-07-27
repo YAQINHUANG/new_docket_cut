@@ -12,6 +12,12 @@ project-audit-report/
 
 # 敏感凭证
 login.json
+/cookies.txt
+
+# 本地测试证据与临时提交信息
+/docs/test-results-*.txt
+/commit_msg_*.txt
+/_commit_msg_*.txt
 
 # IDE/工具产物
 .history/
