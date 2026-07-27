@@ -261,3 +261,9 @@ P2-V36-TC-1 闭合完成：
 - 文档同步完整（CHANGELOG / AGENTS / CLAUDE / 路线图 / 主报告 / v5.36.1 报告更新）
 
 v5.37 验收通过，已自动 commit。
+
+---
+
+## 14. v5.37.1 后续补丁标注（2026-07-27）
+
+v5.37 闭合后追加 v5.37.1 增量补丁：在 per-test timeout 30000ms 基础上，对 v5.13-7 测试中 2 处 `waitFor` 显式 timeout 由 5000ms 提升至 10000ms，形成「per-test 30s + per-call 10s」双保险稳定性策略。v5.37.1 零产品代码变更，仅 `web/src/StoragePanel.test.tsx` 2 处 waitFor per-call timeout + 2 处注释更新。详见 `docs/review-v5.37.1-report.md`。

@@ -1360,7 +1360,10 @@ describe("StoragePanel v5.13 P3-2 转移历史 localStorage 缓存", () => {
     act(() => { fireEvent.click(screen.getByTestId("transfer-confirm")); });
     // 等弹窗关闭 + 按钮重新可用（全量负载下 mock 完成可能更慢）
     await waitFor(() => expect(screen.queryByTestId("transfer-dialog")).not.toBeInTheDocument());
-    await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled(), { timeout: 5000 });
+    // v5.37.1 P2-V36-TC-1: 全量套件下 jsdom 资源竞争导致 mock 完成更慢，
+    // 5s timeout 在 v5.36.1 复核中确认 flake（841/843，2 次超时）。
+    // 提高到 10s 缓解资源竞争，仅作用于 flake 点，不削弱断言强度（与 per-test 30s 形成双保险）。
+    await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled(), { timeout: 10000 });
 
     // 第 2 次转移
     act(() => { fireEvent.click(screen.getByTestId("transfer-button")); });
@@ -1369,7 +1372,7 @@ describe("StoragePanel v5.13 P3-2 转移历史 localStorage 缓存", () => {
     fireEvent.change(input2, { target: { value: "/mnt/hdd/cache2" } });
     act(() => { fireEvent.click(screen.getByTestId("transfer-confirm")); });
     await waitFor(() => expect(screen.queryByTestId("transfer-dialog")).not.toBeInTheDocument());
-    await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled(), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled(), { timeout: 10000 });
 
     // 历史按钮应显示「最近转移（2 条）」
     await waitFor(() => expect(screen.getByText(/最近转移（2 条）/)).toBeInTheDocument());
@@ -1388,8 +1391,9 @@ describe("StoragePanel v5.13 P3-2 转移历史 localStorage 缓存", () => {
     const parsed = JSON.parse(stored!);
     expect(Array.isArray(parsed)).toBe(true);
     expect(parsed.length).toBe(2);
-    // v5.37 P2-V36-TC-1: 提高 per-test 超时至 30s，缓解环境负载下 jsdom setup/teardown
-    // 累积耗时使多 waitFor（含 2 处 { timeout: 5000 }）整体超过 vitest 默认 5s test 超时
+    // v5.37 P2-V36-TC-1 + v5.37.1: 双保险稳定性策略
+    // - per-test timeout 30s（v5.37）：缓解 jsdom setup/teardown 累积耗时使整体超过 vitest 默认 5s test 超时
+    // - per-call waitFor timeout 10s（v5.37.1）：缓解 jsdom 资源竞争使 mock 完成更慢（原 5s）
   }, 30000);
 
   // v5.13-7b: 切换项目后历史切换到对应项目

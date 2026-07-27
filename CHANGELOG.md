@@ -7,6 +7,37 @@
 <!-- 否则 `DBExecForTest`/`DBQueryRowForTest` 不会编译，internal/api 包测试报 undefined。 -->
 <!-- 完整测试命令见 AGENTS.md §测试命令。 -->
 
+## [v5.37.1] - 2026-07-27
+
+### StoragePanel 测试稳定性双保险补全
+
+**目标**：在 v5.37 per-test timeout 30000ms 基础上，将 v5.13-7 测试中 2 处 `waitFor` 显式 timeout 由 5000ms 提升至 10000ms，形成「per-test + per-call」双保险稳定性策略。
+
+**工作流**：codex-engineering-workflows / code-review-bugfix
+
+#### 改动文件
+
+| 文件 | 改动 |
+|------|------|
+| `web/src/StoragePanel.test.tsx` | 2 处 `waitFor` timeout 5000→10000ms + 2 处注释更新 |
+
+#### 双保险稳定性策略
+
+| 层级 | 机制 | 作用域 | v5.37 | v5.37.1 |
+|------|------|--------|-------|---------|
+| per-test | `it(name, fn, 30000)` | 单个测试 | ✓ 已实施 | ✓ 沿用 |
+| per-call | `waitFor(fn, { timeout: 10000 })` | 单次 waitFor | — | ✓ 新增 |
+
+#### 测试结果
+
+- Vitest 843/843 全绿
+- tsc 0 错误
+- vite build 成功（1.03s）
+- 真机浏览器冒烟 7/7 PASS
+- Go 测试 2 项 Windows 文件锁 flake（单独运行 PASS，pre-existing 非回归）
+
+零生产代码变更。详见 `docs/review-v5.37.1-report.md`。
+
 ## [v5.37] - 2026-07-27
 
 ### StoragePanel 测试稳定性修复 + 真机浏览器回归测试 + 自动 commit
