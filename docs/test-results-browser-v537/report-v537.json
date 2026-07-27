@@ -1,0 +1,189 @@
+{
+  "s5_csp_nonce_backend": {
+    "status": "PASS",
+    "evidence": [],
+    "cspHeader": "default-src 'self'; script-src 'self' 'nonce-sqKAQTxoPPVGEwFp+ly8GA=='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' ws: wss:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'",
+    "cspNonce": "sqKAQTxoPPVGEwFp+ly8GA==",
+    "rawHtmlNonces": [
+      "sqKAQTxoPPVGEwFp+ly8GA==",
+      "sqKAQTxoPPVGEwFp+ly8GA=="
+    ],
+    "scriptTags": [
+      {
+        "src": "",
+        "nonce": "sqKAQTxoPPVGEwFp+ly8GA==",
+        "isInline": true,
+        "textPreview": "\n      (function () {\n        try {\n          var "
+      },
+      {
+        "src": "/assets/index-BSt98VdM.js",
+        "nonce": "",
+        "isInline": false,
+        "textPreview": ""
+      },
+      {
+        "src": "",
+        "nonce": "sqKAQTxoPPVGEwFp+ly8GA==",
+        "isInline": true,
+        "textPreview": "\n      if ('serviceWorker' in navigator) {\n       "
+      }
+    ],
+    "allHaveNonce": true,
+    "noPlaceholder": true,
+    "cspHasNonce": true,
+    "nonceConsistent": true,
+    "uniquenessCheck": {
+      "nonces": [
+        "TXX481f4KAGk+6b7Yx+BJw==",
+        "h8Lhfp/T7HnvvA1kWalT6w==",
+        "R0VJ/PNzLU0JkHXmbvp8gA=="
+      ],
+      "unique": 3,
+      "allUnique": true
+    }
+  },
+  "c8_viz_colors": {
+    "status": "PASS",
+    "evidence": [],
+    "dark": {
+      "split": "#0a84ff",
+      "delete": "#ff453a",
+      "merge": "#30d158",
+      "move": "#ff9500",
+      "statusReady": "#34c759",
+      "statusMissing": "#ff453a"
+    },
+    "light": {
+      "split": "#0a84ff",
+      "delete": "#ff453a",
+      "merge": "#30d158",
+      "move": "#ff9500",
+      "statusReady": "#34c759",
+      "statusMissing": "#ff453a"
+    },
+    "allDefined": true,
+    "crossThemeEqual": true
+  },
+  "c9_toolbar_responsive": {
+    "status": "PASS",
+    "evidence": [],
+    "mobile": {
+      "viewport": "375px",
+      "toolbarMinH": "44px"
+    },
+    "desktop": {
+      "viewport": "1024px",
+      "toolbarMinH": "30px"
+    },
+    "mobilePass": true,
+    "desktopPass": true
+  },
+  "cq1_container_query": {
+    "status": "PASS",
+    "evidence": [],
+    "probe": {
+      "phoneWidth": 384,
+      "toolbarMinHInPhone": "44px",
+      "toolbarMinHAtRoot": "30px",
+      "containerType": "inline-size",
+      "viewportWidth": 1024,
+      "phoneChildTag": "DIV"
+    },
+    "containerTypePass": true,
+    "phoneWidthPass": true,
+    "toolbarPass": true,
+    "rootUnaffectedPass": true
+  },
+  "tc1_fouc": {
+    "status": "PASS",
+    "evidence": [
+      {
+        "round": 1,
+        "themeBeforePaint": "dark",
+        "themeAfterRender": "dark",
+        "bodyBg": "rgb(17, 17, 17)",
+        "screenshot": "TC-1-fouc-dark-1.png"
+      },
+      {
+        "round": 2,
+        "themeBeforePaint": "dark",
+        "themeAfterRender": "dark",
+        "bodyBg": "rgb(17, 17, 17)",
+        "screenshot": "TC-1-fouc-dark-2.png"
+      },
+      {
+        "round": 3,
+        "themeBeforePaint": "dark",
+        "themeAfterRender": "dark",
+        "bodyBg": "rgb(17, 17, 17)",
+        "screenshot": "TC-1-fouc-dark-3.png"
+      }
+    ]
+  },
+  "tc3_contrast": {
+    "status": "PASS",
+    "ratios": [
+      {
+        "name": "dark_body",
+        "fg": "#eee",
+        "bg": "#111",
+        "ratio": 16.275
+      },
+      {
+        "name": "dark_button",
+        "fg": "#fff",
+        "bg": "#2563eb",
+        "ratio": 5.169
+      },
+      {
+        "name": "dark_muted",
+        "fg": "#aaa",
+        "bg": "#1c1c1e",
+        "ratio": 7.324
+      },
+      {
+        "name": "light_body",
+        "fg": "#1c1c1e",
+        "bg": "#f5f5f7",
+        "ratio": 15.626
+      },
+      {
+        "name": "light_button",
+        "fg": "#fff",
+        "bg": "#2563eb",
+        "ratio": 5.169
+      },
+      {
+        "name": "light_muted",
+        "fg": "#666",
+        "bg": "#ffffff",
+        "ratio": 5.742
+      }
+    ]
+  },
+  "dark_mode": {
+    "status": "PASS",
+    "evidence": [
+      {
+        "step": "system_default",
+        "theme": "dark",
+        "stored": null
+      },
+      {
+        "step": "explicit_dark",
+        "theme": "dark",
+        "stored": "dark"
+      },
+      {
+        "step": "explicit_light",
+        "theme": "light",
+        "stored": "light"
+      },
+      {
+        "step": "system_restore",
+        "theme": "dark",
+        "stored": null
+      }
+    ]
+  }
+}

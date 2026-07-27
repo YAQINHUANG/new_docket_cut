@@ -1313,7 +1313,9 @@ describe("StoragePanel v5.13 P2-5 转移取消按钮", () => {
       });
       await Promise.resolve();
     });
-  });
+    // v5.37 P2-V36-TC-1: 提高 per-test 超时至 30s，缓解环境负载下 jsdom setup/teardown
+    // 累积耗时使多 waitFor 测试整体超过 vitest 默认 5s test 超时（非 waitFor 超时）
+  }, 30000);
 });
 
 // ============================================================================
@@ -1386,7 +1388,9 @@ describe("StoragePanel v5.13 P3-2 转移历史 localStorage 缓存", () => {
     const parsed = JSON.parse(stored!);
     expect(Array.isArray(parsed)).toBe(true);
     expect(parsed.length).toBe(2);
-  });
+    // v5.37 P2-V36-TC-1: 提高 per-test 超时至 30s，缓解环境负载下 jsdom setup/teardown
+    // 累积耗时使多 waitFor（含 2 处 { timeout: 5000 }）整体超过 vitest 默认 5s test 超时
+  }, 30000);
 
   // v5.13-7b: 切换项目后历史切换到对应项目
   it("v5.13-7b: 切换项目后历史切换到对应项目（A 项目历史不影响 B 项目）", async () => {

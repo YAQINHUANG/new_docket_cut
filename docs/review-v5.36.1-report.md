@@ -201,10 +201,13 @@
 
 ### 6.1 StoragePanel.test.tsx flake 说明
 
+> **✅ 已闭合（v5.37, 2026-07-27）**：P2-V36-TC-1 由 v5.37 闭合。根因调查确认错误为 vitest 默认 **test 超时 5s** 不足（非 waitFor 超时），环境负载下 jsdom setup/teardown 累积耗时使含多 `waitFor` 的测试整体超过 5s。修复方案：`web/src/StoragePanel.test.tsx` 为 v5.13-7 + v5.13-5b 添加 per-test timeout 30000ms（最窄作用域），连续 5 次全量 `npx vitest run` 843/843 全绿 0 次超时。详见 `docs/review-v5.37-report.md`.
+
 - **现象**：并行运行 vitest run 全套件时，StoragePanel.test.tsx 中 `v5.13-7: 连续 2 次转移后展开历史面板显示 2 条记录` 与另一项测试 5s 超时失败
 - **独立验证**：单文件运行 `npx vitest run src/StoragePanel.test.tsx` → 42/42 PASS in 3.43s
 - **判定**：**P2（pre-existing 测试稳定性问题，非 v5.36 回归）**。资源竞争导致 jsdom 下 `waitFor` 轮询超时。v5.36 未触碰 StoragePanel.tsx 与测试，与 v5.36 改动无因果关联
 - **建议**：未来可在 `vitest.config.ts` 全局配置 `testTimeout: 10000` 或对 StoragePanel.test.tsx 单独提高 timeout，但属独立改进项，非 v5.36.1 范围
+- **闭合状态**：✅ **已由 v5.37 闭合**（per-test timeout 30000ms，2026-07-27）。根因更正：实际为 vitest 默认 test 超时 5s 不足（非 waitFor 超时），v5.37 通过 `it(name, fn, 30000)` 仅作用于 v5.13-7 + v5.13-5b 两个 flake 测试，详见 `docs/review-v5.37-report.md`
 
 ## 7. 总体判定
 
@@ -236,7 +239,7 @@
 1. **真机性能基线补全**：P-03 scrub p95 / P-04 时间线 <16ms / P-08 导出耗时需真实素材 + 真机环境（agent 无法自主完成）
 2. **L-11 APK 真机构建**：需用户本机 JDK/Android Studio（agent 无法自主完成）
 3. **华为鸿蒙端到端验收**：需鸿蒙 4.0 设备访问（agent 无法自主完成）
-4. **StoragePanel flake 修复**（独立改进项）：可考虑全局提高 testTimeout 或对个别长测试单独配置 timeout
+4. **StoragePanel flake 修复**（独立改进项）：可考虑全局提高 testTimeout 或对个别长测试单独配置 timeout → **✅ 已由 v5.37 闭合**（per-test timeout 30000ms，2026-07-27，详见 `docs/review-v5.37-report.md`）
 
 ## 9. 非目标
 

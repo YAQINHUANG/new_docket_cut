@@ -7,6 +7,105 @@
 <!-- 否则 `DBExecForTest`/`DBQueryRowForTest` 不会编译，internal/api 包测试报 undefined。 -->
 <!-- 完整测试命令见 AGENTS.md §测试命令。 -->
 
+## [v5.37] - 2026-07-27
+
+### StoragePanel 测试稳定性修复 + 真机浏览器回归测试 + 自动 commit
+
+**目标**：依据 `docs/agent-prompt-v5.37.md`，闭合 v5.36.1 §6.1 登记的 1 项 P2（P2-V36-TC-1 StoragePanel.test.tsx v5.13-7 全量套件下 5s waitFor 超时 flake，pre-existing 非回归），通过真机浏览器回归验证 v5.36 已闭合项不回归，全量测试通过 + 5 维度对抗审核 + 自动 commit。
+
+**工作流**：codex-engineering-workflows / code-review-bugfix（6 阶段）
+
+#### 根因调查（实测验证）
+
+| 运行 | 类型 | 结果 | 耗时 | v5.13-7 超时 |
+|------|------|------|------|-------------|
+| Run 1（修复前） | 单文件 | 2 FAIL (40/42) | 51.44s | ✗ Test timed out in 5000ms |
+| Run 2（修复前） | 单文件 | 42/42 PASS | 6.86s | — |
+
+- **现象**：单文件 Run 1（环境负载高）2 测试超时失败（v5.13-7 + v5.13-5b），environment setup 34.60s（异常）；单文件 Run 2（环境负载正常）42/42 PASS，environment 3.07s
+- **根因更正**：错误信息为 `Error: Test timed out in 5000ms`（vitest 默认 **test 超时**，非 waitFor 超时），v5.36.1 报告描述为「waitFor 5s 超时」为近似描述
+- **根因**：vitest 默认 test 超时 5s 不足，环境负载下 jsdom setup/teardown 累积耗时（单文件 environment 可达 34.60s vs 正常 3.07s）使含多 `waitFor` 的测试整体超过 5s test 超时
+- **修复路径选择**：评估 A（waitFor timeout 5000→10000）✗ 不适用（根因非 waitFor 超时）/ B（describe.configure）△ 影响全部 42 测试 / C（global testTimeout）△ 影响全部 42 files / D（findByTestId 重构）✗ 不解决 test 超时；选定 **per-test timeout 30000ms**（`it(name, fn, 30000)`）——最窄作用域，仅影响 v5.13-7 + v5.13-5b 两个 flake 测试
+
+#### 改动文件
+
+| 文件 | 类型 | 改动 |
+|------|------|------|
+| `web/src/StoragePanel.test.tsx` | 测试代码 | Line 1318（v5.13-5b 结尾）+ Line 1393（v5.13-7 结尾）添加 `}, 30000);` + 注释（P2-V36-TC-1 + 原因 + v5.37 出处） |
+| `web/scripts/verify-storagepanel-flake.mjs` | 新增脚本 | 单文件 5 连运行验证脚本 |
+| `web/scripts/verify-fullsuite-v537.mjs` | 新增脚本 | 全量套件 N 连运行验证脚本 |
+| `web/scripts/browser-smoke-v537.mjs` | 新增脚本 | Playwright 真机浏览器回归测试（基于 v5.36 脚本，回归验证 v5.36 已闭合项） |
+| `web/package.json` | 配置 | 新增 `"test:flake:storage": "node scripts/verify-storagepanel-flake.mjs"` |
+| `docs/review-v5.37-report.md` | 主报告 | v5.37 主报告闭环 |
+| `docs/review-v5.37-adversarial-security.md` | 对抗审核 | 安全维度报告 |
+| `docs/review-v5.37-adversarial-correctness.md` | 对抗审核 | 正确性维度报告 |
+| `docs/review-v5.37-adversarial-performance.md` | 对抗审核 | 性能维度报告 |
+| `docs/review-v5.37-adversarial-test-coverage.md` | 对抗审核 | 测试覆盖维度报告 |
+| `docs/review-v5.37-adversarial-docs-ui-drift.md` | 对抗审核 | 文档/UI 一致性维度报告 |
+| `docs/test-results-v537/summary.md` | 测试结果 | 5 连运行结果汇总 |
+| `docs/review-v5.36.1-report.md` | 文档更新 | §6.1 + §8 #4 标记 P2-V36-TC-1 已由 v5.37 闭合 |
+| `AGENTS.md` / `CLAUDE.md` | 文档同步 | V133 条目 |
+| `docs/superpowers/plans/README.md` | 路线图 | V72 条目 |
+
+#### P2-V36-TC-1 闭合状态
+
+| 项 ID | 维度 | v5.36.1 登记 | v5.37 闭合实现 | 闭合判定 |
+|-------|------|-----------|---------------|---------|
+| P2-V36-TC-1 | 测试覆盖 | StoragePanel.test.tsx v5.13-7 全量套件下 5s waitFor 超时 flake（pre-existing） | per-test timeout 30000ms（v5.13-7 + v5.13-5b）+ 复现脚本 + 连续 5 次全量验证 | ✅ 已闭合 |
+
+#### 真机浏览器回归测试（7/7 PASS）
+
+回归验证 v5.36 已闭合项不回归（v5.37 零产品代码变更）：
+
+| 用例 | 状态 | 关键证据 |
+|------|------|---------|
+| S-5-后续-1 CSP nonce | ✅ PASS | CSP 头部含 nonce / 3 次请求 nonce 全部唯一 |
+| C-8/D-8 数据可视化色 | ✅ PASS | 深色/浅色模式 6 个 --color-viz-* 变量值跨主题一致 |
+| C-9 密集工具栏响应式 | ✅ PASS | 移动端 375px 44px / 桌面端 1024px :root 30px |
+| CQ-1 container query | ✅ PASS | .phone 后代 44px / :root 30px |
+| TC-1 FOUC 回归 | ✅ PASS | 3 轮硬刷新 dataset.theme === "dark" + body rgb(17,17,17) |
+| TC-3 WCAG AA 回归 | ✅ PASS | 6 组对比度全部 ≥4.5:1（最低 5.169） |
+| 深色模式功能回归 | ✅ PASS | 4 步状态机 + localStorage 持久化 + 系统跟随 |
+
+#### 全量自动化测试
+
+| 测试套件 | 命令 | 结果 |
+|----------|------|------|
+| Go 13 包 | `go test -tags test ./... -short -timeout 300s` | ✅ 全绿（api 61.150s，其余 cached） |
+| Vitest 全量（5 连） | `npx vitest run` × 5 | ✅ 5/5 PASS（843/843），0 次 v5.13-7 超时 |
+| Vitest 单文件 | `npx vitest run src/StoragePanel.test.tsx` | ✅ 42/42 PASS |
+| tsc | `npx tsc --noEmit` | ✅ 0 错误 |
+| vite build | `npx vite build` | ✅ 成功（1.05s，332.50 kB JS） |
+| test:stress | `npm run test:stress` | ✅ 10/10 PASS（EditorPage 118 tests × 10 轮） |
+| verify:viz-colors | `npm run verify:viz-colors` | ✅ exit 0（11 项双源一致） |
+
+#### 5 维度对抗审核
+
+5 份分维度报告齐全，**0 P0 / 0 P1 / 0 P2（全部清零）**：
+
+| 维度 | P0 | P1 | P2 | 判定 |
+|------|----|----|----|------|
+| 安全 | 0 | 0 | 0 | ✅ 通过（纯测试改动，无安全风险） |
+| 正确性 | 0 | 0 | 0 | ✅ 通过（修复未削弱断言强度，per-test timeout 路径选择合理） |
+| 性能 | 0 | 0 | 0 | ✅ 通过（per-test timeout 对全量测试时长影响 ≤5%） |
+| 测试覆盖 | 0 | 0 | 0 | ✅ 通过（P2-V36-TC-1 闭合验证方法充分） |
+| 文档/UI 一致性 | 0 | 0 | 0 | ✅ 通过（零产品代码变更，注释 rationale 清晰） |
+
+#### 非目标
+
+- 真机性能基线补全（P-03/P-04/P-08，需真实素材 + 真机环境）
+- L-11 APK 真机构建 / 华为鸿蒙端到端验收
+- resume / 动态超时 / 仅失败筛选
+- 提交 cookies.txt / 向 5555 推送 apk / push tag
+- 重新审核 v5.20-v5.36 已闭合 P0/P1/P2 项
+- 新增产品功能（本阶段仅修复测试稳定性，零产品代码变更）
+- 后端 API 变更（纯前端测试任务）
+- 重写 StoragePanel.test.tsx 或大规模重构测试结构
+
+PWA sw.js `CACHE_NAME` 沿用 v5.36-pwa-20260727（零产品代码变更，无 PWA 资源变更）；`web/src/pwa.test.ts` `currentVersion` 沿用 36（allowedPrefixes 仍覆盖 v5.32-v5.36）。详见 `docs/review-v5.37-report.md`.
+
+---
+
 ## [v5.36] - 2026-07-27
 
 ### v5.35 P2 defer 收尾 + container query 改进 + 真机浏览器测试 + 自动 commit

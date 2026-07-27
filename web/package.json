@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "test": "vitest run --passWithNoTests",
     "test:stress": "node scripts/test-stress.mjs src/EditorPage.test.tsx --repeat 10",
+    "test:flake:storage": "node scripts/verify-storagepanel-flake.mjs",
     "verify:viz-colors": "node scripts/verify-viz-colors-sync.mjs",
     "lint": "eslint ."
   },
