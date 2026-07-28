@@ -106,8 +106,11 @@
   }
 }
 
+*,
+*::before,
+*::after { box-sizing: border-box; }
 body { margin: 0; background: var(--color-bg); font-family: system-ui, sans-serif; color: var(--color-text); }
-#root { display: flex; justify-content: center; }
+#root { display: flex; justify-content: center; width: 100%; min-width: 0; }
 /* v5.36 CQ-1: container-type: inline-size 让 .phone 容器成为 container query 的查询容器，
    使 @container (max-width: 768px) 基于容器宽度而非 viewport 宽度求值。
    兼容性：Chrome 105+ / Safari 16+ / Edge 105+ 支持 CSS Containment Module Level 3。
@@ -115,14 +118,25 @@ body { margin: 0; background: var(--color-bg); font-family: system-ui, sans-seri
    退化到上方 @media (max-width: 768px) fallback。 */
 .phone {
   container-type: inline-size;
-  width: min(100vw, max(384px, calc(100vh * 384 / 792)));
+  width: min(100%, max(384px, calc(100vh * 384 / 792)));
+  max-width: 100%;
   min-height: min(100vh, max(792px, calc(100vw * 792 / 384)));
   background: var(--color-surface); color: var(--color-text); padding: 12px;
 }
 button { min-height: 44px; min-width: 44px; font-size: 16px; }
 input { min-height: 44px; font-size: 16px; width: 100%; }
 select { min-height: 44px; font-size: 16px; }
-.row { display: flex; gap: 8px; align-items: center; }
+.phone :is(button, select, input:not([type="hidden"]):not([type="file"]), [role="button"], [role="tab"]) {
+  min-height: var(--toolbar-min-h);
+  min-width: 44px;
+}
+.phone input[type="checkbox"] {
+  width: 44px;
+  flex: 0 0 44px;
+}
+.row { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.project-create-row > input { flex: 1 1 auto; min-width: 0; }
+.project-create-row > button { flex: 0 0 auto; white-space: nowrap; }
 .list-item { padding: 12px; border-bottom: 1px solid var(--color-border); }
 
 /* v5.33 A11Y-TC-4: 键盘导航焦点可见（鼠标点击不显示，依赖 :focus-visible） */

@@ -470,8 +470,7 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
       const cancelBtn = screen.getByRole("button", { name: /取消当前导出任务/ });
       expect(cancelBtn).toBeTruthy();
       expect(cancelBtn.textContent).toBe("取消导出");
-      // 触摸目标 minHeight ≥ 36
-      expect((cancelBtn as HTMLButtonElement).style.minHeight).toMatch(/36/);
+      expect((cancelBtn as HTMLButtonElement).style.minHeight).toBe("var(--toolbar-min-h)");
     } finally {
       vi.useRealTimers();
     }

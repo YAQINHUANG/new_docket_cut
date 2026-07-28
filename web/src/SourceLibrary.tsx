@@ -3,6 +3,7 @@ import { listSources, connectProgress, sourceFrameURL } from "./api";
 import type { Source, ProgressMsg } from "./api";
 import { fmtDuration, fmtBitrate, fileFormat, fmtDims } from "./mediaFmt";
 import { SourcePreviewModal } from "./SourcePreviewModal";
+import { formatError } from "./utils/formatError";
 
 // v5.35 C-8/D-8: 状态指示器配色镜像 app.css 中 --color-viz-status-* 变量
 // 跨主题一致：深色/浅色模式使用相同值，确保状态可读性一致
@@ -45,7 +46,11 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
       setLoadError(null);
     } catch (e) {
       if (!mountedRef.current || reqId !== reqIdRef.current) return;
-      setLoadError(e instanceof Error ? e.message : "加载失败");
+      setLoadError(formatError(
+        "素材列表加载失败",
+        "无法获取素材。建议：检查网络连接后重试。",
+        e,
+      ));
     } finally {
       if (mountedRef.current && reqId === reqIdRef.current) setLoading(false);
     }
@@ -129,7 +134,7 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
       {loading && filtered.length === 0 && !loadError && <p style={{ color: "var(--color-text-muted)" }}>加载中...</p>}
       {loadError && (
         <div style={{ color: "var(--color-viz-warning-text)", fontSize: 12 }}>
-          <p style={{ margin: "4px 0" }}>素材列表加载失败：{loadError}</p>
+          <p style={{ margin: "4px 0" }}>{loadError}</p>
           <button onClick={() => { setLoading(true); setLoadError(null); refresh(); }} style={{ fontSize: 12, minHeight: "var(--toolbar-min-h)", padding: "4px 10px" }}>重试</button>
         </div>
       )}
@@ -204,18 +209,18 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
                 <button
                   onClick={() => onAdd(s.id, "insert")}
                   disabled={currentClipId == null || !online}
-                  style={{ fontSize: 12, minHeight: 30, padding: "4px 8px" }}
+                  style={{ fontSize: 12, minHeight: "var(--toolbar-min-h)", padding: "4px 8px" }}
                   title={online ? "插入到当前片段之后" : "离线模式不可操作"}
                 >插入到当前之后</button>
                 <button
                   onClick={() => onAdd(s.id, "append")}
                   disabled={!online}
-                  style={{ fontSize: 12, minHeight: 30, padding: "4px 8px" }}
+                  style={{ fontSize: 12, minHeight: "var(--toolbar-min-h)", padding: "4px 8px" }}
                   title={online ? "追加到时间线末尾" : "离线模式不可操作"}
                 >追加到末尾</button>
                 <button
                   onClick={() => setPreviewSource(s)}
-                  style={{ fontSize: 12, minHeight: 30, padding: "4px 8px" }}
+                  style={{ fontSize: 12, minHeight: "var(--toolbar-min-h)", padding: "4px 8px" }}
                   title="播放素材"
                 >▶ 播放</button>
               </div>

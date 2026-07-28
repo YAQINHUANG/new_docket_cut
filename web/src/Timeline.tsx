@@ -1005,18 +1005,18 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     <div style={{ position: "relative" }}>
       <div style={{ display: "flex", gap: 4, marginBottom: 4, fontSize: 12, alignItems: "center", flexWrap: "wrap" }}>
         {/* 全局控制：撤销/重做（所有 Tab 可用） — 缩减到 2/3 尺寸 */}
-        {onUndo && <button aria-label="撤销" onClick={onUndo} disabled={!canUndo} style={{ opacity: canUndo ? 1 : 0.4, padding: "4px 6px", minHeight: 30, fontSize: 12 }} title="撤销">↶</button>}
-        {onRedo && <button aria-label="重做" onClick={onRedo} disabled={!canRedo} style={{ opacity: canRedo ? 1 : 0.4, padding: "4px 6px", minHeight: 30, fontSize: 12 }} title="重做">↷</button>}
-        <button aria-label="向左步进" onClick={() => onScroll?.(scrollSec - stepSec)} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12 }}>◀ {stepGear}帧</button>
-        <button aria-label="向右步进" onClick={() => onScroll?.(scrollSec + stepSec)} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12 }}>{stepGear}帧 ▶</button>
-        <button aria-label="切换时间线步进" onClick={() => setStepGear(STEP_GEARS[(STEP_GEARS.indexOf(stepGear) + 1) % STEP_GEARS.length])} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12 }}>步进 {stepGear}帧</button>
-        {onAddMarker && <button aria-label="添加标记点" title="标记点：在中线位置添加一个标记点，用于快速定位重要时间点" onClick={() => onAddMarker(centerSec)} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12 }}>+ 标记</button>}
+        {onUndo && <button aria-label="撤销" onClick={onUndo} disabled={!canUndo} style={{ opacity: canUndo ? 1 : 0.4, padding: "4px 6px", minHeight: "var(--toolbar-min-h)", fontSize: 12 }} title="撤销">↶</button>}
+        {onRedo && <button aria-label="重做" onClick={onRedo} disabled={!canRedo} style={{ opacity: canRedo ? 1 : 0.4, padding: "4px 6px", minHeight: "var(--toolbar-min-h)", fontSize: 12 }} title="重做">↷</button>}
+        <button aria-label="向左步进" onClick={() => onScroll?.(scrollSec - stepSec)} style={{ padding: "4px 6px", minHeight: "var(--toolbar-min-h)", fontSize: 12 }}>◀ {stepGear}帧</button>
+        <button aria-label="向右步进" onClick={() => onScroll?.(scrollSec + stepSec)} style={{ padding: "4px 6px", minHeight: "var(--toolbar-min-h)", fontSize: 12 }}>{stepGear}帧 ▶</button>
+        <button aria-label="切换时间线步进" onClick={() => setStepGear(STEP_GEARS[(STEP_GEARS.indexOf(stepGear) + 1) % STEP_GEARS.length])} style={{ padding: "4px 6px", minHeight: "var(--toolbar-min-h)", fontSize: 12 }}>步进 {stepGear}帧</button>
+        {onAddMarker && <button aria-label="添加标记点" title="标记点：在中线位置添加一个标记点，用于快速定位重要时间点" onClick={() => onAddMarker(centerSec)} style={{ padding: "4px 6px", minHeight: "var(--toolbar-min-h)", fontSize: 12 }}>+ 标记</button>}
         {onDeleteMarker && nearestMarker && (
-          <button aria-label="删除最近标记点" title="删除中线上最近的标记点" onClick={() => onDeleteMarker(nearestMarker.id)} style={{ padding: "4px 6px", minHeight: 30, fontSize: 12, color: "#ff3b30" }}>× 标记</button>
+          <button aria-label="删除最近标记点" title="删除中线上最近的标记点" onClick={() => onDeleteMarker(nearestMarker.id)} style={{ padding: "4px 6px", minHeight: "var(--toolbar-min-h)", fontSize: 12, color: "#ff3b30" }}>× 标记</button>
         )}
         {/* 全局控制：输出比例下拉（所有 Tab 可用） — 缩减高度但保留 fontSize:16 防 iOS Safari 聚焦自动缩放 */}
         {aspect && onAspectChange && (
-          <select value={aspect} onChange={(e) => onAspectChange(e.target.value)} aria-label="输出比例" style={{ fontSize: 16, padding: "2px 4px", minHeight: 30 }} title="输出比例">
+          <select value={aspect} onChange={(e) => onAspectChange(e.target.value)} aria-label="输出比例" style={{ fontSize: 16, padding: "2px 4px", minHeight: "var(--toolbar-min-h)" }} title="输出比例">
             <option value="16:9">16:9</option>
             <option value="9:16">9:16</option>
             <option value="4:3">4:3</option>
@@ -1055,8 +1055,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       {/* 接受/拒绝按钮：仅当有计划条目时显示 — 缩减到 2/3 尺寸与控制行一致 */}
       {planItems && planItems.length > 0 && (onApplyPlanItem || onRejectPlanItem) && (
         <div style={{ display: "flex", gap: 6, marginTop: 4, fontSize: 12 }}>
-          {onApplyPlanItem && <button disabled={applyingPlan} onClick={() => onApplyPlanItem(0)} style={{ opacity: applyingPlan ? 0.5 : 1, padding: "4px 6px", minHeight: 30, fontSize: 12 }}>接受 AI 计划</button>}
-          {onRejectPlanItem && <button disabled={applyingPlan} onClick={() => onRejectPlanItem(0)} style={{ opacity: applyingPlan ? 0.5 : 1, padding: "4px 6px", minHeight: 30, fontSize: 12 }}>拒绝</button>}
+          {onApplyPlanItem && <button disabled={applyingPlan} onClick={() => onApplyPlanItem(0)} style={{ opacity: applyingPlan ? 0.5 : 1, padding: "4px 6px", minHeight: "var(--toolbar-min-h)", fontSize: 12 }}>接受 AI 计划</button>}
+          {onRejectPlanItem && <button disabled={applyingPlan} onClick={() => onRejectPlanItem(0)} style={{ opacity: applyingPlan ? 0.5 : 1, padding: "4px 6px", minHeight: "var(--toolbar-min-h)", fontSize: 12 }}>拒绝</button>}
         </div>
       )}
     </div>

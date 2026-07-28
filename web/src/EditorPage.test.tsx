@@ -41,6 +41,12 @@ const {
   mockAddMarker,
   mockDeleteMarker,
   mockListMarkers,
+  mockConnectProgress,
+  mockBrowse,
+  mockMediaRoots,
+  mockProbeFile,
+  mockGetStorageDetails,
+  mockListExports,
   previewPropsHolder,
   paramPropsHolder,
   timelinePropsHolder,
@@ -85,6 +91,12 @@ const {
   mockAddMarker: vi.fn(() => Promise.resolve({ id: 1, project_id: 1, position_sec: 0, label: "", color: "#ff9500" })),
   mockDeleteMarker: vi.fn(() => Promise.resolve({ ok: true })),
   mockListMarkers: vi.fn<(p: number) => Promise<unknown[]>>(() => Promise.resolve([])),
+  mockConnectProgress: vi.fn(),
+  mockBrowse: vi.fn(),
+  mockMediaRoots: vi.fn(),
+  mockProbeFile: vi.fn(),
+  mockGetStorageDetails: vi.fn(),
+  mockListExports: vi.fn(),
   previewPropsHolder: { current: null as null | Record<string, unknown> },
   paramPropsHolder: { current: null as null | Record<string, unknown> },
   timelinePropsHolder: { current: null as null | Record<string, unknown> },
@@ -97,10 +109,10 @@ vi.mock("./api", () => ({
   appendClip: vi.fn().mockResolvedValue({ id: 9, source_id: 5, sort_order: 0, in_frame: 0, out_frame: 150 }),
   startExport: vi.fn().mockResolvedValue({}),
   exportStatus: vi.fn().mockResolvedValue({ status: "done", file: "/files/export/1.mp4" }),
-  connectProgress: vi.fn().mockReturnValue(() => {}),
-  browse: vi.fn().mockResolvedValue([]),
-  mediaRoots: vi.fn().mockResolvedValue([{ name: "Media", path: "/app/media" }]),
-  probeFile: vi.fn().mockResolvedValue(null),
+  connectProgress: mockConnectProgress,
+  browse: mockBrowse,
+  mediaRoots: mockMediaRoots,
+  probeFile: mockProbeFile,
   uploadSource: vi.fn().mockResolvedValue({}),
   fileFrameURL: (path: string) => `/api/file-frame?path=${encodeURIComponent(path)}`,
   splitClip: mockSplitClip,
@@ -121,16 +133,12 @@ vi.mock("./api", () => ({
   health: mockHealth,
   getStorage: vi.fn().mockResolvedValue({ free_ratio: 0.5, low: false }),
   // v5.10: StoragePanel 新增的存储详情/清理 API mock（返回未配置配额的默认空详情）
-  getStorageDetails: vi.fn().mockResolvedValue({
-    total_bytes: 0,
-    free_bytes: 0,
-    disk_total_bytes: 0,
-    by_category: {},
-    count_by_category: {},
-    storage_quota_bytes: 0,
-    min_free_bytes: 0,
-    cleanup_threshold_bytes: 0,
-  }),
+  getStorageDetails: mockGetStorageDetails,
+  listExports: mockListExports,
+  deleteExport: vi.fn().mockResolvedValue({ ok: true }),
+  deleteAllExports: vi.fn().mockResolvedValue({ ok: true }),
+  renameExport: vi.fn().mockResolvedValue({ ok: true }),
+  exportFileURL: (path: string) => path,
   cleanupStorage: vi.fn().mockResolvedValue({ deleted_files: 0, freed_bytes: 0, emergency_mode: false, categories: {}, skipped: true, reason: "not configured" }),
   freezeClip: mockFreezeClip,
   setReverse: mockSetReverse,
@@ -162,6 +170,17 @@ vi.mock("./api", () => ({
     } catch { return []; }
   },
 }));
+
+const DEFAULT_STORAGE_DETAILS = {
+    total_bytes: 0,
+    free_bytes: 0,
+    disk_total_bytes: 0,
+    by_category: {},
+    count_by_category: {},
+    storage_quota_bytes: 0,
+    min_free_bytes: 0,
+    cleanup_threshold_bytes: 0,
+};
 
 vi.mock("./Timeline", () => ({
   Timeline: (p: Record<string, unknown>) => { timelinePropsHolder.current = p; return <div data-testid="timeline-mock" />; },
@@ -301,6 +320,18 @@ function resetMocks() {
   mockDeleteMarker.mockResolvedValue({ ok: true });
   mockListMarkers.mockReset();
   mockListMarkers.mockResolvedValue([]);
+  mockConnectProgress.mockReset();
+  mockConnectProgress.mockReturnValue(() => {});
+  mockBrowse.mockReset();
+  mockBrowse.mockResolvedValue([]);
+  mockMediaRoots.mockReset();
+  mockMediaRoots.mockResolvedValue([{ name: "Media", path: "/app/media" }]);
+  mockProbeFile.mockReset();
+  mockProbeFile.mockResolvedValue(null);
+  mockGetStorageDetails.mockReset();
+  mockGetStorageDetails.mockResolvedValue(DEFAULT_STORAGE_DETAILS);
+  mockListExports.mockReset();
+  mockListExports.mockResolvedValue([]);
   previewPropsHolder.current = null;
   paramPropsHolder.current = null;
   timelinePropsHolder.current = null;
@@ -312,7 +343,8 @@ describe("EditorPage", () => {
   it("添加素材后渲染时间线和剪辑工具栏", async () => {
     render(<EditorPage projectId={1} onBack={() => {}} />);
     fireEvent.click(screen.getByTestId("tab-src"));
-    await waitFor(() => screen.getByText(/a.mp4/));
+    // P2-FLAKY-1：条件挂载触发 SourceLibrary 懒加载，资源竞争时默认 1s waitFor 不足。
+    await waitFor(() => screen.getByText(/a.mp4/), { timeout: 10000 });
     // O-10 改造后：「添加到时间线」按钮拆为「插入到当前之后」和「追加到末尾」
     fireEvent.click(screen.getByText("追加到末尾"));
     await waitFor(() => expect(screen.getByTestId("timeline-mock")).toBeInTheDocument());
@@ -2229,6 +2261,52 @@ describe("EditorPage 源重链 (F-07)", () => {
 describe("EditorPage Tab 模式 (Task 5)", () => {
   beforeEach(() => { resetMocks(); });
 
+  // v5.39 FE-1: per-test 30s timeout 与 v5.37 StoragePanel 双保险策略一致，
+  // 覆盖 jsdom 环境下 3 次动态 import + 多次 waitFor + Tab 切换重渲染的累积开销
+  it("仅挂载活动素材/导出 Tab，离开素材 Tab 时断开进度连接", async () => {
+    const disconnect = vi.fn();
+    mockConnectProgress.mockReturnValue(disconnect);
+    mockBrowse.mockResolvedValue([
+      { name: "clip.mp4", path: "/app/media/clip.mp4", is_dir: false },
+    ]);
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await act(async () => {
+      await Promise.all([
+        import("./SourceBrowser"),
+        import("./SourceLibrary"),
+        import("./ExportPage"),
+      ]);
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(mockListClips).toHaveBeenCalled());
+
+    // 默认剪辑 Tab 只执行编辑器基线请求，不挂载隐藏面板。
+    expect(mockMediaRoots).not.toHaveBeenCalled();
+    expect(mockBrowse).not.toHaveBeenCalled();
+    expect(mockProbeFile).not.toHaveBeenCalled();
+    expect(mockConnectProgress).not.toHaveBeenCalled();
+    expect(mockListExports).not.toHaveBeenCalled();
+    expect(mockGetStorageDetails).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("tab-src"));
+    await waitFor(() => {
+      expect(mockMediaRoots).toHaveBeenCalledTimes(1);
+      expect(mockBrowse).toHaveBeenCalled();
+      expect(mockProbeFile).toHaveBeenCalledWith("/app/media/clip.mp4");
+      expect(mockConnectProgress).toHaveBeenCalledTimes(1);
+    });
+
+    fireEvent.click(screen.getByTestId("tab-cut"));
+    await waitFor(() => expect(disconnect).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByTestId("tab-export"));
+    await waitFor(() => {
+      expect(mockListExports).toHaveBeenCalledTimes(1);
+      expect(mockGetStorageDetails).toHaveBeenCalledTimes(1);
+    });
+  }, 30000);
+
   it("renders 6 tabs and switches when clicked", async () => {
     render(<EditorPage projectId={1} onBack={() => {}} />);
     // 6 个 Tab 均渲染（V39: 4 Tab → 6 Tab，新增 move/ai）
@@ -2337,12 +2415,11 @@ describe("EditorPage Tab 模式 (Task 5)", () => {
     await waitFor(() => expect(screen.getByText(/更新比例失败：/)).toBeTruthy());
   });
 
-  // 对抗性审核补测 P0：返回项目按钮尺寸缩减（minHeight:28 + fontSize:12）
-  it("返回项目按钮缩减到 minHeight:28 + minWidth:28 + fontSize:12", async () => {
+  it("返回项目按钮复用 44px 响应式触控尺寸", async () => {
     render(<EditorPage projectId={1} onBack={() => {}} />);
     const btn = screen.getByText("← 项目");
-    expect(btn.style.minHeight).toBe("28px");
-    expect(btn.style.minWidth).toBe("28px");
+    expect(btn.style.minHeight).toBe("var(--toolbar-min-h)");
+    expect(btn.style.minWidth).toBe("44px");
     expect(btn.style.fontSize).toBe("12px");
   });
 
@@ -2615,8 +2692,8 @@ describe("EditorPage 切换项目清空 + refresh 竞态 (P2-9/P2-10)", () => {
 
     const { rerender } = render(<EditorPage projectId={1} onBack={() => {}} />);
     // 等项目 A 数据加载完成
-    await waitFor(() => expect(screen.getByText(/a\.mp4/)).toBeInTheDocument());
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    await waitFor(() => expect((timelinePropsHolder.current!.sources as unknown[]).length).toBe(1));
     await waitFor(() => expect((timelinePropsHolder.current!.markers as unknown[]).length).toBe(1));
 
     // 切换到项目 B
@@ -2650,7 +2727,9 @@ describe("EditorPage 切换项目清空 + refresh 竞态 (P2-9/P2-10)", () => {
     });
 
     // B 数据应出现
-    await waitFor(() => expect(screen.getByText(/b\.mp4/)).toBeInTheDocument());
+    await waitFor(() => {
+      expect((timelinePropsHolder.current!.sources as Array<{ path: string }>)[0]?.path).toBe("/media/b.mp4");
+    });
   });
 
   // P2-9 防闪烁回归：非切换场景 refresh 不清空 sources（undo 触发 refresh 后数据仍在）
@@ -2658,16 +2737,15 @@ describe("EditorPage 切换项目清空 + refresh 竞态 (P2-9/P2-10)", () => {
     const SOURCES_A = [{ id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4" }];
     const CLIPS_A = [{ id: 9, source_id: 5, sort_order: 0, in_frame: 0, out_frame: 150 }];
 
-    // listSources 会被多次调用（EditorPage 初始 + SourceLibrary 初始 + undo refresh）
-    // 用 callCount 确保第 3 次（undo refresh）返回延迟 promise，其余立即返回 SOURCES_A
-    // 避免用 mockResolvedValueOnce/mockReturnValueOnce 因 SourceLibrary 也消费导致序号偏移
+    // listSources 会被调用两次（EditorPage 初始 + undo refresh）。
+    // 用 callCount 确保第 2 次（undo refresh）返回延迟 promise。
     let resolveSourcesRefresh!: (v: unknown) => void;
     let callCount = 0;
     mockListSources.mockReset();
     mockListSources.mockImplementation(() => {
       callCount++;
-      if (callCount === 3) {
-        // 第 3 次调用 = undo 触发的 refresh，返回延迟 promise 模拟慢网络
+      if (callCount === 2) {
+        // 第 2 次调用 = undo 触发的 refresh，返回延迟 promise 模拟慢网络
         return new Promise((res) => { resolveSourcesRefresh = res; });
       }
       return Promise.resolve(SOURCES_A);
@@ -2681,8 +2759,8 @@ describe("EditorPage 切换项目清空 + refresh 竞态 (P2-9/P2-10)", () => {
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     // 等初始加载完成
-    await waitFor(() => expect(screen.getByText(/a\.mp4/)).toBeInTheDocument());
     await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    await waitFor(() => expect((timelinePropsHolder.current!.sources as unknown[]).length).toBe(1));
 
     // 触发 refresh（通过 undo handler）
     const onUndo = timelinePropsHolder.current!.onUndo as () => Promise<void>;
@@ -2691,9 +2769,9 @@ describe("EditorPage 切换项目清空 + refresh 竞态 (P2-9/P2-10)", () => {
       await Promise.resolve();
     });
 
-    // 等第 3 次 listSources 调用发出（undo refresh 已启动）
-    // 第 1 次=EditorPage 初始，第 2 次=SourceLibrary 初始，第 3 次=undo refresh
-    await waitFor(() => expect(mockListSources).toHaveBeenCalledTimes(3));
+    // 等第 2 次 listSources 调用发出（undo refresh 已启动）
+    // 第 1 次=EditorPage 初始，第 2 次=undo refresh
+    await waitFor(() => expect(mockListSources).toHaveBeenCalledTimes(2));
 
     // refresh 期间 sources 仍在（未被清空 → 防闪烁）
     // P2-9 修复：清空只在 useEffect[projectId] 中执行，refresh 内部不清空

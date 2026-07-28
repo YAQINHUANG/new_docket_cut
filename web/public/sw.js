@@ -16,9 +16,20 @@
 //        index.html / app.css / 组件 TSX 变更需触发 SW 更新。
 // v5.36: 闭合 v5.35 P2 defer（CSP nonce 后端注入 + container query 改进 + 双源校验脚本），
 //        index.html / app.css / csp_nonce.go / main.go 变更需触发 SW 更新。
-const CACHE_NAME = 'v5.36-pwa-20260727';
+// v5.39: 当前缓存优先、确定性上一版本回退与真实 44px 触控修复。
+const CACHE_NAME = 'v5.39-pwa-20260727';
 const STATIC_ASSET_RE = /\.[0-9a-f]{8,}\.(js|css|woff2?|ttf|png|jpg|jpeg|svg|webp)$/i;
 const MAX_CACHE_ENTRIES = 100; // P1-5 修复：缓存条目上限
+
+function cacheVersion(name) {
+  const match = /^v5\.(\d+)-pwa-/.exec(name);
+  return match ? Number(match[1]) : -1;
+}
+
+function newestCacheFirst(a, b) {
+  const versionDiff = cacheVersion(b) - cacheVersion(a);
+  return versionDiff !== 0 ? versionDiff : b.localeCompare(a);
+}
 
 // 安装：跳过等待，立即激活（P1-5 修复：新版本立即生效）
 self.addEventListener('install', (event) => {
@@ -32,9 +43,9 @@ self.addEventListener('activate', (event) => {
     const keys = await caches.keys();
     const otherKeys = keys.filter((k) => k !== CACHE_NAME);
     if (otherKeys.length > 1) {
-      // 按字母序近似按版本时间排序（升序），保留最后一个（最新的非当前缓存 = 上一版本）
-      otherKeys.sort();
-      const toDelete = otherKeys.slice(0, -1);
+      // 数值解析 v5.x，避免字典序把 v5.9 错判为比 v5.10 更新。
+      otherKeys.sort(newestCacheFirst);
+      const toDelete = otherKeys.slice(1);
       await Promise.all(toDelete.map((k) => caches.delete(k)));
     }
     await self.clients.claim();
@@ -111,8 +122,19 @@ self.addEventListener('fetch', (event) => {
       }
       return res;
     } catch {
-      const cached = await caches.match(req);
-      if (cached) return cached;
+      // 首页/导航必须优先当前版本，避免 CacheStorage 创建顺序返回旧 index.html。
+      const currentCache = await caches.open(CACHE_NAME);
+      const current = await currentCache.match(req);
+      if (current) return current;
+      // 当前缓存缺失时，才按数值版本从新到旧确定性回退。
+      const previousNames = (await caches.keys())
+        .filter((name) => name !== CACHE_NAME && cacheVersion(name) >= 0)
+        .sort(newestCacheFirst);
+      for (const name of previousNames) {
+        const previous = await caches.open(name);
+        const cached = await previous.match(req);
+        if (cached) return cached;
+      }
       // 离线且无缓存：返回空白兜底避免白屏
       return new Response('离线模式', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     }

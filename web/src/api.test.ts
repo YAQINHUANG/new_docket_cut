@@ -499,11 +499,12 @@ describe("api storage (P0-2)", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/projects/1/orphans/5", expect.objectContaining({ method: "DELETE" }));
   });
 
-  it("deleteOrphanSource 409 错误时抛出包含 409 的错误", async () => {
+  it("deleteOrphanSource 409 错误保留结构化 HTTP 状态", async () => {
     // 409 响应：ok=false, status=409；j() 解析后端 {"error":"..."}，无 error 时回退到 "HTTP 409"
     const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 409, text: async () => JSON.stringify({}), json: async () => ({}) });
     vi.stubGlobal("fetch", fetchMock);
-    await expect(deleteOrphanSource(1, 5)).rejects.toThrow(/409/);
+    const error = await deleteOrphanSource(1, 5).catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ status: 409 });
   });
 
   it("getStorage(pid?) 返回 {free_ratio, low, orphans?}", async () => {

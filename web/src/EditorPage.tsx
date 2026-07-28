@@ -1723,7 +1723,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       {/* 第1区：顶部固定（导航+横幅+Tab栏），flexShrink:0 */}
       <div style={{ flexShrink: 0 }}>
         <div className="row" style={{ minHeight: "auto", padding: "2px 0", alignItems: "center" }}>
-          <button onClick={onBack} style={{ fontSize: 12, padding: "2px 6px", minHeight: 28, minWidth: 28 }}>← 项目</button>
+          <button onClick={onBack} style={{ fontSize: 12, padding: "2px 6px", minHeight: "var(--toolbar-min-h)", minWidth: 44 }}>← 项目</button>
           <h3 style={{ fontSize: 16, margin: 0 }}>编辑器</h3>
           {/* AI 建议按钮移到标题行（原预览区灯泡图标，用户反馈遮挡画面）
               始终渲染保持入口可见性，离线/无片段/已有建议时 disabled+opacity 提示
@@ -1749,8 +1749,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         {/* F-06 会话冲突横幅：409 时显示占用者标识 + 强制占用按钮 */}
         {sessionConflict && (
           <div style={{ background: "var(--color-error)", color: "var(--color-text-h)", padding: "8px 12px", fontSize: 12, display: "flex", alignItems: "center", gap: 8 }}>
-            <span>会话冲突：被 {sessionConflict} 占用</span>
-            <button onClick={handleForceAcquire} style={{ background: "var(--color-surface)", color: "var(--color-error)", border: "none", padding: "10px 12px", borderRadius: 4, fontWeight: "bold", minHeight: 44 }}>强制占用</button>
+            <span style={{ flex: "1 1 auto", minWidth: 0, overflowWrap: "anywhere" }}>会话冲突：被 {sessionConflict} 占用</span>
+            <button onClick={handleForceAcquire} style={{ flexShrink: 0, background: "var(--color-surface)", color: "var(--color-error)", border: "none", padding: "10px 12px", borderRadius: 4, fontWeight: "bold", minHeight: 44 }}>强制占用</button>
           </div>
         )}
         <StatusToasts sources={sources} storageLow={storageLow} onRetry={handleStatusRetry} onRelink={handleRelink} />
@@ -2025,7 +2025,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       </div>
 
         {/* 素材 Tab 内容区：SourceBrowser + SourceLibrary */}
-        <div style={{ display: activeTab === "src" ? "block" : "none", paddingBottom: 12 }}>
+        {/* v5.39 FE-1: 条件挂载替代 display:none，离开 src Tab 时组件完全卸载，
+            释放 WebSocket/timer/监听器和异步序号，避免隐藏 Tab 触发素材/导出副作用 */}
+        {activeTab === "src" && (
+        <div style={{ paddingBottom: 12 }}>
       {/* 导入素材 */}
       <details open>
         <summary>导入素材</summary>
@@ -2037,9 +2040,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         <SourceLibrary projectId={projectId} onAdd={handleSourceLibraryAdd} currentClipId={currentClip?.id} online={online} />
       </Suspense>
       </div>
+        )}
 
         {/* 导出 Tab 内容区：ExportPage + 存储管理面板（切片42） */}
-        <div style={{ display: activeTab === "export" ? "block" : "none", paddingBottom: 12 }}>
+        {/* v5.39 FE-1: 条件挂载替代 display:none，离开 export Tab 时组件完全卸载 */}
+        {activeTab === "export" && (
+        <div style={{ paddingBottom: 12 }}>
       <div style={{ height: 12 }} />
       <Suspense fallback={<div style={{ padding: 12, color: "var(--color-text-muted)" }}>加载导出面板...</div>}>
         <ExportPage key={projectId} projectId={projectId} canExport={clips.length > 0} aspect={aspect} sourceFps={currentFps} durationSec={timelineEndSec} onBackToEdit={handleBackToEdit} />
@@ -2049,8 +2055,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         <StoragePanel projectId={projectId} online={online} onError={handleSourceBrowserError} onSuccess={handleStorageSuccess} />
       </div>
       </div>
-      </div>
+        )}
 
+      </div>
     </div>
   );
 }

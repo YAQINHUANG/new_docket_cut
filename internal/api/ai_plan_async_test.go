@@ -9,6 +9,7 @@ package api
 //   - GET 他人项目 planId 返回 404（防越权，plan.ProjectID != URL pid）
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -17,12 +18,142 @@ import (
 	"net/http/cookiejar"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"videoeditor/internal/llm"
 	"videoeditor/internal/store"
 )
+
+type barrierLLMClient struct {
+	calls   atomic.Int32
+	entered chan struct{}
+	release chan struct{}
+}
+
+func newBarrierLLMClient() *barrierLLMClient {
+	return &barrierLLMClient{
+		entered: make(chan struct{}, 2),
+		release: make(chan struct{}),
+	}
+}
+
+func (m *barrierLLMClient) GeneratePlan(ctx context.Context, _ llm.PlanInput) (llm.PlanOutput, error) {
+	m.calls.Add(1)
+	m.entered <- struct{}{}
+	select {
+	case <-m.release:
+		return llm.PlanOutput{Version: "1"}, nil
+	case <-ctx.Done():
+		return llm.PlanOutput{}, ctx.Err()
+	}
+}
+
+func (m *barrierLLMClient) DescribeImage(context.Context, []byte) (string, error) {
+	return "", nil
+}
+
+// TestGenerateAIPlanConcurrentSingleFlight 验证同一项目的生成请求由数据库原子去重。
+// 大量 ready 素材稳定扩大旧实现 COUNT 与 INSERT 之间的竞态窗口；阻塞 LLM 保持
+// generating 终态，确保断言观察的是并发请求本身而非后台完成时序。
+func TestGenerateAIPlanConcurrentSingleFlight(t *testing.T) {
+	mock := newBarrierLLMClient()
+	t.Cleanup(func() { close(mock.release) })
+	srv, st := testServerWithLLM(t, mock)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, err := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		if err != nil {
+			t.Errorf("POST %s: %v", p, err)
+			return nil
+		}
+		return r
+	}
+	loginResp := post("/login", `{"username":"admin","password":"pw"}`)
+	if loginResp == nil {
+		t.Fatal("login request failed")
+	}
+	loginResp.Body.Close()
+	var proj struct{ ID int64 }
+	projectResp := post("/projects", `{"name":"并发生成"}`)
+	if projectResp == nil {
+		t.Fatal("create project request failed")
+	}
+	if err := json.NewDecoder(projectResp.Body).Decode(&proj); err != nil {
+		projectResp.Body.Close()
+		t.Fatalf("decode project: %v", err)
+	}
+	projectResp.Body.Close()
+	if _, err := st.Exec(`
+		WITH RECURSIVE seq(n) AS (
+			SELECT 1
+			UNION ALL
+			SELECT n + 1 FROM seq WHERE n < 5000
+		)
+		INSERT INTO sources(project_id, path, status)
+		SELECT ?, '/fake/' || n || '.mp4', 'ready' FROM seq
+	`, proj.ID); err != nil {
+		t.Fatalf("seed ready sources: %v", err)
+	}
+
+	start := make(chan struct{})
+	statuses := make(chan int, 2)
+	var ready sync.WaitGroup
+	ready.Add(2)
+	for range 2 {
+		go func() {
+			ready.Done()
+			<-start
+			resp := post(fmt.Sprintf("/projects/%d/ai-plans/generate", proj.ID), `{}`)
+			if resp == nil {
+				statuses <- 0
+				return
+			}
+			resp.Body.Close()
+			statuses <- resp.StatusCode
+		}()
+	}
+	ready.Wait()
+	close(start)
+
+	accepted := 0
+	conflicts := 0
+	for range 2 {
+		switch status := <-statuses; status {
+		case http.StatusAccepted:
+			accepted++
+		case http.StatusConflict:
+			conflicts++
+		default:
+			t.Fatalf("unexpected generate status: %d", status)
+		}
+	}
+	if accepted != 1 || conflicts != 1 {
+		t.Fatalf("concurrent generate want one 202 and one 409, got accepted=%d conflict=%d", accepted, conflicts)
+	}
+	if n, err := st.CountActiveGeneratingPlans(proj.ID); err != nil {
+		t.Fatalf("count generating plans: %v", err)
+	} else if n != 1 {
+		t.Fatalf("generating plans want 1 got %d", n)
+	}
+	select {
+	case <-mock.entered:
+	case <-time.After(time.Second):
+		t.Fatal("LLM was not called")
+	}
+	select {
+	case <-mock.entered:
+		t.Fatal("LLM called more than once")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if calls := mock.calls.Load(); calls != 1 {
+		t.Fatalf("LLM calls want 1 got %d", calls)
+	}
+}
 
 // TestGenerateAIPlanReturns202Immediately v5.20 P2-Perf-1 + v5.21 TC-11 扩展：
 // 使用慢速 LLM mock（delay=2s）验证 POST /ai-plans/generate 在 < 1s 内返回 202 + {id, status:'generating'}。
@@ -273,14 +404,15 @@ func TestGenerateAIPlanPanicRecovers(t *testing.T) {
 // v5.28 P2-DOC-NEW-2: 修正注释行号引用 行 5996-5998 → 行 6024-6032（v5.25 重构后行号变化）。
 //
 // v5.26 P2-V25-TC-7 覆盖点差异说明（runAIPlanGeneration 4 路径 × 3 维度覆盖矩阵）：
-//   | 测试 | 路径 | 覆盖点 | 不覆盖 |
-//   |------|------|--------|--------|
-//   | 本测试（PanicPath-LastErrorTruncation）| panic | DB last_error 截断（500 + 后缀）| log.Printf 输出；shutdownCtx 计数 |
-//   | TestMarshalFailureLastErrorTruncation | marshal 失败 | DB last_error 截断（集成）+ truncateForLog 单元（截断分支） | panic 路径；shutdownCtx 计数 |
-//   | TestShutdownCtxCheckAllFourPaths（ai_plan_shutdown_test.go）| 4 路径 | shutdownCtx.Err() 调用计数（源码结构验证） | 截断逻辑；DB last_error 内容 |
-//   | TestPanicPathLogTruncation（本文件 TC-1）| panic | log.Printf 输出截断 | DB last_error；shutdownCtx 计数 |
-//   4 个测试互补：panic 路径 DB + panic 路径 log + marshal 路径 DB + 4 路径 shutdownCtx 计数，
-//   共同覆盖 runAIPlanGeneration 的 4 条错误路径的 3 个维度（截断 / shutdownCtx / log）。
+//
+//	| 测试 | 路径 | 覆盖点 | 不覆盖 |
+//	|------|------|--------|--------|
+//	| 本测试（PanicPath-LastErrorTruncation）| panic | DB last_error 截断（500 + 后缀）| log.Printf 输出；shutdownCtx 计数 |
+//	| TestMarshalFailureLastErrorTruncation | marshal 失败 | DB last_error 截断（集成）+ truncateForLog 单元（截断分支） | panic 路径；shutdownCtx 计数 |
+//	| TestShutdownCtxCheckAllFourPaths（ai_plan_shutdown_test.go）| 4 路径 | shutdownCtx.Err() 调用计数（源码结构验证） | 截断逻辑；DB last_error 内容 |
+//	| TestPanicPathLogTruncation（本文件 TC-1）| panic | log.Printf 输出截断 | DB last_error；shutdownCtx 计数 |
+//	4 个测试互补：panic 路径 DB + panic 路径 log + marshal 路径 DB + 4 路径 shutdownCtx 计数，
+//	共同覆盖 runAIPlanGeneration 的 4 条错误路径的 3 个维度（截断 / shutdownCtx / log）。
 func TestPanicPathLastErrorTruncation(t *testing.T) {
 	// 构造 > 500 字符的 panic message（600 字符的 'A' 字符串）
 	longPanicMsg := strings.Repeat("A", 600)
@@ -931,12 +1063,13 @@ func TestPanicPathLastErrorTruncationBranch(t *testing.T) {
 // truncateForLog helper 本身由 TestTruncateForLogHelper 独立覆盖。
 //
 // v5.26 P2-V25-TC-7 覆盖点差异说明（runAIPlanGeneration 4 路径 × 3 维度覆盖矩阵）：
-//   详见 TestPanicPathLastErrorTruncation 注释中的 4×4 矩阵表（本测试为矩阵第 2 行）。
-//   本测试覆盖 marshal 失败路径 DB last_error 截断（集成）+ truncateForLog 单元（截断分支），
-//   不覆盖 panic 路径（见 TestPanicPathLastErrorTruncation）与 shutdownCtx 计数
-//   （见 ai_plan_shutdown_test.go TestShutdownCtxCheckAllFourPaths）。
-//   v5.26 新增的 TC-2 单元断言（上方断言 5-7）通过直接调用 truncateForLog 构造 600 字符
-//   merr，验证截断分支被真实触发——弥补了 NaN 集成路径 merr 仅 ~35 字符无法触发截断的覆盖盲区。
+//
+//	详见 TestPanicPathLastErrorTruncation 注释中的 4×4 矩阵表（本测试为矩阵第 2 行）。
+//	本测试覆盖 marshal 失败路径 DB last_error 截断（集成）+ truncateForLog 单元（截断分支），
+//	不覆盖 panic 路径（见 TestPanicPathLastErrorTruncation）与 shutdownCtx 计数
+//	（见 ai_plan_shutdown_test.go TestShutdownCtxCheckAllFourPaths）。
+//	v5.26 新增的 TC-2 单元断言（上方断言 5-7）通过直接调用 truncateForLog 构造 600 字符
+//	merr，验证截断分支被真实触发——弥补了 NaN 集成路径 merr 仅 ~35 字符无法触发截断的覆盖盲区。
 func TestMarshalFailureLastErrorTruncation(t *testing.T) {
 	// NaN 让 json.Marshal 返回 "json: unsupported value: NaN" 错误
 	mock := &mockLLMClient{
@@ -1043,9 +1176,10 @@ func TestMarshalFailureLastErrorTruncation(t *testing.T) {
 //   - 两条路径独立：DB 路径写 last_error 供前端展示，log 路径写日志供运维诊断
 //
 // v5.26 P2-V25-TC-7 覆盖点差异说明（runAIPlanGeneration 4 路径 × 3 维度覆盖矩阵）：
-//   详见 TestPanicPathLastErrorTruncation 注释中的 4×4 矩阵表（本测试为矩阵第 4 行）。
-//   本测试覆盖 panic 路径 log.Printf 输出截断，不覆盖 DB last_error（见 TestPanicPathLastErrorTruncation）
-//   与 shutdownCtx 计数（见 ai_plan_shutdown_test.go TestShutdownCtxCheckAllFourPaths）。
+//
+//	详见 TestPanicPathLastErrorTruncation 注释中的 4×4 矩阵表（本测试为矩阵第 4 行）。
+//	本测试覆盖 panic 路径 log.Printf 输出截断，不覆盖 DB last_error（见 TestPanicPathLastErrorTruncation）
+//	与 shutdownCtx 计数（见 ai_plan_shutdown_test.go TestShutdownCtxCheckAllFourPaths）。
 //
 // 防回归：若有人删除 api.go:5992 的 truncateForLog 调用改回 rStr，本测试会失败（log 含 600 个 X 而非 500 + 后缀）。
 func TestPanicPathLogTruncation(t *testing.T) {

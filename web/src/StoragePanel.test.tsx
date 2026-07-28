@@ -162,7 +162,9 @@ describe("StoragePanel", () => {
   // f. 409 冲突错误显示提示
   it("f. 409 冲突错误触发 onError 提示「该素材已被片段引用，无法清理」", async () => {
     mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: ORPHANS });
-    mockDeleteOrphanSource.mockRejectedValue(new Error("delete orphan source failed: 409"));
+    mockDeleteOrphanSource.mockRejectedValue(
+      Object.assign(new Error("backend conflict detail"), { status: 409 }),
+    );
 
     const errors: string[] = [];
     render(<StoragePanel projectId={1} online={true} onError={(msg) => errors.push(msg)} />);
@@ -506,7 +508,9 @@ describe("StoragePanel v5.10 配额+清理", () => {
       min_free_bytes: 0,
       cleanup_threshold_bytes: 0,
     });
-    mockCleanupStorage.mockRejectedValue(new Error("disk error"));
+    mockCleanupStorage.mockRejectedValue(
+      new Error("disk full at C:\\secret\\data\\editor.db\n    at cleanupStorage (server.go:42)"),
+    );
 
     const errors: string[] = [];
     render(<StoragePanel projectId={1} online={true} onError={(msg) => errors.push(msg)} />);
@@ -521,7 +525,10 @@ describe("StoragePanel v5.10 配额+清理", () => {
       fireEvent.click(screen.getByLabelText("确认执行清理"));
     });
 
-    await waitFor(() => expect(errors.some((m) => m.includes("清理失败"))).toBe(true));
+    await waitFor(() => expect(errors).toHaveLength(1));
+    expect(errors[0]).toContain("清理失败");
+    expect(errors[0]).toContain("建议");
+    expect(errors[0]).not.toMatch(/disk full|C:\\secret|editor\.db|server\.go|at cleanupStorage/i);
   });
 });
 
@@ -924,8 +931,8 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
     await waitFor(() => expect(screen.getByText("转移到 HDD")).toBeInTheDocument());
   });
 
-  // v5.12.1 P1-fe-2: 部分失败合并 toast 显示成功+失败信息
-  it("v5.12.1-3: 部分失败时合并显示成功+DB更新+失败信息", async () => {
+  // v5.39 P1-39-ERR-1: 部分失败必须走错误通道，且不能展示后端原始错误
+  it("v5.39: 部分转移失败走 onError 且成功 toast 不包含失败或敏感原文", async () => {
     mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: [] });
     mockGetStorageDetails.mockResolvedValue({
       total_bytes: 1024 * 1024 * 100,
@@ -937,13 +944,12 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
       min_free_bytes: 0,
       cleanup_threshold_bytes: 0,
     });
-    // proxy 成功 + DB 更新；strip 抛错
+    // proxy 成功 + DB 更新；strip 抛出包含敏感路径和堆栈的错误
     mockTransferStorage
       .mockResolvedValueOnce({ transferred_files: 5, transferred_bytes: 1024 * 1024 * 100, failed_files: [], updated_sources: 5, db_update_error: false })
-      .mockRejectedValueOnce(new Error("disk full"));
+      .mockRejectedValueOnce(new Error("disk full at C:\\secret\\data\\editor.db\n    at transferStorage (server.go:42)"));
 
     const onError = vi.fn();
-    // v5.12.2 P1-3 修复：有成功（含部分失败）→ onSuccess 绿色通道，不再走 onError 红色错误通道
     const onSuccess = vi.fn();
     render(<StoragePanel projectId={1} online={true} onError={onError} onSuccess={onSuccess} />);
     await waitFor(() => expect(screen.getByText("转移到 HDD")).toBeInTheDocument());
@@ -959,11 +965,12 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
 
     act(() => { fireEvent.click(screen.getByTestId("transfer-confirm")); });
 
-    // v5.12.2 P1-3：有成功（含部分失败）→ onSuccess 绿色通道（不再走 onError）
-    // 应合并显示成功 + DB 更新 + 失败信息
     await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(
-      expect.stringMatching(/已转移 5 个文件.*DB 更新 5 条.*失败.*strip.*disk full/)
+      expect.stringMatching(/已转移 5 个文件.*DB 更新 5 条/),
     ));
+    expect(onSuccess.mock.calls.flat().join(" ")).not.toMatch(/失败|disk full|C:\\secret|editor\.db|server\.go/i);
+    expect(onError).toHaveBeenCalledWith(expect.stringMatching(/转移失败.*建议/));
+    expect(onError.mock.calls.flat().join(" ")).not.toMatch(/disk full|C:\\secret|editor\.db|server\.go|at transferStorage/i);
   });
 });
 
@@ -1490,4 +1497,3 @@ describe("StoragePanel v5.13 P3-2 转移历史 localStorage 缓存", () => {
     }
   });
 });
-

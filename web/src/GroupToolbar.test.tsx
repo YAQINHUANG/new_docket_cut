@@ -45,13 +45,12 @@ describe("GroupToolbar", () => {
     }
   });
 
-  // 用户要求按钮缩减到 2/3 尺寸，fontSize:12 + minHeight:30
-  it("按钮内联 fontSize=12px minHeight=30px（缩减到 2/3 尺寸）", () => {
+  it("按钮内联 fontSize=12px 并复用响应式触控高度", () => {
     render(<GroupToolbar {...base} grouped={true} />);
     const buttons = screen.getAllByRole("button");
     for (const btn of buttons) {
       expect(btn.style.fontSize).toBe("12px");
-      expect(btn.style.minHeight).toBe("30px");
+      expect(btn.style.minHeight).toBe("var(--toolbar-min-h)");
     }
   });
 

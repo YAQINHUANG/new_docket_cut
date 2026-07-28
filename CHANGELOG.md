@@ -7,6 +7,104 @@
 <!-- 否则 `DBExecForTest`/`DBQueryRowForTest` 不会编译，internal/api 包测试报 undefined。 -->
 <!-- 完整测试命令见 AGENTS.md §测试命令。 -->
 
+## [v5.39] - 2026-07-28
+
+### 6 项 P1 阻断清理 + 真实 Chromium 验收 + 文档同步
+
+**目标**：依据 `docs/agent-prompt-v5.39.md` + `docs/agent-prompt-v5.39-takeover.md`，接管前任 Agent 未提交 WIP，按 `codex-engineering-workflows` / `code-review-bugfix`（6 阶段）主工作流复核并修正六项 P1 阻断修复，完成全量软件验证和本机真实 Chromium 验收，登记外部门禁 BLOCKED 证据。
+
+**工作流**：codex-engineering-workflows / code-review-bugfix + 系统化调试 + TDD RED → GREEN → REFACTOR
+
+**Git 边界**：用户未授权 Git 写操作，全程未执行 `add`/`commit`/`push`/`tag`/分支/历史改写
+
+#### 独立审核修复收口
+
+- `browser-smoke-v539.mjs` 改为自建临时 Go 服务、临时数据目录和动态端口，并校验当前 dist JS/CSS SHA-256、真实请求/WebSocket 生命周期及懒加载面板就绪条件。
+- 新增 `browser-smoke-v539.test.mjs` 脚本契约回归测试；Chromium 18/18 组通过，每视口 151 控件，失败/溢出均为 0。
+- 以 9/10 压力轮次复现 P2-FLAKY-1 后，将 `EditorPage.test.tsx` 单项素材等待从 1 秒提升至 10 秒；最终 `test:stress` 10/10 通过，未削弱断言。
+- 修正主报告中的锁语义、控件计数、端点、控制台警告和独立审核状态；状态更新为 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，5 项外部门禁保持 BLOCKED。
+
+#### 六项 P1 阻断清理
+
+| 编号 | 标题 | 根因 | 修复 |
+|------|------|------|------|
+| P1-39-BE-1 | AI 计划生成 TOCTOU | handler 层 COUNT + INSERT 竞态 | `Store.CreateGeneratingAIPlanIfAbsent` 原子 `INSERT...SELECT...WHERE NOT EXISTS` |
+| P1-39-BE-2 | apply/reject 状态机竞争 | reject 可修改非 pending 状态 | `Store.RejectAIPlanIfPending` CAS `UPDATE...WHERE id=? AND status='pending'` + 共享锁 |
+| P1-39-FE-1 | 隐藏 Tab 副作用 | `display:none` 仍挂载组件并执行副作用 | `EditorPage.tsx` 素材/导出 Tab 改为 `{activeTab === "src" && (...)}` 条件挂载 |
+| P1-39-UI-1 | 44px 触控 + 响应式 | 隐藏控制栏按钮被样式覆盖为 24×24 | `PreviewPlayer.tsx` 显式 `width: 44, height: 44` |
+| P1-39-PWA-1 | 当前缓存优先 | 旧缓存先创建时可能返回旧版本 | `sw.js` fetch 处理逻辑改为当前缓存优先 + 数值版本回退（`v5.10` 新于 `v5.9`） |
+| P1-39-ERR-1 | 生产 UI 错误脱敏 | 原始错误字符串直接渲染到 UI | `formatError` 工具函数统一脱敏 + DEV 守卫 + `ApiError.status` 结构化 409 |
+
+每项 P1 修复均完成 RED（复现）→ GREEN（修复）→ 反证（临时撤销关键修复后测试 FAIL，恢复后再次 PASS）。
+
+#### 改动文件
+
+| 类别 | 文件 |
+|------|------|
+| 后端生产 | `internal/api/api.go` + `internal/store/store.go` |
+| 前端生产 | `web/public/sw.js` + `web/src/EditorPage.tsx` + `web/src/ExportPage.tsx` + `web/src/GroupToolbar.tsx` + `web/src/PreviewPlayer.tsx` + `web/src/ProjectsPage.tsx` + `web/src/SourceBrowser.tsx` + `web/src/SourceLibrary.tsx` + `web/src/StoragePanel.tsx` + `web/src/Timeline.tsx` + `web/src/api.ts` + `web/src/app.css` |
+| Go 测试 | `internal/api/ai_plan_async_test.go` + `internal/api/ai_plan_state_machine_v539_test.go`（新增） |
+| 前端测试 | `web/src/EditorPage.test.tsx` + `web/src/ExportPage.test.tsx` + `web/src/GroupToolbar.test.tsx` + `web/src/SourceLibrary.test.tsx` + `web/src/StoragePanel.test.tsx` + `web/src/api.test.ts` + `web/src/pwa.test.ts` |
+| 浏览器验收 | `web/scripts/browser-smoke-v539.mjs`（新增，493 行）+ `web/scripts/browser-smoke-v539.test.mjs`（新增，2 项契约测试）+ `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
+| 文档 | `docs/agent-prompt-v5.39.md`（新增）+ `docs/agent-prompt-v5.39-takeover.md`（新增）+ `docs/review-v5.39-development-report.md`（新增）+ `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md`（V14）+ `docs/superpowers/plans/2026-06-25-next-phase-roadmap.md`（V6）+ `.trae/specs/v1.1-ui-revamp-source-enhance/spec.md`（V2）+ `CHANGELOG.md` + `AGENTS.md` + `CLAUDE.md` |
+
+#### 全量软件门禁
+
+| 命令 | 退出码 | 结果 |
+|------|--------|------|
+| `go test -tags test ./... -short -timeout 300s -count=1` | 0 | 13 包全绿 |
+| `npm.cmd test`（Vitest） | 0 | 全绿（pwa 21/21 + SourceLibrary 19/19 + StoragePanel 42/42 + EditorPage 119/119 + 基线） |
+| `npx.cmd tsc -b --pretty false` | 0 | 0 类型错误 |
+| `npm.cmd run build` | 0 | 构建成功 |
+| `npm.cmd run test:stress` | 0 | 10/10 PASS |
+| `npm.cmd run verify:viz-colors` | 0 | 11 项双源一致 |
+| `node.exe scripts/browser-smoke-v539.mjs` | 0 | 18 组 0 失败 |
+
+Go 并发测试多轮：`go test -tags test ./internal/api -run "AIPlan|V539|Concurrent" -count=20 -timeout 600s` → 退出码 0，20 轮全部通过。
+
+#### 本机真实 Chromium 验收
+
+- 浏览器版本：149.0.7827.55（`D:\Users\huang\AppData\Local\ms-playwright\chromium-1228\chrome-win64\chrome.exe`）
+- 三组视口：mobile-384-dpr1 / mobile-375-dpr3 / desktop-phone-1024
+- 六个 Tab：cut / move / props / ai / src / export
+- 控件总数：453（每视口 151）
+- 失败控件（< 44 CSS px）：0
+- 页面溢出：0
+- `.phone` 溢出：0
+- 截图：18 张（每视口 × 6 Tab）
+- 证据 JSON：`docs/test-results-browser-v539/report-v539.json`
+- 项目清理：`{ ok: true, status: 200 }`
+
+#### 文档同步
+
+- 需求文档：头部版本 V11→V14 + 状态改为「功能代码已实现，完整交付验收中」+ §13 删除已废弃 O-05 拖边修剪 + 修订历史 V14
+- 路线图：追加 V6（2026-07-27）归档口径同步（V5 的 4 Tab 仅历史原型，当前权威 UI 为 6 Tab）
+- `.trae` spec：追加修订历史 V1/V2 + 标记历史 4 Tab 原型
+- 主报告：`docs/review-v5.39-development-report.md`
+- CHANGELOG `[v5.39]` + AGENTS/CLAUDE V136
+- PWA sw.js `CACHE_NAME` v5.36-pwa-20260727 → v5.39-pwa-20260727 + `pwa.test.ts` `currentVersion` 36 → 39
+
+#### 外部门禁 BLOCKED
+
+5 项外部门禁因缺失真实设备/NAS/账号/真实素材而 BLOCKED，详见 `docs/review-v5.39-development-report.md` §9：
+
+- PWA 真机安装升级（缺失真实手机设备）
+- Android APK / WebView（缺失 JDK + Android Studio + SDK + 真实 Android 设备）
+- 鸿蒙浏览器/PWA/WebView（缺失鸿蒙 4.0 设备）
+- 真机性能基线 P-03/P-04/P-08（缺失真实手机设备 + 真实素材）
+- NAS / 弱网 / 真实素材链路（缺失 NAS 设备 + 真实素材 + 弱网模拟环境）
+
+外部 BLOCKED 不掩盖内部代码、测试、文档或本机浏览器失败。所有内部项已通过全量软件门禁与本机真实 Chromium 验收。
+
+#### 状态
+
+- 内部代码、测试、文档、本机真实 Chromium 验收：全部通过
+- 外部门禁：5 项 BLOCKED
+- 独立审核：已完成；P2-FLAKY-1 已修复并通过 `test:stress` 10/10
+- **状态**: `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`
+
+无 Git 写操作；保留未提交工作区。详见 `docs/review-v5.39-development-report.md`。
+
 ## [v5.37.1] - 2026-07-27
 
 ### StoragePanel 测试稳定性双保险补全

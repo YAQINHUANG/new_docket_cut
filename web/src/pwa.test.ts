@@ -2,13 +2,101 @@
 // 验证 manifest.json 和 index.html 的 PWA 配置正确性
 // 对抗性审核 P0-4：动态资源（/api/ /files/ /exports/）绝不缓存
 
-import { describe, it, expect } from "vitest";
+import vm from "node:vm";
+import { describe, it, expect, vi } from "vitest";
 // Vite 支持用 ?raw 后缀以字符串形式导入文件内容
 import manifestJson from "../public/manifest.json?raw";
 import swSource from "../public/sw.js?raw";
 import indexHtml from "../index.html?raw";
 
 const manifest = JSON.parse(manifestJson);
+
+class FakeCache {
+  private entries = new Map<string, Response>();
+
+  async match(request: Request | string) {
+    return this.entries.get(typeof request === "string" ? request : request.url)?.clone();
+  }
+
+  async put(request: Request | string, response: Response) {
+    this.entries.set(typeof request === "string" ? request : request.url, response.clone());
+  }
+
+  async keys() {
+    return [...this.entries.keys()].map((url) => new Request(url));
+  }
+
+  async delete(request: Request | string) {
+    return this.entries.delete(typeof request === "string" ? request : request.url);
+  }
+}
+
+function createCacheStorage() {
+  const stores = new Map<string, FakeCache>();
+  return {
+    stores,
+    async open(name: string) {
+      let cache = stores.get(name);
+      if (!cache) {
+        cache = new FakeCache();
+        stores.set(name, cache);
+      }
+      return cache;
+    },
+    async keys() {
+      return [...stores.keys()];
+    },
+    async delete(name: string) {
+      return stores.delete(name);
+    },
+    async match(request: Request | string) {
+      for (const cache of stores.values()) {
+        const response = await cache.match(request);
+        if (response) return response;
+      }
+      return undefined;
+    },
+  };
+}
+
+function loadServiceWorker(caches: ReturnType<typeof createCacheStorage>, fetchMock: ReturnType<typeof vi.fn>) {
+  const listeners = new Map<string, (event: {
+    request: Request;
+    respondWith: (response: Promise<Response>) => void;
+  }) => void>();
+  const self = {
+    location: { origin: "https://app.test" },
+    clients: { claim: vi.fn() },
+    skipWaiting: vi.fn(),
+    addEventListener: (type: string, listener: (event: never) => void) => {
+      listeners.set(type, listener as never);
+    },
+  };
+  vm.runInNewContext(swSource, {
+    self,
+    caches,
+    fetch: fetchMock,
+    URL,
+    Request,
+    Response,
+  });
+  return listeners;
+}
+
+async function dispatchFetch(
+  listeners: ReturnType<typeof loadServiceWorker>,
+  url: string,
+) {
+  let responsePromise: Promise<Response> | undefined;
+  listeners.get("fetch")?.({
+    request: new Request(url),
+    respondWith: (response) => {
+      responsePromise = response;
+    },
+  });
+  if (!responsePromise) throw new Error("Service Worker 未处理 fetch 请求");
+  return responsePromise;
+}
 
 describe("PWA manifest (切片41)", () => {
   it("manifest.json 包含必要字段", () => {
@@ -67,6 +155,37 @@ describe("Service Worker 路由策略（对抗性审核 P0-4）", () => {
   });
 });
 
+describe("Service Worker 缓存行为（v5.39）", () => {
+  it("网络失败且旧缓存先创建时仍优先返回当前版本首页", async () => {
+    const caches = createCacheStorage();
+    const request = new Request("https://app.test/");
+    const oldCache = await caches.open("v5.36-pwa-20260727");
+    await oldCache.put(request, new Response("old-home"));
+    const currentCache = await caches.open("v5.39-pwa-20260727");
+    await currentCache.put(request, new Response("current-home"));
+    const listeners = loadServiceWorker(caches, vi.fn().mockRejectedValue(new Error("offline")));
+
+    const response = await dispatchFetch(listeners, request.url);
+
+    expect(await response.text()).toBe("current-home");
+  });
+
+  it("当前缓存缺失时按数值版本回退到最新上一版本", async () => {
+    const caches = createCacheStorage();
+    const request = new Request("https://app.test/");
+    const v510 = await caches.open("v5.10-pwa-20240102");
+    await v510.put(request, new Response("v5.10-home"));
+    const v59 = await caches.open("v5.9-pwa-20240101");
+    await v59.put(request, new Response("v5.9-home"));
+    await caches.open("v5.39-pwa-20260727");
+    const listeners = loadServiceWorker(caches, vi.fn().mockRejectedValue(new Error("offline")));
+
+    const response = await dispatchFetch(listeners, request.url);
+
+    expect(await response.text()).toBe("v5.10-home");
+  });
+});
+
 // 切片44 P2 打磨项：SW 缓存治理修正
 describe("Service Worker P2 打磨项（切片44）", () => {
   it("P2-1: activate 保留一个非当前缓存作为上一版本退化方案（不盲删全部）", () => {
@@ -100,23 +219,10 @@ describe("Service Worker P2 打磨项（切片44）", () => {
     expect(swSource).toMatch(/非严格\s*LRU|顺序未定义|keys\(\)\s*顺序/);
   });
 
-  // v5.19 P1-2 回归：旧测试硬编码 v5.6-pwa- 前缀导致 CACHE_NAME 漂移 13 版本未被发现。
-  // v5.29 P2-V28-TC-3: allowedPrefixes 改为动态生成最近 5 个版本，自动清理旧版本，防止列表无限膨胀。
-  it("v5.19 P1-2: CACHE_NAME 与产品版本同步（不得停在旧版本）", () => {
-    // v5.36: 当前版本 v5.36，allowedPrefixes 覆盖 v5.32-v5.36
-    const currentVersion = 36; // 当前版本号（v5.36）
-    const keepRecent = 5; // 保留最近 5 个版本
-    const allowedPrefixes = Array.from({ length: keepRecent }, (_, i) => `v5.${currentVersion - i}-pwa-`);
-    const matched = allowedPrefixes.some((p) =>
-      new RegExp(`const CACHE_NAME\\s*=\\s*['"]${p.replace(/\./g, "\\.")}`).test(swSource),
+  it("v5.19 P1-2: CACHE_NAME 精确等于当前产品版本", () => {
+    expect(swSource).toMatch(
+      /const CACHE_NAME\s*=\s*['"]v5\.39-pwa-20260727['"]/,
     );
-    expect(matched).toBe(true);
-    // 验证 allowedPrefixes 长度不超过 keepRecent（防回归）
-    expect(allowedPrefixes.length).toBe(keepRecent);
-    // 排除明显漂移的旧版本（v5.6 漂移 13 版本）
-    expect(swSource).not.toMatch(/CACHE_NAME\s*=\s*['"]v5\.6-pwa-/);
-    expect(swSource).not.toMatch(/CACHE_NAME\s*=\s*['"]v2\.9-pwa-/);
-    expect(swSource).not.toMatch(/CACHE_NAME\s*=\s*['"]v5\.5-pwa-/);
   });
 });
 

@@ -8,6 +8,7 @@
 
 import { memo, useEffect, useState, useCallback, useRef } from "react";
 import { getStorage, deleteOrphanSource, getStorageDetails, cleanupStorage, transferStorage, cancelTransferStorage, type OrphanItem, type StorageDetails, type StorageCategory, type StorageTransferCategory } from "./api";
+import { formatError } from "./utils/formatError";
 
 interface StoragePanelProps {
   projectId: number;
@@ -23,6 +24,13 @@ function fmtSize(bytes?: number): string {
   if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
   if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + " MB";
   return (bytes / (1024 * 1024 * 1024)).toFixed(2) + " GB";
+}
+
+function hasHTTPStatus(error: unknown, status: number): boolean {
+  return typeof error === "object"
+    && error !== null
+    && "status" in error
+    && (error as { status?: unknown }).status === status;
 }
 
 function fmtPct(ratio: number): string {
@@ -281,11 +289,14 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       await deleteOrphanSource(projectId, sid);
       await refresh();
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      if (msg.includes("409")) {
+      if (hasHTTPStatus(e, 409)) {
         onError?.("该素材已被片段引用，无法清理");
       } else {
-        onError?.("清理失败: " + msg);
+        onError?.(formatError(
+          "清理失败",
+          "孤儿素材清理失败。建议：刷新存储信息后重试。",
+          e,
+        ));
       }
     } finally {
       setDeleting(false);
@@ -383,7 +394,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       const result = await cleanupStorage();
       if (!mountedRef.current) return;
       if (result.skipped) {
-        onError?.("无需清理: " + (result.reason ?? "未超阈值"));
+        onError?.("无需清理：当前未达到清理条件");
       } else {
         // 清理完成后刷新详情
         await refresh();
@@ -396,8 +407,11 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
         }
       }
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      onError?.("清理失败: " + msg);
+      onError?.(formatError(
+        "清理失败",
+        "存储清理未完成。建议：刷新存储信息并检查磁盘空间后重试。",
+        e,
+      ));
     } finally {
       cleanupRunningRef.current = false;
       if (mountedRef.current) setCleanupRunning(false);
@@ -532,36 +546,41 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
             successCats.push(cat);
           }
         } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          failedCats.push(`${cat}: ${msg}`);
+          failedCats.push(formatError(
+            `${cat} 转移失败`,
+            "建议：检查目标目录和磁盘空间后重试。",
+            e,
+          ));
         }
       }
       if (!mountedRef.current) return;
       // 转移完成后刷新详情
       await refresh();
-      // P1-fe-2 修复：合并显示成功+失败信息，不再仅显示成功 toast
-      const parts: string[] = [];
+      const successParts: string[] = [];
       if (totalFiles > 0) {
-        parts.push(`已转移 ${totalFiles} 个文件，释放 ${fmtSize(totalBytes)} 空间`);
+        successParts.push(`已转移 ${totalFiles} 个文件，释放 ${fmtSize(totalBytes)} 空间`);
         if (totalUpdated > 0) {
-          parts.push(`DB 更新 ${totalUpdated} 条`);
+          successParts.push(`DB 更新 ${totalUpdated} 条`);
         }
       }
+      if (successParts.length > 0) {
+        onSuccess?.(successParts.join("；"));
+      }
+
+      const failureParts: string[] = [];
       if (dbError) {
-        parts.push("部分 DB 路径更新失败（已转移文件不回滚，建议重新转移或检查日志）");
+        failureParts.push("部分数据库路径更新失败");
       }
       if (failedCats.length > 0) {
-        parts.push(`失败: ${failedCats.join("; ")}`);
+        failureParts.push(failedCats.join("；"));
       }
-      // v5.12.2 P1-3 修复：成功信息走 onSuccess 通道（绿色 toast），失败信息走 onError 通道
-      if (parts.length === 0) {
+      if (failureParts.length > 0) {
+        onError?.(formatError(
+          "转移失败",
+          `${failureParts.join("；")}。建议：检查目标目录、磁盘空间和存储信息后重试。`,
+        ));
+      } else if (successParts.length === 0) {
         onError?.("无可转移文件");
-      } else if (failedCats.length > 0 && totalFiles === 0) {
-        // 全部失败：走 onError 红色通道
-        onError?.(parts.join("；"));
-      } else {
-        // 有成功（含部分失败）：走 onSuccess 绿色通道
-        onSuccess?.(parts.join("；"));
       }
       // v5.13 P3-2: 转移成功后追加到历史记录（仅当至少一个分类成功时）
       // 失败的转移（API 全部抛异常或全部失败）不追加历史
@@ -581,8 +600,11 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       }
     } catch (e) {
       // v5.12.2 P2-2 修复：外层 catch 防御 refresh 等异常冒泡到 React 错误边界
-      const msg = e instanceof Error ? e.message : String(e);
-      onError?.("转移失败: " + msg);
+      onError?.(formatError(
+        "转移失败",
+        "存储转移未完成。建议：刷新存储信息后重试。",
+        e,
+      ));
     } finally {
       transferRunningRef.current = false;
       if (mountedRef.current) setTransferRunning(false);
@@ -614,12 +636,15 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
         onSuccess?.("已发送取消信号，等待转移中止...");
       }
     } catch (e) {
-      // 409 表示无转移进行中（可能刚结束），其他错误显示具体消息
-      const msg = e instanceof Error ? e.message : String(e);
-      if (msg.includes("no transfer in progress") || msg.includes("HTTP 409")) {
+      // 409 表示无转移进行中（可能刚结束），其他错误使用稳定脱敏文案。
+      if (hasHTTPStatus(e, 409)) {
         // 转移刚结束，无需提示错误
       } else {
-        onError?.("取消转移失败: " + msg);
+        onError?.(formatError(
+          "取消转移失败",
+          "取消请求未完成。建议：等待当前转移结束后刷新存储信息。",
+          e,
+        ));
       }
     } finally {
       transferCancelRef.current = false;
@@ -703,7 +728,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
           aria-label="一键清理（点击查看预估释放空间）"
           style={{
             padding: "6px 12px",
-            minHeight: 32,
+            minHeight: "var(--toolbar-min-h)",
             fontSize: 12,
             borderRadius: 4,
             border: "1px solid var(--color-border-2)",
@@ -729,7 +754,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
           data-testid="transfer-button"
           style={{
             padding: "6px 12px",
-            minHeight: 32,
+            minHeight: "var(--toolbar-min-h)",
             fontSize: 12,
             borderRadius: 4,
             border: "1px solid var(--color-border-2)",
@@ -754,7 +779,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
             style={{
               marginTop: 6,
               padding: "6px 12px",
-              minHeight: 32,
+              minHeight: "var(--toolbar-min-h)",
               fontSize: 12,
               borderRadius: 4,
               border: "1px solid #b00020",
@@ -780,7 +805,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
             data-testid="transfer-history-toggle"
             style={{
               padding: "4px 10px",
-              minHeight: 28,
+              minHeight: "var(--toolbar-min-h)",
               fontSize: 11,
               borderRadius: 4,
               border: "1px solid var(--color-border-2)",
@@ -921,7 +946,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
               aria-label="确认转移"
               data-testid="transfer-confirm"
               style={{
-                minHeight: 32,
+                minHeight: "var(--toolbar-min-h)",
                 fontSize: 13,
                 padding: "6px 14px",
                 background: transferRunning ? "#555" : "#4a8c4a",
@@ -940,7 +965,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
               disabled={transferRunning}
               aria-label="取消转移"
               style={{
-                minHeight: 32,
+                minHeight: "var(--toolbar-min-h)",
                 fontSize: 13,
                 padding: "6px 14px",
                 background: "var(--color-border-2)",
@@ -1008,7 +1033,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
               disabled={!online || cleanupRunning}
               aria-label="确认执行清理"
               style={{
-                minHeight: 32,
+                minHeight: "var(--toolbar-min-h)",
                 fontSize: 13,
                 padding: "6px 14px",
                 background: cleanupRunning ? "#555" : "#d4a017",
@@ -1027,7 +1052,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
               disabled={cleanupRunning}
               aria-label="取消清理"
               style={{
-                minHeight: 32,
+                minHeight: "var(--toolbar-min-h)",
                 fontSize: 13,
                 padding: "6px 14px",
                 background: "var(--color-border-2)",

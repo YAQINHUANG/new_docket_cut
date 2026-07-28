@@ -21,8 +21,7 @@ export const GroupToolbar = memo(function GroupToolbar({
   onDissolve: () => void;
   onSelectGroup: (id: number) => void;
 }) {
-  // 按钮缩减到 2/3 尺寸（用户要求），minHeight:30≈44×2/3，fontSize:12 避免过大
-  const btn = { padding: "4px 6px", minHeight: 30, fontSize: 12 } as const;
+  const btn = { padding: "4px 6px", minHeight: "var(--toolbar-min-h)", fontSize: 12 } as const;
   // 当前片段未分组时才显示目标组选择器（已分组时加入按钮 disabled，选择器无意义）
   const showGroupSelect = !grouped && groupOptions.length > 0;
   return (
@@ -35,7 +34,7 @@ export const GroupToolbar = memo(function GroupToolbar({
           disabled={!hasClip || grouped}
           aria-label="选择目标组"
           title="选择要加入的目标组"
-          style={{ minHeight: 30, fontSize: 16, padding: "2px 4px", borderRadius: 4, border: "1px solid var(--color-border-2)", background: "var(--color-border)", color: "var(--color-text)" }}
+          style={{ minHeight: "var(--toolbar-min-h)", fontSize: 16, padding: "2px 4px", borderRadius: 4, border: "1px solid var(--color-border-2)", background: "var(--color-border)", color: "var(--color-text)" }}
         >
           {groupOptions.map((g) => <option key={g.id} value={g.id}>{g.label}</option>)}
         </select>

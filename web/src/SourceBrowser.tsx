@@ -281,7 +281,7 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
           const lastSep = Math.max(currentPath.lastIndexOf("/"), currentPath.lastIndexOf("\\"));
           const parent = lastSep > 0 ? currentPath.substring(0, lastSep) : "";
           if (!isCurrentRoot && parent) setCurrentPath(parent);
-        }} disabled={isCurrentRoot} title={isCurrentRoot ? "已是根目录" : "返回上级目录"} style={{ fontSize: 12, padding: "6px 8px", minHeight: 30, opacity: isCurrentRoot ? 0.4 : 1 }}>← 上级</button>
+        }} disabled={isCurrentRoot} title={isCurrentRoot ? "已是根目录" : "返回上级目录"} style={{ fontSize: 12, padding: "6px 8px", minHeight: "var(--toolbar-min-h)", opacity: isCurrentRoot ? 0.4 : 1 }}>← 上级</button>
         <span onClick={() => setShowRoots(!showRoots)} style={{ marginLeft: 6, color: "var(--color-text-muted)", overflow: "hidden", textOverflow: "ellipsis", fontSize: 11, flex: 1, cursor: "pointer" }} title="点击切换根目录">
           {currentPath || "加载中..."} {roots.length > 1 && <span style={{ color: "var(--color-accent-blue)" }}>▾</span>}
         </span>
@@ -294,10 +294,10 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
             ))}
           </div>
         )}
-        <button onClick={() => fileInputRef.current?.click()} disabled={uploading || picking || !online} style={{ marginLeft: "auto", fontSize: 16, padding: "6px 8px", minHeight: 30, opacity: uploading || picking || !online ? 0.5 : 1 }} title={online ? "选择一个或多个视频文件上传" : "离线模式不可上传"}>上传文件</button>
-        <button onClick={() => folderInputRef.current?.click()} disabled={uploading || picking || !online} style={{ marginLeft: 4, fontSize: 16, padding: "6px 8px", minHeight: 30, opacity: uploading || picking || !online ? 0.5 : 1 }} title={online ? "选择文件夹，批量上传其中所有视频" : "离线模式不可上传"}>📁 文件夹</button>
+        <button onClick={() => fileInputRef.current?.click()} disabled={uploading || picking || !online} style={{ marginLeft: "auto", fontSize: 16, padding: "6px 8px", minHeight: "var(--toolbar-min-h)", opacity: uploading || picking || !online ? 0.5 : 1 }} title={online ? "选择一个或多个视频文件上传" : "离线模式不可上传"}>上传文件</button>
+        <button onClick={() => folderInputRef.current?.click()} disabled={uploading || picking || !online} style={{ marginLeft: 4, fontSize: 16, padding: "6px 8px", minHeight: "var(--toolbar-min-h)", opacity: uploading || picking || !online ? 0.5 : 1 }} title={online ? "选择文件夹，批量上传其中所有视频" : "离线模式不可上传"}>📁 文件夹</button>
         {isNativePlatform() && (
-          <button onClick={handlePickFromGallery} disabled={uploading || picking || !online} style={{ marginLeft: 4, fontSize: 16, padding: "6px 8px", minHeight: 30, opacity: uploading || picking || !online ? 0.5 : 1 }} title={online ? "从相册选择视频" : "离线模式不可上传"}>📷 相册</button>
+          <button onClick={handlePickFromGallery} disabled={uploading || picking || !online} style={{ marginLeft: 4, fontSize: 16, padding: "6px 8px", minHeight: "var(--toolbar-min-h)", opacity: uploading || picking || !online ? 0.5 : 1 }} title={online ? "从相册选择视频" : "离线模式不可上传"}>📷 相册</button>
         )}
         <input
           type="file"
@@ -343,12 +343,12 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder="搜索素材..."
-          style={{ flex: 1, fontSize: 16, minHeight: 32, padding: "4px 8px" }}
+          style={{ flex: 1, minWidth: 0, fontSize: 16, minHeight: "var(--toolbar-min-h)", padding: "4px 8px" }}
         />
         <select
           value={sortBy}
           onChange={(e) => setSortBy(e.target.value as 'name' | 'date' | 'size')}
-          style={{ fontSize: 16, minHeight: 32 }}
+          style={{ fontSize: 16, minHeight: "var(--toolbar-min-h)" }}
         >
           <option value="name">名称</option>
           <option value="date">日期</option>
@@ -359,9 +359,9 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         {sortedFiles.length > 0 && (
           <div style={{ display: "flex", gap: 6, marginBottom: 4 }}>
-            <button onClick={() => { const allVidPaths = sortedFiles.filter(e => isVideo(e.name)).map(e => e.path); setSelected(new Set(allVidPaths)); }} style={{ fontSize: 12, padding: "4px 8px", minHeight: 28 }}>全选视频</button>
-            <button onClick={() => setSelected(new Set())} style={{ fontSize: 12, padding: "4px 8px", minHeight: 28 }}>取消选择</button>
-            <button onClick={() => { const allVidPaths = sortedFiles.filter(e => isVideo(e.name)).map(e => e.path); if (allVidPaths.length > 0) onImport(allVidPaths); }} style={{ fontSize: 12, padding: "4px 8px", minHeight: 28 }} title="导入当前目录所有视频文件">导入本目录全部视频</button>
+            <button onClick={() => { const allVidPaths = sortedFiles.filter(e => isVideo(e.name)).map(e => e.path); setSelected(new Set(allVidPaths)); }} style={{ fontSize: 12, padding: "4px 8px", minHeight: "var(--toolbar-min-h)" }}>全选视频</button>
+            <button onClick={() => setSelected(new Set())} style={{ fontSize: 12, padding: "4px 8px", minHeight: "var(--toolbar-min-h)" }}>取消选择</button>
+            <button onClick={() => { const allVidPaths = sortedFiles.filter(e => isVideo(e.name)).map(e => e.path); if (allVidPaths.length > 0) onImport(allVidPaths); }} style={{ fontSize: 12, padding: "4px 8px", minHeight: "var(--toolbar-min-h)" }} title="导入当前目录所有视频文件">导入本目录全部视频</button>
           </div>
         )}
         {/* v2.8 切片93 O-19: 目录条目始终置顶（不受搜索/排序影响） */}
@@ -418,9 +418,9 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
                     onClick={() => setPreviewPath(e.path)}
                     title="播放视频"
                     aria-label="播放视频"
-                    style={{ minHeight: 30, minWidth: 30, fontSize: 12, padding: "4px 8px", border: "none", background: "transparent", cursor: "pointer", borderRadius: 4, display: "flex", alignItems: "center", justifyContent: "center" }}
+                    style={{ minHeight: "var(--toolbar-min-h)", minWidth: 44, fontSize: 12, padding: "4px 8px", border: "none", background: "transparent", cursor: "pointer", borderRadius: 4, display: "flex", alignItems: "center", justifyContent: "center" }}
                   >▶ 播放</button>
-                  <input type="checkbox" checked={selected.has(e.path)} onChange={() => toggle(e.path)} title="选择该文件" style={{ minWidth: 24, minHeight: 24 }} />
+                  <input type="checkbox" checked={selected.has(e.path)} onChange={() => toggle(e.path)} title="选择该文件" style={{ width: 44, minWidth: 44, minHeight: "var(--toolbar-min-h)" }} />
                 </div>
               )}
             </div>
@@ -429,7 +429,7 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
       </div>
       {selected.size > 0 && (
         <div style={{ marginTop: 8 }}>
-          <button onClick={() => { onImport([...selected]); setSelected(new Set()); }} title="导入选中的文件到项目" style={{ minHeight: 30, fontSize: 12, padding: "6px 8px" }}>导入选中 ({selected.size})</button>
+          <button onClick={() => { onImport([...selected]); setSelected(new Set()); }} title="导入选中的文件到项目" style={{ minHeight: "var(--toolbar-min-h)", fontSize: 12, padding: "6px 8px" }}>导入选中 ({selected.size})</button>
         </div>
       )}
 

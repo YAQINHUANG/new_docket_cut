@@ -123,6 +123,19 @@ describe("SourceLibrary", () => {
     expect(screen.queryByText("暂无素材")).toBeNull();
   });
 
+  it("v5.39: 素材列表加载失败时不向用户展示原始路径或堆栈", async () => {
+    const { listSources } = await import("./api");
+    (listSources as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new Error("disk full at C:\\secret\\data\\editor.db\n    at loadSources (server.go:42)"),
+    );
+
+    render(<SourceLibrary projectId={1} onAdd={() => {}} />);
+
+    const errorMessage = await screen.findByText(/素材列表加载失败/);
+    expect(errorMessage.textContent).toContain("建议");
+    expect(errorMessage.textContent).not.toMatch(/disk full|C:\\secret|editor\.db|server\.go|at loadSources/i);
+  });
+
   it("online=false 时插入/追加按钮 disabled 且 title 提示离线", async () => {
     // 重新设置 listSources mock（前一个测试改成了永不 resolve）
     const { listSources } = await import("./api");

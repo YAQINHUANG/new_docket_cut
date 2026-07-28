@@ -488,7 +488,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       </div>
 
       <div style={{ marginTop: 8, display: "flex", gap: 8 }}>
-        <button disabled={!canExport || status === "running" || !!exportCheckResult} onClick={() => run()} style={{ minHeight: 36, fontSize: 14, padding: "8px 16px" }}>
+        <button disabled={!canExport || status === "running" || !!exportCheckResult} onClick={() => run()} style={{ minHeight: "var(--toolbar-min-h)", fontSize: 14, padding: "8px 16px" }}>
           {status === "running" ? "导出中…" : "开始导出"}
         </button>
         {/* v5.15 P-07: 导出进行中显示红色边框「取消导出」按钮（参考 StoragePanel 转移取消按钮模式） */}
@@ -498,7 +498,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
             disabled={canceling || !exportIdRef.current}
             aria-label="取消当前导出任务，当前进度将丢失"
             style={{
-              minHeight: 36, fontSize: 14, padding: "8px 16px",
+              minHeight: "var(--toolbar-min-h)", fontSize: 14, padding: "8px 16px",
               background: canceling ? "#5a1f1f" : "transparent",
               color: canceling ? "var(--color-viz-fallback)" : "var(--color-viz-delete)",
               border: "1px solid var(--color-error)",
@@ -510,7 +510,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
             {canceling ? "取消中…" : "取消导出"}
           </button>
         )}
-        <button onClick={() => setShowSummary((v) => !v)} style={{ minHeight: 30, fontSize: 12, padding: "6px 8px" }}>操作摘要</button>
+        <button onClick={() => setShowSummary((v) => !v)} style={{ minHeight: "var(--toolbar-min-h)", fontSize: 12, padding: "6px 8px" }}>操作摘要</button>
       </div>
 
       {status === "running" && (
@@ -572,7 +572,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
               onClick={confirmCancelExport}
               disabled={canceling}
               aria-label="确认取消导出，当前进度将丢失"
-              style={{ minHeight: 32, fontSize: 13, padding: "6px 14px", background: "var(--color-error)", color: "var(--color-accent-text)", border: "none", borderRadius: 4, cursor: canceling ? "not-allowed" : "pointer" }}
+              style={{ minHeight: "var(--toolbar-min-h)", fontSize: 13, padding: "6px 14px", background: "var(--color-error)", color: "var(--color-accent-text)", border: "none", borderRadius: 4, cursor: canceling ? "not-allowed" : "pointer" }}
             >
               {canceling ? "取消中…" : "确认取消"}
             </button>
@@ -580,7 +580,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
               onClick={abortCancel}
               disabled={canceling}
               aria-label="不取消，继续导出"
-              style={{ minHeight: 32, fontSize: 13, padding: "6px 14px", background: "var(--color-border-2)", color: "var(--color-text)", border: "none", borderRadius: 4, cursor: canceling ? "not-allowed" : "pointer" }}
+              style={{ minHeight: "var(--toolbar-min-h)", fontSize: 13, padding: "6px 14px", background: "var(--color-border-2)", color: "var(--color-text)", border: "none", borderRadius: 4, cursor: canceling ? "not-allowed" : "pointer" }}
             >
               继续导出
             </button>
@@ -625,8 +625,8 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
               )}
             </div>
           )}
-          <button disabled={!!exportCheckResult} onClick={() => run()} style={{ minHeight: 30, fontSize: 12, padding: "6px 8px", marginTop: 6 }}>重试</button>
-          <button disabled={!!exportCheckResult} onClick={() => run(DOWNSCALE_RETRY_SHORT)} style={{ marginLeft: 6, minHeight: 30, fontSize: 12, padding: "6px 8px" }}>降参重试(1080p)</button>
+          <button disabled={!!exportCheckResult} onClick={() => run()} style={{ minHeight: "var(--toolbar-min-h)", fontSize: 12, padding: "6px 8px", marginTop: 6 }}>重试</button>
+          <button disabled={!!exportCheckResult} onClick={() => run(DOWNSCALE_RETRY_SHORT)} style={{ marginLeft: 6, minHeight: "var(--toolbar-min-h)", fontSize: 12, padding: "6px 8px" }}>降参重试(1080p)</button>
         </div>
       )}
       {/* v5.15 P-07: cancelled 状态展示（与 failed 区分，文案更友好） */}
@@ -636,7 +636,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
           {errorMessage && errorMessage !== "导出已取消" && (
             <div style={{ color: "var(--color-text-muted)", fontSize: 12, marginTop: 2 }}>{errorMessage}</div>
           )}
-          <button disabled={!!exportCheckResult} onClick={() => run()} style={{ minHeight: 30, fontSize: 12, padding: "6px 8px", marginTop: 4 }}>重新导出</button>
+          <button disabled={!!exportCheckResult} onClick={() => run()} style={{ minHeight: "var(--toolbar-min-h)", fontSize: 12, padding: "6px 8px", marginTop: 4 }}>重新导出</button>
         </div>
       )}
       {/* 导出前检查：部分源文件缺失但有 720p proxy 可用，弹窗询问是否降级导出 */}
@@ -647,10 +647,10 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
             有 <b>{exportCheckResult.fallback_proxy}</b> 个片段的源文件缺失，将使用 720p 代理文件导出，画质可能降低。是否继续导出？
           </div>
           <div style={{ display: "flex", gap: 8 }}>
-            <button onClick={confirmFallbackExport} aria-label="继续导出（720p）" style={{ minHeight: 32, fontSize: 13, padding: "6px 14px", background: "var(--color-warning)", color: "var(--color-bg)", border: "none", borderRadius: 4, cursor: "pointer" }}>
+            <button onClick={confirmFallbackExport} aria-label="继续导出（720p）" style={{ minHeight: "var(--toolbar-min-h)", fontSize: 13, padding: "6px 14px", background: "var(--color-warning)", color: "var(--color-bg)", border: "none", borderRadius: 4, cursor: "pointer" }}>
               继续导出（720p）
             </button>
-            <button onClick={cancelFallbackExport} aria-label="取消导出" style={{ minHeight: 32, fontSize: 13, padding: "6px 14px", background: "var(--color-border-2)", color: "var(--color-text)", border: "none", borderRadius: 4, cursor: "pointer" }}>
+            <button onClick={cancelFallbackExport} aria-label="取消导出" style={{ minHeight: "var(--toolbar-min-h)", fontSize: 13, padding: "6px 14px", background: "var(--color-border-2)", color: "var(--color-text)", border: "none", borderRadius: 4, cursor: "pointer" }}>
               取消
             </button>
           </div>

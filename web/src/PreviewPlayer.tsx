@@ -680,10 +680,10 @@ export const PreviewPlayer = memo(function PreviewPlayer({
           position: "absolute",
           top: 2,
           right: 2,
-          width: 24,
-          height: 24,
-          minHeight: 24,
-          minWidth: 24,
+          width: 44,
+          height: 44,
+          minHeight: "var(--toolbar-min-h)",
+          minWidth: 44,
           fontSize: 11,
           padding: 0,
           background: "rgba(0,0,0,0.5)",
@@ -714,15 +714,15 @@ export const PreviewPlayer = memo(function PreviewPlayer({
             zIndex: 2,
           }}
         >
-          <button aria-label="上一帧" onClick={() => handleStep(-1)} style={{ minHeight: 28, minWidth: 32, fontSize: 13, padding: "2px 4px" }}>⏪</button>
-          <button aria-label={playing ? "暂停" : "播放"} onClick={handlePlayPause} style={{ minHeight: 28, minWidth: 32, fontSize: 13, padding: "2px 4px" }}>{playing ? "⏸" : "▶️"}</button>
-          <button aria-label="下一帧" onClick={() => handleStep(1)} style={{ minHeight: 28, minWidth: 32, fontSize: 13, padding: "2px 4px" }}>⏩</button>
-          <button aria-label="切换齿轮" onClick={cycleGear} style={{ minHeight: 28, minWidth: 28, fontSize: 12, padding: "2px 4px" }}>{gear}</button>
+          <button aria-label="上一帧" onClick={() => handleStep(-1)} style={{ minHeight: "var(--toolbar-min-h)", minWidth: 44, fontSize: 13, padding: "2px 4px" }}>⏪</button>
+          <button aria-label={playing ? "暂停" : "播放"} onClick={handlePlayPause} style={{ minHeight: "var(--toolbar-min-h)", minWidth: 44, fontSize: 13, padding: "2px 4px" }}>{playing ? "⏸" : "▶️"}</button>
+          <button aria-label="下一帧" onClick={() => handleStep(1)} style={{ minHeight: "var(--toolbar-min-h)", minWidth: 44, fontSize: 13, padding: "2px 4px" }}>⏩</button>
+          <button aria-label="切换齿轮" onClick={cycleGear} style={{ minHeight: "var(--toolbar-min-h)", minWidth: 44, fontSize: 12, padding: "2px 4px" }}>{gear}</button>
           <button aria-label="切换倍速" onClick={() => {
             const idx = SPEED_OPTIONS.indexOf(speed);
             onSpeedChange?.(SPEED_OPTIONS[(idx + 1) % SPEED_OPTIONS.length]);
-          }} style={{ minHeight: 28, minWidth: 36, fontSize: 12, padding: "2px 4px" }}>{speed}x</button>
-          <button aria-label="全屏" onClick={handleFullscreen} style={{ minHeight: 28, minWidth: 28, fontSize: 13, padding: "2px 4px" }}>⛶</button>
+          }} style={{ minHeight: "var(--toolbar-min-h)", minWidth: 44, fontSize: 12, padding: "2px 4px" }}>{speed}x</button>
+          <button aria-label="全屏" onClick={handleFullscreen} style={{ minHeight: "var(--toolbar-min-h)", minWidth: 44, fontSize: 13, padding: "2px 4px" }}>⛶</button>
         </div>
       )}
     </div>

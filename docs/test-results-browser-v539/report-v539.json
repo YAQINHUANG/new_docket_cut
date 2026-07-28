@@ -1,0 +1,4839 @@
+{
+  "appUrl": "http://127.0.0.1:38295",
+  "server": {
+    "managed": true,
+    "command": "go run ./cmd/server",
+    "port": 38295,
+    "dataDir": "C:/Users/huang/AppData/Local/Temp/new-docket-cut-v539-wtazTQ/data"
+  },
+  "browserVersion": "149.0.7827.55",
+  "startedAt": "2026-07-28T06:57:20.781Z",
+  "projectId": 1,
+  "projectName": "v539-touch-1785221840781",
+  "assets": {
+    "checks": [
+      {
+        "url": "http://127.0.0.1:38295/assets/index-BK-Z-eKE.js",
+        "file": "assets/index-BK-Z-eKE.js",
+        "sha256": "c76e992562af9d8e7f8fddd8ab6ad905a6e31f842beb486c3f1b828099acf943",
+        "bytes": 333446
+      },
+      {
+        "url": "http://127.0.0.1:38295/assets/index-LfyvWChM.css",
+        "file": "assets/index-LfyvWChM.css",
+        "sha256": "ed1a9f83104db5a92dc127b35e0b7fd9091d460dffba364c5b448db2a29d4806",
+        "bytes": 4426
+      }
+    ]
+  },
+  "network": {
+    "defaultCut": {
+      "requests": [],
+      "websockets": []
+    },
+    "src": {
+      "requests": [
+        {
+          "phase": "src",
+          "method": "GET",
+          "url": "http://127.0.0.1:38295/api/media-roots"
+        },
+        {
+          "phase": "src",
+          "method": "GET",
+          "url": "http://127.0.0.1:38295/api/projects/1/sources"
+        },
+        {
+          "phase": "src",
+          "method": "GET",
+          "url": "http://127.0.0.1:38295/api/browse?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia"
+        },
+        {
+          "phase": "src",
+          "method": "GET",
+          "url": "http://127.0.0.1:38295/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C1.mp4"
+        },
+        {
+          "phase": "src",
+          "method": "GET",
+          "url": "http://127.0.0.1:38295/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C2.mp4"
+        },
+        {
+          "phase": "src",
+          "method": "GET",
+          "url": "http://127.0.0.1:38295/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C3.mp4"
+        },
+        {
+          "phase": "src",
+          "method": "GET",
+          "url": "http://127.0.0.1:38295/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5Csample.mp4"
+        }
+      ],
+      "websockets": [
+        {
+          "phase": "src",
+          "url": "ws://127.0.0.1:38295/ws/progress?project_id=1",
+          "openedAt": "2026-07-28T06:57:35.528Z",
+          "closedAt": null
+        }
+      ]
+    },
+    "afterLeavingSrc": {
+      "requests": [
+        {
+          "phase": "src",
+          "method": "GET",
+          "url": "http://127.0.0.1:38295/api/media-roots"
+        },
+        {
+          "phase": "src",
+          "method": "GET",
+          "url": "http://127.0.0.1:38295/api/projects/1/sources"
+        },
+        {
+          "phase": "src",
+          "method": "GET",
+          "url": "http://127.0.0.1:38295/api/browse?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia"
+        },
+        {
+          "phase": "src",
+          "method": "GET",
+          "url": "http://127.0.0.1:38295/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C1.mp4"
+        },
+        {
+          "phase": "src",
+          "method": "GET",
+          "url": "http://127.0.0.1:38295/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C2.mp4"
+        },
+        {
+          "phase": "src",
+          "method": "GET",
+          "url": "http://127.0.0.1:38295/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C3.mp4"
+        },
+        {
+          "phase": "src",
+          "method": "GET",
+          "url": "http://127.0.0.1:38295/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5Csample.mp4"
+        }
+      ],
+      "websockets": [
+        {
+          "phase": "src",
+          "url": "ws://127.0.0.1:38295/ws/progress?project_id=1",
+          "openedAt": "2026-07-28T06:57:35.528Z",
+          "closedAt": "2026-07-28T06:57:36.689Z"
+        }
+      ]
+    }
+  },
+  "viewports": [
+    {
+      "name": "mobile-384-dpr1",
+      "width": 384,
+      "height": 792,
+      "dpr": 1,
+      "tabsLayout": {
+        "total": 6,
+        "rows": 1,
+        "items": [
+          {
+            "text": "✂剪辑",
+            "top": 103.2,
+            "width": 61,
+            "height": 44,
+            "truncated": false
+          },
+          {
+            "text": "🚚移动",
+            "top": 103.2,
+            "width": 61,
+            "height": 44,
+            "truncated": false
+          },
+          {
+            "text": "🎨属性",
+            "top": 103.2,
+            "width": 61,
+            "height": 44,
+            "truncated": false
+          },
+          {
+            "text": "🤖AI",
+            "top": 103.2,
+            "width": 61,
+            "height": 44,
+            "truncated": false
+          },
+          {
+            "text": "📁素材",
+            "top": 103.2,
+            "width": 61,
+            "height": 44,
+            "truncated": false
+          },
+          {
+            "text": "📤导出",
+            "top": 103.2,
+            "width": 61,
+            "height": 44,
+            "truncated": false
+          }
+        ]
+      },
+      "tabs": [
+        {
+          "tab": "cut",
+          "total": 39,
+          "failed": [],
+          "controls": [
+            {
+              "tag": "button",
+              "text": "← 项目",
+              "width": 55.34,
+              "height": 44,
+              "left": 9,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "无当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 331,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "✂剪辑",
+              "width": 61,
+              "height": 44,
+              "left": 9,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🚚移动",
+              "width": 61,
+              "height": 44,
+              "left": 70,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🎨属性",
+              "width": 61,
+              "height": 44,
+              "left": 131,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🤖AI",
+              "width": 61,
+              "height": 44,
+              "left": 192,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📁素材",
+              "width": 61,
+              "height": 44,
+              "left": 253,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📤导出",
+              "width": 61,
+              "height": 44,
+              "left": 314,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "隐藏控制栏",
+              "width": 44,
+              "height": 44,
+              "left": 329,
+              "top": 150.2
+            },
+            {
+              "tag": "button",
+              "text": "上一帧",
+              "width": 44,
+              "height": 44,
+              "left": 50,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "播放",
+              "width": 44,
+              "height": 44,
+              "left": 98,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "下一帧",
+              "width": 44,
+              "height": 44,
+              "left": 146,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "切换齿轮",
+              "width": 44,
+              "height": 44,
+              "left": 194,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "切换倍速",
+              "width": 44,
+              "height": 44,
+              "left": 242,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "全屏",
+              "width": 44,
+              "height": 44,
+              "left": 290,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "撤销",
+              "width": 44,
+              "height": 44,
+              "left": 9,
+              "top": 354.08
+            },
+            {
+              "tag": "button",
+              "text": "重做",
+              "width": 44,
+              "height": 44,
+              "left": 57,
+              "top": 354.08
+            },
+            {
+              "tag": "button",
+              "text": "向左步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 105,
+              "top": 354.08
+            },
+            {
+              "tag": "button",
+              "text": "向右步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 157.36,
+              "top": 354.08
+            },
+            {
+              "tag": "button",
+              "text": "切换时间线步进",
+              "width": 62.03,
+              "height": 44,
+              "left": 209.72,
+              "top": 354.08
+            },
+            {
+              "tag": "button",
+              "text": "添加标记点",
+              "width": 50.34,
+              "height": 44,
+              "left": 275.75,
+              "top": 354.08
+            },
+            {
+              "tag": "select",
+              "text": "输出比例",
+              "width": 62,
+              "height": 44,
+              "left": 9,
+              "top": 402.08
+            },
+            {
+              "tag": "button",
+              "text": "分割当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 9,
+              "top": 583.28
+            },
+            {
+              "tag": "button",
+              "text": "删除当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 57,
+              "top": 583.28
+            },
+            {
+              "tag": "button",
+              "text": "与下一段合并",
+              "width": 44,
+              "height": 44,
+              "left": 105,
+              "top": 583.28
+            },
+            {
+              "tag": "button",
+              "text": "剪切当前片段到剪贴板",
+              "width": 44,
+              "height": 44,
+              "left": 153,
+              "top": 583.28
+            },
+            {
+              "tag": "button",
+              "text": "复制当前片段到剪贴板",
+              "width": 44,
+              "height": 44,
+              "left": 201,
+              "top": 583.28
+            },
+            {
+              "tag": "button",
+              "text": "粘贴剪贴板片段到当前位置",
+              "width": 44,
+              "height": 44,
+              "left": 249,
+              "top": 583.28
+            },
+            {
+              "tag": "button",
+              "text": "快速复制当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 297,
+              "top": 583.28
+            },
+            {
+              "tag": "button",
+              "text": "定格当前帧",
+              "width": 58,
+              "height": 44,
+              "left": 9,
+              "top": 631.28
+            },
+            {
+              "tag": "button",
+              "text": "替换素材源",
+              "width": 44,
+              "height": 44,
+              "left": 71,
+              "top": 631.28
+            },
+            {
+              "tag": "button",
+              "text": "缩放模式",
+              "width": 63.81,
+              "height": 44,
+              "left": 119,
+              "top": 631.28
+            },
+            {
+              "tag": "button",
+              "text": "旋转模式",
+              "width": 63.81,
+              "height": 44,
+              "left": 186.81,
+              "top": 631.28
+            },
+            {
+              "tag": "button",
+              "text": "中线跳到时间线最开头(0秒)",
+              "width": 57.2,
+              "height": 44,
+              "left": 9,
+              "top": 683.28
+            },
+            {
+              "tag": "button",
+              "text": "中线跳到当前片段的开头",
+              "width": 69.67,
+              "height": 44,
+              "left": 70.2,
+              "top": 683.28
+            },
+            {
+              "tag": "button",
+              "text": "中线跳到下一段的开头",
+              "width": 69.67,
+              "height": 44,
+              "left": 143.88,
+              "top": 683.28
+            },
+            {
+              "tag": "button",
+              "text": "中线跳到时间线最末尾",
+              "width": 57.2,
+              "height": 44,
+              "left": 217.55,
+              "top": 683.28
+            },
+            {
+              "tag": "button",
+              "text": "磁吸开",
+              "width": 56,
+              "height": 44,
+              "left": 278.75,
+              "top": 683.28
+            },
+            {
+              "tag": "button",
+              "text": "将剪贴板内容粘贴到其他项目",
+              "width": 80,
+              "height": 44,
+              "left": 9,
+              "top": 731.28
+            }
+          ],
+          "pageOverflow": 0,
+          "phoneOverflow": 0,
+          "overflowing": []
+        },
+        {
+          "tab": "move",
+          "total": 33,
+          "failed": [],
+          "controls": [
+            {
+              "tag": "button",
+              "text": "← 项目",
+              "width": 55.34,
+              "height": 44,
+              "left": 9,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "无当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 331,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "✂剪辑",
+              "width": 61,
+              "height": 44,
+              "left": 9,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🚚移动",
+              "width": 61,
+              "height": 44,
+              "left": 70,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🎨属性",
+              "width": 61,
+              "height": 44,
+              "left": 131,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🤖AI",
+              "width": 61,
+              "height": 44,
+              "left": 192,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📁素材",
+              "width": 61,
+              "height": 44,
+              "left": 253,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📤导出",
+              "width": 61,
+              "height": 44,
+              "left": 314,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "隐藏控制栏",
+              "width": 44,
+              "height": 44,
+              "left": 329,
+              "top": 150.2
+            },
+            {
+              "tag": "button",
+              "text": "上一帧",
+              "width": 44,
+              "height": 44,
+              "left": 50,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "播放",
+              "width": 44,
+              "height": 44,
+              "left": 98,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "下一帧",
+              "width": 44,
+              "height": 44,
+              "left": 146,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "切换齿轮",
+              "width": 44,
+              "height": 44,
+              "left": 194,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "切换倍速",
+              "width": 44,
+              "height": 44,
+              "left": 242,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "全屏",
+              "width": 44,
+              "height": 44,
+              "left": 290,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "撤销",
+              "width": 44,
+              "height": 44,
+              "left": 9,
+              "top": 354.08
+            },
+            {
+              "tag": "button",
+              "text": "重做",
+              "width": 44,
+              "height": 44,
+              "left": 57,
+              "top": 354.08
+            },
+            {
+              "tag": "button",
+              "text": "向左步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 105,
+              "top": 354.08
+            },
+            {
+              "tag": "button",
+              "text": "向右步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 157.36,
+              "top": 354.08
+            },
+            {
+              "tag": "button",
+              "text": "切换时间线步进",
+              "width": 62.03,
+              "height": 44,
+              "left": 209.72,
+              "top": 354.08
+            },
+            {
+              "tag": "button",
+              "text": "添加标记点",
+              "width": 50.34,
+              "height": 44,
+              "left": 275.75,
+              "top": 354.08
+            },
+            {
+              "tag": "select",
+              "text": "输出比例",
+              "width": 62,
+              "height": 44,
+              "left": 9,
+              "top": 402.08
+            },
+            {
+              "tag": "button",
+              "text": "新建分组",
+              "width": 64,
+              "height": 44,
+              "left": 9,
+              "top": 575.28
+            },
+            {
+              "tag": "button",
+              "text": "加入当前选中的目标组",
+              "width": 64,
+              "height": 44,
+              "left": 79,
+              "top": 575.28
+            },
+            {
+              "tag": "button",
+              "text": "移出分组",
+              "width": 64,
+              "height": 44,
+              "left": 149,
+              "top": 575.28
+            },
+            {
+              "tag": "button",
+              "text": "整组向左移动",
+              "width": 77.67,
+              "height": 44,
+              "left": 219,
+              "top": 575.28
+            },
+            {
+              "tag": "button",
+              "text": "整组向右移动",
+              "width": 77.67,
+              "height": 44,
+              "left": 9,
+              "top": 625.28
+            },
+            {
+              "tag": "button",
+              "text": "复制整组",
+              "width": 64,
+              "height": 44,
+              "left": 92.67,
+              "top": 625.28
+            },
+            {
+              "tag": "button",
+              "text": "删除整组",
+              "width": 64,
+              "height": 44,
+              "left": 162.67,
+              "top": 625.28
+            },
+            {
+              "tag": "button",
+              "text": "解散分组",
+              "width": 64,
+              "height": 44,
+              "left": 232.67,
+              "top": 625.28
+            },
+            {
+              "tag": "button",
+              "text": "◀ 左移片段",
+              "width": 81.67,
+              "height": 44,
+              "left": 9,
+              "top": 675.28
+            },
+            {
+              "tag": "button",
+              "text": "右移片段 ▶",
+              "width": 81.67,
+              "height": 44,
+              "left": 96.67,
+              "top": 675.28
+            },
+            {
+              "tag": "button",
+              "text": "多选",
+              "width": 44,
+              "height": 44,
+              "left": 9,
+              "top": 725.28
+            }
+          ],
+          "pageOverflow": 0,
+          "phoneOverflow": 0,
+          "overflowing": []
+        },
+        {
+          "tab": "props",
+          "total": 37,
+          "failed": [],
+          "controls": [
+            {
+              "tag": "button",
+              "text": "← 项目",
+              "width": 55.34,
+              "height": 44,
+              "left": 9,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "无当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 331,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "✂剪辑",
+              "width": 61,
+              "height": 44,
+              "left": 9,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🚚移动",
+              "width": 61,
+              "height": 44,
+              "left": 70,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🎨属性",
+              "width": 61,
+              "height": 44,
+              "left": 131,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🤖AI",
+              "width": 61,
+              "height": 44,
+              "left": 192,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📁素材",
+              "width": 61,
+              "height": 44,
+              "left": 253,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📤导出",
+              "width": 61,
+              "height": 44,
+              "left": 314,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "隐藏控制栏",
+              "width": 44,
+              "height": 44,
+              "left": 329,
+              "top": 150.2
+            },
+            {
+              "tag": "button",
+              "text": "上一帧",
+              "width": 44,
+              "height": 44,
+              "left": 50,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "播放",
+              "width": 44,
+              "height": 44,
+              "left": 98,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "下一帧",
+              "width": 44,
+              "height": 44,
+              "left": 146,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "切换齿轮",
+              "width": 44,
+              "height": 44,
+              "left": 194,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "切换倍速",
+              "width": 44,
+              "height": 44,
+              "left": 242,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "全屏",
+              "width": 44,
+              "height": 44,
+              "left": 290,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "撤销",
+              "width": 44,
+              "height": 44,
+              "left": 9,
+              "top": 354.08
+            },
+            {
+              "tag": "button",
+              "text": "重做",
+              "width": 44,
+              "height": 44,
+              "left": 57,
+              "top": 354.08
+            },
+            {
+              "tag": "button",
+              "text": "向左步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 105,
+              "top": 354.08
+            },
+            {
+              "tag": "button",
+              "text": "向右步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 157.36,
+              "top": 354.08
+            },
+            {
+              "tag": "button",
+              "text": "切换时间线步进",
+              "width": 62.03,
+              "height": 44,
+              "left": 209.72,
+              "top": 354.08
+            },
+            {
+              "tag": "button",
+              "text": "添加标记点",
+              "width": 50.34,
+              "height": 44,
+              "left": 275.75,
+              "top": 354.08
+            },
+            {
+              "tag": "select",
+              "text": "输出比例",
+              "width": 62,
+              "height": 44,
+              "left": 9,
+              "top": 402.08
+            },
+            {
+              "tag": "button",
+              "text": "↻90°",
+              "width": 66.13,
+              "height": 44,
+              "left": 9,
+              "top": 583.28
+            },
+            {
+              "tag": "button",
+              "text": "水平镜像",
+              "width": 90,
+              "height": 44,
+              "left": 83.13,
+              "top": 583.28
+            },
+            {
+              "tag": "button",
+              "text": "垂直翻转",
+              "width": 90,
+              "height": 44,
+              "left": 181.13,
+              "top": 583.28
+            },
+            {
+              "tag": "input",
+              "text": "X",
+              "width": 72,
+              "height": 44,
+              "left": 20.92,
+              "top": 635.28
+            },
+            {
+              "tag": "input",
+              "text": "Y",
+              "width": 72,
+              "height": 44,
+              "left": 120.36,
+              "top": 635.28
+            },
+            {
+              "tag": "input",
+              "text": "缩放",
+              "width": 72,
+              "height": 44,
+              "left": 236.73,
+              "top": 635.28
+            },
+            {
+              "tag": "input",
+              "text": "旋转",
+              "width": 72,
+              "height": 44,
+              "left": 37.38,
+              "top": 691.28
+            },
+            {
+              "tag": "button",
+              "text": "包含",
+              "width": 62,
+              "height": 44,
+              "left": 9,
+              "top": 743.28
+            },
+            {
+              "tag": "button",
+              "text": "覆盖",
+              "width": 62,
+              "height": 44,
+              "left": 77,
+              "top": 743.28
+            },
+            {
+              "tag": "button",
+              "text": "自定义",
+              "width": 76,
+              "height": 44,
+              "left": 145,
+              "top": 743.28
+            },
+            {
+              "tag": "button",
+              "text": "模糊",
+              "width": 62,
+              "height": 44,
+              "left": 227,
+              "top": 743.28
+            },
+            {
+              "tag": "button",
+              "text": "重置",
+              "width": 62,
+              "height": 44,
+              "left": 9,
+              "top": 795.28
+            },
+            {
+              "tag": "button",
+              "text": "复制属性",
+              "width": 90,
+              "height": 44,
+              "left": 77,
+              "top": 795.28
+            },
+            {
+              "tag": "button",
+              "text": "先复制属性",
+              "width": 90,
+              "height": 44,
+              "left": 173,
+              "top": 795.28
+            },
+            {
+              "tag": "button",
+              "text": "替换素材",
+              "width": 90,
+              "height": 44,
+              "left": 269,
+              "top": 795.28
+            }
+          ],
+          "pageOverflow": 0,
+          "phoneOverflow": 0,
+          "overflowing": []
+        },
+        {
+          "tab": "ai",
+          "total": 23,
+          "failed": [],
+          "controls": [
+            {
+              "tag": "button",
+              "text": "← 项目",
+              "width": 55.34,
+              "height": 44,
+              "left": 9,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "无当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 331,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "✂剪辑",
+              "width": 61,
+              "height": 44,
+              "left": 9,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🚚移动",
+              "width": 61,
+              "height": 44,
+              "left": 70,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🎨属性",
+              "width": 61,
+              "height": 44,
+              "left": 131,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🤖AI",
+              "width": 61,
+              "height": 44,
+              "left": 192,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📁素材",
+              "width": 61,
+              "height": 44,
+              "left": 253,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📤导出",
+              "width": 61,
+              "height": 44,
+              "left": 314,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "隐藏控制栏",
+              "width": 44,
+              "height": 44,
+              "left": 329,
+              "top": 150.2
+            },
+            {
+              "tag": "button",
+              "text": "上一帧",
+              "width": 44,
+              "height": 44,
+              "left": 50,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "播放",
+              "width": 44,
+              "height": 44,
+              "left": 98,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "下一帧",
+              "width": 44,
+              "height": 44,
+              "left": 146,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "切换齿轮",
+              "width": 44,
+              "height": 44,
+              "left": 194,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "切换倍速",
+              "width": 44,
+              "height": 44,
+              "left": 242,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "全屏",
+              "width": 44,
+              "height": 44,
+              "left": 290,
+              "top": 308.08
+            },
+            {
+              "tag": "button",
+              "text": "撤销",
+              "width": 44,
+              "height": 44,
+              "left": 9,
+              "top": 354.08
+            },
+            {
+              "tag": "button",
+              "text": "重做",
+              "width": 44,
+              "height": 44,
+              "left": 57,
+              "top": 354.08
+            },
+            {
+              "tag": "button",
+              "text": "向左步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 105,
+              "top": 354.08
+            },
+            {
+              "tag": "button",
+              "text": "向右步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 157.36,
+              "top": 354.08
+            },
+            {
+              "tag": "button",
+              "text": "切换时间线步进",
+              "width": 62.03,
+              "height": 44,
+              "left": 209.72,
+              "top": 354.08
+            },
+            {
+              "tag": "button",
+              "text": "添加标记点",
+              "width": 50.34,
+              "height": 44,
+              "left": 275.75,
+              "top": 354.08
+            },
+            {
+              "tag": "select",
+              "text": "输出比例",
+              "width": 62,
+              "height": 44,
+              "left": 9,
+              "top": 402.08
+            },
+            {
+              "tag": "button",
+              "text": "💡 获取 AI 建议",
+              "width": 103.83,
+              "height": 44,
+              "left": 140.08,
+              "top": 604.48
+            }
+          ],
+          "pageOverflow": 0,
+          "phoneOverflow": 0,
+          "overflowing": []
+        },
+        {
+          "tab": "src",
+          "total": 32,
+          "failed": [],
+          "controls": [
+            {
+              "tag": "button",
+              "text": "← 项目",
+              "width": 55.34,
+              "height": 44,
+              "left": 9,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "无当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 331,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "✂剪辑",
+              "width": 61,
+              "height": 44,
+              "left": 9,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🚚移动",
+              "width": 61,
+              "height": 44,
+              "left": 70,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🎨属性",
+              "width": 61,
+              "height": 44,
+              "left": 131,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🤖AI",
+              "width": 61,
+              "height": 44,
+              "left": 192,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📁素材",
+              "width": 61,
+              "height": 44,
+              "left": 253,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📤导出",
+              "width": 61,
+              "height": 44,
+              "left": 314,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "已是根目录",
+              "width": 59.34,
+              "height": 44,
+              "left": 9,
+              "top": 171.41
+            },
+            {
+              "tag": "button",
+              "text": "选择一个或多个视频文件上传",
+              "width": 84,
+              "height": 44,
+              "left": 184.58,
+              "top": 171.41
+            },
+            {
+              "tag": "button",
+              "text": "选择文件夹，批量上传其中所有视频",
+              "width": 94.42,
+              "height": 44,
+              "left": 280.58,
+              "top": 171.41
+            },
+            {
+              "tag": "input",
+              "text": "搜索素材...",
+              "width": 304,
+              "height": 44,
+              "left": 9,
+              "top": 221.41
+            },
+            {
+              "tag": "select",
+              "text": "名称日期大小",
+              "width": 54,
+              "height": 44,
+              "left": 321,
+              "top": 221.41
+            },
+            {
+              "tag": "button",
+              "text": "全选视频",
+              "width": 68,
+              "height": 44,
+              "left": 9,
+              "top": 273.41
+            },
+            {
+              "tag": "button",
+              "text": "取消选择",
+              "width": 68,
+              "height": 44,
+              "left": 83,
+              "top": 273.41
+            },
+            {
+              "tag": "button",
+              "text": "导入当前目录所有视频文件",
+              "width": 128,
+              "height": 44,
+              "left": 157,
+              "top": 273.41
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 262.33,
+              "top": 334.41
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 324,
+              "top": 334.41
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 262.33,
+              "top": 399.41
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 324,
+              "top": 399.41
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 262.33,
+              "top": 464.41
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 324,
+              "top": 464.41
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 262.33,
+              "top": 529.41
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 324,
+              "top": 529.41
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 262.33,
+              "top": 594.41
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 324,
+              "top": 594.41
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 262.33,
+              "top": 659.41
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 324,
+              "top": 659.41
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 262.33,
+              "top": 724.41
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 324,
+              "top": 724.41
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 262.33,
+              "top": 789.41
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 324,
+              "top": 789.41
+            }
+          ],
+          "pageOverflow": 0,
+          "phoneOverflow": 0,
+          "overflowing": []
+        },
+        {
+          "tab": "export",
+          "total": 17,
+          "failed": [],
+          "controls": [
+            {
+              "tag": "button",
+              "text": "← 项目",
+              "width": 55.34,
+              "height": 44,
+              "left": 9,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "无当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 331,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "✂剪辑",
+              "width": 61,
+              "height": 44,
+              "left": 9,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🚚移动",
+              "width": 61,
+              "height": 44,
+              "left": 70,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🎨属性",
+              "width": 61,
+              "height": 44,
+              "left": 131,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🤖AI",
+              "width": 61,
+              "height": 44,
+              "left": 192,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📁素材",
+              "width": 61,
+              "height": 44,
+              "left": 253,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📤导出",
+              "width": 61,
+              "height": 44,
+              "left": 314,
+              "top": 103.2
+            },
+            {
+              "tag": "select",
+              "text": "480p (854×480)720p (1280×720)1080p (1920×1080)2k (2560×1440)4k (3840×2160)",
+              "width": 320.45,
+              "height": 44,
+              "left": 54.55,
+              "top": 225.94
+            },
+            {
+              "tag": "select",
+              "text": "20243060",
+              "width": 320.45,
+              "height": 44,
+              "left": 54.55,
+              "top": 275.94
+            },
+            {
+              "tag": "select",
+              "text": "自动2 Mbps4 Mbps8 Mbps15 Mbps35 Mbps",
+              "width": 320.45,
+              "height": 44,
+              "left": 54.55,
+              "top": 325.94
+            },
+            {
+              "tag": "select",
+              "text": "自动(编码)libx264(软)h264_qsvhevc_qsv",
+              "width": 320.45,
+              "height": 44,
+              "left": 54.55,
+              "top": 375.94
+            },
+            {
+              "tag": "button",
+              "text": "开始导出",
+              "width": 92,
+              "height": 44,
+              "left": 9,
+              "top": 457.14
+            },
+            {
+              "tag": "button",
+              "text": "操作摘要",
+              "width": 68,
+              "height": 44,
+              "left": 109,
+              "top": 457.14
+            },
+            {
+              "tag": "button",
+              "text": "刷新存储信息",
+              "width": 44,
+              "height": 44,
+              "left": 13,
+              "top": 553.34
+            },
+            {
+              "tag": "button",
+              "text": "一键清理（点击查看预估释放空间）",
+              "width": 358,
+              "height": 44,
+              "left": 13,
+              "top": 605.34
+            },
+            {
+              "tag": "button",
+              "text": "转移到 HDD（手动转移 proxy/缓存到 HDD 释放 SSD 空间）",
+              "width": 358,
+              "height": 44,
+              "left": 13,
+              "top": 711.75
+            }
+          ],
+          "pageOverflow": 0,
+          "phoneOverflow": 0,
+          "overflowing": []
+        }
+      ]
+    },
+    {
+      "name": "mobile-375-dpr3",
+      "width": 375,
+      "height": 812,
+      "dpr": 3,
+      "tabsLayout": {
+        "total": 6,
+        "rows": 1,
+        "items": [
+          {
+            "text": "✂剪辑",
+            "top": 103.2,
+            "width": 59.5,
+            "height": 44,
+            "truncated": false
+          },
+          {
+            "text": "🚚移动",
+            "top": 103.2,
+            "width": 59.5,
+            "height": 44,
+            "truncated": false
+          },
+          {
+            "text": "🎨属性",
+            "top": 103.2,
+            "width": 59.5,
+            "height": 44,
+            "truncated": false
+          },
+          {
+            "text": "🤖AI",
+            "top": 103.2,
+            "width": 59.5,
+            "height": 44,
+            "truncated": false
+          },
+          {
+            "text": "📁素材",
+            "top": 103.2,
+            "width": 59.5,
+            "height": 44,
+            "truncated": false
+          },
+          {
+            "text": "📤导出",
+            "top": 103.2,
+            "width": 59.5,
+            "height": 44,
+            "truncated": false
+          }
+        ]
+      },
+      "tabs": [
+        {
+          "tab": "cut",
+          "total": 39,
+          "failed": [],
+          "controls": [
+            {
+              "tag": "button",
+              "text": "← 项目",
+              "width": 55.34,
+              "height": 44,
+              "left": 9,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "无当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 322,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "✂剪辑",
+              "width": 59.5,
+              "height": 44,
+              "left": 9,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🚚移动",
+              "width": 59.5,
+              "height": 44,
+              "left": 68.5,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🎨属性",
+              "width": 59.5,
+              "height": 44,
+              "left": 128,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🤖AI",
+              "width": 59.5,
+              "height": 44,
+              "left": 187.5,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📁素材",
+              "width": 59.5,
+              "height": 44,
+              "left": 247,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📤导出",
+              "width": 59.5,
+              "height": 44,
+              "left": 306.5,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "隐藏控制栏",
+              "width": 44,
+              "height": 44,
+              "left": 320,
+              "top": 150.2
+            },
+            {
+              "tag": "button",
+              "text": "上一帧",
+              "width": 44,
+              "height": 44,
+              "left": 45.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "播放",
+              "width": 44,
+              "height": 44,
+              "left": 93.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "下一帧",
+              "width": 44,
+              "height": 44,
+              "left": 141.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "切换齿轮",
+              "width": 44,
+              "height": 44,
+              "left": 189.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "切换倍速",
+              "width": 44,
+              "height": 44,
+              "left": 237.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "全屏",
+              "width": 44,
+              "height": 44,
+              "left": 285.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "撤销",
+              "width": 44,
+              "height": 44,
+              "left": 9,
+              "top": 349.02
+            },
+            {
+              "tag": "button",
+              "text": "重做",
+              "width": 44,
+              "height": 44,
+              "left": 57,
+              "top": 349.02
+            },
+            {
+              "tag": "button",
+              "text": "向左步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 105,
+              "top": 349.02
+            },
+            {
+              "tag": "button",
+              "text": "向右步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 157.36,
+              "top": 349.02
+            },
+            {
+              "tag": "button",
+              "text": "切换时间线步进",
+              "width": 62.03,
+              "height": 44,
+              "left": 209.72,
+              "top": 349.02
+            },
+            {
+              "tag": "button",
+              "text": "添加标记点",
+              "width": 50.34,
+              "height": 44,
+              "left": 275.75,
+              "top": 349.02
+            },
+            {
+              "tag": "select",
+              "text": "输出比例",
+              "width": 62,
+              "height": 44,
+              "left": 9,
+              "top": 397.02
+            },
+            {
+              "tag": "button",
+              "text": "分割当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 9,
+              "top": 578.22
+            },
+            {
+              "tag": "button",
+              "text": "删除当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 57,
+              "top": 578.22
+            },
+            {
+              "tag": "button",
+              "text": "与下一段合并",
+              "width": 44,
+              "height": 44,
+              "left": 105,
+              "top": 578.22
+            },
+            {
+              "tag": "button",
+              "text": "剪切当前片段到剪贴板",
+              "width": 44,
+              "height": 44,
+              "left": 153,
+              "top": 578.22
+            },
+            {
+              "tag": "button",
+              "text": "复制当前片段到剪贴板",
+              "width": 44,
+              "height": 44,
+              "left": 201,
+              "top": 578.22
+            },
+            {
+              "tag": "button",
+              "text": "粘贴剪贴板片段到当前位置",
+              "width": 44,
+              "height": 44,
+              "left": 249,
+              "top": 578.22
+            },
+            {
+              "tag": "button",
+              "text": "快速复制当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 297,
+              "top": 578.22
+            },
+            {
+              "tag": "button",
+              "text": "定格当前帧",
+              "width": 58,
+              "height": 44,
+              "left": 9,
+              "top": 626.22
+            },
+            {
+              "tag": "button",
+              "text": "替换素材源",
+              "width": 44,
+              "height": 44,
+              "left": 71,
+              "top": 626.22
+            },
+            {
+              "tag": "button",
+              "text": "缩放模式",
+              "width": 63.81,
+              "height": 44,
+              "left": 119,
+              "top": 626.22
+            },
+            {
+              "tag": "button",
+              "text": "旋转模式",
+              "width": 63.81,
+              "height": 44,
+              "left": 186.81,
+              "top": 626.22
+            },
+            {
+              "tag": "button",
+              "text": "中线跳到时间线最开头(0秒)",
+              "width": 57.2,
+              "height": 44,
+              "left": 9,
+              "top": 678.22
+            },
+            {
+              "tag": "button",
+              "text": "中线跳到当前片段的开头",
+              "width": 69.67,
+              "height": 44,
+              "left": 70.2,
+              "top": 678.22
+            },
+            {
+              "tag": "button",
+              "text": "中线跳到下一段的开头",
+              "width": 69.67,
+              "height": 44,
+              "left": 143.88,
+              "top": 678.22
+            },
+            {
+              "tag": "button",
+              "text": "中线跳到时间线最末尾",
+              "width": 57.2,
+              "height": 44,
+              "left": 217.55,
+              "top": 678.22
+            },
+            {
+              "tag": "button",
+              "text": "磁吸开",
+              "width": 56,
+              "height": 44,
+              "left": 278.75,
+              "top": 678.22
+            },
+            {
+              "tag": "button",
+              "text": "将剪贴板内容粘贴到其他项目",
+              "width": 80,
+              "height": 44,
+              "left": 9,
+              "top": 726.22
+            }
+          ],
+          "pageOverflow": 0,
+          "phoneOverflow": 0,
+          "overflowing": []
+        },
+        {
+          "tab": "move",
+          "total": 33,
+          "failed": [],
+          "controls": [
+            {
+              "tag": "button",
+              "text": "← 项目",
+              "width": 55.34,
+              "height": 44,
+              "left": 9,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "无当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 322,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "✂剪辑",
+              "width": 59.5,
+              "height": 44,
+              "left": 9,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🚚移动",
+              "width": 59.5,
+              "height": 44,
+              "left": 68.5,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🎨属性",
+              "width": 59.5,
+              "height": 44,
+              "left": 128,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🤖AI",
+              "width": 59.5,
+              "height": 44,
+              "left": 187.5,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📁素材",
+              "width": 59.5,
+              "height": 44,
+              "left": 247,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📤导出",
+              "width": 59.5,
+              "height": 44,
+              "left": 306.5,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "隐藏控制栏",
+              "width": 44,
+              "height": 44,
+              "left": 320,
+              "top": 150.2
+            },
+            {
+              "tag": "button",
+              "text": "上一帧",
+              "width": 44,
+              "height": 44,
+              "left": 45.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "播放",
+              "width": 44,
+              "height": 44,
+              "left": 93.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "下一帧",
+              "width": 44,
+              "height": 44,
+              "left": 141.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "切换齿轮",
+              "width": 44,
+              "height": 44,
+              "left": 189.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "切换倍速",
+              "width": 44,
+              "height": 44,
+              "left": 237.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "全屏",
+              "width": 44,
+              "height": 44,
+              "left": 285.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "撤销",
+              "width": 44,
+              "height": 44,
+              "left": 9,
+              "top": 349.02
+            },
+            {
+              "tag": "button",
+              "text": "重做",
+              "width": 44,
+              "height": 44,
+              "left": 57,
+              "top": 349.02
+            },
+            {
+              "tag": "button",
+              "text": "向左步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 105,
+              "top": 349.02
+            },
+            {
+              "tag": "button",
+              "text": "向右步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 157.36,
+              "top": 349.02
+            },
+            {
+              "tag": "button",
+              "text": "切换时间线步进",
+              "width": 62.03,
+              "height": 44,
+              "left": 209.72,
+              "top": 349.02
+            },
+            {
+              "tag": "button",
+              "text": "添加标记点",
+              "width": 50.34,
+              "height": 44,
+              "left": 275.75,
+              "top": 349.02
+            },
+            {
+              "tag": "select",
+              "text": "输出比例",
+              "width": 62,
+              "height": 44,
+              "left": 9,
+              "top": 397.02
+            },
+            {
+              "tag": "button",
+              "text": "新建分组",
+              "width": 64,
+              "height": 44,
+              "left": 9,
+              "top": 570.22
+            },
+            {
+              "tag": "button",
+              "text": "加入当前选中的目标组",
+              "width": 64,
+              "height": 44,
+              "left": 79,
+              "top": 570.22
+            },
+            {
+              "tag": "button",
+              "text": "移出分组",
+              "width": 64,
+              "height": 44,
+              "left": 149,
+              "top": 570.22
+            },
+            {
+              "tag": "button",
+              "text": "整组向左移动",
+              "width": 77.67,
+              "height": 44,
+              "left": 219,
+              "top": 570.22
+            },
+            {
+              "tag": "button",
+              "text": "整组向右移动",
+              "width": 77.67,
+              "height": 44,
+              "left": 9,
+              "top": 620.22
+            },
+            {
+              "tag": "button",
+              "text": "复制整组",
+              "width": 64,
+              "height": 44,
+              "left": 92.67,
+              "top": 620.22
+            },
+            {
+              "tag": "button",
+              "text": "删除整组",
+              "width": 64,
+              "height": 44,
+              "left": 162.67,
+              "top": 620.22
+            },
+            {
+              "tag": "button",
+              "text": "解散分组",
+              "width": 64,
+              "height": 44,
+              "left": 232.67,
+              "top": 620.22
+            },
+            {
+              "tag": "button",
+              "text": "◀ 左移片段",
+              "width": 81.67,
+              "height": 44,
+              "left": 9,
+              "top": 670.22
+            },
+            {
+              "tag": "button",
+              "text": "右移片段 ▶",
+              "width": 81.67,
+              "height": 44,
+              "left": 96.67,
+              "top": 670.22
+            },
+            {
+              "tag": "button",
+              "text": "多选",
+              "width": 44,
+              "height": 44,
+              "left": 9,
+              "top": 720.22
+            }
+          ],
+          "pageOverflow": 0,
+          "phoneOverflow": 0,
+          "overflowing": []
+        },
+        {
+          "tab": "props",
+          "total": 37,
+          "failed": [],
+          "controls": [
+            {
+              "tag": "button",
+              "text": "← 项目",
+              "width": 55.34,
+              "height": 44,
+              "left": 9,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "无当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 322,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "✂剪辑",
+              "width": 59.5,
+              "height": 44,
+              "left": 9,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🚚移动",
+              "width": 59.5,
+              "height": 44,
+              "left": 68.5,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🎨属性",
+              "width": 59.5,
+              "height": 44,
+              "left": 128,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🤖AI",
+              "width": 59.5,
+              "height": 44,
+              "left": 187.5,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📁素材",
+              "width": 59.5,
+              "height": 44,
+              "left": 247,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📤导出",
+              "width": 59.5,
+              "height": 44,
+              "left": 306.5,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "隐藏控制栏",
+              "width": 44,
+              "height": 44,
+              "left": 320,
+              "top": 150.2
+            },
+            {
+              "tag": "button",
+              "text": "上一帧",
+              "width": 44,
+              "height": 44,
+              "left": 45.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "播放",
+              "width": 44,
+              "height": 44,
+              "left": 93.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "下一帧",
+              "width": 44,
+              "height": 44,
+              "left": 141.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "切换齿轮",
+              "width": 44,
+              "height": 44,
+              "left": 189.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "切换倍速",
+              "width": 44,
+              "height": 44,
+              "left": 237.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "全屏",
+              "width": 44,
+              "height": 44,
+              "left": 285.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "撤销",
+              "width": 44,
+              "height": 44,
+              "left": 9,
+              "top": 349.02
+            },
+            {
+              "tag": "button",
+              "text": "重做",
+              "width": 44,
+              "height": 44,
+              "left": 57,
+              "top": 349.02
+            },
+            {
+              "tag": "button",
+              "text": "向左步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 105,
+              "top": 349.02
+            },
+            {
+              "tag": "button",
+              "text": "向右步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 157.36,
+              "top": 349.02
+            },
+            {
+              "tag": "button",
+              "text": "切换时间线步进",
+              "width": 62.03,
+              "height": 44,
+              "left": 209.72,
+              "top": 349.02
+            },
+            {
+              "tag": "button",
+              "text": "添加标记点",
+              "width": 50.34,
+              "height": 44,
+              "left": 275.75,
+              "top": 349.02
+            },
+            {
+              "tag": "select",
+              "text": "输出比例",
+              "width": 62,
+              "height": 44,
+              "left": 9,
+              "top": 397.02
+            },
+            {
+              "tag": "button",
+              "text": "↻90°",
+              "width": 66.13,
+              "height": 44,
+              "left": 9,
+              "top": 578.22
+            },
+            {
+              "tag": "button",
+              "text": "水平镜像",
+              "width": 90,
+              "height": 44,
+              "left": 83.13,
+              "top": 578.22
+            },
+            {
+              "tag": "button",
+              "text": "垂直翻转",
+              "width": 90,
+              "height": 44,
+              "left": 181.13,
+              "top": 578.22
+            },
+            {
+              "tag": "input",
+              "text": "X",
+              "width": 72,
+              "height": 44,
+              "left": 20.92,
+              "top": 630.22
+            },
+            {
+              "tag": "input",
+              "text": "Y",
+              "width": 72,
+              "height": 44,
+              "left": 120.36,
+              "top": 630.22
+            },
+            {
+              "tag": "input",
+              "text": "缩放",
+              "width": 72,
+              "height": 44,
+              "left": 236.73,
+              "top": 630.22
+            },
+            {
+              "tag": "input",
+              "text": "旋转",
+              "width": 72,
+              "height": 44,
+              "left": 37.38,
+              "top": 686.22
+            },
+            {
+              "tag": "button",
+              "text": "包含",
+              "width": 62,
+              "height": 44,
+              "left": 9,
+              "top": 738.22
+            },
+            {
+              "tag": "button",
+              "text": "覆盖",
+              "width": 62,
+              "height": 44,
+              "left": 77,
+              "top": 738.22
+            },
+            {
+              "tag": "button",
+              "text": "自定义",
+              "width": 76,
+              "height": 44,
+              "left": 145,
+              "top": 738.22
+            },
+            {
+              "tag": "button",
+              "text": "模糊",
+              "width": 62,
+              "height": 44,
+              "left": 227,
+              "top": 738.22
+            },
+            {
+              "tag": "button",
+              "text": "重置",
+              "width": 62,
+              "height": 44,
+              "left": 9,
+              "top": 790.22
+            },
+            {
+              "tag": "button",
+              "text": "复制属性",
+              "width": 90,
+              "height": 44,
+              "left": 77,
+              "top": 790.22
+            },
+            {
+              "tag": "button",
+              "text": "先复制属性",
+              "width": 90,
+              "height": 44,
+              "left": 173,
+              "top": 790.22
+            },
+            {
+              "tag": "button",
+              "text": "替换素材",
+              "width": 90,
+              "height": 44,
+              "left": 269,
+              "top": 790.22
+            }
+          ],
+          "pageOverflow": 0,
+          "phoneOverflow": 0,
+          "overflowing": []
+        },
+        {
+          "tab": "ai",
+          "total": 23,
+          "failed": [],
+          "controls": [
+            {
+              "tag": "button",
+              "text": "← 项目",
+              "width": 55.34,
+              "height": 44,
+              "left": 9,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "无当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 322,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "✂剪辑",
+              "width": 59.5,
+              "height": 44,
+              "left": 9,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🚚移动",
+              "width": 59.5,
+              "height": 44,
+              "left": 68.5,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🎨属性",
+              "width": 59.5,
+              "height": 44,
+              "left": 128,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🤖AI",
+              "width": 59.5,
+              "height": 44,
+              "left": 187.5,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📁素材",
+              "width": 59.5,
+              "height": 44,
+              "left": 247,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📤导出",
+              "width": 59.5,
+              "height": 44,
+              "left": 306.5,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "隐藏控制栏",
+              "width": 44,
+              "height": 44,
+              "left": 320,
+              "top": 150.2
+            },
+            {
+              "tag": "button",
+              "text": "上一帧",
+              "width": 44,
+              "height": 44,
+              "left": 45.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "播放",
+              "width": 44,
+              "height": 44,
+              "left": 93.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "下一帧",
+              "width": 44,
+              "height": 44,
+              "left": 141.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "切换齿轮",
+              "width": 44,
+              "height": 44,
+              "left": 189.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "切换倍速",
+              "width": 44,
+              "height": 44,
+              "left": 237.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "全屏",
+              "width": 44,
+              "height": 44,
+              "left": 285.5,
+              "top": 303.02
+            },
+            {
+              "tag": "button",
+              "text": "撤销",
+              "width": 44,
+              "height": 44,
+              "left": 9,
+              "top": 349.02
+            },
+            {
+              "tag": "button",
+              "text": "重做",
+              "width": 44,
+              "height": 44,
+              "left": 57,
+              "top": 349.02
+            },
+            {
+              "tag": "button",
+              "text": "向左步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 105,
+              "top": 349.02
+            },
+            {
+              "tag": "button",
+              "text": "向右步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 157.36,
+              "top": 349.02
+            },
+            {
+              "tag": "button",
+              "text": "切换时间线步进",
+              "width": 62.03,
+              "height": 44,
+              "left": 209.72,
+              "top": 349.02
+            },
+            {
+              "tag": "button",
+              "text": "添加标记点",
+              "width": 50.34,
+              "height": 44,
+              "left": 275.75,
+              "top": 349.02
+            },
+            {
+              "tag": "select",
+              "text": "输出比例",
+              "width": 62,
+              "height": 44,
+              "left": 9,
+              "top": 397.02
+            },
+            {
+              "tag": "button",
+              "text": "💡 获取 AI 建议",
+              "width": 103.83,
+              "height": 44,
+              "left": 135.58,
+              "top": 599.42
+            }
+          ],
+          "pageOverflow": 0,
+          "phoneOverflow": 0,
+          "overflowing": []
+        },
+        {
+          "tab": "src",
+          "total": 32,
+          "failed": [],
+          "controls": [
+            {
+              "tag": "button",
+              "text": "← 项目",
+              "width": 55.34,
+              "height": 44,
+              "left": 9,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "无当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 322,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "✂剪辑",
+              "width": 59.5,
+              "height": 44,
+              "left": 9,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🚚移动",
+              "width": 59.5,
+              "height": 44,
+              "left": 68.5,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🎨属性",
+              "width": 59.5,
+              "height": 44,
+              "left": 128,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🤖AI",
+              "width": 59.5,
+              "height": 44,
+              "left": 187.5,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📁素材",
+              "width": 59.5,
+              "height": 44,
+              "left": 247,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📤导出",
+              "width": 59.5,
+              "height": 44,
+              "left": 306.5,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "已是根目录",
+              "width": 59.34,
+              "height": 44,
+              "left": 9,
+              "top": 171.41
+            },
+            {
+              "tag": "button",
+              "text": "选择一个或多个视频文件上传",
+              "width": 84,
+              "height": 44,
+              "left": 175.58,
+              "top": 171.41
+            },
+            {
+              "tag": "button",
+              "text": "选择文件夹，批量上传其中所有视频",
+              "width": 94.42,
+              "height": 44,
+              "left": 271.58,
+              "top": 171.41
+            },
+            {
+              "tag": "input",
+              "text": "搜索素材...",
+              "width": 295,
+              "height": 44,
+              "left": 9,
+              "top": 221.41
+            },
+            {
+              "tag": "select",
+              "text": "名称日期大小",
+              "width": 54,
+              "height": 44,
+              "left": 312,
+              "top": 221.41
+            },
+            {
+              "tag": "button",
+              "text": "全选视频",
+              "width": 68,
+              "height": 44,
+              "left": 9,
+              "top": 273.41
+            },
+            {
+              "tag": "button",
+              "text": "取消选择",
+              "width": 68,
+              "height": 44,
+              "left": 83,
+              "top": 273.41
+            },
+            {
+              "tag": "button",
+              "text": "导入当前目录所有视频文件",
+              "width": 128,
+              "height": 44,
+              "left": 157,
+              "top": 273.41
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 253.33,
+              "top": 345.2
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 315,
+              "top": 345.2
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 253.33,
+              "top": 431.81
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 315,
+              "top": 431.81
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 253.33,
+              "top": 518.42
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 315,
+              "top": 518.42
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 253.33,
+              "top": 605.03
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 315,
+              "top": 605.03
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 253.33,
+              "top": 680.84
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 315,
+              "top": 680.84
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 253.33,
+              "top": 745.84
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 315,
+              "top": 745.84
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 253.33,
+              "top": 810.84
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 315,
+              "top": 810.84
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 253.33,
+              "top": 875.84
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 315,
+              "top": 875.84
+            }
+          ],
+          "pageOverflow": 0,
+          "phoneOverflow": 0,
+          "overflowing": []
+        },
+        {
+          "tab": "export",
+          "total": 17,
+          "failed": [],
+          "controls": [
+            {
+              "tag": "button",
+              "text": "← 项目",
+              "width": 55.34,
+              "height": 44,
+              "left": 9,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "无当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 322,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "✂剪辑",
+              "width": 59.5,
+              "height": 44,
+              "left": 9,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🚚移动",
+              "width": 59.5,
+              "height": 44,
+              "left": 68.5,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🎨属性",
+              "width": 59.5,
+              "height": 44,
+              "left": 128,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🤖AI",
+              "width": 59.5,
+              "height": 44,
+              "left": 187.5,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📁素材",
+              "width": 59.5,
+              "height": 44,
+              "left": 247,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📤导出",
+              "width": 59.5,
+              "height": 44,
+              "left": 306.5,
+              "top": 103.2
+            },
+            {
+              "tag": "select",
+              "text": "480p (854×480)720p (1280×720)1080p (1920×1080)2k (2560×1440)4k (3840×2160)",
+              "width": 311.45,
+              "height": 44,
+              "left": 54.55,
+              "top": 225.94
+            },
+            {
+              "tag": "select",
+              "text": "20243060",
+              "width": 311.45,
+              "height": 44,
+              "left": 54.55,
+              "top": 275.94
+            },
+            {
+              "tag": "select",
+              "text": "自动2 Mbps4 Mbps8 Mbps15 Mbps35 Mbps",
+              "width": 311.45,
+              "height": 44,
+              "left": 54.55,
+              "top": 325.94
+            },
+            {
+              "tag": "select",
+              "text": "自动(编码)libx264(软)h264_qsvhevc_qsv",
+              "width": 311.45,
+              "height": 44,
+              "left": 54.55,
+              "top": 375.94
+            },
+            {
+              "tag": "button",
+              "text": "开始导出",
+              "width": 92,
+              "height": 44,
+              "left": 9,
+              "top": 457.14
+            },
+            {
+              "tag": "button",
+              "text": "操作摘要",
+              "width": 68,
+              "height": 44,
+              "left": 109,
+              "top": 457.14
+            },
+            {
+              "tag": "button",
+              "text": "刷新存储信息",
+              "width": 44,
+              "height": 44,
+              "left": 13,
+              "top": 553.34
+            },
+            {
+              "tag": "button",
+              "text": "一键清理（点击查看预估释放空间）",
+              "width": 349,
+              "height": 44,
+              "left": 13,
+              "top": 605.34
+            },
+            {
+              "tag": "button",
+              "text": "转移到 HDD（手动转移 proxy/缓存到 HDD 释放 SSD 空间）",
+              "width": 349,
+              "height": 44,
+              "left": 13,
+              "top": 711.75
+            }
+          ],
+          "pageOverflow": 0,
+          "phoneOverflow": 0,
+          "overflowing": []
+        }
+      ]
+    },
+    {
+      "name": "desktop-phone-1024",
+      "width": 1024,
+      "height": 768,
+      "dpr": 1,
+      "tabsLayout": {
+        "total": 6,
+        "rows": 1,
+        "items": [
+          {
+            "text": "✂剪辑",
+            "top": 103.2,
+            "width": 61.33,
+            "height": 44,
+            "truncated": false
+          },
+          {
+            "text": "🚚移动",
+            "top": 103.2,
+            "width": 61.34,
+            "height": 44,
+            "truncated": false
+          },
+          {
+            "text": "🎨属性",
+            "top": 103.2,
+            "width": 61.33,
+            "height": 44,
+            "truncated": false
+          },
+          {
+            "text": "🤖AI",
+            "top": 103.2,
+            "width": 61.34,
+            "height": 44,
+            "truncated": false
+          },
+          {
+            "text": "📁素材",
+            "top": 103.2,
+            "width": 61.33,
+            "height": 44,
+            "truncated": false
+          },
+          {
+            "text": "📤导出",
+            "top": 103.2,
+            "width": 61.33,
+            "height": 44,
+            "truncated": false
+          }
+        ]
+      },
+      "tabs": [
+        {
+          "tab": "cut",
+          "total": 39,
+          "failed": [],
+          "controls": [
+            {
+              "tag": "button",
+              "text": "← 项目",
+              "width": 55.34,
+              "height": 44,
+              "left": 9,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "无当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 333,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "✂剪辑",
+              "width": 61.33,
+              "height": 44,
+              "left": 9,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🚚移动",
+              "width": 61.34,
+              "height": 44,
+              "left": 70.33,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🎨属性",
+              "width": 61.33,
+              "height": 44,
+              "left": 131.67,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🤖AI",
+              "width": 61.34,
+              "height": 44,
+              "left": 193,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📁素材",
+              "width": 61.33,
+              "height": 44,
+              "left": 254.34,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📤导出",
+              "width": 61.33,
+              "height": 44,
+              "left": 315.67,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "隐藏控制栏",
+              "width": 44,
+              "height": 44,
+              "left": 331,
+              "top": 150.2
+            },
+            {
+              "tag": "button",
+              "text": "上一帧",
+              "width": 44,
+              "height": 44,
+              "left": 51,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "播放",
+              "width": 44,
+              "height": 44,
+              "left": 99,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "下一帧",
+              "width": 44,
+              "height": 44,
+              "left": 147,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "切换齿轮",
+              "width": 44,
+              "height": 44,
+              "left": 195,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "切换倍速",
+              "width": 44,
+              "height": 44,
+              "left": 243,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "全屏",
+              "width": 44,
+              "height": 44,
+              "left": 291,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "撤销",
+              "width": 44,
+              "height": 44,
+              "left": 9,
+              "top": 355.2
+            },
+            {
+              "tag": "button",
+              "text": "重做",
+              "width": 44,
+              "height": 44,
+              "left": 57,
+              "top": 355.2
+            },
+            {
+              "tag": "button",
+              "text": "向左步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 105,
+              "top": 355.2
+            },
+            {
+              "tag": "button",
+              "text": "向右步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 157.36,
+              "top": 355.2
+            },
+            {
+              "tag": "button",
+              "text": "切换时间线步进",
+              "width": 62.03,
+              "height": 44,
+              "left": 209.72,
+              "top": 355.2
+            },
+            {
+              "tag": "button",
+              "text": "添加标记点",
+              "width": 50.34,
+              "height": 44,
+              "left": 275.75,
+              "top": 355.2
+            },
+            {
+              "tag": "select",
+              "text": "输出比例",
+              "width": 62,
+              "height": 44,
+              "left": 9,
+              "top": 403.2
+            },
+            {
+              "tag": "button",
+              "text": "分割当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 9,
+              "top": 584.41
+            },
+            {
+              "tag": "button",
+              "text": "删除当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 57,
+              "top": 584.41
+            },
+            {
+              "tag": "button",
+              "text": "与下一段合并",
+              "width": 44,
+              "height": 44,
+              "left": 105,
+              "top": 584.41
+            },
+            {
+              "tag": "button",
+              "text": "剪切当前片段到剪贴板",
+              "width": 44,
+              "height": 44,
+              "left": 153,
+              "top": 584.41
+            },
+            {
+              "tag": "button",
+              "text": "复制当前片段到剪贴板",
+              "width": 44,
+              "height": 44,
+              "left": 201,
+              "top": 584.41
+            },
+            {
+              "tag": "button",
+              "text": "粘贴剪贴板片段到当前位置",
+              "width": 44,
+              "height": 44,
+              "left": 249,
+              "top": 584.41
+            },
+            {
+              "tag": "button",
+              "text": "快速复制当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 297,
+              "top": 584.41
+            },
+            {
+              "tag": "button",
+              "text": "定格当前帧",
+              "width": 58,
+              "height": 44,
+              "left": 9,
+              "top": 632.41
+            },
+            {
+              "tag": "button",
+              "text": "替换素材源",
+              "width": 44,
+              "height": 44,
+              "left": 71,
+              "top": 632.41
+            },
+            {
+              "tag": "button",
+              "text": "缩放模式",
+              "width": 63.81,
+              "height": 44,
+              "left": 119,
+              "top": 632.41
+            },
+            {
+              "tag": "button",
+              "text": "旋转模式",
+              "width": 63.81,
+              "height": 44,
+              "left": 186.81,
+              "top": 632.41
+            },
+            {
+              "tag": "button",
+              "text": "中线跳到时间线最开头(0秒)",
+              "width": 57.2,
+              "height": 44,
+              "left": 9,
+              "top": 684.41
+            },
+            {
+              "tag": "button",
+              "text": "中线跳到当前片段的开头",
+              "width": 69.67,
+              "height": 44,
+              "left": 70.2,
+              "top": 684.41
+            },
+            {
+              "tag": "button",
+              "text": "中线跳到下一段的开头",
+              "width": 69.67,
+              "height": 44,
+              "left": 143.88,
+              "top": 684.41
+            },
+            {
+              "tag": "button",
+              "text": "中线跳到时间线最末尾",
+              "width": 57.2,
+              "height": 44,
+              "left": 217.55,
+              "top": 684.41
+            },
+            {
+              "tag": "button",
+              "text": "磁吸开",
+              "width": 56,
+              "height": 44,
+              "left": 278.75,
+              "top": 684.41
+            },
+            {
+              "tag": "button",
+              "text": "将剪贴板内容粘贴到其他项目",
+              "width": 80,
+              "height": 44,
+              "left": 9,
+              "top": 732.41
+            }
+          ],
+          "pageOverflow": 0,
+          "phoneOverflow": 0,
+          "overflowing": []
+        },
+        {
+          "tab": "move",
+          "total": 33,
+          "failed": [],
+          "controls": [
+            {
+              "tag": "button",
+              "text": "← 项目",
+              "width": 55.34,
+              "height": 44,
+              "left": 9,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "无当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 333,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "✂剪辑",
+              "width": 61.33,
+              "height": 44,
+              "left": 9,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🚚移动",
+              "width": 61.34,
+              "height": 44,
+              "left": 70.33,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🎨属性",
+              "width": 61.33,
+              "height": 44,
+              "left": 131.67,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🤖AI",
+              "width": 61.34,
+              "height": 44,
+              "left": 193,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📁素材",
+              "width": 61.33,
+              "height": 44,
+              "left": 254.34,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📤导出",
+              "width": 61.33,
+              "height": 44,
+              "left": 315.67,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "隐藏控制栏",
+              "width": 44,
+              "height": 44,
+              "left": 331,
+              "top": 150.2
+            },
+            {
+              "tag": "button",
+              "text": "上一帧",
+              "width": 44,
+              "height": 44,
+              "left": 51,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "播放",
+              "width": 44,
+              "height": 44,
+              "left": 99,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "下一帧",
+              "width": 44,
+              "height": 44,
+              "left": 147,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "切换齿轮",
+              "width": 44,
+              "height": 44,
+              "left": 195,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "切换倍速",
+              "width": 44,
+              "height": 44,
+              "left": 243,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "全屏",
+              "width": 44,
+              "height": 44,
+              "left": 291,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "撤销",
+              "width": 44,
+              "height": 44,
+              "left": 9,
+              "top": 355.2
+            },
+            {
+              "tag": "button",
+              "text": "重做",
+              "width": 44,
+              "height": 44,
+              "left": 57,
+              "top": 355.2
+            },
+            {
+              "tag": "button",
+              "text": "向左步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 105,
+              "top": 355.2
+            },
+            {
+              "tag": "button",
+              "text": "向右步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 157.36,
+              "top": 355.2
+            },
+            {
+              "tag": "button",
+              "text": "切换时间线步进",
+              "width": 62.03,
+              "height": 44,
+              "left": 209.72,
+              "top": 355.2
+            },
+            {
+              "tag": "button",
+              "text": "添加标记点",
+              "width": 50.34,
+              "height": 44,
+              "left": 275.75,
+              "top": 355.2
+            },
+            {
+              "tag": "select",
+              "text": "输出比例",
+              "width": 62,
+              "height": 44,
+              "left": 9,
+              "top": 403.2
+            },
+            {
+              "tag": "button",
+              "text": "新建分组",
+              "width": 64,
+              "height": 44,
+              "left": 9,
+              "top": 576.41
+            },
+            {
+              "tag": "button",
+              "text": "加入当前选中的目标组",
+              "width": 64,
+              "height": 44,
+              "left": 79,
+              "top": 576.41
+            },
+            {
+              "tag": "button",
+              "text": "移出分组",
+              "width": 64,
+              "height": 44,
+              "left": 149,
+              "top": 576.41
+            },
+            {
+              "tag": "button",
+              "text": "整组向左移动",
+              "width": 77.67,
+              "height": 44,
+              "left": 219,
+              "top": 576.41
+            },
+            {
+              "tag": "button",
+              "text": "整组向右移动",
+              "width": 77.67,
+              "height": 44,
+              "left": 9,
+              "top": 626.41
+            },
+            {
+              "tag": "button",
+              "text": "复制整组",
+              "width": 64,
+              "height": 44,
+              "left": 92.67,
+              "top": 626.41
+            },
+            {
+              "tag": "button",
+              "text": "删除整组",
+              "width": 64,
+              "height": 44,
+              "left": 162.67,
+              "top": 626.41
+            },
+            {
+              "tag": "button",
+              "text": "解散分组",
+              "width": 64,
+              "height": 44,
+              "left": 232.67,
+              "top": 626.41
+            },
+            {
+              "tag": "button",
+              "text": "◀ 左移片段",
+              "width": 81.67,
+              "height": 44,
+              "left": 9,
+              "top": 676.41
+            },
+            {
+              "tag": "button",
+              "text": "右移片段 ▶",
+              "width": 81.67,
+              "height": 44,
+              "left": 96.67,
+              "top": 676.41
+            },
+            {
+              "tag": "button",
+              "text": "多选",
+              "width": 44,
+              "height": 44,
+              "left": 9,
+              "top": 726.41
+            }
+          ],
+          "pageOverflow": 0,
+          "phoneOverflow": 0,
+          "overflowing": []
+        },
+        {
+          "tab": "props",
+          "total": 37,
+          "failed": [],
+          "controls": [
+            {
+              "tag": "button",
+              "text": "← 项目",
+              "width": 55.34,
+              "height": 44,
+              "left": 9,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "无当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 333,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "✂剪辑",
+              "width": 61.33,
+              "height": 44,
+              "left": 9,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🚚移动",
+              "width": 61.34,
+              "height": 44,
+              "left": 70.33,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🎨属性",
+              "width": 61.33,
+              "height": 44,
+              "left": 131.67,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🤖AI",
+              "width": 61.34,
+              "height": 44,
+              "left": 193,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📁素材",
+              "width": 61.33,
+              "height": 44,
+              "left": 254.34,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📤导出",
+              "width": 61.33,
+              "height": 44,
+              "left": 315.67,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "隐藏控制栏",
+              "width": 44,
+              "height": 44,
+              "left": 331,
+              "top": 150.2
+            },
+            {
+              "tag": "button",
+              "text": "上一帧",
+              "width": 44,
+              "height": 44,
+              "left": 51,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "播放",
+              "width": 44,
+              "height": 44,
+              "left": 99,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "下一帧",
+              "width": 44,
+              "height": 44,
+              "left": 147,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "切换齿轮",
+              "width": 44,
+              "height": 44,
+              "left": 195,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "切换倍速",
+              "width": 44,
+              "height": 44,
+              "left": 243,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "全屏",
+              "width": 44,
+              "height": 44,
+              "left": 291,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "撤销",
+              "width": 44,
+              "height": 44,
+              "left": 9,
+              "top": 355.2
+            },
+            {
+              "tag": "button",
+              "text": "重做",
+              "width": 44,
+              "height": 44,
+              "left": 57,
+              "top": 355.2
+            },
+            {
+              "tag": "button",
+              "text": "向左步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 105,
+              "top": 355.2
+            },
+            {
+              "tag": "button",
+              "text": "向右步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 157.36,
+              "top": 355.2
+            },
+            {
+              "tag": "button",
+              "text": "切换时间线步进",
+              "width": 62.03,
+              "height": 44,
+              "left": 209.72,
+              "top": 355.2
+            },
+            {
+              "tag": "button",
+              "text": "添加标记点",
+              "width": 50.34,
+              "height": 44,
+              "left": 275.75,
+              "top": 355.2
+            },
+            {
+              "tag": "select",
+              "text": "输出比例",
+              "width": 62,
+              "height": 44,
+              "left": 9,
+              "top": 403.2
+            },
+            {
+              "tag": "button",
+              "text": "↻90°",
+              "width": 66.13,
+              "height": 44,
+              "left": 9,
+              "top": 584.41
+            },
+            {
+              "tag": "button",
+              "text": "水平镜像",
+              "width": 90,
+              "height": 44,
+              "left": 83.13,
+              "top": 584.41
+            },
+            {
+              "tag": "button",
+              "text": "垂直翻转",
+              "width": 90,
+              "height": 44,
+              "left": 181.13,
+              "top": 584.41
+            },
+            {
+              "tag": "input",
+              "text": "X",
+              "width": 72,
+              "height": 44,
+              "left": 20.92,
+              "top": 636.41
+            },
+            {
+              "tag": "input",
+              "text": "Y",
+              "width": 72,
+              "height": 44,
+              "left": 120.36,
+              "top": 636.41
+            },
+            {
+              "tag": "input",
+              "text": "缩放",
+              "width": 72,
+              "height": 44,
+              "left": 236.73,
+              "top": 636.41
+            },
+            {
+              "tag": "input",
+              "text": "旋转",
+              "width": 72,
+              "height": 44,
+              "left": 37.38,
+              "top": 692.41
+            },
+            {
+              "tag": "button",
+              "text": "包含",
+              "width": 62,
+              "height": 44,
+              "left": 9,
+              "top": 744.41
+            },
+            {
+              "tag": "button",
+              "text": "覆盖",
+              "width": 62,
+              "height": 44,
+              "left": 77,
+              "top": 744.41
+            },
+            {
+              "tag": "button",
+              "text": "自定义",
+              "width": 76,
+              "height": 44,
+              "left": 145,
+              "top": 744.41
+            },
+            {
+              "tag": "button",
+              "text": "模糊",
+              "width": 62,
+              "height": 44,
+              "left": 227,
+              "top": 744.41
+            },
+            {
+              "tag": "button",
+              "text": "重置",
+              "width": 62,
+              "height": 44,
+              "left": 9,
+              "top": 796.41
+            },
+            {
+              "tag": "button",
+              "text": "复制属性",
+              "width": 90,
+              "height": 44,
+              "left": 77,
+              "top": 796.41
+            },
+            {
+              "tag": "button",
+              "text": "先复制属性",
+              "width": 90,
+              "height": 44,
+              "left": 173,
+              "top": 796.41
+            },
+            {
+              "tag": "button",
+              "text": "替换素材",
+              "width": 90,
+              "height": 44,
+              "left": 269,
+              "top": 796.41
+            }
+          ],
+          "pageOverflow": 0,
+          "phoneOverflow": 0,
+          "overflowing": []
+        },
+        {
+          "tab": "ai",
+          "total": 23,
+          "failed": [],
+          "controls": [
+            {
+              "tag": "button",
+              "text": "← 项目",
+              "width": 55.34,
+              "height": 44,
+              "left": 9,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "无当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 333,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "✂剪辑",
+              "width": 61.33,
+              "height": 44,
+              "left": 9,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🚚移动",
+              "width": 61.34,
+              "height": 44,
+              "left": 70.33,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🎨属性",
+              "width": 61.33,
+              "height": 44,
+              "left": 131.67,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🤖AI",
+              "width": 61.34,
+              "height": 44,
+              "left": 193,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📁素材",
+              "width": 61.33,
+              "height": 44,
+              "left": 254.34,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📤导出",
+              "width": 61.33,
+              "height": 44,
+              "left": 315.67,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "隐藏控制栏",
+              "width": 44,
+              "height": 44,
+              "left": 331,
+              "top": 150.2
+            },
+            {
+              "tag": "button",
+              "text": "上一帧",
+              "width": 44,
+              "height": 44,
+              "left": 51,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "播放",
+              "width": 44,
+              "height": 44,
+              "left": 99,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "下一帧",
+              "width": 44,
+              "height": 44,
+              "left": 147,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "切换齿轮",
+              "width": 44,
+              "height": 44,
+              "left": 195,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "切换倍速",
+              "width": 44,
+              "height": 44,
+              "left": 243,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "全屏",
+              "width": 44,
+              "height": 44,
+              "left": 291,
+              "top": 309.2
+            },
+            {
+              "tag": "button",
+              "text": "撤销",
+              "width": 44,
+              "height": 44,
+              "left": 9,
+              "top": 355.2
+            },
+            {
+              "tag": "button",
+              "text": "重做",
+              "width": 44,
+              "height": 44,
+              "left": 57,
+              "top": 355.2
+            },
+            {
+              "tag": "button",
+              "text": "向左步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 105,
+              "top": 355.2
+            },
+            {
+              "tag": "button",
+              "text": "向右步进",
+              "width": 48.36,
+              "height": 44,
+              "left": 157.36,
+              "top": 355.2
+            },
+            {
+              "tag": "button",
+              "text": "切换时间线步进",
+              "width": 62.03,
+              "height": 44,
+              "left": 209.72,
+              "top": 355.2
+            },
+            {
+              "tag": "button",
+              "text": "添加标记点",
+              "width": 50.34,
+              "height": 44,
+              "left": 275.75,
+              "top": 355.2
+            },
+            {
+              "tag": "select",
+              "text": "输出比例",
+              "width": 62,
+              "height": 44,
+              "left": 9,
+              "top": 403.2
+            },
+            {
+              "tag": "button",
+              "text": "💡 获取 AI 建议",
+              "width": 103.83,
+              "height": 44,
+              "left": 141.08,
+              "top": 605.61
+            }
+          ],
+          "pageOverflow": 0,
+          "phoneOverflow": 0,
+          "overflowing": []
+        },
+        {
+          "tab": "src",
+          "total": 32,
+          "failed": [],
+          "controls": [
+            {
+              "tag": "button",
+              "text": "← 项目",
+              "width": 55.34,
+              "height": 44,
+              "left": 9,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "无当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 333,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "✂剪辑",
+              "width": 61.33,
+              "height": 44,
+              "left": 9,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🚚移动",
+              "width": 61.34,
+              "height": 44,
+              "left": 70.33,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🎨属性",
+              "width": 61.33,
+              "height": 44,
+              "left": 131.67,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🤖AI",
+              "width": 61.34,
+              "height": 44,
+              "left": 193,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📁素材",
+              "width": 61.33,
+              "height": 44,
+              "left": 254.34,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📤导出",
+              "width": 61.33,
+              "height": 44,
+              "left": 315.67,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "已是根目录",
+              "width": 59.34,
+              "height": 44,
+              "left": 9,
+              "top": 171.41
+            },
+            {
+              "tag": "button",
+              "text": "选择一个或多个视频文件上传",
+              "width": 84,
+              "height": 44,
+              "left": 186.58,
+              "top": 171.41
+            },
+            {
+              "tag": "button",
+              "text": "选择文件夹，批量上传其中所有视频",
+              "width": 94.42,
+              "height": 44,
+              "left": 282.58,
+              "top": 171.41
+            },
+            {
+              "tag": "input",
+              "text": "搜索素材...",
+              "width": 306,
+              "height": 44,
+              "left": 9,
+              "top": 221.41
+            },
+            {
+              "tag": "select",
+              "text": "名称日期大小",
+              "width": 54,
+              "height": 44,
+              "left": 323,
+              "top": 221.41
+            },
+            {
+              "tag": "button",
+              "text": "全选视频",
+              "width": 68,
+              "height": 44,
+              "left": 9,
+              "top": 273.41
+            },
+            {
+              "tag": "button",
+              "text": "取消选择",
+              "width": 68,
+              "height": 44,
+              "left": 83,
+              "top": 273.41
+            },
+            {
+              "tag": "button",
+              "text": "导入当前目录所有视频文件",
+              "width": 128,
+              "height": 44,
+              "left": 157,
+              "top": 273.41
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 264.33,
+              "top": 345.2
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 326,
+              "top": 345.2
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 264.33,
+              "top": 431.81
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 326,
+              "top": 431.81
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 264.33,
+              "top": 507.63
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 326,
+              "top": 507.63
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 264.33,
+              "top": 572.63
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 326,
+              "top": 572.63
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 264.33,
+              "top": 637.63
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 326,
+              "top": 637.63
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 264.33,
+              "top": 702.63
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 326,
+              "top": 702.63
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 264.33,
+              "top": 767.63
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 326,
+              "top": 767.63
+            },
+            {
+              "tag": "button",
+              "text": "播放视频",
+              "width": 53.67,
+              "height": 44,
+              "left": 264.33,
+              "top": 832.63
+            },
+            {
+              "tag": "input",
+              "text": "选择该文件",
+              "width": 44,
+              "height": 44,
+              "left": 326,
+              "top": 832.63
+            }
+          ],
+          "pageOverflow": 0,
+          "phoneOverflow": 0,
+          "overflowing": []
+        },
+        {
+          "tab": "export",
+          "total": 17,
+          "failed": [],
+          "controls": [
+            {
+              "tag": "button",
+              "text": "← 项目",
+              "width": 55.34,
+              "height": 44,
+              "left": 9,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "无当前片段",
+              "width": 44,
+              "height": 44,
+              "left": 333,
+              "top": 10
+            },
+            {
+              "tag": "button",
+              "text": "✂剪辑",
+              "width": 61.33,
+              "height": 44,
+              "left": 9,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🚚移动",
+              "width": 61.34,
+              "height": 44,
+              "left": 70.33,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🎨属性",
+              "width": 61.33,
+              "height": 44,
+              "left": 131.67,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "🤖AI",
+              "width": 61.34,
+              "height": 44,
+              "left": 193,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📁素材",
+              "width": 61.33,
+              "height": 44,
+              "left": 254.34,
+              "top": 103.2
+            },
+            {
+              "tag": "button",
+              "text": "📤导出",
+              "width": 61.33,
+              "height": 44,
+              "left": 315.67,
+              "top": 103.2
+            },
+            {
+              "tag": "select",
+              "text": "480p (854×480)720p (1280×720)1080p (1920×1080)2k (2560×1440)4k (3840×2160)",
+              "width": 322.45,
+              "height": 44,
+              "left": 54.55,
+              "top": 225.94
+            },
+            {
+              "tag": "select",
+              "text": "20243060",
+              "width": 322.45,
+              "height": 44,
+              "left": 54.55,
+              "top": 275.94
+            },
+            {
+              "tag": "select",
+              "text": "自动2 Mbps4 Mbps8 Mbps15 Mbps35 Mbps",
+              "width": 322.45,
+              "height": 44,
+              "left": 54.55,
+              "top": 325.94
+            },
+            {
+              "tag": "select",
+              "text": "自动(编码)libx264(软)h264_qsvhevc_qsv",
+              "width": 322.45,
+              "height": 44,
+              "left": 54.55,
+              "top": 375.94
+            },
+            {
+              "tag": "button",
+              "text": "开始导出",
+              "width": 92,
+              "height": 44,
+              "left": 9,
+              "top": 457.14
+            },
+            {
+              "tag": "button",
+              "text": "操作摘要",
+              "width": 68,
+              "height": 44,
+              "left": 109,
+              "top": 457.14
+            },
+            {
+              "tag": "button",
+              "text": "刷新存储信息",
+              "width": 44,
+              "height": 44,
+              "left": 13,
+              "top": 553.34
+            },
+            {
+              "tag": "button",
+              "text": "一键清理（点击查看预估释放空间）",
+              "width": 360,
+              "height": 44,
+              "left": 13,
+              "top": 605.34
+            },
+            {
+              "tag": "button",
+              "text": "转移到 HDD（手动转移 proxy/缓存到 HDD 释放 SSD 空间）",
+              "width": 360,
+              "height": 44,
+              "left": 13,
+              "top": 711.75
+            }
+          ],
+          "pageOverflow": 0,
+          "phoneOverflow": 0,
+          "overflowing": []
+        }
+      ]
+    }
+  ],
+  "cleanup": {
+    "ok": true,
+    "status": 200
+  },
+  "projectLayout": {
+    "newButton": {
+      "width": 48,
+      "height": 44,
+      "textLines": 1,
+      "whiteSpace": "nowrap"
+    },
+    "pageOverflow": 0,
+    "phoneOverflow": 0
+  },
+  "finishedAt": "2026-07-28T06:58:14.340Z",
+  "status": "PASS"
+}

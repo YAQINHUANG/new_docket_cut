@@ -118,7 +118,7 @@ export function ProjectsPage({ onOpen, onLogout }: { onOpen: (id: number) => voi
         )}
       </div>
       {err && <p role="status" aria-live="polite" style={{ color: "var(--color-error)", fontSize: 13 }}>{err}</p>}
-      <div className="row">
+      <div className="row project-create-row">
         <input placeholder="新项目名" value={name} onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && create()} />
         <button onClick={create} title="创建新项目">新建</button>

@@ -84,11 +84,11 @@ type Export struct {
 	CreatedAt string `json:"created_at"`
 	Status    string `json:"status"`
 	// v5.15 P-07: 导出取消与失败恢复相关字段（向后兼容，旧记录 NULL/0）
-	ErrorCode   string  `json:"error_code,omitempty"`   // 错误分类枚举（cancelled/timeout/oom/codec/io/probe/panic/interrupted/unknown）
-	LastError   string  `json:"last_error,omitempty"`   // 截断后的错误描述（≤500 字符）
-	FinishedAt  string  `json:"finished_at,omitempty"`  // 结束时间 RFC3339
-	RetryCount  int     `json:"retry_count,omitempty"`  // 自动重试次数
-	Progress    float64 `json:"progress,omitempty"`     // 进度 0-1
+	ErrorCode  string  `json:"error_code,omitempty"`  // 错误分类枚举（cancelled/timeout/oom/codec/io/probe/panic/interrupted/unknown）
+	LastError  string  `json:"last_error,omitempty"`  // 截断后的错误描述（≤500 字符）
+	FinishedAt string  `json:"finished_at,omitempty"` // 结束时间 RFC3339
+	RetryCount int     `json:"retry_count,omitempty"` // 自动重试次数
+	Progress   float64 `json:"progress,omitempty"`    // 进度 0-1
 }
 
 type Clip struct {
@@ -1657,7 +1657,7 @@ func (s *Store) TransferKeyframesTx(fromClipID, toClipID int64, shouldTransfer f
 
 // SnapshotData 是 undo/redo 快照的完整数据（含关键帧和标记点）(H-2, 切片40)。
 type SnapshotData struct {
-	Clips     []ClipInput `json:"clips"`
+	Clips []ClipInput `json:"clips"`
 	// P1-1 v3.5: 移除 omitempty，空切片序列化为 [] 而非省略字段，
 	// 反序列化后为空切片（非 nil），区分旧格式快照（裸 []ClipInput，无 keyframes 字段，反序列化后 Keyframes == nil）。
 	// restoreProjectTx 据此判断：nil=旧格式快照保留现有 keyframes，空切片=新格式快照清空 keyframes。
@@ -2053,9 +2053,36 @@ func (s *Store) CreateAIPlanWithStatus(projectID int64, planJSON string, status 
 	return id, nil
 }
 
+// CreateGeneratingAIPlanIfAbsent 原子创建 generating 计划。
+// created=false 且 err=nil 表示同一项目已有 generating 计划；数据库错误单独返回。
+func (s *Store) CreateGeneratingAIPlanIfAbsent(projectID int64, planJSON string) (id int64, created bool, err error) {
+	r, err := s.db.Exec(`
+		INSERT INTO ai_plans(project_id, plan_json, status, last_error)
+		SELECT ?, ?, 'generating', ''
+		WHERE NOT EXISTS (
+			SELECT 1 FROM ai_plans WHERE project_id=? AND status='generating'
+		)
+	`, projectID, planJSON, projectID)
+	if err != nil {
+		return 0, false, err
+	}
+	affected, err := r.RowsAffected()
+	if err != nil {
+		return 0, false, err
+	}
+	if affected == 0 {
+		return 0, false, nil
+	}
+	id, err = r.LastInsertId()
+	if err != nil {
+		return 0, false, err
+	}
+	return id, true, nil
+}
+
 // UpdateAIPlanResult 更新 plan_json + status + last_error (v5.20 P2-Perf-1)。
-// 后台 goroutine 完成时调用：成功 → status='pending' + planJSON=LLM 输出 + lastError='';
-// 失败 → status='failed' + planJSON='' + lastError=错误描述。
+// 后台 goroutine 完成时调用：成功 → status='pending' + planJSON=LLM 输出 + lastError=”;
+// 失败 → status='failed' + planJSON=” + lastError=错误描述。
 func (s *Store) UpdateAIPlanResult(planID int64, planJSON string, status string, lastError string) error {
 	_, err := s.db.Exec("UPDATE ai_plans SET plan_json=?, status=?, last_error=? WHERE id=?",
 		planJSON, status, lastError, planID)
@@ -2107,6 +2134,24 @@ func (s *Store) UpdateAIPlanStatus(id int64, status string) error {
 	return err
 }
 
+// RejectAIPlanIfPending 用 CAS 将 pending 计划更新为 rejected，并始终返回数据库真实状态。
+// updated=false 且 plan!=nil 表示计划已进入其他状态，调用方不得伪造 rejected 响应。
+func (s *Store) RejectAIPlanIfPending(id int64) (plan *AIPlan, updated bool, err error) {
+	r, err := s.db.Exec("UPDATE ai_plans SET status='rejected' WHERE id=? AND status='pending'", id)
+	if err != nil {
+		return nil, false, err
+	}
+	affected, err := r.RowsAffected()
+	if err != nil {
+		return nil, false, err
+	}
+	plan, err = s.GetAIPlan(id)
+	if err != nil {
+		return nil, false, err
+	}
+	return plan, affected == 1, nil
+}
+
 // RecoverStaleGeneratingPlans 启动期恢复：将残留 'generating' 记录升级为 'failed' (v5.20 P2-Perf-1)。
 // 场景：进程崩溃重启后，'generating' 状态记录对应的 goroutine 已不存在，前端会无限轮询；
 // 启动时同步调用此方法将这些记录置为 'failed' 并写入 last_error，前端展示「重试」按钮。
@@ -2120,10 +2165,9 @@ func (s *Store) RecoverStaleGeneratingPlans() (int, error) {
 	return int(n), nil
 }
 
-// CountActiveGeneratingPlans 统计项目内活跃的 'generating' 记录数 (v5.20 对抗审核 PERF-2 修复)。
-// 用于 generateAIPlanHandler 在预创建新记录前检查是否已有 LLM 调用在进行中，
-// 避免用户连续点击「生成 AI 计划」触发多个并发 LLM 请求消耗配额（DeepSeek QPS 限制）+ 残留多条 generating。
-// 返回 project_id=? AND status='generating' 的记录数。
+// CountActiveGeneratingPlans 统计项目内活跃的 generating 记录数。
+// 当前生成接口使用 CreateGeneratingAIPlanIfAbsent 的原子插入，不再依赖此查询做并发闸门；
+// 保留该只读查询供历史兼容和存储层回归测试使用。
 func (s *Store) CountActiveGeneratingPlans(projectID int64) (int, error) {
 	var n int
 	err := s.db.QueryRow("SELECT COUNT(*) FROM ai_plans WHERE project_id=? AND status='generating'", projectID).Scan(&n)

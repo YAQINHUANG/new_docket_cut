@@ -153,9 +153,9 @@ type server struct {
 	// exportCmds: key=export_id，value=运行中的 ffmpeg *exec.Cmd 指针，用于 cancel 端点发送 SIGTERM/SIGKILL。
 	// exportMu: 同时保护 exportCancelChs 与 exportCmds 两个 map 的并发读写。
 	// 设计参考 v5.13 transferCancelCh（幂等 close + mutex 保护 + defer 清理），但扩展为 per-export map。
-	exportMu          sync.Mutex
-	exportCancelChs   map[int64]chan struct{}
-	exportCmds        map[int64]*exec.Cmd
+	exportMu        sync.Mutex
+	exportCancelChs map[int64]chan struct{}
+	exportCmds      map[int64]*exec.Cmd
 }
 
 // loginFailInfo 记录单用户名的登录失败状态 (F14 安全)。
@@ -167,8 +167,8 @@ type loginFailInfo struct {
 
 // 登录暴力防护参数 (F14 安全)。
 const (
-	loginMaxFails     = 5                // 连续失败次数上限
-	loginLockDuration = 5 * time.Minute  // 达到上限后的锁定时长
+	loginMaxFails     = 5               // 连续失败次数上限
+	loginLockDuration = 5 * time.Minute // 达到上限后的锁定时长
 )
 
 const cookieName = "vsession"
@@ -2076,22 +2076,22 @@ func (s *server) runFFmpegWithProgress(ctx context.Context, pid, eid int64, args
 		s.mu.Unlock()
 		s.pubExportProgress(pid, eid, "running", p, eta, rc, "", "")
 	}
-		// 解析 -progress 输出：每秒一组 key=value，最后一行 progress=continue/end
-		scanner := bufio.NewScanner(stdout)
-		var processedSec, speed float64
-		// v5.15.1: 使用标签 break——Go 的 select 内裸 break 只跳出 select 不跳出 for（P1 正确性）
-	scanLoop:
-		for scanner.Scan() {
-			// 快速检测取消信号（cancelCh 已关闭），避免 ffmpeg stdout 阻塞读取导致取消响应延迟。
-			// 收到取消信号后主动跳出扫描循环，让 cmd.Wait 返回（cancel 端点会发送 SIGTERM/SIGKILL）。
-			select {
-			case <-cancelCh:
-				log.Printf("export %d: cancel signal detected in progress loop, breaking scan", eid)
-				// 排空 stdout 防止 ffmpeg 因 SIGPIPE 异常退出（但不再解析进度）
-				go func() { _, _ = io.Copy(io.Discard, stdout) }()
-				break scanLoop
-			default:
-			}
+	// 解析 -progress 输出：每秒一组 key=value，最后一行 progress=continue/end
+	scanner := bufio.NewScanner(stdout)
+	var processedSec, speed float64
+	// v5.15.1: 使用标签 break——Go 的 select 内裸 break 只跳出 select 不跳出 for（P1 正确性）
+scanLoop:
+	for scanner.Scan() {
+		// 快速检测取消信号（cancelCh 已关闭），避免 ffmpeg stdout 阻塞读取导致取消响应延迟。
+		// 收到取消信号后主动跳出扫描循环，让 cmd.Wait 返回（cancel 端点会发送 SIGTERM/SIGKILL）。
+		select {
+		case <-cancelCh:
+			log.Printf("export %d: cancel signal detected in progress loop, breaking scan", eid)
+			// 排空 stdout 防止 ffmpeg 因 SIGPIPE 异常退出（但不再解析进度）
+			go func() { _, _ = io.Copy(io.Discard, stdout) }()
+			break scanLoop
+		default:
+		}
 		line := scanner.Text()
 		switch {
 		case strings.HasPrefix(line, "out_time_us="):
@@ -2290,6 +2290,7 @@ func (s *server) pathInDataDir(p string) bool {
 // 用于 serveFile/stripHandler/waveformHandler 读取转移后文件的场景：
 //   - 转移前：文件在 DataDir 内（如 dataDir/proxy/1.mp4）→ pathInDataDir 返回 true
 //   - 转移后：文件在 ExternalStorageDirs 内（如 /mnt/hdd/proxy/1.mp4）→ 需 pathInAllowedDirs 校验
+//
 // 空字符串路径返回 true（兼容无路径场景）；空 DataDir 且空 ExternalStorageDirs 返回 true（兼容单测）。
 // 任意一个允许目录校验通过即返回 true；全部失败返回 false。
 // v5.13 P2-2: method 改为委托 helpers.go 中的 pathInAllowedDirs 纯函数，消除重复实现。
@@ -2402,13 +2403,13 @@ func (s *server) browseHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "path not allowed"})
 		return
 	}
-		entries, err := os.ReadDir(path)
-		if err != nil {
-			// v4.5 P1-SEC-1: 不回传 OS 错误（可能含绝对路径）
-			log.Printf("browseHandler: ReadDir %q: %v", path, err)
-			c.JSON(http.StatusBadRequest, gin.H{"error": "path not readable"})
-			return
-		}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		// v4.5 P1-SEC-1: 不回传 OS 错误（可能含绝对路径）
+		log.Printf("browseHandler: ReadDir %q: %v", path, err)
+		c.JSON(http.StatusBadRequest, gin.H{"error": "path not readable"})
+		return
+	}
 	var out []map[string]any
 	for _, e := range entries {
 		info, err := e.Info()
@@ -3245,11 +3246,15 @@ func (s *server) missingHandler(c *gin.Context) {
 // storageHandler 返回磁盘剩余比例与孤儿源列表。
 // P2-4 修复：FreeRatio 错误时记录日志并返回 free_ratio=-1 + low=false，避免 free=0 触发 LowSpace 误报低空间。
 //   - free_ratio=-1 表示未知，前端 fmtPct(-1) 显示"未知"，避免 0.0% 误导用户
+//
 // P2-5 修复：阈值提取为常量 lowSpaceThreshold。
 // P2-6 修复：project_id ParseInt 失败时记录日志便于排查；ParseInt 失败时跳过 orphans 查询，
-//   仅返回 free_ratio/low，不进入 projectBelongsToUser 归属校验。
+//
+//	仅返回 free_ratio/low，不进入 projectBelongsToUser 归属校验。
+//
 // v5.11: 响应新增 disk_alert_threshold_bytes / disk_free_low / disk_free_percent 三字段，
-//   供前端 DiskAlertBanner 在 30s 健康检查轮询中读取（无需额外拉 /storage/details）。
+//
+//	供前端 DiskAlertBanner 在 30s 健康检查轮询中读取（无需额外拉 /storage/details）。
 func (s *server) storageHandler(c *gin.Context) {
 	pidStr := c.Query("project_id")
 	resp := gin.H{}
@@ -3327,11 +3332,11 @@ func (s *server) deleteOrphanSourceHandler(c *gin.Context) {
 		return
 	}
 	// 原子删除：仅当 source 仍无 clip 引用时才删除（防并发 split/paste 引用，P1-1）
-		deleted, err := s.d.Store.DeleteOrphanSource(sid, pid)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("delete orphan source", err)})
-			return
-		}
+	deleted, err := s.d.Store.DeleteOrphanSource(sid, pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("delete orphan source", err)})
+		return
+	}
 	if !deleted {
 		// 并发引用：source 已被 clip 引用，不能删
 		c.JSON(http.StatusConflict, gin.H{"error": "source is referenced by clips, cannot delete"})
@@ -3659,21 +3664,21 @@ func (s *server) storageTransferHandler(c *gin.Context) {
 	// 源目录不存在时直接返回 0（不是错误：用户可能误触发）
 	if _, err := os.Stat(srcCategoryDir); err != nil {
 		c.JSON(http.StatusOK, gin.H{
-			"transferred_files":  0,
-			"transferred_bytes":  0,
-			"failed_files":       []string{},
-			"updated_sources":    0,
-			"db_update_error":    false,
+			"transferred_files": 0,
+			"transferred_bytes": 0,
+			"failed_files":      []string{},
+			"updated_sources":   0,
+			"db_update_error":   false,
 		})
 		return
 	}
 	type transferResult struct {
-		TransferredFiles      int      `json:"transferred_files"`
-		TransferredBytes      int64    `json:"transferred_bytes"`
-		FailedFiles           []string `json:"failed_files"`
-		FailedFilesTruncated  int      `json:"failed_files_truncated"`
-		UpdatedSources        int      `json:"updated_sources"`
-		DBUpdateError         bool     `json:"db_update_error"`
+		TransferredFiles     int      `json:"transferred_files"`
+		TransferredBytes     int64    `json:"transferred_bytes"`
+		FailedFiles          []string `json:"failed_files"`
+		FailedFilesTruncated int      `json:"failed_files_truncated"`
+		UpdatedSources       int      `json:"updated_sources"`
+		DBUpdateError        bool     `json:"db_update_error"`
 	}
 	// v5.12.2 P2 修复：failed_files 数组上限，防 10 万级文件批量失败导致响应体过大（>10MB）
 	const maxFailedFiles = 1000
@@ -3947,6 +3952,7 @@ func (s *server) updateSourcePathsAfterTransfer(category string, mappings []tran
 //
 // v5.12 P-06: 引用计数严格实现。修复前仅校验 source 是否在 DB，导致：
 //   - source 在 DB 但无 clip 引用时仍保留 proxy/strip/waveform（占用无法释放）
+//
 // 修复后通过 GetSourceRefCount 严格统计 clips 表中引用该 source 的 clip 数量。
 func (s *server) shouldDeleteCleanupFile(category, absPath string) bool {
 	switch category {
@@ -5035,13 +5041,13 @@ func (s *server) probeFileHandler(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 	defer cancel()
-		meta, err := media.Probe(ctx, s.d.FFprobe, path)
-		if err != nil {
-			// v4.5 P1-SEC-1: 不回传 FFprobe 内部错误（可能含绝对路径）
-			log.Printf("probeFileHandler: Probe %q: %v", path, err)
-			c.JSON(400, gin.H{"error": "probe failed"})
-			return
-		}
+	meta, err := media.Probe(ctx, s.d.FFprobe, path)
+	if err != nil {
+		// v4.5 P1-SEC-1: 不回传 FFprobe 内部错误（可能含绝对路径）
+		log.Printf("probeFileHandler: Probe %q: %v", path, err)
+		c.JSON(400, gin.H{"error": "probe failed"})
+		return
+	}
 	c.JSON(200, gin.H{"codec": meta.Codec, "width": meta.Width, "height": meta.Height, "rotation": meta.Rotation, "fps": meta.Fps, "duration_sec": meta.DurationSec, "bitrate": meta.Bitrate, "has_audio": meta.HasAudio})
 }
 
@@ -5640,9 +5646,9 @@ var keyframePropertyWhitelist = map[string]bool{
 // 与 transformHandler 的范围校验保持一致：brightness -1~1、contrast/saturation 0~3。
 // 防止 AI 计划或绕过前端的攻击者传入极端值（如 brightness=9999 → 全白帧）。
 var keyframeValueRange = map[string][2]float64{
-	"brightness":  {-1, 1},
-	"contrast":    {0, 3},
-	"saturation":  {0, 3},
+	"brightness": {-1, 1},
+	"contrast":   {0, 3},
+	"saturation": {0, 3},
 }
 
 // validateKeyframeValue 校验关键帧 value 是否在属性对应范围内 (D10 v3.4)。
@@ -5898,13 +5904,6 @@ func (s *server) generateAIPlanHandler(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "AI service not configured"})
 		return
 	}
-	// v5.20 对抗审核 PERF-2 修复：检查项目内是否已有 'generating' 记录，
-	// 避免用户连续点击「生成」触发多个并发 LLM 请求消耗配额（DeepSeek QPS 限制）+ 残留多条 generating。
-	// 返回 409 Conflict 让前端展示「正在生成中...」提示。
-	if n, gerr := s.d.Store.CountActiveGeneratingPlans(pid); gerr == nil && n > 0 {
-		c.JSON(http.StatusConflict, gin.H{"error": "AI plan is already generating, please wait"})
-		return
-	}
 	// 收集 ready 状态素材的元数据
 	srcs, err := s.d.Store.ListSources(pid)
 	if err != nil {
@@ -5938,11 +5937,15 @@ func (s *server) generateAIPlanHandler(c *gin.Context) {
 			planInput.Clips = append(planInput.Clips, llm.ClipMeta{ID: cl.ID, DurationSec: dur})
 		}
 	}
-	// v5.20 P2-Perf-1: 预创建 ai_plans 记录（status='generating'），立即返回 202。
-	// 后台 goroutine 调用 LLM 完成后通过 UpdateAIPlanResult 更新为 'pending' / 'failed'。
-	planID, err := s.d.Store.CreateAIPlanWithStatus(pid, "{}", "generating")
+	// 原子预创建 ai_plans 记录，避免独立 COUNT + INSERT 的并发竞态。
+	// 后台 goroutine 完成后通过 UpdateAIPlanResult 更新为 'pending' / 'failed'。
+	planID, created, err := s.d.Store.CreateGeneratingAIPlanIfAbsent(pid, "{}")
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
+		return
+	}
+	if !created {
+		c.JSON(http.StatusConflict, gin.H{"error": "AI plan is already generating, please wait"})
 		return
 	}
 	// 启动后台 goroutine 异步调用 LLM；context 派生自 shutdownCtx，进程关闭时取消。
@@ -5974,8 +5977,8 @@ func truncateForLog(s string, maxLen int) string {
 }
 
 // runAIPlanGeneration 后台 goroutine：调用 LLM 生成计划并更新 ai_plans 记录 (v5.20 P2-Perf-1)。
-// 成功 → status='pending' + plan_json=LLM 输出 + last_error='';
-// 失败 → status='failed' + plan_json='' + last_error=错误描述。
+// 成功 → status='pending' + plan_json=LLM 输出 + last_error=”;
+// 失败 → status='failed' + plan_json=” + last_error=错误描述。
 // 90s 超时：覆盖 LLM client 内部 30s HTTP 超时 + 1 次重试 + 2s 退避 = 62s 最坏情况 (P1-性能1)。
 // v5.20 对抗审核 CORR-1/SEC-1/PERF-6/TC-1/DRIFT-1 修复：补 defer recover() panic 兜底，
 // 与既有 4 处 goroutine（processImport/export/SSE/updateWeightsForAction）模式一致；
@@ -6198,13 +6201,12 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 	}
 	// v5.20 对抗审核 CORR-7/CORR-12 修复：拒绝 'generating' 状态计划 apply，
 	// 避免 plan_json='{}' 时 apply 解析失败 + 误导性 skipped reason。
-	if plan.Status == "generating" {
-		c.JSON(http.StatusConflict, gin.H{"error": "plan is still generating, please wait"})
-		return
-	}
 	if plan.Status != "pending" {
-		// v5.6 P1-BE-2: 与锁内 alreadyApplied 对齐，返回 200 幂等而非 400，避免客户端重试误报失败
-		// v5.20 对抗审核 CORR-7：文案改为 "plan not ready, status=..." 更清晰（原 "plan already ..." 语义不通）
+		if plan.Status != "applied" {
+			c.JSON(http.StatusConflict, gin.H{"error": "plan is not pending", "status": plan.Status})
+			return
+		}
+		// applied 计划保持幂等返回 200。
 		cs, lerr := s.d.Store.ListClips(pid)
 		if lerr != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", lerr)})
@@ -6245,6 +6247,7 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 	var result []store.Clip
 	var skipped []map[string]any
 	var alreadyApplied bool
+	var conflictStatus string
 	if err := s.d.Store.WithLock(func() error {
 		p, gerr := s.d.Store.GetAIPlan(planID)
 		if gerr != nil {
@@ -6254,11 +6257,15 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 			return errors.New("plan not found")
 		}
 		if p.Status != "pending" {
-			// 并发 apply：另一个请求已经成功应用了此 plan，返回当前 clips 即可（幂等）
-			alreadyApplied = true
-			var lerr error
-			result, lerr = s.d.Store.ListClips(pid)
-			return lerr
+			if p.Status == "applied" {
+				// 并发 apply：另一个请求已经成功应用了此 plan，返回当前 clips 即可（幂等）。
+				alreadyApplied = true
+				var lerr error
+				result, lerr = s.d.Store.ListClips(pid)
+				return lerr
+			}
+			conflictStatus = p.Status
+			return nil
 		}
 		cs, lerr := s.d.Store.ListClips(pid)
 		if lerr != nil {
@@ -6337,6 +6344,10 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 		return rlerr
 	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
+		return
+	}
+	if conflictStatus != "" {
+		c.JSON(http.StatusConflict, gin.H{"error": "plan is not pending", "status": conflictStatus})
 		return
 	}
 	s.logAction(c, pid, "apply_ai_plan", planID, "")
@@ -6428,25 +6439,25 @@ func (s *server) rejectAIPlanHandler(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "plan not found"})
 		return
 	}
-	// v5.20 对抗审核 CORR-12 修复：拒绝 'generating' 状态计划，
-	// 避免后台 goroutine 完成后 UpdateAIPlanResult(planID, planJSON, "pending", "") 覆盖 'rejected' → 丢失更新。
-	// 状态机守卫：仅允许 'pending' 状态被 reject（与 applyAIPlanHandler 锁内二次校验对齐）。
-	if plan.Status == "generating" {
-		c.JSON(http.StatusConflict, gin.H{"error": "plan is still generating, please wait"})
-		return
-	}
-	if plan.Status != "pending" {
-		// 已 'applied' / 'rejected' 状态：幂等返回当前状态（与 applyAIPlan 模式一致）
-		plan.Status = "rejected"
-		c.JSON(http.StatusOK, plan)
-		return
-	}
-	if err := s.d.Store.UpdateAIPlanStatus(planID, "rejected"); err != nil {
+	var current *store.AIPlan
+	var updated bool
+	if err := s.d.Store.WithLock(func() error {
+		var rejectErr error
+		current, updated, rejectErr = s.d.Store.RejectAIPlanIfPending(planID)
+		return rejectErr
+	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
-	plan.Status = "rejected"
-	c.JSON(http.StatusOK, plan)
+	if current == nil || current.ProjectID != pid {
+		c.JSON(http.StatusNotFound, gin.H{"error": "plan not found"})
+		return
+	}
+	if updated || current.Status == "rejected" {
+		c.JSON(http.StatusOK, current)
+		return
+	}
+	c.JSON(http.StatusConflict, gin.H{"error": "plan is not pending", "status": current.Status})
 }
 
 // listAIPlansHandler 返回项目的所有 AI 计划，按 id 倒序 (L-06)。

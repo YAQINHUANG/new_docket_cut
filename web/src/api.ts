@@ -54,20 +54,30 @@ export type Keyframe = {
   created_at?: string;
 };
 
+/** 携带结构化 HTTP 状态的 API 错误，供上层识别已知业务冲突。 */
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
 async function j<T>(res: Response): Promise<T> {
   if (!res.ok) {
     // v5.6 P1-FE-1: 401 抛 AuthError，便于 App 会话恢复区分「未登录」与「网络错误」
     if (res.status === 401) {
       throw new AuthError();
     }
-    // P1-1 v3.7 R2: 解析后端 {"error": "..."} 响应体，抛出带具体错误消息的 Error
-    // （而非统一 "HTTP xxx"），让上层 catch 可直接展示给用户（如 "export already in progress"）
+    // 解析后端 {"error": "..."} 响应体，同时保留结构化 HTTP 状态供上层识别业务冲突。
     let msg = `HTTP ${res.status}`;
     try {
       const err = await res.json();
       if (err?.error) msg = err.error;
     } catch { /* 非 JSON 响应时用默认 msg */ }
-    throw new Error(msg);
+    throw new ApiError(res.status, msg);
   }
   const text = await res.text();
   if (!text) return {} as T;
