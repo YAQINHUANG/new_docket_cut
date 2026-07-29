@@ -2,6 +2,7 @@
 
 **修订历史:**
 
+- V4 (2026-07-29): 基于当前 HEAD `5a5dada` 的新鲜复核发现并修复导出探测失败 500 响应泄露 proxy 绝对路径的 P1；补充 RED/GREEN、并发门禁超时边界、当前 dist Chromium 18 组证据、Android 主机打包证据及五项外部阻断矩阵，明确交接另一位独立审核 Agent。
 - V1 (2026-07-28): 基于接管任务 `docs/agent-prompt-v5.39-takeover.md` 复核既有 WIP、记录六项 P1 阻断的根因/修复/反证、汇总全量软件门禁与本机真实 Chromium 验收结论、登记外部门禁 BLOCKED 证据。
 - V2 (2026-07-28): 独立审核修复浏览器验收证据链：脚本自建临时 Go 服务与临时数据目录、校验当前 dist JS/CSS SHA-256、监听真实请求/WebSocket、按条件等待懒加载内容；修正文档中的锁语义、控件计数、端点名称和控制台警告描述，补充浏览器脚本契约回归测试。
 - V3 (2026-07-28): 收口独立审核发现的 P2-FLAKY-1：先以 9/10 压力轮次复现 `EditorPage` 素材加载等待超时，再将该单项 `waitFor` 超时从 1 秒收窄提升至 10 秒；最终 `test:stress` 10/10 通过。同步更新独立审核结论与交付状态，保留 5 项真实设备/NAS/账号外部门禁。
@@ -29,7 +30,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收，493 行）+ `web/scripts/browser-smoke-v539.test.mjs`（2 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V14 + 路线图 V6 + `.trae` spec V2 + 本报告 V3 + CHANGELOG `[v5.39]` + AGENTS/CLAUDE V136 |
+| 文档同步 | 需求 V14 + 路线图 V6 + `.trae` spec V2 + 本报告 V4 + CHANGELOG `[v5.39]` + AGENTS/CLAUDE V137 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | Git 写操作 | 0（用户未授权） |
 
@@ -280,8 +281,8 @@ go test -tags test ./internal/api `
 
 - 新建：`docs/review-v5.39-development-report.md`（本报告）
 - 新增：`CHANGELOG.md` `[v5.39]` 条目
-- 新增：`AGENTS.md` V136 条目
-- 新增：`CLAUDE.md` V136 条目
+- 新增：`AGENTS.md` V137 条目
+- 新增：`CLAUDE.md` V137 条目
 
 ### 8.3 markdownlint 校验
 
@@ -301,8 +302,8 @@ npx markdownlint-cli2 "docs/review-v5.39-development-report.md" "docs/review-v5.
 | `docs/review-v5.39-development-report.md` | 全文新增 | PASS（0 issues） |
 | `.trae/specs/v1.1-ui-revamp-source-enhance/spec.md` | 修订历史 + 4 Tab 历史标记 + Scenario 空行修复 | PASS（0 issues） |
 | `CHANGELOG.md` 第 10-100 行 `[v5.39]` 段 | 新增段 | PASS（0 issues） |
-| `AGENTS.md` 第 7 行 V136 条目 | 新增条目；历史段落沿用既有格式 | 新增段落已复核；全文保留 pre-existing issues |
-| `CLAUDE.md` 第 7 行 V136 条目 | 新增条目；历史段落沿用既有格式 | 新增段落已复核；全文保留 pre-existing issues |
+| `AGENTS.md` 第 7 行 V137 条目 | 新增条目；历史段落沿用既有格式 | 新增段落已复核；全文保留 pre-existing issues |
+| `CLAUDE.md` 第 7 行 V137 条目 | 新增条目；历史段落沿用既有格式 | 新增段落已复核；全文保留 pre-existing issues |
 | `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md` V14 修订历史 + §13 O-05 删除 | 新增/修改行 | PASS（0 issues） |
 | `docs/superpowers/plans/2026-06-25-next-phase-roadmap.md` V6 条目 | 新增 1 行 | PASS（0 issues） |
 
@@ -461,8 +462,8 @@ D:\Dev\npm-global\codegraph.cmd sync
 - `docs/superpowers/plans/2026-06-25-next-phase-roadmap.md`
 - `.trae/specs/v1.1-ui-revamp-source-enhance/spec.md`
 - `CHANGELOG.md`（追加 `[v5.39]`）
-- `AGENTS.md`（追加 V136）
-- `CLAUDE.md`（追加 V136）
+- `AGENTS.md`（追加 V137）
+- `CLAUDE.md`（追加 V137）
 - `.markdownlint.json`（新增，markdownlint 配置，MD013/MD060/MD041 的全局兼容配置；本轮新增/修改正式文档已单独通过 markdownlint）
 
 ### 13.5 其他
@@ -490,3 +491,89 @@ D:\Dev\npm-global\codegraph.cmd sync
 - 真机性能基线 P-03/P-04/P-08
 - NAS、弱网和真实素材链路
 - 外部验收证据回填后再决定 Git 提交
+
+## 16. V4 本轮新鲜复核（2026-07-29）
+
+本节是当前 HEAD `5a5dadad3723a281a41e9237322c0660b230c3e7` 上重新取得的证据，不能用历史报告或前任 Agent 声明替代。主工作流仍为 `codex-engineering-workflows` / `code-review-bugfix`，按范围确认、结构化审核、系统化调试、TDD 修复、外部阻断验收、最终验证顺序执行。本轮没有执行任何 Git 写操作，也没有修改 `docs/agent-workflow/`。
+
+### 16.1 范围与一致性
+
+- 已重新读取根目录 `AGENTS.md`、本报告、需求 V14、路线图 V6、`.trae` 当前 spec 与 `CHANGELOG.md`，并检查当前代码、测试、文档和 UI。
+- 需求 V14、路线图 V6 与当前 `EditorPage.tsx` 均以六个入口为权威：剪辑 `cut`、移动 `move`、属性 `props`、AI `ai`、素材 `src`、导出 `export`。`.trae` 中的四 Tab 内容已确认是历史原型标记，未将其误当作当前 UI。
+- 当前工作区保留既有未跟踪 `docs/agent-workflow/` 与 `docs/test-results-browser-v539/markdownlint-v539-raw.txt`，没有重置、覆盖或清理。
+
+### 16.2 本轮问题分级
+
+| 级别 | 发现数 / 未闭合 | 结论 |
+|------|------|------|
+| P0 | 0 | 未发现新的内部 P0。 |
+| P1 | 1 | `P1-39-AUDIT-ERR-1` 导出探测失败 500 响应泄露 proxy 绝对路径，已修复并验证。 |
+| P2 | 1 / 0 | `P2-39-DOC-1` 文档摘要残留 `AGENTS/CLAUDE V136`，已统一为 V137 并复核无残留。导出历史中的 `last_error` 技术详情仍按 v5.16 约定作为已认证用户的日志入口，本轮未改变该既有契约；若后续要求隐藏路径，应单独定义范围和验收标准。 |
+
+### 16.3 P1-39-AUDIT-ERR-1：导出探测错误路径泄露
+
+**触发条件**：导出请求使用 proxy 回退，proxy 文件存在但探测函数返回错误。
+
+**RED 复现**：扩展 `internal/api/api_test.go:6500` 的 `TestExportProxyFallbackProbeFails`，执行：
+
+```text
+go test -tags test ./internal/api -run '^TestExportProxyFallbackProbeFails$' -count=1 -timeout 120s
+```
+
+退出码 `1`。实际响应包含 `export probe failed: export: probe failed for proxy C:\Users\huang\AppData\Local\Temp\...\proxy.mp4: probe failed`，同时暴露绝对路径且不是通用错误消息。
+
+**根因确认**：`internal/api/api.go:1390` 直接拼接 `werr.Error()`；`werr` 来自探测 goroutine 的包装错误，包含 proxy 路径。该结论由失败回归断言和源码追踪共同确认，不是猜测。
+
+**GREEN 修复**：改为 `logInternalError("export probe", werr)`。完整错误只写服务端日志，客户端响应固定为 `{"error":"internal error"}`；仅改一行生产代码。
+
+**验证**：
+
+- 同一回归测试退出码 `0`；断言确认响应不含 `proxyPath` 且错误值严格为 `internal error`。
+- `TestNoInternalServerErrorLeaksErrError` 及相邻 API/AIPlan/V539/Concurrent 测试退出码 `0`。
+- 全量 Go 测试退出码 `0`，未削弱既有断言或错误枚举。
+
+### 16.4 P2-39-DOC-1：修订号文档漂移
+
+**触发条件**：本轮已追加 `AGENTS.md` / `CLAUDE.md` V137，但报告历史摘要和 CHANGELOG 的 v5.39 文档清单仍标为 V136。
+
+**根因确认**：文档同步清单是上一轮 V136 的快照，追加 V137 时未同步所有摘要引用；属于文档一致性问题，不影响运行时代码。
+
+**修复与验证**：将当前报告和 CHANGELOG 中的 V136 摘要引用统一为 V137，并将报告文档同步项更新为 V4；`rg -n 'AGENTS/CLAUDE V136|AGENTS\.md V136|CLAUDE\.md V136' docs/review-v5.39-development-report.md CHANGELOG.md` 无匹配，退出码 `0`。该 P2 已闭合，未放宽任何验收标准。
+
+### 16.5 最终验证命令与结果
+
+| 命令 | 结果 |
+|------|------|
+| `go test -tags test ./... -short -timeout 300s -count=1` | 退出码 `0`；13 个内部测试包通过。 |
+| `go test -tags test ./internal/api -run 'AIPlan\|V539\|Concurrent' -count=20 -timeout 600s` | 退出码 `1`（600.383s 超时）；不是断言失败。宽正则包含多个慢路径，不能记为 PASS。 |
+| `TestGenerateAIPlanConcurrentSingleFlight -count=20` | 退出码 `0`。 |
+| `TestApplyRejectConcurrentStateInvariant -count=1` | 退出码 `0`；测试内部 20 轮。 |
+| `TestExportCancelConcurrentNoPanic -count=20` | 退出码 `0`。 |
+| `cd web && npm.cmd test` | 退出码 `0`；43 files / 849 tests。保留 jsdom Canvas `getContext` 未实现提示。 |
+| `cd web && npx.cmd tsc -b --pretty false` | 退出码 `0`。 |
+| `cd web && npm.cmd run build` | 退出码 `0`；Vite 8.0.16，当前 JS 333446 bytes。 |
+| `cd web && npm.cmd run test:stress` | 退出码 `0`；119 tests × 10 轮，10/10 PASS。 |
+| `cd web && npm.cmd run verify:viz-colors` | 退出码 `0`；11 项双源颜色约束通过。 |
+| `cd web && npx.cmd vitest run scripts/browser-smoke-v539.test.mjs` | 退出码 `0`；2/2 契约测试通过。 |
+| `cd web && node.exe scripts/browser-smoke-v539.mjs` | 退出码 `0`；Chromium 149.0.7827.55，3 视口 × 6 Tab = 18 组，543 控件，失败 0，页面/`.phone` 溢出 0；报告 `docs/test-results-browser-v539/report-v539.json`。 |
+| `git diff --check` | 退出码 `0`；仅有 Git 将 LF 转换为 CRLF 的提示，无 whitespace error。 |
+
+浏览器脚本使用当前 `web/dist`、自建临时 Go 服务、临时数据目录、动态端口和条件等待；资产 SHA-256 校验通过。默认剪辑 Tab 请求数为 0、WebSocket 数为 0；切入素材 Tab 后建立素材请求和 WebSocket，离开后 WebSocket 关闭。
+
+### 16.6 外部阻断矩阵
+
+| 验收项 | 状态 | 当前证据、缺失资源与下一步 |
+|------|------|------|
+| PWA 真机安装、升级、旧缓存回退 | BLOCKED | `pwa.test.ts` 与受控 Chromium 仅覆盖模拟/桌面行为；缺少实体 Android/iOS 设备，未安装、升级或伪造结果。下一步需要实体设备、已安装旧版本和可控网络。 |
+| Android APK/WebView 构建与真实设备 | BLOCKED（主机子项 PASS） | 当前 `web/dist` 经 `cap copy android` 退出码 `0`，JDK 21 + SDK 下 `android\gradlew.bat assembleDebug --no-daemon --rerun-tasks` 退出码 `0`；APK 4,281,334 bytes，SHA-256 `4E7DDD109FE8AA4F8865FCBC5C92BB2F4D208B390E02C659F61B1A385C9D7C13`。adb 目标是 `redroid13_x86_64` 容器，未安装或改写设备；缺少真实 Android 手机和 WebView 设备证据。 |
+| 鸿蒙浏览器/PWA/WebView | BLOCKED | `hdc` 不可用且无鸿蒙设备；Chromium 结果不能替代鸿蒙浏览器/WebView。下一步需要鸿蒙 4.x 设备、hdc 和真实链路。 |
+| 真机性能 P-03/P-04/P-08 | BLOCKED | 缺少实体设备与真实 4K/H.264 一分钟素材。`web/perf/bench-render.ts` 仅得到 `PASS-MOCK-INSUFFICIENT`，以非零码要求真机复核；不能据此宣称 P-04，P-03/P-08 亦未闭合。下一步需要按 V14 阈值采集 scrub p95、主线程帧耗时和真实导出时长。 |
+| NAS、弱网、真实素材链路 | BLOCKED | 当前受控浏览器仅使用本机临时服务和工作区 fixture；`media` 目录 8 个文件不是外部真实素材，未提供 NAS/SMB 目标、弱网链路或账号。路径校验、并发测试和本机网络生命周期检查只能作为替代证据。下一步需要授权的测试 NAS、弱网注入方案、真实素材与测试账号。 |
+
+外部条件阻断不等同于内部代码失败；缺失资源、替代检查和不能宣称通过的原因均已单独记录，未提交 cookies、凭据或外部验收结果。
+
+### 16.7 CodeGraph、工作区与交接
+
+- CodeGraph 最终 `status` 退出码 `0`、`sync` 退出码 `0`（Already up to date）：files `185`、nodes `3,093`、edges `7,827`、database `10.78 MB`、pending `0`，索引为 up to date。
+- Git 状态保留本轮修改、浏览器证据更新及既有未跟踪项；明确未执行 `git add`、`commit`、`push`、`tag`、分支操作、reset 或清理。
+- 本报告不是“独立审核通过”结论。开发结果应交给另一位独立审核 Agent，重点复核 P1-39-AUDIT-ERR-1、导出 `last_error` 契约边界、宽正则并发超时解释、当前浏览器证据和外部阻断矩阵。

@@ -6545,4 +6545,17 @@ func TestExportProxyFallbackProbeFails(t *testing.T) {
 	if r.StatusCode != http.StatusInternalServerError {
 		t.Errorf("probe fail + usingProxy want 500 got %d", r.StatusCode)
 	}
+	body, _ := io.ReadAll(r.Body)
+	var errBody struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(body, &errBody); err != nil {
+		t.Fatalf("decode probe failure response: %v; body=%s", err, body)
+	}
+	if strings.Contains(errBody.Error, proxyPath) {
+		t.Errorf("500 response must not expose proxy path %q, error=%q", proxyPath, errBody.Error)
+	}
+	if errBody.Error != "internal error" {
+		t.Errorf("probe failure should return generic internal error, error=%q", errBody.Error)
+	}
 }

@@ -1,25 +1,25 @@
 {
-  "appUrl": "http://127.0.0.1:38295",
+  "appUrl": "http://127.0.0.1:55164",
   "server": {
     "managed": true,
     "command": "go run ./cmd/server",
-    "port": 38295,
-    "dataDir": "C:/Users/huang/AppData/Local/Temp/new-docket-cut-v539-wtazTQ/data"
+    "port": 55164,
+    "dataDir": "C:/Users/huang/AppData/Local/Temp/new-docket-cut-v539-GsIvkx/data"
   },
   "browserVersion": "149.0.7827.55",
-  "startedAt": "2026-07-28T06:57:20.781Z",
+  "startedAt": "2026-07-29T07:39:43.662Z",
   "projectId": 1,
-  "projectName": "v539-touch-1785221840781",
+  "projectName": "v539-touch-1785310783663",
   "assets": {
     "checks": [
       {
-        "url": "http://127.0.0.1:38295/assets/index-BK-Z-eKE.js",
+        "url": "http://127.0.0.1:55164/assets/index-BK-Z-eKE.js",
         "file": "assets/index-BK-Z-eKE.js",
         "sha256": "c76e992562af9d8e7f8fddd8ab6ad905a6e31f842beb486c3f1b828099acf943",
         "bytes": 333446
       },
       {
-        "url": "http://127.0.0.1:38295/assets/index-LfyvWChM.css",
+        "url": "http://127.0.0.1:55164/assets/index-LfyvWChM.css",
         "file": "assets/index-LfyvWChM.css",
         "sha256": "ed1a9f83104db5a92dc127b35e0b7fd9091d460dffba364c5b448db2a29d4806",
         "bytes": 4426
@@ -36,44 +36,44 @@
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:38295/api/media-roots"
+          "url": "http://127.0.0.1:55164/api/media-roots"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:38295/api/projects/1/sources"
+          "url": "http://127.0.0.1:55164/api/projects/1/sources"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:38295/api/browse?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia"
+          "url": "http://127.0.0.1:55164/api/browse?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:38295/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C1.mp4"
+          "url": "http://127.0.0.1:55164/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C1.mp4"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:38295/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C2.mp4"
+          "url": "http://127.0.0.1:55164/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C2.mp4"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:38295/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C3.mp4"
+          "url": "http://127.0.0.1:55164/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C3.mp4"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:38295/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5Csample.mp4"
+          "url": "http://127.0.0.1:55164/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5Csample.mp4"
         }
       ],
       "websockets": [
         {
           "phase": "src",
-          "url": "ws://127.0.0.1:38295/ws/progress?project_id=1",
-          "openedAt": "2026-07-28T06:57:35.528Z",
+          "url": "ws://127.0.0.1:55164/ws/progress?project_id=1",
+          "openedAt": "2026-07-29T07:39:51.169Z",
           "closedAt": null
         }
       ]
@@ -83,45 +83,45 @@
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:38295/api/media-roots"
+          "url": "http://127.0.0.1:55164/api/media-roots"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:38295/api/projects/1/sources"
+          "url": "http://127.0.0.1:55164/api/projects/1/sources"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:38295/api/browse?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia"
+          "url": "http://127.0.0.1:55164/api/browse?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:38295/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C1.mp4"
+          "url": "http://127.0.0.1:55164/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C1.mp4"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:38295/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C2.mp4"
+          "url": "http://127.0.0.1:55164/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C2.mp4"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:38295/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C3.mp4"
+          "url": "http://127.0.0.1:55164/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C3.mp4"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:38295/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5Csample.mp4"
+          "url": "http://127.0.0.1:55164/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5Csample.mp4"
         }
       ],
       "websockets": [
         {
           "phase": "src",
-          "url": "ws://127.0.0.1:38295/ws/progress?project_id=1",
-          "openedAt": "2026-07-28T06:57:35.528Z",
-          "closedAt": "2026-07-28T06:57:36.689Z"
+          "url": "ws://127.0.0.1:55164/ws/progress?project_id=1",
+          "openedAt": "2026-07-29T07:39:51.169Z",
+          "closedAt": "2026-07-29T07:39:52.256Z"
         }
       ]
     }
@@ -4834,6 +4834,6 @@
     "pageOverflow": 0,
     "phoneOverflow": 0
   },
-  "finishedAt": "2026-07-28T06:58:14.340Z",
+  "finishedAt": "2026-07-29T07:40:33.296Z",
   "status": "PASS"
 }

@@ -1387,7 +1387,7 @@ func (s *server) export(c *gin.Context) {
 	}
 	// P1-BE-1/2 (v5.9): probe goroutine 现在可能返回 error（pathInAllowedDirs 校验失败 / proxy probe 失败）
 	if werr := g.Wait(); werr != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "export probe failed: " + werr.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("export probe", werr)})
 		return
 	}
 

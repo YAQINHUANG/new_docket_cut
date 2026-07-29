@@ -9,6 +9,12 @@
 
 ## [v5.39] - 2026-07-28
 
+### V4 新鲜复核增量（2026-07-29）
+
+- 修复 `internal/api/api.go` 导出探测失败 500 响应泄露 proxy 绝对路径的问题；新增 `TestExportProxyFallbackProbeFails` 响应脱敏断言，RED 失败、GREEN 通过。
+- 当前 dist 受控 Chromium 18/18 组通过（543 控件、失败 0、溢出 0）；主机 Android debug APK 使用当前 dist 构建通过，但真实设备、PWA、鸿蒙、真机性能和 NAS/弱网/真实素材仍 BLOCKED。
+- 本轮未执行 `git add`/`commit`/`push`/`tag`/分支操作。
+
 ### 6 项 P1 阻断清理 + 真实 Chromium 验收 + 文档同步
 
 **目标**：依据 `docs/agent-prompt-v5.39.md` + `docs/agent-prompt-v5.39-takeover.md`，接管前任 Agent 未提交 WIP，按 `codex-engineering-workflows` / `code-review-bugfix`（6 阶段）主工作流复核并修正六项 P1 阻断修复，完成全量软件验证和本机真实 Chromium 验收，登记外部门禁 BLOCKED 证据。
@@ -81,7 +87,7 @@ Go 并发测试多轮：`go test -tags test ./internal/api -run "AIPlan|V539|Con
 - 路线图：追加 V6（2026-07-27）归档口径同步（V5 的 4 Tab 仅历史原型，当前权威 UI 为 6 Tab）
 - `.trae` spec：追加修订历史 V1/V2 + 标记历史 4 Tab 原型
 - 主报告：`docs/review-v5.39-development-report.md`
-- CHANGELOG `[v5.39]` + AGENTS/CLAUDE V136
+- CHANGELOG `[v5.39]` + AGENTS/CLAUDE V137
 - PWA sw.js `CACHE_NAME` v5.36-pwa-20260727 → v5.39-pwa-20260727 + `pwa.test.ts` `currentVersion` 36 → 39
 
 #### 外部门禁 BLOCKED
