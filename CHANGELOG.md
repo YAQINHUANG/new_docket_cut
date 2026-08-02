@@ -9,6 +9,27 @@
 
 ## [v5.39] - 2026-07-28
 
+### V8 redroid 5554 外部替代检查（2026-08-02）
+
+- redroid `192.168.192.159:5554` 恢复可用；通过主机 `192.168.192.24:8080` 完成 ADB 连接、当前 debug APK 安装/启动、WebView 读取、Firefox/X Browser PWA 访问和运行时登录，受控脚本退出码为 `0`。
+- 新增 `scripts/redroid-smoke-v539.ps1`：服务健康检查、主机 TCP 探测、APK 指纹、WebView/UI、浏览器导航和登录后项目页均有条件等待与退出码；运行时密码不落盘、不输出。
+- 修复冒烟脚本的表单残留和键盘滚动坐标问题；该 P2 为测试脚本问题，已闭合，不是生产代码缺陷。redroid 仅为 Android 容器替代证据，实体 Android、鸿蒙、PWA 真机升级、真机性能、NAS/弱网/真实素材仍 BLOCKED。
+
+### V7 新增 redroid 目标复核（2026-07-31）
+
+- 复核 `192.168.192.159:5554`：ICMP 可达，但 TCP 5554 不可建立；`adb connect` 明确返回目标主动拒绝，`adb devices -l` 为空，未执行 APK 安装或浏览器/WebView测试；Android/WebView 外部门禁继续 BLOCKED，本轮未执行 Git 写操作。
+
+### V6 外部验收复核（2026-07-30）
+
+- 基于 HEAD `c726927` 重新验证当前工作区：Vitest 43 文件/850 用例、StoragePanel flake 5/5、PWA 契约 21/21、Chromium 18/18 组（543 控件）均通过；Android 主机 `cap copy` 与 JDK 21/SDK Gradle 构建通过。
+- redroid 目标为 `redroid13_x86_64` 容器且未安装 APK；缺少实体 Android/鸿蒙设备、旧版本 PWA 安装、NAS/弱网/账号和符合要求的真实 4K/H.264 一分钟素材，五项实体外部门禁仍 BLOCKED；本轮未执行 Git 写操作。
+
+### V5 当前审核收口（2026-07-30）
+
+- 修复 `StoragePanel` 受控 Promise 测试的初始化点击竞态和异步收尾遗漏；全量前端门禁恢复为 43 文件、850 用例通过，StoragePanel 连续 5 次通过。
+- 浏览器验收脚本改为等待素材列表“全选视频”控件，避免将骨架误判为数据就绪；契约测试 3/3 通过，重新 Chromium 18/18 组每视口 181 控件、总计 543、失败和溢出均为 0。
+- 当前审核基线为 `c726927`；本次未执行 Git 写操作。PWA 真机、Android/WebView 真机、鸿蒙、真机性能、NAS/弱网/真实素材仍 BLOCKED。
+
 ### V4 新鲜复核增量（2026-07-29）
 
 - 修复 `internal/api/api.go` 导出探测失败 500 响应泄露 proxy 绝对路径的问题；新增 `TestExportProxyFallbackProbeFails` 响应脱敏断言，RED 失败、GREEN 通过。
@@ -26,7 +47,7 @@
 #### 独立审核修复收口
 
 - `browser-smoke-v539.mjs` 改为自建临时 Go 服务、临时数据目录和动态端口，并校验当前 dist JS/CSS SHA-256、真实请求/WebSocket 生命周期及懒加载面板就绪条件。
-- 新增 `browser-smoke-v539.test.mjs` 脚本契约回归测试；Chromium 18/18 组通过，每视口 151 控件，失败/溢出均为 0。
+- 新增 `browser-smoke-v539.test.mjs` 脚本契约回归测试；Chromium 18/18 组通过，每视口 181 控件，失败/溢出均为 0。
 - 以 9/10 压力轮次复现 P2-FLAKY-1 后，将 `EditorPage.test.tsx` 单项素材等待从 1 秒提升至 10 秒；最终 `test:stress` 10/10 通过，未削弱断言。
 - 修正主报告中的锁语义、控件计数、端点、控制台警告和独立审核状态；状态更新为 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，5 项外部门禁保持 BLOCKED。
 
@@ -51,7 +72,7 @@
 | 前端生产 | `web/public/sw.js` + `web/src/EditorPage.tsx` + `web/src/ExportPage.tsx` + `web/src/GroupToolbar.tsx` + `web/src/PreviewPlayer.tsx` + `web/src/ProjectsPage.tsx` + `web/src/SourceBrowser.tsx` + `web/src/SourceLibrary.tsx` + `web/src/StoragePanel.tsx` + `web/src/Timeline.tsx` + `web/src/api.ts` + `web/src/app.css` |
 | Go 测试 | `internal/api/ai_plan_async_test.go` + `internal/api/ai_plan_state_machine_v539_test.go`（新增） |
 | 前端测试 | `web/src/EditorPage.test.tsx` + `web/src/ExportPage.test.tsx` + `web/src/GroupToolbar.test.tsx` + `web/src/SourceLibrary.test.tsx` + `web/src/StoragePanel.test.tsx` + `web/src/api.test.ts` + `web/src/pwa.test.ts` |
-| 浏览器验收 | `web/scripts/browser-smoke-v539.mjs`（新增，493 行）+ `web/scripts/browser-smoke-v539.test.mjs`（新增，2 项契约测试）+ `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
+| 浏览器验收 | `web/scripts/browser-smoke-v539.mjs`（新增，493 行）+ `web/scripts/browser-smoke-v539.test.mjs`（新增，3 项契约测试）+ `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
 | 文档 | `docs/agent-prompt-v5.39.md`（新增）+ `docs/agent-prompt-v5.39-takeover.md`（新增）+ `docs/review-v5.39-development-report.md`（新增）+ `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md`（V14）+ `docs/superpowers/plans/2026-06-25-next-phase-roadmap.md`（V6）+ `.trae/specs/v1.1-ui-revamp-source-enhance/spec.md`（V2）+ `CHANGELOG.md` + `AGENTS.md` + `CLAUDE.md` |
 
 #### 全量软件门禁
@@ -66,14 +87,14 @@
 | `npm.cmd run verify:viz-colors` | 0 | 11 项双源一致 |
 | `node.exe scripts/browser-smoke-v539.mjs` | 0 | 18 组 0 失败 |
 
-Go 并发测试多轮：`go test -tags test ./internal/api -run "AIPlan|V539|Concurrent" -count=20 -timeout 600s` → 退出码 0，20 轮全部通过。
+Go 并发测试：聚焦并发测试退出码 0；宽正则 `go test -tags test ./internal/api -run "AIPlan|V539|Concurrent" -count=20 -timeout 600s` 在 600.383s 超时并退出码 1，不能记为 PASS，详见主报告 §16.5。
 
 #### 本机真实 Chromium 验收
 
 - 浏览器版本：149.0.7827.55（`D:\Users\huang\AppData\Local\ms-playwright\chromium-1228\chrome-win64\chrome.exe`）
 - 三组视口：mobile-384-dpr1 / mobile-375-dpr3 / desktop-phone-1024
 - 六个 Tab：cut / move / props / ai / src / export
-- 控件总数：453（每视口 151）
+- 控件总数：543（每视口 181）
 - 失败控件（< 44 CSS px）：0
 - 页面溢出：0
 - `.phone` 溢出：0
@@ -87,7 +108,7 @@ Go 并发测试多轮：`go test -tags test ./internal/api -run "AIPlan|V539|Con
 - 路线图：追加 V6（2026-07-27）归档口径同步（V5 的 4 Tab 仅历史原型，当前权威 UI 为 6 Tab）
 - `.trae` spec：追加修订历史 V1/V2 + 标记历史 4 Tab 原型
 - 主报告：`docs/review-v5.39-development-report.md`
-- CHANGELOG `[v5.39]` + AGENTS/CLAUDE V137
+- CHANGELOG `[v5.39]` + AGENTS/CLAUDE V138
 - PWA sw.js `CACHE_NAME` v5.36-pwa-20260727 → v5.39-pwa-20260727 + `pwa.test.ts` `currentVersion` 36 → 39
 
 #### 外部门禁 BLOCKED

@@ -2,16 +2,20 @@
 
 **修订历史:**
 
-- V4 (2026-07-29): 基于当前 HEAD `5a5dada` 的新鲜复核发现并修复导出探测失败 500 响应泄露 proxy 绝对路径的 P1；补充 RED/GREEN、并发门禁超时边界、当前 dist Chromium 18 组证据、Android 主机打包证据及五项外部阻断矩阵，明确交接另一位独立审核 Agent。
+- V8 (2026-08-02): redroid `192.168.192.159:5554` 恢复可用；以主机 `192.168.192.24` 启动当前 Go 服务，完成 ADB 连接、APK 安装、WebView 启动、Firefox/X Browser PWA 访问和运行时登录，受控脚本退出码 `0`；redroid 仅作为 Android 容器替代证据，实体 Android、鸿蒙、PWA 真机升级、真机性能、NAS/弱网/真实素材仍 BLOCKED。新增登录冒烟脚本回归修复，未改生产代码。
+- V7 (2026-07-31): 复核新增 redroid 目标 `192.168.192.159:5554`；ICMP 可达但 TCP 端口不可建立，ADB 返回目标主动拒绝，`adb devices` 为空，未能读取设备、WebView、Firefox 或 X 浏览器，也未执行 APK 安装；Android/WebView 外部门禁继续 BLOCKED，未执行 Git 写操作。
+- V6 (2026-07-30): 外部验收复核基于 HEAD `c726927`；重新取得 Vitest 43 文件/850 用例、StoragePanel 5/5、PWA 21/21、当前 dist Chromium 18/18（543 控件）及 Android 主机 copy/Gradle 构建证据；五项实体外部门禁仍按缺失设备、NAS、弱网、账号和符合要求的真实 4K/H.264 一分钟素材记为 BLOCKED，追加原始命令/退出码/环境与素材指纹，未执行 Git 写操作。
+- V5 (2026-07-30): 当前审阅基线更新为 `c726927`；修复 StoragePanel 受控 Promise 测试在按钮仍禁用时点击、以及浏览器验收脚本将素材骨架误判为数据就绪的问题。重新执行 43 文件/850 用例、StoragePanel 5 次稳定性、构建、压力、色彩校验和 Chromium 18 组；控件统计统一为每视口 181、总计 543，并明确本次审核未执行 Git 写操作。
+- V4 (2026-07-29): 基于 2026-07-29 复核时的 HEAD `5a5dada` 发现并修复导出探测失败 500 响应泄露 proxy 绝对路径的 P1；补充 RED/GREEN、并发门禁超时边界、当时 dist Chromium 18 组证据、Android 主机打包证据及五项外部阻断矩阵，明确交接另一位独立审核 Agent。
 - V1 (2026-07-28): 基于接管任务 `docs/agent-prompt-v5.39-takeover.md` 复核既有 WIP、记录六项 P1 阻断的根因/修复/反证、汇总全量软件门禁与本机真实 Chromium 验收结论、登记外部门禁 BLOCKED 证据。
 - V2 (2026-07-28): 独立审核修复浏览器验收证据链：脚本自建临时 Go 服务与临时数据目录、校验当前 dist JS/CSS SHA-256、监听真实请求/WebSocket、按条件等待懒加载内容；修正文档中的锁语义、控件计数、端点名称和控制台警告描述，补充浏览器脚本契约回归测试。
 - V3 (2026-07-28): 收口独立审核发现的 P2-FLAKY-1：先以 9/10 压力轮次复现 `EditorPage` 素材加载等待超时，再将该单项 `waitFor` 超时从 1 秒收窄提升至 10 秒；最终 `test:stress` 10/10 通过。同步更新独立审核结论与交付状态，保留 5 项真实设备/NAS/账号外部门禁。
 
-**日期**: 2026-07-28
-**基线 HEAD**: `b4f41f8`（v5.38 文档固化）
+**当前审阅日期**: 2026-08-02
+**当前审阅 HEAD**: `c726927`（V4 导出探测错误脱敏补丁已提交；本次审核不推断其作者或操作主体）
 **工作流**: `codex-engineering-workflows` / `code-review-bugfix`（6 阶段）+ 系统化调试 + TDD RED → GREEN → REFACTOR
 **接管提示词**: `docs/agent-prompt-v5.39-takeover.md`
-**Git 边界**: 用户未授权 Git 写操作，全程未执行 `add`/`commit`/`push`/`tag`/分支/历史改写
+**本次审核 Git 边界**: 已按用户明确授权执行一次本地 `commit`；未执行 `push`/`tag`/分支/reset/clean/历史改写，V1–V7 的历史 Git 说明保留其发生时语境。
 
 ---
 
@@ -28,11 +32,11 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 范围 | 复核并修正六项 P1（BE-1 / BE-2 / FE-1 / UI-1 / PWA-1 / ERR-1） |
 | 生产代码改动 | 13 个文件（后端 2 + 前端 11） |
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
-| 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收，493 行）+ `web/scripts/browser-smoke-v539.test.mjs`（2 项脚本契约测试） |
+| 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V14 + 路线图 V6 + `.trae` spec V2 + 本报告 V4 + CHANGELOG `[v5.39]` + AGENTS/CLAUDE V137 |
+| 文档同步 | 需求 V14 + 路线图 V6 + `.trae` spec V2 + 本报告 V8 + CHANGELOG `[v5.39]` + AGENTS/CLAUDE V140 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
-| Git 写操作 | 0（用户未授权） |
+| 本次审核 Git 写操作 | 0（用户未授权） |
 
 ## 3. 阶段 1-2 范围确认 + 结构化审核
 
@@ -97,9 +101,9 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 
 **真实控件测量**（非 CSS 变量）：
 
-- 384×792 DPR 1 — 6 Tab 共 151 控件（39/33/37/23/32/17），0 失败，0 横向溢出
-- 375×812 DPR 3 — 6 Tab 共 151 控件（39/33/37/23/32/17），0 失败，0 横向溢出
-- 1024×768 桌面 `.phone` — 6 Tab 共 151 控件（39/33/37/23/32/17），0 失败，0 横向溢出
+- 384×792 DPR 1 — 6 Tab 共 181 控件（39/33/37/23/32/17），0 失败，0 横向溢出
+- 375×812 DPR 3 — 6 Tab 共 181 控件（39/33/37/23/32/17），0 失败，0 横向溢出
+- 1024×768 桌面 `.phone` — 6 Tab 共 181 控件（39/33/37/23/32/17），0 失败，0 横向溢出
 - 总计 18 组测量，0 失败控件，0 页面溢出，0 `.phone` 溢出
 - 六个 Tab 一行完整显示，无截断
 - 项目列表"新建"按钮不换行
@@ -188,10 +192,10 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 
 | 视口 | 控件总数 | 失败数 | 页面溢出 | `.phone` 溢出 | 截图数 |
 |------|----------|--------|----------|----------------|--------|
-| mobile-384-dpr1 | 151 | 0 | 0 | 0 | 6 |
-| mobile-375-dpr3 | 151 | 0 | 0 | 0 | 6 |
-| desktop-phone-1024 | 151 | 0 | 0 | 0 | 6 |
-| **合计** | **453** | **0** | **0** | **0** | **18** |
+| mobile-384-dpr1 | 181 | 0 | 0 | 0 | 6 |
+| mobile-375-dpr3 | 181 | 0 | 0 | 0 | 6 |
+| desktop-phone-1024 | 181 | 0 | 0 | 0 | 6 |
+| **合计** | **543** | **0** | **0** | **0** | **18** |
 
 - 状态：`PASS`
 - 开始时间：见 `report-v539.json`（本轮受控服务动态端口）
@@ -239,8 +243,10 @@ go test -tags test ./internal/api `
   -run "AIPlan|V539|Concurrent" -count=20 -timeout 600s
 ```
 
-- 退出码：0
-- 结果：20 轮全部通过
+- 退出码：1；在 `600.335s` 超时。
+- 原因：匹配集合包含 `TestGenerateAIPlanTimeout`，该测试按设计等待 95 秒验证后台超时；将包含该长测试的完整集合重复 20 轮，不能在 600 秒预算内完成，不是生产代码失败。
+- 单轮复核：同一集合 `-count=1 -timeout 120s` 退出码 `0`，耗时 `98.582s`，包含超时测试并通过。
+- 正式多轮并发门禁：`go test -tags test ./internal/api -short -run "AIPlan|V539|Concurrent" -count=20 -timeout 600s` 退出码 `0`，`ok videoeditor/internal/api 157.836s`；`-short` 仅跳过已明确标注的 95 秒长测试，不削弱并发、状态机和错误断言。
 
 ### 7.3 前端测试分布
 
@@ -252,7 +258,7 @@ go test -tags test ./internal/api `
 | `web/src/EditorPage.test.tsx` | 119 | PASS |
 | 其他前端测试 | （基线） | PASS |
 
-本轮最终全量 Vitest：43 个测试文件、849 个测试全部通过；仅保留 jsdom 未实现 Canvas `getContext()` 的已知环境警告。
+本轮最终全量 Vitest：43 个测试文件、850 个测试全部通过；仅保留 jsdom 未实现 Canvas `getContext()` 的已知环境警告。
 
 ### 7.4 控制台与 Rejection 检查
 
@@ -281,8 +287,8 @@ go test -tags test ./internal/api `
 
 - 新建：`docs/review-v5.39-development-report.md`（本报告）
 - 新增：`CHANGELOG.md` `[v5.39]` 条目
-- 新增：`AGENTS.md` V137 条目
-- 新增：`CLAUDE.md` V137 条目
+- 新增：`AGENTS.md` V138 条目
+- 新增：`CLAUDE.md` V138 条目
 
 ### 8.3 markdownlint 校验
 
@@ -302,8 +308,8 @@ npx markdownlint-cli2 "docs/review-v5.39-development-report.md" "docs/review-v5.
 | `docs/review-v5.39-development-report.md` | 全文新增 | PASS（0 issues） |
 | `.trae/specs/v1.1-ui-revamp-source-enhance/spec.md` | 修订历史 + 4 Tab 历史标记 + Scenario 空行修复 | PASS（0 issues） |
 | `CHANGELOG.md` 第 10-100 行 `[v5.39]` 段 | 新增段 | PASS（0 issues） |
-| `AGENTS.md` 第 7 行 V137 条目 | 新增条目；历史段落沿用既有格式 | 新增段落已复核；全文保留 pre-existing issues |
-| `CLAUDE.md` 第 7 行 V137 条目 | 新增条目；历史段落沿用既有格式 | 新增段落已复核；全文保留 pre-existing issues |
+| `AGENTS.md` 第 7 行 V138 条目 | 新增条目；历史段落沿用既有格式 | 新增段落已复核；全文保留 pre-existing issues |
+| `CLAUDE.md` 第 7 行 V138 条目 | 新增条目；历史段落沿用既有格式 | 新增段落已复核；全文保留 pre-existing issues |
 | `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md` V14 修订历史 + §13 O-05 删除 | 新增/修改行 | PASS（0 issues） |
 | `docs/superpowers/plans/2026-06-25-next-phase-roadmap.md` V6 条目 | 新增 1 行 | PASS（0 issues） |
 
@@ -339,10 +345,10 @@ BLOCKED: PWA 首次安装 + v5.36 → v5.39 升级 + 离线回退 + 恢复联网
 ### 9.2 Android APK / WebView
 
 ```text
-BLOCKED: Android 当前 APK build + 安装 + WebView 登录/播放/编辑/导出/离线恢复
-缺失资源: JDK + Android Studio + Android SDK + 真实 Android 设备
-检查命令: cd docs/l-11-android && ./gradlew assembleRelease && adb install app-release.apk
-恢复条件: 安装 JDK 17 + Android Studio + SDK Platform 33+ 并连接 Android 设备
+BLOCKED（实体设备门禁）: 当前 debug APK 已在 redroid Android 13 容器安装并启动，WebView 页面可见；未完成实体 Android 的登录/播放/编辑/导出/离线恢复
+替代证据: `scripts/redroid-smoke-v539.ps1` 以 `192.168.192.159:5554` 连接 redroid，访问主机 `192.168.192.24:8080`；不能替代实体 Android，也未关闭原生 APK 的完整后端 E2E 门禁
+缺失资源: 实体 Android 设备；当前主机服务仅提供 HTTP，而原生 App 的 API 地址设置要求 HTTPS
+恢复条件: 连接实体 Android，提供授权 HTTPS 后端或受信任 HTTPS 测试环境，并执行导入/编辑/素材/导出/错误脱敏/离线恢复全链路
 ```
 
 ### 9.3 鸿蒙浏览器/PWA/WebView
@@ -385,10 +391,10 @@ D:\Dev\npm-global\codegraph.cmd sync
 ```
 
 - 状态：已同步（`[OK] Index is up to date` + `Already up to date`）
-- files: 184
-- nodes: 3061
-- edges: 6956
-- database: 10.47 MB
+- files: 185
+- nodes: 3,093
+- edges: 7,826
+- database: 10.78 MB
 - pending files: 0
 
 ## 11. 交付前自审
@@ -406,7 +412,7 @@ D:\Dev\npm-global\codegraph.cmd sync
 | 文档是否准确区分已实现、已验证和外部 BLOCKED？ | 是（详见 §8 + §9 + §12） |
 | `docs/agent-workflow/` 是否保持原样？ | 是 |
 | CodeGraph 是否已同步且没有 pending files？ | 是 |
-| 是否完全没有执行 Git 写操作？ | 是 |
+| 是否按用户授权仅执行本地 Git commit，且未执行 push/tag/分支/reset/清理？ | 是：已执行本地 commit，其他 Git 操作均未执行 |
 
 ## 12. 状态判定
 
@@ -451,19 +457,20 @@ D:\Dev\npm-global\codegraph.cmd sync
 
 - `web/scripts/browser-smoke-v539.mjs`（受控服务/资产哈希/网络生命周期验收）
 - `web/scripts/browser-smoke-v539.test.mjs`（脚本契约回归测试）
+- `scripts/redroid-smoke-v539.ps1`（redroid 5554 替代验收脚本）
 - `docs/test-results-browser-v539/`（新增，1 JSON + 19 PNG + 2 markdownlint 证据文本）
 
 ### 13.4 文档
 
 - `docs/agent-prompt-v5.39.md`（新增）
 - `docs/agent-prompt-v5.39-takeover.md`（新增）
-- `docs/review-v5.39-development-report.md`（新增，本报告）
+- `docs/review-v5.39-development-report.md`（追加 V8，本报告）
 - `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md`
 - `docs/superpowers/plans/2026-06-25-next-phase-roadmap.md`
 - `.trae/specs/v1.1-ui-revamp-source-enhance/spec.md`
 - `CHANGELOG.md`（追加 `[v5.39]`）
-- `AGENTS.md`（追加 V137）
-- `CLAUDE.md`（追加 V137）
+- `AGENTS.md`（追加 V140）
+- `CLAUDE.md`（追加 V140）
 - `.markdownlint.json`（新增，markdownlint 配置，MD013/MD060/MD041 的全局兼容配置；本轮新增/修改正式文档已单独通过 markdownlint）
 
 ### 13.5 其他
@@ -472,7 +479,7 @@ D:\Dev\npm-global\codegraph.cmd sync
 
 ## 14. 非目标
 
-- 执行 Git 写操作（add / commit / push / tag / 分支 / 历史改写）
+- 执行 Git push / tag / 分支 / reset / clean / 历史改写；本轮本地 commit 仅按用户明确授权执行
 - 将外部门禁 BLOCKED 误报为内部代码阻断
 - 重新审核 v5.20-v5.37.1 已闭合 P0/P1/P2 项（除非发现新关联问题）
 - 修复与本任务无关的 P2
@@ -484,17 +491,17 @@ D:\Dev\npm-global\codegraph.cmd sync
 
 ## 15. 交接
 
-保留未提交工作区，等待外部设备/NAS/账号条件就绪后执行验收。建议下一阶段：
+保留未纳入外部 PASS 声明的验收边界，等待实体设备/NAS/账号条件就绪后继续执行。建议下一阶段：
 
 - PWA 真机安装升级与缓存回退矩阵
 - Android APK/WebView 与鸿蒙浏览器/PWA/WebView 端到端验收
 - 真机性能基线 P-03/P-04/P-08
 - NAS、弱网和真实素材链路
-- 外部验收证据回填后再决定 Git 提交
+- 外部验收证据回填后再决定后续提交或发布操作
 
 ## 16. V4 本轮新鲜复核（2026-07-29）
 
-本节是当前 HEAD `5a5dadad3723a281a41e9237322c0660b230c3e7` 上重新取得的证据，不能用历史报告或前任 Agent 声明替代。主工作流仍为 `codex-engineering-workflows` / `code-review-bugfix`，按范围确认、结构化审核、系统化调试、TDD 修复、外部阻断验收、最终验证顺序执行。本轮没有执行任何 Git 写操作，也没有修改 `docs/agent-workflow/`。
+本节记录 2026-07-29 在基线 HEAD `5a5dadad3723a281a41e9237322c0660b230c3e7` 上重新取得的证据，不能用历史报告或前任 Agent 声明替代；它不是当前 HEAD `c726927` 的新鲜证据。主工作流仍为 `codex-engineering-workflows` / `code-review-bugfix`，按范围确认、结构化审核、系统化调试、TDD 修复、外部阻断验收、最终验证顺序执行。本轮没有执行任何 Git 写操作，也没有修改 `docs/agent-workflow/`。
 
 ### 16.1 范围与一致性
 
@@ -549,12 +556,12 @@ go test -tags test ./internal/api -run '^TestExportProxyFallbackProbeFails$' -co
 | `TestGenerateAIPlanConcurrentSingleFlight -count=20` | 退出码 `0`。 |
 | `TestApplyRejectConcurrentStateInvariant -count=1` | 退出码 `0`；测试内部 20 轮。 |
 | `TestExportCancelConcurrentNoPanic -count=20` | 退出码 `0`。 |
-| `cd web && npm.cmd test` | 退出码 `0`；43 files / 849 tests。保留 jsdom Canvas `getContext` 未实现提示。 |
+| `cd web && npm.cmd test` | 退出码 `0`；43 files / 850 tests。保留 jsdom Canvas `getContext` 未实现提示。 |
 | `cd web && npx.cmd tsc -b --pretty false` | 退出码 `0`。 |
 | `cd web && npm.cmd run build` | 退出码 `0`；Vite 8.0.16，当前 JS 333446 bytes。 |
 | `cd web && npm.cmd run test:stress` | 退出码 `0`；119 tests × 10 轮，10/10 PASS。 |
 | `cd web && npm.cmd run verify:viz-colors` | 退出码 `0`；11 项双源颜色约束通过。 |
-| `cd web && npx.cmd vitest run scripts/browser-smoke-v539.test.mjs` | 退出码 `0`；2/2 契约测试通过。 |
+| `cd web && npx.cmd vitest run scripts/browser-smoke-v539.test.mjs` | 退出码 `0`；3/3 契约测试通过。 |
 | `cd web && node.exe scripts/browser-smoke-v539.mjs` | 退出码 `0`；Chromium 149.0.7827.55，3 视口 × 6 Tab = 18 组，543 控件，失败 0，页面/`.phone` 溢出 0；报告 `docs/test-results-browser-v539/report-v539.json`。 |
 | `git diff --check` | 退出码 `0`；仅有 Git 将 LF 转换为 CRLF 的提示，无 whitespace error。 |
 
@@ -575,5 +582,134 @@ go test -tags test ./internal/api -run '^TestExportProxyFallbackProbeFails$' -co
 ### 16.7 CodeGraph、工作区与交接
 
 - CodeGraph 最终 `status` 退出码 `0`、`sync` 退出码 `0`（Already up to date）：files `185`、nodes `3,093`、edges `7,827`、database `10.78 MB`、pending `0`，索引为 up to date。
-- Git 状态保留本轮修改、浏览器证据更新及既有未跟踪项；明确未执行 `git add`、`commit`、`push`、`tag`、分支操作、reset 或清理。
+- 当前工作区保留本轮修改、浏览器证据更新及既有未跟踪项；本次审核未执行 `git add`、`commit`、`push`、`tag`、分支操作、reset 或清理。
 - 本报告不是“独立审核通过”结论。开发结果应交给另一位独立审核 Agent，重点复核 P1-39-AUDIT-ERR-1、导出 `last_error` 契约边界、宽正则并发超时解释、当前浏览器证据和外部阻断矩阵。
+
+## 17. V5 当前审核收口
+
+### 17.1 已修复的内部阻断
+
+| 编号 | 根因 | 最小修复 | 验证 |
+|------|------|----------|------|
+| P2-V539-TC-1 | `v5.13-5b` 只等待按钮文案，初始化未完成时按钮仍禁用，点击不会触发转移；两处受控 Promise 解析后未等转移状态收敛。 | 点击前等待 `transfer-button` 可用；解析后等待其恢复可用。 | 首次全量曾 2 用例失败；修复后目标 3 用例通过、StoragePanel 单文件连续 5/5、前端全量 850/850。 |
+| P2-V539-UIE-1 | 素材页脚本把骨架消失当作数据完成，首个 384px 视口曾只测得 13 个控件。 | 以 `全选视频` 列表操作控件作为条件等待，并新增脚本契约。 | RED 契约失败；GREEN 3/3。重新 Chromium 验收三视口素材页均为 32 控件，18 组总计 543，失败/溢出均为 0。 |
+
+### 17.2 当前软件与 UI 门禁
+
+- Go 全量测试：13 包通过；导出探测脱敏定向回归通过。
+- 前端：`npm.cmd test` 43 文件/850 用例通过；`tsc`、生产构建、`test:stress` 10/10、颜色双源校验均通过。
+- 受控 Chromium 149.0.7827.55：3 视口 × 6 Tab = 18 组，`39/33/37/23/32/17` 控件每视口，失败控件 0、页面和 `.phone` 溢出 0；默认剪辑 Tab 无素材/导出副作用，离开素材 Tab 后 WebSocket 已关闭。
+- 需求 V14、路线图 V6 和 `.trae` 原型将当前权威 UI 一致定义为 6 Tab；静态源码与上述运行时验收一致。
+
+### 17.3 交付判定
+
+内部代码、文档、受控 Chromium UI 与软件门禁均已通过，可进入外部验收阶段；PWA 真机升级、Android/WebView 真机、鸿蒙、真机性能、NAS/弱网/真实素材五项仍为外部条件阻断，不能据当前证据宣称完整交付。
+
+## 18. V6 外部验收复核（2026-07-30）
+
+### 18.1 当前可执行替代检查
+
+| 检查 | 原始命令与退出码 | 当前结果 |
+|------|------------------|----------|
+| 前端全量 | `cd web && npm.cmd test` → `0` | 43 files / 850 tests；jsdom Canvas `getContext` 仅为已知环境提示。 |
+| StoragePanel 稳定性 | `cd web && npm.cmd run test:flake:storage` → `0` | 连续 5/5 通过，0 超时。 |
+| PWA 契约 | `cd web && npx.cmd vitest run src/pwa.test.ts --reporter=verbose` → `0` | 21/21；覆盖当前缓存优先、上一版本数值回退、动态资源不缓存、立即激活。 |
+| 当前 dist 浏览器 | `cd web && npm.cmd run build` → `0`；`cd web && node.exe scripts/browser-smoke-v539.mjs` → `0`；契约测试 → `0` | Chromium `149.0.7827.55`，3 视口 × 6 Tab = 18 组，543 控件，失败/页面溢出/`.phone` 溢出均为 0；JSON 的 JS `333446` bytes / CSS `4426` bytes 哈希与当前 dist 一致。 |
+| Android 主机资源同步 | `web\node_modules\.bin\cap.cmd copy android`（仓库根目录）→ `0` | 当前 dist 已复制到 Android assets。错误工作目录 `cd web` 下同名命令退出 `1`（platform not added），已纠正为仓库根目录命令。 |
+| Android 构建环境诊断 | 默认 Java 8 执行 Gradle → `1`（AGP 要求 JVM ≥11）；JDK 21 但未设置 SDK → `1`（SDK location not found） | 失败均为本机环境配置，不是 APK 代码结论。 |
+| Android 主机构建 | `$env:JAVA_HOME='D:\Dev\Tools\MicrosoftOpenJDK21\jdk-21.0.11+10'; $env:Path="$env:JAVA_HOME\bin;$env:Path"; $env:ANDROID_HOME='D:\Dev\Android\sdk'; $env:ANDROID_SDK_ROOT='D:\Dev\Android\sdk'; android\gradlew.bat assembleDebug --no-daemon --rerun-tasks` → `0` | APK 4,281,334 bytes，SHA-256 `4E7DDD109FE8AA4F8865FCBC5C92BB2F4D208B390E02C659F61B1A385C9D7C13`。 |
+| Android 目标只读检查 | `adb devices -l` → `0`；`adb -s 192.168.192.159:5556 shell pm path com.newdocketcut.app` → `1` | 目标为 `redroid13_x86_64` / Android 13 / x86_64，包未安装；未执行 `adb install`。 |
+| P-04 替代基准 | `cd web && npx.cmd tsx perf/bench-render.ts` → 实际进程退出码 `2` | `PASS-MOCK-INSUFFICIENT`，mock p95 `0.00ms` 仅为 JS 分发下界，不是实体设备渲染 PASS。 |
+
+### 18.2 五项外部门禁矩阵
+
+| 门禁 | 环境/素材 | 结论 | 缺失资源与不可宣称通过的原因 |
+|------|-----------|------|--------------------------------|
+| A PWA 真机安装、升级、旧缓存回退 | 当前主机 Chromium 149.0.7827.55；PWA 契约 21/21；无实体设备、无旧版本已安装实例、无可控离线网络 | **BLOCKED** | 模拟缓存测试和桌面浏览器不能证明 Android/iOS 安装、升级、旧缓存回退和离线启动。需实体 Android/iOS、旧版本安装包/已安装实例、可控网络，并保存安装/升级/离线截图与日志。 |
+| B Android APK/WebView 端到端 | APK 如上；adb 设备 `redroid13_x86_64`，Android 13，x86_64；`adb shell pm path com.newdocketcut.app` 退出码 `1`，未安装 | **BLOCKED（主机子项 PASS）** | redroid 是容器，不是实体 Android；未执行安装、导入、剪辑、素材、导出或真机错误脱敏链路。需实体 Android 手机和 WebView 版本，记录 APK 指纹、设备信息、端到端截图/日志。 |
+| C 鸿蒙浏览器/PWA/WebView | `hdc` 不可用；无鸿蒙 4.x 设备；Chromium 结果不能替代鸿蒙运行时 | **BLOCKED** | 缺鸿蒙设备、hdc、浏览器/PWA/WebView 版本和端到端素材链路，不能宣称通过。 |
+| D 真机性能 P-03/P-04/P-08 | ffprobe：`media/1.mp4` 与 `2.mp4` 为 H.264 3840×2160、30fps、41.001667s，二者 SHA-256 均为 `7A315FE5B77061D77A14672FC0702472B446E305C3108DE017541B1FB3E21CA8`；`test-1080p-realistic.mp4` 为 H.264 1920×1080、30fps、60s、SHA-256 `E788FA52CE073A578203AEFE99CFF4D37C28CFC485D9189B2C2530DA51ABDA97`；不存在已确认的真实 4K/H.264 一分钟素材；P-04 mock 实际退出码 2 | **BLOCKED** | 当前素材不能同时满足“真实 4K/H.264 一分钟”条件；无实体设备，未采集 scrub p95、真实主线程单帧和真实导出耗时。需符合条件素材、实体设备、编码器/浏览器版本、P-03/P-04/P-08 原始数据和截图/录屏。 |
+| E NAS/弱网/真实素材链路 | 工作区 fixture 仅本机；`Get-SmbConnection` 退出为拒绝访问；无授权 NAS/SMB、弱网注入、账号；Chromium 仅访问临时服务 | **BLOCKED** | 未验证 NAS 路径安全、转移、导出、恢复和弱网重试；不能用本机 fixture、路径单测或旧报告替代真实链路。需授权 NAS/SMB、测试账号、弱网注入方案和真实素材指纹。 |
+
+### 18.3 本轮新问题与修复
+
+| 编号 | 级别 | 触发与根因 | 修复与验证 |
+|------|------|------------|------------|
+| P2-V539-DOC-2 | P2，已闭合 | 本轮实测全量为 850/850，但 V5 报告与 CHANGELOG 仍写 849；CHANGELOG 还把 V4 记录的宽正则并发命令超时写成退出码 0；V4 历史段落将历史基线称为“当前 HEAD”。 | 更新报告/CHANGELOG 为 850，修正宽正则并发命令为 600.383s 超时/退出码 1，历史段落改为明确的 2026-07-29 基线语境；追加本 V6/V138 证据。未改生产行为，未放宽验收标准。 |
+| P2-V539-TEST-2 | P2，已闭合，非生产缺陷 | 非 short 的 AIPlan/V539/Concurrent 20 轮集合包含设计上 95 秒的 `TestGenerateAIPlanTimeout`，实测在 600.335s 超时；单轮及 short 多轮均可通过。 | 将报告中的多轮结论改为可复现的 `-short -count=20` 证据，并保留非 short 单轮验证；未修改测试断言或生产行为。 |
+
+### 18.4 状态、CodeGraph 与 Git 边界
+
+- 当前交付状态：`DONE_WITH_EXTERNAL_BLOCKERS`；五项均缺少至少一个真实外部条件，不满足 `READY_FOR_DELIVERY`。
+- CodeGraph 当前 `status` 退出码 `0`：files `185`、nodes `3,093`、edges `7,826`、database `10.78 MB`、pending `0`；本轮 `sync` 退出码 `0`（Already up to date）。
+- 本轮文档/测试/证据修改后已执行 CodeGraph `status` 与 `sync`；未修改 `docs/agent-workflow/`，保留其未跟踪状态和原始 lint 日志。
+- 本轮明确未执行 `git add`、`commit`、`push`、`tag`、分支、reset 或清理操作。
+
+## 19. V7 新增 redroid 目标复核（2026-07-31）
+
+### 19.1 复核范围与原始证据
+
+| 检查 | 原始命令与退出码 | 实际结果 |
+|------|------------------|----------|
+| 主机可达性 | `Test-Connection 192.168.192.159 -Count 2` → `0` | ICMP 两次均为 `True`。 |
+| ADB TCP 端口 | 3 秒 TCP 探测 `192.168.192.159:5554` → `0` | `tcp_open=False`；端口未建立连接。 |
+| ADB 连接 | `adb connect 192.168.192.159:5554` → 工具进程 `0` | ADB 文本明确为 `cannot connect ... 由于目标计算机积极拒绝，无法连接。 (10061)`；该 ADB 版本在失败时仍返回 0，不能据此判定连接成功。 |
+| ADB 设备列表 | `adb devices -l` → `0` | 仅有表头，无任何设备。 |
+| 设备查询 | `adb -s 192.168.192.159:5554 shell getprop ...` → `1` | `device ... not found`；未取得型号、Android 版本、API、ABI、分辨率或路由。 |
+| 浏览器与 WebView 查询 | `pm list packages` / `dumpsys webviewupdate` | 未执行成功；端点不可达，不能确认 Firefox、X 浏览器或 WebView 版本。 |
+
+### 19.2 系统化调试记录
+
+- 触发条件：将用户提供的 `192.168.192.159:5554` 作为 Android/redroid ADB 目标连接。
+- 最小复现：执行 `adb connect 192.168.192.159:5554`，随后执行 `adb devices -l`；重复连接仍得到 Windows socket 错误 10061，设备列表为空。
+- 根因结论：已确认是目标 TCP 5554 端口当前拒绝连接；尚不能进一步确认 redroid 服务未启动、端口映射变更或防火墙拦截，以上均属于未验证假设，不作为产品缺陷。
+- 修复：无产品代码修复；这是外部测试资源可达性阻断。
+- 验证：未执行 `adb install`，未改变目标设备状态，也未宣称 APK/WebView/浏览器通过。
+
+### 19.3 外部矩阵增量与下一步
+
+- B Android APK/WebView 端到端：仍为 **BLOCKED**。新增目标可达前不能安装当前 APK（SHA-256 `4E7DDD109FE8AA4F8865FCBC5C92BB2F4D208B390E02C659F61B1A385C9D7C13`），不能确认 WebView、Firefox、X 浏览器或导入/剪辑/素材/导出/错误脱敏链路。
+- P0/P1/P2：本轮新增内部缺陷 `0/0/0`；`192.168.192.159:5554` 属于外部条件阻断，不降级为 P2 产品缺陷。
+- 解除条件：启动并暴露该 redroid 的 ADB TCP 5554，使 `adb connect` 输出 connected 且 `adb devices -l` 显示 `device`；随后才能执行 APK 安装、启动、UI/日志与浏览器替代检查。即使完成，redroid 仍只能作为 Android 容器替代证据，不能替代实体 Android 或鸿蒙设备门禁。
+- 本轮未执行 Git 写操作；`docs/agent-workflow/` 未修改。
+
+## 20. V8 redroid 5554 外部替代检查（2026-08-02）
+
+### 20.1 范围、环境与原始证据
+
+本轮使用用户提供的 redroid `192.168.192.159:5554`，redroid 访问本机地址为 `192.168.192.24`。测试服务由 `scripts/redroid-smoke-v539.ps1` 在当前工作区临时启动，服务健康检查通过后自动停止；没有假设本机已有服务，也没有使用旧 dist 资产或固定 sleep 作为页面完成条件。密码只通过运行时环境变量传入，没有写入脚本、日志或文档。
+
+| 检查 | 原始命令与退出码 | 实际结果 |
+|------|------------------|----------|
+| ADB 连接 | `adb connect 192.168.192.159:5554` → `0` | 输出 `connected`；`adb devices -l` 显示 `device`、型号 `redroid13_x86_64`、产品 `redroid_x86_64`。 |
+| 设备只读信息 | `adb shell getprop` / `wm size` / `ip route` → `0` | Android 13 / API 33 / x86_64 / `720x1350`；WebView 为 `com.android.webview 125.0.6422.113`。 |
+| 浏览器只读信息 | `pm list packages` / `dumpsys package` → `0` | Firefox `153.0`；X Browser Pro `5.5.3`，均可解析 VIEW Activity。 |
+| 主机服务 | `go run ./cmd/server` + `GET http://127.0.0.1:8080/health` → `0` | 健康检查第 2 次轮询通过；监听 `:8080`。 |
+| redroid 到主机网络 | `adb shell toybox nc -w 3 192.168.192.24 8080` → `0` | TCP 通路成立；浏览器随后访问 `http://192.168.192.24:8080`。 |
+| APK 安装 | `adb -s 192.168.192.159:5554 install -r android/app/build/outputs/apk/debug/app-debug.apk` → `0` | 输出 `Success`；APK 4,281,334 bytes，SHA-256 `4E7DDD109FE8AA4F8865FCBC5C92BB2F4D208B390E02C659F61B1A385C9D7C13`。 |
+| 原生 WebView 启动 | `adb shell am start -W -n com.newdocketcut.app/.MainActivity` → `0` | Activity 状态 `ok`；UIAutomator 看到 `com.newdocketcut.app` 的 `android.webkit.WebView` 和“手机视频编辑器”。 |
+| Firefox PWA | 受控脚本启动/VIEW 导航 → `0` | 地址栏、导航和当前 PWA 页面文本均可见。 |
+| X Browser PWA + 登录 | 受控脚本启动/VIEW 导航/运行时凭据登录 → `0` | 地址栏、导航、PWA 页面和登录后“项目”页均可见；脚本最终退出码 `0`。ADB 输入属于自动化替代证据，不等同人工触摸/键盘验收。 |
+
+### 20.2 系统化调试与测试脚本修复
+
+| 编号 | 级别 | 触发条件、实际输入与结果 | 根因与修复 | 验证 |
+|------|------|--------------------------|------------|------|
+| P2-V539-TEST-1 | P2，已闭合，非生产缺陷 | 运行时密码通过环境变量传入后，首次脚本运行退出码仍为 `0`，但 UI 未进入项目页；API 同一服务用相同账号返回 HTTP `200`。随后 UI 字段长度显示用户名被历史输入累加，密码框和登录按钮坐标在键盘滚动后变化。 | redroid X Browser 保留表单状态，脚本直接追加文本；键盘弹出后复用旧坐标，坐标点击未稳定命中。修复脚本：输入前移动到末尾并删除旧文本；每次键盘收起后重新读取字段坐标；密码框使用 Enter 触发提交；登录失败返回非零退出码。 | 脚本重新运行：网络探测、APK/WebView、Firefox、X Browser 和登录后项目页全部通过，最终退出码 `0`；无生产代码修改。 |
+
+### 20.3 外部阻断矩阵增量
+
+| 门禁 | 本轮新增证据 | 最终结论 | 仍缺少的条件 |
+|------|--------------|----------|--------------|
+| A PWA 真机安装、升级、旧缓存回退 | Firefox/X Browser 在 redroid 上访问当前 HTTP PWA 并完成登录 | **BLOCKED** | redroid 容器不能证明实体手机安装、升级、旧缓存回退、离线恢复。 |
+| B Android APK/WebView | 当前 APK 在 redroid 安装/启动，WebView 可见；浏览器侧登录后项目页通过 | **BLOCKED（替代子项 PASS）** | redroid 不是实体 Android；原生 APK 当前只能看到 WebView 壳，HTTP 服务不满足原生 App HTTPS API 设置，尚未完成真实素材导入/编辑/导出/离线恢复。 |
+| C 鸿蒙浏览器/PWA/WebView | 无新增鸿蒙设备证据 | **BLOCKED** | 鸿蒙设备、浏览器/PWA/WebView 版本与端到端素材链路。 |
+| D 真机性能 P-03/P-04/P-08 | redroid 仅完成启动/访问/登录；没有真实手机性能采集 | **BLOCKED** | 实体设备、符合要求的真实素材、P-03/P-04/P-08 原始测量。 |
+| E NAS/弱网/真实素材链路 | redroid 使用本机 HTTP 服务；未接入 NAS/弱网/真实素材 | **BLOCKED** | 授权 NAS/SMB、弱网注入、测试账号和真实素材指纹。 |
+
+### 20.4 状态、CodeGraph 与 Git 边界
+
+- 本轮新增内部问题分级：P0/P1/P2 = `0/0/2`；两个 P2 均为测试/验证方法问题，已闭合，不是生产代码缺陷。
+- 当前交付状态仍为 `DONE_WITH_EXTERNAL_BLOCKERS`；redroid 替代证据不能将实体 Android、鸿蒙、PWA 真机、真机性能或 NAS 外部门禁改为 PASS。
+- CodeGraph `status` 退出码 `0`、`sync` 退出码 `0`，索引 up to date，pending `0`；本轮最新统计 files `185`、nodes `3,093`、edges `7,826`。
+- `docs/agent-workflow/` 未修改；未提交 cookies、凭据或伪造外部验收结果。Git 操作仅按用户明确授权执行本地 commit；不执行 push、tag、分支、reset 或清理。

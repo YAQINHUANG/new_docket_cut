@@ -19,4 +19,10 @@ describe("v5.39 浏览器验收脚本契约", () => {
     expect(source).toContain("waitForTabReady");
     expect(source).not.toContain("page.waitForTimeout(200)");
   });
+
+  it("素材页必须等待素材列表数据就绪后再测量控件", () => {
+    expect(source).toContain("selectAllVideos");
+    expect(source).toContain('page.getByRole("button", { name: UI.selectAllVideos, exact: true }).waitFor');
+    expect(source).not.toContain("(loadingText) => !document.body.innerText.includes(loadingText)");
+  });
 });

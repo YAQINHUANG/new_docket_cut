@@ -1,25 +1,25 @@
 {
-  "appUrl": "http://127.0.0.1:55164",
+  "appUrl": "http://127.0.0.1:34503",
   "server": {
     "managed": true,
     "command": "go run ./cmd/server",
-    "port": 55164,
-    "dataDir": "C:/Users/huang/AppData/Local/Temp/new-docket-cut-v539-GsIvkx/data"
+    "port": 34503,
+    "dataDir": "C:/Users/huang/AppData/Local/Temp/new-docket-cut-v539-K4CKA8/data"
   },
   "browserVersion": "149.0.7827.55",
-  "startedAt": "2026-07-29T07:39:43.662Z",
+  "startedAt": "2026-08-02T04:35:01.289Z",
   "projectId": 1,
-  "projectName": "v539-touch-1785310783663",
+  "projectName": "v539-touch-1785645301290",
   "assets": {
     "checks": [
       {
-        "url": "http://127.0.0.1:55164/assets/index-BK-Z-eKE.js",
+        "url": "http://127.0.0.1:34503/assets/index-BK-Z-eKE.js",
         "file": "assets/index-BK-Z-eKE.js",
         "sha256": "c76e992562af9d8e7f8fddd8ab6ad905a6e31f842beb486c3f1b828099acf943",
         "bytes": 333446
       },
       {
-        "url": "http://127.0.0.1:55164/assets/index-LfyvWChM.css",
+        "url": "http://127.0.0.1:34503/assets/index-LfyvWChM.css",
         "file": "assets/index-LfyvWChM.css",
         "sha256": "ed1a9f83104db5a92dc127b35e0b7fd9091d460dffba364c5b448db2a29d4806",
         "bytes": 4426
@@ -36,44 +36,44 @@
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:55164/api/media-roots"
+          "url": "http://127.0.0.1:34503/api/media-roots"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:55164/api/projects/1/sources"
+          "url": "http://127.0.0.1:34503/api/projects/1/sources"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:55164/api/browse?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia"
+          "url": "http://127.0.0.1:34503/api/browse?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:55164/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C1.mp4"
+          "url": "http://127.0.0.1:34503/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C1.mp4"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:55164/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C2.mp4"
+          "url": "http://127.0.0.1:34503/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C2.mp4"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:55164/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C3.mp4"
+          "url": "http://127.0.0.1:34503/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C3.mp4"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:55164/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5Csample.mp4"
+          "url": "http://127.0.0.1:34503/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5Csample.mp4"
         }
       ],
       "websockets": [
         {
           "phase": "src",
-          "url": "ws://127.0.0.1:55164/ws/progress?project_id=1",
-          "openedAt": "2026-07-29T07:39:51.169Z",
+          "url": "ws://127.0.0.1:34503/ws/progress?project_id=1",
+          "openedAt": "2026-08-02T04:35:06.535Z",
           "closedAt": null
         }
       ]
@@ -83,45 +83,45 @@
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:55164/api/media-roots"
+          "url": "http://127.0.0.1:34503/api/media-roots"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:55164/api/projects/1/sources"
+          "url": "http://127.0.0.1:34503/api/projects/1/sources"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:55164/api/browse?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia"
+          "url": "http://127.0.0.1:34503/api/browse?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:55164/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C1.mp4"
+          "url": "http://127.0.0.1:34503/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C1.mp4"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:55164/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C2.mp4"
+          "url": "http://127.0.0.1:34503/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C2.mp4"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:55164/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C3.mp4"
+          "url": "http://127.0.0.1:34503/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5C3.mp4"
         },
         {
           "phase": "src",
           "method": "GET",
-          "url": "http://127.0.0.1:55164/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5Csample.mp4"
+          "url": "http://127.0.0.1:34503/api/probe-file?path=E%3A%5CQin%5Cai%5Cnew_docket_cut%5Cmedia%5Csample.mp4"
         }
       ],
       "websockets": [
         {
           "phase": "src",
-          "url": "ws://127.0.0.1:55164/ws/progress?project_id=1",
-          "openedAt": "2026-07-29T07:39:51.169Z",
-          "closedAt": "2026-07-29T07:39:52.256Z"
+          "url": "ws://127.0.0.1:34503/ws/progress?project_id=1",
+          "openedAt": "2026-08-02T04:35:06.535Z",
+          "closedAt": "2026-08-02T04:35:07.358Z"
         }
       ]
     }
@@ -2980,7 +2980,7 @@
               "width": 53.67,
               "height": 44,
               "left": 253.33,
-              "top": 345.2
+              "top": 334.41
             },
             {
               "tag": "input",
@@ -2988,7 +2988,7 @@
               "width": 44,
               "height": 44,
               "left": 315,
-              "top": 345.2
+              "top": 334.41
             },
             {
               "tag": "button",
@@ -2996,7 +2996,7 @@
               "width": 53.67,
               "height": 44,
               "left": 253.33,
-              "top": 431.81
+              "top": 399.41
             },
             {
               "tag": "input",
@@ -3004,7 +3004,7 @@
               "width": 44,
               "height": 44,
               "left": 315,
-              "top": 431.81
+              "top": 399.41
             },
             {
               "tag": "button",
@@ -3012,7 +3012,7 @@
               "width": 53.67,
               "height": 44,
               "left": 253.33,
-              "top": 518.42
+              "top": 464.41
             },
             {
               "tag": "input",
@@ -3020,7 +3020,7 @@
               "width": 44,
               "height": 44,
               "left": 315,
-              "top": 518.42
+              "top": 464.41
             },
             {
               "tag": "button",
@@ -3028,7 +3028,7 @@
               "width": 53.67,
               "height": 44,
               "left": 253.33,
-              "top": 605.03
+              "top": 529.41
             },
             {
               "tag": "input",
@@ -3036,7 +3036,7 @@
               "width": 44,
               "height": 44,
               "left": 315,
-              "top": 605.03
+              "top": 529.41
             },
             {
               "tag": "button",
@@ -3044,7 +3044,7 @@
               "width": 53.67,
               "height": 44,
               "left": 253.33,
-              "top": 680.84
+              "top": 594.41
             },
             {
               "tag": "input",
@@ -3052,7 +3052,7 @@
               "width": 44,
               "height": 44,
               "left": 315,
-              "top": 680.84
+              "top": 594.41
             },
             {
               "tag": "button",
@@ -3060,7 +3060,7 @@
               "width": 53.67,
               "height": 44,
               "left": 253.33,
-              "top": 745.84
+              "top": 659.41
             },
             {
               "tag": "input",
@@ -3068,7 +3068,7 @@
               "width": 44,
               "height": 44,
               "left": 315,
-              "top": 745.84
+              "top": 659.41
             },
             {
               "tag": "button",
@@ -3076,7 +3076,7 @@
               "width": 53.67,
               "height": 44,
               "left": 253.33,
-              "top": 810.84
+              "top": 724.41
             },
             {
               "tag": "input",
@@ -3084,7 +3084,7 @@
               "width": 44,
               "height": 44,
               "left": 315,
-              "top": 810.84
+              "top": 724.41
             },
             {
               "tag": "button",
@@ -3092,7 +3092,7 @@
               "width": 53.67,
               "height": 44,
               "left": 253.33,
-              "top": 875.84
+              "top": 789.41
             },
             {
               "tag": "input",
@@ -3100,7 +3100,7 @@
               "width": 44,
               "height": 44,
               "left": 315,
-              "top": 875.84
+              "top": 789.41
             }
           ],
           "pageOverflow": 0,
@@ -4544,7 +4544,7 @@
               "width": 53.67,
               "height": 44,
               "left": 264.33,
-              "top": 345.2
+              "top": 334.41
             },
             {
               "tag": "input",
@@ -4552,7 +4552,7 @@
               "width": 44,
               "height": 44,
               "left": 326,
-              "top": 345.2
+              "top": 334.41
             },
             {
               "tag": "button",
@@ -4560,7 +4560,7 @@
               "width": 53.67,
               "height": 44,
               "left": 264.33,
-              "top": 431.81
+              "top": 399.41
             },
             {
               "tag": "input",
@@ -4568,7 +4568,7 @@
               "width": 44,
               "height": 44,
               "left": 326,
-              "top": 431.81
+              "top": 399.41
             },
             {
               "tag": "button",
@@ -4576,7 +4576,7 @@
               "width": 53.67,
               "height": 44,
               "left": 264.33,
-              "top": 507.63
+              "top": 464.41
             },
             {
               "tag": "input",
@@ -4584,7 +4584,7 @@
               "width": 44,
               "height": 44,
               "left": 326,
-              "top": 507.63
+              "top": 464.41
             },
             {
               "tag": "button",
@@ -4592,7 +4592,7 @@
               "width": 53.67,
               "height": 44,
               "left": 264.33,
-              "top": 572.63
+              "top": 529.41
             },
             {
               "tag": "input",
@@ -4600,7 +4600,7 @@
               "width": 44,
               "height": 44,
               "left": 326,
-              "top": 572.63
+              "top": 529.41
             },
             {
               "tag": "button",
@@ -4608,7 +4608,7 @@
               "width": 53.67,
               "height": 44,
               "left": 264.33,
-              "top": 637.63
+              "top": 594.41
             },
             {
               "tag": "input",
@@ -4616,7 +4616,7 @@
               "width": 44,
               "height": 44,
               "left": 326,
-              "top": 637.63
+              "top": 594.41
             },
             {
               "tag": "button",
@@ -4624,7 +4624,7 @@
               "width": 53.67,
               "height": 44,
               "left": 264.33,
-              "top": 702.63
+              "top": 659.41
             },
             {
               "tag": "input",
@@ -4632,7 +4632,7 @@
               "width": 44,
               "height": 44,
               "left": 326,
-              "top": 702.63
+              "top": 659.41
             },
             {
               "tag": "button",
@@ -4640,7 +4640,7 @@
               "width": 53.67,
               "height": 44,
               "left": 264.33,
-              "top": 767.63
+              "top": 724.41
             },
             {
               "tag": "input",
@@ -4648,7 +4648,7 @@
               "width": 44,
               "height": 44,
               "left": 326,
-              "top": 767.63
+              "top": 724.41
             },
             {
               "tag": "button",
@@ -4656,7 +4656,7 @@
               "width": 53.67,
               "height": 44,
               "left": 264.33,
-              "top": 832.63
+              "top": 789.41
             },
             {
               "tag": "input",
@@ -4664,7 +4664,7 @@
               "width": 44,
               "height": 44,
               "left": 326,
-              "top": 832.63
+              "top": 789.41
             }
           ],
           "pageOverflow": 0,
@@ -4834,6 +4834,6 @@
     "pageOverflow": 0,
     "phoneOverflow": 0
   },
-  "finishedAt": "2026-07-29T07:40:33.296Z",
+  "finishedAt": "2026-08-02T04:35:48.248Z",
   "status": "PASS"
 }

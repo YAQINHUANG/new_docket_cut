@@ -49,6 +49,7 @@ const UI = {
   backToProjects: "\u2190 \u9879\u76ee",
   sourceLibrary: "\u7d20\u6750\u5e93",
   uploadFiles: "\u4e0a\u4f20\u6587\u4ef6",
+  selectAllVideos: "\u5168\u9009\u89c6\u9891",
   storageManagement: "\u5b58\u50a8\u7ba1\u7406",
 };
 const fallbackTextByTab = {
@@ -206,13 +207,8 @@ async function waitForTabReady(page, tab) {
   if (tab === "src") {
     await page.getByText(UI.sourceLibrary, { exact: true }).waitFor({ timeout: 15000 });
     await page.getByRole("button", { name: UI.uploadFiles, exact: true }).waitFor({ timeout: 15000 });
-    // 懒加载组件挂载后才会启动数据请求，先让首个 effect 有机会进入 loading 状态。
-    await sleep(250);
-    await page.waitForFunction(
-      (loadingText) => !document.body.innerText.includes(loadingText),
-      "\u52a0\u8f7d\u4e2d",
-      { timeout: 15000 },
-    );
+    // 骨架文案消失不代表文件列表已完成请求；等待列表操作控件证明素材数据已就绪。
+    await page.getByRole("button", { name: UI.selectAllVideos, exact: true }).waitFor({ timeout: 15000 });
   } else if (tab === "export") {
     await page.getByText(UI.storageManagement, { exact: true }).waitFor({ timeout: 15000 });
   }

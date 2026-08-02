@@ -1269,6 +1269,7 @@ describe("StoragePanel v5.13 P2-5 转移取消按钮", () => {
       });
       await Promise.resolve();
     });
+    await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled());
   });
 
   // v5.13-5b: 取消按钮防双击守卫（点击后立即 disable，避免重复发送 cancel 请求）
@@ -1283,6 +1284,8 @@ describe("StoragePanel v5.13 P2-5 转移取消按钮", () => {
 
     render(<StoragePanel projectId={1} online={true} />);
     await waitFor(() => expect(screen.getByText("转移到 HDD")).toBeInTheDocument());
+    // 全量套件负载下初始化尚未完成时按钮仍为 disabled，点击不会触发 onClick。
+    await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled());
 
     act(() => { fireEvent.click(screen.getByTestId("transfer-button")); });
     await waitFor(() => expect(screen.getByTestId("transfer-dialog")).toBeInTheDocument());
@@ -1320,6 +1323,7 @@ describe("StoragePanel v5.13 P2-5 转移取消按钮", () => {
       });
       await Promise.resolve();
     });
+    await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled());
     // v5.37 P2-V36-TC-1: 提高 per-test 超时至 30s，缓解环境负载下 jsdom setup/teardown
     // 累积耗时使多 waitFor 测试整体超过 vitest 默认 5s test 超时（非 waitFor 超时）
   }, 30000);
