@@ -1241,19 +1241,6 @@ func (s *server) awaitImportContentHash(input *importInput) error {
 	return err
 }
 
-// processQueuedImport 在兼容旧调用的路径上校验请求阶段 hash；新导入使用句柄版本。
-func (s *server) processQueuedImport(src *store.Source, path, contentHash string, pid int64) {
-	inputPath, inputHash, cleanup, err := s.prepareImportInput(path, contentHash)
-	if err != nil {
-		log.Printf("processQueuedImport: prepare input failed src=%d stage=prepare_input", src.ID)
-		s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
-		s.pubProgress(pid, src.ID, "import", "failed")
-		return
-	}
-	defer cleanup()
-	s.processImportWithContentHash(src, inputPath, inputHash, contentHash, pid)
-}
-
 // processQueuedImportFromHandle 等待请求阶段启动的异步完整 hash，再建立 staging。
 func (s *server) processQueuedImportFromHandle(src *store.Source, input *importInput, pid int64) {
 	if err := s.awaitImportContentHash(input); err != nil {
@@ -1324,13 +1311,6 @@ func (s *server) prepareImportInput(path, expectedContentHash string) (inputPath
 		return "", "", func() {}, errors.New("source changed before asynchronous import")
 	}
 	return inputPath, inputHash, cleanup, nil
-}
-
-// snapshotImportInput 建立当前源文件的受控快照并返回快照 quick_hash。
-// relink 在同步探测阶段也使用该边界，避免先校验原始路径再把原始路径交给 ffprobe。
-func (s *server) snapshotImportInput(path string) (inputPath, inputHash string, cleanup func(), err error) {
-	inputPath, inputHash, _, cleanup, err = s.snapshotImportInputWithContentHash(path)
-	return inputPath, inputHash, cleanup, err
 }
 
 func (s *server) snapshotImportInputWithContentHash(path string) (inputPath, inputHash, contentHash string, cleanup func(), err error) {

@@ -124,7 +124,7 @@ describe("v5.36 CQ-1: container query（桌面端手机画框内部按容器宽�
     expect(containerMatch).not.toBeNull();
     // 检测 :root 不作为选择器出现（:root 后跟 { 或 , 表示选择器用法）
     // 注释中提到 :root 不算选择器用法
-    expect(containerMatch![1]).not.toMatch(/:root\s*[\{,]/);
+    expect(containerMatch![1]).not.toMatch(/:root\s*[{,]/);
     // 应使用 * 通用选择器
     expect(containerMatch![1]).toMatch(/\*\s*\{/);
   });

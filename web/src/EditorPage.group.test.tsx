@@ -40,8 +40,10 @@ describe("EditorPage 分组按钮使能(审核 P0)", () => {
       { id: 2, source_id: 10, sort_order: 1, in_frame: 0, out_frame: 100, group_id: 10 },
       { id: 3, source_id: 10, sort_order: 2, in_frame: 0, out_frame: 100, group_id: 10 },
     ], can_undo: false, can_redo: false });
-    vi.stubGlobal("fetch", vi.fn((_url: string, _init?: RequestInit) =>
-      Promise.resolve({ ok: true, json: () => Promise.resolve({ clips: [] }) } as unknown as Response)));
+    vi.stubGlobal("fetch", vi.fn((...args: Parameters<typeof fetch>) => {
+      void args;
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ clips: [] }) } as unknown as Response);
+    }));
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     // 切换到「移动」Tab（GroupToolbar 所在 Tab）
@@ -59,8 +61,10 @@ describe("EditorPage 分组按钮使能(审核 P0)", () => {
       { id: 2, source_id: 10, sort_order: 1, in_frame: 0, out_frame: 100, group_id: 10 },
       { id: 3, source_id: 10, sort_order: 2, in_frame: 0, out_frame: 100, group_id: 20 },
     ], can_undo: false, can_redo: false });
-    vi.stubGlobal("fetch", vi.fn((_url: string, _init?: RequestInit) =>
-      Promise.resolve({ ok: true, json: () => Promise.resolve({ clips: [] }) } as unknown as Response)));
+    vi.stubGlobal("fetch", vi.fn((...args: Parameters<typeof fetch>) => {
+      void args;
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ clips: [] }) } as unknown as Response);
+    }));
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(mockListClips).toHaveBeenCalled());
@@ -78,8 +82,10 @@ describe("EditorPage 分组按钮使能(审核 P0)", () => {
       { id: 1, source_id: 10, sort_order: 0, in_frame: 0, out_frame: 300, group_id: 10 },
       { id: 2, source_id: 10, sort_order: 1, in_frame: 0, out_frame: 100, group_id: 10 },
     ], can_undo: false, can_redo: false });
-    vi.stubGlobal("fetch", vi.fn((_url: string, _init?: RequestInit) =>
-      Promise.resolve({ ok: true, json: () => Promise.resolve({ clips: [] }) } as unknown as Response)));
+    vi.stubGlobal("fetch", vi.fn((...args: Parameters<typeof fetch>) => {
+      void args;
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ clips: [] }) } as unknown as Response);
+    }));
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(mockListClips).toHaveBeenCalled());
@@ -93,8 +99,10 @@ describe("EditorPage 分组按钮使能(审核 P0)", () => {
     mockListClips.mockResolvedValue({ clips: [
       { id: 1, source_id: 10, sort_order: 0, in_frame: 0, out_frame: 300, group_id: 0 },
     ], can_undo: false, can_redo: false });
-    vi.stubGlobal("fetch", vi.fn((_url: string, _init?: RequestInit) =>
-      Promise.resolve({ ok: true, json: () => Promise.resolve({ clips: [] }) } as unknown as Response)));
+    vi.stubGlobal("fetch", vi.fn((...args: Parameters<typeof fetch>) => {
+      void args;
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ clips: [] }) } as unknown as Response);
+    }));
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(mockListClips).toHaveBeenCalled());

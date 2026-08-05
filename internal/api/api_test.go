@@ -115,15 +115,6 @@ func testServerWithStore(t *testing.T) (*httptest.Server, *store.Store) {
 	return srv, st
 }
 
-func findClip(clips []store.Clip, id int64) *store.Clip {
-	for i := range clips {
-		if clips[i].ID == id {
-			return &clips[i]
-		}
-	}
-	return nil
-}
-
 // index.html 必须 no-cache(否则浏览器缓存旧 index 会加载到过期 bundle，表现为修复后仍是旧行为)；
 // 内容哈希资源可长缓存。
 func TestStaticCacheControl(t *testing.T) {
@@ -415,7 +406,6 @@ func TestTransformAspectCopyReplace(t *testing.T) {
 	if clips[1].FitMode != "custom" {
 		t.Fatalf("copy-attrs fit_mode want custom got %s", clips[1].FitMode)
 	}
-	clipAID = clips[0].ID
 	clipBID = clips[1].ID
 
 	// ── 4) POST replace source on clipB ──
@@ -1018,7 +1008,7 @@ func TestGetActionTimeline(t *testing.T) {
 	}
 
 	// 项目归属校验：访问不存在项目应 404
-	r = get(fmt.Sprintf("/projects/99999/actions/timeline"))
+	r = get("/projects/99999/actions/timeline")
 	if r.StatusCode != http.StatusNotFound {
 		t.Fatalf("nonexistent project want 404 got %d", r.StatusCode)
 	}
@@ -6196,15 +6186,6 @@ func TestExportConflictWhileRunning(t *testing.T) {
 		// ok: 已关闭
 	default:
 		t.Errorf("prev export cancel channel should be closed after auto-cancel")
-	}
-	// 验证旧 cancel channel 已从 map 清理（避免重复 cancel 误命中已退出的 eid）
-	s.exportMu.Lock()
-	_, stillExists := s.exportCancelChs[prevEID]
-	s.exportMu.Unlock()
-	if stillExists {
-		// 注意：goroutine 异步退出时会执行 defer 清理；测试中 goroutine 可能尚未执行清理，
-		// 故此处不强断言。关键点是 cancel 信号已发出（channel 已关闭）。
-		// 旧测试不强求 map 立即清空，允许 goroutine 异步清理。
 	}
 }
 

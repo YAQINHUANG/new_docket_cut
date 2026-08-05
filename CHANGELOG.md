@@ -9,6 +9,19 @@
 
 ## [v5.39]
 
+### V72 前端 lint 门禁收口（2026-08-05）
+
+- 修复生产组件渲染阶段直接写入 ref，新增 `useLatest` 在 effect 中同步最新值；补齐回调依赖，并对确有必要的远端同步/卸载清理 effect 加入局部、带原因的规则例外。
+- 修复测试夹具类型、性能基线脚本无用变量/空 catch、旧 smoke 脚本无效 disable；`npm run lint` 从 81 errors/54 warnings 收口为 exit `0`。
+- 前端 `43/897`、EditorPage 压力 `10/10`（每轮 119）、`tsc -b`、Vite 构建通过；CodeGraph `196/3371/8278` 且 index up to date。
+- Windows Go race 仍因 TSan 影子内存分配 error 87 未进入测试；真实 SMB/NAS、可信 HTTPS、实体设备/物理触控、真实账号/素材、弱网和真机性能仍需外部证据。
+
+### V71 静态门禁死代码收口（2026-08-05）
+
+- 按 RED→GREEN 删除 4 个确认无调用的生产兼容包装：旧导入排队入口、旧快照入口、旧关键帧插值包装和 Store 旧恢复包装；同步删除 5 个测试侧 U1000/SA4006/S1039 告警。
+- `go test -p 1 -tags test ./... -short -count=1`、`go vet -tags test ./...`、`staticcheck -tags test ./...` 均通过；CodeGraph `196/3371/8560` 且 index up to date。
+- 本轮未执行新的 Git 写操作；真实 SMB/NAS 阻塞取消、可信 HTTPS、实体设备/物理触控、真实账号/素材、弱网和真机性能仍需现场证据。
+
 ### V70 复制异常路径源句柄收口（2026-08-05）
 
 - 修复 staging/export 共享复制辅助函数在目标写入失败、短写、取消或读取错误时未关闭源句柄的问题，避免后台读线程继续占用普通文件或 SMB/NAS 句柄。

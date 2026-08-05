@@ -5,6 +5,8 @@ import { clipDurSec, clipStartsSec, totalSec, clipAtSec, secToX, xToSec,
   dragScrollSec, zoomAnchorScrollSec, rulerLabelSec, rulerStepSec, snapSec,
   scrollSecForOffset, fpsOfClip } from "./timelineMath";
 
+/* eslint-disable @typescript-eslint/no-explicit-any -- 这些夹具故意省略可选/历史字段，验证运行时回退逻辑。 */
+
 describe("timelineMath 通用", () => {
   it("pinchZoom: 双指距离比例缩放，钳到 [min,max]", () => {
     expect(pinchZoom(2, 100, 200)).toBe(4);

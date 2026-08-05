@@ -16,6 +16,7 @@ const STALL_MS = 10 * 60 * 1000;
 const DOWNSCALE_RETRY_SHORT = 1080;
 
 /** 按已运行时长选择轮询间隔（阶梯退避，上限 10s） */
+// eslint-disable-next-line react-refresh/only-export-components -- 纯函数需由导出页回归测试直接验证。
 export function pollIntervalForElapsed(elapsedMs: number): number {
   if (elapsedMs < 15_000) return POLL_INTERVALS_MS[0];
   if (elapsedMs < 60_000) return POLL_INTERVALS_MS[1];
@@ -24,6 +25,7 @@ export function pollIntervalForElapsed(elapsedMs: number): number {
 }
 
 /** 解析导出 WS 的 export_id（新字段优先；兼容旧消息 source_id=eid） */
+// eslint-disable-next-line react-refresh/only-export-components -- 纯函数需由导出页回归测试直接验证。
 export function resolveExportIdFromMsg(m: ProgressMsg): number | undefined {
   if (typeof m.export_id === "number" && m.export_id > 0) return m.export_id;
   if (typeof m.source_id === "number" && m.source_id > 0) return m.source_id;

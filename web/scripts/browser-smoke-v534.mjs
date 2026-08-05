@@ -191,7 +191,6 @@ async function main() {
 
     // 计算对比度（在浏览器上下文中执行）
     const allRatios = await page.evaluate((calcFn) => {
-      // eslint-disable-next-line no-eval
       eval(calcFn);
       const cases = [
         ["dark_body", "#eee", "#111"],

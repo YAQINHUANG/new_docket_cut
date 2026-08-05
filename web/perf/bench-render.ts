@@ -58,7 +58,6 @@ interface MockClip {
 
 const W = 800;
 const H = 200;
-const DPR = 2;
 const PX_PER_SEC = 50;
 const SCROLL_SEC = 0;
 const CENTER_X = W / 2;
@@ -356,7 +355,6 @@ async function main(): Promise<void> {
   const clips = buildClips();
   const N = 100;
   const samples: number[] = [];
-  let lastStaticCalls = 0;
   let lastDynamicCalls = 0;
   // P1-性能5：累积所有帧的动态 calls，ratio 语义 = 总动态 calls / 总静态 calls
   // （lastDynamicCalls 是单帧值，单帧 ratio 会与 baseline-v1.0.md 中 554 这个总比值口径不符）
@@ -378,7 +376,7 @@ async function main(): Promise<void> {
   const staticCtx = new MockCtx();
   // 静态层绘制 1 次（模拟离屏 canvas 缓存）
   drawStatic(staticCtx, clips);
-  lastStaticCalls = staticCtx.callCount;
+  const lastStaticCalls = staticCtx.callCount;
 
   for (let i = 0; i < N; i++) {
     const dynCtx = new MockCtx();

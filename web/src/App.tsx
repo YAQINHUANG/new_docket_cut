@@ -18,8 +18,10 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     if (nativeNeedsBackend) {
+      /* eslint-disable react-hooks/set-state-in-effect -- 原生壳未配置后端时必须立即进入登录态。 */
       setBootError(false);
       setAuthed(false);
+      /* eslint-enable react-hooks/set-state-in-effect */
       return () => { cancelled = true; };
     }
     setBootError(false);

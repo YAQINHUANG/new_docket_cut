@@ -951,7 +951,7 @@ export const openProject = async (
     : `/api/projects/${pid}/open`;
   const res = await post(apiUrl(url));
   const text = await res.text();
-  let body: { holder?: string } = {};
+  let body: { holder?: string };
   try {
     body = text ? (JSON.parse(text) as { holder?: string }) : {};
   } catch {

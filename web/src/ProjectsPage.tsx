@@ -37,10 +37,15 @@ export function ProjectsPage({ onOpen, onLogout }: { onOpen: (id: number) => voi
       setErr(formatError("加载项目失败", "项目列表加载失败。建议：刷新页面后重试。", e));
     }
   }
-  useEffect(() => { refresh(); }, []);
+  useEffect(() => {
+    // 列表由远端 API 驱动，首次挂载必须主动拉取。
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- refresh 内部根据异步结果更新列表/错误状态。
+    refresh();
+  }, []);
   // projects 列表变化后，若 confirmingId 指向的项目已不存在（如被其他途径删除），清理确认态避免 state 泄漏
   useEffect(() => {
     if (confirmingId !== null && !projects.some((p) => p.id === confirmingId)) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- 删除或外部刷新后清理失效的确认态。
       setConfirmingId(null);
       if (confirmTimerRef.current) { clearTimeout(confirmTimerRef.current); confirmTimerRef.current = null; }
     }

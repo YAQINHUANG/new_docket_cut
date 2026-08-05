@@ -26,9 +26,8 @@ HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
   drawImage: vi.fn(), save: vi.fn(), restore: vi.fn(), rect: vi.fn(), clip: vi.fn(),
   canvas: { width: 320, height: 60 },
   fillStyle: "", strokeStyle: "", lineWidth: 0,
-  // @ts-ignore
   setLineDash: vi.fn(),
-} as any));
+} as unknown as CanvasRenderingContext2D)) as unknown as typeof HTMLCanvasElement.prototype.getContext;
 
 const summary = {
   total: 10,

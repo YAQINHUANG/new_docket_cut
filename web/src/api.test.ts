@@ -454,7 +454,7 @@ describe("api connectProgress 指数退避 (P1-D)", () => {
     setTimeoutSpy = vi
       .spyOn(globalThis, "setTimeout")
       .mockImplementation(
-        (handler: TimerHandler, timeout?: number, ..._args: any[]) => {
+        (handler: TimerHandler, timeout?: number) => {
           // TimerHandler 可能是 string，仅在 function 时记录 cb 以便手动推进重连
           const cb = (
             typeof handler === "function" ? handler : () => {}

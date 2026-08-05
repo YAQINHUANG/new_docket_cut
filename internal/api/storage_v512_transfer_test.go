@@ -22,12 +22,6 @@ import (
 // 用户主动触发（符合 P-06「手动清理」）；转移非删除，文件保留在 target_dir；DB 路径必须更新避免后续 cleanup 误删。
 // 跨磁盘时 os.Rename 可能失败（跨设备 link not allowed），需回退到 copy+delete 模式。
 
-// storageTransferRequest 转移请求体（与后端 handler 一致）
-type storageTransferRequest struct {
-	Category  string `json:"category"`
-	TargetDir string `json:"target_dir"`
-}
-
 // storageTransferResponse 转移响应体
 // v5.12.1 新增 updated_sources / db_update_error 字段，对齐规格文档 §2.4
 // v5.13 P2-1: 新增 failed_files_truncated 字段（后端 v5.12.2 已实现，超 1000 条截断计数）
@@ -57,9 +51,9 @@ func TestStorageTransferHandler(t *testing.T) {
 
 	deps := Deps{
 		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
-		DataDir:       tmp,
-		MediaRoots:    []string{tmp},
-		SessionLocker: session.New(),
+		DataDir:             tmp,
+		MediaRoots:          []string{tmp},
+		SessionLocker:       session.New(),
 		ExternalStorageDirs: []string{targetDir},
 	}
 	_, srv := storageV510TestServer(t, deps)
@@ -220,9 +214,9 @@ func TestStorageTransferHandlerUpdatesDB(t *testing.T) {
 
 	deps := Deps{
 		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
-		DataDir:       tmp,
-		MediaRoots:    []string{tmp},
-		SessionLocker: session.New(),
+		DataDir:             tmp,
+		MediaRoots:          []string{tmp},
+		SessionLocker:       session.New(),
 		ExternalStorageDirs: []string{targetDir},
 	}
 	_, srv := storageV510TestServer(t, deps)
@@ -282,16 +276,16 @@ func TestStorageTransferHandlerFailedFile(t *testing.T) {
 	// 创建一个不可读的文件模拟转移失败（权限不足）
 	badFile := filepath.Join(proxyDir, "bad.mp4")
 	os.WriteFile(badFile, []byte("bad"), 0o644)
-	os.Chmod(badFile, 0o000) // 无读写权限
+	os.Chmod(badFile, 0o000)       // 无读写权限
 	defer os.Chmod(badFile, 0o644) // 恢复权限便于清理
 
 	targetDir := t.TempDir()
 
 	deps := Deps{
 		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
-		DataDir:       tmp,
-		MediaRoots:    []string{tmp},
-		SessionLocker: session.New(),
+		DataDir:             tmp,
+		MediaRoots:          []string{tmp},
+		SessionLocker:       session.New(),
 		ExternalStorageDirs: []string{targetDir},
 	}
 	_, srv := storageV510TestServer(t, deps)

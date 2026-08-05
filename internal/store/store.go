@@ -370,7 +370,7 @@ func Open(path string) (*Store, error) {
 	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_sources_strip_dir ON sources(strip_dir)`)
 	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_sources_waveform_path ON sources(waveform_path)`)
 	// P1-5 v3.5: 清理 D2 收窄白名单后的孤儿关键帧（scale/rotation/tx/ty 等已不在白名单内）。
-	// 这些关键帧无 UI 删除入口，且导出时可能被 interpolateKeyframes 误应用。
+	// 这些关键帧无 UI 删除入口，避免导出路径误应用。
 	// 迁移幂等：非白名单行已清空时 DELETE 影响 0 行，开销可忽略；保留每次启动执行作为安全网，
 	// 可兜底捕获未来代码路径意外写入的非白名单关键帧 (v4.2 复审：版本化跳过会丢失此安全网，故保留无条件执行)。
 	execIgnoreErr(`DELETE FROM keyframes WHERE property NOT IN ('brightness','contrast','saturation')`)
@@ -1342,10 +1342,6 @@ func (s *Store) snapshotClips(projectID int64) ([]ClipInput, error) {
 			FadeInSec: c.FadeInSec, FadeOutSec: c.FadeOutSec, Reverse: c.Reverse}
 	}
 	return out, nil
-}
-
-func (s *Store) restoreClips(projectID int64, inputs []ClipInput) error {
-	return s.ReplaceClips(projectID, inputs)
 }
 
 func (s *Store) PushHistory(projectID int64) error {

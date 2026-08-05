@@ -15,7 +15,7 @@ import (
 
 // ExportKeyframe 是导出用的关键帧数据（与 store.Keyframe 对应，去除 DB 字段）(L-20)。
 type ExportKeyframe struct {
-	Property string  // tx/ty/scale/rotation/brightness/contrast/saturation
+	Property string // tx/ty/scale/rotation/brightness/contrast/saturation
 	TimeSec  float64
 	Value    float64
 	Easing   string
@@ -294,27 +294,6 @@ func nz(v, d float64) float64 {
 }
 
 // ---- 关键帧插值 (L-20) ----
-
-// interpolateKeyframes 在时间 t 处对指定属性进行关键帧插值。
-// 返回插值结果和是否有关键帧（false 表示该属性无关键帧，调用方应使用静态值）。
-func interpolateKeyframes(kfs []ExportKeyframe, property string, t float64) (float64, bool) {
-	// 筛选该属性的关键帧
-	var filtered []ExportKeyframe
-	for _, kf := range kfs {
-		if kf.Property == property {
-			filtered = append(filtered, kf)
-		}
-	}
-	if len(filtered) == 0 {
-		return 0, false // 无关键帧
-	}
-	if len(filtered) == 1 {
-		return filtered[0].Value, true // 单关键帧，恒定
-	}
-	// v4.4 P2-6: slices.SortFunc 替代 sort.Slice，泛型零反射
-	slices.SortFunc(filtered, func(a, b ExportKeyframe) int { return cmp.Compare(a.TimeSec, b.TimeSec) })
-	return interpolateSortedKeyframes(filtered, t)
-}
 
 // interpolateSortedKeyframes 对已按 TimeSec 排序的关键帧切片进行插值。
 // v4.2 4.1: 提取此函数使 GenerateSendcmdFiles 可预排序一次、每帧零分配插值。

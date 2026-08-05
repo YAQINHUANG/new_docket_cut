@@ -59,8 +59,8 @@ export const SourcePreviewModal = memo(function SourcePreviewModal({
 
   // 卸载时清理 video 资源：pause + 移除 src 防止后台继续加载
   useEffect(() => {
+    const v = videoRef.current;
     return () => {
-      const v = videoRef.current;
       if (!v) return;
       try { v.pause(); } catch { /* no-op */ }
       v.removeAttribute("src");

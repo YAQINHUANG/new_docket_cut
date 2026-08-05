@@ -32,9 +32,8 @@ HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
   drawImage: drawImageMock, save: vi.fn(), restore: vi.fn(), rect: vi.fn(), clip: vi.fn(),
   canvas: { width: 390, height: 200 },
   fillStyle: "", strokeStyle: "", lineWidth: 0, font: "",
-  // @ts-ignore
   setLineDash: setLineDashMock,
-} as any));
+} as unknown as CanvasRenderingContext2D)) as unknown as typeof HTMLCanvasElement.prototype.getContext;
 
 const clips = [
   { id: 1, source_id: 10, in_frame: 0, out_frame: 100, sort_order: 0 },

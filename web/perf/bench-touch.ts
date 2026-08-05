@@ -221,7 +221,7 @@ const PROJECT_ROOT = join(SCRIPT_DIR, "..", "..");
 
 async function main() {
   const playwright = await loadPlaywright();
-  const { chromium, Browser, BrowserContext, Page } = playwright as typeof import("playwright");
+  const { chromium } = playwright as typeof import("playwright");
   const args = parseArgs();
   console.log(`== 真机触摸降级模拟 ==`);
   console.log(`base-url: ${args.baseUrl} / project: ${args.projectId}`);
@@ -234,15 +234,15 @@ async function main() {
     // 忽略已存在
   }
 
-  const browser: Browser = await chromium.launch({ headless: true });
-  const context: BrowserContext = await browser.newContext({
+  const browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext({
     viewport: { width: VIEWPORT_W, height: VIEWPORT_H }, // iPhone 14 尺寸
     userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
     isMobile: true,
     hasTouch: true,
     recordVideo: { dir: recordingsDir, size: { width: VIEWPORT_W, height: VIEWPORT_H } },
   });
-  const page: Page = await context.newPage();
+  const page = await context.newPage();
 
   const results: TestResult[] = [];
   let actualVideoPath: string | undefined;

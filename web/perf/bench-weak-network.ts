@@ -193,7 +193,7 @@ async function main() {
 
   // 录屏目录（与 bench-touch.ts 一致）
   const recordingsDir = join(PROJECT_ROOT, "docs", "perf", "recordings");
-  try { mkdirSync(recordingsDir, { recursive: true }); } catch {}
+  try { mkdirSync(recordingsDir, { recursive: true }); } catch { /* 目录已存在或不可写时由后续流程报告。 */ }
 
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({
@@ -254,7 +254,7 @@ async function main() {
   ].join("\n");
   try {
     let existing = "";
-    try { existing = readFileSync(mdPath, "utf-8"); } catch {}
+    try { existing = readFileSync(mdPath, "utf-8"); } catch { /* 结果文件不存在时从空内容开始。 */ }
     // 段落替换正则：匹配"## 弱网自动化测试结果"到下一个"## "或文件末尾
     const sectionRegex = /\n## 弱网自动化测试结果[\s\S]*?(?=\n## |\n$|$)/;
     let newContent: string;

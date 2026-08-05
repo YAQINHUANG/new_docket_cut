@@ -4,6 +4,10 @@
 
 修订历史:
 
+- V205 (2026-08-05): 按 RED→GREEN 收口前端 lint 阻断：移除生产组件渲染阶段 ref 写入，新增 `useLatest` effect 同步；补齐 EditorPage/Timeline/Projects/App 的合法依赖与意图明确的 effect 例外；修复测试夹具类型、性能脚本和旧 smoke 脚本告警。前端 `43/897`、EditorPage 压力 `10/10`（每轮 119）、`tsc -b`、Vite 构建、`npm run lint` 全部通过；CodeGraph `196/3371/8278` 且 index up to date。Windows Go race 的 TSan 影子内存仍因 error 87 未进入测试，真实 SMB/NAS、可信 HTTPS、实体设备、账号素材、弱网和真机性能边界仍未关闭。
+
+- V204 (2026-08-05): 按 RED→GREEN 清理静态门禁暴露的 4 个无调用生产入口（旧导入包装、关键帧旧插值包装、Store 旧恢复包装）及 5 个测试侧告警；`go test -p 1 -tags test ./... -short`、`go vet -tags test ./...`、`staticcheck -tags test ./...` 均通过。CodeGraph `196/3371/8560` 且 index up to date；本轮仅保留未提交 WIP，真实 SMB/NAS、可信 HTTPS、实体设备、账号素材、弱网和真机性能边界仍未关闭。
+
 - V203 (2026-08-05): 按 RED→GREEN 收口 staging/export 共享复制辅助函数的异常句柄泄漏：目标写入失败、短写、取消或读取错误返回时关闭源句柄，成功读完仍保留调用方所有权；新增写失败回归。API 定向回归、Go 全量短测试和 go vet 通过；CodeGraph `196/3377/8247` 且 index up to date。真实 SMB/NAS 阻塞 ReadFile/Stat 取消、性能和外部验收边界仍未关闭。
 
 - V202 (2026-08-05): 按 RED→GREEN 收口媒体探测的不可取消二次 `os.Stat`：文件大小改从同一次 ffprobe `format.size` 解析，避免 Windows/SMB/NAS 源在 ffprobe 完成后再次进入无 context 的 Stat；补充缺失路径行为回归。媒体/导入定向回归和 CodeGraph `196/3371/8265` 通过；真实 NAS 取消与性能边界仍未关闭。

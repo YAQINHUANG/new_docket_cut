@@ -94,12 +94,14 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   // StrictMode 下 effect 双调用：mount → cleanup → mount，需在 mount 时重置为 true，否则第二次 mount 后仍为 false 导致卸载保护失效 (H-1)
   const mountedRef = useRef(true);
   useEffect(() => {
+    const imageCache = imgCache.current;
+    const waveformDataCache = waveformCache.current;
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       // v3.9 P2-CACHE-1: 组件卸载时清空缩略图和波形缓存，避免长 session 多项目切换累积内存
-      imgCache.current.clear();
-      waveformCache.current.clear();
+      imageCache.clear();
+      waveformDataCache.clear();
     };
   }, []);
 
@@ -246,7 +248,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       ro.disconnect();
       if (timer) clearTimeout(timer);
     };
-  }, []);
+  }, [onWidthChange]);
 
   // 加载有音频片段的波形数据（有时长的源可能有音频）
   useEffect(() => {
@@ -723,7 +725,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         }
       });
     }
-  }, [clips, sources, pxPerSecond, scrollSec, planItems, W, H, dpr]);
+  }, [clips, sources, pxPerSecond, scrollSec, planItems, W, H, dpr, clipIdxMap, clipStarts]);
 
   useEffect(() => { drawPlan(); }, [drawPlan]);
 

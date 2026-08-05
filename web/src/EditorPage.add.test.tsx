@@ -33,8 +33,10 @@ describe("EditorPage 素材库追加", () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
   it("追加到选中片段后:paste 传 out_frame=0 让后端按源全时长补齐(bug5)", async () => {
-    const fetchMock = vi.fn((_url: string, _init?: RequestInit) =>
-      Promise.resolve({ ok: true, json: () => Promise.resolve({ clips: [] }) } as unknown as Response));
+    const fetchMock = vi.fn((...args: Parameters<typeof fetch>) => {
+      void args;
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ clips: [] }) } as unknown as Response);
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     render(<EditorPage projectId={1} onBack={() => {}} />);

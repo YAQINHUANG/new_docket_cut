@@ -423,7 +423,6 @@ function contrast(rgb1,rgb2) { const L1=luminance(rgb1),L2=luminance(rgb2); retu
 `;
 
     const allRatios = await page.evaluate((calcFn) => {
-      // eslint-disable-next-line no-eval
       eval(calcFn);
       const cases = [
         ["dark_body", "#eee", "#111"],
