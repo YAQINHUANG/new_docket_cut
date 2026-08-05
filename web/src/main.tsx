@@ -1,10 +1,16 @@
-import { StrictMode } from 'react'
-import { createRoot } from 'react-dom/client'
-import './index.css'
-import App from './App.tsx'
-import { ErrorBoundary } from './ErrorBoundary'
-import { initApiBaseFromStorage, setApiBase } from './api'
-import { isNativePlatform, getNativePref, setNativePref, setStatusBarStyle } from './native'
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import "./index.css";
+import App from "./App.tsx";
+import { ErrorBoundary } from "./ErrorBoundary";
+import { initApiBaseFromStorage, normalizeApiBase, setApiBase } from "./api";
+import {
+  isNativePlatform,
+  getNativePref,
+  setNativePref,
+  removeNativePref,
+  setStatusBarStyle,
+} from "./native";
 
 // v1.6 L-11 阻塞式 bootstrap：原生壳先从 Preferences 恢复 apiBase，再 render（P-3.3/P-3.4 修复）
 // v1.7 切片56 修复：
@@ -37,15 +43,17 @@ export async function bootstrap() {
       new Promise<void>((resolve) => setTimeout(resolve, BOOTSTRAP_TIMEOUT_MS)),
     ]);
   } catch (e) {
-    console.warn('bootstrap setup failed:', sanitizeError(e));
+    console.warn("bootstrap setup failed:", sanitizeError(e));
   }
 
   // v1.7 切片58: 状态栏沉浸式 fire-and-forget（不阻塞首屏渲染，审核 P1-1 修复）
-  setStatusBarStyle().catch((e) => console.warn('setStatusBarStyle failed:', sanitizeError(e)));
+  setStatusBarStyle().catch((e) =>
+    console.warn("setStatusBarStyle failed:", sanitizeError(e)),
+  );
   // P2-CORR-8: 非空断言防御
-  const rootEl = document.getElementById('root');
+  const rootEl = document.getElementById("root");
   if (!rootEl) {
-    console.error('bootstrap: #root element not found, cannot render');
+    console.error("bootstrap: #root element not found, cannot render");
     // v1.9 切片65 审核 P2-CORR-1: #root 不存在时未创建 React Root，重置 bootstrapped 允许后续 DOM 就绪后重试
     bootstrapped = false;
     return;
@@ -74,33 +82,62 @@ async function setupApiBase(): Promise<void> {
   if (isNativePlatform()) {
     try {
       // P1-CORR-2: 不一致时优先信任 localStorage（用户最新输入先写 localStorage）
-      let localV: string | null = null;
-      try { localV = localStorage.getItem('apiBase'); } catch { /* 静默降级 */ }
-      let nativeV: string | null = null;
-      try { nativeV = await getNativePref('apiBase'); } catch (e) {
-        console.warn('bootstrap getNativePref failed:', sanitizeError(e));
+      let localRaw: string | null = null;
+      try {
+        localRaw = localStorage.getItem("apiBase");
+      } catch {
+        /* 静默降级 */
+      }
+      let nativeRaw: string | null = null;
+      try {
+        nativeRaw = await getNativePref("apiBase");
+      } catch (e) {
+        console.warn("bootstrap getNativePref failed:", sanitizeError(e));
       }
 
-      if (localV && !nativeV) {
-        // localStorage 有值，Preferences 为空：回写 Preferences 修复不一致
-        // P1-CORR-3: await 写入而非 fire-and-forget，避免写写竞态
-        try { await setNativePref('apiBase', localV); } catch { /* 静默降级，不阻塞启动 */ }
+      const localV = localRaw ? normalizeApiBase(localRaw, true) : null;
+      const nativeV = nativeRaw ? normalizeApiBase(nativeRaw, true) : null;
+      if (localV) {
+        // localStorage 有效值优先，规范化后回写两端，避免旧 HTTP/尾斜杠值继续传播。
+        try {
+          localStorage.setItem("apiBase", localV);
+        } catch {
+          /* 静默降级 */
+        }
+        if (nativeV !== localV) {
+          try {
+            await setNativePref("apiBase", localV);
+          } catch {
+            /* 静默降级，不阻塞启动 */
+          }
+        }
         setApiBase(localV);
-      } else if (nativeV && !localV) {
-        // Preferences 有值，localStorage 为空：同步到 localStorage（P1-PERF-7: 仅写一次）
-        try { localStorage.setItem('apiBase', nativeV); } catch { /* 静默降级 */ }
+      } else if (nativeV) {
+        // Preferences 有效值且 localStorage 为空/无效：同步到 localStorage。
+        try {
+          localStorage.setItem("apiBase", nativeV);
+        } catch {
+          /* 静默降级 */
+        }
         setApiBase(nativeV);
-      } else if (localV && nativeV && localV !== nativeV) {
-        // 双方都有值但不一致：优先信任 localStorage（用户最新输入）
-        // Preferences 旧值可能由 SettingsPanel.save 异步写入延迟导致
-        try { await setNativePref('apiBase', localV); } catch { /* 静默降级 */ }
-        setApiBase(localV);
-      } else if (localV) {
-        // P1-PERF-7: 双方一致，仅设置 apiBase，避免重复写 localStorage
-        setApiBase(localV);
+      } else if (localRaw || nativeRaw) {
+        // 原生持久值不满足 HTTPS 或 URL 结构时 fail-closed，并清理两端。
+        try {
+          localStorage.removeItem("apiBase");
+        } catch {
+          /* 静默降级 */
+        }
+        if (nativeRaw) {
+          try {
+            await removeNativePref("apiBase");
+          } catch {
+            /* 静默降级 */
+          }
+        }
+        setApiBase("");
       }
     } catch (e) {
-      console.warn('bootstrap native setup failed:', sanitizeError(e));
+      console.warn("bootstrap native setup failed:", sanitizeError(e));
     }
   } else {
     // 浏览器：保持现有同步读取 localStorage（PWA 同源行为不变）

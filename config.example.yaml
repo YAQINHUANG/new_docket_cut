@@ -39,7 +39,7 @@ server:
   #   1. storageTransferHandler 校验 target_dir 必须在 external_storage_dirs 之内（防任意目录写入）
   #   2. serveFile/stripHandler/waveformHandler 通过 pathInAllowedDirs 同时校验 DataDir 与 external_storage_dirs
   #      允许读取转移后的文件（修复 v5.12 P0-1/P0-2/P0-4：转移后 proxy/strip/waveform 404/403/空数据）
-  # 不配置时：仅允许 DataDir（向后兼容，转移后文件无法读取，需手动恢复）
+  # 不配置时：转移接口拒绝写入外部目录；读取仍仅允许 DataDir（需配置后才能转移到 HDD）
   # 推荐部署：配置 HDD 挂载点，如 external_storage_dirs: ["/mnt/hdd/video_editor"]
   external_storage_dirs: []
   # 例如：external_storage_dirs: ["/mnt/hdd/video_editor"]

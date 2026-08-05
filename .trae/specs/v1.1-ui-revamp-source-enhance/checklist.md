@@ -23,7 +23,7 @@
 
 ## 任务 3: SourceLibrary 增强
 
-- [x] Source 类型扩展 frame_count + size_bytes 字段 <!-- api.ts Source 类型已包含 frame_count?: number; size_bytes?: number -->
+- [x] Source 类型扩展 frame_count + file_size 字段 <!-- 当前 API 规范字段为 frame_count?: number; file_size?: number；由后端真实元数据返回 -->
 - [x] 卡片改为横向布局（缩略图左 64×48 + 信息中 + 按钮列右）
 - [x] 显示字段：文件名/状态/分辨率/帧率/格式/时长/帧数/大小/码率 <!-- metaRow1=分辨率·帧率·格式·时长；metaRow2=帧数·大小·码率 -->
 - [x] 缩略图来源 strip_dir 第一帧，加载失败显示 🎬 占位 <!-- sourceFrameURL(pid, sid, 0) + onError fallback 🎬 -->

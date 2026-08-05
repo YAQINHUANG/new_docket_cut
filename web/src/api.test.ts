@@ -1,13 +1,44 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { login, listProjects, browse, setTransform, setAspect, copyAttrs, replaceSource, getProject,
-  listAIPlans, generateAIPlan, getAIPlanStatus, applyAIPlan, rejectAIPlan, parsePlanItems,
-  getAISuggestion, acceptAISuggestion, rejectAISuggestion, getAdoptionRate,
-  cutClip, pasteClipCrossProject, connectProgress,
-  openProject, closeProject, relinkSource,
-  deleteOrphanSource, getStorage, cleanupStorage,
-  setApiBase, _resetApiBaseForTest, initApiBaseFromStorage, proxyMediaURL,
-  uploadSource, setSpeed, renameProject, deleteProject,
-  fetchWithTimeout } from "./api";
+import {
+  login,
+  listProjects,
+  browse,
+  setTransform,
+  setAspect,
+  copyAttrs,
+  replaceSource,
+  getProject,
+  listAIPlans,
+  generateAIPlan,
+  getAIPlanStatus,
+  applyAIPlan,
+  rejectAIPlan,
+  parsePlanItems,
+  getAISuggestion,
+  acceptAISuggestion,
+  rejectAISuggestion,
+  getAdoptionRate,
+  cutClip,
+  pasteClipCrossProject,
+  connectProgress,
+  openProject,
+  closeProject,
+  relinkSource,
+  deleteOrphanSource,
+  getStorage,
+  cleanupStorage,
+  setApiBase,
+  isApiBaseConfigured,
+  normalizeApiBase,
+  _resetApiBaseForTest,
+  initApiBaseFromStorage,
+  proxyMediaURL,
+  uploadSource,
+  setSpeed,
+  renameProject,
+  deleteProject,
+  fetchWithTimeout,
+} from "./api";
 
 // 构造同时具备 text()/json() 的 Response mock，匹配真实 Response 行为
 function resMock(body: unknown, ok = true) {
@@ -16,8 +47,12 @@ function resMock(body: unknown, ok = true) {
 }
 
 // 切片51：每个测试前后重置 apiBase，防止模块级状态在测试间污染
-beforeEach(() => { _resetApiBaseForTest(); });
-afterEach(() => { _resetApiBaseForTest(); });
+beforeEach(() => {
+  _resetApiBaseForTest();
+});
+afterEach(() => {
+  _resetApiBaseForTest();
+});
 
 describe("api", () => {
   it("login posts credentials", async () => {
@@ -25,11 +60,17 @@ describe("api", () => {
     vi.stubGlobal("fetch", fetchMock);
     const r = await login("admin", "pw");
     expect(r.username).toBe("admin");
-    expect(fetchMock).toHaveBeenCalledWith("/api/login", expect.objectContaining({ method: "POST" }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/login",
+      expect.objectContaining({ method: "POST" }),
+    );
   });
 
   it("listProjects returns array", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(resMock({ projects: [{ id: 1, name: "P" }] })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(resMock({ projects: [{ id: 1, name: "P" }] })),
+    );
     const r = await listProjects();
     expect(r[0].name).toBe("P");
   });
@@ -37,7 +78,14 @@ describe("api", () => {
 
 describe("api extended", () => {
   it("browse fetches entries", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(resMock({ entries: [{ name: "v.mp4", is_dir: false }] })));
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          resMock({ entries: [{ name: "v.mp4", is_dir: false }] }),
+        ),
+    );
     const r = await browse("/media");
     expect(r.length).toBe(1);
     expect(r[0].name).toBe("v.mp4");
@@ -48,10 +96,30 @@ describe("api transform", () => {
   it("setTransform sends PATCH with transform body", async () => {
     const fetchMock = vi.fn().mockResolvedValue(resMock({}));
     vi.stubGlobal("fetch", fetchMock);
-    await setTransform(1, 2, { tx: 0.1, ty: 0, scale: 2, rotation: 90, fit_mode: "custom", flip_h: false, flip_v: false });
+    await setTransform(1, 2, {
+      tx: 0.1,
+      ty: 0,
+      scale: 2,
+      rotation: 90,
+      fit_mode: "custom",
+      flip_h: false,
+      flip_v: false,
+    });
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/projects/1/clips/2/transform",
-      expect.objectContaining({ method: "PATCH", credentials: "include", body: JSON.stringify({ tx: 0.1, ty: 0, scale: 2, rotation: 90, fit_mode: "custom", flip_h: false, flip_v: false }) }),
+      expect.objectContaining({
+        method: "PATCH",
+        credentials: "include",
+        body: JSON.stringify({
+          tx: 0.1,
+          ty: 0,
+          scale: 2,
+          rotation: 90,
+          fit_mode: "custom",
+          flip_h: false,
+          flip_v: false,
+        }),
+      }),
     );
   });
 
@@ -61,7 +129,11 @@ describe("api transform", () => {
     await setAspect(1, "9:16");
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/projects/1/aspect",
-      expect.objectContaining({ method: "PUT", credentials: "include", body: JSON.stringify({ ratio: "9:16" }) }),
+      expect.objectContaining({
+        method: "PUT",
+        credentials: "include",
+        body: JSON.stringify({ ratio: "9:16" }),
+      }),
     );
   });
 
@@ -71,7 +143,11 @@ describe("api transform", () => {
     await copyAttrs(1, 2, [3, 4]);
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/projects/1/clips/2/copy-attrs-to",
-      expect.objectContaining({ method: "POST", credentials: "include", body: JSON.stringify({ target_clip_ids: [3, 4] }) }),
+      expect.objectContaining({
+        method: "POST",
+        credentials: "include",
+        body: JSON.stringify({ target_clip_ids: [3, 4] }),
+      }),
     );
   });
 
@@ -81,17 +157,26 @@ describe("api transform", () => {
     await replaceSource(1, 2, 99);
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/projects/1/clips/2/replace",
-      expect.objectContaining({ method: "POST", credentials: "include", body: JSON.stringify({ source_id: 99 }) }),
+      expect.objectContaining({
+        method: "POST",
+        credentials: "include",
+        body: JSON.stringify({ source_id: 99 }),
+      }),
     );
   });
 
   it("getProject fetches project details", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(resMock({ id: 1, name: "P", aspect_ratio: "16:9" }));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(resMock({ id: 1, name: "P", aspect_ratio: "16:9" }));
     vi.stubGlobal("fetch", fetchMock);
     const r = await getProject(1);
     expect(r.aspect_ratio).toBe("16:9");
     // 切片51：GET 请求统一加 credentials: "include"
-    expect(fetchMock).toHaveBeenCalledWith("/api/projects/1", expect.objectContaining({ credentials: "include" }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/1",
+      expect.objectContaining({ credentials: "include" }),
+    );
   });
 
   // 审核 P0 测试修复：补全 setSpeed/renameProject/deleteProject credentials 断言
@@ -101,7 +186,11 @@ describe("api transform", () => {
     await setSpeed(1, 2, 1.5);
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/projects/1/clips/2/speed",
-      expect.objectContaining({ method: "PATCH", credentials: "include", body: JSON.stringify({ speed: 1.5 }) }),
+      expect.objectContaining({
+        method: "PATCH",
+        credentials: "include",
+        body: JSON.stringify({ speed: 1.5 }),
+      }),
     );
   });
 
@@ -111,7 +200,11 @@ describe("api transform", () => {
     await renameProject(1, "new-name");
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/projects/1/rename",
-      expect.objectContaining({ method: "PUT", credentials: "include", body: JSON.stringify({ name: "new-name" }) }),
+      expect.objectContaining({
+        method: "PUT",
+        credentials: "include",
+        body: JSON.stringify({ name: "new-name" }),
+      }),
     );
   });
 
@@ -128,18 +221,37 @@ describe("api transform", () => {
 
 describe("api AI plans (L-06)", () => {
   it("listAIPlans GET /ai-plans returns array", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(resMock({ plans: [{ id: 7, project_id: 1, plan_json: "{}", status: "pending", created_at: "" }] }));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        resMock({
+          plans: [
+            {
+              id: 7,
+              project_id: 1,
+              plan_json: "{}",
+              status: "pending",
+              created_at: "",
+            },
+          ],
+        }),
+      );
     vi.stubGlobal("fetch", fetchMock);
     const r = await listAIPlans(1);
     expect(r.length).toBe(1);
     expect(r[0].id).toBe(7);
     // 切片51：GET 请求统一加 credentials: "include"
-    expect(fetchMock).toHaveBeenCalledWith("/api/projects/1/ai-plans", expect.objectContaining({ credentials: "include" }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/1/ai-plans",
+      expect.objectContaining({ credentials: "include" }),
+    );
   });
 
   it("generateAIPlan POST /ai-plans/generate", async () => {
     // v5.20 P2-Perf-1: 异步任务化，POST 立即返回 {id, status:'generating'}
-    const fetchMock = vi.fn().mockResolvedValue(resMock({ id: 9, status: "generating" }));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(resMock({ id: 9, status: "generating" }));
     vi.stubGlobal("fetch", fetchMock);
     const r = await generateAIPlan(1);
     expect(r.id).toBe(9);
@@ -152,7 +264,17 @@ describe("api AI plans (L-06)", () => {
 
   it("getAIPlanStatus GET /ai-plans/:pid returns AIPlan", async () => {
     // v5.20 P2-Perf-1: 轮询异步生成进度
-    const fetchMock = vi.fn().mockResolvedValue(resMock({ id: 9, project_id: 1, plan_json: '{"items":[]}', status: "pending", created_at: "t" }));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        resMock({
+          id: 9,
+          project_id: 1,
+          plan_json: '{"items":[]}',
+          status: "pending",
+          created_at: "t",
+        }),
+      );
     vi.stubGlobal("fetch", fetchMock);
     const r = await getAIPlanStatus(1, 9);
     expect(r.id).toBe(9);
@@ -185,7 +307,9 @@ describe("api AI plans (L-06)", () => {
   });
 
   it("parsePlanItems 解析正常 plan_json", () => {
-    const items = parsePlanItems('{"version":1,"items":[{"action":"split","clip_index":0,"at_sec":1.5}]}');
+    const items = parsePlanItems(
+      '{"version":1,"items":[{"action":"split","clip_index":0,"at_sec":1.5}]}',
+    );
     expect(items.length).toBe(1);
     expect(items[0].action).toBe("split");
     expect(items[0].clip_index).toBe(0);
@@ -200,19 +324,24 @@ describe("api AI plans (L-06)", () => {
 
 describe("api AI suggestion (L-05)", () => {
   it("getAISuggestion GET /ai-suggestion?clip_id=X 返回建议", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(resMock({
-      suggestion_id: 12,
-      type: "suggest_split",
-      at_sec: 1.23,
-      message: "建议在此处分割",
-    }));
+    const fetchMock = vi.fn().mockResolvedValue(
+      resMock({
+        suggestion_id: 12,
+        type: "suggest_split",
+        at_sec: 1.23,
+        message: "建议在此处分割",
+      }),
+    );
     vi.stubGlobal("fetch", fetchMock);
     const r = await getAISuggestion(1, 9);
     expect(r.suggestion_id).toBe(12);
     expect(r.type).toBe("suggest_split");
     expect(r.at_sec).toBe(1.23);
     // 切片51：GET 请求统一加 credentials: "include"
-    expect(fetchMock).toHaveBeenCalledWith("/api/projects/1/ai-suggestion?clip_id=9", expect.objectContaining({ credentials: "include" }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/1/ai-suggestion?clip_id=9",
+      expect.objectContaining({ credentials: "include" }),
+    );
   });
 
   it("acceptAISuggestion POST /ai-suggestion/:sid/accept", async () => {
@@ -236,9 +365,15 @@ describe("api AI suggestion (L-05)", () => {
   });
 
   it("getAdoptionRate GET /ai-suggestion/adoption 返回采纳率", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(resMock({
-      total: 10, accepted: 4, rejected: 3, pending: 3, rate: 0.4,
-    }));
+    const fetchMock = vi.fn().mockResolvedValue(
+      resMock({
+        total: 10,
+        accepted: 4,
+        rejected: 3,
+        pending: 3,
+        rate: 0.4,
+      }),
+    );
     vi.stubGlobal("fetch", fetchMock);
     const r = await getAdoptionRate(1);
     expect(r.total).toBe(10);
@@ -247,7 +382,10 @@ describe("api AI suggestion (L-05)", () => {
     expect(r.pending).toBe(3);
     expect(r.rate).toBe(0.4);
     // 切片51：GET 请求统一加 credentials: "include"
-    expect(fetchMock).toHaveBeenCalledWith("/api/projects/1/ai-suggestion/adoption", expect.objectContaining({ credentials: "include" }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/1/ai-suggestion/adoption",
+      expect.objectContaining({ credentials: "include" }),
+    );
   });
 });
 
@@ -266,12 +404,24 @@ describe("api cut/cross-project paste", () => {
   it("pasteClipCrossProject POST /clips/paste 带 target_project_id + quick_hash", async () => {
     const fetchMock = vi.fn().mockResolvedValue(resMock({ clips: [] }));
     vi.stubGlobal("fetch", fetchMock);
-    await pasteClipCrossProject(5, { target_project_id: 1, quick_hash: "abc", in_frame: 0, out_frame: 0, after_clip_id: 10 });
+    await pasteClipCrossProject(5, {
+      target_project_id: 1,
+      quick_hash: "abc",
+      in_frame: 0,
+      out_frame: 0,
+      after_clip_id: 10,
+    });
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/projects/5/clips/paste",
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ target_project_id: 1, quick_hash: "abc", in_frame: 0, out_frame: 0, after_clip_id: 10 }),
+        body: JSON.stringify({
+          target_project_id: 1,
+          quick_hash: "abc",
+          in_frame: 0,
+          out_frame: 0,
+          after_clip_id: 10,
+        }),
       }),
     );
   });
@@ -301,21 +451,33 @@ describe("api connectProgress 指数退避 (P1-D)", () => {
     // mock setTimeout：捕获 delay 参数但不自动执行，便于断言退避序列并手动推进重连
     // 返回递增的非零 timer ID，模拟真实 setTimeout 行为，使 cleanup 的 if(reconnectTimer) 为真
     let timerId = 1;
-    setTimeoutSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation((handler: TimerHandler, timeout?: number, ..._args: any[]) => {
-      // TimerHandler 可能是 string，仅在 function 时记录 cb 以便手动推进重连
-      const cb = (typeof handler === "function" ? handler : (() => {})) as () => void;
-      timeoutCalls.push({ cb, delay: timeout ?? 0 });
-      return timerId++ as unknown as ReturnType<typeof setTimeout>;
-    });
-    vi.stubGlobal("WebSocket", class {
-      url = "";
-      onopen: (() => void) | null = null;
-      onclose: (() => void) | null = null;
-      onerror: (() => void) | null = null;
-      onmessage: ((e: { data: string }) => void) | null = null;
-      constructor(url: string) { this.url = url; instances.push(this as unknown as FakeWS); }
-      close() {}
-    });
+    setTimeoutSpy = vi
+      .spyOn(globalThis, "setTimeout")
+      .mockImplementation(
+        (handler: TimerHandler, timeout?: number, ..._args: any[]) => {
+          // TimerHandler 可能是 string，仅在 function 时记录 cb 以便手动推进重连
+          const cb = (
+            typeof handler === "function" ? handler : () => {}
+          ) as () => void;
+          timeoutCalls.push({ cb, delay: timeout ?? 0 });
+          return timerId++ as unknown as ReturnType<typeof setTimeout>;
+        },
+      );
+    vi.stubGlobal(
+      "WebSocket",
+      class {
+        url = "";
+        onopen: (() => void) | null = null;
+        onclose: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        onmessage: ((e: { data: string }) => void) | null = null;
+        constructor(url: string) {
+          this.url = url;
+          instances.push(this as unknown as FakeWS);
+        }
+        close() {}
+      },
+    );
   });
 
   afterEach(() => {
@@ -385,7 +547,9 @@ describe("api connectProgress 指数退避 (P1-D)", () => {
       instances[i].onclose!();
       expect(timeoutCalls.length).toBe(i + 1);
       // 退避延迟：前几次指数增长，2^5 起被钳制到 30000 上限
-      expect(timeoutCalls[i].delay).toBe(Math.min(1000 * Math.pow(2, i), 30000));
+      expect(timeoutCalls[i].delay).toBe(
+        Math.min(1000 * Math.pow(2, i), 30000),
+      );
       if (i < 9) {
         timeoutCalls[i].cb();
         expect(instances.length).toBe(i + 2);
@@ -400,7 +564,11 @@ describe("api connectProgress 指数退避 (P1-D)", () => {
 
     // 切片84：达到 MAX_RETRY 时输出诊断 warn（不含 pid/source_id）
     // 切片85 P2-5：加强断言强度 toHaveBeenCalledTimes(1)（验证恰好 1 次，而非至少 1 次）
-    expect(warnSpy).toHaveBeenCalledWith("WS reconnect gave up after", 10, "attempts; page refresh required");
+    expect(warnSpy).toHaveBeenCalledWith(
+      "WS reconnect gave up after",
+      10,
+      "attempts; page refresh required",
+    );
     expect(warnSpy).toHaveBeenCalledTimes(1);
     warnSpy.mockRestore();
 
@@ -453,7 +621,17 @@ describe("api openProject/closeProject/relinkSource (F-06/F-07)", () => {
 
   it("F-06: openProject 409 冲突时返回 holder", async () => {
     // 409 响应：resMock 的 ok=false，body 含 holder
-    const fetchMock = vi.fn().mockResolvedValue(resMock({ error: "project is already being edited by another session", holder: "session-abc" }, false));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        resMock(
+          {
+            error: "project is already being edited by another session",
+            holder: "session-abc",
+          },
+          false,
+        ),
+      );
     vi.stubGlobal("fetch", fetchMock);
     const r = await openProject(1);
     // holder 字段应被解析返回
@@ -491,31 +669,55 @@ describe("api openProject/closeProject/relinkSource (F-06/F-07)", () => {
 describe("api storage (P0-2)", () => {
   it("deleteOrphanSource 调用 DELETE /projects/:pid/orphans/:sid 且返回 {ok:true}", async () => {
     // P1-8 v3.7 R3: deleteOrphanSource 改用 j() 解析，mock 需提供 text() 方法
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => JSON.stringify({ ok: true }), json: async () => ({ ok: true }) });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ ok: true }),
+        json: async () => ({ ok: true }),
+      });
     vi.stubGlobal("fetch", fetchMock);
     const r = await deleteOrphanSource(1, 5);
     expect(r).toEqual({ ok: true });
     // 切片51：DELETE 统一加 credentials: "include"
-    expect(fetchMock).toHaveBeenCalledWith("/api/projects/1/orphans/5", expect.objectContaining({ method: "DELETE" }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/1/orphans/5",
+      expect.objectContaining({ method: "DELETE" }),
+    );
   });
 
   it("deleteOrphanSource 409 错误保留结构化 HTTP 状态", async () => {
     // 409 响应：ok=false, status=409；j() 解析后端 {"error":"..."}，无 error 时回退到 "HTTP 409"
-    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 409, text: async () => JSON.stringify({}), json: async () => ({}) });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue({
+        ok: false,
+        status: 409,
+        text: async () => JSON.stringify({}),
+        json: async () => ({}),
+      });
     vi.stubGlobal("fetch", fetchMock);
-    const error = await deleteOrphanSource(1, 5).catch((caught: unknown) => caught);
+    const error = await deleteOrphanSource(1, 5).catch(
+      (caught: unknown) => caught,
+    );
     expect(error).toMatchObject({ status: 409 });
   });
 
   it("getStorage(pid?) 返回 {free_ratio, low, orphans?}", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(resMock({ free_ratio: 0.5, low: false, orphans: [] }));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(resMock({ free_ratio: 0.5, low: false, orphans: [] }));
     vi.stubGlobal("fetch", fetchMock);
     const r = await getStorage(1);
     expect(r.free_ratio).toBe(0.5);
     expect(r.low).toBe(false);
     expect(r.orphans).toEqual([]);
     // 切片51：GET 请求统一加 credentials: "include"
-    expect(fetchMock).toHaveBeenCalledWith("/api/storage?project_id=1", expect.objectContaining({ credentials: "include" }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/storage?project_id=1",
+      expect.objectContaining({ credentials: "include" }),
+    );
   });
 });
 
@@ -523,6 +725,20 @@ describe("api storage (P0-2)", () => {
 // 切片51：apiBase 注入 + credentials + URL helper（11 个新测试）
 // ============================================================================
 describe("api apiBase 注入 (切片51)", () => {
+  it("isApiBaseConfigured 区分空 base 与已配置 base", () => {
+    expect(isApiBaseConfigured()).toBe(false);
+    setApiBase("https://127.0.0.1");
+    expect(isApiBaseConfigured()).toBe(true);
+  });
+
+  it("normalizeApiBase 原生只接受 HTTPS，PWA 仍接受 HTTP", () => {
+    expect(normalizeApiBase("http://x.com", true)).toBeNull();
+    expect(normalizeApiBase("https://x.com:8443/", true)).toBe(
+      "https://x.com:8443",
+    );
+    expect(normalizeApiBase("http://x.com", false)).toBe("http://x.com");
+  });
+
   it("setApiBase 修改后 fetch 使用新 base URL", async () => {
     setApiBase("http://x.com");
     const fetchMock = vi.fn().mockResolvedValue(resMock({ projects: [] }));
@@ -600,9 +816,11 @@ describe("api apiBase 注入 (切片51)", () => {
 
   it("initApiBaseFromStorage localStorage 抛异常时静默降级不抛错", () => {
     // 模拟 Safari 私密浏览模式 localStorage 被禁用
-    const spy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
-      throw new Error("localStorage disabled");
-    });
+    const spy = vi
+      .spyOn(Storage.prototype, "getItem")
+      .mockImplementation(() => {
+        throw new Error("localStorage disabled");
+      });
     expect(() => initApiBaseFromStorage()).not.toThrow();
     spy.mockRestore();
   });
@@ -677,15 +895,21 @@ describe("api connectProgress WS URL (切片51)", () => {
   beforeEach(() => {
     _resetApiBaseForTest();
     instances = [];
-    vi.stubGlobal("WebSocket", class {
-      url = "";
-      onopen: (() => void) | null = null;
-      onclose: (() => void) | null = null;
-      onerror: (() => void) | null = null;
-      onmessage: ((e: { data: string }) => void) | null = null;
-      constructor(url: string) { this.url = url; instances.push(this as unknown as FakeWS); }
-      close() {}
-    });
+    vi.stubGlobal(
+      "WebSocket",
+      class {
+        url = "";
+        onopen: (() => void) | null = null;
+        onclose: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        onmessage: ((e: { data: string }) => void) | null = null;
+        constructor(url: string) {
+          this.url = url;
+          instances.push(this as unknown as FakeWS);
+        }
+        close() {}
+      },
+    );
   });
 
   afterEach(() => {
@@ -743,20 +967,23 @@ describe("uploadSource (审核 P0 测试修复)", () => {
   let lastXhr: XHRInstance;
 
   function installXHRMock() {
-    vi.stubGlobal("XMLHttpRequest", class {
-      withCredentials = false;
-      upload = { onprogress: null as ((e: ProgressEvent) => void) | null };
-      status = 0;
-      responseText = "";
-      open = vi.fn();
-      send = vi.fn();
-      setRequestHeader = vi.fn();
-      onload: (() => void) | null = null;
-      onerror: (() => void) | null = null;
-      constructor() {
-        lastXhr = this as unknown as XHRInstance;
-      }
-    });
+    vi.stubGlobal(
+      "XMLHttpRequest",
+      class {
+        withCredentials = false;
+        upload = { onprogress: null as ((e: ProgressEvent) => void) | null };
+        status = 0;
+        responseText = "";
+        open = vi.fn();
+        send = vi.fn();
+        setRequestHeader = vi.fn();
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        constructor() {
+          lastXhr = this as unknown as XHRInstance;
+        }
+      },
+    );
   }
 
   beforeEach(() => {
@@ -769,11 +996,20 @@ describe("uploadSource (审核 P0 测试修复)", () => {
     const promise = uploadSource(1, new File(["x"], "v.mp4"));
 
     expect(lastXhr.withCredentials).toBe(true); // 关键断言
-    expect(lastXhr.open).toHaveBeenCalledWith("POST", "/api/projects/1/sources/upload");
+    expect(lastXhr.open).toHaveBeenCalledWith(
+      "POST",
+      "/api/projects/1/sources/upload",
+    );
 
     // 模拟成功响应
     lastXhr.status = 200;
-    lastXhr.responseText = JSON.stringify({ id: 5, status: "ready", proxy_path: "p", duration_sec: 1, path: "x" });
+    lastXhr.responseText = JSON.stringify({
+      id: 5,
+      status: "ready",
+      proxy_path: "p",
+      duration_sec: 1,
+      path: "x",
+    });
     lastXhr.onload?.();
 
     const result = await promise;
@@ -787,11 +1023,21 @@ describe("uploadSource (审核 P0 测试修复)", () => {
     const promise = uploadSource(1, new File(["x"], "v.mp4"), onProgress);
 
     // 触发上传进度
-    lastXhr.upload.onprogress?.({ lengthComputable: true, loaded: 50, total: 100 } as ProgressEvent);
+    lastXhr.upload.onprogress?.({
+      lengthComputable: true,
+      loaded: 50,
+      total: 100,
+    } as ProgressEvent);
     expect(onProgress).toHaveBeenCalledWith(50);
 
     lastXhr.status = 200;
-    lastXhr.responseText = JSON.stringify({ id: 5, status: "ready", proxy_path: "p", duration_sec: 1, path: "x" });
+    lastXhr.responseText = JSON.stringify({
+      id: 5,
+      status: "ready",
+      proxy_path: "p",
+      duration_sec: 1,
+      path: "x",
+    });
     lastXhr.onload?.();
     await promise;
   });
@@ -811,10 +1057,19 @@ describe("uploadSource (审核 P0 测试修复)", () => {
     installXHRMock();
 
     const promise = uploadSource(1, new File(["x"], "v.mp4"));
-    expect(lastXhr.open).toHaveBeenCalledWith("POST", "http://x.com/api/projects/1/sources/upload");
+    expect(lastXhr.open).toHaveBeenCalledWith(
+      "POST",
+      "http://x.com/api/projects/1/sources/upload",
+    );
 
     lastXhr.status = 200;
-    lastXhr.responseText = JSON.stringify({ id: 5, status: "ready", proxy_path: "p", duration_sec: 1, path: "x" });
+    lastXhr.responseText = JSON.stringify({
+      id: 5,
+      status: "ready",
+      proxy_path: "p",
+      duration_sec: 1,
+      path: "x",
+    });
     lastXhr.onload?.();
     await promise;
   });
@@ -846,7 +1101,10 @@ describe("fetchWithTimeout (切片89a)", () => {
     const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
       return new Promise<Response>((_resolve, reject) => {
         init?.signal?.addEventListener("abort", () => {
-          const err = new DOMException("The operation timed out.", "TimeoutError");
+          const err = new DOMException(
+            "The operation timed out.",
+            "TimeoutError",
+          );
           reject(err);
         });
       });
@@ -854,7 +1112,9 @@ describe("fetchWithTimeout (切片89a)", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const promise = fetchWithTimeout("/api/test", {}, 1000);
-    const assertion = expect(promise).rejects.toMatchObject({ name: "TimeoutError" });
+    const assertion = expect(promise).rejects.toMatchObject({
+      name: "TimeoutError",
+    });
     await vi.advanceTimersByTimeAsync(1000);
     await assertion;
   });
@@ -867,7 +1127,10 @@ describe("fetchWithTimeout (切片89a)", () => {
     expect(body.ok).toBe(true);
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/test",
-      expect.objectContaining({ credentials: "include", signal: expect.any(AbortSignal) }),
+      expect.objectContaining({
+        credentials: "include",
+        signal: expect.any(AbortSignal),
+      }),
     );
   });
 
@@ -887,16 +1150,22 @@ describe("fetchWithTimeout (切片89a)", () => {
 
   it("generateAIPlan 使用 10s 超时", async () => {
     // v5.20 P2-Perf-1: POST 仅预创建记录，10s 超时足够（原 90s 是同步等 LLM）
-    const fetchMock = vi.fn().mockResolvedValue(resMock({ id: 1, status: "generating" }));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(resMock({ id: 1, status: "generating" }));
     vi.stubGlobal("fetch", fetchMock);
     await generateAIPlan(1);
-    const init = fetchMock.mock.calls[0][1] as RequestInit & { signal?: AbortSignal };
+    const init = fetchMock.mock.calls[0][1] as RequestInit & {
+      signal?: AbortSignal;
+    };
     expect(init.signal).toBeDefined();
     if (init.signal && "reason" in init.signal) {
       expect(init.credentials).toBe("include");
     }
     // 通过 spy AbortSignal.timeout 验证 10000ms 参数
-    const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockReturnValue(new AbortController().signal);
+    const timeoutSpy = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(new AbortController().signal);
     await generateAIPlan(1);
     expect(timeoutSpy).toHaveBeenCalledWith(10000);
     timeoutSpy.mockRestore();
@@ -920,9 +1189,15 @@ describe("fetchWithTimeout (切片89a)", () => {
 // ============================================================================
 describe("api cleanupStorage 超时对齐 (v5.11.1 P1-FE-1)", () => {
   it("cleanupStorage 默认调用使用 130000ms 超时（避免与后端 120s 边界竞态）", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(resMock({ ok: true, deleted_files: 0, freed_bytes: 0 }));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        resMock({ ok: true, deleted_files: 0, freed_bytes: 0 }),
+      );
     vi.stubGlobal("fetch", fetchMock);
-    const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockReturnValue(new AbortController().signal);
+    const timeoutSpy = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(new AbortController().signal);
 
     await cleanupStorage();
 
@@ -938,9 +1213,15 @@ describe("api cleanupStorage 超时对齐 (v5.11.1 P1-FE-1)", () => {
   });
 
   it("cleanupStorage 带 targetGB 时传递 target_gb 字段且仍使用 130000ms 超时", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(resMock({ ok: true, deleted_files: 5, freed_bytes: 1000 }));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        resMock({ ok: true, deleted_files: 5, freed_bytes: 1000 }),
+      );
     vi.stubGlobal("fetch", fetchMock);
-    const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockReturnValue(new AbortController().signal);
+    const timeoutSpy = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(new AbortController().signal);
 
     await cleanupStorage(50);
 

@@ -205,6 +205,108 @@ func TestRelinkSource(t *testing.T) {
 	}
 }
 
+// TestSourceContentHashRoundTrip 验证完整内容指纹贯通 source 的更新、查询、重链副本。
+func TestSourceContentHashRoundTrip(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	p2, _ := s.CreateProject("P2")
+	src, _ := s.CreateSource(p.ID, "/f/source.mp4")
+	want := SourceMeta{QuickHash: "quick", ContentHash: "sha256-full", Status: "ready"}
+	if err := s.UpdateSourceMeta(src.ID, want); err != nil {
+		t.Fatalf("UpdateSourceMeta: %v", err)
+	}
+	got, err := s.GetSource(src.ID)
+	if err != nil {
+		t.Fatalf("GetSource: %v", err)
+	}
+	if got.ContentHash != want.ContentHash {
+		t.Fatalf("GetSource content hash = %q, want %q", got.ContentHash, want.ContentHash)
+	}
+	list, err := s.ListSources(p.ID)
+	if err != nil || len(list) != 1 || list[0].ContentHash != want.ContentHash {
+		t.Fatalf("ListSources content hash = %+v, err=%v", list, err)
+	}
+	found, err := s.FindSourceByHash(p.ID, want.QuickHash)
+	if err != nil || found == nil || found.ContentHash != want.ContentHash {
+		t.Fatalf("FindSourceByHash content hash = %+v, err=%v", found, err)
+	}
+	dupID, err := s.DuplicateSourceToProject(src.ID, p2.ID)
+	if err != nil {
+		t.Fatalf("DuplicateSourceToProject: %v", err)
+	}
+	dup, err := s.GetSource(dupID)
+	if err != nil || dup.ContentHash != want.ContentHash {
+		t.Fatalf("duplicated content hash = %+v, err=%v", dup, err)
+	}
+}
+
+// TestSourceMetaCAS 仅允许仍指向预期路径和完整 hash 的重链任务提交元数据。
+func TestSourceMetaCAS(t *testing.T) {
+	s := newTestStore(t)
+	src, err := s.CreateSource(1, "/f/a.mp4")
+	if err != nil {
+		t.Fatalf("CreateSource: %v", err)
+	}
+	if err := s.RelinkSource(src.ID, "/f/a.mp4", SourceMeta{ContentHash: "hash-a", Status: "pending"}); err != nil {
+		t.Fatalf("RelinkSource: %v", err)
+	}
+	want := SourceMeta{ContentHash: "hash-a", Proxy720: "/data/proxy/a.mp4", Status: "ready"}
+	updated, err := s.UpdateSourceMetaIfCurrent(src.ID, "/f/a.mp4", "hash-a", want)
+	if err != nil || !updated {
+		t.Fatalf("matching CAS update = %v, err=%v", updated, err)
+	}
+	updated, err = s.UpdateSourceMetaIfCurrent(src.ID, "/f/a.mp4", "stale-hash", SourceMeta{ContentHash: "stale-hash", Status: "ready"})
+	if err != nil {
+		t.Fatalf("stale CAS update error: %v", err)
+	}
+	if updated {
+		t.Fatal("stale CAS update must not modify source")
+	}
+}
+
+// TestDeleteSourceIfUnreferenced 验证引用检查与删除在同一 SQL 语句内完成。
+func TestDeleteSourceIfUnreferenced(t *testing.T) {
+	s := newTestStore(t)
+	orphan, err := s.CreateSource(1, "/f/orphan.mp4")
+	if err != nil {
+		t.Fatalf("CreateSource orphan: %v", err)
+	}
+	deleted, err := s.DeleteSourceIfUnreferenced(orphan.ID)
+	if err != nil || !deleted {
+		t.Fatalf("orphan delete = %v, err=%v", deleted, err)
+	}
+	referenced, err := s.CreateSource(1, "/f/referenced.mp4")
+	if err != nil {
+		t.Fatalf("CreateSource referenced: %v", err)
+	}
+	if _, err := s.AppendClip(1, referenced.ID, 0, 30); err != nil {
+		t.Fatalf("AppendClip: %v", err)
+	}
+	deleted, err = s.DeleteSourceIfUnreferenced(referenced.ID)
+	if err != nil {
+		t.Fatalf("referenced delete error: %v", err)
+	}
+	if deleted {
+		t.Fatal("referenced source must not be deleted")
+	}
+}
+
+// TestCreateSourceWithQuickHash 验证请求阶段可以原子写入快速指纹，供并发导入去重索引使用。
+func TestCreateSourceWithQuickHash(t *testing.T) {
+	s := newTestStore(t)
+	src, err := s.CreateSourceWithQuickHash(1, "/f/quick.mp4", "quick-hash")
+	if err != nil {
+		t.Fatalf("CreateSourceWithQuickHash: %v", err)
+	}
+	got, err := s.GetSource(src.ID)
+	if err != nil {
+		t.Fatalf("GetSource: %v", err)
+	}
+	if got.QuickHash != "quick-hash" {
+		t.Fatalf("quick hash = %q, want quick-hash", got.QuickHash)
+	}
+}
+
 func TestProjectCreateAndList(t *testing.T) {
 	s := newTestStore(t)
 	p, err := s.CreateProject("My Project")
@@ -647,6 +749,57 @@ func TestSourceWaveformPathPersist(t *testing.T) {
 	if found == nil || found.WaveformPath != wp {
 		t.Fatalf("FindSourceByHash WaveformPath 应为 %q, got %+v", wp, found)
 	}
+}
+
+// frame_count/file_size 应随 source 元数据写入，并在常用查询与复制/重链路径中保留。
+func TestSourceFrameCountAndFileSizePersist(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/1.mp4")
+	m := SourceMeta{
+		QuickHash: "frames-hash", Codec: "h264", Width: 1920, Height: 1080, Fps: 30,
+		DurationSec: 10, FrameCount: 300, FileSize: 12_300_000, Status: "ready",
+	}
+	if err := s.UpdateSourceMeta(src.ID, m); err != nil {
+		t.Fatalf("update source metadata: %v", err)
+	}
+	assertMeta := func(label string, got *Source, expected SourceMeta) {
+		t.Helper()
+		if got == nil || got.FrameCount != expected.FrameCount || got.FileSize != expected.FileSize {
+			t.Fatalf("%s metadata: want frame_count=%d file_size=%d, got %+v", label, expected.FrameCount, expected.FileSize, got)
+		}
+	}
+	got, _ := s.GetSource(src.ID)
+	assertMeta("get", got, m)
+	list, _ := s.ListSources(p.ID)
+	if len(list) != 1 {
+		t.Fatalf("list source count: got %d", len(list))
+	}
+	assertMeta("list", &list[0], m)
+	found, _ := s.FindSourceByHash(p.ID, m.QuickHash)
+	assertMeta("find", found, m)
+	orphans, _ := s.OrphanSources(p.ID)
+	if len(orphans) != 1 {
+		t.Fatalf("orphan source count: got %d", len(orphans))
+	}
+	assertMeta("orphan", &orphans[0], m)
+
+	p2, _ := s.CreateProject("P2")
+	dupID, err := s.DuplicateSourceToProject(src.ID, p2.ID)
+	if err != nil {
+		t.Fatalf("duplicate source: %v", err)
+	}
+	dup, _ := s.GetSource(dupID)
+	assertMeta("duplicate", dup, m)
+
+	relinkMeta := m
+	relinkMeta.FrameCount = 301
+	relinkMeta.FileSize = 12_400_000
+	if err := s.RelinkSource(src.ID, "/f/new.mp4", relinkMeta); err != nil {
+		t.Fatalf("relink source: %v", err)
+	}
+	got, _ = s.GetSource(src.ID)
+	assertMeta("relink", got, relinkMeta)
 }
 
 // 关键帧 CRUD (L-20)

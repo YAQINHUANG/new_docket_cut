@@ -58,9 +58,18 @@ type Deps struct {
 	LLMClient     llm.Client // LLM 客户端，nil 时 generate 返回 503 (L-06)
 	// ProbeFn 用于测试时注入 mock probe 函数（替换 media.Probe），nil 时使用 media.Probe (Task 4.2 Step 2)
 	ProbeFn func(ctx context.Context, ffprobe, in string) (media.Meta, error)
+	// RelinkSourceFn 用于测试注入重链数据库更新，nil 时调用 Store.RelinkSource。
+	// 生产路径保持单次 Store 更新，测试可验证数据库失败时旧文件仍被保留。
+	RelinkSourceFn func(id int64, newPath string, meta store.SourceMeta) error
 	// RunExportFn v5.21 TC-3: 用于测试时注入 mock ffmpeg 执行函数（替换 runFFmpegWithProgress），
 	// nil 时使用 runFFmpegWithProgress。允许端到端测试在不依赖真实 ffmpeg 的前提下验证 retry_count 递增路径。
 	RunExportFn func(ctx context.Context, pid, eid int64, args []string, totalSec float64, cancelCh chan struct{}) error
+	// ContentHashFn 用于测试注入完整内容 hash；nil 时使用 media.ContentHash。
+	ContentHashFn func(path string) (string, error)
+	// ContentHashFileFn 用于测试注入已打开句柄的完整 hash；nil 时使用 media.ContentHashFile。
+	ContentHashFileFn func(file *os.File) (string, error)
+	// ScheduleImportFn 用于测试注入导入调度，生产环境为 nil 时使用 Jobs/后台 goroutine。
+	ScheduleImportFn func(srcID int64, run func())
 	// CORSAllowedOrigins v1.5 新增：CORS 允许的 origin 列表，空=不启用 CORS（保持 PWA 同源行为）。
 	CORSAllowedOrigins []string
 	// CookieSameSite v1.5 新增：Cookie SameSite 策略 lax|none|strict，空=lax（保持 PWA 同源行为）。
@@ -77,7 +86,7 @@ type Deps struct {
 	DiskAlertThresholdBytes int64
 	// ExternalStorageDirs v5.12.1 新增：外部存储目录白名单（绝对路径）。
 	// serveFile/stripHandler/waveformHandler 读取转移后的文件时，pathInAllowedDirs 同时校验
-	// DataDir 与 ExternalStorageDirs。空列表=仅允许 DataDir（向后兼容）。
+	// DataDir 与 ExternalStorageDirs；空列表仍仅允许读取 DataDir，存储转移接口会拒绝未配置白名单的写入请求。
 	ExternalStorageDirs []string
 }
 
@@ -136,9 +145,15 @@ type server struct {
 	// transferMu v5.12.1 P1-be-2 修复：转移操作互斥锁，防止并发转移冲突（与 cleanupMu 模式一致）。
 	// TryLock 失败时返回 409 + skipped:true，避免长时间阻塞用户请求。
 	transferMu sync.Mutex
+	// relinkMu v5.39 P2：串行化共享代理的 Count→DB 更新→清理临界区，
+	// 避免两个并发重链分别判断旧产物无人引用后交叉删除。
+	relinkMu sync.Mutex
 	// quotaCheckMu v5.12.1 P1-be-2 修复：配额校验互斥锁，串行化 checkQuotaExceeded 调用缩小 TOCTOU 窗口。
 	// 并发写操作（如同时导入两个源）可能同时通过校验，导致双倍写入超配额；加锁后串行化检查。
 	quotaCheckMu sync.Mutex
+	// quotaReservedBytes 记录正在写入 staging 的源文件预留字节；由 quotaCheckMu 保护，
+	// 避免多个导入在“检查通过→复制”窗口内共同突破 storage_quota_gb。
+	quotaReservedBytes int64
 	// transferCancelCh + transferCancelMu v5.13 P2-5: 转移任务取消机制。
 	// storageTransferHandler 进入时（持有 transferMu 后）创建新 channel 并存到 transferCancelCh；
 	// storageTransferCancelHandler 调用 close(transferCancelCh) 发出取消信号；
@@ -156,6 +171,36 @@ type server struct {
 	exportMu        sync.Mutex
 	exportCancelChs map[int64]chan struct{}
 	exportCmds      map[int64]*exec.Cmd
+	// contentHashMu/contentHashSem 限制异步导入请求基线 hash 的并发，避免批量导入一次性把 NAS 读满。
+	contentHashMu  sync.Mutex
+	contentHashSem chan struct{}
+}
+
+type importContentHashResult struct {
+	hash string
+	err  error
+}
+
+func (s *server) contentHash(path string) (string, error) {
+	return s.contentHashContext(context.Background(), path)
+}
+
+func (s *server) contentHashFile(file *os.File) (string, error) {
+	return s.contentHashFileContext(context.Background(), file)
+}
+
+func (s *server) contentHashFileContext(ctx context.Context, file *os.File) (string, error) {
+	if s.d.ContentHashFileFn != nil {
+		return s.d.ContentHashFileFn(file)
+	}
+	return media.ContentHashFileContext(ctx, file)
+}
+
+func (s *server) contentHashContext(ctx context.Context, path string) (string, error) {
+	if s.d.ContentHashFn != nil {
+		return s.d.ContentHashFn(path)
+	}
+	return media.ContentHashContext(ctx, path)
 }
 
 // loginFailInfo 记录单用户名的登录失败状态 (F14 安全)。
@@ -485,6 +530,10 @@ func (s *server) scheduleImport(srcID int64, run func()) {
 		defer s.importWG.Done()
 		run()
 	}
+	if s.d.ScheduleImportFn != nil {
+		s.d.ScheduleImportFn(srcID, wrapped)
+		return
+	}
 	if s.d.Jobs != nil {
 		if s.d.Jobs.TrySubmit(jobs.Job{ID: srcID, Kind: "import"}, wrapped) {
 			return
@@ -500,7 +549,8 @@ func (s *server) WaitImports() {
 }
 
 // WaitImportsTimeout 同 WaitImports，但超过 d 后打日志并返回，避免 ffmpeg 无视取消时关停永久挂起 (v5.4 P1-JOB-1)。
-func (s *server) WaitImportsTimeout(d time.Duration) {
+// 返回值表示是否在超时前全部完成；调用方若为 false，不应关闭仍可能被后台任务使用的 Store。
+func (s *server) WaitImportsTimeout(d time.Duration) bool {
 	done := make(chan struct{})
 	go func() {
 		s.importWG.Wait()
@@ -508,8 +558,10 @@ func (s *server) WaitImportsTimeout(d time.Duration) {
 	}()
 	select {
 	case <-done:
+		return true
 	case <-time.After(d):
-		log.Printf("WaitImportsTimeout: timed out after %v, proceeding to close store", d)
+		log.Printf("WaitImportsTimeout: timed out after %v; caller must keep shared resources open", d)
+		return false
 	}
 }
 
@@ -529,7 +581,8 @@ func (s *server) WaitBackground() {
 
 // WaitBackgroundTimeout 同 WaitBackground，带超时兜底 (v5.4 P1-JOB-1)。
 // v5.21 CORR-8: 内部并行 wait bgWG + aiPlanWg，确保 AI 计划 goroutine 也被等待。
-func (s *server) WaitBackgroundTimeout(d time.Duration) {
+// 返回值表示是否在超时前全部完成；调用方若为 false，不应关闭仍可能被后台任务使用的 Store。
+func (s *server) WaitBackgroundTimeout(d time.Duration) bool {
 	done := make(chan struct{})
 	go func() {
 		// 并行等待两个 WaitGroup（任一未完成都阻塞）
@@ -542,8 +595,10 @@ func (s *server) WaitBackgroundTimeout(d time.Duration) {
 	}()
 	select {
 	case <-done:
+		return true
 	case <-time.After(d):
-		log.Printf("WaitBackgroundTimeout: timed out after %v, proceeding to close store", d)
+		log.Printf("WaitBackgroundTimeout: timed out after %v; caller must keep shared resources open", d)
+		return false
 	}
 }
 
@@ -776,24 +831,47 @@ func (s *server) importSource(c *gin.Context) {
 		c.JSON(http.StatusInsufficientStorage, gin.H{"error": "存储配额已超限，请手动清理或调整 storage_quota_gb 配置"})
 		return
 	}
-	// dedup via quick_hash
-	hash, err := media.QuickHash(body.Path)
+	// 先通过 pathAllowed + openImportInput 固定受控文件句柄，再在句柄上计算 quick_hash；
+	// 不把可被符号链接替换的原始路径直接交给 QuickHash。
+	input, inputErr := s.openImportInput(body.Path)
+	if inputErr != nil {
+		log.Printf("importSource: open input failed stage=request")
+		c.JSON(http.StatusBadRequest, gin.H{"error": "source unavailable"})
+		return
+	}
+	// QuickHash 只用于候选去重；失败时跳过去重。完整 ContentHash 在后台计算，
+	// 不把大文件/NAS 读取放在 HTTP 请求线程。
+	hash, err := media.QuickHashFile(input.file)
 	if err == nil && hash != "" {
 		// 检查 DB 错误，避免锁超时/磁盘 I/O 错误时 existing 为 nil 导致重复创建 source (P2-3)
 		existing, ferr := s.d.Store.FindSourceByHash(pid, hash)
 		if ferr != nil {
 			log.Printf("importSource: dedup check failed for %s: %v", body.Path, ferr)
-		} else if existing != nil {
-			c.JSON(http.StatusOK, existing)
+		} else if existing != nil && existing.Status == "ready" {
+			src, createErr := s.d.Store.CreateSourceWithQuickHash(pid, body.Path, hash)
+			if createErr != nil {
+				input.close()
+				c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", createErr)})
+				return
+			}
+			// QuickHash 只定位候选；内容相同的临时 source 仍在后台 staging 后删除。
+			s.startImportContentHash(input)
+			s.scheduleImport(src.ID, func() { s.processQuickHashCandidate(src, existing, input, pid) })
+			c.JSON(http.StatusAccepted, src)
 			return
 		}
 	}
-	src, err := s.d.Store.CreateSource(pid, body.Path)
+	// 请求阶段已打开并固定输入文件句柄；完整 hash 在后台作为内容基线，
+	// 完整 staging 复制延后到后台。
+	// 后台 staging 再次校验基线，避免同 inode 原地改写且恢复 mtime 时放行变更内容。
+	src, err := s.d.Store.CreateSourceWithQuickHash(pid, body.Path, hash)
 	if err != nil {
+		input.close()
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
-	s.scheduleImport(src.ID, func() { s.processImport(src, body.Path, hash, pid) })
+	s.startImportContentHash(input)
+	s.scheduleImport(src.ID, func() { s.processQueuedImportFromHandle(src, input, pid) })
 	c.JSON(http.StatusAccepted, src)
 }
 
@@ -835,18 +913,30 @@ func (s *server) importBatchHandler(c *gin.Context) {
 			allowedPaths = append(allowedPaths, p)
 		}
 	}
-	type pathHash struct{ path, hash string }
+	type pathHash struct {
+		path, hash string
+		input      *importInput
+		openErr    error
+	}
 	hashes := make([]pathHash, len(allowedPaths))
 	g := new(errgroup.Group)
 	g.SetLimit(8)
 	for i, p := range allowedPaths {
 		i, p := i, p
 		g.Go(func() error {
-			hash, qerr := media.QuickHash(p)
-			if qerr != nil {
-				log.Printf("importBatch: quickhash failed for %s: %v", p, qerr)
+			input, openErr := s.openImportInput(p)
+			if input != nil {
+				hash, qerr := media.QuickHashFile(input.file)
+				if qerr != nil {
+					log.Printf("importBatch: quickhash failed for %s: %v", p, qerr)
+				}
+				// 批量请求不长期持有最多 100 个文件句柄；后台完整 hash 重新打开时
+				// 以 SameFile + size/mtime + ContentHash 做身份校验。
+				input.close()
+				hashes[i] = pathHash{path: p, hash: hash, input: input, openErr: openErr}
+				return nil
 			}
-			hashes[i] = pathHash{path: p, hash: hash}
+			hashes[i] = pathHash{path: p, input: input, openErr: openErr}
 			return nil
 		})
 	}
@@ -854,42 +944,664 @@ func (s *server) importBatchHandler(c *gin.Context) {
 
 	// DB 操作串行（FindSourceByHash + CreateSource）
 	var results []map[string]any
+	// 同一批次可能重复提交同一路径；quick_hash 命中 ready 源前，先按受控解析路径合并
+	// in-flight 请求，避免 pending 源尚未 ready 时重复排队转码。不同路径仍走完整 hash 校验。
+	batchInFlight := make(map[string]*store.Source)
+	// 先完成整批 source/result 绑定，再启动后台任务；否则候选快速完成并删除临时 source
+	// 时，后续重复路径可能复用已删除的 source ID。
+	var batchJobs []func()
+	defer func() {
+		for _, start := range batchJobs {
+			start()
+		}
+	}()
 	for _, ph := range hashes {
 		p, hash := ph.path, ph.hash
-		// QuickHash 文件读取错误不阻塞导入（hash 为空时跳过去重直接创建）。
+		if ph.openErr != nil || ph.input == nil {
+			if ph.input != nil {
+				ph.input.close()
+			}
+			log.Printf("importBatch: open input failed stage=request")
+			results = append(results, map[string]any{"path": p, "status": "error", "error": "source unavailable"})
+			continue
+		}
+		batchKey := filepath.Clean(ph.input.resolvedPath)
+		if batchKey != "." {
+			if queued := batchInFlight[batchKey]; queued != nil {
+				ph.input.close()
+				results = append(results, map[string]any{"id": queued.ID, "path": p, "status": "importing"})
+				continue
+			}
+		}
+		// QuickHash 文件读取错误不阻塞请求（hash 为空时跳过请求阶段去重直接创建）；异步准备阶段会对空 hash fail-closed。
 		// FindSourceByHash DB 错误记录日志但不阻塞（继续走创建流程，可能产生重复 source 记录） (P2-3)。
 		if hash != "" {
 			existing, ferr := s.d.Store.FindSourceByHash(pid, hash)
 			if ferr != nil {
 				log.Printf("importBatch: dedup check failed for %s: %v", p, ferr)
-			} else if existing != nil {
-				results = append(results, map[string]any{"id": existing.ID, "path": p, "status": "exists"})
+			} else if existing != nil && existing.Status == "ready" {
+				src, err := s.d.Store.CreateSourceWithQuickHash(pid, p, hash)
+				if err != nil {
+					ph.input.close()
+					log.Printf("importBatch: create source failed for %s: %v", p, err)
+					results = append(results, map[string]any{"path": p, "status": "error", "error": "create failed"})
+					continue
+				}
+				queuedSource, queuedInput, candidate := src, ph.input, existing
+				if batchKey != "." {
+					batchInFlight[batchKey] = queuedSource
+				}
+				scheduledSource, scheduledCandidate, scheduledInput := queuedSource, candidate, queuedInput
+				batchJobs = append(batchJobs, func() {
+					s.startImportContentHash(scheduledInput)
+					s.scheduleImport(scheduledSource.ID, func() {
+						s.processQuickHashCandidate(scheduledSource, scheduledCandidate, scheduledInput, pid)
+					})
+				})
+				results = append(results, map[string]any{"id": src.ID, "path": p, "status": "importing"})
 				continue
 			}
 		}
-		src, err := s.d.Store.CreateSource(pid, p)
+		src, err := s.d.Store.CreateSourceWithQuickHash(pid, p, hash)
 		if err != nil {
+			ph.input.close()
 			// CreateSource 失败记录日志并在 results 中追加错误项 (P2-3)。
 			// v4.6: 不回传 err.Error()（可能含内部路径/SQL），仅返回通用文案。
 			log.Printf("importBatch: create source failed for %s: %v", p, err)
 			results = append(results, map[string]any{"path": p, "status": "error", "error": "create failed"})
 			continue
 		}
-		s.scheduleImport(src.ID, func() { s.processImport(src, p, hash, pid) })
+		queuedSource, queuedInput := src, ph.input
+		if batchKey != "." {
+			batchInFlight[batchKey] = queuedSource
+		}
+		scheduledSource, scheduledInput := queuedSource, queuedInput
+		batchJobs = append(batchJobs, func() {
+			s.startImportContentHash(scheduledInput)
+			s.scheduleImport(scheduledSource.ID, func() {
+				s.processQueuedImportFromHandle(scheduledSource, scheduledInput, pid)
+			})
+		})
 		results = append(results, map[string]any{"id": src.ID, "path": p, "status": "importing"})
 	}
 	c.JSON(202, gin.H{"sources": results})
 }
 
+type importInput struct {
+	file                *os.File
+	resolvedPath        string
+	size                int64
+	modTime             time.Time
+	identity            os.FileInfo
+	expectedContentHash string
+	contentHashMu       sync.Mutex
+	contentHashOnce     sync.Once
+	contentHashReady    chan importContentHashResult
+	contentHashDone     bool
+	contentHashErr      error
+}
+
+func (in *importInput) close() {
+	if in == nil || in.file == nil {
+		return
+	}
+	_ = in.file.Close()
+	in.file = nil
+}
+
+// openImportInput 在 HTTP 202 前打开并固定输入文件句柄；完整副本复制延后到后台任务。
+func (s *server) openImportInput(path string) (*importInput, error) {
+	return s.openImportInputAtPath(path, true)
+}
+
+// openDataImportInput 打开服务端已保存的上传文件；上传路径由服务端生成并受 DataDir 约束。
+func (s *server) openDataImportInput(path string) (*importInput, error) {
+	if !s.pathInDataDir(path) {
+		return nil, errors.New("upload path is outside data directory")
+	}
+	return s.openImportInputAtPath(path, false)
+}
+
+func (s *server) openImportInputAtPath(path string, requireMediaRoot bool) (*importInput, error) {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("resolve source path: %w", err)
+	}
+	resolvedPath := resolveExistingPrefix(absPath)
+	if requireMediaRoot && !s.pathAllowed(resolvedPath) {
+		return nil, errors.New("source path is no longer under media_roots")
+	}
+	srcFile, err := os.Open(resolvedPath)
+	if err != nil {
+		return nil, fmt.Errorf("open source: %w", err)
+	}
+	srcInfo, err := srcFile.Stat()
+	if err != nil {
+		_ = srcFile.Close()
+		return nil, fmt.Errorf("stat source: %w", err)
+	}
+	if !srcInfo.Mode().IsRegular() {
+		_ = srcFile.Close()
+		return nil, errors.New("source is not a regular file")
+	}
+	return &importInput{file: srcFile, resolvedPath: resolvedPath, size: srcInfo.Size(), modTime: srcInfo.ModTime(), identity: srcInfo}, nil
+}
+
+const importContentHashConcurrency = 4
+
+var errQuotaReservationExceeded = errors.New("storage quota reservation exceeded")
+
+// acquireImportContentHashSlot 限制完整内容哈希的并发度。批量导入仍可在响应后并行排队，
+// 但最多只有固定数量的完整读取同时访问 NAS，避免一次请求把远端存储读满。
+func (s *server) acquireImportContentHashSlot(ctx context.Context) (func(), error) {
+	s.contentHashMu.Lock()
+	if s.contentHashSem == nil {
+		s.contentHashSem = make(chan struct{}, importContentHashConcurrency)
+	}
+	sem := s.contentHashSem
+	s.contentHashMu.Unlock()
+	select {
+	case sem <- struct{}{}:
+		return func() { <-sem }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// validateImportInputState 在完整 hash 前后校验请求阶段记录的文件身份，
+// 让路径替换、大小变化、mtime 变化等请求后变更 fail-closed。
+func validateImportInputState(input *importInput, srcFile *os.File) error {
+	if input == nil || srcFile == nil || input.resolvedPath == "" {
+		return errors.New("import input handle unavailable")
+	}
+	srcInfo, err := srcFile.Stat()
+	if err != nil {
+		return fmt.Errorf("stat source: %w", err)
+	}
+	pathInfo, err := os.Stat(input.resolvedPath)
+	if err != nil {
+		return fmt.Errorf("stat source path: %w", err)
+	}
+	if !srcInfo.Mode().IsRegular() || !os.SameFile(srcInfo, pathInfo) ||
+		(input.identity != nil && !os.SameFile(input.identity, srcInfo)) ||
+		srcInfo.Size() != input.size || !srcInfo.ModTime().Equal(input.modTime) {
+		return errors.New("source changed before content hash")
+	}
+	return nil
+}
+
+// computeImportContentHash 在受控句柄上计算请求基线 hash。普通导入复用已打开句柄，
+// 批量导入若已释放句柄则重新打开同一路径并重新校验身份；两种路径都不会把原始路径
+// 直接交给后续媒体处理。hash 前后都做状态检查，避免读期间的替换/截断被误接收。
+func (s *server) computeImportContentHash(input *importInput) (string, error) {
+	if input == nil {
+		return "", errors.New("import input unavailable")
+	}
+	hashCtx := context.Background()
+	if s.shutdownCtx != nil {
+		hashCtx = s.shutdownCtx
+	}
+	release, err := s.acquireImportContentHashSlot(hashCtx)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	srcFile := input.file
+	closeFile := false
+	if srcFile == nil {
+		var openErr error
+		srcFile, openErr = os.Open(input.resolvedPath)
+		if openErr != nil {
+			return "", fmt.Errorf("open source for content hash: %w", openErr)
+		}
+		closeFile = true
+	}
+	if closeFile {
+		defer srcFile.Close()
+	}
+	if err := validateImportInputState(input, srcFile); err != nil {
+		return "", err
+	}
+	hash, err := s.contentHashFileContext(hashCtx, srcFile)
+	if err != nil {
+		return "", fmt.Errorf("content hash: %w", err)
+	}
+	if hash == "" {
+		return "", errors.New("empty content hash")
+	}
+	if _, err := srcFile.Seek(0, io.SeekStart); err != nil {
+		return "", fmt.Errorf("rewind source after content hash: %w", err)
+	}
+	if err := validateImportInputState(input, srcFile); err != nil {
+		return "", errors.New("source changed during content hash")
+	}
+	return hash, nil
+}
+
+// startImportContentHash 启动一次异步请求基线 hash。它在 HTTP 202 前只创建 goroutine，
+// 不等待完整文件读取；worker 通过 awaitImportContentHash 取得结果后再进入 staging。
+func (s *server) startImportContentHash(input *importInput) {
+	if input == nil {
+		return
+	}
+	input.contentHashMu.Lock()
+	if input.expectedContentHash != "" || input.contentHashDone {
+		input.contentHashMu.Unlock()
+		return
+	}
+	input.contentHashMu.Unlock()
+	input.contentHashOnce.Do(func() {
+		ready := make(chan importContentHashResult, 1)
+		input.contentHashMu.Lock()
+		input.contentHashReady = ready
+		input.contentHashMu.Unlock()
+		s.importWG.Add(1)
+		go func() {
+			defer s.importWG.Done()
+			hash, err := s.computeImportContentHash(input)
+			input.contentHashMu.Lock()
+			input.contentHashDone = true
+			input.contentHashErr = err
+			if err == nil {
+				input.expectedContentHash = hash
+			}
+			input.contentHashMu.Unlock()
+			ready <- importContentHashResult{hash: hash, err: err}
+		}()
+	})
+}
+
+// awaitImportContentHash 等待异步基线 hash。兼容旧的直接 worker 调用：如果调用方
+// 没有预先启动 future，则在这里启动一次，而不是回退到请求线程同步读取。
+func (s *server) awaitImportContentHash(input *importInput) error {
+	if input == nil {
+		return errors.New("import input unavailable")
+	}
+	input.contentHashMu.Lock()
+	if input.expectedContentHash != "" || input.contentHashDone {
+		err := input.contentHashErr
+		input.contentHashMu.Unlock()
+		return err
+	}
+	ready := input.contentHashReady
+	input.contentHashMu.Unlock()
+	if ready == nil {
+		s.startImportContentHash(input)
+		input.contentHashMu.Lock()
+		ready = input.contentHashReady
+		input.contentHashMu.Unlock()
+	}
+	if ready == nil {
+		return errors.New("content hash future unavailable")
+	}
+	<-ready
+	input.contentHashMu.Lock()
+	err := input.contentHashErr
+	input.contentHashMu.Unlock()
+	return err
+}
+
+// processQueuedImport 在兼容旧调用的路径上校验请求阶段 hash；新导入使用句柄版本。
+func (s *server) processQueuedImport(src *store.Source, path, contentHash string, pid int64) {
+	inputPath, inputHash, cleanup, err := s.prepareImportInput(path, contentHash)
+	if err != nil {
+		log.Printf("processQueuedImport: prepare input failed src=%d stage=prepare_input", src.ID)
+		s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
+		s.pubProgress(pid, src.ID, "import", "failed")
+		return
+	}
+	defer cleanup()
+	s.processImportWithContentHash(src, inputPath, inputHash, contentHash, pid)
+}
+
+// processQueuedImportFromHandle 等待请求阶段启动的异步完整 hash，再建立 staging。
+func (s *server) processQueuedImportFromHandle(src *store.Source, input *importInput, pid int64) {
+	if err := s.awaitImportContentHash(input); err != nil {
+		input.close()
+		log.Printf("processQueuedImport: content hash failed src=%d stage=content_hash: %v", src.ID, err)
+		s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
+		s.pubProgress(pid, src.ID, "import", "failed")
+		return
+	}
+	inputPath, inputHash, contentHash, cleanup, err := s.snapshotImportInputFromHandle(input)
+	if err != nil {
+		log.Printf("processQueuedImport: prepare input failed src=%d stage=prepare_input", src.ID)
+		s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
+		s.pubProgress(pid, src.ID, "import", "failed")
+		return
+	}
+	defer cleanup()
+	s.processImportWithContentHash(src, inputPath, inputHash, contentHash, pid)
+}
+
+// processQuickHashCandidate 在后台完成候选源的完整 hash 校验。
+// 内容相同则删除本次请求创建的 pending source；碰撞或旧记录无 ContentHash 则继续正常导入。
+func (s *server) processQuickHashCandidate(src, candidate *store.Source, input *importInput, pid int64) {
+	if err := s.awaitImportContentHash(input); err != nil {
+		input.close()
+		log.Printf("processQuickHashCandidate: content hash failed src=%d stage=content_hash: %v", src.ID, err)
+		_ = s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
+		s.pubProgress(pid, src.ID, "import", "failed")
+		return
+	}
+	inputPath, inputHash, contentHash, cleanup, err := s.snapshotImportInputFromHandle(input)
+	if err != nil {
+		log.Printf("processQuickHashCandidate: prepare input failed src=%d stage=prepare_input", src.ID)
+		_ = s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
+		s.pubProgress(pid, src.ID, "import", "failed")
+		return
+	}
+	defer cleanup()
+	if candidate != nil && candidate.Status == "ready" && candidate.ContentHash != "" && candidate.ContentHash == contentHash {
+		currentCandidate, candidateErr := s.d.Store.GetSource(candidate.ID)
+		if candidateErr == nil && currentCandidate != nil && currentCandidate.Status == "ready" && currentCandidate.ContentHash == contentHash {
+			deleted, deleteErr := s.d.Store.DeleteSourceIfUnreferenced(src.ID)
+			if deleteErr != nil {
+				log.Printf("processQuickHashCandidate: duplicate delete failed src=%d: %v", src.ID, deleteErr)
+			} else if deleted {
+				s.pubProgress(pid, src.ID, "import", "exists")
+				return
+			}
+		}
+		log.Printf("processQuickHashCandidate: duplicate source %d retained after delete guard", src.ID)
+	}
+	s.processImportWithContentHash(src, inputPath, inputHash, contentHash, pid)
+}
+
+// prepareImportInput 将源文件复制到受控 staging，并校验完整内容 hash。
+// 该兼容入口保留给已有同步调用和回归测试；HTTP 导入不再在排队前读取完整文件。
+func (s *server) prepareImportInput(path, expectedContentHash string) (inputPath, inputHash string, cleanup func(), err error) {
+	cleanup = func() {}
+	if expectedContentHash == "" {
+		return "", "", cleanup, errors.New("source content hash unavailable before asynchronous import")
+	}
+	inputPath, inputHash, inputContentHash, cleanup, err := s.snapshotImportInputWithContentHash(path)
+	if err != nil {
+		return "", "", cleanup, err
+	}
+	if inputContentHash != expectedContentHash {
+		cleanup()
+		return "", "", func() {}, errors.New("source changed before asynchronous import")
+	}
+	return inputPath, inputHash, cleanup, nil
+}
+
+// snapshotImportInput 建立当前源文件的受控快照并返回快照 quick_hash。
+// relink 在同步探测阶段也使用该边界，避免先校验原始路径再把原始路径交给 ffprobe。
+func (s *server) snapshotImportInput(path string) (inputPath, inputHash string, cleanup func(), err error) {
+	inputPath, inputHash, _, cleanup, err = s.snapshotImportInputWithContentHash(path)
+	return inputPath, inputHash, cleanup, err
+}
+
+func (s *server) snapshotImportInputWithContentHash(path string) (inputPath, inputHash, contentHash string, cleanup func(), err error) {
+	input, err := s.openImportInput(path)
+	if err != nil {
+		return "", "", "", func() {}, err
+	}
+	return s.snapshotImportInputFromHandle(input)
+}
+
+// copyReaderWithContext 在读取已阻塞时仍能响应关停/取消：读取放到单独 goroutine，
+// 取消时关闭可关闭的源句柄。关闭是否能打断底层网络 Read 仍取决于操作系统/文件系统，
+// 真实 SMB/NAS 需现场测量；本 helper 只保证调用方不再等待下一块数据。
+func copyReaderWithContext(ctx context.Context, cancelCh <-chan struct{}, dst io.Writer, src io.Reader) (int64, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	type readResult struct {
+		buf      []byte
+		n        int
+		err      error
+		consumed chan struct{}
+	}
+	readResults := make(chan readResult)
+	stopReader := make(chan struct{})
+	readDone := make(chan struct{})
+	go func() {
+		defer close(readDone)
+		buf := make([]byte, 128*1024)
+		for {
+			n, readErr := src.Read(buf)
+			consumed := make(chan struct{})
+			select {
+			case readResults <- readResult{buf: buf, n: n, err: readErr, consumed: consumed}:
+			case <-stopReader:
+				return
+			}
+			select {
+			case <-consumed:
+			case <-stopReader:
+				return
+			}
+			if readErr != nil {
+				return
+			}
+		}
+	}()
+
+	closeSource := func() {
+		if closer, ok := src.(io.Closer); ok {
+			_ = closer.Close()
+		}
+	}
+	completed := false
+	defer func() {
+		// 目标写入失败或其他异常返回时，必须关闭源句柄，避免后台读取线程
+		// 继续占用普通文件/SMB 句柄；成功读完则由调用方保留原有所有权。
+		if !completed {
+			closeSource()
+		}
+		close(stopReader)
+	}()
+	cancellationErr := func() error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+		if cancelCh != nil {
+			select {
+			case <-cancelCh:
+				return context.Canceled
+			default:
+			}
+		}
+		return nil
+	}
+
+	var written int64
+	for {
+		if err := cancellationErr(); err != nil {
+			return written, err
+		}
+		select {
+		case <-ctx.Done():
+			return written, ctx.Err()
+		case <-cancelCh:
+			return written, context.Canceled
+		case result := <-readResults:
+			if err := cancellationErr(); err != nil {
+				return written, err
+			}
+			if result.n > 0 {
+				count, writeErr := dst.Write(result.buf[:result.n])
+				written += int64(count)
+				close(result.consumed)
+				if writeErr != nil {
+					return written, writeErr
+				}
+				if count != result.n {
+					return written, io.ErrShortWrite
+				}
+			} else {
+				close(result.consumed)
+			}
+			if result.err == io.EOF {
+				completed = true
+				return written, nil
+			}
+			if result.err != nil {
+				return written, result.err
+			}
+		}
+	}
+}
+
+// copyImportSnapshotWithContext 用共享 helper 复制导入 staging。
+func copyImportSnapshotWithContext(ctx context.Context, dst io.Writer, src io.Reader) (int64, error) {
+	return copyReaderWithContext(ctx, nil, dst, src)
+}
+
+func (s *server) snapshotImportInputFromHandle(input *importInput) (inputPath, inputHash, contentHash string, cleanup func(), err error) {
+	cleanup = func() {}
+	if input == nil || input.resolvedPath == "" {
+		return "", "", "", cleanup, errors.New("import input handle unavailable")
+	}
+	srcFile := input.file
+	if srcFile == nil {
+		// 批量导入在请求返回前释放句柄；后台重新打开并校验原始 FileInfo，
+		// 避免批量请求长期占用最多 100 个 SMB/NAS 文件句柄。
+		srcFile, err = os.Open(input.resolvedPath)
+		if err != nil {
+			return "", "", "", cleanup, fmt.Errorf("open source snapshot: %w", err)
+		}
+	}
+	defer srcFile.Close()
+	srcInfo, err := srcFile.Stat()
+	if err != nil {
+		return "", "", "", cleanup, fmt.Errorf("stat source: %w", err)
+	}
+	pathInfo, pathErr := os.Stat(input.resolvedPath)
+	if pathErr != nil || !os.SameFile(srcInfo, pathInfo) || (input.identity != nil && !os.SameFile(input.identity, srcInfo)) || !srcInfo.Mode().IsRegular() || srcInfo.Size() != input.size || !srcInfo.ModTime().Equal(input.modTime) {
+		return "", "", "", cleanup, errors.New("source changed before snapshot")
+	}
+	snapshotCtx := context.Background()
+	if s.shutdownCtx != nil {
+		snapshotCtx = s.shutdownCtx
+	}
+	releaseLock, lockErr := acquireStagingProcessLock(snapshotCtx, s.d.DataDir)
+	if lockErr != nil {
+		return "", "", "", cleanup, lockErr
+	}
+	defer releaseLock()
+	releaseQuota, quotaErr := s.reserveStagingQuota(input.size)
+	if quotaErr != nil {
+		return "", "", "", cleanup, quotaErr
+	}
+	defer releaseQuota()
+	parentDir := s.d.DataDir
+	if parentDir != "" {
+		if err := ensureDir(parentDir); err != nil {
+			return "", "", "", cleanup, fmt.Errorf("create import staging parent: %w", err)
+		}
+	}
+	stagingDir, err := os.MkdirTemp(parentDir, ".import-")
+	if err != nil {
+		return "", "", "", cleanup, fmt.Errorf("create import staging: %w", err)
+	}
+	cleanupNow := func() { _ = removeStagingDir("import", stagingDir) }
+	cleanup = func() {
+		if s.d.DataDir == "" {
+			cleanupNow()
+			return
+		}
+		_ = removeStagingDirWithProcessLock(s.d.DataDir, "import", stagingDir)
+	}
+	ext := filepath.Ext(input.resolvedPath)
+	dstFile, err := os.CreateTemp(stagingDir, "source-*"+ext)
+	if err != nil {
+		cleanupNow()
+		return "", "", "", func() {}, fmt.Errorf("create import snapshot: %w", err)
+	}
+	inputPath = dstFile.Name()
+	hasher := sha256.New()
+	written, copyErr := copyImportSnapshotWithContext(snapshotCtx, io.MultiWriter(dstFile, hasher), srcFile)
+	if copyErr != nil {
+		_ = dstFile.Close()
+		cleanupNow()
+		return "", "", "", func() {}, fmt.Errorf("copy import snapshot: %w", copyErr)
+	}
+	if written != input.size {
+		_ = dstFile.Close()
+		cleanupNow()
+		return "", "", "", func() {}, fmt.Errorf("source changed during snapshot: copied=%d want=%d", written, input.size)
+	}
+	finalInfo, statErr := srcFile.Stat()
+	finalPathInfo, finalPathErr := os.Stat(input.resolvedPath)
+	if statErr != nil || finalPathErr != nil || !os.SameFile(finalInfo, finalPathInfo) || finalInfo.Size() != input.size || !finalInfo.ModTime().Equal(input.modTime) {
+		_ = dstFile.Close()
+		cleanupNow()
+		return "", "", "", func() {}, errors.New("source changed during snapshot")
+	}
+	if err := dstFile.Sync(); err != nil {
+		_ = dstFile.Close()
+		cleanupNow()
+		return "", "", "", func() {}, fmt.Errorf("sync import snapshot: %w", err)
+	}
+	if err := dstFile.Close(); err != nil {
+		cleanupNow()
+		return "", "", "", func() {}, fmt.Errorf("close import snapshot: %w", err)
+	}
+	contentHash = hex.EncodeToString(hasher.Sum(nil))
+	if input.expectedContentHash != "" && contentHash != input.expectedContentHash {
+		cleanupNow()
+		return "", "", "", func() {}, errors.New("source changed since request")
+	}
+	if input.expectedContentHash == "" {
+		// relink/兼容调用没有请求阶段基线；再从同一受控句柄读取一次源，
+		// 防止源在 snapshot 复制期间被原地改写后仍以混合内容继续处理。
+		stableHash, stableErr := s.contentHashFile(srcFile)
+		if stableErr != nil || stableHash != contentHash {
+			cleanupNow()
+			return "", "", "", func() {}, errors.New("source changed during snapshot")
+		}
+	}
+	inputHash, err = media.QuickHash(inputPath)
+	if err != nil {
+		cleanupNow()
+		return "", "", "", func() {}, fmt.Errorf("hash import snapshot: %w", err)
+	}
+	return inputPath, inputHash, contentHash, cleanup, nil
+}
+
 func (s *server) processImport(src *store.Source, path, hash string, pid int64) {
+	s.processImportWithContentHash(src, path, hash, "", pid)
+}
+
+func (s *server) processImportWithContentHash(src *store.Source, path, hash, contentHash string, pid int64) {
+	s.processImportWithContentHashGuard(src, path, hash, contentHash, pid, nil)
+}
+
+type importCommitGuard struct {
+	expectedPath        string
+	expectedContentHash string
+}
+
+// processImportWithContentHashGuard 为重链后台任务提供 source 路径/hash CAS 提交边界。
+// 普通导入传 nil，保持原有更新语义；重链任务在新请求覆盖 source 后不会再写回旧元数据。
+func (s *server) processImportWithContentHashGuard(src *store.Source, path, hash, contentHash string, pid int64, guard *importCommitGuard) {
+	markFailed := func(phase, status string) {
+		updated := false
+		if guard == nil {
+			updated = s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed") == nil
+		} else {
+			var err error
+			updated, err = s.d.Store.UpdateSourceProxyIfCurrent(src.ID, guard.expectedPath, guard.expectedContentHash, "", 0, "failed")
+			if err != nil {
+				log.Printf("processImport: mark failed failed src=%d stage=%s: %v", src.ID, phase, err)
+			}
+		}
+		if updated {
+			s.pubProgress(pid, src.ID, phase, status)
+		}
+	}
 	// 异步 goroutine panic 保护 (P2-2)：processImport 内部已有错误处理，
 	// 但外部命令/驱动调用存在理论 panic 风险，缺 recover 会拖垮整个 HTTP 服务进程。
 	// panic 时标记 source 为 failed 并广播进度，避免前端永久 loading。
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("processImport: panic src=%d path=%s: %v", src.ID, path, r)
-			s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
-			s.pubProgress(pid, src.ID, "import", "failed")
+			markFailed("import", "failed")
 		}
 	}()
 	ctx, cancel := s.jobContext(30 * time.Minute)
@@ -902,22 +1614,23 @@ func (s *server) processImport(src *store.Source, path, hash string, pid int64) 
 	}
 	meta, err := probeFn(ctx, s.d.FFprobe, path)
 	if err != nil {
-		s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
-		s.pubProgress(pid, src.ID, "probe", "failed")
+		markFailed("probe", "failed")
 		return
 	}
 	if !media.Supported(meta.Codec) {
-		s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
-		s.pubProgress(pid, src.ID, "codec", "unsupported: "+meta.Codec)
+		markFailed("codec", "unsupported: "+meta.Codec)
 		return
 	}
 	s.pubProgress(pid, src.ID, "probe", "done")
 
 	// 2. generate 720p proxy + strips simultaneously
-	proxy720 := filepath.Join(s.d.DataDir, "proxy", strconv.FormatInt(src.ID, 10)+".mp4")
+	// 重链跨项目浅拷贝时，src 可能带有本次重链预先分配的版本化路径；普通导入仍使用稳定的 source ID 路径。
+	proxy720 := src.ProxyPath
+	if proxy720 == "" {
+		proxy720 = filepath.Join(s.d.DataDir, "proxy", strconv.FormatInt(src.ID, 10)+".mp4")
+	}
 	if err := ensureDir(filepath.Dir(proxy720)); err != nil {
-		s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
-		s.pubProgress(pid, src.ID, "proxy720", "failed")
+		markFailed("proxy720", "failed")
 		return
 	}
 	// hdr detection from probe meta
@@ -928,14 +1641,16 @@ func (s *server) processImport(src *store.Source, path, hash string, pid int64) 
 	}
 
 	if err := media.Run(ctx, s.d.FFmpegBin, media.ProxyVariantArgs(path, proxy720, 720, fps, hdr)); err != nil {
-		s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
-		s.pubProgress(pid, src.ID, "proxy720", "failed")
+		markFailed("proxy720", "failed")
 		return
 	}
 	s.pubProgress(pid, src.ID, "proxy720", "done")
 
 	// 3. generate 480p proxy (for weak network)
-	proxy480 := filepath.Join(s.d.DataDir, "proxy", strconv.FormatInt(src.ID, 10)+"_480.mp4")
+	proxy480 := src.Proxy480
+	if proxy480 == "" {
+		proxy480 = filepath.Join(s.d.DataDir, "proxy", strconv.FormatInt(src.ID, 10)+"_480.mp4")
+	}
 	if err := media.Run(ctx, s.d.FFmpegBin, media.ProxyVariantArgs(path, proxy480, 480, fps, hdr)); err != nil {
 		// 480p optional, don't fail
 		log.Printf("480p proxy failed for source %d: %v", src.ID, err)
@@ -949,7 +1664,10 @@ func (s *server) processImport(src *store.Source, path, hash string, pid int64) 
 	}
 
 	// 4. generate strips
-	stripDir := filepath.Join(s.d.DataDir, "strip", strconv.FormatInt(src.ID, 10))
+	stripDir := src.StripDir
+	if stripDir == "" {
+		stripDir = filepath.Join(s.d.DataDir, "strip", strconv.FormatInt(src.ID, 10))
+	}
 	// 非致命降级策略：strips 失败时降级为无条带（源仍可编辑，仅时间线缩略图缺失）。
 	// proxy720 是必需的（编辑/预览依赖），strips/waveform 是增强体验，失败不阻塞导入流程。
 	if err := ensureDir(stripDir); err != nil { // ffmpeg 不会自动建目录，必须先创建否则条带生成失败
@@ -964,7 +1682,10 @@ func (s *server) processImport(src *store.Source, path, hash string, pid int64) 
 	// 6. generate waveform (L-04)
 	waveformPath := ""
 	if meta.HasAudio {
-		wp := filepath.Join(s.d.DataDir, "waveform", strconv.FormatInt(src.ID, 10)+".json")
+		wp := src.WaveformPath
+		if wp == "" {
+			wp = filepath.Join(s.d.DataDir, "waveform", strconv.FormatInt(src.ID, 10)+".json")
+		}
 		// 非致命降级策略：waveform 失败时降级为无波形（源仍可编辑，仅音频波形不显示）。
 		if err := ensureDir(filepath.Dir(wp)); err != nil {
 			log.Printf("ensureDir waveform failed for source %d: %v", src.ID, err)
@@ -980,6 +1701,7 @@ func (s *server) processImport(src *store.Source, path, hash string, pid int64) 
 	// 5. update source meta with all info
 	sm := store.SourceMeta{
 		QuickHash:    hash,
+		ContentHash:  contentHash,
 		Codec:        meta.Codec,
 		Width:        meta.Width,
 		Height:       meta.Height,
@@ -988,17 +1710,31 @@ func (s *server) processImport(src *store.Source, path, hash string, pid int64) 
 		IsHDR:        meta.IsHDR,
 		DurationSec:  meta.DurationSec,
 		Bitrate:      meta.Bitrate,
+		FrameCount:   meta.FrameCount,
+		FileSize:     meta.FileSize,
 		Proxy720:     proxy720,
 		Proxy480:     proxy480Path,
 		StripDir:     stripDir,
 		Status:       "ready",
 		WaveformPath: waveformPath,
 	}
-	// v4.2 E1: UpdateSourceMeta 失败时标记 source 为 failed，否则前端收到 "ready" 但无 proxy/缩略图，用户卡死
-	if err := s.d.Store.UpdateSourceMeta(src.ID, sm); err != nil {
+	// v4.2 E1: UpdateSourceMeta 失败时标记 source 为 failed，否则前端收到 "ready" 但无 proxy/缩略图，用户卡死。
+	// 重链任务使用 CAS 版本，旧任务提交失败时只清理自身版本化产物，不改变新 source 状态。
+	if guard != nil {
+		updated, err := s.d.Store.UpdateSourceMetaIfCurrent(src.ID, guard.expectedPath, guard.expectedContentHash, sm)
+		if err != nil {
+			log.Printf("processImport: conditional UpdateSourceMeta failed src=%d: %v", src.ID, err)
+			markFailed("complete", "failed")
+			return
+		}
+		if !updated {
+			s.removeUnreferencedRelinkArtifacts([]string{proxy720, proxy480Path, stripDir, waveformPath})
+			log.Printf("processImport: stale relink result discarded src=%d", src.ID)
+			return
+		}
+	} else if err := s.d.Store.UpdateSourceMeta(src.ID, sm); err != nil {
 		log.Printf("processImport: UpdateSourceMeta failed src=%d: %v", src.ID, err)
-		s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
-		s.pubProgress(pid, src.ID, "complete", "failed")
+		markFailed("complete", "failed")
 		return
 	}
 	s.pubProgress(pid, src.ID, "complete", "ready")
@@ -1232,6 +1968,269 @@ func exportTerminalOutcome(err error, cancelled bool) string {
 	return "failed"
 }
 
+// resolveExportSourcePath 优先使用内容指纹仍匹配的原始源；源文件被替换时回退到受控代理。
+// ContentHash 为空的历史 source 保持旧行为，仅按路径存在性选择原始源或代理。
+func (s *server) resolveExportSourcePath(src *store.Source) (path string, usingProxy bool, err error) {
+	return s.resolveExportSourcePathWithContext(context.Background(), src)
+}
+
+func (s *server) resolveExportSourcePathWithContext(ctx context.Context, src *store.Source) (path string, usingProxy bool, err error) {
+	if src == nil || src.Path == "" {
+		return "", false, errors.New("export source missing")
+	}
+	rawAllowed := s.exportRawPathAllowed(src.Path)
+	if !rawAllowed {
+		log.Printf("export: source path outside allowed dirs source=%d, trying proxy", src.ID)
+	} else if _, statErr := os.Stat(src.Path); statErr == nil {
+		if src.ContentHash == "" {
+			return src.Path, false, nil
+		}
+		currentHash, hashErr := s.contentHashContext(ctx, src.Path)
+		if hashErr == nil && currentHash == src.ContentHash {
+			return src.Path, false, nil
+		}
+		if hashErr != nil {
+			log.Printf("export: source content hash failed source=%d, trying proxy", src.ID)
+		} else {
+			log.Printf("export: source content changed source=%d, trying proxy", src.ID)
+		}
+	}
+	if src.ContentHash == "" {
+		// 历史 source 没有完整指纹，保留原有探测错误传播与代理回退行为。
+		if src.ProxyPath == "" {
+			if rawAllowed {
+				return src.Path, false, nil
+			}
+			// 旧数据库/测试替身可能只提供一个尚不存在的占位路径；让后续
+			// probe/导出层继续传播原有错误，但绝不放行真实存在的越界文件。
+			if _, statErr := os.Stat(src.Path); statErr != nil {
+				return src.Path, false, nil
+			}
+			return "", false, errors.New("export source unavailable")
+		}
+	}
+	if src.ProxyPath == "" {
+		return "", false, errors.New("export source unavailable")
+	}
+	if !s.pathInAllowedDirs(src.ProxyPath) {
+		return "", false, fmt.Errorf("export: proxy path outside allowed dirs: %s", src.ProxyPath)
+	}
+	if _, proxyErr := os.Stat(src.ProxyPath); proxyErr != nil {
+		return "", false, errors.New("export source unavailable")
+	}
+	return src.ProxyPath, true, nil
+}
+
+// resolveExportSourcePathForRequest 只做请求阶段的轻量路径选择。
+// 已有 ContentHash 的源把完整 hash 校验延后到导出后台任务，避免 HTTP 202 前同步读取原始大文件；
+// 旧 source 没有 ContentHash 时保留原有同步兼容路径。
+func (s *server) resolveExportSourcePathForRequest(src *store.Source) (path string, usingProxy bool, err error) {
+	if src == nil || src.ContentHash == "" {
+		return s.resolveExportSourcePath(src)
+	}
+	// 代理是请求阶段的轻量探测路径；后台完整 hash 通过后仍会切回未变更的原始源。
+	if src.ProxyPath != "" {
+		if !s.pathInAllowedDirs(src.ProxyPath) {
+			return "", false, fmt.Errorf("export: proxy path outside allowed dirs: %s", src.ProxyPath)
+		}
+		if _, proxyErr := os.Stat(src.ProxyPath); proxyErr == nil {
+			return src.ProxyPath, true, nil
+		}
+	}
+	if s.exportRawPathAllowed(src.Path) {
+		if _, statErr := os.Stat(src.Path); statErr == nil {
+			return src.Path, false, nil
+		}
+	}
+	return "", false, errors.New("export source unavailable")
+}
+
+// revalidateExportSources 在导出后台任务启动前，对每个唯一 source 执行一次完整 hash 校验并重新 probe。
+// 同一 source 被多个 clip 引用时只读一次，内容变化时安全回退到代理，且不阻塞 HTTP 202。
+func (s *server) revalidateExportSources(ctx context.Context, sources []*store.Source, ec []media.ExportClipV2, probeFn func(context.Context, string, string) (media.Meta, error)) error {
+	type resolved struct {
+		path       string
+		usingProxy bool
+		width      int
+		height     int
+		rotation   int
+		hasAudio   bool
+	}
+	cache := make(map[int64]resolved, len(sources))
+	for i, src := range sources {
+		r, ok := cache[src.ID]
+		if !ok {
+			path, usingProxy, err := s.resolveExportSourcePathWithContext(ctx, src)
+			if err != nil {
+				return err
+			}
+			probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			meta, probeErr := probeFn(probeCtx, s.d.FFprobe, path)
+			cancel()
+			if probeErr != nil && usingProxy {
+				return fmt.Errorf("export: probe failed for proxy %s: %w", path, probeErr)
+			}
+			width, height := src.Width, src.Height
+			if usingProxy || width <= 0 || height <= 0 {
+				width, height = meta.Width, meta.Height
+			}
+			rotation := src.Rotation
+			if rotation == 0 {
+				rotation = meta.Rotation
+			}
+			r = resolved{path: path, usingProxy: usingProxy, width: width, height: height, rotation: rotation, hasAudio: meta.HasAudio}
+			cache[src.ID] = r
+		}
+		ec[i].SrcPath = r.path
+		ec[i].SrcW, ec[i].SrcH = media.DisplayDims(r.width, r.height, r.rotation)
+		ec[i].HasAudio = r.hasAudio
+	}
+	return nil
+}
+
+// stageExportSources 为导出建立稳定快照，避免完整 hash 校验结束后原始文件再次被替换。
+// 快照复制同时监听任务 context 和导出取消 channel；原始源有 ContentHash 时，复制结果必须匹配该指纹。
+func (s *server) stageExportSources(ctx context.Context, cancelCh <-chan struct{}, sources []*store.Source, ec []media.ExportClipV2, exportID int64) (func(), error) {
+	if len(sources) != len(ec) {
+		return func() {}, errors.New("export source/clip count mismatch")
+	}
+	releaseLock, lockErr := acquireStagingProcessLock(ctx, s.d.DataDir)
+	if lockErr != nil {
+		return func() {}, lockErr
+	}
+	defer releaseLock()
+	stageRoot := filepath.Join(s.d.DataDir, "export-staging")
+	if err := ensureDir(stageRoot); err != nil {
+		return func() {}, fmt.Errorf("create export staging root: %w", err)
+	}
+	stageDir, err := os.MkdirTemp(stageRoot, fmt.Sprintf("%d-", exportID))
+	if err != nil {
+		return func() {}, fmt.Errorf("create export staging: %w", err)
+	}
+	cleanupNow := func() { _ = removeStagingDir("export", stageDir) }
+	cleanup := func() {
+		if s.d.DataDir == "" {
+			cleanupNow()
+			return
+		}
+		_ = removeStagingDirWithProcessLock(s.d.DataDir, "export", stageDir)
+	}
+	stagedBySource := make(map[int64]string, len(sources))
+	for i, src := range sources {
+		if src == nil || ec[i].SrcPath == "" {
+			cleanupNow()
+			return func() {}, errors.New("export source unavailable")
+		}
+		if stagedPath, ok := stagedBySource[src.ID]; ok {
+			ec[i].SrcPath = stagedPath
+			continue
+		}
+		ext := filepath.Ext(ec[i].SrcPath)
+		if ext == "" {
+			ext = ".bin"
+		}
+		dstPath := filepath.Join(stageDir, fmt.Sprintf("source-%d%s", src.ID, ext))
+		expectedHash := ""
+		if src.ContentHash != "" && sameExportPath(ec[i].SrcPath, src.Path) {
+			expectedHash = src.ContentHash
+		}
+		if err := copyExportSource(ctx, cancelCh, ec[i].SrcPath, dstPath, expectedHash); err != nil {
+			cleanupNow()
+			return func() {}, err
+		}
+		stagedBySource[src.ID] = dstPath
+		ec[i].SrcPath = dstPath
+	}
+	return cleanup, nil
+}
+
+func sameExportPath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	aa, errA := filepath.Abs(a)
+	bb, errB := filepath.Abs(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return resolveExistingPrefix(filepath.Clean(aa)) == resolveExistingPrefix(filepath.Clean(bb))
+}
+
+func copyExportSource(ctx context.Context, cancelCh <-chan struct{}, sourcePath, dstPath, expectedHash string) error {
+	if err := exportTaskCancelled(ctx, cancelCh); err != nil {
+		return err
+	}
+	src, err := os.Open(sourcePath)
+	if err != nil {
+		return fmt.Errorf("open export source: %w", err)
+	}
+	defer src.Close()
+	dst, err := os.Create(dstPath)
+	if err != nil {
+		return fmt.Errorf("create export snapshot: %w", err)
+	}
+	if err := copyExportSourceReader(ctx, cancelCh, src, dst, expectedHash); err != nil {
+		_ = dst.Close()
+		return err
+	}
+	if err := dst.Sync(); err != nil {
+		_ = dst.Close()
+		return fmt.Errorf("sync export snapshot: %w", err)
+	}
+	if err := dst.Close(); err != nil {
+		return fmt.Errorf("close export snapshot: %w", err)
+	}
+	return nil
+}
+
+func copyExportSourceReader(ctx context.Context, cancelCh <-chan struct{}, src io.Reader, dst io.Writer, expectedHash string) error {
+	hasher := sha256.New()
+	if _, err := copyReaderWithContext(ctx, cancelCh, io.MultiWriter(dst, hasher), src); err != nil {
+		return fmt.Errorf("copy export source: %w", err)
+	}
+	if expectedHash != "" && hex.EncodeToString(hasher.Sum(nil)) != expectedHash {
+		return errors.New("export source changed while staging")
+	}
+	return nil
+}
+
+func exportTaskCancelled(ctx context.Context, cancelCh <-chan struct{}) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	default:
+	}
+	if cancelCh != nil {
+		select {
+		case <-cancelCh:
+			return context.Canceled
+		default:
+		}
+	}
+	return nil
+}
+
+func contextWithExportCancel(parent context.Context, cancelCh <-chan struct{}) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	if cancelCh == nil {
+		return ctx, cancel
+	}
+	go func() {
+		select {
+		case <-cancelCh:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
+}
+
+// exportRawPathAllowed 限制导出原始源只能来自 MediaRoots、DataDir 或外部白名单。
+// 源路径可能在入库后被 symlink 置换，不能仅依赖历史 DB 记录信任它。
+func (s *server) exportRawPathAllowed(path string) bool {
+	return s.pathAllowed(path) || s.pathInAllowedDirs(path)
+}
+
 // export 从源按时间裁剪并应用每片段变换，拼接原音，按参数编码导出成片。
 // 失败自动重试 3 次（指数退避）。导出记录持久化到 exports 表。
 func (s *server) export(c *gin.Context) {
@@ -1334,6 +2333,7 @@ func (s *server) export(c *gin.Context) {
 		srcMap[allSources[i].ID] = &allSources[i]
 	}
 	sources := make([]*store.Source, len(clips))
+	requiresExportRevalidation := false
 	for i, cl := range clips {
 		src, ok := srcMap[cl.SourceID]
 		if !ok || src.Path == "" {
@@ -1341,46 +2341,61 @@ func (s *server) export(c *gin.Context) {
 			return
 		}
 		sources[i] = src
+		if src.ContentHash != "" {
+			requiresExportRevalidation = true
+		}
 	}
 	probeFn := s.d.ProbeFn
 	if probeFn == nil {
 		probeFn = media.Probe
 	}
 	results := make([]probeResult, len(clips))
+	type probeCacheEntry struct {
+		once   sync.Once
+		result probeResult
+		err    error
+	}
+	probeCache := make(map[int64]*probeCacheEntry, len(srcMap))
+	for _, src := range sources {
+		if _, ok := probeCache[src.ID]; !ok {
+			probeCache[src.ID] = &probeCacheEntry{}
+		}
+	}
 	g, gctx := errgroup.WithContext(c.Request.Context())
 	g.SetLimit(4) // 限制并发 probe 数为 4，避免高峰期同时启动过多 ffprobe 子进程耗尽内存
 	for i := range clips {
 		i, src := i, sources[i]
 		g.Go(func() error {
-			// v5.12.2 P0 修复：proxy 转移到 ExternalStorageDirs 后需用 pathInAllowedDirs 校验
-			// （与 stripHandler/waveformHandler/frameHandler 对齐）。
-			// src.Path 是用户原始文件，可能位于 media_root 而非 DataDir，不强制校验（os.Stat + probe 失败自然兜底）。
-			exportPath := src.Path
-			usingProxy := false
-			if _, err := os.Stat(exportPath); err != nil && src.ProxyPath != "" {
-				if !s.pathInAllowedDirs(src.ProxyPath) {
-					return fmt.Errorf("export: proxy path outside allowed dirs: %s", src.ProxyPath)
+			entry := probeCache[src.ID]
+			entry.once.Do(func() {
+				exportPath, usingProxy, pathErr := s.resolveExportSourcePathForRequest(src)
+				if pathErr != nil {
+					entry.err = pathErr
+					return
 				}
-				if _, perr := os.Stat(src.ProxyPath); perr == nil {
-					exportPath = src.ProxyPath
-					usingProxy = true
+				r := probeResult{srcW: src.Width, srcH: src.Height, rot: src.Rotation, srcPath: exportPath, srcFps: src.Fps}
+				probeCtx, probeCancel := context.WithTimeout(gctx, 10*time.Second)
+				defer probeCancel()
+				if meta, err := probeFn(probeCtx, s.d.FFprobe, exportPath); err == nil {
+					r.hasAudio = meta.HasAudio
+					if usingProxy || r.srcW <= 0 || r.srcH <= 0 {
+						r.srcW, r.srcH = meta.Width, meta.Height
+					}
+					if r.rot == 0 {
+						r.rot = meta.Rotation
+					}
+				} else if usingProxy {
+					// P1-BE-2 (v5.9): probe 失败且 usingProxy=true 时拒绝导出，避免用 DB 原始尺寸（如 4K）导出 720p proxy 导致拉伸失真
+					entry.err = fmt.Errorf("export: probe failed for proxy %s: %w", exportPath, err)
+					return
 				}
+				entry.result = r
+			})
+			if entry.err != nil {
+				return entry.err
 			}
-			r := probeResult{idx: i, srcW: src.Width, srcH: src.Height, rot: src.Rotation, srcPath: exportPath, srcFps: src.Fps}
-			probeCtx, probeCancel := context.WithTimeout(gctx, 10*time.Second)
-			defer probeCancel()
-			if meta, err := probeFn(probeCtx, s.d.FFprobe, exportPath); err == nil {
-				r.hasAudio = meta.HasAudio
-				if usingProxy || r.srcW <= 0 || r.srcH <= 0 {
-					r.srcW, r.srcH = meta.Width, meta.Height
-				}
-				if r.rot == 0 {
-					r.rot = meta.Rotation
-				}
-			} else if usingProxy {
-				// P1-BE-2 (v5.9): probe 失败且 usingProxy=true 时拒绝导出，避免用 DB 原始尺寸（如 4K）导出 720p proxy 导致拉伸失真
-				return fmt.Errorf("export: probe failed for proxy %s: %w", exportPath, err)
-			}
+			r := entry.result
+			r.idx = i
 			results[i] = r
 			return nil
 		})
@@ -1514,17 +2529,11 @@ func (s *server) export(c *gin.Context) {
 				s.pubExportProgress(pid, thisExportID, "failed", s.getExportProgress(pid), "", 0, ExportErrPanic, friendlyExportErrMsg(ExportErrPanic, raw))
 			}
 		}()
-		args := media.ExportArgsV2(ec, opts)
-		args = append(args, "-progress", "pipe:1")
 		// v5.3: 派生自 shutdownCtx，优雅关闭时取消以尽快结束 WaitBackground
-		ctx, cancel := s.jobContext(60 * time.Minute)
+		jobCtx, jobCancel := s.jobContext(60 * time.Minute)
+		defer jobCancel()
+		ctx, cancel := contextWithExportCancel(jobCtx, cancelCh)
 		defer cancel()
-		// v5.15.1 P-07 对抗性修复：
-		// 1) 用户取消后不得再 RunWithRetry（否则会重启 ffmpeg，取消形同失效）
-		// 2) 取消终态 status 必须为 cancelled（非 failed），与前端橙色「导出已取消」UI 对齐
-		// 3) 自动重试时持久化并推送 retry_count，供前端展示「第 N 次重试中…」
-		var lastErrStr string
-		attempt := 0
 		isCancelled := func() bool {
 			select {
 			case <-cancelCh:
@@ -1533,6 +2542,50 @@ func (s *server) export(c *gin.Context) {
 				return false
 			}
 		}
+		if requiresExportRevalidation {
+			if revalidateErr := s.revalidateExportSources(ctx, sources, ec, probeFn); revalidateErr != nil {
+				log.Printf("export %d background source validation failed: %v", thisExportID, revalidateErr)
+				if isCancelled() {
+					prog := s.getExportProgress(pid)
+					s.finalizeExportState(pid, thisExportID, "", "cancelled", ExportErrCancelled, "导出已取消", prog)
+					s.pubExportProgress(pid, thisExportID, "cancelled", prog, "", 0, ExportErrCancelled, "导出已取消")
+					return
+				}
+				raw := truncateErr(revalidateErr.Error(), maxExportLastErrorLen)
+				code, _ := classifyExportErr(revalidateErr, raw)
+				prog := s.getExportProgress(pid)
+				s.finalizeExportState(pid, thisExportID, "", "failed", code, raw, prog)
+				s.pubExportProgress(pid, thisExportID, "failed", prog, "", 0, code, friendlyExportErrMsg(code, raw))
+				return
+			}
+		}
+		if requiresExportRevalidation {
+			stageCleanup, stageErr := s.stageExportSources(ctx, cancelCh, sources, ec, thisExportID)
+			if stageErr != nil {
+				log.Printf("export %d source staging failed: %v", thisExportID, stageErr)
+				if isCancelled() || errors.Is(stageErr, context.Canceled) {
+					prog := s.getExportProgress(pid)
+					s.finalizeExportState(pid, thisExportID, "", "cancelled", ExportErrCancelled, "导出已取消", prog)
+					s.pubExportProgress(pid, thisExportID, "cancelled", prog, "", 0, ExportErrCancelled, "导出已取消")
+					return
+				}
+				raw := truncateErr(stageErr.Error(), maxExportLastErrorLen)
+				code, _ := classifyExportErr(stageErr, raw)
+				prog := s.getExportProgress(pid)
+				s.finalizeExportState(pid, thisExportID, "", "failed", code, raw, prog)
+				s.pubExportProgress(pid, thisExportID, "failed", prog, "", 0, code, friendlyExportErrMsg(code, raw))
+				return
+			}
+			defer stageCleanup()
+		}
+		args := media.ExportArgsV2(ec, opts)
+		args = append(args, "-progress", "pipe:1")
+		// v5.15.1 P-07 对抗性修复：
+		// 1) 用户取消后不得再 RunWithRetry（否则会重启 ffmpeg，取消形同失效）
+		// 2) 取消终态 status 必须为 cancelled（非 failed），与前端橙色「导出已取消」UI 对齐
+		// 3) 自动重试时持久化并推送 retry_count，供前端展示「第 N 次重试中…」
+		var lastErrStr string
+		attempt := 0
 		// 取消感知 sleep：取消后立即返回，避免 1s/2s 退避拖慢取消响应
 		cancelAwareSleep := func(d time.Duration) {
 			timer := time.NewTimer(d)
@@ -2359,6 +3412,11 @@ func (s *server) exportCheckHandler(c *gin.Context) {
 	}
 	missing := 0
 	fallbackProxy := 0
+	type exportCheckSource struct {
+		rawReady   bool
+		proxyReady bool
+	}
+	checkCache := make(map[int64]exportCheckSource, len(srcMap))
 	for _, cl := range clips {
 		src, ok := srcMap[cl.SourceID]
 		if !ok {
@@ -2370,17 +3428,35 @@ func (s *server) exportCheckHandler(c *gin.Context) {
 			missing++
 			continue
 		}
-		// v5.12.2 P1 修复：pathInDataDir → pathInAllowedDirs（与 exportHandler probe / frameHandler 对齐）。
-		// src.Path 是用户原始文件，可能位于 media_root 而非 DataDir，不强制校验（os.Stat 失败自然兜底）。
-		if _, err := os.Stat(src.Path); err != nil {
-			if src.ProxyPath != "" && s.pathInAllowedDirs(src.ProxyPath) {
-				if _, perr := os.Stat(src.ProxyPath); perr == nil {
-					fallbackProxy++
-					continue
+		check, cached := checkCache[src.ID]
+		if !cached {
+			// v5.12.2 P1 修复：pathInDataDir → pathInAllowedDirs（与 exportHandler probe / frameHandler 对齐）。
+			// src.Path 是用户原始文件，可能位于 media_root 而非 DataDir，不强制校验。
+			if s.exportRawPathAllowed(src.Path) {
+				if _, statErr := os.Stat(src.Path); statErr == nil {
+					if src.ContentHash == "" {
+						check.rawReady = true
+					} else {
+						currentHash, hashErr := s.contentHash(src.Path)
+						check.rawReady = hashErr == nil && currentHash == src.ContentHash
+					}
 				}
 			}
-			missing++
+			if !check.rawReady && src.ProxyPath != "" && s.pathInAllowedDirs(src.ProxyPath) {
+				if _, perr := os.Stat(src.ProxyPath); perr == nil {
+					check.proxyReady = true
+				}
+			}
+			checkCache[src.ID] = check
 		}
+		if check.rawReady {
+			continue
+		}
+		if check.proxyReady {
+			fallbackProxy++
+			continue
+		}
+		missing++
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"missing":        missing,
@@ -2653,6 +3729,13 @@ func (s *server) relinkHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "path not under media_roots"})
 		return
 	}
+	// 先建立受控快照，再用快照完成探测和 hash；原始 NAS 路径只保留在 source.Path。
+	inputPath, hash, contentHash, cleanup, prepErr := s.snapshotImportInputWithContentHash(body.NewPath)
+	if prepErr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("relink input", prepErr)})
+		return
+	}
+	defer func() { cleanup() }()
 	// 探测新文件元数据
 	probeFn := s.d.ProbeFn
 	if probeFn == nil {
@@ -2660,21 +3743,15 @@ func (s *server) relinkHandler(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	defer cancel()
-	meta, err := probeFn(ctx, s.d.FFprobe, body.NewPath)
+	meta, err := probeFn(ctx, s.d.FFprobe, inputPath)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("probe", err)})
 		return
 	}
 	// 构建规格并匹配判定（D1 v3.4: 新增 Codec 字段，防止 h264→hevc 同规格误匹配后 proxy 错误复用）
-	oldSpec := relink.Spec{
-		Hash:        src.QuickHash,
-		Codec:       src.Codec,
-		Width:       src.Width,
-		Height:      src.Height,
-		Fps:         src.Fps,
-		DurationSec: src.DurationSec,
-	}
+	oldSpec := relinkSpecFromSource(src)
 	newSpec := relink.Spec{
+		Hash:        contentHash,
 		Codec:       meta.Codec,
 		Width:       meta.Width,
 		Height:      meta.Height,
@@ -2685,34 +3762,51 @@ func (s *server) relinkHandler(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "new file does not match source spec"})
 		return
 	}
-	// 匹配通过：更新源路径+元数据，状态置 ready
-	hash, _ := media.QuickHash(body.NewPath)
-
+	// 匹配通过：更新源路径+元数据；代理需重生成时先置 pending，完成后由任务置 ready。
 	// D1 (v3.4): hash 不匹配（不同文件，即使规格匹配）必须强制重新生成 proxy，
 	// 否则会复用基于旧源生成的代理 → 预览与源不符（hash 不匹配即内容不同，proxy 必失效）。
 	// hash 完全相同（同一文件，仅路径变化）则保留 proxy。
-	forceRegenProxy := oldSpec.Hash == "" || oldSpec.Hash != hash
+	s.relinkMu.Lock()
+	defer s.relinkMu.Unlock()
+	// 请求前的规格探测可能与另一条重链并发；锁内重新读取 source，确保旧任务已生成的
+	// 版本化产物也会进入本次清理集合，避免 orphan proxy/strip/waveform。
+	latest, latestErr := s.d.Store.GetSource(sid)
+	if latestErr != nil || latest == nil || latest.ProjectID != pid {
+		c.JSON(http.StatusNotFound, gin.H{"error": "source not found"})
+		return
+	}
+	src = latest
+	// 探测完成后另一条重链可能已经更新了源规格；锁内重新匹配，避免过期快照覆盖最新源。
+	if !relink.Match(relinkSpecFromSource(src), newSpec, 0.05) {
+		c.JSON(http.StatusConflict, gin.H{"error": "new file does not match latest source spec"})
+		return
+	}
+	forceRegenProxy := src.ContentHash == "" || src.ContentHash != contentHash
 	proxy720 := src.ProxyPath
 	proxy480 := src.Proxy480
 	stripDir := src.StripDir
 	waveformPath := src.WaveformPath
+	oldArtifacts := []string{src.ProxyPath, src.Proxy480, src.StripDir, src.WaveformPath}
 	if forceRegenProxy {
-		// 删除旧 proxy/strip/waveform 文件（best-effort，失败不阻断；processImport 会重生成）
-		for _, p := range []string{src.ProxyPath, src.Proxy480, src.StripDir} {
-			if p != "" {
-				_ = os.Remove(p)
-			}
-		}
-		if src.WaveformPath != "" {
-			_ = os.Remove(src.WaveformPath)
-		}
 		proxy720 = ""
 		proxy480 = ""
 		stripDir = ""
 		waveformPath = ""
 	}
+	// 重生成期间不再把 source 标成 ready，避免 UI/导出在代理尚未落盘时抢先消费。
+	proxyMissing := proxy720 == "" || forceRegenProxy
+	if !proxyMissing {
+		if _, statErr := os.Stat(proxy720); statErr != nil {
+			proxyMissing = true
+		}
+	}
+	status := "ready"
+	if proxyMissing {
+		status = "pending"
+	}
 	sm := store.SourceMeta{
 		QuickHash:    hash,
+		ContentHash:  contentHash,
 		Codec:        meta.Codec,
 		Width:        meta.Width,
 		Height:       meta.Height,
@@ -2721,31 +3815,124 @@ func (s *server) relinkHandler(c *gin.Context) {
 		IsHDR:        meta.IsHDR,
 		DurationSec:  meta.DurationSec,
 		Bitrate:      meta.Bitrate,
+		FrameCount:   meta.FrameCount,
+		FileSize:     meta.FileSize,
 		Proxy720:     proxy720,
 		Proxy480:     proxy480,
 		StripDir:     stripDir,
-		Status:       "ready",
+		Status:       status,
 		WaveformPath: waveformPath,
 	}
-	if err := s.d.Store.RelinkSource(sid, body.NewPath, sm); err != nil {
+	relinkSourceFn := s.d.RelinkSourceFn
+	if relinkSourceFn == nil {
+		relinkSourceFn = s.d.Store.RelinkSource
+	}
+	if err := relinkSourceFn(sid, body.NewPath, sm); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
-	// 代理文件缺失（或 D1 强制重生成）时异步重新生成（不阻塞响应）
-	proxyMissing := proxy720 == "" || forceRegenProxy
-	if !proxyMissing {
-		if _, err := os.Stat(proxy720); err != nil {
-			proxyMissing = true
-		}
+	if forceRegenProxy {
+		// 只有数据库成功指向新源后才清理旧产物；失败时旧 DB 与旧文件保持一致。
+		s.removeUnreferencedRelinkArtifactsLocked(oldArtifacts)
 	}
+	// 代理文件缺失（或 D1 强制重生成）时异步重新生成（不阻塞响应）
 	if proxyMissing {
 		st, _ := s.d.Store.GetSource(sid)
 		if st != nil {
-			s.scheduleImport(sid, func() { s.processImport(st, body.NewPath, hash, pid) })
+			// 每次异步重链都使用独立产物路径，避免并发任务互相覆盖文件；
+			// 最终 DB 写入再由 expectedPath/expectedContentHash 做 CAS。
+			st.ProxyPath, st.Proxy480, st.StripDir, st.WaveformPath = s.versionedRelinkArtifactPaths(sid)
+			expectedPath, expectedContentHash := st.Path, st.ContentHash
+			queuedPath := inputPath
+			queuedCleanup := cleanup
+			cleanup = func() {}
+			s.scheduleImport(sid, func() {
+				defer queuedCleanup()
+				s.processImportWithContentHashGuard(st, queuedPath, hash, contentHash, pid, &importCommitGuard{
+					expectedPath: expectedPath, expectedContentHash: expectedContentHash,
+				})
+			})
 		}
 	}
 	s.logAction(c, pid, "relink", sid, mustJSON(map[string]any{"new_path": body.NewPath}))
 	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// relinkSpecFromSource 将数据库源转换为重链匹配规格，确保锁外和锁内使用同一规则。
+func relinkSpecFromSource(src *store.Source) relink.Spec {
+	if src == nil {
+		return relink.Spec{}
+	}
+	return relink.Spec{
+		Hash:        src.ContentHash,
+		Codec:       src.Codec,
+		Width:       src.Width,
+		Height:      src.Height,
+		Fps:         src.Fps,
+		DurationSec: src.DurationSec,
+	}
+}
+
+// hasSharedRelinkArtifact 判断重链前的代理/条带/波形是否被其他 source 共享。
+// 该检查发生在 RelinkSource 更新前，避免浅拷贝 source 在异步重生成时覆盖兄弟 source 的资产。
+func (s *server) hasSharedRelinkArtifact(paths []string) bool {
+	for _, path := range paths {
+		if path == "" || !s.pathInAllowedDirs(path) {
+			continue
+		}
+		refs, err := s.d.Store.CountSourcesByPath(path)
+		if err != nil {
+			// 查询失败时不复用稳定路径，宁可生成独立资产，避免潜在覆盖。
+			log.Printf("relink: use versioned artifacts path=%s reason=reference_check_failed", path)
+			return true
+		}
+		if refs > 1 {
+			return true
+		}
+	}
+	return false
+}
+
+// versionedRelinkArtifactPaths 为共享源的重链重生成分配独立路径。
+// 使用同一后缀保持 proxy/strip/waveform 成组，避免写回 source ID 默认路径覆盖浅拷贝。
+func (s *server) versionedRelinkArtifactPaths(sourceID int64) (proxy720, proxy480, stripDir, waveform string) {
+	prefix := fmt.Sprintf("%d-relink-%d", sourceID, time.Now().UnixNano())
+	proxy720 = filepath.Join(s.d.DataDir, "proxy", prefix+".mp4")
+	proxy480 = filepath.Join(s.d.DataDir, "proxy", prefix+"_480.mp4")
+	stripDir = filepath.Join(s.d.DataDir, "strip", prefix)
+	waveform = filepath.Join(s.d.DataDir, "waveform", prefix+".json")
+	return
+}
+
+// removeUnreferencedRelinkArtifacts 仅清理当前 source 已不再引用、且没有其他 source
+// 共享的旧代理资产。DuplicateSourceToProject 为跨项目浅拷贝，多个 source 可能共享同一
+// proxy/strip/waveform 路径；引用查询失败或路径不在允许目录时一律保守保留。
+func (s *server) removeUnreferencedRelinkArtifacts(paths []string) {
+	s.relinkMu.Lock()
+	defer s.relinkMu.Unlock()
+	s.removeUnreferencedRelinkArtifactsLocked(paths)
+}
+
+// removeUnreferencedRelinkArtifactsLocked 要求调用方已持有 relinkMu。
+// 重链提交路径需要把数据库更新与旧产物清理放在同一临界区，避免与旧任务清理交叉。
+func (s *server) removeUnreferencedRelinkArtifactsLocked(paths []string) {
+	for _, path := range paths {
+		if path == "" || !s.pathInAllowedDirs(path) {
+			continue
+		}
+		refs, err := s.d.Store.CountSourcesByPath(path)
+		if err != nil {
+			log.Printf("relink: keep old artifact path=%s reason=reference_check_failed", path)
+			continue
+		}
+		if refs > 0 {
+			log.Printf("relink: keep shared old artifact path=%s refs=%d", path, refs)
+			continue
+		}
+		if err := os.RemoveAll(path); err != nil {
+			log.Printf("relink: remove old artifact failed path=%s: %v", path, err)
+		}
+	}
 }
 
 // uploadSourceHandler 接收手机端上传的视频文件，保存后走完整导入流水线 (L-19)。
@@ -2796,18 +3983,22 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 		c.JSON(500, gin.H{"error": logInternalError("save upload", err)})
 		return
 	}
-	// 走完整导入流水线；QuickHash 失败不阻塞（与 importSource 一致），记录日志
-	hash, herr := media.QuickHash(savePath)
-	if herr != nil {
-		log.Printf("uploadSource: QuickHash failed: %v", herr)
+	// 走完整导入流水线；后台 staging 复制时一次计算 quick_hash 与完整 content_hash。
+	input, inputErr := s.openDataImportInput(savePath)
+	if inputErr != nil {
+		_ = os.Remove(savePath)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("open upload", inputErr)})
+		return
 	}
 	src, err := s.d.Store.CreateSource(pid, savePath)
 	if err != nil {
+		input.close()
 		os.Remove(savePath) // 清理残留文件
 		c.JSON(500, gin.H{"error": logInternalError("create upload source", err)})
 		return
 	}
-	s.scheduleImport(src.ID, func() { s.processImport(src, savePath, hash, pid) })
+	s.startImportContentHash(input)
+	s.scheduleImport(src.ID, func() { s.processQueuedImportFromHandle(src, input, pid) })
 	c.JSON(202, src)
 }
 
@@ -3459,7 +4650,46 @@ func (s *server) checkQuotaExceeded() (bool, error) {
 		// 查询失败时保守放行，避免 stats 故障阻断所有写入
 		return false, err
 	}
-	return usage.Total >= s.d.StorageQuotaBytes, nil
+	if usage.Total >= s.d.StorageQuotaBytes {
+		return true, nil
+	}
+	remaining := s.d.StorageQuotaBytes - usage.Total
+	return s.quotaReservedBytes >= remaining, nil
+}
+
+// reserveStagingQuota 为一次 staging 复制预留源文件大小，防止并发任务都通过
+// checkQuotaExceeded 后再同时写入 dataDir。预留只覆盖 staging 复制窗口，复制完成
+// 或失败即释放；最终代理/导出写入仍需走各自的配额检查。
+func (s *server) reserveStagingQuota(bytes int64) (func(), error) {
+	if bytes <= 0 || s.d.StorageQuotaBytes <= 0 {
+		return func() {}, nil
+	}
+	s.quotaCheckMu.Lock()
+	defer s.quotaCheckMu.Unlock()
+	usage, err := diskstat.GetDataDirUsage(s.d.DataDir)
+	if err != nil {
+		return nil, fmt.Errorf("reserve staging quota: %w", err)
+	}
+	if usage.Total >= s.d.StorageQuotaBytes {
+		return nil, errQuotaReservationExceeded
+	}
+	remaining := s.d.StorageQuotaBytes - usage.Total
+	if s.quotaReservedBytes >= remaining || bytes >= remaining-s.quotaReservedBytes {
+		return nil, errQuotaReservationExceeded
+	}
+	s.quotaReservedBytes += bytes
+	var releaseOnce sync.Once
+	return func() {
+		releaseOnce.Do(func() {
+			s.quotaCheckMu.Lock()
+			if bytes >= s.quotaReservedBytes {
+				s.quotaReservedBytes = 0
+			} else {
+				s.quotaReservedBytes -= bytes
+			}
+			s.quotaCheckMu.Unlock()
+		})
+	}, nil
 }
 
 // storageDetailsHandler 返回 dataDir 各分类占用详情与配额信息 (v5.10)。
@@ -3629,10 +4859,14 @@ func (s *server) storageTransferHandler(c *gin.Context) {
 		return
 	}
 	// P1-be-1 修复：target_dir 必须在 ExternalStorageDirs 白名单内（防任意系统目录写入）。
-	// 白名单为空时跳过此校验（向后兼容：默认未配置 ExternalStorageDirs 时不强制白名单）。
+	// 白名单为空时 fail-closed；转移是写入外部路径的高风险操作，不能因未配置而放行任意绝对路径。
 	// 推荐部署：配置 ExternalStorageDirs 列出允许转移的目标目录（如 HDD 挂载点）。
 	// v5.13 P2-2: 提取为 pathInExternalDirsOnly 纯函数（与 pathInAllowedDirs 区别：仅校验白名单不含 DataDir）
-	if len(s.d.ExternalStorageDirs) > 0 && !pathInExternalDirsOnly(targetReal, s.d.ExternalStorageDirs) {
+	if len(s.d.ExternalStorageDirs) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "external_storage_dirs whitelist is required"})
+		return
+	}
+	if !pathInExternalDirsOnly(targetReal, s.d.ExternalStorageDirs) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "target_dir not in external_storage_dirs whitelist"})
 		return
 	}
@@ -4232,9 +5466,11 @@ func (s *server) pasteHandler(c *gin.Context) {
 		// P1-A 补偿：editWithHistory 失败时（如 PushHistoryAndReplaceTx 回滚），
 		// 清理本轮跨项目粘贴新复制的源，避免孤儿残留。复用已有源或非跨项目场景不清理。
 		if newDupSid != 0 {
-			if delErr := s.d.Store.DeleteSource(newDupSid); delErr != nil {
+			if deleted, delErr := s.d.Store.DeleteSourceIfUnreferenced(newDupSid); delErr != nil {
 				// 清理失败仅记录日志，不影响主错误响应
 				log.Printf("pasteHandler cleanup orphan source %d failed: %v", newDupSid, delErr)
+			} else if !deleted {
+				log.Printf("pasteHandler cleanup source %d skipped: source is referenced", newDupSid)
 			}
 		}
 		c.JSON(400, gin.H{"error": err.Error()})
@@ -5056,7 +6292,7 @@ func (s *server) probeFileHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "probe failed"})
 		return
 	}
-	c.JSON(200, gin.H{"codec": meta.Codec, "width": meta.Width, "height": meta.Height, "rotation": meta.Rotation, "fps": meta.Fps, "duration_sec": meta.DurationSec, "bitrate": meta.Bitrate, "has_audio": meta.HasAudio})
+	c.JSON(200, gin.H{"codec": meta.Codec, "width": meta.Width, "height": meta.Height, "rotation": meta.Rotation, "fps": meta.Fps, "duration_sec": meta.DurationSec, "bitrate": meta.Bitrate, "frame_count": meta.FrameCount, "file_size": meta.FileSize, "has_audio": meta.HasAudio})
 }
 
 // ---------------------------------------------------------------------------

@@ -60,6 +60,7 @@ func TestStorageTransferHandler(t *testing.T) {
 		DataDir:       tmp,
 		MediaRoots:    []string{tmp},
 		SessionLocker: session.New(),
+		ExternalStorageDirs: []string{targetDir},
 	}
 	_, srv := storageV510TestServer(t, deps)
 
@@ -130,6 +131,42 @@ func TestStorageTransferHandlerInvalidTargetDir(t *testing.T) {
 	}
 }
 
+// TestStorageTransferHandlerRequiresExternalWhitelist 验证未配置外部存储白名单时拒绝转移。
+// target_dir 是会被创建并写入文件的路径，白名单缺失时必须 fail-closed，不能回退为任意绝对路径。
+func TestStorageTransferHandlerRequiresExternalWhitelist(t *testing.T) {
+	tmp := t.TempDir()
+	dataDir := filepath.Join(tmp, "data")
+	if err := os.MkdirAll(filepath.Join(dataDir, "proxy"), 0o755); err != nil {
+		t.Fatalf("MkdirAll proxy: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "proxy", "1.mp4"), []byte("proxy"), 0o644); err != nil {
+		t.Fatalf("WriteFile proxy: %v", err)
+	}
+	targetDir := t.TempDir()
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	deps := Deps{
+		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
+		DataDir: dataDir, MediaRoots: []string{dataDir}, SessionLocker: session.New(),
+	}
+	_, srv := storageV510TestServer(t, deps)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+
+	body := fmt.Sprintf(`{"category":"proxy","target_dir":%q}`, targetDir)
+	resp, err := client.Post(apiURL("/storage/transfer"), "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("POST error: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("want 400 when external_storage_dirs is empty, got %d", resp.StatusCode)
+	}
+}
+
 // TestStorageTransferHandlerRelativePath 验证 target_dir 是相对路径返回 400（v5.12 P-06）。
 // 设计：相对路径会被 filepath.Join 解析到工作目录下，可能与 dataDir 冲突或意外覆盖其他文件。
 func TestStorageTransferHandlerRelativePath(t *testing.T) {
@@ -186,6 +223,7 @@ func TestStorageTransferHandlerUpdatesDB(t *testing.T) {
 		DataDir:       tmp,
 		MediaRoots:    []string{tmp},
 		SessionLocker: session.New(),
+		ExternalStorageDirs: []string{targetDir},
 	}
 	_, srv := storageV510TestServer(t, deps)
 
@@ -254,6 +292,7 @@ func TestStorageTransferHandlerFailedFile(t *testing.T) {
 		DataDir:       tmp,
 		MediaRoots:    []string{tmp},
 		SessionLocker: session.New(),
+		ExternalStorageDirs: []string{targetDir},
 	}
 	_, srv := storageV510TestServer(t, deps)
 

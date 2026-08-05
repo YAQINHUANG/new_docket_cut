@@ -35,9 +35,9 @@ func TestStorageDetailsReturnsDiskAlertFields(t *testing.T) {
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
 	deps := Deps{
 		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
-		DataDir:               tmp,
-		MediaRoots:            []string{tmp},
-		SessionLocker:         session.New(),
+		DataDir:                 tmp,
+		MediaRoots:              []string{tmp},
+		SessionLocker:           session.New(),
 		DiskAlertThresholdBytes: 20 * 1024 * 1024 * 1024, // 20GB 阈值
 	}
 	srv := storageV511TestServer(t, deps)
@@ -84,9 +84,9 @@ func TestStorageStatsReturnsDiskAlertFields(t *testing.T) {
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
 	deps := Deps{
 		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
-		DataDir:               tmp,
-		MediaRoots:            []string{tmp},
-		SessionLocker:         session.New(),
+		DataDir:                 tmp,
+		MediaRoots:              []string{tmp},
+		SessionLocker:           session.New(),
 		DiskAlertThresholdBytes: 10 * 1024 * 1024 * 1024, // 10GB 阈值
 	}
 	srv := storageV511TestServer(t, deps)
@@ -105,11 +105,11 @@ func TestStorageStatsReturnsDiskAlertFields(t *testing.T) {
 		t.Fatalf("want 200, got %d", resp.StatusCode)
 	}
 	var r struct {
-		FreeRatio              float64 `json:"free_ratio"`
-		Low                    bool    `json:"low"`
-		DiskAlertThresholdBytes int64  `json:"disk_alert_threshold_bytes"`
-		DiskFreeLow            bool    `json:"disk_free_low"`
-		DiskFreePercent        float64 `json:"disk_free_percent"`
+		FreeRatio               float64 `json:"free_ratio"`
+		Low                     bool    `json:"low"`
+		DiskAlertThresholdBytes int64   `json:"disk_alert_threshold_bytes"`
+		DiskFreeLow             bool    `json:"disk_free_low"`
+		DiskFreePercent         float64 `json:"disk_free_percent"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
 		t.Fatalf("decode error: %v", err)
@@ -158,9 +158,9 @@ func TestStorageDetailsDiskFreeLowTrue(t *testing.T) {
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
 	deps := Deps{
 		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
-		DataDir:               tmp,
-		MediaRoots:            []string{tmp},
-		SessionLocker:         session.New(),
+		DataDir:       tmp,
+		MediaRoots:    []string{tmp},
+		SessionLocker: session.New(),
 		// 1TB 阈值，任何真实磁盘剩余空间都低于此值
 		DiskAlertThresholdBytes: 1 * 1024 * 1024 * 1024 * 1024,
 	}
@@ -220,7 +220,10 @@ func TestStorageDetailsBackwardCompat(t *testing.T) {
 	}
 	// 验证原有字段仍存在（不破坏 v5.10 兼容性）
 	// 重新调用验证 by_category 字段
-	resp2, _ := client.Get(apiURL("/storage/details"))
+	resp2, err := client.Get(apiURL("/storage/details"))
+	if err != nil {
+		t.Fatalf("GET /storage/details: %v", err)
+	}
 	defer resp2.Body.Close()
 	var r2 struct {
 		ByCategory        map[string]int64 `json:"by_category"`

@@ -106,7 +106,7 @@ func TestImportBatchQuotaZeroAllowsImport(t *testing.T) {
 		SessionLocker:     session.New(),
 		StorageQuotaBytes: 0, // 禁用配额校验
 	}
-	_, srv := storageV510TestServer(t, deps)
+	server, srv := storageV510TestServer(t, deps)
 
 	proj, _ := st.CreateProject("test")
 
@@ -128,4 +128,5 @@ func TestImportBatchQuotaZeroAllowsImport(t *testing.T) {
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("quota=0 时批量导入应返回 200/202, got %d", resp.StatusCode)
 	}
+	server.WaitImports()
 }

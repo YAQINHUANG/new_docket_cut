@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import "./app.css";
-import { AuthError, listProjects } from "./api";
+import { AuthError, isApiBaseConfigured, listProjects } from "./api";
 import { LoginPage } from "./LoginPage";
 import { ProjectsPage } from "./ProjectsPage";
 import { EditorPage } from "./EditorPage";
+import { isNativePlatform } from "./native";
 
 export default function App() {
   // null=正在用 cookie 探测会话；避免刷新后有有效 cookie 仍强制登录 (v5.5 P1-FE-1)
@@ -12,9 +13,15 @@ export default function App() {
   // v5.6 P1-FE-2: 网络错误不误判为未登录
   const [bootError, setBootError] = useState(false);
   const [bootRetry, setBootRetry] = useState(0);
+  const nativeNeedsBackend = isNativePlatform() && !isApiBaseConfigured();
 
   useEffect(() => {
     let cancelled = false;
+    if (nativeNeedsBackend) {
+      setBootError(false);
+      setAuthed(false);
+      return () => { cancelled = true; };
+    }
     setBootError(false);
     listProjects()
       .then(() => {
@@ -29,7 +36,7 @@ export default function App() {
         }
       });
     return () => { cancelled = true; };
-  }, [bootRetry]);
+  }, [bootRetry, nativeNeedsBackend]);
 
   const handleLogout = useCallback(() => {
     setAuthed(false);

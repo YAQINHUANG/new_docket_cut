@@ -28,8 +28,10 @@ type fakeSessionLocker struct {
 func (f *fakeSessionLocker) Acquire(projectID int64, token string) (bool, string) {
 	return true, ""
 }
-func (f *fakeSessionLocker) Release(projectID int64, token string)  {}
-func (f *fakeSessionLocker) Refresh(projectID int64, token string)  { atomic.AddInt32(&f.refreshCount, 1) }
+func (f *fakeSessionLocker) Release(projectID int64, token string) {}
+func (f *fakeSessionLocker) Refresh(projectID int64, token string) {
+	atomic.AddInt32(&f.refreshCount, 1)
+}
 func (f *fakeSessionLocker) ForceAcquire(projectID int64, token string) {}
 
 // newTestServerWithStoreDepsAndLocker 构造带自定义 store + hash + session locker 的 httptest server。
@@ -65,7 +67,10 @@ func TestGetAIPlanStatusRefreshesSessionLock(t *testing.T) {
 	planID, _ := st.CreateAIPlanWithStatus(proj.ID, `{"v":1}`, "pending")
 
 	// GET /ai-plans/:pid 应触发 Refresh
-	r, _ := client.Get(apiURL("/projects/" + strconv.FormatInt(proj.ID, 10) + "/ai-plans/" + strconv.FormatInt(planID, 10)))
+	r, err := client.Get(apiURL("/projects/" + strconv.FormatInt(proj.ID, 10) + "/ai-plans/" + strconv.FormatInt(planID, 10)))
+	if err != nil {
+		t.Fatalf("GET /ai-plans/:pid error: %v", err)
+	}
 	defer r.Body.Close()
 	if r.StatusCode != http.StatusOK {
 		t.Fatalf("GET /ai-plans/:pid want 200 got %d", r.StatusCode)
@@ -95,7 +100,10 @@ func TestGetAIPlanLightweightStatusRefreshesSessionLock(t *testing.T) {
 	planID, _ := st.CreateAIPlanWithStatus(proj.ID, `{"v":1}`, "generating")
 
 	// GET /ai-plans/:pid/status 应触发 Refresh
-	r, _ := client.Get(apiURL("/projects/" + strconv.FormatInt(proj.ID, 10) + "/ai-plans/" + strconv.FormatInt(planID, 10) + "/status"))
+	r, err := client.Get(apiURL("/projects/" + strconv.FormatInt(proj.ID, 10) + "/ai-plans/" + strconv.FormatInt(planID, 10) + "/status"))
+	if err != nil {
+		t.Fatalf("GET /ai-plans/:pid/status error: %v", err)
+	}
 	defer r.Body.Close()
 	if r.StatusCode != http.StatusOK {
 		t.Fatalf("GET /ai-plans/:pid/status want 200 got %d", r.StatusCode)

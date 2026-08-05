@@ -234,15 +234,18 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
   async function handlePickFromGallery() {
     setPicking(true);
     try {
-      const blob = await pickVideoFromGallery();
-      if (!blob) return; // 用户取消/权限拒绝/失败已由 helper 静默处理
+      const blob = await pickVideoFromGallery((message) => onError?.(message));
+      if (!blob) return; // 用户取消或 helper 已提示可恢复错误
       // P2-SEC-4: 从 blob.type 推导扩展名，避免硬编码 .mp4
       // v1.7 切片58: 审核 P1-3 白名单校验，非已知视频扩展名回退到 mp4
       const VIDEO_EXTS = new Set(['mp4','mov','avi','mkv','webm','m4v','flv','wmv','ts','mts','3gp']);
       const rawExt = blob.type.split('/')[1]?.split(';')[0] ?? '';
       const ext = VIDEO_EXTS.has(rawExt) ? rawExt : 'mp4';
       const filename = `gallery-${Date.now()}.${ext}`;
-      const file = new File([blob], filename, { type: blob.type || "video/mp4" });
+      // Android 某些 ContentResolver 只返回 application/octet-stream；相册接口
+      // 已限定 MediaTypeSelection.Video，此时按视频 MP4 归一化，避免被通用类型校验拒绝。
+      const fileType = blob.type.startsWith("video/") ? blob.type : "video/mp4";
+      const file = new File([blob], filename, { type: fileType });
       await handleUpload(file);
     } finally {
       setPicking(false);

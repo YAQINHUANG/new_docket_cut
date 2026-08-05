@@ -3,6 +3,7 @@ import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import App from "./App";
 import * as api from "./api";
 import { AuthError } from "./api";
+import * as native from "./native";
 
 vi.mock("./api", async () => {
   const actual = await vi.importActual<typeof import("./api")>("./api");
@@ -12,6 +13,11 @@ vi.mock("./api", async () => {
     health: vi.fn().mockResolvedValue({ ok: true }),
     logout: vi.fn().mockResolvedValue(undefined),
   };
+});
+
+vi.mock("./native", async () => {
+  const actual = await vi.importActual<typeof import("./native")>("./native");
+  return { ...actual, isNativePlatform: vi.fn(() => false) };
 });
 
 vi.mock("./LoginPage", () => ({
@@ -36,6 +42,15 @@ vi.mock("./EditorPage", () => ({
 describe("App 会话恢复 (v5.5/v5.6)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    (native.isNativePlatform as unknown as ReturnType<typeof vi.fn>).mockReturnValue(false);
+    api._resetApiBaseForTest();
+  });
+
+  it("原生壳未配置 HTTPS 后端地址时直接显示登录页，不探测本地资源路径", async () => {
+    (native.isNativePlatform as unknown as ReturnType<typeof vi.fn>).mockReturnValue(true);
+    render(<App />);
+    await waitFor(() => expect(screen.getByText("mock-login")).toBeInTheDocument());
+    expect(api.listProjects).not.toHaveBeenCalled();
   });
 
   it("有效 cookie 时 listProjects 成功 → 直接进入项目列表", async () => {

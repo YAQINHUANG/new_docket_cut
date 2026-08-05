@@ -4,6 +4,7 @@
 
 - V1 (2026-07-06): 初始版本，定义 v1.1 的 4 Tab UI 原型。
 - V2 (2026-07-27): 标记本文为历史 4 Tab 原型；当前权威入口改为需求文档 V14 的 6 Tab 实现。
+- V3 (2026-08-03): v5.39 审核确认 L-17 的帧数/文件大小必须由后端真实元数据贯通到 UI；当前规范字段名统一为 `frame_count`/`file_size`，本文件仍仅作历史 UI 原型参考。
 
 > **状态:** 历史 4 Tab 原型，不再是当前验收依据。当前权威入口为
 > `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md`
@@ -60,7 +61,7 @@ v1.0 发布后真机使用反馈暴露两个核心问题：
 - Affected code:
   - 前端（主要修改）：`web/src/EditorPage.tsx`（Tab 模式重构）、`web/src/PreviewPlayer.tsx`（进度条）、`web/src/SourceLibrary.tsx`（横向卡片+预览弹窗）、`web/src/SourceBrowser.tsx`、`web/src/ParamPanel.tsx`（高级折叠）、`web/src/ClipToolbar.tsx`、`web/src/GroupToolbar.tsx`、`web/src/app.css`
   - 前端（新增）：可能新增 `web/src/SourcePreviewModal.tsx`
-  - 后端（无改动）：strip_dir/帧数/大小均已存在，仅前端未消费
+  - 后端：`ffprobe -count_frames` 与文件 stat 产出 `frame_count`/`file_size`，由 sources 迁移、Store 和 API 持久化返回
   - 文档：`AGENTS.md`、`CLAUDE.md`、`docs/superpowers/plans/README.md`（路线图）、`docs/requirements.md`、`CHANGELOG.md`、`docs/superpowers/plans/next-phase-roadmap.md`
 
 ## ADDED Requirements

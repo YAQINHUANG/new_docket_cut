@@ -40,6 +40,41 @@ describe("SourceLibrary", () => {
     expect(screen.getByText(/pending/)).toBeTruthy();
   });
 
+  it("Windows 路径按反斜杠取素材文件名", async () => {
+    const { listSources } = await import("./api");
+    (listSources as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+      { id: 10, status: "ready", proxy_path: "/p/10.mp4", duration_sec: 1, path: "C:\\media\\clip.mp4", codec: "h264" },
+    ]);
+    render(<SourceLibrary projectId={1} onAdd={() => {}} />);
+    expect(await screen.findByText("clip.mp4")).toBeInTheDocument();
+  });
+
+  it("重复导入判定 exists 后刷新并移除临时素材", async () => {
+    const { listSources, connectProgress } = await import("./api");
+    const pendingSource = { id: 9, status: "pending", proxy_path: "", duration_sec: 0, path: "/media/duplicate.mp4", codec: "" };
+    let wsCallback: ((m: unknown) => void) | null = null;
+    (listSources as unknown as ReturnType<typeof vi.fn>).mockReset();
+    (listSources as unknown as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce([pendingSource])
+      .mockResolvedValueOnce([]);
+    (connectProgress as unknown as ReturnType<typeof vi.fn>).mockReset();
+    (connectProgress as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      (_pid: number, cb: (m: unknown) => void) => {
+        wsCallback = cb;
+        return () => {};
+      },
+    );
+
+    render(<SourceLibrary projectId={1} onAdd={() => {}} />);
+    await screen.findByText(/duplicate\.mp4/);
+    await act(async () => {
+      wsCallback!({ source_id: 9, phase: "import", status: "exists" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(screen.queryByText(/duplicate\.mp4/)).toBeNull(), { timeout: 5000 });
+    expect(listSources).toHaveBeenCalledTimes(2);
+  });
+
   it("预览按钮点击弹出视频播放器", async () => {
     render(<SourceLibrary projectId={1} onAdd={() => {}} />);
     await screen.findByText(/a.mp4/);
@@ -166,13 +201,17 @@ describe("SourceLibrary", () => {
         width: 1920,
         height: 1080,
         fps: 30,
+        frame_count: 2490,
+        file_size: 12_300_000,
         bitrate: 8_500_000,
         codec: "h264",
       },
     ]);
     const { container } = render(<SourceLibrary projectId={1} onAdd={() => {}} currentClipId={7} online={true} />);
     await screen.findByText(/beach_sunset\.mp4/);
-    // 元信息行2：码率（帧数/大小字段后端未返回，v3.7 P1-3 移除）
+    // 元信息行2：帧数 · 大小 · 码率
+    expect(screen.getByText(/2,490/)).toBeInTheDocument();
+    expect(screen.getByText(/12\.3 MB/)).toBeInTheDocument();
     expect(screen.getByText(/8\.5 Mbps/)).toBeInTheDocument();
     // 元信息行1：分辨率 · 帧率 · 格式 · 时长
     expect(screen.getByText(/1920×1080/)).toBeInTheDocument();

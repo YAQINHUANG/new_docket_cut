@@ -481,6 +481,38 @@ describe("SourceBrowser 相册流程（v1.7 切片56 P0-TEST-4~5）", () => {
     expect(nativeMock.pickVideo).toHaveBeenCalled();
     expect(mockUploadSource).not.toHaveBeenCalled();
   });
+
+  it("相册返回未知 MIME 时按视频 MP4 上传", async () => {
+    mockBrowse.mockResolvedValue([]);
+    nativeMock.pickVideo.mockResolvedValue(new Blob(['video-data'], { type: 'application/octet-stream' }));
+    const onUploadComplete = vi.fn();
+    const { container } = render(
+      <SourceBrowser basePath="/test" onImport={() => {}} projectId={1} online={true} onUploadComplete={onUploadComplete} />,
+    );
+    const galleryBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes("相册"));
+    await act(async () => { fireEvent.click(galleryBtn!); });
+    await waitFor(() => expect(mockUploadSource).toHaveBeenCalled());
+    const uploaded = (mockUploadSource.mock.calls[0] as unknown[])[1] as File;
+    expect(uploaded.type).toBe('video/mp4');
+    expect(uploaded.name).toMatch(/\.mp4$/);
+    expect(onUploadComplete).toHaveBeenCalled();
+  });
+
+  it("相册读取失败时把错误传给 onError", async () => {
+    mockBrowse.mockResolvedValue([]);
+    nativeMock.pickVideo.mockImplementation(async (onError?: (message: string) => void) => {
+      onError?.('读取相册视频超时，请重试。');
+      return null;
+    });
+    const onError = vi.fn();
+    const { container } = render(
+      <SourceBrowser basePath="/test" onImport={() => {}} projectId={1} online={true} onError={onError} />,
+    );
+    const galleryBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes("相册"));
+    await act(async () => { fireEvent.click(galleryBtn!); });
+    expect(onError).toHaveBeenCalledWith('读取相册视频超时，请重试。');
+    expect(mockUploadSource).not.toHaveBeenCalled();
+  });
 });
 
 // ============================================================================

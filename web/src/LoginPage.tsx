@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect } from "react";
-import { login } from "./api";
+import { isApiBaseConfigured, login } from "./api";
 import { SettingsPanel } from "./SettingsPanel";
 import { formatError } from "./utils/formatError";
+import { isNativePlatform } from "./native";
 
 export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
   const [u, setU] = useState("");
@@ -19,6 +20,10 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
   }, []);
   async function submit() {
     if (loading) return;
+    if (isNativePlatform() && !isApiBaseConfigured()) {
+      setErr("请先配置 HTTPS 后端地址。");
+      return;
+    }
     setLoading(true);
     try {
       await login(u, p);

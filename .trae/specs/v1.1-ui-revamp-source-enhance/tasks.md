@@ -92,10 +92,12 @@
 
 ---
 
+> V3 (2026-08-03) 审核同步：历史任务中的 `size_bytes` 统一按当前实现改为 `file_size`；字段来源为后端真实 `ffprobe`/文件 stat，不得用时长×帧率估算。
+
 ## Task 3: SourceLibrary 增强（任务 2.1 — 帧数/时长/大小/格式 + 视频预览缩略图）
 
 **Files:**
-- Modify: `web/src/api.ts`（Source 类型扩展 frame_count/size_bytes 字段）
+- Modify: `web/src/api.ts`（Source 类型扩展 frame_count/file_size 字段）
 - Modify: `web/src/SourceLibrary.tsx`
 - Test: `web/src/__tests__/SourceLibrary.test.tsx`
 
@@ -105,14 +107,14 @@
   export type Source = {
     // ... 原有字段
     frame_count?: number;  // 新增
-    size_bytes?: number;   // 新增
+    file_size?: number;    // 新增，单位字节
     rotation?: number;     // V38 已有，确认前端类型声明
   };
   ```
 - [ ] **Step 2: 写失败测试 — 横向卡片渲染**
   ```typescript
   it('renders horizontal card with thumbnail and metadata', () => {
-    const source = { id: 1, name: 'test.mp4', status: 'ready', width: 1920, height: 1080, fps: 30, duration_sec: 83.5, frame_count: 2490, size_bytes: 12300000, bitrate: 8500000, strip_dir: '/strips/1', ... };
+    const source = { id: 1, name: 'test.mp4', status: 'ready', width: 1920, height: 1080, fps: 30, duration_sec: 83.5, frame_count: 2490, file_size: 12300000, bitrate: 8500000, strip_dir: '/strips/1', ... };
     render(<SourceLibrary sources={[source]} ... />);
     expect(screen.getByText('test.mp4')).toBeInTheDocument();
     expect(screen.getByText(/2,490 帧/)).toBeInTheDocument();

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useRef, useCallback, memo } from "react";
 import { listSources, connectProgress, sourceFrameURL } from "./api";
 import type { Source, ProgressMsg } from "./api";
-import { fmtDuration, fmtBitrate, fileFormat, fmtDims } from "./mediaFmt";
+import { fmtDuration, fmtBitrate, fmtFrames, fmtSize, fileFormat, fmtDims } from "./mediaFmt";
 import { SourcePreviewModal } from "./SourcePreviewModal";
 import { formatError } from "./utils/formatError";
 
@@ -58,7 +58,7 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
 
   useEffect(() => { setLoading(true); setLoadError(null); setSources([]); refresh(); }, [projectId, refresh]);
 
-  // P2-1 v3.6: WS 消息节流 500ms，且仅在素材到达终态（ready/failed）时触发 refresh，
+  // P2-1 v3.6: WS 消息节流 500ms，且仅在素材到达终态（ready/failed/exists）时触发 refresh，
   // 避免批量转码时每条 progress 消息都全量刷新列表造成抖动
   const wsThrottleRef = useRef<number | null>(null);
   const wsPendingRef = useRef(false);
@@ -72,10 +72,10 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
   }, [refresh]);
   useEffect(() => {
     // isTerminalMsg: 判断是否为终态消息（需要刷新列表）
-    // ready=素材就绪；failed=失败；unsupported:xxx=编码不支持（均为终态）
+    // ready=素材就绪；failed=失败；exists=重复源已删除；unsupported:xxx=编码不支持（均为终态）
     // done=子阶段完成（probe/proxy/strips 等中间态，不需要刷新）
     const isTerminal = (msg: ProgressMsg) =>
-      msg.status === "ready" || msg.status === "failed" || msg.status.startsWith("unsupported:");
+      msg.status === "ready" || msg.status === "failed" || msg.status === "exists" || msg.status.startsWith("unsupported:");
     const disconnect = connectProgress(projectId, (msg: ProgressMsg) => {
       if (isTerminal(msg)) scheduleRefresh();
     }, () => {
@@ -96,7 +96,7 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
   );
 
   // 从 path 取文件名
-  const fileName = (s: Source) => s.path.split("/").pop() ?? s.path;
+  const fileName = (s: Source) => s.path.split(/[\\/]/).pop() ?? s.path;
 
   // 行1元信息：分辨率 · 帧率 · 格式 · 时长
   const metaRow1 = (s: Source): string => {
@@ -110,9 +110,13 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
     return parts.join(" · ");
   };
 
-  // 行2元信息：码率（帧数/大小字段后端未返回，暂不显示）
+  // 行2元信息：帧数 · 文件大小 · 码率
   const metaRow2 = (s: Source): string => {
     const parts: string[] = [];
+    const frames = fmtFrames(s.frame_count);
+    if (frames) parts.push(frames);
+    const size = fmtSize(s.file_size);
+    if (size) parts.push(size);
     const br = fmtBitrate(s.bitrate);
     if (br) parts.push(br);
     return parts.join(" · ");

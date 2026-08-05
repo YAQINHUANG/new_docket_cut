@@ -139,3 +139,24 @@ func TestQueueCloseWaitsForInFlight(t *testing.T) {
 		t.Fatal("done callback must run before Close returns")
 	}
 }
+
+// TestQueueCloseTimeoutReturns 验证关停兜底不会因单个 worker 永久阻塞而无限等待。
+func TestQueueCloseTimeoutReturns(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	q := New(1, func(Job) {
+		close(started)
+		<-release
+	})
+	if !q.TrySubmit(Job{ID: 1}, nil) {
+		t.Fatal("submit job")
+	}
+	<-started
+	if q.CloseTimeout(30 * time.Millisecond) {
+		t.Fatal("CloseTimeout returned success while worker was blocked")
+	}
+	close(release)
+	if !q.CloseTimeout(time.Second) {
+		t.Fatal("CloseTimeout did not observe worker completion")
+	}
+}

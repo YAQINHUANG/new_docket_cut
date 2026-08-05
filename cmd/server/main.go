@@ -32,6 +32,12 @@ func main() {
 	if err := os.MkdirAll(cfg.Server.DataDir, 0o755); err != nil {
 		log.Fatalf("data dir: %v", err)
 	}
+	// 启动期只清理服务自身遗留的 staging 临时目录；用户源文件、导出成品和媒体根目录不在范围内。
+	if stagingResult, stagingErr := api.CleanupStaleStaging(cfg.Server.DataDir, api.DefaultStagingCleanupAge); stagingErr != nil {
+		log.Printf("warning: cleanup stale staging failed: %v", stagingErr)
+	} else if stagingResult.Removed > 0 || stagingResult.Failed > 0 {
+		log.Printf("cleanup stale staging: removed=%d failed=%d", stagingResult.Removed, stagingResult.Failed)
+	}
 	st, err := store.Open(cfg.Server.DataDir + "/app.db")
 	if err != nil {
 		log.Fatalf("store: %v", err)
@@ -96,21 +102,21 @@ func main() {
 		DataDir: cfg.Server.DataDir, MediaRoots: cfg.Server.MediaRoots,
 		FPS:  cfg.Project.DefaultFPS,
 		Jobs: importQueue, WS: wsHub,
-		SessionLocker: session.NewWithTTL(30 * time.Minute),
-		LLMClient:         llmClient,
+		SessionLocker:      session.NewWithTTL(30 * time.Minute),
+		LLMClient:          llmClient,
 		CORSAllowedOrigins: cfg.Server.CORSAllowedOrigins, // v1.5 切片50：CORS 允许的 origin 列表
-		CookieSameSite:    cfg.Auth.CookieSameSite,        // v1.5 切片50：Cookie SameSite 策略
+		CookieSameSite:     cfg.Auth.CookieSameSite,       // v1.5 切片50：Cookie SameSite 策略
 		// v5.10: 存储配额与 LRU 清理配置（GB → Bytes 转换）
-	// v5.10.1: 移除自动触发（回归 P-06），配置仅用于手动 POST /api/storage/cleanup
-	StorageQuotaBytes:     int64(cfg.Server.StorageQuotaGB) * 1024 * 1024 * 1024,
-	MinFreeBytes:          int64(cfg.Server.MinFreeGB) * 1024 * 1024 * 1024,
-	CleanupThresholdBytes: int64(cfg.Server.CleanupThresholdGB) * 1024 * 1024 * 1024,
-	// v5.11: 磁盘空间告警阈值（GB → Bytes），0=禁用告警 banner（向后兼容）
-	DiskAlertThresholdBytes: int64(cfg.Server.DiskAlertThresholdGB) * 1024 * 1024 * 1024,
-	// v5.12.1: 外部存储目录白名单（转移后的 proxy/strip/waveform 文件所在目录）
-	// 配置后 serveFile/stripHandler/waveformHandler 通过 pathInAllowedDirs 同时校验 DataDir 与此列表
-	ExternalStorageDirs: cfg.Server.ExternalStorageDirs,
-})
+		// v5.10.1: 移除自动触发（回归 P-06），配置仅用于手动 POST /api/storage/cleanup
+		StorageQuotaBytes:     int64(cfg.Server.StorageQuotaGB) * 1024 * 1024 * 1024,
+		MinFreeBytes:          int64(cfg.Server.MinFreeGB) * 1024 * 1024 * 1024,
+		CleanupThresholdBytes: int64(cfg.Server.CleanupThresholdGB) * 1024 * 1024 * 1024,
+		// v5.11: 磁盘空间告警阈值（GB → Bytes），0=禁用告警 banner（向后兼容）
+		DiskAlertThresholdBytes: int64(cfg.Server.DiskAlertThresholdGB) * 1024 * 1024 * 1024,
+		// v5.12.1: 外部存储目录白名单（转移后的 proxy/strip/waveform 文件所在目录）
+		// 配置后 serveFile/stripHandler/waveformHandler 通过 pathInAllowedDirs 同时校验 DataDir 与此列表
+		ExternalStorageDirs: cfg.Server.ExternalStorageDirs,
+	})
 	// v5.10.1: RunStartupCleanup 已移除（回归 P-06 "系统不自动删除任何文件"）
 	mux := http.NewServeMux()
 	mux.Handle("/api/", h)
@@ -135,16 +141,31 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Printf("shutdown: %v", err)
+		// Shutdown 超时表示仍有 HTTP handler 在途；此时不能继续关闭 Store/Queue，
+		// 否则 handler 可能在 WaitImports/Add 之后继续写已关闭资源。取消后台 context
+		// 后让进程直接退出，保留资源由进程终止回收，下一次启动扫描 staging。
+		if apiSrv != nil {
+			apiSrv.BeginShutdown()
+		}
+		return
 	}
-	// 先取消后台导入/导出 context，再关队列并等待，最后关库 (B7 / v5.1 / v5.2 / v5.3)
+	// 先取消后台导入/导出 context，再等待导入退出，最后关队列和数据库。
+	// ContentHash 基线现在由导入 worker 等待；若先调用 Queue.Close，Close 会同步等待
+	// worker，WaitImportsTimeout 的 30s 兜底将无法生效 (V27 P1-V539-IMPORT/PERF-1)。
 	if apiSrv != nil {
 		apiSrv.BeginShutdown()
 	}
-	importQueue.Close()
+	importsDone := true
+	backgroundDone := true
 	if apiSrv != nil {
 		// v5.4: 超时兜底，防止个别 ffmpeg 无视取消导致关停永久阻塞
-		apiSrv.WaitImportsTimeout(30 * time.Second)
-		apiSrv.WaitBackgroundTimeout(30 * time.Second)
+		importsDone = apiSrv.WaitImportsTimeout(30 * time.Second)
+		backgroundDone = apiSrv.WaitBackgroundTimeout(30 * time.Second)
+	}
+	queueDone := importQueue.CloseTimeout(30 * time.Second)
+	if !importsDone || !backgroundDone || !queueDone {
+		log.Printf("shutdown: background import worker did not finish before timeout; skip store close")
+		return
 	}
 	st.Close()
 	log.Println("server stopped")

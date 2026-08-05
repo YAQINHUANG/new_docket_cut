@@ -4,26 +4,47 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // mock ./api：initApiBaseFromStorage/setApiBase 可追踪
-const { mockInitApiBase, mockSetApiBase } = vi.hoisted(() => ({
-  mockInitApiBase: vi.fn(),
-  mockSetApiBase: vi.fn(),
-}));
+const { mockInitApiBase, mockSetApiBase, mockNormalizeApiBase } = vi.hoisted(
+  () => ({
+    mockInitApiBase: vi.fn(),
+    mockSetApiBase: vi.fn(),
+    mockNormalizeApiBase: vi.fn((url: string, requireHttps = false) => {
+      if (requireHttps && !url.startsWith("https://")) return null;
+      return url.replace(/\/$/, "");
+    }),
+  }),
+);
 vi.mock("./api", () => ({
   initApiBaseFromStorage: mockInitApiBase,
   setApiBase: mockSetApiBase,
+  normalizeApiBase: mockNormalizeApiBase,
 }));
 
 // mock ./native：isNativePlatform/getNativePref/setNativePref/setStatusBarStyle 可追踪
-const { mockIsNative, mockGetNativePref, mockSetNativePref, mockSetStatusBarStyle } = vi.hoisted(() => ({
+const {
+  mockIsNative,
+  mockGetNativePref,
+  mockSetNativePref,
+  mockRemoveNativePref,
+  mockSetStatusBarStyle,
+} = vi.hoisted(() => ({
   mockIsNative: vi.fn<() => boolean>(() => false),
-  mockGetNativePref: vi.fn<(key: string) => Promise<string | null>>(() => Promise.resolve(null)),
-  mockSetNativePref: vi.fn<(key: string, value: string) => Promise<void>>(() => Promise.resolve()),
+  mockGetNativePref: vi.fn<(key: string) => Promise<string | null>>(() =>
+    Promise.resolve(null),
+  ),
+  mockSetNativePref: vi.fn<(key: string, value: string) => Promise<void>>(() =>
+    Promise.resolve(),
+  ),
+  mockRemoveNativePref: vi.fn<(key: string) => Promise<void>>(() =>
+    Promise.resolve(),
+  ),
   mockSetStatusBarStyle: vi.fn<() => Promise<void>>(() => Promise.resolve()),
 }));
 vi.mock("./native", () => ({
   isNativePlatform: mockIsNative,
   getNativePref: mockGetNativePref,
   setNativePref: mockSetNativePref,
+  removeNativePref: mockRemoveNativePref,
   setStatusBarStyle: mockSetStatusBarStyle,
 }));
 
@@ -48,9 +69,11 @@ describe("main.tsx bootstrap（v1.6 L-11）", () => {
     __resetBootstrapForTest();
     mockInitApiBase.mockClear();
     mockSetApiBase.mockClear();
+    mockNormalizeApiBase.mockClear();
     mockIsNative.mockClear();
     mockGetNativePref.mockClear();
     mockSetNativePref.mockClear();
+    mockRemoveNativePref.mockClear();
     mockSetStatusBarStyle.mockClear();
     mockSetStatusBarStyle.mockResolvedValue(undefined);
     mockIsNative.mockReturnValue(false);
@@ -82,7 +105,35 @@ describe("main.tsx bootstrap（v1.6 L-11）", () => {
     // 应该回退 localStorage 读取
     expect(mockSetApiBase).toHaveBeenCalledWith("https://fallback.api:8080");
     // 应该回写 Preferences 修复不一致
-    expect(mockSetNativePref).toHaveBeenCalledWith("apiBase", "https://fallback.api:8080");
+    expect(mockSetNativePref).toHaveBeenCalledWith(
+      "apiBase",
+      "https://fallback.api:8080",
+    );
+  });
+
+  it("原生环境不允许从 HTTP 持久值恢复，并清理双存储", async () => {
+    mockIsNative.mockReturnValue(true);
+    mockGetNativePref.mockResolvedValue("http://legacy.api:8080");
+    localStorage.setItem("apiBase", "http://legacy.api:8080");
+    await bootstrap();
+    expect(mockSetApiBase).toHaveBeenCalledWith("");
+    expect(mockSetApiBase).not.toHaveBeenCalledWith("http://legacy.api:8080");
+    expect(mockRemoveNativePref).toHaveBeenCalledWith("apiBase");
+    expect(localStorage.getItem("apiBase")).toBeNull();
+  });
+
+  it("原生环境丢弃 HTTP Preferences 后保留有效 HTTPS localStorage", async () => {
+    mockIsNative.mockReturnValue(true);
+    mockGetNativePref.mockResolvedValue("http://legacy.api:8080");
+    localStorage.setItem("apiBase", "https://safe.api:8443/");
+    await bootstrap();
+    expect(mockSetApiBase).toHaveBeenCalledWith("https://safe.api:8443");
+    expect(mockSetApiBase).not.toHaveBeenCalledWith("http://legacy.api:8080");
+    expect(mockSetNativePref).toHaveBeenCalledWith(
+      "apiBase",
+      "https://safe.api:8443",
+    );
+    expect(localStorage.getItem("apiBase")).toBe("https://safe.api:8443");
   });
 });
 
@@ -94,9 +145,11 @@ describe("main.tsx bootstrap 错误处理（v1.7 切片56 P0-TEST-1~3）", () =>
     __resetBootstrapForTest();
     mockInitApiBase.mockClear();
     mockSetApiBase.mockClear();
+    mockNormalizeApiBase.mockClear();
     mockIsNative.mockClear();
     mockGetNativePref.mockClear();
     mockSetNativePref.mockClear();
+    mockRemoveNativePref.mockClear();
     mockIsNative.mockReturnValue(false);
     mockGetNativePref.mockResolvedValue(null);
     mockSetNativePref.mockResolvedValue(undefined);
@@ -139,9 +192,11 @@ describe("main.tsx bootstrap 错误处理（v1.7 切片56 P0-TEST-1~3）", () =>
     mockIsNative.mockReturnValue(true);
     mockGetNativePref.mockResolvedValue("https://native.api:8080");
     // 模拟 localStorage.setItem 抛错（如 QuotaExceededError）
-    const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new DOMException("QuotaExceededError");
-    });
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("QuotaExceededError");
+      });
     await bootstrap();
     // 即使 localStorage.setItem 失败，setApiBase 仍应被调用
     expect(mockSetApiBase).toHaveBeenCalledWith("https://native.api:8080");
@@ -182,7 +237,9 @@ describe("main.tsx bootstrap 重入保护（v1.9 切片63 P2-CORR-7）", () => {
 
   it("P2-CORR-7: 重复调用 bootstrap() 时第二次不重复创建 React Root", async () => {
     const { createRoot } = await import("react-dom/client");
-    const createRootMock = createRoot as unknown as { mock: { calls: unknown[][] } };
+    const createRootMock = createRoot as unknown as {
+      mock: { calls: unknown[][] };
+    };
 
     await bootstrap();
     const firstCallCount = createRootMock.mock.calls.length;
@@ -199,7 +256,9 @@ describe("main.tsx bootstrap 重入保护（v1.9 切片63 P2-CORR-7）", () => {
     document.body.innerHTML = ""; // 移除 #root
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     await bootstrap();
-    expect(errorSpy).toHaveBeenCalledWith("bootstrap: #root element not found, cannot render");
+    expect(errorSpy).toHaveBeenCalledWith(
+      "bootstrap: #root element not found, cannot render",
+    );
     errorSpy.mockRestore();
 
     // 第二次调用：#root 已存在 → 应成功 render（bootstrapped 已重置）
@@ -207,7 +266,9 @@ describe("main.tsx bootstrap 重入保护（v1.9 切片63 P2-CORR-7）", () => {
     await bootstrap();
     // 验证 createRoot 被调用（说明第二次 bootstrap 成功执行到 render）
     const { createRoot } = await import("react-dom/client");
-    const createRootMock = createRoot as unknown as { mock: { calls: unknown[][] } };
+    const createRootMock = createRoot as unknown as {
+      mock: { calls: unknown[][] };
+    };
     expect(createRootMock.mock.calls.length).toBeGreaterThan(0);
   });
 });

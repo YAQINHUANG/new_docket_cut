@@ -32,7 +32,7 @@ type Config struct {
 		// ExternalStorageDirs v5.12.1 新增：外部存储目录白名单（绝对路径），允许 serveFile/stripHandler/waveformHandler
 		// 读取转移后的文件（如 HDD 上的 proxy/strip/waveform）。配置此列表后，pathInDataDir 校验升级为
 		// pathInAllowedDirs 同时校验 DataDir 与 ExternalStorageDirs。
-		// 空列表=禁用（默认，向后兼容）；典型配置：["/mnt/hdd/video_editor"]
+		// 空列表=禁止存储转移目标（默认 fail-closed）；典型配置：["/mnt/hdd/video_editor"]
 		// 校验：路径必须绝对、不能在 data_dir 之内、不能与其他外部目录互为父子（避免重复校验）
 		ExternalStorageDirs []string `yaml:"external_storage_dirs"`
 	} `yaml:"server"`
@@ -253,8 +253,9 @@ func isPathWithinDir(path, dir string) bool {
 	return strings.HasPrefix(p, d+string(os.PathSeparator))
 }
 
-// validateExternalStorageDirs 校验 ExternalStorageDirs 配置合法性 (v5.12.1 P0 修复)。
-// 仅记录警告日志不阻断启动，允许外部存储目录暂时不可用（如 HDD 未挂载）。
+// validateExternalStorageDirs 校验并归一化 ExternalStorageDirs 配置 (v5.12.1 P0 修复)。
+// 结构非法项只记录警告并从运行时白名单过滤；不存在的绝对目录保留，允许 HDD/NAS
+// 在服务启动后再挂载。这样既不阻断暂时未挂载的外部盘，也不会把原始非法路径传入 API。
 // 校验项：
 //  1. 路径非空且必须是绝对路径（避免相对路径歧义）
 //  2. 路径不能在 data_dir 之内（外部存储应独立于 data_dir，否则失去转移意义）
@@ -265,13 +266,15 @@ func (c *Config) validateExternalStorageDirs() {
 	if len(c.Server.ExternalStorageDirs) == 0 {
 		return
 	}
+	originalDirs := c.Server.ExternalStorageDirs
+	c.Server.ExternalStorageDirs = nil
 	dataAbs, err := filepath.Abs(c.Server.DataDir)
 	if err != nil {
 		log.Printf("warning: external_storage_dirs validate: cannot resolve data_dir %q: %v", c.Server.DataDir, err)
 		return
 	}
-	seenAbs := make([]string, 0, len(c.Server.ExternalStorageDirs))
-	for _, r := range c.Server.ExternalStorageDirs {
+	seenAbs := make([]string, 0, len(originalDirs))
+	for _, r := range originalDirs {
 		if r == "" {
 			log.Printf("warning: external_storage_dirs contains empty string, skipped")
 			continue
@@ -331,4 +334,5 @@ func (c *Config) validateExternalStorageDirs() {
 		}
 		seenAbs = append(seenAbs, abs)
 	}
+	c.Server.ExternalStorageDirs = seenAbs
 }

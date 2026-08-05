@@ -4,6 +4,8 @@
 
 修订历史:
 
+- V203 (2026-08-05): 按 RED→GREEN 收口 staging/export 共享复制辅助函数的异常句柄泄漏：目标写入失败、短写、取消或读取错误返回时关闭源句柄，成功读完仍保留调用方所有权；新增写失败回归。API 定向回归、Go 全量短测试和 go vet 通过；CodeGraph `196/3377/8247` 且 index up to date。真实 SMB/NAS 阻塞 ReadFile/Stat 取消、性能和外部验收边界仍未关闭。
+
 - V202 (2026-08-05): 按 RED→GREEN 收口媒体探测的不可取消二次 `os.Stat`：文件大小改从同一次 ffprobe `format.size` 解析，避免 Windows/SMB/NAS 源在 ffprobe 完成后再次进入无 context 的 Stat；补充缺失路径行为回归。媒体/导入定向回归和 CodeGraph `196/3371/8265` 通过；真实 NAS 取消与性能边界仍未关闭。
 
 - V201 (2026-08-05): 按 RED→GREEN 收口原生相册响应大小门禁：无 `Content-Length` 时改用 `ReadableStream` 分块读取并在累计超过 500MB 时取消，旧 WebView 仅在已知安全长度下允许 `blob()` 回退；新增流式成功/超限回归。前端 43 文件/897 测试、`tsc -b`、Vite 构建和当前 APK 重建/5554 显式启动通过（SHA-256=`A76C514BBC93331E01AB63D3627D81EDA07AA19D3B23809FFF89AD4FAB620726`）；真实 HTTPS/实体设备/NAS/账号素材/弱网/真机性能边界仍未关闭。
@@ -20,9 +22,7 @@
 
 - V195 (2026-08-05): 按 RED→GREEN 收口登录 UI XML 属性顺序 P2：EditText/登录按钮正则改为以 `<node>` 为边界并用 lookahead 匹配 `class`、`text`、`bounds` 任意顺序；合成双顺序夹具、当前 5554 UI dump（3 个输入框/登录按钮）、契约 32/32、PowerShell AST、18080 自定义端口替代冒烟和前端 43/894 全量测试均通过。CodeGraph `196/3363/8253` 且 index up to date；真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
 
-- V194 (2026-08-05): 按 RED→GREEN 收口 `P2-V539-TEST-3`：redroid harness 新增 `ServicePort`，统一注入隔离服务配置、BaseUrl/HealthUrl 端口校验和监听占用检查；契约 31/31、PowerShell AST、非法端口 fail-fast 及 18080 自定义端口 5554 替代冒烟均通过，`redroid_cleanup_ok=True`。CodeGraph `196/3363/8253` 且 index up to date；真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
-
-- V1-V193（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V194（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 概述
 

@@ -126,7 +126,10 @@ func TestGetAIPlanStatusLightweightEndpointNotFound(t *testing.T) {
 	var proj struct{ ID int64 }
 	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
 
-	r, _ := client.Get(apiURL("/projects/" + strconv.FormatInt(proj.ID, 10) + "/ai-plans/999999/status"))
+	r, err := client.Get(apiURL("/projects/" + strconv.FormatInt(proj.ID, 10) + "/ai-plans/999999/status"))
+	if err != nil {
+		t.Fatalf("GET /ai-plans/:pid/status error: %v", err)
+	}
 	defer r.Body.Close()
 	if r.StatusCode != http.StatusNotFound {
 		t.Fatalf("not found plan want 404 got %d", r.StatusCode)

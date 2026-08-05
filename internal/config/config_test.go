@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -188,6 +189,46 @@ auth:
 	}
 	if cfg.Auth.CookieSameSite != "strict" {
 		t.Fatalf("expected CookieSameSite=strict, got %q", cfg.Auth.CookieSameSite)
+	}
+}
+
+// TestConfigFiltersInvalidExternalStorageDirs 验证外部目录配置在加载时只保留
+// 绝对、非 data/media 根且可在运行时作为白名单使用的目录；非法项不能继续传入 API。
+// 不存在的绝对目录保留，以支持 HDD/NAS 在服务启动后再挂载的既有语义。
+func TestConfigFiltersInvalidExternalStorageDirs(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	mediaDir := filepath.Join(root, "media")
+	validDir := filepath.Join(root, "hdd", "cache")
+	childDir := filepath.Join(validDir, "child")
+	filePath := filepath.Join(root, "not-a-directory")
+	if err := os.MkdirAll(filepath.Dir(filePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filePath, []byte("file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	config := fmt.Sprintf(`server:
+  addr: ":8080"
+  data_dir: %q
+  media_roots:
+    - %q
+  external_storage_dirs:
+    - %q
+    - %q
+    - %q
+    - %q
+    - "relative/cache"
+auth:
+  username: "admin"
+  password_hash: "hash"
+`, filepath.ToSlash(dataDir), filepath.ToSlash(mediaDir), filepath.ToSlash(validDir), filepath.ToSlash(childDir), filepath.ToSlash(filepath.Join(dataDir, "inside")), filepath.ToSlash(filePath))
+	cfg, err := Load(writeTestConfig(t, config))
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if len(cfg.Server.ExternalStorageDirs) != 1 || filepath.Clean(cfg.Server.ExternalStorageDirs[0]) != filepath.Clean(validDir) {
+		t.Fatalf("ExternalStorageDirs = %#v, want only %q", cfg.Server.ExternalStorageDirs, validDir)
 	}
 }
 

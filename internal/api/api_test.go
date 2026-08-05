@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -1068,7 +1069,7 @@ func TestGetActionReport(t *testing.T) {
 	var rep struct {
 		Adoption struct {
 			Total, Accepted, Rejected, Pending int
-			Rate                              float64
+			Rate                               float64
 		}
 		ActionDistribution map[string]int `json:"action_distribution"`
 		EditDurationSec    float64        `json:"edit_duration_sec"`
@@ -1132,7 +1133,7 @@ func TestGetActionReport_EmptyProject(t *testing.T) {
 	var rep struct {
 		Adoption struct {
 			Total, Accepted, Rejected, Pending int
-			Rate                              float64
+			Rate                               float64
 		}
 		ActionDistribution map[string]int `json:"action_distribution"`
 		EditDurationSec    float64        `json:"edit_duration_sec"`
@@ -1692,11 +1693,11 @@ func TestSplitTransfersKeyframesWithSpeed(t *testing.T) {
 // mockLLMClient 实现 llm.Client 接口，返回预设的 PlanOutput 或 error，用于 AI 计划生成测试 (L-06)。
 // v5.20 P2-Perf-1: 新增 delay 字段模拟慢速 LLM，验证 POST 立即返回 202 不等待 goroutine。
 type mockLLMClient struct {
-	planOutput llm.PlanOutput
-	planError  error
-	delay      time.Duration // v5.20 P2-Perf-1: 模拟 LLM 调用耗时，默认 0 = 立即返回
-	panicMsg   interface{}   // v5.20 对抗审核 TC-1: 模拟 LLM panic，验证 runAIPlanGeneration 的 defer recover()
-	panicOnCtxDone bool      // v5.21 P2-TC-4: ctx 取消后 panic 而非返回 error，模拟 shutdown 期间 LLM 内部 panic
+	planOutput     llm.PlanOutput
+	planError      error
+	delay          time.Duration // v5.20 P2-Perf-1: 模拟 LLM 调用耗时，默认 0 = 立即返回
+	panicMsg       interface{}   // v5.20 对抗审核 TC-1: 模拟 LLM panic，验证 runAIPlanGeneration 的 defer recover()
+	panicOnCtxDone bool          // v5.21 P2-TC-4: ctx 取消后 panic 而非返回 error，模拟 shutdown 期间 LLM 内部 panic
 }
 
 func (m *mockLLMClient) GeneratePlan(ctx context.Context, in llm.PlanInput) (llm.PlanOutput, error) {
@@ -2212,10 +2213,10 @@ func TestGetAISuggestion(t *testing.T) {
 		t.Fatalf("get suggestion want 200 got %d", r.StatusCode)
 	}
 	var resp struct {
-		Type          string  `json:"type"`
-		AtSec         float64 `json:"at_sec"`
-		Message       string  `json:"message"`
-		SuggestionID  int64   `json:"suggestion_id"`
+		Type         string  `json:"type"`
+		AtSec        float64 `json:"at_sec"`
+		Message      string  `json:"message"`
+		SuggestionID int64   `json:"suggestion_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&resp); err != nil {
 		t.Fatalf("decode: %v", err)
@@ -2735,7 +2736,9 @@ func TestGetAISuggestionReusePending(t *testing.T) {
 	if r.StatusCode != http.StatusOK {
 		t.Fatalf("first get want 200 got %d", r.StatusCode)
 	}
-	var resp1 struct{ SuggestionID int64 `json:"suggestion_id"` }
+	var resp1 struct {
+		SuggestionID int64 `json:"suggestion_id"`
+	}
 	json.NewDecoder(r.Body).Decode(&resp1)
 	r.Body.Close()
 	if resp1.SuggestionID == 0 {
@@ -2747,7 +2750,9 @@ func TestGetAISuggestionReusePending(t *testing.T) {
 	if r.StatusCode != http.StatusOK {
 		t.Fatalf("second get want 200 got %d", r.StatusCode)
 	}
-	var resp2 struct{ SuggestionID int64 `json:"suggestion_id"` }
+	var resp2 struct {
+		SuggestionID int64 `json:"suggestion_id"`
+	}
 	json.NewDecoder(r.Body).Decode(&resp2)
 	r.Body.Close()
 	if resp2.SuggestionID != resp1.SuggestionID {
@@ -3327,7 +3332,6 @@ func TestImportBatchRefreshesLock(t *testing.T) {
 	}
 }
 
-
 // ---------------------------------------------------------------------------
 // 切片35 安全修复 + F-07 源重链 API 测试
 // ---------------------------------------------------------------------------
@@ -3348,8 +3352,15 @@ func testServerWithDataDir(t *testing.T, probeFn func(ctx context.Context, ffpro
 	if probeFn != nil {
 		deps.ProbeFn = probeFn
 	}
-	srv := httptest.NewServer(New(deps))
-	t.Cleanup(srv.Close)
+	apiSrv, handler := NewWithServer(deps)
+	srv := httptest.NewServer(handler)
+	// relink/import 的 HTTP 响应可能先返回，后台任务仍持有 TempDir 内的 staging 文件。
+	// 关闭测试服务器时同步取消并等待在途导入，避免 t.TempDir 清理与异步任务竞态。
+	t.Cleanup(func() {
+		apiSrv.BeginShutdown()
+		srv.Close()
+		apiSrv.WaitImportsTimeout(5 * time.Second)
+	})
 	return srv, st, tmp
 }
 
@@ -3645,8 +3656,12 @@ func TestRelinkSource(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compute real hash: %v", err)
 	}
+	realContentHash, err := media.ContentHash(newPath)
+	if err != nil {
+		t.Fatalf("compute real content hash: %v", err)
+	}
 	st.UpdateSourceMeta(src.ID, store.SourceMeta{
-		QuickHash: realHash, Codec: "h264", Width: 1920, Height: 1080,
+		QuickHash: realHash, ContentHash: realContentHash, Codec: "h264", Width: 1920, Height: 1080,
 		Fps: 30, DurationSec: 10, Status: "ready", Proxy720: proxyPath,
 	})
 
@@ -3754,6 +3769,107 @@ func TestRelinkDifferentHashForcesProxyRegen(t *testing.T) {
 	}
 }
 
+// TestRelinkSameQuickHashDifferentContentForcesProxyRegen 验证重链不能仅依赖 quick_hash。
+// 新旧文件保持大小、头部和尾部相同，只改变中间字节；完整 content_hash 不同，旧代理必须失效。
+func TestRelinkSameQuickHashDifferentContentForcesProxyRegen(t *testing.T) {
+	mockProbe := func(ctx context.Context, ffprobe, in string) (media.Meta, error) {
+		return media.Meta{
+			Codec: "h264", Width: 1920, Height: 1080, Fps: 30,
+			DurationSec: 10, HasAudio: true,
+		}, nil
+	}
+	srv, st, tmp := testServerWithDataDir(t, mockProbe)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, err := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		if err != nil {
+			t.Fatalf("POST %s: %v", p, err)
+		}
+		return r
+	}
+	resp := post("/login", `{"username":"admin","password":"pw"}`)
+	resp.Body.Close()
+	var proj struct{ ID int64 }
+	resp = post("/projects", `{"name":"P"}`)
+	if err := json.NewDecoder(resp.Body).Decode(&proj); err != nil {
+		resp.Body.Close()
+		t.Fatalf("decode project: %v", err)
+	}
+	resp.Body.Close()
+
+	oldPath := filepath.Join(tmp, "old.mp4")
+	newPath := filepath.Join(tmp, "new.mp4")
+	oldContent := bytes.Repeat([]byte("o"), 2*64*1024+1)
+	newContent := append([]byte(nil), oldContent...)
+	newContent[len(newContent)/2] = 'n'
+	if err := os.WriteFile(oldPath, oldContent, 0o644); err != nil {
+		t.Fatalf("write old media: %v", err)
+	}
+	if err := os.WriteFile(newPath, newContent, 0o644); err != nil {
+		t.Fatalf("write new media: %v", err)
+	}
+	quickHash, err := media.QuickHash(oldPath)
+	if err != nil {
+		t.Fatalf("quick hash old media: %v", err)
+	}
+	newQuickHash, err := media.QuickHash(newPath)
+	if err != nil {
+		t.Fatalf("quick hash new media: %v", err)
+	}
+	if quickHash != newQuickHash {
+		t.Fatalf("fixture quick hashes differ: old=%s new=%s", quickHash, newQuickHash)
+	}
+	oldContentHash, err := media.ContentHash(oldPath)
+	if err != nil {
+		t.Fatalf("content hash old media: %v", err)
+	}
+	newContentHash, err := media.ContentHash(newPath)
+	if err != nil {
+		t.Fatalf("content hash new media: %v", err)
+	}
+	if oldContentHash == newContentHash {
+		t.Fatal("fixture content hashes should differ")
+	}
+	src, err := st.CreateSource(proj.ID, oldPath)
+	if err != nil {
+		t.Fatalf("create source: %v", err)
+	}
+	proxyPath := filepath.Join(tmp, "proxy", fmt.Sprintf("%d.mp4", src.ID))
+	if err := os.MkdirAll(filepath.Dir(proxyPath), 0o755); err != nil {
+		t.Fatalf("create proxy dir: %v", err)
+	}
+	if err := os.WriteFile(proxyPath, []byte("old proxy"), 0o644); err != nil {
+		t.Fatalf("write proxy: %v", err)
+	}
+	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{
+		QuickHash: quickHash, ContentHash: oldContentHash,
+		Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10,
+		Status: "ready", Proxy720: proxyPath,
+	}); err != nil {
+		t.Fatalf("seed source: %v", err)
+	}
+
+	resp = post(fmt.Sprintf("/projects/%d/sources/%d/relink", proj.ID, src.ID),
+		fmt.Sprintf(`{"new_path":%q}`, newPath))
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		t.Fatalf("relink want 200 got %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+	updated, err := st.GetSource(src.ID)
+	if err != nil {
+		t.Fatalf("get source: %v", err)
+	}
+	if updated.ProxyPath != "" {
+		t.Fatalf("same quick hash but different content must clear proxy, got %q", updated.ProxyPath)
+	}
+	if _, err := os.Stat(proxyPath); !os.IsNotExist(err) {
+		t.Fatalf("old proxy should be deleted, stat err=%v", err)
+	}
+}
+
 // TestRelinkSameHashKeepsProxy (D1 v3.4) 验证 relink 到同一文件（hash 相同）时，proxy 应被保留。
 // 通过预先用 media.QuickHash 计算新文件的真实 hash，并设为 source.QuickHash，构造 hash 一致场景。
 func TestRelinkSameHashKeepsProxy(t *testing.T) {
@@ -3783,6 +3899,10 @@ func TestRelinkSameHashKeepsProxy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compute real hash: %v", err)
 	}
+	realContentHash, err := media.ContentHash(newPath)
+	if err != nil {
+		t.Fatalf("compute real content hash: %v", err)
+	}
 
 	// 创建 source，QuickHash 设为新文件的真实 hash（模拟同文件移动/改名场景）
 	src, _ := st.CreateSource(proj.ID, "/old/1.mp4")
@@ -3790,7 +3910,7 @@ func TestRelinkSameHashKeepsProxy(t *testing.T) {
 	os.MkdirAll(filepath.Dir(proxyPath), 0755)
 	os.WriteFile(proxyPath, []byte("proxy"), 0644)
 	st.UpdateSourceMeta(src.ID, store.SourceMeta{
-		QuickHash: realHash, Codec: "h264", Width: 1920, Height: 1080,
+		QuickHash: realHash, ContentHash: realContentHash, Codec: "h264", Width: 1920, Height: 1080,
 		Fps: 30, DurationSec: 10, Status: "ready", Proxy720: proxyPath,
 	})
 
@@ -3990,7 +4110,9 @@ func TestMarkerUndoRedo(t *testing.T) {
 	if r.StatusCode != 201 {
 		t.Fatalf("add marker want 201 got %d", r.StatusCode)
 	}
-	var m struct{ ID int64 `json:"id"` }
+	var m struct {
+		ID int64 `json:"id"`
+	}
 	json.NewDecoder(r.Body).Decode(&m)
 	r.Body.Close()
 
@@ -4003,7 +4125,11 @@ func TestMarkerUndoRedo(t *testing.T) {
 
 	// 验证 marker 已删除
 	lr := do("GET", fmt.Sprintf("/projects/%d/markers", proj.ID))
-	var listResp struct{ Markers []struct{ ID int64 `json:"id"` } `json:"markers"` }
+	var listResp struct {
+		Markers []struct {
+			ID int64 `json:"id"`
+		} `json:"markers"`
+	}
 	json.NewDecoder(lr.Body).Decode(&listResp)
 	lr.Body.Close()
 	if len(listResp.Markers) != 0 {
@@ -5305,7 +5431,10 @@ func TestBrowseReturnsModTimeAndSize(t *testing.T) {
 		t.Fatalf("Chtimes: %v", err)
 	}
 
-	resp, _ := client.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(tmp))
+	resp, err := client.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(tmp))
+	if err != nil {
+		t.Fatalf("GET browse: %v", err)
+	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("browse want 200 got %d", resp.StatusCode)
@@ -5361,7 +5490,10 @@ func TestBrowseDirEntryHasModTime(t *testing.T) {
 		t.Fatalf("Chtimes: %v", err)
 	}
 
-	resp, _ := client.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(tmp))
+	resp, err := client.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(tmp))
+	if err != nil {
+		t.Fatalf("GET browse: %v", err)
+	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("browse want 200 got %d", resp.StatusCode)
@@ -5424,7 +5556,10 @@ func TestBrowseFiltersNonVideoExtensions(t *testing.T) {
 		}
 	}
 
-	resp, _ := client.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(tmp))
+	resp, err := client.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(tmp))
+	if err != nil {
+		t.Fatalf("GET browse: %v", err)
+	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("browse want 200 got %d", resp.StatusCode)
@@ -5465,7 +5600,10 @@ func TestBrowseNonExistentPathReturns400(t *testing.T) {
 
 	// 不存在的子目录路径
 	nonExist := filepath.Join(tmp, "does_not_exist")
-	resp, _ := client.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(nonExist))
+	resp, err := client.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(nonExist))
+	if err != nil {
+		t.Fatalf("GET browse: %v", err)
+	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("non-existent path want 400 got %d", resp.StatusCode)
@@ -5490,7 +5628,10 @@ func TestBrowseEmptyDirReturnsEmptyEntries(t *testing.T) {
 	client := &http.Client{Jar: jar}
 	client.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
 
-	resp, _ := client.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(tmp))
+	resp, err := client.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(tmp))
+	if err != nil {
+		t.Fatalf("GET browse: %v", err)
+	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("browse want 200 got %d", resp.StatusCode)
@@ -5525,7 +5666,10 @@ func TestBrowseVideoExtensionWhitelist(t *testing.T) {
 		}
 	}
 
-	resp, _ := client.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(tmp))
+	resp, err := client.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(tmp))
+	if err != nil {
+		t.Fatalf("GET browse: %v", err)
+	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("browse want 200 got %d", resp.StatusCode)
@@ -5548,7 +5692,10 @@ func TestBrowseVideoExtensionWhitelist(t *testing.T) {
 func TestBrowseRequiresAuth(t *testing.T) {
 	srv, _, tmp := testServerWithDataDir(t, nil)
 	// 不登录直接请求
-	resp, _ := http.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(tmp))
+	resp, err := http.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(tmp))
+	if err != nil {
+		t.Fatalf("GET browse: %v", err)
+	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated want 401 got %d", resp.StatusCode)
@@ -5571,7 +5718,10 @@ func TestBrowseUpperCaseExtensionFiltered(t *testing.T) {
 		}
 	}
 
-	resp, _ := client.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(tmp))
+	resp, err := client.Get(srv.URL + "/api/browse?path=" + url.QueryEscape(tmp))
+	if err != nil {
+		t.Fatalf("GET browse: %v", err)
+	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("browse want 200 got %d", resp.StatusCode)
@@ -5912,9 +6062,9 @@ func TestD14KeyframeWhitelistMigrationConsistency(t *testing.T) {
 
 	// 插入白名单和非白名单关键帧
 	st.AddKeyframe(clip.ID, "brightness", 1.0, 0.5, "linear") // 白名单
-	st.AddKeyframe(clip.ID, "scale", 2.0, 1.0, "linear")     // 非白名单
-	st.AddKeyframe(clip.ID, "rotation", 90, 2.0, "linear")   // 非白名单
-	st.AddKeyframe(clip.ID, "contrast", 1.5, 0.3, "linear")  // 白名单
+	st.AddKeyframe(clip.ID, "scale", 2.0, 1.0, "linear")      // 非白名单
+	st.AddKeyframe(clip.ID, "rotation", 90, 2.0, "linear")    // 非白名单
+	st.AddKeyframe(clip.ID, "contrast", 1.5, 0.3, "linear")   // 白名单
 
 	// 关闭并重新打开 → 触发迁移 DELETE
 	st.Close()

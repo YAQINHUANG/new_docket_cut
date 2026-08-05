@@ -4,6 +4,7 @@ import (
 	"log"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 type Job struct {
@@ -83,4 +84,33 @@ func (q *Queue) Close() {
 		close(q.ch)
 	}
 	q.wg.Wait()
+}
+
+// CloseTimeout 关闭入队通道并在限定时间内等待 worker 退出。
+// 返回 false 时仍有 worker 在途，调用方不得关闭其可能使用的共享资源。
+func (q *Queue) CloseTimeout(timeout time.Duration) bool {
+	if q.closed.CompareAndSwap(false, true) {
+		close(q.ch)
+	}
+	done := make(chan struct{})
+	go func() {
+		q.wg.Wait()
+		close(done)
+	}()
+	if timeout <= 0 {
+		select {
+		case <-done:
+			return true
+		default:
+			return false
+		}
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
+	}
 }

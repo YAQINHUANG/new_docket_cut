@@ -2,6 +2,8 @@
 
 修订历史:
 
+- V70 (2026-08-05): 按 RED→GREEN 收口 staging/export 共享复制辅助函数的异常句柄泄漏：目标写入失败、短写、取消或读取错误返回时关闭源句柄，成功读完仍保留调用方所有权；新增写失败回归。API 定向回归、Go 全量短测试、go vet 和 CodeGraph `196/3377/8247` 通过；真实 SMB/NAS 取消与性能边界仍未现场验证，本轮未执行 Git 写操作。
+
 - V69 (2026-08-05): 按 RED→GREEN 收口媒体探测的不可取消二次 `os.Stat`：文件大小改从同一次 ffprobe `format.size` 解析，避免 Windows/SMB/NAS 源在 ffprobe 完成后再次进入无 context 的 Stat；补充缺失路径行为回归。媒体/导入定向回归、CodeGraph `196/3371/8265` 通过；真实 NAS 取消与性能边界仍未现场验证，开发阶段未执行 Git 写操作，后经用户授权按 allowlist 提交。
 
 - V68 (2026-08-05): 按 RED→GREEN 收口原生相册响应大小门禁：无 `Content-Length` 时改用 `ReadableStream` 分块读取并在累计超过 500MB 时取消，旧 WebView 仅在已知安全长度下允许 `blob()` 回退；新增流式成功/超限回归。前端 43 文件/897 测试、`tsc -b`、Vite 构建和当前 APK 重建/5554 显式启动通过（SHA-256=`A76C514BBC93331E01AB63D3627D81EDA07AA19D3B23809FFF89AD4FAB620726`）。真实 HTTPS/实体设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
@@ -18,9 +20,7 @@
 
 - V62 (2026-08-05): 按 RED→GREEN 收口登录 UI XML 属性顺序 P2：EditText/登录按钮正则改为以 `<node>` 为边界并用 lookahead 匹配 `class`、`text`、`bounds` 任意顺序；合成双顺序夹具、当前 5554 UI dump（3 个输入框/登录按钮）、契约 32/32、PowerShell AST、18080 自定义端口替代冒烟和前端 43/894 全量测试均通过。CodeGraph `196/3363/8253` 且 index up to date；真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
 
-- V61 (2026-08-05): 按 RED→GREEN 收口 `P2-V539-TEST-3`：redroid harness 新增 `ServicePort`，统一注入隔离服务配置、BaseUrl/HealthUrl 端口校验和监听占用检查；契约 31/31、PowerShell AST、非法端口 fail-fast 及 18080 自定义端口 5554 替代冒烟均通过，`redroid_cleanup_ok=True`。CodeGraph `196/3363/8253` 且 index up to date；真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
-
-- V1-V60（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V61（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -37,7 +37,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V69（原始改动记录 V8）+ CHANGELOG `[v5.39]` V69 + AGENTS/CLAUDE V202 + L-11 设计 V11 + Android bootstrap V3 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V70（原始改动记录 V8）+ CHANGELOG `[v5.39]` V70 + AGENTS/CLAUDE V203 + L-11 设计 V11 + Android bootstrap V3 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | 本次审核 Git 写操作 | 0（用户未授权） |
 
@@ -2866,3 +2866,30 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 | CodeGraph | `196 files / 3,371 nodes / 8,265 edges`，index up to date。 |
 
 本节只关闭媒体探测链路的一处本机不可取消二次 Stat；导入基线、staging 复制、重链和导出仍存在真实 Windows/SMB/NAS 单次读取取消、异常生命周期与大文件 HTTP 202 延迟待现场验证。可信 HTTPS/证书链、实体 Android/鸿蒙与物理触控、真实账号/合规素材、弱网、P-03/P-04/P-08 真机性能和 clean checkout 继续保持 `BLOCKED`，项目不是 `READY_FOR_DELIVERY`。
+
+## 78. V70 复制异常路径源句柄收口（2026-08-05）
+
+本节只处理 `copyReaderWithContext` 的异常资源生命周期，不宣称解决普通 Windows/SMB `ReadFile` 在底层的即时取消能力；按 RED → 最小实现 → GREEN 执行，本轮未执行 Git 写操作。
+
+### 78.1 RED 与根因
+
+- staging/export 共用 `copyReaderWithContext`，目标写入失败、短写或读取错误时直接返回；原实现只在 context/cancel 分支关闭实现 `io.Closer` 的源句柄。
+- 新增 `TestCopyImportSnapshotWithContextClosesReaderOnWriteError` 后，修复前失败：`write failure did not close the source reader`。
+- 未关闭的源句柄可能让后台读线程继续占用普通文件或 SMB/NAS 句柄，异常生命周期下拖住清理或任务收口。
+
+### 78.2 最小实现
+
+- 增加成功完成标志；所有非成功返回统一关闭源句柄，并统一关闭读线程停止通道。
+- 成功完整写入并收到 `io.EOF` 时不关闭源句柄，保留调用方所有权；取消路径仍保持原有立即关闭行为。
+
+### 78.3 GREEN 与剩余边界
+
+| 验证 | 结果 |
+|---|---|
+| 写失败 RED→GREEN | `TestCopyImportSnapshotWithContextClosesReaderOnWriteError` 通过；确认目标写失败关闭源句柄。 |
+| 复制/导入/导出定向回归 | `go test -tags test ./internal/api -short -run 'Test(Copy\|Stage\|Import\|Export)' -count=1 -timeout 360s`：通过。 |
+| Go 全量旧回归 | `go test -p 1 -tags test ./... -short -count=1 -timeout 360s`：全部 Go 包通过。 |
+| Go 静态检查 | `go vet -tags test ./...`：exit `0`。 |
+| CodeGraph | `196 files / 3,377 nodes / 8,247 edges`，index up to date。 |
+
+本节关闭复制异常路径的一处本机句柄泄漏；普通 Windows/SMB regular `ReadFile` 是否能被 `Close` 立即打断、真实 NAS 大文件 HTTP 202 延迟、基线完成前源变更和异常生命周期仍需授权现场证据。可信 HTTPS/证书链、实体 Android/鸿蒙与物理触控、真实账号/合规素材、弱网、P-03/P-04/P-08 真机性能和 clean checkout 继续保持 `BLOCKED`，项目不是 `READY_FOR_DELIVERY`。
