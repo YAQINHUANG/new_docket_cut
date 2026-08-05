@@ -27,6 +27,25 @@ import (
 	"videoeditor/internal/store"
 )
 
+// synchronizedLogBuffer 允许后台任务写日志时测试线程安全读取，避免 race 检测把
+// 测试自身的 strings.Builder 读写竞争误判为生产代码竞争。
+type synchronizedLogBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (b *synchronizedLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.Write(p)
+}
+
+func (b *synchronizedLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.String()
+}
+
 type barrierLLMClient struct {
 	calls   atomic.Int32
 	entered chan struct{}
@@ -879,7 +898,7 @@ func TestPanicPathUpdateAIPlanResultErrorLogged(t *testing.T) {
 	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
 
 	// 捕获日志验证 "UpdateAIPlanResult failed after panic"
-	var logBuf strings.Builder
+	var logBuf synchronizedLogBuffer
 	origOut := log.Writer()
 	origFlags := log.Flags()
 	log.SetOutput(&logBuf)

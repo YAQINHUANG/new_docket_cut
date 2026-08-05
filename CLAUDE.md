@@ -4,6 +4,12 @@
 
 修订历史:
 
+- V193 (2026-08-05): 重新启用 cgo 工具链路径后，全仓库 `go test -p 1 -tags test -race ./... -short` 通过；race 暴露并修复导出状态快照与重试更新竞争、AI 异步日志测试缓冲竞争，定向 race 5 轮、API race 全量和全仓库 race 均通过。CodeGraph 更新为 `196/3363/8253` 且 index up to date；真实 NAS/设备/可信 HTTPS/真机性能边界不变，未执行 Git 写操作。
+
+- V192 (2026-08-05): 对抗性复核发现旧重链任务在 CAS 失败后的旧产物清理未经过 `relinkMu`，新增锁内清理封装与回归；定向 20 轮、API/Go 全量和 `go vet` 均通过。CodeGraph 更新为 `196/3360/8152` 且 index up to date；真实 NAS/设备/可信 HTTPS/真机性能边界不变，未执行 Git 写操作。
+
+- V191 (2026-08-05): 当前未提交 WIP 独立回归：导入受控句柄/异步完整 hash、staging 跨进程锁与启动清理、配额预留、导出快照和关停队列定向回归通过；Go 全量 `-p 1`、`go vet`、前端 43/892、`tsc -b`、Vite 构建和 CodeGraph `196/3358/8301` 均通过。当前源码 APK 用 JDK 21+本机 SDK+已有 Gradle 缓存构建成功，5554 安装/冷启动到登录与后端地址设置页；race 因本机 `cgo.exe exit status 2` 未取得结论。真实 HTTPS、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网、真机性能和 clean checkout 仍 BLOCKED，未执行 Git 写操作。
+
 - V190 (2026-08-05): 5554 redroid 恢复在线后，当前源码短档与现实规格档均完整 GREEN：设备身份为 `redroid`/`redroid_x86_64-userdebug`、ADB root，登录→项目→相册→导入→素材 UI→导出链路通过，短档 P-03=`148/207/219ms`，现实档 1920×1080/30fps/60 秒 P-03=`163/236/259ms`、P-08=`19,972ms`，ffprobe 与 10 项清理全通过；harness 修复唯一证书主题、动态登录表单、无 BOM 密码注入、中文 UI 编码和 root 门禁。`BLOCKED_RUNTIME` 已清除，但真实 HTTPS、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网、真机性能和 clean checkout 仍 BLOCKED，未执行 Git 写操作。
 
 - V189 (2026-08-05): 重新预检 5554/5556，ADB 新鲜状态为 5554 `offline`、5556 当前 `device not found`（历史曾为 `offline`），ZeroTier 网卡目标系统邻居缓存 `Incomplete`、Ping 失败；harness 在首个 `getprop` 处 fail-fast，未取得设备资源，finally 的 10 项清理全 True 仅为零资源空清理，阶段保持 `BLOCKED_RUNTIME`，未执行 Git 写操作。
@@ -16,11 +22,7 @@
 
 - V185 (2026-08-05): V52 在 5554 redroid 当前源码上刷新 PWA/浏览器替代冒烟：隔离后端、Web/APK 构建、WebView、Firefox/X Browser 页面可见和清理均 exit 0；运行时密码未提供，登录未执行。真实可信 HTTPS、实体设备/NAS/账号/素材/弱网/真实性能与大文件导入取消仍 BLOCKED，未执行 Git 写操作。
 
-- V184 (2026-08-05): V51 按 RED→GREEN 收口 5554 harness 的项目单提交、证书冲突 fail-closed、partial push 清理登记、敏感 UI 脱敏、项目/相册 loading Activity 恢复与 P-03/P-08 受控替代观测；当前 APK 全链路 exit 0、10 项清理全 True，独立复核内部 P0/P1=0。真实可信 HTTPS、实体设备/NAS/账号/素材/弱网/真实性能与大文件导入取消仍 BLOCKED，未执行 Git 写操作。
-
-- V183 (2026-08-05): 按 RED→GREEN 修复 5554 redroid 原生登录 harness 的真实密码注入阻断：改为设备侧随机临时文件脚本注入、Enter 提交并在 finally 删除密码文件/脚本；当前源码 APK 登录→项目→相册→导入→素材 UI→导出全链路通过，10 项清理全 True。真实可信 HTTPS、实体设备/NAS/账号/素材/弱网/真实性能仍 BLOCKED，未执行 Git 写操作。
-
-- V182 (2026-08-05): 独立复核后继续按 V49 P2 收口：补齐 Capacitor `OS-PLUG-CAMR-0020` 用户取消码静默回归，bootstrap 归一化既有 Manifest 安全属性并同步 BUILD/需求/设计/报告状态。新鲜证据为前端 43/892、定向 86/86、Go/vet、Android bootstrap、5554 当前源码重建、Markdownlint 342/0、CodeGraph 196/3358/8301；真实可信 HTTPS、实体设备/NAS/账号/素材/弱网/真实性能仍 BLOCKED，未执行 Git 写操作。
+- V1-V184（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
 
 - V169-V181 (2026-08-04—2026-08-05): 历史合并摘要：SMB/原生 HTTPS harness 的超时、进程/密码隔离、当前源码强制重建、证书安全边界、项目/片段/导出身份绑定、动态 UI 定位、Photo Picker 上传和 Android cleartext=false 均按 RED→GREEN 收口；仅为受控 redroid/替代证据，真实设备、可信 HTTPS、授权 NAS/大文件取消、真机性能和干净 checkout 复现性仍未闭合，未执行 Git 写操作。
 

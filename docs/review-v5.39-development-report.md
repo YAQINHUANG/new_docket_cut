@@ -2,6 +2,12 @@
 
 修订历史:
 
+- V60 (2026-08-05): 补齐 MSYS2 cgo 工具链路径后，全仓库 `go test -p 1 -tags test -race ./... -short` 通过；race 暴露并修复导出状态快照与重试更新竞争、AI 异步日志测试缓冲竞争，定向 race 5 轮、API race 全量和全仓库 race 均通过。CodeGraph 更新为 `196/3363/8253` 且 index up to date；外部 NAS/设备/可信 HTTPS/真机性能边界不变，未执行 Git 写操作。
+
+- V59 (2026-08-05): 对抗性复核发现旧重链任务在 CAS 失败后的旧产物清理未经过 `relinkMu`，可能与新重链的引用计数/数据库更新交叉；新增锁内清理封装与回归，定向 20 轮、API 全量、Go 全量和 `go vet` 均通过。CodeGraph 更新为 `196/3360/8152` 且 index up to date；外部 NAS/设备/可信 HTTPS/真机性能边界不变，未执行 Git 写操作。
+
+- V58 (2026-08-05): 对当前未提交 WIP 做独立回归：导入受控句柄/异步完整 hash、staging 跨进程锁与启动清理、配额预留、关停队列和导出快照定向回归均通过；Go 全量 `-p 1`、`go vet`、前端 43/892、`tsc -b`、Vite 构建和 CodeGraph `196/3358/8301` 均通过。当前源码 APK 用 JDK 21+本机 SDK+已有 Gradle 缓存构建成功，5554 安装/冷启动到登录与后端地址设置页；race 构建因本机 `cgo.exe exit status 2` 未取得结论。真实 HTTPS、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网、真机性能和 clean checkout 仍 BLOCKED，未执行 Git 写操作。
+
 - V57 (2026-08-05): 5554 redroid 恢复在线后，当前源码短档与现实规格档均重新取得完整 GREEN。设备身份为 `redroid`/`redroid_x86_64-userdebug`、ADB root；短档 P-03 p50/p95/p99=`148/207/219ms`、480p 导出完成，现实档为 1920×1080/30fps、60 秒，P-03 p50/p95/p99=`163/236/259ms`、1080p 导出 `19,972ms`、ffprobe `h264/1920×1080/30fps/60s`、输出 `8,167,774` bytes；登录、项目、相册选择、上传 `202`、导入 `ready`、素材 UI、导出 `done` 和 10 项清理全通过。新增 harness 的唯一证书主题、ADB root、动态登录表单、无 BOM 密码注入与中文 UI 编码修复；该证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，真实 HTTPS、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网和真机性能门禁仍未关闭，未执行 Git 写操作。
 
 - V56 (2026-08-05): 重新执行 5554 外部节点预检，ADB 新鲜状态为 5554 `offline`、5556 当前 `device not found`（历史曾为 `offline`），目标系统邻居缓存仍为 `Incomplete`、Ping 失败；当前 harness 在首个 `getprop` 前置检查退出 1，未取得设备资源，finally 的 10 项清理均为 True 仅是 fail-fast 空清理，不算运行时 GREEN。该结果只更新 `BLOCKED_RUNTIME` 证据，不关闭设备门禁，未执行 Git 写操作。
@@ -14,13 +20,7 @@
 
 - V52 (2026-08-05): 在 `192.168.192.159:5554` redroid 上按当前源码重新执行 `scripts/redroid-smoke-v539.ps1`：隔离后端健康检查、当前 Web 构建、APK 重建/安装、WebView 启动、Firefox/X Browser PWA 导航均 exit 0；`redroid_host_tcp_probe_exit=0`、`app_webview_ui_ready=True`、两个浏览器 `page_ready=True`，`redroid_cleanup_ok=True`。未提供运行时密码，登录保持未执行；该结果仅为 `CONTROLLED_PWA_REDROID_SUBSTITUTE`，不关闭实体手机/Android/Harmony、可信 HTTPS、NAS/弱网、真实账号素材和真机性能门禁，未执行 Git 写操作。
 
-- V51 (2026-08-05): 按 RED→GREEN 修复 5554 当前源码 harness 的项目提交计数、受控帧响应和临时资源边界：项目请求统计改为全部 HTTP 状态并要求本轮 delta=1；帧请求校验 `image/*` 且非空；证书同 hash 路径写入前 fail-closed，gallery/证书 push 前登记路径以兜底清理，UI hierarchy 中 EditText 文本脱敏；补齐项目列表重载与相册 loading Activity 返回恢复。最新当前 APK 在 5554 redroid 全链路 exit 0，P-03 受控替代 100 次 p50=130ms/p95=166ms/p99=173ms，P-08 仅为 2 秒 480p fixture、导出 748ms，cleanup 10 项全 True；独立复核确认新增 P0/P1 为 0。上述性能仅为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，真实设备/可信 HTTPS/NAS/账号素材/真机性能与导入取消门禁仍 BLOCKED，未执行 Git 写操作。
-
-- V50 (2026-08-05): 按 RED→GREEN 修复 5554 redroid 原生登录 harness 的真实密码注入阻断：宿主侧 `adb input` 会吞掉 password 字节，改为设备侧随机临时文件脚本注入并用 Enter 提交，finally 逐项删除密码文件/脚本；动态重测当前源码 APK 登录→建项目→相册选择→上传→导入→素材 UI→导出全链路 exit 0，cleanup 10 项全 True。独立复核确认新增 P0/P1 为 0，XML 属性顺序依赖列为非阻断 P2；未执行 Git 写操作，真实可信 HTTPS、实体设备/物理触控、NAS/账号/素材/弱网/真实性能仍 BLOCKED。
-
-- V49 (2026-08-05): 独立复核后补齐 Capacitor `OS-PLUG-CAMR-0020` 用户取消码静默回归并归一化 bootstrap 的既有 Manifest 安全属性；定向 86/86、前端 43/892、Go/vet、Android bootstrap、5554 当前源码重建、Markdownlint 342/0、CodeGraph 196/3358/8301 均通过。无新增 P0/P1；未提供 `Content-Length` 时的 Blob 内存峰值和真实外环门禁仍保留为 P2/BLOCKED，未执行 Git 写操作。
-
-- V1-V48（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V51（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -37,7 +37,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V57（原始改动记录 V8）+ CHANGELOG `[v5.39]` V57 + AGENTS/CLAUDE V190 + L-11 设计 V10 + Android bootstrap V3 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V60（原始改动记录 V8）+ CHANGELOG `[v5.39]` V60 + AGENTS/CLAUDE V193 + L-11 设计 V10 + Android bootstrap V3 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | 本次审核 Git 写操作 | 0（用户未授权） |
 
@@ -2622,3 +2622,54 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 - 本轮未发现新增 P0/P1；此前的运行时阻断 `BLOCKED_RUNTIME` 已清除，5554 可进入下一阶段的外环准备。
 - 仍不能标记 `READY_FOR_DELIVERY`：真实可信 HTTPS/证书链、实体 Android/鸿蒙与物理触控、授权 NAS/SMB 大文件阻塞读取与取消、真实账号和合规素材、弱网、P-03/P-04/P-08 真机原始数据、干净 checkout 复现仍需现场证据。
 - 后续工作应把上述外部门禁分别记录为 `BLOCKED` 或现场 `PASS`，不得用 redroid、宿主 API、历史日志或替代性能数据覆盖它们。
+
+## 66. V58 当前 WIP 独立回归与 APK 可测试性（2026-08-05）
+
+本节按“只读审计 → 定向回归 → 全量门禁 → 外部边界分级”执行；未修改生产代码，未执行 Git 写操作。
+
+### 66.1 当前源码与本机门禁
+
+- 导入受控句柄/异步完整 hash、staging 跨进程锁与启动扫描、配额预留、导出快照、队列有界关停的定向回归通过；staging/配额/取消相关回归 20 轮通过。
+- `go test -p 1 -tags test ./... -short -count=1 -timeout 300s` exit `0`；`go vet -p 1 -tags test ./...` exit `0`。
+- `cd web && npx.cmd vitest run --pool=threads --maxWorkers=1` 为 `43 files / 892 tests` 全绿；`npx.cmd tsc -b --pretty false` 和 `npm.cmd run build` 均 exit `0`。
+- `D:\Dev\npm-global\codegraph.cmd status` 显示 `196 files / 3,358 nodes / 8,301 edges`，index up to date；`git diff --check` exit `0`（仅既有 LF→CRLF 提示）。
+
+### 66.2 APK 证据
+
+- 使用 JDK 21、本机 Android SDK 和已有 Gradle 缓存构建 `assembleDebug` 成功；APK 为 `8,343,701` bytes，SHA-256=`1A9C1DC6030D4669DD60E7A3FDCF0B3D01E0030D3A5F868AACF73CDC406DE944`。
+- 仅使用需求规定的 `192.168.192.159:5554`：`adb install -r` 成功，冷启动成功，UI hierarchy 显示“登录/后端地址设置”页；测试完成后已 force-stop。5556 未作为验收证据。
+- `go test -race` 未取得结论：本机 `runtime/cgo` 调用 `D:\Dev\Tools\go\pkg\tool\windows_amd64\cgo.exe` 返回 exit status 2；该工具链阻断不等同于业务失败。
+
+### 66.3 剩余阻断
+
+当前本机软件门禁没有新增可确认 P0/P1。仍保持 `INTERNAL_SOFTWARE_GATES_COMPLETE_EXTERNAL_ACCEPTANCE_PREP_WITH_IMPORT_BASELINE_BOUNDARY_OPEN`，不是 `READY_FOR_DELIVERY`：真实可信 HTTPS/证书链、实体 Android/鸿蒙和物理触控、授权 NAS/SMB 大文件阻塞读取与取消、真实账号/合规素材、弱网、P-03/P-04/P-08 真机原始数据和 clean checkout 仍需外部证据；无凭据或合规素材时不得伪造 PASS。
+
+## 67. V59 重链旧产物清理并发边界收口（2026-08-05）
+
+### 67.1 RED 与最小修复
+
+- RED：`processImportWithContentHashGuard` 在旧重链 CAS 失败后直接调用旧产物清理，而新重链 handler 已持有 `relinkMu` 执行引用计数、数据库更新和清理；两条路径可能交叉，存在误删共享产物的并发窗口。
+- 最小修复：新增 `removeUnreferencedRelinkArtifactsLocked`，由已持锁的重链提交路径调用；普通/旧任务路径通过 `removeUnreferencedRelinkArtifacts` 统一获取 `relinkMu`。未扩大清理范围，也未改变共享引用计数失败时保守保留的语义。
+
+### 67.2 GREEN 证据与边界
+
+- `TestRelinkArtifactCleanupSharesRelinkLock` 20 轮通过；`go test -p 1 -tags test ./internal/api -short -count=1 -timeout 300s`、`go test -p 1 -tags test ./... -short -count=1 -timeout 300s` 和 `go vet -p 1 -tags test ./...` 均 exit `0`。
+- Markdownlint（AGENTS/CLAUDE/CHANGELOG/本报告）`0 issues`；CodeGraph sync/status 为 `196 files / 3,360 nodes / 8,152 edges`，index up to date；`git diff --check` exit `0`。
+- 本修复只关闭本机可证明的重链并发 P2/P1 风险；真实 NAS/SMB 阻塞取消、大文件 HTTP 202 延迟、可信 HTTPS、实体设备/物理触控、真实账号/素材、弱网、真机 P-03/P-04/P-08 和 clean checkout 仍需外部证据。
+
+## 68. V60 race 并发门禁收口（2026-08-05）
+
+### 68.1 RED 与根因
+
+- RED：首次启用 cgo 后的全仓库 race 发现 `exportStatus` 解锁后直接 JSON 序列化共享 `*expState`，与导出重试更新交叉；同时 AI 异步日志测试在后台 goroutine 写入 `strings.Builder` 时由测试线程读取。
+- 根因：状态对象只在 map 取指针时受锁保护，序列化期间仍共享可变对象；测试日志缓冲没有并发读写保护。
+
+### 68.2 最小修复
+
+- `exportStatus` 在 `s.mu` 临界区复制 `expState` 后再返回；`getExportProgress` 在锁内读取标量，避免把共享指针带出临界区。
+- AI 日志回归改用带 `sync.Mutex` 的 `synchronizedLogBuffer`，不改变生产日志语义和断言强度。
+
+### 68.3 GREEN 证据与剩余边界
+
+- 定向两个失败用例 race 5 轮通过；API 全量 race `604.865s` 通过；全仓库 race `586.6s` 通过（`cmd`、14 个 internal 包及 `web/node_modules/flatted/golang` 均无失败）。
+- CodeGraph sync/status 为 `196 files / 3,363 nodes / 8,253 edges`，index up to date；本节外部 NAS/SMB 阻塞取消、可信 HTTPS、实体设备/物理触控、真实账号/素材、弱网、真机性能和 clean checkout 门禁不因 race 通过而关闭。

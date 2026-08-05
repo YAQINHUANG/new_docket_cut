@@ -1907,8 +1907,14 @@ func (s *server) exportStatus(c *gin.Context) {
 	}
 	s.mu.Lock()
 	st := s.exports[pid]
+	var snapshot *expState
+	if st != nil {
+		// JSON 序列化在锁外执行；复制快照避免后台重试/进度更新与响应编码竞争。
+		copy := *st
+		snapshot = &copy
+	}
 	s.mu.Unlock()
-	if st == nil {
+	if snapshot == nil {
 		// v5.15 P-07: 内存无活跃导出时，从 DB 查询最近一条终态记录返回。
 		// 服务重启或前端刷新后，内存 map 已空，但 DB 仍保留上次导出结果。
 		// 这样前端刷新页面后仍能看到上次导出的最终状态（done/failed/cancelled），不会回到 idle。
@@ -1922,7 +1928,7 @@ func (s *server) exportStatus(c *gin.Context) {
 		c.JSON(http.StatusOK, expStateFromExport(last))
 		return
 	}
-	c.JSON(http.StatusOK, st)
+	c.JSON(http.StatusOK, snapshot)
 }
 
 // expStateFromExport v5.15 P-07: 将 DB Export 记录转换为 expState 响应（用于从 DB 恢复终态）。
@@ -2015,11 +2021,13 @@ func (s *server) finalizeExportState(pid, expectedExportID int64, file, status, 
 func (s *server) getExportProgress(pid int64) float64 {
 	s.mu.Lock()
 	st := s.exports[pid]
-	s.mu.Unlock()
 	if st == nil {
+		s.mu.Unlock()
 		return 0
 	}
-	return st.Progress
+	progress := st.Progress
+	s.mu.Unlock()
+	return progress
 }
 
 // runExport v5.21 TC-3: RunWithRetry 闭包内调用的导出执行入口。

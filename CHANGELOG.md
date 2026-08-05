@@ -9,6 +9,22 @@
 
 ## [v5.39]
 
+### V60 race 并发门禁收口（2026-08-05）
+
+- 修复 race 暴露的导出状态接口快照竞争、重试更新竞争，以及 AI 异步日志测试缓冲竞争；补齐互斥快照读取与线程安全测试缓冲。
+- 补齐 MSYS2 cgo 工具链路径后，定向 race 5 轮、API race 全量和全仓库 `go test -p 1 -tags test -race ./... -short` 均通过；CodeGraph `196/3363/8253` 且 index up to date。真实 NAS/实体设备/可信 HTTPS/真机性能边界仍 BLOCKED，未执行 Git 写操作。
+
+### V59 重链旧产物清理并发边界收口（2026-08-05）
+
+- 修复旧重链 CAS 失败后的旧产物清理绕过 `relinkMu` 的并发窗口；新增锁门禁回归 20 轮。
+- API/Go 全量和 `go vet` 通过，CodeGraph `196/3360/8152` 且 index up to date；外部 NAS/实体设备/可信 HTTPS/真机性能边界仍 BLOCKED，未执行 Git 写操作。
+
+### V58 当前 WIP 独立回归与 APK 可测试性（2026-08-05）
+
+- 导入受控句柄/异步完整 hash、staging 跨进程锁与启动清理、配额预留、导出快照和关停队列定向回归通过；Go 全量 `-p 1`、`go vet`、前端 43/892、`tsc -b`、Vite 构建和 CodeGraph `196/3358/8301` 均通过。
+- 当前源码 APK 使用 JDK 21、本机 Android SDK 和已有 Gradle 缓存构建成功，SHA-256=`1A9C1DC6030D4669DD60E7A3FDCF0B3D01E0030D3A5F868AACF73CDC406DE944`；5554 安装/冷启动到登录与后端地址设置页。`go test -race` 因本机 `cgo.exe exit status 2` 未取得结论。
+- 真实 HTTPS、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网、真机性能和 clean checkout 仍 BLOCKED；未执行 Git 写操作。
+
 ### V57 5554 redroid 恢复后的当前源码完整复核（2026-08-05）
 
 - 5554 redroid 恢复在线后，当前源码短档与 `-RealisticPerformance` 现实规格档均 exit `0`：身份为 `redroid`/`redroid_x86_64-userdebug`，ADB root，当前 APK SHA-256 为 `1A9C1DC6030D4669DD60E7A3FDCF0B3D01E0030D3A5F868AACF73CDC406DE944`。
