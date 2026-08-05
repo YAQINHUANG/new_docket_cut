@@ -2,6 +2,8 @@
 
 修订历史:
 
+- V92 (2026-08-06): Go 全量短测、vet、staticcheck、前端 Vitest `43/897`、tsc 和 build 均 exit `0`；尝试启动 `com.docker.service` 时因当前权限无法打开服务，Docker CLI/本机 `8080` 运行时阻断仍在。未停止或删除容器/数据，外部项目服务、可信 CA、SMB 授权、实体设备、真机性能和 release keystore 继续 BLOCKED。
+
 - V91 (2026-08-06): 当前源码在 `192.168.192.159:5554` redroid 原生 HTTPS 回归 exit `0`；登录、项目、Photo Picker、上传/导入 `202`→`ready`、素材 UI、追加片段、480p 导出通过，P-03 `126/150/153ms`、P-08 `712ms`、清理 10/10 全 True，APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。飞牛 `443/445/5666/5667` 可达但项目常见端口无响应；本机 Docker CLI 与 `127.0.0.1:8080` 请求超时，运行环境阻断仍未处理。
 
 - V90 (2026-08-05): 只读复核飞牛 ZeroTier 地址 `192.168.192.159`：`443/445/5666/5667` 可达，`3000/5000/8000/8080/8443/8888/9000/9090/10000` 均未监听；`5666/5667` 返回 fnOS 管理页，`/api/health` 为 `404`，未发现项目 API。SMB acceptance contract、Android bootstrap 安全门禁和 native media contract 均 exit `0`；未执行远端写入。异地组网已确认，但项目服务实际部署/API 端口、可信 CA、SMB 授权、实体设备、真机性能和 release keystore 仍 BLOCKED。
@@ -20,11 +22,9 @@
 
 - V83 (2026-08-05): 对 Tailscale 在线对端 `100.97.138.46` 做只读预检：TCP `445`/`443` 可达、`8080` 不可达；SMB `net view` 返回系统错误 `5 Access is denied`，正常 HTTPS 校验返回 Schannel `SEC_E_UNTRUSTED_ROOT`，未使用 `-k` 或猜测凭据。仅证明端点可达，未取得授权 NAS 文件或可信 CA；实体设备、真实素材、弱网、真机性能和 release keystore 仍为外部 BLOCKED。
 
-- V82 (2026-08-05): 在当前提交 `e29fb29` 后重跑 5554 原生 HTTPS 受控链路 exit `0`：登录、项目、Photo Picker、上传 `202`、导入 `ready`、素材 UI、追加片段、导出通过；P-03 `129/145/149ms`、P-08 480p `725ms`、清理 10/10 全 True。证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，实体 Android/鸿蒙、可信 HTTPS/CA、授权 NAS/SMB、真实账号/素材、弱网、真机性能和 release keystore 仍为外部 BLOCKED。
-
 - V80 (2026-08-05): 当前工作区 debug APK 在 5554 redroid 原生 HTTPS 回归 exit `0`：登录、相册上传、导入 `ready`、素材 UI、追加片段和导出通过；P-03 `133/157/166ms`、P-08 `705ms`、清理 10/10 全 True。`assembleRelease` exit `0` 但仅生成 unsigned APK，`apksigner` exit `1`；本机 E 盘剩余约 `10.32%`，P-06 低空间提示符合设计，禁止自动删除。发布 keystore、实体设备、可信 HTTPS、NAS/弱网和真机性能仍为外部 BLOCKED。
 
-- V1-V81（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V82（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -41,7 +41,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V91（原始改动记录 V8）+ CHANGELOG `[v5.39]` V91 + AGENTS/CLAUDE V224 + overlay V45 + L-11 设计 V12 + Android bootstrap V4 + v5.16 导出设计现行脱敏说明 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V92（原始改动记录 V8）+ CHANGELOG `[v5.39]` V92 + AGENTS/CLAUDE V225 + overlay V46 + L-11 设计 V12 + Android bootstrap V4 + v5.16 导出设计现行脱敏说明 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | 本次审核 Git 写操作 | 按用户授权执行本地 allowlist 提交，不推送 |
 
@@ -3375,5 +3375,29 @@ pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.
 当前电脑到飞牛 `192.168.192.159` 的 `443/445/5666/5667` 可达，项目常见端口 `3000/5000/8000/8080/8443/8888/9000/9090/10000` 未提供连接；`5666/5667` 仍是 fnOS 管理页。与此同时，Docker CLI 的 `docker version`、`docker context ls`、`docker compose ps --all` 均超时，`127.0.0.1:8080` 由 Docker Desktop 占用但 HTTP 请求超时，当前本机 Docker 运行时不能作为项目服务验收证据。
 
 该项是本机 Docker Desktop 运行环境阻断，不是应用代码通过；项目服务实际部署/API 端口、可信 CA、SMB 授权、实体设备、真实账号/素材、弱网、真机性能和 release keystore 仍为外部阻断。未执行 Docker Desktop 重启、飞牛管理登录、远端写入或 SMB 读取。
+
+当前仍为 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。
+
+## 98. V92 软件门禁复核与 Docker 服务权限阻断（2026-08-06）
+
+### 98.1 当前软件证据
+
+本轮未修改生产代码，针对当前 HEAD 重新执行：
+
+| 验证 | 结果 |
+|---|---|
+| `go test -tags test ./... -short -count=1 -timeout 360s` | exit `0`，`internal/api` `47.968s`，其余包通过 |
+| `go vet -tags test ./...` | exit `0` |
+| `staticcheck -tags test ./...` | exit `0` |
+| `web` Vitest | `43` 文件、`897` 测试通过 |
+| `web` `tsc -b --pretty false` / `npm run build` | 均 exit `0` |
+
+工作区无代码或构建产物漂移，仅保留既有两个未跟踪生成物；CodeGraph 仍为 197 文件、3381 节点、8177 边且 up to date。
+
+### 98.2 Docker 权限阻断
+
+只读检查显示 `com.docker.service` 状态为 `Stopped`。尝试以当前会话启动服务失败：`Cannot open 'com.docker.service' service on computer '.'`，因此没有获得 Docker 引擎恢复权限；未停止或删除容器、镜像、卷或数据。Docker CLI 和项目 `127.0.0.1:8080` 仍不能提供运行时验收证据。
+
+该阻断需要具备本机服务权限的用户恢复 Docker Desktop 后再继续 compose/API 冒烟；它不代表 Go、前端或 APK 代码失败。外部项目服务部署/API 端口、可信 CA、SMB 授权、实体设备、真机性能和 release keystore 继续保持 `BLOCKED`。
 
 当前仍为 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。

@@ -4,6 +4,8 @@
 
 修订历史:
 
+- V225 (2026-08-06): Go 全量短测、vet、staticcheck、前端 Vitest `43/897`、tsc 和 build 均 exit `0`；尝试启动 `com.docker.service` 时因当前权限无法打开服务，Docker CLI/本机 `8080` 运行时阻断仍在。未停止或删除容器/数据，外部项目服务、可信 CA、SMB 授权、实体设备、真机性能和 release keystore 继续 BLOCKED。
+
 - V224 (2026-08-06): 当前源码在 `192.168.192.159:5554` redroid 原生 HTTPS 回归 exit `0`；登录、项目、Photo Picker、上传/导入 `202`→`ready`、素材 UI、追加片段、480p 导出通过，P-03 `126/150/153ms`、P-08 `712ms`、清理 10/10 全 True，APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。飞牛 `443/445/5666/5667` 可达，项目常见端口无响应；本机 Docker CLI 与 `127.0.0.1:8080` 请求超时，运行环境阻断仍未处理。
 
 - V223 (2026-08-05): 只读复核飞牛 ZeroTier 地址 `192.168.192.159` 的应用端口：`443/445/5666/5667` 可达，`3000/5000/8000/8080/8443/8888/9000/9090/10000` 均未监听；`5666/5667` 返回 fnOS 管理页，`/api/health` 为 `404`，未发现项目 API。`smb-acceptance-v539.contract.ps1`、Android bootstrap 安全门禁和 native media contract 均 PASS；未执行远端写入。项目服务实际部署/API 端口、可信 CA、SMB 授权、实体设备、真机性能和 release keystore 仍 BLOCKED。
@@ -21,9 +23,7 @@
 
 - V216 (2026-08-05): 对 Tailscale 在线对端 `100.97.138.46` 做只读外部预检：TCP `445`/`443` 可达、`8080` 不可达；`net view` 返回系统错误 `5 Access is denied`，Windows 当前无 SMB 会话/授权凭据；正常 HTTPS 校验返回 Schannel `SEC_E_UNTRUSTED_ROOT`，未使用 `-k` 绕过。该节点身份、真实 NAS 文件、可信 CA 和实体设备仍未验收。
 
-- V215 (2026-08-05): 以当前提交 `e29fb29` 重跑 `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554`，exit `0`；APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，登录/项目/Photo Picker/上传 `202`/导入 `ready`/素材 UI/导出均通过，P-03 `129/145/149ms`，P-08 `725ms`，清理 10/10 全 True。5554/5556 为 redroid，实体 Android 节点、可信 HTTPS/CA、NAS/SMB、鸿蒙、真实账号素材、弱网、真机性能和 release keystore 仍未闭合。
-
-- V1-V214（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V215（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 概述
 
