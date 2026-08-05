@@ -2,6 +2,8 @@
 
 **修订历史:**
 
+- V30 (2026-08-05): 按 RED→GREEN 收口导出 202 接受语义与存储转移跨平台测试：后台完整 hash 在 202 写入并 Flush 后启动；转移取消/幂等测试使用 nil-safe 测试钩子稳定复现 HTTP 门禁。WSL Go 1.26.5 全仓库 race、vet、staticcheck 通过；CodeGraph `196/3372/8195` 已同步；Windows 原生 TSan `error 87` 仍保持环境限制，真实 NAS/可信 HTTPS/实体设备/账号素材/弱网/真机性能仍 BLOCKED。
+
 - V29 (2026-08-05): 5554 当前源码 1920×1080/60 秒现实规格原生 HTTPS 替代 harness 退出 `0`；P-03 `169/214/237ms`、P-08 1080p `22954ms`、H.264/1920×1080/30fps/60s ffprobe 和 10 项清理通过。证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不关闭真实 HTTPS/CA、实体设备/物理触控、授权 NAS/大文件取消、弱网和真机性能边界。
 
 - V28 (2026-08-05): 5554 当前源码原生 HTTPS 替代 harness 退出 `0`；当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，设备侧登录、相册上传、项目导入、素材 UI、追加片段、P-03 `145/177/222ms`、P-08 480p `1379ms`、ffprobe 和 10 项清理通过。证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，真实 HTTPS/CA、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网和真机性能未闭合。

@@ -4,6 +4,8 @@
 
 修订历史:
 
+- V209 (2026-08-05): 按 RED→GREEN 收口导出 HTTP 202 与存储转移测试阻断：导出后台任务在 202 响应写入并 Flush 后再释放启动门闩，完整内容 hash 不占用请求线程；转移测试改用跨平台非 `EXDEV` 夹具和 nil-safe `TransferFileHook` 保留取消/幂等 HTTP 断言。WSL Ubuntu Go 1.26.5+cgo/gcc 下 `go test -p 1 -tags test -race ./... -short` 全包 exit `0`，`go vet`、`staticcheck` 均 exit `0`；CodeGraph `196/3372/8195` 且 index up to date；Windows 原生 TSan `error 87` 仍是宿主环境限制，不冒充代码 race PASS。真实 SMB/NAS、可信 HTTPS、实体设备、账号素材、弱网和真机性能边界仍未关闭。
+
 - V208 (2026-08-05): 5554 当前源码 1920×1080/60 秒现实规格原生 HTTPS 替代 harness 退出 `0`：当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`；合成 H.264 素材、设备侧登录/相册/导入/素材 UI/追加片段、P-03 `169/214/237ms`、P-08 1080p 导出 `22954ms`、ffprobe `1920×1080/30fps/60s` 和 10 项清理全通过。证据等级仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不关闭真实 NAS/HTTPS/实体设备/物理触控/弱网/真机性能边界。
 
 - V207 (2026-08-05): 5554 当前源码原生 HTTPS 替代 harness 重新跑通并退出 `0`：当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`；设备侧登录、相册上传、项目导入、素材 UI、追加片段、P-03 `145/177/222ms`、P-08 480p 导出 `1379ms`、H.264/854×480/30fps/2s ffprobe 和 10 项清理全通过。证据等级仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，真实 HTTPS/CA、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网和真机性能边界仍未关闭。
@@ -22,9 +24,7 @@
 
 - V200 (2026-08-05): 按 RED→GREEN 收口 SMB 验收 harness 的本机可靠性 P2：新增外部命令墙钟超时与进程树终止、临时目录删除后的存在性复核，以及机器可读的外部门禁 `NOT_RUN` 标记；SMB 契约、超时行为、PowerShell AST 和非法参数 fail-fast 通过。授权 NAS 的阻塞 `ReadFile`/`Stat` 取消、大文件延迟、源变更和异常生命周期仍未现场验证，未升级为 PASS。
 
-- V199 (2026-08-05): 按 RED→GREEN 收口 APK smoke 脚本密码临时文件清理 P2：新增 `Assert-DevicePathAbsent`，`rm -f` 后通过设备端 `test ! -e` fail-closed 复核密码文件和输入脚本路径；浏览器契约 33/33、PowerShell AST 和 5554 实际创建/删除存在性探针均通过。未提供运行时密码，完整登录链路及真实设备性能仍未关闭。
-
-- V1-V198（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V199（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 概述
 

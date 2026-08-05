@@ -9,6 +9,13 @@
 
 ## [v5.39]
 
+### V76 导入导出与存储转移内部门禁收口（2026-08-05）
+
+- 修复导出后台完整内容 hash 可能早于 HTTP 202 客户端响应启动的问题：后台 goroutine 等待启动门闩，响应写入并 Flush 后才释放；请求线程不等待完整 hash。
+- 修复存储转移测试的跨平台假设：非 `EXDEV` 用同名目录稳定制造 rename 失败；新增 nil-safe `TransferFileHook` 仅供测试控制首个文件，保留取消和幂等 HTTP 断言。
+- WSL Ubuntu Go 1.26.5+cgo/gcc 下 `go test -p 1 -tags test -race ./... -short` 全包通过；`go vet -tags test ./...`、`staticcheck -tags test ./...` 通过。CodeGraph `196/3372/8195` 且 index up to date。Windows 原生 TSan `error 87` 仍单独登记为宿主环境限制。
+- `P1-V539-IMPORT/PERF-1` 的真实 Windows/SMB/NAS 阻塞取消、大文件延迟、源变更和异常生命周期仍需授权现场证据；真实 HTTPS/实体设备/账号素材/弱网/真机性能继续 BLOCKED。
+
 ### V75 5554 现实规格替代性能刷新（2026-08-05）
 
 - 当前源码原生 HTTPS harness 以合成 H.264 1920×1080/30fps/60 秒素材退出 `0`；设备侧登录、相册上传、项目导入、素材 UI、追加片段、导出和 10 项清理通过。

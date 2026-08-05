@@ -70,6 +70,8 @@ type Deps struct {
 	ContentHashFileFn func(file *os.File) (string, error)
 	// ScheduleImportFn 用于测试注入导入调度，生产环境为 nil 时使用 Jobs/后台 goroutine。
 	ScheduleImportFn func(srcID int64, run func())
+	// TransferFileHook 用于测试在转移单个文件前注入可控阻塞；生产环境为 nil，不改变转移行为。
+	TransferFileHook func(path string)
 	// CORSAllowedOrigins v1.5 新增：CORS 允许的 origin 列表，空=不启用 CORS（保持 PWA 同源行为）。
 	CORSAllowedOrigins []string
 	// CookieSameSite v1.5 新增：Cookie SameSite 策略 lax|none|strict，空=lax（保持 PWA 同源行为）。
@@ -2486,7 +2488,9 @@ func (s *server) export(c *gin.Context) {
 		}
 	}
 	thisExportID := rec.ID
+	startExportReady := make(chan struct{})
 	s.goBackground(func() {
+		<-startExportReady
 		// v5.15 P-07: defer 清理 cancel map 条目，防止内存泄漏与 cancel 端点误命中已退出的 eid
 		defer func() {
 			s.exportMu.Lock()
@@ -2634,6 +2638,9 @@ func (s *server) export(c *gin.Context) {
 		// v5.10.1: 移除导出后自动触发清理（回归 P-06 "系统不自动删除任何文件"）
 	})
 	c.JSON(http.StatusAccepted, gin.H{"status": "running", "export_id": rec.ID})
+	// 先提交 202 响应，再启动可能读取 NAS 的后台任务；Flush 让真实 HTTP 客户端先收到接受结果。
+	c.Writer.Flush()
+	close(startExportReady)
 }
 
 // cancelExportByID v5.15 P-07: 内部复用的按 eid 取消导出函数。
@@ -4930,6 +4937,9 @@ func (s *server) storageTransferHandler(c *gin.Context) {
 		}
 		if info == nil || info.IsDir() {
 			return nil
+		}
+		if s.d.TransferFileHook != nil {
+			s.d.TransferFileHook(path)
 		}
 		// 计算目标路径：保持相对 srcCategoryDir 的子目录结构
 		rel, relErr := filepath.Rel(srcCategoryDir, path)

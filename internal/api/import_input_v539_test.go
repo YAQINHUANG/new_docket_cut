@@ -1525,8 +1525,6 @@ func TestExportContentHashRunsAfterAccepted(t *testing.T) {
 		respCh <- post(fmt.Sprintf("/projects/%d/export", project.ID), `{"resolution":"720p","fps":30}`)
 	}()
 	select {
-	case <-hashStarted:
-		t.Fatal("full content hash started before export returned 202")
 	case resp = <-respCh:
 		if resp.StatusCode != http.StatusAccepted {
 			resp.Body.Close()
@@ -1536,6 +1534,8 @@ func TestExportContentHashRunsAfterAccepted(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("export did not return 202 before full content hash")
 	}
+	// hashStarted 与 HTTP 客户端读响应属于不同 goroutine，不能用事件先后判断服务端写入顺序。
+	// ContentHashFn 会阻塞，若请求线程同步读取完整文件，上面的 202 就无法在超时内返回。
 	select {
 	case <-hashStarted:
 	case <-time.After(2 * time.Second):

@@ -2,6 +2,8 @@
 
 修订历史:
 
+- V75 (2026-08-05): 按 RED→GREEN 修复并复核导出 HTTP 202 先行、存储转移跨平台夹具和取消时序测试；WSL Ubuntu Go 1.26.5+cgo/gcc 下 `go test -p 1 -tags test -race ./... -short` 全包 exit `0`，`go vet`、`staticcheck` 均 exit `0`。Windows 原生 TSan `error 87` 仍为环境限制；真实 SMB/NAS、可信 HTTPS、实体设备、真实账号/素材、弱网和真机性能不因 WSL race 通过而关闭。
+
 - V74 (2026-08-05): 5554 当前源码 1920×1080/60 秒现实规格原生 HTTPS 替代 harness 退出 `0`：当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`；合成 H.264 素材、设备侧登录/相册/导入/素材 UI/追加片段、P-03 `169/214/237ms`、P-08 1080p 导出 `22954ms`、ffprobe `1920×1080/30fps/60s` 和 10 项清理全通过。证据等级仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不关闭真实 NAS/HTTPS/实体设备/物理触控/弱网/真机性能边界。
 
 - V73 (2026-08-05): 5554 当前源码原生 HTTPS 替代 harness 退出 `0`：当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`；设备侧登录、相册上传、项目导入、素材 UI、追加片段、P-03 `145/177/222ms`、P-08 480p 导出 `1379ms`、H.264/854×480/30fps/2s ffprobe 和 10 项清理全通过。证据等级仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，真实 HTTPS/CA、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网和真机性能边界仍未关闭。
@@ -37,9 +39,9 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V70（原始改动记录 V8）+ CHANGELOG `[v5.39]` V70 + AGENTS/CLAUDE V203 + L-11 设计 V11 + Android bootstrap V3 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V75（原始改动记录 V8）+ CHANGELOG `[v5.39]` V76 + AGENTS/CLAUDE V209 + L-11 设计 V11 + Android bootstrap V3 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
-| 本次审核 Git 写操作 | 0（用户未授权） |
+| 本次审核 Git 写操作 | 按用户授权执行本地 allowlist 提交，不推送 |
 
 ## 3. 阶段 1-2 范围确认 + 结构化审核
 
@@ -2956,3 +2958,33 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 - 证据等级仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`；P-03/P-08 数值不能作为实体设备性能 PASS。
 - 真实可信 HTTPS/CA、实体 Android/鸿蒙与物理触控、真实账号/合规素材、弱网和授权 NAS 未验证。
 - `P1-V539-IMPORT/PERF-1` 的真实 NAS/SMB 单次 `ReadFile`/`Stat` 取消、大文件 HTTP 202 延迟、基线完成前源变更和异常生命周期仍缺现场原始证据。
+
+## 82. V76 导入导出与存储转移内部门禁收口（2026-08-05）
+
+本节记录本轮按 `code-review-bugfix` 工作流复现、修复和重新审核的内部问题；WSL Linux race 证据与 Windows 原生工具链、真实 NAS/实体设备证据分开登记。
+
+### 82.1 已修复问题
+
+| 问题 | 根因 | 最小修复与回归 |
+|---|---|---|
+| 导出完整 hash 可能早于 202 接受结果启动 | 后台 goroutine 在 handler 写响应前即可运行 | `internal/api/api.go` 增加 `startExportReady` 门闩；202 JSON 写入并 `Flush` 后释放；阻塞 hash 回归确认请求线程不等待完整读取 |
+| 非 `EXDEV` 转移测试仅在 Windows 稳定失败 | 只读目标文件在 Unix 可被同目录 rename 替换 | `storage_v513_transfer_test.go` 改为目标同名目录，稳定得到非 `EXDEV` 错误并验证源文件不删除 |
+| 转移取消/幂等测试受文件系统速度影响 | 50/100 个小文件可能在首个 cancel 轮询前全部完成 | `Deps.TransferFileHook` nil-safe 测试钩子只在测试注入首文件阻塞；保留真实 HTTP 200、取消后收尾和重复 cancel 断言，生产 nil 路径无行为变化 |
+
+### 82.2 RED → GREEN 证据
+
+| 验证项 | 结果 |
+|---|---|
+| 原始失败复现 | API `-race` 首轮确认 3 个转移测试失败；修复后导出测试曾复现客户端/后台 goroutine 事件排序竞态，已改为验证 202 不等待阻塞 hash |
+| 定向普通测试 | 导出 hash + 转移 4 项重复 20 轮，exit `0` |
+| 定向 race | 导出 hash + 转移 4 项重复 5 轮，exit `0` |
+| API 全量 race | WSL Ubuntu 2，Go 1.26.5、`CGO_ENABLED=1`、gcc 15.2；`go test -p 1 -tags test -race ./internal/api -short` exit `0`，最终耗时 `501.471s` |
+| 全仓库 race | `go test -p 1 -tags test -race ./... -short` exit `0`；cmd、14 个 internal 包及 flatted Go 子包均通过 |
+| 静态门禁 | WSL `go vet -tags test ./...` exit `0`；Windows `staticcheck -tags test ./...` exit `0` |
+| CodeGraph | `196 files / 3,372 nodes / 8,195 edges`，sync/status 为 index up to date |
+
+### 82.3 证据边界
+
+- WSL Linux race 关闭了 Go 业务代码的可执行 race 门禁；Windows 原生 Go 1.26.3 + MSYS2 UCRT64 的 TSan 影子内存 `error 87` 仍是宿主环境限制，不能写成 Windows native race PASS。
+- `P1-V539-IMPORT/PERF-1` 的真实 Windows/SMB/NAS 单次 `ReadFile`/`Stat` 阻塞取消、大文件 HTTP 202 延迟、源变更和异常生命周期仍缺授权现场证据。
+- 可信生产 HTTPS/CA、实体 Android/鸿蒙与物理触控、真实账号/合规素材、弱网、P-03/P-04/P-08 真机性能和 clean checkout/发布签名仍保持 `BLOCKED`；项目不是 `READY_FOR_DELIVERY`。

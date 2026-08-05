@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -86,20 +87,20 @@ func TestStorageTransferHandlerNonExdevSkipsFallback(t *testing.T) {
 		t.Fatalf("WriteFile src: %v", err)
 	}
 
-	// 在目标目录预创建同名只读文件，使 os.Rename 失败但非 EXDEV
-	// Windows 下：os.Rename 在目标已存在时通常失败 (EEXIST/ EACCES)
+	// 在目标目录预创建同名目录，使 os.Rename 失败但非 EXDEV。
+	// 目标为目录可避免 Unix 允许 rename 替换只读目标文件的差异。
 	dstFile := filepath.Join(targetDir, "proxy", "1.mp4")
-	if err := os.WriteFile(dstFile, []byte("existing"), 0o444); err != nil {
-		t.Fatalf("WriteFile dst: %v", err)
+	if err := os.Mkdir(dstFile, 0o755); err != nil {
+		t.Fatalf("Mkdir dst: %v", err)
 	}
 
 	st, _ := store.Open(":memory:")
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
 	deps := Deps{
 		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
-		DataDir:           dataDir,
-		MediaRoots:        []string{dataDir},
-		SessionLocker:     session.New(),
+		DataDir:             dataDir,
+		MediaRoots:          []string{dataDir},
+		SessionLocker:       session.New(),
 		ExternalStorageDirs: []string{targetDir}, // 必须在白名单内才能转移
 	}
 	_, srv := storageV510TestServer(t, deps)
@@ -194,6 +195,9 @@ func TestStorageTransferCancelDuringTransfer(t *testing.T) {
 			t.Fatalf("WriteFile %d: %v", i, err)
 		}
 	}
+	fileStarted := make(chan struct{})
+	releaseFile := make(chan struct{})
+	var fileStartedOnce sync.Once
 
 	st, _ := store.Open(":memory:")
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
@@ -203,6 +207,10 @@ func TestStorageTransferCancelDuringTransfer(t *testing.T) {
 		MediaRoots:          []string{dataDir},
 		SessionLocker:       session.New(),
 		ExternalStorageDirs: []string{targetDir},
+		TransferFileHook: func(string) {
+			fileStartedOnce.Do(func() { close(fileStarted) })
+			<-releaseFile
+		},
 	}
 	_, srv := storageV510TestServer(t, deps)
 
@@ -223,26 +231,22 @@ func TestStorageTransferCancelDuringTransfer(t *testing.T) {
 		resultCh <- transferResult{resp: resp, err: err}
 	}()
 
-	// 等待短暂时间让转移开始（让 storageTransferHandler 进入 Walk 循环）
-	// 不使用 sleep，改为轮询 cancel 端点直到不再返回 409
-	deadline := time.Now().Add(2 * time.Second)
-	cancelOK := false
-	for time.Now().Before(deadline) {
-		resp, err := client.Post(apiURL("/storage/transfer/cancel"), "application/json", nil)
-		if err != nil {
-			t.Fatalf("cancel POST error: %v", err)
-		}
-		if resp.StatusCode == http.StatusOK {
-			resp.Body.Close()
-			cancelOK = true
-			break
-		}
+	// 等待首个文件进入处理，再取消，避免快速文件系统在轮询前完成整个转移。
+	select {
+	case <-fileStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("transfer did not start processing a file")
+	}
+	resp, err := client.Post(apiURL("/storage/transfer/cancel"), "application/json", nil)
+	if err != nil {
+		t.Fatalf("cancel POST error: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		time.Sleep(5 * time.Millisecond)
+		t.Fatalf("want cancel 200, got %d", resp.StatusCode)
 	}
-	if !cancelOK {
-		t.Fatalf("cancel endpoint never returned 200 (transfer may have completed before cancel)")
-	}
+	resp.Body.Close()
+	close(releaseFile)
 
 	// 等待转移响应
 	select {
@@ -300,6 +304,9 @@ func TestStorageTransferCancelIdempotent(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		os.WriteFile(filepath.Join(proxyDir, fmt.Sprintf("%d.mp4", i)), []byte("x"), 0o644)
 	}
+	fileStarted := make(chan struct{})
+	releaseFile := make(chan struct{})
+	var fileStartedOnce sync.Once
 
 	st, _ := store.Open(":memory:")
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
@@ -309,6 +316,10 @@ func TestStorageTransferCancelIdempotent(t *testing.T) {
 		MediaRoots:          []string{dataDir},
 		SessionLocker:       session.New(),
 		ExternalStorageDirs: []string{targetDir},
+		TransferFileHook: func(string) {
+			fileStartedOnce.Do(func() { close(fileStarted) })
+			<-releaseFile
+		},
 	}
 	_, srv := storageV510TestServer(t, deps)
 
@@ -318,27 +329,34 @@ func TestStorageTransferCancelIdempotent(t *testing.T) {
 	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
 
 	// 异步启动转移
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		body := fmt.Sprintf(`{"category":"proxy","target_dir":%q}`, targetDir)
 		client.Post(apiURL("/storage/transfer"), "application/json", strings.NewReader(body))
 	}()
 
-	// 等待转移开始后连续调用 cancel 3 次（应全部 200，不 panic）
-	deadline := time.Now().Add(2 * time.Second)
-	cancelCount := 0
-	for time.Now().Before(deadline) && cancelCount < 3 {
+	select {
+	case <-fileStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("transfer did not start processing a file")
+	}
+	// 首个文件保持阻塞，连续调用 cancel 3 次，验证幂等关闭不会 panic。
+	for i := 0; i < 3; i++ {
 		resp, err := client.Post(apiURL("/storage/transfer/cancel"), "application/json", nil)
 		if err != nil {
 			t.Fatalf("cancel POST error: %v", err)
 		}
-		if resp.StatusCode == http.StatusOK {
-			cancelCount++
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			t.Fatalf("cancel %d: want 200, got %d", i+1, resp.StatusCode)
 		}
 		resp.Body.Close()
-		time.Sleep(5 * time.Millisecond)
 	}
-	if cancelCount < 1 {
-		t.Fatalf("expected at least 1 successful cancel, got %d", cancelCount)
+	close(releaseFile)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("transfer did not finish after cancel")
 	}
-	// 多次调用 cancel 不应 panic（已通过即说明无 panic）
 }
