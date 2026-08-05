@@ -33,7 +33,7 @@
 | 项目名 | new_docket_cut |
 | 产品 | 手机端远程视频编辑器 |
 | 技术栈 | Go/Gin + React/Vite/TypeScript + SQLite + FFmpeg + Capacitor |
-| 当前阶段 | V84：web clean lockfile 供应链审计和当前提交后的 5554 原生 HTTPS 短档均 GREEN；Tailscale 对端识别为 fnOS 自签名管理端点，但 SMB 授权与可信 CA 仍缺失；进入 `REDROID_SUBSTITUTE_GREEN`，实体设备、NAS/大文件取消、弱网、真机性能和发布签名门禁仍未闭合 |
+| 当前阶段 | V86：web clean lockfile 供应链审计、当前提交后的 5554 原生 HTTPS 短档和 redroid→飞牛 ZeroTier 路径均 GREEN；飞牛/当前电脑/ redroid 异地组网已确认，但飞牛 `8080` 未监听，项目服务部署/实际 API 端口、SMB 授权、可信 CA、实体设备、NAS 大文件取消、弱网、真机性能和发布签名仍未闭合 |
 
 ## 2. 真源文档
 
