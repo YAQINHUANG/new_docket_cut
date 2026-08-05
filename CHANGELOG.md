@@ -9,6 +9,13 @@
 
 ## [v5.39]
 
+### V79 清洁检出与 Android debug 构建复现（2026-08-05）
+
+- 从 clean archive `HEAD=93222a3` 复现双 lockfile 安装：根目录 `npm ci` 与 `web/npm ci` 均 exit `0`；web lint、Vitest 43 文件/897 测试、Vite build 均 exit `0`。
+- `scripts/bootstrap-android-v539.ps1` exit `0`；清洁检出执行 `android/gradlew.bat assembleDebug --no-daemon --rerun-tasks` exit `0`，217 个 actionable tasks 完成；debug APK `8,344,137` bytes，SHA-256=`A3737D02D2785B8C996DE2FA8B3AE00372F61E374AC786285D80EB762072FCB3`。
+- 根目录与 web 的 `npm audit --omit=dev` 均为 0 漏洞。完整 web audit 仍报告 4 个间接开发依赖漏洞（brace-expansion、postcss、tar、undici），本轮不做未经批准的依赖升级，不把它们写成运行时阻断。
+- 清洁 debug 构建证明工程可复现，不等于 release 签名或实体 Android/鸿蒙验收；可信 HTTPS、授权 NAS/SMB、真实账号/素材、弱网和真机性能仍保持外部 BLOCKED。
+
 ### V78 当前软件门禁与外部阻断矩阵复核（2026-08-05）
 
 - 当前源码复核确认：单文件、批量和手机上传的完整 `ContentHash` 均在 HTTP `202` 后异步执行；redroid smoke 的设备侧密码文件、`BaseUrl/HealthUrl` 派生、`topActivity` 失败聚合、外部目录过滤、staging 启动扫描和配额预留均已有实现与回归，未发现新的内部 P0/P1。

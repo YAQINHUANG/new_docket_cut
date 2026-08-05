@@ -2,6 +2,8 @@
 
 修订历史:
 
+- V79 (2026-08-05): 清洁归档检出 `HEAD=93222a3` 已复现双 lockfile 安装、web lint/43 文件 897 测试/Vite build、Android bootstrap 和 Gradle debug 构建；清洁 APK 为 `8,344,137` bytes、SHA-256=`A3737D02D2785B8C996DE2FA8B3AE00372F61E374AC786285D80EB762072FCB3`。根/web `npm audit --omit=dev` 均为 0，完整 web audit 的 4 个间接开发依赖漏洞单独登记；release 签名及真实 Android/鸿蒙、可信 HTTPS、NAS/弱网/真机性能仍为外部 BLOCKED。
+
 - V78 (2026-08-05): 当前状态按代码质量审核重新复核：Go 全量短测试、go vet、staticcheck、前端 lint/43 文件 897 测试、tsc、Vite build、native media/SMB 契约、PowerShell AST 和 Markdownlint 346/0 全部通过；CodeGraph `196/3372/8195` 且 index up to date。当前源码确认单文件/批量/上传完整 ContentHash 在 HTTP 202 后异步执行，redroid smoke 的密码文件、BaseUrl/HealthUrl、topActivity、外部目录过滤、staging 启动扫描和配额预留均已有回归；未新增内部 P0/P1。真实 Windows/SMB/NAS 取消与大文件边界、可信 HTTPS、实体设备/账号素材/弱网/真机性能和 clean checkout/release 签名仍为外部边界。
 
 - V77 (2026-08-05): 按 RED→GREEN 修复 5554 原生 HTTPS harness 在相册插件回收期间一次 `uiautomator dump` 非零即中断的问题：新增 `Get-UiXmlIfAvailable` 将瞬态失败交给既有有界媒体页恢复轮询；修复前契约按预期 RED，修复后契约、PowerShell AST 和当前 APK 短档重跑均通过（exit `0`，P-03 `129/212/325ms`，P-08 480p `707ms`，ffprobe H.264/854×480/30fps/2s，清理全 True）。真实设备、NAS、可信 HTTPS、弱网和真机性能不因 redroid 替代证据而关闭。
@@ -20,11 +22,7 @@
 
 - V68 (2026-08-05): 按 RED→GREEN 收口原生相册响应大小门禁：无 `Content-Length` 时改用 `ReadableStream` 分块读取并在累计超过 500MB 时取消，旧 WebView 仅在已知安全长度下允许 `blob()` 回退；新增流式成功/超限回归。前端 43 文件/897 测试、`tsc -b`、Vite 构建和当前 APK 重建/5554 显式启动通过（SHA-256=`A76C514BBC93331E01AB63D3627D81EDA07AA19D3B23809FFF89AD4FAB620726`）。真实 HTTPS/实体设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
 
-- V67 (2026-08-05): 按 RED→GREEN 收口 SMB 验收 harness 的本机可靠性 P2：新增外部命令墙钟超时与进程树终止、临时目录删除后的存在性复核，以及机器可读的外部门禁 `NOT_RUN` 标记；SMB 契约、超时行为、PowerShell AST 和非法参数 fail-fast 通过。授权 NAS 的阻塞 `ReadFile`/`Stat` 取消、大文件延迟、源变更和异常生命周期仍未现场验证，未升级为 PASS，本轮未执行 Git 写操作。
-
-- V66 (2026-08-05): 按 RED→GREEN 收口 APK smoke 脚本密码临时文件清理 P2：新增 `Assert-DevicePathAbsent`，`rm -f` 后通过设备端 `test ! -e` fail-closed 复核密码文件和输入脚本路径；浏览器契约 33/33、PowerShell AST 和 5554 实际创建/删除存在性探针均通过。未提供运行时密码，完整登录链路及真实设备性能仍未关闭，本轮未执行 Git 写操作。
-
-- V1-V66（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V67（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -41,7 +39,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V78（原始改动记录 V8）+ CHANGELOG `[v5.39]` V78 + AGENTS/CLAUDE V211 + L-11 设计 V11 + Android bootstrap V3 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V79（原始改动记录 V8）+ CHANGELOG `[v5.39]` V79 + AGENTS/CLAUDE V212 + L-11 设计 V11 + Android bootstrap V3 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | 本次审核 Git 写操作 | 按用户授权执行本地 allowlist 提交，不推送 |
 
@@ -3051,3 +3049,24 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 | Windows 原生 race | `UNKNOWN` | Go 1.26.3 + MSYS2 UCRT64 TSan `error 87` 在进入测试代码前失败；WSL race 通过不能替代 Windows 原生证据。 |
 
 当前阶段为 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。没有用户提供的实体设备、可信 HTTPS、授权 NAS/账号素材和发布签名时，不继续伪造或扩大替代证据。
+
+## 85. V79 清洁检出与安卓版 debug 构建复现（2026-08-05）
+
+本节记录从已提交归档 `HEAD=93222a3` 创建的临时 clean checkout；仅验证工程可复现和 debug 包可构建，不把它升级为发布签名或实体设备验收。
+
+### 85.1 GREEN 证据
+
+| 验证项 | 当前结果 |
+|---|---|
+| 依赖安装 | 根目录 `npm ci --cache D:\\dev-cache\\npm` exit `0`；`web/npm ci --cache D:\\dev-cache\\npm` exit `0`。根目录与 `web/` 是两个独立 lockfile，必须分别安装。 |
+| web 门禁 | `npm run lint` exit `0`；Vitest `43` 文件/`897` 测试 exit `0`；Vite build exit `0`。 |
+| Android bootstrap | `scripts/bootstrap-android-v539.ps1` exit `0`，`android_bootstrap_security=PASS`、`android_bootstrap_sync=PASS`。 |
+| Android debug 构建 | `android/gradlew.bat assembleDebug --no-daemon --rerun-tasks` exit `0`，217 个 actionable tasks；仅有两项 native library strip warning，未导致失败。 |
+| 清洁 APK | `android/app/build/outputs/apk/debug/app-debug.apk`，`8,344,137` bytes，SHA-256=`A3737D02D2785B8C996DE2FA8B3AE00372F61E374AC786285D80EB762072FCB3`。该 hash 与当前工作区 APK 不同，分别标记构建来源。 |
+| 生产依赖审计 | 根目录和 `web/` 的 `npm audit --omit=dev --json` 均为 0 漏洞；完整 web audit 的 4 个漏洞均为间接开发/构建链依赖（brace-expansion、postcss、tar、undici），未执行未经批准的强制升级。 |
+
+### 85.2 APK 测试结论
+
+- 当前工作区 APK 已在 `192.168.192.159:5554` redroid 安装并完成受控原生 HTTPS 登录、项目、相册、导入、素材 UI、追加片段和导出链路；当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，可继续做 5554 受控测试。
+- 清洁检出的 APK 只证明 debug 构建可重复，尚未安装到设备；应先核对包 hash/安装结果，再执行同一 harness。debug 包不等于 release 签名包。
+- 真实 Android/鸿蒙实体设备、物理触控、可信 HTTPS/CA、真实账号/合规素材、授权 NAS/SMB 大文件取消、弱网、真机 P-03/P-04/P-08 和 release 签名仍为 `BLOCKED`；当前阶段仍是 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。

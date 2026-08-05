@@ -4,6 +4,8 @@
 
 修订历史:
 
+- V212 (2026-08-05): 清洁归档检出基线 `93222a3` 已复现：根目录 `npm ci`、`web/npm ci` 在线安装均 exit `0`；web lint、43 文件/897 测试、Vite build 均 exit `0`；`bootstrap-android-v539.ps1` exit `0`；`android/gradlew.bat assembleDebug --no-daemon --rerun-tasks` exit `0`（217 个 actionable tasks），清洁检出 debug APK 为 `8,344,137` bytes、SHA-256=`A3737D02D2785B8C996DE2FA8B3AE00372F61E374AC786285D80EB762072FCB3`。根/web `npm audit --omit=dev` 均为 0 漏洞；完整 web audit 的 4 个间接开发依赖漏洞（brace-expansion、postcss、tar、undici）不升级为运行时阻断，发布签名与真实外环仍未闭合。双 lockfile 必须分别安装，外部实体设备、可信 HTTPS、NAS/弱网、真机性能和 release 签名边界继续保持 BLOCKED。
+
 - V211 (2026-08-05): 当前状态复核：Go 全量短测试、go vet、staticcheck、前端 lint/43 文件 897 测试、tsc、Vite build、native media/SMB 契约、PowerShell AST 和 Markdownlint 346/0 全部通过；CodeGraph `196/3372/8195` 且 index up to date。源码确认单文件/批量/上传完整 ContentHash 在 HTTP 202 后异步执行，redroid smoke 的设备侧密码文件、BaseUrl/HealthUrl 派生、topActivity 失败聚合、ExternalStorageDirs 过滤、staging 启动扫描和配额预留均已有回归；未新增内部 P0/P1。授权真实 Windows/SMB/NAS 的阻塞取消、大文件延迟、源变更/异常生命周期，以及可信 HTTPS、实体设备/鸿蒙、真实账号素材、弱网、真机性能和 clean checkout/release 签名仍为外部边界，不得用替代证据关闭。
 
 - V210 (2026-08-05): 按 RED→GREEN 修复 5554 原生 HTTPS harness 在相册插件回收期间一次 `uiautomator dump` 非零即中断的问题：新增 `Get-UiXmlIfAvailable` 将瞬态 UI dump 失败交给既有有界恢复轮询；契约与 PowerShell AST 通过，当前 APK 短档重跑 exit `0`（APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，P-03 `129/212/325ms`，P-08 480p `707ms`，ffprobe H.264/854×480/30fps/2s，清理全 True）。证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，真实设备、NAS、可信 HTTPS、弱网和真机性能边界不变。
@@ -22,9 +24,7 @@
 
 - V203 (2026-08-05): 按 RED→GREEN 收口 staging/export 共享复制辅助函数的异常句柄泄漏：目标写入失败、短写、取消或读取错误返回时关闭源句柄，成功读完仍保留调用方所有权；新增写失败回归。API 定向回归、Go 全量短测试和 go vet 通过；CodeGraph `196/3377/8247` 且 index up to date。真实 SMB/NAS 阻塞 ReadFile/Stat 取消、性能和外部验收边界仍未关闭。
 
-- V202 (2026-08-05): 按 RED→GREEN 收口媒体探测的不可取消二次 `os.Stat`：文件大小改从同一次 ffprobe `format.size` 解析，避免 Windows/SMB/NAS 源在 ffprobe 完成后再次进入无 context 的 Stat；补充缺失路径行为回归。媒体/导入定向回归和 CodeGraph `196/3371/8265` 通过；真实 NAS 取消与性能边界仍未关闭。
-
-- V1-V201（历史合并摘要）: 历史审核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V202（历史合并摘要）: 历史审核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 概述
 
