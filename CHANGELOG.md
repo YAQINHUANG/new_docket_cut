@@ -9,6 +9,12 @@
 
 ## [v5.39]
 
+### V78 当前软件门禁与外部阻断矩阵复核（2026-08-05）
+
+- 当前源码复核确认：单文件、批量和手机上传的完整 `ContentHash` 均在 HTTP `202` 后异步执行；redroid smoke 的设备侧密码文件、`BaseUrl/HealthUrl` 派生、`topActivity` 失败聚合、外部目录过滤、staging 启动扫描和配额预留均已有实现与回归，未发现新的内部 P0/P1。
+- 新鲜门禁：Go 全量短测试、`go vet`、`staticcheck`、前端 lint、43 文件/897 测试、`tsc -b`、Vite build、native media/SMB 契约、PowerShell AST 和 Markdownlint 346 文件/0 issue 均通过；CodeGraph `196/3372/8195` 且 index up to date。
+- `P1-V539-IMPORT/PERF-1` 仅剩授权真实 Windows/SMB/NAS 的阻塞 `ReadFile`/`Stat` 取消、大文件 HTTP 202 延迟、源变更和异常生命周期现场证据；`P1-V539-EXT-1` 仍需可信 HTTPS/CA、实体 Android/鸿蒙与物理触控、真实账号/合规素材、弱网、P-03/P-04/P-08 真机数据及 clean checkout/release 签名，均不能由 redroid 或 fixture 替代。
+
 ### V77 5554 原生 HTTPS harness UI dump 瞬态失败收口（2026-08-05）
 
 - 修复相册插件回收期间一次 `uiautomator dump` 非零导致 native HTTPS harness 直接失败的问题：新增 `Get-UiXmlIfAvailable`，将瞬态失败交给已有有界媒体页恢复轮询；不改变生产 APK 逻辑。

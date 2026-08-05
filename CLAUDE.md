@@ -4,6 +4,8 @@
 
 修订历史:
 
+- V211 (2026-08-05): 当前状态复核：Go 全量短测试、go vet、staticcheck、前端 lint/43 文件 897 测试、tsc、Vite build、native media/SMB 契约、PowerShell AST 和 Markdownlint 346/0 全部通过；CodeGraph `196/3372/8195` 且 index up to date。源码确认单文件/批量/上传完整 ContentHash 在 HTTP 202 后异步执行，redroid smoke 的设备侧密码文件、BaseUrl/HealthUrl 派生、topActivity 失败聚合、ExternalStorageDirs 过滤、staging 启动扫描和配额预留均已有回归；未新增内部 P0/P1。授权真实 Windows/SMB/NAS 的阻塞取消、大文件延迟、源变更/异常生命周期，以及可信 HTTPS、实体设备/鸿蒙、真实账号素材、弱网、真机性能和 clean checkout/release 签名仍为外部边界，不得用替代证据关闭。
+
 - V210 (2026-08-05): 按 RED→GREEN 修复 5554 原生 HTTPS harness 在相册插件回收期间一次 `uiautomator dump` 非零即中断的问题：新增 `Get-UiXmlIfAvailable` 将瞬态 UI dump 失败交给既有有界恢复轮询；契约与 PowerShell AST 通过，当前 APK 短档重跑 exit `0`（APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，P-03 `129/212/325ms`，P-08 480p `707ms`，ffprobe H.264/854×480/30fps/2s，清理全 True）。证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，真实设备、NAS、可信 HTTPS、弱网和真机性能边界不变。
 
 - V209 (2026-08-05): 按 RED→GREEN 收口导出 HTTP 202 与存储转移测试阻断：导出后台任务在 202 响应写入并 Flush 后再释放启动门闩，完整内容 hash 不占用请求线程；转移测试改用跨平台非 `EXDEV` 夹具和 nil-safe `TransferFileHook` 保留取消/幂等 HTTP 断言。WSL Ubuntu Go 1.26.5+cgo/gcc 下 `go test -p 1 -tags test -race ./... -short` 全包 exit `0`，`go vet`、`staticcheck` 均 exit `0`；CodeGraph `196/3372/8195` 且 index up to date；Windows 原生 TSan `error 87` 仍是宿主环境限制，不冒充代码 race PASS。真实 SMB/NAS、可信 HTTPS、实体设备、账号素材、弱网和真机性能边界仍未关闭。
@@ -22,9 +24,7 @@
 
 - V202 (2026-08-05): 按 RED→GREEN 收口媒体探测的不可取消二次 `os.Stat`：文件大小改从同一次 ffprobe `format.size` 解析，避免 Windows/SMB/NAS 源在 ffprobe 完成后再次进入无 context 的 Stat；补充缺失路径行为回归。媒体/导入定向回归和 CodeGraph `196/3371/8265` 通过；真实 NAS 取消与性能边界仍未关闭。
 
-- V201 (2026-08-05): 按 RED→GREEN 收口原生相册响应大小门禁：无 `Content-Length` 时改用 `ReadableStream` 分块读取并在累计超过 500MB 时取消，旧 WebView 仅在已知安全长度下允许 `blob()` 回退；新增流式成功/超限回归。前端 43 文件/897 测试、`tsc -b`、Vite 构建和当前 APK 重建/5554 显式启动通过（SHA-256=`A76C514BBC93331E01AB63D3627D81EDA07AA19D3B23809FFF89AD4FAB620726`）；真实 HTTPS/实体设备/NAS/账号素材/弱网/真机性能边界仍未关闭。
-
-- V1-V200（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V201（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 概述
 

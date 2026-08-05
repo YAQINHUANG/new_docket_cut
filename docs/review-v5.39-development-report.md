@@ -2,6 +2,8 @@
 
 修订历史:
 
+- V78 (2026-08-05): 当前状态按代码质量审核重新复核：Go 全量短测试、go vet、staticcheck、前端 lint/43 文件 897 测试、tsc、Vite build、native media/SMB 契约、PowerShell AST 和 Markdownlint 346/0 全部通过；CodeGraph `196/3372/8195` 且 index up to date。当前源码确认单文件/批量/上传完整 ContentHash 在 HTTP 202 后异步执行，redroid smoke 的密码文件、BaseUrl/HealthUrl、topActivity、外部目录过滤、staging 启动扫描和配额预留均已有回归；未新增内部 P0/P1。真实 Windows/SMB/NAS 取消与大文件边界、可信 HTTPS、实体设备/账号素材/弱网/真机性能和 clean checkout/release 签名仍为外部边界。
+
 - V77 (2026-08-05): 按 RED→GREEN 修复 5554 原生 HTTPS harness 在相册插件回收期间一次 `uiautomator dump` 非零即中断的问题：新增 `Get-UiXmlIfAvailable` 将瞬态失败交给既有有界媒体页恢复轮询；修复前契约按预期 RED，修复后契约、PowerShell AST 和当前 APK 短档重跑均通过（exit `0`，P-03 `129/212/325ms`，P-08 480p `707ms`，ffprobe H.264/854×480/30fps/2s，清理全 True）。真实设备、NAS、可信 HTTPS、弱网和真机性能不因 redroid 替代证据而关闭。
 
 - V75 (2026-08-05): 按 RED→GREEN 修复并复核导出 HTTP 202 先行、存储转移跨平台夹具和取消时序测试；WSL Ubuntu Go 1.26.5+cgo/gcc 下 `go test -p 1 -tags test -race ./... -short` 全包 exit `0`，`go vet`、`staticcheck` 均 exit `0`。Windows 原生 TSan `error 87` 仍为环境限制；真实 SMB/NAS、可信 HTTPS、实体设备、真实账号/素材、弱网和真机性能不因 WSL race 通过而关闭。
@@ -22,7 +24,7 @@
 
 - V66 (2026-08-05): 按 RED→GREEN 收口 APK smoke 脚本密码临时文件清理 P2：新增 `Assert-DevicePathAbsent`，`rm -f` 后通过设备端 `test ! -e` fail-closed 复核密码文件和输入脚本路径；浏览器契约 33/33、PowerShell AST 和 5554 实际创建/删除存在性探针均通过。未提供运行时密码，完整登录链路及真实设备性能仍未关闭，本轮未执行 Git 写操作。
 
-- V1-V65（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V66（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -39,7 +41,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V77（原始改动记录 V8）+ CHANGELOG `[v5.39]` V77 + AGENTS/CLAUDE V210 + L-11 设计 V11 + Android bootstrap V3 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V78（原始改动记录 V8）+ CHANGELOG `[v5.39]` V78 + AGENTS/CLAUDE V211 + L-11 设计 V11 + Android bootstrap V3 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | 本次审核 Git 写操作 | 按用户授权执行本地 allowlist 提交，不推送 |
 
@@ -3019,3 +3021,33 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 
 - 本轮只关闭了 redroid harness 的瞬态 UI dump 内部门禁；证据等级仍是 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`。
 - 真实 Android/鸿蒙、物理触控、可信生产 HTTPS/CA、授权 NAS/SMB、真实账号/合规素材、弱网和 P-03/P-04/P-08 真机性能仍为外部 `BLOCKED`。
+
+## 84. V78 当前软件门禁与外部阻断矩阵复核（2026-08-05）
+
+本节以当前工作区、当前源码和本轮新鲜命令输出为准，纠正历史章节中已被后续切片收口但仍保留的旧状态；历史章节保留原始证据，不作为当前状态覆盖。
+
+### 84.1 当前软件门禁
+
+| 验证项 | 当前结果 |
+|---|---|
+| Go | `go test -p 1 -tags test ./... -short -count=1 -timeout 360s` exit `0`；14 个带测试 internal 包及 flatted 子包通过。 |
+| 静态检查 | `go vet -tags test ./...` exit `0`；`staticcheck -tags test ./...` exit `0`。 |
+| 前端 | `npm run lint` exit `0`；Vitest `43` 文件/`897` 测试通过；`tsc -b --pretty false` 和 Vite build exit `0`。 |
+| 验收脚本 | native media contract、SMB acceptance contract 均 `PASS`；native HTTPS 与旧 smoke PowerShell AST 解析错误均为 `0`。 |
+| CodeGraph/文档 | CodeGraph `196 files / 3,372 nodes / 8,195 edges`，sync/status 为 index up to date；Markdownlint `346 files / 0 issues`。 |
+
+### 84.2 当前源码与历史 P2 重分类
+
+- `importSource`、`importBatchHandler` 和 `uploadSourceHandler` 的完整 `ContentHash` 均由 `startImportContentHash` 在 HTTP `202` 接受后异步启动；`TestImportSourceContentHashDoesNotBlockAccepted`、`TestImportBatchContentHashDoesNotBlockAccepted` 和 `TestUploadSourceContentHashDoesNotBlockAccepted` 是当前回归证据。因此，历史“完整 hash 阻塞 HTTP 202”的内部子项已关闭。
+- `scripts/redroid-smoke-v539.ps1` 当前使用设备侧临时密码文件/脚本，不把密码放入 `adb` 参数；健康检查从 `HealthUrl` 和 `ServicePort` 派生；`topActivity` 查询失败进入统一 `$failures`。`validateExternalStorageDirs` 过滤非法项，`cmd/server/main.go` 已调用 `CleanupStaleStaging`，staging 配额预留和异常清理也有当前回归。历史章节中的对应 P2 描述仅保留为历史快照。
+- 本轮代码质量审核未发现新的内部 P0/P1；未把测试警告、redroid 替代数据或小型 SMB 正常读取升级为完整交付证据。
+
+### 84.3 尚未关闭的外部门禁
+
+| 门禁 | 当前状态 | 缺失证据 |
+|---|---|---|
+| `P1-V539-IMPORT/PERF-1` | 外部证据未闭合 | 授权真实 Windows/SMB/NAS 上阻塞 `ReadFile`/`Stat` 的取消响应、大文件 HTTP `202` 延迟、源变更和异常生命周期原始数据。 |
+| `P1-V539-EXT-1` / A–E | `BLOCKED` | 可信 HTTPS/CA、实体 Android/鸿蒙与物理触控、真实账号/合规素材、弱网、P-03/P-04/P-08 真机数据、clean checkout 和 release 签名。 |
+| Windows 原生 race | `UNKNOWN` | Go 1.26.3 + MSYS2 UCRT64 TSan `error 87` 在进入测试代码前失败；WSL race 通过不能替代 Windows 原生证据。 |
+
+当前阶段为 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。没有用户提供的实体设备、可信 HTTPS、授权 NAS/账号素材和发布签名时，不继续伪造或扩大替代证据。

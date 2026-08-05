@@ -2,6 +2,8 @@
 
 **修订历史:**
 
+- V32 (2026-08-05): 当前软件门禁复核全绿：Go 全量短测试、vet/staticcheck、前端 lint/43 文件 897 测试、tsc/build、native media/SMB 契约、PowerShell AST、Markdownlint 346/0 和 CodeGraph `196/3372/8195` 通过；源码内部 P0/P1 清零，完整 ContentHash 已在 HTTP 202 后异步执行。真实 Windows/SMB/NAS 阻塞取消与大文件边界、可信 HTTPS、实体设备/鸿蒙、账号素材、弱网、真机性能和 clean checkout/release 签名仍保持外部 BLOCKED。
+
 - V31 (2026-08-05): 按 RED→GREEN 修复 5554 原生 HTTPS harness 相册插件回收期间的瞬态 UI dump 中断：`Get-UiXmlIfAvailable` 将非零 dump 交给有界媒体页恢复轮询；契约、PowerShell AST 和当前 APK 短档重跑均通过（exit `0`，P-03 `129/212/325ms`，P-08 480p `707ms`，清理全 True）。证据仍为 redroid 替代，真实设备、NAS、可信 HTTPS、弱网和真机性能继续 BLOCKED。
 
 - V30 (2026-08-05): 按 RED→GREEN 收口导出 202 接受语义与存储转移跨平台测试：后台完整 hash 在 202 写入并 Flush 后启动；转移取消/幂等测试使用 nil-safe 测试钩子稳定复现 HTTP 门禁。WSL Go 1.26.5 全仓库 race、vet、staticcheck 通过；CodeGraph `196/3372/8195` 已同步；Windows 原生 TSan `error 87` 仍保持环境限制，真实 NAS/可信 HTTPS/实体设备/账号素材/弱网/真机性能仍 BLOCKED。
@@ -20,9 +22,7 @@
 
 - V23 (2026-08-05): V54 为 5554 harness 增加 fixture/导出 ffprobe 元数据自证；契约与 AST 通过，但追加回归遇到 redroid offline，外部验收准备状态保持未完成。
 
-- V22 (2026-08-05): V53 在 5554 redroid 当前源码上增加并通过 1920×1080/60 秒现实规格替代档案，P-03/P-08 取得 100 次帧和 1080p/60 秒导出数据；默认短档回归和清理均通过，仍不替代真实设备/NAS/真机性能。
-
-- V5-V21 (2026-08-04—2026-08-05): 历史合并摘要：SMB/5554 redroid 验收准备、超时/绑定/清理/密码隔离、HTTPS-only 原生壳、项目/媒体/导出身份绑定、素材 UI、Photo Picker 上传和 Android cleartext=false 均按 RED→GREEN 收口；只形成替代证据，不升级为真实 NAS、可信 HTTPS、实体设备或真机性能 PASS。
+- V5-V22 (2026-08-04—2026-08-05): 历史合并摘要：SMB/5554 redroid 验收准备、超时/绑定/清理/密码隔离、HTTPS-only 原生壳、项目/媒体/导出身份绑定、素材 UI、Photo Picker 上传和 Android cleartext=false 均按 RED→GREEN 收口；只形成替代证据，不升级为真实 NAS、可信 HTTPS、实体设备或真机性能 PASS。
 
 > 通用流程见 [`docs/agent-workflow/PHASE-WORKFLOW.md`](agent-workflow/PHASE-WORKFLOW.md)。本文件只记录本项目差异；若与更具体的用户指令冲突，以用户指令为准。
 
@@ -33,7 +33,7 @@
 | 项目名 | new_docket_cut |
 | 产品 | 手机端远程视频编辑器 |
 | 技术栈 | Go/Gin + React/Vite/TypeScript + SQLite + FFmpeg + Capacitor |
-| 当前阶段 | V57：5554 当前源码短档与 60 秒 1080p 现实规格档均完整 GREEN，进入 `REDROID_SUBSTITUTE_GREEN`；外部真实设备、可信 HTTPS、NAS/大文件取消、弱网和真机性能门禁仍未闭合 |
+| 当前阶段 | V78：5554 当前源码短档与 60 秒 1080p 现实规格档均 GREEN，软件门禁已复核；进入 `REDROID_SUBSTITUTE_GREEN`，外部真实设备、可信 HTTPS、NAS/大文件取消、弱网、真机性能和发布签名门禁仍未闭合 |
 
 ## 2. 真源文档
 
