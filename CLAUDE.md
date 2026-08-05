@@ -4,6 +4,7 @@
 
 修订历史:
 
+- V223 (2026-08-05): 只读复核飞牛 ZeroTier 地址 `192.168.192.159` 的应用端口：`443/445/5666/5667` 可达，`3000/5000/8000/8080/8443/8888/9000/9090/10000` 均未监听；`5666/5667` 返回 fnOS 管理页，`/api/health` 为 `404`，未发现项目 API。`smb-acceptance-v539.contract.ps1`、Android bootstrap 安全门禁和 native media contract 均 PASS；未执行远端写入。项目服务实际部署/API 端口、可信 CA、SMB 授权、实体设备、真机性能和 release keystore 仍 BLOCKED。
 - V222 (2026-08-05): 对抗性审核收口 P2-V539-SEC-3：导出与 AI 的 `last_error` 在 API 响应和生产写入路径统一移除 Windows/UNC/POSIX 路径及 HTTP/SMB/WebSocket 内部 URL，保留通用诊断关键词并让服务端日志保留原始错误；新增路径/URL、导出状态和 AI 轻量状态回归测试。`go test -tags test ./... -short`、`go vet -tags test ./...`、`staticcheck -tags test ./...` 均 exit `0`。异地组网与 redroid→飞牛 ZeroTier 路径已确认，真实 CA、飞牛项目 API、授权 NAS、实体设备、真机性能和 release keystore 仍 BLOCKED。
 
 - V221 (2026-08-05): 在提交 `a7cd0f4` 后以 Java 21/Android SDK 重跑 `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554`，exit `0`；当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7B998A0`，登录、项目、相册、导入、素材 UI、导出通过，P-03 `150/226/346ms`、P-08 `690ms`，清理 10/10 全 True。证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，真实 CA、飞牛项目 API、授权 NAS、实体设备、真机性能和 release keystore 仍 BLOCKED。
@@ -22,9 +23,7 @@
 
 - V214 (2026-08-05): 按安全加固流程修复 web clean lockfile 的 4 个间接开发依赖漏洞：`web/package.json` 增加 overrides（brace-expansion `5.0.9`、postcss `8.5.25`、tar `7.5.22`、undici `7.29.0`），锁文件同步更新并带完整 integrity；clean-style `web/npm ci --ignore-scripts`、完整 `npm audit`（0 high/0 moderate/0 critical）、`npm ls` 覆盖确认、lint、43 文件/897 测试、tsc 和 build 均 exit `0`。未改生产依赖或业务代码，外部设备、可信 HTTPS、NAS/弱网、真机性能和 release keystore 阻断不变。
 
-- V213 (2026-08-05): 当前工作区 APK 在 5554 redroid 原生 HTTPS 回归 exit `0`：登录、相册上传、导入 `ready`、素材 UI、追加片段、导出通过，P-03 `133/157/166ms`、P-08 `705ms`，清理 10/10 全 True；APK SHA-256 仍为 `D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。`assembleRelease` exit `0` 但仅生成 `app-release-unsigned.apk`，`apksigner` exit `1`（缺少 `META-INF/MANIFEST.MF`），发布 keystore 仍是外部阻断。当前 E 盘剩余约 `10.32%`，P-06 “磁盘空间不足”提示符合设计；禁止自动删除，需用户手动清理或转移。
-
-- V1-V212（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V213（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 概述
 

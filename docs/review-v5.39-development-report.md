@@ -2,6 +2,8 @@
 
 修订历史:
 
+- V90 (2026-08-05): 只读复核飞牛 ZeroTier 地址 `192.168.192.159`：`443/445/5666/5667` 可达，`3000/5000/8000/8080/8443/8888/9000/9090/10000` 均未监听；`5666/5667` 返回 fnOS 管理页，`/api/health` 为 `404`，未发现项目 API。SMB acceptance contract、Android bootstrap 安全门禁和 native media contract 均 exit `0`；未执行远端写入。异地组网已确认，但项目服务实际部署/API 端口、可信 CA、SMB 授权、实体设备、真机性能和 release keystore 仍 BLOCKED。
+
 - V89 (2026-08-05): 对抗性审核收口 P2-V539-SEC-3：新增 `sanitizeClientError`，导出历史/状态和 AI 完整/轻量/列表/拒绝响应均不再暴露 Windows/UNC/POSIX 路径或 HTTP/SMB/WebSocket 内部 URL；服务端日志继续保留原始错误。新增路径/URL、导出状态和 AI 状态回归测试，Go 全量短测、vet、staticcheck 均 exit `0`；同步 v5.16 设计说明。异地组网和 redroid→飞牛 ZeroTier 路径已确认，真实 CA、飞牛项目 API、授权 NAS、实体设备、弱网、真机性能和 release keystore 仍 BLOCKED。
 
 - V88 (2026-08-05): 在提交 `a7cd0f4` 后以 Java 21/Android SDK 重跑 5554 当前 APK 原生 HTTPS 受控链路，exit `0`；APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，登录/项目/相册/导入/素材 UI/导出通过，P-03 `150/226/346ms`、P-08 `690ms`、清理 10/10 全 True。证据等级为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，真实 CA、飞牛项目 API、授权 NAS、实体设备和 release keystore 仍为外部 BLOCKED。
@@ -22,7 +24,7 @@
 
 - V80 (2026-08-05): 当前工作区 debug APK 在 5554 redroid 原生 HTTPS 回归 exit `0`：登录、相册上传、导入 `ready`、素材 UI、追加片段和导出通过；P-03 `133/157/166ms`、P-08 `705ms`、清理 10/10 全 True。`assembleRelease` exit `0` 但仅生成 unsigned APK，`apksigner` exit `1`；本机 E 盘剩余约 `10.32%`，P-06 低空间提示符合设计，禁止自动删除。发布 keystore、实体设备、可信 HTTPS、NAS/弱网和真机性能仍为外部 BLOCKED。
 
-- V1-V78（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V80（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -39,7 +41,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V89（原始改动记录 V8）+ CHANGELOG `[v5.39]` V89 + AGENTS/CLAUDE V222 + L-11 设计 V12 + Android bootstrap V4 + v5.16 导出设计现行脱敏说明 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V90（原始改动记录 V8）+ CHANGELOG `[v5.39]` V90 + AGENTS/CLAUDE V223 + overlay V44 + L-11 设计 V12 + Android bootstrap V4 + v5.16 导出设计现行脱敏说明 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | 本次审核 Git 写操作 | 按用户授权执行本地 allowlist 提交，不推送 |
 
@@ -3332,3 +3334,23 @@ pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.
 该修复只保护客户端错误详情，不把受控 redroid、替代 HTTPS 或测试素材升级为实体 Android/鸿蒙、物理触控、可信生产 HTTPS、授权 NAS/SMB、真实账号/素材、弱网或真机性能 PASS。当前电脑、飞牛和 redroid 的异地组网及 redroid→飞牛 ZeroTier 直达路径已确认；飞牛应用服务实际 API 端口、可信 CA、SMB 授权、实体设备/真机性能、真实账号/素材、弱网、release keystore 仍为外部 BLOCKED。
 
 当前阶段仍为 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。
+
+## 96. V90 fnOS ZeroTier 应用端口只读预检与外部验收前置条件（2026-08-05）
+
+### 96.1 当前证据
+
+对飞牛 ZeroTier 地址 `192.168.192.159` 只做 TCP/HTTP 只读检查：
+
+| 检查 | 结果 |
+|---|---|
+| TCP `443/445/5666/5667` | 可达 |
+| TCP `3000/5000/8000/8080/8443/8888/9000/9090/10000` | 均未监听 |
+| `http://192.168.192.159:5666/` / `https://192.168.192.159:5667/` | HTTP `200`，返回 fnOS 管理页，不是项目 API |
+| `https://192.168.192.159:5667/api/health` | HTTP `404`，返回 fnOS HTML |
+| SMB acceptance contract / Android bootstrap / native media contract | 均 exit `0`；bootstrap production CA=`NOT_PROVIDED` |
+
+### 96.2 阻断结论
+
+异地组网及 redroid→飞牛 ZeroTier 路径已确认，但飞牛当前没有项目 `8080` 或上述常见应用端口；`5666/5667` 不能作为项目后端。未执行远端写入、管理登录、SMB 读取或猜测凭据。继续需要用户授权部署/确认实际项目 API 端口、提供可信 CA、SMB 授权和真实外部设备/发布签名。
+
+当前仍为 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。

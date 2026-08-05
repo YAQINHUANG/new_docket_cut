@@ -9,6 +9,12 @@
 
 ## [v5.39]
 
+### V90 飞牛 ZeroTier 应用端口只读预检（2026-08-05）
+
+- 只读复核飞牛 ZeroTier 地址 `192.168.192.159`：TCP `443/445/5666/5667` 可达，`3000/5000/8000/8080/8443/8888/9000/9090/10000` 均未监听；`5666/5667` 返回 fnOS 管理页，`/api/health` 为 `404`，未发现项目 API。
+- `scripts/smb-acceptance-v539.contract.ps1`、`scripts/bootstrap-android-v539.ps1 -SkipSync` 和 `scripts/redroid-native-media-v539.contract.ps1` 均 exit `0`；Android bootstrap 当前 production CA=`NOT_PROVIDED`。
+- 异地组网及 redroid→飞牛 ZeroTier 路径已确认，但项目服务实际部署/API 端口、可信 CA、SMB 授权、实体设备、真机性能和 release keystore 仍为外部阻断；未执行远端写入、管理登录或 SMB 读取。
+
 ### V89 导出/AI 错误详情脱敏收口（2026-08-05）
 
 - 对抗性审核发现导出与 AI 的 `last_error` 可能把 Windows/UNC/POSIX 路径、NAS 共享路径或 HTTP/SMB/WebSocket 内部 URL 返回给已认证客户端；新增 `sanitizeClientError`，在客户端响应和生产错误写入路径统一脱敏，服务端日志仍保留原始错误，错误分类逻辑不变。
