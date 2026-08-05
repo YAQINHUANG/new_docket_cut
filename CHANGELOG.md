@@ -9,6 +9,12 @@
 
 ## [v5.39]
 
+### V87 生产 CA bootstrap 契约收口（2026-08-05）
+
+- 新增生产安全模板 `docs/l-11-android/network_security_config.production.xml`；`scripts/bootstrap-android-v539.ps1` 支持 `-ProductionCaPath` 与 `-ProductionHost` 成对注入，生成仅对指定主机额外信任 CA 的 main 配置，持续禁止明文和 user CA。
+- 未提供参数时保持 system-only 并输出 `android_bootstrap_production_ca=NOT_PROVIDED`；检测到遗留 `production_ca.pem`、只提供一个参数、非法主机或多证书/伪造 PEM 时 fail-closed。生产 CA 只写入 ignored Android 工程，不入库。
+- 新增 8 项临时仓库 Pester 契约测试，覆盖配置、无 CA fallback、遗留证书拒绝、参数配对、有效 X.509 PEM、私钥和主机输入校验，8/8 通过；真实工作区 bootstrap `-SkipSync` 安全门禁通过。当前未提供真实 CA，可信生产 HTTPS、飞牛项目 API 部署、授权 NAS、实体设备和 release 签名仍保持 BLOCKED。
+
 ### V86 redroid 经 ZeroTier 直达 fnOS 与应用端口复核（2026-08-05）
 
 - 5554 redroid 通过 ZeroTier/飞牛宿主 `192.168.192.159` 访问 `80/443/445/5666/5667` 均成功；`https://192.168.192.159:5667/` 与 Tailscale `100.97.138.46:5667` 页面正文均为 4598 字节、SHA-256=`5D3A4400D57E99D4D3DF9205BE93B770AF22ACD2009FF6CF27C50988181DF0F`，确认两地址指向同一 fnOS 管理服务。

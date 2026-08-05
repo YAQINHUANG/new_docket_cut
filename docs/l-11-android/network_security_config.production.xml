@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 生产 HTTPS 安全基线：仅指定主机额外信任用户提供的真实 CA，禁止明文和 user CA。 -->
+<network-security-config>
+  <domain-config cleartextTrafficPermitted="false">
+    <domain includeSubdomains="true">__PRODUCTION_HOST__</domain>
+    <trust-anchors>
+      <certificates src="system" />
+      <certificates src="@raw/production_ca" />
+    </trust-anchors>
+  </domain-config>
+  <base-config cleartextTrafficPermitted="false">
+    <trust-anchors>
+      <certificates src="system" />
+    </trust-anchors>
+  </base-config>
+</network-security-config>

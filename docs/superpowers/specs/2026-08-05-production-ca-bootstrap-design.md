@@ -3,6 +3,7 @@
 修订历史:
 
 - V1 (2026-08-05): 明确生产 CA 的可选注入、主机范围和 fail-closed 行为。
+- V2 (2026-08-05): 实现时收紧为有效 X.509 PEM 单证书，并拒绝把私钥随 CA 打包进 APK。
 
 ## 1. 背景与问题
 
@@ -30,7 +31,7 @@
 
 1. 两个参数都为空：复制现有 system-only 主模板，输出 `android_bootstrap_production_ca=NOT_PROVIDED`。
 2. 只提供其中一个：立即失败，避免半配置。
-3. 两者均提供：校验文件存在且包含单个 PEM 证书边界，主机名限制为 DNS/IP 字符集，复制为 `production_ca.pem`，替换模板占位符并输出 `CONFIGURED`。
+3. 两者均提供：校验文件存在且为不含私钥的单个有效 X.509 PEM 证书，主机名限制为 DNS/IP 字符集，复制为 `production_ca.pem`，替换模板占位符并输出 `CONFIGURED`。
 4. 目标 raw 目录中存在 `production_ca.pem` 但本次未提供 CA：立即失败，不静默删除或复用旧证书。
 
 debug 模板保持 `system + user`，仅用于 5554 受控自签名证书；主/release 永不信任 user CA。

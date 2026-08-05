@@ -5,6 +5,7 @@
 - V1 (2026-07-08): 初始 Android 原生壳构建与 TLS 配置指南。
 - V2 (2026-08-05): 同步 V47 Capacitor 依赖、HTTPS-only 安全基线与 5554 受控链路边界；主/release 仅信任系统 CA，debug 临时 user CA 不得用于生产。
 - V3 (2026-08-05): 同步 V49 bootstrap 入口；由脚本生成/修复 ignored Android 工程、写入 main/debug 安全模板并归一化 Manifest，避免手工配置漂移。
+- V4 (2026-08-05): 增加生产 CA 与目标主机的成对参数注入；无参数保持 system-only，遗留 CA fail-closed，明确生产 CA 不入库。
 
 ## 概述
 
@@ -37,10 +38,11 @@
 
 由于 NAS 后端通过 Tailscale 自签 CA 提供 HTTPS 服务，Android WebView 默认不信任该 CA，需手动配置信任链。
 
-1. 在 Tailscale 管理后台导出真实 CA 证书（Base64 PEM 格式），保存为 `android/app/src/main/res/raw/tailscale_ca.pem`；该证书不提交到仓库。
-2. 运行 `pwsh -NoProfile -File scripts/bootstrap-android-v539.ps1`，由脚本写入 `network_security_config.main.xml` 的生产基线并归一化 Manifest。
-3. `docs/l-11-android/network_security_config.main.xml` 只包含系统 CA，不能把 debug 模板或用户 CA 带入 release；`network_security_config.debug.xml` 的 user CA 仅用于 5554 受控自签证书测试。
-4. 生产可信 HTTPS/CA、release 签名和实体设备验收仍需在真实环境完成；本机 bootstrap/5554 证据不能替代这些外环门禁。
+1. 在 Tailscale/fnOS 管理侧导出真实 CA 证书（Base64 PEM 格式），保存到工作区之外的临时路径；不得提交到仓库。
+2. 使用真实后端主机名或 IPv4 地址运行成对参数：`pwsh -NoProfile -File scripts/bootstrap-android-v539.ps1 -ProductionCaPath "D:\secrets\fnos-ca.pem" -ProductionHost "nas.example.ts.net"`。脚本会将 CA 复制为 ignored 的 `android/app/src/main/res/raw/production_ca.pem`，按主机生成 `network_security_config.main.xml`，并输出 `android_bootstrap_production_ca=CONFIGURED`。
+3. 未提供两个参数时脚本保持 system-only 主配置并输出 `android_bootstrap_production_ca=NOT_PROVIDED`；若发现遗留 `production_ca.pem` 会直接失败，必须显式提供新的 CA 与主机，避免误打包旧证书。只提供一个参数同样失败；CA 文件必须是单个有效 X.509 PEM，不能携带私钥。
+4. `docs/l-11-android/network_security_config.main.xml` 只包含系统 CA；配置生产 CA 时使用 `network_security_config.production.xml` 的 host-scoped 模板，不能把 debug 模板或用户 CA 带入 release；`network_security_config.debug.xml` 的 user CA 仅用于 5554 受控自签证书测试。
+5. 生产可信 HTTPS/CA、release 签名和实体设备验收仍需在真实环境完成；本机 bootstrap/5554 证据不能替代这些外环门禁。
 
 ## 后端跨域配置（config.yaml）
 
@@ -75,7 +77,7 @@ auth:
 - **Java 版本不符**：升级 JDK 21+，设置 `JAVA_HOME`
 - **Capacitor sync 失败**：检查 `web/dist` 是否存在（先 `npm run build`）
 - **WebView 白屏**：检查 `AndroidManifest.xml` 网络权限 + `network_security_config.xml` 配置
-- **TLS 握手失败**：确认 `tailscale_ca.pem` 已放入 `res/raw/` + `network_security_config.xml` 已配置
+- **TLS 握手失败**：确认使用真实 `-ProductionCaPath`/`-ProductionHost` 成对参数重新 bootstrap，且输出 `android_bootstrap_production_ca=CONFIGURED`
 - **Gradle 版本冲突**：使用 Android Studio 自带 Gradle 8.x，勿手动降级
 - **跨域 401**：确认 `config.yaml` `cors_allowed_origins` 包含 `https://localhost` + `cookie_samesite=none`
 

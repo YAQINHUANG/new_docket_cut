@@ -3,6 +3,7 @@
 **修订历史:**
 
 - V11 (2026-08-05): 补齐相册响应无 `Content-Length` 时的 500MB 内存安全门禁：优先使用 `ReadableStream` 分块读取，累计超限立即取消；无流式能力的旧 WebView 仅在长度已知且安全时允许 `blob()` 回退，未知长度 fail-closed。真实设备与生产证书链仍待外环验收。
+- V12 (2026-08-05): 补齐生产 CA bootstrap 契约：`-ProductionCaPath`/`-ProductionHost` 成对注入 host-scoped 主配置，无参数 system-only，遗留 CA、非法 PEM/主机 fail-closed；真实 CA、签名和实体设备仍待外环验收。
 
 - V1-V2 (2026-07-08—2026-08-05): 补录原始 L-11 原生壳设计基线，并根据当前 `capacitor.config.json`、V40 原生 HTTPS-only 实现和 5554 受控验收结果，明确原生 App 仅支持 HTTPS；HTTP/`allowMixedContent` 方案降级为历史背景，不得用于当前构建或验收。
 - V3 (2026-08-05): 同步当前 CORS/SameSite 实现：原生 HTTPS 使用 `SameSite=None; Secure`，PWA 同源默认保持 `Lax`；旧版“Lax 跨域硬阻塞”改为历史背景，避免与现行配置冲突。
@@ -473,13 +474,13 @@ StatusBar.setStyle({ style: Style.Dark });
 
 - ✅ 安装 Capacitor 依赖（core + cli + haptics + camera + preferences，v1.6 代码层完成）
 - ✅ 新增 `capacitor.config.json`（v1.6 完成，appId/webDir/androidScheme 配置）
-- ✅ `scripts/bootstrap-android-v539.ps1` 可在 clean checkout 生成 Android 工程、写入 main/debug 安全模板并执行 `cap sync`（需 JDK 21+）
+- ✅ `scripts/bootstrap-android-v539.ps1` 可在 clean checkout 生成 Android 工程、按需注入生产 CA 的 host-scoped main 配置、写入 debug 安全模板并执行 `cap sync`（需 JDK 21+）
 - ⬜ Android Studio 构建 APK（用户手动执行）
 - ⬜ 真机验证：启动 App → 配置后端地址 → 登录 → 编辑时间线 → 导出
 - ⬜ 验证 SW 离线缓存生效（飞行模式下加载界面）
 - ⬜ 验证 OfflineBanner 只读守卫生效
 
-**代码层状态**：v1.6 已完成（capacitor.config.json + main/debug 安全模板 + bootstrap 脚本 + BUILD.md 构建文档）
+**代码层状态**：v1.6 已完成（capacitor.config.json + main/debug/production 安全模板 + bootstrap 脚本 + BUILD.md 构建文档）
 **工程层状态**：bootstrap 与 5554 debug 受控构建已通过；release 真实 Tailscale CA、APK 签名与实体设备仍需用户执行
 
 ### 阶段 2：原生增强
@@ -516,7 +517,7 @@ StatusBar.setStyle({ style: Style.Dark });
 
 ## 10. 不实现项说明
 
-- **代码层已完成（v1.5-v1.7，V49 边界收口）**：CORS/SameSite、apiBase 跨域、Capacitor MVP（native.ts/haptics/camera/preferences）、状态栏沉浸式和相册错误边界均已落地；依赖已写入 `package.json`/`package-lock.json`。**工程层**：`bootstrap-android-v539.ps1` 可生成/同步安全工程，release 真实 CA、APK 签名和真机验证仍需用户执行（详见 `docs/l-11-android/BUILD.md`）。
+- **代码层已完成（v1.5-v1.7，V49 边界收口）**：CORS/SameSite、apiBase 跨域、Capacitor MVP（native.ts/haptics/camera/preferences）、状态栏沉浸式和相册错误边界均已落地；依赖已写入 `package.json`/`package-lock.json`。**工程层**：`bootstrap-android-v539.ps1` 可生成/同步安全工程，真实 CA 可通过成对参数注入 host-scoped main 配置；release APK 签名和真机验证仍需用户执行（详见 `docs/l-11-android/BUILD.md`）。
 - **iOS 支持为可选项**：需 Mac + Xcode 环境，首版仅 Android。
 - **不重写前端**：原生壳复用现有 React 前端，不引入 React Native 或其他原生 UI 框架。
 - **后端改动最小**：v1.5 已新增 CORS 中间件与 cookie SameSite 可配置以支持跨域鉴权（见 §3.2、§3.5），其余 Go (Gin) + SQLite + FFmpeg 业务逻辑零改动。

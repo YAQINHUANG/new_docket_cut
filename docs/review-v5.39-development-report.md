@@ -2,6 +2,8 @@
 
 修订历史:
 
+- V87 (2026-08-05): 按 RED→GREEN 补齐 Android 生产 CA bootstrap 契约：新增成对参数、host-scoped 主配置、有效 X.509 PEM/私钥/主机校验、遗留 CA fail-closed 和 `NOT_PROVIDED` 状态；新增临时仓库 Pester 8 项测试并全部通过，真实工作区 `-SkipSync` 安全门禁与 Android debug 构建均通过。当前未提供真实 CA，可信生产 HTTPS、飞牛项目 API 部署、授权 NAS、实体设备和 release 签名仍为外部 BLOCKED。
+
 - V86 (2026-08-05): 通过 redroid 的 ZeroTier/宿主地址 `192.168.192.159` 复核 fnOS：容器到 `80/443/445/5666/5667` 均可达，`https://192.168.192.159:5667/` 与 Tailscale `100.97.138.46:5667` 页面正文均为 4598 字节且 SHA-256 相同；容器到 Tailscale 地址仍超时，但不构成异地组网阻断。两条地址的 `8080` 均未监听，当前真正阻断是飞牛上项目应用服务未在预期端口提供，仍需授权部署/确认实际服务端口。
 
 - V85 (2026-08-05): 在提交 `2034afb` 后重跑 5554 原生 HTTPS 受控链路，exit `0`；APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，登录/项目/Photo Picker/上传 `202`/导入 `ready`/素材 UI/追加片段/导出通过，P-03 `203/286/323ms`（p95 仍 `<300ms`）、P-08 `1350ms`、ffprobe=`h264 / 854×480 / 30fps / 2s`、清理 10/10 全 True。补充确认 redroid `eth0` 表经 `172.27.0.1` 有默认路由，但到 fnOS Tailscale `100.97.138.46` 的 `443/445/5667` 仍超时；异地组网已建立，redroid→fnOS 端到端转发或实际服务地址仍未确认。
@@ -20,9 +22,7 @@
 
 - V78 (2026-08-05): 当前状态按代码质量审核重新复核：Go 全量短测试、go vet、staticcheck、前端 lint/43 文件 897 测试、tsc、Vite build、native media/SMB 契约、PowerShell AST 和 Markdownlint 346/0 全部通过；CodeGraph `196/3372/8195` 且 index up to date。当前源码确认单文件/批量/上传完整 ContentHash 在 HTTP 202 后异步执行，redroid smoke 的密码文件、BaseUrl/HealthUrl、topActivity、外部目录过滤、staging 启动扫描和配额预留均已有回归；未新增内部 P0/P1。真实 Windows/SMB/NAS 取消与大文件边界、可信 HTTPS、实体设备/账号素材/弱网/真机性能和 clean checkout/release 签名仍为外部边界。
 
-- V77 (2026-08-05): 按 RED→GREEN 修复 5554 原生 HTTPS harness 在相册插件回收期间一次 `uiautomator dump` 非零即中断的问题：新增 `Get-UiXmlIfAvailable` 将瞬态失败交给既有有界媒体页恢复轮询；修复前契约按预期 RED，修复后契约、PowerShell AST 和当前 APK 短档重跑均通过（exit `0`，P-03 `129/212/325ms`，P-08 480p `707ms`，ffprobe H.264/854×480/30fps/2s，清理全 True）。真实设备、NAS、可信 HTTPS、弱网和真机性能不因 redroid 替代证据而关闭。
-
-- V1-V75（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V77（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -3259,5 +3259,27 @@ pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.
 项目文档预期的后端端口是 `8080`，而飞牛宿主当前没有该端口监听；管理页 `5667` 是 fnOS 管理服务，不是本项目 API。当前需要用户在飞牛上授权部署/启动项目服务，或确认实际 API 端口与 HTTPS/CA 配置，随后才能把 APK 后端地址切换到真实服务并执行 NAS/原生 HTTPS 验收。
 
 仍未执行未授权的 SSH 登录、SMB 读取、管理页登录、远端容器启动或配置修改。
+
+当前阶段保持 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。
+
+## 93. V87 Android 生产 CA bootstrap 契约收口（2026-08-05）
+
+### 93.1 RED→GREEN 证据
+
+此前 `docs/l-11-android/BUILD.md` 要求手工放置生产 CA，但 bootstrap 始终复制 system-only 主配置，存在“文档称可配置、脚本实际不可配置”的内部阻断。本轮先新增临时仓库夹具测试，旧脚本按预期 RED（4 项失败）；随后做最小实现并扩展输入边界测试，当前 Pester 8/8 通过：
+
+| 契约 | 当前结果 |
+|---|---|
+| `-ProductionCaPath` + `-ProductionHost` 成对注入 | 复制 ignored `production_ca.pem`，生成 host-scoped main 配置，输出 `CONFIGURED`。 |
+| 无参数 | 复制 system-only main 配置，输出 `NOT_PROVIDED`，不创建生产 CA。 |
+| 遗留 CA/单参数 | fail-closed，拒绝复用旧证书或半配置。 |
+| 多证书/伪造 PEM/URL 或端口主机 | fail-closed；主机仅允许 DNS/IPv4 字符集。 |
+| 安全门禁 | 真实工作区 `pwsh -NoProfile -File scripts/bootstrap-android-v539.ps1 -SkipSync` exit `0`，`android_bootstrap_security=PASS`。 |
+
+新增模板为 `docs/l-11-android/network_security_config.production.xml`；debug 的 system+user CA 语义未改变，生产配置不信任 user CA、不允许明文，真实 CA 不进入 Git。
+
+### 93.2 外部边界
+
+本轮没有生成或猜测 CA，当前真实工作区输出 `NOT_PROVIDED`，因此可信生产 HTTPS/真实 fnOS API 仍未验收。飞牛项目服务/实际 API 端口、授权 NAS/SMB、实体 Android/鸿蒙与物理触控、真实账号/素材、弱网/真机性能和 release keystore 继续为外部 BLOCKED；redroid/5554 证据仍只是受控替代。
 
 当前阶段保持 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。
