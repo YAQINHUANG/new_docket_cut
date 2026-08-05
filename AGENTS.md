@@ -4,6 +4,8 @@
 
 修订历史:
 
+- V219 (2026-08-05): 通过 redroid 的 ZeroTier/宿主地址 `192.168.192.159` 复核 fnOS：容器到 `80/443/445/5666/5667` 均可达，`https://192.168.192.159:5667/` 与 Tailscale `100.97.138.46:5667` 页面正文均为 4598 字节且 SHA-256 相同；两地址的 `8080` 均未监听。异地组网和 redroid→飞牛路径已确认，当前阻断转为飞牛应用服务部署/实际 API 端口、可信 CA、授权 NAS、实体设备和发布签名。
+
 - V218 (2026-08-05): 在提交 `2034afb` 后重跑 5554 原生 HTTPS 受控链路，exit `0`；APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，登录/项目/Photo Picker/上传 `202`/导入 `ready`/素材 UI/导出通过，P-03 `203/286/323ms`（p95 仍 `<300ms`）、P-08 `1350ms`、清理 10/10 全 True。redroid `eth0` 表经 `172.27.0.1` 有默认路由，但到 fnOS Tailscale `100.97.138.46` 的 `443/445/5667` 仍超时；异地组网存在，容器到 fnOS 的端到端转发或实际服务地址待确认。
 
 - V217 (2026-08-05): 只读确认 `100.97.138.46:443` 返回 `302` 到 `:5667`，管理页标题为“飞牛 fnOS”；OpenSSL 证书 subject/issuer 均为 `O=fnOS, CN=fnOS`，verify code `18`（self-signed）。仅确认端点属于/伪装为 fnOS 管理服务，不等于已获 SMB 授权或可信 CA；未使用 `-k` 作为验收证据，未读取管理数据。
@@ -22,9 +24,7 @@
 
 - V210 (2026-08-05): 按 RED→GREEN 修复 5554 原生 HTTPS harness 在相册插件回收期间一次 `uiautomator dump` 非零即中断的问题：新增 `Get-UiXmlIfAvailable` 将瞬态 UI dump 失败交给既有有界恢复轮询；契约与 PowerShell AST 通过，当前 APK 短档重跑 exit `0`（APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，P-03 `129/212/325ms`，P-08 480p `707ms`，ffprobe H.264/854×480/30fps/2s，清理全 True）。证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，真实设备、NAS、可信 HTTPS、弱网和真机性能边界不变。
 
-- V209 (2026-08-05): 按 RED→GREEN 收口导出 HTTP 202 与存储转移测试阻断：导出后台任务在 202 响应写入并 Flush 后再释放启动门闩，完整内容 hash 不占用请求线程；转移测试改用跨平台非 `EXDEV` 夹具和 nil-safe `TransferFileHook` 保留取消/幂等 HTTP 断言。WSL Ubuntu Go 1.26.5+cgo/gcc 下 `go test -p 1 -tags test -race ./... -short` 全包 exit `0`，`go vet`、`staticcheck` 均 exit `0`；CodeGraph `196/3372/8195` 且 index up to date；Windows 原生 TSan `error 87` 仍是宿主环境限制，不冒充代码 race PASS。真实 SMB/NAS、可信 HTTPS、实体设备、账号素材、弱网和真机性能边界仍未关闭。
-
-- V1-V208（历史合并摘要）: 历史审核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V209（历史合并摘要）: 历史审核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 概述
 

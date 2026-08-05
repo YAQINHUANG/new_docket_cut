@@ -2,6 +2,8 @@
 
 修订历史:
 
+- V86 (2026-08-05): 通过 redroid 的 ZeroTier/宿主地址 `192.168.192.159` 复核 fnOS：容器到 `80/443/445/5666/5667` 均可达，`https://192.168.192.159:5667/` 与 Tailscale `100.97.138.46:5667` 页面正文均为 4598 字节且 SHA-256 相同；容器到 Tailscale 地址仍超时，但不构成异地组网阻断。两条地址的 `8080` 均未监听，当前真正阻断是飞牛上项目应用服务未在预期端口提供，仍需授权部署/确认实际服务端口。
+
 - V85 (2026-08-05): 在提交 `2034afb` 后重跑 5554 原生 HTTPS 受控链路，exit `0`；APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，登录/项目/Photo Picker/上传 `202`/导入 `ready`/素材 UI/追加片段/导出通过，P-03 `203/286/323ms`（p95 仍 `<300ms`）、P-08 `1350ms`、ffprobe=`h264 / 854×480 / 30fps / 2s`、清理 10/10 全 True。补充确认 redroid `eth0` 表经 `172.27.0.1` 有默认路由，但到 fnOS Tailscale `100.97.138.46` 的 `443/445/5667` 仍超时；异地组网已建立，redroid→fnOS 端到端转发或实际服务地址仍未确认。
 
 - V84 (2026-08-05): 只读确认 `100.97.138.46:443` 返回 `302` 到 `:5667`，管理页标题为“飞牛 fnOS”；OpenSSL 证书 subject/issuer 均为 `O=fnOS, CN=fnOS`，verify code `18`（self-signed）。仅确认 fnOS 管理端点身份线索，不等于授权 NAS 或可信 HTTPS；未读取管理数据，SMB 凭据/CA/实体设备仍为外部 BLOCKED。
@@ -20,9 +22,7 @@
 
 - V77 (2026-08-05): 按 RED→GREEN 修复 5554 原生 HTTPS harness 在相册插件回收期间一次 `uiautomator dump` 非零即中断的问题：新增 `Get-UiXmlIfAvailable` 将瞬态失败交给既有有界媒体页恢复轮询；修复前契约按预期 RED，修复后契约、PowerShell AST 和当前 APK 短档重跑均通过（exit `0`，P-03 `129/212/325ms`，P-08 480p `707ms`，ffprobe H.264/854×480/30fps/2s，清理全 True）。真实设备、NAS、可信 HTTPS、弱网和真机性能不因 redroid 替代证据而关闭。
 
-- V75 (2026-08-05): 按 RED→GREEN 修复并复核导出 HTTP 202 先行、存储转移跨平台夹具和取消时序测试；WSL Ubuntu Go 1.26.5+cgo/gcc 下 `go test -p 1 -tags test -race ./... -short` 全包 exit `0`，`go vet`、`staticcheck` 均 exit `0`。Windows 原生 TSan `error 87` 仍为环境限制；真实 SMB/NAS、可信 HTTPS、实体设备、真实账号/素材、弱网和真机性能不因 WSL race 通过而关闭。
-
-- V1-V74（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V75（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -39,7 +39,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V85（原始改动记录 V8）+ CHANGELOG `[v5.39]` V85 + AGENTS/CLAUDE V218 + L-11 设计 V11 + Android bootstrap V3 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V86（原始改动记录 V8）+ CHANGELOG `[v5.39]` V86 + AGENTS/CLAUDE V219 + L-11 设计 V11 + Android bootstrap V3 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | 本次审核 Git 写操作 | 按用户授权执行本地 allowlist 提交，不推送 |
 
@@ -3235,5 +3235,29 @@ pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.
 5554 redroid 的 `ip route show table all` 显示 `default via 172.27.0.1 dev eth0 table eth0`；因此“没有默认路由”不是当前结论。设备侧到 `172.27.0.1` 的 nginx 端口可建立连接，但到 `100.97.138.46` 的 `443`、`445`、`5667` 均在 4–5 秒内超时。当前电脑到同一地址的 TCP 端口和 fnOS 管理页仍可达。
 
 结论收窄为：异地组网存在，当前容器到 fnOS Tailscale 地址的宿主转发/NAT或服务地址仍未确认；未修改 redroid、ZeroTier、Tailscale 或飞牛配置。
+
+当前阶段保持 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。
+
+## 92. V86 redroid 经 ZeroTier 直达 fnOS 与应用端口复核（2026-08-05）
+
+### 92.1 容器到飞牛宿主的直接路径
+
+5554 redroid 通过其默认网关访问 ZeroTier/飞牛宿主地址 `192.168.192.159`：
+
+| 检查 | 结果 |
+|---|---|
+| `192.168.192.159:80/443/445/5666/5667` | redroid 设备侧 TCP 均可建立。 |
+| `https://192.168.192.159:5667/` | HTTP `200`，页面标题为“飞牛 fnOS”。 |
+| Tailscale 对照页 `https://100.97.138.46:5667/` | HTTP `200`，页面标题同为“飞牛 fnOS”。 |
+| 页面正文对照 | 两地址均为 4598 字节，正文 SHA-256=`5D3A4400D57E99D4D3DF9205BE93B770AF22ACD2009FF6CF27C50988181DF0F`。 |
+| `192.168.192.159:8080` | redroid 与当前电脑侧均未监听。 |
+
+因此，异地组网和 redroid→飞牛的 ZeroTier 路径均已证明；不能再将“容器到 fnOS 网络不通”列为阻断。Tailscale 地址在 redroid 容器内不可达属于地址/宿主网络命名空间差异，但存在可用的 ZeroTier 直达地址。
+
+### 92.2 当前真实阻断
+
+项目文档预期的后端端口是 `8080`，而飞牛宿主当前没有该端口监听；管理页 `5667` 是 fnOS 管理服务，不是本项目 API。当前需要用户在飞牛上授权部署/启动项目服务，或确认实际 API 端口与 HTTPS/CA 配置，随后才能把 APK 后端地址切换到真实服务并执行 NAS/原生 HTTPS 验收。
+
+仍未执行未授权的 SSH 登录、SMB 读取、管理页登录、远端容器启动或配置修改。
 
 当前阶段保持 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。
