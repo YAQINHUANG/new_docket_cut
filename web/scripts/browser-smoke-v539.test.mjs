@@ -136,6 +136,15 @@ describe("v5.39 redroid 替代验收脚本契约", () => {
     expect(redroidSource).toContain('Get-NetTCPConnection -LocalPort $ServicePort');
   });
 
+  it("登录 UI 节点匹配必须允许 class、text 和 bounds 属性任意顺序", () => {
+    expect(redroidSource).toContain('<node(?=[^>]*class="android\\.widget\\.EditText")');
+    expect(redroidSource).toContain('<node(?=[^>]*text="登录")');
+    expect(redroidSource).toContain('(?=[^>]*class="android\\.widget\\.Button")');
+    expect(redroidSource).toContain('bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"');
+    expect(redroidSource).not.toContain('class="android.widget.EditText"[^>]*bounds=');
+    expect(redroidSource).not.toContain('text="登录"[^>]*class="android.widget.Button"[^>]*bounds=');
+  });
+
   it("必须固定 5554 替代端口并拒绝 URL 凭据/查询参数", () => {
     expect(redroidSource).toContain("$Serial -notmatch");
     expect(redroidSource).toContain("-ne 5554");

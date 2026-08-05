@@ -1,10 +1,14 @@
 param(
     [string]$Serial = "192.168.192.159:5554",
     [switch]$KeepArtifacts,
-    [switch]$RealisticPerformance
+    [switch]$RealisticPerformance,
+    [int]$MediaCommandTimeoutSeconds = 300
 )
 
 $ErrorActionPreference = "Stop"
+if ($MediaCommandTimeoutSeconds -lt 1 -or $MediaCommandTimeoutSeconds -gt 3600) {
+    throw "MediaCommandTimeoutSeconds must be between 1 and 3600"
+}
 $utf8NoBom = [Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = $utf8NoBom
 $OutputEncoding = $utf8NoBom
@@ -78,6 +82,70 @@ function Invoke-Adb {
         throw "adb failed: $($Arguments -join ' '): $($output -join ' ')"
     }
     return $output
+}
+
+function Assert-DevicePathAbsent {
+    param([Parameter(Mandatory)][string]$RemotePath)
+    [void](Invoke-Adb @("shell", "test", "!", "-e", $RemotePath))
+}
+
+function Invoke-MediaCommand {
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [Parameter(Mandatory)][string[]]$Arguments,
+        [int]$TimeoutSec = $MediaCommandTimeoutSeconds
+    )
+    $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = $FilePath
+    $startInfo.WorkingDirectory = $repo
+    $startInfo.UseShellExecute = $false
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    foreach ($argument in $Arguments) {
+        [void]$startInfo.ArgumentList.Add([string]$argument)
+    }
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $startInfo
+    try {
+        if (-not $process.Start()) {
+            throw "failed to start media command $FilePath"
+        }
+        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+        $stderrTask = $process.StandardError.ReadToEndAsync()
+        $timedOut = -not $process.WaitForExit($TimeoutSec * 1000)
+        if ($timedOut) {
+            try { $process.Kill($true) } catch {}
+            [void]$process.WaitForExit(5000)
+            try { [void]$stdoutTask.Wait(5000) } catch {}
+            try { [void]$stderrTask.Wait(5000) } catch {}
+            $timeoutOutput = @("media command timed out after ${TimeoutSec}s: $FilePath")
+            if ($stdoutTask.IsCompleted) {
+                try { $timeoutOutput += @($stdoutTask.GetAwaiter().GetResult() -split "`r?`n") } catch {}
+            }
+            if ($stderrTask.IsCompleted) {
+                try { $timeoutOutput += @($stderrTask.GetAwaiter().GetResult() -split "`r?`n") } catch {}
+            }
+            return [pscustomobject]@{
+                Output = @($timeoutOutput | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+                ExitCode = -1
+                TimedOut = $timedOut
+            }
+        }
+        $timedOut = $false
+        $stdout = $stdoutTask.GetAwaiter().GetResult()
+        $stderr = $stderrTask.GetAwaiter().GetResult()
+        $output = @(
+            ($stdout -split "`r?`n")
+            ($stderr -split "`r?`n")
+        ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+        return [pscustomobject]@{
+            Output = @($output)
+            ExitCode = $process.ExitCode
+            TimedOut = $timedOut
+        }
+    } finally {
+        $process.Dispose()
+    }
 }
 
 function Write-DeviceFile {
@@ -413,18 +481,28 @@ try {
     do { $proxyPort = Get-FreeTcpPort } while ($proxyPort -eq $backendPort)
     Write-Output "controlled_backend_port=$backendPort"
     Write-Output "controlled_proxy_port=$proxyPort"
+    Write-Output "media_command_timeout_seconds=$MediaCommandTimeoutSeconds"
 
     # 受控素材只写入本次随机临时目录，不触碰仓库或真实 NAS。
-    & $ffmpeg -y -hide_banner -loglevel error `
-        -f lavfi -i "testsrc2=size=${fixtureWidth}x${fixtureHeight}:rate=30:duration=$fixtureDurationSec" `
-        -f lavfi -i "sine=frequency=1000:sample_rate=44100:duration=$fixtureDurationSec" `
-        -t $fixtureDurationSec -c:v libx264 -preset $fixturePreset -pix_fmt yuv420p -c:a aac -movflags +faststart -shortest $samplePath
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $samplePath -PathType Leaf)) { throw "controlled media generation failed" }
+    $fixtureMedia = Invoke-MediaCommand -FilePath $ffmpeg -Arguments @(
+        "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "lavfi", "-i", "testsrc2=size=${fixtureWidth}x${fixtureHeight}:rate=30:duration=$fixtureDurationSec",
+        "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=44100:duration=$fixtureDurationSec",
+        "-t", "$fixtureDurationSec", "-c:v", "libx264", "-preset", $fixturePreset,
+        "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", "-shortest", $samplePath
+    )
+    if ($fixtureMedia.TimedOut -or $fixtureMedia.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $samplePath -PathType Leaf)) {
+        throw "controlled media generation failed: $($fixtureMedia.Output -join ' ')"
+    }
     $sampleInfo = Get-Item -LiteralPath $samplePath
     if ($sampleInfo.Length -le 0) { throw "controlled media generation produced an empty file" }
-    $fixtureProbeLines = @(& $ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,avg_frame_rate -show_entries format=duration -of json $samplePath 2>&1)
-    $fixtureProbeExit = $LASTEXITCODE
-    if ($fixtureProbeExit -ne 0) { throw "controlled media ffprobe failed" }
+    $fixtureProbeResult = Invoke-MediaCommand -FilePath $ffprobe -Arguments @(
+        "-v", "error", "-select_streams", "v:0",
+        "-show_entries", "stream=codec_name,width,height,avg_frame_rate",
+        "-show_entries", "format=duration", "-of", "json", $samplePath
+    )
+    $fixtureProbeLines = @($fixtureProbeResult.Output)
+    if ($fixtureProbeResult.TimedOut -or $fixtureProbeResult.ExitCode -ne 0) { throw "controlled media ffprobe failed: $($fixtureProbeLines -join ' ')" }
     try { $fixtureProbe = ($fixtureProbeLines -join "`n") | ConvertFrom-Json } catch { throw "controlled media ffprobe JSON was invalid" }
     $fixtureStream = @($fixtureProbe.streams | Select-Object -First 1)
     if ($fixtureStream.Count -ne 1) { throw "controlled media ffprobe returned no video stream" }
@@ -453,11 +531,16 @@ try {
     Write-Output "redroid_p03_fixture_probe_duration_sec=$($fixtureProbeDuration.ToString('0.###', [Globalization.CultureInfo]::InvariantCulture))"
 
     # 相册链路使用不同音调的受控短视频，避免与后续主机导入素材触发 QuickHash 去重。
-    & $ffmpeg -y -hide_banner -loglevel error `
-        -f lavfi -i "testsrc2=size=320x180:rate=30:duration=2" `
-        -f lavfi -i "sine=frequency=880:sample_rate=44100:duration=2" `
-        -t 2 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -movflags +faststart -shortest $gallerySamplePath
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $gallerySamplePath -PathType Leaf)) { throw "controlled gallery media generation failed" }
+    $galleryMedia = Invoke-MediaCommand -FilePath $ffmpeg -Arguments @(
+        "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=2",
+        "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=44100:duration=2",
+        "-t", "2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-movflags", "+faststart", "-shortest", $gallerySamplePath
+    )
+    if ($galleryMedia.TimedOut -or $galleryMedia.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $gallerySamplePath -PathType Leaf)) {
+        throw "controlled gallery media generation failed: $($galleryMedia.Output -join ' ')"
+    }
     $gallerySampleInfo = Get-Item -LiteralPath $gallerySamplePath
     if ($gallerySampleInfo.Length -le 0) { throw "controlled gallery media generation produced an empty file" }
     $gallerySampleHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $gallerySamplePath).Hash
@@ -1183,9 +1266,13 @@ tr -d '\r' < "$1" | tr -d '\n' | sed 's/ /%s/g' | xargs -r input text
     if (-not (Test-Path -LiteralPath $exportPath -PathType Leaf)) { throw "controlled export file missing" }
     $exportInfo = Get-Item -LiteralPath $exportPath
     if ($exportInfo.Length -le 0) { throw "controlled export file is empty" }
-    $exportProbeLines = @(& $ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,avg_frame_rate -show_entries format=duration -of json $exportPath 2>&1)
-    $exportProbeExit = $LASTEXITCODE
-    if ($exportProbeExit -ne 0) { throw "controlled export ffprobe failed" }
+    $exportProbeResult = Invoke-MediaCommand -FilePath $ffprobe -Arguments @(
+        "-v", "error", "-select_streams", "v:0",
+        "-show_entries", "stream=codec_name,width,height,avg_frame_rate",
+        "-show_entries", "format=duration", "-of", "json", $exportPath
+    )
+    $exportProbeLines = @($exportProbeResult.Output)
+    if ($exportProbeResult.TimedOut -or $exportProbeResult.ExitCode -ne 0) { throw "controlled export ffprobe failed: $($exportProbeLines -join ' ')" }
     try { $exportProbe = ($exportProbeLines -join "`n") | ConvertFrom-Json }
     catch { throw "controlled export ffprobe JSON was invalid" }
     $exportStream = @($exportProbe.streams | Select-Object -First 1)
@@ -1229,18 +1316,21 @@ finally {
         try {
             & $adb -s $Serial shell rm -f $nativePasswordFile 2>&1 | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "adb native password file removal exit $LASTEXITCODE" }
+            Assert-DevicePathAbsent -RemotePath $nativePasswordFile
         } catch { $cleanupStatus.native_password_file = $false; Record-CleanupError -Name "native_password_file" -ErrorRecord $_ }
     }
     if ($nativePasswordInputScript) {
         try {
             & $adb -s $Serial shell rm -f $nativePasswordInputScript 2>&1 | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "adb native password input script removal exit $LASTEXITCODE" }
+            Assert-DevicePathAbsent -RemotePath $nativePasswordInputScript
         } catch { $cleanupStatus.native_password_script = $false; Record-CleanupError -Name "native_password_script" -ErrorRecord $_ }
     }
     if ($galleryPushed -and $remoteGalleryPath) {
         try {
             & $adb -s $Serial shell rm -f $remoteGalleryPath 2>&1 | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "adb gallery media removal exit $LASTEXITCODE" }
+            Assert-DevicePathAbsent -RemotePath $remoteGalleryPath
         } catch { $cleanupStatus.gallery_file = $false; Record-CleanupError -Name "gallery_file" -ErrorRecord $_ }
     }
     if ($reverseAdded) {
@@ -1253,6 +1343,7 @@ finally {
         try {
             & $adb -s $Serial shell rm -f $remoteCert 2>&1 | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "adb remote certificate removal exit $LASTEXITCODE" }
+            Assert-DevicePathAbsent -RemotePath $remoteCert
         } catch { $cleanupStatus.remote_cert = $false; Record-CleanupError -Name "remote_cert" -ErrorRecord $_ }
     }
     if ($serverProcess) {

@@ -8,6 +8,15 @@ if (-not (Test-Path -LiteralPath $ScriptPath -PathType Leaf)) {
 }
 $content = Get-Content -LiteralPath $ScriptPath -Raw
 $required = @(
+    '[int]$MediaCommandTimeoutSeconds = 300',
+    'function Invoke-MediaCommand',
+    'if ($timedOut)',
+    '$process.Kill($true)',
+    'media_command_timeout_seconds=',
+    '$fixtureMedia = Invoke-MediaCommand',
+    '$fixtureProbeResult = Invoke-MediaCommand',
+    '$galleryMedia = Invoke-MediaCommand',
+    '$exportProbeResult = Invoke-MediaCommand',
     "controlled_media_generated=",
     "controlled_gallery_media_generated=",
     "controlled_backend_port=",
@@ -65,6 +74,12 @@ $required = @(
     '"shell", "input", "keyevent", "66"'
     "native_password_file"
     "native_password_script"
+    "function Assert-DevicePathAbsent"
+    'Invoke-Adb @("shell", "test", "!", "-e", $RemotePath)'
+    'Assert-DevicePathAbsent -RemotePath $nativePasswordFile'
+    'Assert-DevicePathAbsent -RemotePath $nativePasswordInputScript'
+    'Assert-DevicePathAbsent -RemotePath $remoteGalleryPath'
+    'Assert-DevicePathAbsent -RemotePath $remoteCert'
     '[switch]$RealisticPerformance'
     'fixtureDurationSec'
     'fixtureWidth'

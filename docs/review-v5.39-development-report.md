@@ -2,6 +2,12 @@
 
 修订历史:
 
+- V64 (2026-08-05): 按 RED→GREEN 收口 native HTTPS harness 媒体子进程 P2：新增 `MediaCommandTimeoutSeconds`（默认 300 秒）和 `Invoke-MediaCommand`，FFmpeg/FFprobe 均用可等待进程、独立墙钟超时与 `Kill($true)` 树状终止；媒体 contract、PowerShell AST、成功/超时包装器和非法超时 fail-fast 均通过。运行时 native 登录因未提供测试密码未执行，真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
+
+- V63 (2026-08-05): 按 RED→GREEN 收口 native HTTPS harness 远端清理 P2：新增 `Assert-DevicePathAbsent`，设备端密码文件、密码脚本、相册文件和证书删除后统一执行 `adb shell test ! -e`，残留或 ADB 失败进入对应清理失败状态；native media contract、PowerShell AST 和 5554 `get-state=device` 通过。运行时 native 登录因未提供测试密码未执行，真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
+
+- V62 (2026-08-05): 按 RED→GREEN 收口登录 UI XML 属性顺序 P2：EditText/登录按钮正则改为以 `<node>` 为边界并用 lookahead 匹配 `class`、`text`、`bounds` 任意顺序；合成双顺序夹具、当前 5554 UI dump（3 个输入框/登录按钮）、契约 32/32、PowerShell AST、18080 自定义端口替代冒烟和前端 43/894 全量测试均通过。CodeGraph `196/3363/8253` 且 index up to date；真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
+
 - V61 (2026-08-05): 按 RED→GREEN 收口 `P2-V539-TEST-3`：redroid harness 新增 `ServicePort`，统一注入隔离服务配置、BaseUrl/HealthUrl 端口校验和监听占用检查；契约 31/31、PowerShell AST、非法端口 fail-fast 及 18080 自定义端口 5554 替代冒烟均通过，`redroid_cleanup_ok=True`。CodeGraph `196/3363/8253` 且 index up to date；真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
 
 - V60 (2026-08-05): 补齐 MSYS2 cgo 工具链路径后，全仓库 `go test -p 1 -tags test -race ./... -short` 通过；race 暴露并修复导出状态快照与重试更新竞争、AI 异步日志测试缓冲竞争，定向 race 5 轮、API race 全量和全仓库 race 均通过。CodeGraph 更新为 `196/3363/8253` 且 index up to date；外部 NAS/设备/可信 HTTPS/真机性能边界不变，未执行 Git 写操作。
@@ -14,13 +20,7 @@
 
 - V56 (2026-08-05): 重新执行 5554 外部节点预检，ADB 新鲜状态为 5554 `offline`、5556 当前 `device not found`（历史曾为 `offline`），目标系统邻居缓存仍为 `Incomplete`、Ping 失败；当前 harness 在首个 `getprop` 前置检查退出 1，未取得设备资源，finally 的 10 项清理均为 True 仅是 fail-fast 空清理，不算运行时 GREEN。该结果只更新 `BLOCKED_RUNTIME` 证据，不关闭设备门禁，未执行 Git 写操作。
 
-- V55 (2026-08-05): 按独立复核 P2 建议，将 fixture 与导出 ffprobe 校验收紧为 H.264；导出短档/现实档分别强制 480/1080 高度，契约与 AST 重新通过。5554 运行前置诊断确认 ZeroTier 网卡上的目标系统邻居缓存为 `Incomplete`、Ping 全丢包、ADB 握手超时，未取得新的运行 GREEN，未执行 Git 写操作。
-
-- V54 (2026-08-05): 为 V53 harness 增加输入夹具与导出文件的 ffprobe 元数据自证（编码、宽高、帧率、时长），契约与 PowerShell AST 均通过。追加回归在导入 `ready` 后因 `192.168.192.159:5554` redroid 变为 offline，后续 UI dump 与 7 项设备清理返回 1，不能记为完整 GREEN；该环境阻断已单独登记，未执行 Git 写操作。
-
-- V53 (2026-08-05): 按 RED→GREEN 为 5554 harness 增加可选 `-RealisticPerformance` 档案：当前源码在 `1920×1080`、30fps、60 秒、43,456,601 bytes 夹具上完成登录、相册选择、导入 `ready`、素材 UI、100 次帧响应和 1080p 导出；P-03 p50/p95/p99=`146/190/214ms`，P-08 导出 `19,072ms`、ffprobe `60s`、输出 `8,167,774` bytes，10 项清理全 True。默认 2 秒短档回归仍通过（p50/p95/p99=`124/152/158ms`，480p 导出 `694ms`）。两组数据均为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不关闭实体设备、可信 HTTPS、NAS/弱网或真机性能门禁，未执行 Git 写操作。
-
-- V1-V52（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V55（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -37,7 +37,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V61（原始改动记录 V8）+ CHANGELOG `[v5.39]` V61 + AGENTS/CLAUDE V194 + L-11 设计 V10 + Android bootstrap V3 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V64（原始改动记录 V8）+ CHANGELOG `[v5.39]` V64 + AGENTS/CLAUDE V197 + L-11 设计 V10 + Android bootstrap V3 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | 本次审核 Git 写操作 | 0（用户未授权） |
 
@@ -2693,3 +2693,59 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 - 真实执行自定义端口替代冒烟：
   `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554 -BaseUrl http://192.168.192.24:18080 -HealthUrl http://127.0.0.1:18080 -ServicePort 18080` 退出码 `0`；`server_health_ready=True`、`redroid_service_port=18080`、`redroid_host_tcp_probe_exit=0`、APK 安装/启动/WebView/topActivity、Firefox/X Browser 页面和 `redroid_cleanup_ok=True` 均通过。未提供运行时密码，登录未执行。
 - 本节仅关闭验收 harness 的本机端口一致性 P2；证据等级仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`。真实 HTTPS/证书链、实体 Android/鸿蒙与物理触控、授权 NAS/SMB 阻塞取消和大文件性能、真实账号/合规素材、弱网、P-03/P-04/P-08 真机原始数据及 clean checkout 仍 BLOCKED。
+
+## 70. V62 登录 UI XML 属性顺序契约收口（2026-08-05）
+
+### 70.1 RED 与根因
+
+- 当前登录页面 UI dump 的 `EditText` 节点通常把 `class` 放在 `bounds` 前、登录按钮把 `text` 放在 `class` 前；旧正则依赖这两个具体排列，Android/WebView 节点属性顺序变化时会把有效页面误判为“未找到登录输入框或按钮”。
+- 新增契约先行验证属性无序匹配要求；旧正则不含 `<node>` 边界与 lookahead，目标契约按预期 RED。
+
+### 70.2 最小修复
+
+- `scripts/redroid-smoke-v539.ps1` 的两个 EditText 匹配和登录按钮匹配均以 `<node>` 为边界，使用 lookahead 独立约束 `class`、`text`、`bounds`，最终仍从 `bounds` 捕获四个坐标组；未改变输入框选择、清空、密码隔离或登录失败门禁。
+- 同一无序匹配用于用户名输入后的重新测量，避免键盘滚动后重新取坐标时回归固定属性顺序假设。
+
+### 70.3 GREEN 证据与剩余边界
+
+- 契约 `npx.cmd vitest run web/scripts/browser-smoke-v539.test.mjs --pool=threads --maxWorkers=1`：`32/32` 通过；PowerShell AST `redroid_ps_parse=PASS`；非法 `ServicePort=0` 仍退出 `1`。
+- 合成两种属性排列夹具输出 `ui_attribute_order=PASS`；当前 5554 UI dump 输出 `current_ui_edit_matches=3`、`current_ui_login_match=True`。
+- 5554 自定义 18080 替代冒烟退出 `0`：Web/Vite、Capacitor copy、Gradle `assembleDebug --rerun-tasks`、ADB、APK 安装/启动、WebView、topActivity、Firefox/X Browser 页面及清理均通过；前端全量 `43/894` 通过。运行时密码未提供，因此本次替代冒烟的实际登录仍未执行。
+- CodeGraph sync/status 为 `196 files / 3,363 nodes / 8,253 edges`，index up to date；本节只关闭登录 UI 正则的本机可证明 P2，不关闭真实账号登录、实体设备/物理触控、可信 HTTPS/证书链、授权 NAS/SMB 阻塞取消、大文件性能、弱网、真机 P-03/P-04/P-08 和 clean checkout 门禁。
+
+## 71. V63 native HTTPS 远端清理存在性复核（2026-08-05）
+
+### 71.1 RED 与根因
+
+- native HTTPS harness 对设备端密码文件、密码输入脚本、相册文件和临时证书执行 `rm -f` 后只检查命令退出码；远端文件系统若删除失败但命令返回成功，报告仍可能把清理标为 True。
+- 先补契约要求 `Assert-DevicePathAbsent` 及四条清理路径调用；旧脚本按预期 RED，缺失项为远端存在性 helper 和四个调用点。
+
+### 71.2 最小修复
+
+- `scripts/redroid-native-https-v539.ps1` 新增 `Assert-DevicePathAbsent`，通过现有 `Invoke-Adb` 执行 `adb shell test ! -e <path>`；任意残留或 ADB 失败沿用现有对应 cleanup 状态与 `cleanup_ok=False` 聚合。
+- 四条设备端文件删除路径均在 `rm -f` 成功后立即复核；未扩大删除范围，也未改变 `KeepArtifacts` 或实体设备身份门禁。
+
+### 71.3 GREEN 证据与剩余边界
+
+- `scripts/redroid-native-media-v539.contract.ps1` 输出 `native_media_contract=PASS`；PowerShell AST `native_https_ps_parse=PASS`；当前 `192.168.192.159:5554 get-state=device`。
+- 未提供运行时测试密码，未执行 native HTTPS 登录—相册—导入—导出完整链路；本次仅关闭本机可证明的清理存在性 P2，不把静态证据升级为真实 HTTPS/实体设备/账号素材 PASS。
+- CodeGraph sync/status 为 `196 files / 3,363 nodes / 8,253 edges`，index up to date；真实可信 HTTPS/证书链、实体 Android/鸿蒙与物理触控、授权 NAS/SMB 阻塞取消、大文件性能、真实账号/合规素材、弱网、真机 P-03/P-04/P-08 和 clean checkout 仍 BLOCKED。
+
+## 72. V64 native HTTPS 媒体子进程超时闭环（2026-08-05）
+
+### 72.1 RED 与根因
+
+- native HTTPS harness 直接使用 PowerShell 调用 FFmpeg/FFprobe；若媒体进程挂死，主脚本没有独立墙钟上限，不能保证最终清理和失败证据可达。
+- 先在 `scripts/redroid-native-media-v539.contract.ps1` 增加超时参数、包装器、四个调用点和树状终止契约；旧脚本按预期 RED，缺失项全部命中。
+
+### 72.2 最小修复
+
+- 新增 `[int]$MediaCommandTimeoutSeconds = 300`，范围校验 `1..3600`；新增 `Invoke-MediaCommand`，使用可等待的 `System.Diagnostics.Process`、异步收集 stdout/stderr、独立墙钟等待，超时后 `Kill($true)` 并等待输出任务收尾。
+- fixture 生成、相册夹具生成、fixture ffprobe 和导出 ffprobe 均改用包装器；超时、非零退出或缺失输出沿用原有失败门禁，不改变媒体规格断言或外部证据等级。
+
+### 72.3 GREEN 证据与剩余边界
+
+- `scripts/redroid-native-media-v539.contract.ps1` 输出 `native_media_contract=PASS`；PowerShell AST `native_https_ps_parse=PASS`；`-MediaCommandTimeoutSeconds 0` fail-fast 退出 `1`。
+- 动态提取当前生产包装器进行行为回归：普通子进程 `exit=0/timed_out=False`；1 秒超时的 5 秒子进程 `exit=-1/timed_out=True`；FFmpeg/FFprobe `-version` 包装调用均 `exit=0/timed_out=False`。
+- 未提供运行时测试密码，native HTTPS 登录—相册—导入—导出完整链路未执行；本节只关闭媒体子进程墙钟 P2，不关闭真实 HTTPS/证书链、实体 Android/鸿蒙与物理触控、授权 NAS/SMB 阻塞取消、大文件性能、真实账号/合规素材、弱网、真机 P-03/P-04/P-08 和 clean checkout 门禁。
+- CodeGraph sync/status 为 `196 files / 3,363 nodes / 8,253 edges`，index up to date；Markdownlint 与 `git diff --check` 需在本轮文档变更后再次复核。

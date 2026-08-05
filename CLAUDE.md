@@ -4,6 +4,12 @@
 
 修订历史:
 
+- V197 (2026-08-05): 按 RED→GREEN 收口 native HTTPS harness 媒体子进程 P2：新增 `MediaCommandTimeoutSeconds`（默认 300 秒）和 `Invoke-MediaCommand`，FFmpeg/FFprobe 均用可等待进程、独立墙钟超时与 `Kill($true)` 树状终止；媒体 contract、PowerShell AST、成功/超时包装器和非法超时 fail-fast 均通过。运行时 native 登录因未提供测试密码未执行，真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
+
+- V196 (2026-08-05): 按 RED→GREEN 收口 native HTTPS harness 远端清理 P2：新增 `Assert-DevicePathAbsent`，设备端密码文件、密码脚本、相册文件和证书删除后统一执行 `adb shell test ! -e`，残留或 ADB 失败进入对应清理失败状态；native media contract、PowerShell AST 和 5554 `get-state=device` 通过。运行时 native 登录因未提供测试密码未执行，真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
+
+- V195 (2026-08-05): 按 RED→GREEN 收口登录 UI XML 属性顺序 P2：EditText/登录按钮正则改为以 `<node>` 为边界并用 lookahead 匹配 `class`、`text`、`bounds` 任意顺序；合成双顺序夹具、当前 5554 UI dump（3 个输入框/登录按钮）、契约 32/32、PowerShell AST、18080 自定义端口替代冒烟和前端 43/894 全量测试均通过。CodeGraph `196/3363/8253` 且 index up to date；真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
+
 - V194 (2026-08-05): 按 RED→GREEN 收口 `P2-V539-TEST-3`：redroid harness 新增 `ServicePort`，统一注入隔离服务配置、BaseUrl/HealthUrl 端口校验和监听占用检查；契约 31/31、PowerShell AST、非法端口 fail-fast 及 18080 自定义端口 5554 替代冒烟均通过，`redroid_cleanup_ok=True`。CodeGraph `196/3363/8253` 且 index up to date；真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
 
 - V193 (2026-08-05): 重新启用 cgo 工具链路径后，全仓库 `go test -p 1 -tags test -race ./... -short` 通过；race 暴露并修复导出状态快照与重试更新竞争、AI 异步日志测试缓冲竞争，定向 race 5 轮、API race 全量和全仓库 race 均通过。CodeGraph 更新为 `196/3363/8253` 且 index up to date；真实 NAS/设备/可信 HTTPS/真机性能边界不变，未执行 Git 写操作。
@@ -16,15 +22,7 @@
 
 - V189 (2026-08-05): 重新预检 5554/5556，ADB 新鲜状态为 5554 `offline`、5556 当前 `device not found`（历史曾为 `offline`），ZeroTier 网卡目标系统邻居缓存 `Incomplete`、Ping 失败；harness 在首个 `getprop` 处 fail-fast，未取得设备资源，finally 的 10 项清理全 True 仅为零资源空清理，阶段保持 `BLOCKED_RUNTIME`，未执行 Git 写操作。
 
-- V188 (2026-08-05): V55 收口 5554 harness ffprobe P2：fixture/export 强制 H.264，导出高度按 profile 强制 480/1080；契约与 AST 通过。5554 前置诊断为 ZeroTier 网卡目标系统邻居缓存 `Incomplete`、Ping 丢包、ADB 握手超时，恢复外部节点后再重跑，未执行 Git 写操作。
-
-- V187 (2026-08-05): V54 为 5554 harness 补充输入夹具/导出 ffprobe 编码、宽高、帧率、时长自证，契约与 AST 通过；追加回归在导入 `ready` 后 5554 redroid 变为 offline，后续 UI dump 与 7 项设备清理失败，按环境阻断登记，未执行 Git 写操作。
-
-- V186 (2026-08-05): V53 在 5554 redroid 当前源码上新增并验证 1920×1080/60 秒现实规格性能档案；默认短档回归、P-03/P-08 受控替代数据和清理均通过。真实可信 HTTPS、实体设备/NAS/账号/素材/弱网/真实性能与大文件导入取消仍 BLOCKED，未执行 Git 写操作。
-
-- V1-V185（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
-
-- V169-V181 (2026-08-04—2026-08-05): 历史合并摘要：SMB/原生 HTTPS harness 的超时、进程/密码隔离、当前源码强制重建、证书安全边界、项目/片段/导出身份绑定、动态 UI 定位、Photo Picker 上传和 Android cleartext=false 均按 RED→GREEN 收口；仅为受控 redroid/替代证据，真实设备、可信 HTTPS、授权 NAS/大文件取消、真机性能和干净 checkout 复现性仍未闭合，未执行 Git 写操作。
+- V1-V188（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 概述
 

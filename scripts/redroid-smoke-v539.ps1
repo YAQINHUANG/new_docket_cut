@@ -358,8 +358,8 @@ function Invoke-LoginIfConfigured {
             $xml = $loginPage.Xml
         }
     }
-    $editMatches = [regex]::Matches($xml, 'class="android.widget.EditText"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"')
-    $loginMatch = [regex]::Match($xml, 'text="登录"[^>]*class="android.widget.Button"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"')
+    $editMatches = [regex]::Matches($xml, '<node(?=[^>]*class="android\.widget\.EditText")(?=[^>]*bounds="\[\d+,\d+\]\[\d+,\d+\]")[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"[^>]*>')
+    $loginMatch = [regex]::Match($xml, '<node(?=[^>]*text="登录")(?=[^>]*class="android\.widget\.Button")(?=[^>]*bounds="\[\d+,\d+\]\[\d+,\d+\]")[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"[^>]*>')
     if ($editMatches.Count -lt 2 -or -not $loginMatch.Success) {
         return [pscustomobject]@{ Attempted = $true; Ready = $false; Detail = "未找到登录输入框或按钮" }
     }
@@ -376,7 +376,7 @@ function Invoke-LoginIfConfigured {
 
     # 键盘弹出会触发 WebView 滚动，收起键盘后必须重新测量控件坐标。
     $afterUser = Get-UiXml
-    $editMatches = [regex]::Matches($afterUser, 'class="android.widget.EditText"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"')
+    $editMatches = [regex]::Matches($afterUser, '<node(?=[^>]*class="android\.widget\.EditText")(?=[^>]*bounds="\[\d+,\d+\]\[\d+,\d+\]")[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"[^>]*>')
     if ($editMatches.Count -lt 2) {
         return [pscustomobject]@{ Attempted = $true; Ready = $false; Detail = "输入用户名后未找到密码框" }
     }

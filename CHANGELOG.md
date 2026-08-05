@@ -9,6 +9,21 @@
 
 ## [v5.39]
 
+### V64 native HTTPS 媒体子进程超时闭环（2026-08-05）
+
+- 修复 native HTTPS harness 直接调用 FFmpeg/FFprobe、无独立墙钟超时的问题；新增 `MediaCommandTimeoutSeconds`（默认 300 秒）与 `Invoke-MediaCommand`，超时后树状终止并把超时作为失败证据。
+- fixture、相册媒体生成及两次 ffprobe 均改用包装器；媒体 contract、PowerShell AST、成功/超时包装器和非法超时 fail-fast 通过。未提供运行时测试密码，native 完整链路未执行，真实外部验收边界不变。
+
+### V63 native HTTPS 远端清理存在性复核（2026-08-05）
+
+- 修复 native HTTPS harness 删除设备端密码文件、密码脚本、相册文件和证书后只检查 `rm` 返回码的问题；新增 `Assert-DevicePathAbsent`，删除后通过 `adb shell test ! -e` fail-closed 验证残留。
+- native media contract、PowerShell AST 和 5554 `get-state=device` 通过；未提供运行时测试密码，native 登录链路未执行，真实外部验收边界不变。
+
+### V62 登录 UI XML 属性顺序契约收口（2026-08-05）
+
+- 修复登录 harness 对 Android UI XML 属性固定排列的隐式依赖：EditText 和登录按钮改为以 `<node>` 为边界、使用 lookahead 匹配 `class`、`text`、`bounds`，属性顺序变化不再造成假失败。
+- 合成双顺序夹具、当前 5554 UI dump（3 个输入框/登录按钮）、契约 `32/32`、PowerShell AST、18080 自定义端口替代冒烟和前端 `43/894` 全量测试通过；证据仍为 redroid 替代环境，真实外部验收边界不变。
+
 ### V61 redroid harness ServicePort 端口闭环（2026-08-05）
 
 - 修复 `P2-V539-TEST-3`：新增 `ServicePort` 参数，统一注入隔离服务配置、BaseUrl/HealthUrl 端口校验和监听占用检查，默认行为仍为 `8080`。
