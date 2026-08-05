@@ -110,7 +110,7 @@ type expState struct {
 	RetryCount   int     `json:"retry_count,omitempty"`   // v5.15 P-07: 自动重试次数（首次=0，重试一次=1）
 	ErrorCode    string  `json:"error_code,omitempty"`    // v5.15 P-07: 错误分类（cancelled/oom/codec/io/probe/timeout/panic/interrupted/unknown）
 	ErrorMessage string  `json:"error_message,omitempty"` // v5.15 P-07: 中文友好错误文案
-	LastError    string  `json:"last_error,omitempty"`    // v5.16 P0-2: DB 技术原文（≤500），供「查看详情」展开
+	LastError    string  `json:"last_error,omitempty"`    // v5.16 P0-2: 脱敏后的技术详情（≤500），供「查看详情」展开
 }
 
 type server struct {
@@ -2438,7 +2438,7 @@ func (s *server) export(c *gin.Context) {
 	out := filepath.Join(s.d.DataDir, "export", strconv.FormatInt(rec.ID, 10)+".mp4")
 	if err := ensureDir(filepath.Dir(out)); err != nil {
 		s.d.Store.UpdateExport(rec.ID, "", "failed")
-		s.setExport(pid, &expState{Status: "failed", ExportID: rec.ID, ErrorCode: ExportErrIO, ErrorMessage: "创建导出目录失败", LastError: truncateErr(err.Error(), maxExportLastErrorLen)})
+		s.setExport(pid, &expState{Status: "failed", ExportID: rec.ID, ErrorCode: ExportErrIO, ErrorMessage: "创建导出目录失败", LastError: sanitizeClientError(truncateErr(err.Error(), maxExportLastErrorLen))})
 		s.pubExportProgress(pid, rec.ID, "failed", 0, "", 0, ExportErrIO, "创建导出目录失败")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("create export dir", err)})
 		return
@@ -2619,7 +2619,7 @@ func (s *server) export(c *gin.Context) {
 		case "failed":
 			log.Printf("export %d failed: %v\nargs: %v", thisExportID, err, args)
 			code, msg := classifyExportErr(err, lastErrStr)
-			// last_error 存技术原文；error_message 由 finalize 内 friendly 映射
+			// last_error 先保留完整内容用于分类，再由 finalize 统一脱敏；error_message 由 finalize 内 friendly 映射
 			raw := truncateErr(lastErrStr, maxExportLastErrorLen)
 			if raw == "" {
 				raw = msg
@@ -2839,6 +2839,9 @@ func (s *server) listExportsHandler(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
+	for i := range list {
+		list[i].LastError = sanitizeClientError(list[i].LastError)
+	}
 	c.JSON(http.StatusOK, gin.H{"exports": list})
 }
 
@@ -2968,12 +2971,15 @@ func (s *server) exportStatus(c *gin.Context) {
 		c.JSON(http.StatusOK, expStateFromExport(last))
 		return
 	}
+	snapshot.LastError = sanitizeClientError(snapshot.LastError)
+	snapshot.ErrorMessage = friendlyExportErrMsg(snapshot.ErrorCode, snapshot.LastError)
 	c.JSON(http.StatusOK, snapshot)
 }
 
 // expStateFromExport v5.15 P-07: 将 DB Export 记录转换为 expState 响应（用于从 DB 恢复终态）。
 // 包含 error_code → 友好中文文案映射（与 classifyExportErr 的 message 一致）。
 func expStateFromExport(e *store.Export) expState {
+	lastError := sanitizeClientError(e.LastError)
 	st := expState{
 		Status:       e.Status,
 		File:         e.File,
@@ -2981,14 +2987,14 @@ func expStateFromExport(e *store.Export) expState {
 		ExportID:     e.ID,
 		RetryCount:   e.RetryCount,
 		ErrorCode:    e.ErrorCode,
-		ErrorMessage: friendlyExportErrMsg(e.ErrorCode, e.LastError),
-		LastError:    e.LastError, // v5.16 P0-2: 技术原文供「查看详情」
+		ErrorMessage: friendlyExportErrMsg(e.ErrorCode, lastError),
+		LastError:    lastError,
 	}
 	return st
 }
 
 // friendlyExportErrMsg v5.15 P-07: 将 error_code 映射为中文友好文案。
-// 若 error_code 为空或未知，回退到 lastError 原文（截断 200 字符）。
+// 若 error_code 为空或未知，回退到 lastError 脱敏详情（截断 200 字符）。
 func friendlyExportErrMsg(code, lastError string) string {
 	switch code {
 	case ExportErrCancelled:
@@ -3011,9 +3017,9 @@ func friendlyExportErrMsg(code, lastError string) string {
 		if lastError == "" {
 			return ""
 		}
-		return truncateErr(lastError, 200)
+		return truncateErr(sanitizeClientError(lastError), 200)
 	}
-	return lastError
+	return sanitizeClientError(lastError)
 }
 
 func (s *server) setExport(pid int64, st *expState) {
@@ -3029,6 +3035,7 @@ func (s *server) setExport(pid int64, st *expState) {
 // 说明新导出已启动并接管了 pid 的状态（auto-cancel 旧导出场景），此时旧 goroutine 不应覆盖。
 // 此时 DB 已由新导出的 CreateExport 创建新记录，旧 goroutine 仅需更新自己负责的旧记录（保留终态供历史查询）。
 func (s *server) finalizeExportState(pid, expectedExportID int64, file, status, errorCode, errMsg string, progress float64) {
+	clientErr := sanitizeClientError(errMsg)
 	// 内存更新（带 ExportID guard）
 	s.mu.Lock()
 	cur := s.exports[pid]
@@ -3037,21 +3044,21 @@ func (s *server) finalizeExportState(pid, expectedExportID int64, file, status, 
 		log.Printf("export %d: stale goroutine detected (cur export_id=%d), skip memory state update",
 			expectedExportID, cur.ExportID)
 	} else {
-		// ErrorMessage 友好文案；LastError 保留传入原文（失败时为 ffmpeg stderr）
+		// ErrorMessage 使用友好文案；LastError 只保留脱敏后的技术详情。
 		s.exports[pid] = &expState{
 			Status:       status,
 			File:         file,
 			Progress:     progress,
 			ExportID:     expectedExportID,
 			ErrorCode:    errorCode,
-			ErrorMessage: friendlyExportErrMsg(errorCode, errMsg),
-			LastError:    errMsg,
+			ErrorMessage: friendlyExportErrMsg(errorCode, clientErr),
+			LastError:    clientErr,
 		}
 		s.mu.Unlock()
 	}
 	// DB 终态更新（error_code/last_error/finished_at/progress）；last_error 截断防膨胀
 	finishedAt := time.Now().Format(time.RFC3339)
-	lastErr := truncateErr(errMsg, maxExportLastErrorLen)
+	lastErr := truncateErr(clientErr, maxExportLastErrorLen)
 	if dbErr := s.d.Store.UpdateExportResult(expectedExportID, file, status, errorCode, lastErr, finishedAt, progress); dbErr != nil {
 		log.Printf("export %d: UpdateExportResult failed: %v", expectedExportID, dbErr)
 	}
@@ -7235,7 +7242,7 @@ func (s *server) runAIPlanGeneration(projectID int64, planID int64, planInput ll
 			}
 			// v5.21 SEC-21-1: panic 时强制将 status 升级为 'failed'，避免记录永久卡在 'generating'。
 			// 与正常错误路径一致，last_error 截断至 500 字符防 4MB 响应体撑爆 DB。
-			panicMsg := truncateForLog("internal panic: "+rStr, 500)
+			panicMsg := sanitizeClientError(truncateForLog("internal panic: "+rStr, 500))
 			// v5.23 P2-NEW-2: 与其他 3 处路径（LLM 错误/marshal 失败/成功）一致，
 			// 记录 UpdateAIPlanResult 错误而非忽略，便于诊断 DB 写入失败。
 			// v5.25 P2-LOG-1: uerr 日志截断至 500 字符，防 DB 错误消息撑爆日志文件。
@@ -7259,7 +7266,7 @@ func (s *server) runAIPlanGeneration(projectID int64, planID int64, planInput ll
 		}
 		// 失败：将 status 升级为 'failed'，写入 last_error 供前端展示「重试」提示
 		// v5.20 SEC-2 修复：LLM 错误消息可能含 4MB 响应体，截断至 500 字符与 export 惯例对齐
-		errMsg := truncateForLog(err.Error(), 500)
+		errMsg := sanitizeClientError(truncateForLog(err.Error(), 500))
 		if errMsg == "" {
 			errMsg = "unknown error"
 		}
@@ -7287,7 +7294,7 @@ func (s *server) runAIPlanGeneration(projectID int64, planID int64, planInput ll
 		}
 		// v5.25 P2-SEC-3: marshal 失败路径 merr 截断至 500 字符，与 panic/LLM 错误路径截断一致。
 		// 原 "marshal plan output: "+merr.Error() 未截断，若 merr 含 4MB 响应体会撑爆 DB last_error。
-		marshalErrMsg := truncateForLog("marshal plan output: "+merr.Error(), 500)
+		marshalErrMsg := sanitizeClientError(truncateForLog("marshal plan output: "+merr.Error(), 500))
 		// v5.25 P2-LOG-1: uerr 日志截断至 500 字符，防 DB 错误消息撑爆日志文件。
 		if uerr := s.d.Store.UpdateAIPlanResult(planID, "", "failed", marshalErrMsg); uerr != nil {
 			log.Printf("runAIPlanGeneration: UpdateAIPlanResult failed (planID=%d): %s", planID, truncateForLog(uerr.Error(), 500))
@@ -7327,7 +7334,9 @@ func (s *server) getAIPlanStatusHandler(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "plan not found"})
 		return
 	}
-	c.JSON(http.StatusOK, plan)
+	clientPlan := *plan
+	clientPlan.LastError = sanitizeClientError(clientPlan.LastError)
+	c.JSON(http.StatusOK, &clientPlan)
 }
 
 // cleanupAIPlansHandler v5.21 SEC-4 + PERF-3: 手动触发 ai_plans 表清理。
@@ -7390,7 +7399,7 @@ func (s *server) getAIPlanLightweightStatusHandler(c *gin.Context) {
 	// 仅返回 status + last_error，不含 plan_json
 	resp := gin.H{"status": plan.Status}
 	if plan.LastError != "" {
-		resp["last_error"] = plan.LastError
+		resp["last_error"] = sanitizeClientError(plan.LastError)
 	}
 	c.JSON(http.StatusOK, resp)
 }
@@ -7688,7 +7697,9 @@ func (s *server) rejectAIPlanHandler(c *gin.Context) {
 		return
 	}
 	if updated || current.Status == "rejected" {
-		c.JSON(http.StatusOK, current)
+		clientPlan := *current
+		clientPlan.LastError = sanitizeClientError(clientPlan.LastError)
+		c.JSON(http.StatusOK, &clientPlan)
 		return
 	}
 	c.JSON(http.StatusConflict, gin.H{"error": "plan is not pending", "status": current.Status})
@@ -7706,6 +7717,9 @@ func (s *server) listAIPlansHandler(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
+	}
+	for i := range plans {
+		plans[i].LastError = sanitizeClientError(plans[i].LastError)
 	}
 	c.JSON(http.StatusOK, gin.H{"plans": plans})
 }

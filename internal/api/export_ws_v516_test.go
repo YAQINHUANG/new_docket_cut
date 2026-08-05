@@ -168,6 +168,53 @@ func TestExportStatusIncludesLastError(t *testing.T) {
 	}
 }
 
+// TestExportStatusSanitizesLastErrorPaths 验证导出详情不会把宿主机路径或内部 URL 返回给客户端。
+func TestExportStatusSanitizesLastErrorPaths(t *testing.T) {
+	tmp := t.TempDir()
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	deps := Deps{
+		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
+		DataDir: tmp, MediaRoots: []string{tmp}, SessionLocker: session.New(),
+	}
+	_, srv := exportV515TestServer(t, deps)
+	pid := loginAndCreateProject(t, srv)
+	rec, err := st.CreateExport(pid, "", `{}`, "failed")
+	if err != nil {
+		t.Fatalf("CreateExport: %v", err)
+	}
+	raw := `open C:\secret\video.mp4 via https://nas.internal:8443/api: permission denied`
+	if err := st.UpdateExportResult(rec.ID, "", "failed", ExportErrIO, raw, time.Now().Format(time.RFC3339), 0.2); err != nil {
+		t.Fatalf("UpdateExportResult: %v", err)
+	}
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	if resp, err := client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`)); err != nil {
+		t.Fatalf("login: %v", err)
+	} else {
+		resp.Body.Close()
+	}
+	resp, err := client.Get(apiURL(fmt.Sprintf("/projects/%d/export", pid)))
+	if err != nil {
+		t.Fatalf("GET /export: %v", err)
+	}
+	defer resp.Body.Close()
+	var body struct {
+		LastError string `json:"last_error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if strings.Contains(body.LastError, `C:\secret\video.mp4`) || strings.Contains(body.LastError, "https://nas.internal:8443") {
+		t.Fatalf("last_error leaked sensitive location: %q", body.LastError)
+	}
+	if !strings.Contains(body.LastError, "permission denied") {
+		t.Fatalf("last_error lost useful error detail: %q", body.LastError)
+	}
+}
+
 // TestListExportsIncludesV515Fields v5.16 P0-3: ListExports API 返回五字段。
 func TestListExportsIncludesV515Fields(t *testing.T) {
 	tmp := t.TempDir()

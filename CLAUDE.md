@@ -4,6 +4,8 @@
 
 修订历史:
 
+- V222 (2026-08-05): 对抗性审核收口 P2-V539-SEC-3：导出与 AI 的 `last_error` 在 API 响应和生产写入路径统一移除 Windows/UNC/POSIX 路径及 HTTP/SMB/WebSocket 内部 URL，保留通用诊断关键词并让服务端日志保留原始错误；新增路径/URL、导出状态和 AI 轻量状态回归测试。`go test -tags test ./... -short`、`go vet -tags test ./...`、`staticcheck -tags test ./...` 均 exit `0`。异地组网与 redroid→飞牛 ZeroTier 路径已确认，真实 CA、飞牛项目 API、授权 NAS、实体设备、真机性能和 release keystore 仍 BLOCKED。
+
 - V221 (2026-08-05): 在提交 `a7cd0f4` 后以 Java 21/Android SDK 重跑 `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554`，exit `0`；当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7B998A0`，登录、项目、相册、导入、素材 UI、导出通过，P-03 `150/226/346ms`、P-08 `690ms`，清理 10/10 全 True。证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，真实 CA、飞牛项目 API、授权 NAS、实体设备、真机性能和 release keystore 仍 BLOCKED。
 
 - V220 (2026-08-05): 按 RED→GREEN 补齐生产 CA bootstrap 契约：新增 `-ProductionCaPath`/`-ProductionHost` 成对参数、host-scoped 主配置、有效 X.509 PEM/主机校验、私钥拒绝、遗留 CA fail-closed 与 `NOT_PROVIDED` 状态；Pester 8/8 通过，真实工作区 `-SkipSync` 安全门禁通过且当前无真实 CA，因此可信生产 HTTPS 仍 BLOCKED。
@@ -22,9 +24,7 @@
 
 - V213 (2026-08-05): 当前工作区 APK 在 5554 redroid 原生 HTTPS 回归 exit `0`：登录、相册上传、导入 `ready`、素材 UI、追加片段、导出通过，P-03 `133/157/166ms`、P-08 `705ms`，清理 10/10 全 True；APK SHA-256 仍为 `D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。`assembleRelease` exit `0` 但仅生成 `app-release-unsigned.apk`，`apksigner` exit `1`（缺少 `META-INF/MANIFEST.MF`），发布 keystore 仍是外部阻断。当前 E 盘剩余约 `10.32%`，P-06 “磁盘空间不足”提示符合设计；禁止自动删除，需用户手动清理或转移。
 
-- V212 (2026-08-05): 清洁归档检出基线 `93222a3` 已复现：根目录 `npm ci`、`web/npm ci` 在线安装均 exit `0`；web lint、43 文件/897 测试、Vite build 均 exit `0`；`bootstrap-android-v539.ps1` exit `0`；`android/gradlew.bat assembleDebug --no-daemon --rerun-tasks` exit `0`（217 个 actionable tasks），清洁检出 debug APK 为 `8,344,137` bytes、SHA-256=`A3737D02D2785B8C996DE2FA8B3AE00372F61E374AC786285D80EB762072FCB3`。根/web `npm audit --omit=dev` 均为 0 漏洞；完整 web audit 的 4 个间接开发依赖漏洞（brace-expansion、postcss、tar、undici）不升级为运行时阻断，发布签名与真实外环仍未闭合。双 lockfile 必须分别安装，外部实体设备、可信 HTTPS、NAS/弱网、真机性能和 release 签名边界继续保持 BLOCKED。
-
-- V1-V211（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V212（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 概述
 

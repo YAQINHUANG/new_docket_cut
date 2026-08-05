@@ -92,6 +92,55 @@ func TestGetAIPlanStatusLightweightEndpoint(t *testing.T) {
 	}
 }
 
+// TestGetAIPlanStatusLightweightRedactsLastError 验证 AI 失败详情不会泄露本机路径或内部 URL。
+func TestGetAIPlanStatusLightweightRedactsLastError(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	srv := newTestServerWithStoreDeps(t, st, hash)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+	loginResp := post("/login", `{"username":"admin","password":"pw"}`)
+	if loginResp == nil {
+		t.Fatal("login response is nil")
+	}
+	loginResp.Body.Close()
+	var proj struct{ ID int64 }
+	projectResp := post("/projects", `{"name":"P"}`)
+	if projectResp == nil {
+		t.Fatal("project response is nil")
+	}
+	if err := json.NewDecoder(projectResp.Body).Decode(&proj); err != nil {
+		projectResp.Body.Close()
+		t.Fatalf("decode project: %v", err)
+	}
+	projectResp.Body.Close()
+	failedID, _ := st.CreateAIPlanWithStatus(proj.ID, `{"v":1,"items":[]}`, "failed")
+	_ = st.UpdateAIPlanResult(failedID, "", "failed", `open /srv/media/video.mp4 via https://nas.internal:8443/api: permission denied`)
+
+	resp, err := client.Get(apiURL("/projects/" + strconv.FormatInt(proj.ID, 10) + "/ai-plans/" + strconv.FormatInt(failedID, 10) + "/status"))
+	if err != nil {
+		t.Fatalf("GET /status: %v", err)
+	}
+	defer resp.Body.Close()
+	var body struct {
+		LastError string `json:"last_error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if strings.Contains(body.LastError, "/srv/media/video.mp4") || strings.Contains(body.LastError, "https://nas.internal:8443") {
+		t.Fatalf("last_error leaked sensitive location: %q", body.LastError)
+	}
+	if !strings.Contains(body.LastError, "permission denied") {
+		t.Fatalf("last_error lost useful error detail: %q", body.LastError)
+	}
+}
+
 // TestGetAIPlanStatusLightweightEndpointUnauth v5.21 PERF-4:
 // 未登录 GET /status 应返回 401。
 func TestGetAIPlanStatusLightweightEndpointUnauth(t *testing.T) {

@@ -9,6 +9,12 @@
 
 ## [v5.39]
 
+### V89 导出/AI 错误详情脱敏收口（2026-08-05）
+
+- 对抗性审核发现导出与 AI 的 `last_error` 可能把 Windows/UNC/POSIX 路径、NAS 共享路径或 HTTP/SMB/WebSocket 内部 URL 返回给已认证客户端；新增 `sanitizeClientError`，在客户端响应和生产错误写入路径统一脱敏，服务端日志仍保留原始错误，错误分类逻辑不变。
+- `GET /exports`、导出状态、AI 完整/轻量状态、AI 列表和拒绝响应均覆盖脱敏边界；新增路径/URL、导出状态和 AI 状态回归测试。`go test -tags test ./... -short`、`go vet -tags test ./...`、`staticcheck -tags test ./...` 均 exit `0`。
+- 异地组网以及 redroid→飞牛 ZeroTier 直达路径已确认；真实 CA、飞牛项目 API/实际端口、授权 NAS/SMB、实体 Android/鸿蒙、物理触控、真实账号/素材、弱网、真机性能和 release keystore 仍为外部阻断。
+
 ### V88 当前提交后 5554 原生 HTTPS 受控回归（2026-08-05）
 
 - 在提交 `a7cd0f4` 后以 Java 21/Android SDK 重跑 `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554`，exit `0`；当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。

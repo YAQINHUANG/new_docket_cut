@@ -5,8 +5,15 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
+)
+
+var (
+	clientErrorURLPattern         = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]{1,15}://[^\s"'<>]+`)
+	clientErrorWindowsPathPattern = regexp.MustCompile(`(?i)(?:[A-Z]:[\\/](?:[^\\/\r\n"'<>:]+[\\/])*[^\\/\r\n"'<>:]+|\\\\[^\\/\r\n"'<>:]+(?:[\\/][^\\/\r\n"'<>:]+)+)`)
+	clientErrorPosixPathPattern   = regexp.MustCompile(`(^|[^A-Za-z0-9_:])/(?:[^/\r\n"'<>:]+/)*[^/\r\n"'<>:]+`)
 )
 
 // httpError 用于 WithLock 回调内传递 HTTP 级别的错误（如 400/404），
@@ -27,6 +34,18 @@ func startsWithDotDot(rel string) bool {
 func logInternalError(context string, err error) string {
 	log.Printf("ERROR [%s]: %v", context, err)
 	return "internal error"
+}
+
+// sanitizeClientError 删除返回给已认证客户端的错误详情中的路径和内部 URL。
+// 服务端日志仍记录原始错误；此函数只保护 API/UI 的 last_error 字段，避免泄露宿主机、NAS
+// 共享路径或内部服务地址，同时保留诸如 permission denied、codec 等诊断关键词。
+func sanitizeClientError(message string) string {
+	if message == "" {
+		return ""
+	}
+	redacted := clientErrorURLPattern.ReplaceAllString(message, "<redacted-url>")
+	redacted = clientErrorWindowsPathPattern.ReplaceAllString(redacted, "<redacted-path>")
+	return clientErrorPosixPathPattern.ReplaceAllString(redacted, "$1<redacted-path>")
 }
 
 // pathInAllowedDirs 判断路径是否落在 dataDir 或 externalDirs 任一目录之内（v5.13 P2-2）。

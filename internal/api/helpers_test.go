@@ -20,6 +20,35 @@ func TestLogInternalErrorReturnsGenericMessage(t *testing.T) {
 	}
 }
 
+// TestSanitizeClientErrorRedactsSensitiveLocations 验证错误详情返回客户端前会脱敏路径和 URL，
+// 但保留可帮助用户判断故障类型的通用错误文本。
+func TestSanitizeClientErrorRedactsSensitiveLocations(t *testing.T) {
+	cases := []struct {
+		name   string
+		input  string
+		secret string
+		keep   string
+	}{
+		{name: "windows path", input: `open C:\secret\video.mp4: access denied`, secret: `C:\secret\video.mp4`, keep: "access denied"},
+		{name: "unc path", input: `open \\as01\share\video.mp4: permission denied`, secret: `\\as01\share\video.mp4`, keep: "permission denied"},
+		{name: "posix path", input: "open /srv/media/video.mp4: no space left", secret: "/srv/media/video.mp4", keep: "no space left"},
+		{name: "internal url", input: "POST https://nas.internal:8443/api/token?secret=abc failed", secret: "https://nas.internal:8443/api/token?secret=abc", keep: "POST"},
+		{name: "smb url", input: "read smb://nas.internal/share/video.mp4: timeout", secret: "smb://nas.internal/share/video.mp4", keep: "timeout"},
+		{name: "file url", input: "read file://nas.internal/share/video.mp4: timeout", secret: "file://nas.internal/share/video.mp4", keep: "timeout"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := sanitizeClientError(tc.input)
+			if strings.Contains(got, tc.secret) {
+				t.Fatalf("sanitized error still contains sensitive value %q: %q", tc.secret, got)
+			}
+			if !strings.Contains(got, tc.keep) {
+				t.Fatalf("sanitized error lost useful detail %q: %q", tc.keep, got)
+			}
+		})
+	}
+}
+
 // TestNoInternalServerErrorLeaksErrError v4.6：api.go 中 500 响应不得直接使用 err.Error()。
 // 允许 400 领域错误继续回传 err.Error()；静态扫描防回归。
 func TestNoInternalServerErrorLeaksErrError(t *testing.T) {
