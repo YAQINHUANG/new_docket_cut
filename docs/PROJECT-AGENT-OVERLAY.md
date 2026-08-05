@@ -2,6 +2,8 @@
 
 **修订历史:**
 
+- V45 (2026-08-06): 当前源码在 `192.168.192.159:5554` redroid 原生 HTTPS 回归 exit `0`；登录、项目、Photo Picker、上传/导入 `202`→`ready`、素材 UI、追加片段、480p 导出通过，P-03 `126/150/153ms`、P-08 `712ms`、清理 10/10 全 True。飞牛 `443/445/5666/5667` 可达但项目常见端口无响应；本机 Docker CLI 与 `127.0.0.1:8080` 请求超时。
+
 - V44 (2026-08-05): 只读复核飞牛 ZeroTier 地址 `192.168.192.159` 的应用端口：`443/445/5666/5667` 可达，常见应用端口含 `8080` 均未监听；`5666/5667` 为 fnOS 管理页，`/api/health` 返回 `404`，未发现项目 API。SMB harness contract、Android bootstrap 安全门禁和 native media contract 均 PASS；未执行远端写入。
 
 - V43 (2026-08-05): 对抗性审核收口 P2-V539-SEC-3：export/AI 的 `last_error` 在客户端响应和生产写入路径统一脱敏 Windows/UNC/POSIX 路径及 HTTP/SMB/WebSocket 内部 URL，服务端日志保留原始错误；导出状态、AI 轻量状态和路径/URL 单测均通过，异地组网与 redroid→飞牛 ZeroTier 路径已确认。真实 CA、飞牛项目 API/实际端口、SMB 授权、实体设备、弱网、真机性能和发布签名仍 BLOCKED。
@@ -20,9 +22,7 @@
 
 - V36 (2026-08-05): 当前提交 `e29fb29` 后重跑 5554 原生 HTTPS 受控链路 exit `0`；登录、项目、Photo Picker、上传 `202`、导入 `ready`、素材 UI、导出通过，P-03 `129/145/149ms`、P-08 `725ms`、清理 10/10 全 True。证据仍为 redroid 替代，不关闭实体设备、可信 HTTPS/CA、NAS/SMB、鸿蒙、弱网、真机性能和发布签名门禁。
 
-- V35 (2026-08-05): 按安全加固流程收口 web clean lockfile 的 4 个间接开发依赖漏洞，新增四项最小范围 overrides 并同步 integrity；clean `npm ci`、完整 `npm audit`（各严重级别均为 0）、`npm ls` 覆盖确认、lint、43 文件/897 测试、tsc、build 均 exit `0`。未改生产代码；发布 keystore、实体设备、可信 HTTPS、NAS/弱网、真实账号素材和真机性能仍 BLOCKED。
-
-- V5-V34 (2026-08-04—2026-08-05): 历史合并摘要：软件门禁、SMB/5554 redroid 验收准备、超时/绑定/清理/密码隔离、HTTPS-only 原生壳、项目/媒体/导出身份绑定、素材 UI、Photo Picker 上传、Android cleartext=false 和 UI dump 瞬态恢复均按 RED→GREEN 收口；只形成替代证据，不升级为真实 NAS、可信 HTTPS、实体设备或真机性能 PASS。
+- V5-V35 (2026-08-04—2026-08-06): 历史合并摘要：软件门禁、SMB/5554 redroid 验收准备、超时/绑定/清理/密码隔离、HTTPS-only 原生壳、项目/媒体/导出身份绑定、素材 UI、Photo Picker 上传、Android cleartext=false 和 UI dump 瞬态恢复均按 RED→GREEN 收口；只形成替代证据，不升级为真实 NAS、可信 HTTPS、实体设备或真机性能 PASS。
 
 > 通用流程见 [`docs/agent-workflow/PHASE-WORKFLOW.md`](agent-workflow/PHASE-WORKFLOW.md)。本文件只记录本项目差异；若与更具体的用户指令冲突，以用户指令为准。
 

@@ -2,6 +2,8 @@
 
 修订历史:
 
+- V91 (2026-08-06): 当前源码在 `192.168.192.159:5554` redroid 原生 HTTPS 回归 exit `0`；登录、项目、Photo Picker、上传/导入 `202`→`ready`、素材 UI、追加片段、480p 导出通过，P-03 `126/150/153ms`、P-08 `712ms`、清理 10/10 全 True，APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。飞牛 `443/445/5666/5667` 可达但项目常见端口无响应；本机 Docker CLI 与 `127.0.0.1:8080` 请求超时，运行环境阻断仍未处理。
+
 - V90 (2026-08-05): 只读复核飞牛 ZeroTier 地址 `192.168.192.159`：`443/445/5666/5667` 可达，`3000/5000/8000/8080/8443/8888/9000/9090/10000` 均未监听；`5666/5667` 返回 fnOS 管理页，`/api/health` 为 `404`，未发现项目 API。SMB acceptance contract、Android bootstrap 安全门禁和 native media contract 均 exit `0`；未执行远端写入。异地组网已确认，但项目服务实际部署/API 端口、可信 CA、SMB 授权、实体设备、真机性能和 release keystore 仍 BLOCKED。
 
 - V89 (2026-08-05): 对抗性审核收口 P2-V539-SEC-3：新增 `sanitizeClientError`，导出历史/状态和 AI 完整/轻量/列表/拒绝响应均不再暴露 Windows/UNC/POSIX 路径或 HTTP/SMB/WebSocket 内部 URL；服务端日志继续保留原始错误。新增路径/URL、导出状态和 AI 状态回归测试，Go 全量短测、vet、staticcheck 均 exit `0`；同步 v5.16 设计说明。异地组网和 redroid→飞牛 ZeroTier 路径已确认，真实 CA、飞牛项目 API、授权 NAS、实体设备、弱网、真机性能和 release keystore 仍 BLOCKED。
@@ -20,11 +22,9 @@
 
 - V82 (2026-08-05): 在当前提交 `e29fb29` 后重跑 5554 原生 HTTPS 受控链路 exit `0`：登录、项目、Photo Picker、上传 `202`、导入 `ready`、素材 UI、追加片段、导出通过；P-03 `129/145/149ms`、P-08 480p `725ms`、清理 10/10 全 True。证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，实体 Android/鸿蒙、可信 HTTPS/CA、授权 NAS/SMB、真实账号/素材、弱网、真机性能和 release keystore 仍为外部 BLOCKED。
 
-- V81 (2026-08-05): 按安全加固流程修复 web clean lockfile 的 4 个间接开发依赖漏洞：`web/package.json` 增加 overrides（brace-expansion `5.0.9`、postcss `8.5.25`、tar `7.5.22`、undici `7.29.0`），锁文件同步更新并带完整 integrity；clean-style `web/npm ci --ignore-scripts`、完整 `npm audit`（各严重级别均为 0）、`npm ls` 覆盖确认、lint、43 文件/897 测试、tsc 和 build 均 exit `0`。未改生产依赖或业务代码，发布 keystore、实体设备、可信 HTTPS、NAS/弱网、真实账号素材和真机性能仍为外部 BLOCKED。
-
 - V80 (2026-08-05): 当前工作区 debug APK 在 5554 redroid 原生 HTTPS 回归 exit `0`：登录、相册上传、导入 `ready`、素材 UI、追加片段和导出通过；P-03 `133/157/166ms`、P-08 `705ms`、清理 10/10 全 True。`assembleRelease` exit `0` 但仅生成 unsigned APK，`apksigner` exit `1`；本机 E 盘剩余约 `10.32%`，P-06 低空间提示符合设计，禁止自动删除。发布 keystore、实体设备、可信 HTTPS、NAS/弱网和真机性能仍为外部 BLOCKED。
 
-- V1-V80（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V81（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -41,7 +41,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V90（原始改动记录 V8）+ CHANGELOG `[v5.39]` V90 + AGENTS/CLAUDE V223 + overlay V44 + L-11 设计 V12 + Android bootstrap V4 + v5.16 导出设计现行脱敏说明 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V91（原始改动记录 V8）+ CHANGELOG `[v5.39]` V91 + AGENTS/CLAUDE V224 + overlay V45 + L-11 设计 V12 + Android bootstrap V4 + v5.16 导出设计现行脱敏说明 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | 本次审核 Git 写操作 | 按用户授权执行本地 allowlist 提交，不推送 |
 
@@ -3352,5 +3352,28 @@ pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.
 ### 96.2 阻断结论
 
 异地组网及 redroid→飞牛 ZeroTier 路径已确认，但飞牛当前没有项目 `8080` 或上述常见应用端口；`5666/5667` 不能作为项目后端。未执行远端写入、管理登录、SMB 读取或猜测凭据。继续需要用户授权部署/确认实际项目 API 端口、提供可信 CA、SMB 授权和真实外部设备/发布签名。
+
+当前仍为 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。
+
+## 97. V91 当前 5554 回归与 Docker/fnOS 运行环境阻断复核（2026-08-06）
+
+### 97.1 5554 当前源码受控证据
+
+执行 `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554`，脚本 exit `0`，当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`：
+
+| 验证项 | 结果 |
+|---|---|
+| 原生链路 | 登录、项目、Photo Picker、上传/导入 HTTP `202`→`ready`、素材 UI、追加片段、480p 导出通过 |
+| P-03 | 100 个样本 p50/p95/p99=`126/150/153ms` |
+| P-08 | 导出 `712ms`；ffprobe=`h264 / 854×480 / 30fps / 2s` |
+| 清理 | 10/10 全 True，包含应用、密码文件/脚本、相册文件、证书、后端/代理和临时目录 |
+
+证据等级仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不能替代实体 Android/鸿蒙、物理触控、可信生产 HTTPS、授权 NAS/SMB 或真机性能。
+
+### 97.2 当前运行环境阻断
+
+当前电脑到飞牛 `192.168.192.159` 的 `443/445/5666/5667` 可达，项目常见端口 `3000/5000/8000/8080/8443/8888/9000/9090/10000` 未提供连接；`5666/5667` 仍是 fnOS 管理页。与此同时，Docker CLI 的 `docker version`、`docker context ls`、`docker compose ps --all` 均超时，`127.0.0.1:8080` 由 Docker Desktop 占用但 HTTP 请求超时，当前本机 Docker 运行时不能作为项目服务验收证据。
+
+该项是本机 Docker Desktop 运行环境阻断，不是应用代码通过；项目服务实际部署/API 端口、可信 CA、SMB 授权、实体设备、真实账号/素材、弱网、真机性能和 release keystore 仍为外部阻断。未执行 Docker Desktop 重启、飞牛管理登录、远端写入或 SMB 读取。
 
 当前仍为 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。
