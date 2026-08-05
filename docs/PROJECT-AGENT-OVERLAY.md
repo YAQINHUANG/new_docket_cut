@@ -2,6 +2,8 @@
 
 **修订历史:**
 
+- V39 (2026-08-05): 提交 `2034afb` 后 5554 原生 HTTPS 受控回归 exit `0`，P-03 `203/286/323ms`（p95 `<300ms`）、P-08 `1350ms`、清理 10/10 全 True；redroid `eth0` 经 `172.27.0.1` 有默认路由，但到 fnOS `100.97.138.46` 的 `443/445/5667` 超时，异地组网存在而容器到 fnOS 的端到端转发仍待确认。
+
 - V38 (2026-08-05): 只读识别 `100.97.138.46` 的 443→5667 管理页标题为“飞牛 fnOS”，TLS leaf 为 `O=fnOS, CN=fnOS` 自签名；仅确认疑似 fnOS 端点，不关闭 SMB 授权或可信 CA 门禁。
 
 - V37 (2026-08-05): Tailscale 在线对端 `100.97.138.46` 只读预检显示 TCP `445`/`443` 可达、`8080` 不可达；SMB `net view` 为系统错误 `5 Access is denied`，HTTPS 正常校验为 `SEC_E_UNTRUSTED_ROOT`。仅证明网络可达，未取得授权 SMB 文件或可信 CA，不升级外部 PASS。
@@ -19,8 +21,6 @@
 - V31 (2026-08-05): 按 RED→GREEN 修复 5554 原生 HTTPS harness 相册插件回收期间的瞬态 UI dump 中断：`Get-UiXmlIfAvailable` 将非零 dump 交给有界媒体页恢复轮询；契约、PowerShell AST 和当前 APK 短档重跑均通过（exit `0`，P-03 `129/212/325ms`，P-08 480p `707ms`，清理全 True）。证据仍为 redroid 替代，真实设备、NAS、可信 HTTPS、弱网和真机性能继续 BLOCKED。
 
 - V30 (2026-08-05): 按 RED→GREEN 收口导出 202 接受语义与存储转移跨平台测试：后台完整 hash 在 202 写入并 Flush 后启动；转移取消/幂等测试使用 nil-safe 测试钩子稳定复现 HTTP 门禁。WSL Go 1.26.5 全仓库 race、vet、staticcheck 通过；CodeGraph `196/3372/8195` 已同步；Windows 原生 TSan `error 87` 仍保持环境限制，真实 NAS/可信 HTTPS/实体设备/账号素材/弱网/真机性能仍 BLOCKED。
-
-- V29 (2026-08-05): 5554 当前源码 1920×1080/60 秒现实规格原生 HTTPS 替代 harness 退出 `0`；P-03 `169/214/237ms`、P-08 1080p `22954ms`、H.264/1920×1080/30fps/60s ffprobe 和 10 项清理通过。证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不关闭真实 HTTPS/CA、实体设备/物理触控、授权 NAS/大文件取消、弱网和真机性能边界。
 
 - V5-V28 (2026-08-04—2026-08-05): 历史合并摘要：SMB/5554 redroid 验收准备、超时/绑定/清理/密码隔离、HTTPS-only 原生壳、项目/媒体/导出身份绑定、素材 UI、Photo Picker 上传和 Android cleartext=false 均按 RED→GREEN 收口；只形成替代证据，不升级为真实 NAS、可信 HTTPS、实体设备或真机性能 PASS。
 

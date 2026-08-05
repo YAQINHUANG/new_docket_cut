@@ -4,6 +4,8 @@
 
 修订历史:
 
+- V218 (2026-08-05): 在提交 `2034afb` 后重跑 5554 原生 HTTPS 受控链路，exit `0`；APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，登录/项目/Photo Picker/上传 `202`/导入 `ready`/素材 UI/导出通过，P-03 `203/286/323ms`（p95 仍 `<300ms`）、P-08 `1350ms`、清理 10/10 全 True。redroid `eth0` 表经 `172.27.0.1` 有默认路由，但到 fnOS Tailscale `100.97.138.46` 的 `443/445/5667` 仍超时；异地组网存在，容器到 fnOS 的端到端转发或实际服务地址待确认。
+
 - V217 (2026-08-05): 只读确认 `100.97.138.46:443` 返回 `302` 到 `:5667`，管理页标题为“飞牛 fnOS”；OpenSSL 证书 subject/issuer 均为 `O=fnOS, CN=fnOS`，verify code `18`（self-signed）。仅确认端点属于/伪装为 fnOS 管理服务，不等于已获 SMB 授权或可信 CA；未使用 `-k` 作为验收证据，未读取管理数据。
 
 - V216 (2026-08-05): 对 Tailscale 在线对端 `100.97.138.46` 做只读外部预检：TCP `445`/`443` 可达、`8080` 不可达；`net view` 返回系统错误 `5 Access is denied`，Windows 当前无 SMB 会话/授权凭据；正常 HTTPS 校验返回 Schannel `SEC_E_UNTRUSTED_ROOT`，未使用 `-k` 绕过。该节点身份、真实 NAS 文件、可信 CA 和实体设备仍未验收。
@@ -22,9 +24,7 @@
 
 - V209 (2026-08-05): 按 RED→GREEN 收口导出 HTTP 202 与存储转移测试阻断：导出后台任务在 202 响应写入并 Flush 后再释放启动门闩，完整内容 hash 不占用请求线程；转移测试改用跨平台非 `EXDEV` 夹具和 nil-safe `TransferFileHook` 保留取消/幂等 HTTP 断言。WSL Ubuntu Go 1.26.5+cgo/gcc 下 `go test -p 1 -tags test -race ./... -short` 全包 exit `0`，`go vet`、`staticcheck` 均 exit `0`；CodeGraph `196/3372/8195` 且 index up to date；Windows 原生 TSan `error 87` 仍是宿主环境限制，不冒充代码 race PASS。真实 SMB/NAS、可信 HTTPS、实体设备、账号素材、弱网和真机性能边界仍未关闭。
 
-- V208 (2026-08-05): 5554 当前源码 1920×1080/60 秒现实规格原生 HTTPS 替代 harness 退出 `0`：当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`；合成 H.264 素材、设备侧登录/相册/导入/素材 UI/追加片段、P-03 `169/214/237ms`、P-08 1080p 导出 `22954ms`、ffprobe `1920×1080/30fps/60s` 和 10 项清理全通过。证据等级仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不关闭真实 NAS/HTTPS/实体设备/物理触控/弱网/真机性能边界。
-
-- V1-V207（历史合并摘要）: 历史审核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V208（历史合并摘要）: 历史审核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 概述
 

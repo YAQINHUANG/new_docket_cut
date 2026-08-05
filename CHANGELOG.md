@@ -9,6 +9,12 @@
 
 ## [v5.39]
 
+### V85 当前 5554 回归与 redroid→fnOS 路径复核（2026-08-05）
+
+- 在提交 `2034afb` 后重跑 `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554`，exit `0`；当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。登录、项目、Photo Picker、上传 `202`、导入 `ready`、素材 UI、追加片段和 480p 导出均通过，ffprobe=`h264 / 854×480 / 30fps / 2s`，清理 10/10 全 True。
+- P-03 100 个有效样本 p50/p95/p99=`203/286/323ms`，p95 仍低于规格 `<300ms`，但相较上次 `129/145/149ms` 有明显波动；P-08 480p 导出 `1350ms`。证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不升级为真机性能 PASS。
+- 用户确认当前电脑、飞牛和 redroid 均处于异地组网；5554 redroid `eth0` 表经 `172.27.0.1` 存在默认路由，但到 fnOS Tailscale `100.97.138.46` 的 `443/445/5667` 仍超时。异地组网不是阻断，当前待确认的是宿主转发/NAT或实际服务地址；未修改网络或远端配置。
+
 ### V84 fnOS 外部端点身份只读识别（2026-08-05）
 
 - 只读检查 `100.97.138.46:443` 返回 `302` 到 `:5667`，管理页标题为“飞牛 fnOS”；OpenSSL 显示 TLS subject/issuer 均为 `O=fnOS, CN=fnOS`，verify code `18`（self-signed）。
