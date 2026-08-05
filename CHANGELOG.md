@@ -9,6 +9,12 @@
 
 ## [v5.39]
 
+### V83 Tailscale 外部端点可达性与授权边界预检（2026-08-05）
+
+- 对 Tailscale 在线对端 `100.97.138.46` 做只读预检：TCP `445`/`443` 可达、`8080` 不可达；该结果只说明网络可达，未确认节点是授权 NAS。
+- `net view \\100.97.138.46` 返回系统错误 `5 Access is denied`，当前 Windows 没有可用 SMB 会话/测试凭据；正常 `curl https://100.97.138.46/` 返回 Schannel `SEC_E_UNTRUSTED_ROOT`，未使用 `-k` 绕过证书校验。
+- 未执行 SMB 文件读取、导入或真实 HTTPS 验收；授权凭据、可信 CA、实体设备、真实素材、弱网和真机性能仍保持外部阻断。
+
 ### V82 当前提交后 5554 受控链路刷新（2026-08-05）
 
 - 在当前提交 `e29fb29` 后重跑 `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554`，exit `0`；当前 debug APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。
