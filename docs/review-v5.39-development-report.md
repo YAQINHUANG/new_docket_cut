@@ -2,6 +2,8 @@
 
 修订历史:
 
+- V84 (2026-08-05): 只读确认 `100.97.138.46:443` 返回 `302` 到 `:5667`，管理页标题为“飞牛 fnOS”；OpenSSL 证书 subject/issuer 均为 `O=fnOS, CN=fnOS`，verify code `18`（self-signed）。仅确认 fnOS 管理端点身份线索，不等于授权 NAS 或可信 HTTPS；未读取管理数据，SMB 凭据/CA/实体设备仍为外部 BLOCKED。
+
 - V83 (2026-08-05): 对 Tailscale 在线对端 `100.97.138.46` 做只读预检：TCP `445`/`443` 可达、`8080` 不可达；SMB `net view` 返回系统错误 `5 Access is denied`，正常 HTTPS 校验返回 Schannel `SEC_E_UNTRUSTED_ROOT`，未使用 `-k` 或猜测凭据。仅证明端点可达，未取得授权 NAS 文件或可信 CA；实体设备、真实素材、弱网、真机性能和 release keystore 仍为外部 BLOCKED。
 
 - V82 (2026-08-05): 在当前提交 `e29fb29` 后重跑 5554 原生 HTTPS 受控链路 exit `0`：登录、项目、Photo Picker、上传 `202`、导入 `ready`、素材 UI、追加片段、导出通过；P-03 `129/145/149ms`、P-08 480p `725ms`、清理 10/10 全 True。证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，实体 Android/鸿蒙、可信 HTTPS/CA、授权 NAS/SMB、真实账号/素材、弱网、真机性能和 release keystore 仍为外部 BLOCKED。
@@ -20,9 +22,7 @@
 
 - V74 (2026-08-05): 5554 当前源码 1920×1080/60 秒现实规格原生 HTTPS 替代 harness 退出 `0`：当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`；合成 H.264 素材、设备侧登录/相册/导入/素材 UI/追加片段、P-03 `169/214/237ms`、P-08 1080p 导出 `22954ms`、ffprobe `1920×1080/30fps/60s` 和 10 项清理全通过。证据等级仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不关闭真实 NAS/HTTPS/实体设备/物理触控/弱网/真机性能边界。
 
-- V73 (2026-08-05): 5554 当前源码原生 HTTPS 替代 harness 退出 `0`：当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`；设备侧登录、相册上传、项目导入、素材 UI、追加片段、P-03 `145/177/222ms`、P-08 480p 导出 `1379ms`、H.264/854×480/30fps/2s ffprobe 和 10 项清理全通过。证据等级仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，真实 HTTPS/CA、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网和真机性能边界仍未关闭。
-
-- V1-V72（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V73（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -39,7 +39,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V83（原始改动记录 V8）+ CHANGELOG `[v5.39]` V83 + AGENTS/CLAUDE V216 + L-11 设计 V11 + Android bootstrap V3 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V84（原始改动记录 V8）+ CHANGELOG `[v5.39]` V84 + AGENTS/CLAUDE V217 + L-11 设计 V11 + Android bootstrap V3 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | 本次审核 Git 写操作 | 按用户授权执行本地 allowlist 提交，不推送 |
 
@@ -3177,3 +3177,33 @@ pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.
 该对端身份尚未确认是授权 NAS；当前没有可用 SMB 会话/测试凭据，且其 HTTPS 证书链不受本机信任。因此未读取文件、未执行真实导入/导出、未把 445/443 端口可达写成 NAS 或可信 HTTPS `PASS`。下一步所需外部输入是：确认节点/共享路径、授权测试账号或 `V539_SMB_TEST_PASSWORD`、合规素材，以及可信 CA 链/真实 Android 设备。
 
 当前 `P1-V539-IMPORT/PERF-1` 与 `P1-V539-EXT-1` 仍为 `BLOCKED`；阶段保持 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。
+
+## 90. V84 fnOS 外部端点身份只读识别（2026-08-05）
+
+### 90.1 识别证据
+
+在不提交凭据、不修改远端状态的前提下，对 `100.97.138.46` 做只读 HTTP/TLS 识别：
+
+| 检查 | 结果 |
+|---|---|
+| `https://100.97.138.46/` | HTTP `302`，重定向到 `https://100.97.138.46:5667/`。 |
+| `https://100.97.138.46:5667/` | HTTP `200`；页面标题为“飞牛 fnOS”。 |
+| TLS 证书 | subject=`O=fnOS, CN=fnOS`；issuer 相同；OpenSSL verify code `18`（self-signed）。 |
+
+### 90.2 异地组网路径证据
+
+用户确认当前电脑、飞牛和 redroid 均处于异地组网；本轮进一步区分了不同网段的端到端可达性：
+
+| 路径 | 当前结果 |
+|---|---|
+| 当前电脑 → `100.97.138.46` | TCP `445`/`443`/`5667` 可达；fnOS 管理页可见。 |
+| 5554 redroid → `100.97.138.46` | `ping` 丢包，设备侧 `nc` 到 `443`/`445` 均超时；尚未证明 redroid 到该 FnOS Tailscale 地址的直达路由。 |
+| 当前电脑 `192.168.192.24` | 为本机 ZeroTier 地址；已知 `8080` 未监听，不能当作 FnOS 后端地址。 |
+
+这不否定异地组网已建立，而是说明当前已验证的 redroid overlay 与 FnOS Tailscale 地址之间仍缺端到端路由或应使用另一条 FnOS overlay 地址。
+
+### 90.3 阻断结论
+
+端点与飞牛 fnOS 管理服务相符，但自签证书不构成可信生产 HTTPS，且 SMB `net view` 仍为 `Access is denied`。未读取管理数据、未猜测账号密码、未执行 SMB 文件导入/导出；必须由用户确认共享路径并提供授权测试凭据，同时提供 Android 可信任的 CA 链，才能继续真实 NAS/原生 HTTPS 验收。
+
+当前阶段保持 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。

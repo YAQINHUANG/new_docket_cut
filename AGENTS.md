@@ -4,6 +4,8 @@
 
 修订历史:
 
+- V217 (2026-08-05): 只读确认 `100.97.138.46:443` 返回 `302` 到 `:5667`，管理页标题为“飞牛 fnOS”；OpenSSL 证书 subject/issuer 均为 `O=fnOS, CN=fnOS`，verify code `18`（self-signed）。仅确认端点属于/伪装为 fnOS 管理服务，不等于已获 SMB 授权或可信 CA；未使用 `-k` 作为验收证据，未读取管理数据。
+
 - V216 (2026-08-05): 对 Tailscale 在线对端 `100.97.138.46` 做只读外部预检：TCP `445`/`443` 可达、`8080` 不可达；`net view` 返回系统错误 `5 Access is denied`，Windows 当前无 SMB 会话/授权凭据；正常 HTTPS 校验返回 Schannel `SEC_E_UNTRUSTED_ROOT`，未使用 `-k` 绕过。该节点身份、真实 NAS 文件、可信 CA 和实体设备仍未验收。
 
 - V215 (2026-08-05): 以当前提交 `e29fb29` 重跑 `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554`，exit `0`；APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，登录/项目/Photo Picker/上传 `202`/导入 `ready`/素材 UI/导出均通过，P-03 `129/145/149ms`，P-08 `725ms`，清理 10/10 全 True。5554/5556 为 redroid，实体 Android 节点、可信 HTTPS/CA、NAS/SMB、鸿蒙、真实账号素材、弱网、真机性能和 release keystore 仍未闭合。
@@ -22,9 +24,7 @@
 
 - V208 (2026-08-05): 5554 当前源码 1920×1080/60 秒现实规格原生 HTTPS 替代 harness 退出 `0`：当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`；合成 H.264 素材、设备侧登录/相册/导入/素材 UI/追加片段、P-03 `169/214/237ms`、P-08 1080p 导出 `22954ms`、ffprobe `1920×1080/30fps/60s` 和 10 项清理全通过。证据等级仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不关闭真实 NAS/HTTPS/实体设备/物理触控/弱网/真机性能边界。
 
-- V207 (2026-08-05): 5554 当前源码原生 HTTPS 替代 harness 重新跑通并退出 `0`：当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`；设备侧登录、相册上传、项目导入、素材 UI、追加片段、P-03 `145/177/222ms`、P-08 480p 导出 `1379ms`、H.264/854×480/30fps/2s ffprobe 和 10 项清理全通过。证据等级仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，真实 HTTPS/CA、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网和真机性能边界仍未关闭。
-
-- V1-V206（历史合并摘要）: 历史审核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V207（历史合并摘要）: 历史审核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 概述
 

@@ -2,6 +2,8 @@
 
 **修订历史:**
 
+- V38 (2026-08-05): 只读识别 `100.97.138.46` 的 443→5667 管理页标题为“飞牛 fnOS”，TLS leaf 为 `O=fnOS, CN=fnOS` 自签名；仅确认疑似 fnOS 端点，不关闭 SMB 授权或可信 CA 门禁。
+
 - V37 (2026-08-05): Tailscale 在线对端 `100.97.138.46` 只读预检显示 TCP `445`/`443` 可达、`8080` 不可达；SMB `net view` 为系统错误 `5 Access is denied`，HTTPS 正常校验为 `SEC_E_UNTRUSTED_ROOT`。仅证明网络可达，未取得授权 SMB 文件或可信 CA，不升级外部 PASS。
 
 - V36 (2026-08-05): 当前提交 `e29fb29` 后重跑 5554 原生 HTTPS 受控链路 exit `0`；登录、项目、Photo Picker、上传 `202`、导入 `ready`、素材 UI、导出通过，P-03 `129/145/149ms`、P-08 `725ms`、清理 10/10 全 True。证据仍为 redroid 替代，不关闭实体设备、可信 HTTPS/CA、NAS/SMB、鸿蒙、弱网、真机性能和发布签名门禁。
@@ -20,9 +22,7 @@
 
 - V29 (2026-08-05): 5554 当前源码 1920×1080/60 秒现实规格原生 HTTPS 替代 harness 退出 `0`；P-03 `169/214/237ms`、P-08 1080p `22954ms`、H.264/1920×1080/30fps/60s ffprobe 和 10 项清理通过。证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不关闭真实 HTTPS/CA、实体设备/物理触控、授权 NAS/大文件取消、弱网和真机性能边界。
 
-- V28 (2026-08-05): 5554 当前源码原生 HTTPS 替代 harness 退出 `0`；当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，设备侧登录、相册上传、项目导入、素材 UI、追加片段、P-03 `145/177/222ms`、P-08 480p `1379ms`、ffprobe 和 10 项清理通过。证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，真实 HTTPS/CA、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网和真机性能未闭合。
-
-- V5-V27 (2026-08-04—2026-08-05): 历史合并摘要：SMB/5554 redroid 验收准备、超时/绑定/清理/密码隔离、HTTPS-only 原生壳、项目/媒体/导出身份绑定、素材 UI、Photo Picker 上传和 Android cleartext=false 均按 RED→GREEN 收口；只形成替代证据，不升级为真实 NAS、可信 HTTPS、实体设备或真机性能 PASS。
+- V5-V28 (2026-08-04—2026-08-05): 历史合并摘要：SMB/5554 redroid 验收准备、超时/绑定/清理/密码隔离、HTTPS-only 原生壳、项目/媒体/导出身份绑定、素材 UI、Photo Picker 上传和 Android cleartext=false 均按 RED→GREEN 收口；只形成替代证据，不升级为真实 NAS、可信 HTTPS、实体设备或真机性能 PASS。
 
 > 通用流程见 [`docs/agent-workflow/PHASE-WORKFLOW.md`](agent-workflow/PHASE-WORKFLOW.md)。本文件只记录本项目差异；若与更具体的用户指令冲突，以用户指令为准。
 
@@ -33,7 +33,7 @@
 | 项目名 | new_docket_cut |
 | 产品 | 手机端远程视频编辑器 |
 | 技术栈 | Go/Gin + React/Vite/TypeScript + SQLite + FFmpeg + Capacitor |
-| 当前阶段 | V83：web clean lockfile 供应链审计和当前提交后的 5554 原生 HTTPS 短档均 GREEN；Tailscale 对端只证明 445/443 可达，SMB 授权与 HTTPS 信任链仍缺失；进入 `REDROID_SUBSTITUTE_GREEN`，实体设备、NAS/大文件取消、弱网、真机性能和发布签名门禁仍未闭合 |
+| 当前阶段 | V84：web clean lockfile 供应链审计和当前提交后的 5554 原生 HTTPS 短档均 GREEN；Tailscale 对端识别为 fnOS 自签名管理端点，但 SMB 授权与可信 CA 仍缺失；进入 `REDROID_SUBSTITUTE_GREEN`，实体设备、NAS/大文件取消、弱网、真机性能和发布签名门禁仍未闭合 |
 
 ## 2. 真源文档
 
