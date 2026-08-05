@@ -9,6 +9,16 @@
 
 ## [v5.39]
 
+### V66 APK smoke 密码临时文件清理存在性复核（2026-08-05）
+
+- APK smoke 脚本删除设备端密码文件和输入脚本后新增 `adb shell test ! -e` fail-closed 复核；删除失败、残留或 ADB 超时继续进入统一清理失败证据。
+- 浏览器契约 `33/33`、PowerShell AST 和 5554 实际创建/删除存在性探针通过。未提供运行时密码，完整登录链路及实体设备验收边界不变。
+
+### V65 native HTTPS P-03 采样边界与分位数口径收口（2026-08-05）
+
+- native HTTPS harness 新增中点安全窗口采样：时间戳使用固定高精度格式化后 round-trip 解析，并校验严格递增、`0 < sec < duration` 和 100 个有效样本；极短素材无法形成有效样本时 fail-closed，避免重复时间点或 EOF 假数据。
+- P-03 p50/p95/p99 改为与 `docs/perf/bench-midframe.go` 一致的线性插值，输出采样/分位数口径；契约、PowerShell AST、正常/极短素材和分位数行为回归通过。未提供运行时密码，native 完整链路及真实设备性能边界不变。
+
 ### V64 native HTTPS 媒体子进程超时闭环（2026-08-05）
 
 - 修复 native HTTPS harness 直接调用 FFmpeg/FFprobe、无独立墙钟超时的问题；新增 `MediaCommandTimeoutSeconds`（默认 300 秒）与 `Invoke-MediaCommand`，超时后树状终止并把超时作为失败证据。

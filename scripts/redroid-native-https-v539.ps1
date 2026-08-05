@@ -148,6 +148,65 @@ function Invoke-MediaCommand {
     }
 }
 
+function Get-FrameSampleSeconds {
+    param(
+        [Parameter(Mandatory)][double]$DurationSec,
+        [int]$Count = 100,
+        [double]$SafetyWindowRatio = 0.75
+    )
+    if ([double]::IsNaN($DurationSec) -or [double]::IsInfinity($DurationSec) -or $DurationSec -le 0) {
+        throw "controlled frame benchmark duration must be finite and positive"
+    }
+    if ($Count -lt 1) { throw "controlled frame benchmark sample count must be positive" }
+    if ([double]::IsNaN($SafetyWindowRatio) -or [double]::IsInfinity($SafetyWindowRatio) -or $SafetyWindowRatio -le 0 -or $SafetyWindowRatio -ge 1) {
+        throw "controlled frame benchmark safety window ratio must be between 0 and 1"
+    }
+
+    $windowSec = $DurationSec * $SafetyWindowRatio
+    if ([double]::IsNaN($windowSec) -or [double]::IsInfinity($windowSec) -or $windowSec -le 0 -or $windowSec -ge $DurationSec) {
+        throw "controlled frame benchmark duration window is outside the source"
+    }
+    $sampleTexts = [System.Collections.Generic.List[string]]::new()
+    $previousSec = 0.0
+    for ($sampleIndex = 0; $sampleIndex -lt $Count; $sampleIndex++) {
+        $sampleSec = (($sampleIndex + 0.5) * $windowSec) / $Count
+        if ([double]::IsNaN($sampleSec) -or [double]::IsInfinity($sampleSec) -or $sampleSec -le 0 -or $sampleSec -ge $DurationSec) {
+            throw "controlled frame benchmark sample timestamp is outside the source"
+        }
+        $sampleText = $sampleSec.ToString('0.####################', [Globalization.CultureInfo]::InvariantCulture)
+        $parsedSec = [double]::Parse($sampleText, [Globalization.CultureInfo]::InvariantCulture)
+        if ([double]::IsNaN($parsedSec) -or [double]::IsInfinity($parsedSec) -or $parsedSec -le $previousSec -or $parsedSec -ge $DurationSec) {
+            throw "frame sample timestamp is not strictly increasing"
+        }
+        [void]$sampleTexts.Add($sampleText)
+        $previousSec = $parsedSec
+    }
+    return [pscustomobject]@{
+        WindowSec = $windowSec
+        SampleTexts = $sampleTexts
+        SampleCount = $sampleTexts.Count
+    }
+}
+
+function Get-PercentileValue {
+    # P-03 分位数采用 linear interpolation，与 bench-midframe.go 保持一致。
+    param(
+        [Parameter(Mandatory)][int64[]]$SortedValues,
+        [Parameter(Mandatory)][double]$Percentile
+    )
+    if ($SortedValues.Count -eq 0) { throw "cannot calculate percentile for an empty sample set" }
+    if ([double]::IsNaN($Percentile) -or [double]::IsInfinity($Percentile) -or $Percentile -lt 0 -or $Percentile -gt 1) {
+        throw "percentile must be between 0 and 1"
+    }
+    $index = $Percentile * ($SortedValues.Count - 1)
+    $lowIndex = [int][Math]::Floor($index)
+    $highIndex = [int][Math]::Ceiling($index)
+    if ($lowIndex -eq $highIndex) { return [int64]$SortedValues[$lowIndex] }
+    $fraction = $index - $lowIndex
+    $interpolated = [double]$SortedValues[$lowIndex] + $fraction * ([double]$SortedValues[$highIndex] - [double]$SortedValues[$lowIndex])
+    return [int64][Math]::Truncate($interpolated)
+}
+
 function Write-DeviceFile {
     param(
         [Parameter(Mandatory)][string]$RemotePath,
@@ -1207,13 +1266,14 @@ tr -d '\r' < "$1" | tr -d '\n' | sed 's/ /%s/g' | xargs -r input text
     # 该数据只代表 redroid + 本机受控后端，不代表实体手机 GPU/CPU 或真实 NAS。
     $frameDurationSec = [double]$sourceRecord[0].duration_sec
     Write-Output "redroid_p03_fixture_duration_sec=$($frameDurationSec.ToString('0.###', [Globalization.CultureInfo]::InvariantCulture))"
-    $frameWindowSec = $frameDurationSec * 0.75
-    if ($frameWindowSec -le 0) { throw "controlled frame benchmark duration window is not positive" }
-    Write-Output "redroid_p03_frame_window_sec=$($frameWindowSec.ToString('0.###', [Globalization.CultureInfo]::InvariantCulture))"
+    $frameSamples = Get-FrameSampleSeconds -DurationSec $frameDurationSec -Count 100 -SafetyWindowRatio 0.75
+    $frameWindowSec = [double]$frameSamples.WindowSec
+    Write-Output "redroid_p03_frame_window_sec=$($frameWindowSec.ToString('0.####################', [Globalization.CultureInfo]::InvariantCulture))"
+    Write-Output "redroid_p03_frame_sampling_method=midpoint_safe_window"
+    Write-Output "redroid_p03_frame_sample_count=$($frameSamples.SampleCount)"
     $frameLatenciesMs = [System.Collections.Generic.List[int64]]::new()
     for ($frameIndex = 0; $frameIndex -lt 100; $frameIndex++) {
-        $frameSec = (($frameIndex + 0.5) * $frameWindowSec) / 100.0
-        $frameSecText = $frameSec.ToString('0.###', [Globalization.CultureInfo]::InvariantCulture)
+        $frameSecText = [string]$frameSamples.SampleTexts[$frameIndex]
         $frameStopwatch = [Diagnostics.Stopwatch]::StartNew()
         $frameResponse = Invoke-ControlledBinary -ApiBase $apiBase -Path "/api/projects/$projectId/sources/$sourceId/frame?sec=$frameSecText" -Session $apiSession
         $frameStopwatch.Stop()
@@ -1224,13 +1284,14 @@ tr -d '\r' < "$1" | tr -d '\n' | sed 's/ /%s/g' | xargs -r input text
     }
     $sortedFrameLatenciesMs = @($frameLatenciesMs | Sort-Object)
     if ($sortedFrameLatenciesMs.Count -ne 100) { throw "controlled frame benchmark returned $($sortedFrameLatenciesMs.Count) samples" }
-    $p50FrameIndex = [int]([Math]::Ceiling($sortedFrameLatenciesMs.Count * 0.50) - 1)
-    $p95FrameIndex = [int]([Math]::Ceiling($sortedFrameLatenciesMs.Count * 0.95) - 1)
-    $p99FrameIndex = [int]([Math]::Ceiling($sortedFrameLatenciesMs.Count * 0.99) - 1)
+    $p50Frame = Get-PercentileValue -SortedValues $sortedFrameLatenciesMs -Percentile 0.50
+    $p95Frame = Get-PercentileValue -SortedValues $sortedFrameLatenciesMs -Percentile 0.95
+    $p99Frame = Get-PercentileValue -SortedValues $sortedFrameLatenciesMs -Percentile 0.99
     Write-Output "redroid_p03_frame_count=$($sortedFrameLatenciesMs.Count)"
-    Write-Output "redroid_p03_frame_p50_ms=$($sortedFrameLatenciesMs[$p50FrameIndex])"
-    Write-Output "redroid_p03_frame_p95_ms=$($sortedFrameLatenciesMs[$p95FrameIndex])"
-    Write-Output "redroid_p03_frame_p99_ms=$($sortedFrameLatenciesMs[$p99FrameIndex])"
+    Write-Output "redroid_p03_frame_percentile_method=linear_interpolation"
+    Write-Output "redroid_p03_frame_p50_ms=$p50Frame"
+    Write-Output "redroid_p03_frame_p95_ms=$p95Frame"
+    Write-Output "redroid_p03_frame_p99_ms=$p99Frame"
 
     $checkResponse = Invoke-ControlledJson -ApiBase $apiBase -Path "/api/projects/$projectId/export/check" -Session $apiSession
     Assert-ControlledStatus -Response $checkResponse -Expected @(200) -Operation "controlled export check"

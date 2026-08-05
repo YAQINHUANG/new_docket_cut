@@ -2,6 +2,10 @@
 
 修订历史:
 
+- V66 (2026-08-05): 按 RED→GREEN 收口 APK smoke 脚本密码临时文件清理 P2：新增 `Assert-DevicePathAbsent`，`rm -f` 后通过设备端 `test ! -e` fail-closed 复核密码文件和输入脚本路径；浏览器契约 33/33、PowerShell AST 和 5554 实际创建/删除存在性探针均通过。未提供运行时密码，完整登录链路及真实设备性能仍未关闭，本轮未执行 Git 写操作。
+
+- V65 (2026-08-05): 按 RED→GREEN 收口 native HTTPS harness 的 P-03 采样边界 P2：新增中点安全窗口采样、固定高精度格式化后的 round-trip/严格单调与源时长边界校验，极短素材无法形成 100 个有效样本时 fail-closed；分位数改为与 `docs/perf/bench-midframe.go` 一致的线性插值。契约、PowerShell AST、2 秒/1e-12 秒行为回归和极短素材拒绝均通过；未提供运行时密码，native 完整链路及真实设备性能仍未关闭，本轮未执行 Git 写操作。
+
 - V64 (2026-08-05): 按 RED→GREEN 收口 native HTTPS harness 媒体子进程 P2：新增 `MediaCommandTimeoutSeconds`（默认 300 秒）和 `Invoke-MediaCommand`，FFmpeg/FFprobe 均用可等待进程、独立墙钟超时与 `Kill($true)` 树状终止；媒体 contract、PowerShell AST、成功/超时包装器和非法超时 fail-fast 均通过。运行时 native 登录因未提供测试密码未执行，真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
 
 - V63 (2026-08-05): 按 RED→GREEN 收口 native HTTPS harness 远端清理 P2：新增 `Assert-DevicePathAbsent`，设备端密码文件、密码脚本、相册文件和证书删除后统一执行 `adb shell test ! -e`，残留或 ADB 失败进入对应清理失败状态；native media contract、PowerShell AST 和 5554 `get-state=device` 通过。运行时 native 登录因未提供测试密码未执行，真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
@@ -16,11 +20,7 @@
 
 - V58 (2026-08-05): 对当前未提交 WIP 做独立回归：导入受控句柄/异步完整 hash、staging 跨进程锁与启动清理、配额预留、关停队列和导出快照定向回归均通过；Go 全量 `-p 1`、`go vet`、前端 43/892、`tsc -b`、Vite 构建和 CodeGraph `196/3358/8301` 均通过。当前源码 APK 用 JDK 21+本机 SDK+已有 Gradle 缓存构建成功，5554 安装/冷启动到登录与后端地址设置页；race 构建因本机 `cgo.exe exit status 2` 未取得结论。真实 HTTPS、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网、真机性能和 clean checkout 仍 BLOCKED，未执行 Git 写操作。
 
-- V57 (2026-08-05): 5554 redroid 恢复在线后，当前源码短档与现实规格档均重新取得完整 GREEN。设备身份为 `redroid`/`redroid_x86_64-userdebug`、ADB root；短档 P-03 p50/p95/p99=`148/207/219ms`、480p 导出完成，现实档为 1920×1080/30fps、60 秒，P-03 p50/p95/p99=`163/236/259ms`、1080p 导出 `19,972ms`、ffprobe `h264/1920×1080/30fps/60s`、输出 `8,167,774` bytes；登录、项目、相册选择、上传 `202`、导入 `ready`、素材 UI、导出 `done` 和 10 项清理全通过。新增 harness 的唯一证书主题、ADB root、动态登录表单、无 BOM 密码注入与中文 UI 编码修复；该证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，真实 HTTPS、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网和真机性能门禁仍未关闭，未执行 Git 写操作。
-
-- V56 (2026-08-05): 重新执行 5554 外部节点预检，ADB 新鲜状态为 5554 `offline`、5556 当前 `device not found`（历史曾为 `offline`），目标系统邻居缓存仍为 `Incomplete`、Ping 失败；当前 harness 在首个 `getprop` 前置检查退出 1，未取得设备资源，finally 的 10 项清理均为 True 仅是 fail-fast 空清理，不算运行时 GREEN。该结果只更新 `BLOCKED_RUNTIME` 证据，不关闭设备门禁，未执行 Git 写操作。
-
-- V1-V55（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V57（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -37,7 +37,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V64（原始改动记录 V8）+ CHANGELOG `[v5.39]` V64 + AGENTS/CLAUDE V197 + L-11 设计 V10 + Android bootstrap V3 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V66（原始改动记录 V8）+ CHANGELOG `[v5.39]` V66 + AGENTS/CLAUDE V199 + L-11 设计 V10 + Android bootstrap V3 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | 本次审核 Git 写操作 | 0（用户未授权） |
 
@@ -2749,3 +2749,39 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 - 动态提取当前生产包装器进行行为回归：普通子进程 `exit=0/timed_out=False`；1 秒超时的 5 秒子进程 `exit=-1/timed_out=True`；FFmpeg/FFprobe `-version` 包装调用均 `exit=0/timed_out=False`。
 - 未提供运行时测试密码，native HTTPS 登录—相册—导入—导出完整链路未执行；本节只关闭媒体子进程墙钟 P2，不关闭真实 HTTPS/证书链、实体 Android/鸿蒙与物理触控、授权 NAS/SMB 阻塞取消、大文件性能、真实账号/合规素材、弱网、真机 P-03/P-04/P-08 和 clean checkout 门禁。
 - CodeGraph sync/status 为 `196 files / 3,363 nodes / 8,253 edges`，index up to date；Markdownlint 与 `git diff --check` 需在本轮文档变更后再次复核。
+
+## 73. V65 native HTTPS P-03 采样边界与分位数口径收口（2026-08-05）
+
+### 73.1 RED 与根因
+
+- 原 harness 以 `duration × 0.75` 计算窗口，但把采样时间格式化为 `0.###`；极短素材会把多个不同时间量化成 `0.000`，仍可能发出重复帧请求，且没有在请求前验证 round-trip 后的时间仍严格位于 `(0, duration)`。
+- 原 harness 用 `Ceiling(n×p)-1` 取 nearest-rank，而 `docs/perf/bench-midframe.go` 既有基线采用线性插值；两套 P-03 证据的分位数口径不一致。新增 native media contract 要求安全窗口、时间 round-trip、严格单调、样本计数和线性插值标记；修复前契约按预期 RED。
+
+### 73.2 最小修复
+
+- `Get-FrameSampleSeconds` 固定使用中点安全窗口（ratio=`0.75`），以 `0.####################` 输出时间戳，再用 invariant culture 解析；每个样本必须满足 `0 < sec < duration` 且严格递增，无法生成 100 个有效时间点时 fail-closed。
+- `Get-PercentileValue` 按既有 Go 基线的 `p×(n-1)` 线性插值计算 p50/p95/p99，并输出 `redroid_p03_frame_sampling_method`、`redroid_p03_frame_sample_count` 和 `redroid_p03_frame_percentile_method`，不改变 100 次 HTTP 端到端测量或真实设备证据等级。
+
+### 73.3 GREEN 证据与剩余边界
+
+- RED→GREEN native media contract：`native_media_contract=PASS`；PowerShell AST：`native_https_ps_parse=PASS`。
+- 动态提取当前生产函数回归通过：2 秒素材 100 个样本、`1e-12` 秒素材 100 个样本且首尾均在源内、`1e-25` 秒素材被拒绝；线性插值 `[1,2,4,8]` 得到 p50=`3`、p95=`7`。
+- 本轮未提供运行时测试密码，native HTTPS 登录—相册—导入—导出未重跑；本节只关闭采样数据完整性和分位数口径 P2，不把受控 redroid 数据升级为实体设备/真机性能 PASS。真实可信 HTTPS/证书链、实体 Android/鸿蒙与物理触控、授权 NAS/SMB 阻塞取消、大文件性能、真实账号/合规素材、弱网、P-03/P-04/P-08 真机原始数据和 clean checkout 仍 BLOCKED。
+
+## 74. V66 APK smoke 密码临时文件清理存在性复核（2026-08-05）
+
+### 74.1 RED 与根因
+
+- `scripts/redroid-smoke-v539.ps1` 的密码文件和设备侧输入脚本删除路径只检查 `rm -f` 返回码；即使命令返回成功，远端文件残留也可能被错误报告为 `redroid_password_cleanup_ok=True`。
+- 先在 `web/scripts/browser-smoke-v539.test.mjs` 增加设备端 `test ! -e` 契约；旧脚本按预期 RED（32/33），缺失为存在性 helper 和清理后的复核。
+
+### 74.2 最小修复
+
+- 新增 `Assert-DevicePathAbsent`，通过现有超时封装执行 `adb shell test ! -e <path>`；`Remove-DevicePasswordFile` 在每次 `rm -f` 成功后立即调用，残留、超时或 ADB 失败进入既有 `passwordCleanupOk=False`/`redroid_cleanup_ok=False` 聚合。
+- 未改变密码写入通道、设备侧脚本、清理范围或登录门禁；没有运行时密码时仍不伪造登录结果。
+
+### 74.3 GREEN 证据与剩余边界
+
+- 浏览器 smoke 契约 `npx.cmd vitest run web/scripts/browser-smoke-v539.test.mjs --pool=threads --maxWorkers=1`：`33/33` 通过；PowerShell AST `redroid_smoke_ps_parse=PASS`。
+- 5554 实际存在性探针：创建退出 `0`、删除前 `test ! -e` 退出 `1`、删除退出 `0`、删除后 `test ! -e` 退出 `0`；说明设备 shell 语义与 fail-closed 断言一致。本轮未设置密码，因此未运行登录 finally 的完整路径。
+- CodeGraph sync/status 为 `196 files / 3,363 nodes / 8,253 edges`，index up to date；本节只关闭 APK smoke 清理存在性 P2，不关闭真实 HTTPS/证书链、实体 Android/鸿蒙与物理触控、授权 NAS/SMB 阻塞取消、大文件性能、真实账号/合规素材、弱网、P-03/P-04/P-08 真机原始数据和 clean checkout。

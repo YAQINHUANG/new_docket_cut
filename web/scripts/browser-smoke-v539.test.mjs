@@ -220,6 +220,14 @@ describe("v5.39 redroid 替代验收脚本契约", () => {
     expect(redroidSource).toContain("finally");
   });
 
+  it("密码临时文件删除后必须复核设备端路径不存在", () => {
+    expect(redroidSource).toContain("function Assert-DevicePathAbsent");
+    expect(redroidSource).toContain('Invoke-Adb @("shell", "test", "!", "-e", $RemotePath)');
+    expect(redroidSource).toContain("Assert-DevicePathAbsent -RemotePath $PasswordFile");
+    expect(redroidSource).toContain("Remove-DevicePasswordFile -PasswordFile $passwordInputScript");
+    expect(redroidSource).toContain("Remove-DevicePasswordFile -PasswordFile $passwordFile");
+  });
+
   it("清理失败不得覆盖主体 redroid 失败退出码", () => {
     expect(redroidSource).toContain("$script:requestedExitCode = 1");
     expect(redroidSource).toContain("$script:requestedExitCode = 5");

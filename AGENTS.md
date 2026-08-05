@@ -4,6 +4,10 @@
 
 修订历史:
 
+- V199 (2026-08-05): 按 RED→GREEN 收口 APK smoke 脚本密码临时文件清理 P2：新增 `Assert-DevicePathAbsent`，`rm -f` 后通过设备端 `test ! -e` fail-closed 复核密码文件和输入脚本路径；浏览器契约 33/33、PowerShell AST 和 5554 实际创建/删除存在性探针均通过。未提供运行时密码，完整登录链路及真实设备性能仍未关闭。
+
+- V198 (2026-08-05): 按 RED→GREEN 收口 native HTTPS harness 的 P-03 采样边界 P2：新增中点安全窗口采样、固定高精度格式化后的 round-trip/严格单调与源时长边界校验，极短素材无法形成 100 个有效样本时 fail-closed；分位数改为与 `docs/perf/bench-midframe.go` 一致的线性插值。契约、PowerShell AST、2 秒/1e-12 秒行为回归和极短素材拒绝均通过；未提供运行时密码，native 完整链路及真实设备性能仍未关闭。
+
 - V197 (2026-08-05): 按 RED→GREEN 收口 native HTTPS harness 媒体子进程 P2：新增 `MediaCommandTimeoutSeconds`（默认 300 秒）和 `Invoke-MediaCommand`，FFmpeg/FFprobe 均用可等待进程、独立墙钟超时与 `Kill($true)` 树状终止；媒体 contract、PowerShell AST、成功/超时包装器和非法超时 fail-fast 均通过。运行时 native 登录因未提供测试密码未执行，真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
 
 - V196 (2026-08-05): 按 RED→GREEN 收口 native HTTPS harness 远端清理 P2：新增 `Assert-DevicePathAbsent`，设备端密码文件、密码脚本、相册文件和证书删除后统一执行 `adb shell test ! -e`，残留或 ADB 失败进入对应清理失败状态；native media contract、PowerShell AST 和 5554 `get-state=device` 通过。运行时 native 登录因未提供测试密码未执行，真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
@@ -18,11 +22,7 @@
 
 - V191 (2026-08-05): 当前未提交 WIP 独立回归：导入受控句柄/异步完整 hash、staging 跨进程锁与启动清理、配额预留、导出快照和关停队列定向回归通过；Go 全量 `-p 1`、`go vet`、前端 43/892、`tsc -b`、Vite 构建和 CodeGraph `196/3358/8301` 均通过。当前源码 APK 用 JDK 21+本机 SDK+已有 Gradle 缓存构建成功，5554 安装/冷启动到登录与后端地址设置页；race 因本机 `cgo.exe exit status 2` 未取得结论。真实 HTTPS、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网、真机性能和 clean checkout 仍 BLOCKED，未执行 Git 写操作。
 
-- V190 (2026-08-05): 5554 redroid 恢复在线后，当前源码短档与现实规格档均完整 GREEN：设备身份为 `redroid`/`redroid_x86_64-userdebug`、ADB root，登录→项目→相册→导入→素材 UI→导出链路通过，短档 P-03=`148/207/219ms`，现实档 1920×1080/30fps/60 秒 P-03=`163/236/259ms`、P-08=`19,972ms`，ffprobe 与 10 项清理全通过；harness 修复唯一证书主题、动态登录表单、无 BOM 密码注入、中文 UI 编码和 root 门禁。`BLOCKED_RUNTIME` 已清除，但真实 HTTPS、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网、真机性能和 clean checkout 仍 BLOCKED，未执行 Git 写操作。
-
-- V189 (2026-08-05): 重新预检 5554/5556，ADB 新鲜状态为 5554 `offline`、5556 当前 `device not found`（历史曾为 `offline`），ZeroTier 网卡目标系统邻居缓存 `Incomplete`、Ping 失败；harness 在首个 `getprop` 处 fail-fast，未取得设备资源，finally 的 10 项清理全 True 仅为零资源空清理，阶段保持 `BLOCKED_RUNTIME`，未执行 Git 写操作。
-
-- V1-V188（历史合并摘要）: 历史审核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V190（历史合并摘要）: 历史审核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 概述
 

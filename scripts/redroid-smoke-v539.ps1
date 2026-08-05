@@ -332,12 +332,21 @@ input text "$(cat "$1" | sed 's/ /%s/g')"
     return $PasswordInputScript
 }
 
+function Assert-DevicePathAbsent {
+    param([Parameter(Mandatory)][string]$RemotePath)
+    $result = Invoke-Adb @("shell", "test", "!", "-e", $RemotePath) -TimeoutSec 15
+    if ($result.TimedOut -or $result.ExitCode -ne 0) {
+        throw "device path still exists after cleanup or existence check failed: $RemotePath"
+    }
+}
+
 function Remove-DevicePasswordFile {
     param([Parameter(Mandatory)][string]$PasswordFile)
     $result = Invoke-Adb @("shell", "rm", "-f", $PasswordFile) -TimeoutSec 15
     if ($result.TimedOut -or $result.ExitCode -ne 0) {
         throw "failed to remove runtime password from redroid"
     }
+    Assert-DevicePathAbsent -RemotePath $PasswordFile
 }
 
 function Invoke-LoginIfConfigured {
