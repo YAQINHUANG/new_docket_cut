@@ -4,6 +4,8 @@
 
 修订历史:
 
+- V194 (2026-08-05): 按 RED→GREEN 收口 `P2-V539-TEST-3`：redroid harness 新增 `ServicePort`，统一注入隔离服务配置、BaseUrl/HealthUrl 端口校验和监听占用检查；契约 31/31、PowerShell AST、非法端口 fail-fast 及 18080 自定义端口 5554 替代冒烟均通过，`redroid_cleanup_ok=True`。CodeGraph `196/3363/8253` 且 index up to date；真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
+
 - V193 (2026-08-05): 重新启用 cgo 工具链路径后，全仓库 `go test -p 1 -tags test -race ./... -short` 通过；race 暴露并修复导出状态快照与重试更新竞争、AI 异步日志测试缓冲竞争，定向 race 5 轮、API race 全量和全仓库 race 均通过。CodeGraph 更新为 `196/3363/8253` 且 index up to date；真实 NAS/设备/可信 HTTPS/真机性能边界不变，未执行 Git 写操作。
 
 - V192 (2026-08-05): 对抗性复核发现旧重链任务在 CAS 失败后的旧产物清理未经过 `relinkMu`，新增锁内清理封装与回归；定向 20 轮、API/Go 全量和 `go vet` 均通过。CodeGraph 更新为 `196/3360/8152` 且 index up to date；真实 NAS/设备/可信 HTTPS/真机性能边界不变，未执行 Git 写操作。
@@ -20,9 +22,7 @@
 
 - V186 (2026-08-05): V53 在 5554 redroid 当前源码上新增并验证 1920×1080/60 秒现实规格性能档案；默认短档回归、P-03/P-08 受控替代数据和清理均通过。真实可信 HTTPS、实体设备/NAS/账号/素材/弱网/真实性能与大文件导入取消仍 BLOCKED，未执行 Git 写操作。
 
-- V185 (2026-08-05): V52 在 5554 redroid 当前源码上刷新 PWA/浏览器替代冒烟：隔离后端、Web/APK 构建、WebView、Firefox/X Browser 页面可见和清理均 exit 0；运行时密码未提供，登录未执行。真实可信 HTTPS、实体设备/NAS/账号/素材/弱网/真实性能与大文件导入取消仍 BLOCKED，未执行 Git 写操作。
-
-- V1-V184（历史合并摘要）: 历史审核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V185（历史合并摘要）: 历史审核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 概述
 

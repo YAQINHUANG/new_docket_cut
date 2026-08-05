@@ -9,6 +9,11 @@
 
 ## [v5.39]
 
+### V61 redroid harness ServicePort 端口闭环（2026-08-05）
+
+- 修复 `P2-V539-TEST-3`：新增 `ServicePort` 参数，统一注入隔离服务配置、BaseUrl/HealthUrl 端口校验和监听占用检查，默认行为仍为 `8080`。
+- 契约测试 `31/31`、PowerShell AST、非法端口 fail-fast 通过；5554 自定义 `18080` 端口替代冒烟 exit `0`，健康检查、ADB TCP、APK 安装/启动、WebView、浏览器页面和清理均通过。证据仍为 redroid 替代环境，真实外部验收边界不变。
+
 ### V60 race 并发门禁收口（2026-08-05）
 
 - 修复 race 暴露的导出状态接口快照竞争、重试更新竞争，以及 AI 异步日志测试缓冲竞争；补齐互斥快照读取与线程安全测试缓冲。

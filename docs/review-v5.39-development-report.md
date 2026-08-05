@@ -2,6 +2,8 @@
 
 修订历史:
 
+- V61 (2026-08-05): 按 RED→GREEN 收口 `P2-V539-TEST-3`：redroid harness 新增 `ServicePort`，统一注入隔离服务配置、BaseUrl/HealthUrl 端口校验和监听占用检查；契约 31/31、PowerShell AST、非法端口 fail-fast 及 18080 自定义端口 5554 替代冒烟均通过，`redroid_cleanup_ok=True`。CodeGraph `196/3363/8253` 且 index up to date；真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
+
 - V60 (2026-08-05): 补齐 MSYS2 cgo 工具链路径后，全仓库 `go test -p 1 -tags test -race ./... -short` 通过；race 暴露并修复导出状态快照与重试更新竞争、AI 异步日志测试缓冲竞争，定向 race 5 轮、API race 全量和全仓库 race 均通过。CodeGraph 更新为 `196/3363/8253` 且 index up to date；外部 NAS/设备/可信 HTTPS/真机性能边界不变，未执行 Git 写操作。
 
 - V59 (2026-08-05): 对抗性复核发现旧重链任务在 CAS 失败后的旧产物清理未经过 `relinkMu`，可能与新重链的引用计数/数据库更新交叉；新增锁内清理封装与回归，定向 20 轮、API 全量、Go 全量和 `go vet` 均通过。CodeGraph 更新为 `196/3360/8152` 且 index up to date；外部 NAS/设备/可信 HTTPS/真机性能边界不变，未执行 Git 写操作。
@@ -18,9 +20,7 @@
 
 - V53 (2026-08-05): 按 RED→GREEN 为 5554 harness 增加可选 `-RealisticPerformance` 档案：当前源码在 `1920×1080`、30fps、60 秒、43,456,601 bytes 夹具上完成登录、相册选择、导入 `ready`、素材 UI、100 次帧响应和 1080p 导出；P-03 p50/p95/p99=`146/190/214ms`，P-08 导出 `19,072ms`、ffprobe `60s`、输出 `8,167,774` bytes，10 项清理全 True。默认 2 秒短档回归仍通过（p50/p95/p99=`124/152/158ms`，480p 导出 `694ms`）。两组数据均为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不关闭实体设备、可信 HTTPS、NAS/弱网或真机性能门禁，未执行 Git 写操作。
 
-- V52 (2026-08-05): 在 `192.168.192.159:5554` redroid 上按当前源码重新执行 `scripts/redroid-smoke-v539.ps1`：隔离后端健康检查、当前 Web 构建、APK 重建/安装、WebView 启动、Firefox/X Browser PWA 导航均 exit 0；`redroid_host_tcp_probe_exit=0`、`app_webview_ui_ready=True`、两个浏览器 `page_ready=True`，`redroid_cleanup_ok=True`。未提供运行时密码，登录保持未执行；该结果仅为 `CONTROLLED_PWA_REDROID_SUBSTITUTE`，不关闭实体手机/Android/Harmony、可信 HTTPS、NAS/弱网、真实账号素材和真机性能门禁，未执行 Git 写操作。
-
-- V1-V51（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V52（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -37,7 +37,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V60（原始改动记录 V8）+ CHANGELOG `[v5.39]` V60 + AGENTS/CLAUDE V193 + L-11 设计 V10 + Android bootstrap V3 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V61（原始改动记录 V8）+ CHANGELOG `[v5.39]` V61 + AGENTS/CLAUDE V194 + L-11 设计 V10 + Android bootstrap V3 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | 本次审核 Git 写操作 | 0（用户未授权） |
 
@@ -2673,3 +2673,23 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 
 - 定向两个失败用例 race 5 轮通过；API 全量 race `604.865s` 通过；全仓库 race `586.6s` 通过（`cmd`、14 个 internal 包及 `web/node_modules/flatted/golang` 均无失败）。
 - CodeGraph sync/status 为 `196 files / 3,363 nodes / 8,253 edges`，index up to date；本节外部 NAS/SMB 阻塞取消、可信 HTTPS、实体设备/物理触控、真实账号/素材、弱网、真机性能和 clean checkout 门禁不因 race 通过而关闭。
+
+## 69. V61 redroid harness ServicePort 端口闭环（2026-08-05）
+
+### 69.1 RED 与根因
+
+- RED：脚本公开了 `BaseUrl`/`HealthUrl`，但 `New-IsolatedServerConfig` 固定写入 `server.addr: ":8080"`，端口校验和 `Get-NetTCPConnection` 也使用隐含 `8080`；自定义端口会让参数语义与实际受控服务分离，无法证明健康检查和 ADB 探测针对同一服务。
+- 新增契约先行验证上述缺口：`ServicePort` 端口闭环契约在修复前失败，失败点为缺少 `[int]$ServicePort = 8080`。
+
+### 69.2 最小修复
+
+- `scripts/redroid-smoke-v539.ps1` 新增 `[int]$ServicePort = 8080`，校验范围 `1..65535`。
+- 隔离配置、BaseUrl/HealthUrl 端口匹配、监听占用检查和输出证据统一使用 `ServicePort`；默认 `8080` 行为保持不变。
+- 未修改产品 Go/React 业务逻辑，未放宽 5554、HTTP、清理或失败聚合门禁。
+
+### 69.3 GREEN 证据与边界
+
+- `npx.cmd vitest run web/scripts/browser-smoke-v539.test.mjs --pool=threads --maxWorkers=1`：`31/31` 通过；PowerShell AST `redroid_ps_parse=PASS`；`-ServicePort 0` fail-fast，退出码 `1`。
+- 真实执行自定义端口替代冒烟：
+  `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554 -BaseUrl http://192.168.192.24:18080 -HealthUrl http://127.0.0.1:18080 -ServicePort 18080` 退出码 `0`；`server_health_ready=True`、`redroid_service_port=18080`、`redroid_host_tcp_probe_exit=0`、APK 安装/启动/WebView/topActivity、Firefox/X Browser 页面和 `redroid_cleanup_ok=True` 均通过。未提供运行时密码，登录未执行。
+- 本节仅关闭验收 harness 的本机端口一致性 P2；证据等级仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`。真实 HTTPS/证书链、实体 Android/鸿蒙与物理触控、授权 NAS/SMB 阻塞取消和大文件性能、真实账号/合规素材、弱网、P-03/P-04/P-08 真机原始数据及 clean checkout 仍 BLOCKED。

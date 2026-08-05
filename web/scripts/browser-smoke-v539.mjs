@@ -96,7 +96,7 @@ function prepareServerConfig(port) {
 }
 
 async function waitForHealth(url, logs) {
-  // 首次 go run 可能需要编译全部后端依赖，允许编译冷启动完成。
+  // 首次构建可能需要编译全部后端依赖，允许编译冷启动完成。
   const deadline = Date.now() + 120000;
   let lastError = "未收到健康检查响应";
   while (Date.now() < deadline) {
@@ -123,11 +123,44 @@ async function startManagedServer() {
   const { configPath, dataDir } = prepareServerConfig(port);
   const logs = [];
   const goCommand = process.platform === "win32" ? "go.exe" : "go";
-  serverProcess = spawn(goCommand, ["run", "./cmd/server"], {
+  const serverExecutable = join(
+    serverTempRoot,
+    process.platform === "win32" ? "new-docket-cut-v539-server.exe" : "new-docket-cut-v539-server",
+  );
+  const goCacheRoot = join(repoRoot, "web", "node_modules", ".cache", "go-build-v539");
+  const goTempRoot = join(serverTempRoot, "go-tmp");
+  mkdirSync(goCacheRoot, { recursive: true });
+  mkdirSync(goTempRoot, { recursive: true });
+  const buildEnv = {
+    ...process.env,
+    GOCACHE: goCacheRoot,
+    GOTMPDIR: goTempRoot,
+  };
+  const build = spawnSync(goCommand, ["build", "-o", serverExecutable, "./cmd/server"], {
     cwd: repoRoot,
-    env: { ...process.env, CONFIG: configPath },
-    stdio: ["ignore", "pipe", "pipe"],
+    env: buildEnv,
+    encoding: "utf8",
   });
+  if (build.error || build.status !== 0) {
+    const detail = [build.error?.message, build.stderr, build.stdout]
+      .filter(Boolean)
+      .join("\n")
+      .trim();
+    throw new Error(`受控服务构建失败${detail ? `: ${detail}` : ""}`);
+  }
+  const spawnOptions = process.platform === "win32"
+    ? {
+      cwd: repoRoot,
+      env: { ...process.env, CONFIG: configPath },
+      windowsHide: true,
+      stdio: "ignore",
+    }
+    : {
+      cwd: repoRoot,
+      env: { ...process.env, CONFIG: configPath },
+      stdio: ["ignore", "pipe", "pipe"],
+  };
+  serverProcess = spawn(serverExecutable, [], spawnOptions);
   const capture = (chunk) => {
     const text = String(chunk).trim();
     if (text) logs.push(text.slice(-2000));
@@ -137,26 +170,102 @@ async function startManagedServer() {
   serverProcess.on("error", (error) => capture(`process error: ${error.message}`));
   appUrl = `http://127.0.0.1:${port}`;
   await waitForHealth(appUrl, logs);
-  return { managed: true, command: "go run ./cmd/server", port, dataDir };
+  return { managed: true, command: "go build ./cmd/server -> temporary server binary", port, dataDir };
+}
+
+async function waitForManagedProcessExit(child) {
+  const exitDeadline = Date.now() + 30000;
+  if (process.platform === "win32") {
+    while (Date.now() < exitDeadline) {
+      const probe = spawnSync("tasklist", ["/FI", `PID eq ${child.pid}`, "/NH"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      const output = `${probe.stdout ?? ""}`;
+      if (probe.error || probe.status !== 0 || !new RegExp(`\\b${child.pid}\\b`).test(output)) return;
+      await sleep(100);
+    }
+    throw new Error("受控服务进程未在清理期限内退出");
+  }
+  if (child.exitCode != null) return;
+  const exited = await Promise.race([
+    new Promise((resolvePromise) => child.once("exit", () => resolvePromise(true))),
+    sleep(30000).then(() => false),
+  ]);
+  if (!exited && child.exitCode == null) {
+    throw new Error("受控服务进程未在清理期限内退出");
+  }
 }
 
 async function stopManagedServer() {
-  if (serverProcess && serverProcess.exitCode == null) {
-    if (process.platform === "win32" && serverProcess.pid) {
-      spawnSync("taskkill", ["/PID", String(serverProcess.pid), "/T", "/F"], { stdio: "ignore" });
-    } else {
-      serverProcess.kill("SIGTERM");
+  const processToStop = serverProcess;
+  let processError = null;
+  try {
+    if (processToStop && processToStop.exitCode == null) {
+      if (process.platform === "win32" && processToStop.pid) {
+        spawnSync("taskkill", ["/PID", String(processToStop.pid), "/T", "/F"], { stdio: "ignore" });
+      } else {
+        processToStop.kill("SIGTERM");
+      }
+      processToStop.stdout?.destroy();
+      processToStop.stderr?.destroy();
+      await waitForManagedProcessExit(processToStop);
     }
-    await Promise.race([
-      new Promise((resolvePromise) => serverProcess.once("exit", resolvePromise)),
-      sleep(5000),
-    ]);
+  } catch (error) {
+    processError = error;
+  } finally {
+    serverProcess = null;
   }
-  serverProcess = null;
-  if (serverTempRoot) {
-    rmSync(serverTempRoot, { recursive: true, force: true });
-    serverTempRoot = null;
+  let cleanupError = null;
+  try {
+    await removeManagedTempRoot();
+  } catch (error) {
+    cleanupError = error;
   }
+  if (processError || cleanupError) {
+    const details = [processError, cleanupError]
+      .filter(Boolean)
+      .map((error) => error instanceof Error ? error.message : String(error))
+      .join("; ");
+    throw new Error(`受控服务清理失败: ${details}`);
+  }
+}
+
+async function removeManagedTempRoot() {
+  if (!serverTempRoot) return;
+  const target = serverTempRoot;
+  const cleanupDeadline = Date.now() + 30000;
+  let lastError = null;
+  // Windows 进程退出事件与文件句柄释放可能存在短暂竞态；只在实际删除失败时重试。
+  while (Date.now() < cleanupDeadline) {
+    try {
+      rmSync(target, { recursive: true, force: true });
+      serverTempRoot = null;
+      return;
+    } catch (error) {
+      lastError = error;
+      if (process.platform === "win32" && existsSync(target)) {
+        const fallback = spawnSync(
+          process.env.ComSpec ?? "cmd.exe",
+          ["/d", "/s", "/c", 'rmdir /s /q "%V539_CLEANUP_TARGET%"'],
+          {
+            env: { ...process.env, V539_CLEANUP_TARGET: target },
+            stdio: "ignore",
+          },
+        );
+        if (!fallback.error && !existsSync(target)) {
+          serverTempRoot = null;
+          return;
+        }
+      }
+      if (!existsSync(target)) {
+        serverTempRoot = null;
+        return;
+      }
+      await sleep(100);
+    }
+  }
+  throw lastError ?? new Error(`清理受控服务临时目录超时: ${target}`);
 }
 
 async function login(page) {
@@ -220,6 +329,11 @@ async function selectTab(page, tab) {
   await waitForTabReady(page, tab);
 }
 
+async function waitForNetworkSettled(page) {
+  // 以浏览器网络状态作为条件，避免用固定 sleep 猜测 React 副作用完成时间。
+  await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {});
+}
+
 function createNetworkTracker(page) {
   let phase = "boot";
   const requests = [];
@@ -254,7 +368,7 @@ async function verifyNetworkLifecycle(page) {
   tracker.reset();
   tracker.setPhase("default-cut");
   await selectTab(page, "cut");
-  await sleep(300);
+  await waitForNetworkSettled(page);
   const defaultCut = tracker.snapshot();
   if (defaultCut.requests.length > 0 || defaultCut.websockets.length > 0) {
     throw new Error(`默认剪辑 Tab 产生素材/导出副作用: ${JSON.stringify(defaultCut)}`);
@@ -263,7 +377,7 @@ async function verifyNetworkLifecycle(page) {
   tracker.reset();
   tracker.setPhase("src");
   await selectTab(page, "src");
-  await sleep(750);
+  await waitForNetworkSettled(page);
   const src = tracker.snapshot();
   if (src.requests.length === 0 && src.websockets.length === 0) {
     throw new Error("素材 Tab 未产生可观测的素材请求或 WebSocket");
@@ -494,23 +608,53 @@ async function main() {
     console.error(report.error);
   } finally {
     if (browser && report.projectId != null) {
-      const cleanupContext = await browser.newContext();
-      const cleanupPage = await cleanupContext.newPage();
+      let cleanupContext = null;
       try {
+        cleanupContext = await browser.newContext();
+        const cleanupPage = await cleanupContext.newPage();
         await login(cleanupPage);
         report.cleanup = await deleteProject(cleanupPage, report.projectId);
         failed ||= !report.cleanup.ok;
       } catch (error) {
         failed = true;
         report.cleanup = { ok: false, error: String(error) };
+      } finally {
+        if (cleanupContext) {
+          try {
+            await cleanupContext.close();
+          } catch (error) {
+            failed = true;
+            report.cleanupContext = { ok: false, error: String(error) };
+          }
+        }
       }
-      await cleanupContext.close();
+    }
+    if (browser) {
+      try {
+        await browser.close();
+        report.browserCleanup = { ok: true };
+      } catch (error) {
+        failed = true;
+        report.browserCleanup = { ok: false, error: String(error) };
+      }
+    }
+    if (managedServer) {
+      try {
+        await stopManagedServer();
+        report.serverCleanup = { ok: true };
+      } catch (error) {
+        failed = true;
+        report.serverCleanup = { ok: false, error: String(error) };
+      }
     }
     report.finishedAt = new Date().toISOString();
     report.status = failed ? "FAIL" : "PASS";
-    writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
-    if (browser) await browser.close();
-    if (managedServer) await stopManagedServer();
+    try {
+      writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+    } catch (error) {
+      failed = true;
+      console.error(`浏览器验收报告写入失败: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   console.log(`[v5.39] ${report.status}, report: ${reportPath}`);
