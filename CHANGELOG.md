@@ -9,6 +9,12 @@
 
 ## [v5.39]
 
+### V69 媒体探测二次 Stat 阻断收口（2026-08-05）
+
+- 修复 `media.Probe` 在 ffprobe 成功后再次对 Windows/SMB/NAS 源执行不可取消 `os.Stat` 的风险；文件大小改从同一次 ffprobe `format.size` 解析。
+- 增加缺失输入路径仍能使用 ffprobe 元数据的跨平台回归，媒体/导入定向测试与 CodeGraph 通过。
+- 该修复只关闭媒体探测的一处本机二次 Stat 风险；真实 NAS/SMB 取消、大文件延迟、实体设备、可信 HTTPS、真实账号/素材和真机性能仍需外部证据。
+
 ### V68 原生相册流式大小门禁收口（2026-08-05）
 
 - 修复无 `Content-Length` 的相册响应先执行 `res.blob()` 造成的内存峰值风险；现在优先使用 `ReadableStream` 分块累计，超过 500MB 立即取消并拒绝上传。

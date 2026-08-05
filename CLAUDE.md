@@ -4,6 +4,8 @@
 
 修订历史:
 
+- V202 (2026-08-05): 按 RED→GREEN 收口媒体探测的不可取消二次 `os.Stat`：文件大小改从同一次 ffprobe `format.size` 解析，避免 Windows/SMB/NAS 源在 ffprobe 完成后再次进入无 context 的 Stat；补充缺失路径行为回归。媒体/导入定向回归和 CodeGraph `196/3371/8265` 通过；真实 NAS 取消与性能边界仍未关闭。
+
 - V201 (2026-08-05): 按 RED→GREEN 收口原生相册响应大小门禁：无 `Content-Length` 时改用 `ReadableStream` 分块读取并在累计超过 500MB 时取消，旧 WebView 仅在已知安全长度下允许 `blob()` 回退；新增流式成功/超限回归。前端 43 文件/897 测试、`tsc -b`、Vite 构建和当前 APK 重建/5554 显式启动通过（SHA-256=`A76C514BBC93331E01AB63D3627D81EDA07AA19D3B23809FFF89AD4FAB620726`）；真实 HTTPS/实体设备/NAS/账号素材/弱网/真机性能边界仍未关闭。
 
 - V200 (2026-08-05): 按 RED→GREEN 收口 SMB 验收 harness 的本机可靠性 P2：新增外部命令墙钟超时与进程树终止、临时目录删除后的存在性复核，以及机器可读的外部门禁 `NOT_RUN` 标记；SMB 契约、超时行为、PowerShell AST 和非法参数 fail-fast 通过。授权 NAS 的阻塞 `ReadFile`/`Stat` 取消、大文件延迟、源变更和异常生命周期仍未现场验证，未升级为 PASS。
@@ -20,9 +22,7 @@
 
 - V194 (2026-08-05): 按 RED→GREEN 收口 `P2-V539-TEST-3`：redroid harness 新增 `ServicePort`，统一注入隔离服务配置、BaseUrl/HealthUrl 端口校验和监听占用检查；契约 31/31、PowerShell AST、非法端口 fail-fast 及 18080 自定义端口 5554 替代冒烟均通过，`redroid_cleanup_ok=True`。CodeGraph `196/3363/8253` 且 index up to date；真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
 
-- V193 (2026-08-05): 重新启用 cgo 工具链路径后，全仓库 `go test -p 1 -tags test -race ./... -short` 通过；race 暴露并修复导出状态快照与重试更新竞争、AI 异步日志测试缓冲竞争，定向 race 5 轮、API race 全量和全仓库 race 均通过。CodeGraph 更新为 `196/3363/8253` 且 index up to date；真实 NAS/设备/可信 HTTPS/真机性能边界不变，未执行 Git 写操作。
-
-- V1-V192（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V193（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 概述
 

@@ -1,9 +1,15 @@
 package media
 
-import "testing"
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
 
 func TestParseProbe(t *testing.T) {
-	j := []byte(`{"streams":[{"codec_type":"video","codec_name":"hevc","width":3840,"height":2160,"avg_frame_rate":"30000/1001","color_transfer":"smpte2084","side_data_list":[{"rotation":-90}]}],"format":{"duration":"12.5"}}`)
+	j := []byte(`{"streams":[{"codec_type":"video","codec_name":"hevc","width":3840,"height":2160,"avg_frame_rate":"30000/1001","nb_frames":"375","color_transfer":"smpte2084","side_data_list":[{"rotation":-90}]}],"format":{"duration":"12.5"}}`)
 	m, err := parseProbe(j)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
@@ -22,6 +28,9 @@ func TestParseProbe(t *testing.T) {
 	}
 	if m.DurationSec != 12.5 {
 		t.Fatalf("dur: %v", m.DurationSec)
+	}
+	if m.FrameCount != 375 {
+		t.Fatalf("frame count: want 375, got %d", m.FrameCount)
 	}
 }
 
@@ -46,6 +55,50 @@ func TestParseProbeMultiSideData(t *testing.T) {
 	}
 	if mEmpty.Rotation != 0 {
 		t.Fatalf("empty side_data_list rotation want 0, got %d", mEmpty.Rotation)
+	}
+}
+
+func TestParseProbeUsesReadFrameFallback(t *testing.T) {
+	j := []byte(`{"streams":[{"codec_type":"video","codec_name":"h264","width":640,"height":360,"avg_frame_rate":"24/1","nb_read_frames":"48"}],"format":{"duration":"2"}}`)
+	m, err := parseProbe(j)
+	if err != nil {
+		t.Fatalf("parse read frame fallback: %v", err)
+	}
+	if m.FrameCount != 48 {
+		t.Fatalf("frame count fallback: want 48, got %d", m.FrameCount)
+	}
+}
+
+func TestParseProbeReadsFileSizeFromFormat(t *testing.T) {
+	j := []byte(`{"streams":[{"codec_type":"video","codec_name":"h264","width":640,"height":360,"avg_frame_rate":"24/1"}],"format":{"duration":"2","size":"1234567"}}`)
+	m, err := parseProbe(j)
+	if err != nil {
+		t.Fatalf("parse file size: %v", err)
+	}
+	if m.FileSize != 1234567 {
+		t.Fatalf("file size: want 1234567, got %d", m.FileSize)
+	}
+}
+
+func TestProbeUsesFFprobeSizeWithoutSecondStat(t *testing.T) {
+	ffprobe := filepath.Join(t.TempDir(), "fake-ffprobe")
+	if runtime.GOOS == "windows" {
+		ffprobe += ".cmd"
+		if err := os.WriteFile(ffprobe, []byte("@echo {\"streams\":[{\"codec_type\":\"video\",\"codec_name\":\"h264\",\"width\":640,\"height\":360,\"avg_frame_rate\":\"24/1\",\"nb_frames\":\"48\"}],\"format\":{\"duration\":\"2\",\"size\":\"1234567\"}}\r\n"), 0o700); err != nil {
+			t.Fatalf("write ffprobe helper: %v", err)
+		}
+	} else {
+		if err := os.WriteFile(ffprobe, []byte("#!/bin/sh\nprintf '%s' '{\"streams\":[{\"codec_type\":\"video\",\"codec_name\":\"h264\",\"width\":640,\"height\":360,\"avg_frame_rate\":\"24/1\",\"nb_frames\":\"48\"}],\"format\":{\"duration\":\"2\",\"size\":\"1234567\"}}'\n"), 0o700); err != nil {
+			t.Fatalf("write ffprobe helper: %v", err)
+		}
+	}
+	missingPath := filepath.Join(t.TempDir(), "removed-after-ffprobe.mp4")
+	m, err := Probe(context.Background(), ffprobe, missingPath)
+	if err != nil {
+		t.Fatalf("probe should use successful ffprobe metadata without a second stat: %v", err)
+	}
+	if m.FileSize != 1234567 {
+		t.Fatalf("probe file size: want 1234567, got %d", m.FileSize)
 	}
 }
 

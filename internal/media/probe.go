@@ -20,7 +20,9 @@ type Meta struct {
 	IsHDR       bool
 	HasAudio    bool
 	DurationSec float64
-	Bitrate     int // 总码率(bps)，来自 ffprobe format.bit_rate
+	Bitrate     int   // 总码率(bps)，来自 ffprobe format.bit_rate
+	FrameCount  int64 // 视频帧数，来自 ffprobe video.nb_frames/nb_read_frames
+	FileSize    int64 // 源文件大小（字节，ffprobe 未提供时为 0）
 }
 
 // Supported 检查视频编码是否受本系统支持。
@@ -34,12 +36,20 @@ func Supported(codec string) bool {
 
 // Probe 调用 ffprobe 探测视频文件并返回结构化元数据。
 func Probe(ctx context.Context, ffprobe, in string) (Meta, error) {
+	// -count_frames 让缺少容器级 nb_frames 的素材也能得到可用的实际帧数；
+	// 仅对导入/探测执行一次，避免前端自行用时长×帧率估算而产生伪数据。
 	out, err := exec.CommandContext(ctx, ffprobe,
-		"-v", "error", "-show_streams", "-show_format", "-of", "json", in).Output()
+		"-v", "error", "-count_frames", "-show_streams", "-show_format", "-of", "json", in).Output()
 	if err != nil {
 		return Meta{}, fmt.Errorf("ffprobe: %w", err)
 	}
-	return parseProbe(out)
+	m, err := parseProbe(out)
+	if err != nil {
+		return Meta{}, err
+	}
+	// 文件大小来自同一次 ffprobe 的 format.size，避免命令完成后再对
+	// Windows/SMB/NAS 源路径执行一次无法绑定 context 的 os.Stat。
+	return m, nil
 }
 
 // parseProbe 解析 ffprobe JSON 输出并提取视频元数据。
@@ -51,6 +61,8 @@ func parseProbe(b []byte) (Meta, error) {
 			Width         int    `json:"width"`
 			Height        int    `json:"height"`
 			AvgFrameRate  string `json:"avg_frame_rate"`
+			NbFrames      string `json:"nb_frames"`
+			NbReadFrames  string `json:"nb_read_frames"`
 			ColorTransfer string `json:"color_transfer"`
 			SideData      []struct {
 				Rotation int `json:"rotation"`
@@ -59,6 +71,7 @@ func parseProbe(b []byte) (Meta, error) {
 		Format struct {
 			Duration string `json:"duration"`
 			BitRate  string `json:"bit_rate"`
+			Size     string `json:"size"`
 		} `json:"format"`
 	}
 	if err := json.Unmarshal(b, &p); err != nil {
@@ -77,6 +90,10 @@ func parseProbe(b []byte) (Meta, error) {
 		m.Codec = s.CodecName
 		m.Width, m.Height = s.Width, s.Height
 		m.Fps = parseRate(s.AvgFrameRate)
+		m.FrameCount = parseInt64(s.NbFrames)
+		if m.FrameCount == 0 {
+			m.FrameCount = parseInt64(s.NbReadFrames)
+		}
 		if s.ColorTransfer == "smpte2084" || s.ColorTransfer == "arib-std-b67" {
 			m.IsHDR = true
 		}
@@ -92,10 +109,16 @@ func parseProbe(b []byte) (Meta, error) {
 	}
 	m.DurationSec, _ = strconv.ParseFloat(p.Format.Duration, 64)
 	m.Bitrate, _ = strconv.Atoi(p.Format.BitRate)
+	m.FileSize = parseInt64(p.Format.Size)
 	if m.Codec == "" {
 		return Meta{}, fmt.Errorf("no video stream")
 	}
 	return m, nil
+}
+
+func parseInt64(v string) int64 {
+	n, _ := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+	return n
 }
 
 // parseRate 将 ffprobe 的 avg_frame_rate（如 "30000/1001"）解析为 float64。

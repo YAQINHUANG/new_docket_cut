@@ -2,6 +2,8 @@
 
 修订历史:
 
+- V69 (2026-08-05): 按 RED→GREEN 收口媒体探测的不可取消二次 `os.Stat`：文件大小改从同一次 ffprobe `format.size` 解析，避免 Windows/SMB/NAS 源在 ffprobe 完成后再次进入无 context 的 Stat；补充缺失路径行为回归。媒体/导入定向回归、CodeGraph `196/3371/8265` 通过；真实 NAS 取消与性能边界仍未现场验证，开发阶段未执行 Git 写操作，后经用户授权按 allowlist 提交。
+
 - V68 (2026-08-05): 按 RED→GREEN 收口原生相册响应大小门禁：无 `Content-Length` 时改用 `ReadableStream` 分块读取并在累计超过 500MB 时取消，旧 WebView 仅在已知安全长度下允许 `blob()` 回退；新增流式成功/超限回归。前端 43 文件/897 测试、`tsc -b`、Vite 构建和当前 APK 重建/5554 显式启动通过（SHA-256=`A76C514BBC93331E01AB63D3627D81EDA07AA19D3B23809FFF89AD4FAB620726`）。真实 HTTPS/实体设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
 
 - V67 (2026-08-05): 按 RED→GREEN 收口 SMB 验收 harness 的本机可靠性 P2：新增外部命令墙钟超时与进程树终止、临时目录删除后的存在性复核，以及机器可读的外部门禁 `NOT_RUN` 标记；SMB 契约、超时行为、PowerShell AST 和非法参数 fail-fast 通过。授权 NAS 的阻塞 `ReadFile`/`Stat` 取消、大文件延迟、源变更和异常生命周期仍未现场验证，未升级为 PASS，本轮未执行 Git 写操作。
@@ -18,9 +20,7 @@
 
 - V61 (2026-08-05): 按 RED→GREEN 收口 `P2-V539-TEST-3`：redroid harness 新增 `ServicePort`，统一注入隔离服务配置、BaseUrl/HealthUrl 端口校验和监听占用检查；契约 31/31、PowerShell AST、非法端口 fail-fast 及 18080 自定义端口 5554 替代冒烟均通过，`redroid_cleanup_ok=True`。CodeGraph `196/3363/8253` 且 index up to date；真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
 
-- V60 (2026-08-05): 补齐 MSYS2 cgo 工具链路径后，全仓库 `go test -p 1 -tags test -race ./... -short` 通过；race 暴露并修复导出状态快照与重试更新竞争、AI 异步日志测试缓冲竞争，定向 race 5 轮、API race 全量和全仓库 race 均通过。CodeGraph 更新为 `196/3363/8253` 且 index up to date；外部 NAS/设备/可信 HTTPS/真机性能边界不变，未执行 Git 写操作。
-
-- V1-V59（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V60（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -37,7 +37,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V68（原始改动记录 V8）+ CHANGELOG `[v5.39]` V68 + AGENTS/CLAUDE V201 + L-11 设计 V11 + Android bootstrap V3 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V69（原始改动记录 V8）+ CHANGELOG `[v5.39]` V69 + AGENTS/CLAUDE V202 + L-11 设计 V11 + Android bootstrap V3 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | 本次审核 Git 写操作 | 0（用户未授权） |
 
@@ -2838,3 +2838,31 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 | Capacitor/Gradle/APK | `cap copy android`、`assembleDebug --rerun-tasks` exit `0`；APK `8,343,997` bytes，SHA-256=`A76C514BBC93331E01AB63D3627D81EDA07AA19D3B23809FFF89AD4FAB620726`；5554 `adb install -r`、`MainActivity` 显式启动和 `https://localhost` 本地资源加载通过，无应用 FATAL |
 
 本节关闭原生相册响应未知长度导致的客户端一次性读取 P2；仍未关闭真实可信 HTTPS/证书链、实体 Android/鸿蒙与物理触控、授权 NAS/SMB 阻塞取消、真实账号/合规素材、弱网、P-03/P-04/P-08 真机性能和 clean checkout。外部证据边界继续保持 `BLOCKED`，不能将本机前端测试写成完整交付 PASS。
+
+## 77. V69 媒体探测二次 Stat 阻断收口（2026-08-05）
+
+本节只收口媒体探测在 ffprobe 完成后额外执行不可取消 `os.Stat` 的本机风险，不宣称解决真实 NAS/SMB 所有 `ReadFile`/`Stat` 取消或性能门禁；按 RED → 最小实现 → GREEN 执行，开发阶段未执行 Git 写操作，后经用户授权按 allowlist 提交。
+
+### 77.1 RED 与根因
+
+- `internal/media.Probe` 在 `exec.CommandContext` 的 ffprobe 已返回后再次对输入路径调用 `os.Stat`，该调用没有 `context.Context`，会把 SMB/NAS 路径重新带入不可取消的同步 Stat 窗口。
+- 新增回归先要求解析 ffprobe `format.size`；旧 `parseProbe` 返回 `FileSize=0`，RED 明确命中。
+
+### 77.2 最小实现
+
+- `parseProbe` 新增 `format.size` 解析，`Meta.FileSize` 直接使用同一次 ffprobe 返回值；删除 Probe 末尾的额外 `os.Stat` 和对应错误路径。
+- 增加跨平台 fake-ffprobe 回归：即使输入路径在 ffprobe 成功后不存在，仍能返回完整元数据，证明不会再执行第二次 Stat；ffprobe 未提供 size 时按既有零值语义保留。
+
+### 77.3 GREEN 与剩余边界
+
+| 验证 | 结果 |
+|---|---|
+| RED 定向测试 `TestParseProbeReadsFileSizeFromFormat` | 修复前失败：`want 1234567, got 0`。 |
+| 媒体定向回归 | `go test ./internal/media -run '^TestProbeUsesFFprobeSizeWithoutSecondStat$' -count=1 -v` 通过。 |
+| 媒体/导入定向回归 | `go test -tags test ./internal/media ./internal/api -short -run 'Test(ParseProbe\|Import\|PrepareImportInput\|Relink\|StageExportSources\|CopyExportSource\|CopyImportSnapshot\|Export)' -count=1 -timeout 360s`：两包通过。 |
+| Go 全量旧回归 | `go test -p 1 -tags test ./... -short -count=1 -timeout 360s`：全部 Go 包通过。 |
+| Go 静态检查 | `go vet -tags test ./...`：exit `0`。 |
+| 前端类型/构建 | `web/npx.cmd tsc -b` 与 `web/npm.cmd run build`：均 exit `0`，Vite 61 modules。 |
+| CodeGraph | `196 files / 3,371 nodes / 8,265 edges`，index up to date。 |
+
+本节只关闭媒体探测链路的一处本机不可取消二次 Stat；导入基线、staging 复制、重链和导出仍存在真实 Windows/SMB/NAS 单次读取取消、异常生命周期与大文件 HTTP 202 延迟待现场验证。可信 HTTPS/证书链、实体 Android/鸿蒙与物理触控、真实账号/合规素材、弱网、P-03/P-04/P-08 真机性能和 clean checkout 继续保持 `BLOCKED`，项目不是 `READY_FOR_DELIVERY`。
