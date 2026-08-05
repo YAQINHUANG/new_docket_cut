@@ -2,6 +2,8 @@
 
 修订历史:
 
+- V67 (2026-08-05): 按 RED→GREEN 收口 SMB 验收 harness 的本机可靠性 P2：新增外部命令墙钟超时与进程树终止、临时目录删除后的存在性复核，以及机器可读的外部门禁 `NOT_RUN` 标记；SMB 契约、超时行为、PowerShell AST 和非法参数 fail-fast 通过。授权 NAS 的阻塞 `ReadFile`/`Stat` 取消、大文件延迟、源变更和异常生命周期仍未现场验证，未升级为 PASS，本轮未执行 Git 写操作。
+
 - V66 (2026-08-05): 按 RED→GREEN 收口 APK smoke 脚本密码临时文件清理 P2：新增 `Assert-DevicePathAbsent`，`rm -f` 后通过设备端 `test ! -e` fail-closed 复核密码文件和输入脚本路径；浏览器契约 33/33、PowerShell AST 和 5554 实际创建/删除存在性探针均通过。未提供运行时密码，完整登录链路及真实设备性能仍未关闭，本轮未执行 Git 写操作。
 
 - V65 (2026-08-05): 按 RED→GREEN 收口 native HTTPS harness 的 P-03 采样边界 P2：新增中点安全窗口采样、固定高精度格式化后的 round-trip/严格单调与源时长边界校验，极短素材无法形成 100 个有效样本时 fail-closed；分位数改为与 `docs/perf/bench-midframe.go` 一致的线性插值。契约、PowerShell AST、2 秒/1e-12 秒行为回归和极短素材拒绝均通过；未提供运行时密码，native 完整链路及真实设备性能仍未关闭，本轮未执行 Git 写操作。
@@ -18,9 +20,7 @@
 
 - V59 (2026-08-05): 对抗性复核发现旧重链任务在 CAS 失败后的旧产物清理未经过 `relinkMu`，可能与新重链的引用计数/数据库更新交叉；新增锁内清理封装与回归，定向 20 轮、API 全量、Go 全量和 `go vet` 均通过。CodeGraph 更新为 `196/3360/8152` 且 index up to date；外部 NAS/设备/可信 HTTPS/真机性能边界不变，未执行 Git 写操作。
 
-- V58 (2026-08-05): 对当前未提交 WIP 做独立回归：导入受控句柄/异步完整 hash、staging 跨进程锁与启动清理、配额预留、关停队列和导出快照定向回归均通过；Go 全量 `-p 1`、`go vet`、前端 43/892、`tsc -b`、Vite 构建和 CodeGraph `196/3358/8301` 均通过。当前源码 APK 用 JDK 21+本机 SDK+已有 Gradle 缓存构建成功，5554 安装/冷启动到登录与后端地址设置页；race 构建因本机 `cgo.exe exit status 2` 未取得结论。真实 HTTPS、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网、真机性能和 clean checkout 仍 BLOCKED，未执行 Git 写操作。
-
-- V1-V57（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V58（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -37,7 +37,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V66（原始改动记录 V8）+ CHANGELOG `[v5.39]` V66 + AGENTS/CLAUDE V199 + L-11 设计 V10 + Android bootstrap V3 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V67（原始改动记录 V8）+ CHANGELOG `[v5.39]` V67 + AGENTS/CLAUDE V200 + L-11 设计 V10 + Android bootstrap V3 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | 本次审核 Git 写操作 | 0（用户未授权） |
 
@@ -2785,3 +2785,30 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 - 浏览器 smoke 契约 `npx.cmd vitest run web/scripts/browser-smoke-v539.test.mjs --pool=threads --maxWorkers=1`：`33/33` 通过；PowerShell AST `redroid_smoke_ps_parse=PASS`。
 - 5554 实际存在性探针：创建退出 `0`、删除前 `test ! -e` 退出 `1`、删除退出 `0`、删除后 `test ! -e` 退出 `0`；说明设备 shell 语义与 fail-closed 断言一致。本轮未设置密码，因此未运行登录 finally 的完整路径。
 - CodeGraph sync/status 为 `196 files / 3,363 nodes / 8,253 edges`，index up to date；本节只关闭 APK smoke 清理存在性 P2，不关闭真实 HTTPS/证书链、实体 Android/鸿蒙与物理触控、授权 NAS/SMB 阻塞取消、大文件性能、真实账号/合规素材、弱网、P-03/P-04/P-08 真机原始数据和 clean checkout。
+
+## 75. V67 SMB 验收 harness 本机可靠性收口（2026-08-05）
+
+本节只硬化 `scripts/smb-acceptance-v539.ps1` 验收 harness，不修改生产导入逻辑，不把当前可访问的小型 SMB 文件升级为真实 NAS/性能 PASS；按 RED → 最小实现 → GREEN 执行，未执行 Git 写操作。
+
+### 75.1 RED 与根因
+
+- SMB 源 `ffprobe.exe` 和受控服务 `go build` 直接调用，没有独立墙钟上限；外部命令挂起时无法保证 harness 最终进入清理与失败聚合。
+- 临时目录删除后只依赖 `Remove-Item` 返回，不复核路径是否仍存在；输出只有长文本 `evidence_boundary`，无法让自动化消费方逐项识别尚未执行的真实 NAS 门禁。
+- 先补 `scripts/smb-acceptance-v539.contract.ps1`：要求外部命令包装器、进程树终止、清理存在性复核、五项外部门禁 `NOT_RUN` 标记；旧脚本按预期 RED，缺失项全部命中。
+
+### 75.2 最小实现
+
+- 新增 `ExternalCommandTimeoutSeconds`（默认 300 秒，范围 1–3600）和 `Invoke-ExternalCommand`；使用可等待进程、异步收集 stdout/stderr、超时后 `Kill($true)` 并返回 `TimedOut=True/ExitCode=-1`，`ffprobe` 与 `go build` 均经该包装器执行。
+- 新增 `Assert-PathAbsent`；临时目录删除后立即复核，失败进入既有 `cleanupOk=False` 非零退出；`KeepArtifacts` 明确输出 `INTENTIONALLY_KEPT`。
+- finally 始终输出 `smb_cleanup_temp_root`、`smb_evidence_level` 和 import-read/stat/large-file/source-mutation/abnormal-lifecycle 五项 `NOT_RUN` 标记，明确正常 SMB 导入与真实外部门禁的边界。
+
+### 75.3 GREEN 证据与外部边界
+
+| 验证 | 结果 |
+|---|---|
+| `pwsh -NoProfile -File scripts/smb-acceptance-v539.contract.ps1` | `smb_acceptance_contract=PASS`；成功命令、1 秒超时树终止、清理存在性和非法参数 fail-fast 均通过 |
+| PowerShell AST | `smb_powerShell_parse=PASS` |
+| `-ExternalCommandTimeoutSeconds 0` | 退出码 `1`，范围校验先于 SMB 源处理生效 |
+| 当前 SMB 资源预检 | `\\192.168.192.24\smb\test_video.mp4` 可读、`2,122,580` bytes；本次运行环境未提供 `V539_SMB_TEST_PASSWORD`，未执行登录/导入现场链路 |
+
+本节只关闭 harness 的本机可靠性 P2。`P1-V539-IMPORT/PERF-1` 仍未闭合：授权真实 NAS/大文件下普通 Windows/SMB `ReadFile`/`Stat` 关闭取消、HTTP 202 排队延迟、基线完成前源变更和异常生命周期仍无现场原始证据。`P1-V539-EXT-1` 及 A–E 外部门禁仍为 `BLOCKED`，包括可信 HTTPS/证书链、实体 Android/鸿蒙与物理触控、真实账号/合规素材、弱网、P-03/P-04/P-08 真机性能和 clean checkout；不能将本机契约或小文件可读性写成完整交付 PASS。

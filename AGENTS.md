@@ -4,6 +4,8 @@
 
 修订历史:
 
+- V200 (2026-08-05): 按 RED→GREEN 收口 SMB 验收 harness 的本机可靠性 P2：新增外部命令墙钟超时与进程树终止、临时目录删除后的存在性复核，以及机器可读的外部门禁 `NOT_RUN` 标记；SMB 契约、超时行为、PowerShell AST 和非法参数 fail-fast 通过。授权 NAS 的阻塞 `ReadFile`/`Stat` 取消、大文件延迟、源变更和异常生命周期仍未现场验证，未升级为 PASS。
+
 - V199 (2026-08-05): 按 RED→GREEN 收口 APK smoke 脚本密码临时文件清理 P2：新增 `Assert-DevicePathAbsent`，`rm -f` 后通过设备端 `test ! -e` fail-closed 复核密码文件和输入脚本路径；浏览器契约 33/33、PowerShell AST 和 5554 实际创建/删除存在性探针均通过。未提供运行时密码，完整登录链路及真实设备性能仍未关闭。
 
 - V198 (2026-08-05): 按 RED→GREEN 收口 native HTTPS harness 的 P-03 采样边界 P2：新增中点安全窗口采样、固定高精度格式化后的 round-trip/严格单调与源时长边界校验，极短素材无法形成 100 个有效样本时 fail-closed；分位数改为与 `docs/perf/bench-midframe.go` 一致的线性插值。契约、PowerShell AST、2 秒/1e-12 秒行为回归和极短素材拒绝均通过；未提供运行时密码，native 完整链路及真实设备性能仍未关闭。
@@ -20,9 +22,7 @@
 
 - V192 (2026-08-05): 对抗性复核发现旧重链任务在 CAS 失败后的旧产物清理未经过 `relinkMu`，新增锁内清理封装与回归；定向 20 轮、API/Go 全量和 `go vet` 均通过。CodeGraph 更新为 `196/3360/8152` 且 index up to date；真实 NAS/设备/可信 HTTPS/真机性能边界不变，未执行 Git 写操作。
 
-- V191 (2026-08-05): 当前未提交 WIP 独立回归：导入受控句柄/异步完整 hash、staging 跨进程锁与启动清理、配额预留、导出快照和关停队列定向回归通过；Go 全量 `-p 1`、`go vet`、前端 43/892、`tsc -b`、Vite 构建和 CodeGraph `196/3358/8301` 均通过。当前源码 APK 用 JDK 21+本机 SDK+已有 Gradle 缓存构建成功，5554 安装/冷启动到登录与后端地址设置页；race 因本机 `cgo.exe exit status 2` 未取得结论。真实 HTTPS、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网、真机性能和 clean checkout 仍 BLOCKED，未执行 Git 写操作。
-
-- V1-V190（历史合并摘要）: 历史审核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V191（历史合并摘要）: 历史审核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 概述
 

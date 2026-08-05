@@ -9,6 +9,12 @@
 
 ## [v5.39]
 
+### V67 SMB 验收 harness 本机可靠性收口（2026-08-05）
+
+- 新增 `ExternalCommandTimeoutSeconds`（默认 300 秒）和 `Invoke-ExternalCommand`，SMB 源 `ffprobe` 与受控服务 `go build` 均有独立墙钟超时，超时树状终止并 fail-closed。
+- 临时目录删除后新增本机存在性复核；输出 `smb_cleanup_temp_root`、证据等级和外部门禁 `NOT_RUN` 机器可读标记，避免把正常小文件导入误报为真实 NAS/性能验收。
+- `scripts/smb-acceptance-v539.contract.ps1`：超时成功/失败行为、清理存在性和非法参数回归通过。授权 NAS 阻塞 `ReadFile`/`Stat` 取消、大文件延迟、源变更和异常生命周期仍需现场证据。
+
 ### V66 APK smoke 密码临时文件清理存在性复核（2026-08-05）
 
 - APK smoke 脚本删除设备端密码文件和输入脚本后新增 `adb shell test ! -e` fail-closed 复核；删除失败、残留或 ADB 超时继续进入统一清理失败证据。
