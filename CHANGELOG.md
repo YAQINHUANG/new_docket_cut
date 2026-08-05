@@ -9,6 +9,12 @@
 
 ## [v5.39]
 
+### V80 5554 原生回归与 release 未签名证据（2026-08-05）
+
+- 当前工作区 debug APK 在 5554 redroid 原生 HTTPS 回归 exit `0`：登录、相册上传、导入 `ready`、素材 UI、追加片段和导出通过；P-03 p50/p95/p99=`133/157/166ms`，P-08 480p=`705ms`，清理 10/10 全 True；APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。
+- `assembleRelease` exit `0` 仅生成 `app-release-unsigned.apk`（`6,728,561` bytes，SHA-256=`B379526AB4BC9FD87140C53B6E0B3B5B16F767F8856B457A55B3C2BDC7B30571`）；`apksigner verify --verbose --print-certs` exit `1`，缺少 `META-INF/MANIFEST.MF`。发布 keystore 仍需用户提供，未将 unsigned 包当作发布 APK。
+- 本机 E 盘剩余约 `10.32%`，受控 UI 出现“磁盘空间不足，请清理无效媒体文件”符合 P-06 低空间提示；系统不自动删除，需手动清理或转移。实体设备、可信 HTTPS、授权 NAS/弱网、真实账号素材、真机性能和 release 签名仍为外部阻断。
+
 ### V79 清洁检出与 Android debug 构建复现（2026-08-05）
 
 - 从 clean archive `HEAD=93222a3` 复现双 lockfile 安装：根目录 `npm ci` 与 `web/npm ci` 均 exit `0`；web lint、Vitest 43 文件/897 测试、Vite build 均 exit `0`。

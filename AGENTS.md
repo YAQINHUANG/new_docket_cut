@@ -4,6 +4,8 @@
 
 修订历史:
 
+- V213 (2026-08-05): 当前工作区 APK 在 5554 redroid 原生 HTTPS 回归 exit `0`：登录、相册上传、导入 `ready`、素材 UI、追加片段、导出通过，P-03 `133/157/166ms`、P-08 `705ms`，清理 10/10 全 True；APK SHA-256 仍为 `D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。`assembleRelease` exit `0` 但仅生成 `app-release-unsigned.apk`，`apksigner` exit `1`（缺少 `META-INF/MANIFEST.MF`），发布 keystore 仍是外部阻断。当前 E 盘剩余约 `10.32%`，P-06 “磁盘空间不足”提示符合设计；禁止自动删除，需用户手动清理或转移。
+
 - V212 (2026-08-05): 清洁归档检出基线 `93222a3` 已复现：根目录 `npm ci`、`web/npm ci` 在线安装均 exit `0`；web lint、43 文件/897 测试、Vite build 均 exit `0`；`bootstrap-android-v539.ps1` exit `0`；`android/gradlew.bat assembleDebug --no-daemon --rerun-tasks` exit `0`（217 个 actionable tasks），清洁检出 debug APK 为 `8,344,137` bytes、SHA-256=`A3737D02D2785B8C996DE2FA8B3AE00372F61E374AC786285D80EB762072FCB3`。根/web `npm audit --omit=dev` 均为 0 漏洞；完整 web audit 的 4 个间接开发依赖漏洞（brace-expansion、postcss、tar、undici）不升级为运行时阻断，发布签名与真实外环仍未闭合。双 lockfile 必须分别安装，外部实体设备、可信 HTTPS、NAS/弱网、真机性能和 release 签名边界继续保持 BLOCKED。
 
 - V211 (2026-08-05): 当前状态复核：Go 全量短测试、go vet、staticcheck、前端 lint/43 文件 897 测试、tsc、Vite build、native media/SMB 契约、PowerShell AST 和 Markdownlint 346/0 全部通过；CodeGraph `196/3372/8195` 且 index up to date。源码确认单文件/批量/上传完整 ContentHash 在 HTTP 202 后异步执行，redroid smoke 的设备侧密码文件、BaseUrl/HealthUrl 派生、topActivity 失败聚合、ExternalStorageDirs 过滤、staging 启动扫描和配额预留均已有回归；未新增内部 P0/P1。授权真实 Windows/SMB/NAS 的阻塞取消、大文件延迟、源变更/异常生命周期，以及可信 HTTPS、实体设备/鸿蒙、真实账号素材、弱网、真机性能和 clean checkout/release 签名仍为外部边界，不得用替代证据关闭。
@@ -22,9 +24,7 @@
 
 - V204 (2026-08-05): 按 RED→GREEN 清理静态门禁暴露的 4 个无调用生产入口（旧导入包装、关键帧旧插值包装、Store 旧恢复包装）及 5 个测试侧告警；`go test -p 1 -tags test ./... -short`、`go vet -tags test ./...`、`staticcheck -tags test ./...` 均通过。CodeGraph `196/3371/8560` 且 index up to date；本轮仅保留未提交 WIP，真实 SMB/NAS、可信 HTTPS、实体设备、账号素材、弱网和真机性能边界仍未关闭。
 
-- V203 (2026-08-05): 按 RED→GREEN 收口 staging/export 共享复制辅助函数的异常句柄泄漏：目标写入失败、短写、取消或读取错误返回时关闭源句柄，成功读完仍保留调用方所有权；新增写失败回归。API 定向回归、Go 全量短测试和 go vet 通过；CodeGraph `196/3377/8247` 且 index up to date。真实 SMB/NAS 阻塞 ReadFile/Stat 取消、性能和外部验收边界仍未关闭。
-
-- V1-V202（历史合并摘要）: 历史审核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V203（历史合并摘要）: 历史审核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 概述
 

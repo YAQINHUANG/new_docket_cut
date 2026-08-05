@@ -2,6 +2,8 @@
 
 修订历史:
 
+- V80 (2026-08-05): 当前工作区 debug APK 在 5554 redroid 原生 HTTPS 回归 exit `0`：登录、相册上传、导入 `ready`、素材 UI、追加片段和导出通过；P-03 `133/157/166ms`、P-08 `705ms`、清理 10/10 全 True。`assembleRelease` exit `0` 但仅生成 unsigned APK，`apksigner` exit `1`；本机 E 盘剩余约 `10.32%`，P-06 低空间提示符合设计，禁止自动删除。发布 keystore、实体设备、可信 HTTPS、NAS/弱网和真机性能仍为外部 BLOCKED。
+
 - V79 (2026-08-05): 清洁归档检出 `HEAD=93222a3` 已复现双 lockfile 安装、web lint/43 文件 897 测试/Vite build、Android bootstrap 和 Gradle debug 构建；清洁 APK 为 `8,344,137` bytes、SHA-256=`A3737D02D2785B8C996DE2FA8B3AE00372F61E374AC786285D80EB762072FCB3`。根/web `npm audit --omit=dev` 均为 0，完整 web audit 的 4 个间接开发依赖漏洞单独登记；release 签名及真实 Android/鸿蒙、可信 HTTPS、NAS/弱网/真机性能仍为外部 BLOCKED。
 
 - V78 (2026-08-05): 当前状态按代码质量审核重新复核：Go 全量短测试、go vet、staticcheck、前端 lint/43 文件 897 测试、tsc、Vite build、native media/SMB 契约、PowerShell AST 和 Markdownlint 346/0 全部通过；CodeGraph `196/3372/8195` 且 index up to date。当前源码确认单文件/批量/上传完整 ContentHash 在 HTTP 202 后异步执行，redroid smoke 的密码文件、BaseUrl/HealthUrl、topActivity、外部目录过滤、staging 启动扫描和配额预留均已有回归；未新增内部 P0/P1。真实 Windows/SMB/NAS 取消与大文件边界、可信 HTTPS、实体设备/账号素材/弱网/真机性能和 clean checkout/release 签名仍为外部边界。
@@ -20,9 +22,7 @@
 
 - V69 (2026-08-05): 按 RED→GREEN 收口媒体探测的不可取消二次 `os.Stat`：文件大小改从同一次 ffprobe `format.size` 解析，避免 Windows/SMB/NAS 源在 ffprobe 完成后再次进入无 context 的 Stat；补充缺失路径行为回归。媒体/导入定向回归、CodeGraph `196/3371/8265` 通过；真实 NAS 取消与性能边界仍未现场验证，开发阶段未执行 Git 写操作，后经用户授权按 allowlist 提交。
 
-- V68 (2026-08-05): 按 RED→GREEN 收口原生相册响应大小门禁：无 `Content-Length` 时改用 `ReadableStream` 分块读取并在累计超过 500MB 时取消，旧 WebView 仅在已知安全长度下允许 `blob()` 回退；新增流式成功/超限回归。前端 43 文件/897 测试、`tsc -b`、Vite 构建和当前 APK 重建/5554 显式启动通过（SHA-256=`A76C514BBC93331E01AB63D3627D81EDA07AA19D3B23809FFF89AD4FAB620726`）。真实 HTTPS/实体设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
-
-- V1-V67（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V68（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -39,7 +39,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V79（原始改动记录 V8）+ CHANGELOG `[v5.39]` V79 + AGENTS/CLAUDE V212 + L-11 设计 V11 + Android bootstrap V3 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V80（原始改动记录 V8）+ CHANGELOG `[v5.39]` V80 + AGENTS/CLAUDE V213 + L-11 设计 V11 + Android bootstrap V3 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | 本次审核 Git 写操作 | 按用户授权执行本地 allowlist 提交，不推送 |
 
@@ -3070,3 +3070,30 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 - 当前工作区 APK 已在 `192.168.192.159:5554` redroid 安装并完成受控原生 HTTPS 登录、项目、相册、导入、素材 UI、追加片段和导出链路；当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，可继续做 5554 受控测试。
 - 清洁检出的 APK 只证明 debug 构建可重复，尚未安装到设备；应先核对包 hash/安装结果，再执行同一 harness。debug 包不等于 release 签名包。
 - 真实 Android/鸿蒙实体设备、物理触控、可信 HTTPS/CA、真实账号/合规素材、授权 NAS/SMB 大文件取消、弱网、真机 P-03/P-04/P-08 和 release 签名仍为 `BLOCKED`；当前阶段仍是 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。
+
+## 86. V80 当前 APK 回归与发布签名门禁复核（2026-08-05）
+
+### 86.1 5554 当前源码回归
+
+在提交 `1cc89d1` 后，使用正确的 Java 21 路径 `D:\\Dev\\microsoft-jdk-21.0.12\\jdk-21.0.12+8` 重新执行 `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554`，脚本 exit `0`：
+
+| 验证项 | 结果 |
+|---|---|
+| APK | 当前 debug APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，安装成功 |
+| 原生链路 | 登录、项目、Photo Picker、上传 `202`、源 hash、导入 `202`/`ready`、素材 UI、追加片段、导出通过 |
+| P-03 | 100 次中线帧采样 p50/p95/p99=`133/157/166ms` |
+| P-08 | 480p 导出 `705ms`，ffprobe=`h264 / 854×480 / 30fps / 2s` |
+| 清理 | `cleanup_ok=True`，10 项全 True |
+
+### 86.2 发布构建边界
+
+- `android/gradlew.bat assembleRelease --no-daemon --rerun-tasks` exit `0`，但产物为 `app-release-unsigned.apk`，大小 `6,728,561` bytes，SHA-256=`B379526AB4BC9FD87140C53B6E0B3B5B16F767F8856B457A55B3C2BDC7B30571`。
+- `apksigner verify --verbose --print-certs` 对该产物 exit `1`，错误为 `Missing META-INF/MANIFEST.MF`；`android/app/build.gradle` 没有用户 release keystore 配置。该证据关闭“release 可编译”子项，但确认“发布签名”仍是外部阻断，不能分发该 unsigned APK。
+
+### 86.3 磁盘告警边界
+
+- 当前 E 盘总容量 `419,430,395,904` bytes、剩余 `43,303,088,128` bytes，约 `10.32%`；D 盘剩余约 `22.38%`。
+- 受控 UI 出现“磁盘空间不足，请清理无效媒体文件”来自 `StatusToasts(storageLow)`，与 P-06 低空间提示一致；`disk_alert_threshold_gb=0` 只禁用专用 `DiskAlertBanner`，不关闭 `storageLow` 通用提示。
+- 不执行自动删除；需用户确认后手动清理或将 proxy/cache 转移到 HDD。该主机容量告警不是代码回归失败，但会继续影响本机大文件/性能测试。
+
+当前阶段仍为 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。剩余硬阻断为发布 keystore、可信生产 HTTPS/CA、实体 Android/鸿蒙与物理触控、授权 NAS/SMB 大文件取消、真实账号/合规素材、弱网和真机性能。

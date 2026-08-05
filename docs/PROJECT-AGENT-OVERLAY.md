@@ -2,6 +2,8 @@
 
 **修订历史:**
 
+- V34 (2026-08-05): 当前 5554 debug 原生 HTTPS 回归 exit `0`，P-03 `133/157/166ms`、P-08 `705ms`、清理 10/10 全 True；`assembleRelease` 只生成 unsigned APK，`apksigner` 未通过，发布 keystore 仍未提供。E 盘剩余约 `10.32%`，P-06 低空间提示为预期，禁止自动删除。
+
 - V33 (2026-08-05): 清洁归档检出 `HEAD=93222a3` 已复现双 lockfile 安装、web lint/43 文件 897 测试/build、Android bootstrap 和 Gradle debug 构建；清洁 APK SHA-256=`A3737D02D2785B8C996DE2FA8B3AE00372F61E374AC786285D80EB762072FCB3`。根/web 生产依赖 audit 均为 0，完整 web audit 的 4 个间接开发依赖漏洞单独登记；release 签名和真实外环仍为 BLOCKED。
 
 - V32 (2026-08-05): 当前软件门禁复核全绿：Go 全量短测试、vet/staticcheck、前端 lint/43 文件 897 测试、tsc/build、native media/SMB 契约、PowerShell AST、Markdownlint 346/0 和 CodeGraph `196/3372/8195` 通过；源码内部 P0/P1 清零，完整 ContentHash 已在 HTTP 202 后异步执行。真实 Windows/SMB/NAS 阻塞取消与大文件边界、可信 HTTPS、实体设备/鸿蒙、账号素材、弱网、真机性能和 clean checkout/release 签名仍保持外部 BLOCKED。
@@ -20,9 +22,7 @@
 
 - V25 (2026-08-05): 重新预检 5554/5556，ADB 新鲜状态为 5554 `offline`、5556 当前 `device not found`（历史曾为 `offline`），目标系统邻居缓存 `Incomplete` 且 Ping 失败；harness 在身份检查处 fail-fast，未取得设备资源，清理 10 项全 True 仅为零资源空清理，阶段继续 `BLOCKED_RUNTIME`。
 
-- V24 (2026-08-05): V55 收口 harness ffprobe P2（H.264 与 480/1080 高度 fail-closed）；5554 前置诊断为 ZeroTier 网卡目标系统邻居缓存不可达与 ADB 握手超时，恢复外部节点后才可重跑完整链路。
-
-- V5-V23 (2026-08-04—2026-08-05): 历史合并摘要：SMB/5554 redroid 验收准备、超时/绑定/清理/密码隔离、HTTPS-only 原生壳、项目/媒体/导出身份绑定、素材 UI、Photo Picker 上传和 Android cleartext=false 均按 RED→GREEN 收口；只形成替代证据，不升级为真实 NAS、可信 HTTPS、实体设备或真机性能 PASS。
+- V5-V24 (2026-08-04—2026-08-05): 历史合并摘要：SMB/5554 redroid 验收准备、超时/绑定/清理/密码隔离、HTTPS-only 原生壳、项目/媒体/导出身份绑定、素材 UI、Photo Picker 上传和 Android cleartext=false 均按 RED→GREEN 收口；只形成替代证据，不升级为真实 NAS、可信 HTTPS、实体设备或真机性能 PASS。
 
 > 通用流程见 [`docs/agent-workflow/PHASE-WORKFLOW.md`](agent-workflow/PHASE-WORKFLOW.md)。本文件只记录本项目差异；若与更具体的用户指令冲突，以用户指令为准。
 
@@ -33,7 +33,7 @@
 | 项目名 | new_docket_cut |
 | 产品 | 手机端远程视频编辑器 |
 | 技术栈 | Go/Gin + React/Vite/TypeScript + SQLite + FFmpeg + Capacitor |
-| 当前阶段 | V79：5554 当前源码短档与 60 秒 1080p 现实规格档均 GREEN，软件门禁和 clean checkout/debug 构建已复核；进入 `REDROID_SUBSTITUTE_GREEN`，外部真实设备、可信 HTTPS、NAS/大文件取消、弱网、真机性能和发布签名门禁仍未闭合 |
+| 当前阶段 | V80：5554 当前源码短档与 60 秒 1080p 现实规格档均 GREEN，debug/release 构建边界已复核；进入 `REDROID_SUBSTITUTE_GREEN`，外部真实设备、可信 HTTPS、NAS/大文件取消、弱网、真机性能和发布签名门禁仍未闭合 |
 
 ## 2. 真源文档
 
