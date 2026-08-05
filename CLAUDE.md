@@ -4,6 +4,8 @@
 
 修订历史:
 
+- V215 (2026-08-05): 以当前提交 `e29fb29` 重跑 `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554`，exit `0`；APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，登录/项目/Photo Picker/上传 `202`/导入 `ready`/素材 UI/导出均通过，P-03 `129/145/149ms`，P-08 `725ms`，清理 10/10 全 True。5554/5556 为 redroid，实体 Android 节点、可信 HTTPS/CA、NAS/SMB、鸿蒙、真实账号素材、弱网、真机性能和 release keystore 仍未闭合。
+
 - V214 (2026-08-05): 按安全加固流程修复 web clean lockfile 的 4 个间接开发依赖漏洞：`web/package.json` 增加 overrides（brace-expansion `5.0.9`、postcss `8.5.25`、tar `7.5.22`、undici `7.29.0`），锁文件同步更新并带完整 integrity；clean-style `web/npm ci --ignore-scripts`、完整 `npm audit`（0 high/0 moderate/0 critical）、`npm ls` 覆盖确认、lint、43 文件/897 测试、tsc 和 build 均 exit `0`。未改生产依赖或业务代码，外部设备、可信 HTTPS、NAS/弱网、真机性能和 release keystore 阻断不变。
 
 - V213 (2026-08-05): 当前工作区 APK 在 5554 redroid 原生 HTTPS 回归 exit `0`：登录、相册上传、导入 `ready`、素材 UI、追加片段、导出通过，P-03 `133/157/166ms`、P-08 `705ms`，清理 10/10 全 True；APK SHA-256 仍为 `D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。`assembleRelease` exit `0` 但仅生成 `app-release-unsigned.apk`，`apksigner` exit `1`（缺少 `META-INF/MANIFEST.MF`），发布 keystore 仍是外部阻断。当前 E 盘剩余约 `10.32%`，P-06 “磁盘空间不足”提示符合设计；禁止自动删除，需用户手动清理或转移。
@@ -22,9 +24,7 @@
 
 - V206 (2026-08-05): 提交 `38d5fa7` 收口静态门禁和前端 lint；当前 debug APK `F7F0CDEB27D554C3ECD19FDC3D509F52ADEC59B610CAF0157CF82846A4F2E245` 已在 `192.168.192.159:5554` 安装并启动，`MainActivity` 与登录/项目首屏 UI dump 可见；CodeGraph `196/3371/8278` 且 index up to date。工作区仅保留未跟踪 npm 缓存和 Markdownlint 原始日志，真实 SMB/NAS、可信 HTTPS、实体设备、账号素材、弱网和真机性能边界仍未关闭。
 
-- V205 (2026-08-05): 按 RED→GREEN 收口前端 lint 阻断：移除生产组件渲染阶段 ref 写入，新增 `useLatest` effect 同步；补齐 EditorPage/Timeline/Projects/App 的合法依赖与意图明确的 effect 例外；修复测试夹具类型、性能脚本和旧 smoke 脚本告警。前端 `43/897`、EditorPage 压力 `10/10`（每轮 119）、`tsc -b`、Vite 构建、`npm run lint` 全部通过；CodeGraph `196/3371/8278` 且 index up to date。Windows Go race 的 TSan 影子内存仍因 error 87 未进入测试，真实 SMB/NAS、可信 HTTPS、实体设备、账号素材、弱网和真机性能边界仍未关闭。
-
-- V1-V204（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V205（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 概述
 

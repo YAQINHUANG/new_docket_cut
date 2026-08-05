@@ -9,6 +9,12 @@
 
 ## [v5.39]
 
+### V82 当前提交后 5554 受控链路刷新（2026-08-05）
+
+- 在当前提交 `e29fb29` 后重跑 `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554`，exit `0`；当前 debug APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。
+- 设备侧登录、项目创建、Photo Picker、上传 `202`、导入 `ready`、素材 UI、追加片段和导出均通过；P-03 `129/145/149ms`，P-08 480p 导出 `725ms`，ffprobe=`h264 / 854×480 / 30fps / 2s`，清理 10/10 全 True。
+- 证据等级保持 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`；5554/5556 是 redroid 容器，实体 Android/鸿蒙、可信 HTTPS/CA、授权 NAS/SMB、真实账号/素材、弱网、真机性能和 release keystore 仍为外部阻断。
+
 ### V81 web clean lockfile 供应链漏洞收口（2026-08-05）
 
 - 按安全加固流程为 `brace-expansion`、`postcss`、`tar`、`undici` 四个间接开发/构建依赖增加最小范围 `overrides`，版本分别固定到 `5.0.9`、`8.5.25`、`7.5.22`、`7.29.0`，同步更新 `web/package-lock.json` 的 integrity。

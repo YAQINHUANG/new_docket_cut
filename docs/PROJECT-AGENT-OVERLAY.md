@@ -2,6 +2,8 @@
 
 **修订历史:**
 
+- V36 (2026-08-05): 当前提交 `e29fb29` 后重跑 5554 原生 HTTPS 受控链路 exit `0`；登录、项目、Photo Picker、上传 `202`、导入 `ready`、素材 UI、导出通过，P-03 `129/145/149ms`、P-08 `725ms`、清理 10/10 全 True。证据仍为 redroid 替代，不关闭实体设备、可信 HTTPS/CA、NAS/SMB、鸿蒙、弱网、真机性能和发布签名门禁。
+
 - V35 (2026-08-05): 按安全加固流程收口 web clean lockfile 的 4 个间接开发依赖漏洞，新增四项最小范围 overrides 并同步 integrity；clean `npm ci`、完整 `npm audit`（各严重级别均为 0）、`npm ls` 覆盖确认、lint、43 文件/897 测试、tsc、build 均 exit `0`。未改生产代码；发布 keystore、实体设备、可信 HTTPS、NAS/弱网、真实账号素材和真机性能仍 BLOCKED。
 
 - V34 (2026-08-05): 当前 5554 debug 原生 HTTPS 回归 exit `0`，P-03 `133/157/166ms`、P-08 `705ms`、清理 10/10 全 True；`assembleRelease` 只生成 unsigned APK，`apksigner` 未通过，发布 keystore 仍未提供。E 盘剩余约 `10.32%`，P-06 低空间提示为预期，禁止自动删除。
@@ -20,9 +22,7 @@
 
 - V27 (2026-08-05): 当前提交 `38d5fa7` 已收口静态门禁和前端 lint；debug APK SHA-256=`F7F0CDEB27D554C3ECD19FDC3D509F52ADEC59B610CAF0157CF82846A4F2E245`，在 `192.168.192.159:5554` 安装、`MainActivity` 冷启动和登录/项目首屏 UI dump 通过；CodeGraph `196/3371/8278` 已同步。证据仍为 `REDROID_SUBSTITUTE_GREEN`，真实可信 HTTPS、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网和真机性能未闭合。
 
-- V26 (2026-08-05): 5554 redroid 恢复在线后，当前源码短档与现实规格档均完整 GREEN；`BLOCKED_RUNTIME` 已清除并进入 `REDROID_SUBSTITUTE_GREEN`，但真实可信 HTTPS、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网和真机性能仍未闭合。
-
-- V5-V25 (2026-08-04—2026-08-05): 历史合并摘要：SMB/5554 redroid 验收准备、超时/绑定/清理/密码隔离、HTTPS-only 原生壳、项目/媒体/导出身份绑定、素材 UI、Photo Picker 上传和 Android cleartext=false 均按 RED→GREEN 收口；只形成替代证据，不升级为真实 NAS、可信 HTTPS、实体设备或真机性能 PASS。
+- V5-V26 (2026-08-04—2026-08-05): 历史合并摘要：SMB/5554 redroid 验收准备、超时/绑定/清理/密码隔离、HTTPS-only 原生壳、项目/媒体/导出身份绑定、素材 UI、Photo Picker 上传和 Android cleartext=false 均按 RED→GREEN 收口；只形成替代证据，不升级为真实 NAS、可信 HTTPS、实体设备或真机性能 PASS。
 
 > 通用流程见 [`docs/agent-workflow/PHASE-WORKFLOW.md`](agent-workflow/PHASE-WORKFLOW.md)。本文件只记录本项目差异；若与更具体的用户指令冲突，以用户指令为准。
 
@@ -33,7 +33,7 @@
 | 项目名 | new_docket_cut |
 | 产品 | 手机端远程视频编辑器 |
 | 技术栈 | Go/Gin + React/Vite/TypeScript + SQLite + FFmpeg + Capacitor |
-| 当前阶段 | V81：web clean lockfile 供应链审计已 GREEN；5554 当前源码短档与 60 秒 1080p 现实规格档均 GREEN，debug/release 构建边界已复核；进入 `REDROID_SUBSTITUTE_GREEN`，外部真实设备、可信 HTTPS、NAS/大文件取消、弱网、真机性能和发布签名门禁仍未闭合 |
+| 当前阶段 | V82：web clean lockfile 供应链审计已 GREEN；当前提交后的 5554 原生 HTTPS 短档复跑 GREEN，进入 `REDROID_SUBSTITUTE_GREEN`，外部真实设备、可信 HTTPS、NAS/大文件取消、弱网、真机性能和发布签名门禁仍未闭合 |
 
 ## 2. 真源文档
 

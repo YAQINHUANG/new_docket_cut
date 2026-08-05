@@ -2,6 +2,8 @@
 
 修订历史:
 
+- V82 (2026-08-05): 在当前提交 `e29fb29` 后重跑 5554 原生 HTTPS 受控链路 exit `0`：登录、项目、Photo Picker、上传 `202`、导入 `ready`、素材 UI、追加片段、导出通过；P-03 `129/145/149ms`、P-08 480p `725ms`、清理 10/10 全 True。证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，实体 Android/鸿蒙、可信 HTTPS/CA、授权 NAS/SMB、真实账号/素材、弱网、真机性能和 release keystore 仍为外部 BLOCKED。
+
 - V81 (2026-08-05): 按安全加固流程修复 web clean lockfile 的 4 个间接开发依赖漏洞：`web/package.json` 增加 overrides（brace-expansion `5.0.9`、postcss `8.5.25`、tar `7.5.22`、undici `7.29.0`），锁文件同步更新并带完整 integrity；clean-style `web/npm ci --ignore-scripts`、完整 `npm audit`（各严重级别均为 0）、`npm ls` 覆盖确认、lint、43 文件/897 测试、tsc 和 build 均 exit `0`。未改生产依赖或业务代码，发布 keystore、实体设备、可信 HTTPS、NAS/弱网、真实账号素材和真机性能仍为外部 BLOCKED。
 
 - V80 (2026-08-05): 当前工作区 debug APK 在 5554 redroid 原生 HTTPS 回归 exit `0`：登录、相册上传、导入 `ready`、素材 UI、追加片段和导出通过；P-03 `133/157/166ms`、P-08 `705ms`、清理 10/10 全 True。`assembleRelease` exit `0` 但仅生成 unsigned APK，`apksigner` exit `1`；本机 E 盘剩余约 `10.32%`，P-06 低空间提示符合设计，禁止自动删除。发布 keystore、实体设备、可信 HTTPS、NAS/弱网和真机性能仍为外部 BLOCKED。
@@ -20,9 +22,7 @@
 
 - V72 (2026-08-05): 提交 `38d5fa7` 收口静态门禁和前端 lint；当前 debug APK `F7F0CDEB27D554C3ECD19FDC3D509F52ADEC59B610CAF0157CF82846A4F2E245` 已在 `192.168.192.159:5554` 安装并启动，`MainActivity` 与登录/项目首屏 UI dump 可见；CodeGraph `196/3371/8278` 且 index up to date。真实 SMB/NAS、可信 HTTPS、实体设备、账号素材、弱网和真机性能边界仍未关闭。
 
-- V70 (2026-08-05): 按 RED→GREEN 收口 staging/export 共享复制辅助函数的异常句柄泄漏：目标写入失败、短写、取消或读取错误返回时关闭源句柄，成功读完仍保留调用方所有权；新增写失败回归。API 定向回归、Go 全量短测试、go vet 和 CodeGraph `196/3377/8247` 通过；真实 SMB/NAS 取消与性能边界仍未现场验证，本轮未执行 Git 写操作。
-
-- V1-V69（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V70（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -39,7 +39,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V81（原始改动记录 V8）+ CHANGELOG `[v5.39]` V81 + AGENTS/CLAUDE V214 + L-11 设计 V11 + Android bootstrap V3 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V82（原始改动记录 V8）+ CHANGELOG `[v5.39]` V82 + AGENTS/CLAUDE V215 + L-11 设计 V11 + Android bootstrap V3 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | 本次审核 Git 写操作 | 按用户授权执行本地 allowlist 提交，不推送 |
 
@@ -3127,5 +3127,33 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 ### 87.3 边界与当前阶段
 
 本轮关闭的是 web 开发/构建依赖审计项，不增加 APK 功能验收结论。当前 debug APK 仍可在已上线的 `192.168.192.159:5554` redroid 上执行受控测试；发布构建仍只有 unsigned APK，缺少用户 release keystore。实体 Android/鸿蒙与物理触控、可信 HTTPS/CA、授权 NAS/SMB 大文件取消、真实账号/合规素材、弱网、真机性能和低磁盘主机环境仍未闭合。
+
+当前阶段保持 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。
+
+## 88. V82 当前提交后 5554 受控链路刷新（2026-08-05）
+
+### 88.1 当前源码 GREEN 证据
+
+在当前提交 `e29fb29` 后，以 Java 21 `D:\\Dev\\microsoft-jdk-21.0.12\\jdk-21.0.12+8` 和 Android SDK `D:\\Dev\\Android\\sdk` 执行：
+
+```powershell
+pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554
+```
+
+脚本 exit `0`，当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。新鲜证据如下：
+
+| 验证项 | 当前结果 |
+|---|---|
+| 设备 | `redroid` / `redroid_x86_64-userdebug`，ADB root；不是实体 Android。 |
+| 原生登录 | 表单定位、设备侧临时密码注入/删除、登录后项目页通过；密码字段输出已脱敏。 |
+| 项目与相册 | 项目创建、Photo Picker 可见/选择、gallery 上传 HTTP `202`、source `ready`、完整 hash 匹配通过。 |
+| 素材 UI | 素材 Tab、`v539-controlled.mp4`、H.264/320×180/30fps/2s 元数据和追加片段可见。 |
+| P-03 | 100 个有效中线帧样本，线性插值 p50/p95/p99=`129/145/149ms`。 |
+| P-08 | 480p 导出 HTTP `202`，状态 `done`，耗时 `725ms`；ffprobe=`h264 / 854×480 / 30fps / 2s`。 |
+| 清理 | `cleanup_ok=True`，10 项全 True。 |
+
+### 88.2 阻断边界未改变
+
+本轮只刷新当前提交后的受控替代运行证据，没有新增生产代码，也不把 redroid 升级为实体 Android/鸿蒙或真机性能 PASS。当前仍缺：实体 Android/鸿蒙和物理触控、可信 HTTPS/CA、授权 NAS/SMB 大文件取消与异常生命周期、真实账号/合规素材、弱网、真机 P-03/P-04/P-08、release keystore，以及低磁盘主机环境下的真实性能数据。
 
 当前阶段保持 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。
