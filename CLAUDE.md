@@ -4,6 +4,8 @@
 
 修订历史:
 
+- V201 (2026-08-05): 按 RED→GREEN 收口原生相册响应大小门禁：无 `Content-Length` 时改用 `ReadableStream` 分块读取并在累计超过 500MB 时取消，旧 WebView 仅在已知安全长度下允许 `blob()` 回退；新增流式成功/超限回归。前端 43 文件/897 测试、`tsc -b`、Vite 构建和当前 APK 重建/5554 显式启动通过（SHA-256=`A76C514BBC93331E01AB63D3627D81EDA07AA19D3B23809FFF89AD4FAB620726`）；真实 HTTPS/实体设备/NAS/账号素材/弱网/真机性能边界仍未关闭。
+
 - V200 (2026-08-05): 按 RED→GREEN 收口 SMB 验收 harness 的本机可靠性 P2：新增外部命令墙钟超时与进程树终止、临时目录删除后的存在性复核，以及机器可读的外部门禁 `NOT_RUN` 标记；SMB 契约、超时行为、PowerShell AST 和非法参数 fail-fast 通过。授权 NAS 的阻塞 `ReadFile`/`Stat` 取消、大文件延迟、源变更和异常生命周期仍未现场验证，未升级为 PASS。
 
 - V199 (2026-08-05): 按 RED→GREEN 收口 APK smoke 脚本密码临时文件清理 P2：新增 `Assert-DevicePathAbsent`，`rm -f` 后通过设备端 `test ! -e` fail-closed 复核密码文件和输入脚本路径；浏览器契约 33/33、PowerShell AST 和 5554 实际创建/删除存在性探针均通过。未提供运行时密码，完整登录链路及真实设备性能仍未关闭。
@@ -20,9 +22,7 @@
 
 - V193 (2026-08-05): 重新启用 cgo 工具链路径后，全仓库 `go test -p 1 -tags test -race ./... -short` 通过；race 暴露并修复导出状态快照与重试更新竞争、AI 异步日志测试缓冲竞争，定向 race 5 轮、API race 全量和全仓库 race 均通过。CodeGraph 更新为 `196/3363/8253` 且 index up to date；真实 NAS/设备/可信 HTTPS/真机性能边界不变，未执行 Git 写操作。
 
-- V192 (2026-08-05): 对抗性复核发现旧重链任务在 CAS 失败后的旧产物清理未经过 `relinkMu`，新增锁内清理封装与回归；定向 20 轮、API/Go 全量和 `go vet` 均通过。CodeGraph 更新为 `196/3360/8152` 且 index up to date；真实 NAS/设备/可信 HTTPS/真机性能边界不变，未执行 Git 写操作。
-
-- V1-V191（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V192（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 概述
 

@@ -166,6 +166,7 @@ describe('native.ts helper（v1.6 L-11）', () => {
     });
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
       ok: true,
+      headers: new Headers({ 'content-length': String(mockBlob.size) }),
       blob: () => Promise.resolve(mockBlob),
     } as Response);
     const result = await pickVideoFromGallery();
@@ -205,6 +206,120 @@ describe('native.ts helper（v1.6 L-11）', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: false } as Response);
     const result = await pickVideoFromGallery();
     expect(result).toBeNull();
+  });
+
+  it('相册取消异常不显示错误提示', async () => {
+    mockState.isNative = true;
+    mockState.cameraChoose.mockRejectedValue(Object.assign(new Error('cancelled'), { name: 'UserCanceledException' }));
+    const onError = vi.fn();
+    await expect(pickVideoFromGallery(onError)).resolves.toBeNull();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('Capacitor 相册取消错误码不显示错误提示', async () => {
+    mockState.isNative = true;
+    mockState.cameraChoose.mockRejectedValue({ code: 'OS-PLUG-CAMR-0020', message: 'cancelled' });
+    const onError = vi.fn();
+    await expect(pickVideoFromGallery(onError)).resolves.toBeNull();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('相册 webPath 拒绝任意远程 HTTP 并通知用户', async () => {
+    mockState.isNative = true;
+    mockState.cameraChoose.mockResolvedValue({
+      results: [{ webPath: 'http://attacker.example/video.mp4' }],
+    });
+    const onError = vi.fn();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    await expect(pickVideoFromGallery(onError)).resolves.toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledWith('相册视频地址不受信任，无法读取。');
+  });
+
+  it('相册 fetch 超时会中止请求并通知用户', async () => {
+    mockState.isNative = true;
+    mockState.cameraChoose.mockResolvedValue({
+      results: [{ webPath: 'https://capacitor.test/video.mp4' }],
+    });
+    vi.useFakeTimers();
+    const onError = vi.fn();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+      }),
+    );
+    const pending = pickVideoFromGallery(onError);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await expect(pending).resolves.toBeNull();
+    expect(fetchSpy).toHaveBeenCalledWith('https://capacitor.test/video.mp4', expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(onError).toHaveBeenCalledWith('读取相册视频超时，请重试。');
+    vi.useRealTimers();
+  });
+
+  it('相册响应超过客户端上限时拒绝并通知用户', async () => {
+    mockState.isNative = true;
+    mockState.cameraChoose.mockResolvedValue({
+      results: [{ webPath: 'https://capacitor.test/video.mp4' }],
+    });
+    const onError = vi.fn();
+    const tooLarge = new Blob(['x'], { type: 'video/mp4' });
+    Object.defineProperty(tooLarge, 'size', { value: 500 * 1024 * 1024 + 1 });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      headers: new Headers({ 'content-length': String(500 * 1024 * 1024 + 1) }),
+      blob: () => Promise.resolve(tooLarge),
+    } as Response);
+    await expect(pickVideoFromGallery(onError)).resolves.toBeNull();
+    expect(onError).toHaveBeenCalledWith('相册视频超过 500MB 上限，无法上传。');
+  });
+
+  it('无 Content-Length 时使用响应流，避免先把完整视频读入内存', async () => {
+    mockState.isNative = true;
+    mockState.cameraChoose.mockResolvedValue({
+      results: [{ webPath: 'https://capacitor.test/video.mp4' }],
+    });
+    const read = vi.fn()
+      .mockResolvedValueOnce({ value: new TextEncoder().encode('stream-video'), done: false })
+      .mockResolvedValueOnce({ value: undefined, done: true });
+    const blobFallback = vi.fn().mockRejectedValue(new Error('blob fallback must not be used'));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      headers: new Headers(),
+      body: { getReader: () => ({ read, cancel: vi.fn() }) },
+      blob: blobFallback,
+    } as unknown as Response);
+
+    const result = await pickVideoFromGallery();
+
+    expect(result).toBeInstanceOf(Blob);
+    expect(await result?.text()).toBe('stream-video');
+    expect(blobFallback).not.toHaveBeenCalled();
+  });
+
+  it('无 Content-Length 且响应流超限时立即取消，不调用 blob', async () => {
+    mockState.isNative = true;
+    mockState.cameraChoose.mockResolvedValue({
+      results: [{ webPath: 'https://capacitor.test/video.mp4' }],
+    });
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    const read = vi.fn().mockResolvedValue({
+      value: { byteLength: 500 * 1024 * 1024 + 1 },
+      done: false,
+    });
+    const blobFallback = vi.fn().mockResolvedValue(new Blob(['small'], { type: 'video/mp4' }));
+    const onError = vi.fn();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      headers: new Headers(),
+      body: { getReader: () => ({ read, cancel }) },
+      blob: blobFallback,
+    } as unknown as Response);
+
+    await expect(pickVideoFromGallery(onError)).resolves.toBeNull();
+
+    expect(cancel).toHaveBeenCalled();
+    expect(blobFallback).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledWith('相册视频超过 500MB 上限，无法上传。');
   });
 
   // 13. 原生环境 getNativePref 读取 Preferences

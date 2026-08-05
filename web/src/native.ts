@@ -47,9 +47,92 @@ export async function hapticLight(): Promise<void> {
 // 完整 try/catch 覆盖：用户取消（UserCanceledException）/ 权限拒绝 / fetch 失败（P-3.2）
 // 注意：Capacitor 8.1+ Camera API 用 chooseFromGallery（getPhoto/pickImages 已废弃，无 pickVideo）
 // 安全：错误日志仅记录错误类型，不打印完整错误对象避免泄露 webPath/权限名到 logcat（审核 P1-3）
-// P2-SEC-3: webPath 协议白名单校验，防止恶意 schema 注入
-const ALLOWED_WEBPATH_SCHEMES = ['https:', 'http:', 'capacitor:', 'blob:'];
-export async function pickVideoFromGallery(): Promise<Blob | null> {
+// P2-SEC-3: webPath 协议白名单校验，防止恶意 schema 注入。
+// Android 的 webPath 来自 bridge.localUrl（当前为 https://localhost），
+// 仅为兼容旧壳保留 loopback HTTP，禁止任意远程 HTTP。
+const ALLOWED_WEBPATH_SCHEMES = ['https:', 'capacitor:', 'blob:'];
+const LOOPBACK_HTTP_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+const PICK_VIDEO_FETCH_TIMEOUT_MS = 30_000;
+const MAX_PICK_VIDEO_BYTES = 500 * 1024 * 1024;
+const GALLERY_CANCEL_ERROR_CODES = new Set(['OS-PLUG-CAMR-0020']);
+type GalleryPickErrorHandler = (message: string) => void;
+
+class GallerySizeLimitError extends Error {
+  constructor() {
+    super('gallery video exceeds client size limit');
+    this.name = 'GallerySizeLimitError';
+  }
+}
+
+function reportGalleryError(onError: GalleryPickErrorHandler | undefined, message: string): void {
+  onError?.(message);
+}
+
+function isAllowedGalleryUrl(rawPath: string): boolean {
+  try {
+    const url = new URL(rawPath);
+    if (ALLOWED_WEBPATH_SCHEMES.includes(url.protocol)) return true;
+    return url.protocol === 'http:' && LOOPBACK_HTTP_HOSTS.has(url.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function getGalleryErrorCode(error: unknown): string | null {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return null;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' ? code : null;
+}
+
+async function readGalleryResponse(res: Response): Promise<Blob> {
+  const contentLength = Number(res.headers?.get('content-length') ?? '');
+  if (Number.isFinite(contentLength) && contentLength > MAX_PICK_VIDEO_BYTES) {
+    throw new GallerySizeLimitError();
+  }
+
+  const reader = res.body?.getReader();
+  if (reader) {
+    const chunks: ArrayBuffer[] = [];
+    let total = 0;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > MAX_PICK_VIDEO_BYTES) {
+        try {
+          await reader.cancel();
+        } catch {
+          // 取消失败不覆盖超限结果，调用方仍需拒绝上传。
+        }
+        throw new GallerySizeLimitError();
+      }
+      // 复制到独立 ArrayBuffer，兼容 TypeScript 对 SharedArrayBuffer 的 BlobPart 类型约束。
+      const chunk = new ArrayBuffer(value.byteLength);
+      new Uint8Array(chunk).set(value);
+      chunks.push(chunk);
+    }
+    const contentType = res.headers?.get('content-type') ?? '';
+    const blob = new Blob(chunks, contentType ? { type: contentType } : undefined);
+    if (blob.size > MAX_PICK_VIDEO_BYTES) {
+      throw new GallerySizeLimitError();
+    }
+    return blob;
+  }
+
+  // 旧 WebView 若没有可读流，只在 Content-Length 已证明安全时才允许 blob；
+  // 未知长度 fail-closed，避免回退到一次性读取任意大的响应。
+  if (!Number.isFinite(contentLength) || contentLength < 0) {
+    throw new Error('gallery response size cannot be verified');
+  }
+  const blob = await res.blob();
+  if (blob.size > MAX_PICK_VIDEO_BYTES) {
+    throw new GallerySizeLimitError();
+  }
+  return blob;
+}
+
+export async function pickVideoFromGallery(onError?: GalleryPickErrorHandler): Promise<Blob | null> {
   if (!isNativePlatform()) {
     return null; // 浏览器降级：调用方降级到 <input type="file">
   }
@@ -61,26 +144,55 @@ export async function pickVideoFromGallery(): Promise<Blob | null> {
       allowMultipleSelection: false,
     });
     const video = result.results?.[0];
-    if (!video?.webPath) return null;
-    // P2-SEC-3: 协议白名单校验，仅允许已知安全的 scheme
-    try {
-      const url = new URL(video.webPath);
-      if (!ALLOWED_WEBPATH_SCHEMES.includes(url.protocol)) {
-        console.warn('pickVideoFromGallery: invalid scheme', url.protocol);
-        return null;
-      }
-    } catch {
-      console.warn('pickVideoFromGallery: invalid webPath format');
+    if (!video) return null; // 用户取消选择
+    if (!video.webPath) {
+      reportGalleryError(onError, '无法读取所选相册视频。');
       return null;
     }
-    const res = await fetch(video.webPath);
-    if (!res.ok) return null;
-    return await res.blob();
+    // P2-SEC-3: 协议白名单校验，仅允许已知安全的 scheme
+    if (!isAllowedGalleryUrl(video.webPath)) {
+      console.warn('pickVideoFromGallery: invalid webPath format');
+      reportGalleryError(onError, '相册视频地址不受信任，无法读取。');
+      return null;
+    }
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), PICK_VIDEO_FETCH_TIMEOUT_MS);
+    try {
+      const res = await fetch(video.webPath, { signal: controller.signal });
+      if (!res.ok) {
+        reportGalleryError(onError, '读取相册视频失败，请重试。');
+        return null;
+      }
+      let blob: Blob;
+      try {
+        blob = await readGalleryResponse(res);
+      } catch (error) {
+        if (error instanceof GallerySizeLimitError) {
+          reportGalleryError(onError, '相册视频超过 500MB 上限，无法上传。');
+          return null;
+        }
+        throw error;
+      }
+      if (blob.size > MAX_PICK_VIDEO_BYTES) {
+        reportGalleryError(onError, '相册视频超过 500MB 上限，无法上传。');
+        return null;
+      }
+      return blob;
+    } finally {
+      clearTimeout(timeoutId);
+    }
   } catch (e) {
-    // 用户取消/权限拒绝/网络失败统一返回 null，调用方降级处理
+    // 用户取消/权限拒绝/网络失败统一返回 null；可恢复错误通过 UI 回调提示
     // 仅记录错误类型，避免泄露 webPath/权限名到 logcat（审核 P1-3 脱敏）
     const errType = e instanceof Error ? e.name : typeof e;
     console.warn('pickVideoFromGallery failed:', errType);
+    const isGalleryCancelled = GALLERY_CANCEL_ERROR_CODES.has(getGalleryErrorCode(e) ?? '')
+      || (e instanceof Error && ['UserCanceledException', 'UserCancelledException', 'CanceledException', 'CancelledException'].includes(e.name));
+    if (e instanceof DOMException && e.name === 'AbortError') {
+      reportGalleryError(onError, '读取相册视频超时，请重试。');
+    } else if (!isGalleryCancelled) {
+      reportGalleryError(onError, '读取相册视频失败，请检查权限或网络后重试。');
+    }
     return null;
   }
 }

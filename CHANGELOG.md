@@ -9,6 +9,12 @@
 
 ## [v5.39]
 
+### V68 原生相册流式大小门禁收口（2026-08-05）
+
+- 修复无 `Content-Length` 的相册响应先执行 `res.blob()` 造成的内存峰值风险；现在优先使用 `ReadableStream` 分块累计，超过 500MB 立即取消并拒绝上传。
+- 旧 WebView 仅在 `Content-Length` 已证明不超过 500MB 时允许 `blob()` 回退，未知长度且无流式能力时 fail-closed。
+- 新增流式成功、超限取消和不调用 `blob()` 回归；前端全量 `43/897`、`tsc -b`、Vite 构建通过；当前 APK 重建并在 5554 显式启动成功（SHA-256=`A76C514BBC93331E01AB63D3627D81EDA07AA19D3B23809FFF89AD4FAB620726`）。真实设备、可信 HTTPS、NAS 大文件和真机性能边界不变。
+
 ### V67 SMB 验收 harness 本机可靠性收口（2026-08-05）
 
 - 新增 `ExternalCommandTimeoutSeconds`（默认 300 秒）和 `Invoke-ExternalCommand`，SMB 源 `ffprobe` 与受控服务 `go build` 均有独立墙钟超时，超时树状终止并 fail-closed。

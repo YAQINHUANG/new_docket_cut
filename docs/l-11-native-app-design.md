@@ -2,8 +2,9 @@
 
 **修订历史:**
 
-- V1 (2026-07-08): 补录原始 L-11 原生壳设计基线。
-- V2 (2026-08-05): 根据当前 `capacitor.config.json`、V40 原生 HTTPS-only 实现和 5554 受控验收结果，明确原生 App 仅支持 HTTPS；HTTP/`allowMixedContent` 方案降级为历史背景，不得用于当前构建或验收。
+- V11 (2026-08-05): 补齐相册响应无 `Content-Length` 时的 500MB 内存安全门禁：优先使用 `ReadableStream` 分块读取，累计超限立即取消；无流式能力的旧 WebView 仅在长度已知且安全时允许 `blob()` 回退，未知长度 fail-closed。真实设备与生产证书链仍待外环验收。
+
+- V1-V2 (2026-07-08—2026-08-05): 补录原始 L-11 原生壳设计基线，并根据当前 `capacitor.config.json`、V40 原生 HTTPS-only 实现和 5554 受控验收结果，明确原生 App 仅支持 HTTPS；HTTP/`allowMixedContent` 方案降级为历史背景，不得用于当前构建或验收。
 - V3 (2026-08-05): 同步当前 CORS/SameSite 实现：原生 HTTPS 使用 `SameSite=None; Secure`，PWA 同源默认保持 `Lax`；旧版“Lax 跨域硬阻塞”改为历史背景，避免与现行配置冲突。
 - V4 (2026-08-05): 同步 V41 harness 收口结果，原生 App 当前进入外环 5 实体设备、可信 HTTPS 和真实 NAS/性能验收准备，受控 redroid 仍仅为替代证据。
 - V5 (2026-08-05): 同步 V44 5554 受控媒体导入—导出闭环；临时 MP4、source `ready`、片段追加和导出 `done` 均通过，但媒体 API 驱动仍不等同于原生相册/物理触控，真实外部门禁继续保持未闭合。

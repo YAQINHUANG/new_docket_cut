@@ -2,6 +2,8 @@
 
 修订历史:
 
+- V68 (2026-08-05): 按 RED→GREEN 收口原生相册响应大小门禁：无 `Content-Length` 时改用 `ReadableStream` 分块读取并在累计超过 500MB 时取消，旧 WebView 仅在已知安全长度下允许 `blob()` 回退；新增流式成功/超限回归。前端 43 文件/897 测试、`tsc -b`、Vite 构建和当前 APK 重建/5554 显式启动通过（SHA-256=`A76C514BBC93331E01AB63D3627D81EDA07AA19D3B23809FFF89AD4FAB620726`）。真实 HTTPS/实体设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
+
 - V67 (2026-08-05): 按 RED→GREEN 收口 SMB 验收 harness 的本机可靠性 P2：新增外部命令墙钟超时与进程树终止、临时目录删除后的存在性复核，以及机器可读的外部门禁 `NOT_RUN` 标记；SMB 契约、超时行为、PowerShell AST 和非法参数 fail-fast 通过。授权 NAS 的阻塞 `ReadFile`/`Stat` 取消、大文件延迟、源变更和异常生命周期仍未现场验证，未升级为 PASS，本轮未执行 Git 写操作。
 
 - V66 (2026-08-05): 按 RED→GREEN 收口 APK smoke 脚本密码临时文件清理 P2：新增 `Assert-DevicePathAbsent`，`rm -f` 后通过设备端 `test ! -e` fail-closed 复核密码文件和输入脚本路径；浏览器契约 33/33、PowerShell AST 和 5554 实际创建/删除存在性探针均通过。未提供运行时密码，完整登录链路及真实设备性能仍未关闭，本轮未执行 Git 写操作。
@@ -18,9 +20,7 @@
 
 - V60 (2026-08-05): 补齐 MSYS2 cgo 工具链路径后，全仓库 `go test -p 1 -tags test -race ./... -short` 通过；race 暴露并修复导出状态快照与重试更新竞争、AI 异步日志测试缓冲竞争，定向 race 5 轮、API race 全量和全仓库 race 均通过。CodeGraph 更新为 `196/3363/8253` 且 index up to date；外部 NAS/设备/可信 HTTPS/真机性能边界不变，未执行 Git 写操作。
 
-- V59 (2026-08-05): 对抗性复核发现旧重链任务在 CAS 失败后的旧产物清理未经过 `relinkMu`，可能与新重链的引用计数/数据库更新交叉；新增锁内清理封装与回归，定向 20 轮、API 全量、Go 全量和 `go vet` 均通过。CodeGraph 更新为 `196/3360/8152` 且 index up to date；外部 NAS/设备/可信 HTTPS/真机性能边界不变，未执行 Git 写操作。
-
-- V1-V58（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V59（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -37,7 +37,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V67（原始改动记录 V8）+ CHANGELOG `[v5.39]` V67 + AGENTS/CLAUDE V200 + L-11 设计 V10 + Android bootstrap V3 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V68（原始改动记录 V8）+ CHANGELOG `[v5.39]` V68 + AGENTS/CLAUDE V201 + L-11 设计 V11 + Android bootstrap V3 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | 本次审核 Git 写操作 | 0（用户未授权） |
 
@@ -2812,3 +2812,29 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 | 当前 SMB 资源预检 | `\\192.168.192.24\smb\test_video.mp4` 可读、`2,122,580` bytes；本次运行环境未提供 `V539_SMB_TEST_PASSWORD`，未执行登录/导入现场链路 |
 
 本节只关闭 harness 的本机可靠性 P2。`P1-V539-IMPORT/PERF-1` 仍未闭合：授权真实 NAS/大文件下普通 Windows/SMB `ReadFile`/`Stat` 关闭取消、HTTP 202 排队延迟、基线完成前源变更和异常生命周期仍无现场原始证据。`P1-V539-EXT-1` 及 A–E 外部门禁仍为 `BLOCKED`，包括可信 HTTPS/证书链、实体 Android/鸿蒙与物理触控、真实账号/合规素材、弱网、P-03/P-04/P-08 真机性能和 clean checkout；不能将本机契约或小文件可读性写成完整交付 PASS。
+
+## 76. V68 原生相册流式大小门禁收口（2026-08-05）
+
+本节只收口原生相册客户端 500MB 内存安全门禁，不改变服务端 2GB 上传上限，不把 redroid 或前端单测升级为实体设备/大文件验收；按 RED → 最小实现 → GREEN 执行，未执行 Git 写操作。
+
+### 76.1 RED 与根因
+
+- 旧实现只在响应头 `Content-Length` 已超限时提前拒绝；没有长度头时直接调用 `res.blob()`，超过 500MB 的响应会先完整进入 WebView 内存再被检查，无法证明内存上界。
+- 先追加两个回归：无长度响应必须消费 `ReadableStream` 且不调用 `blob()`；流式累计超过 500MB 必须取消 reader、返回空结果并给出统一超限提示。旧实现按预期 RED。
+
+### 76.2 最小实现
+
+- 新增 `readGalleryResponse`：优先通过 `ReadableStream.getReader()` 分块累计，累计字节超过 500MB 立即 `cancel()` 并抛出内部大小错误；成功后以独立 `ArrayBuffer` 构造 Blob，防止 `SharedArrayBuffer` 类型差异绕过编译门禁。
+- 无流式能力的旧 WebView 仅在 `Content-Length` 已知且不超过 500MB 时允许 `res.blob()` 回退；未知长度 fail-closed。既有 30 秒超时、协议白名单、用户取消静默和错误回调保持不变。
+
+### 76.3 GREEN 证据与剩余边界
+
+| 验证 | 结果 |
+|---|---|
+| RED→GREEN 定向相册测试 | 流式成功、流式超限取消、不调用 `blob()` 均通过 |
+| `npx.cmd vitest run --pool=threads --maxWorkers=1`（`web/`） | `43` 个测试文件、`897/897` 通过，耗时 `150.32s` |
+| `npx.cmd tsc -b` | exit `0` |
+| `npm.cmd run build` | Vite build exit `0` |
+| Capacitor/Gradle/APK | `cap copy android`、`assembleDebug --rerun-tasks` exit `0`；APK `8,343,997` bytes，SHA-256=`A76C514BBC93331E01AB63D3627D81EDA07AA19D3B23809FFF89AD4FAB620726`；5554 `adb install -r`、`MainActivity` 显式启动和 `https://localhost` 本地资源加载通过，无应用 FATAL |
+
+本节关闭原生相册响应未知长度导致的客户端一次性读取 P2；仍未关闭真实可信 HTTPS/证书链、实体 Android/鸿蒙与物理触控、授权 NAS/SMB 阻塞取消、真实账号/合规素材、弱网、P-03/P-04/P-08 真机性能和 clean checkout。外部证据边界继续保持 `BLOCKED`，不能将本机前端测试写成完整交付 PASS。
