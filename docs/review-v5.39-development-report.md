@@ -2,6 +2,8 @@
 
 修订历史:
 
+- V77 (2026-08-05): 按 RED→GREEN 修复 5554 原生 HTTPS harness 在相册插件回收期间一次 `uiautomator dump` 非零即中断的问题：新增 `Get-UiXmlIfAvailable` 将瞬态失败交给既有有界媒体页恢复轮询；修复前契约按预期 RED，修复后契约、PowerShell AST 和当前 APK 短档重跑均通过（exit `0`，P-03 `129/212/325ms`，P-08 480p `707ms`，ffprobe H.264/854×480/30fps/2s，清理全 True）。真实设备、NAS、可信 HTTPS、弱网和真机性能不因 redroid 替代证据而关闭。
+
 - V75 (2026-08-05): 按 RED→GREEN 修复并复核导出 HTTP 202 先行、存储转移跨平台夹具和取消时序测试；WSL Ubuntu Go 1.26.5+cgo/gcc 下 `go test -p 1 -tags test -race ./... -short` 全包 exit `0`，`go vet`、`staticcheck` 均 exit `0`。Windows 原生 TSan `error 87` 仍为环境限制；真实 SMB/NAS、可信 HTTPS、实体设备、真实账号/素材、弱网和真机性能不因 WSL race 通过而关闭。
 
 - V74 (2026-08-05): 5554 当前源码 1920×1080/60 秒现实规格原生 HTTPS 替代 harness 退出 `0`：当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`；合成 H.264 素材、设备侧登录/相册/导入/素材 UI/追加片段、P-03 `169/214/237ms`、P-08 1080p 导出 `22954ms`、ffprobe `1920×1080/30fps/60s` 和 10 项清理全通过。证据等级仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不关闭真实 NAS/HTTPS/实体设备/物理触控/弱网/真机性能边界。
@@ -20,9 +22,7 @@
 
 - V66 (2026-08-05): 按 RED→GREEN 收口 APK smoke 脚本密码临时文件清理 P2：新增 `Assert-DevicePathAbsent`，`rm -f` 后通过设备端 `test ! -e` fail-closed 复核密码文件和输入脚本路径；浏览器契约 33/33、PowerShell AST 和 5554 实际创建/删除存在性探针均通过。未提供运行时密码，完整登录链路及真实设备性能仍未关闭，本轮未执行 Git 写操作。
 
-- V65 (2026-08-05): 按 RED→GREEN 收口 native HTTPS harness 的 P-03 采样边界 P2：新增中点安全窗口采样、固定高精度格式化后的 round-trip/严格单调与源时长边界校验，极短素材无法形成 100 个有效样本时 fail-closed；分位数改为与 `docs/perf/bench-midframe.go` 一致的线性插值。契约、PowerShell AST、2 秒/1e-12 秒行为回归和极短素材拒绝均通过；未提供运行时密码，native 完整链路及真实设备性能仍未关闭，本轮未执行 Git 写操作。
-
-- V1-V64（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V65（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -39,7 +39,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V75（原始改动记录 V8）+ CHANGELOG `[v5.39]` V76 + AGENTS/CLAUDE V209 + L-11 设计 V11 + Android bootstrap V3 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V77（原始改动记录 V8）+ CHANGELOG `[v5.39]` V77 + AGENTS/CLAUDE V210 + L-11 设计 V11 + Android bootstrap V3 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | 本次审核 Git 写操作 | 按用户授权执行本地 allowlist 提交，不推送 |
 
@@ -2988,3 +2988,34 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 - WSL Linux race 关闭了 Go 业务代码的可执行 race 门禁；Windows 原生 Go 1.26.3 + MSYS2 UCRT64 的 TSan 影子内存 `error 87` 仍是宿主环境限制，不能写成 Windows native race PASS。
 - `P1-V539-IMPORT/PERF-1` 的真实 Windows/SMB/NAS 单次 `ReadFile`/`Stat` 阻塞取消、大文件 HTTP 202 延迟、源变更和异常生命周期仍缺授权现场证据。
 - 可信生产 HTTPS/CA、实体 Android/鸿蒙与物理触控、真实账号/合规素材、弱网、P-03/P-04/P-08 真机性能和 clean checkout/发布签名仍保持 `BLOCKED`；项目不是 `READY_FOR_DELIVERY`。
+
+## 83. V77 5554 原生 HTTPS harness UI dump 瞬态失败收口（2026-08-05）
+
+本节记录一次当前 redroid 短档真实失败的 RED→GREEN 修复。问题属于验收 harness 的可靠性，不是生产 APK 业务逻辑；设备临时资源在失败和成功路径均由 finally 清理。
+
+### 83.1 原始失败与根因
+
+| 项目 | 证据 |
+|---|---|
+| 失败位置 | `scripts/redroid-native-https-v539.ps1` 导入达到 `ready` 后，媒体页恢复轮询首次 `uiautomator dump` 返回非零；`Invoke-Adb` 在第 82 行抛错，脚本 exit `1` |
+| 前置状态 | redroid 身份/root、当前 APK 安装、HTTPS 代理、登录、项目、相册选择/上传、源 hash、导入 `202`/`ready` 均已通过 |
+| 根因 | 相册插件 `IONCAMRLoadingActivity` 回收期间 UI hierarchy 暂时不可 dump；媒体页已有有界轮询，但单次 dump 异常未被轮询吸收 |
+| 清理 | 失败路径 `cleanup_ok=True`；应用、密码文件/脚本、相册文件、reverse、证书、进程和临时目录 10 项全 True |
+
+### 83.2 最小修复与 GREEN
+
+- 新增 `Get-UiXmlIfAvailable`，仅包裹导入后的媒体页和回退页 UI dump；非零或空 XML 返回空字符串，由原有有界轮询继续观察，其他关键门禁仍保持 fail-closed。
+- 先把 `redroid-native-media-v539.contract.ps1` 增加为必需契约，修复前运行按预期 RED；修复后契约输出 `native_media_contract=PASS`，PowerShell AST `redroid_ps_parse_errors=0`。
+- 当前源码短档重跑：脚本 exit `0`，耗时约 `140.4s`；APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。
+
+| 验证项 | 当前结果 |
+|---|---|
+| 原生链路 | 登录、项目创建、Photo Picker 选择、上传 HTTP `202`、源 hash 匹配、导入 HTTP `202`/`ready`、素材 UI、追加片段、导出均通过 |
+| P-03 受控替代 | 100 次中线帧采样，线性插值 p50/p95/p99=`129/212/325ms` |
+| P-08 受控替代 | 480p 导出 HTTP `202`，完成耗时 `707ms`；ffprobe=`h264 / 854×480 / 30fps / 2s` |
+| 清理 | `cleanup_ok=True`，10 项全 True |
+
+### 83.3 证据边界
+
+- 本轮只关闭了 redroid harness 的瞬态 UI dump 内部门禁；证据等级仍是 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`。
+- 真实 Android/鸿蒙、物理触控、可信生产 HTTPS/CA、授权 NAS/SMB、真实账号/合规素材、弱网和 P-03/P-04/P-08 真机性能仍为外部 `BLOCKED`。

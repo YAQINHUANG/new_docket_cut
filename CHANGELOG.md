@@ -9,6 +9,12 @@
 
 ## [v5.39]
 
+### V77 5554 原生 HTTPS harness UI dump 瞬态失败收口（2026-08-05）
+
+- 修复相册插件回收期间一次 `uiautomator dump` 非零导致 native HTTPS harness 直接失败的问题：新增 `Get-UiXmlIfAvailable`，将瞬态失败交给已有有界媒体页恢复轮询；不改变生产 APK 逻辑。
+- 修复前契约按预期 RED；修复后 native media contract、PowerShell AST 通过，当前源码 APK 短档重跑 exit `0`：APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，原生登录/项目/相册选择/上传/导入/素材 UI/追加片段/导出全链路通过。
+- 受控替代数据：P-03 p50/p95/p99=`129/212/325ms`；P-08 480p=`707ms`；ffprobe=`h264 / 854×480 / 30fps / 2s`；10 项清理全 True。仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不能替代真实设备、可信 HTTPS、NAS/弱网和真机性能门禁。
+
 ### V76 导入导出与存储转移内部门禁收口（2026-08-05）
 
 - 修复导出后台完整内容 hash 可能早于 HTTP 202 客户端响应启动的问题：后台 goroutine 等待启动门闩，响应写入并 Flush 后才释放；请求线程不等待完整 hash。

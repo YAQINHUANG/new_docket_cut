@@ -84,6 +84,19 @@ function Invoke-Adb {
     return $output
 }
 
+function Get-UiXmlIfAvailable {
+    param([Parameter(Mandatory)][string]$RemotePath)
+    try {
+        # 相册插件回收期间 UI dump 可能短暂返回非零；由外层有界轮询继续观察，不能把一次瞬态失败当成产品失败。
+        Invoke-Adb @("shell", "uiautomator", "dump", $RemotePath) | Out-Null
+        $xml = ((& $adb -s $Serial shell cat $RemotePath 2>$null) -join "")
+        if ([string]::IsNullOrWhiteSpace($xml)) { return "" }
+        return $xml
+    } catch {
+        return ""
+    }
+}
+
 function Assert-DevicePathAbsent {
     param([Parameter(Mandatory)][string]$RemotePath)
     [void](Invoke-Adb @("shell", "test", "!", "-e", $RemotePath))
@@ -1206,8 +1219,7 @@ tr -d '\r' < "$1" | tr -d '\n' | sed 's/ /%s/g' | xargs -r input text
     # 相册插件回收 IONCAMRLoadingActivity 与 WebView 刷新可能跨越数个网络轮询，
     # 这里用有界条件等待而非固定短 sleep，避免把启动中的 progressBar 误判为媒体页缺失。
     for ($attempt = 0; $attempt -lt 120; $attempt++) {
-        Invoke-Adb @("shell", "uiautomator", "dump", "/sdcard/v539_native_media_tab.xml") | Out-Null
-        $mediaTabUi = ((& $adb -s $Serial shell cat /sdcard/v539_native_media_tab.xml 2>$null) -join "")
+        $mediaTabUi = Get-UiXmlIfAvailable -RemotePath "/sdcard/v539_native_media_tab.xml"
         $mediaTabMatch = [regex]::Match($mediaTabUi, 'text="[^"]*素材"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"')
         if ($mediaTabMatch.Success) { break }
         Start-Sleep -Milliseconds 500
@@ -1220,8 +1232,7 @@ tr -d '\r' < "$1" | tr -d '\n' | sed 's/ /%s/g' | xargs -r input text
             # 不重复点击相册或创建项目，再重新观察当前 WebView。
             Invoke-Adb @("shell", "input", "keyevent", "4") | Out-Null
             for ($attempt = 0; $attempt -lt 30; $attempt++) {
-                Invoke-Adb @("shell", "uiautomator", "dump", "/sdcard/v539_native_media_tab_recovery.xml") | Out-Null
-                $mediaTabUi = ((& $adb -s $Serial shell cat /sdcard/v539_native_media_tab_recovery.xml 2>$null) -join "")
+                $mediaTabUi = Get-UiXmlIfAvailable -RemotePath "/sdcard/v539_native_media_tab_recovery.xml"
                 $mediaTabMatch = [regex]::Match($mediaTabUi, 'text="[^"]*素材"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"')
                 if ($mediaTabMatch.Success) {
                     $mediaTabRecovered = $true
