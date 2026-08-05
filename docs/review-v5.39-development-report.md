@@ -1,23 +1,26 @@
 # v5.39 开发报告 — 6 项 P1 阻断清理 + 真实 Chromium 验收 + 文档同步
 
-**修订历史:**
+修订历史:
 
-- V8 (2026-08-02): redroid `192.168.192.159:5554` 恢复可用；以主机 `192.168.192.24` 启动当前 Go 服务，完成 ADB 连接、APK 安装、WebView 启动、Firefox/X Browser PWA 访问和运行时登录，受控脚本退出码 `0`；redroid 仅作为 Android 容器替代证据，实体 Android、鸿蒙、PWA 真机升级、真机性能、NAS/弱网/真实素材仍 BLOCKED。新增登录冒烟脚本回归修复，未改生产代码。
-- V7 (2026-07-31): 复核新增 redroid 目标 `192.168.192.159:5554`；ICMP 可达但 TCP 端口不可建立，ADB 返回目标主动拒绝，`adb devices` 为空，未能读取设备、WebView、Firefox 或 X 浏览器，也未执行 APK 安装；Android/WebView 外部门禁继续 BLOCKED，未执行 Git 写操作。
-- V6 (2026-07-30): 外部验收复核基于 HEAD `c726927`；重新取得 Vitest 43 文件/850 用例、StoragePanel 5/5、PWA 21/21、当前 dist Chromium 18/18（543 控件）及 Android 主机 copy/Gradle 构建证据；五项实体外部门禁仍按缺失设备、NAS、弱网、账号和符合要求的真实 4K/H.264 一分钟素材记为 BLOCKED，追加原始命令/退出码/环境与素材指纹，未执行 Git 写操作。
-- V5 (2026-07-30): 当前审阅基线更新为 `c726927`；修复 StoragePanel 受控 Promise 测试在按钮仍禁用时点击、以及浏览器验收脚本将素材骨架误判为数据就绪的问题。重新执行 43 文件/850 用例、StoragePanel 5 次稳定性、构建、压力、色彩校验和 Chromium 18 组；控件统计统一为每视口 181、总计 543，并明确本次审核未执行 Git 写操作。
-- V4 (2026-07-29): 基于 2026-07-29 复核时的 HEAD `5a5dada` 发现并修复导出探测失败 500 响应泄露 proxy 绝对路径的 P1；补充 RED/GREEN、并发门禁超时边界、当时 dist Chromium 18 组证据、Android 主机打包证据及五项外部阻断矩阵，明确交接另一位独立审核 Agent。
-- V1 (2026-07-28): 基于接管任务 `docs/agent-prompt-v5.39-takeover.md` 复核既有 WIP、记录六项 P1 阻断的根因/修复/反证、汇总全量软件门禁与本机真实 Chromium 验收结论、登记外部门禁 BLOCKED 证据。
-- V2 (2026-07-28): 独立审核修复浏览器验收证据链：脚本自建临时 Go 服务与临时数据目录、校验当前 dist JS/CSS SHA-256、监听真实请求/WebSocket、按条件等待懒加载内容；修正文档中的锁语义、控件计数、端点名称和控制台警告描述，补充浏览器脚本契约回归测试。
-- V3 (2026-07-28): 收口独立审核发现的 P2-FLAKY-1：先以 9/10 压力轮次复现 `EditorPage` 素材加载等待超时，再将该单项 `waitFor` 超时从 1 秒收窄提升至 10 秒；最终 `test:stress` 10/10 通过。同步更新独立审核结论与交付状态，保留 5 项真实设备/NAS/账号外部门禁。
+- V57 (2026-08-05): 5554 redroid 恢复在线后，当前源码短档与现实规格档均重新取得完整 GREEN。设备身份为 `redroid`/`redroid_x86_64-userdebug`、ADB root；短档 P-03 p50/p95/p99=`148/207/219ms`、480p 导出完成，现实档为 1920×1080/30fps、60 秒，P-03 p50/p95/p99=`163/236/259ms`、1080p 导出 `19,972ms`、ffprobe `h264/1920×1080/30fps/60s`、输出 `8,167,774` bytes；登录、项目、相册选择、上传 `202`、导入 `ready`、素材 UI、导出 `done` 和 10 项清理全通过。新增 harness 的唯一证书主题、ADB root、动态登录表单、无 BOM 密码注入与中文 UI 编码修复；该证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，真实 HTTPS、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网和真机性能门禁仍未关闭，未执行 Git 写操作。
 
-**当前审阅日期**: 2026-08-02
-**当前审阅 HEAD**: `c726927`（V4 导出探测错误脱敏补丁已提交；本次审核不推断其作者或操作主体）
-**工作流**: `codex-engineering-workflows` / `code-review-bugfix`（6 阶段）+ 系统化调试 + TDD RED → GREEN → REFACTOR
-**接管提示词**: `docs/agent-prompt-v5.39-takeover.md`
-**本次审核 Git 边界**: 已按用户明确授权执行一次本地 `commit`；未执行 `push`/`tag`/分支/reset/clean/历史改写，V1–V7 的历史 Git 说明保留其发生时语境。
+- V56 (2026-08-05): 重新执行 5554 外部节点预检，ADB 新鲜状态为 5554 `offline`、5556 当前 `device not found`（历史曾为 `offline`），目标系统邻居缓存仍为 `Incomplete`、Ping 失败；当前 harness 在首个 `getprop` 前置检查退出 1，未取得设备资源，finally 的 10 项清理均为 True 仅是 fail-fast 空清理，不算运行时 GREEN。该结果只更新 `BLOCKED_RUNTIME` 证据，不关闭设备门禁，未执行 Git 写操作。
 
----
+- V55 (2026-08-05): 按独立复核 P2 建议，将 fixture 与导出 ffprobe 校验收紧为 H.264；导出短档/现实档分别强制 480/1080 高度，契约与 AST 重新通过。5554 运行前置诊断确认 ZeroTier 网卡上的目标系统邻居缓存为 `Incomplete`、Ping 全丢包、ADB 握手超时，未取得新的运行 GREEN，未执行 Git 写操作。
+
+- V54 (2026-08-05): 为 V53 harness 增加输入夹具与导出文件的 ffprobe 元数据自证（编码、宽高、帧率、时长），契约与 PowerShell AST 均通过。追加回归在导入 `ready` 后因 `192.168.192.159:5554` redroid 变为 offline，后续 UI dump 与 7 项设备清理返回 1，不能记为完整 GREEN；该环境阻断已单独登记，未执行 Git 写操作。
+
+- V53 (2026-08-05): 按 RED→GREEN 为 5554 harness 增加可选 `-RealisticPerformance` 档案：当前源码在 `1920×1080`、30fps、60 秒、43,456,601 bytes 夹具上完成登录、相册选择、导入 `ready`、素材 UI、100 次帧响应和 1080p 导出；P-03 p50/p95/p99=`146/190/214ms`，P-08 导出 `19,072ms`、ffprobe `60s`、输出 `8,167,774` bytes，10 项清理全 True。默认 2 秒短档回归仍通过（p50/p95/p99=`124/152/158ms`，480p 导出 `694ms`）。两组数据均为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不关闭实体设备、可信 HTTPS、NAS/弱网或真机性能门禁，未执行 Git 写操作。
+
+- V52 (2026-08-05): 在 `192.168.192.159:5554` redroid 上按当前源码重新执行 `scripts/redroid-smoke-v539.ps1`：隔离后端健康检查、当前 Web 构建、APK 重建/安装、WebView 启动、Firefox/X Browser PWA 导航均 exit 0；`redroid_host_tcp_probe_exit=0`、`app_webview_ui_ready=True`、两个浏览器 `page_ready=True`，`redroid_cleanup_ok=True`。未提供运行时密码，登录保持未执行；该结果仅为 `CONTROLLED_PWA_REDROID_SUBSTITUTE`，不关闭实体手机/Android/Harmony、可信 HTTPS、NAS/弱网、真实账号素材和真机性能门禁，未执行 Git 写操作。
+
+- V51 (2026-08-05): 按 RED→GREEN 修复 5554 当前源码 harness 的项目提交计数、受控帧响应和临时资源边界：项目请求统计改为全部 HTTP 状态并要求本轮 delta=1；帧请求校验 `image/*` 且非空；证书同 hash 路径写入前 fail-closed，gallery/证书 push 前登记路径以兜底清理，UI hierarchy 中 EditText 文本脱敏；补齐项目列表重载与相册 loading Activity 返回恢复。最新当前 APK 在 5554 redroid 全链路 exit 0，P-03 受控替代 100 次 p50=130ms/p95=166ms/p99=173ms，P-08 仅为 2 秒 480p fixture、导出 748ms，cleanup 10 项全 True；独立复核确认新增 P0/P1 为 0。上述性能仅为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，真实设备/可信 HTTPS/NAS/账号素材/真机性能与导入取消门禁仍 BLOCKED，未执行 Git 写操作。
+
+- V50 (2026-08-05): 按 RED→GREEN 修复 5554 redroid 原生登录 harness 的真实密码注入阻断：宿主侧 `adb input` 会吞掉 password 字节，改为设备侧随机临时文件脚本注入并用 Enter 提交，finally 逐项删除密码文件/脚本；动态重测当前源码 APK 登录→建项目→相册选择→上传→导入→素材 UI→导出全链路 exit 0，cleanup 10 项全 True。独立复核确认新增 P0/P1 为 0，XML 属性顺序依赖列为非阻断 P2；未执行 Git 写操作，真实可信 HTTPS、实体设备/物理触控、NAS/账号/素材/弱网/真实性能仍 BLOCKED。
+
+- V49 (2026-08-05): 独立复核后补齐 Capacitor `OS-PLUG-CAMR-0020` 用户取消码静默回归并归一化 bootstrap 的既有 Manifest 安全属性；定向 86/86、前端 43/892、Go/vet、Android bootstrap、5554 当前源码重建、Markdownlint 342/0、CodeGraph 196/3358/8301 均通过。无新增 P0/P1；未提供 `Content-Length` 时的 Blob 内存峰值和真实外环门禁仍保留为 P2/BLOCKED，未执行 Git 写操作。
+
+- V1-V48（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -34,7 +37,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V14 + 路线图 V6 + `.trae` spec V2 + 本报告 V8 + CHANGELOG `[v5.39]` + AGENTS/CLAUDE V140 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V57（原始改动记录 V8）+ CHANGELOG `[v5.39]` V57 + AGENTS/CLAUDE V190 + L-11 设计 V10 + Android bootstrap V3 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | 本次审核 Git 写操作 | 0（用户未授权） |
 
@@ -240,13 +243,13 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 
 ```powershell
 go test -tags test ./internal/api `
-  -run "AIPlan|V539|Concurrent" -count=20 -timeout 600s
+  -run "AIPlan\|V539\|Concurrent" -count=20 -timeout 600s
 ```
 
 - 退出码：1；在 `600.335s` 超时。
 - 原因：匹配集合包含 `TestGenerateAIPlanTimeout`，该测试按设计等待 95 秒验证后台超时；将包含该长测试的完整集合重复 20 轮，不能在 600 秒预算内完成，不是生产代码失败。
 - 单轮复核：同一集合 `-count=1 -timeout 120s` 退出码 `0`，耗时 `98.582s`，包含超时测试并通过。
-- 正式多轮并发门禁：`go test -tags test ./internal/api -short -run "AIPlan|V539|Concurrent" -count=20 -timeout 600s` 退出码 `0`，`ok videoeditor/internal/api 157.836s`；`-short` 仅跳过已明确标注的 95 秒长测试，不削弱并发、状态机和错误断言。
+- 正式多轮并发门禁：`go test -tags test ./internal/api -short -run "AIPlan\|V539\|Concurrent" -count=20 -timeout 600s` 退出码 `0`，`ok videoeditor/internal/api 157.836s`；`-short` 仅跳过已明确标注的 95 秒长测试，不削弱并发、状态机和错误断言。
 
 ### 7.3 前端测试分布
 
@@ -287,8 +290,9 @@ go test -tags test ./internal/api `
 
 - 新建：`docs/review-v5.39-development-report.md`（本报告）
 - 新增：`CHANGELOG.md` `[v5.39]` 条目
-- 新增：`AGENTS.md` V138 条目
-- 新增：`CLAUDE.md` V138 条目
+- 新增：`AGENTS.md` V176 条目
+- 新增：`CLAUDE.md` V176 条目
+- 更新：`docs/l-11-native-app-design.md` V3，明确当前 SameSite/CORS 与 HTTPS-only 配置
 
 ### 8.3 markdownlint 校验
 
@@ -713,3 +717,1908 @@ go test -tags test ./internal/api -run '^TestExportProxyFallbackProbeFails$' -co
 - 当前交付状态仍为 `DONE_WITH_EXTERNAL_BLOCKERS`；redroid 替代证据不能将实体 Android、鸿蒙、PWA 真机、真机性能或 NAS 外部门禁改为 PASS。
 - CodeGraph `status` 退出码 `0`、`sync` 退出码 `0`，索引 up to date，pending `0`；本轮最新统计 files `185`、nodes `3,093`、edges `7,826`。
 - `docs/agent-workflow/` 未修改；未提交 cookies、凭据或伪造外部验收结果。Git 操作仅按用户明确授权执行本地 commit；不执行 push、tag、分支、reset 或清理。
+
+## 21. V9 下一阶段独立审核（2026-08-03）
+
+### 21.1 范围确认与证据边界
+
+本轮以当前 HEAD `724ed3738bd60964ff4ca48af78eca0f41e2c120` 为基线，并重新读取根目录 `AGENTS.md`、`CLAUDE.md`、本报告、`CHANGELOG.md`、需求 V14、路线图 V6、`.trae` 当前 spec、代码、测试、UI 与 `scripts/redroid-smoke-v539.ps1`。`.trae` 的四 Tab 内容继续视为历史原型；需求 V14、路线图 V6、`EditorPage.tsx` 的当前权威入口均为六个 Tab：`cut`、`move`、`props`、`ai`、`src`、`export`。
+
+本轮区分了三类证据：内部 Go/前端/脚本/文档静态与测试证据；redroid `192.168.192.159:5554` 的 Android 容器替代证据；实体 Android/iOS/鸿蒙、真实 NAS、真实素材、真实账号和 HTTPS 环境的外部门禁。历史 V8 报告、前任 Agent 声明和旧日志不作为本轮新鲜 PASS。浏览器验收仅使用 `web/scripts/browser-smoke-v539.mjs`；该脚本自建临时服务、临时数据目录、动态端口，构建并校验当前 `web/dist` 资产，使用条件等待，不假设 localhost 已有服务，也不以固定 sleep 判断页面完成。
+
+### 21.2 P0/P1/P2 问题清单
+
+| 编号 | 级别 | 状态 | 结论 |
+|------|------|------|------|
+| P0-V539-AUDIT-1 | P0 | 0 项 | 未发现可确认的 P0。 |
+| P1-V539-SEC-1 | P1 | 已闭合 | 存储转移在 `external_storage_dirs` 为空时放行任意绝对路径写入；已 fail-closed 修复并回归。 |
+| P1-V539-TEST-1 | P1 | 已闭合（web dist） | redroid 脚本原先未强制当前 web dist、端口隔离和关键失败传播；这些边界已修复并通过契约/实际替代检查。 |
+| P1-V539-REQ-1 | P1 | 已闭合（V10） | V14 L-17 已贯通 `ffprobe -count_frames`/文件 stat、Store 迁移/API/Type/UI；内部回归通过，真实素材仍属于外部 E 门禁。 |
+| P1-V539-SEC-2 | P1 | 未闭合 | 导入请求在异步排队前校验路径，异步 `processImport` 继续使用原始路径，没有文件句柄/不可变副本边界；NAS/符号链接竞态未被真实环境复现，但代码缺口已确认。 |
+| P1-V539-APK-1 | P1 | 已闭合（V11） | redroid 脚本现从当前 web dist 执行 Capacitor copy 与 Gradle assembleDebug，校验构建失败/新鲜时间戳；APK 内当前 dist 资产逐文件 hash 一致。 |
+| P1-V539-EXT-1 | P1 外部边界 | BLOCKED | 当前 cmd/server 只有 HTTP 监听；缺少原生 App 要求的 HTTPS 后端、实体设备和 P-03/P-04/P-08 真实测量，属于外部验收与部署条件，不伪装成内部 PASS。 |
+| P2-V539-SEC-3 | P2 | 未闭合 | AI 轻量状态和导出详情向已认证前端返回 `last_error` 技术原文；普通错误 UI 已脱敏，但详情契约仍可能暴露路径/内部信息。 |
+| P2-V539-DOC-1 | P2 | 未闭合 | 需求 V14 §13 已废弃 O-05，但需求验收表仍保留带删除线的历史 O-05 行，存在当前表格与权威章节并存的文档漂移。 |
+| P2-V539-TEST-2 | P2 | 未闭合 | redroid 登录密码不写入脚本/日志，但配置登录时通过 `adb shell input text` 作为子进程参数传递，仍有本机进程可见性风险。 |
+| P2-V539-TEST-3 | P2 | 未闭合 | BaseUrl 参数与脚本内部固定的 127.0.0.1:8080 健康检查、192.168.192.24:8080 TCP 探测不一致，自定义主机/端口可能检查错误服务。 |
+| P2-V539-SEC-4 | P2 | 未闭合 | ExternalStorageDirs 非法项当前以 warning 保留，运行时再次按工作目录解析，配置硬化仍可改进。 |
+| P2-V539-TEST-4 | P2 | 未闭合 | topActivity 空值现在不会崩溃，但没有纳入失败聚合；ADB top activity 查询失败仍可能随脚本 exit 0。 |
+
+没有把条件轮询中的 `Start-Sleep -Milliseconds 250/500` 判为固定等待缺陷：它们位于 `Wait-Ui`/健康检查循环中，每轮先读取 UI/HTTP 条件并在满足时立即退出；浏览器脚本契约也只禁止固定的页面完成等待。没有使用 mock p95、redroid、桌面 Chromium 或工作区 fixture 宣称 P-03/P-04/P-08 真实 PASS。
+
+#### P1-V539-SEC-1：空外部白名单导致存储转移任意路径写入
+
+- **文件/行号**：`internal/api/api.go:3579-3631`，回归测试 `internal/api/storage_v512_transfer_test.go:134-169`。
+- **触发与实际输入**：构造登录会话，`DataDir` 内准备 `proxy/1.mp4`，`external_storage_dirs` 为空，POST `/api/storage/transfer`，`target_dir` 使用独立的绝对临时目录。RED 命令 `go test -tags test ./internal/api -run '^TestStorageTransferHandlerRequiresExternalWhitelist$' -count=1 -timeout 60s` 退出码 `1`；修复前实际发生文件转移并得到 HTTP `200`，不是猜测。
+- **根因**：原条件只有在白名单非空且路径不匹配时才拒绝；白名单为空时跳过了校验，绝对路径写入直接进入异步转移。
+- **修复**：先要求 `len(ExternalStorageDirs) > 0`，返回固定 `external_storage_dirs whitelist is required`；再无条件执行 `pathInExternalDirsOnly`。同步合法转移 fixture、配置结构注释和 `config.example.yaml`，没有放宽路径断言。
+- **验证**：针对测试、`StorageTransfer|PathInExternalDirsOnly` 相邻测试均退出码 `0`；Go 全量回归退出码 `0`。该内部 P1 已闭合。
+
+#### P1-V539-TEST-1：redroid 替代脚本失败传播和旧 dist 风险
+
+- **文件/行号**：`scripts/redroid-smoke-v539.ps1:148-254`，脚本契约 `web/scripts/browser-smoke-v539.test.mjs:31-47`。
+- **触发与实际输入**：原脚本可以在未强制构建当前 `web/dist`、未检查已有 `8080` 监听、健康检查/安装/启动/浏览器页面失败未统一汇总时继续结束；首次新增契约测试 RED 退出码 `1`，两项契约失败。一次 redroid 实际运行还暴露 `$top.Output` 无匹配时的空值处理问题，退出码 `1`，traceback 已保留在本轮日志中。
+- **根因**：脚本把若干步骤的输出作为信息打印，没有形成统一的失败集合；服务和资产边界也没有在脚本入口强制建立。
+- **修复**：启动服务前拒绝目标端口已有 listener；进入 `web` 执行 `npm.cmd run build` 并检查 `$LASTEXITCODE`；健康检查失败读取 job 输出并抛错；安全读取 top activity；对健康、TCP、APK、App、WebView、Firefox/X Browser 页面和配置登录失败统一输出 `redroid_failure` 并 `exit 5`。
+- **验证**：`npx.cmd vitest run scripts/browser-smoke-v539.test.mjs` 退出码 `0`，5/5；PowerShell 7 `pwsh.exe -NoProfile -File .\scripts\redroid-smoke-v539.ps1` 退出码 `0`。脚本重新构建当前 Vite 产物，APK 安装/启动/WebView/Firefox/X Browser 页面可见；当前 web dist 的失败传播边界已闭合，预存 APK 来源另见 P1-V539-APK-1。所有运行结果仍只属于 redroid 替代证据。
+
+#### P1-V539-APK-1：APK 预存工件来源（V11 已闭合内部 provenance）
+
+- **文件/行号**：`scripts/redroid-smoke-v539.ps1:9-67,220`；契约回归 `web/scripts/browser-smoke-v539.test.mjs:38-45`。
+- **RED 复现**：新增契约测试在旧脚本上退出码 `1`，缺少 `cap.cmd`/`assembleDebug`；首次实际 GREEN 尝试退出码 `1`，因从仓库根目录调用 Gradle，日志为 `does not contain a Gradle build`。
+- **根因**：脚本只构建当前 web dist 并直接安装旧 APK；加入构建后又错误地使用仓库根目录作为 Gradle 工作目录。
+- **修复**：当前 dist 构建成功后，脚本校验 Java/Android SDK，执行 `cap copy android`，进入 `android` 项目目录执行 `assembleDebug --no-daemon --rerun-tasks`，校验 APK 产物时间戳，任一步失败即非零退出；支持 `V539_JAVA_HOME`/`V539_ANDROID_SDK` 或对应标准环境变量，不下载安装工具。
+- **验证**：契约测试 `6/6` 退出码 `0`；修复后 PowerShell 7 脚本退出码 `0`，web build/cap copy/Gradle/APK 安装均成功。APK 为 4,281,454 bytes，SHA-256 `5F02332FC919DF5D0F3652F3DDC5F5E93B7B214FD48D0AEB73842457D741130A`；逐文件比较 APK `assets/public` 与当前 `web/dist` 的 23 个文件，`mismatches=0`。redroid 仍仅是容器替代证据，不是实体 Android PASS。
+
+#### P1-V539-REQ-1：V14 L-17 素材帧数/文件大小契约（V10 已闭合内部部分）
+
+- **文件/行号**：`internal/media/probe.go:21-26,42-55,63-100`；`internal/store/store.go:46-78,203-218,594-897`；`internal/api/api.go:981-999,2708-2726,5056-5059`；`web/src/api.ts:39,217`；`web/src/SourceLibrary.tsx:4,113-125`。
+- **触发与实际输入**：V9 静态审核确认素材卡收到 `frame_count`/`file_size` 字段后仍不显示。RED 运行 `go test -tags test ./internal/media -run '^TestParseProbe$' -count=1 -timeout 60s` 退出码 `1`（`Meta.FrameCount undefined`）；前端 `npx.cmd vitest run src/SourceLibrary.test.tsx -t 'renders horizontal card with thumbnail and metadata' --reporter=verbose` 退出码 `1`，实际 DOM 缺少 `2,490` 和 `12.3 MB`。
+- **根因**：旧实现没有视频帧数解析、文件 stat、sources 列/迁移、API/Type/UI 字段链路。
+- **修复**：`Probe` 使用 `ffprobe -count_frames`，解析 video `nb_frames`，无值时回退 `nb_read_frames`，并从同一输入路径读取 `FileSize`；Store 新增 `frame_count`/`file_size` 默认列并贯通 Update/Get/List/Find/Orphan/Duplicate/Relink；导入、重链和 probe-file API 传递字段；SourceLibrary 用已有 `fmtFrames`/`fmtSize` 展示帧数、文件大小和码率。没有用时长×帧率估算，也没有降低已有断言。
+- **验证**：RED 后 GREEN：`go test -tags test ./internal/media -run 'ParseProbe' -count=1 -timeout 60s`、`go test -tags test ./internal/store -run 'Source(FrameCountAndFileSize|WaveformPath)' -count=1 -timeout 120s`、`npx.cmd vitest run src/SourceLibrary.test.tsx -t 'renders horizontal card with thumbnail and metadata' --reporter=verbose` 和 `npx.cmd tsc -b --pretty false` 均退出码 `0`；存储/API 相邻测试退出码 `0`。这些是内部契约证据，不是真实 NAS/真实素材或外部设备 PASS；真实素材验证仍属于 E 门禁。
+
+#### P1-V539-SEC-2：异步导入路径 TOCTOU
+
+- **文件/行号**：初始路径检查和排队逻辑 `internal/api/api.go:774-797`（批量入口 `:800-883`）；异步消费 `internal/api/api.go:884-940` 的 `processImport`。
+- **触发与实际输入**：HTTP 导入提交一个通过 `pathAllowed` 的绝对路径后，任务排队；异步函数接收原始 `body.Path`/批量 `p`，随后将其直接传给 `ProbeFn`/ffprobe 和 ffmpeg。当前没有授权 NAS/SMB 或符号链接替换环境，因此没有把竞态写成已发生的外部利用结果；代码中“校验后延迟使用原始路径、无 fd/副本”的条件是可复核确认的。
+- **根因**：路径安全边界只覆盖请求时刻，异步执行期间文件可被替换、链接目标可变化或 NAS 内容可变化，且外部命令按路径重新打开文件。
+- **修复**：本轮未修复。安全修复需要在跨平台媒体探测/代理链路中选择打开文件句柄、受控副本或每个外部命令的不可变输入策略，并用 NAS/弱网/符号链接回归验证；不能用一次异步前置重校验宣称消除 TOCTOU。
+- **验证**：已完成源码调用链审核，未完成真实 NAS 复现；因此保持 P1 未闭合，并列入外部 E 门禁和后续工程任务。
+
+#### P1-V539-EXT-1：HTTPS、真实性能和实体设备外部边界
+
+- **文件/行号**：`cmd/server/main.go:123-126` 使用普通 `ListenAndServe`；`internal/config/config.go:109-115` 只对 `SameSite=None`/HTTPS 做告警，没有 TLS 监听配置；`web/perf/bench-render.ts:6-8` 明确 mock/headless 不是真实性能测量。
+- **触发与实际输入**：原生 App API 设置要求 HTTPS，但当前 redroid 替代脚本和主机服务使用 `http://192.168.192.24:8080`；P-03/P-04/P-08 没有实体设备、真实素材和原始数据。该状态已由实际 listener/脚本输出与静态代码共同确认，不是把 redroid 或 Chromium 当真机。
+- **根因**：HTTPS 需要受信任证书/反向代理或服务端 TLS 部署条件；性能门禁需要真实设备和素材，当前工作区没有这些外部资源。
+- **修复**：本轮不伪造配置、不改为假 HTTPS、不用 mock 替代；记录为 P1 外部阻断。后续需提供真实 HTTPS 端点、实体设备、设备/浏览器/编码器版本和 P-03/P-04/P-08 原始数据后再验收。
+- **验证**：A-E 矩阵中 B、D 仍 BLOCKED；`bench-render` 实际子进程退出码 `2` 且输出 `PASS-MOCK-INSUFFICIENT`。
+
+#### P2-V539-SEC-3、P2-V539-DOC-1、P2-V539-TEST-2
+
+- `P2-V539-SEC-3`：`internal/api/api.go:102,6134-6163` 和 `web/src/ExportPage.tsx:87,289,350,594` 保留并展示 `last_error` 技术原文；这是静态确认的输出契约，不是猜测。普通 `formatError` UI 脱敏已在既有基线验证；本轮未改变已认证用户“查看详情”契约，后续需定义路径/内部错误清洗后的详情格式并加 API/UI 回归。
+- `P2-V539-DOC-1`：需求表的 O-05 行仍存在于 V14 文档，但 §13 已标记删除；这是文档一致性问题，不影响当前运行时。后续需在正式需求修订中删除或明确“历史记录”分区，并追加该文档自身修订历史。
+- `P2-V539-TEST-2`：`scripts/redroid-smoke-v539.ps1:58-111` 的配置登录最终通过 ADB 输入密码；密码未硬编码、未打印、未写入工作区，但操作系统进程参数/ADB 调用链可能短暂可见。没有账号时本轮未尝试登录，未伪造登录结果；后续应采用不暴露命令参数的输入通道并增加受控验证。
+- `P2-V539-TEST-3`：`scripts/redroid-smoke-v539.ps1:175,191` 分别固定使用 `127.0.0.1:8080` 和 `192.168.192.24:8080`，没有从 `BaseUrl` 派生健康检查/ADB TCP 目标。默认参数下实际通过，自定义 BaseUrl 场景未验证；后续需明确服务监听端口和参数契约并补回归。
+- `P2-V539-SEC-4`：`internal/config/config.go:264-326` 对非法外部目录条目主要记录 warning，运行时 helper 仍会按当前工作目录解析。当前存储转移已对空白白名单 fail-closed，但非法配置项的启动期拒绝策略仍可硬化；后续补配置边界测试。
+- `P2-V539-TEST-4`：`scripts/redroid-smoke-v539.ps1:221-223` 对 top activity 无匹配时输出空字符串并继续；这已修复崩溃，但没有把 top 查询失败纳入 `$failures`。后续在不把非关键诊断误判为 App 失败的前提下定义严格性并补契约。
+
+### 21.3 最终命令、退出码和测试统计
+
+API 多轮实际执行命令原文为：`go test -tags test ./internal/api -short -run "AIPlan\|V539\|Concurrent" -count=20 -timeout 600s`；表格中的 `\|` 仅为 Markdown 表格转义，不改变实际正则。
+
+| 命令 | 退出码/统计 | 结论 |
+|------|-------------|------|
+| `git diff --check` | `0` | 无 whitespace error；Git 仅提示 LF/CRLF 转换。 |
+| `D:\Dev\npm-global\codegraph.cmd status` | `0` | 最终统计见 §21.6。 |
+| `D:\Dev\npm-global\codegraph.cmd sync` | `0` | `Already up to date`。 |
+| `go test -tags test ./... -short -timeout 300s -count=1` | `0`；13 个 Go 测试包通过，`internal/api` 约 53.247s | 全量后端回归通过。 |
+| `go test -tags test ./internal/api -short -run 'AIPlan\|V539\|Concurrent' -count=20 -timeout 600s` | `0`；20 轮，`internal/api` 161.742s | 多轮并发/AIPlan/V539 通过。 |
+| `go test -tags test ./internal/api -run '^TestGenerateAIPlanTimeout$' -count=1 -timeout 180s` | `0`；90.431s | 单轮设计内置 95 秒 mock 延迟测试通过；不属于生产超时缺陷。 |
+| `cd web; npm.cmd test` | `0`；43 files / 852 tests | 全量前端通过；保留 jsdom Canvas 环境提示，不作为失败。 |
+| `cd web; npx.cmd tsc -b --pretty false` | `0` | TypeScript 构建检查通过。 |
+| `cd web; npm.cmd run build` | `0`；Vite 8.0.16，61 modules，JS 333.44 kB，CSS 4.42 kB | 当前 `web/dist` 构建通过。 |
+| `cd web; npm.cmd run test:stress` | `0`；119 tests × 10，10/10 | 前端压力回归通过。 |
+| `cd web; npm.cmd run verify:viz-colors` | `0`；11 项双源一致 | 可视化颜色约束通过。 |
+| `cd web; npx.cmd vitest run scripts/browser-smoke-v539.test.mjs` | `0`；5/5 | 浏览器和 redroid 脚本契约通过。 |
+| `cd web; node.exe scripts/browser-smoke-v539.mjs` | `0`；3 视口 × 6 Tab = 18 组，控件总数 543，失败 0，页面/phone 溢出 0 | 唯一允许的 v5.39 浏览器验收脚本通过，报告为当前构建生成。 |
+| `cd web; npx.cmd tsx perf/bench-render.ts` | 实际子进程 `2` | 输出 `PASS-MOCK-INSUFFICIENT`；p50/p95/p99 仅为 mock JS 分发下界，不能作为 P-04 PASS。 |
+| `pwsh.exe -NoProfile -File .\scripts\redroid-smoke-v539.ps1` | `0` | redroid 替代检查通过其限定的安装/启动/WebView/浏览器页面子项；登录未尝试。 |
+
+补充的非最终命令结果：在仓库根目录误执行 `npm.cmd run build` 退出码 `1`（根目录无该 script），随后改为 `cd web` 后通过；用 Windows PowerShell 5.1 执行 UTF-8 `redroid-smoke-v539.ps1` 退出码 `1` 并在 `:83` 产生中文字符串解析 traceback，按项目要求改用 PowerShell 7 后通过。这两项是调用环境/工作目录错误，不被写成生产缺陷。
+
+### 21.4 redroid 替代证据
+
+当前目标 `192.168.192.159:5554`，访问主机 `192.168.192.24`，服务地址 `http://192.168.192.24:8080`。最新 PowerShell 7 脚本输出：健康检查第 2 次轮询通过，主机 TCP 探测 `0`，APK 安装 `0`，APK 4,281,334 bytes，SHA-256 `4E7DDD109FE8AA4F8865FCBC5C92BB2F4D208B390E02C659F61B1A385C9D7C13`，原生 Activity 启动 `0`，WebView UI 可见；WebView `com.android.webview 125.0.6422.113`；Firefox 与 X Browser 的启动、地址栏、导航、当前 PWA 页面文本均可见。设备是 redroid `redroid13_x86_64` / Android 13 / x86_64，非实体 Android。
+
+输出同时明确：`browser_login_attempted=False`、`browser_login_ready=False`、`browser_login_detail=未提供运行时测试密码`。因此本轮没有登录 PASS，也没有读取、提交或保存账号密码。原生 APK 只证明 WebView 壳启动，不能替代实体设备上的登录、导入、编辑、素材、导出、错误脱敏和离线恢复；当前主机服务为 HTTP，而原生 App API 设置要求 HTTPS，未伪造 HTTPS 配置绕过。
+
+### 21.5 A-E 外部验收阻断矩阵
+
+| 门禁 | 状态 | 当前新鲜证据 | 仍缺少的设备/素材/账号/网络条件 |
+|------|------|--------------|--------------------------------|
+| A. PWA 真机安装、升级、旧缓存回退、离线恢复 | **BLOCKED** | redroid/Chromium/PWA 契约不能证明实体手机安装升级；没有真实旧版本实例、网络切换和离线恢复截图/日志。 | 实体 Android/iOS 手机；已安装旧版本；可控在线/离线网络；安装、升级、旧缓存回退、恢复的原始截图和日志。 |
+| B. Android APK/WebView | **BLOCKED**（redroid 替代子项有条件通过） | redroid APK 安装/启动、WebView 可见、Firefox/X Browser 页面可见；APK 指纹与 WebView 版本已记录；登录未尝试。 | 实体 Android 型号、Android/WebView 版本和手工/真实触控证据；原生 HTTPS 服务；真实账号；原生登录、导入、编辑、素材、导出、错误脱敏、离线恢复日志/截图。 |
+| C. 鸿蒙浏览器/PWA/WebView | **BLOCKED** | 无鸿蒙设备或 `hdc`/浏览器/WebView 现场证据；redroid 和 Chromium 不具替代资格。 | 真实鸿蒙设备、系统/浏览器/WebView 版本、PWA 安装与素材链路、真实账号和截图/日志。 |
+| D. 真机性能 P-03/P-04/P-08 | **BLOCKED** | 没有实体设备、原始性能数据或合格的真实素材；`bench-render.ts` 实际退出码 `2` 且标记 `PASS-MOCK-INSUFFICIENT`，不计 PASS。 | 实体设备、真实 4K/H.264 一分钟视频；P-03 scrub p95、P-04 主线程单帧、P-08 一分钟真实导出原始数据；设备/浏览器/编码器版本和截图/录屏。 |
+| E. NAS/弱网/真实素材 | **BLOCKED** | 没有授权 NAS/SMB、测试账号、弱网注入和真实素材指纹；本机临时服务、路径单测、redroid 和工作区 fixture 不能替代浏览/导入/代理/编辑/导出/失败恢复链路。 | 授权 NAS/SMB 地址与权限、测试账号、弱网注入方案、真实素材及 SHA-256/来源；完整链路日志和失败恢复证据。 |
+
+### 21.6 CodeGraph、工作区与 Git 状态
+
+- CodeGraph 最终命令 `D:\Dev\npm-global\codegraph.cmd status` 和 `sync` 均为退出码 `0`；最终统计为 files `185`、nodes `3,096`、edges `7,751`、database `10.84 MB`、pending `0`，索引 `up-to-date`，sync 输出 `Already up to date`。
+- 当前分支为 `main`，HEAD 仍为 `724ed37`；工作区包含本轮代码、测试、脚本、配置和当前浏览器报告/截图修改，以及既有未跟踪 `docs/agent-workflow/`、`docs/test-results-browser-v539/markdownlint-v539-raw.txt`。本轮没有重置、覆盖或清理它们。
+- 本轮明确未执行 `git add`、`git commit`、`git push`、`git tag`、分支创建/切换、`git reset` 或 `git clean`；没有提交 cookies、凭据或伪造外部验收结果；没有修改 `docs/agent-workflow/`。
+
+### 21.7 未完成事项、风险与下一步
+
+1. 先由另一位独立审核 Agent 对本 V11 当前源码、四项已闭合 P1、两项未闭合 P1、外部 P1、`last_error` 契约和全部证据重新复核；本报告不作“独立审核通过”结论。
+2. P1-V539-APK-1 内部 provenance 已在 V11 闭合；仍不得把 redroid APK 安装/启动升级为实体 Android 或 B 门禁 PASS。
+3. P1-V539-REQ-1 内部契约已在 V10 闭合；仍需真实素材/NAS 证据验证 E 门禁，不得把内部 fixture 回归写成真实素材 PASS。
+4. 设计并实现 P1-V539-SEC-2 的不可变导入输入边界，再用授权 NAS/SMB、符号链接/路径替换、弱网和失败恢复证据验证；在此之前不能关闭 E。
+5. 明确 `last_error` 的安全详情策略，修订 O-05 历史表格表达，替换 ADB 密码参数传递方式，收敛 BaseUrl/配置/topActivity P2，并分别补 API/UI/脚本回归。
+6. 获取 A-E 所需实体设备、真实账号、HTTPS 服务、NAS/弱网方案和真实素材后，逐项产生带设备/版本/指纹/原始数据/截图/日志的 PASS 或继续 BLOCKED。redroid 替代证据不能升级为真实外部 PASS。
+
+### 21.8 V9 阶段独立审核 Agent 复核结果（历史交接）
+
+独立 Agent Confucius（Agent ID `019fc504-9e60-7a41-b510-9a06003a189b`）在 V9 阶段执行了只读静态交叉审核，未修改文件、未执行 Git 写操作、未读取或输出 cookies/凭据，也未用其静态结果代替运行时测试。其历史结论为：新增 P0 `0`、新增 P1 `0`；确认 `ExternalStorageDirs` fail-closed、当前 web build/端口拒绝/失败聚合/topActivity 空值修复；当时确认 L-17 帧数/大小、异步导入 TOCTOU、HTTPS/真实性能/实体设备边界仍未闭合，并补充 BaseUrl、非法外部目录配置、topActivity 失败聚合三个 P2。该结果仅作为 V9 交接背景，不替代 V10 当前复核。
+
+## 22. V10 L-17 元数据契约收口（2026-08-03）
+
+### 22.1 当前结论和问题分级
+
+V10 只修复已确认的内部 L-17 契约缺口，未改变外部验收标准：
+
+| 级别 | 当前状态 | 项目 |
+|------|----------|------|
+| P0 | `0` | 未发现可确认 P0。 |
+| P1 已闭合 | `4` | 空外部白名单 fail-closed；redroid 脚本当前 dist/失败传播；V14 L-17 `frame_count`/`file_size` 内部链路；APK provenance（V11）。 |
+| P1 未闭合 | `2` | 异步导入路径 TOCTOU；HTTPS/真实性能/实体设备/NAS/真实素材外部边界。 |
+| P2 未闭合 | `6` | `last_error` 技术详情、O-05 历史表格漂移、ADB 密码参数、BaseUrl 不一致、非法外部目录配置、topActivity 失败聚合。 |
+
+P1-V539-REQ-1 和 P1-V539-APK-1 的修复范围是内部代码/测试/协议/脚本；没有真实素材、NAS、手机或 HTTPS 端到端证明，因此不能把内部 P1 的闭合扩大解释为 A-E 外部 PASS。P1-V539-SEC-2 和 P1-V539-EXT-1 仍保持未闭合或 BLOCKED，详见 §21.2 及本节 §22.5。
+
+### 22.2 TDD 复现、根因、修复与验证
+
+#### P1-V539-REQ-1：素材帧数/文件大小
+
+- **复现**：Go RED 命令 `go test -tags test ./internal/media -run '^TestParseProbe$' -count=1 -timeout 60s` 退出码 `1`，首个错误为 `Meta.FrameCount undefined`；前端 RED 命令 `npx.cmd vitest run src/SourceLibrary.test.tsx -t 'renders horizontal card with thumbnail and metadata' --reporter=verbose` 退出码 `1`，实际 DOM 只有旧的 `8.5 Mbps` 行，缺少 `2,490` 和 `12.3 MB`。
+- **根因**：旧 `media.Meta` 未解析 `nb_frames`，`Probe` 未读取文件大小；`sources` 没有两列，Store 查询/复制/重链未承载字段，API/Type/UI 也没有消费字段。
+- **修复**：`internal/media/probe.go` 增加 `FrameCount int64`/`FileSize int64`，使用 `ffprobe -count_frames`，解析 `nb_frames` 并回退 `nb_read_frames`，对同一输入执行 `os.Stat`；`internal/store/store.go` 增加 `frame_count`/`file_size` 迁移默认列并贯通所有 source 读写路径；`internal/api/api.go` 在导入、重链和 `/probe-file` 返回字段；`web/src/api.ts` 与 `SourceLibrary.tsx` 增加协议和展示。字段单位为帧数和字节，不用估算值。
+- **验证**：GREEN 命令 `go test -tags test ./internal/media -run 'ParseProbe' -count=1 -timeout 60s`、`go test -tags test ./internal/store -run 'Source(FrameCountAndFileSize|WaveformPath)' -count=1 -timeout 120s`、`npx.cmd vitest run src/SourceLibrary.test.tsx -t 'renders horizontal card with thumbnail and metadata' --reporter=verbose`、`npx.cmd tsc -b --pretty false` 均退出码 `0`；API 相邻回归 `go test -tags test ./internal/api -short -run 'Source|Relink|Import|StorageTransfer|Probe|V539' -count=1 -timeout 180s` 退出码 `0`；素材库全文件 `npx.cmd vitest run src/SourceLibrary.test.tsx --reporter=dot` 为 19/19，退出码 `0`。新增 Store 测试覆盖 Get/List/Find/Orphan/Duplicate/Relink 传播。
+- **边界**：手工生成的短 MP4 仅用于确认 ffprobe 的 `nb_frames`/`nb_read_frames` 语义，不是 V14 真实素材验收；真实 4K/H.264 素材、NAS 和设备证据继续放在 E/D 门禁中。
+
+### 22.3 最终验证命令和退出码
+
+以下表格已按当前工作区重新执行；设计内置 `TestGenerateAIPlanTimeout` 的约 95 秒 mock 延迟单轮单独记录，没有把宽集合非 short 命令的 600 秒上限当作生产缺陷。浏览器验收只使用 `web/scripts/browser-smoke-v539.mjs`，脚本自行构建当前 dist、启动临时服务并条件等待。
+
+API 多轮实际执行命令原文为：`go test -tags test ./internal/api -short -run "AIPlan\|V539\|Concurrent" -count=20 -timeout 600s`。
+
+| 命令 | 退出码/统计 | 结论 |
+|------|-------------|------|
+| `git diff --check` | `0` | 无 whitespace error；仅有 LF/CRLF 转换提示。 |
+| `D:\Dev\npm-global\codegraph.cmd status` | `0` | files `185`、nodes `3,102`、edges `7,679`、DB `10.97 MB`、pending `0`，up to date。 |
+| `D:\Dev\npm-global\codegraph.cmd sync` | `0` | `Already up to date`。 |
+| `npx.cmd --no-install markdownlint-cli2 "AGENTS.md" "CLAUDE.md" "CHANGELOG.md" "docs/review-v5.39-development-report.md" ".trae/specs/v1.1-ui-revamp-source-enhance/spec.md" ".trae/specs/v1.1-ui-revamp-source-enhance/tasks.md" ".trae/specs/v1.1-ui-revamp-source-enhance/checklist.md"` | `1`；报告记录原始输出 `629` issues | 严格默认规则检查发现既有历史文档格式问题；未把该结果伪装成全库 PASS。本轮 V10 新增表格中的正则竖线问题已修正，未扩大范围修整历史文档。 |
+| `go test -tags test ./... -short -timeout 300s -count=1` | `0`；13 个 Go 测试包通过，`internal/api` `52.774s` | 全量后端短回归通过。 |
+| `go test -tags test ./internal/api -short -run "AIPlan\|V539\|Concurrent" -count=20 -timeout 600s` | `0`；20 轮，`internal/api` `307.491s` | 多轮并发/AIPlan/V539 通过；耗时不等于生产缺陷。 |
+| `go test -tags test ./internal/api -run '^TestGenerateAIPlanTimeout$' -count=1 -timeout 180s` | `0`；`90.534s` | 单轮设计内置约 95 秒 mock 延迟测试通过，单独记录。 |
+| `cd web; npm.cmd test` | `0`；43 files / 852 tests | 全量前端通过；Canvas jsdom 提示不计失败。 |
+| `cd web; npx.cmd tsc -b --pretty false` | `0` | TypeScript 构建检查通过。 |
+| `cd web; npm.cmd run build` | `0`；Vite 8.0.16，61 modules，JS `333.66 kB`，CSS `4.42 kB` | 当前 `web/dist` 构建通过。 |
+| `cd web; npm.cmd run test:stress` | `0`；119 tests × 10，10/10 | 前端压力回归通过。 |
+| `cd web; npm.cmd run verify:viz-colors` | `0`；11 项双源一致 | 可视化颜色约束通过。 |
+| `cd web; npx.cmd vitest run scripts/browser-smoke-v539.test.mjs` | `0`；5/5 | 浏览器/redroid 脚本契约通过。 |
+| `cd web; node.exe scripts/browser-smoke-v539.mjs` | `0`；3 视口 × 6 Tab = 18 组，543 控件，失败 0，页面/phone 溢出 0 | 唯一允许的 v5.39 浏览器验收脚本通过，报告由当前构建生成。 |
+| `cd web; npx.cmd tsx perf/bench-render.ts` | 实际子进程 `2` | 输出 `PASS-MOCK-INSUFFICIENT`；只记录 mock JS 分发下界，不作为 P-04 PASS。 |
+| `pwsh.exe -NoProfile -File .\scripts\redroid-smoke-v539.ps1` | `0`；健康第 8 次轮询，APK/WebView/浏览器子项通过 | redroid 替代证据；不升级实体设备门禁，未提供运行时密码所以未尝试登录。 |
+
+### 22.4 redroid 替代证据
+
+当前 redroid `192.168.192.159:5554`、访问主机 `192.168.192.24`。最近一次脚本在 V10 代码前后均必须重新确认：脚本构建当前 `web/dist`，健康轮询、主机 TCP、APK 安装、Activity、WebView 和 Firefox/X Browser 页面条件均通过；设备为 redroid13_x86_64 / Android 13 / x86_64，WebView `125.0.6422.113`，APK SHA-256 `4E7DDD109FE8AA4F8865FCBC5C92BB2F4D208B390E02C659F61B1A385C9D7C13`。脚本没有运行时密码时输出 `browser_login_attempted=False`，不把登录写成 PASS。该证据只能说明 Android 容器替代子项，不能替代实体 Android、鸿蒙、PWA 真机、人工触控或 HTTPS 原生 API。
+
+### 22.5 A-E 外部阻断矩阵和缺失条件
+
+| 门禁 | 状态 | 当前结论 | 必须补齐的真实条件 |
+|------|------|----------|--------------------|
+| A PWA 真机安装/升级/旧缓存回退/离线恢复 | **BLOCKED** | redroid、受控 Chromium 和历史报告均不能关闭实体手机门禁。 | 真实手机、已安装旧版本、可控在线/离线网络、安装/升级/回退/恢复截图与日志。 |
+| B Android APK/WebView | **BLOCKED**（redroid 替代子项有条件通过） | redroid 可安装/启动/看到 WebView；没有实体设备原生链路，当前服务只有 HTTP，原生 App 要求 HTTPS。 | 实体 Android 型号、Android/WebView 版本、当前源同源 APK provenance、HTTPS 后端、真实账号，以及登录/导入/编辑/素材/导出/错误脱敏/离线恢复日志截图。 |
+| C 鸿蒙浏览器/PWA/WebView | **BLOCKED** | 无真实鸿蒙设备和版本证据；redroid/Chromium 不具替代资格。 | 鸿蒙设备、浏览器/WebView 版本、PWA/素材链路、真实账号、原始截图日志。 |
+| D 真机 P-03/P-04/P-08 | **BLOCKED** | mock/headless 只可作诊断；redroid、桌面 Chromium、fixture 均不能报真实 PASS。 | 实体设备、真实 4K/H.264 一分钟素材、scrub p95、主线程单帧、一分钟真实导出原始数据及设备/浏览器/编码器版本。 |
+| E NAS/SMB/弱网/真实素材 | **BLOCKED** | 当前没有授权 NAS、SMB 测试账号、弱网注入或真实素材指纹；异步导入 TOCTOU 也未在真实 NAS 复现。 | 授权 NAS/SMB 地址与权限、测试账号、弱网方案、真实素材 SHA-256/来源，以及浏览/导入/代理/编辑/导出/失败恢复证据。 |
+
+### 22.6 CodeGraph、工作区、Git 与下一步
+
+- 本轮只执行普通文件编辑和验证命令；明确未执行 `git add`、`commit`、`push`、`tag`、分支、`reset`、`clean`，未修改 `docs/agent-workflow/`，未提交 cookies/凭据或伪造外部验收结果。
+- 工作区继续保留前任/本轮未提交改动和用户范围外的未跟踪 `docs/agent-workflow/`、`docs/test-results-browser-v539/markdownlint-v539-raw.txt`；不得清理或覆盖。
+- 下一步条件：先由另一位独立审核 Agent 复核 V11 当前源码、TDD 证据、最终命令和本矩阵；随后在取得实体设备、HTTPS、NAS、账号、弱网和真实素材后逐项重跑 A-E，并设计/验证不可变导入输入策略。当前结果不是“独立审核通过”。
+
+### 22.7 V10 独立复核交接（V11 前历史记录）
+
+Confucius（Agent ID `019fc504-9e60-7a41-b510-9a06003a189b`）在 V11 前对 V10 工作区执行过只读静态复核：未修改文件、未执行 Git 写操作、未运行测试或构建、未读取或输出凭据。其当时新增问题分级为 P0/P1/P2 `0/0/0`，但当时 APK provenance 尚未闭合；该记录不覆盖 V11 新脚本。
+
+其特别复核了 V10 redroid 脚本：当前 web dist 构建、端口拒绝、失败聚合、topActivity 空值处理均存在；`Start-Sleep -Milliseconds 250/500` 仅位于 UI/HTTP 条件轮询中，满足条件即退出，不是用固定 sleep 判断页面完成。固定轮询仍作为稳定性边界观察，密码参数可见性 P2 保留。
+
+该独立复核支持 `AUDIT_WITH_INTERNAL_FINDINGS_AND_EXTERNAL_BLOCKERS`，不构成“独立审核通过”；按交付边界，结果仍须交付另一位独立审核 Agent 再次复核后，才能作为最终交接证据。
+
+## 23. V11 APK provenance 收口（2026-08-03，V12 前历史记录）
+
+### 23.1 P1-V539-APK-1 TDD 复现、根因、修复与验证
+
+- **RED**：新增脚本契约要求当前 dist 必须经过 `cap copy android`、`assembleDebug` 和 `--rerun-tasks`。旧脚本运行 `cd web; npx.cmd vitest run scripts/browser-smoke-v539.test.mjs --reporter=verbose` 退出码 `1`，6 项中 1 项失败，缺少 `cap.cmd`。
+- **首次 GREEN 暴露的脚本缺陷**：修复后第一次实际运行使用 JDK 21/Android SDK，web build 和 `cap copy android` 均为 `0`，但 Gradle 从仓库根目录执行，退出码 `1`，日志为 `E:\Qin\ai\new_docket_cut does not contain a Gradle build`。根因是 Gradle 工作目录错误，不是 APK 或生产代码失败。
+- **修复**：`scripts/redroid-smoke-v539.ps1:12-67,220` 现在在当前 `web/dist` 构建后校验 Java/Android SDK，执行 `cap copy android`，进入 `android` 项目目录执行 `assembleDebug --no-daemon --rerun-tasks`，校验 APK 产物新鲜时间戳；缺失工具、copy、构建或产物检查失败均抛错并阻止安装。支持 `V539_JAVA_HOME`/`V539_ANDROID_SDK` 或标准环境变量，不下载安装 JDK/SDK/Android Studio/驱动/证书。
+- **GREEN**：修正工作目录后，契约测试为 `6/6`、退出码 `0`；使用已存在 JDK 21/Android SDK 的 PowerShell 7 脚本退出码 `0`。web build、Capacitor copy、Gradle `assembleDebug`、APK 安装、Activity、WebView、Firefox/X Browser 页面子项均通过；未提供运行时密码，登录未尝试。
+- **同源验证**：新 APK 为 `4,281,454` bytes，SHA-256 `5F02332FC919DF5D0F3652F3DDC5F5E93B7B214FD48D0AEB73842457D741130A`。读取 APK zip 的 `assets/public` 后，与当前 `web/dist` 逐文件 SHA-256 比较：`dist_files=23`、`mismatches=0`；APK 额外的 2 个 Cordova 兼容文件不属于 Vite dist。
+- **边界**：这关闭的是内部 APK provenance 构建链，不关闭 B 的实体 Android/HTTPS/原生业务链，也不关闭 A/C/D/E。redroid 仍只作 Android 容器替代证据。
+
+### 23.2 当前问题分级和外部矩阵
+
+| 级别 | 当前状态 | 项目 |
+|------|----------|------|
+| P0 | `0` | 未发现可确认 P0。 |
+| P1 已闭合 | `4` | 空外部白名单、redroid 当前 dist/失败传播、L-17 元数据内部链路、APK provenance。 |
+| P1 未闭合 | `2` | 异步导入路径 TOCTOU；HTTPS/真实性能/实体设备/NAS/真实素材外部边界。 |
+| P2 未闭合 | `6` | `last_error` 技术详情、O-05 历史表格漂移、ADB 密码参数、BaseUrl 不一致、非法外部目录配置、topActivity 失败聚合。 |
+
+A-E 仍分别为 `BLOCKED`：A 缺真实手机/旧版本/可控网络；B 缺实体 Android、HTTPS、原生业务链路和真实账号；C 缺鸿蒙设备与版本；D 缺实体设备、真实 4K/H.264 一分钟素材和 P-03/P-04/P-08 原始数据；E 缺授权 NAS/SMB、测试账号、弱网注入、真实素材指纹和完整失败恢复证据。
+
+### 23.3 V11 命令、退出码、工作区与 Git 边界
+
+| 命令 | 退出码/统计 | 结论 |
+|------|-------------|------|
+| `cd web; npx.cmd vitest run scripts/browser-smoke-v539.test.mjs --reporter=verbose`（RED） | `1`；旧脚本 5/6 | 确认 APK provenance 契约缺失。 |
+| 同一契约测试（GREEN） | `0`；6/6 | 脚本契约通过。 |
+| `$env:V539_JAVA_HOME=...; $env:V539_ANDROID_SDK=...; pwsh.exe -NoProfile -File .\scripts\redroid-smoke-v539.ps1` | `0` | 当前 dist → cap copy → Gradle → APK 安装及 redroid 替代子项通过。 |
+| APK 内资产逐文件 hash 比较 | `0`；23/23 一致，0 mismatch | 当前 APK 资产与当前 dist 同源证据成立。 |
+| `go test -tags test ./... -short -timeout 300s -count=1` | `0`；13 个 Go 测试包通过，`internal/api` `48.278s` | 当前全量后端短回归通过。 |
+| `go test -tags test ./internal/api -short -run "AIPlan\|V539\|Concurrent" -count=20 -timeout 600s` | `0`；20 轮，`168.685s` | 短集合多轮通过；不把耗时解释为生产缺陷。 |
+| `go test -tags test ./internal/api -run '^TestGenerateAIPlanTimeout$' -count=1 -timeout 180s` | `0`；`90.467s` | 单轮设计内置约 95 秒 mock 延迟通过。 |
+| `cd web; npm.cmd test` | `0`；43 files / 853 tests | 当前前端全量通过；Canvas jsdom 提示不计失败。 |
+| `cd web; npx.cmd tsc -b --pretty false` | `0` | 当前 TypeScript 构建检查通过。 |
+| `cd web; npm.cmd run build` | `0`；Vite 8.0.16，61 modules，JS `333.66 kB`，CSS `4.42 kB` | 当前 dist 构建通过。 |
+| `cd web; npm.cmd run test:stress` | `0`；119 tests × 10，10/10 | 当前前端压力回归通过。 |
+| `cd web; npm.cmd run verify:viz-colors` | `0`；11 项双源一致 | 当前颜色约束通过。 |
+| `cd web; npx.cmd vitest run scripts/browser-smoke-v539.test.mjs` | `0`；6/6 | 当前浏览器/redroid 脚本契约通过。 |
+| `cd web; node.exe scripts/browser-smoke-v539.mjs` | `0`；3 视口 × 6 Tab = 18 组，543 控件，失败 0，页面/phone 溢出 0 | 唯一允许的浏览器验收脚本通过。 |
+| `cd web; npx.cmd tsx perf/bench-render.ts` | `1`；输出 `PASS-MOCK-INSUFFICIENT` | mock 分发下界，不作为 P-04 PASS。 |
+| `git diff --check` | `0`；仅 LF/CRLF 转换提示 | 无 whitespace error。 |
+| `D:\Dev\npm-global\codegraph.cmd status` | `0`；185 files / 3,102 nodes / 7,679 edges / 10.97 MB / pending 0 | 索引 up to date。 |
+| `D:\Dev\npm-global\codegraph.cmd sync` | `0`；`Already up to date` | CodeGraph 已同步。 |
+| 严格 `npx.cmd --no-install markdownlint-cli2` 检查本轮正式文档集合 | `1`；629 issue lines（输出 633 行） | 既有历史格式问题；未把严格 lint 失败伪装成通过。 |
+
+本轮新增修复仍未执行 `git add`、`commit`、`push`、`tag`、分支、`reset`、`clean`；HEAD 仍为 `724ed37`，未修改 `docs/agent-workflow/`，未提交 cookies/凭据或伪造外部 PASS。V11 修复产生的 Android `assets`/APK 为被 `.gitignore` 排除的本地构建产物；工作区继续保留既有未跟踪目录和 lint 原始日志。
+
+### 23.4 独立复核交接
+
+V10 的 Confucius 复核发生在本 V11 脚本变更之前，不能覆盖本节的新代码；V11 当前脚本、契约测试、APK hash 对比、redroid 输出和 A-E 矩阵已再次交 Confucius 只读复核，结果见 §23.5。本报告仍保持 `AUDIT_WITH_INTERNAL_FINDINGS_AND_EXTERNAL_BLOCKERS`，不作“独立审核通过”结论。
+
+### 23.5 V11 独立复核结果
+
+Confucius（Agent ID `019fc504-9e60-7a41-b510-9a06003a189b`）在 V11 修复后重新只读核对报告行号和当前脚本状态，确认 §23.1 的 `scripts/redroid-smoke-v539.ps1:12-67,220` 与源码一致，V9/V10 已明确为历史记录；该 P2 文档问题已闭合。其确认当前 V11 新增问题 P0/P1/P2 为 `0/0/0`，既有异步导入 TOCTOU、六项 P2 和 A-E `BLOCKED` 状态不变；本次未运行测试/构建，未执行 Git 写操作。
+
+该结果是另一位 Agent 的独立只读复核，不构成“独立审核通过”；真实外部门禁仍须在取得现场资源后由独立人员再次按矩阵复核。
+
+## 24. V13 最新独立复核与外部验收收口（2026-08-03）
+
+### 24.1 范围确认与证据分层
+
+本节是当前工作区的权威增量记录。复核读取并核对了根目录 `AGENTS.md`、`CLAUDE.md`、本报告、`CHANGELOG.md`、需求 V14、路线图 V6、`.trae` 当前 spec、当前 Git/HEAD/代码/测试/文档/UI，以及 `scripts/redroid-smoke-v539.ps1`。历史报告、前任 Agent 声明和旧日志只作为背景，不作为本轮新鲜 PASS。
+
+本轮严格区分三类证据：
+
+1. 内部代码、测试、文档和受控 Chromium 证据：可在当前工作区复现。
+2. redroid `192.168.192.159:5554` / 主机 `192.168.192.24` 的 Android 容器替代证据：只能覆盖部分安装、启动、WebView 和浏览器路径。
+3. 实体手机、鸿蒙设备、真实 NAS/SMB、真实素材、真实账号、HTTPS 和真机性能：当前缺失，不能用替代证据关闭。
+
+本轮没有修改 `docs/agent-workflow/`，没有提交 cookies、凭据或伪造外部验收结果。
+
+### 24.2 当前 P0/P1/P2 问题清单
+
+| 级别 | 当前数量 | 当前结论 |
+|------|----------|----------|
+| P0 | `0` | 未发现可确认 P0。 |
+| P1 已闭合 | `4` | 空外部白名单 fail-closed、redroid 当前 dist/失败传播、V14 L-17 元数据内部链路、APK provenance。 |
+| P1 未闭合 | `2` | `P1-V539-SEC-2` 异步导入完整内容不可变性；`P1-V539-EXT-1` HTTPS/实体设备/真机性能/NAS/真实素材外部边界。 |
+| P2 已闭合 | `2` | `P2-V539-TEST-5` 浏览器网络生命周期固定等待；V12 报告缺少当前增量章节的问题由本节补齐。 |
+| P2 未闭合 | `10` | 既有 6 项脚本/错误详情/配置/文档问题，加上导入快照测试覆盖、配额与异常清理、空 hash 注释漂移、日志路径详情 4 项。 |
+
+#### P1-V539-SEC-2：异步导入完整内容不可变性仍未闭合
+
+- **触发与实际输入**：队列屏障先占满导入队列，POST `/api/projects/:id/sources/import` 返回 HTTP `202` 后替换 `media/clip.mp4`，再释放队列。RED 命令 `go test -tags test ./internal/api -run '^TestImportSourceDoesNotProcessReplacedPath$' -count=1 -timeout 60s` 退出码 `1`，首个错误为 `ProbeFn must not consume replaced source path`。这确认旧实现把排队前的原始路径交给后台处理。
+- **根因**：路径检查发生在请求阶段；原实现的异步 `processImport`、批量导入和重链重处理会重新打开用户路径。V12 staging 已消除路径替换/符号链接目标变化的主要路径，但 `media.QuickHash` 只覆盖文件大小、头部和尾部各最多 64 KiB；同大小且仅中间内容变化时，快照可能与请求阶段 quick hash 相同，不能证明完整内容不可变。
+- **修复**：V12 在 `internal/api/api.go:796,878,887-989` 为 `importSource`/批量导入建立受控快照并 fail-closed；V13 在 `internal/api/api.go:2758-2859` 让 relink 的同步 `ProbeFn` 和异步重生成共用一个快照，并明确把 cleanup 所有权转交给队列闭包。数据库仍保存原始 NAS 路径，代理/条带/waveform 只使用 staging 文件。完整内容 hash/文件句柄或等价不可变策略暂不擅自扩大为产品改造，保留 P1。
+- **验证**：`TestImportSourceDoesNotProcessReplacedPath`、`TestPrepareImportInputCreatesStableSnapshot`、`TestPrepareImportInputRejectsChangedSource`、缺失 hash fail-closed 和 `TestRelinkProbesStableImportSnapshot` GREEN 均退出码 `0`；`go test -tags test ./internal/api -short -run 'Relink|Import|Source|V539' -count=1 -timeout 240s` 退出码 `0`。Confucius V13 只读复核确认 relink cleanup 所有权和 `scheduleImport`/fallback 的 `WaitGroup` 生命周期成立，但确认 quick hash 残余仍为 P1。真实 NAS、弱网、符号链接和中间内容替换未执行，不能写成外部 PASS。
+
+#### P1-V539-EXT-1：HTTPS、真实性能和实体设备外部边界
+
+- **触发与实际输入**：原生 App API 设置要求 HTTPS；当前受控服务和 redroid 主机地址为 `http://192.168.192.24:8080`。本机 `perf/bench-render.ts` 输出 `PASS-MOCK-INSUFFICIENT`，不能替代真实 P-04。
+- **根因**：真实证据依赖受信任 HTTPS 端点、实体 Android/鸿蒙/手机、设备与 WebView 版本、真实账号、真实素材和 P-03/P-04/P-08 原始数据；这些是当前环境缺失的外部资源，不是可由 mock 或桌面 Chromium 推断的代码结论。
+- **修复**：本轮不伪造 HTTPS，不修改 App 配置绕过 HTTPS，不把 redroid、mock、桌面 Chromium 或工作区 fixture 升级为真机 PASS。
+- **验证**：redroid 替代脚本退出码 `0`，但 A-E 矩阵的 A/B/C/D/E 仍全部 `BLOCKED`；`bench-render.ts` 退出码 `1` 且显式标记 mock 不足。
+
+#### P2 未闭合项：触发、根因、修复/延期与验证
+
+| 编号 | 触发与根因 | 修复或延期理由 | 当前验证 |
+|------|------------|----------------|----------|
+| `P2-V539-SEC-3` `last_error` 技术详情 | AI 状态和导出详情向已认证前端返回 `last_error` 技术原文，可能含路径/内部错误；普通错误 UI 脱敏不覆盖该详情契约。 | 未改变既有“查看详情”行为；需先定义安全详情格式，再同步 API/UI 回归。 | 源码静态复核 `internal/api/api.go:102,6134-6163`、`web/src/ExportPage.tsx`；未伪造为已闭合。 |
+| `P2-V539-DOC-1` O-05 表格漂移 | 需求 V14 §13 已废弃 O-05，但验收表仍保留删除线历史行，当前权威章节与表格并存。 | 需在正式需求修订中明确历史分区或移除行，并追加需求文档修订历史；本轮不修改需求范围。 | 读取当前 V14 和路线图 V6；状态仍未闭合。 |
+| `P2-V539-TEST-2` ADB 密码参数 | 配置登录时密码通过 `adb shell input text` 作为子进程参数传递；未硬编码、未打印，但本机进程可见性风险存在。 | 无测试账号，未尝试运行时登录；需改为不暴露命令参数的输入通道后再验证。 | redroid 输出 `browser_login_attempted=False`，没有伪造登录 PASS。 |
+| `P2-V539-TEST-3` BaseUrl 不一致 | 脚本参数可改变 `BaseUrl`，但健康检查固定 `127.0.0.1:8080`，ADB TCP 探测固定 `192.168.192.24:8080`。 | 需定义自定义主机/端口契约并补脚本回归；默认地址本轮通过不等于自定义地址已验证。 | 默认 `BaseUrl` redroid 通过；自定义场景未验证。 |
+| `P2-V539-SEC-4` 外部目录非法项 | `ExternalStorageDirs` 非法条目主要 warning，运行时 helper 仍可能按工作目录解析；空白白名单已单独 fail-closed。 | 需明确启动期拒绝策略并补配置边界测试，未在本轮扩大配置行为。 | `internal/config/config.go:264-326` 静态复核；空白白名单回归通过。 |
+| `P2-V539-TEST-4` topActivity 失败聚合 | top activity 无匹配现在安全输出空值，但查询失败未加入统一 `$failures`，可能随脚本 exit 0。 | 需定义诊断失败是否阻断 App 验收并补契约；本轮只保留空值不崩溃修复。 | redroid 当前 top activity 有值；契约测试覆盖空值安全读取，不覆盖失败聚合。 |
+| `P2-V539-IMPORT-1` 导入快照测试覆盖不足 | 当前新增测试覆盖单文件 import/helper 与 relink ProbeFn 路径；batch、队列 fallback、符号链接替换、任务级清理和异常退出尚无端到端回归。 | 需在不引入真实 NAS 依赖的前提下补 batch/队列/cleanup 测试，再用 NAS 复核真实语义。 | `go test` 目标测试与全量通过，但覆盖缺口仍存在，不能写成全路径证明。 |
+| `P2-V539-IMPORT-2` staging 配额与异常残留 | staging 位于 `DataDir`，quota 检查发生在复制前；`RemoveAll` 清理错误被忽略，进程异常终止后无启动清理机制。 | 需定义临时目录配额预留、清理失败告警和启动扫描策略；会影响 NAS/磁盘生命周期，不在本轮猜测实现。 | 正常任务 cleanup 单测通过；quota/异常终止/NAS 证据未验证。 |
+| `P2-V539-IMPORT-3` 空 hash 注释漂移 | `importSource`/batch 旧注释仍称 QuickHash 失败“不阻塞导入”，但 `prepareImportInput` 已对异步空 hash fail-closed。 | 需同步注释与错误契约，避免维护者误以为失败会继续处理。 | `TestPrepareImportInputRejectsMissingExpectedHash` 退出码 `0`；源码注释漂移仍可见。 |
+| `P2-V539-IMPORT-4` staging 错误日志路径详情 | `processQueuedImport` 以 `%v` 记录准备错误，底层 `os.Open` 等错误可能包含 NAS/绝对路径；HTTP 响应本身为通用 `failed`。 | 需设计可诊断但不暴露路径的服务端日志分类；本轮不丢失诊断信息地改写日志。 | 静态复核 `internal/api/api.go:887-915`；未向客户端回传原始错误。 |
+
+本轮确认并闭合的脚本问题是 `P2-V539-TEST-5`：RED 时新增契约测试为 `6/7`、退出码 `1`，实际命中 `await sleep(300)`/`await sleep(750)`；GREEN 改为 `page.waitForLoadState("networkidle")` 条件等待，契约 `7/7`，唯一浏览器脚本 `18/18`。轮询中的短间隔只用于等待条件变化，不再用固定时长判断网络副作用已完成。
+
+### 24.3 redroid 替代证据
+
+最新 `pwsh.exe -NoProfile -File .\scripts\redroid-smoke-v539.ps1` 退出码为 `0`：
+
+- 目标 redroid：`192.168.192.159:5554`；服务主机：`192.168.192.24`；服务地址：`http://192.168.192.24:8080`。
+- 脚本先构建当前 `web/dist`，再执行 `cap copy android`、`assembleDebug --no-daemon --rerun-tasks`；不是预存旧 dist/APK。
+- 服务 health poll `3`，主机 TCP `0`，APK 安装 `0`，App 启动 `0`，WebView UI ready；WebView `com.android.webview 125.0.6422.113`。
+- 本轮 fresh build APK `4,281,454` bytes，SHA-256 `5F02332FC919DF5D0F3652F3DDC5F5E93B7B214FD48D0AEB73842457D741130A`；当前 `web/dist` 23 个文件与 APK `assets/public` 逐文件 hash 一致，mismatch `0`，APK 额外 Cordova 文件 `2`。提示中的历史替代证据 SHA `4E7DDD109FE8AA4F8865FCBC5C92BB2F4D208B390E02C659F61B1A385C9D7C13` 未作为本轮当前 APK 证据。
+- Firefox/X Browser 启动、地址栏、导航、PWA 页面可见均为真；运行时登录未执行，因为没有提供测试密码，输出为 `browser_login_attempted=False`，不能写成登录 PASS。
+- 脚本中的 `Start-Sleep` 仅位于 health/UI 条件轮询；未发现密码写入、日志输出或旧 dist 依赖。redroid 仍只是容器替代证据，不能关闭实体 Android、鸿蒙、PWA 真机或 HTTPS 门禁。
+
+### 24.4 A-E 外部验收阻断矩阵
+
+| 项目 | 状态 | 当前新鲜证据 | 必须补齐的真实条件 |
+|------|------|--------------|--------------------|
+| A. PWA 真机安装、升级、旧缓存回退、离线恢复 | **BLOCKED** | 仅有受控 Chromium 和 Android 容器浏览器；没有实体手机、旧版本已安装状态或可控在线/离线切换。 | 真实手机、已安装旧版本、可控网络、安装/升级/回退/离线恢复截图与日志。 |
+| B. Android APK/WebView | **BLOCKED** | redroid 安装/启动/WebView/PWA 导航和当前 APK provenance 通过；原生服务仍是 HTTP，未提供实体设备、HTTPS、真实账号和原生登录/导入/编辑/素材/导出/脱敏/离线证据。 | 实体 Android 型号、Android/WebView 版本、受信任 HTTPS、测试账号、APK 指纹、原生链路截图/日志和离线恢复结果。 |
+| C. 鸿蒙浏览器/PWA/WebView | **BLOCKED** | 无真实鸿蒙设备、浏览器/WebView 版本和 hdc 链路；Chromium/redroid 不能替代。 | 鸿蒙设备、浏览器/WebView 版本、PWA 安装/运行和真实素材链路截图/日志。 |
+| D. 真机性能 P-03/P-04/P-08 | **BLOCKED** | `npx.cmd tsx perf/bench-render.ts` 退出码 `1`，输出 `PASS-MOCK-INSUFFICIENT`；没有真实设备、真实素材和原始测量数据。 | 实体设备/版本、真实 4K/H.264 一分钟素材指纹、scrub p95、主线程单帧原始数据和一分钟真实视频导出数据。 |
+| E. NAS/弱网/真实素材 | **BLOCKED** | 当前仅使用受控临时服务和工作区 fixture；无授权 NAS/SMB、测试账号、弱网注入、真实素材指纹或失败恢复证据。 | 授权 NAS/SMB 地址和权限、测试账号、弱网方案、真实素材 SHA-256/来源，以及浏览/导入/代理/编辑/导出/失败恢复全链路日志。 |
+
+缺少上述设备、NAS、真实素材、账号和 HTTPS 条件时，本报告只能输出 `BLOCKED`，不能以 redroid、mock、桌面 Chromium、fixture 或历史报告替代真实 `PASS`。
+
+### 24.5 最终命令、退出码和测试统计
+
+| 命令 | 退出码/统计 | 结论 |
+|------|-------------|------|
+| `go test -tags test ./... -short -timeout 300s -count=1` | `0`；13 个 Go 测试包通过，`internal/api` `74.462s` | 后端全量短回归通过。 |
+| `go test -tags test ./internal/api -short -run "AIPlan\|V539\|Concurrent" -count=20 -timeout 600s` | `0`；20 轮，`219.851s` | 多轮并发集合通过；不含设计内置长超时测试。 |
+| `go test -tags test ./internal/api -run '^TestGenerateAIPlanTimeout$' -count=1 -timeout 180s` | `0`；`91.500s` | 单轮设计内置约 95 秒 mock 延迟通过；不作为生产缺陷。 |
+| `go test -tags test ./internal/api -short -run 'Relink\|Import\|Source\|V539' -count=1 -timeout 240s` | `0`；`2.931s` | relink/import/staging 相邻回归通过。 |
+| `npm.cmd test` | `0`；43 files / 854 tests | 前端全量通过；Canvas jsdom 的未实现提示不计失败。 |
+| `npx.cmd tsc -b --pretty false` | `0` | TypeScript 检查通过。 |
+| `npm.cmd run build` | `0`；Vite 8.0.16，61 modules，JS `333.66 kB`，CSS `4.42 kB` | 当前 `web/dist` 构建通过。 |
+| `npm.cmd run test:stress` | `0`；119 tests × 10，10/10 | 前端压力回归通过。 |
+| `npm.cmd run verify:viz-colors` | `0`；11 项、20 个 CSS 变量 | 双源颜色约束通过。 |
+| `npx.cmd vitest run scripts/browser-smoke-v539.test.mjs` | `0`；7/7 | 当前浏览器/redroid 脚本契约通过。 |
+| `node.exe scripts/browser-smoke-v539.mjs` | `0`；3 视口 × 6 Tab = 18 组，543 控件，失败 0，页面/phone 溢出 0 | 唯一允许的浏览器验收脚本通过；当前 dist 由脚本自建临时服务验证。 |
+| `npx.cmd tsx perf/bench-render.ts` | `1`；`p50=0.00ms p95=0.00ms p99=0.02ms`，`PASS-MOCK-INSUFFICIENT` | mock 分发下界，不作为 P-04 PASS。 |
+| `$env:V539_JAVA_HOME=...; $env:V539_ANDROID_SDK=...; pwsh.exe -NoProfile -File .\scripts\redroid-smoke-v539.ps1` | `0`；当前 dist/cap copy/Gradle/APK 安装/WebView/Firefox/X Browser 替代链路通过 | 仅 redroid 替代证据。 |
+| APK 内资产逐文件 SHA-256 比较 | `0`；dist `23`、APK public `25`、mismatch `0`、额外 `2` | APK 与当前 dist 同源。 |
+| `git diff --check` | `0`；仅 LF/CRLF 转换提示 | 无 whitespace error。 |
+| `D:\Dev\npm-global\codegraph.cmd status` | `0`；186 files / 3,131 nodes / 7,776 edges / 11.20 MB / pending 0 | 索引 up to date。 |
+| `D:\Dev\npm-global\codegraph.cmd sync` | `0`；`Already up to date` | CodeGraph 已同步。 |
+| 严格 `npx.cmd --no-install markdownlint-cli2` 检查本轮正式文档集合 | `1`；629 issue lines（输出 633 行） | 既有历史格式问题；本轮新增报告段没有引入额外 lint issue，未把失败伪装成通过。 |
+
+### 24.6 工作区、Git 边界、独立复核与下一步
+
+- 当前基线 HEAD 仍为 `724ed37`，工作区保留未提交的用户/前任 Agent/本轮审核修改；本轮没有执行 `git add`、`commit`、`push`、`tag`、分支创建/切换、`reset` 或 `clean`。
+- 本轮没有修改 `docs/agent-workflow/`。redroid APK、Android assets 和当前 dist 为本地构建/验收产物；未提交 cookies、账号密码或凭据。
+- Confucius（Agent ID `019fc504-9e60-7a41-b510-9a06003a189b`）已对 V13 只读复核：新增 P0/P1/P2 `0/0/0`；确认 relink 快照所有权链路成立；确认 quick hash 部分内容覆盖的既有 P1 和测试覆盖、quota/异常清理、日志路径、注释漂移等 P2 仍存在。该复核未运行测试/构建，不能替代本节的命令证据，也不构成“独立审核通过”。
+- 下一步先由另一位独立审核 Agent 复核本 V13 代码、P1/P2 清单、命令退出码和 A-E 矩阵；在此之前不得发布“独立审核通过”。随后需取得实体设备、HTTPS、真实账号、授权 NAS/SMB、弱网方案和真实素材，逐项重跑 A-E；并单独设计完整内容 hash/文件句柄策略、批量/队列/异常 cleanup 回归和 staging 配额治理。
+
+当前交付状态保持 `AUDIT_WITH_INTERNAL_FINDINGS_AND_EXTERNAL_BLOCKERS`，不是完整交付 PASS，也不是独立审核通过。
+
+## 25. V14 批量导入快照与日志边界收口（2026-08-03）
+
+### 25.1 当前结论与审核范围
+
+本节是本轮 V14 的最终增量记录，覆盖 V13 之后的批量导入 staging 回归、注释一致性和异步失败日志脱敏。当前基线仍为 HEAD `724ed3738bd60964ff4ca48af78eca0f41e2c120`；所有历史章节只作背景，本节的命令、退出码和 redroid 输出才是本轮新鲜证据。V14 未修改前端生产代码，因此 V13 已验证的唯一浏览器脚本、当前 dist 构建和前端统计仍有效，但未被本轮后端改动重新计数为新的前端 PASS。
+
+本轮继续使用 `codex-engineering-workflows / code-review-bugfix`，并按 `code-review-and-quality` 覆盖后端并发状态机与错误处理、前端副作用、错误脱敏与路径/NAS 输入、性能测量真实性、测试断言、需求 V14/路线图 V6/6 Tab 入口和 redroid 脚本。未修改 `docs/agent-workflow/`，未使用历史报告或前任 Agent 声明替代当前证据。
+
+### 25.2 P0/P1/P2 问题清单
+
+| 级别 | 数量 | 当前状态 |
+|------|------|----------|
+| P0 | `0` | 未发现可确认 P0。 |
+| P1 已闭合 | `4` | 空外部白名单 fail-closed、redroid 当前 dist/失败传播、V14 L-17 元数据内部链路、APK provenance。 |
+| P1 未闭合 | `2` | `P1-V539-SEC-2` quick hash 不能证明异步输入完整内容不可变；`P1-V539-EXT-1` HTTPS、实体设备、真机性能和真实 NAS/素材外部条件缺失。 |
+| P2 已闭合 | `4` | `P2-V539-TEST-5` 固定网络等待、V12 报告增量章节缺失、`P2-V539-IMPORT-3` 空 hash 注释漂移、`P2-V539-IMPORT-4` staging 失败日志可能泄露绝对路径。 |
+| P2 未闭合 | `8` | `P2-V539-SEC-3`、`P2-V539-DOC-1`、`P2-V539-TEST-2`、`P2-V539-TEST-3`、`P2-V539-SEC-4`、`P2-V539-TEST-4`、`P2-V539-IMPORT-1`、`P2-V539-IMPORT-2`。 |
+
+P0 无需复现。此前已闭合的 P1 和 V13 以前的 P2 复现、根因、修复、验证仍见 §24 及更早的对应章节；下面记录 V14 新变化和所有当前未闭合项，避免把本轮局部回归扩大为全链路闭合。
+
+#### P1-V539-SEC-2：异步导入完整内容不可变性仍未闭合
+
+- **文件/触发/输入**：`internal/api/api.go:779-990, 2758-2859`；排队后替换源文件，或保持文件大小、头部和尾部不变而只修改中间内容。最小复现是先让队列屏障占用 worker，POST 单文件或批量导入得到 `202`，再替换 `media/clip.mp4` 后释放屏障。
+- **日志/退出码**：旧实现的 RED 单文件复现首个错误为 `ProbeFn must not consume replaced source path`，退出码 `1`；V14 相关回归与全量命令均退出码 `0`。真实 NAS 和中间内容替换未执行。
+- **根因假设与验证**：`media.QuickHash` 只取文件大小及头尾各最多 64 KiB；同大小且中间内容变化时请求 hash 可能仍相同，因此 staging 能固定一次读盘，但不能证明请求时观察到的完整内容未变。源码和 V13/V14 回归确认该残余边界，故仍按 P1 保留。
+- **修复/延期**：已修复路径替换、符号链接前缀变化和 relink 同步/异步重生成的原始路径复用；本轮没有擅自引入完整 hash、文件句柄或 NAS 锁定策略。需定义完整内容不可变策略并在真实 NAS/弱网环境验证后再关闭。
+- **验证**：`TestImportSourceDoesNotProcessReplacedPath`、`TestPrepareImportInputRejectsChangedSource`、`TestRelinkProbesStableImportSnapshot` 和 V14 批量 staging 回归均通过；这证明主要路径保护，不证明完整内容 hash 门禁。
+
+#### P1-V539-EXT-1：HTTPS、实体设备、真机性能和真实 NAS/素材外部边界
+
+- **文件/触发/输入**：原生 App API 设置要求 HTTPS，而当前服务实际为 `http://192.168.192.24:8080`；P-03/P-04/P-08 需要实体设备、真实素材和原始测量。
+- **日志/退出码**：`npx.cmd tsx perf/bench-render.ts` 退出码 `1`，输出 `PASS-MOCK-INSUFFICIENT`；redroid 替代脚本退出码 `0`，但不覆盖实体设备或 HTTPS。
+- **根因**：缺少受信任 HTTPS 端点、实体 Android/鸿蒙/手机、测试账号、真实 4K/H.264 一分钟素材、NAS/SMB 授权和弱网注入方案；这些不是本地代码或 mock 可以推断的条件。
+- **修复/延期与验证**：本轮不修改 App 配置绕过 HTTPS，不把 redroid、mock、桌面 Chromium 或 fixture 升级为真实 PASS。A-E 仍全部 `BLOCKED`，必须由具备真实资源的另一位独立 Agent/现场人员重跑。
+
+#### V14 已闭合的内部 P2
+
+| 编号 | 文件/触发与实际输入 | 根因 | 修复 | 验证 |
+|------|----------------------|------|------|------|
+| `P2-V539-IMPORT-1`（批量正常路径部分闭合） | `internal/api/import_input_v539_test.go:235-331`；队列屏障占用 worker，POST `/api/projects/:id/sources/import-batch`，实际路径为临时 `media/batch.mp4`。 | 批量导入原有 staging 路径缺少端到端回归，无法证明 `ProbeFn` 不会回到用户原始路径且任务完成后清理。 | 新增 `TestImportBatchUsesStableImportSnapshot`，验证 ProbeFn 收到 `.import-*` 快照并由任务完成清理。队列 fallback、符号链接、异常退出和真实 NAS 仍未覆盖，所以该 P2 仅部分收口，主项继续列为未闭合。 | RED 版本因错误地期待“替换后仍成功”而失败，确认是测试预期错误；修正为正常批量路径后，目标测试退出码 `0`，ProbeFn 快照和无残留断言通过。 |
+| `P2-V539-IMPORT-3` | `internal/api/api.go:779,859`；维护者根据旧注释可能认为请求阶段 hash 失败后异步任务仍会继续。 | 请求阶段允许空 hash 以跳过去重，但异步 `prepareImportInput` 对空 expected hash fail-closed，旧注释未区分两个阶段。 | 注释明确“请求阶段跳过去重、异步准备阶段 fail-closed”；未改变运行行为。 | `TestPrepareImportInputRejectsMissingExpectedHash` 与 API 目标回归退出码 `0`。 |
+| `P2-V539-IMPORT-4` | `internal/api/api.go:887-894`；源文件不存在、NAS 不可达或快照 hash 失败时，底层错误原文可能包含绝对路径。 | 原日志使用 `%v` 记录准备错误；HTTP 响应虽为通用 `failed`，服务日志仍可能泄露 NAS/绝对路径。 | 日志改为只记录 `src` 和固定 `stage=prepare_input`，客户端继续收到通用失败状态；诊断详情不再从该日志行泄露路径。 | 目标 staging/replaced-source/batch 回归与 Go 全量均退出码 `0`；静态复核确认该日志行不再插入错误原文。 |
+
+#### 当前未闭合的 P2（逐项复现、根因、修复/延期、验证）
+
+| 编号 | 文件/触发与根因 | 修复或延期理由 | 当前验证 |
+|------|-----------------|----------------|----------|
+| `P2-V539-SEC-3` | `internal/api/api.go:102,6134-6163` 与 `web/src/ExportPage.tsx`；查看 AI/导出详情时 `last_error` 可能含内部技术详情。 | 需定义安全详情格式并补 API/UI 回归，暂不改变既有详情契约。 | 静态复核；未伪造为已闭合。 |
+| `P2-V539-DOC-1` | 需求 V14 §13 废弃 O-05，但验收表仍有删除线历史行，当前章节与表格语义并存。 | 需由需求维护者明确历史分区或修订表格并追加该正式文档历史，本轮不扩大需求范围。 | 读取需求 V14、路线图 V6 和 `.trae` spec；仍未闭合。 |
+| `P2-V539-TEST-2` | `scripts/redroid-smoke-v539.ps1` 使用 `adb shell input text` 输入密码时，密码可能出现在本机子进程参数。 | 无测试账号；需设计不暴露参数的输入通道后再运行时验证。 | 当前输出 `browser_login_attempted=False`；无登录 PASS。 |
+| `P2-V539-TEST-3` | redroid 脚本参数可改变 `BaseUrl`，但健康检查和 ADB TCP 探测存在固定默认端点，非默认主机/端口可能误报。 | 需定义自定义地址契约并补脚本测试。 | 默认地址脚本退出码 `0`；自定义场景未验证。 |
+| `P2-V539-SEC-4` | `internal/config/config.go:264-326`；`ExternalStorageDirs` 非法项主要 warning，运行时 helper 可能按工作目录解析。 | 需明确启动期拒绝策略并补边界回归；空白白名单已另行 fail-closed。 | 静态复核和空白白名单回归通过，非法项策略仍未闭合。 |
+| `P2-V539-TEST-4` | redroid 脚本 top activity 查询失败时可能只得到空值，没有统一进入 `$failures`。 | 需定义诊断失败是否阻断验收并补失败聚合契约。 | 当前 top activity 有值且脚本退出码 `0`；失败聚合未验证。 |
+| `P2-V539-IMPORT-1` | `internal/api/api.go:779-990,2758-2859`；批量 fallback、符号链接变化、任务异常退出、cleanup 失败和真实 NAS 路径仍缺少端到端覆盖。 | 已补正常批量 staging；继续补队列/fallback/异常清理回归，并用真实 NAS 验证，不将单一 fixture 测试升级为全路径 PASS。 | V14 批量正常路径目标测试及全量 Go 通过；覆盖缺口仍在。 |
+| `P2-V539-IMPORT-2` | `internal/api/api.go:900-990`；staging 位于 `DataDir`，配额检查在复制前，`RemoveAll` 错误被忽略，进程异常终止可能残留临时目录。 | 需定义配额预留、清理失败告警和启动扫描策略；涉及磁盘/NAS 生命周期，暂不猜测实现。 | 正常 cleanup 断言通过；配额、异常终止、NAS 证据未验证。 |
+
+### 25.3 redroid 替代证据
+
+最新命令 `$env:V539_JAVA_HOME='D:\Dev\Tools\MicrosoftOpenJDK21\jdk-21.0.11+10'; $env:V539_ANDROID_SDK='D:\Dev\Android\sdk'; pwsh.exe -NoProfile -File .\scripts\redroid-smoke-v539.ps1` 退出码 `0`。
+
+- 目标 redroid 为 `192.168.192.159:5554`，访问主机为 `192.168.192.24`，服务地址为 `http://192.168.192.24:8080`。脚本先构建当前 `web/dist`，再 `cap copy android` 和 `assembleDebug --no-daemon --rerun-tasks`，未使用旧 dist。
+- 主机 TCP、APK 安装、App 启动和 UI ready 均为 `0/通过`；WebView 为 `com.android.webview 125.0.6422.113`；Firefox/X Browser 地址栏、导航和 PWA 可见均通过。
+- 当前 APK 为 `4,281,454` bytes，SHA-256 为 `5F02332FC919DF5D0F3652F3DDC5F5E93B7B214FD48D0AEB73842457D741130A`。当前 dist 23 个文件与 APK `assets/public` 逐文件比较 `mismatch=0`，APK 额外 Cordova 文件 2 个。用户提示中的历史 SHA `4E7DDD109FE8AA4F8865FCBC5C92BB2F4D208B390E02C659F61B1A385C9D7C13` 未作为当前证据。
+- 没有运行时测试密码，脚本输出 `browser_login_attempted=False`、`browser_login_ready=False`；不能声称 Firefox/X Browser 或原生 App 登录 PASS。redroid 仅覆盖容器替代证据，不能关闭实体 Android、鸿蒙、PWA 真机、HTTPS 或性能门禁。
+- 脚本当前使用条件轮询处理 health/UI 状态；固定短间隔只服务于轮询，不代替条件等待。未发现凭据写入或输出；ADB 密码参数暴露风险仍登记为 P2。
+
+### 25.4 A-E 外部验收阻断矩阵
+
+| 项目 | 状态 | 当前证据 | 关闭所需条件 |
+|------|------|----------|--------------|
+| A. PWA 真机安装、升级、旧缓存回退、离线恢复 | **BLOCKED** | 只有受控 Chromium 和 redroid 容器浏览器；没有实体手机、已安装旧版本或可控网络切换。 | 真实手机、旧版本安装状态、可控在线/离线网络、安装/升级/回退/恢复截图和日志。 |
+| B. Android APK/WebView | **BLOCKED** | redroid 安装/启动/WebView/PWA 导航和当前 APK provenance 通过；没有实体 Android、受信任 HTTPS、测试账号和原生全链路证据。 | 实体 Android 型号、Android/WebView 版本、HTTPS、账号、APK 指纹、原生登录/导入/编辑/素材/导出/脱敏/离线截图日志。 |
+| C. 鸿蒙浏览器/PWA/WebView | **BLOCKED** | 无真实鸿蒙设备、浏览器/WebView 版本和 hdc 链路。 | 鸿蒙设备、版本信息、PWA/WebView 安装运行、真实素材链路截图日志。 |
+| D. 真机性能 P-03/P-04/P-08 | **BLOCKED** | 本机 `bench-render.ts` 退出码 `1`，明确为 `PASS-MOCK-INSUFFICIENT`；没有真实设备、真实素材和原始数据。 | 真机/版本、真实 4K/H.264 一分钟素材指纹、scrub p95、主线程单帧原始数据和一分钟真实导出时长。 |
+| E. NAS/弱网/真实素材 | **BLOCKED** | 无授权 NAS/SMB、测试账号、弱网注入、真实素材指纹和失败恢复全链路证据。 | NAS 地址/权限、账号、弱网方案、素材 SHA-256/来源，以及浏览/导入/代理/编辑/导出/失败恢复日志。 |
+
+因此，缺少实体设备、鸿蒙设备、NAS/SMB、真实素材、测试账号、受信任 HTTPS 和弱网方案时，A-E 只能保持 `BLOCKED`；redroid、mock、桌面 Chromium、工作区 fixture 和历史报告均不能替代真实 `PASS`。
+
+### 25.5 最终命令、退出码和测试统计
+
+| 命令 | 退出码/统计 | 结论 |
+|------|-------------|------|
+| `go test -tags test ./... -short -timeout 300s -count=1` | `0`；13 个 Go 包，`internal/api 66.965s` | 后端全量短回归通过。 |
+| `go test -tags test ./internal/api -short -run "AIPlan\|V539\|Concurrent" -count=20 -timeout 600s` | `0`；20 轮，`233.426s` | 多轮并发集合通过；`-short` 排除了设计内置长测试。 |
+| `go test -tags test ./internal/api -run '^TestGenerateAIPlanTimeout$' -count=1 -timeout 180s` | `0`；`92.899s` | 单轮约 95 秒设计测试通过；该设计延迟不作为生产缺陷。 |
+| `go test -tags test ./internal/api -run '^Test(ImportBatchUsesStableImportSnapshot\|ImportSourceDoesNotProcessReplacedPath\|RelinkProbesStableImportSnapshot\|PrepareImportInput)' -count=1 -timeout 120s` | `0`；`0.628s` | V14 staging、替换源、relink 和 fail-closed 目标回归通过；注释修正后复跑。 |
+| `npm.cmd test` | `0`；43 files / 854 tests | V13 后端改动前的前端全量证据仍有效；Canvas jsdom 未实现提示不计失败。 |
+| `npx.cmd tsc -b --pretty false` | `0` | V13 后端改动前的 TypeScript 检查仍有效。 |
+| `npm.cmd run build` | `0`；Vite 8.0.16，61 modules，JS `333.66 kB`，CSS `4.42 kB` | 当前 dist 构建证据仍有效；redroid 又从当前 dist 构建 APK。 |
+| `npm.cmd run test:stress` | `0`；119 tests × 10，10/10 | 前端压力回归证据仍有效。 |
+| `npm.cmd run verify:viz-colors` | `0`；11 项、20 个 CSS 变量 | 双源颜色约束证据仍有效。 |
+| `npx.cmd vitest run scripts/browser-smoke-v539.test.mjs` | `0`；7/7 | 唯一允许的浏览器脚本契约通过。 |
+| `node.exe scripts/browser-smoke-v539.mjs` | `0`；3 视口 × 6 Tab = 18 组，543 控件，失败 0，页面/phone 溢出 0 | 仅使用指定脚本、当前 dist、自建临时服务和条件等待；不是移动真机证据。 |
+| `npx.cmd tsx perf/bench-render.ts` | `1`；`p50=0.00ms p95=0.00ms p99=0.02ms`，`PASS-MOCK-INSUFFICIENT` | mock 测量，拒绝升级为 P-04 PASS。 |
+| redroid smoke 脚本 | `0`；当前 dist/cap copy/Gradle/APK 安装/WebView/Firefox/X Browser 替代链路通过 | 仅 redroid 替代证据，无运行时登录。 |
+| APK 内资产逐文件 SHA-256 比较 | `0`；dist 23、APK public 25、mismatch 0、额外 2 | APK 与当前 dist 同源。 |
+| `git diff --check` | `0`；仅有 Windows LF/CRLF 转换提示，无 whitespace error | 通过。 |
+| `D:\Dev\npm-global\codegraph.cmd sync` | `0`；`Already up to date` | V14 报告写入后已同步。 |
+| `D:\Dev\npm-global\codegraph.cmd status` | `0`；186 files / 3,132 nodes / 7,791 edges / 11.20 MB / pending 0 | 索引 up to date。 |
+| 严格 `npx.cmd --no-install markdownlint-cli2` | `1`；7 files，输出 633 行，其中 629 issue lines | 与 V13 相同的既有历史格式问题；V14 追加段未增加 issue，未把失败伪装为通过。 |
+
+### 25.6 工作区、Git 边界、CodeGraph 和下一步
+
+- 工作区当前仍为 dirty：`git status --short` 为 23 个已修改路径、3 个未跟踪路径；保留既有 `.trae`、代码、测试、redroid、浏览器证据和文档修改，并新增 `internal/api/import_input_v539_test.go`。`docs/agent-workflow/` 和 `docs/test-results-browser-v539/markdownlint-v539-raw.txt` 为已有/当前可见的未跟踪项，均未修改。
+- 本轮没有执行 `git add`、`commit`、`push`、`tag`、分支创建/切换、`reset` 或 `clean`；没有提交 cookies、账号密码或凭据。当前 HEAD 仍为 `724ed37`。
+- Confucius（Agent ID `019fc504-9e60-7a41-b510-9a06003a189b`）已对 V14 当前代码、测试和报告做只读复核：未运行测试/构建、未修改文件、未执行 Git 写操作；初次发现批量导入注释仍旧，已按最小范围修正 `internal/api/api.go:859-860`，相邻回归随后退出码 `0`。其修正后再次只读确认新增 P0/P1/P2 为 `0/0/0`，§25 计数为 P1 `4/2`、P2 `4/8`，并确认批量测试的失败处理路径、fallback/符号链接/异常 cleanup/真实 NAS 覆盖缺口和 quick hash P1 边界仍需保留。
+- V14 下一步条件：取得实体 Android/鸿蒙/手机、受信任 HTTPS、真实账号、授权 NAS/SMB、弱网方案和真实素材后，逐项重跑 A-E；内部还需定义完整内容 hash/文件句柄策略、队列 fallback/异常 cleanup 回归和 staging 配额治理。
+- 本轮结果保持 `AUDIT_WITH_INTERNAL_FINDINGS_AND_EXTERNAL_BLOCKERS`，不是完整交付 PASS，不是“独立审核通过”。最终交付必须再交另一位独立审核 Agent 复核；在该复核完成前不得改变结论。
+
+## 26. V15 完整内容 hash 与当前外部阻断复核（2026-08-03）
+
+### 26.1 当前范围与结论
+
+本节覆盖 V14 之后确认的异步导入完整内容不可变性 P1。当前 HEAD 仍为 724ed3738bd60964ff4ca48af78eca0f41e2c120，工作区修改属于未提交审核 WIP 和本轮新鲜证据；历史章节不作为本轮新鲜 PASS。本轮没有修改 docs/agent-workflow/，没有使用旧 dist、固定 sleep 代替网络条件等待、mock 或历史报告关闭真实外部门禁。
+
+V15 将 quick_hash 恢复为快速去重/跨项目匹配指纹；异步导入另行在 HTTP 排队前计算完整 SHA-256，staging 复制后再次计算完整 SHA-256 并比较。这样同大小、仅中间内容变化也会 fail-closed。完整 hash 在导入请求阶段增加一次完整文件读取；没有真实 NAS/弱网数据，不能据此宣称导入延迟或 P-03/P-04/P-08 性能 PASS，后续仍需现场测量。
+
+### 26.2 P0/P1/P2 当前清单
+
+| 级别 | 数量 | 当前状态 |
+|------|------|----------|
+| P0 | 0 | 未发现可确认 P0。 |
+| P1 已闭合 | 5 | 空外部白名单、redroid 当前 dist/失败传播、V14 L-17 元数据、APK provenance、P1-V539-SEC-2 异步导入完整内容不可变性内部代码缺口。 |
+| P1 未闭合 | 2 | P1-V539-EXT-1：真实 HTTPS、实体设备、真机性能、NAS/SMB、真实素材和账号缺失；P1-V539-IMPORT/PERF-1：完整 hash 在 HTTP 202 前同步执行。 |
+| P2 已闭合 | 4 | 固定网络等待、V12 报告增量章节、空 hash 注释漂移、staging 失败日志路径详情。 |
+| P2 未闭合 | 8 | P2-V539-SEC-3、P2-V539-DOC-1、P2-V539-TEST-2、P2-V539-TEST-3、P2-V539-SEC-4、P2-V539-TEST-4、P2-V539-IMPORT-1、P2-V539-IMPORT-2。 |
+
+#### P1-V539-SEC-2：异步导入完整内容不可变性（V15 内部闭合）
+
+- 文件、触发与输入：internal/media/hash.go 的 ContentHash、internal/api/api.go 的 importSource、importBatchHandler、processQueuedImport、prepareImportInput；队列屏障占用 worker，POST /api/projects/:id/sources/import 得到 202 后，将 131073 字节源文件保持大小、头部和尾部不变，仅修改中间字节，再释放队列。
+- RED 证据：go test -tags test ./internal/api -run '^TestImportSourceDoesNotProcessReplacedPath$' -count=1 -timeout 120s 退出码 1；首个错误为 ProbeFn must not consume replaced source path，旧实现的 quick hash 未识别中间字节变化。新增 ContentHash 单测在实现前亦以 undefined: ContentHash 退出码 1。
+- 根因：旧 QuickHash 只包含文件大小、头部和尾部各最多 64 KiB；同大小中间内容变化可以保持相同 quick hash，旧 staging 校验会继续处理替换后的内容。
+- GREEN 修复：新增流式完整 SHA-256 media.ContentHash；单文件和批量导入在排队前携带完整内容 hash；prepareImportInput 对 staging 快照重新计算完整内容 hash，不一致则清理临时目录、更新源为 failed 并广播通用失败。quick_hash 仍作为返回的源指纹和去重键，不改变跨项目匹配语义。
+- 验证：同一 RED 测试 GREEN 后退出码 0；TestContentHashDetectsMiddleContentChange、批量 staging、relink、空 hash fail-closed 和完整 Go 回归均通过。未把真实 NAS 文件锁、弱网传输或导入延迟当作已验证事实。
+
+#### P1-V539-IMPORT/PERF-1：完整 hash 同步 I/O 风险边界
+
+完整内容 hash 发生在导入请求返回 202 前，真实大文件/NAS 上可能增加请求等待；同步控制流和缺少请求取消/大小上限是静态可确认的 P1 风险，但当前没有真实 NAS、弱网或真实素材原始数据，不能写成已实测延迟，也不能将本地 fixture 结果升级为性能 PASS。后续必须在 E/D 门禁中测量请求等待、scrub p95、单帧和真实导出；若不满足 O-20 后台导入体验，再设计不可变快照/文件句柄方案。
+
+### 26.3 redroid 替代证据
+
+最新 scripts/redroid-smoke-v539.ps1 退出码为 0：
+
+- redroid 192.168.192.159:5554，访问主机 192.168.192.24，服务地址 `http://192.168.192.24:8080`；脚本自行构建当前 web/dist，执行 cap copy android 和 assembleDebug --no-daemon --rerun-tasks，没有使用旧 dist。
+- health poll 3，主机 TCP、APK 安装和 App 启动退出码均为 0；WebView com.android.webview 125.0.6422.113；Firefox/X Browser 地址栏、导航、PWA 页面可见均通过。
+- 当前 APK 4,281,454 bytes，SHA-256 5F02332FC919DF5D0F3652F3DDC5F5E93B7B214FD48D0AEB73842457D741130A；APK assets/public 与当前 dist 逐文件比较：23/23、mismatches=0，额外 Cordova 文件 2 个。
+- 未提供运行时测试密码，输出 browser_login_attempted=False、browser_login_ready=False；不能宣称运行时登录 PASS。提示中的历史 SHA 4E7DDD... 未作为当前 APK 证据。
+- 脚本中的固定短间隔只用于 health/UI/退出/WebSocket 条件轮询；浏览器唯一验收脚本使用 waitForLoadState("networkidle") 和条件控件等待，不使用固定 sleep 判断网络副作用完成。
+
+### 26.4 A-E 外部验收矩阵
+
+| 项目 | 状态 | 当前证据 | 缺失的关闭条件 |
+|------|------|----------|----------------|
+| A. PWA 真机安装、升级、旧缓存回退、离线恢复 | BLOCKED | 仅受控 Chromium 和 redroid 容器浏览器；无实体手机、旧版本安装状态、可控网络切换。 | 真实手机、已安装旧版本、在线/离线切换、安装升级回退恢复截图和日志。 |
+| B. Android APK/WebView | BLOCKED | redroid 安装/启动/WebView/PWA 导航和当前 APK provenance 通过；无实体 Android、HTTPS、测试账号、原生全链路证据。 | 实体型号、Android/WebView 版本、HTTPS、账号、APK 指纹、原生登录/导入/编辑/素材/导出/脱敏/离线日志。 |
+| C. 鸿蒙浏览器/PWA/WebView | BLOCKED | 无鸿蒙设备、浏览器/WebView 版本和 hdc 链路。 | 鸿蒙设备与版本、PWA/WebView 运行、真实素材链路截图日志。 |
+| D. 真机性能 P-03/P-04/P-08 | BLOCKED | mock bench 明确 PASS-MOCK-INSUFFICIENT；无真实设备、素材和原始数据。 | 真机/版本、真实 4K/H.264 一分钟素材指纹、scrub p95、主线程单帧原始数据、真实导出时长。 |
+| E. NAS/弱网/真实素材 | BLOCKED | 无授权 NAS/SMB、账号、弱网注入、真实素材指纹、浏览/导入/代理/编辑/导出/失败恢复全链路证据。 | NAS 地址/权限、测试账号、弱网方案、素材 SHA-256/来源和完整失败恢复日志。 |
+
+缺少设备、NAS、真实素材、账号、HTTPS 和弱网条件时，A-E 均只能是 BLOCKED；redroid、mock、桌面 Chromium、fixture 和历史报告不能替代真实 PASS。
+
+### 26.5 V15 最终命令、退出码和统计
+
+| 命令 | 退出码/统计 | 结论 |
+|------|-------------|------|
+| go test -tags test ./... -short -timeout 300s -count=1 | 0；13 包，internal/api 44.564s | Go 全量通过。 |
+| go test -tags test ./internal/api -short -run "AIPlan\|V539\|Concurrent" -count=20 -timeout 600s | 0；20 轮，178.483s | 并发集合通过；不含设计内置长测试。 |
+| go test -tags test ./internal/api -run '^TestGenerateAIPlanTimeout$' -count=1 -timeout 180s | 0；90.625s | 单轮设计内置长测试通过，不是生产缺陷。 |
+| go test -tags test ./internal/media -run '^Test(ContentHashDetectsMiddleContentChange\|QuickHash)' -count=1 -timeout 60s | 0；0.120s | 完整 hash 与 quick hash 单测通过。 |
+| go test -tags test ./internal/api -run '^Test(ImportBatchUsesStableImportSnapshot\|ImportSourceDoesNotProcessReplacedPath\|RelinkProbesStableImportSnapshot\|PrepareImportInput)' -count=1 -timeout 120s | 0；0.638s | V15 完整 hash、staging、relink 和 fail-closed 目标回归通过。 |
+| npm.cmd test | 0；43 files / 854 tests | 前端全量通过。 |
+| npx.cmd tsc -b --pretty false | 0 | TypeScript 通过。 |
+| npm.cmd run build | 0；Vite 8.0.16，61 modules，JS 333.66 kB，CSS 4.42 kB | 当前 dist 构建通过。 |
+| npm.cmd run test:stress | 0；119 tests × 10，10/10 | 压力回归通过。 |
+| npm.cmd run verify:viz-colors | 0；11 项、20 个 CSS 变量 | 双源颜色校验通过。 |
+| npx.cmd vitest run scripts/browser-smoke-v539.test.mjs | 0；7/7 | 唯一浏览器脚本契约通过。 |
+| node.exe scripts/browser-smoke-v539.mjs | 0；3 视口 × 6 Tab = 18 组，543 控件，失败 0，页面/phone 溢出 0 | 当前 dist、临时服务、条件等待验证通过，不是移动真机证据。 |
+| npx.cmd tsx perf/bench-render.ts | 1；p50=0.00ms，p95=0.00ms，p99=0.02ms，PASS-MOCK-INSUFFICIENT | mock 下界，不作为 P-04 PASS。 |
+| redroid smoke | 0；当前 dist/cap copy/Gradle/APK/WebView/浏览器替代链路通过 | 仅容器替代证据，无运行时登录。 |
+| APK 内资产逐文件 SHA-256 比较 | 0；dist 23、APK public 25、mismatch 0、额外 2 | APK 与当前 dist 同源。 |
+| git diff --check | 0；仅 Windows LF/CRLF 转换提示，无 whitespace error | 通过。 |
+| D:\Dev\npm-global\codegraph.cmd sync | 0；Already up to date | V15 文档和代码写入后已同步。 |
+| D:\Dev\npm-global\codegraph.cmd status | 0；186 files / 3,136 nodes / 7,795 edges / 11.20 MB / pending 0 | 索引 up to date。 |
+| 严格 npx.cmd --no-install markdownlint-cli2 | 1；7 files，输出 633 行，其中 629 issue lines | 与历史基线一致；V15 新段未增加 issue。 |
+
+### 26.6 工作区、Git 边界、独立复核与下一步
+
+- 当前工作区仍为 dirty：29 个已修改路径、3 个未跟踪路径；包含既有 .trae、代码、测试、redroid、浏览器证据和 V15 修改；docs/agent-workflow/ 未修改。当前 HEAD 仍为 724ed37。
+- 本轮没有执行 git add、commit、push、tag、分支创建/切换、reset 或 clean；没有提交 cookies、账号密码或其他凭据。
+- V14 的 Confucius 只读复核不能覆盖 V15 新增 ContentHash 和新报告；V15 结果必须再次交另一位独立审核 Agent 只读复核。不得自称“独立审核通过”。
+- 下一步只剩真实设备、HTTPS、账号、授权 NAS/SMB、弱网和真实素材条件下的 A-E 重跑，以及根据真实 NAS 延迟数据决定是否需要重新设计同步完整 hash 的导入前置阶段。
+
+当前交付状态为 AUDIT_WITH_INTERNAL_FINDINGS_AND_EXTERNAL_BLOCKERS，未达到完整交付 PASS。
+
+## 27. V16 独立复核：同步完整 hash I/O P1（2026-08-03）
+
+### 27.1 复核结论
+
+Confucius（Agent ID 019fc504-9e60-7a41-b510-9a06003a189b）对 V15 当前代码和报告完成只读复核，未运行测试/构建、未写文件、未执行 Git 写操作、未读取或输出凭据。它确认 ContentHash 的完整内容校验链路正确，但新增确认性 P1-V539-IMPORT/PERF-1；因此 V15 的 P1 统计不能保持 5/1，当前应为 P1 已闭合 5、未闭合 2。P2 仍为已闭合 4、未闭合 8，新增 P0/P2 为 0。报告分级修正后，Confucius 再次只读确认上述统计、A-E BLOCKED 和风险边界自洽；仍未运行测试/构建或执行任何写操作。
+
+### 27.2 P1-V539-IMPORT/PERF-1：完整 hash 在 HTTP 202 前同步执行
+
+- 文件与触发条件：internal/api/api.go:791 附近的单文件 importSource 和批量导入的并行 hash 分支在响应返回前调用 media.ContentHash；批量最多 8 路并行读取。对真实大文件或 NAS/SMB 路径，完整 hash 读取耗时会占用 HTTP 请求生命周期。
+- 实际输入与最小复现：当前本地只确认源码控制流；真实输入应为授权 NAS 上的大型视频或弱网 SMB 文件，观察 POST import/import-batch 从请求开始到 HTTP 202 的时延、取消行为和服务 I/O。当前无 NAS、真实素材、弱网注入或账号，未把延迟写成实测数值。
+- 日志与退出码：这是静态控制流问题，不是测试失败；现有完整 hash 正确性目标测试和 Go 全量均退出码 0，不能以绿色测试否定同步 I/O 风险。P-04 mock 命令退出码 1 且标记 PASS-MOCK-INSUFFICIENT，不能替代该性能验证。
+- 根因：为关闭 quick_hash 的中间内容碰撞，V15 将完整内容 hash 采集放在 enqueue/HTTP 202 之前；O-20 要求导入后进入后台转码队列并不阻塞编辑，但当前 hash preflight 没有请求取消、文件大小上限或后台预处理状态。
+- 修复/延期：本轮不采用未经 NAS 语义验证的 file handle、硬链接、mtime 或伪造异步快照替代完整内容校验，因此保持 P1。下一步需在真实 NAS/弱网下量化请求等待和 I/O，再设计“不可变快照/可靠文件句柄/预处理状态”方案，并补取消、超大文件和批量压力回归。
+- 验证结果：Confucius 静态复核确认单文件和批量 contentHash 传递正确、quick_hash 去重语义未改变；完整 hash 的同大小中间字节 RED/GREEN 回归通过，但这只证明正确性，不证明后台导入性能。
+
+### 27.3 当前外部矩阵与交接
+
+A-E 仍全部 BLOCKED：缺少实体手机/Android/鸿蒙设备、已安装旧 PWA、受信任 HTTPS、测试账号、授权 NAS/SMB、弱网方案、真实素材指纹和真机 P-03/P-04/P-08 原始数据。redroid 当前 APK SHA 为 5F02332FC919DF5D0F3652F3DDC5F5E93B7B214FD48D0AEB73842457D741130A，登录未执行；它只能作为容器替代证据。
+
+V16 只修正文档分级，没有新增代码变更。当前状态保持 AUDIT_WITH_INTERNAL_FINDINGS_AND_EXTERNAL_BLOCKERS；V16 结果仍须再交另一位独立审核 Agent 复核，不能自称独立审核通过。
+
+## 28. V17 当前阶段复核：脚本生命周期与 redroid ADB（2026-08-03）
+
+### 28.1 范围确认与新鲜证据边界
+
+本节是当前阶段的收口记录，基于当前工作区、HEAD `724ed3738bd60964ff4ca48af78eca0f41e2c120` 和本节列出的新鲜命令；历史章节只作背景。已重新核对根目录 `AGENTS.md`、`CLAUDE.md`、本报告、`CHANGELOG.md`、需求 V14、路线图 V6、`.trae` 当前 spec、Git 状态、代码/测试/文档/UI 和 `scripts/redroid-smoke-v539.ps1`。未使用历史报告、前任 Agent 声明、旧 dist、mock 或桌面 Chromium 作为真实外部 PASS。
+
+本轮继续使用 `codex-engineering-workflows / code-review-bugfix`，并按 `code-review-and-quality` 覆盖：后端并发状态机与错误处理、前端副作用生命周期、错误脱敏与路径/NAS/凭据输入、P-03/P-04/P-08 测量真实性、测试断言与全量回归、需求 V14/路线图 V6/6 Tab 实际入口、redroid 脚本的当前 dist/凭据/等待/失败传播。`docs/agent-workflow/` 未修改。
+
+分类结论如下：内部代码/测试/文档问题与脚本问题单独记录；redroid 只记录 Android 容器替代证据；实体 Android、鸿蒙、PWA 真机、HTTPS、NAS、账号、弱网、真实素材和真机性能全部保持外部阻断边界。
+
+### 28.2 P0/P1/P2 问题清单
+
+| 级别 | 数量 | 当前清单 |
+|------|------|----------|
+| P0 | `0` | 未发现可确认 P0。 |
+| P1 已闭合 | `5`（按问题组计数） | 并发状态机/前端隐藏 Tab/触控与 PWA 缓存/错误脱敏等既有阻断、空外部白名单、redroid 当前 dist/失败传播、V14 L-17 元数据、异步导入完整内容不可变性与 APK provenance。逐项历史复现和 RED/GREEN/反证见 §4、§19–§25。 |
+| P1 未闭合 | `2` | `P1-V539-EXT-1` 真实 HTTPS/设备/NAS/账号/素材/性能缺失；`P1-V539-IMPORT/PERF-1` 完整 hash 在 HTTP 202 前同步 I/O，真实大文件/NAS 的导入等待和后台队列语义尚未量化。 |
+| P2 已闭合 | `8` | 既有 `P2-V539-TEST-5`、报告增量、空 hash 注释、staging 失败日志 4 项；本轮新增 `P2-V539-TEST-6` 浏览器受控服务清理、`P2-V539-TEST-7` redroid 主动 ADB 会话、`P2-V539-TEST-8` 最终报告清理顺序、`P2-V539-TEST-9` 网络错误页误报阻断。 |
+| P2 未闭合 | `9` | `P2-V539-SEC-3`、`P2-V539-DOC-1`、`P2-V539-DOC-2`、`P2-V539-TEST-2`、`P2-V539-TEST-3`、`P2-V539-SEC-4`、`P2-V539-TEST-4`、`P2-V539-IMPORT-1`、`P2-V539-IMPORT-2`。逐项延期理由见 §25.2 和 V18；本轮未把正常 fixture 回归扩大为全路径 PASS。 |
+
+P1 `P1-V539-IMPORT/PERF-1` 的文件、输入、静态日志边界、根因、延期和验证已在 §27.2 记录；本轮没有用测试全绿掩盖同步 I/O 风险。既有闭合项的逐项复现、根因、最小修复和验证保留在对应章节，没有猜测新缺陷。
+
+#### P2-V539-TEST-6：Windows 浏览器受控服务清理生命周期
+
+- **文件与触发条件**：`web/scripts/browser-smoke-v539.mjs:118-247`、契约测试 `web/scripts/browser-smoke-v539.test.mjs:15-57`；使用当前 `web/dist`、`V539_CHROMIUM_PATH=D:\Dev\playwright-browsers\chromium-1169\chrome-win\chrome.exe`，运行唯一允许的 `node.exe scripts/browser-smoke-v539.mjs`。
+- **实际输入、日志与退出码**：初次真实运行已测完 3 视口 × 6 Tab、543 控件且失败/溢出为 0，但在 `removeManagedTempRoot` 的 `rmSync` 报 `EPERM`，脚本退出码为 `1`；核查发现 3 个精确匹配本脚本临时目录的 `new-docket-cut-v539-server.exe` 孤儿进程。该证据不涉及生产业务失败。
+- **根因验证**：Windows `detached/unref` 使主进程失去可等待的服务子进程生命周期；此前 `go run` 还会引入包装进程/默认 Go 临时目录锁。通过精确 PID、可执行路径和残留临时目录核对确认是清理时序/进程句柄问题，不把 EPERM 猜测成页面缺陷。
+- **RED → GREEN**：先将契约改为要求可等待子进程，目标测试 `npx.cmd vitest run scripts/browser-smoke-v539.test.mjs -t "保持可等待的子进程"` 复现 `1 failed / 12 skipped`；最小修复为直接 `go build -o` 当前服务二进制，使用本轮 `GOCACHE/GOTMPDIR`，移除 `detached/unref`，用 `taskkill`/`tasklist` 条件等待退出，并在安全的环境变量路径下重试 `rmdir`。
+- **GREEN 与验证**：目标契约 `1/1`、脚本契约 `13/13`；当前脚本 exit `0`，3 视口 × 6 Tab `18/18`，543 控件，失败 0，页面/`.phone` 溢出 0，Chromium `136.0.7103.25`，报告 `cleanup.ok=true`；脚本退出后精确核查无 `new-docket-cut-v539-server.exe` 和 `new-docket-cut-v539-*` 临时目录。浏览器 readiness 仍使用条件等待，固定短间隔只用于轮询，不替代健康/UI 条件。
+
+#### P2-V539-TEST-7：redroid 脚本依赖历史 ADB 会话
+
+- **文件与触发条件**：`scripts/redroid-smoke-v539.ps1:76-88,218-221,286-288`；目标 `192.168.192.159:5554` TCP 可达但 `adb devices -l` 为空时运行脚本。
+- **实际输入、日志与退出码**：修复前 `Test-NetConnection` 为 `True`，但未主动连接，脚本全部 `adb -s 192.168.192.159:5554` 命令 exit `1`，最终 exit `5`；这证明“端口可达”不等于 ADB 会话可用。
+- **根因与修复**：脚本假设外部已有 ADB session。新增 `Connect-AdbTarget` 执行 `adb connect $Serial`，随后调用 `Invoke-Adb @("get-state")`，仅当连接 exit `0` 且状态严格为 `device` 才继续，否则 fail-fast；输出 `adb_connect_exit`、`adb_state_ready` 和不含凭据的连接详情。
+- **验证结果**：新增契约使 RED 为 `12/13`、GREEN 为 `13/13`；当前 redroid 脚本 exit `0`，`adb_connect_exit=0`、`adb_state_ready=True`、`already connected to 192.168.192.159:5554`。运行时密码仍未提供，未提交或输出凭据。
+
+### 28.3 redroid 替代证据（不是实体设备 PASS）
+
+当前命令 `$env:V539_JAVA_HOME='D:\Dev\Tools\MicrosoftOpenJDK21\jdk-21.0.11+10'; $env:V539_ANDROID_SDK='D:\Dev\Android\sdk'; pwsh.exe -NoProfile -File .\scripts\redroid-smoke-v539.ps1` exit `0`，耗时约 `110.5s`。
+
+- 目标 redroid `192.168.192.159:5554`，访问主机 `192.168.192.24`，服务地址 `http://192.168.192.24:8080`；`adb connect`/`get-state=device` 通过。
+- 脚本先构建当前 `web/dist`，再执行 `cap copy android` 和 `assembleDebug --no-daemon --rerun-tasks`；Gradle `93 actionable tasks`、`BUILD SUCCESSFUL`，未使用旧 dist。
+- 主机 TCP probe、APK 安装、App 启动均 exit `0`；WebView 为 `com.android.webview 125.0.6422.113`，top activity 为 `com.newdocketcut.app/.MainActivity`；Firefox/X Browser 地址栏、导航、PWA 页面可见均通过。
+- 当前 APK `4,281,454` bytes，SHA-256 `5F02332FC919DF5D0F3652F3DDC5F5E93B7B214FD48D0AEB73842457D741130A`。当前 dist 23 个资产与 APK `assets/public` 逐文件 hash 一致；用户提供的 `4E7D...D7C13` 是历史指纹，不作为本轮当前证据。
+- 浏览器脚本对当前 dist 资产的 fresh hash 为 `index-CZIFEZ_7.js=ccc8663d92cbc388e3ffb9da770c9b2ecaf302fef7a6d7332c6ff5298e1af552`（333,669 bytes）、`index-LfyvWChM.css=ed1a9f83104db5a92dc127b35e0b7fd9091d460dffba364c5b448db2a29d4806`（4,426 bytes）；服务响应与本地 dist hash 一致。
+- `browser_login_attempted=False`、`browser_login_ready=False`、`browser_login_detail=未提供运行时测试密码`。因此不能宣称原生 APK 登录或浏览器运行时登录 PASS；redroid 不能关闭实体 Android、HTTPS、鸿蒙、PWA 真机或性能门禁。
+- 脚本不写入 cookies/凭据；当前运行时密码没有提供。health/UI 使用条件轮询，短间隔仅作为轮询间隔。
+
+### 28.4 A-E 外部验收阻断矩阵
+
+| 门禁 | 状态 | 当前新鲜证据 | 缺少的真实关闭条件 |
+|------|------|--------------|--------------------|
+| A. PWA 真机安装、升级、旧缓存回退、离线恢复 | **BLOCKED** | 只有当前 dist 受控 Chromium 和 redroid 容器浏览器；没有实体手机、已安装旧版本和可控在线/离线切换。 | 真实手机、旧版本安装状态、网络控制、安装/升级/回退/离线恢复截图与日志。 |
+| B. Android APK/WebView | **BLOCKED** | redroid APK 构建/安装、WebView、Firefox/X Browser PWA 导航和 APK provenance 通过；当前服务为 HTTP，未提供实体 Android、受信任 HTTPS、测试账号和原生全链路证据。 | 实体 Android 型号、Android/WebView 版本、APK 指纹、受信任 HTTPS、账号，以及原生登录/导入/编辑/素材/导出/错误脱敏/离线恢复截图日志。 |
+| C. 鸿蒙浏览器/PWA/WebView | **BLOCKED** | 无真实鸿蒙设备、浏览器/WebView 版本和 hdc 链路。 | 鸿蒙设备、浏览器/WebView 版本、PWA/WebView 运行和真实素材链路截图日志。 |
+| D. 真机性能 P-03/P-04/P-08 | **BLOCKED** | `npx.cmd tsx perf/bench-render.ts` exit `1`，明确 `PASS-MOCK-INSUFFICIENT`；没有真机、真实素材和原始数据。 | 真实设备/版本、真实 4K/H.264 一分钟素材指纹、scrub p95、主线程单帧原始数据、一分钟真实视频导出耗时。 |
+| E. NAS/弱网/真实素材 | **BLOCKED** | 无授权 NAS/SMB、测试账号、弱网注入和合规真实素材指纹；本地 fixture、redroid 和 mock 不替代该门禁。 | 授权 NAS/SMB 地址、账号、弱网方案、真实素材指纹，以及浏览/导入/代理/编辑/导出/失败恢复证据。 |
+
+### 28.5 最终命令、退出码与测试统计
+
+| 命令 | 退出码与新鲜结果 |
+|------|------------------|
+| `go test -tags test ./... -short -timeout 300s -count=1` | `0`；13 个包，全绿；`internal/api` 约 `50.332s`。 |
+| `go test -tags test ./internal/api -short -run "AIPlan\|V539\|Concurrent" -count=20 -timeout 600s` | `0`；20 轮通过，约 `213.838s`。 |
+| `go test -tags test ./internal/api -run '^TestGenerateAIPlanTimeout$' -count=1 -timeout 180s` | `0`；单轮约 `90.436s`。这是设计内置约 95 秒超时测试，不能把该时长或非 short 宽集合的 600 秒命令超时阈值当成生产缺陷。 |
+| `npm.cmd test` | `0`；43 files / 860 tests 全绿；仅有 jsdom Canvas 未实现提示。 |
+| `npx.cmd tsc -b --pretty false` | `0`。 |
+| `npm.cmd run build` | `0`；Vite 8.0.16，61 modules，当前 JS `333.66 kB`、CSS `4.42 kB`。 |
+| `npm.cmd run test:stress` | `0`；`EditorPage` 119 tests × 10，10/10。 |
+| `npm.cmd run verify:viz-colors` | `0`；20 个 CSS 变量、11 项双源颜色约束通过。 |
+| `npx.cmd vitest run scripts/browser-smoke-v539.test.mjs` | `0`；13/13。 |
+| `node.exe scripts/browser-smoke-v539.mjs` | `0`；唯一允许的浏览器脚本，当前 dist、Chromium 136.0.7103.25，18/18、543 控件、失败 0、页面/phone 溢出 0、cleanup true。 |
+| `npx.cmd tsx perf/bench-render.ts` | `1`；`p50=0.00ms`、`p95=0.00ms`、`p99=0.01ms`，`PASS-MOCK-INSUFFICIENT`，不作为 P-04 PASS。 |
+| redroid smoke | `0`；当前 dist → cap copy → Gradle assembleDebug → 安装/启动/WebView/Firefox/X Browser 替代链路通过，运行时登录未执行。 |
+| `git diff --check` | `0`；仅 Windows LF/CRLF 转换提示，无 whitespace error。 |
+| `D:\Dev\npm-global\codegraph.cmd status` | `0`；186 files / 3,138 nodes / 7,801 edges / 11.20 MB / pending 0，Index is up to date。 |
+| `D:\Dev\npm-global\codegraph.cmd sync` | `0`；`Already up to date`。同步后 status 数值不变。 |
+| `npx.cmd --no-install markdownlint-cli2 AGENTS.md CLAUDE.md CHANGELOG.md docs/review-v5.39-development-report.md` | `1`；4 files / 588 个历史 markdownlint issues；首个报告问题为既有 `docs/review-v5.39-development-report.md:987 MD056`，未命中 V17 新段。 |
+
+### 28.6 工作区、CodeGraph、独立复核与 Git 边界
+
+- 当前分支 `main`，HEAD `724ed3738bd60964ff4ca48af78eca0f41e2c120`；`git status --short` 为 dirty，当前统计为 43 个已修改路径、3 个未跟踪路径。未跟踪项包含既有 `docs/agent-workflow/`、markdownlint 原始日志和本轮导入测试；`docs/agent-workflow/` 未修改。
+- CodeGraph `status`/`sync` 均 exit `0`；索引保持 `186 files / 3,138 nodes / 7,801 edges / 11.20 MB / pending 0`，未产生需要提交的 Git 操作。
+- 本轮没有执行 `git add`、`commit`、`push`、`tag`、分支创建/切换、`reset`、`clean` 或历史改写；没有提交 cookies、凭据或伪造外部验收结果。
+- V16 的 Confucius/之前只读复核以及本轮 Dirac 只读意见只覆盖此前 hash 风险边界，没有覆盖本节新改的浏览器生命周期和 redroid ADB 连接。尝试交给 Nietzsche 时平台返回 usage limit，未取得其审核结果；不能把该尝试写成独立 PASS。本节新结论必须再交另一位独立审核 Agent 复核。
+- 下一步条件：取得真实手机和旧 PWA 安装状态、实体 Android 与受信任 HTTPS/测试账号、鸿蒙设备、授权 NAS/SMB 与弱网方案、合规真实素材指纹和 P-03/P-04/P-08 原始数据；同时根据真实 NAS 延迟数据重新设计完整 hash 的导入前置阶段，补取消/超大文件/批量压力和 staging 异常清理策略。
+
+当前状态保持 `AUDIT_WITH_INTERNAL_FINDINGS_AND_EXTERNAL_BLOCKERS`，不是完整交付 PASS，也不是“独立审核通过”。
+
+## 29. V18 独立 Agent 复核与两个 P2 收口（2026-08-03）
+
+### 29.1 独立只读意见
+
+独立 Agent Ohm（`019fc6ef-ac2c-7c02-a02b-96f6e7db9eee`）对当前工作区执行只读静态复核、PowerShell/JavaScript 语法核对和轻量契约检查；未执行昂贵设备/全链路测试，未读取或使用凭据，未执行 Git 写操作。它确认 P0 `0`、P1 已闭合 `5`/未闭合 `2` 的问题组口径、P2 既有边界和 A-E `BLOCKED` 没有被错误升级，同时提出两个新增 P2 和一个文档统计债务。
+
+### 29.2 P0/P1/P2 当前口径
+
+| 级别 | 已闭合 | 未闭合 | V18 结论 |
+|------|--------|--------|----------|
+| P0 | `0` | `0` | 未发现新增 P0。 |
+| P1 | `5`（按问题组计数） | `2` | `P1-V539-EXT-1` 与 `P1-V539-IMPORT/PERF-1` 仍保持未闭合；没有因本轮脚本修复改变外部真实性边界。 |
+| P2 | `8` | `9` | 新增 `P2-V539-TEST-8`、`P2-V539-TEST-9` 已闭合；`P2-V539-DOC-2` 正式文档历史压缩仍延期。 |
+
+#### P2-V539-TEST-8：浏览器最终报告可能先写 PASS 再暴露清理失败
+
+- **文件与触发条件**：`web/scripts/browser-smoke-v539.mjs:602-655`；受控服务、浏览器或项目删除任一清理步骤抛错时执行 `node.exe scripts/browser-smoke-v539.mjs`。
+- **RED 复现**：新增契约先要求 `browser.close()`、`stopManagedServer()` 位于 `writeFileSync(reportPath, ...)` 之前，并要求 `report.browserCleanup`/`report.serverCleanup`；修复前目标测试 exit `1`，首个失败为报告写入位置早于 `browser.close()`（源码索引 `22861` 大于 `22769`）。静态控制流确认旧代码可能先将 `status=PASS` 落盘，再因服务清理抛错退出。
+- **根因**：旧 `finally` 先计算状态并写报告，再关闭浏览器和受控服务；清理异常无法回写最终状态，且浏览器关闭异常可能短路服务清理。
+- **GREEN 修复**：清理项目上下文、关闭浏览器、停止受控服务分别使用 `try/catch/finally`；`stopManagedServer` 即使进程等待失败也继续尝试临时目录清理并聚合错误；所有清理完成后才计算最终状态和写报告，清理失败写入 `browserCleanup`/`serverCleanup` 并将 `failed=true`。
+- **验证**：目标契约 `1/1`、脚本契约 `15/15`；当前 dist 浏览器脚本 exit `0`，3 视口 × 6 Tab `18/18`、543 控件、失败/溢出 0，报告 `status=PASS`、`cleanup.ok=true`、`browserCleanup.ok=true`、`serverCleanup.ok=true`；精确核查无服务孤儿进程和临时目录。
+
+#### P2-V539-TEST-9：redroid 网络错误页面可能被当作成功
+
+- **文件与触发条件**：`scripts/redroid-smoke-v539.ps1:230-260` 的 `Start-BrowserCheck`；浏览器打开 `$BaseUrl` 后 UI XML 出现“网络错误”，同时未出现可用的 PWA 页面。
+- **RED 复现**：新增契约要求显式提取 `$networkError`、`$page.Ready -and -not $networkError` 和“检测到网络错误页面”；修复前目标测试 exit `1`，缺少该负向判定。旧匹配式包含 `网络错误`，因此 `Wait-Ui` 将错误文案视为 ready，失败聚合只看 `PageReady`。
+- **根因**：错误页面文案被放进成功 UI 匹配模式，`PageReady` 没有区分业务页面和网络错误页面。
+- **GREEN 修复**：成功匹配模式移除 `网络错误`；单独计算 `$networkError`，仅当 `$page.Ready -and -not $networkError` 时设置 `PageReady=true`，并输出明确错误详情。
+- **验证**：网络错误页契约 `1/1`、PowerShell parser `PASS`；正常 redroid 替代脚本重新运行 exit `0`，Firefox/X Browser 页面可见、`browser_login_attempted=False` 保持真实边界。未伪造网络错误页真实设备 PASS，错误分支通过静态契约和 fail-closed 控制流验证。
+
+#### P2-V539-DOC-2：正式文档修订历史超过 10 条
+
+- **文件与触发条件**：`docs/review-v5.39-development-report.md` 修订历史当前 20 条；`AGENTS.md`/`CLAUDE.md` 还保留大量历史修订条目。
+- **根因**：历史审核记录持续追加，未按项目指令定期压缩为最多 10 条摘要。
+- **延期理由**：本轮已追加 V18/V150 和完整证据，直接压缩 AGENTS/CLAUDE 的长期历史会产生大范围文档差异；保留历史可追溯性，登记为文档维护 P2，不影响代码、测试或外部验收边界。后续应在独立文档维护任务中合并旧版本摘要并保留当前 10 条。
+- **当前验证**：V18 明确记录该债务；报告 P1/P2 计数现已标注“按问题组计数”，不再把历史条目数当作问题数。
+
+### 29.3 V18 复核命令与结果
+
+| 命令 | 退出码与统计 |
+|------|--------------|
+| `npx.cmd vitest run scripts/browser-smoke-v539.test.mjs -t "最终报告"` | `0`；1/1。 |
+| `npx.cmd vitest run scripts/browser-smoke-v539.test.mjs -t "网络错误页不得"` | `0`；1/1。 |
+| `npx.cmd vitest run scripts/browser-smoke-v539.test.mjs` | `0`；15/15。 |
+| `npm.cmd test` | `0`；43 files / 862 tests。仅有 jsdom Canvas 未实现提示。 |
+| `npx.cmd tsc -b --pretty false` | `0`；无 TypeScript 错误。 |
+| `npm.cmd run build` | `0`；Vite 8.0.16，61 modules，JS 333.66 kB，CSS 4.42 kB。 |
+| `npm.cmd run test:stress` | `0`；119 tests × 10 轮，10/10 PASS。 |
+| `npm.cmd run verify:viz-colors` | `0`；20 个 CSS 变量、11 项 `ACTION_COLORS` 双源约束通过。 |
+| `go test -tags test ./... -short -timeout 300s -count=1` | `0`；13 个包全绿。 |
+| `go test -tags test ./internal/api -short -run "AIPlan\|V539\|Concurrent" -count=20 -timeout 600s` | `0`；20 轮通过。 |
+| `go test -tags test ./internal/api -run '^TestGenerateAIPlanTimeout$' -count=1 -timeout 180s` | `0`；单轮约 90.436s；这是设计内置约 95 秒超时测试，不能把该时长或 600 秒阈值当成生产缺陷。 |
+| `node.exe scripts/browser-smoke-v539.mjs` | `0`；当前 dist Chromium 136.0.7103.25，18/18，543 控件，三层 cleanup 均 true。 |
+| redroid smoke | `0`；当前 dist/APK provenance、ADB、安装、WebView、Firefox/X Browser 通过；APK SHA-256 仍为 `5F02332FC919DF5D0F3652F3DDC5F5E93B7B214FD48D0AEB73842457D741130A`，登录未执行。 |
+| PowerShell parser | `0`；`redroid_ps_parse=PASS`。 |
+| `git diff --check` | `0`；仅 Windows LF/CRLF 转换提示，无 whitespace error。 |
+| `D:\Dev\npm-global\codegraph.cmd sync` | `0`；`Already up to date`。 |
+| `D:\Dev\npm-global\codegraph.cmd status` | `0`；186 files / 3,138 nodes / 7,801 edges / 11.20 MB / pending 0。 |
+| `npx.cmd --no-install markdownlint-cli2 AGENTS.md CLAUDE.md CHANGELOG.md docs/review-v5.39-development-report.md` | `1`；4 files / 588 个历史 issues；首个问题为既有 `AGENTS.md:42:994 MD038`，未因 V18 新增代码产生新的已确认问题。 |
+
+V18 没有解除任何 A-E 外部阻断，也没有将 Ohm 的只读审计误写为“独立审核通过”。后续仍需另一位独立审核 Agent 复核 V18 新增脚本修复和 P2 文档债务处理边界。
+
+## 30. V19 下一阶段独立复核与 topActivity 收口（2026-08-03）
+
+### 30.1 范围、证据新鲜度与 Git 边界
+
+本轮重新读取目标文件、项目指令、V14 需求、V6 路线图、`.trae` spec、当前报告、CHANGELOG、代码、测试和两个验收脚本。基线仍为 HEAD `724ed3738bd60964ff4ca48af78eca0f41e2c120`、分支 `main`；工作区已有未提交 WIP，本轮只在 `scripts/redroid-smoke-v539.ps1` 和 `web/scripts/browser-smoke-v539.test.mjs` 增加 topActivity 失败聚合及其契约测试，并同步本报告、AGENTS、CLAUDE、CHANGELOG。`docs/agent-workflow/` 未修改。
+
+本轮没有执行 `git add`、`commit`、`push`、`tag`、分支创建/切换、`reset`、`clean` 或历史改写。历史 V18 及更早命令不替代本轮新鲜证据；redroid、桌面 Chromium、fixture 和历史 APK 均未升级为实体设备、NAS 或真实性能 PASS。
+
+### 30.2 TDD 收口：P2-V539-TEST-4
+
+**问题与根因**：`scripts/redroid-smoke-v539.ps1:300-302` 读取 `topResumedActivity` 后只输出 `app_top_activity`；`dumpsys activity` 非零退出或输出无匹配时，既没有把失败加入 `$failures`，也可能随其他检查通过返回成功。根因是诊断字段与验收失败聚合没有连接。
+
+**RED**：在 `web/scripts/browser-smoke-v539.test.mjs:103-106` 增加“topActivity 查询失败必须进入统一失败聚合”契约，要求 `$top.ExitCode -ne 0`、空匹配分支和 `topActivity query failed`。修复前执行 `npx.cmd vitest run scripts/browser-smoke-v539.test.mjs`，退出码 `1`，16 项中 15 项通过，首个失败为缺少 `$top.ExitCode -ne 0`。
+
+**GREEN/REFACTOR**：在 `scripts/redroid-smoke-v539.ps1:322-324` 增加两个最小失败条件：`$top.ExitCode -ne 0` 和 `$null -eq $topActivityLine`，分别写入固定失败项；保留原始诊断输出，不改变其他 ADB/UI 断言。契约复跑为 `16/16`，PowerShell parser 为 `redroid_ps_parse=PASS`。本轮因缺少 Java 17+ 未进入 redroid 运行时，故不把设备故障注入写成运行时 PASS；控制流修复已由源码契约和 parser 验证。
+
+### 30.3 P0/P1/P2 当前口径
+
+| 级别 | 已闭合 | 未闭合 | 本轮结论 |
+|------|--------|--------|----------|
+| P0 | `0` | `0` | 未发现新增 P0。 |
+| P1 | `5` | `2` | `P1-V539-EXT-1` 外部条件缺失；`P1-V539-IMPORT/PERF-1` 完整 hash 在 HTTP 202 前同步 I/O，均保持未闭合。 |
+| P2 | `9` | `8` | `P2-V539-TEST-4` 已按 TDD 收口；其余 8 项保持未闭合，见下表。 |
+
+#### 仍未闭合的 P1
+
+- `P1-V539-EXT-1`：实体手机、旧版本 PWA、实体 Android、鸿蒙、受信任 HTTPS、测试账号、授权 NAS/SMB、弱网注入、合规真实素材/指纹和 P-03/P-04/P-08 原始数据均缺失。缺少任一外部条件即只能 `BLOCKED`。
+- `P1-V539-IMPORT/PERF-1`：`internal/api/api.go:791-802` 的单文件导入、`835-893` 的批量导入在 HTTP 202 前调用完整 `media.ContentHash`；实现位于 `internal/media/hash.go:48-59`。本地 fixture 只能证明 hash 正确，不能证明真实大文件/NAS 的 202 延迟、取消和后台队列语义，因此不关闭。
+
+#### 仍未闭合的 P2
+
+| 编号 | 文件/触发输入 | 新鲜验证与延期理由 |
+|------|---------------|--------------------|
+| `P2-V539-SEC-3` | `internal/api/api.go:102,6113-6179,6219-6306`、`web/src/ExportPage.tsx:289,350,594-623`；AI/导出错误若含 `C:\secret`、NAS 路径或内部 URL，`last_error` 仍可被已认证详情接口/UI返回。 | 静态确认；本轮未凭 fixture 伪造 API/UI 已脱敏。需先定义“查看详情”的安全字段和日志保留策略，再补回归。 |
+| `P2-V539-DOC-1` | 需求 V14 `:157` 保留删除线 O-05 历史表行，`:322` 又声明 O-05 不属当前验收。 | 文档读取确认漂移，不影响运行时；需由需求维护者把历史项移入明确历史分区或删除，并追加需求文档修订。 |
+| `P2-V539-TEST-2` | `scripts/redroid-smoke-v539.ps1:170-191` 在配置运行时密码时使用 `adb shell input text $Password`；本轮 `REDROID_TEST_PASSWORD` 未设置。 | 未读取或输出密码，未执行运行时登录；需设计不把密码放进子进程参数的输入通道后再验证。 |
+| `P2-V539-TEST-3` | `scripts/redroid-smoke-v539.ps1:225,250,266` 接受 `$BaseUrl`，但健康检查固定 `127.0.0.1:8080`、ADB TCP 探测固定 `192.168.192.24:8080`；自定义 BaseUrl 是触发输入。 | 默认地址未做 redroid 运行时验收（Java 前置阻断），自定义地址没有行为回归；需先明确服务监听端口与可达主机参数契约。 |
+| `P2-V539-SEC-4` | `internal/config/config.go:256-334` 对相对路径、嵌套路径等只记录 warning，`cmd/server/main.go:111-112` 仍把原始列表传入运行时；配置非法项是触发输入。 | 静态确认运行时配置链路；未用工作目录 fixture 宣称实际放行。需明确 fail-fast 或过滤后保留策略，避免改变“磁盘暂未挂载仍可启动”的既有语义。 |
+| `P2-V539-IMPORT-1` | `internal/api/api.go:779-990,2743-2881`；批量 fallback、符号链接替换、进程异常退出、清理失败和真实 NAS 输入仍未形成全路径行为回归。 | 正常批量 staging fixture 已通过，但按要求不把覆盖缺口写成全路径 PASS；需故障注入和授权 NAS。 |
+| `P2-V539-IMPORT-2` | `internal/api/api.go:900-1007`；配额检查在 staging 复制前，`:972` 忽略 `RemoveAll` 错误，`cmd/server/main.go:114` 无启动扫描。并发超配额、强制终止和清理失败是触发条件。 | 本轮未把本地正常清理测试升级为异常生命周期证据；需定义 staging 配额预留、失败告警和启动扫描策略后实现。 |
+| `P2-V539-DOC-2` | 报告及 `AGENTS.md`/`CLAUDE.md` 正式修订历史已超过项目要求的 10 条。 | 静态确认；本轮只追加当前 V19 记录，未做大范围历史压缩，以免改写长期审计语境；继续登记文档维护 P2。 |
+
+本轮只读结构化复核还观察到 redroid `Start-Job`/`go run` 的子进程隔离、脚本运行时故障注入覆盖和 thumbnail cache miss 使用完整帧数探测等风险。由于 Java 前置阻断、缺少故障注入和真实性能原始数据，未将这些观察升级为新的确认性 P2，避免把“未覆盖”写成缺陷。
+
+### 30.4 新鲜命令、退出码与统计
+
+| 命令 | 退出码/统计 | 结论 |
+|------|-------------|------|
+| `go test -tags test ./... -short -timeout 300s -count=1` | `0`；13 个包全绿 | Go 全量通过。 |
+| `go test -tags test ./internal/api -short -run "AIPlan\|V539\|Concurrent" -count=20 -timeout 600s` | `0`；20 轮，253.208s | 并发集合通过，单独记录，不含设计长测试。 |
+| `go test -tags test ./internal/api -run '^TestGenerateAIPlanTimeout$' -count=1 -timeout 180s` | `0`；131.353s | 单轮设计内置长超时测试通过；不把设计时长或命令阈值解释为生产缺陷。 |
+| `npm.cmd test` | `0`；43 files / 863 tests | 全量通过；仅有既有 jsdom Canvas 未实现提示。 |
+| `npx.cmd tsc -b --pretty false` | `0` | TypeScript 通过。 |
+| `npm.cmd run build` | `0`；Vite 8.0.16，61 modules，JS 333.66 kB，CSS 4.42 kB | 当前 dist 重建通过。 |
+| `npm.cmd run test:stress` | `0`；119 tests × 10，10/10 | 压力回归通过。 |
+| `npm.cmd run verify:viz-colors` | `0`；11 项、20 个 CSS 变量 | 双源颜色校验通过。 |
+| `npx.cmd vitest run scripts/browser-smoke-v539.test.mjs` | `0`；16/16 | 唯一浏览器/redroid 脚本契约通过。 |
+| `node.exe scripts/browser-smoke-v539.mjs` | `0`；Chromium 149.0.7827.55，3 视口 × 6 Tab = 18/18，543 控件，失败/页面溢出/phone 溢出均为 0 | 当前 dist、动态受控服务、条件等待和清理通过；不是真机证据。 |
+| 浏览器 JSON 报告 | `status=PASS`；JS `ccc8663d...1af552`，CSS `ed1a9f...9d4806`；`cleanup.ok=true`、`browserCleanup.ok=true`、`serverCleanup.ok=true` | 报告写入发生在清理之后。完整 hash 见 `docs/test-results-browser-v539/report-v539.json`。 |
+| `pwsh.exe -NoProfile -File .\scripts\redroid-smoke-v539.ps1` | `1`；当前 web dist 构建成功后在 `scripts/redroid-smoke-v539.ps1:25` 首个错误为 `Java 17+ is required...` | 未进入 `cap copy`、Gradle、APK、WebView 或浏览器验收；不产生当前 APK SHA 证据。 |
+| ADB 只读状态检查 | `adb connect` 为 `already connected`，`get-state` 为 `device` | 仅证明 ADB 连接状态，不等同 redroid 脚本或 Android PASS；本轮无运行时密码。 |
+| PowerShell parser | `0`；`redroid_ps_parse=PASS` | 脚本语法通过。 |
+| `git diff --check` | `0`；仅 LF/CRLF 转换 warning，无 whitespace error | 工作区差异格式检查通过。 |
+| `D:\Dev\npm-global\codegraph.cmd sync` | `0`；`Already up to date` | 代码/测试/脚本修改已同步索引。 |
+| `D:\Dev\npm-global\codegraph.cmd status` | `0`；186 files / 3,138 nodes / 7,801 edges / 11.20 MB / pending 0 | Index up to date。 |
+| `npx.cmd --no-install markdownlint-cli2 AGENTS.md CLAUDE.md CHANGELOG.md docs/review-v5.39-development-report.md` | `1`；4 files / 588 个历史 issues；首个问题为既有 `AGENTS.md:44:994 MD038` | 未把既有历史 lint 债务误报为 V19 回归；本轮新增段未出现首个问题。 |
+
+### 30.5 A-E 外部验收矩阵
+
+| 项目 | 状态 | 仍缺少的关闭条件 |
+|------|------|------------------|
+| A. PWA 真机安装、升级、旧缓存回退、离线恢复 | `BLOCKED` | 实体手机、已安装旧版本、可控在线/离线切换、安装升级回退截图与日志。 |
+| B. Android APK/WebView | `BLOCKED` | 当前 redroid 因 Java 17+ 阻断，且 redroid 只能替代；仍缺实体 Android、HTTPS、真实账号、原生登录/导入/编辑/素材/导出/离线和脱敏证据。 |
+| C. 鸿蒙 | `BLOCKED` | 鸿蒙设备、浏览器/WebView 版本和 hdc 链路。 |
+| D. 真机性能 P-03/P-04/P-08 | `BLOCKED` | 真实设备、真实合规素材及 SHA-256、scrub p95、主线程单帧和一分钟视频导出原始数据；mock 结果不升级。 |
+| E. NAS/弱网/真实素材 | `BLOCKED` | 授权 NAS/SMB、测试账号、弱网注入、真实素材指纹，以及浏览/导入/代理/编辑/导出/失败恢复全链路证据。 |
+
+当前结论仍为 `AUDIT_WITH_INTERNAL_FINDINGS_AND_EXTERNAL_BLOCKERS`。本轮没有把 redroid、桌面 Chromium、mock、fixture、历史报告或历史 APK hash 写成真实外部 PASS；结果必须交另一位独立审核 Agent 复核。
+
+## 31. V20 文档问题修复（2026-08-04）
+
+本轮仅修复正式文档维护问题：AGENTS.md、CLAUDE.md 和本报告顶部修订历史均压缩为 10 条，CHANGELOG.md 和本报告中的残余 Markdownlint 格式问题已按原语义修复。未修改 docs/agent-workflow/，未执行 git add、commit、push、tag、分支、reset、clean 或历史改写。
+
+文档修复不改变当前代码、测试、redroid 替代证据和 A-E 外部验收结论：真实设备、HTTPS、NAS、账号、合规素材、弱网和真机性能仍为 BLOCKED；完整 hash 在 HTTP 202 前同步 I/O 的 P1-V539-IMPORT/PERF-1 仍未闭合，结果仍须另一位独立审核 Agent 复核。
+
+### 31.1 文档质量验证
+
+- 目标文档集合：AGENTS.md、CLAUDE.md、CHANGELOG.md、docs/review-v5.39-development-report.md。
+- Markdownlint：`npx.cmd --no-install markdownlint-cli2` 退出码 `0`，4 个文件、0 issues。
+- UTF-8：4 个文件均严格解码通过，均无 BOM。
+
+## 32. V21 当前内部门禁收口与 5554 替代验收（2026-08-04）
+
+### 32.1 本轮代码收口
+
+- 导入：在受控打开的文件句柄上计算 `QuickHashFile`，并在创建源时持久化 `quick_hash`；候选仅在 `ready` 且完整 hash 二次确认后返回 `exists`，失败候选不会阻断重试。
+- 删除与补偿：粘贴补偿和重复导入使用 `DeleteSourceIfUnreferenced`，避免删除仍被 clip 引用的源。
+- 导出：预检按 `source_id` 缓存完整 hash，避免同源多 clip 重复读取；后台启动前重新校验源状态和内容指纹。
+- relink：代理重生成使用版本化 artifact，最终状态使用 CAS；锁内重取最新源后再计算旧 artifact，降低并发 relink 遗留未引用文件的风险。
+- 前端：素材库收到 WebSocket `exists` 后刷新并移除临时素材，避免重复导入结果残留。
+- 测试稳定性：配额为 0 的异步导入回归在断言后等待 `WaitImports`，并修复测试中的未检查 HTTP 错误，使临时 staging 清理和 `go vet -tags test ./...` 均可收口。
+
+### 32.2 新鲜验证
+
+| 命令/证据 | 结果 |
+|-----------|------|
+| `go test -tags test ./... -short -count=1 -timeout 300s` | `0`；13 个包全绿。 |
+| `go vet -tags test ./...` | `0`；测试代码 HTTP 错误检查告警已清零。 |
+| relink/导入候选/导出 hash 定向回归 | `0`；`internal/api` 定向集合通过。 |
+| `npx.cmd vitest run --pool=threads --maxWorkers=1` | `0`；43 files / 864 tests。 |
+| `npx.cmd tsc -b --pretty false`、`npm.cmd run build` | 均为 `0`；Vite 8.0.16，61 modules，JS `333.66 kB`、CSS `4.42 kB`。 |
+| `npm.cmd run test:stress` | `0`；`EditorPage.test.tsx` 119 tests × 10，10/10。 |
+| `npx.cmd vitest run scripts/browser-smoke-v539.test.mjs --pool=threads --maxWorkers=1` | `0`；16/16。 |
+| `node.exe scripts/browser-smoke-v539.mjs` | `0`；3 视口 × 6 Tab = 18/18，543 控件，失败/溢出均为 0，清理成功。 |
+| PowerShell parser | `0`；`redroid_ps_parse=PASS`。 |
+| CodeGraph | `0`；186 files / 3,184 nodes / 8,148 edges / 11.57 MB，pending 0，Index up to date。 |
+
+### 32.3 用户授权的 redroid 5554 替代证据
+
+本轮按用户明确授权使用 `192.168.192.159:5554`（不改变脚本默认安全边界的其他端口约定）。命令先重建当前 `web/dist`，再执行 Capacitor copy、Gradle `assembleDebug --no-daemon --rerun-tasks`、APK 安装和运行时检查；退出码为 `0`。
+
+- Java：Microsoft OpenJDK `21.0.12`；Android SDK 与 Gradle 构建成功。
+- APK：`4,281,450` bytes；SHA-256 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`。
+- 运行时：ADB `device`、应用启动、WebView `com.android.webview 125.0.6422.113`、`com.newdocketcut.app/.MainActivity`、Firefox/X Browser 页面和 `admin/admin` 登录后项目页均通过。
+- 证据性质：这是 Android 13 redroid 容器替代证据，不是实体 Android、鸿蒙、PWA 真机或物理触控验收。
+
+### 32.4 状态与剩余阻断项
+
+- `P1-V539-IMPORT/PERF-1` 已关闭：单文件/批量导入请求阶段只执行受控句柄上的 `QuickHashFile`，完整 ContentHash 在 HTTP 202 后由后台 staging 计算；`TestImportSourceQuickHashCandidateDefersFullHash` 等回归和 Go 全量通过。
+- 导出完整 hash 后至 FFmpeg 读取之间仍存在 P2 级 TOCTOU/不可取消窗口（V22 已由 §33 的 staging/取消上下文收口）。
+- 同批相同路径当前安全地各建 pending；若 O-20 明确要求同批 in-flight 合并，仍需补合并策略和回归（V22 已由 §33 收口）。
+- 真实手机/PWA 升级回退、实体 Android、鸿蒙、受信任 HTTPS、授权 NAS/SMB、真实账号/素材、弱网以及 P-03/P-04/P-08 真机原始数据仍为 `BLOCKED`。
+- `go vet -tags test ./...` 与 `git diff --check` 均为 `0`；race 目标仍受 `runtime/cgo` 工具链失败影响，未把环境工具链问题冒充业务回归。
+
+当前状态更新为 `INTERNAL_SOFTWARE_GATES_COMPLETE_EXTERNAL_ACCEPTANCE_PREP`；内部 P1 已清零，导入完整 hash 时序项已关闭；可以进入下一阶段的独立外部验收准备，但不能宣称完整交付 PASS。未执行 `git add`、`commit`、`push`、`reset`、`clean` 或历史改写。
+
+## 33. V22 导出快照、relink 并发与同批导入去重收口（2026-08-04）
+
+本节覆盖并更新 §32.4 的当前状态。代码按 `codex-engineering-workflows / code-review-bugfix` 和 TDD 执行 RED→最小实现→GREEN→旧回归；本轮未执行 Git 写操作。
+
+### 33.1 内部代码收口
+
+- 导出：后台完整 hash/源规格复核成功后，按 source 建立 `export-staging/<export-id>-*` 快照；复制过程流式校验 SHA-256，快照失败、源变化或取消均 fail-closed，FFmpeg 只读取快照，任务结束清理 staging。`ContentHashContext`、快照复制和 FFmpeg 任务共享取消上下文。
+- relink：在 `relinkMu` 内重新读取 source 并重新匹配最新规格；并发更新不再被锁外过期探测覆盖。
+- 批量导入：按 `openImportInput` 的受控解析路径合并同批 in-flight source，重复路径复用同一 pending source；整批结果写入响应后才统一调度后台任务，避免快速候选删除临时 source 后复用失效 ID；不同路径仍依赖 quick hash 候选和后台完整 hash 校验。
+- 新增回归：导出快照稳定性、导出取消、导出源变化、ContentHash 取消、relink 锁内规格复核、同批同路径去重；所有测试均先有 RED，再以最小改动 GREEN。
+
+### 33.2 新鲜软件门禁
+
+| 命令/证据 | 结果 |
+|-----------|------|
+| `go test -tags test ./... -short -count=1 -timeout 300s` | `0`；13 个包全绿。 |
+| `go vet -tags test ./...` | `0`。 |
+| `npx.cmd vitest run --pool=threads --maxWorkers=1` | `0`；43 files / 864 tests；仅有既有 jsdom Canvas 未实现提示。 |
+| `npx.cmd tsc -b --pretty false`、`npm.cmd run build` | 均为 `0`；Vite 8.0.16，61 modules，JS `333.66 kB`、CSS `4.42 kB`。 |
+| `npx.cmd vitest run scripts/browser-smoke-v539.test.mjs --pool=threads --maxWorkers=1` | `0`；16/16。 |
+| `node.exe scripts/browser-smoke-v539.mjs` | `0`；3 视口 × 6 Tab = 18/18，543 控件，失败/页面溢出/phone 溢出均为 0，清理成功。 |
+| `D:\Dev\npm-global\codegraph.cmd sync/status` | `0`；187 files / 3,213 nodes / 8,256 edges / 11.57 MB，pending 0，Index up to date。 |
+| `git diff --check` | `0`；无 whitespace error。 |
+
+### 33.3 V22 用户授权的 5554 redroid 历史替代证据
+
+本小节保留 V22 的历史运行记录，不代表 V23 最新重跑；V23 本次未提供运行时密码，当前证据以 §34.3 为准。
+
+命令使用 `192.168.192.159:5554`、`http://192.168.192.24:8080`、Java `21.0.12`、Android SDK，先重建当前 `web/dist`，再执行 Capacitor copy、Gradle `assembleDebug --rerun-tasks`、安装和运行时检查；脚本退出码 `0`。
+
+- APK `4,281,450` bytes；SHA-256 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`。
+- ADB `device`；WebView `com.android.webview 125.0.6422.113`；top activity `com.newdocketcut.app/.MainActivity`。
+- Firefox/X Browser 页面可见，`admin/admin` 登录后项目页可见。
+- 证据边界：这是 Android 13 redroid 容器替代，不是实体 Android、鸿蒙、PWA 真机、物理触控或真机性能验收。
+
+### 33.4 当前交付判断
+
+- 本轮明确的导出 TOCTOU、relink 并发规格和同批同路径 in-flight 阻断已收口；当前可进入“独立外部验收准备/交付候选”阶段。
+- 独立复核确认的非阻断 P2 技术债：staging `RemoveAll` 错误/配额预留/启动扫描未闭合；hash/复制仅在 chunk 间检查取消，阻塞 NAS/SMB 单次读取时不能即时中止；历史空 `ContentHash` source 仍不进入 hash revalidation/staging；同批路径键对大小写/别名的极端合并不足；已有 pending quick_hash 的不同路径/跨请求仍不合并（保守避免 quick_hash 碰撞）。
+- 历史章节仍登记的其他低优先级技术债（脚本自定义地址与密码输入、安全错误详情、需求历史清理等）未在本轮扩大范围，不能写成已闭合；它们不阻断本轮进入外部验收准备，但应进入后续 hardening backlog。
+
+### 33.5 独立只读复核结论
+
+独立 Agent 对本轮变更及 V155 同批导入竞态修复执行只读复核，未修改文件、未执行 Git 写操作：确认整批结果在 HTTP 202 响应写入后才统一调度，未发现任务/句柄/WaitGroup 泄漏；定向导出/relink/批量/ContentHash 回归、Go 全量、`go vet`、4 份正式文档 Markdownlint、`git diff --check` 与 CodeGraph 均通过；未发现新增 P0/P1。结论为可进入独立外部验收准备，不等同完整交付 PASS；上述非阻断 P2 与 A-E 外部门禁继续保留。
+
+- A-E 外部门禁仍全部 `BLOCKED`：真实手机安装升级/离线回退、实体 Android、鸿蒙、受信任 HTTPS、授权 NAS/SMB、真实账号/合规素材、弱网注入、P-03/P-04/P-08 真机原始数据。
+- 因外部条件未具备，当前状态是 `INTERNAL_SOFTWARE_GATES_COMPLETE_EXTERNAL_ACCEPTANCE_PREP`，不是完整交付 PASS；结果仍需另一位独立审核 Agent 复核。
+
+## 34. V23 同 inode 内容基线与 redroid 隔离验收（2026-08-04）
+
+本节覆盖前文“完整 hash 已移至 HTTP 202 后”的过时当前结论；前文版本保留为历史证据，不作为现状依据。本轮按 `code-review-bugfix` 和 TDD 执行 RED→最小实现→GREEN→旧回归，未执行 Git 写操作。
+
+### 34.1 内部正确性修复
+
+- 单文件和批量导入在受控文件句柄上保存请求阶段完整 SHA-256；后台 staging 复制后比较该基线，防止同 inode、同大小、恢复 mtime 的中间字节变更绕过校验。
+- relink 在没有请求阶段基线的兼容路径上对源文件进行第二次完整 hash 稳定性校验；完整 hash 失败或不稳定均 fail-closed。
+- 新增 `TestImportSourceRejectsSameInodeMiddleMutation`、`TestImportBatchRejectsSameInodeMiddleMutation`、`TestRelinkSnapshotRejectsUnstableContent` 三项回归；三项均完成 RED→GREEN。
+- 正确性修复保留 `P1-V539-IMPORT/PERF-1`：完整 hash 发生在 HTTP 202 前，真实大文件/NAS 延迟、取消行为和 O-20 后台队列语义尚未现场量化，不得宣称性能 PASS。
+
+### 34.2 新鲜软件门禁
+
+| 命令/证据 | 结果 |
+|-----------|------|
+| `go test -tags test ./... -short -count=1 -timeout 300s` | `0`；13 个包全绿，`internal/api` 92.202s。 |
+| `go vet -tags test ./...` | `0`。 |
+| `npx.cmd vitest run --pool=threads --maxWorkers=1` | `0`；43 files / 867 tests；仅有既有 jsdom Canvas 未实现提示。 |
+| `npx.cmd tsc -b --pretty false`、`npm.cmd run build` | 均为 `0`；Vite 8.0.16，61 modules，JS `333.66 kB`、CSS `4.42 kB`。 |
+| `npx.cmd vitest run scripts/browser-smoke-v539.test.mjs --pool=threads --maxWorkers=1` | `0`；19/19。 |
+| PowerShell 7 `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554` | `0`；见 34.3。 |
+| `D:\Dev\npm-global\codegraph.cmd sync/status` | `0`；187 files / 3,220 nodes / 8,317 edges，pending 0，Index up to date。 |
+
+### 34.3 5554 redroid 替代证据
+
+- 使用 `HealthUrl=http://127.0.0.1:8080` 与 `BaseUrl=http://192.168.192.24:8080` 分离健康检查和 redroid 访问；脚本仅接受 ADB 5554、HTTP 根 URL，拒绝 userinfo/query/fragment/path。
+- 受控 Go 服务使用临时 CONFIG、DataDir、media_roots；本次输出 `redroid_config_isolated=True`，脚本 finally 清理临时目录。
+- Java `21.0.12`、APK `4,281,450` bytes、SHA-256 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`；ADB `device`、host TCP probe、安装、应用启动、WebView `125.0.6422.113`、topActivity、Firefox/X Browser 页面均通过。
+- 本次未设置 `REDROID_TEST_PASSWORD`，输出 `browser_login_attempted=False`；不能把本次结果写成账号登录通过。该证据仍仅为 Android 13 redroid 容器替代，不是实体 Android、鸿蒙、PWA 真机、物理触控或真机性能验收。
+
+### 34.4 当前阻断与阶段判断
+
+- 内部完整性 P1 已由本轮代码修复覆盖；`P1-V539-IMPORT/PERF-1` 因同步完整 hash 的真实 NAS/大文件性能边界重新保持未闭合。
+- `P1-V539-EXT-1` 仍未闭合：真实手机升级/离线回退、实体 Android、鸿蒙、受信任 HTTPS、授权 NAS/SMB、真实账号/合规素材、弱网和 P-03/P-04/P-08 真机原始数据均缺失，继续标记 `BLOCKED`。
+- P2 backlog 仍包括 staging 异常清理/启动扫描/配额预留、取消在单次 NAS/SMB 读取中的响应性、redroid ADB 超时与树清理、密码通过进程参数输入、配置 warning-only 边界和错误详情脱敏；本轮不将其伪装为已闭合。
+- 当前状态为 `INTERNAL_SOFTWARE_GATES_COMPLETE_EXTERNAL_ACCEPTANCE_PREP_WITH_IMPORT_PERF_OPEN`，可进入下一阶段的独立外部验收准备，但不是完整交付 PASS；需独立 Agent 复核本节后再推进外部门禁。
+
+## 35. V24 redroid 生命周期与敏感参数硬化（2026-08-04）
+
+本节覆盖 §34 中已列出的 redroid 脚本 P2；真实设备、NAS、HTTPS 和大文件性能边界不因替代脚本变绿而关闭。本轮按 TDD 执行契约 RED→最小实现→GREEN→全量回归，未执行 Git 写操作。
+
+### 35.1 脚本硬化
+
+- `Invoke-ExternalWithTimeout` 统一包装 ADB，普通命令 30s、UI 查询 15s、受控服务构建 180s；超时杀死进程并把 `TimedOut` 传播到失败证据。
+- 受控服务改为 `go build -o <临时目录>/server.exe` 后 `Start-Process` 启动；finally 使用 `.Kill($true)` 和 `WaitForExit`，不再使用 `Start-Job/go run`。
+- 运行时密码经 ADB stdin 写入随机设备临时文件，`input text` 只引用文件路径，随后在 finally 删除；密码不进入 adb 命令参数。本轮未设置密码，故只验证静态契约和无密码路径，未宣称登录 PASS。
+- 临时环境删除使用 `-ErrorAction Stop`；输出 `redroid_cleanup_ok=True/False`，删除失败或目录残留以退出码 6 失败。
+
+### 35.2 新鲜门禁
+
+| 命令/证据 | 结果 |
+|-----------|------|
+| `npx.cmd vitest run scripts/browser-smoke-v539.test.mjs --pool=threads --maxWorkers=1` | `0`；23/23。新增的 4 项 P2 契约先 RED（4 failures），实现后 GREEN。 |
+| `go test -tags test ./... -short -count=1 -timeout 300s` | `0`；13 个包全绿，`internal/api` 75.297s。 |
+| `go vet -tags test ./...` | `0`。 |
+| `npx.cmd vitest run --pool=threads --maxWorkers=1` | `0`；43 files / 871 tests。 |
+| PowerShell 7 `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554 -BaseUrl http://192.168.192.24:8080 -HealthUrl http://127.0.0.1:8080` | `0`；`redroid_cleanup_ok=True`，见 35.3。 |
+| `D:\Dev\npm-global\codegraph.cmd sync/status` | `0`；187 files / 3,220 nodes / 8,317 edges，pending 0，Index up to date。 |
+
+### 35.3 当前 5554 替代证据
+
+- 服务健康检查、ADB 连接、host TCP probe、APK 安装、应用启动、WebView 125.0.6422.113、topActivity、Firefox/X Browser 页面均通过；APK SHA-256 仍为 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`。
+- 本轮服务不是 `go run` 临时作业，而是临时隔离配置下的直接 `server.exe`；清理结果已由脚本实际输出 `redroid_cleanup_ok=True` 证明。
+- 本轮未设置 `REDROID_TEST_PASSWORD`，因此 `browser_login_attempted=False`；这是 redroid 容器替代证据，不是实体 Android、鸿蒙、物理触控或真机性能验收。
+
+### 35.4 剩余阻断
+
+- `P1-V539-IMPORT/PERF-1` 仍开放：完整 hash 在 HTTP 202 前执行，真实大文件/NAS 延迟、取消和后台队列语义没有现场数据。
+- `P1-V539-EXT-1` 仍 `BLOCKED`：真实手机升级/离线回退、实体 Android、鸿蒙、HTTPS、授权 NAS/SMB、真实账号/合规素材、弱网和 P-03/P-04/P-08 真机数据缺失。
+- 剩余 P2 主要是 staging 启动扫描/配额预留/异常生命周期、NAS 单次读取取消响应、配置 warning-only 边界和错误详情脱敏；本轮不把这些条件性风险写成已闭合。
+- 当前状态为 `INTERNAL_SOFTWARE_GATES_COMPLETE_EXTERNAL_ACCEPTANCE_PREP_WITH_IMPORT_PERF_OPEN`，可继续外部验收准备，不能宣称完整交付 PASS。
+
+## 36. V25 redroid 密码失败清理与退出码收口（2026-08-04）
+
+本节覆盖独立复核在 §35 发现的 redroid 密码临时文件清理 P1，并补齐两个相关 P2；按 TDD 执行 RED→最小实现→GREEN→全量回归，未执行 Git 写操作。
+
+### 36.1 修复内容
+
+- `Invoke-LoginIfConfigured` 在调用写入 helper 前先生成并持有随机设备路径；`New-DevicePasswordFile` 写入超时或非零退出时，调用方仍会进入 finally 执行 `rm -f`，不再因路径变量为 null 而遗留密码文件。
+- 密码文件删除失败不抛出覆盖登录主错误，而是记录 `redroid_password_cleanup_ok=False` 并汇入最终清理失败证据。
+- `requestedExitCode` 初始为未知失败 `1`，主体断言失败置 `5`，仅正常完成置 `0`；临时环境/密码清理失败只有在主体正常完成时返回 `6`，不覆盖未捕获异常或首个 redroid 失败分类。
+- 外部命令超时后等待 stdout/stderr 读取任务最多 5 秒，再释放进程对象，避免异步输出任务悬挂。
+
+### 36.2 新鲜验证
+
+| 命令/证据 | 结果 |
+|-----------|------|
+| 契约 RED | 新增 3 项契约，26 项中 3 项失败；原有 23 项通过。 |
+| `npx.cmd vitest run scripts/browser-smoke-v539.test.mjs --pool=threads --maxWorkers=1` | `0`；26/26。 |
+| PowerShell 7 parser | `0`；`redroid_ps_parse=PASS`。 |
+| `go test -tags test ./... -short -count=1 -timeout 300s` + `go vet -tags test ./...` | 均退出 `0`；13 个 Go 包全绿。 |
+| `npx.cmd vitest run --pool=threads --maxWorkers=1` | `0`；43 files / 874 tests；仅既有 jsdom Canvas 提示。 |
+| `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554 -BaseUrl http://192.168.192.24:8080 -HealthUrl http://127.0.0.1:8080` | `0`；`redroid_password_cleanup_ok=True`、`redroid_cleanup_ok=True`。 |
+| 同脚本设置无效临时密码的负向登录分支 | 主体退出 `5`（runtime login 失败）；`redroid_password_cleanup_ok=True`、`redroid_cleanup_ok=True`，设备端密码文件探针为 `0`。 |
+| `D:\Dev\npm-global\codegraph.cmd sync/status` | `0`；187 files / 3,220 nodes / 8,317 edges，pending 0，Index up to date。 |
+
+### 36.3 当前阶段判断
+
+- 新发现的 redroid 密码清理 P1、主体退出码覆盖 P2、超时输出收尾 P2 已闭合；无密码主路径仍为 `browser_login_attempted=False`，另行无效密码负向分支仅证明失败清理和退出码传播，不宣称登录通过。
+- `P1-V539-IMPORT/PERF-1` 仍开放：同步完整 hash 的真实大文件/NAS 延迟、取消和后台队列语义尚未现场量化。
+- `P1-V539-EXT-1` 仍 `BLOCKED`：实体 Android/鸿蒙、受信任 HTTPS、授权 NAS/SMB、真实账号/合规素材、弱网和 P-03/P-04/P-08 真机数据缺失。
+- 当前仍为 `INTERNAL_SOFTWARE_GATES_COMPLETE_EXTERNAL_ACCEPTANCE_PREP_WITH_IMPORT_PERF_OPEN`，可以进入独立外部验收准备，不能宣称完整交付 PASS。
+
+## 37. V26 导入 staging 生命周期收口（2026-08-04）
+
+本节按 TDD 收口 `P2-V539-IMPORT-2` 中可在本机闭合的 staging 清理子项；配额预留和真实 NAS 生命周期仍保留为未闭合边界。本轮未执行 Git 写操作。
+
+### 37.1 修复内容
+
+- 新增 `CleanupStaleStaging` 启动扫描：只解析服务 `DataDir` 下的 `.import-*` 与 `export-staging/<export-id>-*` 目录，只清理超过 24 小时的内部临时目录；不扫描媒体根目录，不删除用户源文件、导出成品或 `export-staging` 根目录。
+- 启动扫描先解析 `DataDir` 符号链接；非目录、读取失败和单项删除失败均保留可诊断错误，单项失败计入 `Failed`，不阻断服务启动。
+- `export-staging` 根目录若是符号链接则跳过，不跟随到 `DataDir` 外部删除。
+- 导入和导出 staging cleanup 改为调用 `removeStagingDir`，`RemoveAll` 失败输出 `staging_cleanup_failed` 结构化日志，不再静默吞掉。
+- 新增 4 项回归：过期/未过期/无关路径边界、非法根目录错误、重复 cleanup 幂等性、严格十进制 export ID；先 RED（符号缺失）后 GREEN。
+
+### 37.2 新鲜软件门禁
+
+| 命令/证据 | 结果 |
+|-----------|------|
+| `go test -tags test ./internal/api -run 'Test.*Staging' -count=1` | `0`；新增 staging 回归全绿。 |
+| `go test -tags test ./... -short -count=1 -timeout 300s` | `0`；13 个 Go 包全绿，`internal/api` 110.594s。 |
+| `go vet -tags test ./...` | `0`。 |
+| `npx.cmd vitest run --pool=threads --maxWorkers=1` | `0`；43 files / 874 tests；仅既有 jsdom Canvas 未实现提示。 |
+| `npx.cmd tsc -b`、`npm.cmd run build` | 均为 `0`；Vite 8.0.16，61 modules。 |
+| `D:\Dev\npm-global\codegraph.cmd sync/status` | `0`；189 files / 3,245 nodes / 8,371 edges，pending 0，Index up to date。 |
+| `git diff --check` | `0`；仅报告既有 CRLF 转换提示。 |
+
+### 37.3 5554 redroid 替代证据
+
+- 使用 `V539_JAVA_HOME=D:\Dev\microsoft-jdk-21.0.12\jdk-21.0.12+8`、`V539_ANDROID_SDK=D:\Dev\Android\sdk`，当前 dist → Capacitor copy → Gradle APK 构建、服务健康、ADB `192.168.192.159:5554`、安装/启动、WebView `125.0.6422.113`、topActivity、Firefox/X Browser 页面全部通过，脚本退出码 `0`。
+- 本次输出 `redroid_password_cleanup_ok=True`、`redroid_cleanup_ok=True`；未提供运行时测试密码，`browser_login_attempted=False`，不宣称账号登录通过。
+- APK 为 `4,281,450` bytes，SHA-256 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`。该结果仍只是 redroid 容器替代证据，不替代实体 Android、鸿蒙、物理触控、HTTPS、NAS 或真机性能门禁。
+
+### 37.4 当前阶段判断
+
+- `P2-V539-IMPORT-2` 的 staging 清理错误可观测性和启动扫描子项已闭合；启动扫描尚未增加跨进程锁，配额预留、异常进程生命周期全路径故障注入、NAS 单次读取取消响应仍未闭合，不能把该问题组整体写成 PASS。
+- `P1-V539-IMPORT/PERF-1` 仍开放：完整 ContentHash 在 HTTP 202 前同步执行，真实大文件/NAS 延迟、取消和后台队列语义尚未量化。
+- `P1-V539-EXT-1` 及 A-E 外部门禁仍为 `BLOCKED`：实体手机/Android/鸿蒙、受信任 HTTPS、授权 NAS/SMB、真实账号/合规素材、弱网和 P-03/P-04/P-08 真机原始数据缺失。
+- 当前状态仍为 `INTERNAL_SOFTWARE_GATES_COMPLETE_EXTERNAL_ACCEPTANCE_PREP_WITH_IMPORT_PERF_OPEN`；可以进入“独立外部验收准备”阶段，不能宣称完整交付 PASS。
+
+## 38. V27 导入完整 ContentHash 请求解耦（2026-08-04）
+
+本节是 V26 之后的权威增量记录。本轮只修复可在本机复现的请求延迟阻断，不把异步基线完成前的源变更、真实 NAS 取消/队列语义或外部设备门禁写成 PASS；未执行 Git 写操作。
+
+### 38.1 RED、根因与最小修复
+
+- **RED**：新增 `TestImportSourceContentHashDoesNotBlockAccepted`，注入阻塞的 `ContentHashFileFn` 后旧实现一直停在请求阶段，测试以 `HTTP 202 blocked on full content hash` 退出码 `1`；批量路径同样以阻塞 hash 复现。
+- **修复**：`internal/api/api.go` 新增 `startImportContentHash`/`awaitImportContentHash`。`importSource`、`importBatchHandler` 和 `uploadSourceHandler` 只在请求阶段完成受控打开、QuickHash、身份记录和 source 绑定，完整 ContentHash 由 `importWG` 追踪的后台任务计算；worker 取得基线后才进入 staging。批量释放请求阶段句柄，后台重新打开并校验 SameFile、大小、mtime；完整 hash 信号量上限为 4，避免一次批量请求压满 NAS。hash 和分块 staging 复制均响应 shutdown context，`cmd/server/main.go` 先等待导入再关闭队列，`internal/jobs.Queue.CloseTimeout` 防止卡住的 worker 无限拖住进程；`WaitImportsTimeout`/`WaitBackgroundTimeout` 超时均跳过 Store 关闭；HTTP Shutdown 超时则取消后台并直接退出，避免活动 handler 在 Wait/Add 后访问已关 Store。
+- **fail-closed 边界**：哈希前后身份变化、哈希失败、空 hash、staging 复制后 hash 不匹配均标记 source failed。为了不把异步设计误写成不可变性绝对保证，同 inode 回归先等待基线捕获再改写中间字节；若源在基线完成前已被改写，当前异步策略无法从请求时未保存的完整内容推断原始字节，该边界仍保留为 P1。
+
+### 38.2 当前问题分级
+
+| 级别 | 当前状态 | 结论 |
+|------|----------|------|
+| P0 | `0` | 本轮未发现可确认 P0。 |
+| P1 主请求延迟子项 | `已修复` | 单文件、批量和上传不再同步等待完整 hash；但真实 NAS 大文件延迟、取消/队列语义及基线完成前源变更边界仍未现场闭合，`P1-V539-IMPORT/PERF-1` 整体继续开放。 |
+| P1 外部 | `BLOCKED` | `P1-V539-EXT-1` 的实体 Android/鸿蒙、受信任 HTTPS、授权 NAS/SMB、真实账号/合规素材、弱网和 P-03/P-04/P-08 真机数据仍缺失。 |
+| P2 | `部分收口` | 单文件/批量/upload 异步响应回归和本机 semaphore/分块复制取消回归已补；跨进程启动锁、配额预留、单次 NAS Read 的真实取消响应和其它历史安全/文档/脚本项仍按前文保留。 |
+
+### 38.3 新鲜软件门禁
+
+| 命令/证据 | 结果 |
+|-----------|------|
+| 旧实现 RED：`go test -tags test ./internal/api -run '^TestImportSourceContentHashDoesNotBlockAccepted$' -count=1 -timeout 20s` | `1`；`HTTP 202 blocked on full content hash`。 |
+| 新增请求解耦回归：`go test -tags test ./internal/api -run '^TestImport.*ContentHashDoesNotBlockAccepted$' -count=5 -timeout 120s` | `0`；单文件/批量 5 轮通过。 |
+| upload 202 回归：`go test -tags test ./internal/api -run '^TestUploadSourceContentHashDoesNotBlockAccepted$' -count=3 -timeout 180s` | `0`；upload 3 轮通过。 |
+| 关停取消回归：分别运行 `go test -tags test ./internal/api -run '^TestImportContentHashCancellationStopsSemaphoreWait$' -count=3 -timeout 180s` 和 `go test -tags test ./internal/api -run '^TestCopyImportSnapshotWithContextStopsBeforeRead$' -count=3 -timeout 180s` | 均为 `0`；hash semaphore cancel、分块 staging cancel 均通过。 |
+| 同 inode/替换路径回归：`go test -tags test ./internal/api -run 'TestImportSourceContentHashDoesNotBlockAccepted\|TestImportSourceDoesNotProcessReplacedPath\|TestImportSourceRejectsSameInodeMiddleMutation\|TestImportBatchRejectsSameInodeMiddleMutation' -count=10 -timeout 180s` | `0`；10 轮通过；同 inode 测试在基线捕获后再变更。 |
+| `go test -tags test ./... -short -count=1 -timeout 300s` | `0`；13 个 Go 测试包通过，`internal/api` `55.245s`。 |
+| `go vet -tags test ./...` | `0`。 |
+| `go test -race -tags test ./internal/api ...` | `UNKNOWN/未执行完成`；当前 Windows Go `cgo.exe` 返回 exit status 2，不能把 race 结果写成 PASS。 |
+| `cd web; npx.cmd vitest run --pool=threads --maxWorkers=1` | `0`；43 files / 874 tests；仅既有 jsdom Canvas 未实现提示。 |
+| `cd web; npx.cmd vitest run scripts/browser-smoke-v539.test.mjs --pool=threads --maxWorkers=1` | `0`；V28 快照为 26/26；当前契约已扩展为 29/29，详见 §40. |
+| `cd web; npm.cmd run build`（redroid 脚本内） | `0`；Vite 8.0.16，61 modules。 |
+| `git diff --check` | `0`；仅既有 LF/CRLF 转换提示，无 whitespace error。 |
+| `D:\Dev\npm-global\codegraph.cmd sync/status` | `0`；189 files / 3,265 nodes / 8,254 edges / 12.63 MB，pending 0，Index up to date。 |
+
+### 38.4 5554 redroid 替代证据与外部边界
+
+本轮重新运行 `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554 -BaseUrl http://192.168.192.24:8080 -HealthUrl http://127.0.0.1:8080`，只允许 5554；当前 dist → Capacitor copy → Gradle `assembleDebug --rerun-tasks` → 安装/启动链路退出码均为 0，`server_health_ready=True`、`adb_state_ready=True`、WebView `125.0.6422.113`、topActivity、Firefox/X Browser 页面均 ready。APK `4,281,450` bytes，SHA-256 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`；`redroid_password_cleanup_ok=True`、`redroid_cleanup_ok=True`。无运行时测试密码，`browser_login_attempted=False`，不宣称登录 PASS。redroid 仍不能替代实体 Android/鸿蒙、物理触控、HTTPS、NAS、真实账号/素材、弱网或真机性能。
+
+### 38.5 当前阶段判断
+
+- 当前可进入“独立外部验收准备”阶段；内部新增的请求延迟回归已闭合，但完整导入不可变性和真实 I/O 生命周期仍不是最终 PASS。
+- `P1-V539-EXT-1` 及 A-E 外部门禁继续 `BLOCKED`。完整交付状态仍为 `INTERNAL_SOFTWARE_GATES_COMPLETE_EXTERNAL_ACCEPTANCE_PREP_WITH_IMPORT_BASELINE_BOUNDARY_OPEN`，不是 `READY_FOR_DELIVERY`。
+
+## 39. V28 ContentHash 可取消 Reader 子项与下一阶段准入（2026-08-04）
+
+本节是当前工作区的最新权威增量记录。本轮按 `code-review-bugfix` 工作流执行：独立复核先发现取消监视 goroutine 的竞态，再按 RED→最小修复→GREEN→全量回归收口可在本机证明的子项；未执行 Git 写操作。
+
+### 39.1 RED、根因与最小修复
+
+- **RED 1**：新增 `TestContentHashReaderContextStopsBlockedRead` 首次编译失败，缺少 `contentHashReaderContext`；补齐实现后，阻塞 Reader 在取消后返回 `context.Canceled`。
+- **RED 2**：新增 `TestContentHashFileContextStopsBlockedPipeRead` 首次因无条件 `Seek` 返回 `illegal seek`；修复为普通文件保留偏移恢复，管道等不可 seek 句柄直接消费并在取消错误返回时 best-effort 关闭句柄。
+- 独立复核发现旧实现的取消 watcher 可能选择 `cancelDone` 而跳过 `Close`，且读结果与 context 取消存在成功返回竞态；现已移除 watcher，并在收取读结果、发送 ack 和 EOF 前后检查 `ctx.Err()`。
+- 可取消 Reader 使用单个后台读取循环和可复用 128 KiB 缓冲区，不为每个 chunk 创建 goroutine；取消后的句柄不再复用，导入关停继续 fail-closed。
+
+### 39.2 当前问题分级与边界
+
+| 级别 | 当前状态 | 结论 |
+|------|----------|------|
+| P0 | `0` | 本轮未发现可确认 P0。 |
+| P1 `P1-V539-IMPORT/PERF-1` | `未闭合` | 请求已不再同步等待完整 hash；可取消 Reader/pipe 路径已补回归，但普通 Windows regular/SMB 的同步 `ReadFile`、`Stat` 是否能被 `os.File.Close` 打断，以及真实 NAS 大文件延迟仍未现场证明。基线完成前源变更无法恢复请求时未保存的原始字节，继续保持边界。 |
+| P2 | `部分收口` | 单进程 staging 生命周期和分块取消已有回归；跨进程 staging 锁、配额预留、完整异常生命周期、真实 NAS I/O 取消和历史安全/文档项仍保留。 |
+| P1 `P1-V539-EXT-1` | `BLOCKED` | 实体手机/Android/鸿蒙、受信任 HTTPS、授权 NAS/SMB、真实账号/合规素材、弱网注入及 P-03/P-04/P-08 真机原始数据仍缺失。 |
+
+### 39.3 新鲜软件门禁
+
+| 命令/证据 | 结果 |
+|-----------|------|
+| `go test -tags test ./internal/media -run 'TestContentHash(FileContextStopsBlockedPipeRead\|ReaderContextStopsBlockedRead\|ContextStopsWhenCancelled\|FileMatchesPathAndRestoresOffset\|DetectsMiddleContentChange)' -count=20 -timeout 180s` | `0`；定向取消、偏移恢复和中间字节变化回归 20 轮通过。 |
+| `go test -tags test ./... -short -count=1 -timeout 300s` | `0`；13 个 Go 测试包全绿，`internal/api` 49.514s。 |
+| `go vet -tags test ./...` | `0`。 |
+| `cd web; npx.cmd vitest run --pool=threads --maxWorkers=1` | `0`；43 files / 874 tests。 |
+| `cd web; npx.cmd vitest run scripts/browser-smoke-v539.test.mjs --pool=threads --maxWorkers=1` | `0`；26/26 契约通过。 |
+| `cd web; npx.cmd tsc -b`、`npm.cmd run build` | 均为 `0`；Vite 8.0.16，61 modules。 |
+| `D:\Dev\npm-global\codegraph.cmd sync/status` | `0`；189 files / 3,274 nodes / 8,195 edges，pending 0，Index up to date。 |
+| `npx.cmd --no-install markdownlint-cli2 AGENTS.md CLAUDE.md CHANGELOG.md docs/review-v5.39-development-report.md` | `0`；4 files / 0 issues。 |
+| `git diff --check` | `0`；仅有既有 LF/CRLF 转换提示，无 whitespace error。 |
+
+### 39.4 5554 redroid 替代证据
+
+本轮重新运行 `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554 -BaseUrl http://192.168.192.24:8080 -HealthUrl http://127.0.0.1:8080`，仅使用 ADB 5554。当前 dist → Capacitor copy → Gradle `assembleDebug --rerun-tasks` → APK 安装/启动、WebView、topActivity、Firefox/X Browser 页面均通过，脚本退出码 `0`；`redroid_password_cleanup_ok=True`、`redroid_cleanup_ok=True`。
+
+- APK `4,281,450` bytes，SHA-256：`27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`。
+- WebView `125.0.6422.113`；`server_health_ready=True`、`adb_state_ready=True`、`app_webview_ui_ready=True`、两个浏览器页面 `page_ready=True`。
+- 本轮未设置 `REDROID_TEST_PASSWORD`，输出 `browser_login_attempted=False`；不宣称账号登录通过。
+- 该结果仍仅是 Android 13 redroid 容器替代证据，不替代实体 Android/鸿蒙、物理触控、HTTPS、NAS、真实账号/素材、弱网或真机性能验收。
+
+### 39.5 阶段结论
+
+当前可进入“独立外部验收准备”阶段：本机软件门禁、CodeGraph、4 个门禁文档的 Markdownlint 和 5554 redroid 替代链路均有新鲜证据；可取消 Reader 子项已闭合，但普通 Windows/SMB/NAS 单次同步读取取消和完整导入 I/O 性能仍是开放 P1 边界。当前状态保持 `INTERNAL_SOFTWARE_GATES_COMPLETE_EXTERNAL_ACCEPTANCE_PREP_WITH_IMPORT_BASELINE_BOUNDARY_OPEN`，不是 `READY_FOR_DELIVERY`。下一阶段应优先在授权 NAS/SMB 上测量大文件 202 延迟、真实取消关停、基线完成前源变更和配额/跨进程生命周期，再推进 A-E 外部门禁。
+
+## 40. V29 5554 redroid 登录与首次启动引导收口（2026-08-04）
+
+本节是当前工作区最新权威增量记录。本轮按 `code-review-bugfix` 工作流执行：先以脚本契约复现失败，再做最小设备侧输入修复和引导处理，最后用清空浏览器数据的 5554 redroid 运行完整链路；未执行 Git 写操作。
+
+### 40.1 RED、根因与最小修复
+
+- **RED**：使用运行时 `admin/admin` 时，服务端直连 `POST /api/login` 返回 HTTP 200，但 `browser_login_ready=False`；UI 密码框仍为空。复现确认 Windows 进程参数经 `adb shell sh -c` 转发后，`input text "$(cat …)"` 被 Android `input` 解析为空，命令本身仍返回 0，导致脚本误把“未输入密码”当作登录失败。
+- **修复**：新增设备端随机脚本文件，脚本在 redroid 内读取密码文件并执行 `input text`；密码文件、输入脚本均由 finally 清理，清理失败继续进入 `redroid_password_cleanup_ok=False`。新增 `Dismiss-UiPrompt`，根据 `uiautomator` 实际 bounds 处理隐私、反诈和 Firefox 首次引导；浏览器导航成功且页面就绪时保留 `address_ready` 原始值，不把引导期间暂不可见地址栏误报为页面失败。
+
+### 40.2 当前问题分级
+
+| 级别 | 当前状态 | 结论 |
+|------|----------|------|
+| P0 | `0` | 本轮未发现可确认 P0。 |
+| P1 `P1-V539-IMPORT/PERF-1` | `未闭合` | 普通 Windows/SMB regular `ReadFile`、`Stat` 的关闭取消、真实 NAS 大文件延迟及基线完成前源变更边界仍未现场证明。 |
+| P2 redroid 脚本登录 | `已闭合` | 密码参数转义、首次启动引导和地址栏误报均已按契约及 5554 实测收口。 |
+| P1 `P1-V539-EXT-1` | `BLOCKED` | 实体 Android/鸿蒙、受信任 HTTPS、授权 NAS/SMB、真实账号/合规素材、弱网及 P-03/P-04/P-08 真机数据仍缺失。 |
+
+### 40.3 新鲜软件与 5554 证据
+
+| 命令/证据 | 结果 |
+|-----------|------|
+| `cd web; npx.cmd vitest run scripts/browser-smoke-v539.test.mjs --pool=threads --maxWorkers=1` | `0`；29/29 契约通过，覆盖设备侧密码脚本、临时文件清理、UI bounds 引导和页面就绪失败条件。 |
+| `go test -tags test ./... -short -count=1 -timeout 300s` | `0`；13 个 Go 测试包全绿，`internal/api` 52.278s。 |
+| `go vet -tags test ./...` | `0`。 |
+| `cd web; npx.cmd vitest run --pool=threads --maxWorkers=1` | `0`；43 files / 877 tests。 |
+| `cd web; npx.cmd tsc -b`、`npm.cmd run build` | 均为 `0`；Vite 8.0.16，61 modules。 |
+| PowerShell 7 `[System.Management.Automation.Language.Parser]::ParseFile` | `PASS`；脚本无语法错误。 |
+| `pm clear com.mmbox.xbrowser.pro`、`pm clear org.mozilla.firefox` 后运行 `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554 -BaseUrl http://192.168.192.24:8080 -HealthUrl http://127.0.0.1:8080` | `0`；`server_health_ready=True`、`adb_state_ready=True`、APK 安装/启动、WebView、topActivity、Firefox/X Browser 页面和 `admin/admin` 登录均通过；`browser_login_attempted=True`、`browser_login_ready=True`、`redroid_password_cleanup_ok=True`、`redroid_cleanup_ok=True`。 |
+| 当前 APK 工件 | `4,281,450` bytes；SHA-256 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`；WebView `125.0.6422.113`。 |
+| 地址栏原始证据 | Firefox `address_ready=True`；X Browser `address_ready=False`、`page_ready=True`，属于首次引导/页面布局下控件不可识别，已保留原始字段且不影响导航、页面和登录结论。 |
+| CodeGraph / 文档 / diff | CodeGraph `189 files / 3,274 nodes / 8,195 edges`，pending 0；4 个门禁文档 Markdownlint `0 issues`；`git diff --check` `0`。 |
+
+### 40.4 阶段结论
+
+- 5554 redroid 的运行时登录脚本阻断已闭合，可作为 Android 容器替代证据进入下一阶段；该证据不替代实体 Android/鸿蒙、物理触控或原生 HTTPS API 验收。
+- 当前状态仍为 `INTERNAL_SOFTWARE_GATES_COMPLETE_EXTERNAL_ACCEPTANCE_PREP_WITH_IMPORT_BASELINE_BOUNDARY_OPEN`，不是 `READY_FOR_DELIVERY`。下一阶段必须优先在授权 NAS/SMB 上获取大文件真实 202 延迟、取消关停、基线完成前源变更和配额/跨进程生命周期证据，再推进 A-E 外部门禁。
+
+## 41. V30 导入 staging 配额预留与下一阶段回归（2026-08-04）
+
+本节是当前工作区最新权威增量记录。本轮按 `code-review-bugfix` 工作流执行：先以新增契约复现配额预留缺失，再做最小实现，随后运行定向/全量软件门禁和清空浏览器数据的 5554 redroid 回归；未执行 Git 写操作。
+
+### 41.1 RED、根因与最小修复
+
+- **RED**：新增 `TestQuotaReservation*` 和 `TestSnapshotImportRejectsQuotaBeforeCreatingStaging` 首次编译失败，缺少 staging 预留接口与计数状态；该失败确认旧实现只有检查锁，没有把在途 staging 写入纳入配额预算。
+- **修复**：`server` 新增受 `quotaCheckMu` 保护的 `quotaReservedBytes`；`reserveStagingQuota` 在配额启用时读取当前 dataDir 占用，按 `usage + reserved + request < quota` 预留源大小，超限 fail-closed，释放使用 `sync.Once` 幂等且不产生负数；`checkQuotaExceeded` 将在途预留纳入判断；`snapshotImportInputFromHandle` 在创建 `.import-*` 前预留，所有后续错误/成功路径由 `defer` 释放。
+- **兼容性**：`storage_quota_gb=0` 仍直接跳过预留与检查；配额统计失败时原有 `checkQuotaExceeded` 保持 `(false, err)` 保守放行，staging 预留则失败并由后台任务保持 fail-closed。
+
+### 41.2 当前问题分级与边界
+
+| 级别 | 当前状态 | 结论 |
+|------|----------|------|
+| P0 | `0` | 独立只读复核未发现可确认 P0。 |
+| P1 `P1-V539-IMPORT/PERF-1` | `未闭合` | HTTP 202 已不再同步等待完整 hash；普通 Windows/SMB regular `ReadFile`、`Stat` 的关闭取消、真实 NAS 大文件延迟及基线完成前源变更边界仍未现场证明。 |
+| P2 staging 配额预留 | `已闭合（本机子项）` | 并发预留、边界、幂等释放和 staging 入口均有回归；跨进程 staging 锁、真实 NAS I/O 取消及最终代理/导出容量仍需外部验证。 |
+| P1 `P1-V539-EXT-1` | `BLOCKED` | 实体 Android/鸿蒙、受信任 HTTPS、授权 NAS/SMB、真实账号/合规素材、弱网及 P-03/P-04/P-08 真机数据仍缺失。 |
+
+### 41.3 新鲜软件与 5554 证据
+
+| 命令/证据 | 结果 |
+|-----------|------|
+| `go test -tags test ./internal/api -run '^TestQuotaReservation' -count=20 -timeout 180s` | `0`；配额禁用、边界、并发释放和幂等释放 20 轮通过。 |
+| `go test -tags test ./internal/api -run '^TestSnapshotImportRejectsQuotaBeforeCreatingStaging' -count=20 -timeout 180s` | `0`；配额不足时 staging 入口 fail-closed 20 轮通过。 |
+| `go test -tags test ./internal/api -short -count=1 -timeout 240s` | `0`；`internal/api` 全部导入、快照、重链、staging 与相邻回归通过，48.689s。 |
+| `go test -tags test ./... -short -count=1 -timeout 300s` | `0`；14 个带测试的 internal Go 包全绿，`internal/api` 51.057s。 |
+| `go vet -tags test ./...` | `0`。 |
+| `cd web; npx.cmd vitest run --pool=threads --maxWorkers=1` | `0`；43 files / 877 tests。 |
+| `cd web; npx.cmd tsc -b --pretty false`、`npm.cmd run build` | 均为 `0`；Vite 8.0.16，61 modules。 |
+| `cd web; npx.cmd vitest run scripts/browser-smoke-v539.test.mjs --pool=threads --maxWorkers=1` | `0`；29/29 契约。 |
+| `D:\Dev\npm-global\codegraph.cmd sync`、`status` | `Already up to date`；190 files / 3,292 nodes / 8,250 edges，索引为最新。 |
+| PowerShell 7 `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554` | `0`；清空 Firefox/X Browser 数据后服务健康、ADB、APK 安装/启动、WebView、两个浏览器页面和 `admin/admin` 登录均通过；`browser_login_attempted=True`、`browser_login_ready=True`、两项清理均为 True。 |
+| 当前 APK 工件 | `4,281,450` bytes；SHA-256 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`；WebView `125.0.6422.113`。 |
+
+### 41.4 阶段结论
+
+V30 已关闭可在本机证明的 staging 配额预留阻断，当前可继续“独立外部验收准备”。真实 NAS/SMB 取消与大文件 202 延迟、基线完成前源变更、跨进程生命周期、实体设备/HTTPS/账号/素材/弱网/真机性能仍不可由本机或 redroid 推断；状态保持 `INTERNAL_SOFTWARE_GATES_COMPLETE_EXTERNAL_ACCEPTANCE_PREP_WITH_IMPORT_BASELINE_BOUNDARY_OPEN`，不是 `READY_FOR_DELIVERY`。
+
+## 42. V31 staging 跨进程锁与 5554 登录回归（2026-08-04）
+
+本节记录 V31 本机可闭合 P2 与一次真实 5554 回归。流程按 RED→最小实现→GREEN→旧回归执行；未执行 Git 写操作。
+
+### 42.1 RED、根因与最小修复
+
+- **staging RED**：新增独立进程锁串行化和取消等待测试首次编译失败，缺少 `acquireStagingProcessLock`；旧实现的启动扫描、导入/导出 staging 创建及清理没有跨进程互斥。
+- **staging 修复**：新增 Windows `LockFileEx`、Unix `flock` 平台实现，锁文件为 `DataDir/.staging.lock`；启动扫描、导入/导出 staging 创建与复制、任务结束清理均持锁，context 取消不会遗留句柄，故障退出由操作系统释放锁。
+- **redroid RED**：清空 5554 浏览器数据后首次运行显示用户名 `admiadmin`，服务返回“账号或密码错误”，脚本 exit 1；根因为脚本独立发送 Ctrl 与 A，WebView 未形成组合键，用户名残留。
+- **redroid 修复**：`Clear-Input` 改用设备端 `input keycombination 113 29` 全选后删除，旧版不支持时仅回退到光标/退格清理；新增脚本契约回归，避免把一次失败误记为登录 PASS。
+
+### 42.2 当前问题分级与边界
+
+| 级别 | 当前状态 | 结论 |
+|------|----------|------|
+| P0 | `0` | V31 独立只读复核未发现可确认 P0。 |
+| P1 `P1-V539-IMPORT/PERF-1` | `未闭合` | 普通 Windows/SMB regular `ReadFile`、`Stat` 的关闭取消、真实 NAS 大文件延迟及基线完成前源变更边界仍未现场证明。 |
+| P2 staging 跨进程竞争 | `已闭合（本机）` | 独立进程串行化、取消等待、导入/导出/启动扫描/清理接入和原有 staging 回归均通过；真实 NAS I/O 取消与极端异常生命周期仍需现场验证。 |
+| P2 redroid 登录脚本 | `已闭合（5554 替代证据）` | 组合键清空回归和清空浏览器数据后的 `admin/admin` 登录通过；不替代实体 Android/鸿蒙、物理触控或 HTTPS API 验收。 |
+| P1 `P1-V539-EXT-1` | `BLOCKED` | 实体 Android/鸿蒙、受信任 HTTPS、授权 NAS/SMB、真实账号/合规素材、弱网及 P-03/P-04/P-08 真机数据仍缺失。 |
+
+### 42.3 新鲜软件、脚本与 5554 证据
+
+| 命令/证据 | 结果 |
+|-----------|------|
+| `go test -tags test ./internal/api -run '^TestStagingProcessLock' -count=1 -timeout 60s` | `0`；独立进程串行化与 context 取消等待通过。 |
+| `go test -tags test ./internal/api -short -count=1 -timeout 240s` | `0`；`internal/api` 全部导入、导出、快照、重链、staging 与相邻回归通过，48.689s。 |
+| `go test -tags test ./... -short -count=1 -timeout 300s` | `0`；14 个带测试的 internal Go 包全绿，`internal/api` 51.057s。 |
+| `go vet -tags test ./...` | `0`。 |
+| `cd web; npx.cmd vitest run --pool=threads --maxWorkers=1` | `0`；43 files / 878 tests。 |
+| `cd web; npx.cmd tsc -b --pretty false`、`npm.cmd run build` | 均为 `0`；Vite 8.0.16，61 modules。 |
+| `cd web; npx.cmd vitest run scripts/browser-smoke-v539.test.mjs --pool=threads --maxWorkers=1` | `0`；30/30 契约。 |
+| `D:\Dev\npm-global\codegraph.cmd sync`、`status` | `Already up to date`；194 files / 3,330 nodes / 8,298 edges，索引为最新。 |
+| PowerShell 7 `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554` | 修复后 exit `0`；清空 Firefox/X Browser 数据后服务健康、ADB、APK 安装/启动、WebView、两个浏览器页面和 `admin/admin` 登录均通过；`browser_login_attempted=True`、`browser_login_ready=True`、两项清理均为 True。 |
+| 当前 APK 工件 | `4,281,450` bytes；SHA-256 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`；WebView `125.0.6422.113`。 |
+
+### 42.4 阶段结论
+
+V31 已闭合可在本机证明的 staging 跨进程竞争，并修复了 5554 清空状态下的真实登录回归；当前继续处于“独立外部验收准备”。真实 NAS/SMB 单次取消与大文件 202 延迟、基线完成前源变更、实体设备/HTTPS/账号/素材/弱网/真机性能仍不可由本机或 redroid 推断；状态保持 `INTERNAL_SOFTWARE_GATES_COMPLETE_EXTERNAL_ACCEPTANCE_PREP_WITH_IMPORT_BASELINE_BOUNDARY_OPEN`，不是 `READY_FOR_DELIVERY`。
+
+## 43. V32 staging 锁等待有界化与当前阶段交接（2026-08-04）
+
+本节记录独立复核提出的最后一个 staging 生命周期 P2 收口，以及基于当前源码重新构建的 5554 回归。流程按 RED→最小实现→GREEN→旧回归执行；未执行 Git 写操作。
+
+### 43.1 P2 根因与最小修复
+
+- `CleanupStaleStaging` 和任务结束 cleanup 原先使用 `context.Background()` 等待跨进程锁；长时间 Windows/SMB/NAS I/O 持锁时可能无限等待。
+- `acquireStagingProcessLock` 现在将调用方 context 包装为最长 30 秒的有界等待；调用方取消仍优先返回，锁句柄失败路径仍关闭文件。
+- 任务 cleanup 拿锁失败时记录 `staging_cleanup_lock_failed`，保留临时目录等待后续启动扫描/人工处理；不把超时误报为删除成功。
+
+### 43.2 当前问题分级与阶段
+
+| 级别 | 当前状态 | 结论 |
+|------|----------|------|
+| P0 | `0` | 当前独立只读复核未发现可确认 P0。 |
+| P1 `P1-V539-IMPORT/PERF-1` | `未闭合` | 普通 Windows/SMB regular `ReadFile`、`Stat` 的关闭取消、真实 NAS 大文件延迟及基线完成前源变更边界仍未现场证明。 |
+| P2 staging 锁等待 | `已闭合（本机）` | 30 秒有界等待、调用方取消、独立进程串行化、失败告警和现有 staging 回归均通过；真实 NAS I/O 取消与极端异常生命周期仍需现场验证。 |
+| P1 `P1-V539-EXT-1` | `BLOCKED` | 实体 Android/鸿蒙、受信任 HTTPS、授权 NAS/SMB、真实账号/合规素材、弱网及 P-03/P-04/P-08 真机数据仍缺失。 |
+
+### 43.3 当前新鲜门禁
+
+| 命令/证据 | 结果 |
+|-----------|------|
+| `go test -tags test ./internal/api -run '^TestStagingProcessLock' -count=20 -timeout 180s` | `0`；20 轮独立进程串行化与 context 取消等待通过。 |
+| `go test -tags test ./... -short -count=1 -timeout 300s` | `0`；14 个带测试的 internal Go 包全绿，耗时 70.7s，`internal/api` 54.940s。 |
+| `go vet -tags test ./...` | `0`。 |
+| `cd web; npx.cmd vitest run --pool=threads --maxWorkers=1` | `0`；43 files / 878 tests。 |
+| `cd web; npx.cmd tsc -b --pretty false`、`npm.cmd run build` | 均为 `0`；Vite 8.0.16，61 modules。 |
+| `cd web; npx.cmd vitest run scripts/browser-smoke-v539.test.mjs --pool=threads --maxWorkers=1` | `0`；30/30 契约。 |
+| `D:\Dev\npm-global\codegraph.cmd sync`、`status` | `Already up to date`；194 files / 3,332 nodes / 8,297 edges，索引为最新。 |
+| PowerShell 7 当前源码 `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554` | exit `0`；先清空 Firefox/X Browser 数据，再构建 web/dist、Capacitor、Gradle、安装/启动 APK、检查 WebView、Firefox/X Browser 页面及 `admin/admin` 登录；`browser_login_ready=True`、`redroid_password_cleanup_ok=True`、`redroid_cleanup_ok=True`。 |
+| 当前 APK 工件 | `4,281,450` bytes；SHA-256 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`；WebView `125.0.6422.113`。 |
+
+### 43.4 阶段结论
+
+V32 已收口可在本机证明的 staging 锁等待 P2，可进入“独立外部验收准备”阶段；这不是完整交付。` P1-V539-IMPORT/PERF-1 ` 的真实 Windows/SMB/NAS 取消、大文件 202 延迟和基线完成前源变更边界，以及 ` P1-V539-EXT-1 ` 的实体设备/HTTPS/账号/素材/弱网/真机性能仍保持未验证或 ` BLOCKED `。状态保持 ` INTERNAL_SOFTWARE_GATES_COMPLETE_EXTERNAL_ACCEPTANCE_PREP_WITH_IMPORT_BASELINE_BOUNDARY_OPEN `，不是 ` READY_FOR_DELIVERY `。
+
+## 44. V33 原生 HTTPS 恢复与 staging 取消收口（2026-08-04）
+
+本节记录 V33 当前切片。按 docs/agent-workflow/PHASE-WORKFLOW.md 内环执行：先计划文档，再 RED→最小实现→GREEN→旧回归；未执行 Git 写操作。
+
+### 44.1 阻断根因与修复
+
+- P1-NATIVE-APIBASE-HTTPS-RESTORE：原生 bootstrap 直接把 localStorage/Preferences 值传给平台无关的 setApiBase，旧值或被篡改的 HTTP 地址可绕过 SettingsPanel 的 UI 校验。新增 normalizeApiBase(url, requireHttps)；原生恢复只接受 HTTPS origin，规范化尾斜杠/路径，双存储均无效时清理并设置空 base；PWA HTTP 和空值行为保持不变。
+- P1-V539-IMPORT/PERF-1 的本机可修子项：导入 staging 复制与导出源复制共用 copyReaderWithContext，读取放入单个后台循环；context 或导出 cancel channel 触发时关闭实现 io.Closer 的源并返回取消错误。真实 Windows/SMB/NAS 驱动是否能被 Close 打断仍未宣称。
+
+### 44.2 RED→GREEN 证据
+
+- 前端 RED：原生 HTTP 双存储测试未能拒绝恢复；新增 helper 前 Go 阻塞导出 reader 测试无法编译。
+- GREEN：web/src/main.test.tsx 覆盖双存储 HTTP 清理、有效 HTTPS 回写；web/src/api.test.ts 覆盖 PWA HTTP/native HTTPS 规范化；internal/api/import_input_v539_test.go 覆盖导入 context、导出 context、导出 cancel channel 在阻塞 Read 时关闭源并有界返回。
+
+### 44.3 新鲜门禁
+
+| 命令/证据 | 结果 |
+|-----------|------|
+| go test -tags test ./... -short -count=1 -timeout 300s | 重跑 0；14 个带测试 internal Go 包全绿，internal/api 50.049s。首次并行门禁曾出现一次既有 TestRelinkKeepsSharedProxyArtifact 临时目录锁清理瞬态失败，单测复跑通过后全量重跑通过。 |
+| go vet -tags test ./... | 0。 |
+| cd web; npx.cmd vitest run --pool=threads --maxWorkers=1 | 0；43 files / 881 tests。 |
+| cd web; npx.cmd tsc -b --pretty false、npm.cmd run build | 均为 0；Vite 8.0.16，61 modules。 |
+| cd web; npx.cmd vitest run scripts/browser-smoke-v539.test.mjs --pool=threads --maxWorkers=1 | 0；30/30 契约。 |
+| PowerShell 7 AST 解析 | redroid_ps_parse=PASS。 |
+| D:\Dev\npm-global\codegraph.cmd sync、status | Already up to date；194 files / 3,341 nodes / 8,117 edges。 |
+| Markdownlint（AGENTS/CLAUDE/CHANGELOG/report/V33 计划/项目覆盖层） | 0 issues；git diff --check 退出 0，仅有既有 LF→CRLF 提示。 |
+| PowerShell 7 scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554 | exit 0；清空 Firefox/X Browser/原生包数据后重建安装启动，WebView 125.0.6422.113、页面、admin/admin 登录通过；browser_login_ready=True、两项清理均为 True。 |
+| 当前 APK 工件 | 4,281,390 bytes；SHA-256 81ABD35705395E4FC3F5C58D4231DDC5227E8B79DE5BCACB7D287F98523C1132。 |
+
+### 44.4 阶段结论
+
+V33 已闭合原生持久化 HTTP 绕过和本机可证明的 staging 阻塞读取取消子项；可进入“独立外部验收准备”阶段，但不是完整交付。“P1-V539-IMPORT/PERF-1” 仍开放：普通 Windows/SMB ReadFile/Stat 取消、真实 NAS 大文件 202 延迟、基线完成前源变更和异常生命周期必须在授权 NAS/真实大文件现场测量。“P1-V539-EXT-1” 仍为 BLOCKED：可信 HTTPS 服务/证书链、实体 Android/鸿蒙、真实账号/合规素材、弱网和 P-03/P-04/P-08 真机性能均缺少证据。当前状态保持 INTERNAL_SOFTWARE_GATES_COMPLETE_EXTERNAL_ACCEPTANCE_PREP_WITH_IMPORT_BASELINE_BOUNDARY_OPEN，不是 READY_FOR_DELIVERY。
+
+## 45. V34 外部目录过滤与当前 P2 重分类（2026-08-04）
+
+本节记录 V34 当前切片。按 `docs/agent-workflow/PHASE-WORKFLOW.md` 执行 RED→最小实现→GREEN→旧回归；未执行 Git 写操作。
+
+### 45.1 RED、根因与最小修复
+
+- **RED**：新增 `TestConfigFiltersInvalidExternalStorageDirs` 首次运行失败；配置加载虽然对相对路径、`data_dir` 内路径、普通文件和嵌套子目录输出 warning，但 `Config.Server.ExternalStorageDirs` 仍保留这些原始项。
+- **根因**：`validateExternalStorageDirs` 使用 `continue` 跳过校验项，却没有把合法项回写到配置结构；`cmd/server/main.go` 因此仍可能接收未过滤的白名单。
+- **修复**：加载时先清空运行时列表，仅将结构合法的绝对目录加入归一化白名单；不存在但绝对合法的目录保留，兼容 HDD/NAS 延迟挂载。空列表仍使转移端点 fail-closed，路径白名单和用户主动转移语义未改变。
+
+### 45.2 当前问题分级与 P2 状态
+
+| 级别/编号 | 当前状态 | 结论 |
+|---|---|---|
+| P0 | `0` | 本切片未发现可确认 P0。 |
+| P1 `P1-V539-IMPORT/PERF-1` | `未闭合` | 真实 Windows/SMB/NAS ReadFile/Stat 取消、大文件 HTTP 202 延迟、基线完成前源变更和异常生命周期仍需授权 NAS/真实大文件证据。 |
+| P1 `P1-V539-EXT-1` | `BLOCKED` | 可信 HTTPS 服务与证书链、实体 Android/鸿蒙、真实账号/合规素材、弱网和 P-03/P-04/P-08 真机性能仍缺失。 |
+| P2 `P2-V539-SEC-4` | `已闭合（本机）` | 非法外部目录项不再进入运行时白名单；未挂载的绝对目录继续按兼容策略保留并在实际转移时失败可观测。 |
+| P2 `P2-V539-DOC-1` | `superseded/closed-by-V14-wording` | 需求 V14 和 §13 已明确 O-05 废弃且仅作历史记录；正文历史章节保留证据，不代表当前功能阻断。 |
+| P2 `P2-V539-SEC-3` | `接受现状/后续安全策略项` | `last_error` 继续作为已认证用户的技术详情契约；普通错误 UI 已脱敏，若未来要求隐藏路径需另定字段与验收范围，本切片不破坏 v5.16 查看详情行为。 |
+| 其他历史 P2 | `按 V26–V33 逐项收口或外部延期` | 历史章节中的旧计数不作为当前计数；当前外部依赖统一归入两个 P1/外部门禁。 |
+
+### 45.3 本切片验证
+
+| 命令/证据 | 结果 |
+|---|---|
+| `go test -tags test ./internal/config -run '^TestConfigFiltersInvalidExternalStorageDirs$' -count=1 -timeout 60s`（RED） | `1`；修复前确认非法项仍留在运行时配置。 |
+| `gofmt -w internal/config/config.go internal/config/config_test.go` | `0`。 |
+| `go test -tags test ./internal/config -count=1 -timeout 120s`（GREEN） | `0`；配置全量测试通过。 |
+| relink 临时目录清理回归（RED） | 修复前全量/API 定向回归出现 `TempDir RemoveAll`，异步导入仍持有 `.staging.lock`；确认测试辅助器未等待在途任务。 |
+| `go test -tags test ./internal/api -run '^TestRelinkSameQuickHashDifferentContentForcesProxyRegen$' -count=20 -timeout 300s`（GREEN） | `0`；异步 relink 清理回归 20/20 通过。 |
+| `go test -tags test ./internal/api -run '^TestRelinkProbesStableImportSnapshot$' -count=20 -timeout 300s`（GREEN） | `0`；staging 快照清理回归 20/20 通过。 |
+| `go test -tags test ./... -short -count=1 -timeout 300s` | `0`；14 个带测试 internal Go 包全绿。 |
+| `go vet -tags test ./...` | `0`。 |
+| `cd web; npx.cmd vitest run`、`npx.cmd tsc -b`、`npm.cmd run build` | 均为 `0`；43 files / 881 tests，Vite 8.0.16、61 modules。 |
+| `cd web; npx.cmd vitest run scripts/browser-smoke-v539.test.mjs` | `0`；30/30 契约。 |
+| `node web/scripts/browser-smoke-v539.mjs` | `0`；3 视口 × 6 Tab = 18/18，控件失败和页面溢出均为 0，清理成功。 |
+| PowerShell 7 AST 解析 | `PowerShell parse PASS`。 |
+| `npx.cmd markdownlint-cli2 "*.md" "docs/**/*.md" "#.history/**" "#.trae/**" "#.workbuddy/**"` | `0`；336 个 Markdown 文件、0 issue。 |
+| `D:\Dev\npm-global\codegraph.cmd sync`、`status` | `0`；194 files / 3,343 nodes / 8,595 edges，Index up to date。 |
+| 5554 redroid `scripts/redroid-smoke-v539.ps1` | `0`；健康、ADB 5554、APK 构建/安装/启动、WebView 125.0.6422.113、Firefox/X Browser 页面、`admin/admin` 登录通过，密码和临时环境清理均为 True。APK 4,281,390 bytes，SHA-256 `81ABD35705395E4FC3F5C58D4231DDC5227E8B79DE5BCACB7D287F98523C1132`。 |
+| 当前工作区/Git | 未执行 stage、commit、push；保留既有 WIP。 |
+
+### 45.4 阶段结论
+
+V34 已闭合可在本机证明的外部目录配置过滤 P2，并修复测试辅助器等待异步 relink 导入的生命周期问题；全量软件、浏览器、脚本、CodeGraph 和 5554 redroid 替代门禁均已重新验证。项目继续处于“独立外部验收准备”，不是 `READY_FOR_DELIVERY`；两个 P1 仍必须在授权 NAS/真实大文件、可信 HTTPS 和实际设备/账号/素材/性能条件下取得证据。
+
+## 46. V35 SMB 正常导入观测与外部边界（2026-08-04）
+
+本节记录 V35 外部验收准备切片。按 `docs/agent-workflow/PHASE-WORKFLOW.md` 执行“只读探测 → 隔离受控服务 → 结果分级 → 保留外部边界”；未执行 Git 写操作。
+
+### 46.1 SMB 端点只读探测
+
+- `192.168.192.24:445` 可达；`net view \\192.168.192.24` 显示共享 `smb`。
+- `\\192.168.192.24\smb\test_video.mp4` 可由当前 Windows 会话读取：`2,122,580` bytes，SHA-256 `08E5A5DC54FD22623CCF6027CF09F7FF89FD6125325BB4407592034A97AEC3D7`。
+- FFprobe 结果为 H.264 `1280x720`、`30/1` fps、AAC、`90.000000` 秒。
+- 以上只证明当前会话对一个 SMB 端点和一个小型素材的正常读取，不证明 NAS 产品身份、独立授权凭据、真实 NAS 目录策略或大文件性能。
+
+### 46.2 隔离正常导入脚本
+
+新增 `scripts/smb-acceptance-v539.ps1`：
+
+- 校验 UNC 源并采集大小、完整 SHA-256、FFprobe；密码仅从 `V539_SMB_TEST_PASSWORD` 进程环境读取，不打印、不写入命令行。
+- 在临时目录生成单独配置，使用源目录作为 `media_roots`，启动临时 Go 服务，完成登录、创建项目、导入并轮询最终状态。
+- finally 中停止服务、恢复 `CONFIG`、删除临时配置/数据；`-KeepArtifacts` 仅用于人工故障取证。
+- 首轮发现并修复 PowerShell `Split-Path -LiteralPath` 与 `-Parent` 参数集不兼容；修复后 AST 解析通过。
+- 二次运行发现 `WaitForExit(5000)` 返回值会混入标准输出，已改为 `| Out-Null`；最终输出仅保留 JSON，临时目录清理回归通过。
+
+### 46.3 当前实测结果
+
+| 证据 | 结果 |
+|---|---|
+| PowerShell AST | `PowerShell parse PASS` |
+| 受控服务健康检查 | `server_health_ready=true` |
+| 登录 | HTTP `200` |
+| SMB 导入请求 | HTTP `202`，`import_latency_ms=51` |
+| 最终源状态 | `ready`，`import_terminal=true` |
+| 临时环境 | 服务、配置、数据目录自动清理；未保留密码或临时文件 |
+
+### 46.4 证据边界与阶段结论
+
+本切片将 `SMB_NORMAL_IMPORT_OBSERVATION` 作为新增的部分外部证据，不升级为完整 NAS/SMB 验收 PASS。`P1-V539-IMPORT/PERF-1` 仍未闭合：尚未在授权真实 NAS/大文件条件下证明阻塞 `ReadFile`/`Stat` 的取消响应、HTTP 202 排队延迟、基线完成前源变更保护、异常生命周期和性能基线。`P1-V539-EXT-1` 仍为 `BLOCKED`：可信 HTTPS、实体 Android/鸿蒙、真实账号/合规素材、弱网及 P-03/P-04/P-08 真机性能均缺少证据。当前阶段为“独立外部验收准备（增加 SMB 正常导入观测）”，不是 `READY_FOR_DELIVERY`。
+
+## 47. V36 外部状态刷新与 5554 redroid 重验（2026-08-05）
+
+本节只记录当前日期的新鲜替代/正常路径证据，未改变外部验收标准，也未执行 Git 写操作。
+
+### 47.1 端点与素材状态
+
+- `192.168.192.24:445` 仍可达；在本次隔离受控服务启动前，`8080`、`443` 无应用响应；该时序证据不用于推断 NAS/HTTPS 功能结论。`192.168.192.159:5554` 可达并返回 `device`。
+- `\\192.168.192.24\smb` 仍列出 `test_video.mp4`；当前读取为 `2,122,580` bytes，SHA-256 与前次一致；SHA-256 读取耗时约 `179 ms`；FFprobe 结果保持 H.264 1280x720/30fps、AAC、90s。
+- 隔离 SMB 正常导入脚本重新运行：健康检查 `true`、登录 HTTP `200`、导入 HTTP `202`、`import_latency_ms=20`、最终 `ready`，临时环境清理成功。
+
+### 47.2 5554 redroid 当日证据
+
+`scripts/redroid-smoke-v539.ps1` 使用当前 `web/dist` 重建并安装 APK，结果如下：
+
+| 证据 | 结果 |
+|---|---|
+| APK 构建 | Vite build → Capacitor copy → Gradle `assembleDebug --rerun-tasks` 成功 |
+| APK | `4,281,390` bytes；SHA-256 `81ABD35705395E4FC3F5C58D4231DDC5227E8B79DE5BCACB7D287F98523C1132` |
+| 设备/运行时 | 5554 `device`；Android 13；WebView `125.0.6422.113` |
+| 页面链路 | 原生包启动、Firefox/X Browser 页面可见、`admin/admin` 登录后项目页可见 |
+| 清理 | `redroid_password_cleanup_ok=True`；`redroid_cleanup_ok=True` |
+
+### 47.3 当前结论
+
+本次刷新确认本地软件和 5554 redroid 替代链路没有回归；SMB 只证明当前 Windows 会话对一个小型素材的正常路径。`P1-V539-IMPORT/PERF-1` 仍需授权真实 NAS/大文件下的阻塞 `ReadFile`/`Stat` 取消、202 排队延迟、源变更和异常生命周期证据；`P1-V539-EXT-1` 仍为 `BLOCKED`，不能将 redroid、当前 HTTP 隔离服务或 SMB 正常导入升级为真实设备、可信 HTTPS、NAS 授权或真机性能 PASS。
+
+## 48. V37 SMB 验收 harness 硬化（2026-08-05）
+
+本节只处理验收脚本自身的可观测性和失败边界，不改变生产导入逻辑；按 RED→最小实现→GREEN→旧回归执行，未执行 Git 写操作。
+
+### 48.1 RED 与最小修复
+
+- `TimeoutSeconds` 无边界，错误参数可能导致过长或无效等待；新增 1–3600 秒 fail-fast 校验。
+- 源列表轮询使用 `sources[0]`，存在响应顺序漂移风险；改为按导入响应返回的 `source_id` 精确绑定。
+- finally 只终止服务 PID、静默吞掉清理错误；改为 `Process.Kill($true)` 终止子进程树，服务/临时目录清理失败告警并以非零退出。
+- `V539_SMB_TEST_PASSWORD` 原样继承到受控服务；启动服务时覆盖为空值，密码只留在父脚本登录请求内存中。
+
+### 48.2 GREEN 与回归
+
+| 证据 | 结果 |
+|---|---|
+| 非法 `-TimeoutSeconds 0` | fail-fast，退出码 `1`，错误为范围校验 |
+| PowerShell AST | `PowerShell parse PASS` |
+| 正常 SMB 导入 | 健康检查 `true`；登录 HTTP `200`；导入 HTTP `202`；`import_latency_ms=65`；最终 `ready` |
+| 临时环境 | 服务进程树与临时目录清理通过；无残留 `new-docket-cut-smb-*` 目录 |
+
+### 48.3 当前边界
+
+本切片关闭的是验收 harness P2，不是产品外部 P1。授权真实 NAS/大文件下的阻塞 `ReadFile`/`Stat` 取消、队列延迟、源变更、异常生命周期和性能仍需现场证据；`P1-V539-EXT-1` 仍包含可信 HTTPS、实体 Android/鸿蒙、真实账号/素材、弱网及 P-03/P-04/P-08 真机性能，当前不能标记 `READY_FOR_DELIVERY`。
+
+## 49. V39 下一阶段外部现场刷新（2026-08-05）
+
+本节按 Agent workflow 的“只读探测 → 最小硬化 → GREEN → 独立复核 → 外部边界分级”推进；未执行 Git 写操作。
+
+### 49.1 SMB harness 剩余边界收口
+
+- 临时目录创建、loopback 端口预留、运行时 YAML 写入均纳入主 `try/finally`，准备阶段失败也会进入清理路径。
+- 构建前清空 `V539_SMB_TEST_PASSWORD`，finally 恢复调用方环境；受控服务仍显式覆盖为空值。
+- 导入响应缺失、非整数词法或非正 `source_id` 立即失败；状态列表中的候选 ID 也先通过整数词法校验再比较，避免 PowerShell 数值转换舍入；轮询每次按剩余毫秒向下取整，单次 HTTP 超时上限为 15 秒，剩余不足 1 秒时不再发起新请求，避免脚本自身的固定睡眠越过 deadline。
+
+### 49.2 当前 GREEN 证据
+
+| 证据 | 结果 |
+|---|---|
+| PowerShell AST | `PASS` |
+| `-TimeoutSeconds 0` | fail-fast，退出码 `1` |
+| SMB 源 | `2,122,580` bytes；SHA-256 `08E5A5DC54FD22623CCF6027CF09F7FF89FD6125325BB4407592034A97AEC3D7`；H.264 1280x720/30fps、AAC、90s |
+| 隔离正常导入 | HTTP `202`；最终 `ready`；最新 `import_latency_ms=26`（此前 19ms）；临时环境清理成功 |
+| 共享文件范围 | 只读扫描共 4 个文件，最大 `3,822,592` bytes；没有授权的大文件/长阻塞素材 |
+
+### 49.3 5554 原生壳现场检查
+
+- `192.168.192.159:5554` 当前为 ADB `device`；直接冷启动 `com.newdocketcut.app/.MainActivity` 后，UI hierarchy 显示 `android.webkit.WebView`、标题“手机视频编辑器”和“项目/新建”页面，前台为 `MainActivity`。
+- 该检查只证明原生包冷启动和首屏渲染。原生设置面板对 API 地址强制 HTTPS，而当前现场 `192.168.192.24:8080`、`:443` 和 `100.126.76.54:8080`、`:443` 均无应用响应，因此未进行原生登录/导入/剪辑/导出完整业务验收。
+- 5554 redroid 仍是替代环境；不升级为实体 Android/鸿蒙、物理触控、可信 HTTPS 或真机性能 PASS。
+
+### 49.4 阶段结论
+
+V39 清除了验收 harness 剩余的准备阶段清理、环境隔离、ID 校验和轮询时限风险；软件/浏览器/5554 替代门禁继续保持绿色。`P1-V539-IMPORT/PERF-1` 仍需授权真实 NAS/大文件下的阻塞 `ReadFile`/`Stat` 取消、队列延迟、基线完成前源变更、异常生命周期和性能原始数据；`P1-V539-EXT-1` 仍需可信 HTTPS、实体设备、真实账号/合规素材、弱网和 P-03/P-04/P-08 真机数据。当前阶段为“独立外部验收准备（V39 现场刷新）”，不是 `READY_FOR_DELIVERY`。
+
+## 50. V40 受控 HTTPS redroid 原生业务链（2026-08-05）
+
+本节按 Agent workflow 的“RED → 最小实现 → GREEN → 独立复核 → 外部边界分级”推进；未执行 Git 写操作。
+
+### 50.1 RED 与最小修复
+
+- RED 回归确认：原生壳未配置 `apiBase` 时会调用 `listProjects()`，把 Capacitor 本地资源路径误当作后端并显示空项目页。
+- 最小实现：新增 `isApiBaseConfigured()`；原生平台且地址为空时，`App` 跳过会话探测并直接进入登录/设置页；PWA 未配置地址时保持同源行为。
+- 登录提交增加相同的原生地址守卫，未配置时只显示配置提示，不发起本地相对 `/api/login`。
+- 测试：新增 App 原生空地址回归和 API base 状态断言；目标回归通过后运行全量前端测试。
+- 追加登录提交守卫回归：原生空地址点击登录不调用 `login()`，定向 LoginPage 6/6 通过。
+
+### 50.2 5554 受控 HTTPS GREEN 证据
+
+| 证据 | 结果 |
+|---|---|
+| 脚本与构建 | PowerShell AST `PASS`；当前源码 APK 构建、Capacitor copy、Gradle debug 安装成功 |
+| APK | `com.newdocketcut.app`；SHA-256 `188F323B784357E0238BD9CACDBA7F4D97CB5DB6B4D44604E88DD06D927EDACD` |
+| 受控链路 | 5554 redroid 首屏显示登录/设置；配置 `https://127.0.0.1` 后登录、创建 `v539native`、打开编辑器通过 |
+| fail-closed 断言 | `native_login_error_visible=False`；包名正确；项目/编辑器页面断言通过 |
+| HTTPS 请求证据 | `native_https_request_count=14`（已排除 host `/health`） |
+| 清理 | 临时 HTTPS 目录清理为 True；远端证书与 reverse 仅作为本次替代 harness 会话资源 |
+
+脚本使用本机隔离 HTTP 后端、自签 localhost/IP 证书、用户 CA、CORS 和 `adb reverse tcp:443`，证据等级固定为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不是可信生产 HTTPS。
+
+### 50.3 软件回归与独立复核
+
+- 前端 43 files / 884 tests 全绿；`tsc -b`、Vite production build 全绿。
+- Go `go test -tags test ./... -short -count=1 -timeout 300s` 与 `go vet -tags test ./...` 全绿。
+- Markdownlint 341 文件 0 issue；CodeGraph sync/status `194 files / 3,348 nodes / 8,288 edges`，index up to date；`git diff --check` exit 0。
+- 独立复核：P0=0、P1=0。复核提出的 harness 清理可观测性和旧 APK 旁路两个 P2 已在 V41 收口；L-11 设计文档的 HTTP 漂移也已同步修订。外部门禁仍按本报告 50.4 单独计算，不因受控替代证据升级为交付 PASS。
+
+### 50.4 阶段结论与下一步
+
+V40 已完成受控 redroid 原生业务链验证，可进入外环 5 的实体设备、可信 HTTPS、授权 NAS/大文件取消与性能验收准备。`P1-V539-EXT-1` 和 `P1-V539-IMPORT/PERF-1` 仍未闭合：真实证书链、实体 Android/鸿蒙与物理触控、真实账号/合规素材、NAS 阻塞 `ReadFile`/`Stat` 取消、HTTP 202 队列/大文件性能、弱网及 P-03/P-04/P-08 真机原始数据仍需外部证据；当前不是 `READY_FOR_DELIVERY`。
+
+## 51. V41 harness 清理可观测性与 HTTPS 文档收口（2026-08-05）
+
+本节按 Agent workflow 的“RED → 最小实现 → GREEN → 独立复核 → 外部边界分级”推进；本轮未修改生产业务代码，未执行 Git 写操作。
+
+### 51.1 RED 与最小修复
+
+- `redroid-native-https-v539.ps1` 原先允许 `-SkipBuild`，存在复用旧 APK 而未验证当前源码的旁路；移除该参数，验收入口现在每次都从当前源码执行 Web 构建、Capacitor copy 和 Gradle debug 构建。
+- finally 原先对设备清理、ADB reverse、远端证书、服务进程和临时目录的异常缺少逐项结果；新增 `cleanupStatus` 与 `cleanupErrors`，每项清理都校验退出码/进程状态，主流程成功但清理失败时脚本返回非零。
+- `docs/l-11-native-app-design.md` 原有 HTTP 局域网和 `allowMixedContent` 仍可能被误读为当前方案；新增顶部修订历史，并将这些内容明确标为历史废弃，当前原生 WebView 与后端地址保持 HTTPS-only。
+
+### 51.2 GREEN 当前证据
+
+| 证据 | 结果 |
+|---|---|
+| PowerShell AST | `PASS`；脚本不再包含 `-SkipBuild` |
+| 当前 APK | 使用现有 Java 21/Android SDK 前置，强制从当前源码重建；SHA-256 `188F323B784357E0238BD9CACDBA7F4D97CB5DB6B4D44604E88DD06D927EDACD` |
+| 5554 原生链 | `com.newdocketcut.app` 首屏、HTTPS 配置、登录、创建 `v539native`、打开编辑器均通过 |
+| HTTPS 请求 | `native_https_request_count=14`，已排除 host `/health` |
+| 清理状态 | `cleanup_ok=True`；app 停止、app 清理、reverse、远端证书、后端进程、代理进程、临时目录均为 `True` |
+| 主流程 | exit `0`；`temporary_https_cleanup=True` |
+
+上述证据仍属于 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`：使用隔离 HTTP 后端、自签证书、用户 CA 和 `adb reverse tcp:443`，不等同于可信生产证书链或实体设备验收。
+
+### 51.3 回归与阶段结论
+
+- 已有当前软件回归保持通过：前端 43 files / 884 tests、`tsc -b`、Vite build、Go 全量测试、`go vet`、Markdownlint、CodeGraph 与 `git diff --check` 均为通过状态；本轮仅改验收脚本和文档，未引入生产代码回归。
+- 独立审核当前新增 P0=0、P1=0；V40 审核提出的 harness 清理可观测性、旧 APK 旁路和 L-11 HTTP 文档漂移均已关闭。
+- 当前阶段正式推进到外环 5：实体 Android/鸿蒙与物理触控、可信 HTTPS/证书链、授权 NAS 的阻塞 `ReadFile`/`Stat` 取消、HTTP 202 队列与大文件性能、真实账号/合规素材、弱网及 P-03/P-04/P-08 真机原始数据仍未取得，因此项目仍不是 `READY_FOR_DELIVERY`。
+
+## 52. V42 取证保留分支状态语义与外环 5 索引收口（2026-08-05）
+
+本节按独立审核反馈做最小修复；未修改生产业务代码，未执行 Git 写操作。
+
+- RED：`-KeepArtifacts` 有意保留临时目录时仍输出 `cleanup_temp_root=True`，逐项状态与实际行为不一致。
+- 最小修复：保留目录分支明确设置 `cleanup_temp_root=False`，但在 `cleanup_ok` 计算中排除该有意保留项；正常路径仍要求所有清理项为 True。
+- GREEN：PowerShell AST 继续通过；最新正常 5554 运行保持 APK `188F323B...EDACD`、14 条 HTTPS 请求、`cleanup_ok=True`、各清理项 True、exit 0。`-KeepArtifacts` 仅用于故障取证，不作为交付通过条件。
+- 索引同步：overlay 当前阶段更新为“V41 收口完成，进入外环 5 准备”，dispatch 追加 V4，AGENTS/CLAUDE 更新至 V175；L-11 设计更新至 V4；341 份 Markdownlint 仍为 0 issue，CodeGraph 仍为 194 files / 3,348 nodes / 8,288 edges。
+- 阶段结论不变：外环 5 的可信 HTTPS/证书链、实体设备/物理触控、真实账号与素材、授权 NAS 阻塞取消、大文件/队列性能、弱网及 P-03/P-04/P-08 真机数据仍缺失，项目不是 `READY_FOR_DELIVERY`。
+
+## 53. V43 5554 项目创建输入竞态收口（2026-08-05）
+
+本节按系统调试流程“复现 → 定位 → 最小修复 → 回归”推进；未修改生产业务代码，未执行 Git 写操作。
+
+### 53.1 失败证据与根因
+
+- 一次当前脚本复跑中，后端健康、登录和清理均成功，但 `native_project_input_value=False`，随后项目名提交未生效，脚本在项目创建断言处退出 `1`。
+- 失败定位在 redroid WebView 输入焦点/IME 时序，不是 API、数据库或项目创建后端错误；该运行的 `native_https_request_count` 仅为 `7`，未产生项目创建后的完整请求链。
+
+### 53.2 最小修复与当前 GREEN
+
+- 项目名输入改为最多 4 次有界重试：点击输入框、等待焦点、移动到末尾并清空、输入 `v539native`、等待后通过 UI dump 确认；未确认时立即以明确输入错误退出。
+- 当前源码重建后重新运行 5554：`native_project_input_value=True`、`native_project_created=True`、`native_editor_page_visible=True`、`native_https_request_count=14`、`cleanup_ok=True`，app/reverse/远端证书/后端/代理/临时目录 7 项清理均为 True，exit `0`。
+- PowerShell AST、Markdownlint 341 文件、CodeGraph 194 files / 3,348 nodes / 8,288 edges 保持通过；独立审核新增 P0/P1/内部阻断项均为 `0`。
+
+### 53.3 阶段结论
+
+V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入外环 5；仍不能将 redroid 替代证据升级为实体设备/物理触控、可信 HTTPS/证书链、真实账号/素材、授权 NAS 阻塞取消、大文件/HTTP 202 队列性能、弱网或 P-03/P-04/P-08 真机性能 PASS，项目仍不是 `READY_FOR_DELIVERY`。
+
+## 54. V44 5554 受控媒体导入—导出闭环（2026-08-05）
+
+本节按 Agent workflow 的“RED → 最小实现 → GREEN → 独立复核 → 外部边界分级”推进；未修改生产业务代码，未执行 Git 写操作。
+
+### 54.1 RED 与最小实现
+
+- RED 契约验证要求脚本输出受控媒体生成、导入 `ready`、片段追加、导出 `done`、导出字节数和 ffprobe 时长；V43 脚本缺少这些标记，契约以退出码 `1` 失败。
+- 最小实现仅修改 `scripts/redroid-native-https-v539.ps1`：在随机临时目录用 ffmpeg 生成 2 秒 320×180 MP4；登录同一自签 HTTPS 代理，按项目名查询当前 UI 创建的项目，调用现有导入/素材状态/片段/导出 API；source 和 export 轮询分别限制 60 秒/90 秒，异常终态立即 fail-fast；导出文件再以字节数和 ffprobe 时长校验。
+- 同步修复一次复跑暴露的项目创建点击竞态：创建按钮每轮从 UI dump 读取 bounds，最多 4 轮点击/Enter 重试；该修复仍只属于验收 harness，不改变产品 UI 行为。
+
+### 54.2 5554 当前源码 GREEN 证据
+
+| 证据 | 结果 |
+|---|---|
+| RED 契约 | 旧脚本缺标记时退出 `1`；实现后 `native_media_contract=PASS` |
+| 当前 APK | 每次强制重建并安装；SHA-256 `188F323B784357E0238BD9CACDBA7F4D97CB5DB6B4D44604E88DD06D927EDACD` |
+| 受控素材 | `controlled_media_generated=True`；`controlled_media_bytes=199236` |
+| 原生 UI | `native_login_project_ready=True`、`native_project_input_value=True`、`native_project_created=True`、`native_editor_page_visible=True`；包名 `com.newdocketcut.app` |
+| 导入 | `native_host_import_http=202`；source `1`；`native_host_import_status=ready`；时长 `2` 秒 |
+| 片段 | `native_host_append_clip_count=1` |
+| 导出 | precheck `True`；HTTP `202`；export `1`；`native_host_export_status=done` |
+| 导出文件 | `controlled_export_bytes=241483`；`controlled_export_probe_duration_sec=2` |
+| HTTPS/清理 | 原生 API 请求 `14`；`cleanup_ok=True`；app 停止/清理、reverse、远端证书、后端、代理、临时目录 7 项均为 `True`；exit `0` |
+
+媒体导入/导出使用宿主 PowerShell 通过同一受控 HTTPS 会话调用 API，证据标签固定为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`；这不是原生相册/物理触控导入证据。正常运行后临时 `v539-native-https-*` 目录数量为 `0`。
+
+### 54.3 回归与阶段结论
+
+- PowerShell AST、媒体契约和 CodeGraph sync/status 通过；CodeGraph 当前 `194 files / 3,348 nodes / 8,288 edges`，index up to date。
+- 既有前端 43 files/884 tests、`tsc -b`、Vite build、Go 全量测试和 `go vet` 的最新通过证据仍有效；本切片未改生产 Go/React 代码。
+- V44 将 5554 受控替代证据推进到媒体闭环，但不能关闭 `P1-V539-IMPORT/PERF-1` 的真实 NAS 阻塞 `ReadFile`/`Stat` 取消、HTTP 202 大文件队列/性能、基线前源变更和异常生命周期；也不能关闭 `P1-V539-EXT-1` 的可信 HTTPS/证书链、实体 Android/鸿蒙/物理触控、真实账号/合规素材、弱网及 P-03/P-04/P-08 真机性能。当前阶段仍不是 `READY_FOR_DELIVERY`。
+
+## 55. V45 对抗性复核 P2 收口（2026-08-05）
+
+- 独立审核初次指出的文档索引漂移已修正：报告同步表改为 L-11 V5，V44 dispatch 范围明确包含 `scripts/redroid-native-media-v539.contract.ps1`。
+- harness 身份绑定已收紧：`v539native` 项目必须唯一；追加返回的片段必须存在匹配 `source_id`；导出轮询每次必须返回启动时的 `export_id`，否则立即失败。
+- 远端证书清理边界已收紧：`adb push` 成功即设置 `$certAdded=True`，后续 chmod 失败也会进入 finally 删除远端文件。
+- 重新从当前源码运行 5554 后，媒体生成 199236 bytes、source `ready`、片段 1、导出 241483 bytes/ffprobe 2 秒、`cleanup_ok=True`、7 项清理 True、临时目录 0，exit `0`；独立复核结论 P0/P1/阻断项均为 `0`。
+- ffmpeg/ffprobe 单进程无独立墙钟和单请求超时仍为非阻断 P2 健壮性增强，不影响当前阶段进入外环 5，也不构成完整交付证据。
+
+## 56. V46 5554 原生素材 UI 可见性增量（2026-08-05）
+
+本节按 Agent workflow 的“RED → 最小实现 → GREEN → 独立复核 → 外部边界分级”推进；未修改生产 Go/React 业务代码，未执行 Git 写操作。
+
+### 56.1 RED 与最小修复
+
+- RED：媒体契约新增 `native_media_ui_visible=` 要求后，旧 harness 按预期退出 `1`；首次实现按 `text="素材"` 精确匹配失败，当前 UI dump 显示实际标签为 `text="&#128193;素材"`，首个错误为 `native media tab was not found`。
+- 最小修复：source 达到 `ready` 后重新 dump 当前 WebView hierarchy，按 `text="[任意前缀]素材"` 与动态 bounds 定位 Tab，点击后最多 20 轮条件等待；只有 UI dump 出现本次临时源名 `v539-controlled.mp4` 才输出 `native_media_ui_visible=True`，否则 fail-fast。
+
+### 56.2 5554 当前源码 GREEN 证据
+
+| 证据 | 结果 |
+|---|---|
+| PowerShell AST/契约 | `PowerShell AST PASS`；`native_media_contract=PASS` |
+| 当前 APK | 每次从当前源码重建并安装；SHA-256 `188F323B784357E0238BD9CACDBA7F4D97CB5DB6B4D44604E88DD06D927EDACD` |
+| 原生链 | 登录、唯一项目 `v539native`、项目创建输入、编辑器均通过；包名 `com.newdocketcut.app` |
+| 媒体状态 | HTTP `202`；source `1` 最终 `ready`；`native_media_ui_visible=True`；UI 显示 `v539-controlled.mp4` |
+| 片段/导出 | 片段数 `1`；导出 HTTP `202`、export `1` 最终 `done`；`241483` bytes；ffprobe `2` 秒 |
+| 清理 | `cleanup_ok=True`；app 停止/清理、reverse、远端证书、后端、代理、临时目录 7 项全为 True；exit `0` |
+
+### 56.3 复核与边界
+
+- 首次固定文本匹配失败已保留为 RED 证据；修复后重新运行完整 harness，未放宽源名、终态或清理断言。
+- 独立审核已基于本节当前脚本与上述新鲜输出确认：P0/P1/阻断项均为 `0`；UI 层未绑定内部 `source_id`，列为低风险 P2，不影响进入外环 5。
+- 软件回归：`go test -tags test ./... -short -count=1 -timeout 300s` exit `0`；`go vet -tags test ./...` exit `0`；前端 `vitest` 43 files/884 tests exit `0`；`tsc -b --pretty false` exit `0`；Markdownlint 342 files/0 issue；CodeGraph `194 files / 3,348 nodes / 8,288 edges` up to date。
+- 该 UI 证据证明受控 redroid WebView 能看到宿主 API 导入的临时源，不证明原生相册选择、物理触控、实体 Android/鸿蒙、真实账号/合规素材、可信生产 HTTPS、授权 NAS 阻塞取消、HTTP 202 大文件性能、弱网或 P-03/P-04/P-08 真机性能。`P1-V539-IMPORT/PERF-1` 与 `P1-V539-EXT-1` 仍按 BLOCKED/未闭合处理，项目不是 `READY_FOR_DELIVERY`。
+
+## 57. V47 原生相册选择—上传链路与安全门禁（2026-08-05）
+
+本节按 Agent workflow 的“RED → 最小实现 → GREEN → 独立复核 → 外部边界分级”推进；未修改 Go/React 生产业务逻辑，未执行 Git 写操作。
+
+### 57.1 RED 与最小修复
+
+- RED：Capacitor 构建产物的 `capacitor.plugins.json` 为空，系统 Photo Picker 未注册 CameraPlugin；修复根因为依赖只存在 `web/`，根工程 CLI 无法发现插件。
+- RED：首轮相册选择只点第一张视频卡片，且后端候选仅按文件名形状绑定，存在旧媒体误报风险；现在对 ready 源文件与本轮生成的 880Hz gallery 夹具做完整 SHA-256 比对，误选会 fail-fast。
+- RED：固定 `18080/8443` 端口在上次超时残留进程后造成登录误判；最小修复改为每次分配两个临时本机端口，并把端口写入服务配置、Python 代理、ADB reverse 和 API base。
+- 安全门禁：Android 主 Manifest/network config 关闭明文流量，debug overlay 仅为 5554 受控自签证书保留 user CA；入口增加 `ro.hardware`、`ro.build.fingerprint`、`ro.build.flavor` 三项 redroid 身份断言，身份不匹配时拒绝 `pm clear`/远端清理。
+
+### 57.2 5554 当前源码 GREEN 证据
+
+| 证据 | 结果 |
+|---|---|
+| 契约/脚本 | `native_media_contract=PASS`；PowerShell AST `PASS`；`redroid_identity_verified=True`；动态端口 `2574/2575` |
+| 当前 APK | 每次从当前源码 `cap sync android` + Gradle debug 重建；SHA-256 `17FADB2BFCC370D3FF103BA0423E0810028365F97A3DC3905FACDD90FC39CB33` |
+| 原生相册 | `native_gallery_picker_visible=True`、`native_gallery_selected=True`、上传 HTTP `202` |
+| 相册源身份 | `native_gallery_source_status=ready`；`native_gallery_source_hash_match=True`；本轮 gallery 夹具 `198954` bytes |
+| 主机导入 | `native_host_import_status=ready`；源时长 `2` 秒 |
+| 原生素材 UI | `native_media_ui_visible=True`；显示 `v539-controlled.mp4`；top activity 回到 `MainActivity` |
+| 片段/导出 | 片段数 `1`；导出 HTTP `202`、状态 `done`；`controlled_export_bytes=241483`；ffprobe `2` 秒 |
+| 清理 | `cleanup_ok=True`；app stop/clear、gallery file、reverse、远端证书、后端、代理、临时目录 8 项全为 True；exit `0` |
+
+### 57.3 独立复核与阶段边界
+
+- 独立复核确认相册源哈希绑定、动态端口、redroid 身份门禁和构建产物 cleartext=false 均有当前证据；当前切片内部无新增 P0/P1，但 Photo Picker 首卡顺序、MIME/超时/错误提示、Android ignored 工程可复现性仍列 P2 或工程边界。
+- 当前阶段进入“外环 5 准备/下一切片计划”，不是阶段完成或 `READY_FOR_DELIVERY`。可信生产 HTTPS/证书链、实体 Android/鸿蒙与物理触控、授权 NAS 阻塞 `ReadFile`/`Stat` 取消、HTTP 202 大文件队列与性能、真实账号/合规素材、弱网及 P-03/P-04/P-08 真机原始数据仍为 BLOCKED。
+- `android/` 整目录仍被 `.gitignore` 忽略；本次 APK/安全 overlay 只证明当前工作区可重建，干净 checkout 的 `cap add/sync` 与 release CA 配置需下一切片补齐模板/静态门禁后再评估工程交付。
+
+## 58. V49 原生相册错误边界、路径兼容与 Android bootstrap（2026-08-05）
+
+本节按 Agent workflow 的“RED → 最小实现 → GREEN → 独立复核 → 外部边界分级”推进；未执行 Git 写操作。
+
+### 58.1 RED 与最小修复
+
+- RED：`pickVideoFromGallery` 将权限、fetch 失败和异常响应统一静默为 `null`，任意远程 `http` webPath 可继续 fetch，未设置超时或响应大小上限；`SourceBrowser` 对 `application/octet-stream` 直接被视频类型校验拒绝；`SourceLibrary` 仅按 `/` 分隔符取名；harness 依赖当前 shell cwd，且会覆盖并在 finally 删除已有 `tcp:443` reverse。
+- 最小修复：`native.ts` 保留用户取消静默语义（含 Capacitor `OS-PLUG-CAMR-0020` 取消码），仅对受信协议读取；loopback HTTP 兼容旧壳，远程 HTTP fail-closed；增加 30 秒 AbortController、Content-Length/Blob 双重 500MB 客户端上限和 `onError` 中文提示。`SourceBrowser` 将未知 MIME 归一化为 `video/mp4`；`SourceLibrary` 同时支持 `/` 与 `\`。harness 使用 `$PSScriptRoot` 定位仓库，发现已有 `tcp:443` reverse 时拒绝覆盖；新增 `bootstrap-android-v539.ps1` 与 main/debug 安全模板，clean checkout 可先 `cap add android` 再写入明确的 cleartext=false 配置，且会归一化既有 Manifest 属性避免重复或 true 残留。
+
+### 58.2 RED/GREEN 与当前证据
+
+| 证据 | 结果 |
+|---|---|
+| 原生 helper RED/GREEN | 新增远程 HTTP、超时、大小上限、Capacitor 取消码和错误回调回归；相关原生/SourceBrowser/SourceLibrary 86/86 通过 |
+| 软件回归 | `go test -tags test ./... -short -count=1 -timeout 300s` exit `0`；`go vet -tags test ./...` exit `0`；前端 43 files/892 tests、`tsc -b`、Vite build 全部通过 |
+| Android bootstrap | `android_bootstrap_security=PASS`、`android_bootstrap_sync=PASS`；主/release 仅 system CA，debug 可额外信任 user CA，Manifest 明确 `usesCleartextTraffic=false` |
+| 5554 harness | 当前源码重建运行 exit `0`；APK SHA-256 `1A9C1DC6030D4669DD60E7A3FDCF0B3D01E0030D3A5F868AACF73CDC406DE944`；动态端口 `53648/53649`；`redroid_identity_verified=True`；Photo Picker 选择、gallery SHA-256、源 `ready`、素材 UI、导出 `done` 均通过；`cleanup_ok=True` 且 8 项清理全 True |
+| 静态门禁 | PowerShell AST `PASS`；native media contract `PASS`；Markdownlint 342 files/0 issues；CodeGraph 196 files/3,358 nodes/8,301 edges，index up to date |
+
+客户端 500MB 是 Blob/File 内存安全上限，服务端既有单文件 2GB 上限仍保留；该双层契约与 v5.31 现行错误提示一致，不把客户端内存上传冒充 2GB 大文件验收。真实 NAS 大文件、HTTP 202 队列/取消与性能仍需外环证据。
+
+### 58.3 独立复核与阶段边界
+
+- 当前切片新增 P0/P1 为 `0`；未提供 `Content-Length` 时仍会先读取 Blob 再做 500MB 检查，保留为移动端内存峰值 P2；相册首卡顺序、动态端口极小竞态、真实 HTTPS 证书链、实体设备/物理触控、授权 NAS/账号/素材、弱网和 P-03/P-04/P-08 真机原始数据仍不由 redroid 替代证据关闭。
+- `bootstrap-android-v539.ps1` 解决 clean checkout 缺少 Android 生成目录的工程入口与安全模板问题，但 release Tailscale CA 仍需用户提供真实证书；该路径可进入外环 5 准备，不是 `READY_FOR_DELIVERY`。
+
+## 59. V50 5554 redroid 原生登录密码注入收口（2026-08-05）
+
+本节按 Agent workflow 的“RED → 最小修复 → GREEN → 独立复核 → 外部边界分级”推进；未执行 Git 写操作。
+
+### 59.1 RED 与最小修复
+
+- RED：5554 redroid 原生登录页面的用户名可由宿主侧 `adb shell input text` 注入，但 password input 会吞掉宿主侧 `input text`/keyevent 字节；UI 仍停留在登录页，受控代理记录 `POST /api/login -> 401`，密码长度为 `0`。此前固定坐标也无法作为可靠恢复手段。
+- 最小修复：harness 在折叠设置后通过 UI hierarchy 动态读取输入框 bounds；用户名输入后收起键盘并重新测量密码框；密码写入设备端随机临时文件，由设备侧脚本读取后执行 `input text`，使用 password Enter 提交；finally 逐项删除设备端密码文件和脚本，避免密码进入宿主进程参数；追加契约静态断言防回归。
+
+### 59.2 RED/GREEN 与当前证据
+
+| 证据 | 结果 |
+|---|---|
+| RED | 受控代理 `POST /api/login -> 401`，`login_body username_len=5 password_len=0`；脚本按预期非零退出 |
+| harness 静态 | PowerShell AST `PASS`；native media contract `PASS`（含设备侧密码注入与清理契约） |
+| V50 后软件回归 | Go 全量 `PASS`；`go vet` `PASS`；前端 43 files/892 tests `PASS`；`tsc -b` 与 Vite production build `PASS` |
+| 当前源码 APK | SHA-256 `1A9C1DC6030D4669DD60E7A3FDCF0B3D01E0030D3A5F868AACF73CDC406DE944`；5554 redroid 身份 `redroid / redroid_x86_64-userdebug` |
+| 原生登录与项目 | `native_password_input_via_device=True`；`native_login_project_ready=True`；受控 API 登录 `200`；唯一随机项目创建并进入编辑器 |
+| 原生相册—媒体—导出 | Photo Picker 选择、gallery 上传 `202`、gallery source `ready` 且 SHA-256 匹配；主机导入 `202`→`ready`；`native_media_ui_visible=True`；导出 `202`→`done`，文件 `241483` bytes，ffprobe 时长 `2` 秒 |
+| 运行资源清理 | 动态后端/代理端口 `5049/5050`；app、设备端密码文件、设备端脚本、gallery 文件、reverse、远端证书、后端、代理、临时目录共 10 项均 `True`；`cleanup_ok=True` |
+
+### 59.3 独立复核与阶段边界
+
+- V50 只修复验收 harness 的内部时序/输入阻断，不修改生产登录逻辑；独立 Agent 复核确认新增 P0/P1 为 `0`。动态登录正则依赖 Android UI XML 属性顺序，登记为非阻断 P2，后续可改为属性无序解析。
+- 当前可进入外环 5：真实可信 HTTPS/CA 与 release 签名、实体 Android/iOS/Harmony 设备及物理触控、授权 NAS/真实账号/合规素材、弱网和 P-03/P-04/P-08 真机性能仍是 BLOCKED；受控 redroid 不升级为 `READY_FOR_DELIVERY`。
+
+## 60. V51 5554 项目提交、媒体恢复与受控性能证据收口（2026-08-05）
+
+本节按 Agent workflow 的“RED → 最小实现 → GREEN → 独立复核 → 外部边界分级”推进；未修改 Go/React 生产业务逻辑，未执行 Git 写操作。
+
+### 60.1 RED 与最小修复
+
+- RED：项目按钮点击后 UI hierarchy 尚未刷新，旧逻辑再发送 Enter，代理记录两次 `POST /api/projects -> 201`，随后按项目名唯一性断言失败；修复改为以代理记录为提交事实，禁止重复 Enter，并统计本轮所有 HTTP 状态的请求 delta，要求严格为 `1`。
+- RED：P-03 首轮采样到 1.97 秒时 FFmpeg 返回 500；最小修复将 100 个采样点限制在 `duration_sec*0.75` 安全窗口，保留失败边界，不把末尾 EOF 误报为性能结果。
+- 对抗性复核后补齐：帧响应必须是 `image/*` 且 body 非空；临时证书同 hash 路径已存在时 fail-closed；gallery/证书 push 前登记远端路径，覆盖 partial push 清理；UI hierarchy 中 `EditText` 的 `text` 统一输出 `[REDACTED]`；项目列表在 POST 成功但 WebView 未刷新时只重载应用，不再次点击创建；相册插件卡在 `IONCAMRLoadingActivity` 时仅发送 Back 关闭插件并重新观察。
+
+### 60.2 RED/GREEN 与当前证据
+
+| 证据 | 结果 |
+|---|---|
+| 契约/静态 | `native_media_contract=PASS`；PowerShell AST `PASS`（8,863 tokens）；`git diff --check` exit `0` |
+| 当前 APK/设备 | 每次从当前源码重建；APK SHA-256 `1A9C1DC6030D4669DD60E7A3FDCF0B3D01E0030D3A5F868AACF73CDC406DE944`；`redroid / redroid_x86_64-userdebug`；动态端口 `49473/49474` |
+| 登录/项目 | 设备侧密码注入成功；受控登录 `200`；`native_project_create_request_count=1`；`native_project_ui_recovery=False`；项目 UI 与编辑器可见 |
+| 相册/导入/素材 UI | Photo Picker 可见并选中；上传 `202`；gallery source `ready` 且 SHA-256 匹配；主机导入 `202`→`ready`；`native_media_ui_visible=True`；`native_media_tab_recovery=False` |
+| P-03 受控替代观测 | fixture `2` 秒；`redroid_p03_frame_count=100`；p50 `130ms` / p95 `166ms` / p99 `173ms`；只代表 redroid + 本机受控后端，分位数采用脚本 nearest-rank，不与旧线性插值基线直接合并 |
+| P-08 受控替代观测 | `redroid_p08_fixture_duration_sec=2`；导出 `202`→`done`；`redroid_p08_export_elapsed_ms=748`；输出 480p、2 秒 fixture，不满足真实 1080p/1 分钟门禁 |
+| 清理/独立复核 | `cleanup_ok=True`，app/密码文件/密码脚本/gallery/reverse/证书/后端/代理/临时目录 10 项全 True；独立 Agent 复核 AST/契约/CodeGraph，新增 P0/P1 为 `0` |
+
+### 60.3 阶段判断与剩余边界
+
+- 内部 P0/P1 已清零，当前可进入“外环 5 准备”；`CONTROLLED_HTTPS_REDROID_SUBSTITUTE` 证据不等于完整交付或 `READY_FOR_DELIVERY`。
+- `P1-V539-IMPORT/PERF-1` 仍 BLOCKED：真实 Windows/SMB/NAS 阻塞 `ReadFile`/`Stat` 取消、大文件 HTTP 202 排队/延迟、基线完成前源变更、异常生命周期和真实素材性能尚未取得原始证据。
+- `P1-V539-EXT-1` 及 A–E 仍 BLOCKED：实体 Android/iOS/Harmony 与物理触控、可信 HTTPS/CA 与 release 签名、授权 NAS/弱网、真实账号/合规素材、P-03/P-04/P-08 真机数据。
+- 非阻断 P2 保留：P-03 safety-window 未覆盖 EOF、nearest-rank 与旧基线口径不同、极短素材时间量化、UI XML 属性顺序依赖、清理后远端存在性复验和 ffmpeg/ffprobe 独立墙钟超时。
+
+## 61. V52 5554 PWA/浏览器替代冒烟刷新（2026-08-05）
+
+本节按 Agent workflow 的“当前风险复现 → 最小验证动作 → GREEN → 外部边界分级”推进；未修改生产业务代码，未执行 Git 写操作。
+
+### 61.1 验证目标与动作
+
+- 当前 V51 已重建 APK，但浏览器替代证据需要与最新源码、最新 Web dist 和隔离后端同轮刷新；本轮不使用历史 APK、旧服务或旧页面输出。
+- 运行 `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554`，脚本拒绝非 `5554` 端口，重建当前 Web/APK，启动临时隔离服务，并通过 ADB 读取 WebView、Firefox 和 X Browser UI。
+- 运行时密码未提供，脚本不注入登录凭据；登录项保持 `browser_login_attempted=False`，避免把未执行写成 PASS。
+
+### 61.2 5554 当前源码 GREEN 证据
+
+| 证据 | 结果 |
+|---|---|
+| 服务与 ADB | `server_health_ready=True`；`redroid_config_isolated=True`；`adb_connect_exit=0`；`adb_state_ready=True`；宿主 TCP 探测 exit `0` |
+| 当前 APK | Web `npm run build` 成功；Capacitor/Gradle 当前源码重建成功；SHA-256 `1A9C1DC6030D4669DD60E7A3FDCF0B3D01E0030D3A5F868AACF73CDC406DE944`；`apk_install_exit=0` |
+| 原生 WebView | `app_start_exit=0`；`app_webview_ui_ready=True`；当前 WebView `com.android.webview 125.0.6422.113`；top activity 为 `com.newdocketcut.app/.MainActivity` |
+| Firefox PWA | 启动/导航 exit `0`；地址栏可见；`page_ready=True`，页面文本可见 |
+| X Browser PWA | 启动/导航 exit `0`；地址栏可见；`page_ready=True`，页面文本可见 |
+| 清理 | `browser_login_attempted=False`（未提供密码）；`redroid_password_cleanup_ok=True`；`redroid_cleanup_ok=True`；脚本 exit `0` |
+
+### 61.3 阶段判断与剩余边界
+
+- 当前可将 PWA/Android 容器浏览器替代证据刷新为 `CONTROLLED_PWA_REDROID_SUBSTITUTE`，并进入外环 5 的真实资源准备；内部未发现新增 P0/P1。
+- 该证据不等于实体手机 PWA 安装/升级/离线恢复，不等于实体 Android/Harmony 物理触控，也不证明可信生产 HTTPS、真实账号登录、NAS/SMB/弱网、合规素材和 P-03/P-04/P-08 真机性能。
+- 仍未达到 `READY_FOR_DELIVERY`；下一阶段需取得 A–E 的现场原始截图、日志、设备/浏览器版本、证书链、素材指纹和性能原始数据，或由用户明确接受替代证据边界。
+
+## 62. V53 5554 现实规格性能档案（2026-08-05）
+
+本节按 Agent workflow 的“RED → 最小实现 → GREEN → 独立复核 → 外部边界分级”推进；只修改验收 harness 与契约，不修改 Go/React 生产业务代码，未执行 Git 写操作。
+
+### 62.1 RED 与最小实现
+
+- RED：V51/V52 只有 2 秒、320×180 夹具，不能在当前 redroid 上观察 1080p/1 分钟导入与导出链路；原契约也没有阻止性能档案缺失或误把短档数据当作现实规格。
+- 最小实现：`scripts/redroid-native-https-v539.ps1` 新增 `-RealisticPerformance` 开关；现实档案生成 1920×1080、30fps、60 秒夹具，导出请求使用 `1080p`，默认短档保持 2 秒/320×180/480p；契约脚本新增参数、profile、fixture 尺寸、导出分辨率和 ffprobe 元数据输出断言。
+
+### 62.2 RED/GREEN 与 5554 当前源码证据
+
+| 档案 | 结果 |
+|---|---|
+| 契约/语法 | `native_media_contract=PASS`；PowerShell AST `0` 错误；默认参数和现实参数均能解析 |
+| 默认短档回归（最近一次完整 GREEN） | 2 秒、320×180、`redroid_p03_profile=short`；P-03 p50/p95/p99=`124/152/158ms`；P-08 `480p`、`694ms`、ffprobe `2s`；cleanup 10 项全 True |
+| 现实性能档案（最近一次完整 GREEN） | `redroid_p03_profile=realistic`；60 秒、1920×1080、43,456,601 bytes；导入 HTTP `202`→`ready`，源时长 `60s`，原生素材 UI 可见 |
+| P-03 受控替代（最近一次完整 GREEN） | 100 次中线帧请求；p50/p95/p99=`165/206/215ms`；采样窗口为源时长 75%，分位数采用 nearest-rank，只代表 redroid + 本机受控后端 |
+| P-08 受控替代（最近一次完整 GREEN） | `redroid_p08_resolution=1080p`；导出 HTTP `202`→`done`；耗时 `19,746ms`；输出 `8,167,774` bytes；ffprobe `60s` |
+| 元数据自证（V54 静态/局部回归） | fixture 与导出均输出 ffprobe 编码、宽高、帧率、时长；契约 `PASS`、PowerShell AST `0` 错误；5554 后续回归在导入 `ready` 后变为 offline，未取得新的完整闭环 |
+| 清理/身份（最近一次完整 GREEN） | `redroid_identity_verified=True`；app、密码文件/脚本、gallery、reverse、证书、后端、代理、临时目录 10 项全 True；脚本 exit `0` |
+
+### 62.3 阶段判断与剩余边界
+
+- 当前可把 P-03/P-08 的“现实规格替代档案”作为外环 5 的准备证据；它比短 fixture 更接近需求，但仍不是实体设备、真实 GPU/CPU、真实 4K/H.264 素材或生产 NAS 性能 PASS。
+- V54 追加回归不是代码 GREEN：`redroid_p03_fixture_probe_*` 已成功输出，主导入达到 `ready` 后 `adb` 对 5554 返回 `offline`，后续 `uiautomator dump` 失败且 app/文件/reverse/证书等 7 项设备清理返回 1；需恢复该 redroid 实例后重新取得完整清理证据。
+- `P1-V539-IMPORT/PERF-1` 仍未闭合：SMB 当前仅有 2,122,580 bytes 小文件正常导入（HTTP `202`、16ms、`ready`），普通 Windows/SMB 单次 `ReadFile`/`Stat` 取消、大文件队列延迟、源变更和异常生命周期仍缺现场原始数据。
+- `P1-V539-EXT-1` 及 A–E 外部矩阵继续保持 BLOCKED；项目仍不是 `READY_FOR_DELIVERY`。
+
+## 63. V55 5554 网络阻断诊断与 harness P2 收口（2026-08-05）
+
+本节继续按“复现 → 定位 → 最小修复 → 静态回归 → 外部边界分级”推进；未修改 Go/React 生产业务代码，未执行 Git 写操作。
+
+### 63.1 复现与定位
+
+- 当前 `adb devices -l` 将 `192.168.192.159:5554` 与 `:5556` 标为 `offline`；`adb connect 192.168.192.159:5554` 在 10 秒握手后返回失败，`get-state` 返回 `device offline`。
+- 重新运行当前 harness 会在首个身份 `getprop` 前置检查 fail-fast（exit `1`），未进入构建、安装或业务链路；finally 输出 `cleanup_ok=True` 且 10 项清理状态均为 `True`。
+- ZeroTier 接口本身为 `Up/Connected`；Windows 在该网卡上的目标系统邻居缓存为 `Incomplete`、链路地址为全零，对 `192.168.192.159` 的 Ping 3/3 丢失，说明首因在 redroid 所在外部网络/节点，不是本轮脚本或业务代码。当前会话无权读取 `zerotier-cli` 的 `authtoken.secret`，因此不把邻居缓存状态升级解释为 ZeroTier peer membership；尝试重启本机 ZeroTier 服务因权限不足未执行。
+
+### 63.2 P2 最小修复与静态 GREEN
+
+- fixture ffprobe 现在 fail-closed 要求 `codec_name=h264`；导出 ffprobe 同时要求 `codec_name=h264` 与 profile 高度：短档 `480`、现实档 `1080`。
+- `native_media_contract=PASS`；PowerShell AST 错误数 `0`；该修复尚未在 offline 设备上取得运行时导出日志，不能替代设备 GREEN。
+
+### 63.3 当前阶段与恢复条件
+
+- 内部 harness P0/P1 仍为 `0`，新增 P2 已收口；5554 环境阻断保持 `BLOCKED_RUNTIME`。
+- 恢复 ZeroTier 对等节点或提供可用的 `192.168.192.159:5554` ADB 服务后，必须重新运行短档与 `-RealisticPerformance`，并取得 UI dump、导出 ffprobe、10 项清理全 True 的新鲜完整日志，才可继续外部验收准备。
+
+## 64. V56 5554 外部节点预检复核（2026-08-05）
+
+- 重新执行 `adb devices -l`、`adb -s 192.168.192.159:5554 get-state`、Ping 与邻居缓存检查，结果为 5554 `offline`、5556 当前 `device not found`（历史曾为 `offline`）、5554 `get-state` exit `1`、Ping 失败、ZeroTier 网卡目标系统邻居 `Incomplete` 且链路地址全零。
+- 重新执行 `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554`，在首个 `adb shell getprop ro.hardware` 身份检查处 fail-fast，exit `1`；未进入构建、安装或业务链路，finally 报告 `cleanup_ok=True` 且 10 项清理均为 `True`，因未取得设备资源仅表示空清理成功，不算运行时 GREEN。
+- 该轮未产生新的设备运行时 GREEN；项目代码、契约和静态回归状态不变，阶段继续保持 `BLOCKED_RUNTIME`。恢复节点后按 V55 恢复条件重跑短档、现实档、UI dump、导出元数据与 10 项清理。
+
+## 65. V57 5554 redroid 恢复后的当前源码完整复核（2026-08-05）
+
+### 65.1 RED→最小修复→GREEN
+
+- RED 根因已定位并按最小范围修复：旧证书主题导致 Android subject-hash 冲突；shell adbd 非 root 无法写入临时证书；中文 XML 在子 PowerShell 中发生编码污染；固定登录按钮会误点 Settings；UTF-8 BOM 使 Android 密码输入得到空 payload。harness 现使用唯一证书主题、`adb root` 门禁、无 BOM UTF-8、动态登录表单定位（下半区 Button）和设备侧临时密码文件/脚本重试，并在 finally 删除敏感临时文件。
+- 契约 `native_media_contract=PASS`；两个 PowerShell 文件 AST `parse_errors=0`；本轮脚本 diff `--check` 通过。未修改 Go/React 生产业务代码。
+
+### 65.2 5554 当前源码新鲜证据
+
+| 证据 | 短档 | 现实规格档 |
+|---|---:|---:|
+| 设备身份 | `redroid` / `redroid_x86_64-userdebug`，ADB root | 同左 |
+| 当前 APK SHA-256 | `1A9C1DC6030D4669DD60E7A3FDCF0B3D01E0030D3A5F868AACF73CDC406DE944` | 同左 |
+| 媒体夹具 | 2 秒、320×180、H.264 | 60 秒、1920×1080、30fps、H.264 |
+| 登录/项目/媒体链路 | 登录、项目、相册、导入 `ready`、素材 UI、导出 `done` | 同左，上传 HTTP `202` 且源 hash 匹配 |
+| P-03 100 次帧 p50/p95/p99 | `148/207/219ms` | `163/236/259ms` |
+| P-08 导出 | 480p 完成，ffprobe 通过 | 1080p `19,972ms`，ffprobe `h264/1920×1080/30fps/60s` |
+| 导出文件 | 480p 非空 | `8,167,774` bytes |
+| 清理 | `cleanup_ok=True`，10/10 True | `cleanup_ok=True`，10/10 True |
+
+两次进程退出码均为 `0`，stderr 为空；现实档输出的证据等级为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`。密码仅通过设备侧临时文件注入，报告不记录密码内容。
+
+### 65.3 独立审核结论与剩余阻断
+
+- 本轮未发现新增 P0/P1；此前的运行时阻断 `BLOCKED_RUNTIME` 已清除，5554 可进入下一阶段的外环准备。
+- 仍不能标记 `READY_FOR_DELIVERY`：真实可信 HTTPS/证书链、实体 Android/鸿蒙与物理触控、授权 NAS/SMB 大文件阻塞读取与取消、真实账号和合规素材、弱网、P-03/P-04/P-08 真机原始数据、干净 checkout 复现仍需现场证据。
+- 后续工作应把上述外部门禁分别记录为 `BLOCKED` 或现场 `PASS`，不得用 redroid、宿主 API、历史日志或替代性能数据覆盖它们。

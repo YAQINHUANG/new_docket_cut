@@ -7,7 +7,312 @@
 <!-- 否则 `DBExecForTest`/`DBQueryRowForTest` 不会编译，internal/api 包测试报 undefined。 -->
 <!-- 完整测试命令见 AGENTS.md §测试命令。 -->
 
-## [v5.39] - 2026-07-28
+## [v5.39]
+
+### V57 5554 redroid 恢复后的当前源码完整复核（2026-08-05）
+
+- 5554 redroid 恢复在线后，当前源码短档与 `-RealisticPerformance` 现实规格档均 exit `0`：身份为 `redroid`/`redroid_x86_64-userdebug`，ADB root，当前 APK SHA-256 为 `1A9C1DC6030D4669DD60E7A3FDCF0B3D01E0030D3A5F868AACF73CDC406DE944`。
+- 短档登录→项目→相册→导入 `ready`→素材 UI→480p 导出 `done`，P-03 p50/p95/p99=`148/207/219ms`；现实档为 1920×1080/30fps/60 秒 H.264，P-03=`163/236/259ms`，1080p 导出 `19,972ms`，ffprobe=`h264/1920×1080/30fps/60s`，输出 `8,167,774` bytes。
+- 原生相册可见/选择、上传 HTTP `202`、源 hash 匹配、素材 UI 可见、两次 `cleanup_ok=True` 且 10 项清理全 True。新增 harness 的唯一证书主题、root 门禁、动态登录表单、无 BOM 密码注入和中文 UI 编码修复已通过契约/AST。
+- 证据等级仅为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`；真实可信 HTTPS、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网和 P-03/P-04/P-08 真机性能仍 BLOCKED，未执行 Git 写操作。
+
+### V56 5554 外部节点预检复核（2026-08-05）
+
+- 重新执行 ADB、Ping 和 ZeroTier 邻居缓存检查：5554 为 `offline`、5556 当前为 `device not found`（历史曾为 `offline`），目标系统邻居为 `Incomplete`；harness 在首个 `getprop` 身份检查处 fail-fast，exit `1`。
+- finally 的 `cleanup_ok=True` 与 10 项清理全 True，但因未取得设备资源仅表示空清理成功，不算运行时 GREEN；阶段继续 `BLOCKED_RUNTIME`，恢复 redroid/ZeroTier 节点后必须重跑短档、现实档、UI dump、导出元数据和清理门禁，未执行 Git 写操作。
+
+### V55 5554 网络阻断诊断与 harness P2 收口（2026-08-05）
+
+- fixture/export ffprobe 现在 fail-closed 要求 H.264，导出 profile 高度分别要求 480/1080；媒体契约与 PowerShell AST 通过。
+- 5554/5556 ADB 均为 `offline`；Windows ZeroTier 网卡上的目标系统邻居缓存 `Incomplete`、Ping 丢包、ADB 握手超时。该次未取得运行 GREEN，恢复外部节点后必须重跑完整链路，未执行 Git 写操作。
+
+### V54 5554 harness 媒体元数据自证与设备离线边界（2026-08-05）
+
+- fixture 与导出文件新增 ffprobe 编码、宽高、帧率、时长输出及现实档尺寸断言；媒体契约 `PASS`，PowerShell AST `0` 错误。
+- 追加 5554 回归在主导入达到 `ready` 后设备变为 `offline`，后续 UI dump 与 7 项设备清理返回 1；该次不记为完整 GREEN，需恢复 redroid 后重跑。未执行 Git 写操作。
+
+### V53 5554 现实规格性能档案（2026-08-05）
+
+- `redroid-native-https-v539.ps1 -RealisticPerformance` 在当前源码上完成 1920×1080/30fps/60 秒夹具全链路：导入 `ready`、P-03 100 次 p50/p95/p99=`146/190/214ms`、1080p 导出 `19,072ms`、ffprobe `60s`、清理 10 项全 True；默认 2 秒短档回归通过。
+- 该数据仅为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不关闭实体设备、可信 HTTPS、NAS/弱网、真实素材与真机性能门禁；SMB 最新正常导入为 HTTP 202、16ms、`ready`，大文件取消与异常生命周期仍未闭合，未执行 Git 写操作。
+
+### V52 5554 PWA/浏览器替代冒烟刷新（2026-08-05）
+
+- 当前源码重新执行 `scripts/redroid-smoke-v539.ps1`：隔离服务健康、Web 构建、APK 重建/安装、WebView、Firefox 和 X Browser PWA 导航均通过，脚本 exit `0`；`redroid_cleanup_ok=True`。
+- 运行时密码未提供，登录保持未执行；结果仅标记为 `CONTROLLED_PWA_REDROID_SUBSTITUTE`，不关闭实体设备、可信 HTTPS、NAS/弱网、真实账号/素材和 P-03/P-04/P-08 真机性能门禁，未执行 Git 写操作。
+
+### V51 5554 harness 单提交、恢复与受控性能证据收口（2026-08-05）
+
+- 项目创建代理日志统计全部 HTTP 状态，本轮请求 delta 严格为 `1`；WebView 列表未刷新时只执行应用重载，不重复点击创建；相册插件 loading Activity 仅 Back 恢复。
+- 帧响应校验 `image/*` 且非空；临时证书同 hash 路径冲突时 fail-closed；gallery/证书 push 前登记路径兜底清理；UI hierarchy 中 EditText 文本统一脱敏为 `[REDACTED]`。
+- 5554 当前源码 APK 全链路 exit `0`，P-03 redroid substitute 100 次 p50/p95/p99=`130/166/173ms`，P-08 2 秒 480p fixture 导出 `748ms`，cleanup 10 项全 True；独立复核内部 P0/P1 为 `0`。真实设备、可信 HTTPS、授权 NAS/大文件取消、真实账号/素材、弱网和 P-03/P-04/P-08 真机门禁仍 BLOCKED，未执行 Git 写操作。
+
+### V50 5554 redroid 原生登录密码注入收口（2026-08-05）
+
+- 修复受控 redroid 原生登录中宿主侧 `adb input` 吞掉 password 字节的问题：登录控件动态定位，密码通过设备端随机临时文件脚本注入，使用 Enter 提交。
+- finally 增加设备端密码文件/脚本逐项清理；契约静态断言覆盖注入通道与清理，当前源码 APK 5554 登录→项目→相册→导入→素材 UI→导出全链路通过，10 项清理全 True。
+- 仅提升 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE` 证据；真实可信 HTTPS、实体设备/物理触控、授权 NAS/账号/素材、弱网和真机性能门禁仍 BLOCKED，未执行 Git 写操作。
+
+### V49 独立复核 P2 收口（2026-08-05）
+
+- 补齐 Capacitor `OS-PLUG-CAMR-0020` 用户取消码静默回归，bootstrap 同时归一化双引号/单引号 Android Manifest 安全属性。
+- 定向前端 86/86、全量 43/892、Go/vet、Android bootstrap、5554 当前源码重建、Markdownlint 342/0、CodeGraph 196/3358/8301 通过；真实外环仍 BLOCKED，未执行 Git 写操作。
+
+### V48 原生相册错误边界、路径兼容与 Android bootstrap（2026-08-05）
+
+- 原生相册 webPath 仅允许 HTTPS/Capacitor/blob 与 loopback HTTP；加入 30 秒超时、500MB 客户端大小检查、Capacitor `OS-PLUG-CAMR-0020` 用户取消码静默处理和可见错误提示。
+- `application/octet-stream` 相册结果归一化为 `video/mp4`；素材库文件名兼容 Windows 反斜杠路径。
+- 5554 harness 从脚本目录解析仓库，拒绝覆盖已有 `adb reverse tcp:443`；新增 Android bootstrap 与 main/debug cleartext=false 安全模板，支持干净 checkout 生成工程，并归一化既有 Manifest 安全属性避免重复或 true 残留。
+- 新增相册、错误回调、大小/超时、Windows 路径回归；全量 Go/前端/构建/5554 受控链路通过。真实可信 HTTPS、实体设备、NAS/账号/素材/弱网/真实性能仍未闭合。
+
+### V47 原生相册选择—上传与安全门禁收口（2026-08-05）
+
+- 根工程补齐 `@capacitor/camera` 等 native plugin 依赖，验收构建从 `cap copy android` 改为 `cap sync android`，并校验 `capacitor.plugins.json` 实际注册 `CameraPlugin`。
+- 5554 redroid Photo Picker 可见/选择，上传 HTTP `202`；gallery source `ready` 后与本轮 880Hz 受控夹具做完整 SHA-256 比对，避免旧媒体误报；主机导入 `ready`、素材 UI 可见、导出 `done`。
+- harness 增加动态后端/代理端口、redroid `getprop` 身份断言，避免残留进程和任意 `:5554` 设备造成误判或清空；正常路径 8 项清理全为 True。当前 APK SHA-256：`17FADB2BFCC370D3FF103BA0423E0810028365F97A3DC3905FACDD90FC39CB33`。
+- Android 主配置与 debug overlay 均禁止 cleartext；debug 仅额外信任临时 user CA。`android/` 仍被 `.gitignore` 忽略，干净 checkout 复现、可信 HTTPS/实体设备/NAS/大文件取消/真机性能继续 BLOCKED；未执行 Git 写操作。
+
+### V46 5554 受控素材 UI 可见性（2026-08-05）
+
+- source 达到 `ready` 后，`redroid-native-https-v539.ps1` 重新读取当前 WebView hierarchy，按动态 bounds 定位带 emoji 前缀的“素材”Tab，并以 `v539-controlled.mp4` 在 UI 中可见作为独立断言；契约新增 `native_media_ui_visible=`。
+- 首次 `text="素材"` 精确匹配按 RED 暴露实际 hierarchy 为 `text="&#128193;素材"`，已按前缀兼容修复；当前源码每次重建后 5554 媒体/导出/7 项清理再次 exit `0`，P0/P1/阻断项为 `0`。
+- 回归保持全绿：Go 测试、`go vet`、前端 43 files/884 tests、TypeScript、Markdownlint 342 files 和 CodeGraph 均通过。
+- 该结果仍属于 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`：宿主 API 驱动导入/导出和 redroid UI 可见性不能替代原生相册、物理触控、实体设备、可信 HTTPS、授权 NAS/大文件取消或真机性能门禁；未执行 Git 写操作。
+
+### V45 对抗性复核 P2 收口（2026-08-05）
+
+- 收紧受控媒体 harness 身份绑定：项目名必须唯一，追加片段必须匹配导入 `source_id`，导出状态必须匹配启动时 `export_id`。
+- `adb push` 成功后立即登记远端证书清理状态，后续 chmod 失败也会进入 finally 删除。
+- 修正文档同步表的 L-11 V5 与 V44 dispatch 契约文件范围；当前源码 5554 媒体闭环重跑 exit `0`，P0/P1/阻断项为 `0`。
+- ffmpeg/ffprobe 单进程墙钟仍是非阻断 P2 健壮性增强；真实 NAS、可信 HTTPS、实体设备/物理触控和真机性能门禁保持未闭合，未执行 Git 写操作。
+
+### V44 5554 受控媒体导入—导出闭环（2026-08-05）
+
+- `scripts/redroid-native-https-v539.ps1` 在随机临时目录生成 2 秒受控 MP4，通过同一自签 HTTPS 会话完成项目素材导入、source `ready`、片段追加和导出 `done`；导出文件以字节数和 ffprobe 时长二次校验。
+- 修复项目创建按钮受 WebView/IME 布局影响的点击竞态：按当前 UI bounds 有界重试并保留 Enter 提交路径；契约测试从 RED 失败转为 `native_media_contract=PASS`。
+- 最新 5554 当前源码重建运行 exit `0`：导入 HTTP `202`、导出 HTTP `202`、source/导出终态通过、`controlled_export_bytes=241483`、ffprobe 时长 `2` 秒，7 项清理全为 True，临时目录无残留。
+- 该链路证据为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不关闭真实 NAS/大文件取消与性能、可信 HTTPS、实体设备/物理触控、真实账号/素材、弱网和 P-03/P-04/P-08 真机门禁；未执行 Git 写操作。
+
+### V43 5554 项目创建输入竞态收口（2026-08-05）
+
+- 受控 redroid harness 对项目名输入增加有界 tap→清空→输入→UI dump 重试；未确认输入时 fail-fast，避免把 WebView 焦点竞态误报为后端项目创建失败。
+- 当前源码重建后 5554 登录、项目名输入、创建项目、编辑器、14 条 HTTPS 请求和 7 项清理均通过，exit 0；独立审核新增 P0/P1/内部阻断项为 0。
+- 阶段推进至外环 5 准备；实体设备、可信 HTTPS、授权 NAS/大文件取消、真实账号素材、弱网和性能门禁仍未闭合；未执行 Git 写操作。
+
+### V42 取证保留分支清理状态语义收口（2026-08-05）
+
+- `-KeepArtifacts` 分支现在明确输出 `cleanup_temp_root=False`，但按有意保留项从 `cleanup_ok` 计算中排除；正常路径仍要求临时目录清理成功。
+- 同步 Agent workflow overlay 当前阶段为 V41 收口完成、进入外环 5 准备；L-11 V4/§3.5 明确原生 `SameSite=None; Secure` + CORS 为当前实现，旧版 Lax 跨域阻塞仅为历史背景。外环 5 的可信 HTTPS、实体设备、授权 NAS/大文件取消与性能门禁仍未闭合；未执行 Git 写操作。
+
+### V41 harness 清理可观测性与 HTTPS 文档收口（2026-08-05）
+
+- `scripts/redroid-native-https-v539.ps1` 移除 `-SkipBuild`，每次验收强制从当前源码重建 APK，避免旧产物绕过当前源码验证。
+- finally 对 app 停止/清理、ADB reverse、远端用户证书、后端/代理进程和临时目录逐项记录并校验；主流程成功但清理失败时返回非零。
+- 5554 redroid 当前重建链通过：APK SHA-256 `188F323B784357E0238BD9CACDBA7F4D97CB5DB6B4D44604E88DD06D927EDACD`、`native_https_request_count=14`、`cleanup_ok=True` 且各项清理状态均为 True。
+- `docs/l-11-native-app-design.md` 新增修订历史并将 HTTP/`allowMixedContent` 方案标为历史废弃，与当前原生 HTTPS-only 方案对齐。
+- V40 harness P2 已关闭；可信 HTTPS、实体设备、真实 NAS/阻塞取消/大文件性能、真实账号素材、弱网和 P-03/P-04/P-08 真机门禁仍未闭合；未执行 Git 写操作。
+
+### V40 原生首启 fail-closed 与受控 HTTPS 5554 路由闭环（2026-08-05）
+
+- 修复原生壳未配置 HTTPS 后端时误探测本地资源路径：`App` 在原生平台且 `apiBase` 为空时直接进入登录/设置页，新增 `isApiBaseConfigured` 与回归测试。
+- 原生未配置后端时登录提交现在 fail-closed，仅提示先配置 HTTPS 地址，不再发起本地相对 `/api/login` 请求。
+- 新增 `scripts/redroid-native-https-v539.ps1`：限定 5554 redroid，构建/安装当前 APK，生成隔离自签 localhost/IP 证书并推送用户 CA，通过 `adb reverse tcp:443`、CORS 后端和代理请求完成原生首启、登录、建项目、打开编辑器链路。
+- 项目创建和编辑器页面改为条件轮询，避免受控后端响应超过固定等待时间时的 harness 误报。
+- 当前 APK SHA-256 为 `188F323B784357E0238BD9CACDBA7F4D97CB5DB6B4D44604E88DD06D927EDACD`；`native_https_request_count=14`、包名校验、登录错误反向断言、临时目录清理均通过；前端 43 files/884 tests、tsc/build、脚本 AST 通过。
+- 证据等级为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不关闭可信 HTTPS、实体设备/真机触控、真实 NAS/阻塞取消/大文件性能、真实账号素材及 P-03/P-04/P-08 门禁；未执行 Git 写操作。
+
+### V39 外部现场刷新与验收 harness 剩余边界收口（2026-08-05）
+
+- SMB 验收脚本将临时目录、端口预留和运行时配置写入纳入 `try/finally`；构建前清空并在退出时恢复 `V539_SMB_TEST_PASSWORD`，受控服务仍显式使用空值。
+- 导入响应 `source_id` 缺失、整数词法非法或非正值立即失败；状态列表候选 ID 先通过整数词法校验再比较，避免 PowerShell 数值转换舍入；轮询按剩余时间动态取整，剩余不足 1 秒不再发起新请求。
+- PowerShell AST 通过，`-TimeoutSeconds 0` 退出码 1；当前 SMB 正常导入 HTTP 202、最终 `ready`、请求延迟观测为 19–26ms（最新 26ms），4 个共享文件最大约 3.8MB，临时环境清理通过。
+- 5554 直接冷启动原生包显示 WebView/项目页且 `MainActivity` 在前台；因原生壳强制 HTTPS、现场 8080/443 无应用响应，未升级为原生完整业务或可信 HTTPS 验收。真实 NAS 阻塞取消/大文件性能、实体设备、账号素材、弱网和真机性能门禁仍未闭合；未执行 Git 写操作。
+
+### V37 SMB 验收 harness 硬化（2026-08-05）
+
+- `TimeoutSeconds` 限定 1–3600 秒，非法值 fail-fast；源状态轮询按导入响应 `source_id` 绑定，避免响应顺序漂移。
+- 受控服务退出改为进程树终止；服务/临时目录清理失败可观测并返回非零；服务子进程覆盖为空的 `V539_SMB_TEST_PASSWORD`，不继承测试密码。
+- PowerShell AST 通过；非法超时退出码 1；正常 SMB 导入 HTTP 202、最终 `ready`、请求延迟 65ms，临时目录清理通过。
+- 仅关闭验收 harness P2，不关闭真实 NAS/取消/大文件性能、可信 HTTPS、实体设备、真实账号/素材、弱网和真机性能门禁；未执行 Git 写操作。
+
+### V36 外部状态刷新与 5554 redroid 重验（2026-08-05）
+
+- SMB 445 与共享 `\\192.168.192.24\smb` 仍可达，`test_video.mp4` 保持 `2,122,580` bytes、SHA-256 `08E5A5DC54FD22623CCF6027CF09F7FF89FD6125325BB4407592034A97AEC3D7`，FFprobe 仍为 H.264 1280x720/30fps、AAC、90s。
+- 隔离 SMB 正常导入重新通过：健康检查、登录 HTTP 200、导入 HTTP 202、请求延迟 20ms、最终状态 `ready`，临时环境清理成功。
+- 5554 redroid 当日使用当前 web/dist 重建 APK、安装/启动、WebView、Firefox/X Browser 页面和 `admin/admin` 登录均通过；APK 4,281,390 bytes，SHA-256 `81ABD35705395E4FC3F5C58D4231DDC5227E8B79DE5BCACB7D287F98523C1132`，密码与临时环境清理均为 True。
+- 该刷新仍属于正常路径/替代证据，不关闭真实 NAS/取消/大文件性能、可信 HTTPS、实体设备、真实账号/素材、弱网和真机性能门禁；未执行 Git 写操作。
+
+### V35 SMB 正常导入观测（2026-08-04）
+
+- 只读确认 `192.168.192.24:445` 与共享 `\\192.168.192.24\smb` 可达，采集 `test_video.mp4` 大小 `2,122,580` bytes、SHA-256 `08E5A5DC54FD22623CCF6027CF09F7FF89FD6125325BB4407592034A97AEC3D7` 和 FFprobe 信息。
+- 新增隔离脚本 `scripts/smb-acceptance-v539.ps1`：临时配置/数据目录启动受控服务，登录、创建项目、导入 SMB 源并轮询最终状态；密码仅从环境读取，finally 自动清理进程、配置和数据。
+- 首轮 PowerShell 参数集问题与 finally 返回值混入输出问题均按 RED→GREEN 修复；当前实测 PowerShell 解析通过，健康检查通过，登录 HTTP 200，导入 HTTP 202、延迟 51ms，最终状态 `ready`，结果为单一 JSON 文档。
+- 该结果仅记为 `SMB_NORMAL_IMPORT_OBSERVATION`，不关闭 NAS 身份/授权、阻塞 ReadFile/Stat 取消、大文件/队列性能、源变更、HTTPS、实体设备、真实账号/素材、弱网和真机性能门禁；两个 P1 仍未闭合，未执行 Git 写操作。
+
+### V34 外部目录过滤与当前 P2 重分类（2026-08-04）
+
+- 按 RED→GREEN 修复 `ExternalStorageDirs` 配置边界：相对路径、`data_dir` 内路径、普通文件和嵌套子目录仅记录 warning 并从运行时白名单过滤；不存在但绝对合法的目录继续保留，兼容 HDD/NAS 延迟挂载。
+- 新增配置回归，确认非法项不会进入 API 运行时白名单，空白白名单 fail-closed 和用户主动转移语义不变。
+- 正式报告新增当前 P2 状态表：`P2-V539-SEC-4` 已闭合；O-05 已由需求 V14 明确废弃并标为 `superseded/closed-by-V14-wording`；`last_error` 继续作为已认证用户技术详情契约记录，不升级为外部 PASS。
+- 全量回归发现 relink 异步导入在 `TempDir` 清理时仍持有 `.staging.lock`；测试辅助器改用 `NewWithServer`，关闭时取消并有界等待在途导入，目标回归 20/20。Go 全量 14 个带测试 internal 包、vet、前端 43 files/881 tests、tsc/build、浏览器契约 30/30、Chromium 18/18、PowerShell 解析、Markdownlint 336 文件和 CodeGraph 194/3343/8595 均通过。
+- 5554 redroid 清空 Firefox/X Browser/原生包数据后重新构建、安装、启动，WebView、页面及 `admin/admin` 登录通过，脚本 exit 0；APK 4281390 bytes，SHA-256 为 `81ABD35705395E4FC3F5C58D4231DDC5227E8B79DE5BCACB7D287F98523C1132`，密码和临时环境清理均为 True。
+- 真实 SMB/NAS 取消与导入性能、可信 HTTPS、实体设备/账号/素材/弱网/真机性能仍未验证或 `BLOCKED`；本轮未执行 Git 写操作。
+
+### V33 原生地址恢复与 staging 取消收口（2026-08-04）
+
+- 按 RED→GREEN 新增 `normalizeApiBase`，原生壳从 localStorage/Preferences 恢复 API 地址时仅接受规范化 HTTPS；双存储均为 HTTP/非法值时清理并保持 fail-closed，PWA HTTP 行为不变。
+- 导入与导出 staging 共用 context/cancel-aware reader；读取阻塞期间收到关停或取消信号时关闭可关闭的源句柄并返回取消错误，补充 context、cancel channel 和源关闭回归。
+- Go 全量 14 个带测试 internal 包、vet、前端 43 files/881 tests、tsc/build、浏览器契约 30/30、PowerShell 解析、CodeGraph 194/3341/8117 通过。
+- 5554 redroid 清空 Firefox/X Browser/原生包数据后重新构建、安装、启动，WebView、页面和 `admin/admin` 登录通过，脚本 exit 0；APK 4281390 bytes，SHA-256 为 `81ABD35705395E4FC3F5C58D4231DDC5227E8B79DE5BCACB7D287F98523C1132`，密码和临时环境清理均为 True。
+- 真实 SMB/NAS 阻塞 ReadFile/Stat、受信任 HTTPS 服务与证书、实体设备/鸿蒙、真实账号/素材、弱网和 P-03/P-04/P-08 真机性能仍未验证或 `BLOCKED`；未执行 Git 写操作。
+
+### V31 staging 跨进程锁与 5554 登录回归修复（2026-08-04）
+
+- 按 RED→GREEN 新增 Windows/Unix 操作系统文件锁，导入/导出 staging 创建与清理、启动扫描共用跨进程临界区；独立进程串行化、取消等待和现有导入/导出回归通过。
+- 按独立复核收口锁等待 P2：跨进程锁继承调用方取消并设置 30 秒上限；任务清理拿锁失败记录 `staging_cleanup_lock_failed` 并保留临时目录，避免启动/收尾无限等待。
+- 修复 redroid 登录脚本独立发送 Ctrl+A 导致用户名残留的问题，改用设备支持的 `input keycombination 113 29`；新增契约后浏览器脚本 30/30，清空 5554 浏览器数据后 `admin/admin` 登录通过。
+- Go 全量 14 个带测试 internal 包、vet、前端 43 files/878 tests、tsc/build、CodeGraph 194/3332/8297 通过；当前源码重新构建后 5554 清空数据、安装/启动/WebView、页面及 `admin/admin` 登录通过，密码和临时环境清理均为 True。真实 Windows/SMB/NAS 单次取消、大文件延迟、实体设备/鸿蒙/HTTPS/账号/素材/弱网/真机性能仍未验证或 `BLOCKED`；未执行 Git 写操作。
+
+### V30 导入 staging 配额预留（2026-08-04）
+
+- 按 RED→GREEN 修复 staging 写入的配额检查窗口：`quotaCheckMu` 统一保护当前占用与在途预留，snapshot 复制前按源文件大小预留，复制成功、失败和重复释放均安全回收。
+- 配额不足时在创建 `.import-*` 临时目录前 fail-closed；`storage_quota_gb=0` 保持原有禁用语义。新增配额边界、并发释放和 staging 入口回归。
+- 独立只读复核无 P0/P1；Go 全量 14 个带测试 internal 包、vet、前端 43 files/877 tests、tsc/build、浏览器契约 29/29 通过。
+- 清空浏览器数据后 5554 redroid 当前 APK 安装/启动/WebView、Firefox/X Browser 页面、`admin/admin` 登录均通过，脚本 exit 0，密码与临时环境清理为 True。
+- 普通 Windows/SMB/NAS 单次读取取消、完整导入 I/O、实体设备/鸿蒙/HTTPS/账号/素材/弱网/真机性能仍未验证或 `BLOCKED`；未执行 Git 写操作。
+
+### V29 5554 redroid 登录与首次启动引导收口（2026-08-04）
+
+- 按 RED→GREEN 修复 Windows `adb shell sh -c` 命令替换导致密码未输入的问题：改用设备端临时脚本读取随机密码文件，输入脚本和密码文件均在 finally 清理，不把密码放入本机 adb 参数。
+- 首次启动隐私、反诈和 Firefox 引导按实际 UI bounds 逐个处理；导航成功且页面就绪时保留 `address_ready` 原始证据，不因引导期间地址栏暂不可见误报失败。
+- redroid 契约 29/29、PowerShell 解析通过；清空 Firefox/X Browser 数据后使用 5554 的当前 APK 安装/启动/WebView、页面和 `admin/admin` 登录通过，脚本退出码 0，`redroid_password_cleanup_ok=True`、`redroid_cleanup_ok=True`。
+- 普通 Windows/SMB/NAS 取消、完整导入 I/O、实体设备/鸿蒙/HTTPS/账号/素材/弱网/真机性能仍未验证或 `BLOCKED`；未执行 Git 写操作。
+
+### V28 ContentHash 单次读取取消响应（2026-08-04）
+
+- 按 RED→GREEN 新增通用阻塞 Reader 与 `os.Pipe` 取消回归；完整 hash 在可取消 context 下使用单个后台读取循环，避免每个 chunk 创建 goroutine。
+- `ContentHashFileContext` 在取消错误返回时对当前文件句柄做 best-effort 关闭，覆盖可中断管道/句柄路径；取消后的句柄不再复用，导入关停路径保持 fail-closed。
+- 定向 media/API 回归与 `go vet` 通过；普通 Windows regular/SMB 同步 `ReadFile`、`Stat` 和真实 NAS 单次 Read 取消响应仍需现场验证，基线完成前源变更、配额预留及实体设备/鸿蒙/HTTPS/账号/素材/弱网/真机性能仍未闭合或 `BLOCKED`；未执行 Git 写操作。
+
+### V27 导入完整 ContentHash 异步化（2026-08-04）
+
+- 按 RED→GREEN 修复导入性能阻断：单文件、批量导入和手机上传不再在 HTTP 202 前等待完整 ContentHash；启动受控后台基线任务，worker 等待基线后再建立 staging。
+- 增加完整 hash 并发上限 4，批量导入释放请求阶段句柄后由后台重新打开并校验 SameFile、大小和 mtime；哈希失败、源身份变化或 staging 校验失败均保持 fail-closed。
+- 新增单文件/批量/upload“完整 hash 阻塞时仍返回 202”以及 semaphore/分块取消回归；同 inode 中间字节回归改为先等待基线捕获，再验证变更不会进入 ProbeFn。
+- 基线读取响应 shutdown context，关停顺序改为先等待导入再关闭队列，避免队列 `Close` 抢先等待 worker 使 30 秒导入超时兜底失效。
+- HTTP `Shutdown` 超时不再继续关闭 Store/Queue，而是取消后台并直接退出，避免活动 handler 在 `WaitGroup.Add` 后访问已关资源。
+- `WaitImportsTimeout` 与 `WaitBackgroundTimeout` 均返回完成状态；任一超时均跳过 Store 关闭，避免后台任务继续写库时发生资源竞态。
+- Go 全量与 vet 通过；真实 NAS 大文件延迟、取消/队列语义、基线完成前的源变更边界及实体设备、鸿蒙、HTTPS、账号、素材、弱网、真机性能仍未闭合或 BLOCKED；未执行 Git 写操作。
+
+### V26 导入 staging 生命周期收口（2026-08-04）
+
+- 新增启动期 staging 扫描：仅处理服务自有 `.import-*` 与 `export-staging/<export-id>-*`，仅清理超过 24 小时的临时目录；用户源文件、导出成品和媒体根目录不在清理范围内。
+- 导入/导出 staging 清理失败改为结构化日志并计入结果，不再静默忽略 `RemoveAll` 错误；新增 4 项回归。
+- Go 全量与 vet、前端 43 files / 874 tests、TypeScript、Vite build、CodeGraph 通过；配额预留、真实大文件/NAS 性能及实体设备等外部门禁仍未闭合或 BLOCKED，未执行 Git 写操作。
+
+### V25 redroid 密码临时文件失败清理与退出码收口（2026-08-04）
+
+- 修复运行时密码写入超时/失败时路径尚未回填、无法进入 finally 删除的 P1；调用方先生成并持有设备端随机路径，清理失败显式输出 `redroid_password_cleanup_ok=False`。
+- 修复临时目录清理失败覆盖主体 redroid 退出码、外部命令超时后 stdout/stderr 异步任务未收尾两个 P2；异常路径默认保留非零码，仅正常完成才允许清理失败返回 6。
+- 契约 26/26，PowerShell 解析通过；无密码主路径 5554 替代验收退出码 0，`redroid_password_cleanup_ok=True`、`redroid_cleanup_ok=True`；另行用无效临时密码验证登录负向分支返回 5，清理仍为 True 且设备无残留文件。Go 全量与 vet 退出 0，前端 43 files / 874 tests 退出 0；不宣称登录通过。
+- 真实大文件/NAS 性能、实体设备/鸿蒙/HTTPS/账号/素材/弱网/真机性能仍为 `BLOCKED`；未执行 Git 写操作。
+
+### V24 redroid 替代验收脚本生命周期硬化（2026-08-04）
+
+- 所有 ADB 调用统一经过带显式超时的外部进程包装；受控 Go 服务改为编译 `server.exe` 后直接启动，finally 使用 `Kill($true)` 终止进程树，避免 `Start-Job/go run` 遗留。
+- 运行时密码经 ADB stdin 写入随机临时文件，`input text` 命令仅读取设备端文件名；输入完成后立即删除，密码不再作为 adb 命令参数。
+- 临时 CONFIG/DataDir/media_roots 清理改为 `-ErrorAction Stop`，输出 `redroid_cleanup_ok`；清理失败或目录残留返回非零退出码。
+- 契约 23/23、当前源码 PowerShell 7 下 `192.168.192.159:5554` 替代验收退出码 0 且 `redroid_cleanup_ok=True`；Go 全量、go vet、前端 43 files / 871 tests 通过。本次未提供运行时密码，不宣称登录通过；真实大文件/NAS 性能与实体设备/鸿蒙/HTTPS/账号/素材/弱网/真机性能仍为 `BLOCKED`；未执行 Git 写操作。
+
+### V23 同 inode 内容基线与 redroid 隔离验收收口（2026-08-04）
+
+- 按 RED→GREEN 修复单文件/批量导入在同 inode、同大小且恢复 mtime 时可能绕过异步 staging 校验的问题：请求阶段在受控句柄上采集完整 ContentHash，后台 staging 复制后校验；relink 无请求基线时增加二次稳定性校验，并新增 3 项回归。
+- 正确性修复使 `P1-V539-IMPORT/PERF-1` 重新保留：完整 hash 仍发生在 HTTP 202 前，真实大文件/NAS 延迟、取消和后台队列语义尚未测量，不得写成性能 PASS。
+- redroid 脚本新增独立 `HealthUrl`、固定 ADB 5554、HTTP-only URL 校验、拒绝 userinfo/query/fragment/path，并以临时 CONFIG、DataDir、media_roots 隔离受控服务；契约 19/19，PowerShell 7 下 `192.168.192.159:5554` 替代验收退出码 0。本次未提供运行时密码，不宣称登录通过。
+- Go 全量、go vet、前端 43 files / 867 tests、tsc/build 通过；真实手机/实体 Android/鸿蒙/HTTPS/NAS/账号/素材/弱网/真机性能仍为 `BLOCKED`；未执行 Git 写操作。
+
+### V22 导出快照、relink 并发与同批导入去重收口（2026-08-04）
+
+- 导出后台在完整 hash/源规格复核后按 source 建立 `export-staging` 快照；复制过程校验完整 SHA-256，快照失败、源内容变化或导出取消均 fail-closed，快照清理在任务结束时执行，FFmpeg 只读取快照路径。
+- `ContentHashContext`、导出快照复制和 FFmpeg 任务共享取消上下文；relink 在互斥锁内重新匹配最新 source 规格，避免过期探测覆盖并发更新。
+- 批量导入按受控解析路径合并同批 in-flight source，整批结果写入响应后再统一调度后台任务，重复路径复用同一 pending source，避免快速候选删除临时 source 后返回失效 ID；新增 RED/GREEN 回归覆盖导出快照、取消、源变化、relink 并发和同批路径去重。
+- 新鲜门禁：Go 全量与 `go vet -tags test ./...`、前端 43 files / 864 tests、tsc、Vite build、浏览器契约 16/16、当前 dist Chromium 18/18、用户授权 redroid `192.168.192.159:5554` 最新 APK 运行时登录均通过；APK SHA-256 为 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`。
+- 真实手机/实体 Android/鸿蒙/HTTPS/NAS/账号/素材/弱网/真机性能仍为 `BLOCKED`；未执行 Git 写操作。
+
+### V21 当前内部门禁收口与 5554 替代验收（2026-08-04）
+
+- 按 TDD 收口导入 `QuickHashFile` 受控句柄读取与 `quick_hash` 持久化、候选状态二次确认、引用计数删除、导出按源缓存完整 hash、relink CAS/锁内重取、前端 `exists` 刷新和异步导入测试清理；Go 全量与 `go vet -tags test ./...`、定向回归通过。
+- 当前前端 43 files / 864 tests、TypeScript、Vite build、浏览器契约 16/16、当前 dist Chromium 18/18（543 控件）通过；CodeGraph 186 files / 3,184 nodes / 8,148 edges，pending 0。
+- 用户授权使用 redroid `192.168.192.159:5554`：当前 dist → Capacitor copy → Gradle → APK 安装/启动 → WebView/Firefox/X Browser → `admin/admin` 登录后项目页均通过，脚本退出码 `0`；APK SHA-256 为 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`。
+- 导入完整 ContentHash 已移至 HTTP 202 后后台 staging，`P1-V539-IMPORT/PERF-1` 已关闭；导出 hash→FFmpeg TOCTOU、同批相同路径去重策略和真实手机/实体设备/鸿蒙/HTTPS/NAS/账号/素材/弱网/真机性能门禁仍未闭合或 `BLOCKED`；未执行 Git 写操作。
+
+### V20 文档问题修复（2026-08-04）
+
+- 三份正式文档顶部修订历史压缩为 10 条，旧版本改为合并摘要。
+- 修复目标文档中的 Markdownlint 格式问题；不改变代码、测试和外部验收结论。
+- 未执行 Git 写操作；真实设备、HTTPS、NAS、账号、素材、弱网和真机性能门禁仍为 BLOCKED。 - 2026-07-28
+
+### V19 下一阶段独立复核（2026-08-03）
+
+- 按 TDD 修复 `scripts/redroid-smoke-v539.ps1`：`dumpsys activity` 非零退出或缺少 `topResumedActivity` 时进入统一失败聚合；RED 契约 15/16，GREEN 16/16，PowerShell parser 通过。
+- 新鲜门禁：Go 全量 13 包、API 并发 20 轮、设计长超时、前端 43 files / 863 tests、tsc、Vite build、stress 10/10、色值校验均 exit 0；当前 dist Chromium 18/18、543 控件、失败/溢出 0、三层清理成功。
+- redroid 脚本先重建当前 dist 后因缺少 Java 17+ exit 1，未进入 Capacitor/Gradle/APK/设备验收；不使用历史 APK hash，不宣称 redroid 或实体设备 PASS。P1、P2、A-E 外部阻断继续保持未闭合/BLOCKED；本轮未执行 Git 写操作，结果仍须另一位独立审核 Agent 复核。
+
+### V18 独立复核 P2 收口（2026-08-03）
+
+- 接受独立只读 Agent 意见，按 TDD 修复浏览器最终报告先写入 PASS、后执行服务清理的问题；清理失败现在传播为失败并记录 `browserCleanup`/`serverCleanup`，当前脚本 18/18、543 控件、三层清理均通过。
+- 修复 redroid 浏览器网络错误页误计为成功：网络错误不再满足 `PageReady`，当前 redroid 脚本 exit `0`，APK/WebView/Firefox/X Browser 仍仅是容器替代证据，运行时登录未执行。
+- 前端全量为 43 files / 862 tests，浏览器脚本契约 15/15；A-E 外部阻断、同步完整 hash I/O P1 保持原状态。正式文档历史超过 10 条登记为 P2 文档债务，本轮未执行 Git 写操作，结果仍须另一位独立审核 Agent 复核。
+
+### V17 当前阶段脚本验收复核（2026-08-03）
+
+- 按 TDD 修复浏览器冒烟脚本的 Windows 受控服务生命周期：直接构建当前服务二进制、隔离本轮 Go 临时目录、等待精确子进程退出并安全重试临时目录清理；当前 dist Chromium 脚本 exit `0`，18/18 组、543 控件、失败/溢出均为 `0`，无孤儿服务进程或残留临时目录。
+- redroid 脚本主动执行 `adb connect 192.168.192.159:5554` 并确认 `get-state=device` 后继续；当前脚本 exit `0`，APK/WebView/Firefox/X Browser 仍仅为容器替代证据，运行时登录未执行。
+- 前端全量 43 files / 860 tests、TypeScript、当前 dist、压力 10/10、颜色校验和 13/13 脚本契约通过；真实 HTTPS、实体设备、鸿蒙、PWA 真机、NAS/弱网/账号/素材和真机性能仍 `BLOCKED`，同步完整 hash I/O P1 仍未闭合。本轮未执行 Git 写操作，结果仍须另一位独立审核 Agent 复核。
+
+### V16 导入 hash 同步 I/O 风险登记（2026-08-03）
+
+- V15 独立只读复核确认 ContentHash 正确关闭同大小中间内容变化，但发现完整 hash 在 HTTP 202 前同步读取文件；真实大文件/NAS 可能延迟响应并削弱 O-20 后台队列语义，登记 P1-V539-IMPORT/PERF-1。
+- 不以本地 fixture、redroid 或 mock 宣称性能 PASS；真实 NAS/弱网/素材、实体设备、HTTPS 和真机性能仍 BLOCKED。本轮未执行 Git 写操作，结果仍须另一位独立审核 Agent 复核。
+
+### V15 异步导入完整内容不可变性收口（2026-08-03）
+
+- 新增流式完整 SHA-256 `ContentHash`；单文件和批量导入在进入后台队列前记录完整内容指纹，staging 阶段重新计算并比较，`quick_hash` 继续只承担快速去重语义。
+- 新增同大小仅中间内容变化的 RED/GREEN 回归；Go 全量、API `-short -count=20`、设计长测试、前端门禁、指定 Chromium 脚本和当前 dist redroid 替代检查通过。
+- 真实 NAS/弱网/素材、实体 Android/鸿蒙/手机、HTTPS 和真机性能仍 BLOCKED；本轮未执行 Git 写操作，结果仍须另一位独立审核 Agent 复核。
+
+### V14 批量 staging 与日志路径收口（2026-08-03）
+
+- 新增批量导入 staging 快照和正常任务清理回归；同步 `quick_hash` 空值 fail-closed 注释，避免代码注释继续描述已不适用的“错误时继续导入”。
+- 异步 staging 准备失败日志改为仅记录源 ID 与固定阶段，避免底层 NAS/绝对路径错误进入服务日志；客户端仍只收到通用 `failed`。
+- Go 全量、API `-short -count=20`、设计内置长测试均 exit 0；完整内容 hash 残余 P1、真实 HTTPS/设备/NAS/性能和 A-E 门禁仍未闭合或 BLOCKED。本轮未执行 Git 写操作，结果仍须另一位独立审核 Agent 复核。
+
+### V13 relink 快照与条件等待复核（2026-08-03）
+
+- 修复 relink 在 staging 前直接把用户原始路径交给 `ProbeFn` 的内部 P1 子路径：同步探测与需要异步重生成的代理处理共用受控 staging 快照，并将清理所有权交给队列任务；新增 RED/GREEN 回归测试。
+- 浏览器验收脚本移除用 `sleep(300/750)` 猜测网络副作用完成的等待，改为 `page.waitForLoadState("networkidle")` 条件等待；脚本契约 7/7，当前 dist Chromium 18/18。
+- 独立只读复核确认 `quick_hash` 只覆盖大小/头尾 64 KiB，完整内容不可变性仍为未闭合 P1；实体设备、HTTPS、真机性能、NAS/弱网/真实素材仍 BLOCKED。本轮未执行 Git 写操作，结果仍须另一位独立审核 Agent 复核。
+
+### V12 异步导入路径 TOCTOU 收口（2026-08-03）
+
+- 按 TDD RED→GREEN 为 `importSource`、批量导入和重链的异步处理增加队列内 staging 快照：先解析并校验 `media_roots`，复制到服务端临时目录，再用请求阶段 `quick_hash` 校验；代理、条带和 waveform 处理不再异步重新打开用户原始路径。源原始 NAS 路径仍保留在 DB，临时快照仅由服务端任务结束时清理。
+- 新增源替换回归与快照稳定性/清理测试；替换发生在 HTTP 202 返回后时，任务 fail-closed，`ProbeFn` 不消费替换内容。真实 NAS/实体设备/HTTPS/性能门禁仍按 BLOCKED 处理；本轮未执行任何 Git 写操作，结果仍须另一位独立审核 Agent 复核。
+
+### V11 APK provenance 收口（2026-08-03）
+
+- redroid 冒烟脚本现在在当前 `web/dist` 构建后强制执行 `cap copy android` 和 Gradle `assembleDebug --no-daemon --rerun-tasks`，校验 Java/Android SDK、APK 新鲜时间戳并在构建失败时非零退出，避免安装预存旧 APK。
+- 实际构建/安装脚本退出码为 `0`；APK 4,281,454 bytes，SHA-256 为 `5F02332FC919DF5D0F3652F3DDC5F5E93B7B214FD48D0AEB73842457D741130A`，APK 内当前 dist 23 个文件逐文件 hash 一致。redroid 仍只属于 Android 容器替代证据，实体设备、HTTPS、真机性能、鸿蒙、NAS/真实素材和异步导入 TOCTOU 继续 BLOCKED/未闭合；本轮未执行 Git 写操作。
+
+### V10 L-17 元数据契约收口（2026-08-03）
+
+- 按 TDD RED→GREEN→REFACTOR 闭合 V14 L-17 素材帧数/文件大小内部链路：`ffprobe -count_frames`/文件 stat → `sources` 迁移与 Store → API JSON/TypeScript Source → SourceLibrary 卡片；新增解析、存储复制/重链和 UI 回归断言。
+- 保留 APK provenance、异步导入路径 TOCTOU、HTTPS/真实性能/实体设备/NAS/真实素材为未闭合或 BLOCKED；redroid 仍只提供 Android 容器替代证据。未执行任何 Git 写操作，结果仍须另一位独立审核 Agent 复核。
+
+### V9 下一阶段独立审核（2026-08-03）
+
+- 基于 HEAD `724ed37` 和当前工作区重新复跑 Go/前端/当前 dist Chromium、redroid 5554 替代检查、CodeGraph 与 `git diff --check`；`-short -count=20` 并发 API 测试 20 轮通过，设计内置 95 秒超时测试单轮通过，非 short 宽集合不作为生产缺陷。
+- 通过 TDD 关闭两项内部 P1：存储转移在空 `external_storage_dirs` 时 fail-closed；redroid 脚本强制构建当前 dist、拒绝已有服务端口并传播关键失败。
+- 新增未闭合 P1：预存 APK 来源证明、V14 L-17 素材帧数/文件大小字段链路、异步导入路径 TOCTOU，以及 HTTPS/真实性能/实体设备外部边界；另登记 `last_error` 详情、O-05 历史表格漂移、ADB 密码参数、BaseUrl 不一致、非法外部目录配置和 topActivity 失败聚合风险。A-E 实体设备/NAS/账号/HTTPS/真实素材门禁仍 BLOCKED；本轮未执行 Git 写操作，必须交另一位独立审核 Agent 复核。
 
 ### V8 redroid 5554 外部替代检查（2026-08-02）
 
@@ -281,10 +586,12 @@ PWA sw.js `CACHE_NAME` 沿用 v5.36-pwa-20260727（零产品代码变更，无 P
 #### 阶段 5 回归修复 TDD（RED → GREEN → REFACTOR）
 
 **RED**：
+
 - `web/src/v536.test.ts` 11 项失败测试（TC-后续-1 4 项一致性测试 + CQ-1 5 项 container query + P2-4 2 项文档说明）
 - `internal/api/csp_nonce_v536_test.go` 10 项 Go 测试（S-5-后续-1 nonce 注入 + 路由 + 头部 + 唯一性）
 
 **GREEN**：
+
 - TC-后续-1：新增 `web/src/v536.test.ts` 第 1 个 describe 块，读取 app.css + ActionSummaryPanel.tsx，正则提取 + 逐项比对（正向 + 反向 + 单项严格断言）
 - C-8-后续-1：新增 `web/scripts/verify-viz-colors-sync.mjs` 构建期校验脚本，`web/package.json` 新增 `"verify:viz-colors"` script
 - S-5-后续-1：新增 `internal/api/csp_nonce.go` CSPNonceInjector 中间件（懒加载模板 + crypto/rand 128 位熵 nonce + 字符串替换 + CSP 头部），`cmd/server/main.go` 路由整合
@@ -296,6 +603,7 @@ PWA sw.js `CACHE_NAME` 沿用 v5.36-pwa-20260727（零产品代码变更，无 P
 #### 阶段 6 真机浏览器测试
 
 执行 `web/scripts/browser-smoke-v536.mjs`，7/7 PASS：
+
 - S-5-后续-1 CSP nonce 后端注入：CSP 头部含 nonce / 原始 HTML 含 2 个 nonce / 外部 script 不带 nonce / 3 次请求 nonce 唯一
 - C-8/D-8 数据可视化色：深色/浅色模式 6 个 --color-viz-* 值一致
 - C-9 密集工具栏响应式：移动端 375px 44px / 桌面端 1024px 30px
@@ -318,6 +626,7 @@ PWA sw.js `CACHE_NAME` 沿用 v5.36-pwa-20260727（零产品代码变更，无 P
 #### 5 维度对抗审核
 
 5 份分维度报告齐全（`docs/review-v5.36-adversarial-{security,correctness,performance,test-coverage,docs-ui-drift}.md`），汇总去重后 **0 P0 / 0 P1 / 0 P2**：
+
 - 安全：CSP nonce 注入符合 CSP3 规范，SPA 路由完整性未破坏
 - 正确性：container query 修复 :root 选择器无效问题，双源校验脚本正则严格
 - 性能：CSP nonce 注入 <1ms，container query 求值开销可忽略
@@ -367,6 +676,7 @@ PWA sw.js `CACHE_NAME` 沿用 v5.36-pwa-20260727（零产品代码变更，无 P
 **RED**：新增 `web/src/v535.test.ts` 6 项失败测试（S-5-TC-1 内联 script nonce 属性 / C-8-TC-1 `:root` 定义 viz 变量 / C-8-TC-2 `[data-theme="light"]` 不覆盖 / C-8-TC-3 工具栏变量 / C-9-TC-1 移动端 44px / C-9-TC-2 桌面端 30px）。
 
 **GREEN**：
+
 - **S-5 CSP nonce**：`web/index.html` 两个内联 script（FOUC 主题初始化 + SW 注册）添加 `nonce="csp-nonce-placeholder"` 属性。当前无 CSP 头部，浏览器忽略 nonce，不影响运行。注释明确未来 CSP 部署约束。
 - **C-8/D-8 数据可视化色变量化**：`web/src/app.css` 新增 `--color-viz-*` 系列 22 个变量（操作类型色 11 + 状态色 4 + 模式色 2 + 其他 5），定义在 `:root, [data-theme="dark"]` 共享块，`[data-theme="light"]` 不覆盖（设计意图：跨主题一致）。`web/src/ActionSummaryPanel.tsx` 保留 `ACTION_COLORS` TS 常量作为 canvas 渲染镜像（canvas 不支持 CSS 变量），注释明确双源维护约束。多个组件硬编码色替换为 `var(--color-viz-*)`。
 - **C-9 密集工具栏响应式**：`web/src/app.css` 新增 `--toolbar-min-h` 变量（桌面端默认 30px）+ media query `@media (max-width: 768px) { :root { --toolbar-min-h: 44px; } }`。`web/src/ClipToolbar.tsx` + `web/src/EditorPage.tsx` 将 `minHeight: 30` 替换为 `var(--toolbar-min-h)`。
@@ -620,7 +930,7 @@ CHANGELOG `[v5.32]` + AGENTS/CLAUDE V128 + 路线图 V67 + 主报告 `docs/revie
 
 #### 阶段 3 错误提示优化（7 个组件，文案修改不涉及逻辑）
 
-**A 生产代码（7 个文件，约 45 处 catch 块文本统一）**
+### A 生产代码（7 个文件，约 45 处 catch 块文本统一）
 
 - `web/src/LoginPage.tsx`：2 处（登录失败 + 网络错误）→ `formatError("登录失败", "用户名或密码错误。建议：检查后重试。", e)`
 - `web/src/ProjectsPage.tsx`：5 处 catch（创建/删除/重命名/复制项目 + 列表加载）→ 统一 `formatError("X 失败", "...建议：...", e)`
@@ -631,7 +941,7 @@ CHANGELOG `[v5.32]` + AGENTS/CLAUDE V128 + 路线图 V67 + 主报告 `docs/revie
   - AI 计划失败文案重构：`last_error` 作为 `rawError` 传入（仅 DEV 记录），用户看到统一建议文案
   - 属性粘贴文案区分：`handlePasteAttrs` 由「粘贴失败」改为「属性粘贴失败」以区分 `handlePaste`
 
-**B 测试断言同步（7 个 .test.tsx 文件）**
+### B 测试断言同步（7 个 .test.tsx 文件）
 
 - 所有受影响断言改用正则匹配（如 `/AI 计划生成失败：/`、`/上传失败.*v1\.mp4.*建议/`）替代硬编码全文，提升稳定性
 - `LoginPage.test.tsx`：5/5 PASS
@@ -642,7 +952,7 @@ CHANGELOG `[v5.32]` + AGENTS/CLAUDE V128 + 路线图 V67 + 主报告 `docs/revie
 - `EditorPage.test.tsx`：115/115 PASS（5 处断言更新为正则匹配）
 - `App.test.tsx`：3/3 PASS（未受影响）
 
-**C 设计原则**
+### C 设计原则
 
 - 错误处理不扩张：仅修改既有 catch 块文本，不新增 try/catch
 - 错误信息不泄露：原始 error 对象仅 DEV 模式 console 记录，用户可见文案仅含类型 + 建议
@@ -720,7 +1030,7 @@ CHANGELOG `[v5.32]` + AGENTS/CLAUDE V128 + 路线图 V67 + 主报告 `docs/revie
 
 #### 阶段 1 UI 文案中文化（23 处）
 
-**生产代码（6 个文件）**
+### 生产代码（6 个文件）
 
 - `web/src/ErrorBoundary.tsx`：3 处文案中文化（"Something went wrong"→"出错了" / "The application encountered..."→"应用遇到意外错误，请刷新页面以继续。" / "Refresh Page"→"刷新页面"）
 - `web/src/ParamPanel.tsx`：4 处 Fit mode 按钮（Contain→包含 / Cover→覆盖 / Custom→自定义 / Blur→模糊）+ 3 处音量/静音（Muted→已静音 / Mute/Unmute aria-label→静音/取消静音）+ 2 处倒放（Reverse→倒放）+ 6 处 AI plan 描述（split→分割 / delete→删除 / transform→变换 / speed→调速 / at ${sec}s→${sec}秒 / speed=${x}x→速度${x}倍 / Apply plan N→接受建议 N / Reject plan N→拒绝建议 N / AI Suggestions→AI 建议）
@@ -780,16 +1090,16 @@ CHANGELOG `[v5.32]` + AGENTS/CLAUDE V128 + 路线图 V67 + 主报告 `docs/revie
 
 #### 阶段 1 P2 闭合（4 项全部处理）
 
-**A 测试覆盖 2 项**
+### A 测试覆盖 2 项
 
 - **P2-V28-TC-1**：`internal/api/ai_plan_shutdown_test.go` 追加场景 6-8（代码+行内块注释组合），标注已知限制：状态机误跳过整行（`runAIPlanGeneration` 实际无此模式，可接受）
 - **P2-V28-TC-2**：新增基本边界测试（空字符串/纯注释函数体/未闭合块注释/无目标字面量），验证 helper 函数基本正确性
 
-**B 测试覆盖 1 项**
+### B 测试覆盖 1 项
 
 - **P2-V28-TC-3**：`web/src/pwa.test.ts` allowedPrefixes 改为动态生成最近 5 个版本（`Array.from({ length: 5 }, (_, i) => \`v5.${currentVersion - i}-pwa-\`)`），自动清理旧版本防膨胀，新增测试验证 allowedPrefixes 长度
 
-**C 正确性 1 项**
+### C 正确性 1 项
 
 - **P2-V28-DOC-2**：限制注释归因微调，澄清「函数体变化」vs「状态机逻辑变化」捕获测试分工
 
@@ -863,15 +1173,15 @@ CHANGELOG `[v5.32]` + AGENTS/CLAUDE V128 + 路线图 V67 + 主报告 `docs/revie
 
 #### v5.28 阶段 1 P2 闭合（4 项 P2 defer 全部处理）
 
-**A 正确性维度（1 项，标记 N/A）**
+### A 正确性维度（1 项，标记 N/A）
 
 - **P2-V27-CORR-1**：`internal/api/ai_plan_shutdown_test.go` 多行注释状态机不解析字符串字面量中的 `/* */`。处置：加注释说明限制 + 标记 N/A——`runAIPlanGeneration` 函数体实际无此模式（已通过源码审查确认 `api.go:5986-6064` 全部为注释 + 代码调用，无字符串字面量含 `/* */` 的场景）✅
 
-**B 测试覆盖维度（1 项，新增边界测试 + helper 抽取）**
+### B 测试覆盖维度（1 项，新增边界测试 + helper 抽取）
 
 - **P2-V27-TC-1**：`internal/api/ai_plan_shutdown_test.go` 多行注释状态机缺配套边界测试。处置：从 `TestShutdownCtxCheckAllFourPaths` 抽取 `countShutdownCtxAndUpdateCalls(funcBody string) (codeCount int, updateCount int)` helper 函数（含 `inBlockComment` 状态机 + 单行注释跳过 + 精确模式匹配 `s.d.Store.UpdateAIPlanResult(`），新增 `TestBlockCommentStateMachineStringLiteral` 边界测试（5 个场景：单行注释跳过 / 块注释跨行跳过 / 同行块注释跳过 / 正常代码计数 / 字符串字面量已知限制验证）✅
 
-**C 文档/UI 一致性维度（2 项，行号引用修正）**
+### C 文档/UI 一致性维度（2 项，行号引用修正）
 
 - **P2-DOC-NEW-1**：`internal/api/ai_plan_async_test.go:351` 行号引用过时。验证：v5.25 已就地修复为 `api.go:5969`，本轮验证确认引用正确 ✅
 - **P2-DOC-NEW-2**：`internal/api/ai_plan_async_test.go:601` 行号引用过时。修复：行 272-273 `5996-5998` → `6024-6032`（v5.25 重构后正常错误路径行号变化）+ 行 613-614 `api.go:5974-5980` → `api.go:6042-6058`（marshal 失败分支）✅
@@ -910,7 +1220,8 @@ login 200 / 创建项目 / POST ai-plans/generate 202 / GET status=generating 20
 执行 `git tag -a v2.1 -F tag_message.txt`（annotated tag，message 含 v5.20-v5.27 改动汇总）。**不 push tag**（用户约束）。
 
 tag message：
-```
+
+```text
 v2.1: AI 计划异步任务化 + 7 轮 5 维度对抗审核加固
 
 v5.20: generateAIPlanHandler 异步任务化（新功能）
@@ -933,7 +1244,6 @@ v5.21-v5.27: 连续 7 轮 5 维度对抗审核 P2 收尾
 
 **v5.27 4 项 P2 defer 全部处理**：A 1 项标记 N/A（正确性）+ B 1 项新增边界测试 + helper 抽取（测试覆盖）+ C 2 项行号引用修正（文档/UI 一致性）。全量验证 Go 13 包 ok + 前端 785/785 全绿 + tsc 零错误 + vite build + Docker 真机冒烟 10/10 PASS。5 份分维度对抗审核报告 `docs/review-v5.28-adversarial-*.md` + 主报告 `docs/review-v5.28-report.md`。CHANGELOG `[v5.28]`；AGENTS/CLAUDE V121；路线图 V60。tag v2.1 annotated tag 已创建（不 push）。下一阶段功能规划 spec 草稿已输出。非目标：resume / 动态超时 / 仅失败筛选 / L-11 APK 真机构建 / 提交 cookies.txt / 向 5555 推送 apk 安装 / 重新审核 v5.20-v5.27 已闭合 P0/P1 项 / v5.27 报告中已标记「可接受现状」或「N/A」的项 / v5.28 新发现 4 项 P2 defer v5.29+。
 
-
 ## [v5.27] - 2026-07-22
 
 ### v5.26 5 维度审核 7 项 P2 defer 收尾 + tag v2.1 时机评估 + code-review-bugfix 工作流 + 真机测试
@@ -947,16 +1257,16 @@ v5.21-v5.27: 连续 7 轮 5 维度对抗审核 P2 收尾
 
 #### v5.27 阶段 2 GREEN（7 项 P2 defer 全部处理）
 
-**A 安全/正确性维度（2 项，重叠）**
+### A 安全/正确性维度（2 项，重叠）
 
 - **P2-V26-SEC-2 / P2-CORR-v5.26-1**：`scripts/verify_no_test_helpers_selftest.sh:41-52` cleanup 新增 `[ -s "$BACKUP_FILE" ]` 非空检查——备份文件为空时不恢复（避免空覆盖原始 HELPERS_FILE）✅
 
-**B 正确性/测试覆盖维度（2 项，重叠）**
+### B 正确性/测试覆盖维度（2 项，重叠）
 
 - **P2-CORR-v5.26-2 / P2-V26-TC-1**：`internal/api/ai_plan_shutdown_test.go:445-513` UpdateAIPlanResult 计数从 `strings.Count(funcBody, "UpdateAIPlanResult")` 改为行扫描 + 精确模式 `s.d.Store.UpdateAIPlanResult(`（与 P2-CORR-v5.25-1 同模式，排除 log.Printf 字符串字面量）✅
 - **P2-V26-TC-2**：`internal/api/ai_plan_shutdown_test.go:472-498` 行扫描跳过多行注释块 `/* ... */`——新增 `inBlockComment` 状态机，避免块注释内匹配虚高计数 ✅
 
-**C 测试覆盖维度（4 项）**
+### C 测试覆盖维度（4 项）
 
 - **P2-V26-TC-3**：`internal/api/ai_plan_async_test.go:1110-1139` TestPanicPathLogTruncation 新增 planID 参数格式断言——`strconv.ParseInt` 解析 + 断言 `> 0` 且与 `resp.ID` 一致 ✅
 - **P2-V26-TC-4**：`scripts/verify_no_test_helpers_selftest.sh:71` sed 模式从 `'/^\/\/go:build test$/d'` 宽松化为 `'/^\/\/go:build[[:space:]]\+test/d'`——容忍尾部空格/tab 和复杂 build constraint 表达式 ✅
@@ -1008,7 +1318,6 @@ login 200 / 创建项目 / POST ai-plans/generate 202 / GET status=generating 20
 
 **v5.26 7 项 P2 defer 全部处理**：A 1 项就地修复（安全/正确性重叠）+ B 2 项就地修复（正确性/测试覆盖重叠）+ C 4 项测试补全 + 脚本健壮性。全量验证 Go 13 包 ok + 前端 784/784 全绿 + tsc 零错误 + vite build + Docker 真机冒烟 10/10 PASS + 浏览器真机抽查 1 PASS / 4 BLOCKED。5 份分维度对抗审核报告 `docs/review-v5.27-adversarial-*.md` + 主报告 `docs/review-v5.27-report.md`。CHANGELOG `[v5.27]`；AGENTS/CLAUDE V120；路线图 V59。非目标：resume / 动态超时 / 仅失败筛选 / L-11 APK 真机构建 / 提交 cookies.txt / 向 5555 推送 apk 安装 / 重新审核 v5.20-v5.26 已闭合 P0/P1 项 / v5.26 报告中已标记「可接受现状」或「N/A」的项 / v5.27 新发现 1 项 P2 defer v5.28。
 
-
 ## [v5.26] - 2026-07-22
 
 ### v5.25 5 维度审核 8 项 P2 defer 收尾 + code-review-bugfix 工作流 + 真机测试
@@ -1022,24 +1331,24 @@ login 200 / 创建项目 / POST ai-plans/generate 202 / GET status=generating 20
 
 #### v5.26 阶段 2 GREEN（8 项 P2 defer 全部处理）
 
-**A 正确性维度（2 项）**
+### A 正确性维度（2 项）
 
 - **P2-CORR-v5.25-1**：`internal/api/ai_plan_shutdown_test.go` `TestShutdownCtxCheckAllFourPaths` 源码计数脆弱性修复——`strings.Count` 会把注释中 `s.shutdownCtx.Err()` 字面量也计入，改为行扫描 + 跳过注释行（`strings.HasPrefix(strings.TrimSpace(line), "//")`）✅
 - **P2-CORR-v5.25-2**：`scripts/verify_no_test_helpers_selftest.sh:44` `tail -n +2` 删除首行假设脆弱，改为 `sed '/^\/\/go:build test$/d'` 精确删除 build tag 行 ✅
 
-**B 安全维度（2 项，与 A 重叠）**
+### B 安全维度（2 项，与 A 重叠）
 
 - **P2-CORR-NEW-1**：与 P2-CORR-v5.25-2 合并修复（selftest.sh `tail -n +2` → `sed` 精确匹配）✅
 - **P2-CORR-NEW-2**：`scripts/verify_no_test_helpers_selftest.sh:30-35` `cleanup()` 未检测 `cp` 返回值，cp 失败时备份保留供手动恢复 + 输出错误信息 ✅
 
-**C 测试覆盖维度（4 项）**
+### C 测试覆盖维度（4 项）
 
 - **P2-V25-TC-1**：`internal/api/ai_plan_async_test.go` `TestPanicPathLogTruncation` 新增——用 `log.SetOutput(bytes.Buffer)` 捕获 panic 路径 `log.Printf` 输出，验证 `r` 截断至 500 字符 ✅
 - **P2-V25-TC-2**：`TestMarshalFailureLastErrorTruncation` 改造——改用 `errors.New(strings.Repeat("X", 600))` mock 验证截断后 ≤ 500 字符（单元断言直接调用 `truncateForLog`）✅
 - **P2-V25-TC-5**：`web/src/EditorPage.test.tsx` 新增 `setLastError` 文案断言测试——验证 AI 计划生成失败时文案含「失败」+「重试」 ✅
 - **P2-V25-TC-7**：`internal/api/ai_plan_async_test.go` + `ai_plan_shutdown_test.go` 评估 + 加注释——runAIPlanGeneration 4 路径 × 3 维度覆盖矩阵说明 ✅
 
-**对抗审核就地修复**
+### 对抗审核就地修复
 
 - **P1-V26-TC-1**：`scripts/verify_no_test_helpers_selftest.sh` 步骤 1 备份失败时调用 cleanup 会覆写原始文件，改为 `rm -f "$BACKUP_FILE"; exit 1`（不调 cleanup）✅
 - **P2-V26-SEC-1**：cleanup() 中 `rm -f "$BACKUP_FILE"` 在 `if ! cp` 块之外，cp 失败时备份仍被删除（比 v5.25 更差），将 rm 移入 cp 成功分支 ✅
@@ -1081,20 +1390,20 @@ login 200 / 创建项目 / POST ai-plans/generate 202 / GET status=generating 20
 
 #### v5.25 阶段 2 GREEN（28 项 P2 defer 全部处理）
 
-**A 正确性维度（3 项）**
+### A 正确性维度（3 项）
 
 - **P2-CORR-1**：`internal/api/ai_plan_shutdown_test.go` `_ = apiSrv` 冗余赋值清理 ✅
 - **P2-CORR-2**：`scripts/verify_no_test_helpers_in_prod.sh` `mktemp -t` 改为 `mktemp -d` 提升 macOS/Linux 兼容性 ✅
 - **P2-CORR-3**：测试 teardown 加注释说明清理顺序契约（先删数据再删表）✅
 
-**B 安全维度（4 项）**
+### B 安全维度（4 项）
 
 - **P2-SEC-3**：`internal/api/api.go` marshal 失败路径 merr 截断至 500 字符（与 panic/LLM 错误路径对齐）✅
 - **P2-SAFE-3**：评估跳过（项目无 `.github/workflows/`，脚本已集成到 AGENTS.md 测试命令块）✅
 - **P2-SHELL-1**：`scripts/verify_no_test_helpers_in_prod.sh` `trap` 信号覆盖扩展为 `EXIT INT TERM HUP` 确保 Ctrl+C 也清理临时文件（与 P2-CORR-2 合并修复）✅
 - **P2-LOG-1**：`internal/api/api.go` 4 处 `UpdateAIPlanResult` 失败路径 uerr 日志截断 ✅
 
-**C 性能维度（6 项）**
+### C 性能维度（6 项）
 
 - **PERF-P2-1**：评估跳过（核查 `web/src/EditorPage.tsx` 无 30x 冗余 setTimeout 调用）✅
 - **PERF-P2-2**：评估跳过（边界测试独立 `store.Open` 可接受现状）✅
@@ -1103,7 +1412,7 @@ login 200 / 创建项目 / POST ai-plans/generate 202 / GET status=generating 20
 - **PERF-P2-5**：评估跳过（脚本执行开销 < 10s）✅
 - **PERF-P2-6**：`internal/api/api.go` 抽取 `truncateForLog` helper 统一 4 处错误路径截断逻辑（500 字符 + 14 字符后缀 = 514 字符上限），消除 `fmt.Sprintf` 二次复制 ✅
 
-**D 测试覆盖维度（8 项）**
+### D 测试覆盖维度（8 项）
 
 - **P2-TC-COV-11**：`TestPanicPathLastErrorTruncationBranch` 独立截断分支测试 ✅
 - **P2-TC-COV-12**：`TestMarshalFailureLastErrorTruncation` marshal 失败路径 merr 截断测试（与 P2-SEC-3 合并）✅
@@ -1114,7 +1423,7 @@ login 200 / 创建项目 / POST ai-plans/generate 202 / GET status=generating 20
 - **P2-TC-COV-17**：`TestSeedFailedAIPlansForTestBoundary999` 999/10000 边界遗漏补全 ✅
 - **P2-TC-COV-18**：`scripts/verify_no_test_helpers_selftest.sh` 脚本自身测试（验证删除 `//go:build test` 后正确 exit 1）✅
 
-**E 文档/UI 一致性维度（7+1 项）**
+### E 文档/UI 一致性维度（7+1 项）
 
 - **P2-DOC-1**：`internal/api/ai_plan_shutdown_test.go:280` 注释行号引用修正 ✅
 - **P2-DOC-2**：`internal/api/ai_plan_shutdown_test.go:371` 注释行号引用修正 ✅
@@ -1244,7 +1553,7 @@ v5.22 主报告 §7.1 登记的 8 项 P2 defer 全部处理完毕（5 项就地�
 
 - **PERF-P2-2**：`internal/api/ai_plan_async_test.go` 行 323-335 测试注释从「prefix 15 字符」修正为「16 字符」，并补充截断逻辑说明 ✅
 - **PERF-P2-3**：`internal/api/ai_plan_cleanup_test.go` 旧注释「< 1s」与 PERF-TEST-1 新注释「< 200ms」并存，旧注释已过时（< 200ms ⊂ < 1s 仍正确），评估为可接受现状，defer v5.24
-- **V5.22-FLAKY-1**：`web/vite.config.ts` Vitest 4 移除了 `poolOptions`，`singleFork` 迁移为 top-level `fileParallelism: false`（参考 https://vitest.dev/guide/migration#pool-rework），tsc 编译错误修复 ✅
+- **V5.22-FLAKY-1**：`web/vite.config.ts` Vitest 4 移除了 `poolOptions`，`singleFork` 迁移为 top-level `fileParallelism: false`（参考 <https://vitest.dev/guide/migration#pool-rework），tsc> 编译错误修复 ✅
 - **V5.23-DOC-1（P1）**：`CLAUDE.md` 测试命令同步 `-tags test`（V115 时期已同步行 155，V116 条目待加）✅
 - **V5.23-DOC-2（P1）**：`docs/perf/abortcontroller-cpu-benchmark.md` §4.1 行 121 改善倍数从 `~666x` 修订为 `~733x`，`最长 2s` 修订为 `最长 ~2.2s（2000ms setTimeout + 50-200ms fetch 回调）`，与 §2.3 表格口径对齐 ✅
 - **V5.23-DOC-7**：`AGENTS.md` V113 条目末尾追加 v5.23 修订说明，澄清 `70bc2db` 实为 V112 主提交 ✅
@@ -1452,6 +1761,7 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **Spec**：`docs/superpowers/specs/2026-07-20-v5.20-p2-perf-1-ai-plan-async.md`
 **Plan**：`docs/superpowers/plans/2026-07-20-v5.20-p2-perf-1-ai-plan-async.md`
 **对抗审核报告**（5 维度）：
+
 - `docs/review-v5.20-adversarial-security.md`：0 P0 / 1 P1 / 5 P2
 - `docs/review-v5.20-adversarial-correctness.md`：1 P0 / 2 P1 / 9 P2
 - `docs/review-v5.20-adversarial-performance.md`：0 P0 / 2 P1 / 6 P2
@@ -1477,9 +1787,11 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 #### 对抗审核 P0 / P1 修复明细
 
 **P0**（5 个维度独立标记同一根因）：
+
 - **CORR-1 / SEC-1 / PERF-6 / TC-1 / DRIFT-1**：`runAIPlanGeneration` 缺失 `defer recover()`，CHANGELOG 误称已实现 → 已补 `defer func() { if r := recover(); r != nil { ... UpdateAIPlanResult(planID, "", "failed", fmt.Sprintf("internal panic: %v", r)) } }()`（[api.go:5934-5941](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go)）；配套回归测试 `TestGenerateAIPlanPanicRecovers`
 
 **P1**（代码侧均已就地修复 + 配套回归测试）：
+
 - **CORR-2 / DRIFT-2**：CHANGELOG 原文「5min 整体超时」与代码 `Date.now() + 120000`（2min）不符 → 已纠正为 2min
 - **DRIFT-3**：CHANGELOG 原文 `error_code=interrupted` 字段属 `exports` 表，`ai_plans` 表无此列 → 已删除虚构字段描述
 - **PERF-1**：`getAIPlanStatusHandler` 缺 `Cache-Control: no-store` → 已补 `Cache-Control: no-store, no-cache, must-revalidate` + `Pragma: no-cache`；防代理缓存轮询响应导致 UX 卡顿
@@ -2189,7 +2501,7 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 
 - **P1-4 P-06 转移功能实现**（`internal/api/api.go` + `web/src/StoragePanel.tsx` + `web/src/api.ts`）
   - 问题：DiskAlertBanner 文案提示「转移 proxy/缓存到 HDD」但无实际转移端点；用户需手动操作文件系统
-  - 修复（后端）：新增 POST /api/storage/transfer 端点，请求体 `{category, target_dir}`；校验 category（仅允许 proxy/strip/waveform/frames/file_frames）+ target_dir（必须绝对路径+不在 dataDir 之内）；filepath.Walk 遍历 dataDir/<category>/ 下文件 os.Rename 到 target_dir/<category>/；跨磁盘 os.Rename 失败时回退 copyFile+os.Remove；单个文件失败不中断记录到 failed_files；DB 路径更新（proxy_path/strip_dir/waveform_path）避免后续 cleanup 误删；store 层新增 ListAllSources/UpdateSourceStripDir/UpdateSourceWaveformPath 方法
+  - 修复（后端）：新增 POST /api/storage/transfer 端点，请求体 `{category, target_dir}`；校验 category（仅允许 proxy/strip/waveform/frames/file_frames）+ target_dir（必须绝对路径+不在 dataDir 之内）；filepath.Walk 遍历 dataDir/category/ 下文件 os.Rename 到 target_dir/category/；跨磁盘 os.Rename 失败时回退 copyFile+os.Remove；单个文件失败不中断记录到 failed_files；DB 路径更新（proxy_path/strip_dir/waveform_path）避免后续 cleanup 误删；store 层新增 ListAllSources/UpdateSourceStripDir/UpdateSourceWaveformPath 方法
   - 修复（前端）：StoragePanel 新增「转移到 HDD」按钮 + 弹窗（目标目录输入框 + 分类多选 checkbox proxy/strip/waveform/frames/file_frames + 确认/取消按钮）；transferRunningRef 防双击守卫（与 cleanupRunningRef/exportingRef 模式一致）；Esc 键关闭弹窗；转移完成后 toast 提示「已转移 N 个文件，释放 M GB 空间」；api.ts 新增 transferStorage 函数与 StorageTransferCategory/StorageTransferResult 类型
   - 测试：TestStorageTransferHandler + TestStorageTransferHandlerInvalidTargetDir + TestStorageTransferHandlerRelativePath + TestStorageTransferHandlerUpdatesDB + TestStorageTransferHandlerFailedFile；前端 5 个测试覆盖按钮点击/离线禁用/确认调用/目标目录空禁用/防双击守卫
 
@@ -2344,6 +2656,7 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **目标**：v5.10 实现了 LRU 自动清理并在启动/导入/导出后自动触发，违反需求文档 P-06「系统不自动删除任何文件；支持配额、引用计数、手动清理」。本轮回归 P-06，移除所有自动触发路径，仅保留手动 POST /api/storage/cleanup 端点；同时修复对抗性审核发现的 5 项 P1 后端/前端问题。
 
 #### P0 修复（需求回归）
+
 - **P0-回归-P-06** 移除启动清理（`cmd/server/main.go` `RunStartupCleanup` 调用）
 - **P0-回归-P-06** 移除导入后自动清理（`internal/api/api.go` `runCleanupAsync("import")` 调用）
 - **P0-回归-P-06** 移除导出后自动清理（`internal/api/api.go` `runCleanupAsync("export")` 调用）
@@ -2351,6 +2664,7 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 - 保留手动 POST /api/storage/cleanup 端点（用户主动触发，符合 P-06「手动清理」）
 
 #### P1 修复（后端安全）
+
 - **P1-BE-1** `cleanup.Config.StorageQuotaBytes` 字段为死代码（`Run()` 从未引用），删除字段；配额由 `api.Deps.StorageQuotaBytes` 在 storage stats 端点单独报告
 - **P1-BE-2** `diskstat/usage.go` DiskStats 失败时不再静默吞掉错误，记录 warning 日志便于诊断；Free/TotalDisk 保持 0 值
 - **P1-BE-2** `cleanup.go` Run() 检测 `usage.TotalDisk==0`（DiskStats 失败）时跳过紧急模式，避免基于 Free=0 假紧急清理误删用户近期 export 文件
@@ -2358,15 +2672,18 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 - **P1-BE-4** `cleanup.go` `isPathWithinDir` 与 `api.go` 版本对齐：使用 `EvalSymlinks` 解析真实路径，防止通过 symlink 逃逸 dataDir 边界
 
 #### P1 修复（前端正确性）
+
 - **P1-FE-1** `web/src/api.ts` `cleanupStorage` 超时从默认 30s 提升至 120s，与后端 HTTP 超时 2min 对齐，避免大仓库清理时「假失败」
 
 #### 文档同步
+
 - CHANGELOG.md 补 v5.10.1 章节
 - AGENTS.md V92 修订记录 + 已完成功能 + 组件位置 + 已知限制
 - CLAUDE.md 同步至 v5.10.1
 - config.example.yaml 补 `storage_quota_gb` / `min_free_gb` / `cleanup_threshold_gb` 字段
 
 #### 验证
+
 - `go test ./... -short -count=1` ✅
 - `npx vitest run` ✅
 - `npx tsc --noEmit` ✅ 零错误
@@ -2380,6 +2697,7 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **目标**：实现 P-06「支持配额、引用计数、手动清理」的存储管理基础设施，包含 diskstat 占用统计、cleanup LRU 清理、前端 StoragePanel 可视化与手动清理触发。
 
 #### 新增功能
+
 - `internal/diskstat` 数据目录分类占用统计（proxy/strip/frames/file_frames/waveform/export/uploads/other）
 - `internal/cleanup` LRU 清理策略：export > 30 天 → frames → file_frames → waveform → strip → proxy（uploads 永不清理）
 - `internal/api` storage stats / details / cleanup 三个端点（POST /api/storage/cleanup 手动触发）
@@ -2388,6 +2706,7 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 - 清理互斥锁 `cleanupMu.TryLock` 串行化，三层 recover 保护（cleanup.Run + tryRunCleanup + gin.Recovery）
 
 #### 已知问题（v5.10.1 修复）
+
 - ❌ 启动/导入/导出后自动触发清理违反 P-06 → v5.10.1 回归
 - ❌ DiskStats 静默失败可能误删 → v5.10.1 修复
 - ❌ dataDir 符号链接静默失效 → v5.10.1 修复
@@ -2401,10 +2720,12 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **目标**：v5.7/v5.8 提交跳过了正式对抗审查文档，本轮补审 + 修复 + 文档闭环。
 
 #### 审查文档
+
 - `docs/review-v5.9-report.md`（28 项发现：2 P0 + 13 P1 + 13 P2）
 - `docs/review-v5.9-adversarial.md`（6 个新攻击面全部闭合，累计 124）
 
 #### R1 修复项
+
 - **P0-DOC-1** CHANGELOG.md 补 v5.7/v5.8/v5.9 章节（Keep a Changelog 格式）
 - **P0-DOC-2** CLAUDE.md 修订历史从 V79 同步至 V90，补全 V80-V90 共 11 个版本
 - **P1-BE-1** export/exportCheck 补 `pathInDataDir` 纵深防御（仅 ProxyPath，与 strip/waveform/frame handler 对齐）
@@ -2421,6 +2742,7 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 - **P1-TEST-1** 新增 4 个后端测试：TestExportCheckHandler / TestExportCheckEmptyPathCountsAsMissing / TestMediaRootsHandler / TestExportProxyFallbackProbeFails
 
 #### 验证
+
 - `go test ./... -short -count=1` ✅（13 包 ok）
 - `npx vitest run` ✅（703 测试全绿，35 文件）
 - `npx tsc --noEmit` ✅ 零错误
@@ -2432,12 +2754,14 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **目标**：v5.7 基础上 P2 健壮性收尾 + 全功能真机验证。
 
 #### 修复项
+
 - **SourceBrowser 健壮性** handleUploadMultiple try/finally 确保 setUploading(false) 总执行；多文件上传过滤空类型；根目录「←上级」按钮 isRoot 时 disabled；showRoots 下拉菜单点击外部自动关闭
 - **EditorPage 离线守卫一致性** handleCopy 添加离线只读守卫，与 handleCut/handlePaste 一致
 - **Timeline 标记查找性能优化** 每次 render 中 IIFE 遍历 markers 改为 useMemo 缓存，依赖 [markers, centerSec]
 - **ExportPage 健壮性收尾** confirmFallbackExport 添加 exportingRef 防双击守卫；重试/降参重试按钮在弹窗期间 disabled
 
 #### 验证
+
 - `go test ./... -short` ✅（13 包 ok）
 - `npx vitest run` ✅（703 测试，35 文件）
 - `npx tsc --noEmit` ✅ 零错误
@@ -2451,6 +2775,7 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **目标**：UI 改版闭环 + 素材库增强 + 用户反馈 6 项修复 + 对抗性审核 P0/P1 修复。
 
 #### 用户反馈 6 项
+
 - 变换模式拆为 🔍缩放 / 🔄旋转 三态 off/scale/rotate 闭环
 - 撤销按钮修复 canRedo 默认 false + 服务端同步
 - ClipToolbar 添加粘贴按钮
@@ -2459,6 +2784,7 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 - ClipToolbar 移除重复撤销/重做
 
 #### 后端增强
+
 - `/media-roots` API 可配置媒体根目录
 - `/export-check` 预检 API：源文件缺失 + 720p 降级提示
 - proxy 回退导出尺寸修复：usingProxy 标志使用探测尺寸防拉伸
@@ -2466,6 +2792,7 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 - `processImport` 保留视频文件供导出
 
 #### 前端增强
+
 - SourceBrowser mediaRoots 导航 + 多文件上传 + 文件夹上传
 - ExportPage 预检弹窗 + 防重复点击守卫 exportingRef + 弹窗期间按钮 disabled
 - SourceBrowser mediaRoots 失败降级 onError + /app/media 兜底
@@ -2474,11 +2801,13 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 - Timeline 标记管理 + 添加/删除
 
 #### 对抗性审核修复
+
 - **后端 P0-1** proxy 回退尺寸 usingProxy 标志
 - **前端 P1-1** ExportPage 竞态守卫
 - **前端 P1-2** SourceBrowser 错误降级
 
 #### 验证
+
 - `go test` ✅ 13 包
 - 前端 690 测试 ✅ + tsc + build 全绿
 - 浏览器真机验证剪辑/属性/素材/导出 4 Tab
@@ -2490,10 +2819,12 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **目标**：修复 appendClip 撤销失效、AI 计划状态非原子、会话恢复误杀与无登出入口。
 
 #### 审查文档
+
 - `docs/review-v5.6-report.md`
 - `docs/review-v5.6-adversarial.md`（7 个新攻击面全部闭合，累计 118 个）
 
 #### R1 修复项
+
 - **P1-BE-1** appendClip：ListClips → PushHistoryAndReplaceTx 追加（undo 可移除）
 - **P1-BE-2** `PushHistoryReplaceAndSetAIPlanTx` + 非 pending 200 幂等
 - **P1-FE-1/2** `AuthError` + App 网络错误重试
@@ -2501,6 +2832,7 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 - **P1-SW-1** CACHE_NAME → `v5.6-pwa-20260711`
 
 #### 验证
+
 - `TestAppendClipUndoRemovesClip` ✅（NDJSON before=1 after=0）
 - `go test ./... -short` ✅
 - App / ProjectsPage / pwa vitest ✅
@@ -2512,16 +2844,19 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **目标**：对齐存储 API 路径、恢复刷新后会话、同步 PWA；并移除 v5.4 调试埋点。
 
 #### 审查文档
+
 - `docs/review-v5.5-report.md`
 - `docs/review-v5.5-adversarial.md`（5 个新攻击面全部闭合，累计 111 个）
 
 #### R1 修复项
+
 - **P0-API-1** `getStorage` `/storage` → `/api/storage`（与后端 authed 组 + Vite proxy 对齐）
 - **P1-FE-1** App 启动用 `listProjects` 探测 cookie 会话（`authed: null|boolean`）
 - **P1-SW-1** CACHE_NAME → `v5.5-pwa-20260711`
 - **清理** 移除 v5.4 WaitImportsTimeout 调试埋点
 
 #### 验证
+
 - `go test ./internal/api -short` ✅
 - `npx vitest run` App + api + pwa ✅
 - `npx tsc -b` ✅
@@ -2533,16 +2868,19 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **目标**：在 v5.3 收敛基础上为 Wait* 增加超时兜底，补 ProjectsPage 写操作卸载守卫，同步 PWA；并移除 v5.3 调试埋点。
 
 #### 审查文档
+
 - `docs/review-v5.4-report.md`
 - `docs/review-v5.4-adversarial.md`（6 个新攻击面全部闭合，累计 106 个）
 
 #### R1 修复项
+
 - **P1-JOB-1** `WaitImportsTimeout` / `WaitBackgroundTimeout`（main 30s 兜底）
 - **P1-SW-1** CACHE_NAME → `v5.4-pwa-20260711`
 - **P2-FE-1** ProjectsPage 写操作 mounted 守卫
 - **清理** 移除 v5.3 BeginShutdown 调试埋点
 
 #### 验证
+
 - `go test ./... -short -count=1` ✅（13 包 ok）
 - `npx tsc -b` ✅
 - `npx vitest run` ProjectsPage + pwa ✅
@@ -2554,15 +2892,18 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **目标**：在 v5.2 收敛基础上关闭优雅关闭时 Wait* 阻塞至导入/导出硬超时的问题，同步 PWA；并移除 v5.2 调试埋点。
 
 #### 审查文档
+
 - `docs/review-v5.3-report.md`
 - `docs/review-v5.3-adversarial.md`（6 个新攻击面全部闭合，累计 100 个）
 
 #### R1 修复项
+
 - **P1-JOB-1** `shutdownCtx` + `BeginShutdown` + `jobContext`；导入/导出可被 SIGTERM 取消
 - **P1-SW-1** CACHE_NAME → `v5.3-pwa-20260711`
 - **清理** 移除 v5.2 WaitBackground 调试埋点
 
 #### 验证
+
 - `go test ./... -short -count=1` ✅（13 包 ok）
 - `npx tsc -b` ✅
 - `npx vitest run` pwa ✅
@@ -2574,16 +2915,19 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **目标**：在 v5.1 收敛基础上关闭导出/权重后台 goroutine 关库竞态，补 LoginPage 卸载守卫，同步 PWA；并移除 v5.1 调试埋点。
 
 #### 审查文档
+
 - `docs/review-v5.2-report.md`
 - `docs/review-v5.2-adversarial.md`（6 个新攻击面全部闭合，累计 94 个）
 
 #### R1 修复项
+
 - **P1-JOB-1** `goBackground` + `bgWG` + `WaitBackground`；main 关库前等待导出/权重
 - **P1-SW-1** CACHE_NAME → `v5.2-pwa-20260711`
 - **P2-FE-1** LoginPage `mountedRef`
 - **清理** 移除 v5.1 WaitImports 调试埋点
 
 #### 验证
+
 - `go test ./... -short -count=1` ✅（13 包 ok）
 - `npx tsc -b` ✅
 - `npx vitest run` LoginPage + pwa ✅
@@ -2595,16 +2939,19 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **目标**：在 v5.0 收敛基础上关闭队列满 fallback 导入不被优雅关闭等待的关库竞态，补 ExportPage 启动失败卸载守卫，同步 PWA；并移除 v5.0 调试埋点。
 
 #### 审查文档
+
 - `docs/review-v5.1-report.md`
 - `docs/review-v5.1-adversarial.md`（6 个新攻击面全部闭合，累计 88 个）
 
 #### R1 修复项
+
 - **P1-JOB-1** `scheduleImport` + `importWG` + `WaitImports`；main 关库前等待
 - **P1-SW-1** CACHE_NAME → `v5.1-pwa-20260711`
 - **P2-FE-1** ExportPage 导出启动失败路径 mounted 守卫
 - **清理** 移除 v5.0 Queue Close 调试埋点
 
 #### 验证
+
 - `go test ./... -short -count=1` ✅（13 包 ok）
 - `npx tsc -b` ✅
 - `npx vitest run` ✅（见提交说明）
@@ -2616,16 +2963,19 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **目标**：在 v4.9 收敛基础上关闭优雅关闭时 Queue 不等待在途 job、禁止 `/files/uploads` 直读、补 ProjectsPage 卸载守卫，同步 PWA。
 
 #### 审查文档
+
 - `docs/review-v5.0-report.md`
 - `docs/review-v5.0-adversarial.md`（6 个新攻击面全部闭合，累计 82 个）
 
 #### R1 修复项
+
 - **P1-JOB-1** Queue `WaitGroup`：`Close` 等待在途 job（含 done）后再返回
 - **P1-SEC-1** serveFile 拒绝 `uploads/` 前缀（403）
 - **P1-SW-1** CACHE_NAME → `v5.0-pwa-20260711`
 - **P2-FE-1** ProjectsPage `mountedRef`
 
 #### 验证
+
 - `go test ./... -short -count=1` ✅（13 包 ok）
 - `npx tsc -b` ✅
 - `npx vitest run` ✅（682 测试）
@@ -2637,10 +2987,12 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **目标**：在 v4.8 收敛基础上关闭优雅关闭后 Queue 入队 panic，补 ExportedList/SourceBrowser 卸载竞态，同步 PWA；并移除 v4.8 调试埋点。
 
 #### 审查文档
+
 - `docs/review-v4.9-report.md`
 - `docs/review-v4.9-adversarial.md`（6 个新攻击面全部闭合，累计 76 个）
 
 #### R1 修复项
+
 - **P1-JOB-1** Queue `closed` 原子标志 + recover，Close 后入队安全
 - **P1-SW-1** CACHE_NAME → `v4.9-pwa-20260711`
 - **P2-FE-1** ExportedList `mountedRef` + `reqIdRef`
@@ -2649,6 +3001,7 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 - **清理** 移除 v4.8 strip 测试调试埋点
 
 #### 验证
+
 - `go test ./... -count=1` ✅（13 包 ok）
 - `npx tsc -b` ✅
 - `npx vitest run` ✅（681 测试）
@@ -2660,10 +3013,12 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **目标**：在 v4.7 收敛基础上关闭 strip/waveform/proxy 路径越界读盘，补 StoragePanel 卸载守卫，脱敏 AI plan skipped，同步 PWA；并移除 v4.7 调试埋点。
 
 #### 审查文档
+
 - `docs/review-v4.8-report.md`
 - `docs/review-v4.8-adversarial.md`（6 个新攻击面全部闭合，累计 70 个）
 
 #### R1 修复项
+
 - **P1-SEC-1** `pathInDataDir` + strip/waveform/frame 纵深防御
 - **P1-SEC-2** applyAIPlan skipped 通用 reason
 - **P1-SW-1** CACHE_NAME → `v4.8-pwa-20260711`
@@ -2671,6 +3026,7 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 - **清理** 移除 v4.7 queue_test 调试埋点
 
 #### 验证
+
 - `go test ./... -count=1` ✅（13 包 ok）
 - `npx tsc -b` ✅
 - `npx vitest run` ✅（680 测试）
@@ -2682,10 +3038,12 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **目标**：在 v4.6 收敛基础上关闭导入队列阻塞、frame/waveform 归属缺口、plan_json 错误泄露，并补 SourceLibrary 卸载守卫。
 
 #### 审查文档
+
 - `docs/review-v4.7-report.md`
 - `docs/review-v4.7-adversarial.md`（7 个新攻击面全部闭合，累计 64 个）
 
 #### R1 修复项
+
 - **P1-JOB-1** `Queue.TrySubmit` 非阻塞；队列满降级 `go processImport`
 - **P1-SEC-1** frame/waveform 补 `projectBelongsToUser`
 - **P1-SEC-2** applyAIPlan `invalid plan_json` 脱敏
@@ -2694,6 +3052,7 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 - **P2-FE-1** SourceLibrary `mountedRef`
 
 #### 验证
+
 - `go test ./... -count=1` ✅（13 包 ok）
 - `npx tsc -b` ✅
 - `npx vitest run` ✅（680 测试，34 文件）
@@ -2705,10 +3064,12 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **目标**：在 v4.5 收敛基础上关闭登记的 ~70 处 500 `err.Error()` 泄露债务，补齐 strip 归属校验，同步 PWA CACHE_NAME。
 
 #### 审查文档
+
 - `docs/review-v4.6-report.md`
 - `docs/review-v4.6-adversarial.md`（7 个新攻击面全部闭合，累计 57 个）
 
 #### R1 修复项
+
 - **P1-SEC-1** `api.go` 60+ 处 500 → `logInternalError`（400 领域错误有意保留）
 - **P1-SEC-2** importBatch `"create failed"` + upload Save/CreateSource 脱敏
 - **P1-SEC-3** `stripHandler` 补 `projectBelongsToUser` + GetSource 500 脱敏
@@ -2717,6 +3078,7 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 - **P1-TEST-1** `TestLogInternalErrorReturnsGenericMessage` + `TestNoInternalServerErrorLeaksErrError` + ownership strip case
 
 #### 验证
+
 - `go test ./... -count=1` ✅（13 包 ok）
 - `npx tsc -b` ✅
 - `npx vitest run` ✅（679 测试，34 文件）
@@ -2728,10 +3090,12 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **目标**：在 v4.4 收敛基础上执行第 15 轮审核，关闭 v4.4 遗留 P1-3（CountSourcesByPath OR 扫描）、PWA CACHE_NAME 漂移、browse/probe 路径泄露，并补 wshub 并发回归。
 
 #### 审查文档
+
 - `docs/review-v4.5-report.md`
 - `docs/review-v4.5-adversarial.md`（6 个新攻击面全部闭合，累计 50 个）
 
 #### R1 修复项
+
 - **P1-SW-1** `sw.js` CACHE_NAME `v2.9` → `v4.5-pwa-20260711` + 测试断言
 - **P1-PERF-1** `CountSourcesByPath` 五列 OR → UNION 去重 + 4 路径索引 + EXPLAIN 回归
 - **P1-SEC-1** browse/probe 错误不再回传 `err.Error()`（路径泄露）
@@ -2740,10 +3104,12 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 - **P2-FE-1** `SourcePreviewModal` `barRectRef` 对齐 PreviewPlayer
 
 #### 对抗性复审修复
+
 - **ASP-4** 并发测试对 closed channel 无条件排空导致 `go test` 挂死 → 删除排空
 - **ASP-6** rounds 200→50 降低 drop 日志风暴
 
 #### 验证
+
 - `go test ./... -count=1` ✅（13 包 ok）
 - `npx tsc -b` ✅
 - `npx vitest run` ✅（679 测试，34 文件）
@@ -2755,20 +3121,24 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **目标**：在 v4.3 收敛基础上执行第 8 轮性能深度对抗性审查，3 个并行子代理覆盖后端/前端/媒体三维度，28 发现。
 
 #### 审查文档
+
 - `docs/review-v4.4-report.md`（性能审查报告，28 发现 / 8 变更文件）
 - `docs/review-v4.4-adversarial.md`（红队对抗性审查，5 个新攻击面全部闭合，累计 44 个）
 
 #### R1 修复项（15 项）
+
 - **后端** P1-1 ExportArgsV2 `-nostats` + P1-2 importBatch 并行 QuickHash + P2-1 editWithHistorySnapshot 6 handler 迁移 + P2-2 DeleteProject 冗余 DELETE + P2-3 ListAIPlans LIMIT + P2-4 13 List 预分配 + P2-5 wshub RWMutex + P2-7 sources.path 索引
 - **前端** P1-FE-4 barRectRef 缓存 + P2-FE-1 centerClip 复用 + P2-FE-5 keyframesByClip Map + P2-FE-6 groupBounds 单次遍历
 - **媒体** P2-1 位运算 abs + P2-3 FrameArgs/StripArgs `-an` + P2-6 slices.SortFunc
 
 #### 对抗性复审修复（3 项）
+
 - **ASP-1** wshub Publish 锁外发送 + Unsubscribe close 竞态 send-on-closed-channel panic（P0）→ 恢复 RLock 内发送
 - **ASP-2** interpolateSortedKeyframes O(N) 线性扫描 → sort.Search 二分搜索 O(log N)
 - **ASP-3** StripArgs `-an` 位置从 -i 前移到 -i 后
 
 #### 验证
+
 - `go build ./...` ✅
 - `go test ./...` ✅（13 包 ok）
 - `npx tsc --noEmit` ✅
@@ -2781,12 +3151,14 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **目标**：在 v4.2 收敛基础上执行第 7 轮性能深度对抗性审查，3 个并行子代理覆盖 Go 后端性能、React 前端渲染、媒体导出管线三个维度。
 
 #### 审查文档
+
 - `docs/review-v4.3-report.md`（性能审查报告，47 发现 / 24 已知债务 / 9 变更文件）
 - `docs/review-v4.3-adversarial.md`（红队对抗性审查，4 个新攻击面全部闭合，累计 39 个）
 
 #### R1 修复项（15 项）
 
 **前端渲染（8 项）**：
+
 - **P1 FE-1** EditorPage `currentIdx` 未 useMemo，播放时每帧 O(N) findIndex → 提升到 useMemo
 - **P1 FE-2** EditorPage `refresh()` 三个 API 串行 await → Promise.all 并行（省 200-600ms/次）
 - **P1 FE-4** Timeline `handlePointerMove` 每帧 `getBoundingClientRect` 强制回流 → `canvasRectRef` 缓存
@@ -2797,6 +3169,7 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 - **P2 FE-8** Timeline `drawPlan` 中 `findIndex` O(P×N) → `clipIdxMap` useMemo O(1) 查找
 
 **后端性能（7 项）**：
+
 - **P1 BE-6** `missingHandler` 串行 `os.Stat` 遍历所有 source → `errgroup.SetLimit(8)` 并行（100 source 从 ~1s 降到 ~125ms）
 - **P2 BE-1** `downsampleWaveform` `var out []float32` 未预分配 → `make([]float32, 0, ceil(n/g))`
 - **P2 BE-2** `ExportArgsV2` `var fc strings.Builder` 未 Grow → `fc.Grow(len(clips) * 512)`
@@ -2819,6 +3192,7 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 媒体管线 8 项（快速 seek/编码器配置/导入并行化/worker 提升/has_audio 字段/流式波形/proxy480 转码/原子写入）
 
 #### 验证
+
 - `go build ./...` 编译通过
 - `go test ./... -count=1 -short` 全绿（13 包 ok）
 - `npx tsc -b` 零错误
@@ -2831,33 +3205,39 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **目标**：在 v4.1 收敛基础上执行第 6 轮性能+正确性深度对抗性审查，3 个并行子代理覆盖后端性能、前端渲染、正确性/竞态三个维度。
 
 #### 审查文档
+
 - `docs/review-v4.2-report.md`（性能+正确性审查报告，13 可修复 / 10 已知债务）
 - `docs/review-v4.2-adversarial.md`（红队对抗性审查，8 个攻击面全部闭合，累计 35 个）
 
 #### R1 修复项（6 项性能 + 1 项回退）
 
 **后端性能**：
+
 - **P1-INDEX-1** `clips.source_id` 无索引 → 添加 `idx_clips_source` 索引，消除 RefCount 全表扫描
 - **P1-DB-3** `missingHandler` N+1 逐条 UPDATE → `MarkSourcesMissingBatch` 批量 UPDATE（500 条/批）
 - **P2-MEM-3** `strings.Builder` 未预分配 → `sb.Grow(totalFrames * 60)`
 
 **前端渲染**：
+
 - **P1-FE-1** PreviewPlayer 7 个 `interpolateKeyframes` 每帧 filter+sort+分配 → keyframeMap 预排序 + `interpolateSorted` + 7 个 useMemo
 - **P1-FE-3** `onPointerMove` 中 `getBoundingClientRect` 强制回流 → `onPointerDown` 缓存尺寸到 gestureRef
 - **P2-FE-3** ParamPanel `colorConfigs` 静态数组每次渲染重建 → 提升到模块级 `COLOR_CONFIGS`
 
 **复审回退**：
+
 - **P1-MIGR-2** keyframes 清理版本化迁移 → 回退为无条件 DELETE（版本化丢失安全网，过度工程化）
 
 #### 扩展深度审查修复（7 项）
 
 **后端正确性**：
+
 - **E1** (P1) `UpdateSourceMeta` 错误被忽略 → 失败时标记 source "failed" + pubProgress "failed"
 - **E3** `scanner.Err()` 未检查 → 添加日志，防止 ffmpeg SIGPIPE
 - **D1** `totalFrames` 无上限 → 上限 200,000 帧（防 24h 视频 OOM）
 - **4.1-BE** 导出关键帧每帧 filter+sort+分配 → 预分区+预排序+`interpolateSortedKeyframes`
 
 **前端性能**：
+
 - **2.2** PreviewPlayer `effTransform`+`previewGeometry` 每帧重建 → useMemo
 - **2.3** PreviewPlayer `clipIdx` O(N) findIndex 每帧 → useMemo
 - **F1+F2** health check/getProject `fetch().then()` 无 mount guard → `cancelled` 标志
@@ -2882,15 +3262,18 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **目标**：在 v4.0 收敛基础上执行第 5 轮 5 轴对抗性审查，重点检视 v4.0 未覆盖的结构性维度（架构设计、可读性、深层正确性、错误处理）。
 
 #### 审查文档
+
 - `docs/review-v4.1-report.md`（5 轴审查报告，0 P0 / 1 P1 / 3 P2）
 - `docs/review-v4.1-adversarial.md`（红队对抗性审查，2 个攻击面全部闭合，累计 27 个）
 
 #### R1 修复项（1 P1 + 1 P2）
 
 **深层正确性**：
+
 - **P1-ERR-BOUNDARY-1** 无 React ErrorBoundary：新增 `ErrorBoundary.tsx` 组件，包裹 `<App />`，捕获未捕获渲染异常后渲染友好错误提示（含"刷新页面"按钮），防止白屏崩溃。
 
 **错误处理**：
+
 - **P2-SSE-1** SSE goroutine 无 panic 恢复：`conn.Read` 循环添加 `defer recover()` 保护，记录 panic 日志并确保 `cancel()` 被调用。
 
 #### 已知债务（记录跟踪）
@@ -2919,16 +3302,19 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 **目标**：在 v3.9 收敛基础上执行第 4 轮 4 维度对抗性审查，搜索遗漏的防御性加固项。
 
 #### 审查文档
+
 - `docs/review-v4.0-report.md`（4 维度审查报告，0 P0 / 2 P1 / 6 P2）
 - `docs/review-v4.0-adversarial.md`（红队对抗性审查，6 个攻击面全部闭合，累计 25 个）
 
 #### R1 修复项（2 P1 + 6 P2）
 
 **安全**：
+
 - **P1-DOCKER-1** Dockerfile 以 root 运行：添加 `useradd -M -s /bin/false app && chown -R app:app /app` 和 `USER app`，降低容器逃逸后权限。
 - **P2-ERR-1** 错误信息泄露内部路径：新增 `logInternalError` 辅助函数（helpers.go），对客户端 500 错误使用通用 "internal error"，完整错误仅记录到服务端日志。覆盖 7 处关键路径泄露点（list clips / get project / create export dir / create frames dir / create file_frames dir / create uploads dir / probe / list exports）。
 
 **正确性**：
+
 - **P1-SRC-1** PreviewPlayer srcSec NaN/Infinity：`clip.in_frame / clipFps` 当 clipFps 为 0 时产生 NaN，添加 `clipFps > 0` 守卫，srcFrame 使用 `clipFps > 0 ? Math.round(srcSec * clipFps) : 0` 兜底。
 - **P2-KF-1** handleAddKeyframe clipDur NaN：`clipDurSec` 返回值未校验，添加 `isFinite` 检查，无效时提前 return。
 - **P2-COLOR-1** colorFilter 无界 CSS：temperature/tint 钳制到 [-1, 1]，防止极端 CSS filter 值。
@@ -2936,6 +3322,7 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 - **P2-SNAP-1** snapSec 返回类型：返回 `{ value, snapped }` 结构，让调用方明确知道吸附是否成功。同步更新 Timeline.tsx 调用方和测试。
 
 **测试覆盖**：
+
 - **P2-TEST-1** snapSec 空 targets 测试：新增 `snapSec: 空targets` 测试用例，验证 snapped 标志正确性。
 
 #### R2 交叉复审
@@ -2964,15 +3351,18 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 **目标**：在 v3.8 收敛基础上执行第 3 轮 4 维度对抗性审查，重点验证 v3.8 修复回归 + 搜索遗漏的防御性加固项。
 
 #### 审查文档
+
 - `docs/review-v3.9-report.md`（4 维度审查报告，0 P0 / 0 P1 / 5 P2）
 - `docs/review-v3.9-adversarial.md`（红队对抗性审查，5 个攻击面全部闭合）
 
 #### R1 修复项（4 项 P2）
 
 **后端**：
+
 - **P2-NAME-1** createProject / renameProjectHandler 项目名无长度上限：限制 ≤256 字符，与 loginHandler 用户名限制一致，防止 UI 溢出和潜在 DoS。
 
 **前端**：
+
 - **P2-CACHE-1** Timeline 组件卸载时未清理 imgCache/waveformCache：useEffect cleanup 新增 `clear()`，避免长 session 多项目切换累积内存。
 - **P2-J-1** api.ts 中 j() 函数 JSON.parse 失败时静默返回 `{}`：添加 `console.warn`（含 URL、文本长度、错误信息），帮助定位后端输出损坏问题。
 - **P2-OWNER-1** 项目表无 user_id 字段：仅记录为已知 v3.5 遗留 D13，单用户场景无影响。
@@ -2982,20 +3372,24 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 - **P2-NAME-1b** renameProjectHandler 缺少项目名长度限制（R2 交叉复审发现）：补全与 createProject 一致的长度限制。
 
 #### v3.8 修复回归验证
+
 - 9 项关键修复（P0-1 exportHandler context / SEC-1 aspectHandler ratio / SEC-3 loginHandler 用户名 / SEC-4 AI handler 归属校验 / P2-6 updateKeyframeHandler TOCTOU / FE-V38-006~013 / R2-CORR-1~2）全部确认无回归。
 
 #### 验证
+
 - `go build ./...` 编译通过
 - `go test ./... -count=1` 全绿（13 包 ok）
 - `npx tsc -b` 零错误
 - `npx vitest run` 676 测试全绿（34 个测试文件）
 
 #### 审查轮次
+
 - Round 1：4 维度并行审查，0 P0 / 0 P1 / 4 P2 发现
 - Round 2：2 子代理交叉复审，1 P2 遗漏补充
 - **v3.9 审核循环正式收敛关闭** ✅
 
 #### 累计攻击面闭合统计
+
 - v3.8：14 个攻击面（1 P0 + 4 P1 + 9 P2）
 - v3.9：5 个攻击面（0 P0 + 0 P1 + 5 P2）
 - **累计 19 个攻击面全部闭合**
@@ -3007,21 +3401,25 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 **目标**：在 v3.7 收敛基础上执行 4 维度并行对抗性审查（安全/正确性/性能/测试覆盖），修复 exportHandler context 取消回归、AI handler 归属校验顺序、keyframe TOCTOU 竞争、前端类型对齐等缺陷。
 
 #### 审查文档
+
 - `docs/review-v3.8-report.md`（4 维度审查报告，1 P0 + 4 P1 + 13 P2 修复 + 8 P2 开放项）
 - `docs/review-v3.8-adversarial.md`（红队对抗性审查，14 个攻击面全部闭合）
 
 #### R1 修复项（1 P0 + 4 P1 + 11 P2）
 
 **后端 P0**：
+
 - **P0-1 exportHandler context 取消回归**：exportV2 goroutine 使用 `c.Request.Context()`，HTTP 响应返回时即被取消导致 ffmpeg 被 SIGKILL。改用 `context.WithTimeout(context.Background(), 60*time.Minute)`，与 processImport 对齐。
 
 **后端 P1（安全/并发）**：
+
 - **SEC-1 aspectHandler ratio 无上界**：100000:1 等极端值可导致导出 OOM。限制 w/h 为 1-32 正整数。
 - **SEC-3 loginHandler 用户名无长度限制 + loginFails map 无界增长**：限制用户名 ≤256 字符；loginFails 超 10000 条时清理过期项。
 - **SEC-4 AI handler 归属校验顺序**：7 个 AI handler 中 `refreshSessionLock` 在 `projectBelongsToUser` 之前。将归属校验前置。
 - **P2-6 updateKeyframeHandler TOCTOU**：GetKeyframe 在 WithLock 之外，并发 deleteKeyframe 导致静默更新 0 行。移入 WithLock 内。
 
 **前端 P2（类型对齐/健壮性）**：
+
 - FE-V38-001 OrphanItem.size 改可选；StoragePanel.fmtSize 签名对齐
 - FE-V38-002 UserAction 补全 session_id/suggested_by_ai/before_state/after_state
 - FE-V38-004 splitClip/duplicateClip/freezeClip 返回类型加 warning 字段；前端消费
@@ -3037,18 +3435,22 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 #### R2 修复项（2 P2 正确性 + 2 P1 测试假阳性 + 6 P1 测试缺口）
 
 **P2 正确性**：
+
 - **R2-CORR-1 flushTransform pendingRef 数据丢失**：API 调用前清空 pendingRef，瞬时网络失败时数据丢失。改为成功后清空、失败时恢复。
 - **R2-CORR-2 AI suggest_split 未消费 warning**：捕获 editWarning 并加入 toast。
 
 **P1 测试假阳性修复**：
+
 - suggest_keep 测试 mock 从 `suggestion_id: 1` 改为无 suggestion_id（与后端行为对齐）
 - 默认 mockListSources 补全 `quick_hash: "abc"`（原缺失导致 FE-V38-012 守卫误拦截）
 
 **P1 测试缺口补充（6 个新测试）**：
+
 - 后端：TestAspectRatioValidation / TestLoginUsernameTooLong / TestExportConflictWhileRunning / TestKeyframeConcurrentDeleteUpdateTOCTOU
 - 前端：FE-V38-007 aspect 回滚测试 / FE-V38-012 quickHash 空值守卫测试
 
 #### 验证
+
 - `go build ./...` 编译通过
 - `go test ./... -count=1` 全绿（含 4 个新增 P1 测试）
 - `npx tsc -b` 零错误
@@ -3061,20 +3463,24 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 **目标**：执行 3 维度（安全/并发/前后端一致性）深度对抗审核，修复并发 TOCTOU 丢失更新漏洞、前后端字段不一致、WS 消息协议错位、素材库健壮性等问题，补全错误日志和防御性幂等保护。
 
 #### 审查文档
+
 - `docs/review-v3.6-report.md`（3 维度审查报告，5 P1 + 7 P2；R2 复审 0 P0/0 新增 P1）
 
 #### Round 1 修复项（6 项 P1）
 
 **后端（P1-1 / P1-2）**：
+
 - **P1-1 5 个 handler TOCTOU 丢失更新**：`setClipSpeed`、`setClipVolume`、`reverseHandler`、`copyAttrsHandler`、`replaceHandler` 的「ListClips→修改→PushHistoryAndReplaceTx」临界区未加锁，并发请求可丢失更新。统一用 `WithLock` 包裹整段读改写，返回 400/500 正确 HTTP 语义，同时修复 `result, _ = ListClips()` 错误吞噬。
 - **P1-2 applyAIPlanHandler 并发安全**：锁内二次校验 `p.Status == "pending"`（防重复 apply）；恢复 `UpdateAIPlanStatus` 错误日志（不再 `_ =` 吞噬）；幂等响应 non-pending plan 返回 200 + `skipped` 原因。
 
 **前端（P1-3 / P1-4 / P1-5）**：
+
 - **P1-3 aspect_ratio 字段名不一致**：`Project` 接口 `aspect?` → `aspect_ratio?`，与后端 `ProjectResp.AspectRatio` json tag 对齐，修复宽高比持久化失效。
 - **P1-4 ProgressMsg 类型错误**：`ProgressMsg` 从 `{type, pct?, msg?}` 改为 `{source_id, phase, status}`，与后端 pubProgress 发送格式对齐；SourceLibrary 订阅正确字段。
 - **P1-5 SourceLibrary 错误态 + WS 节流**：fetch 失败展示错误信息+重试按钮；WS 消息 500ms 节流（防导入风暴）；终态正确识别（ready/failed/unsupported:*）；WS 重连后补偿刷新（onOpen 回调），追回断连期间错过的终态。
 
 **P2 附带修复**：
+
 - **P2-2 Keyframe 类型补充**：为 Keyframe 接口添加 `created_at: string` 字段，与后端 json tag 对齐。
 
 #### Round 2 对抗修复（5 项 R2 发现）
@@ -3086,17 +3492,20 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 - **R2-FE-2 WS 重连补偿**：connectProgress 新增 onOpen 可选回调，重连时触发 scheduleRefresh 追赶断连期间终态
 
 #### 验证
+
 - `go build ./...` 编译通过
 - `go test ./... -count=1` 全绿（13 包 ok，api 包 23.6s）
 - `npx tsc --noEmit` 零错误
 - `npx vitest run` 674 测试全绿（34 个测试文件）
 
 #### 审查轮次
+
 - Round 1：3 维度审查，5 P1 + 7 P2 发现
 - Round 2：2 subagent 对抗复审，0 P0 / 0 新增 P1，R2 发现 5 项中等级问题全部修复
 - **v3.6 审核循环正式收敛关闭** ✅
 
 #### 遗留事项（登记 v3.7）
+
 - R2-BE UpdateAIPlanStatus 失败导致 plan 保持 pending 的极端边界（当前锁内二次校验已幂等防护）
 - R2-FE refresh 无 mounted 守卫（React warning，与 EditorPage 行为一致）
 - R2-FE Source frame_count/size_bytes 字段后端未返回（优雅降级为空字符串）
@@ -3113,11 +3522,13 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 关闭 v3.4 遗留的 P1 修复项，补全对抗性回归测试护栏。
 
 #### 审查文档
+
 - `docs/review-v3.5-report.md`（4 维度审查报告，1 P0 + 6 P1 + ~25 P2）
 
 #### 修复项（7 项：1 P0 + 6 P1）
 
 **P0（1 项）**：
+
 - **P0-1 D7-D13 零回归测试**：v3.4 修复的 D7-D13 共 7 项缺陷无对应回归测试。新增 7 个后端测试：
   `TestD7KeyframeTimeSecUpperLimit`（time_sec 99999→400 / -1→400 / 86400→201 边界）、
   `TestD8ApplyTransformFieldFadeRange`（fade_in_sec/fade_out_sec [0,60] 校验）、
@@ -3128,6 +3539,7 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
   `TestD13ProcessImportUploadCleanupGuard`（导入失败不删除 upload 文件）。
 
 **P1（6 项）**：
+
 - **P1-1 undo 无法清空 keyframes**：`SnapshotData.Keyframes` 移除 `omitempty` 标签，空切片序列化为 `[]` 而非省略字段，
   反序列化后为空切片（非 nil），区分旧格式快照（裸 `[]ClipInput`，Keyframes==nil）；`snapshotProject` 增加 nil→空切片守卫。
 - **P1-2 batchDeleteClips TOCTOU 竞态**：`ListClips`→过滤→`PushHistoryAndReplaceTx` 临界区原未串行化，并发编辑存在丢失更新；
@@ -3147,15 +3559,18 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 #### 新增测试（后端 7 + 前端 2 = 9）
 
 **后端**（`internal/api/api_test.go` 7）：
+
 - `TestD7KeyframeTimeSecUpperLimit` / `TestD8ApplyTransformFieldFadeRange` / `TestD9AppendClipRejectsNonPositiveDuration` /
   `TestD10KeyframeValueRange` / `TestD11ActionTimelineNoBeforeAfterState` / `TestD12RestoreProjectKeyframesNilGuard` /
   `TestD13ProcessImportUploadCleanupGuard`
 
 **前端**（`EditorPage.test.tsx` 1 修改 + 1 新增）：
+
 - D4 重写为非虚通过（`mockClipDurSec` 可配置 mock）
 - D6 新增极端 case（totalSec=2 < centerOffsetSec=3.25 → scrollSec 不被锁到负值）
 
 #### 验证
+
 - `go test ./... -short` 全绿（13 包 ok，含 7 个 D7-D13 回归测试）
 - 前端 `vitest run` 674 测试全绿（含 D4 重写 + D6 极端 case）
 - `tsc -b` + `npm run build` 全绿
@@ -3165,6 +3580,7 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 **目标**：对 Round 1 修复进行交叉对抗性复核（并发安全/正确性/测试虚通过维度），由 2 个独立子代理并行验证。
 
 #### 复核结果
+
 - 2 个 subagent 一致确认：Round 1 全部 7 项修复正确，无死锁、无回归、无虚通过
 - 发现 4 项 P2 级 Concern（0 P0 / 0 P1）
 
@@ -3175,13 +3591,16 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 - **CONCERN-2 ListClips 错误吞噬**：`transformHandler` / `batchDeleteClips` 在 `PushHistoryAndReplaceTx` 成功后回读片段列表时用 `result, _ = s.d.Store.ListClips(pid)` 吞噬错误，与 `editWithHistory` 的错误传播模式不一致；改为 `var lerr error; result, lerr = ...; return lerr`，确保回读失败时 HTTP 响应能正确返回 500 而非返回空数据 200。
 
 #### 遗留 P2（记录为低优先级）
+
 - **CONCERN-3**：P1-2/P1-3/P1-5 缺少定向单元测试（目前由 D7-D14 + 并发 race 测试间接覆盖）
 - **CONCERN-4**：D13 仅覆盖失败路径，未覆盖成功路径
 
 #### 新增测试（后端 1）
+
 - `TestD14KeyframeWhitelistMigrationConsistency`（白名单一致性 + 行为测试）
 
 #### 验证
+
 - `go test ./... -short` 全绿（13 包 ok，D7-D14 共 8 测试）
 - 前端 `ParamPanel.test.tsx` 42 测试全绿
 - `tsc -b` + `npm run build` 全绿
@@ -3191,6 +3610,7 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 **目标**：对 Round 2 三项修复做最终交叉对抗性验证（非虚性 + 4 维度最终审核），由 1 个独立子代理执行。
 
 #### 复核结果
+
 - **Round 2 三项修复全部非虚** ✅
   - C1 注释与断言、`ParamPanel.tsx` 实际 clamp 三方一致（`[0, 60]`）
   - CONCERN-1 D14 测试：`keyframePropertyWhitelist` map / `Open()` 迁移 SQL / 测试 expected 三方一致；删除迁移语句后 `nonWhitelistCount` 会变为 2，测试能捕获回归
@@ -3199,12 +3619,14 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 - **新增 P0 / P1：无**
 
 #### 收敛判定
+
 - Round 1：1 P0 + 6 P1 修复
 - Round 2：0 P0 / 0 P1，4 项 P2 Concern（3 修复 + 1 遗留）
 - Round 3：0 P0 / 0 P1，3 项 P2 测试覆盖缺失（不阻塞）
 - **v3.5 审核循环正式收敛关闭** ✅
 
 #### 遗留事项（登记 v3.6）
+
 - D14 WS 协议字段对齐
 - D13 多用户 source 归属
 - B11 Playwright 端到端集成测试
@@ -3223,6 +3645,7 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 #### 修复项（15 项：5 P1 + 10 P2）
 
 **P1（5 项）**：
+
 - **D1 relink codec 污染**（F9 关闭）：`relink.Spec` 新增 `Codec` 字段，`Match()` 在 hash 不匹配时强制 codec 一致；`relinkHandler` hash 变化时 `forceRegenProxy` 删除旧 720p/480p/strip/waveform 并重生成，防止 h264→hevc 误匹配导致代理污染。
 - **D2 关键帧属性白名单收窄**（F5-kf 关闭）：`keyframePropertyWhitelist` 从 7 属性（tx/ty/scale/rotation/brightness/contrast/saturation）收窄到 3 属性（brightness/contrast/saturation），前端 `ParamPanel` 移除 scale/rotation 的 kfButton，与后端白名单对齐防越权写入。
 - **D3 fade 负数/超大值**：`ParamPanel` 淡入/淡出 onChange 钳制到 `[0, 10]`，`Math.min(10, Math.max(0, v))`，防止负数或 999s 传后端。
@@ -3230,6 +3653,7 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 - **D5 批量删除双击**：`handleBatchDelete` 用 `deletingRef` 防双击，第一次 await 期间第二次点击直接 return，防 `selectedClipIds` 未清空时复用闭包发起第二次 API 导致状态不一致。
 
 **P2（10 项）**：
+
 - **D7 关键帧 time_sec 上限**：`store.MaxKeyframeTimeSec = 86400` 常量，`addKeyframeHandler` 校验 `time_sec ∈ [0, 86400]`，防 99999s 无效关键帧。
 - **D8 AI 计划 fade 范围**：`applyTransformField` 对 `fade_in_sec`/`fade_out_sec` 校验 `[0, 60]`，防 LLM 生成负数或超大值。
 - **D9 零/负时长片段**：`AppendClipWithFPS` 拒绝 `outFrame <= inFrame` 返回错误；`ReplaceClipsTx` 对非正时长日志警告（不阻塞兼容旧数据）。
@@ -3244,12 +3668,14 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 #### 新增测试（后端 8 + 前端 8 = 16）
 
 **后端**（`internal/relink/match_test.go` 4 + `internal/api/api_test.go` 4）：
+
 - `TestMatchCodecMismatchRejects` / `TestMatchCodecSameButHashDiffersMatches` / `TestMatchHashSameIgnoresCodec` / `TestMatchEmptyCodecBackwardCompat`（D1）
 - `TestRelinkDifferentHashForcesProxyRegen` / `TestRelinkSameHashKeepsProxy`（D1）
 - `TestKeyframeWhitelistRejectsNonColor`（D2）
 - 8 个 freeze/split 关键帧转移测试 fixture 从 `scale` 改为 `contrast`（D2 对齐）
 
 **前端**（`EditorPage.test.tsx` 4 + `ParamPanel.test.tsx` 3 + `PreviewPlayer.test.tsx` 1）：
+
 - `D4: handleAddKeyframe 在 scrollSec 超出片段时长时 → timeInClip 被钳到 clipDur`
 - `D5: handleBatchDelete 双击 → batchDeleteClips 只被调用 1 次`
 - `D6: onScroll(999) 当 totalSec=6 → scrollSec 钳到 6-3.25=2.75`
@@ -3260,16 +3686,19 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 - `D15: 手势期间 30s 定时器暂停 → 推进 30s 不触发 onToggleTransformMode(false)`
 
 #### 审查文档
+
 - `docs/review-v3.4-report.md`（4 维度审查报告，16 项发现 D1-D16）
 - `docs/review-v3.4-adversarial.md`（9 场景红队对抗性报告 A1-A9）
 
 #### 验证
+
 - `go test ./... -short` 全绿（13 包 ok，含 relink/api 包新增测试）
 - 前端 `vitest run` 673 测试全绿（含 8 个 D16 对抗测试）
 - `tsc -b` + `npm run build` 全绿
 - v3.3 登记的 F5-kf / F9 / F10 / F11 / B11 五项遗留事项正式关闭。
 
 #### 登记 v3.5 后续轮次
+
 - D14 WS 协议字段对齐（前端类型 vs 后端 JSON 字段命名一致性）
 - D13 多用户场景 source 归属（当前单用户假设）
 - B11 Playwright 端到端集成测试（D16 已补单元层对抗测试）
@@ -3285,35 +3714,42 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 #### 修复项（1 项：P1，跨 3 层）
 
 **LLM 层**（`internal/llm/llm.go`）：
+
 - `PlanInput` 新增 `Clips []ClipMeta{ID, DurationSec}`，向 LLM 传入真实片段列表
 - `PlanItem` 新增 `ClipID int64` 字段（`clip_index` 保留为兼容字段）
 - 系统提示词从「用下标」改为「必须用 `clip_id`」
 - `generateAIPlanHandler` 从 `ListClips` 填充 `planInput.Clips`
 
 **apply Handler**（`internal/api/api.go`）：
+
 - 新增 `resolvePlanClip()` 按 `clip_id` 解析（优先）→ `clip_index` 回退（旧版兼容）
 - apply 循环内每次迭代在**当前** `tcs` 上重新解析（`split`/`delete` 修改数组后不影响后续 item）
 - 片段已删除 → 优雅 `skipped`，不越界崩溃
 
 **前端 Timeline overlay**（`web/src/api.ts` + `web/src/Timeline.tsx`）：
+
 - `AIPlanItem` 新增 `clip_id?: number`
 - 绘制 plan overlay 时优先通过 `clip_id` 查找片段，回退 `clip_index`
 
 #### 新增测试（3 Go 测试）
+
 - `TestResolvePlanClipPrefersClipID`：ID 优先、下标回退、未命中、split 后仍命中
 - `TestApplyAIPlanNoIndexDrift`：split c0 后 speed c1——clip_id 命中 c1，非下标漂移到错误片段；反向强制 clip_index 验证失败，证可捕获回归
 - `TestApplyAIPlanClipDeletedSkipped`：ghost clip_id → 全部 skipped，无 panic
 
 #### 审查文档
+
 - `docs/review-v3.3-report.md`（多维度审查报告）
 - `docs/review-v3.3-adversarial.md`（对抗性红队报告，AI 计划正确性维度）
 
 #### 验证
+
 - `go test ./... -short` 全绿（13 包 ok，含 llm 包），新增 3 测试通过
 - 前端 `tsc -b` 全绿；`vitest` 待跑（665 基线）
 - F2 正式关闭。
 
 #### 登记 v3.4 后续轮次
+
 - F5 上传归属 + 关键帧校验 / 动画一致性
 - F9 relink codec 匹配
 - F7 快照内存放大
@@ -3327,24 +3763,29 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 **目标**：修复同项目并发编辑的丢失更新 / 片段状态撕裂。
 
 #### 修复项（1 项：P1）
+
 - **P1 F4-conc 并发读改写串行化**：`editWithHistory` 的 `ListClips → fn → PushHistoryAndReplaceTx` 临界区原本未加锁——仅 `group_new` / `group_duplicate` 两个 handler 在外层包裹 `Store.WithLock`，其余 12 个编辑入口（`split`/`delete`/`move`/`merge`/`paste`/`speed`/`transform`/`freeze`/`reverse`/`volume` 等）直接裸调，同项目并发编辑会读到相同片段列表、各自写回导致最后一次写覆盖前一次。
   - 将 `Store.mu`（`WithLock`）移入 `editWithHistory` 内部，覆盖整段临界区，使全部 14 个编辑入口获得一致串行化语义。
   - 移除 `group_new` / `group_duplicate` 外层两处 `WithLock` 包裹（`Store.mu` 为**非可重入**互斥锁，保留会形成双重加锁死锁）。
   - 会话锁 `SessionLocker` 为软锁（仅协作提示），**不**对同 token 并发请求互斥，故无法替代此修复。
 
 #### 新增测试
+
 - `TestEditWithHistoryConcurrentNoLostUpdate`：16 goroutine 并发编辑同项目、各自把不同片段 `speed` 设为唯一值，结束后断言全部保留；`go test -race` 无数据竞争。
 - 反向验证：临时移除 `editWithHistory` 内 `WithLock` 重跑该测试 → 15/16 更新丢失、测试失败，证明测试能真实捕获回归。
 
 #### 审查文档
+
 - `docs/review-v3.2-report.md`（多维度审查报告）
 - `docs/review-v3.2-adversarial.md`（对抗性红队报告，并发维度）
 
 #### 验证
+
 - `go test ./... -short` 全绿（13 包 ok）；`go test -race` 无竞争。
 - 前端无改动（665 测试基线，`tsc`/`build` 绿）。
 
 #### 登记 v3.3 后续轮次
+
 - F2 AI 计划 `clip_index` 漂移（split 后索引失效）
 - F5 上传归属 + 关键帧校验 / 动画一致性
 - F9 relink codec 匹配
@@ -3359,24 +3800,29 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 **目标**：在 v3.0 首轮修复基础上，从登记清单选取确属真实控制失效的安全缺陷进行修复，并补充对抗性测试闭环。
 
 #### 修复项（3 项：1×P0 + 2×P1）
+
 - **P0 F1 跨项目 paste 源 IDOR**：`pasteHandler` 源归属校验由 `!crossProject && src.ProjectID != pid` 改为无条件 `src.ProjectID != pid`。原逻辑在 crossProject 为 true 时跳过校验，攻击者可直传他人 `source_id` + `target_project_id` 引用受害者源（越权 + 媒体文件泄露）。合法 O-08 跨项目粘贴经 `quick_hash` 在当前项目内复制源（sid 最终归属 pid），不受影响。
 - **P1 F14 登录暴力防护**：`server` 新增 `loginFails map[string]*loginFailInfo` + 独立 `loginMu`；连续失败达 `loginMaxFails=5` 次锁定 `loginLockDuration=5min`，期间返回 429，登录成功清零计数；惰性初始化兼容测试直接构造 `server`。
 - **P1 F4 导出 vcodec/bitrate 白名单**：新增 `allowedVideoCodecs`（h264_qsv/hevc_qsv/libx264/libx265/mpeg4/vp9/av1）与 `validBitrate`（正则 `^\d{1,9}[kKmM]?$` + 量级上限）；非法值在 ffmpeg 构造前返回 400，杜绝异常编码参数导致的资源耗尽。
 
 #### 新增测试（6 Go 测试）
+
 - `TestLoginRateLimit` / `TestLoginRateLimitResetsOnSuccess`：F14 锁定触发、锁定期拒绝、成功后清零
 - `TestPasteRejectsForeignSource`：F1 外来源拒绝 + 合法源放行
 - `TestExportRejectsBadCodecAndBitrate` / `TestValidBitrateWhitelist` / `TestAllowedVideoCodecsWhitelist`：F4 白名单与边界
 
 #### 审查文档
+
 - `docs/review-v3.1-report.md`（多维度审查报告）
 - `docs/review-v3.1-adversarial.md`（对抗性红队报告）
 
 #### 验证
+
 - `go test ./... -short` 全绿（13 包 ok），新增 6 测试通过。
 - 前端本轮无改动（665 测试基线，`tsc`/`build` 绿）。
 
 #### 登记 v3.2 后续轮次
+
 - F2 AI 计划 `clip_index` 漂移（split 后索引失效）
 - F4-conc 并发读改写串行化（`editWithHistory` 不在 `WithLock` 内）
 - F5 上传归属 + 关键帧校验 / 动画一致性
@@ -3392,12 +3838,14 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 **目标**: 在 v2.9 已闭环全部历史审计项的基础上，执行**新鲜对抗性复核**，发现仍真实存在的缺陷并修复，建立「审查→报告→修复→文档→commit」持续循环。
 
 #### 审查流程
+
 - 3 个独立子代理并行审查（后端安全/正确性、前端正确性/性能、跨层攻击面）+ 人工交叉复核
 - 4 维度：安全 / 正确性 / 性能 / 测试覆盖；对抗假设：多租户低权限账号、弱网、低端机、狂点、快速切项目、混合 fps/旋转素材
 - 输出 `docs/review-v3.0-report.md`（多维度审查报告）+ `docs/review-v3.0-adversarial.md`（对抗性红队报告）
 - 发现：**P0×2 / P1×6 / P2×12**
 
 #### 首轮修复（6 项）
+
 - **P0 B1 跨项目变换污染**：`flushTransform`/`flushColor`/`flushVolume` 增加「片段必须仍属于当前 `clips`」守卫（依赖加入 `clips`），杜绝把 A 项目变换静默写成 B 项目同名片段。
 - **P0 B2 跨项目误删全部导出**：`ExportedList` 增加 `useEffect(()=>setConfirmAll(false),[projectId])`，切项目后复位二次确认态。
 - **P1 F3 符号链接路径穿越**：`isPathWithinDir`/`pathAllowed` 增加 `EvalSymlinks` 解析 + `resolveExistingPrefix` 辅助（仅解析已有父链、保留末端不存在文件）；v2.9 声称「路径穿越防护已完成」此处存在真实控制失效。
@@ -3406,10 +3854,12 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 - **P2 B8 StoragePanel confirmingId 切换复位**：增加 `useEffect(()=>setConfirmingId(null),[projectId])`。
 
 #### 新增测试
+
 - `TestIsPathWithinDirSymlink`：锁定软链接越界被拦截（受限环境自动 skip）
 - `ExportedList` 切换 projectId 复位 confirmAll 对抗用例
 
 #### 登记后续轮次（v3.1+）
+
 - F1 跨项目粘贴源 IDOR（pasteHandler crossProject 跳过源归属校验）
 - F2 AI 计划 clip_index 漂移（split 后索引失效）
 - F14 登录暴力防护（无失败计数/锁定）
@@ -3417,6 +3867,7 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 - F4 codec/bitrate 白名单、F5 上传归属 + 关键帧校验/动画一致性、F9 relink codec 匹配、F7 快照内存放大、F10/F11 关键帧范围 + 负时长片段、B11 前端对抗用例补全
 
 #### 验证
+
 - 前端 665 测试 + `tsc` + `build` 全绿；`go test ./... -short` 全绿。
 
 ## [v2.9] - 2026-07-09
@@ -3426,6 +3877,7 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 **目标**: 对 v2.8 进行 4 维度深度代码审查，修复发现的代码质量问题。
 
 #### 审查流程
+
 - 4 维度并行 subagent 审查（安全/正确性/性能/文档一致性）
 - 手动补充验证后端安全路径（归属校验、路径穿越、SQL注入、会话锁、事务完整性）
 - 审查报告：`docs/review-v2.9-audit.md`（0 P0 + 1 P1 + 9 P2）
@@ -3433,17 +3885,20 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 #### 已修复（P1 1项 + P2 1项）
 
 **P1-CSS-1**: EditorPage Tab 按钮 CSS borderBottom 简写/长写冲突
+
 - 删除 L1515 的 `borderBottom` 简写属性，保留 `borderBottomWidth`/`borderBottomStyle`/`borderBottomColor` 长写属性
 - 消除测试输出中 "Updating a style property during rerender (borderBottom) when a conflicting property is set" 警告
 - 减少真机低性能设备上的不必要重排
 
 **P2-MAGIC-1**: EditorPage 魔法数字提取为模块级常量
+
 - `DEBOUNCE_TRANSFORM_MS = 800`（变换防抖）
 - `DEBOUNCE_VOLUME_MS = 500`（音量/调色/淡入淡出防抖）
 - `HEALTH_CHECK_INTERVAL_MS = 30000`（健康检查间隔）
 - 替换 L383/L94/L793/L855/L895 共 5 处魔法数字
 
 #### 后端安全验证（确认完善）
+
 - 归属校验：所有关键 handler 均已调用 `projectBelongsToUser`
 - 路径穿越：`isPathWithinDir` 使用 `filepath.Abs` + `filepath.Rel` + `strings.HasPrefix`（**注：v3.0 发现 `filepath.Abs` 不解析符号链接，media_root 内软链接可越界，已在 v3.0 F3 修复为 `EvalSymlinks` 解析**）
 - SQL注入：全部参数化查询，无字符串拼接
@@ -3451,10 +3906,12 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 - 事务完整性：`PushHistoryAndReplaceTx`、`restoreProjectTx`、`TransferKeyframesTx` 回滚路径完整
 
 #### 接受现状（P2 8项）
+
 - P2-CSS-2: 前端测试 act() 警告（React 18 异步状态更新常见警告，不影响功能）
 - 其余 P2 为代码质量打磨项（文档同步/测试命名/注释优化等），已有完善基础
 
 #### 审核与交付
+
 - 4 维度对抗性审核：0 P0 + 1 P1 + 9 P2（P1 已修复，P2 接受现状）
 - 手动补充验证后端安全路径：全部通过
 - 前端 664 测试 + tsc + build 全绿
@@ -3468,24 +3925,28 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 **目标**: 关闭 v2.8 defer 清单 6 项，补全用户可见功能。
 
 #### 切片 92：预览有声
+
 - PreviewPlayer 移除硬编码 muted，改为 effectiveMuted/effectiveVolume
 - speed>2 自动静音，clip.volume 0-1浮点同步预览，负值clamp [0,1]
 - useEffect + videoRef.current.volume 设置（JSX volume prop无效）
 - 新增 8 测试
 
 #### 切片 93：O-19 搜索排序
+
 - SourceBrowser 新增搜索框+排序下拉(名称/日期/大小)
 - 后端 browseHandler 补 mod_time 字段(os.Stat)
 - 目录条目置顶不受搜索/排序影响
 - 新增 8 测试
 
 #### 切片 94：O-14 帧步进手势
+
 - PreviewPlayer 双指水平滑检测(dx>40,dy<30)触发 stepFile
 - 防误触：垂直滑动不触发，frameSwipeTriggered 防重复
 - 默认模式生效，变换模式禁用
 - 新增 6 测试
 
 #### 切片 95：O-11 变换手势
+
 - transform.ts 新增 applyRotation
 - PreviewPlayer 30s无操作自动退出变换模式+rotation手势(atan2+>1°防抖)
 - ClipToolbar 新增✋变换按钮(高亮#4a90d9)
@@ -3494,15 +3955,18 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 - 新增 15 测试
 
 #### 切片 96：依赖升级
+
 - npm audit fix: 修复undici high漏洞(TLS证书验证绕过)，0漏洞
 - go get -u=patch: 14个Go依赖patch升级(gin/validator/sonic/websocket等)
 - 全量验证通过
 
 #### 切片 97：测试盲区补全
+
 - 前端623→660测试(+37): PreviewPlayer/transform/ClipToolbar/EditorPage/SourceBrowser
 - 后端+8测试: browseHandler mod_time/size/扩展名白名单/空目录/鉴权/大小写
 
 #### 切片 98：4维度对抗性审核+文档闭环+tag v2.8
+
 - 安全审核：通过(0 P0/P1/P2)
 - 正确性审核修复：P0-1(双指scale被rotation覆盖→合并为单次onTransformChange)+P1-1(angleDelta跨±180°边界→归一化)+P1-2(弹窗未重置rotation→补rotation:0)
 - 性能审核修复：P1(合并onTransformChange)+P2(SourceBrowser useMemo搜索排序优化)
@@ -3517,34 +3981,42 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 **目标**: 关闭 v2.6 后跨切片累积扫描发现的 7 项 P1 系统性假设缺陷，不新增产品功能。
 
 #### 切片 88a：后端重启孤儿状态恢复
+
 - `RecoverStaleStatus()`：exports `running`→`failed`、sources `pending`→`failed`，幂等
 - `main.go` 启动时调用并 `log.Printf` 记录恢复计数
 - 新增 4 store 测试（running/pending/终态保留/幂等）
 
 #### 切片 88b：deleteProject 磁盘文件对称清理
+
 - 删除项目前缓存 sources/exports 列表，`DeleteProject` 后复用 `cleanupSourceFiles`/`removeExportFile`
 - 共享路径 `CountSourcesByPath` 保护，磁盘清理失败仅 log
 - 新增 4 api 测试（源文件/导出文件/共享路径/404）
 
 #### 切片 88c：marker position_sec 校验统一
+
 - 提取 `maxMarkerPositionSec=86400` 单一常量，`addMarker` 收紧与 `restoreProjectTx` 对齐
 - 新增 4 测试（拒绝/接受/restore 一致/表驱动）
 
 #### 切片 89a：前端统一请求超时
+
 - `fetchWithTimeout` 默认 30s，`generateAIPlan` 90s，`AbortSignal.timeout` 特性检测降级
 - 豁免 uploadSource(XHR) 与 WS；超时抛 `TimeoutError` 走现有 catch 通道
 - 新增 5 api 测试 + sw.js CACHE_NAME 待切片 91 更新
 
 #### 切片 89b：Dockerfile ffmpeg dpkg -i 修复
+
 - jellyfin-ffmpeg deb 下载后 `dpkg -i`，失败 `apt-get -f` 回退链，整体失败回退 debian ffmpeg
 
 #### 切片 89c：go vet api_test.go resp 检查修复
+
 - 11 处 `resp, _` 补 err 守卫 + `defer Body.Close()`，`go vet ./...` 零警告
 
 #### 切片 90：Docker E2E 冒烟扩展 6 步
+
 - smoke-e2e 步骤 17-22：标记点 add/undo、存储管理、上传、等待 ready、孤儿清理（22/22 PASS）
 
 #### 审核与交付
+
 - 4 维度对抗性审核 0 P0 / 0 P1（P2 登记 v2.8）
 - Go 13 包 + 前端 586 测试 + tsc + build + go vet 全绿
 - 本地 tag v2.7
@@ -3556,9 +4028,11 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 **目标**: 关闭 v2.4 深度审核 defer 的最后一项 P2-1（v2.5 因架构限制 defer），项目达到「零 defer 项」状态。
 
 #### 已修复（1 项）
+
 - **P2-1**: processImport line 614 改用 `ProbeFn` 注入模式（与 export handler line 880 一致），可测试性重构 + 新增 `TestProcessImportUsesProbeFn` 测试验证 ProbeFn 被调用 + proxy720 ensureDir 失败路径标记 source "failed"
 
 #### 审核与交付
+
 - v2.4 审核 defer 项 5/5 全部关闭，零 defer 项
 - 新增 1 Go 测试（TestProcessImportUsesProbeFn）
 - Go 13 包测试 + 前端 581 测试 + tsc + build 全绿
@@ -3571,19 +4045,23 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 **目标**: 关闭 v2.4 深度审核 defer 的 5 项 P2，其中 P2-1 因架构限制 defer 到 v2.6。
 
 #### 已修复（4 项）
+
 - **P2-2**: api.go:664/679 strips/waveform 非致命降级策略 rationale 注释（proxy720 必需，strips/waveform 增强体验，失败不阻塞导入）
 - **P2-3**: exportDims.test.ts +1 测试覆盖负奇数 shortSide→[0,0] / 负偶数→负值 / "0:0"→默认 / MAX_SAFE_INTEGER→finite（验证实际行为而非假设）
 - **P2-4**: transform.test.ts +1 测试独立断言 fitScale(1080,-1,...) 负 srcH 在 contain/cover/blur 三模式均返回 1
 - **P2-5**: api.test.ts:388 WS warn 加 `expect(warnSpy).toHaveBeenCalledTimes(1)` 强度断言（验证恰好 1 次而非至少 1 次）
 
 #### 对抗性审核 defer（1 项）
+
 - **P2-1 defer v2.6**: 补 ensureDir 失败路径集成测试（覆盖 line 629/664/677 异步路径）—— processImport 使用 `media.Probe` 直接调用而非 `ProbeFn` 注入，需重构属架构改动超出 P2 清理范围。export handler 的同模式测试（TestExportEnsureDirFailsUpdatesRecordToFailed）已验证模式正确性。
 
 #### 对抗性审核教训（2 条）
+
 1. **测试假设需验证**: P2-3 初版假设 `outputDims("16:9", -1080)` 返回 `[0,0]`，实际返回 `[-1920,-1080]`（偶数不变）。测试必须反映实际行为而非预期假设——这正是 characterization 测试的价值。
 2. **P2 可因架构限制 defer**: P2-1 因 processImport 架构限制无法在不重构的情况下测试。对抗性审核应识别这类"测试不可行"情况，defer 到架构改动版本而非强行写假测试。
 
 #### 审核与交付
+
 - v2.4 defer 项 4/5 关闭，P2-1 登记 v2.6
 - 新增 2 前端测试，总计 581 前端测试
 - Go 13 包测试 + tsc + build 全绿
@@ -3596,30 +4074,36 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 **目标**: 超越既有 4 维度审核盲区扫描，发现跨切片累积的系统性问题（错误处理一致性、测试边界盲区、文档与代码长期漂移），并沉淀可重复执行的审核方法论防止 v2.5 无限循环。
 
 #### P1 修复
+
 - **P1-1（深度审核）**: export handler `ensureDir` 失败留下孤儿 `running` 记录（api.go:955-963）。修复：在 return 500 前补 `UpdateExport "failed"` + `setExport failed` + `pubProgress failed`，与 goroutine 内失败路径一致。新增回归测试 `TestExportEnsureDirFailsUpdatesRecordToFailed` 验证 DB 记录被正确标记为 failed。
 - **P1-1（计划）**: sw.js `CACHE_NAME` v2.0→v2.4-pwa-20260708，PWA 升级路径正确（activate 钩子清理旧缓存）
 - **P1-2**: requirements.md O-05 修剪手柄废弃标注 3 处（V40/切片42 已按用户决策移除但文档仍多处列为核心）
 
 #### 测试边界覆盖
+
 - **exportDims.test.ts**: 新增 1 测试覆盖奇数 shortSide 偶数化（1081→[1924,1082]）/shortSide=0→[0,0]/异常 aspect 回退/竖屏顺序
 - **transform.test.ts**: 新增 1 测试覆盖 fitScale srcW=0/srcH=0/负数兜底返回 1（与后端 export.go 一致）
 - **helpers_test.go**: 新建 3 测试（TestEnsureDir/TestEnsureDirFailsOnInvalidPath/TestStartsWithDotDot），跨平台 os.PathSeparator 构造路径
 
 #### 错误处理一致性
+
 - **api.go 7 处 ensureDir 调用**按异步/同步上下文分类处理：
   - 异步 job（proxy720/strips/waveform）：配套 `log.Printf` + continue 降级（非致命）
   - 同步 handler（file_frames/frames/uploads/export）：配套 `c.JSON 500` + return
   - export handler 额外补 DB 清理（P1-1 修复）
 
 #### 可诊断性
+
 - **api.ts:387-394**: WS `MAX_RETRY=10` 达到后 `console.warn("WS reconnect gave up after", 10, "attempts; page refresh required")` 诊断日志（不含 pid/source_id）
 - **api.test.ts:363-390**: `vi.spyOn(console, "warn")` 断言诊断日志已触发
 
 #### 审核方法论沉淀
+
 - 新建 `docs/superpowers/audit-checklist.md`：4 维度 22 项 checklist（安全 5 + 正确性 7 + 性能 4 + 测试覆盖 6）+ P0 分级处理策略 + v2.4 审核发现记录 + v2.5 待办登记
 - 4 个核心动作：跨切片累积扫描 / 纯函数边界覆盖审计 / 错误处理一致性扫描 / 测试断言强度审计
 
 #### 对抗性审核修订（6 阻塞项）
+
 - 删除 P2-ERR-2 json.Marshal 兜底（防御不可能场景，纯原始类型 map Marshal 不返回 error）
 - 拆分 ensureDir 异步/同步策略（异步 job 若只 return err 不 pubProgress "failed" 会引入静默失败回归）
 - 指定 mock 方案（ProbeFn 注入 + DataDir 指向文件触发 ensureDir 失败）
@@ -3628,6 +4112,7 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 - 审核方法论沉淀（防止 v2.5 无限循环）
 
 #### 审核与交付
+
 - 深度审核（跨切片累积扫描）：发现 2 P1 + 4 项值得修复的 P2（对抗性审核删除 P2-ERR-2）
 - 切片85 4 维度审核：0 P0 + 0 P1 + 8 P2（已 defer v2.5）
 - 新增 5 Go 测试 + 2 前端测试，总计 579 前端测试
@@ -3636,6 +4121,7 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 - 深度审核零已知问题，审核方法论可重复执行
 
 #### v2.5 待办登记（defer 的 P2）
+
 - 补 ensureDir 失败路径集成测试（覆盖 line 629/664/677 异步路径）
 - 补 rationale 注释（strips/waveform 非致命降级策略）
 - 补 exportDims 负数 / "0:0" / MAX_SAFE_INTEGER 边界
@@ -3650,23 +4136,27 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 **目标**: 关闭 v1.7 审计报告遗留的可快速修复项 + v2.2 审核新发现的可快速修复 P2（共 10 项），审核遗留项从"归零"升级为"彻底关闭"。
 
 #### 安全修复
+
 - **P2-SEC-1（v1.7 部分修复）**: api.ts:20 日志脱敏 `e instanceof Error ? e.name : typeof e` — 不泄露 apiBase 值到 logcat
 - **P2-SEC-8（v1.7）**: capacitor.config.json 添加 `server.hostname: "localhost"` 固定默认值
 - **P2-SEC-6（v1.7）**: network_security_config.xml 顶部注释补充 CI 检查部署说明
 - **isNativePlatform 安全降级**: native.ts try/catch 返回 false，桥接异常时回退到浏览器模式
 
 #### 测试覆盖
+
 - **P2-TEST-2（v1.7）**: native.test.ts 新增 isNativePlatform 桥接异常返回 false 测试
 - **P2-TEST-4（v1.7 部分修复）**: Timeline.test.tsx O-04 vibrate 恢复移入 finally 块
 - **P2-TEST-5（v1.7）**: SettingsPanel.test.tsx 新增空输入显示"请输入后端地址"测试
 
 #### 可观测性 + 测试命名
+
 - **v2.2-P2-OBS-1**: native.ts getNativePref catch 补 `console.warn` 日志
 - **v2.2-P2-OBS-2**: SourceBrowser.tsx rejected 项补 `console.debug` 诊断日志
 - **v2.2-P2-TEST-1**: withTimeout.test.ts 测试 #4 改名为"超时不取消底层 Promise（回调仍执行）"
 - **v2.2-P2-TEST-2**: Timeline.test.tsx 新增 thumbW 下限测试（naturalWidth=1/naturalHeight=10000 → thumbW >= 8）
 
 #### 审核与交付
+
 - 4 维度审核：0 P0 + 0 P1 + 3 P2（日志断言测试非阻断）
 - 新增 3 测试（isNativePlatform 桥接 + thumbW 下限 + 空输入），总计 577 前端测试
 - Go 13 包全绿 + tsc 0 error + build 成功
@@ -3680,19 +4170,23 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 **目标**: 关闭 v1.9 审核报告遗留的全部 9 项 P2（3安全+3正确性+3性能），审核遗留项归零。
 
 #### 安全修复
+
 - **P2-SEC-1**: Timeline.tsx thumbW 上限保护 `Math.max(8, Math.min(..., W))` — 防止 naturalWidth 极大值导致 thumbW 极大
 - **P2-SEC-2**: SourceBrowser.tsx metaCache 降级为文档说明 — FileMeta 无敏感数据，清空有性能回归
 - **P2-SEC-3**: native.ts getNativePref 浏览器分支 try/catch — localStorage 抛错时返回 null
 
 #### 正确性修复
+
 - **P2-CORR-2/3/4**: Timeline.tsx:84 注释修正 — fpsOfClip 有 30fps 回退不会返回 0，Math.max(...,1) 保留为防御性兜底
 
 #### 性能修复
+
 - **P2-PERF-2**: 新建 `web/src/withTimeout.ts` 工具 + SourceBrowser probeFile 10s 超时 reject — 慢文件不拖慢同批
 - **P2-PERF-3**: SourceBrowser.tsx metaCache spread 降级为文档说明 — O(N) per batch（非 O(N²)），N=100 可忽略
 - **P2-PERF-4**: native.ts getNativePref 浏览器分支文档说明
 
 #### 审核与交付
+
 - 4 维度审核：0 P0 + 0 P1 + 15 P2（可观测性/文档同步/测试命名）
 - 审核修复：thumbW 下限边界（Math.min 移到 Math.max 内部避免 W<8 下限失效）
 - 新增 7 测试（withTimeout 4 + thumbW + localStorage + 超时跳过），总计 574 前端测试
@@ -3706,6 +4200,7 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 **目标**: 关闭 v2.0 4 维度审核发现的全部 7 项 P2，代码层达到"零已知问题"状态。
 
 #### 测试优化
+
 - **P2-TEST-2**: SourceBrowser.test.tsx Profiler commit 断言收紧 `≤4` → `≤3`
 - **P2-TEST-3**: Timeline.test.tsx vi.mock 跨 describe 隔离已存在，无需修改
 - **P2-TEST-4**: Timeline.test.tsx 新增 P2-TEST-6d：rAF callback 触发后 draw 执行验证
@@ -3713,10 +4208,12 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 - **P2-TEST-6**: Timeline.test.tsx 新增 P2-TEST-5c（空数组）和 P2-TEST-5d（单 clip）边界测试
 
 #### 文档修复
+
 - **P2-SEC-1**: baseline-v1.0.md 凭据脱敏 `admin/admin` → `<USER>/<PASS>`
 - **P2-PERF-1**: realdevice-v1.9-plan.md TC-06 补充退化后续行动路径
 
 #### 审核与交付
+
 - 4 维度审核：0 P0 + 0 P1 + 0 P2
 - 新增 4 测试，总计 567 前端测试
 - Go 13 包全绿 + tsc 0 error + build 成功
@@ -3727,20 +4224,24 @@ R2 启动 2 个独立子代理交叉复审，发现 1 个 P2 兼容性问题（`
 v2.0 交付准备：基于第一性原理分析（交付准备 > 测试补全 > 性能验证），完成文档闭环+测试补全+性能基线降级方案+4 维度审核，项目从"代码完成"进入"可发布"状态。经 4 维度对抗性审核（0 P0+1 P1+8 P2），P1 已修复，P2 登记为 v2.1 后续清理项。
 
 ### 新增
+
 - **切片66 文档闭环+注释清理+SW 缓存更新**：CHANGELOG v1.8/v1.9 章节+AGENTS.md/CLAUDE.md V48/V49 双文件同步+路线图 README V33+切片 59-65 行+汇总文字更新；api.go/api_test.go 5 处过时"(P1 TODO 补全)"注释清理；sw.js CACHE_NAME 更新为 `v2.0-pwa-20260708`；3 处 TS6133 未使用变量修复（Timeline.tsx viewVersion / SourceBrowser.test.tsx 未使用参数 / Timeline.test.tsx 未使用变量）
 - **切片68a P2 测试补全 5 项 9 用例**：P2-TEST-7（fps 29.97 不取整行为覆盖）+ P2-TEST-4（SourceBrowser 目录切换 cancelled 竞态）+ P2-TEST-5（clipStartsSec useMemo 缓存 vi.mock+spy）+ P2-TEST-2（React.Profiler commit 计数 8 文件/4 批次 ≤4）+ P2-TEST-6（rAF 调度/清理机制 early-return coalesce）
 - **切片67 性能基线降级方案**：v1.8 仅为前端重构无后端改造→不重复采集后端基线，引用 v1.0 数据。新增 `docs/perf/baseline-v1.9.md`（降级方案：v1.8 前端重构说明+v1.0 基线引用+v1.9 前端优化影响分析+4 条已知限制）+ `docs/perf/realdevice-v1.9-plan.md`（P-04 真机验证方案设计：Chrome DevTools Performance 录制 6 步+React Profiler 量化+Timeline 渲染计数器对比+10 项测试用例 TC-01~TC-10）+ 更新 `docs/perf/baseline-v1.0.md`（V4 修订+v1.9 引用说明+下版对比段）
 - **切片68b 4 维度审核+tag v2.0**：4 维度并行 subagent 审核（安全/正确性/性能/测试覆盖）0 P0+1 P1+8 P2，修复 1 P1（P2-TEST-4b 同路径竞态 /A→/B→/A 旧 probe 不覆盖新 probe 结果，验证 cancelled 机制真正价值）+ 1 P2（api.go:1842 注释清理遗漏补齐）+ 创建 `docs/review-v2.0-audit.md` 审核报告
 
 ### 修复
+
 - **测试 P1-TEST-1**：P2-TEST-4 假阳性修复——原 /A→/B 场景 metaCache 按 path 键存储天然隔离无法验证 cancelled 价值，新增 P2-TEST-4b（/A→/B→/A 同路径竞态）切回 /A 后旧 probe（640x480）若未被 cancelled 阻止会覆盖新 probe（1920x1080），真正验证 cancelled 机制
 - **正确性 P2-CORR-1**：api.go:1842 注释清理遗漏补齐（切片66 计划清理 4 处但实际只清理 3 处，line 1842 的 `(P1 TODO 补全)` 残留已删除）
 
 ### 测试
+
 - 新增 1 测试（切片68b P2-TEST-4b 同路径竞态）
 - Go 13 包全绿 + 前端 563 测试全绿 + tsc 0 error + build 成功
 
 ### 文档
+
 - CHANGELOG [v2.0] 章节
 - AGENTS.md/CLAUDE.md V50 修订记录
 - 路线图 README V34 修订 + 切片 66-68b 行 + 汇总文字更新至切片 68b
@@ -3748,6 +4249,7 @@ v2.0 交付准备：基于第一性原理分析（交付准备 > 测试补全 > 
 - 性能基线 docs/perf/baseline-v1.9.md（降级方案）+ docs/perf/realdevice-v1.9-plan.md（真机验证方案设计）
 
 ### 已知限制
+
 - v2.0 为代码层可发布；真机可发布需用户完成 P-07/P-09 真机验证后自行 tag v2.1
 - 8 项 P2 审核发现登记为 v2.1 后续清理项（文档内网地址/TC-06 退化处置/P2-TEST-2 断言收紧/P2-TEST-5 mockClear/P2-TEST-6 draw 验证/P2-TEST-7 自包含/P2-TEST-5 边界覆盖）
 
@@ -3756,6 +4258,7 @@ v2.0 交付准备：基于第一性原理分析（交付准备 > 测试补全 > 
 v1.9 P2 代码质量清理：基于第一性原理分析（崩溃风险 > 正确性 > 性能 > 测试覆盖），针对 v1.7/v1.8 审核报告遗留的 P2 问题进行清理，修复 2 个崩溃风险（fps=0/naturalHeight=0 除零）+ 1 个重入保护 + 3 个性能优化，经 4 维度对抗性审核修复 1 P0 + 3 P1 + 1 P2。
 
 ### 修复
+
 - **正确性 P2-CORR-4**：Timeline.tsx stepSec 计算增加 fps=0 防护（fpsOfClip 返回 0 时回退到 30fps，避免步进按钮 Infinity 崩溃）
 - **正确性 P2-CORR-5**：Timeline.tsx 缩略图 aspect 计算增加 naturalHeight=0 防护（回退到默认 thumbW=bh，避免 NaN/Infinity）
 - **正确性 P2-CORR-7**：main.tsx bootstrap 增加重入保护（模块级 bootstrapped 标志位 + __resetBootstrapForTest 编译时常量隔离）
@@ -3764,16 +4267,19 @@ v1.9 P2 代码质量清理：基于第一性原理分析（崩溃风险 > 正确
 - **性能 P2-PERF-1**：native.ts getNativePref 浏览器分支去 async（Promise.resolve(localStorage.getItem(key))）
 
 ### 测试
+
 - 新增 9 测试（切片63 3 + 切片64 6）
 - Go 13 包全绿 + 前端 553 测试全绿 + tsc 0 error + build 成功
 
 ### 文档
+
 - CHANGELOG [v1.9] 章节
 - AGENTS.md/CLAUDE.md V49 修订记录
 - 路线图 README 切片 63-65 行
 - v1.9 审核报告 docs/review-v1.9-audit.md（1 P0 + 5 P1 + 13 P2，P0 和 3 P1 已修复）
 
 ### 已知限制
+
 - v1.9 遗留 5 项 P2 测试缺口（P2-TEST-2/4/5/6/7），登记为 v2.0 后续处理
 
 ## [v1.8] - 2026-07-08
@@ -3781,22 +4287,26 @@ v1.9 P2 代码质量清理：基于第一性原理分析（崩溃风险 > 正确
 v1.8 Timeline 性能重构：基于第一性原理分析（正确性 > 交付），针对 v1.7 审核报告遗留的 4 项性能问题（P0-PERF-2 + P1-PERF-2/3/4）进行前端 Timeline 核心组件重构，通过 draw useRef 模式、gapsX useMemo 缓存、静态层视口偏移 blit 三项改造，消除滚动/拖动排序/缩放三个核心交互的性能瓶颈。
 
 ### 新增
+
 - **切片59 draw useRef + viewVersion 独立**（P1-PERF-3 + P1-PERF-4）：draw/drawStatic 改为 useRef 模式（drawRef.current 持有最新闭包）；rAF 调度 useEffect 改为无依赖数组 + early-return coalesce（同帧多次渲染只调度一次 rAF）；新增 viewVersion state 专用于 ResizeObserver 触发重绘（不再借用 imgVersion）；imgVersion 专用于图片加载完成触发静态层重建；dev 模式 setRenderCounts 改为 ref + 节流更新避免每帧 setState 循环
 - **切片60 gapsX useMemo 缓存**（P1-PERF-2）：gapsX 计算提取为 useMemo + dragReorder 门控（非 reorder 态返回 null 避免无效重算+数组分配）；handlePointerMove/Up 复用同一 gapsX 缓存
 - **切片61 静态层视口偏移 blit**（P0-PERF-2）：scrollSec 变化不再触发静态层重建，改为 blit 偏移（MARGIN_PX = W*0.5 既是绘制扩展量也是重建触发线）；drawStatic 绘制范围扩大到视口+margin；新增 staticScrollSecRef 追踪静态层绘制时的 scrollSec；draw 动态层 blit 时源坐标乘 dpr 适配高 DPI；|offset| >= MARGIN_PX 时触发重建
 - **切片62 4 维度对抗性审核 + 文档闭环 + tag v1.8**
 
 ### 测试
+
 - 新增 ~18 测试（切片59 7 + 切片60 5 + 切片61 8，含修改测试 #13 为超出 margin 场景）
 - Go 13 包全绿 + 前端 540+ 测试全绿 + tsc 0 error + build 成功
 
 ### 文档
+
 - CHANGELOG [v1.8] 章节
 - AGENTS.md/CLAUDE.md V48 修订记录
 - 路线图 README V33 修订 + 切片 59-62 行
 - review-v1.7-p2-audit.md 标注 P0-PERF-2 + P1-PERF-2/3/4 已修复
 
 ### 已知限制
+
 - v1.8 为前端 Timeline 性能重构，不涉及后端性能改造（P-03 中线帧 p95 仍为 v1.0 基线 286ms）
 
 ## [v1.7] - 2026-07-08
@@ -3804,11 +4314,13 @@ v1.8 Timeline 性能重构：基于第一性原理分析（正确性 > 交付）
 v1.7 P2 扫尾 + 状态栏沉浸式：基于第一性原理分析（完整性 > 正确性 > 交付），重新审核 v1.6 代码发现 68 问题（0 P0+8 P1+26 P2 跨维度去重），修复 5 P1 + 3 P2 关键项；集成 @capacitor/status-bar 8.x 实现状态栏沉浸式代码层（L-11 阶段 3 可选项提前到 v1.7）；修正 v1.6 CHANGELOG 事实性错误并完成文档闭环。
 
 ### 新增
+
 - **状态栏沉浸式代码层集成**（切片57）：`web/package.json` 新增 `@capacitor/status-bar` 8.x 依赖；`native.ts` 新增 `setStatusBarStyle()` helper（动态 import + isNativePlatform 守卫 + try/catch 浏览器静默降级 + 模式与 hapticLight 一致）；`main.tsx` bootstrap 调用 setStatusBarStyle fire-and-forget 不阻塞首屏渲染；`capacitor.config.json` 配置 StatusBar 插件（overlaysWebView: true + style: DARK）；`native.test.ts` 新增 @capacitor/status-bar vi.mock + 3 测试（浏览器 no-op / 原生调用 setOverlaysWebView+setStyle / 桥接失败 console.warn）；`main.test.tsx` vi.mock("./native") 追加 setStatusBarStyle stub
 - **v1.7 P2 审核报告**（切片56）：`docs/review-v1.7-p2-audit.md` 持久化 4 维度对抗性审核结果（安全 0 P0+3 P1+7 P2 / 正确性 0 P0+2 P1+7 P2 / 性能 0 P0+3 P1+6 P2 / 测试覆盖 8 P0+10 P1+9 P2），跨维度去重后 0 P0+8 P1+26 P2
 - **Timeline snap 节流测试**（切片56 P0-TEST-8）：验证 ref 追踪 snap 目标避免闭包陈旧导致 haptic 误触发（同一 snap 目标连续 pointermove 仅触发一次 haptic）
 
 ### 修复
+
 - **安全 P1**: main.tsx bootstrap 错误日志脱敏（sanitizeError 函数仅记录错误类型，避免泄露 apiBase 等敏感配置到 logcat）
 - **安全 P1**: SourceBrowser 文件类型校验修复空字符串绕过（原 `file.type && file.type.startsWith("video/")` 短路导致空类型绕过，改为 `!file.type || !file.type.startsWith("video/")`）
 - **安全 P1**: SourceBrowser blob.type 扩展名白名单校验（VIDEO_EXTS Set 防止恶意/异常 subtype 注入，非已知视频扩展名回退到 mp4）
@@ -3819,16 +4331,19 @@ v1.7 P2 扫尾 + 状态栏沉浸式：基于第一性原理分析（完整性 > 
 - **正确性 P2**: SourceBrowser onUploadComplete 包裹 try/catch 避免 unhandled rejection（原 onUploadComplete 抛错会被误报为上传失败）
 
 ### 测试
+
 - 新增 4 测试（native 3：状态栏浏览器 no-op / 原生调用 / 桥接失败；Timeline 1：P0-TEST-8 snap 节流 ref 追踪验证）
 - Go 13 包全绿 + 前端 525 测试全绿 + tsc 0 error + build 成功
 
 ### 文档
+
 - 修正 v1.6 CHANGELOG 第 41 行"19 项 P2 问题已记录在 v1.6 计划文档"事实性错误（P0-2）
 - L-11 设计文档 §8.4 状态栏适配章节标注 v1.7 代码层完成；§9 阶段 3 状态栏从"可选增强"提前到 v1.7 代码层完成（推送通知+CI/CD 仍留阶段 3）
 - 路线图 README V32 修订 + 切片 56-58 行
 - AGENTS.md/CLAUDE.md V47 修订记录 + 已知限制段新增"状态栏沉浸式未经真机验证"
 
 ### 已知限制
+
 - 状态栏沉浸式未经真机验证（需 Android 真机确认 overlaysWebView 行为与 safe-area 配合）
 - v1.7 P2 审核报告 26 项 P2 中 19 项为代码质量打磨（注释措辞/命名规范等），7 项已修复，其余接受现状
 
@@ -3837,6 +4352,7 @@ v1.7 P2 扫尾 + 状态栏沉浸式：基于第一性原理分析（完整性 > 
 v1.6 L-11 手机原生 App MVP 代码层实现：基于第一性原理分析（完整性 > 正确性 > 交付），完成 Capacitor WebView 壳方案代码层（切片53-55），覆盖阶段 1（原生壳集成）和阶段 2（原生增强）的代码实现。经 4 维度对抗性审核（0 P0+9 P1+19 P2），P1 全部修复，P2 留档待后续处理。工程层（`npx cap add android`、Android Studio 构建、真机签名安装）留待用户手动执行。
 
 ### 新增
+
 - **Capacitor 依赖与工程配置**（切片53/54）：`web/package.json` 新增 @capacitor/core、@capacitor/cli、@capacitor/haptics、@capacitor/camera、@capacitor/preferences 8.x；`capacitor.config.json` 配置 appId/webDir/server (cleartext=false+_scheme=https)；`docs/l-11-android/network_security_config.xml`（cleartextTrafficPermitted=false，仅信任 HTTPS）；`docs/l-11-android/BUILD.md` 构建说明；`config.example.yaml` 追加 L-11 跨域配置注释；`.gitignore` 追加 `/android/`
 - **前端原生增强 helper**（切片53）：`native.ts` 提供 `isNativePlatform()` 运行时平台判断（`Capacitor.isNativePlatform()` + try/catch 降级）；`hapticLight()` 动态 import('@capacitor/haptics')（Vite code-splitting + 浏览器静默降级 + 错误日志脱敏）；`pickVideoFromGallery()` 调用 Camera 8.x `chooseFromGallery`；`getNativePref/setNativePref/removeNativePref` 包装 Preferences API（双写策略基础）
 - **Timeline 触觉反馈集成**（切片53）：snap 磁吸对齐与标记点删除集成 `hapticLight()`；snap 节流（仅 snap 目标变化时触发，避免高频触觉疲劳）
@@ -3845,6 +4361,7 @@ v1.6 L-11 手机原生 App MVP 代码层实现：基于第一性原理分析（�
 - **main.tsx 阻塞式 bootstrap 启动**（切片53）：原生壳先从 Preferences 恢复 `apiBase` 再 render，消除 50ms 窗口 apiBase="" 误判离线；浏览器保持同步读取 localStorage（PWA 同源行为不变）；Preferences 为空时回退 localStorage 并回写 Preferences（双写一致性）；导出 `bootstrap` 函数供测试显式调用 + `import.meta.env.TEST` 守卫跳过自动调用（避免测试模块加载副作用）
 
 ### 修复
+
 - **正确性 P1**: bootstrap Preferences 为空时回退 localStorage 并回写 Preferences（消除原生壳首次启动 apiBase="" 离线误判）
 - **正确性 P1**: Timeline snap 触觉节流（仅 snap 目标变化时触发，避免高频触觉疲劳与性能损耗）
 - **安全 P1**: `network_security_config.xml` `cleartextTrafficPermitted=false`（强制 HTTPS，拒绝明文流量）
@@ -3855,16 +4372,19 @@ v1.6 L-11 手机原生 App MVP 代码层实现：基于第一性原理分析（�
 - **测试 P1**: SourceBrowser 相册按钮测试（原生壳 chooseFromGallery 调用 + 浏览器 input 回退）
 
 ### 测试
+
 - 新增 23 测试（native 16：8 浏览器 + 8 原生分支；SourceBrowser 2：相册按钮原生/浏览器路径；SettingsPanel 2：双写策略；main bootstrap 3：浏览器路径 + 原生 Preferences 恢复 + 回退 localStorage）
 - Go 13 包全绿 + 前端 514 测试全绿 + tsc 0 error + build 成功
 
 ### 文档
+
 - L-11 设计文档 §9 实现路线图阶段 1/2 标注代码层完成状态（✅）与工程层待执行（⬜）
 - v1.6 计划文档 `2026-07-08-v1.6-l11-mvp-native.md` 状态更新为已完成（代码层）+ 任务清单全部勾选
 - 路线图 README V31 修订 + 切片 53/54/55 行（均标 ✅ 已实现 V46）
 - AGENTS.md/CLAUDE.md V46 修订记录 + 已完成功能段补 L-11（代码层）+ 组件位置补 native.ts
 
 ### 已知限制（工程层验收待用户手动执行）
+
 - `npx cap add android` 生成 Android 原生工程
 - Android Studio 构建 release APK + 签名
 - 真机安装验证：相册选片 / 触觉反馈 / Preferences 持久化 / HTTPS 自签证书信任
@@ -3875,6 +4395,7 @@ v1.6 L-11 手机原生 App MVP 代码层实现：基于第一性原理分析（�
 v1.5 L-11 前置代码改造：基于第一性原理分析（完整性 > 正确性 > 交付），为 L-11 手机原生 App MVP 阶段 1 完成 3 项硬阻塞前置工作（CORS 中间件 + SameSite 可配置 + base URL 注入），通过配置开关支持跨域，PWA 行为不变。经 3 维度对抗性审核（5 P0+8 P1 计划修复）+ 4 维度代码审核（3 P0+14 P1+19 P2 代码修复 + 18 新增测试），全部通过。
 
 ### 新增
+
 - **后端 CORS 中间件**（切片50）：`config.yaml` 新增 `server.cors_allowed_origins`（空=关闭 CORS 保持 PWA 同源行为）+ `auth.cookie_samesite`（lax/none/strict，默认 lax）。`CORSMiddleware` 在 gin 层注入（Recovery 之后、requireAuth 之前），严格白名单匹配（禁止 `*`/`null`/空字符串），OPTIONS 预检短路返回 204 绕过鉴权，Vary: Origin 防缓存串域
 - **后端 SameSite 可配置 + Secure 联动**（切片50）：`setAuthCookie` helper 统一 login/logout cookie 设置，`secure := sameSite == "none"` 派生（SameSite=None 自动 Secure=true，HTTP 后端互斥警告）。CookieSameSite=none 要求非空 CORS origins（防配置错误）
 - **后端 WS OriginPatterns 配置化**（切片50）：从 `CORSAllowedOrigins` 派生，空列表回退空切片让库执行默认同源校验（Origin==Host，作为 SameSite cookie 之外的第二层防御）
@@ -3886,6 +4407,7 @@ v1.5 L-11 前置代码改造：基于第一性原理分析（完整性 > 正确�
 - **前端 LoginPage 设置入口**（切片51）：⚙ 设置按钮切换 SettingsPanel 展开/收起，首次启动 apiBase==="" 自动展开引导配置
 
 ### 修复
+
 - **正确性 P0**: SourcePreviewModal path 模式硬编码 `/api/preview-file` 改用 `previewFileURL` helper（跨域场景预览未导入文件失败修复）
 - **测试 P0**: uploadSource XHR withCredentials 补 4 测试（withCredentials 断言+onprogress 百分比+非 2xx reject+setApiBase 后 URL 拼接）
 - **测试 P0**: fetch PATCH/PUT/DELETE 补 credentials: "include" 断言（setTransform/setAspect/copyAttrs/replaceSource/setSpeed/renameProject/deleteProject）
@@ -3895,10 +4417,12 @@ v1.5 L-11 前置代码改造：基于第一性原理分析（完整性 > 正确�
 - **安全 P2**: SettingsPanel 输入框 maxLength={2000} 防超长输入导致 localStorage 配额溢出
 
 ### 测试
+
 - 新增 18 测试（后端 9：config `"*"`/`"null"`/空字符串条目报错 3 + none+非空 origins 通过 + strict 通过 + CORS 多 origin 回显/拒绝 2 + login SameSite=None+Secure 端到端 + logout 清除 cookie SameSite=Lax 端到端；前端 9：uploadSource XHR 4 + setApiBase path 归整 + initApiBaseFromStorage 读取/无值 2 + WS URL 含端口 2 + SettingsPanel 清除按钮 + LoginPage 三态 3，含 4 项 PATCH/PUT/DELETE credentials 断言强化）
 - Go 13 包全绿 + 前端 491 测试全绿 + tsc 0 error + build 成功
 
 ### 文档
+
 - L-11 设计文档 §3.2/§3.3/§3.5 标注 v1.5 前置工作已完成；§3.6 TLS CA 信任标注 v1.6 范围
 - AGENTS.md/CLAUDE.md V45 修订记录 + 启动方式段新增 cors_allowed_origins/cookie_samesite 配置说明 + 已完成功能段补 v1.5 + 组件位置补 SettingsPanel.tsx
 - 路线图 README V30 修订 + 切片 50-52 行
@@ -3909,15 +4433,18 @@ v1.5 L-11 前置代码改造：基于第一性原理分析（完整性 > 正确�
 v1.4 最终质量闭环：基于第一性原理分析（正确性 > 完整性 > 交付），关闭 v1.3 登记的 2 项已知限制，补齐 L-11 手机原生 App 设计文档，完成 v1.4 文档闭环与 tag 发布。
 
 ### 新增
+
 - **L-11 手机原生 App 设计文档**：Capacitor WebView 壳方案（docs/l-11-native-app-design.md），覆盖技术选型对比（Capacitor vs React Native vs 纯 WebView）、架构设计、平台支持、依赖清单、配置构建、离线支持、原生增强、实现路线图 10 节，经 4 维度对抗性审核修复 5 P0+6 P1（CORS/base URL/SameSite/TLS CA/路由清单等）
 
 ### 修复
+
 - **K-1 SourceLibrary refresh 竞态保护**：引入 reqIdRef 模式（与 EditorPage refreshReqId/StoragePanel reqIdRef 一致），A→B→C 快速切换项目时旧响应不覆盖新响应
 - **K-2 errorTimerRef 卸载清理**：EditorPage 卸载 cleanup 中 clearTimeout errorTimerRef
 - **K-4 setLastAction 匿名 setTimeout 群统一**：引入 lastActionTimerRef 单 timer 复用模式，替换 34 处匿名 setTimeout，卸载时清理
 - **4 维度审核 P1 修复**：setLastAction("") 副作用断言 + SourceLibrary afterEach 恢复 mock + 卸载 cleanup 补 setLastError/setLastAction 清空 + 注释措辞修正
 
 ### 测试
+
 - 新增 4 测试：SourceLibrary A→B→C 竞态 + WS 推送竞态 + EditorPage 卸载清理 timer + clearLastActionSoon 单 timer 复用
 - Go 13 包全绿 + 前端 461 测试全绿 + tsc 0 error + build 成功
 
@@ -3926,15 +4453,18 @@ v1.4 最终质量闭环：基于第一性原理分析（正确性 > 完整性 > 
 v1.3 质量打磨：基于第一性原理分析（正确性 > 完整性 > 交付），完成 P2 批量修复（12 项分 4 批次）+ 4 维度对抗性审核修复（4 P1+4 P2），关闭 v1.2 遗留 P2 项。
 
 ### 新增
+
 - **切片44 批次1 正确性+SW 可靠性**: EditorPage prevPidRef 切换清空防闪烁 + refreshReqId 竞态保护 + StoragePanel reqIdRef 竞态保护 + storageHandler FreeRatio 错误返回 free_ratio=-1 + lowSpaceThreshold 常量提取 + SW activate 保留旧缓存防 chunk 404
 - **切片44 批次2 SW 代码质量**: CacheFirst catch 块死代码删除 + trimCache 注释修正
 - **切片44 批次3 代码质量**: updateWeightsForAction 移除 trim case + api_test.go trim 注释更新
 - **切片44 批次4 性能/UX**: StoragePanel refresh 失败调用 onError
 
 ### 修复
+
 - **4 维度对抗性审核修复**（4 P1+4 P2）: 测试覆盖 P1 + 正确性 P2（free_ratio=0→-1 语义矛盾修复，前端 fmtPct(-1) 显示"未知"）+ 安全 P2 + O-04 测试时序修复
 
 ### 测试
+
 - Go 13 包全绿 + 前端 457 测试全绿 + tsc 0 error + build 成功
 - Docker 重建 + smoke-e2e 16/16 PASS
 
@@ -3943,17 +4473,21 @@ v1.3 质量打磨：基于第一性原理分析（正确性 > 完整性 > 交付
 v1.2 核心功能补全与 PWA 支持：基于第一性原理分析（完整性 > 正确性 > 交付），重新启用 L-16 标记点、新增 PWA 支持、存储管理 UI，并按用户要求彻底移除 O-05 修剪手柄，完成多维度交叉对抗性审核修复。
 
 ### 新增
+
 - **切片40 L-16 标记点重新启用**: SnapshotData Markers 字段 + restoreProjectTx 事务化恢复 + addMarker/deleteMarker PushHistory（undo/redo 支持）+ EditorPage markers state + Timeline props（markers/onAddMarker/onDeleteMarker）
 - **切片41 PWA 支持**: manifest.json standalone + 192/512/maskable/180 图标 + Service Worker 路由策略表（/api/*/files/*/exports/* NetworkOnly + ws/wss 放行 + 静态资源 CacheFirst + index.html NetworkFirst + skipWaiting+clients.claim+旧缓存清理）+ iOS meta 标签 + gen-pwa-icons.go
 - **切片42 存储管理 UI**: store.DeleteOrphanSource 原子删除（AND id NOT IN SELECT source_id FROM clips）+ api.deleteOrphanSourceHandler 鉴权+归属校验+409 并发保护 + cleanupSourceFiles 5 磁盘路径 + StoragePanel 组件（二次确认+3 秒复位）
 
 ### 移除
+
 - **O-05 修剪手柄彻底移除**（用户明确"不需要"）: 删除后端 trimHandler + /clips/:cid/trim 路由 + timeline/ops.go Trim 纯函数 + 前端 api.ts trimClip 函数 + 全部相关测试
 
 ### 修复
+
 - **切片43 v1.2 多维度交叉对抗性审核修复**（2P0+13P1+13P2 → 修复 6 项 P0/P1 代码 + 9 项 P0/P1 测试 + 1 项 omitempty 缺陷）: 跨项目文件共享保护 CountSourcesByPath + 旧格式快照 markers 保护 + 路径穿越校验 + markers 数据校验 + NOT IN 子查询限定 + SW 缓存上限 + storageHandler 错误处理
 
 ### 测试
+
 - Go 13 包全绿 + 前端 449 测试全绿 + tsc 0 error
 
 ## [v1.1] - 2026-07-02
@@ -3961,6 +4495,7 @@ v1.2 核心功能补全与 PWA 支持：基于第一性原理分析（完整性 
 v1.1 验证闭环与技术打磨：在 v1.0 基础上补全端到端冒烟测试、AI 建议采纳率统计闭环、真实素材性能基线、Canvas 渲染计数器、弱网自动化测试，并完成 v1.1 审核闭环修复（30 handler 补 projectBelongsToUser 校验、MaxGroupID 串行化、关键帧转移事务化等）。
 
 ### 新增
+
 - **Docker E2E 冒烟测试**：smoke-e2e.go 16 步全链路（健康→登录→建项目→ffmpeg 生成素材→导入→等代理→加片段→开会话→split→transform→undo→redo→导出→轮询→清理），实测 16/16 PASS
 - **suggested_by_ai 字段补全**：aiSessions sync.Map + acceptAISuggestionHandler 标记 + logActionSnapshot 检查，AI 建议采纳率统计闭环
 - **真实素材性能基线**：gen-realistic-media.sh (noise=20, 126Mbps) + bench-export-realistic.sh (duration=58s PASS)，解决 testsrc 0s 失真问题
@@ -3971,13 +4506,16 @@ v1.1 验证闭环与技术打磨：在 v1.0 基础上补全端到端冒烟测试
 - **预览进度条**：PreviewPlayer 底部增加可拖动进度条，拖动时与 Timeline seek 联动（拖动进度条 → PreviewPlayer seek → Timeline 中线跟随）
 
 ### 变更
+
 - **ParamPanel 高级折叠**：调色/音量/淡入淡出/倒放/调速/freeze/AI 建议等高级选项折叠到 `<details>` 元素，默认收起，点击展开；基础变换（X/Y/缩放/旋转/适配模式）保持常显
 - **组操作位置**：GroupToolbar 从片段上下文位置移到时间线下方固定区域，便于整组操作时不遮挡时间线
 
 ### 移除
+
 - **"+ 标记" 按钮**：V37 已屏蔽标记点前端入口（保留后端 markers 表和 API 兼容旧项目），UI 上同步移除 "+ 标记" 按钮避免误触
 
 ### 修复
+
 - **P1 后端 5 项**：30 handler 加 projectBelongsToUser 校验 + MaxGroupID WithLock 串行化防竞态 + split/freeze TransferKeyframesTx 事务化 + Undo/Redo seq 精确删除 + auth session 7 天 TTL + logout 清理 aiSessions
 - **P1 前端**：EditorPage 25 个 useCallback 优化含 online 守卫 + ref 模式
 - **P2 后端 10 项**：serveFile ParseInt 403 + isPathWithinDir 边界 + importBatch 错误日志 + frameHandler sec 上限 + waveform -t 3600 + auth ConstantTimeCompare + config LLM Provider 校验等
@@ -3985,16 +4523,19 @@ v1.1 验证闭环与技术打磨：在 v1.0 基础上补全端到端冒烟测试
 - **subagent 审核闭环**：4 维度（安全正确性/测试覆盖/性能回归/文档一致性）发现 12 handler 漏加 projectBelongsToUser 校验已全部补齐 + TransferKeyframesTx toClipID=0 测试 + main.go 启用 CleanupExpiredSessions 定期清理
 
 ### 性能基线更新（详见 docs/perf/baseline-v1.0.md V3）
+
 - 限制 2（P-08 testsrc 失真）已修复：真实素材 noise=20 duration=58s PASS
 - 限制 3（Canvas 分层未实测）部分修复：开发模式渲染计数器
 - 限制 5（弱网未覆盖）部分修复：bench-weak-network.ts 覆盖 500ms/2000ms
 
 ### 测试覆盖
+
 - Go 13 包全量测试通过
 - 前端 372 测试通过（v1.0 为 364，新增 8 测试）
 - TypeScript tsc -b + npm run build 全绿
 
 ### 已知限制
+
 - 弱网自动化测试高延迟（2000ms）未触发 OfflineBanner（仅 500ms 触发成功，2000ms 场景待真机复核）
 - 端到端 docker compose 验证因环境限制待用户后续执行（v1.1 已用 smoke-e2e.go 16 步全链路冒烟测试覆盖，实测 16/16 PASS）
 
@@ -4003,6 +4544,7 @@ v1.1 验证闭环与技术打磨：在 v1.0 基础上补全端到端冒烟测试
 手机端远程视频编辑器 v1.0 首次正式发布。Go (Gin) + React (Vite/TS) + SQLite + FFmpeg，Docker 部署，手机浏览器通过 Tailscale 远程访问 NAS。
 
 ### 核心功能
+
 - 项目 CRUD + 素材导入（QuickHash 去重、FFprobe 探测、720p/480p 代理生成、strip 缩略图 tile 10×10）
 - 时间线编辑：split/trim/delete/reorder/merge/duplicate + undo/redo（≥50 步快照栈）
 - Canvas 时间线渲染（固定中线播放头、交替色块、自适应刻度尺、单指拖动 + 双指捏合缩放）
@@ -4012,6 +4554,7 @@ v1.1 验证闭环与技术打磨：在 v1.0 基础上补全端到端冒烟测试
 - 导出：从源裁剪 + 应用变换 + 音频拼接 + 重试 + 参数配置 + exports 记录管理
 
 ### P1 增强功能
+
 - **L-01 调速持久化**：0.5/1/2/4x 预设，导出 setpts/atempo 链式
 - **L-02 色彩调色**：亮度/对比度/饱和度/色温/色调，eq+colorbalance 导出 + CSS filter 预览
 - **L-03 每段音量/静音**：滑块 + 静音按钮 + 防抖持久化
@@ -4029,12 +4572,14 @@ v1.1 验证闭环与技术打磨：在 v1.0 基础上补全端到端冒烟测试
 - **L-16 标记点**：独立 markers 表 + CRUD + Timeline canvas 渲染 + 长按添加/删除
 
 ### 真机功能补齐
+
 - 修剪手柄 24px 命中区 + 实时预览 + 视觉手柄 6px 竖条
 - 磁吸对齐（8px 阈值 + 虚线辅助线 + 触觉反馈 + 视口过滤）
 - 跨项目粘贴/剪切（quick_hash 匹配源 + 源副本避免孤儿引用）
 - 跳剪辑点 + 缩放复位 + 首尾跳转
 
 ### 性能优化
+
 - SQLite 11 个索引（7 核心 + 4 扩展），EXPLAIN QUERY PLAN 全部 USING INDEX
 - Canvas 分层（静态层离屏 canvas + 动态层每帧重绘 + staticDirtyRef 脏标记）
 - React.memo 包裹 11 个组件 + useMemo 稳定派生数据 + useCallback 稳定回调
@@ -4044,6 +4589,7 @@ v1.1 验证闭环与技术打磨：在 v1.0 基础上补全端到端冒烟测试
 - 高 DPI 适配 + ResizeObserver 响应式
 
 ### 性能基线（详见 docs/perf/baseline-v1.0.md）
+
 - P-03 中线帧 p95 = 286ms < 300ms ✅
 - P-04 主线程单帧 p95 = 0.05ms < 16ms ✅（mock 模式）
 - P-05 最大缩放条带渲染 100 tile JPEG 解码成功 ✅
@@ -4051,6 +4597,7 @@ v1.1 验证闭环与技术打磨：在 v1.0 基础上补全端到端冒烟测试
 - P-08 1080p 导出 testsrc 19MB ✅（合成素材，真实素材待测）
 
 ### 安全加固
+
 - /files/ 鉴权 + 路径穿越防护
 - SQLite WAL 模式 + 事务化操作
 - 会话锁 TTL + close 端点 + force acquire
@@ -4061,11 +4608,13 @@ v1.1 验证闭环与技术打磨：在 v1.0 基础上补全端到端冒烟测试
 - session_id SHA-256 哈希存储防 token 泄露
 
 ### 测试覆盖
+
 - Go 13 包全量测试通过
 - 前端 372 测试通过
 - TypeScript tsc -b + npm run build 全绿
 
 ### 已知限制
+
 - L-11 手机原生 App 预留 v1.1+
 - P-04 bench-render.ts 为 mock 模式，不反映真实 GPU/CPU 渲染时间（v1.1 新增 Canvas 渲染计数器部分缓解）
 - P-08 bench-export.sh 使用 testsrc 合成素材（v1.1 已用真实素材 noise=20 重跑，duration=58s PASS）
@@ -4076,6 +4625,7 @@ v1.1 验证闭环与技术打磨：在 v1.0 基础上补全端到端冒烟测试
 - 端到端 docker compose 验证因环境限制待用户后续执行（v1.1 已用 smoke-e2e.go 16步全链路冒烟测试覆盖）
 
 ### 开发历程（切片 1-38）
+
 - 切片 1-6：走路骨架 + 媒体管道 + 时间线编辑 + 预览变换 + 导出 + 加固
 - 切片 7-10：分组 + 第二轮功能 + 项目管理 + 秒轴改造
 - 切片 11-15：审核修复四阶段（P0/P1/P2/TDD）
