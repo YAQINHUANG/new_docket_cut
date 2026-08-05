@@ -9,6 +9,12 @@
 
 ## [v5.39]
 
+### V88 当前提交后 5554 原生 HTTPS 受控回归（2026-08-05）
+
+- 在提交 `a7cd0f4` 后以 Java 21/Android SDK 重跑 `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554`，exit `0`；当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。
+- 登录、项目、Photo Picker、上传 `202`、导入 `ready`、素材 UI、追加片段和 480p 导出通过；P-03 100 个有效样本 p50/p95/p99=`150/226/346ms`，P-08=`690ms`，ffprobe=`h264 / 854×480 / 30fps / 2s`，清理 10/10 全 True。
+- 证据等级为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`；异地组网及 redroid→飞牛 ZeroTier 路径已确认，但真实 CA、飞牛项目 API/实际端口、授权 NAS/SMB、实体 Android/鸿蒙、物理触控、真实账号/素材、弱网、真机性能和 release keystore 仍未闭合。未执行远端写操作。
+
 ### V87 生产 CA bootstrap 契约收口（2026-08-05）
 
 - 新增生产安全模板 `docs/l-11-android/network_security_config.production.xml`；`scripts/bootstrap-android-v539.ps1` 支持 `-ProductionCaPath` 与 `-ProductionHost` 成对注入，生成仅对指定主机额外信任 CA 的 main 配置，持续禁止明文和 user CA。

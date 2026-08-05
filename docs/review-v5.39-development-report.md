@@ -2,6 +2,8 @@
 
 修订历史:
 
+- V88 (2026-08-05): 在提交 `a7cd0f4` 后以 Java 21/Android SDK 重跑 5554 当前 APK 原生 HTTPS 受控链路，exit `0`；APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，登录/项目/相册/导入/素材 UI/导出通过，P-03 `150/226/346ms`、P-08 `690ms`、清理 10/10 全 True。证据等级为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，真实 CA、飞牛项目 API、授权 NAS、实体设备和 release keystore 仍为外部 BLOCKED。
+
 - V87 (2026-08-05): 按 RED→GREEN 补齐 Android 生产 CA bootstrap 契约：新增成对参数、host-scoped 主配置、有效 X.509 PEM/私钥/主机校验、遗留 CA fail-closed 和 `NOT_PROVIDED` 状态；新增临时仓库 Pester 8 项测试并全部通过，真实工作区 `-SkipSync` 安全门禁与 Android debug 构建均通过。当前未提供真实 CA，可信生产 HTTPS、飞牛项目 API 部署、授权 NAS、实体设备和 release 签名仍为外部 BLOCKED。
 
 - V86 (2026-08-05): 通过 redroid 的 ZeroTier/宿主地址 `192.168.192.159` 复核 fnOS：容器到 `80/443/445/5666/5667` 均可达，`https://192.168.192.159:5667/` 与 Tailscale `100.97.138.46:5667` 页面正文均为 4598 字节且 SHA-256 相同；容器到 Tailscale 地址仍超时，但不构成异地组网阻断。两条地址的 `8080` 均未监听，当前真正阻断是飞牛上项目应用服务未在预期端口提供，仍需授权部署/确认实际服务端口。
@@ -20,9 +22,7 @@
 
 - V79 (2026-08-05): 清洁归档检出 `HEAD=93222a3` 已复现双 lockfile 安装、web lint/43 文件 897 测试/Vite build、Android bootstrap 和 Gradle debug 构建；清洁 APK 为 `8,344,137` bytes、SHA-256=`A3737D02D2785B8C996DE2FA8B3AE00372F61E374AC786285D80EB762072FCB3`。根/web `npm audit --omit=dev` 均为 0，完整 web audit 的 4 个间接开发依赖漏洞单独登记；release 签名及真实 Android/鸿蒙、可信 HTTPS、NAS/弱网/真机性能仍为外部 BLOCKED。
 
-- V78 (2026-08-05): 当前状态按代码质量审核重新复核：Go 全量短测试、go vet、staticcheck、前端 lint/43 文件 897 测试、tsc、Vite build、native media/SMB 契约、PowerShell AST 和 Markdownlint 346/0 全部通过；CodeGraph `196/3372/8195` 且 index up to date。当前源码确认单文件/批量/上传完整 ContentHash 在 HTTP 202 后异步执行，redroid smoke 的密码文件、BaseUrl/HealthUrl、topActivity、外部目录过滤、staging 启动扫描和配额预留均已有回归；未新增内部 P0/P1。真实 Windows/SMB/NAS 取消与大文件边界、可信 HTTPS、实体设备/账号素材/弱网/真机性能和 clean checkout/release 签名仍为外部边界。
-
-- V1-V77（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V78（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -39,7 +39,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V86（原始改动记录 V8）+ CHANGELOG `[v5.39]` V86 + AGENTS/CLAUDE V219 + L-11 设计 V11 + Android bootstrap V3 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V88（原始改动记录 V8）+ CHANGELOG `[v5.39]` V88 + AGENTS/CLAUDE V221 + L-11 设计 V12 + Android bootstrap V4 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | 本次审核 Git 写操作 | 按用户授权执行本地 allowlist 提交，不推送 |
 
@@ -3281,5 +3281,31 @@ pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.
 ### 93.2 外部边界
 
 本轮没有生成或猜测 CA，当前真实工作区输出 `NOT_PROVIDED`，因此可信生产 HTTPS/真实 fnOS API 仍未验收。飞牛项目服务/实际 API 端口、授权 NAS/SMB、实体 Android/鸿蒙与物理触控、真实账号/素材、弱网/真机性能和 release keystore 继续为外部 BLOCKED；redroid/5554 证据仍只是受控替代。
+
+当前阶段保持 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。
+
+## 94. V88 当前提交后 5554 原生 HTTPS 受控回归（2026-08-05）
+
+### 94.1 当前 APK GREEN 证据
+
+在提交 `a7cd0f4` 后，以 Java 21 `D:\\Dev\\microsoft-jdk-21.0.12\\jdk-21.0.12+8` 和 Android SDK `D:\\Dev\\Android\\sdk` 执行：
+
+```powershell
+pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554
+```
+
+脚本 exit `0`，当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`：
+
+| 验证项 | 当前结果 |
+|---|---|
+| 设备身份 | `redroid` / `redroid_x86_64-userdebug`，ADB root；不是实体 Android。 |
+| 原生业务链路 | 登录、项目创建、Photo Picker、上传 HTTP `202`、导入 `ready`、素材 UI、追加片段和 480p 导出通过。 |
+| P-03 | 100 个有效中线帧样本 p50/p95/p99=`150/226/346ms`；受控替代阈值 p95 `<300ms` 通过，p99 仅记录不升级为真机性能结论。 |
+| P-08 | 480p 导出 HTTP `202`、状态 `done`、耗时 `690ms`；ffprobe=`h264 / 854×480 / 30fps / 2s`。 |
+| 清理 | `cleanup_ok=True`，应用、密码文件/脚本、相册文件、reverse、证书、后端/代理和临时目录共 10 项全 True。 |
+
+### 94.2 证据边界与阶段结论
+
+本轮只刷新当前提交后的 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE` 证据，没有把 redroid、受控 HTTPS 代理或测试素材升级为实体 Android/鸿蒙、可信生产 HTTPS、授权 NAS/SMB、真实账号/合规素材、弱网或真机性能 PASS。异地组网和 redroid→飞牛 ZeroTier 路径已经确认；飞牛宿主 `192.168.192.159:8080` 仍未监听，`5667` 仍是 fnOS 管理服务，不是项目 API。真实 CA、项目服务部署/实际 API 端口、授权 NAS、实体设备、物理触控、弱网、真机 P-03/P-04/P-08 和 release keystore 继续为外部阻断。
 
 当前阶段保持 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。

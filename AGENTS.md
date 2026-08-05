@@ -4,6 +4,8 @@
 
 修订历史:
 
+- V221 (2026-08-05): 在提交 `a7cd0f4` 后以 Java 21/Android SDK 重跑 `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554`，exit `0`；当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，登录、项目、相册、导入、素材 UI、导出通过，P-03 `150/226/346ms`、P-08 `690ms`，清理 10/10 全 True。证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，真实 CA、飞牛项目 API、授权 NAS、实体设备、真机性能和 release keystore 仍 BLOCKED。
+
 - V220 (2026-08-05): 按 RED→GREEN 补齐生产 CA bootstrap 契约：新增 `-ProductionCaPath`/`-ProductionHost` 成对参数、host-scoped 主配置、有效 X.509 PEM/主机校验、私钥拒绝、遗留 CA fail-closed 与 `NOT_PROVIDED` 状态；Pester 8/8 通过，真实工作区 `-SkipSync` 安全门禁通过且当前无真实 CA，因此可信生产 HTTPS 仍 BLOCKED。
 
 - V219 (2026-08-05): 通过 redroid 的 ZeroTier/宿主地址 `192.168.192.159` 复核 fnOS：容器到 `80/443/445/5666/5667` 均可达，`https://192.168.192.159:5667/` 与 Tailscale `100.97.138.46:5667` 页面正文均为 4598 字节且 SHA-256 相同；两地址的 `8080` 均未监听。异地组网和 redroid→飞牛路径已确认，当前阻断转为飞牛应用服务部署/实际 API 端口、可信 CA、授权 NAS、实体设备和发布签名。
@@ -22,9 +24,7 @@
 
 - V212 (2026-08-05): 清洁归档检出基线 `93222a3` 已复现：根目录 `npm ci`、`web/npm ci` 在线安装均 exit `0`；web lint、43 文件/897 测试、Vite build 均 exit `0`；`bootstrap-android-v539.ps1` exit `0`；`android/gradlew.bat assembleDebug --no-daemon --rerun-tasks` exit `0`（217 个 actionable tasks），清洁检出 debug APK 为 `8,344,137` bytes、SHA-256=`A3737D02D2785B8C996DE2FA8B3AE00372F61E374AC786285D80EB762072FCB3`。根/web `npm audit --omit=dev` 均为 0 漏洞；完整 web audit 的 4 个间接开发依赖漏洞（brace-expansion、postcss、tar、undici）不升级为运行时阻断，发布签名与真实外环仍未闭合。双 lockfile 必须分别安装，外部实体设备、可信 HTTPS、NAS/弱网、真机性能和 release 签名边界继续保持 BLOCKED。
 
-- V211 (2026-08-05): 当前状态复核：Go 全量短测试、go vet、staticcheck、前端 lint/43 文件 897 测试、tsc、Vite build、native media/SMB 契约、PowerShell AST 和 Markdownlint 346/0 全部通过；CodeGraph `196/3372/8195` 且 index up to date。源码确认单文件/批量/上传完整 ContentHash 在 HTTP 202 后异步执行，redroid smoke 的设备侧密码文件、BaseUrl/HealthUrl 派生、topActivity 失败聚合、ExternalStorageDirs 过滤、staging 启动扫描和配额预留均已有回归；未新增内部 P0/P1。授权真实 Windows/SMB/NAS 的阻塞取消、大文件延迟、源变更/异常生命周期，以及可信 HTTPS、实体设备/鸿蒙、真实账号素材、弱网、真机性能和 clean checkout/release 签名仍为外部边界，不得用替代证据关闭。
-
-- V1-V210（历史合并摘要）: 历史审核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V211（历史合并摘要）: 历史审核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 概述
 
