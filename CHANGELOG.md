@@ -9,6 +9,24 @@
 
 ## [v5.39]
 
+### V75 5554 现实规格替代性能刷新（2026-08-05）
+
+- 当前源码原生 HTTPS harness 以合成 H.264 1920×1080/30fps/60 秒素材退出 `0`；设备侧登录、相册上传、项目导入、素材 UI、追加片段、导出和 10 项清理通过。
+- P-03 受控采样 p50/p95/p99=`169/214/237ms`；P-08 1080p 导出=`22954ms`，ffprobe=`h264 / 1920×1080 / 30fps / 60s`。
+- 该数据仅为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不替代实体设备、可信 HTTPS、授权 NAS/弱网和真机性能门禁。
+
+### V74 5554 原生 HTTPS 替代链路刷新（2026-08-05）
+
+- 当前源码原生 HTTPS harness 退出 `0`：设备侧登录、相册上传、项目导入、素材 UI、追加片段、导出和清理均通过。
+- 当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`；P-03 受控采样 p50/p95/p99=`145/177/222ms`，P-08 2 秒 480p 导出=`1379ms`，ffprobe 为 H.264、854×480、30fps。
+- 证据等级为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不替代可信生产 HTTPS、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网和真机性能。
+
+### V73 当前提交与 APK 替代证据同步（2026-08-05）
+
+- 提交 `38d5fa7` 收口静态门禁和前端 lint；当前工作区跟踪文件已提交，仅保留 npm 缓存与 Markdownlint 原始日志未跟踪。
+- 当前 debug APK SHA-256 为 `F7F0CDEB27D554C3ECD19FDC3D509F52ADEC59B610CAF0157CF82846A4F2E245`，已在 `192.168.192.159:5554` 安装成功并启动 `com.newdocketcut.app/.MainActivity`；UI dump 可见登录/项目入口。
+- CodeGraph `196/3371/8278` 且 index up to date。该证据仅属于 redroid 替代运行，实体 Android/物理触控、可信 HTTPS、授权 NAS/大文件取消、真实账号素材、弱网和真机性能仍为外部阻断。
+
 ### V72 前端 lint 门禁收口（2026-08-05）
 
 - 修复生产组件渲染阶段直接写入 ref，新增 `useLatest` 在 effect 中同步最新值；补齐回调依赖，并对确有必要的远端同步/卸载清理 effect 加入局部、带原因的规则例外。

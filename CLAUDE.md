@@ -4,6 +4,12 @@
 
 修订历史:
 
+- V208 (2026-08-05): 5554 当前源码 1920×1080/60 秒现实规格原生 HTTPS 替代 harness 退出 `0`：当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`；合成 H.264 素材、设备侧登录/相册/导入/素材 UI/追加片段、P-03 `169/214/237ms`、P-08 1080p 导出 `22954ms`、ffprobe `1920×1080/30fps/60s` 和 10 项清理全通过。证据等级仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不关闭真实 NAS/HTTPS/实体设备/物理触控/弱网/真机性能边界。
+
+- V207 (2026-08-05): 5554 当前源码原生 HTTPS 替代 harness 重新跑通并退出 `0`：当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`；设备侧登录、相册上传、项目导入、素材 UI、追加片段、P-03 `145/177/222ms`、P-08 480p 导出 `1379ms`、H.264/854×480/30fps/2s ffprobe 和 10 项清理全通过。证据等级仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，真实 HTTPS/CA、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网和真机性能边界仍未关闭。
+
+- V206 (2026-08-05): 提交 `38d5fa7` 收口静态门禁和前端 lint；当前 debug APK `F7F0CDEB27D554C3ECD19FDC3D509F52ADEC59B610CAF0157CF82846A4F2E245` 已在 `192.168.192.159:5554` 安装并启动，`MainActivity` 与登录/项目首屏 UI dump 可见；CodeGraph `196/3371/8278` 且 index up to date。工作区仅保留未跟踪 npm 缓存和 Markdownlint 原始日志，真实 SMB/NAS、可信 HTTPS、实体设备、账号素材、弱网和真机性能边界仍未关闭。
+
 - V205 (2026-08-05): 按 RED→GREEN 收口前端 lint 阻断：移除生产组件渲染阶段 ref 写入，新增 `useLatest` effect 同步；补齐 EditorPage/Timeline/Projects/App 的合法依赖与意图明确的 effect 例外；修复测试夹具类型、性能脚本和旧 smoke 脚本告警。前端 `43/897`、EditorPage 压力 `10/10`（每轮 119）、`tsc -b`、Vite 构建、`npm run lint` 全部通过；CodeGraph `196/3371/8278` 且 index up to date。Windows Go race 的 TSan 影子内存仍因 error 87 未进入测试，真实 SMB/NAS、可信 HTTPS、实体设备、账号素材、弱网和真机性能边界仍未关闭。
 
 - V204 (2026-08-05): 按 RED→GREEN 清理静态门禁暴露的 4 个无调用生产入口（旧导入包装、关键帧旧插值包装、Store 旧恢复包装）及 5 个测试侧告警；`go test -p 1 -tags test ./... -short`、`go vet -tags test ./...`、`staticcheck -tags test ./...` 均通过。CodeGraph `196/3371/8560` 且 index up to date；本轮仅保留未提交 WIP，真实 SMB/NAS、可信 HTTPS、实体设备、账号素材、弱网和真机性能边界仍未关闭。
@@ -18,15 +24,7 @@
 
 - V199 (2026-08-05): 按 RED→GREEN 收口 APK smoke 脚本密码临时文件清理 P2：新增 `Assert-DevicePathAbsent`，`rm -f` 后通过设备端 `test ! -e` fail-closed 复核密码文件和输入脚本路径；浏览器契约 33/33、PowerShell AST 和 5554 实际创建/删除存在性探针均通过。未提供运行时密码，完整登录链路及真实设备性能仍未关闭。
 
-- V198 (2026-08-05): 按 RED→GREEN 收口 native HTTPS harness 的 P-03 采样边界 P2：新增中点安全窗口采样、固定高精度格式化后的 round-trip/严格单调与源时长边界校验，极短素材无法形成 100 个有效样本时 fail-closed；分位数改为与 `docs/perf/bench-midframe.go` 一致的线性插值。契约、PowerShell AST、2 秒/1e-12 秒行为回归和极短素材拒绝均通过；未提供运行时密码，native 完整链路及真实设备性能仍未关闭。
-
-- V197 (2026-08-05): 按 RED→GREEN 收口 native HTTPS harness 媒体子进程 P2：新增 `MediaCommandTimeoutSeconds`（默认 300 秒）和 `Invoke-MediaCommand`，FFmpeg/FFprobe 均用可等待进程、独立墙钟超时与 `Kill($true)` 树状终止；媒体 contract、PowerShell AST、成功/超时包装器和非法超时 fail-fast 均通过。运行时 native 登录因未提供测试密码未执行，真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
-
-- V196 (2026-08-05): 按 RED→GREEN 收口 native HTTPS harness 远端清理 P2：新增 `Assert-DevicePathAbsent`，设备端密码文件、密码脚本、相册文件和证书删除后统一执行 `adb shell test ! -e`，残留或 ADB 失败进入对应清理失败状态；native media contract、PowerShell AST 和 5554 `get-state=device` 通过。运行时 native 登录因未提供测试密码未执行，真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
-
-- V195 (2026-08-05): 按 RED→GREEN 收口登录 UI XML 属性顺序 P2：EditText/登录按钮正则改为以 `<node>` 为边界并用 lookahead 匹配 `class`、`text`、`bounds` 任意顺序；合成双顺序夹具、当前 5554 UI dump（3 个输入框/登录按钮）、契约 32/32、PowerShell AST、18080 自定义端口替代冒烟和前端 43/894 全量测试均通过。CodeGraph `196/3363/8253` 且 index up to date；真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
-
-- V1-V194（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V198（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 概述
 

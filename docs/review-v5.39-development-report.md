@@ -2,6 +2,12 @@
 
 修订历史:
 
+- V74 (2026-08-05): 5554 当前源码 1920×1080/60 秒现实规格原生 HTTPS 替代 harness 退出 `0`：当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`；合成 H.264 素材、设备侧登录/相册/导入/素材 UI/追加片段、P-03 `169/214/237ms`、P-08 1080p 导出 `22954ms`、ffprobe `1920×1080/30fps/60s` 和 10 项清理全通过。证据等级仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不关闭真实 NAS/HTTPS/实体设备/物理触控/弱网/真机性能边界。
+
+- V73 (2026-08-05): 5554 当前源码原生 HTTPS 替代 harness 退出 `0`：当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`；设备侧登录、相册上传、项目导入、素材 UI、追加片段、P-03 `145/177/222ms`、P-08 480p 导出 `1379ms`、H.264/854×480/30fps/2s ffprobe 和 10 项清理全通过。证据等级仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，真实 HTTPS/CA、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网和真机性能边界仍未关闭。
+
+- V72 (2026-08-05): 提交 `38d5fa7` 收口静态门禁和前端 lint；当前 debug APK `F7F0CDEB27D554C3ECD19FDC3D509F52ADEC59B610CAF0157CF82846A4F2E245` 已在 `192.168.192.159:5554` 安装并启动，`MainActivity` 与登录/项目首屏 UI dump 可见；CodeGraph `196/3371/8278` 且 index up to date。真实 SMB/NAS、可信 HTTPS、实体设备、账号素材、弱网和真机性能边界仍未关闭。
+
 - V70 (2026-08-05): 按 RED→GREEN 收口 staging/export 共享复制辅助函数的异常句柄泄漏：目标写入失败、短写、取消或读取错误返回时关闭源句柄，成功读完仍保留调用方所有权；新增写失败回归。API 定向回归、Go 全量短测试、go vet 和 CodeGraph `196/3377/8247` 通过；真实 SMB/NAS 取消与性能边界仍未现场验证，本轮未执行 Git 写操作。
 
 - V69 (2026-08-05): 按 RED→GREEN 收口媒体探测的不可取消二次 `os.Stat`：文件大小改从同一次 ffprobe `format.size` 解析，避免 Windows/SMB/NAS 源在 ffprobe 完成后再次进入无 context 的 Stat；补充缺失路径行为回归。媒体/导入定向回归、CodeGraph `196/3371/8265` 通过；真实 NAS 取消与性能边界仍未现场验证，开发阶段未执行 Git 写操作，后经用户授权按 allowlist 提交。
@@ -14,13 +20,7 @@
 
 - V65 (2026-08-05): 按 RED→GREEN 收口 native HTTPS harness 的 P-03 采样边界 P2：新增中点安全窗口采样、固定高精度格式化后的 round-trip/严格单调与源时长边界校验，极短素材无法形成 100 个有效样本时 fail-closed；分位数改为与 `docs/perf/bench-midframe.go` 一致的线性插值。契约、PowerShell AST、2 秒/1e-12 秒行为回归和极短素材拒绝均通过；未提供运行时密码，native 完整链路及真实设备性能仍未关闭，本轮未执行 Git 写操作。
 
-- V64 (2026-08-05): 按 RED→GREEN 收口 native HTTPS harness 媒体子进程 P2：新增 `MediaCommandTimeoutSeconds`（默认 300 秒）和 `Invoke-MediaCommand`，FFmpeg/FFprobe 均用可等待进程、独立墙钟超时与 `Kill($true)` 树状终止；媒体 contract、PowerShell AST、成功/超时包装器和非法超时 fail-fast 均通过。运行时 native 登录因未提供测试密码未执行，真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
-
-- V63 (2026-08-05): 按 RED→GREEN 收口 native HTTPS harness 远端清理 P2：新增 `Assert-DevicePathAbsent`，设备端密码文件、密码脚本、相册文件和证书删除后统一执行 `adb shell test ! -e`，残留或 ADB 失败进入对应清理失败状态；native media contract、PowerShell AST 和 5554 `get-state=device` 通过。运行时 native 登录因未提供测试密码未执行，真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
-
-- V62 (2026-08-05): 按 RED→GREEN 收口登录 UI XML 属性顺序 P2：EditText/登录按钮正则改为以 `<node>` 为边界并用 lookahead 匹配 `class`、`text`、`bounds` 任意顺序；合成双顺序夹具、当前 5554 UI dump（3 个输入框/登录按钮）、契约 32/32、PowerShell AST、18080 自定义端口替代冒烟和前端 43/894 全量测试均通过。CodeGraph `196/3363/8253` 且 index up to date；真实 HTTPS/设备/NAS/账号素材/弱网/真机性能边界仍未关闭，本轮未执行 Git 写操作。
-
-- V1-V61（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V64（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -2893,3 +2893,66 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 | CodeGraph | `196 files / 3,377 nodes / 8,247 edges`，index up to date。 |
 
 本节关闭复制异常路径的一处本机句柄泄漏；普通 Windows/SMB regular `ReadFile` 是否能被 `Close` 立即打断、真实 NAS 大文件 HTTP 202 延迟、基线完成前源变更和异常生命周期仍需授权现场证据。可信 HTTPS/证书链、实体 Android/鸿蒙与物理触控、真实账号/合规素材、弱网、P-03/P-04/P-08 真机性能和 clean checkout 继续保持 `BLOCKED`，项目不是 `READY_FOR_DELIVERY`。
+
+## 79. V71-V73 当前质量门禁、提交与 APK 证据同步（2026-08-05）
+
+本节同步当前工作区事实，修正报告中提交前和旧 APK 指纹的陈旧描述；不改变历史章节的证据等级，也不把 redroid 替代运行升级为实体设备验收。
+
+### 79.1 当前状态
+
+- 静态门禁死代码和前端 lint 已按 RED → GREEN 收口；提交 `38d5fa7`（`收口代码质量门禁与前端 lint`）已创建。
+- 当前 APK 为 `android/app/build/outputs/apk/debug/app-debug.apk`，SHA-256=`F7F0CDEB27D554C3ECD19FDC3D509F52ADEC59B610CAF0157CF82846A4F2E245`。
+- APK 仅在 `192.168.192.159:5554` 执行 `adb install -r -d`，结果 `Success`；`com.newdocketcut.app/.MainActivity` 冷启动 `Status: ok`，`topResumedActivity` 正确，UI dump 可见登录/项目入口。
+- 当前 CodeGraph 为 `196 files / 3,371 nodes / 8,278 edges`，`sync` 输出 `Already up to date`，状态为 `index up to date`。
+- 跟踪文件工作区已提交；未跟踪项仅为 `.npm-cache-local/` 和 `docs/test-results-browser-v539/markdownlint-v539-raw.txt`，均未纳入提交。
+
+### 79.2 未关闭边界
+
+- Windows Go race 仍只能复现 Go 1.26.3 + MSYS2 UCRT64 TSan 影子内存 `error code: 87`，未进入测试代码；这是运行环境阻断，不是代码 race PASS。
+- `P1-V539-IMPORT/PERF-1` 的授权 Windows/SMB/NAS 阻塞 `ReadFile`/`Stat` 取消、大文件 HTTP 202 延迟、基线完成前源变更和异常生命周期仍缺现场原始证据。
+- `P1-V539-EXT-1` 及 A–E 外部门禁仍需要可信 HTTPS/CA、实体 Android/鸿蒙与物理触控、真实账号/合规素材、弱网和 P-03/P-04/P-08 真机原始数据；当前状态仍为 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是完整交付。
+
+## 80. V74 5554 原生 HTTPS 替代链路刷新（2026-08-05）
+
+本节只刷新当前源码在 5554 redroid 上的受控替代证据；不把容器、合成素材、代理 HTTPS 或自动化触控升级为实体设备、可信生产 HTTPS、真实 NAS 或真机性能 PASS。
+
+### 80.1 GREEN 证据
+
+| 验证项 | 当前证据 |
+|---|---|
+| harness | `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554` exit `0` |
+| 设备身份 | `redroid` / `redroid_x86_64-userdebug`，ADB root，`device` |
+| 当前 APK | `D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0` |
+| 原生登录 | 设备侧临时密码文件/脚本注入，登录 HTTP `200`，finally 清理通过 |
+| 相册与导入 | 相册上传 HTTP `202`；源 hash 匹配；导入 HTTP `202` 后 `ready`；素材 UI 可见；追加片段成功 |
+| P-03 替代 | 100 次采样，线性插值 p50/p95/p99=`145/177/222ms` |
+| P-08 替代 | 2 秒 480p 导出 HTTP `202`，完成耗时 `1379ms`；ffprobe=`h264 / 854×480 / 30fps / 2s` |
+| 清理 | `cleanup_ok=True`，应用、密码文件/脚本、相册文件、reverse、证书、进程和临时目录 10 项全 True |
+
+### 80.2 未关闭边界
+
+- 证据等级为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，HTTPS 是本机受控代理证书，不是可信生产 CA 链。
+- 合成 2 秒素材和 redroid 容器数据不能证明实体 Android/鸿蒙、物理触控、真实账号/合规素材、弱网或 P-03/P-04/P-08 真机性能。
+- `P1-V539-IMPORT/PERF-1` 的授权 NAS/SMB 阻塞 `ReadFile`/`Stat` 取消、大文件 HTTP 202 延迟、基线完成前源变更和异常生命周期仍需现场证据。
+
+## 81. V75 5554 现实规格替代性能刷新（2026-08-05）
+
+本节刷新当前源码在 5554 redroid 上的 1920×1080/60 秒受控替代档；合成素材、容器和本机受控 HTTPS 只用于回归，不替代实体设备、可信生产 HTTPS、授权 NAS 或真机性能。
+
+### 81.1 GREEN 证据
+
+| 验证项 | 当前证据 |
+|---|---|
+| harness | `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554 -RealisticPerformance` exit `0` |
+| 输入素材 | 合成 H.264，1920×1080、30fps、60s，`43,456,601` bytes |
+| APK | 当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0` |
+| 业务链路 | 设备侧登录、相册上传、项目导入、源 `ready`、素材 UI、追加片段均通过 |
+| P-03 替代 | 100 次中线帧采样，线性插值 p50/p95/p99=`169/214/237ms` |
+| P-08 替代 | 1080p 导出 HTTP `202`，完成耗时 `22954ms`；输出 `8,167,774` bytes；ffprobe=`h264 / 1920×1080 / 30fps / 60s` |
+| 清理 | `cleanup_ok=True`，应用、密码文件/脚本、相册文件、reverse、证书、进程和临时目录 10 项全 True |
+
+### 81.2 未关闭边界
+
+- 证据等级仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`；P-03/P-08 数值不能作为实体设备性能 PASS。
+- 真实可信 HTTPS/CA、实体 Android/鸿蒙与物理触控、真实账号/合规素材、弱网和授权 NAS 未验证。
+- `P1-V539-IMPORT/PERF-1` 的真实 NAS/SMB 单次 `ReadFile`/`Stat` 取消、大文件 HTTP 202 延迟、基线完成前源变更和异常生命周期仍缺现场原始证据。

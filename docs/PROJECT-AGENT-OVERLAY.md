@@ -2,6 +2,12 @@
 
 **修订历史:**
 
+- V29 (2026-08-05): 5554 当前源码 1920×1080/60 秒现实规格原生 HTTPS 替代 harness 退出 `0`；P-03 `169/214/237ms`、P-08 1080p `22954ms`、H.264/1920×1080/30fps/60s ffprobe 和 10 项清理通过。证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不关闭真实 HTTPS/CA、实体设备/物理触控、授权 NAS/大文件取消、弱网和真机性能边界。
+
+- V28 (2026-08-05): 5554 当前源码原生 HTTPS 替代 harness 退出 `0`；当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，设备侧登录、相册上传、项目导入、素材 UI、追加片段、P-03 `145/177/222ms`、P-08 480p `1379ms`、ffprobe 和 10 项清理通过。证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，真实 HTTPS/CA、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网和真机性能未闭合。
+
+- V27 (2026-08-05): 当前提交 `38d5fa7` 已收口静态门禁和前端 lint；debug APK SHA-256=`F7F0CDEB27D554C3ECD19FDC3D509F52ADEC59B610CAF0157CF82846A4F2E245`，在 `192.168.192.159:5554` 安装、`MainActivity` 冷启动和登录/项目首屏 UI dump 通过；CodeGraph `196/3371/8278` 已同步。证据仍为 `REDROID_SUBSTITUTE_GREEN`，真实可信 HTTPS、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网和真机性能未闭合。
+
 - V26 (2026-08-05): 5554 redroid 恢复在线后，当前源码短档与现实规格档均完整 GREEN；`BLOCKED_RUNTIME` 已清除并进入 `REDROID_SUBSTITUTE_GREEN`，但真实可信 HTTPS、实体设备/物理触控、授权 NAS/大文件取消、真实账号素材、弱网和真机性能仍未闭合。
 
 - V25 (2026-08-05): 重新预检 5554/5556，ADB 新鲜状态为 5554 `offline`、5556 当前 `device not found`（历史曾为 `offline`），目标系统邻居缓存 `Incomplete` 且 Ping 失败；harness 在身份检查处 fail-fast，未取得设备资源，清理 10 项全 True 仅为零资源空清理，阶段继续 `BLOCKED_RUNTIME`。
@@ -14,12 +20,7 @@
 
 - V21 (2026-08-05): V52 在 5554 redroid 当前源码上刷新 PWA/浏览器替代冒烟：隔离服务、Web/APK 重建、WebView、Firefox/X Browser 页面和清理均通过；未提供运行时密码，登录未执行，外环 5 仍需真实设备/可信 HTTPS/NAS/账号素材/真机性能原始证据。
 
-- V20 (2026-08-05): V51 继续按 RED→GREEN 收口 5554 当前源码 harness：项目 POST 严格单提交、证书冲突 fail-closed、partial push 清理登记、媒体加载 Activity 返回恢复、P-03 100 次与 P-08 2 秒 fixture 受控观测、敏感 UI 脱敏均通过；内部 P0/P1=0，外环 5 仍需真实设备/可信 HTTPS/NAS/真机性能原始证据。
-
-- V19 (2026-08-05): 按 RED→GREEN 收口 5554 redroid 原生登录 password 注入：改为设备侧临时文件脚本、Enter 提交、finally 清理；当前源码 APK 原生登录、项目、相册、导入、素材 UI、导出链路通过，10 项清理全 True；外环 5 仍需真实环境证据。
-
-- V18 (2026-08-05): 补齐 V49 独立复核后的 Capacitor 真实取消码回归与 Android bootstrap Manifest 归一化；当前内部门禁全绿，外环 5 仍需真实环境证据。
-- V5-V17 (2026-08-04—2026-08-05): 历史合并摘要：SMB/5554 redroid 验收准备、超时/绑定/清理/密码隔离、HTTPS-only 原生壳、项目/媒体/导出身份绑定、素材 UI、Photo Picker 上传和 Android cleartext=false 均按 RED→GREEN 收口；只形成替代证据，不升级为真实 NAS、可信 HTTPS、实体设备或真机性能 PASS。
+- V5-V20 (2026-08-04—2026-08-05): 历史合并摘要：SMB/5554 redroid 验收准备、超时/绑定/清理/密码隔离、HTTPS-only 原生壳、项目/媒体/导出身份绑定、素材 UI、Photo Picker 上传和 Android cleartext=false 均按 RED→GREEN 收口；只形成替代证据，不升级为真实 NAS、可信 HTTPS、实体设备或真机性能 PASS。
 
 > 通用流程见 [`docs/agent-workflow/PHASE-WORKFLOW.md`](agent-workflow/PHASE-WORKFLOW.md)。本文件只记录本项目差异；若与更具体的用户指令冲突，以用户指令为准。
 
