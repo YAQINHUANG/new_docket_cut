@@ -2,6 +2,8 @@
 
 修订历史:
 
+- V81 (2026-08-05): 按安全加固流程修复 web clean lockfile 的 4 个间接开发依赖漏洞：`web/package.json` 增加 overrides（brace-expansion `5.0.9`、postcss `8.5.25`、tar `7.5.22`、undici `7.29.0`），锁文件同步更新并带完整 integrity；clean-style `web/npm ci --ignore-scripts`、完整 `npm audit`（各严重级别均为 0）、`npm ls` 覆盖确认、lint、43 文件/897 测试、tsc 和 build 均 exit `0`。未改生产依赖或业务代码，发布 keystore、实体设备、可信 HTTPS、NAS/弱网、真实账号素材和真机性能仍为外部 BLOCKED。
+
 - V80 (2026-08-05): 当前工作区 debug APK 在 5554 redroid 原生 HTTPS 回归 exit `0`：登录、相册上传、导入 `ready`、素材 UI、追加片段和导出通过；P-03 `133/157/166ms`、P-08 `705ms`、清理 10/10 全 True。`assembleRelease` exit `0` 但仅生成 unsigned APK，`apksigner` exit `1`；本机 E 盘剩余约 `10.32%`，P-06 低空间提示符合设计，禁止自动删除。发布 keystore、实体设备、可信 HTTPS、NAS/弱网和真机性能仍为外部 BLOCKED。
 
 - V79 (2026-08-05): 清洁归档检出 `HEAD=93222a3` 已复现双 lockfile 安装、web lint/43 文件 897 测试/Vite build、Android bootstrap 和 Gradle debug 构建；清洁 APK 为 `8,344,137` bytes、SHA-256=`A3737D02D2785B8C996DE2FA8B3AE00372F61E374AC786285D80EB762072FCB3`。根/web `npm audit --omit=dev` 均为 0，完整 web audit 的 4 个间接开发依赖漏洞单独登记；release 签名及真实 Android/鸿蒙、可信 HTTPS、NAS/弱网/真机性能仍为外部 BLOCKED。
@@ -20,9 +22,7 @@
 
 - V70 (2026-08-05): 按 RED→GREEN 收口 staging/export 共享复制辅助函数的异常句柄泄漏：目标写入失败、短写、取消或读取错误返回时关闭源句柄，成功读完仍保留调用方所有权；新增写失败回归。API 定向回归、Go 全量短测试、go vet 和 CodeGraph `196/3377/8247` 通过；真实 SMB/NAS 取消与性能边界仍未现场验证，本轮未执行 Git 写操作。
 
-- V69 (2026-08-05): 按 RED→GREEN 收口媒体探测的不可取消二次 `os.Stat`：文件大小改从同一次 ffprobe `format.size` 解析，避免 Windows/SMB/NAS 源在 ffprobe 完成后再次进入无 context 的 Stat；补充缺失路径行为回归。媒体/导入定向回归、CodeGraph `196/3371/8265` 通过；真实 NAS 取消与性能边界仍未现场验证，开发阶段未执行 Git 写操作，后经用户授权按 allowlist 提交。
-
-- V1-V68（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V69（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -39,7 +39,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V80（原始改动记录 V8）+ CHANGELOG `[v5.39]` V80 + AGENTS/CLAUDE V213 + L-11 设计 V11 + Android bootstrap V3 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V81（原始改动记录 V8）+ CHANGELOG `[v5.39]` V81 + AGENTS/CLAUDE V214 + L-11 设计 V11 + Android bootstrap V3 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | 本次审核 Git 写操作 | 按用户授权执行本地 allowlist 提交，不推送 |
 
@@ -3097,3 +3097,35 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 - 不执行自动删除；需用户确认后手动清理或将 proxy/cache 转移到 HDD。该主机容量告警不是代码回归失败，但会继续影响本机大文件/性能测试。
 
 当前阶段仍为 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。剩余硬阻断为发布 keystore、可信生产 HTTPS/CA、实体 Android/鸿蒙与物理触控、授权 NAS/SMB 大文件取消、真实账号/合规素材、弱网和真机性能。
+
+## 87. V81 web clean lockfile 供应链安全收口（2026-08-05）
+
+### 87.1 风险与最小修复
+
+安全审核确认 clean `web/package-lock.json` 中仍锁定四个间接开发/构建依赖的已知漏洞版本：`brace-expansion 5.0.6`、`postcss 8.5.15`、`tar 7.5.19`、`undici 7.28.0`。它们不属于生产运行时依赖，但会影响开发、测试或构建环境的供应链安全。
+
+本轮只在 `web/package.json` 增加最小范围 `overrides`，并用 `npm install --package-lock-only` 同步锁文件：
+
+| 依赖 | 固定版本 |
+|---|---:|
+| `brace-expansion` | `5.0.9` |
+| `postcss` | `8.5.25` |
+| `tar` | `7.5.22` |
+| `undici` | `7.29.0` |
+
+未升级生产依赖、未修改业务代码或 APK 逻辑，也未使用 `npm audit fix --force` 进行无界升级。
+
+### 87.2 GREEN 证据
+
+| 验证项 | 当前结果 |
+|---|---|
+| clean 安装 | `cd web; npm ci --ignore-scripts --cache D:\\dev-cache\\npm --no-audit` exit `0`。 |
+| 完整安全审计 | `web/npm audit --json` exit `0`，`info/low/moderate/high/critical` 全部为 `0`；根目录 audit 也保持 `0`。 |
+| 版本覆盖 | `npm ls brace-expansion postcss tar undici --all --json` 确认四个条目均为目标版本且 `overridden=true`。 |
+| 前端门禁 | lint exit `0`；Vitest `43` 文件/`897` 测试通过；`tsc -b --pretty false` exit `0`；Vite build exit `0`。 |
+
+### 87.3 边界与当前阶段
+
+本轮关闭的是 web 开发/构建依赖审计项，不增加 APK 功能验收结论。当前 debug APK 仍可在已上线的 `192.168.192.159:5554` redroid 上执行受控测试；发布构建仍只有 unsigned APK，缺少用户 release keystore。实体 Android/鸿蒙与物理触控、可信 HTTPS/CA、授权 NAS/SMB 大文件取消、真实账号/合规素材、弱网、真机性能和低磁盘主机环境仍未闭合。
+
+当前阶段保持 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。

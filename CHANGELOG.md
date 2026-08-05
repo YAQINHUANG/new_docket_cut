@@ -9,6 +9,12 @@
 
 ## [v5.39]
 
+### V81 web clean lockfile 供应链漏洞收口（2026-08-05）
+
+- 按安全加固流程为 `brace-expansion`、`postcss`、`tar`、`undici` 四个间接开发/构建依赖增加最小范围 `overrides`，版本分别固定到 `5.0.9`、`8.5.25`、`7.5.22`、`7.29.0`，同步更新 `web/package-lock.json` 的 integrity。
+- clean-style `web/npm ci --ignore-scripts` exit `0`；完整 `web/npm audit --json` 为 `0` high、`0` moderate、`0` low、`0` critical；`npm ls` 确认四个覆盖版本生效。根目录 audit 已保持 0 漏洞。
+- web lint、Vitest `43` 文件/`897` 测试、`tsc -b` 和 Vite build 均 exit `0`。未改生产依赖、业务代码或 APK 逻辑；发布 keystore、实体 Android/鸿蒙、可信 HTTPS/CA、授权 NAS/弱网、真实账号/素材和真机性能仍为外部阻断。
+
 ### V80 5554 原生回归与 release 未签名证据（2026-08-05）
 
 - 当前工作区 debug APK 在 5554 redroid 原生 HTTPS 回归 exit `0`：登录、相册上传、导入 `ready`、素材 UI、追加片段和导出通过；P-03 p50/p95/p99=`133/157/166ms`，P-08 480p=`705ms`，清理 10/10 全 True；APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。
