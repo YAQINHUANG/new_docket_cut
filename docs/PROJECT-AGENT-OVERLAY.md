@@ -2,6 +2,8 @@
 
 **修订历史:**
 
+- V47 (2026-08-06): Docker Desktop 重启后引擎恢复；新增 `.dockerignore`，compose 宿主端口支持 `${APP_HOST_PORT:-8080}`。镜像构建 exit `0`，`APP_HOST_PORT=18080` 下 compose health、登录、创建/列出/删除项目均通过；未停止 8080 上的其他容器。飞牛项目服务/API、可信 CA、SMB 授权、实体设备、真机性能和发布签名仍 BLOCKED。
+
 - V46 (2026-08-06): Go 全量短测、vet、staticcheck、前端 Vitest `43/897`、tsc 和 build 均 exit `0`；尝试启动 `com.docker.service` 时因当前权限无法打开服务，Docker CLI/本机 `8080` 运行时阻断仍在。未停止或删除容器/数据，外部项目服务、可信 CA、SMB 授权、实体设备、真机性能和发布签名继续 BLOCKED。
 
 - V45 (2026-08-06): 当前源码在 `192.168.192.159:5554` redroid 原生 HTTPS 回归 exit `0`；登录、项目、Photo Picker、上传/导入 `202`→`ready`、素材 UI、追加片段、480p 导出通过，P-03 `126/150/153ms`、P-08 `712ms`、清理 10/10 全 True。飞牛 `443/445/5666/5667` 可达但项目常见端口无响应；本机 Docker CLI 与 `127.0.0.1:8080` 请求超时。
@@ -20,9 +22,7 @@
 
 - V38 (2026-08-05): 只读识别 `100.97.138.46` 的 443→5667 管理页标题为“飞牛 fnOS”，TLS leaf 为 `O=fnOS, CN=fnOS` 自签名；仅确认疑似 fnOS 端点，不关闭 SMB 授权或可信 CA 门禁。
 
-- V37 (2026-08-05): Tailscale 在线对端 `100.97.138.46` 只读预检显示 TCP `445`/`443` 可达、`8080` 不可达；SMB `net view` 为系统错误 `5 Access is denied`，HTTPS 正常校验为 `SEC_E_UNTRUSTED_ROOT`。仅证明网络可达，未取得授权 SMB 文件或可信 CA，不升级外部 PASS。
-
-- V5-V36 (2026-08-04—2026-08-06): 历史合并摘要：软件门禁、SMB/5554 redroid 验收准备、超时/绑定/清理/密码隔离、HTTPS-only 原生壳、项目/媒体/导出身份绑定、素材 UI、Photo Picker 上传、Android cleartext=false 和 UI dump 瞬态恢复均按 RED→GREEN 收口；只形成替代证据，不升级为真实 NAS、可信 HTTPS、实体设备或真机性能 PASS。
+- V5-V37 (2026-08-04—2026-08-06): 历史合并摘要：软件门禁、SMB/5554 redroid 验收准备、超时/绑定/清理/密码隔离、HTTPS-only 原生壳、项目/媒体/导出身份绑定、素材 UI、Photo Picker 上传、Android cleartext=false 和 UI dump 瞬态恢复均按 RED→GREEN 收口；只形成替代证据，不升级为真实 NAS、可信 HTTPS、实体设备或真机性能 PASS。
 
 > 通用流程见 [`docs/agent-workflow/PHASE-WORKFLOW.md`](agent-workflow/PHASE-WORKFLOW.md)。本文件只记录本项目差异；若与更具体的用户指令冲突，以用户指令为准。
 
@@ -33,7 +33,7 @@
 | 项目名 | new_docket_cut |
 | 产品 | 手机端远程视频编辑器 |
 | 技术栈 | Go/Gin + React/Vite/TypeScript + SQLite + FFmpeg + Capacitor |
-| 当前阶段 | V90：飞牛 ZeroTier 应用端口只读预检确认 `443/445/5666/5667` 可达但 `8080` 等常见项目端口均未监听，`5666/5667` 为 fnOS 管理页且 `/api/health` 为 `404`；SMB harness、Android bootstrap 安全门禁和 native media contract GREEN。项目服务实际部署/API 端口、可信 CA、SMB 授权、实体设备、NAS 大文件取消、弱网、真机性能和发布签名仍未闭合 |
+| 当前阶段 | V93：本地 Docker Desktop/compose 已恢复并在可选宿主端口 `18080` 通过镜像构建、health、登录、项目 CRUD；默认 `8080` 仍由其他容器占用，飞牛项目 API/可信 CA、SMB 授权、实体设备、NAS 大文件取消、弱网、真机性能和发布签名仍未闭合 |
 
 ## 2. 真源文档
 

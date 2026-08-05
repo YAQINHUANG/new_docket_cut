@@ -9,6 +9,12 @@
 
 ## [v5.39]
 
+### V93 Docker compose 构建与可选宿主端口 API 冒烟（2026-08-06）
+
+- Docker Desktop 重启后引擎恢复；新增 `.dockerignore`，compose 宿主端口支持 `${APP_HOST_PORT:-8080}`，默认行为不变。
+- 镜像 `new_docket_cut-app` 构建 exit `0`；`APP_HOST_PORT=18080` 下 compose health、admin/admin 登录、项目创建/列表/删除均通过，随后仅清理当前项目容器和网络。
+- 8080 上的其他容器未停止；飞牛项目 API、可信 CA、SMB 授权、实体设备、真机性能和 release keystore 仍为外部阻断。
+
 ### V92 软件门禁复核与 Docker 服务权限阻断（2026-08-06）
 
 - Go 全量短测、`go vet`、`staticcheck`、前端 Vitest `43` 文件/`897` 测试、`tsc -b` 和生产构建均 exit `0`；工作区无代码或构建产物漂移。

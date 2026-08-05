@@ -4,6 +4,8 @@
 
 修订历史:
 
+- V226 (2026-08-06): Docker Desktop 重启后引擎恢复；新增 `.dockerignore`，并将 compose 宿主端口改为 `${APP_HOST_PORT:-8080}`。镜像构建 exit `0`，`APP_HOST_PORT=18080` 下 compose health、登录、创建/列出/删除项目均通过；未停止 8080 上的其他容器。飞牛项目服务/API、可信 CA、SMB 授权、实体设备、真机性能和 release keystore 仍 BLOCKED。
+
 - V225 (2026-08-06): Go 全量短测、vet、staticcheck、前端 Vitest `43/897`、tsc 和 build 均 exit `0`；尝试启动 `com.docker.service` 时因当前权限无法打开服务，Docker CLI/本机 `8080` 运行时阻断仍在。未停止或删除容器/数据，外部项目服务、可信 CA、SMB 授权、实体设备、真机性能和 release keystore 继续 BLOCKED。
 
 - V224 (2026-08-06): 当前源码在 `192.168.192.159:5554` redroid 原生 HTTPS 回归 exit `0`；登录、项目、Photo Picker、上传/导入 `202`→`ready`、素材 UI、追加片段、480p 导出通过，P-03 `126/150/153ms`、P-08 `712ms`、清理 10/10 全 True，APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。飞牛 `443/445/5666/5667` 可达，项目常见端口无响应；本机 Docker CLI 与 `127.0.0.1:8080` 请求超时，运行环境阻断仍未处理。
@@ -21,9 +23,7 @@
 
 - V217 (2026-08-05): 只读确认 `100.97.138.46:443` 返回 `302` 到 `:5667`，管理页标题为“飞牛 fnOS”；OpenSSL 证书 subject/issuer 均为 `O=fnOS, CN=fnOS`，verify code `18`（self-signed）。仅确认端点属于/伪装为 fnOS 管理服务，不等于已获 SMB 授权或可信 CA；未使用 `-k` 作为验收证据，未读取管理数据。
 
-- V216 (2026-08-05): 对 Tailscale 在线对端 `100.97.138.46` 做只读外部预检：TCP `445`/`443` 可达、`8080` 不可达；`net view` 返回系统错误 `5 Access is denied`，Windows 当前无 SMB 会话/授权凭据；正常 HTTPS 校验返回 Schannel `SEC_E_UNTRUSTED_ROOT`，未使用 `-k` 绕过。该节点身份、真实 NAS 文件、可信 CA 和实体设备仍未验收。
-
-- V1-V215（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V216（历史合并摘要）: 独立复核、代码修复、测试和外部验收边界详见各版本报告与 CHANGELOG；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 概述
 
@@ -38,6 +38,7 @@ cd e:\Qin\ai\new_docket_cut
 docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 # 访问 http://localhost:8080 登录 admin/admin
 # 手机访问 http://192.168.192.24:8080 或 http://100.126.76.54:8080
+# 若本机 8080 已被其他服务占用，可先设置 `$env:APP_HOST_PORT=18080`，再访问对应端口
 ```
 
 ### L-11 跨域支持配置（v1.5 新增）

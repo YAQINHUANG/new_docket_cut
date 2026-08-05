@@ -2,6 +2,8 @@
 
 修订历史:
 
+- V93 (2026-08-06): Docker Desktop 重启后引擎恢复；新增 `.dockerignore`，compose 宿主端口支持 `${APP_HOST_PORT:-8080}`。镜像构建 exit `0`，`APP_HOST_PORT=18080` 下 compose health、登录、创建/列出/删除项目均通过，随后仅清理当前项目容器/网络；未停止 8080 上的其他容器。飞牛项目服务/API、可信 CA、SMB 授权、实体设备、真机性能和 release keystore 仍 BLOCKED。
+
 - V92 (2026-08-06): Go 全量短测、vet、staticcheck、前端 Vitest `43/897`、tsc 和 build 均 exit `0`；尝试启动 `com.docker.service` 时因当前权限无法打开服务，Docker CLI/本机 `8080` 运行时阻断仍在。未停止或删除容器/数据，外部项目服务、可信 CA、SMB 授权、实体设备、真机性能和 release keystore 继续 BLOCKED。
 
 - V91 (2026-08-06): 当前源码在 `192.168.192.159:5554` redroid 原生 HTTPS 回归 exit `0`；登录、项目、Photo Picker、上传/导入 `202`→`ready`、素材 UI、追加片段、480p 导出通过，P-03 `126/150/153ms`、P-08 `712ms`、清理 10/10 全 True，APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。飞牛 `443/445/5666/5667` 可达但项目常见端口无响应；本机 Docker CLI 与 `127.0.0.1:8080` 请求超时，运行环境阻断仍未处理。
@@ -20,11 +22,9 @@
 
 - V84 (2026-08-05): 只读确认 `100.97.138.46:443` 返回 `302` 到 `:5667`，管理页标题为“飞牛 fnOS”；OpenSSL 证书 subject/issuer 均为 `O=fnOS, CN=fnOS`，verify code `18`（self-signed）。仅确认 fnOS 管理端点身份线索，不等于授权 NAS 或可信 HTTPS；未读取管理数据，SMB 凭据/CA/实体设备仍为外部 BLOCKED。
 
-- V83 (2026-08-05): 对 Tailscale 在线对端 `100.97.138.46` 做只读预检：TCP `445`/`443` 可达、`8080` 不可达；SMB `net view` 返回系统错误 `5 Access is denied`，正常 HTTPS 校验返回 Schannel `SEC_E_UNTRUSTED_ROOT`，未使用 `-k` 或猜测凭据。仅证明端点可达，未取得授权 NAS 文件或可信 CA；实体设备、真实素材、弱网、真机性能和 release keystore 仍为外部 BLOCKED。
-
 - V80 (2026-08-05): 当前工作区 debug APK 在 5554 redroid 原生 HTTPS 回归 exit `0`：登录、相册上传、导入 `ready`、素材 UI、追加片段和导出通过；P-03 `133/157/166ms`、P-08 `705ms`、清理 10/10 全 True。`assembleRelease` exit `0` 但仅生成 unsigned APK，`apksigner` exit `1`；本机 E 盘剩余约 `10.32%`，P-06 低空间提示符合设计，禁止自动删除。发布 keystore、实体设备、可信 HTTPS、NAS/弱网和真机性能仍为外部 BLOCKED。
 
-- V1-V82（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
+- V1-V83（历史合并摘要）: 历史审核、代码修复、测试、SMB/5554 redroid 替代证据、HTTPS-only 原生壳和 A-E 外部阻断边界详见正文各版本章节；顶部索引仅保留最近 10 条，不删除正文证据。
 
 ## 1. 任务背景
 
@@ -41,7 +41,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 | 测试代码改动 | 10 个文件（Go 2 + 前端 7 + 浏览器脚本契约 1） |
 | 浏览器验收脚本 | `web/scripts/browser-smoke-v539.mjs`（受控验收）+ `web/scripts/browser-smoke-v539.test.mjs`（3 项脚本契约测试） |
 | 浏览器证据 | `docs/test-results-browser-v539/`（1 JSON + 19 PNG） |
-| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V92（原始改动记录 V8）+ CHANGELOG `[v5.39]` V92 + AGENTS/CLAUDE V225 + overlay V46 + L-11 设计 V12 + Android bootstrap V4 + v5.16 导出设计现行脱敏说明 |
+| 文档同步 | 需求 V16 + 路线图 V6 + `.trae` spec V2 + 本报告当前 V93（原始改动记录 V8）+ CHANGELOG `[v5.39]` V93 + AGENTS/CLAUDE V226 + overlay V47 + L-11 设计 V12 + Android bootstrap V4 + v5.16 导出设计现行脱敏说明 |
 | PWA 缓存 | `web/public/sw.js` `CACHE_NAME` 升级为 `v5.39-pwa-20260727` + `pwa.test.ts` `currentVersion` 升级为 39 |
 | 本次审核 Git 写操作 | 按用户授权执行本地 allowlist 提交，不推送 |
 
@@ -3399,5 +3399,36 @@ pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.
 只读检查显示 `com.docker.service` 状态为 `Stopped`。尝试以当前会话启动服务失败：`Cannot open 'com.docker.service' service on computer '.'`，因此没有获得 Docker 引擎恢复权限；未停止或删除容器、镜像、卷或数据。Docker CLI 和项目 `127.0.0.1:8080` 仍不能提供运行时验收证据。
 
 该阻断需要具备本机服务权限的用户恢复 Docker Desktop 后再继续 compose/API 冒烟；它不代表 Go、前端或 APK 代码失败。外部项目服务部署/API 端口、可信 CA、SMB 授权、实体设备、真机性能和 release keystore 继续保持 `BLOCKED`。
+
+当前仍为 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。
+
+## 99. V93 Docker compose 构建与可选端口 API 冒烟（2026-08-06）
+
+### 99.1 构建与运行证据
+
+Docker Desktop 重启后重新执行：
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose.local.yml build app
+$env:APP_HOST_PORT = "18080"
+docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --no-build
+```
+
+结果均为 exit `0`；镜像 `new_docket_cut-app` 构建完成，compose 服务映射 `18080→8080`。新增 `.dockerignore` 后构建上下文传输约 `276MB`，未再包含依赖目录、Android 缓存、媒体和历史证据。
+
+### 99.2 API 冒烟与清理
+
+在 compose 容器内执行真实 HTTP API 冒烟：
+
+| 步骤 | 结果 |
+|---|---|
+| `GET /health` | HTTP `200`，`{"ok":true}` |
+| `POST /api/login`（admin/admin） | HTTP `200` |
+| `POST /api/projects` | HTTP `200`，创建项目 ID `108` |
+| `GET /api/projects` | HTTP `200`，列表可见 |
+| `DELETE /api/projects/108` | HTTP `200` |
+| `docker compose down --remove-orphans` | exit `0`，仅移除当前项目容器/网络 |
+
+默认 `8080` 仍保持兼容；若被其他服务占用，可通过 `APP_HOST_PORT` 指定宿主端口，不需要停止无关容器。飞牛项目 API、可信 CA、授权 SMB/NAS、实体设备、真机性能和 release keystore 仍为外部阻断。
 
 当前仍为 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。
