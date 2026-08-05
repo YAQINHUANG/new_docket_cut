@@ -2,7 +2,7 @@
 
 **日期:** 2026-07-20（复验刷新）  
 **环境:** Windows 10，Docker Desktop，`docker compose -f docker-compose.yml -f docker-compose.local.yml`  
-**入口:** http://localhost:8080（admin/admin）
+**入口:** <http://localhost:8080（admin/admin）>
 
 ---
 

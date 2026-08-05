@@ -123,4 +123,4 @@ Docker API smoke（localhost:8080，admin/admin）
 - ✅ 下一阶段提示词就绪：`docs/agent-prompt-v5.31.md`
 - ✅ commit：本轮提交（不含 cookies / test-results）
 
-**主报告闭环。**
+主报告闭环。

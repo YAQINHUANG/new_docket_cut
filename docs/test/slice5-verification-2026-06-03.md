@@ -1,6 +1,7 @@
 # 切片 5（导出：从源 + 变换 + 音频 + 参数 + 重试）验证记录
 
-**修订历史:**
+修订历史:
+
 - V1 (2026-06-03): 初始版本。记录切片 5 六个任务的实现与验证结果，含 ExportArgsV2 无限黑底源导致内存撑爆的 bug 修复。
 
 ---
@@ -26,7 +27,8 @@
 
 **根因：** `filter_complex` 中每段黑底用 `color=c=black:s=WxH:r=fps[bgN]`——lavfi `color` 是**无限时长**源；`overlay` 输出时长跟随第一个输入(bg)，bg 永不 EOF → `[vN]` 流永不结束 → `concat` 无限缓冲帧 → 内存爆。（音频侧 `anullsrc` 因有 `atrim` 限时长未受影响。）
 
-**修复：**
+修复：
+
 - 黑底加时长：`color=c=black:s=WxH:r=fps:d=<段时长>[bgN]`
 - overlay 加 `:shortest=1` 双保险，以较短输入结束。
 
@@ -35,21 +37,25 @@
 ## 4. 测试结果
 
 ### 4.1 单元测试（`go test ./...`，含 2s 真实 ffmpeg 集成）
+
 - `internal/media`：`TestExportArgsV2Structure`（滤镜结构）、`TestBackoff`/`TestRunWithRetry*`（重试）、`TestExportArgsV2RealFFmpeg`（真实 ffmpeg，**2.00s 通过**）
 - `internal/store`：`TestExportsRecordCRUD`（已导出记录 CRUD）
 - `internal/api`：`TestOutputDims`（比例→宽高）、`TestExportsManagement`（列表/删除/全删端点）
 - 全部 8 个内部包 **PASS**
 
 ### 4.2 前端（`npm test`）
+
 - `ExportPage.test.tsx`：参数控件渲染、按所选参数调 `startExportV2`、无片段禁用、失败显示重试/降参
 - `ExportedList.test.tsx`：列出记录、删除调 `deleteExport`、全删二次确认
 - 15 文件 **78 用例 PASS**；`tsc -b` 与 `vite build` **通过**
 
 ### 4.3 真实 ffmpeg 集成（本机 ffmpeg 8.1.1）
+
 - 合成两段源（A 320×240 含 sine 音频 / B 240×320 无音频），`ExportArgsV2`(libx264 替 QSV)，输出 640×360
 - ffprobe 校验：**1 视频 + 1 音频流**（无音轨段静音占位生效）、**分辨率 640×360**、**时长≈3s**（2s+1s）→ 通过
 
 ## 5. 待真机/Docker 验证（不在自动化范围）
+
 - Docker 内 QSV 硬编（h264_qsv/hevc_qsv）实机导出
 - 手机浏览器端：多片段（变换/旋转/不同源）导出 1080p H.264 与 4K H.265；进度可见；制造失败看重试/降参；已导出播放/删除
 - P-08 导出耗时量级观测

@@ -8,17 +8,20 @@
 
 **Tech Stack:** Go 1.26 Gin SQLite + React Vite/TS + Vitest
 
-**修订历史:**
+修订历史:
+
 - V1 (2026-06-04): 初始版本。覆盖素材管理/导出增强/分隔线三项。
 
 ---
 
 ## 范围
+
 **做：** 批量导入(POST 多路径)、库内筛选(分辨率/编码/状态)、库内预览播放(inline video)、导出进度轮询 UI(进度条)、导出队列管理、时间线白色分隔线。
 **不做：** 多页选择、拖拽排序、FFmpeg 实时进度解析(轮询已够用)。
 
 ## 文件结构
-```
+
+```text
 internal/api/api.go (修改)            # 批量导入端点
 internal/store/store.go (修改)         # 批量导入 store
 web/src/SourceLibrary.tsx (修改)       # 筛选下拉 + 预览弹窗
@@ -123,16 +126,16 @@ authed.POST("/projects/:id/sources/import-batch", s.importBatchHandler)
 
 // handler
 func (s *server) importBatchHandler(c *gin.Context) {
-	var body struct{ Paths []string `json:"paths"` }
-	c.BindJSON(&body)
-	var results []map[string]any
-	for _, p := range body.Paths {
-		if !s.pathAllowed(p) { continue }
-		src, _ := s.d.Store.CreateSource(pathID(c), p)
-		s.processImport(src, p, "", pathID(c))
-		results = append(results, map[string]any{"id": src.ID, "path": p, "status": "importing"})
-	}
-	c.JSON(202, gin.H{"sources": results})
+ var body struct{ Paths []string `json:"paths"` }
+ c.BindJSON(&body)
+ var results []map[string]any
+ for _, p := range body.Paths {
+  if !s.pathAllowed(p) { continue }
+  src, _ := s.d.Store.CreateSource(pathID(c), p)
+  s.processImport(src, p, "", pathID(c))
+  results = append(results, map[string]any{"id": src.ID, "path": p, "status": "importing"})
+ }
+ c.JSON(202, gin.H{"sources": results})
 }
 ```
 
@@ -163,6 +166,7 @@ func (s *server) importBatchHandler(c *gin.Context) {
 ---
 
 ## 完成标准
+
 - 时间线片段间白色分隔线 ✅
 - 素材库可按编码筛选 + 预览播放 ✅
 - 批量导入端点 ✅

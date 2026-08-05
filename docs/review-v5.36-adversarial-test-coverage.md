@@ -31,10 +31,11 @@
 | TC-1-4 | --color-viz-* 操作类型色变量在 ACTION_COLORS 中均有对应键 | 反向：CSS→TS 映射完整（排除非操作类型色） |
 
 **覆盖完整性**:
+
 - ✅ 正向校验（TS→CSS）：TC-1-2 / TC-1-3
 - ✅ 反向校验（CSS→TS）：TC-1-4
 - ✅ 单项严格断言：TC-1-1
-- ✅ 非操作类型色排除：TC-1-4 显式排除 fallback / mode-* / status-* / timeline-bg / warning-text
+- ✅ 非操作类型色排除：TC-1-4 显式排除 fallback / mode-*/ status-* / timeline-bg / warning-text
 
 **测试通过**: `npx vitest run src/v536.test.ts` 11/11 PASS
 
@@ -44,12 +45,14 @@
 **集成方式**: `web/package.json` 新增 `"verify:viz-colors": "node scripts/verify-viz-colors-sync.mjs"`
 
 **校验逻辑**:
+
 1. 正则提取 app.css 中所有 `--color-viz-*` 变量定义 → Map<kebab-case, hex>
 2. 正则提取 ActionSummaryPanel.tsx 中 ACTION_COLORS 常量（仅匹配行尾注释含 `--color-viz-` 的项） → Map<camelCase, {value, cssName}>
 3. 逐项比对：每个 TS 常量在 CSS 中必须有对应变量且值一致
 4. 不一致输出 diff + exit 1
 
 **测试覆盖**:
+
 - ✅ 正常路径：`npm run verify:viz-colors` exit 0，输出 11 项 PASS
 - ✅ 异常路径（开发期验证）：
   - 故意修改 app.css 中 `--color-viz-split` 值 → exit 1
@@ -76,6 +79,7 @@
 | TC-10 | TestCSPNonceInjector_PreservesExternalScriptSrc | 外部 script 不被注入 nonce |
 
 **覆盖完整性**:
+
 - ✅ 正常路径：TC-1 / TC-2 / TC-4 / TC-9 / TC-10
 - ✅ 异常路径：TC-7 / TC-8
 - ✅ 唯一性：TC-3（20 次请求）
@@ -97,6 +101,7 @@
 | CQ-1-5 | :root 默认 --toolbar-min-h 仍为 30px | 回归保护（桌面端密集布局） |
 
 **覆盖完整性**:
+
 - ✅ 容器声明：CQ-1-1
 - ✅ 规则存在：CQ-1-2
 - ✅ spec 合规：CQ-1-3（关键修复点）
@@ -104,6 +109,7 @@
 - ✅ 回归保护：CQ-1-5
 
 **真机浏览器测试**: `cq1_container_query` PASS
+
 - `.phone` containerType = "inline-size"
 - `.phone` phoneWidth = 384 < 768
 - `.phone` 后代 toolbarMinHInPhone = "44px"（container query 生效）
@@ -119,6 +125,7 @@
 | P2-4-2 | app.css 注释说明 container query 兼容性回退策略 | 文档说明：fallback 策略 |
 
 **覆盖完整性**:
+
 - ✅ 断点 rationale：P2-4-1（F-15 / 断点 / container query 关键词）
 - ✅ 兼容性回退：P2-4-2（fallback / 回退 / 退化 + container-type 关键词）
 
@@ -144,12 +151,14 @@
 ### 4.1 正则表达式可靠性
 
 **CSS 正则**: `/--color-viz-([\w-]+)\s*:\s*(#[0-9a-fA-F]+)\s*;/g`
+
 - ✅ 严格匹配 hex 值（不支持 var() / rgb() / hsl()）
 - ✅ 严格匹配 `;` 结尾
 - ✅ 全局匹配（g flag）
 - ⚠️ 不匹配注释中的变量定义（如 `/* --color-viz-foo: #abc; */`）—— 当前 app.css 无注释内变量定义，无漏报
 
 **TS 正则**: `/(\w+)\s*:\s*"(#[0-9a-fA-F]+)"\s*,?\s*\/\/[^\n]*--color-viz-([\w-]+)/g`
+
 - ✅ 严格要求行尾 `//` 注释含 `--color-viz-` 字符串
 - ✅ 严格要求值用双引号包裹
 - ✅ 严格匹配 hex 值
@@ -171,6 +180,7 @@
 ### 4.3 集成可靠性
 
 **npm script 集成**: `"verify:viz-colors": "node scripts/verify-viz-colors-sync.mjs"`
+
 - ✅ 退出码正确（0 一致 / 1 不一致或解析失败）
 - ✅ 输出格式清晰（PASS 列出 11 项详情，FAIL 列出缺失项 + 不一致项）
 - ✅ 可集成到 CI（`npm run verify:viz-colors` 失败时 CI 中断）
@@ -185,6 +195,7 @@
 | **小计** | — | **28** | **100%** |
 
 **全量测试**:
+
 - Go 13 包：全绿（`go test -tags test ./... -short -timeout 300s`）
 - Vitest 42 files 843 tests：全绿（v5.35 基线 832 + v5.36 新增 11）
 - tsc：0 错误

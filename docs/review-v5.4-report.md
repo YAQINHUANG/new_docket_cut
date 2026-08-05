@@ -24,6 +24,7 @@
 ## R1 修复项
 
 ### P1-JOB-1 ✅ `WaitImportsTimeout` / `WaitBackgroundTimeout`
+
 - main 使用 30s 超时兜底，超时打日志后继续关库
 
 ### P1-SW-1 ✅ CACHE_NAME → `v5.4-pwa-20260711`

@@ -32,7 +32,7 @@ worker 内 per-job recover；`Done` 在 `range` 退出时执行，panic 不阻�
 
 ## 运行时证据
 
-```
+```text
 {"sessionId":"804b7d","runId":"v5.0","hypothesisId":"H1","location":"queue_test.go:CloseWaits","message":"Close waited for in-flight","data":{"doneRan":true}}
 ```
 

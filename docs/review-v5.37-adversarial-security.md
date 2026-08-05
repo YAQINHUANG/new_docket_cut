@@ -6,7 +6,7 @@
 
 ## 1. 审核结论
 
-**0 P0 / 0 P1 / 0 P2**
+0 P0 / 0 P1 / 0 P2
 
 v5.37 为纯测试稳定性修复（零产品代码变更），无安全风险。
 
@@ -38,6 +38,7 @@ v5.37 为纯测试稳定性修复（零产品代码变更），无安全风险�
 ### 3.1 测试超时参数安全性
 
 per-test timeout 30000ms 仅影响测试执行时长上限，不涉及：
+
 - 认证/授权逻辑
 - 输入校验
 - 网络请求
@@ -46,6 +47,7 @@ per-test timeout 30000ms 仅影响测试执行时长上限，不涉及：
 ### 3.2 复现脚本安全性
 
 `verify-storagepanel-flake.mjs` 和 `verify-fullsuite-v537.mjs`：
+
 - 使用 `execSync` 运行 `npx vitest run`
 - 仅捕获 stdout/stderr 输出
 - 不修改任何文件
@@ -54,6 +56,7 @@ per-test timeout 30000ms 仅影响测试执行时长上限，不涉及：
 ### 3.3 浏览器测试脚本安全性
 
 `browser-smoke-v537.mjs` 沿用 v5.36 模式：
+
 - `headless: true` 无界面运行
 - `--no-sandbox` 本地开发环境
 - `CHROMIUM_PATH` 指向本地 Playwright 安装

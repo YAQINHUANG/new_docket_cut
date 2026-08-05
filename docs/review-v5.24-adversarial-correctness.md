@@ -88,7 +88,7 @@ v5.24 阶段 1-2 收尾 v5.23 5 维度审核登记的 ~18 项 P2 defer（重点�
 | **P2-TC-COV-10 注释** | ✅ 正确 | `EditorPage.test.tsx:788-791`：注释说明测试推进量 `60s + 59s + 2s = 121s` 隐式耦合 `EditorPage.tsx:1159` poll 间隔 `2000ms`，最后一次推进 2s 是为了让至少一轮 poll 跑完触发 deadline 检查。注释清晰，无逻辑问题。若修改 poll 间隔需同步调整测试推进量，注释明确提示维护者。 |
 | **PERF-P2-4 实测基准数据** | ✅ 一致 | `vite.config.ts:14-19` 注释数据：tests 31.06s / environment 57.83s / 总耗时 108.11s / 781 tests / 36 files。与 `docs/perf/vitest-singlefork-benchmark.md` §2.2-2.3 实测数据完全一致。注释诚实承认「原「< 10s」声明为早期估算，v5.24 实测已超出」，指向 benchmark 文档。 |
 | **test:stress 脚本** | ✅ 正确 | `web/package.json:10`：`"test:stress": "vitest run --repeat 10 src/EditorPage.test.tsx"`。`--repeat 10` 让 EditorPage.test.tsx 跑 10 次，验证 flaky 回归。Vitest 4 支持 `--repeat` 选项。脚本合理。 |
-| **verify_no_test_helpers_in_prod.sh** | ✅ 正确 | `scripts/verify_no_test_helpers_in_prod.sh:30-49`：(1) `go build -o "$TMP_BIN" ./cmd/server` 构建生产二进制（无 `-tags test`）；(2) `go tool nm "$TMP_BIN" | grep -E 'DBExecForTest|DBQueryRowForTest'` 扫描符号；(3) 若 `LEAKS` 非空则 exit 1，否则 exit 0。`set -euo pipefail` 严格模式。`trap 'rm -f "$TMP_BIN"' EXIT` 清理临时文件。`go tool nm` 列出二进制所有符号，Go 方法符号名格式 `videoeditor/internal/store.(*Store).DBExecForTest`，`grep 'DBExecForTest'` 能匹配。若 `//go:build test` tag 被误删，方法编译进生产二进制，脚本检测到符号泄漏 → exit 1。SEC-22-1 验证逻辑正确。 |
+| **verify_no_test_helpers_in_prod.sh** | ✅ 正确 | `scripts/verify_no_test_helpers_in_prod.sh:30-49`：(1) `go build -o "$TMP_BIN" ./cmd/server` 构建生产二进制（无 `-tags test`）；(2) `go tool nm "$TMP_BIN" \| grep -E 'DBExecForTest\|DBQueryRowForTest'` 扫描符号；(3) 若 `LEAKS`非空则 exit 1，否则 exit 0。`set -euo pipefail`严格模式。`trap 'rm -f "$TMP_BIN"' EXIT`清理临时文件。`go tool nm` 列出二进制所有符号，Go 方法符号名格式 `videoeditor/internal/store.(*Store).DBExecForTest`，`grep 'DBExecForTest'` 能匹配。若 `//go:build test` tag 被误删，方法编译进生产二进制，脚本检测到符号泄漏 → exit 1。SEC-22-1 验证逻辑正确。 |
 | **P2-DOC-2 注释** | ✅ 正确 | `CHANGELOG.md:5-8`：HTML 注释 `<!-- v5.24 P2-DOC-2: 测试命令变更提示 -->` 说明自 v5.23 起 `go test` 必须加 `-tags test`。注释位于 v5.23 标题之前，作为版本顶部提示，符合预期。 |
 | **AGENTS.md 文档同步** | ✅ 正确 | `AGENTS.md:154-165`：(1) 行 156 `go test -tags test ./... -short` 已含 `-tags test`；(2) 行 160 新增 `cd web && npm run test:stress`；(3) 行 164-165 新增 P2-TC-COV-8（test:stress 说明）和 P2-TC-COV-3（verify_no_test_helpers_in_prod.sh 说明）。文档与代码同步。 |
 | **v5.23 P2-CORR-1 闭合验证** | ✅ 已闭合 | v5.23 §6 TODO-v5.24-1 登记的 `ai_plan_async_test.go:403, 412, 414` 注释/Fatalf 文本错误（`485 'B'` / `prefix 15 + message 485`）已在 v5.24 修复：行 407 注释改为 `484 'B'`，行 416 注释改为 `prefix 16 + message 484`，行 418 Fatalf 改为 `prefix 16 + msg 484`。与同函数行 348/351/352（16 字符 / 484）一致。 |
@@ -119,7 +119,7 @@ v5.24 阶段 1-2 收尾 v5.23 5 维度审核登记的 ~18 项 P2 defer（重点�
 
 **代码路径分析**（`api.go:6005-6048`）：
 
-```
+```text
 GeneratePlan(ctx, planInput) → err
   ├─ err != nil → LLM 错误路径（行 6011-6014 检查 shutdownCtx）
   └─ err == nil → success-path 检查 shutdownCtx（行 6031-6034）
@@ -130,12 +130,14 @@ GeneratePlan(ctx, planInput) → err
 ```
 
 **TOCTOU 窗口分析**：
+
 - success-path 检查（行 6031）与 marshal 失败路径检查（行 6041）之间隔了 `json.Marshal`（行 6036），这是同步微秒级操作。
 - 理论上存在 TOCTOU 窗口：success-path 检查通过后（`shutdownCtx.Err()==nil`）、`json.Marshal` 失败前，`shutdownCtx` 被取消。
 - 但 `json.Marshal` 是纯 CPU 操作，不涉及 I/O，耗时 < 1μs。在此窗口内 `shutdownCtx` 被取消的概率极低（需 BeginShutdown 恰好在 1μs 窗口内调用）。
 - 即使发生，marshal 失败路径的 shutdownCtx 检查（行 6041）会捕获，跳过 `UpdateAIPlanResult`，不会写已关 DB。
 
 **P2-CORR-2 修复价值**：
+
 1. **防御性深度**：未来若 success-path 检查被重构/移除，marshal 失败路径仍有保护。
 2. **4 处路径一致性**：panic（行 5985）/ LLM 错误（行 6011）/ 成功（行 6031）/ marshal 失败（行 6041）4 处路径全部有 shutdownCtx 检查，对称一致，便于维护者理解。
 3. **非修复实际可触发 bug**：实际 TOCTOU 窗口已被 success-path 检查消除，marshal 失败路径检查是冗余保护。
@@ -150,7 +152,7 @@ GeneratePlan(ctx, planInput) → err
 
 **时序图**：
 
-```
+```text
 主线程                          goroutine（goAIPlanGeneration）
 ─────                          ───────────────────────────────
 POST /ai-plans/generate        ← 启动
@@ -176,6 +178,7 @@ st.Close()                      │  （DB 已关）
 ```
 
 **关键验证点**：
+
 1. **mock delay=100ms**：让主线程有足够时间在 goroutine panic 之前 `st.Close()`。POST 处理（`CreateAIPlanWithStatus` + `goAIPlanGeneration`）< 10ms，主线程在 202 返回后立即 `st.Close()`，DB 在 goroutine panic 之前已关。
 2. **panicOnCtxDone=false（默认）**：mock 走 `case <-time.After(100ms)` 后 fallthrough 到 `if m.panicMsg != nil { panic }`，不依赖 ctx 取消。
 3. **不调 BeginShutdown**：`shutdownCtx.Err() == nil`，让 defer recover() 跳过 shutdownCtx skip 路径，进入 `UpdateAIPlanResult` 调用路径。
@@ -184,12 +187,14 @@ st.Close()                      │  （DB 已关）
 6. **deadline=3s**：100ms delay + ~10ms panic/recover/DB 错误 + log.Printf << 3s，足够。
 
 **断言覆盖**：
+
 - 断言 1（行 774-776）：日志含 `"UpdateAIPlanResult failed after panic"` → 验证 uerr 分支被触发。
 - 断言 2（行 778-780）：日志含 `"planID="` → 验证 log.Printf 格式串含 planID。
 - 断言 3（行 782-784）：日志含 `"test panic for uerr coverage"` → 验证 panic 消息被写入日志（P2-SEC-1 截断后保留前 500 字符，此处 30 字符 < 500 不截断）。
 - 断言 4（行 786-788）：日志不含 `"panic during shutdown"` → 反向验证未触发 shutdownCtx skip 路径。
 
 **潜在风险（已评估为可接受）**：
+
 - `log.SetOutput`/`log.SetFlags` 是全局状态，测试期间会影响其他 goroutine 的日志输出。但 `t.Cleanup` 恢复全局状态，且测试不调用 `t.Parallel`（Go 测试默认串行），无并行干扰。
 - `st.Close()` 后 `testServerWithLLM` 的 `t.Cleanup(srv.Close)` 仍会执行。`httptest.Server.Close()` 不依赖 `store.Store`，安全。
 
@@ -207,6 +212,7 @@ st.Close()                      │  （DB 已关）
 | `api.go:5991-5994`（既有） | `panicMsg` | `fmt.Sprintf("internal panic: %v", r)` | `len(panicMsg) > 500` | `panicMsg[:500] + "...(truncated)"` | 写入 DB last_error |
 
 **一致性验证**：
+
 1. **截断条件**：两处均使用 `len > 500`（严格大于），边界 500 字符不截断。
 2. **截断结果**：两处均使用 `[:500] + "...(truncated)"`，最坏 514 字符（500 + 14）。
 3. **`"...(truncated)"` 字符数**：`. . . ( t r u n c a t e d )` = 3 + 1 + 9 + 1 = 14 字符 ✓。
@@ -214,11 +220,13 @@ st.Close()                      │  （DB 已关）
 5. **内容差异**：`panicLogMsg` 仅含 `r` 的字符串表示（用于日志），`panicMsg` 含 `"internal panic: " + r`（用于 DB last_error）。内容不同但截断逻辑一致，符合「日志和 DB 各自独立截断」的设计。
 
 **P2-SEC-1 修复价值**：
+
 1. **日志膨胀防护**：若 LLM client panic 的 `r` 是 4MB 响应体（如 `panic(hugeResponseString)`），原 `log.Printf("...%v", r)` 会将整段 4MB 写入日志文件。P2-SEC-1 截断至 500 字符 + 14 后缀 = 514 字符，与既有 `panicMsg` 截断一致。
 2. **与既有逻辑对齐**：`panicMsg`（DB last_error）已有截断（v5.20 SEC-2），`panicLogMsg`（日志）现在也有截断，两处对称。
 3. **不影响 DB 写入**：`panicMsg` 截断逻辑未改动，DB last_error 仍按原逻辑截断。
 
 **测试覆盖**：
+
 - `TestPanicPathLastErrorTruncation`（`ai_plan_async_test.go:272-345`）：验证 `panicMsg` 截断（DB last_error），600 字符 'A' → 514 字符（500 + 14）。
 - `TestPanicPathLastErrorTruncationBoundary500`（`ai_plan_async_test.go:353-428`）：验证 500 字符边界不截断。
 - `TestPanicPathUpdateAIPlanResultErrorLogged`（`ai_plan_async_test.go:716-789`）：验证 `panicLogMsg` 写入日志（P2-TC-COV-2 断言 3 验证日志含 panic 消息）。注：本测试用 30 字符 panicMsg（< 500），不触发截断，未直接验证 P2-SEC-1 截断逻辑。建议未来补一个 > 500 字符 panicMsg 的测试，验证 `panicLogMsg` 截断至 514 字符。但这是测试覆盖加固建议，不是 bug。

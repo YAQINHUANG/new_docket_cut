@@ -6,7 +6,7 @@
 
 ## 1. 审核结论
 
-**0 P0 / 0 P1 / 0 P2**
+0 P0 / 0 P1 / 0 P2
 
 文档与实现一致，零产品代码变更确认，注释 rationale 清晰。
 
@@ -36,18 +36,21 @@
 ### 2.2 注释 rationale 清晰度
 
 **v5.13-5b 注释**（StoragePanel.test.tsx line 1316-1317）：
-```
+
+```text
 // v5.37 P2-V36-TC-1: 提高 per-test 超时至 30s，缓解环境负载下 jsdom setup/teardown
 // 累积耗时使多 waitFor 测试整体超过 vitest 默认 5s test 超时（非 waitFor 超时）
 ```
 
 **v5.13-7 注释**（StoragePanel.test.tsx line 1391-1392）：
-```
+
+```text
 // v5.37 P2-V36-TC-1: 提高 per-test 超时至 30s，缓解环境负载下 jsdom setup/teardown
 // 累积耗时使多 waitFor（含 2 处 { timeout: 5000 }）整体超过 vitest 默认 5s test 超时
 ```
 
 **审核**：
+
 - ✅ 标记 ID（P2-V36-TC-1）
 - ✅ 原因说明（环境负载 + jsdom setup/teardown 累积耗时）
 - ✅ 区分 test 超时 vs waitFor 超时（关键根因说明）
@@ -95,6 +98,7 @@ v5.37 零产品代码变更，UI 无任何改动。真机浏览器回归测试 7
 ## 3. 闭合判定
 
 v5.37 文档/UI 一致性维度 **PASS**：
+
 - 零产品代码变更确认（仅测试 + 脚本 + 文档）
 - 注释 rationale 清晰（ID + 原因 + 根因区分 + 出处）
 - 文档与实现一致（主报告 / CHANGELOG / AGENTS / CLAUDE）

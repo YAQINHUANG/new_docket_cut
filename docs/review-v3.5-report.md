@@ -52,6 +52,7 @@ v3.4 对后端 7 项修复（D7 关键帧 time_sec 上限、D8 AI fade 范围、
 ### P1-5: D2 收窄白名单后 scale/rotation 孤儿关键帧无清理（前端 Agent-2 E3 / 测试 Agent-4 E4）
 
 v3.4 D2 将 `keyframePropertyWhitelist` 从 7 属性收窄到 3 属性（brightness/contrast/saturation），但已有 `property="scale"/"rotation"/"tx"/"ty"` 的关键帧仍存留在 DB 中：
+
 - `ListKeyframes` / `ListKeyframesByProject` 仍返回它们
 - 前端 `ParamPanel` 移除了 scale/rotation 的 `kfButton`，无 UI 删除入口
 - 导出 `interpolateKeyframes` 可能仍应用这些孤儿关键帧

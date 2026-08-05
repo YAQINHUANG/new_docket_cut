@@ -12,6 +12,7 @@
 本次审核采用 `codex-engineering-workflows` 主工作流「代码审核与 Bug 修复」叠加 `security-and-hardening` 专项。
 
 理由：
+
 1. v5.23 是 v5.22 五维度审核登记的 8 项 P2 defer 的收尾版本，本质是「按登记项做修复 + 回归测试」，与 code-review-bugfix 工作流的「审核 + 修复 + 回归」三段式契合。
 2. 改动核心是 SEC-22-1（build tag 隔离测试辅助方法），属安全维度专项；其他改动（P2-NEW-1 边界日志、P2-NEW-2 错误处理统一、PERF-TEST-1 multi-row INSERT）虽非纯安全改动，但需从 SQL 注入、敏感信息泄漏、生产二进制污染等维度做对抗审查。
 3. 工作流要求「分级问题：每个问题必须写代码位置、事实、影响、复现依据、修复建议和验证方法；推测不得写成已确认 Bug」——本报告严格按此格式输出。
@@ -74,6 +75,7 @@
 
 - **位置**：[internal/store/store.go:2184-2188](file:///e:/Qin/ai/new_docket_cut/internal/store/store.go#L2184-L2188)
 - **事实**：新增 SQL 查询使用占位符参数化：
+
   ```go
   s.db.QueryRow(`
       SELECT COUNT(*) FROM ai_plans
@@ -81,6 +83,7 @@
         AND created_at < datetime('now', ?)`,
       fmt.Sprintf("-%d days", keepDays)).Scan(&remaining)
   ```
+
 - **影响**：
   1. `keepDays` 是 `int` 类型，由 `cleanupAIPlansHandler` 在 api.go:6075-6092 做 `[0, 365]` 范围校验后传入；`CleanupOldAIPlans` 自身亦有 `if keepDays < 0 { keepDays = 0 }` 兜底。
   2. `fmt.Sprintf("-%d days", keepDays)` 生成形如 `"-7 days"` 的字符串，作为 `?` 参数传给 `QueryRow`，由 `database/sql` 转义层处理。**字符串不拼接到 SQL 文本**，仅作为 bind 参数。
@@ -91,11 +94,13 @@
 
 - **位置**：[internal/api/api.go:5990-5992](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L5990-L5992)
 - **事实**：新增日志：
+
   ```go
   if uerr := s.d.Store.UpdateAIPlanResult(planID, "", "failed", panicMsg); uerr != nil {
       log.Printf("runAIPlanGeneration: UpdateAIPlanResult failed after panic (planID=%d): %v", planID, uerr)
   }
   ```
+
 - **影响**：
   1. `planID` 是 `int64`，无敏感数据
   2. `uerr` 是 `s.db.Exec` 返回的 `error`（store.go:2060-2062），即 `database/sql` 包装的 SQLite 错误。SQLite 错误消息通常包含 SQL 文本片段与错误描述，**不含连接字符串/凭据**（SQLite 是嵌入式数据库，无网络凭据）
@@ -106,6 +111,7 @@
 
 - **位置**：[internal/api/ai_plan_cleanup_test.go:311-339](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_cleanup_test.go#L311-L339)（seedFailedAIPlansForTest helper）
 - **事实**：占位符构造：
+
   ```go
   placeholders := strings.Repeat("(?,?,?,?,'2020-01-01 00:00:00'),", rows)
   placeholders = placeholders[:len(placeholders)-1] // 去掉末尾逗号
@@ -118,6 +124,7 @@
       args...,
   ); err != nil { ... }
   ```
+
 - **影响审查**：
   1. `placeholders` 由 `strings.Repeat` 构造，**内容固定**（`?,?,?,?,'2020-01-01 00:00:00'`），不含任何外部输入
   2. 5 个字段中 4 个（project_id/plan_json/status/last_error）通过 `?` 参数化，1 个（created_at）为 SQL 字面量 `'2020-01-01 00:00:00'`——字面量是测试 fixture 常量，非用户输入
@@ -140,9 +147,11 @@
 
 - **位置**：[AGENTS.md:155-161](file:///e:/Qin/ai/new_docket_cut/AGENTS.md#L155-L161)
 - **事实**：AGENTS.md 已正确更新：
+
   ```bash
   go test -tags test ./... -short  # Go 全量测试（v5.23 SEC-22-1: 需 -tags test 激活 store_test_helpers.go）
   ```
+
   并补充注释说明（line 161）。
 - **影响**：AGENTS.md 自身同步正确，但**遗漏了 CLAUDE.md 中的相同测试命令**（详见 §4 P1-DOC-1）。
 
@@ -164,20 +173,26 @@
      - (b) 误认为 AGENTS.md 的 `-tags test` 是临时 hack 而非必要约束
   3. **审核背景**：v5.23 任务清单第 9 项「AGENTS.md 测试命令更新」要求确认是否「遗漏其他文档中的 go test 命令」——**确认遗漏 CLAUDE.md**
 - **复现依据**：
-  ```
+
+  ```text
   cd e:\Qin\ai\new_docket_cut
   go test ./internal/api/... -short    # 按 CLAUDE.md 指引（无 -tags test）
   # 期望：编译失败，错误信息含 "undefined: st.DBExecForTest"
   # 实际：编译失败（与期望一致，证明 CLAUDE.md 指引已陈旧）
   ```
+
 - **修复建议**：将 CLAUDE.md:155 改为：
+
   ```bash
   go test -tags test ./... -short  # Go 全量测试（v5.23 SEC-22-1: 需 -tags test 激活 store_test_helpers.go）
   ```
+
   并在 line 160 之后追加一行注释（与 AGENTS.md:161 对齐）：
-  ```
+
+  ```text
   > v5.23 SEC-22-1: `go test` 必须加 `-tags test`，否则 `store_test_helpers.go`（DBExecForTest/DBQueryRowForTest）不会编译，api 包测试会报 undefined。
   ```
+
 - **验证方法**：
   1. 修改后 `cd e:\Qin\ai\new_docket_cut && go test -tags test ./... -short` 应通过
   2. `grep -n "go test" CLAUDE.md AGENTS.md` 两个文件中 `go test` 命令格式应一致
@@ -193,6 +208,7 @@
   - **非 v5.23 引入**：line 5975 自 v5.21 已存在，v5.23 改动仅触及 line 5990-5992
 - **复现依据**：mockLLMClient 在 GeneratePlan 内 `panic(strings.Repeat("X", 4_000_000))`，运行 `TestGenerateAIPlanPanicRecovers` 后查看 log 输出，应见未截断的 4MB 'X' 字符串。
 - **修复建议**：在 line 5975 之前提取 `r` 的字符串表示并截断至 500 字符：
+
   ```go
   panicLogMsg := fmt.Sprintf("%v", r)
   if len(panicLogMsg) > 500 {
@@ -200,6 +216,7 @@
   }
   log.Printf("runAIPlanGeneration panic planID=%d: %s", planID, panicLogMsg)
   ```
+
   或抽取共用 helper（与 panicMsg 截断共用）避免双份截断逻辑。
 - **验证方法**：新增测试 `TestPanicLogTruncation`，断言 `log.Writer()` 输出长度 ≤ 500 + 固定前缀长度。
 - **P2 分级依据**：非 v5.23 回归，影响仅日志体积不涉数据机密性，登记 v5.24 修复。
@@ -233,9 +250,11 @@
   - 读者若按历史记录复制粘贴命令到 v5.23 之后的代码库，会触发 P1-DOC-1 同样的编译失败
   - 但 CHANGELOG 作为「版本日志」性质文档，不应回溯修改历史记录（违反 CHANGELOG 不可变性原则）
 - **修复建议**：不修改历史条目。可选在 CHANGELOG.md 顶部「最新版本」段落补充一句：
-  ```
+
+  ```text
   > 注：v5.23 起 Go 测试命令变更为 `go test -tags test ./... -short`（SEC-22-1 build tag 隔离要求）。历史条目中的 `go test ./...` 已失效。
   ```
+
 - **验证方法**：grep 检查 CHANGELOG 顶部新增注释存在即可。
 - **P2 分级依据**：历史记录不可变性优先；新增注释为可选改进，登记 v5.24 评估。
 
@@ -279,7 +298,7 @@ go build -o NUL ./cmd/server
 
 ### 6.2 生产调用点扫描验证（已执行）
 
-```
+```text
 Grep pattern: DBExecForTest|DBQueryRowForTest
 扫描范围: e:\Qin\ai\new_docket_cut\internal
 结果：仅 store_test_helpers.go（定义）+ ai_plan_cleanup_test.go（_test.go 调用）+ store.go:2200（注释）。
@@ -300,7 +319,7 @@ go test -tags test ./... -short
 
 ### 6.4 SQL 注入审查验证（参数化确认）
 
-```
+```text
 Query 1 (P2-NEW-1, store.go:2184-2188):
   SELECT COUNT(*) FROM ai_plans WHERE status IN (...) AND created_at < datetime('now', ?)
   参数: fmt.Sprintf("-%d days", keepDays) 作为 ? bind value
@@ -314,7 +333,7 @@ Query 2 (PERF-TEST-1 multi-row INSERT, ai_plan_cleanup_test.go:325-339):
 
 ### 6.5 敏感信息审查验证
 
-```
+```text
 v5.23 新增 log.Printf（api.go:5991）：
   "runAIPlanGeneration: UpdateAIPlanResult failed after panic (planID=%d): %v"
   - planID: int64，无敏感数据
@@ -338,6 +357,7 @@ v5.23 新增 log.Printf（api.go:5991）：
 **审核结论**：v5.23 改动从安全维度审查**未发现 P0 阻塞问题**。SEC-22-1 build tag 隔离修复真实生效，已通过 `go build -o NUL ./cmd/server` 与 grep 双重验证。P2-NEW-1/2、PERF-TEST-1 改动均无 SQL 注入与敏感信息泄漏风险。
 
 **建议处置**：
+
 - P1-DOC-1（CLAUDE.md 同步）：建议作为 v5.23 收尾的 hotfix 立即修复，1 行改动，不阻塞 tag 但需在 v5.24 前完成
 - P2 项：登记 v5.24 待办，不阻塞 v5.23 tag
 

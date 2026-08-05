@@ -10,6 +10,7 @@
 ## 1. 任务背景
 
 用户要求对 v5.36（v5.35 P2 defer 收尾 + container query 改进 + 真机浏览器测试 + 自动 commit）进行独立对抗性复核，重点包括：
+
 1. 代码/文档/UI 对抗性审核
 2. 需求文档与 UI 原型跑偏审查
 3. 全量真机浏览器真实模拟测试 + 功能性能审查
@@ -30,7 +31,7 @@
 
 ### 3.1 代码维度
 
-**结论：0 P0 / 0 P1 / 0 P2**
+结论：0 P0 / 0 P1 / 0 P2
 
 独立验证 5 项闭合实现：
 
@@ -68,7 +69,7 @@
 
 ### 3.2 文档维度
 
-**结论：0 P0 / 0 P1 / 0 P2**
+结论：0 P0 / 0 P1 / 0 P2
 
 - ✅ CHANGELOG `[v5.36]` 条目完整
 - ✅ AGENTS.md / CLAUDE.md V132 条目同步
@@ -81,7 +82,7 @@
 
 ### 3.3 UI 维度
 
-**结论：0 P0 / 0 P1 / 0 P2**
+结论：0 P0 / 0 P1 / 0 P2
 
 - ✅ 6 Tab 模型完整（cut/move/props/ai/src/export），与需求 V12 一致
 - ✅ 全局 button min-height/min-width 44px（F-01 兜底）
@@ -109,7 +110,7 @@
 
 ### 4.2 范围蔓延
 
-**结论：NONE（无范围蔓延）**
+结论：NONE（无范围蔓延）
 
 通过 `git diff --name-only 935c493..1500593` 完整核对 42 个变更文件：
 
@@ -122,6 +123,7 @@
 | 业务逻辑改动 | ❌ 无（ActionSummaryPanel.tsx / EditorPage.tsx 等业务组件零改动） |
 
 功能代码变更仅 5 处（其余为文档/测试/截图）：
+
 1. `internal/api/csp_nonce.go`（新增中间件，143 行）
 2. `cmd/server/main.go`（4 行路由整合）
 3. `web/scripts/verify-viz-colors-sync.mjs`（新增构建脚本，98 行）
@@ -133,6 +135,7 @@
 **判定：PASS，无跑偏**。
 
 `web/src/EditorPage.tsx`:
+
 - 第 188 行：`type TabKey = 'cut' | 'move' | 'props' | 'ai' | 'src' | 'export';`（6 个 Tab）
 - 第 1760 行：`(["cut", "move", "props", "ai", "src", "export"] as TabKey[]).map(...)`
 - 第 1789-1794 行：`✂剪辑 / 🚚移动 / 🎨属性 / 🤖AI / 📁素材 / 📤导出`
@@ -182,6 +185,7 @@
 | 构建产物体积增长 | <1% | — | ✅ |
 
 **性能结论**：
+
 - P-03 首帧 <1s：✅ 满足（CSP nonce 注入 <1ms 无感知影响）
 - 主题切换性能：✅ 无问题（CSS 变量仅触发重绘不重排）
 - P-03 scrub p95 <300ms：⚠ 需编辑器 + 真实素材验证（非 v5.36 范围）
@@ -221,7 +225,7 @@
 | 性能 | 0 | 0 | 0 | ✅ CSP nonce 注入 <1ms |
 | 测试稳定性 | 0 | 0 | 1（StoragePanel flake pre-existing） | ✅ 非 v5.36 回归 |
 
-**总体：0 P0 / 0 P1 / 1 P2（StoragePanel flake pre-existing，非 v5.36 引入）**
+总体：0 P0 / 0 P1 / 1 P2（StoragePanel flake pre-existing，非 v5.36 引入）
 
 ### 子代理交叉核对
 
@@ -255,6 +259,7 @@
 ## 10. v5.36.1 任务完成总结
 
 v5.36 独立对抗性复核完成：
+
 - 5 项闭合实现全部 CONFIRMED（无 over-claim / under-claim）
 - 全量自动化测试通过（Go 13 包 + tsc + build + stress + verify:viz-colors 全绿；Vitest 2 项 flake 为 pre-existing 非 v5.36 回归）
 - 真机浏览器测试 7/7 PASS（独立 HTTP 探针 + Playwright 双重验证）

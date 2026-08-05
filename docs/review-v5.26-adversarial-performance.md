@@ -77,11 +77,13 @@
 **位置**：`internal/api/ai_plan_shutdown_test.go` L445-465
 
 **v5.25 旧实现**（已被 v5.26 替换）：
+
 ```go
 count := strings.Count(funcBody, "s.shutdownCtx.Err()")
 ```
 
 **v5.26 新实现**：
+
 ```go
 lines := strings.Split(funcBody, "\n")
 codeCount := 0
@@ -104,16 +106,19 @@ for _, line := range lines {
 | GC 压力 | 无 | 1 个 slice 待回收 | 微小 |
 
 **funcBody 实际大小评估**：
+
 - `runAIPlanGeneration` 函数体：api.go L5986-6064，~80 行，~3-5KB 源码
 - `strings.Split` 产生 ~80 个 string header（每个 16 字节 on 64-bit）= ~1.3KB slice
 - 加上 slice 底层数组 + 临时字符串引用，峰值 ~3-6KB
 
 **实际耗时差异**：
+
 - 旧实现：~1-5µs（O(n) 单次扫描 3-5KB）
 - 新实现：~3-10µs（Split + 遍历 + 每行 Count）
 - 差异：< 10µs，对 `go test` 总时长影响可忽略
 
 **为何不建议回退**：
+
 1. **正确性优先**：旧实现的脆弱性（注释中的字面量被计入）会导致测试假绿——若未来有人误删某一路径的真实检查，只要注释还在，count 仍 ≥ 4，测试不会发现回归。这是 v5.26 P2-CORR-v5.25-1 修复的核心动机。
 2. **性能差异微小**：< 10µs / < 6KB，且仅在 `go test` 运行 TestShutdownCtxCheckAllFourPaths 时执行 1 次。
 3. **可衡量性**：差异远小于 Go testing 框架本身的 overhead（~1ms/test）。
@@ -127,6 +132,7 @@ for _, line := range lines {
 **位置**：`internal/api/ai_plan_async_test.go` L1070-1078（TestPanicPathLogTruncation）
 
 **实现**：
+
 ```go
 var logBuf strings.Builder
 origOut := log.Writer()
@@ -151,6 +157,7 @@ t.Cleanup(func() {
 | **峰值内存** | **~2-3KB** | rStr + truncateForLog 返回 + logBuf 内容同时存活的瞬间 |
 
 **全局状态竞争分析**：
+
 - `log` 包默认 logger 是全局 singleton
 - 本测试未调用 `t.Parallel()`，Go testing 在包内默认串行执行
 - 既有 `TestPanicPathUpdateAIPlanResultErrorLogged`（L746-755）使用相同模式，v5.25 已审核通过
@@ -158,6 +165,7 @@ t.Cleanup(func() {
 - **无并发竞争风险**
 
 **潜在泄漏评估**：
+
 - `logBuf` 是局部变量，测试结束后被 GC 回收
 - `origOut` / `origFlags` 在 t.Cleanup 中恢复，不影响后续测试
 - httptest.Server 通过 `testServerWithLLM` 内部 t.Cleanup 注册清理
@@ -170,6 +178,7 @@ t.Cleanup(func() {
 ### §4.3 strings.Repeat("X", 600) 内存分配
 
 **位置**：
+
 - `internal/api/ai_plan_async_test.go` L1050（TestPanicPathLogTruncation）
 - `internal/api/ai_plan_async_test.go` L1015（TestMarshalFailureLastErrorTruncation TC-2 单元断言）
 
@@ -183,11 +192,13 @@ t.Cleanup(func() {
 | L1016 `truncateForLog(..., 500)` 返回值 | 截断结果 | 514 字节 | 临时（用于断言） |
 
 **峰值内存**：
+
 - TestPanicPathLogTruncation：~1.5KB（longPanicMsg + rStr + logBuf）
 - TC-2 单元断言：~1.7KB（longMerrStr + 拼接 + 截断结果）
 - 均在测试函数栈帧 + 短期 GC 存活，无累积
 
 **与 v5.25 基线对比**：
+
 - v5.25 TestPanicPathLastErrorTruncationBranch 用 `strings.Repeat("C", 1000)` = 1000 字节
 - v5.25 TestPanicPathLastErrorTruncation 用 `strings.Repeat("A", 600)` = 600 字节
 - v5.26 新增的 600 字符 'X' 与既有模式一致，无新增风险
@@ -201,11 +212,13 @@ t.Cleanup(func() {
 **位置**：`scripts/verify_no_test_helpers_selftest.sh` L62
 
 **v5.25 旧实现**（已被 v5.26 替换）：
+
 ```bash
 tail -n +2 "$BACKUP_FILE" > "$HELPERS_FILE"
 ```
 
 **v5.26 新实现**：
+
 ```bash
 sed '/^\/\/go:build test$/d' "$BACKUP_FILE" > "$HELPERS_FILE"
 ```
@@ -220,16 +233,19 @@ sed '/^\/\/go:build test$/d' "$BACKUP_FILE" > "$HELPERS_FILE"
 | 实际耗时 | < 1ms | < 1ms | < 1ms 差异 |
 
 **为何性能差异可忽略**：
+
 1. **文件极小**：`internal/store/store_test_helpers.go` 是 Go 测试辅助文件，典型大小 1-5KB（< 100 行）
 2. **单次执行**：selftest 脚本仅在手动触发时运行 1 次，非 CI 高频路径
 3. **sed 正则开销**：sed 对 `^\/\/go:build test$` 模式编译为 DFA，单次编译后逐行匹配为 O(len(line))，对 < 100 行文件总开销 < 1ms
 
 **正确性收益**：
+
 - `tail -n +2` 假设第一行就是 `//go:build test` tag，若文件首行是空行/版权注释/其他内容，会误删非目标行
 - `sed '/^\/\/go:build test$/d'` 精确匹配整行，无论该行在文件什么位置都能正确删除，且不会误删其他行
 - 这是 P2-CORR-v5.25-2 + P2-CORR-NEW-1 的核心动机
 
 **cleanup() cp 错误检测性能影响**：
+
 - L37-48 cleanup 函数新增 cp 返回值检测：`if cp "$BACKUP_FILE" "$HELPERS_FILE"; then ...`
 - 这是纯错误处理逻辑，无 I/O 性能影响
 - L54 步骤 1 备份 cp 错误检测：`cp ... || { ...; cleanup; exit 1; }`
@@ -244,6 +260,7 @@ sed '/^\/\/go:build test$/d' "$BACKUP_FILE" > "$HELPERS_FILE"
 **位置**：`web/src/EditorPage.test.tsx` L674-699
 
 **测试结构**：
+
 ```tsx
 it("v5.26 P2-V25-TC-5: failed 文案显式含「失败」+「重试」两个关键词", async () => {
     // mock 设置 + render + click button
@@ -276,12 +293,14 @@ it("v5.26 P2-V25-TC-5: failed 文案显式含「失败」+「重试」两个关�
 | tests 阶段 | 31.06s | +50-200ms | < 0.6% |
 
 **与既有 sibling 测试的重复性评估**：
+
 - 既有测试 "轮询返回 failed"（L640-666）用 regex `/AI 计划生成失败：LLM timeout/` 匹配
 - TC-5 用 `toContain("失败")` + `toContain("重试")` 双关键词断言
 - 两者覆盖点不同：既有测试隐式覆盖「失败」但未显式断言「重试」；TC-5 守住「可重试」文案契约
 - **不是冗余测试**，TC-5 有独立的防回归价值（防止「，可重试」后缀被误删）
 
 **fake timers 风险评估**：
+
 - TC-5 使用 `vi.useFakeTimers()` + `vi.advanceTimersByTimeAsync(2000)` + `vi.useRealTimers()`
 - 与既有 sibling 测试（L640-666）模式完全一致
 - v5.22 V5.22-FLAKY-1 登记的 flaky 在 L302（并发模式 waitFor），与 TC-5 的 fake timers 模式无关
@@ -296,30 +315,36 @@ it("v5.26 P2-V25-TC-5: failed 文案显式含「失败」+「重试」两个关�
 #### §4.6.1 v5.20-v5.26 异步逻辑 / 轮询 / DB 查询 / 日志捕获累积影响
 
 **异步逻辑**（runAIPlanGeneration）：
+
 - v5.20-v5.25 累积：异步任务化 + aiPlanWg 跟踪 + panic 兜底 + shutdownCtx 4 路径检查 + truncateForLog helper 统一 + Sprintf 单次复制
 - v5.26：**无生产代码变更**，仅测试覆盖强化（TC-1 log 路径截断 + TC-2 marshal 截断分支单元断言）
 
 **累积影响评估**：
+
 - 异步路径无新增 goroutine
 - truncateForLog 8 处调用均为 O(1) 操作
 - 无新锁竞争
 - **无累积性能瓶颈**
 
 **轮询逻辑**（EditorPage.tsx）：
+
 - v5.20-v5.25 累积：setTimeout 2s + 轻量 /status 端点 + AbortController 包装
 - v5.26：**无生产代码变更**，仅 TC-5 新增文案契约断言
 
 **累积影响评估**：
+
 - 轮询请求体 < 100 字节（轻量端点）
 - AbortController 确保 unmount 立即清理
 - TC-5 不触发新轮询路径，仅断言既有 failed 文案
 - **无累积性能瓶颈**
 
 **DB 查询**（CleanupOldAIPlans）：
+
 - v5.20-v5.25 累积：maxIterations=100 + LIMIT 100 分批 + multi-row INSERT seed
 - v5.26：**无 DB 查询变更**
 
 **日志捕获**（测试侧）：
+
 - v5.24 TestPanicPathUpdateAIPlanResultErrorLogged：首次引入 `log.SetOutput(&logBuf)` 模式
 - v5.26 TestPanicPathLogTruncation：第二次使用同模式
 - 两次使用均在串行测试下，无并发竞争
@@ -366,11 +391,13 @@ it("v5.26 P2-V25-TC-5: failed 文案显式含「失败」+「重试」两个关�
 | 临时内存分配 | 4MB panic r 复制修复 | < 5KB 测试内分配 | ↓（v5.26 无大分配） |
 
 **v5.25 既有 P2 项追踪**：
+
 - PERF-P2-25-1（PERF-P2-1 评估范围漂移）：v5.26 未触及，保持现状
 - PERF-P2-25-2（边界测试独立 Open ~600ms-1s）：v5.26 未触及，保持现状
 - PERF-P2-25-3（selftest 脚本两次 go build ~2-10s）：v5.26 修复了 selftest 脚本的 cp/tail/sed 健壮性，但 go build 次数未变，保持现状
 
 **v5.24 既有基线问题**（非本次引入，未变化）：
+
 - vitest singleFork 108.11s：v5.22 V5.22-FLAKY-1 引入，v5.26 保持
 - EditorPage.test.tsx:302 并发模式 flaky：未根因修复
 - mockLLMClient delay 字段未设上限：未变化

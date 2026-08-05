@@ -29,6 +29,7 @@
 ### 1.3 v5.25 正确性维度基线
 
 v5.25 正确性维度报告（`docs/review-v5.25-adversarial-correctness.md`）结论：0 P0 / 1 P1 已修复 / 2 P2 defer v5.26：
+
 - P2-CORR-v5.25-1：`strings.Count(funcBody, "s.shutdownCtx.Err()")` 注释字面量脆弱性 → v5.26 行扫描修复
 - P2-CORR-v5.25-2：`tail -n +2` 行号依赖脆弱性 → v5.26 sed 精确匹配修复
 
@@ -74,7 +75,6 @@ v5.25 正确性维度报告（`docs/review-v5.25-adversarial-correctness.md`）�
 
 | ID | 代码位置 | 事实 | 影响 | 复现依据 | 修复建议 | 验证方法 |
 |----|----------|------|------|----------|----------|----------|
-| P2-CORR-v5.26-1 | `scripts/verify_no_test_helpers_selftest.sh:37-48 + 54` | cleanup 函数在 step 1 cp 失败路径被显式调用（`|| { echo "cp failed"; cleanup; exit 1; }`），但 cleanup 内部执行 `cp "$BACKUP_FILE" "$HELPERS_FILE"` 恢复逻辑。step 1 cp 失败时（磁盘满 / 权限问题 / mktemp 创建的空备份文件），BACKUP_FILE 为空或部分内容，cleanup 会用空/部分备份覆盖原始 HELPERS_FILE，导致 store_test_helpers.go 被截断为 0 字节或部分内容。 | 磁盘满或权限异常场景下，原始 store_test_helpers.go 被破坏（可从 git 恢复，但脚本自测试目的失效）。当前概率低（需 cp 失败 + 备份为空/部分）。**注意：此问题为 pre-existing（v5.25 cleanup 已有 cp 恢复逻辑，trap 也会调用 cleanup），v5.26 显式调用 cleanup 是新代码路径但未改变 end-state（trap 仍会调用 cleanup）。** | 1. `mktemp` 创建空 BACKUP_FILE；2. step 1 `cp HELPERS_FILE BACKUP_FILE` 失败（磁盘满），BACKUP_FILE 留空或部分；3. `|| { cleanup; exit 1; }` 触发；4. cleanup `[ -f "$BACKUP_FILE" ]` 为 true；5. `cp "$BACKUP_FILE" "$HELPERS_FILE"` 将空/部分备份写回原始文件 → 原始文件被截断。 | **方案 A（推荐）**：step 1 失败时不调 cleanup，改为 `cp ... \|\| { echo "cp failed"; rm -f "$BACKUP_FILE"; exit 1; }`——删除 partial 备份后直接退出，trap cleanup 的 `[ -f "$BACKUP_FILE" ]` 为 false，no-op。**方案 B**：cleanup 内引入 `BACKUP_OK=0` flag，step 1 cp 成功后设 `BACKUP_OK=1`，cleanup 仅在 `BACKUP_OK=1` 时执行 cp 恢复。 | `bash scripts/verify_no_test_helpers_selftest.sh`（正常 PASS）；模拟磁盘满：`df -h /tmp` 确认空间，或在容器内 `mount -t tmpfs -o size=1k tmpfs /tmp` 后跑脚本验证不破坏原始文件 |
 | P2-CORR-v5.26-2 | `internal/api/ai_plan_shutdown_test.go:457-465` | 行扫描计数逻辑用 `strings.HasPrefix(trimmedLine, "//")` 跳过整行注释，但不跳过行内注释（inline comment）。若代码行形如 `if s.shutdownCtx.Err() != nil { // checks s.shutdownCtx.Err() here`，`strings.Count(line, "s.shutdownCtx.Err()")` 会返回 2（代码 1 + 行内注释 1），计数虚高。 | 当前 api.go runAIPlanGeneration 函数体内无行内注释含 `s.shutdownCtx.Err()` 字面量（5995/6019/6037/6047 四处均为纯代码行，注释均在上方独立行），计数 = 4，断言通过。但属于测试脆弱性——未来维护者添加行内注释会导致计数虚高。比 v5.25 的 `strings.Count(funcBody, ...)` 全文匹配已显著改善（不再受整行注释影响），但行内注释仍是盲区。 | 逐行审核 api.go:5986-6064，4 处 shutdownCtx 检查行均为纯代码，无行内注释含目标字面量。 | 可 defer 到 v5.27。若要加固：改用 Go AST 解析（`go/ast` + `go/parser`）精确计数 `*ast.CallExpr` 中 `shutdownCtx.Err()` 调用，排除所有注释。或保持现状但在测试注释中显式警告「勿在 runAIPlanGeneration 行内注释中使用 s.shutdownCtx.Err() 字面量」。 | `go test -tags test ./internal/api/ -run TestShutdownCtxCheckAllFourPaths -v`（当前 PASS） |
 
 ---
@@ -112,6 +112,7 @@ t.Cleanup(func() {
 **3. 时序正确性（goroutine log 写入 vs 测试 log 读取）**：
 
 goroutine 内执行顺序（api.go:5991-6005）：
+
 1. `rStr := fmt.Sprintf("%v", r)` (5991)
 2. `log.Printf("runAIPlanGeneration panic planID=%d: %s", planID, truncateForLog(rStr, 500))` (5992) — 写 logBuf
 3. `panicMsg := truncateForLog("internal panic: "+rStr, 500)` (6001)
@@ -150,7 +151,7 @@ rPart := panicLine[colonIdx+2:]
 
 - longPanicMsg = 600 字符 'X'，rStr = 600 字符 'X'
 - `truncateForLog(rStr, 500)` → `s[:500] + "...(truncated)"` = 500 'X' + 14 后缀 = 514 字符
-- log 行 = `runAIPlanGeneration panic planID=N: ` + 514 字符
+- log 行 = `runAIPlanGeneration panic planID=N:` + 514 字符
 - rPart = 514 字符 'X' + 后缀
 - xCount = 500 ✓（500 <= 500）
 - len(rPart) = 514 ✓（514 <= 514）
@@ -216,7 +217,7 @@ if codeCount < 4 { t.Fatalf(...) }
 **1. TrimSpace + HasPrefix "//" 跳过整行注释**：
 
 - `strings.TrimSpace(line)` 去除行首尾空白。✓
-- `strings.HasPrefix(trimmedLine, "//")` 判断是否为注释行（含缩进注释如 `    // foo`）。✓
+- `strings.HasPrefix(trimmedLine, "//")` 判断是否为注释行（含缩进注释如 `// foo`）。✓
 - 跳过后 `continue`，不计入字面量。✓
 
 **2. 对当前 api.go 的验证**：
@@ -275,7 +276,7 @@ sed '/^\/\/go:build test$/d' "$BACKUP_FILE" > "$HELPERS_FILE"
 
 **2. 对 store_test_helpers.go 的验证**：
 
-```
+```text
 1→//go:build test
 2→
 3→// v5.23 SEC-22-1: 测试辅助方法移至独立文件...
@@ -291,8 +292,8 @@ sed '/^\/\/go:build test$/d' "$BACKUP_FILE" > "$HELPERS_FILE"
 | build tag 在非首行 | 删除该行（不依赖行号） | ✓（优于 v5.25 `tail -n +2`） |
 | build tag 前有版权头 | 删除 build tag 行，保留版权头 | ✓（优于 v5.25） |
 | build tag 前有空行 | 删除 build tag 行，保留空行 | ✓ |
-| build tag 有尾部空格 `//go:build test ` | 不匹配（`$` 前有空格） | ⚠️ 不删除，泄漏模拟失败 |
-| build tag 有前导空格 `  //go:build test` | 不匹配（`^` 后有空格） | ⚠️ 不删除（但 Go build tag 规范要求行首） |
+| build tag 有尾部空格 `//go:build test` | 不匹配（`$` 前有空格） | ⚠️ 不删除，泄漏模拟失败 |
+| build tag 有前导空格 `//go:build test` | 不匹配（`^` 后有空格） | ⚠️ 不删除（但 Go build tag 规范要求行首） |
 | 使用 `//go:build !test` 语法 | 不匹配（字面量不同） | ⚠️ 不删除（当前文件未用此语法） |
 
 **4. 与 v5.25 `tail -n +2` 对比**：
@@ -358,13 +359,14 @@ cp "$HELPERS_FILE" "$BACKUP_FILE" || { echo "cp failed: cannot create backup of 
 | 步骤 | 操作 | cleanup 状态 | 风险 |
 |------|------|-------------|------|
 | step 1 | cp HELPERS_FILE → BACKUP_FILE 失败（磁盘满/权限） | BACKUP_FILE = 空（mktemp 创建）或部分内容 | ⚠️ |
-| `|| { cleanup; exit 1; }` | cleanup 被显式调用 | `[ -f "$BACKUP_FILE" ]` = true（空/部分文件存在） | ⚠️ |
+| `\|\| { cleanup; exit 1; }` | cleanup 被显式调用 | `[ -f "$BACKUP_FILE" ]` = true（空/部分文件存在） | ⚠️ |
 | cleanup | cp BACKUP_FILE（空/部分）→ HELPERS_FILE | **HELPERS_FILE 被空/部分内容覆盖！** | ❌ 数据破坏 |
 | trap EXIT | cleanup：BACKUP_FILE 已被 rm（上一步 cp 成功）或仍存在 | no-op 或再覆盖 | — |
 
-**step 1 cp 失败时，HELPERS_FILE 尚未被 step 2 修改（仍为原始内容），cleanup 不应执行恢复——但 cleanup 无条件执行 cp 恢复，用空/部分备份覆盖原始文件。**
+step 1 cp 失败时，HELPERS_FILE 尚未被 step 2 修改（仍为原始内容），cleanup 不应执行恢复——但 cleanup 无条件执行 cp 恢复，用空/部分备份覆盖原始文件。
 
 **根因**：cleanup 函数 conflates 两种语义：
+
 - step 4 恢复模式：HELPERS_FILE 已被修改，需从备份恢复 + rm 备份
 - step 1 清理模式：HELPERS_FILE 未被修改，仅需 rm partial 备份（不应恢复）
 
@@ -427,6 +429,7 @@ afterEach(() => { vi.useRealTimers(); });
 **3. 断言正确性**：
 
 生产代码（EditorPage.tsx:1177）：
+
 ```tsx
 setLastError(`AI 计划生成失败：${status.last_error || "未知错误"}，可重试`);
 ```
@@ -465,6 +468,7 @@ sibling 测试（662-665）用 `getByText(/AI 计划生成失败：LLM timeout/)
 | TestPanicPathLogTruncation | panic | log.Printf 输出截断 | DB last_error / shutdownCtx 计数 |
 
 **验证**：
+
 - 4 个测试互补覆盖 3 个维度（截断 / shutdownCtx / log）的 4 个单元格。✓
 - 矩阵诚实标注「不覆盖」列，未夸大覆盖范围。✓
 - 未覆盖的单元格（LLM 错误路径 log 截断 / marshal 失败路径 log 截断 / 成功路径 log 截断）未在矩阵中列出——这些由 `truncateForLog` helper 的统一调用 + TestTruncateForLogHelper 单元测试间接覆盖。可接受。✓
@@ -542,6 +546,7 @@ sibling 测试（662-665）用 `getByText(/AI 计划生成失败：LLM timeout/)
 - **v5.25 其他 P2 defer**：6/6 全部闭合 ✅
 
 **结论**：v5.26 的 4 项改动（全部为测试代码 + 脚本健壮性修复，无生产代码变更）在正确性维度发现 0 项 P0 / 0 项 P1 / 2 项 P2。2 项 P2 均为非阻塞的可 defer 项：
+
 - P2-CORR-v5.26-1（cleanup step 1 失败路径数据覆盖风险）为 pre-existing 问题，v5.26 未引入但显式调用 cleanup 是新代码路径，概率低（需 cp 失败 + 磁盘满/权限异常），原始文件可从 git 恢复。
 - P2-CORR-v5.26-2（行扫描不跳过行内注释）为测试脆弱性，当前 api.go 无受影响行，计数正确。
 

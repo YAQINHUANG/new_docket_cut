@@ -64,16 +64,16 @@ Subagent 模型：**优先 `cursor-grok-4.5-high-fast`**；失败回退 `compose
 
 | ID | 文件 | 测试名 | 覆盖点 |
 |----|------|--------|--------|
-| TC-3 | `internal/api/export_cancel_v515_test.go` | 改造 `TestExportRetryCountIncrementOnRetry` 为端到端：通过 `Deps.RunExportFn` 注入会失败 2 次后成功的 ffmpeg mock，验证 `retry_count` 真实递增；删除原闭包逻辑复刻路径 |
-| TC-4 | `internal/media/export_keyframe_test.go` | 新增 `TestGenerateSendcmdFilesOutTimeClamp`：构造 `dur0 < float64(totalFrames)/fps` 场景，验证 `if outTime > dur0 { outTime = dur0 }` 截断分支 |
-| TC-5 | `web/src/EditorPage.test.tsx` | 新增 `it("轮询超过 2min → 显示「AI 计划生成超时，可重试」")`：用 `useFakeTimers` 推进 121s，验证 `setLastError` 被调用且文案含「超时」 |
-| TC-6 | `web/src/EditorPage.test.tsx` | 加强 `TestGenerateAIPlanPolling` 断言：`toBeGreaterThanOrEqual(1)` 改为 `toHaveBeenCalledTimes(1)` 强断言 |
-| TC-7 | `internal/api/api_test.go` | 改造 `TestGenerateAIPlan` 等测试：`if g.StatusCode == 200` 改为 `if g.StatusCode != http.StatusOK { t.Fatalf(...) }`，避免静默跳过 |
-| TC-8 | `internal/api/ai_plan_recovery_test.go` | 新增 `TestRecoverStaleGeneratingPlansOnStartup`：预置 generating 记录后启动 server（通过 `newTestServer` helper），验证启动后 GET 端点返回 `failed` + `last_error` 含「程序异常中断」 |
-| TC-9 | `internal/api/ai_plan_async_test.go` | 新增 `TestGenerateAIPlanMarshalFailure`：注入会 panic 的 `marshalFn`（或通过 mockLLMClient 返回无法 marshal 的字段），验证 status='failed' + last_error 含「marshal」 |
-| TC-10 | `internal/api/ai_plan_async_test.go` | 新增 `TestGetAIPlanStatusUnauth`：不调 `/login` 直接 `GET /api/projects/:id/ai-plans/:planId`，断言 401 |
-| TC-11 | `internal/api/ai_plan_async_test.go` | 扩展 `TestGenerateAIPlanReturns202Immediately`：末尾追加轮询 GET 验证 final status='pending'（含 mock LLM 立即返回成功场景） |
-| TC-12 | `web/src/EditorPage.test.tsx` | 加强 unmount 防泄漏测试：配合 TC-6 修复，先 `toHaveBeenCalledTimes(1)`，unmount 后再 `toHaveBeenCalledTimes(1)` 验证未增加 |
+| TC-3 | `internal/api/export_cancel_v515_test.go` | 改造 `TestExportRetryCountIncrementOnRetry` 为端到端 | 通过 `Deps.RunExportFn` 注入会失败 2 次后成功的 ffmpeg mock，验证 `retry_count` 真实递增；删除原闭包逻辑复刻路径 |
+| TC-4 | `internal/media/export_keyframe_test.go` | 新增 `TestGenerateSendcmdFilesOutTimeClamp` | 构造 `dur0 < float64(totalFrames)/fps` 场景，验证 `if outTime > dur0 { outTime = dur0 }` 截断分支 |
+| TC-5 | `web/src/EditorPage.test.tsx` | 新增 `it("轮询超过 2min → 显示「AI 计划生成超时，可重试」")` | 用 `useFakeTimers` 推进 121s，验证 `setLastError` 被调用且文案含「超时」 |
+| TC-6 | `web/src/EditorPage.test.tsx` | 加强 `TestGenerateAIPlanPolling` 断言 | `toBeGreaterThanOrEqual(1)` 改为 `toHaveBeenCalledTimes(1)` 强断言 |
+| TC-7 | `internal/api/api_test.go` | 改造 `TestGenerateAIPlan` 等测试 | `if g.StatusCode == 200` 改为 `if g.StatusCode != http.StatusOK { t.Fatalf(...) }`，避免静默跳过 |
+| TC-8 | `internal/api/ai_plan_recovery_test.go` | 新增 `TestRecoverStaleGeneratingPlansOnStartup` | 预置 generating 记录后启动 server（通过 `newTestServer` helper），验证启动后 GET 端点返回 `failed` + `last_error` 含「程序异常中断」 |
+| TC-9 | `internal/api/ai_plan_async_test.go` | 新增 `TestGenerateAIPlanMarshalFailure` | 注入会 panic 的 `marshalFn`（或通过 mockLLMClient 返回无法 marshal 的字段），验证 status='failed' + last_error 含「marshal」 |
+| TC-10 | `internal/api/ai_plan_async_test.go` | 新增 `TestGetAIPlanStatusUnauth` | 不调 `/login` 直接 `GET /api/projects/:id/ai-plans/:planId`，断言 401 |
+| TC-11 | `internal/api/ai_plan_async_test.go` | 扩展 `TestGenerateAIPlanReturns202Immediately` | 末尾追加轮询 GET 验证 final status='pending'（含 mock LLM 立即返回成功场景） |
+| TC-12 | `web/src/EditorPage.test.tsx` | 加强 unmount 防泄漏测试 | 配合 TC-6 修复，先 `toHaveBeenCalledTimes(1)`，unmount 后再 `toHaveBeenCalledTimes(1)` 验证未增加 |
 
 #### C. 文档对齐（v5.20 P2-DRIFT-6 ~ P2-DRIFT-15）
 

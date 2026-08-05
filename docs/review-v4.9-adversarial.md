@@ -30,7 +30,7 @@ A→B→C 测试最终项目有记录（#30），断言旧 #2 不出现。
 
 ## 运行时证据
 
-```
+```text
 {"sessionId":"804b7d","runId":"v4.9","hypothesisId":"H1","message":"TrySubmit after Close","data":{"ok":false}}
 ```
 

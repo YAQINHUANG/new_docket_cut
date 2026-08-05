@@ -56,6 +56,7 @@
 #### PERF-P2-1：P2-TC-COV-2 测试轮询日志超时 3s 上限过长（30 倍冗余）
 
 - **代码位置**：`internal/api/ai_plan_async_test.go` L763-770
+
   ```go
   // 等待 goroutine 完成轮询日志（最多 3s）
   deadline := time.Now().Add(3 * time.Second)
@@ -66,6 +67,7 @@
       time.Sleep(20 * time.Millisecond)
   }
   ```
+
 - **事实**：
   - mock `delay=100ms`（L718），POST 返回 202 后立即 `st.Close()`（L761）。
   - 100ms 后 mock LLM panic，进入 `defer recover()` 路径（`api.go` L5973-6001）。
@@ -87,6 +89,7 @@
 #### PERF-P2-2：P2-TC-COV-6 边界测试 5 个用例独立 Open(:memory:) 可合并但收益微小
 
 - **代码位置**：`internal/api/ai_plan_cleanup_test.go` L369-400
+
   ```go
   for _, tc := range cases {
       t.Run(tc.name, func(t *testing.T) {
@@ -100,6 +103,7 @@
       })
   }
   ```
+
 - **事实**：
   - 5 个用例（count=0/1/1000/1001/9999）各自 `store.Open(":memory:")`，启动 5 个 SQLite 实例。
   - 每个 `Open(:memory:)` 开销 ~10-30ms（SQLite 初始化 + schema 创建）。
@@ -172,11 +176,13 @@
   - 若测试规模增至 1500+ 用例，environment 开销线性增长至 ~120s，总耗时 > 200s。
 - **复现依据**：`docs/perf/vitest-singlefork-benchmark.md` §2.3 时间分解表。
 - **修复建议**：在 benchmark 文档 §5 补充 environment 优化方案探索项：
-  ```
+
+  ```text
   - **environment 优化方案探索**：当前 57.83s 占 53.5%，主要来自 36 文件 jsdom setup/teardown 串行累积。
     可选方案：(a) 合并测试文件减少 setup 次数；(b) isolate: false 牺牲隔离换速度；
     (c) 升级 jsdom 版本观察性能改进。需 v5.25+ 评估权衡。
   ```
+
 - **验证方法**：N/A（文档问题）。
 - **评估**：纯文档完整性问题，无运行时影响。建议 v5.25 补充。
 
@@ -185,6 +191,7 @@
 #### PERF-P2-5：scripts/verify_no_test_helpers_in_prod.sh 每次 go build 全量构建
 
 - **代码位置**：`scripts/verify_no_test_helpers_in_prod.sh` L30-34
+
   ```bash
   echo "[1/3] Building production binary (no -tags test)..."
   if ! go build -o "$TMP_BIN" ./cmd/server; then
@@ -192,6 +199,7 @@
       exit 1
   fi
   ```
+
 - **事实**：
   - 脚本每次运行 `go build -o "$TMP_BIN" ./cmd/server`，全量构建生产二进制。
   - 构建开销：
@@ -214,12 +222,14 @@
 #### PERF-P2-6：P2-SEC-1 fmt.Sprintf 在大对象 panic 时复制开销
 
 - **代码位置**：`internal/api/api.go` L5978-5981
+
   ```go
   panicLogMsg := fmt.Sprintf("%v", r)
   if len(panicLogMsg) > 500 {
       panicLogMsg = panicLogMsg[:500] + "...(truncated)"
   }
   ```
+
 - **事实**：
   - `fmt.Sprintf("%v", r)` 将 `r interface{}` 转为字符串。若 `r` 是 4MB 字符串（如 LLM 响应体），Sprintf 会复制 4MB 到 `panicLogMsg`。
   - 切片 `panicLogMsg[:500]` 是 O(1) 操作，但原 4MB 字符串在 `panicLogMsg` 重新赋值前仍占内存。
@@ -234,6 +244,7 @@
 - **复现依据**：Go `fmt.Sprintf` 实现，`%v` 对 string 类型直接转换，复制字符串内容。
 - **修复建议**：
   - 可优化为单次 Sprintf 复用：
+
     ```go
     rawMsg := fmt.Sprintf("%v", r)
     panicLogMsg := rawMsg
@@ -247,6 +258,7 @@
         panicMsg = panicMsg[:500] + "...(truncated)"
     }
     ```
+
   - 但 panic 路径频率极低，优化收益微小。
 - **验证方法**：benchmark 测试 `r` 为 4MB 字符串时 `fmt.Sprintf("%v", r)` 的开销（ns/op + B/op + allocs/op）。
 - **评估**：**defer 到 v5.25+**。panic 路径频率极低，当前实现可接受。
@@ -273,6 +285,7 @@
 ### 4.2 P2-TC-COV-6 边界测试 5 个用例独立 Open + seed + COUNT 合计耗时
 
 - **5 个用例耗时分解**：
+
   | 用例 | Open | seed | COUNT | 合计 |
   |------|------|------|-------|------|
   | zero (count=0) | ~20ms | < 1ms（空事务） | < 1ms | ~22ms |
@@ -281,6 +294,7 @@
   | batch_plus_one (count=1001) | ~20ms | ~10-20ms（2 批 INSERT） | < 1ms | ~35ms |
   | multi_batch_partial (count=9999) | ~20ms | ~50-100ms（10 批 INSERT） | < 1ms | ~100ms |
   | **合计** | ~100ms | ~65-130ms | ~5ms | **~170-235ms** |
+
 - **对比 v5.23 PERF-TEST-1 优化前**：原 for 循环单条 INSERT 10010 条需 1-3s，9999 条 ≈ 1-3s。v5.24 P2-TC-COV-6 受益于 PERF-TEST-1 的 multi-row INSERT 优化，9999 条 < 100ms。
 - **结论**：5 个用例合计 < 300ms，对 CI 总时长影响可忽略。**详见 PERF-P2-2**。
 
@@ -301,24 +315,28 @@
 
 - **根因**：Vitest 4 jsdom 在 singleFork 模式下，每个测试文件 setup/teardown jsdom 实例，36 文件串行累积。
 - **优化方案评估**：
+
   | 方案 | 预估收益 | 风险 | 复杂度 |
   |------|----------|------|--------|
   | (a) 合并测试文件（36 → 15） | environment 降至 ~24s，总耗时 ~75s | 测试隔离减弱，可能引入跨测试污染 | 中（需重组测试文件） |
   | (b) `isolate: false` | environment 降至 ~5s，总耗时 ~50s | 跨测试污染风险高 | 低（配置一行） |
   | (c) 升级 jsdom 版本 | 未知 | 兼容性风险 | 低 |
   | (d) 恢复 `fileParallelism: true` | environment 降至 ~7s（57.83/8），总耗时 ~20-40s | EditorPage.test.tsx:302 flaky 复发 | 低（配置一行，但需先修复 flaky） |
+
 - **推荐路径**：方案 (d) 是最优解，但依赖 v5.22 V5.22-FLAKY-1 根因修复。短期可探索方案 (a) 合并测试文件。
 - **结论**：environment 优化空间存在但需权衡隔离性。**详见 PERF-P2-4**。
 
 ### 4.5 P2-SEC-1 截断每次 panic 路径开销可忽略
 
 - **新增代码**：`api.go` L5978-5981
+
   ```go
   panicLogMsg := fmt.Sprintf("%v", r)
   if len(panicLogMsg) > 500 {
       panicLogMsg = panicLogMsg[:500] + "...(truncated)"
   }
   ```
+
 - **开销分析**：
   - `fmt.Sprintf("%v", r)`：O(n) where n = len(string representation of r)。最坏 4MB ≈ 几 ms。
   - `len(panicLogMsg) > 500`：O(1)。

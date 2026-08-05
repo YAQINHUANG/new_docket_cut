@@ -1,9 +1,25 @@
 # L-11 手机原生 App 设计文档
 
+**修订历史:**
+
+- V1 (2026-07-08): 补录原始 L-11 原生壳设计基线。
+- V2 (2026-08-05): 根据当前 `capacitor.config.json`、V40 原生 HTTPS-only 实现和 5554 受控验收结果，明确原生 App 仅支持 HTTPS；HTTP/`allowMixedContent` 方案降级为历史背景，不得用于当前构建或验收。
+- V3 (2026-08-05): 同步当前 CORS/SameSite 实现：原生 HTTPS 使用 `SameSite=None; Secure`，PWA 同源默认保持 `Lax`；旧版“Lax 跨域硬阻塞”改为历史背景，避免与现行配置冲突。
+- V4 (2026-08-05): 同步 V41 harness 收口结果，原生 App 当前进入外环 5 实体设备、可信 HTTPS 和真实 NAS/性能验收准备，受控 redroid 仍仅为替代证据。
+- V5 (2026-08-05): 同步 V44 5554 受控媒体导入—导出闭环；临时 MP4、source `ready`、片段追加和导出 `done` 均通过，但媒体 API 驱动仍不等同于原生相册/物理触控，真实外部门禁继续保持未闭合。
+- V6 (2026-08-05): 同步 V45 对抗性复核：项目/片段/导出身份绑定和远端证书清理窗口已收口，ffmpeg/ffprobe 墙钟仍列为非阻断 P2；外环 5 真实设备、可信 HTTPS、NAS/性能门禁不变。
+- V7 (2026-08-05): 同步 V46 受控媒体 UI 可见性：source `ready` 后动态定位带 emoji 前缀的“素材”Tab，并确认 `v539-controlled.mp4` 在原生 WebView 可见；首次固定文本匹配按 RED 暴露并已修正。该证据仍不等同于原生相册、物理触控或实体设备验收。
+- V8 (2026-08-05): 同步 V47 原生相册选择—上传受控链路：根工程依赖与 `cap sync android` 已注册 CameraPlugin，Photo Picker 选择后上传 HTTP 202，gallery source 用完整 SHA-256 绑定，Android 主配置关闭明文、debug overlay 仅信任临时 user CA。`android/` 仍为 ignored 本机工程，可信 HTTPS、干净 checkout 复现和实体设备验收继续待外部/下一切片。
+- V9 (2026-08-05): 同步 V48 相册错误边界与工程入口：webPath 协议/loopback 校验、30 秒超时、500MB 上限、错误回调、未知 MIME 归一化、Windows 路径兼容、reverse 覆盖拒绝和 Android bootstrap 安全模板已通过；release 真实 CA 与实体设备仍待外环。
+- V10 (2026-08-05): 补齐 V49 Capacitor `OS-PLUG-CAMR-0020` 用户取消码回归，bootstrap 归一化既有 Manifest 安全属性，并将 §8.2 示例明确为概念调用；当前代码层和受控 5554 证据保持通过，release 真实 CA 与实体设备仍待外环。
+
 - 创建日期：2026-07-08
-- 状态：代码层已完成（v1.5 前置改造 + v1.6 MVP + v1.7 状态栏沉浸式 + v2.7 韧性收口），工程层（APK 构建+真机验证）待用户执行
+- 状态：代码层已完成（v1.5 前置改造 + v1.6 MVP + v1.7 状态栏沉浸式 + v2.7 韧性收口），APK 可在 5554 redroid 受控验收，实体真机验证待用户执行
 - 关联 spec：§10 P1+ 功能（L-11）
-- 历史状态：v1.0 预留 → v1.5-v1.7 代码层实现完成（详见 §9 实现路线图）
+- 历史状态：v1.0 预留 → v1.5-v1.7 代码层实现完成 → V49 HTTPS-only 受控 redroid 相册选择、媒体/素材 UI 与导出闭环及工程 bootstrap → 外环 5 验收准备
+
+> 当前安全决策：原生 WebView 从 `https://localhost` 加载资源，后端地址必须为 HTTPS；真实证书链、实体设备和生产后端仍需外部验收。HTTP、`androidScheme: "http"` 和 `allowMixedContent: true` 仅保留为历史方案说明。
+> Android 工程安全基线：主/release 配置 `usesCleartextTraffic=false` 且仅信任系统 CA；5554 debug overlay 仅为临时自签调试额外信任 user CA，不能作为生产可信证书链。当前 `android/` 为本机生成目录，release CA 打包与干净 checkout 复现仍需下一切片门禁。
 
 ---
 
@@ -85,7 +101,7 @@ PWA 受浏览器沙箱限制，以下场景原生 App 可提供增量价值：
 
 ### 3.1 总体架构
 
-```
+```text
 +---------------------------------------------------+
 |  手机端（华为鸿蒙 4.0 / Android）                 |
 |  +---------------------------------------------+  |
@@ -139,7 +155,7 @@ PWA 受浏览器沙箱限制，以下场景原生 App 可提供增量价值：
 原生 App 支持两种后端地址模式，二者互斥（见 §6.1 配置说明）：
 
 - **Tailscale 域名模式（推荐）**：如 `https://nas.tail-xxxx.ts.net:8080`（外网通过 Tailscale 访问），配合 `androidScheme: "https"` + `allowMixedContent: false`
-- **局域网 IP 模式（仅开发调试）**：如 `http://192.168.1.100:8080`（家庭/办公局域网直连），需 `androidScheme: "http"` + `allowMixedContent: true`；HTTPS 页面请求 HTTP 后端会被混合内容策略阻止，故此模式不可与 `androidScheme: "https"` 同用
+- **局域网 IP 模式（历史开发方案，已废弃）**：曾考虑 `http://192.168.1.100:8080` 与 `androidScheme: "http"` + `allowMixedContent: true`；当前实现禁止该模式，原生配置固定为 HTTPS-only，不能用于当前构建或验收。
 
 配置方式：在 App 内提供设置页（或首次启动引导），将后端地址持久化到 Capacitor Preferences 插件。**v1.5 已完成前端 base URL 注入机制**（`web/src/api.ts` 的 `setApiBase(url)` 严格校验 + `apiUrl(path)` helper + `initApiBaseFromStorage` 启动从 localStorage 读取 + `SettingsPanel` 组件 UI 配置入口集成到 `LoginPage`）。PWA 场景 `apiBase` 默认空字符串，所有 `apiUrl("/api/...")` 返回 `/api/...`（与现有相对路径一致，PWA 行为不变）。L-11 原生壳场景用户通过 SettingsPanel 配置后端地址，持久化到 localStorage（v1.6 改为 Capacitor Preferences）。
 
@@ -158,14 +174,16 @@ Capacitor 内嵌的 Web 资源就是 `web/dist` 产物，二者同源同构：
 
 ### 3.5 鉴权与跨域 Cookie
 
-现有后端鉴权采用 session/cookie 方式（`internal/auth`），cookie 在 `internal/api/api.go` 中显式设置 `SetSameSite(http.SameSiteLaxMode)`。Capacitor 原生壳（`https://localhost`）向后端（`https://nas.tail-xxxx.ts.net:8080`）发请求属跨站，Lax 模式下 POST 请求不发送 cookie，导致所有编辑/导出操作返回 401。这是 MVP 阶段 1 的硬阻塞。
+现有后端鉴权采用 session/cookie 方式（`internal/auth`），SameSite 由 `auth.cookie_samesite` 配置。PWA 同源默认使用 `Lax`；原生壳从 `https://localhost` 访问 HTTPS 后端时，当前配置使用 `None; Secure`，并配合严格 CORS 白名单和凭据请求，允许登录后的跨站 cookie 正常发送。`cookie_samesite=none` 要求后端 HTTPS，HTTP 场景不会降级放行。
+
+> 历史背景：早期设计固定 `SameSite=Lax` 时，原生跨站 POST 不携带 cookie，曾构成 MVP 阻塞；v1.5 已通过可配置 SameSite/CORS 收口，该描述不再代表当前实现状态。
 
 解决方案（二选一）：
 
-- **方案 A：调整 cookie 策略**：将后端 cookie 的 `SameSite` 改为 `None; Secure`（仅 HTTPS 生效），允许跨站发送 cookie。需同步配置 CORS `Access-Control-Allow-Credentials: true` 与明确的 `Access-Control-Allow-Origin: https://localhost`（不可用通配符 `*`）。
+- **方案 A（当前实现）**：将后端 cookie 配置为 `SameSite=None; Secure`（仅 HTTPS 生效），允许跨站发送 cookie；同步配置 CORS `Access-Control-Allow-Credentials: true` 与明确的 `Access-Control-Allow-Origin: https://localhost`（不可用通配符 `*`）。
 - **方案 B：改用 token 鉴权**：登录返回 token，前端通过 `Authorization` 头携带，避免跨域 cookie 问题。改动范围较大，需调整后端鉴权中间件与前端 `api.ts`。
 
-> WebSocket 鉴权同样受此影响：`/ws/progress` 升级请求依赖 cookie 鉴权，SameSite=Lax 跨域时不发送 cookie，WS 连接无法建立。无论选方案 A 还是 B，WS 鉴权需与 HTTP 请求同步调整（方案 A 下 WS 升级请求携带 cookie；方案 B 下需在 WS 握手时通过 query 参数或子协议传递 token）。
+> WebSocket 鉴权同样依赖 cookie；当前原生 HTTPS + `SameSite=None; Secure` 与 `OriginPatterns` 白名单配合，WS 升级请求沿用 cookie。若未来改用方案 B，WS 握手需同步改为 query 参数或子协议传递 token。
 
 ### 3.6 TLS 证书信任（v1.6 范围）
 
@@ -177,7 +195,7 @@ Tailscale 的 `*.ts.net` HTTPS 使用 Tailscale 自签 CA，Android WebView 默�
 
 - **方案 A（推荐）：信任 Tailscale CA**：在 Android 工程中配置 `network_security_config.xml`，将 Tailscale CA 加入受信任 CA 列表。需用户在 Tailscale 管理后台导出 CA 证书并打包进 APK。
 - **方案 B：MagicDNS + Let's Encrypt**：改用 Tailscale 的 MagicDNS 配合 Let's Encrypt 签发受公网信任的证书，WebView 默认信任，无需额外配置。需 Tailscale 网络开放 80/443 端口用于 ACME 挑战。
-- **方案 C（不推荐）：局域网 IP + HTTP**：MVP 阶段使用 `http://192.168.1.100:8080`（明文无加密），需 `androidScheme: "http"` + `allowMixedContent: true`。仅用于开发调试，生产环境不推荐（无加密，凭证可被嗅探）。
+- **方案 C（历史备选，已废弃）：局域网 IP + HTTP**：旧设计曾使用 `http://192.168.1.100:8080`（明文无加密）并开启 `allowMixedContent`；当前 HTTPS-only 安全决策不允许该方案，保留本段仅用于解释历史取舍。
 
 ---
 
@@ -265,7 +283,7 @@ Tailscale 的 `*.ts.net` HTTPS 使用 Tailscale 自签 CA，Android WebView 默�
 - `appId`：Android 包名，反向域名格式
 - `webDir`：指向 Vite 构建产物 `web/dist`（与 PWA 部署目录一致）
 - `androidScheme: "https"`：WebView 用 https 协议加载本地资源，避免 mixed content 警告
-- `allowMixedContent: false`：禁止混合内容（HTTPS 页面加载 HTTP 资源）。此配置仅适用于 Tailscale HTTPS 模式（推荐）；局域网 IP 模式需改用 `androidScheme: "http"` + `allowMixedContent: true`，两种模式互斥（见 §3.3）
+- `allowMixedContent: false`：禁止混合内容（HTTPS 页面加载 HTTP 资源）。这是当前唯一启用的 HTTPS-only 配置；历史局域网 HTTP 模式已废弃，不得改回 `androidScheme: "http"` 或 `allowMixedContent: true`。
 
 > 后端地址切换：`server.url` 字段可选，若设置则 WebView 直接加载远程 URL（非内嵌资源）。本设计推荐内嵌资源模式（不设 `server.url`），后端 API 地址通过前端新增的 base URL 注入机制运行时配置（见 §3.3）。
 
@@ -391,24 +409,25 @@ async function hapticLight() {
 原生增强方案（增强 L-12 手机本地上传）：
 
 ```typescript
-import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
+import { Camera, MediaTypeSelection } from '@capacitor/camera';
 
 async function pickVideoFromGallery() {
-  const photo = await Camera.getPhoto({
-    quality: 100,
-    allowEditing: false,
-    resultType: CameraResultType.Uri,
-    source: CameraSource.Photos, // 仅相册，不调相机
-    mediaType: 'video', // 仅视频（需 Capacitor Camera 5+）
+  const result = await Camera.chooseFromGallery({
+    mediaType: MediaTypeSelection.Video,
+    allowMultipleSelection: false,
   });
+  const video = result.results?.[0];
+  if (!video?.webPath) return null;
 
-  // photo.webPath 可用于 fetch 上传到后端
-  const res = await fetch(photo.webPath!);
+  // video.webPath 可用于 fetch 上传到后端
+  const res = await fetch(video.webPath);
   const blob = await res.blob();
   // 复用现有上传逻辑（api.ts uploadSource）
   return blob;
 }
 ```
+
+> 上述代码仅展示 Capacitor 调用形态，不是可直接替代生产 helper 的完整实现。当前 `web/src/native.ts` 还必须校验 webPath 协议（HTTPS/Capacitor/blob 或 loopback HTTP）、处理用户取消/权限/超时错误，并执行 30 秒超时、500MB 上限和 `onError` 回调；上传仍复用 `api.ts` 的凭据与错误处理。
 
 平台判断：`Capacitor.isNativePlatform()` 时用 Camera 插件，否则降级到 `<input type="file">`。
 
@@ -433,6 +452,7 @@ StatusBar.setStyle({ style: Style.Dark });
 ```
 
 **v1.7 代码层实现**（`web/src/native.ts::setStatusBarStyle`）：
+
 - 动态 import + isNativePlatform 守卫 + try/catch 浏览器静默降级（模式与 hapticLight 一致）
 - main.tsx bootstrap 中 fire-and-forget 调用（不阻塞首屏渲染）
 - capacitor.config.json 配置 StatusBar 插件（overlaysWebView: true + style: DARK）
@@ -452,14 +472,14 @@ StatusBar.setStyle({ style: Style.Dark });
 
 - ✅ 安装 Capacitor 依赖（core + cli + haptics + camera + preferences，v1.6 代码层完成）
 - ✅ 新增 `capacitor.config.json`（v1.6 完成，appId/webDir/androidScheme 配置）
-- ⬜ `npx cap add android` + `npx cap sync`（用户手动执行，需 JDK 17+）
+- ✅ `scripts/bootstrap-android-v539.ps1` 可在 clean checkout 生成 Android 工程、写入 main/debug 安全模板并执行 `cap sync`（需 JDK 21+）
 - ⬜ Android Studio 构建 APK（用户手动执行）
 - ⬜ 真机验证：启动 App → 配置后端地址 → 登录 → 编辑时间线 → 导出
 - ⬜ 验证 SW 离线缓存生效（飞行模式下加载界面）
 - ⬜ 验证 OfflineBanner 只读守卫生效
 
-**代码层状态**：v1.6 已完成（capacitor.config.json + network_security_config.xml 模板 + BUILD.md 构建文档）
-**工程层状态**：需用户升级 JDK 17+ 后按 `docs/l-11-android/BUILD.md` 手动执行
+**代码层状态**：v1.6 已完成（capacitor.config.json + main/debug 安全模板 + bootstrap 脚本 + BUILD.md 构建文档）
+**工程层状态**：bootstrap 与 5554 debug 受控构建已通过；release 真实 Tailscale CA、APK 签名与实体设备仍需用户执行
 
 ### 阶段 2：原生增强
 
@@ -495,7 +515,7 @@ StatusBar.setStyle({ style: Style.Dark });
 
 ## 10. 不实现项说明
 
-- **代码层已完成（v1.5-v1.7）**：CORS/SameSite、apiBase 跨域、Capacitor MVP（native.ts/haptics/camera/preferences）、状态栏沉浸式均已落地；依赖已写入 `package.json`/`package-lock.json`。**工程层待用户执行**：`npx cap add android`、APK 构建、真机验证（详见 `docs/l-11-android/BUILD.md`）。
+- **代码层已完成（v1.5-v1.7，V49 边界收口）**：CORS/SameSite、apiBase 跨域、Capacitor MVP（native.ts/haptics/camera/preferences）、状态栏沉浸式和相册错误边界均已落地；依赖已写入 `package.json`/`package-lock.json`。**工程层**：`bootstrap-android-v539.ps1` 可生成/同步安全工程，release 真实 CA、APK 签名和真机验证仍需用户执行（详见 `docs/l-11-android/BUILD.md`）。
 - **iOS 支持为可选项**：需 Mac + Xcode 环境，首版仅 Android。
 - **不重写前端**：原生壳复用现有 React 前端，不引入 React Native 或其他原生 UI 框架。
 - **后端改动最小**：v1.5 已新增 CORS 中间件与 cookie SameSite 可配置以支持跨域鉴权（见 §3.2、§3.5），其余 Go (Gin) + SQLite + FFmpeg 业务逻辑零改动。

@@ -18,12 +18,14 @@
 ### 前端渲染（8 项）
 
 **P1**:
+
 - **FE-1** EditorPage `currentIdx` 未 useMemo，播放时每帧 O(N) findIndex → 提升到 useMemo
 - **FE-2** EditorPage `refresh()` 三个 API 串行 await → Promise.all 并行（省 200-600ms/次）
 - **FE-4** Timeline `handlePointerMove` 每帧 `getBoundingClientRect` 强制回流 → `canvasRectRef` 缓存
 - **FE-7** Timeline `handlePointerDown` 3 处重复 `getBoundingClientRect` → 合并为 1 处 + 缓存到 ref
 
 **P2**:
+
 - **FE-3** PreviewPlayer `handleStep` 依赖 `currentSec`，播放时每帧重建 → 改读 `secRef.current`
 - **FE-4b** ExportPage 进度条用 `width` 动画触发 layout → `transform: scaleX()` GPU 合成
 - **FE-5** Timeline `centerClip` 未 useMemo → 提升（注：滚动场景 centerSec 每帧变，memo 非热点优化）
@@ -32,9 +34,11 @@
 ### 后端性能（7 项）
 
 **P1**:
+
 - **BE-6** `missingHandler` 串行 `os.Stat` 遍历所有 source → `errgroup.SetLimit(8)` 并行（100 source 从 ~1s 降到 ~125ms）
 
 **P2**:
+
 - **BE-1** `downsampleWaveform` `var out []float32` 未预分配 → `make([]float32, 0, ceil(n/g))`
 - **BE-2** `ExportArgsV2` `var fc strings.Builder` 未 Grow → `fc.Grow(len(clips) * 512)`
 - **BE-3** sendcmd 文件 `os.WriteFile([]byte(sb.String()))` 12MB 额外拷贝 → `os.OpenFile` + `io.WriteString`
@@ -52,6 +56,7 @@
 ## 已知债务（未修复，记录跟踪）
 
 ### 后端（10 项）
+
 1. **P1** `editWithHistory`/`appendClip` WithLock 内 4 步 DB IO，锁持有过长 → 需乐观锁重构
 2. **P1** `DeleteProject` 事务内 10 个 DELETE → 需 FK CASCADE schema 迁移
 3. **P2** `ReplaceClipsTx` 循环内逐条 DELETE keyframes+clips → 需批量 DELETE
@@ -64,6 +69,7 @@
 10. **P2** `restoreProjectTx` 子查询 DELETE 重复扫描 clips → 需合并
 
 ### 前端（6 项）
+
 1. **P1** EditorPage transform 变化每帧 `setClips(prev => prev.map(...))` → 需延迟同步
 2. **P1** SourceLibrary/SourceBrowser 大列表无虚拟滚动 → 需 react-window
 3. **P2** Timeline `imgCache`/`waveformCache` 无 LRU 上限 → 需容量限制
@@ -72,6 +78,7 @@
 6. **P2** Timeline `ResizeObserver` `setW` 未防抖 → 需移入 200ms 防抖
 
 ### 媒体管线（8 项）
+
 1. **P1** 导出无 `-ss` 快速 seek，长片段从第 0 帧解码 → 需 `-ss` before `-i` + `-copyts`
 2. **P1** 导出/代理无 `-preset`/`-threads` → 需编码器最优配置
 3. **P1** `processImport` 串行 proxy720→proxy480→strips→waveform → 需并行化

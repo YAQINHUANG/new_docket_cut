@@ -132,6 +132,7 @@ v5.23 是 v5.22 5 维度审核登记的 8 项 P2 defer 的收尾版本，改动�
   无自动化检测，SEC-22-1 修复会静默回退。`AGENTS.md` 文档约束力弱于 CI。
 - **复现依据**：`Glob .github/workflows/*.yml` 无结果；`Glob Makefile` 无结果；`Grep "go tool nm" internal/` 无结果。
 - **修复建议**：新增 `scripts/verify_no_test_helpers_in_prod.sh`：
+
   ```bash
   #!/usr/bin/env bash
   set -euo pipefail
@@ -142,6 +143,7 @@ v5.23 是 v5.22 5 维度审核登记的 8 项 P2 defer 的收尾版本，改动�
   fi
   echo "OK: no test helpers in production binary"
   ```
+
   并在 `AGENTS.md` 测试命令节追加该脚本调用。
 - **验证方法**：执行脚本应 exit 0；删除 `//go:build test` 行后应 exit 1。
 
@@ -151,18 +153,24 @@ v5.23 是 v5.22 5 维度审核登记的 8 项 P2 defer 的收尾版本，改动�
 
 - **代码位置**：`internal/api/ai_plan_async_test.go:412`
 - **事实**：测试 `TestPanicPathLastErrorTruncationBoundary500` 注释行 412 写：
+
   ```go
   // 总长度应恰 = 500（prefix 15 + msg 485）
   ```
+
   但同测试 line 348 注释明确写：
+
   ```go
   // 注意："internal panic: " 是 16 字符（i-n-t-e-r-n-a-l-空格-p-a-n-i-c-:-空格），非 15 字符。
   ```
+
   且 line 351-352：
+
   ```go
   // 构造 panicMsg 使含前缀 "internal panic: "（16 字符）后恰 = 500 字符
   // 即 panic 原始 message = 500 - 16 = 484 字符
   ```
+
   代码 `boundaryMsg := strings.Repeat("B", 484)` ✅ 正确。
   
   正确注释应为「prefix 16 + msg 484 = 500」，line 412 写成「prefix 15 + msg 485」与代码和上方注释自相矛盾。
@@ -172,9 +180,11 @@ v5.23 是 v5.22 5 维度审核登记的 8 项 P2 defer 的收尾版本，改动�
   - 同测试文件内三处注释对 prefix 长度自相矛盾（348 说 16，412 说 15），代码 review 时易困惑
 - **复现依据**：手工数 `"internal panic: "` = i(1) n(2) t(3) e(4) r(5) n(6) a(7) l(8) (9) p(10) a(11) n(12) i(13) c(14) :(15) (16) = 16 字符。
 - **修复建议**：将 line 412 注释改为：
+
   ```go
   // 总长度应恰 = 500（prefix 16 + msg 484）
   ```
+
 - **验证方法**：人工 review；确认 line 348 / 412 / 351 三处注释一致。
 
 ---
@@ -183,13 +193,16 @@ v5.23 是 v5.22 5 维度审核登记的 8 项 P2 defer 的收尾版本，改动�
 
 - **代码位置**：`internal/api/ai_plan_async_test.go:332-339`
 - **事实**：既有测试 `TestPanicPathLastErrorTruncation`（v5.21 引入）注释：
+
   ```go
   // SEC-21-1 核心断言：last_error 应截断至 500 字符 + "...(truncated)" = 514 字符
   // 前缀 "internal panic: " (15 字符) + 截断后的 message
   ...
   // 总长度限制：prefix(15) + 截断 message(500) + 后缀(14) = 529 字符
   ```
+
   断言：
+
   ```go
   if len(plan.LastError) > 529 {
       t.Fatalf("last_error too long after truncation: got %d, want <= 529", len(plan.LastError))
@@ -197,11 +210,13 @@ v5.23 是 v5.22 5 维度审核登记的 8 项 P2 defer 的收尾版本，改动�
   ```
   
   实际截断逻辑（`api.go:5985-5986`）：
+
   ```go
   if len(panicMsg) > 500 {
       panicMsg = panicMsg[:500] + "...(truncated)"  // 总长 = 500 + 14 = 514
   }
   ```
+
   截断是对**整个 panicMsg**（含 prefix）切片到 500 字符，再加 14 字符后缀，总长 514。注释「prefix(15) + 截断 message(500) + 后缀(14) = 529」数学错误：
   - prefix 实际 16 字符（非 15）
   - 截断的是 panicMsg 整体（非 message 部分）
@@ -236,6 +251,7 @@ v5.23 是 v5.22 5 维度审核登记的 8 项 P2 defer 的收尾版本，改动�
 - **影响**：若 helper 切片逻辑有 off-by-one（如 `end > count` 误为 `end >= count`，或 `placeholders[:len-1]` 误删首字符），仅在特定 count 下暴露。当前间接覆盖仅 10000 / 10010 两个值，无法捕获 count=1 或 count=1001 的边界 bug。
 - **复现依据**：`Grep "TestSeedFailedAIPlansForTest" internal/` 无结果。
 - **修复建议**：新增 `TestSeedFailedAIPlansForTestBoundaries`：
+
   ```go
   func TestSeedFailedAIPlansForTestBoundaries(t *testing.T) {
       cases := []int{0, 1, 999, 1000, 1001, 9999, 10000}
@@ -252,6 +268,7 @@ v5.23 是 v5.22 5 维度审核登记的 8 项 P2 defer 的收尾版本，改动�
       }
   }
   ```
+
 - **验证方法**：`go test -tags test -run TestSeedFailedAIPlansForTestBoundaries -v`；故意把 `if end > count` 改为 `if end >= count` 后，count=1000 用例应失败。
 
 ---
@@ -260,30 +277,36 @@ v5.23 是 v5.22 5 维度审核登记的 8 项 P2 defer 的收尾版本，改动�
 
 - **代码位置**：`internal/api/ai_plan_cleanup_test.go:304-308`
 - **事实**：测试 `TestCleanupOldAIPlansExact10000Boundary` 核心断言 3：
+
   ```go
   logStr := logBuf.String()
   if strings.Contains(logStr, "remaining records will be cleaned next run") {
       t.Fatalf("P2-NEW-1: log should NOT contain 'remaining records will be cleaned next run'...")
   }
   ```
+
   仅断言「不含特定 WARN 子串」。但手工 trace `store.go:2182-2196`：
   - `iterationsUsed == maxIterations`（100 == 100）✅ 进入 if 块
   - `qerr == nil && remaining > 0`：remaining=0，false
   - `qerr != nil`：qerr=nil，false
   - 两分支均不进，**logBuf 应为空字符串**
 - **影响**：当前断言无法区分「正确不打 WARN」与「打了其他误导性日志」。若代码改为：
+
   ```go
   // 错误修改：打 INFO 而非不打
   log.Printf("CleanupOldAIPlans: maxIterations reached, deleted=%d, no remaining", totalDeleted)
   ```
+
   测试仍通过，但行为偏离 P2-NEW-1 修复意图（「remaining==0 时不打任何日志」）。
 - **复现依据**：当前实现下 logBuf 必为空（两分支都不进）；测试仅检查子串缺失。
 - **修复建议**：加强断言：
+
   ```go
   if logStr != "" {
       t.Fatalf("P2-NEW-1: expected empty log when remaining=0, got: %q", logStr)
   }
   ```
+
   若担心未来加 INFO 日志（如「completed in 100 batches」），可放宽为 `!strings.Contains(logStr, "maxIterations")`，但仍应比当前「不含 remaining 子串」更强。
 - **验证方法**：当前测试通过；在 `store.go:2193` 注释处加一行 `log.Printf("maxIterations reached, no remaining")` 后，加强断言应失败，当前断言仍通过（暴露弱点）。
 
@@ -314,43 +337,53 @@ v5.23 是 v5.22 5 维度审核登记的 8 项 P2 defer 的收尾版本，改动�
 
 - **代码位置**：`internal/api/ai_plan_async_test.go:404-415`
 - **事实**：测试 `TestPanicPathLastErrorTruncationBoundary500` 断言：
+
   ```go
   expectedPrefix := "internal panic: "
   if !strings.HasPrefix(plan.LastError, expectedPrefix) { ... }
   if strings.HasSuffix(plan.LastError, "...(truncated)") { ... }
   if len(plan.LastError) != 500 { ... }
   ```
+
   仅验证 prefix + 长度 + 不含截断后缀，未验证中间 484 字符是否全为 'B'。
 - **影响**：若 `api.go:5984` 拼接逻辑被误改，如：
+
   ```go
   // 错误修改：少一个空格
   panicMsg := fmt.Sprintf("internal panic:%v", r)  // prefix 变 15 字符
   ```
+
   则 panicMsg = 15 + 484 = 499 字符，不截断，stored = 499。断言 `len != 500` 会失败——此场景能捕获。
   
   但若改为：
+
   ```go
   // 错误修改：加换行
   panicMsg := fmt.Sprintf("internal panic: \n%v", r)  // prefix 变 17 字符
   ```
+
   panicMsg = 17 + 484 = 501 > 500，触发截断，stored = 500 + 14 = 514。断言 `len != 500` 失败——此场景也能捕获。
   
   但若改为：
+
   ```go
   // 错误修改：拼接到末尾
   panicMsg := fmt.Sprintf("internal panic: %v ", r)  // 末尾多空格
   ```
+
   panicMsg = 16 + 484 + 1 = 501，截断到 500，stored = 514。断言失败——能捕获。
   
   但若 `boundaryMsg` 本身被误改（如 `strings.Repeat("B", 483)` + 一个 'C'），panicMsg = 16 + 484 = 500，不截断，stored = "internal panic: " + 483'B' + 'C' = 500。断言全通过——**无法捕获 message 内容篡改**。
 - **复现依据**：当前断言不验证 `plan.LastError == "internal panic: " + strings.Repeat("B", 484)`。
 - **修复建议**：加全等断言：
+
   ```go
   expected := "internal panic: " + strings.Repeat("B", 484)
   if plan.LastError != expected {
       t.Fatalf("last_error at boundary=500: want exact match (prefix + 484 'B'), got length=%d, content=%q", len(plan.LastError), plan.LastError)
   }
   ```
+
 - **验证方法**：当前测试通过；把 `boundaryMsg` 改为 `strings.Repeat("B", 483) + "C"` 后，加强断言失败，当前断言仍通过（暴露弱点）。
 
 ---
@@ -377,12 +410,14 @@ v5.23 是 v5.22 5 维度审核登记的 8 项 P2 defer 的收尾版本，改动�
 - **修复建议**：
   - **方案 A（注释）**：在测试 line 808 加注释「依赖 EditorPage.tsx poll 间隔 = 2s；若改间隔需同步本测试推进量」
   - **方案 B（解耦）**：将 `setTimeout(r, 2000)` 间隔提取为模块常量 `AI_PLAN_POLL_INTERVAL_MS = 2000` 并 export，测试引用常量计算推进量：
+
     ```ts
     const pollInterval = 2000;
     const deadline = 120000;
     // 推进到 deadline - pollInterval/2（确保在 sleep 中）
     await act(async () => { await vi.advanceTimersByTimeAsync(deadline - pollInterval); });
     ```
+
   - 方案 B 更彻底，但改动跨文件，超出 v5.23 范围；建议 v5.24+ 采纳。
 - **验证方法**：人工 review；临时把 `setTimeout(r, 2000)` 改为 `setTimeout(r, 3000)` 跑测试，正向断言应失败（验证耦合存在）。
 
@@ -485,6 +520,7 @@ v5.23 是 v5.22 5 维度审核登记的 8 项 P2 defer 的收尾版本，改动�
 v5.23 测试覆盖维度审核通过，**0 P0 + 0 P1 + 10 P2**，不阻塞发布。
 
 **亮点**：
+
 - P2-TC-22-1 / P2-TC-22-2 反向断言设计优秀，填补了 v5.21 TC-3 / TC-5 的反向覆盖缺口
 - P2-NEW-1 boundary 测试（恰好 10000 条）精准覆盖 off-by-one 边界
 - PERF-TEST-1 multi-row INSERT 将测试预置从 1-3s 降到 < 200ms，且未削弱既有断言
@@ -492,6 +528,7 @@ v5.23 测试覆盖维度审核通过，**0 P0 + 0 P1 + 10 P2**，不阻塞发布
 - 回归测试网完整，新增测试未破坏既有覆盖
 
 **主要缺口**：
+
 - 3 个修复点的错误路径分支无覆盖（P2-NEW-1 qerr / P2-NEW-2 uerr / SEC-22-1 build tag）
 - 2 处注释字符数计算错误（prefix 15 vs 16）
 - 2 处断言强度不足（log 子串检查 / message 内容未全等）

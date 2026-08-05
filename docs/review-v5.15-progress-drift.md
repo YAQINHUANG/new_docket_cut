@@ -4,7 +4,8 @@
 
 **日期:** 2026-07-20  
 **范围:** 只读对照（不改业务代码、不跑全量测试）  
-**对照源:**
+对照源:
+
 - 进度：`AGENTS.md` V102 / `CHANGELOG.md` `[v5.15.1]` / `docs/superpowers/plans/README.md` V42
 - 需求：`docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md`（V10）
 - UI 原型/规格：`.trae/specs/v1.1-ui-revamp-source-enhance/spec.md`（4 Tab）+ `docs/superpowers/plans/2026-07-20-v5.14-p07-export-cancel-recovery-research.md` §2 R2（导出取消 ASCII 原型）

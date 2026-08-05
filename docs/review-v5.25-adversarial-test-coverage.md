@@ -50,11 +50,11 @@
 
 ### 3.1 P0 问题（阻塞 tag）
 
-**无。**
+无。
 
 ### 3.2 P1 问题（tag 前必修，配套回归测试）
 
-**无。**
+无。
 
 ### 3.3 P2 问题（快速修复或 defer v5.26）
 
@@ -166,6 +166,7 @@ v5.25 `TestPanicPathLastErrorTruncationBranch` 测试的是 `plan.LastError`（D
    - 设计合理，新 flaky 风险可接受
 
 **断言强度**：强。
+
 - 断言 1：超时文案出现（场景正确触发）✅
 - 断言 2：`realElapsed < 5000`（fake timers 确定性）✅
 
@@ -225,6 +226,7 @@ P2-TC-COV-14 在 structured-analysis 中仅为「占位登记」，实际跨版�
    - 不仅验证「无 panic」，还验证「正确清理数量」+「正确日志路径」
 
 **额外亮点**：
+
 - 99 批用例的 `wantLogContains="completed in 99 batches"` 验证了 `else if totalDeleted > 0` 分支（行 320-324 反向断言已验证该分支不打日志，本测试正向验证该分支打日志）
 - 100 批用例与既有 `TestCleanupOldAIPlansExact10000Boundary` 覆盖相同场景，但本测试将其整合为表驱动，便于回归
 
@@ -333,6 +335,7 @@ P2-TC-COV-14 在 structured-analysis 中仅为「占位登记」，实际跨版�
    - 当前可作为本地 pre-commit hook 或手动运行
 
 **额外验证**：
+
 - `set -euo pipefail`（行 19）启用严格模式 ✅
 - `cd "$REPO_ROOT"`（行 23）确保从仓库根运行 ✅
 - `VERIFY_SCRIPT="scripts/verify_no_test_helpers_in_prod.sh"` 路径正确 ✅
@@ -354,12 +357,14 @@ P2-TC-COV-14 在 structured-analysis 中仅为「占位登记」，实际跨版�
 | P2-TC-COV-13 flaky 风险测试 | `EditorPage.test.tsx:832-868` | 前端集成 | 强（realElapsed < 5000 + 超时文案出现） | 🟢 |
 
 **数量统计**：
+
 - 后端新增测试：5 个（`TestTruncateForLogHelper` + `TestPanicPathLastErrorTruncationBranch` + `TestMarshalFailureLastErrorTruncation` + `TestCleanupOldAIPlansMaxIterationsBoundary` + `TestShutdownCtxCheckAllFourPaths`）✅ ≥ 5
 - 前端新增测试：1 个（P2-TC-COV-13）❌ < 2（P2-V25-TC-5）
 
 **是否有测试只验证「无 panic」而无功能断言**：✅ 无。所有测试均有功能断言（status / prefix / length / count / log contains / realElapsed 等），无「无 panic」弱断言测试。
 
 **断言强度分布**：
+
 - 强断言：4/7（57%）
 - 中断言：3/7（43%）
 - 弱断言（仅「无 panic」）：0/7（0%）
@@ -374,31 +379,33 @@ P2-TC-COV-14 在 structured-analysis 中仅为「占位登记」，实际跨版�
 
 1. **v5.20-v5.25 累积的测试覆盖是否有新缺口**：⚠️ 有。
 
-   **P2-V25-TC-6：v5.24 P2-TC-COV-15（Windows 原生兼容性）静默丢弃**
-   - v5.24 P2-TC-COV-15 登记「`verify_no_test_helpers_in_prod.sh` 用 `#!/usr/bin/env bash`，Windows 原生 cmd/PowerShell 无法运行」
-   - v5.25 重新编号后，P2-TC-COV-15 变为「maxIterations=100 边界值测试」，原 Windows 兼容性项消失
-   - v5.25 P2-SHELL-1（安全维度）修复了 shell 兼容性（`mktemp -d` + trap INT/TERM/HUP），但 **Windows 原生 cmd/PowerShell 兼容性未追踪**
-   - 当前 `scripts/verify_no_test_helpers_selftest.sh` 同样用 `#!/usr/bin/env bash`，Windows 原生用户仍无法运行
-   - 建议：AGENTS.md 加注「Windows 用户需在 Git Bash / WSL 中运行」或新增 PowerShell 版本
+P2-V25-TC-6：v5.24 P2-TC-COV-15（Windows 原生兼容性）静默丢弃
 
-   **P2-V25-TC-7：v5.24 P2-TC-COV-18（测试重叠）在 v5.25 加剧**
-   - v5.24 P2-TC-COV-18 登记「`TestMarshalFailureWritesFailedStatus` 与既有 `TestGenerateAIPlanMarshalFailure` 覆盖路径重叠」
-   - v5.25 新增 `TestMarshalFailureLastErrorTruncation`，使 marshal 失败路径有 **3 个测试**覆盖：
+- v5.24 P2-TC-COV-15 登记「`verify_no_test_helpers_in_prod.sh` 用 `#!/usr/bin/env bash`，Windows 原生 cmd/PowerShell 无法运行」
+- v5.25 重新编号后，P2-TC-COV-15 变为「maxIterations=100 边界值测试」，原 Windows 兼容性项消失
+- v5.25 P2-SHELL-1（安全维度）修复了 shell 兼容性（`mktemp -d` + trap INT/TERM/HUP），但 **Windows 原生 cmd/PowerShell 兼容性未追踪**
+- 当前 `scripts/verify_no_test_helpers_selftest.sh` 同样用 `#!/usr/bin/env bash`，Windows 原生用户仍无法运行
+- 建议：AGENTS.md 加注「Windows 用户需在 Git Bash / WSL 中运行」或新增 PowerShell 版本
+
+P2-V25-TC-7：v5.24 P2-TC-COV-18（测试重叠）在 v5.25 加剧
+
+- v5.24 P2-TC-COV-18 登记「`TestMarshalFailureWritesFailedStatus` 与既有 `TestGenerateAIPlanMarshalFailure` 覆盖路径重叠」
+- v5.25 新增 `TestMarshalFailureLastErrorTruncation`，使 marshal 失败路径有 **3 个测试**覆盖：
      1. `TestGenerateAIPlanMarshalFailure`（v5.21 TC-9，`ai_plan_async_test.go:607-672`）：mock NaN，断言 status='failed' + 'marshal' 子串 + plan_json=''
      2. `TestMarshalFailureWritesFailedStatus`（v5.24 P2-CORR-2，`ai_plan_shutdown_test.go:308-388`）：mock NaN，断言 status='failed' + 'marshal plan output: ' 前缀 + 'NaN'
      3. `TestMarshalFailureLastErrorTruncation`（v5.25 P2-TC-COV-12，`ai_plan_async_test.go:919-989`）：mock NaN，断言 status='failed' + 'marshal plan output: ' 前缀 + 'NaN' + ≤ 514
-   - 3 个测试 mock 构造完全相同（`math.NaN()`），覆盖代码路径完全相同（`api.go:6042-6058`），仅断言强度递增
-   - 测试 3 是测试 2 的超集（断言更严格），测试 2 可合并到测试 3
-   - 建议：合并 `TestMarshalFailureWritesFailedStatus` 到 `TestMarshalFailureLastErrorTruncation`，或区分场景（如测试 2 验证 shutdownCtx 未取消，测试 3 验证截断）
+- 3 个测试 mock 构造完全相同（`math.NaN()`），覆盖代码路径完全相同（`api.go:6042-6058`），仅断言强度递增
+- 测试 3 是测试 2 的超集（断言更严格），测试 2 可合并到测试 3
+- 建议：合并 `TestMarshalFailureWritesFailedStatus` 到 `TestMarshalFailureLastErrorTruncation`，或区分场景（如测试 2 验证 shutdownCtx 未取消，测试 3 验证截断）
 
-2. **本轮新增的源码读取测试（os.ReadFile）是否会因 api.go 重构而误报**：⚠️ 中等风险。
+1. **本轮新增的源码读取测试（os.ReadFile）是否会因 api.go 重构而误报**：⚠️ 中等风险。
    - `TestShutdownCtxCheckAllFourPaths` 用 `os.ReadFile("api.go")` + `strings.Index` 定位函数体
    - 若 api.go 重命名 `runAIPlanGeneration` → `runAIPlanGen`，测试 `t.Fatal("runAIPlanGeneration function not found")` 失败——这是合理的回归提示
    - 若函数拆分为子函数，计数可能 < 4——这是合理回归提示
    - 若新增第 5 路径（含检查），计数 == 5 != 4，假阳性失败（P2-V25-TC-4）
    - 整体风险：中等，可通过 `>= 4` + 注释缓解
 
-3. **测试套件整体运行时间是否在可接受范围**：✅ 可接受。
+2. **测试套件整体运行时间是否在可接受范围**：✅ 可接受。
    - v5.24 报告：`go test -tags test ./... -short` 13 包 42.4s（api 包）；`vitest run` 781/781 108.11s（singleFork 串行）
    - v5.25 新增 5 个后端测试 + 1 个前端测试 + 扩展 2 个边界用例
    - 后端新增：`TestTruncateForLogHelper`（< 1ms）+ `TestPanicPathLastErrorTruncationBranch`（~5s 轮询）+ `TestMarshalFailureLastErrorTruncation`（~5s 轮询）+ `TestCleanupOldAIPlansMaxIterationsBoundary`（3 子用例 × ~200ms = 600ms）+ `TestShutdownCtxCheckAllFourPaths`（< 10ms os.ReadFile）
@@ -449,6 +456,7 @@ P2-TC-COV-14 在 structured-analysis 中仅为「占位登记」，实际跨版�
 v5.25 测试覆盖维度审核通过，**0 P0 + 0 P1 + 8 P2**，不阻塞 tag。
 
 **亮点**：
+
 - `TestTruncateForLogHelper` 单元测试覆盖 helper 边界完整（0/500/501/4000 + 空 + maxLen=0），全等断言强 ✅
 - `TestCleanupOldAIPlansMaxIterationsBoundary` 表驱动 3 边界用例（99/100/101 批），断言强度高（deleted + remaining + log）✅
 - `TestSeedFailedAIPlansForTestBoundary` 补全 999/10000 边界，与 maxIterations=100 × LIMIT 100 对齐 ✅
@@ -458,6 +466,7 @@ v5.25 测试覆盖维度审核通过，**0 P0 + 0 P1 + 8 P2**，不阻塞 tag。
 - 新增测试均有功能断言，无「无 panic」弱断言 ✅
 
 **主要缺口**：
+
 - v5.24 P2-TC-COV-11（log 截断分支）实际未闭环——v5.25 测试 DB 路径而非 log 路径（P2-V25-TC-1）
 - `TestMarshalFailureLastErrorTruncation` 未真实触发截断——NaN merr 太短（P2-V25-TC-2）
 - P2-TC-COV-14 跨版本闭环验证未实际执行——structured-analysis 仅占位登记（P2-V25-TC-3）

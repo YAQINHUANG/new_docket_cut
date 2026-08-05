@@ -89,6 +89,7 @@
 ### §3.2 状态机逻辑手动跟踪验证
 
 核对 `countShutdownCtxAndUpdateCalls` 行 511-516 的逻辑：
+
 ```go
 if strings.Contains(trimmedLine, "/*") {
     if !strings.Contains(trimmedLine, "*/") {
@@ -105,6 +106,7 @@ if strings.Contains(trimmedLine, "/*") {
 ### §3.3 覆盖充分性结论
 
 场景 6-8 覆盖了 3 种典型的「代码+行内块注释」组合模式：
+
 1. 代码在前、注释在后（场景 6）
 2. 注释在前、代码在后（场景 7）
 3. 注释夹代码（场景 8）
@@ -123,6 +125,7 @@ if strings.Contains(trimmedLine, "/*") {
 | no target literals | `x := 1\ny := 2\nz := x + y` | (0, 0) | 3 行代码均不含目标字面量 → codeCount/updateCount 均为 0 | ✅ |
 
 **结论**：4 个边界测试覆盖了 helper 的 4 种基本边界：
+
 1. 空输入（empty string）
 2. 全注释无代码（pure comments）
 3. 异常输入——未闭合块注释（unclosed block comment）
@@ -137,6 +140,7 @@ if strings.Contains(trimmedLine, "/*") {
 ### §5.1 动态生成逻辑验证
 
 `pwa.test.ts:107-115` 的测试逻辑：
+
 ```typescript
 const currentVersion = 28;
 const keepRecent = 5;
@@ -145,6 +149,7 @@ const allowedPrefixes = Array.from({ length: keepRecent }, (_, i) => `v5.${curre
 ```
 
 **配套验证**：
+
 1. **长度断言**：`expect(allowedPrefixes.length).toBe(keepRecent)` —— 验证动态生成不无限膨胀 ✅
 2. **匹配断言**：`expect(matched).toBe(true)` —— 验证 CACHE_NAME 匹配 5 个前缀之一 ✅
 3. **排除断言**：3 个 `not.toMatch` 排除 v5.6/v2.9/v5.5 漂移 ✅
@@ -161,7 +166,7 @@ const allowedPrefixes = Array.from({ length: keepRecent }, (_, i) => `v5.${curre
 
 ### §6.1 P0/P1
 
-**无 P0 / 无 P1 级问题。**
+无 P0 / 无 P1 级问题。
 
 ### §6.2 P2 级问题
 
@@ -211,6 +216,7 @@ v5.28 的 3 项 defer P2 全部正确收尾，零遗留。
 v5.29 测试覆盖维度审核结果：**0 P0 / 0 P1 / 2 P2（可接受现状，defer 至 v5.30+）**。
 
 v5.28 的 3 项 defer P2 全部正确收尾：
+
 - P2-V28-TC-1：场景 6-8 覆盖 3 种「代码+行内块注释」组合，断言强度充分（精确 `== 0`），状态机行为手动跟踪验证正确
 - P2-V28-TC-2：4 个边界子测试覆盖 helper 的 4 种基本边界（空输入/全注释/未闭合/无目标），期望值与状态机行为一致
 - P2-V28-TC-3：allowedPrefixes 改为动态生成 + 长度断言 + 匹配断言 + 排除断言，三重验证覆盖充分
@@ -218,7 +224,8 @@ v5.28 的 3 项 defer P2 全部正确收尾：
 DOC-2 注释归因澄清准确（api.go:6053 核对一致）。§2.4 测试覆盖维度 6 项全部通过。
 
 2 项新 P2 均为可接受现状：
+
 - P2-V29-TC-1：边缘组合（`code // comment /* ... */`）与场景 6-8 同级已知限制，`runAIPlanGeneration` 无此模式
 - P2-V29-TC-2：`currentVersion` 硬编码为既有设计延续，测试 FAIL 会提醒更新，不会静默漂移
 
-**可 tag v5.29。**
+可 tag v5.29。

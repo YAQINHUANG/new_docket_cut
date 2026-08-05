@@ -44,7 +44,8 @@ export function formatError(
 }
 ```
 
-**核心设计原则：**
+核心设计原则：
+
 - 输出格式：`[错误类型]：[简短描述 + 恢复建议]`（全角冒号分隔）
 - DEV 守卫：`import.meta.env.DEV && rawError != null` 时 console.error 记录原始错误，生产模式完全不暴露
 - 向后兼容：返回 string，不改变 `setLastError`/`setErr`/`setErrorMessage` 等回调签名（仍接受 string）
@@ -52,6 +53,7 @@ export function formatError(
 ### 2.2 测试（7 项）
 
 `web/src/utils/formatError.test.ts`：
+
 - 格式正确（全角冒号分隔）
 - DEV 模式记录 console.error
 - 非 DEV 模式不记录
@@ -66,12 +68,13 @@ export function formatError(
 ## 3. 阶段 2 — ErrorBoundary.test.tsx 新建（P2-V30-TC-1）
 
 新建 `web/src/ErrorBoundary.test.tsx`（4 项测试）：
+
 - 子组件抛错时渲染回退 UI
 - 回退 UI 文案「出错了」「刷新页面」断言
 - 正常子组件透传渲染
 - resetProps 重置错误状态
 
-**闭合 P2-V30-TC-1 ErrorBoundary 缺直接断言部分。**
+闭合 P2-V30-TC-1 ErrorBoundary 缺直接断言部分。
 
 ---
 
@@ -90,16 +93,19 @@ export function formatError(
 
 ### 4.2 关键设计点
 
-**A AI 计划失败文案重构**
+A AI 计划失败文案重构
+
 - `last_error`（后端返回的 LLM 错误详情）作为 `rawError` 传入 `formatError`
 - 用户看到统一建议文案「AI 计划生成失败：操作未能完成。建议：稍后重试，或刷新页面后再次尝试。」
 - 技术详情仅 DEV 模式 console 记录，生产完全不暴露
 
-**B 属性粘贴文案区分**
+B 属性粘贴文案区分
+
 - `handlePasteAttrs` 由「粘贴失败」改为「属性粘贴失败」
 - 区分 `handlePaste`（片段粘贴失败），便于用户定位操作类型
 
-**C 错误处理不扩张原则**
+C 错误处理不扩张原则
+
 - 仅修改既有 catch 块文本，不新增 try/catch
 - 不改变错误处理逻辑（如乐观回滚、状态重置等）
 - 不改变回调签名（向后兼容）
@@ -123,17 +129,19 @@ export function formatError(
 ## 5. 阶段 4 — SourcePreviewModal fallback 断言（P2-V30-TC-1 收尾）
 
 `web/src/SourcePreviewModal.test.tsx` 新增 3 项 fallback 断言：
+
 - path 为 undefined → 文件名回退显示「未知文件」
 - path 为空字符串 → 文件名回退显示「未知文件」
 - path 为无斜杠纯文件名 → 直接显示该文件名
 
-**闭合 P2-V30-TC-1 SourcePreviewModal 回退文案部分。**
+闭合 P2-V30-TC-1 SourcePreviewModal 回退文案部分。
 
 ---
 
 ## 6. 阶段 5 — 测试描述中文化（P2-V30-TC-2）
 
 `web/src/ParamPanel.test.tsx` 35 项 `it()` 描述中文化：
+
 - Fit mode（包含/覆盖/自定义/模糊）
 - 音量/静音
 - 倒放
@@ -142,7 +150,7 @@ export function formatError(
 - 调速
 - 复制属性
 
-**闭合 P2-V30-TC-2 测试描述未与断言同步中文化。**
+闭合 P2-V30-TC-2 测试描述未与断言同步中文化。
 
 ---
 
@@ -160,13 +168,14 @@ export function formatError(
 ### 7.2 5 维度对抗审核
 
 5 份分维度报告齐全：
+
 - `docs/review-v5.31-adversarial-security.md`
 - `docs/review-v5.31-adversarial-correctness.md`
 - `docs/review-v5.31-adversarial-performance.md`
 - `docs/review-v5.31-adversarial-test-coverage.md`
 - `docs/review-v5.31-adversarial-docs-ui-drift.md`
 
-**汇总去重后：0 P0 / 0 P1 / 1 P2 defer**
+汇总去重后：0 P0 / 0 P1 / 1 P2 defer
 
 | 维度 | P0 | P1 | P2 | 说明 |
 |------|----|----|----|----|
@@ -193,7 +202,8 @@ export function formatError(
 | 9 | v5.31 错误文案在 JS bundle 中验证 | 4/6 模式 FOUND（属性粘贴失败 等 v5.31 新增字符串已验证） |
 | 10 | 容器健康检查 docker ps | Up, Healthy |
 
-**说明：**
+说明：
+
 - 镜像通过 `docker compose build --no-cache` 完整重建（web npm ci + go build + apt ffmpeg）
 - Windows 无 /dev/dri，使用 docker-compose.local.yml override 移除设备映射，ffmpeg 走软件编码
 - admin/admin 登录恢复（v5.29/v5.30 BLOCKED 已在 v5.30.1 修复，v5.31 沿用 PASS）

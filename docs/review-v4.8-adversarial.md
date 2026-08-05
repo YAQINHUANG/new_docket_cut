@@ -32,7 +32,7 @@ activate 策略未改。
 
 ## 运行时证据
 
-```
+```text
 {"sessionId":"804b7d","runId":"v4.8","hypothesisId":"H1","message":"strip outside DataDir","data":{"status":403}}
 ```
 

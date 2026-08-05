@@ -22,6 +22,7 @@
 ### 2.2 实现验证
 
 **app.css 结构**:
+
 ```css
 :root,
 [data-theme="dark"] {
@@ -39,7 +40,8 @@
 **关键设计**: `:root` 与 `[data-theme="dark"]` 共享同一变量定义块，`[data-theme="light"]` 不覆盖 `--color-viz-*`，因此深色/浅色模式下数据可视化色值相同。
 
 **真机浏览器验证**:
-```
+
+```text
 [C-8] 深色模式数据可视化色： { split: '#0a84ff', delete: '#ff453a', merge: '#30d158', ... }
 [C-8] 浅色模式数据可视化色： { split: '#0a84ff', delete: '#ff453a', merge: '#30d158', ... }
 [C-8] 全部已定义: true, 跨主题一致: true
@@ -54,6 +56,7 @@
 **实现方案**: ActionSummaryPanel.tsx 保留 `ACTION_COLORS` TS 常量作为 CSS 变量的「镜像」。
 
 **正确性审核**:
+
 - TS 常量值与 app.css `--color-viz-*` 值**完全一致**（人工核对）:
   - `split: "#0a84ff"` ↔ `--color-viz-split: #0a84ff` ✅
   - `delete: "#ff453a"` ↔ `--color-viz-delete: #ff453a` ✅
@@ -69,6 +72,7 @@
 **审核方法**: Grep 搜索 web/src 下所有 `#` 开头的颜色值。
 
 **发现**: 多个组件仍存在 `#` 颜色值（如 `#fff`、`#000`、`#ccc`），但这些**不属于数据可视化色**：
+
 - 白色/黑色文本色：已通过 `var(--color-text)` 等 UI 变量管理
 - 个别 fallback 色：保留作为 canvas 绘制的兜底，无主题切换需求
 
@@ -79,6 +83,7 @@
 ### 3.1 实现验证
 
 **app.css**:
+
 ```css
 :root,
 [data-theme="dark"] {
@@ -95,7 +100,8 @@
 **组件使用**: ClipToolbar.tsx / EditorPage.tsx 中 `minHeight: "var(--toolbar-min-h)"` 替代 `minHeight: 30`。
 
 **真机浏览器验证**:
-```
+
+```text
 [C-9 移动端 375px] --toolbar-min-h = "44px"
 [C-9 桌面端 1024px] --toolbar-min-h = "30px"
 [C-9] 移动端 44px: true, 桌面端 30px: true
@@ -105,13 +111,15 @@
 
 ### 3.2 断点边界审核
 
-**边界 1: 768px（移动/桌面分界）**
+边界 1: 768px（移动/桌面分界）
+
 - 768px 及以下：`--toolbar-min-h: 44px`（移动端触摸命中区达标）
 - 769px 及以上：`--toolbar-min-h: 30px`（桌面端密集布局）
 
 **与需求 F-15（手机竖屏视口）对照**: 需求 F-15 要求支持 375px~768px 手机竖屏视口，768px 断点覆盖此范围 ✅
 
-**边界 2: media query 作用域**
+边界 2: media query 作用域
+
 - media query 仅覆盖 `:root`，不影响 `[data-theme]` 选择器
 - 深色/浅色模式下 `--toolbar-min-h` 行为一致 ✅
 
@@ -122,6 +130,7 @@
 **v5.35 修复**: 内联样式改为 `style={{ minHeight: "var(--toolbar-min-h)" }}`，使用 CSS 变量。
 
 **正确性**:
+
 - CSS 变量在 `:root` 定义，内联样式引用变量，media query 覆盖变量 → 移动端自动生效 ✅
 - 不存在内联样式优先级问题（变量值由 media query 动态决定）
 

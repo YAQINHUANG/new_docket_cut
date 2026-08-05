@@ -18,25 +18,31 @@
 ## R1 修复项
 
 ### P1-SW-1 ✅ CACHE_NAME → `v4.5-pwa-20260711`
+
 - `web/public/sw.js` + `pwa.test.ts` 断言不得停在 v2.9
 
 ### P1-PERF-1 ✅ CountSourcesByPath UNION + 4 路径索引
+
 - `store.go` 五列 OR → `UNION` 去重；补 `idx_sources_proxy_path/proxy480/strip_dir/waveform_path`
 - `TestCountSourcesByPathUsesUnion`（同值不重复计数 + EXPLAIN 无 OR SCAN）
 - `TestIndexesExist` 扩展断言新索引
 
 ### P1-SEC-1 ✅ browse/probe 通用错误
+
 - `browseHandler` → `"path not readable"`；`probeFileHandler` → `"probe failed"`
 - `TestBrowseNonExistentPathReturns400` 断言不泄露绝对路径
 
 ### P1-SEC-2 ✅（部分）孤儿清理 500 → `logInternalError`
+
 - `deleteOrphanSourceHandler`；其余 ~70 处登记已知债务分批收敛
 
 ### P1-TEST-1 ✅ wshub 并发回归
+
 - `TestPublishUnsubscribeConcurrent`（Publish∥Unsubscribe，panic 则失败）
 - R2：初版对 closed channel 无条件排空会死循环 → 删除排空；rounds 200→50 降日志噪音
 
 ### P2-FE-1 ✅ SourcePreviewModal `barRectRef`
+
 - 对齐 PreviewPlayer；`SourcePreviewModal.test.tsx` 源码断言
 
 ## 接受现状（已知债务）

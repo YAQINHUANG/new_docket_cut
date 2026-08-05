@@ -1,6 +1,7 @@
 # v4.1 审查报告：第 5 轮 5 轴对抗性审查（架构/可读性/正确性/错误处理）
 
-**修订历史:**
+修订历史:
+
 - V1 (2026-07-10): 初始版本。v4.1 第 5 轮审查，5 轴（架构/可读性/正确性/安全/错误处理）深度对抗性审查。
 - V2 (2026-07-10): 修复完成。2 个可修复问题已修复，2 个已知债务记录。
 
@@ -21,6 +22,7 @@
 | P2-SIZE-2 | P2 | web/src/EditorPage.tsx (1804 行) | 单组件远超 500 行健康边界。包含 70+ 个 handler 函数、乐观更新逻辑、keyboard shortcuts、dnd 全部混在一起。建议按功能域拆分为自定义 hooks | 已知债务 |
 
 **正面发现**：
+
 - 无循环依赖（api → store/media/llm/auth，单向依赖）
 - 无 `any` 滥用（仅 2 处测试文件）
 - 无死代码（trim handler 已清理）
@@ -34,6 +36,7 @@
 | P1-ERR-BOUNDARY-1 | P1 | web/src/main.tsx | 无 React ErrorBoundary 组件。若任何渲染层组件抛出未捕获异常，整个页面崩溃为白屏。新增 `ErrorBoundary.tsx` 组件，包裹 `<App />`，捕获异常后渲染友好错误提示（含"刷新页面"按钮）| 已修复 |
 
 **正面发现**：
+
 - 导出 goroutine 有 `defer recover()` 保护（api.go:1143-1150）
 - 外键约束完整（clips→projects CASCADE, keyframes→clips CASCADE, history→projects CASCADE）
 - 状态机转换完整（pending→running→done/failed/cancelled）
@@ -47,6 +50,7 @@
 | P2-SSE-1 | P2 | internal/api/api.go:1998-2011 | SSE 连接监听的 `conn.Read` goroutine 无 `defer recover()` 保护。添加 `defer recover()` 记录 panic 日志并确保 `cancel()` 被调用 | 已修复 |
 
 **正面发现**：
+
 - `logInternalError` 正确应用于 8 处关键路径（v4.0 P2-ERR-1 修复）
 - 所有 `go func()` 都有 `defer` 清理资源
 - 导出 `defer os.RemoveAll(cmdDir)` 正确清理临时目录

@@ -19,6 +19,7 @@
 ### P1-1 TOCTOU 读-改-写遗漏（5 个 handler）
 
 **位置**:
+
 - `internal/api/api.go:3230` `setClipSpeed`
 - `internal/api/api.go:3278` `setClipVolume`
 - `internal/api/api.go:3554` `reverseHandler`
@@ -28,6 +29,7 @@
 **问题**: v3.5 P1-2/P1-3 修复了 `batchDeleteClips` 和 `transformHandler` 的 TOCTOU 竞态（将 ListClips→修改→PushHistoryAndReplaceTx 包入 WithLock），但遗漏了 5 个同样模式的 handler。这些 handler 均在锁外执行 ListClips 读取→修改内存→PushHistoryAndReplaceTx 写入，并发编辑时存在丢失更新/片段状态撕裂风险。
 
 **典型代码模式（以 setClipSpeed 为例）**:
+
 ```go
 clips, err := s.d.Store.ListClips(pid)  // 无锁读取
 // ... 查找并修改 clips[idx]
@@ -52,6 +54,7 @@ result, _ := s.d.Store.ListClips(pid)  // 同时有错误吞噬（CONCERN-2 遗�
 ### P1-3 前端 `aspect` 字段名与后端 `aspect_ratio` 不匹配
 
 **位置**:
+
 - 前端类型: `web/src/api.ts:38` `Project` 类型 `aspect?: string`
 - 前端读取: `web/src/EditorPage.tsx:199` `p.aspect`
 - 后端字段: `internal/store/store.go:33` `AspectRatio string \`json:"aspect_ratio"\``
@@ -66,6 +69,7 @@ result, _ := s.d.Store.ListClips(pid)  // 同时有错误吞噬（CONCERN-2 遗�
 ### P1-4 WebSocket ProgressMsg 类型与后端消息不匹配
 
 **位置**:
+
 - 前端类型: `web/src/api.ts:360` `ProgressMsg { type: string; pct?: number; msg?: string; }`
 - 后端发送: `internal/api/api.go:789` `{"source_id": sid, "phase": phase, "status": status}`
 - 唯一消费者: `web/src/SourceLibrary.tsx:50` `connectProgress(projectId, () => refresh())`
@@ -87,37 +91,45 @@ result, _ := s.d.Store.ListClips(pid)  // 同时有错误吞噬（CONCERN-2 遗�
 ## P2 低危项
 
 ### P2-1 WS 消息触发全量 refresh 性能问题
+
 - **位置**: `SourceLibrary.tsx:50`
 - **问题**: 收到任何 WS 消息都全量刷新 sources 列表，批量导入时频繁触发重渲染
 - **修复**: 节流 500ms 或按 source_id 局部更新
 
 ### P2-2 Keyframe 类型缺少 created_at 字段
+
 - **位置**: `web/src/api.ts:47-54`
 - **后端**: `internal/store/store.go:141-149` 有 `CreatedAt`
 - **修复**: 前端 Keyframe 类型补充 `created_at?: string`
 
 ### P2-3 Source 类型缺少 is_hdr/strip_dir/waveform_path 字段
+
 - **位置**: `web/src/api.ts:39`
 - **修复**: 按需补充，当前无功能影响
 
 ### P2-4 多处非关键 API 静默吞错
+
 - **位置**: EditorPage.tsx getStorage/getProject/openProject catch 空块
 - **修复**: 加 console.error，关键操作失败加 toast
 
 ### P2-5 SourceLibrary 缺少错误态 UI
+
 - **位置**: SourceLibrary.tsx
 - **修复**: 添加 error 状态 UI（与 P1-5 一并修复）
 
 ### P2-6 部分按钮 minHeight 不满足 44px HIG（有意设计）
+
 - **位置**: ClipToolbar/GroupToolbar/Timeline 工具按钮 minHeight:30
 - **备注**: 用户之前明确要求的紧凑设计，保持现状
 
 ### P2-7 D14 边缘场景测试缺失
+
 - **位置**: api_test.go TestD14
 - **缺失**: 空 keyframes clip、无 keyframes clip、saturation 行为层验证
 - **修复**: 补充测试用例
 
 ### P2-8 CONCERN-2 定向回归测试缺失
+
 - **问题**: ListClips 错误吞噬修复（v3.5 CONCERN-2 + P1-1/P1-2 中同步修复）无定向测试，回退不会触发测试失败
 - **修复**: 需引入 store interface mock 注入能力（较大重构，登记后续）
 
@@ -126,6 +138,7 @@ result, _ := s.d.Store.ListClips(pid)  // 同时有错误吞噬（CONCERN-2 遗�
 ## 安全审核（S 系列）
 
 v3.6 后端安全审核结果：**0 P0 / 0 P1**。v3.0-v3.5 修复的安全项均有效：
+
 - 跨项目 paste IDOR（v3.1）
 - 登录暴力防护（v3.1）
 - 导出 codec/bitrate 白名单（v3.1）

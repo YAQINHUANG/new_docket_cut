@@ -13,6 +13,7 @@
 ### 1.1 审核范围
 
 **后端**：
+
 - `internal/api/api.go`（export/cancel/AI plan/keyframe/marker/action handlers，≈6200 行）
 - `internal/ai/ai.go`（L-05 AI 学习剪辑策略）
 - `internal/llm/llm.go`（L-06 LLM 客户端）
@@ -21,6 +22,7 @@
 - `internal/media/export.go`（关键帧 sendcmd 生成）
 
 **前端**：
+
 - `web/src/api.ts`、`web/src/ExportPage.tsx`、`web/src/ActionSummaryPanel.tsx`
 - `web/src/keyframeMath.ts`、`web/src/timelineMath.ts`
 - `web/src/EditorPage.tsx`（handlePasteCrossProject）
@@ -28,6 +30,7 @@
 ### 1.2 审核方法
 
 依据 `audit-checklist.md` §2.2 七项正确性 checklist 逐项验证：
+
 1. 错误处理一致性：同名错误（如 ensureDir）在异步/同步上下文有对称失败处理
 2. 孤儿状态：DB 记录创建后若后续步骤失败，必须 UpdateXxx "failed"
 3. 竞态：异步 job 中 cancelled / closed 标志的可见性（atomic 或 mutex）
@@ -64,6 +67,7 @@
 **结论**：同名错误（ensureDir、probe、ffmpeg）在同步/异步上下文均有对称失败处理，DB 记录与 WS 推送成对出现。
 
 **证据**：
+
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:866-876`（processImport）：defer recover 内同时调用 `UpdateSourceProxy(src.ID, "", 0, "failed")` + `pubProgress(pid, src.ID, "import", "failed")`，DB 与 WS 对称
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:886-890`（probe 失败）：`UpdateSourceProxy("failed")` + `pubProgress("probe", "failed")`
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:1424-1430`（export ensureDir 失败）：`UpdateExport(rec.ID, "", "failed")` + `setExport(failed)` + `pubExportProgress("failed")`，三路对称
@@ -77,6 +81,7 @@
 **结论**：DB 记录创建后若后续步骤失败，均调用 UpdateXxx "failed" 标记，无孤儿 running 记录残留。
 
 **证据**：
+
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:1418-1422`（CreateExport 后失败）：CreateExport 创建 running 记录，若 ensureDir 失败 → L1425 `UpdateExport(rec.ID, "", "failed")`
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:1491-1498`（export goroutine panic）：`finalizeExportState` 内部 L1984 `UpdateExportResult` 写入终态
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:866-876`（processImport panic）：`UpdateSourceProxy("failed")` 标记 source 不再 pending
@@ -88,6 +93,7 @@
 **结论**：exportMu 保护 exportCancelChs/exportCmds map 读写；WithLock 串行化 markers/keyframes/transform；ExportID guard 防止旧 goroutine 覆盖新导出状态。但 `cancelExportByID` 的 close(ch) 在锁外执行，存在并发 panic 风险（详见 §3 P1-1）。
 
 **证据**：
+
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:145-149`：`exportMu sync.Mutex` 保护 `exportCancelChs` 与 `exportCmds` 两个 map
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:1458-1460`（goroutine 启动注册 cancelCh）：`exportMu.Lock()` → `exportCancelChs[rec.ID] = cancelCh` → `Unlock()`
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:1479-1482`（goroutine 退出清理）：defer 内 `exportMu.Lock()` → `delete(exportCancelChs, thisExportID)` → `delete(exportCmds, thisExportID)` → `Unlock()`
@@ -105,6 +111,7 @@
 **结论**：纯函数覆盖 0/负数/NaN/Infinity/空字符串/除零等异常输入，均有防御性回退。
 
 **证据**：
+
 - `E:\Qin\ai\new_docket_cut\internal\ai\ai.go:51-57`（clipDurationSec）：`fps <= 0` 回退 30，避免除零
 - `E:\Qin\ai\new_docket_cut\internal\ai\ai.go:60-68`（normalizeRotation）：rotation 归一化到 0/90/180/270
 - `E:\Qin\ai\new_docket_cut\internal\ai\ai.go:71-79`（scaleBucket）：缩放档位分类，边界值归入相邻档
@@ -131,6 +138,7 @@
 **结论**：路径处理统一使用 `filepath.Join` / `filepath.Dir` / `filepath.Base`；进程终止区分 Windows/Unix。
 
 **证据**：
+
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:1423`（export out 路径）：`filepath.Join(s.d.DataDir, "export", strconv.FormatInt(rec.ID, 10)+".mp4")`
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:1431`（cmdDir 路径）：`filepath.Join(s.d.DataDir, "sendcmd", ...)`
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:1424`（ensureDir）：`filepath.Dir(out)` 跨平台取目录
@@ -144,6 +152,7 @@
 **结论**：所有 context/file/cmdDir 均有 defer 释放；goroutine 退出时清理 map 条目。
 
 **证据**：
+
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:877-878`（processImport）：`ctx, cancel := s.jobContext(...)` + `defer cancel()`
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:1502-1503`（export goroutine）：`ctx, cancel := s.jobContext(60 * time.Minute)` + `defer cancel()`
 - `E:\Qin\ai\new_docket_cut\internal\llm\llm.go:198`、`272`（LLM HTTP 请求）：`defer resp.Body.Close()`
@@ -160,7 +169,9 @@
 **结论**：所有异步 goroutine 均有 `defer recover()` + 失败状态写入 DB，防止 goroutine panic 拖垮主进程或留下永久 loading。
 
 **证据**：
+
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:866-876`（processImport）：
+
   ```go
   defer func() {
       if r := recover(); r != nil {
@@ -170,8 +181,10 @@
       }
   }()
   ```
+
   panic 时标记 source failed + 广播 failed 进度，前端不再 loading
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:1491-1498`（export goroutine）：
+
   ```go
   defer func() {
       if r := recover(); r != nil {
@@ -182,8 +195,10 @@
       }
   }()
   ```
+
   panic 时写入 ExportErrPanic 终态 + 推送 failed 进度
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:3008-3013`（updateWeightsForAction）：
+
   ```go
   defer func() {
       if r := recover(); r != nil {
@@ -191,6 +206,7 @@
       }
   }()
   ```
+
   异步权重更新失败仅 log，不影响主流程
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:2806`（SSE 推送 goroutine）：defer recover 保护
 - defer 顺序正确（LIFO）：export goroutine 中 panic recover（L1491-1498）先于 os.Remove（L1485-1490）和 map delete（L1479-1482）执行，recover 后才清理资源
@@ -205,6 +221,7 @@
 - **文件路径**：`E:\Qin\ai\new_docket_cut\internal\api\api.go`
 - **行号**：1593-1617（关键行：1597 Unlock、1602-1607 select+close）
 - **证据**：
+
   ```go
   func (s *server) cancelExportByID(eid int64, reason string) bool {
       s.exportMu.Lock()
@@ -224,6 +241,7 @@
       ...
   }
   ```
+
   注释 L1601 声称"select default 防止重复 close panic"，但 `select` 评估 case 与 `close` 执行不是原子操作。两个并发调用可能同时进入 `select`、同时看到 ch 未关闭、同时进入 `default` 分支、同时执行 `close(ch)`，第二个 `close` 触发 `panic: close of closed channel`。
 - **触发条件**：
   1. 旧导出 running 时，用户在新标签页/客户端发起导出 → export handler L1448 调用 `cancelExportByID(existing.ExportID, "auto")`
@@ -240,6 +258,7 @@
   - Go `select` 语义：case 评估是原子的，但 case 选择到 body 执行之间有调度窗口
 - **修复建议**（仅审核，不由本报告执行）：
   方案 A（推荐）：将 `close(ch)` 移入 `exportMu` 锁内：
+
   ```go
   s.exportMu.Lock()
   defer s.exportMu.Unlock()
@@ -254,6 +273,7 @@
       close(ch)
   }
   ```
+
   方案 B：使用 `sync.Once` 包装 close（每个 export 创建一个 `sync.Once` 存入 map）。
   方案 A 更简单且不增加内存开销，`close` 不阻塞不会死锁。
 - **验证方法**：

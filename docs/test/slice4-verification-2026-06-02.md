@@ -5,7 +5,8 @@
 **分支:** main
 **对应计划:** `docs/superpowers/plans/2026-06-02-slice4-preview-transform.md`
 
-**修订历史:**
+修订历史:
+
 - V1 (2026-06-02): 初始验证记录。
 
 ## 测试结果
@@ -31,7 +32,7 @@
 
 ## 新增文件
 
-```
+```text
 internal/timeline/transform.go + transform_test.go
 web/src/transform.ts + transform.test.ts
 web/src/PreviewPlayer.tsx + PreviewPlayer.test.tsx
@@ -40,7 +41,7 @@ web/src/ParamPanel.tsx + ParamPanel.test.tsx
 
 ## 修改文件
 
-```
+```text
 internal/store/store.go, internal/store/store_test.go
 internal/timeline/ops.go
 internal/api/api.go, internal/api/api_test.go
@@ -50,7 +51,7 @@ web/src/EditorPage.tsx, web/src/EditorPage.test.tsx
 
 ## Commit 历史
 
-```
+```text
 24d6fb7 feat: 参数面板双向绑定+变换手势+比例/旋转/镜像/复制属性/替换
 2e9eb98 feat: 预览播放器(中线帧/时间码/播放暂停/全屏/帧步进)
 4ef659f feat: 前端 适配/CSS变换/时间码 纯模块

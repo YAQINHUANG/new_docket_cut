@@ -22,6 +22,7 @@ v5.35 闭合 v5.33 四项「可接受现状」P2（S-5 CSP nonce / C-8/D-8 数�
 ### 阶段 1：确定范围
 
 读取以下文件确认闭合标准：
+
 - `docs/review-v5.35-report.md` §7（3 项 P2 defer 明细）
 - `docs/review-v5.35-adversarial-{security,correctness,test-coverage}.md`（defer 明细）
 - `docs/review-v5.35.1-report.md` §7/§8（CQ-1 + P2-4 改进建议）
@@ -33,6 +34,7 @@ v5.35 闭合 v5.33 四项「可接受现状」P2（S-5 CSP nonce / C-8/D-8 数�
 ### 阶段 2：结构化审核
 
 确认 5 项的闭合标准：
+
 - **TC-后续-1 canvas/CSS 一致性测试**：Vitest 读取 app.css + ActionSummaryPanel.tsx，逐项断言值一致
 - **C-8-后续-1 双源维护校验脚本**：Node.js 脚本 parse + 比对，集成到 `npm run verify:viz-colors`
 - **S-5-后续-1 CSP nonce 后端注入**：Go 中间件拦截 `GET /` 与 `GET /index.html`，per-request nonce + CSP 头部
@@ -40,6 +42,7 @@ v5.35 闭合 v5.33 四项「可接受现状」P2（S-5 CSP nonce / C-8/D-8 数�
 - **P2-4 文档说明**：app.css 注释补注断点 768px 选择 rationale
 
 **规范对照**：
+
 - CSP3 规范确认 nonce 属性用法与 CSP 头部 directive
 - CSS Containment Module Level 3 spec 确认 container-type + @container 语法与限制
 - container query 仅能样式化 query container 后代（关键限制，影响选择器选择）
@@ -51,6 +54,7 @@ v5.35 闭合 v5.33 四项「可接受现状」P2（S-5 CSP nonce / C-8/D-8 数�
 ### 阶段 4：系统化调试
 
 按 doubt-driven-development 方法论：
+
 1. 复现 v5.35 桌面端 .phone 容器内工具栏 30px 缺陷
 2. 验证 container query 浏览器兼容性（Chrome 105+ / Safari 16+ / Edge 105+ 支持）
 3. 验证后端 index.html 服务方式（grep http.FileServer 确认）
@@ -62,16 +66,19 @@ v5.35 闭合 v5.33 四项「可接受现状」P2（S-5 CSP nonce / C-8/D-8 数�
 #### RED：编写失败测试
 
 **TC-后续-1 canvas/CSS 一致性测试**（`web/src/v536.test.ts` 4 项）：
+
 - TC-1-1：ACTION_COLORS.split === app.css --color-viz-split 值
 - TC-1-2：所有 ACTION_COLORS 键在 --color-viz-* 变量中均有对应定义
 - TC-1-3：所有 ACTION_COLORS 键的值与 --color-viz-* 对应变量值完全一致
 - TC-1-4：--color-viz-* 操作类型色变量在 ACTION_COLORS 中均有对应键（排除非操作类型色）
 
 **C-8-后续-1 双源维护校验脚本**（`web/scripts/verify-viz-colors-sync.mjs`）：
+
 - 脚本 exit code 0（双源一致）/ 1（不一致）
 - 手动验证：故意改一处值，脚本 exit 1
 
 **CQ-1 container query**（`web/src/v536.test.ts` 5 项）：
+
 - CQ-1-1：app.css .phone 设置 container-type: inline-size
 - CQ-1-2：@container (max-width: 768px) 覆盖 --toolbar-min-h 为 44px
 - CQ-1-3：@container 内不使用 :root 作为选择器（CSS Containment 限制）
@@ -79,6 +86,7 @@ v5.35 闭合 v5.33 四项「可接受现状」P2（S-5 CSP nonce / C-8/D-8 数�
 - CQ-1-5：:root 默认 --toolbar-min-h 仍为 30px
 
 **S-5-后续-1 CSP nonce 后端注入**（`internal/api/csp_nonce_v536_test.go` 10 项）：
+
 - TC-1：/ 路径占位符替换为真实 nonce
 - TC-2：CSP 头部含 nonce + body 与 CSP nonce 一致
 - TC-3：20 次请求 nonce 全部唯一
@@ -91,28 +99,33 @@ v5.35 闭合 v5.33 四项「可接受现状」P2（S-5 CSP nonce / C-8/D-8 数�
 - TC-10：外部 script 不被注入 nonce
 
 **P2-4 文档说明**（`web/src/v536.test.ts` 2 项）：
+
 - P2-4-1：app.css 注释含断点选择 rationale（与需求 F-15 一致）
 - P2-4-2：app.css 注释说明 container query 兼容性回退策略
 
 #### GREEN：实现功能使测试通过
 
 **A TC-后续-1 canvas/CSS 一致性测试**：
+
 - 新增 `web/src/v536.test.ts` 第 1 个 describe 块
 - 读取 `app.css` + `ActionSummaryPanel.tsx` 文件内容
 - 正则提取 CSS 变量与 TS 常量，逐项比对值
 
 **B C-8-后续-1 双源维护校验脚本**：
+
 - 新增 `web/scripts/verify-viz-colors-sync.mjs`
 - 正则提取 app.css `--color-viz-*` 变量 + ActionSummaryPanel.tsx ACTION_COLORS 常量
 - 逐项比对，不一致输出 diff + exit 1
 - `web/package.json` 新增 `"verify:viz-colors": "node scripts/verify-viz-colors-sync.mjs"`
 
 **C CQ-1 container query**：
+
 - `web/src/app.css` `.phone` 选择器添加 `container-type: inline-size`
 - 新增 `@container (max-width: 768px) { * { --toolbar-min-h: 44px; } }`（使用 `*` 通用选择器作用于 .phone 后代）
 - 保留 `@media (max-width: 768px)` 作为旧 WebView fallback
 
 **D S-5-后续-1 CSP nonce 后端注入**：
+
 - 新增 `internal/api/csp_nonce.go` 实现 CSPNonceInjector 中间件
 - 懒加载 index.html 模板（sync.Once）
 - 生成 per-request nonce（crypto/rand 16 字节 + base64 编码）
@@ -120,6 +133,7 @@ v5.35 闭合 v5.33 四项「可接受现状」P2（S-5 CSP nonce / C-8/D-8 数�
 - `cmd/server/main.go` 路由整合：`mux.Handle("/", api.CSPNonceInjector("web/dist/index.html", api.StaticCacheControl(http.FileServer(http.Dir("web/dist")))))`
 
 **E P2-4 文档说明**：
+
 - `web/src/app.css` 注释补注断点 768px 选择 rationale（与需求 F-15 一致）
 - 区分 media query viewport 断点与 container query 容器断点
 - 说明 container query 选择器使用 * 而非 :root 的理由（CSS Containment 限制）
@@ -262,6 +276,7 @@ v5.35 闭合 v5.33 四项「可接受现状」P2（S-5 CSP nonce / C-8/D-8 数�
 ## 九、v5.36 任务完成总结
 
 v5.35 3 项 P2 defer + v5.35.1 2 项改进建议全部闭合：
+
 - TC-后续-1：4 项 canvas/CSS 一致性测试
 - C-8-后续-1：构建期双源校验脚本 + npm script 集成
 - S-5-后续-1：CSPNonceInjector 后端中间件 per-request nonce 注入 + CSP 头部

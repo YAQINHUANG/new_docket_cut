@@ -1,6 +1,7 @@
 # v4.2 审查报告：第 6 轮性能深度对抗性审查
 
-**修订历史:**
+修订历史:
+
 - V1 (2026-07-10): 初始版本。v4.2 第 6 轮审查，聚焦性能热点（数据库/内存/渲染/并发）。
 - V2 (2026-07-10): 扩展深度审查。3 个并行子代理（后端性能/前端渲染/正确性竞态）+ 人工交叉验证。新增 7 项修复。
 
@@ -90,14 +91,14 @@
 
 ### 扩展深度审查修复（7 项）
 
-8. ✅ **E1** (P1 bug): `UpdateSourceMeta` 错误处理 — 失败时标记 failed
-9. ✅ **E3** (P2 bug): `scanner.Err()` 检查 — 防止 SIGPIPE
-10. ✅ **D1** (P2 safety): `totalFrames` 上限 — 防 OOM
-11. ✅ **4.1-BE** (P2 perf): 导出关键帧预分区+预排序 — 消除每帧分配
-12. ✅ **2.2** (P2 perf): PreviewPlayer `effTransform`+`previewGeometry` useMemo
-13. ✅ **2.3** (P2 perf): PreviewPlayer `clipIdx` useMemo
-14. ✅ **F1+F2** (P2 bug): health check/getProject mount guard
-15. ✅ **1.1-FE** (P2 perf): ExportPage `onBackToEdit` useCallback + `timelineEndSec` 复用
+1. ✅ **E1** (P1 bug): `UpdateSourceMeta` 错误处理 — 失败时标记 failed
+2. ✅ **E3** (P2 bug): `scanner.Err()` 检查 — 防止 SIGPIPE
+3. ✅ **D1** (P2 safety): `totalFrames` 上限 — 防 OOM
+4. ✅ **4.1-BE** (P2 perf): 导出关键帧预分区+预排序 — 消除每帧分配
+5. ✅ **2.2** (P2 perf): PreviewPlayer `effTransform`+`previewGeometry` useMemo
+6. ✅ **2.3** (P2 perf): PreviewPlayer `clipIdx` useMemo
+7. ✅ **F1+F2** (P2 bug): health check/getProject mount guard
+8. ✅ **1.1-FE** (P2 perf): ExportPage `onBackToEdit` useCallback + `timelineEndSec` 复用
 
 ## 已知债务（10 项，记录跟踪）
 

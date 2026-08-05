@@ -56,15 +56,15 @@
 
 ### §3.1 P0 问题（阻塞 tag）
 
-**无。**
+无。
 
 ### §3.2 P1 问题（tag 前必修，配套回归测试）
 
-**无。**
+无。
 
 ### §3.3 P2 问题（快速修复或 defer）
 
-**无（v5.28 本轮改动范围内）。**
+无（v5.28 本轮改动范围内）。
 
 > 扫描发现 `export_cancel_v515_test.go` 中 3 项既有行号引用瑕疵（api.go:1477-1585 / 1510-1517 / 1528-1530），非 v5.28 引入，不在本轮 4 文件改动范围内，建议 defer v5.29+ 评估——详见 §4.7。
 
@@ -88,6 +88,7 @@
 | 6058 | `return` | 分支退出 |
 
 **引用位置**：
+
 - `ai_plan_async_test.go:613`：`验证 runAIPlanGeneration (api.go:6042-6058) 的 marshal 失败分支` ✅
 - `ai_plan_shutdown_test.go:282`：`验证 marshal 失败路径（api.go:6042-6058）在 shutdownCtx 未取消时正确写入 status='failed'` ✅
 - `ai_plan_shutdown_test.go:307`（历史修正记录）：`v5.25 P2-DOC-1: 修正注释行号引用 api.go:6029-6034 → api.go:6042-6058` ✅
@@ -111,6 +112,7 @@
 | 6032 | `}` | 分支闭合 |
 
 **引用位置**：
+
 - `ai_plan_async_test.go:272`：`与正常错误路径（行 6024-6032）的 500 字符截断保持一致。` ✅
 - `ai_plan_async_test.go:273`（v5.28 修正记录）：`v5.28 P2-DOC-NEW-2: 修正注释行号引用 行 5996-5998 → 行 6024-6032（v5.25 重构后行号变化）。` ✅
 
@@ -128,15 +130,18 @@
 | `web/src/pwa.test.ts` | 108 | `const allowedPrefixes = ["v5.28-pwa-", "v5.27-pwa-", "v5.26-pwa-", ...]` | ✅ 首项为 `v5.28-pwa-` |
 
 **一致性验证**：
+
 - sw.js CACHE_NAME 前缀 `v5.28-pwa-` 与 pwa.test.ts allowedPrefixes 首项 `v5.28-pwa-` 完全匹配 ✅
 - 日期后缀 `20260722` 符合 `YYYYMMDD` 格式，与审核日期一致 ✅
 - pwa.test.ts allowedPrefixes 列表按版本倒序排列（v5.28 → v5.19），无遗漏 ✅
 - 旧版本漂移排除断言（line 114-116）仍排除 `v5.6-pwa-` / `v2.9-pwa-` / `v5.5-pwa-` ✅
 
 **sw.js:11 历史注释核查**：
+
 ```js
 // v5.26: CACHE_NAME 与项目版本同步（v5.19 P1-2 修复后每版更新）。
 ```
+
 此注释是「v5.26 起确立每版同步策略」的历史标记，非当前版本声明，**非过时引用** ✅
 
 **结论**：✅ PWA 版本号同步完整，sw.js 与 pwa.test.ts 一致。
@@ -146,7 +151,8 @@
 **代码位置**：`internal/api/ai_plan_shutdown_test.go:461-467`
 
 **注释内容**：
-```
+
+```text
 // v5.28 P2-V27-CORR-1: 已知限制标记 N/A——不解析字符串字面量中的 /* */。
 //   若代码中出现 str := "/* fake */s.shutdownCtx.Err()"，状态机会把字符串内的
 //   /* */ 当作真块注释跳过，导致该行被误跳过、count 偏低。
@@ -157,6 +163,7 @@
 ```
 
 **核实项**：
+
 - `api.go:5986-6064` 引用：line 5986 = `func (s *server) runAIPlanGeneration(...)` 函数声明，line 6064 = 函数闭合 `}` ✅ 范围正确
 - 「已知限制 N/A」描述：准确描述了状态机不解析字符串字面量的限制 ✅
 - 「runAIPlanGeneration 函数体实际无此模式」：经 Read api.go:5986-6064 核查，函数体内无 `str := "/* ... */"` 形式的字符串字面量含块注释 ✅
@@ -169,17 +176,20 @@
 **代码位置**：`internal/api/ai_plan_shutdown_test.go:474-575`
 
 **helper 提取（行 499-524）**：
+
 - `countShutdownCtxAndUpdateCalls(funcBody string) (codeCount int, updateCount int)` 签名清晰 ✅
 - 逐行扫描 + 跳过单行注释（`//`）+ 多行注释块状态机（`/* ... */`）逻辑完整 ✅
 - 函数注释（行 492-498）含已知限制说明（P2-V27-CORR-1 N/A）+ 指向边界测试 ✅
 
 **边界测试（行 526-575）**：
+
 - `TestBlockCommentStateMachineStringLiteral` 测试名清晰 ✅
 - 5 个场景覆盖：单行注释 / 多行块注释 / 同行块注释 / 代码行 / 字符串字面量已知限制 ✅
 - 场景 5 期望值 `codeCount == 2` 与 helper 实际行为一致（line 2 因字符串内 `/*` 被误跳过）✅
 - 测试注释含「若未来修复状态机支持字符串感知，此处应改为 3」防回归说明 ✅
 
 **版本号引用**：
+
 - 行 474：`v5.28 P2-V27-TC-1: 计数逻辑提取为 countShutdownCtxAndUpdateCalls helper` ✅
 - 行 492：`countShutdownCtxAndUpdateCalls v5.28 P2-V27-TC-1: 从 TestShutdownCtxCheckAllFourPaths 提取` ✅
 - 行 526：`TestBlockCommentStateMachineStringLiteral v5.28 P2-V27-TC-1:` ✅
@@ -189,6 +199,7 @@
 ### §4.6 v5.25 P2-DOC-NEW-1/2 行号修正核查 — ✅ 通过（含归因观察）
 
 **v5.27 基线状态**：
+
 - v5.25 P2-DOC-NEW-1：`ai_plan_async_test.go:351` 行号 `5985-5986` + 代码片段过时 → defer v5.28+
 - v5.25 P2-DOC-NEW-2：`ai_plan_async_test.go:601` 行号 `5974-5980` 过时 → defer v5.28+
 
@@ -201,6 +212,7 @@
 | P2-DOC-NEW-2 (a) | （v5.27 未登记） | `行 6024-6032` | 行 272-273 | `6024-6032` LLM 错误路径截断 | ✅ 已修正 |
 
 **归因观察**（非问题，仅记录）：
+
 - v5.28 改动清单标注「P2-DOC-NEW-2 修正 2 处行号引用」，实际修正了 3 处（含 P2-DOC-NEW-1 的 `5985-5986 → 5969` + P2-DOC-NEW-2 的 `5974-5980 → 6042-6058` + 新发现的 `5996-5998 → 6024-6032`）
 - P2-DOC-NEW-1 的修正（`5985-5986 → 5969`）未在 v5.28 改动清单中显式归因到任务 ID，但修正本身正确
 - 此为文档归因颗粒度问题，不影响代码正确性，**不构成 P2**
@@ -236,6 +248,7 @@
 | export_cancel_v515_test.go:874 | `api.go:1528-1530 短路逻辑` | 1528-1530 实为 isCancelled 函数定义（select 语句），短路调用在 1546-1548 | ⚠️ 引用不精确（描述「短路逻辑」但指向函数定义） |
 
 **处置建议**：
+
 - 这 3 处瑕疵位于 `export_cancel_v515_test.go`，**不在 v5.28 本轮 4 文件改动范围内**
 - 瑕疵为 v5.20 时期遗留（export v5.15 测试在 v5.20 引入），非 v5.28 引入
 - 建议 defer v5.29+ 评估时一并修正（将 `api.go:1510-1517 isCancelled` 改为 `api.go:1528-1535 isCancelled 定义`，`api.go:1528-1530 短路逻辑` 改为 `api.go:1546-1548 短路调用`，`api.go:1477-1585` 收窄为 `api.go:1494-1599`）

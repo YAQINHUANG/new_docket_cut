@@ -89,7 +89,7 @@ v3.7 承接 v3.6，重点针对**导出流程稳健性、并发安全、错误�
 
 ### 后端测试
 
-```
+```text
 $ go build ./...
 (exit 0)
 
@@ -112,7 +112,7 @@ PASS
 
 ### 前端测试
 
-```
+```text
 $ npx tsc --noEmit
 (exit 0, 0 错误)
 
@@ -146,7 +146,7 @@ R3 基于 R2 修复后的代码继续对抗性审查，发现并修复：
 | P0-2 | addMarker/deleteMarker 的 PushHistory 与 CRUD 分离为独立事务，并发下拍到相同快照；PushHistory 错误被 log 吞掉 | 用 WithLock 串行化「PushHistory → AddMarker/DeleteMarker」临界区，PushHistory 错误返回 500 |
 | P0-3 | addKeyframe/updateKeyframe/deleteKeyframe 完全无 WithLock 且无 PushHistory，undo 后关键帧状态错位 | 三个 handler 全部添加 WithLock + PushHistory，关键帧增删改可撤销、可串行化 |
 | P0-4 | aspectHandler 未检查 SetAspectRatio 返回值，DB 错误时误判成功 | 检查返回值，错误返回 500 |
-| P0-5 | 6 个 group API 和旧版 startExport 缺少 .then(j())，非 2xx 时吞掉后端 error 消息 | 全部补上 .then(j<T>()) 解析错误体 |
+| P0-5 | 6 个 group API 和旧版 startExport 缺少 `.then(j())`，非 2xx 时吞掉后端 error 消息 | 全部补上 `.then(j<T>())` 解析错误体 |
 | P0-6 | split/duplicate/freeze 在 editWithHistory 事务提交后才做关键帧转移，关键帧失败返回 500 导致前端不刷新、前后端状态不一致 | 关键帧失败改为 200 + warning 字段返回，前端正常收到 clips 刷新 |
 
 ### P1 重要（R3 新增）

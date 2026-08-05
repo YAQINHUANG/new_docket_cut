@@ -39,7 +39,7 @@ Subagent 模型：**优先 `cursor-grok-4.5-high-fast`**；连接失败回退 `c
 **非目标（禁止做）：** resume/断点续编（v5.17）、并发多导出 UI、独立 `export_errors` 表、削弱 P-06、自动删文件。
 
 产出：`docs/superpowers/plans/2026-07-20-v5.16-export-ws-history.md`（范围/API/UI/验收/非目标）  
-**规格获批前不写业务实现。**
+规格获批前不写业务实现。
 
 ---
 
@@ -88,7 +88,7 @@ cd web && npx vitest run && npx tsc --noEmit && npm run build
 ## 6. 本机 Docker 真机（必须，完成后写证据）
 
 1. `docker compose -f docker-compose.yml -f docker-compose.local.yml ps`（健康则复用；否则 `up -d --build`）
-2. http://localhost:8080 — admin/admin
+2. <http://localhost:8080> — admin/admin
 3. 覆盖：登录 → 项目 → 导出（观察 **WS/轮询**）→ 取消/失败 → **查看详情** → **历史列表** → 存储面板冒烟
 4. 写入 `docs/review-v5.16-docker-e2e.md` + `docs/manual-test-guide.md` §12  
 5. **未拿到 Docker E2E 证据不得声称完成**

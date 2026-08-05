@@ -37,6 +37,7 @@
 ### 1.3 v5.24 正确性维度基线
 
 v5.24 正确性维度报告（`docs/review-v5.24-adversarial-correctness.md`）结论：0 P0 / 0 P1 / 3 P2 defer：
+
 - P2-CORR-v5.24-1：`_ = apiSrv` 冗余（`ai_plan_shutdown_test.go`）→ v5.25 P2-CORR-1 收尾
 - P2-CORR-v5.24-2：`mktemp -t` 跨平台兼容性（`verify_no_test_helpers_in_prod.sh`）→ v5.25 P2-CORR-2 收尾
 - P2-CORR-v5.24-3：测试清理顺序提示（不需修复）→ v5.25 P2-CORR-3 注释收尾
@@ -137,11 +138,13 @@ trap 'rm -rf "$TMP_DIR"' EXIT INT TERM HUP
 - 注释清晰说明 macOS/Linux 语义差异原因。
 
 **跨平台兼容性验证**：
+
 - Linux GNU coreutils：`mktemp -d` 创建 `$TMPDIR/tmp.XXXXXXXXXX` 目录 ✓
 - macOS BSD：`mktemp -d` 创建 `$TMPDIR/tmp.XXXXXXXXXX` 目录 ✓
 - Windows Git Bash（GNU coreutils）：同 Linux ✓
 
 **trap 信号覆盖验证**：
+
 - EXIT：正常退出时清理 ✓
 - INT（Ctrl+C）：中断时清理 ✓
 - TERM（kill 默认信号）：终止时清理 ✓
@@ -166,6 +169,7 @@ trap 'rm -rf "$TMP_DIR"' EXIT INT TERM HUP
 ```
 
 **准确性验证**：
+
 1. **当前测试无需手动清理**：`:memory:` SQLite 随连接关闭自动释放，`t.Cleanup(srv.Close)` 关闭 httptest.Server 后 store 自动释放。注释准确描述了这一事实。✓
 2. **文件 DB 的清理顺序契约**：「先删数据 → 再删表 → 最后关连接」是正确的数据库 teardown 顺序：
    - 先 DELETE 数据：确保引用该表数据的其他表外键约束不违反（若 PRAGMA foreign_keys = ON）。
@@ -200,6 +204,7 @@ funcBody = rest[:len("func runAIPlanGeneration(")+nextFunc]  // 截取函数体
 **2. `s.shutdownCtx.Err()` 前缀排除注释的有效性**：
 
 经逐行审核，funcBody 内的注释行均不含 `s.shutdownCtx.Err()` 完整字面量：
+
 - 行 5993：`// v5.21 SEC-21-2: shutdownCtx 取消...` — 含 `shutdownCtx` 但无 `s.` 前缀
 - 行 6018：`// 注意：仅检查 shutdownCtx.Err()...` — 含 `shutdownCtx.Err()` 但无 `s.` 前缀
 - 行 6035/6044：含 `shutdownCtx` 但无 `s.shutdownCtx.Err()` 完整字面量
@@ -235,7 +240,7 @@ funcBody = rest[:len("func runAIPlanGeneration(")+nextFunc]  // 截取函数体
 
 case `"99_batches_9900_below_max"` 的 `wantLogContains: "completed in 99 batches"` 断言错误。seedCount=9900 的实际行为：
 
-```
+```text
 循环推演（store.go:2155-2176, maxIterations=100, LIMIT=100）:
   i=0:  iterationsUsed=1,  DELETE 100, n=100, totalDeleted=100,  continue
   i=1:  iterationsUsed=2,  DELETE 100, n=100, totalDeleted=200,  continue
@@ -258,6 +263,7 @@ strings.Contains("", "completed in 99 batches") = false
 **根因**：测试作者假设 9900/100=99 批 → iterationsUsed=99 < 100 → 走 `else if` 分支。但忽略了循环需要第 100 批（i=99）来检测 n=0，且 `iterationsUsed = i + 1` 在 DELETE 前赋值，所以 iterationsUsed=100。
 
 **修复**（方案 A 推荐）：seedCount 改为 9800，wantDeleted 改为 9800。
+
 - 9800/100=98 批删完，第 99 批（i=98）n=0 break，iterationsUsed=99 < 100
 - `else if totalDeleted > 0` → TRUE → 日志 "completed in 99 batches, deleted=9800"
 - 断言 `strings.Contains(logStr, "completed in 99 batches")` → TRUE ✓
@@ -326,6 +332,7 @@ v5.25 重构后（`api.go:5991`）：`rStr := fmt.Sprintf("%v", r)` 仅 Sprintf 
 | marshal 失败 | 6047: `s.shutdownCtx != nil && s.shutdownCtx.Err() != nil` | 6048: log + return | 6055: UpdateAIPlanResult("failed", marshalErrMsg) | ✓ | 6056: truncateForLog |
 
 **对称性验证**：
+
 1. **shutdownCtx 检查**：4 处均使用 `s.shutdownCtx != nil && s.shutdownCtx.Err() != nil`，条件完全一致。✓
 2. **取消时跳过**：4 处均 `log.Printf(...) + return`，跳过 UpdateAIPlanResult。✓
 3. **未取消时写入**：4 处均调用 `UpdateAIPlanResult`，写入对应 status + last_error。✓
@@ -357,6 +364,7 @@ v5.20 引入异步 goroutine（runAIPlanGeneration），v5.21 用 `aiPlanWg` + `
 **3. selftest 脚本跨切片风险**：
 
 `verify_no_test_helpers_selftest.sh` 修改 `store_test_helpers.go` 文件内容（删除 build tag），用 trap 在 EXIT/INT/TERM/HUP 时恢复。若脚本运行期间被 `kill -9`（SIGKILL），trap 无法执行，文件可能停留在「无 build tag」状态。但：
+
 - SIGKILL 无法被 trap 捕获，这是 Unix 限制，非脚本 bug。
 - 脚本注释（行 14-17）说明了 trap 机制。
 - 实际使用场景中 `kill -9` 极少用于 shell 脚本。
@@ -408,6 +416,7 @@ v5.20 引入异步 goroutine（runAIPlanGeneration），v5.21 用 `aiPlanWg` + `
 **P1-CORR-v5.25-1** 必须在 tag 前修复。修复方案 A（推荐）：
 
 `internal/api/ai_plan_cleanup_test.go:436-441`，case `"99_batches_9900_below_max"`：
+
 - `seedCount`: 9900 → 9800
 - `wantDeleted`: 9900 → 9800
 - case 名: `"99_batches_9900_below_max"` → `"98_batches_9800_below_max"`

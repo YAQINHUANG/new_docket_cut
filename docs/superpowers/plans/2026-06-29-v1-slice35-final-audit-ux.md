@@ -2,7 +2,8 @@
 
 > 阶段 8 v1.0 关闭验收第 1 阶段。本计划记录切片 35 的执行情况。
 
-**修订历史:**
+修订历史:
+
 - V1 (2026-06-29): 初始版本。记录 5 维度 subagent 审核、UX 打磨 12 个文件、循环 B 4 维度审核+复审、16 TDD 测试。
 
 ## 对应 Spec
@@ -15,6 +16,7 @@
 ### 执行方式
 
 并行调用 5 个 search subagent 对全项目做最终审核：
+
 - **subagent A（后端安全维度）**：审核 `internal/api/api.go`/`internal/store/store.go`/`internal/session/`/`internal/auth/`/`internal/jobs/`/`internal/llm/`/`internal/ai/`/`internal/timeline/`/`internal/media/`
 - **subagent B（前端正确性维度）**：审核 `web/src/` 全部约 25 个组件
 - **subagent C（功能完整性维度）**：审核约 39 个 API 端点 + 约 25 个前端组件
@@ -57,6 +59,7 @@ EditorPage / PreviewPlayer / Timeline / ParamPanel / ClipToolbar / GroupToolbar 
 ### TDD 测试覆盖
 
 新增 16 个 TDD 测试，分布如下：
+
 - `OfflineBanner.test.tsx`：role=alert + aria-live=assertive（1）
 - `AISuggestionBubble.test.tsx`：× 关闭按钮触摸命中区 ≥ 44pt（1）
 - `ClipToolbar.test.tsx`：所有按钮带 title 属性（1）
@@ -103,6 +106,7 @@ EditorPage / PreviewPlayer / Timeline / ParamPanel / ClipToolbar / GroupToolbar 
 ### 通过判定
 
 4 个 subagent 全部输出"通过" + 全量测试绿：
+
 - Go 13 包通过
 - 前端 26 文件 / 364 测试通过
 - tsc + build 全绿

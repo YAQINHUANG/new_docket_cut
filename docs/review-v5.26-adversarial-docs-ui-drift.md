@@ -195,15 +195,19 @@
 - **新增内容**：`it("v5.26 P2-V25-TC-5: failed 文案显式含「失败」+「重试」两个关键词", ...)` 测试
 - **用户文案契约核对**：
   - 测试断言（行 694-696）：
-    ```
+
+    ```text
     const errorEl = await screen.findByText(/AI 计划生成失败/);
     expect(errorEl.textContent).toContain("失败");
     expect(errorEl.textContent).toContain("重试");
     ```
+
   - 生产代码 `EditorPage.tsx:1177`：
-    ```
+
+    ```text
     setLastError(`AI 计划生成失败：${status.last_error || "未知错误"}，可重试`);
     ```
+
   - 文案含「失败」（在「AI 计划生成失败」）✅
   - 文案含「重试」（在「可重试」）✅
   - ✅ 测试断言与生产代码文案契约一致
@@ -258,6 +262,7 @@
 | EditorPage.test.tsx:674 | `v5.26 P2-V25-TC-5` | ✅ 同上 |
 
 **版本号前缀约定核实**：
+
 - `P2-V25-TC-N`：V25 前缀表示 v5.25 defer 项（TC-1/2/5/7），本轮在 v5.26 收尾 ✅
 - `P2-V26-SEC-N` / `P1-V26-TC-N`：V26 前缀表示 v5.26 新发现项 ✅
 - `P2-CORR-v5.25-N`：v5.25 前缀表示 v5.25 代码 CORR 修复 defer 项 ✅

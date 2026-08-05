@@ -1,6 +1,7 @@
 # 设计：持久视频分组 + 批量操作（需求 2）
 
-**修订历史:**
+修订历史:
+
 - V1 (2026-06-03): 初始版本。确定持久分组(clip 加 group_id)、加入/移出按钮交互、连续块不变量、允许多组、批量删除/复制/移动/解散，及三条细化(已分组不可新建组/复制副本成新组接在原组后/加入续接到组尾)。
 
 ---
@@ -17,7 +18,7 @@
 
 `clips` 表新增列：
 
-```
+```text
 group_id INTEGER NOT NULL DEFAULT 0   -- 0 = 未分组；相同非零值 = 同一连续块组
 ```
 
@@ -27,7 +28,8 @@ group_id INTEGER NOT NULL DEFAULT 0   -- 0 = 未分组；相同非零值 = 同�
 
 ## 3. 交互与视觉
 
-**工具栏新增按钮（基于中线当前片段）：**
+工具栏新增按钮（基于中线当前片段）：
+
 | 按钮 | 启用条件 | 行为 |
 |---|---|---|
 | 新建分组 | 当前片段**未分组** | 给当前片段分配新 group_id；activeGroupId = 新 id |
@@ -68,7 +70,8 @@ func Dissolve(cs []TClip, groupID int64) ([]TClip, error)
 ```
 
 API 端点（经 `editWithHistory`，复用 ID 保持型 `ReplaceClips`）：
-```
+
+```text
 POST /projects/:id/groups/new        {clip_id}
 POST /projects/:id/groups/join       {clip_id, group_id}
 POST /projects/:id/clips/:cid/leave-group
@@ -77,6 +80,7 @@ POST /projects/:id/groups/:gid/duplicate
 POST /projects/:id/groups/:gid/move  {dir}
 POST /projects/:id/groups/:gid/dissolve
 ```
+
 新 group_id 由 handler 取 `max(group_id)+1` 后传入纯函数。
 
 ## 6. 前端

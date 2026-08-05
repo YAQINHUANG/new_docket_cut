@@ -22,6 +22,7 @@
 ### 2.1 实现审查
 
 **index.html 修改前**:
+
 ```html
 <script>
   (function () { /* 主题初始化 */ })();
@@ -29,6 +30,7 @@
 ```
 
 **index.html 修改后**:
+
 ```html
 <script nonce="csp-nonce-placeholder">
   (function () { /* 主题初始化 */ })();
@@ -36,6 +38,7 @@
 ```
 
 **两个内联 script 均已添加 nonce 属性**:
+
 - FOUC 主题初始化脚本（`<head>` 内）
 - Service Worker 注册脚本（`<body>` 末尾）
 
@@ -44,12 +47,14 @@
 #### 风险 1: nonce 值硬编码为占位符 → 风险等级：低
 
 **分析**:
+
 - 当前 nonce 值为 `csp-nonce-placeholder`（静态字符串），不是真实的每请求唯一 nonce
 - CSP3 规范要求 nonce 必须是每次请求生成的随机值（≥128 位熵），否则无法防御脚本注入攻击
 - 当前项目**未下发 CSP 头部**，浏览器会忽略 nonce 属性，因此 nonce 占位符不引入任何安全风险
 - 占位符的作用：未来部署 CSP 时，开发者能快速定位需注入真实 nonce 的位置
 
 **验证**:
+
 - 真机浏览器测试 S-5 PASS（内联 script 均有 nonce 属性）
 - 浏览器 Network 面板未观察到 CSP 头部（`Content-Security-Policy` 字段缺失）
 - 页面正常加载，无 CSP 报告违规
@@ -57,16 +62,19 @@
 #### 风险 2: nonce 占位符可被攻击者预测 → 风险等级：低（当前）/ 中（部署 CSP 后）
 
 **分析**:
+
 - 若未来后端配置了 CSP 头部但未注入真实 nonce（仍使用占位符），则 CSP 形同虚设
 - 攻击者可通过 XSS 注入 `<script nonce="csp-nonce-placeholder">` 绕过 CSP
 
 **缓解措施**:
+
 - 在 index.html 注释中明确说明：「未来部署 CSP 时，后端需生成每次请求唯一的 nonce 并注入此处 + 设置 CSP 头部」
 - v5.35 主报告需记录此约束，作为后续 CSP 部署的入口检查项
 
 #### 风险 3: nonce 属性是否影响脚本执行 → 风险等级：无
 
 **验证**:
+
 - TC-1 FOUC 回归测试 PASS：主题初始化脚本正常执行，`data-theme=dark` 在首屏前生效
 - 深色模式功能回归 PASS：三态切换正常，localStorage 持久化正常
 - Service Worker 注册测试 PASS：`navigator.serviceWorker.register('/sw.js')` 正常调用
@@ -91,6 +99,7 @@
 **变更**: 将硬编码色（如 `#0a84ff`）替换为 CSS 变量（如 `var(--color-viz-split)`）。
 
 **安全影响**: 无。
+
 - CSS 变量仅影响渲染样式，不涉及脚本执行或数据传输
 - 变量值在 `:root` 定义，无法被外部注入（除非攻击者已能注入 CSS，此时系统已被攻陷）
 

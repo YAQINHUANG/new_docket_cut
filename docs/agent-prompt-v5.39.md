@@ -1,6 +1,6 @@
 # v5.39 全部阻断项清理开发 Agent 提示词
 
-**修订历史:**
+修订历史:
 
 - V1 (2026-07-27): 创建 v5.39 阻断项修复、真实浏览器验收、外部交付门禁核验与独立复审交接提示词。
 - V2 (2026-07-27): 将阻断项表格改为分项清单，消除 Markdown 表格与行宽格式问题。
@@ -173,19 +173,19 @@ D:\Dev\npm-global\codegraph.cmd init -i .
 
 ### Task 1：原子化 AI 计划生成
 
-**修改范围:**
+修改范围:
 
 - `internal/store/store.go`
 - `internal/api/api.go`
 - `internal/api/ai_plan_async_test.go` 或新建聚焦的并发回归测试文件
 
-**RED 验收:**
+RED 验收:
 
 使用带 barrier 的阻塞型 mock LLM，同时向同一项目发送两个已认证
 `POST /api/projects/:id/ai-plans/generate`。修复前必须稳定观察到两个 202、两个
 `generating` 或两次 LLM 调用中的至少一种错误结果。
 
-**实现契约:**
+实现契约:
 
 - 数据库层提供单次原子“若不存在 generating 则创建”操作；
 - 不允许 handler 继续使用独立 `COUNT` 后再 `INSERT`；
@@ -198,7 +198,7 @@ D:\Dev\npm-global\codegraph.cmd init -i .
 `RowsAffected`，或等价的数据库原子方案。最终接口名称由现有 Store 命名风格决定，
 但必须返回“已创建/已存在/数据库错误”三个可区分结果。
 
-**GREEN 验收:**
+GREEN 验收:
 
 - 两个并发请求恰好一个 202、一个 409；
 - 只有一条 `generating`；
@@ -208,19 +208,19 @@ D:\Dev\npm-global\codegraph.cmd init -i .
 
 ### Task 2：统一 AI apply/reject 状态机
 
-**修改范围:**
+修改范围:
 
 - `internal/store/store.go`
 - `internal/api/api.go`
 - `internal/api/api_test.go` 或新建聚焦状态机测试
 
-**RED 验收:**
+RED 验收:
 
 1. 对同一 pending plan 并发 apply/reject；
 2. 断言禁止出现“clips 已改变且 plan.status=rejected”；
 3. applied/failed 后调用 reject，修复前响应会伪造 `rejected`，随后 GET 又返回原状态。
 
-**实现契约:**
+实现契约:
 
 - reject 必须使用 `WHERE status='pending'` 的 CAS，或与 apply 共享同一原子临界区；
 - CAS 失败后读取并返回数据库真实状态；
@@ -229,7 +229,7 @@ D:\Dev\npm-global\codegraph.cmd init -i .
 - apply 的 clips 替换与 `applied` 状态仍保持同一事务；
 - 不允许仅修改内存中的 `plan.Status` 伪造成功。
 
-**GREEN 验收:**
+GREEN 验收:
 
 并发执行至少验证 20 轮，每轮终态只能是：
 
@@ -240,13 +240,13 @@ D:\Dev\npm-global\codegraph.cmd init -i .
 
 ### Task 3：隐藏 Tab 副作用延迟到激活时
 
-**修改范围:**
+修改范围:
 
 - `web/src/EditorPage.tsx`
 - `web/src/EditorPage.test.tsx`
 - 必要时相关组件的卸载清理测试
 
-**RED 验收:**
+RED 验收:
 
 默认打开“剪辑”Tab，断言下列副作用均未发生：
 
@@ -260,7 +260,7 @@ D:\Dev\npm-global\codegraph.cmd init -i .
 注意：EditorPage 自身的 sources/clips/markers、health 和项目存储告警请求是合法基线，
 不能误禁。
 
-**实现契约:**
+实现契约:
 
 - 素材与导出面板按 active Tab 条件挂载；
 - 离开 Tab 后组件卸载并释放 WebSocket、timer、请求序号和监听器；
@@ -268,7 +268,7 @@ D:\Dev\npm-global\codegraph.cmd init -i .
 - 如保留表单状态会显著扩大改动，优先选择卸载并重建的最小正确方案；
 - 更新现有“隐藏 Tab 仍保持挂载”测试，不能继续固化错误行为。
 
-**GREEN 验收:**
+GREEN 验收:
 
 - 初始剪辑页无上述隐藏副作用；
 - 首次进入素材 Tab 后才请求媒体根、浏览、probe 并建立 WS；
@@ -278,7 +278,7 @@ D:\Dev\npm-global\codegraph.cmd init -i .
 
 ### Task 4：真实 44pt 触控与响应式修复
 
-**修改范围:**
+修改范围:
 
 - `web/src/app.css`
 - 所有实际写死 `minHeight` / `minWidth` 为 24–32px 的交互组件
@@ -286,7 +286,7 @@ D:\Dev\npm-global\codegraph.cmd init -i .
 - 新建 `web/scripts/browser-smoke-v539.mjs`
 - 更新相关 UI 单测
 
-**实现契约:**
+实现契约:
 
 - 384px 手机视口内，所有可见 `button`、`select`、可点击 input、
   `[role=button]`、`[role=tab]` 的实际命中矩形宽高均 ≥44 CSS px；
@@ -299,7 +299,7 @@ D:\Dev\npm-global\codegraph.cmd init -i .
 - 优先移除冲突的内联 24/28/30/32px，统一复用现有
   `--toolbar-min-h`；若使用 `!important`，报告必须说明必要性和影响面。
 
-**浏览器 RED/GREEN:**
+浏览器 RED/GREEN:
 
 真实 Chromium 登录并打开项目，逐一切换六个 Tab，对全部可见交互控件执行
 `getBoundingClientRect()` 断言。至少覆盖：
@@ -313,13 +313,13 @@ D:\Dev\npm-global\codegraph.cmd init -i .
 
 ### Task 5：PWA 当前缓存优先与确定性回退
 
-**修改范围:**
+修改范围:
 
 - `web/public/sw.js`
 - `web/src/pwa.test.ts`
 - 新建或扩展 PWA 行为测试
 
-**RED 验收:**
+RED 验收:
 
 构造当前缓存和旧缓存都含 `/` / `index.html` 的 CacheStorage：
 
@@ -329,7 +329,7 @@ D:\Dev\npm-global\codegraph.cmd init -i .
 
 修复前必须复现返回旧首页。
 
-**实现契约:**
+实现契约:
 
 - NetworkFirst 失败后先打开 `CACHE_NAME` 并查询当前缓存；
 - 当前缓存缺失时才按明确、可测试的顺序回退上一版本；
@@ -344,14 +344,14 @@ D:\Dev\npm-global\codegraph.cmd init -i .
 
 ### Task 6：生产 UI 错误脱敏
 
-**修改范围:**
+修改范围:
 
 - `web/src/StoragePanel.tsx`
 - `web/src/SourceLibrary.tsx`
 - 与这两个组件直接共享错误展示路径的现有组件
 - 对应测试
 
-**RED 验收:**
+RED 验收:
 
 mock 后端错误包含：
 
@@ -362,7 +362,7 @@ disk full at C:\secret\data\editor.db
 修复前 UI 或成功 toast 会出现原文。测试必须断言生产用户界面不包含
 `disk full`、`C:\secret`、数据库文件名或堆栈。
 
-**实现契约:**
+实现契约:
 
 - 统一使用 `formatError(错误类型, 恢复建议, rawError)`；
 - 用户只看到稳定中文错误类型和可执行恢复建议；
@@ -373,7 +373,7 @@ disk full at C:\secret\data\editor.db
 
 ### Task 7：需求、历史原型与证据口径同步
 
-**修改范围:**
+修改范围:
 
 - `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md`
 - `.trae/specs/v1.1-ui-revamp-source-enhance/spec.md`
@@ -383,7 +383,7 @@ disk full at C:\secret\data\editor.db
 - `docs/superpowers/plans/2026-06-25-next-phase-roadmap.md`
 - 新建 `docs/review-v5.39-development-report.md`
 
-**文档契约:**
+文档契约:
 
 1. 需求文档版本升级到 V14，并追加修订历史；
 2. 删除 §13 已废弃的拖边修剪验收，明确按 O-05/V40 决策废弃；

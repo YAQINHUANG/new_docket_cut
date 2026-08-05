@@ -24,6 +24,7 @@
 **根因**：vitest 默认 test 超时 5s 不足。v5.13-7 / v5.13-5b 含多个 `waitFor`（含 2 处 `{ timeout: 5000 }`），环境负载下 jsdom setup/teardown 累积耗时（单文件 environment 可达 34.60s vs 正常 3.07s）使多 waitFor 测试整体超过 5s test 超时。
 
 **关键证据**：
+
 - 单文件 Run 1：environment 34.60s（异常），2 测试超时
 - 单文件 Run 2：environment 3.07s（正常），42/42 PASS
 - 同一代码、同一机器，仅环境负载差异 → 资源竞争假说确认
@@ -38,6 +39,7 @@
 | **选定（per-test timeout）** | `it(name, fn, 30000)` | ✓ 最小作用域，仅影响 v5.13-7 + v5.13-5b |
 
 **决策**：选用 per-test timeout（`it(name, fn, 30000)`），原因：
+
 1. 最窄作用域：仅影响 2 个 flake 测试
 2. 直接修复根因：提高 test 超时（非 waitFor 超时）
 3. 不削弱断言强度：断言数量与期望值不变
@@ -48,6 +50,7 @@
 ### 2.1 修改文件
 
 `web/src/StoragePanel.test.tsx`：
+
 - Line 1318（v5.13-5b）：`}, 30000);` + 注释
 - Line 1393（v5.13-7）：`}, 30000);` + 注释
 

@@ -10,7 +10,8 @@
 
 ---
 
-**修订历史:**
+修订历史:
+
 - V1 (2026-06-02): 初始版本。对应需求 V6 的 O-19/O-20/O-21、F-02/F-11/F-12、§8（VFR/旋转/HDR）、D-01/D-06/P-05。前置依赖：slice 1 走路骨架（已完成、已验证）。
 
 ---
@@ -23,7 +24,7 @@
 
 ## 文件结构（在 slice 1 基础上）
 
-```
+```text
 internal/media/probe.go + probe_test.go        # ffprobe 元数据
 internal/media/hash.go + hash_test.go          # quick_hash 指纹
 internal/media/ffmpeg.go (修改)                # 代理变体/条带/帧图参数
@@ -51,35 +52,35 @@ package media
 import "testing"
 
 func TestParseProbe(t *testing.T) {
-	j := []byte(`{"streams":[{"codec_type":"video","codec_name":"hevc","width":3840,"height":2160,"avg_frame_rate":"30000/1001","color_transfer":"smpte2084","side_data_list":[{"rotation":-90}]}],"format":{"duration":"12.5"}}`)
-	m, err := parseProbe(j)
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	if m.Codec != "hevc" || m.Width != 3840 || m.Height != 2160 {
-		t.Fatalf("dims: %+v", m)
-	}
-	if m.Fps < 29.9 || m.Fps > 30.0 {
-		t.Fatalf("fps: %v", m.Fps)
-	}
-	if m.Rotation != 270 {
-		t.Fatalf("rotation normalize -90 -> 270, got %d", m.Rotation)
-	}
-	if !m.IsHDR {
-		t.Fatal("smpte2084 should be HDR")
-	}
-	if m.DurationSec != 12.5 {
-		t.Fatalf("dur: %v", m.DurationSec)
-	}
+ j := []byte(`{"streams":[{"codec_type":"video","codec_name":"hevc","width":3840,"height":2160,"avg_frame_rate":"30000/1001","color_transfer":"smpte2084","side_data_list":[{"rotation":-90}]}],"format":{"duration":"12.5"}}`)
+ m, err := parseProbe(j)
+ if err != nil {
+  t.Fatalf("parse: %v", err)
+ }
+ if m.Codec != "hevc" || m.Width != 3840 || m.Height != 2160 {
+  t.Fatalf("dims: %+v", m)
+ }
+ if m.Fps < 29.9 || m.Fps > 30.0 {
+  t.Fatalf("fps: %v", m.Fps)
+ }
+ if m.Rotation != 270 {
+  t.Fatalf("rotation normalize -90 -> 270, got %d", m.Rotation)
+ }
+ if !m.IsHDR {
+  t.Fatal("smpte2084 should be HDR")
+ }
+ if m.DurationSec != 12.5 {
+  t.Fatalf("dur: %v", m.DurationSec)
+ }
 }
 
 func TestSupportedCodec(t *testing.T) {
-	if !Supported("h264") || !Supported("hevc") {
-		t.Fatal("h264/hevc supported")
-	}
-	if Supported("vp9") {
-		t.Fatal("vp9 not supported")
-	}
+ if !Supported("h264") || !Supported("hevc") {
+  t.Fatal("h264/hevc supported")
+ }
+ if Supported("vp9") {
+  t.Fatal("vp9 not supported")
+ }
 }
 ```
 
@@ -92,112 +93,112 @@ func TestSupportedCodec(t *testing.T) {
 package media
 
 import (
-	"context"
-	"encoding/json"
-	"fmt"
-	"math"
-	"os/exec"
-	"strconv"
-	"strings"
+ "context"
+ "encoding/json"
+ "fmt"
+ "math"
+ "os/exec"
+ "strconv"
+ "strings"
 )
 
 type Meta struct {
-	Codec       string
-	Width       int
-	Height      int
-	Fps         float64
-	Rotation    int  // 0/90/180/270 顺时针归一
-	IsHDR       bool
-	DurationSec float64
+ Codec       string
+ Width       int
+ Height      int
+ Fps         float64
+ Rotation    int  // 0/90/180/270 顺时针归一
+ IsHDR       bool
+ DurationSec float64
 }
 
 func Supported(codec string) bool {
-	switch strings.ToLower(codec) {
-	case "h264", "hevc", "h265":
-		return true
-	}
-	return false
+ switch strings.ToLower(codec) {
+ case "h264", "hevc", "h265":
+  return true
+ }
+ return false
 }
 
 func Probe(ctx context.Context, ffprobe, in string) (Meta, error) {
-	out, err := exec.CommandContext(ctx, ffprobe,
-		"-v", "error", "-show_streams", "-show_format", "-of", "json", in).Output()
-	if err != nil {
-		return Meta{}, fmt.Errorf("ffprobe: %w", err)
-	}
-	return parseProbe(out)
+ out, err := exec.CommandContext(ctx, ffprobe,
+  "-v", "error", "-show_streams", "-show_format", "-of", "json", in).Output()
+ if err != nil {
+  return Meta{}, fmt.Errorf("ffprobe: %w", err)
+ }
+ return parseProbe(out)
 }
 
 func parseProbe(b []byte) (Meta, error) {
-	var p struct {
-		Streams []struct {
-			CodecType     string `json:"codec_type"`
-			CodecName     string `json:"codec_name"`
-			Width         int    `json:"width"`
-			Height        int    `json:"height"`
-			AvgFrameRate  string `json:"avg_frame_rate"`
-			ColorTransfer string `json:"color_transfer"`
-			SideData      []struct {
-				Rotation int `json:"rotation"`
-			} `json:"side_data_list"`
-		} `json:"streams"`
-		Format struct {
-			Duration string `json:"duration"`
-		} `json:"format"`
-	}
-	if err := json.Unmarshal(b, &p); err != nil {
-		return Meta{}, err
-	}
-	var m Meta
-	for _, s := range p.Streams {
-		if s.CodecType != "video" {
-			continue
-		}
-		m.Codec = s.CodecName
-		m.Width, m.Height = s.Width, s.Height
-		m.Fps = parseRate(s.AvgFrameRate)
-		if s.ColorTransfer == "smpte2084" || s.ColorTransfer == "arib-std-b67" {
-			m.IsHDR = true
-		}
-		if len(s.SideData) > 0 {
-			m.Rotation = normalizeRotation(s.SideData[0].Rotation)
-		}
-		break
-	}
-	m.DurationSec, _ = strconv.ParseFloat(p.Format.Duration, 64)
-	if m.Codec == "" {
-		return Meta{}, fmt.Errorf("no video stream")
-	}
-	return m, nil
+ var p struct {
+  Streams []struct {
+   CodecType     string `json:"codec_type"`
+   CodecName     string `json:"codec_name"`
+   Width         int    `json:"width"`
+   Height        int    `json:"height"`
+   AvgFrameRate  string `json:"avg_frame_rate"`
+   ColorTransfer string `json:"color_transfer"`
+   SideData      []struct {
+    Rotation int `json:"rotation"`
+   } `json:"side_data_list"`
+  } `json:"streams"`
+  Format struct {
+   Duration string `json:"duration"`
+  } `json:"format"`
+ }
+ if err := json.Unmarshal(b, &p); err != nil {
+  return Meta{}, err
+ }
+ var m Meta
+ for _, s := range p.Streams {
+  if s.CodecType != "video" {
+   continue
+  }
+  m.Codec = s.CodecName
+  m.Width, m.Height = s.Width, s.Height
+  m.Fps = parseRate(s.AvgFrameRate)
+  if s.ColorTransfer == "smpte2084" || s.ColorTransfer == "arib-std-b67" {
+   m.IsHDR = true
+  }
+  if len(s.SideData) > 0 {
+   m.Rotation = normalizeRotation(s.SideData[0].Rotation)
+  }
+  break
+ }
+ m.DurationSec, _ = strconv.ParseFloat(p.Format.Duration, 64)
+ if m.Codec == "" {
+  return Meta{}, fmt.Errorf("no video stream")
+ }
+ return m, nil
 }
 
 func parseRate(r string) float64 {
-	parts := strings.SplitN(r, "/", 2)
-	if len(parts) != 2 {
-		f, _ := strconv.ParseFloat(r, 64)
-		return f
-	}
-	num, _ := strconv.ParseFloat(parts[0], 64)
-	den, _ := strconv.ParseFloat(parts[1], 64)
-	if den == 0 {
-		return 0
-	}
-	return math.Round(num/den*1000) / 1000
+ parts := strings.SplitN(r, "/", 2)
+ if len(parts) != 2 {
+  f, _ := strconv.ParseFloat(r, 64)
+  return f
+ }
+ num, _ := strconv.ParseFloat(parts[0], 64)
+ den, _ := strconv.ParseFloat(parts[1], 64)
+ if den == 0 {
+  return 0
+ }
+ return math.Round(num/den*1000) / 1000
 }
 
 // normalizeRotation 把 ffprobe 的 rotation（常为负、逆时针）归一为 0/90/180/270 顺时针。
 func normalizeRotation(r int) int {
-	r = ((-r) % 360 + 360) % 360
-	switch {
-	case r < 45 || r >= 315:
-		return 0
-	case r < 135:
-		return 90
-	case r < 225:
-		return 180
-	default:
-		return 270
-	}
+ r = ((-r) % 360 + 360) % 360
+ switch {
+ case r < 45 || r >= 315:
+  return 0
+ case r < 135:
+  return 90
+ case r < 225:
+  return 180
+ default:
+  return 270
+ }
 }
 ```
 
@@ -217,29 +218,29 @@ func normalizeRotation(r int) int {
 package media
 
 import (
-	"os"
-	"path/filepath"
-	"testing"
+ "os"
+ "path/filepath"
+ "testing"
 )
 
 func TestQuickHashStableAndDistinct(t *testing.T) {
-	dir := t.TempDir()
-	a := filepath.Join(dir, "a.bin")
-	os.WriteFile(a, []byte("hello world content for hashing 12345"), 0o600)
-	h1, err := QuickHash(a)
-	if err != nil || h1 == "" {
-		t.Fatalf("hash a: %v", err)
-	}
-	h2, _ := QuickHash(a)
-	if h1 != h2 {
-		t.Fatal("hash must be stable")
-	}
-	b := filepath.Join(dir, "b.bin")
-	os.WriteFile(b, []byte("different content entirely here 67890"), 0o600)
-	hb, _ := QuickHash(b)
-	if hb == h1 {
-		t.Fatal("different files must differ")
-	}
+ dir := t.TempDir()
+ a := filepath.Join(dir, "a.bin")
+ os.WriteFile(a, []byte("hello world content for hashing 12345"), 0o600)
+ h1, err := QuickHash(a)
+ if err != nil || h1 == "" {
+  t.Fatalf("hash a: %v", err)
+ }
+ h2, _ := QuickHash(a)
+ if h1 != h2 {
+  t.Fatal("hash must be stable")
+ }
+ b := filepath.Join(dir, "b.bin")
+ os.WriteFile(b, []byte("different content entirely here 67890"), 0o600)
+ hb, _ := QuickHash(b)
+ if hb == h1 {
+  t.Fatal("different files must differ")
+ }
 }
 ```
 
@@ -251,41 +252,41 @@ func TestQuickHashStableAndDistinct(t *testing.T) {
 package media
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
-	"io"
-	"os"
+ "crypto/sha256"
+ "encoding/hex"
+ "fmt"
+ "io"
+ "os"
 )
 
 // QuickHash 用 文件大小 + 头 64KB + 尾 64KB 生成指纹（避免全文件哈希）。
 func QuickHash(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return "", err
-	}
-	const chunk = 64 * 1024
-	h := sha256.New()
-	fmt.Fprintf(h, "size:%d\n", st.Size())
-	head := make([]byte, chunk)
-	n, _ := f.Read(head)
-	h.Write(head[:n])
-	if st.Size() > chunk {
-		off := st.Size() - chunk
-		if off < int64(n) {
-			off = int64(n)
-		}
-		f.Seek(off, io.SeekStart)
-		tail := make([]byte, chunk)
-		tn, _ := f.Read(tail)
-		h.Write(tail[:tn])
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+ f, err := os.Open(path)
+ if err != nil {
+  return "", err
+ }
+ defer f.Close()
+ st, err := f.Stat()
+ if err != nil {
+  return "", err
+ }
+ const chunk = 64 * 1024
+ h := sha256.New()
+ fmt.Fprintf(h, "size:%d\n", st.Size())
+ head := make([]byte, chunk)
+ n, _ := f.Read(head)
+ h.Write(head[:n])
+ if st.Size() > chunk {
+  off := st.Size() - chunk
+  if off < int64(n) {
+   off = int64(n)
+  }
+  f.Seek(off, io.SeekStart)
+  tail := make([]byte, chunk)
+  tn, _ := f.Read(tail)
+  h.Write(tail[:tn])
+ }
+ return hex.EncodeToString(h.Sum(nil)), nil
 }
 ```
 
@@ -303,30 +304,30 @@ func QuickHash(path string) (string, error) {
 ```go
 // internal/store/store_test.go (追加)
 func TestSourceMetaAndFindByHash(t *testing.T) {
-	s := newTestStore(t)
-	p, _ := s.CreateProject("P")
-	src, _ := s.CreateSource(p.ID, "/m/a.mp4")
-	err := s.UpdateSourceMeta(src.ID, SourceMeta{
-		QuickHash: "abc", Codec: "h264", Width: 1920, Height: 1080,
-		Fps: 30, Rotation: 90, IsHDR: false, DurationSec: 8,
-		Proxy720: "/d/720/1.mp4", Proxy480: "/d/480/1.mp4", StripDir: "/d/strip/1",
-		Status: "ready",
-	})
-	if err != nil {
-		t.Fatalf("update meta: %v", err)
-	}
-	got, _ := s.GetSource(src.ID)
-	if got.QuickHash != "abc" || got.Width != 1920 || got.Rotation != 90 || got.Proxy480 == "" {
-		t.Fatalf("meta: %+v", got)
-	}
-	found, _ := s.FindSourceByHash(p.ID, "abc")
-	if found == nil || found.ID != src.ID {
-		t.Fatalf("find by hash failed")
-	}
-	none, _ := s.FindSourceByHash(p.ID, "zzz")
-	if none != nil {
-		t.Fatal("unknown hash should be nil")
-	}
+ s := newTestStore(t)
+ p, _ := s.CreateProject("P")
+ src, _ := s.CreateSource(p.ID, "/m/a.mp4")
+ err := s.UpdateSourceMeta(src.ID, SourceMeta{
+  QuickHash: "abc", Codec: "h264", Width: 1920, Height: 1080,
+  Fps: 30, Rotation: 90, IsHDR: false, DurationSec: 8,
+  Proxy720: "/d/720/1.mp4", Proxy480: "/d/480/1.mp4", StripDir: "/d/strip/1",
+  Status: "ready",
+ })
+ if err != nil {
+  t.Fatalf("update meta: %v", err)
+ }
+ got, _ := s.GetSource(src.ID)
+ if got.QuickHash != "abc" || got.Width != 1920 || got.Rotation != 90 || got.Proxy480 == "" {
+  t.Fatalf("meta: %+v", got)
+ }
+ found, _ := s.FindSourceByHash(p.ID, "abc")
+ if found == nil || found.ID != src.ID {
+  t.Fatalf("find by hash failed")
+ }
+ none, _ := s.FindSourceByHash(p.ID, "zzz")
+ if none != nil {
+  t.Fatal("unknown hash should be nil")
+ }
 }
 ```
 
@@ -338,26 +339,28 @@ func TestSourceMetaAndFindByHash(t *testing.T) {
   - `GetSource`/`ListSources` 的 SELECT 增列。
 
 迁移辅助：
+
 ```go
 // internal/store/store.go (新增)
 func (s *Store) ensureColumn(table, col, decl string) {
-	rows, err := s.db.Query("PRAGMA table_info(" + table + ")")
-	if err != nil {
-		return
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var cid, notnull, pk int
-		var name, ctype string
-		var dflt any
-		rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk)
-		if name == col {
-			return
-		}
-	}
-	s.db.Exec("ALTER TABLE " + table + " ADD COLUMN " + col + " " + decl)
+ rows, err := s.db.Query("PRAGMA table_info(" + table + ")")
+ if err != nil {
+  return
+ }
+ defer rows.Close()
+ for rows.Next() {
+  var cid, notnull, pk int
+  var name, ctype string
+  var dflt any
+  rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk)
+  if name == col {
+   return
+  }
+ }
+ s.db.Exec("ALTER TABLE " + table + " ADD COLUMN " + col + " " + decl)
 }
 ```
+
 在 `Open` 的 schema Exec 之后调用（对 sources 加 quick_hash/codec/width/height/fps/rotation/is_hdr/proxy480/strip_dir 列）。
 
 - [ ] **Step 4: 运行确认通过** → `go test ./internal/store/ -v` PASS
@@ -374,21 +377,21 @@ func (s *Store) ensureColumn(table, col, decl string) {
 ```go
 // internal/media/ffmpeg_test.go (追加)
 func TestProxyVariantArgs(t *testing.T) {
-	a := strings.Join(ProxyVariantArgs("/in.mp4", "/o.mp4", 720, 30, false), " ")
-	if !strings.Contains(a, "scale=-2:720") || !strings.Contains(a, "h264_qsv") {
-		t.Fatalf("720 args: %s", a)
-	}
-	if !strings.Contains(a, "-r 30") || !strings.Contains(a, "cfr") {
-		t.Fatalf("must force CFR: %s", a)
-	}
-	b := strings.Join(ProxyVariantArgs("/in.mp4", "/o.mp4", 480, 30, false), " ")
-	if !strings.Contains(b, "scale=-2:480") || !strings.Contains(b, "800k") {
-		t.Fatalf("480 args: %s", b)
-	}
-	c := strings.Join(ProxyVariantArgs("/in.mp4", "/o.mp4", 720, 30, true), " ")
-	if !strings.Contains(c, "tonemap") || !strings.Contains(c, "zscale") {
-		t.Fatalf("HDR tonemap missing: %s", c)
-	}
+ a := strings.Join(ProxyVariantArgs("/in.mp4", "/o.mp4", 720, 30, false), " ")
+ if !strings.Contains(a, "scale=-2:720") || !strings.Contains(a, "h264_qsv") {
+  t.Fatalf("720 args: %s", a)
+ }
+ if !strings.Contains(a, "-r 30") || !strings.Contains(a, "cfr") {
+  t.Fatalf("must force CFR: %s", a)
+ }
+ b := strings.Join(ProxyVariantArgs("/in.mp4", "/o.mp4", 480, 30, false), " ")
+ if !strings.Contains(b, "scale=-2:480") || !strings.Contains(b, "800k") {
+  t.Fatalf("480 args: %s", b)
+ }
+ c := strings.Join(ProxyVariantArgs("/in.mp4", "/o.mp4", 720, 30, true), " ")
+ if !strings.Contains(c, "tonemap") || !strings.Contains(c, "zscale") {
+  t.Fatalf("HDR tonemap missing: %s", c)
+ }
 }
 ```
 
@@ -398,26 +401,27 @@ func TestProxyVariantArgs(t *testing.T) {
 ```go
 // internal/media/ffmpeg.go (新增)
 func ProxyVariantArgs(in, out string, height int, fps float64, hdr bool) []string {
-	var vf []string
-	if hdr {
-		vf = append(vf, "zscale=transfer=linear:npl=100", "tonemap=tonemap=hable:desat=0",
-			"zscale=primaries=bt709:transfer=bt709:matrix=bt709", "format=yuv420p")
-	}
-	vf = append(vf, fmt.Sprintf("scale=-2:%d", height))
-	br := "1500k"
-	if height <= 480 {
-		br = "800k"
-	}
-	return []string{
-		"-y", "-hide_banner", "-i", in,
-		"-vf", strings.Join(vf, ","),
-		"-r", trimNum(fps), "-vsync", "cfr",
-		"-c:v", "h264_qsv", "-b:v", br,
-		"-c:a", "aac", "-b:a", "128k",
-		out,
-	}
+ var vf []string
+ if hdr {
+  vf = append(vf, "zscale=transfer=linear:npl=100", "tonemap=tonemap=hable:desat=0",
+   "zscale=primaries=bt709:transfer=bt709:matrix=bt709", "format=yuv420p")
+ }
+ vf = append(vf, fmt.Sprintf("scale=-2:%d", height))
+ br := "1500k"
+ if height <= 480 {
+  br = "800k"
+ }
+ return []string{
+  "-y", "-hide_banner", "-i", in,
+  "-vf", strings.Join(vf, ","),
+  "-r", trimNum(fps), "-vsync", "cfr",
+  "-c:v", "h264_qsv", "-b:v", br,
+  "-c:a", "aac", "-b:a", "128k",
+  out,
+ }
 }
 ```
+
 并把 slice1 的 `func ProxyArgs(in, out string) []string { return ProxyVariantArgs(in, out, 720, 30, false) }`。
 
 - [ ] **Step 4: 运行确认通过** → PASS（slice1 原 ProxyArgs 测试不回归）
@@ -433,10 +437,10 @@ func ProxyVariantArgs(in, out string, height int, fps float64, hdr bool) []strin
 
 ```go
 func TestStripArgs(t *testing.T) {
-	a := strings.Join(StripArgs("/in.mp4", "/o/strip_%03d.jpg", 10, 10, 160, 1.0), " ")
-	if !strings.Contains(a, "fps=1/1") || !strings.Contains(a, "tile=10x10") || !strings.Contains(a, "scale=160:-1") {
-		t.Fatalf("strip args: %s", a)
-	}
+ a := strings.Join(StripArgs("/in.mp4", "/o/strip_%03d.jpg", 10, 10, 160, 1.0), " ")
+ if !strings.Contains(a, "fps=1/1") || !strings.Contains(a, "tile=10x10") || !strings.Contains(a, "scale=160:-1") {
+  t.Fatalf("strip args: %s", a)
+ }
 }
 ```
 
@@ -446,12 +450,12 @@ func TestStripArgs(t *testing.T) {
 ```go
 // StripArgs 生成 cols×rows 网格条带；everySec=每隔多少秒取一帧。
 func StripArgs(in, outPattern string, cols, rows, thumbW int, everySec float64) []string {
-	return []string{
-		"-y", "-hide_banner", "-i", in,
-		"-vf", fmt.Sprintf("fps=1/%s,scale=%d:-1,tile=%dx%d", trimNum(everySec), thumbW, cols, rows),
-		"-q:v", "4",
-		outPattern,
-	}
+ return []string{
+  "-y", "-hide_banner", "-i", in,
+  "-vf", fmt.Sprintf("fps=1/%s,scale=%d:-1,tile=%dx%d", trimNum(everySec), thumbW, cols, rows),
+  "-q:v", "4",
+  outPattern,
+ }
 }
 ```
 
@@ -468,10 +472,10 @@ func StripArgs(in, outPattern string, cols, rows, thumbW int, everySec float64) 
 
 ```go
 func TestFrameArgs(t *testing.T) {
-	a := strings.Join(FrameArgs("/in.mp4", "/o.jpg", 3.5), " ")
-	if !strings.Contains(a, "-ss 3.5") || !strings.Contains(a, "-frames:v 1") || !strings.Contains(a, "/o.jpg") {
-		t.Fatalf("frame args: %s", a)
-	}
+ a := strings.Join(FrameArgs("/in.mp4", "/o.jpg", 3.5), " ")
+ if !strings.Contains(a, "-ss 3.5") || !strings.Contains(a, "-frames:v 1") || !strings.Contains(a, "/o.jpg") {
+  t.Fatalf("frame args: %s", a)
+ }
 }
 ```
 
@@ -481,10 +485,10 @@ func TestFrameArgs(t *testing.T) {
 ```go
 // FrameArgs 抽取 atSec 处单帧为 jpg（-ss 在 -i 前为快速 seek）。
 func FrameArgs(in, out string, atSec float64) []string {
-	return []string{
-		"-y", "-hide_banner", "-ss", trimNum(atSec), "-i", in,
-		"-frames:v", "1", "-q:v", "3", out,
-	}
+ return []string{
+  "-y", "-hide_banner", "-ss", trimNum(atSec), "-i", in,
+  "-frames:v", "1", "-q:v", "3", out,
+ }
 }
 ```
 
@@ -504,35 +508,35 @@ func FrameArgs(in, out string, atSec float64) []string {
 package jobs
 
 import (
-	"sync"
-	"sync/atomic"
-	"testing"
-	"time"
+ "sync"
+ "sync/atomic"
+ "testing"
+ "time"
 )
 
 func TestQueueConcurrencyCap(t *testing.T) {
-	var running, maxSeen int32
-	var mu sync.Mutex
-	q := New(2, func(j Job) {
-		n := atomic.AddInt32(&running, 1)
-		mu.Lock()
-		if n > maxSeen {
-			maxSeen = n
-		}
-		mu.Unlock()
-		time.Sleep(30 * time.Millisecond)
-		atomic.AddInt32(&running, -1)
-	})
-	var wg sync.WaitGroup
-	for i := 0; i < 6; i++ {
-		wg.Add(1)
-		q.Submit(Job{ID: int64(i)}, func() { wg.Done() })
-	}
-	wg.Wait()
-	if maxSeen > 2 {
-		t.Fatalf("concurrency exceeded cap: %d", maxSeen)
-	}
-	q.Close()
+ var running, maxSeen int32
+ var mu sync.Mutex
+ q := New(2, func(j Job) {
+  n := atomic.AddInt32(&running, 1)
+  mu.Lock()
+  if n > maxSeen {
+   maxSeen = n
+  }
+  mu.Unlock()
+  time.Sleep(30 * time.Millisecond)
+  atomic.AddInt32(&running, -1)
+ })
+ var wg sync.WaitGroup
+ for i := 0; i < 6; i++ {
+  wg.Add(1)
+  q.Submit(Job{ID: int64(i)}, func() { wg.Done() })
+ }
+ wg.Wait()
+ if maxSeen > 2 {
+  t.Fatalf("concurrency exceeded cap: %d", maxSeen)
+ }
+ q.Close()
 }
 ```
 
@@ -544,33 +548,33 @@ func TestQueueConcurrencyCap(t *testing.T) {
 package jobs
 
 type Job struct {
-	ID   int64
-	Kind string
+ ID   int64
+ Kind string
 }
 
 type item struct {
-	job  Job
-	done func()
+ job  Job
+ done func()
 }
 
 type Queue struct {
-	ch      chan item
-	handler func(Job)
+ ch      chan item
+ handler func(Job)
 }
 
 func New(workers int, handler func(Job)) *Queue {
-	q := &Queue{ch: make(chan item, 256), handler: handler}
-	for i := 0; i < workers; i++ {
-		go func() {
-			for it := range q.ch {
-				q.handler(it.job)
-				if it.done != nil {
-					it.done()
-				}
-			}
-		}()
-	}
-	return q
+ q := &Queue{ch: make(chan item, 256), handler: handler}
+ for i := 0; i < workers; i++ {
+  go func() {
+   for it := range q.ch {
+    q.handler(it.job)
+    if it.done != nil {
+     it.done()
+    }
+   }
+  }()
+ }
+ return q
 }
 
 func (q *Queue) Submit(j Job, done func()) { q.ch <- item{job: j, done: done} }
@@ -595,24 +599,24 @@ package wshub
 import "testing"
 
 func TestBroadcastToProject(t *testing.T) {
-	h := New()
-	ch := h.Subscribe(7)
-	h.Publish(7, []byte(`{"a":1}`))
-	select {
-	case msg := <-ch:
-		if string(msg) != `{"a":1}` {
-			t.Fatalf("msg: %s", msg)
-		}
-	default:
-		t.Fatal("expected message")
-	}
-	h.Publish(9, []byte("x"))
-	select {
-	case <-ch:
-		t.Fatal("should not receive other project's message")
-	default:
-	}
-	h.Unsubscribe(7, ch)
+ h := New()
+ ch := h.Subscribe(7)
+ h.Publish(7, []byte(`{"a":1}`))
+ select {
+ case msg := <-ch:
+  if string(msg) != `{"a":1}` {
+   t.Fatalf("msg: %s", msg)
+  }
+ default:
+  t.Fatal("expected message")
+ }
+ h.Publish(9, []byte("x"))
+ select {
+ case <-ch:
+  t.Fatal("should not receive other project's message")
+ default:
+ }
+ h.Unsubscribe(7, ch)
 }
 ```
 
@@ -626,41 +630,41 @@ package wshub
 import "sync"
 
 type Hub struct {
-	mu   sync.Mutex
-	subs map[int64]map[chan []byte]struct{}
+ mu   sync.Mutex
+ subs map[int64]map[chan []byte]struct{}
 }
 
 func New() *Hub { return &Hub{subs: map[int64]map[chan []byte]struct{}{}} }
 
 func (h *Hub) Subscribe(projectID int64) chan []byte {
-	ch := make(chan []byte, 16)
-	h.mu.Lock()
-	if h.subs[projectID] == nil {
-		h.subs[projectID] = map[chan []byte]struct{}{}
-	}
-	h.subs[projectID][ch] = struct{}{}
-	h.mu.Unlock()
-	return ch
+ ch := make(chan []byte, 16)
+ h.mu.Lock()
+ if h.subs[projectID] == nil {
+  h.subs[projectID] = map[chan []byte]struct{}{}
+ }
+ h.subs[projectID][ch] = struct{}{}
+ h.mu.Unlock()
+ return ch
 }
 
 func (h *Hub) Unsubscribe(projectID int64, ch chan []byte) {
-	h.mu.Lock()
-	if m := h.subs[projectID]; m != nil {
-		delete(m, ch)
-	}
-	h.mu.Unlock()
-	close(ch)
+ h.mu.Lock()
+ if m := h.subs[projectID]; m != nil {
+  delete(m, ch)
+ }
+ h.mu.Unlock()
+ close(ch)
 }
 
 func (h *Hub) Publish(projectID int64, msg []byte) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for ch := range h.subs[projectID] {
-		select {
-		case ch <- msg:
-		default:
-		}
-	}
+ h.mu.Lock()
+ defer h.mu.Unlock()
+ for ch := range h.subs[projectID] {
+  select {
+  case ch <- msg:
+  default:
+  }
+ }
 }
 ```
 
@@ -752,8 +756,10 @@ export function connectProgress(pid: number, onMsg: (m: any) => void): () => voi
 ---
 
 ## 完成标准
+
 - 后端/前端测试全绿；导入产出 720p+480p 代理 + 条带 + 可抽帧；quick_hash 去重生效；并发≤2；WS 进度可见；不支持格式被拒。
 
 ## Self-Review
+
 - 覆盖：O-19(Task9/11)、O-20(Task7/9/12)、O-21(Task12)、F-02(Task4)、F-11(Task1/4)、F-12(Task1/9)、§8 VFR/旋转/HDR(Task1/4)、D-01/P-05 条带(Task5)、D-06 帧图(Task6)。
 - 类型一致：`Meta`(T1)/`SourceMeta`(T3)/`ProxyVariantArgs`(T4)/`jobs.Queue`(T7)/`wshub.Hub`(T8) 贯穿 T9 装配；前端 `browse/sourceFrameURL/connectProgress`(T10) 被 T11/T12 使用。

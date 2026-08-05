@@ -53,6 +53,7 @@ v3.0 第一轮审查已修复 6 项并登记了若干「后续轮次」高危项
 编码器 / 码率触发资源耗尽或加载异常 bsf/codec。
 
 **修复**：
+
 - `allowedVideoCodecs` 白名单：`h264_qsv / hevc_qsv / libx264 / libx265 / mpeg4 / vp9 / av1`
 - `validBitrate`：正则 `^\d{1,9}[kKmM]?$` + 量级上限（k≤1e6、M≤1000、无后缀≤1e9 bps）
 - 在 ffmpeg 构造前返回 400，绝不进入编码流程

@@ -40,7 +40,7 @@
 
 ### 2.1 边界：纯函数测试 0/负数/异常/NaN/MAX_SAFE_INTEGER
 
-**结论：部分满足，存在 5 处边界盲区**
+结论：部分满足，存在 5 处边界盲区
 
 #### 已确认覆盖（证据）
 
@@ -55,6 +55,7 @@
 
 - 文件：`E:\Qin\ai\new_docket_cut\internal\ai\ai.go` L51-57
 - 代码：
+
   ```go
   func clipDurationSec(c store.Clip) float64 {
       fps := c.FrameFPS
@@ -64,6 +65,7 @@
       return float64(c.OutFrame-c.InFrame) / float64(fps)
   }
   ```
+
 - 现状：仅通过 `TestAnalyzeActionPatterns`（ai_test.go L21-23 全部 frame_fps=30）间接覆盖；无独立测试验证 `FrameFPS=0/-1` 时回退到 30 的行为
 - 风险：若未来重构改为 `fps = 60` 默认值，间接测试不会失败（30 仍是测试输入），导致回退行为静默漂移
 - 修复建议：补 `TestClipDurationSecZeroFPSFallback` 单元测试，断言 `FrameFPS=0` 时 `clipDurationSec(Clip{InFrame:0, OutFrame:30, FrameFPS:0}) == 1.0`
@@ -100,12 +102,14 @@
 
 - 文件：`E:\Qin\ai\new_docket_cut\internal\media\export.go` L398-400
 - 代码：
+
   ```go
   const maxSendcmdFrames = 200000 // ~55min@60fps
   if totalFrames > maxSendcmdFrames {
       totalFrames = maxSendcmdFrames
   }
   ```
+
 - 现状：`export_keyframe_test.go` 9 个测试均用小 fps（5/10/30）+短时长（1-4s），`totalFrames` 最大 120，从未触发截断分支
 - 验证：`Grep "maxSendcmdFrames|200000"` 在 `internal/media` 下只命中 `export.go:398-400` 生产代码，无测试代码命中
 - 风险：截断后 `for frame := 0; frame <= totalFrames; frame++` 循环上限变化，但末尾关键帧（如 `TimeSec=dur0`）可能不再被采样，导致 sendcmd 最后一帧 brightness 与预期不符
@@ -116,7 +120,7 @@
 
 ### 2.2 mock 假阳性：测试断言强度足够区分「真正阻止」与「自然隔离」
 
-**结论：基本满足，存在 2 处假阳性风险**
+结论：基本满足，存在 2 处假阳性风险
 
 #### 已确认覆盖（证据）
 
@@ -128,12 +132,14 @@
 
 - 文件：`E:\Qin\ai\new_docket_cut\internal\api\api_test.go` L6193-6224
 - 测试代码：
+
   ```go
   planID, _ := st.CreateAIPlan(proj.ID, planJSON)
   st.UpdateAIPlanStatus(planID, "applied") // 请求前预设 status=applied
   r := post(fmt.Sprintf("/projects/%d/ai-plans/%d/apply", proj.ID, planID), `{}`)
   if r.StatusCode != http.StatusOK { ... }
   ```
+
 - 生产代码：`internal/api/api.go` L5966-5975（锁外早返回）+ L6016-6022（锁内 alreadyApplied 二次检查）
 - 问题：测试在请求前就把 `status` 改成 `applied`，请求进入 handler 时锁外检查 L5966 `if plan.Status != "pending"` 直接命中早返回 L5973，**从未进入锁内 L6016 的二次检查分支**。测试名暗示覆盖「锁内 alreadyApplied」但实际只覆盖「锁外早返回」
 - 风险：若未来移除锁外早返回（认为锁内检查足够），测试仍会通过，但锁内检查的并发竞争场景实际未被验证
@@ -144,6 +150,7 @@
 
 - 文件：`E:\Qin\ai\new_docket_cut\web\src\ActionSummaryPanel.test.tsx` L82-86
 - 测试代码：
+
   ```tsx
   it("加载失败显示错误", async () => {
     (api.getActionSummary as ...).mockRejectedValue(new Error("boom"));
@@ -151,6 +158,7 @@
     await waitFor(() => expect(screen.getByText("加载失败")).toBeTruthy());
   });
   ```
+
 - 问题：测试只验证「加载失败」UI 显示，未验证 `getAdoptionRate`/`getActionTimeline` 是否被调用。若组件在 `getActionSummary` 失败后仍调用其他 API（自然隔离 vs 真正阻止），测试无法区分
 - 风险：未来重构可能让 `getActionSummary` 失败时仍触发 `getAdoptionRate`（造成不必要的网络请求），测试不会失败
 - 修复建议：补 `expect(api.getAdoptionRate).not.toHaveBeenCalled()` 与 `expect(api.getActionTimeline).not.toHaveBeenCalled()` 强断言
@@ -160,7 +168,7 @@
 
 ### 2.3 断言强度：`toHaveBeenCalledTimes(N)` 优于 `toHaveBeenCalledWith`
 
-**结论：基本满足，存在 1 处强度偏弱**
+结论：基本满足，存在 1 处强度偏弱
 
 #### 已确认覆盖（证据）
 
@@ -182,7 +190,7 @@
 
 ### 2.4 cleanup 验证：`not.toHaveBeenCalled` 验证未触发的副作用
 
-**结论：部分满足，存在 2 处 cleanup 验证盲区**
+结论：部分满足，存在 2 处 cleanup 验证盲区
 
 #### 已确认覆盖（证据）
 
@@ -211,7 +219,7 @@
 
 ### 2.5 跨平台：测试用 `os.PathSeparator` 构造路径
 
-**结论：满足，无问题**
+结论：满足，无问题
 
 #### 已确认覆盖（证据）
 
@@ -221,13 +229,13 @@
 - `internal/llm/llm_test.go` L18-34：使用 `httptest.NewServer` 无文件系统依赖
 - `web/src/keyframeMath.test.ts` / `timelineMath.test.ts`：纯函数测试无文件系统依赖
 
-**未发现硬编码路径分隔符的测试代码。**
+未发现硬编码路径分隔符的测试代码。
 
 ---
 
 ### 2.6 回归：每个 P1 修复配套一个回归测试
 
-**结论：基本满足，存在 2 处回归测试缺口**
+结论：基本满足，存在 2 处回归测试缺口
 
 #### 已确认覆盖（证据）
 
@@ -241,6 +249,7 @@
 
 - 文件：`E:\Qin\ai\new_docket_cut\internal\api\api.go` L1531-1542
 - 代码：
+
   ```go
   attempt++
   if attempt > 1 {
@@ -255,6 +264,7 @@
       s.mu.Unlock()
   }
   ```
+
 - 现状：`Grep "retry_count|RetryCount|UpdateExportRetryCount"` 在 `internal/api/export_cancel_v515_test.go` 仅命中注释 L9（`// - exportStatus 从 DB 恢复终态（含 error_code/error_message/retry_count/export_id 字段）`），无实际测试代码命中
 - 风险：v5.15.1 引入的 retry_count 持久化 + 内存同步逻辑未被单测覆盖，若 `UpdateExportRetryCount` 失败或 `s.mu` 锁内 ExportID guard 错误，测试不会失败
 - 修复建议：补 `TestExportRetryCountPersistedAcrossAttempts`，构造 2 次失败+1 次成功的 mock ffmpeg，断言 DB 中 `retry_count=1` 且 WS 推送 `retry_count=1`
@@ -274,13 +284,13 @@
 
 ### 3.1 P0 问题
 
-**无 P0 问题。**
+无 P0 问题。
 
 本次审核未发现测试覆盖维度的 P0 问题。所有缺口均为边界盲区或回归测试缺失，不影响生产代码正确性，且生产代码本身已有防御逻辑（如 `clipDurationSec` 的 `fps<=0` 回退、`GenerateSendcmdFiles` 的 `maxSendcmdFrames` 截断）。
 
 ### 3.2 P1 问题
 
-**无 P1 问题。**
+无 P1 问题。
 
 本次审核未发现测试覆盖维度的 P1 问题。`mock 假阳性`与 `cleanup 验证` 缺口风险等级较低，不会导致生产代码误判。
 
@@ -311,7 +321,7 @@
 2. **P2-TC-6**：`TestApplyAIPlanAlreadyAppliedReturns200` 在 L6216 `UpdateAIPlanStatus(planID, "applied")` 后立即 POST，请求进入 handler 时锁外 L5966 `if plan.Status != "pending"` 直接命中早返回 → 已确认未进入锁内 L6016 二次检查
 3. **P2-TC-11**：`Grep "retry_count|RetryCount|UpdateExportRetryCount"` 在 `export_cancel_v515_test.go` 仅命中注释 L9，无测试代码 → 已确认无 retry_count 单测
 4. **P2-TC-12**：`Grep "quickHash|resolvedHash"` 在 `web/src` 下命中 `EditorPage.test.tsx` L1021-1077 与 `EditorPage.tsx`，未命中 `EditorPage.paste.test.tsx` → 已确认 v5.18 P0-3 回归测试不在 paste 测试文件
-5. **P2-TC-1**：`Grep "TestClipDurationSec" ` 在 `internal/ai` 下无命中 → 已确认无独立单测
+5. **P2-TC-1**：`Grep "TestClipDurationSec"` 在 `internal/ai` 下无命中 → 已确认无独立单测
 6. **P2-TC-3**：`TestTopTransforms`（ai_test.go L285-303）只测 n=2 与 n=10 → 已确认 n=0/n=-1 未测
 7. **P2-TC-4**：`TestFitScaleContainCover`（transform_test.go L7-16）仅测 1920×1080 → 已确认 srcW=0/srcH=0 未测
 

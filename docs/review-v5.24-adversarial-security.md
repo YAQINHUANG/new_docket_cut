@@ -15,6 +15,7 @@
 本次审核采用 `codex-engineering-workflows` 主工作流「代码审核与 Bug 修复」叠加 `security-and-hardening` 专项。
 
 理由：
+
 1. v5.24 是 v5.23 五维度审核登记的 ~18 项 P2 defer 的收尾版本（阶段 1-2 实施 P2-SEC-1、P2-CORR-2、P2-TC-COV-2/5/6/7/9/10、P2-DOC-2、PERF-P2-4、P2-TC-COV-3/8 共 11 项），与 code-review-bugfix 工作流「审核 + 修复 + 回归」契合。
 2. 改动核心是 P2-SEC-1（panic 日志截断）+ P2-CORR-2（marshal 失败路径补 shutdownCtx 检查）+ P2-TC-COV-3（新增 SEC-22-1 主动守卫脚本），均直接关联安全维度；其他改动（测试覆盖强化、文档同步、benchmark 数据）需从 SQL 注入、敏感信息泄漏、生产二进制污染、shell 脚本注入等维度做对抗审查。
 3. 工作流要求「分级问题：每个问题必须写代码位置、事实、影响、复现依据、修复建议和验证方法；推测不得写成已确认 Bug；既有问题单独列出」——本报告严格按此格式输出。
@@ -60,6 +61,7 @@
 
 - **位置**：[`internal/api/api.go:5975-5982`](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L5975-L5982)
 - **事实**：v5.23 P2-SEC-1 登记的「既有 panic 日志未截断」问题已在 v5.24 修复：
+
   ```go
   // v5.24 P2-SEC-1: 既有 panic 日志未截断，与 panicMsg 截断逻辑（下方 line 5985-5987）不一致。
   panicLogMsg := fmt.Sprintf("%v", r)
@@ -68,6 +70,7 @@
   }
   log.Printf("runAIPlanGeneration panic planID=%d: %s", planID, panicLogMsg)
   ```
+
 - **安全审查**：
   1. **4MB 响应体泄漏风险已消除**：截断逻辑在 `log.Printf` 之前执行，4MB 字符串被截断为 500 字符 + "...(truncated)" 后缀（14 字符），总长 514 字符。LLM client panic 的 `r`（含 4MB 响应体场景）不再原样写入日志文件。
   2. **截断逻辑正确性**：`len(panicLogMsg) > 500` 严格大于，`panicLogMsg[:500]` 取前 500 字符（Go 切片语法正确，基于字节计数，对 UTF-8 多字节字符可能在字符中间截断但无安全影响）。拼接后缀后总长 514 字符，与 `TestPanicPathLastErrorTruncation` 断言（line 342-344：`len(plan.LastError) > 514` 失败）口径一致。
@@ -83,6 +86,7 @@
 
 - **位置**：[`internal/api/api.go:6037-6048`](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L6037-L6048)
 - **事实**：v5.23 P2-CORR-2 登记的「marshal 失败路径缺 shutdownCtx 检查（与其他 3 处路径不一致）」已在 v5.24 修复：
+
   ```go
   if merr != nil {
       // v5.24 P2-CORR-2: 与 panic/LLM 错误/成功 3 处路径一致，marshal 失败也检查 shutdownCtx。
@@ -96,6 +100,7 @@
       return
   }
   ```
+
 - **安全审查**：
   1. **shutdownCtx 检查正确性**：条件 `s.shutdownCtx != nil && s.shutdownCtx.Err() != nil` 与 panic 路径（line 5985）、LLM 错误路径（line 6011）、成功路径（line 6031）完全一致。4 处路径模式统一，防御性深度闭合。
   2. **TOCTOU 窗口说明**：注释（line 6039-6040）正确说明「实际 TOCTOU 窗口被上方 success-path 检查（line 6031-6034）消除」——若 shutdownCtx 已取消，success-path 检查会 return，永远到不了 marshal 失败路径。本修复属「防御性深度 + 4 处路径一致性」，非修复实际可触发 bug，与 P2-CORR-2 登记描述一致。
@@ -180,23 +185,28 @@
 - **关联修复**：P2-CORR-2（本轮新增 shutdownCtx 检查时未顺手补截断）
 - **事实**：
   - P2-CORR-2 新增 shutdownCtx 检查后，marshal 失败路径调用：
+
     ```go
     s.d.Store.UpdateAIPlanResult(planID, "", "failed", "marshal plan output: "+merr.Error())
     ```
+
   - `merr.Error()` 未做 500 字符截断，与 panic 路径（line 5991-5994 对 panicMsg 截断）和 LLM 错误路径（line 6017-6020 对 errMsg 截断）不一致
   - 4 处错误路径截断一致性：
+
     | 路径 | 位置 | 截断 | 上限 |
     |------|------|------|------|
     | panic | line 5991-5994 | ✅ panicMsg 截断 500 + 后缀 14 = 514 | 514 |
     | LLM 错误 | line 6017-6020 | ✅ errMsg 截断 500 + 后缀 14 = 514 | 514 |
     | **marshal 失败** | line 6045 | ❌ merr.Error() 不截断 | 无上限 |
     | 成功 | line 6050-6052 | N/A（无 error） | N/A |
+
 - **影响**：
   - `json.Marshal` 错误消息通常 < 200 字符（如 `"json: unsupported value: NaN"`），无实际触发路径
   - 但理论上若 `llm.PlanOutput` 或 `llm.PlanItem` 实现自定义 `MarshalJSON` 返回超长 error，可能超过 500 字符
   - 与 P2-SEC-1 修复的「4MB 响应体截断」防御性深度目标不一致——P2-SEC-1 截断 panic 日志，但 marshal 失败的 DB last_error 列无截断保护
 - **复现依据**：理论场景。需 `llm.PlanOutput` 实现自定义 `MarshalJSON` 返回 > 500 字符 error。当前代码 `llm.PlanOutput` 是普通 struct 无自定义 MarshalJSON，`json.Marshal` 错误来自标准库，长度可控。
 - **修复建议**：抽取共用 helper 统一所有错误路径截断：
+
   ```go
   // truncateForLog 截断字符串至 max 字符 + "...(truncated)" 后缀
   func truncateForLog(s string, max int) string {
@@ -206,11 +216,14 @@
       return s
   }
   ```
+
   marshal 失败路径改为：
+
   ```go
   marshalErr := truncateForLog("marshal plan output: "+merr.Error(), 500)
   if uerr := s.d.Store.UpdateAIPlanResult(planID, "", "failed", marshalErr); uerr != nil { ... }
   ```
+
   同时可重构 panic 路径（line 5991-5994）和 LLM 错误路径（line 6017-6020）使用同一 helper，消除 4 处截断逻辑重复。
 - **验证方法**：新增测试 `TestMarshalFailureLastErrorTruncation`，构造自定义 `MarshalJSON` 返回 600 字符 error，断言 `len(plan.LastError) <= 514` 且 `strings.HasSuffix(plan.LastError, "...(truncated)")`。
 - **P2 分级依据**：理论风险，无实际触发路径（当前 `llm.PlanOutput` 无自定义 MarshalJSON）。建议 v5.25 统一所有错误路径截断逻辑。
@@ -230,10 +243,12 @@
   - P2-SAFE-2 登记的「CI 主动守卫」需求仅部分闭合：工具就绪，自动化缺失
 - **复现依据**：Glob `.github/workflows/*.yml` 与 `.gitlab-ci.yml` 确认无调用 `verify_no_test_helpers_in_prod.sh` 的步骤。
 - **修复建议**：在 CI workflow 中添加步骤（以 GitHub Actions 为例）：
+
   ```yaml
   - name: Verify no test helpers in production binary
     run: bash scripts/verify_no_test_helpers_in_prod.sh
   ```
+
   若仓库无 CI 配置，建议在 AGENTS.md §测试命令中明确「提交前必跑」清单，包含该脚本。
 - **验证方法**：CI 配置文件 grep `verify_no_test_helpers_in_prod` 应命中 1 处调用步骤。
 - **P2 分级依据**：提供了工具但未自动化，当前依赖被动 fail-fast 仍安全。登记 v5.25 补 CI 集成。
@@ -259,12 +274,14 @@
   - mktemp：在 Linux GNU coreutils 8.x+ 运行 `mktemp -t videoeditor_prod_XXXXXX`，观察是否报错
   - trap：`bash scripts/verify_no_test_helpers_in_prod.sh &` 后 `kill -INT %1`，检查临时文件是否残留（EXIT trap 应触发，但防御性深度仍建议补信号覆盖）
 - **修复建议**：
+
   ```bash
   # 改用 mktemp 不带 -t，依赖 $TMPDIR 默认行为，跨平台一致
   TMP_BIN="$(mktemp)"
   # 补充 INT/TERM/HUP 信号覆盖
   trap 'rm -f "$TMP_BIN"' EXIT INT TERM HUP
   ```
+
 - **验证方法**：
   1. Linux/macOS/Windows Git Bash 三平台运行 `mktemp` 不带参数，应均成功创建临时文件
   2. 修改后运行 `bash scripts/verify_no_test_helpers_in_prod.sh &` 后 `kill -INT %1`，检查 `$TMPDIR` 下无 `tmp.XXXXXX` 残留
@@ -283,11 +300,13 @@
   - 与 P2-SEC-1 截断逻辑不一致，4 处日志均无防御性深度
 - **复现依据**：理论场景。当前 SQLite error 长度可控。
 - **修复建议**：与 P2-SEC-3 共用 `truncateForLog` helper，统一所有日志截断：
+
   ```go
   if uerr := s.d.Store.UpdateAIPlanResult(...); uerr != nil {
       log.Printf("... UpdateAIPlanResult failed (planID=%d): %s", planID, truncateForLog(fmt.Sprintf("%v", uerr), 500))
   }
   ```
+
 - **验证方法**：新增测试 `TestUpdateAIPlanResultErrorLogTruncation`，mock DB 返回 > 500 字符 error，断言日志长度 ≤ 514。
 - **P2 分级依据**：既有问题（v5.21 P2-NEW-2 引入第一处），非 v5.24 回归。建议 v5.25 与 P2-SEC-3 一并统一处理。
 
@@ -408,6 +427,7 @@ go test -tags test ./internal/api/... -run TestMarshalFailureLastErrorTruncation
 **审核结论**：v5.24 阶段 1-2 改动从安全维度审查**未发现 P0/P1 问题**。P2-SEC-1 panic 日志截断修复正确，4MB 响应体不再泄漏到日志；P2-CORR-2 marshal 失败路径 shutdownCtx 检查与 4 处路径一致；P2-TC-COV-2 uerr 分支测试安全无副作用；P2-TC-COV-3 SEC-22-1 主动守卫脚本逻辑正确无注入风险。4 项 P2 均为防御性深度改进或既有基线问题，不阻塞 v5.24 tag。
 
 **建议处置**：
+
 - v5.24 tag：可发布（0 P0 / 0 P1）
 - v5.25 待办：4 项 P2，建议合并 P2-SEC-3 + P2-LOG-1 统一抽取 `truncateForLog` helper
 

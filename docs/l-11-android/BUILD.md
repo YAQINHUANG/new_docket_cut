@@ -1,4 +1,10 @@
-# L-11 Android 原生壳构建指南 (v1.6)
+# L-11 Android 原生壳构建指南 (v1.6 / V49)
+
+**修订历史:**
+
+- V1 (2026-07-08): 初始 Android 原生壳构建与 TLS 配置指南。
+- V2 (2026-08-05): 同步 V47 Capacitor 依赖、HTTPS-only 安全基线与 5554 受控链路边界；主/release 仅信任系统 CA，debug 临时 user CA 不得用于生产。
+- V3 (2026-08-05): 同步 V49 bootstrap 入口；由脚本生成/修复 ignored Android 工程、写入 main/debug 安全模板并归一化 Manifest，避免手工配置漂移。
 
 ## 概述
 
@@ -8,7 +14,7 @@
 
 ## 前置环境要求
 
-- **JDK 17+**：Capacitor 7+ 要求，需用户升级，当前开发机 Java 8 不兼容
+- **JDK 21+**：当前 Capacitor 8 / Android 工程构建要求，当前开发机 Java 8 不兼容
 - **Android Studio Hedgehog (2023.1.1) 或更新版本**
 - **Android SDK 34**：targetSdk 跟随 Capacitor 模板默认值
 - **Gradle 8.x**：Capacitor 7+ 要求，Android Studio 自带，无需单独安装
@@ -20,20 +26,21 @@
 > 所有命令在项目根目录 `e:\Qin\ai\new_docket_cut` 执行，**非 `web/` 子目录**。
 
 1. 构建前端：`cd web && npm run build && cd ..`
-2. 添加 Android 平台（首次）：`npx cap add android`
-3. 同步 Web 资源：`npx cap sync android`
-4. 打开 Android Studio：`npx cap open android`
-5. Android Studio: Build → Build APK(s) → 生成 `app-debug.apk`
-6. 产物路径：`android/app/build/outputs/apk/debug/app-debug.apk`
+2. 运行工程 bootstrap：`pwsh -NoProfile -File scripts/bootstrap-android-v539.ps1`（缺少 ignored `android/` 时自动执行 `cap add android`，复制 main/debug 安全模板，归一化 Manifest 并执行 `cap sync android`）
+3. 打开 Android Studio：`npx cap open android`
+4. Android Studio: Build → Build APK(s) → 生成 `app-debug.apk`
+5. 产物路径：`android/app/build/outputs/apk/debug/app-debug.apk`
+
+> `android/` 默认被 Git 忽略，干净 checkout 不要依赖本机残留目录；每次重新生成或切换依赖后先运行 bootstrap。脚本的 `-SkipSync` 仅用于需要单独检查模板/Manifest 的场景。
 
 ## TLS CA 信任配置（Tailscale HTTPS 必需）
 
 由于 NAS 后端通过 Tailscale 自签 CA 提供 HTTPS 服务，Android WebView 默认不信任该 CA，需手动配置信任链。
 
-1. 在 Tailscale 管理后台导出 CA 证书（Base64 PEM 格式）
-2. 保存为 `android/app/src/main/res/raw/tailscale_ca.pem`
-3. 复制 `docs/l-11-android/network_security_config.xml` 到 `android/app/src/main/res/xml/network_security_config.xml`
-4. 在 `android/app/src/main/AndroidManifest.xml` 的 `<application>` 标签添加 `android:networkSecurityConfig="@xml/network_security_config"`
+1. 在 Tailscale 管理后台导出真实 CA 证书（Base64 PEM 格式），保存为 `android/app/src/main/res/raw/tailscale_ca.pem`；该证书不提交到仓库。
+2. 运行 `pwsh -NoProfile -File scripts/bootstrap-android-v539.ps1`，由脚本写入 `network_security_config.main.xml` 的生产基线并归一化 Manifest。
+3. `docs/l-11-android/network_security_config.main.xml` 只包含系统 CA，不能把 debug 模板或用户 CA 带入 release；`network_security_config.debug.xml` 的 user CA 仅用于 5554 受控自签证书测试。
+4. 生产可信 HTTPS/CA、release 签名和实体设备验收仍需在真实环境完成；本机 bootstrap/5554 证据不能替代这些外环门禁。
 
 ## 后端跨域配置（config.yaml）
 
@@ -47,9 +54,11 @@ auth:
 ```
 
 说明：
+
 - `cors_allowed_origins` 必须包含 `https://localhost`（Capacitor 原生壳的 origin）
 - `cookie_samesite: "none"` 允许跨站 cookie，`Secure` 属性由后端自动派生（sameSite=none 时强制 Secure=true，无需单独配置，要求后端 HTTPS）
 - 默认 PWA 同源场景下无需此配置，仅原生壳访问时启用
+- 主/release `usesCleartextTraffic=false` 且只信任系统 CA；5554 受控脚本使用的 debug user CA overlay 仅用于临时自签证书，不能替代生产可信证书链。
 
 ## 真机验证步骤
 
@@ -63,7 +72,7 @@ auth:
 
 ## 常见问题
 
-- **Java 版本不符**：升级 JDK 17+，设置 `JAVA_HOME`
+- **Java 版本不符**：升级 JDK 21+，设置 `JAVA_HOME`
 - **Capacitor sync 失败**：检查 `web/dist` 是否存在（先 `npm run build`）
 - **WebView 白屏**：检查 `AndroidManifest.xml` 网络权限 + `network_security_config.xml` 配置
 - **TLS 握手失败**：确认 `tailscale_ca.pem` 已放入 `res/raw/` + `network_security_config.xml` 已配置

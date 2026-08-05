@@ -27,10 +27,12 @@
 ## R1 修复项
 
 ### P1-SEC-1 ✅ `pathInDataDir` + strip/waveform/frame 纵深防御
+
 - StripDir/WaveformPath/ProxyPath 必须落在 DataDir；越界 403 / 空波形
 - DataDir 空时放行（兼容未注入 DataDir 的单测）
 
 ### P1-SEC-2 ✅ applyAIPlan skipped 通用 reason
+
 - `split/delete/transform failed`，细节仅写服务端日志
 
 ### P1-SW-1 ✅ CACHE_NAME → `v4.8-pwa-20260711`

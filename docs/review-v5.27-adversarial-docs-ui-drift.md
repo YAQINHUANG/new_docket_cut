@@ -57,15 +57,15 @@
 
 ### §3.1 P0 问题（阻塞 tag）
 
-**无。**
+无。
 
 ### §3.2 P1 问题（tag 前必修，配套回归测试）
 
-**无。**
+无。
 
 ### §3.3 P2 问题（快速修复或 defer）
 
-**无。**
+无。
 
 > v5.26 登记的 2 项 P2-DOC-NEW（矩阵标题措辞瑕疵 + 注释引用省略对象前缀）已在 v5.26 阶段 10 就地修复。本轮 7 项 P2 defer 修复未引入新的文档/UI 一致性问题。
 
@@ -124,16 +124,20 @@
 - **新增内容**：`last_error: ""` 空字符串时回退文案断言
 - **用户文案契约核对**：
   - 测试断言（行 729-733）：
-    ```
+
+    ```text
     const errorEl = await screen.findByText(/AI 计划生成失败/);
     expect(errorEl.textContent).toContain("未知错误");
     expect(errorEl.textContent).toContain("失败");
     expect(errorEl.textContent).toContain("重试");
     ```
+
   - 生产代码 `EditorPage.tsx:1177`：
-    ```
+
+    ```text
     setLastError(`AI 计划生成失败：${status.last_error || "未知错误"}，可重试`);
     ```
+
   - 文案含「未知错误」（`status.last_error || "未知错误"` 回退）✅
   - 文案含「失败」（在「AI 计划生成失败」）✅
   - 文案含「重试」（在「可重试」）✅
@@ -162,6 +166,7 @@
 | EditorPage.test.tsx:701 | `v5.27 P2-V26-TC-5` | ✅ 本轮新增 |
 
 **版本号前缀约定核实**：
+
 - `P2-V26-TC-N`：V26 前缀表示 v5.26 defer 项（TC-1/2/3/4/5/6），本轮在 v5.27 收尾 ✅
 - `P2-V26-SEC-N`：V26 前缀表示 v5.26 安全维度 defer 项 ✅
 - `P2-CORR-v5.26-N`：v5.26 前缀表示 v5.26 代码 CORR 修复 defer 项 ✅
@@ -219,6 +224,7 @@
 ### 6.1 任务要求
 
 任务 §2.1 B 明确要求：
+
 - v5.20-v5.26 连续 7 轮 P2 收尾，无新功能开发
 - 需评估是否到了 tag v2.1 的时机
 - 在 `docs/review-v5.27-report.md §6` 给出 tag 建议（推荐 tag v2.1 或 defer）

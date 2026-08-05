@@ -35,7 +35,7 @@ v5.30 完成方向 E（UX 打磨）首批任务：UI 文案中文化 + 5 维度�
 
 ### 2.2 ParamPanel.tsx（4 处 fit mode + 3 处音量/静音 + 2 处倒放 + 6 处 AI plan = 15 处）
 
-**Fit mode 按钮（4 处）**
+Fit mode 按钮（4 处）
 
 | 行号 | 原文 | 译文 |
 |------|------|------|
@@ -44,7 +44,7 @@ v5.30 完成方向 E（UX 打磨）首批任务：UI 文案中文化 + 5 维度�
 | 315 | "Custom" | "自定义" |
 | 322 | "Blur" | "模糊" |
 
-**音量/静音（3 处）**
+音量/静音（3 处）
 
 | 行号 | 原文 | 译文 |
 |------|------|------|
@@ -52,14 +52,14 @@ v5.30 完成方向 E（UX 打磨）首批任务：UI 文案中文化 + 5 维度�
 | 460 | "Unmute" (aria-label) | "取消静音" |
 | 460 | "Mute" (aria-label) | "静音" |
 
-**倒放（2 处）**
+倒放（2 处）
 
 | 行号 | 原文 | 译文 |
 |------|------|------|
 | 518 | "Reverse" (aria-label) | "倒放" / "倒放（已开启）" |
 | 520 | "Reverse" (按钮显示) | "倒放" / "◀◀ 倒放" |
 
-**AI plan 描述（6 处）**
+AI plan 描述（6 处）
 
 | 行号 | 原文/枚举 | 译文 |
 |------|----------|------|
@@ -108,6 +108,7 @@ v5.30 完成方向 E（UX 打磨）首批任务：UI 文案中文化 + 5 维度�
 ### 2.7 保留不译
 
 按需求约定，以下英文术语保留不译：
+
 - 技术术语：FFmpeg / PWA / AI / API / CSS / JSON / PCM
 - API 枚举值：`onFitModeChange("contain")` / `"cover"` / `"blur"`（后端契约不变）
 - `it.action` 枚举：`"split"` / `"delete"` / `"transform"` / `"speed"`（仅 UI 显示层映射为中文）
@@ -212,10 +213,12 @@ v5.30 完成方向 E（UX 打磨）首批任务：UI 文案中文化 + 5 维度�
 ### 6.2 P2 登记
 
 **P2-V30-TC-1**：ErrorBoundary / SourcePreviewModal / ExportedList 回退文案缺直接测试断言。
+
 - 影响：低。回退文案为简单 `??` / `||` 表达式，行为确定性高。且为既有覆盖盲区，非 v5.30 回归
 - 处置：defer 至 v5.31+
 
 **P2-V30-TC-2**：测试描述（`it()` 名称）未与断言同步中文化。
+
 - 影响：低。开发者面向标签，不影响测试正确性或覆盖度
 - 处置：defer 至 v5.31+
 
@@ -253,7 +256,7 @@ v5.30 完成方向 E（UX 打磨）首批任务：UI 文案中文化 + 5 维度�
 
 ### 修改文件（6 个生产代码 + 3 个测试代码 = 9 个）
 
-**生产代码（6 个）**
+生产代码（6 个）
 
 1. `web/src/ErrorBoundary.tsx` — 3 处文案中文化
 2. `web/src/ParamPanel.tsx` — Fit mode 4 按钮 + 音量/静音 3 处 + 倒放 2 处 + AI plan 6 处 中文化
@@ -262,11 +265,11 @@ v5.30 完成方向 E（UX 打磨）首批任务：UI 文案中文化 + 5 维度�
 5. `web/src/ExportedList.tsx` — "自动" 回退文案中文化（bitrate + vcodec）
 6. `web/public/sw.js` — CACHE_NAME v5.28→v5.30-pwa-20260723
 
-**测试代码（3 个）**
+测试代码（3 个）
 
-7. `web/src/pwa.test.ts` — currentVersion 28→30 + 注释更新
-8. `web/src/ParamPanel.test.tsx` — 12 处断言中文化
-9. `web/src/EditorPage.test.tsx` — 4 处断言中文化
+1. `web/src/pwa.test.ts` — currentVersion 28→30 + 注释更新
+2. `web/src/ParamPanel.test.tsx` — 12 处断言中文化
+3. `web/src/EditorPage.test.tsx` — 4 处断言中文化
 
 ### 新增文件（6 个）
 
@@ -295,4 +298,4 @@ v5.30 任务闭环：
 
 ---
 
-**主报告闭环。下一阶段：见 `docs/agent-prompt-v5.31.md`（错误提示优化 + P2 defer 收尾）；短审见 `docs/review-v5.30.1-report.md`。**
+主报告闭环。下一阶段：见 `docs/agent-prompt-v5.31.md`（错误提示优化 + P2 defer 收尾）；短审见 `docs/review-v5.30.1-report.md`。

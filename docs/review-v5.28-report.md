@@ -41,6 +41,7 @@ v5.28 完成 v5.27 收尾 4 项 P2 闭合 + tag v2.1 执行 + 下一阶段功能
 **P2-V27-TC-1**：`internal/api/ai_plan_shutdown_test.go` 多行注释状态机缺配套边界测试。
 
 **处置**：
+
 1. 从 `TestShutdownCtxCheckAllFourPaths` 抽取 `countShutdownCtxAndUpdateCalls(funcBody string) (codeCount int, updateCount int)` helper 函数
    - 含 `inBlockComment` 状态机（`/* */` 块注释跟踪）
    - 单行注释跳过（`strings.HasPrefix(strings.TrimSpace(line), "//")`）
@@ -61,6 +62,7 @@ v5.28 完成 v5.27 收尾 4 项 P2 闭合 + tag v2.1 执行 + 下一阶段功能
 **P2-DOC-NEW-2**：`internal/api/ai_plan_async_test.go:601` 行号引用过时。
 
 **修复**：
+
 - 行 272-273：`5996-5998` → `6024-6032`（v5.25 重构后正常错误路径行号变化）
 - 行 613-614：`api.go:5974-5980` → `api.go:6042-6058`（marshal 失败分支）
 
@@ -129,6 +131,7 @@ v5.28 完成 v5.27 收尾 4 项 P2 闭合 + tag v2.1 执行 + 下一阶段功能
 **评估结论**（来自 v5.27 主报告 §6.7）：推荐 tag v2.1。
 
 **依据**：
+
 - v5.20 引入 AI 计划异步任务化（用户可见变更：从同步 65s 阻塞改为异步 202+轮询+2min超时+失败可重试）
 - v5.21-v5.27 连续 7 轮 5 维度对抗审核加固，0 P0 / 0 P1
 - 全量测试全绿（Go 13 包 + Vitest 784）
@@ -137,6 +140,7 @@ v5.28 完成 v5.27 收尾 4 项 P2 闭合 + tag v2.1 执行 + 下一阶段功能
 - 语义化版本 MINOR bump（v2.0 → v2.1，新功能 + 0 P0/P1）
 
 **执行**：
+
 - 旧 v2.1 tag（f8b11e3，切片69-72 时代，567 测试）存在冲突
 - 旧 tag 仅本地（从未 push），无远程影响
 - 删除旧 tag + 在当前 HEAD cd62282 创建新 annotated tag v2.1
@@ -144,7 +148,8 @@ v5.28 完成 v5.27 收尾 4 项 P2 闭合 + tag v2.1 执行 + 下一阶段功能
 - **不 push tag**（用户约束）
 
 **验证**：
-```
+
+```text
 $ git show v2.1 --no-patch
 tag v2.1
 Tagger: YAQINHUANG <806714894@qq.com>
@@ -177,6 +182,7 @@ v5.28 完成后，需求文档 V11 全部 L-01~L-18 已实现，代码层零已�
 **方案 1（推荐）**：方向 B → 方向 A + C 合并 → 方向 D → 方向 E
 
 理由：
+
 1. 先用 1 轮收尾 v5.28 P2 defer（方向 B，工作量低、风险低、保持代码层零已知 P2 缺口连续性）
 2. 再用 1-2 轮做真机性能基线 + 端到端验收（方向 A + C 合并，共享真机环境，用户价值最高）
 3. 最后用 1 轮做 APK 文档支持（方向 D）+ UX 打磨（方向 E）
@@ -260,4 +266,4 @@ v5.28 任务闭环：
 
 ---
 
-**主报告闭环。下一阶段：等用户确认方向后，按 spec-driven-development 流程输出正式 spec + plan + tasks.md + checklist.md。**
+主报告闭环。下一阶段：等用户确认方向后，按 spec-driven-development 流程输出正式 spec + plan + tasks.md + checklist.md。

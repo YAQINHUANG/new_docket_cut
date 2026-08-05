@@ -45,7 +45,7 @@
 
 ### 2.2 改善 ~666x 计算准确性 ✅
 
-**计算**：2000ms / 3ms ≈ 666.67 → 文档标注 **~666x**
+计算**：2000ms / 3ms ≈ 666.67 → 文档标注**~666x
 
 - 数值计算准确：2000 / 3 = 666.666...，约等于 666
 - 量级正确：v5.20 最坏 2000ms vs v5.21 最坏 3ms，确实为 ~666 倍量级
@@ -87,6 +87,7 @@ PERF-5（AbortController CPU 占用未量化）通过 NEW-5 文档闭合：
 **v5.21 V114 评估理由**：响应体最坏 ~520 字节，gzip 头开销 ~80 字节，gzip 压缩反而增加 CPU 开销。
 
 **v5.22 验证**：
+
 - 代码确认响应体仅 `{status, last_error?}`，`last_error` 截断至 500 字符，最坏 `{"status":"failed","last_error":"<500 chars>"}` ≈ 520 字节
 - Gin 默认对 > 1KB 响应才启用 gzip，520 字节 < 1KB 阈值
 - v5.22 未引入新字段，响应体大小不变
@@ -100,6 +101,7 @@ PERF-5（AbortController CPU 占用未量化）通过 NEW-5 文档闭合：
 **v5.21 V114 评估理由**：`idx_ai_plans_status_created` 索引仅 ai_plans 写入时维护，ai_plans 写入频率低（用户主动触发「生成 AI 计划」），写放大可忽略。
 
 **v5.22 验证**：
+
 - ai_plans 写入路径仅 `CreateAIPlanWithStatus`（POST /ai-plans/generate）+ `UpdateAIPlanResult`（goroutine 完成时）
 - 写入频率：用户主动触发，QPS < 1（且有 `CountActiveGeneratingPlans` 守卫防止并发）
 - 索引为 (status, created_at) 复合索引，B+树写入开销 = 1 次页查找 + 1 次页插入，约 1-2ms
@@ -114,6 +116,7 @@ PERF-5（AbortController CPU 占用未量化）通过 NEW-5 文档闭合：
 **v5.22 验证启动期性能影响**：
 
 最坏情况（10010 条终态记录触发 maxIterations=100 上限）：
+
 - 100 批 DELETE，每批 LIMIT 100
 - 每批 DELETE 包含子查询 `SELECT id FROM ai_plans WHERE status IN(...) AND created_at < ? LIMIT 100`，使用 `idx_ai_plans_status_created` 索引
 - 每批 DELETE 约 5-20ms（SQLite + 索引扫描）
@@ -208,4 +211,4 @@ v5.22 改动未引入 P0/P1 性能问题。
    - PERF-TEST-1：测试预置数据性能优化（defer v5.23）
    - PERF-PWA-1：sw.js CACHE_NAME 升级决策（< 10 行，可就地修复或 defer）
 
-**性能维度结论**：✅ **可 tag v5.22**
+性能维度结论**：✅**可 tag v5.22

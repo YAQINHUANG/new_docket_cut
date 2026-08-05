@@ -4,7 +4,8 @@
 > 所有指标均在 Windows Docker 开发环境下测得，与真机生产环境（飞牛 OS NAS）可能存在差异。
 > **v1.9 引用说明**：v1.8/v1.9 无后端性能改造，后端基线（P-03/P-05/P-06/P-08）数据直接引用本文档，详见 `baseline-v1.9.md`（降级方案）。v1.9 真机性能验证方案见 `realdevice-v1.9-plan.md`。
 
-**修订历史:**
+修订历史:
+
 - V1 (2026-06-30): 初始版本。P-03/P-04/P-05/P-06/P-08 五项基线实测+EXPLAIN QUERY PLAN 7 索引验证+Canvas 分层说明+6 条已知限制。
 - V2 (2026-06-30): 切片 36 subagent 审核修复。ffmpeg 命令补 `-y` 避免交互提示；Docker 版本号具体化（29.5.3 + Compose v5.1.4）；Canvas 分层段补实测渲染次数对比（static=1 / dynamic=554 ratio=554.00x）；verify-storage-quota.sh 依赖说明改为 curl+awk+grep（不依赖 jq）。
 - V3 (2026-07-02): v1.1 验证闭环。P-08 真实素材基线重跑（带噪声 noise=20，duration=58s，解决 testsrc 失真问题）；Canvas 分层渲染计数器（Timeline 开发模式 static/dynamic 计数器，Task 4）；弱网自动化测试脚本（bench-weak-network.ts 500ms/2000ms 延迟，Task 5）；已知限制 2/3/5 状态更新。
@@ -97,9 +98,9 @@
 
 | 脚本 | 用途 | 运行方式 | 前置依赖 |
 |------|------|---------|---------|
-| `docs/perf/bench-midframe.go` | P-03 中线帧 p95 | `go run docs/perf/bench-midframe.go -base-url http://localhost:8080 -iterations 100 -project-id 20 -username <USER> -password <PASS>` | Go 标准库，独立运行<br>**请替换为实际凭据** |
+| `docs/perf/bench-midframe.go` | P-03 中线帧 p95 | `go run docs/perf/bench-midframe.go -base-url http://localhost:8080 -iterations 100 -project-id 20 -username <USER> -password <PASS>` | Go 标准库，独立运行；**请替换为实际凭据** |
 | `web/perf/bench-render.ts` | P-04 主线程单帧 | `cd web && npx tsx perf/bench-render.ts` | tsx（npx 自动下载）；node-canvas 不可用时退化为 mock（exit code=2=PASS-MOCK-INSUFFICIENT） |
-| `docs/perf/bench-zoom-max.go` | P-05 最大缩放条带 | `go run docs/perf/bench-zoom-max.go -base-url http://localhost:8080 -project-id 20 -username <USER> -password <PASS>` | Go 标准库，独立运行<br>**请替换为实际凭据** |
+| `docs/perf/bench-zoom-max.go` | P-05 最大缩放条带 | `go run docs/perf/bench-zoom-max.go -base-url http://localhost:8080 -project-id 20 -username <USER> -password <PASS>` | Go 标准库，独立运行；**请替换为实际凭据** |
 | `docs/perf/verify-storage-quota.sh` | P-06 存储告警 | `bash docs/perf/verify-storage-quota.sh`（Linux/WSL/容器） | curl+awk+grep；Windows 用 WSL 或 PowerShell 手动验证（脚本不依赖 jq，所有 JSON 字段提取均用 grep -oE + awk） |
 | `docs/perf/bench-export.sh` | P-08 1080p 导出（testsrc 合成素材） | `bash docs/perf/bench-export.sh`（Linux/WSL/容器） | curl；Windows 用 PowerShell 手动验证（脚本 cleanup 函数会 DELETE /exports/:eid 清理本次创建的导出记录） |
 | `docs/perf/bench-export-realistic.sh` | P-08 1080p 导出（真实素材） | `bash docs/perf/bench-export-realistic.sh`（Linux/WSL） | curl；需先运行 `gen-realistic-media.sh` 生成带噪声素材 |

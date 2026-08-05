@@ -26,15 +26,18 @@
 ## R1 修复项
 
 ### P1-JOB-1 ✅ Queue `WaitGroup`：Close 等待在途 job
+
 - `New` 为每个 worker `Add(1)`，worker 退出 `Done`；`Close` 在 `close(ch)` 后 `wg.Wait()`
 - 与 `main.go`「先关队列再关库」语义对齐
 
 ### P1-SEC-1 ✅ serveFile 拒绝 `uploads/` 前缀
+
 - 登录后亦不可经 `/files/uploads/*` 直读上传暂存文件
 
 ### P1-SW-1 ✅ CACHE_NAME → `v5.0-pwa-20260711`
 
 ### P2-FE-1 ✅ ProjectsPage `mountedRef`
+
 - `refresh`/`listProjects` 卸载后不 `setState`
 
 ### 清理 ✅ 移除 v4.9 Queue 关闭后入队调试埋点（本轮 H1 埋点保留至用户验证）

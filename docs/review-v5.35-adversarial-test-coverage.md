@@ -31,11 +31,13 @@ it("S-5-TC-1: index.html 内联 script 标签均有 nonce 属性", () => {
 ```
 
 **覆盖维度**:
+
 - ✅ 内联 script 数量 ≥2（FOUC + SW 注册）
 - ✅ 外部 script（有 src）排除
 - ✅ 每个内联 script 必须有 nonce 属性
 
 **缺失覆盖**:
+
 - ⚠️ 未验证 nonce 值非空（但真机测试已覆盖）
 
 ### 2.2 C-8-TC-1: app.css :root 定义数据可视化色 CSS 变量
@@ -50,6 +52,7 @@ it("C-8-TC-1: app.css :root 定义数据可视化色 CSS 变量", () => {
 ```
 
 **覆盖维度**:
+
 - ✅ `:root` 与 `[data-theme="dark"]` 共享定义块
 - ✅ 包含操作类型色（split/delete/merge）
 - ✅ 包含状态色（status-ready/status-missing）
@@ -64,6 +67,7 @@ it("C-8-TC-2: 数据可视化色在 [data-theme=light] 下不被覆盖（跨主�
 ```
 
 **覆盖维度**:
+
 - ✅ `[data-theme="light"]` 块不包含 `--color-viz-*` 变量
 - ✅ 验证设计意图：跨主题一致性
 
@@ -97,12 +101,14 @@ it("C-9-TC-2: :root 默认 --toolbar-min-h 为 30px（桌面端密集布局）",
 ### 3.1 S-5 CSP nonce 验证
 
 **测试步骤**:
-1. 打开 http://localhost:8080
+
+1. 打开 <http://localhost:8080>
 2. 提取所有 `<script>` 标签
 3. 验证每个内联 script 有 nonce 属性
 
 **实测结果**:
-```
+
+```text
 [S-5] 找到 3 个 script 标签
   [0] inline=true nonce="csp-nonce-placeholder" (FOUC 脚本)
   [1] inline=false nonce="" (外部模块)
@@ -114,12 +120,14 @@ it("C-9-TC-2: :root 默认 --toolbar-min-h 为 30px（桌面端密集布局）",
 ### 3.2 C-8/D-8 数据可视化色验证
 
 **测试步骤**:
+
 1. 切换到深色模式，读取 `--color-viz-*` 计算值
 2. 切换到浅色模式，读取 `--color-viz-*` 计算值
 3. 验证两组值完全相同
 
 **实测结果**:
-```
+
+```text
 [C-8] 深色模式: { split: '#0a84ff', delete: '#ff453a', merge: '#30d158', ... }
 [C-8] 浅色模式: { split: '#0a84ff', delete: '#ff453a', merge: '#30d158', ... }
 [C-8] 全部已定义: true, 跨主题一致: true
@@ -129,12 +137,14 @@ it("C-9-TC-2: :root 默认 --toolbar-min-h 为 30px（桌面端密集布局）",
 ### 3.3 C-9 密集工具栏响应式验证
 
 **测试步骤**:
+
 1. 移动端视口（375px），读取 `--toolbar-min-h` 计算值
 2. 桌面端视口（1024px），读取 `--toolbar-min-h` 计算值
 3. 验证移动端 44px / 桌面端 30px
 
 **实测结果**:
-```
+
+```text
 [C-9 移动端 375px] --toolbar-min-h = "44px"
 [C-9 桌面端 1024px] --toolbar-min-h = "30px"
 [C-9] 移动端 44px: true, 桌面端 30px: true
@@ -155,14 +165,14 @@ it("C-9-TC-2: :root 默认 --toolbar-min-h 为 30px（桌面端密集布局）",
 
 ### 5.1 Go 测试
 
-```
+```text
 go test -tags test ./... -short -timeout 300s
 → 13 包全绿（11 ok + 2 no test files）
 ```
 
 ### 5.2 Vitest 测试
 
-```
+```text
 npx vitest run
 → Test Files 41 passed (41)
 → Tests 832 passed (832)
@@ -173,21 +183,21 @@ npx vitest run
 
 ### 5.3 TypeScript 类型检查
 
-```
+```text
 npx tsc --noEmit
 → 0 错误
 ```
 
 ### 5.4 Vite 构建
 
-```
+```text
 npx vite build
 → ✓ built in 535ms
 ```
 
 ### 5.5 压力测试
 
-```
+```text
 npm run test:stress
 → [test-stress] 第 10/10 轮 PASS
 → 通过: 10/10, 失败: 0/10

@@ -19,10 +19,12 @@
 ### 后端性能（10 项）
 
 **P1**:
+
 - **P1-1** `ExportArgsV2` 缺少 `-nostats`，导出长视频时 stderr strings.Builder 积累 3.6-15MB → 添加 `-nostats` 抑制每秒统计行
 - **P1-2** `importBatchHandler` 串行 `QuickHash`，100 路径 ~400-700ms → `errgroup.SetLimit(8)` 并行降到 ~50-90ms
 
 **P2**:
+
 - **P2-1** 6 个 handler 锁外 `ListClips` 捕获 before 快照存在 TOCTOU 窗口 → 新增 `editWithHistorySnapshot` 在锁内捕获 before，6 个调用点（split/delete/moveDir/merge/duplicate/freeze）全部迁移
 - **P2-2** `DeleteProject` 手动 DELETE keyframes/ai_suggestions/ai_strategy_weights/ai_plans，但这 4 表已有 FK ON DELETE CASCADE → 移除冗余 DELETE，依赖级联删除
 - **P2-3** `ListAIPlans` 无 LIMIT，长期项目累积过多计划记录 → 加 `LIMIT 100`
@@ -33,9 +35,11 @@
 ### 前端渲染（4 项）
 
 **P1**:
+
 - **P1-FE-4** `PreviewPlayer.seekToPointer` 每次 pointermove 调用 `getBoundingClientRect` 触发强制回流 → `barRectRef` 缓存，pointerdown 时获取、pointerup 时清除
 
 **P2**:
+
 - **P2-FE-1** `Timeline.draw` 每帧重复 `clipAtSec` O(N) 查找 centerClip → 复用 useMemo 缓存的 `centerClip`
 - **P2-FE-5** `Timeline.drawStatic` 中每个 clip 调用 `keyframes.filter` O(C×K) → `keyframesByClip` useMemo Map O(1) 查找
 - **P2-FE-6** `Timeline.drawStatic` group 边界计算用 `includes` O(G²) + 嵌套 forEach O(G×C) → `groupBounds` Map 单次遍历 O(C)
@@ -43,9 +47,11 @@
 ### 媒体管线（3 项）
 
 **P1**:
+
 - **P1-1** 同后端 P1-1（`-nostats`）
 
 **P2**:
+
 - **P2-1** `downsampleWaveform` 用 `float32→float64→math.Abs→float32` 转换链取绝对值 → 位运算 `bits & 0x7FFFFFFF` 清除符号位
 - **P2-3** `FrameArgs`/`StripArgs` 缺少 `-an`，单帧/条带提取仍解码音频 → 添加 `-an` 跳过音频解码
 - **P2-6** `sort.Slice` 反射排序 → `slices.SortFunc` + `cmp.Compare` 泛型零反射

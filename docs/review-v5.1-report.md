@@ -24,6 +24,7 @@
 ## R1 修复项
 
 ### P1-JOB-1 ✅ `scheduleImport` + `importWG` + `WaitImports`
+
 - 统一 importSource/importBatch/relink/upload 调度
 - `Add` 在入队/`go` 之前，避免 Wait 竞态
 - `main.go`：`Close` → `WaitImports` → `Store.Close`

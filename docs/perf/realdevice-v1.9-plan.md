@@ -4,7 +4,8 @@
 > v1.0 真机触摸降级方案见 `realdevice-v1.0.md`（Playwright headless 模拟，13 项测试用例）。
 > 本方案为**设计稿**，数据待用户在真机环境执行后补充。
 
-**修订历史:**
+修订历史:
+
 - V1 (2026-07-08): 初始版本。P-04 真机验证方案设计：Chrome DevTools Performance 录制 + React Profiler 量化 + Timeline 渲染计数器对比。覆盖 v1.8 5 项改造 + v1.9 2 项优化的收益验证。
 
 ## 验证目标
@@ -50,6 +51,7 @@
 ### 步骤 1：连接真机 + 启用远程调试
 
 #### Android（Chrome）
+
 1. 手机开启"开发者选项" → 启用"USB 调试"
 2. USB 连接电脑，手机弹窗确认"允许 USB 调试"
 3. 电脑 Chrome 打开 `chrome://inspect/#devices`
@@ -57,6 +59,7 @@
 5. 在电脑 Chrome `chrome://inspect` 页面找到手机设备，点击 "inspect"
 
 #### iOS（Safari）
+
 1. 手机开启"设置 → Safari → 高级 → Web 检查器"
 2. USB 连接 Mac，手机弹窗确认"信任此电脑"
 3. Mac Safari 开启"开发菜单"（Safari → 设置 → 高级 → 显示开发菜单）
@@ -77,6 +80,7 @@
 6. **对照判定**：V1.8-3 通过条件 = 连续滚动 10s 静态层重建 ≤ 2 次
 
 **预期对比**：
+
 - v1.0 行为：每次 scrollSec 变化触发静态层重建（10s 滚动可能触发 50+ 次重建）
 - v1.9 行为：仅超出 MARGIN_PX 时重建（10s 滚动应 ≤ 2 次）
 
@@ -132,6 +136,7 @@
 5. **对照判定**：V1.9-3 通过 = p95 < 300ms
 
 **注意**：真机环境通过 Tailscale 访问，可能存在额外网络延迟。若 p95 > 300ms：
+
 - 先检查 Tailscale 延迟（`ping 100.126.76.54`）
 - 若 Tailscale 延迟 < 50ms 且 p95 > 300ms → 记录为真机退化
 - 若 Tailscale 延迟 > 100ms → 标注"网络延迟主导"，非后端性能问题

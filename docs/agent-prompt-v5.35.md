@@ -59,6 +59,7 @@ v5.33 对抗审核登记 4 项「可接受现状」P2，本阶段将其收尾闭
 ### 阶段 1：确定范围
 
 读取以下文件确认可接受现状项：
+
 - `docs/review-v5.33-adversarial-security.md`（S-5 明细）
 - `docs/review-v5.33-adversarial-correctness.md`（C-8/C-9 明细）
 - `docs/review-v5.33-adversarial-docs-ui-drift.md`（D-8 明细）
@@ -70,6 +71,7 @@ v5.33 对抗审核登记 4 项「可接受现状」P2，本阶段将其收尾闭
 ### 阶段 2：结构化审核
 
 确认 4 项的闭合标准：
+
 - **S-5 CSP nonce**：内联脚本添加 `nonce` 属性，后端通过 CSP 头部下发 nonce。需查阅 CSP3 规范确认 nonce 用法。**若后端未下发 CSP 头部，则仅在前端添加 nonce 属性作为预防性措施，不影响当前无 CSP 的运行环境。**
 - **C-8/D-8 数据可视化色变量化**：识别残留硬编码色（数据可视化相关），抽取为 CSS 变量。**设计意图保留**：数据可视化色在深色/浅色模式下使用相同色值（不随主题变化），确保数据可读性一致。
 - **C-9 密集工具栏响应式**：识别 30px 按钮所在组件，使用 CSS media query 实现：移动端（`max-width: 768px`）≥44px，桌面端（`min-width: 769px`）允许 30px。
@@ -81,6 +83,7 @@ v5.33 对抗审核登记 4 项「可接受现状」P2，本阶段将其收尾闭
 ### 阶段 4：系统化调试
 
 按 doubt-driven-development 方法论：
+
 1. 复现当前状态（截图/CSS 计算值）
 2. 定位残留硬编码色（grep 搜索 `#` 开头的颜色值）
 3. 最小修复（不扩张改动范围）
@@ -91,31 +94,38 @@ v5.33 对抗审核登记 4 项「可接受现状」P2，本阶段将其收尾闭
 #### RED：编写失败测试
 
 **S-5 CSP nonce 测试**：
+
 - 测试 1：`web/index.html` 内联 script 标签有 `nonce` 属性
 
 **C-8/D-8 数据可视化色变量化测试**：
+
 - 测试 2：数据可视化色使用 CSS 变量（非硬编码）
 - 测试 3：数据可视化色在深色/浅色模式下值相同（设计意图保留）
 
 **C-9 密集工具栏响应式测试**：
+
 - 测试 4：移动端视口（375px）下工具栏按钮 ≥44px
 - 测试 5：桌面端视口（1024px）下工具栏按钮允许 30px
 
 #### GREEN：实现功能使测试通过
 
 **A S-5 CSP nonce**：
+
 1. 修改 `web/index.html`：内联 script 标签添加 `nonce` 属性
 2. **注意**：当前无 CSP 头部，nonce 值可为空或占位符。若后端未来下发 CSP 头部，需通过模板注入真实 nonce。本阶段仅做前端预防性改造。
 3. **若 Go 后端有 HTML 模板渲染**：修改后端注入 nonce（查阅 `internal/api/` 或 `cmd/server/` 确认）
 
 **B C-8/D-8 数据可视化色变量化**：
+
 1. 在 `web/src/app.css` 新增数据可视化色变量（如 `--color-viz-1` / `--color-viz-2` 等）
 2. 在 `:root` 和 `[data-theme="dark"]` / `[data-theme="light"]` 下使用相同值（设计意图保留）
 3. 遍历组件，将数据可视化相关的硬编码色替换为变量
 
 **C C-9 密集工具栏响应式**：
+
 1. 识别密集工具栏按钮（EditorPage 的 ClipToolbar / GroupToolbar 等）
 2. 在 `web/src/app.css` 添加 media query：
+
    ```css
    @media (max-width: 768px) {
      .toolbar-button { min-height: 44px; min-width: 44px; }
@@ -124,6 +134,7 @@ v5.33 对抗审核登记 4 项「可接受现状」P2，本阶段将其收尾闭
      .toolbar-button { min-height: 30px; min-width: 30px; }
    }
    ```
+
 3. 或使用现有 CSS 变量 + media query 覆盖
 
 #### REFACTOR：代码精简
@@ -213,6 +224,7 @@ npm run test:stress
 ## 七、5 维度对抗审核
 
 输出 5 份分维度报告：
+
 - `docs/review-v5.35-adversarial-security.md`（重点：CSP nonce 是否引入安全风险）
 - `docs/review-v5.35-adversarial-correctness.md`（重点：数据可视化色变量化是否破坏设计意图）
 - `docs/review-v5.35-adversarial-performance.md`（重点：media query 是否影响渲染性能）
@@ -258,7 +270,8 @@ git commit -F commit_msg_v535.txt
 ```
 
 提交信息格式：
-```
+
+```text
 v5.35: v5.33 可接受现状项收尾 + 真机浏览器测试 + 自动 commit
 
 阶段 1-2 范围确认：4 项可接受现状（S-5 CSP / C-8 数据可视化色 / C-9 密集工具栏 / D-8 数据可视化色）

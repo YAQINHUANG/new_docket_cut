@@ -30,7 +30,7 @@ WS 读循环仅 `cancel`，不写 Store；HTTP Shutdown 后连接关闭即可。
 
 ## 运行时证据
 
-```
+```text
 {"sessionId":"804b7d","runId":"v5.2","hypothesisId":"H1","location":"api_test.go:WaitBackground","message":"WaitBackground waited for task","data":{"ran":true}}
 ```
 

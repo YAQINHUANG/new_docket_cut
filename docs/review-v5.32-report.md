@@ -51,7 +51,7 @@ Vitest 4.x 移除了 `--repeat` CLI 选项。原 `npm run test:stress` 脚本 `v
 
 ### 3.3 验证
 
-```
+```text
 [test-stress] 汇总:
   通过: 10/10
   失败: 0/10

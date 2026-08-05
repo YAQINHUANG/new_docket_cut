@@ -86,6 +86,7 @@
 **检查**: 各 TC 的 PASS 判定条件是否合理。
 
 **结果**:
+
 - TC-1: `allCorrect = evidence.every(e => e.themeBeforePaint === "dark" && e.themeAfterRender === "dark")` — 3 轮全 dark 才 PASS，合理
 - TC-2: `reachable >= 3 && focusVisibleCount >= 1` — 阈值偏低（实际 30/30），但非误判
 - TC-3: `textElements.every(r => r.ratio >= 4.5)` — 仅文本元素需达标，边框装饰性排除，合理

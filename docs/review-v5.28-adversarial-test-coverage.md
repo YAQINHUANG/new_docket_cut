@@ -25,7 +25,7 @@
 
 ### §2.1 P0/P1
 
-**无 P0 / 无 P1 级问题。**
+无 P0 / 无 P1 级问题。
 
 ### §2.2 P2 级问题（可 defer）
 
@@ -39,13 +39,15 @@
 - **影响**：`runAIPlanGeneration` 实际无此模式（已通过源码审查确认 api.go:5986-6064 全部为注释 + 代码调用，无 `code /* comment */` 形式），当前不影响 `TestShutdownCtxCheckAllFourPaths` 的计数正确性。但若未来重构引入此类行内注释模式（如 `s.shutdownCtx.Err() // 已检查` 改为 `s.shutdownCtx.Err() /* 已检查 */`），状态机会误跳过该行，导致 codeCount < 4 测试假阳性失败
 - **修复建议**：在 `TestBlockCommentStateMachineStringLiteral` 中追加场景 6-8，构造含 `code /* comment */` 模式的测试字符串，验证状态机当前行为（误跳过整行，codeCount 偏低），并标注为已知限制（与场景 5 同级）
 - **验证方法**：
+
   ```go
   // 场景 6：代码后跟行内块注释（已知限制：状态机误跳过整行）
-  inlineBody := `	s.shutdownCtx.Err() /* trailing comment */`
+  inlineBody := ` s.shutdownCtx.Err() /* trailing comment */`
   inlineCodeCount, _ := countShutdownCtxAndUpdateCalls(inlineBody)
   // 期望：0（状态机因含 /* 跳过整行，已知限制）
   if inlineCodeCount != 0 { t.Fatalf(...) }
   ```
+
 - **评估**：可接受现状——`runAIPlanGeneration` 实际无此模式，状态机逻辑简单。defer 至 v5.29+
 
 #### P2-V28-TC-2：未覆盖空字符串、纯注释函数体、未闭合块注释等基本边界
@@ -146,7 +148,8 @@ v5.28 测试覆盖维度审核结果：**0 P0 / 0 P1 / 3 P2（可接受现状，
 v5.27 测试覆盖维度 1 项 P2 defer（P2-V27-TC-1 多行注释状态机边界测试）已正确收尾——`TestBlockCommentStateMachineStringLiteral` 覆盖 5 种场景，断言强度充分，状态机行为验证正确。`countShutdownCtxAndUpdateCalls` helper 提取后行为一致，`TestShutdownCtxCheckAllFourPaths` 仍有效覆盖 4 条路径。P2-DOC-NEW-2 行号引用全部准确。PWA CACHE_NAME 升级 + allowedPrefixes 追加符合既有策略。
 
 3 项新 P2 均为可接受现状：
+
 - P2-V28-TC-1/TC-2：`runAIPlanGeneration` 实际无相关模式，状态机逻辑简单，当前不影响计数正确性
 - P2-V28-TC-3：既有设计延续，非 v5.28 新增问题
 
-**可 tag v5.28。**
+可 tag v5.28。

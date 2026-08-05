@@ -151,4 +151,4 @@ v5.29 任务闭环：
 
 ---
 
-**主报告闭环。下一阶段：等用户确认方向后，按 spec-driven-development 流程输出正式 spec + plan + tasks.md + checklist.md。**
+主报告闭环。下一阶段：等用户确认方向后，按 spec-driven-development 流程输出正式 spec + plan + tasks.md + checklist.md。

@@ -301,4 +301,4 @@ v5.24 阶段 1-2 改动 11 个文件中：
 
 **报告路径**：`e:\Qin\ai\new_docket_cut\docs\review-v5.24-adversarial-docs-ui-drift.md`
 
-**问题计数**：**0 P0 / 0 P1 / 7 P2 + 1 既有基线问题**
+问题计数**：**0 P0 / 0 P1 / 7 P2 + 1 既有基线问题

@@ -6,6 +6,7 @@
 2. 项目根目录有 `config.yaml`、`media/` 目录
 3. 宿主机 `ffmpeg` 可用（用于生成测试素材）
 4. 容器已构建并启动：
+
    ```bash
    docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
    ```

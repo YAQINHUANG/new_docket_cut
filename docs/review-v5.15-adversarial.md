@@ -32,7 +32,6 @@
 - 真实导出 `export_id=32` → cancel → GET status=`cancelled` + `error_code=cancelled` **PASS**
 - 后端短审：[后端对抗性短审](4a2401ad-ad7f-4714-8ddc-f2c267d66b02)；UI 漂移短审：[前端UI漂移短审](77668f1a-a9b9-42f1-91ec-d2706b3924f5)
 
-
 ## 红队场景摘要
 
 1. **假取消**：用户点取消后仍听到/看到编码继续 → 根因 A4；修复后 E2E 在 cancel 后 500ms 内轮询到 `cancelled`。

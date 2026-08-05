@@ -28,12 +28,15 @@
 ## R1 修复项
 
 ### P1-JOB-1 ✅ `Queue.TrySubmit` 非阻塞 + 导入降级
+
 - 通道满返回 false；import/importBatch/upload/relink 降级 `go processImport`，避免 HTTP 挂死
 
 ### P1-SEC-1 ✅ frame/waveform 补 `projectBelongsToUser`
+
 - 与 strip 对齐；不存在项目 404
 
 ### P1-SEC-2 ✅ applyAIPlan `invalid plan_json` 脱敏
+
 - 不再拼接 `err.Error()`；细节仅写服务端日志
 
 ### P1-SW-1 ✅ CACHE_NAME → `v4.7-pwa-20260711`

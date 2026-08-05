@@ -19,51 +19,65 @@
 ## R1 修复项
 
 ### P0-DOC-1 ✅ CHANGELOG.md 补 v5.7/v5.8 章节
+
 - 新增 `## [v5.7]` 和 `## [v5.8]` 章节，按 Keep a Changelog 格式
 
 ### P0-DOC-2 ✅ CLAUDE.md 修订历史同步至 V90
+
 - CLAUDE.md 修订历史从 V79（v4.8）同步至 V90，补全 V80-V90 共 11 个版本
 
 ### P1-BE-1 ✅ export/exportCheck 补 pathInDataDir 纵深防御
+
 - `internal/api/api.go` export handler 和 exportCheckHandler 在使用 `src.Path`/`src.ProxyPath` 前补 `pathInDataDir` 校验
 - 与 v4.8 P1-SEC-1 strip/waveform/frame handler 对齐
 
 ### P1-BE-2 ✅ proxy 回退 probe 失败时拒绝导出
+
 - probe 失败且 `usingProxy=true` 时返回 error，让 errgroup 感知，避免用错误尺寸（4K）导出 720p proxy 导致拉伸失真
 - 补充 `TestExportProxyFallbackProbeFails` 测试
 
 ### P1-BE-3 ✅ exportCheck 与 export 对空 src.Path 行为对齐
+
 - exportCheck 中空 `src.Path` 直接计为 missing，不进入 proxy 回退分支（与 export 行为一致）
 
 ### P1-FE-1 ✅ SourceBrowser 上传按钮 disabled 补 picking
+
 - "上传文件"/"📁 文件夹" 按钮 disabled 补 `picking` 检查，与 "📷 相册" 按钮一致
 
 ### P1-FE-2 ✅ EditorPage handlePaste 补防双击守卫
+
 - 引入 `pastingRef`，与 handleDelete 的 `deletingRef` 模式一致
 
 ### P1-FE-3 ✅ SourceBrowser 上传补 uploadingRef 同步守卫
+
 - `handleUpload`/`handleUploadMultiple` 引入 `uploadingRef`，与 ExportPage `exportingRef` 模式一致
 
 ### P1-UI-1 ✅ aria-label 国际化统一为中文
+
 - PreviewPlayer 控制栏按钮 aria-label 从英文改为中文
 - Timeline 标记按钮 aria-label 与 title 对齐
 
 ### P1-UI-2 ✅ ClipToolbar 工具按钮补 aria-label
+
 - 分割/删除/合并/剪切/复制/粘贴/副本/定格/替换 9 个按钮补 aria-label（与 title 一致）
 
 ### P1-UI-3 ✅ 内联样式 fontSize:12 → 16 防 iOS Safari 缩放
+
 - ClipToolbar/SourceBrowser/ExportPage/Timeline 内联 `fontSize: 12` 改为 `fontSize: 16`（保留紧凑 padding）
 
 ### P1-UI-4 ✅ ExportPage 降级弹窗补无障碍
+
 - 弹窗容器补 `role="dialog"` `aria-modal="true"` `aria-labelledby`
 - 补 Esc 键关闭（调用 cancelFallbackExport）
 
 ### P1-DOC-1 ✅ AGENTS.md 段更新
+
 - 「已完成功能」段补 v5.7/v5.8 条目
 - 「组件位置」段补 v5.7/v5.8 新增组件
 - 「已知限制」段补 v5.7/v5.8 相关限制
 
 ### P1-TEST-1 ✅ 后端新增 API 回归测试
+
 - `TestExportCheckHandler` — 验证 missing/fallback_proxy 计数 + 跨项目 404
 - `TestMediaRootsHandler` — 验证返回 name/path + 未认证 401
 - `TestExportProxyFallbackProbeFails` — 验证 probe 失败时导出失败

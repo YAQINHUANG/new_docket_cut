@@ -8,7 +8,8 @@
 
 **Tech Stack:** Go (Gin, modernc sqlite)、React + Vite + TS、Vitest、Go testing。
 
-**修订历史:**
+修订历史:
+
 - V1 (2026-06-03): 初始版本，对应设计 `docs/superpowers/specs/2026-06-03-clip-grouping-design.md` V1。
 
 ---
@@ -30,7 +31,8 @@
 
 ## Task 1: 数据层加 group_id（贯穿 struct / 迁移 / ReplaceClips / 快照）
 
-**Files:**
+Files:
+
 - Modify: `internal/timeline/ops.go`（TClip）
 - Modify: `internal/store/store.go`
 - Test: `internal/store/store_test.go`
@@ -39,25 +41,25 @@
 
 ```go
 func TestGroupIDPersistAndMax(t *testing.T) {
-	s := newTestStore(t)
-	p, _ := s.CreateProject("P")
-	c0, _ := s.AppendClip(p.ID, 1, 0, 100)
-	c1, _ := s.AppendClip(p.ID, 1, 0, 100)
-	// 原样回写并给 c0 设 group_id=5（带 ID 保持）
-	inputs := []ClipInput{
-		{ID: c0.ID, SourceID: 1, InFrame: 0, OutFrame: 100, GroupID: 5},
-		{ID: c1.ID, SourceID: 1, InFrame: 0, OutFrame: 100, GroupID: 0},
-	}
-	if err := s.ReplaceClips(p.ID, inputs); err != nil {
-		t.Fatalf("replace: %v", err)
-	}
-	cs, _ := s.ListClips(p.ID)
-	if cs[0].GroupID != 5 || cs[1].GroupID != 0 {
-		t.Fatalf("group_id 未持久化: %+v", cs)
-	}
-	if got := s.MaxGroupID(p.ID); got != 5 {
-		t.Fatalf("MaxGroupID want 5 got %d", got)
-	}
+ s := newTestStore(t)
+ p, _ := s.CreateProject("P")
+ c0, _ := s.AppendClip(p.ID, 1, 0, 100)
+ c1, _ := s.AppendClip(p.ID, 1, 0, 100)
+ // 原样回写并给 c0 设 group_id=5（带 ID 保持）
+ inputs := []ClipInput{
+  {ID: c0.ID, SourceID: 1, InFrame: 0, OutFrame: 100, GroupID: 5},
+  {ID: c1.ID, SourceID: 1, InFrame: 0, OutFrame: 100, GroupID: 0},
+ }
+ if err := s.ReplaceClips(p.ID, inputs); err != nil {
+  t.Fatalf("replace: %v", err)
+ }
+ cs, _ := s.ListClips(p.ID)
+ if cs[0].GroupID != 5 || cs[1].GroupID != 0 {
+  t.Fatalf("group_id 未持久化: %+v", cs)
+ }
+ if got := s.MaxGroupID(p.ID); got != 5 {
+  t.Fatalf("MaxGroupID want 5 got %d", got)
+ }
 }
 ```
 
@@ -71,78 +73,88 @@ Expected: 编译失败（`GroupID`、`MaxGroupID` 未定义）
 3a. `internal/timeline/ops.go` 的 `TClip` 末尾加字段（在 `FlipV bool` 之后）：
 
 ```go
-	FlipV    bool    `json:"flip_v"`
-	GroupID  int64   `json:"group_id"`
+ FlipV    bool    `json:"flip_v"`
+ GroupID  int64   `json:"group_id"`
 ```
 
 3b. `internal/store/store.go` 的 `Clip` 结构在 `FlipV` 后加：
 
 ```go
-	FlipV     bool    `json:"flip_v"`
-	GroupID   int64   `json:"group_id"`
+ FlipV     bool    `json:"flip_v"`
+ GroupID   int64   `json:"group_id"`
 ```
 
 3c. `ClipInput` 结构在 `FlipV` 后加：
 
 ```go
-	FlipV    bool    `json:"flip_v"`
-	GroupID  int64   `json:"group_id"`
+ FlipV    bool    `json:"flip_v"`
+ GroupID  int64   `json:"group_id"`
 ```
 
 3d. 迁移：在 clips 的 `ensureColumn` 循环里（`{"flip_v", ...}` 那组）追加一行：
 
 ```go
-		{"flip_v", "INTEGER NOT NULL DEFAULT 0"},
-		{"group_id", "INTEGER NOT NULL DEFAULT 0"},
+  {"flip_v", "INTEGER NOT NULL DEFAULT 0"},
+  {"group_id", "INTEGER NOT NULL DEFAULT 0"},
 ```
 
 3e. `ListClips` 的 SELECT 与 Scan 加 group_id。把：
 
 ```go
-	rows, err := s.db.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
+ rows, err := s.db.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
 ```
+
 改为：
+
 ```go
-	rows, err := s.db.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
+ rows, err := s.db.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
 ```
+
 并把 Scan：
+
 ```go
-		if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder, &c.TX, &c.TY, &c.Scale, &c.Rotation, &c.FitMode, &c.FlipH, &c.FlipV); err != nil {
+  if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder, &c.TX, &c.TY, &c.Scale, &c.Rotation, &c.FitMode, &c.FlipH, &c.FlipV); err != nil {
 ```
+
 改为：
+
 ```go
-		if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder, &c.TX, &c.TY, &c.Scale, &c.Rotation, &c.FitMode, &c.FlipH, &c.FlipV, &c.GroupID); err != nil {
+  if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder, &c.TX, &c.TY, &c.Scale, &c.Rotation, &c.FitMode, &c.FlipH, &c.FlipV, &c.GroupID); err != nil {
 ```
 
 3f. `ReplaceClips` 三条写语句加 group_id。UPDATE 分支：
 
 ```go
-			if _, err := tx.Exec(`UPDATE clips SET source_id=?,in_frame=?,out_frame=?,sort_order=?,tx=?,ty=?,scale=?,rotation=?,fit_mode=?,flip_h=?,flip_v=?,group_id=? WHERE id=? AND project_id=?`,
-				c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.ID, projectID); err != nil {
-				return err
-			}
+   if _, err := tx.Exec(`UPDATE clips SET source_id=?,in_frame=?,out_frame=?,sort_order=?,tx=?,ty=?,scale=?,rotation=?,fit_mode=?,flip_h=?,flip_v=?,group_id=? WHERE id=? AND project_id=?`,
+    c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.ID, projectID); err != nil {
+    return err
+   }
 ```
+
 显式 ID 插入分支：
+
 ```go
-			if _, err := tx.Exec("INSERT INTO clips(id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-				c.ID, projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID); err != nil {
-				return err
-			}
+   if _, err := tx.Exec("INSERT INTO clips(id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    c.ID, projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID); err != nil {
+    return err
+   }
 ```
+
 自动 ID 插入分支：
+
 ```go
-			if _, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-				projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID); err != nil {
-				return err
-			}
+   if _, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID); err != nil {
+    return err
+   }
 ```
 
 3g. `snapshotClips` 的 ClipInput 构造加 `GroupID: c.GroupID`：
 
 ```go
-		out[i] = ClipInput{ID: c.ID, SourceID: c.SourceID, InFrame: c.InFrame, OutFrame: c.OutFrame,
-			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation,
-			FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID}
+  out[i] = ClipInput{ID: c.ID, SourceID: c.SourceID, InFrame: c.InFrame, OutFrame: c.OutFrame,
+   TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation,
+   FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID}
 ```
 
 3h. 新增 `MaxGroupID`（放在 `ClipsCount` 附近）：
@@ -150,9 +162,9 @@ Expected: 编译失败（`GroupID`、`MaxGroupID` 未定义）
 ```go
 // MaxGroupID 返回项目内现有最大 group_id（无分组返回 0），用于分配新组号。
 func (s *Store) MaxGroupID(projectID int64) int64 {
-	var m int64
-	s.db.QueryRow("SELECT COALESCE(MAX(group_id),0) FROM clips WHERE project_id=?", projectID).Scan(&m)
-	return m
+ var m int64
+ s.db.QueryRow("SELECT COALESCE(MAX(group_id),0) FROM clips WHERE project_id=?", projectID).Scan(&m)
+ return m
 }
 ```
 
@@ -172,7 +184,8 @@ git commit -m "feat: clips 加 group_id 列(贯穿 struct/迁移/ReplaceClips/�
 
 ## Task 2: 分组纯函数（一）NewGroup / JoinGroup / LeaveGroup
 
-**Files:**
+Files:
+
 - Create: `internal/timeline/group.go`
 - Create: `internal/timeline/group_test.go`
 
@@ -184,60 +197,60 @@ package timeline
 import "testing"
 
 func gclips() []TClip {
-	return []TClip{
-		{ID: 1, SourceID: 10, In: 0, Out: 10},
-		{ID: 2, SourceID: 10, In: 10, Out: 20},
-		{ID: 3, SourceID: 10, In: 20, Out: 30},
-	}
+ return []TClip{
+  {ID: 1, SourceID: 10, In: 0, Out: 10},
+  {ID: 2, SourceID: 10, In: 10, Out: 20},
+  {ID: 3, SourceID: 10, In: 20, Out: 30},
+ }
 }
 
 func TestNewGroup(t *testing.T) {
-	out, err := NewGroup(gclips(), 2, 7)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out[1].GroupID != 7 {
-		t.Fatalf("应给 clip2 设组7: %+v", out[1])
-	}
-	// 已分组不可再新建
-	if _, err := NewGroup(out, 2, 8); err == nil {
-		t.Fatal("已分组应拒绝新建")
-	}
+ out, err := NewGroup(gclips(), 2, 7)
+ if err != nil {
+  t.Fatal(err)
+ }
+ if out[1].GroupID != 7 {
+  t.Fatalf("应给 clip2 设组7: %+v", out[1])
+ }
+ // 已分组不可再新建
+ if _, err := NewGroup(out, 2, 8); err == nil {
+  t.Fatal("已分组应拒绝新建")
+ }
 }
 
 func TestJoinGroupAppendsToTail(t *testing.T) {
-	// clip1 成组7，再把 clip3 加入 → clip3 续接到组块末尾(clip1 之后)
-	cs, _ := NewGroup(gclips(), 1, 7)
-	out, err := JoinGroup(cs, 3, 7)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// 期望顺序: [1(g7), 3(g7), 2] —— 3 接到组块尾，块保持连续
-	if out[0].ID != 1 || out[1].ID != 3 || out[2].ID != 2 {
-		t.Fatalf("加入应续接到组块尾: %v", []int64{out[0].ID, out[1].ID, out[2].ID})
-	}
-	if out[1].GroupID != 7 {
-		t.Fatalf("clip3 应属组7: %+v", out[1])
-	}
+ // clip1 成组7，再把 clip3 加入 → clip3 续接到组块末尾(clip1 之后)
+ cs, _ := NewGroup(gclips(), 1, 7)
+ out, err := JoinGroup(cs, 3, 7)
+ if err != nil {
+  t.Fatal(err)
+ }
+ // 期望顺序: [1(g7), 3(g7), 2] —— 3 接到组块尾，块保持连续
+ if out[0].ID != 1 || out[1].ID != 3 || out[2].ID != 2 {
+  t.Fatalf("加入应续接到组块尾: %v", []int64{out[0].ID, out[1].ID, out[2].ID})
+ }
+ if out[1].GroupID != 7 {
+  t.Fatalf("clip3 应属组7: %+v", out[1])
+ }
 }
 
 func TestLeaveGroup(t *testing.T) {
-	cs, _ := NewGroup(gclips(), 1, 7)
-	cs, _ = JoinGroup(cs, 2, 7) // [1(g7),2(g7),3]
-	out, err := LeaveGroup(cs, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// clip1 离组，应移到剩余组块(clip2)之后，且 group_id=0
-	for _, c := range out {
-		if c.ID == 1 && c.GroupID != 0 {
-			t.Fatalf("clip1 应已离组: %+v", c)
-		}
-	}
-	// 剩余组成员 clip2 仍连续(只有它自己)
-	if _, err := LeaveGroup(gclips(), 1); err == nil {
-		t.Fatal("未分组应报错")
-	}
+ cs, _ := NewGroup(gclips(), 1, 7)
+ cs, _ = JoinGroup(cs, 2, 7) // [1(g7),2(g7),3]
+ out, err := LeaveGroup(cs, 1)
+ if err != nil {
+  t.Fatal(err)
+ }
+ // clip1 离组，应移到剩余组块(clip2)之后，且 group_id=0
+ for _, c := range out {
+  if c.ID == 1 && c.GroupID != 0 {
+   t.Fatalf("clip1 应已离组: %+v", c)
+  }
+ }
+ // 剩余组成员 clip2 仍连续(只有它自己)
+ if _, err := LeaveGroup(gclips(), 1); err == nil {
+  t.Fatal("未分组应报错")
+ }
 }
 ```
 
@@ -252,78 +265,78 @@ Expected: 编译失败（函数未定义）
 package timeline
 
 import (
-	"errors"
-	"slices"
+ "errors"
+ "slices"
 )
 
 // groupIndices 返回属于 groupID 的片段在 cs 中的下标(按当前顺序)。
 func groupIndices(cs []TClip, groupID int64) []int {
-	var idx []int
-	for i, c := range cs {
-		if c.GroupID == groupID {
-			idx = append(idx, i)
-		}
-	}
-	return idx
+ var idx []int
+ for i, c := range cs {
+  if c.GroupID == groupID {
+   idx = append(idx, i)
+  }
+ }
+ return idx
 }
 
 // NewGroup 把未分组的 clipID 设为新组 newID。
 func NewGroup(cs []TClip, clipID int64, newID int64) ([]TClip, error) {
-	i := indexOf(cs, clipID)
-	if i < 0 {
-		return nil, errors.New("clip not found")
-	}
-	if cs[i].GroupID != 0 {
-		return nil, errors.New("clip already grouped")
-	}
-	out := slices.Clone(cs)
-	out[i].GroupID = newID
-	return out, nil
+ i := indexOf(cs, clipID)
+ if i < 0 {
+  return nil, errors.New("clip not found")
+ }
+ if cs[i].GroupID != 0 {
+  return nil, errors.New("clip already grouped")
+ }
+ out := slices.Clone(cs)
+ out[i].GroupID = newID
+ return out, nil
 }
 
 // JoinGroup 把未分组的 clipID 并入 groupID，并重排到该组块末尾，保持块连续。
 func JoinGroup(cs []TClip, clipID int64, groupID int64) ([]TClip, error) {
-	i := indexOf(cs, clipID)
-	if i < 0 {
-		return nil, errors.New("clip not found")
-	}
-	if cs[i].GroupID != 0 {
-		return nil, errors.New("clip already grouped")
-	}
-	if len(groupIndices(cs, groupID)) == 0 {
-		return nil, errors.New("group not found")
-	}
-	out := slices.Clone(cs)
-	c := out[i]
-	c.GroupID = groupID
-	out = slices.Delete(out, i, i+1)
-	gi := groupIndices(out, groupID)
-	insertAt := gi[len(gi)-1] + 1
-	out = slices.Insert(out, insertAt, c)
-	return out, nil
+ i := indexOf(cs, clipID)
+ if i < 0 {
+  return nil, errors.New("clip not found")
+ }
+ if cs[i].GroupID != 0 {
+  return nil, errors.New("clip already grouped")
+ }
+ if len(groupIndices(cs, groupID)) == 0 {
+  return nil, errors.New("group not found")
+ }
+ out := slices.Clone(cs)
+ c := out[i]
+ c.GroupID = groupID
+ out = slices.Delete(out, i, i+1)
+ gi := groupIndices(out, groupID)
+ insertAt := gi[len(gi)-1] + 1
+ out = slices.Insert(out, insertAt, c)
+ return out, nil
 }
 
 // LeaveGroup 把 clipID 移出其组：清 group_id 并移到剩余组块之后，保持其余连续。
 func LeaveGroup(cs []TClip, clipID int64) ([]TClip, error) {
-	i := indexOf(cs, clipID)
-	if i < 0 {
-		return nil, errors.New("clip not found")
-	}
-	g := cs[i].GroupID
-	if g == 0 {
-		return nil, errors.New("clip not grouped")
-	}
-	out := slices.Clone(cs)
-	c := out[i]
-	c.GroupID = 0
-	out = slices.Delete(out, i, i+1)
-	rem := groupIndices(out, g)
-	if len(rem) == 0 {
-		out = slices.Insert(out, i, c) // 无其余成员，原位放回
-	} else {
-		out = slices.Insert(out, rem[len(rem)-1]+1, c)
-	}
-	return out, nil
+ i := indexOf(cs, clipID)
+ if i < 0 {
+  return nil, errors.New("clip not found")
+ }
+ g := cs[i].GroupID
+ if g == 0 {
+  return nil, errors.New("clip not grouped")
+ }
+ out := slices.Clone(cs)
+ c := out[i]
+ c.GroupID = 0
+ out = slices.Delete(out, i, i+1)
+ rem := groupIndices(out, g)
+ if len(rem) == 0 {
+  out = slices.Insert(out, i, c) // 无其余成员，原位放回
+ } else {
+  out = slices.Insert(out, rem[len(rem)-1]+1, c)
+ }
+ return out, nil
 }
 ```
 
@@ -343,7 +356,8 @@ git commit -m "feat: 分组纯函数 NewGroup/JoinGroup/LeaveGroup(维持连续�
 
 ## Task 3: 分组纯函数（二）DeleteGroup / DuplicateGroup / MoveGroup / Dissolve
 
-**Files:**
+Files:
+
 - Modify: `internal/timeline/group.go`
 - Modify: `internal/timeline/group_test.go`
 
@@ -351,70 +365,70 @@ git commit -m "feat: 分组纯函数 NewGroup/JoinGroup/LeaveGroup(维持连续�
 
 ```go
 func grouped() []TClip {
-	// [1(g7),2(g7),3] —— 组7是前两段的连续块
-	return []TClip{
-		{ID: 1, SourceID: 10, In: 0, Out: 10, GroupID: 7},
-		{ID: 2, SourceID: 10, In: 10, Out: 20, GroupID: 7},
-		{ID: 3, SourceID: 10, In: 20, Out: 30},
-	}
+ // [1(g7),2(g7),3] —— 组7是前两段的连续块
+ return []TClip{
+  {ID: 1, SourceID: 10, In: 0, Out: 10, GroupID: 7},
+  {ID: 2, SourceID: 10, In: 10, Out: 20, GroupID: 7},
+  {ID: 3, SourceID: 10, In: 20, Out: 30},
+ }
 }
 
 func TestDeleteGroup(t *testing.T) {
-	out, err := DeleteGroup(grouped(), 7)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(out) != 1 || out[0].ID != 3 {
-		t.Fatalf("应只剩 clip3: %+v", out)
-	}
+ out, err := DeleteGroup(grouped(), 7)
+ if err != nil {
+  t.Fatal(err)
+ }
+ if len(out) != 1 || out[0].ID != 3 {
+  t.Fatalf("应只剩 clip3: %+v", out)
+ }
 }
 
 func TestDuplicateGroupAfterOriginalAsNewGroup(t *testing.T) {
-	out, err := DuplicateGroup(grouped(), 7, 9)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// 期望: [1(g7),2(g7), copy1(g9),copy2(g9), 3]
-	if len(out) != 5 {
-		t.Fatalf("应有 5 段, got %d", len(out))
-	}
-	if out[0].ID != 1 || out[1].ID != 2 {
-		t.Fatalf("原组应在前: %+v", out[:2])
-	}
-	if out[2].GroupID != 9 || out[3].GroupID != 9 {
-		t.Fatalf("副本应为新组9: %+v", out[2:4])
-	}
-	if out[2].ID != 0 || out[3].ID != 0 {
-		t.Fatalf("副本应为新片段(ID=0): %+v", out[2:4])
-	}
-	if out[4].ID != 3 {
-		t.Fatalf("非组片段应在副本之后: %+v", out[4])
-	}
+ out, err := DuplicateGroup(grouped(), 7, 9)
+ if err != nil {
+  t.Fatal(err)
+ }
+ // 期望: [1(g7),2(g7), copy1(g9),copy2(g9), 3]
+ if len(out) != 5 {
+  t.Fatalf("应有 5 段, got %d", len(out))
+ }
+ if out[0].ID != 1 || out[1].ID != 2 {
+  t.Fatalf("原组应在前: %+v", out[:2])
+ }
+ if out[2].GroupID != 9 || out[3].GroupID != 9 {
+  t.Fatalf("副本应为新组9: %+v", out[2:4])
+ }
+ if out[2].ID != 0 || out[3].ID != 0 {
+  t.Fatalf("副本应为新片段(ID=0): %+v", out[2:4])
+ }
+ if out[4].ID != 3 {
+  t.Fatalf("非组片段应在副本之后: %+v", out[4])
+ }
 }
 
 func TestMoveGroup(t *testing.T) {
-	// 右移: [1(g7),2(g7),3] → [3,1(g7),2(g7)]
-	out, _ := MoveGroup(grouped(), 7, 1)
-	if out[0].ID != 3 || out[1].ID != 1 || out[2].ID != 2 {
-		t.Fatalf("右移错误: %v", []int64{out[0].ID, out[1].ID, out[2].ID})
-	}
-	// 左移恢复: [3,1,2] → [1,2,3]
-	back, _ := MoveGroup(out, 7, -1)
-	if back[0].ID != 1 || back[1].ID != 2 || back[2].ID != 3 {
-		t.Fatalf("左移错误: %v", []int64{back[0].ID, back[1].ID, back[2].ID})
-	}
+ // 右移: [1(g7),2(g7),3] → [3,1(g7),2(g7)]
+ out, _ := MoveGroup(grouped(), 7, 1)
+ if out[0].ID != 3 || out[1].ID != 1 || out[2].ID != 2 {
+  t.Fatalf("右移错误: %v", []int64{out[0].ID, out[1].ID, out[2].ID})
+ }
+ // 左移恢复: [3,1,2] → [1,2,3]
+ back, _ := MoveGroup(out, 7, -1)
+ if back[0].ID != 1 || back[1].ID != 2 || back[2].ID != 3 {
+  t.Fatalf("左移错误: %v", []int64{back[0].ID, back[1].ID, back[2].ID})
+ }
 }
 
 func TestDissolve(t *testing.T) {
-	out, err := Dissolve(grouped(), 7)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range out {
-		if c.GroupID != 0 {
-			t.Fatalf("解散后不应有组: %+v", c)
-		}
-	}
+ out, err := Dissolve(grouped(), 7)
+ if err != nil {
+  t.Fatal(err)
+ }
+ for _, c := range out {
+  if c.GroupID != 0 {
+   t.Fatalf("解散后不应有组: %+v", c)
+  }
+ }
 }
 ```
 
@@ -428,74 +442,74 @@ Expected: 编译失败（函数未定义）
 ```go
 // DeleteGroup 删除 groupID 的全部片段。
 func DeleteGroup(cs []TClip, groupID int64) ([]TClip, error) {
-	if len(groupIndices(cs, groupID)) == 0 {
-		return nil, errors.New("group not found")
-	}
-	out := make([]TClip, 0, len(cs))
-	for _, c := range cs {
-		if c.GroupID != groupID {
-			out = append(out, c)
-		}
-	}
-	return out, nil
+ if len(groupIndices(cs, groupID)) == 0 {
+  return nil, errors.New("group not found")
+ }
+ out := make([]TClip, 0, len(cs))
+ for _, c := range cs {
+  if c.GroupID != groupID {
+   out = append(out, c)
+  }
+ }
+ return out, nil
 }
 
 // DuplicateGroup 在原组块之后插入整块副本，副本为新组 newID、ID=0。
 func DuplicateGroup(cs []TClip, groupID int64, newID int64) ([]TClip, error) {
-	gi := groupIndices(cs, groupID)
-	if len(gi) == 0 {
-		return nil, errors.New("group not found")
-	}
-	end := gi[len(gi)-1]
-	copies := make([]TClip, 0, len(gi))
-	for _, idx := range gi {
-		c := cs[idx]
-		c.ID = 0
-		c.GroupID = newID
-		copies = append(copies, c)
-	}
-	out := slices.Clone(cs)
-	out = slices.Insert(out, end+1, copies...)
-	return out, nil
+ gi := groupIndices(cs, groupID)
+ if len(gi) == 0 {
+  return nil, errors.New("group not found")
+ }
+ end := gi[len(gi)-1]
+ copies := make([]TClip, 0, len(gi))
+ for _, idx := range gi {
+  c := cs[idx]
+  c.ID = 0
+  c.GroupID = newID
+  copies = append(copies, c)
+ }
+ out := slices.Clone(cs)
+ out = slices.Insert(out, end+1, copies...)
+ return out, nil
 }
 
 // MoveGroup 整组块与相邻非组片段交换：dir<0 左移、dir>0 右移；到边界则不动。
 func MoveGroup(cs []TClip, groupID int64, dir int) ([]TClip, error) {
-	gi := groupIndices(cs, groupID)
-	if len(gi) == 0 {
-		return nil, errors.New("group not found")
-	}
-	start, end := gi[0], gi[len(gi)-1]
-	out := slices.Clone(cs)
-	if dir < 0 {
-		if start == 0 {
-			return out, nil
-		}
-		nb := out[start-1]
-		out = slices.Delete(out, start-1, start)
-		out = slices.Insert(out, end, nb)
-	} else {
-		if end == len(cs)-1 {
-			return out, nil
-		}
-		nb := out[end+1]
-		out = slices.Delete(out, end+1, end+2)
-		out = slices.Insert(out, start, nb)
-	}
-	return out, nil
+ gi := groupIndices(cs, groupID)
+ if len(gi) == 0 {
+  return nil, errors.New("group not found")
+ }
+ start, end := gi[0], gi[len(gi)-1]
+ out := slices.Clone(cs)
+ if dir < 0 {
+  if start == 0 {
+   return out, nil
+  }
+  nb := out[start-1]
+  out = slices.Delete(out, start-1, start)
+  out = slices.Insert(out, end, nb)
+ } else {
+  if end == len(cs)-1 {
+   return out, nil
+  }
+  nb := out[end+1]
+  out = slices.Delete(out, end+1, end+2)
+  out = slices.Insert(out, start, nb)
+ }
+ return out, nil
 }
 
 // Dissolve 解散：清除该组所有片段的 group_id。
 func Dissolve(cs []TClip, groupID int64) ([]TClip, error) {
-	gi := groupIndices(cs, groupID)
-	if len(gi) == 0 {
-		return nil, errors.New("group not found")
-	}
-	out := slices.Clone(cs)
-	for _, idx := range gi {
-		out[idx].GroupID = 0
-	}
-	return out, nil
+ gi := groupIndices(cs, groupID)
+ if len(gi) == 0 {
+  return nil, errors.New("group not found")
+ }
+ out := slices.Clone(cs)
+ for _, idx := range gi {
+  out[idx].GroupID = 0
+ }
+ return out, nil
 }
 ```
 
@@ -515,7 +529,8 @@ git commit -m "feat: 分组纯函数 DeleteGroup/DuplicateGroup/MoveGroup/Dissol
 
 ## Task 4: API 端点 + 路由 + mappers 带 GroupID
 
-**Files:**
+Files:
+
 - Modify: `internal/api/api.go`
 - Test: `internal/api/api_test.go`
 
@@ -523,55 +538,55 @@ git commit -m "feat: 分组纯函数 DeleteGroup/DuplicateGroup/MoveGroup/Dissol
 
 ```go
 func TestGroupEndpoints(t *testing.T) {
-	srv, st := testServerWithStore(t)
-	jar, _ := cookiejar.New(nil)
-	client := &http.Client{Jar: jar}
-	apiURL := func(p string) string { return srv.URL + "/api" + p }
-	post := func(p, b string) *http.Response {
-		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
-		return r
-	}
-	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
-	decodeClips := func(r *http.Response) []store.Clip {
-		var resp struct{ Clips []store.Clip }
-		json.NewDecoder(r.Body).Decode(&resp)
-		return resp.Clips
-	}
-	post("/login", `{"username":"admin","password":"pw"}`)
-	var proj struct{ ID int64 }
-	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
-	src, _ := st.CreateSource(proj.ID, "/f/1.mp4")
-	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
-	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
-	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
-	clips := decodeClips(get(fmt.Sprintf("/projects/%d/clips", proj.ID)))
-	c0 := clips[0].ID
+ srv, st := testServerWithStore(t)
+ jar, _ := cookiejar.New(nil)
+ client := &http.Client{Jar: jar}
+ apiURL := func(p string) string { return srv.URL + "/api" + p }
+ post := func(p, b string) *http.Response {
+  r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+  return r
+ }
+ get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
+ decodeClips := func(r *http.Response) []store.Clip {
+  var resp struct{ Clips []store.Clip }
+  json.NewDecoder(r.Body).Decode(&resp)
+  return resp.Clips
+ }
+ post("/login", `{"username":"admin","password":"pw"}`)
+ var proj struct{ ID int64 }
+ json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+ src, _ := st.CreateSource(proj.ID, "/f/1.mp4")
+ st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
+ post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+ post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+ clips := decodeClips(get(fmt.Sprintf("/projects/%d/clips", proj.ID)))
+ c0 := clips[0].ID
 
-	// 新建分组
-	r := post(fmt.Sprintf("/projects/%d/groups/new", proj.ID), fmt.Sprintf(`{"clip_id":%d}`, c0))
-	if r.StatusCode != 200 {
-		t.Fatalf("new group want 200 got %d", r.StatusCode)
-	}
-	clips = decodeClips(r)
-	var gid int64
-	for _, c := range clips {
-		if c.ID == c0 {
-			gid = c.GroupID
-		}
-	}
-	if gid == 0 {
-		t.Fatalf("clip0 应已分组")
-	}
-	// 解散
-	r = post(fmt.Sprintf("/projects/%d/groups/%d/dissolve", proj.ID, gid), ``)
-	if r.StatusCode != 200 {
-		t.Fatalf("dissolve want 200 got %d", r.StatusCode)
-	}
-	for _, c := range decodeClips(r) {
-		if c.GroupID != 0 {
-			t.Fatalf("解散后不应有组: %+v", c)
-		}
-	}
+ // 新建分组
+ r := post(fmt.Sprintf("/projects/%d/groups/new", proj.ID), fmt.Sprintf(`{"clip_id":%d}`, c0))
+ if r.StatusCode != 200 {
+  t.Fatalf("new group want 200 got %d", r.StatusCode)
+ }
+ clips = decodeClips(r)
+ var gid int64
+ for _, c := range clips {
+  if c.ID == c0 {
+   gid = c.GroupID
+  }
+ }
+ if gid == 0 {
+  t.Fatalf("clip0 应已分组")
+ }
+ // 解散
+ r = post(fmt.Sprintf("/projects/%d/groups/%d/dissolve", proj.ID, gid), ``)
+ if r.StatusCode != 200 {
+  t.Fatalf("dissolve want 200 got %d", r.StatusCode)
+ }
+ for _, c := range decodeClips(r) {
+  if c.GroupID != 0 {
+   t.Fatalf("解散后不应有组: %+v", c)
+  }
+ }
 }
 ```
 
@@ -585,133 +600,136 @@ Expected: FAIL（404 路由未注册 → StatusCode 不是 200）
 3a. mappers 带 GroupID。`toTClips` 的 `timeline.TClip{...}` 末尾加 `GroupID: c.GroupID`：
 
 ```go
-		out[i] = timeline.TClip{ID: c.ID, SourceID: c.SourceID, In: c.InFrame, Out: c.OutFrame,
-			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID}
+  out[i] = timeline.TClip{ID: c.ID, SourceID: c.SourceID, In: c.InFrame, Out: c.OutFrame,
+   TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID}
 ```
+
 `toClipInputs` 的 `store.ClipInput{...}` 末尾加 `GroupID: c.GroupID`：
+
 ```go
-		out[i] = store.ClipInput{ID: c.ID, SourceID: c.SourceID, InFrame: c.In, OutFrame: c.Out,
-			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID}
+  out[i] = store.ClipInput{ID: c.ID, SourceID: c.SourceID, InFrame: c.In, OutFrame: c.Out,
+   TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID}
 ```
+
 `clipsToInputs` 的 `store.ClipInput{...}` 加一行 `GroupID: c.GroupID,`（在 `FlipV: c.FlipV,` 后）。
 
 3b. 注册路由（在 `authed.POST("/projects/:id/clips/paste", ...)` 一行之后追加）：
 
 ```go
-	authed.POST("/projects/:id/groups/new", s.groupNewHandler)
-	authed.POST("/projects/:id/groups/join", s.groupJoinHandler)
-	authed.POST("/projects/:id/clips/:cid/leave-group", s.groupLeaveHandler)
-	authed.POST("/projects/:id/groups/:gid/delete", s.groupDeleteHandler)
-	authed.POST("/projects/:id/groups/:gid/duplicate", s.groupDuplicateHandler)
-	authed.POST("/projects/:id/groups/:gid/move", s.groupMoveHandler)
-	authed.POST("/projects/:id/groups/:gid/dissolve", s.groupDissolveHandler)
+ authed.POST("/projects/:id/groups/new", s.groupNewHandler)
+ authed.POST("/projects/:id/groups/join", s.groupJoinHandler)
+ authed.POST("/projects/:id/clips/:cid/leave-group", s.groupLeaveHandler)
+ authed.POST("/projects/:id/groups/:gid/delete", s.groupDeleteHandler)
+ authed.POST("/projects/:id/groups/:gid/duplicate", s.groupDuplicateHandler)
+ authed.POST("/projects/:id/groups/:gid/move", s.groupMoveHandler)
+ authed.POST("/projects/:id/groups/:gid/dissolve", s.groupDissolveHandler)
 ```
 
 3c. 在 `duplicateHandler` 之后新增 handlers：
 
 ```go
 func (s *server) groupNewHandler(c *gin.Context) {
-	pid := pathID(c)
-	var body struct {
-		ClipID int64 `json:"clip_id"`
-	}
-	c.BindJSON(&body)
-	newID := s.d.Store.MaxGroupID(pid) + 1
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-		return timeline.NewGroup(tcs, body.ClipID, newID)
-	})
-	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(200, gin.H{"clips": clips})
+ pid := pathID(c)
+ var body struct {
+  ClipID int64 `json:"clip_id"`
+ }
+ c.BindJSON(&body)
+ newID := s.d.Store.MaxGroupID(pid) + 1
+ clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+  return timeline.NewGroup(tcs, body.ClipID, newID)
+ })
+ if err != nil {
+  c.JSON(400, gin.H{"error": err.Error()})
+  return
+ }
+ c.JSON(200, gin.H{"clips": clips})
 }
 
 func (s *server) groupJoinHandler(c *gin.Context) {
-	pid := pathID(c)
-	var body struct {
-		ClipID  int64 `json:"clip_id"`
-		GroupID int64 `json:"group_id"`
-	}
-	c.BindJSON(&body)
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-		return timeline.JoinGroup(tcs, body.ClipID, body.GroupID)
-	})
-	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(200, gin.H{"clips": clips})
+ pid := pathID(c)
+ var body struct {
+  ClipID  int64 `json:"clip_id"`
+  GroupID int64 `json:"group_id"`
+ }
+ c.BindJSON(&body)
+ clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+  return timeline.JoinGroup(tcs, body.ClipID, body.GroupID)
+ })
+ if err != nil {
+  c.JSON(400, gin.H{"error": err.Error()})
+  return
+ }
+ c.JSON(200, gin.H{"clips": clips})
 }
 
 func (s *server) groupLeaveHandler(c *gin.Context) {
-	pid := pathID(c)
-	cid := pathIDFromParam(c, "cid")
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-		return timeline.LeaveGroup(tcs, cid)
-	})
-	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(200, gin.H{"clips": clips})
+ pid := pathID(c)
+ cid := pathIDFromParam(c, "cid")
+ clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+  return timeline.LeaveGroup(tcs, cid)
+ })
+ if err != nil {
+  c.JSON(400, gin.H{"error": err.Error()})
+  return
+ }
+ c.JSON(200, gin.H{"clips": clips})
 }
 
 func (s *server) groupDeleteHandler(c *gin.Context) {
-	pid := pathID(c)
-	gid := pathIDFromParam(c, "gid")
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-		return timeline.DeleteGroup(tcs, gid)
-	})
-	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(200, gin.H{"clips": clips})
+ pid := pathID(c)
+ gid := pathIDFromParam(c, "gid")
+ clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+  return timeline.DeleteGroup(tcs, gid)
+ })
+ if err != nil {
+  c.JSON(400, gin.H{"error": err.Error()})
+  return
+ }
+ c.JSON(200, gin.H{"clips": clips})
 }
 
 func (s *server) groupDuplicateHandler(c *gin.Context) {
-	pid := pathID(c)
-	gid := pathIDFromParam(c, "gid")
-	newID := s.d.Store.MaxGroupID(pid) + 1
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-		return timeline.DuplicateGroup(tcs, gid, newID)
-	})
-	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(200, gin.H{"clips": clips})
+ pid := pathID(c)
+ gid := pathIDFromParam(c, "gid")
+ newID := s.d.Store.MaxGroupID(pid) + 1
+ clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+  return timeline.DuplicateGroup(tcs, gid, newID)
+ })
+ if err != nil {
+  c.JSON(400, gin.H{"error": err.Error()})
+  return
+ }
+ c.JSON(200, gin.H{"clips": clips})
 }
 
 func (s *server) groupMoveHandler(c *gin.Context) {
-	pid := pathID(c)
-	gid := pathIDFromParam(c, "gid")
-	var body struct {
-		Dir int `json:"dir"`
-	}
-	c.BindJSON(&body)
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-		return timeline.MoveGroup(tcs, gid, body.Dir)
-	})
-	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(200, gin.H{"clips": clips})
+ pid := pathID(c)
+ gid := pathIDFromParam(c, "gid")
+ var body struct {
+  Dir int `json:"dir"`
+ }
+ c.BindJSON(&body)
+ clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+  return timeline.MoveGroup(tcs, gid, body.Dir)
+ })
+ if err != nil {
+  c.JSON(400, gin.H{"error": err.Error()})
+  return
+ }
+ c.JSON(200, gin.H{"clips": clips})
 }
 
 func (s *server) groupDissolveHandler(c *gin.Context) {
-	pid := pathID(c)
-	gid := pathIDFromParam(c, "gid")
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-		return timeline.Dissolve(tcs, gid)
-	})
-	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(200, gin.H{"clips": clips})
+ pid := pathID(c)
+ gid := pathIDFromParam(c, "gid")
+ clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+  return timeline.Dissolve(tcs, gid)
+ })
+ if err != nil {
+  c.JSON(400, gin.H{"error": err.Error()})
+  return
+ }
+ c.JSON(200, gin.H{"clips": clips})
 }
 ```
 
@@ -731,16 +749,20 @@ git commit -m "feat: 分组 API 端点(new/join/leave/delete/duplicate/move/diss
 
 ## Task 5: 前端 api.ts 分组 API + Clip 类型
 
-**Files:**
+Files:
+
 - Modify: `web/src/api.ts`
 
 - [ ] **Step 1: 实现**（无独立单测；由 Task 7 组件与构建覆盖）
 
 1a. `Clip` 类型加 `group_id`。把：
+
 ```ts
 export type Clip = { id: number; source_id: number; sort_order: number; in_frame: number; out_frame: number };
 ```
+
 改为：
+
 ```ts
 export type Clip = { id: number; source_id: number; sort_order: number; in_frame: number; out_frame: number; group_id?: number };
 ```
@@ -773,7 +795,8 @@ git commit -m "feat: 前端分组 API + Clip 加 group_id"
 
 ## Task 6: Timeline 画红框组块 + 组号
 
-**Files:**
+Files:
+
 - Modify: `web/src/Timeline.tsx`
 
 - [ ] **Step 1: 实现**
@@ -826,7 +849,8 @@ git commit -m "feat: 时间线画分组红框块+组号"
 
 ## Task 7: GroupToolbar 组件 + 测试
 
-**Files:**
+Files:
+
 - Create: `web/src/GroupToolbar.tsx`
 - Create: `web/src/GroupToolbar.test.tsx`
 
@@ -922,7 +946,8 @@ git commit -m "feat: GroupToolbar 组件(分组按钮+启用态)"
 
 ## Task 8: EditorPage 接线（activeGroupId + 禁用单片段操作）
 
-**Files:**
+Files:
+
 - Modify: `web/src/EditorPage.tsx`
 
 - [ ] **Step 1: 实现**
@@ -1052,7 +1077,7 @@ Run: `docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --b
 
 - [ ] **Step 4: 手机端目视**
 
-http://192.168.192.24:8080：选片段→新建分组（红框+G1）→移到相邻片段→加入本组（块续接）→复制整组（副本块跟随其后）→整组左右移→删除/解散；确认已分组时分割/合并/单独移动按钮置灰。
+<http://192.168.192.24:8080：选片段→新建分组（红框+G1）→移到相邻片段→加入本组（块续接）→复制整组（副本块跟随其后）→整组左右移→删除/解散；确认已分组时分割/合并/单独移动按钮置灰。>
 
 - [ ] **Step 5: 写验证记录**
 
@@ -1066,6 +1091,7 @@ git commit -m "test: 视频分组验证记录"
 ---
 
 ## Self-Review 结论
+
 - **Spec 覆盖：** 数据模型(T1)、纯函数全部操作(T2/T3)、API(T4)、前端 API(T5)、红框块(T6)、按钮+启用态(T7)、activeGroupId+禁用单片段(T8)、约束(T8 1f)、多组(T6 groupOrder)、undo/redo(T1 snapshot)、三条细化(已分组禁新建 T2/T7、复制副本成新组接原组后 T3、加入续接组尾 T2)。均有任务覆盖。
 - **占位符：** 无。
 - **类型一致：** `GroupID`(Go)/`group_id`(json/ts) 一致；纯函数签名与 handler 调用一致；GroupToolbar props 与 EditorPage 传参一致。

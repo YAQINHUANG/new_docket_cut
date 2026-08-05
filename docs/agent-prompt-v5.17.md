@@ -35,7 +35,7 @@ Subagent 模型：**优先 `cursor-grok-4.5-high-fast`**；连接失败回退 `c
 | 本轮目标 | **v5.17 resume 预研**（可行性报告；可选 POC 已确认跳过） |
 | 触发前提（规格原话） | 「有真实长视频用户反馈」——本轮仍可做 **可行性评估**；**默认不开启**生产 resume |
 
-**非目标（禁止做）：**
+非目标（禁止做）：
 
 - 完整生产级 resume（默认开启、全链路 UI「继续导出」上线）
 - 后端动态超时（v5.16 规格已锁定不做）
@@ -116,7 +116,7 @@ cd web && npx vitest run && npx tsc --noEmit && npm run build
 ## 7. 本机 Docker 真机（必须，完成后写证据）
 
 1. `docker compose -f docker-compose.yml -f docker-compose.local.yml ps`（健康则复用；否则 `up -d --build`）
-2. http://localhost:8080 — admin/admin
+2. <http://localhost:8080> — admin/admin
 3. **最低必做（基线不回归）**：登录 → 项目 → 导出 → 取消/失败 → 查看详情 → 历史列表 → 存储面板冒烟（对齐 `review-v5.16-docker-e2e.md`）
 4. **若做了 POC**：额外记录打断点、续编命令/API、音画结果、失败截图或日志
 5. 写入 `docs/review-v5.17-docker-e2e.md` + `docs/manual-test-guide.md` 新章节  
@@ -136,7 +136,7 @@ cd web && npx vitest run && npx tsc --noEmit && npm run build
 
 ## 附录：开场假设（粘贴给执行 agent）
 
-```
+```text
 ASSUMPTIONS I'M MAKING:
 1. 基线是 v5.16.1（68cc771），不是 v5.15.1；v5.16 功能已交付勿重做。
 2. v5.17 主交付是 resume 可行性报告；代码 POC 可选且默认关闭。

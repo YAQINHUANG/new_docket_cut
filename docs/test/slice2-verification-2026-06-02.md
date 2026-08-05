@@ -5,7 +5,8 @@
 **分支:** main
 **对应计划:** `docs/superpowers/plans/2026-06-02-slice2-media-pipeline.md`
 
-**修订历史:**
+修订历史:
+
 - V1 (2026-06-02): 初始验证记录。
 
 ## 测试结果
@@ -27,7 +28,7 @@
 
 ## 新增文件
 
-```
+```text
 internal/media/probe.go + probe_test.go        # ffprobe 元数据探测
 internal/media/hash.go + hash_test.go           # quick_hash 指纹
 internal/jobs/queue.go + queue_test.go          # 并发任务队列
@@ -38,7 +39,7 @@ web/src/SourceLibrary.tsx + .test.tsx           # 素材库+导入队列
 
 ## 修改文件
 
-```
+```text
 internal/media/ffmpeg.go        — ProxyVariantArgs/StripArgs/FrameArgs
 internal/store/store.go         — Source 字段扩展 + 幂等迁移 + FindSourceByHash
 internal/api/api.go             — browse/frame/strip/wsProgress + 去重导入流水线

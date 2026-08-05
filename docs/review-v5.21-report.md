@@ -159,7 +159,7 @@ v5.20 完成了 AI 计划异步任务化主体改造并修复了 5 维度审核�
 
 ### 5.1 Go 测试
 
-```
+```text
 $ go test ./... -short
 ?       videoeditor/cmd/hashpw  [no test files]
 ?       videoeditor/cmd/server  [no test files]
@@ -191,16 +191,16 @@ ok      videoeditor/internal/wshub      (cached)
 
 ### 5.3 TypeScript 检查
 
-```
-$ cd web && npx tsc --noEmit
+```text
+cd web && npx tsc --noEmit
 ```
 
 **结果**：零错误。
 
 ### 5.4 Vite 构建
 
-```
-$ cd web && npx vite build
+```text
+cd web && npx vite build
 ```
 
 **结果**：59 modules，275ms 成功。
@@ -229,7 +229,7 @@ $ cd web && npx vite build
 
 本轮 v5.21 commit 待用户确认后生成（Phase 10）。预计 commit message：
 
-```
+```text
 v5.21: v5.20 P2 收尾 + 测试覆盖补全 + 文档对齐 + 5 维度对抗审核
 ```
 

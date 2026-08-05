@@ -61,6 +61,7 @@ v5.35 对抗审核登记 3 项 P2 defer，v5.35.1 §8 提出 1 项 container que
 ### 阶段 1：确定范围
 
 读取以下文件确认 defer 闭合标准：
+
 - `docs/review-v5.35-report.md` §7（3 项 P2 defer 明细：S-5-后续-1 / C-8-后续-1 / TC-后续-1）
 - `docs/review-v5.35-adversarial-correctness.md`（C-8-后续-1 明细）
 - `docs/review-v5.35-adversarial-test-coverage.md`（TC-后续-1 明细）
@@ -88,6 +89,7 @@ v5.35 对抗审核登记 3 项 P2 defer，v5.35.1 §8 提出 1 项 container que
 ### 阶段 4：系统化调试
 
 按 doubt-driven-development 方法论：
+
 1. 复现当前状态（截图/CSS 计算值）
 2. 验证 container query 浏览器兼容性（Can I Use / MDN）
 3. 验证后端 index.html 服务方式（grep http.FileServer / http.ServeFile / html/template）
@@ -99,48 +101,57 @@ v5.35 对抗审核登记 3 项 P2 defer，v5.35.1 §8 提出 1 项 container que
 #### RED：编写失败测试
 
 **TC-后续-1 canvas/CSS 一致性测试**：
+
 - 测试 1：ACTION_COLORS.split === app.css --color-viz-split 值
 - 测试 2：所有 ACTION_COLORS 键在 --color-viz-* 变量中均有对应定义
 - 测试 3：所有 --color-viz-* 变量在 ACTION_COLORS 中均有对应键（除 --color-viz-timeline-bg / --color-viz-warning-text 等非数据色变量）
 
 **C-8-后续-1 双源维护校验脚本**：
+
 - 脚本 exit code 0（双源一致）/ 1（不一致）
 - 手动验证：故意改一处值，脚本 exit 1
 
 **CQ-1 container query**：
+
 - 测试 4：app.css `.phone` 设置 `container-type: inline-size`
 - 测试 5：`@container (max-width: 768px)` 覆盖 --toolbar-min-h 为 44px
 - 测试 6：桌面端 viewport 下 .phone 容器内 --toolbar-min-h 按容器宽度（非 viewport 宽度）求值
 
 **S-5-后续-1 CSP nonce 后端注入**：
+
 - 测试 7（若实现）：后端响应 index.html 时 nonce 属性为非空唯一值 + CSP 头部包含 `script-src 'nonce-...'`
 - 测试 8（若 N/A）：文档说明标记 N/A rationale
 
 #### GREEN：实现功能使测试通过
 
 **A TC-后续-1 canvas/CSS 一致性测试**：
+
 1. 新增 `web/src/v536.test.ts`，读取 `app.css` 文件内容 + import `ActionSummaryPanel.tsx` 的 ACTION_COLORS
 2. 逐项断言 ACTION_COLORS[key] 与 --color-viz-{kebab-case-key} 值一致
 3. **注意**：ACTION_COLORS 键用 camelCase（batch_delete），CSS 变量用 kebab-case（--color-viz-batch-delete），需键名转换
 
 **B C-8-后续-1 双源维护校验脚本**：
+
 1. 新增 `web/scripts/verify-viz-colors-sync.mjs`：正则提取 app.css 中 `--color-viz-([\w-]+):\s*(#[0-9a-fA-F]+)` + 正则提取 ActionSummaryPanel.tsx 中 `(\w+):\s*"(#[0-9a-fA-F]+)"` 注释含 `--color-viz-`
 2. 逐项比对，不一致输出 diff + exit 1
 3. `web/package.json` 新增 `"verify:viz-colors": "node scripts/verify-viz-colors-sync.mjs"`
 
 **C CQ-1 container query**：
+
 1. `web/src/app.css` `.phone` 选择器添加 `container-type: inline-size`
 2. `@media (max-width: 768px)` 改为 `@container (max-width: 768px)`
 3. **兼容性回退**：若需兼容旧 WebView（不支持 container query），保留 `@media (max-width: 768px)` 作为 fallback（media query + container query 共存，container query 优先级更高）
 4. 验证桌面端「手机画框」（.phone 容器宽度 < 768px）内工具栏 --toolbar-min-h = 44px
 
 **D S-5-后续-1 CSP nonce 后端注入**：
+
 1. **先评估**：grep 后端代码确认 index.html 服务方式
 2. **若 http.FileServer 静态服务**：改造为 handler 读取 index.html + 字符串替换 `nonce="csp-nonce-placeholder"` 为 `nonce="{random}"` + 设置 CSP 头部 `Content-Security-Policy: script-src 'self' 'nonce-{random}'; ...`
 3. **若改造破坏 SPA 路由或影响过大**：标记 N/A + 文档说明（http.FileServer 静态服务无法 per-request 注入 nonce，需引入模板引擎或反向代理层注入，超出本阶段范围）
 4. **决策原则**：最小改动 + 不破坏现有功能 + 若 N/A 则明确文档说明
 
 **E P2-4 文档说明**：
+
 1. `web/src/app.css` 注释补注断点 768px 选择 rationale（与需求 F-15 手机竖屏视口一致，区分 media query viewport 断点与 container query 容器断点）
 
 #### REFACTOR：代码精简
@@ -239,6 +250,7 @@ npm run verify:viz-colors
 ## 七、5 维度对抗审核
 
 输出 5 份分维度报告：
+
 - `docs/review-v5.36-adversarial-security.md`（重点：CSP nonce 后端注入是否引入安全风险 / 是否破坏 SPA 路由）
 - `docs/review-v5.36-adversarial-correctness.md`（重点：container query 是否破坏既有响应式行为 / 双源校验脚本是否误报漏报）
 - `docs/review-v5.36-adversarial-performance.md`（重点：container query 求值开销 / CSP nonce 注入对首屏影响）
@@ -286,7 +298,8 @@ git commit -F commit_msg_v536.txt
 ```
 
 提交信息格式：
-```
+
+```text
 v5.36: v5.35 P2 defer 收尾 + container query 改进 + 真机浏览器测试 + 自动 commit
 
 阶段 1-2 范围确认 + 结构化审核：5 项 P2 defer/改进（TC-后续-1 / C-8-后续-1 / S-5-后续-1 / CQ-1 / P2-4）

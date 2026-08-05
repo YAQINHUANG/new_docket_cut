@@ -6,7 +6,7 @@
 
 ## 0. 攻击面（AI 计划引用稳定性）
 
-```
+```text
 生成 AI 计划 ─→ 用户编辑时间线 ─→ 应用计划
   clip_index: [0,1,2]      split/del…       clip_index 指向[0,?]？
                                                ↑ 漂移：操作错位
@@ -19,6 +19,7 @@
 **前提**：用户生成 AI 计划（引用片段下标），期间或之后编辑时间线。
 
 **步骤（同批次漂移）**：
+
 1. 时间线 clips = `[c0(10s), c1(5s), c2(5s)]`
 2. AI 计划：`[{action: split, clip_index: 0, at_sec: 5}, {action: speed, clip_index: 1, speed: 2.0}]`
 3. 逐项应用：
@@ -26,6 +27,7 @@
    - item 1：`tcs[1]` = **c3**（非 c1！）→ speed 2.0 写入 c3 ❌
 
 **步骤（跨会话漂移）**：
+
 1. 用户生成计划（clip_index: 1 对应某片段 A）
 2. 用户在时间线删除或重排片段，A 当前下标已非 1
 3. 用户点击「应用计划」→ 修改了错误片段 ❌
@@ -34,6 +36,7 @@
 后续 item 仍命中正确 `clip_id`；片段已删除则优雅跳过（`skipped`）。
 
 **红队复核**：
+
 - `TestApplyAIPlanNoIndexDrift`：split c0 → speed c1（clip_id 引用），c1.speed==2.0 ✅
 - 反向强制 `clip_index` → c1.speed==1.0 ❌（证明测试可捕获）
 - `TestApplyAIPlanClipDeletedSkipped`：不存在的 clip_id → 全部 skipped，无 panic ✅

@@ -15,27 +15,28 @@
 - [ ] **Step 1: 修改 AppendClip — 用事务包裹 SELECT MAX + INSERT**
 
 将 `AppendClip` 函数替换为：
+
 ```go
 func (s *Store) AppendClip(projectID, sourceID int64, inFrame, outFrame int) (*Clip, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	var next int
-	if err := tx.QueryRow("SELECT COALESCE(MAX(sort_order)+1,0) FROM clips WHERE project_id=?", projectID).Scan(&next); err != nil {
-		return nil, err
-	}
-	r, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v) VALUES(?,?,?,?,?,0,0,1,0,'contain',0,0)",
-		projectID, sourceID, inFrame, outFrame, next)
-	if err != nil {
-		return nil, err
-	}
-	id, _ := r.LastInsertId()
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return &Clip{ID: id, ProjectID: projectID, SourceID: sourceID, InFrame: inFrame, OutFrame: outFrame, SortOrder: next, TX: 0, TY: 0, Scale: 1, Rotation: 0, FitMode: "contain", FlipH: false, FlipV: false}, nil
+ tx, err := s.db.Begin()
+ if err != nil {
+  return nil, err
+ }
+ defer tx.Rollback()
+ var next int
+ if err := tx.QueryRow("SELECT COALESCE(MAX(sort_order)+1,0) FROM clips WHERE project_id=?", projectID).Scan(&next); err != nil {
+  return nil, err
+ }
+ r, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v) VALUES(?,?,?,?,?,0,0,1,0,'contain',0,0)",
+  projectID, sourceID, inFrame, outFrame, next)
+ if err != nil {
+  return nil, err
+ }
+ id, _ := r.LastInsertId()
+ if err := tx.Commit(); err != nil {
+  return nil, err
+ }
+ return &Clip{ID: id, ProjectID: projectID, SourceID: sourceID, InFrame: inFrame, OutFrame: outFrame, SortOrder: next, TX: 0, TY: 0, Scale: 1, Rotation: 0, FitMode: "contain", FlipH: false, FlipV: false}, nil
 }
 ```
 
@@ -52,18 +53,21 @@ func (s *Store) AppendClip(projectID, sourceID int64, inFrame, outFrame int) (*C
 实际上，由于 `editWithHistory` 已经读取 clips 并在内存中操作，更简单的修复是在回调内从 tcs 计算 MaxGroupID 而非单独查 DB：
 
 在 `internal/api/api.go` 的 `groupNewHandler` 中，将：
+
 ```go
-	newID := s.d.Store.MaxGroupID(pid) + 1
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-		return timeline.NewGroup(tcs, body.ClipID, newID)
-	})
+ newID := s.d.Store.MaxGroupID(pid) + 1
+ clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+  return timeline.NewGroup(tcs, body.ClipID, newID)
+ })
 ```
+
 改为：
+
 ```go
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-		newID := s.d.Store.MaxGroupID(pid) + 1
-		return timeline.NewGroup(tcs, body.ClipID, newID)
-	})
+ clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+  newID := s.d.Store.MaxGroupID(pid) + 1
+  return timeline.NewGroup(tcs, body.ClipID, newID)
+ })
 ```
 
 对 `groupDuplicateHandler` 做同样修改。
@@ -77,24 +81,27 @@ func (s *Store) AppendClip(projectID, sourceID int64, inFrame, outFrame int) (*C
 - [ ] **Step 1: 修改导出重试 — 每次重试获得独立超时**
 
 将：
+
 ```go
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
-		defer cancel()
-		args := media.ExportArgsV2(ec, opts)
-		err := media.RunWithRetry(3, func() error {
-			s.pubProgress(pid, rec.ID, "export", "running")
-			return media.Run(ctx, s.d.FFmpegBin, args)
-		}, time.Sleep)
+  ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
+  defer cancel()
+  args := media.ExportArgsV2(ec, opts)
+  err := media.RunWithRetry(3, func() error {
+   s.pubProgress(pid, rec.ID, "export", "running")
+   return media.Run(ctx, s.d.FFmpegBin, args)
+  }, time.Sleep)
 ```
+
 改为：
+
 ```go
-		args := media.ExportArgsV2(ec, opts)
-		err := media.RunWithRetry(3, func() error {
-			s.pubProgress(pid, rec.ID, "export", "running")
-			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
-			defer cancel()
-			return media.Run(ctx, s.d.FFmpegBin, args)
-		}, time.Sleep)
+  args := media.ExportArgsV2(ec, opts)
+  err := media.RunWithRetry(3, func() error {
+   s.pubProgress(pid, rec.ID, "export", "running")
+   ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
+   defer cancel()
+   return media.Run(ctx, s.d.FFmpegBin, args)
+  }, time.Sleep)
 ```
 
 ---
@@ -106,23 +113,29 @@ func (s *Store) AppendClip(projectID, sourceID int64, inFrame, outFrame int) (*C
 - [ ] **Step 1: 修改 Cookie — 添加 SameSite 属性**
 
 将第 151 行：
+
 ```go
-	c.SetCookie(cookieName, tok, 7*24*3600, "/", "", false, true)
+ c.SetCookie(cookieName, tok, 7*24*3600, "/", "", false, true)
 ```
+
 改为：
+
 ```go
-	c.SetSameSite(http.SameSiteLaxMode)
-	c.SetCookie(cookieName, tok, 7*24*3600, "/", "", false, true)
+ c.SetSameSite(http.SameSiteLaxMode)
+ c.SetCookie(cookieName, tok, 7*24*3600, "/", "", false, true)
 ```
 
 将第 159 行 logout 中的：
+
 ```go
-	c.SetCookie(cookieName, "", -1, "/", "", false, true)
+ c.SetCookie(cookieName, "", -1, "/", "", false, true)
 ```
+
 改为：
+
 ```go
-	c.SetSameSite(http.SameSiteLaxMode)
-	c.SetCookie(cookieName, "", -1, "/", "", false, true)
+ c.SetSameSite(http.SameSiteLaxMode)
+ c.SetCookie(cookieName, "", -1, "/", "", false, true)
 ```
 
 ---
@@ -134,35 +147,39 @@ func (s *Store) AppendClip(projectID, sourceID int64, inFrame, outFrame int) (*C
 - [ ] **Step 1: pasteHandler — 添加 InFrame >= 0 校验**
 
 在第 1145 行 `if outFrame <= body.InFrame {` 之前添加：
+
 ```go
-	if body.InFrame < 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "in_frame must be >= 0"})
-		return
-	}
+ if body.InFrame < 0 {
+  c.JSON(http.StatusBadRequest, gin.H{"error": "in_frame must be >= 0"})
+  return
+ }
 ```
 
 - [ ] **Step 2: frameHandler — 检查 ffmpeg 返回值**
 
 将第 799-803 行：
+
 ```go
-	if _, err := os.Stat(fpath); os.IsNotExist(err) {
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
-		defer cancel()
-		media.Run(ctx, s.d.FFmpegBin, media.FrameArgs(src.ProxyPath, fpath, sec))
-	}
-	c.File(fpath)
+ if _, err := os.Stat(fpath); os.IsNotExist(err) {
+  ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+  defer cancel()
+  media.Run(ctx, s.d.FFmpegBin, media.FrameArgs(src.ProxyPath, fpath, sec))
+ }
+ c.File(fpath)
 ```
+
 改为：
+
 ```go
-	if _, err := os.Stat(fpath); os.IsNotExist(err) {
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
-		defer cancel()
-		if err := media.Run(ctx, s.d.FFmpegBin, media.FrameArgs(src.ProxyPath, fpath, sec)); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "frame extraction failed"})
-			return
-		}
-	}
-	c.File(fpath)
+ if _, err := os.Stat(fpath); os.IsNotExist(err) {
+  ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+  defer cancel()
+  if err := media.Run(ctx, s.d.FFmpegBin, media.FrameArgs(src.ProxyPath, fpath, sec)); err != nil {
+   c.JSON(http.StatusInternalServerError, gin.H{"error": "frame extraction failed"})
+   return
+  }
+ }
+ c.File(fpath)
 ```
 
 ---
@@ -174,17 +191,18 @@ func (s *Store) AppendClip(projectID, sourceID int64, inFrame, outFrame int) (*C
 - [ ] **Step 1: replaceHandler — 替换源后校验并调整帧范围**
 
 在第 1480 行 `clips[idx].SourceID = body.SourceID` 之后添加帧范围校验：
+
 ```go
-	clips[idx].SourceID = body.SourceID
-	// 校验新源时长，裁剪 in/out 到有效范围
-	newSrcFps := effectiveFPS(src.Fps, s.d.FPS)
-	maxFrame := timeline.SecondsToFrames(src.DurationSec, newSrcFps)
-	if clips[idx].InFrame >= maxFrame {
-		clips[idx].InFrame = 0
-	}
-	if clips[idx].OutFrame > maxFrame || clips[idx].OutFrame <= clips[idx].InFrame {
-		clips[idx].OutFrame = maxFrame
-	}
+ clips[idx].SourceID = body.SourceID
+ // 校验新源时长，裁剪 in/out 到有效范围
+ newSrcFps := effectiveFPS(src.Fps, s.d.FPS)
+ maxFrame := timeline.SecondsToFrames(src.DurationSec, newSrcFps)
+ if clips[idx].InFrame >= maxFrame {
+  clips[idx].InFrame = 0
+ }
+ if clips[idx].OutFrame > maxFrame || clips[idx].OutFrame <= clips[idx].InFrame {
+  clips[idx].OutFrame = maxFrame
+ }
 ```
 
 ---
@@ -198,12 +216,15 @@ func (s *Store) AppendClip(projectID, sourceID int64, inFrame, outFrame int) (*C
 - [ ] **Step 1: 修改 activeGroupId effect — 当 currentGroupId 为 0 时重置**
 
 将：
+
 ```tsx
   useEffect(() => {
     if (currentGroupId !== 0) setActiveGroupId(currentGroupId);
   }, [currentGroupId]);
 ```
+
 改为：
+
 ```tsx
   useEffect(() => {
     if (currentGroupId !== 0) {
@@ -223,10 +244,13 @@ func (s *Store) AppendClip(projectID, sourceID int64, inFrame, outFrame int) (*C
 - [ ] **Step 1: 扩展 Clip 类型 — 添加 transform 字段**
 
 将第 3 行：
+
 ```tsx
 export type Clip = { id: number; source_id: number; sort_order: number; in_frame: number; out_frame: number; group_id?: number };
 ```
+
 改为：
+
 ```tsx
 export type Clip = { id: number; source_id: number; sort_order: number; in_frame: number; out_frame: number; group_id?: number; tx?: number; ty?: number; scale?: number; rotation?: number; fit_mode?: string; flip_h?: boolean; flip_v?: boolean };
 ```
@@ -240,6 +264,7 @@ export type Clip = { id: number; source_id: number; sort_order: number; in_frame
 - [ ] **Step 1: 修改 showInfo — 使用请求 ID 防竞态**
 
 将：
+
 ```tsx
   async function showInfo(path: string) {
     setInfoPath(path);
@@ -250,7 +275,9 @@ export type Clip = { id: number; source_id: number; sort_order: number; in_frame
     setInfoLoading(false);
   }
 ```
+
 改为：
+
 ```tsx
   const infoReqId = useRef(0);
   async function showInfo(path: string) {
@@ -270,6 +297,7 @@ export type Clip = { id: number; source_id: number; sort_order: number; in_frame
 ```
 
 并在 import 中添加 `useRef`：
+
 ```tsx
 import { useEffect, useRef, useState } from "react";
 ```
@@ -283,24 +311,28 @@ import { useEffect, useRef, useState } from "react";
 - [ ] **Step 1: 后端 undo/redo 返回 can_undo/can_redo**
 
 在 `internal/store/store.go` 中添加辅助函数：
+
 ```go
 func (s *Store) CanUndoRedo(projectID int64) (canUndo, canRedo bool) {
-	s.db.QueryRow("SELECT COUNT(*) FROM snaps WHERE project_id=? AND stack='undo'", projectID).Scan(&canUndo)
-	s.db.QueryRow("SELECT COUNT(*) FROM snaps WHERE project_id=? AND stack='redo'", projectID).Scan(&canRedo)
-	return
+ s.db.QueryRow("SELECT COUNT(*) FROM snaps WHERE project_id=? AND stack='undo'", projectID).Scan(&canUndo)
+ s.db.QueryRow("SELECT COUNT(*) FROM snaps WHERE project_id=? AND stack='redo'", projectID).Scan(&canRedo)
+ return
 }
 ```
 
 在 `internal/api/api.go` 的 `undoHandler` 中，将：
+
 ```go
-	cs, _ := s.d.Store.ListClips(pid)
-	c.JSON(200, gin.H{"clips": cs})
+ cs, _ := s.d.Store.ListClips(pid)
+ c.JSON(200, gin.H{"clips": cs})
 ```
+
 改为：
+
 ```go
-	cs, _ := s.d.Store.ListClips(pid)
-	canUndo, canRedo := s.d.Store.CanUndoRedo(pid)
-	c.JSON(200, gin.H{"clips": cs, "can_undo": canUndo, "can_redo": canRedo})
+ cs, _ := s.d.Store.ListClips(pid)
+ canUndo, canRedo := s.d.Store.CanUndoRedo(pid)
+ c.JSON(200, gin.H{"clips": cs, "can_undo": canUndo, "can_redo": canRedo})
 ```
 
 对 `redoHandler` 做同样修改。

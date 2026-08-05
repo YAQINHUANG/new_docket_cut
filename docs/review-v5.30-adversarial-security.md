@@ -47,6 +47,7 @@
 | PWA 缓存版本号 | sw.js（CACHE_NAME） | ✅ 标准版本号更新（见 §2.3） |
 
 **关键确认**：
+
 - `onFitModeChange("contain")` / `onFitModeChange("cover")` / `onFitModeChange("blur")` — 回调参数仍为英文枚举，后端 API 契约未变 ✅
 - `onApplyPlanItem(idx)` / `onRejectPlanItem(idx)` — 回调签名未变 ✅
 - AI plan `actionLabel` 函数仅影响显示文本，`it.action` 仍为英文枚举值（"split"/"delete"/"transform"/"speed"） ✅
@@ -57,12 +58,14 @@
 ### 2.3 PWA 缓存版本更新安全性分析
 
 **改动**：`web/public/sw.js:14`
+
 ```javascript
 // v5.28: const CACHE_NAME = 'v5.28-pwa-20260722';
 // v5.30: const CACHE_NAME = 'v5.30-pwa-20260723';
 ```
 
 **版本号跳跃分析**：
+
 - v5.29 未修改 sw.js（v5.29 为纯测试代码变更），故 CACHE_NAME 从 v5.28 直接跳到 v5.30
 - pwa.test.ts `currentVersion` 同步更新为 30，`allowedPrefixes` 动态生成 `["v5.30-pwa-", "v5.29-pwa-", "v5.28-pwa-", "v5.27-pwa-", "v5.26-pwa-"]`
 - v5.29 未实际部署 `v5.29-pwa-` 缓存，`allowedPrefixes` 中的 `v5.29-pwa-` 前缀无实际匹配——这是安全的冗余项
@@ -86,7 +89,7 @@
 
 | 扫描模式 | 命中 | 风险评估 |
 |---------|------|---------|
-| `password|passwd|pwd|secret|token|api_key` | 无命中 | ✅ 无风险 |
+| `password\|passwd\|pwd\|secret\|token\|api_key` | 无命中 | ✅ 无风险 |
 | `BEGIN.*PRIVATE KEY` | 无命中 | ✅ 无风险 |
 | 真实 LLM API key | 无命中 | ✅ 无风险 |
 | 文件系统绝对路径 | 无命中 | ✅ 无风险 |

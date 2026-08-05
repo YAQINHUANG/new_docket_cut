@@ -13,6 +13,7 @@
 **agent-workflow**：先读 `using-agent-skills`，再启用 **`codex-engineering-workflows`** → 主工作流 **`code-review-bugfix`**（6 阶段）
 
 必读 Skills：
+
 1. `C:\Users\huang\.claude\skills\using-agent-skills\SKILL.md`
 2. `C:\Users\huang\.agents\skills\codex-engineering-workflows\SKILL.md`
 3. `C:\Users\huang\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`（**主工作流**）
@@ -20,6 +21,7 @@
 5. 方法论：`docs/superpowers/audit-checklist.md`
 
 基线文件：
+
 - `AGENTS.md` V132 / `CLAUDE.md` V132 / `CHANGELOG.md` `[v5.36]`
 - `docs/review-v5.36-report.md`（5 项闭合 + 0 P0 / 0 P1 / 0 P2）
 - `docs/review-v5.36.1-report.md` §6.1（StoragePanel flake 现象 + 建议）/ §8 后续建议 #4
@@ -90,6 +92,7 @@ v5.36.1（563932b）独立对抗性复核确认 v5.36 验收通过，**0 P0 / 0 
 ### 阶段 1：确定范围
 
 读取以下文件确认 flake 闭合标准：
+
 - `docs/review-v5.36.1-report.md` §6.1（StoragePanel flake 现象 + 建议修复路径）
 - `docs/review-v5.36.1-report.md` §8 #4（独立改进项登记）
 - `web/vite.config.ts`（当前 fileParallelism: false，无 testTimeout 配置）
@@ -102,17 +105,20 @@ v5.36.1（563932b）独立对抗性复核确认 v5.36 验收通过，**0 P0 / 0 
 确认 P2-V36-TC-1 闭合标准与可选修复路径：
 
 **根因假设**（须以实测数据验证，不臆断）：
+
 - 假设 A：`waitFor` 5s 超时不足 → 全量套件下 jsdom 资源竞争使 mock 完成更慢
 - 假设 B：mock 异步完成时机不确定 → `act()` 包裹不当或 microtask 排序问题
 - 假设 C：测试间状态泄漏 → 前序测试未完全清理 localStorage / mock 状态
 
 **可选修复路径**（须按优先级评估，选最小可行方案）：
+
 1. **路径 A（推荐优先评估）**：在 `v5.13-7` 测试内将 `waitFor` 的 `{ timeout: 5000 }` 提高到 `{ timeout: 10000 }`，仅作用于 flake 点，最小影响范围
 2. **路径 B**：在 `StoragePanel.test.tsx` 顶部 `describe.configure({ timeout: 10000 })`（Vitest 4 API），作用于该文件所有测试
 3. **路径 C**：在 `web/vite.config.ts` 全局 `testTimeout: 10000`，作用于全部 42 files（**最后选项**，可能掩盖其他测试的真实性能问题）
 4. **路径 D（若根因是 mock 时机）**：重构测试用 `findByTestId`（隐式 waitFor）替代 `waitFor + getByTestId`，或将异步 mock 改为同步 resolved 值
 
 **决策原则**：
+
 - 优先路径 A（最窄作用域，不掩盖其他测试问题）
 - 若路径 A 无效（仍 flake），升级到路径 B
 - 路径 C 仅在 A/B 均无效时使用，且必须在主报告中说明理由
@@ -125,6 +131,7 @@ v5.36.1（563932b）独立对抗性复核确认 v5.36 验收通过，**0 P0 / 0 
 ### 阶段 4：系统化调试
 
 按 doubt-driven-development 方法论：
+
 1. **复现 flake**：连续运行 `npx vitest run` 全套件 5 次，记录 v5.13-7 失败次数与失败堆栈
 2. **单文件基线**：运行 `npx vitest run src/StoragePanel.test.tsx` 5 次，记录通过率与耗时
 3. **对比分析**：单文件 PASS vs 全量 flake → 资源竞争假说；单文件也 flake → 测试本身缺陷
@@ -137,6 +144,7 @@ v5.36.1（563932b）独立对抗性复核确认 v5.36 验收通过，**0 P0 / 0 
 #### RED：编写失败测试（或复现脚本）
 
 **复现脚本**（不进入生产测试套件，仅用于验证修复）：
+
 - 新增 `web/scripts/verify-storagepanel-flake.mjs`：Node.js 脚本，连续运行 `npx vitest run src/StoragePanel.test.tsx` 5 次并断言全部 PASS（或在 v5.37 主报告中记录 5 次运行结果）
 - 或在 `web/package.json` 新增 `"test:flake:storage": "node scripts/verify-storagepanel-flake.mjs"`
 
@@ -147,6 +155,7 @@ v5.36.1（563932b）独立对抗性复核确认 v5.36 验收通过，**0 P0 / 0 
 按阶段 2 决策路径应用修复。**默认推荐路径 A**：
 
 **路径 A 实现示例**：
+
 ```typescript
 // web/src/StoragePanel.test.tsx line 1361 / 1370
 // 将 { timeout: 5000 } 提高到 { timeout: 10000 }
@@ -154,12 +163,14 @@ await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabl
 ```
 
 **若选路径 B**：
+
 ```typescript
 // web/src/StoragePanel.test.tsx 文件顶部（import 之后，第一个 describe 之前）
 describe.configure({ timeout: 10000 });
 ```
 
 **若选路径 C**：
+
 ```typescript
 // web/vite.config.ts test 块
 test: {
@@ -209,6 +220,7 @@ test: {
 ### 5.3 测试工具
 
 使用 **Playwright** 执行真机浏览器测试（沿用 v5.36 模式）：
+
 ```javascript
 // web/scripts/browser-smoke-v537.mjs
 // 基于 browser-smoke-v536.mjs 扩展，回归验证 v5.36 已闭合项
@@ -247,6 +259,7 @@ npm run verify:viz-colors
 ```
 
 **验收标准**：
+
 - Go 13 包全绿
 - Vitest 全绿（基线 843）+ **连续 5 次运行 0 次 v5.13-7 超时失败**
 - tsc 0 错误
@@ -257,6 +270,7 @@ npm run verify:viz-colors
 ## 七、5 维度对抗审核
 
 输出 5 份分维度报告：
+
 - `docs/review-v5.37-adversarial-security.md`（重点：测试稳定性修复是否引入安全风险 — 预期 N/A，纯测试改动）
 - `docs/review-v5.37-adversarial-correctness.md`（重点：修复是否削弱断言强度 / 是否掩盖真实 bug / 修复路径选择合理性）
 - `docs/review-v5.37-adversarial-performance.md`（重点：testTimeout 提升 / 全局配置对测试运行时长影响 — 预期 ≤5% 增长）
@@ -296,7 +310,8 @@ git commit -F commit_msg_v537.txt
 ```
 
 提交信息格式：
-```
+
+```text
 v5.37: StoragePanel 测试稳定性修复 + 真机浏览器回归测试 + 自动 commit
 
 闭合 v5.36.1 §6.1 登记的 1 项 P2（P2-V36-TC-1 StoragePanel.test.tsx v5.13-7 全量套件下 5s waitFor 超时 flake）。

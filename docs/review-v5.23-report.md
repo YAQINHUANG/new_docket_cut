@@ -41,7 +41,7 @@ v5.22 主报告 §7.1 登记的 8 项 P2 defer（含 V5.22-FLAKY-1 在 v5.22 com
 | P2-TC-22-2 | `web/src/EditorPage.test.tsx:782-825` | 新增反向断言验证 119s 时仍不超时（2min 整体超时边界） | ✅ 测试添加 |
 | V5.22-V113-1 | `AGENTS.md` V113 条目末尾 | 追加 v5.23 修订说明，澄清 `70bc2db` 实为 V112 主提交 | ✅ 就地修复（阶段 6） |
 
-**注**：V5.22-FLAKY-1 在阶段 4 全量验证时发现 tsc 编译错误（Vitest 4 移除了 `poolOptions`），已在 `web/vite.config.ts` 修复（`singleFork` 迁移为 top-level `fileParallelism: false`，参考 https://vitest.dev/guide/migration#pool-rework）。
+**注**：V5.22-FLAKY-1 在阶段 4 全量验证时发现 tsc 编译错误（Vitest 4 移除了 `poolOptions`），已在 `web/vite.config.ts` 修复（`singleFork` 迁移为 top-level `fileParallelism: false`，参考 <https://vitest.dev/guide/migration#pool-rework）。>
 
 ### 2.2 不在本轮范围
 

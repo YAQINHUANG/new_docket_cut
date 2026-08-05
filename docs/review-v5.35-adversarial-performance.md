@@ -21,6 +21,7 @@
 **变更后**: `<script nonce="...">` 在 `<head>` 同步执行
 
 **性能影响**: 无。
+
 - nonce 属性不改变脚本执行时机（同步/异步/defer/module 等属性未变）
 - 浏览器在无 CSP 环境下不解析 nonce 值，直接忽略
 - TC-1 FOUC 回归测试：`beforePaint=dark` 在首屏前生效 ✅
@@ -34,6 +35,7 @@
 ### 3.1 CSS 变量查找开销
 
 **理论分析**:
+
 - CSS 自定义属性（变量）查找是 O(1) 哈希表查询
 - 现代浏览器（Chromium 80+、WebKit、Gecko）对 CSS 变量有原生优化
 - 变量定义在 `:root`，继承链最短（1 层）
@@ -60,6 +62,7 @@
 ### 4.1 media query 求值开销
 
 **理论分析**:
+
 - media query 仅在视口变化时求值（resize 事件）
 - 求值开销 O(1)，浏览器原生优化
 - v5.35 仅新增 1 个 media query（`max-width: 768px`），不显著影响样式表大小
@@ -73,10 +76,12 @@
 **影响范围**: 所有使用 `var(--toolbar-min-h)` 的元素（ClipToolbar / EditorPage 工具栏按钮）
 
 **重排开销**: 按钮 minHeight 变化 → 布局重排
+
 - 桌面端 → 移动端：30px → 44px（按钮高度增加）
 - 移动端 → 桌面端：44px → 30px（按钮高度减小）
 
 **性能评估**:
+
 - 工具栏按钮数量有限（约 10-20 个），重排开销可忽略
 - 视口跨越断点是低频事件（用户旋转设备或调整窗口大小）
 - 重排在 1 帧内完成，不触发卡顿
@@ -86,6 +91,7 @@
 **风险**: 移动端 44px 按钮可能导致工具栏溢出。
 
 **审核**:
+
 - 工具栏容器使用 flex 布局（既有实现），支持自动换行
 - 移动端视口 375px，44px 按钮 × 5-6 个 + 间距 ≈ 280px，未溢出
 - 真机测试 C-9 PASS，未观察到布局错位
@@ -93,10 +99,12 @@
 ## 五、构建产物体积审核
 
 **v5.34 基线**:
+
 - dist/assets/index-*.css: ~3.8 kB
 - dist/assets/index-*.js: ~330 kB
 
 **v5.35 实测**:
+
 - dist/assets/index-h_c769Zw.css: 3.96 kB (+0.16 kB，新增 CSS 变量与 media query)
 - dist/assets/index-9jxsCq9q.js: 332.50 kB (+2.5 kB，注释 + CSS 变量引用)
 

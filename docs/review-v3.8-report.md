@@ -10,6 +10,7 @@
 ## 一、本轮审查范围
 
 v3.8 承接 v3.7 收敛状态，通过两轮 4 维度并行对抗性审查识别并修复剩余缺陷：
+
 - **R1**：4 个并行审查 agent（安全/正确性/性能/测试覆盖），发现 1 P0 + 4 P1 + 6 P2 + 测试盲区
 - **R2**：修复后回归审查，发现 2 P2 正确性 + 2 P1 测试假阳性 + 5 P1 测试缺口
 
@@ -97,6 +98,7 @@ v3.8 承接 v3.7 收敛状态，通过两轮 4 维度并行对抗性审查识别
 ## 五、代码变更清单
 
 ### 后端 (Go)
+
 - `internal/api/api.go`
   - P0-1: exportHandler context.Background() 修复
   - SEC-1: aspectHandler ratio 1-32 校验
@@ -113,6 +115,7 @@ v3.8 承接 v3.7 收敛状态，通过两轮 4 维度并行对抗性审查识别
   - TestKeyframeConcurrentDeleteUpdateTOCTOU
 
 ### 前端 (React/TS)
+
 - `web/src/api.ts`
   - AISuggestionResult.suggestion_id 改可选
   - OrphanItem.size 改可选
@@ -146,7 +149,7 @@ v3.8 承接 v3.7 收敛状态，通过两轮 4 维度并行对抗性审查识别
 
 ## 六、验证结果
 
-```
+```text
 # 前端
 npx tsc -b → 0 errors
 npx vitest run → 34 test files, 676 tests passed
@@ -162,4 +165,4 @@ go test ./... → all packages passed (含 4 个新增 P1 测试)
 
 v3.8 经过两轮 4 维度对抗性审查，共修复 1 P0 + 4 P1 + 13 P2 缺陷，补充 6 个 P1 级测试，修复 2 个测试假阳性。无 P0/P1 遗留问题，8 个 P2 开放项均为低风险优化项（安全/性能/规范），不影响功能正确性与系统稳定性。
 
-**状态：收敛，可发布。**
+状态：收敛，可发布。

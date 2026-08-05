@@ -55,6 +55,6 @@ results 仍含 `path` 字段；服务端 `log.Printf` 保留完整 err。前端�
 
 | 验证项 | 结果 |
 |--------|------|
-| `go test ./internal/api -count=1 -run "TestLogInternalError|TestNoInternalServerError|TestWriteHandlersProjectOwnership/strip"` | ✅（运行时证据） |
+| `go test ./internal/api -count=1 -run "TestLogInternalError\|TestNoInternalServerError\|TestWriteHandlersProjectOwnership/strip"` | ✅（运行时证据） |
 | `go test ./... -count=1` | ✅ 13 包 ok |
 | `npx tsc -b` + `npx vitest run` | ✅ |

@@ -101,10 +101,12 @@
 #### PERF-P2-4：V5.22-FLAKY-1 singleFork 测试时长「< 10s」声明缺少基准数据
 
 - **代码位置**：`web/vite.config.ts` L14-15
-  ```
+
+  ```text
   // 780 个测试串行运行仍 < 10s，性能可接受；--no-file-parallelism 已固化为默认行为。
   poolOptions: { forks: { singleFork: true } },
   ```
+
 - **事实**：`singleFork: true` 禁用 vitest 文件级并发，所有测试文件在单个 fork 内串行执行。注释声称「780 个测试串行运行仍 < 10s」，但本次 diff 未附带任何基准数据（无 vitest 输出截图、无 CI 日志、无 `time npx vitest run` 结果）。
 - **影响**：性能维度风险点：
   1. 若 780 测试中存在个位数慢测试（如使用 `waitFor` 默认 1000ms 超时、`vi.useFakeTimers` + `advanceTimersByTimeAsync` 多次推进、React Testing Library 重渲染），单文件串行后总时长可能从原本并发 < 5s 退化为 10-20s，超过注释声明。

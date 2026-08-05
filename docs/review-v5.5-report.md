@@ -24,9 +24,11 @@
 ## R1 修复项
 
 ### P0-API-1 ✅ `getStorage` 路径对齐 `/api/storage`
+
 - `web/src/api.ts` 与 `api.test.ts` 断言同步修正
 
 ### P1-FE-1 ✅ App 启动会话恢复
+
 - `authed: boolean | null`；mount 用 `listProjects` 探测 cookie；加载中 `role=status`
 - 新增 `App.test.tsx` 2 用例
 

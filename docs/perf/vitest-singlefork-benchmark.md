@@ -30,7 +30,7 @@ v5.23 `vite.config.ts` 注释声明「780 个测试串行运行仍 < 10s」，�
 
 ### 2.2 实测结果
 
-```
+```text
  Test Files  36 passed (36)
       Tests  781 passed (781)
    Start at  22:28:38

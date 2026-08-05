@@ -24,7 +24,7 @@
 
 ### §2.1 P0/P1
 
-**无 P0 / 无 P1 级问题。**
+无 P0 / 无 P1 级问题。
 
 ### §2.2 P2 级问题（可 defer）
 
@@ -61,12 +61,12 @@
 
 #### P2-V26-TC-5 「未知错误」回退文案正确性
 
-- **验证**：生产代码 `EditorPage.tsx:1177`：`setLastError(\`AI 计划生成失败：${status.last_error || "未知错误"}，可重试\`)`。测试 mock `last_error: ""` → 空字符串为 falsy → 回退 "未知错误"。断言 `toContain("未知错误")` + `toContain("失败")` + `toContain("重试")`。
+- **验证**：生产代码 `EditorPage.tsx:1177`：`setLastError(\`AI 计划生成失败：${status.last_error || "未知错误"}，可重试\`)`。测试 mock`last_error: ""` → 空字符串为 falsy → 回退 "未知错误"。断言 `toContain("未知错误")` + `toContain("失败")` + `toContain("重试")`。
 - **结论**：断言与生产代码契约一致，正确验证回退逻辑。
 
 #### sed 模式宽松化正确性
 
-- **验证**：`'/^\/\/go:build[[:space:]]\+test/d'` 匹配 `//go:build test`、`//go:build test && !production`、`//go:build test ` (尾部空格)。不匹配 `//go:buildtesting`（`[[:space:]]\+` 要求至少一个空白字符）。模式宽度合理，不会误删非目标行。
+- **验证**：`'/^\/\/go:build[[:space:]]\+test/d'` 匹配 `//go:build test`、`//go:build test && !production`、`//go:build test` (尾部空格)。不匹配 `//go:buildtesting`（`[[:space:]]\+` 要求至少一个空白字符）。模式宽度合理，不会误删非目标行。
 - **结论**：sed 模式宽松化正确，仅匹配 `//go:build` 后紧跟空白 + `test` 的行。
 
 ---

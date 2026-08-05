@@ -52,6 +52,7 @@
 ## 测试新增
 
 ### 后端（8 个）
+
 1. `TestRefreshExtendsTTL` (lock_test.go) — 会话锁 TTL 续期
 2. `TestEditHandlerRefreshesLock` (api_test.go) — 编辑 handler 调用 Refresh
 3. `TestPushHistoryAndReplaceTxRollback` (store_test.go) — 事务回滚验证
@@ -62,6 +63,7 @@
 8. `TestSplitTransfersKeyframesWithSpeed` (api_test.go) — split 关键帧转移 speed=2
 
 ### 前端（11 个）
+
 1-4. `EditorPage.fps.test.tsx` speed=0.5/1/2/4 调速分割测试
 5-8. `EditorPage.test.tsx` H2/H3 乐观回滚测试（4 个）
 9-10. `EditorPage.test.tsx` H5 竞态测试（单切换 + A→B→C 三次切换）

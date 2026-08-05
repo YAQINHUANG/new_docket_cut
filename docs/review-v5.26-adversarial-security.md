@@ -61,11 +61,11 @@
 
 ### §3.1 P0 问题（阻塞 tag）
 
-**无。**
+无。
 
 ### §3.2 P1 问题（tag 前必修，配套回归测试）
 
-**无。**
+无。
 
 ### §3.3 P2 问题（快速修复或 defer v5.27）
 
@@ -87,7 +87,7 @@
 | ID | 描述 | 文件:行 | 风险等级 |
 |----|------|--------|---------|
 | P2-V26-SEC-1 | `cleanup()` 在 cp 失败后仍执行 `rm -f "$BACKUP_FILE"` 删除备份——v5.26 修复仅加了 echo 诊断但未阻止备份删除，反而比 v5.25（set -e 意外保留备份）更差 | `scripts/verify_no_test_helpers_selftest.sh:35-40` | 低（fail-safe：泄漏被 verify 脚本兜底 + git 可恢复） |
-| P2-V26-SEC-2 | 步骤 1 备份失败时 `|| { cleanup; exit 1; }` 调用 cleanup，cleanup 可能用空备份覆盖原始文件——v5.25 既有问题，v5.26 显式化但未修复 | `scripts/verify_no_test_helpers_selftest.sh:48` | 低（cp 备份失败概率极低 + git 可恢复） |
+| P2-V26-SEC-2 | 步骤 1 备份失败时 `\|\| { cleanup; exit 1; }` 调用 cleanup，cleanup 可能用空备份覆盖原始文件——v5.25 既有问题，v5.26 显式化但未修复 | `scripts/verify_no_test_helpers_selftest.sh:48` | 低（cp 备份失败概率极低 + git 可恢复） |
 
 ---
 
@@ -97,6 +97,7 @@
 
 - **位置**：[`internal/api/ai_plan_async_test.go:1048-1156`](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_async_test.go#L1048-L1156)
 - **事实**：v5.26 新增 TC-1 测试，用 `log.SetOutput(&logBuf)` 捕获 panic 路径 `log.Printf` 输出，验证 `r` 参数被 `truncateForLog` 截断至 500 字符 + "...(truncated)" 后缀。
+
   ```go
   var logBuf strings.Builder
   origOut := log.Writer()
@@ -108,6 +109,7 @@
       log.SetFlags(origFlags)
   })
   ```
+
 - **安全审查**：
   1. **log.SetOutput 全局状态竞态**：
      - `log.SetOutput` 修改的是 Go 标准 log 包的**全局** logger 输出目标。
@@ -144,6 +146,7 @@
 
 - **位置**：[`internal/api/ai_plan_shutdown_test.go:415-479`](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_shutdown_test.go#L415-L479)
 - **事实**：v5.26 P2-CORR-v5.25-1 将计数逻辑从 `strings.Count(funcBody, "s.shutdownCtx.Err()")` 改为行扫描 + 跳过注释行：
+
   ```go
   lines := strings.Split(funcBody, "\n")
   codeCount := 0
@@ -155,6 +158,7 @@
       codeCount += strings.Count(line, "s.shutdownCtx.Err()")
   }
   ```
+
 - **安全审查**：
   1. **os.ReadFile + filepath.Join 路径遍历审查**（既有，v5.25 已审核）：
      - `srcPath := filepath.Join(".", "api.go")`——固定路径 `./api.go`，无用户输入参与。
@@ -168,7 +172,7 @@
      - **安全评估**：测试准确性问题不直接等同于安全漏洞。count 虚高导致测试假绿 → 可能掩盖 shutdownCtx 检查被删除 → 可能导致 shutdown 后写已关 DB 触发 panic。但这是间接链条，且 verify_no_test_helpers_in_prod.sh + 其他运行时测试（TestPanicDuringShutdownSkipsDBWrite 等）提供多重兜底。
      - **结论**：非安全问题，属测试覆盖观察。不登记为 P2。
   3. **函数体定位逻辑审查**（既有，v5.25 已审核）：
-     - `strings.Index(srcStr, funcPattern)` + 查找下一个 `\nfunc ` 定位函数体边界。
+     - `strings.Index(srcStr, funcPattern)` + 查找下一个 `\nfunc` 定位函数体边界。
      - **边界风险**：若 `runAIPlanGeneration` 是最后一个函数，`nextFunc < 0` 时取到文件末尾——可能包含后续非本函数的注释/代码。
      - **实际影响**：当前 `api.go` 中 `runAIPlanGeneration` 后面有其他函数，`nextFunc` 会正确匹配。属理论风险。
      - **结论**：v5.25 既有逻辑，非 v5.26 新增，非安全问题。
@@ -199,6 +203,7 @@
 
   - **位置**：line 33-42 `cleanup()` 函数
   - **事实**：
+
     ```bash
     cleanup() {
       if [ -f "$BACKUP_FILE" ]; then
@@ -211,6 +216,7 @@
       fi
     }
     ```
+
   - **问题**：`rm -f "$BACKUP_FILE"` 在 `if ! cp ...; then ...; fi` 之后，**无论 cp 成功或失败都会执行**。当 cp 失败（恢复失败）时：
     - `HELPERS_FILE`（`store_test_helpers.go`）停留在被 sed 修改后的泄漏状态（无 `//go:build test` tag）
     - `BACKUP_FILE`（唯一备份）被 `rm -f` 删除
@@ -233,6 +239,7 @@
       2. `git checkout internal/store/store_test_helpers.go` 可恢复原始文件（文件在版本控制中）。
     - **安全等级**：低。属防御性深度缺失，被 verify 脚本 + git 双重兜底。
   - **修复建议**：
+
     ```bash
     cleanup() {
       if [ -f "$BACKUP_FILE" ]; then
@@ -245,6 +252,7 @@
       fi
     }
     ```
+
   - **验证方法**：手动构造 cp 失败场景（如 `chmod 000 "$BACKUP_FILE"`），运行 selftest，期望 cleanup 检测到失败 + **保留备份文件**（不删除）。
   - **P2 分级依据**：fail-safe（verify 脚本 + git 兜底），概率低。但 v5.26 修复引入了比 v5.25 更差的行为（备份从「意外保留」变为「必然删除」），应尽快修复。defer v5.27。
 
@@ -270,6 +278,7 @@
     - **影响**：`store_test_helpers.go` 被清空，test helpers 代码丢失。但文件在 git 中，`git checkout` 可恢复。
     - **fail-safe 兜底**：`git checkout internal/store/store_test_helpers.go` + `verify_no_test_helpers_in_prod.sh` 会在下次构建时 exit 1（文件为空时 build tag 也没了，test helpers 代码也没了，但 verify 脚本可能因文件为空而表现不同——需确认）。
   - **修复建议**：cleanup 应在恢复前验证备份文件非空：
+
     ```bash
     cleanup() {
       if [ -f "$BACKUP_FILE" ] && [ -s "$BACKUP_FILE" ]; then
@@ -282,6 +291,7 @@
       fi
     }
     ```
+
   - **验证方法**：手动构造步骤 1 cp 备份失败场景（如 `chmod 000 "$HELPERS_FILE"`），运行 selftest，期望原始文件**不被清空**（cleanup 检测到空备份不执行恢复）。
   - **P2 分级依据**：v5.25 既有问题（非 v5.26 新增），概率极低，git 可恢复。defer v5.27。
 
@@ -313,11 +323,13 @@
 
 - **位置**：[`web/src/EditorPage.test.tsx:668-699`](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.test.tsx#L668-L699)
 - **事实**：v5.26 新增 TC-5 测试，验证 AI 计划生成失败时 `setLastError` 文案显式含「失败」+「重试」两个关键词。
+
   ```tsx
   const errorEl = await screen.findByText(/AI 计划生成失败/);
   expect(errorEl.textContent).toContain("失败");
   expect(errorEl.textContent).toContain("重试");
   ```
+
 - **安全审查**：
   1. **敏感信息泄露评估**：
      - 测试使用 `mockGetAIPlanLightweightStatus.mockResolvedValue({ status: "failed", last_error: "LLM timeout" })`——`last_error` 是合成的 "LLM timeout"，非真实用户数据。
@@ -409,6 +421,7 @@
 - **影响**：低。cp 失败概率低；fail-safe（verify 脚本 + git 兜底）。
 - **复现依据**：手动构造 cp 失败（如 `chmod 000 "$BACKUP_FILE"`），运行 selftest，观察 BACKUP_FILE 在 cleanup 后是否被删除。
 - **修复建议**：将 `rm -f` 移入 cp 成功分支：
+
   ```bash
   if cp "$BACKUP_FILE" "$HELPERS_FILE"; then
     rm -f "$BACKUP_FILE"
@@ -416,6 +429,7 @@
     echo "cp failed: backup kept at $BACKUP_FILE for manual recovery" >&2
   fi
   ```
+
 - **验证方法**：构造 cp 失败场景，运行 selftest，期望 BACKUP_FILE **被保留**（不删除）。
 - **P2 分级依据**：fail-safe（verify 脚本 + git 兜底），概率低。但 v5.26 修复引入了比 v5.25 更差的行为（备份从「意外保留」变为「必然删除」），应尽快修复。defer v5.27。
 
@@ -427,12 +441,14 @@
 - **影响**：极低。需 cp 备份失败（磁盘满 / 文件不存在 / 权限问题）；git 可恢复。
 - **复现依据**：手动构造步骤 1 cp 失败（如 `chmod 000 "$HELPERS_FILE"`），运行 selftest，观察 `store_test_helpers.go` 是否被清空。
 - **修复建议**：cleanup 应验证备份非空：
+
   ```bash
   if [ -f "$BACKUP_FILE" ] && [ -s "$BACKUP_FILE" ]; then
     # -s 检查文件非空，防止空备份覆盖原始文件
     ...
   fi
   ```
+
 - **验证方法**：构造步骤 1 cp 失败场景，运行 selftest，期望原始文件**不被清空**。
 - **P2 分级依据**：v5.25 既有问题（非 v5.26 新增），概率极低，git 可恢复。defer v5.27。
 
@@ -483,6 +499,7 @@
 **审核结论**：v5.26 本轮改动从安全维度审查**未发现 P0/P1 问题**。TestPanicPathLogTruncation 的 `log.SetOutput` 全局状态在串行测试下无竞态、t.Cleanup 恢复时机正确、logBuf 内容为合成数据无敏感信息泄露；sed 精确匹配模式用单引号包裹无命令注入风险（P2-CORR-NEW-1 完全闭合）；EditorPage TC-5 文案断言无安全风险。但 selftest.sh `cleanup()` 的 cp 失败检测修复（P2-CORR-NEW-2）存在回归——`rm -f "$BACKUP_FILE"` 在 cp 失败后仍执行，导致备份被删除，反而比 v5.25 的 `set -e` 意外保留备份更差（P2-V26-SEC-1 defer v5.27）；步骤 1 备份失败时 cleanup 可能用空备份覆盖原始文件（P2-V26-SEC-2，v5.25 既有问题 defer v5.27）。两项 P2 均属 fail-safe 设计（verify 脚本 + git 双重兜底），不阻塞 tag。
 
 **建议处置**：
+
 - v5.26 tag：可发布（0 P0 / 0 P1）
 - v5.27 待办：2 项新发现 P2 + 1 项评估延续 P2
 

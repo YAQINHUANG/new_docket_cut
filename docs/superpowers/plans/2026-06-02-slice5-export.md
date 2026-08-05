@@ -10,17 +10,20 @@
 
 ---
 
-**修订历史:**
+修订历史:
+
 - V1 (2026-06-02): 初始版本。对应需求 V6 F-09/F-11/F-14、P-01/P-02/P-08、F-04、§8.2/8.5。前置依赖：slice 1–4（变换字段由 slice 4 提供）。
 
 ---
 
 ## 范围
+
 **做：** 从源裁剪拼接；每片段变换+输出比例入滤镜；原音裁剪拼接(缺音轨静音占位)；参数(分辨率/帧率/码率/编码)；QSV 硬编；重试(自动3+手动∞+降参1080p)；WS 进度；已导出项目播放/回退编辑/删除/全删二次确认。
 **不做（后续）：** 重链/弱网/存储清理(slice 6)、调速变调音频/调色(后续版本)。
 
 ## 文件结构（增量）
-```
+
+```text
 internal/media/export.go + export_test.go   # 导出 filter_complex 构造(从源+变换+音频)
 internal/media/retry.go + retry_test.go     # 重试退避策略(纯)
 internal/store/store.go (修改)              # exports 表(已导出记录)
@@ -43,43 +46,43 @@ web/src/api.ts (修改)                       # 导出/已导出 API
 package media
 
 import (
-	"strings"
-	"testing"
+ "strings"
+ "testing"
 )
 
 func TestExportArgsV2Structure(t *testing.T) {
-	clips := []ExportClipV2{
-		{SrcPath: "/s/0.mp4", SrcW: 1920, SrcH: 1080, InSec: 0, OutSec: 2,
-			Scale: 1, Rotation: 0, FitMode: "contain", HasAudio: true},
-		{SrcPath: "/s/1.mp4", SrcW: 1080, SrcH: 1920, InSec: 1, OutSec: 3,
-			Scale: 1.2, Rotation: 90, FitMode: "cover", FlipH: true, HasAudio: false},
-	}
-	opts := ExportOpts{OutW: 1080, OutH: 1920, Fps: 30, Bitrate: "8000k", VCodec: "h264_qsv", Out: "/o.mp4"}
-	j := strings.Join(ExportArgsV2(clips, opts), " ")
-	if strings.Count(j, "-i ") != 2 {
-		t.Fatalf("want 2 source inputs: %s", j)
-	}
-	if !strings.Contains(j, "trim=start=0:end=2") || !strings.Contains(j, "trim=start=1:end=3") {
-		t.Fatalf("trim from source seconds: %s", j)
-	}
-	if !strings.Contains(j, "overlay=") {
-		t.Fatalf("overlay-on-canvas missing: %s", j)
-	}
-	if !strings.Contains(j, "hflip") {
-		t.Fatalf("flip missing: %s", j)
-	}
-	if !strings.Contains(j, "transpose") {
-		t.Fatalf("90° transpose missing: %s", j)
-	}
-	if !strings.Contains(j, "concat=n=2:v=1:a=1") {
-		t.Fatalf("av concat missing: %s", j)
-	}
-	if !strings.Contains(j, "anullsrc") {
-		t.Fatalf("silent fallback missing: %s", j)
-	}
-	if !strings.Contains(j, "h264_qsv") || !strings.Contains(j, "8000k") || !strings.Contains(j, "/o.mp4") {
-		t.Fatalf("encode opts missing: %s", j)
-	}
+ clips := []ExportClipV2{
+  {SrcPath: "/s/0.mp4", SrcW: 1920, SrcH: 1080, InSec: 0, OutSec: 2,
+   Scale: 1, Rotation: 0, FitMode: "contain", HasAudio: true},
+  {SrcPath: "/s/1.mp4", SrcW: 1080, SrcH: 1920, InSec: 1, OutSec: 3,
+   Scale: 1.2, Rotation: 90, FitMode: "cover", FlipH: true, HasAudio: false},
+ }
+ opts := ExportOpts{OutW: 1080, OutH: 1920, Fps: 30, Bitrate: "8000k", VCodec: "h264_qsv", Out: "/o.mp4"}
+ j := strings.Join(ExportArgsV2(clips, opts), " ")
+ if strings.Count(j, "-i ") != 2 {
+  t.Fatalf("want 2 source inputs: %s", j)
+ }
+ if !strings.Contains(j, "trim=start=0:end=2") || !strings.Contains(j, "trim=start=1:end=3") {
+  t.Fatalf("trim from source seconds: %s", j)
+ }
+ if !strings.Contains(j, "overlay=") {
+  t.Fatalf("overlay-on-canvas missing: %s", j)
+ }
+ if !strings.Contains(j, "hflip") {
+  t.Fatalf("flip missing: %s", j)
+ }
+ if !strings.Contains(j, "transpose") {
+  t.Fatalf("90° transpose missing: %s", j)
+ }
+ if !strings.Contains(j, "concat=n=2:v=1:a=1") {
+  t.Fatalf("av concat missing: %s", j)
+ }
+ if !strings.Contains(j, "anullsrc") {
+  t.Fatalf("silent fallback missing: %s", j)
+ }
+ if !strings.Contains(j, "h264_qsv") || !strings.Contains(j, "8000k") || !strings.Contains(j, "/o.mp4") {
+  t.Fatalf("encode opts missing: %s", j)
+ }
 }
 ```
 
@@ -91,105 +94,105 @@ func TestExportArgsV2Structure(t *testing.T) {
 package media
 
 import (
-	"fmt"
-	"strconv"
-	"strings"
+ "fmt"
+ "strconv"
+ "strings"
 )
 
 type ExportClipV2 struct {
-	SrcPath       string
-	SrcW, SrcH    int
-	InSec, OutSec float64
-	TX, TY        float64
-	Scale         float64
-	Rotation      float64
-	FitMode       string
-	FlipH, FlipV  bool
-	HasAudio      bool
+ SrcPath       string
+ SrcW, SrcH    int
+ InSec, OutSec float64
+ TX, TY        float64
+ Scale         float64
+ Rotation      float64
+ FitMode       string
+ FlipH, FlipV  bool
+ HasAudio      bool
 }
 
 type ExportOpts struct {
-	OutW, OutH int
-	Fps        int
-	Bitrate    string
-	VCodec     string // h264_qsv | hevc_qsv
-	Out        string
+ OutW, OutH int
+ Fps        int
+ Bitrate    string
+ VCodec     string // h264_qsv | hevc_qsv
+ Out        string
 }
 
 // ExportArgsV2 构造 从源裁剪 + 变换(overlay到OWxOH黑底) + 音频拼接 的导出参数。
 func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
-	args := []string{"-y", "-hide_banner"}
-	for _, c := range clips {
-		args = append(args, "-i", c.SrcPath)
-	}
-	var fc strings.Builder
-	var avLabels []string
-	for i, c := range clips {
-		base := fitScaleGo(c.SrcW, c.SrcH, o.OutW, o.OutH, c.FitMode) * nz(c.Scale, 1)
-		sw := int(float64(c.SrcW) * base)
-		sh := int(float64(c.SrcH) * base)
-		fmt.Fprintf(&fc, "color=c=black:s=%dx%d:r=%d[bg%d];", o.OutW, o.OutH, o.Fps, i)
-		fmt.Fprintf(&fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS,fps=%d", i, num(c.InSec), num(c.OutSec), o.Fps)
-		if c.FlipH {
-			fc.WriteString(",hflip")
-		}
-		if c.FlipV {
-			fc.WriteString(",vflip")
-		}
-		fmt.Fprintf(&fc, ",scale=%d:%d", sw, sh)
-		switch int(c.Rotation) % 360 {
-		case 90:
-			fc.WriteString(",transpose=1")
-		case 180:
-			fc.WriteString(",transpose=2,transpose=2")
-		case 270:
-			fc.WriteString(",transpose=2")
-		default:
-			if c.Rotation != 0 {
-				fmt.Fprintf(&fc, ",rotate=%s", num(c.Rotation*3.14159265/180))
-			}
-		}
-		fmt.Fprintf(&fc, "[fg%d];", i)
-		fmt.Fprintf(&fc, "[bg%d][fg%d]overlay=x=(W-w)/2+%s*W:y=(H-h)/2+%s*H[v%d];",
-			i, i, num(c.TX), num(c.TY), i)
-		dur := c.OutSec - c.InSec
-		if c.HasAudio {
-			fmt.Fprintf(&fc, "[%d:a]atrim=start=%s:end=%s,asetpts=PTS-STARTPTS,aresample=async=1[a%d];", i, num(c.InSec), num(c.OutSec), i)
-		} else {
-			fmt.Fprintf(&fc, "anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=%s[a%d];", num(dur), i)
-		}
-		avLabels = append(avLabels, fmt.Sprintf("[v%d][a%d]", i, i))
-	}
-	fmt.Fprintf(&fc, "%sconcat=n=%d:v=1:a=1[v][a]", strings.Join(avLabels, ""), len(clips))
-	args = append(args,
-		"-filter_complex", fc.String(),
-		"-map", "[v]", "-map", "[a]",
-		"-c:v", o.VCodec, "-b:v", o.Bitrate, "-r", strconv.Itoa(o.Fps),
-		"-c:a", "aac", "-b:a", "192k",
-		o.Out,
-	)
-	return args
+ args := []string{"-y", "-hide_banner"}
+ for _, c := range clips {
+  args = append(args, "-i", c.SrcPath)
+ }
+ var fc strings.Builder
+ var avLabels []string
+ for i, c := range clips {
+  base := fitScaleGo(c.SrcW, c.SrcH, o.OutW, o.OutH, c.FitMode) * nz(c.Scale, 1)
+  sw := int(float64(c.SrcW) * base)
+  sh := int(float64(c.SrcH) * base)
+  fmt.Fprintf(&fc, "color=c=black:s=%dx%d:r=%d[bg%d];", o.OutW, o.OutH, o.Fps, i)
+  fmt.Fprintf(&fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS,fps=%d", i, num(c.InSec), num(c.OutSec), o.Fps)
+  if c.FlipH {
+   fc.WriteString(",hflip")
+  }
+  if c.FlipV {
+   fc.WriteString(",vflip")
+  }
+  fmt.Fprintf(&fc, ",scale=%d:%d", sw, sh)
+  switch int(c.Rotation) % 360 {
+  case 90:
+   fc.WriteString(",transpose=1")
+  case 180:
+   fc.WriteString(",transpose=2,transpose=2")
+  case 270:
+   fc.WriteString(",transpose=2")
+  default:
+   if c.Rotation != 0 {
+    fmt.Fprintf(&fc, ",rotate=%s", num(c.Rotation*3.14159265/180))
+   }
+  }
+  fmt.Fprintf(&fc, "[fg%d];", i)
+  fmt.Fprintf(&fc, "[bg%d][fg%d]overlay=x=(W-w)/2+%s*W:y=(H-h)/2+%s*H[v%d];",
+   i, i, num(c.TX), num(c.TY), i)
+  dur := c.OutSec - c.InSec
+  if c.HasAudio {
+   fmt.Fprintf(&fc, "[%d:a]atrim=start=%s:end=%s,asetpts=PTS-STARTPTS,aresample=async=1[a%d];", i, num(c.InSec), num(c.OutSec), i)
+  } else {
+   fmt.Fprintf(&fc, "anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=%s[a%d];", num(dur), i)
+  }
+  avLabels = append(avLabels, fmt.Sprintf("[v%d][a%d]", i, i))
+ }
+ fmt.Fprintf(&fc, "%sconcat=n=%d:v=1:a=1[v][a]", strings.Join(avLabels, ""), len(clips))
+ args = append(args,
+  "-filter_complex", fc.String(),
+  "-map", "[v]", "-map", "[a]",
+  "-c:v", o.VCodec, "-b:v", o.Bitrate, "-r", strconv.Itoa(o.Fps),
+  "-c:a", "aac", "-b:a", "192k",
+  o.Out,
+ )
+ return args
 }
 
 func fitScaleGo(srcW, srcH, outW, outH int, mode string) float64 {
-	sx := float64(outW) / float64(srcW)
-	sy := float64(outH) / float64(srcH)
-	if mode == "cover" {
-		if sx > sy {
-			return sx
-		}
-		return sy
-	}
-	if sx < sy {
-		return sx
-	}
-	return sy
+ sx := float64(outW) / float64(srcW)
+ sy := float64(outH) / float64(srcH)
+ if mode == "cover" {
+  if sx > sy {
+   return sx
+  }
+  return sy
+ }
+ if sx < sy {
+  return sx
+ }
+ return sy
 }
 func nz(v, d float64) float64 {
-	if v == 0 {
-		return d
-	}
-	return v
+ if v == 0 {
+  return d
+ }
+ return v
 }
 func num(f float64) string { return strconv.FormatFloat(f, 'g', -1, 64) }
 ```
@@ -212,29 +215,29 @@ func num(f float64) string { return strconv.FormatFloat(f, 'g', -1, 64) }
 package media
 
 import (
-	"errors"
-	"testing"
-	"time"
+ "errors"
+ "testing"
+ "time"
 )
 
 func TestBackoff(t *testing.T) {
-	if Backoff(0) != 1*time.Second || Backoff(1) != 2*time.Second || Backoff(2) != 4*time.Second {
-		t.Fatalf("backoff: %v %v %v", Backoff(0), Backoff(1), Backoff(2))
-	}
+ if Backoff(0) != 1*time.Second || Backoff(1) != 2*time.Second || Backoff(2) != 4*time.Second {
+  t.Fatalf("backoff: %v %v %v", Backoff(0), Backoff(1), Backoff(2))
+ }
 }
 
 func TestRunWithRetrySucceedsThirdTry(t *testing.T) {
-	n := 0
-	err := RunWithRetry(3, func() error {
-		n++
-		if n < 3 {
-			return errors.New("fail")
-		}
-		return nil
-	}, func(time.Duration) {})
-	if err != nil || n != 3 {
-		t.Fatalf("want success on 3rd try, n=%d err=%v", n, err)
-	}
+ n := 0
+ err := RunWithRetry(3, func() error {
+  n++
+  if n < 3 {
+   return errors.New("fail")
+  }
+  return nil
+ }, func(time.Duration) {})
+ if err != nil || n != 3 {
+  t.Fatalf("want success on 3rd try, n=%d err=%v", n, err)
+ }
 }
 ```
 
@@ -248,25 +251,25 @@ package media
 import "time"
 
 func Backoff(attempt int) time.Duration {
-	d := time.Second
-	for i := 0; i < attempt; i++ {
-		d *= 2
-	}
-	return d
+ d := time.Second
+ for i := 0; i < attempt; i++ {
+  d *= 2
+ }
+ return d
 }
 
 // RunWithRetry 最多 maxAttempts 次；sleep 注入便于测试。
 func RunWithRetry(maxAttempts int, fn func() error, sleep func(time.Duration)) error {
-	var err error
-	for a := 0; a < maxAttempts; a++ {
-		if err = fn(); err == nil {
-			return nil
-		}
-		if a < maxAttempts-1 {
-			sleep(Backoff(a))
-		}
-	}
-	return err
+ var err error
+ for a := 0; a < maxAttempts; a++ {
+  if err = fn(); err == nil {
+   return nil
+  }
+  if a < maxAttempts-1 {
+   sleep(Backoff(a))
+  }
+ }
+ return err
 }
 ```
 
@@ -296,7 +299,7 @@ func RunWithRetry(maxAttempts int, fn func() error, sleep func(time.Duration)) e
 - [ ] **Step 3: 实现** — 改造 slice1 `export`：
   - 读 clips + 各 `source`(原 `Path`、`Width/Height`)；`InSec=in_frame/fps`、`OutSec=out_frame/fps`；ffprobe 探每源 `HasAudio`(有 audio 流)。
   - 解析比例(`project.AspectRatio` "9:16" + resolution → OW×OH)、参数(默认 1080p/30/8M/h264_qsv；4K→hevc_qsv 默认)。
-  - `media.ExportArgsV2` → `RunWithRetry(3, run, time.Sleep)`；每阶段 `WS.Publish`；成功 `CreateExport`(status=done, file=/files/export/<eid>.mp4)；失败 status=failed。
+  - `media.ExportArgsV2` → `RunWithRetry(3, run, time.Sleep)`；每阶段 `WS.Publish`；成功 `CreateExport`（status=done，file=/files/export/{eid}.mp4）；失败 status=failed。
   - 手动"降参重试"端点 `POST /projects/:id/export?downscale=1080`。
   - 已导出管理：`GET /projects/:id/exports`、`DELETE /exports/:eid`(删文件+记录)、`DELETE /projects/:id/exports`。
 - [ ] **Step 4: 运行确认通过** → `go test ./... -short` PASS
@@ -327,8 +330,10 @@ func RunWithRetry(maxAttempts int, fn func() error, sleep func(time.Duration)) e
 ---
 
 ## 完成标准
+
 - 导出从源、含变换/比例/旋转/翻转/原音；参数可配；QSV 硬编(Docker)；失败自动3次+手动+降参；WS 进度；已导出可播放/回退/删除。真实 ffmpeg 集成测试守护。
 
 ## Self-Review
+
 - 覆盖：F-09音频(T1)、F-11从源时间级(T1/T4)、F-14导出重试(T2/T4/T5)、P-01 QSV(T1/T4)、P-02参数(T4/T5)、P-08耗时量级(T6 观测)、F-04已导出管理(T3/T4/T5)、§8.5音画同步 aresample(T1)。
 - 类型一致：`ExportClipV2`/`ExportOpts`(T1) 由 T4 handler 从 clip+source 组装；`RunWithRetry/Backoff`(T2) 用于 T4；`exports` 表(T3) 由 T4/T5 读写；前端 `startExportV2/listExports/...`(T5)。

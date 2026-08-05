@@ -6,7 +6,8 @@
 **对应计划:** `docs/superpowers/plans/2026-06-02-walking-skeleton.md`
 **对应需求:** `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md` V6
 
-**修订历史:**
+修订历史:
+
 - V1 (2026-06-02): 初始验证记录。
 - V2 (2026-06-02): 补充 Docker + Playwright 浏览器仿真验证（手机竖屏 390×800）；编码器改为可配置（media.VideoCodec）；新增 docker-compose.local.yml 去掉 Windows 不可用的 /dev/dri。
 
@@ -34,7 +35,7 @@
 
 ## 全链路覆盖
 
-```
+```text
 登录 → 建项目 → 导入素材(代理就绪) → 加时间线 → 导出成片 ✅
 ```
 

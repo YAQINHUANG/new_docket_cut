@@ -27,7 +27,8 @@
 
 ### Task 1: DB 迁移 + 后端结构体扩展
 
-**Files:**
+Files:
+
 - Modify: `internal/store/store.go`
 - Modify: `internal/timeline/ops.go`
 
@@ -94,7 +95,8 @@ git commit -m "feat: clips 新增 reverse 字段 + markers 表 — DB迁移+结�
 
 ### Task 2: 导出 filter_complex — reverse 滤镜
 
-**Files:**
+Files:
+
 - Modify: `internal/media/export.go`
 - Modify: `internal/api/api.go`
 
@@ -132,7 +134,8 @@ git commit -m "feat: 导出 filter_complex 应用 reverse/areverse 滤镜"
 
 ### Task 3: API 端点 — freeze + reverse + markers
 
-**Files:**
+Files:
+
 - Modify: `internal/api/api.go`
 
 - [ ] **Step 1: freeze 端点**
@@ -186,7 +189,8 @@ git commit -m "feat: freeze/reverse/markers API 端点"
 
 ### Task 4: 前端 — 类型 + API + Timeline 标记点
 
-**Files:**
+Files:
+
 - Modify: `web/src/api.ts`
 - Modify: `web/src/Timeline.tsx`
 - Modify: `web/src/ClipToolbar.tsx`
@@ -247,13 +251,16 @@ git commit -m "test: 全量测试通过 — P1 第三批定格/倒放/标记点"
 ## Self-Review
 
 ### Spec coverage
+
 - L-14 定格 Freeze: Task 1 (DB) + Task 3 (freeze API) + Task 4 (ClipToolbar freeze 按钮) ✅
 - L-15 倒放 Reverse: Task 1 (reverse 字段) + Task 2 (reverse 滤镜) + Task 3 (reverse API) + Task 4 (ParamPanel 开关) ✅
 - L-16 标记点 Markers: Task 1 (markers 表) + Task 3 (markers API) + Task 4 (Timeline 渲染) ✅
 
 ### Placeholder scan
+
 - No TBD/TODO found. All steps have concrete code or clear specifications.
 
 ### Type consistency
+
 - `Reverse bool` used consistently across TClip, Clip, ClipInput, ExportClipV2, Clip (TS).
 - `Marker` struct/type consistent across store.go and api.ts.

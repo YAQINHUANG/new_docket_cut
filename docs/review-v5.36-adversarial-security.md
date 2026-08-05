@@ -23,11 +23,13 @@
 ### 2.1 实现审查
 
 **改造前（v5.35）**: `mux.Handle("/", api.StaticCacheControl(http.FileServer(http.Dir("web/dist"))))`
+
 - 后端使用 `http.FileServer` 静态服务 index.html
 - index.html 含 `nonce="csp-nonce-placeholder"` 占位符
 - 无 CSP 头部下发
 
 **改造后（v5.36）**: `mux.Handle("/", api.CSPNonceInjector("web/dist/index.html", api.StaticCacheControl(http.FileServer(http.Dir("web/dist")))))`
+
 - CSPNonceInjector 包装 next handler
 - 仅拦截 `GET /` 与 `GET /index.html`，其他路径透传
 - 读取预加载的 index.html 模板（启动时 sync.Once 懒加载）
@@ -41,6 +43,7 @@
 #### 风险 1: nonce 熵不足 → 风险等级：无
 
 **分析**:
+
 - nonce 使用 `crypto/rand.Read(b)` 生成 16 字节随机数
 - 128 位熵满足 CSP3 规范要求（≥128 位）
 - base64.StdEncoding 编码后 22 字符
@@ -51,6 +54,7 @@
 #### 风险 2: nonce 复用导致 CSP 绕过 → 风险等级：低
 
 **分析**:
+
 - nonce 在单次请求内对所有占位符使用同一值（`strings.ReplaceAll` 全局替换）
 - 不同请求生成不同 nonce
 - `Cache-Control: no-cache` 防止代理/浏览器缓存含 nonce 的 HTML
@@ -62,6 +66,7 @@
 #### 风险 3: CSP 头部过严导致功能破坏 → 风险等级：低
 
 **分析**:
+
 - `default-src 'self'`: 默认同源
 - `script-src 'self' 'nonce-{base64}'`: 外部 script 必须同源（vite 构建产物 `/assets/index-*.js`），内联 script 需匹配 nonce
 - `style-src 'self' 'unsafe-inline'`: React 内联 style 需要（无 XSS 风险，因不渲染用户输入 HTML）
@@ -75,6 +80,7 @@
 - `form-action 'self'`: 表单提交同源
 
 **验证**:
+
 - 真机浏览器测试 7/7 PASS：登录 / 编辑器 / 数据可视化色 / 工具栏响应式 / FOUC / WCAG AA / 深色模式
 - 无 CSP 违规报告（页面正常加载，无 console error）
 - 外部 script `/assets/index-BSt98VdM.js` 不带 nonce 属性，CSP `script-src 'self'` 允许
@@ -82,6 +88,7 @@
 #### 风险 4: CSP 头部缺失 fallback → 风险等级：无
 
 **分析**:
+
 - CSPNonceInjector 仅拦截 `GET /` 与 `GET /index.html`
 - 其他路径（`/assets/*` / `/favicon.svg` / `/manifest.json`）透传到 next handler，不设置 CSP 头部
 - 这是**预期行为**：CSP 仅需在 HTML 入口设置，浏览器对静态资源不应用 CSP
@@ -90,6 +97,7 @@
 #### 风险 5: 模板懒加载失败导致服务不可用 → 风险等级：低
 
 **分析**:
+
 - `loadIndexHTMLTemplate` 使用 sync.Once 懒加载
 - 首次请求时若 `web/dist/index.html` 不存在或不含占位符，返回 500
 - 后续请求因 sync.Once 缓存了 error，仍返回 500（无法恢复）
@@ -113,6 +121,7 @@
 #### 路由 3: SPA 客户端路由（/editor /export 等浏览器端路由） → 安全
 
 **分析**:
+
 - server 仅拦截 `GET /` 与 `GET /index.html`，其他路径走 FileServer
 - FileServer 对未匹配静态文件的路径返回 index.html（v5.35 之前行为一致，未变更）
 - 浏览器导航至 `/editor` 时 server 返回 index.html，CSP 生效；后续 React Router 客户端导航不再请求 server
@@ -137,6 +146,7 @@
 **变更**: 新增 `web/scripts/verify-viz-colors-sync.mjs`，构建期 parse app.css + ActionSummaryPanel.tsx 比对值。
 
 **安全影响**: 无。
+
 - 脚本仅在构建期 / CI 运行（`npm run verify:viz-colors`）
 - 不进入运行时（不打包进 dist/）
 - 仅读取本地文件，无网络调用
@@ -153,6 +163,7 @@
 **变更**: `.phone` 添加 `container-type: inline-size`，新增 `@container (max-width: 768px)` 块。
 
 **安全影响**: 无。
+
 - CSS container query 是纯样式特性，不涉及脚本执行
 - `container-type` 仅影响 CSS 求值上下文，不引入新攻击面
 - 兼容性 fallback 保留 `@media (max-width: 768px)`，旧浏览器仍能正常渲染

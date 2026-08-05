@@ -149,11 +149,13 @@ v5.30 工作流为 feature-addition（UX 打磨），核心目标为 UI 文案�
 | `web/src/pwa.test.ts` | 109 | `allowedPrefixes` 生成 `v5.30-pwa-`~`v5.26-pwa-` | v5.26-v5.30 | ✅ 范围正确 |
 
 **版本号跳跃说明**：
+
 - sw.js CACHE_NAME 从 `v5.28-pwa-20260722`（v5.28）直接跳到 `v5.30-pwa-20260723`（v5.30）
 - 原因：v5.29 未修改 sw.js（v5.29 为纯测试代码变更），故无 `v5.29-pwa-` 缓存
 - pwa.test.ts `allowedPrefixes` 包含 `v5.29-pwa-` 前缀（currentVersion=30, i=1 → `v5.29-pwa-`），但无实际匹配——这是安全的冗余项，不影响测试正确性
 
 **CACHE_NAME 格式一致性**：
+
 - 格式：`v{major}.{minor}-pwa-{YYYYMMDD}`
 - v5.28: `v5.28-pwa-20260722` ✅
 - v5.30: `v5.30-pwa-20260723` ✅
@@ -221,4 +223,4 @@ v5.30 文档/UI 一致性维度审核结果：**0 P0 / 0 P1 / 0 P2**。
 8. **测试断言同步**：ParamPanel.test.tsx（12 处）+ EditorPage.test.tsx（4 处）+ pwa.test.ts（4 处）断言与生产代码文案全部同步
 9. **UI 文案完整性**：所有用户可见文案已中文化，残留英文均为开发者面向（注释/console/API 枚举值）
 
-**v5.30 可安全 tag。**
+v5.30 可安全 tag。

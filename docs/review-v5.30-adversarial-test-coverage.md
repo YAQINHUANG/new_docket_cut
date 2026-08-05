@@ -42,6 +42,7 @@
 **原因**：ParamPanel.tsx 静音按钮 aria-label 从 `"Mute"` 改为 `"静音"`（muted=false 时），但测试仍用旧英文断言匹配。
 
 **修复**：`ParamPanel.test.tsx:196`
+
 ```typescript
 // 修复前（推测）：screen.getByRole("button", { name: /Mute/i })
 // 修复后：
@@ -55,6 +56,7 @@ fireEvent.click(screen.getByRole("button", { name: /静音/ }));
 **原因**：ParamPanel.tsx 静音按钮 aria-label 从 `"Unmute"` 改为 `"取消静音"`（muted=true 时），但测试仍用旧英文断言匹配。
 
 **修复**：`ParamPanel.test.tsx:205`
+
 ```typescript
 // 修复前（推测）：screen.getByRole("button", { name: /Unmute/i })
 // 修复后：
@@ -68,6 +70,7 @@ const btn = screen.getByRole("button", { name: /取消静音/ });
 **原因**：ParamPanel.tsx fit mode 按钮从 "Contain/Cover/Custom/Blur" 改为 "包含/覆盖/自定义/模糊"，但测试中的正则匹配仍用英文。
 
 **修复**：`ParamPanel.test.tsx:427`
+
 ```typescript
 // 修复前（推测）：screen.getAllByText(/Contain|Cover|Custom|Blur/)
 // 修复后：
@@ -186,7 +189,8 @@ v5.30 测试覆盖维度审核结果：**0 P0 / 0 P1 / 2 P2（可接受现状，
 5. **验证结果**：Go 14 包全绿 + Vitest 784/784 全绿 + tsc 0 错误 + vite build 成功
 
 2 项 P2 均为可接受现状：
+
 - **P2-V30-TC-1**：ErrorBoundary/SourcePreviewModal/ExportedList 回退文案缺直接测试断言——既有覆盖盲区，非 v5.30 回归，回退文案行为简单
 - **P2-V30-TC-2**：测试描述（it 名称）未与断言同步中文化——开发者面向标签，不影响测试正确性
 
-**不阻塞 v5.30 tag。**
+不阻塞 v5.30 tag。

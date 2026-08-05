@@ -1,6 +1,7 @@
 # v4.0 审查报告：第 4 轮 4 维度对抗性审查（R1+R2）
 
-**修订历史:**
+修订历史:
+
 - V1 (2026-07-10): 初始版本。v4.0 第 4 轮审查，4 维度（安全/正确性/性能/测试覆盖）并行审查。
 - V2 (2026-07-10): 修复完成。R2 交叉复审通过，8 个问题全部修复（0 P0 / 0 P1 / 0 P2 剩余）。
 
@@ -21,6 +22,7 @@
 | P2-ERR-1 | P2 | helpers.go:22-27 + api.go 多处 | 部分 handler 直接使用 `err.Error()` 返回给客户端，可能泄露内部路径（如 `/app/data/...`）信息。新增 `logInternalError` 辅助函数，7 处关键路径泄露点已修复 | 已修复 |
 
 **v3.9 回归验证**：
+
 - loginFails map 并发安全 ✅
 - 路径穿越（filepath.Base + pathAllowed）✅
 - SQL 注入（参数化查询）✅
@@ -43,6 +45,7 @@
 | P2-SNAP-1 | P2 | web/src/timelineMath.ts:116-122 | `snapSec` 返回 `{ value, snapped }` 结构，让调用方明确知道吸附是否成功。同步更新 Timeline.tsx 调用方和测试 | 已修复 |
 
 **v3.9 回归验证**：
+
 - editWithHistory WithLock 串行化 ✅
 - exportHandler context.Background() ✅
 - processImport context.Background() + panic recover ✅

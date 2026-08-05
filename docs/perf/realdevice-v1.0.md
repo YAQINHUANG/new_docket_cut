@@ -4,7 +4,8 @@
 > 由于用户在 48h 内无法参与真机测试，按 spec 降级方案启用 Playwright/CDP 自动化模拟。
 > 真机测试数据待用户后续补充。
 
-**修订历史:**
+修订历史:
+
 - V1 (2026-06-30): 初始版本。降级方案 bench-touch.ts 就绪（TRAE 沙箱限制未运行）+13 项测试用例对齐 spec §2.2+7 条已知限制+待用户真机补充清单。
 - V2 (2026-07-02): 弱网自动化测试结果追加（bench-weak-network.ts 500ms/2000ms 延迟测试 2/3 PASS，高延迟 2000ms 未触发 OfflineBanner 为已知限制）。
 - V4 (2026-07-08): v2.7 fetchWithTimeout 机制说明：高延迟 2000ms 未触发 OfflineBanner 为预期行为（慢≠断；v2.7 api.ts fetchWithTimeout 30s 默认超时，>30s 明确失败走 lastError，与 navigator.onLine/OfflineBanner 断网检测语义不同）。
@@ -102,12 +103,10 @@ npx tsx perf/bench-touch.ts --base-url http://localhost:8080 --project-id 20
 - [ ] P-07 机型：华为鸿蒙 4.0 浏览器/PWA/WebView 壳
 - [ ] P-09 双端：电脑+手机双端 39 API+25 组件逐项
 
-
-
 ## 弱网自动化测试结果
 
 **运行时间**: 2026-07-06T03:20:23.266Z
-**base-url**: http://localhost:8080
+**base-url**: <http://localhost:8080>
 **视口**: 390x844 (iPhone 14 headless Chromium)
 
 | 用例 | 通过 | 详情 |
@@ -123,9 +122,9 @@ npx tsx perf/bench-touch.ts --base-url http://localhost:8080 --project-id 20
 ## 降级方案自动化模拟结果
 
 **运行时间**: 2026-07-06T03:19:49.845Z
-**base-url**: http://localhost:8080
+**base-url**: <http://localhost:8080>
 **project-id**: 20
-**录屏路径**: E:\Qin\ai\new_docket_cut\docs\perf\recordings\page@3954e70385cd13b6f00aa7ee3759b458.webm
+**录屏路径**: E:\Qin\ai\new_docket_cut\docs\perf\recordings\<<page@3954e70385cd13b6f00aa7ee3759b458.webm>>
 
 | 用例 | 通过 | 详情 |
 |------|------|------|

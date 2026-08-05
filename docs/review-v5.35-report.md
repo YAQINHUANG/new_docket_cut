@@ -21,6 +21,7 @@ v5.33 完成深色模式 + 无障碍增强，5 维度对抗审核登记 7 项 P2
 ### 阶段 1：确定范围
 
 读取以下文件确认闭合标准：
+
 - `docs/review-v5.33-adversarial-security.md`（S-5 明细）
 - `docs/review-v5.33-adversarial-correctness.md`（C-8/C-9 明细）
 - `docs/review-v5.33-adversarial-docs-ui-drift.md`（D-8 明细）
@@ -32,11 +33,13 @@ v5.33 完成深色模式 + 无障碍增强，5 维度对抗审核登记 7 项 P2
 ### 阶段 2：结构化审核
 
 确认 4 项闭合标准：
+
 - **S-5 CSP nonce**：内联 script 添加 `nonce` 属性（占位符，待后端部署 CSP 时注入真实 nonce）
 - **C-8/D-8 数据可视化色变量化**：抽取 `--color-viz-*` CSS 变量，跨主题一致（深色/浅色模式相同值）
 - **C-9 密集工具栏响应式**：使用 CSS 变量 + media query，桌面端 30px / 移动端 44px
 
 **规范对照**：
+
 - CSP3 规范确认 nonce 属性用法（`<script nonce="...">` 允许内联脚本执行）
 - CSS media query 规范确认断点选择（768px 与需求 F-15 一致）
 
@@ -62,10 +65,12 @@ v5.33 完成深色模式 + 无障碍增强，5 维度对抗审核登记 7 项 P2
 #### GREEN：实现三组闭合
 
 **S-5 CSP nonce**：
+
 - `web/index.html` 两个内联 script 添加 `nonce="csp-nonce-placeholder"` 属性
 - 注释明确未来 CSP 部署约束（后端需注入真实 nonce 替换占位符）
 
 **C-8/D-8 数据可视化色变量化**：
+
 - `web/src/app.css` 新增 `--color-viz-*` 系列 22 个变量定义在 `:root, [data-theme="dark"]` 共享块
 - `[data-theme="light"]` 不覆盖确保跨主题一致
 - `web/src/ActionSummaryPanel.tsx` 保留 `ACTION_COLORS` TS 常量作为 canvas 渲染镜像（canvas 2D context 不支持 CSS 变量）
@@ -73,6 +78,7 @@ v5.33 完成深色模式 + 无障碍增强，5 维度对抗审核登记 7 项 P2
 - 多组件硬编码色替换为 `var(--color-viz-*)`
 
 **C-9 密集工具栏响应式**：
+
 - `web/src/app.css` 新增 `--toolbar-min-h` 变量桌面端 30px
 - media query `@media (max-width: 768px)` 覆盖为 44px
 - `web/src/ClipToolbar.tsx` + `web/src/EditorPage.tsx` 将 `minHeight: 30` 替换为 `var(--toolbar-min-h)`

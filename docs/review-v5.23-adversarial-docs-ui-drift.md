@@ -64,7 +64,7 @@
 
 - **改动事实**：新增 `TestPanicPathLastErrorTruncationBoundary500`（行 343-416）验证 SEC-21-1 截断逻辑边界——panicMsg（含 "internal panic: " 前缀）恰好 = 500 字符时不截断。
 - **注释一致性**：
-  - 行 343-348 注释清晰说明：① 边界动机（"若截断条件误改为 >= 500（off-by-one），500 字符 message 会被错误截断，但当前 600 字符测试不会发现"）；② 截断逻辑定位（`api.go:5985-5986: if len(panicMsg) > 500（严格大于）`）；③ 字符数核算（"`internal panic: ` 是 16 字符（i-n-t-e-r-n-a-l-空格-p-a-n-i-c-:-空格），非 15 字符"）✅
+  - 行 343-348 注释清晰说明：① 边界动机（"若截断条件误改为 >= 500（off-by-one），500 字符 message 会被错误截断，但当前 600 字符测试不会发现"）；② 截断逻辑定位（`api.go:5985-5986: if len(panicMsg) > 500（严格大于）`）；③ 字符数核算（"`internal panic:` 是 16 字符（i-n-t-e-r-n-a-l-空格-p-a-n-i-c-:-空格），非 15 字符"）✅
   - 行 350-351 `boundaryMsg := strings.Repeat("B", 484)` 与注释 `构造 panicMsg 使含前缀 "internal panic: "（16 字符）后恰 = 500 字符，即 panic 原始 message = 500 - 16 = 484 字符` 一致 ✅
   - **注意**：行 403-404 + 行 412-414 注释/断言用 `prefix 15 + msg 485` 核算（`expectedPrefix` 长度判断为 15 字符），与行 348 「16 字符」注释自相矛盾。但代码逻辑使用 `strings.HasPrefix(plan.LastError, expectedPrefix)`（不依赖长度）+ `len(plan.LastError) != 500`（基于实际长度断言），实际测试通过即可，注释内的字符数核算是冗余说明。**轻微注释瑕疵，非阻塞**（建议后续清理时统一为 16 字符核算）。
 - **结论**：测试逻辑正确，注释字符数核算有冗余瑕疵但不影响测试通过。
@@ -178,7 +178,8 @@
 - **影响**：v5.23 改动未在路线图留痕。
 - **备注**：任务说明明确指出「v5.23 阶段 6 才同步，本阶段审核时可能缺失，登记为待办」，故本阶段缺失属预期。
 - **修复建议**：v5.23 阶段 6 在 `README.md:8` 前追加：
-  ```
+
+  ```text
   - V55 (2026-07-21): **v5.23** v5.22 8 项 P2 defer 闭合 + AGENTS/CLAUDE 测试命令更新 + PERF-5-DOC-1 文档修订：
     (1) SEC-22-1 DBExecForTest/DBQueryRowForTest 移至 store_test_helpers.go + //go:build test build tag；
     (2) P2-NEW-1 CleanupOldAIPlans 边界场景查 COUNT 确认 remaining > 0 才打 WARN；
@@ -191,6 +192,7 @@
     AGENTS.md / CLAUDE.md 测试命令更新为 `go test -tags test ./... -short` + SEC-22-1 说明。
     CHANGELOG `[v5.23]`；AGENTS/CLAUDE V116；路线图 V55；sw.js CACHE_NAME v5.22→v5.23-pwa-（阶段 6 同步）。
   ```
+
 - **验证方法**：v5.23 tag 前 `grep -nE "V55.*v5\.23" docs/superpowers/plans/README.md` 命中。
 
 ### 3.5 V5.23-DOC-5（P2）— web/public/sw.js CACHE_NAME 未升级为 v5.23（阶段 6 同步待办）

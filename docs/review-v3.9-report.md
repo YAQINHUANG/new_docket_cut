@@ -1,6 +1,7 @@
 # v3.9 审查报告：第 3 轮 4 维度对抗性审查（R1+R2）
 
-**修订历史:**
+修订历史:
+
 - V1 (2026-07-10): 初始版本。v3.9 第 3 轮审查，4 维度（安全/正确性/性能/测试覆盖）R1 并行审查 + R2 交叉复审，结果 0 P0 / 0 P1 / 5 P2 全部修复。
 
 ## 审查范围
@@ -19,6 +20,7 @@
 | P2-NAME-1 | P2 | api.go:398-413 (createProject), api.go:421-447 (renameProjectHandler) | 项目名无长度上限，与 loginHandler 用户名 ≤256 限制不一致，恶意长名称可导致 UI 溢出 | 已修复 |
 
 **v3.8 回归验证**：
+
 - loginFails map 并发安全（loginMu 保护）✅
 - 路径穿越（filepath.Base + pathAllowed）✅
 - SQL 注入（参数化查询）✅
@@ -35,6 +37,7 @@
 | P2-J-1 | P2 | api.ts:70-75 | j() 函数 JSON.parse 失败时静默返回 `{}`，无日志，掩盖跨层协议不一致 | 已修复（添加 console.warn） |
 
 **v3.8 回归验证**：
+
 - editWithHistory WithLock 串行化 ✅
 - exportHandler context.Background()（非 c.Request.Context()）✅
 - processImport context.Background() + panic recover ✅
@@ -61,6 +64,7 @@
 | P2-OWNER-1 | P2 | api.go:projectBelongsToUser, store.go:projects table | 项目表无 user_id 字段，projectBelongsToUser 仅检查项目存在性。单用户场景无影响，记录为已知 v3.5 遗留 D13 | 仅记录，无需修复 |
 
 **v3.8 回归测试验证**：
+
 - TestAspectRatioValidation（ratio 边界）✅
 - TestLoginUsernameTooLong（257 字符）✅
 - TestExportConflictWhileRunning（409）✅
@@ -97,7 +101,7 @@
 
 ## 验证
 
-```
+```text
 go build ./...       → 编译通过
 go test ./... -count=1 -short → 13 包 ok（api 27.2s）
 npx tsc -b           → 0 错误
@@ -106,7 +110,7 @@ npx vitest run       → 34 测试文件，676 测试全绿
 
 ## 收敛结论
 
-**v3.9 审查循环正式收敛。**
+v3.9 审查循环正式收敛。
 
 - R1：0 P0 / 0 P1 / 4 P2 发现
 - R2：1 P2 遗漏补充（renameProjectHandler 长度限制）

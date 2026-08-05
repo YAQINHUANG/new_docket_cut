@@ -32,6 +32,7 @@
 ### Task 5.1 Step 2: 电脑浏览器全功能端到端测试 ✅
 
 通过 4 个 search subagent 并行测试，覆盖：
+
 - 14 个读端点（projects/sources/clips/markers/keyframes/actions/ai-plans/ai-suggestion/storage/exports）
 - 19 个写端点（split/delete/trim/move/merge/duplicate/transform/speed/volume/freeze/reverse/batch-delete/paste/copy-attrs/replace/group×7/open/close）
 - 5 个 AI 端点（generate/apply/reject/list + ai-suggestion + adoption）

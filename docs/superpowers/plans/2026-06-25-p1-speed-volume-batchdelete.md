@@ -15,12 +15,14 @@
 ## 文件结构
 
 ### 后端修改
+
 - `internal/store/store.go` — Clip/ClipInput 结构体扩展 speed/volume/muted；SQL 语句更新；迁移函数
 - `internal/timeline/ops.go` — TClip 结构体扩展；Split/Duplicate 继承新字段
 - `internal/api/api.go` — 转换函数传递新字段；新增 speed/volume API 端点；导出 handler 传递新字段；批量删除端点
 - `internal/media/export.go` — ExportClipV2 扩展；filter_complex 应用 setpts/atempo/volume
 
 ### 前端修改
+
 - `web/src/api.ts` — Clip 类型扩展；新增 apiSetSpeed/apiSetVolume/batchDeleteClips
 - `web/src/timelineMath.ts` — clipDurSec 除以 speed
 - `web/src/PreviewPlayer.tsx` — speed 与 currentClip 同步持久化
@@ -29,6 +31,7 @@
 - `web/src/Timeline.tsx` — 多选渲染高亮
 
 ### 测试
+
 - `internal/timeline/ops_test.go` — Split/Duplicate 继承 speed/volume/muted
 - `internal/media/export_test.go` — filter_complex 含 setpts/atempo/volume
 - `web/src/timelineMath.test.ts` — clipDurSec 除以 speed
@@ -37,7 +40,8 @@
 
 ## Task 1: DB 迁移 + 后端结构体扩展
 
-**Files:**
+Files:
+
 - Modify: `internal/store/store.go` (Clip/ClipInput 结构体、ensureColumn、AppendClipWithFPS、ListClips、ReplaceClips、snapshotClips)
 - Modify: `internal/timeline/ops.go` (TClip 结构体)
 - Test: `internal/timeline/ops_test.go`
@@ -48,48 +52,48 @@
 
 ```go
 func TestSplitInheritsSpeedVolumeMuted(t *testing.T) {
-	clips := []TClip{
-		{ID: 1, SourceID: 1, In: 0, Out: 100, Speed: 2.0, Volume: 0.5, Muted: true},
-	}
-	out, err := Split(clips, 1, 50)
-	if err != nil {
-		t.Fatalf("Split failed: %v", err)
-	}
-	if len(out) != 2 {
-		t.Fatalf("expected 2 clips, got %d", len(out))
-	}
-	// 右半段应继承 speed/volume/muted
-	if out[1].Speed != 2.0 {
-		t.Errorf("right half speed: got %v, want 2.0", out[1].Speed)
-	}
-	if out[1].Volume != 0.5 {
-		t.Errorf("right half volume: got %v, want 0.5", out[1].Volume)
-	}
-	if !out[1].Muted {
-		t.Errorf("right half muted: got false, want true")
-	}
+ clips := []TClip{
+  {ID: 1, SourceID: 1, In: 0, Out: 100, Speed: 2.0, Volume: 0.5, Muted: true},
+ }
+ out, err := Split(clips, 1, 50)
+ if err != nil {
+  t.Fatalf("Split failed: %v", err)
+ }
+ if len(out) != 2 {
+  t.Fatalf("expected 2 clips, got %d", len(out))
+ }
+ // 右半段应继承 speed/volume/muted
+ if out[1].Speed != 2.0 {
+  t.Errorf("right half speed: got %v, want 2.0", out[1].Speed)
+ }
+ if out[1].Volume != 0.5 {
+  t.Errorf("right half volume: got %v, want 0.5", out[1].Volume)
+ }
+ if !out[1].Muted {
+  t.Errorf("right half muted: got false, want true")
+ }
 }
 
 func TestDuplicateInheritsSpeedVolumeMuted(t *testing.T) {
-	clips := []TClip{
-		{ID: 1, SourceID: 1, In: 0, Out: 100, Speed: 0.5, Volume: 1.5, Muted: true},
-	}
-	out, err := Duplicate(clips, 1)
-	if err != nil {
-		t.Fatalf("Duplicate failed: %v", err)
-	}
-	if len(out) != 2 {
-		t.Fatalf("expected 2 clips, got %d", len(out))
-	}
-	if out[1].Speed != 0.5 {
-		t.Errorf("duplicate speed: got %v, want 0.5", out[1].Speed)
-	}
-	if out[1].Volume != 1.5 {
-		t.Errorf("duplicate volume: got %v, want 1.5", out[1].Volume)
-	}
-	if !out[1].Muted {
-		t.Errorf("duplicate muted: got false, want true")
-	}
+ clips := []TClip{
+  {ID: 1, SourceID: 1, In: 0, Out: 100, Speed: 0.5, Volume: 1.5, Muted: true},
+ }
+ out, err := Duplicate(clips, 1)
+ if err != nil {
+  t.Fatalf("Duplicate failed: %v", err)
+ }
+ if len(out) != 2 {
+  t.Fatalf("expected 2 clips, got %d", len(out))
+ }
+ if out[1].Speed != 0.5 {
+  t.Errorf("duplicate speed: got %v, want 0.5", out[1].Speed)
+ }
+ if out[1].Volume != 1.5 {
+  t.Errorf("duplicate volume: got %v, want 1.5", out[1].Volume)
+ }
+ if !out[1].Muted {
+  t.Errorf("duplicate muted: got false, want true")
+ }
 }
 ```
 
@@ -104,22 +108,22 @@ Expected: FAIL — `unknown field Speed` 或编译错误
 
 ```go
 type TClip struct {
-	ID       int64   `json:"id"`
-	SourceID int64   `json:"source_id"`
-	In       int     `json:"in_frame"`
-	Out      int     `json:"out_frame"`
-	TX       float64 `json:"tx"`
-	TY       float64 `json:"ty"`
-	Scale    float64 `json:"scale"`
-	Rotation float64 `json:"rotation"`
-	FitMode  string  `json:"fit_mode"`
-	FlipH    bool    `json:"flip_h"`
-	FlipV    bool    `json:"flip_v"`
-	GroupID  int64   `json:"group_id"`
-	FrameFPS int     `json:"frame_fps"`
-	Speed    float64 `json:"speed"`
-	Volume   float64 `json:"volume"`
-	Muted    bool    `json:"muted"`
+ ID       int64   `json:"id"`
+ SourceID int64   `json:"source_id"`
+ In       int     `json:"in_frame"`
+ Out      int     `json:"out_frame"`
+ TX       float64 `json:"tx"`
+ TY       float64 `json:"ty"`
+ Scale    float64 `json:"scale"`
+ Rotation float64 `json:"rotation"`
+ FitMode  string  `json:"fit_mode"`
+ FlipH    bool    `json:"flip_h"`
+ FlipV    bool    `json:"flip_v"`
+ GroupID  int64   `json:"group_id"`
+ FrameFPS int     `json:"frame_fps"`
+ Speed    float64 `json:"speed"`
+ Volume   float64 `json:"volume"`
+ Muted    bool    `json:"muted"`
 }
 ```
 
@@ -135,11 +139,11 @@ type TClip struct {
 
 ```go
 type Clip struct {
-	// ... 现有字段 ...
-	FrameFPS int     `json:"frame_fps"`
-	Speed    float64 `json:"speed"`
-	Volume   float64 `json:"volume"`
-	Muted    bool    `json:"muted"`
+ // ... 现有字段 ...
+ FrameFPS int     `json:"frame_fps"`
+ Speed    float64 `json:"speed"`
+ Volume   float64 `json:"volume"`
+ Muted    bool    `json:"muted"`
 }
 ```
 
@@ -147,11 +151,11 @@ ClipInput 结构体（第 80-94 行）同样添加：
 
 ```go
 type ClipInput struct {
-	// ... 现有字段 ...
-	FrameFPS int     `json:"frame_fps"`
-	Speed    float64 `json:"speed"`
-	Volume   float64 `json:"volume"`
-	Muted    bool    `json:"muted"`
+ // ... 现有字段 ...
+ FrameFPS int     `json:"frame_fps"`
+ Speed    float64 `json:"speed"`
+ Volume   float64 `json:"volume"`
+ Muted    bool    `json:"muted"`
 }
 ```
 
@@ -200,18 +204,21 @@ if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &
 在 `internal/store/store.go` 的 `ReplaceClips` 函数（第 459-532 行），三个分支的 SQL 都需添加 speed/volume/muted：
 
 UPDATE 分支：
+
 ```go
 if _, err := tx.Exec(`UPDATE clips SET source_id=?,in_frame=?,out_frame=?,sort_order=?,tx=?,ty=?,scale=?,rotation=?,fit_mode=?,flip_h=?,flip_v=?,group_id=?,frame_fps=?,speed=?,volume=?,muted=? WHERE id=? AND project_id=?`,
     c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.ID, projectID); err != nil {
 ```
 
 显式 ID INSERT 分支：
+
 ```go
 if _, err := tx.Exec("INSERT INTO clips(id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     c.ID, projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted); err != nil {
 ```
 
 自动 ID INSERT 分支：
+
 ```go
 if _, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted); err != nil {
@@ -222,10 +229,10 @@ if _, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,
 ```go
 // nzf 零值回退默认值（用于 float64 字段）
 func nzf(v, def float64) float64 {
-	if v == 0 {
-		return def
-	}
-	return v
+ if v == 0 {
+  return def
+ }
+ return v
 }
 ```
 
@@ -249,7 +256,8 @@ git commit -m "feat: clips 表扩展 speed/volume/muted 字段 — DB迁移+结�
 
 ## Task 2: 后端转换函数 + API 端点
 
-**Files:**
+Files:
+
 - Modify: `internal/api/api.go` (toTClips/toClipInputs/clipsToInputs、新增 speed/volume 端点、批量删除端点)
 - Modify: `internal/timeline/ops.go` (InsertAfter 默认值)
 
@@ -259,13 +267,13 @@ git commit -m "feat: clips 表扩展 speed/volume/muted 字段 — DB迁移+结�
 
 ```go
 func toTClips(clips []store.Clip) []timeline.TClip {
-	out := make([]timeline.TClip, len(clips))
-	for i, c := range clips {
-		out[i] = timeline.TClip{ID: c.ID, SourceID: c.SourceID, In: c.InFrame, Out: c.OutFrame,
-			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS,
-			Speed: c.Speed, Volume: c.Volume, Muted: c.Muted}
-	}
-	return out
+ out := make([]timeline.TClip, len(clips))
+ for i, c := range clips {
+  out[i] = timeline.TClip{ID: c.ID, SourceID: c.SourceID, In: c.InFrame, Out: c.OutFrame,
+   TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS,
+   Speed: c.Speed, Volume: c.Volume, Muted: c.Muted}
+ }
+ return out
 }
 ```
 
@@ -273,13 +281,13 @@ func toTClips(clips []store.Clip) []timeline.TClip {
 
 ```go
 func toClipInputs(tcs []timeline.TClip) []store.ClipInput {
-	out := make([]store.ClipInput, len(tcs))
-	for i, c := range tcs {
-		out[i] = store.ClipInput{ID: c.ID, SourceID: c.SourceID, InFrame: c.In, OutFrame: c.Out,
-			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS,
-			Speed: c.Speed, Volume: c.Volume, Muted: c.Muted}
-	}
-	return out
+ out := make([]store.ClipInput, len(tcs))
+ for i, c := range tcs {
+  out[i] = store.ClipInput{ID: c.ID, SourceID: c.SourceID, InFrame: c.In, OutFrame: c.Out,
+   TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS,
+   Speed: c.Speed, Volume: c.Volume, Muted: c.Muted}
+ }
+ return out
 }
 ```
 
@@ -287,16 +295,16 @@ func toClipInputs(tcs []timeline.TClip) []store.ClipInput {
 
 ```go
 func clipsToInputs(clips []store.Clip) []store.ClipInput {
-	out := make([]store.ClipInput, len(clips))
-	for i, c := range clips {
-		out[i] = store.ClipInput{
-			ID: c.ID, SourceID: c.SourceID, InFrame: c.InFrame, OutFrame: c.OutFrame,
-			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation,
-			FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS,
-			Speed: c.Speed, Volume: c.Volume, Muted: c.Muted,
-		}
-	}
-	return out
+ out := make([]store.ClipInput, len(clips))
+ for i, c := range clips {
+  out[i] = store.ClipInput{
+   ID: c.ID, SourceID: c.SourceID, InFrame: c.InFrame, OutFrame: c.OutFrame,
+   TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation,
+   FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS,
+   Speed: c.Speed, Volume: c.Volume, Muted: c.Muted,
+  }
+ }
+ return out
 }
 ```
 
@@ -312,50 +320,50 @@ Handler 实现：
 
 ```go
 func (s *server) setClipSpeed(c *gin.Context) {
-	pid := pathID(c)
-	cid, err := strconv.ParseInt(c.Param("cid"), 10, 64)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid clip id"})
-		return
-	}
-	var body struct {
-		Speed float64 `json:"speed"`
-	}
-	if err := c.BindJSON(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-	if body.Speed < 0.25 || body.Speed > 4.0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "speed must be between 0.25 and 4.0"})
-		return
-	}
-	clips, err := s.d.Store.ListClips(pid)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	inputs := clipsToInputs(clips)
-	found := false
-	for i := range inputs {
-		if inputs[i].ID == cid {
-			inputs[i].Speed = body.Speed
-			found = true
-			break
-		}
-	}
-	if !found {
-		c.JSON(http.StatusNotFound, gin.H{"error": "clip not found"})
-		return
-	}
-	if err := s.d.Store.PushHistory(pid, clips); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	if err := s.d.Store.ReplaceClips(pid, inputs); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"ok": true})
+ pid := pathID(c)
+ cid, err := strconv.ParseInt(c.Param("cid"), 10, 64)
+ if err != nil {
+  c.JSON(http.StatusBadRequest, gin.H{"error": "invalid clip id"})
+  return
+ }
+ var body struct {
+  Speed float64 `json:"speed"`
+ }
+ if err := c.BindJSON(&body); err != nil {
+  c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+  return
+ }
+ if body.Speed < 0.25 || body.Speed > 4.0 {
+  c.JSON(http.StatusBadRequest, gin.H{"error": "speed must be between 0.25 and 4.0"})
+  return
+ }
+ clips, err := s.d.Store.ListClips(pid)
+ if err != nil {
+  c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+  return
+ }
+ inputs := clipsToInputs(clips)
+ found := false
+ for i := range inputs {
+  if inputs[i].ID == cid {
+   inputs[i].Speed = body.Speed
+   found = true
+   break
+  }
+ }
+ if !found {
+  c.JSON(http.StatusNotFound, gin.H{"error": "clip not found"})
+  return
+ }
+ if err := s.d.Store.PushHistory(pid, clips); err != nil {
+  c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+  return
+ }
+ if err := s.d.Store.ReplaceClips(pid, inputs); err != nil {
+  c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+  return
+ }
+ c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 ```
 
@@ -371,52 +379,52 @@ Handler 实现：
 
 ```go
 func (s *server) setClipVolume(c *gin.Context) {
-	pid := pathID(c)
-	cid, err := strconv.ParseInt(c.Param("cid"), 10, 64)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid clip id"})
-		return
-	}
-	var body struct {
-		Volume float64 `json:"volume"`
-		Muted  bool    `json:"muted"`
-	}
-	if err := c.BindJSON(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-	if body.Volume < 0 || body.Volume > 3.0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "volume must be between 0 and 3.0"})
-		return
-	}
-	clips, err := s.d.Store.ListClips(pid)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	inputs := clipsToInputs(clips)
-	found := false
-	for i := range inputs {
-		if inputs[i].ID == cid {
-			inputs[i].Volume = body.Volume
-			inputs[i].Muted = body.Muted
-			found = true
-			break
-		}
-	}
-	if !found {
-		c.JSON(http.StatusNotFound, gin.H{"error": "clip not found"})
-		return
-	}
-	if err := s.d.Store.PushHistory(pid, clips); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	if err := s.d.Store.ReplaceClips(pid, inputs); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"ok": true})
+ pid := pathID(c)
+ cid, err := strconv.ParseInt(c.Param("cid"), 10, 64)
+ if err != nil {
+  c.JSON(http.StatusBadRequest, gin.H{"error": "invalid clip id"})
+  return
+ }
+ var body struct {
+  Volume float64 `json:"volume"`
+  Muted  bool    `json:"muted"`
+ }
+ if err := c.BindJSON(&body); err != nil {
+  c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+  return
+ }
+ if body.Volume < 0 || body.Volume > 3.0 {
+  c.JSON(http.StatusBadRequest, gin.H{"error": "volume must be between 0 and 3.0"})
+  return
+ }
+ clips, err := s.d.Store.ListClips(pid)
+ if err != nil {
+  c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+  return
+ }
+ inputs := clipsToInputs(clips)
+ found := false
+ for i := range inputs {
+  if inputs[i].ID == cid {
+   inputs[i].Volume = body.Volume
+   inputs[i].Muted = body.Muted
+   found = true
+   break
+  }
+ }
+ if !found {
+  c.JSON(http.StatusNotFound, gin.H{"error": "clip not found"})
+  return
+ }
+ if err := s.d.Store.PushHistory(pid, clips); err != nil {
+  c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+  return
+ }
+ if err := s.d.Store.ReplaceClips(pid, inputs); err != nil {
+  c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+  return
+ }
+ c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 ```
 
@@ -432,45 +440,45 @@ Handler 实现：
 
 ```go
 func (s *server) batchDeleteClips(c *gin.Context) {
-	pid := pathID(c)
-	var body struct {
-		IDs []int64 `json:"ids"`
-	}
-	if err := c.BindJSON(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-	if len(body.IDs) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "no ids provided"})
-		return
-	}
-	clips, err := s.d.Store.ListClips(pid)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	// 构建删除集合
-	delSet := make(map[int64]bool)
-	for _, id := range body.IDs {
-		delSet[id] = true
-	}
-	// 过滤掉待删除的片段
-	inputs := make([]store.ClipInput, 0, len(clips))
-	for _, cl := range clips {
-		if !delSet[cl.ID] {
-			inputs = append(inputs, clipsToInputs([]store.Clip{cl})[0])
-		}
-	}
-	// 推送历史快照（用于撤销）
-	if err := s.d.Store.PushHistory(pid, clips); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	if err := s.d.Store.ReplaceClips(pid, inputs); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"ok": true, "deleted": len(body.IDs)})
+ pid := pathID(c)
+ var body struct {
+  IDs []int64 `json:"ids"`
+ }
+ if err := c.BindJSON(&body); err != nil {
+  c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+  return
+ }
+ if len(body.IDs) == 0 {
+  c.JSON(http.StatusBadRequest, gin.H{"error": "no ids provided"})
+  return
+ }
+ clips, err := s.d.Store.ListClips(pid)
+ if err != nil {
+  c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+  return
+ }
+ // 构建删除集合
+ delSet := make(map[int64]bool)
+ for _, id := range body.IDs {
+  delSet[id] = true
+ }
+ // 过滤掉待删除的片段
+ inputs := make([]store.ClipInput, 0, len(clips))
+ for _, cl := range clips {
+  if !delSet[cl.ID] {
+   inputs = append(inputs, clipsToInputs([]store.Clip{cl})[0])
+  }
+ }
+ // 推送历史快照（用于撤销）
+ if err := s.d.Store.PushHistory(pid, clips); err != nil {
+  c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+  return
+ }
+ if err := s.d.Store.ReplaceClips(pid, inputs); err != nil {
+  c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+  return
+ }
+ c.JSON(http.StatusOK, gin.H{"ok": true, "deleted": len(body.IDs)})
 }
 ```
 
@@ -480,15 +488,15 @@ func (s *server) batchDeleteClips(c *gin.Context) {
 
 ```go
 func InsertAfter(cs []TClip, anchorID int64, newClip TClip) ([]TClip, error) {
-	// ... 现有逻辑 ...
-	// 确保新片段有默认值
-	if newClip.Speed == 0 {
-		newClip.Speed = 1.0
-	}
-	if newClip.Volume == 0 {
-		newClip.Volume = 1.0
-	}
-	// ... 插入逻辑 ...
+ // ... 现有逻辑 ...
+ // 确保新片段有默认值
+ if newClip.Speed == 0 {
+  newClip.Speed = 1.0
+ }
+ if newClip.Volume == 0 {
+  newClip.Volume = 1.0
+ }
+ // ... 插入逻辑 ...
 }
 ```
 
@@ -508,7 +516,8 @@ git commit -m "feat: 新增 speed/volume/batch-delete API 端点 + 转换函数�
 
 ## Task 3: 导出 filter_complex 应用调速+音量
 
-**Files:**
+Files:
+
 - Modify: `internal/media/export.go` (ExportClipV2 结构体、ExportArgsV2 filter_complex)
 - Modify: `internal/api/api.go` (导出 handler 传递 Speed/Volume/Muted)
 - Test: `internal/media/export_test.go`
@@ -519,55 +528,55 @@ git commit -m "feat: 新增 speed/volume/batch-delete API 端点 + 转换函数�
 
 ```go
 func TestExportArgsV2AppliesSpeedAndVolume(t *testing.T) {
-	clips := []ExportClipV2{
-		{SrcPath: "a.mp4", SrcW: 1920, SrcH: 1080, InSec: 0, OutSec: 10, FitMode: "contain", HasAudio: true, Speed: 2.0, Volume: 0.5, Muted: false},
-	}
-	opts := ExportOpts{OutW: 1920, OutH: 1080, Fps: 30, Bitrate: "4000k", VCodec: "libx264", Out: "out.mp4"}
-	args := ExportArgsV2(clips, opts)
-	fc := ""
-	for i, a := range args {
-		if a == "-filter_complex" && i+1 < len(args) {
-			fc = args[i+1]
-			break
-		}
-	}
-	if fc == "" {
-		t.Fatal("filter_complex not found in args")
-	}
-	// 调速 2x：视频 setpts=PTS/2.0，音频 atempo=2.0
-	if !strings.Contains(fc, "setpts=PTS/2") {
-		t.Errorf("filter_complex should contain setpts=PTS/2 for 2x speed, got: %s", fc)
-	}
-	if !strings.Contains(fc, "atempo=2") {
-		t.Errorf("filter_complex should contain atempo=2 for 2x speed, got: %s", fc)
-	}
-	// 音量 0.5：volume=0.5
-	if !strings.Contains(fc, "volume=0.5") {
-		t.Errorf("filter_complex should contain volume=0.5, got: %s", fc)
-	}
-	// 调速后时长应为 5 秒（10/2）
-	if !strings.Contains(fc, "d=5") {
-		t.Errorf("background duration should be 5s (10/2), got: %s", fc)
-	}
+ clips := []ExportClipV2{
+  {SrcPath: "a.mp4", SrcW: 1920, SrcH: 1080, InSec: 0, OutSec: 10, FitMode: "contain", HasAudio: true, Speed: 2.0, Volume: 0.5, Muted: false},
+ }
+ opts := ExportOpts{OutW: 1920, OutH: 1080, Fps: 30, Bitrate: "4000k", VCodec: "libx264", Out: "out.mp4"}
+ args := ExportArgsV2(clips, opts)
+ fc := ""
+ for i, a := range args {
+  if a == "-filter_complex" && i+1 < len(args) {
+   fc = args[i+1]
+   break
+  }
+ }
+ if fc == "" {
+  t.Fatal("filter_complex not found in args")
+ }
+ // 调速 2x：视频 setpts=PTS/2.0，音频 atempo=2.0
+ if !strings.Contains(fc, "setpts=PTS/2") {
+  t.Errorf("filter_complex should contain setpts=PTS/2 for 2x speed, got: %s", fc)
+ }
+ if !strings.Contains(fc, "atempo=2") {
+  t.Errorf("filter_complex should contain atempo=2 for 2x speed, got: %s", fc)
+ }
+ // 音量 0.5：volume=0.5
+ if !strings.Contains(fc, "volume=0.5") {
+  t.Errorf("filter_complex should contain volume=0.5, got: %s", fc)
+ }
+ // 调速后时长应为 5 秒（10/2）
+ if !strings.Contains(fc, "d=5") {
+  t.Errorf("background duration should be 5s (10/2), got: %s", fc)
+ }
 }
 
 func TestExportArgsV2MutedClip(t *testing.T) {
-	clips := []ExportClipV2{
-		{SrcPath: "a.mp4", SrcW: 1920, SrcH: 1080, InSec: 0, OutSec: 5, FitMode: "contain", HasAudio: true, Speed: 1.0, Volume: 1.0, Muted: true},
-	}
-	opts := ExportOpts{OutW: 1920, OutH: 1080, Fps: 30, Bitrate: "4000k", VCodec: "libx264", Out: "out.mp4"}
-	args := ExportArgsV2(clips, opts)
-	fc := ""
-	for i, a := range args {
-		if a == "-filter_complex" && i+1 < len(args) {
-			fc = args[i+1]
-			break
-		}
-	}
-	// 静音片段应使用 anullsrc 而非源音频
-	if !strings.Contains(fc, "anullsrc") {
-		t.Errorf("muted clip should use anullsrc, got: %s", fc)
-	}
+ clips := []ExportClipV2{
+  {SrcPath: "a.mp4", SrcW: 1920, SrcH: 1080, InSec: 0, OutSec: 5, FitMode: "contain", HasAudio: true, Speed: 1.0, Volume: 1.0, Muted: true},
+ }
+ opts := ExportOpts{OutW: 1920, OutH: 1080, Fps: 30, Bitrate: "4000k", VCodec: "libx264", Out: "out.mp4"}
+ args := ExportArgsV2(clips, opts)
+ fc := ""
+ for i, a := range args {
+  if a == "-filter_complex" && i+1 < len(args) {
+   fc = args[i+1]
+   break
+  }
+ }
+ // 静音片段应使用 anullsrc 而非源音频
+ if !strings.Contains(fc, "anullsrc") {
+  t.Errorf("muted clip should use anullsrc, got: %s", fc)
+ }
 }
 ```
 
@@ -582,18 +591,18 @@ Expected: FAIL — `unknown field Speed` 或 filter_complex 不含 setpts
 
 ```go
 type ExportClipV2 struct {
-	SrcPath       string
-	SrcW, SrcH    int
-	InSec, OutSec float64
-	TX, TY        float64
-	Scale         float64
-	Rotation      float64
-	FitMode       string
-	FlipH, FlipV  bool
-	HasAudio      bool
-	Speed         float64
-	Volume        float64
-	Muted         bool
+ SrcPath       string
+ SrcW, SrcH    int
+ InSec, OutSec float64
+ TX, TY        float64
+ Scale         float64
+ Rotation      float64
+ FitMode       string
+ FlipH, FlipV  bool
+ HasAudio      bool
+ Speed         float64
+ Volume        float64
+ Muted         bool
 }
 ```
 
@@ -603,95 +612,95 @@ type ExportClipV2 struct {
 
 ```go
 func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
-	args := []string{"-y", "-hide_banner"}
-	for _, c := range clips {
-		args = append(args, "-i", c.SrcPath)
-	}
-	var fc strings.Builder
-	var avLabels []string
-	for i, c := range clips {
-		srcW, srcH := c.SrcW, c.SrcH
-		if srcW <= 0 || srcH <= 0 {
-			srcW, srcH = o.OutW, o.OutH
-		}
-		base := fitScaleGo(srcW, srcH, o.OutW, o.OutH, c.FitMode) * nz(c.Scale, 1)
-		sw, sh := clampDims(int(float64(srcW)*base), int(float64(srcH)*base), maxIntermediateDim)
-		// 调速后的时长
-		speed := nz(c.Speed, 1.0)
-		rawDur := c.OutSec - c.InSec
-		dur0 := rawDur / speed // 调速后实际时长
-		// 1. 黑底背景
-		fmt.Fprintf(&fc, "color=c=black:s=%dx%d:r=%d:d=%s[bg%d];", o.OutW, o.OutH, o.Fps, trimNum(dur0), i)
-		// 2. 视频处理链：trim → setpts(归零) → setpts(调速) → fps → flip → scale → rotate
-		fmt.Fprintf(&fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS", i, trimNum(c.InSec), trimNum(c.OutSec))
-		if speed != 1.0 {
-			fmt.Fprintf(&fc, ",setpts=PTS/%s", trimNum(speed))
-		}
-		fmt.Fprintf(&fc, ",fps=%d", o.Fps)
-		if c.FlipH {
-			fc.WriteString(",hflip")
-		}
-		if c.FlipV {
-			fc.WriteString(",vflip")
-		}
-		fmt.Fprintf(&fc, ",scale=%d:%d", sw, sh)
-		switch int(c.Rotation) % 360 {
-		case 90:
-			fc.WriteString(",transpose=1")
-		case 180:
-			fc.WriteString(",transpose=2,transpose=2")
-		case 270:
-			fc.WriteString(",transpose=2")
-		default:
-			if c.Rotation != 0 {
-				fmt.Fprintf(&fc, ",rotate=%s", trimNum(c.Rotation*3.14159265/180))
-			}
-		}
-		fmt.Fprintf(&fc, "[fg%d];", i)
-		// 3. overlay
-		fmt.Fprintf(&fc, "[bg%d][fg%d]overlay=x=(W-w)/2+%s*W:y=(H-h)/2+%s*H:shortest=1[v%d];",
-			i, i, trimNum(c.TX), trimNum(c.TY), i)
-		// 4. 音频处理
-		if c.HasAudio && !c.Muted {
-			// 有音频且未静音：atrim → asetpts → atempo(调速) → volume(音量) → aresample
-			fmt.Fprintf(&fc, "[%d:a]atrim=start=%s:end=%s,asetpts=PTS-STARTPTS", i, trimNum(c.InSec), trimNum(c.OutSec))
-			if speed != 1.0 {
-				// atempo 仅支持 0.5-2.0，超出范围需链式
-				tempo := speed
-				for tempo > 2.0 {
-					fc.WriteString(",atempo=2.0")
-					tempo /= 2.0
-				}
-				for tempo < 0.5 {
-					fc.WriteString(",atempo=0.5")
-					tempo /= 0.5
-				}
-				if tempo != 1.0 {
-					fmt.Fprintf(&fc, ",atempo=%s", trimNum(tempo))
-				}
-			}
-			vol := nz(c.Volume, 1.0)
-			if vol != 1.0 {
-				fmt.Fprintf(&fc, ",volume=%s", trimNum(vol))
-			}
-			fc.WriteString(",aresample=async=1")
-			fmt.Fprintf(&fc, "[a%d];", i)
-		} else {
-			// 无音频或静音：anullsrc 静音占位
-			fmt.Fprintf(&fc, "anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=%s[a%d];", trimNum(dur0), i)
-		}
-		avLabels = append(avLabels, fmt.Sprintf("[v%d][a%d]", i, i))
-	}
-	fmt.Fprintf(&fc, "%sconcat=n=%d:v=1:a=1[v][a]", strings.Join(avLabels, ""), len(clips))
-	args = append(args,
-		"-filter_complex", fc.String(),
-		"-map", "[v]", "-map", "[a]",
-		"-c:v", o.VCodec, "-b:v", o.Bitrate, "-r", strconv.Itoa(o.Fps),
-		"-c:a", "aac", "-b:a", "192k",
-		"-max_muxing_queue_size", "1024",
-		o.Out,
-	)
-	return args
+ args := []string{"-y", "-hide_banner"}
+ for _, c := range clips {
+  args = append(args, "-i", c.SrcPath)
+ }
+ var fc strings.Builder
+ var avLabels []string
+ for i, c := range clips {
+  srcW, srcH := c.SrcW, c.SrcH
+  if srcW <= 0 || srcH <= 0 {
+   srcW, srcH = o.OutW, o.OutH
+  }
+  base := fitScaleGo(srcW, srcH, o.OutW, o.OutH, c.FitMode) * nz(c.Scale, 1)
+  sw, sh := clampDims(int(float64(srcW)*base), int(float64(srcH)*base), maxIntermediateDim)
+  // 调速后的时长
+  speed := nz(c.Speed, 1.0)
+  rawDur := c.OutSec - c.InSec
+  dur0 := rawDur / speed // 调速后实际时长
+  // 1. 黑底背景
+  fmt.Fprintf(&fc, "color=c=black:s=%dx%d:r=%d:d=%s[bg%d];", o.OutW, o.OutH, o.Fps, trimNum(dur0), i)
+  // 2. 视频处理链：trim → setpts(归零) → setpts(调速) → fps → flip → scale → rotate
+  fmt.Fprintf(&fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS", i, trimNum(c.InSec), trimNum(c.OutSec))
+  if speed != 1.0 {
+   fmt.Fprintf(&fc, ",setpts=PTS/%s", trimNum(speed))
+  }
+  fmt.Fprintf(&fc, ",fps=%d", o.Fps)
+  if c.FlipH {
+   fc.WriteString(",hflip")
+  }
+  if c.FlipV {
+   fc.WriteString(",vflip")
+  }
+  fmt.Fprintf(&fc, ",scale=%d:%d", sw, sh)
+  switch int(c.Rotation) % 360 {
+  case 90:
+   fc.WriteString(",transpose=1")
+  case 180:
+   fc.WriteString(",transpose=2,transpose=2")
+  case 270:
+   fc.WriteString(",transpose=2")
+  default:
+   if c.Rotation != 0 {
+    fmt.Fprintf(&fc, ",rotate=%s", trimNum(c.Rotation*3.14159265/180))
+   }
+  }
+  fmt.Fprintf(&fc, "[fg%d];", i)
+  // 3. overlay
+  fmt.Fprintf(&fc, "[bg%d][fg%d]overlay=x=(W-w)/2+%s*W:y=(H-h)/2+%s*H:shortest=1[v%d];",
+   i, i, trimNum(c.TX), trimNum(c.TY), i)
+  // 4. 音频处理
+  if c.HasAudio && !c.Muted {
+   // 有音频且未静音：atrim → asetpts → atempo(调速) → volume(音量) → aresample
+   fmt.Fprintf(&fc, "[%d:a]atrim=start=%s:end=%s,asetpts=PTS-STARTPTS", i, trimNum(c.InSec), trimNum(c.OutSec))
+   if speed != 1.0 {
+    // atempo 仅支持 0.5-2.0，超出范围需链式
+    tempo := speed
+    for tempo > 2.0 {
+     fc.WriteString(",atempo=2.0")
+     tempo /= 2.0
+    }
+    for tempo < 0.5 {
+     fc.WriteString(",atempo=0.5")
+     tempo /= 0.5
+    }
+    if tempo != 1.0 {
+     fmt.Fprintf(&fc, ",atempo=%s", trimNum(tempo))
+    }
+   }
+   vol := nz(c.Volume, 1.0)
+   if vol != 1.0 {
+    fmt.Fprintf(&fc, ",volume=%s", trimNum(vol))
+   }
+   fc.WriteString(",aresample=async=1")
+   fmt.Fprintf(&fc, "[a%d];", i)
+  } else {
+   // 无音频或静音：anullsrc 静音占位
+   fmt.Fprintf(&fc, "anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=%s[a%d];", trimNum(dur0), i)
+  }
+  avLabels = append(avLabels, fmt.Sprintf("[v%d][a%d]", i, i))
+ }
+ fmt.Fprintf(&fc, "%sconcat=n=%d:v=1:a=1[v][a]", strings.Join(avLabels, ""), len(clips))
+ args = append(args,
+  "-filter_complex", fc.String(),
+  "-map", "[v]", "-map", "[a]",
+  "-c:v", o.VCodec, "-b:v", o.Bitrate, "-r", strconv.Itoa(o.Fps),
+  "-c:a", "aac", "-b:a", "192k",
+  "-max_muxing_queue_size", "1024",
+  o.Out,
+ )
+ return args
 }
 ```
 
@@ -726,7 +735,8 @@ git commit -m "feat: 导出 filter_complex 应用调速(setpts/atempo)+音量(vo
 
 ## Task 4: 前端类型 + timelineMath 调速
 
-**Files:**
+Files:
+
 - Modify: `web/src/api.ts` (Clip 类型、新增 API 函数)
 - Modify: `web/src/timelineMath.ts` (clipDurSec 除以 speed)
 - Test: `web/src/timelineMath.test.ts`
@@ -827,7 +837,8 @@ git commit -m "feat: 前端 Clip 类型扩展 speed/volume/muted + clipDurSec �
 
 ## Task 5: PreviewPlayer 调速持久化
 
-**Files:**
+Files:
+
 - Modify: `web/src/PreviewPlayer.tsx` (speed 与 clip 同步)
 - Modify: `web/src/EditorPage.tsx` (传递 speed prop、持久化)
 
@@ -920,7 +931,8 @@ git commit -m "feat: PreviewPlayer 调速持久化到 clip — 切换片段加�
 
 ## Task 6: ParamPanel 音量/静音控制
 
-**Files:**
+Files:
+
 - Modify: `web/src/ParamPanel.tsx` (新增音量滑杆+静音按钮)
 - Modify: `web/src/EditorPage.tsx` (volume/muted 状态+持久化)
 
@@ -1039,7 +1051,8 @@ git commit -m "feat: ParamPanel 新增音量滑杆+静音按钮 — 防抖持久
 
 ## Task 7: 批量删除（多选模式）
 
-**Files:**
+Files:
+
 - Modify: `web/src/EditorPage.tsx` (多选状态+批量删除)
 - Modify: `web/src/Timeline.tsx` (多选渲染高亮)
 
@@ -1214,14 +1227,17 @@ git commit -m "test: P1 第一批功能全量测试通过 — 调速+音量+批�
 ## Self-Review
 
 ### 1. Spec coverage
+
 - L-01 视频段调速：Task 1 (DB+struct) → Task 2 (API) → Task 3 (export setpts/atempo) → Task 4 (timelineMath) → Task 5 (PreviewPlayer 持久化) ✅
 - L-03 每段音量/静音：Task 1 (DB+struct) → Task 2 (API) → Task 3 (export volume/anullsrc) → Task 6 (ParamPanel UI) ✅
 - L-13 批量删除：Task 2 (API) → Task 7 (多选+批量删除) ✅
 
 ### 2. Placeholder scan
+
 无 TBD/TODO/placeholder — 所有步骤含完整代码。
 
 ### 3. Type consistency
+
 - `Speed float64` / `speed?: number` — 后端 float64，前端 number，JSON 传递一致
 - `Volume float64` / `volume?: number` — 同上
 - `Muted bool` / `muted?: boolean` — 后端 bool，前端 boolean，JSON 传递一致

@@ -13,7 +13,8 @@
 
 ### Task 1：后端 — 音频波形提取 + 上传端点
 
-**L-04 音频波形：**
+L-04 音频波形：
+
 - `internal/media/waveform.go`：新增 `WaveformArgs(srcPath, outPath string, samples int) []string` — 用 FFmpeg `astats` + `abits` 提取降采样振幅数组
   - 方案：`ffmpeg -i <src> -ac 1 -ar 8000 -filter:a astats=metadata=1:reset=1 -f null -` 解析 stderr 获取每帧 RMS
   - 或更简单：`ffmpeg -i <src> -ac 1 -ar 8000 -f f32le -` 输出原始 PCM，Go 端降采样取峰值
@@ -23,7 +24,8 @@
   - `processImport` 中生成波形文件（`data/waveform/<sid>.f32` 或 JSON）
   - 新增 `GET /api/projects/:id/sources/:sid/waveform` 返回 `[]float32` JSON
 
-**L-12 手机上传：**
+L-12 手机上传：
+
 - `internal/api/api.go`：新增 `POST /api/projects/:id/sources/upload` — multipart/form-data 接收文件
   - 保存到 `media/uploads/<filename>`（防路径穿越，用 `filepath.Base`）
   - 调用现有 `processImport` 走完整导入流水线（probe → proxy → strips → waveform）
@@ -63,6 +65,7 @@
 ### 波形提取方案
 
 选择 **PCM f32le + Go 降采样** 方案：
+
 - `ffmpeg -i <src> -ac 1 -ar 8000 -f f32le -` 输出单声道 8kHz 32 位浮点 PCM
 - Go 端读取全部 PCM 数据，按 `totalSamples / targetBuckets` 分组取 `max(abs(sample))`
 - 目标桶数：200（足够绘制波形，数据量小 ~800B JSON）

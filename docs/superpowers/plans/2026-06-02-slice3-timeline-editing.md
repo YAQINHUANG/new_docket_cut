@@ -10,17 +10,20 @@
 
 ---
 
-**修订历史:**
+修订历史:
+
 - V1 (2026-06-02): 初始版本。对应需求 V6 §3.2 固定居中模型、O-01~O-09、O-18/O-22/O-23/O-24、F-08/F-10、D-07。前置依赖：slice 1（骨架）、slice 2（素材/条带/帧图）。O-16/O-17 因依赖 transform 字段移至 slice 4。
 
 ---
 
 ## 范围
+
 **做：** 帧权威 clip 列表 + 涟漪；分割/修剪/删除/排序/合并/复制剪切粘贴(含跨项目)/复制片段(duplicate)/跳剪辑点；撤销重做≥50步；自动保存+崩溃恢复；前端固定居中 Canvas 时间线(条带/刻度/中线)、手势(滚动/捏合缩放/长按拾起重排/拖边修剪)、磁吸(辅助线+触觉+视口内)、片段上下文工具条、缩放复位与首尾跳转。
 **不做（后续）：** 画面变换/参数面板/复制属性/替换片段(slice 4)、从源导出/音频(slice 5)、重链/弱网(slice 6)。
 
 ## 文件结构（增量）
-```
+
+```text
 internal/timeline/ops.go + ops_test.go      # 纯函数编辑操作
 internal/store/store.go (修改)              # ReplaceClips + history(undo/redo)
 internal/store/history_test.go              # undo/redo 测试
@@ -48,82 +51,82 @@ package timeline
 import "testing"
 
 func clips() []TClip {
-	return []TClip{
-		{ID: 1, SourceID: 10, In: 0, Out: 100},
-		{ID: 2, SourceID: 11, In: 0, Out: 50},
-		{ID: 3, SourceID: 12, In: 0, Out: 80},
-	}
+ return []TClip{
+  {ID: 1, SourceID: 10, In: 0, Out: 100},
+  {ID: 2, SourceID: 11, In: 0, Out: 50},
+  {ID: 3, SourceID: 12, In: 0, Out: 80},
+ }
 }
 
 func TestStartFrameDerivation(t *testing.T) {
-	c := clips()
-	if StartFrame(c, 0) != 0 || StartFrame(c, 1) != 100 || StartFrame(c, 2) != 150 {
-		t.Fatalf("start frames wrong")
-	}
+ c := clips()
+ if StartFrame(c, 0) != 0 || StartFrame(c, 1) != 100 || StartFrame(c, 2) != 150 {
+  t.Fatalf("start frames wrong")
+ }
 }
 
 func TestSplitAt(t *testing.T) {
-	out, err := Split(clips(), 1, 30)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(out) != 4 {
-		t.Fatalf("want 4 clips, got %d", len(out))
-	}
-	if out[0].In != 0 || out[0].Out != 30 || out[1].In != 30 || out[1].Out != 100 {
-		t.Fatalf("split bounds: %+v", out[:2])
-	}
+ out, err := Split(clips(), 1, 30)
+ if err != nil {
+  t.Fatal(err)
+ }
+ if len(out) != 4 {
+  t.Fatalf("want 4 clips, got %d", len(out))
+ }
+ if out[0].In != 0 || out[0].Out != 30 || out[1].In != 30 || out[1].Out != 100 {
+  t.Fatalf("split bounds: %+v", out[:2])
+ }
 }
 
 func TestTrimRipples(t *testing.T) {
-	out, _ := Trim(clips(), 0, 10, 60)
-	if out[0].In != 10 || out[0].Out != 60 {
-		t.Fatalf("trim: %+v", out[0])
-	}
-	if StartFrame(out, 1) != 50 {
-		t.Fatalf("ripple after trim: %d", StartFrame(out, 1))
-	}
+ out, _ := Trim(clips(), 0, 10, 60)
+ if out[0].In != 10 || out[0].Out != 60 {
+  t.Fatalf("trim: %+v", out[0])
+ }
+ if StartFrame(out, 1) != 50 {
+  t.Fatalf("ripple after trim: %d", StartFrame(out, 1))
+ }
 }
 
 func TestDeleteRipples(t *testing.T) {
-	out, _ := Delete(clips(), 2)
-	if len(out) != 2 || out[1].ID != 3 {
-		t.Fatalf("delete: %+v", out)
-	}
-	if StartFrame(out, 1) != 100 {
-		t.Fatalf("ripple after delete")
-	}
+ out, _ := Delete(clips(), 2)
+ if len(out) != 2 || out[1].ID != 3 {
+  t.Fatalf("delete: %+v", out)
+ }
+ if StartFrame(out, 1) != 100 {
+  t.Fatalf("ripple after delete")
+ }
 }
 
 func TestReorderACB(t *testing.T) {
-	out, _ := Reorder(clips(), 3, 1)
-	if out[0].ID != 1 || out[1].ID != 3 || out[2].ID != 2 {
-		t.Fatalf("reorder: %v %v %v", out[0].ID, out[1].ID, out[2].ID)
-	}
+ out, _ := Reorder(clips(), 3, 1)
+ if out[0].ID != 1 || out[1].ID != 3 || out[2].ID != 2 {
+  t.Fatalf("reorder: %v %v %v", out[0].ID, out[1].ID, out[2].ID)
+ }
 }
 
 func TestMergeWithNext(t *testing.T) {
-	c := []TClip{{ID: 1, SourceID: 10, In: 0, Out: 50}, {ID: 2, SourceID: 10, In: 50, Out: 90}}
-	out, err := MergeWithNext(c, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(out) != 1 || out[0].In != 0 || out[0].Out != 90 {
-		t.Fatalf("merge: %+v", out)
-	}
+ c := []TClip{{ID: 1, SourceID: 10, In: 0, Out: 50}, {ID: 2, SourceID: 10, In: 50, Out: 90}}
+ out, err := MergeWithNext(c, 1)
+ if err != nil {
+  t.Fatal(err)
+ }
+ if len(out) != 1 || out[0].In != 0 || out[0].Out != 90 {
+  t.Fatalf("merge: %+v", out)
+ }
 }
 
 func TestMergeRejectsNonAdjacentSource(t *testing.T) {
-	if _, err := MergeWithNext(clips(), 1); err == nil {
-		t.Fatal("different sources should not merge")
-	}
+ if _, err := MergeWithNext(clips(), 1); err == nil {
+  t.Fatal("different sources should not merge")
+ }
 }
 
 func TestDuplicate(t *testing.T) {
-	out, _ := Duplicate(clips(), 2)
-	if len(out) != 4 || out[2].SourceID != 11 {
-		t.Fatalf("duplicate: %+v", out)
-	}
+ out, _ := Duplicate(clips(), 2)
+ if len(out) != 4 || out[2].SourceID != 11 {
+  t.Fatalf("duplicate: %+v", out)
+ }
 }
 ```
 
@@ -135,126 +138,126 @@ func TestDuplicate(t *testing.T) {
 package timeline
 
 import (
-	"errors"
-	"slices"
+ "errors"
+ "slices"
 )
 
 // TClip 是时间线上一个片段（帧权威；顺序即列表顺序，timeline_start 派生）。
 type TClip struct {
-	ID       int64 `json:"id"`
-	SourceID int64 `json:"source_id"`
-	In       int   `json:"in_frame"`
-	Out      int   `json:"out_frame"`
+ ID       int64 `json:"id"`
+ SourceID int64 `json:"source_id"`
+ In       int   `json:"in_frame"`
+ Out      int   `json:"out_frame"`
 }
 
 func (c TClip) Len() int { return c.Out - c.In }
 
 func StartFrame(cs []TClip, i int) int {
-	f := 0
-	for k := 0; k < i; k++ {
-		f += cs[k].Len()
-	}
-	return f
+ f := 0
+ for k := 0; k < i; k++ {
+  f += cs[k].Len()
+ }
+ return f
 }
 
 func indexOf(cs []TClip, id int64) int {
-	for i, c := range cs {
-		if c.ID == id {
-			return i
-		}
-	}
-	return -1
+ for i, c := range cs {
+  if c.ID == id {
+   return i
+  }
+ }
+ return -1
 }
 
 func Split(cs []TClip, clipID int64, offset int) ([]TClip, error) {
-	i := indexOf(cs, clipID)
-	if i < 0 {
-		return nil, errors.New("clip not found")
-	}
-	c := cs[i]
-	if offset <= 0 || offset >= c.Len() {
-		return nil, errors.New("split offset out of range")
-	}
-	left := c
-	left.Out = c.In + offset
-	right := TClip{ID: 0, SourceID: c.SourceID, In: c.In + offset, Out: c.Out}
-	out := slices.Clone(cs)
-	out[i] = left
-	out = slices.Insert(out, i+1, right)
-	return out, nil
+ i := indexOf(cs, clipID)
+ if i < 0 {
+  return nil, errors.New("clip not found")
+ }
+ c := cs[i]
+ if offset <= 0 || offset >= c.Len() {
+  return nil, errors.New("split offset out of range")
+ }
+ left := c
+ left.Out = c.In + offset
+ right := TClip{ID: 0, SourceID: c.SourceID, In: c.In + offset, Out: c.Out}
+ out := slices.Clone(cs)
+ out[i] = left
+ out = slices.Insert(out, i+1, right)
+ return out, nil
 }
 
 func Trim(cs []TClip, i int, newIn, newOut int) ([]TClip, error) {
-	if i < 0 || i >= len(cs) {
-		return nil, errors.New("index out of range")
-	}
-	if newIn < 0 || newOut <= newIn {
-		return nil, errors.New("invalid trim range")
-	}
-	out := slices.Clone(cs)
-	out[i].In = newIn
-	out[i].Out = newOut
-	return out, nil
+ if i < 0 || i >= len(cs) {
+  return nil, errors.New("index out of range")
+ }
+ if newIn < 0 || newOut <= newIn {
+  return nil, errors.New("invalid trim range")
+ }
+ out := slices.Clone(cs)
+ out[i].In = newIn
+ out[i].Out = newOut
+ return out, nil
 }
 
 func Delete(cs []TClip, clipID int64) ([]TClip, error) {
-	i := indexOf(cs, clipID)
-	if i < 0 {
-		return nil, errors.New("clip not found")
-	}
-	return slices.Delete(slices.Clone(cs), i, i+1), nil
+ i := indexOf(cs, clipID)
+ if i < 0 {
+  return nil, errors.New("clip not found")
+ }
+ return slices.Delete(slices.Clone(cs), i, i+1), nil
 }
 
 func Reorder(cs []TClip, clipID int64, toIndex int) ([]TClip, error) {
-	i := indexOf(cs, clipID)
-	if i < 0 {
-		return nil, errors.New("clip not found")
-	}
-	if toIndex < 0 || toIndex >= len(cs) {
-		return nil, errors.New("target index out of range")
-	}
-	out := slices.Clone(cs)
-	c := out[i]
-	out = slices.Delete(out, i, i+1)
-	out = slices.Insert(out, toIndex, c)
-	return out, nil
+ i := indexOf(cs, clipID)
+ if i < 0 {
+  return nil, errors.New("clip not found")
+ }
+ if toIndex < 0 || toIndex >= len(cs) {
+  return nil, errors.New("target index out of range")
+ }
+ out := slices.Clone(cs)
+ c := out[i]
+ out = slices.Delete(out, i, i+1)
+ out = slices.Insert(out, toIndex, c)
+ return out, nil
 }
 
 func MergeWithNext(cs []TClip, clipID int64) ([]TClip, error) {
-	i := indexOf(cs, clipID)
-	if i < 0 || i+1 >= len(cs) {
-		return nil, errors.New("no next clip")
-	}
-	a, b := cs[i], cs[i+1]
-	if a.SourceID != b.SourceID || a.Out != b.In {
-		return nil, errors.New("clips not mergeable (different source or not contiguous)")
-	}
-	out := slices.Clone(cs)
-	out[i].Out = b.Out
-	out = slices.Delete(out, i+1, i+2)
-	return out, nil
+ i := indexOf(cs, clipID)
+ if i < 0 || i+1 >= len(cs) {
+  return nil, errors.New("no next clip")
+ }
+ a, b := cs[i], cs[i+1]
+ if a.SourceID != b.SourceID || a.Out != b.In {
+  return nil, errors.New("clips not mergeable (different source or not contiguous)")
+ }
+ out := slices.Clone(cs)
+ out[i].Out = b.Out
+ out = slices.Delete(out, i+1, i+2)
+ return out, nil
 }
 
 func Duplicate(cs []TClip, clipID int64) ([]TClip, error) {
-	i := indexOf(cs, clipID)
-	if i < 0 {
-		return nil, errors.New("clip not found")
-	}
-	c := cs[i]
-	c.ID = 0
-	return slices.Insert(slices.Clone(cs), i+1, c), nil
+ i := indexOf(cs, clipID)
+ if i < 0 {
+  return nil, errors.New("clip not found")
+ }
+ c := cs[i]
+ c.ID = 0
+ return slices.Insert(slices.Clone(cs), i+1, c), nil
 }
 
 // InsertAfter 在 afterClipID 之后插入 newClip（afterClipID=0 表示插到最前）。
 func InsertAfter(cs []TClip, afterClipID int64, nc TClip) ([]TClip, error) {
-	if afterClipID == 0 {
-		return slices.Insert(slices.Clone(cs), 0, nc), nil
-	}
-	i := indexOf(cs, afterClipID)
-	if i < 0 {
-		return nil, errors.New("anchor clip not found")
-	}
-	return slices.Insert(slices.Clone(cs), i+1, nc), nil
+ if afterClipID == 0 {
+  return slices.Insert(slices.Clone(cs), 0, nc), nil
+ }
+ i := indexOf(cs, afterClipID)
+ if i < 0 {
+  return nil, errors.New("anchor clip not found")
+ }
+ return slices.Insert(slices.Clone(cs), i+1, nc), nil
 }
 ```
 
@@ -276,35 +279,35 @@ package store
 import "testing"
 
 func TestReplaceClipsAndHistory(t *testing.T) {
-	s := newTestStore(t)
-	p, _ := s.CreateProject("P")
-	s.ReplaceClips(p.ID, []ClipInput{{SourceID: 1, InFrame: 0, OutFrame: 50}, {SourceID: 1, InFrame: 50, OutFrame: 90}})
-	if v := s.ClipsCount(p.ID); v != 2 {
-		t.Fatalf("want 2 clips, got %d", v)
-	}
-	s.PushHistory(p.ID)
-	s.ReplaceClips(p.ID, []ClipInput{{SourceID: 1, InFrame: 0, OutFrame: 90}})
-	if s.ClipsCount(p.ID) != 1 {
-		t.Fatal("want 1 after merge")
-	}
-	if err := s.Undo(p.ID); err != nil {
-		t.Fatalf("undo: %v", err)
-	}
-	if s.ClipsCount(p.ID) != 2 {
-		t.Fatalf("undo should restore 2 clips, got %d", s.ClipsCount(p.ID))
-	}
-	if err := s.Redo(p.ID); err != nil {
-		t.Fatalf("redo: %v", err)
-	}
-	if s.ClipsCount(p.ID) != 1 {
-		t.Fatal("redo should give 1 clip")
-	}
+ s := newTestStore(t)
+ p, _ := s.CreateProject("P")
+ s.ReplaceClips(p.ID, []ClipInput{{SourceID: 1, InFrame: 0, OutFrame: 50}, {SourceID: 1, InFrame: 50, OutFrame: 90}})
+ if v := s.ClipsCount(p.ID); v != 2 {
+  t.Fatalf("want 2 clips, got %d", v)
+ }
+ s.PushHistory(p.ID)
+ s.ReplaceClips(p.ID, []ClipInput{{SourceID: 1, InFrame: 0, OutFrame: 90}})
+ if s.ClipsCount(p.ID) != 1 {
+  t.Fatal("want 1 after merge")
+ }
+ if err := s.Undo(p.ID); err != nil {
+  t.Fatalf("undo: %v", err)
+ }
+ if s.ClipsCount(p.ID) != 2 {
+  t.Fatalf("undo should restore 2 clips, got %d", s.ClipsCount(p.ID))
+ }
+ if err := s.Redo(p.ID); err != nil {
+  t.Fatalf("redo: %v", err)
+ }
+ if s.ClipsCount(p.ID) != 1 {
+  t.Fatal("redo should give 1 clip")
+ }
 }
 ```
 
 - [ ] **Step 2: 运行确认失败** → FAIL
 - [ ] **Step 3: 实现** — 在 `store.go`：
-  - `type ClipInput struct{ SourceID int64 `json:"source_id"`; InFrame int `json:"in_frame"`; OutFrame int `json:"out_frame"` }`。
+  - `type ClipInput struct{ SourceID int64`json:"source_id"`; InFrame int`json:"in_frame"`; OutFrame int`json:"out_frame"`}`。
   - `ReplaceClips(projectID int64, clips []ClipInput) error`：事务内 `DELETE FROM clips WHERE project_id=?` 后按 index 作 sort_order 批量插入；`projects.version` +1（先 `ensureColumn("projects","version","INTEGER NOT NULL DEFAULT 0")`）。
   - `ClipsCount(projectID) int`。
   - 历史表：`CREATE TABLE IF NOT EXISTS snaps(project_id INTEGER, stack TEXT, seq INTEGER, json TEXT)`（stack ∈ {undo,redo}）。
@@ -315,15 +318,15 @@ func TestReplaceClipsAndHistory(t *testing.T) {
 
 ```go
 func (s *Store) snapshotClips(projectID int64) ([]ClipInput, error) {
-	cs, err := s.ListClips(projectID)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]ClipInput, len(cs))
-	for i, c := range cs {
-		out[i] = ClipInput{SourceID: c.SourceID, InFrame: c.InFrame, OutFrame: c.OutFrame}
-	}
-	return out, nil
+ cs, err := s.ListClips(projectID)
+ if err != nil {
+  return nil, err
+ }
+ out := make([]ClipInput, len(cs))
+ for i, c := range cs {
+  out[i] = ClipInput{SourceID: c.SourceID, InFrame: c.InFrame, OutFrame: c.OutFrame}
+ }
+ return out, nil
 }
 ```
 
@@ -509,8 +512,10 @@ describe("GestureMachine", () => {
 ---
 
 ## 完成标准
+
 - 编辑纯函数全测过；undo/redo≥50步；前端固定居中时间线可滚动/缩放/分割/修剪/删除/排序/合并/复制粘贴/复制片段/跳剪辑点，磁吸生效，自动保存+刷新恢复。
 
 ## Self-Review
+
 - 覆盖：§3.2(T4/T5/T6)、O-01缩放(T6)、O-02分割(T1/T3/T6)、O-03删除涟漪(T1/T3)、O-04排序(T1/T6)、O-05修剪(T1/T3/T6)、O-06磁吸(T4/T6)、O-07撤销重做(T2/T3)、O-08复制剪切粘贴含跨项目(T3/T7)、O-09合并(T1/T3)、O-18跳剪辑点(T7)、O-22缩放复位首尾跳转(T6/T7)、O-23上下文工具条(T7)、O-24复制片段(T1/T3/T7)、F-08自动保存(T2/T3)、F-10帧权威(T1)、D-07刻度(T6)。
 - 类型一致：`TClip`(T1)/`ClipInput`(T2) 与 API(T3) 对齐；前端 `Clip`(slice1) 复用，`timelineMath`(T4)/`GestureMachine`(T5) 被 `Timeline`(T6) 使用。O-16/O-17 移至 slice 4（依赖 transform）。

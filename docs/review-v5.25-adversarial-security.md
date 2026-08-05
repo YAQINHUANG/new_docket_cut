@@ -67,11 +67,11 @@
 
 ### §3.1 P0 问题（阻塞 tag）
 
-**无。**
+无。
 
 ### §3.2 P1 问题（tag 前必修，配套回归测试）
 
-**无。**
+无。
 
 ### §3.3 P2 问题（快速修复或 defer v5.26）
 
@@ -104,6 +104,7 @@
 
 - **位置**：[`internal/api/api.go:6051-6057`](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L6051-L6057)
 - **事实**：v5.24 登记的「marshal 失败路径 `merr.Error()` 未截断」已在 v5.25 闭合：
+
   ```go
   // v5.25 P2-SEC-3: marshal 失败路径 merr 截断至 500 字符，与 panic/LLM 错误路径截断一致。
   marshalErrMsg := truncateForLog("marshal plan output: "+merr.Error(), 500)
@@ -112,6 +113,7 @@
       log.Printf("runAIPlanGeneration: UpdateAIPlanResult failed (planID=%d): %s", planID, truncateForLog(uerr.Error(), 500))
   }
   ```
+
 - **安全审查**：
   1. **截断调用顺序正确**：`truncateForLog("marshal plan output: "+merr.Error(), 500)` 在 `UpdateAIPlanResult` 调用前执行，截断后的字符串作为第 4 参数传入，DB `last_error` 列接收的是截断后值。
   2. **UTF-8 多字节字符边界**：`truncateForLog` 内部用 `s[:maxLen]` 字节切片，可能在 UTF-8 多字节字符（如中文/日文）中间截断，导致最后 1-3 字节是无效 UTF-8 序列。但这是 v5.21 P2-SEC-1 既有行为（`panicMsg = "internal panic: " + r`[:500]），本轮只是把同款逻辑提取为 helper——**未引入新风险**。Go string 可承载任意字节序列，截断后不会 panic；唯一影响是日志/DB 显示时最后一个字符可能显示为 U+FFFD（替换字符），属可读性问题而非安全问题。LLM 错误消息与 json.Marshal 错误消息通常为 ASCII（如 `"json: unsupported value: NaN"`），实际触发概率极低。
@@ -124,15 +126,18 @@
 
 - **位置**：[`internal/api/api.go:6006, 6031, 6056, 6062`](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L6006)
 - **事实**：v5.24 登记的「4 处 `UpdateAIPlanResult` uerr 日志未截断」已在 v5.25 闭合。4 处统一改为：
+
   ```go
   log.Printf("... UpdateAIPlanResult failed ... (planID=%d): %s", planID, truncateForLog(uerr.Error(), 500))
   ```
+
   | 路径 | 行号 | 截断调用 |
   |------|------|---------|
   | panic | 6006 | `truncateForLog(uerr.Error(), 500)` ✅ |
   | LLM 错误 | 6031 | `truncateForLog(uerr.Error(), 500)` ✅ |
   | marshal 失败 | 6056 | `truncateForLog(uerr.Error(), 500)` ✅ |
   | 成功 | 6062 | `truncateForLog(uerr.Error(), 500)` ✅ |
+
 - **安全审查**：
   1. **4 处路径覆盖完整**：grep `truncateForLog(uerr.Error()` 命中 4 处，与 `UpdateAIPlanResult` 调用次数对齐。无遗漏路径。
   2. **诊断能力评估**：`uerr` 是 `database/sql` 包装的 SQLite error。SQLite 是嵌入式数据库（无网络凭据/连接字符串），error 通常 < 200 字符，形如 `"sql: database is closed"` 或 `"constraint failed: UNIQUE constraint failed: ai_plans.id (1555)"`。截断至 500 字符不损失关键信息（错误类型前缀、SQL 状态码、约束名等都在前 200 字符内）。
@@ -145,6 +150,7 @@
 
 - **位置**：[`scripts/verify_no_test_helpers_in_prod.sh:26-32`](file:///e:/Qin/ai/new_docket_cut/scripts/verify_no_test_helpers_in_prod.sh#L26-L32)
 - **事实**：v5.24 登记的「`mktemp -t` 跨平台兼容性 + trap 信号覆盖不全」已在 v5.25 闭合：
+
   ```bash
   # v5.25 P2-CORR-2/P2-SHELL-1: mktemp -t 在 macOS/Linux 语义不同。
   # 改用 mktemp -d 创建临时目录 + 二进制文件，兼容 bash/dash/zsh。
@@ -153,6 +159,7 @@
   # v5.25 P2-SHELL-1: trap 覆盖 EXIT + INT/TERM/HUP 信号，Ctrl+C 时也清理临时目录。
   trap 'rm -rf "$TMP_DIR"' EXIT INT TERM HUP
   ```
+
 - **安全审查**：
   1. **`mktemp -d` 跨平台兼容性**：
      - bash（Linux/macOS 默认）/ dash（Debian 默认 `/bin/sh`）/ zsh：`mktemp -d` 不带参数均创建临时目录（路径由 mktemp 内部决定，通常 `$TMPDIR/tmp.XXXXXX` 或 `/tmp/tmp.XXXXXX`）。POSIX 兼容，三平台行为一致。
@@ -191,6 +198,7 @@
 
 - **位置**：[`internal/api/api.go:5965-5974`](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L5965-L5974)
 - **事实**：v5.25 新增 helper 统一 4 处错误路径截断逻辑：
+
   ```go
   // truncateForLog 截断字符串至 maxLen 字符，超出则追加 "...(truncated)" 后缀（14 字符）。
   // 截断后总长度 = maxLen + 14（后缀），调用方按 maxLen=500 → 总长 514 预期。
@@ -201,8 +209,10 @@
       return s[:maxLen] + "...(truncated)"
   }
   ```
+
 - **安全审查**：
   1. **边界条件覆盖**（由 `TestTruncateForLogHelper` 验证）：
+
      | 输入 | maxLen | 输出 | 长度 |
      |------|--------|------|------|
      | `"hello"` | 500 | `"hello"` | 5（不截断） |
@@ -211,6 +221,7 @@
      | `strings.Repeat("A", 4000)` | 500 | 500×A + "...(truncated)" | 514（超长截断） |
      | `""` | 500 | `""` | 0（空字符串安全） |
      | `"hello"` | 0 | `"...(truncated)"` | 14（maxLen=0 边界） |
+
      - **结论**：边界条件全部正确，无 off-by-one。
   2. **空字符串处理**：`len("") == 0 <= maxLen`（任何 maxLen ≥ 0）→ 返回 `""`。不会触发 `s[:maxLen]` 越界 panic。
   3. **maxLen=0 处理**：`len("hello") == 5 > 0` → 返回 `"" + "...(truncated)"` = `"...(truncated)"`（14 字符）。`s[:0]` 是合法空切片，不 panic。
@@ -271,6 +282,7 @@
      - `rm -f "$BACKUP_FILE"` 在 `cp` 之后执行——若 `cp` 失败 `set -e` 会让 `cleanup` 立即退出，但 `rm` 未执行，备份文件残留（不是问题，备份是有用的）。
      - **fail-safe 评估**：泄漏状态被 `verify_no_test_helpers_in_prod.sh` 二次兜底——开发者下次运行 verify 脚本时会 exit 1，发现源文件异常。
      - **修复建议**：`cleanup` 改为检测 `cp` 返回值，失败时 exit 1 + 保留备份文件供手动恢复：
+
        ```bash
        cleanup() {
          if [ -f "$BACKUP_FILE" ]; then
@@ -282,6 +294,7 @@
          fi
        }
        ```
+
      - **P2 分级依据**：fail-safe（被 verify 脚本二次兜底），无实际触发路径。属防御性深度改进，defer v5.26。
   5. **临时文件清理**：
      - `BACKUP_FILE="$(mktemp)"` 创建临时文件
@@ -301,10 +314,12 @@
 
 - **新增 `os.ReadFile` + `filepath.Join` 路径遍历审查**：
   - 本轮新增的 `os.ReadFile` + `filepath.Join` 仅出现在 `internal/api/ai_plan_shutdown_test.go:409-410` 测试代码中：
+
     ```go
     srcPath := filepath.Join(".", "api.go")
     src, err := os.ReadFile(srcPath)
     ```
+
   - 路径固定为 `./api.go`（测试文件与 `api.go` 同目录），无用户输入参与，无 path traversal 风险。
   - 生产代码（`internal/api/api.go`）本轮未新增文件 I/O 路径——所有 `os.ReadFile` / `filepath.Join` 调用均为 v5.20 之前既有代码。
   - **结论**：本轮无新增 path traversal 风险。
@@ -372,6 +387,7 @@
 - **影响**：低。属防御性深度缺失，被 verify 脚本兜底。
 - **复现依据**：理论场景。需 `cp` 失败（磁盘满 / 权限问题）。
 - **修复建议**：
+
   ```bash
   cleanup() {
     if [ -f "$BACKUP_FILE" ]; then
@@ -383,6 +399,7 @@
     fi
   }
   ```
+
 - **验证方法**：手动构造 `cp` 失败场景（如 chmod 444 备份文件），运行 selftest，期望 cleanup 检测到失败并 exit 1 + 保留备份。
 - **P2 分级依据**：fail-safe（被 verify 脚本兜底），无实际触发路径。属防御性深度改进，defer v5.26。
 
@@ -431,6 +448,7 @@
 **审核结论**：v5.25 本轮改动从安全维度审查**未发现 P0/P1 问题**。P2-SEC-3 marshal 失败路径 merr 截断修复正确，与 panic/LLM 错误路径截断一致；P2-LOG-1 4 处 uerr 日志截断统一调用 `truncateForLog` helper，诊断能力不受影响；P2-SHELL-1 `mktemp -d` + trap EXIT INT TERM HUP 跨平台兼容与信号覆盖完整；`truncateForLog` helper 实现安全边界条件完整；`verify_no_test_helpers_selftest.sh` 总体安全，发现 2 项 P2 defer v5.26（均属 fail-safe 设计，被 verify 脚本二次兜底）。3 项 v5.24 登记 P2 闭合（P2-SEC-3 / P2-LOG-1 / P2-SHELL-1），1 项评估延续（P2-SAFE-3 项目级决策）。
 
 **建议处置**：
+
 - v5.25 tag：可发布（0 P0 / 0 P1）
 - v5.26 待办：2 项新发现 P2 + 1 项评估延续 P2
 

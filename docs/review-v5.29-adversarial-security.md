@@ -70,11 +70,13 @@ v5.29 新增 4 个基本边界测试（`t.Run` 子测试）：
 v5.29 将 `allowedPrefixes` 从硬编码数组改为动态生成：
 
 **旧实现**（v5.28）：
+
 ```typescript
 const allowedPrefixes = ["v5.28-pwa-", "v5.27-pwa-", "v5.26-pwa-", "v5.25-pwa-", "v5.24-pwa-"];
 ```
 
 **新实现**（v5.29）：
+
 ```typescript
 const currentVersion = 28; // 当前版本号（v5.28）
 const keepRecent = 5; // 保留最近 5 个版本
@@ -93,6 +95,7 @@ const allowedPrefixes = Array.from({ length: keepRecent }, (_, i) => `v5.${curre
 **currentVersion 漂移风险详细分析**：
 
 若未来发版时忘记更新 `currentVersion`（如 sw.js 升级到 v5.29 但 pwa.test.ts 仍 currentVersion=28）：
+
 - allowedPrefixes 生成 `["v5.28-pwa-", "v5.27-pwa-", "v5.26-pwa-", "v5.25-pwa-", "v5.24-pwa-"]`
 - sw.js 实际 CACHE_NAME 为 `v5.29-pwa-...`
 - 测试断言 `matched` 期望 `true`，实际 `false` → **测试失败**
@@ -107,10 +110,10 @@ const allowedPrefixes = Array.from({ length: keepRecent }, (_, i) => `v5.${curre
 
 | 扫描模式 | 命中位置 | 风险评估 |
 |---------|---------|---------|
-| `password|passwd|pwd` | `[]byte("pw")`（测试密码字面量） | ✅ 无风险：`pw` 是测试用弱密码，配合 `bcrypt.GenerateFromPassword` 仅用于构造测试 fixture，非真实凭据 |
-| `secret|token|api_key` | 无命中 | ✅ 无风险 |
+| `password\|passwd\|pwd` | `[]byte("pw")`（测试密码字面量） | ✅ 无风险：`pw` 是测试用弱密码，配合 `bcrypt.GenerateFromPassword` 仅用于构造测试 fixture，非真实凭据 |
+| `secret\|token\|api_key` | 无命中 | ✅ 无风险 |
 | `username.*admin` | `auth.New("admin", string(hash))` | ✅ 无风险：`admin` 是测试用户名，非生产凭据 |
-| `localhost|127\.0\.0\.1` | 无命中 | ✅ 无风险 |
+| `localhost\|127\.0\.0\.1` | 无命中 | ✅ 无风险 |
 | `BEGIN.*PRIVATE KEY` | 无命中 | ✅ 无风险 |
 | 真实 LLM API key | 无命中（mockLLMClient 不含真实 key） | ✅ 无风险 |
 | 文件系统绝对路径 | `filepath.Join(".", "api.go")`（相对路径） | ✅ 无风险：同包内相对路径读取，无路径穿越 |
@@ -124,15 +127,15 @@ const allowedPrefixes = Array.from({ length: keepRecent }, (_, i) => `v5.${curre
 
 ### §3.1 P0 级问题（阻断发布）
 
-**无 P0 级问题。**
+无 P0 级问题。
 
 ### §3.2 P1 级问题（发布前必须修复）
 
-**无 P1 级问题。**
+无 P1 级问题。
 
 ### §3.3 P2 级问题（可 defer）
 
-**无 P2 级问题。**
+无 P2 级问题。
 
 ---
 

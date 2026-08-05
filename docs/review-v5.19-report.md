@@ -103,6 +103,7 @@
 - **修复策略**：方案 A（审核报告推荐）— 将 `close(ch)` 移入 `exportMu` 锁内，`close` 不阻塞不会死锁
 
 **修复 diff**：
+
 ```go
 func (s *server) cancelExportByID(eid int64, reason string) bool {
     s.exportMu.Lock()
@@ -127,6 +128,7 @@ func (s *server) cancelExportByID(eid int64, reason string) bool {
 ```
 
 **回归测试**：`internal/api/export_cancel_v515_test.go` 新增 `TestExportCancelConcurrentNoPanic`
+
 - 100 个 goroutine 同时调用 `cancelExportByID(sameEid, ...)`
 - 断言无 panic、`go test -run TestExportCancelConcurrent` 全绿
 - 注释标注 `P1-1 regression`
@@ -141,6 +143,7 @@ func (s *server) cancelExportByID(eid int64, reason string) bool {
 - **修复策略**：同步版本号 + 升级 `pwa.test.ts` 防止未来漂移
 
 **修复 diff**：
+
 ```js
 // web/public/sw.js:11
 const CACHE_NAME = 'v5.19-pwa-20260720';

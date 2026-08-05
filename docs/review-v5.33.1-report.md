@@ -10,6 +10,7 @@
 ## 1. 任务背景
 
 用户要求对 v5.33（深色模式 + 无障碍增强）进行独立对抗性复核，重点审查：
+
 1. 代码/文档/UI 对抗性审核
 2. 需求文档与 UI 原型是否跑偏
 3. 性能是否满足
@@ -37,6 +38,7 @@
 **结论：0 P0 / 0 P1 / 0 新增 P2**（v5.33 已登记 7 P2 均为可接受现状或需外部工具）
 
 独立复核要点：
+
 - ✅ `useTheme` hook 使用 useState lazy initializer + useEffect cleanup + useCallback 稳定引用，无泄漏
 - ✅ FOUC 内联脚本极简（~10 行，<1ms），在 `<head>` 同步执行不阻塞
 - ✅ CSS 变量在 `[data-theme="dark"]` 与 `[data-theme="light"]` 下均有完整定义（app.css 行 11-27 深色 / 31-47 浅色），无回退风险
@@ -45,7 +47,7 @@
 
 ### 3.2 文档维度
 
-**结论：0 P0 / 0 P1 / 1 P2（文档措辞）**
+结论：0 P0 / 0 P1 / 1 P2（文档措辞）
 
 - ⚠️ **P2-DOC-1**：v5.33 主报告 §10.2 将 A11Y-5（WCAG AA 对比度）标记为 ⚠️，但 §7.1 TC-3 明确 defer。文档措辞一致，无过声称。但 spec 验收标准列出 A11Y-5，实际未验证——建议后续 spec 验收标准与实际验证状态显式对齐。
 - ✅ CHANGELOG / AGENTS / CLAUDE / 路线图 / 主报告 / 5 份分维度报告齐全
@@ -53,7 +55,7 @@
 
 ### 3.3 UI 维度
 
-**结论：0 P0 / 0 P1 / 0 P2**
+结论：0 P0 / 0 P1 / 0 P2
 
 - ✅ 6 Tab 模型完整（cut/move/props/ai/src/export），与需求 V12 修订一致
 - ✅ ThemeToggle 三态按钮（深色/浅色/跟随系统）触摸命中区 ≥44pt
@@ -85,7 +87,7 @@
 
 ### 4.3 6 Tab 模型
 
-**判定：完整，无跑偏**
+判定：完整，无跑偏
 
 EditorPage.tsx 行 188 定义 `type TabKey = 'cut' | 'move' | 'props' | 'ai' | 'src' | 'export'`，行 1760-1796 渲染 6 Tab 按钮，与需求 V12 修订记录一致。
 
@@ -126,10 +128,10 @@ EditorPage.tsx 行 188 定义 `type TabKey = 'cut' | 'move' | 'props' | 'ai' | '
 
 | 编号 | 需求 | 实现状态 | 验证状态 |
 |------|------|---------|---------|
-| P-03 播放拖动流畅性 | PreviewPlayer 已接入 | **未在 v5.33 验证**（非目标，需真机）|
-| P-04 时间线流畅性 | Timeline + React.memo 已接入 | **未在 v5.33 验证**（非目标，需真机）|
-| P-06 存储与清理 | ✅ DiskAlertBanner + StoragePanel + getStorage 轮询 | 已实现并接入 |
-| P-08 导出耗时 | ExportPage + 后端 QSV 硬编 | **未在 v5.33 验证**（非目标，需真机）|
+| P-03 播放拖动流畅性 | PreviewPlayer 已接入 | **未在 v5.33 验证**（非目标，需真机） | |
+| P-04 时间线流畅性 | Timeline + React.memo 已接入 | **未在 v5.33 验证**（非目标，需真机） | |
+| P-06 存储与清理 | ✅ DiskAlertBanner + StoragePanel + getStorage 轮询 | 已实现并接入 | |
+| P-08 导出耗时 | ExportPage + 后端 QSV 硬编 | **未在 v5.33 验证**（非目标，需真机） | |
 
 **关键风险**：P-03/P-04/P-08 的量化指标（<1s、<300ms、<16ms、数分钟内）从未被自动化测试覆盖。此为**需求 P-09（全功能真实浏览器验证）的长期缺口**，非 v5.33 引入。需真机浏览器环境验证，agent 无法自主完成。
 

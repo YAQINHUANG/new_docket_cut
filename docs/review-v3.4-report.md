@@ -18,6 +18,7 @@
 ## 3. 审查流程
 
 3 个独立子代理并行：
+
 - **后端安全审核员**：扫描 internal/ 全部包，验证 F5/F9/F7/F10/F11
 - **前端正确性审核员**：扫描 web/src/ 全部组件，验证 B11/F10/F11
 - **跨层攻击面审核员**：红队视角，扫描前后端数据契约/WS/文件路径/Cookie-CORS/AI计划/关键帧/导出/重链/快照/L-11
@@ -37,8 +38,8 @@
 | F7 ListActionTimeline 内存放大 | 200 硬上限（store.go:1588）✓ |
 | F11 pasteHandler 负时长 | `outFrame <= body.InFrame` 拒绝（api.go:2619-2622）✓ |
 | F11 replaceHandler 防御性裁剪 | `OutFrame > maxFrame` 裁剪到 maxFrame（api.go:3159-3161）✓ |
-| F11 freezeHandler frame 范围 | `frame <= clip.In || frame >= clip.Out` 拒绝（api.go:3406）✓ |
-| F11 timeline.Split offset 范围 | `offset <= 0 || offset >= c.Len()` 拒绝（ops.go:63）✓ |
+| F11 freezeHandler frame 范围 | `frame <= clip.In \|\| frame >= clip.Out` 拒绝（api.go:3406）✓ |
+| F11 timeline.Split offset 范围 | `offset <= 0 \|\| offset >= c.Len()` 拒绝（ops.go:63）✓ |
 
 ## 5. 发现项汇总（去重后）
 
@@ -72,6 +73,7 @@
 **根因**：`relink.Spec` 仅含 `Hash/Width/Height/Fps/DurationSec`（match.go:4-10），无 `Codec` 字段。`Match()` 仅比较分辨率/帧率/时长，不比 codec。`relinkHandler` 构造 spec 时不传 Codec（api.go:1734-1746），匹配通过后 `Proxy720: src.ProxyPath`（api.go:1763）直接复用旧 proxy。
 
 **失败模式**：
+
 1. 用户导入 S1（h264），系统生成代理 P1
 2. 用户 relink 到 S2（hevc，与 S1 同分辨率/帧率/时长，5% 容差匹配通过）
 3. `relink.Match` 返回 true（codec 未校验）
@@ -80,6 +82,7 @@
 6. 结果：`sources.path` 指向 S2，但 `sources.proxy_path` 指向 P1（基于 S1）→ 预览与源不符
 
 **修复方案**：
+
 1. `relink.Spec` 新增 `Codec string` 字段
 2. `Match()` 在 hash 不匹配时增加 codec 相等校验
 3. `relinkHandler` 构造 spec 时传 Codec
@@ -90,6 +93,7 @@
 **根因**：`keyframePropertyWhitelist` 接受 `tx/ty/scale/rotation/brightness/contrast/saturation` 七种属性（api.go:3932-3933），前端 ParamPanel 为 scale/rotation 渲染关键帧按钮（ParamPanel.tsx:285/298），前端 `interpolateKeyframes` 对所有属性插值用于预览动画（keyframeMath.ts:4-25）。
 
 但导出滤镜链中：
+
 - `scale` 使用片段静态值 `nz(c.Scale, 1)`（export.go:123），不读关键帧
 - `eq` 滤镜 sendcmd 仅覆盖 `brightness/contrast/saturation`（export.go:174/385-393）
 - `hasColorKeyframes` 仅检查色彩属性（export.go:344-345）
@@ -115,6 +119,7 @@
 **失败模式**：用户滚动到末尾后添加关键帧 → `time_sec` 超出片段时长 → 后端存储无效关键帧，插值永远不到达。
 
 **修复方案**：
+
 1. `clampScrollSec` 加上限 `Math.min(upper, ...)`（D6 一并修复）
 2. `handleAddKeyframe` 中 `timeInClip` 钳制到 `[0, clipDurSec]`
 
@@ -175,11 +180,13 @@
 ## 8. 修复优先级
 
 **本轮修复（v3.4）**：
+
 - P1 全部 5 项（D1-D5）
 - P2 关键 6 项（D6/D7/D8/D9/D10/D11/D12）— 与 P1 同根或同模块，一并修复避免无限循环
 - P2 测试覆盖 1 项（D16）— 配套对抗测试
 
 **接受现状或 defer v3.5**：
+
 - D13 serveFile /files/uploads/* 归属 — 短期删除原文件已消除攻击面，多用户归属校验 defer
 - D14 WS pubProgress 类型对齐 — 当前唯一消费者忽略消息体，运行时无 bug，defer
 - D15 30s 计时器手势中触发 — 罕见场景，本轮一并修复（改动小）

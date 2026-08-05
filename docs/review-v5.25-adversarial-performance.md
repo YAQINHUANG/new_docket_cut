@@ -68,6 +68,7 @@
 ### §4.1 PERF-P2-1 轮询超时 30x 冗余（评估跳过）
 
 **v5.24 原始 issue 位置**：`internal/api/ai_plan_async_test.go:763-770`
+
 ```go
 // 等待 goroutine 完成轮询日志（最多 3s）
 deadline := time.Now().Add(3 * time.Second)
@@ -82,6 +83,7 @@ for time.Now().Before(deadline) {
 **v5.25 评估结论**：`web/src/EditorPage.tsx` 轮询循环仅有单次 `setTimeout(r, 2000)`（行 1159），无 30x 冗余。
 
 **审核验证**：
+
 1. **EditorPage.tsx L1130-1249 复核**（已读 L1130-1258）：
    - L1154-1204 `poll` 异步函数：`while (Date.now() < deadline)` 循环
    - L1158-1161 单次 `setTimeout(r, 2000)` + AbortController 包装
@@ -95,6 +97,7 @@ for time.Now().Before(deadline) {
    - **不阻塞 v5.25**
 
 **其他性能优化空间评估**：
+
 - **AbortController 复用**：当前每次 `handleGenerateAIPlan` 创建新 `AbortController`（L1147-1148），先 abort 旧的再创建新的（L1144-1146）。这是正确模式，无优化空间。
 - **轮询间隔退避**：当前固定 2000ms。可改为指数退避（如 1s → 2s → 4s），但：
   - AI 计划生成通常 5-30s 完成，固定 2s 轮询 ≤ 15 次请求，开销可接受
@@ -110,6 +113,7 @@ for time.Now().Before(deadline) {
 **v5.25 评估结论**：边界测试独立 Open 现状可接受（每个边界用例独立打开 DB）。
 
 **审核验证**（已读 `ai_plan_cleanup_test.go` 全文）：
+
 1. **独立 Open 次数统计**：
    - `TestSeedFailedAIPlansForTestBoundary`（L379-412）：7 个用例（zero/one/sub_batch_999/exact_batch/batch_plus_one/multi_batch_partial/exact_10_batches_10000），每用例独立 `store.Open(":memory:")`（L395）→ **7 次 Open**
    - `TestCleanupOldAIPlansMaxIterationsBoundary`（L426-501）：3 个用例（9900/10000/10010），每用例独立 `store.Open(:memory:)`（L459）→ **3 次 Open**
@@ -125,6 +129,7 @@ for time.Now().Before(deadline) {
    - **合计 < 1.5s**，对 CI 总时长影响可忽略
 
 **改为共享 DB 实例的风险评估**：
+
 - 共享 DB 需在用例间 `DELETE FROM ai_plans` 清理，若清理不彻底会污染后续用例 COUNT 断言
 - `:memory:` DB 的 isolation 是测试最佳实践
 - 收益微小（< 300ms）vs 风险（测试污染 flaky）
@@ -139,6 +144,7 @@ for time.Now().Before(deadline) {
 **v5.25 评估结论**：`fileParallelism: false` 仍必要（singleFork 权衡合理）。
 
 **审核验证**（已读 `web/vite.config.ts` 全文）：
+
 1. **配置确认**：L22 `fileParallelism: false`，注释说明 v5.23 V5.22-FLAKY-1 + v5.24 PERF-P2-4 实测基准
 2. **vitest 4 稳定性评估**：
    - WebSearch 未找到 vitest 4 已修复 `fileParallelism` flaky 的明确 changelog
@@ -159,7 +165,9 @@ for time.Now().Before(deadline) {
 **v5.25 实施内容**：`docs/perf/vitest-singlefork-benchmark.md` §2.3 补注 6.7s 未归类差值来源。
 
 **审核验证**（已读全文 L1-135）：
+
 1. **§2.3 时间分解表复核**（L42-51）：
+
    | 阶段 | 时长 | 占比 |
    |---|---|---|
    | transform | 1.75s | 1.6% |
@@ -192,6 +200,7 @@ for time.Now().Before(deadline) {
 **v5.25 实施内容**：`scripts/verify_no_test_helpers_in_prod.sh` mktemp/trap 修复 + 新建 `verify_no_test_helpers_selftest.sh`。
 
 **审核验证**：
+
 1. **`verify_no_test_helpers_in_prod.sh` 开销估算**（已读全文 L1-56）：
    - L29 `mktemp -d`：< 1ms
    - L32 `trap 'rm -rf "$TMP_DIR"' EXIT INT TERM HUP`：< 1ms
@@ -230,7 +239,9 @@ for time.Now().Before(deadline) {
 **v5.25 实施内容**：新增 `truncateForLog` helper，重构 `runAIPlanGeneration` 4 处错误路径统一调用。
 
 **审核验证**（已读 api.go L5940-6064）：
+
 1. **`truncateForLog` helper 实现**（L5965-5974）：
+
    ```go
    func truncateForLog(s string, maxLen int) string {
        if len(s) <= maxLen {
@@ -239,17 +250,20 @@ for time.Now().Before(deadline) {
        return s[:maxLen] + "...(truncated)"
    }
    ```
+
    - **实现方式**：`s[:maxLen]` O(1) 切片 + `+ "...(truncated)"` O(14) 字符串拼接
    - **未使用 strings.Builder**：对于 14 字符后缀，`strings.Builder` 反而引入额外开销（WriteString + String()），直接 `+` 拼接更高效
    - **评估**：实现高效，无需改用 strings.Builder
 
 2. **PERF-P2-6 panic 路径 Sprintf 二次复制修复**（L5989-6001）：
+
    ```go
    rStr := fmt.Sprintf("%v", r)                                    // 单次 Sprintf
    log.Printf("...: %s", planID, truncateForLog(rStr, 500))       // 复用 rStr
    // ...
    panicMsg := truncateForLog("internal panic: "+rStr, 500)        // 复用 rStr
    ```
+
    - **v5.24 原始代码**：两次 Sprintf（`panicLogMsg := fmt.Sprintf("%v", r)` + `panicMsg := fmt.Sprintf("internal panic: %v", r)`），4MB r 复制两次
    - **v5.25 修复**：单次 Sprintf，rStr 复用两次
    - **理论改善**：4MB 内存峰值从 12MB（r + panicLogMsg + panicMsg）降至 8MB（r + rStr + panicMsg）
@@ -282,6 +296,7 @@ for time.Now().Before(deadline) {
 #### §4.7.1 v5.20-v5.25 异步逻辑 / 轮询 / DB 查询累积影响
 
 **异步逻辑**（runAIPlanGeneration）：
+
 - v5.20 P2-Perf-1：异步任务化，POST 立即返回 202
 - v5.21 CORR-8：aiPlanWg 跟踪 + WaitBackgroundTimeout
 - v5.21 SEC-21-1/2：panic 兜底 + shutdownCtx 检查
@@ -290,30 +305,35 @@ for time.Now().Before(deadline) {
 - v5.25：truncateForLog helper 统一 + P2-SEC-3/P2-LOG-1 截断补全 + PERF-P2-6 Sprintf 复用
 
 **累积影响评估**：
+
 - 异步路径无新增 goroutine（仍是单 goroutine per plan）
 - 4 处 shutdownCtx 检查 + 8 处 truncateForLog 调用是 O(1) 操作，无性能影响
 - 无新锁竞争（aiPlanWg 是 WaitGroup，无锁）
 - **无累积性能瓶颈**
 
 **轮询逻辑**（EditorPage.tsx）：
+
 - v5.20：setTimeout 2s 轮询
 - v5.21 PERF-4：轻量 /status 端点（< 100 字节）
 - v5.21 PERF-7：AbortController 包装 setTimeout
 - v5.25：未修改
 
 **累积影响评估**：
+
 - 轮询请求体 < 100 字节（轻量端点）
 - AbortController 确保 unmount 立即清理
 - 无新增轮询路径
 - **无累积性能瓶颈**
 
 **DB 查询**（CleanupOldAIPlans）：
+
 - v5.21 PERF-1：maxIterations=100 + LIMIT 100 分批
 - v5.23 PERF-TEST-1：multi-row INSERT 优化 seed
 - v5.23 P2-NEW-1：maxIterations 边界日志修复
 - v5.25：新增边界测试，无生产代码修改
 
 **累积影响评估**：
+
 - CleanupOldAIPlans 仍是最坏 100 批 × 100 行 = 10000 行删除
 - 边界测试覆盖 9900/10000/10010 三种场景
 - **无累积性能瓶颈**
@@ -338,6 +358,7 @@ for time.Now().Before(deadline) {
 #### §4.7.3 本轮新增 os.ReadFile 影响
 
 `TestShutdownCtxCheckAllFourPaths`（L407-448）使用 `os.ReadFile(filepath.Join(".", "api.go"))`：
+
 - **文件大小**：api.go ~50KB
 - **读取耗时**：< 5ms（SSD）
 - **执行频率**：每次 `go test` 运行 1 次
@@ -348,6 +369,7 @@ for time.Now().Before(deadline) {
 #### §4.7.4 ai_plan_cleanup_test.go 新增 99/100/101 边界用例
 
 `TestCleanupOldAIPlansMaxIterationsBoundary`（L426-501）：
+
 - 3 个用例：seedCount=9900/10000/10010
 - 每用例：seed multi-row INSERT + CleanupOldAIPlans（100 批 DELETE）+ COUNT 查询
 - **9900 用例**：seed 10 批 + cleanup 99 批 + COUNT = ~200ms
@@ -373,6 +395,7 @@ for time.Now().Before(deadline) {
 | PERF-P2-6 | defer（Sprintf 二次复制） | 已实施（truncateForLog helper + 单次 Sprintf） | 闭合 |
 
 **v5.24 既有基线问题**（非本次引入，未变化）：
+
 - vitest singleFork 108.11s：v5.22 V5.22-FLAKY-1 引入，v5.25 保持
 - EditorPage.test.tsx:302 并发模式 flaky：未根因修复
 - mockLLMClient delay 字段未设上限：未变化

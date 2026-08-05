@@ -6,6 +6,7 @@
 ## §1 范围（28 项 P2 defer）
 
 依据 `docs/review-v5.24-report.md` §7.1 登记的 28 项 P2 defer，按 5 维度分组：
+
 - A 正确性：3 项
 - B 安全：4 项
 - C 性能：6 项
@@ -73,6 +74,7 @@
 ## §4 修复策略汇总
 
 ### 就地修复（本轮实施）
+
 - A: P2-CORR-1 / P2-CORR-2 / P2-CORR-3
 - B: P2-SEC-3 / P2-SHELL-1 / P2-LOG-1
 - C: PERF-P2-1 / PERF-P2-4 / PERF-P2-6（PERF-P2-2 评估后决定，PERF-P2-3 评估跳过，PERF-P2-5 benchmark）
@@ -80,10 +82,12 @@
 - E: P2-DOC-1~7 + 既有基线-1 全部
 
 ### 评估跳过（N/A）
+
 - P2-SAFE-3：项目无 CI 配置，脚本已集成到 AGENTS.md 测试命令块
 - PERF-P2-3：v5.24 benchmark 已确认 singleFork 权衡合理，回退需先修复 flaky 根因
 
 ### Defer v5.26（无）
+
 本轮 28 项全部处理。
 
 ## §5 实施顺序（TDD RED → GREEN → REFACTOR）

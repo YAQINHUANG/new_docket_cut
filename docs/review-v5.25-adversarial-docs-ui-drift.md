@@ -249,6 +249,7 @@ v5.25 同时实施了其他维度的就地修复（P2-SEC-3 marshal merr 截断 
 | 6 | `web/src/pwa.test.ts` | `allowedPrefixes` 追加 `"v5.25-pwa-"` | ❌ 未追加（行 108 首位仍为 `"v5.24-pwa-"`） | 阶段 10 在 `allowedPrefixes` 数组首位追加 `"v5.25-pwa-"` |
 
 **风险评估**：
+
 - v5.25 后端改动（api.go truncateForLog 抽取 + merr/uerr 截断 + marshal 失败路径防御性深度）对应前端调用语义未变（status 字段 / last_error 字段语义未变），PWA 未升级的理论影响为零。
 - 但 v5.25 若发布 tag，Service Worker 不会触发 activate 清理旧 v5.24 缓存，旧 SW 缓存的 JS 可能与新版后端不兼容（虽然 v5.25 后端 API 兼容性未变，理论影响为零）。
 - **建议**：阶段 10 同步 PWA + CHANGELOG + AGENTS/CLAUDE + 路线图后再发布 v5.25 tag。

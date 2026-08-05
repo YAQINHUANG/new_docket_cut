@@ -11,6 +11,7 @@
 ## 一、任务背景
 
 v5.33 完成深色模式 + 无障碍增强，5 维度对抗审核登记 7 项 P2，其中 3 项为 defer（需浏览器环境）：
+
 - **TC-1**：FOUC 内联脚本未单元测试（需浏览器环境）
 - **TC-2**：E2E 键盘导航全流程未测试（jsdom 不模拟 Tab 序列）
 - **TC-3**：颜色对比度 WCAG AA 未自动化测试（需计算工具）
@@ -58,6 +59,7 @@ v5.33.1 独立复核确认 0 P0 / 0 P1，并识别程序性问题：spec 验收�
 ### 阶段 1：确定范围
 
 读取以下文件确认 defer 项：
+
 - `docs/review-v5.33-adversarial-test-coverage.md`（TC-1/TC-2/TC-3 明细）
 - `docs/review-v5.33-report.md` §7.1（P2 项处理状态）
 - `docs/review-v5.33.1-report.md` §6（程序性问题）
@@ -69,6 +71,7 @@ v5.33.1 独立复核确认 0 P0 / 0 P1，并识别程序性问题：spec 验收�
 ### 阶段 2：结构化审核
 
 确认 3 项 defer 的闭合标准：
+
 - **TC-1 FOUC**：浏览器渲染 HTML 时 `<head>` 内联脚本在 body 绘制前执行，`document.documentElement.dataset.theme` 已设置，CSS 首次绘制即为正确主题。验证方法：浏览器 Performance 面板录制首屏，检查无样式闪烁帧。
 - **TC-2 Tab 导航**：浏览器中按 Tab 键，焦点依次可达所有交互元素（按钮/链接/输入框），焦点可见（`:focus-visible`），顺序合理。验证方法：浏览器手动 Tab 遍历 + 截图记录焦点位置。
 - **TC-3 WCAG AA**：深色模式与浅色模式下的文本与背景对比度均 ≥4.5:1。验证方法：浏览器 DevTools Elements → Accessibility → Contrast ratio 检查，或 Chrome DevTools Lighthouse Accessibility 审计。
@@ -76,6 +79,7 @@ v5.33.1 独立复核确认 0 P0 / 0 P1，并识别程序性问题：spec 验收�
 ### 阶段 3：分级问题
 
 若真机浏览器测试中发现新问题：
+
 - **P0**：立即修复（阻塞用户使用）
 - **P1**：本阶段修复（严重影响体验）
 - **P2**：登记并评估是否 defer
@@ -83,6 +87,7 @@ v5.33.1 独立复核确认 0 P0 / 0 P1，并识别程序性问题：spec 验收�
 ### 阶段 4：系统化调试（若发现新问题）
 
 按 doubt-driven-development 方法论：
+
 1. 复现问题（浏览器截图 + 控制台日志）
 2. 定位根因（DOM 检查 + CSS 计算 + 事件追踪）
 3. 最小修复（不扩张改动范围）
@@ -91,6 +96,7 @@ v5.33.1 独立复核确认 0 P0 / 0 P1，并识别程序性问题：spec 验收�
 ### 阶段 5：回归修复 TDD（若发现新问题）
 
 若需代码修复：
+
 1. **RED**：先编写失败测试（Vitest 或浏览器测试）
 2. **GREEN**：最小改动使测试通过
 3. **REFACTOR**：代码精简
@@ -155,7 +161,7 @@ v5.33.1 独立复核确认 0 P0 / 0 P1，并识别程序性问题：spec 验收�
 
 使用 **browser-use subagent** 或 **Playwright** 执行真机浏览器测试：
 
-```
+```text
 # 方式 1：browser-use subagent（推荐）
 # 通过 Task 工具启动 browser_use subagent，执行上述测试用例
 
@@ -190,6 +196,7 @@ npm run test:stress
 ## 七、5 维度对抗审核
 
 输出 5 份分维度报告（仅针对本阶段改动，若纯测试无代码改动则简化）：
+
 - `docs/review-v5.34-adversarial-security.md`
 - `docs/review-v5.34-adversarial-correctness.md`
 - `docs/review-v5.34-adversarial-performance.md`
@@ -197,6 +204,7 @@ npm run test:stress
 - `docs/review-v5.34-adversarial-docs-ui-drift.md`
 
 审核重点：
+
 - **安全**：浏览器测试不引入安全风险（无凭证写入测试脚本）
 - **正确性**：defer 项闭合标准达成（截图/日志为证）
 - **性能**：浏览器测试不影响生产代码性能
@@ -236,7 +244,8 @@ git commit -F commit_msg_v534.txt
 ```
 
 提交信息格式：
-```
+
+```text
 v5.34: v5.33 P2 defer 收尾 + 真机浏览器测试 + 自动 commit
 
 阶段 1-2 范围确认：3 项 defer（TC-1 FOUC / TC-2 Tab 导航 / TC-3 WCAG AA 对比度）

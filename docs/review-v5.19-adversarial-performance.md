@@ -138,11 +138,13 @@
 - **文件**：`e:\Qin\ai\new_docket_cut\internal\api\api.go`
 - **行号**：149-151（map 定义）、1954-1987（`finalizeExportState`）、2006-2110（`runFFmpegWithProgress` defer）
 - **代码**：
+
   ```go
   // 149-151
   exportCancelChs sync.Map  // exportID -> chan struct{}
   exportCmds      sync.Map  // exportID -> *exec.Cmd
   ```
+
   `finalizeExportState` 通过 `defer` 在 export goroutine 退出前删除 map 条目
 - **结论**：✅ map 条目生命周期与 export goroutine 绑定，无泄漏；幂等 `close(cancelCh)` 防重复关闭 panic
 
@@ -199,6 +201,7 @@
 - **文件**：`e:\Qin\ai\new_docket_cut\web\src\Timeline.tsx`
 - **行号**：1061 行（含注释），`memo(Timeline)` 导出
 - **代码**：
+
   ```ts
   const clipStarts = useMemo(() => clipStartsSec(clips, fps), [clips, fps]);
   const clipIdxMap = useMemo(() => new Map(clips.map((c, i) => [c.id, i])), [clips]);
@@ -207,6 +210,7 @@
   const gapsX = useMemo(() => computeGaps(clips, pxPerSecond, scrollSec), [clips, pxPerSecond, scrollSec]);
   const nearestMarker = useMemo(() => findNearestMarker(markers, playheadSec), [markers, playheadSec]);
   ```
+
 - **结论**：✅ 派生数据全部 `useMemo`；`drawStaticRef`/`drawRef` 用 `useRef` 模式避免 `useCallback` 重建；高频回调（`onPointerDown`/`onWheel`）使用 `useCallback` 稳定引用
 
 #### 2.3.2 ExportPage.tsx memo 包裹
@@ -259,10 +263,12 @@
 - **文件**：`e:\Qin\ai\new_docket_cut\internal\api\api.go`
 - **行号**：361-372（`StaticCacheControl`）
 - **代码**：
+
   ```go
   // /assets/ 路径（Vite hash 资源）→ immutable 长缓存
   // 其余（index.html 等）→ no-cache
   ```
+
 - **结论**：✅ Vite hash 资源 `immutable` 配合文件名 hash 保证版本更新自动失效；`index.html` `no-cache` 保证用户拉到最新入口；设计完全正确
 
 #### 2.4.2 PWA CACHE_NAME 漂移（P1-1）
@@ -272,9 +278,11 @@
 - **文件**：`e:\Qin\ai\new_docket_cut\web\public\sw.js`
 - **行号**：11
 - **代码**：
+
   ```js
   const CACHE_NAME = 'v5.6-pwa-20260711';
   ```
+
 - **影响**：当前项目版本为 v5.19（HEAD `26561bc`），`CACHE_NAME` 仍停留在 `v5.6-pwa-20260711`，漂移 13 个版本（v5.6 → v5.19）。当后端代码或静态资源更新时，由于 `CACHE_NAME` 未变：
   - Service Worker 不会触发 `activate` 事件清理旧缓存
   - 用户浏览器持有的 `STATIC_ASSET_RE` CacheFirst 资源（JS/CSS/图片）可能为旧版本
@@ -311,9 +319,11 @@
 - **文件**：`e:\Qin\ai\new_docket_cut\web\public\sw.js`
 - **行号**：11
 - **代码**：
+
   ```js
   const CACHE_NAME = 'v5.6-pwa-20260711';
   ```
+
 - **复现依据**：
   1. 当前项目 HEAD 为 v5.19（commit `26561bc`）
   2. `sw.js:11` 的 `CACHE_NAME` 仍为 `v5.6-pwa-20260711`
@@ -323,10 +333,12 @@
   - v5.6 → v5.19 期间 API 契约变更（export cancel、WS progress）可能导致旧 SW 缓存的 JS 调用新后端 API 失败
   - 用户在 v5.6 缓存的浏览器上访问 v5.19 后端，可能遇到功能异常且无明确报错
 - **修复建议**：
+
   ```js
   // sw.js:11
   const CACHE_NAME = 'v5.19-pwa-20260720';
   ```
+
   并在 `package.json` 或 CI 流程中增加版本号同步检查（如 `grep CACHE_NAME web/public/sw.js` 与 `package.json version` 比对）
 - **验证方法**：
   1. DevTools → Application → Service Workers 检查 `CACHE_NAME`

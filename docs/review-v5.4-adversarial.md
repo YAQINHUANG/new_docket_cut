@@ -30,7 +30,7 @@ BeginShutdown 已取消 60min export context；正常路径应在数秒内结束
 
 ## 运行时证据
 
-```
+```text
 {"sessionId":"804b7d","runId":"v5.4","hypothesisId":"H1","location":"api_test.go:WaitImportsTimeout","message":"WaitImportsTimeout returned","data":{"elapsedMs":80}}
 ```
 

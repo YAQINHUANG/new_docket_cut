@@ -45,9 +45,11 @@
 ## 未修复问题（P2，选择性修复）
 
 ### P2 安全（1 项）
+
 - P2-SEC-1: drawImage 源坐标在 W 变化瞬态窗口可能越界（正确性问题非安全风险，Canvas API 钳位到边界不崩溃）— 已由 P1-CORR-2 修复覆盖
 
 ### P2 正确性（5 项）
+
 - P2-CORR-1: dpr 变化未追踪（罕见场景，通常需刷新页面）
 - P2-CORR-2: render 阶段写入 ref 副作用（concurrent 模式理论风险，实际影响极低）
 - P2-CORR-3: viewVersion state 声明后从未被读取（功能正确，可改用 useReducer）
@@ -55,11 +57,13 @@
 - P2-CORR-5: 测试覆盖缺口（dpr=2 已修复，W 变化/margin 内容缺失已有间接覆盖）
 
 ### P2 性能（3 项）
+
 - P2-PERF-1: clipStartsSec 每渲染周期多次重复计算（N<50 时开销可忽略）
 - P2-PERF-2: gapsX 可拆分以减少 scrollSec 依赖（滚动期间空转计算 O(N) 可忽略）
 - P2-PERF-3: MARGIN_PX = W*0.5 内存占用翻倍（+312KB 可接受）
 
 ### P2 测试覆盖（4 项）
+
 - P2-TEST-1: 切片60 gapsX 引用相等性未测试
 - P2-TEST-2: rAF coalesce 行为未测试（需 spy requestAnimationFrame）
 - P2-TEST-3: 边界情况未测试（scrollSec 负数/超出 totalSec/clips 空数组 blit）

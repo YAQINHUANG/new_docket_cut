@@ -6,6 +6,7 @@
 ## 1. 审核项
 
 ### 1.1 test-stress.mjs 自身测试覆盖
+
 **结论**：✅ 通过（可接受现状）
 
 - test-stress.mjs 是开发者 CLI 工具（非生产代码），手动验证已充分：
@@ -15,6 +16,7 @@
 - 不为 CLI 工具新增单元测试——避免过度工程化（项目约定：最小改动，不为一次性操作创建抽象）
 
 ### 1.2 v5.31 P2 defer 闭合验证
+
 **结论**：✅ 通过
 
 - P2-V31-TC-1（test:stress `--repeat` Vitest 4.x 不支持）：**已闭合**
@@ -26,6 +28,7 @@
   - Windows 平台无法直接运行 bash 脚本（需 WSL/git bash），Docker 真机冒烟（Linux）中已验证
 
 ### 1.3 全量测试结果
+
 **结论**：✅ 通过
 
 | 测试套件 | 结果 |
@@ -37,6 +40,7 @@
 | test:stress（`node scripts/test-stress.mjs src/utils/formatError.test.ts --repeat 2`） | 2/2 PASS |
 
 ### 1.4 formatError 测试计数一致性
+
 **结论**：✅ 已修正
 
 - 实测 `formatError.test.ts` = 7 tests（非 v5.31 文档声称的 8）
@@ -44,6 +48,7 @@
 - v5.31 test-coverage 报告 §1.1 原本就写「7 个单元测试」（正确），无需修改
 
 ## 2. 汇总
+
 | 严重度 | 数量 | 状态 |
 |--------|------|------|
 | P0 | 0 | — |

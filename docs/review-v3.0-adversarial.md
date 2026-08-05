@@ -6,7 +6,7 @@
 
 ## 0. 红队假设与攻击面地图
 
-```
+```text
 攻击面                      现有防护                              红队质疑
 ─────────────────────────────────────────────────────────────────────
 HTTP API 归属校验           projectBelongsToUser 全覆盖            软链接越界读取(绕过文件层)
@@ -21,6 +21,7 @@ HTTP API 归属校验           projectBelongsToUser 全覆盖            软链
 ## 1. 已击穿的控制（真实可利用）
 
 ### A1. 符号链接路径穿越（P1，已修复）
+
 - **假设**：攻击者在任一 `MediaRoots` 内创建软链接 `link → /etc`（或 `/root`、其他项目目录）。
 - **失效链**：`pathAllowed` 用 `filepath.Abs(p)` 仅规范化不解析软链接 → `Rel(mediaRoot, /app/media/link)` 返回 `link`（不以 `..` 开头）→ 放行；随后 `c.File(path)`/`os.ReadDir`/`media.Probe` 跟随软链接，读取 `MediaRoots` 之外内容。
 - **影响**：信息泄露（读系统/其他项目文件）；若结合写路径可造成更大破坏。
@@ -28,12 +29,14 @@ HTTP API 归属校验           projectBelongsToUser 全覆盖            软链
 - **红队复核**：修复后，`Rel(dataReal, EvalSymlinks(/app/media/link))` = `../../etc` → `startsWithDotDot` → 拒绝。✅ 控制闭合。
 
 ### A2. 跨项目粘贴源引用 IDOR（P1，登记 R2）
+
 - **假设**：攻击者构造 `POST /clips/paste` body `{source_id: <他人项目的源ID>, target_project_id: <自己项目>, after_clip_id: ...}`。
 - **失效链**：`crossProject=true` 时跳过 `src.ProjectID != pid` 校验；`source_id` 由客户端直传，未强制属于 `target_project_id`。
 - **影响**：把任意项目的媒体嵌入自己项目（越权引用他人素材）。
 - **修复方向**：`crossProject` 时必须经 `quick_hash` 从 target 项目解析源，或对 `body.SourceID` 做 `ClipBelongsToProject`/源归属于 target 的校验，绝不信任直传 `source_id`。
 
 ### A3. 跨项目状态残留导致静默数据损坏/丢失（P0×2 + P2，已修复 B1/B2/B8）
+
 - **B1（数据损坏）**：`projectId` 同挂载切换后，`pendingRef` 残留 A 项目的片段 id；随后在 B 项目做结构编辑触发 `flushTransform()`，把 A 的变换写成 B 的同名片段。**这是唯一会损坏「另一项目数据」且在对抗场景（离线→在线翻转 + 快速切项目 + 顺手编辑）下可触发的缺陷。**
   - 修复：`flushTransform/flushColor/flushVolume` 增加「`clips.some(c=>c.id===p.clipId)`」守卫，依赖加入 `clips`。
 - **B2（数据丢失）**：`ExportedList.confirmAll` 在 `projectId` 切换后残留，切到新项目单击即 `deleteAllExports(新项目)`。修复：`useEffect(()=>setConfirmAll(false),[projectId])`。
@@ -41,6 +44,7 @@ HTTP API 归属校验           projectBelongsToUser 全覆盖            软链
 - **红队复核**：App 正常路径通过「返回列表→重建」卸载清理，缓解上述；但 `EditorPage.test.tsx` 已显式 `rerender({projectId:2/3})` 触发同挂载切换——证明该场景可达，B1–B3 为真实缺陷而非臆测。✅ 修复后守卫 + key 复位覆盖该路径。
 
 ### A4. 导出轮询闭包串项目（P1，已修复 B3）
+
 - **假设**：用户在 A 项目启动导出（轮询中）→ 同挂载切到 B 项目。
 - **失效链**：`<ExportPage>` 无 `key`，`setInterval` 闭包捕获旧 `projectId`，继续向 B 项目 UI `setStatus/setProgress/setFile/setRefreshKey`。
 - **影响**：B 项目显示 A 的导出进度/完成态，并误触发 B 的 `ExportedList` 刷新。
@@ -49,18 +53,23 @@ HTTP API 归属校验           projectBelongsToUser 全覆盖            软链
 ## 2. 边界 / 竞态 / 假设失效（登记 R2+）
 
 ### B. 并发读改写非原子（P2，F4-conc）
+
 会话锁为软锁且设计支持多会话；`editWithHistory` 家族的「`ListClips`→改内存→`PushHistoryAndReplaceTx`」读改写不在 `Store.WithLock` 内。两个标签页并发编辑会 last-writer-wins 丢失其一的编辑；`ReplaceClipsTx` 按切片重排 `sort_order`，丢失更新可破坏时间线顺序。`group_new`/`group_duplicate` 已正确用 `WithLock`，应推广到全部编辑 handler。
 
 ### C. 登录无暴力防护（P1，F14）
+
 `login` 仅 bcrypt 慢哈希，无失败计数/锁定/验证码。单 admin 账号可被离线爆破。建议：基于 IP+账号的失败计数 + 指数退避/临时锁定（内存或 Redis），并复用现有 `ConstantTimeCompare`。
 
 ### D. 导出参数未白名单（P2，F4）
+
 `body.VCodec`/`body.Bitrate` 原样进 ffmpeg argv。非 shell 注入，但可走私选项或强制导出失败（DoS）。建议：`VCodec ∈ {libx264,libx265,h264_qsv,hevc_qsv,…}` 白名单；`Bitrate` 匹配 `^\d+[kKmM]?$`。
 
 ### E. AI 计划 clip_index 漂移（P1，F2）
+
 `applyAIPlanHandler` 在第 i 项 `split` 后，`tcs` 改变，后续项的 `clip_index` 基于「生成计划时的旧顺序」会指向错误片段。建议：维护「原始 index→当前 clipID」映射，或计划内引用稳定 clipID 而非顺序索引。
 
 ### F. 关键帧校验/动画不一致（P2，F10/F5-kf）
+
 - 关键帧 `value` 无范围校验（transformHandler 对 transform 有范围校验），非法值流入 sendcmd。
 - `keyframePropertyWhitelist` 含 tx/ty/scale/rotation，但导出仅对 brightness/contrast/saturation 发 sendcmd → 位置/缩放/旋转关键帧动画实际不生效。
 

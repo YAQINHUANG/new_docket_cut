@@ -33,7 +33,8 @@
 
 ### Task 1: 删除 Reorder 死代码
 
-**Files:**
+Files:
+
 - Modify: `internal/timeline/ops.go` (删除 85-98 行 Reorder 函数)
 - Modify: `internal/timeline/ops_test.go` (删除 TestReorderACB)
 
@@ -48,10 +49,10 @@ Expected: 无输出（仅测试文件引用）
 
 ```go
 func TestReorderACB(t *testing.T) {
-	out, _ := Reorder(clips(), 3, 1)
-	if len(out) != 3 || out[1].ID != 3 || out[2].ID != 2 {
-		t.Fatal("reorder failed")
-	}
+ out, _ := Reorder(clips(), 3, 1)
+ if len(out) != 3 || out[1].ID != 3 || out[2].ID != 2 {
+  t.Fatal("reorder failed")
+ }
 }
 ```
 
@@ -61,18 +62,18 @@ func TestReorderACB(t *testing.T) {
 
 ```go
 func Reorder(cs []TClip, clipID int64, toIndex int) ([]TClip, error) {
-	i := indexOf(cs, clipID)
-	if i < 0 {
-		return nil, errors.New("clip not found")
-	}
-	if toIndex < 0 || toIndex >= len(cs) {
-		return nil, errors.New("target index out of range")
-	}
-	out := slices.Clone(cs)
-	c := out[i]
-	out = slices.Delete(out, i, i+1)
-	out = slices.Insert(out, toIndex, c)
-	return out, nil
+ i := indexOf(cs, clipID)
+ if i < 0 {
+  return nil, errors.New("clip not found")
+ }
+ if toIndex < 0 || toIndex >= len(cs) {
+  return nil, errors.New("target index out of range")
+ }
+ out := slices.Clone(cs)
+ c := out[i]
+ out = slices.Delete(out, i, i+1)
+ out = slices.Insert(out, toIndex, c)
+ return out, nil
 }
 ```
 
@@ -93,7 +94,8 @@ git commit -m "refactor: 移除无调用方的 Reorder 死代码"
 
 ### Task 2: 新增 frame_fps 列到 clips 表
 
-**Files:**
+Files:
+
 - Modify: `internal/store/store.go` (schema 迁移 + Clip 结构体)
 - Modify: `internal/store/store_test.go` (新增列存在性测试)
 
@@ -103,22 +105,22 @@ git commit -m "refactor: 移除无调用方的 Reorder 死代码"
 
 ```go
 func TestClipsHaveFrameFPSColumn(t *testing.T) {
-	st := newTestStore(t)
-	// 插入一条 clip，frame_fps 应默认 0
-	src, _ := st.CreateSource(1, "/app/media/test.mp4")
-	clip, err := st.AppendClip(1, src.ID, 0, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// 查询 frame_fps 列
-	var frameFps int
-	err = st.db.QueryRow("SELECT frame_fps FROM clips WHERE id=?", clip.ID).Scan(&frameFps)
-	if err != nil {
-		t.Fatalf("frame_fps column missing: %v", err)
-	}
-	if frameFps != 0 {
-		t.Fatalf("expected default frame_fps=0, got %d", frameFps)
-	}
+ st := newTestStore(t)
+ // 插入一条 clip，frame_fps 应默认 0
+ src, _ := st.CreateSource(1, "/app/media/test.mp4")
+ clip, err := st.AppendClip(1, src.ID, 0, 100)
+ if err != nil {
+  t.Fatal(err)
+ }
+ // 查询 frame_fps 列
+ var frameFps int
+ err = st.db.QueryRow("SELECT frame_fps FROM clips WHERE id=?", clip.ID).Scan(&frameFps)
+ if err != nil {
+  t.Fatalf("frame_fps column missing: %v", err)
+ }
+ if frameFps != 0 {
+  t.Fatalf("expected default frame_fps=0, got %d", frameFps)
+ }
 }
 ```
 
@@ -133,21 +135,21 @@ Expected: FAIL — "frame_fps column missing"
 
 ```go
 type Clip struct {
-	ID        int64   `json:"id"`
-	ProjectID int64   `json:"project_id"`
-	SourceID  int64   `json:"source_id"`
-	InFrame   int     `json:"in_frame"`
-	OutFrame  int     `json:"out_frame"`
-	SortOrder int     `json:"sort_order"`
-	TX        float64 `json:"tx"`
-	TY        float64 `json:"ty"`
-	Scale     float64 `json:"scale"`
-	Rotation  float64 `json:"rotation"`
-	FitMode   string  `json:"fit_mode"`
-	FlipH     bool    `json:"flip_h"`
-	FlipV     bool    `json:"flip_v"`
-	GroupID   int64   `json:"group_id"`
-	FrameFPS  int     `json:"frame_fps"` // 帧号对应的 fps（0=未迁移，历史片段按 30fps 处理）
+ ID        int64   `json:"id"`
+ ProjectID int64   `json:"project_id"`
+ SourceID  int64   `json:"source_id"`
+ InFrame   int     `json:"in_frame"`
+ OutFrame  int     `json:"out_frame"`
+ SortOrder int     `json:"sort_order"`
+ TX        float64 `json:"tx"`
+ TY        float64 `json:"ty"`
+ Scale     float64 `json:"scale"`
+ Rotation  float64 `json:"rotation"`
+ FitMode   string  `json:"fit_mode"`
+ FlipH     bool    `json:"flip_h"`
+ FlipV     bool    `json:"flip_v"`
+ GroupID   int64   `json:"group_id"`
+ FrameFPS  int     `json:"frame_fps"` // 帧号对应的 fps（0=未迁移，历史片段按 30fps 处理）
 }
 ```
 
@@ -156,19 +158,19 @@ type Clip struct {
 在 `internal/store/store.go` 的 `Open` 函数中，clips 列迁移循环（约 139-150 行）末尾添加 `frame_fps`：
 
 ```go
-	for _, c := range [][2]string{
-		{"tx", "REAL NOT NULL DEFAULT 0"},
-		{"ty", "REAL NOT NULL DEFAULT 0"},
-		{"scale", "REAL NOT NULL DEFAULT 1"},
-		{"rotation", "REAL NOT NULL DEFAULT 0"},
-		{"fit_mode", "TEXT NOT NULL DEFAULT 'contain'"},
-		{"flip_h", "INTEGER NOT NULL DEFAULT 0"},
-		{"flip_v", "INTEGER NOT NULL DEFAULT 0"},
-		{"group_id", "INTEGER NOT NULL DEFAULT 0"},
-		{"frame_fps", "INTEGER NOT NULL DEFAULT 0"},
-	} {
-		st.ensureColumn("clips", c[0], c[1])
-	}
+ for _, c := range [][2]string{
+  {"tx", "REAL NOT NULL DEFAULT 0"},
+  {"ty", "REAL NOT NULL DEFAULT 0"},
+  {"scale", "REAL NOT NULL DEFAULT 1"},
+  {"rotation", "REAL NOT NULL DEFAULT 0"},
+  {"fit_mode", "TEXT NOT NULL DEFAULT 'contain'"},
+  {"flip_h", "INTEGER NOT NULL DEFAULT 0"},
+  {"flip_v", "INTEGER NOT NULL DEFAULT 0"},
+  {"group_id", "INTEGER NOT NULL DEFAULT 0"},
+  {"frame_fps", "INTEGER NOT NULL DEFAULT 0"},
+ } {
+  st.ensureColumn("clips", c[0], c[1])
+ }
 ```
 
 - [ ] **Step 5: 更新 ListClips 查询添加 frame_fps**
@@ -177,20 +179,20 @@ type Clip struct {
 
 ```go
 func (s *Store) ListClips(projectID int64) ([]Clip, error) {
-	rows, err := s.db.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Clip
-	for rows.Next() {
-		var c Clip
-		if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder, &c.TX, &c.TY, &c.Scale, &c.Rotation, &c.FitMode, &c.FlipH, &c.FlipV, &c.GroupID, &c.FrameFPS); err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+ rows, err := s.db.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
+ if err != nil {
+  return nil, err
+ }
+ defer rows.Close()
+ var out []Clip
+ for rows.Next() {
+  var c Clip
+  if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder, &c.TX, &c.TY, &c.Scale, &c.Rotation, &c.FitMode, &c.FlipH, &c.FlipV, &c.GroupID, &c.FrameFPS); err != nil {
+   return nil, err
+  }
+  out = append(out, c)
+ }
+ return out, rows.Err()
 }
 ```
 
@@ -211,7 +213,8 @@ git commit -m "feat: clips 表新增 frame_fps 列，记录帧号对应 fps"
 
 ### Task 3: 历史片段 fps 迁移逻辑
 
-**Files:**
+Files:
+
 - Modify: `internal/store/store.go` (新增 MigrateFrameFPS 函数)
 - Modify: `internal/store/store_test.go` (新增迁移测试)
 - Modify: `cmd/server/main.go` (启动时调用迁移)
@@ -222,80 +225,80 @@ git commit -m "feat: clips 表新增 frame_fps 列，记录帧号对应 fps"
 
 ```go
 func TestMigrateFrameFPS_60fpsSource(t *testing.T) {
-	st := newTestStore(t)
-	// 模拟历史片段：source fps=60，clip 的 in/out_frame 按 30fps 存储
-	// 先插入 source（直接写 DB，因为 CreateSource 不设 fps）
-	src, _ := st.CreateSource(1, "/app/media/60fps.mp4")
-	st.db.Exec(`UPDATE sources SET fps=60, duration_sec=10.0 WHERE id=?`, src.ID)
-	// 插入历史片段：in=0, out=300（10s × 30fps）
-	st.db.Exec(`INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,frame_fps) VALUES(1,?,0,300,0,0)`, src.ID)
+ st := newTestStore(t)
+ // 模拟历史片段：source fps=60，clip 的 in/out_frame 按 30fps 存储
+ // 先插入 source（直接写 DB，因为 CreateSource 不设 fps）
+ src, _ := st.CreateSource(1, "/app/media/60fps.mp4")
+ st.db.Exec(`UPDATE sources SET fps=60, duration_sec=10.0 WHERE id=?`, src.ID)
+ // 插入历史片段：in=0, out=300（10s × 30fps）
+ st.db.Exec(`INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,frame_fps) VALUES(1,?,0,300,0,0)`, src.ID)
 
-	err := st.MigrateFrameFPS(30)
-	if err != nil {
-		t.Fatalf("migration failed: %v", err)
-	}
+ err := st.MigrateFrameFPS(30)
+ if err != nil {
+  t.Fatalf("migration failed: %v", err)
+ }
 
-	clips, _ := st.ListClips(1)
-	if len(clips) != 1 {
-		t.Fatalf("expected 1 clip, got %d", len(clips))
-	}
-	c := clips[0]
-	// 300 frames @ 30fps → 600 frames @ 60fps
-	if c.InFrame != 0 {
-		t.Fatalf("expected in_frame=0, got %d", c.InFrame)
-	}
-	if c.OutFrame != 600 {
-		t.Fatalf("expected out_frame=600 (300*60/30), got %d", c.OutFrame)
-	}
-	if c.FrameFPS != 60 {
-		t.Fatalf("expected frame_fps=60, got %d", c.FrameFPS)
-	}
+ clips, _ := st.ListClips(1)
+ if len(clips) != 1 {
+  t.Fatalf("expected 1 clip, got %d", len(clips))
+ }
+ c := clips[0]
+ // 300 frames @ 30fps → 600 frames @ 60fps
+ if c.InFrame != 0 {
+  t.Fatalf("expected in_frame=0, got %d", c.InFrame)
+ }
+ if c.OutFrame != 600 {
+  t.Fatalf("expected out_frame=600 (300*60/30), got %d", c.OutFrame)
+ }
+ if c.FrameFPS != 60 {
+  t.Fatalf("expected frame_fps=60, got %d", c.FrameFPS)
+ }
 }
 
 func TestMigrateFrameFPS_30fpsSourceNoOp(t *testing.T) {
-	st := newTestStore(t)
-	src, _ := st.CreateSource(1, "/app/media/30fps.mp4")
-	st.db.Exec(`UPDATE sources SET fps=30, duration_sec=10.0 WHERE id=?`, src.ID)
-	st.db.Exec(`INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,frame_fps) VALUES(1,?,0,300,0,0)`, src.ID)
+ st := newTestStore(t)
+ src, _ := st.CreateSource(1, "/app/media/30fps.mp4")
+ st.db.Exec(`UPDATE sources SET fps=30, duration_sec=10.0 WHERE id=?`, src.ID)
+ st.db.Exec(`INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,frame_fps) VALUES(1,?,0,300,0,0)`, src.ID)
 
-	err := st.MigrateFrameFPS(30)
-	if err != nil {
-		t.Fatalf("migration failed: %v", err)
-	}
+ err := st.MigrateFrameFPS(30)
+ if err != nil {
+  t.Fatalf("migration failed: %v", err)
+ }
 
-	clips, _ := st.ListClips(1)
-	c := clips[0]
-	// 30fps source: no conversion needed, just mark as migrated
-	if c.OutFrame != 300 {
-		t.Fatalf("expected out_frame=300 (no-op for 30fps), got %d", c.OutFrame)
-	}
-	if c.FrameFPS != 30 {
-		t.Fatalf("expected frame_fps=30, got %d", c.FrameFPS)
-	}
+ clips, _ := st.ListClips(1)
+ c := clips[0]
+ // 30fps source: no conversion needed, just mark as migrated
+ if c.OutFrame != 300 {
+  t.Fatalf("expected out_frame=300 (no-op for 30fps), got %d", c.OutFrame)
+ }
+ if c.FrameFPS != 30 {
+  t.Fatalf("expected frame_fps=30, got %d", c.FrameFPS)
+ }
 }
 
 func TestMigrateFrameFPS_Idempotent(t *testing.T) {
-	st := newTestStore(t)
-	src, _ := st.CreateSource(1, "/app/media/60fps.mp4")
-	st.db.Exec(`UPDATE sources SET fps=60, duration_sec=10.0 WHERE id=?`, src.ID)
-	st.db.Exec(`INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,frame_fps) VALUES(1,?,0,300,0,0)`, src.ID)
+ st := newTestStore(t)
+ src, _ := st.CreateSource(1, "/app/media/60fps.mp4")
+ st.db.Exec(`UPDATE sources SET fps=60, duration_sec=10.0 WHERE id=?`, src.ID)
+ st.db.Exec(`INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,frame_fps) VALUES(1,?,0,300,0,0)`, src.ID)
 
-	// 第一次迁移
-	st.MigrateFrameFPS(30)
-	// 第二次迁移（应无操作）
-	err := st.MigrateFrameFPS(30)
-	if err != nil {
-		t.Fatalf("second migration failed: %v", err)
-	}
+ // 第一次迁移
+ st.MigrateFrameFPS(30)
+ // 第二次迁移（应无操作）
+ err := st.MigrateFrameFPS(30)
+ if err != nil {
+  t.Fatalf("second migration failed: %v", err)
+ }
 
-	clips, _ := st.ListClips(1)
-	c := clips[0]
-	if c.OutFrame != 600 {
-		t.Fatalf("expected out_frame=600 (idempotent), got %d", c.OutFrame)
-	}
-	if c.FrameFPS != 60 {
-		t.Fatalf("expected frame_fps=60, got %d", c.FrameFPS)
-	}
+ clips, _ := st.ListClips(1)
+ c := clips[0]
+ if c.OutFrame != 600 {
+  t.Fatalf("expected out_frame=600 (idempotent), got %d", c.OutFrame)
+ }
+ if c.FrameFPS != 60 {
+  t.Fatalf("expected frame_fps=60, got %d", c.FrameFPS)
+ }
 }
 ```
 
@@ -315,46 +318,46 @@ Expected: FAIL — "MigrateFrameFPS undefined"
 // 已迁移（frame_fps>0）的片段跳过，保证幂等。
 // fallbackFPS 为源 fps 缺失时的回退值（通常 30）。
 func (s *Store) MigrateFrameFPS(fallbackFPS int) error {
-	rows, err := s.db.Query(`SELECT c.id, c.in_frame, c.out_frame, c.source_id, COALESCE(s.fps, 0) as src_fps
-		FROM clips c LEFT JOIN sources s ON c.source_id = s.id
-		WHERE c.frame_fps = 0`)
-	if err != nil {
-		return err
-	}
-	type mig struct {
-		id        int64
-		inFrame   int
-		outFrame  int
-		srcFps    float64
-	}
-	var migs []mig
-	for rows.Next() {
-		var m mig
-		if err := rows.Scan(&m.id, &m.inFrame, &m.outFrame, &m.id, &m.srcFps); err != nil {
-			rows.Close()
-			return err
-		}
-		migs = append(migs, m)
-	}
-	rows.Close()
+ rows, err := s.db.Query(`SELECT c.id, c.in_frame, c.out_frame, c.source_id, COALESCE(s.fps, 0) as src_fps
+  FROM clips c LEFT JOIN sources s ON c.source_id = s.id
+  WHERE c.frame_fps = 0`)
+ if err != nil {
+  return err
+ }
+ type mig struct {
+  id        int64
+  inFrame   int
+  outFrame  int
+  srcFps    float64
+ }
+ var migs []mig
+ for rows.Next() {
+  var m mig
+  if err := rows.Scan(&m.id, &m.inFrame, &m.outFrame, &m.id, &m.srcFps); err != nil {
+   rows.Close()
+   return err
+  }
+  migs = append(migs, m)
+ }
+ rows.Close()
 
-	for _, m := range migs {
-		fps := int(math.Round(m.srcFps))
-		if fps < 1 {
-			fps = fallbackFPS
-		}
-		newIn := m.inFrame
-		newOut := m.outFrame
-		if fps != 30 {
-			ratio := float64(fps) / 30.0
-			newIn = int(math.Round(float64(m.inFrame) * ratio))
-			newOut = int(math.Round(float64(m.outFrame) * ratio))
-		}
-		if _, err := s.db.Exec(`UPDATE clips SET in_frame=?, out_frame=?, frame_fps=? WHERE id=?`, newIn, newOut, fps, m.id); err != nil {
-			return err
-		}
-	}
-	return nil
+ for _, m := range migs {
+  fps := int(math.Round(m.srcFps))
+  if fps < 1 {
+   fps = fallbackFPS
+  }
+  newIn := m.inFrame
+  newOut := m.outFrame
+  if fps != 30 {
+   ratio := float64(fps) / 30.0
+   newIn = int(math.Round(float64(m.inFrame) * ratio))
+   newOut = int(math.Round(float64(m.outFrame) * ratio))
+  }
+  if _, err := s.db.Exec(`UPDATE clips SET in_frame=?, out_frame=?, frame_fps=? WHERE id=?`, newIn, newOut, fps, m.id); err != nil {
+   return err
+  }
+ }
+ return nil
 }
 ```
 
@@ -370,10 +373,10 @@ Expected: PASS（3 个测试全部通过）
 在 `cmd/server/main.go` 中，`store.Open` 之后、服务器启动之前添加：
 
 ```go
-	// 迁移历史片段的 frame_fps（幂等，已迁移的跳过）
-	if err := st.MigrateFrameFPS(cfg.FPS); err != nil {
-		log.Printf("warning: frame_fps migration failed: %v", err)
-	}
+ // 迁移历史片段的 frame_fps（幂等，已迁移的跳过）
+ if err := st.MigrateFrameFPS(cfg.FPS); err != nil {
+  log.Printf("warning: frame_fps migration failed: %v", err)
+ }
 ```
 
 - [ ] **Step 6: 运行全部 Go 测试确认无回归**
@@ -393,7 +396,8 @@ git commit -m "feat: 历史片段 fps 迁移 — 30fps 基准换算为源真实 
 
 ### Task 4: AppendClip 和 pasteHandler 设置 frame_fps
 
-**Files:**
+Files:
+
 - Modify: `internal/store/store.go` (AppendClip 接收 frameFPS 参数)
 - Modify: `internal/api/api.go` (appendClip/pasteHandler 传递 frame_fps)
 - Modify: `internal/store/store_test.go` (更新 AppendClip 测试)
@@ -404,21 +408,21 @@ git commit -m "feat: 历史片段 fps 迁移 — 30fps 基准换算为源真实 
 
 ```go
 func TestAppendClipSetsFrameFPS(t *testing.T) {
-	st := newTestStore(t)
-	src, _ := st.CreateSource(1, "/app/media/test.mp4")
-	clip, err := st.AppendClipWithFPS(1, src.ID, 0, 300, 60)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if clip.FrameFPS != 60 {
-		t.Fatalf("expected frame_fps=60, got %d", clip.FrameFPS)
-	}
-	// 验证 DB 中也存了
-	var dbFps int
-	st.db.QueryRow("SELECT frame_fps FROM clips WHERE id=?", clip.ID).Scan(&dbFps)
-	if dbFps != 60 {
-		t.Fatalf("expected db frame_fps=60, got %d", dbFps)
-	}
+ st := newTestStore(t)
+ src, _ := st.CreateSource(1, "/app/media/test.mp4")
+ clip, err := st.AppendClipWithFPS(1, src.ID, 0, 300, 60)
+ if err != nil {
+  t.Fatal(err)
+ }
+ if clip.FrameFPS != 60 {
+  t.Fatalf("expected frame_fps=60, got %d", clip.FrameFPS)
+ }
+ // 验证 DB 中也存了
+ var dbFps int
+ st.db.QueryRow("SELECT frame_fps FROM clips WHERE id=?", clip.ID).Scan(&dbFps)
+ if dbFps != 60 {
+  t.Fatalf("expected db frame_fps=60, got %d", dbFps)
+ }
 }
 ```
 
@@ -433,30 +437,30 @@ Expected: FAIL — "AppendClipWithFPS undefined"
 
 ```go
 func (s *Store) AppendClip(projectID, sourceID int64, inFrame, outFrame int) (*Clip, error) {
-	return s.AppendClipWithFPS(projectID, sourceID, inFrame, outFrame, 0)
+ return s.AppendClipWithFPS(projectID, sourceID, inFrame, outFrame, 0)
 }
 
 func (s *Store) AppendClipWithFPS(projectID, sourceID int64, inFrame, outFrame, frameFPS int) (*Clip, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	var next int
-	if err := tx.QueryRow("SELECT COALESCE(MAX(sort_order)+1,0) FROM clips WHERE project_id=?", projectID).Scan(&next); err != nil {
-		return nil, err
-	}
-	r, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,frame_fps) VALUES(?,?,?,?,?,0,0,1,0,'contain',0,0,?)",
-		projectID, sourceID, inFrame, outFrame, next, frameFPS)
-	if err != nil {
-		return nil, err
-	}
-	id, _ := r.LastInsertId()
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return &Clip{ID: id, ProjectID: projectID, SourceID: sourceID, InFrame: inFrame, OutFrame: outFrame, SortOrder: next,
-		Scale: 1, FitMode: "contain", FrameFPS: frameFPS}, nil
+ tx, err := s.db.Begin()
+ if err != nil {
+  return nil, err
+ }
+ defer tx.Rollback()
+ var next int
+ if err := tx.QueryRow("SELECT COALESCE(MAX(sort_order)+1,0) FROM clips WHERE project_id=?", projectID).Scan(&next); err != nil {
+  return nil, err
+ }
+ r, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,frame_fps) VALUES(?,?,?,?,?,0,0,1,0,'contain',0,0,?)",
+  projectID, sourceID, inFrame, outFrame, next, frameFPS)
+ if err != nil {
+  return nil, err
+ }
+ id, _ := r.LastInsertId()
+ if err := tx.Commit(); err != nil {
+  return nil, err
+ }
+ return &Clip{ID: id, ProjectID: projectID, SourceID: sourceID, InFrame: inFrame, OutFrame: outFrame, SortOrder: next,
+  Scale: 1, FitMode: "contain", FrameFPS: frameFPS}, nil
 }
 ```
 
@@ -465,16 +469,19 @@ func (s *Store) AppendClipWithFPS(projectID, sourceID int64, inFrame, outFrame, 
 在 `internal/store/store.go` 的 `ReplaceClips` 函数中，找到 INSERT 和 UPDATE 语句，添加 `frame_fps` 字段。
 
 UPDATE 语句改为：
+
 ```sql
 UPDATE clips SET source_id=?,in_frame=?,out_frame=?,sort_order=?,tx=?,ty=?,scale=?,rotation=?,fit_mode=?,flip_h=?,flip_v=?,group_id=?,frame_fps=? WHERE id=? AND project_id=?
 ```
 
 INSERT 语句改为：
+
 ```sql
 INSERT INTO clips(id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ```
 
 INSERT (new) 语句改为：
+
 ```sql
 INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ```
@@ -486,9 +493,9 @@ INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale
 在 `internal/api/api.go` 的 `appendClip` 函数中，将 `AppendClip` 改为 `AppendClipWithFPS`，传入 `effectiveFPS(src.Fps, s.d.FPS)`：
 
 ```go
-	outFrame := timeline.SecondsToFrames(src.DurationSec, effectiveFPS(src.Fps, s.d.FPS))
-	clipFps := effectiveFPS(src.Fps, s.d.FPS)
-	clip, err := s.d.Store.AppendClipWithFPS(pid, body.SourceID, 0, outFrame, clipFps)
+ outFrame := timeline.SecondsToFrames(src.DurationSec, effectiveFPS(src.Fps, s.d.FPS))
+ clipFps := effectiveFPS(src.Fps, s.d.FPS)
+ clip, err := s.d.Store.AppendClipWithFPS(pid, body.SourceID, 0, outFrame, clipFps)
 ```
 
 - [ ] **Step 6: 运行测试确认通过**
@@ -513,7 +520,8 @@ git commit -m "feat: AppendClip 设置 frame_fps，新片段记录源真实 fps"
 
 ### Task 5: pasteHandler 和 replaceHandler 设置 frame_fps
 
-**Files:**
+Files:
+
 - Modify: `internal/api/api.go` (pasteHandler + replaceHandler)
 
 **背景：** pasteHandler 通过 `InsertAfter` 创建新 TClip，需设置 `FrameFPS`；replaceHandler 替换源后帧号按新源 fps 重算，也需更新 `FrameFPS`。否则新片段 `frame_fps=0`，下次启动迁移时会按 30fps→源 fps 错误换算。
@@ -525,28 +533,28 @@ git commit -m "feat: AppendClip 设置 frame_fps，新片段记录源真实 fps"
 找到 pasteHandler 中获取源 fps 的逻辑（约 1147-1157 行），改为始终获取源信息：
 
 ```go
-	outFrame := body.OutFrame
-	src, err := s.d.Store.GetSource(sid)
-	if err != nil || src.Status != "ready" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "source not ready"})
-		return
-	}
-	if src.DurationSec <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "source has zero duration, cannot paste"})
-		return
-	}
-	clipFps := effectiveFPS(src.Fps, s.d.FPS)
-	if outFrame <= 0 {
-		outFrame = timeline.SecondsToFrames(src.DurationSec, clipFps)
-	}
+ outFrame := body.OutFrame
+ src, err := s.d.Store.GetSource(sid)
+ if err != nil || src.Status != "ready" {
+  c.JSON(http.StatusBadRequest, gin.H{"error": "source not ready"})
+  return
+ }
+ if src.DurationSec <= 0 {
+  c.JSON(http.StatusBadRequest, gin.H{"error": "source has zero duration, cannot paste"})
+  return
+ }
+ clipFps := effectiveFPS(src.Fps, s.d.FPS)
+ if outFrame <= 0 {
+  outFrame = timeline.SecondsToFrames(src.DurationSec, clipFps)
+ }
 ```
 
 然后在 `InsertAfter` 调用中设置 `FrameFPS`：
 
 ```go
-	clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-		return timeline.InsertAfter(tcs, body.AfterClipID, timeline.TClip{SourceID: sid, In: body.InFrame, Out: outFrame, FrameFPS: clipFps})
-	})
+ clips, err := s.editWithHistory(pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+  return timeline.InsertAfter(tcs, body.AfterClipID, timeline.TClip{SourceID: sid, In: body.InFrame, Out: outFrame, FrameFPS: clipFps})
+ })
 ```
 
 - [ ] **Step 2: 更新 replaceHandler 设置 FrameFPS**
@@ -556,26 +564,26 @@ git commit -m "feat: AppendClip 设置 frame_fps，新片段记录源真实 fps"
 找到 replaceHandler 中设置新源 fps 的逻辑（约 1512 行），在 `clips[idx].SourceID = body.SourceID` 后添加：
 
 ```go
-	clips[idx].SourceID = body.SourceID
-	clips[idx].FrameFPS = newSrcFps
-	// 校验新源时长，裁剪 in/out 到有效范围
-	newSrcFps := effectiveFPS(src.Fps, s.d.FPS)
-	maxFrame := timeline.SecondsToFrames(src.DurationSec, newSrcFps)
+ clips[idx].SourceID = body.SourceID
+ clips[idx].FrameFPS = newSrcFps
+ // 校验新源时长，裁剪 in/out 到有效范围
+ newSrcFps := effectiveFPS(src.Fps, s.d.FPS)
+ maxFrame := timeline.SecondsToFrames(src.DurationSec, newSrcFps)
 ```
 
 注意：`newSrcFps` 变量需要在 `clips[idx].FrameFPS = newSrcFps` 之前声明。调整顺序为：
 
 ```go
-	clips[idx].SourceID = body.SourceID
-	newSrcFps := effectiveFPS(src.Fps, s.d.FPS)
-	clips[idx].FrameFPS = newSrcFps
-	maxFrame := timeline.SecondsToFrames(src.DurationSec, newSrcFps)
-	if clips[idx].InFrame >= maxFrame {
-		clips[idx].InFrame = 0
-	}
-	if clips[idx].OutFrame > maxFrame || clips[idx].OutFrame <= clips[idx].InFrame {
-		clips[idx].OutFrame = maxFrame
-	}
+ clips[idx].SourceID = body.SourceID
+ newSrcFps := effectiveFPS(src.Fps, s.d.FPS)
+ clips[idx].FrameFPS = newSrcFps
+ maxFrame := timeline.SecondsToFrames(src.DurationSec, newSrcFps)
+ if clips[idx].InFrame >= maxFrame {
+  clips[idx].InFrame = 0
+ }
+ if clips[idx].OutFrame > maxFrame || clips[idx].OutFrame <= clips[idx].InFrame {
+  clips[idx].OutFrame = maxFrame
+ }
 ```
 
 - [ ] **Step 3: 运行全部 Go 测试确认无回归**
@@ -595,7 +603,8 @@ git commit -m "feat: pasteHandler/replaceHandler 设置 frame_fps，新片段记
 
 ### Task 6: 修复粘贴属性双重历史
 
-**Files:**
+Files:
+
 - Modify: `web/src/EditorPage.tsx` (粘贴属性时跳过防抖)
 - Modify: `web/src/EditorPage.paste.test.tsx` (新增双重历史防护测试)
 
@@ -754,7 +763,8 @@ git commit -m "fix: 粘贴属性双重历史 — skipNextDebounce 跳过防抖�
 
 ### Task 7: 更新所有转换函数传递 frame_fps
 
-**Files:**
+Files:
+
 - Modify: `internal/timeline/ops.go` (TClip 结构体添加 FrameFPS)
 - Modify: `internal/store/store.go` (ClipInput 结构体 + ReplaceClips + snapshotClips)
 - Modify: `internal/api/api.go` (toTClips + toClipInputs + clipsToInputs)
@@ -767,19 +777,19 @@ git commit -m "fix: 粘贴属性双重历史 — skipNextDebounce 跳过防抖�
 
 ```go
 type TClip struct {
-	ID       int64   `json:"id"`
-	SourceID int64   `json:"source_id"`
-	In       int     `json:"in_frame"`
-	Out      int     `json:"out_frame"`
-	TX       float64 `json:"tx"`
-	TY       float64 `json:"ty"`
-	Scale    float64 `json:"scale"`
-	Rotation float64 `json:"rotation"`
-	FitMode  string  `json:"fit_mode"`
-	FlipH    bool    `json:"flip_h"`
-	FlipV    bool    `json:"flip_v"`
-	GroupID  int64   `json:"group_id"`
-	FrameFPS int     `json:"frame_fps"`
+ ID       int64   `json:"id"`
+ SourceID int64   `json:"source_id"`
+ In       int     `json:"in_frame"`
+ Out      int     `json:"out_frame"`
+ TX       float64 `json:"tx"`
+ TY       float64 `json:"ty"`
+ Scale    float64 `json:"scale"`
+ Rotation float64 `json:"rotation"`
+ FitMode  string  `json:"fit_mode"`
+ FlipH    bool    `json:"flip_h"`
+ FlipV    bool    `json:"flip_v"`
+ GroupID  int64   `json:"group_id"`
+ FrameFPS int     `json:"frame_fps"`
 }
 ```
 
@@ -789,19 +799,19 @@ type TClip struct {
 
 ```go
 type ClipInput struct {
-	ID       int64   `json:"id"`
-	SourceID int64   `json:"source_id"`
-	InFrame  int     `json:"in_frame"`
-	OutFrame int     `json:"out_frame"`
-	TX       float64 `json:"tx"`
-	TY       float64 `json:"ty"`
-	Scale    float64 `json:"scale"`
-	Rotation float64 `json:"rotation"`
-	FitMode  string  `json:"fit_mode"`
-	FlipH    bool    `json:"flip_h"`
-	FlipV    bool    `json:"flip_v"`
-	GroupID  int64   `json:"group_id"`
-	FrameFPS int     `json:"frame_fps"`
+ ID       int64   `json:"id"`
+ SourceID int64   `json:"source_id"`
+ InFrame  int     `json:"in_frame"`
+ OutFrame int     `json:"out_frame"`
+ TX       float64 `json:"tx"`
+ TY       float64 `json:"ty"`
+ Scale    float64 `json:"scale"`
+ Rotation float64 `json:"rotation"`
+ FitMode  string  `json:"fit_mode"`
+ FlipH    bool    `json:"flip_h"`
+ FlipV    bool    `json:"flip_v"`
+ GroupID  int64   `json:"group_id"`
+ FrameFPS int     `json:"frame_fps"`
 }
 ```
 
@@ -810,16 +820,19 @@ type ClipInput struct {
 在 `internal/store/store.go` 的 `ReplaceClips` 函数中，更新 UPDATE 和 INSERT 语句包含 `frame_fps`：
 
 UPDATE:
+
 ```sql
 UPDATE clips SET source_id=?,in_frame=?,out_frame=?,sort_order=?,tx=?,ty=?,scale=?,rotation=?,fit_mode=?,flip_h=?,flip_v=?,group_id=?,frame_fps=? WHERE id=? AND project_id=?
 ```
 
 INSERT (with id):
+
 ```sql
 INSERT INTO clips(id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ```
 
 INSERT (new):
+
 ```sql
 INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ```
@@ -832,17 +845,17 @@ INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale
 
 ```go
 func (s *Store) snapshotClips(projectID int64) ([]ClipInput, error) {
-	cs, err := s.ListClips(projectID)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]ClipInput, len(cs))
-	for i, c := range cs {
-		out[i] = ClipInput{ID: c.ID, SourceID: c.SourceID, InFrame: c.InFrame, OutFrame: c.OutFrame,
-			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation,
-			FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS}
-	}
-	return out, nil
+ cs, err := s.ListClips(projectID)
+ if err != nil {
+  return nil, err
+ }
+ out := make([]ClipInput, len(cs))
+ for i, c := range cs {
+  out[i] = ClipInput{ID: c.ID, SourceID: c.SourceID, InFrame: c.InFrame, OutFrame: c.OutFrame,
+   TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation,
+   FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS}
+ }
+ return out, nil
 }
 ```
 
@@ -852,43 +865,43 @@ func (s *Store) snapshotClips(projectID int64) ([]ClipInput, error) {
 
 ```go
 func toTClips(clips []store.Clip) []timeline.TClip {
-	out := make([]timeline.TClip, len(clips))
-	for i, c := range clips {
-		out[i] = timeline.TClip{ID: c.ID, SourceID: c.SourceID, In: c.InFrame, Out: c.OutFrame,
-			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS}
-	}
-	return out
+ out := make([]timeline.TClip, len(clips))
+ for i, c := range clips {
+  out[i] = timeline.TClip{ID: c.ID, SourceID: c.SourceID, In: c.InFrame, Out: c.OutFrame,
+   TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS}
+ }
+ return out
 }
 
 func toClipInputs(tcs []timeline.TClip) []store.ClipInput {
-	out := make([]store.ClipInput, len(tcs))
-	for i, c := range tcs {
-		out[i] = store.ClipInput{ID: c.ID, SourceID: c.SourceID, InFrame: c.In, OutFrame: c.Out,
-			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS}
-	}
-	return out
+ out := make([]store.ClipInput, len(tcs))
+ for i, c := range tcs {
+  out[i] = store.ClipInput{ID: c.ID, SourceID: c.SourceID, InFrame: c.In, OutFrame: c.Out,
+   TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS}
+ }
+ return out
 }
 
 func clipsToInputs(clips []store.Clip) []store.ClipInput {
-	out := make([]store.ClipInput, len(clips))
-	for i, c := range clips {
-		out[i] = store.ClipInput{
-			ID:       c.ID,
-			SourceID: c.SourceID,
-			InFrame:  c.InFrame,
-			OutFrame: c.OutFrame,
-			TX:       c.TX,
-			TY:       c.TY,
-			Scale:    c.Scale,
-			Rotation: c.Rotation,
-			FitMode:  c.FitMode,
-			FlipH:    c.FlipH,
-			FlipV:    c.FlipV,
-			GroupID:  c.GroupID,
-			FrameFPS: c.FrameFPS,
-		}
-	}
-	return out
+ out := make([]store.ClipInput, len(clips))
+ for i, c := range clips {
+  out[i] = store.ClipInput{
+   ID:       c.ID,
+   SourceID: c.SourceID,
+   InFrame:  c.InFrame,
+   OutFrame: c.OutFrame,
+   TX:       c.TX,
+   TY:       c.TY,
+   Scale:    c.Scale,
+   Rotation: c.Rotation,
+   FitMode:  c.FitMode,
+   FlipH:    c.FlipH,
+   FlipV:    c.FlipV,
+   GroupID:  c.GroupID,
+   FrameFPS: c.FrameFPS,
+  }
+ }
+ return out
 }
 ```
 
@@ -909,7 +922,8 @@ git commit -m "feat: TClip/ClipInput/转换函数全部传递 frame_fps，编辑
 
 ### Task 8: 前后端 fps 取整一致性修复
 
-**Files:**
+Files:
+
 - Modify: `web/src/timelineMath.ts` (fpsOf 改为 Math.round)
 - Modify: `web/src/PreviewPlayer.tsx` (clipFps 改为 Math.round)
 - Modify: `web/src/timelineMath.test.ts` (新增 NTSC fps 测试)
@@ -985,7 +999,8 @@ git commit -m "fix: 前端 fps 换算统一取整，与后端 effectiveFPS 一�
 
 ### Task 9: 更新文档
 
-**Files:**
+Files:
+
 - Modify: `AGENTS.md` (更新已知限制状态)
 - Modify: `CLAUDE.md` (同步更新)
 - Modify: `docs/superpowers/plans/README.md` (补录切片 14)
@@ -993,6 +1008,7 @@ git commit -m "fix: 前端 fps 换算统一取整，与后端 effectiveFPS 一�
 - [ ] **Step 1: 更新 AGENTS.md 已知限制**
 
 在 `AGENTS.md` 的「已知限制与待办」部分：
+
 - 将「历史片段 fps 重解释」标记为已修复，添加迁移说明
 - 将「导出帧率孤值」标记为已修复（代码已包含 fps 到 fpsOptions）
 - 将「粘贴属性双重历史」标记为已修复
@@ -1000,7 +1016,7 @@ git commit -m "fix: 前端 fps 换算统一取整，与后端 effectiveFPS 一�
 
 在修订历史末尾添加 V6 记录：
 
-```
+```text
 - V6 (2026-06-24): 审核修复第四阶段：历史片段 fps 迁移(frame_fps 列+MigrateFrameFPS)、粘贴属性双重历史修复(skipNextDebounce)、Reorder 死代码清理、ReplaceClips 传递 frame_fps。
 ```
 

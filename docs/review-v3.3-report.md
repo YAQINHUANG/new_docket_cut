@@ -39,6 +39,7 @@
 | **前端 Timeline** | `AIPlanItem` 新增 `clip_id?: number`；overlay 绘制前优先 `clips.findIndex(c => c.id === it.clip_id)`，回退 `clip_index` |
 
 **修复后语义**：
+
 - `clip_id` 对应的片段存在 → 无论经历多轮 split/delete，始终命中正确片段
 - `clip_id` 对应的片段已删除 → 优雅跳过（`skipped`），不越界崩溃
 - 旧计划（无 `clip_id`）→ `clip_index` 回退，保持向后兼容

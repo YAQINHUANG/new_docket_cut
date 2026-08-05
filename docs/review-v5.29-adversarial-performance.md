@@ -25,11 +25,11 @@
 
 ### §2.1 P0/P1
 
-**无 P0 / 无 P1 级问题。**
+无 P0 / 无 P1 级问题。
 
 ### §2.2 P2 级问题（可 defer）
 
-**无 P2 级问题。**
+无 P2 级问题。
 
 ### §2.3 各检查点结果
 
@@ -59,6 +59,7 @@
 **改动**：`pwa.test.ts` 第 107-112 行，`allowedPrefixes` 由硬编码数组改为 `Array.from({length: 5}, (_, i) => \`v5.${currentVersion - i}-pwa-\`)` 动态生成。
 
 **分析**：
+
 - `Array.from({length: 5}, fn)` 执行 5 次箭头函数，每次构造一个 ~12 字符的模板字符串，总分配 5 个短字符串
 - 每次 `some()` 迭代内构造 1 个 `RegExp`（`new RegExp(...)`），正则模式长度 ~30 字符，共 5 个 RegExp 对象
 - `some()` 短路求值：命中第一个匹配即停止，最坏情况 5 次 `RegExp.test()`
@@ -73,6 +74,7 @@
 **改动**：`TestBlockCommentStateMachineStringLiteral` 追加场景 6（代码后跟行内块注释）、场景 7（行内块注释后跟代码）、场景 8（多个行内块注释夹代码）。
 
 **分析**：
+
 - 每个场景输入为单行字符串（< 50 字节），`strings.Split` 产生 1 行数组
 - 状态机扫描 1 行：`TrimSpace` O(1) + `Contains("/*")` O(1) + `continue`
 - 3 个场景共 3 次 helper 调用，总耗时 < 0.1ms
@@ -83,12 +85,14 @@
 ### §3.3 基本边界子测试性能影响
 
 **改动**：`TestBlockCommentStateMachineStringLiteral` 追加 4 个 `t.Run` 子测试：
+
 1. `empty string`：空字符串输入
 2. `pure comments`：纯注释函数体（3 行）
 3. `unclosed block comment`：未闭合块注释（4 行）
 4. `no target literals`：无目标字面量代码（3 行）
 
 **分析**：
+
 - 4 个子测试各调用 1 次 `countShutdownCtxAndUpdateCalls`
 - 最大输入为 `pure comments`（3 行 ~50 字节），`strings.Split` 产生 3 行数组
 - 状态机扫描 ≤ 4 行，每行 O(1) 操作
@@ -99,6 +103,7 @@
 ### §3.4 测试套件增量耗时
 
 **汇总**：
+
 - Go 测试增量：场景 6-8（3 × < 0.1ms）+ 边界子测试（4 × < 0.05ms）= < 0.5ms
 - Vitest 测试增量：`Array.from` 动态生成 + RegExp 构造 = < 0.5ms
 - 总增量：< 1ms，远低于 CI 超时阈值（通常 5-10 分钟）
@@ -108,6 +113,7 @@
 ### §3.5 生产代码性能影响
 
 **本轮无生产代码变更**：
+
 - `ai_plan_shutdown_test.go`：`_test.go` 后缀，Go 编译器不将其纳入生产二进制
 - `pwa.test.ts`：Vitest 测试文件，不进入生产构建
 - `sw.js` `CACHE_NAME` 未变更（仍为 `v5.28-pwa-20260722`），无缓存重建触发

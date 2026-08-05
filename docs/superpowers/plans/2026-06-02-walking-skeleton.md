@@ -10,14 +10,16 @@
 
 ---
 
-**修订历史:**
+修订历史:
+
 - V1 (2026-06-02): 初始版本。对应需求文档 V6（`docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md`）的「走路骨架」切片，覆盖 F-06/F-03/F-02/O-10/F-14 的最薄子集 + F-15 移动优先 + P-09 真实浏览器验证。
 
 ---
 
 ## 范围（本计划做什么 / 不做什么）
 
-**做（最薄链路）：**
+做（最薄链路）：
+
 - 配置加载（config.yaml）、SQLite 存储、密码登录 + 会话 Cookie。
 - 新建项目、项目列表。
 - 导入 1 个源视频（按服务端路径）→ 后台生成 **720p h264_qsv 代理**（含音频，便于预览）→ 状态可查。
@@ -32,7 +34,7 @@
 
 ## 文件结构
 
-```
+```text
 new_docket_cut/
 ├── go.mod
 ├── cmd/server/main.go                  # 进程入口：装配 config/store/router 并监听
@@ -72,12 +74,14 @@ new_docket_cut/
 
 ## Task 0: 仓库脚手架与开发环境
 
-**Files:**
+Files:
+
 - Create: `go.mod`, `config.example.yaml`, `cmd/server/main.go`（占位 main）
 
 - [ ] **Step 1: 初始化 Go module 与依赖**
 
 Run:
+
 ```bash
 cd new_docket_cut
 go mod init videoeditor
@@ -86,6 +90,7 @@ go get modernc.org/sqlite@latest
 go get golang.org/x/crypto/bcrypt@latest
 go get gopkg.in/yaml.v3@latest
 ```
+
 Expected: `go.mod` 生成且含上述依赖。
 
 - [ ] **Step 2: 写示例配置 `config.example.yaml`**
@@ -116,7 +121,7 @@ package main
 import "fmt"
 
 func main() {
-	fmt.Println("videoeditor starting...")
+ fmt.Println("videoeditor starting...")
 }
 ```
 
@@ -138,7 +143,8 @@ git commit -m "chore: 初始化 Go 脚手架与依赖"
 
 ## Task 1: 配置加载
 
-**Files:**
+Files:
+
 - Create: `internal/config/config.go`, `internal/config/config_test.go`
 
 - [ ] **Step 1: 写失败测试**
@@ -148,31 +154,31 @@ git commit -m "chore: 初始化 Go 脚手架与依赖"
 package config
 
 import (
-	"os"
-	"path/filepath"
-	"testing"
+ "os"
+ "path/filepath"
+ "testing"
 )
 
 func TestLoadValid(t *testing.T) {
-	dir := t.TempDir()
-	p := filepath.Join(dir, "c.yaml")
-	os.WriteFile(p, []byte("server:\n  addr: \":9090\"\n  data_dir: \"d\"\n  media_roots: [\"m\"]\nauth:\n  username: \"u\"\n  password_hash: \"h\"\nffmpeg:\n  bin: \"ffmpeg\"\n  ffprobe: \"ffprobe\"\nproject:\n  default_fps: 25\n"), 0o600)
-	c, err := Load(p)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	if c.Server.Addr != ":9090" || c.Auth.Username != "u" || c.Project.DefaultFPS != 25 {
-		t.Fatalf("unexpected: %+v", c)
-	}
-	if len(c.Server.MediaRoots) != 1 || c.Server.MediaRoots[0] != "m" {
-		t.Fatalf("media roots: %+v", c.Server.MediaRoots)
-	}
+ dir := t.TempDir()
+ p := filepath.Join(dir, "c.yaml")
+ os.WriteFile(p, []byte("server:\n  addr: \":9090\"\n  data_dir: \"d\"\n  media_roots: [\"m\"]\nauth:\n  username: \"u\"\n  password_hash: \"h\"\nffmpeg:\n  bin: \"ffmpeg\"\n  ffprobe: \"ffprobe\"\nproject:\n  default_fps: 25\n"), 0o600)
+ c, err := Load(p)
+ if err != nil {
+  t.Fatalf("load: %v", err)
+ }
+ if c.Server.Addr != ":9090" || c.Auth.Username != "u" || c.Project.DefaultFPS != 25 {
+  t.Fatalf("unexpected: %+v", c)
+ }
+ if len(c.Server.MediaRoots) != 1 || c.Server.MediaRoots[0] != "m" {
+  t.Fatalf("media roots: %+v", c.Server.MediaRoots)
+ }
 }
 
 func TestLoadMissingFile(t *testing.T) {
-	if _, err := Load("/no/such/file.yaml"); err == nil {
-		t.Fatal("expected error for missing file")
-	}
+ if _, err := Load("/no/such/file.yaml"); err == nil {
+  t.Fatal("expected error for missing file")
+ }
 }
 ```
 
@@ -188,44 +194,44 @@ Expected: FAIL（`Load` 未定义 / 包无法编译）。
 package config
 
 import (
-	"fmt"
-	"os"
+ "fmt"
+ "os"
 
-	"gopkg.in/yaml.v3"
+ "gopkg.in/yaml.v3"
 )
 
 type Config struct {
-	Server struct {
-		Addr       string   `yaml:"addr"`
-		DataDir    string   `yaml:"data_dir"`
-		MediaRoots []string `yaml:"media_roots"`
-	} `yaml:"server"`
-	Auth struct {
-		Username     string `yaml:"username"`
-		PasswordHash string `yaml:"password_hash"`
-	} `yaml:"auth"`
-	FFmpeg struct {
-		Bin     string `yaml:"bin"`
-		FFprobe string `yaml:"ffprobe"`
-	} `yaml:"ffmpeg"`
-	Project struct {
-		DefaultFPS int `yaml:"default_fps"`
-	} `yaml:"project"`
+ Server struct {
+  Addr       string   `yaml:"addr"`
+  DataDir    string   `yaml:"data_dir"`
+  MediaRoots []string `yaml:"media_roots"`
+ } `yaml:"server"`
+ Auth struct {
+  Username     string `yaml:"username"`
+  PasswordHash string `yaml:"password_hash"`
+ } `yaml:"auth"`
+ FFmpeg struct {
+  Bin     string `yaml:"bin"`
+  FFprobe string `yaml:"ffprobe"`
+ } `yaml:"ffmpeg"`
+ Project struct {
+  DefaultFPS int `yaml:"default_fps"`
+ } `yaml:"project"`
 }
 
 func Load(path string) (*Config, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read config: %w", err)
-	}
-	var c Config
-	if err := yaml.Unmarshal(b, &c); err != nil {
-		return nil, fmt.Errorf("parse config: %w", err)
-	}
-	if c.Project.DefaultFPS <= 0 {
-		c.Project.DefaultFPS = 30
-	}
-	return &c, nil
+ b, err := os.ReadFile(path)
+ if err != nil {
+  return nil, fmt.Errorf("read config: %w", err)
+ }
+ var c Config
+ if err := yaml.Unmarshal(b, &c); err != nil {
+  return nil, fmt.Errorf("parse config: %w", err)
+ }
+ if c.Project.DefaultFPS <= 0 {
+  c.Project.DefaultFPS = 30
+ }
+ return &c, nil
 }
 ```
 
@@ -245,7 +251,8 @@ git commit -m "feat: 配置加载(config.yaml)"
 
 ## Task 2: 帧↔秒换算（项目帧权威）
 
-**Files:**
+Files:
+
 - Create: `internal/timeline/frame.go`, `internal/timeline/frame_test.go`
 
 - [ ] **Step 1: 写失败测试**
@@ -257,18 +264,18 @@ package timeline
 import "testing"
 
 func TestSecondsToFrames(t *testing.T) {
-	if got := SecondsToFrames(2.0, 30); got != 60 {
-		t.Fatalf("want 60 got %d", got)
-	}
-	if got := SecondsToFrames(0.05, 30); got != 2 { // 0.05*30=1.5 → 四舍五入 2
-		t.Fatalf("want 2 got %d", got)
-	}
+ if got := SecondsToFrames(2.0, 30); got != 60 {
+  t.Fatalf("want 60 got %d", got)
+ }
+ if got := SecondsToFrames(0.05, 30); got != 2 { // 0.05*30=1.5 → 四舍五入 2
+  t.Fatalf("want 2 got %d", got)
+ }
 }
 
 func TestFramesToSeconds(t *testing.T) {
-	if got := FramesToSeconds(90, 30); got != 3.0 {
-		t.Fatalf("want 3.0 got %v", got)
-	}
+ if got := FramesToSeconds(90, 30); got != 3.0 {
+  t.Fatalf("want 3.0 got %v", got)
+ }
 }
 ```
 
@@ -287,12 +294,12 @@ import "math"
 
 // SecondsToFrames 按项目帧率把秒换算为帧（四舍五入）。
 func SecondsToFrames(sec float64, fps int) int {
-	return int(math.Round(sec * float64(fps)))
+ return int(math.Round(sec * float64(fps)))
 }
 
 // FramesToSeconds 把帧换算为秒。
 func FramesToSeconds(frame, fps int) float64 {
-	return float64(frame) / float64(fps)
+ return float64(frame) / float64(fps)
 }
 ```
 
@@ -312,7 +319,8 @@ git commit -m "feat: 帧/秒换算(项目帧权威)"
 
 ## Task 3: SQLite 存储 + 迁移 + CRUD
 
-**Files:**
+Files:
+
 - Create: `internal/store/store.go`, `internal/store/store_test.go`
 
 - [ ] **Step 1: 写失败测试**
@@ -324,53 +332,53 @@ package store
 import "testing"
 
 func newTestStore(t *testing.T) *Store {
-	t.Helper()
-	s, err := Open(":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	t.Cleanup(func() { s.Close() })
-	return s
+ t.Helper()
+ s, err := Open(":memory:")
+ if err != nil {
+  t.Fatalf("open: %v", err)
+ }
+ t.Cleanup(func() { s.Close() })
+ return s
 }
 
 func TestProjectCreateAndList(t *testing.T) {
-	s := newTestStore(t)
-	p, err := s.CreateProject("My Project")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	if p.ID == 0 || p.Name != "My Project" {
-		t.Fatalf("bad project: %+v", p)
-	}
-	list, err := s.ListProjects()
-	if err != nil || len(list) != 1 || list[0].Name != "My Project" {
-		t.Fatalf("list: %v %+v", err, list)
-	}
+ s := newTestStore(t)
+ p, err := s.CreateProject("My Project")
+ if err != nil {
+  t.Fatalf("create: %v", err)
+ }
+ if p.ID == 0 || p.Name != "My Project" {
+  t.Fatalf("bad project: %+v", p)
+ }
+ list, err := s.ListProjects()
+ if err != nil || len(list) != 1 || list[0].Name != "My Project" {
+  t.Fatalf("list: %v %+v", err, list)
+ }
 }
 
 func TestSourceAndClipFlow(t *testing.T) {
-	s := newTestStore(t)
-	p, _ := s.CreateProject("P")
-	src, err := s.CreateSource(p.ID, "/media/a.mp4")
-	if err != nil || src.Status != "pending" {
-		t.Fatalf("create source: %v %+v", err, src)
-	}
-	if err := s.UpdateSourceProxy(src.ID, "/data/proxy/1.mp4", 5.0, "ready"); err != nil {
-		t.Fatalf("update: %v", err)
-	}
-	got, _ := s.GetSource(src.ID)
-	if got.Status != "ready" || got.DurationSec != 5.0 || got.ProxyPath != "/data/proxy/1.mp4" {
-		t.Fatalf("source after update: %+v", got)
-	}
-	c0, _ := s.AppendClip(p.ID, src.ID, 0, 150)
-	c1, _ := s.AppendClip(p.ID, src.ID, 0, 150)
-	if c0.SortOrder != 0 || c1.SortOrder != 1 {
-		t.Fatalf("sort order: %d %d", c0.SortOrder, c1.SortOrder)
-	}
-	clips, _ := s.ListClips(p.ID)
-	if len(clips) != 2 || clips[0].ID != c0.ID {
-		t.Fatalf("clips: %+v", clips)
-	}
+ s := newTestStore(t)
+ p, _ := s.CreateProject("P")
+ src, err := s.CreateSource(p.ID, "/media/a.mp4")
+ if err != nil || src.Status != "pending" {
+  t.Fatalf("create source: %v %+v", err, src)
+ }
+ if err := s.UpdateSourceProxy(src.ID, "/data/proxy/1.mp4", 5.0, "ready"); err != nil {
+  t.Fatalf("update: %v", err)
+ }
+ got, _ := s.GetSource(src.ID)
+ if got.Status != "ready" || got.DurationSec != 5.0 || got.ProxyPath != "/data/proxy/1.mp4" {
+  t.Fatalf("source after update: %+v", got)
+ }
+ c0, _ := s.AppendClip(p.ID, src.ID, 0, 150)
+ c1, _ := s.AppendClip(p.ID, src.ID, 0, 150)
+ if c0.SortOrder != 0 || c1.SortOrder != 1 {
+  t.Fatalf("sort order: %d %d", c0.SortOrder, c1.SortOrder)
+ }
+ clips, _ := s.ListClips(p.ID)
+ if len(clips) != 2 || clips[0].ID != c0.ID {
+  t.Fatalf("clips: %+v", clips)
+ }
 }
 ```
 
@@ -386,33 +394,33 @@ Expected: FAIL（未定义）。
 package store
 
 import (
-	"database/sql"
-	"fmt"
+ "database/sql"
+ "fmt"
 
-	_ "modernc.org/sqlite"
+ _ "modernc.org/sqlite"
 )
 
 type Store struct{ db *sql.DB }
 
 type Project struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
+ ID   int64  `json:"id"`
+ Name string `json:"name"`
 }
 type Source struct {
-	ID          int64   `json:"id"`
-	ProjectID   int64   `json:"project_id"`
-	Path        string  `json:"path"`
-	ProxyPath   string  `json:"proxy_path"`
-	DurationSec float64 `json:"duration_sec"`
-	Status      string  `json:"status"` // pending|ready|failed
+ ID          int64   `json:"id"`
+ ProjectID   int64   `json:"project_id"`
+ Path        string  `json:"path"`
+ ProxyPath   string  `json:"proxy_path"`
+ DurationSec float64 `json:"duration_sec"`
+ Status      string  `json:"status"` // pending|ready|failed
 }
 type Clip struct {
-	ID        int64 `json:"id"`
-	ProjectID int64 `json:"project_id"`
-	SourceID  int64 `json:"source_id"`
-	InFrame   int   `json:"in_frame"`
-	OutFrame  int   `json:"out_frame"`
-	SortOrder int   `json:"sort_order"`
+ ID        int64 `json:"id"`
+ ProjectID int64 `json:"project_id"`
+ SourceID  int64 `json:"source_id"`
+ InFrame   int   `json:"in_frame"`
+ OutFrame  int   `json:"out_frame"`
+ SortOrder int   `json:"sort_order"`
 }
 
 const schema = `
@@ -428,113 +436,113 @@ CREATE TABLE IF NOT EXISTS clips (
   sort_order INTEGER NOT NULL);`
 
 func Open(path string) (*Store, error) {
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := db.Exec(schema); err != nil {
-		return nil, fmt.Errorf("migrate: %w", err)
-	}
-	return &Store{db: db}, nil
+ db, err := sql.Open("sqlite", path)
+ if err != nil {
+  return nil, err
+ }
+ if _, err := db.Exec(schema); err != nil {
+  return nil, fmt.Errorf("migrate: %w", err)
+ }
+ return &Store{db: db}, nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) CreateProject(name string) (*Project, error) {
-	r, err := s.db.Exec("INSERT INTO projects(name) VALUES(?)", name)
-	if err != nil {
-		return nil, err
-	}
-	id, _ := r.LastInsertId()
-	return &Project{ID: id, Name: name}, nil
+ r, err := s.db.Exec("INSERT INTO projects(name) VALUES(?)", name)
+ if err != nil {
+  return nil, err
+ }
+ id, _ := r.LastInsertId()
+ return &Project{ID: id, Name: name}, nil
 }
 
 func (s *Store) ListProjects() ([]Project, error) {
-	rows, err := s.db.Query("SELECT id,name FROM projects ORDER BY id DESC")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Project
-	for rows.Next() {
-		var p Project
-		if err := rows.Scan(&p.ID, &p.Name); err != nil {
-			return nil, err
-		}
-		out = append(out, p)
-	}
-	return out, rows.Err()
+ rows, err := s.db.Query("SELECT id,name FROM projects ORDER BY id DESC")
+ if err != nil {
+  return nil, err
+ }
+ defer rows.Close()
+ var out []Project
+ for rows.Next() {
+  var p Project
+  if err := rows.Scan(&p.ID, &p.Name); err != nil {
+   return nil, err
+  }
+  out = append(out, p)
+ }
+ return out, rows.Err()
 }
 
 func (s *Store) CreateSource(projectID int64, path string) (*Source, error) {
-	r, err := s.db.Exec("INSERT INTO sources(project_id,path,status) VALUES(?,?,'pending')", projectID, path)
-	if err != nil {
-		return nil, err
-	}
-	id, _ := r.LastInsertId()
-	return &Source{ID: id, ProjectID: projectID, Path: path, Status: "pending"}, nil
+ r, err := s.db.Exec("INSERT INTO sources(project_id,path,status) VALUES(?,?,'pending')", projectID, path)
+ if err != nil {
+  return nil, err
+ }
+ id, _ := r.LastInsertId()
+ return &Source{ID: id, ProjectID: projectID, Path: path, Status: "pending"}, nil
 }
 
 func (s *Store) UpdateSourceProxy(id int64, proxyPath string, durationSec float64, status string) error {
-	_, err := s.db.Exec("UPDATE sources SET proxy_path=?,duration_sec=?,status=? WHERE id=?",
-		proxyPath, durationSec, status, id)
-	return err
+ _, err := s.db.Exec("UPDATE sources SET proxy_path=?,duration_sec=?,status=? WHERE id=?",
+  proxyPath, durationSec, status, id)
+ return err
 }
 
 func (s *Store) GetSource(id int64) (*Source, error) {
-	var src Source
-	err := s.db.QueryRow("SELECT id,project_id,path,proxy_path,duration_sec,status FROM sources WHERE id=?", id).
-		Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status)
-	if err != nil {
-		return nil, err
-	}
-	return &src, nil
+ var src Source
+ err := s.db.QueryRow("SELECT id,project_id,path,proxy_path,duration_sec,status FROM sources WHERE id=?", id).
+  Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status)
+ if err != nil {
+  return nil, err
+ }
+ return &src, nil
 }
 
 func (s *Store) ListSources(projectID int64) ([]Source, error) {
-	rows, err := s.db.Query("SELECT id,project_id,path,proxy_path,duration_sec,status FROM sources WHERE project_id=? ORDER BY id", projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Source
-	for rows.Next() {
-		var src Source
-		if err := rows.Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status); err != nil {
-			return nil, err
-		}
-		out = append(out, src)
-	}
-	return out, rows.Err()
+ rows, err := s.db.Query("SELECT id,project_id,path,proxy_path,duration_sec,status FROM sources WHERE project_id=? ORDER BY id", projectID)
+ if err != nil {
+  return nil, err
+ }
+ defer rows.Close()
+ var out []Source
+ for rows.Next() {
+  var src Source
+  if err := rows.Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status); err != nil {
+   return nil, err
+  }
+  out = append(out, src)
+ }
+ return out, rows.Err()
 }
 
 func (s *Store) AppendClip(projectID, sourceID int64, inFrame, outFrame int) (*Clip, error) {
-	var next int
-	s.db.QueryRow("SELECT COALESCE(MAX(sort_order)+1,0) FROM clips WHERE project_id=?", projectID).Scan(&next)
-	r, err := s.db.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order) VALUES(?,?,?,?,?)",
-		projectID, sourceID, inFrame, outFrame, next)
-	if err != nil {
-		return nil, err
-	}
-	id, _ := r.LastInsertId()
-	return &Clip{ID: id, ProjectID: projectID, SourceID: sourceID, InFrame: inFrame, OutFrame: outFrame, SortOrder: next}, nil
+ var next int
+ s.db.QueryRow("SELECT COALESCE(MAX(sort_order)+1,0) FROM clips WHERE project_id=?", projectID).Scan(&next)
+ r, err := s.db.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order) VALUES(?,?,?,?,?)",
+  projectID, sourceID, inFrame, outFrame, next)
+ if err != nil {
+  return nil, err
+ }
+ id, _ := r.LastInsertId()
+ return &Clip{ID: id, ProjectID: projectID, SourceID: sourceID, InFrame: inFrame, OutFrame: outFrame, SortOrder: next}, nil
 }
 
 func (s *Store) ListClips(projectID int64) ([]Clip, error) {
-	rows, err := s.db.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Clip
-	for rows.Next() {
-		var c Clip
-		if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder); err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+ rows, err := s.db.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
+ if err != nil {
+  return nil, err
+ }
+ defer rows.Close()
+ var out []Clip
+ for rows.Next() {
+  var c Clip
+  if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder); err != nil {
+   return nil, err
+  }
+  out = append(out, c)
+ }
+ return out, rows.Err()
 }
 ```
 
@@ -554,7 +562,8 @@ git commit -m "feat: SQLite 存储与项目/源/片段 CRUD"
 
 ## Task 4: 认证（bcrypt + 内存会话）
 
-**Files:**
+Files:
+
 - Create: `internal/auth/auth.go`, `internal/auth/auth_test.go`
 
 - [ ] **Step 1: 写失败测试**
@@ -564,31 +573,31 @@ git commit -m "feat: SQLite 存储与项目/源/片段 CRUD"
 package auth
 
 import (
-	"testing"
+ "testing"
 
-	"golang.org/x/crypto/bcrypt"
+ "golang.org/x/crypto/bcrypt"
 )
 
 func TestCheckAndSession(t *testing.T) {
-	hash, _ := bcrypt.GenerateFromPassword([]byte("secret"), bcrypt.DefaultCost)
-	a := New("admin", string(hash))
-	if !a.Check("admin", "secret") {
-		t.Fatal("valid creds should pass")
-	}
-	if a.Check("admin", "wrong") {
-		t.Fatal("wrong password should fail")
-	}
-	if a.Check("bob", "secret") {
-		t.Fatal("wrong user should fail")
-	}
-	tok := a.NewSession()
-	if tok == "" || !a.ValidSession(tok) {
-		t.Fatal("session should be valid")
-	}
-	a.DropSession(tok)
-	if a.ValidSession(tok) {
-		t.Fatal("dropped session should be invalid")
-	}
+ hash, _ := bcrypt.GenerateFromPassword([]byte("secret"), bcrypt.DefaultCost)
+ a := New("admin", string(hash))
+ if !a.Check("admin", "secret") {
+  t.Fatal("valid creds should pass")
+ }
+ if a.Check("admin", "wrong") {
+  t.Fatal("wrong password should fail")
+ }
+ if a.Check("bob", "secret") {
+  t.Fatal("wrong user should fail")
+ }
+ tok := a.NewSession()
+ if tok == "" || !a.ValidSession(tok) {
+  t.Fatal("session should be valid")
+ }
+ a.DropSession(tok)
+ if a.ValidSession(tok) {
+  t.Fatal("dropped session should be invalid")
+ }
 }
 ```
 
@@ -604,52 +613,52 @@ Expected: FAIL（未定义）。
 package auth
 
 import (
-	"crypto/rand"
-	"encoding/hex"
-	"sync"
+ "crypto/rand"
+ "encoding/hex"
+ "sync"
 
-	"golang.org/x/crypto/bcrypt"
+ "golang.org/x/crypto/bcrypt"
 )
 
 type Auth struct {
-	user string
-	hash string
-	mu   sync.Mutex
-	sess map[string]struct{}
+ user string
+ hash string
+ mu   sync.Mutex
+ sess map[string]struct{}
 }
 
 func New(user, passwordHash string) *Auth {
-	return &Auth{user: user, hash: passwordHash, sess: map[string]struct{}{}}
+ return &Auth{user: user, hash: passwordHash, sess: map[string]struct{}{}}
 }
 
 func (a *Auth) Check(user, password string) bool {
-	if user != a.user {
-		return false
-	}
-	return bcrypt.CompareHashAndPassword([]byte(a.hash), []byte(password)) == nil
+ if user != a.user {
+  return false
+ }
+ return bcrypt.CompareHashAndPassword([]byte(a.hash), []byte(password)) == nil
 }
 
 func (a *Auth) NewSession() string {
-	b := make([]byte, 24)
-	rand.Read(b)
-	tok := hex.EncodeToString(b)
-	a.mu.Lock()
-	a.sess[tok] = struct{}{}
-	a.mu.Unlock()
-	return tok
+ b := make([]byte, 24)
+ rand.Read(b)
+ tok := hex.EncodeToString(b)
+ a.mu.Lock()
+ a.sess[tok] = struct{}{}
+ a.mu.Unlock()
+ return tok
 }
 
 func (a *Auth) ValidSession(tok string) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	_, ok := a.sess[tok]
-	return ok
+ a.mu.Lock()
+ defer a.mu.Unlock()
+ _, ok := a.sess[tok]
+ return ok
 }
 
 func (a *Auth) DropSession(tok string) {
-	a.mu.Lock()
-	delete(a.sess, tok)
-	a.mu.Unlock()
+ a.mu.Lock()
+ delete(a.sess, tok)
+ a.mu.Unlock()
 }
 ```
 
@@ -669,7 +678,8 @@ git commit -m "feat: 密码登录(bcrypt)+内存会话"
 
 ## Task 5: FFmpeg 代理/导出参数构造 + 探测 + 运行
 
-**Files:**
+Files:
+
 - Create: `internal/media/ffmpeg.go`, `internal/media/ffmpeg_test.go`, `internal/media/ffmpeg_integration_test.go`
 
 参数构造是**纯函数**，单测可断言；真实执行有单独 integration 测试（`-short` 跳过）。
@@ -681,39 +691,39 @@ git commit -m "feat: 密码登录(bcrypt)+内存会话"
 package media
 
 import (
-	"strings"
-	"testing"
+ "strings"
+ "testing"
 )
 
 func TestProxyArgs(t *testing.T) {
-	args := ProxyArgs("/in/a.mp4", "/out/p.mp4")
-	joined := strings.Join(args, " ")
-	for _, want := range []string{"-i /in/a.mp4", "h264_qsv", "scale=-2:720", "/out/p.mp4"} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("proxy args missing %q: %s", want, joined)
-		}
-	}
+ args := ProxyArgs("/in/a.mp4", "/out/p.mp4")
+ joined := strings.Join(args, " ")
+ for _, want := range []string{"-i /in/a.mp4", "h264_qsv", "scale=-2:720", "/out/p.mp4"} {
+  if !strings.Contains(joined, want) {
+   t.Fatalf("proxy args missing %q: %s", want, joined)
+  }
+ }
 }
 
 func TestExportArgsConcatVideoOnly(t *testing.T) {
-	clips := []ExportClip{
-		{ProxyPath: "/p/0.mp4", InSec: 0, OutSec: 2},
-		{ProxyPath: "/p/1.mp4", InSec: 1, OutSec: 3},
-	}
-	args := ExportArgs(clips, "/out/final.mp4")
-	joined := strings.Join(args, " ")
-	if strings.Count(joined, "-i ") != 2 {
-		t.Fatalf("want 2 inputs: %s", joined)
-	}
-	if !strings.Contains(joined, "trim=start=0:end=2") || !strings.Contains(joined, "trim=start=1:end=3") {
-		t.Fatalf("trim missing: %s", joined)
-	}
-	if !strings.Contains(joined, "concat=n=2:v=1:a=0") {
-		t.Fatalf("concat missing: %s", joined)
-	}
-	if !strings.Contains(joined, "h264_qsv") || !strings.Contains(joined, "/out/final.mp4") {
-		t.Fatalf("encoder/out missing: %s", joined)
-	}
+ clips := []ExportClip{
+  {ProxyPath: "/p/0.mp4", InSec: 0, OutSec: 2},
+  {ProxyPath: "/p/1.mp4", InSec: 1, OutSec: 3},
+ }
+ args := ExportArgs(clips, "/out/final.mp4")
+ joined := strings.Join(args, " ")
+ if strings.Count(joined, "-i ") != 2 {
+  t.Fatalf("want 2 inputs: %s", joined)
+ }
+ if !strings.Contains(joined, "trim=start=0:end=2") || !strings.Contains(joined, "trim=start=1:end=3") {
+  t.Fatalf("trim missing: %s", joined)
+ }
+ if !strings.Contains(joined, "concat=n=2:v=1:a=0") {
+  t.Fatalf("concat missing: %s", joined)
+ }
+ if !strings.Contains(joined, "h264_qsv") || !strings.Contains(joined, "/out/final.mp4") {
+  t.Fatalf("encoder/out missing: %s", joined)
+ }
 }
 ```
 
@@ -729,84 +739,84 @@ Expected: FAIL（未定义）。
 package media
 
 import (
-	"context"
-	"encoding/json"
-	"fmt"
-	"os/exec"
-	"strconv"
-	"strings"
+ "context"
+ "encoding/json"
+ "fmt"
+ "os/exec"
+ "strconv"
+ "strings"
 )
 
 // ProxyArgs 构造 720p h264_qsv 代理转码参数（含音频，便于预览）。
 func ProxyArgs(in, out string) []string {
-	return []string{
-		"-y", "-hide_banner", "-i", in,
-		"-vf", "scale=-2:720",
-		"-c:v", "h264_qsv", "-b:v", "1500k",
-		"-c:a", "aac", "-b:a", "128k",
-		out,
-	}
+ return []string{
+  "-y", "-hide_banner", "-i", in,
+  "-vf", "scale=-2:720",
+  "-c:v", "h264_qsv", "-b:v", "1500k",
+  "-c:a", "aac", "-b:a", "128k",
+  out,
+ }
 }
 
 type ExportClip struct {
-	ProxyPath string
-	InSec     float64
-	OutSec    float64
+ ProxyPath string
+ InSec     float64
+ OutSec    float64
 }
 
 // ExportArgs 构造「从代理拼接、仅视频」的导出参数。
 func ExportArgs(clips []ExportClip, out string) []string {
-	args := []string{"-y", "-hide_banner"}
-	for _, c := range clips {
-		args = append(args, "-i", c.ProxyPath)
-	}
-	var filter strings.Builder
-	var labels []string
-	for i, c := range clips {
-		fmt.Fprintf(&filter, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS[v%d];",
-			i, trimNum(c.InSec), trimNum(c.OutSec), i)
-		labels = append(labels, fmt.Sprintf("[v%d]", i))
-	}
-	fmt.Fprintf(&filter, "%sconcat=n=%d:v=1:a=0[v]", strings.Join(labels, ""), len(clips))
-	args = append(args,
-		"-filter_complex", filter.String(),
-		"-map", "[v]",
-		"-c:v", "h264_qsv", "-b:v", "8000k",
-		out,
-	)
-	return args
+ args := []string{"-y", "-hide_banner"}
+ for _, c := range clips {
+  args = append(args, "-i", c.ProxyPath)
+ }
+ var filter strings.Builder
+ var labels []string
+ for i, c := range clips {
+  fmt.Fprintf(&filter, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS[v%d];",
+   i, trimNum(c.InSec), trimNum(c.OutSec), i)
+  labels = append(labels, fmt.Sprintf("[v%d]", i))
+ }
+ fmt.Fprintf(&filter, "%sconcat=n=%d:v=1:a=0[v]", strings.Join(labels, ""), len(clips))
+ args = append(args,
+  "-filter_complex", filter.String(),
+  "-map", "[v]",
+  "-c:v", "h264_qsv", "-b:v", "8000k",
+  out,
+ )
+ return args
 }
 
 func trimNum(f float64) string {
-	return strconv.FormatFloat(f, 'g', -1, 64)
+ return strconv.FormatFloat(f, 'g', -1, 64)
 }
 
 // Run 执行 ffmpeg，返回合并的 stderr 便于排错。
 func Run(ctx context.Context, bin string, args []string) error {
-	out, err := exec.CommandContext(ctx, bin, args...).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("ffmpeg failed: %v\n%s", err, string(out))
-	}
-	return nil
+ out, err := exec.CommandContext(ctx, bin, args...).CombinedOutput()
+ if err != nil {
+  return fmt.Errorf("ffmpeg failed: %v\n%s", err, string(out))
+ }
+ return nil
 }
 
 // ProbeDurationSec 用 ffprobe 取视频流时长（秒）。
 func ProbeDurationSec(ctx context.Context, ffprobe, in string) (float64, error) {
-	args := []string{"-v", "error", "-select_streams", "v:0",
-		"-show_entries", "stream=duration", "-of", "json", in}
-	out, err := exec.CommandContext(ctx, ffprobe, args...).Output()
-	if err != nil {
-		return 0, fmt.Errorf("ffprobe: %w", err)
-	}
-	var parsed struct {
-		Streams []struct {
-			Duration string `json:"duration"`
-		} `json:"streams"`
-	}
-	if err := json.Unmarshal(out, &parsed); err != nil || len(parsed.Streams) == 0 {
-		return 0, fmt.Errorf("ffprobe parse: %v", err)
-	}
-	return strconv.ParseFloat(parsed.Streams[0].Duration, 64)
+ args := []string{"-v", "error", "-select_streams", "v:0",
+  "-show_entries", "stream=duration", "-of", "json", in}
+ out, err := exec.CommandContext(ctx, ffprobe, args...).Output()
+ if err != nil {
+  return 0, fmt.Errorf("ffprobe: %w", err)
+ }
+ var parsed struct {
+  Streams []struct {
+   Duration string `json:"duration"`
+  } `json:"streams"`
+ }
+ if err := json.Unmarshal(out, &parsed); err != nil || len(parsed.Streams) == 0 {
+  return 0, fmt.Errorf("ffprobe parse: %v", err)
+ }
+ return strconv.ParseFloat(parsed.Streams[0].Duration, 64)
 }
 ```
 
@@ -822,40 +832,40 @@ Expected: PASS。
 package media
 
 import (
-	"context"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"testing"
+ "context"
+ "os"
+ "os/exec"
+ "path/filepath"
+ "testing"
 )
 
 func TestExportRealFFmpeg(t *testing.T) {
-	if testing.Short() {
-		t.Skip("short mode: 跳过真实 ffmpeg")
-	}
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		t.Skip("无 ffmpeg")
-	}
-	dir := t.TempDir()
-	in := filepath.Join(dir, "src.mp4")
-	if err := Run(context.Background(), "ffmpeg",
-		[]string{"-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30:duration=3", "-pix_fmt", "yuv420p", in}); err != nil {
-		t.Fatalf("make src: %v", err)
-	}
-	out := filepath.Join(dir, "out.mp4")
-	// 用 libx264 验证拼接逻辑（QSV 在 Docker/真机验证）
-	args := ExportArgs([]ExportClip{{ProxyPath: in, InSec: 0, OutSec: 1}}, out)
-	for i, a := range args {
-		if a == "h264_qsv" {
-			args[i] = "libx264"
-		}
-	}
-	if err := Run(context.Background(), "ffmpeg", args); err != nil {
-		t.Fatalf("export: %v", err)
-	}
-	if fi, err := os.Stat(out); err != nil || fi.Size() == 0 {
-		t.Fatalf("output not produced: %v", err)
-	}
+ if testing.Short() {
+  t.Skip("short mode: 跳过真实 ffmpeg")
+ }
+ if _, err := exec.LookPath("ffmpeg"); err != nil {
+  t.Skip("无 ffmpeg")
+ }
+ dir := t.TempDir()
+ in := filepath.Join(dir, "src.mp4")
+ if err := Run(context.Background(), "ffmpeg",
+  []string{"-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30:duration=3", "-pix_fmt", "yuv420p", in}); err != nil {
+  t.Fatalf("make src: %v", err)
+ }
+ out := filepath.Join(dir, "out.mp4")
+ // 用 libx264 验证拼接逻辑（QSV 在 Docker/真机验证）
+ args := ExportArgs([]ExportClip{{ProxyPath: in, InSec: 0, OutSec: 1}}, out)
+ for i, a := range args {
+  if a == "h264_qsv" {
+   args[i] = "libx264"
+  }
+ }
+ if err := Run(context.Background(), "ffmpeg", args); err != nil {
+  t.Fatalf("export: %v", err)
+ }
+ if fi, err := os.Stat(out); err != nil || fi.Size() == 0 {
+  t.Fatalf("output not produced: %v", err)
+ }
 }
 ```
 
@@ -873,7 +883,8 @@ git commit -m "feat: ffmpeg 代理/导出参数构造+ffprobe+真实执行测试
 
 ## Task 6: HTTP API 装配（认证/项目/源导入/片段/导出）+ main
 
-**Files:**
+Files:
+
 - Create: `internal/api/api.go`, `internal/api/helpers.go`, `internal/api/api_test.go`
 - Modify: `cmd/server/main.go`
 
@@ -884,56 +895,56 @@ git commit -m "feat: ffmpeg 代理/导出参数构造+ffprobe+真实执行测试
 package api
 
 import (
-	"net/http"
-	"net/http/cookiejar"
-	"net/http/httptest"
-	"net/url"
-	"strings"
-	"testing"
+ "net/http"
+ "net/http/cookiejar"
+ "net/http/httptest"
+ "net/url"
+ "strings"
+ "testing"
 
-	"golang.org/x/crypto/bcrypt"
-	"videoeditor/internal/auth"
-	"videoeditor/internal/store"
+ "golang.org/x/crypto/bcrypt"
+ "videoeditor/internal/auth"
+ "videoeditor/internal/store"
 )
 
 func testServer(t *testing.T) *httptest.Server {
-	t.Helper()
-	st, _ := store.Open(":memory:")
-	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
-	a := auth.New("admin", string(hash))
-	srv := httptest.NewServer(New(Deps{Store: st, Auth: a, FPS: 30}))
-	t.Cleanup(srv.Close)
-	return srv
+ t.Helper()
+ st, _ := store.Open(":memory:")
+ hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+ a := auth.New("admin", string(hash))
+ srv := httptest.NewServer(New(Deps{Store: st, Auth: a, FPS: 30}))
+ t.Cleanup(srv.Close)
+ return srv
 }
 
 func TestLoginThenCreateProject(t *testing.T) {
-	srv := testServer(t)
-	jar, _ := cookiejar.New(nil)
-	client := &http.Client{Jar: jar}
+ srv := testServer(t)
+ jar, _ := cookiejar.New(nil)
+ client := &http.Client{Jar: jar}
 
-	resp, _ := client.Post(srv.URL+"/api/projects", "application/json", strings.NewReader(`{"name":"x"}`))
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("want 401 got %d", resp.StatusCode)
-	}
+ resp, _ := client.Post(srv.URL+"/api/projects", "application/json", strings.NewReader(`{"name":"x"}`))
+ if resp.StatusCode != http.StatusUnauthorized {
+  t.Fatalf("want 401 got %d", resp.StatusCode)
+ }
 
-	resp, _ = client.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("login want 200 got %d", resp.StatusCode)
-	}
-	u, _ := url.Parse(srv.URL)
-	if len(jar.Cookies(u)) == 0 {
-		t.Fatal("expected session cookie in jar")
-	}
+ resp, _ = client.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+ if resp.StatusCode != http.StatusOK {
+  t.Fatalf("login want 200 got %d", resp.StatusCode)
+ }
+ u, _ := url.Parse(srv.URL)
+ if len(jar.Cookies(u)) == 0 {
+  t.Fatal("expected session cookie in jar")
+ }
 
-	resp, _ = client.Post(srv.URL+"/api/projects", "application/json", strings.NewReader(`{"name":"My P"}`))
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("create want 201 got %d", resp.StatusCode)
-	}
+ resp, _ = client.Post(srv.URL+"/api/projects", "application/json", strings.NewReader(`{"name":"My P"}`))
+ if resp.StatusCode != http.StatusCreated {
+  t.Fatalf("create want 201 got %d", resp.StatusCode)
+ }
 
-	resp, _ = client.Get(srv.URL + "/api/projects")
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("list want 200 got %d", resp.StatusCode)
-	}
+ resp, _ = client.Get(srv.URL + "/api/projects")
+ if resp.StatusCode != http.StatusOK {
+  t.Fatalf("list want 200 got %d", resp.StatusCode)
+ }
 }
 ```
 
@@ -949,14 +960,14 @@ Expected: FAIL（`New`/`Deps` 未定义）。
 package api
 
 import (
-	"os"
-	"strings"
+ "os"
+ "strings"
 )
 
 func ensureDir(d string) error { return os.MkdirAll(d, 0o755) }
 
 func startsWithDotDot(rel string) bool {
-	return rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator))
+ return rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator))
 }
 ```
 
@@ -967,264 +978,264 @@ func startsWithDotDot(rel string) bool {
 package api
 
 import (
-	"context"
-	"net/http"
-	"path/filepath"
-	"strconv"
-	"sync"
-	"time"
+ "context"
+ "net/http"
+ "path/filepath"
+ "strconv"
+ "sync"
+ "time"
 
-	"github.com/gin-gonic/gin"
-	"videoeditor/internal/auth"
-	"videoeditor/internal/media"
-	"videoeditor/internal/store"
-	"videoeditor/internal/timeline"
+ "github.com/gin-gonic/gin"
+ "videoeditor/internal/auth"
+ "videoeditor/internal/media"
+ "videoeditor/internal/store"
+ "videoeditor/internal/timeline"
 )
 
 type Deps struct {
-	Store      *store.Store
-	Auth       *auth.Auth
-	FFmpegBin  string
-	FFprobe    string
-	DataDir    string
-	MediaRoots []string
-	FPS        int
+ Store      *store.Store
+ Auth       *auth.Auth
+ FFmpegBin  string
+ FFprobe    string
+ DataDir    string
+ MediaRoots []string
+ FPS        int
 }
 
 type expState struct {
-	Status string `json:"status"` // running|done|failed
-	File   string `json:"file,omitempty"`
+ Status string `json:"status"` // running|done|failed
+ File   string `json:"file,omitempty"`
 }
 
 type server struct {
-	d       Deps
-	mu      sync.Mutex
-	exports map[int64]*expState
+ d       Deps
+ mu      sync.Mutex
+ exports map[int64]*expState
 }
 
 const cookieName = "vsession"
 
 // New 返回装配好的 http.Handler。
 func New(d Deps) http.Handler {
-	if d.FPS <= 0 {
-		d.FPS = 30
-	}
-	s := &server{d: d, exports: map[int64]*expState{}}
-	gin.SetMode(gin.ReleaseMode)
-	r := gin.New()
-	r.Use(gin.Recovery())
-	r.POST("/api/login", s.login)
-	r.POST("/api/logout", s.logout)
-	authed := r.Group("/api", s.requireAuth)
-	authed.POST("/projects", s.createProject)
-	authed.GET("/projects", s.listProjects)
-	authed.POST("/projects/:id/sources/import", s.importSource)
-	authed.GET("/projects/:id/sources", s.listSources)
-	authed.POST("/projects/:id/clips", s.appendClip)
-	authed.GET("/projects/:id/clips", s.listClips)
-	authed.POST("/projects/:id/export", s.export)
-	authed.GET("/projects/:id/export", s.exportStatus)
-	r.GET("/files/*path", s.serveFile)
-	return r
+ if d.FPS <= 0 {
+  d.FPS = 30
+ }
+ s := &server{d: d, exports: map[int64]*expState{}}
+ gin.SetMode(gin.ReleaseMode)
+ r := gin.New()
+ r.Use(gin.Recovery())
+ r.POST("/api/login", s.login)
+ r.POST("/api/logout", s.logout)
+ authed := r.Group("/api", s.requireAuth)
+ authed.POST("/projects", s.createProject)
+ authed.GET("/projects", s.listProjects)
+ authed.POST("/projects/:id/sources/import", s.importSource)
+ authed.GET("/projects/:id/sources", s.listSources)
+ authed.POST("/projects/:id/clips", s.appendClip)
+ authed.GET("/projects/:id/clips", s.listClips)
+ authed.POST("/projects/:id/export", s.export)
+ authed.GET("/projects/:id/export", s.exportStatus)
+ r.GET("/files/*path", s.serveFile)
+ return r
 }
 
 func (s *server) requireAuth(c *gin.Context) {
-	tok, err := c.Cookie(cookieName)
-	if err != nil || !s.d.Auth.ValidSession(tok) {
-		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-		return
-	}
-	c.Next()
+ tok, err := c.Cookie(cookieName)
+ if err != nil || !s.d.Auth.ValidSession(tok) {
+  c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+  return
+ }
+ c.Next()
 }
 
 func (s *server) login(c *gin.Context) {
-	var body struct{ Username, Password string }
-	if err := c.BindJSON(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
-		return
-	}
-	if !s.d.Auth.Check(body.Username, body.Password) {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credentials"})
-		return
-	}
-	tok := s.d.Auth.NewSession()
-	c.SetCookie(cookieName, tok, 7*24*3600, "/", "", false, true) // HttpOnly
-	c.JSON(http.StatusOK, gin.H{"username": body.Username})
+ var body struct{ Username, Password string }
+ if err := c.BindJSON(&body); err != nil {
+  c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+  return
+ }
+ if !s.d.Auth.Check(body.Username, body.Password) {
+  c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credentials"})
+  return
+ }
+ tok := s.d.Auth.NewSession()
+ c.SetCookie(cookieName, tok, 7*24*3600, "/", "", false, true) // HttpOnly
+ c.JSON(http.StatusOK, gin.H{"username": body.Username})
 }
 
 func (s *server) logout(c *gin.Context) {
-	if tok, err := c.Cookie(cookieName); err == nil {
-		s.d.Auth.DropSession(tok)
-	}
-	c.SetCookie(cookieName, "", -1, "/", "", false, true)
-	c.Status(http.StatusOK)
+ if tok, err := c.Cookie(cookieName); err == nil {
+  s.d.Auth.DropSession(tok)
+ }
+ c.SetCookie(cookieName, "", -1, "/", "", false, true)
+ c.Status(http.StatusOK)
 }
 
 func (s *server) createProject(c *gin.Context) {
-	var body struct{ Name string }
-	c.BindJSON(&body)
-	if body.Name == "" {
-		body.Name = "Untitled"
-	}
-	p, err := s.d.Store.CreateProject(body.Name)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(http.StatusCreated, p)
+ var body struct{ Name string }
+ c.BindJSON(&body)
+ if body.Name == "" {
+  body.Name = "Untitled"
+ }
+ p, err := s.d.Store.CreateProject(body.Name)
+ if err != nil {
+  c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+  return
+ }
+ c.JSON(http.StatusCreated, p)
 }
 
 func (s *server) listProjects(c *gin.Context) {
-	list, err := s.d.Store.ListProjects()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"projects": list})
+ list, err := s.d.Store.ListProjects()
+ if err != nil {
+  c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+  return
+ }
+ c.JSON(http.StatusOK, gin.H{"projects": list})
 }
 
 func (s *server) importSource(c *gin.Context) {
-	pid := pathID(c)
-	var body struct{ Path string }
-	c.BindJSON(&body)
-	if !s.pathAllowed(body.Path) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "path not under media_roots"})
-		return
-	}
-	src, err := s.d.Store.CreateSource(pid, body.Path)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	go s.generateProxy(src)
-	c.JSON(http.StatusAccepted, src)
+ pid := pathID(c)
+ var body struct{ Path string }
+ c.BindJSON(&body)
+ if !s.pathAllowed(body.Path) {
+  c.JSON(http.StatusBadRequest, gin.H{"error": "path not under media_roots"})
+  return
+ }
+ src, err := s.d.Store.CreateSource(pid, body.Path)
+ if err != nil {
+  c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+  return
+ }
+ go s.generateProxy(src)
+ c.JSON(http.StatusAccepted, src)
 }
 
 func (s *server) generateProxy(src *store.Source) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	defer cancel()
-	proxy := filepath.Join(s.d.DataDir, "proxy", strconv.FormatInt(src.ID, 10)+".mp4")
-	ensureDir(filepath.Dir(proxy))
-	if err := media.Run(ctx, s.d.FFmpegBin, media.ProxyArgs(src.Path, proxy)); err != nil {
-		s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
-		return
-	}
-	dur, _ := media.ProbeDurationSec(ctx, s.d.FFprobe, proxy)
-	s.d.Store.UpdateSourceProxy(src.ID, proxy, dur, "ready")
+ ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+ defer cancel()
+ proxy := filepath.Join(s.d.DataDir, "proxy", strconv.FormatInt(src.ID, 10)+".mp4")
+ ensureDir(filepath.Dir(proxy))
+ if err := media.Run(ctx, s.d.FFmpegBin, media.ProxyArgs(src.Path, proxy)); err != nil {
+  s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
+  return
+ }
+ dur, _ := media.ProbeDurationSec(ctx, s.d.FFprobe, proxy)
+ s.d.Store.UpdateSourceProxy(src.ID, proxy, dur, "ready")
 }
 
 func (s *server) listSources(c *gin.Context) {
-	list, err := s.d.Store.ListSources(pathID(c))
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"sources": list})
+ list, err := s.d.Store.ListSources(pathID(c))
+ if err != nil {
+  c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+  return
+ }
+ c.JSON(http.StatusOK, gin.H{"sources": list})
 }
 
 func (s *server) appendClip(c *gin.Context) {
-	pid := pathID(c)
-	var body struct {
-		SourceID int64 `json:"source_id"`
-	}
-	c.BindJSON(&body)
-	src, err := s.d.Store.GetSource(body.SourceID)
-	if err != nil || src.Status != "ready" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "source not ready"})
-		return
-	}
-	outFrame := timeline.SecondsToFrames(src.DurationSec, s.d.FPS)
-	clip, err := s.d.Store.AppendClip(pid, body.SourceID, 0, outFrame)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(http.StatusCreated, clip)
+ pid := pathID(c)
+ var body struct {
+  SourceID int64 `json:"source_id"`
+ }
+ c.BindJSON(&body)
+ src, err := s.d.Store.GetSource(body.SourceID)
+ if err != nil || src.Status != "ready" {
+  c.JSON(http.StatusBadRequest, gin.H{"error": "source not ready"})
+  return
+ }
+ outFrame := timeline.SecondsToFrames(src.DurationSec, s.d.FPS)
+ clip, err := s.d.Store.AppendClip(pid, body.SourceID, 0, outFrame)
+ if err != nil {
+  c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+  return
+ }
+ c.JSON(http.StatusCreated, clip)
 }
 
 func (s *server) listClips(c *gin.Context) {
-	list, err := s.d.Store.ListClips(pathID(c))
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"clips": list})
+ list, err := s.d.Store.ListClips(pathID(c))
+ if err != nil {
+  c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+  return
+ }
+ c.JSON(http.StatusOK, gin.H{"clips": list})
 }
 
 func (s *server) export(c *gin.Context) {
-	pid := pathID(c)
-	clips, _ := s.d.Store.ListClips(pid)
-	if len(clips) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "no clips"})
-		return
-	}
-	var ec []media.ExportClip
-	for _, cl := range clips {
-		src, err := s.d.Store.GetSource(cl.SourceID)
-		if err != nil || src.ProxyPath == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "source proxy missing"})
-			return
-		}
-		ec = append(ec, media.ExportClip{
-			ProxyPath: src.ProxyPath,
-			InSec:     timeline.FramesToSeconds(cl.InFrame, s.d.FPS),
-			OutSec:    timeline.FramesToSeconds(cl.OutFrame, s.d.FPS),
-		})
-	}
-	out := filepath.Join(s.d.DataDir, "export", strconv.FormatInt(pid, 10)+".mp4")
-	ensureDir(filepath.Dir(out))
-	s.setExport(pid, &expState{Status: "running"})
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
-		defer cancel()
-		if err := media.Run(ctx, s.d.FFmpegBin, media.ExportArgs(ec, out)); err != nil {
-			s.setExport(pid, &expState{Status: "failed"})
-			return
-		}
-		s.setExport(pid, &expState{Status: "done", File: "/files/export/" + strconv.FormatInt(pid, 10) + ".mp4"})
-	}()
-	c.JSON(http.StatusAccepted, gin.H{"status": "running"})
+ pid := pathID(c)
+ clips, _ := s.d.Store.ListClips(pid)
+ if len(clips) == 0 {
+  c.JSON(http.StatusBadRequest, gin.H{"error": "no clips"})
+  return
+ }
+ var ec []media.ExportClip
+ for _, cl := range clips {
+  src, err := s.d.Store.GetSource(cl.SourceID)
+  if err != nil || src.ProxyPath == "" {
+   c.JSON(http.StatusBadRequest, gin.H{"error": "source proxy missing"})
+   return
+  }
+  ec = append(ec, media.ExportClip{
+   ProxyPath: src.ProxyPath,
+   InSec:     timeline.FramesToSeconds(cl.InFrame, s.d.FPS),
+   OutSec:    timeline.FramesToSeconds(cl.OutFrame, s.d.FPS),
+  })
+ }
+ out := filepath.Join(s.d.DataDir, "export", strconv.FormatInt(pid, 10)+".mp4")
+ ensureDir(filepath.Dir(out))
+ s.setExport(pid, &expState{Status: "running"})
+ go func() {
+  ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
+  defer cancel()
+  if err := media.Run(ctx, s.d.FFmpegBin, media.ExportArgs(ec, out)); err != nil {
+   s.setExport(pid, &expState{Status: "failed"})
+   return
+  }
+  s.setExport(pid, &expState{Status: "done", File: "/files/export/" + strconv.FormatInt(pid, 10) + ".mp4"})
+ }()
+ c.JSON(http.StatusAccepted, gin.H{"status": "running"})
 }
 
 func (s *server) exportStatus(c *gin.Context) {
-	s.mu.Lock()
-	st := s.exports[pathID(c)]
-	s.mu.Unlock()
-	if st == nil {
-		c.JSON(http.StatusOK, gin.H{"status": "idle"})
-		return
-	}
-	c.JSON(http.StatusOK, st)
+ s.mu.Lock()
+ st := s.exports[pathID(c)]
+ s.mu.Unlock()
+ if st == nil {
+  c.JSON(http.StatusOK, gin.H{"status": "idle"})
+  return
+ }
+ c.JSON(http.StatusOK, st)
 }
 
 func (s *server) setExport(pid int64, st *expState) {
-	s.mu.Lock()
-	s.exports[pid] = st
-	s.mu.Unlock()
+ s.mu.Lock()
+ s.exports[pid] = st
+ s.mu.Unlock()
 }
 
 func (s *server) serveFile(c *gin.Context) {
-	rel := filepath.Clean(c.Param("path"))
-	c.File(filepath.Join(s.d.DataDir, rel))
+ rel := filepath.Clean(c.Param("path"))
+ c.File(filepath.Join(s.d.DataDir, rel))
 }
 
 func pathID(c *gin.Context) int64 {
-	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
-	return id
+ id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
+ return id
 }
 
 func (s *server) pathAllowed(p string) bool {
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return false
-	}
-	for _, root := range s.d.MediaRoots {
-		rabs, _ := filepath.Abs(root)
-		if rel, err := filepath.Rel(rabs, abs); err == nil && !startsWithDotDot(rel) {
-			return true
-		}
-	}
-	return false
+ abs, err := filepath.Abs(p)
+ if err != nil {
+  return false
+ }
+ for _, root := range s.d.MediaRoots {
+  rabs, _ := filepath.Abs(root)
+  if rel, err := filepath.Rel(rabs, abs); err == nil && !startsWithDotDot(rel) {
+   return true
+  }
+ }
+ return false
 }
 ```
 
@@ -1240,45 +1251,45 @@ Expected: PASS。
 package main
 
 import (
-	"log"
-	"net/http"
-	"os"
+ "log"
+ "net/http"
+ "os"
 
-	"videoeditor/internal/api"
-	"videoeditor/internal/auth"
-	"videoeditor/internal/config"
-	"videoeditor/internal/store"
+ "videoeditor/internal/api"
+ "videoeditor/internal/auth"
+ "videoeditor/internal/config"
+ "videoeditor/internal/store"
 )
 
 func main() {
-	cfgPath := os.Getenv("CONFIG")
-	if cfgPath == "" {
-		cfgPath = "config.yaml"
-	}
-	cfg, err := config.Load(cfgPath)
-	if err != nil {
-		log.Fatalf("config: %v", err)
-	}
-	if err := os.MkdirAll(cfg.Server.DataDir, 0o755); err != nil {
-		log.Fatalf("data dir: %v", err)
-	}
-	st, err := store.Open(cfg.Server.DataDir + "/app.db")
-	if err != nil {
-		log.Fatalf("store: %v", err)
-	}
-	a := auth.New(cfg.Auth.Username, cfg.Auth.PasswordHash)
-	h := api.New(api.Deps{
-		Store: st, Auth: a,
-		FFmpegBin: cfg.FFmpeg.Bin, FFprobe: cfg.FFmpeg.FFprobe,
-		DataDir: cfg.Server.DataDir, MediaRoots: cfg.Server.MediaRoots,
-		FPS: cfg.Project.DefaultFPS,
-	})
-	mux := http.NewServeMux()
-	mux.Handle("/api/", h)
-	mux.Handle("/files/", h)
-	mux.Handle("/", http.FileServer(http.Dir("web/dist")))
-	log.Printf("listening on %s", cfg.Server.Addr)
-	log.Fatal(http.ListenAndServe(cfg.Server.Addr, mux))
+ cfgPath := os.Getenv("CONFIG")
+ if cfgPath == "" {
+  cfgPath = "config.yaml"
+ }
+ cfg, err := config.Load(cfgPath)
+ if err != nil {
+  log.Fatalf("config: %v", err)
+ }
+ if err := os.MkdirAll(cfg.Server.DataDir, 0o755); err != nil {
+  log.Fatalf("data dir: %v", err)
+ }
+ st, err := store.Open(cfg.Server.DataDir + "/app.db")
+ if err != nil {
+  log.Fatalf("store: %v", err)
+ }
+ a := auth.New(cfg.Auth.Username, cfg.Auth.PasswordHash)
+ h := api.New(api.Deps{
+  Store: st, Auth: a,
+  FFmpegBin: cfg.FFmpeg.Bin, FFprobe: cfg.FFmpeg.FFprobe,
+  DataDir: cfg.Server.DataDir, MediaRoots: cfg.Server.MediaRoots,
+  FPS: cfg.Project.DefaultFPS,
+ })
+ mux := http.NewServeMux()
+ mux.Handle("/api/", h)
+ mux.Handle("/files/", h)
+ mux.Handle("/", http.FileServer(http.Dir("web/dist")))
+ log.Printf("listening on %s", cfg.Server.Addr)
+ log.Fatal(http.ListenAndServe(cfg.Server.Addr, mux))
 }
 ```
 
@@ -1298,12 +1309,14 @@ git commit -m "feat: HTTP API(登录/项目/导入/片段/导出)+main 装配"
 
 ## Task 7: 前端脚手架 + 移动优先画框
 
-**Files:**
+Files:
+
 - Create: `web/`（Vite React-TS）, `web/src/app.css`, `web/vite.config.ts`, `web/src/setupTests.ts`
 
 - [ ] **Step 1: 初始化 Vite 项目**
 
 Run:
+
 ```bash
 cd new_docket_cut
 npm create vite@latest web -- --template react-ts
@@ -1355,6 +1368,7 @@ input { min-height: 44px; font-size: 16px; width: 100%; }
 // web/package.json 的 "scripts" 设为：
 "scripts": { "dev": "vite", "build": "tsc -b && vite build", "test": "vitest run" }
 ```
+
 Run: `cd web && npm run test`
 Expected: 0 测试，命令成功退出（exit 0）。
 
@@ -1369,7 +1383,8 @@ git commit -m "chore: 前端 Vite+RTL 脚手架与移动优先画框"
 
 ## Task 8: 前端 API 客户端 + 登录页
 
-**Files:**
+Files:
+
 - Create: `web/src/api.ts` + `web/src/api.test.ts`, `web/src/LoginPage.tsx` + `web/src/LoginPage.test.tsx`
 
 - [ ] **Step 1: 写 api 客户端失败测试**
@@ -1489,6 +1504,7 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
 
 Run: `cd web && npm run test`
 Expected: PASS。
+
 ```bash
 git add web/src/api.ts web/src/api.test.ts web/src/LoginPage.tsx web/src/LoginPage.test.tsx
 git commit -m "feat: 前端 API 客户端 + 登录页"
@@ -1498,7 +1514,8 @@ git commit -m "feat: 前端 API 客户端 + 登录页"
 
 ## Task 9: 项目列表/新建页
 
-**Files:**
+Files:
+
 - Create: `web/src/ProjectsPage.tsx` + `web/src/ProjectsPage.test.tsx`
 
 - [ ] **Step 1: 失败测试**
@@ -1565,6 +1582,7 @@ export function ProjectsPage({ onOpen }: { onOpen: (id: number) => void }) {
 
 Run: `cd web && npm run test`
 Expected: PASS。
+
 ```bash
 git add web/src/ProjectsPage.tsx web/src/ProjectsPage.test.tsx
 git commit -m "feat: 项目列表/新建页"
@@ -1574,7 +1592,8 @@ git commit -m "feat: 项目列表/新建页"
 
 ## Task 10: 编辑页（导入→加时间线→导出→播放）+ 入口装配
 
-**Files:**
+Files:
+
 - Create: `web/src/EditorPage.tsx` + `web/src/EditorPage.test.tsx`
 - Modify: `web/src/main.tsx`；Create: `web/src/App.tsx`
 
@@ -1716,7 +1735,8 @@ git commit -m "feat: 编辑页(导入/加时间线/导出/预览)+入口装配"
 
 ## Task 11: Docker 打包（含 QSV）
 
-**Files:**
+Files:
+
 - Create: `Dockerfile`, `docker-compose.yml`
 
 - [ ] **Step 1: 写 Dockerfile（多阶段：构建前后端 + 运行含 ffmpeg）**
@@ -1775,6 +1795,7 @@ services:
 - [ ] **Step 3: 准备运行配置与素材**
 
 Run:
+
 ```bash
 cp config.example.yaml config.yaml
 # 编辑 config.yaml：media_roots: ["/app/media"]，data_dir: "/app/data"
@@ -1803,15 +1824,18 @@ git commit -m "chore: Docker 打包(含 QSV ffmpeg)与 compose"
 - [ ] **Step 1: 后端 + 前端全量自动化测试**
 
 Run:
+
 ```bash
 go test ./... -short
 cd web && npm run test && cd ..
 ```
+
 Expected: 全 PASS。
 
 - [ ] **Step 2: 电脑浏览器端到端（活容器）**
 
 逐项确认：
+
 1. 打开 `http://localhost:8080` → 出现**手机竖屏画框**（F-15）。
 2. 用 `admin/admin` 登录 → 进入项目页。
 3. 新建项目 "demo" → 出现在列表 → 点开进编辑器。

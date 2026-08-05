@@ -18,25 +18,31 @@
 ## R1 修复项
 
 ### P1-SEC-1 ✅ 批量收敛 500 `err.Error()` → `logInternalError`
+
 - `api.go` 约 60+ 处 `c.JSON(500|StatusInternalServerError, … err.Error())` 改为 `logInternalError(...)`
 - 客户端统一收到 `"internal error"`；完整错误仅写服务端日志
 - **有意保留**：约 22 处 **400** 领域错误继续回传 `err.Error()`（时间线/undo 等用户可理解文案）
 
 ### P1-SEC-2 ✅ importBatch / upload 错误面收紧
+
 - `importBatchHandler` CreateSource 失败：results 的 `error` 改为 `"create failed"`（不回传路径/SQL）
 - `uploadSourceHandler` SaveUploadedFile / CreateSource → `logInternalError`；QuickHash 失败打日志不阻塞
 
 ### P1-SEC-3 ✅ stripHandler 补 `projectBelongsToUser`
+
 - 与 frame/waveform 对齐；不存在项目返回 404
 - GetSource 500 → `logInternalError("strip get source", err)`
 
 ### P1-SW-1 ✅ CACHE_NAME → `v4.6-pwa-20260711`
+
 - `web/public/sw.js` + `pwa.test.ts` 断言不得停在 v4.5 / v2.9
 
 ### P2-DOC-1 ✅ wsOriginPatterns 注释修正
+
 - 删除「空时回退 `["*"]`」误述；与实现一致（空切片 + 库同源校验）
 
 ### P1-TEST-1 ✅ 回归测试
+
 - `TestLogInternalErrorReturnsGenericMessage`
 - `TestNoInternalServerErrorLeaksErrError`（静态扫描防 500 再泄露）
 - `TestWriteHandlersProjectOwnership` 增补 `strip` case

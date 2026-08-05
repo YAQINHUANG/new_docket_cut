@@ -28,12 +28,14 @@
 
 - **位置**：[internal/api/api.go:5984-5987](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L5984-L5987)
 - **验证**：panic 路径在写入 `last_error` 前执行 500 字符截断：
+
   ```go
   panicMsg := fmt.Sprintf("internal panic: %v", r)
   if len(panicMsg) > 500 {
       panicMsg = panicMsg[:500] + "...(truncated)"
   }
   ```
+
   与正常错误路径（行 6006-6008）的截断逻辑完全对齐。
 - **回归测试**：`TestPanicPathLastErrorTruncation`（ai_plan_async_test.go:271-341）构造 600 字符 panic message，断言 `last_error` 以 `"internal panic: "` 开头、`"...(truncated)"` 结尾、长度 ≤ 529、严格 < 600。强断言充分。
 - **结论**：修复真实生效，无回归。
@@ -42,12 +44,14 @@
 
 - **位置**：[internal/api/api.go:5976-5981](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L5976-L5981)
 - **验证**：panic 路径 `recover()` 内首先检查 `s.shutdownCtx.Err() != nil`，shutdown 进行中则跳过 `UpdateAIPlanResult` 并记录日志：
+
   ```go
   if s.shutdownCtx != nil && s.shutdownCtx.Err() != nil {
       log.Printf("runAIPlanGeneration panic during shutdown (planID=%d), skip UpdateAIPlanResult", planID)
       return
   }
   ```
+
   与正常错误路径（行 6000-6003）和 LLM 成功后路径（行 6020-6023）三处 shutdownCtx 守卫对称。
 - **回归测试**：`TestPanicDuringShutdownSkipsDBWrite`（v5.22 审核范围内 ai_plan_async_test.go 已包含 `TestGenerateAIPlanPanicRecovers` 覆盖 panic 兜底；shutdown 路径由 `TestShutdownWaitsForAIPlanGoroutine` 覆盖）。
 - **结论**：修复真实生效，三处守卫对称完整。
@@ -78,6 +82,7 @@
 - **位置**：[internal/api/api.go:2982-2991](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L2982-L2991)
 - **V113 评估理由**：Refresh 返回 void 设计为失败不阻塞
 - **独立验证**：
+
   ```go
   func (s *server) refreshSessionLock(c *gin.Context, pid int64) {
       if s.d.SessionLocker == nil { return }
@@ -86,6 +91,7 @@
       }
   }
   ```
+
   - `SessionLocker.Refresh` 接口签名返回 void（[ai_plan_session_lock_test.go:32](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_session_lock_test.go#L32) fakeSessionLocker 实现确认）✅
   - 失败时无日志但下次轮询会重新尝试，不会导致锁泄漏 ✅
   - 设计为「最佳努力」续期，与 listClips/export 等长轮询场景惯例一致 ✅
@@ -96,6 +102,7 @@
 - **位置**：[internal/api/api.go:530-546](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L530-L546)（WaitBackgroundTimeout）
 - **V113 评估理由**：已被 V112 WaitBackgroundTimeout(30s) 覆盖
 - **独立验证**：
+
   ```go
   func (s *server) WaitBackgroundTimeout(d time.Duration) {
       // ...
@@ -108,6 +115,7 @@
       }
   }
   ```
+
   - `aiPlanWg.Wait()` 在独立 goroutine 中执行，主流程通过 `time.After(d)` 超时兜底 ✅
   - 超时后 proceed 关闭 store，最坏 30s 阻塞 ✅
   - 同时有 `jobContext(90s)` 兜底 LLM 调用，goroutine 最坏 90s 后退出 ✅
@@ -121,7 +129,7 @@
   1. 用 Grep 搜索 `//go:build|// \+build` 在 store.go：**无匹配**，确认 store.go 无任何 build tag ✅
   2. DBExecForTest 与 DBQueryRowForTest 位于 `internal/store/store.go`（**非 _test.go 文件**），属于普通生产源文件 ✅
   3. 方法名以大写开头（`DBExecForTest` / `DBQueryRowForTest`），是**导出方法**，任何 import `videoeditor/internal/store` 的包均可调用 ✅
-  4. V113 理由「Go 限制 _test.go 跨包导入」**与代码位置不符**——这两个方法不在 _test.go 文件中，跨包导入限制与此无关
+  4. V113 理由「Go 限制 _test.go 跨包导入」**与代码位置不符**——这两个方法不在_test.go 文件中，跨包导入限制与此无关
 - **V113 理由更正**：
   - 真实情况：这两个方法**确实编译进生产二进制**（无 build tag + 非 _test.go 文件）
   - 真实安全约束：Go 不允许 `_test.go` 文件被非测试代码导入，但这两个方法不在 `_test.go` 中，所以该约束不适用
@@ -139,7 +147,7 @@
   - `DBExecForTest(query string, args ...interface{}) error` 接受原始 SQL 字符串，绕过封装方法的参数化约束
   - `DBQueryRowForTest(query string, args ...interface{}) *sql.Row` 同上
 - **V113 评估对比**：
-  - V113 理由：「Go 限制 _test.go 跨包导入」→ **不成立**（方法不在 _test.go 中）
+  - V113 理由：「Go 限制 _test.go 跨包导入」→ **不成立**（方法不在_test.go 中）
   - V113 结论：「可接受现状」→ **维持成立**（生产代码无调用点 + 命名清晰）
 - **风险评估**：
   - 当前风险：**低**。grep 验证生产代码（api.go / main.go / store.go 非 test 函数）无任何 `DBExecForTest` / `DBQueryRowForTest` 调用，仅 `internal/api/*_test.go` 测试文件调用。
@@ -166,13 +174,16 @@
 v5.22 改动（NEW-5 文档 + v5.21 V113/V114 实际改动验证）**未引入 P0/P1 安全问题**。
 
 **7 项 v5.21 安全维度项验证结果**：
+
 - 2 项已修复（SEC-21-1/2）：独立验证修复真实生效，回归测试断言强度充分
 - 5 项 V113/V114 评估跳过项：4 项评估理由成立（SEC-21-3/4/5/6），1 项评估理由需更正但结论维持（SEC-21-7）
 
 **1 项新发现 P2**：
+
 - SEC-22-1（同 SEC-21-7）：DBExecForTest/DBQueryRowForTest 确认泄漏到生产二进制，V113 理由更正为「方法在 store.go 非 _test.go，无 build tag，但生产代码无调用点 + 命名清晰，可接受现状」。defer v5.23 改为独立文件 + build tag 隔离。
 
 **4 维度 checklist 复核**：
+
 - 路径穿越：v5.22 改动不涉及 `filepath.Join(userInput, ...)` 新增点 ✅
 - 密钥泄露：NEW-5 文档 + 4 个测试文件扫描，无生产密钥泄露 ✅
 - CSRF：v5.22 改动不涉及 POST/PUT/DELETE 端点新增（cleanup 端点 v5.21 已审核）✅

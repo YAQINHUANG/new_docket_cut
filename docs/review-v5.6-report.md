@@ -24,15 +24,21 @@
 ## R1 修复项
 
 ### P1-BE-1 ✅ appendClip 可撤销
+
 - ListClips → 内存追加 ClipInput(ID=0) → `PushHistoryAndReplaceTx`
 
 ### P1-BE-2 ✅ AI 计划原子应用
+
 - 新增 `PushHistoryReplaceAndSetAIPlanTx`；非 pending 返回 200 幂等
 
 ### P1-FE-1 ✅ `AuthError`（HTTP 401）
+
 ### P1-FE-2 ✅ App 网络错误显示重试，不误判未登录
+
 ### P1-FE-3 ✅ EditorPage.refresh 卸载守卫（复用 aiMountedRef）
+
 ### P1-FE-4 ✅ handleForceAcquire 离线守卫 + ProjectsPage 退出登录
+
 ### P1-SW-1 ✅ CACHE_NAME → `v5.6-pwa-20260711`
 
 ## 接受现状（P2）

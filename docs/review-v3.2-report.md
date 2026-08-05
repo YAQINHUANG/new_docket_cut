@@ -27,6 +27,7 @@ handler 在外层包裹了 `WithLock`；其余 12 个编辑入口（`split` / `d
 直接调用 `editWithHistory`，其临界区完全无串行化。
 
 **竞态窗口**（SQLite 已 `SetMaxOpenConns(1)`，但读、写是两次独立操作，非单事务）：
+
 1. T1 `ListClips` → `[A,B]`
 2. T2 `ListClips` → `[A,B]`
 3. T1 `fn` → `[A,B,C]`（插入 C）
@@ -43,6 +44,7 @@ handler 在外层包裹了 `WithLock`；其余 12 个编辑入口（`split` / `d
 `WithLock` 包裹——`Store.mu` 为**非可重入**互斥锁，若保留会形成双重加锁死锁。
 
 **验证**：
+
 - `TestEditWithHistoryConcurrentNoLostUpdate`：16 个 goroutine 并发编辑同项目、
   各自把不同片段 `speed` 设为唯一值，结束后断言全部保留。`go test -race` 通过
   （无数据竞争、无丢失更新）。

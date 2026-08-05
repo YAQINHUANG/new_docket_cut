@@ -81,6 +81,7 @@ CACHE_NAME 从 `v5.27-pwa-20260722` 升级为 `v5.28-pwa-20260722` 后，activat
 | 多版本累积：v5.27 + v5.26 + v5.25 | [v5.27, v5.26, v5.25] | [v5.25, v5.26, v5.27] | [v5.25, v5.26] | v5.28 + v5.27 |
 
 **安全分析**：
+
 1. **缓存中毒防护**：动态资源（`/api/` `/files/` `/exports/`）走 NetworkOnly，绝不缓存（sw.js:68-71），CACHE_NAME 升级不影响此策略
 2. **版本退化方案**：保留 v5.27 作为上一版本退化方案，旧页面懒加载 chunk 不会 404（P2-1 修复逻辑延续）
 3. **WS 升级请求**：直接放行不受 SW 拦截（sw.js:58-60），版本升级不影响
@@ -95,10 +96,10 @@ CACHE_NAME 从 `v5.27-pwa-20260722` 升级为 `v5.28-pwa-20260722` 后，activat
 
 | 扫描模式 | 命中位置 | 风险评估 |
 |---------|---------|---------|
-| `password|passwd|pwd` | `[]byte("pw")`（测试密码字面量） | ✅ 无风险：`pw` 是测试用弱密码，配合 `bcrypt.GenerateFromPassword` 仅用于构造测试 fixture，非真实凭据 |
-| `secret|token|api_key` | 无命中 | ✅ 无风险 |
+| `password\|passwd\|pwd` | `[]byte("pw")`（测试密码字面量） | ✅ 无风险：`pw` 是测试用弱密码，配合 `bcrypt.GenerateFromPassword` 仅用于构造测试 fixture，非真实凭据 |
+| `secret\|token\|api_key` | 无命中 | ✅ 无风险 |
 | `username.*admin` | `auth.New("admin", string(hash))` | ✅ 无风险：`admin` 是测试用户名，非生产凭据 |
-| `localhost|127\.0\.0\.1` | 无命中 | ✅ 无风险 |
+| `localhost\|127\.0\.0\.1` | 无命中 | ✅ 无风险 |
 | `BEGIN.*PRIVATE KEY` | 无命中 | ✅ 无风险 |
 | 真实 LLM API key | 无命中（mockLLMClient 不含真实 key） | ✅ 无风险 |
 | 文件系统绝对路径 | `filepath.Join(".", "api.go")`（相对路径） | ✅ 无风险：同包内相对路径读取，无路径穿越 |
@@ -124,15 +125,15 @@ P2-DOC-NEW-2 修正 2 处注释行号引用，需确认行号修正不掩盖真�
 
 ### §3.1 P0 级问题（阻断发布）
 
-**无 P0 级问题。**
+无 P0 级问题。
 
 ### §3.2 P1 级问题（发布前必须修复）
 
-**无 P1 级问题。**
+无 P1 级问题。
 
 ### §3.3 P2 级问题（可 defer）
 
-**无 P2 级问题。**
+无 P2 级问题。
 
 ---
 

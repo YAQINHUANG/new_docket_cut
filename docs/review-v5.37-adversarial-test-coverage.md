@@ -6,7 +6,7 @@
 
 ## 1. 审核结论
 
-**0 P0 / 0 P1 / 0 P2**
+0 P0 / 0 P1 / 0 P2
 
 P2-V36-TC-1 闭合验证方法充分，证据完整。
 
@@ -46,6 +46,7 @@ P2-V36-TC-1 闭合验证方法充分，证据完整。
 | Run 3 | 修复后 | 42/42 PASS | 7.27s | 3.11s |
 
 **分析**：
+
 - 修复前单文件可复现 flake（Run 1 失败）
 - 修复前单文件也可通过（Run 2，环境负载正常）
 - 修复后单文件通过（Run 3）
@@ -64,12 +65,14 @@ P2-V36-TC-1 闭合验证方法充分，证据完整。
 ### 2.5 复现脚本审核
 
 **`web/scripts/verify-storagepanel-flake.mjs`**：
+
 - 连续运行 `npx vitest run src/StoragePanel.test.tsx` 5 次
 - 断言全部 PASS
 - 退出码 0/1
 - 不进入生产测试套件
 
 **`web/scripts/verify-fullsuite-v537.mjs`**：
+
 - 连续运行 `npx vitest run` N 次（默认 3，可配置）
 - 断言全部 PASS
 - 退出码 0/1
@@ -87,6 +90,7 @@ P2-V36-TC-1 闭合验证方法充分，证据完整。
 ## 3. 闭合判定
 
 v5.37 测试覆盖维度 **PASS**：
+
 - P2-V36-TC-1 闭合验证方法充分（根因调查 + RED 复现 + GREEN 修复 + 5 连验证）
 - 连续 5 次全量套件 843/843 PASS，0 次超时
 - 单文件基线对比完整（修复前 2 FAIL + 1 PASS，修复后 1 PASS）

@@ -24,6 +24,7 @@
 ### 2.1 CQ-1 container query 文档与实现一致性
 
 **实现**:
+
 ```css
 .phone {
   container-type: inline-size;
@@ -41,6 +42,7 @@
 ```
 
 **文档（app.css 注释）**:
+
 - ✅ 断点 768px 选择 rationale：与需求 F-15 手机竖屏视口（375px~768px）一致
 - ✅ 区分两种断点语义：media query 基于 viewport（fallback）/ container query 基于 .phone 容器
 - ✅ container query 选择器使用 * 而非 :root 的理由说明（CSS Containment Module Level 3 限制）
@@ -54,6 +56,7 @@
 **实现**: `@container (max-width: 768px)` + `@media (max-width: 768px)` 双规则，768px 断点
 
 **文档（app.css 注释）**:
+
 - ✅ 768px 断点对应需求 F-15 手机竖屏视口（375px~768px）
 - ✅ 覆盖主流手机竖屏宽度（iPhone SE 375px / iPhone Pro Max 430px / Android 大屏 768px）
 - ✅ 区分 media query viewport 断点与 container query 容器断点
@@ -66,6 +69,7 @@
 **实现**: `internal/api/csp_nonce.go` CSPNonceInjector 中间件
 
 **文档（csp_nonce.go 代码注释）**:
+
 - ✅ v5.35 S-5 占位符背景说明
 - ✅ CSPNonceInjector 实现原理（懒加载 + 字符串替换 + CSP 头部）
 - ✅ 安全性说明（crypto/rand 128 位熵 / per-request 唯一 / 不复用不缓存）
@@ -73,6 +77,7 @@
 - ✅ CSP 头部各 directive 用途说明（default-src / script-src / style-src / img-src / 等）
 
 **文档（cmd/server/main.go 代码注释）**:
+
 - ✅ v5.36 S-5-后续-1 标注
 - ✅ CSPNonceInjector 包装说明（拦截 GET / 和 GET /index.html 注入 nonce + CSP 头部 / 其他静态资源透传）
 
@@ -83,6 +88,7 @@
 **实现**: `web/scripts/verify-viz-colors-sync.mjs` 正则提取 + 比对
 
 **文档（verify-viz-colors-sync.mjs 代码注释）**:
+
 - ✅ 单一数据源约束说明（app.css 与 ActionSummaryPanel.tsx 必须值一致）
 - ✅ canvas 2D context 不支持 CSS 变量的限制说明
 - ✅ 构建期 / CI 检测双源不一致的目的说明
@@ -91,6 +97,7 @@
 - ✅ 正则捕获组说明（CSS 变量名 kebab-case / TS 键名 camelCase / hex 值含 #）
 
 **文档（web/package.json）**:
+
 - ✅ `verify:viz-colors` script 注册
 
 **一致性**: 文档与实现完全一致。
@@ -100,6 +107,7 @@
 **实现**: `web/src/v536.test.ts` 11 项测试
 
 **文档（v536.test.ts 代码注释）**:
+
 - ✅ 测试目的说明（闭合 v5.35 P2 defer 3 项 + container query 改进 + 文档说明）
 - ✅ TC-后续-1 / CQ-1 / S-5-后续-1 测试归属说明
 - ✅ app.css 与 ActionSummaryPanel.tsx 双源校验脚本独立运行说明
@@ -112,16 +120,19 @@
 ### 3.1 桌面端「手机画框」内工具栏（CQ-1 改进点）
 
 **v5.35 行为**:
+
 - 桌面端 viewport 1024px：media query 不生效，`:root --toolbar-min-h = 30px`
 - `.phone` 容器内工具栏继承 :root 值 = 30px（桌面端密集布局）
 - **缺陷**：手机画框内工具栏按钮 30px < 44px 触摸命中区，不符合移动端规范
 
 **v5.36 行为**:
+
 - 桌面端 viewport 1024px：media query 不生效，`:root --toolbar-min-h = 30px`
 - `.phone` 容器宽度 384px < 768px：container query 生效，`.phone` 后代 `--toolbar-min-h = 44px`
 - **修复**：手机画框内工具栏按钮 44px，符合移动端触摸命中区规范
 
 **UI 截图比对**:
+
 - v5.35 `C-9-toolbar-desktop-1024.png`：工具栏按钮 30px
 - v5.36 `C-9-toolbar-desktop-1024.png` + `CQ-1-container-query-desktop-1024.png`：工具栏按钮 44px
 
@@ -133,6 +144,7 @@
 **v5.36 行为**: 移动端 viewport 375px：media query 生效 + container query 生效（值一致 44px）
 
 **UI 截图比对**:
+
 - v5.35 `C-9-toolbar-mobile-375.png`：工具栏按钮 44px
 - v5.36 `C-9-toolbar-mobile-375.png`：工具栏按钮 44px
 
@@ -140,10 +152,11 @@
 
 ### 3.3 数据可视化色跨主题一致（v5.35 回归）
 
-**v5.35 行为**: 深色/浅色模式 6 个 --color-viz-* 值完全相同
+**v5.35 行为**: 深色/浅色模式 6 个 --color-viz-*值完全相同
 **v5.36 行为**: 深色/浅色模式 6 个 --color-viz-* 值完全相同（v5.36 增加双源校验脚本验证）
 
 **UI 截图比对**:
+
 - v5.35 `C-8-viz-dark.png` / `C-8-viz-light.png`：6 个颜色值一致
 - v5.36 `C-8-viz-dark.png` / `C-8-viz-light.png`：6 个颜色值一致
 
@@ -155,6 +168,7 @@
 **v5.36 行为**: 3 轮硬刷新 `themeBeforePaint = "dark"` / `bodyBg = "rgb(17, 17, 17)"`
 
 **UI 截图比对**:
+
 - v5.35 `TC-1-fouc-dark-{1,2,3}.png`：深色背景
 - v5.36 `TC-1-fouc-dark-{1,2,3}.png`：深色背景
 
@@ -191,6 +205,7 @@
 > CQ-1: media query 基于 viewport，桌面端「手机画框」内部未按移动端规则渲染。建议改用 container query。
 
 **v5.36 实现**:
+
 - ✅ 改用 container query（`.phone` 设置 `container-type: inline-size`）
 - ✅ 桌面端 .phone 容器内工具栏 44px（v5.36 真机测试验证）
 - ✅ 保留 media query fallback（旧 WebView 兼容）
@@ -199,6 +214,7 @@
 > P2-4: media query 断点 768px 选择说明可加强。
 
 **v5.36 实现**:
+
 - ✅ app.css 注释补注断点 768px 选择 rationale（与需求 F-15 一致）
 - ✅ 区分 media query viewport 断点与 container query 容器断点
 - ✅ 说明兼容性回退策略
@@ -219,12 +235,14 @@
 ### 5.2 fallback 行为说明
 
 **文档（app.css 注释）**:
+
 - ✅ 明确说明 container-type 与 @container 在旧环境被忽略
 - ✅ 明确说明退化到 media query 行为（v5.35 已验证）
 - ✅ 明确说明桌面端旧 WebView viewport ≥ 769px 时 media query 不生效，`--toolbar-min-h = 30px`（v5.35 行为）
 - ✅ 明确说明移动端旧 WebView viewport ≤ 768px 时 media query 生效，`--toolbar-min-h = 44px`（v5.35 行为）
 
 **测试覆盖**:
+
 - ✅ `v536.test.ts` `CQ-1-4` 测试断言保留 `@media (max-width: 768px)` fallback
 - ✅ `v536.test.ts` `P2-4-2` 测试断言注释说明 fallback 策略
 

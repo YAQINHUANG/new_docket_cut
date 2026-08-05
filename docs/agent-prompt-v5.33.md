@@ -58,6 +58,7 @@ v5.30-v5.32 完成了 UI 文案中文化 + 错误提示优化 + P2 defer 收尾�
 ### 阶段 2：TDD RED — 编写失败测试
 
 **深色模式测试**（`web/src/darkMode.test.ts` 或集成到现有测试文件）：
+
 - 测试 1：`prefers-color-scheme: dark` 时默认启用深色模式
 - 测试 2：用户手动切换后持久化到 localStorage
 - 测试 3：刷新页面后从 localStorage 恢复用户偏好
@@ -65,6 +66,7 @@ v5.30-v5.32 完成了 UI 文案中文化 + 错误提示优化 + P2 defer 收尾�
 - 测试 5：系统主题变化时（若用户未手动设置）跟随系统
 
 **无障碍测试**（集成到现有组件测试或新建）：
+
 - 测试 6：所有交互按钮有 aria-label 或可读文本
 - 测试 7：触摸命中区 ≥44pt（44×44 CSS 像素）
 - 测试 8：Tab 键导航可达所有交互元素
@@ -73,6 +75,7 @@ v5.30-v5.32 完成了 UI 文案中文化 + 错误提示优化 + P2 defer 收尾�
 ### 阶段 3：TDD GREEN — 实现功能使测试通过
 
 **A 深色模式实现**：
+
 1. 新增 `web/src/theme.ts`：主题管理 hook（`useTheme`）
    - 读取 `localStorage.getItem("theme")`（`"light"` / `"dark"` / `null`）
    - `null` 时跟随 `window.matchMedia("(prefers-color-scheme: dark)")`
@@ -86,6 +89,7 @@ v5.30-v5.32 完成了 UI 文案中文化 + 错误提示优化 + P2 defer 收尾�
 5. 遍历所有组件 CSS，替换硬编码颜色为 CSS 变量
 
 **B 无障碍增强**：
+
 1. 审计所有交互元素（button / a / input / [role="button"]），补全 aria-label
 2. 审计触摸命中区，过小元素增加 `min-width` / `min-height` / `padding`
 3. 添加 `:focus-visible` 样式（确保键盘导航焦点可见）
@@ -122,6 +126,7 @@ npm run test:stress
 ### 阶段 6：5 维度对抗审核
 
 输出 5 份分维度报告：
+
 - `docs/review-v5.33-adversarial-security.md`
 - `docs/review-v5.33-adversarial-correctness.md`
 - `docs/review-v5.33-adversarial-performance.md`
@@ -129,6 +134,7 @@ npm run test:stress
 - `docs/review-v5.33-adversarial-docs-ui-drift.md`
 
 审核重点：
+
 - **安全**：localStorage 主题偏好无 XSS 风险；CSS 变量注入风险
 - **正确性**：主题切换不导致闪烁（FOUC）；系统跟随逻辑正确；持久化恢复正确
 - **性能**：CSS 变量切换不导致重排；主题初始化不阻塞首屏
@@ -193,7 +199,8 @@ git commit -F commit_msg_v533.txt
 ```
 
 提交信息格式：
-```
+
+```text
 v5.33: UX 打磨第三批 深色模式 + 无障碍增强 + 5 维度对抗审核 + 真机测试
 
 阶段 1 spec：...
@@ -209,18 +216,21 @@ v5.33: UX 打磨第三批 深色模式 + 无障碍增强 + 5 维度对抗审核 
 ## 五、设计约束
 
 ### 深色模式
+
 - **零依赖**：不引入 styled-components / emotion / tailwind，使用原生 CSS 变量
 - **向后兼容**：不破坏现有样式，CSS 变量默认值为当前浅色值
 - **无闪烁**：在 `<head>` 中内联主题初始化脚本（`<script>document.documentElement.dataset.theme = localStorage.getItem("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")</script>`），避免 FOUC
 - **移动端友好**：切换 toggle 触摸命中区 ≥44pt
 
 ### 无障碍
+
 - **ARIA**：所有图标按钮必须有 `aria-label`（已有 `aria-label` 的不需重复）
 - **触摸命中区**：移动端 ≥44pt（44×44 CSS 像素），桌面端 ≥24px
 - **焦点可见**：`:focus-visible` 轮廓样式，不依赖 `:focus`（鼠标点击不显示）
 - **颜色对比度**：深色模式与浅色模式均满足 WCAG AA（4.5:1 文本对比度）
 
 ### 代码风格
+
 - 注释中文，用户文案中文，标识符英文
 - 保持既有代码模式（useRef race protection / mountedRef unmount guard / online/offline guard）
 - 最小改动原则：仅修改必要的样式和属性，不重构组件结构

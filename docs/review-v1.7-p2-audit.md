@@ -68,7 +68,7 @@
 | P1-PERF-3 | Timeline.tsx:409-540 | draw useCallback 依赖项过多，函数引用频繁重建 | 改为 useRef 模式 |
 | P1-PERF-4 | Timeline.tsx:161-164 | setImgVersion 被滥用为通用脏标记，命名混乱且触发不必要重渲染 | 新增独立 viewVersion state |
 | P1-PERF-5 | SettingsPanel.tsx:33-37 | 双写在浏览器环境冗余 localStorage.setItem（setNativePref 内部又写一次） | setNativePref 浏览器分支改 no-op |
-| P1-PERF-6 | SourceBrowser.tsx:47-68 | metaCache 每次探测完成触发整个列表重渲染 | 批量更新或 useRef<Map> |
+| P1-PERF-6 | SourceBrowser.tsx:47-68 | metaCache 每次探测完成触发整个列表重渲染 | 批量更新或 `useRef<Map>` |
 | P1-PERF-7 | main.tsx:17-29 | bootstrap 原生壳路径 localStorage 回退分支重复写 localStorage | 加来源标记，仅 Preferences 来源才回写 |
 
 ### 测试覆盖 P1
@@ -93,6 +93,7 @@
 ## P2 问题（33 项，选择性修复）
 
 ### 安全 P2（8 项）
+
 - P2-SEC-1: 多处错误日志未脱敏（native.ts:20 / main.tsx:31 / SettingsPanel.tsx:37,47 / api.ts:20）
 - P2-SEC-2: config.example.yaml cookie_secure 字段未被后端解析，误导
 - P2-SEC-3: pickVideoFromGallery 未校验 webPath 协议（SSRF 风险）
@@ -103,6 +104,7 @@
 - P2-SEC-8: capacitor.config.json 缺少 server.hostname 显式声明
 
 ### 正确性 P2（10 项）
+
 - P2-CORR-1: SourceBrowser browse 请求失败被完全静默吞掉
 - P2-CORR-2: pickVideoFromGallery 权限拒绝与用户取消统一返回 null，无反馈
 - P2-CORR-3: 相册按钮在 pickVideoFromGallery 期间未禁用（与 P2-SEC-5 重复）
@@ -115,6 +117,7 @@
 - P2-CORR-10: pickVideoFromGallery 将整段视频加载进内存，大文件 OOM 风险
 
 ### 性能 P2（8 项）
+
 - P2-PERF-1: getNativePref 浏览器分支多余 async
 - P2-PERF-2: prevDataRef/prevViewRef 在 render 阶段赋值（render 副作用）
 - P2-PERF-3: handlePickFromGallery 期间按钮未禁用（与 P2-CORR-3 重复）
@@ -125,6 +128,7 @@
 - P2-PERF-8: 动态 import chunk 未手动配置分割策略
 
 ### 测试覆盖 P2（7 项）
+
 - P2-TEST-1: native.test.ts mockState 仅 mockClear 未 mockReset
 - P2-TEST-2: native.test.ts isNativePlatform 抛错未测
 - P2-TEST-3: Timeline.test.ts getContext 直接赋值未恢复
@@ -138,6 +142,7 @@
 ## 修复计划
 
 ### 必须修复（P0 + 关键 P1）
+
 1. P0-PERF-1: bootstrap 超时保护
 2. P1-CORR-1: snap 节流闭包陈旧（改用 ref）
 3. P1-CORR-2: bootstrap 双写一致性
@@ -152,6 +157,7 @@
 12. P1-TEST-10~11: SourceBrowser mock 修复
 
 ### 选择性修复（P2 高优）
+
 - P2-SEC-1: 日志脱敏统一
 - P2-SEC-2: cookie_secure 文档修正
 - P2-CORR-1: browse 错误处理
@@ -161,6 +167,7 @@
 - P2-CORR-8: 非空断言防御
 
 ### 留待后续版本（闭环状态更新于 v2.6）
+
 - P0-PERF-2: 静态层重建优化 —— ✅ v1.8 切片61 已修复（静态层视口偏移 blit）
 - P1-PERF-2/3/4: pointermove memo / draw useRef / viewVersion —— ✅ v1.8 切片59/60 已修复
 - P1-PERF-6: metaCache 批量更新 —— ✅ v1.9 切片64 已修复

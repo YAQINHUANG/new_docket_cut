@@ -120,6 +120,7 @@
 
 - **位置**：[docs/perf/abortcontroller-cpu-benchmark.md](file:///e:/Qin/ai/new_docket_cut/docs/perf/abortcontroller-cpu-benchmark.md)
 - **审核结论**：✅ v5.21 PERF-7 改造行号全部准确：
+
   | 文档描述 | 实际行号 | 准确性 |
   |----------|----------|--------|
   | `aiPlanAbortRef` 声明（§1.2 引用 `EditorPage.tsx:92`） | [EditorPage.tsx:92](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.tsx#L92) | ✅ 准确 |
@@ -127,6 +128,7 @@
   | `signal.addEventListener("abort")`（§1.2 引用 `EditorPage.tsx:1158-1161`） | [EditorPage.tsx:1158-1161](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.tsx#L1158-L1161) | ✅ 准确 |
   | unmount 清理 abort（§1.2 引用 `EditorPage.tsx:1267-1270`） | [EditorPage.tsx:1267-1270](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.tsx#L1267-L1270) | ✅ 准确 |
   | §6 引用 `EditorPage.tsx:91-92` | [EditorPage.tsx:91-92](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.tsx#L91-L92)（注释 + 声明） | ✅ 准确 |
+
 - **理论分析**：v5.20 setTimeout 最坏 2000ms 清理 vs v5.21 AbortController < 3ms，改善 ~666x，逻辑自洽（基于浏览器原生 abort 事件同步 dispatch 语义）。
 - **诚实标注**：§3.4 明确「未实测原因」+「定性结论明确，定量数据需实测」，未夸大结论。
 
@@ -162,6 +164,7 @@
   - **实际剩余 0 条**，但日志说「remaining records will be cleaned next run」，运维可能误判为「异常库未清理完」。
 - **严重度**：P2（仅日志诊断准确性，不影响清理正确性；下次启动 cleanup 会删 0 条快速返回，无副作用）。
 - **建议修复**（< 5 行）：在循环后查询剩余数，或改日志文案为中性：
+
   ```go
   // 方案 A：删除「remaining records」措辞
   log.Printf("CleanupOldAIPlans: reached maxIterations=%d (deleted=%d), run cleanup again to verify no remaining records", maxIterations, totalDeleted)
@@ -174,26 +177,31 @@
       log.Printf("CleanupOldAIPlans: completed at maxIterations=%d (deleted=%d, no remaining)", maxIterations, totalDeleted)
   }
   ```
+
 - **处置**：🟡 defer v5.23（日志诊断准确性，非阻断；当前 `TestCleanupOldAIPlansMaxIterations` 已断言 `strings.Contains(logStr, "reached maxIterations")`，关键词覆盖足够，不要求文案精确）。
 
 ### P2-NEW-2 — runAIPlanGeneration panic 路径忽略 UpdateAIPlanResult 错误（错误处理不一致）
 
 - **位置**：[internal/api/api.go:5988](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L5988)
 - **问题**：panic 路径使用 `_ = s.d.Store.UpdateAIPlanResult(planID, "", "failed", panicMsg)` 忽略返回错误，与同类错误路径行为不一致：
+
   | 路径 | 位置 | 错误处理 |
   |------|------|----------|
   | panic recover | api.go:5988 | `_ = UpdateAIPlanResult(...)` 忽略错误 |
   | LLM 错误 | api.go:6013-6015 | `if uerr := ...; uerr != nil { log.Printf(...) }` 记录错误 |
   | marshal 失败 | api.go:6027-6029 | `if uerr := ...; uerr != nil { log.Printf(...) }` 记录错误 |
   | 成功写入 | api.go:6032-6034 | `if uerr := ...; uerr != nil { log.Printf(...) }` 记录错误 |
+
 - **影响**：若 panic 路径 `UpdateAIPlanResult` 失败（如 DB 错误、连接断开），plan 会永久卡在 `'generating'` 状态，且无诊断日志。下次启动期 `RecoverStaleGeneratingPlans` 会兜底升级为 `'failed'`，最终一致性保证，但中间窗口无日志可诊断。
 - **严重度**：P2（错误处理一致性违反 audit-checklist.md §2.2「错误处理一致性」原则；最终一致性由 `RecoverStaleGeneratingPlans` 兜底；不影响 tag）。
 - **建议修复**（< 5 行）：
+
   ```go
   if uerr := s.d.Store.UpdateAIPlanResult(planID, "", "failed", panicMsg); uerr != nil {
       log.Printf("runAIPlanGeneration: UpdateAIPlanResult failed after panic (planID=%d): %v", planID, uerr)
   }
   ```
+
 - **处置**：🟡 defer v5.23（< 5 行可快速修复，但 v5.22 仅做对抗审核验证不修改代码；`RecoverStaleGeneratingPlans` 启动期兜底已保证最终一致性，非阻断）。
 
 ---
@@ -213,6 +221,7 @@
 v5.22 改动（v5.21 V113/V114 实际改动 + v5.22 NEW-5）**未引入 P0 / P1 正确性问题**。
 
 V113/V114 已闭合项验证（9 项）全部通过：
+
 - P2-4 CleanupOldAIPlans 分批日志三种场景齐全 ✅
 - P2-7 TestRefreshSessionLockSkippedForUnauthorizedProject 断言强度足够 ✅
 - P2-8 aiPlanWg.Done() panic 兜底 V113 评估正确 ✅
@@ -225,6 +234,7 @@ V113/V114 已闭合项验证（9 项）全部通过：
 - TC-5 vi.useFakeTimers({ now: startNow }) 改造降低 flaky 风险，未引入新 flaky ✅
 
 新发现 2 项 P2 均为低风险，建议 defer v5.23：
+
 - P2-NEW-1：CleanupOldAIPlans maxIterations 日志边界场景误导性（仅诊断准确性）
 - P2-NEW-2：runAIPlanGeneration panic 路径忽略 UpdateAIPlanResult 错误（最终一致性已由 RecoverStaleGeneratingPlans 兜底）
 

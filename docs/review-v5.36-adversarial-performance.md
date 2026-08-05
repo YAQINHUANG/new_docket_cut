@@ -22,6 +22,7 @@
 ### 2.1 实现性能分析
 
 **操作流程**（每次 `GET /` 或 `GET /index.html`）:
+
 1. 路径与方法判断：O(1) 字符串比较
 2. 懒加载 index.html 模板：sync.Once 首次读取后缓存，后续 O(1) 内存访问
 3. 生成 nonce：`crypto/rand.Read(16 bytes)` + `base64.StdEncoding.EncodeToString`
@@ -34,6 +35,7 @@
 #### 指标 1: 首屏 HTML 响应时延 → 风险等级：无
 
 **分析**:
+
 - index.html 模板大小约 2KB（含 2 个内联 script）
 - `strings.ReplaceAll` 复杂度 O(n)，n = 2048 字节，亚毫秒级
 - `crypto/rand.Read(16 bytes)` 操作系统 CSPRNG 调用，<10μs
@@ -48,6 +50,7 @@
 #### 指标 2: nonce 唯一性开销 → 风险等级：无
 
 **分析**:
+
 - 每次请求生成新 nonce，调用 `crypto/rand.Read`
 - 操作系统 CSPRNG 不会耗尽（Linux /dev/urandom 无阻塞，Windows CryptGenRandom 无阻塞）
 - 高并发场景下 CSPRNG 吞吐量 > 100MB/s，单次 16 字节读取可忽略
@@ -57,6 +60,7 @@
 #### 指标 3: 内存开销 → 风险等级：无
 
 **分析**:
+
 - index.html 模板缓存：~2KB 常驻内存
 - 每次请求临时分配：nonce 字符串（22 字节）+ 替换后 body（~2KB）+ 头部字符串（~200 字节）
 - 请求结束后临时分配被 GC 回收
@@ -67,6 +71,7 @@
 #### 指标 4: sync.Once 懒加载失败模式 → 风险等级：无
 
 **分析**:
+
 - 首次请求若 index.html 不存在，sync.Once 缓存 error，后续请求直接返回缓存的 error
 - 不会每次请求重新读取文件，无磁盘 IO 风险
 - 失败模式 fail-closed（返回 500），不返回无 CSP 的 HTML
@@ -74,6 +79,7 @@
 ### 2.3 首屏关键路径影响
 
 **首屏关键路径**:
+
 1. DNS 解析：~0ms（localhost）
 2. TCP 连接：~0ms（keep-alive）
 3. HTTP 请求：~0ms（GET /）
@@ -90,6 +96,7 @@
 ### 3.1 实现性能分析
 
 **新增 CSS 规则**:
+
 - `.phone { container-type: inline-size; }`：将 .phone 建立为 query container
 - `@container (max-width: 768px) { * { --toolbar-min-h: 44px; } }`：容器查询规则
 
@@ -98,12 +105,14 @@
 #### 指标 1: container query 求值开销 → 风险等级：无
 
 **分析**:
+
 - CSS Containment Module Level 3 设计为低开销特性
 - `container-type: inline-size` 启用 inline-axis containment，浏览器仅对容器 inline-size 求值
 - container query 仅在容器尺寸变化时求值（非每次渲染）
 - `.phone` 容器尺寸在初始化后基本不变（除非窗口 resize），求值次数极少
 
 **对比 media query**:
+
 - media query 在 viewport 变化时求值
 - container query 在容器尺寸变化时求值
 - 两者求值时机与开销相当
@@ -113,6 +122,7 @@
 #### 指标 2: 通用选择器 * 匹配开销 → 风险等级：无
 
 **分析**:
+
 - `*` 选择器在 container query 块内，仅匹配 `.phone` 后代元素
 - 浏览器优化：container query 内的选择器仅在容器尺寸变化时重新求值
 - `.phone` 后代元素数量有限（编辑器 UI 组件，约 100-500 个 DOM 节点）
@@ -123,8 +133,9 @@
 #### 指标 3: container-type: inline-size containment 副作用 → 风险等级：无
 
 **分析**:
+
 - `container-type: inline-size` 启用 inline-axis size containment
-- ** containment 副作用**：
+- **containment 副作用**：
   - 元素的 inline-size 不依赖子内容（已显式设置 width，无影响）
   - 元素建立新的 containing block（不影响布局，.phone 已是顶层容器）
   - 元素建立新的 stacking context（不影响 z-index 层级，.phone 无 z-index 需求）
@@ -149,6 +160,7 @@
 **运行时**: 仅构建期 / CI（`npm run verify:viz-colors`），不进入运行时
 
 **性能开销**:
+
 - 读取 2 个文件（app.css + ActionSummaryPanel.tsx）：~5ms
 - 正则匹配：~2ms
 - 比对：~1ms
@@ -161,6 +173,7 @@
 **运行时**: 仅测试运行（`npx vitest run`），不进入生产
 
 **性能开销**:
+
 - 11 项测试运行：~6ms（v536.test.ts 总时长）
 - 不影响生产性能
 

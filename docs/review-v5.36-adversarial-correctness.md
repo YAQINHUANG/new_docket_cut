@@ -21,16 +21,19 @@
 ### 2.1 实现审查
 
 **改造前（v5.35）**:
+
 ```css
 @media (max-width: 768px) {
   :root { --toolbar-min-h: 44px; }
 }
 ```
+
 - 基于 viewport 宽度求值
 - 桌面端 viewport ≥ 769px 时 `--toolbar-min-h = 30px`
 - 桌面端「手机画框」（.phone 容器宽度 384px）内部工具栏仍为 30px（未按移动端规则渲染）
 
 **改造后（v5.36）**:
+
 ```css
 .phone { container-type: inline-size; ... }
 
@@ -42,6 +45,7 @@
   :root { --toolbar-min-h: 44px; }
 }
 ```
+
 - `.phone` 设置 `container-type: inline-size` 成为 query container
 - `@container (max-width: 768px)` 基于容器宽度求值
 - container query 内使用通用选择器 `*` 覆盖 `.phone` 所有后代的 `--toolbar-min-h`
@@ -52,18 +56,21 @@
 #### 风险 1: container query 选择器使用 :root 导致规则无效 → 风险等级：已修复（v5.36 开发期发现并修复）
 
 **分析**:
+
 - CSS Containment Module Level 3 限制：container query 仅能样式化 query container 的**后代元素**
 - `:root`（`<html>`）不是 `.phone` 的后代，container query 内 `:root` 选择器无效
 - 初版实现错误使用 `:root`，导致 container query 规则不生效
 - **修复**：改为通用选择器 `*`，作用于 `.phone` 所有后代，子元素经 CSS 自定义属性继承获得 44px 值
 
 **验证**:
+
 - `v536.test.ts` `CQ-1-3` 测试断言 `@container` 块内不使用 `:root` 作为选择器
 - 真机浏览器测试 `cq1_container_query` PASS：.phone 容器宽度 384px < 768px，后代元素 `--toolbar-min-h = "44px"`，:root 仍为 `"30px"`（证明 container query 生效而非 media query）
 
 #### 风险 2: 通用选择器 * 性能开销 → 风险等级：无
 
 **分析**:
+
 - `*` 选择器匹配 `.phone` 所有后代，但 `--toolbar-min-h` 是 CSS 自定义属性
 - 自定义属性继承机制：子元素自动继承父元素的自定义属性值
 - 浏览器仅在容器尺寸变化时求值 container query，非每次渲染
@@ -74,6 +81,7 @@
 #### 风险 3: container-type: inline-size 影响 .phone 布局 → 风险等级：低
 
 **分析**:
+
 - `container-type: inline-size` 将元素建立为 query container，对其 inline-axis（行内方向，即宽度）建立 containment
 - **副作用**：元素的 inline-size 不再依赖子内容（containment），由父布局或显式 width 决定
 - `.phone` 已显式设置 `width: min(100vw, max(384px, calc(100vh * 384 / 792)))`，不依赖子内容求值宽度
@@ -84,6 +92,7 @@
 #### 风险 4: 旧 WebView 不支持 container query → 风险等级：已缓解
 
 **分析**:
+
 - Chrome 105+ / Safari 16+ / Edge 105+ 支持 CSS Containment Module Level 3
 - 旧 WebView 不识别 `container-type` 与 `@container`，规则被忽略
 - **fallback 行为**：旧 WebView 退化到 `@media (max-width: 768px)` 规则（v5.35 已验证）
@@ -91,12 +100,14 @@
 - 移动端旧 WebView viewport ≤ 768px 时 media query 生效，`--toolbar-min-h = 44px`（v5.35 行为）
 
 **验证**:
+
 - `v536.test.ts` `CQ-1-4` 测试断言保留 `@media (max-width: 768px)` fallback
 - `v536.test.ts` `P2-4-2` 测试断言注释说明 fallback 策略
 
 #### 风险 5: container query 与 media query 同时生效导致冲突 → 风险等级：无
 
 **分析**:
+
 - 移动端 viewport 375px 场景：
   - `@media (max-width: 768px)` 生效，`:root` 上 `--toolbar-min-h = 44px`
   - `.phone` 容器宽度 375px < 768px，`@container (max-width: 768px)` 生效，`.phone` 后代 `--toolbar-min-h = 44px`
@@ -122,6 +133,7 @@
 ### 3.1 实现审查
 
 **校验脚本**: `web/scripts/verify-viz-colors-sync.mjs`
+
 - 正则提取 app.css 中 `--color-viz-([\w-]+)\s*:\s*(#[0-9a-fA-F]+)\s*;` → Map<kebab-case, hex>
 - 正则提取 ActionSummaryPanel.tsx 中 `(\w+)\s*:\s*"(#[0-9a-fA-F]+)"\s*,?\s*\/\/[^\n]*--color-viz-([\w-]+)` → Map<camelCase, {value, cssName}>
 - 逐项比对：每个 TS 常量在 CSS 中必须有对应变量且值一致
@@ -132,6 +144,7 @@
 #### 风险 1: 正则误报（false positive） → 风险等级：低
 
 **分析**:
+
 - CSS 正则 `--color-viz-([\w-]+)\s*:\s*(#[0-9a-fA-F]+)\s*;` 严格要求 `;` 结尾
 - TS 正则要求行尾注释含 `--color-viz-` 字符串
 - 若 CSS 变量值非 hex 格式（如 `var(--other)` / `rgb(...)`）不会被匹配，可能漏报
@@ -142,18 +155,21 @@
 #### 风险 2: 正则漏报（false negative） → 风险等级：中
 
 **分析**:
+
 - **漏报场景 1**：若开发者新增 `--color-viz-new-var: #abc123;` 但不在 TS 中添加对应常量，脚本不会报错（脚本仅校验 TS 中已有的项）
-- **缓解**：`v536.test.ts` `TC-1-4` 反向校验：所有 `--color-viz-*` 操作类型色变量必须在 ACTION_COLORS 中有对应键（排除非操作类型色：fallback / mode-* / status-* / timeline-bg / warning-text）
+- **缓解**：`v536.test.ts` `TC-1-4` 反向校验：所有 `--color-viz-*` 操作类型色变量必须在 ACTION_COLORS 中有对应键（排除非操作类型色：fallback / mode-*/ status-* / timeline-bg / warning-text）
 - **漏报场景 2**：若开发者新增 TS 常量但注释不含 `--color-viz-`，脚本不会校验该项
 - **缓解**：代码审查 + TC-1-2 测试断言 `actionColors.size >= 11`（当前 11 项），新增项必须带注释才会被纳入校验
 
 **验证**:
+
 - 故意修改 app.css 中 `--color-viz-split` 值，脚本 exit 1 报错（开发期验证）
 - 故意修改 ActionSummaryPanel.tsx 中 `split` 值，脚本 exit 1 报错（开发期验证）
 
 #### 风险 3: 大小写不一致导致误报 → 风险等级：无
 
 **分析**:
+
 - CSS hex 值大小写不敏感（`#0A84FF` 与 `#0a84ff` 等价）
 - 脚本统一转为小写后比对：`cssVars.set(m[1], m[2].toLowerCase())` 与 `tsConsts.set(m[1], m[2].toLowerCase())`
 - 不会因大小写差异误报
@@ -163,6 +179,7 @@
 #### 风险 4: 注释格式不一致导致漏报 → 风险等级：低
 
 **分析**:
+
 - TS 正则严格要求行尾注释格式：`// ... --color-viz-xxx`
 - 若开发者写为 `/* --color-viz-xxx */` 块注释，不会被匹配
 - **缓解**：ActionSummaryPanel.tsx 现有所有 ACTION_COLORS 项均使用行尾 `//` 注释，且注释中明确标注对应 CSS 变量名
@@ -173,7 +190,8 @@
 ### 3.3 校验脚本输出正确性
 
 **正常路径**（双源一致）:
-```
+
+```text
 [verify-viz-colors] app.css 中 --color-viz-* 变量数: 20
 [verify-viz-colors] ActionSummaryPanel.tsx 中 ACTION_COLORS 双源约束项: 11
 [verify-viz-colors] PASS: ACTION_COLORS 与 --color-viz-* 双源一致
@@ -183,6 +201,7 @@
 ```
 
 **异常路径**（双源不一致）:
+
 - 输出缺失项（TS 中有但 CSS 中无）+ 值不一致项（TS 与 CSS 值不同）
 - exit 1
 
@@ -195,6 +214,7 @@
 **实现**: `crypto/rand.Read(b)` 生成 16 字节 → `base64.StdEncoding.EncodeToString(b)` 编码
 
 **验证**:
+
 - `TestCSPNonceInjector_ReplacesPlaceholderForRoot` 断言 nonce 长度 ≥ 22 字符（16 字节 base64 编码后 22 字符）
 - `TestCSPNonceInjector_NonceUniquePerRequest` 20 次请求 nonce 全部唯一
 - 真机浏览器测试 `uniquenessCheck` 3 次请求 nonce 全部不同
@@ -204,6 +224,7 @@
 **实现**: `strings.ReplaceAll(tmpl, cspNoncePlaceholder, fmt.Sprintf(`nonce="%s"`, nonce))`
 
 **验证**:
+
 - `TestCSPNonceInjector_ReplacesPlaceholderForRoot` 断言响应不含 `csp-nonce-placeholder` 字符串
 - 同次请求中 2 个占位符替换为相同 nonce（同一请求内 nonce 一致）
 - `TestCSPNonceInjector_PreservesExternalScriptSrc` 验证外部 script（有 src）不被注入 nonce
@@ -213,6 +234,7 @@
 **实现**: 仅拦截 `GET /` 与 `GET /index.html`
 
 **验证**:
+
 - `TestCSPNonceInjector_IndexHtmlPathAlsoHandled` 验证 `/index.html` 被拦截
 - `TestCSPNonceInjector_OtherPathsPassThrough` 验证 4 个静态资源路径透传
 - `TestCSPNonceInjector_PostMethodPassesThrough` 验证 4 个非 GET 方法透传

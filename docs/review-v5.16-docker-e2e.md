@@ -2,7 +2,7 @@
 
 **日期:** 2026-07-20  
 **环境:** Windows 10，Docker Desktop，`docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build`  
-**入口:** http://localhost:8080（admin/admin）
+**入口:** <http://localhost:8080（admin/admin）>
 
 ---
 
@@ -35,7 +35,7 @@
 
 Docker 日志摘录：
 
-```
+```text
 export cancel: eid=33 reason=user
 export 33: cancel signal detected in progress loop, breaking scan
 export 33 cancelled (cancelCh closed)

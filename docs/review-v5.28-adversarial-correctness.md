@@ -36,7 +36,7 @@
 
 ### §2.1 P0/P1
 
-**无 P0 / 无 P1 级问题。**
+无 P0 / 无 P1 级问题。
 
 ### §2.2 P2 级问题（可接受现状）
 
@@ -84,7 +84,7 @@
 
 #### P2-V27-TC-1 `TestBlockCommentStateMachineStringLiteral` 期望值手动验证 ✅
 
-**场景 1-4（normalBody）：**
+场景 1-4（normalBody）：
 
 | 行号 | 内容 | 状态机判定 | 计数 |
 |------|------|------------|------|
@@ -100,7 +100,7 @@
 - **期望**：codeCount=1, updateCount=1 ✅
 - **注释行号引用**："line 1 单行注释跳过，lines 3-6 块注释跳过，line 7 同行块注释跳过" — 与上表一致 ✅
 
-**场景 5（limitBody，已知限制 P2-V27-CORR-1 N/A）：**
+场景 5（limitBody，已知限制 P2-V27-CORR-1 N/A）：
 
 | 行号 | 内容 | 状态机判定 | 计数 |
 |------|------|------------|------|
@@ -123,7 +123,8 @@
 
 #### P2-DOC-NEW-2 行号引用修正 ✅
 
-**引用 1：`ai_plan_async_test.go:273`（TestPanicPathLastErrorTruncation 注释）**
+引用 1：`ai_plan_async_test.go:273`（TestPanicPathLastErrorTruncation 注释）
+
 - 旧引用：`行 5996-5998` → 指向 panic 路径 shutdown skip（`log.Printf("...panic during shutdown...")` + `return`），**不是**正常错误路径截断
 - 新引用：`行 6024-6032` → 指向 LLM 错误路径截断 + UpdateAIPlanResult 调用：
   - 6024: `// v5.20 SEC-2 修复：LLM 错误消息可能含 4MB 响应体...`
@@ -132,7 +133,8 @@
   - 6032: `}`
 - **结论**：旧引用错误（指向 panic 路径），新引用正确指向 LLM 错误路径截断 ✅
 
-**引用 2：`ai_plan_async_test.go:614`（TestGenerateAIPlanMarshalFailure 注释）**
+引用 2：`ai_plan_async_test.go:614`（TestGenerateAIPlanMarshalFailure 注释）
+
 - 旧引用：`api.go:5974-5980` → 指向 `truncateForLog` 函数结尾 + `runAIPlanGeneration` 注释开头，**不是** marshal 失败分支
 - 新引用：`api.go:6042-6058` → 指向 marshal 失败分支：
   - 6042: `planBytes, merr := json.Marshal(output)`
@@ -162,6 +164,7 @@
 ### §3.1 runAIPlanGeneration 4 路径 shutdownCtx 检查一致性 ✅
 
 grep 确认 `api.go` 中 `s.shutdownCtx.Err()` 恰好 4 处（行 5995/6019/6037/6047），分别对应：
+
 1. panic 路径（行 5995）
 2. LLM 错误路径（行 6019）
 3. 成功路径（行 6037）
@@ -192,12 +195,14 @@ grep 确认 `s.d.Store.UpdateAIPlanResult(` 恰好 4 处（行 6005/6030/6055/60
 v5.28 正确性维度审核结果：**0 P0 / 0 P1 / 2 P2（可接受现状，不阻塞 tag）**。
 
 v5.27 正确性维度 1 项 P2 defer（P2-V27-CORR-1 状态机不解析字符串字面量）已通过 v5.28 正确闭合：
+
 - P2-V27-CORR-1：限制已用注释显式标记 N/A + 理由说明 ✅
 - P2-V27-TC-1：`countShutdownCtxAndUpdateCalls` helper 提取行为一致 + `TestBlockCommentStateMachineStringLiteral` 边界测试期望值正确 ✅
 - P2-DOC-NEW-2：2 处行号引用修正均指向正确位置 ✅
 - PWA 版本号同步正确 ✅
 
 **核心正确性验证全部通过**：
+
 1. `countShutdownCtxAndUpdateCalls` helper 提取后行为与原内联逻辑完全一致
 2. `TestShutdownCtxCheckAllFourPaths` 行为保持不变（仍通过 helper 计数 + >= 4 断言）
 3. `TestBlockCommentStateMachineStringLiteral` 期望值经手动推演验证正确
@@ -206,4 +211,4 @@ v5.27 正确性维度 1 项 P2 defer（P2-V27-CORR-1 状态机不解析字符串
 
 **2 项 P2 均为文档/文案层面的次要问题**（错误消息缺右括号 + 限制注释归因含糊），不影响测试逻辑正确性，可接受现状。
 
-**可 tag v5.28。**
+可 tag v5.28。

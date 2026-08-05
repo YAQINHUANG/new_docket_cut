@@ -29,6 +29,7 @@
 #### A1 — exportHandler context 取消回归（P0-1，已修复）
 
 **攻击链**：
+
 1. 用户点击"导出"，HTTP 请求到达 exportHandler
 2. handler 启动 goroutine 执行 ffmpeg，传入 `c.Request.Context()`
 3. handler 返回 HTTP 202（ServeHTTP 结束），`c.Request.Context()` 被取消
@@ -44,6 +45,7 @@
 #### A2 — flushTransform 瞬时失败数据丢失（R2-CORR-1，已修复）
 
 **攻击链**：
+
 1. 用户拖动 transform 滑块，防抖 800ms 后触发 flushTransform
 2. flushTransform 清空 `pendingRef.current = null`（line 318）
 3. 调用 `apiSetTransform`，此时网络瞬时抖动 → 请求失败
@@ -60,6 +62,7 @@
 #### A3 — AI handler 归属校验顺序（SEC-4，已修复）
 
 **攻击链**：
+
 1. 攻击者请求 `/api/projects/99999/ai-suggestion`（不存在的项目）
 2. `refreshSessionLock(c, 99999)` 先执行，为不存在的项目续期会话锁
 3. `projectBelongsToUser(99999)` 返回 false，返回 404
@@ -78,6 +81,7 @@
 #### A5 — aspectHandler 比例分量无上界（SEC-1，已修复）
 
 **攻击链**：
+
 1. 用户（或脚本）提交 `aspect = "100000:1"`
 2. `strconv.Atoi` 解析成功，w=100000, h=1
 3. 导出时 ffmpeg 按此比例计算分辨率 → 极大值 → OOM 或磁盘耗尽
@@ -87,11 +91,13 @@
 #### A6 — scale 输入无下限/上限（FE-V38-010/011，已修复）
 
 **攻击链（下限）**：
+
 1. 用户在 ParamPanel 输入 scale=0 或负值
 2. transform.scale=0 → 画面消失（CSS scale(0)）
 3. 用户困惑，不知如何恢复
 
 **攻击链（上限）**：
+
 1. 用户多次采纳 suggest_zoom AI 建议
 2. 每次放大 1.2 倍，10 次后 scale=6.2，20 次后 scale=38.3
 3. 画面极度放大，性能下降
@@ -101,6 +107,7 @@
 #### A7 — quickHash 空值导致不友好 404（FE-V38-012，已修复）
 
 **攻击链**：
+
 1. 源文件因 stat 失败或导入异常导致 quick_hash 为空
 2. 用户点击"跨项目粘贴"
 3. 前端发送 `quick_hash: ""` 给后端
@@ -114,6 +121,7 @@
 #### A8 — loginFails map 无界增长（SEC-3，已修复）
 
 **攻击链**：
+
 1. 攻击者使用不同用户名持续尝试登录（每次换一个随机用户名）
 2. 每个失败的用户名作为 key 存入 loginFails map
 3. 长时间攻击后 map 膨胀至数十万条目 → 内存耗尽
@@ -123,6 +131,7 @@
 #### A9 — loginHandler 用户名超长（SEC-3，已修复）
 
 **攻击链**：
+
 1. 攻击者提交 1MB 长度的用户名
 2. 作为 map key 存储 → 每个 key 1MB，10000 个 key = 10GB
 
@@ -133,6 +142,7 @@
 #### A10 — AISuggestionResult.suggestion_id 类型谎言（FE-V38-006，已修复）
 
 **攻击链**：
+
 1. 后端 suggest_keep 类型不返回 suggestion_id（无 DB 记录）
 2. 前端类型声明 `suggestion_id: number`（必选）
 3. 前端 `acceptAISuggestion(pid, sid)` 传入 undefined → 运行时 NaN 或 500
@@ -149,6 +159,7 @@
 #### A12 — updateKeyframeHandler TOCTOU（P2-6，已修复）
 
 **攻击链**：
+
 1. 线程 A 调用 `updateKeyframe(kid=1, value=0.5)`
 2. handler 在 WithLock 外执行 `GetKeyframe(1)` → 成功，existing.keyframe 存在
 3. 线程 B 调用 `deleteKeyframe(kid=1)` → 在 WithLock 内删除成功
@@ -164,6 +175,7 @@
 #### A13 — suggest_keep 测试 mock 假阳性（R2-TEST-1，已修复）
 
 **攻击链**：
+
 1. 测试 mock `getAISuggestion` 返回 `{ suggestion_id: 1, type: "suggest_keep" }`
 2. 但后端 suggest_keep 实际不返回 suggestion_id
 3. 测试通过（验证气泡不渲染），但未覆盖 `sid === undefined` 分支
@@ -182,9 +194,10 @@
 
 ## 3. 并发导出冲突验证
 
-#### A15 — exportHandler 409 Conflict（R2-TEST-5，已补测试）
+### A15 — exportHandler 409 Conflict（R2-TEST-5，已补测试）
 
 **验证场景**：
+
 1. 预置 `s.exports[pid] = &expState{Status: "running"}`
 2. POST `/api/projects/:id/export`
 3. 验证返回 409 Conflict + `"export already in progress"`
@@ -209,4 +222,4 @@
 
 v3.8 红队审查覆盖了 14 个攻击面（A1-A14），全部已修复并补测试验证。4 个 P2 开放攻击面均需特定条件触发（公网部署/多用户/超大项目/硬件加速），在当前单用户 NAS 部署场景下不构成可利用漏洞。
 
-**红队评价：收敛，无 P0/P1 遗留攻击面。**
+红队评价：收敛，无 P0/P1 遗留攻击面。

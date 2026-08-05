@@ -26,6 +26,7 @@
 ## R1 修复项
 
 ### P1-JOB-1 ✅ Queue `closed` 原子标志 + recover
+
 - Close 幂等；Close 后 TrySubmit 返回 false、Submit no-op，不 panic
 
 ### P1-SW-1 ✅ CACHE_NAME → `v4.9-pwa-20260711`

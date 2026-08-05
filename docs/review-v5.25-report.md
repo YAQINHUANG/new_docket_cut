@@ -89,6 +89,7 @@ v5.24 主报告 §7.1 登记的 28 项 P2 defer 需要收尾。v5.25 选用 `cod
 ### 2.2 REFACTOR 阶段
 
 抽取 `truncateForLog(s string, maxLen int) string` 共用 helper（`internal/api/api.go:5969-5974`），统一 4 处错误路径截断逻辑：
+
 - panic 路径 `panicMsg` 截断
 - LLM 错误路径 `errMsg` 截断
 - marshal 失败路径 `marshalErrMsg` 截断（P2-SEC-3 新增）

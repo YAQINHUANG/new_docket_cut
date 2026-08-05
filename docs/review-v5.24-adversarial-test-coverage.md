@@ -100,6 +100,7 @@ v5.24 阶段 1-2 是 v5.23 测试覆盖维度审核登记的 10 项 P2 defer 的
 
 - **代码位置**：`internal/api/api.go:5978-5982`
 - **事实**：P2-SEC-1 修复引入 panic 日志截断逻辑：
+
   ```go
   panicLogMsg := fmt.Sprintf("%v", r)
   if len(panicLogMsg) > 500 {
@@ -107,6 +108,7 @@ v5.24 阶段 1-2 是 v5.23 测试覆盖维度审核登记的 10 项 P2 defer 的
   }
   log.Printf("runAIPlanGeneration panic planID=%d: %s", planID, panicLogMsg)
   ```
+
   注意：此处的 `panicLogMsg`（写入日志）与下方 `panicMsg`（写入 DB，line 5991-5994）是**两条独立的截断路径**：
   - `panicLogMsg`：P2-SEC-1 修复，写入 log，截断 `fmt.Sprintf("%v", r)`
   - `panicMsg`：P2-SEC-21-1 修复（v5.21），写入 DB last_error 列，截断 `fmt.Sprintf("internal panic: %v", r)`
@@ -133,6 +135,7 @@ v5.24 阶段 1-2 是 v5.23 测试覆盖维度审核登记的 10 项 P2 defer 的
 
 - **代码位置**：`internal/api/api.go:6037-6048`
 - **事实**：P2-CORR-2 修复在 marshal 失败分支内新增 shutdownCtx 检查：
+
   ```go
   if merr != nil {
       // v5.24 P2-CORR-2: 与 panic/LLM 错误/成功 3 处路径一致
@@ -146,6 +149,7 @@ v5.24 阶段 1-2 是 v5.23 测试覆盖维度审核登记的 10 项 P2 defer 的
       return
   }
   ```
+
   新增测试 `TestMarshalFailureWritesFailedStatus`（`ai_plan_shutdown_test.go:302-380`）验证：
   - shutdownCtx **未取消**（`_ = apiSrv` 注释明确不调 BeginShutdown）→ 调用 UpdateAIPlanResult → status='failed' ✅
   - **未覆盖** shutdownCtx **已取消** → 跳过 UpdateAIPlanResult → plan 保持 'generating' ❌
@@ -168,6 +172,7 @@ v5.24 阶段 1-2 是 v5.23 测试覆盖维度审核登记的 10 项 P2 defer 的
 
 - **代码位置**：`internal/api/ai_plan_async_test.go:716-789`
 - **事实**：测试设计：
+
   ```go
   mock := &mockLLMClient{
       delay:    100 * time.Millisecond, // 让主线程有时间关闭 st
@@ -210,7 +215,7 @@ v5.24 阶段 1-2 是 v5.23 测试覆盖维度审核登记的 10 项 P2 defer 的
   - 但若 POST 慢导致 goroutine 先 panic（db 未关），uerr == nil，**永远找不到日志** ❌
 - **影响**：
   - 慢速 CI 机器上测试可能假阳性失败
-  - 失败现象：`P2-TC-COV-2: log should contain 'UpdateAIPlanResult failed after panic', got: `（空日志）
+  - 失败现象：`P2-TC-COV-2: log should contain 'UpdateAIPlanResult failed after panic', got:`（空日志）
   - 维护者需反向排查至 mock delay 与 POST 时序竞争，不易定位
 - **复现依据**：手工 trace mock `GeneratePlan` 实现（`api_test.go:1702-1721`）：`delay > 0` 时 `select { case <-time.After(m.delay): ... }`，delay 到期后立即 panic。主线程 POST 是同步 HTTP 调用，耗时不可控。
 - **修复建议**：
@@ -296,6 +301,7 @@ v5.24 阶段 1-2 是 v5.23 测试覆盖维度审核登记的 10 项 P2 defer 的
 - **复现依据**：`Glob scripts/*_test.go` 无结果；`Glob scripts/test_*` 无结果；`Grep "verify_no_test_helpers" .github/` 无结果（仓库无 .github/）。
 - **修复建议**：
   - **方案 A（Go 测试）**：新增 `scripts/verify_test_test.go`（或 `internal/store/verify_test_helpers_test.go`），用 `os/exec` 调用脚本并断言 exit code：
+
     ```go
     func TestVerifyNoTestHelpersScript(t *testing.T) {
         // 正向：当前 build tag 存在，脚本应 exit 0
@@ -304,6 +310,7 @@ v5.24 阶段 1-2 是 v5.23 测试覆盖维度审核登记的 10 项 P2 defer 的
         if err != nil { t.Fatalf("script should exit 0, got: %v", err) }
     }
     ```
+
   - **方案 B（CI 集成）**：在 AGENTS.md 测试命令节追加「commit 前必跑该脚本」，靠流程约束。
   - 推荐方案 A（自动化）。
 - **验证方法**：`go test -tags test -run TestVerifyNoTestHelpersScript -v`；临时删除 `//go:build test` 行后测试应失败（脚本 exit 1）。
@@ -314,6 +321,7 @@ v5.24 阶段 1-2 是 v5.23 测试覆盖维度审核登记的 10 项 P2 defer 的
 
 - **代码位置**：`internal/api/ai_plan_cleanup_test.go:369-400`
 - **事实**：P2-TC-COV-6 新增 `TestSeedFailedAIPlansForTestBoundary` 测试用例：
+
   ```go
   cases := []struct {
       name  string
@@ -329,6 +337,7 @@ v5.24 阶段 1-2 是 v5.23 测试覆盖维度审核登记的 10 项 P2 defer 的
   ```
 
   helper 逻辑（`ai_plan_cleanup_test.go:330-356`）：
+
   ```go
   const insertBatch = 1000
   for start := 0; start < count; start += insertBatch {
@@ -360,10 +369,12 @@ v5.24 阶段 1-2 是 v5.23 测试覆盖维度审核登记的 10 项 P2 defer 的
   - 但 P2-TC-COV-6 的目标是「补全 helper 边界测试」，遗漏 2 个边界（999 / 10000）未达「全边界覆盖」
 - **复现依据**：`Read ai_plan_cleanup_test.go:370-380` 确认 cases 仅 5 项；手工 trace helper 逻辑确认 999 / 10000 是独立边界。
 - **修复建议**：在 cases 中追加：
+
   ```go
   {"single_batch_partial", 999, 999},    // 单批未满（仅 1 批，rows=999 < 1000）
   {"exact_multi_batch", 10000, 10000},    // 恰好 10 批整除（无最后一批未满）
   ```
+
 - **验证方法**：`go test -tags test -run TestSeedFailedAIPlansForTestBoundary -v`；故意把 `if end > count` 改为 `if end >= count` 后，count=1000 用例应失败（当前已覆盖）。
 
 ---
@@ -375,8 +386,8 @@ v5.24 阶段 1-2 是 v5.23 测试覆盖维度审核登记的 10 项 P2 defer 的
 
   | 测试 | mock 构造 | 断言 |
   |------|----------|------|
-  | `TestGenerateAIPlanMarshalFailure`（v5.21 TC-9） | `planOutput.Items[0].AtSec = math.NaN()` | status=='failed' ✅<br>last_error 含 'marshal' ✅<br>plan_json == '' ✅ |
-  | `TestMarshalFailureWritesFailedStatus`（v5.24 P2-CORR-2） | 同上（`math.NaN()`） | status=='failed' ✅<br>last_error 含 'marshal plan output: ' 前缀 ✅（更严格）<br>last_error 含 'NaN' ✅（新增） |
+   | `TestGenerateAIPlanMarshalFailure`（v5.21 TC-9） | `planOutput.Items[0].AtSec = math.NaN()` | status=='failed' ✅；last_error 含 'marshal' ✅；plan_json == '' ✅ |
+   | `TestMarshalFailureWritesFailedStatus`（v5.24 P2-CORR-2） | 同上（`math.NaN()`） | status=='failed' ✅；last_error 含 'marshal plan output: ' 前缀 ✅（更严格）；last_error 含 'NaN' ✅（新增） |
 
   两个测试的 mock 构造完全相同（`planOutput.Items[0].AtSec = math.NaN()`），覆盖的代码路径完全相同（`api.go:6036-6048`），仅断言强度不同：
   - 既有测试断言 'marshal' 子串（宽松）
@@ -512,6 +523,7 @@ v5.24 阶段 1-2 是 v5.23 测试覆盖维度审核登记的 10 项 P2 defer 的
 v5.24 测试覆盖维度审核通过，**0 P0 + 0 P1 + 8 P2**，不阻塞发布。
 
 **亮点**：
+
 - P2-TC-COV-5 从宽松 529 收紧到 514，数学精确（500 截断 + 14 后缀）
 - P2-TC-COV-9 加全等断言 `expectedMsg := "internal panic: " + strings.Repeat("B", 484)`，prefix 16 + 484 = 500 计算正确 ✅
 - P2-TC-COV-7 加 3 项日志反向断言，覆盖所有可能的日志路径（reached maxIterations / failed to query remaining / completed in）
@@ -524,6 +536,7 @@ v5.24 测试覆盖维度审核通过，**0 P0 + 0 P1 + 8 P2**，不阻塞发布�
 - 测试隔离到位，无串扰风险
 
 **主要缺口**：
+
 - P2-SEC-1 panic 日志截断分支（`panicLogMsg > 500`）完全无测试覆盖（P2-TC-COV-11）
 - P2-CORR-2 marshal 失败 + shutdownCtx 已取消路径未覆盖（P2-TC-COV-12，TOCTOU 限制）
 - P2-TC-COV-2 测试有 flaky 风险（delay=100ms + 立即 st.Close 时序依赖）（P2-TC-COV-13）

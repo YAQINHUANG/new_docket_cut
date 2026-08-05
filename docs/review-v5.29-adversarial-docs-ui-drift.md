@@ -52,15 +52,15 @@
 
 ### §3.1 P0 问题（阻塞 tag）
 
-**无。**
+无。
 
 ### §3.2 P1 问题（tag 前必修，配套回归测试）
 
-**无。**
+无。
 
 ### §3.3 P2 问题（快速修复或 defer）
 
-**1 项（pwa.test.ts currentVersion 隐式耦合）。**
+1 项（pwa.test.ts currentVersion 隐式耦合）。
 
 > P2-V29-DOC-1：`pwa.test.ts:107` `currentVersion = 28` 与 `sw.js:14` CACHE_NAME 版本号存在隐式耦合，需每版手动同步——详见 §4.5。
 
@@ -73,26 +73,30 @@
 **代码位置**：`internal/api/ai_plan_shutdown_test.go:584-610`
 
 **场景 6（行 588-594）— 代码后跟行内块注释**：
+
 - 输入：`s.shutdownCtx.Err() /* trailing comment */`
 - 注释：「期望：0（状态机因含 /* 跳过整行，已知限制）」
 - 核实：helper 逻辑 line 511 `strings.Contains(trimmedLine, "/*")` → true → line 515 `continue` 跳过整行 ✅
 - 测试名称：无独立 t.Run，作为主测试体内场景 ✅
 
 **场景 7（行 596-602）— 行内块注释后跟代码**：
+
 - 输入：`/* leading */ s.shutdownCtx.Err()`
 - 注释：「期望：0（状态机因含 /* 跳过整行，已知限制）」
 - 核实：同行含 `/*` → 跳过整行 ✅
 - 测试名称：清晰 ✅
 
 **场景 8（行 604-610）— 多个行内块注释夹代码**：
+
 - 输入：`/* a */ s.shutdownCtx.Err() /* b */`
 - 注释：「期望：0（状态机因含 /* 跳过整行，已知限制）」
 - 核实：同行含 `/*` → 跳过整行 ✅
 - 测试名称：清晰 ✅
 
 **「已知限制」标记一致性**：
+
 - 场景 6-8 注释均含「已知限制」标记 ✅
-- 行 586 注释说明「runAIPlanGeneration 实际无此模式（api.go:5986-6064 无 code /* comment */ 形式），可接受」 ✅
+- 行 586 注释说明「runAIPlanGeneration 实际无此模式（api.go:5986-6064 无 code /*comment*/ 形式），可接受」 ✅
 - 行号引用 `api.go:5986-6064`：line 5986 = `func (s *server) runAIPlanGeneration(` 函数声明，line 6064 = 函数闭合 `}` ✅ 范围正确
 
 **结论**：✅ 场景 6-8 注释准确描述状态机行为，「已知限制」标记清晰，行号引用正确。
@@ -109,6 +113,7 @@
 | `"no target literals"` | 644-652 | 纯代码（无目标字面量） | (0,0) | ✅ 名称清晰描述输入 |
 
 **t.Run 名称质量评估**：
+
 - 全部 4 个名称使用英文小写 + 空格分隔，符合 Go t.Run 命名惯例 ✅
 - 名称准确描述测试输入特征（空字符串 / 纯注释 / 未闭合块注释 / 无目标字面量）✅
 - 每个 t.Run 内含注释说明期望值理由（如 line 638「状态机进入块注释模式后直到函数体结束仍未闭合」）✅
@@ -120,7 +125,8 @@
 **代码位置**：`internal/api/ai_plan_shutdown_test.go:466-467`
 
 **修改后注释内容**：
-```
+
+```text
 //   回归捕获：若函数体引入此类模式导致 count<4，TestShutdownCtxCheckAllFourPaths 会捕获；
 //   若状态机逻辑变更（如新增字符串感知），TestBlockCommentStateMachineStringLiteral 场景 5 期望值会失配。
 ```
@@ -133,6 +139,7 @@
 | 状态机逻辑变更 | 「若状态机逻辑变更（如新增字符串感知）」 | `TestBlockCommentStateMachineStringLiteral` 场景 5 期望 `limitCodeCount == 2`，若状态机新增字符串感知支持、正确解析字符串内 `/* */` → count 变为 3 → 期望失配 | ✅ 准确 |
 
 **两种路径区分清晰度**：
+
 - 「函数体变更」→ 影响 `TestShutdownCtxCheckAllFourPaths` 的 `>= 4` 断言 ✅
 - 「状态机逻辑变更」→ 影响 `TestBlockCommentStateMachineStringLiteral` 场景 5 的 `== 2` 期望 ✅
 - 两条路径指向不同测试函数、不同断言，归因清晰无歧义 ✅
@@ -144,28 +151,33 @@
 **代码位置**：`web/src/pwa.test.ts:104-119`
 
 **注释内容**：
+
 - 行 104：`// v5.29 P2-V28-TC-3: allowedPrefixes 改为动态生成最近 5 个版本，自动清理旧版本，防止列表无限膨胀。`
 - 行 106：`// v5.29 P2-V28-TC-3: 动态生成最近 5 个版本前缀（当前 v5.24-v5.28），自动清理旧版本`
 - 行 108：`const keepRecent = 5; // 保留最近 5 个版本`
 - 行 114：`// 验证 allowedPrefixes 长度不超过 keepRecent（防回归）`
 
 **注释清晰度评估**：
+
 - 「动态生成最近 5 个版本」✅ 清晰说明策略
 - 「当前 v5.24-v5.28」✅ 明确当前范围
 - 「自动清理旧版本，防止列表无限膨胀」✅ 说明设计动机
 - 「保留最近 5 个版本」✅ 行内注释清晰
 
 **代码行为核实**：
+
 ```typescript
 const currentVersion = 28; // 当前版本号（v5.28）
 const keepRecent = 5;
 const allowedPrefixes = Array.from({ length: keepRecent }, (_, i) => `v5.${currentVersion - i}-pwa-`);
 ```
+
 - 生成结果：`["v5.28-pwa-", "v5.27-pwa-", "v5.26-pwa-", "v5.25-pwa-", "v5.24-pwa-"]` ✅
 - sw.js CACHE_NAME = `v5.28-pwa-20260722`，前缀 `v5.28-pwa-` 在 allowedPrefixes 首项 ✅ 匹配
 - 长度断言 `expect(allowedPrefixes.length).toBe(keepRecent)` ✅ 防回归
 
 **P2 观察（P2-V29-DOC-1）**：
+
 - `currentVersion = 28` 与 `sw.js:14` CACHE_NAME 版本号 `v5.28-pwa-20260722` 存在**隐式耦合**
 - v5.29 发版时，sw.js CACHE_NAME 将升级为 `v5.29-pwa-YYYYMMDD`，但 `currentVersion` 不会自动更新，需手动改为 29
 - 若忘记同步，测试会因 `allowedPrefixes` 范围 `v5.25-v5.29` 不含 `v5.28-pwa-` 而失败——**测试会报错但不会静默通过**，因此是 P2 而非 P1
@@ -184,6 +196,7 @@ const allowedPrefixes = Array.from({ length: keepRecent }, (_, i) => `v5.${curre
 | `web/src/pwa.test.ts` | 107-109 | `currentVersion = 28; keepRecent = 5;` 动态生成 `v5.24-pwa-` ~ `v5.28-pwa-` | ✅ 首项为 `v5.28-pwa-` |
 
 **一致性验证**：
+
 - sw.js CACHE_NAME 前缀 `v5.28-pwa-` 在 pwa.test.ts 动态生成的 allowedPrefixes 范围内（首项）✅
 - 旧版本漂移排除断言（line 117-119）仍排除 `v5.6-pwa-` / `v2.9-pwa-` / `v5.5-pwa-` ✅
 - allowedPrefixes 长度 = 5 = keepRecent ✅
@@ -214,6 +227,7 @@ const allowedPrefixes = Array.from({ length: keepRecent }, (_, i) => `v5.${curre
 | export_cancel_v515_test.go:874 | `api.go:1528-1530 短路逻辑` | 引用不精确（描述短路但指向函数定义） | defer v5.29+ |
 
 **处置建议**：
+
 - 3 处瑕疵位于 `export_cancel_v515_test.go`，非 v5.29 引入，v5.28 报告已标注 defer v5.29+
 - 本轮任务交接未包含此 3 处修正，建议继续 defer 或单独评估
 - **不阻塞 v5.29 tag**
@@ -229,7 +243,7 @@ const allowedPrefixes = Array.from({ length: keepRecent }, (_, i) => `v5.${curre
 | shutdown_test.go:466 | 「若函数体引入此类模式导致 count<4，TestShutdownCtxCheckAllFourPaths 会捕获」 | 主测试断言 codeCount >= 4，count<4 时失败 | ✅ 准确 |
 | shutdown_test.go:467 | 「若状态机逻辑变更（如新增字符串感知），场景 5 期望值会失配」 | 场景 5 期望 limitCodeCount == 2，修复后变为 3 → 失配 | ✅ 准确 |
 | shutdown_test.go:536-537 | 「代码+行内块注释组合 → 状态机因行含 /* 跳过整行」 | helper line 511-515 遇 /* 即 continue 跳过整行 | ✅ 准确 |
-| shutdown_test.go:586 | 「runAIPlanGeneration 实际无此模式（api.go:5986-6064 无 code /* comment */ 形式）」 | api.go:5986-6064 函数体无行内块注释 + 代码组合 | ✅ 准确 |
+| shutdown_test.go:586 | 「runAIPlanGeneration 实际无此模式（api.go:5986-6064 无 code /*comment*/ 形式）」 | api.go:5986-6064 函数体无行内块注释 + 代码组合 | ✅ 准确 |
 | shutdown_test.go:591 | 「期望：0（状态机因含 /* 跳过整行，已知限制）」 | 场景 6 输入含 /* → 跳过整行 → count=0 | ✅ 准确 |
 | shutdown_test.go:599 | 「期望：0（状态机因含 /* 跳过整行，已知限制）」 | 场景 7 输入含 /* → 跳过整行 → count=0 | ✅ 准确 |
 | shutdown_test.go:607 | 「期望：0（状态机因含 /* 跳过整行，已知限制）」 | 场景 8 输入含 /* → 跳过整行 → count=0 | ✅ 准确 |
@@ -324,7 +338,7 @@ v5.29 文档/UI 一致性维度本轮 2 个文件改动审核结果：
 
 ### 7.5 P2 问题详情
 
-**P2-V29-DOC-1：pwa.test.ts `currentVersion` 与 sw.js CACHE_NAME 隐式耦合**
+P2-V29-DOC-1：pwa.test.ts `currentVersion` 与 sw.js CACHE_NAME 隐式耦合
 
 - **位置**：`web/src/pwa.test.ts:107` `const currentVersion = 28;`
 - **耦合对象**：`web/public/sw.js:14` `const CACHE_NAME = 'v5.28-pwa-20260722';`

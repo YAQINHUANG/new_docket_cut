@@ -16,7 +16,7 @@ HTTP `Shutdown` 先于 `BeginShutdown`，新请求已拒绝。
 
 ### ASP-3: 取消后 Store 仍被写 failed 状态（P1-JOB-1R）— ✅ 可接受
 
-导入/导出失败路径写 failed 发生在 Wait* 返回前；关库在 Wait* 之后。
+导入/导出失败路径写 failed 发生在 Wait*返回前；关库在 Wait* 之后。
 
 ### ASP-4: 双重 BeginShutdown（P1-JOB-1R）— ✅ 闭合
 
@@ -30,7 +30,7 @@ HTTP `Shutdown` 先于 `BeginShutdown`，新请求已拒绝。
 
 ## 运行时证据
 
-```
+```text
 {"sessionId":"804b7d","runId":"v5.3","hypothesisId":"H1","location":"api_test.go:BeginShutdown","message":"BeginShutdown cancelled jobContext","data":{"err":"context canceled"}}
 ```
 

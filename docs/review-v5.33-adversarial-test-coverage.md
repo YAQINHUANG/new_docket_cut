@@ -17,6 +17,7 @@
 ## 新增测试清单
 
 ### 深色模式测试 (web/src/darkMode.test.ts) — 7 个
+
 | 测试 ID | 描述 | 覆盖路径 |
 |---------|------|----------|
 | DM-TC-1 | prefers-color-scheme: dark 且 localStorage 无值时默认启用深色 | system 模式初始化 |
@@ -28,6 +29,7 @@
 | DM-TC-5c | setPref('system') 清除 localStorage 并恢复跟随系统 | system 恢复 |
 
 ### 无障碍测试 (web/src/a11y.test.tsx) — 6 个
+
 | 测试 ID | 描述 | 覆盖路径 |
 |---------|------|----------|
 | A11Y-TC-2 | app.css 全局按钮触摸命中区基线 ≥44pt | CSS 全局规则 |
@@ -40,6 +42,7 @@
 ## 覆盖路径分析
 
 ### 已覆盖路径 ✅
+
 1. **主题初始化**: system/light/dark 三种初始状态
 2. **主题切换**: 三态切换 + 持久化
 3. **系统跟随**: matchMedia change 事件监听 + cleanup
@@ -63,6 +66,7 @@
 ## 测试质量评估
 
 ### 优点 ✅
+
 - 测试命名清晰（DM-TC-N / A11Y-TC-N），可读性强
 - DAMP 原则：每个测试自包含，不依赖共享状态
 - matchMedia mock 完整，支持 dispatchChange 模拟系统主题变化
@@ -70,6 +74,7 @@
 - 主题切换交互测试验证 dataset.theme + localStorage 双写
 
 ### 改进空间（P2）⚠️
+
 1. **FOUC 脚本测试**: 可考虑 Puppeteer/Playwright E2E 测试首屏无闪烁
 2. **对比度自动化**: 可引入 `axe-core` 进行 WCAG 对比度自动审计
 3. **键盘导航 E2E**: 可考虑 Playwright 键盘遍历测试

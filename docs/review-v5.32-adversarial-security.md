@@ -6,6 +6,7 @@
 ## 1. 审核项
 
 ### 1.1 test-stress.mjs 命令注入风险
+
 **结论**：✅ 通过
 
 - `web/scripts/test-stress.mjs` 使用 `spawnSync("npx", ["vitest", "run", ...positional], { shell: process.platform === "win32" })`
@@ -15,15 +16,20 @@
 - `--repeat` 参数经 `Number.parseInt` 严格解析，非数字时 `process.exit(1)` 拒绝
 
 ### 1.2 文档漂移修复无安全影响
+
 **结论**：✅ 通过
+
 - 仅修改文档文本（AGENTS/CLAUDE/CHANGELOG/报告），无代码逻辑变更
 - formatError 测试计数 8→7 修正，verify_no_test_helpers 脚本存在性修正——纯文档勘误
 
 ### 1.3 PWA 缓存版本号
+
 **结论**：✅ N/A
+
 - v5.32 未修改 sw.js，CACHE_NAME 仍为 v5.30-pwa-20260723（v5.31 沿用，v5.32 无 PWA 资源变更）
 
 ## 2. 汇总
+
 | 严重度 | 数量 | 状态 |
 |--------|------|------|
 | P0 | 0 | — |

@@ -10,7 +10,7 @@
 
 ### 1.1 上传端点路径穿越防护
 
-**结论: PASS**
+结论: PASS
 
 `uploadSourceHandler` 使用 `filepath.Base(file.Filename)` 提取纯文件名，剥离所有目录成分。在 Windows 上 `filepath.Base` 同时处理 `/` 和 `\` 分隔符：
 
@@ -21,7 +21,7 @@
 
 ### 1.2 扩展名白名单可绕过
 
-**结论: PASS**
+结论: PASS
 
 ```go
 ext := strings.ToLower(filepath.Ext(filename))
@@ -59,12 +59,14 @@ mux.Handle("/api/", http.MaxBytesHandler(h, 2<<30))
 
 ### 1.4 波形端点鉴权
 
-**结论: PASS**
+结论: PASS
 
 波形端点注册在 `authed` 路由组内：
+
 ```go
 authed.GET("/projects/:id/sources/:sid/waveform", s.waveformHandler)
 ```
+
 所有 `authed` 组的路由都经过 `requireAuth` 中间件校验 session cookie。
 
 **附带说明 (LOW)**: `waveformHandler` 通过 `sid` 获取 source 但未校验该 source 是否属于 URL 中的 `:id` 项目。这与 `frameHandler`/`stripHandler` 的模式一致，且 source ID 不易猜测，风险极低。
@@ -75,12 +77,14 @@ authed.GET("/projects/:id/sources/:sid/waveform", s.waveformHandler)
 
 ### 2.1 波形提取 context timeout
 
-**结论: PASS**
+结论: PASS
 
 `ExtractWaveform` 使用 `processImport` 传入的 `ctx`，该 context 有 30 分钟超时：
+
 ```go
 ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 ```
+
 波形提取只是整个导入流水线的一步（probe → proxy720 → proxy480 → strips → waveform），30 分钟总超时足够覆盖。`exec.CommandContext` 会在 context 取消时杀死 ffmpeg 进程。
 
 ### 2.2 PCM 数据读取 OOM 风险
@@ -211,11 +215,12 @@ cmd := exec.CommandContext(ctx, ffmpegBin,
 
 ### 2.3 waveformCache 内存泄漏
 
-**结论: PASS (LOW)**
+结论: PASS (LOW)
 
 `waveformCache` 是 `useRef<Map<number, number[]>>`，按 `source_id` 缓存。每个条目约 200 个 float32 = ~800 字节。即使 1000 个源也仅 ~800KB。
 
 **附带说明 (LOW)**: 片段删除后，对应 `source_id` 的缓存条目不会被主动清理。但由于：
+
 1. 条目体积极小（~800 字节）
 2. `useRef` 在组件卸载时自动 GC
 3. 同一 source 被多个 clip 引用时缓存复用是正确行为
@@ -228,7 +233,7 @@ cmd := exec.CommandContext(ctx, ffmpegBin,
 
 ### 3.1 FFmpeg 命令参数
 
-**结论: PASS (LOW)**
+结论: PASS (LOW)
 
 `-ac 1 -ar 8000 -f f32le` 参数正确：单声道、8kHz、f32le PCM。
 
@@ -236,7 +241,7 @@ cmd := exec.CommandContext(ctx, ffmpegBin,
 
 ### 3.2 降采样算法边界条件
 
-**结论: PASS**
+结论: PASS
 
 `downsampleWaveform` 纯函数边界条件分析：
 
@@ -330,7 +335,7 @@ if (waveData && waveData.length > 0) {
 
 ### 3.4 上传后 processImport 的 pid 参数传递
 
-**结论: PASS**
+结论: PASS
 
 ```go
 pid := pathID(c)  // 从 URL :id 获取
@@ -346,7 +351,7 @@ s.d.Jobs.Submit(jobs.Job{ID: src.ID, Kind: "import"}, func() { s.processImport(s
 
 ### 4.1 waveformCache useEffect 依赖
 
-**结论: PASS**
+结论: PASS
 
 ```javascript
 useEffect(() => {
@@ -385,7 +390,7 @@ useEffect(() => {
 
 ### 4.3 SourceBrowser 新增 props 兼容性
 
-**结论: PASS**
+结论: PASS
 
 新增的 `projectId` 为必填（已有调用方均传入），`onUploadComplete` 为可选（`?: () => void`）。
 
@@ -396,9 +401,10 @@ useEffect(() => {
 
 ### 4.4 Timeline 波形渲染 canvas 层级
 
-**结论: PASS**
+结论: PASS
 
 波形在 `draw` 函数中绘制，顺序为：
+
 1. 底色块 → 2. 缩略图 → 3. **波形**（clip 区域内 clip） → 4. 片段边框 → 5. 分组红框 → 6. 刻度尺 → 7. 标记点 → 8. 播放头
 
 波形绘制在缩略图之上、边框之下，使用 `ctx.save()`/`ctx.clip()` 限制在 clip 区域内，层级正确。
@@ -409,9 +415,10 @@ useEffect(() => {
 
 ### 5.1 SourceMeta.WaveformPath 在 RelinkSource 中的处理
 
-**结论: PASS**
+结论: PASS
 
 `RelinkSource` 的 SQL 包含 `waveform_path=?`，设置为 `m.WaveformPath`：
+
 ```go
 func (s *Store) RelinkSource(id int64, newPath string, m SourceMeta) error {
     _, err := s.db.Exec(`UPDATE sources SET path=?,...,waveform_path=? WHERE id=?`,
@@ -424,7 +431,7 @@ func (s *Store) RelinkSource(id int64, newPath string, m SourceMeta) error {
 
 ### 5.2 无音频源 waveform_path
 
-**结论: PASS**
+结论: PASS
 
 ```go
 waveformPath := ""
@@ -446,7 +453,7 @@ sm := store.SourceMeta{..., WaveformPath: waveformPath}
 
 ### 5.3 波形文件路径风格一致性
 
-**结论: PASS**
+结论: PASS
 
 | 资源 | 路径模式 |
 |------|---------|
@@ -490,7 +497,7 @@ if err != nil {
 
 ### 6.2 ExtractWaveform 缺少 -vn 标志
 
-**结论: LOW（性能优化）**
+结论: LOW（性能优化）
 
 当前 FFmpeg 命令未加 `-vn`，ffmpeg 仍会解码视频流（但不输出）。对于波形提取这种纯音频操作，添加 `-vn` 可显著减少 CPU 使用和内存开销。
 
@@ -508,13 +515,13 @@ cmd := exec.CommandContext(ctx, ffmpegBin,
 
 ### 6.3 processImport 步骤编号不连续
 
-**结论: LOW（代码可读性）**
+结论: LOW（代码可读性）
 
 `processImport` 中注释步骤编号为 1→2→3→4→6→5，步骤 6（波形）在步骤 5（更新 meta）之前执行。虽然执行顺序正确（波形生成在 meta 更新之前），但编号不连续影响可读性。
 
 ### 6.4 缺少 waveform 单元测试
 
-**结论: LOW（测试覆盖）**
+结论: LOW（测试覆盖）
 
 `downsampleWaveform` 是纯函数，适合单元测试，但当前无任何波形相关测试。建议添加：
 

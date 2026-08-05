@@ -5,7 +5,8 @@
 **分支:** main
 **对应计划:** `docs/superpowers/plans/2026-06-02-slice3-timeline-editing.md`
 
-**修订历史:**
+修订历史:
+
 - V1 (2026-06-02): 初始验证记录。
 
 ## 测试结果
@@ -29,7 +30,7 @@
 
 ## 新增文件
 
-```
+```text
 internal/timeline/ops.go + ops_test.go
 internal/store/history_test.go
 web/src/timelineMath.ts + .test.ts
@@ -40,6 +41,6 @@ web/src/ClipToolbar.tsx + .test.tsx
 
 ## 修改文件
 
-```
+```text
 internal/store/store.go, internal/api/api.go, web/src/api.ts
 web/src/EditorPage.tsx, web/src/EditorPage.test.tsx

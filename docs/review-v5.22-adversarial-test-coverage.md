@@ -92,10 +92,12 @@
 
 - **位置**：[web/src/EditorPage.test.tsx:749-780](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.test.tsx#L749-L780)
 - **真实控制 Date.now()**：
+
   ```ts
   const startNow = new Date("2026-07-21T00:00:00Z").getTime();
   vi.useFakeTimers({ now: startNow });
   ```
+
   `vi.useFakeTimers({ now })` 同时控制 `Date.now()` 与 `setTimeout`，确保 `deadline = Date.now() + 120000` 确定性。 ✅
 - **flaky 风险评估**：
   - 现有代码用 `Date.now() + 120000` 作为 deadline，fake timers 同步推进 `Date.now()` ✅

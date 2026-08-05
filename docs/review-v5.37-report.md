@@ -72,6 +72,7 @@ P2-V36-TC-1 为 P2（pre-existing 测试稳定性，非阻断），本阶段为�
 | Run 2 | 单文件 | 42/42 PASS | 6.86s | 3.07s | — |
 
 **关键发现**：
+
 1. 单文件 Run 1 失败，environment setup 耗时 34.60s（异常，vs 正常 3.07s）
 2. 单文件 Run 2 通过，environment setup 耗时 3.07s（正常）
 3. 同一代码、同一机器，仅环境负载差异 → 资源竞争假说确认
@@ -86,15 +87,18 @@ P2-V36-TC-1 为 P2（pre-existing 测试稳定性，非阻断），本阶段为�
 #### 4.2.3 根因调查
 
 **v5.13-7 测试结构分析**（line 1348-1389）：
+
 - 含 8 处 `await waitFor(...)`
 - 其中 2 处显式 `{ timeout: 5000 }`（line 1361, 1370）
 - 其余 6 处使用默认超时
 
 **v5.13-5b 测试结构分析**（line 1268-1315）：
+
 - 含多处 `await waitFor(...)` + controlled promise
 - 使用 controlled promise 阻止 transferStorage resolve
 
 **根因确认**：vitest 默认 test 超时 5s 不足。环境负载下 jsdom setup/teardown 累积耗时（单文件 environment 可达 34.60s vs 正常 3.07s）使多 waitFor 测试整体超过 5s test 超时。这解释了：
+
 - 单文件高负载时失败（environment 34.60s → 测试执行慢 → 超 5s）
 - 单文件正常负载时通过（environment 3.07s → 测试执行快 → 不超 5s）
 - 全量套件更易失败（42 files 累积 environment 开销）
@@ -106,12 +110,14 @@ P2-V36-TC-1 为 P2（pre-existing 测试稳定性，非阻断），本阶段为�
 ### 5.1 RED
 
 **复现证据**：
+
 - 单文件 Run 1（修复前）：2 测试超时失败
   - `v5.13-7: 连续 2 次转移后展开历史面板显示 2 条记录` → `Error: Test timed out in 5000ms`
   - `v5.13-5b: 取消按钮防双击——点击后立即 disable` → `Error: Test timed out in 5000ms`（waitFor transfer-dialog）
 - 单文件 Run 2（修复前）：42/42 PASS（环境负载正常）
 
 **复现脚本**：
+
 - `web/scripts/verify-storagepanel-flake.mjs`：连续运行单文件 5 次，断言全部 PASS
 - `web/scripts/verify-fullsuite-v537.mjs`：连续运行全量套件 N 次，断言全部 PASS
 
@@ -120,6 +126,7 @@ P2-V36-TC-1 为 P2（pre-existing 测试稳定性，非阻断），本阶段为�
 **修复方案**：per-test timeout 30000ms（路径：`it(name, fn, timeout)`）
 
 **决策理由**：
+
 1. 根因是 vitest 默认 test 超时 5s 不足（非 waitFor 超时），Path A（提高 waitFor timeout）不适用
 2. per-test timeout 最窄作用域，仅影响 2 个 flake 测试（v5.13-7 + v5.13-5b）
 3. 不削弱断言强度（断言数量与期望值不变）
@@ -129,11 +136,13 @@ P2-V36-TC-1 为 P2（pre-existing 测试稳定性，非阻断），本阶段为�
 **修改实现**：
 
 `web/src/StoragePanel.test.tsx`：
+
 - Line 1318（v5.13-5b 结尾）：`}, 30000);` + 注释
 - Line 1393（v5.13-7 结尾）：`}, 30000);` + 注释
 
 注释内容：
-```
+
+```text
 // v5.37 P2-V36-TC-1: 提高 per-test 超时至 30s，缓解环境负载下 jsdom setup/teardown
 // 累积耗时使多 waitFor 测试整体超过 vitest 默认 5s test 超时（非 waitFor 超时）
 ```
@@ -250,6 +259,7 @@ v5.37 零产品代码变更，真机测试目标为回归验证 v5.36 已闭合�
 ## 13. v5.37 任务完成总结
 
 P2-V36-TC-1 闭合完成：
+
 - 根因调查完成：vitest 默认 test 超时 5s 不足，环境负载下 jsdom setup/teardown 累积耗时使多 waitFor 测试整体超时（非 waitFor 超时）
 - 修复路径选定：per-test timeout 30000ms（最窄作用域，仅影响 v5.13-7 + v5.13-5b）
 - 修复未削弱断言强度：断言数量与期望值不变

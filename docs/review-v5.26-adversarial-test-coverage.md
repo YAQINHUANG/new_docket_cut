@@ -46,7 +46,7 @@
 
 ### 3.1 P0 问题（阻塞 tag）
 
-**无。**
+无。
 
 ### 3.2 P1 问题（tag 前必修，配套回归测试）
 
@@ -62,7 +62,7 @@
 | P2-V26-TC-2 | `TestShutdownCtxCheckAllFourPaths` 行扫描未处理多行注释块（`/* ... */`）。当前 api.go 无多行注释块含 `s.shutdownCtx.Err()` 字面量，但未来添加可能引入假阳性计数 | `internal/api/ai_plan_shutdown_test.go:457-465` | defer v5.27（增加多行注释块状态机，或在注释中说明限制） |
 | P2-V26-TC-3 | `TestPanicPathLogTruncation` 修改全局 `log` 包状态（`log.SetOutput` + `log.SetFlags`），未调 `t.Parallel()`。当前串行运行安全，但若未来改为并行会污染其他测试的 log 输出 | `internal/api/ai_plan_async_test.go:1070-1078` | defer v5.27（注释说明不并行运行的原因，或改用临时 logger） |
 | P2-V26-TC-4 | `selftest.sh` 的 sed 模式 `^\/\/go:build test$` 精确匹配整行，不匹配复杂 build tag（如 `//go:build test && !production`）或带尾空格的行。当前 store_test_helpers.go 只有简单 build tag，但未来变复杂时 sed 不会删除，selftest 步骤 3 会失败（期望 exit 1 但实际 exit 0） | `scripts/verify_no_test_helpers_selftest.sh:62` | defer v5.27（改为 `^\/\/go:build test` 前缀匹配，或用 grep -v） |
-| P2-V26-TC-5 | TC-5 未测试 `last_error` 为空时的「未知错误」分支（`status.last_error || "未知错误"`）。本测试专注「失败」+「重试」关键词，last_error 空分支由 sibling 测试覆盖（但 sibling 测试也用 "LLM timeout"，未测试空分支） | `web/src/EditorPage.test.tsx:681` | defer v5.27（补充子测试 mockGetAIPlanLightweightStatus 返回 `{ status: "failed", last_error: "" }`） |
+| P2-V26-TC-5 | TC-5 未测试 `last_error` 为空时的「未知错误」分支（`status.last_error \|\| "未知错误"`）。本测试专注「失败」+「重试」关键词，last_error 空分支由 sibling 测试覆盖（但 sibling 测试也用 "LLM timeout"，未测试空分支） | `web/src/EditorPage.test.tsx:681` | defer v5.27（补充子测试 mockGetAIPlanLightweightStatus 返回 `{ status: "failed", last_error: "" }`） |
 | P2-V26-TC-6 | `TestMarshalFailureLastErrorTruncation` 的 TC-2 单元断言与集成断言耦合在同一函数，若集成部分失败（`t.Fatalf` 退出），单元部分不会执行 | `internal/api/ai_plan_async_test.go:1008-1029` | N/A（可接受现状，共享 mock 构造代码减少重复；未来重构可拆分为 `t.Run` 子测试） |
 | P2-V26-TC-7 | `TestPanicPathLogTruncation` 断言 2（log 含 "...(truncated)"）与断言 5（r 部分以 "...(truncated)" 结尾）部分重复，断言 2 是断言 5 的弱形式，冗余 | `internal/api/ai_plan_async_test.go:1115-1118` | N/A（可接受现状，冗余断言不影响正确性） |
 
@@ -96,9 +96,9 @@
 
 3. **r 部分提取逻辑是否脆弱**：⚠️ 中等风险。
    - 用 `strings.Index(panicLine, ": ")` 提取 r 部分
-   - log.Printf 格式串是 `"runAIPlanGeneration panic planID=%d: %s"`，第一个 `: ` 出现在 `planID=N` 之后
+   - log.Printf 格式串是 `"runAIPlanGeneration panic planID=%d: %s"`，第一个 `:` 出现在 `planID=N` 之后
    - 提取逻辑 `panicLine[colonIdx+2:]` 正确 ✅
-   - **脆弱性**：若格式串改为 `"runAIPlanGeneration panic: planID=%d msg=%s"`，第一个 `: ` 在 `panic` 之后，提取逻辑会失效
+   - **脆弱性**：若格式串改为 `"runAIPlanGeneration panic: planID=%d msg=%s"`，第一个 `:` 在 `panic` 之后，提取逻辑会失效
    - **影响**：低——格式串变化会先被断言 1 捕获（"runAIPlanGeneration panic planID=" 不匹配）
 
 4. **log 全局状态隔离性**：⚠️ P2-V26-TC-3。
@@ -255,12 +255,14 @@
 
 1. **覆盖矩阵是否清晰**：✅ 是。
    - 在 `TestPanicPathLastErrorTruncation` 注释中提供 4×4 矩阵表：
+
      | 测试 | 路径 | 覆盖点 | 不覆盖 |
      |------|------|--------|--------|
      | TestPanicPathLastErrorTruncation | panic | DB last_error 截断 | log.Printf；shutdownCtx 计数 |
      | TestMarshalFailureLastErrorTruncation | marshal 失败 | DB last_error 截断（集成）+ truncateForLog 单元 | panic 路径；shutdownCtx 计数 |
      | TestShutdownCtxCheckAllFourPaths | 4 路径 | shutdownCtx.Err() 调用计数 | 截断逻辑；DB last_error 内容 |
      | TestPanicPathLogTruncation | panic | log.Printf 输出截断 | DB last_error；shutdownCtx 计数 |
+
    - 4 个测试互补覆盖 3 个维度（截断 / shutdownCtx / log）✅
 
 2. **矩阵说明是否在所有相关测试中引用**：✅ 是。
@@ -298,7 +300,7 @@
    | 多个 build tag（如 `//go:build test && !production`）| sed 模式 `^\/\/go:build test$` 精确匹配 `//go:build test`，不匹配复杂形式 | ⚠️ P2-V26-TC-4 |
    | 无 build tag | sed 不删除任何行，HELPERS_FILE 内容不变，verify 脚本检测到泄漏 exit 1 | ✅ 正确 |
    | build tag 前有空行/版权注释 | sed 精确匹配，不依赖位置 | ✅ 正确（修复 v5.25 tail -n +2 的假设）|
-   | 行尾有空格（`//go:build test `）| sed 模式 `^\/\/go:build test$` 不匹配带尾空格的行 | ⚠️ 低风险（gofmt 自动去除）|
+   | 行尾有空格（`//go:build test`）| sed 模式 `^\/\/go:build test$` 不匹配带尾空格的行 | ⚠️ 低风险（gofmt 自动去除）|
 
 2. **与 v5.25 tail -n +2 的对比**：✅ 改善。
    - v5.25 `tail -n +2` 假设第一行是 `//go:build test`，若文件首行是空行或版权注释，tail 误删非目标行
@@ -338,9 +340,11 @@
    - **v5.26 特有问题**：v5.26 显式 `|| { cleanup; exit 1; }` 调用 cleanup，虽然 trap EXIT 也会调（幂等），但显式调用表明 v5.26 的意图是「备份失败时清理」——然而 cleanup 的设计目的是「恢复 HELPERS_FILE」，在 HELPERS_FILE 尚未被修改时调用 cleanup 是多余的且有害
 
    **修复建议**（< 5 行）：
+
    ```bash
    cp "$HELPERS_FILE" "$BACKUP_FILE" || { echo "cp failed: cannot create backup of $HELPERS_FILE"; rm -f "$BACKUP_FILE"; exit 1; }
    ```
+
    - `rm -f "$BACKUP_FILE"` 删除部分写入的备份
    - `exit 1` 退出
    - trap EXIT 调 cleanup，`[ -f "$BACKUP_FILE" ]` 为 false（已 rm），跳过
@@ -398,6 +402,7 @@
 v5.26 测试覆盖维度审核**部分通过**，**0 P0 + 1 P1 + 7 P2**，P1 需 tag 前修复。
 
 **亮点**：
+
 - `TestPanicPathLogTruncation`（TC-1）真正覆盖 log.Printf 路径，5 个强断言（prefix + suffix + 长度 + 字符计数 + 后缀位置），闭环 v5.25 P2-V25-TC-1 ✅
 - TC-2「集成 + 单元」双重策略合理——PlanOutput 字段全为具体类型无法注入自定义 MarshalJSON，单元断言直接调用 truncateForLog 构造 600 字符 merr 验证截断分支 ✅
 - TC-5 toContain 断言强度合适——对中文文案无需 regex，显式断言「失败」+「重试」两个关键词，守住文案契约 ✅
@@ -407,6 +412,7 @@ v5.26 测试覆盖维度审核**部分通过**，**0 P0 + 1 P1 + 7 P2**，P1 需
 - sed 精确匹配修复 v5.25 tail -n +2 的位置假设，跨平台兼容 ✅
 
 **主要缺口**：
+
 - `selftest.sh` 步骤 1 备份失败时显式调用 cleanup，cleanup 会用部分写入的 BACKUP_FILE 覆写完整的 HELPERS_FILE，导致原始文件损坏（P1-V26-TC-1）
 - `TestShutdownCtxCheckAllFourPaths` 的 `UpdateAIPlanResult` 计数仍用 strings.Count，未同步修复为行扫描/精确匹配（P2-V26-TC-1）
 - `TestShutdownCtxCheckAllFourPaths` 行扫描未处理多行注释块（P2-V26-TC-2）

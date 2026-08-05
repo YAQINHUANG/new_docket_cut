@@ -27,7 +27,8 @@
 
 ### Task 1: DB 迁移 + 后端结构体扩展
 
-**Files:**
+Files:
+
 - Modify: `internal/store/store.go`
 - Modify: `internal/timeline/ops.go`
 - Test: `internal/timeline/ops_test.go`
@@ -38,31 +39,31 @@
 
 ```go
 type TClip struct {
-	ID       int64   `json:"id"`
-	SourceID int64   `json:"source_id"`
-	In       int     `json:"in_frame"`
-	Out      int     `json:"out_frame"`
-	TX       float64 `json:"tx"`
-	TY       float64 `json:"ty"`
-	Scale    float64 `json:"scale"`
-	Rotation float64 `json:"rotation"`
-	FitMode  string  `json:"fit_mode"`
-	FlipH    bool    `json:"flip_h"`
-	FlipV    bool    `json:"flip_v"`
-	GroupID  int64   `json:"group_id"`
-	FrameFPS int     `json:"frame_fps"`
-	Speed    float64 `json:"speed"`
-	Volume   float64 `json:"volume"`
-	Muted    bool    `json:"muted"`
-	// 色彩调色 (L-02)
-	Brightness   float64 `json:"brightness"`
-	Contrast     float64 `json:"contrast"`
-	Saturation   float64 `json:"saturation"`
-	Temperature  float64 `json:"temperature"`
-	Tint         float64 `json:"tint"`
-	// 音频淡入淡出 (L-10)
-	FadeInSec  float64 `json:"fade_in_sec"`
-	FadeOutSec float64 `json:"fade_out_sec"`
+ ID       int64   `json:"id"`
+ SourceID int64   `json:"source_id"`
+ In       int     `json:"in_frame"`
+ Out      int     `json:"out_frame"`
+ TX       float64 `json:"tx"`
+ TY       float64 `json:"ty"`
+ Scale    float64 `json:"scale"`
+ Rotation float64 `json:"rotation"`
+ FitMode  string  `json:"fit_mode"`
+ FlipH    bool    `json:"flip_h"`
+ FlipV    bool    `json:"flip_v"`
+ GroupID  int64   `json:"group_id"`
+ FrameFPS int     `json:"frame_fps"`
+ Speed    float64 `json:"speed"`
+ Volume   float64 `json:"volume"`
+ Muted    bool    `json:"muted"`
+ // 色彩调色 (L-02)
+ Brightness   float64 `json:"brightness"`
+ Contrast     float64 `json:"contrast"`
+ Saturation   float64 `json:"saturation"`
+ Temperature  float64 `json:"temperature"`
+ Tint         float64 `json:"tint"`
+ // 音频淡入淡出 (L-10)
+ FadeInSec  float64 `json:"fade_in_sec"`
+ FadeOutSec float64 `json:"fade_out_sec"`
 }
 ```
 
@@ -72,13 +73,13 @@ type TClip struct {
 
 ```go
 // Clip 结构体末尾添加：
-	Brightness   float64 `json:"brightness"`
-	Contrast     float64 `json:"contrast"`
-	Saturation   float64 `json:"saturation"`
-	Temperature  float64 `json:"temperature"`
-	Tint         float64 `json:"tint"`
-	FadeInSec    float64 `json:"fade_in_sec"`
-	FadeOutSec   float64 `json:"fade_out_sec"`
+ Brightness   float64 `json:"brightness"`
+ Contrast     float64 `json:"contrast"`
+ Saturation   float64 `json:"saturation"`
+ Temperature  float64 `json:"temperature"`
+ Tint         float64 `json:"tint"`
+ FadeInSec    float64 `json:"fade_in_sec"`
+ FadeOutSec   float64 `json:"fade_out_sec"`
 
 // ClipInput 结构体末尾添加相同字段
 ```
@@ -101,7 +102,7 @@ type TClip struct {
 
 ```go
 r, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,frame_fps,speed,volume,muted,contrast,saturation) VALUES(?,?,?,?,?,0,0,1,0,'contain',0,0,?,1.0,1.0,0,1,1)",
-	projectID, sourceID, inFrame, outFrame, next, frameFPS)
+ projectID, sourceID, inFrame, outFrame, next, frameFPS)
 ```
 
 返回的 Clip 也需要设置默认值：`Contrast: 1, Saturation: 1`
@@ -157,7 +158,8 @@ git commit -m "feat: clips 表扩展色彩/淡入淡出字段 — DB迁移+结�
 
 ### Task 2: 导出 filter_complex — eq/afade/blur
 
-**Files:**
+Files:
+
 - Modify: `internal/media/export.go`
 - Modify: `internal/api/api.go` (export handler)
 - Create: `internal/media/export_color_test.go`
@@ -166,27 +168,27 @@ git commit -m "feat: clips 表扩展色彩/淡入淡出字段 — DB迁移+结�
 
 ```go
 type ExportClipV2 struct {
-	SrcPath       string
-	SrcW, SrcH    int
-	InSec, OutSec float64
-	TX, TY        float64
-	Scale         float64
-	Rotation      float64
-	FitMode       string
-	FlipH, FlipV  bool
-	HasAudio      bool
-	Speed         float64
-	Volume        float64
-	Muted         bool
-	// 色彩调色 (L-02)
-	Brightness  float64
-	Contrast    float64
-	Saturation  float64
-	Temperature float64
-	Tint        float64
-	// 音频淡入淡出 (L-10)
-	FadeInSec  float64
-	FadeOutSec float64
+ SrcPath       string
+ SrcW, SrcH    int
+ InSec, OutSec float64
+ TX, TY        float64
+ Scale         float64
+ Rotation      float64
+ FitMode       string
+ FlipH, FlipV  bool
+ HasAudio      bool
+ Speed         float64
+ Volume        float64
+ Muted         bool
+ // 色彩调色 (L-02)
+ Brightness  float64
+ Contrast    float64
+ Saturation  float64
+ Temperature float64
+ Tint        float64
+ // 音频淡入淡出 (L-10)
+ FadeInSec  float64
+ FadeOutSec float64
 }
 ```
 
@@ -260,6 +262,7 @@ if c.FitMode == "blur" {
 - [ ] **Step 7: 编写导出测试**
 
 创建 `internal/media/export_color_test.go`，测试：
+
 - eq 滤镜在 brightness≠0 时生成
 - afade in/out 在 fadeInSec/fadeOutSec>0 时生成
 - blur 模式使用 boxblur 而非 color=black
@@ -278,7 +281,8 @@ git commit -m "feat: 导出 filter_complex 应用色彩(eq)+淡入淡出(afade)+
 
 ### Task 3: 前端类型 + transform.ts
 
-**Files:**
+Files:
+
 - Modify: `web/src/api.ts`
 - Modify: `web/src/transform.ts`
 
@@ -338,7 +342,8 @@ git commit -m "feat: 前端类型扩展色彩/淡入淡出 + colorFilter() + fit
 
 ### Task 4: PreviewPlayer CSS filter + 模糊背景层
 
-**Files:**
+Files:
+
 - Modify: `web/src/PreviewPlayer.tsx`
 
 - [ ] **Step 1: 添加 color props**
@@ -410,7 +415,8 @@ git commit -m "feat: PreviewPlayer CSS filter 色彩预览 + 模糊背景层"
 
 ### Task 5: ParamPanel 色彩控件 + 淡入淡出 + Blur 按钮
 
-**Files:**
+Files:
+
 - Modify: `web/src/ParamPanel.tsx`
 - Modify: `web/src/EditorPage.tsx`
 
@@ -437,6 +443,7 @@ onFadeChange?: (field: "fade_in_sec" | "fade_out_sec", value: number) => void;
 - [ ] **Step 3: 新增色彩调色行**
 
 在音量行之前添加 5 个 range slider：
+
 - 亮度: -1~1, step 0.05, 默认 0
 - 对比度: 0~2, step 0.05, 默认 1
 - 饱和度: 0~3, step 0.05, 默认 1
@@ -448,12 +455,14 @@ onFadeChange?: (field: "fade_in_sec" | "fade_out_sec", value: number) => void;
 - [ ] **Step 4: 新增淡入淡出行**
 
 在音量行之后添加两个 number input：
+
 - 淡入(秒): 0~10, step 0.1, 默认 0
 - 淡出(秒): 0~10, step 0.1, 默认 0
 
 - [ ] **Step 5: EditorPage 状态管理**
 
 添加 color state（brightness/contrast/saturation/temperature/tint）和 fade state（fadeInSec/fadeOutSec），参考 volume 的防抖持久化模式：
+
 - 切换片段时从 currentClip 同步
 - 修改时乐观更新 clips + 防抖 500ms 持久化（通过 setTransform API）
 - transformVersion 依赖确保 undo/redo 同步
@@ -512,14 +521,17 @@ git commit -m "test: 全量测试通过 — P1 第二批调色/淡入淡出/模�
 ## Self-Review
 
 ### Spec coverage
+
 - L-02 色彩调色: Task 1 (DB+struct) + Task 2 (eq filter) + Task 3 (colorFilter) + Task 5 (sliders) ✅
 - L-10 音频淡入淡出: Task 1 (DB+struct) + Task 2 (afade filter) + Task 5 (inputs) ✅
 - L-09 模糊背景: Task 2 (boxblur in export) + Task 3 (fitScale blur) + Task 4 (blur video layer) + Task 5 (Blur button) ✅
 
 ### Placeholder scan
+
 - No TBD/TODO found. All steps have concrete code.
 
 ### Type consistency
+
 - `Brightness/Contrast/Saturation/Temperature/Tint/FadeInSec/FadeOutSec` used consistently across TClip, Clip, ClipInput, ExportClipV2, Clip (TS), ClipTransform (TS).
 - `colorFilter()` function name consistent in transform.ts and PreviewPlayer.tsx.
 - `onColorChange` / `onFadeChange` callback names consistent.

@@ -20,7 +20,7 @@
 
 ### 1.1 keyframe API 鉴权（是否在 authed 路由组内）
 
-**结论: PASS**
+结论: PASS
 
 所有 4 条关键帧路由均注册在 `authed` 路由组内（`api.go:107-110`），必须通过登录认证才能访问：
 
@@ -33,7 +33,7 @@ authed.DELETE("/projects/:id/keyframes/:kid", s.deleteKeyframeHandler)
 
 ### 1.2 addKeyframeHandler property 白名单是否可绕过
 
-**结论: PASS**
+结论: PASS
 
 `api.go:2083-2086` 定义了白名单，`addKeyframeHandler` 在 `api.go:2112` 进行校验：
 
@@ -53,7 +53,7 @@ if !keyframePropertyWhitelist[body.Property] {
 
 ### 1.3 updateKeyframeHandler / deleteKeyframeHandler 是否校验 keyframe 归属项目
 
-**结论: FAIL [HIGH]**
+结论: FAIL [HIGH]
 
 `updateKeyframeHandler`（`api.go:2129-2153`）和 `deleteKeyframeHandler`（`api.go:2156-2163`）均从 URL 取 `kid`，但直接调用 `Store.UpdateKeyframe(kid, ...)` / `Store.DeleteKeyframe(kid)`，**未校验该关键帧是否属于 URL 中的项目 `pid`**。
 
@@ -104,7 +104,7 @@ if !ok { c.JSON(404, gin.H{"error": "clip not found"}); return }
 
 ### 2.1 PRAGMA foreign_keys = ON 是否影响现有功能
 
-**结论: PASS**
+结论: PASS
 
 `store.go:164-166` 在数据库初始化时启用外键约束：
 
@@ -118,7 +118,7 @@ if _, err := db.Exec("PRAGMA foreign_keys = ON"); err != nil {
 
 ### 2.2 ReplaceClips 级联删除 keyframes 是否正确
 
-**结论: PASS**
+结论: PASS
 
 `store.go:587-598` 在 `ReplaceClips` 中，对不再保留的片段先删除 keyframes 再删除 clips：
 
@@ -139,13 +139,13 @@ for id := range existing {
 
 ### 2.3 DeleteProject 级联删除 keyframes 顺序是否正确
 
-**结论: PASS**
+结论: PASS
 
 `store.go:290-308` 删除顺序为：keyframes -> clips -> sources -> exports -> snaps -> markers -> projects。先删 keyframes 再删 clips，顺序正确。
 
 ### 2.4 Undo/Redo 是否恢复关键帧
 
-**结论: FAIL [HIGH]**
+结论: FAIL [HIGH]
 
 `store.go:708-722` 的 `snapshotClips` 函数只快照 clips 数据（转为 `ClipInput`），**不包含 keyframes**：
 
@@ -198,12 +198,13 @@ func (s *Store) snapshotClips(projectID int64) ([]ClipInputWithKeyframes, error)
 
 ### 3.1 sendcmd 命令文件格式是否正确
 
-**结论: PASS**
+结论: PASS
 
 经查证 FFmpeg sendcmd 文档和实际使用示例，命令文件格式为 `TIME FILTER_NAME OPTION_NAME VALUE;`。
 
 生成的格式（`export.go:375`）：
-```
+
+```text
 0 eq brightness 0;
 0.033333 eq brightness 0.016667;
 ```
@@ -212,7 +213,7 @@ func (s *Store) snapshotClips(projectID int64) ([]ClipInputWithKeyframes, error)
 
 ### 3.2 调速时间轴换算是否正确
 
-**结论: FAIL [HIGH]**
+结论: FAIL [HIGH]
 
 `export.go:372` 的调速换算存在时间基准不一致：
 
@@ -230,6 +231,7 @@ clipTime := outTime * speed // 换算回片段内时间（关键帧 TimeSec 的�
 **结论**: 前端一致地使用**输出时间**作为 `TimeSec` 基准，但后端导出时将其当作**源时间**处理。当 `speed != 1` 时，关键帧查找的时间点错误，导致动画播放速度与预览不一致。
 
 **示例**:
+
 - 片段 InSec=0, OutSec=4, Speed=2，输出时长 dur0=2s
 - 用户在时间线中点（输出时间 1s）添加关键帧，`TimeSec=1.0`
 - 导出时 outTime=1.0, clipTime=1.0*2=2.0，查找 `TimeSec=2.0` 的关键帧
@@ -266,7 +268,7 @@ Keyframes: []ExportKeyframe{
 
 ### 3.3 sendcmd 失败时的退化处理是否安全
 
-**结论: PASS**
+结论: PASS
 
 `api.go:620-623` 中，`GenerateSendcmdFiles` 失败时仅记录日志，不中断导出：
 
@@ -281,7 +283,7 @@ if err := media.GenerateSendcmdFiles(ec, cmdDir, fps); err != nil {
 
 ### 3.4 interpolateKeyframes 缓动函数实现是否正确
 
-**结论: PASS**
+结论: PASS
 
 后端 `export.go:312-323` 和前端 `keyframeMath.ts:13-17` 的缓动函数实现完全一致：
 
@@ -300,7 +302,7 @@ if err := media.GenerateSendcmdFiles(ec, cmdDir, fps); err != nil {
 
 ### 4.1 keyframeMath.ts 插值算法与后端是否一致
 
-**结论: PASS**
+结论: PASS
 
 逐行对比后端 `interpolateKeyframes`（`export.go:286-328`）和前端 `interpolateKeyframes`（`keyframeMath.ts:4-22`），逻辑完全一致：
 
@@ -309,7 +311,7 @@ if err := media.GenerateSendcmdFiles(ec, cmdDir, fps); err != nil {
 
 ### 4.2 PreviewPlayer 插值是否在正确的时机触发
 
-**结论: PASS**
+结论: PASS
 
 `PreviewPlayer.tsx:93-111` 在每次渲染时计算插值，`tInClip` 基于 `currentSec`（由播放循环/拖动更新），覆盖了播放和拖动两种场景：
 
@@ -328,7 +330,7 @@ const effTransform: Transform = {
 
 ### 4.3 ParamPanel ◇ 按钮状态是否正确
 
-**结论: PASS**
+结论: PASS
 
 `ParamPanel.tsx:159-165` 使用 `hasKeyframeAt` 检查当前时间是否有关键帧（容差 0.05s），有则高亮：
 
@@ -347,7 +349,7 @@ const kfExists = (property: string): boolean => {
 
 ### 4.4 Timeline 菱形标记位置是否正确
 
-**结论: PASS**
+结论: PASS
 
 `Timeline.tsx:243-269` 按片段内时间比例定位菱形：
 
@@ -359,7 +361,7 @@ const kfX = xClip + (kf.time_sec / durSec) * wClip;
 
 ### 4.5 EditorPage keyframes 加载/刷新逻辑是否有竞态
 
-**结论: FAIL [LOW]**
+结论: FAIL [LOW]
 
 `EditorPage.tsx:269-272` 在 `currentClip?.id` 变化时异步加载 keyframes：
 
@@ -395,7 +397,7 @@ useEffect(() => {
 
 ### 5.1 关键帧数量很多时（100+）插值计算的性能
 
-**结论: PASS（可接受）**
+结论: PASS（可接受）
 
 - `interpolateKeyframes` 时间复杂度为 O(n log n)（排序）+ O(n)（查找），n 为单属性关键帧数
 - 前端每次渲染调用 7 次（7 个属性），100 个关键帧约 700 次 filter+sort 操作
@@ -406,7 +408,7 @@ useEffect(() => {
 
 ### 5.2 sendcmd 命令文件大小
 
-**结论: FAIL [MEDIUM]**
+结论: FAIL [MEDIUM]
 
 `GenerateSendcmdFiles`（`export.go:367-383`）为每一帧生成最多 3 条命令（brightness/contrast/saturation）：
 
@@ -422,7 +424,8 @@ for frame := 0; frame <= totalFrames; frame++ {
 
 1 小时视频 30fps = 108000 帧 * 3 属性 = 324000 行，每行约 30 字节，文件约 10MB。
 
-**问题**: 
+**问题**:
+
 1. 文件较大，写入和读取有 I/O 开销
 2. 大量冗余命令（值未变化时仍生成命令）
 
@@ -451,7 +454,7 @@ for frame := 0; frame <= totalFrames; frame++ {
 
 ### 5.3 Timeline 菱形渲染性能
 
-**结论: PASS**
+结论: PASS
 
 `Timeline.tsx:249` 已有视口裁剪：
 
@@ -467,7 +470,7 @@ if (kfX < xClip - 6 || kfX > xClip + wClip + 6) continue;
 
 ### 6.1 sendcmd 命令文件未清理
 
-**结论: FAIL [MEDIUM]**
+结论: FAIL [MEDIUM]
 
 `api.go:616` 创建 `cmdDir`，但导出完成（成功或失败）后**未清理**：
 
@@ -494,11 +497,12 @@ go func() {
 
 ### 6.2 Split/Duplicate 操作不转移关键帧
 
-**结论: FAIL [MEDIUM]**
+结论: FAIL [MEDIUM]
 
 `splitHandler`（`api.go:1101-1119`）和 `duplicateHandler`（`api.go:1261-1272`）均通过 `editWithHistory` -> `ReplaceClips` 执行。`ReplaceClips` 对新插入的片段（ID=0）不会复制原片段的关键帧。
 
-**影响**: 
+**影响**:
+
 - Split: 原片段被删除（keyframes 级联删除），两个新片段均无关键帧
 - Duplicate: 新片段无关键帧
 
@@ -522,7 +526,7 @@ if c.SourceClipID != 0 && c.SourceClipID != c.ID {
 
 ### 6.3 easing 值未校验
 
-**结论: FAIL [MEDIUM]**
+结论: FAIL [MEDIUM]
 
 `addKeyframeHandler` 和 `updateKeyframeHandler` 均未校验 `easing` 值。任意字符串可存入数据库。
 
@@ -552,7 +556,7 @@ if body.Easing != nil && *body.Easing != "" && !keyframeEasingWhitelist[*body.Ea
 
 ### 6.4 UpdateKeyframe 不支持修改 time_sec
 
-**结论: FAIL [LOW]**
+结论: FAIL [LOW]
 
 `store.go:886-893` 的 `UpdateKeyframe` 仅更新 `value` 和 `easing`，不支持修改 `time_sec`：
 
@@ -571,7 +575,7 @@ func (s *Store) UpdateKeyframe(id int64, value float64, easing string) error {
 
 ### 6.5 confirm() 在移动端的兼容性
 
-**结论: FAIL [LOW]**
+结论: FAIL [LOW]
 
 `Timeline.tsx:416` 使用 `confirm("Delete this keyframe?")` 弹出确认框。在移动端浏览器中，`window.confirm()` 可能被阻塞或显示不一致。
 
@@ -583,9 +587,10 @@ func (s *Store) UpdateKeyframe(id int64, value float64, easing string) error {
 
 ### 7.1 后端测试（export_keyframe_test.go: 17 个测试）
 
-**结论: PASS**
+结论: PASS
 
 覆盖场景:
+
 - 无关键帧 / 单关键帧 / 多关键帧
 - linear / ease_in / ease_out / ease_in_out 缓动
 - 边界钳制（t < 首帧 / t > 末帧）
@@ -598,9 +603,10 @@ func (s *Store) UpdateKeyframe(id int64, value float64, easing string) error {
 
 ### 7.2 前端测试（keyframeMath.test.ts: 17 个测试）
 
-**结论: PASS**
+结论: PASS
 
 覆盖场景:
+
 - 空数组 / 单关键帧 / 多关键帧
 - 边界钳制 / linear / ease_in / ease_out / ease_in_out
 - 多属性过滤 / 未排序输入
@@ -608,9 +614,10 @@ func (s *Store) UpdateKeyframe(id int64, value float64, easing string) error {
 
 ### 7.3 Store 测试（store_test.go: TestKeyframesCRUD + TestKeyframesCascadeDelete）
 
-**结论: PASS**
+结论: PASS
 
 覆盖场景:
+
 - CRUD 全流程（Add -> List -> Update -> Delete）
 - 空 easing 默认 linear
 - ListKeyframes 按 time_sec 升序

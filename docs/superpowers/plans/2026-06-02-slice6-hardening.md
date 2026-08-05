@@ -10,17 +10,20 @@
 
 ---
 
-**修订历史:**
+修订历史:
+
 - V1 (2026-06-02): 初始版本。对应需求 V6 F-07/F-13、F-06 会话、P-06/P-07、§9 异常表。前置依赖：slice 1–5（完整剪辑闭环）。
 
 ---
 
 ## 范围
+
 **做：** 源缺失检测+重链(同源 quick_hash 或 分辨率/帧率/时长±5% 匹配)、磁盘统计+20%告警+引用计数+手动清理/转移提示(系统不自动删)、单用户单活动会话(同项目重复打开提示)、断网只读+重连恢复、§9 失败态前端收口、鸿蒙真机 P-07 验收。
 **不做：** 后续版本能力(调速/调色/AI/关键帧/手机原生 App/上传/批量删除)。
 
 ## 文件结构（增量）
-```
+
+```text
 internal/relink/match.go + match_test.go    # 同源匹配判定(±5%)
 internal/store/store.go (修改)              # source 缺失状态 + 引用计数 + 孤儿
 internal/diskstat/diskstat.go + _test.go    # 磁盘剩余比例
@@ -48,25 +51,25 @@ package relink
 import "testing"
 
 func TestMatchByHash(t *testing.T) {
-	if !Match(Spec{Hash: "abc"}, Spec{Hash: "abc"}, 0.05) {
-		t.Fatal("same hash should match")
-	}
+ if !Match(Spec{Hash: "abc"}, Spec{Hash: "abc"}, 0.05) {
+  t.Fatal("same hash should match")
+ }
 }
 
 func TestMatchBySpecsWithinTolerance(t *testing.T) {
-	a := Spec{Width: 1920, Height: 1080, Fps: 30, DurationSec: 100}
-	b := Spec{Width: 1920, Height: 1080, Fps: 30, DurationSec: 103}
-	if !Match(a, b, 0.05) {
-		t.Fatal("within 5% should match")
-	}
-	c := Spec{Width: 1920, Height: 1080, Fps: 30, DurationSec: 120}
-	if Match(a, c, 0.05) {
-		t.Fatal("20% off should NOT match")
-	}
-	d := Spec{Width: 1280, Height: 720, Fps: 30, DurationSec: 100}
-	if Match(a, d, 0.05) {
-		t.Fatal("different resolution should NOT match (needs reproxy path)")
-	}
+ a := Spec{Width: 1920, Height: 1080, Fps: 30, DurationSec: 100}
+ b := Spec{Width: 1920, Height: 1080, Fps: 30, DurationSec: 103}
+ if !Match(a, b, 0.05) {
+  t.Fatal("within 5% should match")
+ }
+ c := Spec{Width: 1920, Height: 1080, Fps: 30, DurationSec: 120}
+ if Match(a, c, 0.05) {
+  t.Fatal("20% off should NOT match")
+ }
+ d := Spec{Width: 1280, Height: 720, Fps: 30, DurationSec: 100}
+ if Match(a, d, 0.05) {
+  t.Fatal("different resolution should NOT match (needs reproxy path)")
+ }
 }
 ```
 
@@ -78,33 +81,33 @@ func TestMatchBySpecsWithinTolerance(t *testing.T) {
 package relink
 
 type Spec struct {
-	Hash        string
-	Width       int
-	Height      int
-	Fps         float64
-	DurationSec float64
+ Hash        string
+ Width       int
+ Height      int
+ Fps         float64
+ DurationSec float64
 }
 
 // Match：hash 相同直接匹配；否则要求 分辨率严格相等 且 帧率/时长在 tol 容差内。
 func Match(a, b Spec, tol float64) bool {
-	if a.Hash != "" && a.Hash == b.Hash {
-		return true
-	}
-	if a.Width != b.Width || a.Height != b.Height {
-		return false
-	}
-	return within(a.Fps, b.Fps, tol) && within(a.DurationSec, b.DurationSec, tol)
+ if a.Hash != "" && a.Hash == b.Hash {
+  return true
+ }
+ if a.Width != b.Width || a.Height != b.Height {
+  return false
+ }
+ return within(a.Fps, b.Fps, tol) && within(a.DurationSec, b.DurationSec, tol)
 }
 
 func within(a, b, tol float64) bool {
-	if a == 0 {
-		return b == 0
-	}
-	d := (b - a) / a
-	if d < 0 {
-		d = -d
-	}
-	return d <= tol
+ if a == 0 {
+  return b == 0
+ }
+ d := (b - a) / a
+ if d < 0 {
+  d = -d
+ }
+ return d <= tol
 }
 ```
 
@@ -155,28 +158,28 @@ package session
 import "sync"
 
 type Lock struct {
-	mu   sync.Mutex
-	held map[int64]string
+ mu   sync.Mutex
+ held map[int64]string
 }
 
 func New() *Lock { return &Lock{held: map[int64]string{}} }
 
 func (l *Lock) Acquire(projectID int64, token string) (bool, string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if h, ok := l.held[projectID]; ok && h != token {
-		return false, h
-	}
-	l.held[projectID] = token
-	return true, ""
+ l.mu.Lock()
+ defer l.mu.Unlock()
+ if h, ok := l.held[projectID]; ok && h != token {
+  return false, h
+ }
+ l.held[projectID] = token
+ return true, ""
 }
 
 func (l *Lock) Release(projectID int64, token string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.held[projectID] == token {
-		delete(l.held, projectID)
-	}
+ l.mu.Lock()
+ defer l.mu.Unlock()
+ if l.held[projectID] == token {
+  delete(l.held, projectID)
+ }
 }
 ```
 
@@ -229,9 +232,11 @@ func (l *Lock) Release(projectID int64, token string) {
 ---
 
 ## 完成标准
+
 - 源缺失可检测并重链(±5%)；磁盘<20%告警 + 引用计数 + 手动清理(不自动删)；单活动会话；断网只读+重连恢复；§9 失败态有提示与恢复入口；鸿蒙真机通过 P-07。
 - **至此首版 P0 全部需求(除后续版本项)实现并验收。**
 
 ## Self-Review
+
 - 覆盖：F-07重链(T1/T2/T5)、§9异常表(T2/T5/T6)、F-13断网只读(T5/T6)、P-06存储(T3/T5)、F-06单会话(T4/T5)、P-07真机(T7)。
 - 类型一致：`relink.Spec/Match`(T1) 用于 T5；store `RefCount/OrphanSources/RelinkSource/MarkSourceMissing`(T2)、`diskstat.FreeRatio/LowSpace`(T3)、`session.Lock`(T4) 均在 T5 装配；前端 `health/listMissing/relink/storage`(T6)。

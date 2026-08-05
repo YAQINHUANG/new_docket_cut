@@ -73,7 +73,7 @@ resume POC / 动态超时 / 历史「仅失败」筛选 / L-11 APK 真机构建 
 
 ### 4.3 v5.25 P2 defer 闭合状态
 
-**8/8 项 P2 defer 全部闭合。**
+8/8 项 P2 defer 全部闭合。
 
 ## §5 测试验证
 
@@ -114,6 +114,7 @@ resume POC / 动态超时 / 历史「仅失败」筛选 / L-11 APK 真机构建 
 | 5. PWA 缓存更新 | ✅ PASS | `caches.keys()` 输出包含 `v5.26-pwa-20260722`，HTTP 请求 `/sw.js` 确认 CACHE_NAME 已更新 |
 
 **注**：与 v5.25 一致，浏览器真机抽查受限于项目无 clips + 存储管理无前端 UI。后端 API 行为已通过 Docker smoke 8 步间接验证，前端 React 守卫已通过 Vitest 783 测试全绿验证。
+
 ## §6 文档同步（阶段 10）
 
 CHANGELOG [v5.26] / AGENTS V119 / CLAUDE V119 / 路线图 V58 / PWA sw.js v5.26-pwa-20260722 / pwa.test.ts allowedPrefixes。

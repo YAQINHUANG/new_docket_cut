@@ -24,6 +24,7 @@
 ## R1 修复项
 
 ### P1-JOB-1 ✅ `goBackground` + `bgWG` + `WaitBackground`
+
 - 导出 ffmpeg goroutine 与 AI 权重更新计入 `bgWG`
 - `main.go`：`Close` → `WaitImports` → `WaitBackground` → `Store.Close`
 

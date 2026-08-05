@@ -10,17 +10,20 @@
 
 ---
 
-**修订历史:**
+修订历史:
+
 - V1 (2026-06-02): 初始版本。对应需求 V6 D-02/D-03/D-04/D-09、O-11~O-17、O-25。前置依赖：slice 1–3。变换字段为 slice 5 导出滤镜所读取。
 
 ---
 
 ## 范围
+
 **做：** 预览播放/暂停/全屏/scrub/帧步进(1/5/10/30/60)；时间码 HH:MM:SS:FF 向下取整；clip transform(tx/ty/scale/rotation/fit_mode/flip)；预览手势↔参数面板双向同步；输出比例切换；↻90°；镜像翻转；复制/粘贴属性；替换片段。
 **不做（后续）：** 从源导出与音频(slice 5)、重链/弱网/清理(slice 6)、调速/调色(后续版本)。
 
 ## 文件结构（增量）
-```
+
+```text
 internal/store/store.go (修改)              # clips transform 字段 + ClipInput 扩展 + project aspect_ratio
 internal/timeline/transform.go + _test.go   # fit/timecode 纯数学(后端供导出复用)
 internal/api/api.go (修改)                  # 更新变换/比例/复制属性/替换源
@@ -42,19 +45,19 @@ web/src/api.ts (修改)                       # 变换/比例/属性/替换 API
 ```go
 // internal/store/store_test.go (追加)
 func TestClipTransformPersist(t *testing.T) {
-	s := newTestStore(t)
-	p, _ := s.CreateProject("P")
-	s.ReplaceClips(p.ID, []ClipInput{{SourceID: 1, InFrame: 0, OutFrame: 50,
-		TX: 0.1, TY: -0.2, Scale: 1.5, Rotation: 90, FitMode: "cover", FlipH: true}})
-	cs, _ := s.ListClips(p.ID)
-	if cs[0].Scale != 1.5 || cs[0].Rotation != 90 || cs[0].FitMode != "cover" || !cs[0].FlipH {
-		t.Fatalf("transform not persisted: %+v", cs[0])
-	}
-	s.SetAspectRatio(p.ID, "9:16")
-	pr, _ := s.GetProject(p.ID)
-	if pr.AspectRatio != "9:16" {
-		t.Fatalf("aspect: %+v", pr)
-	}
+ s := newTestStore(t)
+ p, _ := s.CreateProject("P")
+ s.ReplaceClips(p.ID, []ClipInput{{SourceID: 1, InFrame: 0, OutFrame: 50,
+  TX: 0.1, TY: -0.2, Scale: 1.5, Rotation: 90, FitMode: "cover", FlipH: true}})
+ cs, _ := s.ListClips(p.ID)
+ if cs[0].Scale != 1.5 || cs[0].Rotation != 90 || cs[0].FitMode != "cover" || !cs[0].FlipH {
+  t.Fatalf("transform not persisted: %+v", cs[0])
+ }
+ s.SetAspectRatio(p.ID, "9:16")
+ pr, _ := s.GetProject(p.ID)
+ if pr.AspectRatio != "9:16" {
+  t.Fatalf("aspect: %+v", pr)
+ }
 }
 ```
 
@@ -86,26 +89,26 @@ import "testing"
 func approx(a, b float64) bool { d := a - b; return d < 1e-9 && d > -1e-9 }
 
 func TestFitScaleContainCover(t *testing.T) {
-	contain := FitScale(1920, 1080, 1080, 1920, "contain")
-	cover := FitScale(1920, 1080, 1080, 1920, "cover")
-	if !approx(contain, 1080.0/1920.0) {
-		t.Fatalf("contain: %v", contain)
-	}
-	if !approx(cover, 1920.0/1080.0) {
-		t.Fatalf("cover: %v", cover)
-	}
+ contain := FitScale(1920, 1080, 1080, 1920, "contain")
+ cover := FitScale(1920, 1080, 1080, 1920, "cover")
+ if !approx(contain, 1080.0/1920.0) {
+  t.Fatalf("contain: %v", contain)
+ }
+ if !approx(cover, 1920.0/1080.0) {
+  t.Fatalf("cover: %v", cover)
+ }
 }
 
 func TestTimecodeFloor(t *testing.T) {
-	if got := Timecode(95, 30); got != "00:00:03:05" {
-		t.Fatalf("timecode: %s", got)
-	}
-	if got := Timecode(0, 30); got != "00:00:00:00" {
-		t.Fatalf("zero: %s", got)
-	}
-	if got := Timecode(30, 30); got != "00:00:01:00" {
-		t.Fatalf("one sec: %s", got)
-	}
+ if got := Timecode(95, 30); got != "00:00:03:05" {
+  t.Fatalf("timecode: %s", got)
+ }
+ if got := Timecode(0, 30); got != "00:00:00:00" {
+  t.Fatalf("zero: %s", got)
+ }
+ if got := Timecode(30, 30); got != "00:00:01:00" {
+  t.Fatalf("one sec: %s", got)
+ }
 }
 ```
 
@@ -120,31 +123,31 @@ import "fmt"
 
 // FitScale 计算把 src 适配进 out 画框的基础缩放（contain 取较小、cover 取较大）。
 func FitScale(srcW, srcH, outW, outH int, mode string) float64 {
-	sx := float64(outW) / float64(srcW)
-	sy := float64(outH) / float64(srcH)
-	if mode == "cover" {
-		if sx > sy {
-			return sx
-		}
-		return sy
-	}
-	if sx < sy {
-		return sx
-	}
-	return sy
+ sx := float64(outW) / float64(srcW)
+ sy := float64(outH) / float64(srcH)
+ if mode == "cover" {
+  if sx > sy {
+   return sx
+  }
+  return sy
+ }
+ if sx < sy {
+  return sx
+ }
+ return sy
 }
 
 // Timecode 把帧号格式化为 HH:MM:SS:FF，秒向下取整。
 func Timecode(frame, fps int) string {
-	if fps <= 0 {
-		fps = 30
-	}
-	totalSec := frame / fps
-	ff := frame % fps
-	h := totalSec / 3600
-	m := (totalSec % 3600) / 60
-	s := totalSec % 60
-	return fmt.Sprintf("%02d:%02d:%02d:%02d", h, m, s, ff)
+ if fps <= 0 {
+  fps = 30
+ }
+ totalSec := frame / fps
+ ff := frame % fps
+ h := totalSec / 3600
+ m := (totalSec % 3600) / 60
+ s := totalSec % 60
+ return fmt.Sprintf("%02d:%02d:%02d:%02d", h, m, s, ff)
 }
 ```
 
@@ -273,8 +276,10 @@ export function cssTransform(t: Transform): string {
 ---
 
 ## 完成标准
+
 - 预览播放/帧步进/时间码(向下取整)正确；transform 双向绑定生效并入库；比例/旋转/镜像/复制属性/替换可用；刷新恢复。变换字段供 slice 5 导出读取。
 
 ## Self-Review
+
 - 覆盖：D-02/D-04(T5)、D-03时间码(T2/T4/T5)、D-09全屏(T5)、O-11缩放旋转平移(T6)、O-12参数面板双向(T4/T6)、O-13比例(T3/T6)、O-14帧步进(T5)、O-15↻90°(T6)、O-16复制属性(T3/T6)、O-17替换(T3/T6)、O-25镜像翻转(T4/T6)。
 - 类型一致：`ClipInput` 变换字段(T1) 与 `FitScale/Timecode`(T2)、前端 `Transform/cssTransform/timecode/fitScale`(T4) 对齐；`PreviewPlayer`(T5) 与 `ParamPanel`(T6) 共享 EditorPage 的 transform 单一数据源实现双向绑定。

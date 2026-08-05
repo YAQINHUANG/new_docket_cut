@@ -33,7 +33,8 @@
 
 ### Task 30: diskstat_unix.go 除零防护
 
-**Files:**
+Files:
+
 - Modify: `internal/diskstat/diskstat_unix.go:14`
 - Test: `internal/diskstat/diskstat_test.go`
 
@@ -49,19 +50,19 @@ package diskstat
 import "testing"
 
 func TestFreeRatioZeroTotal(t *testing.T) {
-	// total=0 时应返回 0 而非 NaN
-	ratio := safeDiv(0, 0)
-	if ratio != 0 {
-		t.Errorf("expected 0 for 0/0, got %v", ratio)
-	}
-	ratio = safeDiv(100, 0)
-	if ratio != 0 {
-		t.Errorf("expected 0 for 100/0, got %v", ratio)
-	}
-	ratio = safeDiv(50, 100)
-	if ratio != 0.5 {
-		t.Errorf("expected 0.5 for 50/100, got %v", ratio)
-	}
+ // total=0 时应返回 0 而非 NaN
+ ratio := safeDiv(0, 0)
+ if ratio != 0 {
+  t.Errorf("expected 0 for 0/0, got %v", ratio)
+ }
+ ratio = safeDiv(100, 0)
+ if ratio != 0 {
+  t.Errorf("expected 0 for 100/0, got %v", ratio)
+ }
+ ratio = safeDiv(50, 100)
+ if ratio != 0.5 {
+  t.Errorf("expected 0.5 for 50/100, got %v", ratio)
+ }
 }
 ```
 
@@ -82,20 +83,20 @@ package diskstat
 import "syscall"
 
 func safeDiv(free, total float64) float64 {
-	if total == 0 {
-		return 0
-	}
-	return free / total
+ if total == 0 {
+  return 0
+ }
+ return free / total
 }
 
 func FreeRatio(path string) (float64, error) {
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(path, &st); err != nil {
-		return 0, err
-	}
-	free := float64(st.Bavail) * float64(st.Bsize)
-	total := float64(st.Blocks) * float64(st.Bsize)
-	return safeDiv(free, total), nil
+ var st syscall.Statfs_t
+ if err := syscall.Statfs(path, &st); err != nil {
+  return 0, err
+ }
+ free := float64(st.Bavail) * float64(st.Bsize)
+ total := float64(st.Blocks) * float64(st.Bsize)
+ return safeDiv(free, total), nil
 }
 ```
 
@@ -115,7 +116,8 @@ git commit -m "fix: diskstat_unix 除零防护，total=0 时返回 0 而非 NaN"
 
 ### Task 31: QuickHash Read 错误检查
 
-**Files:**
+Files:
+
 - Modify: `internal/media/hash.go:25-26,34-35`
 - Test: `internal/media/hash_test.go`
 
@@ -125,17 +127,17 @@ git commit -m "fix: diskstat_unix 除零防护，total=0 时返回 0 而非 NaN"
 
 ```go
 func TestQuickHashReadError(t *testing.T) {
-	// 创建一个可读但内容为空的文件，验证不 panic
-	tmp := t.TempDir() + "/empty.mp4"
-	os.WriteFile(tmp, []byte{}, 0644)
-	hash, err := QuickHash(tmp)
-	// 空文件应正常返回哈希（size:0），不报错
-	if err != nil {
-		t.Errorf("empty file should not error: %v", err)
-	}
-	if hash == "" {
-		t.Error("empty file should return non-empty hash")
-	}
+ // 创建一个可读但内容为空的文件，验证不 panic
+ tmp := t.TempDir() + "/empty.mp4"
+ os.WriteFile(tmp, []byte{}, 0644)
+ hash, err := QuickHash(tmp)
+ // 空文件应正常返回哈希（size:0），不报错
+ if err != nil {
+  t.Errorf("empty file should not error: %v", err)
+ }
+ if hash == "" {
+  t.Error("empty file should return non-empty hash")
+ }
 }
 ```
 
@@ -147,31 +149,37 @@ Expected: PASS（当前实现功能上正确，但忽略 Read 错误不规范）
 - [ ] **Step 3: 修改 QuickHash — 检查 Read 错误**
 
 将 `internal/media/hash.go:25-26`：
+
 ```go
-	n, _ := f.Read(head)
-	h.Write(head[:n])
+ n, _ := f.Read(head)
+ h.Write(head[:n])
 ```
+
 改为：
+
 ```go
-	n, err := f.Read(head)
-	if err != nil && err != io.EOF {
-		return "", fmt.Errorf("read head: %w", err)
-	}
-	h.Write(head[:n])
+ n, err := f.Read(head)
+ if err != nil && err != io.EOF {
+  return "", fmt.Errorf("read head: %w", err)
+ }
+ h.Write(head[:n])
 ```
 
 将第 34-35 行：
+
 ```go
-	tn, _ := f.Read(tail)
-	h.Write(tail[:tn])
+ tn, _ := f.Read(tail)
+ h.Write(tail[:tn])
 ```
+
 改为：
+
 ```go
-	tn, err := f.Read(tail)
-	if err != nil && err != io.EOF {
-		return "", fmt.Errorf("read tail: %w", err)
-	}
-	h.Write(tail[:tn])
+ tn, err := f.Read(tail)
+ if err != nil && err != io.EOF {
+  return "", fmt.Errorf("read tail: %w", err)
+ }
+ h.Write(tail[:tn])
 ```
 
 - [ ] **Step 4: 运行测试验证通过**
@@ -190,7 +198,8 @@ git commit -m "fix: QuickHash 检查 Read 错误，防止部分读取导致误�
 
 ### Task 32: config.go 必填字段校验
 
-**Files:**
+Files:
+
 - Modify: `internal/config/config.go:38-42`
 - Test: `internal/config/config_test.go`
 
@@ -202,30 +211,30 @@ git commit -m "fix: QuickHash 检查 Read 错误，防止部分读取导致误�
 package config
 
 import (
-	"os"
-	"testing"
+ "os"
+ "testing"
 )
 
 func TestLoadMissingRequired(t *testing.T) {
-	tmp := t.TempDir() + "/config.yaml"
-	// 缺少 addr 和 data_dir
-	os.WriteFile(tmp, []byte("auth:\n  username: admin\n  password_hash: x\n"), 0644)
-	_, err := Load(tmp)
-	if err == nil {
-		t.Error("expected error for missing addr/data_dir, got nil")
-	}
+ tmp := t.TempDir() + "/config.yaml"
+ // 缺少 addr 和 data_dir
+ os.WriteFile(tmp, []byte("auth:\n  username: admin\n  password_hash: x\n"), 0644)
+ _, err := Load(tmp)
+ if err == nil {
+  t.Error("expected error for missing addr/data_dir, got nil")
+ }
 }
 
 func TestLoadValid(t *testing.T) {
-	tmp := t.TempDir() + "/config.yaml"
-	os.WriteFile(tmp, []byte("server:\n  addr: \":8080\"\n  data_dir: \"./data\"\nauth:\n  username: admin\n  password_hash: x\n"), 0644)
-	c, err := Load(tmp)
-	if err != nil {
-		t.Fatalf("expected success, got %v", err)
-	}
-	if c.Server.Addr != ":8080" {
-		t.Errorf("expected addr :8080, got %s", c.Server.Addr)
-	}
+ tmp := t.TempDir() + "/config.yaml"
+ os.WriteFile(tmp, []byte("server:\n  addr: \":8080\"\n  data_dir: \"./data\"\nauth:\n  username: admin\n  password_hash: x\n"), 0644)
+ c, err := Load(tmp)
+ if err != nil {
+  t.Fatalf("expected success, got %v", err)
+ }
+ if c.Server.Addr != ":8080" {
+  t.Errorf("expected addr :8080, got %s", c.Server.Addr)
+ }
 }
 ```
 
@@ -239,15 +248,15 @@ Expected: FAIL (当前 Load 不校验必填字段)
 在 `internal/config/config.go` 的 `Load` 函数中，在 `return &c, nil` 之前添加：
 
 ```go
-	if c.Server.Addr == "" {
-		return nil, fmt.Errorf("config: server.addr is required")
-	}
-	if c.Server.DataDir == "" {
-		return nil, fmt.Errorf("config: server.data_dir is required")
-	}
-	if c.Auth.Username == "" || c.Auth.PasswordHash == "" {
-		return nil, fmt.Errorf("config: auth.username and auth.password_hash are required")
-	}
+ if c.Server.Addr == "" {
+  return nil, fmt.Errorf("config: server.addr is required")
+ }
+ if c.Server.DataDir == "" {
+  return nil, fmt.Errorf("config: server.data_dir is required")
+ }
+ if c.Auth.Username == "" || c.Auth.PasswordHash == "" {
+  return nil, fmt.Errorf("config: auth.username and auth.password_hash are required")
+ }
 ```
 
 - [ ] **Step 4: 运行测试验证通过**
@@ -266,7 +275,8 @@ git commit -m "fix: config.go 添加必填字段校验，空值时启动即报�
 
 ### Task 33: FramesToSeconds fps=0 防护
 
-**Files:**
+Files:
+
 - Modify: `internal/timeline/frame.go:9-11`
 - Test: `internal/timeline/frame_test.go`
 
@@ -276,17 +286,17 @@ git commit -m "fix: config.go 添加必填字段校验，空值时启动即报�
 
 ```go
 func TestFramesToSecondsZeroFPS(t *testing.T) {
-	got := FramesToSeconds(100, 0)
-	if got != 0 {
-		t.Errorf("expected 0 for fps=0, got %v", got)
-	}
+ got := FramesToSeconds(100, 0)
+ if got != 0 {
+  t.Errorf("expected 0 for fps=0, got %v", got)
+ }
 }
 
 func TestSecondsToFramesZeroFPS(t *testing.T) {
-	got := SecondsToFrames(10.0, 0)
-	if got != 0 {
-		t.Errorf("expected 0 for fps=0, got %v", got)
-	}
+ got := SecondsToFrames(10.0, 0)
+ if got != 0 {
+  t.Errorf("expected 0 for fps=0, got %v", got)
+ }
 }
 ```
 
@@ -305,17 +315,17 @@ package timeline
 import "math"
 
 func SecondsToFrames(sec float64, fps int) int {
-	if fps <= 0 {
-		return 0
-	}
-	return int(math.Round(sec * float64(fps)))
+ if fps <= 0 {
+  return 0
+ }
+ return int(math.Round(sec * float64(fps)))
 }
 
 func FramesToSeconds(frame, fps int) float64 {
-	if fps <= 0 {
-		return 0
-	}
-	return float64(frame) / float64(fps)
+ if fps <= 0 {
+  return 0
+ }
+ return float64(frame) / float64(fps)
 }
 ```
 
@@ -335,53 +345,61 @@ git commit -m "fix: FramesToSeconds/SecondsToFrames 添加 fps=0 防护"
 
 ### Task 34: export handler 错误检查 + aspectHandler 格式校验
 
-**Files:**
+Files:
+
 - Modify: `internal/api/api.go` (export handler + aspectHandler)
 
 - [ ] **Step 1: 修改 export handler — 检查 ListClips/GetProject 错误**
 
 在 `internal/api/api.go` 的 `export` 函数中，找到：
+
 ```go
-	clips, _ := s.d.Store.ListClips(pid)
+ clips, _ := s.d.Store.ListClips(pid)
 ```
+
 改为：
+
 ```go
-	clips, err := s.d.Store.ListClips(pid)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "list clips: " + err.Error()})
-		return
-	}
+ clips, err := s.d.Store.ListClips(pid)
+ if err != nil {
+  c.JSON(http.StatusInternalServerError, gin.H{"error": "list clips: " + err.Error()})
+  return
+ }
 ```
 
 找到：
+
 ```go
-	proj, _ := s.d.Store.GetProject(pid)
+ proj, _ := s.d.Store.GetProject(pid)
 ```
+
 改为：
+
 ```go
-	proj, err := s.d.Store.GetProject(pid)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "get project: " + err.Error()})
-		return
-	}
+ proj, err := s.d.Store.GetProject(pid)
+ if err != nil {
+  c.JSON(http.StatusInternalServerError, gin.H{"error": "get project: " + err.Error()})
+  return
+ }
 ```
 
 - [ ] **Step 2: 修改 aspectHandler — 校验 ratio 格式**
 
 在 `aspectHandler` 中，在设置 aspect_ratio 之前添加格式校验：
+
 ```go
-	// 校验 ratio 格式为 W:H
-	parts := strings.Split(body.Ratio, ":")
-	if len(parts) != 2 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "ratio must be W:H format"})
-		return
-	}
-	w, e1 := strconv.Atoi(parts[0])
-	h, e2 := strconv.Atoi(parts[1])
-	if e1 != nil || e2 != nil || w <= 0 || h <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "ratio must be positive integers W:H"})
-		return
-	}
+ // 校验 ratio 格式为 W:H
+ parts := strings.Split(body.Ratio, ":")
+ if len(parts) != 2 {
+  c.JSON(http.StatusBadRequest, gin.H{"error": "ratio must be W:H format"})
+  return
+ }
+ w, e1 := strconv.Atoi(parts[0])
+ h, e2 := strconv.Atoi(parts[1])
+ if e1 != nil || e2 != nil || w <= 0 || h <= 0 {
+  c.JSON(http.StatusBadRequest, gin.H{"error": "ratio must be positive integers W:H"})
+  return
+ }
 ```
 
 - [ ] **Step 3: 运行全部 API 测试**
@@ -402,7 +420,8 @@ git commit -m "fix: export handler 检查 ListClips/GetProject 错误 + aspectHa
 
 ### Task 35: ProjectsPage 错误处理
 
-**Files:**
+Files:
+
 - Modify: `web/src/ProjectsPage.tsx`
 
 - [ ] **Step 1: 写失败测试 — create 失败时显示错误**
@@ -526,7 +545,8 @@ git commit -m "fix: ProjectsPage 所有操作添加 try-catch 错误处理 + Ent
 
 ### Task 36: LoginPage Enter 提交 + loading 状态
 
-**Files:**
+Files:
+
 - Modify: `web/src/LoginPage.tsx`
 
 - [ ] **Step 1: 修改 LoginPage — 添加 Enter 提交和 loading**
@@ -581,7 +601,8 @@ git commit -m "fix: LoginPage 添加 Enter 键提交和 loading 状态"
 
 ### Task 37: ExportedList 错误处理
 
-**Files:**
+Files:
+
 - Modify: `web/src/ExportedList.tsx`
 
 - [ ] **Step 1: 修改 ExportedList — 删除/重命名添加 try-catch**
@@ -609,6 +630,7 @@ git commit -m "fix: LoginPage 添加 Enter 键提交和 loading 状态"
 ```
 
 并在渲染部分添加错误提示（在 `<h4>` 行之后）：
+
 ```tsx
       {err && <p style={{ color: "salmon", fontSize: 12 }}>{err}</p>}
 ```
@@ -629,7 +651,8 @@ git commit -m "fix: ExportedList 删除/重命名添加 try-catch 错误处理"
 
 ### Task 38: exportDims.ts 取偶修复
 
-**Files:**
+Files:
+
 - Modify: `web/src/exportDims.ts:31`
 
 - [ ] **Step 1: 写失败测试 — shortSide 为奇数时 long 边也用取偶后的值**
@@ -662,10 +685,13 @@ Expected: FAIL (当前用 shortSide 而非 short 计算 long)
 - [ ] **Step 3: 修改 exportDims.ts — 用取偶后的 short 计算 long**
 
 将 `web/src/exportDims.ts:31`：
+
 ```tsx
   const long = even(Math.round((shortSide * hi) / lo));
 ```
+
 改为：
+
 ```tsx
   const long = even(Math.round((short * hi) / lo));
 ```
@@ -686,18 +712,22 @@ git commit -m "fix: exportDims long 边用取偶后的 short 计算，消除奇�
 
 ### Task 39: EditorPage aspect.split 容错 + StatusToasts onRetry
 
-**Files:**
+Files:
+
 - Modify: `web/src/EditorPage.tsx:429`
 - Modify: `web/src/EditorPage.tsx:335` (StatusToasts)
 
 - [ ] **Step 1: 修改 aspect.split — 添加 NaN 容错**
 
 在 `web/src/EditorPage.tsx` 中，找到第 429 行：
+
 ```tsx
             const [outW, outH] = aspect.split(":").map(Number);
             const newScale = fitScale(srcW, srcH, outW, outH, mode);
 ```
+
 替换为：
+
 ```tsx
             const [outW, outH] = aspect.split(":").map(Number);
             const safeW = Number.isFinite(outW) && outW > 0 ? outW : 16;
@@ -708,10 +738,13 @@ git commit -m "fix: exportDims long 边用取偶后的 short 计算，消除奇�
 - [ ] **Step 2: 修改 StatusToasts — 传入 onRetry 回调**
 
 找到第 335 行：
+
 ```tsx
       <StatusToasts sources={sources} storageLow={storageLow} />
 ```
+
 替换为：
+
 ```tsx
       <StatusToasts sources={sources} storageLow={storageLow} onRetry={() => refresh()} />
 ```
@@ -732,7 +765,8 @@ git commit -m "fix: EditorPage aspect.split 添加 NaN 容错 + StatusToasts 传
 
 ### Task 40: 删除 timelineGesture.ts 死代码
 
-**Files:**
+Files:
+
 - Delete: `web/src/timelineGesture.ts`
 
 - [ ] **Step 1: 确认无引用**
@@ -760,16 +794,20 @@ git commit -m "refactor: 删除未使用的 timelineGesture.ts 死代码"
 
 ### Task 41: PreviewPlayer 高速档 interval 限制
 
-**Files:**
+Files:
+
 - Modify: `web/src/PreviewPlayer.tsx` (播放循环 intervalMs)
 
 - [ ] **Step 1: 修改 intervalMs — 限制最小间隔为 16ms**
 
 在 `web/src/PreviewPlayer.tsx` 中，找到 intervalMs 计算处：
+
 ```tsx
     const intervalMs = 1000 / (effectiveFps * speed);
 ```
+
 替换为：
+
 ```tsx
     const intervalMs = Math.max(1000 / (effectiveFps * speed), 16); // 最小 16ms 防止占满主线程
 ```

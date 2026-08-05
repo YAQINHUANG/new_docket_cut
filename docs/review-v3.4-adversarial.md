@@ -24,6 +24,7 @@
 #### A1 — 关键帧预览导出语义分叉（D2，P1）
 
 **攻击链**：
+
 1. 攻击者（或善意用户）为片段添加 `scale` 关键帧动画
 2. 前端 `interpolateKeyframes`（keyframeMath.ts:4-25）对所有属性插值，预览显示缩放动画
 3. 用户相信剪辑已配置动画，导出
@@ -39,6 +40,7 @@
 #### A2 — WS 协议字段谎言（D14，P2）
 
 **攻击链**：
+
 1. 后端 `pubProgress` 发送 `{"source_id":..., "phase":..., "status":...}`（api.go:775）
 2. 前端 `ProgressMsg` 类型声明 `{type, pct?, msg?}`（api.ts:360）
 3. 当前唯一消费者 `SourceLibrary.tsx:50` 传入 `() => refresh()` 忽略消息体 → 运行时无 bug
@@ -54,6 +56,7 @@
 #### A3 — relink codec 不校验导致 proxy 污染（D1，P1）
 
 **攻击链**：
+
 1. 用户导入 S1（h264），系统生成 P1（基于 S1）
 2. 用户 relink 到 S2（hevc，同分辨率/帧率/时长，5% 容差匹配通过）
 3. `relink.Match` 不比 codec → 返回 true
@@ -69,6 +72,7 @@
 #### A4 — uploads IDOR（D13，P2）
 
 **攻击链**：
+
 1. 用户 A 上传文件，保存为 `/files/uploads/<unixSec>_<origName>`
 2. 用户 B 猜测时间戳 + 文件名，访问 `/files/uploads/<ts>_<name>`
 3. serveFile 无 uploads case，仅 requireAuth + isPathWithinDir → B 读取 A 的上传文件
@@ -82,6 +86,7 @@
 #### A5 — 关键帧 value 无范围校验（D10，P2）
 
 **攻击链**：
+
 1. 攻击者直接 POST `/api/projects/:id/clips/:cid/keyframes` 传 `{"property":"brightness","value":9999}`
 2. 后端接受，存入 DB
 3. 导出 sendcmd 写入 `eq brightness 9999`
@@ -94,6 +99,7 @@
 #### A6 — 关键帧 time_sec 无上限（D7，P2）
 
 **攻击链**：
+
 1. 攻击者传 `{"time_sec": 99999}`
 2. 后端仅校验 `>= 0`，接受
 3. 关键帧 time_sec 远超片段时长，插值永远不到达
@@ -106,6 +112,7 @@
 #### A7 — AI 计划可绕过 fade 范围校验（D8，P2）
 
 **攻击链**：
+
 1. LLM 生成恶意 plan_json（prompt injection 或直接构造），包含 `{"action":"transform","fields":{"fade_out_sec":999999}}`
 2. `applyAIPlanHandler` 调用 `applyTransformField`，未校验范围
 3. 写入 `clips.fade_out_sec=999999`
@@ -120,6 +127,7 @@
 #### A8 — 批量删除双击（D5，P1）
 
 **攻击链**：
+
 1. 用户狂点"批量删除"按钮
 2. 第一次点击：`await batchDeleteClips` 挂起，`selectedClipIds` 未清空
 3. 第二次点击：闭包中 `selectedClipIds` 仍有值，发起第二次 API
@@ -135,6 +143,7 @@
 #### A9 — 旧快照恢复清空关键帧（D12，P2）
 
 **攻击链**：
+
 1. DB 中存在升级前（pre-L-20）的 undo/redo 快照（裸 []ClipInput 格式）
 2. `unmarshalSnapshot` 回退为 `SnapshotData{Clips: inputs}`，Keyframes=nil
 3. 用户 undo 到该快照

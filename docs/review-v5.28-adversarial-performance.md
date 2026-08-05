@@ -24,11 +24,11 @@
 
 ### §2.1 P0/P1
 
-**无 P0 / 无 P1 级问题。**
+无 P0 / 无 P1 级问题。
 
 ### §2.2 P2 级问题（可 defer）
 
-**无 P2 级问题。**
+无 P2 级问题。
 
 ### §2.3 各改动性能影响
 
@@ -51,6 +51,7 @@
 **改动**：`TestShutdownCtxCheckAllFourPaths` 内联计数逻辑提取为 `countShutdownCtxAndUpdateCalls(funcBody) (codeCount, updateCount int)`。
 
 **分析**：
+
 - Go 函数调用开销在纳秒级，且编译器对小函数会自动内联，实际开销趋近于 0
 - 调用频次：单测内调用 1 次（主测试）+ 2 次（边界测试）= 3 次/测试运行
 - helper 内部复杂度：`strings.Split` O(n) + 逐行扫描 O(n) = O(n)，n ≈ 100 行
@@ -63,6 +64,7 @@
 **改动**：`TestBlockCommentStateMachineStringLiteral` 验证状态机对各种 `/* */` 模式的计数行为。
 
 **分析**：
+
 - 输入规模：`normalBody` 8 行 + `limitBody` 4 行，均为小字符串（< 200 字节）
 - `strings.Split`/`strings.Count`/`strings.HasPrefix`/`strings.Contains` 在小输入上均为 O(n) 且常数极小
 - 测试新增 1 个 `t.Fatalf` 路径，无 goroutine、无 HTTP、无 DB
@@ -75,7 +77,9 @@
 **改动**：`web/public/sw.js` `CACHE_NAME` 由 `v5.27-pwa-*` 升级为 `v5.28-pwa-20260722`。
 
 **分析**：
+
 - 版本升级触发 SW `activate` 事件，执行缓存清理逻辑：
+
   ```js
   const keys = await caches.keys();
   const otherKeys = keys.filter((k) => k !== CACHE_NAME);
@@ -85,6 +89,7 @@
     await Promise.all(toDelete.map((k) => caches.delete(k)));
   }
   ```
+
 - 复杂度：`caches.keys()` O(n) + `filter` O(n) + `sort` O(n log n) + `slice` O(n) + `Promise.all(delete)` O(n)，n = 历史缓存版本数
 - 实际 n 值：用户浏览器中通常 ≤ 3（当前 + 上一版本 + 偶发残留），最坏 ≤ 10
 - 保留策略（`slice(0, -1)`）确保上一版本缓存不删除，避免旧页面懒加载 chunk 404
@@ -99,6 +104,7 @@
 **改动**：`allowedPrefixes` 数组追加 `"v5.28-pwa-"`（现 10 项，原 9 项）。
 
 **分析**：
+
 - `Array.some()` 线性扫描，O(n)，n=10
 - 每项内执行 1 次正则 `test()`，正则长度 ~30 字符
 - 单测内执行 1 次，增量耗时 < 0.1ms
@@ -108,6 +114,7 @@
 ### §3.5 生产代码性能影响
 
 **本轮无生产代码变更**：
+
 - `ai_plan_shutdown_test.go` / `ai_plan_async_test.go`：`_test.go` 后缀，Go 编译器不将其纳入生产二进制
 - `sw.js`：PWA Service Worker，已在前述 §3.3 评估
 - `pwa.test.ts`：Vitest 测试文件，不进入生产构建

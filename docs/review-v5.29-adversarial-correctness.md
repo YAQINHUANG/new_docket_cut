@@ -33,17 +33,18 @@
 
 ### §2.1 P0/P1
 
-**无 P0 / 无 P1 级问题。**
+无 P0 / 无 P1 级问题。
 
 ### §2.2 P2 级问题
 
-**无 P2 级问题。**
+无 P2 级问题。
 
 ### §2.3 各改动正确性验证
 
 #### 场景 6-8 期望值验证 ✅
 
 **状态机逻辑**（`ai_plan_shutdown_test.go:499-524`）：
+
 ```go
 if strings.Contains(trimmedLine, "/*") {
     if !strings.Contains(trimmedLine, "*/") {
@@ -53,26 +54,32 @@ if strings.Contains(trimmedLine, "/*") {
 }
 ```
 
-**场景 6：代码后跟行内块注释**
+场景 6：代码后跟行内块注释
+
 ```go
-inlineTrailing := `	s.shutdownCtx.Err() /* trailing comment */`
+inlineTrailing := ` s.shutdownCtx.Err() /* trailing comment */`
 ```
+
 - 行含 `/*`，状态机执行 `continue` 跳过整行
 - 期望：codeCount=0 ✅
 - 手动推演：trimmedLine 含 `/*` → continue → 不计数 ✅
 
-**场景 7：行内块注释后跟代码**
+场景 7：行内块注释后跟代码
+
 ```go
 inlineLeading := `/* leading */ s.shutdownCtx.Err()`
 ```
+
 - 行含 `/*`，状态机执行 `continue` 跳过整行
 - 期望：codeCount=0 ✅
 - 手动推演：trimmedLine 含 `/*` → continue → 不计数 ✅
 
-**场景 8：多个行内块注释夹代码**
+场景 8：多个行内块注释夹代码
+
 ```go
 inlineMultiple := `/* a */ s.shutdownCtx.Err() /* b */`
 ```
+
 - 行含 `/*`，状态机执行 `continue` 跳过整行
 - 期望：codeCount=0 ✅
 - 手动推演：trimmedLine 含 `/*` → continue → 不计数 ✅
@@ -81,10 +88,12 @@ inlineMultiple := `/* a */ s.shutdownCtx.Err() /* b */`
 
 #### 4 个边界测试期望值验证 ✅
 
-**边界 1：空字符串**
+边界 1：空字符串
+
 ```go
 codeCount, updateCount := countShutdownCtxAndUpdateCalls("")
 ```
+
 - `strings.Split("", "\n")` 返回 `[""]`（1 个空字符串元素）
 - 遍历 1 行，trimmedLine=""
 - 不含 `/*`、不含 `*/`、不以 `//` 开头 → 计数
@@ -92,7 +101,8 @@ codeCount, updateCount := countShutdownCtxAndUpdateCalls("")
 - `strings.Count("", "s.d.Store.UpdateAIPlanResult(")` = 0
 - 期望：(0,0) ✅
 
-**边界 2：纯注释函数体**
+边界 2：纯注释函数体
+
 ```go
 pureCommentBody := `// only comments
 /* block comment */
@@ -101,6 +111,7 @@ line
 block
 */`
 ```
+
 - 行 1：`// only comments` → HasPrefix("//") → continue
 - 行 2：`/* block comment */` → 含 `/*` 且含 `*/` → continue（不进入块模式）
 - 行 3：`/* multi` → 含 `/*` 不含 `*/` → inBlockComment=true, continue
@@ -109,23 +120,27 @@ block
 - 所有行均未计数
 - 期望：(0,0) ✅
 
-**边界 3：未闭合块注释**
+边界 3：未闭合块注释
+
 ```go
 unclosedBody := `/* unclosed
 s.shutdownCtx.Err()
 s.d.Store.UpdateAIPlanResult(`
 ```
+
 - 行 1：`/* unclosed` → 含 `/*` 不含 `*/` → inBlockComment=true, continue
 - 行 2-3：inBlockComment=true → continue（跳过目标字面量）
 - 状态机进入块注释模式后直到函数体结束仍未闭合，块注释内字面量被跳过
 - 期望：(0,0) ✅
 
-**边界 4：无目标字面量代码**
+边界 4：无目标字面量代码
+
 ```go
 noTargetBody := `x := 1
 y := 2
 z := x + y`
 ```
+
 - 3 行均为代码行（不含注释模式）
 - 但均不含 `s.shutdownCtx.Err()` 和 `s.d.Store.UpdateAIPlanResult(`
 - 计数均为 0
@@ -136,6 +151,7 @@ z := x + y`
 #### allowedPrefixes 动态生成逻辑验证 ✅
 
 **代码位置**：`web/src/pwa.test.ts:107-109`
+
 ```typescript
 const currentVersion = 28; // 当前版本号（v5.28）
 const keepRecent = 5; // 保留最近 5 个版本
@@ -143,6 +159,7 @@ const allowedPrefixes = Array.from({ length: keepRecent }, (_, i) => `v5.${curre
 ```
 
 **手动推演**：
+
 - `Array.from({ length: 5 }, (_, i) => ...)` 生成长度为 5 的数组
 - `i` 从 0 到 4
 - 生成结果：
@@ -168,12 +185,14 @@ const allowedPrefixes = Array.from({ length: keepRecent }, (_, i) => `v5.${curre
 **v5.28 建议**：区分「函数体变更」由 `TestShutdownCtxCheckAllFourPaths` 捕获、「状态机逻辑变更」由 `TestBlockCommentStateMachineStringLiteral` 捕获
 
 **v5.29 修改**：
+
 ```go
 //   回归捕获：若函数体引入此类模式导致 count<4，TestShutdownCtxCheckAllFourPaths 会捕获；
 //   若状态机逻辑变更（如新增字符串感知），TestBlockCommentStateMachineStringLiteral 场景 5 期望值会失配。
 ```
 
 **归因准确性**：
+
 - 「函数体引入此类模式导致 count<4」→ `TestShutdownCtxCheckAllFourPaths` 读取真实 api.go 后调用 helper 计数，若 count < 4 断言失败 ✅
 - 「状态机逻辑变更」→ `TestBlockCommentStateMachineStringLiteral` 场景 5 期望值 2 会变为 3，测试失败 ✅
 - 明确区分两种情况，归因准确 ✅
@@ -187,6 +206,7 @@ const allowedPrefixes = Array.from({ length: keepRecent }, (_, i) => `v5.${curre
 ### §3.1 runAIPlanGeneration 4 路径 shutdownCtx 检查一致性 ✅
 
 grep 确认 `api.go` 中 `s.shutdownCtx.Err()` 恰好 4 处（行 5995/6019/6037/6047），分别对应：
+
 1. panic 路径（行 5995）
 2. LLM 错误路径（行 6019）
 3. 成功路径（行 6037）
@@ -283,10 +303,12 @@ grep 确认 `s.d.Store.UpdateAIPlanResult(` 恰好 4 处（行 6005/6030/6055/60
 v5.29 正确性维度审核结果：**0 P0 / 0 P1 / 0 P2（可 tag v5.29）**。
 
 v5.28 正确性维度 2 项 P2 defer 已通过 v5.29 正确闭合：
+
 - P2-V28-DOC-1：错误消息缺右括号 → v5.29 未修复，但纯文案问题，不阻塞 tag（可接受现状）
 - P2-V28-DOC-2：限制注释归因含糊 → v5.29 已修复，归因准确 ✅
 
 **核心正确性验证全部通过**：
+
 1. 场景 6-8 期望值正确，正确文档化已知限制（代码+行内块注释组合）
 2. 4 个边界测试期望值正确，覆盖状态机基本边界情况
 3. allowedPrefixes 动态生成逻辑正确，自动清理旧版本，与 sw.js CACHE_NAME 匹配
@@ -294,6 +316,7 @@ v5.28 正确性维度 2 项 P2 defer 已通过 v5.29 正确闭合：
 5. runAIPlanGeneration 4 路径 shutdownCtx 检查一致性、UpdateAIPlanResult 调用计数均正确
 
 **7 项正确性检查点全部通过**：
+
 1. 错误处理一致性 ✅
 2. 孤儿状态 ✅
 3. 竞态 ✅
@@ -302,4 +325,4 @@ v5.28 正确性维度 2 项 P2 defer 已通过 v5.29 正确闭合：
 6. 资源泄漏 ✅
 7. panic 兜底 ✅
 
-**可 tag v5.29。**
+可 tag v5.29。

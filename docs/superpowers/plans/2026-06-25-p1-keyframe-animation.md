@@ -13,6 +13,7 @@
 ### 数据模型
 
 新增 `keyframes` 表：
+
 ```sql
 CREATE TABLE keyframes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -29,7 +30,7 @@ CREATE INDEX idx_keyframes_clip ON keyframes(clip_id);
 
 ### 插值算法
 
-```
+```text
 // 在时间 t 处，对 property 的关键帧列表进行插值
 function interpolate(keyframes, t):
     if len(keyframes) == 0: return null  // 无关键帧，用静态值
@@ -51,6 +52,7 @@ function interpolate(keyframes, t):
 ### 导出方案
 
 使用 FFmpeg `sendcmd` 滤镜动态修改 filter 参数：
+
 - 为每个有关键帧的片段生成 `sendcmd` 命令文件
 - 在 filter_complex 中用 `sendcmd` 驱动 `eq`/`scale`/`rotate` 等滤镜参数变化
 - 对于 position/scale，用 `zoompan` 滤镜实现帧级控制

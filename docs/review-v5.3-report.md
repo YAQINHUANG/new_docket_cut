@@ -23,6 +23,7 @@
 ## R1 修复项
 
 ### P1-JOB-1 ✅ `shutdownCtx` + `BeginShutdown` + `jobContext`
+
 - 导入/导出超时 context 父级改为 `shutdownCtx`
 - `main.go`：HTTP Shutdown → `BeginShutdown` → Close/Wait* → Store.Close
 - ffmpeg `CommandContext` 收到取消后退出，Wait* 可尽快返回

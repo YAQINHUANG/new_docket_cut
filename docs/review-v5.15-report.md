@@ -42,7 +42,6 @@
 | P2-6 | 关机 `jobContext` 取消可能 `error_code=cancelled`（非 interrupted） | 登记 v5.16 |
 | P2-7 | `cancelExportByID` 日志 `auto-cancel` 恒 true | 登记 v5.16 |
 
-
 ## 3. 需求 / UI drift 检查
 
 | 对照源 | 结论 |

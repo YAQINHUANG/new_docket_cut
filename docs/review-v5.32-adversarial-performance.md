@@ -6,6 +6,7 @@
 ## 1. 审核项
 
 ### 1.1 test-stress.mjs 性能影响
+
 **结论**：✅ 通过（可接受现状）
 
 - `spawnSync` 同步阻塞 Node 事件循环——但 test-stress.mjs 是 CLI 工具，无并发需求，同步阻塞可接受
@@ -14,16 +15,21 @@
 - 无新增内存泄漏风险：每轮 spawnSync 完成后子进程退出，内存回收
 
 ### 1.2 文档漂移修复性能影响
+
 **结论**：✅ N/A
+
 - 纯文档文本修改，零运行时性能影响
 
 ### 1.3 生产 bundle 影响
+
 **结论**：✅ N/A
+
 - `web/scripts/test-stress.mjs` 不在 `web/src/` 目录，不参与 vite build，不影响生产 bundle
 - `package.json` test:stress 脚本是 devDependencies 范畴，不影响生产
 - vite build 实测成功（543ms），bundle 大小与 v5.31 一致（index-Dhg5pqKK.js 328.11 kB）
 
 ## 2. 汇总
+
 | 严重度 | 数量 | 状态 |
 |--------|------|------|
 | P0 | 0 | — |

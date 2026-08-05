@@ -27,6 +27,7 @@ Go 规范明确规定：向已关闭 channel 发送**始终 panic**，`select` �
 **攻击路径**：v4.4 P2-6 将 `sort.Slice` 改为 `slices.SortFunc` 优化排序，但排序每属性仅执行 1 次（在帧循环外），而 `interpolateSortedKeyframes` 的线性搜索每帧执行 1 次，搜索才是真正的瓶颈。
 
 **复杂度分析**：
+
 - 当前：O(F × K)，F=18000 帧（10min@30fps），K=15 关键帧 → 810,000 次比较
 - 二分搜索：O(F × log K) → ~216,000 次，**~3.75x 加速**
 
@@ -47,6 +48,7 @@ Go 规范明确规定：向已关闭 channel 发送**始终 panic**，`select` �
 **攻击路径**：13 个 List 函数从 `var out []T`（nil 切片）改为 `make([]T, 0, 64)`（非 nil 空切片）。Go 的 `json.Marshal` 对 nil 切片输出 `null`，对非 nil 空切片输出 `[]`。API 响应如 `{"clips": null}` 变为 `{"clips": []}`。
 
 **影响评估**：
+
 - 前端 TypeScript 类型 `clips: Clip[]` 期望数组，`[]` 比 `null` 更正确
 - `null` 会导致前端 `.map()` 调用崩溃，`[]` 不会
 - 此变更是**行为改进**，但属 API 响应格式变化
@@ -58,6 +60,7 @@ Go 规范明确规定：向已关闭 channel 发送**始终 panic**，`select` �
 **攻击路径**：`barRectRef` 在 pointerdown 时缓存 `getBoundingClientRect`，pointermove 期间复用。若拖动期间页面滚动或窗口 resize，缓存的 rect 过期，seek 位置偏移。
 
 **缓解因素**：
+
 - `setPointerCapture` 捕获指针事件，浏览器在捕获期间不触发滚动手势
 - 拖动通常 <1 秒，期间发生布局变化概率极低
 - pointerup 清除缓存，下次手势重新获取

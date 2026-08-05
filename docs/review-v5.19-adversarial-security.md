@@ -11,6 +11,7 @@
 ## 1. 审核范围与方法
 
 ### 1.1 审核范围
+
 - 后端：`internal/api/api.go`、`internal/ai/ai.go`、`internal/llm/llm.go`、`internal/store/store.go`、`internal/timeline/*.go`、`internal/media/export.go`、`internal/api/helpers.go`
 - 前端：`web/src/api.ts`、`web/src/ExportPage.tsx`、`web/src/ActionSummaryPanel.tsx`、`web/src/keyframeMath.ts`、`web/src/timelineMath.ts`、`web/public/sw.js`
 - 配置：`config.yaml`、`config.example.yaml`、`.gitignore`
@@ -18,7 +19,9 @@
 - 复核范围：v5.14→v5.18 改动（export cancel MVP、cancel 终态、WS pubExportProgress、stalled 二次确认、exportTerminalOutcome、handlePasteCrossProject 空 hash 回退）
 
 ### 1.2 审核方法
+
 依据 `audit-checklist.md` §2.1 安全维度 5 项 checklist 逐项验证：
+
 1. 路径穿越：`filepath.Join(userInput, ...)` 前置 `startsWithDotDot`
 2. 密钥泄露：grep `password|secret|token|api_key` 扫描代码与文档
 3. CSRF：所有 POST/PUT/DELETE 验证 `credentials: "include"` + session cookie
@@ -28,6 +31,7 @@
 执行命令：`Grep filepath.Join`、`Grep startsWithDotDot`、`Grep password|secret|token|api_key`、`Grep credentials:`、`Grep fmt.Sprintf.*SELECT|INSERT|UPDATE|DELETE`、`Grep exportBelongsToUser|projectBelongsToUser`、`git ls-files config.yaml cookies.txt`、`git log --oneline -n 20`、`git show cd5b5b7 -- web/src/EditorPage.tsx`。
 
 ### 1.3 不在范围
+
 - resume / §8 POC（已结案 No-Go）
 - 后端动态超时 / 历史「仅失败」筛选
 - L-11 APK 真机构建
@@ -43,6 +47,7 @@
 **结论**：所有 `filepath.Join` 调用均基于受信根目录（`s.d.DataDir` / `MediaRoots` / `ExternalStorageDirs`），用户输入路径前置 `..` 段校验，未发现可利用的穿越路径。
 
 **证据**：
+
 - `E:\Qin\ai\new_docket_cut\internal\api\helpers.go:21-23`：`startsWithDotDot` 实现（`rel == ".." || strings.HasPrefix(rel, ".."+os.PathSeparator)`）
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:2119-2122`：`serveFile` 入口 `..` 前缀 + `os.PathSeparator+".."` 段双重校验，命中即 403
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:2277-2295`：`pathAllowed` 用 `filepath.Rel` + `startsWithDotDot` 校验 `MediaRoots` 内路径，并 `EvalSymlinks` 解析符号链接防越界（v3.0 F3 修复）
@@ -59,6 +64,7 @@
 **结论**：仓库未泄露明文密钥；`config.yaml` 与 `cookies.txt` 已 `.gitignore` 排除且 `git ls-files` 确认未追踪。但 `config.yaml` 中 bcrypt 哈希值与 example 占位符不一致，建议统一为占位符。
 
 **证据**：
+
 - `E:\Qin\ai\new_docket_cut\.gitignore:5`：`config.yaml` 已忽略
 - `E:\Qin\ai\new_docket_cut\.gitignore:14`：`login.json` 已忽略
 - `git ls-files config.yaml cookies.txt login.json` 返回空 → 未被 git 追踪
@@ -78,6 +84,7 @@
 **结论**：所有 POST/PUT/DELETE/PATCH 请求均带 `credentials: "include"`；session cookie `HttpOnly=true` + `SameSite` 可配（默认 Lax）；CORS 白名单严格匹配 Origin，拒绝 `*` 通配符；OPTIONS 预检短路在 requireAuth 之前。
 
 **证据**：
+
 - `E:\Qin\ai\new_docket_cut\web\src\api.ts:106-108`：`post` helper 统一注入 `credentials: "include"`
 - 19 处 POST/PUT/DELETE/PATCH 调用全部带 `credentials: "include"`（Grep 结果，无遗漏）
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:254`：`c.SetCookie(name, value, maxAge, "/", "", secure, true)` 最后参数 `HttpOnly=true`
@@ -91,6 +98,7 @@
 **结论**：所有 SQL 查询使用 `?` 参数化；两处动态拼接（`placeholders`）均为固定字符串 `"?"` 的 `strings.Join`，外部数据通过 `args` 参数化传入，无注入面。
 
 **证据**：
+
 - `Grep fmt.Sprintf.*SELECT|INSERT|UPDATE|DELETE` 在 `internal/` 返回 0 命中
 - `E:\Qin\ai\new_docket_cut\internal\store\store.go:873`：`UPDATE sources SET status='missing' WHERE id IN ("+placeholders+")` — `placeholders` 是 `strings.Repeat("?,", end-i-1)+"?"`，外部 `ids` 通过 `args[j] = id` 参数化传入（line 870-872）
 - `E:\Qin\ai\new_docket_cut\internal\store\store.go:1951`：`WHERE project_id=? AND action_type IN (" + strings.Join(placeholders, ",") + ")` — `placeholders[i] = "?"` 固定字符串（line 1947），外部 `types` 通过 `args = append(args, t)` 参数化传入（line 1948），且代码注释明确「types 为硬编码常量集合，不接收外部输入，无注入风险」
@@ -101,6 +109,7 @@
 **结论**：每个资源访问前置 `projectBelongsToUser` / `exportBelongsToUser` 类守卫；markers/keyframes/AI plan 等子资源额外校验与项目的归属关系；paste 跨项目粘贴已修复 IDOR。
 
 **证据**：
+
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:1792-1801`：`exportBelongsToUser` 通过 `GetExport` + `GetProject` 双重校验 export 与项目归属
 - `E:\Qin\ai\new_docket_cut\internal\api\api.go:1805-1811`：`projectBelongsToUser` 校验项目存在（单用户系统等价于归属当前用户）
 - 全代码 87 处 `projectBelongsToUser` / `exportBelongsToUser` 调用，每个 handler 前置校验
@@ -147,17 +156,19 @@
 - **文件路径**：`E:\Qin\ai\new_docket_cut\internal\api\api.go:1831-1835`
 - **行号**：1831-1835
 - **证据**：
+
   ```go
-  	if _, ok := s.exportBelongsToUser(eid); !ok {
-  		c.JSON(http.StatusNotFound, gin.H{"error": "export not found"})
-  		return
-  	}
-  		if !s.cancelExportByID(eid, "user") {
-  			// map 中无此 eid 条目：无活跃导出可取消
-  			c.JSON(http.StatusConflict, gin.H{"error": "no export in progress", "export_id": eid})
-  			return
-  		}
+   if _, ok := s.exportBelongsToUser(eid); !ok {
+    c.JSON(http.StatusNotFound, gin.H{"error": "export not found"})
+    return
+   }
+    if !s.cancelExportByID(eid, "user") {
+     // map 中无此 eid 条目：无活跃导出可取消
+     c.JSON(http.StatusConflict, gin.H{"error": "no export in progress", "export_id": eid})
+     return
+    }
   ```
+
   `if !s.cancelExportByID` 缩进多 1 个 tab，与上下文不一致。
 - **影响**：纯代码风格问题，不影响运行时行为（Go 编译器忽略缩进）。推测是 v5.15 合并时遗留，未做 `gofmt`。
 - **复现依据**：`Read internal/api/api.go line 1824-1837` 可见异常缩进。
@@ -169,6 +180,7 @@
 ## 4. 已确认 vs 推测
 
 ### 4.1 已确认
+
 - 5 项安全 checklist 全部通过（路径穿越、密钥泄露、CSRF、SQL 注入、权限边界）
 - v5.14→v5.18 改动安全相关逻辑均正确实现：
   - export cancel MVP：cancelExportByID 幂等 + ExportID guard + defer 清理 map（`api.go:1593-1617`、`1480-1483`）
@@ -186,6 +198,7 @@
   - keyframe handlers：`MaxKeyframeTimeSec=86400` + value 范围按属性分组 + NaN/Infinity 拒绝（`api.go:5616-5625`）
 
 ### 4.2 推测（待验证）
+
 - **P2-2 config.yaml password_hash 真实性**：推测该哈希对应开发默认密码（如 `admin`），但未运行 `bcrypt.CompareHashAndPassword` 验证，标注「待验证」。
 - **P2-3 cancelExportHandler 缩进异常**：推测是历史合并遗留，非人工故意。不影响运行，纯风格问题。
 - **未发现的潜在风险**：
@@ -202,6 +215,7 @@
 | P2 | 3 | 已登记，不阻塞 tag |
 
 ### 5.1 P2 明细
+
 | ID | 问题 | 文件 | 行号 |
 |----|------|------|------|
 | P2-1 | PWA CACHE_NAME 漂移 v5.6（HEAD=v5.19） | `web/public/sw.js` | 11 |
@@ -209,9 +223,11 @@
 | P2-3 | cancelExportHandler 缩进异常（推测，非安全问题） | `internal/api/api.go` | 1831-1835 |
 
 ### 5.2 审核结论
+
 **v5.19 安全维度可 tag**：0 P0 / 0 P1 / 3 P2（全部非阻塞）。
 
 5 项 checklist 全部通过：
+
 - 路径穿越：`startsWithDotDot` + `EvalSymlinks` + `pathInAllowedDirs` 三层纵深防御
 - 密钥泄露：`config.yaml`/`cookies.txt`/`login.json` 均已 `.gitignore` 且未被 git 追踪；apiKey 仅经 HTTP Header；sessionID 用 SHA-256 哈希存储
 - CSRF：所有写请求 `credentials: "include"` + `HttpOnly` + `SameSite` 可配 + CORS 严格白名单
@@ -221,6 +237,7 @@
 v5.14→v5.18 改动安全相关逻辑全部正确实现：export cancel 终态机、ExportID guard、WS 推送节流、stalled 二次确认、exportTerminalOutcome 防误删、paste IDOR 修复均按计划落地。
 
 ### 5.3 建议处置
+
 - P2-1（CACHE_NAME）：下一版本同步版本号，或纳入「发版 checklist」自动同步脚本
 - P2-2（password_hash）：开发环境使用与 example 一致的占位符，由部署者运行 `hashpw` 生成
 - P2-3（缩进）：`gofmt -w` 一键修复，无功能影响

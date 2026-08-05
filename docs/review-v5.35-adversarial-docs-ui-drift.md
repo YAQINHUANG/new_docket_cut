@@ -66,6 +66,7 @@
 **v5.35 实现**: 深色模式数据可视化色通过 CSS 变量渲染，值与 v5.34 相同
 
 **真机验证**:
+
 - 截图: docs/test-results-browser-v535/C-8-viz-dark.png
 - 计算值: `{ split: '#0a84ff', delete: '#ff453a', ... }`（与 v5.34 一致）
 
@@ -77,6 +78,7 @@
 **v5.35 实现**: 浅色模式数据可视化色通过 CSS 变量渲染，值与深色模式相同
 
 **真机验证**:
+
 - 截图: docs/test-results-browser-v535/C-8-viz-light.png
 - 计算值: `{ split: '#0a84ff', ... }`（与深色模式一致）
 
@@ -88,6 +90,7 @@
 **v5.35 实现**: 移动端（≤768px）按钮 44px，桌面端（≥769px）按钮 30px
 
 **真机验证**:
+
 - 移动端截图: docs/test-results-browser-v535/C-9-toolbar-mobile-375.png
 - 桌面端截图: docs/test-results-browser-v535/C-9-toolbar-desktop-1024.png
 - 移动端 `--toolbar-min-h = "44px"`，桌面端 `--toolbar-min-h = "30px"`

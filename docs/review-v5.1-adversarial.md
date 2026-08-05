@@ -30,7 +30,7 @@ catch 首行检查 `mountedRef`。
 
 ## 运行时证据
 
-```
+```text
 {"sessionId":"804b7d","runId":"v5.1","hypothesisId":"H1","location":"api_test.go:WaitImports","message":"WaitImports waited for fallback","data":{"ran":true}}
 ```
 

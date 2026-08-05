@@ -3,7 +3,7 @@
 **日期:** 2026-07-20  
 **基线:** v5.16.1（`68cc771`）  
 **环境:** Windows，Docker Desktop，`docker compose -f docker-compose.yml -f docker-compose.local.yml`  
-**入口:** http://localhost:8080（admin/admin）  
+**入口:** <http://localhost:8080（admin/admin）> \
 **说明:** 本轮为 resume **预研**；未实现断点续编。本文件证明 v5.16 导出取消/历史/存储基线未回归。
 
 ---
