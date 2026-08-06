@@ -73,6 +73,7 @@ describe("App 会话恢复 (v5.5/v5.6)", () => {
     render(<App />);
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("网络错误"));
     expect(screen.queryByText("mock-login")).toBeNull();
+    expect(screen.getByText("后端地址设置")).toBeInTheDocument();
     (api.listProjects as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce([]);
     fireEvent.click(screen.getByText("重试"));
     await waitFor(() => expect(screen.getByText("mock-projects")).toBeInTheDocument());

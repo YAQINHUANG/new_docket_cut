@@ -4,6 +4,7 @@ import { AuthError, isApiBaseConfigured, listProjects } from "./api";
 import { LoginPage } from "./LoginPage";
 import { ProjectsPage } from "./ProjectsPage";
 import { EditorPage } from "./EditorPage";
+import { SettingsPanel } from "./SettingsPanel";
 import { isNativePlatform } from "./native";
 
 export default function App() {
@@ -49,6 +50,7 @@ export default function App() {
     return (
       <div className="phone" role="alert">
         <p>网络错误，无法验证登录状态</p>
+        <SettingsPanel />
         <button type="button" onClick={() => setBootRetry((n) => n + 1)} style={{ minHeight: 44 }}>
           重试
         </button>
