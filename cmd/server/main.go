@@ -94,7 +94,11 @@ func main() {
 	case "cloud", "hybrid":
 		llmClient = llm.NewCloudClient(cfg.LLM.APIKey, cfg.LLM.Endpoint, cfg.LLM.Model)
 	case "ollama":
-		llmClient = llm.NewOllamaClient(cfg.LLM.Endpoint, cfg.LLM.Model)
+		visionModel := cfg.LLM.VisionModel
+		if visionModel == "" {
+			visionModel = cfg.LLM.Model
+		}
+		llmClient = llm.NewOllamaClientWithModels(cfg.LLM.Endpoint, cfg.LLM.PlanModel, visionModel)
 	}
 	apiSrv, h = api.NewWithServer(api.Deps{
 		Store: st, Auth: a,

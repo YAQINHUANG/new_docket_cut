@@ -232,6 +232,30 @@ auth:
 	}
 }
 
+// TestConfigLLMOllamaDualModels 验证 Ollama 计划模型与视觉模型配置可独立读取。
+func TestConfigLLMOllamaDualModels(t *testing.T) {
+	path := writeTestConfig(t, "server:\n  addr: \":8080\"\n  data_dir: \"./data\"\nauth:\n  username: \"admin\"\n  password_hash: \"hash\"\nllm:\n  provider: \"ollama\"\n  endpoint: \"http://host.docker.internal:11434/api/generate\"\n  model: \"legacy-vision\"\n  plan_model: \"deepseek-r1:1.5b-opt\"\n  vision_model: \"qwen3-vl:4b-opt\"\n")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if cfg.LLM.PlanModel != "deepseek-r1:1.5b-opt" || cfg.LLM.VisionModel != "qwen3-vl:4b-opt" {
+		t.Fatalf("unexpected dual models: %+v", cfg.LLM)
+	}
+}
+
+// TestConfigLLMOllamaDualModelsRemainOptional 验证旧配置未设置新字段时仍可加载。
+func TestConfigLLMOllamaDualModelsRemainOptional(t *testing.T) {
+	path := writeTestConfig(t, "server:\n  addr: \":8080\"\n  data_dir: \"./data\"\nauth:\n  username: \"admin\"\n  password_hash: \"hash\"\nllm:\n  provider: \"ollama\"\n  model: \"legacy-vision\"\n")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if cfg.LLM.PlanModel != "" || cfg.LLM.VisionModel != "" {
+		t.Fatalf("new fields must remain empty: %+v", cfg.LLM)
+	}
+}
+
 // v5.10 存储配额默认值与校验测试
 
 // TestConfigStorageDefaults 验证未配置存储字段时三字段全 0（向后兼容，cleanup 完全禁用）。

@@ -1730,9 +1730,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // 避免 max-height 裁切导致 aspectRatio 失效（9:16 在 width:100% 下高度超 45vh 被裁，比例失真）
   const [aspectW, aspectH] = aspect.split(":").map(Number);
   const isPortraitPreview = aspectH >= aspectW;
+  // 移动/属性/AI Tab 还需要显示底部操作区；缩小预览区，避免固定时间线把操作区压成零高度。
+  const compactPreview = activeTab === "move" || activeTab === "props" || activeTab === "ai";
+  const previewViewportHeight = compactPreview ? "20vh" : "45vh";
   const previewAreaStyle: React.CSSProperties = isPortraitPreview
-    ? { flexShrink: 0, position: "relative", height: "45vh", aspectRatio: aspect.replace(":", "/"), maxWidth: "100%", margin: "0 auto", minHeight: 120, overflowX: "hidden", overflowY: "visible", display: (activeTab === "cut" || activeTab === "move" || activeTab === "props" || activeTab === "ai") ? "block" : "none" }
-    : { flexShrink: 0, position: "relative", width: "100%", aspectRatio: aspect.replace(":", "/"), maxHeight: "45vh", minHeight: 120, overflowX: "hidden", overflowY: "visible", display: (activeTab === "cut" || activeTab === "move" || activeTab === "props" || activeTab === "ai") ? "block" : "none" };
+    ? { flexShrink: 0, position: "relative", height: previewViewportHeight, aspectRatio: aspect.replace(":", "/"), maxWidth: "100%", margin: "0 auto", minHeight: 120, overflowX: "hidden", overflowY: "visible", display: (activeTab === "cut" || activeTab === "move" || activeTab === "props" || activeTab === "ai") ? "block" : "none" }
+    : { flexShrink: 0, position: "relative", width: "100%", aspectRatio: aspect.replace(":", "/"), maxHeight: previewViewportHeight, minHeight: 120, overflowX: "hidden", overflowY: "visible", display: (activeTab === "cut" || activeTab === "move" || activeTab === "props" || activeTab === "ai") ? "block" : "none" };
 
   return (
     <div className="phone" style={{ display: "flex", flexDirection: "column", height: "100dvh", overflow: "hidden", padding: 8 }}>
@@ -1885,6 +1888,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         canRedo={canRedo}
         aspect={aspect}
         onAspectChange={handleAspectChange}
+        compact={compactPreview}
       />
       <div style={{ fontSize: 11, color: "var(--color-text-muted)", marginTop: 2 }}>
         播放头: {rulerLabelSec(centerSec)}
@@ -2010,8 +2014,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           <h4 style={{ margin: "0 0 6px" }}>AI 计划</h4>
           <button
             onClick={handleGenerateAIPlan}
-            disabled={!currentClip || generatingPlan}
-            style={{ fontSize: 12, padding: "6px 8px", borderRadius: 4, border: "1px solid var(--color-border-2)", background: generatingPlan ? "var(--color-border-2)" : "var(--color-border)", color: "var(--color-text)", cursor: (!currentClip || generatingPlan) ? "default" : "pointer", opacity: (!currentClip || generatingPlan) ? 0.6 : 1, minHeight: "var(--toolbar-min-h)" }}
+            disabled={!currentClip || !online || generatingPlan}
+            style={{ fontSize: 12, padding: "6px 8px", borderRadius: 4, border: "1px solid var(--color-border-2)", background: generatingPlan ? "var(--color-border-2)" : "var(--color-border)", color: "var(--color-text)", cursor: (!currentClip || !online || generatingPlan) ? "default" : "pointer", opacity: (!currentClip || !online || generatingPlan) ? 0.6 : 1, minHeight: "var(--toolbar-min-h)" }}
           >
             {generatingPlan ? "生成中..." : "✨ 生成 AI 计划"}
           </button>

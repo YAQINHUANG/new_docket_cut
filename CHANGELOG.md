@@ -9,6 +9,59 @@
 
 ## [v5.39]
 
+### V103 Ollama 非空计划与 Redroid PWA 闭环（2026-08-07）
+
+- 修复 `deepseek-r1:1.5b-opt` 在 JSON Schema 返回空 `items` 后普通 JSON 回退产生畸形响应的问题：回退提示改为短提示和当前片段合法中点示例，响应仍执行 `version`、`clip_id`、动作和时间边界的 fail-closed 校验；新增回退提示长度回归测试。
+- 隔离服务 `18081` 最终二进制实测计划 30：`202` → `pending`，计划含 1 个 `split`；应用后状态为 `applied`，片段数 `4→5`。
+- 指定 Redroid `192.168.192.159:5554` PWA 最终实测计划 31：界面显示“当前计划 1 项”及“接受/拒绝”，点击接受后状态为 `applied`，片段数 `5→6`。Go test/vet/staticcheck、Vitest `43/901`、tsc/build、CodeGraph sync/status 均通过。未提交 Git。
+
+### V102 Ollama 状态与耗时误判修正（2026-08-07）
+
+- 重新复测 5554 计划 10：`T+0s=generating`→`T+2s=pending`；`pending` 为完成态，不是持续等待态。
+- 同一 JSON Schema/提示词的计划直请求约 0.8 秒并返回合法空 `items`；视觉模型直请求约 11.9 秒并返回非空描述。Ollama 服务、端口和两个模型均正常，当前剩余问题是输入信息不足或模型保守输出，不再归因于 Ollama 超时。未提交 Git。
+
+### V101 5554 本地 Ollama 延迟边界复测（2026-08-07）
+
+- 5554 重新触发计划 9，UI 真实进入“生成中...”，服务端最终返回 `pending` 和合法空计划 `{"version":"1","items":[]}`；本机 Ollama GPU 推理耗时超过 180 秒，未观察到错误写入。
+- 非空计划查看/应用仍没有独立 UI 证据，继续标记 BLOCKED；这次结果表明剩余问题是模型输出/耗时边界，不是 5554 触发链路。未提交 Git。
+
+### V100 紧凑 Timeline 几何安全修复（2026-08-07）
+
+- 对抗性复核发现 30px 紧凑 Timeline 沿用默认 `top=20` 会产生负片段高度；补充回归测试并将紧凑绘制区域调整为非负几何，桌面/剪辑 Tab 的 100px 绘制保持不变。
+- 前端 Vitest `43/901`、tsc/build、Go test/vet/staticcheck、定向 Markdownlint、CodeGraph sync 均通过。未提交 Git。
+
+### V99 5554 PWA AI 控件可达性与真实触发回归（2026-08-07）
+
+- 5554 `192.168.192.159:5554` 已上线并加载最新 PWA；AI/属性/移动 Tab 的 Timeline 高度从 60px 进一步收敛到 30px，真实 UI dump 证明“生成 AI 计划”按钮完整可见，点击后按钮进入“生成中...”，后端创建计划并返回 `pending`。
+- 当前 Ollama 返回合法但为空的 `items`，非空计划查看/应用没有独立 UI 证据，继续标记 BLOCKED；这不等同于 5554 或前端触发失败。Vitest `43/900`、Go test/vet/staticcheck、tsc/build、Markdownlint、CodeGraph sync 均通过。未提交 Git。
+
+### V98 离线 AI 计划按钮状态修复（2026-08-07）
+
+- 离线时 AI 计划按钮现在直接禁用并显示只读状态，避免用户误触后才收到拒绝提示；新增前端回归测试，完整 `EditorPage.test.tsx` 为 `121/121`。
+- 指定 `192.168.192.159:5554` PWA AI 触发/查看/应用仍未验收。未提交 Git。
+
+### V97 Ollama 视觉描述非流式契约修复（2026-08-07）
+
+- 对抗性自审发现视觉描述未显式设置 `stream=false`；真实 Ollama 默认返回 NDJSON，单 JSON 解析会失败。补请求契约测试并在客户端固定非流式响应，保留现有重试和错误脱敏边界。
+- `go test ./internal/llm -run 'TestOllamaClientDescribeImage|TestOllamaClientGeneratePlan' -count=1` 通过；完整门禁此前已通过。指定 `192.168.192.159:5554` PWA AI 触发/查看/应用仍未验收。未提交 Git。
+
+### V96 移动端 AI 控件可达性修复（2026-08-07）
+
+- 自审发现 AI/属性/移动 Tab 的固定预览区在 Redroid 竖屏上压缩底部操作区，AI 计划按钮不可达；将这些 Tab 的预览高度收敛到 `20vh`，剪辑 Tab 保持 `45vh`，新增 4 个 Tab 高度回归断言。
+- `EditorPage.test.tsx` 定向测试及完整文件 `120` 项通过，生产构建通过。5551 仅作为滚动可达性诊断，指定 `192.168.192.159:5554` 尚未上线，PWA AI 生成/查看/应用仍未验收。未提交 Git。
+
+### V95 Ollama 真链路与对抗性自审收口（2026-08-07）
+
+- 隔离服务 `18081` 使用当前电脑 Ollama 完成空项目/带片段项目计划生成：API `202`，状态 `pending`，计划 JSON 可解析；应用计划后片段数保持不变。错误模型返回 `failed`，未产生部分时间线写入。
+- Ollama `error` 字段不再被视觉描述路径吞掉；新增回归测试。`go test -tags test ./... -short`、`go vet -tags test ./...`、`staticcheck -tags test ./...`、前端 Vitest `43/897`、tsc、build、定向 Markdownlint 和 CodeGraph sync 均通过。
+- Redroid `192.168.192.159:5554` 首轮 PWA 页面/登录页前置回归通过；带运行时凭据复跑因设备 offline 失败，PWA AI 触发/应用未取得独立 UI 证据。未提交 Git。
+
+### V94 本地 Ollama AI 计划生成实现（2026-08-07）
+
+- `internal/llm` 新增独立 `plan_model`/`vision_model`：Ollama 使用非流式 `stream=false`、PlanOutput JSON Schema、`think=false`、`temperature=0` 和 `seed=42` 生成剪辑计划，解析前执行稳定 `clip_id`、动作、速度和 split 时间边界的 fail-closed 校验，失败最多重试一次。
+- `internal/config`、`cmd/server/main.go` 和 `config.example.yaml` 接入双模型配置；旧 `llm.model` 仍作为视觉模型回退，cloud/hybrid 路径未改。
+- 当前 `go test ./internal/llm ./internal/config`、`go test ./cmd/server ./internal/llm` 已通过；Ollama/Docker/Redroid 真实闭环待本轮继续验收，未提前写 PASS，未提交 Git。
+
 ### V93 Docker compose 构建与可选宿主端口 API 冒烟（2026-08-06）
 
 - Docker Desktop 重启后引擎恢复；新增 `.dockerignore`，compose 宿主端口支持 `${APP_HOST_PORT:-8080}`，默认行为不变。

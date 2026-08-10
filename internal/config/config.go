@@ -55,13 +55,15 @@ type Config struct {
 }
 
 // LLMConfig 是 LLM 客户端配置 (L-06)。
-// Provider: "cloud" 使用 DeepSeek；"ollama" 仅本地多模态描述缩略图；
-// "hybrid" 用 Ollama 描述缩略图 + Cloud 生成计划。
+// Provider: "cloud" 使用 DeepSeek；"ollama" 使用本地计划模型与视觉模型；
+// "hybrid" 保持现有 CloudClient 路径。
 type LLMConfig struct {
-	Provider string `yaml:"provider"` // cloud | ollama | hybrid
-	APIKey   string `yaml:"api_key"`
-	Endpoint string `yaml:"endpoint"`
-	Model    string `yaml:"model"`
+	Provider    string `yaml:"provider"` // cloud | ollama | hybrid
+	APIKey      string `yaml:"api_key"`
+	Endpoint    string `yaml:"endpoint"`
+	Model       string `yaml:"model"`
+	PlanModel   string `yaml:"plan_model"`   // provider=ollama 的结构化剪辑计划模型，空=客户端默认值
+	VisionModel string `yaml:"vision_model"` // provider=ollama 的缩略图描述模型，空=回退旧 Model/客户端默认值
 }
 
 func Load(path string) (*Config, error) {

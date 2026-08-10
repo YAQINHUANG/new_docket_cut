@@ -235,6 +235,31 @@ describe("Timeline Canvas 分层 + 高 DPI (阶段4)", () => {
     }
   });
 
+  it("compact 时间线在手机短视口保留最小可识别高度", () => {
+    const orig = window.devicePixelRatio;
+    Object.defineProperty(window, "devicePixelRatio", { value: 2, configurable: true });
+    try {
+      const { container } = render(
+        <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} compact />,
+      );
+      const canvas = container.querySelector("canvas")!;
+      // H=30 CSS px，dpr=2 后缓冲区高度为 60，给 AI 操作区留出完整可见空间。
+      expect(canvas.height).toBe(60);
+      expect(canvas.style.height).toBe("30px");
+    } finally {
+      Object.defineProperty(window, "devicePixelRatio", { value: orig, configurable: true });
+    }
+  });
+
+  it("compact 时间线的片段绘制不使用负高度", () => {
+    fillRectMock.mockClear();
+    render(
+      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} compact />,
+    );
+    const negativeHeights = fillRectMock.mock.calls.filter((args) => typeof args[3] === "number" && args[3] < 0);
+    expect(negativeHeights).toHaveLength(0);
+  });
+
   it("dpr=0 时回退到 dpr=1（canvas.width 不为 0）(M-4)", () => {
     // window.devicePixelRatio || 1 防御：dpr=0/undefined/NaN 时回退到 1，避免 canvas.width=0 导致绘制崩溃
     const orig = window.devicePixelRatio;

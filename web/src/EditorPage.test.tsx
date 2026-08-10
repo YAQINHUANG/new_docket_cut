@@ -613,6 +613,20 @@ describe("EditorPage AI 计划 (L-06)", () => {
   // 由于轮询使用 setTimeout(2000)，本测试用 vi.useFakeTimers + advanceTimersByTimeAsync 推进。
   // 注意：fake timers 会使 @testing-library 的 waitFor（依赖真实 setTimeout 轮询）卡死，
   // 因此仅在 advanceTimersByTimeAsync 期间启用，waitFor 前必须切回 real timers。
+  it("离线时生成 AI 计划按钮禁用，避免误触发写操作", async () => {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockHealth.mockReset();
+    mockHealth.mockResolvedValue({ ok: false });
+
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(screen.getByText("网络已断开 · 只读模式")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("tab-ai"));
+    const btn = await screen.findByText("✨ 生成 AI 计划");
+    expect(btn).toBeDisabled();
+  });
+
   it("点击「生成 AI 计划」→ POST + 轮询 getAIPlanLightweightStatus → Timeline 收到 planItems", async () => {
     mockListClips.mockReset();
     mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
@@ -2358,7 +2372,30 @@ describe("EditorPage Tab 模式 (Task 5)", () => {
     expect(previewArea.style.display).toBe("none");
   });
 
-  // V42: 竖屏比例（9:16）走 portrait 分支：height:45vh 驱动 + maxWidth:100% + margin auto
+  it("AI/属性/移动 Tab 缩小预览区，保留底部操作区可滚动空间", async () => {
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    const previewArea = screen.getByTestId("preview-area");
+    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
+    expect(timelinePropsHolder.current!.compact).toBe(false);
+
+    fireEvent.click(screen.getByTestId("tab-ai"));
+    expect(previewArea.style.maxHeight).toBe("20vh");
+    expect(timelinePropsHolder.current!.compact).toBe(true);
+
+    fireEvent.click(screen.getByTestId("tab-props"));
+    expect(previewArea.style.maxHeight).toBe("20vh");
+    expect(timelinePropsHolder.current!.compact).toBe(true);
+
+    fireEvent.click(screen.getByTestId("tab-move"));
+    expect(previewArea.style.maxHeight).toBe("20vh");
+    expect(timelinePropsHolder.current!.compact).toBe(true);
+
+    fireEvent.click(screen.getByTestId("tab-cut"));
+    expect(previewArea.style.maxHeight).toBe("45vh");
+    expect(timelinePropsHolder.current!.compact).toBe(false);
+  });
+
+  // V42: 竖屏比例（9:16）走 portrait 分支：height 驱动 + maxWidth:100% + margin auto
   it("portrait 分支：9:16 比例下预览区使用 height:45vh + maxWidth:100%", async () => {
     render(<EditorPage projectId={1} onBack={() => {}} />);
     const previewArea = screen.getByTestId("preview-area");
@@ -2372,10 +2409,14 @@ describe("EditorPage Tab 模式 (Task 5)", () => {
     await act(async () => { await onAspectChange("9:16"); });
     // 等待 React 重渲染完成（state 更新后预览区样式应切换到竖屏分支）
     await waitFor(() => expect(previewArea.style.aspectRatio).toBe("9/16"));
-    // 竖屏分支：height:45vh + maxWidth:100% + margin:0 auto，无 maxHeight
+    // 竖屏剪辑 Tab：height:45vh + maxWidth:100% + margin:0 auto，无 maxHeight
     expect(previewArea.style.height).toBe("45vh");
     expect(previewArea.style.maxWidth).toBe("100%");
     expect(previewArea.style.margin).toBe("0px auto");
+    expect(previewArea.style.maxHeight).toBe("");
+    fireEvent.click(screen.getByTestId("tab-ai"));
+    expect(previewArea.style.height).toBe("20vh");
+    expect(previewArea.style.maxWidth).toBe("100%");
     expect(previewArea.style.maxHeight).toBe("");
   });
 

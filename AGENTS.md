@@ -4,6 +4,28 @@
 
 修订历史:
 
+- V237 (2026-08-07): 修复小模型在 JSON Schema 返回空计划后进入普通 JSON 回退时的畸形输出：回退提示改为短、明确的合法中点示例并继续执行同一套 fail-closed 校验。隔离服务 `18081` 最终二进制实测计划 30 为 `pending` 且含 1 项，应用后为 `applied`；指定 `192.168.192.159:5554` PWA 实测计划 31 显示“当前计划 1 项”、接受/拒绝控件，点击接受后为 `applied` 且片段数增加。Go test/vet/staticcheck、前端 Vitest `43/901`、tsc/build、git diff check、CodeGraph sync/status 均 exit 0。未提交 Git。
+
+- V236 (2026-08-07): 纠正 V235 的状态解读：`pending` 是异步计划生成完成态，不是持续等待态。5554 新计划 10 实测 `T+0s=generating`→`T+2s=pending`；同一 JSON Schema/提示词的 Ollama 计划直请求约 0.8 秒并返回合法空 `items`。视觉模型直请求约 11.9 秒并返回非空描述。当前 Ollama 服务正常，剩余问题是输入信息/模型保守输出导致非空计划不足，不再记录为 Ollama 超时阻断。
+
+- V235 (2026-08-07): 5554 重新触发计划 9：UI 先进入“生成中...”，服务端最终返回 `pending` 且 `plan_json={"version":"1","items":[]}`；Ollama GPU 推理耗时超过 180 秒，未出现错误写入，但未取得非空计划的查看/应用证据。该结果将模型耗时与前端触发问题分开记录，仍不关闭 Redroid AI 完整验收。
+
+- V234 (2026-08-07): 对抗性复核发现紧凑 Timeline 在 30px 高度下沿用默认 `top=20` 会产生负片段高度；补充负高度回归测试并将紧凑绘制区域调整为非负几何，未改变桌面/剪辑 Tab 高度。前端 Vitest `43/901`、tsc/build、Go test/vet/staticcheck、定向 Markdownlint、CodeGraph sync 均 exit 0。未提交 Git。
+
+- V233 (2026-08-07): 5554 `192.168.192.159:5554` 已上线并加载最新 PWA；按 RED→GREEN 将 AI/属性/移动 Tab 的 Timeline 进一步收敛为 30px，真实 UI dump 证明“生成 AI 计划”按钮完整可见，点击后进入“生成中...”并创建计划。当前 Ollama 返回合法但为空的 `items`，因此非空计划查看/应用仍 BLOCKED，不将设备触发证据伪报为完整闭环。Go test/vet/staticcheck、前端 Vitest `43/900`、tsc/build、Markdownlint、CodeGraph sync 均 exit 0。未提交 Git。
+
+- V232 (2026-08-07): 对抗性自审发现离线状态下 AI 计划按钮仍可点击，虽由 handler 拒绝但会造成误触反馈；按 RED→GREEN 将 `!online` 纳入 disabled/视觉状态并补前端测试。指定 5554 PWA AI 验收仍 BLOCKED，未提交 Git。
+
+- V231 (2026-08-07): 对抗性自审发现 Ollama 视觉描述请求未显式设置 `stream=false`，真实默认响应为 NDJSON，`DescribeImage` 会解析失败；按 RED→GREEN 补请求契约并修复为单 JSON 响应。定向 LLM 测试通过；5554 PWA AI 验收仍 BLOCKED，未提交 Git。
+
+- V230 (2026-08-07): 自审 Redroid 移动端布局发现 AI/属性/移动 Tab 的预览区占满视口，底部操作按钮不可达；按 RED→GREEN 将这些 Tab 的预览高度收敛到 `20vh`，新增 Tab 高度回归测试。5551 仅完成滚动后控件可达性诊断，不替代指定 `192.168.192.159:5554` 验收；5554 当前未上线，PWA AI 触发/查看/应用仍 BLOCKED。未提交 Git。
+
+- V229 (2026-08-07): Ollama 双模型计划闭环自审收口：真实隔离服务 `18081` 上空项目和带片段项目均 `202`→`pending`，应用后时间线片段数不变；错误模型进入 `failed`，不写入计划；Ollama `error` 字段传播并有单测。Go 全量短测、vet、staticcheck、前端 `43/897`、tsc/build、定向 Markdownlint、CodeGraph sync 均 exit 0。Redroid `192.168.192.159:5554` 首轮 PWA 页面/登录页前置回归通过，带凭据复跑因设备 offline 失败；未将该失败伪报为产品失败，PWA AI 触发/应用仍未取得独立 UI 证据。未提交 Git。
+
+- V228 (2026-08-07): Ollama 真实探针发现小模型可能把思考内容或伪枚举写入计划；本轮请求改用 JSON Schema、`think=false`、`temperature=0`、`seed=42`，并强化空 clips/精确 action 提示。单测、全量软件回归和 CodeGraph 已重跑，真实 API/Redroid 闭环仍在验收，未提交 Git。
+
+- V227 (2026-08-07): Ollama 本地 AI 计划生成完成：`internal/llm` 使用独立 `plan_model`/`vision_model`，非流式 JSON 解析与稳定 `clip_id` fail-closed 校验；`provider=ollama` 接线与旧 `llm.model` 视觉回退完成。代码与配置单测通过；真实 Ollama/Docker/Redroid 闭环待本轮验收，未提交 Git。
+
 - V226 (2026-08-06): Docker Desktop 重启后引擎恢复；新增 `.dockerignore`，并将 compose 宿主端口改为 `${APP_HOST_PORT:-8080}`。镜像构建 exit `0`，`APP_HOST_PORT=18080` 下 compose health、登录、创建/列出/删除项目均通过；未停止 8080 上的其他容器。飞牛项目服务/API、可信 CA、SMB 授权、实体设备、真机性能和 release keystore 仍 BLOCKED。
 
 - V225 (2026-08-06): Go 全量短测、vet、staticcheck、前端 Vitest `43/897`、tsc 和 build 均 exit `0`；尝试启动 `com.docker.service` 时因当前权限无法打开服务，Docker CLI/本机 `8080` 运行时阻断仍在。未停止或删除容器/数据，外部项目服务、可信 CA、SMB 授权、实体设备、真机性能和 release keystore 继续 BLOCKED。
@@ -89,7 +111,7 @@ P1 第二批：色彩调色(亮度/对比度/饱和度/色温/色调 eq+colorbal
 P1 第三批：定格帧(freezeHandler 拆分插入单帧片段+ClipToolbar ❄按钮)、倒放(reverse 字段+导出 reverse/areverse 滤镜+ParamPanel 开关)、标记点(L-16 markers 表+CRUD+undo/redo 支持+Timeline 渲染+长按添加/删除，V40 重新启用前端入口)。
 P1 第四批：音频波形显示(FFmpeg PCM 降采样+JSON 缓存+Timeline canvas 半透明镜像渲染+按 clip 裁取)、手机本地上传(multipart 端点+扩展名白名单+2GB 限制+SourceBrowser 上传按钮+进度条)。
 P1 第五批：关键帧动画(keyframes 表+CRUD API+Timeline 菱形标记按属性着色+ParamPanel ◇开关按钮+PreviewPlayer 插值预览 4 种缓动+导出 sendcmd 动态 eq 滤镜+Undo/Redo 恢复关键帧+Split/Duplicate 关键帧转移)。
-L-06 AI策略计划生成(ai_plans表+internal/llm包 DeepSeek云端+Ollama本地多模态+生成/应用/拒绝API+Timeline计划层overlay+EditorPage按钮+冲突跳过207)。
+L-06 AI策略计划生成(ai_plans表+internal/llm包 DeepSeek云端+Ollama本地计划/视觉双模型+生成/应用/拒绝API+Timeline计划层overlay+EditorPage按钮+冲突跳过207)。
 L-05 AI学习剪辑策略(internal/ai包+ai_suggestions/ai_strategy_weights表+5维度操作模式分析+5类个性化建议suggest_split/suggest_delete/suggest_keep/suggest_rotate/suggest_zoom+在线学习EMA权重+采纳率统计+AISuggestionBubble组件)。
 L-07 AI操作日志完整版(user_actions before/after快照+12+11个handler埋点+ActionSummaryPanel canvas时间轴可视化+触摸交互tooltip+颜色图例+ExportPage导出报告区块采纳率进度条+GET /actions/timeline+/actions/report端点)。
 真机功能补齐：磁吸虚线辅助线+触觉反馈+跨项目粘贴剪切+跳剪辑点+缩放复位+首尾跳转(O-05 修剪手柄已按用户要求移除)。

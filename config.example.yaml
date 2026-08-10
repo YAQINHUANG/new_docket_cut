@@ -54,10 +54,16 @@ ffmpeg:
 project:
   default_fps: 30
 llm:
-  provider: "cloud"  # cloud | ollama | hybrid (cloud=DeepSeek生成计划; ollama=本地多模态描述缩略图; hybrid=ollama描述+cloud计划)
+  # cloud | ollama | hybrid
+  # ollama：plan_model 生成本地结构化计划，vision_model 描述缩略图
+  provider: "cloud"
   api_key: ""
   endpoint: "https://api.deepseek.com/v1/chat/completions"
   model: "deepseek-chat"
+  # provider=ollama 时使用；为空分别回退 Ollama 客户端默认值
+  # Docker 访问宿主 Ollama 可将 endpoint 改为 http://host.docker.internal:11434/api/generate
+  plan_model: "deepseek-r1:1.5b-opt"
+  vision_model: "qwen3-vl:4b-opt"
 
 # === L-11 原生壳跨域配置示例（v1.6，按需启用，默认关闭保持 PWA 同源行为）===
 # 启用原生壳访问时取消注释并填写实际值：

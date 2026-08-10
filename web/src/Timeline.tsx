@@ -48,10 +48,12 @@ interface TimelineProps {
   canRedo?: boolean;
   aspect?: string;
   onAspectChange?: (ratio: string) => void;
+  // 非剪辑 Tab 保留时间线预览，但压缩画布高度给底部操作区让位。
+  compact?: boolean;
 }
 
 // 时间线 x 轴单位为「秒」：每段宽度 = (out-in)/源fps × pxPerSecond，宽度与时长成正比(混合 fps 不失真)。
-export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe, planItems, onApplyPlanItem, onRejectPlanItem, applyingPlan, snapEnabled, onReorder, onWidthChange, onUndo, onRedo, canUndo, canRedo, aspect, onAspectChange }: TimelineProps) {
+export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe, planItems, onApplyPlanItem, onRejectPlanItem, applyingPlan, snapEnabled, onReorder, onWidthChange, onUndo, onRedo, canUndo, canRedo, aspect, onAspectChange, compact = false }: TimelineProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // AI 计划 overlay canvas：独立层、绝对定位、不拦截主 canvas 交互(为阶段 4 Canvas 分层预留扩展点)
   const overlayRef = useRef<HTMLCanvasElement>(null);
@@ -71,7 +73,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   const dpr = typeof window !== "undefined" ? (window.devicePixelRatio || 1) : 1;
   // 容器宽度响应式：通过 ResizeObserver 跟随父级宽度（解决硬编码 390px 在手机横屏/窄屏不适配问题）
   const [W, setW] = useState(390);
-  const H = 100;
+  // 紧凑 Tab 只保留一条可识别的时间线色带，避免手机短视口把 AI 操作区推出屏幕。
+  const H = compact ? 30 : 100;
   // 切片61：静态层视口偏移 blit —— margin 既是绘制扩展量也是重建触发线
   // 静态层画布宽度 = W + 2*MARGIN_PX，scrollSec 在 ±MARGIN_PX 内不重建，draw 中用 drawImage 偏移
   const MARGIN_PX = W * 0.5;
@@ -311,7 +314,9 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     const visibleStart = baseSec - MARGIN_PX / pxPerSecond;
     const visibleEnd = baseSec + (W + MARGIN_PX) / pxPerSecond;
     const colors = ["#5a5a5c", "#3a3a4a", "#4a5a4a", "#5a4a3a"];
-    const top = 20, bh = H - 40;
+    // 紧凑模式仍需保留可见片段高度；沿用默认 top=20 会在 H=30 时产生负高度。
+    const top = compact ? 4 : 20;
+    const bh = Math.max(8, H - top - (compact ? 4 : 20));
 
     clips.forEach((c, i) => {
       const s = starts[i];
@@ -538,7 +543,9 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
 
     // P2-PERF-1(v1.8): 复用 useMemo 缓存的 clipStarts
     const starts = clipStarts;
-    const top = 20, bh = H - 40;
+    // 与静态层保持相同几何参数，避免紧凑模式动态边框落到负高度区域。
+    const top = compact ? 4 : 20;
+    const bh = Math.max(8, H - top - (compact ? 4 : 20));
     // v4.4 P2-FE-1: 复用 useMemo 缓存的 centerClip，避免 draw 每帧重复 O(N) clipAtSec
     const isAtCenter = (clipId: number) => centerClip?.id === clipId;
 

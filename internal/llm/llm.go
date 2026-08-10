@@ -1,5 +1,5 @@
 // Package llm 提供 LLM（大语言模型）客户端抽象，支持 DeepSeek 云端与 Ollama 本地 (L-06)。
-// CloudClient 用于生成剪辑计划(GeneratePlan)；OllamaClient 用于描述缩略图(DescribeImage)。
+// CloudClient 用于生成剪辑计划；OllamaClient 同时负责本地计划生成和缩略图描述。
 package llm
 
 import (
@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"time"
 )
@@ -38,9 +39,9 @@ type WaveSummary struct {
 
 // PlanInput 是 GeneratePlan 的输入，包含素材元数据、片段列表、缩略图描述与波形特征 (L-06)。
 type PlanInput struct {
-	Sources []SourceMeta `json:"sources"`
-	Clips   []ClipMeta   `json:"clips"` // 时间线片段（含稳定 id），供模型用 clip_id 引用 (F2 修复)
-	Strips  []string     `json:"strips"` // 缩略图描述（由 Ollama 生成）
+	Sources []SourceMeta  `json:"sources"`
+	Clips   []ClipMeta    `json:"clips"`  // 时间线片段（含稳定 id），供模型用 clip_id 引用 (F2 修复)
+	Strips  []string      `json:"strips"` // 缩略图描述（由 Ollama 生成）
 	Waves   []WaveSummary `json:"waves"`
 }
 
@@ -52,8 +53,8 @@ type ClipMeta struct {
 
 // PlanItem 是剪辑计划的单个操作项 (L-06)。
 type PlanItem struct {
-	Action    string             `json:"action"` // split/delete/transform/speed
-	ClipID    int64              `json:"clip_id"` // 稳定片段 ID，优先于 clip_index (F2 修复)
+	Action    string             `json:"action"`               // split/delete/transform/speed
+	ClipID    int64              `json:"clip_id"`              // 稳定片段 ID，优先于 clip_index (F2 修复)
 	ClipIndex int                `json:"clip_index,omitempty"` // 仅旧版兼容，索引在编辑后会漂移
 	AtSec     float64            `json:"at_sec,omitempty"`
 	Fields    map[string]float64 `json:"fields,omitempty"`
@@ -76,20 +77,21 @@ type CloudClient struct {
 	retryBackoff time.Duration
 }
 
-// OllamaClient 调用本地 Ollama 接口描述缩略图 (L-06)。
-// GenerateImage 始终返回错误，Ollama 不用于生成计划。
+// OllamaClient 调用本地 Ollama 接口生成剪辑计划并描述缩略图 (L-06)。
 type OllamaClient struct {
 	endpoint     string
-	model        string
+	planModel    string
+	visionModel  string
 	httpClient   *http.Client
 	retryBackoff time.Duration
 }
 
 const (
-	defaultCloudEndpoint  = "https://api.deepseek.com/v1/chat/completions"
-	defaultCloudModel     = "deepseek-chat"
-	defaultOllamaEndpoint = "http://localhost:11434/api/generate"
-	defaultOllamaModel    = "qwen3-vl:4b"
+	defaultCloudEndpoint     = "https://api.deepseek.com/v1/chat/completions"
+	defaultCloudModel        = "deepseek-chat"
+	defaultOllamaEndpoint    = "http://localhost:11434/api/generate"
+	defaultOllamaPlanModel   = "deepseek-r1:1.5b-opt"
+	defaultOllamaVisionModel = "qwen3-vl:4b-opt"
 	// LLM HTTP 客户端超时与重试退避（CloudClient/OllamaClient 共用）
 	defaultLLMHTTPTimeout  = 30 * time.Second
 	defaultLLMRetryBackoff = 2 * time.Second
@@ -112,17 +114,26 @@ func NewCloudClient(apiKey, endpoint, model string) *CloudClient {
 	}
 }
 
-// NewOllamaClient 构造本地 Ollama 客户端，空 endpoint/model 使用默认值 (L-06)。
+// NewOllamaClient 构造本地 Ollama 客户端，保留旧接口；model 作为视觉模型使用。
 func NewOllamaClient(endpoint, model string) *OllamaClient {
+	return NewOllamaClientWithModels(endpoint, "", model)
+}
+
+// NewOllamaClientWithModels 构造使用独立计划模型与视觉模型的本地客户端。
+func NewOllamaClientWithModels(endpoint, planModel, visionModel string) *OllamaClient {
 	if endpoint == "" {
 		endpoint = defaultOllamaEndpoint
 	}
-	if model == "" {
-		model = defaultOllamaModel
+	if planModel == "" {
+		planModel = defaultOllamaPlanModel
+	}
+	if visionModel == "" {
+		visionModel = defaultOllamaVisionModel
 	}
 	return &OllamaClient{
 		endpoint:     endpoint,
-		model:        model,
+		planModel:    planModel,
+		visionModel:  visionModel,
 		httpClient:   &http.Client{Timeout: defaultLLMHTTPTimeout},
 		retryBackoff: defaultLLMRetryBackoff,
 	}
@@ -227,6 +238,7 @@ func (c *CloudClient) DescribeImage(ctx context.Context, imageBytes []byte) (str
 // ollamaResponse 是 Ollama /api/generate 响应的最小解析结构（非流式）。
 type ollamaResponse struct {
 	Response string `json:"response"`
+	Error    string `json:"error"`
 }
 
 // DescribeImage 调用 Ollama 多模态模型描述缩略图，失败重试 1 次 (L-06)。
@@ -252,9 +264,11 @@ func (c *OllamaClient) DescribeImage(ctx context.Context, imageBytes []byte) (st
 // describeImageOnce 执行单次调用 Ollama 接口。
 func (c *OllamaClient) describeImageOnce(ctx context.Context, imageBytes []byte) (string, error) {
 	reqBody := map[string]any{
-		"model":  c.model,
+		"model":  c.visionModel,
 		"prompt": "描述这张视频缩略图",
 		"images": []string{base64.StdEncoding.EncodeToString(imageBytes)},
+		// 视觉描述只消费一个 JSON 响应，禁止 Ollama 默认的 NDJSON 流。
+		"stream": false,
 	}
 	b, err := json.Marshal(reqBody)
 	if err != nil {
@@ -282,11 +296,232 @@ func (c *OllamaClient) describeImageOnce(ctx context.Context, imageBytes []byte)
 	if err := json.Unmarshal(body, &or); err != nil {
 		return "", fmt.Errorf("unmarshal response: %w", err)
 	}
+	if or.Error != "" {
+		return "", fmt.Errorf("ollama error: %s", or.Error)
+	}
 	return or.Response, nil
 }
 
-// GeneratePlan 在 OllamaClient 下不实现（多模态模型不擅长结构化 JSON 输出），
-// 返回错误，调用方应使用 CloudClient。
+// ollamaPlanPromptSuffix 约束本地模型只返回可解析的剪辑计划 JSON。
+// 这里不用 action="split|delete|..." 伪枚举示例，避免小模型把整段字符串当作实际 action。
+const ollamaPlanPromptSuffix = `
+你是视频剪辑计划生成器。只输出一个 JSON 对象，不要 Markdown、解释或额外文字。
+如果 clips 为 null 或空数组时，items 必须为空数组，输出 {"version":"1","items":[]}。
+每个 item 的 action 必须只填写以下四个值之一：split、delete、transform、speed；不要填写竖线字符，也不要填写其他字符串。
+clip_id 必须是输入 clips 中出现的整数 id，不能使用数组下标替代稳定 id。
+split 的 at_sec 必须严格大于 0 且严格小于目标片段 duration_sec；speed 必须是 0.25 到 4 之间的数字。
+fields 只能包含数字值；任何无法确定为合法操作的情况都输出空 items。
+合法结构示例：{"version":"1","items":[{"action":"split","clip_id":1,"at_sec":1.5}]}。`
+
+// ollamaPlanSchema 用结构化输出约束 JSON 的字段类型和 action 枚举。
+// 动态的 clip_id、时长范围仍由 validatePlanOutput 根据当前时间线校验。
+var ollamaPlanSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"version": map[string]any{
+			"type": "string",
+			"enum": []any{"1"},
+		},
+		"items": map[string]any{
+			"type":     "array",
+			"maxItems": 100,
+			"items": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action": map[string]any{
+						"type": "string",
+						"enum": []any{"split", "delete", "transform", "speed"},
+					},
+					"clip_id":    map[string]any{"type": "integer"},
+					"clip_index": map[string]any{"type": "integer"},
+					"at_sec":     map[string]any{"type": "number"},
+					"fields": map[string]any{
+						"type":                 "object",
+						"additionalProperties": map[string]any{"type": "number"},
+					},
+					"speed": map[string]any{"type": "number"},
+				},
+				"required":             []any{"action", "clip_id"},
+				"additionalProperties": false,
+			},
+		},
+	},
+	"required":             []any{"version", "items"},
+	"additionalProperties": false,
+}
+
+// ollamaPlanPrompt 将输入元数据与稳定 ID 约束组合为本地模型 prompt。
+func ollamaPlanPrompt(in PlanInput) string {
+	b, err := json.Marshal(in)
+	if err != nil {
+		return "{}" + ollamaPlanPromptSuffix
+	}
+	return string(b) + ollamaPlanPromptSuffix
+}
+
+// GeneratePlan 调用 Ollama 生成结构化剪辑计划，失败重试 1 次。
 func (c *OllamaClient) GeneratePlan(ctx context.Context, in PlanInput) (PlanOutput, error) {
-	return PlanOutput{}, fmt.Errorf("ollama does not support GeneratePlan; use cloud client")
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		out, err := c.generatePlanOnce(ctx, in)
+		if err == nil {
+			return out, nil
+		}
+		lastErr = err
+		if attempt == 0 {
+			select {
+			case <-ctx.Done():
+				return PlanOutput{}, ctx.Err()
+			case <-time.After(c.retryBackoff):
+			}
+		}
+	}
+	return PlanOutput{}, fmt.Errorf("ollama generate plan after retry: %w", lastErr)
+}
+
+// generatePlanOnce 执行一次 Ollama 非流式计划请求。
+// 小模型在 JSON Schema 模式下可能保守返回空计划；有时间线片段时再用普通 JSON 模式补一次，
+// 结果仍经过同一套本地校验。空时间线保持原有空计划语义，不额外请求。
+func (c *OllamaClient) generatePlanOnce(ctx context.Context, in PlanInput) (PlanOutput, error) {
+	out, err := c.generatePlanWithFormat(ctx, in, ollamaPlanSchema)
+	if err != nil || len(in.Clips) == 0 || len(out.Items) > 0 {
+		return out, err
+	}
+	fallback, fallbackErr := c.generatePlanWithPrompt(ctx, in, "json", ollamaPlanFallbackPrompt(in))
+	if fallbackErr == nil && len(fallback.Items) > 0 {
+		return fallback, nil
+	}
+	return out, nil
+}
+
+// generatePlanWithFormat 使用指定的 Ollama 输出格式生成并校验计划。
+func (c *OllamaClient) generatePlanWithFormat(ctx context.Context, in PlanInput, format any) (PlanOutput, error) {
+	return c.generatePlanWithPrompt(ctx, in, format, ollamaPlanPrompt(in))
+}
+
+// generatePlanWithPrompt 使用指定 prompt 和 Ollama 输出格式生成并校验计划。
+func (c *OllamaClient) generatePlanWithPrompt(ctx context.Context, in PlanInput, format any, prompt string) (PlanOutput, error) {
+	reqBody := map[string]any{
+		"model":  c.planModel,
+		"prompt": prompt,
+		"stream": false,
+		"format": format,
+		// Ollama 思考模型可能把 JSON 放入 thinking 字段；计划协议只消费 response。
+		"think": false,
+		// 降低随机性，避免相同输入在重试时产生不可预测的计划。
+		"options": map[string]any{"temperature": 0, "seed": 42},
+	}
+	b, err := json.Marshal(reqBody)
+	if err != nil {
+		return PlanOutput{}, fmt.Errorf("marshal ollama plan request: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(b))
+	if err != nil {
+		return PlanOutput{}, fmt.Errorf("new ollama plan request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return PlanOutput{}, fmt.Errorf("ollama plan http call: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return PlanOutput{}, fmt.Errorf("read ollama plan response: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return PlanOutput{}, fmt.Errorf("ollama plan status %d", resp.StatusCode)
+	}
+	var or ollamaResponse
+	if err := json.Unmarshal(body, &or); err != nil {
+		return PlanOutput{}, fmt.Errorf("unmarshal ollama plan response: %w", err)
+	}
+	if or.Error != "" {
+		return PlanOutput{}, fmt.Errorf("ollama plan error: %s", or.Error)
+	}
+	if or.Response == "" {
+		return PlanOutput{}, fmt.Errorf("ollama plan response is empty")
+	}
+	var out PlanOutput
+	if err := json.Unmarshal([]byte(or.Response), &out); err != nil {
+		return PlanOutput{}, fmt.Errorf("unmarshal ollama plan content: %w", err)
+	}
+	if err := validatePlanOutput(in, out); err != nil {
+		return PlanOutput{}, err
+	}
+	return out, nil
+}
+
+// ollamaPlanFallbackPrompt 为普通 JSON 回退补充一个当前时间线的合法中点示例，
+// 降低小模型把片段总时长误填为 split 边界的概率。
+func ollamaPlanFallbackPrompt(in PlanInput) string {
+	b, err := json.Marshal(in)
+	if err != nil {
+		b = []byte("{}")
+	}
+	for _, clip := range in.Clips {
+		if clip.ID <= 0 || !finiteFloat(clip.DurationSec) || clip.DurationSec <= 0 {
+			continue
+		}
+		midpoint := clip.DurationSec / 2
+		if midpoint <= 0 || midpoint >= clip.DurationSec {
+			continue
+		}
+		return string(b) + fmt.Sprintf(
+			"\n当前 clips 非空。只输出一个 JSON 对象，不要解释。优先对第一个片段在合法中点 split；at_sec 必须严格大于 0 且小于 duration_sec。按此结构输出：{\"version\":\"1\",\"items\":[{\"action\":\"split\",\"clip_id\":%d,\"at_sec\":%g}]}。",
+			clip.ID, midpoint,
+		)
+	}
+	return string(b) + "\n只输出一个 JSON 对象，不要解释；没有合法操作时输出 {\"version\":\"1\",\"items\":[]}。"
+}
+
+// validatePlanOutput 在计划进入异步 pending 状态前执行 fail-closed 校验。
+func validatePlanOutput(in PlanInput, out PlanOutput) error {
+	if out.Version != "1" {
+		return fmt.Errorf("invalid plan version")
+	}
+	if len(out.Items) > 100 {
+		return fmt.Errorf("too many plan items (max 100)")
+	}
+	clips := make(map[int64]float64, len(in.Clips))
+	for _, clip := range in.Clips {
+		if clip.ID > 0 {
+			clips[clip.ID] = clip.DurationSec
+		}
+	}
+	for i, item := range out.Items {
+		duration, ok := clips[item.ClipID]
+		if item.ClipID == 0 && item.ClipIndex >= 0 && item.ClipIndex < len(in.Clips) {
+			legacy := in.Clips[item.ClipIndex]
+			duration, ok = legacy.DurationSec, legacy.ID > 0
+		}
+		if !ok {
+			return fmt.Errorf("item %d clip_id is not in input", i)
+		}
+		switch item.Action {
+		case "split", "delete", "transform", "speed":
+		default:
+			return fmt.Errorf("item %d action is unsupported", i)
+		}
+		if !finiteFloat(item.AtSec) || item.AtSec < 0 {
+			return fmt.Errorf("item %d at_sec is invalid", i)
+		}
+		if item.Action == "split" && (item.AtSec <= 0 || item.AtSec >= duration) {
+			return fmt.Errorf("item %d split at_sec is out of range", i)
+		}
+		if item.Action == "speed" && (!finiteFloat(item.Speed) || item.Speed < 0.25 || item.Speed > 4) {
+			return fmt.Errorf("item %d speed is out of range", i)
+		}
+		for name, value := range item.Fields {
+			if !finiteFloat(value) {
+				return fmt.Errorf("item %d field %q is invalid", i, name)
+			}
+		}
+	}
+	return nil
+}
+
+// finiteFloat 拒绝 NaN/Inf，避免非法数值进入计划 JSON 或时间线应用。
+func finiteFloat(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0)
 }

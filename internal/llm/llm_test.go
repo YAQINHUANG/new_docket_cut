@@ -67,6 +67,7 @@ func TestOllamaClientDescribeImage(t *testing.T) {
 	var gotModel string
 	var gotPrompt string
 	var gotImages []string
+	var gotStream any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		json.NewDecoder(r.Body).Decode(&body)
@@ -83,6 +84,7 @@ func TestOllamaClientDescribeImage(t *testing.T) {
 				}
 			}
 		}
+		gotStream = body["stream"]
 		w.Header().Set("Content-Type", "application/json")
 		// Ollama 返回单条 JSON 对象（非流式）含 response 字段
 		json.NewEncoder(w).Encode(map[string]any{"response": "a landscape shot of mountains"})
@@ -103,11 +105,29 @@ func TestOllamaClientDescribeImage(t *testing.T) {
 	if gotPrompt == "" {
 		t.Fatal("prompt should not be empty")
 	}
+	if gotStream != false {
+		t.Fatalf("stream must be false for a single JSON response, got %#v", gotStream)
+	}
 	if len(gotImages) != 1 {
 		t.Fatalf("want 1 image in request, got %d", len(gotImages))
 	}
 	if gotImages[0] == "" {
 		t.Fatal("image should be base64-encoded non-empty string")
+	}
+}
+
+// TestOllamaClientDescribeImageReportsServerError 验证 Ollama 返回 error 字段时不会被当作空描述吞掉。
+func TestOllamaClientDescribeImageReportsServerError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"error":"model not found"}`)
+	}))
+	defer srv.Close()
+
+	c := NewOllamaClient(srv.URL, "vision")
+	c.retryBackoff = time.Millisecond
+	if _, err := c.DescribeImage(context.Background(), []byte("image")); err == nil {
+		t.Fatal("expected Ollama error field to be returned")
 	}
 }
 
@@ -182,7 +202,176 @@ func TestNewOllamaClientDefaults(t *testing.T) {
 	if c.endpoint != "http://localhost:11434/api/generate" {
 		t.Fatalf("default endpoint want localhost ollama got %q", c.endpoint)
 	}
-	if c.model != "qwen3-vl:4b" {
-		t.Fatalf("default model want qwen3-vl:4b got %q", c.model)
+	if c.planModel != "deepseek-r1:1.5b-opt" {
+		t.Fatalf("default plan model want deepseek-r1:1.5b-opt got %q", c.planModel)
+	}
+	if c.visionModel != "qwen3-vl:4b-opt" {
+		t.Fatalf("default vision model want qwen3-vl:4b-opt got %q", c.visionModel)
+	}
+}
+
+// TestOllamaClientGeneratePlanUsesPlanModel 验证本地计划请求使用计划模型、非流式 JSON 和稳定 clip_id。
+func TestOllamaClientGeneratePlanUsesPlanModel(t *testing.T) {
+	var request map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/generate" {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Fatalf("decode request: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"response":"{\"version\":\"1\",\"items\":[{\"action\":\"split\",\"clip_id\":42,\"at_sec\":2}]}"}`)
+	}))
+	defer srv.Close()
+
+	c := NewOllamaClientWithModels(srv.URL+"/api/generate", "plan-model", "vision-model")
+	out, err := c.GeneratePlan(context.Background(), PlanInput{Clips: []ClipMeta{{ID: 42, DurationSec: 5}}})
+	if err != nil || out.Version != "1" || len(out.Items) != 1 || out.Items[0].ClipID != 42 {
+		t.Fatalf("unexpected output: %+v, %v", out, err)
+	}
+	if request["model"] != "plan-model" || request["stream"] != false {
+		t.Fatalf("unexpected request: %+v", request)
+	}
+	format, ok := request["format"].(map[string]any)
+	if !ok || format["type"] != "object" {
+		t.Fatalf("plan request must use an object JSON schema: %+v", request)
+	}
+	formatProperties, ok := format["properties"].(map[string]any)
+	if !ok || formatProperties["items"] == nil {
+		t.Fatalf("plan schema must define items: %+v", request)
+	}
+	if request["think"] != false {
+		t.Fatalf("plan request must disable thinking field output: %+v", request)
+	}
+	options, ok := request["options"].(map[string]any)
+	if !ok || options["temperature"] != float64(0) || options["seed"] != float64(42) {
+		t.Fatalf("plan request must set deterministic temperature: %+v", request)
+	}
+	prompt, ok := request["prompt"].(string)
+	if !ok || !strings.Contains(prompt, `"clip_id"`) || !strings.Contains(prompt, "action") || !strings.Contains(prompt, "split、delete、transform、speed") || !strings.Contains(prompt, "clips 为 null 或空数组时") {
+		t.Fatal("prompt must contain exact action, empty-plan and stable clip_id constraints")
+	}
+}
+
+// TestOllamaClientGeneratePlanFallsBackToJSONWhenSchemaPlanEmpty 验证小模型在 JSON Schema 模式返回空计划时，
+// 使用普通 JSON 模式重试一次，并仍经过同一套本地校验。
+func TestOllamaClientGeneratePlanFallsBackToJSONWhenSchemaPlanEmpty(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var request map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Fatalf("decode request: %v", err)
+		}
+		if calls == 1 {
+			if _, ok := request["format"].(map[string]any); !ok {
+				t.Fatalf("first request must use JSON Schema: %+v", request)
+			}
+			_, _ = io.WriteString(w, `{"response":"{\"version\":\"1\",\"items\":[]}"}`)
+			return
+		}
+		if format, ok := request["format"].(string); !ok || format != "json" {
+			t.Fatalf("fallback request must use format=json: %+v", request)
+		}
+		if prompt, ok := request["prompt"].(string); !ok || !strings.Contains(prompt, "中点") || !strings.Contains(prompt, `"clip_id":42`) {
+			t.Fatalf("fallback prompt must contain a legal midpoint example: %+v", request)
+		}
+		_, _ = io.WriteString(w, `{"response":"{\"version\":\"1\",\"items\":[{\"action\":\"split\",\"clip_id\":42,\"at_sec\":2}]}"}`)
+	}))
+	defer srv.Close()
+
+	c := NewOllamaClientWithModels(srv.URL, "plan-model", "vision-model")
+	c.retryBackoff = time.Millisecond
+	out, err := c.GeneratePlan(context.Background(), PlanInput{Clips: []ClipMeta{{ID: 42, DurationSec: 5}}})
+	if err != nil {
+		t.Fatalf("generate with fallback: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("calls = %d, want schema request plus JSON fallback", calls)
+	}
+	if len(out.Items) != 1 || out.Items[0].ClipID != 42 || out.Items[0].AtSec != 2 {
+		t.Fatalf("unexpected fallback output: %+v", out)
+	}
+}
+
+// TestOllamaPlanFallbackPromptStaysCompact 验证普通 JSON 回退提示保持短小，避免小模型输出畸形 JSON。
+func TestOllamaPlanFallbackPromptStaysCompact(t *testing.T) {
+	prompt := ollamaPlanFallbackPrompt(PlanInput{
+		Sources: []SourceMeta{{DurationSec: 12, FPS: 25, Width: 320, Height: 180}},
+		Clips:   []ClipMeta{{ID: 42, DurationSec: 5}, {ID: 43, DurationSec: 6}},
+	})
+	if len(prompt) >= 700 {
+		t.Fatalf("fallback prompt must stay compact, got %d bytes", len(prompt))
+	}
+	if !strings.Contains(prompt, "中点") || !strings.Contains(prompt, `"clip_id":42`) {
+		t.Fatalf("fallback prompt must retain the legal midpoint example: %s", prompt)
+	}
+}
+
+// TestOllamaClientGeneratePlanRejectsInvalidOutput 验证计划输出在进入应用状态机前 fail-closed。
+func TestOllamaClientGeneratePlanRejectsInvalidOutput(t *testing.T) {
+	cases := []string{
+		`{"version":"1","items":[{"action":"delete","clip_id":99}]}`,
+		`{"version":"1","items":[{"action":"speed","clip_id":42,"speed":10}]}`,
+		`{"version":"1","items":[{"action":"split","clip_id":42,"at_sec":0}]}`,
+		`{"version":"1","items":[{"action":"split","clip_id":42,"at_sec":6}]}`,
+		`{"version":"1","items":[{"action":"other","clip_id":42}]}`,
+	}
+	for _, plan := range cases {
+		t.Run(plan, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := json.Marshal(map[string]string{"response": plan})
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(body)
+			}))
+			defer srv.Close()
+			c := NewOllamaClientWithModels(srv.URL, "plan", "vision")
+			c.retryBackoff = time.Millisecond
+			_, err := c.GeneratePlan(context.Background(), PlanInput{Clips: []ClipMeta{{ID: 42, DurationSec: 5}}})
+			if err == nil {
+				t.Fatal("expected validation error")
+			}
+		})
+	}
+}
+
+// TestOllamaClientGeneratePlanRetriesOnce 验证 Ollama 计划请求失败时只重试一次。
+func TestOllamaClientGeneratePlanRetriesOnce(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"response":"{\"version\":\"1\",\"items\":[]}"}`)
+	}))
+	defer srv.Close()
+
+	c := NewOllamaClientWithModels(srv.URL, "plan", "vision")
+	c.retryBackoff = 10 * time.Millisecond
+	if _, err := c.GeneratePlan(context.Background(), PlanInput{}); err != nil {
+		t.Fatalf("generate after retry: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("calls = %d, want 2", calls)
+	}
+}
+
+// TestNewOllamaClientWithModelsDefaults 验证双模型默认值。
+func TestNewOllamaClientWithModelsDefaults(t *testing.T) {
+	c := NewOllamaClientWithModels("", "", "")
+	if c.endpoint != "http://localhost:11434/api/generate" || c.planModel != "deepseek-r1:1.5b-opt" || c.visionModel != "qwen3-vl:4b-opt" {
+		t.Fatalf("unexpected defaults: %+v", c)
+	}
+}
+
+// TestNewOllamaClientKeepsLegacyVisionModel 验证旧构造器的 model 参数仍映射到视觉模型。
+func TestNewOllamaClientKeepsLegacyVisionModel(t *testing.T) {
+	c := NewOllamaClient("http://ollama.test/api/generate", "legacy-vision")
+	if c.visionModel != "legacy-vision" || c.planModel != "deepseek-r1:1.5b-opt" {
+		t.Fatalf("unexpected legacy mapping: %+v", c)
 	}
 }
