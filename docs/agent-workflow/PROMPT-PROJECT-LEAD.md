@@ -1,5 +1,18 @@
-# 项目总负责人提示词（进度把控 → 下发开发提示词 → 对抗验收 → 循环）
+# 历史项目总负责人提示词（进度把控 → 下发开发提示词 → 对抗验收 → 循环）
 
+> 【历史提示词】
+>
+> 本文件不再作为 new_docket_cut 当前工程入口。
+>
+> 其中 QuantRec、M3/M4/M5、旧 PHASE-WORKFLOW、自动下一切片和自动下一阶段等内容仅用于历史追溯。
+>
+> 当前执行入口：
+> [AGENTS.md](../../AGENTS.md)
+>
+> 当前共同流程：
+> [docs/AI-ENGINEERING-WORKFLOW.md](../../docs/AI-ENGINEERING-WORKFLOW.md)
+>
+> 如有冲突，以现行入口和当前事实为准。
 > **用法**：本对话扮演 **PM / 总负责人**。复制下方 fenced 块发给总负责人 Agent。  
 > **开发执行**另开对话，粘贴总负责人每次下发的「开发 Agent 提示词」。  
 > 流程宪法：[`PHASE-WORKFLOW.md`](./PHASE-WORKFLOW.md)｜覆盖层：[`../PROJECT-AGENT-OVERLAY.md`](../PROJECT-AGENT-OVERLAY.md)

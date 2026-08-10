@@ -1,21 +1,27 @@
-# Agent 持续阶段开发工作流（通用）
+# 历史流程：Agent 持续阶段开发工作流（通用）
 
-**用途**：跨项目的主编排闭环——从现状审计到需求做完、再到验收总测。  
-**复制到新项目**：整目录拷贝 `docs/agent-workflow/`，再按 [`PROJECT-OVERLAY.template.md`](./PROJECT-OVERLAY.template.md) 填一份项目覆盖层。
+> 【历史流程】
+>
+> 本文件仅用于历史追溯，不再是 new_docket_cut 当前 AI 工程执行入口。
+>
+> 当前规则以：
+>
+> - [AGENTS.md](../../AGENTS.md)
+> - [docs/AI-ENGINEERING-WORKFLOW.md](../../docs/AI-ENGINEERING-WORKFLOW.md)
+> - [docs/PROJECT-STATUS.md](../../docs/PROJECT-STATUS.md)
+> - [docs/PROJECT-AGENT-OVERLAY.md](../../docs/PROJECT-AGENT-OVERLAY.md)
+>
+> 为准。
+>
+> 本文件中的“本仓库现行”“免人工模式”“自动下一切片”“自动下一阶段”“默认不 push”等规则均已废弃。
+>
+> 如有冲突，以现行工作流为准。
 
-**免人工模式（本仓库现行）**：每个切片固定循环  
-`写计划/文档 → 多 Agent 对抗(③) → 编码+测试 → 多 Agent 对抗(⑥) → 通过才 commit(⑧) → 自动下一切片`  
-仅重大硬停等人。完整提示词见 [`PROMPT-M3-fix-then-M4-continuous.md`](./PROMPT-M3-fix-then-M4-continuous.md)。
+**历史用途**：记录旧版跨项目阶段开发编排，从现状审计到需求完成和验收总测。不要将本文件复制为当前项目入口。
 
-| 层 | 含义 |
-|---|---|
-| **外环** §1–§5 | 跨阶段：审计 → 文档同步 → 阶段循环 → 下一阶段 → 验收总测 |
-| **内环** §6 ①→⑧ | 每一个开发切片内部不可跳步 |
-| **覆盖层** | 项目真源路径、测试命令、红线、切片 ID（见仓库根下的 `PROJECT-AGENT-OVERLAY.md`） |
-
-**技能栈**（§8）：`codex-engineering-workflows` × Superpowers × Agent Skills。同名 TDD / 规划 / 主审查只保留 Superpowers 一套。
-
-**提示词**：[`AGENT-PROMPT-CONTINUOUS.md`](./AGENT-PROMPT-CONTINUOUS.md)｜[`AGENT-PROMPT-PHASE.md`](./AGENT-PROMPT-PHASE.md)
+**历史正文中的旧“免人工模式”**：每个切片曾固定循环
+写计划/文档 → 多 Agent 对抗(③) → 编码+测试 → 多 Agent 对抗(⑥) → 通过才 commit(⑧) → 自动下一切片。
+该模式以及对应的旧提示词均已废弃。
 
 ---
 

@@ -1,115 +1,90 @@
 # new_docket_cut 项目覆盖层
 
-**修订历史:**
+**修订历史：**
 
-- V47 (2026-08-06): Docker Desktop 重启后引擎恢复；新增 `.dockerignore`，compose 宿主端口支持 `${APP_HOST_PORT:-8080}`。镜像构建 exit `0`，`APP_HOST_PORT=18080` 下 compose health、登录、创建/列出/删除项目均通过；未停止 8080 上的其他容器。飞牛项目服务/API、可信 CA、SMB 授权、实体设备、真机性能和发布签名仍 BLOCKED。
+- V1 (2026-08-10): 收敛为 new_docket_cut 的长期项目红线，移出版本状态、测试结果、阶段切片和外部运行快照。
 
-- V46 (2026-08-06): Go 全量短测、vet、staticcheck、前端 Vitest `43/897`、tsc 和 build 均 exit `0`；尝试启动 `com.docker.service` 时因当前权限无法打开服务，Docker CLI/本机 `8080` 运行时阻断仍在。未停止或删除容器/数据，外部项目服务、可信 CA、SMB 授权、实体设备、真机性能和发布签名继续 BLOCKED。
+本文件只保留长期稳定的项目红线，不维护 Vxx 历史、当前阶段、当前测试结果、Docker/Redroid 状态、切片表、当前阻断或 Git 发布策略。
 
-- V45 (2026-08-06): 当前源码在 `192.168.192.159:5554` redroid 原生 HTTPS 回归 exit `0`；登录、项目、Photo Picker、上传/导入 `202`→`ready`、素材 UI、追加片段、480p 导出通过，P-03 `126/150/153ms`、P-08 `712ms`、清理 10/10 全 True。飞牛 `443/445/5666/5667` 可达但项目常见端口无响应；本机 Docker CLI 与 `127.0.0.1:8080` 请求超时。
+执行入口与动态状态分别见：
 
-- V44 (2026-08-05): 只读复核飞牛 ZeroTier 地址 `192.168.192.159` 的应用端口：`443/445/5666/5667` 可达，常见应用端口含 `8080` 均未监听；`5666/5667` 为 fnOS 管理页，`/api/health` 返回 `404`，未发现项目 API。SMB harness contract、Android bootstrap 安全门禁和 native media contract 均 PASS；未执行远端写入。
+- ../AGENTS.md
+- AI-ENGINEERING-WORKFLOW.md
+- PROJECT-STATUS.md
 
-- V43 (2026-08-05): 对抗性审核收口 P2-V539-SEC-3：export/AI 的 `last_error` 在客户端响应和生产写入路径统一脱敏 Windows/UNC/POSIX 路径及 HTTP/SMB/WebSocket 内部 URL，服务端日志保留原始错误；导出状态、AI 轻量状态和路径/URL 单测均通过，异地组网与 redroid→飞牛 ZeroTier 路径已确认。真实 CA、飞牛项目 API/实际端口、SMB 授权、实体设备、弱网、真机性能和发布签名仍 BLOCKED。
+## 1. 数据与文件
 
-- V42 (2026-08-05): 在提交 `a7cd0f4` 后重跑 5554 当前 APK 原生 HTTPS 受控链路 exit `0`；P-03 `150/226/346ms`、P-08 `690ms`，登录、项目、相册、导入、素材 UI、导出和 10 项清理通过。异地组网与 redroid→飞牛 ZeroTier 路径已确认，但可信生产 HTTPS、飞牛项目 API、授权 NAS、实体设备和发布签名仍 BLOCKED。
+- 用户媒体不得被静默自动删除。
+- 清理和转移必须由用户主动触发，并在执行前明确目标范围。
+- 文件路径必须验证数据目录、外部目录白名单、项目归属和符号链接解析结果。
+- 文件操作不得通过目录穿越、符号链接或外部路径逃逸访问其他项目数据。
+- SQLite 写入、事务和状态切换必须保持一致性；失败时不得留下可应用的半状态。
+- 数据库迁移必须可验证、可回滚或有明确恢复边界，并保护已有数据。
+- 清理、转移和删除必须区分用户媒体、代理、缓存、导出物和数据库引用，不能用模糊匹配扩大范围。
 
-- V41 (2026-08-05): 按 RED→GREEN 补齐 Android 生产 CA bootstrap：`-ProductionCaPath`/`-ProductionHost` 成对注入、host-scoped main、有效 X.509 PEM/私钥/主机校验、遗留 CA fail-closed 和 `NOT_PROVIDED` 状态；Pester 8/8 与真实工作区 `-SkipSync` 门禁通过。当前无真实 CA，可信生产 HTTPS、飞牛项目 API、授权 NAS、实体设备和发布签名仍 BLOCKED。
+## 2. FFmpeg 与异步任务
 
-- V40 (2026-08-05): redroid 经 ZeroTier/飞牛宿主 `192.168.192.159` 可达 `80/443/445/5666/5667`，fnOS 管理页与 Tailscale `100.97.138.46:5667` 正文一致；两条地址 `8080` 均未监听。异地组网与容器到飞牛路径已确认，阻断转为应用服务部署/实际 API 端口、可信 CA、授权 NAS、实体设备与发布签名。
+- FFmpeg 进程必须正确处理取消、超时、终止、退出状态和临时文件清理。
+- 进程失败、取消或超时不得把残留临时文件误当作就绪资产。
+- goroutine 必须考虑生命周期、取消、关闭顺序和错误传播。
+- 旧异步任务不得覆盖新状态；状态更新必须校验任务、项目、素材和当前版本归属。
+- 后台任务失败时必须保留可诊断的服务端信息，同时向客户端返回脱敏错误。
 
-- V39 (2026-08-05): 提交 `2034afb` 后 5554 原生 HTTPS 受控回归 exit `0`，P-03 `203/286/323ms`（p95 `<300ms`）、P-08 `1350ms`、清理 10/10 全 True；redroid `eth0` 经 `172.27.0.1` 有默认路由，但到 fnOS `100.97.138.46` 的 `443/445/5667` 超时，异地组网存在而容器到 fnOS 的端到端转发仍待确认。
+## 3. Web 与网络安全
 
-- V38 (2026-08-05): 只读识别 `100.97.138.46` 的 443→5667 管理页标题为“飞牛 fnOS”，TLS leaf 为 `O=fnOS, CN=fnOS` 自签名；仅确认疑似 fnOS 端点，不关闭 SMB 授权或可信 CA 门禁。
+- CORS、Cookie、WebSocket Origin、HTTPS 和认证边界不得为了联通性而弱化。
+- 跨域白名单必须显式配置；不能用任意 Origin、通配 Cookie 或跳过 Origin 校验替代安全配置。
+- 客户端错误必须脱敏。
+- 不得向客户端、日志报告或持久化状态泄露本机路径、NAS 路径、内部 URL、Secret 或原始模型响应。
+- 密码、Token、Cookie、真实 CA、release keystore 和其他凭证不得进入 Git。
+- 生产证书和签名材料只能通过用户授权的安全注入流程提供，不得提交样例私钥或真实证书。
+- 错误信息应保留足够的分类和追踪信息，但不能暴露内部拓扑、凭证或原始第三方响应。
 
-- V5-V37 (2026-08-04—2026-08-06): 历史合并摘要：软件门禁、SMB/5554 redroid 验收准备、超时/绑定/清理/密码隔离、HTTPS-only 原生壳、项目/媒体/导出身份绑定、素材 UI、Photo Picker 上传、Android cleartext=false 和 UI dump 瞬态恢复均按 RED→GREEN 收口；只形成替代证据，不升级为真实 NAS、可信 HTTPS、实体设备或真机性能 PASS。
+## 4. LLM
 
-> 通用流程见 [`docs/agent-workflow/PHASE-WORKFLOW.md`](agent-workflow/PHASE-WORKFLOW.md)。本文件只记录本项目差异；若与更具体的用户指令冲突，以用户指令为准。
+- LLM 输出必须由服务端二次校验。
+- 非法计划必须 fail-closed，不能部分写入或依赖前端校验兜底。
+- 模型输出不能直接驱动未经验证的文件、数据库、媒体或项目状态写入。
+- 必须校验版本、动作枚举、稳定对象 ID、时间范围、数值边界和当前项目归属。
+- 模型失败、超时、空响应和格式错误必须映射为可控失败状态。
+- 不记录敏感的完整 prompt、response、图片内容、凭证或可还原的用户媒体信息。
 
-## 1. 身份
+## 5. 外部验收证据
 
-| 字段 | 内容 |
-|---|---|
-| 项目名 | new_docket_cut |
-| 产品 | 手机端远程视频编辑器 |
-| 技术栈 | Go/Gin + React/Vite/TypeScript + SQLite + FFmpeg + Capacitor |
-| 当前阶段 | V93：本地 Docker Desktop/compose 已恢复并在可选宿主端口 `18080` 通过镜像构建、health、登录、项目 CRUD；默认 `8080` 仍由其他容器占用，飞牛项目 API/可信 CA、SMB 授权、实体设备、NAS 大文件取消、弱网、真机性能和发布签名仍未闭合 |
+证据必须保留真实等级，禁止降级或混写：
 
-## 2. 真源文档
+- Redroid 不等于实体手机。
+- 受控 HTTPS 不等于可信生产 HTTPS。
+- mock、fixture 或模拟服务不等于真实 NAS。
+- 单次 SMB 正常路径不等于 NAS 大文件、取消、弱网和异常生命周期完整验收。
+- 桌面 Chromium 不等于真实物理触控。
+- debug APK 不等于 release 签名包。
+- 历史证据不等于当前 SHA 验收。
+- HTTP 客户端通过、端口可达或管理页可见，不等于项目 API、授权账号或生产链路通过。
+- 缺少目标设备、真实材料、授权、可信 CA 或发布签名时，必须标记为【阻断】或对应的未运行状态。
 
-| 角色 | 路径 |
-|---|---|
-| 项目规则与当前状态 | [`AGENTS.md`](../AGENTS.md)、[`CLAUDE.md`](../CLAUDE.md) |
-| 最新审计与阻断清单 | [`review-v5.39-development-report.md`](review-v5.39-development-report.md)，以最后增量章节为准 |
-| 产品需求与验收 | [`superpowers/specs/2026-06-01-mobile-video-editor-requirements.md`](superpowers/specs/2026-06-01-mobile-video-editor-requirements.md) |
-| 原生 App 设计 | [`l-11-native-app-design.md`](l-11-native-app-design.md) |
-| 当前切片记录 | [`agent-workflow/dispatches/`](agent-workflow/dispatches/) |
-| Agent workflow 宪法 | [`agent-workflow/PHASE-WORKFLOW.md`](agent-workflow/PHASE-WORKFLOW.md) |
-| 历史路线图 | [`superpowers/plans/2026-06-25-next-phase-roadmap.md`](superpowers/plans/2026-06-25-next-phase-roadmap.md)（仅历史背景，不覆盖最新报告） |
+## 6. 外部操作权限
 
-## 3. 基线命令
+未经用户明确授权：
 
-命令均在 Windows PowerShell 7 下执行；Go 命令必须带 `-tags test`。
+- 不修改真实 NAS 数据。
+- 不登录或修改 fnOS 管理环境。
+- 不写入真实生产证书、账号、密钥或发布基础设施。
+- 不执行破坏性外部操作。
+- 不删除、覆盖或转移用户指定范围之外的远程媒体和项目数据。
+- 不把外部环境的只读探测扩大为部署、配置、登录或业务写入。
 
-| 用途 | 命令 |
-|---|---|
-| Go 全量 | `go test -tags test ./... -short -count=1 -timeout 300s` |
-| Go 静态检查 | `go vet -tags test ./...` |
-| 前端单测 | `cd web; npx.cmd vitest run --pool=threads --maxWorkers=1` |
-| 前端类型/构建 | `cd web; npx.cmd tsc -b --pretty false`；`npm.cmd run build` |
-| 浏览器契约 | `cd web; npx.cmd vitest run scripts/browser-smoke-v539.test.mjs --pool=threads --maxWorkers=1` |
-| Markdownlint | `npx.cmd markdownlint-cli2 "*.md" "docs/**/*.md" "#.history/**" "#.trae/**" "#.workbuddy/**"` |
-| CodeGraph | `D:\Dev\npm-global\codegraph.cmd sync`；`D:\Dev\npm-global\codegraph.cmd status` |
-| 5554 redroid | 受控原生 HTTPS：先设置 `V539_JAVA_HOME`（Java 21）和 `V539_ANDROID_SDK`，再运行 `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554`（每次强制当前源码重建）；仅记录 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不替代可信生产 HTTPS/实体设备 |
-| 5554 PWA/浏览器 | `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554 -BaseUrl http://192.168.192.24:8080 -HealthUrl http://127.0.0.1:8080`；Firefox/X Browser 页面可见仅为 `CONTROLLED_PWA_REDROID_SUBSTITUTE`，未提供密码时不执行登录 |
-| 5554 现实性能档案 | `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554 -RealisticPerformance`；1920×1080/60 秒、P-03/P-08 仅为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`；设备 offline 或 ZeroTier peer 不可达时不得将局部日志记为完整 GREEN |
-| SMB 正常导入观测 | 设置 `V539_SMB_TEST_PASSWORD` 后运行 `scripts/smb-acceptance-v539.ps1 -SourcePath "\\192.168.192.24\smb\test_video.mp4"`；结果仅为 SMB_NORMAL_IMPORT_OBSERVATION |
+## 7. 并行与状态所有权
 
-## 4. 红线与硬门禁
+以下共享对象不得由多个写 Agent 并行修改：
 
-- 先读需求、当前报告和本覆盖层，再按 `code-review-bugfix` 执行 RED → 最小实现 → GREEN → 旧回归；不得以历史日志代替当前证据。
-- 未经用户明确授权不执行 Git stage/commit/push；保留现有脏工作区和用户 WIP。
-- redroid、Chromium、mock、fixture 和自动化 UI 只能作为替代证据，不能升级为实体 Android/iOS/鸿蒙、物理触控、真实 NAS/SMB、HTTPS、真实账号/素材或真机性能 PASS。
-- `P1-V539-IMPORT/PERF-1` 的真实 Windows/SMB/NAS 单次读取取消、大文件延迟、基线完成前源变更边界必须保持单独标记，不能被本机测试覆盖结果掩盖。
-- SMB 正常导入 HTTP 202/`ready` 只能证明当前会话对一个端点和小型素材的正常路径，不关闭上述取消、延迟、源变更与性能边界。
-- `P1-V539-EXT-1` 及 A–E 外部门禁在缺少实体设备、受信任 HTTPS、授权 NAS/弱网、合规素材和 P-03/P-04/P-08 原始数据时保持 `BLOCKED`。
-- 存储清理必须是用户主动触发；转移、配额、引用计数、路径白名单和异常清理不得回归为静默删除或越界写入。
-- 正式 Markdown 文档标题后维护修订历史，单独版本最多保留 10 条；代码注释使用中文，文件保存 UTF-8。
-- 每次代码修改后同步 CodeGraph；完成声明前必须提供当前命令退出码和独立审计结论。
+- 数据库事务和迁移；
+- 全局状态和后台任务状态；
+- API、WebSocket 和前后端契约；
+- 配置、认证和安全中间件；
+- 核心路由、共享类型和项目/素材归属逻辑；
+- FFmpeg 队列、取消状态和临时文件清理。
 
-## 5. 阶段顺序与切片
+只读审核 Agent 不写业务文件、不执行 Git 操作、不改变运行时外部状态。并行任务必须有独立文件边界、明确状态所有权和可回滚边界。
 
-| 阶段/切片 | 范围 | 退出门禁 | 主工作流 |
-|---|---|---|---|
-| V32 | staging 锁等待有界化与当前证据交接 | Go/前端/脚本/CodeGraph/文档全绿；5554 替代回归通过 | `code-review-bugfix` |
-| V33 | 原生 HTTPS 地址恢复、导入/导出可关闭源的取消传播和 P2 文档/证据收口 | RED/GREEN、全量回归、CodeGraph、5554 替代回归、独立审计 | `code-review-bugfix` |
-| V34 | 外部目录非法项过滤、当前 P2 重分类、异步 relink 测试清理等待与证据同步 | RED/GREEN、配置/relink 回归、全量回归、CodeGraph、独立审计 | `code-review-bugfix` |
-| V35 | SMB 端点只读探测、隔离正常导入观测、外部边界分级 | PowerShell 解析、HTTP 202、最终 `ready`、临时环境清理；不关闭完整 NAS/性能/设备门禁 | `full-product` + 专项审核 |
-| V36 | 刷新 SMB/5554 redroid 正常路径证据 | 当前端点/素材指纹、SMB HTTP 202/`ready`、APK/WebView/登录/清理；不关闭真实外部门禁 | `full-product` + 专项审核 |
-| V37 | SMB 验收 harness 超时/绑定/清理/密码环境硬化 | RED/GREEN、非法超时、正常导入、AST、临时清理；不关闭真实 NAS/性能/设备门禁 | `code-review-bugfix` |
-| V39 | 外部现场刷新与原生壳冷启动检查 | harness 准备阶段清理/环境隔离/ID/轮询回归；5554 首屏可见；不关闭 HTTPS、真实 NAS/大文件、实体设备/性能门禁 | `full-product` + 专项审核 |
-| V40 | 受控 HTTPS redroid 原生业务链 | 空地址 fail-closed；当前 APK 在 5554 完成首启、登录、建项目、打开编辑器并产生真实代理请求；不关闭可信 HTTPS、实体设备、NAS/性能门禁 | `full-product` + 专项审核 |
-| 外环 5 | 实体设备、HTTPS、授权 NAS/弱网、真实素材与真机性能验收 | A–E 逐项原始截图/日志/设备版本/指纹 | `full-product` + 专项审核 |
-
-## 6. 外环 5 总测清单
-
-| Agent | 职责 |
-|---|---|
-| T1 功能 | PWA/原生壳登录、导入、剪辑、预览、导出、恢复 |
-| T2 内容/门禁 | 需求/UI/错误脱敏/路径安全/账号与 HTTPS 证据 |
-| T3 性能 | P-03/P-04/P-08 原始测量，真实素材与设备版本 |
-| T4 平台专项 | Android/鸿蒙/NAS/SMB/弱网/升级回退 |
-
-性能与包体文档：[`perf/`](perf/)、[`l-11-android/BUILD.md`](l-11-android/BUILD.md)。
-
-## 7. 并行禁区
-
-- `internal/api/api.go`、`internal/store/store.go`、`web/src/api.ts`、`web/src/App.tsx` 和配置/路由注册不能被多个 Agent 同时修改。
-- 同一切片的生产代码、测试和报告必须由一个主 Agent 串行收口；只读审计 Agent 不写文件、不做 Git 操作。
-- redroid 设备 5554 的清数据、安装和运行时状态属于同一验收会话，禁止并发脚本互相覆盖。
-
-## 8. Git / 发布
-
-- 默认不 push；当前工作区已有大量用户 WIP，未经授权不 stage/commit。
-- 未提交代码不得写入“已完成交付”结论；阶段报告必须明确当前工作区/提交状态。
-- 只有 P0/P1 关闭、全量门禁通过、独立审核完成且外部 A–E 证据齐备后，才可进入发布决策。
+本覆盖层不维护当前阶段；阶段、切片、测试和外部阻断统一由现行状态与工程流程文档维护。
