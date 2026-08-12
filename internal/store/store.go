@@ -23,8 +23,9 @@ const MaxKeyframeTimeSec = 86400
 
 // ErrNothingToUndo / ErrNothingToRedo 供 API 层 errors.Is 区分 400 与 500 (v4.7 P2-CORR-1)。
 var (
-	ErrNothingToUndo = errors.New("nothing to undo")
-	ErrNothingToRedo = errors.New("nothing to redo")
+	ErrNothingToUndo                     = errors.New("nothing to undo")
+	ErrNothingToRedo                     = errors.New("nothing to redo")
+	ErrProjectSourceReferencedExternally = errors.New("project source is referenced by another project")
 )
 
 // Store 封装 SQLite 数据访问。mu 用于保护需要读-改-写串行化的操作（如权重更新），避免并发丢失更新 (L-05)。
@@ -185,6 +186,12 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	opened := false
+	defer func() {
+		if !opened {
+			_ = db.Close()
+		}
+	}()
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
@@ -201,7 +208,15 @@ func Open(path string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1) // SQLite 写串行，单连接避免锁冲突
 	st := &Store{db: db}
-	for _, c := range [][2]string{
+	ensureColumns := func(table string, columns [][2]string) error {
+		for _, column := range columns {
+			if err := st.ensureColumn(table, column[0], column[1]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := ensureColumns("sources", [][2]string{
 		{"quick_hash", "TEXT NOT NULL DEFAULT ''"},
 		{"content_hash", "TEXT NOT NULL DEFAULT ''"},
 		{"codec", "TEXT NOT NULL DEFAULT ''"},
@@ -216,30 +231,40 @@ func Open(path string) (*Store, error) {
 		{"frame_count", "INTEGER NOT NULL DEFAULT 0"},
 		{"file_size", "INTEGER NOT NULL DEFAULT 0"},
 		{"waveform_path", "TEXT NOT NULL DEFAULT ''"},
-	} {
-		st.ensureColumn("sources", c[0], c[1])
+	}); err != nil {
+		return nil, err
 	}
-	// 建表/索引的 Exec 错误统一用 execIgnoreErr 包裹记录日志 (P2-7)：
-	// IF NOT EXISTS 正常不会失败，但磁盘满/权限问题会导致 SQL 执行失败；
-	// 此时记录可观测性日志便于后续排查 "no such table" 根因，不阻塞启动。
-	execIgnoreErr := func(sqlStr string) {
+	// 必需表失败会使后续 API 无法工作，必须阻止 Store 启动；纯索引优化允许降级。
+	execRequired := func(name, sqlStr string) error {
+		if _, err := st.db.Exec(sqlStr); err != nil {
+			return fmt.Errorf("migrate required %s: %w", name, err)
+		}
+		return nil
+	}
+	execBestEffort := func(sqlStr string) {
 		if _, err := st.db.Exec(sqlStr); err != nil {
 			log.Printf("store: migrate exec failed (sql=%q): %v", sqlStr, err)
 		}
 	}
-	execIgnoreErr(`CREATE TABLE IF NOT EXISTS snaps(project_id INTEGER, stack TEXT, seq INTEGER, json TEXT)`)
-	execIgnoreErr(`CREATE TABLE IF NOT EXISTS exports(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, file TEXT, params TEXT, created_at TEXT, status TEXT)`)
+	if err := execRequired("snaps table", `CREATE TABLE IF NOT EXISTS snaps(project_id INTEGER, stack TEXT, seq INTEGER, json TEXT)`); err != nil {
+		return nil, err
+	}
+	if err := execRequired("exports table", `CREATE TABLE IF NOT EXISTS exports(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, file TEXT, params TEXT, created_at TEXT, status TEXT)`); err != nil {
+		return nil, err
+	}
 	// 标记点表 (L-16)
-	execIgnoreErr(`CREATE TABLE IF NOT EXISTS markers(
+	if err := execRequired("markers table", `CREATE TABLE IF NOT EXISTS markers(
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		project_id INTEGER NOT NULL,
 		position_sec REAL NOT NULL,
 		label TEXT NOT NULL DEFAULT '',
 		color TEXT NOT NULL DEFAULT '#ff9500',
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-	)`)
+	)`); err != nil {
+		return nil, err
+	}
 	// 关键帧动画表 (L-20)
-	execIgnoreErr(`CREATE TABLE IF NOT EXISTS keyframes(
+	if err := execRequired("keyframes table", `CREATE TABLE IF NOT EXISTS keyframes(
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		clip_id INTEGER NOT NULL,
 		property TEXT NOT NULL,
@@ -248,34 +273,46 @@ func Open(path string) (*Store, error) {
 		easing TEXT DEFAULT 'linear',
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		FOREIGN KEY (clip_id) REFERENCES clips(id) ON DELETE CASCADE
-	)`)
+	)`); err != nil {
+		return nil, err
+	}
 	// idx_keyframes_clip(clip_id) 已删除：被 idx_keyframes_clip_time(clip_id, time_sec) 覆盖（复合索引可服务前缀查询）(P-5)
 	// 显式 DROP 旧库残留索引，确保新库与 baseline-v1.0.md 文档一致（10 个索引）
-	execIgnoreErr(`DROP INDEX IF EXISTS idx_keyframes_clip`)
+	execBestEffort(`DROP INDEX IF EXISTS idx_keyframes_clip`)
 	// 用户操作日志表 (L-07)，记录用户编辑操作，为后续 AI 学习剪辑策略提供数据基础
-	execIgnoreErr(`CREATE TABLE IF NOT EXISTS user_actions(
+	if err := execRequired("user_actions table", `CREATE TABLE IF NOT EXISTS user_actions(
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		project_id INTEGER NOT NULL,
 		action_type TEXT NOT NULL,
 		clip_id INTEGER DEFAULT 0,
 		params_json TEXT DEFAULT '',
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-	)`)
+	)`); err != nil {
+		return nil, err
+	}
 	// idx_user_actions_project(project_id) 已删除：是 idx_user_actions_project_type(project_id, action_type)
 	// 和 idx_user_actions_project_created(project_id, created_at, id) 的纯左前缀，无查询收益反而增加写放大 (M-性能)
-	execIgnoreErr(`DROP INDEX IF EXISTS idx_user_actions_project`)
+	execBestEffort(`DROP INDEX IF EXISTS idx_user_actions_project`)
 	// 复合索引加速按 project_id + action_type 过滤的查询（如 ListActionsByTypes）(H-2)
-	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_user_actions_project_type ON user_actions(project_id, action_type)`)
+	execBestEffort(`CREATE INDEX IF NOT EXISTS idx_user_actions_project_type ON user_actions(project_id, action_type)`)
 	// 复合索引加速 ListActionTimeline 的 WHERE project_id=? ORDER BY created_at ASC, id ASC 查询 (L-2)
-	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_user_actions_project_created ON user_actions(project_id, created_at, id)`)
+	execBestEffort(`CREATE INDEX IF NOT EXISTS idx_user_actions_project_created ON user_actions(project_id, created_at, id)`)
 	// user_actions 扩展字段 (L-05)：session_id 关联会话，suggested_by_ai 标记操作源自 AI 建议采纳
-	st.ensureColumnUserActions("session_id", "TEXT")
-	st.ensureColumnUserActions("suggested_by_ai", "INTEGER NOT NULL DEFAULT 0")
+	if err := st.ensureColumnUserActions("session_id", "TEXT"); err != nil {
+		return nil, err
+	}
+	if err := st.ensureColumnUserActions("suggested_by_ai", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return nil, err
+	}
 	// before_state/after_state 存储结构操作前后的 clips JSON 快照 (Task 4.1 Step 1)
-	st.ensureColumnUserActions("before_state", "TEXT")
-	st.ensureColumnUserActions("after_state", "TEXT")
+	if err := st.ensureColumnUserActions("before_state", "TEXT"); err != nil {
+		return nil, err
+	}
+	if err := st.ensureColumnUserActions("after_state", "TEXT"); err != nil {
+		return nil, err
+	}
 	// AI 建议表 (L-05)，存储个性化建议记录，追踪采纳率
-	execIgnoreErr(`CREATE TABLE IF NOT EXISTS ai_suggestions(
+	if err := execRequired("ai_suggestions table", `CREATE TABLE IF NOT EXISTS ai_suggestions(
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		project_id INTEGER NOT NULL,
 		clip_id INTEGER NOT NULL,
@@ -284,18 +321,22 @@ func Open(path string) (*Store, error) {
 		status TEXT NOT NULL DEFAULT 'pending',
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
-	)`)
-	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_ai_suggestions_project ON ai_suggestions(project_id)`)
+	)`); err != nil {
+		return nil, err
+	}
+	execBestEffort(`CREATE INDEX IF NOT EXISTS idx_ai_suggestions_project ON ai_suggestions(project_id)`)
 	// AI 策略权重表 (L-05)，存储项目级策略权重(指数移动平均更新)
-	execIgnoreErr(`CREATE TABLE IF NOT EXISTS ai_strategy_weights(
+	if err := execRequired("ai_strategy_weights table", `CREATE TABLE IF NOT EXISTS ai_strategy_weights(
 		project_id INTEGER PRIMARY KEY,
 		weights_json TEXT NOT NULL DEFAULT '{"split":0.2,"delete":0.2,"keep":0.2,"rotate":0.2,"zoom":0.2}',
 		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
-	)`)
+	)`); err != nil {
+		return nil, err
+	}
 	// AI 计划表 (L-06)，存储 LLM 生成的剪辑计划，用户可应用/拒绝
 	// v5.20 P2-Perf-1: status 新增 'generating' 中间态；last_error 字段记录异步生成失败原因
-	execIgnoreErr(`CREATE TABLE IF NOT EXISTS ai_plans(
+	if err := execRequired("ai_plans table", `CREATE TABLE IF NOT EXISTS ai_plans(
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		project_id INTEGER NOT NULL,
 		plan_json TEXT NOT NULL,
@@ -303,17 +344,23 @@ func Open(path string) (*Store, error) {
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		last_error TEXT NOT NULL DEFAULT '',
 		FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
-	)`)
-	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_ai_plans_project ON ai_plans(project_id)`)
+	)`); err != nil {
+		return nil, err
+	}
+	execBestEffort(`CREATE INDEX IF NOT EXISTS idx_ai_plans_project ON ai_plans(project_id)`)
 	// v5.21 SEC-4 + PERF-3: 复合索引加速 WHERE status='generating'（RecoverStaleGeneratingPlans）
 	// 与 CleanupOldAIPlans 的 status IN(...) AND created_at < ? 查询。
 	// v5.21 PERF-4 修订：原注释提及 CountActiveGeneratingPlans 不准确——该函数查询
 	// 条件为 project_id=? AND status='generating'，实际走 idx_ai_plans_project 索引。
-	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_ai_plans_status_created ON ai_plans(status, created_at)`)
+	execBestEffort(`CREATE INDEX IF NOT EXISTS idx_ai_plans_status_created ON ai_plans(status, created_at)`)
 	// v5.20 P2-Perf-1: 旧库迁移——为已存在的 ai_plans 表添加 last_error 列
-	st.ensureColumn("ai_plans", "last_error", "TEXT NOT NULL DEFAULT ''")
-	st.ensureColumn("projects", "version", "INTEGER NOT NULL DEFAULT 0")
-	for _, c := range [][2]string{
+	if err := st.ensureColumn("ai_plans", "last_error", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return nil, err
+	}
+	if err := st.ensureColumn("projects", "version", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return nil, err
+	}
+	if err := ensureColumns("clips", [][2]string{
 		{"tx", "REAL NOT NULL DEFAULT 0"},
 		{"ty", "REAL NOT NULL DEFAULT 0"},
 		{"scale", "REAL NOT NULL DEFAULT 1"},
@@ -334,10 +381,12 @@ func Open(path string) (*Store, error) {
 		{"fade_in_sec", "REAL NOT NULL DEFAULT 0"},
 		{"fade_out_sec", "REAL NOT NULL DEFAULT 0"},
 		{"reverse", "INTEGER NOT NULL DEFAULT 0"},
-	} {
-		st.ensureColumn("clips", c[0], c[1])
+	}); err != nil {
+		return nil, err
 	}
-	st.ensureColumn("projects", "aspect_ratio", "TEXT NOT NULL DEFAULT '16:9'")
+	if err := st.ensureColumn("projects", "aspect_ratio", "TEXT NOT NULL DEFAULT '16:9'"); err != nil {
+		return nil, err
+	}
 	// v5.15 P-07: exports 表扩展字段，支持导出取消与失败恢复。
 	// 使用 ALTER TABLE ADD COLUMN（默认 NULL/0），向后兼容旧版本数据：
 	//   - error_code: 错误分类枚举（cancelled/timeout/oom/codec/io/probe/panic/interrupted/unknown）
@@ -345,35 +394,39 @@ func Open(path string) (*Store, error) {
 	//   - finished_at: 导出结束时间（RFC3339），用于审计与超时统计
 	//   - retry_count: 自动重试次数（首次执行=0，重试一次=1，依此类推）
 	//   - progress: 进度持久化（0-1），崩溃恢复时前端可见最后进度
-	for _, c := range [][2]string{
+	if err := ensureColumns("exports", [][2]string{
 		{"error_code", "TEXT"},
 		{"last_error", "TEXT"},
 		{"finished_at", "DATETIME"},
 		{"retry_count", "INTEGER NOT NULL DEFAULT 0"},
 		{"progress", "REAL NOT NULL DEFAULT 0"},
-	} {
-		st.ensureColumn("exports", c[0], c[1])
+	}); err != nil {
+		return nil, err
+	}
+	if err := verifyRequiredSchema(st.db); err != nil {
+		return nil, err
 	}
 	// 性能索引补全 (Task 4.2 Step 1)：覆盖高频查询路径
-	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_clips_project_sortorder ON clips(project_id, sort_order)`)
-	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_sources_project_hash ON sources(project_id, quick_hash)`)
-	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_exports_project ON exports(project_id)`)
-	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_markers_project_pos ON markers(project_id, position_sec)`)
-	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_snaps_project_stack_seq ON snaps(project_id, stack, seq)`)
-	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_keyframes_clip_time ON keyframes(clip_id, time_sec)`)
+	execBestEffort(`CREATE INDEX IF NOT EXISTS idx_clips_project_sortorder ON clips(project_id, sort_order)`)
+	execBestEffort(`CREATE INDEX IF NOT EXISTS idx_sources_project_hash ON sources(project_id, quick_hash)`)
+	execBestEffort(`CREATE INDEX IF NOT EXISTS idx_exports_project ON exports(project_id)`)
+	execBestEffort(`CREATE INDEX IF NOT EXISTS idx_markers_project_pos ON markers(project_id, position_sec)`)
+	execBestEffort(`CREATE INDEX IF NOT EXISTS idx_snaps_project_stack_seq ON snaps(project_id, stack, seq)`)
+	execBestEffort(`CREATE INDEX IF NOT EXISTS idx_keyframes_clip_time ON keyframes(clip_id, time_sec)`)
 	// v4.2 P1-INDEX-1: clips.source_id 索引，消除 RefCount 全表扫描
-	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_clips_source ON clips(source_id)`)
+	execBestEffort(`CREATE INDEX IF NOT EXISTS idx_clips_source ON clips(source_id)`)
 	// v4.4 P2-7 / v4.5 P1-PERF-1: sources 各路径列索引，配合 CountSourcesByPath UNION 查询
-	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_sources_path ON sources(path)`)
-	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_sources_proxy_path ON sources(proxy_path)`)
-	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_sources_proxy480 ON sources(proxy480)`)
-	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_sources_strip_dir ON sources(strip_dir)`)
-	execIgnoreErr(`CREATE INDEX IF NOT EXISTS idx_sources_waveform_path ON sources(waveform_path)`)
+	execBestEffort(`CREATE INDEX IF NOT EXISTS idx_sources_path ON sources(path)`)
+	execBestEffort(`CREATE INDEX IF NOT EXISTS idx_sources_proxy_path ON sources(proxy_path)`)
+	execBestEffort(`CREATE INDEX IF NOT EXISTS idx_sources_proxy480 ON sources(proxy480)`)
+	execBestEffort(`CREATE INDEX IF NOT EXISTS idx_sources_strip_dir ON sources(strip_dir)`)
+	execBestEffort(`CREATE INDEX IF NOT EXISTS idx_sources_waveform_path ON sources(waveform_path)`)
 	// P1-5 v3.5: 清理 D2 收窄白名单后的孤儿关键帧（scale/rotation/tx/ty 等已不在白名单内）。
 	// 这些关键帧无 UI 删除入口，避免导出路径误应用。
 	// 迁移幂等：非白名单行已清空时 DELETE 影响 0 行，开销可忽略；保留每次启动执行作为安全网，
 	// 可兜底捕获未来代码路径意外写入的非白名单关键帧 (v4.2 复审：版本化跳过会丢失此安全网，故保留无条件执行)。
-	execIgnoreErr(`DELETE FROM keyframes WHERE property NOT IN ('brightness','contrast','saturation')`)
+	execBestEffort(`DELETE FROM keyframes WHERE property NOT IN ('brightness','contrast','saturation')`)
+	opened = true
 	return st, nil
 }
 
@@ -390,39 +443,90 @@ func (s *Store) Exec(query string, args ...any) (sql.Result, error) {
 // v5.15 P-07: 新增 exports 表，用于新增 error_code/last_error/finished_at/retry_count/progress 字段。
 var allowedEnsureTables = map[string]bool{"sources": true, "clips": true, "projects": true, "user_actions": true, "exports": true, "ai_plans": true}
 
+var requiredSchemaChecks = []struct {
+	table string
+	query string
+}{
+	{"projects", `SELECT id,name,version,aspect_ratio FROM projects LIMIT 0`},
+	{"sources", `SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path FROM sources LIMIT 0`},
+	{"clips", `SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse FROM clips LIMIT 0`},
+	{"snaps", `SELECT project_id,stack,seq,json FROM snaps LIMIT 0`},
+	{"exports", `SELECT id,project_id,file,params,created_at,status,error_code,last_error,finished_at,retry_count,progress FROM exports LIMIT 0`},
+	{"markers", `SELECT id,project_id,position_sec,label,color,created_at FROM markers LIMIT 0`},
+	{"keyframes", `SELECT id,clip_id,property,time_sec,value,easing,created_at FROM keyframes LIMIT 0`},
+	{"user_actions", `SELECT id,project_id,action_type,clip_id,params_json,created_at,session_id,suggested_by_ai,before_state,after_state FROM user_actions LIMIT 0`},
+	{"ai_suggestions", `SELECT id,project_id,clip_id,suggestion_type,time_sec,status,created_at FROM ai_suggestions LIMIT 0`},
+	{"ai_strategy_weights", `SELECT project_id,weights_json,updated_at FROM ai_strategy_weights LIMIT 0`},
+	{"ai_plans", `SELECT id,project_id,plan_json,status,created_at,last_error FROM ai_plans LIMIT 0`},
+}
+
+// verifyRequiredSchema 防止同名 VIEW 或缺少基础列的残缺表静默通过 IF NOT EXISTS。
+func verifyRequiredSchema(db *sql.DB) error {
+	for _, check := range requiredSchemaChecks {
+		var objectType string
+		err := db.QueryRow(`SELECT type FROM sqlite_schema WHERE name = ?`, check.table).Scan(&objectType)
+		if err != nil {
+			return fmt.Errorf("verify required table %s: %w", check.table, err)
+		}
+		if objectType != "table" {
+			return fmt.Errorf("verify required table %s: object type is %s", check.table, objectType)
+		}
+		rows, err := db.Query(check.query)
+		if err != nil {
+			return fmt.Errorf("verify required columns %s: %w", check.table, err)
+		}
+		if err := rows.Close(); err != nil {
+			return fmt.Errorf("verify required columns %s: close rows: %w", check.table, err)
+		}
+	}
+	return nil
+}
+
 // ensureColumn 检查表是否存在指定列，不存在则添加。
 // 安全说明：SQLite 的 PRAGMA/ALTER TABLE 不支持参数占位符，故 table/col/decl 通过字符串拼接；
 // 但三者均为 Open 中硬编码常量（不接收外部输入），并经 allowedEnsureTables 白名单二次校验，无注入风险 (B16)。
-func (s *Store) ensureColumn(table, col, decl string) {
+func (s *Store) ensureColumn(table, col, decl string) error {
 	if !allowedEnsureTables[table] {
-		return
+		return fmt.Errorf("migrate required column %s.%s: table is not allowed", table, col)
 	}
 	rows, err := s.db.Query("PRAGMA table_info(" + table + ")")
 	if err != nil {
-		return
+		return fmt.Errorf("migrate required column %s.%s: inspect schema: %w", table, col, err)
 	}
-	defer rows.Close()
+	found := false
 	for rows.Next() {
 		var cid, notnull, pk int
 		var name, ctype string
 		var dflt any
 		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
-			continue // 扫描失败跳过该行，尝试下一行
+			_ = rows.Close()
+			return fmt.Errorf("migrate required column %s.%s: scan schema: %w", table, col, err)
 		}
 		if name == col {
-			return
+			found = true
+			break
 		}
 	}
-	// ALTER TABLE 失败会记录日志便于排查（与 execIgnoreErr 一致），不阻塞启动
-	if _, err := s.db.Exec("ALTER TABLE " + table + " ADD COLUMN " + col + " " + decl); err != nil {
-		log.Printf("store: alter table %s add column %s failed: %v", table, col, err)
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("migrate required column %s.%s: read schema: %w", table, col, err)
 	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("migrate required column %s.%s: close schema rows: %w", table, col, err)
+	}
+	if found {
+		return nil
+	}
+	if _, err := s.db.Exec("ALTER TABLE " + table + " ADD COLUMN " + col + " " + decl); err != nil {
+		return fmt.Errorf("migrate required column %s.%s: %w", table, col, err)
+	}
+	return nil
 }
 
 // ensureColumnUserActions 为 user_actions 表添加列，复用 ensureColumn 白名单校验 (L-1)。
 // 列名/声明均为硬编码常量，无注入风险 (L-05)。
-func (s *Store) ensureColumnUserActions(col, decl string) {
-	s.ensureColumn("user_actions", col, decl)
+func (s *Store) ensureColumnUserActions(col, decl string) error {
+	return s.ensureColumn("user_actions", col, decl)
 }
 
 // nzf 零值或负值回退默认值（用于 float64 字段，如 speed/volume 历史片段未设置时回退）
@@ -453,11 +557,25 @@ func (s *Store) RenameProject(id int64, name string) error {
 }
 
 func (s *Store) DeleteProject(id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	// 历史版本可能留下跨项目 clip→source 引用；在完成数据迁移前删除必须 fail-closed，
+	// 否则会让其他项目片段悬空并触发共享物理文件误清理。
+	var externalRefs int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM clips c
+		JOIN sources s ON s.id=c.source_id
+		WHERE s.project_id=? AND c.project_id<>?`, id, id).Scan(&externalRefs); err != nil {
+		return fmt.Errorf("check external source references: %w", err)
+	}
+	if externalRefs > 0 {
+		return ErrProjectSourceReferencedExternally
+	}
 	// v4.4 P2-2: keyframes 由 clips 的 FK ON DELETE CASCADE 自动级联删除，无需手动 DELETE
 	// ai_suggestions/ai_strategy_weights/ai_plans 由 projects 的 FK ON DELETE CASCADE 自动级联删除
 	if _, err := tx.Exec("DELETE FROM clips WHERE project_id=?", id); err != nil {
@@ -484,13 +602,48 @@ func (s *Store) DeleteProject(id int64) error {
 	return tx.Commit()
 }
 
-// DuplicateProjectData 在事务内把源项目的片段、标记点、关键帧复制到目标项目 (T5)。
-// 片段插入后建立 oldID→newID 映射，关键帧按映射复制到新片段。
-// sources 不复制：新项目片段的 source_id 仍引用源项目的源记录，源物理文件在磁盘上共享。
+// DuplicateProjectData 在事务内把源项目被引用的素材、片段、标记点、关键帧复制到目标项目 (T5)。
+// Source 记录归目标项目独立所有，物理路径保持共享；片段和关键帧分别按 ID 映射复制。
 func (s *Store) DuplicateProjectData(srcPID, dstPID int64) error {
+	// 与 DeleteProject 共用 Store.mu，覆盖事务开始前的读取阶段，避免删除在
+	// Source 快照与目标 Source 写入之间穿插并先行清理共享物理文件。
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var srcExists, dstExists bool
+	if err := s.db.QueryRow(`SELECT
+		EXISTS(SELECT 1 FROM projects WHERE id=?),
+		EXISTS(SELECT 1 FROM projects WHERE id=?)`, srcPID, dstPID).Scan(&srcExists, &dstExists); err != nil {
+		return fmt.Errorf("check duplicate projects: %w", err)
+	}
+	if !srcExists || !dstExists {
+		return fmt.Errorf("duplicate project missing: source=%t target=%t", srcExists, dstExists)
+	}
+
 	srcClips, err := s.ListClips(srcPID)
 	if err != nil {
 		return fmt.Errorf("list src clips: %w", err)
+	}
+	srcSources, err := s.ListSources(srcPID)
+	if err != nil {
+		return fmt.Errorf("list src sources: %w", err)
+	}
+	sourceByID := make(map[int64]Source, len(srcSources))
+	for _, src := range srcSources {
+		sourceByID[src.ID] = src
+	}
+	referencedSources := make([]Source, 0, len(srcSources))
+	seenSourceIDs := make(map[int64]struct{}, len(srcSources))
+	for _, clip := range srcClips {
+		if _, seen := seenSourceIDs[clip.SourceID]; seen {
+			continue
+		}
+		src, ok := sourceByID[clip.SourceID]
+		if !ok {
+			return fmt.Errorf("resolve src source %d: not owned by project %d", clip.SourceID, srcPID)
+		}
+		seenSourceIDs[clip.SourceID] = struct{}{}
+		referencedSources = append(referencedSources, src)
 	}
 	srcMarkers, err := s.ListMarkers(srcPID)
 	if err != nil {
@@ -507,9 +660,23 @@ func (s *Store) DuplicateProjectData(srcPID, dstPID int64) error {
 	}
 	defer tx.Rollback()
 
+	// 同一原 Source 只复制一次；物理文件路径保持共享。
+	sourceIDMap := make(map[int64]int64, len(referencedSources))
+	for _, src := range referencedSources {
+		newID, err := insertDuplicatedSource(tx, src, dstPID)
+		if err != nil {
+			return err
+		}
+		sourceIDMap[src.ID] = newID
+	}
+
 	// 复制片段（保持顺序），建立 oldID→newID 映射用于关键帧复制
 	clipIDMap := make(map[int64]int64, len(srcClips))
 	for i, c := range srcClips {
+		newSourceID, ok := sourceIDMap[c.SourceID]
+		if !ok {
+			return fmt.Errorf("remap src source %d: mapping missing", c.SourceID)
+		}
 		scale := c.Scale
 		if scale == 0 {
 			scale = 1
@@ -519,7 +686,7 @@ func (s *Store) DuplicateProjectData(srcPID, dstPID int64) error {
 			fitMode = "contain"
 		}
 		r, err := tx.Exec(`INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			dstPID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse)
+			dstPID, newSourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse)
 		if err != nil {
 			return fmt.Errorf("insert clip: %w", err)
 		}
@@ -652,22 +819,43 @@ func (s *Store) FindSourceByHash(projectID int64, hash string) (*Source, error) 
 	return &src, nil
 }
 
-// DuplicateSourceToProject 在 targetProjectID 项目内创建 srcID 源的浅拷贝：
-// 复制 DB 记录(所有元数据字段)，物理文件不复制(共享磁盘路径)，project_id 改为 targetProjectID。
-// 用于跨项目粘贴时避免孤儿引用：目标项目删除后，当前项目的片段仍引用本地副本 (P1-A)。
-func (s *Store) DuplicateSourceToProject(srcID, targetProjectID int64) (int64, error) {
-	src, err := s.GetSource(srcID)
-	if err != nil {
-		return 0, fmt.Errorf("get source: %w", err)
-	}
-	r, err := s.db.Exec(`INSERT INTO sources(project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+type sourceExecutor interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+func insertDuplicatedSource(exec sourceExecutor, src Source, targetProjectID int64) (int64, error) {
+	r, err := exec.Exec(`INSERT INTO sources(project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		targetProjectID, src.Path, src.ProxyPath, src.DurationSec, src.Status,
 		src.QuickHash, src.ContentHash, src.Codec, src.Width, src.Height, src.Fps, src.Rotation, src.IsHDR, src.FrameCount, src.FileSize, src.Proxy480, src.StripDir, src.Bitrate, src.WaveformPath)
 	if err != nil {
 		return 0, fmt.Errorf("insert duplicated source: %w", err)
 	}
-	id, _ := r.LastInsertId()
+	id, err := r.LastInsertId()
+	if err != nil {
+		return 0, fmt.Errorf("get duplicated source id: %w", err)
+	}
 	return id, nil
+}
+
+// DuplicateSourceToProject 在 targetProjectID 项目内创建 srcID 源的浅拷贝：
+// 复制 DB 记录(所有元数据字段)，物理文件不复制(共享磁盘路径)，project_id 改为 targetProjectID。
+// 用于跨项目粘贴时避免孤儿引用：目标项目删除后，当前项目的片段仍引用本地副本 (P1-A)。
+func (s *Store) DuplicateSourceToProject(srcID, targetProjectID int64) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var targetExists bool
+	if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM projects WHERE id=?)", targetProjectID).Scan(&targetExists); err != nil {
+		return 0, fmt.Errorf("check target project: %w", err)
+	}
+	if !targetExists {
+		return 0, fmt.Errorf("target project missing: %d", targetProjectID)
+	}
+	src, err := s.GetSource(srcID)
+	if err != nil {
+		return 0, fmt.Errorf("get source: %w", err)
+	}
+	return insertDuplicatedSource(s.db, *src, targetProjectID)
 }
 
 // DeleteSource 删除指定 source 记录。

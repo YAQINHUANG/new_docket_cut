@@ -1,6 +1,8 @@
 package store
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -32,6 +34,246 @@ func TestRefCount(t *testing.T) {
 	s.AppendClip(p.ID, src.ID, 0, 150)
 	if rc := s.RefCount(src.ID); rc != 2 {
 		t.Fatalf("两个 clip 引用应返回 2, got %d", rc)
+	}
+}
+
+// TestDuplicateProjectDataCopiesReferencedSourcesAndRemapsClips 验证项目副本拥有独立 Source 行。
+func TestDuplicateProjectDataCopiesReferencedSourcesAndRemapsClips(t *testing.T) {
+	s := newTestStore(t)
+	srcProject, _ := s.CreateProject("A")
+	dstProject, _ := s.CreateProject("B")
+	src, _ := s.CreateSource(srcProject.ID, "/data/source.mp4")
+	meta := SourceMeta{
+		QuickHash: "quick", ContentHash: "content", Codec: "h265",
+		Width: 3840, Height: 2160, Fps: 59.94, Rotation: 90, IsHDR: true,
+		DurationSec: 12.5, Bitrate: 8_000_000, FrameCount: 750, FileSize: 123456,
+		Proxy720: "/data/proxy.mp4", Proxy480: "/data/proxy480.mp4",
+		StripDir: "/data/strip", WaveformPath: "/data/waveform.json", Status: "ready",
+	}
+	if err := s.UpdateSourceMeta(src.ID, meta); err != nil {
+		t.Fatalf("更新 Source 元数据: %v", err)
+	}
+	clip1, _ := s.AppendClip(srcProject.ID, src.ID, 0, 300)
+	_, _ = s.AppendClip(srcProject.ID, src.ID, 300, 600)
+	_, _ = s.AddMarker(srcProject.ID, 1.5, "标记", "#fff")
+	_, _ = s.AddKeyframe(clip1.ID, "brightness", 0.5, 0.2, "linear")
+
+	if err := s.DuplicateProjectData(srcProject.ID, dstProject.ID); err != nil {
+		t.Fatalf("复制项目数据: %v", err)
+	}
+	dstSources, err := s.ListSources(dstProject.ID)
+	if err != nil {
+		t.Fatalf("读取 B Sources: %v", err)
+	}
+	if len(dstSources) != 1 {
+		t.Fatalf("B 应有且只有一个独立 Source，got %d", len(dstSources))
+	}
+	got := dstSources[0]
+	if got.ID == src.ID || got.ProjectID != dstProject.ID {
+		t.Fatalf("B Source ownership 错误: A=%d B=%+v", src.ID, got)
+	}
+	if got.Path != "/data/source.mp4" || got.ProxyPath != meta.Proxy720 || got.Proxy480 != meta.Proxy480 ||
+		got.StripDir != meta.StripDir || got.WaveformPath != meta.WaveformPath || got.QuickHash != meta.QuickHash ||
+		got.ContentHash != meta.ContentHash || got.Codec != meta.Codec || got.Width != meta.Width ||
+		got.Height != meta.Height || got.Fps != meta.Fps || got.Rotation != meta.Rotation || !got.IsHDR ||
+		got.DurationSec != meta.DurationSec || got.Bitrate != meta.Bitrate || got.FrameCount != meta.FrameCount ||
+		got.FileSize != meta.FileSize || got.Status != meta.Status {
+		t.Fatalf("B Source 元数据未完整复制: %+v", got)
+	}
+	dstClips, err := s.ListClips(dstProject.ID)
+	if err != nil {
+		t.Fatalf("读取 B clips: %v", err)
+	}
+	if len(dstClips) != 2 || dstClips[0].SourceID != got.ID || dstClips[1].SourceID != got.ID {
+		t.Fatalf("B clips 应统一 remap 到新 Source: %+v", dstClips)
+	}
+	markers, _ := s.ListMarkers(dstProject.ID)
+	kfs, _ := s.ListKeyframesByProject(dstProject.ID)
+	if len(markers) != 1 || len(kfs) != 1 || kfs[0].ClipID != dstClips[0].ID {
+		t.Fatalf("markers/keyframes 既有复制语义被破坏: markers=%+v keyframes=%+v", markers, kfs)
+	}
+}
+
+// TestDuplicateProjectDataRejectsUnresolvableSourceAtomically 验证非法跨项目引用不会被带入副本。
+func TestDuplicateProjectDataRejectsUnresolvableSourceAtomically(t *testing.T) {
+	s := newTestStore(t)
+	srcProject, _ := s.CreateProject("A")
+	dstProject, _ := s.CreateProject("B")
+	otherProject, _ := s.CreateProject("Other")
+	foreignSource, _ := s.CreateSource(otherProject.ID, "/data/foreign.mp4")
+	_, _ = s.AppendClip(srcProject.ID, foreignSource.ID, 0, 300)
+	_, _ = s.AddMarker(srcProject.ID, 1, "不应复制", "#fff")
+
+	if err := s.DuplicateProjectData(srcProject.ID, dstProject.ID); err == nil {
+		t.Fatal("跨项目 Source 引用必须使复制失败")
+	}
+	dstSources, _ := s.ListSources(dstProject.ID)
+	dstClips, _ := s.ListClips(dstProject.ID)
+	dstMarkers, _ := s.ListMarkers(dstProject.ID)
+	if len(dstSources) != 0 || len(dstClips) != 0 || len(dstMarkers) != 0 {
+		t.Fatalf("失败后不得留下半复制数据: sources=%d clips=%d markers=%d", len(dstSources), len(dstClips), len(dstMarkers))
+	}
+}
+
+// TestDuplicateProjectDataRollsBackAfterSourceInsert 验证事务中途失败会回滚已插入的 Source。
+func TestDuplicateProjectDataRollsBackAfterSourceInsert(t *testing.T) {
+	s := newTestStore(t)
+	srcProject, _ := s.CreateProject("A")
+	dstProject, _ := s.CreateProject("B")
+	src, _ := s.CreateSource(srcProject.ID, "/data/source.mp4")
+	clip, _ := s.AppendClip(srcProject.ID, src.ID, 0, 300)
+	_, _ = s.AddMarker(srcProject.ID, 1, "不应残留", "#fff")
+	_, _ = s.AddKeyframe(clip.ID, "brightness", 0.5, 0.2, "linear")
+	trigger := fmt.Sprintf(`
+		CREATE TRIGGER fail_duplicate_clip
+		BEFORE INSERT ON clips
+		WHEN NEW.project_id = %d
+		BEGIN
+			SELECT RAISE(ABORT, 'injected duplicate clip failure');
+		END
+	`, dstProject.ID)
+	if _, err := s.Exec(trigger); err != nil {
+		t.Fatalf("创建故障 trigger: %v", err)
+	}
+
+	if err := s.DuplicateProjectData(srcProject.ID, dstProject.ID); err == nil {
+		t.Fatal("事务中 clip 插入失败应返回错误")
+	}
+	dstSources, _ := s.ListSources(dstProject.ID)
+	dstClips, _ := s.ListClips(dstProject.ID)
+	dstMarkers, _ := s.ListMarkers(dstProject.ID)
+	dstKeyframes, _ := s.ListKeyframesByProject(dstProject.ID)
+	if len(dstSources) != 0 || len(dstClips) != 0 || len(dstMarkers) != 0 || len(dstKeyframes) != 0 {
+		t.Fatalf("事务失败后不得留下数据: sources=%d clips=%d markers=%d keyframes=%d",
+			len(dstSources), len(dstClips), len(dstMarkers), len(dstKeyframes))
+	}
+}
+
+// TestDuplicateProjectAndDeleteUseLifecycleLock 验证复制读取阶段与项目删除共用生命周期锁。
+// 两个操作必须在锁释放前都保持阻塞；释放后的任一串行顺序都不得产生悬空 clip。
+func TestDuplicateProjectAndDeleteUseLifecycleLock(t *testing.T) {
+	s := newTestStore(t)
+	srcProject, _ := s.CreateProject("A")
+	dstProject, _ := s.CreateProject("B")
+	src, _ := s.CreateSource(srcProject.ID, "/data/source.mp4")
+	_, _ = s.AppendClip(srcProject.ID, src.ID, 0, 300)
+
+	s.mu.Lock()
+	dupDone := make(chan error, 1)
+	deleteDone := make(chan error, 1)
+	dupStarted := make(chan struct{})
+	deleteStarted := make(chan struct{})
+	go func() {
+		close(dupStarted)
+		dupDone <- s.DuplicateProjectData(srcProject.ID, dstProject.ID)
+	}()
+	go func() {
+		close(deleteStarted)
+		deleteDone <- s.DeleteProject(srcProject.ID)
+	}()
+	<-dupStarted
+	<-deleteStarted
+	select {
+	case err := <-dupDone:
+		s.mu.Unlock()
+		t.Fatalf("复制不应绕过生命周期锁: %v", err)
+	case err := <-deleteDone:
+		s.mu.Unlock()
+		t.Fatalf("删除不应绕过生命周期锁: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	s.mu.Unlock()
+
+	dupErr := <-dupDone
+	if err := <-deleteDone; err != nil {
+		t.Fatalf("删除源项目: %v", err)
+	}
+	var dangling int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM clips c
+		LEFT JOIN sources src ON src.id=c.source_id
+		WHERE c.project_id=? AND src.id IS NULL`, dstProject.ID).Scan(&dangling); err != nil {
+		t.Fatal(err)
+	}
+	if dangling != 0 {
+		t.Fatalf("并发复制/删除后不得有悬空 clip，got %d", dangling)
+	}
+	dstClips, err := s.ListClips(dstProject.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dstSources, err := s.ListSources(dstProject.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if (len(dstClips) == 0 && len(dstSources) != 0) || (len(dstClips) == 1 && len(dstSources) != 1) || len(dstClips) > 1 {
+		t.Fatalf("串行终态只能是完整副本或空副本: clips=%+v sources=%+v", dstClips, dstSources)
+	}
+	if len(dstClips) == 0 && dupErr == nil {
+		t.Fatal("删除先完成时复制必须报告源项目已不存在")
+	}
+	if len(dstClips) == 1 && dupErr != nil {
+		t.Fatalf("复制先完成时不应报错: %v", dupErr)
+	}
+}
+
+// TestDeleteProjectRejectsHistoricalExternalSourceReference 验证旧版跨项目引用会阻止删除。
+func TestDeleteProjectRejectsHistoricalExternalSourceReference(t *testing.T) {
+	s := newTestStore(t)
+	srcProject, _ := s.CreateProject("A")
+	dstProject, _ := s.CreateProject("B")
+	src, _ := s.CreateSource(srcProject.ID, "/data/source.mp4")
+	_, _ = s.AppendClip(dstProject.ID, src.ID, 0, 300)
+
+	if err := s.DeleteProject(srcProject.ID); !errors.Is(err, ErrProjectSourceReferencedExternally) {
+		t.Fatalf("历史跨项目引用应 fail-closed，got %v", err)
+	}
+	if _, err := s.GetProject(srcProject.ID); err != nil {
+		t.Fatalf("拒绝删除后项目 A 应保留: %v", err)
+	}
+	if _, err := s.GetSource(src.ID); err != nil {
+		t.Fatalf("拒绝删除后 Source 应保留: %v", err)
+	}
+}
+
+// TestDuplicateSourceAndDeleteUseLifecycleLock 验证跨项目粘贴的 Source 浅拷贝也参与生命周期串行。
+func TestDuplicateSourceAndDeleteUseLifecycleLock(t *testing.T) {
+	s := newTestStore(t)
+	srcProject, _ := s.CreateProject("A")
+	dstProject, _ := s.CreateProject("B")
+	src, _ := s.CreateSource(srcProject.ID, "/data/source.mp4")
+
+	s.mu.Lock()
+	duplicateDone := make(chan error, 1)
+	deleteDone := make(chan error, 1)
+	go func() {
+		_, err := s.DuplicateSourceToProject(src.ID, dstProject.ID)
+		duplicateDone <- err
+	}()
+	go func() { deleteDone <- s.DeleteProject(srcProject.ID) }()
+	select {
+	case err := <-duplicateDone:
+		s.mu.Unlock()
+		t.Fatalf("Source 浅拷贝不应绕过生命周期锁: %v", err)
+	case err := <-deleteDone:
+		s.mu.Unlock()
+		t.Fatalf("删除不应绕过生命周期锁: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	s.mu.Unlock()
+
+	duplicateErr := <-duplicateDone
+	if err := <-deleteDone; err != nil {
+		t.Fatalf("删除源项目: %v", err)
+	}
+	dstSources, err := s.ListSources(dstProject.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if duplicateErr == nil && len(dstSources) != 1 {
+		t.Fatalf("浅拷贝先完成时 B 应保留 Source: %+v", dstSources)
+	}
+	if duplicateErr != nil && len(dstSources) != 0 {
+		t.Fatalf("删除先完成时不得留下半复制 Source: %+v err=%v", dstSources, duplicateErr)
 	}
 }
 
@@ -1958,6 +2200,221 @@ func TestListActionTimeline(t *testing.T) {
 func (s *Store) mustListActions(pid int64, limit int) []UserAction {
 	list, _ := s.ListActions(pid, limit)
 	return list
+}
+
+// TestOpenFailsWhenRequiredColumnMigrationFails 验证必需列迁移失败时 Open 必须 fail-closed。
+func TestOpenFailsWhenRequiredColumnMigrationFails(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "required_column_failure.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("预建故障数据库: %v", err)
+	}
+	_, err = db.Exec(`
+		CREATE TABLE projects (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);
+		CREATE TABLE sources (
+			id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL,
+			path TEXT NOT NULL, proxy_path TEXT NOT NULL DEFAULT '',
+			duration_sec REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending'
+		);
+		CREATE TABLE clips (
+			id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL,
+			source_id INTEGER NOT NULL, in_frame INTEGER NOT NULL, out_frame INTEGER NOT NULL,
+			sort_order INTEGER NOT NULL
+		);
+		CREATE VIEW ai_plans AS
+			SELECT 1 AS id, 1 AS project_id, '{}' AS plan_json,
+			       'pending' AS status, '2000-01-01' AS created_at;
+	`)
+	if err != nil {
+		_ = db.Close()
+		t.Fatalf("制造 ai_plans 迁移故障: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("关闭故障数据库: %v", err)
+	}
+
+	s, err := Open(dbPath)
+	if s != nil {
+		_ = s.Close()
+		t.Fatalf("必需列迁移失败时 Store 应为 nil")
+	}
+	if err == nil {
+		t.Fatal("必需列迁移失败时 Open 必须返回错误")
+	}
+	if !strings.Contains(err.Error(), "ai_plans.last_error") {
+		t.Fatalf("错误应包含迁移列上下文，got %q", err)
+	}
+}
+
+// TestOpenRejectsRequiredTableImpostor 验证同名 VIEW 不能冒充必需表。
+func TestOpenRejectsRequiredTableImpostor(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "required_table_impostor.db")
+	s, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("初始化数据库: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("关闭初始化数据库: %v", err)
+	}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("打开数据库制造故障: %v", err)
+	}
+	_, err = db.Exec(`
+		DROP TABLE markers;
+		CREATE VIEW markers AS
+			SELECT 1 AS id, 1 AS project_id, 0.5 AS position_sec,
+			       '' AS label, '#ff9500' AS color, CURRENT_TIMESTAMP AS created_at;
+	`)
+	if err != nil {
+		_ = db.Close()
+		t.Fatalf("制造 markers 同名 VIEW: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("关闭故障数据库: %v", err)
+	}
+
+	s, err = Open(dbPath)
+	if s != nil {
+		_ = s.Close()
+		t.Fatalf("必需表被 VIEW 冒充时 Store 应为 nil")
+	}
+	if err == nil || !strings.Contains(err.Error(), "markers") {
+		t.Fatalf("应返回 markers 必需表错误，got %v", err)
+	}
+}
+
+// TestOpenRejectsRequiredTableMissingBaseColumn 验证真实 table 缺少必读列时也不能启动。
+func TestOpenRejectsRequiredTableMissingBaseColumn(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "required_table_missing_column.db")
+	s, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("初始化数据库: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("关闭初始化数据库: %v", err)
+	}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("打开数据库制造故障: %v", err)
+	}
+	if _, err := db.Exec(`DROP TABLE markers; CREATE TABLE markers(id INTEGER PRIMARY KEY)`); err != nil {
+		_ = db.Close()
+		t.Fatalf("制造 markers 缺列故障: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("关闭故障数据库: %v", err)
+	}
+
+	s, err = Open(dbPath)
+	if s != nil {
+		_ = s.Close()
+		t.Fatalf("必需表缺列时 Store 应为 nil")
+	}
+	if err == nil || !strings.Contains(err.Error(), "markers") {
+		t.Fatalf("应返回 markers schema 错误，got %v", err)
+	}
+}
+
+// TestOpenAllowsOptionalIndexFailure 验证纯索引创建失败只降级，不阻止必需表读写。
+func TestOpenAllowsOptionalIndexFailure(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "optional_index_failure.db")
+	s, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("初始化数据库: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("关闭初始化数据库: %v", err)
+	}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("打开数据库制造故障: %v", err)
+	}
+	_, err = db.Exec(`
+		DROP INDEX idx_ai_plans_project;
+		CREATE VIEW idx_ai_plans_project AS SELECT 1 AS value;
+	`)
+	if err != nil {
+		_ = db.Close()
+		t.Fatalf("制造可选索引冲突: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("关闭故障数据库: %v", err)
+	}
+
+	s, err = Open(dbPath)
+	if err != nil {
+		t.Fatalf("可选索引失败不应阻止 Open: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	p, err := s.CreateProject("索引降级")
+	if err != nil {
+		t.Fatalf("必需表应仍可写: %v", err)
+	}
+	if _, err := s.CreateAIPlan(p.ID, `{"version":"1","items":[]}`); err != nil {
+		t.Fatalf("ai_plans 应仍可写: %v", err)
+	}
+}
+
+// TestOpenMigratesLegacyAIPlansLastError 验证旧表补列、保留数据且重复 Open 幂等。
+func TestOpenMigratesLegacyAIPlansLastError(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "legacy_ai_plans.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("预建旧数据库: %v", err)
+	}
+	_, err = db.Exec(`
+		CREATE TABLE projects (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);
+		CREATE TABLE sources (
+			id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL,
+			path TEXT NOT NULL, proxy_path TEXT NOT NULL DEFAULT '',
+			duration_sec REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending'
+		);
+		CREATE TABLE clips (
+			id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL,
+			source_id INTEGER NOT NULL, in_frame INTEGER NOT NULL, out_frame INTEGER NOT NULL,
+			sort_order INTEGER NOT NULL
+		);
+		CREATE TABLE ai_plans (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			project_id INTEGER NOT NULL,
+			plan_json TEXT NOT NULL,
+			status TEXT NOT NULL DEFAULT 'pending',
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		);
+		INSERT INTO projects(id, name) VALUES(1, '旧项目');
+		INSERT INTO ai_plans(project_id, plan_json, status)
+			VALUES(1, '{"version":"1","items":[]}', 'pending');
+	`)
+	if err != nil {
+		_ = db.Close()
+		t.Fatalf("预建旧 ai_plans: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("关闭旧数据库: %v", err)
+	}
+
+	s, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("迁移旧数据库: %v", err)
+	}
+	plans, err := s.ListAIPlans(1)
+	if err != nil {
+		_ = s.Close()
+		t.Fatalf("读取迁移后记录: %v", err)
+	}
+	if len(plans) != 1 || plans[0].LastError != "" {
+		_ = s.Close()
+		t.Fatalf("旧记录应保留且 last_error 为空，got %+v", plans)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("关闭迁移后数据库: %v", err)
+	}
+	s, err = Open(dbPath)
+	if err != nil {
+		t.Fatalf("重复 Open 应幂等: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
 }
 
 // TestIndexesExist 验证 6 个性能索引已被创建 (Task 4.2 Step 1)。

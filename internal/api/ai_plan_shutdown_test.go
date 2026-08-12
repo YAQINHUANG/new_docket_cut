@@ -45,7 +45,7 @@ func TestShutdownWaitsForAIPlanGoroutine(t *testing.T) {
 		delay: 300 * time.Millisecond, // 模拟 LLM 调用耗时
 		planOutput: llm.PlanOutput{
 			Version: "1",
-			Items:   []llm.PlanItem{{Action: "split", ClipIndex: 0, AtSec: 5.0}},
+			Items:   []llm.PlanItem{},
 		},
 	}
 	st, _ := store.Open(":memory:")
@@ -133,7 +133,7 @@ func TestShutdownCtxCancelSkipsDBWrite(t *testing.T) {
 		delay: 500 * time.Millisecond, // LLM 调用耗时
 		planOutput: llm.PlanOutput{
 			Version: "1",
-			Items:   []llm.PlanItem{{Action: "split", ClipIndex: 0, AtSec: 5.0}},
+			Items:   []llm.PlanItem{},
 		},
 	}
 	st, _ := store.Open(":memory:")
@@ -210,9 +210,9 @@ func TestShutdownCtxCancelSkipsDBWrite(t *testing.T) {
 // 此时 plan.Status 会是 'failed' 而非 'generating'，断言失败。
 func TestPanicDuringShutdownSkipsDBWrite(t *testing.T) {
 	mock := &mockLLMClient{
-		delay:           500 * time.Millisecond, // LLM 调用耗时，让 shutdown 在 delay 期间触发
-		panicMsg:        "simulated panic during ctx cancel",
-		panicOnCtxDone:  true, // ctx 取消后 panic 而非返回 error
+		delay:          500 * time.Millisecond, // LLM 调用耗时，让 shutdown 在 delay 期间触发
+		panicMsg:       "simulated panic during ctx cancel",
+		panicOnCtxDone: true, // ctx 取消后 panic 而非返回 error
 	}
 	st, _ := store.Open(":memory:")
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
@@ -286,17 +286,18 @@ func TestPanicDuringShutdownSkipsDBWrite(t *testing.T) {
 // （与 panic 路径 / LLM 错误路径 / 成功路径 一致）。
 //
 // TOCTOU 限制说明：
-//  P2-CORR-2 描述的 TOCTOU 竞态窗口（success-path 检查通过后、marshal 失败前
-//  shutdownCtx 被取消）在实际代码中无法精确模拟。原因：success-path 检查
-//  总是先于 marshal 失败路径，若 shutdownCtx 已取消，success-path 检查会 return，
-//  永远到不了 marshal 失败路径。因此 P2-CORR-2 的修复是「防御性深度」+「4 处路径一致性」，
-//  而非修复实际可触发的 bug。
+//
+//	P2-CORR-2 描述的 TOCTOU 竞态窗口（success-path 检查通过后、marshal 失败前
+//	shutdownCtx 被取消）在实际代码中无法精确模拟。原因：success-path 检查
+//	总是先于 marshal 失败路径，若 shutdownCtx 已取消，success-path 检查会 return，
+//	永远到不了 marshal 失败路径。因此 P2-CORR-2 的修复是「防御性深度」+「4 处路径一致性」，
+//	而非修复实际可触发的 bug。
 //
 // 本测试验证 marshal 失败路径的正向行为（shutdownCtx 未取消时写入 failed），
 // 确保 P2-CORR-2 修复（新增 shutdownCtx 检查）不破坏现有行为：
 //   - 修复前：shutdownCtx 未取消 → 跳过新增检查 → 调用 UpdateAIPlanResult 写入 failed
 //   - 修复后：shutdownCtx 未取消 → 新增检查通过（Err()==nil）→ 调用 UpdateAIPlanResult 写入 failed
-//   两者行为一致，本测试在修复前后均应 PASS。
+//     两者行为一致，本测试在修复前后均应 PASS。
 //
 // 防回归：若 P2-CORR-2 修复误将 shutdownCtx 检查条件写反（如 != nil 写成 == nil），
 // 会导致 shutdownCtx 未取消时跳过 UpdateAIPlanResult，plan 保持 'generating'，
@@ -306,12 +307,12 @@ func TestPanicDuringShutdownSkipsDBWrite(t *testing.T) {
 // 但 NewWithServer 返回的 Server 需保留引用以避免编译器 unused 报错，改用 blank identifier 注释说明）。
 // v5.25 P2-DOC-1: 修正注释行号引用 api.go:6029-6034 → api.go:6042-6058（v5.25 重构后行号变化）。
 func TestMarshalFailureWritesFailedStatus(t *testing.T) {
-	// NaN 让 json.Marshal 返回 "json: unsupported value: NaN" 错误
+	// delete 的 Speed 不参与业务校验，但 NaN 仍会让 json.Marshal 返回 unsupported value。
 	mock := &mockLLMClient{
 		planOutput: llm.PlanOutput{
 			Version: "1",
 			Items: []llm.PlanItem{
-				{Action: "split", AtSec: math.NaN()},
+				{Action: "delete", ClipIndex: 0, Speed: math.NaN()},
 			},
 		},
 	}
@@ -339,6 +340,9 @@ func TestMarshalFailureWritesFailedStatus(t *testing.T) {
 	post("/login", `{"username":"admin","password":"pw"}`)
 	var proj struct{ ID int64 }
 	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/tmp/marshal-shutdown-fixture.mp4")
+	_ = st.UpdateSourceMeta(src.ID, store.SourceMeta{Status: "ready", Fps: 30, DurationSec: 10})
+	_, _ = st.AppendClipWithFPS(proj.ID, src.ID, 0, 300, 30)
 
 	// 触发 AI 计划生成（mock 无 delay，立即返回含 NaN 的 PlanOutput）
 	r := post(fmt.Sprintf("/projects/%d/ai-plans/generate", proj.ID), `{}`)
@@ -387,9 +391,9 @@ func TestMarshalFailureWritesFailedStatus(t *testing.T) {
 	}
 }
 
-// TestShutdownCtxCheckAllFourPaths v5.25 P2-TC-COV-16：
-// 验证 runAIPlanGeneration 的 4 条错误/成功路径（panic / LLM 错误 / 成功 / marshal 失败）
-// 均在 UpdateAIPlanResult 调用前检查 shutdownCtx.Err()，保证 4 处路径一致性。
+// TestShutdownCtxCheckAllFivePaths v5.25 P2-TC-COV-16：
+// 验证 runAIPlanGeneration 的 5 条错误/成功路径（panic / LLM 错误 / 成功 / 校验失败 / marshal 失败）
+// 均在 UpdateAIPlanResult 调用前检查 shutdownCtx.Err()，保证 5 处路径一致性。
 //
 // 背景：v5.23 P2-CORR-2 登记 marshal 失败路径缺 shutdownCtx 检查（与其他 3 处不一致），
 // v5.24 GREEN 阶段补齐。本测试为结构性验证——读取 api.go 源码确认 4 处检查均存在。
@@ -401,18 +405,19 @@ func TestMarshalFailureWritesFailedStatus(t *testing.T) {
 //     已取消 success-path 会 return，永远到不了 marshal 失败路径）——无法运行时触发 shutdown + marshal 失败组合
 //
 // 因此 marshal 失败路径的 shutdownCtx 检查只能通过源码结构验证。本测试读取 api.go 源码，
-// 定位 runAIPlanGeneration 函数体，计数 shutdownCtx.Err() 调用次数，断言恰好 4 次。
+// 定位 runAIPlanGeneration 函数体，计数 shutdownCtx.Err() 调用次数，断言至少 5 次。
 //
 // v5.26 P2-V25-TC-7 覆盖点差异说明（runAIPlanGeneration 4 路径 × 3 维度覆盖矩阵）：
-//   详见 ai_plan_async_test.go TestPanicPathLastErrorTruncation 注释中的 4×4 矩阵表
-//   （本测试为矩阵第 3 行）。
-//   本测试覆盖 4 路径 shutdownCtx.Err() 调用计数（源码结构验证），不覆盖截断逻辑
-//   （见 TestPanicPathLastErrorTruncation panic 路径 DB / TestMarshalFailureLastErrorTruncation marshal 路径 DB /
-//   TestPanicPathLogTruncation panic 路径 log）。
-//   v5.26 P2-CORR-v5.25-1: 计数逻辑已改为行扫描 + 跳过注释行，避免注释中的字面量计入（见下方代码）。
 //
-// 防回归：若未来重构误删任一路径的 shutdownCtx 检查，计数 < 4 断言失败。
-func TestShutdownCtxCheckAllFourPaths(t *testing.T) {
+//	详见 ai_plan_async_test.go TestPanicPathLastErrorTruncation 注释中的 4×4 矩阵表
+//	（本测试为矩阵第 3 行）。
+//	本测试覆盖 4 路径 shutdownCtx.Err() 调用计数（源码结构验证），不覆盖截断逻辑
+//	（见 TestPanicPathLastErrorTruncation panic 路径 DB / TestMarshalFailureLastErrorTruncation marshal 路径 DB /
+//	TestPanicPathLogTruncation panic 路径 log）。
+//	v5.26 P2-CORR-v5.25-1: 计数逻辑已改为行扫描 + 跳过注释行，避免注释中的字面量计入（见下方代码）。
+//
+// 防回归：若未来重构误删任一路径的 shutdownCtx 检查，计数 < 5 断言失败。
+func TestShutdownCtxCheckAllFivePaths(t *testing.T) {
 	// 定位 api.go 源码（测试文件位于 internal/api/，api.go 同目录）
 	srcPath := filepath.Join(".", "api.go")
 	src, err := os.ReadFile(srcPath)
@@ -469,22 +474,22 @@ func TestShutdownCtxCheckAllFourPaths(t *testing.T) {
 	//   s.d.Store.UpdateAIPlanResult(——旧实现 strings.Count(funcBody, "UpdateAIPlanResult")
 	//   会把 log.Printf 中的字面量也计入（如 log.Printf("...UpdateAIPlanResult...")），
 	//   导致 count 虚高。新实现只匹配实际代码调用模式 s.d.Store.UpdateAIPlanResult(。
-	// 4 条路径：panic / LLM 错误 / 成功 / marshal 失败
+	// 5 条路径：panic / LLM 错误 / 成功 / 校验失败 / marshal 失败
 	// v5.25 P2-V25-TC-4: 改为 >= 4 而非 == 4，避免新增第 5 路径（含检查）时假阳性失败。
 	// v5.28 P2-V27-TC-1: 计数逻辑提取为 countShutdownCtxAndUpdateCalls helper，支持独立边界测试。
 	codeCount, updateCount := countShutdownCtxAndUpdateCalls(funcBody)
-	if codeCount < 4 {
-		t.Fatalf("P2-TC-COV-16: runAIPlanGeneration should have >= 4 s.shutdownCtx.Err() checks "+
-			"(panic/LLM error/success/marshal failure paths), got %d (code lines only, comments skipped).\n"+
+	if codeCount < 5 {
+		t.Fatalf("P2-TC-COV-16: runAIPlanGeneration should have >= 5 s.shutdownCtx.Err() checks "+
+			"(panic/LLM error/success/validation/marshal failure paths), got %d (code lines only, comments skipped).\n"+
 			"Possible regression: one path's check was removed during refactor.", codeCount)
 	}
 
-	// 额外验证：4 处检查均在 UpdateAIPlanResult 调用前（防御性深度）
-	// 通过确认 shutdownCtx.Err() 出现次数 >= 4 且 s.d.Store.UpdateAIPlanResult( 出现次数 >= 4
+	// 额外验证：5 处检查均在 UpdateAIPlanResult 调用前（防御性深度）
+	// 通过确认 shutdownCtx.Err() 出现次数 >= 5 且 s.d.Store.UpdateAIPlanResult( 出现次数 >= 5
 	// v5.27 P2-CORR-v5.26-2: 精确模式 s.d.Store.UpdateAIPlanResult( 排除 log.Printf 字面量，
 	// 避免日志语句中的 "UpdateAIPlanResult" 字符串导致 count 虚高、测试假绿。
-	if updateCount < 4 {
-		t.Fatalf("P2-TC-COV-16: runAIPlanGeneration should have >= 4 s.d.Store.UpdateAIPlanResult( calls "+
+	if updateCount < 5 {
+		t.Fatalf("P2-TC-COV-16: runAIPlanGeneration should have >= 5 s.d.Store.UpdateAIPlanResult( calls "+
 			"(one per path), got %d (precise pattern, log.Printf literals excluded).", updateCount)
 	}
 }
@@ -533,14 +538,14 @@ func countShutdownCtxAndUpdateCalls(funcBody string) (codeCount int, updateCount
 //  4. 代码行含目标字面量 → 计入
 //  5. 已知限制（P2-V27-CORR-1 N/A）：字符串字面量含 /* */ → 状态机误跳过该行，
 //     导致 /* 之后的代码行被跳过、count 偏低。runAIPlanGeneration 无此模式，可接受。
-//  6-8. 已知限制（P2-V28-TC-1）：代码+行内块注释组合 → 状态机因行含 /* 跳过整行，
+//     6-8. 已知限制（P2-V28-TC-1）：代码+行内块注释组合 → 状态机因行含 /* 跳过整行，
 //     导致代码部分被误跳过、count 偏低。runAIPlanGeneration 无此模式，可接受。
 //
 // 基本边界（v5.29 P2-V28-TC-2）：
-//  - 空字符串 → (0,0)
-//  - 纯注释函数体 → (0,0)
-//  - 未闭合块注释 → (0,0)（状态机进入块注释后直到结束仍未闭合）
-//  - 无目标字面量代码 → (0,0)
+//   - 空字符串 → (0,0)
+//   - 纯注释函数体 → (0,0)
+//   - 未闭合块注释 → (0,0)（状态机进入块注释后直到结束仍未闭合）
+//   - 无目标字面量代码 → (0,0)
 //
 // 防回归：若未来重构修改状态机逻辑（如新增字符串感知），更新场景 5 的期望值。
 func TestBlockCommentStateMachineStringLiteral(t *testing.T) {

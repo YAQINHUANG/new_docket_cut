@@ -187,7 +187,7 @@ func TestGenerateAIPlanReturns202Immediately(t *testing.T) {
 		delay: 2 * time.Second, // 模拟慢速 LLM
 		planOutput: llm.PlanOutput{
 			Version: "1",
-			Items:   []llm.PlanItem{{Action: "split", ClipIndex: 0, AtSec: 5.0}},
+			Items:   []llm.PlanItem{},
 		},
 	}
 	srv, _ := testServerWithLLM(t, mock)
@@ -769,16 +769,16 @@ func TestApplyAIPlanGenerating(t *testing.T) {
 //
 // 防回归：若 marshal 失败分支被误删，goroutine 会 panic 或 status 永久卡在 'generating'。
 func TestGenerateAIPlanMarshalFailure(t *testing.T) {
-	// NaN 让 json.Marshal 返回 "json: unsupported value: NaN" 错误
+	// delete 的 Speed 不参与业务校验，但 NaN 仍会让 json.Marshal 返回 unsupported value。
 	mock := &mockLLMClient{
 		planOutput: llm.PlanOutput{
 			Version: "1",
 			Items: []llm.PlanItem{
-				{Action: "split", AtSec: math.NaN()},
+				{Action: "delete", ClipIndex: 0, Speed: math.NaN()},
 			},
 		},
 	}
-	srv, _ := testServerWithLLM(t, mock)
+	srv, st := testServerWithLLM(t, mock)
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar}
 	apiURL := func(p string) string { return srv.URL + "/api" + p }
@@ -789,6 +789,9 @@ func TestGenerateAIPlanMarshalFailure(t *testing.T) {
 	post("/login", `{"username":"admin","password":"pw"}`)
 	var proj struct{ ID int64 }
 	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/tmp/marshal-fixture.mp4")
+	_ = st.UpdateSourceMeta(src.ID, store.SourceMeta{Status: "ready", Fps: 30, DurationSec: 10})
+	_, _ = st.AppendClipWithFPS(proj.ID, src.ID, 0, 300, 30)
 
 	// 触发 AI 计划生成
 	r := post(fmt.Sprintf("/projects/%d/ai-plans/generate", proj.ID), `{}`)
@@ -1090,16 +1093,16 @@ func TestPanicPathLastErrorTruncationBranch(t *testing.T) {
 //	v5.26 新增的 TC-2 单元断言（上方断言 5-7）通过直接调用 truncateForLog 构造 600 字符
 //	merr，验证截断分支被真实触发——弥补了 NaN 集成路径 merr 仅 ~35 字符无法触发截断的覆盖盲区。
 func TestMarshalFailureLastErrorTruncation(t *testing.T) {
-	// NaN 让 json.Marshal 返回 "json: unsupported value: NaN" 错误
+	// delete 的 Speed 不参与业务校验，但 NaN 仍会让 json.Marshal 返回 unsupported value。
 	mock := &mockLLMClient{
 		planOutput: llm.PlanOutput{
 			Version: "1",
 			Items: []llm.PlanItem{
-				{Action: "split", AtSec: math.NaN()},
+				{Action: "delete", ClipIndex: 0, Speed: math.NaN()},
 			},
 		},
 	}
-	srv, _ := testServerWithLLM(t, mock)
+	srv, st := testServerWithLLM(t, mock)
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar}
 	apiURL := func(p string) string { return srv.URL + "/api" + p }
@@ -1110,6 +1113,9 @@ func TestMarshalFailureLastErrorTruncation(t *testing.T) {
 	post("/login", `{"username":"admin","password":"pw"}`)
 	var proj struct{ ID int64 }
 	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/tmp/marshal-truncation-fixture.mp4")
+	_ = st.UpdateSourceMeta(src.ID, store.SourceMeta{Status: "ready", Fps: 30, DurationSec: 10})
+	_, _ = st.AppendClipWithFPS(proj.ID, src.ID, 0, 300, 30)
 
 	r := post(fmt.Sprintf("/projects/%d/ai-plans/generate", proj.ID), `{}`)
 	if r.StatusCode != http.StatusAccepted {

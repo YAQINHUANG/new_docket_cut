@@ -68,6 +68,7 @@ llm:
 # === L-11 原生壳跨域配置示例（v1.6，按需启用，默认关闭保持 PWA 同源行为）===
 # 启用原生壳访问时取消注释并填写实际值：
 # server:
-#   cors_allowed_origins: ["https://localhost"]  # Capacitor 原生壳 origin
+#   cors_allowed_origins: ["https://localhost"]  # Capacitor/外部 PWA origin；同时用于 CORS 与 unsafe request Origin gate
+# 反向代理应保留原始 Host；若会改写 Host，必须将外部 PWA Origin 明确加入此白名单。
 # auth:
 #   cookie_samesite: "none"  # 跨站 cookie，Secure 由后端在 sameSite=none 时自动派生（P2-SEC-2: 无需单独配置 cookie_secure）

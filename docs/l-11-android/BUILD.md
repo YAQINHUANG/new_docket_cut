@@ -6,6 +6,7 @@
 - V2 (2026-08-05): 同步 V47 Capacitor 依赖、HTTPS-only 安全基线与 5554 受控链路边界；主/release 仅信任系统 CA，debug 临时 user CA 不得用于生产。
 - V3 (2026-08-05): 同步 V49 bootstrap 入口；由脚本生成/修复 ignored Android 工程、写入 main/debug 安全模板并归一化 Manifest，避免手工配置漂移。
 - V4 (2026-08-05): 增加生产 CA 与目标主机的成对参数注入；无参数保持 system-only，遗留 CA fail-closed，明确生产 CA 不入库。
+- V5 (2026-08-11): 补充 unsafe request Origin gate 配置语义，并区分 401 鉴权失败与 403 来源拒绝。
 
 ## 概述
 
@@ -57,8 +58,10 @@ auth:
 
 说明：
 
-- `cors_allowed_origins` 必须包含 `https://localhost`（Capacitor 原生壳的 origin）
+- `cors_allowed_origins` 必须包含 `https://localhost`（Capacitor 原生壳的 origin）；该列表同时控制 CORS 回显和 unsafe request 服务端放行
+- PWA 经过反向代理时应保留原始 `Host`；若代理会改写 `Host`，必须把外部 PWA Origin 明确加入 `cors_allowed_origins`
 - `cookie_samesite: "none"` 允许跨站 cookie，`Secure` 属性由后端自动派生（sameSite=none 时强制 Secure=true，无需单独配置，要求后端 HTTPS）
+- 非白名单 Origin 的 POST/PUT/PATCH/DELETE 等请求会在业务 handler 前返回 403，即使请求携带合法 session cookie 也不会执行副作用
 - 默认 PWA 同源场景下无需此配置，仅原生壳访问时启用
 - 主/release `usesCleartextTraffic=false` 且只信任系统 CA；5554 受控脚本使用的 debug user CA overlay 仅用于临时自签证书，不能替代生产可信证书链。
 
@@ -80,6 +83,7 @@ auth:
 - **TLS 握手失败**：确认使用真实 `-ProductionCaPath`/`-ProductionHost` 成对参数重新 bootstrap，且输出 `android_bootstrap_production_ca=CONFIGURED`
 - **Gradle 版本冲突**：使用 Android Studio 自带 Gradle 8.x，勿手动降级
 - **跨域 401**：确认 `config.yaml` `cors_allowed_origins` 包含 `https://localhost` + `cookie_samesite=none`
+- **跨域 403**：确认请求 Origin 与 `cors_allowed_origins` 精确匹配；不要用通配符，也不要通过关闭 Origin gate 绕过
 
 ## 迭代流程（前端代码变更后）
 

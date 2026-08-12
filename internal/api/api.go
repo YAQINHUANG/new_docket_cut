@@ -13,6 +13,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -72,7 +73,7 @@ type Deps struct {
 	ScheduleImportFn func(srcID int64, run func())
 	// TransferFileHook 用于测试在转移单个文件前注入可控阻塞；生产环境为 nil，不改变转移行为。
 	TransferFileHook func(path string)
-	// CORSAllowedOrigins v1.5 新增：CORS 允许的 origin 列表，空=不启用 CORS（保持 PWA 同源行为）。
+	// CORSAllowedOrigins：CORS 回显和 unsafe request Origin gate 的明确信任来源；空时保持 PWA 同源。
 	CORSAllowedOrigins []string
 	// CookieSameSite v1.5 新增：Cookie SameSite 策略 lax|none|strict，空=lax（保持 PWA 同源行为）。
 	CookieSameSite string
@@ -254,12 +255,76 @@ func newServerWithRoutes(d Deps) (*server, http.Handler) {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(gin.Recovery())
+	// 所有 unsafe 请求先经过 Origin gate；合法请求再进入 CORS 与业务 handler。
+	r.Use(UnsafeRequestOriginMiddleware(d.CORSAllowedOrigins))
 	// v1.5 切片50：CORS 中间件在 gin 层注入（非 mux.Use），仅当配置了允许的 origin 时启用 (P0-1 修复)
 	if len(d.CORSAllowedOrigins) > 0 {
 		r.Use(CORSMiddleware(d.CORSAllowedOrigins))
 	}
 	s.registerRoutes(r)
 	return s, r
+}
+
+// UnsafeRequestOriginMiddleware 在业务 handler 前拒绝来源不可信的状态修改请求。
+// 无 Origin 的受控非浏览器客户端保持兼容；WebSocket GET 继续由独立 OriginPatterns 校验。
+func UnsafeRequestOriginMiddleware(allowedOrigins []string) gin.HandlerFunc {
+	allowed := make(map[string]struct{}, len(allowedOrigins))
+	for _, origin := range allowedOrigins {
+		allowed[origin] = struct{}{}
+	}
+	return func(c *gin.Context) {
+		c.Header("Vary", "Origin, Sec-Fetch-Site")
+		if isSafeRequestMethod(c.Request.Method) || unsafeRequestOriginAllowed(c.Request, allowed) {
+			c.Next()
+			return
+		}
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+	}
+}
+
+func isSafeRequestMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	default:
+		return false
+	}
+}
+
+func unsafeRequestOriginAllowed(r *http.Request, allowed map[string]struct{}) bool {
+	origins := r.Header.Values("Origin")
+	if len(origins) == 0 {
+		return !strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site")
+	}
+	if len(origins) != 1 {
+		return false
+	}
+	origin := origins[0]
+	if origin == "" || origin == "null" || strings.TrimSpace(origin) != origin {
+		return false
+	}
+	if _, ok := allowed[origin]; ok {
+		return true
+	}
+	parsed, err := url.Parse(origin)
+	if err != nil || parsed.User != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return false
+	}
+	requestScheme := "http"
+	if r.TLS != nil {
+		requestScheme = "https"
+	}
+	if !strings.EqualFold(parsed.Host, r.Host) {
+		return false
+	}
+	fetchSite := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))
+	if strings.EqualFold(fetchSite, "cross-site") {
+		return false
+	}
+	if strings.EqualFold(fetchSite, "same-origin") || strings.EqualFold(fetchSite, "same-site") {
+		return true
+	}
+	return strings.EqualFold(parsed.Scheme, requestScheme)
 }
 
 // CORSMiddleware 返回 gin 中间件，处理 CORS 预检与响应头 (v1.5 切片50)。
@@ -272,8 +337,8 @@ func CORSMiddleware(allowedOrigins []string) gin.HandlerFunc {
 	}
 	return func(c *gin.Context) {
 		origin := c.Request.Header.Get("Origin")
-		// Vary: Origin 必须始终添加，防止缓存串域响应 (P1-2 修复)
-		c.Header("Vary", "Origin")
+		// Origin gate 还依赖 Sec-Fetch-Site，两个请求头都必须进入缓存键。
+		c.Header("Vary", "Origin, Sec-Fetch-Site")
 		// 仅当 origin 非空且非 "null" 且在白名单内时回显（回显具体值，非通配符 "*"）
 		if origin != "" && origin != "null" && allowed[origin] {
 			c.Header("Access-Control-Allow-Origin", origin)
@@ -717,6 +782,10 @@ func (s *server) deleteProjectHandler(c *gin.Context) {
 		log.Printf("deleteProject %d: list exports for cleanup failed: %v", pid, ferr)
 	}
 	if err := s.d.Store.DeleteProject(pid); err != nil {
+		if errors.Is(err, store.ErrProjectSourceReferencedExternally) {
+			c.JSON(http.StatusConflict, gin.H{"error": "project sources are referenced by another project"})
+			return
+		}
 		c.JSON(500, gin.H{"error": logInternalError("api", err)})
 		return
 	}
@@ -7266,7 +7335,7 @@ func (s *server) runAIPlanGeneration(projectID int64, planID int64, planInput ll
 		}
 		// 失败：将 status 升级为 'failed'，写入 last_error 供前端展示「重试」提示
 		// v5.20 SEC-2 修复：LLM 错误消息可能含 4MB 响应体，截断至 500 字符与 export 惯例对齐
-		errMsg := sanitizeClientError(truncateForLog(err.Error(), 500))
+		errMsg := sanitizeClientError(truncateForLog(llm.SafePlanError(err), 500))
 		if errMsg == "" {
 			errMsg = "unknown error"
 		}
@@ -7280,6 +7349,18 @@ func (s *server) runAIPlanGeneration(projectID int64, planID int64, planInput ll
 	// 此时仍跳过写入，避免写已关 DB。
 	if s.shutdownCtx != nil && s.shutdownCtx.Err() != nil {
 		log.Printf("runAIPlanGeneration: shutdownCtx canceled after LLM success (planID=%d), skip UpdateAIPlanResult", planID)
+		return
+	}
+	// provider 只负责生成；所有输出必须在统一 API 状态边界通过业务校验后才能进入 pending。
+	if err := llm.ValidatePlanOutput(planInput, output); err != nil {
+		// 校验发生在 provider 返回之后，关闭信号可能在校验期间到达；与其他结果写入路径保持一致。
+		if s.shutdownCtx != nil && s.shutdownCtx.Err() != nil {
+			log.Printf("runAIPlanGeneration: shutdownCtx canceled after validation failure (planID=%d), skip UpdateAIPlanResult", planID)
+			return
+		}
+		if uerr := s.d.Store.UpdateAIPlanResult(planID, "", "failed", "AI 计划输出无效"); uerr != nil {
+			log.Printf("runAIPlanGeneration: UpdateAIPlanResult failed after validation (planID=%d): %s", planID, truncateForLog(uerr.Error(), 500))
+		}
 		return
 	}
 	// 成功：序列化 plan_json 并更新为 'pending'（前端看到 pending 即可 apply/reject）

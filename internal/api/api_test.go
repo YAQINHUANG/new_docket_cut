@@ -764,6 +764,146 @@ func TestDuplicateProject(t *testing.T) {
 	}
 }
 
+// TestDuplicateProjectSourceLifecycleAfterDeletingOriginal 验证副本 Source ownership 和共享文件生命周期。
+func TestDuplicateProjectSourceLifecycleAfterDeletingOriginal(t *testing.T) {
+	srv, st, dataDir := testServerWithDataDir(t, nil)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(path string) string { return srv.URL + "/api" + path }
+	post := func(path, body string) *http.Response {
+		resp, err := client.Post(apiURL(path), "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatalf("POST %s: %v", path, err)
+		}
+		return resp
+	}
+
+	loginResp := post("/login", `{"username":"admin","password":"pw"}`)
+	loginResp.Body.Close()
+	var projectA struct{ ID int64 }
+	createResp := post("/projects", `{"name":"A"}`)
+	if err := json.NewDecoder(createResp.Body).Decode(&projectA); err != nil {
+		createResp.Body.Close()
+		t.Fatalf("解析项目 A: %v", err)
+	}
+	createResp.Body.Close()
+
+	paths := []string{
+		filepath.Join(dataDir, "media", "source.mp4"),
+		filepath.Join(dataDir, "proxy", "source.mp4"),
+		filepath.Join(dataDir, "proxy", "source_480.mp4"),
+		filepath.Join(dataDir, "waveform", "source.json"),
+	}
+	for _, path := range paths {
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatalf("创建临时目录: %v", err)
+		}
+		if err := os.WriteFile(path, []byte("fixture"), 0644); err != nil {
+			t.Fatalf("创建临时文件 %s: %v", path, err)
+		}
+	}
+	stripDir := filepath.Join(dataDir, "strip", "source")
+	if err := os.MkdirAll(stripDir, 0755); err != nil {
+		t.Fatalf("创建 strip: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(stripDir, "tile.jpg"), []byte("fixture"), 0644); err != nil {
+		t.Fatalf("创建 strip tile: %v", err)
+	}
+	allPaths := append(append([]string{}, paths...), stripDir)
+
+	sourceA, err := st.CreateSource(projectA.ID, paths[0])
+	if err != nil {
+		t.Fatalf("创建 Source A: %v", err)
+	}
+	if err := st.UpdateSourceMeta(sourceA.ID, store.SourceMeta{
+		Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10,
+		Proxy720: paths[1], Proxy480: paths[2], StripDir: stripDir,
+		WaveformPath: paths[3], Status: "ready",
+	}); err != nil {
+		t.Fatalf("更新 Source A: %v", err)
+	}
+	if _, err := st.AppendClipWithFPS(projectA.ID, sourceA.ID, 0, 300, 30); err != nil {
+		t.Fatalf("创建 A clip: %v", err)
+	}
+
+	duplicateResp := post(fmt.Sprintf("/projects/%d/duplicate", projectA.ID), "")
+	if duplicateResp.StatusCode != http.StatusOK {
+		duplicateResp.Body.Close()
+		t.Fatalf("duplicate want 200 got %d", duplicateResp.StatusCode)
+	}
+	var projectB struct{ ID int64 }
+	if err := json.NewDecoder(duplicateResp.Body).Decode(&projectB); err != nil {
+		duplicateResp.Body.Close()
+		t.Fatalf("解析项目 B: %v", err)
+	}
+	duplicateResp.Body.Close()
+	bSources, err := st.ListSources(projectB.ID)
+	if err != nil || len(bSources) != 1 {
+		t.Fatalf("B 应有一个独立 Source: sources=%+v err=%v", bSources, err)
+	}
+	bClips, err := st.ListClips(projectB.ID)
+	if err != nil || len(bClips) != 1 || bClips[0].SourceID != bSources[0].ID || bSources[0].ID == sourceA.ID {
+		t.Fatalf("B clip Source remap 错误: sources=%+v clips=%+v err=%v", bSources, bClips, err)
+	}
+	for _, path := range allPaths {
+		count, err := st.CountSourcesByPath(path)
+		if err != nil || count != 2 {
+			t.Fatalf("duplicate 后路径应有两个 Source 引用 %s: count=%d err=%v", path, count, err)
+		}
+	}
+
+	checkResp, err := client.Get(apiURL(fmt.Sprintf("/projects/%d/export/check", projectB.ID)))
+	if err != nil {
+		t.Fatalf("B export-check: %v", err)
+	}
+	var check struct {
+		Missing int  `json:"missing"`
+		OK      bool `json:"ok"`
+	}
+	_ = json.NewDecoder(checkResp.Body).Decode(&check)
+	checkResp.Body.Close()
+	if checkResp.StatusCode != http.StatusOK || !check.OK || check.Missing != 0 {
+		t.Fatalf("删除 A 前 B 应可导出: status=%d result=%+v", checkResp.StatusCode, check)
+	}
+
+	deleteReq, _ := http.NewRequest(http.MethodDelete, apiURL(fmt.Sprintf("/projects/%d", projectA.ID)), nil)
+	deleteResp, err := client.Do(deleteReq)
+	if err != nil {
+		t.Fatalf("删除 A: %v", err)
+	}
+	deleteResp.Body.Close()
+	if deleteResp.StatusCode != http.StatusOK {
+		t.Fatalf("delete A want 200 got %d", deleteResp.StatusCode)
+	}
+	bSources, _ = st.ListSources(projectB.ID)
+	bClips, _ = st.ListClips(projectB.ID)
+	if len(bSources) != 1 || len(bClips) != 1 || bClips[0].SourceID != bSources[0].ID {
+		t.Fatalf("删除 A 后 B 不得悬空: sources=%+v clips=%+v", bSources, bClips)
+	}
+	for _, path := range allPaths {
+		count, err := st.CountSourcesByPath(path)
+		if err != nil || count != 1 {
+			t.Fatalf("删除 A 后路径应保留 B 引用 %s: count=%d err=%v", path, count, err)
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("删除 A 不得删除 B 仍依赖的路径 %s: %v", path, err)
+		}
+	}
+	checkResp, err = client.Get(apiURL(fmt.Sprintf("/projects/%d/export/check", projectB.ID)))
+	if err != nil {
+		t.Fatalf("删除 A 后 B export-check: %v", err)
+	}
+	check = struct {
+		Missing int  `json:"missing"`
+		OK      bool `json:"ok"`
+	}{}
+	_ = json.NewDecoder(checkResp.Body).Decode(&check)
+	checkResp.Body.Close()
+	if checkResp.StatusCode != http.StatusOK || !check.OK || check.Missing != 0 {
+		t.Fatalf("删除 A 后 B 仍应可导出: status=%d result=%+v", checkResp.StatusCode, check)
+	}
+}
+
 func TestDeleteProject(t *testing.T) {
 	srv, _ := testServerWithStore(t)
 	jar, _ := cookiejar.New(nil)
@@ -783,6 +923,45 @@ func TestDeleteProject(t *testing.T) {
 	resp, _ := client.Do(req)
 	if resp.StatusCode != 200 {
 		t.Fatalf("delete want 200 got %d", resp.StatusCode)
+	}
+}
+
+// TestDeleteProjectRejectsHistoricalExternalSourceReference 验证旧版跨项目引用返回 409，
+// 且不会进入项目/物理文件清理链路。
+func TestDeleteProjectRejectsHistoricalExternalSourceReference(t *testing.T) {
+	srv, st, dataDir := testServerWithDataDir(t, nil)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	client.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	projectA, _ := st.CreateProject("A")
+	projectB, _ := st.CreateProject("B")
+	sourcePath := filepath.Join(dataDir, "uploads", "source.mp4")
+	if err := os.MkdirAll(filepath.Dir(sourcePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sourcePath, []byte("fixture"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src, _ := st.CreateSource(projectA.ID, sourcePath)
+	_, _ = st.AppendClip(projectB.ID, src.ID, 0, 300)
+
+	req, _ := http.NewRequest(http.MethodDelete, srv.URL+"/api/projects/"+fmt.Sprint(projectA.ID), nil)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("历史跨项目引用删除 want 409 got %d", resp.StatusCode)
+	}
+	if _, err := st.GetProject(projectA.ID); err != nil {
+		t.Fatalf("409 后项目 A 应保留: %v", err)
+	}
+	if _, err := st.GetSource(src.ID); err != nil {
+		t.Fatalf("409 后 Source 应保留: %v", err)
+	}
+	if _, err := os.Stat(sourcePath); err != nil {
+		t.Fatalf("409 后物理文件应保留: %v", err)
 	}
 }
 
@@ -2013,6 +2192,48 @@ func TestApplyAIPlanConflictSkipped(t *testing.T) {
 	json.NewDecoder(r.Body).Decode(&resp)
 	if len(resp.Skipped) == 0 {
 		t.Fatal("expected skipped array non-empty")
+	}
+}
+
+// TestApplyAIPlanUnknownActionCompatibility 锁定历史 pending 计划的后置防线：
+// 统一生成校验会阻止新 unknown action 进入 pending，但旧记录 apply 时仍保持 207 + skipped。
+func TestApplyAIPlanUnknownActionCompatibility(t *testing.T) {
+	srv, st := testServerWithStore(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, b string) *http.Response {
+		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
+		return r
+	}
+
+	post("/login", `{"username":"admin","password":"pw"}`)
+	var proj struct{ ID int64 }
+	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
+	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
+	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
+	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
+
+	pid, _ := st.CreateAIPlan(proj.ID, `{"version":"1","items":[{"action":"unknown","clip_index":0}]}`)
+	r := post(fmt.Sprintf("/projects/%d/ai-plans/%d/apply", proj.ID, pid), `{}`)
+	defer r.Body.Close()
+	if r.StatusCode != http.StatusMultiStatus {
+		t.Fatalf("apply unknown action want 207 got %d", r.StatusCode)
+	}
+	var resp struct {
+		Skipped []struct {
+			Reason string `json:"reason"`
+		} `json:"skipped"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Skipped) != 1 || resp.Skipped[0].Reason != "unknown action" {
+		t.Fatalf("unexpected skipped response: %+v", resp.Skipped)
+	}
+	plan, err := st.GetAIPlan(pid)
+	if err != nil || plan == nil || plan.Status != "applied" {
+		t.Fatalf("legacy plan status want applied, plan=%+v err=%v", plan, err)
 	}
 }
 

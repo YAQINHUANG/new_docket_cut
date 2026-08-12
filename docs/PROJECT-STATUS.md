@@ -2,6 +2,7 @@
 
 **修订历史：**
 
+- V5 (2026-08-11): 同步 AUDIT-001～005 整改后的 Source ownership/历史引用删除防线、必需迁移 fail-closed、统一 AI 计划校验、Origin gate 和 provider 错误隔离边界。
 - V4 (2026-08-10): 将状态快照基线改为任务开始时动态确认的口径，移除会话级 Git 状态，并验证最近业务代码基线未变化。
 - V1-V3 (2026-08-10): 建立独立状态真源，收敛治理入口、工程流程、长期红线和历史资料边界。
 
@@ -26,7 +27,7 @@
 | 层 | 当前实现 | 关键位置 |
 | --- | --- | --- |
 | 后端 | Go 1.26、Gin、认证、中间件、REST API 与 WebSocket 进度推送。 | `cmd/server/main.go`、`internal/api/`、`internal/auth/`、`internal/wshub/` |
-| 数据与事务 | SQLite，包含项目、素材、片段、快照、导出、标记、关键帧、用户操作、AI 建议和 AI 计划。 | `internal/store/store.go` |
+| 数据与事务 | SQLite，包含项目、素材、片段、快照、导出、标记、关键帧、用户操作、AI 建议和 AI 计划；必需 table/column 迁移失败会阻止 Store 启动，纯索引失败可观测降级。 | `internal/store/store.go` |
 | 媒体处理 | FFprobe/FFmpeg 导入、代理、缩略图、波形、预览与导出。 | `internal/media/`、`internal/api/api.go` |
 | 前端 | React、TypeScript、Vite；编辑器、时间线、素材、导出、存储和 AI 面板。 | `web/src/` |
 | 原生壳 | Capacitor，包含 API 地址恢复、相册选择、触觉反馈、状态栏和 Android 工程。 | `web/src/native.ts`、`android/` |
@@ -35,19 +36,19 @@
 
 ## 3. 已进入源码的功能范围
 
-- 项目、素材和片段 CRUD；导入时 QuickHash 去重、FFprobe 探测、720p/480p 代理、缩略图和波形。
+- 项目、素材和片段 CRUD；项目复制/删除按 Source 生命周期串行，副本建立独立 Source ownership 并 remap clip，物理媒体路径保持共享；旧版跨项目 Source 引用会阻止源项目删除，避免悬空和误清理；导入时 QuickHash 去重、FFprobe 探测、720p/480p 代理、缩略图和波形。
 - Canvas 时间线、拖动滚动、双指缩放、拆分、删除、合并、复制、排序、撤销/重做与片段分组。
 - 预览变换、调速、音量/静音、淡入淡出、调色、模糊填充、倒放、定格帧、标记点与关键帧。
 - 基于 FFmpeg 的导出、取消、重试、状态与导出历史。
 - 用户主动触发的存储统计、孤儿源删除、清理和外部目录转移；路径白名单、引用计数和项目归属由服务端控制。
 - AI 建议、操作日志和 AI 剪辑计划；计划异步状态为 `generating`、`pending`、`failed`、`applied` 或 `rejected`。
-- PWA 与 Capacitor 原生壳的 API Base URL、同源/跨域配置、相册选择和移动端交互。
+- PWA 与 Capacitor 原生壳的 API Base URL、同源/跨域配置、unsafe request Origin gate、相册选择和移动端交互。
 
 ## 4. 当前 AI 计划实现
 
 `internal/llm/llm.go` 已实现 cloud 与 Ollama 客户端。Ollama 使用独立的 `plan_model` 和 `vision_model`；`llm.model` 只承担兼容回退。
 
-计划生成采用非流式 JSON、JSON Schema、固定随机参数，并在服务端复核版本、动作、稳定 `clip_id`、时间、速度和数值边界。非法模型输出整体失败，不写入可应用计划。`internal/api/api.go` 在后台任务完成后才从 `generating` 更新为 `pending` 或 `failed`，应用计划仍在服务端按项目与片段状态执行事务化校验。
+计划生成采用非流式 JSON、JSON Schema、固定随机参数。任意 provider 返回后，`internal/api/api.go` 都会在写入 `pending` 前统一复核版本、动作、稳定 `clip_id`、时间、速度、数量和数值边界；非法模型输出整体转为 `failed`，不写入可应用计划。Cloud/Ollama 的响应 body、JSON `error`、transport cause 和解析细节不会进入 `last_error` 或状态 API，只保留固定 provider、失败类别、状态码和可重试分类；未知 Client 错误降级为通用文案。应用计划仍按项目与片段当前状态执行事务化后置校验。
 
 该能力的设计和实施记录见：
 

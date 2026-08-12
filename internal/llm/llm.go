@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -65,6 +66,70 @@ type PlanItem struct {
 type PlanOutput struct {
 	Version string     `json:"version"`
 	Items   []PlanItem `json:"items"`
+}
+
+type planProviderError struct {
+	provider   string
+	category   string
+	statusCode int
+	retryable  bool
+	cause      error
+}
+
+func (e *planProviderError) Error() string {
+	retryText := "不可重试"
+	if e.retryable {
+		retryText = "可重试"
+	}
+	if e.statusCode > 0 {
+		return fmt.Sprintf("%s %s（状态 %d，%s）", e.provider, e.category, e.statusCode, retryText)
+	}
+	return fmt.Sprintf("%s %s（%s）", e.provider, e.category, retryText)
+}
+
+func (e *planProviderError) Unwrap() error {
+	return e.cause
+}
+
+func newPlanProviderError(provider, category string, retryable bool, cause error) error {
+	return &planProviderError{provider: provider, category: category, retryable: retryable, cause: cause}
+}
+
+func newPlanProviderStatusError(provider string, statusCode int) error {
+	category := "请求失败"
+	retryable := false
+	switch {
+	case statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden:
+		category = "认证失败"
+	case statusCode == http.StatusTooManyRequests:
+		category = "请求限流"
+		retryable = true
+	case statusCode >= 500:
+		category = "服务暂不可用"
+		retryable = true
+	case statusCode >= 400:
+		category = "请求被拒绝"
+	}
+	return &planProviderError{provider: provider, category: category, statusCode: statusCode, retryable: retryable}
+}
+
+func newInvalidPlanProviderResponseError(provider string) error {
+	return newPlanProviderError(provider, "响应无效", false, nil)
+}
+
+// SafePlanError 只把固定 allowlist 错误持久化；未知错误 fail-safe 为通用文案。
+func SafePlanError(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "AI 计划生成超时"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "AI 计划生成已取消"
+	}
+	var providerErr *planProviderError
+	if errors.As(err, &providerErr) {
+		return providerErr.Error()
+	}
+	return "AI 计划生成失败"
 }
 
 // CloudClient 调用 DeepSeek API 生成剪辑计划 (L-06)。
@@ -194,37 +259,37 @@ func (c *CloudClient) generatePlanOnce(ctx context.Context, in PlanInput) (PlanO
 	}
 	b, err := json.Marshal(reqBody)
 	if err != nil {
-		return PlanOutput{}, fmt.Errorf("marshal request: %w", err)
+		return PlanOutput{}, newPlanProviderError("Cloud", "请求构造失败", false, err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(b))
 	if err != nil {
-		return PlanOutput{}, fmt.Errorf("new request: %w", err)
+		return PlanOutput{}, newPlanProviderError("Cloud", "请求配置无效", false, err)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return PlanOutput{}, fmt.Errorf("http call: %w", err)
+		return PlanOutput{}, newPlanProviderError("Cloud", "网络失败", true, err)
 	}
 	defer resp.Body.Close()
 	// 限制响应体读取上限 4MB，防止异常或恶意 LLM 响应耗尽内存 (L-06 审核修复)。
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return PlanOutput{}, fmt.Errorf("read body: %w", err)
+		return PlanOutput{}, newPlanProviderError("Cloud", "响应读取失败", true, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return PlanOutput{}, fmt.Errorf("deepseek status %d: %s", resp.StatusCode, string(body))
+		return PlanOutput{}, newPlanProviderStatusError("Cloud", resp.StatusCode)
 	}
 	var cr cloudResponse
 	if err := json.Unmarshal(body, &cr); err != nil {
-		return PlanOutput{}, fmt.Errorf("unmarshal response: %w", err)
+		return PlanOutput{}, newPlanProviderError("Cloud", "响应无效", false, err)
 	}
 	if len(cr.Choices) == 0 {
-		return PlanOutput{}, fmt.Errorf("deepseek returned no choices")
+		return PlanOutput{}, newInvalidPlanProviderResponseError("Cloud")
 	}
 	var out PlanOutput
 	if err := json.Unmarshal([]byte(cr.Choices[0].Message.Content), &out); err != nil {
-		return PlanOutput{}, fmt.Errorf("unmarshal plan content: %w", err)
+		return PlanOutput{}, newPlanProviderError("Cloud", "响应无效", false, err)
 	}
 	return out, nil
 }
@@ -314,7 +379,7 @@ fields 只能包含数字值；任何无法确定为合法操作的情况都输�
 合法结构示例：{"version":"1","items":[{"action":"split","clip_id":1,"at_sec":1.5}]}。`
 
 // ollamaPlanSchema 用结构化输出约束 JSON 的字段类型和 action 枚举。
-// 动态的 clip_id、时长范围仍由 validatePlanOutput 根据当前时间线校验。
+// 动态的 clip_id、时长范围仍由 ValidatePlanOutput 根据当前时间线校验。
 var ollamaPlanSchema = map[string]any{
 	"type": "object",
 	"properties": map[string]any{
@@ -413,40 +478,40 @@ func (c *OllamaClient) generatePlanWithPrompt(ctx context.Context, in PlanInput,
 	}
 	b, err := json.Marshal(reqBody)
 	if err != nil {
-		return PlanOutput{}, fmt.Errorf("marshal ollama plan request: %w", err)
+		return PlanOutput{}, newPlanProviderError("Ollama", "请求构造失败", false, err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(b))
 	if err != nil {
-		return PlanOutput{}, fmt.Errorf("new ollama plan request: %w", err)
+		return PlanOutput{}, newPlanProviderError("Ollama", "请求配置无效", false, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return PlanOutput{}, fmt.Errorf("ollama plan http call: %w", err)
+		return PlanOutput{}, newPlanProviderError("Ollama", "网络失败", true, err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return PlanOutput{}, fmt.Errorf("read ollama plan response: %w", err)
+		return PlanOutput{}, newPlanProviderError("Ollama", "响应读取失败", true, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return PlanOutput{}, fmt.Errorf("ollama plan status %d", resp.StatusCode)
+		return PlanOutput{}, newPlanProviderStatusError("Ollama", resp.StatusCode)
 	}
 	var or ollamaResponse
 	if err := json.Unmarshal(body, &or); err != nil {
-		return PlanOutput{}, fmt.Errorf("unmarshal ollama plan response: %w", err)
+		return PlanOutput{}, newPlanProviderError("Ollama", "响应无效", false, err)
 	}
 	if or.Error != "" {
-		return PlanOutput{}, fmt.Errorf("ollama plan error: %s", or.Error)
+		return PlanOutput{}, newInvalidPlanProviderResponseError("Ollama")
 	}
 	if or.Response == "" {
-		return PlanOutput{}, fmt.Errorf("ollama plan response is empty")
+		return PlanOutput{}, newInvalidPlanProviderResponseError("Ollama")
 	}
 	var out PlanOutput
 	if err := json.Unmarshal([]byte(or.Response), &out); err != nil {
-		return PlanOutput{}, fmt.Errorf("unmarshal ollama plan content: %w", err)
+		return PlanOutput{}, newPlanProviderError("Ollama", "响应无效", false, err)
 	}
-	if err := validatePlanOutput(in, out); err != nil {
+	if err := ValidatePlanOutput(in, out); err != nil {
 		return PlanOutput{}, err
 	}
 	return out, nil
@@ -475,8 +540,8 @@ func ollamaPlanFallbackPrompt(in PlanInput) string {
 	return string(b) + "\n只输出一个 JSON 对象，不要解释；没有合法操作时输出 {\"version\":\"1\",\"items\":[]}。"
 }
 
-// validatePlanOutput 在计划进入异步 pending 状态前执行 fail-closed 校验。
-func validatePlanOutput(in PlanInput, out PlanOutput) error {
+// ValidatePlanOutput 在计划进入异步 pending 状态前执行 fail-closed 业务校验。
+func ValidatePlanOutput(in PlanInput, out PlanOutput) error {
 	if out.Version != "1" {
 		return fmt.Errorf("invalid plan version")
 	}

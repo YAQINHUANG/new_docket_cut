@@ -3,6 +3,8 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,12 @@ import (
 	"testing"
 	"time"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return fn(req)
+}
 
 // TestCloudClientGenerate 用本地 mock HTTP 服务器模拟 DeepSeek 接口，
 // 验证 CloudClient.GeneratePlan 把请求体发到正确路径并解析响应为 PlanOutput。
@@ -373,5 +381,150 @@ func TestNewOllamaClientKeepsLegacyVisionModel(t *testing.T) {
 	c := NewOllamaClient("http://ollama.test/api/generate", "legacy-vision")
 	if c.visionModel != "legacy-vision" || c.planModel != "deepseek-r1:1.5b-opt" {
 		t.Fatalf("unexpected legacy mapping: %+v", c)
+	}
+}
+
+// TestPlanProviderErrorsDoNotExposeResponseBody 验证 provider 原始错误正文不进入内部错误链。
+func TestPlanProviderErrorsDoNotExposeResponseBody(t *testing.T) {
+	const marker = "RAW_MARKER_9F3A"
+
+	for _, status := range []int{http.StatusBadGateway, http.StatusTooManyRequests} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, `{"message":"`+marker+`"}`)
+			}))
+			defer srv.Close()
+			client := NewCloudClient("key", srv.URL, "model")
+			client.retryBackoff = time.Millisecond
+			_, err := client.GeneratePlan(context.Background(), PlanInput{})
+			if err == nil {
+				t.Fatal("Cloud non-2xx 应返回错误")
+			}
+			if strings.Contains(err.Error(), marker) {
+				t.Fatalf("Cloud 错误不得包含原始 body marker: %q", err)
+			}
+			if !strings.Contains(err.Error(), fmt.Sprint(status)) {
+				t.Fatalf("Cloud 错误应保留 status code %d: %q", status, err)
+			}
+			wantSafe := fmt.Sprintf("Cloud 服务暂不可用（状态 %d，可重试）", status)
+			if status == http.StatusTooManyRequests {
+				wantSafe = "Cloud 请求限流（状态 429，可重试）"
+			}
+			if got := SafePlanError(err); got != wantSafe {
+				t.Fatalf("Cloud safe error want %q got %q", wantSafe, got)
+			}
+		})
+	}
+
+	t.Run("Ollama non-2xx", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = io.WriteString(w, marker)
+		}))
+		defer srv.Close()
+		client := NewOllamaClientWithModels(srv.URL, "plan", "vision")
+		client.retryBackoff = time.Millisecond
+		_, err := client.GeneratePlan(context.Background(), PlanInput{})
+		if err == nil || strings.Contains(err.Error(), marker) || !strings.Contains(err.Error(), "502") {
+			t.Fatalf("Ollama non-2xx 应只保留 status code: %v", err)
+		}
+		if got := SafePlanError(err); got != "Ollama 服务暂不可用（状态 502，可重试）" {
+			t.Fatalf("Ollama safe error 分类错误: %q", got)
+		}
+	})
+
+	t.Run("Ollama JSON error", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"error":"`+marker+`"}`)
+		}))
+		defer srv.Close()
+		client := NewOllamaClientWithModels(srv.URL, "plan", "vision")
+		client.retryBackoff = time.Millisecond
+		_, err := client.GeneratePlan(context.Background(), PlanInput{})
+		if err == nil {
+			t.Fatal("Ollama JSON error 应返回错误")
+		}
+		if strings.Contains(err.Error(), marker) {
+			t.Fatalf("Ollama JSON error 不得包含原始字段: %q", err)
+		}
+		if got := SafePlanError(err); got != "Ollama 响应无效（不可重试）" {
+			t.Fatalf("Ollama JSON safe error 分类错误: %q", got)
+		}
+	})
+
+	for _, tc := range []struct {
+		name     string
+		provider string
+		newError func(*http.Client) error
+	}{
+		{
+			name:     "Cloud transport",
+			provider: "Cloud",
+			newError: func(httpClient *http.Client) error {
+				client := NewCloudClient("key", "https://provider.invalid", "model")
+				client.httpClient = httpClient
+				client.retryBackoff = time.Millisecond
+				_, err := client.GeneratePlan(context.Background(), PlanInput{})
+				return err
+			},
+		},
+		{
+			name:     "Ollama transport",
+			provider: "Ollama",
+			newError: func(httpClient *http.Client) error {
+				client := NewOllamaClientWithModels("https://provider.invalid", "plan", "vision")
+				client.httpClient = httpClient
+				client.retryBackoff = time.Millisecond
+				_, err := client.GeneratePlan(context.Background(), PlanInput{})
+				return err
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			httpClient := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return nil, errors.New(marker)
+			})}
+			err := tc.newError(httpClient)
+			if err == nil || strings.Contains(err.Error(), marker) {
+				t.Fatalf("transport error must be fixed and marker-free: %v", err)
+			}
+			want := tc.provider + " 网络失败（可重试）"
+			if got := SafePlanError(err); got != want {
+				t.Fatalf("safe transport error want %q got %q", want, got)
+			}
+		})
+	}
+}
+
+// TestValidatePlanOutput 验证统一 validator 的非法类别和 legacy clip_index 兼容边界。
+func TestValidatePlanOutput(t *testing.T) {
+	in := PlanInput{Clips: []ClipMeta{{ID: 42, DurationSec: 10}}}
+	tooMany := make([]PlanItem, 101)
+	for i := range tooMany {
+		tooMany[i] = PlanItem{Action: "delete", ClipID: 42}
+	}
+	cases := []PlanOutput{
+		{Version: "2"},
+		{Version: "1", Items: []PlanItem{{Action: "unknown", ClipID: 42}}},
+		{Version: "1", Items: []PlanItem{{Action: "delete", ClipID: 99}}},
+		{Version: "1", Items: []PlanItem{{Action: "split", ClipID: 42, AtSec: 10}}},
+		{Version: "1", Items: []PlanItem{{Action: "speed", ClipID: 42, Speed: 5}}},
+		{Version: "1", Items: tooMany},
+	}
+	for i, output := range cases {
+		if err := ValidatePlanOutput(in, output); err == nil {
+			t.Fatalf("非法用例 %d 应被拒绝: %+v", i, output)
+		}
+	}
+	for _, output := range []PlanOutput{
+		{Version: "1", Items: []PlanItem{}},
+		{Version: "1", Items: []PlanItem{{Action: "delete", ClipID: 42}}},
+		{Version: "1", Items: []PlanItem{{Action: "split", ClipIndex: 0, AtSec: 5}}},
+	} {
+		if err := ValidatePlanOutput(in, output); err != nil {
+			t.Fatalf("合法计划应通过: output=%+v err=%v", output, err)
+		}
 	}
 }

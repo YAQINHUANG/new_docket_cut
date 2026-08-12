@@ -4,10 +4,9 @@
 
 - V11 (2026-08-05): 补齐相册响应无 `Content-Length` 时的 500MB 内存安全门禁：优先使用 `ReadableStream` 分块读取，累计超限立即取消；无流式能力的旧 WebView 仅在长度已知且安全时允许 `blob()` 回退，未知长度 fail-closed。真实设备与生产证书链仍待外环验收。
 - V12 (2026-08-05): 补齐生产 CA bootstrap 契约：`-ProductionCaPath`/`-ProductionHost` 成对注入 host-scoped 主配置，无参数 system-only，遗留 CA、非法 PEM/主机 fail-closed；真实 CA、签名和实体设备仍待外环验收。
+- V13 (2026-08-11): 明确 `cors_allowed_origins` 同时约束 CORS 响应与 unsafe request Origin gate；`SameSite=None; Secure` 不再被描述为独立的 CSRF 防线。
 
-- V1-V2 (2026-07-08—2026-08-05): 补录原始 L-11 原生壳设计基线，并根据当前 `capacitor.config.json`、V40 原生 HTTPS-only 实现和 5554 受控验收结果，明确原生 App 仅支持 HTTPS；HTTP/`allowMixedContent` 方案降级为历史背景，不得用于当前构建或验收。
-- V3 (2026-08-05): 同步当前 CORS/SameSite 实现：原生 HTTPS 使用 `SameSite=None; Secure`，PWA 同源默认保持 `Lax`；旧版“Lax 跨域硬阻塞”改为历史背景，避免与现行配置冲突。
-- V4 (2026-08-05): 同步 V41 harness 收口结果，原生 App 当前进入外环 5 实体设备、可信 HTTPS 和真实 NAS/性能验收准备，受控 redroid 仍仅为替代证据。
+- V1-V4 (2026-07-08—2026-08-05): 建立原生壳设计基线，收敛 HTTPS-only、CORS/SameSite 和受控 Redroid 证据边界；HTTP/`allowMixedContent` 仅作历史背景。
 - V5 (2026-08-05): 同步 V44 5554 受控媒体导入—导出闭环；临时 MP4、source `ready`、片段追加和导出 `done` 均通过，但媒体 API 驱动仍不等同于原生相册/物理触控，真实外部门禁继续保持未闭合。
 - V6 (2026-08-05): 同步 V45 对抗性复核：项目/片段/导出身份绑定和远端证书清理窗口已收口，ffmpeg/ffprobe 墙钟仍列为非阻断 P2；外环 5 真实设备、可信 HTTPS、NAS/性能门禁不变。
 - V7 (2026-08-05): 同步 V46 受控媒体 UI 可见性：source `ready` 后动态定位带 emoji 前缀的“素材”Tab，并确认 `v539-controlled.mp4` 在原生 WebView 可见；首次固定文本匹配按 RED 暴露并已修正。该证据仍不等同于原生相册、物理触控或实体设备验收。
@@ -148,7 +147,7 @@ PWA 受浏览器沙箱限制，以下场景原生 App 可提供增量价值：
 - 健康检查：`/health`（未鉴权，供 App 探测后端可达性）
 - 鉴权：现有 session/cookie 鉴权（`internal/auth`），跨域场景需调整 cookie 策略（见 §3.5）
 
-> 跨域说明：Capacitor 原生壳从 `https://localhost` 加载 Web 资源，后端 API 在 `https://nas.tail-xxxx.ts.net:8080`，属于跨域请求。**v1.5 已完成后端 CORS 中间件**（`internal/api/api.go` 的 `CORSMiddleware`，通过 `config.yaml` 的 `server.cors_allowed_origins` 配置，空=关闭 CORS 保持 PWA 同源行为，非空=严格白名单匹配 + OPTIONS 预检短路 204 绕过鉴权 + Vary: Origin 防缓存串域）。原生 App 需在 `config.yaml` 配置 `cors_allowed_origins: ["https://localhost"]` 启用 CORS。Capacitor Server 插件代理方案为备选（使 WebView 与后端同源，无需 CORS）。
+> 跨域说明：Capacitor 原生壳从 `https://localhost` 加载 Web 资源，后端 API 在 `https://nas.tail-xxxx.ts.net:8080`，属于跨域请求。后端通过 `config.yaml` 的 `server.cors_allowed_origins` 同时配置 CORS 回显和 unsafe request 明确信任来源；非白名单 Origin 的 POST/PUT/PATCH/DELETE 等请求会在业务 handler 前返回 403。原生 App 必须配置 `cors_allowed_origins: ["https://localhost"]`。PWA 同源部署的反向代理应保留原始 `Host`；若代理会改写 `Host`，必须把外部 PWA Origin 明确加入 `cors_allowed_origins`，不得信任任意转发头。无 Origin 的受控客户端、OPTIONS 和 WebSocket 保持各自现有边界。
 >
 > **v1.5 完成状态**：CORS 中间件已实现（切片50），含 11 单元测试 + 1 集成测试（OPTIONS 预检绕过 requireAuth）。
 
@@ -176,13 +175,13 @@ Capacitor 内嵌的 Web 资源就是 `web/dist` 产物，二者同源同构：
 
 ### 3.5 鉴权与跨域 Cookie
 
-现有后端鉴权采用 session/cookie 方式（`internal/auth`），SameSite 由 `auth.cookie_samesite` 配置。PWA 同源默认使用 `Lax`；原生壳从 `https://localhost` 访问 HTTPS 后端时，当前配置使用 `None; Secure`，并配合严格 CORS 白名单和凭据请求，允许登录后的跨站 cookie 正常发送。`cookie_samesite=none` 要求后端 HTTPS，HTTP 场景不会降级放行。
+现有后端鉴权采用 session/cookie 方式（`internal/auth`），SameSite 由 `auth.cookie_samesite` 配置。PWA 同源默认使用 `Lax`；原生壳从 `https://localhost` 访问 HTTPS 后端时，当前配置使用 `None; Secure`，并配合严格 CORS 白名单、unsafe request Origin gate 和凭据请求，允许登录后的跨站 cookie 正常发送。`cookie_samesite=none` 要求后端 HTTPS，HTTP 场景不会降级放行；浏览器是否发送 cookie 不能替代服务端 Origin 校验。
 
 > 历史背景：早期设计固定 `SameSite=Lax` 时，原生跨站 POST 不携带 cookie，曾构成 MVP 阻塞；v1.5 已通过可配置 SameSite/CORS 收口，该描述不再代表当前实现状态。
 
 解决方案（二选一）：
 
-- **方案 A（当前实现）**：将后端 cookie 配置为 `SameSite=None; Secure`（仅 HTTPS 生效），允许跨站发送 cookie；同步配置 CORS `Access-Control-Allow-Credentials: true` 与明确的 `Access-Control-Allow-Origin: https://localhost`（不可用通配符 `*`）。
+- **方案 A（当前实现）**：将后端 cookie 配置为 `SameSite=None; Secure`（仅 HTTPS 生效），允许跨站发送 cookie；同步配置明确的 `cors_allowed_origins: ["https://localhost"]`，由 CORS 凭据响应与 Origin gate 共同执行（不可用通配符 `*`）。
 - **方案 B：改用 token 鉴权**：登录返回 token，前端通过 `Authorization` 头携带，避免跨域 cookie 问题。改动范围较大，需调整后端鉴权中间件与前端 `api.ts`。
 
 > WebSocket 鉴权同样依赖 cookie；当前原生 HTTPS + `SameSite=None; Secure` 与 `OriginPatterns` 白名单配合，WS 升级请求沿用 cookie。若未来改用方案 B，WS 握手需同步改为 query 参数或子协议传递 token。
@@ -520,7 +519,7 @@ StatusBar.setStyle({ style: Style.Dark });
 - **代码层已完成（v1.5-v1.7，V49 边界收口）**：CORS/SameSite、apiBase 跨域、Capacitor MVP（native.ts/haptics/camera/preferences）、状态栏沉浸式和相册错误边界均已落地；依赖已写入 `package.json`/`package-lock.json`。**工程层**：`bootstrap-android-v539.ps1` 可生成/同步安全工程，真实 CA 可通过成对参数注入 host-scoped main 配置；release APK 签名和真机验证仍需用户执行（详见 `docs/l-11-android/BUILD.md`）。
 - **iOS 支持为可选项**：需 Mac + Xcode 环境，首版仅 Android。
 - **不重写前端**：原生壳复用现有 React 前端，不引入 React Native 或其他原生 UI 框架。
-- **后端改动最小**：v1.5 已新增 CORS 中间件与 cookie SameSite 可配置以支持跨域鉴权（见 §3.2、§3.5），其余 Go (Gin) + SQLite + FFmpeg 业务逻辑零改动。
+- **后端改动最小**：CORS、unsafe request Origin gate 与 cookie SameSite 可配置共同支持跨域鉴权（见 §3.2、§3.5），其余 Go (Gin) + SQLite + FFmpeg 业务逻辑不受影响。
 - **不引入 Ionic UI 库**：现有前端用自研 CSS，无需替换为 Ionic 组件。
 
 ---

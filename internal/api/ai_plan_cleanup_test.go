@@ -21,6 +21,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 	"videoeditor/internal/auth"
@@ -97,6 +98,83 @@ func TestCleanupAIPlansEndpointUnauth(t *testing.T) {
 	defer r.Body.Close()
 	if r.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("unauth POST want 401 got %d", r.StatusCode)
+	}
+}
+
+// TestCleanupAIPlansRejectsUnknownOriginBeforeSideEffect 验证合法 Cookie 不能让恶意网页触发清理副作用。
+func TestCleanupAIPlansRejectsUnknownOriginBeforeSideEffect(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("打开 Store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	hash, err := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	if err != nil {
+		t.Fatalf("生成测试密码: %v", err)
+	}
+	_, handler := NewWithServer(Deps{
+		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
+		SessionLocker: session.New(), CORSAllowedOrigins: []string{"https://localhost"},
+	})
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(path string) string { return srv.URL + "/api" + path }
+	loginResp, err := client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	if err != nil {
+		t.Fatalf("登录: %v", err)
+	}
+	loginResp.Body.Close()
+	if loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("登录 want 200 got %d", loginResp.StatusCode)
+	}
+	projectResp, err := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"Origin 防护"}`))
+	if err != nil {
+		t.Fatalf("创建项目: %v", err)
+	}
+	if projectResp.StatusCode != http.StatusCreated {
+		projectResp.Body.Close()
+		t.Fatalf("创建项目 want 201 got %d", projectResp.StatusCode)
+	}
+	var project struct{ ID int64 }
+	if err := json.NewDecoder(projectResp.Body).Decode(&project); err != nil {
+		projectResp.Body.Close()
+		t.Fatalf("解析项目: %v", err)
+	}
+	projectResp.Body.Close()
+	planID, err := st.CreateAIPlanWithStatus(project.ID, `{"version":"1","items":[]}`, "failed")
+	if err != nil {
+		t.Fatalf("创建旧计划: %v", err)
+	}
+	if err := st.DBExecForTest("UPDATE ai_plans SET created_at='2020-01-01 00:00:00' WHERE id=?", planID); err != nil {
+		t.Fatalf("设置旧时间: %v", err)
+	}
+	var createdAt string
+	if err := st.DBQueryRowForTest("SELECT created_at FROM ai_plans WHERE id=?", planID).Scan(&createdAt); err != nil {
+		t.Fatalf("旧时间 seed 失败: created_at=%q err=%v", createdAt, err)
+	}
+	seededAt, err := time.Parse(time.RFC3339, createdAt)
+	if err != nil || seededAt.Year() != 2020 {
+		t.Fatalf("旧时间 seed 失败: created_at=%q err=%v", createdAt, err)
+	}
+
+	req, _ := http.NewRequest(http.MethodPost, apiURL("/storage/cleanup-ai-plans"), strings.NewReader(`{"keep_days":0}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "https://evil.example")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("恶意 Origin 请求: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("恶意 Origin 应在 handler 前返回 403，got %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("恶意 Origin 不得获得 ACAO，got %q", got)
+	}
+	if plan, err := st.GetAIPlan(planID); err != nil || plan == nil {
+		t.Fatalf("恶意请求不得删除计划: plan=%+v err=%v", plan, err)
 	}
 }
 
@@ -369,9 +447,10 @@ func seedFailedAIPlansForTest(t *testing.T, st *store.Store, pid int64, count in
 // v5.25 P2-CORR-3 清理顺序契约：测试 teardown 应遵循「先删数据再删表」顺序。
 // 本测试使用 :memory: SQLite，t.Cleanup(srv.Close) 关闭 httptest.Server 后 store 自动释放，
 // 无需手动删除数据/表。但新增测试若使用文件 DB，teardown 必须：
-//   1. 先 DELETE FROM ai_plans（删数据）
-//   2. 再 DROP TABLE ai_plans（删表）
-//   3. 最后 st.Close()（关连接）
+//  1. 先 DELETE FROM ai_plans（删数据）
+//  2. 再 DROP TABLE ai_plans（删表）
+//  3. 最后 st.Close()（关连接）
+//
 // 反序会导致外键约束失败或 DROP 时锁表。
 //
 // 仅长度断言无法发现批次切分错误（如 count=1001 误写为 end=start+insertBatch 不截断），
@@ -384,7 +463,7 @@ func TestSeedFailedAIPlansForTestBoundary(t *testing.T) {
 	}{
 		{"zero", 0, 0},
 		{"one", 1, 1},
-		{"sub_batch_999", 999, 999},       // v5.25 P2-TC-COV-17: 不足 1 批
+		{"sub_batch_999", 999, 999}, // v5.25 P2-TC-COV-17: 不足 1 批
 		{"exact_batch", 1000, 1000},
 		{"batch_plus_one", 1001, 1001},
 		{"multi_batch_partial", 9999, 9999},
@@ -427,6 +506,7 @@ func TestSeedFailedAIPlansForTestBoundary(t *testing.T) {
 // 既有测试覆盖：
 //   - TestCleanupOldAIPlansMaxIterations：10010 条（100 iterations 场景）
 //   - TestCleanupOldAIPlansExact10000Boundary：10000 条（100 iterations 场景）
+//
 // 本测试新增 99 iterations（9800 条）场景，并将三者合并为表驱动测试便于回归。
 func TestCleanupOldAIPlansMaxIterationsBoundary(t *testing.T) {
 	cases := []struct {

@@ -1,17 +1,22 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
 	"videoeditor/internal/auth"
 	"videoeditor/internal/session"
 	"videoeditor/internal/store"
+	"videoeditor/internal/wshub"
 )
 
 // 包级共享 hash，避免每个测试重复计算 bcrypt（cost=10 约 60-100ms/次）(审核 P1 性能修复)
@@ -81,6 +86,164 @@ func TestCORSMiddlewareRejectsUnknownOrigin(t *testing.T) {
 	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "" {
 		t.Errorf("expected no Access-Control-Allow-Origin for unknown origin, got %q", got)
 	}
+}
+
+// TestUnsafeRequestOriginMiddleware 验证 unsafe 请求在业务 handler 前执行统一 Origin gate。
+func TestUnsafeRequestOriginMiddleware(t *testing.T) {
+	cases := []struct {
+		name        string
+		method      string
+		origins     []string
+		fetchSite   string
+		requestHost string
+		allowed     []string
+		wantStatus  int
+		wantCalls   int
+		wantACAO    string
+	}{
+		{name: "evil POST", method: http.MethodPost, origins: []string{"https://evil.example"}, allowed: []string{"https://localhost"}, wantStatus: 403},
+		{name: "null POST", method: http.MethodPost, origins: []string{"null"}, allowed: []string{"https://localhost"}, wantStatus: 403},
+		{name: "malformed POST", method: http.MethodPost, origins: []string{"://bad"}, allowed: []string{"https://localhost"}, wantStatus: 403},
+		{name: "multiple Origin POST", method: http.MethodPost, origins: []string{"https://localhost", "https://evil.example"}, allowed: []string{"https://localhost"}, wantStatus: 403},
+		{name: "allowed WebView POST", method: http.MethodPost, origins: []string{"https://localhost"}, allowed: []string{"https://localhost"}, wantStatus: 200, wantCalls: 1, wantACAO: "https://localhost"},
+		{name: "same origin PWA POST", method: http.MethodPost, origins: []string{"same-origin"}, wantStatus: 200, wantCalls: 1},
+		{name: "reverse proxy same-origin metadata", method: http.MethodPost, origins: []string{"proxy-same-origin"}, fetchSite: "same-origin", wantStatus: 200, wantCalls: 1},
+		{name: "reverse proxy rewritten Host rejected", method: http.MethodPost, origins: []string{"https://pwa.example"}, fetchSite: "same-origin", requestHost: "backend.internal", wantStatus: 403},
+		{name: "reverse proxy external Origin allowlisted", method: http.MethodPost, origins: []string{"https://pwa.example"}, fetchSite: "same-origin", requestHost: "backend.internal", allowed: []string{"https://pwa.example"}, wantStatus: 200, wantCalls: 1, wantACAO: "https://pwa.example"},
+		{name: "no Origin client POST", method: http.MethodPost, wantStatus: 200, wantCalls: 1},
+		{name: "no Origin cross-site POST", method: http.MethodPost, fetchSite: "cross-site", wantStatus: 403},
+		{name: "evil GET remains safe", method: http.MethodGet, origins: []string{"https://evil.example"}, allowed: []string{"https://localhost"}, wantStatus: 200, wantCalls: 1},
+		{name: "preflight remains 204", method: http.MethodOptions, origins: []string{"https://localhost"}, allowed: []string{"https://localhost"}, wantStatus: 204, wantACAO: "https://localhost"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			r := gin.New()
+			r.Use(UnsafeRequestOriginMiddleware(tc.allowed))
+			if len(tc.allowed) > 0 {
+				r.Use(CORSMiddleware(tc.allowed))
+			}
+			r.Any("/test", func(c *gin.Context) {
+				calls++
+				c.Status(http.StatusOK)
+			})
+			ts := httptest.NewServer(r)
+			t.Cleanup(ts.Close)
+			req, _ := http.NewRequest(tc.method, ts.URL+"/test", nil)
+			if tc.requestHost != "" {
+				req.Host = tc.requestHost
+			}
+			for _, origin := range tc.origins {
+				if origin == "same-origin" {
+					origin = ts.URL
+				} else if origin == "proxy-same-origin" {
+					origin = strings.Replace(ts.URL, "http://", "https://", 1)
+				}
+				req.Header.Add("Origin", origin)
+			}
+			if tc.fetchSite != "" {
+				req.Header.Set("Sec-Fetch-Site", tc.fetchSite)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != tc.wantStatus || calls != tc.wantCalls {
+				t.Fatalf("status/calls want %d/%d got %d/%d", tc.wantStatus, tc.wantCalls, resp.StatusCode, calls)
+			}
+			if got := resp.Header.Get("Access-Control-Allow-Origin"); got != tc.wantACAO {
+				t.Fatalf("ACAO want %q got %q", tc.wantACAO, got)
+			}
+			if got := resp.Header.Get("Vary"); !strings.Contains(got, "Origin") || !strings.Contains(got, "Sec-Fetch-Site") {
+				t.Fatalf("Vary 应包含 Origin 和 Sec-Fetch-Site，got %q", got)
+			}
+		})
+	}
+}
+
+// TestWebSocketOriginPatterns 验证 WebSocket GET 仍由独立 OriginPatterns 处理：
+// 明确白名单来源可升级，非白名单来源在握手阶段拒绝。
+func TestWebSocketOriginPatterns(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	_, handler := NewWithServer(Deps{
+		Store:              st,
+		Auth:               auth.New("admin", string(sharedCORSTestHash)),
+		FPS:                30,
+		SessionLocker:      session.New(),
+		WS:                 wshub.New(),
+		CORSAllowedOrigins: []string{"https://localhost"},
+	})
+	ts := httptest.NewServer(handler)
+	t.Cleanup(ts.Close)
+
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Jar: jar}
+	loginResp, err := client.Post(ts.URL+"/api/login", "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	loginResp.Body.Close()
+	if loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("login want 200 got %d", loginResp.StatusCode)
+	}
+	projectResp, err := client.Post(ts.URL+"/api/projects", "application/json", strings.NewReader(`{"name":"P"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var project struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.NewDecoder(projectResp.Body).Decode(&project); err != nil {
+		projectResp.Body.Close()
+		t.Fatal(err)
+	}
+	projectResp.Body.Close()
+	if projectResp.StatusCode != http.StatusCreated {
+		t.Fatalf("create project want 201 got %d", projectResp.StatusCode)
+	}
+
+	cookieHeader := ""
+	for _, cookie := range jar.Cookies(projectResp.Request.URL) {
+		if cookieHeader != "" {
+			cookieHeader += "; "
+		}
+		cookieHeader += cookie.Name + "=" + cookie.Value
+	}
+	wsURL := strings.Replace(ts.URL, "http://", "ws://", 1) + "/ws/progress?project_id=" + strconv.FormatInt(project.ID, 10)
+
+	allowedHeader := http.Header{"Origin": []string{"https://localhost"}, "Cookie": []string{cookieHeader}}
+	conn, resp, err := websocket.Dial(context.Background(), wsURL, &websocket.DialOptions{HTTPHeader: allowedHeader})
+	if err != nil {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		t.Fatalf("allowlisted WebSocket handshake failed: %v", err)
+	}
+	_ = conn.Close(websocket.StatusNormalClosure, "")
+
+	evilHeader := http.Header{"Origin": []string{"https://evil.example"}, "Cookie": []string{cookieHeader}}
+	conn, resp, err = websocket.Dial(context.Background(), wsURL, &websocket.DialOptions{HTTPHeader: evilHeader})
+	if conn != nil {
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+	}
+	if err == nil {
+		t.Fatal("non-allowlisted WebSocket Origin should be rejected")
+	}
+	if resp == nil || resp.StatusCode != http.StatusForbidden {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		t.Fatalf("evil WebSocket handshake want 403, response=%v err=%v", resp, err)
+	}
+	resp.Body.Close()
 }
 
 // TestCORSMiddlewareHandlesPreflight 验证 OPTIONS 预检返回 204 + 正确头 + 后续 handler 未调用 (P0-4 修复)。

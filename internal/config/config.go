@@ -15,7 +15,7 @@ type Config struct {
 		Addr       string   `yaml:"addr"`
 		DataDir    string   `yaml:"data_dir"`
 		MediaRoots []string `yaml:"media_roots"`
-		// CORSAllowedOrigins v1.5 新增：CORS 允许的 origin 列表，空=不启用 CORS（默认 PWA 同源行为）。
+		// CORSAllowedOrigins：CORS 回显和 unsafe request Origin gate 的明确信任来源；代理改写 Host 时须列出外部 PWA Origin。
 		CORSAllowedOrigins []string `yaml:"cors_allowed_origins"`
 		// StorageQuotaGB v5.10 新增：存储配额上限（GB），0=不限制（默认，向后兼容）。
 		// cleanup 包据此判断是否超配额触发 LRU 清理。

@@ -796,14 +796,33 @@ server.serve_forever()
     $topBeforeLine = $topBefore | Select-String -Pattern "topResumedActivity=" | Select-Object -First 1
     Write-Output "native_top_before=$($topBeforeLine.Line.Trim())"
     # 登录页首次启动会展开设置，保存 HTTPS 后再填写账号。
-    Invoke-Adb @("shell", "input", "tap", "280", "290") | Out-Null
+    # 不使用固定边界坐标：Redroid 的 WebView 在首次绘制时可能改变控件高度，
+    # 点击边界会让输入法丢失焦点，导致后续 input text 静默丢弃。
+    $settingsInputMatch = [regex]::Matches($initialUi, 'class="android\.widget\.EditText"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"') | Select-Object -First 1
+    $settingsSaveMatch = $null
+    foreach ($button in [regex]::Matches($initialUi, 'class="android\.widget\.Button"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"')) {
+        $buttonTop = [int]$button.Groups[2].Value
+        if ($buttonTop -ge 250 -and $buttonTop -lt 500) {
+            $settingsSaveMatch = $button
+            break
+        }
+    }
+    if ($null -eq $settingsInputMatch -or $null -eq $settingsSaveMatch) {
+        throw "native HTTPS settings controls were not discovered"
+    }
+    $settingsInputX = [int](([int]$settingsInputMatch.Groups[1].Value + [int]$settingsInputMatch.Groups[3].Value) / 2)
+    $settingsInputY = [int](([int]$settingsInputMatch.Groups[2].Value + [int]$settingsInputMatch.Groups[4].Value) / 2)
+    $settingsSaveX = [int](([int]$settingsSaveMatch.Groups[1].Value + [int]$settingsSaveMatch.Groups[3].Value) / 2)
+    $settingsSaveY = [int](([int]$settingsSaveMatch.Groups[2].Value + [int]$settingsSaveMatch.Groups[4].Value) / 2)
+    Write-Output "native_settings_controls=input:$settingsInputX,$settingsInputY save:$settingsSaveX,$settingsSaveY"
+    Invoke-Adb @("shell", "input", "tap", "$settingsInputX", "$settingsInputY") | Out-Null
     # Capacitor 将 https://localhost 保留给本地资源协议；使用 127.0.0.1 才会经 adb reverse 进入受控代理。
     # redroid 输入法会重排一次性 URL，按三段输入并留出 IME 刷新时间。
     foreach ($part in @("https", "://", "127.0.0.1")) {
         Invoke-Adb @("shell", "input", "text", $part) | Out-Null
         Start-Sleep -Milliseconds 300
     }
-    Invoke-Adb @("shell", "input", "tap", "202", "395") | Out-Null
+    Invoke-Adb @("shell", "input", "tap", "$settingsSaveX", "$settingsSaveY") | Out-Null
     Start-Sleep -Milliseconds 700
     Invoke-Adb @("shell", "uiautomator", "dump", "/sdcard/v539_native_configured.xml") | Out-Null
     $configuredUi = ((& $adb -s $Serial shell cat /sdcard/v539_native_configured.xml 2>$null) -join "")
