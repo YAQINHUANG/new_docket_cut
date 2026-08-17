@@ -1034,10 +1034,13 @@ func (s *Store) GetSourceRefCount(sourceID int64) (int, error) {
 	return n, nil
 }
 
-// OrphanSources 返回 projectID 下无 clip 引用的源(供清理提示用)。
-// P1-4 修复：NOT IN 子查询加 project_id 范围限定，避免全表扫描 clips。
+// OrphanSources 返回 projectID 下没有任何项目 clip 引用的源(供清理提示用)。
+// Source 归属仍限定在 projectID，但引用判断必须覆盖所有项目，保护历史跨项目引用。
 func (s *Store) OrphanSources(projectID int64) ([]Source, error) {
-	rows, err := s.db.Query(`SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path FROM sources WHERE project_id=? AND id NOT IN (SELECT DISTINCT source_id FROM clips WHERE source_id IS NOT NULL AND project_id=?)`, projectID, projectID)
+	rows, err := s.db.Query(`SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path
+		FROM sources AS src
+		WHERE src.project_id=?
+		  AND NOT EXISTS (SELECT 1 FROM clips AS c WHERE c.source_id=src.id)`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -1054,13 +1057,15 @@ func (s *Store) OrphanSources(projectID int64) ([]Source, error) {
 	return out, rows.Err()
 }
 
-// DeleteOrphanSource 原子删除指定孤儿源（无 clip 引用的源）(切片42)。
-// DELETE 带 NOT IN (SELECT source_id FROM clips WHERE project_id=?) 子查询防并发引用：
-// 若期间另一会话 split/paste 引用了该 source，RowsAffected=0 返回 deleted=false。
-// 调用方据此返回 409 Conflict。projectID 校验防越权删除他人项目的源。
-// P1-4 修复：NOT IN 子查询加 project_id 范围限定，避免全表扫描 clips。
+// DeleteOrphanSource 原子删除指定孤儿源（无任何项目 clip 引用的源）(切片42)。
+// DELETE 带全局 NOT EXISTS 子查询防并发引用：若删除时已有其他项目 clip 引用该 source，
+// RowsAffected=0 返回 deleted=false。projectID 校验防越权删除他人项目的源。
+// 调用方据此返回 409 Conflict。
 func (s *Store) DeleteOrphanSource(id, projectID int64) (deleted bool, err error) {
-	res, err := s.db.Exec(`DELETE FROM sources WHERE id=? AND project_id=? AND id NOT IN (SELECT DISTINCT source_id FROM clips WHERE source_id IS NOT NULL AND project_id=?)`, id, projectID, projectID)
+	res, err := s.db.Exec(`DELETE FROM sources
+		WHERE id=?
+		  AND project_id=?
+		  AND NOT EXISTS (SELECT 1 FROM clips WHERE clips.source_id=?)`, id, projectID, id)
 	if err != nil {
 		return false, err
 	}

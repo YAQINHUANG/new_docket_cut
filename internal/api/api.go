@@ -4568,7 +4568,7 @@ func (s *server) storageHandler(c *gin.Context) {
 
 // deleteOrphanSourceHandler 删除指定孤儿源（无 clip 引用的源）及其磁盘文件 (切片42)。
 // 对抗性审核 P0-5/P1-1 修复：
-// - 原子校验：DELETE SQL 带 NOT IN (SELECT source_id FROM clips) 防并发引用
+// - 原子校验：DELETE SQL 带全局 NOT EXISTS (SELECT source_id FROM clips) 防并发引用
 // - 级联磁盘清理：删除 path/proxy_path/proxy480/strip_dir/waveform_path 五个路径
 // - 文件不存在不阻塞（DB 删除成功即可）
 // - projectBelongsToUser 鉴权防越权

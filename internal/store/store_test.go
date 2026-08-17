@@ -3058,11 +3058,8 @@ func TestRestoreProjectTxValidatesMarkers(t *testing.T) {
 	}
 }
 
-// TestOrphanSourcesProjectScoped 验证 P1-4 修复：
-// OrphanSources 的 NOT IN 子查询加 project_id 范围限定，避免全表扫描 clips。
-// 修复前：子查询无 project_id 过滤，跨项目 clip 引用会导致本项目的 source 被误判为非孤儿。
-// 修复后：子查询只看本项目 clips，跨项目引用不影响本项目孤儿判定。
-func TestOrphanSourcesProjectScoped(t *testing.T) {
+// TestOrphanSourcesExcludesCrossProjectReferencedSource 验证所有项目的 clip 引用都会保护 Source。
+func TestOrphanSourcesExcludesCrossProjectReferencedSource(t *testing.T) {
 	s := newTestStore(t)
 	pA, _ := s.CreateProject("A")
 	pB, _ := s.CreateProject("B")
@@ -3071,15 +3068,12 @@ func TestOrphanSourcesProjectScoped(t *testing.T) {
 	srcB, _ := s.CreateSource(pB.ID, "/f/b.mp4")
 	s.UpdateSourceMeta(srcB.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
 
-	// 场景 1：项目 B 的 clip 引用 source_A（跨项目引用）
-	// 修复前：OrphanSources(A) 的 NOT IN 子查询无 project_id 过滤，
-	//         会把 source_A 排除（因 B 的 clip 引用了它），误判为非孤儿
-	// 修复后：子查询只看项目 A 的 clips，source_A 无 A 内 clip 引用 → 仍是孤儿
+	// 场景 1：项目 B 的 clip 引用 source_A（跨项目历史引用）
 	s.AppendClip(pB.ID, srcA.ID, 0, 100)
 
 	orphansA, _ := s.OrphanSources(pA.ID)
-	if len(orphansA) != 1 || orphansA[0].ID != srcA.ID {
-		t.Fatalf("场景1: OrphanSources(A) 应返回 srcA (跨项目引用不影响本项目孤儿判定), got %+v", orphansA)
+	if len(orphansA) != 0 {
+		t.Fatalf("场景1: 跨项目 clip 引用 srcA 后, OrphanSources(A) 应为空, got %+v", orphansA)
 	}
 	// srcB 也应是孤儿（项目 B 的 clip 引用的是 srcA，不是 srcB）
 	orphansB, _ := s.OrphanSources(pB.ID)
@@ -3087,11 +3081,41 @@ func TestOrphanSourcesProjectScoped(t *testing.T) {
 		t.Fatalf("场景1: OrphanSources(B) 应返回 srcB, got %+v", orphansB)
 	}
 
-	// 场景 2：项目 A 的 clip 引用 source_A → source_A 不再是 A 的孤儿
+	// 场景 2：项目 A 的 clip 引用 source_A，仍不得出现在 orphan 列表。
 	s.AppendClip(pA.ID, srcA.ID, 0, 100)
 	orphansA, _ = s.OrphanSources(pA.ID)
 	if len(orphansA) != 0 {
 		t.Fatalf("场景2: 项目 A 的 clip 引用 srcA 后, OrphanSources(A) 应为空, got %+v", orphansA)
+	}
+}
+
+// TestDeleteOrphanSourceRejectsCrossProjectReference 验证最终删除动作也检查全局 clip 引用。
+func TestDeleteOrphanSourceRejectsCrossProjectReference(t *testing.T) {
+	s := newTestStore(t)
+	pA, _ := s.CreateProject("A")
+	pB, _ := s.CreateProject("B")
+	src, _ := s.CreateSource(pA.ID, "/f/shared.mp4")
+	if _, err := s.AppendClip(pB.ID, src.ID, 0, 100); err != nil {
+		t.Fatalf("创建跨项目 clip: %v", err)
+	}
+
+	deleted, err := s.DeleteOrphanSource(src.ID, pA.ID)
+	if err != nil {
+		t.Fatalf("DeleteOrphanSource: %v", err)
+	}
+	if deleted {
+		t.Fatal("跨项目 clip 仍引用 Source 时不得删除")
+	}
+	got, err := s.GetSource(src.ID)
+	if err != nil || got == nil {
+		t.Fatalf("Source 应保留, got=%+v err=%v", got, err)
+	}
+	clips, err := s.ListClips(pB.ID)
+	if err != nil {
+		t.Fatalf("读取 B clips: %v", err)
+	}
+	if len(clips) != 1 || clips[0].SourceID != src.ID {
+		t.Fatalf("B clip 应保留原 Source 引用, got %+v", clips)
 	}
 }
 

@@ -4296,6 +4296,135 @@ func TestDeleteOrphanSourceEndpoint(t *testing.T) {
 	r.Body.Close()
 }
 
+// TestDeleteOrphanSourceAPIPreservesSharedFiles 验证历史跨项目 Source 引用不能绕过 orphan 删除保护。
+func TestDeleteOrphanSourceAPIPreservesSharedFiles(t *testing.T) {
+	dataDir := t.TempDir()
+	st, err := store.Open(filepath.Join(dataDir, "app.db"))
+	if err != nil {
+		t.Fatalf("打开临时 SQLite: %v", err)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	if err != nil {
+		st.Close()
+		t.Fatalf("生成测试密码: %v", err)
+	}
+	apiSrv, handler := NewWithServer(Deps{
+		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
+		DataDir: dataDir, MediaRoots: []string{dataDir}, SessionLocker: session.New(),
+	})
+	srv := httptest.NewServer(handler)
+	t.Cleanup(func() {
+		apiSrv.BeginShutdown()
+		srv.Close()
+		apiSrv.WaitImportsTimeout(5 * time.Second)
+		st.Close()
+	})
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	login, err := client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	if err != nil {
+		t.Fatalf("登录: %v", err)
+	}
+	login.Body.Close()
+
+	pA, err := st.CreateProject("A")
+	if err != nil {
+		t.Fatalf("创建 A: %v", err)
+	}
+	pB, err := st.CreateProject("B")
+	if err != nil {
+		t.Fatalf("创建 B: %v", err)
+	}
+	stripDir := filepath.Join(dataDir, "strip", "shared")
+	paths := []string{
+		filepath.Join(dataDir, "uploads", "shared.mp4"),
+		filepath.Join(dataDir, "proxy", "shared.mp4"),
+		filepath.Join(dataDir, "proxy", "shared_480.mp4"),
+		filepath.Join(dataDir, "waveform", "shared.json"),
+		stripDir,
+	}
+	for i, path := range paths {
+		if i == len(paths)-1 {
+			if err := os.MkdirAll(path, 0o755); err != nil {
+				t.Fatalf("创建 StripDir: %v", err)
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("创建文件目录: %v", err)
+		}
+		if err := os.WriteFile(path, []byte("shared-source"), 0o600); err != nil {
+			t.Fatalf("创建文件 %q: %v", path, err)
+		}
+	}
+	src, err := st.CreateSource(pA.ID, paths[0])
+	if err != nil {
+		t.Fatalf("创建 Source: %v", err)
+	}
+	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{
+		Proxy720: paths[1], Proxy480: paths[2], WaveformPath: paths[3], StripDir: paths[4], Status: "ready",
+	}); err != nil {
+		t.Fatalf("写入 Source 路径: %v", err)
+	}
+	if _, err := st.AppendClip(pB.ID, src.ID, 0, 100); err != nil {
+		t.Fatalf("创建 B clip: %v", err)
+	}
+
+	// RED-3 前半段：跨项目引用的 Source 不应出现在 A 的 orphan 列表。
+	listResp, err := client.Get(apiURL(fmt.Sprintf("/storage?project_id=%d", pA.ID)))
+	if err != nil {
+		t.Fatalf("读取 orphan 列表: %v", err)
+	}
+	if listResp.StatusCode != http.StatusOK {
+		listResp.Body.Close()
+		t.Fatalf("读取 orphan 列表应返回 200, got %d", listResp.StatusCode)
+	}
+	var storageResp struct {
+		Orphans []store.Source `json:"orphans"`
+	}
+	if err := json.NewDecoder(listResp.Body).Decode(&storageResp); err != nil {
+		listResp.Body.Close()
+		t.Fatalf("解析 orphan 列表: %v", err)
+	}
+	listResp.Body.Close()
+	for _, orphan := range storageResp.Orphans {
+		if orphan.ID == src.ID {
+			t.Errorf("跨项目引用的 Source 不应出现在 orphan 列表: %+v", storageResp.Orphans)
+		}
+	}
+
+	deleteReq, err := http.NewRequest(http.MethodDelete, apiURL(fmt.Sprintf("/projects/%d/orphans/%d", pA.ID, src.ID)), nil)
+	if err != nil {
+		t.Fatalf("构造删除请求: %v", err)
+	}
+	deleteResp, err := client.Do(deleteReq)
+	if err != nil {
+		t.Fatalf("删除 orphan Source: %v", err)
+	}
+	if deleteResp.StatusCode != http.StatusConflict {
+		t.Errorf("跨项目引用的 Source 删除应返回 409, got %d", deleteResp.StatusCode)
+	}
+	deleteResp.Body.Close()
+
+	got, err := st.GetSource(src.ID)
+	if err != nil || got == nil {
+		t.Errorf("Source 应保留, got=%+v err=%v", got, err)
+	}
+	clips, err := st.ListClips(pB.ID)
+	if err != nil {
+		t.Fatalf("读取 B clips: %v", err)
+	}
+	if len(clips) != 1 || clips[0].SourceID != src.ID {
+		t.Errorf("B clip 应保留原 Source 引用, got %+v", clips)
+	}
+	for _, path := range paths {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("共享路径不应被 orphan 删除清理: %q: %v", path, err)
+		}
+	}
+}
+
 // TestMarkerUndoRedo 验证标记点添加/删除支持 undo/redo (切片40 L-16)。
 // 流程：添加 marker → 删除 marker → Undo 恢复 marker → Redo 重新删除。
 func TestMarkerUndoRedo(t *testing.T) {

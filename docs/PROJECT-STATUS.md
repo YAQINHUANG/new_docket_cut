@@ -3,6 +3,7 @@
 **修订历史：**
 
 - V5 (2026-08-11): 同步 AUDIT-001～005 整改后的 Source ownership/历史引用删除防线、必需迁移 fail-closed、统一 AI 计划校验、Origin gate 和 provider 错误隔离边界。
+- V6 (2026-08-13): 基于 `codex/audit-001-005-redroid@c09b4cc3b0c021ef6194776b52bad9c205f76691` 补齐 orphan 列表与删除入口的全局 Source 引用保护；通过 Store 定向测试、临时 SQLite/DataDir 和真实 httptest handler 验证 409、DB 行、B clip 与五类文件保留。当前仍为未提交本地 WIP。
 - V4 (2026-08-10): 将状态快照基线改为任务开始时动态确认的口径，移除会话级 Git 状态，并验证最近业务代码基线未变化。
 - V1-V3 (2026-08-10): 建立独立状态真源，收敛治理入口、工程流程、长期红线和历史资料边界。
 
@@ -36,7 +37,7 @@
 
 ## 3. 已进入源码的功能范围
 
-- 项目、素材和片段 CRUD；项目复制/删除按 Source 生命周期串行，副本建立独立 Source ownership 并 remap clip，物理媒体路径保持共享；旧版跨项目 Source 引用会阻止源项目删除，避免悬空和误清理；导入时 QuickHash 去重、FFprobe 探测、720p/480p 代理、缩略图和波形。
+- 项目、素材和片段 CRUD；项目复制/删除按 Source 生命周期串行，副本建立独立 Source ownership 并 remap clip，物理媒体路径保持共享；旧版跨项目 Source 引用会阻止源项目删除，也会从 orphan 列表排除并使 orphan 删除返回 409，避免悬空和误清理；导入时 QuickHash 去重、FFprobe 探测、720p/480p 代理、缩略图和波形。
 - Canvas 时间线、拖动滚动、双指缩放、拆分、删除、合并、复制、排序、撤销/重做与片段分组。
 - 预览变换、调速、音量/静音、淡入淡出、调色、模糊填充、倒放、定格帧、标记点与关键帧。
 - 基于 FFmpeg 的导出、取消、重试、状态与导出历史。
