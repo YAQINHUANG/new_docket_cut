@@ -1880,24 +1880,28 @@ func (s *server) appendClip(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
-	src, err := s.d.Store.GetSource(body.SourceID)
-	if err != nil || src.Status != "ready" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "source not ready"})
-		return
-	}
-	// 校验 source 归属当前项目，防止跨项目引用
-	if src.ProjectID != pid {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "source not in project"})
-		return
-	}
-	if src.DurationSec <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "source has zero duration, cannot append"})
-		return
-	}
 	// P0-1 v3.7 R3: 用 WithLock 串行化「读 clips 算 sort_order → AppendClip → 推送 undo 快照」整段临界区，
 	// 防止并发 append 读到相同 MAX(sort_order) 导致片段顺序错乱、undo 栈相互覆盖（TOCTOU 丢失更新）
 	var clips []store.Clip
+	var src *store.Source
+	var validationErr *httpError
 	if werr := s.d.Store.WithLock(func() error {
+		// Source 读取、ready/duration/ownership 校验必须在同一生命周期锁内，
+		// 不能依赖锁外快照再写入 clips。
+		var sourceErr error
+		src, sourceErr = s.d.Store.GetSource(body.SourceID)
+		if sourceErr != nil || src == nil || src.Status != "ready" {
+			validationErr = &httpError{code: http.StatusBadRequest, msg: "source not ready"}
+			return fmt.Errorf("source not ready")
+		}
+		if src.ProjectID != pid {
+			validationErr = &httpError{code: http.StatusBadRequest, msg: "source not in project"}
+			return fmt.Errorf("source not in project")
+		}
+		if src.DurationSec <= 0 {
+			validationErr = &httpError{code: http.StatusBadRequest, msg: "source has zero duration, cannot append"}
+			return fmt.Errorf("source has zero duration, cannot append")
+		}
 		fps := effectiveFPS(src.Fps, s.d.FPS)
 		outFrame := timeline.SecondsToFrames(src.DurationSec, fps)
 		// v5.6 P1-BE-1: 先读当前 clips，再 PushHistoryAndReplaceTx 追加新片段。
@@ -1919,6 +1923,10 @@ func (s *server) appendClip(c *gin.Context) {
 		clips, lerr2 = s.d.Store.ListClips(pid)
 		return lerr2
 	}); werr != nil {
+		if validationErr != nil {
+			c.JSON(validationErr.code, gin.H{"error": validationErr.msg})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", werr)})
 		return
 	}
@@ -4583,7 +4591,8 @@ func (s *server) deleteOrphanSourceHandler(c *gin.Context) {
 	}
 	s.refreshSessionLock(c, pid)
 	sid := pathIDFromParam(c, "sid")
-	// 先查 Source 拿到磁盘路径（删除 DB 记录后无法再查）
+	// 先确认 Source 存在且归属当前项目；cleanup 不使用这个锁外快照，
+	// 而由 Store 在生命周期锁内重新读取删除前的当前 Source。
 	src, err := s.d.Store.GetSource(sid)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "source not found"})
@@ -4593,9 +4602,16 @@ func (s *server) deleteOrphanSourceHandler(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "source not found"})
 		return
 	}
-	// 原子删除：仅当 source 仍无 clip 引用时才删除（防并发 split/paste 引用，P1-1）
-	deleted, err := s.d.Store.DeleteOrphanSource(sid, pid)
+	// 原子删除：Store 在生命周期锁内重新读取当前 Source，执行全局 NOT EXISTS，
+	// 并在 DB 删除成功后于同一锁内调用五路径 cleanup，避免删除与新 Source copy 交错。
+	deleted, err := s.d.Store.DeleteOrphanSourceWithCleanup(sid, pid, func(current store.Source) {
+		cleanupSourceFiles(s.d.Store, &current, s.d.DataDir, s.d.ExternalStorageDirs)
+	})
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "source not found"})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("delete orphan source", err)})
 		return
 	}
@@ -4604,11 +4620,6 @@ func (s *server) deleteOrphanSourceHandler(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "source is referenced by clips, cannot delete"})
 		return
 	}
-	// 级联清理磁盘文件（P0-5 修复：只删 DB 不删文件毫无意义）
-	// strip_dir 是目录用 RemoveAll，其余是文件用 Remove；文件不存在不阻塞
-	// P0-1 修复：删除前检查跨项目文件共享；P1-2 修复：路径穿越校验
-	// v5.12.2 P1 修复：传入 ExternalStorageDirs 支持 cleanupSourceFiles 清理已转移文件
-	cleanupSourceFiles(s.d.Store, src, s.d.DataDir, s.d.ExternalStorageDirs)
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 

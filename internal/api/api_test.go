@@ -42,6 +42,14 @@ func testServer(t *testing.T) *httptest.Server {
 	return srv
 }
 
+// insertLegacyClipForTest 仅用于模拟历史数据库中遗留的跨项目 Source 引用。
+func insertLegacyClipForTest(t *testing.T, st *store.Store, projectID, sourceID int64) {
+	t.Helper()
+	if _, err := st.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order) VALUES(?,?,?,?,?)", projectID, sourceID, 0, 100, 0); err != nil {
+		t.Fatalf("insert legacy clip: %v", err)
+	}
+}
+
 func TestLoginThenCreateProject(t *testing.T) {
 	srv := testServer(t)
 	jar, _ := cookiejar.New(nil)
@@ -943,7 +951,7 @@ func TestDeleteProjectRejectsHistoricalExternalSourceReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	src, _ := st.CreateSource(projectA.ID, sourcePath)
-	_, _ = st.AppendClip(projectB.ID, src.ID, 0, 300)
+	insertLegacyClipForTest(t, st, projectB.ID, src.ID)
 
 	req, _ := http.NewRequest(http.MethodDelete, srv.URL+"/api/projects/"+fmt.Sprint(projectA.ID), nil)
 	resp, err := client.Do(req)
@@ -4367,9 +4375,7 @@ func TestDeleteOrphanSourceAPIPreservesSharedFiles(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("写入 Source 路径: %v", err)
 	}
-	if _, err := st.AppendClip(pB.ID, src.ID, 0, 100); err != nil {
-		t.Fatalf("创建 B clip: %v", err)
-	}
+	insertLegacyClipForTest(t, st, pB.ID, src.ID)
 
 	// RED-3 前半段：跨项目引用的 Source 不应出现在 A 的 orphan 列表。
 	listResp, err := client.Get(apiURL(fmt.Sprintf("/storage?project_id=%d", pA.ID)))
@@ -4421,6 +4427,172 @@ func TestDeleteOrphanSourceAPIPreservesSharedFiles(t *testing.T) {
 	for _, path := range paths {
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("共享路径不应被 orphan 删除清理: %q: %v", path, err)
+		}
+	}
+}
+
+// TestDeleteOrphanSourceAndDuplicateSourceAreLifecycleSerialized 验证 orphan API 删除与 Source 浅拷贝不能交错清理共享文件。
+// RED 阶段暂停 DuplicateSourceToProject 读到 Source 后，基线 orphan API 可先删除并清理五类路径；
+// GREEN 阶段二者共用 Store 生命周期锁，删除后 CountSourcesByPath 必须保留 B 的共享文件。
+func TestDeleteOrphanSourceAndDuplicateSourceAreLifecycleSerialized(t *testing.T) {
+	dataDir := t.TempDir()
+	st, err := store.Open(filepath.Join(dataDir, "app.db"))
+	if err != nil {
+		t.Fatalf("打开临时 SQLite: %v", err)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	if err != nil {
+		st.Close()
+		t.Fatalf("生成测试密码: %v", err)
+	}
+	apiSrv, handler := NewWithServer(Deps{
+		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
+		DataDir: dataDir, MediaRoots: []string{dataDir}, SessionLocker: session.New(),
+	})
+	srv := httptest.NewServer(handler)
+	t.Cleanup(func() {
+		apiSrv.BeginShutdown()
+		srv.Close()
+		apiSrv.WaitImportsTimeout(5 * time.Second)
+		st.Close()
+	})
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	login, err := client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
+	if err != nil {
+		t.Fatalf("登录: %v", err)
+	}
+	login.Body.Close()
+
+	pA, err := st.CreateProject("A")
+	if err != nil {
+		t.Fatalf("创建 A: %v", err)
+	}
+	pB, err := st.CreateProject("B")
+	if err != nil {
+		t.Fatalf("创建 B: %v", err)
+	}
+	stripDir := filepath.Join(dataDir, "strip", "shared")
+	paths := []string{
+		filepath.Join(dataDir, "uploads", "shared.mp4"),
+		filepath.Join(dataDir, "proxy", "shared.mp4"),
+		filepath.Join(dataDir, "proxy", "shared_480.mp4"),
+		filepath.Join(dataDir, "waveform", "shared.json"),
+		stripDir,
+	}
+	for i, path := range paths {
+		if i == len(paths)-1 {
+			if err := os.MkdirAll(path, 0o755); err != nil {
+				t.Fatalf("创建 StripDir: %v", err)
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("创建文件目录: %v", err)
+		}
+		if err := os.WriteFile(path, []byte("shared-source"), 0o600); err != nil {
+			t.Fatalf("创建文件 %q: %v", path, err)
+		}
+	}
+	src, err := st.CreateSource(pA.ID, paths[0])
+	if err != nil {
+		t.Fatalf("创建 Source: %v", err)
+	}
+	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{
+		Proxy720: paths[1], Proxy480: paths[2], WaveformPath: paths[3], StripDir: paths[4], Status: "ready",
+	}); err != nil {
+		t.Fatalf("写入 Source 路径: %v", err)
+	}
+
+	duplicateRead := make(chan struct{})
+	resumeDuplicate := make(chan struct{})
+	orphanDeleteStarted := make(chan struct{})
+	var duplicateReadOnce, orphanDeleteOnce sync.Once
+	st.SetLifecycleTestHookForTest(func(name string) {
+		switch name {
+		case "afterDuplicateSourceRead":
+			duplicateReadOnce.Do(func() { close(duplicateRead) })
+			<-resumeDuplicate
+		case "beforeOrphanSourceDelete":
+			orphanDeleteOnce.Do(func() { close(orphanDeleteStarted) })
+		}
+	})
+	t.Cleanup(func() { st.SetLifecycleTestHookForTest(nil) })
+
+	duplicateDone := make(chan struct {
+		id  int64
+		err error
+	}, 1)
+	go func() {
+		id, duplicateErr := st.DuplicateSourceToProject(src.ID, pB.ID)
+		duplicateDone <- struct {
+			id  int64
+			err error
+		}{id: id, err: duplicateErr}
+	}()
+	<-duplicateRead
+
+	deleteReq, err := http.NewRequest(http.MethodDelete, apiURL(fmt.Sprintf("/projects/%d/orphans/%d", pA.ID, src.ID)), nil)
+	if err != nil {
+		t.Fatalf("构造删除请求: %v", err)
+	}
+	deleteHTTPDone := make(chan *http.Response, 1)
+	deleteErrDone := make(chan error, 1)
+	go func() {
+		resp, requestErr := client.Do(deleteReq)
+		if requestErr != nil {
+			deleteErrDone <- requestErr
+			return
+		}
+		deleteHTTPDone <- resp
+	}()
+
+	var deleteResp *http.Response
+	// 基线 orphan handler 可先进入 delete hook；GREEN 中 Store.mu 会让该 hook 等到复制放行后才出现。
+	select {
+	case <-orphanDeleteStarted:
+		select {
+		case requestErr := <-deleteErrDone:
+			t.Fatalf("orphan API delete: %v", requestErr)
+		case deleteResp = <-deleteHTTPDone:
+			if deleteResp.StatusCode != http.StatusOK {
+				deleteResp.Body.Close()
+				t.Fatalf("基线交错删除应完成 200, got %d", deleteResp.StatusCode)
+			}
+		}
+	case <-time.After(2 * time.Second):
+	}
+	close(resumeDuplicate)
+	duplicateResult := <-duplicateDone
+	if duplicateResult.err != nil {
+		t.Fatalf("DuplicateSourceToProject: %v", duplicateResult.err)
+	}
+	if duplicateResult.id == 0 {
+		t.Fatal("复制应返回目标 Source ID")
+	}
+
+	if deleteResp == nil {
+		select {
+		case requestErr := <-deleteErrDone:
+			t.Fatalf("orphan API delete: %v", requestErr)
+		case deleteResp = <-deleteHTTPDone:
+		}
+	}
+	if deleteResp.StatusCode != http.StatusOK {
+		deleteResp.Body.Close()
+		t.Fatalf("orphan API delete 应返回 200, got %d", deleteResp.StatusCode)
+	}
+	deleteResp.Body.Close()
+
+	// 目标 Source 必须仍可解析且五类共享路径均存在；基线会在 duplicate 插入前清理它们，测试稳定失败。
+	dupSource, err := st.GetSource(duplicateResult.id)
+	if err != nil || dupSource == nil {
+		t.Fatalf("目标 Source 应保留, got=%+v err=%v", dupSource, err)
+	}
+	for _, path := range paths {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("并发 orphan 删除不得清理目标 Source 仍共享的路径 %q: %v", path, err)
 		}
 	}
 }
@@ -4895,11 +5067,15 @@ func TestMaxGroupIDConcurrent(t *testing.T) {
 	}
 	r, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
 	json.NewDecoder(r.Body).Decode(&proj)
+	src, err := st.CreateSource(proj.ID, "/fake/group.mp4")
+	if err != nil {
+		t.Fatalf("创建 group 测试 Source: %v", err)
+	}
 
 	// 添加 8 个片段
 	const N = 8
 	for i := 0; i < N; i++ {
-		if _, err := st.AppendClip(proj.ID, 0, 0, 100); err != nil {
+		if _, err := st.AppendClip(proj.ID, src.ID, 0, 100); err != nil {
 			t.Fatalf("AppendClip %d: %v", i, err)
 		}
 	}

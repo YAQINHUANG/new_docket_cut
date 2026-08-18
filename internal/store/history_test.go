@@ -8,12 +8,13 @@ import (
 func TestReplaceClipsAndHistory(t *testing.T) {
 	s := newTestStore(t)
 	p, _ := s.CreateProject("P")
-	s.ReplaceClips(p.ID, []ClipInput{{SourceID: 1, InFrame: 0, OutFrame: 50}, {SourceID: 1, InFrame: 50, OutFrame: 90}})
+	src, _ := s.CreateSource(p.ID, "/f/history.mp4")
+	s.ReplaceClips(p.ID, []ClipInput{{SourceID: src.ID, InFrame: 0, OutFrame: 50}, {SourceID: src.ID, InFrame: 50, OutFrame: 90}})
 	if v := s.ClipsCount(p.ID); v != 2 {
 		t.Fatalf("want 2 clips, got %d", v)
 	}
 	s.PushHistory(p.ID)
-	s.ReplaceClips(p.ID, []ClipInput{{SourceID: 1, InFrame: 0, OutFrame: 90}})
+	s.ReplaceClips(p.ID, []ClipInput{{SourceID: src.ID, InFrame: 0, OutFrame: 90}})
 	if s.ClipsCount(p.ID) != 1 {
 		t.Fatal("want 1 after merge")
 	}

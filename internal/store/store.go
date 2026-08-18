@@ -32,6 +32,8 @@ var (
 type Store struct {
 	db *sql.DB
 	mu sync.Mutex
+	// lifecycleTestHook 仅供确定性并发测试固定交错窗口；生产默认 nil，不参与业务控制流。
+	lifecycleTestHook func(string)
 }
 
 // maxHistoryStack 是 undo/redo 栈各自的最大深度，超过此数量自动裁剪最旧记录，
@@ -432,6 +434,18 @@ func Open(path string) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
+// SetLifecycleTestHookForTest 设置仅测试用的 Source 生命周期 hook。
+// 生产调用方不应设置；nil（默认值）时不产生任何额外行为。
+func (s *Store) SetLifecycleTestHookForTest(hook func(string)) {
+	s.lifecycleTestHook = hook
+}
+
+func (s *Store) invokeLifecycleTestHook(name string) {
+	if s.lifecycleTestHook != nil {
+		s.lifecycleTestHook(name)
+	}
+}
+
 // Exec 执行原始 SQL 语句，返回 sql.Result。用于测试或高级运维场景（如破坏单表以触发错误路径）。
 func (s *Store) Exec(query string, args ...any) (sql.Result, error) {
 	return s.db.Exec(query, args...)
@@ -751,6 +765,8 @@ func (s *Store) CreateSource(projectID int64, path string) (*Source, error) {
 // CreateSourceWithQuickHash 在创建 pending source 时一并写入请求阶段的快速指纹。
 // 这样同一项目的后续并发导入可以看到候选记录，不必等待后台完整 hash 完成。
 func (s *Store) CreateSourceWithQuickHash(projectID int64, path, quickHash string) (*Source, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	r, err := s.db.Exec("INSERT INTO sources(project_id,path,quick_hash,status) VALUES(?,?,?,'pending')", projectID, path, quickHash)
 	if err != nil {
 		return nil, err
@@ -855,6 +871,7 @@ func (s *Store) DuplicateSourceToProject(srcID, targetProjectID int64) (int64, e
 	if err != nil {
 		return 0, fmt.Errorf("get source: %w", err)
 	}
+	s.invokeLifecycleTestHook("afterDuplicateSourceRead")
 	return insertDuplicatedSource(s.db, *src, targetProjectID)
 }
 
@@ -862,13 +879,17 @@ func (s *Store) DuplicateSourceToProject(srcID, targetProjectID int64) (int64, e
 // 用于跨项目粘贴补偿：当 editWithHistory 失败时清理本轮新复制的源，避免孤儿残留 (P1-A)。
 // 仅在无 clip 引用时调用；物理文件不在此删除(共享磁盘路径)。
 func (s *Store) DeleteSource(id int64) error {
-	_, err := s.db.Exec("DELETE FROM sources WHERE id=?", id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec("DELETE FROM sources WHERE id=? AND NOT EXISTS (SELECT 1 FROM clips WHERE clips.source_id=?)", id, id)
 	return err
 }
 
 // DeleteSourceIfUnreferenced 仅删除当前没有 clip 引用的 source。
 // 引用检查与 DELETE 在同一条 SQL 中完成，避免先 COUNT 再 DELETE 的竞态。
 func (s *Store) DeleteSourceIfUnreferenced(id int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	r, err := s.db.Exec("DELETE FROM sources WHERE id=? AND NOT EXISTS (SELECT 1 FROM clips WHERE source_id=?)", id, id)
 	if err != nil {
 		return false, err
@@ -1057,11 +1078,19 @@ func (s *Store) OrphanSources(projectID int64) ([]Source, error) {
 	return out, rows.Err()
 }
 
-// DeleteOrphanSource 原子删除指定孤儿源（无任何项目 clip 引用的源）(切片42)。
-// DELETE 带全局 NOT EXISTS 子查询防并发引用：若删除时已有其他项目 clip 引用该 source，
-// RowsAffected=0 返回 deleted=false。projectID 校验防越权删除他人项目的源。
-// 调用方据此返回 409 Conflict。
-func (s *Store) DeleteOrphanSource(id, projectID int64) (deleted bool, err error) {
+// deleteOrphanSourceLocked 在调用方已持有 Store.mu 时删除 Source，并可在删除成功后执行 callback。
+// callback 接收删除前在同一锁内读取的当前 Source 快照，保证物理 cleanup 不使用锁外旧路径。
+func (s *Store) deleteOrphanSourceLocked(id, projectID int64, afterDelete func(Source)) (deleted bool, err error) {
+	var src Source
+	if err := s.db.QueryRow("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path FROM sources WHERE id=?", id).
+		Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
+			&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath); err != nil {
+		return false, err
+	}
+	if src.ProjectID != projectID {
+		return false, nil
+	}
+	s.invokeLifecycleTestHook("beforeOrphanSourceDelete")
 	res, err := s.db.Exec(`DELETE FROM sources
 		WHERE id=?
 		  AND project_id=?
@@ -1070,7 +1099,26 @@ func (s *Store) DeleteOrphanSource(id, projectID int64) (deleted bool, err error
 		return false, err
 	}
 	n, _ := res.RowsAffected()
+	if n == 1 && afterDelete != nil {
+		afterDelete(src)
+	}
 	return n == 1, nil
+}
+
+// DeleteOrphanSource 原子删除指定孤儿源（无任何项目 clip 引用的源）(切片42)。
+// Store.mu 覆盖 Source 快照、全局 NOT EXISTS DELETE 和调用方 callback，避免删除与新引用/浅拷贝交错。
+func (s *Store) DeleteOrphanSource(id, projectID int64) (deleted bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.deleteOrphanSourceLocked(id, projectID, nil)
+}
+
+// DeleteOrphanSourceWithCleanup 在同一 Source 生命周期锁内完成 orphan 删除与 cleanup callback。
+// Source 不存在时返回 sql.ErrNoRows；删除未成功时不执行 callback。
+func (s *Store) DeleteOrphanSourceWithCleanup(id, projectID int64, afterDelete func(Source)) (deleted bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.deleteOrphanSourceLocked(id, projectID, afterDelete)
 }
 
 // CountSourcesByPath 返回引用指定路径的 source 数量（跨所有项目）(P0-1 修复)。
@@ -1149,6 +1197,16 @@ func (s *Store) AppendClipWithFPS(projectID, sourceID int64, inFrame, outFrame, 
 	if outFrame <= inFrame {
 		return nil, fmt.Errorf("AppendClipWithFPS: outFrame (%d) must be > inFrame (%d)", outFrame, inFrame)
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var sourceProjectID int64
+	if err := s.db.QueryRow("SELECT project_id FROM sources WHERE id=?", sourceID).Scan(&sourceProjectID); err != nil {
+		return nil, fmt.Errorf("AppendClipWithFPS: source %d not found: %w", sourceID, err)
+	}
+	if sourceProjectID != projectID {
+		return nil, fmt.Errorf("AppendClipWithFPS: source %d does not belong to project %d", sourceID, projectID)
+	}
+	s.invokeLifecycleTestHook("beforeAppendClipInsert")
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -1275,22 +1333,37 @@ func (s *Store) RecoverStaleStatus() (exportsN, sourcesN int64, err error) {
 // 现有但不在输入中→删除（含关键帧级联）。保持 ID 稳定，避免前端 clip ID 失效。
 func (s *Store) ReplaceClipsTx(tx *sql.Tx, projectID int64, clips []ClipInput) error {
 	// 现有 clip id 集合
-	existing := map[int64]bool{}
-	rows, err := tx.Query("SELECT id FROM clips WHERE project_id=?", projectID)
+	existing := map[int64]int64{}
+	rows, err := tx.Query("SELECT id,source_id FROM clips WHERE project_id=?", projectID)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var id, sourceID int64
+		if err := rows.Scan(&id, &sourceID); err != nil {
 			rows.Close()
 			return err
 		}
-		existing[id] = true
+		existing[id] = sourceID
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return err
+	}
+
+	// 在删除旧 clip 前一次性校验全部输入 Source，避免事务中途才发现缺失或跨项目引用。
+	// 查询必须使用传入 tx，不能在 MaxOpenConns(1) 下调用 s.GetSource 抢占另一条连接。
+	for _, c := range clips {
+		if c.SourceID <= 0 {
+			return fmt.Errorf("clip source_id must be positive: %d", c.SourceID)
+		}
+		var sourceProjectID int64
+		if err := tx.QueryRow("SELECT project_id FROM sources WHERE id=?", c.SourceID).Scan(&sourceProjectID); err != nil {
+			return fmt.Errorf("source %d not found: %w", c.SourceID, err)
+		}
+		if sourceProjectID != projectID {
+			return fmt.Errorf("source %d does not belong to project %d", c.SourceID, projectID)
+		}
 	}
 
 	// 保留集合：输入中带非 0 ID 的片段
@@ -1329,20 +1402,41 @@ func (s *Store) ReplaceClipsTx(tx *sql.Tx, projectID int64, clips []ClipInput) e
 			fitMode = "contain"
 		}
 		switch {
-		case c.ID != 0 && existing[c.ID]:
-			if _, err := tx.Exec(`UPDATE clips SET source_id=?,in_frame=?,out_frame=?,sort_order=?,tx=?,ty=?,scale=?,rotation=?,fit_mode=?,flip_h=?,flip_v=?,group_id=?,frame_fps=?,speed=?,volume=?,muted=?,brightness=?,contrast=?,saturation=?,temperature=?,tint=?,fade_in_sec=?,fade_out_sec=?,reverse=? WHERE id=? AND project_id=?`,
-				c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.ID, projectID); err != nil {
+		case c.ID != 0 && existing[c.ID] != 0:
+			res, err := tx.Exec(`UPDATE clips SET source_id=?,in_frame=?,out_frame=?,sort_order=?,tx=?,ty=?,scale=?,rotation=?,fit_mode=?,flip_h=?,flip_v=?,group_id=?,frame_fps=?,speed=?,volume=?,muted=?,brightness=?,contrast=?,saturation=?,temperature=?,tint=?,fade_in_sec=?,fade_out_sec=?,reverse=? WHERE id=? AND project_id=? AND EXISTS (SELECT 1 FROM sources WHERE id=? AND project_id=?)`,
+				c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.ID, projectID, c.SourceID, projectID)
+			if err != nil {
 				return err
+			}
+			if n, err := res.RowsAffected(); err != nil || n != 1 {
+				if err != nil {
+					return err
+				}
+				return fmt.Errorf("source %d disappeared while updating clip %d", c.SourceID, c.ID)
 			}
 		case c.ID != 0:
-			if _, err := tx.Exec("INSERT INTO clips(id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-				c.ID, projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse); err != nil {
+			res, err := tx.Exec("INSERT INTO clips(id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM sources WHERE id=? AND project_id=?)",
+				c.ID, projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.SourceID, projectID)
+			if err != nil {
 				return err
 			}
+			if n, err := res.RowsAffected(); err != nil || n != 1 {
+				if err != nil {
+					return err
+				}
+				return fmt.Errorf("source %d disappeared while inserting clip %d", c.SourceID, c.ID)
+			}
 		default:
-			if _, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-				projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse); err != nil {
+			res, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM sources WHERE id=? AND project_id=?)",
+				projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.SourceID, projectID)
+			if err != nil {
 				return err
+			}
+			if n, err := res.RowsAffected(); err != nil || n != 1 {
+				if err != nil {
+					return err
+				}
+				return fmt.Errorf("source %d disappeared while inserting clip", c.SourceID)
 			}
 		}
 	}
@@ -1362,6 +1456,8 @@ func (s *Store) ReplaceClipsTx(tx *sql.Tx, projectID int64, clips []ClipInput) e
 // 避免前端持有的 clip ID 失效导致后续切割/删除/复制报 "clip not found"。
 // 内部开启事务并委托给 ReplaceClipsTx (T2)。
 func (s *Store) ReplaceClips(projectID int64, clips []ClipInput) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err

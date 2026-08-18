@@ -22,6 +22,15 @@ func newTestStore(t *testing.T) *Store {
 	return s
 }
 
+// insertLegacyClipForTest 仅用于构造历史数据库中可能存在的跨项目 Source 引用。
+// 正常 AppendClip 已拒绝跨项目 source_id；本 helper 模拟升级前留下的坏数据。
+func insertLegacyClipForTest(t *testing.T, s *Store, projectID, sourceID int64) {
+	t.Helper()
+	if _, err := s.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order) VALUES(?,?,?,?,?)", projectID, sourceID, 0, 100, 0); err != nil {
+		t.Fatalf("insert legacy clip: %v", err)
+	}
+}
+
 func TestRefCount(t *testing.T) {
 	s := newTestStore(t)
 	p, _ := s.CreateProject("P")
@@ -101,7 +110,7 @@ func TestDuplicateProjectDataRejectsUnresolvableSourceAtomically(t *testing.T) {
 	dstProject, _ := s.CreateProject("B")
 	otherProject, _ := s.CreateProject("Other")
 	foreignSource, _ := s.CreateSource(otherProject.ID, "/data/foreign.mp4")
-	_, _ = s.AppendClip(srcProject.ID, foreignSource.ID, 0, 300)
+	insertLegacyClipForTest(t, s, srcProject.ID, foreignSource.ID)
 	_, _ = s.AddMarker(srcProject.ID, 1, "不应复制", "#fff")
 
 	if err := s.DuplicateProjectData(srcProject.ID, dstProject.ID); err == nil {
@@ -222,7 +231,7 @@ func TestDeleteProjectRejectsHistoricalExternalSourceReference(t *testing.T) {
 	srcProject, _ := s.CreateProject("A")
 	dstProject, _ := s.CreateProject("B")
 	src, _ := s.CreateSource(srcProject.ID, "/data/source.mp4")
-	_, _ = s.AppendClip(dstProject.ID, src.ID, 0, 300)
+	insertLegacyClipForTest(t, s, dstProject.ID, src.ID)
 
 	if err := s.DeleteProject(srcProject.ID); !errors.Is(err, ErrProjectSourceReferencedExternally) {
 		t.Fatalf("历史跨项目引用应 fail-closed，got %v", err)
@@ -533,6 +542,22 @@ func TestDeleteSourceIfUnreferenced(t *testing.T) {
 	}
 }
 
+// TestDeleteSourceReferencedFailClosed 验证公开 Source 删除入口也不会删除仍被 clip 引用的 Source。
+func TestDeleteSourceReferencedFailClosed(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProject("P")
+	src, _ := s.CreateSource(p.ID, "/f/referenced-direct.mp4")
+	if _, err := s.AppendClip(p.ID, src.ID, 0, 30); err != nil {
+		t.Fatalf("AppendClip: %v", err)
+	}
+	if err := s.DeleteSource(src.ID); err != nil {
+		t.Fatalf("DeleteSource: %v", err)
+	}
+	if _, err := s.GetSource(src.ID); err != nil {
+		t.Fatalf("被 clip 引用的 Source 必须保留: %v", err)
+	}
+}
+
 // TestCreateSourceWithQuickHash 验证请求阶段可以原子写入快速指纹，供并发导入去重索引使用。
 func TestCreateSourceWithQuickHash(t *testing.T) {
 	s := newTestStore(t)
@@ -621,8 +646,9 @@ func TestSourceMetaAndFindByHash(t *testing.T) {
 func TestReplaceClipsPreservesIDs(t *testing.T) {
 	s := newTestStore(t)
 	p, _ := s.CreateProject("P")
-	c0, _ := s.AppendClip(p.ID, 1, 0, 100)
-	c1, _ := s.AppendClip(p.ID, 1, 0, 100)
+	src, _ := s.CreateSource(p.ID, "/f/replace.mp4")
+	c0, _ := s.AppendClip(p.ID, src.ID, 0, 100)
+	c1, _ := s.AppendClip(p.ID, src.ID, 0, 100)
 
 	// 模拟 transform 保存：带原 ID 原样回写并改 scale
 	cs, _ := s.ListClips(p.ID)
@@ -642,18 +668,43 @@ func TestReplaceClipsPreservesIDs(t *testing.T) {
 	}
 }
 
+// TestReplaceClipsRejectsForeignSourceAtomically 验证 source_id 变更在事务提交前检查项目归属，
+// 校验失败时旧 clip 和 undo 相关状态都不被部分删除。
+func TestReplaceClipsRejectsForeignSourceAtomically(t *testing.T) {
+	s := newTestStore(t)
+	pA, _ := s.CreateProject("A")
+	pB, _ := s.CreateProject("B")
+	srcA, _ := s.CreateSource(pA.ID, "/f/a.mp4")
+	srcB, _ := s.CreateSource(pB.ID, "/f/b.mp4")
+	clip, err := s.AppendClip(pA.ID, srcA.ID, 0, 100)
+	if err != nil {
+		t.Fatalf("AppendClip: %v", err)
+	}
+	if err := s.ReplaceClips(pA.ID, []ClipInput{{ID: clip.ID, SourceID: srcB.ID, InFrame: 0, OutFrame: 100}}); err == nil {
+		t.Fatal("跨项目 Source 替换必须失败")
+	}
+	clips, err := s.ListClips(pA.ID)
+	if err != nil {
+		t.Fatalf("ListClips: %v", err)
+	}
+	if len(clips) != 1 || clips[0].ID != clip.ID || clips[0].SourceID != srcA.ID {
+		t.Fatalf("校验失败不得删除旧 clip: %+v", clips)
+	}
+}
+
 // 切割语义：保留左半(带ID)，插入右半(ID=0)。已有 ID 必须保持，新片段获得新 ID，删除项被移除。
 func TestReplaceClipsSplitAndDeleteSemantics(t *testing.T) {
 	s := newTestStore(t)
 	p, _ := s.CreateProject("P")
-	c0, _ := s.AppendClip(p.ID, 1, 0, 100)
-	c1, _ := s.AppendClip(p.ID, 1, 0, 100)
+	src, _ := s.CreateSource(p.ID, "/f/split.mp4")
+	c0, _ := s.AppendClip(p.ID, src.ID, 0, 100)
+	c1, _ := s.AppendClip(p.ID, src.ID, 0, 100)
 
 	// split c0 -> [c0(0..40), new(40..100)] 后接 c1
 	inputs := []ClipInput{
-		{ID: c0.ID, SourceID: 1, InFrame: 0, OutFrame: 40},
-		{ID: 0, SourceID: 1, InFrame: 40, OutFrame: 100},
-		{ID: c1.ID, SourceID: 1, InFrame: 0, OutFrame: 100},
+		{ID: c0.ID, SourceID: src.ID, InFrame: 0, OutFrame: 40},
+		{ID: 0, SourceID: src.ID, InFrame: 40, OutFrame: 100},
+		{ID: c1.ID, SourceID: src.ID, InFrame: 0, OutFrame: 100},
 	}
 	if err := s.ReplaceClips(p.ID, inputs); err != nil {
 		t.Fatalf("replace: %v", err)
@@ -671,8 +722,8 @@ func TestReplaceClipsSplitAndDeleteSemantics(t *testing.T) {
 
 	// 删除中间新片段，保留 c0、c1
 	del := []ClipInput{
-		{ID: after[0].ID, SourceID: 1, InFrame: 0, OutFrame: 40},
-		{ID: after[2].ID, SourceID: 1, InFrame: 0, OutFrame: 100},
+		{ID: after[0].ID, SourceID: src.ID, InFrame: 0, OutFrame: 40},
+		{ID: after[2].ID, SourceID: src.ID, InFrame: 0, OutFrame: 100},
 	}
 	if err := s.ReplaceClips(p.ID, del); err != nil {
 		t.Fatalf("replace2: %v", err)
@@ -718,12 +769,13 @@ func TestExportsRecordCRUD(t *testing.T) {
 func TestGroupIDPersistAndMax(t *testing.T) {
 	s := newTestStore(t)
 	p, _ := s.CreateProject("P")
-	c0, _ := s.AppendClip(p.ID, 1, 0, 100)
-	c1, _ := s.AppendClip(p.ID, 1, 0, 100)
+	src, _ := s.CreateSource(p.ID, "/f/group.mp4")
+	c0, _ := s.AppendClip(p.ID, src.ID, 0, 100)
+	c1, _ := s.AppendClip(p.ID, src.ID, 0, 100)
 	// 原样回写并给 c0 设 group_id=5（带 ID 保持）
 	inputs := []ClipInput{
-		{ID: c0.ID, SourceID: 1, InFrame: 0, OutFrame: 100, GroupID: 5},
-		{ID: c1.ID, SourceID: 1, InFrame: 0, OutFrame: 100, GroupID: 0},
+		{ID: c0.ID, SourceID: src.ID, InFrame: 0, OutFrame: 100, GroupID: 5},
+		{ID: c1.ID, SourceID: src.ID, InFrame: 0, OutFrame: 100, GroupID: 0},
 	}
 	if err := s.ReplaceClips(p.ID, inputs); err != nil {
 		t.Fatalf("replace: %v", err)
@@ -740,7 +792,8 @@ func TestGroupIDPersistAndMax(t *testing.T) {
 func TestClipTransformPersist(t *testing.T) {
 	s := newTestStore(t)
 	p, _ := s.CreateProject("P")
-	s.ReplaceClips(p.ID, []ClipInput{{SourceID: 1, InFrame: 0, OutFrame: 50,
+	src, _ := s.CreateSource(p.ID, "/f/transform.mp4")
+	s.ReplaceClips(p.ID, []ClipInput{{SourceID: src.ID, InFrame: 0, OutFrame: 50,
 		TX: 0.1, TY: -0.2, Scale: 1.5, Rotation: 90, FitMode: "cover", FlipH: true}})
 	cs, _ := s.ListClips(p.ID)
 	if cs[0].Scale != 1.5 || cs[0].Rotation != 90 || cs[0].FitMode != "cover" || !cs[0].FlipH {
@@ -864,7 +917,8 @@ func TestAppendClipSetsFrameFPS(t *testing.T) {
 func TestClipReversePersist(t *testing.T) {
 	s := newTestStore(t)
 	p, _ := s.CreateProject("P")
-	s.ReplaceClips(p.ID, []ClipInput{{SourceID: 1, InFrame: 0, OutFrame: 100, Reverse: true}})
+	src, _ := s.CreateSource(p.ID, "/f/reverse.mp4")
+	s.ReplaceClips(p.ID, []ClipInput{{SourceID: src.ID, InFrame: 0, OutFrame: 100, Reverse: true}})
 	cs, _ := s.ListClips(p.ID)
 	if len(cs) != 1 {
 		t.Fatalf("want 1 clip, got %d", len(cs))
@@ -1964,11 +2018,13 @@ func TestPushHistoryAndReplaceTxRollback(t *testing.T) {
 	s := newTestStore(t)
 	p1, _ := s.CreateProject("P1")
 	p2, _ := s.CreateProject("P2")
+	src1, _ := s.CreateSource(p1.ID, "/f/p1.mp4")
+	src2, _ := s.CreateSource(p2.ID, "/f/p2.mp4")
 
 	// 在 p1 创建一个 clip，占用全局自增 ID = 1（AUTOINCREMENT 全局唯一）
-	s.AppendClip(p1.ID, 1, 0, 100)
+	s.AppendClip(p1.ID, src1.ID, 0, 100)
 	// 在 p2 创建一个 clip，得到 ID = 2
-	s.AppendClip(p2.ID, 1, 0, 100)
+	s.AppendClip(p2.ID, src2.ID, 0, 100)
 
 	// 验证 p2 当前 snaps 表无记录
 	var snapCountBefore int
@@ -1980,7 +2036,7 @@ func TestPushHistoryAndReplaceTxRollback(t *testing.T) {
 	// 调用 PushHistoryAndReplaceTx(p2, [{ID: 1, ...}])
 	// ReplaceClipsTx 在 INSERT 阶段会因 PRIMARY KEY 冲突失败（ID=1 已被 p1 占用）
 	inputs := []ClipInput{
-		{ID: 1, SourceID: 1, InFrame: 0, OutFrame: 100},
+		{ID: 1, SourceID: src2.ID, InFrame: 0, OutFrame: 100},
 	}
 	err := s.PushHistoryAndReplaceTx(p2.ID, inputs)
 	if err == nil {
@@ -3069,7 +3125,7 @@ func TestOrphanSourcesExcludesCrossProjectReferencedSource(t *testing.T) {
 	s.UpdateSourceMeta(srcB.ID, SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
 
 	// 场景 1：项目 B 的 clip 引用 source_A（跨项目历史引用）
-	s.AppendClip(pB.ID, srcA.ID, 0, 100)
+	insertLegacyClipForTest(t, s, pB.ID, srcA.ID)
 
 	orphansA, _ := s.OrphanSources(pA.ID)
 	if len(orphansA) != 0 {
@@ -3095,9 +3151,7 @@ func TestDeleteOrphanSourceRejectsCrossProjectReference(t *testing.T) {
 	pA, _ := s.CreateProject("A")
 	pB, _ := s.CreateProject("B")
 	src, _ := s.CreateSource(pA.ID, "/f/shared.mp4")
-	if _, err := s.AppendClip(pB.ID, src.ID, 0, 100); err != nil {
-		t.Fatalf("创建跨项目 clip: %v", err)
-	}
+	insertLegacyClipForTest(t, s, pB.ID, src.ID)
 
 	deleted, err := s.DeleteOrphanSource(src.ID, pA.ID)
 	if err != nil {
@@ -3116,6 +3170,107 @@ func TestDeleteOrphanSourceRejectsCrossProjectReference(t *testing.T) {
 	}
 	if len(clips) != 1 || clips[0].SourceID != src.ID {
 		t.Fatalf("B clip 应保留原 Source 引用, got %+v", clips)
+	}
+}
+
+// TestDeleteOrphanSourceAndAppendClipAreLifecycleSerialized 验证 Source 删除与新 clip 写入不能交错成悬空引用。
+// RED 阶段通过 hook 固定在 append 的 Source 校验/写入窗口暂停；基线 DeleteOrphanSource 可先提交，
+// 随后 append 会写出 source 行已删除的 clip。GREEN 阶段两者共用 Store.mu，删除必须后置并返回 false。
+func TestDeleteOrphanSourceAndAppendClipAreLifecycleSerialized(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "app.db"))
+	if err != nil {
+		t.Fatalf("open temp store: %v", err)
+	}
+	t.Cleanup(func() { s.Close() })
+	project, err := s.CreateProject("A")
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	src, err := s.CreateSource(project.ID, filepath.Join(t.TempDir(), "source.mp4"))
+	if err != nil {
+		t.Fatalf("create source: %v", err)
+	}
+
+	appendValidated := make(chan struct{})
+	resumeAppend := make(chan struct{})
+	deleteStarted := make(chan struct{})
+	var deleteStartedOnce sync.Once
+	s.SetLifecycleTestHookForTest(func(name string) {
+		switch name {
+		case "beforeAppendClipInsert":
+			close(appendValidated)
+			<-resumeAppend
+		case "beforeOrphanSourceDelete":
+			deleteStartedOnce.Do(func() { close(deleteStarted) })
+		}
+	})
+	t.Cleanup(func() { s.SetLifecycleTestHookForTest(nil) })
+
+	appendDone := make(chan error, 1)
+	go func() {
+		_, appendErr := s.AppendClipWithFPS(project.ID, src.ID, 0, 100, 30)
+		appendDone <- appendErr
+	}()
+	<-appendValidated
+
+	deleteDone := make(chan struct {
+		deleted bool
+		err     error
+	}, 1)
+	go func() {
+		deleted, deleteErr := s.DeleteOrphanSource(src.ID, project.ID)
+		deleteDone <- struct {
+			deleted bool
+			err     error
+		}{deleted: deleted, err: deleteErr}
+	}()
+
+	var deleteResult *struct {
+		deleted bool
+		err     error
+	}
+	// 基线会发出 deleteStarted 并先完成；GREEN 中 DeleteOrphanSource 被 Store.mu 阻塞，
+	// 超时分支只用于释放 append，避免测试在正确实现上等待锁形成死锁。
+	select {
+	case <-deleteStarted:
+		result := <-deleteDone
+		deleteResult = &result
+		if result.err != nil {
+			t.Fatalf("baseline delete: %v", result.err)
+		}
+		if !result.deleted {
+			t.Fatalf("RED 交错要求删除先成功，got deleted=%t", result.deleted)
+		}
+	case <-time.After(2 * time.Second):
+	}
+	close(resumeAppend)
+	if appendErr := <-appendDone; appendErr != nil {
+		// GREEN 允许 append 在 Source 先被删除时 fail-closed；基线应为 nil 并形成悬空 clip。
+		if got, getErr := s.GetSource(src.ID); getErr == nil && got != nil {
+			t.Fatalf("append failed while Source remains, err=%v", appendErr)
+		}
+	}
+	if deleteResult == nil {
+		result := <-deleteDone
+		deleteResult = &result
+	}
+	result := *deleteResult
+	if result.err != nil {
+		t.Fatalf("DeleteOrphanSource: %v", result.err)
+	}
+	if result.deleted {
+		t.Fatalf("Source 删除与 append 交错时不得形成删除后新引用: deleted=%t", result.deleted)
+	}
+	got, getErr := s.GetSource(src.ID)
+	if getErr != nil || got == nil {
+		t.Fatalf("Source 应保留, got=%+v err=%v", got, getErr)
+	}
+	clips, listErr := s.ListClips(project.ID)
+	if listErr != nil {
+		t.Fatalf("ListClips: %v", listErr)
+	}
+	if len(clips) != 1 || clips[0].SourceID != src.ID {
+		t.Fatalf("clip 应保持有效 Source 引用, got %+v", clips)
 	}
 }
 
