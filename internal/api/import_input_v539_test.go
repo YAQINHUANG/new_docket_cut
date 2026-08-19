@@ -217,7 +217,7 @@ func TestImportSourceRejectsSameInodeMiddleMutation(t *testing.T) {
 		Jobs:          q,
 		ProbeFn:       mockProbe,
 		FFmpegBin:     "ffmpeg-does-not-exist",
-		ContentHashFileFn: func(file *os.File) (string, error) {
+		ContentHashFileFn: func(_ context.Context, file *os.File) (string, error) {
 			hash, err := media.ContentHashFile(file)
 			hashOnce.Do(func() { close(hashReady) })
 			return hash, err
@@ -551,8 +551,8 @@ func TestRelinkKeepsSharedProxyArtifact(t *testing.T) {
 	}
 }
 
-// TestRelinkUsesVersionedArtifactsWhenProxyShared 验证共享代理重链时不再复用 source ID 默认路径。
-func TestRelinkUsesVersionedArtifactsWhenProxyShared(t *testing.T) {
+// TestRelinkUsesTaskArtifactsWhenProxyShared 验证共享代理重链时使用任务独立目录。
+func TestRelinkUsesTaskArtifactsWhenProxyShared(t *testing.T) {
 	dataDir := t.TempDir()
 	st, err := store.Open(":memory:")
 	if err != nil {
@@ -582,14 +582,18 @@ func TestRelinkUsesVersionedArtifactsWhenProxyShared(t *testing.T) {
 	if !s.hasSharedRelinkArtifact([]string{sharedProxy}) {
 		t.Fatal("shared proxy was not detected")
 	}
-	proxy720, proxy480, stripDir, waveform := s.versionedRelinkArtifactPaths(src.ID)
-	prefix := fmt.Sprintf("%d-relink-", src.ID)
-	for _, path := range []string{proxy720, proxy480, stripDir, waveform} {
+	task := s.newImportTask(src.ID, projectA.ID, 1, nil)
+	taskSource := s.importTaskSource(&store.Source{ID: src.ID, ProjectID: projectA.ID}, task)
+	defer func() {
+		s.finishImportTask(task)
+		<-task.done
+	}()
+	for _, path := range []string{taskSource.ProxyPath, taskSource.Proxy480, taskSource.StripDir, taskSource.WaveformPath} {
 		if path == sharedProxy {
 			t.Fatalf("versioned artifact reused shared path %q", path)
 		}
-		if !strings.Contains(filepath.Base(path), prefix) {
-			t.Fatalf("artifact path %q lacks relink version", path)
+		if !isPathWithinDir(path, task.artifactRoot) {
+			t.Fatalf("artifact path %q is outside task root %q", path, task.artifactRoot)
 		}
 	}
 }
@@ -766,7 +770,7 @@ func TestImportSourceQuickHashCandidateKeepsPendingUntilBackground(t *testing.T)
 	server, handler := NewWithServer(Deps{
 		Store: st, Auth: auth.New("admin", string(pw)), FPS: 30,
 		SessionLocker: session.New(), DataDir: dataDir, MediaRoots: []string{mediaDir}, Jobs: q,
-		ContentHashFileFn: func(file *os.File) (string, error) {
+		ContentHashFileFn: func(_ context.Context, file *os.File) (string, error) {
 			requestHashCalls.Add(1)
 			return contentHash, nil
 		},
@@ -894,7 +898,7 @@ func TestImportSourceContentHashDoesNotBlockAccepted(t *testing.T) {
 		ProbeFn: func(context.Context, string, string) (media.Meta, error) {
 			return media.Meta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 1}, nil
 		},
-		ContentHashFileFn: func(*os.File) (string, error) {
+		ContentHashFileFn: func(_ context.Context, _ *os.File) (string, error) {
 			hashOnce.Do(func() { close(hashStarted) })
 			<-releaseHash
 			return contentHash, nil
@@ -990,7 +994,7 @@ func TestImportBatchContentHashDoesNotBlockAccepted(t *testing.T) {
 	server, handler := NewWithServer(Deps{
 		Store: st, Auth: auth.New("admin", string(pw)), FPS: 30,
 		SessionLocker: session.New(), DataDir: dataDir, MediaRoots: []string{mediaDir},
-		ContentHashFileFn: func(*os.File) (string, error) {
+		ContentHashFileFn: func(_ context.Context, _ *os.File) (string, error) {
 			hashOnce.Do(func() { close(hashStarted) })
 			<-releaseHash
 			return "batch-content-hash", nil
@@ -1077,7 +1081,7 @@ func TestUploadSourceContentHashDoesNotBlockAccepted(t *testing.T) {
 	server, handler := NewWithServer(Deps{
 		Store: st, Auth: auth.New("admin", string(pw)), FPS: 30,
 		SessionLocker: session.New(), DataDir: tmp, MediaRoots: []string{tmp},
-		ContentHashFileFn: func(*os.File) (string, error) {
+		ContentHashFileFn: func(_ context.Context, _ *os.File) (string, error) {
 			hashOnce.Do(func() { close(hashStarted) })
 			<-releaseHash
 			return "uploaded-content-hash", nil
@@ -1769,7 +1773,7 @@ func TestRelinkSnapshotRejectsUnstableContent(t *testing.T) {
 	s := &server{d: Deps{
 		DataDir:    filepath.Join(tmp, "data"),
 		MediaRoots: []string{mediaDir},
-		ContentHashFileFn: func(*os.File) (string, error) {
+		ContentHashFileFn: func(_ context.Context, _ *os.File) (string, error) {
 			return "different-after-copy", nil
 		},
 	}}
@@ -1980,7 +1984,7 @@ func TestImportBatchRejectsSameInodeMiddleMutation(t *testing.T) {
 		Store: st, Auth: auth.New("admin", string(pw)), FPS: 30,
 		SessionLocker: session.New(), DataDir: dataDir, MediaRoots: []string{mediaDir},
 		Jobs: q, ProbeFn: mockProbe, FFmpegBin: "ffmpeg-does-not-exist",
-		ContentHashFileFn: func(file *os.File) (string, error) {
+		ContentHashFileFn: func(_ context.Context, file *os.File) (string, error) {
 			hash, err := media.ContentHashFile(file)
 			hashOnce.Do(func() { close(hashReady) })
 			return hash, err
@@ -2220,12 +2224,13 @@ func TestImportBatchBindsDuplicateBeforeScheduling(t *testing.T) {
 	_, handler := NewWithServer(Deps{
 		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
 		SessionLocker: session.New(), DataDir: dataDir, MediaRoots: []string{mediaDir},
-		ScheduleImportFn: func(srcID int64, run func()) {
+		ScheduleImportFn: func(srcID int64, run func()) error {
 			if batchRecorder == nil || batchRecorder.Body.Len() == 0 {
 				scheduledBeforeResponse = true
 			}
 			// 模拟无队列时的快速候选完成，验证调度发生在响应已经写入之后。
 			run()
+			return nil
 		},
 	})
 	httpSrv := httptest.NewServer(handler)

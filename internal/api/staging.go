@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"videoeditor/internal/store"
 )
 
 // DefaultStagingCleanupAge 是服务重启时清理内部临时 staging 的最短存活时间。
@@ -73,6 +75,11 @@ func cleanupStaleStagingAt(dataDir string, maxAge time.Duration, now time.Time) 
 			result.Failed++
 		}
 	}
+	importTasksRoot := filepath.Join(absDataDir, "import-tasks")
+	if removed, failed := cleanupImportTaskStaging(importTasksRoot, maxAge, now); removed > 0 || failed > 0 {
+		result.Removed += removed
+		result.Failed += failed
+	}
 
 	exportRoot := filepath.Join(absDataDir, "export-staging")
 	exportInfo, err := os.Lstat(exportRoot)
@@ -106,6 +113,179 @@ func cleanupStaleStagingAt(dataDir string, maxAge time.Duration, now time.Time) 
 		}
 	}
 	return result, nil
+}
+
+func cleanupImportTaskStaging(root string, maxAge time.Duration, now time.Time) (removed, failed int) {
+	rootInfo, err := os.Lstat(root)
+	if os.IsNotExist(err) {
+		return 0, 0
+	}
+	if err != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
+		return 0, 0
+	}
+	sourceEntries, err := os.ReadDir(root)
+	if err != nil {
+		log.Printf("staging_cleanup_read_failed kind=import-task root=%s err=%v", filepath.Base(root), err)
+		return 0, 1
+	}
+	for _, sourceEntry := range sourceEntries {
+		if !sourceEntry.IsDir() || sourceEntry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		sourceRoot := filepath.Join(root, sourceEntry.Name())
+		taskEntries, readErr := os.ReadDir(sourceRoot)
+		if readErr != nil {
+			log.Printf("staging_cleanup_read_failed kind=import-task source=%s err=%v", sourceEntry.Name(), readErr)
+			failed++
+			continue
+		}
+		for _, taskEntry := range taskEntries {
+			if !taskEntry.IsDir() || taskEntry.Type()&os.ModeSymlink != 0 {
+				continue
+			}
+			removedOne, failedOne := cleanupStagingEntry(sourceRoot, taskEntry.Name(), "import-task", maxAge, now)
+			if removedOne {
+				removed++
+			}
+			if failedOne {
+				failed++
+			}
+		}
+	}
+	return removed, failed
+}
+
+// CleanupStaleImportArtifacts 清理导入任务在“发布到受管目录”和最终 CAS 之间
+// 崩溃留下的孤儿产物。它必须在 Store 打开后调用，只有确认没有 Source 引用时才删除。
+func CleanupStaleImportArtifacts(dataDir string, st *store.Store, maxAge time.Duration) (StagingCleanupResult, error) {
+	release, err := acquireStagingProcessLock(context.Background(), dataDir)
+	if err != nil {
+		return StagingCleanupResult{}, err
+	}
+	defer release()
+	return cleanupStaleImportArtifactsAt(dataDir, st, maxAge, time.Now())
+}
+
+func cleanupStaleImportArtifactsAt(dataDir string, st *store.Store, maxAge time.Duration, now time.Time) (StagingCleanupResult, error) {
+	var result StagingCleanupResult
+	if strings.TrimSpace(dataDir) == "" {
+		return result, errors.New("import artifact data directory is empty")
+	}
+	if st == nil {
+		return result, errors.New("import artifact store is nil")
+	}
+	if maxAge <= 0 {
+		maxAge = DefaultStagingCleanupAge
+	}
+	absDataDir, err := filepath.Abs(dataDir)
+	if err != nil {
+		return result, fmt.Errorf("resolve import artifact data directory: %w", err)
+	}
+	absDataDir, err = filepath.EvalSymlinks(absDataDir)
+	if err != nil {
+		return result, fmt.Errorf("resolve import artifact data directory symlink: %w", err)
+	}
+	if info, statErr := os.Stat(absDataDir); statErr != nil {
+		return result, fmt.Errorf("stat import artifact data directory: %w", statErr)
+	} else if !info.IsDir() {
+		return result, fmt.Errorf("import artifact data directory is not a directory: %s", filepath.Base(absDataDir))
+	}
+
+	type artifactSpec struct {
+		category string
+		ext      string
+		isDir    bool
+	}
+	for _, spec := range []artifactSpec{
+		{category: "proxy", ext: ".mp4"},
+		{category: "strip", isDir: true},
+		{category: "waveform", ext: ".json"},
+	} {
+		root := filepath.Join(absDataDir, spec.category)
+		entries, readErr := os.ReadDir(root)
+		if os.IsNotExist(readErr) {
+			continue
+		}
+		if readErr != nil {
+			log.Printf("staging_cleanup_read_failed kind=import-artifact root=%s err=%v", spec.category, readErr)
+			result.Failed++
+			continue
+		}
+		for _, entry := range entries {
+			if !isManagedImportArtifactName(entry.Name(), spec.ext, spec.isDir) {
+				continue
+			}
+			path := filepath.Join(root, entry.Name())
+			info, statErr := os.Lstat(path)
+			if statErr != nil {
+				if !os.IsNotExist(statErr) {
+					log.Printf("staging_cleanup_stat_failed kind=import-artifact name=%s err=%v", entry.Name(), statErr)
+					result.Failed++
+				}
+				continue
+			}
+			if info.Mode()&os.ModeSymlink != 0 || info.IsDir() != spec.isDir || now.Sub(info.ModTime()) <= maxAge {
+				continue
+			}
+			// 发布路径可能沿用配置中的相对 DataDir，而启动扫描使用规范化绝对路径；
+			// 两种表示都必须查询，避免把仍被 Source 引用的产物误删。
+			refs := 0
+			configuredPath := filepath.Join(dataDir, spec.category, entry.Name())
+			candidates := []string{path}
+			if configuredPath != path {
+				candidates = append(candidates, configuredPath)
+			}
+			referenceFailed := false
+			for _, candidate := range candidates {
+				candidateRefs, countErr := st.CountSourcesByPath(candidate)
+				if countErr != nil {
+					log.Printf("staging_cleanup_reference_failed kind=import-artifact name=%s err=%v", entry.Name(), countErr)
+					referenceFailed = true
+					break
+				}
+				if candidateRefs > 0 {
+					refs = candidateRefs
+					break
+				}
+			}
+			if referenceFailed {
+				result.Failed++
+				continue
+			}
+			if refs > 0 {
+				continue
+			}
+			var removeErr error
+			if spec.isDir {
+				removeErr = os.RemoveAll(path)
+			} else {
+				removeErr = os.Remove(path)
+			}
+			if removeErr != nil && !os.IsNotExist(removeErr) {
+				log.Printf("staging_cleanup_failed kind=import-artifact name=%s err=%v", entry.Name(), removeErr)
+				result.Failed++
+				continue
+			}
+			result.Removed++
+		}
+	}
+	return result, nil
+}
+
+func isManagedImportArtifactName(name, ext string, isDir bool) bool {
+	stem := name
+	if !isDir {
+		if !strings.HasSuffix(stem, ext) {
+			return false
+		}
+		stem = strings.TrimSuffix(stem, ext)
+	}
+	prefix, _, ok := strings.Cut(stem, "-import-")
+	if !ok || prefix == "" {
+		return false
+	}
+	_, err := strconv.ParseInt(prefix, 10, 64)
+	return err == nil
 }
 
 func cleanupStagingEntry(parentDir, name, kind string, maxAge time.Duration, now time.Time) (removed, failed bool) {

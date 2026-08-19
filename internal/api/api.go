@@ -67,10 +67,10 @@ type Deps struct {
 	RunExportFn func(ctx context.Context, pid, eid int64, args []string, totalSec float64, cancelCh chan struct{}) error
 	// ContentHashFn 用于测试注入完整内容 hash；nil 时使用 media.ContentHash。
 	ContentHashFn func(path string) (string, error)
-	// ContentHashFileFn 用于测试注入已打开句柄的完整 hash；nil 时使用 media.ContentHashFile。
-	ContentHashFileFn func(file *os.File) (string, error)
-	// ScheduleImportFn 用于测试注入导入调度，生产环境为 nil 时使用 Jobs/后台 goroutine。
-	ScheduleImportFn func(srcID int64, run func())
+	// ContentHashFileFn 用于测试注入已打开句柄的完整 hash；必须监听 ctx 取消；nil 时使用 media.ContentHashFileContext。
+	ContentHashFileFn func(ctx context.Context, file *os.File) (string, error)
+	// ScheduleImportFn 用于测试注入导入调度，返回 admission 错误；生产环境为 nil 时使用 Jobs/后台 goroutine。
+	ScheduleImportFn func(srcID int64, run func()) error
 	// TransferFileHook 用于测试在转移单个文件前注入可控阻塞；生产环境为 nil，不改变转移行为。
 	TransferFileHook func(path string)
 	// CORSAllowedOrigins：CORS 回显和 unsafe request Origin gate 的明确信任来源；空时保持 PWA 同源。
@@ -151,6 +151,9 @@ type server struct {
 	// relinkMu v5.39 P2：串行化共享代理的 Count→DB 更新→清理临界区，
 	// 避免两个并发重链分别判断旧产物无人引用后交叉删除。
 	relinkMu sync.Mutex
+	// importArtifactMu 串行化导入任务产物发布/清理与用户主动存储转移，
+	// 防止 transfer 在任务最终 CAS 前移动刚发布的文件。
+	importArtifactMu sync.Mutex
 	// quotaCheckMu v5.12.1 P1-be-2 修复：配额校验互斥锁，串行化 checkQuotaExceeded 调用缩小 TOCTOU 窗口。
 	// 并发写操作（如同时导入两个源）可能同时通过校验，导致双倍写入超配额；加锁后串行化检查。
 	quotaCheckMu sync.Mutex
@@ -177,6 +180,258 @@ type server struct {
 	// contentHashMu/contentHashSem 限制异步导入请求基线 hash 的并发，避免批量导入一次性把 NAS 读满。
 	contentHashMu  sync.Mutex
 	contentHashSem chan struct{}
+	// importLifecycleMu 串行化 API 导入建源/登记与项目删除，避免删除快照后又有新导入进入同一项目。
+	importLifecycleMu sync.Mutex
+	// importTasks 管理 Source/Project 维度的导入取消与等待，不持有 Store.mu。
+	importTasksInitMu sync.Mutex
+	importTasks       *importTaskRegistry
+}
+
+const importTaskWaitTimeout = 5 * time.Second
+
+type importTask struct {
+	taskID              uint64
+	sourceID            int64
+	projectID           int64
+	generation          int64
+	ctx                 context.Context
+	cancelFunc          context.CancelFunc
+	input               *importInput
+	artifactRoot        string
+	done                chan struct{}
+	started             chan struct{}
+	hashDone            <-chan struct{}
+	artifactMu          sync.Mutex
+	artifactPaths       []string
+	inputCleanup        func()
+	inputCleanupOnce    sync.Once
+	artifactCleanupOnce sync.Once
+	startOnce           sync.Once
+	finishOnce          sync.Once
+	stateMu             sync.Mutex
+	cancelRequested     bool
+}
+
+type importTaskRegistry struct {
+	mu        sync.Mutex
+	nextID    uint64
+	bySource  map[int64]map[*importTask]struct{}
+	byProject map[int64]map[*importTask]struct{}
+}
+
+func (s *server) importTaskRegistry() *importTaskRegistry {
+	s.importTasksInitMu.Lock()
+	defer s.importTasksInitMu.Unlock()
+	if s.importTasks == nil {
+		s.importTasks = &importTaskRegistry{
+			bySource:  make(map[int64]map[*importTask]struct{}),
+			byProject: make(map[int64]map[*importTask]struct{}),
+		}
+	}
+	return s.importTasks
+}
+
+func (task *importTask) cancel() {
+	if task == nil {
+		return
+	}
+	task.stateMu.Lock()
+	task.cancelRequested = true
+	if task.cancelFunc != nil {
+		task.cancelFunc()
+	}
+	task.stateMu.Unlock()
+}
+
+func (s *server) newImportTask(sourceID, projectID, generation int64, input *importInput) *importTask {
+	parent := context.Background()
+	if s.shutdownCtx != nil {
+		parent = s.shutdownCtx
+	}
+	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
+	registry := s.importTaskRegistry()
+	registry.mu.Lock()
+	registry.nextID++
+	taskID := registry.nextID
+	task := &importTask{
+		taskID:       taskID,
+		sourceID:     sourceID,
+		projectID:    projectID,
+		generation:   generation,
+		ctx:          ctx,
+		cancelFunc:   cancel,
+		input:        input,
+		artifactRoot: filepath.Join(s.d.DataDir, "import-tasks", strconv.FormatInt(sourceID, 10), fmt.Sprintf("%d-%d", time.Now().UnixNano(), taskID)),
+		done:         make(chan struct{}),
+		started:      make(chan struct{}),
+	}
+	hashDone := make(chan struct{})
+	close(hashDone)
+	task.hashDone = hashDone
+	if registry.bySource[sourceID] == nil {
+		registry.bySource[sourceID] = make(map[*importTask]struct{})
+	}
+	if registry.byProject[projectID] == nil {
+		registry.byProject[projectID] = make(map[*importTask]struct{})
+	}
+	registry.bySource[sourceID][task] = struct{}{}
+	registry.byProject[projectID][task] = struct{}{}
+	registry.mu.Unlock()
+	return task
+}
+
+func (task *importTask) registerArtifactPaths(paths ...string) {
+	if task == nil {
+		return
+	}
+	task.artifactMu.Lock()
+	defer task.artifactMu.Unlock()
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		found := false
+		for _, existing := range task.artifactPaths {
+			if existing == path {
+				found = true
+				break
+			}
+		}
+		if !found {
+			task.artifactPaths = append(task.artifactPaths, path)
+		}
+	}
+}
+
+func (task *importTask) artifactPathOwned(path string) bool {
+	if task == nil || path == "" {
+		return false
+	}
+	task.artifactMu.Lock()
+	defer task.artifactMu.Unlock()
+	for _, existing := range task.artifactPaths {
+		if existing == path {
+			return true
+		}
+	}
+	return false
+}
+
+func (task *importTask) setInputCleanup(cleanup func()) {
+	if task == nil || cleanup == nil {
+		return
+	}
+	task.inputCleanup = cleanup
+}
+
+func (task *importTask) cleanupInput() {
+	if task == nil || task.inputCleanup == nil {
+		return
+	}
+	task.inputCleanupOnce.Do(func() { task.inputCleanup() })
+}
+
+func (s *server) finishImportTask(task *importTask) {
+	if task == nil {
+		return
+	}
+	task.finishOnce.Do(func() {
+		task.cancel()
+		go func() {
+			if task.hashDone != nil {
+				<-task.hashDone
+			}
+			if task.input != nil {
+				task.input.close()
+			}
+			task.cleanupInput()
+			registry := s.importTaskRegistry()
+			registry.mu.Lock()
+			if tasks := registry.bySource[task.sourceID]; tasks != nil {
+				delete(tasks, task)
+				if len(tasks) == 0 {
+					delete(registry.bySource, task.sourceID)
+				}
+			}
+			if tasks := registry.byProject[task.projectID]; tasks != nil {
+				delete(tasks, task)
+				if len(tasks) == 0 {
+					delete(registry.byProject, task.projectID)
+				}
+			}
+			registry.mu.Unlock()
+			close(task.done)
+		}()
+	})
+}
+
+func (s *server) cancelImportTasks(sourceIDs []int64, projectID int64) bool {
+	registry := s.importTaskRegistry()
+	registry.mu.Lock()
+	seen := make(map[*importTask]struct{})
+	var tasks []*importTask
+	add := func(task *importTask) {
+		if _, ok := seen[task]; ok {
+			return
+		}
+		seen[task] = struct{}{}
+		tasks = append(tasks, task)
+	}
+	for _, sourceID := range sourceIDs {
+		for task := range registry.bySource[sourceID] {
+			add(task)
+		}
+	}
+	if projectID != 0 {
+		for task := range registry.byProject[projectID] {
+			add(task)
+		}
+	}
+	registry.mu.Unlock()
+	for _, task := range tasks {
+		task.cancel()
+		if task.input != nil {
+			task.input.close()
+		}
+		select {
+		case <-task.started:
+		default:
+			s.finishImportTask(task)
+		}
+	}
+	deadline := time.NewTimer(importTaskWaitTimeout)
+	defer deadline.Stop()
+	for _, task := range tasks {
+		select {
+		case <-task.done:
+		case <-deadline.C:
+			log.Printf("cancelImportTasks: timed out source=%d project=%d", task.sourceID, task.projectID)
+			return false
+		}
+	}
+	return true
+}
+
+func (s *server) cancelAllImportTasks() {
+	registry := s.importTaskRegistry()
+	registry.mu.Lock()
+	seen := make(map[*importTask]struct{})
+	var tasks []*importTask
+	for _, sourceTasks := range registry.bySource {
+		for task := range sourceTasks {
+			if _, ok := seen[task]; !ok {
+				seen[task] = struct{}{}
+				tasks = append(tasks, task)
+			}
+		}
+	}
+	registry.mu.Unlock()
+	for _, task := range tasks {
+		task.cancel()
+		if task.input != nil {
+			task.input.close()
+		}
+	}
 }
 
 type importContentHashResult struct {
@@ -188,13 +443,9 @@ func (s *server) contentHash(path string) (string, error) {
 	return s.contentHashContext(context.Background(), path)
 }
 
-func (s *server) contentHashFile(file *os.File) (string, error) {
-	return s.contentHashFileContext(context.Background(), file)
-}
-
 func (s *server) contentHashFileContext(ctx context.Context, file *os.File) (string, error) {
 	if s.d.ContentHashFileFn != nil {
-		return s.d.ContentHashFileFn(file)
+		return s.d.ContentHashFileFn(ctx, file)
 	}
 	return media.ContentHashFileContext(ctx, file)
 }
@@ -250,7 +501,19 @@ func newServerWithRoutes(d Deps) (*server, http.Handler) {
 	if len(d.CORSAllowedOrigins) > 0 {
 		wsOriginPatterns = d.CORSAllowedOrigins
 	}
-	s := &server{d: d, exports: map[int64]*expState{}, cookieSameSite: d.CookieSameSite, wsOriginPatterns: wsOriginPatterns, loginFails: make(map[string]*loginFailInfo), exportCancelChs: map[int64]chan struct{}{}, exportCmds: map[int64]*exec.Cmd{}}
+	s := &server{
+		d:                d,
+		exports:          map[int64]*expState{},
+		cookieSameSite:   d.CookieSameSite,
+		wsOriginPatterns: wsOriginPatterns,
+		loginFails:       make(map[string]*loginFailInfo),
+		exportCancelChs:  map[int64]chan struct{}{},
+		exportCmds:       map[int64]*exec.Cmd{},
+		importTasks: &importTaskRegistry{
+			bySource:  make(map[int64]map[*importTask]struct{}),
+			byProject: make(map[int64]map[*importTask]struct{}),
+		},
+	}
 	s.shutdownCtx, s.shutdownCancel = context.WithCancel(context.Background())
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
@@ -590,7 +853,7 @@ func (s *server) CleanupExpiredAISessions() {
 
 // scheduleImport 调度素材导入：优先入队；队列满/已关闭/无 Jobs 时降级为受控 goroutine。
 // 所有路径均计入 importWG，优雅关闭时 WaitImports 等待完成后再关库 (v5.1 P1-JOB-1)。
-func (s *server) scheduleImport(srcID int64, run func()) {
+func (s *server) scheduleImport(srcID int64, run func()) error {
 	// Add 必须在 go/入队之前，避免 WaitImports 与启动之间的竞态
 	s.importWG.Add(1)
 	wrapped := func() {
@@ -598,16 +861,74 @@ func (s *server) scheduleImport(srcID int64, run func()) {
 		run()
 	}
 	if s.d.ScheduleImportFn != nil {
-		s.d.ScheduleImportFn(srcID, wrapped)
-		return
+		if err := s.d.ScheduleImportFn(srcID, wrapped); err != nil {
+			s.importWG.Done()
+			return err
+		}
+		return nil
 	}
 	if s.d.Jobs != nil {
 		if s.d.Jobs.TrySubmit(jobs.Job{ID: srcID, Kind: "import"}, wrapped) {
-			return
+			return nil
 		}
 		log.Printf("scheduleImport: job queue full or closed, fallback goroutine src=%d", srcID)
 	}
 	go wrapped()
+	return nil
+}
+
+// scheduleImportTask 创建并登记一个带 Source/Project/代次的导入任务。
+// 任务登记先于调度，确保删除入口不会漏掉已经进入队列但尚未开始运行的任务。
+func (s *server) scheduleImportTask(srcID, projectID, generation int64, input *importInput, run func(*importTask)) error {
+	return s.scheduleImportTaskWithCleanup(srcID, projectID, generation, input, nil, nil, run)
+}
+
+func (s *server) scheduleImportTaskWithCleanup(srcID, projectID, generation int64, input *importInput, cleanup func(), artifactPaths []string, run func(*importTask)) error {
+	task := s.newImportTask(srcID, projectID, generation, input)
+	task.setInputCleanup(cleanup)
+	task.registerArtifactPaths(artifactPaths...)
+	if input != nil {
+		task.hashDone = s.startImportContentHashContext(task.ctx, input)
+	}
+	if err := s.scheduleImport(srcID, func() {
+		task.startOnce.Do(func() { close(task.started) })
+		defer func() {
+			s.finishImportTask(task)
+			<-task.done
+		}()
+		if task.ctx.Err() != nil {
+			return
+		}
+		run(task)
+	}); err != nil {
+		s.cleanupImportTaskArtifacts(task)
+		s.finishImportTask(task)
+		<-task.done
+		return err
+	}
+	return nil
+}
+
+func (s *server) scheduleSourceImport(src *store.Source, input *importInput, run func(*importTask)) error {
+	return s.scheduleSourceImportWithCleanup(src, input, nil, run)
+}
+
+func (s *server) scheduleSourceImportWithCleanup(src *store.Source, input *importInput, cleanup func(), run func(*importTask)) error {
+	if src == nil {
+		if cleanup != nil {
+			cleanup()
+		}
+		return errors.New("source unavailable")
+	}
+	generation, err := s.d.Store.GetSourceImportGeneration(src.ID)
+	if err != nil {
+		if cleanup != nil {
+			cleanup()
+		}
+		return fmt.Errorf("read source import generation: %w", err)
+	}
+	return s.scheduleImportTaskWithCleanup(src.ID, src.ProjectID, generation, input, cleanup,
+		[]string{src.ProxyPath, src.Proxy480, src.StripDir, src.WaveformPath}, run)
 }
 
 // WaitImports 等待所有在途导入（含队列满 fallback）完成，须在 Store.Close 之前调用。
@@ -674,6 +995,7 @@ func (s *server) BeginShutdown() {
 	if s.shutdownCancel != nil {
 		s.shutdownCancel()
 	}
+	s.cancelAllImportTasks()
 }
 
 // jobContext 返回受优雅关闭取消的超时 context；测试构造的空 server 回退 Background。
@@ -771,17 +1093,27 @@ func (s *server) deleteProjectHandler(c *gin.Context) {
 		c.JSON(404, gin.H{"error": "project not found"})
 		return
 	}
-	// 删除项目前先缓存 sources/exports，删库后清理磁盘文件（切片 88b）
-	// P1-3 v3.7: ListSources/ListExports 出错记录日志（cleanup 是 best-effort，不阻塞项目删除）
-	srcs, err := s.d.Store.ListSources(pid)
-	if err != nil {
-		log.Printf("deleteProject %d: list sources for cleanup failed: %v", pid, err)
+	s.importLifecycleMu.Lock()
+	defer s.importLifecycleMu.Unlock()
+	// 锁内重新确认项目仍存在，避免两个并发删除请求都在锁外通过鉴权后返回成功。
+	if _, err := s.d.Store.GetProject(pid); err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	if !s.cancelImportTasks(nil, pid) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "project import is still running"})
+		return
 	}
 	exports, ferr := s.d.Store.ListExports(pid)
 	if ferr != nil {
 		log.Printf("deleteProject %d: list exports for cleanup failed: %v", pid, ferr)
 	}
-	if err := s.d.Store.DeleteProject(pid); err != nil {
+	batch, err := s.d.Store.DeleteProjectWithCleanup(pid)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+			return
+		}
 		if errors.Is(err, store.ErrProjectSourceReferencedExternally) {
 			c.JSON(http.StatusConflict, gin.H{"error": "project sources are referenced by another project"})
 			return
@@ -791,15 +1123,25 @@ func (s *server) deleteProjectHandler(c *gin.Context) {
 	}
 	// 失效模式缓存：项目已删，patternCache 残留会指向不存在的 projectID (低危 N6)。
 	ai.InvalidatePatternCache(pid)
-	for _, src := range srcs {
-		os.RemoveAll(filepath.Join(s.d.DataDir, "frames", strconv.FormatInt(src.ID, 10)))
-		// v5.12.2 P1 修复：传入 ExternalStorageDirs 支持 cleanupSourceFiles 清理已转移文件
-		cleanupSourceFiles(s.d.Store, &src, s.d.DataDir, s.d.ExternalStorageDirs)
+	cleanupPending := false
+	cleanupProtected := false
+	if batch != nil {
+		for _, manifest := range batch.Manifests {
+			// frames 不属于 Source 五路径字段，但仍是该 Source 的服务端缓存；
+			// 它在 Store.mu 释放后清理，不进入共享路径 lease。
+			if err := os.RemoveAll(filepath.Join(s.d.DataDir, "frames", strconv.FormatInt(manifest.SourceID, 10))); err != nil {
+				log.Printf("deleteProject %d: remove frames for source %d failed: %v", pid, manifest.SourceID, err)
+			}
+			result := executeSourceCleanupManifest(s.d.Store, manifest, s.d.DataDir, s.d.ExternalStorageDirs, batch.Lease)
+			cleanupPending = cleanupPending || result.Pending
+			cleanupProtected = cleanupProtected || result.Protected
+		}
+		batch.Release()
 	}
 	for _, e := range exports {
 		s.removeExportFile(e.File)
 	}
-	c.JSON(200, gin.H{"ok": true})
+	c.JSON(200, gin.H{"ok": true, "cleanup_status": sourceCleanupStatus(cleanupPending, cleanupProtected), "cleanup_pending": cleanupPending, "cleanup_protected": cleanupProtected})
 }
 
 func (s *server) renameExportHandler(c *gin.Context) {
@@ -919,15 +1261,25 @@ func (s *server) importSource(c *gin.Context) {
 		if ferr != nil {
 			log.Printf("importSource: dedup check failed for %s: %v", body.Path, ferr)
 		} else if existing != nil && existing.Status == "ready" {
+			s.importLifecycleMu.Lock()
 			src, createErr := s.d.Store.CreateSourceWithQuickHash(pid, body.Path, hash)
 			if createErr != nil {
+				s.importLifecycleMu.Unlock()
 				input.close()
 				c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", createErr)})
 				return
 			}
 			// QuickHash 只定位候选；内容相同的临时 source 仍在后台 staging 后删除。
-			s.startImportContentHash(input)
-			s.scheduleImport(src.ID, func() { s.processQuickHashCandidate(src, existing, input, pid) })
+			scheduleErr := s.scheduleSourceImport(src, input, func(task *importTask) {
+				s.processQuickHashCandidateTask(task, src, existing, input, pid)
+			})
+			s.importLifecycleMu.Unlock()
+			if scheduleErr != nil {
+				input.close()
+				_ = s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
+				c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", scheduleErr)})
+				return
+			}
 			c.JSON(http.StatusAccepted, src)
 			return
 		}
@@ -935,14 +1287,24 @@ func (s *server) importSource(c *gin.Context) {
 	// 请求阶段已打开并固定输入文件句柄；完整 hash 在后台作为内容基线，
 	// 完整 staging 复制延后到后台。
 	// 后台 staging 再次校验基线，避免同 inode 原地改写且恢复 mtime 时放行变更内容。
+	s.importLifecycleMu.Lock()
 	src, err := s.d.Store.CreateSourceWithQuickHash(pid, body.Path, hash)
 	if err != nil {
+		s.importLifecycleMu.Unlock()
 		input.close()
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
-	s.startImportContentHash(input)
-	s.scheduleImport(src.ID, func() { s.processQueuedImportFromHandle(src, input, pid) })
+	scheduleErr := s.scheduleSourceImport(src, input, func(task *importTask) {
+		s.processQueuedImportFromHandleTask(task, src, input, pid)
+	})
+	s.importLifecycleMu.Unlock()
+	if scheduleErr != nil {
+		input.close()
+		_ = s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", scheduleErr)})
+		return
+	}
 	c.JSON(http.StatusAccepted, src)
 }
 
@@ -1021,6 +1383,8 @@ func (s *server) importBatchHandler(c *gin.Context) {
 	// 先完成整批 source/result 绑定，再启动后台任务；否则候选快速完成并删除临时 source
 	// 时，后续重复路径可能复用已删除的 source ID。
 	var batchJobs []func()
+	s.importLifecycleMu.Lock()
+	defer s.importLifecycleMu.Unlock()
 	defer func() {
 		for _, start := range batchJobs {
 			start()
@@ -1064,10 +1428,12 @@ func (s *server) importBatchHandler(c *gin.Context) {
 				}
 				scheduledSource, scheduledCandidate, scheduledInput := queuedSource, candidate, queuedInput
 				batchJobs = append(batchJobs, func() {
-					s.startImportContentHash(scheduledInput)
-					s.scheduleImport(scheduledSource.ID, func() {
-						s.processQuickHashCandidate(scheduledSource, scheduledCandidate, scheduledInput, pid)
-					})
+					if err := s.scheduleSourceImport(scheduledSource, scheduledInput, func(task *importTask) {
+						s.processQuickHashCandidateTask(task, scheduledSource, scheduledCandidate, scheduledInput, pid)
+					}); err != nil {
+						log.Printf("importBatch: schedule source %d failed: %v", scheduledSource.ID, err)
+						_ = s.d.Store.UpdateSourceProxy(scheduledSource.ID, "", 0, "failed")
+					}
 				})
 				results = append(results, map[string]any{"id": src.ID, "path": p, "status": "importing"})
 				continue
@@ -1088,10 +1454,12 @@ func (s *server) importBatchHandler(c *gin.Context) {
 		}
 		scheduledSource, scheduledInput := queuedSource, queuedInput
 		batchJobs = append(batchJobs, func() {
-			s.startImportContentHash(scheduledInput)
-			s.scheduleImport(scheduledSource.ID, func() {
-				s.processQueuedImportFromHandle(scheduledSource, scheduledInput, pid)
-			})
+			if err := s.scheduleSourceImport(scheduledSource, scheduledInput, func(task *importTask) {
+				s.processQueuedImportFromHandleTask(task, scheduledSource, scheduledInput, pid)
+			}); err != nil {
+				log.Printf("importBatch: schedule source %d failed: %v", scheduledSource.ID, err)
+				_ = s.d.Store.UpdateSourceProxy(scheduledSource.ID, "", 0, "failed")
+			}
 		})
 		results = append(results, map[string]any{"id": src.ID, "path": p, "status": "importing"})
 	}
@@ -1110,14 +1478,30 @@ type importInput struct {
 	contentHashReady    chan importContentHashResult
 	contentHashDone     bool
 	contentHashErr      error
+	contentHashFinished chan struct{}
+	fileMu              sync.Mutex
+}
+
+func (in *importInput) openedFile() *os.File {
+	if in == nil {
+		return nil
+	}
+	in.fileMu.Lock()
+	defer in.fileMu.Unlock()
+	return in.file
 }
 
 func (in *importInput) close() {
-	if in == nil || in.file == nil {
+	if in == nil {
 		return
 	}
-	_ = in.file.Close()
+	in.fileMu.Lock()
+	file := in.file
 	in.file = nil
+	in.fileMu.Unlock()
+	if file != nil {
+		_ = file.Close()
+	}
 }
 
 // openImportInput 在 HTTP 202 前打开并固定输入文件句柄；完整副本复制延后到后台任务。
@@ -1201,23 +1585,19 @@ func validateImportInputState(input *importInput, srcFile *os.File) error {
 	return nil
 }
 
-// computeImportContentHash 在受控句柄上计算请求基线 hash。普通导入复用已打开句柄，
+// computeImportContentHashContext 在受控句柄上计算请求基线 hash。普通导入复用已打开句柄，
 // 批量导入若已释放句柄则重新打开同一路径并重新校验身份；两种路径都不会把原始路径
 // 直接交给后续媒体处理。hash 前后都做状态检查，避免读期间的替换/截断被误接收。
-func (s *server) computeImportContentHash(input *importInput) (string, error) {
+func (s *server) computeImportContentHashContext(hashCtx context.Context, input *importInput) (string, error) {
 	if input == nil {
 		return "", errors.New("import input unavailable")
-	}
-	hashCtx := context.Background()
-	if s.shutdownCtx != nil {
-		hashCtx = s.shutdownCtx
 	}
 	release, err := s.acquireImportContentHashSlot(hashCtx)
 	if err != nil {
 		return "", err
 	}
 	defer release()
-	srcFile := input.file
+	srcFile := input.openedFile()
 	closeFile := false
 	if srcFile == nil {
 		var openErr error
@@ -1237,6 +1617,9 @@ func (s *server) computeImportContentHash(input *importInput) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("content hash: %w", err)
 	}
+	if err := hashCtx.Err(); err != nil {
+		return "", err
+	}
 	if hash == "" {
 		return "", errors.New("empty content hash")
 	}
@@ -1252,14 +1635,36 @@ func (s *server) computeImportContentHash(input *importInput) (string, error) {
 // startImportContentHash 启动一次异步请求基线 hash。它在 HTTP 202 前只创建 goroutine，
 // 不等待完整文件读取；worker 通过 awaitImportContentHash 取得结果后再进入 staging。
 func (s *server) startImportContentHash(input *importInput) {
+	hashCtx := context.Background()
+	if s.shutdownCtx != nil {
+		hashCtx = s.shutdownCtx
+	}
+	s.startImportContentHashContext(hashCtx, input)
+}
+
+func (s *server) startImportContentHashContext(hashCtx context.Context, input *importInput) <-chan struct{} {
 	if input == nil {
-		return
+		done := make(chan struct{})
+		close(done)
+		return done
+	}
+	if hashCtx == nil {
+		hashCtx = context.Background()
 	}
 	input.contentHashMu.Lock()
 	if input.expectedContentHash != "" || input.contentHashDone {
+		done := input.contentHashFinished
 		input.contentHashMu.Unlock()
-		return
+		if done == nil {
+			done = make(chan struct{})
+			close(done)
+		}
+		return done
 	}
+	if input.contentHashFinished == nil {
+		input.contentHashFinished = make(chan struct{})
+	}
+	done := input.contentHashFinished
 	input.contentHashMu.Unlock()
 	input.contentHashOnce.Do(func() {
 		ready := make(chan importContentHashResult, 1)
@@ -1269,7 +1674,8 @@ func (s *server) startImportContentHash(input *importInput) {
 		s.importWG.Add(1)
 		go func() {
 			defer s.importWG.Done()
-			hash, err := s.computeImportContentHash(input)
+			defer close(done)
+			hash, err := s.computeImportContentHashContext(hashCtx, input)
 			input.contentHashMu.Lock()
 			input.contentHashDone = true
 			input.contentHashErr = err
@@ -1280,13 +1686,25 @@ func (s *server) startImportContentHash(input *importInput) {
 			ready <- importContentHashResult{hash: hash, err: err}
 		}()
 	})
+	return done
 }
 
 // awaitImportContentHash 等待异步基线 hash。兼容旧的直接 worker 调用：如果调用方
 // 没有预先启动 future，则在这里启动一次，而不是回退到请求线程同步读取。
 func (s *server) awaitImportContentHash(input *importInput) error {
+	waitCtx := context.Background()
+	if s.shutdownCtx != nil {
+		waitCtx = s.shutdownCtx
+	}
+	return s.awaitImportContentHashContext(waitCtx, input)
+}
+
+func (s *server) awaitImportContentHashContext(waitCtx context.Context, input *importInput) error {
 	if input == nil {
 		return errors.New("import input unavailable")
+	}
+	if waitCtx == nil {
+		waitCtx = context.Background()
 	}
 	input.contentHashMu.Lock()
 	if input.expectedContentHash != "" || input.contentHashDone {
@@ -1297,7 +1715,7 @@ func (s *server) awaitImportContentHash(input *importInput) error {
 	ready := input.contentHashReady
 	input.contentHashMu.Unlock()
 	if ready == nil {
-		s.startImportContentHash(input)
+		s.startImportContentHashContext(waitCtx, input)
 		input.contentHashMu.Lock()
 		ready = input.contentHashReady
 		input.contentHashMu.Unlock()
@@ -1305,48 +1723,296 @@ func (s *server) awaitImportContentHash(input *importInput) error {
 	if ready == nil {
 		return errors.New("content hash future unavailable")
 	}
-	<-ready
+	select {
+	case <-ready:
+	case <-waitCtx.Done():
+		input.close()
+		return waitCtx.Err()
+	}
 	input.contentHashMu.Lock()
 	err := input.contentHashErr
 	input.contentHashMu.Unlock()
+	if err == nil {
+		err = waitCtx.Err()
+	}
 	return err
 }
 
-// processQueuedImportFromHandle 等待请求阶段启动的异步完整 hash，再建立 staging。
-func (s *server) processQueuedImportFromHandle(src *store.Source, input *importInput, pid int64) {
-	if err := s.awaitImportContentHash(input); err != nil {
-		input.close()
-		log.Printf("processQueuedImport: content hash failed src=%d stage=content_hash: %v", src.ID, err)
-		s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
-		s.pubProgress(pid, src.ID, "import", "failed")
+func (s *server) importTaskCurrent(task *importTask) bool {
+	if task == nil {
+		return true
+	}
+	if err := task.ctx.Err(); err != nil {
+		return false
+	}
+	current, err := s.d.Store.IsSourceImportCurrent(task.sourceID, task.projectID, task.generation)
+	return err == nil && current
+}
+
+func (s *server) publishImportProgress(task *importTask, pid, sid int64, phase, status string) bool {
+	if !s.importTaskCurrent(task) {
+		return false
+	}
+	s.pubProgress(pid, sid, phase, status)
+	return true
+}
+
+func (s *server) importTaskSource(src *store.Source, task *importTask) *store.Source {
+	if src == nil || task == nil {
+		return src
+	}
+	copy := *src
+	if copy.ProxyPath == "" && copy.Proxy480 == "" && copy.StripDir == "" && copy.WaveformPath == "" {
+		copy.ProxyPath = filepath.Join(task.artifactRoot, "proxy.mp4")
+		copy.Proxy480 = filepath.Join(task.artifactRoot, "proxy480.mp4")
+		copy.StripDir = filepath.Join(task.artifactRoot, "strip")
+		copy.WaveformPath = filepath.Join(task.artifactRoot, "waveform.json")
+	}
+	task.registerArtifactPaths(copy.ProxyPath, copy.Proxy480, copy.StripDir, copy.WaveformPath)
+	return &copy
+}
+
+func (s *server) importTaskFinalArtifactPath(task *importTask, category string) string {
+	// artifactRoot 使用纳秒时间戳和进程内序号组成跨重启仍唯一的任务标识，
+	// 避免仅依赖 taskID 导致服务重启后覆盖旧的共享产物。
+	base := fmt.Sprintf("%d-import-%s", task.sourceID, filepath.Base(task.artifactRoot))
+	switch category {
+	case "proxy":
+		return filepath.Join(s.d.DataDir, "proxy", base+".mp4")
+	case "proxy480":
+		return filepath.Join(s.d.DataDir, "proxy", base+"_480.mp4")
+	case "strip":
+		return filepath.Join(s.d.DataDir, "strip", base)
+	case "waveform":
+		return filepath.Join(s.d.DataDir, "waveform", base+".json")
+	default:
+		return ""
+	}
+}
+
+func (s *server) publishImportTaskArtifacts(task *importTask, m store.SourceMeta) (store.SourceMeta, error) {
+	if task == nil {
+		return m, nil
+	}
+	move := func(path *string, category string, required bool) error {
+		if *path == "" {
+			return nil
+		}
+		if !task.artifactPathOwned(*path) || !s.pathInDataDir(*path) {
+			return fmt.Errorf("task artifact is not owned by data directory: %s", filepath.Base(*path))
+		}
+		if _, err := os.Stat(*path); err != nil {
+			if os.IsNotExist(err) && !required {
+				*path = ""
+				return nil
+			}
+			return fmt.Errorf("stat task artifact %s: %w", filepath.Base(*path), err)
+		}
+		destination := s.importTaskFinalArtifactPath(task, category)
+		if destination == "" || !s.pathInDataDir(destination) {
+			return errors.New("task artifact destination is outside data directory")
+		}
+		if _, err := os.Lstat(destination); err == nil {
+			return fmt.Errorf("task artifact destination already exists: %s", filepath.Base(destination))
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("stat task artifact destination %s: %w", filepath.Base(destination), err)
+		}
+		if err := ensureDir(filepath.Dir(destination)); err != nil {
+			return fmt.Errorf("create task artifact destination: %w", err)
+		}
+		if *path != destination {
+			if err := os.Rename(*path, destination); err != nil {
+				return fmt.Errorf("publish task artifact %s: %w", filepath.Base(*path), err)
+			}
+		}
+		task.registerArtifactPaths(destination)
+		*path = destination
+		return nil
+	}
+	if err := move(&m.Proxy720, "proxy", true); err != nil {
+		return m, err
+	}
+	if err := move(&m.Proxy480, "proxy480", false); err != nil {
+		return m, err
+	}
+	if err := move(&m.StripDir, "strip", false); err != nil {
+		return m, err
+	}
+	if err := move(&m.WaveformPath, "waveform", false); err != nil {
+		return m, err
+	}
+	return m, nil
+}
+
+func (s *server) cleanupImportTaskArtifacts(task *importTask) {
+	if task == nil {
 		return
 	}
-	inputPath, inputHash, contentHash, cleanup, err := s.snapshotImportInputFromHandle(input)
+	task.artifactCleanupOnce.Do(func() {
+		if s.d.DataDir == "" {
+			return
+		}
+		dataAbs, err := filepath.Abs(s.d.DataDir)
+		if err != nil {
+			return
+		}
+		task.artifactMu.Lock()
+		paths := append([]string{}, task.artifactPaths...)
+		task.artifactMu.Unlock()
+		paths = append(paths, task.artifactRoot)
+		for _, path := range paths {
+			rootAbs, absErr := filepath.Abs(path)
+			if absErr != nil {
+				continue
+			}
+			rel, relErr := filepath.Rel(dataAbs, rootAbs)
+			if relErr != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				log.Printf("cleanupImportTaskArtifacts: reject path=%s", rootAbs)
+				continue
+			}
+			if removeErr := removeStagingDirWithProcessLock(s.d.DataDir, "import-task", rootAbs); removeErr != nil {
+				log.Printf("cleanupImportTaskArtifacts: path=%s err=%v", rootAbs, removeErr)
+			}
+		}
+	})
+}
+
+func (s *server) markImportFailed(task *importTask, src *store.Source, pid int64, phase, status string, guard *importCommitGuard) bool {
+	if !s.importTaskCurrent(task) {
+		return false
+	}
+	updated := false
+	var err error
+	if task == nil {
+		if guard == nil {
+			err = s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
+			updated = err == nil
+		} else {
+			updated, err = s.d.Store.UpdateSourceProxyIfCurrent(src.ID, guard.expectedPath, guard.expectedContentHash, "", 0, "failed")
+		}
+	} else if guard == nil {
+		updated, err = s.d.Store.UpdateSourceProxyIfGeneration(src.ID, task.projectID, task.generation, "", 0, "failed")
+	} else {
+		updated, err = s.d.Store.UpdateSourceProxyIfGenerationAndCurrent(src.ID, task.projectID, task.generation, guard.expectedPath, guard.expectedContentHash, "", 0, "failed")
+	}
+	if err != nil {
+		log.Printf("processImport: mark failed failed src=%d stage=%s: %v", src.ID, phase, err)
+		return false
+	}
+	if updated {
+		s.publishImportProgress(task, pid, src.ID, phase, status)
+	}
+	return updated
+}
+
+// commitImportMeta 将任务取消与最终元数据 CAS 放入同一临界区，避免取消发生在
+// ctx 检查和 SQL 更新之间时仍提交 ready。谁先取得临界区，谁就是该任务的最终状态线性化点。
+func (s *server) commitImportMeta(ctx context.Context, task *importTask, src *store.Source, m store.SourceMeta, pid int64, guard *importCommitGuard) bool {
+	commit := func() bool {
+		if guard != nil {
+			var updated bool
+			var err error
+			if task == nil {
+				updated, err = s.d.Store.UpdateSourceMetaIfCurrent(src.ID, guard.expectedPath, guard.expectedContentHash, m)
+			} else {
+				updated, err = s.d.Store.UpdateSourceMetaIfGenerationAndCurrent(src.ID, task.projectID, task.generation, guard.expectedPath, guard.expectedContentHash, m)
+			}
+			if err != nil {
+				log.Printf("processImport: conditional UpdateSourceMeta failed src=%d: %v", src.ID, err)
+				s.markImportFailed(task, src, pid, "complete", "failed", guard)
+				return false
+			}
+			if !updated {
+				s.removeUnreferencedRelinkArtifacts([]string{m.Proxy720, m.Proxy480, m.StripDir, m.WaveformPath})
+				log.Printf("processImport: stale relink result discarded src=%d", src.ID)
+				return false
+			}
+			return true
+		}
+
+		var updated bool
+		var err error
+		if task == nil {
+			err = s.d.Store.UpdateSourceMeta(src.ID, m)
+			updated = err == nil
+		} else {
+			updated, err = s.d.Store.UpdateSourceMetaIfGeneration(src.ID, task.projectID, task.generation, m)
+		}
+		if err != nil || !updated {
+			if err != nil {
+				log.Printf("processImport: UpdateSourceMeta failed src=%d: %v", src.ID, err)
+			}
+			s.markImportFailed(task, src, pid, "complete", "failed", nil)
+			return false
+		}
+		return true
+	}
+
+	if task == nil {
+		return commit()
+	}
+	task.stateMu.Lock()
+	defer task.stateMu.Unlock()
+	if task.cancelRequested || (ctx != nil && ctx.Err() != nil) {
+		return false
+	}
+	return commit()
+}
+
+func (s *server) processQueuedImportFromHandleTask(task *importTask, src *store.Source, input *importInput, pid int64) {
+	s.processQueuedImportFromHandleContext(task.ctx, task, src, input, pid)
+}
+
+func (s *server) processQueuedImportFromHandleContext(ctx context.Context, task *importTask, src *store.Source, input *importInput, pid int64) {
+	committed := false
+	defer func() {
+		if task != nil && !committed {
+			s.cleanupImportTaskArtifacts(task)
+		}
+	}()
+	if err := s.awaitImportContentHashContext(ctx, input); err != nil {
+		input.close()
+		log.Printf("processQueuedImport: content hash failed src=%d stage=content_hash: %v", src.ID, err)
+		s.markImportFailed(task, src, pid, "import", "failed", nil)
+		s.cleanupImportTaskArtifacts(task)
+		return
+	}
+	inputPath, inputHash, contentHash, cleanup, err := s.snapshotImportInputFromHandleContext(ctx, input)
 	if err != nil {
 		log.Printf("processQueuedImport: prepare input failed src=%d stage=prepare_input", src.ID)
-		s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
-		s.pubProgress(pid, src.ID, "import", "failed")
+		s.markImportFailed(task, src, pid, "import", "failed", nil)
+		s.cleanupImportTaskArtifacts(task)
 		return
 	}
 	defer cleanup()
-	s.processImportWithContentHash(src, inputPath, inputHash, contentHash, pid)
+	committed = s.processImportWithContentHashContext(ctx, task, s.importTaskSource(src, task), inputPath, inputHash, contentHash, pid, nil)
 }
 
-// processQuickHashCandidate 在后台完成候选源的完整 hash 校验。
+// processQuickHashCandidateContext 在后台完成候选源的完整 hash 校验。
 // 内容相同则删除本次请求创建的 pending source；碰撞或旧记录无 ContentHash 则继续正常导入。
-func (s *server) processQuickHashCandidate(src, candidate *store.Source, input *importInput, pid int64) {
-	if err := s.awaitImportContentHash(input); err != nil {
+func (s *server) processQuickHashCandidateTask(task *importTask, src, candidate *store.Source, input *importInput, pid int64) {
+	s.processQuickHashCandidateContext(task.ctx, task, src, candidate, input, pid)
+}
+
+func (s *server) processQuickHashCandidateContext(ctx context.Context, task *importTask, src, candidate *store.Source, input *importInput, pid int64) {
+	committed := false
+	defer func() {
+		if task != nil && !committed {
+			s.cleanupImportTaskArtifacts(task)
+		}
+	}()
+	if err := s.awaitImportContentHashContext(ctx, input); err != nil {
 		input.close()
 		log.Printf("processQuickHashCandidate: content hash failed src=%d stage=content_hash: %v", src.ID, err)
-		_ = s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
-		s.pubProgress(pid, src.ID, "import", "failed")
+		s.markImportFailed(task, src, pid, "import", "failed", nil)
+		s.cleanupImportTaskArtifacts(task)
 		return
 	}
-	inputPath, inputHash, contentHash, cleanup, err := s.snapshotImportInputFromHandle(input)
+	inputPath, inputHash, contentHash, cleanup, err := s.snapshotImportInputFromHandleContext(ctx, input)
 	if err != nil {
 		log.Printf("processQuickHashCandidate: prepare input failed src=%d stage=prepare_input", src.ID)
-		_ = s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
-		s.pubProgress(pid, src.ID, "import", "failed")
+		s.markImportFailed(task, src, pid, "import", "failed", nil)
+		s.cleanupImportTaskArtifacts(task)
 		return
 	}
 	defer cleanup()
@@ -1357,13 +2023,13 @@ func (s *server) processQuickHashCandidate(src, candidate *store.Source, input *
 			if deleteErr != nil {
 				log.Printf("processQuickHashCandidate: duplicate delete failed src=%d: %v", src.ID, deleteErr)
 			} else if deleted {
-				s.pubProgress(pid, src.ID, "import", "exists")
+				s.publishImportProgress(task, pid, src.ID, "import", "exists")
 				return
 			}
 		}
 		log.Printf("processQuickHashCandidate: duplicate source %d retained after delete guard", src.ID)
 	}
-	s.processImportWithContentHash(src, inputPath, inputHash, contentHash, pid)
+	committed = s.processImportWithContentHashContext(ctx, task, s.importTaskSource(src, task), inputPath, inputHash, contentHash, pid, nil)
 }
 
 // prepareImportInput 将源文件复制到受控 staging，并校验完整内容 hash。
@@ -1389,7 +2055,11 @@ func (s *server) snapshotImportInputWithContentHash(path string) (inputPath, inp
 	if err != nil {
 		return "", "", "", func() {}, err
 	}
-	return s.snapshotImportInputFromHandle(input)
+	snapshotCtx := context.Background()
+	if s.shutdownCtx != nil {
+		snapshotCtx = s.shutdownCtx
+	}
+	return s.snapshotImportInputFromHandleContext(snapshotCtx, input)
 }
 
 // copyReaderWithContext 在读取已阻塞时仍能响应关停/取消：读取放到单独 goroutine，
@@ -1504,11 +2174,19 @@ func copyImportSnapshotWithContext(ctx context.Context, dst io.Writer, src io.Re
 }
 
 func (s *server) snapshotImportInputFromHandle(input *importInput) (inputPath, inputHash, contentHash string, cleanup func(), err error) {
+	snapshotCtx := context.Background()
+	if s.shutdownCtx != nil {
+		snapshotCtx = s.shutdownCtx
+	}
+	return s.snapshotImportInputFromHandleContext(snapshotCtx, input)
+}
+
+func (s *server) snapshotImportInputFromHandleContext(snapshotCtx context.Context, input *importInput) (inputPath, inputHash, contentHash string, cleanup func(), err error) {
 	cleanup = func() {}
 	if input == nil || input.resolvedPath == "" {
 		return "", "", "", cleanup, errors.New("import input handle unavailable")
 	}
-	srcFile := input.file
+	srcFile := input.openedFile()
 	if srcFile == nil {
 		// 批量导入在请求返回前释放句柄；后台重新打开并校验原始 FileInfo，
 		// 避免批量请求长期占用最多 100 个 SMB/NAS 文件句柄。
@@ -1526,9 +2204,8 @@ func (s *server) snapshotImportInputFromHandle(input *importInput) (inputPath, i
 	if pathErr != nil || !os.SameFile(srcInfo, pathInfo) || (input.identity != nil && !os.SameFile(input.identity, srcInfo)) || !srcInfo.Mode().IsRegular() || srcInfo.Size() != input.size || !srcInfo.ModTime().Equal(input.modTime) {
 		return "", "", "", cleanup, errors.New("source changed before snapshot")
 	}
-	snapshotCtx := context.Background()
-	if s.shutdownCtx != nil {
-		snapshotCtx = s.shutdownCtx
+	if snapshotCtx == nil {
+		snapshotCtx = context.Background()
 	}
 	releaseLock, lockErr := acquireStagingProcessLock(snapshotCtx, s.d.DataDir)
 	if lockErr != nil {
@@ -1601,7 +2278,7 @@ func (s *server) snapshotImportInputFromHandle(input *importInput) (inputPath, i
 	if input.expectedContentHash == "" {
 		// relink/兼容调用没有请求阶段基线；再从同一受控句柄读取一次源，
 		// 防止源在 snapshot 复制期间被原地改写后仍以混合内容继续处理。
-		stableHash, stableErr := s.contentHashFile(srcFile)
+		stableHash, stableErr := s.contentHashFileContext(snapshotCtx, srcFile)
 		if stableErr != nil || stableHash != contentHash {
 			cleanupNow()
 			return "", "", "", func() {}, errors.New("source changed during snapshot")
@@ -1620,7 +2297,9 @@ func (s *server) processImport(src *store.Source, path, hash string, pid int64) 
 }
 
 func (s *server) processImportWithContentHash(src *store.Source, path, hash, contentHash string, pid int64) {
-	s.processImportWithContentHashGuard(src, path, hash, contentHash, pid, nil)
+	ctx, cancel := s.jobContext(30 * time.Minute)
+	defer cancel()
+	s.processImportWithContentHashContext(ctx, nil, src, path, hash, contentHash, pid, nil)
 }
 
 type importCommitGuard struct {
@@ -1631,21 +2310,31 @@ type importCommitGuard struct {
 // processImportWithContentHashGuard 为重链后台任务提供 source 路径/hash CAS 提交边界。
 // 普通导入传 nil，保持原有更新语义；重链任务在新请求覆盖 source 后不会再写回旧元数据。
 func (s *server) processImportWithContentHashGuard(src *store.Source, path, hash, contentHash string, pid int64, guard *importCommitGuard) {
+	ctx, cancel := s.jobContext(30 * time.Minute)
+	defer cancel()
+	s.processImportWithContentHashContext(ctx, nil, src, path, hash, contentHash, pid, guard)
+}
+
+func (s *server) processImportWithContentHashTask(task *importTask, src *store.Source, path, hash, contentHash string, pid int64, guard *importCommitGuard) bool {
+	return s.processImportWithContentHashContext(task.ctx, task, s.importTaskSource(src, task), path, hash, contentHash, pid, guard)
+}
+
+func (s *server) processImportWithContentHashContext(ctx context.Context, task *importTask, src *store.Source, path, hash, contentHash string, pid int64, guard *importCommitGuard) (committed bool) {
 	markFailed := func(phase, status string) {
-		updated := false
-		if guard == nil {
-			updated = s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed") == nil
-		} else {
-			var err error
-			updated, err = s.d.Store.UpdateSourceProxyIfCurrent(src.ID, guard.expectedPath, guard.expectedContentHash, "", 0, "failed")
-			if err != nil {
-				log.Printf("processImport: mark failed failed src=%d stage=%s: %v", src.ID, phase, err)
-			}
-		}
-		if updated {
-			s.pubProgress(pid, src.ID, phase, status)
-		}
+		s.markImportFailed(task, src, pid, phase, status, guard)
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if task != nil {
+		s.importArtifactMu.Lock()
+		defer s.importArtifactMu.Unlock()
+	}
+	defer func() {
+		if task != nil && !committed {
+			s.cleanupImportTaskArtifacts(task)
+		}
+	}()
 	// 异步 goroutine panic 保护 (P2-2)：processImport 内部已有错误处理，
 	// 但外部命令/驱动调用存在理论 panic 风险，缺 recover 会拖垮整个 HTTP 服务进程。
 	// panic 时标记 source 为 failed 并广播进度，避免前端永久 loading。
@@ -1655,9 +2344,6 @@ func (s *server) processImportWithContentHashGuard(src *store.Source, path, hash
 			markFailed("import", "failed")
 		}
 	}()
-	ctx, cancel := s.jobContext(30 * time.Minute)
-	defer cancel()
-
 	// 1. probe (v2.6 P2-1: 使用 ProbeFn 注入模式，与 export handler line 880 一致，便于测试 mock)
 	probeFn := s.d.ProbeFn
 	if probeFn == nil {
@@ -1668,11 +2354,16 @@ func (s *server) processImportWithContentHashGuard(src *store.Source, path, hash
 		markFailed("probe", "failed")
 		return
 	}
+	if err := ctx.Err(); err != nil {
+		return false
+	}
 	if !media.Supported(meta.Codec) {
 		markFailed("codec", "unsupported: "+meta.Codec)
 		return
 	}
-	s.pubProgress(pid, src.ID, "probe", "done")
+	if !s.publishImportProgress(task, pid, src.ID, "probe", "done") {
+		return false
+	}
 
 	// 2. generate 720p proxy + strips simultaneously
 	// 重链跨项目浅拷贝时，src 可能带有本次重链预先分配的版本化路径；普通导入仍使用稳定的 source ID 路径。
@@ -1695,7 +2386,9 @@ func (s *server) processImportWithContentHashGuard(src *store.Source, path, hash
 		markFailed("proxy720", "failed")
 		return
 	}
-	s.pubProgress(pid, src.ID, "proxy720", "done")
+	if !s.publishImportProgress(task, pid, src.ID, "proxy720", "done") {
+		return false
+	}
 
 	// 3. generate 480p proxy (for weak network)
 	proxy480 := src.Proxy480
@@ -1706,7 +2399,10 @@ func (s *server) processImportWithContentHashGuard(src *store.Source, path, hash
 		// 480p optional, don't fail
 		log.Printf("480p proxy failed for source %d: %v", src.ID, err)
 	} else {
-		s.pubProgress(pid, src.ID, "proxy480", "done")
+		s.publishImportProgress(task, pid, src.ID, "proxy480", "done")
+	}
+	if err := ctx.Err(); err != nil {
+		return false
 	}
 	// store proxy480 path
 	proxy480Path := proxy480
@@ -1727,7 +2423,10 @@ func (s *server) processImportWithContentHashGuard(src *store.Source, path, hash
 	if err := media.Run(ctx, s.d.FFmpegBin, media.StripArgs(proxy720, filepath.Join(stripDir, "strip_%03d.jpg"), 10, 10, 160, 1.0)); err != nil {
 		log.Printf("strips failed for source %d: %v", src.ID, err)
 	} else {
-		s.pubProgress(pid, src.ID, "strips", "done")
+		s.publishImportProgress(task, pid, src.ID, "strips", "done")
+	}
+	if err := ctx.Err(); err != nil {
+		return false
 	}
 
 	// 6. generate waveform (L-04)
@@ -1745,8 +2444,11 @@ func (s *server) processImportWithContentHashGuard(src *store.Source, path, hash
 			log.Printf("waveform failed for source %d: %v", src.ID, err)
 		} else {
 			waveformPath = wp
-			s.pubProgress(pid, src.ID, "waveform", "done")
+			s.publishImportProgress(task, pid, src.ID, "waveform", "done")
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return false
 	}
 
 	// 5. update source meta with all info
@@ -1769,26 +2471,25 @@ func (s *server) processImportWithContentHashGuard(src *store.Source, path, hash
 		Status:       "ready",
 		WaveformPath: waveformPath,
 	}
+	if task != nil {
+		var publishErr error
+		sm, publishErr = s.publishImportTaskArtifacts(task, sm)
+		if publishErr != nil {
+			log.Printf("processImport: publish task artifacts failed src=%d: %v", src.ID, publishErr)
+			markFailed("complete", "failed")
+			return false
+		}
+		if err := ctx.Err(); err != nil {
+			return false
+		}
+	}
 	// v4.2 E1: UpdateSourceMeta 失败时标记 source 为 failed，否则前端收到 "ready" 但无 proxy/缩略图，用户卡死。
 	// 重链任务使用 CAS 版本，旧任务提交失败时只清理自身版本化产物，不改变新 source 状态。
-	if guard != nil {
-		updated, err := s.d.Store.UpdateSourceMetaIfCurrent(src.ID, guard.expectedPath, guard.expectedContentHash, sm)
-		if err != nil {
-			log.Printf("processImport: conditional UpdateSourceMeta failed src=%d: %v", src.ID, err)
-			markFailed("complete", "failed")
-			return
-		}
-		if !updated {
-			s.removeUnreferencedRelinkArtifacts([]string{proxy720, proxy480Path, stripDir, waveformPath})
-			log.Printf("processImport: stale relink result discarded src=%d", src.ID)
-			return
-		}
-	} else if err := s.d.Store.UpdateSourceMeta(src.ID, sm); err != nil {
-		log.Printf("processImport: UpdateSourceMeta failed src=%d: %v", src.ID, err)
-		markFailed("complete", "failed")
-		return
+	if !s.commitImportMeta(ctx, task, src, sm, pid, guard) {
+		return false
 	}
-	s.pubProgress(pid, src.ID, "complete", "ready")
+	committed = true
+	s.publishImportProgress(task, pid, src.ID, "complete", "ready")
 
 	// 清理 uploads 目录中的非视频文件（视频文件保留供导出使用）。
 	uploadDir := filepath.Join(s.d.DataDir, "uploads")
@@ -1810,6 +2511,7 @@ func (s *server) processImportWithContentHashGuard(src *store.Source, path, hash
 
 	// v5.10.1: 移除导入后自动触发清理（回归 P-06 "系统不自动删除任何文件"）
 	// 清理仅通过手动 POST /api/storage/cleanup 端点触发
+	return true
 }
 
 func (s *server) pubProgress(pid, sid int64, phase, status string) {
@@ -3837,6 +4539,10 @@ func (s *server) relinkHandler(c *gin.Context) {
 	// D1 (v3.4): hash 不匹配（不同文件，即使规格匹配）必须强制重新生成 proxy，
 	// 否则会复用基于旧源生成的代理 → 预览与源不符（hash 不匹配即内容不同，proxy 必失效）。
 	// hash 完全相同（同一文件，仅路径变化）则保留 proxy。
+	s.importLifecycleMu.Lock()
+	defer s.importLifecycleMu.Unlock()
+	// 与删除入口保持同一锁顺序：先生命周期锁，再 relinkMu。
+	// 否则删除等待重链任务，而重链请求持有 relinkMu 等待生命周期锁时会形成环路。
 	s.relinkMu.Lock()
 	defer s.relinkMu.Unlock()
 	// 请求前的规格探测可能与另一条重链并发；锁内重新读取 source，确保旧任务已生成的
@@ -3910,19 +4616,20 @@ func (s *server) relinkHandler(c *gin.Context) {
 	if proxyMissing {
 		st, _ := s.d.Store.GetSource(sid)
 		if st != nil {
-			// 每次异步重链都使用独立产物路径，避免并发任务互相覆盖文件；
-			// 最终 DB 写入再由 expectedPath/expectedContentHash 做 CAS。
-			st.ProxyPath, st.Proxy480, st.StripDir, st.WaveformPath = s.versionedRelinkArtifactPaths(sid)
+			// 重链任务也统一写入 task.artifactRoot；最终发布再进入受管目录，
+			// 这样进程崩溃后的启动扫描可以恢复清理，且不会覆盖共享旧资产。
+			st.ProxyPath, st.Proxy480, st.StripDir, st.WaveformPath = "", "", "", ""
 			expectedPath, expectedContentHash := st.Path, st.ContentHash
 			queuedPath := inputPath
 			queuedCleanup := cleanup
 			cleanup = func() {}
-			s.scheduleImport(sid, func() {
-				defer queuedCleanup()
-				s.processImportWithContentHashGuard(st, queuedPath, hash, contentHash, pid, &importCommitGuard{
+			if scheduleErr := s.scheduleSourceImportWithCleanup(st, nil, queuedCleanup, func(task *importTask) {
+				s.processImportWithContentHashTask(task, st, queuedPath, hash, contentHash, pid, &importCommitGuard{
 					expectedPath: expectedPath, expectedContentHash: expectedContentHash,
 				})
-			})
+			}); scheduleErr != nil {
+				log.Printf("relink: schedule import failed src=%d: %v", sid, scheduleErr)
+			}
 		}
 	}
 	s.logAction(c, pid, "relink", sid, mustJSON(map[string]any{"new_path": body.NewPath}))
@@ -3962,17 +4669,6 @@ func (s *server) hasSharedRelinkArtifact(paths []string) bool {
 		}
 	}
 	return false
-}
-
-// versionedRelinkArtifactPaths 为共享源的重链重生成分配独立路径。
-// 使用同一后缀保持 proxy/strip/waveform 成组，避免写回 source ID 默认路径覆盖浅拷贝。
-func (s *server) versionedRelinkArtifactPaths(sourceID int64) (proxy720, proxy480, stripDir, waveform string) {
-	prefix := fmt.Sprintf("%d-relink-%d", sourceID, time.Now().UnixNano())
-	proxy720 = filepath.Join(s.d.DataDir, "proxy", prefix+".mp4")
-	proxy480 = filepath.Join(s.d.DataDir, "proxy", prefix+"_480.mp4")
-	stripDir = filepath.Join(s.d.DataDir, "strip", prefix)
-	waveform = filepath.Join(s.d.DataDir, "waveform", prefix+".json")
-	return
 }
 
 // removeUnreferencedRelinkArtifacts 仅清理当前 source 已不再引用、且没有其他 source
@@ -4061,15 +4757,25 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("open upload", inputErr)})
 		return
 	}
-	src, err := s.d.Store.CreateSource(pid, savePath)
+	s.importLifecycleMu.Lock()
+	src, err := s.d.Store.CreateSourceWithQuickHash(pid, savePath, "")
 	if err != nil {
+		s.importLifecycleMu.Unlock()
 		input.close()
 		os.Remove(savePath) // 清理残留文件
 		c.JSON(500, gin.H{"error": logInternalError("create upload source", err)})
 		return
 	}
-	s.startImportContentHash(input)
-	s.scheduleImport(src.ID, func() { s.processQueuedImportFromHandle(src, input, pid) })
+	scheduleErr := s.scheduleSourceImport(src, input, func(task *importTask) {
+		s.processQueuedImportFromHandleTask(task, src, input, pid)
+	})
+	s.importLifecycleMu.Unlock()
+	if scheduleErr != nil {
+		input.close()
+		_ = s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("schedule upload import", scheduleErr)})
+		return
+	}
 	c.JSON(202, src)
 }
 
@@ -4589,6 +5295,8 @@ func (s *server) deleteOrphanSourceHandler(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
 	}
+	s.importLifecycleMu.Lock()
+	defer s.importLifecycleMu.Unlock()
 	s.refreshSessionLock(c, pid)
 	sid := pathIDFromParam(c, "sid")
 	// 先确认 Source 存在且归属当前项目；cleanup 不使用这个锁外快照，
@@ -4602,11 +5310,13 @@ func (s *server) deleteOrphanSourceHandler(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "source not found"})
 		return
 	}
-	// 原子删除：Store 在生命周期锁内重新读取当前 Source，执行全局 NOT EXISTS，
-	// 并在 DB 删除成功后于同一锁内调用五路径 cleanup，避免删除与新 Source copy 交错。
-	deleted, err := s.d.Store.DeleteOrphanSourceWithCleanup(sid, pid, func(current store.Source) {
-		cleanupSourceFiles(s.d.Store, &current, s.d.DataDir, s.d.ExternalStorageDirs)
-	})
+	if !s.cancelImportTasks([]int64{sid}, 0) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "source import is still running"})
+		return
+	}
+	// 原子删除：Store 在路径写 lease + Store.mu 边界内写入 manifest 并删除 Source；
+	// 返回后 Store.mu 已释放，物理文件 cleanup 在 lease 内执行。
+	deleted, batch, err := s.d.Store.DeleteOrphanSourceWithCleanup(sid, pid)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "source not found"})
@@ -4620,80 +5330,17 @@ func (s *server) deleteOrphanSourceHandler(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "source is referenced by clips, cannot delete"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"ok": true})
-}
-
-// cleanupSourceFiles 删除源关联的磁盘文件（path/proxy/proxy480/strip_dir/waveform）。
-// 文件不存在不报错（DB 记录已删除即视为成功）。
-// P0-1 修复：删除前查询 DB 确认无其他 source 引用相同路径（跨项目文件共享保护）。
-// P1-2 修复：路径穿越校验，确保文件路径在 dataDir 内，防止清理越界。
-// v5.12.2 P1 修复：支持 ExternalStorageDirs 白名单，清理已转移到 HDD 的文件，避免孤儿文件残留。
-func cleanupSourceFiles(st *store.Store, src *store.Source, dataDir string, externalDirs []string) {
-	type fileTarget struct {
-		path  string
-		isDir bool
+	cleanupPending := false
+	cleanupProtected := false
+	if batch != nil {
+		for _, manifest := range batch.Manifests {
+			result := executeSourceCleanupManifest(s.d.Store, manifest, s.d.DataDir, s.d.ExternalStorageDirs, batch.Lease)
+			cleanupPending = cleanupPending || result.Pending
+			cleanupProtected = cleanupProtected || result.Protected
+		}
+		batch.Release()
 	}
-	targets := []fileTarget{
-		{src.Path, false},
-		{src.ProxyPath, false},
-		{src.Proxy480, false},
-		{src.WaveformPath, false},
-		{src.StripDir, true},
-	}
-	// 计算绝对路径 dataDir 与 ExternalStorageDirs，用于日志输出
-	dataAbs, err := filepath.Abs(dataDir)
-	if err != nil {
-		log.Printf("cleanupSourceFiles: filepath.Abs(%q) error: %v", dataDir, err)
-		return
-	}
-	externalAbs := make([]string, 0, len(externalDirs))
-	for _, d := range externalDirs {
-		if abs, e := filepath.Abs(d); e == nil {
-			externalAbs = append(externalAbs, abs)
-		}
-	}
-	// v5.13 P2-2: isPathInAnyDir 闭包替换为 pathInAllowedDirs 纯函数调用
-	// （消除重复实现，与 server.pathInAllowedDirs method 语义一致）
-	for _, t := range targets {
-		if t.path == "" {
-			continue
-		}
-		// P0-1 修复：跨项目文件共享保护
-		// DuplicateSourceToProject 复制路径字段但不复制物理文件，
-		// 若其他 source 引用相同路径，跳过物理删除避免数据丢失
-		if count, qerr := st.CountSourcesByPath(t.path); qerr == nil {
-			if count > 0 {
-				// DB 中仍有 source 引用该路径（理论上当前 source 已 DELETE，count 应为 0；
-				// 若 count>0 说明被其他 source 共享，跳过物理删除）
-				log.Printf("cleanupSourceFiles: skip shared file %q (referenced by %d sources)", t.path, count)
-				continue
-			}
-		} else {
-			// 查询失败，保守跳过物理删除避免误删
-			log.Printf("cleanupSourceFiles: CountSourcesByPath(%q) error: %v, skip delete", t.path, qerr)
-			continue
-		}
-		// 路径可能是相对 dataDir 的，也可能是绝对路径；优先用绝对路径
-		full := t.path
-		if !filepath.IsAbs(full) {
-			full = filepath.Join(dataDir, full)
-		}
-		// P1-2 修复：路径穿越校验，确保文件在 dataDir 或 ExternalStorageDirs 内
-		fullAbs, ferr := filepath.Abs(full)
-		if ferr != nil {
-			log.Printf("cleanupSourceFiles: filepath.Abs(%q) error: %v", full, ferr)
-			continue
-		}
-		if !pathInAllowedDirs(fullAbs, dataDir, externalDirs) {
-			log.Printf("cleanupSourceFiles: skip path outside allowed dirs: %q (dataDir=%q externalDirs=%v)", fullAbs, dataAbs, externalAbs)
-			continue
-		}
-		if t.isDir {
-			_ = os.RemoveAll(fullAbs)
-		} else {
-			_ = os.Remove(fullAbs)
-		}
-	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "cleanup_status": sourceCleanupStatus(cleanupPending, cleanupProtected), "cleanup_pending": cleanupPending, "cleanup_protected": cleanupProtected})
 }
 
 // v5.10: 存储配额管理 — 分类统计详情 + 手动清理触发 + 自动清理钩子
@@ -4883,7 +5530,7 @@ func (s *server) tryRunCleanup(ctx context.Context, cfg cleanup.Config, reason s
 //   - P1-be-1: target_dir 校验使用 EvalSymlinks 解析后比较，并要求在 ExternalStorageDirs 白名单内
 //   - P1-be-2: 串行化保护（transferMu 互斥锁），与 cleanupMu 模式一致
 //   - P1-be-3: copyFile 添加 Sync + Close 错误检查，跨磁盘大文件转移避免丢数据
-//   - P0-5: updateSourcePathsAfterTransfer 事务化（Store.WithLock + TransferSourcePathsTx）
+//   - P0-5: updateSourcePathsAfterTransfer 事务化（TransferSourcePathsTx 自有锁序）
 //   - 响应体新增 updated_sources / db_update_error 字段（对齐规格文档 §2.4）
 //
 // 请求体：{"category":"proxy|strip|waveform|frames", "target_dir":"/path/to/hdd"}
@@ -4951,6 +5598,9 @@ func (s *server) storageTransferHandler(c *gin.Context) {
 		return
 	}
 	defer s.transferMu.Unlock()
+	// 导入任务最终发布/清理期间不允许转移读取同一批产物。
+	s.importArtifactMu.Lock()
+	defer s.importArtifactMu.Unlock()
 	// v5.13 P2-5: 创建本次转移的取消信号 channel，存入 server.transferCancelCh 供 cancel 端点访问。
 	// 在 transferMu 持有期间创建，保证同一时刻只有一个活跃 transferCancelCh。
 	// transferCancelMu 仅保护 channel 字段读写，不保护 Walk 循环（Walk 用本地 ch 引用避免锁竞争）。
@@ -5076,7 +5726,7 @@ func (s *server) storageTransferHandler(c *gin.Context) {
 		return
 	}
 	// 更新 DB：proxy/strip/waveform 三类的 source 路径需更新（frames 与 source 无关，跳过）
-	// P0-5 修复：使用事务化更新（updateSourcePathsAfterTransfer 内部用 Store.WithLock + TransferSourcePathsTx）
+	// P0-5 修复：使用事务化更新（TransferSourcePathsTx 自行取得 path lease 和 Store.mu）
 	if body.Category == diskstat.CategoryProxy || body.Category == diskstat.CategoryStrip || body.Category == diskstat.CategoryWaveform {
 		updated, dbErr := s.updateSourcePathsAfterTransfer(body.Category, mappings)
 		result.UpdatedSources = updated
@@ -5176,7 +5826,7 @@ func copyFile(src, dst string) error {
 // updateSourcePathsAfterTransfer 更新 DB 中 source 的 proxy_path/proxy480/strip_dir/waveform_path (v5.12 P-06 + v5.12.1 P0 修复)。
 // 遍历转移文件列表，对每个文件路径匹配 DB 中的 source 记录，收集到 TransferPathUpdate 列表，
 // 然后用 TransferSourcePathsTx 一次性事务化更新（P0-5 修复：避免逐字段独立提交导致部分更新）。
-// 在 Store.WithLock 内执行事务，与 editWithHistory 串行化模式一致（规格文档 §2.4 + §5）。
+// 事务方法自行取得 path lease 和 Store.mu，避免与 cleanup 的写 lease 形成反向锁序。
 //
 // v5.12.1 P0-3 修复：strip 路径匹配使用前缀匹配（m.oldPath 是文件，src.StripDir 是目录，== 比较永远 false）。
 // v5.12.1 P1-5 修复：proxy 改用 UpdateSourceProxyPath（仅更新 proxy_path 一列），不再覆盖 duration_sec/status。
@@ -5242,14 +5892,9 @@ func (s *server) updateSourcePathsAfterTransfer(category string, mappings []tran
 	if len(updates) == 0 {
 		return 0, nil
 	}
-	// P0-5 修复：用 Store.WithLock + TransferSourcePathsTx 事务化批量更新，
-	// 避免逐字段独立提交导致部分更新（与 editWithHistory 串行化模式一致，规格文档 §2.4 + §5）。
-	var updated int
-	txErr := s.d.Store.WithLock(func() error {
-		n, err := s.d.Store.TransferSourcePathsTx(updates)
-		updated = n
-		return err
-	})
+	// P0-5 修复：TransferSourcePathsTx 自行按 path lease → Store.mu 顺序执行事务，
+	// 这里不能再用外层 WithLock，否则会反向等待 cleanup path lease。
+	updated, txErr := s.d.Store.TransferSourcePathsTx(updates)
 	if txErr != nil {
 		log.Printf("updateSourcePathsAfterTransfer: TransferSourcePathsTx error: %v (updates=%d)", txErr, len(updates))
 		return updated, txErr

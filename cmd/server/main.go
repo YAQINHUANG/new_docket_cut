@@ -42,6 +42,19 @@ func main() {
 	if err != nil {
 		log.Fatalf("store: %v", err)
 	}
+	// Store 打开后恢复 Source 删除留下的 cleanup manifest；单条物理清理失败保留为可重试状态，
+	// 不因用户媒体、外部磁盘或临时权限问题阻断服务启动。
+	if cleanupN, cleanupErr := api.RecoverSourceCleanup(st, cfg.Server.DataDir, cfg.Server.ExternalStorageDirs); cleanupErr != nil {
+		log.Printf("warning: recover source cleanup failed: %v", cleanupErr)
+	} else if cleanupN > 0 {
+		log.Printf("recovered source cleanup manifests: count=%d", cleanupN)
+	}
+	// Store 打开后再清理导入发布残留；只有数据库未引用的过期受管产物才允许删除。
+	if importResult, importErr := api.CleanupStaleImportArtifacts(cfg.Server.DataDir, st, api.DefaultStagingCleanupAge); importErr != nil {
+		log.Printf("warning: cleanup stale import artifacts failed: %v", importErr)
+	} else if importResult.Removed > 0 || importResult.Failed > 0 {
+		log.Printf("cleanup stale import artifacts: removed=%d failed=%d", importResult.Removed, importResult.Failed)
+	}
 	// 历史片段 fps 迁移：把 frame_fps=0 的旧片段从 30fps 基准换算为源真实 fps
 	if err := st.MigrateFrameFPS(cfg.Project.DefaultFPS); err != nil {
 		log.Printf("warning: migrate frame_fps failed: %v", err)

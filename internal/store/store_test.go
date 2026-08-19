@@ -561,7 +561,8 @@ func TestDeleteSourceReferencedFailClosed(t *testing.T) {
 // TestCreateSourceWithQuickHash 验证请求阶段可以原子写入快速指纹，供并发导入去重索引使用。
 func TestCreateSourceWithQuickHash(t *testing.T) {
 	s := newTestStore(t)
-	src, err := s.CreateSourceWithQuickHash(1, "/f/quick.mp4", "quick-hash")
+	p, _ := s.CreateProject("P")
+	src, err := s.CreateSourceWithQuickHash(p.ID, "/f/quick.mp4", "quick-hash")
 	if err != nil {
 		t.Fatalf("CreateSourceWithQuickHash: %v", err)
 	}

@@ -25,13 +25,17 @@ const MaxKeyframeTimeSec = 86400
 var (
 	ErrNothingToUndo                     = errors.New("nothing to undo")
 	ErrNothingToRedo                     = errors.New("nothing to redo")
+	ErrProjectNotFound                   = errors.New("project not found")
 	ErrProjectSourceReferencedExternally = errors.New("project source is referenced by another project")
+	ErrSourceNotFound                    = errors.New("source not found")
 )
 
 // Store 封装 SQLite 数据访问。mu 用于保护需要读-改-写串行化的操作（如权重更新），避免并发丢失更新 (L-05)。
 type Store struct {
 	db *sql.DB
 	mu sync.Mutex
+	// sourcePathLeases 保护 Source 路径生命周期与物理 cleanup 之间的并发关系。
+	sourcePathLeases *sourcePathLeaseManager
 	// lifecycleTestHook 仅供确定性并发测试固定交错窗口；生产默认 nil，不参与业务控制流。
 	lifecycleTestHook func(string)
 }
@@ -177,7 +181,8 @@ CREATE TABLE IF NOT EXISTS projects (
 CREATE TABLE IF NOT EXISTS sources (
   id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL,
   path TEXT NOT NULL, proxy_path TEXT NOT NULL DEFAULT '',
-  duration_sec REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending');
+  duration_sec REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending',
+  import_generation INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS clips (
   id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL,
   source_id INTEGER NOT NULL, in_frame INTEGER NOT NULL, out_frame INTEGER NOT NULL,
@@ -209,7 +214,7 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("set foreign_keys: %w", err)
 	}
 	db.SetMaxOpenConns(1) // SQLite 写串行，单连接避免锁冲突
-	st := &Store{db: db}
+	st := &Store{db: db, sourcePathLeases: newSourcePathLeaseManager()}
 	ensureColumns := func(table string, columns [][2]string) error {
 		for _, column := range columns {
 			if err := st.ensureColumn(table, column[0], column[1]); err != nil {
@@ -219,6 +224,7 @@ func Open(path string) (*Store, error) {
 		return nil
 	}
 	if err := ensureColumns("sources", [][2]string{
+		{"import_generation", "INTEGER NOT NULL DEFAULT 1"},
 		{"quick_hash", "TEXT NOT NULL DEFAULT ''"},
 		{"content_hash", "TEXT NOT NULL DEFAULT ''"},
 		{"codec", "TEXT NOT NULL DEFAULT ''"},
@@ -247,6 +253,18 @@ func Open(path string) (*Store, error) {
 		if _, err := st.db.Exec(sqlStr); err != nil {
 			log.Printf("store: migrate exec failed (sql=%q): %v", sqlStr, err)
 		}
+	}
+	if err := execRequired("source cleanup jobs table", `CREATE TABLE IF NOT EXISTS source_cleanup_jobs(
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		source_id INTEGER NOT NULL,
+		paths_json TEXT NOT NULL,
+		status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','running','completed','failed')),
+		attempts INTEGER NOT NULL DEFAULT 0,
+		last_error TEXT NOT NULL DEFAULT '',
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	)`); err != nil {
+		return nil, err
 	}
 	if err := execRequired("snaps table", `CREATE TABLE IF NOT EXISTS snaps(project_id INTEGER, stack TEXT, seq INTEGER, json TEXT)`); err != nil {
 		return nil, err
@@ -462,7 +480,7 @@ var requiredSchemaChecks = []struct {
 	query string
 }{
 	{"projects", `SELECT id,name,version,aspect_ratio FROM projects LIMIT 0`},
-	{"sources", `SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path FROM sources LIMIT 0`},
+	{"sources", `SELECT id,project_id,path,proxy_path,duration_sec,status,import_generation,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path FROM sources LIMIT 0`},
 	{"clips", `SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse FROM clips LIMIT 0`},
 	{"snaps", `SELECT project_id,stack,seq,json FROM snaps LIMIT 0`},
 	{"exports", `SELECT id,project_id,file,params,created_at,status,error_code,last_error,finished_at,retry_count,progress FROM exports LIMIT 0`},
@@ -472,6 +490,7 @@ var requiredSchemaChecks = []struct {
 	{"ai_suggestions", `SELECT id,project_id,clip_id,suggestion_type,time_sec,status,created_at FROM ai_suggestions LIMIT 0`},
 	{"ai_strategy_weights", `SELECT project_id,weights_json,updated_at FROM ai_strategy_weights LIMIT 0`},
 	{"ai_plans", `SELECT id,project_id,plan_json,status,created_at,last_error FROM ai_plans LIMIT 0`},
+	{"source_cleanup_jobs", `SELECT id,source_id,paths_json,status,attempts,last_error,created_at,updated_at FROM source_cleanup_jobs LIMIT 0`},
 }
 
 // verifyRequiredSchema 防止同名 VIEW 或缺少基础列的残缺表静默通过 IF NOT EXISTS。
@@ -619,10 +638,34 @@ func (s *Store) DeleteProject(id int64) error {
 // DuplicateProjectData 在事务内把源项目被引用的素材、片段、标记点、关键帧复制到目标项目 (T5)。
 // Source 记录归目标项目独立所有，物理路径保持共享；片段和关键帧分别按 ID 映射复制。
 func (s *Store) DuplicateProjectData(srcPID, dstPID int64) error {
-	// 与 DeleteProject 共用 Store.mu，覆盖事务开始前的读取阶段，避免删除在
-	// Source 快照与目标 Source 写入之间穿插并先行清理共享物理文件。
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	for {
+		// 先锁住当前 Source 的全部路径，再进入 Store.mu；路径发生变化时释放并重试，
+		// 避免出现 Store.mu → 等待 path lease 的反向锁序。
+		snapshot, err := s.ListSources(srcPID)
+		if err != nil {
+			return fmt.Errorf("list src sources: %w", err)
+		}
+		pathLease := s.AcquireSourcePathRead(sourceListPathStrings(snapshot))
+		s.mu.Lock()
+		currentSources, readErr := s.ListSources(srcPID)
+		if readErr != nil {
+			s.mu.Unlock()
+			pathLease.Release()
+			return fmt.Errorf("list src sources: %w", readErr)
+		}
+		if !sourceListCleanupPathsEqual(snapshot, currentSources) {
+			s.mu.Unlock()
+			pathLease.Release()
+			continue
+		}
+		err = s.duplicateProjectDataLocked(srcPID, dstPID, currentSources)
+		s.mu.Unlock()
+		pathLease.Release()
+		return err
+	}
+}
+
+func (s *Store) duplicateProjectDataLocked(srcPID, dstPID int64, srcSources []Source) error {
 
 	var srcExists, dstExists bool
 	if err := s.db.QueryRow(`SELECT
@@ -637,10 +680,6 @@ func (s *Store) DuplicateProjectData(srcPID, dstPID int64) error {
 	srcClips, err := s.ListClips(srcPID)
 	if err != nil {
 		return fmt.Errorf("list src clips: %w", err)
-	}
-	srcSources, err := s.ListSources(srcPID)
-	if err != nil {
-		return fmt.Errorf("list src sources: %w", err)
 	}
 	sourceByID := make(map[int64]Source, len(srcSources))
 	for _, src := range srcSources {
@@ -759,37 +798,148 @@ func (s *Store) ListProjects() ([]Project, error) {
 }
 
 func (s *Store) CreateSource(projectID int64, path string) (*Source, error) {
-	return s.CreateSourceWithQuickHash(projectID, path, "")
+	return s.createSource(projectID, path, "", false)
 }
 
 // CreateSourceWithQuickHash 在创建 pending source 时一并写入请求阶段的快速指纹。
 // 这样同一项目的后续并发导入可以看到候选记录，不必等待后台完整 hash 完成。
 func (s *Store) CreateSourceWithQuickHash(projectID int64, path, quickHash string) (*Source, error) {
+	return s.createSource(projectID, path, quickHash, true)
+}
+
+func (s *Store) createSource(projectID int64, path, quickHash string, requireProject bool) (*Source, error) {
+	pathLease := s.AcquireSourcePathRead([]string{path})
+	defer pathLease.Release()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r, err := s.db.Exec("INSERT INTO sources(project_id,path,quick_hash,status) VALUES(?,?,?,'pending')", projectID, path, quickHash)
+	query := "INSERT INTO sources(project_id,path,quick_hash,status) VALUES(?,?,?,'pending')"
+	args := []any{projectID, path, quickHash}
+	if requireProject {
+		query = `INSERT INTO sources(project_id,path,quick_hash,status)
+			SELECT ?, ?, ?, 'pending'
+			WHERE EXISTS (SELECT 1 FROM projects WHERE id=?)`
+		args = append(args, projectID)
+	}
+	r, err := s.db.Exec(query, args...)
 	if err != nil {
 		return nil, err
+	}
+	if affected, affectedErr := r.RowsAffected(); affectedErr != nil {
+		return nil, affectedErr
+	} else if affected != 1 {
+		return nil, ErrProjectNotFound
 	}
 	id, _ := r.LastInsertId()
 	return &Source{ID: id, ProjectID: projectID, Path: path, QuickHash: quickHash, Status: "pending"}, nil
 }
 
 func (s *Store) UpdateSourceProxy(id int64, proxyPath string, durationSec float64, status string) error {
-	_, err := s.db.Exec("UPDATE sources SET proxy_path=?,duration_sec=?,status=? WHERE id=?",
+	pathLease := s.sourcePathReadLeaseForUpdate(id, proxyPath)
+	defer pathLease.Release()
+	r, err := s.db.Exec("UPDATE sources SET proxy_path=?,duration_sec=?,status=? WHERE id=?",
 		proxyPath, durationSec, status, id)
-	return err
+	if err != nil {
+		return err
+	}
+	return sourceRowsAffectedError(r)
 }
 
 func (s *Store) UpdateSourceMeta(id int64, m SourceMeta) error {
-	_, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=? WHERE id=?`,
+	pathLease := s.sourcePathReadLeaseForUpdate(id, m.Proxy720, m.Proxy480, m.StripDir, m.WaveformPath)
+	defer pathLease.Release()
+	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=? WHERE id=?`,
 		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, id)
-	return err
+	if err != nil {
+		return err
+	}
+	return sourceRowsAffectedError(r)
+}
+
+func sourceRowsAffectedError(r sql.Result) error {
+	n, err := r.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrSourceNotFound
+	}
+	return nil
+}
+
+// GetSourceImportGeneration 读取导入任务的当前代次；代次不加入 Source 全量扫描，
+// 以避免迁移字段扩散到历史 Source 查询和复制逻辑。
+func (s *Store) GetSourceImportGeneration(id int64) (int64, error) {
+	var generation int64
+	err := s.db.QueryRow("SELECT import_generation FROM sources WHERE id=?", id).Scan(&generation)
+	return generation, err
+}
+
+// UpdateSourceMetaIfGeneration 只允许当前项目和当前导入代次提交元数据。
+// 返回 false 表示任务已陈旧、Source 已删除或项目归属已变化，不是数据库执行错误。
+func (s *Store) UpdateSourceMetaIfGeneration(id, projectID, generation int64, m SourceMeta) (bool, error) {
+	pathLease := s.sourcePathReadLeaseForUpdate(id, m.Proxy720, m.Proxy480, m.StripDir, m.WaveformPath)
+	defer pathLease.Release()
+	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=? WHERE id=? AND project_id=? AND import_generation=?`,
+		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, id, projectID, generation)
+	if err != nil {
+		return false, err
+	}
+	n, err := r.RowsAffected()
+	return n == 1, err
+}
+
+// UpdateSourceMetaIfGenerationAndCurrent 同时校验任务代次、项目归属、源路径和完整 hash。
+// 重链任务使用该接口，避免仅做一次锁外 current 检查后又被新任务覆盖。
+func (s *Store) UpdateSourceMetaIfGenerationAndCurrent(id, projectID, generation int64, expectedPath, expectedContentHash string, m SourceMeta) (bool, error) {
+	pathLease := s.sourcePathReadLeaseForUpdate(id, expectedPath, m.Proxy720, m.Proxy480, m.StripDir, m.WaveformPath)
+	defer pathLease.Release()
+	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=? WHERE id=? AND project_id=? AND import_generation=? AND path=? AND content_hash=?`,
+		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, id, projectID, generation, expectedPath, expectedContentHash)
+	if err != nil {
+		return false, err
+	}
+	n, err := r.RowsAffected()
+	return n == 1, err
+}
+
+// UpdateSourceProxyIfGeneration 只允许当前项目和当前导入代次更新阶段状态。
+func (s *Store) UpdateSourceProxyIfGeneration(id, projectID, generation int64, proxyPath string, durationSec float64, status string) (bool, error) {
+	pathLease := s.sourcePathReadLeaseForUpdate(id, proxyPath)
+	defer pathLease.Release()
+	r, err := s.db.Exec("UPDATE sources SET proxy_path=?,duration_sec=?,status=? WHERE id=? AND project_id=? AND import_generation=?",
+		proxyPath, durationSec, status, id, projectID, generation)
+	if err != nil {
+		return false, err
+	}
+	n, err := r.RowsAffected()
+	return n == 1, err
+}
+
+// UpdateSourceProxyIfGenerationAndCurrent 是重链任务的阶段失败 CAS。
+func (s *Store) UpdateSourceProxyIfGenerationAndCurrent(id, projectID, generation int64, expectedPath, expectedContentHash, proxyPath string, durationSec float64, status string) (bool, error) {
+	pathLease := s.sourcePathReadLeaseForUpdate(id, expectedPath, proxyPath)
+	defer pathLease.Release()
+	r, err := s.db.Exec("UPDATE sources SET proxy_path=?,duration_sec=?,status=? WHERE id=? AND project_id=? AND import_generation=? AND path=? AND content_hash=?",
+		proxyPath, durationSec, status, id, projectID, generation, expectedPath, expectedContentHash)
+	if err != nil {
+		return false, err
+	}
+	n, err := r.RowsAffected()
+	return n == 1, err
+}
+
+// IsSourceImportCurrent 判断任务是否仍可提交或发布进度。
+func (s *Store) IsSourceImportCurrent(id, projectID, generation int64) (bool, error) {
+	var current bool
+	err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM sources WHERE id=? AND project_id=? AND import_generation=?)", id, projectID, generation).Scan(&current)
+	return current, err
 }
 
 // UpdateSourceMetaIfCurrent 仅在 source 仍指向 expectedPath 且完整 hash 未变化时更新元数据。
 // 重链后台任务使用该 CAS 边界，防止旧任务覆盖随后提交的新重链结果。
 func (s *Store) UpdateSourceMetaIfCurrent(id int64, expectedPath, expectedContentHash string, m SourceMeta) (bool, error) {
+	pathLease := s.sourcePathReadLeaseForUpdate(id, expectedPath, m.Proxy720, m.Proxy480, m.StripDir, m.WaveformPath)
+	defer pathLease.Release()
 	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=? WHERE id=? AND path=? AND content_hash=?`,
 		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, id, expectedPath, expectedContentHash)
 	if err != nil {
@@ -801,6 +951,8 @@ func (s *Store) UpdateSourceMetaIfCurrent(id int64, expectedPath, expectedConten
 
 // UpdateSourceProxyIfCurrent 仅在 source 仍匹配重链任务的路径和完整 hash 时标记失败。
 func (s *Store) UpdateSourceProxyIfCurrent(id int64, expectedPath, expectedContentHash, proxyPath string, durationSec float64, status string) (bool, error) {
+	pathLease := s.sourcePathReadLeaseForUpdate(id, expectedPath, proxyPath)
+	defer pathLease.Release()
 	r, err := s.db.Exec("UPDATE sources SET proxy_path=?,duration_sec=?,status=? WHERE id=? AND path=? AND content_hash=?",
 		proxyPath, durationSec, status, id, expectedPath, expectedContentHash)
 	if err != nil {
@@ -857,6 +1009,12 @@ func insertDuplicatedSource(exec sourceExecutor, src Source, targetProjectID int
 // 复制 DB 记录(所有元数据字段)，物理文件不复制(共享磁盘路径)，project_id 改为 targetProjectID。
 // 用于跨项目粘贴时避免孤儿引用：目标项目删除后，当前项目的片段仍引用本地副本 (P1-A)。
 func (s *Store) DuplicateSourceToProject(srcID, targetProjectID int64) (int64, error) {
+	snapshot, err := s.GetSource(srcID)
+	if err != nil {
+		return 0, fmt.Errorf("get source: %w", err)
+	}
+	pathLease := s.AcquireSourcePathRead(sourcePathStrings(*snapshot))
+	defer pathLease.Release()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -940,6 +1098,8 @@ func (s *Store) ListAllSources() ([]Source, error) {
 // UpdateSourceStripDir 更新 source 的 strip_dir 字段（v5.12 P-06 转移功能用）。
 // 转移 strip 目录到 HDD 后需更新 DB 中 strip_dir 路径，避免后续 cleanup 误删。
 func (s *Store) UpdateSourceStripDir(id int64, stripDir string) error {
+	pathLease := s.sourcePathReadLeaseForUpdate(id, stripDir)
+	defer pathLease.Release()
 	_, err := s.db.Exec("UPDATE sources SET strip_dir=? WHERE id=?", stripDir, id)
 	return err
 }
@@ -947,6 +1107,8 @@ func (s *Store) UpdateSourceStripDir(id int64, stripDir string) error {
 // UpdateSourceWaveformPath 更新 source 的 waveform_path 字段（v5.12 P-06 转移功能用）。
 // 转移 waveform 文件到 HDD 后需更新 DB 中 waveform_path 路径，避免后续 cleanup 误删。
 func (s *Store) UpdateSourceWaveformPath(id int64, waveformPath string) error {
+	pathLease := s.sourcePathReadLeaseForUpdate(id, waveformPath)
+	defer pathLease.Release()
 	_, err := s.db.Exec("UPDATE sources SET waveform_path=? WHERE id=?", waveformPath, id)
 	return err
 }
@@ -957,6 +1119,8 @@ func (s *Store) UpdateSourceWaveformPath(id int64, waveformPath string) error {
 // 避免转移操作意外重置 source 的元数据（v5.12 P0-5 审核发现 UpdateSourceProxy 会用 src.DurationSec/src.Status 覆盖，
 // 而 src 是转移前从 DB 读取的快照，期间若 probe/transfer 改了 status 会丢失更新）。
 func (s *Store) UpdateSourceProxyPath(id int64, proxyPath string) error {
+	pathLease := s.sourcePathReadLeaseForUpdate(id, proxyPath)
+	defer pathLease.Release()
 	_, err := s.db.Exec("UPDATE sources SET proxy_path=? WHERE id=?", proxyPath, id)
 	return err
 }
@@ -965,6 +1129,8 @@ func (s *Store) UpdateSourceProxyPath(id int64, proxyPath string) error {
 // 转移 proxy_480 文件后需更新 DB 中 proxy480 路径，避免后续 cleanup 误删。
 // v5.12 转移功能未更新 proxy480，导致转移后的 480p 代理仍指向旧路径 → 前端预览 404。
 func (s *Store) UpdateSourceProxy480Path(id int64, proxy480Path string) error {
+	pathLease := s.sourcePathReadLeaseForUpdate(id, proxy480Path)
+	defer pathLease.Release()
 	_, err := s.db.Exec("UPDATE sources SET proxy480=? WHERE id=?", proxy480Path, id)
 	return err
 }
@@ -982,7 +1148,8 @@ type TransferPathUpdate struct {
 //   - 全部成功 → COMMIT
 //   - 任一失败 → ROLLBACK 并返回 error（已转移的文件不回滚，文件系统不可逆，由调用方标记 db_update_error）
 //
-// 调用方需在 WithLock 内调用确保与 editWithHistory 等串行化模式一致（规格文档 §2.4 + §5）。
+// 本方法自行按 path lease → Store.mu 顺序串行化，调用方不能再用 WithLock 包裹，
+// 避免先持有 Store.mu 再等待 cleanup path lease 造成锁顺序反转。
 // v5.12.2 P0 修复：失败时返回 0 而非 updated 计数。事务 ROLLBACK 后实际更新行数为 0，
 // 若返回 updated 会导致调用方误以为部分更新成功，前端显示「已更新 N 个 source 路径」
 // 但 DB 中所有路径都是旧值，文件已物理转移但 DB 仍指向旧路径。
@@ -990,6 +1157,10 @@ func (s *Store) TransferSourcePathsTx(updates []TransferPathUpdate) (int, error)
 	if len(updates) == 0 {
 		return 0, nil
 	}
+	pathLease := s.sourcePathReadLeaseForUpdates(updates)
+	defer pathLease.Release()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, fmt.Errorf("begin tx: %w", err)
@@ -1113,14 +1284,6 @@ func (s *Store) DeleteOrphanSource(id, projectID int64) (deleted bool, err error
 	return s.deleteOrphanSourceLocked(id, projectID, nil)
 }
 
-// DeleteOrphanSourceWithCleanup 在同一 Source 生命周期锁内完成 orphan 删除与 cleanup callback。
-// Source 不存在时返回 sql.ErrNoRows；删除未成功时不执行 callback。
-func (s *Store) DeleteOrphanSourceWithCleanup(id, projectID int64, afterDelete func(Source)) (deleted bool, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.deleteOrphanSourceLocked(id, projectID, afterDelete)
-}
-
 // CountSourcesByPath 返回引用指定路径的 source 数量（跨所有项目）(P0-1 修复)。
 // 用于 cleanupSourceFiles 删除磁盘文件前检查：若 count>1 表示该文件被其他 source 共享，
 // 不能物理删除（DuplicateSourceToProject 复制路径字段但不复制物理文件）。
@@ -1176,13 +1339,18 @@ func (s *Store) MarkSourcesMissingBatch(ids []int64) error {
 
 // RelinkSource 把源指向新路径并更新元数据(重链匹配后调用)。
 func (s *Store) RelinkSource(id int64, newPath string, m SourceMeta) error {
+	pathLease := s.sourcePathReadLeaseForUpdate(id, newPath, m.Proxy720, m.Proxy480, m.StripDir, m.WaveformPath)
+	defer pathLease.Release()
 	status := m.Status
 	if status == "" {
 		status = "ready"
 	}
-	_, err := s.db.Exec(`UPDATE sources SET path=?,quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=? WHERE id=?`,
+	r, err := s.db.Exec(`UPDATE sources SET path=?,quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,import_generation=import_generation+1 WHERE id=?`,
 		newPath, m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, status, m.WaveformPath, id)
-	return err
+	if err != nil {
+		return err
+	}
+	return sourceRowsAffectedError(r)
 }
 
 func (s *Store) AppendClip(projectID, sourceID int64, inFrame, outFrame int) (*Clip, error) {
