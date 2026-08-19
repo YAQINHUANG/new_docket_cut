@@ -5,6 +5,7 @@
 - V5 (2026-08-11): 同步 AUDIT-001～005 整改后的 Source ownership/历史引用删除防线、必需迁移 fail-closed、统一 AI 计划校验、Origin gate 和 provider 错误隔离边界。
 - V6 (2026-08-13): 基于 `codex/audit-001-005-redroid@c09b4cc3b0c021ef6194776b52bad9c205f76691` 补齐 orphan 列表与删除入口的全局 Source 引用保护；通过 Store 定向测试、临时 SQLite/DataDir 和真实 httptest handler 验证 409、DB 行、B clip 与五类文件保留。当前仍为未提交本地 WIP。
 - V7 (2026-08-18): 核对 `codex/audit-001-005-redroid@d0ce7fa550a62a69525e73ebbcf83c8159cf6e7e` 已推送；继续收口 AUDIT-001 的 Source 删除与新 clip/Source copy 并发边界。本轮本地改动仍为未提交 WIP，Issue #1 等待 Web Fix Review，不能表述为已完成。
+- V8 (2026-08-20): `codex/audit-001-005-redroid@6ba14316454e1c695ddd3166943359f906c3bc3c` 已提交并推送，完成 AUDIT-006 异步 import 生命周期与 PR #6 P2 路径级 cleanup lease/manifest 收口；全量 Go、vet、staticcheck、定向 race、Markdownlint 和 CodeGraph 验证通过，当前工作树干净。真实 NAS、生产文件系统、实体设备和 Web A Final Acceptance 仍未完成，不能扩大为生产通过。
 - V4 (2026-08-10): 将状态快照基线改为任务开始时动态确认的口径，移除会话级 Git 状态，并验证最近业务代码基线未变化。
 - V1-V3 (2026-08-10): 建立独立状态真源，收敛治理入口、工程流程、长期红线和历史资料边界。
 
