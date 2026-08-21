@@ -6,6 +6,8 @@
 - V6 (2026-08-13): 基于 `codex/audit-001-005-redroid@c09b4cc3b0c021ef6194776b52bad9c205f76691` 补齐 orphan 列表与删除入口的全局 Source 引用保护；通过 Store 定向测试、临时 SQLite/DataDir 和真实 httptest handler 验证 409、DB 行、B clip 与五类文件保留。当前仍为未提交本地 WIP。
 - V7 (2026-08-18): 核对 `codex/audit-001-005-redroid@d0ce7fa550a62a69525e73ebbcf83c8159cf6e7e` 已推送；继续收口 AUDIT-001 的 Source 删除与新 clip/Source copy 并发边界。本轮本地改动仍为未提交 WIP，Issue #1 等待 Web Fix Review，不能表述为已完成。
 - V8 (2026-08-20): `codex/audit-001-005-redroid@6ba14316454e1c695ddd3166943359f906c3bc3c` 已提交并推送，完成 AUDIT-006 异步 import 生命周期与 PR #6 P2 路径级 cleanup lease/manifest 收口；全量 Go、vet、staticcheck、定向 race、Markdownlint 和 CodeGraph 验证通过，当前工作树干净。真实 NAS、生产文件系统、实体设备和 Web A Final Acceptance 仍未完成，不能扩大为生产通过。
+- V9 (2026-08-21): 基于当前 `23ba6397984506bba3923b6d13f8546f137d03d3` 重新执行 Go/前端全量测试、vet、staticcheck、TypeScript、生产构建和受控 Chromium 冒烟；Go 与前端全量测试、静态检查、构建均通过，浏览器冒烟三组视口六个 Tab 共 18 个场景全部通过且无溢出，Docker daemon 未运行仍保持阻断标记。
+- V10 (2026-08-21): 完成当前 SHA 的 API 并发门禁复核：短模式 20 轮通过（374.451 秒），设计内置 95 秒超时路径单独通过（90.503 秒）；同一集合使用 300 秒预算的首次尝试因累计耗时超时，已证明是预算不足而非测试断言失败。
 - V4 (2026-08-10): 将状态快照基线改为任务开始时动态确认的口径，移除会话级 Git 状态，并验证最近业务代码基线未变化。
 - V1-V3 (2026-08-10): 建立独立状态真源，收敛治理入口、工程流程、长期红线和历史资料边界。
 
@@ -71,13 +73,30 @@
 | `git diff --check` | `1fdca6e8fc119767e6fbf16ac21604d2bc001ae7` | 通过。 | 基线提交前的文本空白检查。 |
 | CodeGraph `status` / `sync` | `1fdca6e8fc119767e6fbf16ac21604d2bc001ae7` | 通过，索引已是最新。 | 静态代码索引，不是运行时验收。 |
 
-`go vet`、`staticcheck` 和完整前端套件在历史 V5.39 记录中通过，但本状态快照未包含重新执行证据；若后续代码修改涉及对应范围，必须重新运行并记录当前输出。
+### 当前 SHA 复核（2026-08-21）
+
+当前复核基线为 `codex/audit-001-005-redroid@23ba6397984506bba3923b6d13f8546f137d03d3`，本地与远程同名分支 SHA 一致，工作树干净。
+
+| 验证 | 结果 | 证据边界 |
+| --- | --- | --- |
+| `go test -tags test ./... -short -count=1 -timeout 300s` | 退出码 0，所有有测试包通过。 | 当前 SHA 的本地 Go 单元/集成测试；不替代 NAS、设备或生产环境。 |
+| `npx.cmd vitest run --pool=threads --maxWorkers=1` | 43 个测试文件、901 个测试通过，退出码 0。 | 当前 SHA 的前端回归；测试环境 Canvas/Media `Not implemented` 提示未造成失败。 |
+| `go vet -tags test ./...` / `staticcheck -tags test ./...` | 均退出码 0。 | 当前 SHA 静态检查。 |
+| `npx.cmd tsc -b --pretty false` / `npm.cmd run build` | 均退出码 0。 | 当前 SHA TypeScript 与生产前端构建。 |
+| `go test -tags test ./internal/api -short -run "AIPlan\|V539\|Concurrent" -count=20 -timeout 600s` | 退出码 0，20 轮通过，耗时 374.451 秒。 | 当前 SHA 的并发、AI 计划和 V539 回归；`-short` 只跳过明确标记的长超时测试。 |
+| `go test -tags test ./internal/api -run '^TestGenerateAIPlanTimeout$' -count=1 -timeout 180s` | 退出码 0，耗时 90.503 秒。 | 当前 SHA 的设计内置长超时路径单轮验证。 |
+| 同一短模式集合使用 `-timeout 300s` | 退出码 1，约 300 秒测试超时；单轮基线为 19.434 秒。 | 门禁预算不足；不作为业务代码断言失败，正确的 600 秒预算已通过。 |
+| `node.exe scripts/browser-smoke-v539.mjs` | `[v5.39] PASS`；三组视口 × 六个 Tab 共 18 个场景，全部 `failed=0`，页面和 `.phone` 溢出均为 0。 | 当前构建、临时 Go 服务和受控 Chromium；报告见 [`report-v539.json`](test-results-browser-v539/report-v539.json)，不等同实体设备或生产 HTTPS。 |
+| CodeGraph status | 205 个文件、3666 个节点、9177 条边；当前无已知待同步代码变更。 | 静态索引，不是运行时验收。 |
+
+`go vet`、`staticcheck` 和完整前端套件的历史缺口已由本节当前 SHA 证据补齐。
 
 ## 6. 运行时与外部验收矩阵
 
 | 场景 | 最新已知证据 | 当前结论 |
 | --- | --- | --- |
-| 本地 Docker/compose | 2026-08-06 在 `APP_HOST_PORT=18080` 完成镜像构建、health、登录与项目 CRUD。 | 历史本地证据；需要使用当前 SHA 和当前环境重新验证。 |
+| 本地 Docker/compose | 2026-08-21 `docker compose version` 可用，但 `docker version` 无法连接 `dockerDesktopLinuxEngine`；未运行当前 compose。 | `【阻断】`；Docker daemon 未运行，不能宣称当前 SHA 的 Docker/compose 通过。 |
+| 当前 SHA 受控 Chromium | 2026-08-21 使用当前 `web/dist`、临时 Go 服务和 Chromium 149.0.7827.55 完成三组视口 × 六个 Tab 的 18 个场景，全部通过；服务和浏览器清理均 `ok=true`。 | `CONTROLLED_LOCAL_BROWSER`；不等同实体设备、真实 NAS 或可信生产 HTTPS。 |
 | Ollama 隔离服务 | 2026-08-07 记录过 `202 → pending → applied` 的非空计划链路。 | 历史本地模型证据；需要使用当前 SHA 和当前环境重新验证。 |
 | Redroid 5554 PWA | 2026-08-07 记录过生成、查看并接受一项计划。 | `CONTROLLED_PWA_REDROID_SUBSTITUTE`，不等同实体设备。 |
 | Redroid 原生 HTTPS | 2026-08-05 记录登录、导入、编辑和 480p 导出。 | `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不等同可信生产 HTTPS。 |
