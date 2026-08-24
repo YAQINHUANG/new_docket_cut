@@ -118,6 +118,8 @@ Local Codex 不是网页方案的机械执行器；负责在已批准范围内�
 
 不得因为任务属于一级风险就自动提交。
 
+审核后提交模式的实现内环严格停在⑦“整改、重测、文档同步、本地验收”；⑧ `commit → push`、C8 及其后的网页复审、Pre-Integration、RC 和最终集成均须等待用户另行批准，不得由 Standing Authorization 推断。
+
 ### 3.3 连续工作模式
 
 连续工作模式必须由当前任务明确选择，或由已经明确纳入 `PROJECT_DELIVERY_POLICY = CODEX_FULL_DELIVERY` 的产品目标启用；用户为当前任务指定审核后提交或只读模式时，后者优先。等价意图包括：
@@ -128,6 +130,8 @@ Local Codex 不是网页方案的机械执行器；负责在已批准范围内�
 - 其他等价的明确授权。
 
 Standing Authorization 不是第四种工作模式，只在连续工作模式、范围 X、Freeze 和适用门禁成立时生效；用户为某项任务明确指定审核后提交或只读模式时，该更严格模式优先。
+
+`TASK_DISPATCH = PRODUCT_DELIVERY` 时，任务自动从流程 C 的 C0 进入；冻结前的 Product Intent Envelope P 只服务 C2/C3 的网页设计与对抗审核。C5 将 P 与已冻结的需求、架构和计划固化为 Implementation Scope X 后，任务派发才自动转为连续工作模式；P 不能直接授权实施、Git 或外部操作。完整 P/X 契约见 [`docs/AI-ENGINEERING-WORKFLOW.md`](docs/AI-ENGINEERING-WORKFLOW.md) 第 1.3、4.2 与 5.2 节。
 
 完整的外环 1～5 和内环 ①～⑧以 [`docs/AI-ENGINEERING-WORKFLOW.md`](docs/AI-ENGINEERING-WORKFLOW.md) 第 4.2 节为准；本文件只保留连续模式的执行边界。
 
@@ -159,9 +163,9 @@ Standing Authorization 不是第四种工作模式，只在连续工作模式、
 
 `FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION`
 
-用户提出产品目标并形成范围 X 后，在连续工作模式、三级 Freeze 和适用门禁均成立时，Local Codex 可自行完成常规技术裁决、切片、测试、整改、Issue/分支/PR、commit、push 和规定后的显式正常 merge；无需为数据库/并发设计、测试方法、普通 Bug 修复或正常 Git 行为逐项重新请求技术批准。
+在连续工作模式、三级 Freeze 和范围 X 均成立时，Local Codex 可自行完成范围 X 内的常规技术裁决、切片、测试、整改、Issue、普通开发分支、commit、push、PR 和 Review 闭环；无需为数据库/并发设计、测试方法、普通 Bug 修复或正常 Git 行为逐项重新请求技术批准。C12.5 只是 Pre-Integration，不授权 merge；稳定分支的最终正常集成只能在 C14 用户验收通过后于 C15 显式执行。
 
-它不覆盖范围 X、冻结契约、Overlay 或外部授权之外的工作，尤其不覆盖真实 NAS/fnOS、用户媒体、破坏性 SQLite Migration、未授权长时间 FFmpeg、真实 Android、凭证/付费、force push、历史重写、绕过保护、auto-merge 或最终产品验收。完整边界见 [`docs/AI-ENGINEERING-WORKFLOW.md`](docs/AI-ENGINEERING-WORKFLOW.md) 第 1.2、4.2.1 与 15 节；Browser Relay 还必须通过 [`docs/AI-BROWSER-RELAY.md`](docs/AI-BROWSER-RELAY.md) 的 Preflight。
+它不覆盖范围 X、冻结契约、Overlay 或外部授权之外的工作，尤其不覆盖真实 NAS/fnOS、用户媒体、破坏性 SQLite Migration、未授权长时间 FFmpeg、Docker 生产变更、真实 Android/Redroid、凭证/付费、force push、历史重写、绕过保护、auto-merge、C14 用户最终验收或 C15 之前的最终集成。完整边界见 [`docs/AI-ENGINEERING-WORKFLOW.md`](docs/AI-ENGINEERING-WORKFLOW.md) 第 1.2、4.2.1 与 15 节；Browser Relay 还必须通过 [`docs/AI-BROWSER-RELAY.md`](docs/AI-BROWSER-RELAY.md) 的 Preflight。
 
 除以下情况外，不得把常规技术决策交给用户：产品目标存在真实业务歧义；需要密码、2FA、CAPTCHA、付费、私有账号/样例；需要不可逆删除真实数据或高风险生产操作；Overlay 指定的外部授权；批准范围完成；或需要最终产品体验验收。询问必须使用产品语言。
 
@@ -268,7 +272,7 @@ npm.cmd run build
 - 连续工作模式：在已批准范围内允许 `commit → push → 下一已批准切片`，但阶段验收后必须停止。
 - 只读模式：不修改业务代码、不 commit、不 push。
 
-任何模式都禁止 force push、历史重写、绕过分支保护、auto-merge 和自动启动未批准的新阶段。只有连续工作模式、`FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION`、范围 X 已批准且流程 C 的 C12.5 Integration Gate 通过时，才允许执行一次显式的正常 merge；审核后提交和只读模式不允许 merge。用户要求只规划、只审核或只输出提示词时，完成对应工作后立即停止。
+任何模式都禁止 force push、历史重写、绕过分支保护、auto-merge 和自动启动未批准的新阶段。C12.5 Pre-Integration 只允许进入 RC，不得在 C14 用户验收前 merge 稳定分支。只有连续工作模式、`FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION`、范围 X 已批准、C12.5 通过、C14 已验收 RC 且 C15 的最终 SHA 一致性检查完成时，才允许一次显式的正常最终集成；审核后提交和只读模式不允许 merge。用户要求只规划、只审核或只输出提示词时，完成对应工作后立即停止。
 
 ## 10. 完成报告
 

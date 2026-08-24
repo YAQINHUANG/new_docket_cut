@@ -2,6 +2,8 @@
 
 **修订历史：**
 
+- V8 (2026-08-24): 根据独立治理审核收紧 P 仅用于 C2/C3，并消除冻结前 Relay 的 X/Freeze 前置条件。
+- V7 (2026-08-24): 建立 PRODUCT_DELIVERY 的 P→X→连续模式转换、C12.5 Pre-Integration、C14 RC 绑定与 C15 最终集成门禁。
 - V6 (2026-08-24): 根据独立治理审核补齐 Relay 状态机、授权可验证性、精确网页 allowlist、Integration Gate SHA 等式和阶段/用户验收边界。
 - V5 (2026-08-24): 完善长期完整交付政策、条件式 Browser Relay、持久中继状态、Review/Fix SHA 分离、Integration Gate 与 C15 最终发布门禁。
 - V4 (2026-08-24): 新增 Codex 主导的多端技术委员会与完整交付流程，建立 Web A/B/C、完整交付委托和普通 Chat + Pro 浏览器中继门禁。
@@ -33,11 +35,19 @@ Local Codex 是本项目的总项目经理、技术负责人、架构和方案�
 
 `FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION`
 
-本政策固定用户与 Local Codex 的长期分工：用户提出产品目标、场景、期望和不可接受结果；Local Codex 将其收敛为技术范围 X，并在连续工作模式、范围 X、三级 Freeze 和适用门禁成立时，自行完成 Web A/B/C 交接、技术裁决、切片、开发、测试、整改、Issue/分支/PR、commit、push、Review 闭环和最终软件交付。用户不必逐项批准数据库/Schema 的非破坏性设计、并发模型、测试方法、普通 Bug 修复、切片顺序或正常 Git 行为。
+本政策固定用户与 Local Codex 的长期分工：用户提出产品目标、场景、期望和不可接受结果；Local Codex 以 `TASK_DISPATCH = PRODUCT_DELIVERY` 进入流程 C，将 Product Intent Envelope P 收敛为 C5 后的 Implementation Scope X，并在连续工作模式、范围 X、三级 Freeze 和适用门禁成立时，自行完成 Web A/B/C 交接、技术裁决、切片、开发、测试、整改、Issue/普通分支/PR、commit、push 和 Review 闭环。用户不必逐项批准数据库/Schema 的非破坏性设计、并发模型、测试方法、普通 Bug 修复、切片顺序或正常 Git 行为。
 
-Standing Authorization 不是第四种工作模式，也不会覆盖用户为单个任务明确选择的审核后提交或只读模式。它不覆盖范围 X 之外的新用户功能、新且未 Freeze 的三级风险、已冻结契约变更、密码、2FA、CAPTCHA、新增付费、不可逆真实数据删除、高风险生产写操作、项目 Overlay 硬门、真实 NAS/fnOS 写操作、用户媒体删除、破坏性 SQLite Migration、未授权长时间 FFmpeg、真实 Android 操作、force push、历史重写、绕过分支保护、auto-merge 或用户最终产品验收。
+Standing Authorization 不是第四种工作模式，也不会覆盖用户为单个任务明确选择的审核后提交或只读模式。它不覆盖范围 X 之外的新用户功能、新且未 Freeze 的三级风险、已冻结契约变更、密码、2FA、CAPTCHA、新增付费、不可逆真实数据删除、高风险生产写操作、项目 Overlay 硬门、真实 NAS/fnOS 写操作、用户媒体删除、破坏性 SQLite Migration、未授权长时间 FFmpeg、Docker 生产变更、真实 Android/Redroid 操作、force push、历史重写、绕过分支保护、auto-merge、C14 用户最终验收或 C15 之前的最终集成。
 
-### 1.3 文档分工
+### 1.3 PRODUCT_DELIVERY、Product Intent Envelope P 与 Implementation Scope X
+
+`TASK_DISPATCH = PRODUCT_DELIVERY` 是产品交付入口：任务接入后自动从流程 C 的 C0 开始，而不是被默认为流程 A 或 B。P 至少包含产品目标、用户场景、期望结果、不可接受结果、用户提供的业务材料/外部条件、已知约束和明确非目标，并具有可追溯的 P ID 与版本。
+
+冻结前，P 只服务 C2 Web A 设计和 C3 Web B 对抗审核，并且只能作为网页设计提示词的最小必要输入。C4 只能使用同一 P 版本产生的 C2/C3 候选需求、架构方案和审核结论，以及当前本地事实作可实施性裁决；不得把未冻结的 P 本身当作实施裁决输入。P 不是冻结需求、不是 Implementation Scope X，也不授权业务实现、Issue、分支、commit、push、PR、外部写操作或稳定分支集成。
+
+C5 必须将同一 P 版本与同时冻结的 Requirements、Architecture、Plan 编译为 Implementation Scope X。X 至少包含 X ID、P reference、允许的阶段/切片、目标分支、整改范围、非目标、架构约束、验收标准、必需验证、回滚边界和外部授权边界。C5 成功后，`TASK_DISPATCH = PRODUCT_DELIVERY` 自动转为连续工作模式并可启用 Standing Authorization；若当前任务明确指定审核后提交或只读模式，该更严格指令优先，P/X 均不得绕过。
+
+### 1.4 文档分工
 
 | 文档 | 责任 |
 | --- | --- |
@@ -104,9 +114,11 @@ Standing Authorization 不是第四种工作模式，也不会覆盖用户为单
 
 一级风险也不能绕过用户审核停点。
 
+审核后提交模式的实现内环严格停在⑦“整改、重测、文档同步、本地验收”；⑧ `commit → push`、C8 及其后的网页复审、Pre-Integration、RC 和 C15 最终集成均须等待用户另行批准。
+
 ### 4.2 连续工作模式
 
-连续工作模式必须由当前任务明确选择，或由已经明确纳入 `PROJECT_DELIVERY_POLICY = CODEX_FULL_DELIVERY` 的产品目标启用；用户为当前任务指定审核后提交或只读模式时，后者优先。等价意图包括：
+连续工作模式可由当前任务明确选择；对 `TASK_DISPATCH = PRODUCT_DELIVERY`，任务自动从流程 C C0 进入，P 支持 C2/C3 设计与对抗审核，C5 生成范围 X 后由任务派发自动转为连续模式。用户为当前任务指定审核后提交或只读模式时，后者优先。非产品交付任务的等价意图包括：
 
 - 进入连续工作模式；
 - 持续完成当前阶段；
@@ -140,11 +152,11 @@ Standing Authorization 不是第四种工作模式，也不会覆盖用户为单
 
 #### 4.2.1 Standing Full Delivery Authorization
 
-`FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION` 是第 1.2 节长期政策在连续工作模式和范围 X 内的授权标记，不是第四种工作模式。它表示用户已将范围 X 内的常规技术决策和正常 Git 流程交给 Local Codex；不得在每个 Slice、数据库/Schema 的非破坏性设计、并发模型、测试方法、普通 Bug 修复或正常 Git 动作前重新索要技术批准。
+`FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION` 是第 1.2 节长期政策在连续工作模式和范围 X 内的授权标记，不是第四种工作模式。它表示用户已将范围 X 内的常规技术决策、Issue、普通开发分支、commit、push、PR 与 Review 闭环交给 Local Codex；不得在每个 Slice、数据库/Schema 的非破坏性设计、并发模型、测试方法、普通 Bug 修复或正常 Git 动作前重新索要技术批准。
 
-在范围 X 内，Local Codex 可以决定技术架构、实施方案、切片顺序、Bug 修复、测试、普通重构、数据兼容和回滚、Issue 拆分、分支/PR、commit/push，以及是否再次请求 Web B 或请求 Web C。Browser Relay 只能在第 5 节范围内、连续工作模式和 Relay Preflight 均通过时继承这一授权；Preflight 失败不得假定浏览器、账号、Project、模型或网页输出可用。
+在范围 X 内，Local Codex 可以决定技术架构、实施方案、切片顺序、Bug 修复、测试、普通重构、数据兼容和回滚、Issue 拆分、分支/PR、commit/push，以及是否再次请求 Web B 或请求 Web C。Browser Relay 的 `P_DESIGN_RELAY` 只能在 `TASK_DISPATCH = PRODUCT_DELIVERY` 的 C2/C3、P 的最小披露和 Relay Preflight 均通过时发送设计或复审请求，不继承实现或 Git 权限；`X_DELIVERY_RELAY` 只能在第 5 节范围 X 内、连续工作模式和 Relay Preflight 均通过时继承这一授权。Preflight 失败不得假定浏览器、账号、Project、模型或网页输出可用。
 
-Standing Authorization 不覆盖三级 Freeze、项目 Overlay、真实 NAS/fnOS 写操作、用户媒体删除、破坏性 SQLite Migration、未授权长时间 FFmpeg、真实 Android 操作、凭证/付费/生产授权、范围 X 之外的工作、force push、历史重写、绕过分支保护、auto-merge 或用户最终产品验收。正常 merge 仍须遵循第 5 节 C12.5 和第 15 节的显式门禁。
+Standing Authorization 不覆盖三级 Freeze、项目 Overlay、真实 NAS/fnOS 写操作、用户媒体删除、破坏性 SQLite Migration、未授权长时间 FFmpeg、Docker 生产变更、真实 Android/Redroid 操作、凭证/付费/生产授权、范围 X 之外的工作、force push、历史重写、绕过分支保护、auto-merge、C14 用户最终产品验收或 C15 之前的最终集成。C12.5 只作 Pre-Integration；稳定分支的最终正常集成仍须在 C14 通过后遵循 C15 与第 15 节的显式门禁。
 
 ### 4.3 只读模式
 
@@ -184,23 +196,23 @@ Web B 必须重点检查：DB 与文件系统一致性、陈旧 goroutine/task�
 
 | 编号 | 阶段 | 责任与门禁 |
 | --- | --- | --- |
-| C0 | 用户需求接入 | 用户以产品语言说明目标、场景、期望和不可接受结果；Local Codex 补足技术定义。 |
+| C0 | 用户需求接入 | `TASK_DISPATCH = PRODUCT_DELIVERY` 时自动进入流程 C；用户以产品语言说明目标、场景、期望和不可接受结果，Local Codex 建立带 P ID/版本的 Product Intent Envelope P。 |
 | C1 | 真实项目基线 | Local Codex 核对仓库、分支、SHA、工作树、upstream、当前证据、动态状态和红线。 |
-| C2 | Web A 设计 | Web A 提供需求、架构和阶段方案，附范围、非目标、验收和风险。 |
-| C3 | Web B 对抗审核 | Web B 独立审查 C2，尝试证明方案不可实施、不安全或范围不当。 |
+| C2 | Web A 设计 | Web A 以 P 为冻结前最小必要输入，提供需求、架构和阶段方案，附范围、非目标、验收和风险；P 不授权实施。 |
+| C3 | Web B 对抗审核 | Web B 以同一 P 版本独立审查 C2，尝试证明方案不可实施、不安全或范围不当。 |
 | C4 | 本地可实施性与裁决 | Local Codex 用当前源码、测试、Runtime、数据库和外部事实作技术裁决。 |
-| C5 | Freeze | Requirements、Architecture 和 Plan 同时冻结；三级任务未冻结不得进入实施。 |
+| C5 | Freeze 与 Scope X | Requirements、Architecture、Plan 和 P reference 同时冻结并编译为 Implementation Scope X；`PRODUCT_DELIVERY` 任务派发自动转为连续模式，显式审核后提交/只读指令仍优先。 |
 | C6 | Issue / Slice | 已冻结审核问题按流程 A 创建 Issue；已冻结阶段工作按流程 B 建立 Slice。候选 Finding 不得在此直接创建 Issue。 |
 | C7 | 本地闭环 | Local Codex 开发、测试、独立代码审核、整改和本地验收。 |
-| C8 | Review SHA 交接 | 当前工作模式允许时执行 `commit → push → PR`，产生 `Review SHA`；审核后提交模式必须先在 C7 停止等待用户批准。 |
+| C8 | Review SHA 交接 | 当前工作模式允许时执行 `commit → push → PR`，产生 `Review SHA`；审核后提交模式必须严格在 C7/内环⑦停止等待用户批准。 |
 | C9 | Web B Code Review | Web B 只审 `Baseline SHA → Review SHA`，输出 `WEB_B_CODE_REVIEW`；`PASS` 进入 C11，`CHANGES_REQUIRED` 进入 C10，`BLOCKED` 停止。 |
-| C10 | 整改、Fix SHA 与 Fix Review | Local Codex 验证有效 Finding、整改、重测并 push，产生 `Fix SHA`；Web B 只审 `Review SHA → Fix SHA` 并输出 `WEB_B_FIX_REVIEW`，未通过则循环本步骤。 |
+| C10 | 整改、Fix SHA 与 Fix Review | Local Codex 验证有效 Finding、整改、重测并 push，产生 `Fix SHA`；Web B 只审 `Review SHA → Fix SHA` 并输出 `WEB_B_FIX_REVIEW`；只有精确 `PASS` 才能进入 C11，其他裁决循环本步骤或停止。 |
 | C11 | Web A 阶段验收 | Web A 基于当前目标 SHA、证据和 Freeze 输出阶段验收；适用的 Issue 最终验收不得被跳过。 |
 | C12 | Web C Release Gate | 仅在 Web C 适用时执行；正式 Release、严重分歧或三级高风险事项不得省略。 |
-| C12.5 | Integration Gate | Local Codex 核验可合入条件；未通过不得 merge，未使用 PR/merge 的仓库必须显式记录 `NOT_APPLICABLE` 与原因。 |
-| C13 | Release Candidate / 可运行产品交付 | Local Codex 准备可运行构建或部署产物、交接、回滚信息和未关闭风险；这不是 Final Release。 |
-| C14 | 用户最终产品验收 | 用户验证可导入、预览、整理和编辑视频，AI 计划可用，导出正确，项目/媒体安全，且页面与移动端易用。 |
-| C15 | Final Release / Tag / Issue Close | 只有 C14 通过且所有适用门禁满足时，才执行最终发布、Tag 或对应范围的 Issue Close。 |
+| C12.5 | Pre-Integration Gate | Local Codex 核验 RC 的固定 Target SHA、目标稳定分支基线、PR/checks/review/线程、Freeze、回滚与产物；只允许进入 C13，不得 merge 稳定分支。 |
+| C13 | Release Candidate / 可运行产品交付 | Local Codex 为固定 RC Target SHA 准备可运行构建或部署产物、交接、回滚信息和未关闭风险；这不是 Final Release 或最终集成。 |
+| C14 | 用户最终产品验收 | 用户只验收 C13 固定 RC Target SHA 及其产物：可导入、预览、整理和编辑视频，AI 计划可用，导出正确，项目/媒体安全，且页面与移动端易用。 |
+| C15 | Final Integration / Release / Tag / Issue Close | 只有 C14 通过、Pre-Integration 仍未陈旧且最终 SHA 一致性核验完成时，才允许显式正常集成稳定分支、发布、Tag 或对应范围的 Issue Close。 |
 
 正式网页交接的会话、模型、提示词、输出完成检测、Relay Preflight、持久中继状态和固定裁决字段由 [`AI-BROWSER-RELAY.md`](AI-BROWSER-RELAY.md) 规定。网页不能确认普通 Chat、Pro、正确账号/Project、额度或完整输出时，C2/C3/C9/C10/C11/C12 必须 fail-closed。
 
@@ -210,19 +222,25 @@ Web B 必须重点检查：DB 与文件系统一致性、陈旧 goroutine/task�
 
 只有 C9 的有效 `CHANGES_REQUIRED` 进入 C10 后，整改、重测并 push 的新 SHA 才是 `Fix SHA`。`WEB_B_FIX_REVIEW` 只能以 `Review SHA → Fix SHA` 为输入；旧 SHA 的审核结论不能覆盖新提交。C9 直接 `PASS` 时，`Fix SHA = NOT_APPLICABLE`，不伪造修复复审。
 
-### 5.4 C12.5 Integration Gate
+`WEB_B_FIX_REVIEW: CONDITIONAL_PASS` 不是通过。它必须冻结未满足条件、回到 C10 验证/整改/重测，并在对应 Target SHA 上取得新的精确 `WEB_B_FIX_REVIEW: PASS`。`CONDITIONAL_PASS`、`FAIL` 和 `BLOCKED` 都不得进入 C11、C12、C12.5、C13、C14、C15 或触发任何 merge。
 
-Integration Gate 的目标 SHA 固定为：发生 C10 时 `Target SHA = expected head SHA = PR HEAD = Fix SHA`；C9 直接通过时 `Target SHA = expected head SHA = PR HEAD = Review SHA`。required checks、适用 Review 结论和未解决 review thread 都必须对应该同一 Target SHA。任何一项缺失、失败、陈旧、不同 PR HEAD 或与当前 Target SHA 不一致时不得 merge。
+### 5.4 C12.5 Pre-Integration Gate
 
-没有 PR 且冻结范围明确无需 merge 时，必须写 `INTEGRATION_GATE: NOT_APPLICABLE`，同时记录具体原因、Target SHA、当前远端分支和无 PR/merge 证据；仍须完成同一 Target SHA 的测试、复审、Freeze、工作树和产物核验。该有效 `NOT_APPLICABLE` 表示 Gate 已执行，可满足 C13 的“有效 Gate 结果”条件，但不等于已经合入，也绝不授权 merge。只有连续工作模式、Standing Authorization、范围 X、`INTEGRATION_GATE: PASS` 且 Git 平台保护未被绕过时，Local Codex 才能执行一次显式的正常 merge。
+Pre-Integration Gate 的 RC Target SHA 固定为：发生 C10 时 `RC Target SHA = expected head SHA = PR HEAD = Fix SHA`；C9 直接通过时 `RC Target SHA = expected head SHA = PR HEAD = Review SHA`。required checks、适用 Review 结论和未解决 review thread 都必须对应该同一 RC Target SHA，并同时记录目标稳定分支的基线 SHA、RC 产物标识/摘要和 Freeze reference。任何一项缺失、失败、陈旧、不同 PR HEAD 或与当前 RC Target SHA 不一致时不得进入 C13。
+
+C12.5 输出 `PRE_INTEGRATION_GATE: PASS | FAIL | BLOCKED | NOT_APPLICABLE`。没有 PR 且冻结范围明确无需 merge 时，才允许 `NOT_APPLICABLE`，并记录具体原因、RC Target SHA、当前远端分支和无 PR/merge 证据；仍须完成同一 RC Target SHA 的测试、复审、Freeze、工作树和产物核验。有效的 `PASS` 或 `NOT_APPLICABLE` 仅表示可以进入 C13，不等于已合入，绝不授权 merge、Tag、发布或 Close。
+
+C12.5 是 Pre-Integration，不得在 C14 用户验收前 merge 稳定分支。C14 只能验收其固定 RC Target SHA 和记录的 RC 产物；目标稳定分支、PR HEAD、RC Target SHA 或产物摘要任一变化时，Pre-Integration 已陈旧，必须回到 C12.5，并按变化重新建立 RC 和 C14 验收。
 
 ### 5.5 用户介入与最终交付
 
 除真实产品语义歧义、密码/2FA/CAPTCHA、付费或开通服务、私有账号/样例/业务数据、不可逆真实数据删除、高风险生产操作、Overlay 指定的外部授权、范围 X 完成或最终产品体验验收外，Codex 不得中断用户处理常规技术决策。所有询问必须使用产品语言。
 
-C13 不等于“代码写完”或 Final Release。C13 的 Release Candidate 只有在需求和 Freeze 未被破坏、所有 Slice 与验收标准有当前 SHA 证据、必需测试/Runtime/DB/设备验证完成、本地独立审核和 Web B 复审通过、Web A 阶段技术/功能验收通过、适用的 Web C Release Gate 与 C12.5 的有效结果（`PASS`，或无 PR/merge 时有证据的 `NOT_APPLICABLE`）已取得、文档与 Git 一致、构建或部署产物可用、回滚明确且外部阻断未伪装为 PASS 时，才能交给用户 C14 验收。
+C13 不等于“代码写完”、最终集成或 Final Release。C13 的 Release Candidate 只有在需求和 Freeze 未被破坏、所有 Slice 与验收标准有当前 SHA 证据、必需测试/Runtime/DB/设备验证完成、本地独立审核和 Web B 复审通过、Web A 阶段技术/功能验收通过、适用的 Web C Release Gate 与 C12.5 的有效结果（`PRE_INTEGRATION_GATE: PASS`，或无 PR/merge 时有证据的 `NOT_APPLICABLE`）已取得、文档与 Git 一致、构建或部署产物可用、回滚明确且外部阻断未伪装为 PASS 时，才能交给用户 C14 验收。RC 报告必须固定 RC Target SHA、产物标识/摘要、目标稳定分支基线和回滚边界。
 
-用户 C14 验收失败时，不得发布 Final、Tag 或提前 Close Issue；必须保留或回滚 Release Candidate，回到对应 Slice 整改并重新经过适用门禁。只有 C14 通过后才进入 C15。
+用户 C14 只能对固定 RC Target SHA 与其产物作产品体验验收。C14 失败时，不得最终集成、发布、Tag 或提前 Close Issue；必须保留或回滚 Release Candidate，回到对应 Slice 整改并重新经过适用门禁。C14 通过后才进入 C15。
+
+C15 前必须再次确认：RC Target SHA、PR HEAD、RC 产物摘要、目标稳定分支基线和 C12.5 记录均未陈旧。满足连续工作模式、Standing Authorization、范围 X、C14 通过和 Git 平台保护后，才允许一次显式的正常最终集成，并记录 Final Integration SHA。若最终集成涉及目标稳定分支移动、冲突解决、rebase、额外提交或任何导致最终树不等于“已验收 RC Target SHA + 已固定稳定基线”的变化，Final Integration SHA 不得继承 C14 验收；必须重新执行适用的 C12.5、RC 验证和 C14，之后才能发布、Tag 或 Close。
 
 ## 6. 启动与基线
 
@@ -469,9 +487,9 @@ Redroid、mock、固定 fixture、桌面 Chromium、历史截图、受控 HTTPS 
 - 连续工作模式：在已批准阶段、任务和范围内允许 `commit → push → 下一已批准切片`；阶段验收后进入外环 4，只有下一阶段未获明确批准时才停止。
 - 只读模式：不修改业务代码、不 commit、不 push。
 
-在连续工作模式且 `FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION` 的范围 X 内，Local Codex 可以创建/更新 Issue、创建普通开发分支、commit、push、创建 PR、回复 Review 和更新 Issue。只有 C12.5 Integration Gate 核验当前 expected head SHA、required checks、适用 Review、未解决线程、Freeze、Target branch、Migration/rollback、构建产物、Web A、适用 Web C、工作树和 PR 状态均通过后，才允许一次显式的正常 merge。
+在连续工作模式且 `FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION` 的范围 X 内，Local Codex 可以创建/更新 Issue、创建普通开发分支、commit、push、创建 PR、回复 Review 和更新 Issue。C12.5 Pre-Integration 核验 RC Target SHA、目标稳定分支基线、required checks、适用 Review、未解决线程、Freeze、Migration/rollback、构建产物、Web A、适用 Web C、工作树和 PR 状态，但仅允许进入 C13，绝不在 C14 用户验收前 merge 稳定分支。
 
-没有 PR 或无需 merge 的仓库必须记录 `INTEGRATION_GATE: NOT_APPLICABLE` 和具体原因；不得静默跳过。流程 C 的完整产品交付范围只有 C14 用户最终产品验收通过后才能在 C15 执行 Final Release、Tag 或 Issue Close；用户验收失败时不得提前关闭。
+没有 PR 或无需 merge 的仓库必须记录 `PRE_INTEGRATION_GATE: NOT_APPLICABLE` 和具体原因；不得静默跳过。流程 C 的完整产品交付范围只有 C14 用户最终产品验收通过、C12.5 未陈旧且 C15 已核验最终 SHA 一致性后，才能显式正常最终集成稳定分支、执行 Final Release、Tag 或 Issue Close；用户验收失败时不得提前集成或关闭。
 
 任何模式都禁止 force push、历史重写、绕过分支保护、跳过 required checks、提前关闭 Issue、删除未经授权的远程分支和 auto-merge。正常 merge 不是自动行为，必须在全部适用门禁通过后显式执行。以下情况停止并报告，不自动进入下一阶段：
 
@@ -496,7 +514,7 @@ FULL_DELIVERY_DELEGATION / 批准范围 X：
 流程 A / 流程 B / 流程 C 结果：
 Web A/B/C 与 LOCAL_TECHNICAL_DECISION：
 Relay Preflight、持久状态、会话合同、模型与输出完成状态：
-Integration Gate / Release Candidate / 用户最终验收：
+Pre-Integration / RC Target SHA 与产物 / 用户最终验收 / Final Integration SHA：
 测试与运行时证据：
 独立审核结果：
 阻断项与剩余风险：

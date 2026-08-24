@@ -2,6 +2,8 @@
 
 **修订历史：**
 
+- V5 (2026-08-24): 根据独立治理审核分离 P 设计与 X 交付的 Preflight，避免冻结前要求 X 或 Freeze。
+- V4 (2026-08-24): 增加 PRODUCT_DELIVERY 的 P/X Relay 分界、owner/lease/fencing token、Conditional Pass 阻断和 C15 最终集成 SHA 门禁。
 - V3 (2026-08-24): 将 Relay Lock、发送状态、模式授权证明、精确 allowlist 和 Integration Gate SHA 等式补成可执行的 fail-closed 契约。
 - V2 (2026-08-24): 补齐条件式自动 Relay、Preflight、`.ai/` 持久状态、网页不可信输入边界、Review/Fix SHA 分离、Integration Gate 与 C15 交接。
 - V1 (2026-08-24): 建立 Web A/B/C 普通 Chat + Pro 交接、会话合同、提示词去重、输出完成检测、裁决字段和 fail-closed 规则。
@@ -12,16 +14,12 @@
 
 本协议只适用于 Local Codex 向网页技术委员会提交正式设计、审核、修复复审、阶段验收或 Release Gate 请求。网页技术委员会只输出技术意见，不能直接修改本地代码、Git、GitHub Issue、PR、配置、数据、设备或外部环境。
 
-Browser Relay 在以下条件全部成立时可以自动打开已获授权的本地内置浏览器或 Codex Chrome 扩展、进入 ChatGPT 网页普通 Chat、查找指定 Web A/B/C Project、选择 Pro、发送已去重 Prompt、观察输出、保存裁决并回到本地流程：
+Browser Relay 可以自动打开已获授权的本地内置浏览器或 Codex Chrome 扩展、进入 ChatGPT 网页普通 Chat、查找指定 Web A/B/C Project、选择 Pro、发送已去重 Prompt、观察输出、保存裁决并回到本地流程，但只能走以下两条受限路径之一：
 
-1. 当前处于连续工作模式。
-2. `PROJECT_DELIVERY_POLICY = CODEX_FULL_DELIVERY` 且 `FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION` 生效。
-3. 当前动作属于已冻结的范围 X。
-4. 本文件第 4 节 Relay Preflight 通过。
-5. 不存在安全、登录、模型、账号、网页输出或外部阻断。
-6. 网页动作不突破项目 Overlay 和 [AI 工程工作流](AI-ENGINEERING-WORKFLOW.md) 的硬门。
+1. `P_DESIGN_RELAY`：当前任务为 `TASK_DISPATCH = PRODUCT_DELIVERY`，Flow C 位于 C2 或 C3，Product Intent Envelope P 的 ID/版本/摘要可确认，且本文件第 4 节 Relay Preflight 通过。它只允许发送 Web A 设计或 Web B 对抗审核提示词，不能创建或修改业务代码、Issue、分支、commit、push、PR、稳定分支或外部环境。
+2. `X_DELIVERY_RELAY`：C5 已将 P 与冻结契约固化为 Implementation Scope X，当前处于连续工作模式，`PROJECT_DELIVERY_POLICY = CODEX_FULL_DELIVERY` 与 `FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION` 生效，当前动作属于 X，且 Relay Preflight 通过。
 
-任一条件不成立时不得自动发送 Prompt。Preflight 失败但可以由受权人员人工完成网页交接时标记 `MANUAL_WEB_HANDOFF`；无法人工交接时输出 【网页交接条件阻断】。无论自动还是人工，浏览器可见状态都不是当前 GitHub SHA、测试、Runtime 或外部验收的替代证据。
+两条路径都必须没有安全、登录、模型、账号、网页输出或外部阻断，且不得突破项目 Overlay 和 [AI 工程工作流](AI-ENGINEERING-WORKFLOW.md) 的硬门。审核后提交或只读任务指令始终优先；审核后提交的实施内环仍严格停在⑦。任一条件不成立时不得自动发送 Prompt。Preflight 失败但可以由受权人员人工完成网页交接时标记 `MANUAL_WEB_HANDOFF`；无法人工交接时输出 【网页交接条件阻断】。无论自动还是人工，浏览器可见状态都不是当前 GitHub SHA、测试、Runtime 或外部验收的替代证据。
 
 现行流程、工作模式、Freeze、Issue 生命周期和 Git 权限见 [AI 工程工作流](AI-ENGINEERING-WORKFLOW.md)。项目长期数据、安全和外部操作红线见 [项目覆盖层](PROJECT-AGENT-OVERLAY.md)。
 
@@ -85,9 +83,8 @@ Project Memory: Project-only
 - 三个 Project 均确认使用 Project-only memory，且设置已完成传播。
 - 模型选择器可选择 `Pro`，不存在额度耗尽或 fallback。
 - `.ai/` 已被 Git 忽略，本地 relay-state 可读写。
-- Git、`gh` 或 GitHub Connector/API 至少有一条已授权、可用的正常交接路径。
-- 当前工作模式明确为连续工作模式，且没有覆盖它的审核后提交或只读任务指令。
-- `PROJECT_DELIVERY_POLICY`、Standing Authorization 来源、范围 X 批准引用、当前分支、Baseline SHA、Stage/Slice 和 Freeze reference 可确认且相互一致。
+- 对 `P_DESIGN_RELAY`：`TASK_DISPATCH = PRODUCT_DELIVERY`、Flow C=C2/C3、P ID/版本/摘要、当前 Branch、Baseline SHA 和 P 的最小必要披露范围可确认；X 批准引用、Freeze reference、RC 与 Final Integration 字段必须明确为 `NOT_CREATED` 或 `NOT_APPLICABLE`，不得要求或伪造其已经存在。
+- 对 `X_DELIVERY_RELAY`：当前工作模式明确为连续工作模式，且没有覆盖它的审核后提交或只读任务指令；Git、`gh` 或 GitHub Connector/API 至少有一条已授权、可用的正常交接路径；`PROJECT_DELIVERY_POLICY`、Standing Authorization 来源、范围 X 批准引用、当前分支、Baseline SHA、Stage/Slice 和 Freeze reference 可确认且相互一致，且 P reference 已绑定 X。
 
 任何 Preflight 项失败时不得跳过网页审核或伪装自动闭环可用。可以人工交接时记录 `MANUAL_WEB_HANDOFF` 和缺失自动条件；无法人工交接时输出 【网页交接条件阻断】。Preflight 仅证明当前可开始网页交接，不证明网页裁决、GitHub 状态、测试或外部验收通过。
 
@@ -112,15 +109,17 @@ Relay 的本地运行状态统一放在被 Git 忽略的 `.ai/`，不创建可�
 
 不得将密码、Token、Cookie、2FA、CAPTCHA、私钥、未脱敏真实数据或敏感完整 URL 写入 `.ai/`。会话记录仅保留完成交接所需的受控摘要、脱敏 Chat ID 与 Prompt SHA256；Prompt 本体中的敏感材料不得复制到状态文件。
 
-`relay-state.json` 至少记录：Repository、canonical repository root、Branch、Baseline SHA、Review SHA、Fix SHA、Freeze reference、范围 X、范围 X 批准引用、Stage/Slice、当前 Flow C 状态、当前工作模式、工作模式来源、`PROJECT_DELIVERY_POLICY`、Standing Authorization 状态及来源、Web Role、Project、Chat ID、Prompt SHA256、send status、retry count、observation budget、verdict、next action 和 last successful timestamp。
+`relay-state.json` 至少记录：Repository、canonical repository root、Branch、Task Dispatch、P ID/版本/摘要、X ID、范围 X 批准引用、C5 Dispatch Source、Baseline SHA、Review SHA、Fix SHA、RC Target SHA、RC 产物标识/摘要、目标稳定分支基线、Final Integration SHA、Freeze reference、Stage/Slice、当前 Flow C 状态、当前工作模式、工作模式来源、`PROJECT_DELIVERY_POLICY`、Standing Authorization 状态及来源、Web Role、Project、Chat ID、Prompt SHA256、send status、retry count、observation budget、verdict、next action 和 last successful timestamp。
 
 发送状态只能为 `NOT_SENT`、`SEND_IN_FLIGHT`、`SENT_CONFIRMED` 或 `SEND_UNKNOWN`。执行网页发送前，必须先在持久状态中原子写入 `SEND_IN_FLIGHT`、Prompt SHA256、Chat ID 和 Lock Owner；完成页面发送并确认该条 Prompt 可见后，才能写入 `SENT_CONFIRMED`。可以证明尚未启动页面发送时才允许回到 `NOT_SENT`。一旦页面发送可能已经发生、浏览器崩溃或状态与页面不一致，必须写 `SEND_UNKNOWN`，不得自动重发同一 Prompt，只能 `MANUAL_WEB_HANDOFF`。
 
-Relay Lock 必须使用操作系统支持的原子独占创建取得，不得先检查后覆盖。Lock 至少包含 Lock Owner UUID、canonical repository root、进程标识及启动标识、创建时间、最后心跳和状态版本。只有 Lock Owner 与当前进程完全匹配时才能续租或释放 Lock，且必须先持久化终态再释放。发现已有 Lock 时，自动 Relay 必须先验证 Owner 是否仍存活；无法证明 Owner 已退出、无法比对状态版本、或底层文件系统不支持原子抢锁/rename 时，停止自动 Relay。失效 Lock 只能在原 Owner 已确认退出、`SEND_IN_FLIGHT` 已转为 `SEND_UNKNOWN`、前态已审计保存且以原子方式完成抢锁后恢复；不得静默删除或抢占 Lock。
+Relay Lock 必须使用操作系统支持的原子独占创建取得，不得先检查后覆盖。Lock 至少包含 Lock Owner UUID、canonical repository root、进程标识及启动标识、创建时间、Lease ID、lease expires at、最后心跳、单调递增的 Fencing Token 和状态版本。Lease 到期不等于可以静默抢锁：发现已有 Lock 时，自动 Relay 必须先验证 Owner 是否仍存活、Lease 是否按规则失效且状态版本未变化；无法证明时停止自动 Relay。
 
-状态写入必须依次执行：同目录临时文件写入 → flush / fsync → 原子 rename → 更新 relay lock → 记录前态和后态。若底层文件系统无法保证此顺序或原子 rename，不得退化为最佳努力写入，应停止自动 Relay。每个 Repository 同时只能有一个有效 Relay Lock。
+每次状态写入、网页发送、Lease 续租和失效恢复都必须同时校验 Lock Owner 与 Fencing Token。原子获得新 Lock 时必须生成大于历史值的新 Fencing Token；任何旧 Owner、过期 Lease 或较小 Token 的迟到写入/发送均必须拒绝并记录 `SEND_UNKNOWN`。只有 Lock Owner 与当前进程完全匹配、Lease 未过期且 Token 仍为当前值时才能续租或释放 Lock，且必须先持久化终态再释放。失效 Lock 只能在原 Owner 已确认退出、`SEND_IN_FLIGHT` 已转为 `SEND_UNKNOWN`、前态已审计保存且以原子方式获得新 Token 后恢复；不得静默删除或抢占 Lock。
 
-进程或浏览器重启后必须：读取 relay-state、验证当前工作模式/Standing Authorization/范围 X/Freeze、验证 Git 基线、验证 Chat 与最后一条 Prompt。遗留 `SEND_IN_FLIGHT` 必须先转为 `SEND_UNKNOWN`；只有 `NOT_SENT` 才能自动发送，`SENT_CONFIRMED` 只能继续观察输出，`SEND_UNKNOWN` 必须人工交接。不得只凭本地状态认定网页审核为 PASS。
+状态写入必须依次执行：校验 Owner/Lease/Fencing Token → 同目录临时文件写入 → flush / fsync → 原子 rename → 以同一 Token 更新 relay lock → 记录前态和后态。若底层文件系统无法保证此顺序、原子 rename 或 Token 比较，不得退化为最佳努力写入，应停止自动 Relay。每个 Repository 同时只能有一个有效 Relay Lock。
+
+进程或浏览器重启后必须：读取 relay-state、验证 P 或 X 的适用阶段、当前工作模式/Standing Authorization/范围 X/Freeze、验证 Git 基线、验证 Chat 与最后一条 Prompt，并检查已有 Lease。若已有未过期 Lease 的 Owner 仍有效，必须停止自动 Relay；只有在 Lease 已按规则失效、原 Owner 已确认退出或恢复条件成立时，才能原子获得新的 Lease 与更高 Fencing Token。遗留 `SEND_IN_FLIGHT` 必须先转为 `SEND_UNKNOWN`；只有 `NOT_SENT` 才能自动发送，`SENT_CONFIRMED` 只能继续观察输出，`SEND_UNKNOWN` 必须人工交接。不得只凭本地状态认定网页审核为 PASS。
 
 ## 6. 浏览器信任边界与 Prompt Injection
 
@@ -139,9 +138,18 @@ Relay Lock 必须使用操作系统支持的原子独占创建取得，不得先
 ~~~text
 Repository:
 Branch:
+Task Dispatch:
+P ID / Version / SHA256:
+X ID:
+X Approval Reference:
+C5 Dispatch Source:
 Baseline SHA:
 Review SHA:
 Fix SHA:
+RC Target SHA:
+RC Artifact ID / SHA256:
+Stable Target Branch / Baseline SHA:
+Final Integration SHA:
 Target SHA:
 Freeze Reference:
 Approved Scope X:
@@ -173,19 +181,21 @@ Next Action:
 Last Successful At:
 ~~~
 
-任何关键字段缺失、彼此不一致、无法回溯到当前 Freeze，或 Target SHA 尚未按请求类型准备好时，不发送提示词。自动 Relay 还必须确认 `Current Work Mode = CONTINUOUS`、工作模式来源与当前任务一致、Standing Authorization 来源可追溯、范围 X 批准引用和 Freeze reference 绑定同一范围；任何审核后提交或只读指令优先并阻止自动发送。设计审核可以使用冻结前的 Baseline SHA；C9 代码审核的 Target SHA 必须等于 Review SHA；C10 修复复审的 Target SHA 必须等于 Fix SHA；阶段验收和 Release Gate 必须明确其真实目标 SHA。
+`P_DESIGN_RELAY` 的 P ID/版本/摘要、Flow C=C2/C3、当前 Branch、Baseline SHA 和最小披露范围任一缺失或彼此不一致时，不发送提示词；X/Freeze/RC/Final Integration 字段必须显式写 `NOT_CREATED` 或 `NOT_APPLICABLE`，不得伪造实施授权。`X_DELIVERY_RELAY` 的关键字段缺失、彼此不一致、无法回溯到当前 Freeze，或 Target SHA 尚未按请求类型准备好时，不发送提示词；它还必须确认 `Current Work Mode = CONTINUOUS`、工作模式来源与当前任务一致、Standing Authorization 来源可追溯、范围 X 批准引用和 Freeze reference 绑定同一范围。任何审核后提交或只读指令优先并阻止实施/Git Relay。设计审核可以使用冻结前的 Baseline SHA；C9 代码审核的 Target SHA 必须等于 Review SHA；C10 修复复审的 Target SHA 必须等于 Fix SHA；C13/C14 的 Target SHA 必须等于 RC Target SHA，C15 必须记录独立的 Final Integration SHA。
 
 ## 8. 提示词合同与重复发送防护
 
 每份正式提示词至少包含：
 
-- 会话合同中的 Repository、Branch、Baseline SHA、Target SHA、范围 X、Stage、Slice 和角色；
+- 会话合同中的 Repository、Branch、Task Dispatch、P 或 X 的适用 reference、Baseline SHA、Target SHA、范围 X、Stage、Slice 和角色；
 - 当前任务类型、冻结范围、非目标、架构约束、验收标准和必需验证；
 - 只允许使用的事实材料、证据等级和已知外部阻断；
 - 请求的问题、期望输出结构、固定裁决字段和不得越界的事项；
 - 对 Web A/B/C 的职责边界，以及网页结论不能直接修改本地状态的说明。
 
-发送前计算 Prompt SHA256，并同时记录 Chat ID、Prompt Hash、最后一条用户消息和发送状态。页面卡顿、刷新或恢复后，先核对这些记录与聊天内容；不得重复提交同一 Prompt，避免产生并发且相互矛盾的技术结论。
+P 用于 C2/C3 时只可发送经最小披露处理的产品目标、场景、期望、不可接受结果、约束和非目标；不得发送密码、Token、Cookie、真实证书、Secret、本机/NAS 路径、内部 URL、私有媒体、原始模型响应或可还原敏感材料。状态只保存 P ID/版本/摘要，不保存完整敏感 P。
+
+发送前计算 Prompt SHA256，并同时记录 Chat ID、Prompt Hash、最后一条用户消息、Lock Owner、Lease ID、Fencing Token 和发送状态。页面卡顿、刷新或恢复后，先核对这些记录与聊天内容和当前 Token；不得重复提交同一 Prompt，避免产生并发且相互矛盾的技术结论。
 
 ## 9. 输出完成检测、补全与重试
 
@@ -245,11 +255,13 @@ WEB_C_RELEASE_GATE: PASS_WITH_DECLARED_LIMITS
 WEB_C_RELEASE_GATE: FAIL
 WEB_C_RELEASE_GATE: BLOCKED
 
-INTEGRATION_GATE: PASS
-INTEGRATION_GATE: FAIL
-INTEGRATION_GATE: BLOCKED
-INTEGRATION_GATE: NOT_APPLICABLE
+PRE_INTEGRATION_GATE: PASS
+PRE_INTEGRATION_GATE: FAIL
+PRE_INTEGRATION_GATE: BLOCKED
+PRE_INTEGRATION_GATE: NOT_APPLICABLE
 ~~~
+
+`WEB_B_FIX_REVIEW: CONDITIONAL_PASS` 不是通过裁决。必须冻结全部未满足条件、回到 C10 验证/整改/重测，并在对应 Target SHA 上重新获得精确 `WEB_B_FIX_REVIEW: PASS`。`CONDITIONAL_PASS`、`FAIL` 与 `BLOCKED` 均不得进入 C11、C12、C12.5、C13、C14、C15 或触发任何 merge、发布、Tag、Close。
 
 网页结论不是自动指令。Local Codex 必须结合当前源码、Git diff、测试、Runtime、数据库、设备或外部环境，以及当前 Freeze 输出下列状态之一：
 
@@ -287,7 +299,7 @@ Web A 主审核
 
 第一次发现疑点不得创建 Issue。Issue 按根因加整改边界拆分。Fix SHA 已 push、测试通过或 Local Codex 自称修好均不等于可以 Close；只有 Web B 修复复审和 Web A 最终技术验收均通过后，才可按当前工作模式和 Git 门禁关闭。Web A 技术验收不替代 C14 用户最终产品验收。
 
-C8 的首次 push 产生 `Review SHA`，C9 的 `WEB_B_CODE_REVIEW` 只能审 `Baseline SHA → Review SHA`。C9 要求整改时，C10 才产生 `Fix SHA`，`WEB_B_FIX_REVIEW` 只能审 `Review SHA → Fix SHA`；不得把首次实现 SHA 称为 Fix SHA，也不得用旧 SHA 的 Review 结论审核新提交。C9 直接通过时，`Fix SHA = NOT_APPLICABLE`。
+C8 的首次 push 产生 `Review SHA`，C9 的 `WEB_B_CODE_REVIEW` 只能审 `Baseline SHA → Review SHA`。C9 要求整改时，C10 才产生 `Fix SHA`，`WEB_B_FIX_REVIEW` 只能审 `Review SHA → Fix SHA`；不得把首次实现 SHA 称为 Fix SHA，也不得用旧 SHA 的 Review 结论审核新提交。C9 直接通过时，`Fix SHA = NOT_APPLICABLE`。只有精确 `WEB_B_FIX_REVIEW: PASS` 才能进入 C11；`CONDITIONAL_PASS` 不得被当作通过。
 
 代码审核、修复复审、阶段验收与 Release Gate 只能审真实 push 后的 Target SHA。审核后提交模式在用户批准前没有 Target SHA 交接，必须停在本地验收和完成报告。属于流程 C 完整产品交付范围的 Issue，只能在 C14 用户验收通过后的 C15 Close；用户验收失败时必须回到对应 Slice，不得提前关闭。
 
@@ -296,12 +308,12 @@ C8 的首次 push 产生 `Review SHA`，C9 的 `WEB_B_CODE_REVIEW` 只能审 `Ba
 本协议映射 [AI 工程工作流](AI-ENGINEERING-WORKFLOW.md) 的流程 C，而不替代它：
 
 ~~~text
-C0 用户需求
+C0 PRODUCT_DELIVERY 用户需求与 Product Intent Envelope P
 → C1 真实基线
-→ C2 Web A 设计
-→ C3 Web B 设计审核
+→ C2 Web A 设计（P_DESIGN_RELAY）
+→ C3 Web B 设计审核（同一 P）
 → C4 Local 技术裁决
-→ C5 Requirements / Architecture / Plan Freeze
+→ C5 P + Requirements / Architecture / Plan Freeze → Implementation Scope X → 连续模式
 → C6 已冻结 Issue / Slice
 → C7 本地开发、测试、独立审核、整改
 → C8 commit → push → PR，产生 Review SHA
@@ -309,19 +321,21 @@ C0 用户需求
 → C10 整改 → Fix SHA → Web B Fix Review
 → C11 Web A 阶段验收
 → C12 适用时 Web C Release Gate
-→ C12.5 Integration Gate
+→ C12.5 Pre-Integration：固定 RC Target SHA / RC 产物 / 稳定分支基线，不 merge
 → C13 Release Candidate / 可运行产品交付
-→ C14 用户最终产品验收
-→ C15 Final Release / Tag / Issue Close
+→ C14 用户验收固定 RC Target SHA 与产物
+→ C15 Final Integration SHA → Release / Tag / Issue Close
 ~~~
 
-以下条件全部满足前，C13 不得交付 Release Candidate：批准范围的验收标准具有当前 SHA 证据；适用的测试、Runtime、DB、Docker、设备或外部验证已实际执行或明确标注未运行/【阻断】；独立 Local 审核、Web B 复审、Web A 阶段技术/功能验收、适用的 Web C 发布门和有效的 C12.5 Integration Gate 结果均已取得；Git、文档、构建或部署产物、回滚和未关闭风险一致。
+以下条件全部满足前，C13 不得交付 Release Candidate：批准范围的验收标准具有当前 SHA 证据；适用的测试、Runtime、DB、Docker、设备或外部验证已实际执行或明确标注未运行/【阻断】；独立 Local 审核、Web B 复审、Web A 阶段技术/功能验收、适用的 Web C 发布门和有效的 C12.5 Pre-Integration 结果均已取得；Git、文档、构建或部署产物、回滚和未关闭风险一致。RC 记录必须固定 RC Target SHA、产物标识/摘要、目标稳定分支基线和 Freeze reference。
 
-C12.5 的目标 SHA 固定为：发生 C10 时 `Target SHA = expected head SHA = PR HEAD = Fix SHA`；C9 直接通过时 `Target SHA = expected head SHA = PR HEAD = Review SHA`。required checks、适用 Review 结论和未解决 review thread 都必须对应该同一 Target SHA；任何陈旧 SHA、不同 PR HEAD 或缺失 SHA 绑定均为 Gate 失败。
+C12.5 的 RC Target SHA 固定为：发生 C10 时 `RC Target SHA = expected head SHA = PR HEAD = Fix SHA`；C9 直接通过时 `RC Target SHA = expected head SHA = PR HEAD = Review SHA`。required checks、适用 Review 结论和未解决 review thread 都必须对应该同一 RC Target SHA；并同时固定 RC 产物标识/摘要、目标稳定分支及其基线 SHA。任何陈旧 SHA、不同 PR HEAD、稳定分支移动、产物变化或缺失绑定均为 Pre-Integration 失败。
 
-没有 PR 且冻结范围明确无需 merge 时，才允许记录 `INTEGRATION_GATE: NOT_APPLICABLE` 与具体原因、Target SHA、当前远端分支和无 PR/merge 证据；仍须完成同一 Target SHA 的测试、复审、Freeze、工作树和产物核验。该有效 `NOT_APPLICABLE` 表示 C12.5 已执行并可满足 C13 的“有效 Gate 结果”条件，但绝不授权 merge、不会把未合入写成已合入。任何 auto-merge 均被禁止；只有 `INTEGRATION_GATE: PASS`、连续工作模式和 Standing Authorization 同时成立时，才可显式正常 merge。
+没有 PR 且冻结范围明确无需 merge 时，才允许记录 `PRE_INTEGRATION_GATE: NOT_APPLICABLE` 与具体原因、RC Target SHA、当前远端分支和无 PR/merge 证据；仍须完成同一 RC Target SHA 的测试、复审、Freeze、工作树和产物核验。该有效 `NOT_APPLICABLE` 表示 C12.5 已执行并可进入 C13，但绝不授权 merge、不会把未合入写成已合入。任何 auto-merge 均被禁止；`PRE_INTEGRATION_GATE: PASS` 也只允许进入 C13，不得在 C14 用户验收前 merge 稳定分支。
 
-C14 只由用户基于产品体验完成。用户不需要自行阅读技术日志；交付报告必须先说明软件已实现什么、如何安装/启动/访问、如何验收、需要备份的数据、已知限制、回滚方式、版本/产物位置和外部阻断，再附技术证据。C14 失败时不发布 Final、不创建 Tag、不 Close Issue，并保留或回滚 Release Candidate；C15 只能在 C14 通过后执行。
+C14 只由用户基于固定 RC Target SHA 与 RC 产物完成产品体验验收。用户不需要自行阅读技术日志；交付报告必须先说明软件已实现什么、如何安装/启动/访问、如何验收、需要备份的数据、已知限制、回滚方式、版本/产物位置和外部阻断，再附技术证据。C14 失败时不最终集成、不发布 Final、不创建 Tag、不 Close Issue，并保留或回滚 Release Candidate；C15 只能在 C14 通过后执行。
+
+C15 前必须重新确认 RC Target SHA、PR HEAD、RC 产物摘要、目标稳定分支基线和 C12.5 结果均未陈旧。满足连续工作模式、Standing Authorization、范围 X、C14 通过和 Git 平台保护后，才允许显式正常最终集成，并记录 Final Integration SHA。Final Integration SHA 若因稳定分支移动、冲突解决、rebase、额外提交或最终树变化而不等于“已验收 RC Target SHA + 已固定稳定基线”，不得继承 C14 验收，必须重新执行适用的 C12.5、RC 验证和 C14，之后才可 Release、Tag 或 Close。
 
 ## 13. 阻断码、停止与安全
 
