@@ -25,6 +25,7 @@ login.json
 .codegraph/
 .memory/
 .codex/
+.ai/
 .claude/
 .superpowers/
 .cursor/

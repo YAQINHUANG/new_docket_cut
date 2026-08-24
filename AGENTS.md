@@ -26,7 +26,7 @@
 - `docs/AI-ENGINEERING-WORKFLOW.md`：唯一现行完整 AI 工程流程。
 - `docs/PROJECT-STATUS.md`：唯一动态项目状态入口。
 - `docs/PROJECT-AGENT-OVERLAY.md`：new_docket_cut 特有的长期项目红线。
-- `docs/AI-BROWSER-RELAY.md`：Web A/B/C 的网页交接、会话合同和 fail-closed 协议。
+- `docs/AI-BROWSER-RELAY.md`：Web A/B/C 的网页交接、会话合同、本地中继状态和 fail-closed 协议。
 - `CLAUDE.md`：兼容入口，不独立维护流程、状态、测试数量或版本历史。
 - `docs/agent-workflow/`：历史流程和历史提示词，仅用于追溯。
 - 回复、代码注释、用户可见文案和 commit 说明使用简体中文；代码标识符、API、协议字段、命令和必要技术标识保留英文；文件统一使用 UTF-8。
@@ -90,7 +90,7 @@ Local Codex 不是网页方案的机械执行器；负责在已批准范围内�
 - Web B（`new_docket_cut-Web-B`）独立对抗审核，重点攻击数据与文件一致性、异步生命周期、路径安全、LLM fail-closed、前端竞态和替代环境误判。
 - Web C（`new_docket_cut-Web-C`）只处理严重分歧、三级争议、数据/安全/隐私、Migration 和正式 Release Gate，不是每个切片的必经环节。
 
-三者必须使用相互隔离的 Project-only memory。正式网页交接只允许普通 Chat，且必须使用 `Model Option: Pro`、`Expected Model: GPT-5.6 Sol Pro`；完整会话合同、输出监控与阻断规则见 [`docs/AI-BROWSER-RELAY.md`](docs/AI-BROWSER-RELAY.md)。
+三者必须使用相互隔离的 Project-only memory。正式网页交接只允许普通 Chat，模型硬门为 `Model Option: Pro`，其项目契约映射为 `GPT-5.6 Sol Pro`；网页未显示完整底层标签本身不构成阻断。完整会话合同、Preflight、输出监控与阻断规则见 [`docs/AI-BROWSER-RELAY.md`](docs/AI-BROWSER-RELAY.md)。
 
 ## 3. 风险等级与工作模式
 
@@ -120,12 +120,14 @@ Local Codex 不是网页方案的机械执行器；负责在已批准范围内�
 
 ### 3.3 连续工作模式
 
-只有用户明确授权类似以下表达时才能启用：
+连续工作模式必须由当前任务明确选择，或由已经明确纳入 `PROJECT_DELIVERY_POLICY = CODEX_FULL_DELIVERY` 的产品目标启用；用户为当前任务指定审核后提交或只读模式时，后者优先。等价意图包括：
 
 - “进入连续工作模式”；
 - “持续完成当前阶段”；
 - “无需逐切片等我确认”；
 - 其他等价的明确授权。
+
+Standing Authorization 不是第四种工作模式，只在连续工作模式、范围 X、Freeze 和适用门禁成立时生效；用户为某项任务明确指定审核后提交或只读模式时，该更严格模式优先。
 
 完整的外环 1～5 和内环 ①～⑧以 [`docs/AI-ENGINEERING-WORKFLOW.md`](docs/AI-ENGINEERING-WORKFLOW.md) 第 4.2 节为准；本文件只保留连续模式的执行边界。
 
@@ -140,7 +142,7 @@ Local Codex 不是网页方案的机械执行器；负责在已批准范围内�
 - 发现当前范围之外的新 P0/P1；
 - 必需测试失败或本地验收失败；
 - 需要修改正式需求、已冻结架构或数据库；
-- 需要破坏性数据库操作、force push、重写历史或自动 merge；
+- 需要破坏性数据库操作、force push、重写历史或 auto-merge；
 - 需要未授权真实 NAS、fnOS、外部系统、账号、证书、密钥或生产权限。
 
 ### 3.4 只读模式
@@ -151,9 +153,15 @@ Local Codex 不是网页方案的机械执行器；负责在已批准范围内�
 
 审核整改任务以已冻结的 GitHub Issue 作为正式整改契约；候选问题未经网页复审、Local Codex 验证和问题冻结，不直接进入整改。完整 Issue 生命周期见 [`docs/AI-ENGINEERING-WORKFLOW.md`](docs/AI-ENGINEERING-WORKFLOW.md)。
 
-### 3.5 完整交付委托与用户介入
+### 3.5 项目长期完整交付政策与用户介入
 
-`FULL_DELIVERY_DELEGATION = ENABLED` 不是第四种工作模式，只能在连续工作模式、用户已明确批准范围 X 时启用。它授权 Local Codex 在范围 X 内决定技术架构、实施方案、切片顺序、测试、普通重构、兼容与回滚、Issue/分支/PR，以及满足门禁后的 Git 行为；不覆盖项目红线、三级冻结或外部操作授权。
+`PROJECT_DELIVERY_POLICY = CODEX_FULL_DELIVERY`
+
+`FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION`
+
+用户提出产品目标并形成范围 X 后，在连续工作模式、三级 Freeze 和适用门禁均成立时，Local Codex 可自行完成常规技术裁决、切片、测试、整改、Issue/分支/PR、commit、push 和规定后的显式正常 merge；无需为数据库/并发设计、测试方法、普通 Bug 修复或正常 Git 行为逐项重新请求技术批准。
+
+它不覆盖范围 X、冻结契约、Overlay 或外部授权之外的工作，尤其不覆盖真实 NAS/fnOS、用户媒体、破坏性 SQLite Migration、未授权长时间 FFmpeg、真实 Android、凭证/付费、force push、历史重写、绕过保护、auto-merge 或最终产品验收。完整边界见 [`docs/AI-ENGINEERING-WORKFLOW.md`](docs/AI-ENGINEERING-WORKFLOW.md) 第 1.2、4.2.1 与 15 节；Browser Relay 还必须通过 [`docs/AI-BROWSER-RELAY.md`](docs/AI-BROWSER-RELAY.md) 的 Preflight。
 
 除以下情况外，不得把常规技术决策交给用户：产品目标存在真实业务歧义；需要密码、2FA、CAPTCHA、付费、私有账号/样例；需要不可逆删除真实数据或高风险生产操作；Overlay 指定的外部授权；批准范围完成；或需要最终产品体验验收。询问必须使用产品语言。
 
@@ -250,7 +258,7 @@ npm.cmd run build
 - `【模型条件阻断】`；
 - `【网页输出不完整】`。
 
-每个结论必须附当前源码、测试、运行时或 Git 证据。不得偷偷修改已冻结设计；网页外审也不得要求 Local Codex 机械执行与真实代码冲突的方案。网页会话不可确认、模型不可用/fallback 或输出不完整时必须 fail-closed，详细处理见 [`docs/AI-BROWSER-RELAY.md`](docs/AI-BROWSER-RELAY.md)。
+每个结论必须附当前源码、测试、运行时或 Git 证据。不得偷偷修改已冻结设计；网页外审也不得要求 Local Codex 机械执行与真实代码冲突的方案。网页会话不可确认、模型不可用/fallback 或输出不完整时必须 fail-closed；Relay Preflight 失败但可人工交接时标记 `MANUAL_WEB_HANDOFF`，否则停止并报告相应阻断码。详细处理见 [`docs/AI-BROWSER-RELAY.md`](docs/AI-BROWSER-RELAY.md)。
 
 ## 9. 停止与 Git 规则
 
@@ -260,7 +268,7 @@ npm.cmd run build
 - 连续工作模式：在已批准范围内允许 `commit → push → 下一已批准切片`，但阶段验收后必须停止。
 - 只读模式：不修改业务代码、不 commit、不 push。
 
-任何模式都禁止 force push、历史重写、绕过分支保护、预先开启无条件 auto-merge 和自动启动未批准的新阶段。只有连续工作模式、`FULL_DELIVERY_DELEGATION = ENABLED`、范围 X 已批准且全部规定技术门禁通过时，才允许执行一次显式的正常 merge；审核后提交和只读模式不允许 merge。用户要求只规划、只审核或只输出提示词时，完成对应工作后立即停止。
+任何模式都禁止 force push、历史重写、绕过分支保护、auto-merge 和自动启动未批准的新阶段。只有连续工作模式、`FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION`、范围 X 已批准且流程 C 的 C12.5 Integration Gate 通过时，才允许执行一次显式的正常 merge；审核后提交和只读模式不允许 merge。用户要求只规划、只审核或只输出提示词时，完成对应工作后立即停止。
 
 ## 10. 完成报告
 
