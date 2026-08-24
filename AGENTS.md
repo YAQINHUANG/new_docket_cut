@@ -14,6 +14,10 @@
 
 [`docs/PROJECT-AGENT-OVERLAY.md`](docs/PROJECT-AGENT-OVERLAY.md)
 
+网页技术委员会与浏览器中继：
+
+[`docs/AI-BROWSER-RELAY.md`](docs/AI-BROWSER-RELAY.md)
+
 不要在本文件维护版本历史、测试数量或阶段流水账。它们分别属于状态文档、测试输出和正式报告。
 
 ## 0. 文档职责与基本约定
@@ -22,6 +26,7 @@
 - `docs/AI-ENGINEERING-WORKFLOW.md`：唯一现行完整 AI 工程流程。
 - `docs/PROJECT-STATUS.md`：唯一动态项目状态入口。
 - `docs/PROJECT-AGENT-OVERLAY.md`：new_docket_cut 特有的长期项目红线。
+- `docs/AI-BROWSER-RELAY.md`：Web A/B/C 的网页交接、会话合同和 fail-closed 协议。
 - `CLAUDE.md`：兼容入口，不独立维护流程、状态、测试数量或版本历史。
 - `docs/agent-workflow/`：历史流程和历史提示词，仅用于追溯。
 - 回复、代码注释、用户可见文案和 commit 说明使用简体中文；代码标识符、API、协议字段、命令和必要技术标识保留英文；文件统一使用 UTF-8。
@@ -55,18 +60,37 @@ GitHub `YAQINHUANG/new_docket_cut` 是跨 Agent 的唯一代码事实源。未 c
 
 `.codegraph/` 存在时先检查状态；代码变更后同步并复核 CodeGraph。没有 `.codegraph/` 时只提示初始化，不擅自创建。
 
-## 2. Local Codex 职责
+## 2. 角色与技术责任
+
+### 2.1 用户
+
+`USER_ROLE = PRODUCT_OWNER_AND_FINAL_ACCEPTOR`
+
+用户负责提出产品目标、使用场景、期望结果和不可接受结果，提供只有用户掌握的业务材料或外部条件，并对最终可运行软件进行体验验收。不得把数据库、并发、架构、测试、切片、分支或 Web A/B/C 技术分歧等纯技术选择交给用户；真实产品语义分歧必须转换为普通产品问题。
+
+### 2.2 Local Codex
+
+`CODEX_ROLE = DELIVERY_OWNER_AND_TECHNICAL_AUTHORITY`
 
 Local Codex 可以独立完成：
 
 - 现状和需求分析；
 - 阶段规划、架构设计和架构审核；
+- 视频整理和剪辑产品规划、SQLite 任务与状态机、FFmpeg 生命周期、AI/Ollama 计划、React/PWA/Capacitor、Docker/Runtime 和发布；
 - 实施计划、计划审核、代码审核和对抗性审核；
 - 开发、调试、测试和运行时验证；
 - Docker、SQLite、FFmpeg、Android 和受控 Redroid 验证；
 - 整改、本地验收、commit 和 push。
 
-Local Codex 不是网页方案的机械执行器。若冻结方案与当前代码、配置、测试或安全边界冲突，必须带证据提出冲突，不得静默偏离。
+Local Codex 不是网页方案的机械执行器；负责在已批准范围内进行技术裁决和完整交付。若冻结方案与当前代码、配置、测试或安全边界冲突，必须带证据提出冲突，不得静默偏离。
+
+### 2.3 Web A/B/C 与网页交接
+
+- Web A（`new_docket_cut-Web-A`）负责需求技术化、架构/阶段方案、主审核和阶段验收。
+- Web B（`new_docket_cut-Web-B`）独立对抗审核，重点攻击数据与文件一致性、异步生命周期、路径安全、LLM fail-closed、前端竞态和替代环境误判。
+- Web C（`new_docket_cut-Web-C`）只处理严重分歧、三级争议、数据/安全/隐私、Migration 和正式 Release Gate，不是每个切片的必经环节。
+
+三者必须使用相互隔离的 Project-only memory。正式网页交接只允许普通 Chat，且必须使用 `Model Option: Pro`、`Expected Model: GPT-5.6 Sol Pro`；完整会话合同、输出监控与阻断规则见 [`docs/AI-BROWSER-RELAY.md`](docs/AI-BROWSER-RELAY.md)。
 
 ## 3. 风险等级与工作模式
 
@@ -126,6 +150,12 @@ Local Codex 不是网页方案的机械执行器。若冻结方案与当前代�
 只读模式不修改业务代码，不 commit，不 push；除非用户明确扩大范围，不把审核动作变成实施动作。
 
 审核整改任务以已冻结的 GitHub Issue 作为正式整改契约；候选问题未经网页复审、Local Codex 验证和问题冻结，不直接进入整改。完整 Issue 生命周期见 [`docs/AI-ENGINEERING-WORKFLOW.md`](docs/AI-ENGINEERING-WORKFLOW.md)。
+
+### 3.5 完整交付委托与用户介入
+
+`FULL_DELIVERY_DELEGATION = ENABLED` 不是第四种工作模式，只能在连续工作模式、用户已明确批准范围 X 时启用。它授权 Local Codex 在范围 X 内决定技术架构、实施方案、切片顺序、测试、普通重构、兼容与回滚、Issue/分支/PR，以及满足门禁后的 Git 行为；不覆盖项目红线、三级冻结或外部操作授权。
+
+除以下情况外，不得把常规技术决策交给用户：产品目标存在真实业务歧义；需要密码、2FA、CAPTCHA、付费、私有账号/样例；需要不可逆删除真实数据或高风险生产操作；Overlay 指定的外部授权；批准范围完成；或需要最终产品体验验收。询问必须使用产品语言。
 
 ## 4. 本地工程闭环
 
@@ -216,8 +246,11 @@ npm.cmd run build
 - `【架构冲突】`；
 - `【计划冲突】`；
 - `【外部条件阻断】`。
+- `【网页交接条件阻断】`；
+- `【模型条件阻断】`；
+- `【网页输出不完整】`。
 
-每个结论必须附当前源码、测试、运行时或 Git 证据。不得偷偷修改已冻结设计；网页外审也不得要求 Local Codex 机械执行与真实代码冲突的方案。
+每个结论必须附当前源码、测试、运行时或 Git 证据。不得偷偷修改已冻结设计；网页外审也不得要求 Local Codex 机械执行与真实代码冲突的方案。网页会话不可确认、模型不可用/fallback 或输出不完整时必须 fail-closed，详细处理见 [`docs/AI-BROWSER-RELAY.md`](docs/AI-BROWSER-RELAY.md)。
 
 ## 9. 停止与 Git 规则
 
@@ -227,7 +260,7 @@ npm.cmd run build
 - 连续工作模式：在已批准范围内允许 `commit → push → 下一已批准切片`，但阶段验收后必须停止。
 - 只读模式：不修改业务代码、不 commit、不 push。
 
-任何模式都禁止 force push、自动 merge 和自动启动未批准的新阶段。用户要求只规划、只审核或只输出提示词时，完成对应工作后立即停止。
+任何模式都禁止 force push、历史重写、绕过分支保护、预先开启无条件 auto-merge 和自动启动未批准的新阶段。只有连续工作模式、`FULL_DELIVERY_DELEGATION = ENABLED`、范围 X 已批准且全部规定技术门禁通过时，才允许执行一次显式的正常 merge；审核后提交和只读模式不允许 merge。用户要求只规划、只审核或只输出提示词时，完成对应工作后立即停止。
 
 ## 10. 完成报告
 
