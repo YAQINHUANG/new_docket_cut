@@ -2,6 +2,7 @@
 
 **修订历史：**
 
+- V9 (2026-08-24): 收口治理分支事实源、范围 X 阶段切换、不可变 RC 验收合同、目标分支漂移与 C15 集成后证明。
 - V8 (2026-08-24): 根据独立治理审核收紧 P 仅用于 C2/C3，并消除冻结前 Relay 的 X/Freeze 前置条件。
 - V7 (2026-08-24): 建立 PRODUCT_DELIVERY 的 P→X→连续模式转换、C12.5 Pre-Integration、C14 RC 绑定与 C15 最终集成门禁。
 - V6 (2026-08-24): 根据独立治理审核补齐 Relay 状态机、授权可验证性、精确网页 allowlist、Integration Gate SHA 等式和阶段/用户验收边界。
@@ -72,6 +73,28 @@ C5 必须将同一 P 版本与同时冻结的 Requirements、Architecture、Plan
 
 发生冲突时以当前可复现证据为准。不得把历史截图、过期报告、mock 或另一 SHA 的测试结果当作当前代码的证明。
 
+### 2.1 治理分支事实源
+
+涉及治理规则、Web A/B/C 交接、RC、Release 或最终集成时，必须先 `git fetch origin`，再比较默认分支与候选治理分支。正式报告和网页会话合同必须输出：
+
+~~~text
+GOVERNANCE_SOURCE_BRANCH:
+GOVERNANCE_SOURCE_SHA:
+DEFAULT_BRANCH:
+DEFAULT_BRANCH_SHA:
+COMMON_ANCESTOR_SHA:
+DEFAULT_AHEAD / GOVERNANCE_AHEAD:
+GOVERNANCE_COMMIT_RANGE:
+BUSINESS_OR_RUNTIME_COMMIT_RANGE:
+OVERALL_MERGE_SCOPE: GOVERNANCE_ONLY | MIXED | FULL_DELIVERY_REVIEW_REQUIRED
+DEFAULT_GOVERNANCE_STATUS: CURRENT | STALE
+WEB_A_B_C_SOURCE:
+~~~
+
+`GOVERNANCE_SOURCE_BRANCH` 与 `GOVERNANCE_SOURCE_SHA` 必须指向包含现行治理合同的已 push 分支和 SHA；Web A/B/C 只能读取这一对值，不得因默认分支名称为 `main` 就假定其治理已更新。仅当 `git merge-base --is-ancestor <governance-source-sha> <default-branch-sha>` 成功时，才能写 `DEFAULT_GOVERNANCE_STATUS: CURRENT`。
+
+候选治理分支相对默认分支包含业务、运行时、测试、配置、数据或其他非治理提交时，必须写 `OVERALL_MERGE_SCOPE: MIXED`；即使 Git 拓扑允许 fast-forward，也不得把整体合并描述为治理专用合并。此时只能由用户另行批准完整交付合并，或从默认分支建立只包含已审核治理提交的专用治理分支/PR；不得自动建分支、PR 或 merge。
+
 ## 3. 风险分级
 
 风险等级决定审核强度，不决定 commit 或 push 权限。Git 行为由第 4 节的工作模式决定。
@@ -132,7 +155,7 @@ C5 必须将同一 P 版本与同时冻结的 Requirements、Architecture、Plan
 - 外环 1：审核当前源码、文档、Git 基线、测试证据、风险和外部阻断，区分已确认问题与推测。
 - 外环 2：使当前阶段计划、冻结范围、验收标准和真实事实对齐；出现冲突时先按第 14 节报告，不得静默改写。
 - 外环 3：只在用户已批准的阶段、任务和范围内运行当前阶段循环；每个切片必须完整执行内环 ①→⑧。
-- 外环 4：下一阶段未获用户明确批准即 STOP；不得根据 roadmap、历史计划或已完成当前阶段自动跨阶段。
+- 外环 4：对 `PRODUCT_DELIVERY`，只以 C5 冻结的 Implementation Scope X 判断下一阶段。下一阶段已明确属于 X 时，重新核对 Freeze、风险、计划、验收标准和全部硬门后继续，不得为 X 内每个阶段重新要求用户批准；下一阶段不属于 X 时 STOP，并重新建立 Product Intent Envelope P。roadmap、历史计划或已完成当前阶段均不能替代 X。非 `PRODUCT_DELIVERY` 任务仍须获得适用的明确批准。
 - 外环 5：按已批准范围完成总验收；总验收后 STOP，不自动启动新的阶段或切片。
 
 内环 ①→⑧：
@@ -168,7 +191,7 @@ Standing Authorization 不覆盖三级 Freeze、项目 Overlay、真实 NAS/fnOS
 
 出现以下任一情况，连续模式必须停止并等待用户裁决：
 
-- 当前批准阶段已完成但下一阶段未获明确批准；
+- 对 `PRODUCT_DELIVERY`，下一阶段不属于 C5 冻结的范围 X；对其他任务，下一阶段未获适用的明确批准；
 - 出现三级风险变化、`【架构冲突】`、`【计划冲突】` 或 `【外部条件阻断】`；
 - 发现当前范围之外的新 P0/P1；
 - 必需测试失败或本地验收失败；
@@ -209,10 +232,10 @@ Web B 必须重点检查：DB 与文件系统一致性、陈旧 goroutine/task�
 | C10 | 整改、Fix SHA 与 Fix Review | Local Codex 验证有效 Finding、整改、重测并 push，产生 `Fix SHA`；Web B 只审 `Review SHA → Fix SHA` 并输出 `WEB_B_FIX_REVIEW`；只有精确 `PASS` 才能进入 C11，其他裁决循环本步骤或停止。 |
 | C11 | Web A 阶段验收 | Web A 基于当前目标 SHA、证据和 Freeze 输出阶段验收；适用的 Issue 最终验收不得被跳过。 |
 | C12 | Web C Release Gate | 仅在 Web C 适用时执行；正式 Release、严重分歧或三级高风险事项不得省略。 |
-| C12.5 | Pre-Integration Gate | Local Codex 核验 RC 的固定 Target SHA、目标稳定分支基线、PR/checks/review/线程、Freeze、回滚与产物；只允许进入 C13，不得 merge 稳定分支。 |
-| C13 | Release Candidate / 可运行产品交付 | Local Codex 为固定 RC Target SHA 准备可运行构建或部署产物、交接、回滚信息和未关闭风险；这不是 Final Release 或最终集成。 |
-| C14 | 用户最终产品验收 | 用户只验收 C13 固定 RC Target SHA 及其产物：可导入、预览、整理和编辑视频，AI 计划可用，导出正确，项目/媒体安全，且页面与移动端易用。 |
-| C15 | Final Integration / Release / Tag / Issue Close | 只有 C14 通过、Pre-Integration 仍未陈旧且最终 SHA 一致性核验完成时，才允许显式正常集成稳定分支、发布、Tag 或对应范围的 Issue Close。 |
+| C12.5 | Pre-Integration Gate | Local Codex 固化不可变 RC 验收合同，核验 RC Source SHA/Tree、目标稳定分支基线、目标基线祖先关系、`FF_ONLY` 策略、PR/checks/review/线程、Freeze、回滚与产物；只允许进入 C13，不得 merge 稳定分支。 |
+| C13 | Release Candidate / 可运行产品交付 | Local Codex 仅按不可变 RC 验收合同准备可运行构建或部署产物、交接、回滚信息和未关闭风险；这不是 Final Release 或最终集成。 |
+| C14 | 用户最终产品验收 | 用户仅验收不可变合同所绑定的 RC Source SHA、RC Tree、产物、验收标准版本与运行环境，并输出固定的 USER_PRODUCT_ACCEPTANCE 裁决。 |
+| C15 | Final Integration / Release / Tag / Issue Close | 先 fetch 目标分支并消除漂移，再证明最终树和产物与已验收 RC 等价；只有 `C15_POST_INTEGRATION_ATTESTATION: PASS` 才允许显式正常集成、发布、Tag 或对应范围的 Issue Close。 |
 
 正式网页交接的会话、模型、提示词、输出完成检测、Relay Preflight、持久中继状态和固定裁决字段由 [`AI-BROWSER-RELAY.md`](AI-BROWSER-RELAY.md) 规定。网页不能确认普通 Chat、Pro、正确账号/Project、额度或完整输出时，C2/C3/C9/C10/C11/C12 必须 fail-closed。
 
@@ -226,21 +249,62 @@ Web B 必须重点检查：DB 与文件系统一致性、陈旧 goroutine/task�
 
 ### 5.4 C12.5 Pre-Integration Gate
 
-Pre-Integration Gate 的 RC Target SHA 固定为：发生 C10 时 `RC Target SHA = expected head SHA = PR HEAD = Fix SHA`；C9 直接通过时 `RC Target SHA = expected head SHA = PR HEAD = Review SHA`。required checks、适用 Review 结论和未解决 review thread 都必须对应该同一 RC Target SHA，并同时记录目标稳定分支的基线 SHA、RC 产物标识/摘要和 Freeze reference。任何一项缺失、失败、陈旧、不同 PR HEAD 或与当前 RC Target SHA 不一致时不得进入 C13。
+Pre-Integration Gate 的 `rc_source_sha` 固定为：发生 C10 时 `rc_source_sha = expected head SHA = PR HEAD = Fix SHA`；C9 直接通过时 `rc_source_sha = expected head SHA = PR HEAD = Review SHA`。`rc_source_tree_sha` 必须由 `git rev-parse <rc_source_sha>^{tree}` 得到。required checks、适用 Review 结论和未解决 review thread 都必须对应该同一 `rc_source_sha`。
 
-C12.5 输出 `PRE_INTEGRATION_GATE: PASS | FAIL | BLOCKED | NOT_APPLICABLE`。没有 PR 且冻结范围明确无需 merge 时，才允许 `NOT_APPLICABLE`，并记录具体原因、RC Target SHA、当前远端分支和无 PR/merge 证据；仍须完成同一 RC Target SHA 的测试、复审、Freeze、工作树和产物核验。有效的 `PASS` 或 `NOT_APPLICABLE` 仅表示可以进入 C13，不等于已合入，绝不授权 merge、Tag、发布或 Close。
+C12.5 必须在目标分支已 fetch 的事实上创建一条不可变的 `RC_ACCEPTANCE_CONTRACT`。合同至少记录：
 
-C12.5 是 Pre-Integration，不得在 C14 用户验收前 merge 稳定分支。C14 只能验收其固定 RC Target SHA 和记录的 RC 产物；目标稳定分支、PR HEAD、RC Target SHA 或产物摘要任一变化时，Pre-Integration 已陈旧，必须回到 C12.5，并按变化重新建立 RC 和 C14 验收。
+~~~text
+RC_ACCEPTANCE_CONTRACT:
+scope_x:
+freeze_reference:
+rc_source_sha:
+rc_source_tree_sha:
+target_branch:
+target_base_sha:
+merge_strategy: FF_ONLY | NOT_APPLICABLE
+artifact_name:
+artifact_sha256 / deployment_revision:
+acceptance_criteria_reference:
+runtime_environment:
+~~~
+
+`target_base_sha` 是 C12.5 时已 fetch 的 `target_branch` SHA，且必须由 `git merge-base --is-ancestor <target_base_sha> <rc_source_sha>` 证明是 `rc_source_sha` 的祖先。`merge_strategy` 只能为 `FF_ONLY`；仅当 `target_branch` 已指向同一 `rc_source_sha`、确实无需 PR/merge 时才可为 `NOT_APPLICABLE`。祖先关系不成立、策略不是上述两者，或任何集成会改变 RC Tree 时，C12.5 为 `BLOCKED`；必须基于当前目标基线重建 RC、重新构建并重新 C14 验收，不得以非 fast-forward 的最终树继承原 RC 验收。构建产物必须记录 `artifact_name` 和 `artifact_sha256`，部署交付必须记录可复现的 `deployment_revision`；`acceptance_criteria_reference` 必须包含标准版本。合同字段缺失、修改、来源不一致或无法审计时，C12.5 同样为 `BLOCKED`，不得用后续文字补写或覆盖旧合同。
+
+C12.5 输出 `PRE_INTEGRATION_GATE: PASS | FAIL | BLOCKED | NOT_APPLICABLE`。没有 PR 且冻结范围明确无需 merge 时，才允许 `NOT_APPLICABLE`，并记录具体原因、同一份 RC 验收合同、当前远端分支和无 PR/merge 证据；仍须完成同一 RC Source SHA 的测试、复审、Freeze、工作树和产物核验。有效的 `PASS` 或 `NOT_APPLICABLE` 仅表示可以进入 C13，不等于已合入，绝不授权 merge、Tag、发布或 Close。
+
+C12.5 是 Pre-Integration，不得在 C14 用户验收前 merge 稳定分支。C14 只能验收不可变 RC 验收合同；`target_branch`、PR HEAD、`rc_source_sha`、`rc_source_tree_sha`、产物摘要/部署版本、验收标准版本或运行环境任一变化时，Pre-Integration 已陈旧，必须回到 C12.5，并按影响重新建立 RC 和 C14 验收。
 
 ### 5.5 用户介入与最终交付
 
 除真实产品语义歧义、密码/2FA/CAPTCHA、付费或开通服务、私有账号/样例/业务数据、不可逆真实数据删除、高风险生产操作、Overlay 指定的外部授权、范围 X 完成或最终产品体验验收外，Codex 不得中断用户处理常规技术决策。所有询问必须使用产品语言。
 
-C13 不等于“代码写完”、最终集成或 Final Release。C13 的 Release Candidate 只有在需求和 Freeze 未被破坏、所有 Slice 与验收标准有当前 SHA 证据、必需测试/Runtime/DB/设备验证完成、本地独立审核和 Web B 复审通过、Web A 阶段技术/功能验收通过、适用的 Web C Release Gate 与 C12.5 的有效结果（`PRE_INTEGRATION_GATE: PASS`，或无 PR/merge 时有证据的 `NOT_APPLICABLE`）已取得、文档与 Git 一致、构建或部署产物可用、回滚明确且外部阻断未伪装为 PASS 时，才能交给用户 C14 验收。RC 报告必须固定 RC Target SHA、产物标识/摘要、目标稳定分支基线和回滚边界。
+C13 不等于“代码写完”、最终集成或 Final Release。C13 的 Release Candidate 只有在需求和 Freeze 未被破坏、所有 Slice 与验收标准有当前 SHA 证据、必需测试/Runtime/DB/设备验证完成、本地独立审核和 Web B 复审通过、Web A 阶段技术/功能验收通过、适用的 Web C Release Gate 与 C12.5 的有效结果（`PRE_INTEGRATION_GATE: PASS`，或无 PR/merge 时有证据的 `NOT_APPLICABLE`）已取得、文档与 Git 一致、不可变 RC 验收合同完整、构建或部署产物可用、回滚明确且外部阻断未伪装为 PASS 时，才能交给用户 C14 验收。
 
-用户 C14 只能对固定 RC Target SHA 与其产物作产品体验验收。C14 失败时，不得最终集成、发布、Tag 或提前 Close Issue；必须保留或回滚 Release Candidate，回到对应 Slice 整改并重新经过适用门禁。C14 通过后才进入 C15。
+C14 只能输出：
 
-C15 前必须再次确认：RC Target SHA、PR HEAD、RC 产物摘要、目标稳定分支基线和 C12.5 记录均未陈旧。满足连续工作模式、Standing Authorization、范围 X、C14 通过和 Git 平台保护后，才允许一次显式的正常最终集成，并记录 Final Integration SHA。若最终集成涉及目标稳定分支移动、冲突解决、rebase、额外提交或任何导致最终树不等于“已验收 RC Target SHA + 已固定稳定基线”的变化，Final Integration SHA 不得继承 C14 验收；必须重新执行适用的 C12.5、RC 验证和 C14，之后才能发布、Tag 或 Close。
+~~~text
+USER_PRODUCT_ACCEPTANCE: PASS | FAIL | BLOCKED
+~~~
+
+该记录必须逐项绑定并等于同一份 RC 验收合同中的 `rc_source_sha`、`rc_source_tree_sha`、`artifact_sha256 / deployment_revision`、`acceptance_criteria_reference` 与 `runtime_environment`。任一字段缺失、不等、产物不可复现或验收环境变更时只能输出 `BLOCKED`，不得将体验结论继承到新 RC。C14 `FAIL` 或 `BLOCKED` 时，不得最终集成、发布、Tag 或提前 Close Issue；必须保留或回滚 Release Candidate，回到对应 Slice 整改并重新经过适用门禁。只有同一合同上的 `PASS` 才能进入 C15。
+
+`WEB_C_RELEASE_GATE: PASS_WITH_DECLARED_LIMITS` 不是最终发布通过。它必须记录限制、影响范围、责任人、重新放行条件和回滚边界；在不触及项目红线且 C12.5 已通过时，最多只允许生成受限 RC 供 C14 评估。无论 C14 的产品体验结论为何，在 Web C 对同一 RC 验收合同取得无条件 `PASS` 前，不得进入 C15、Final Release、Tag 或 Close。本规则不改变 `WEB_B_FIX_REVIEW: CONDITIONAL_PASS` 必须回到 C10 的既有语义。
+
+C15 前必须再次 `git fetch` `target_branch`。若其当前 SHA 不等于 RC 验收合同的 `target_base_sha`，必须输出 `TARGET_BRANCH_DRIFT`，停止最终集成，并重新执行受影响的 C12.5、RC 构建和必要的 C14 用户验收。无漂移时才允许进行一次显式正常最终集成，并创建 `C15_POST_INTEGRATION_ATTESTATION`：
+
+~~~text
+C15_POST_INTEGRATION_ATTESTATION: PASS | FAIL | BLOCKED
+accepted_rc_tree_sha:
+target_base_sha:
+final_commit_sha:
+final_tree_sha:
+merge_strategy: FF_ONLY | NOT_APPLICABLE
+rc_to_final_tree_diff: EMPTY | NON_EMPTY | NOT_COMPUTED
+final_artifact_digest / deployment_revision:
+post_integration_tests:
+~~~
+
+`C15_POST_INTEGRATION_ATTESTATION: PASS` 的必要条件是：`accepted_rc_tree_sha = rc_source_tree_sha`；`final_commit_sha = rc_source_sha`；`final_tree_sha = accepted_rc_tree_sha`；`rc_to_final_tree_diff = EMPTY`；`merge_strategy = FF_ONLY`，或已满足前述 `NOT_APPLICABLE` 条件；最终产物摘要或部署版本与已验收 RC 完全相同；并且 `post_integration_tests` 在 `final_commit_sha` 和同一 `runtime_environment` 上通过。任一树、提交、产物、部署版本、策略或测试证据不等价时，Attestation 必须为 `FAIL` 或 `BLOCKED`，不得 Release、Tag 或 Close。
 
 ## 6. 启动与基线
 
@@ -296,7 +360,7 @@ git fetch origin
 
 `稳定基线 → 当前状态分析 → 下一阶段选择 → A/B/C 架构方案 → 独立架构和计划审核 → 最终方案 → Local Codex 可实施性审核 → 必要时文档冻结 → 切片开发 → 本地独立审核 → 本地验收 → 按工作模式决定 Git 行为 → 阶段验收`
 
-阶段验收后进入第 4.2 节的外环 4：下一阶段未获明确批准时必须停止；已明确批准时才可以继续，且不能自动跨阶段。连续工作模式可以在当前已批准阶段内继续下一个已批准切片；没有新的用户目标、冻结设计或外部条件时，不得自动进入下一阶段。
+阶段验收后进入第 4.2 节的外环 4：对 `PRODUCT_DELIVERY`，下一阶段属于 C5 已冻结 Scope X 时，重新核对 Freeze、风险、计划、验收标准和硬门后可以继续；不属于 X 时必须停止并重新建立 Product Intent Envelope P。其他任务仍须获得适用的明确批准。连续工作模式可以在其已批准范围内继续下一个切片，但不得根据 roadmap、历史计划或当前阶段完成自动跨出 Scope X。
 
 三级任务的 A/B/C 方案至少比较：现有实现复用、数据和兼容性影响、安全边界、测试成本、回滚方式和未解决风险。选择结果必须可被独立审核，而不是只给出一个实现草图。
 
@@ -484,19 +548,19 @@ Redroid、mock、固定 fixture、桌面 Chromium、历史截图、受控 HTTPS 
 本地验收完成后的 Git 行为按工作模式决策：
 
 - 审核后提交模式：完成报告后停止，默认不 commit、不 push；用户明确批准后才允许 `commit → push GitHub`。
-- 连续工作模式：在已批准阶段、任务和范围内允许 `commit → push → 下一已批准切片`；阶段验收后进入外环 4，只有下一阶段未获明确批准时才停止。
+- 连续工作模式：在已批准阶段、任务和范围内允许 `commit → push → 下一已批准切片`；对 `PRODUCT_DELIVERY`，阶段验收后进入外环 4 并只按 C5 冻结的范围 X 判断下一阶段，X 外才停止并重建 P。
 - 只读模式：不修改业务代码、不 commit、不 push。
 
-在连续工作模式且 `FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION` 的范围 X 内，Local Codex 可以创建/更新 Issue、创建普通开发分支、commit、push、创建 PR、回复 Review 和更新 Issue。C12.5 Pre-Integration 核验 RC Target SHA、目标稳定分支基线、required checks、适用 Review、未解决线程、Freeze、Migration/rollback、构建产物、Web A、适用 Web C、工作树和 PR 状态，但仅允许进入 C13，绝不在 C14 用户验收前 merge 稳定分支。
+在连续工作模式且 `FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION` 的范围 X 内，Local Codex 可以创建/更新 Issue、创建普通开发分支、commit、push、创建 PR、回复 Review 和更新 Issue。C12.5 Pre-Integration 必须固化 `scope_x`、Freeze、RC Source SHA/Tree、目标分支/基线、目标基线为 RC Source 祖先的证明、`FF_ONLY` 或受限 `NOT_APPLICABLE` 策略、产物或部署版本、验收标准版本和运行环境；它仅允许进入 C13，绝不在 C14 用户验收前 merge 稳定分支。
 
-没有 PR 或无需 merge 的仓库必须记录 `PRE_INTEGRATION_GATE: NOT_APPLICABLE` 和具体原因；不得静默跳过。流程 C 的完整产品交付范围只有 C14 用户最终产品验收通过、C12.5 未陈旧且 C15 已核验最终 SHA 一致性后，才能显式正常最终集成稳定分支、执行 Final Release、Tag 或 Issue Close；用户验收失败时不得提前集成或关闭。
+没有 PR 或无需 merge 的仓库必须记录 `PRE_INTEGRATION_GATE: NOT_APPLICABLE` 和具体原因；不得静默跳过。流程 C 的完整产品交付范围只有同一 RC 验收合同上的 `USER_PRODUCT_ACCEPTANCE: PASS`、C12.5 未陈旧、目标分支未漂移且 `C15_POST_INTEGRATION_ATTESTATION: PASS` 后，才能显式正常最终集成稳定分支、执行 Final Release、Tag 或 Issue Close；用户验收失败、受限通过或 Attestation 非 PASS 时不得提前集成或关闭。
 
 任何模式都禁止 force push、历史重写、绕过分支保护、跳过 required checks、提前关闭 Issue、删除未经授权的远程分支和 auto-merge。正常 merge 不是自动行为，必须在全部适用门禁通过后显式执行。以下情况停止并报告，不自动进入下一阶段：
 
 - 用户要求只规划、只审核或只输出提示词；
 - 三级方案尚未冻结；
 - 外部条件阻断；
-- 当前阶段验收完成；
+- 对 `PRODUCT_DELIVERY`，当前阶段验收完成但下一阶段不属于 C5 冻结的范围 X；对其他任务，当前阶段验收完成且下一阶段未获适用批准；
 - 需要新的用户目标、权限或未批准范围。
 
 ## 16. 完成报告模板
@@ -507,6 +571,7 @@ Redroid、mock、固定 fixture、桌面 Chromium、历史截图、受控 HTTPS 
 任务与风险等级：
 工作模式：
 FULL_DELIVERY_DELEGATION / 批准范围 X：
+GOVERNANCE_SOURCE_BRANCH / DEFAULT_BRANCH / 比较范围：
 分支：
 基线 SHA / Review SHA / Fix SHA / 最终 SHA：
 根因或设计理由：
@@ -514,7 +579,7 @@ FULL_DELIVERY_DELEGATION / 批准范围 X：
 流程 A / 流程 B / 流程 C 结果：
 Web A/B/C 与 LOCAL_TECHNICAL_DECISION：
 Relay Preflight、持久状态、会话合同、模型与输出完成状态：
-Pre-Integration / RC Target SHA 与产物 / 用户最终验收 / Final Integration SHA：
+RC_ACCEPTANCE_CONTRACT / USER_PRODUCT_ACCEPTANCE / TARGET_BRANCH_DRIFT / C15_POST_INTEGRATION_ATTESTATION：
 测试与运行时证据：
 独立审核结果：
 阻断项与剩余风险：

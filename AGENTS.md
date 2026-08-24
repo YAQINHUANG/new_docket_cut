@@ -51,6 +51,8 @@ git fetch origin
 
 GitHub `YAQINHUANG/new_docket_cut` 是跨 Agent 的唯一代码事实源。未 commit、未 push 的本地变更必须标记为 WIP，不能当作已交接事实。开始任务后不得只依赖旧提示词或历史报告。
 
+涉及治理分支、RC 或最终集成时，必须在 fetch 后比较默认分支与治理源分支，输出 `GOVERNANCE_SOURCE_BRANCH`。Web A/B/C 只能读取该报告指定的分支和精确 SHA；工作分支存在治理内容不代表默认分支已更新。完整字段、混合提交边界和 PR 规则见 [AI 工程工作流](docs/AI-ENGINEERING-WORKFLOW.md) 第 2.1 节。
+
 开始修改前按范围读取：
 
 - 当前状态、项目红线和现行工程流程；
@@ -137,11 +139,11 @@ Standing Authorization 不是第四种工作模式，只在连续工作模式、
 
 在用户已批准的阶段、任务和范围内，只能运行外环 3 的当前阶段循环；每个切片必须执行内环 ①→⑧。⑧的 `commit → push` 只在当前连续模式明确授权范围内执行。
 
-外环 4 中下一阶段未获明确批准时必须停止；不得根据 roadmap 自动跨阶段。外环 5 完成已批准范围总验收后必须停止。
+对于 `PRODUCT_DELIVERY`，外环 4 以 C5 已冻结的 Implementation Scope X 判断下一阶段：属于 X 时，重新核对 Freeze、风险、计划、验收标准和硬门后继续，无需逐阶段询问用户；不属于 X 时停止并重新建立 Product Intent Envelope P。其他任务的下一阶段仍须明确批准；不得根据 roadmap 自动跨阶段。外环 5 完成已批准范围总验收后必须停止。
 
 出现以下任一情况必须停止并等待用户裁决：
 
-- 当前批准阶段已完成但下一阶段未获明确批准；
+- `PRODUCT_DELIVERY` 的下一阶段不在 Scope X 内，或其他任务的下一阶段未获明确批准；
 - 出现三级风险变化、`【架构冲突】`、`【计划冲突】` 或 `【外部条件阻断】`；
 - 发现当前范围之外的新 P0/P1；
 - 必需测试失败或本地验收失败；
@@ -163,7 +165,7 @@ Standing Authorization 不是第四种工作模式，只在连续工作模式、
 
 `FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION`
 
-在连续工作模式、三级 Freeze 和范围 X 均成立时，Local Codex 可自行完成范围 X 内的常规技术裁决、切片、测试、整改、Issue、普通开发分支、commit、push、PR 和 Review 闭环；无需为数据库/并发设计、测试方法、普通 Bug 修复或正常 Git 行为逐项重新请求技术批准。C12.5 只是 Pre-Integration，不授权 merge；稳定分支的最终正常集成只能在 C14 用户验收通过后于 C15 显式执行。
+在连续工作模式、三级 Freeze 和范围 X 均成立时，Local Codex 可自行完成范围 X 内的常规技术裁决、切片、测试、整改、Issue、普通开发分支、commit、push、PR 和 Review 闭环；无需为数据库/并发设计、测试方法、普通 Bug 修复或正常 Git 行为逐项重新请求技术批准。C12.5 只是 Pre-Integration，不授权 merge；C14 必须验收同一不可变 RC 合同，C15 必须在目标分支无漂移且集成后证明通过后，才可显式最终集成。详细字段和失败处置以 [AI 工程工作流](docs/AI-ENGINEERING-WORKFLOW.md) 第 5.4、5.5 节为准。
 
 它不覆盖范围 X、冻结契约、Overlay 或外部授权之外的工作，尤其不覆盖真实 NAS/fnOS、用户媒体、破坏性 SQLite Migration、未授权长时间 FFmpeg、Docker 生产变更、真实 Android/Redroid、凭证/付费、force push、历史重写、绕过保护、auto-merge、C14 用户最终验收或 C15 之前的最终集成。完整边界见 [`docs/AI-ENGINEERING-WORKFLOW.md`](docs/AI-ENGINEERING-WORKFLOW.md) 第 1.2、4.2.1 与 15 节；Browser Relay 还必须通过 [`docs/AI-BROWSER-RELAY.md`](docs/AI-BROWSER-RELAY.md) 的 Preflight。
 
@@ -269,10 +271,10 @@ npm.cmd run build
 本地验收完成后的 Git 行为由当前工作模式决定：
 
 - 审核后提交模式：输出完成报告并停止，默认不 commit、不 push。
-- 连续工作模式：在已批准范围内允许 `commit → push → 下一已批准切片`，但阶段验收后必须停止。
+- 连续工作模式：在已批准范围内允许 `commit → push → 下一已批准切片`；对 `PRODUCT_DELIVERY`，阶段验收后仅当下一阶段属于 C5 已冻结 Scope X 且已重核 Freeze、风险、计划、验收标准和硬门时继续，X 外必须停止并重新建立 Product Intent Envelope P；其他任务仍须明确批准。
 - 只读模式：不修改业务代码、不 commit、不 push。
 
-任何模式都禁止 force push、历史重写、绕过分支保护、auto-merge 和自动启动未批准的新阶段。C12.5 Pre-Integration 只允许进入 RC，不得在 C14 用户验收前 merge 稳定分支。只有连续工作模式、`FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION`、范围 X 已批准、C12.5 通过、C14 已验收 RC 且 C15 的最终 SHA 一致性检查完成时，才允许一次显式的正常最终集成；审核后提交和只读模式不允许 merge。用户要求只规划、只审核或只输出提示词时，完成对应工作后立即停止。
+任何模式都禁止 force push、历史重写、绕过分支保护、auto-merge 和自动启动未批准的新阶段。C12.5 Pre-Integration 只允许进入 RC，不得在 C14 用户验收前 merge 稳定分支。只有连续工作模式、`FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION`、范围 X 已批准、C12.5 通过、C14 已验收同一 RC 合同、目标分支无漂移且 C15 集成后证明通过时，才允许一次显式的正常最终集成；审核后提交和只读模式不允许 merge。用户要求只规划、只审核或只输出提示词时，完成对应工作后立即停止。
 
 ## 10. 完成报告
 
