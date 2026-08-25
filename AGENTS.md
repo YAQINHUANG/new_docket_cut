@@ -101,6 +101,7 @@ B_MAY_MODIFY_CODE = FALSE
 WEB_C_ROLE = DEPRECATED
 WEB_C_REQUIRED = FALSE
 TWO_REVIEWER_GOVERNANCE = PASS | CHANGES_REQUIRED | BLOCKED
+CANDIDATE_TEST_IDENTITY_GOVERNANCE: PASS | CHANGES_REQUIRED | BLOCKED
 A_REVIEW = PASS | CHANGES_REQUIRED | BLOCKED
 B_REVIEW = PASS | CHANGES_REQUIRED | BLOCKED
 FINAL_TECHNICAL_DECISION = IMPLEMENT | REVISE | BLOCKED
@@ -112,7 +113,7 @@ RELEASE_DISPOSITION = ELIGIBLE | RC_ONLY | BLOCKED
 - B（独立复审）：`B_PROVIDER = LOCAL_CODEX_B | WEB_B`，负责独立反证 A 的结论、本地可实施性、计划、代码、测试/Runtime 证据、Finding 和修复复核；默认使用独立的 `LOCAL_CODEX_B`。
 - Local Codex Orchestrator：负责选择 A/B Provider、综合证据、最终技术裁决、Freeze、开发、测试、整改、GitHub 流程、RC 和最终交付。
 
-治理整改的最终输出必须为 `TWO_REVIEWER_GOVERNANCE: PASS`、`CHANGES_REQUIRED` 或 `BLOCKED`；只有 `PASS` 才允许该整改任务提交 commit。
+治理整改的最终输出必须同时包含 `TWO_REVIEWER_GOVERNANCE` 和 `CANDIDATE_TEST_IDENTITY_GOVERNANCE` 的精确 `PASS`、`CHANGES_REQUIRED` 或 `BLOCKED`；只有两者均为 `PASS` 才允许该整改任务提交 commit。
 
 `LOCAL_CODEX_A` 与实现上下文可以由 Local Codex 的主设计上下文承担；`LOCAL_CODEX_B` 必须是独立 Subagent、独立会话或新的只读审核上下文。B 不得同步修改代码、机械复述实现者结论或把自测当成独立审核。无法满足独立性时，才将 `B_PROVIDER` 升级为 `WEB_B`；不得自动增加 Web C。
 
@@ -136,7 +137,7 @@ LOCAL_B_PRELIMINARY_REVIEW: ADVISORY
 status: PASS_WITHOUT_BINDING | CHANGES_REQUIRED | BLOCKED
 ~~~
 
-`PASS_WITHOUT_BINDING` 不得生成 `GATED_CANDIDATE_SHA`，不得授权 commit、push、C11、RC 或 Issue Close。当 `B_PROVIDER = LOCAL_CODEX_B` 时，凡将用于提交、推送或发布候选的最终 Local B `PASS`，必须在独立只读上下文中审核一个不可变的 staged index tree。Orchestrator 必须先完成实现和测试、列出候选文件白名单、隔离用户 WIP、只用 `git add -- <candidate files>` 暂存候选文件且不执行 commit，然后执行：
+`PASS_WITHOUT_BINDING` 不得生成 `GATED_CANDIDATE_SHA`，不得授权 commit、push、C11、RC 或 Issue Close。当 `B_PROVIDER = LOCAL_CODEX_B` 时，凡将用于提交、推送或发布候选的最终 Local B `PASS`，必须在独立只读上下文中审核一个不可变的 staged index tree 和同一 Tree 的候选测试证据。Orchestrator 必须先完成实现和开发测试反馈，列出候选文件白名单、隔离用户 WIP，只用 `git add -- <candidate files>` 暂存候选文件且不执行 commit，然后执行：
 
 ~~~powershell
 git diff --cached --check
@@ -146,11 +147,99 @@ git diff --cached --binary
 git write-tree
 ~~~
 
+完成上述暂存 Tree 后，才可在隔离清洁环境测试该 Tree，再把同一 Tree 和测试证据交给 Local B。
+
 `git write-tree` 的结果记为 `REVIEWED_INDEX_TREE_SHA`；完整 `git diff --cached --binary` 的 SHA256 记为 `reviewed_diff_sha256`。最终复审必须记录 `LOCAL_B_REVIEW_SNAPSHOT`（`snapshot_id`、Repository、Branch、`base_sha`、`expected_parent_sha`、`reviewed_index_tree_sha`、`reviewed_diff_sha256`、`reviewed_files`、`reviewed_scope`、`required_tests`、`test_evidence`、`created_at`）和 `LOCAL_B_REVIEW_ATTESTATION`（`status`、`snapshot_id`、`reviewed_base_sha`、`reviewed_index_tree_sha`、`reviewed_diff_sha256`、`reviewed_files`、`reviewer_context_id`、`review_findings`、`required_tests_checked`、`evidence_limits`、`reviewed_at`）。脱敏快照或 patch 只可存放于被 `.gitignore` 忽略的 `.ai/handoffs/local-b-review/`，不得进入 Git。
 
-当 `B_PROVIDER = LOCAL_CODEX_B` 时，只有 `LOCAL_B_REVIEW_ATTESTATION.status = PASS` 才能进入 commit；Local B 审核期间不得修改代码、工作区、index、暂存范围、patch、commit 或 push。PASS 后立即设置 `LOCAL_B_REVIEW_STATE = FROZEN_FOR_COMMIT`；commit 前再次执行 `git write-tree`、`git diff --cached --check` 和 `git diff --cached --name-status`，当前 index tree 必须等于 `reviewed_index_tree_sha`，否则标记 `INVALIDATED` 并重新审核。commit 后必须证明 `HEAD^ = expected_parent_sha` 且 `HEAD^{tree} = reviewed_index_tree_sha`，形成 `LOCAL_B_COMMIT_BINDING`；任一不等或 hook/formatter/generator 改变 commit tree 时不得 push，必须新建快照并重新 Local B 审核。`B_PROVIDER = WEB_B` 时不要求 Local B attestation，必须按 `WEB_REMOTE_HANDOFF_GATE` 完成本地验证、commit/push 和远端核验后再进入 Web B 审核。
+当 `B_PROVIDER = LOCAL_CODEX_B` 时，只有 `CANDIDATE_TEST_ATTESTATION.status = PASS`、`tested_source_tree_sha = reviewed_index_tree_sha` 且 `LOCAL_B_REVIEW_ATTESTATION.status = PASS` 才能进入 commit；Local B 审核期间不得修改代码、工作区、index、暂存范围、patch、commit 或 push。PASS 后立即设置 `LOCAL_B_REVIEW_STATE = FROZEN_FOR_COMMIT`；commit 前再次执行 `git write-tree`、`git diff --cached --check` 和 `git diff --cached --name-status`，当前 index tree 必须等于 `reviewed_index_tree_sha`，否则标记 `INVALIDATED` 并重新审核。commit 后必须证明 `HEAD^ = expected_parent_sha` 且 `HEAD^{tree} = reviewed_index_tree_sha`，形成 `LOCAL_B_COMMIT_BINDING`；任一不等或 hook/formatter/generator 改变 commit tree 时不得 push，必须新建候选测试 attestation、快照并重新 Local B 审核。`B_PROVIDER = WEB_B` 时不要求 Local B attestation，但必须先完成候选测试 attestation 和 `tested_source_tree_sha = reviewed_index_tree_sha`，再按 `WEB_REMOTE_HANDOFF_GATE` 完成本地验证、commit/push 和远端核验后进入 Web B 审核。
 
-当 `B_PROVIDER = LOCAL_CODEX_B` 时，commit binding 通过后才可 push。push 后必须 fetch 并同时核验 local commit、tracking upstream、当前分支远端 ref、commit tree 和 GitHub 可读的远端 commit/tree；只有 `commit_sha = upstream_sha = remote_branch_sha` 且 `reviewed_tree_sha = local_commit_tree_sha = upstream_tree_sha = remote_commit_tree_sha` 时，`LOCAL_B_REMOTE_BINDING = PASS`。随后 C9 Local 只执行 `LOCAL_B_CANDIDATE_BINDING` 的身份绑定，不重复第二次完整内容审核；四个状态（Local B attestation、commit binding、remote binding、candidate binding）均为 `PASS` 后，才允许输出 `B_REVIEW: PASS`、`GATED_CANDIDATE_SHA = Review SHA` 和 `GATED_REVIEW_TYPE = CODE_REVIEW`。任一不一致输出 `【Local B 候选同一性阻断】`，不得进入 C11、RC、Web A/Web B 或 Issue Close。每次整改或任何候选内容变化都必须产生新的 snapshot、tree SHA、diff SHA、attestation 和两级 binding，旧 PASS 不得复用；无法隔离用户 WIP、候选文件与 WIP 混合或无法证明 reviewed files 与暂存范围一致时必须使用独立 worktree，不得 reset、unstage、stash 或删除用户内容。`B_PROVIDER = WEB_B` 时不要求上述 Local B binding，必须按 `WEB_REMOTE_HANDOFF_GATE` 完成本地验证、commit/push 和远端核验后进入 Web B 审核。
+当 `B_PROVIDER = LOCAL_CODEX_B` 时，commit binding 通过后才可 push。push 后必须 fetch 并同时核验 local commit、tracking upstream、当前分支远端 ref、commit tree 和 GitHub 可读的远端 commit/tree；只有 `commit_sha = upstream_sha = remote_branch_sha` 且 `reviewed_tree_sha = local_commit_tree_sha = upstream_tree_sha = remote_commit_tree_sha` 时，`LOCAL_B_REMOTE_BINDING = PASS`。随后 C9 Local 只执行 `LOCAL_B_CANDIDATE_BINDING` 的身份绑定，不重复第二次完整内容审核；候选测试 attestation、Local B attestation、commit binding、remote binding 和 candidate binding 均为 `PASS` 且 Tree 等式成立后，才允许输出 `B_REVIEW: PASS`、`GATED_CANDIDATE_SHA = Review SHA` 和 `GATED_REVIEW_TYPE = CODE_REVIEW`。任一不一致输出 `【候选测试同一性阻断】` 或 `【Local B 候选同一性阻断】`，不得进入 C11、RC、Web A/Web B 或 Issue Close。每次整改或任何候选内容变化都必须产生新的候选测试 attestation、snapshot、tested/reviewed tree、diff SHA、attestation 和两级 binding，旧 PASS 不得复用；无法隔离用户 WIP、候选文件与 WIP 混合或无法证明 reviewed files 与暂存范围一致时必须使用独立 worktree，不得 reset、unstage、stash 或删除用户内容。`B_PROVIDER = WEB_B` 时不要求上述 Local B binding，但必须先完成候选测试和 Tree 证明，再按 `WEB_REMOTE_HANDOFF_GATE` 完成本地验证、commit/push 和远端核验后进入 Web B 审核。
+
+#### 最终候选测试与 Tree 同一性
+
+开发工作区测试只用于反馈，统一记录为：
+
+~~~text
+DEVELOPMENT_TEST_RESULT: PASS | FAIL | BLOCKED
+~~~
+
+开发测试不能直接授权 Local B 最终 `PASS`、commit、push 或生成 `GATED_CANDIDATE_SHA`。最终候选必须按以下顺序闭环：
+
+~~~text
+实现和开发测试
+→ 精确暂存候选文件
+→ git write-tree
+→ 在隔离清洁环境测试该 Tree
+→ Local B 审核同一 Tree 和测试证据
+→ commit
+→ push
+→ 核验远端 Tree
+~~~
+
+上述流程在 `B_PROVIDER = LOCAL_CODEX_B` 时由独立 Local B 执行最终内容审核；在 `B_PROVIDER = WEB_B` 时，隔离测试后改由本地验证、commit/push、远端 Tree 核验和 Web B 完整复审，不要求 Local B attestation，也不得把两条路径混合。
+
+候选暂存只能使用 `git add -- <候选文件清单>`，禁止 `git add -A` 和 `git add .`，并必须执行：
+
+~~~powershell
+git diff --cached --check
+git diff --cached --name-status
+git diff --cached --binary
+git write-tree
+~~~
+
+最终测试必须在临时 worktree、临时 commit 或其他可证明源码完全来自 `REVIEWED_INDEX_TREE_SHA` 的隔离环境中执行。推荐使用不指向任何分支的临时 commit：
+
+~~~powershell
+$reviewedTree = git write-tree
+$parent = git rev-parse HEAD
+$testCommit = git commit-tree $reviewedTree -p $parent -m "candidate-test-$reviewedTree"
+git worktree add --detach <temporary-worktree> $testCommit
+$testedSourceTree = git -C <temporary-worktree> rev-parse "HEAD^{tree}"
+if ($testedSourceTree -ne $reviewedTree) { throw "【候选测试同一性阻断】" }
+~~~
+
+测试前后必须记录以下不可变证明；测试环境不得把生成文件写回候选工作树：
+
+~~~text
+CANDIDATE_TEST_ATTESTATION
+status: PASS | FAIL | BLOCKED
+snapshot_id:
+reviewed_index_tree_sha:
+tested_source_tree_sha:
+test_commands:
+test_results:
+environment_fingerprint:
+declared_non_repo_inputs:
+artifact_digests:
+tracked_clean_before:
+tracked_clean_after:
+evidence_limits:
+~~~
+
+候选尚未创建时，`CANDIDATE_TEST_ATTESTATION` 对象整体记录为 `NOT_CREATED`；一旦候选用于放行，必须完整记录上面的字段并使用 `status: PASS | FAIL | BLOCKED`，不得用开发测试结果替代。
+
+Runtime、数据库、APK、NAS 或设备不能在隔离环境完成时，还必须绑定：
+
+~~~text
+source_tree_sha:
+artifact_digest:
+runtime_environment:
+database_or_schema_reference:
+device_identity_or_evidence_level:
+result:
+~~~
+
+这些 Runtime/外部证据必须绑定当前候选，满足 `source_tree_sha = tested_source_tree_sha = reviewed_index_tree_sha = local_commit_tree_sha = upstream_tree_sha = remote_commit_tree_sha`；存在产物时还必须满足 `artifact_digest = tested_artifact_digest = candidate_artifact_digest`。任一等式不成立、来源不明或只能由旧 APK、旧日志、Mock、Host 或替代环境证明时，输出 `【候选测试同一性阻断】`。
+
+最终候选必须满足。下列 Local B binding 中的 `reviewed_tree_sha` 只是 `reviewed_index_tree_sha` 的别名，不得作为独立 Tree 输入：
+
+~~~text
+tested_source_tree_sha = reviewed_index_tree_sha = local_commit_tree_sha = upstream_tree_sha = remote_commit_tree_sha
+~~~
+
+存在构建产物时还必须满足 `tested_artifact_digest = candidate_artifact_digest`。任一 Tree、产物摘要、环境或证据范围不一致时，必须输出 `【候选测试同一性阻断】`，不得进入 `B_REVIEW: PASS`、`GATED_CANDIDATE_SHA`、Web 审核、RC 或 Issue Close。`B_PROVIDER = LOCAL_CODEX_B` 时，`CANDIDATE_TEST_ATTESTATION.status = PASS` 且 Tree 等式成立，是 Local B 四级 binding 之外的强制前置条件；`B_PROVIDER = WEB_B` 时同样必须先完成候选测试 attestation 和 Tree 等式，再进入远端 Gate 与 Web B 审核。测试或生成器改变 tracked 文件时，旧 snapshot、测试 attestation、Local B 审核和全部后续 binding 立即失效，必须重新暂存、测试和审核。
+
+Local B 最终审核必须使用独立只读上下文，逐项检查 Freeze/Scope、Overlay、reviewed Tree、完整 staged binary diff、`CANDIDATE_TEST_ATTESTATION`、测试命令/结果、环境指纹、证据限制，以及适用的 Runtime、数据库、APK、NAS、设备和产物证据；不能用开发工作区测试、Mock、旧 SHA、旧产物或替代环境代替当前候选 Tree 的证据。
 
 网页输出观察上限固定为 `WEB_OUTPUT_TIMEOUT = 30_MINUTES`（1800 秒）；`Output Observation Deadline = Prompt Sent At + 30 minutes`。30 分钟内不得仅因回复缓慢判定超时、触发补全或重试；出现明确终态错误时仍按对应网页阻断规则 fail-closed。
 
@@ -364,7 +453,7 @@ npx.cmd tsc -b --pretty false
 npm.cmd run build
 ~~~
 
-按改动范围补充 Docker/compose、浏览器、Redroid、Android、FFmpeg、SMB/NAS、Markdownlint 和 CodeGraph。没有实际执行的验证写 `未运行`；缺少真实环境、授权或材料的验收写 `【阻断】`。不得复用其他 SHA、其他安装包或历史环境的验收证据。
+按改动范围补充 Docker/compose、浏览器、Redroid、Android、FFmpeg、SMB/NAS、Markdownlint 和 CodeGraph。开发工作区测试只记录 `DEVELOPMENT_TEST_RESULT: PASS | FAIL | BLOCKED`，仅用于反馈，不能授权最终 B `PASS`、commit、push 或候选 SHA。最终候选测试必须在精确暂存后由 `git write-tree` 固定 Tree，并在临时 worktree、临时 commit 或等价隔离清洁环境中运行，记录 `CANDIDATE_TEST_ATTESTATION`；`tested_source_tree_sha` 必须等于 `reviewed_index_tree_sha`。没有实际执行的验证写 `未运行`；缺少真实环境、授权或材料的验收写 `【阻断】`。不得复用其他 SHA、其他安装包或历史环境的验收证据。
 
 治理 Markdown 整改还必须执行：
 
@@ -389,6 +478,7 @@ git check-ignore .ai/test
 - `【基线冲突】`；
 - `【远端交接阻断】`；
 - `【远端同一性阻断】`；
+- `【候选测试同一性阻断】`；
 - `【推送阻断】`；
 - `【GitHub读取阻断】`；
 - `【网页交接条件阻断】`；
@@ -419,9 +509,9 @@ FORCE_PUSH = FORBIDDEN
 
 该模式只允许暂存任务合同列出的白名单文件；无差异时输出 `NO_CHANGES`，不创建空 commit、不 push。提交前必须执行暂存区检查，push 后必须证明本地 `HEAD` 与 upstream SHA 完全一致；非快进、权限失败或白名单外差异均输出 `【推送阻断】` 并停止，不得 force push、merge 或丢弃工作区内容。
 
-正式调用 Web A/Web B 前还必须先计算 `HANDOFF_RELEVANT_DIFF` 并执行 `WEB_REMOTE_HANDOFF_GATE`：有相关修改时按“本地验证 → Local 独立审核 → 精确暂存 → commit → push → fetch → 远端 SHA/Tree/branch ref 核验 → GitHub 可见性核验”执行；无相关修改时复用当前 tracking upstream，不创建空 commit。只有 `WEB_HANDOFF_STATUS = READY` 或 `NO_CHANGES_REUSE_REMOTE` 且已发送的身份检查阶段返回 `REMOTE_INPUT_IDENTITY: PASS`，才允许继续正式审核；当 B 升级为 Web B 时，B 设计复审还必须使用已 push 且包含 A 设计候选的 `C2_DESIGN_HANDOFF_SHA/tree_sha`；旧 SHA、未推送相关差异和本地完成报告不得替代远端证据。`B_PROVIDER = LOCAL_CODEX_B` 时，dirty diff 只能产生 `LOCAL_B_PRELIMINARY_REVIEW: ADVISORY`；最终 `B_REVIEW: PASS` 必须经过 staged snapshot、commit-tree 和 remote-tree 的 `LOCAL_B_CANDIDATE_BINDING`，不能由“B PASS 后再形成 commit/push”推断已审核。
+正式调用 Web A/Web B 前还必须先计算 `HANDOFF_RELEVANT_DIFF` 并执行 `WEB_REMOTE_HANDOFF_GATE`：有相关修改时按“本地验证 → 精确暂存和 `git write-tree` → 候选 Tree 隔离测试和 `CANDIDATE_TEST_ATTESTATION` → Local 独立审核 → commit → push → fetch → 远端 SHA/Tree/branch ref 核验 → GitHub 可见性核验”执行；无相关修改时复用当前 tracking upstream，不创建空 commit。只有 `WEB_HANDOFF_STATUS = READY` 或 `NO_CHANGES_REUSE_REMOTE` 且已发送的身份检查阶段返回 `REMOTE_INPUT_IDENTITY: PASS`，才允许继续正式审核；当 B 升级为 Web B 时，B 设计复审还必须使用已 push 且包含 A 设计候选的 `C2_DESIGN_HANDOFF_SHA/tree_sha`；旧 SHA、未推送相关差异和本地完成报告不得替代远端证据。候选测试 Tree、产物摘要或测试证据不一致时输出 `【候选测试同一性阻断】`。`B_PROVIDER = LOCAL_CODEX_B` 时，dirty diff 只能产生 `LOCAL_B_PRELIMINARY_REVIEW: ADVISORY`；最终 `B_REVIEW: PASS` 必须经过候选测试 attestation、staged snapshot、commit-tree 和 remote-tree 的 `LOCAL_B_CANDIDATE_BINDING`，不能由“B PASS 后再形成 commit/push”推断已审核。
 
-本轮治理 Markdown 补丁只有在独立对抗审核输出 `REMOTE_WEB_HANDOFF_GOVERNANCE: PASS`、`LOCAL_B_IDENTITY_GOVERNANCE: PASS` 且 Markdownlint、链接、治理合同、UTF-8、CodeGraph、忽略规则和 `git diff --check` 全部通过后，才允许精确暂存、commit 和 push；否则不得提交，不得创建空 commit。该静态治理结果只证明本轮三份 Markdown 的合同一致性，不伪造业务 Local B 运行时复审或外部验收。
+本轮治理 Markdown 补丁只有在独立对抗审核输出 `REMOTE_WEB_HANDOFF_GOVERNANCE: PASS`、`CANDIDATE_TEST_IDENTITY_GOVERNANCE: PASS`、`LOCAL_B_IDENTITY_GOVERNANCE: PASS` 且 Markdownlint、链接、治理合同、UTF-8、CodeGraph、忽略规则和 `git diff --check` 全部通过后，才允许精确暂存、commit 和 push；否则不得提交，不得创建空 commit。该静态治理结果只证明本轮三份 Markdown 的合同一致性，不伪造业务测试、Local B 运行时复审或外部验收。
 
 本仓库治理 Markdown 整改的默认白名单仅为：
 
@@ -434,6 +524,8 @@ docs/AI-BROWSER-RELAY.md
 
 只允许使用 `git add -- AGENTS.md docs/AI-ENGINEERING-WORKFLOW.md docs/AI-BROWSER-RELAY.md .gitignore` 暂存；发现其他路径进入暂存区时，必须仅取消其暂存而不丢弃工作区内容。
 
+如果当前任务合同列出更窄的白名单，以任务合同为准；本轮只允许暂存 `AGENTS.md`、`docs/AI-ENGINEERING-WORKFLOW.md` 和 `docs/AI-BROWSER-RELAY.md`，不得暂存 `.gitignore` 或任何其他路径。
+
 ## 10. 完成报告
 
 报告至少包含：
@@ -442,6 +534,8 @@ docs/AI-BROWSER-RELAY.md
 - 工作模式；
 - 分支；
 - 基线 SHA 与最终 SHA；
+- `DEVELOPMENT_TEST_RESULT`；
+- `CANDIDATE_TEST_ATTESTATION`、tested/reviewed/commit/upstream/remote Tree 与产物摘要等式；
 - WEB_HANDOFF_SHA、WEB_HANDOFF_TREE_SHA 与 Compare Base SHA；
 - 根因或设计理由；
 - 修改文件；
