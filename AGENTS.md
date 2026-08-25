@@ -170,7 +170,9 @@ AUDIT_ONLY
 
 Standing Authorization 不是第四种工作模式，只在连续工作模式、范围 X、Freeze 和适用门禁成立时生效；用户为某项任务明确指定审核后提交或只读模式时，该更严格模式优先。
 
-`TASK_DISPATCH = PRODUCT_DELIVERY` 时，任务自动从流程 C 的 C0 进入；冻结前的 Product Intent Envelope P 只服务 C2/C3 的网页设计与对抗审核。C5 将 P 与已冻结的需求、架构和计划固化为 Implementation Scope X 后，任务派发才自动转为连续工作模式；P 不能直接授权实施、Git 或外部操作。完整 P/X 契约见 [`docs/AI-ENGINEERING-WORKFLOW.md`](docs/AI-ENGINEERING-WORKFLOW.md) 第 1.3、4.2 与 5.2 节。
+`TASK_DISPATCH = PRODUCT_DELIVERY` 时，任务自动从流程 C 的 C0 进入；冻结前的 Product Intent Envelope P 只服务 C2/C3 的网页设计与对抗审核，派发结果为 `RESOLVED_WORK_MODE = P_PRE_FREEZE`。C5 将 P 与已冻结的需求、架构和计划固化为 Implementation Scope X 后，任务派发才自动转为连续工作模式；P 不能直接授权实施、Git 或一般外部操作，唯一的网页基础设施写操作例外是下述 P_PROJECT_BOOTSTRAP；P_DESIGN_RELAY 只有在 Project/Chat 两个 Full Preflight 检查点完成并记录最终 `FULL_RELAY_PREFLIGHT: PASS` 后才可发送 C2/C3 Prompt。完整 P/X 契约见 [`docs/AI-ENGINEERING-WORKFLOW.md`](docs/AI-ENGINEERING-WORKFLOW.md) 第 1.3、4.2、4.2.2 与 5.2 节。
+
+`P_PROJECT_BOOTSTRAP` 只适用于 `TASK_DISPATCH = PRODUCT_DELIVERY`、`PRODUCT_DELIVERY_WITH_WRITE_OUTCOME = TRUE`、Flow C=C2/C3、P ID/Version 已建立、`Freeze Reference = PENDING`、`X = NOT_CREATED`、`EXPLICIT_MODE_OVERRIDE = NONE`，并由派发解析为 `RESOLVED_WORK_MODE = P_PRE_FREEZE`；创建前还必须确认 `GATED_CANDIDATE_SHA/TREE/SOURCE = NOT_CREATED`。它是 P 阶段唯一允许的网页基础设施写操作，只处理当前角色的精确 Project（Web A=`new_docket_cut-Web-A`、Web B=`new_docket_cut-Web-B`、Web C=`new_docket_cut-Web-C`）。它不要求连续工作模式、X 或 Standing Authorization，不授予业务代码、Issue、Git、SQLite、FFmpeg、NAS、Docker、Android/Redroid 或生产权限；必须先通过包含完整授权合同的 `BOOTSTRAP_PREFLIGHT`，创建或复用后完成 `FULL_RELAY_PREFLIGHT` 的 Project 检查点，再在 Project 内创建新 Chat 并完成 Chat 检查点，最终 Full Preflight 通过后才可发送 C2/C3 Prompt。多个同名 Project、无法证明唯一 Project ID/URL、Project-only memory 或设置传播无法确认时输出 `【网页项目阻断】`，不得重复创建或退回全局 Chat。
 
 完整的外环 1～5 和内环 ①～⑧以 [`docs/AI-ENGINEERING-WORKFLOW.md`](docs/AI-ENGINEERING-WORKFLOW.md) 第 4.2 节为准；本文件只保留连续模式的执行边界。
 

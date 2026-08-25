@@ -2,6 +2,7 @@
 
 **修订历史：**
 
+- V11 (2026-08-25): 增加 P_PROJECT_BOOTSTRAP 与 Bootstrap/Full 两阶段 Preflight，解除 C2/C3 首次缺失 Project 时的授权死锁并保持 P/X 权限边界。
 - V10 (2026-08-25): 固化无人值守任务派发优先级、治理自动化角色合同、GATED_CANDIDATE_SHA 和事务化最终集成字段。
 - V9 (2026-08-24): 收口治理分支事实源、范围 X 阶段切换、不可变 RC 验收合同、目标分支漂移与 C15 集成后证明。
 - V8 (2026-08-24): 根据独立治理审核收紧 P 仅用于 C2/C3，并消除冻结前 Relay 的 X/Freeze 前置条件。
@@ -10,8 +11,7 @@
 - V5 (2026-08-24): 完善长期完整交付政策、条件式 Browser Relay、持久中继状态、Review/Fix SHA 分离、Integration Gate 与 C15 最终发布门禁。
 - V4 (2026-08-24): 新增 Codex 主导的多端技术委员会与完整交付流程，建立 Web A/B/C、完整交付委托和普通 Chat + Pro 浏览器中继门禁。
 - V3 (2026-08-11): 将连续工作模式细化为外环 1～5 与内环 ①～⑧，明确阶段切换门、按范围总验收和 STOP 条件。
-- V2 (2026-08-10): 增加审核后提交、连续工作和只读三种工作模式，解除风险等级与 Git 权限绑定，并历史化旧 agent-workflow 入口。
-- V1 (2026-08-10): 建立 Local Codex 与网页 ChatGPT 协作流程，统一风险分级、独立审核、证据等级、Git 交接和停止规则。
+- V2 (2026-08-10): 合并 V1 初始协作规则，增加审核后提交、连续工作和只读三种工作模式，解除风险等级与 Git 权限绑定，并历史化旧 agent-workflow 入口。
 
 ## 1. 目的、角色与文档分工
 
@@ -82,13 +82,27 @@ AUDIT_ONLY
 TASK_DISPATCH: PRODUCT_DELIVERY | AUDIT | DEVELOPMENT
 PRODUCT_DELIVERY_WITH_WRITE_OUTCOME: TRUE | FALSE
 EXPLICIT_MODE_OVERRIDE: NONE | READ_ONLY | REVIEW_AFTER_SUBMIT
-RESOLVED_WORK_MODE: READ_ONLY | CONTINUOUS | REVIEW_AFTER_SUBMIT
+RESOLVED_WORK_MODE: READ_ONLY | P_PRE_FREEZE | CONTINUOUS | REVIEW_AFTER_SUBMIT
 MODE_SOURCE: USER_REQUEST | PROJECT_POLICY | DEFAULT
 ~~~
 
-`TASK_DISPATCH = PRODUCT_DELIVERY` 本身不授予写权限；`PRODUCT_DELIVERY_WITH_WRITE_OUTCOME` 缺失或为 `FALSE` 时不得进入写路径。模式解析固定为：`EXPLICIT_MODE_OVERRIDE = READ_ONLY` → `RESOLVED_WORK_MODE = READ_ONLY`；`EXPLICIT_MODE_OVERRIDE = REVIEW_AFTER_SUBMIT` → `RESOLVED_WORK_MODE = REVIEW_AFTER_SUBMIT`；`EXPLICIT_MODE_OVERRIDE = NONE` 且产品交付写结果为 `TRUE` → C5 前按流程 C 的冻结限制运行，C5 后 `RESOLVED_WORK_MODE = CONTINUOUS`；`EXPLICIT_MODE_OVERRIDE = NONE` 且无写结果 → `READ_ONLY`。字段冲突、来源无法追溯或缺失时，必须采用 `READ_ONLY` 并阻止实施、Issue、commit、push、merge 和最终集成。任何字段不一致都必须 fail-closed，不能依赖自然语言或 Standing Authorization 猜测放行。
+`TASK_DISPATCH = PRODUCT_DELIVERY` 本身不授予写权限；`PRODUCT_DELIVERY_WITH_WRITE_OUTCOME` 缺失或为 `FALSE` 时不得进入写路径。模式解析固定为：`EXPLICIT_MODE_OVERRIDE = READ_ONLY` → `RESOLVED_WORK_MODE = READ_ONLY`；`EXPLICIT_MODE_OVERRIDE = REVIEW_AFTER_SUBMIT` → `RESOLVED_WORK_MODE = REVIEW_AFTER_SUBMIT`；`TASK_DISPATCH = PRODUCT_DELIVERY`、`EXPLICIT_MODE_OVERRIDE = NONE` 且 `PRODUCT_DELIVERY_WITH_WRITE_OUTCOME = TRUE` 时，C5 前默认 `RESOLVED_WORK_MODE = P_PRE_FREEZE`，仅允许 P_PROJECT_BOOTSTRAP 和 C2/C3 设计 Relay，C5 后才转为 `CONTINUOUS`；`EXPLICIT_MODE_OVERRIDE = NONE` 且无写结果 → `READ_ONLY`。字段冲突、来源无法追溯或缺失时，必须采用 `READ_ONLY` 并阻止实施、Issue、commit、push、merge 和最终集成。任何字段不一致都必须 fail-closed，不能依赖自然语言或 Standing Authorization 猜测放行。
 
-冻结前，P 只服务 C2 Web A 设计和 C3 Web B 对抗审核，并且只能作为网页设计提示词的最小必要输入。C4 只能使用同一 P 版本产生的 C2/C3 候选需求、架构方案和审核结论，以及当前本地事实作可实施性裁决；不得把未冻结的 P 本身当作实施裁决输入。P 不是冻结需求、不是 Implementation Scope X，也不授权业务实现、Issue、分支、commit、push、PR、外部写操作或稳定分支集成。
+冻结前，P 只服务 C2 Web A 设计和 C3 Web B 对抗审核，并且只能作为网页设计提示词的最小必要输入。C4 只能使用同一 P 版本产生的 C2/C3 候选需求、架构方案和审核结论，以及当前本地事实作可实施性裁决；不得把未冻结的 P 本身当作实施裁决输入。P 不是冻结需求、不是 Implementation Scope X，也不授权业务实现、Issue、分支、commit、push、PR、稳定分支集成或一般外部写操作；唯一的网页基础设施写操作例外是下述 P_PROJECT_BOOTSTRAP，且 P_DESIGN_RELAY 只有在 Full Preflight 通过后才可发送 C2/C3 Prompt。
+
+`P_PROJECT_BOOTSTRAP` 是 P 阶段为启动 C2/C3 所保留的唯一网页基础设施写操作。它不构成 X、Freeze、实施、Issue、Git、数据库、FFmpeg、NAS、Docker、Android/Redroid 或生产授权，也不要求 X 已建立、连续工作模式或 Standing Authorization 已启用。它只在以下合同全部满足时生效：
+
+~~~text
+TASK_DISPATCH = PRODUCT_DELIVERY
+PRODUCT_DELIVERY_WITH_WRITE_OUTCOME = TRUE
+Flow C = C2 | C3
+P ID / Version = ESTABLISHED
+Freeze Reference = PENDING
+X = NOT_CREATED
+EXPLICIT_MODE_OVERRIDE = NONE
+~~~
+
+该合同解析出的 `RESOLVED_WORK_MODE` 必须为 `P_PRE_FREEZE`；`GATED_CANDIDATE_SHA`、`GATED_CANDIDATE_TREE_SHA` 和 `GATED_CANDIDATE_SOURCE` 必须全部为 `NOT_CREATED`。`P_PROJECT_BOOTSTRAP` 只处理当前 Web 角色对应的精确 Project（Web A=`new_docket_cut-Web-A`、Web B=`new_docket_cut-Web-B`、Web C=`new_docket_cut-Web-C`）。P 阶段当前角色 Project 查找前先通过 `BOOTSTRAP_PREFLIGHT`，再创建并完成设置传播核验；已有唯一且可确认的正确 Project 时不得重复创建；多个同名 Project、Project ID/URL 唯一性无法证明、Project-only memory 或设置传播无法确认时输出 `【网页项目阻断】`。创建或复用后先通过 `FULL_RELAY_PREFLIGHT` 的 Project 检查点，在该 Project 内创建新 Chat 并完成 Chat 检查点；只有两个检查点都通过、最终 Full Preflight 为 `PASS` 后才能发送 C2/C3 Prompt。P 阶段不得退回全局 Chat。
 
 C5 必须将同一 P 版本与同时冻结的 Requirements、Architecture、Plan 编译为 Implementation Scope X。X 至少包含 X ID、P reference、允许的阶段/切片、目标分支、整改范围、非目标、架构约束、验收标准、必需验证、回滚边界和外部授权边界。C5 成功后，`TASK_DISPATCH = PRODUCT_DELIVERY` 自动转为连续工作模式并可启用 Standing Authorization；若当前任务明确指定审核后提交或只读模式，该更严格指令优先，P/X 均不得绕过。
 
@@ -221,9 +235,17 @@ WEB_A_B_C_SOURCE:
 
 `FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION` 是第 1.2 节长期政策在连续工作模式和范围 X 内的授权标记，不是第四种工作模式。它表示用户已将范围 X 内的常规技术决策、Issue、普通开发分支、commit、push、PR 与 Review 闭环交给 Local Codex；不得在每个 Slice、数据库/Schema 的非破坏性设计、并发模型、测试方法、普通 Bug 修复或正常 Git 动作前重新索要技术批准。
 
-在范围 X 内，Local Codex 可以决定技术架构、实施方案、切片顺序、Bug 修复、测试、普通重构、数据兼容和回滚、Issue 拆分、分支/PR、commit/push，以及是否再次请求 Web B 或请求 Web C。Browser Relay 的 `P_DESIGN_RELAY` 只能在 `TASK_DISPATCH = PRODUCT_DELIVERY` 的 C2/C3、P 的最小披露和 Relay Preflight 均通过时发送设计或复审请求，不继承实现或 Git 权限；`X_DELIVERY_RELAY` 只能在第 5 节范围 X 内、连续工作模式和 Relay Preflight 均通过时继承这一授权。Preflight 失败不得假定浏览器、账号、Project、模型或网页输出可用。
+在范围 X 内，Local Codex 可以决定技术架构、实施方案、切片顺序、Bug 修复、测试、普通重构、数据兼容和回滚、Issue 拆分、分支/PR、commit/push，以及是否再次请求 Web B 或请求 Web C。Browser Relay 的 `P_DESIGN_RELAY` 只能在 `TASK_DISPATCH = PRODUCT_DELIVERY`、`PRODUCT_DELIVERY_WITH_WRITE_OUTCOME = TRUE`、`RESOLVED_WORK_MODE = P_PRE_FREEZE`、`EXPLICIT_MODE_OVERRIDE = NONE`、Flow C=C2/C3、P 的最小披露、`GATED_CANDIDATE_* = NOT_CREATED` 和 Relay Preflight 均通过时发送设计或复审请求，不继承实现或 Git 权限；`X_DELIVERY_RELAY` 只能在第 5 节范围 X 内、连续工作模式和 Relay Preflight 均通过时继承这一授权。Preflight 失败不得假定浏览器、账号、Project、模型或网页输出可用。
 
 Standing Authorization 不覆盖三级 Freeze、项目 Overlay、真实 NAS/fnOS 写操作、用户媒体删除、破坏性 SQLite Migration、未授权长时间 FFmpeg、Docker 生产变更、真实 Android/Redroid 操作、凭证/付费/生产授权、范围 X 之外的工作、force push、历史重写、绕过分支保护、auto-merge、C14 用户最终产品验收或 C15 之前的最终集成。C12.5 只作 Pre-Integration；稳定分支的最终正常集成仍须在 C14 通过后遵循 C15 与第 15 节的显式门禁。
+
+#### 4.2.2 P_PROJECT_BOOTSTRAP 与两阶段 Relay Preflight
+
+`P_PROJECT_BOOTSTRAP` 不继承 4.2.1 的连续工作模式或 Standing Authorization；它只是 `RESOLVED_WORK_MODE = P_PRE_FREEZE` 时 C2/C3 发送设计 Prompt 前的受限网页基础设施动作。`BOOTSTRAP_PREFLIGHT` 不要求当前 Project 已存在，但在搜索、复用或创建前必须持久化并逐项核验以下完整授权合同：`TASK_DISPATCH = PRODUCT_DELIVERY`、`PRODUCT_DELIVERY_WITH_WRITE_OUTCOME = TRUE`、Flow C=C2/C3、P ID/Version 已建立、`Freeze Reference = PENDING`、`X = NOT_CREATED`、`EXPLICIT_MODE_OVERRIDE = NONE`、派发结果为 `RESOLVED_WORK_MODE = P_PRE_FREEZE`、`MODE_SOURCE` 已记录且与该解析一致，以及 `GATED_CANDIDATE_SHA/TREE/SOURCE = NOT_CREATED`。它还核验浏览器可调用、`chatgpt.com` 可访问、账号正确、普通 Chat、Pro 可用、P 与当前 Web 角色可确认、Expected Project 精确名称、Relay Lock、`.ai/` 忽略状态以及登录/额度/安全阻断均不存在。账号、P、角色或 Expected Project 身份不确定时统一输出 `【网页项目阻断】`，不得继续搜索、创建或退回全局 Chat。
+
+Bootstrap 阶段搜索当前角色的精确 Project 名称：零个匹配时才允许创建；一个且 ID/URL 与角色映射唯一匹配时复用，不得重复创建；多个同名或无法证明唯一 ID/URL 时输出 `【网页项目阻断】`。创建前必须持久化唯一的 Bootstrap Transaction/Intent，并将 Project 创建状态写为 `CREATE_IN_FLIGHT`；创建响应、浏览器或状态发生未知时写为 `CREATE_UNKNOWN`，重启后只能先重新搜索并核验，禁止盲目再次创建。搜索到唯一且完整核验的创建结果才可写为 `CREATED_CONFIRMED`；无创建动作但复用唯一正确 Project 时写为 `REUSED_CONFIRMED`。创建时只能设置 Project-only memory、写入最小项目说明和仓库边界，并在重新进入设置后核验精确名称、Project ID/URL、memory 和设置传播，然后更新或初始化 `project-map.json`。创建或复用后必须重新执行 `FULL_RELAY_PREFLIGHT` 的 Project 检查点；在 Project 内创建新 Chat 后补齐 Chat 检查点，后者必须核验 Chat Project ID、Chat Title、`Interface = Chat`、`Work Mode = Not Selected`、`Model = Pro`、`Fallback = false`、Prompt SHA256、`Send Status = NOT_SENT` 和 Retry Count。只有两个检查点都通过，最终 Full Preflight 才能为 `PASS`，随后发送 Prompt。
+
+该例外的成功只表示 C2/C3 网页基础设施已准备好，不表示 P 已 Freeze、X 已创建、业务代码/Issue/Git/数据库/FFmpeg/NAS/Docker/设备已获授权，也不改变 `FF_ONLY`、`GATED_CANDIDATE_SHA` 或事务化 C15 最终集成门禁。
 
 ### 4.3 只读模式
 
@@ -265,8 +287,8 @@ Web B 必须重点检查：DB 与文件系统一致性、陈旧 goroutine/task�
 | --- | --- | --- |
 | C0 | 用户需求接入 | `TASK_DISPATCH = PRODUCT_DELIVERY` 时自动进入流程 C；用户以产品语言说明目标、场景、期望和不可接受结果，Local Codex 建立带 P ID/版本的 Product Intent Envelope P。 |
 | C1 | 真实项目基线 | Local Codex 核对仓库、分支、SHA、工作树、upstream、当前证据、动态状态和红线。 |
-| C2 | Web A 设计 | Web A 以 P 为冻结前最小必要输入，提供需求、架构和阶段方案，附范围、非目标、验收和风险；P 不授权实施。 |
-| C3 | Web B 对抗审核 | Web B 以同一 P 版本独立审查 C2，尝试证明方案不可实施、不安全或范围不当。 |
+| C2 | Web A 设计 | Web A 以 P 为冻结前最小必要输入，提供需求、架构和阶段方案，附范围、非目标、验收和风险；缺失当前 Web A Project 时只可先执行 P_PROJECT_BOOTSTRAP，P 不授权实施。 |
+| C3 | Web B 对抗审核 | Web B 以同一 P 版本独立审查 C2，尝试证明方案不可实施、不安全或范围不当；缺失当前 Web B Project 时只可先执行 P_PROJECT_BOOTSTRAP，不能退回全局 Chat。 |
 | C4 | 本地可实施性与裁决 | Local Codex 用当前源码、测试、Runtime、数据库和外部事实作技术裁决。 |
 | C5 | Freeze 与 Scope X | Requirements、Architecture、Plan 和 P reference 同时冻结并编译为 Implementation Scope X；`PRODUCT_DELIVERY` 任务派发自动转为连续模式，显式审核后提交/只读指令仍优先。 |
 | C6 | Issue / Slice | 已冻结审核问题按流程 A 创建 Issue；已冻结阶段工作按流程 B 建立 Slice。候选 Finding 不得在此直接创建 Issue。 |
@@ -282,6 +304,8 @@ Web B 必须重点检查：DB 与文件系统一致性、陈旧 goroutine/task�
 | C15 | Final Integration / Release / Tag / Issue Close | 先 fetch 目标分支并消除漂移，再证明最终树和产物与已验收 RC 等价；只有 `C15_POST_INTEGRATION_ATTESTATION: PASS` 才允许显式正常集成、发布、Tag 或对应范围的 Issue Close。 |
 
 正式网页交接的会话、模型、提示词、输出完成检测、Relay Preflight、持久中继状态和固定裁决字段由 [`AI-BROWSER-RELAY.md`](AI-BROWSER-RELAY.md) 规定。网页不能确认普通 Chat、Pro、正确账号/Project、额度或完整输出时，C2/C3/C9/C10/C11/C12 必须 fail-closed。
+
+C2/C3 在当前角色 Project 查找前，先按第 4.2.2 节执行 `BOOTSTRAP_PREFLIGHT → P_PROJECT_BOOTSTRAP → FULL_RELAY_PREFLIGHT(Project Checkpoint) → 新 Chat → FULL_RELAY_PREFLIGHT(Chat Checkpoint) → FULL_RELAY_PREFLIGHT: PASS`；最终 Full Preflight 未通过不得发送 Prompt。C2/C3 不要求先证明 Web A/B/C 三个 Project 全部存在，后续角色仍须在自身首次交接前按同一合同初始化或复用其精确 Project。
 
 ### 5.3 Review SHA 与 Fix SHA 的严格边界
 
@@ -656,12 +680,13 @@ Redroid、mock、固定 fixture、桌面 Chromium、历史截图、受控 HTTPS 
 - `【计划冲突】`；
 - `【外部条件阻断】`。
 - `【网页交接条件阻断】`；
+- `【网页项目阻断】`；
 - `【模型条件阻断】`；
 - `【网页输出不完整】`。
 
 每个结论必须附当前代码、测试、运行时或 Git 证据。Local Codex 不能擅自改写冻结设计；网页也不能要求 Local Codex 执行与真实代码或红线冲突的方案。网页意见不会直接修改本地状态，Local Codex 必须先输出 `LOCAL_TECHNICAL_DECISION` 并完成对应本地验证。
 
-正式网页交接必须先满足 [`AI-BROWSER-RELAY.md`](AI-BROWSER-RELAY.md) 的 Relay Preflight、普通 Chat、`Model Option: Pro`、Project-only memory、独立聊天、会话合同、提示词去重、持久状态恢复和完整输出检测要求。`Pro → GPT-5.6 Sol Pro` 是项目契约映射；网页未显示完整底层标签本身不构成阻断。缺少任一关键字段、发生模型 fallback 或无法取得规定裁决字段时，不得进入下一环；Preflight 失败但可人工交接时标记 `MANUAL_WEB_HANDOFF`，否则报告相应阻断码。
+正式网页交接在 P 阶段账号、Project 或角色身份不确定时优先报告 `【网页项目阻断】`，其他失败按通用网页阻断码处理；必须先满足 [`AI-BROWSER-RELAY.md`](AI-BROWSER-RELAY.md) 的 `BOOTSTRAP_PREFLIGHT`（P 阶段当前角色 Project 查找前）或 `FULL_RELAY_PREFLIGHT`、普通 Chat、`Model Option: Pro`、Project-only memory、独立聊天、会话合同、提示词去重、持久状态恢复和完整输出检测要求。`Pro → GPT-5.6 Sol Pro` 是项目契约映射；网页未显示完整底层标签本身不构成阻断。缺少任一关键字段、发生模型 fallback 或无法取得规定裁决字段时，不得进入下一环；Preflight 失败但可人工交接时标记 `MANUAL_WEB_HANDOFF`，否则报告相应阻断码。
 
 ## 15. Git、发布与停止规则
 
