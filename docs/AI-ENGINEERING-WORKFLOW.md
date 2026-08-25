@@ -2,6 +2,7 @@
 
 **修订历史：**
 
+- V18 (2026-08-25): 将 Local B 最终复审绑定到不可变 staged index tree，并增加 review、commit、upstream 与 GitHub remote tree 的等式证明；C9 Local 路径改为候选身份绑定。
 - V17 (2026-08-25): 将现行委员会收敛为 A/B 双审，默认由独立 Local B 复审，Web A/Web B 按风险升级，Web C 降为 LEGACY_WEB_C_REFERENCE，并将发布资格收敛到 A/B、Local Codex 与 RC/最终集成硬门。
 - V16 (2026-08-25): 根据第三轮独立审核拆分静态 REMOTE_WEB_HANDOFF_GOVERNANCE 与运行时交付聚合，并明确 WEB_HANDOFF_STATUS 的状态所有权。
 - V15 (2026-08-25): 根据第二轮独立审核禁止输出身份不明路径提前写入最终 OUTPUT_UNKNOWN，并将 WEB_REMOTE_HANDOFF_GATE 收敛为合同对象、统一由 WEB_HANDOFF_STATUS 表达状态。
@@ -11,7 +12,6 @@
 - V11 (2026-08-25): 增加 P_PROJECT_BOOTSTRAP 与 Bootstrap/Full 两阶段 Preflight，解除 C2/C3 首次缺失 Project 时的授权死锁并保持 P/X 权限边界。
 - V10 (2026-08-25): 固化无人值守任务派发优先级、治理自动化角色合同、GATED_CANDIDATE_SHA 和事务化最终集成字段。
 - V9 (2026-08-24): 收口治理分支事实源、范围 X 阶段切换、不可变 RC 验收合同、目标分支漂移与 C15 集成后证明。
-- V8 (2026-08-24): 根据独立治理审核收紧 P 仅用于 C2/C3，并消除冻结前 Relay 的 X/Freeze 前置条件。
 
 ## 1. 目的、角色与文档分工
 
@@ -289,6 +289,11 @@ Bootstrap 阶段搜索当前角色的精确 Project 名称：零个匹配时才�
 ~~~text
 REVIEW_GOVERNANCE = TWO_REVIEWER_MODEL
 ORCHESTRATOR = LOCAL_CODEX
+B_PROVIDER = LOCAL_CODEX_B | WEB_B
+B_DEFAULT_PROVIDER = LOCAL_CODEX_B
+B_INDEPENDENCE = SEPARATE_CONTEXT_REQUIRED
+B_MODE = READ_ONLY_REVIEW
+B_MAY_MODIFY_CODE = FALSE
 WEB_C_ROLE = DEPRECATED
 WEB_C_REQUIRED = FALSE
 TWO_REVIEWER_GOVERNANCE = PASS | CHANGES_REQUIRED | BLOCKED
@@ -324,6 +329,102 @@ Web A Project 为 `new_docket_cut-Web-A`，Web B Project 为可选的 `new_docke
 
 B 的重点反证范围保持不变：DB 与文件系统一致性、陈旧 goroutine/task、取消和超时、半成品被标为成功、FFmpeg 进程泄漏与临时文件、canonical path/符号链接/项目归属、AI 输出直接写入和 LLM fail-open、React 异步竞态、PWA 与 Android 差异，以及 mock 掩盖真实环境。
 
+#### Local B 候选身份绑定
+
+Local B 的 dirty diff 观察与最终可放行复审不是同一状态。开发期间的建议只能记录为：
+
+~~~text
+LOCAL_B_PRELIMINARY_REVIEW: ADVISORY
+status: PASS_WITHOUT_BINDING | CHANGES_REQUIRED | BLOCKED
+~~~
+
+`PASS_WITHOUT_BINDING` 不得授权 commit、push、C11、RC、Issue Close 或生成 `GATED_CANDIDATE_SHA`。当 `B_PROVIDER = LOCAL_CODEX_B` 时，凡用于提交、推送或发布候选的最终 B `PASS`，必须由独立的 `LOCAL_CODEX_B` 只读上下文审核一个候选文件白名单对应的不可变 staged index tree；当 `B_PROVIDER = WEB_B` 时，不要求 Local B attestation，必须改走本地验证、commit/push、远端 SHA/Tree 核验和 `WEB_REMOTE_HANDOFF_GATE` 后的 Web B 完整复审。Local B 路径下，Orchestrator 必须先完成实现和测试、隔离用户 WIP、显式执行 `git add -- <candidate files>`，不得使用 `git add -A` 或 `git add .`，且不得在 Local B 审核期间修改代码、工作区、index、patch、commit 或 push。
+
+最终复审前必须执行：
+
+~~~powershell
+git diff --cached --check
+git diff --cached --name-status
+git diff --cached --stat
+git diff --cached --binary
+git write-tree
+~~~
+
+`git write-tree` 的结果是 `REVIEWED_INDEX_TREE_SHA`；完整 `git diff --cached --binary` 的 SHA256 是 `reviewed_diff_sha256`。必须记录以下不可变对象：
+
+~~~text
+LOCAL_B_REVIEW_SNAPSHOT
+snapshot_id:
+repository:
+branch:
+base_sha:
+expected_parent_sha:
+reviewed_index_tree_sha:
+reviewed_diff_sha256:
+reviewed_files:
+reviewed_scope:
+required_tests:
+test_evidence:
+created_at:
+
+LOCAL_B_REVIEW_ATTESTATION
+status: PASS | CHANGES_REQUIRED | BLOCKED
+snapshot_id:
+reviewed_base_sha:
+reviewed_index_tree_sha:
+reviewed_diff_sha256:
+reviewed_files:
+reviewer_context_id:
+review_findings:
+required_tests_checked:
+evidence_limits:
+reviewed_at:
+~~~
+
+当 `B_PROVIDER = LOCAL_CODEX_B` 时，只有 `LOCAL_B_REVIEW_ATTESTATION.status = PASS` 才能进入 C8 commit。PASS 后设置 `LOCAL_B_REVIEW_STATE = FROZEN_FOR_COMMIT`；commit 前再次执行 `git write-tree`、`git diff --cached --check` 和 `git diff --cached --name-status`，当前 index tree 必须等于 `reviewed_index_tree_sha`，否则为 `INVALIDATED`，必须重新实现、重测、暂存并重新 Local B。commit 后要求 `HEAD^ = expected_parent_sha` 且 `HEAD^{tree} = reviewed_index_tree_sha`，并记录：`B_PROVIDER = WEB_B` 时不要求 Local B attestation，而是按 `WEB_REMOTE_HANDOFF_GATE` 完成本地验证、commit/push 和远端核验后再进入 Web B 审核。
+
+~~~text
+LOCAL_B_COMMIT_BINDING
+status: PASS | MISMATCH | BLOCKED
+snapshot_id:
+reviewed_tree_sha:
+commit_sha:
+commit_parent_sha:
+commit_tree_sha:
+bound_at:
+~~~
+
+commit binding 通过后才允许 push。push 后必须核验 tracking upstream、当前分支远端 ref、local commit tree 和 GitHub 可读的 remote commit/tree，记录 `LOCAL_B_REMOTE_BINDING`；只有 `commit_sha = upstream_sha = remote_branch_sha` 且 `reviewed_tree_sha = local_commit_tree_sha = upstream_tree_sha = remote_commit_tree_sha` 才能为 `PASS`。C9 的 Local B 路径随后只执行 `LOCAL_B_CANDIDATE_BINDING`，不重复第二次完整内容审核：
+
+~~~text
+LOCAL_B_CANDIDATE_BINDING
+status: PASS | MISMATCH | BLOCKED
+snapshot_id:
+review_attestation_status:
+reviewed_tree_sha:
+commit_binding_status:
+remote_binding_status:
+review_sha:
+review_sha_tree:
+verified_at:
+~~~
+
+commit 与远端 binding 的最小核验命令为：
+
+~~~powershell
+git rev-parse HEAD
+git rev-parse "HEAD^"
+git rev-parse "HEAD^{tree}"
+git fetch origin
+git rev-parse '@{u}'
+git rev-parse "@{u}^{tree}"
+git ls-remote --heads origin <current branch>
+~~~
+
+还必须通过 GitHub API 或 `gh` 读取远端 commit/tree，记录 `remote_branch_sha` 和 `remote_commit_tree_sha`；只证明 SHA 可达而未证明 tree 等式时，binding 仍为 `MISMATCH` 或 `BLOCKED`。
+
+当 `B_PROVIDER = LOCAL_CODEX_B` 时，只有 Local B attestation、commit binding、remote binding 和 candidate binding 四个状态均为 `PASS`，才可输出 `B_REVIEW: PASS`、`GATED_CANDIDATE_SHA = Review SHA`、`GATED_REVIEW_TYPE = CODE_REVIEW`。任一不一致必须输出 `【Local B 候选同一性阻断】`，不得进入 C11、RC、Web A/Web B 或 Issue Close。`B_PROVIDER = WEB_B` 时由 Web B 的远端审核产生 B_REVIEW，不得把 Local B snapshot 当作 Web B 远端 Gate 的替代。`CHANGES_REQUIRED`、任意候选内容变化、commit hook/formatter/generator 改变 tree 或每轮 C10 Fix 都必须生成新的 `snapshot_id`、reviewed tree、diff SHA、attestation、commit binding 和 remote binding，旧 PASS 不得复用；无法隔离用户 WIP 或证明 reviewed files 与暂存范围一致时必须使用独立 worktree，不得 reset、unstage、stash 或删除用户内容。设计、计划或 Freeze 文档若 Local B PASS 将用于后续 commit/push，也必须采用同一 staged snapshot 规则。
+
 ### 5.2 C0～C15 编排
 
 | 编号 | 阶段 | 责任与门禁 |
@@ -331,14 +432,14 @@ B 的重点反证范围保持不变：DB 与文件系统一致性、陈旧 gorou
 | C0 | 用户需求接入 | `TASK_DISPATCH = PRODUCT_DELIVERY` 时自动进入流程 C；用户以产品语言说明目标、场景、期望和不可接受结果，Local Codex 建立带 P ID/版本的 Product Intent Envelope P。 |
 | C1 | 真实项目基线 | Local Codex 核对仓库、分支、SHA、工作树、upstream、当前证据、动态状态和红线。 |
 | C2 | A 主设计 | A 以 P 为冻结前最小必要输入，提供需求、架构和阶段方案，附范围、非目标、验收和风险；`A_PROVIDER = LOCAL_CODEX_A` 时由独立本地主设计上下文完成，`A_PROVIDER = WEB_A` 时先通过 `WEB_REMOTE_HANDOFF_GATE`，缺失 Web A Project 时只可先执行 `P_PROJECT_BOOTSTRAP`，P 不授权实施。 |
-| C3 | B 独立设计复审 | B 以同一 P 版本独立反证 C2；`B_PROVIDER = LOCAL_CODEX_B` 时可在 commit 前审核 dirty diff，不要求中间 commit，`B_PROVIDER = WEB_B` 时必须读取包含 A 设计候选/Proposal 的 `C2_DESIGN_HANDOFF_SHA` 并通过网页硬门；不得退回全局 Chat。 |
+| C3 | B 独立设计复审 | B 以同一 P 版本独立反证 C2；`B_PROVIDER = LOCAL_CODEX_B` 时未用于后续 commit 的 dirty diff 只能形成 `LOCAL_B_PRELIMINARY_REVIEW: ADVISORY`，若结论将用于提交则必须绑定 staged snapshot；`B_PROVIDER = WEB_B` 时必须读取包含 A 设计候选/Proposal 的 `C2_DESIGN_HANDOFF_SHA` 并通过网页硬门；不得退回全局 Chat。 |
 | C4 | 本地可实施性与裁决 | Local Codex 用当前源码、测试、Runtime、数据库和外部事实作技术裁决。 |
 | C5 | Freeze 与 Scope X | Requirements、Architecture、Plan 和 P reference 同时冻结并编译为 Implementation Scope X；`PRODUCT_DELIVERY` 任务派发自动转为连续模式，显式审核后提交/只读指令仍优先。 |
 | C6 | Issue / Slice | 已冻结审核问题按流程 A 创建 Issue；已冻结阶段工作按流程 B 建立 Slice。候选 Finding 不得在此直接创建 Issue。 |
-| C7 | 本地闭环 | Local Codex 开发、测试、独立代码审核、整改和本地验收。 |
-| C8 | Review SHA 交接 | 当前工作模式允许时执行 `commit → push → PR`，产生 `Review SHA`；审核后提交模式必须严格在 C7/内环⑦停止等待用户批准。 |
-| C9 | B 代码复审 | `B_PROVIDER = LOCAL_CODEX_B` 时审核 `Baseline SHA → Review SHA` 的 dirty diff 或本地候选；`B_PROVIDER = WEB_B` 时先通过 `WEB_REMOTE_HANDOFF_GATE` 和 `REMOTE_INPUT_IDENTITY_CHECK`，再审核同一 SHA 范围；`B_REVIEW = PASS` 进入 C11，`CHANGES_REQUIRED` 进入 C10，`BLOCKED` 停止。 |
-| C10 | 整改、Fix SHA 与 B 修复复审 | Local Codex 验证有效 Finding、整改、重测并让 B 独立复审；需要 Web B 时在 commit/push 后重新通过远端 Gate，审核 `Review SHA → Fix SHA`；只有 `B_REVIEW = PASS` 才能进入 C11，其他裁决循环本步骤或停止。 |
+| C7 | 本地闭环 | Local Codex 开发、测试、Local B 初步建议或最终 staged-tree 复审、整改和本地验收；初步建议不产生候选资格。 |
+| C8 | Review SHA 交接 | `B_PROVIDER = LOCAL_CODEX_B` 时，只有 `LOCAL_B_REVIEW_ATTESTATION: PASS` 且 index tree 与 reviewed tree 相等，才可执行 `commit → commit binding PASS → push → remote binding PASS → PR`，产生 `Review SHA`；`B_PROVIDER = WEB_B` 时按 Web Remote Gate 的本地验证、commit/push 和远端核验顺序产生 `Review SHA`。审核后提交模式必须严格在 C7/内环⑦停止等待用户批准。 |
+| C9 | B 候选复审/身份绑定 | `B_PROVIDER = LOCAL_CODEX_B` 时不重复完整内容审核，只执行 `LOCAL_B_CANDIDATE_BINDING`，证明 Local B 已审 tree、commit tree 和 GitHub remote tree 完全相等；`B_PROVIDER = WEB_B` 时先通过 `WEB_REMOTE_HANDOFF_GATE` 和 `REMOTE_INPUT_IDENTITY_CHECK`，再审核同一 SHA 范围；只有适用绑定全部 `PASS` 才能输出 `B_REVIEW: PASS` 进入 C11，`CHANGES_REQUIRED` 进入 C10，`BLOCKED` 或同一性不一致停止。 |
+| C10 | 整改、Fix SHA 与 B 修复复审 | Local Codex 验证有效 Finding、整改、重测，明确 Fix 文件；`B_PROVIDER = LOCAL_CODEX_B` 时按“精确暂存 → 新 staged snapshot → 新 PASS → commit → commit binding PASS → push → remote binding PASS → Fix SHA → candidate binding”执行，`B_PROVIDER = WEB_B` 时按本地验证 → commit/push → 远端核验 → Web Remote Gate 重新交接；随后审核 `Review SHA → Fix SHA`，旧 attestation 不得覆盖新提交。 |
 | C11 | A 阶段验收 | `A_PROVIDER = LOCAL_CODEX_A` 时由 Local A/Orchestrator 基于当前候选、证据和 Freeze 验收；`A_PROVIDER = WEB_A` 时先绑定已 push 且可读取的 `GATED_CANDIDATE_SHA/tree_sha` 并通过远端 Gate；适用的 Issue 最终验收不得被跳过。 |
 | C12 | Local Codex 发布资格聚合 | Local Codex 根据 `A_STAGE_ACCEPTANCE`、`B_REVIEW`、Required Tests、RC Acceptance Contract、项目专项硬门和外部证据生成 `RELEASE_DISPOSITION`（`ELIGIBLE` / `RC_ONLY` / `BLOCKED`）；不再要求 Web C Release Gate。历史 Web C 结论只能记录为 `LEGACY_WEB_C_REFERENCE`，不得成为当前放行条件。 |
 | C12.5 | Pre-Integration Gate | Local Codex 固化不可变 RC 验收合同，核验 RC Source SHA/Tree、目标稳定分支基线、目标基线祖先关系、`FF_ONLY` 策略、PR/checks/review/线程、Freeze、回滚与产物；只允许进入 C13，不得 merge 稳定分支。 |
@@ -348,15 +449,32 @@ B 的重点反证范围保持不变：DB 与文件系统一致性、陈旧 gorou
 
 正式网页 Provider 的 `WEB_REMOTE_HANDOFF_GATE`、远端 SHA/Tree、GitHub 可见性、`REMOTE_INPUT_IDENTITY_CHECK`、会话、模型、提示词、输出完成检测、Relay Preflight、持久中继状态和固定裁决字段由 [`AI-BROWSER-RELAY.md`](AI-BROWSER-RELAY.md) 规定。`A_PROVIDER = WEB_A` 或 `B_PROVIDER = WEB_B` 时，网页不能确认普通 Chat、Pro、正确账号/Project、额度、精确远端 SHA 或完整输出必须 fail-closed；Local Provider 不打开网页，但必须保持对应独立审核和本地证据门。
 
-C2/C3 只有在对应 Provider 为 Web A/Web B 时，才在当前 Provider Project 查找前执行 `WEB_REMOTE_HANDOFF_GATE`；只有 `WEB_HANDOFF_STATUS` 为 `READY` 或 `NO_CHANGES_REUSE_REMOTE` 且远端可见性/可读性为 `PASS` 时，才按第 4.2.2 节执行 `BOOTSTRAP_PREFLIGHT → P_PROJECT_BOOTSTRAP → FULL_RELAY_PREFLIGHT(Project Checkpoint) → 新 Chat → FULL_RELAY_PREFLIGHT(Chat Checkpoint)`，随后发送首阶段为 `REMOTE_INPUT_IDENTITY_CHECK` 的正式 Prompt。只有该 Prompt 返回 `REMOTE_INPUT_IDENTITY: PASS` 后才可生成网页设计/审核结论；Full Preflight 或身份检查未通过不得继续。A 设计完成后，如 B 升级为 Web B，必须把 A 设计候选/Proposal 写入 P 允许的文档范围，通过 `P_REMOTE_HANDOFF_COMMIT` 产生并 push `C2_DESIGN_HANDOFF_SHA/tree_sha`；B 的 `WEB_HANDOFF_SHA` 固定为该 SHA，不得复用只含原始 P 的 SHA。Local B 不需要这一步，也不得为了 Local B 审核提前创建中间 commit。A/B 不要求任何 Web-C Project 存在，后续 Web Provider 只在自身首次交接前初始化或复用精确 Project。
+C2/C3 只有在对应 Provider 为 Web A/Web B 时，才在当前 Provider Project 查找前执行 `WEB_REMOTE_HANDOFF_GATE`；只有 `WEB_HANDOFF_STATUS` 为 `READY` 或 `NO_CHANGES_REUSE_REMOTE` 且远端可见性/可读性为 `PASS` 时，才按第 4.2.2 节执行 `BOOTSTRAP_PREFLIGHT → P_PROJECT_BOOTSTRAP → FULL_RELAY_PREFLIGHT(Project Checkpoint) → 新 Chat → FULL_RELAY_PREFLIGHT(Chat Checkpoint)`，随后发送首阶段为 `REMOTE_INPUT_IDENTITY_CHECK` 的正式 Prompt。只有该 Prompt 返回 `REMOTE_INPUT_IDENTITY: PASS` 后才可生成网页设计/审核结论；Full Preflight 或身份检查未通过不得继续。A 设计完成后，如 B 升级为 Web B，必须把 A 设计候选/Proposal 写入 P 允许的文档范围，通过 `P_REMOTE_HANDOFF_COMMIT` 产生并 push `C2_DESIGN_HANDOFF_SHA/tree_sha`；B 的 `WEB_HANDOFF_SHA` 固定为该 SHA，不得复用只含原始 P 的 SHA。Local B 的最终内容复审必须先绑定 staged tree，再进入 C8；C9 只做候选身份绑定，不为 Local B 创建中间 commit。A/B 不要求任何 Web-C Project 存在，后续 Web Provider 只在自身首次交接前初始化或复用精确 Project。
 
 ### 5.3 Review SHA 与 Fix SHA 的严格边界
 
-`Review SHA` 是 C8 首次实现完成、本地验收后 push 的真实目标 SHA；它不是 `Fix SHA`。C9 的 `B_REVIEW` 只能以 `Baseline SHA → Review SHA` 为输入，不能用修复复审代替首次代码审核；Web B 若需保留网页细节，只能作为不可放行的内部证据。
+`Review SHA` 是 C8 在 Local B 路径按“最终 staged-tree 复审 → commit → commit binding PASS → push → remote binding PASS”完成后的真实目标 SHA；它不是 `Fix SHA`。Web B 路径不要求 Local B staged-tree attestation，而是按本地验证 → commit/push → 远端核验 → `WEB_REMOTE_HANDOFF_GATE` 产生同一 `Review SHA`，再交 Web B 完整复审。C9 的 Local B `B_REVIEW` 只以 `LOCAL_B_CANDIDATE_BINDING` 证明 `Baseline SHA → Review SHA` 的已审 tree 与远端 tree 一致，不重复第二次完整内容审核；C9 的 Web B 路径仍以 `Baseline SHA → Review SHA` 为完整远端审核输入，不能用修复复审代替首次代码审核。
 
-只有 C9 的有效 `B_REVIEW: CHANGES_REQUIRED` 进入 C10 后，整改、重测并 push 的新 SHA 才是 `Fix SHA`。B 的修复复审只能以 `Review SHA → Fix SHA` 为输入；旧 SHA 的审核结论不能覆盖新提交。C9 直接 `B_REVIEW: PASS` 时，`Fix SHA = NOT_APPLICABLE`，不伪造修复复审。
+只有 C9 的有效 `B_REVIEW: CHANGES_REQUIRED` 进入 C10 后，整改、重测、重新 staged snapshot、Local B 新 PASS、commit、commit binding PASS、push 和 remote binding PASS 完成后产生的新 SHA 才是 `Fix SHA`。Local B 的修复路径仍先审核新的不可变 staged tree，再按“commit → commit binding PASS → push → remote binding PASS”完成后，以 `LOCAL_B_CANDIDATE_BINDING` 绑定 `Review SHA → Fix SHA`；Web B 的修复路径按本地验证 → commit/push → 远端核验 → `WEB_REMOTE_HANDOFF_GATE` 后，以同一 SHA 范围进行完整远端复审。旧 SHA 的 snapshot、attestation 或 Review 结论不能覆盖新提交。C9 直接 `B_REVIEW: PASS` 时，`Fix SHA = NOT_APPLICABLE`，不伪造修复复审。
 
-`B_REVIEW: CHANGES_REQUIRED` 不是通过。它必须冻结未满足条件、回到 C10 验证/整改/重测，并在对应 Target SHA 上取得新的精确 `B_REVIEW: PASS`。`CHANGES_REQUIRED` 和 `BLOCKED` 都不得进入 C11、C12.5、C13、C14、C15 或触发任何 merge。
+`B_REVIEW: CHANGES_REQUIRED` 不是通过。它必须冻结未满足条件、回到 C10 验证/整改/重测，并以新的 `snapshot_id`、reviewed tree、diff SHA、attestation、commit binding 和 remote binding 在对应 Target SHA 上取得新的精确 `B_REVIEW: PASS`。`CHANGES_REQUIRED`、`BLOCKED` 或任一 Local B 候选同一性不一致都不得进入 C11、C12.5、C13、C14、C15 或触发任何 merge。
+
+Local B 的四级绑定对象必须保持以下关系：
+
+~~~text
+LOCAL_B_REVIEW_ATTESTATION.status = PASS
+LOCAL_B_COMMIT_BINDING.status = PASS
+LOCAL_B_REMOTE_BINDING.status = PASS
+LOCAL_B_CANDIDATE_BINDING.status = PASS
+
+reviewed_tree_sha = reviewed_index_tree_sha
+commit_tree_sha = reviewed_tree_sha
+upstream_tree_sha = reviewed_tree_sha
+remote_commit_tree_sha = reviewed_tree_sha
+commit_sha = upstream_sha = remote_branch_sha = Review SHA | Fix SHA
+~~~
+
+任一候选内容变化都会使旧 Local B PASS 失效；不得以“文件看起来相同”、`current HEAD`、旧 Prompt、旧 SHA 或仅有 commit/upstream SHA 相等替代等式证明。
 
 #### 5.3.1 WEB_REMOTE_HANDOFF_GATE 与 Web Provider 远端身份
 
@@ -386,21 +504,23 @@ WEB_HANDOFF_STATUS: READY | NO_CHANGES_REUSE_REMOTE | COMMIT_REQUIRED | PUSH_REQ
 
 正式 Prompt 的第一阶段必须是 `REMOTE_INPUT_IDENTITY_CHECK`，并输出 `REMOTE_INPUT_IDENTITY: PASS | BLOCKED | MISMATCH`、Repository、Branch、Requested SHA、Observed SHA、Tree SHA、Compare Base、Files Read 和 GitHub Source。只有 Repository/Branch 一致、`Observed SHA = WEB_HANDOFF_SHA`、Tree 一致、目标文件确实从 GitHub 远端读取且没有旧 SHA 时，才可进入该节点的设计/审核；否则 fail-closed。
 
-节点绑定固定为：A 使用 Web A 时，主设计使用 `P_HANDOFF_SHA`；B 升级为 Web B 时，必须先由 `P_REMOTE_HANDOFF_COMMIT` push 包含 A 结果的设计候选/Proposal，并产生 `C2_DESIGN_HANDOFF_SHA/tree_sha`，B 使用该 SHA 且 Compare Base 为 A 使用的 `P_HANDOFF_SHA`。B 代码复审使用 `Review SHA`，B 修复复审使用最新 `Fix SHA`；A 阶段验收使用当前已 push 的 `GATED_CANDIDATE_SHA/tree_sha` 及同一 RC identity/artifact digest。Local A/Local B 不执行网页 Gate。A/B 的相关 P/设计输入若有修改只允许 `P_REMOTE_HANDOFF_COMMIT` docs-only commit/push；没有相关修改不得空提交。
+节点绑定固定为：A 使用 Web A 时，主设计使用 `P_HANDOFF_SHA`；B 升级为 Web B 时，必须先由 `P_REMOTE_HANDOFF_COMMIT` push 包含 A 结果的设计候选/Proposal，并产生 `C2_DESIGN_HANDOFF_SHA/tree_sha`，B 使用该 SHA 且 Compare Base 为 A 使用的 `P_HANDOFF_SHA`。B 代码复审使用 `Review SHA`，B 修复复审使用最新 `Fix SHA`；A 阶段验收使用当前已 push 的 `GATED_CANDIDATE_SHA/tree_sha` 及同一 RC identity/artifact digest。Local A/Local B 不执行网页 Gate；Local B 的最终内容复审发生在 C8 commit 前的 staged tree，C9 Local 仅做候选身份绑定。A/B 的相关 P/设计输入若有修改只允许 `P_REMOTE_HANDOFF_COMMIT` docs-only commit/push；没有相关修改不得空提交。
 
 相关文件变化、新 commit、amend、rebase、cherry-pick、merge、目标分支漂移、产物摘要变化、测试证据对应 SHA 变化、P/X/Freeze/Review SHA/Fix SHA/Gated Candidate SHA 变化，都会立即使旧网页结论失效。失效后必须重新验证、commit、push、远端核验并新建适用 Chat；只有同一远端 SHA 且仓库无变化时，才允许在原 Chat 补全截断或缺失字段、进行一次澄清。
 
-Gated Candidate 必须由实际审核结果确定，不得用历史 SHA 或未审核的工作树替代：
+Gated Candidate 必须由实际审核结果和完整身份绑定确定，不得用历史 SHA、未审核的工作树或只相等的 commit/upstream SHA 替代：
 
 ~~~text
 C9 直接 PASS：
 GATED_CANDIDATE_SHA = Review SHA
 GATED_REVIEW_TYPE = CODE_REVIEW
 Fix SHA = NOT_APPLICABLE
+LOCAL_B_CANDIDATE_BINDING = PASS（B_PROVIDER = LOCAL_CODEX_B 时）
 
 C10 整改后精确 PASS：
 GATED_CANDIDATE_SHA = 最新 Fix SHA
 GATED_REVIEW_TYPE = FIX_REVIEW
+LOCAL_B_CANDIDATE_BINDING = PASS（B_PROVIDER = LOCAL_CODEX_B 时）
 ~~~
 
 C11 阶段验收、C12 发布资格、C12.5 RC 合同、C13、C14 用户验收和 C15 最终集成都必须绑定 `GATED_CANDIDATE_SHA`，并记录 `GATED_CANDIDATE_TREE_SHA` 与 `GATED_CANDIDATE_SOURCE`。A/B 在候选尚未创建时必须显式记录 `GATED_CANDIDATE_SHA: NOT_CREATED`。C10 发生整改时不得继续使用 Review SHA；B 直接通过时不得伪造 Fix SHA。候选 commit、树、来源或目标分支变化时，旧 Prompt、网页裁决和后续 Gate 立即失效，不能用 `current HEAD` 自动替代。
@@ -409,11 +529,11 @@ C11 阶段验收、C12 发布资格、C12.5 RC 合同、C13、C14 用户验收�
 
 ~~~text
 GATED_CANDIDATE_SHA = rc_source_sha = PR HEAD
-GATED_CANDIDATE_TREE_SHA = git rev-parse <GATED_CANDIDATE_SHA>^{tree} = rc_source_tree_sha
+GATED_CANDIDATE_TREE_SHA = git rev-parse <GATED_CANDIDATE_SHA>^{tree} = reviewed_tree_sha = rc_source_tree_sha
 GATED_CANDIDATE_SOURCE = REVIEW_SHA | FIX_SHA | NOT_CREATED
 ~~~
 
-C9 直接 `B_REVIEW: PASS` 时，三元组来源为 `REVIEW_SHA`；C10 精确 `B_REVIEW: PASS` 时，来源为 `FIX_SHA`；A/B 尚未创建候选时，SHA、tree 和 source 都必须为 `NOT_CREATED`。C9、C10、C12.5、C14、C15 和每个相关网页裁决必须逐项校验三元组与 `rc_source_sha/tree_sha` 完全相等；未适用字段必须显式为 `NOT_APPLICABLE`，不得留空或用其他 SHA 替代。
+C9 直接 `B_REVIEW: PASS` 时，三元组来源为 `REVIEW_SHA`；C10 精确 `B_REVIEW: PASS` 时，来源为 `FIX_SHA`；Local B 只有四级绑定均为 `PASS` 时才能贡献该裁决；A/B 尚未创建候选时，SHA、tree 和 source 都必须为 `NOT_CREATED`。C9、C10、C12.5、C14、C15 和每个相关网页裁决必须逐项校验三元组与 `rc_source_sha/tree_sha` 完全相等；未适用字段必须显式为 `NOT_APPLICABLE`，不得留空或用其他 SHA 替代。
 
 所有自动化节点还必须输出以下运行时交付聚合结果：
 
@@ -425,6 +545,8 @@ UNATTENDED_MULTI_ENDPOINT_DELIVERY: PASS | CHANGES_REQUIRED | BLOCKED
 聚合器只接受精确值，不得用前缀匹配或自由文本推断。`PASS_WITH_EXTERNAL_BLOCKERS`、`PASS_WITH_TECH_DEBT`、`RELEASE_DISPOSITION: RC_ONLY`、`B_REVIEW: CHANGES_REQUIRED`、`MANUAL_WEB_HANDOFF`、`未运行`、`UNKNOWN`、缺失字段、候选 SHA/树不一致、远端 Gate 未通过或任何必需硬门阻断，都不能贡献运行时 `FINAL_GOVERNANCE_VERDICT: PASS`；只有所有适用固定裁决为无条件精确 `PASS`、`FINAL_TECHNICAL_DECISION: IMPLEMENT`、`RELEASE_DISPOSITION: ELIGIBLE`、当前候选和 RC 合同完全匹配、每个适用网页节点的远端 Gate/身份检查通过、必需验证有当前证据且外部硬门已闭合时，才能输出 `FINAL_GOVERNANCE_VERDICT: PASS`，并令 `UNATTENDED_MULTI_ENDPOINT_DELIVERY` 与其完全相等。条件通过应为 `CHANGES_REQUIRED`，外部/证据不可验证应为 `BLOCKED`。
 
 `REMOTE_WEB_HANDOFF_GOVERNANCE` 是独立的静态治理合同审核结果，不是运行时交付聚合字段。只有静态审核确认三份治理文档完整、三文件边界明确、Web Provider 使用的 `WEB_REMOTE_HANDOFF_GATE` 必需记录、`WEB_HANDOFF_STATUS` 状态所有权、远端 SHA/Tree/可见性、首阶段身份核验、A/B 相关节点失效规则和 30 分钟输出恢复规则之间无冲突时，才能为 `PASS`；它不要求本轮实际执行 Web A/Web B、真实 ChatGPT 网页、业务测试或外部硬门，也不得把这些未运行项写成 `PASS`。
+
+治理 Markdown 自动提交还必须单独输出 `LOCAL_B_IDENTITY_GOVERNANCE: PASS`，证明本轮三份文档对 Local B snapshot、commit binding、remote binding、candidate binding、Web B 升级分支和用户 WIP 边界没有冲突；该静态结果不伪造业务 Local B 运行时复审。只有 `REMOTE_WEB_HANDOFF_GOVERNANCE: PASS`、`LOCAL_B_IDENTITY_GOVERNANCE: PASS` 以及全部文档门禁同时通过时，才允许本轮治理 commit/push。
 
 各节点的合法成功值和聚合优先级固定为：
 
@@ -441,7 +563,7 @@ C15_POST_INTEGRATION_ATTESTATION: PASS
 FINAL_GOVERNANCE_VERDICT priority: BLOCKED > CHANGES_REQUIRED > PASS
 ~~~
 
-`A_REVIEW: PASS` 与 `B_REVIEW: PASS` 是 A/B 的无条件成功值；`A_STAGE_ACCEPTANCE` 的两个 `PASS_WITH_*` 只能进入受限处置，不能直接产生 `RELEASE_DISPOSITION: ELIGIBLE`。`RELEASE_DISPOSITION: RC_ONLY` 只能交付同一 RC 合同供用户验收，`ELIGIBLE` 还必须满足 `PRE_INTEGRATION_GATE`、`USER_PRODUCT_ACCEPTANCE` 和 C15 最终集成证明。`PRE_INTEGRATION_GATE: NOT_APPLICABLE` 只有在没有 PR/merge、目标分支已指向同一 candidate 且同一 RC 合同和无 PR/merge 证据完整时才是该节点的成功值。未到达的后续节点标记 `NOT_APPLICABLE` 并不得按缺失处理；已适用节点缺失、值不合法或无法证明时为 `BLOCKED`。任一 A/B 或最终硬门为 `BLOCKED` 时最终为 `BLOCKED`；无阻断但有整改条件时为 `CHANGES_REQUIRED`；只有所有当前阶段适用成功值精确匹配且后续硬门均满足时才为 `PASS`。
+`A_REVIEW: PASS` 与 `B_REVIEW: PASS` 是 A/B 的无条件成功值；但 `B_PROVIDER = LOCAL_CODEX_B` 时，`B_REVIEW: PASS` 的前置条件必须包含四级 Local B binding 全部 `PASS`。`A_STAGE_ACCEPTANCE` 的两个 `PASS_WITH_*` 只能进入受限处置，不能直接产生 `RELEASE_DISPOSITION: ELIGIBLE`。`RELEASE_DISPOSITION: RC_ONLY` 只能交付同一 RC 合同供用户验收，`ELIGIBLE` 还必须满足 `PRE_INTEGRATION_GATE`、`USER_PRODUCT_ACCEPTANCE` 和 C15 最终集成证明。`PRE_INTEGRATION_GATE: NOT_APPLICABLE` 只有在没有 PR/merge、目标分支已指向同一 candidate 且同一 RC 合同和无 PR/merge 证据完整时才是该节点的成功值。未到达的后续节点标记 `NOT_APPLICABLE` 并不得按缺失处理；已适用节点缺失、值不合法或无法证明时为 `BLOCKED`。任一 A/B 或最终硬门为 `BLOCKED` 时最终为 `BLOCKED`；无阻断但有整改条件时为 `CHANGES_REQUIRED`；只有所有当前阶段适用成功值精确匹配且后续硬门均满足时才为 `PASS`。
 
 ### 5.4 C12.5 Pre-Integration Gate
 
@@ -611,7 +733,7 @@ git fetch origin
 
 正式审核整改流程：
 
-`审核基线 → 网页 A 主审核 → 网页 B 独立复审 → Local Codex 只读验证 → 证据综合 → 问题冻结 → 创建 GitHub Issue → Local Codex 整改 → 本地独立代码审核 → 测试 / Runtime 验证 → 本地验收 → 按当前工作模式决定 Git 行为 → 网页 B 修复复审 → 网页 A 最终技术验收 → 关闭 GitHub Issue`
+`审核基线 → A 主审核（LOCAL_CODEX_A 或 WEB_A） → B 独立复审（LOCAL_CODEX_B，必要时 WEB_B） → Local Codex 只读验证 → 证据综合 → 问题冻结 → 创建 GitHub Issue → Local Codex 整改 → 本地独立代码审核 → 测试 / Runtime 验证 → 本地验收 → 按当前工作模式决定 Git 行为 → 适用的 B 修复复审（Local B 候选身份绑定或 Web B 远端复审） → A 最终技术验收 → 关闭 GitHub Issue`
 
 问题使用 `P0`、`P1`、`P2`、`P3`。高价值问题应包含证据、触发条件、实际行为、预期行为、根因、影响和验收标准。同根因问题必须合并。
 
@@ -619,7 +741,7 @@ git fetch origin
 
 第一次发现疑点时不创建 Issue。候选问题必须先完成以下步骤：
 
-`网页 A 主审核 + 网页 B 独立复审 + Local Codex 验证 + 证据综合 + 问题冻结`
+`A 主审核 + B 独立复审 + Local Codex 验证 + 证据综合 + 问题冻结`
 
 只有完成上述步骤后才创建 GitHub Issue。这样可以避免误报污染 Issue、重复问题、未经确认的根因直接进入开发，以及把未冻结的判断误当作整改契约。
 
@@ -631,7 +753,7 @@ Issue 按“根因 + 整改边界”拆分，不机械规定一条审核问题�
 
 - 标题。
 - 审核基线：Repository、Branch、Baseline SHA。
-- 来源：网页 A 审核问题、网页 B 复审、Local Validation。
+- 来源：A 审核问题、B 复审、Local Validation；记录实际 Provider。
 - 严重度：`P0` / `P1` / `P2` / `P3`。
 - `【已确认事实】`。
 - 根因。
@@ -656,9 +778,9 @@ Issue 按“根因 + 整改边界”拆分，不机械规定一条审核问题�
 
 Issue 生命周期为：
 
-`OPEN → 已冻结 → 整改中 → Fix 已 push → 网页 B 修复复审通过 → 网页 A 最终技术验收通过 → CLOSE`
+`OPEN → 已冻结 → 整改中 → Fix 已 push → 适用的 B 修复复审通过 → A 最终技术验收通过 → CLOSE`
 
-审核后提交模式中，本地验收完成但用户尚未批准 Git 行为时，Issue 仍处于“整改中”，不得写成“Fix 已 push”。Local Codex 不能仅凭“修好了”、测试通过或 push 成功自行关闭 Issue；只有网页 B 修复复审和网页 A 最终技术验收都通过后才能关闭。该技术验收不替代流程 C 的 C14 用户最终产品验收。
+审核后提交模式中，本地验收完成但用户尚未批准 Git 行为时，Issue 仍处于“整改中”，不得写成“Fix 已 push”。Local Codex 不能仅凭“修好了”、测试通过或 push 成功自行关闭 Issue；只有适用的 B 修复复审（Local B 候选身份绑定或升级后的 Web B 远端复审）和 A 最终技术验收都通过后才能关闭。该技术验收不替代流程 C 的 C14 用户最终产品验收。
 
 当 Issue 属于流程 C 的完整产品交付范围时，`CLOSE` 的实际动作还必须在 C15 执行：C14 用户最终产品验收失败时不得提前 Close，必须回到对应 Slice 整改。独立的流程 A 整改 Issue 若不属于含 C14 的产品发布范围，仍按上述原有生命周期关闭，不凭本地或 push 证据提前关闭。
 
@@ -666,13 +788,13 @@ Issue 生命周期为：
 
 审核后提交模式：
 
-`Issue → Local Codex 整改 → 本地验收 → 完成报告 → 停止等待用户审核 → 用户批准 → commit + push → 网页 B 修复复审 → 网页 A 最终技术验收 → 关闭 Issue`
+`Issue → Local Codex 整改 → 本地验收 → 完成报告 → 停止等待用户审核 → 用户批准 →（B_PROVIDER=LOCAL_CODEX_B：staged snapshot/attestation；B_PROVIDER=WEB_B：本地验证）→ commit + commit binding → push + remote Gate → Local B 候选身份绑定或 Web B 修复复审 → A 最终技术验收 → 关闭 Issue`
 
 连续工作模式：
 
 如果用户已明确授权连续工作，且 Issue 属于当前已批准阶段和范围：
 
-`Issue 整改 → 本地验收 → commit → push → 网页 B 修复复审 → 网页 A 最终技术验收 → 关闭 Issue → 下一已批准 Issue / 切片`
+`Issue 整改 → 本地验收 →（B_PROVIDER=LOCAL_CODEX_B：staged snapshot/attestation；B_PROVIDER=WEB_B：本地验证）→ commit + commit binding → push + remote Gate → Local B 候选身份绑定或 Web B 修复复审 → A 最终技术验收 → 关闭 Issue → 下一已批准 Issue / 切片`
 
 连续工作模式仍不能自动跨阶段。
 
@@ -758,6 +880,7 @@ Redroid、mock、固定 fixture、桌面 Chromium、历史截图、受控 HTTPS 
 - `【基线冲突】`；
 - `【远端交接阻断】`；
 - `【远端同一性阻断】`；
+- `【Local B 候选同一性阻断】`；
 - `【推送阻断】`；
 - `【GitHub读取阻断】`；
 - `【网页交接条件阻断】`；
@@ -767,7 +890,7 @@ Redroid、mock、固定 fixture、桌面 Chromium、历史截图、受控 HTTPS 
 
 每个结论必须附当前代码、测试、运行时或 Git 证据。Local Codex 不能擅自改写冻结设计；网页也不能要求 Local Codex 执行与真实代码或红线冲突的方案。网页意见不会直接修改本地状态，Local Codex 必须先输出 `FINAL_TECHNICAL_DECISION` 并完成对应本地验证。
 
-正式网页交接必须先满足 [`AI-BROWSER-RELAY.md`](AI-BROWSER-RELAY.md) 的 `WEB_REMOTE_HANDOFF_GATE`：`WEB_HANDOFF_STATUS` 只能为 `READY` 或 `NO_CHANGES_REUSE_REMOTE`，`WEB_HANDOFF_SHA/tree_sha`、远端可见性和 GitHub 可读性必须通过；然后才执行 P 阶段的 `BOOTSTRAP_PREFLIGHT`（当前角色 Project 查找前）或 `FULL_RELAY_PREFLIGHT`、普通 Chat、`Model Option: Pro`、Project-only memory、独立聊天、会话合同、提示词去重、持久状态恢复和完整输出检测。每个 Prompt 第一阶段必须为 `REMOTE_INPUT_IDENTITY_CHECK`；P 阶段账号、Project 或角色身份不确定时优先报告 `【网页项目阻断】`，远端身份、SHA、树或文件不一致时报告 `【远端同一性阻断】`，GitHub 无法读取新 SHA 时报告 `【GitHub读取阻断】`，其他失败按通用网页阻断码处理。`Pro → GPT-5.6 Sol Pro` 是项目契约映射；网页未显示完整底层标签本身不构成阻断。缺少任一关键字段、发生模型 fallback 或无法取得规定裁决字段时，不得进入下一环；Preflight 失败但可人工交接时标记 `MANUAL_WEB_HANDOFF`，否则报告相应阻断码。
+正式网页交接必须先满足 [`AI-BROWSER-RELAY.md`](AI-BROWSER-RELAY.md) 的 `WEB_REMOTE_HANDOFF_GATE`：`WEB_HANDOFF_STATUS` 只能为 `READY` 或 `NO_CHANGES_REUSE_REMOTE`，`WEB_HANDOFF_SHA/tree_sha`、远端可见性和 GitHub 可读性必须通过；然后才执行 P 阶段的 `BOOTSTRAP_PREFLIGHT`（当前角色 Project 查找前）或 `FULL_RELAY_PREFLIGHT`、普通 Chat、`Model Option: Pro`、Project-only memory、独立聊天、会话合同、提示词去重、持久状态恢复和完整输出检测。每个 Prompt 第一阶段必须为 `REMOTE_INPUT_IDENTITY_CHECK`；P 阶段账号、Project 或角色身份不确定时优先报告 `【网页项目阻断】`，远端身份、SHA、树或文件不一致时报告 `【远端同一性阻断】`，GitHub 无法读取新 SHA 时报告 `【GitHub读取阻断】`，Local B 候选 tree 不一致时报告 `【Local B 候选同一性阻断】`，其他失败按通用网页阻断码处理。`Pro → GPT-5.6 Sol Pro` 是项目契约映射；网页未显示完整底层标签本身不构成阻断。缺少任一关键字段、发生模型 fallback 或无法取得规定裁决字段时，不得进入下一环；Preflight 失败但可人工交接时标记 `MANUAL_WEB_HANDOFF`，否则报告相应阻断码。
 
 网页版输出观察期限固定为 `WEB_OUTPUT_TIMEOUT = 30_MINUTES`（1800 秒），并将每个当前 Prompt 的 `Output Observation Deadline` 固定为 `Prompt Sent At + 30 minutes`。原始 Prompt、`SAME_CHAT_COMPLETION` 和每次 `ISOLATED_CHAT_RETRY` 都必须从各自的 `Prompt Sent At` 获得完整 30 分钟窗口；前一窗口届满后才能进入下一次补全或重试。窗口届满前，若页面仍在生成、消息身份不明或回复结构不完整且没有明确终态错误，只能记录当前尝试状态，不得写入最终 `OUTPUT_UNKNOWN` 或报告 `【网页输出不完整】`；明确的网络、额度、模型或安全终态仍按对应阻断规则 fail-closed。只有全部允许的窗口和重试耗尽后仍无法证明当前 Prompt 对应的完整直接回复时，才可记录最终 `OUTPUT_UNKNOWN` 并报告 `【网页输出不完整】`。
 
@@ -779,9 +902,9 @@ Redroid、mock、固定 fixture、桌面 Chromium、历史截图、受控 HTTPS 
 - 连续工作模式：在已批准阶段、任务和范围内允许 `commit → push → 下一已批准切片`；对 `PRODUCT_DELIVERY`，阶段验收后进入外环 4 并只按 C5 冻结的范围 X 判断下一阶段，X 外才停止并重建 P。
 - 只读模式：不修改业务代码、不 commit、不 push。
 
-正式调用 Web A/Web B 前，必须先执行 `WEB_REMOTE_HANDOFF_GATE`。`HANDOFF_RELEVANT_DIFF = YES` 时，先完成当前范围的本地验证和 Local 独立审核，再精确暂存、commit、push、fetch、远端 SHA/Tree/branch ref 核验和 GitHub 可读性核验；`HANDOFF_RELEVANT_DIFF = NO` 时复用当前 tracking upstream，不创建空 commit。`WEB_HANDOFF_STATUS` 未达到 `READY` 或 `NO_CHANGES_REUSE_REMOTE` 时不得打开正式网页 Chat。A/B 的 P 阶段仅允许 `P_REMOTE_HANDOFF_COMMIT` 提交网页设计输入文档，不改变 P/X/Freeze 边界；B 升级为 Web B 时必须使用已 push 的 `C2_DESIGN_HANDOFF_SHA`。Local B 不要求提前 commit。
+正式调用 Web A/Web B 前，必须先执行 `WEB_REMOTE_HANDOFF_GATE`。`HANDOFF_RELEVANT_DIFF = YES` 时，先完成当前范围的本地验证和 Local 独立审核，再精确暂存、commit、push、fetch、远端 SHA/Tree/branch ref 核验和 GitHub 可读性核验；`HANDOFF_RELEVANT_DIFF = NO` 时复用当前 tracking upstream，不创建空 commit。`WEB_HANDOFF_STATUS` 未达到 `READY` 或 `NO_CHANGES_REUSE_REMOTE` 时不得打开正式网页 Chat。A/B 的 P 阶段仅允许 `P_REMOTE_HANDOFF_COMMIT` 提交网页设计输入文档，不改变 P/X/Freeze 边界；B 升级为 Web B 时必须使用已 push 的 `C2_DESIGN_HANDOFF_SHA`。Local B 的最终内容复审必须在 C8 commit 前绑定 staged tree；C9 Local 不再重复完整审核，只做候选身份绑定。
 
-本轮治理 Markdown 补丁只有在独立对抗审核输出 `REMOTE_WEB_HANDOFF_GOVERNANCE: PASS` 且 Markdownlint、链接、治理合同、UTF-8、CodeGraph、忽略规则和 `git diff --check` 全部通过后，才允许精确暂存、commit 和 push；否则不得提交，不得创建空 commit。
+本轮治理 Markdown 补丁只有在独立对抗审核输出 `REMOTE_WEB_HANDOFF_GOVERNANCE: PASS`、`LOCAL_B_IDENTITY_GOVERNANCE: PASS` 且 Markdownlint、链接、治理合同、UTF-8、CodeGraph、忽略规则和 `git diff --check` 全部通过后，才允许精确暂存、commit 和 push；否则不得提交，不得创建空 commit。
 
 在连续工作模式且 `FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION` 的范围 X 内，Local Codex 可以创建/更新 Issue、创建普通开发分支、commit、push、创建 PR、回复 Review 和更新 Issue。C12.5 Pre-Integration 必须固化 `scope_x`、Freeze、RC Source SHA/Tree、目标分支/基线、目标基线为 RC Source 祖先的证明、`FF_ONLY` 或受限 `NOT_APPLICABLE` 策略、产物或部署版本、验收标准版本和运行环境；它仅允许进入 C13，绝不在 C14 用户验收前 merge 稳定分支。
 
@@ -806,6 +929,8 @@ FULL_DELIVERY_DELEGATION / 批准范围 X：
 GOVERNANCE_SOURCE_BRANCH / DEFAULT_BRANCH / 比较范围：
 分支：
 基线 SHA / Review SHA / Fix SHA / 最终 SHA：
+LOCAL_B_REVIEW_SNAPSHOT / REVIEWED_INDEX_TREE_SHA / reviewed_diff_sha256：
+LOCAL_B_REVIEW_ATTESTATION / LOCAL_B_COMMIT_BINDING / LOCAL_B_REMOTE_BINDING / LOCAL_B_CANDIDATE_BINDING：
 WEB_HANDOFF_SHA / WEB_HANDOFF_TREE_SHA / Compare Base SHA：
 根因或设计理由：
 修改文件：
@@ -893,4 +1018,5 @@ Git:
 FINAL_GOVERNANCE_VERDICT: PASS | CHANGES_REQUIRED | BLOCKED
 UNATTENDED_MULTI_ENDPOINT_DELIVERY: PASS | CHANGES_REQUIRED | BLOCKED
 REMOTE_WEB_HANDOFF_GOVERNANCE: PASS | CHANGES_REQUIRED | BLOCKED
+LOCAL_B_IDENTITY_GOVERNANCE: PASS | CHANGES_REQUIRED | BLOCKED
 ~~~
