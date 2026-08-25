@@ -94,6 +94,19 @@ Local Codex 不是网页方案的机械执行器；负责在已批准范围内�
 
 三者必须使用相互隔离的 Project-only memory。正式网页交接只允许普通 Chat，模型硬门为 `Model Option: Pro`，其项目契约映射为 `GPT-5.6 Sol Pro`；网页未显示完整底层标签本身不构成阻断。完整会话合同、Preflight、输出监控与阻断规则见 [`docs/AI-BROWSER-RELAY.md`](docs/AI-BROWSER-RELAY.md)。
 
+所有正式 Web A/B/C 节点统一遵守以下远端交接不变量：
+
+~~~text
+WEB_REVIEW_SOURCE = GITHUB_REMOTE_ONLY
+NO_REMOTE_HANDOFF_SHA = NO_WEB_CHAT
+NO_UNPUSHED_RELEVANT_DIFF = TRUE
+WEB_HANDOFF_REQUIRES_REMOTE_VISIBILITY = TRUE
+~~~
+
+网页只能读取 GitHub 远端内容和当前 Prompt；本地工作树、未提交修改、已 commit 但未 push 的修改和 Local Codex 完成报告都不是网页审核证据。每个节点必须先通过 `WEB_REMOTE_HANDOFF_GATE`，绑定远端可解析的 `WEB_HANDOFF_SHA/tree_sha`，且 `WEB_REMOTE_VISIBILITY = PASS`、`GitHub Readability = PASS`，再进入 Project/Chat Preflight；相关文件再次变化时旧网页结论立即失效。
+
+网页输出观察上限固定为 `WEB_OUTPUT_TIMEOUT = 30_MINUTES`（1800 秒）；`Output Observation Deadline = Prompt Sent At + 30 minutes`。30 分钟内不得仅因回复缓慢判定超时、触发补全或重试；出现明确终态错误时仍按对应网页阻断规则 fail-closed。
+
 ### 2.4 无人值守完整交付合同
 
 本项目支持以下长期自动化角色合同。它只在当前任务的工作模式、范围 X、Freeze 和全部适用硬门成立时生效，不改变用户明确指定的更严格模式：
@@ -170,9 +183,11 @@ AUDIT_ONLY
 
 Standing Authorization 不是第四种工作模式，只在连续工作模式、范围 X、Freeze 和适用门禁成立时生效；用户为某项任务明确指定审核后提交或只读模式时，该更严格模式优先。
 
-`TASK_DISPATCH = PRODUCT_DELIVERY` 时，任务自动从流程 C 的 C0 进入；冻结前的 Product Intent Envelope P 只服务 C2/C3 的网页设计与对抗审核，派发结果为 `RESOLVED_WORK_MODE = P_PRE_FREEZE`。C5 将 P 与已冻结的需求、架构和计划固化为 Implementation Scope X 后，任务派发才自动转为连续工作模式；P 不能直接授权实施、Git 或一般外部操作，唯一的网页基础设施写操作例外是下述 P_PROJECT_BOOTSTRAP；P_DESIGN_RELAY 只有在 Project/Chat 两个 Full Preflight 检查点完成并记录最终 `FULL_RELAY_PREFLIGHT: PASS` 后才可发送 C2/C3 Prompt。完整 P/X 契约见 [`docs/AI-ENGINEERING-WORKFLOW.md`](docs/AI-ENGINEERING-WORKFLOW.md) 第 1.3、4.2、4.2.2 与 5.2 节。
+`TASK_DISPATCH = PRODUCT_DELIVERY` 时，任务自动从流程 C 的 C0 进入；冻结前的 Product Intent Envelope P 只服务 C2/C3 的网页设计与对抗审核，派发结果为 `RESOLVED_WORK_MODE = P_PRE_FREEZE`。C5 将 P 与已冻结的需求、架构和计划固化为 Implementation Scope X 后，任务派发才自动转为连续工作模式；P 不能直接授权实施、一般 Git 或一般外部操作，网页基础设施例外是下述 P_PROJECT_BOOTSTRAP，网页设计输入的 docs-only Git 交接例外是 P_REMOTE_HANDOFF_COMMIT；P_DESIGN_RELAY 只有在 `WEB_REMOTE_HANDOFF_GATE`、Project/Chat 两个 Full Preflight 检查点和最终 `FULL_RELAY_PREFLIGHT: PASS` 完成后，才可发送首阶段为 `REMOTE_INPUT_IDENTITY_CHECK` 的 C2/C3 Prompt；只有该 Prompt 返回 `REMOTE_INPUT_IDENTITY: PASS` 后才可产生设计或审核结论。完整 P/X 契约见 [`docs/AI-ENGINEERING-WORKFLOW.md`](docs/AI-ENGINEERING-WORKFLOW.md) 第 1.3、4.2、4.2.2、5.2 和 5.3.1 节。
 
-`P_PROJECT_BOOTSTRAP` 只适用于 `TASK_DISPATCH = PRODUCT_DELIVERY`、`PRODUCT_DELIVERY_WITH_WRITE_OUTCOME = TRUE`、Flow C=C2/C3、P ID/Version 已建立、`Freeze Reference = PENDING`、`X = NOT_CREATED`、`EXPLICIT_MODE_OVERRIDE = NONE`，并由派发解析为 `RESOLVED_WORK_MODE = P_PRE_FREEZE`；创建前还必须确认 `GATED_CANDIDATE_SHA/TREE/SOURCE = NOT_CREATED`。它是 P 阶段唯一允许的网页基础设施写操作，只处理当前角色的精确 Project（Web A=`new_docket_cut-Web-A`、Web B=`new_docket_cut-Web-B`、Web C=`new_docket_cut-Web-C`）。它不要求连续工作模式、X 或 Standing Authorization，不授予业务代码、Issue、Git、SQLite、FFmpeg、NAS、Docker、Android/Redroid 或生产权限；必须先通过包含完整授权合同的 `BOOTSTRAP_PREFLIGHT`，创建或复用后完成 `FULL_RELAY_PREFLIGHT` 的 Project 检查点，再在 Project 内创建新 Chat 并完成 Chat 检查点，最终 Full Preflight 通过后才可发送 C2/C3 Prompt。多个同名 Project、无法证明唯一 Project ID/URL、Project-only memory 或设置传播无法确认时输出 `【网页项目阻断】`，不得重复创建或退回全局 Chat。
+`P_PROJECT_BOOTSTRAP` 只适用于 `TASK_DISPATCH = PRODUCT_DELIVERY`、`PRODUCT_DELIVERY_WITH_WRITE_OUTCOME = TRUE`、Flow C=C2/C3、P ID/Version 已建立、`Freeze Reference = PENDING`、`X = NOT_CREATED`、`EXPLICIT_MODE_OVERRIDE = NONE`，并由派发解析为 `RESOLVED_WORK_MODE = P_PRE_FREEZE`；创建前还必须确认 `GATED_CANDIDATE_SHA/TREE/SOURCE = NOT_CREATED`。它是 P 阶段唯一允许的网页基础设施写操作，只处理当前角色的精确 Project（Web A=`new_docket_cut-Web-A`、Web B=`new_docket_cut-Web-B`、Web C=`new_docket_cut-Web-C`）。它不要求连续工作模式、X 或 Standing Authorization，不授予业务代码、Issue、一般 Git、SQLite、FFmpeg、NAS、Docker、Android/Redroid 或生产权限；必须先通过包含完整授权合同的 `BOOTSTRAP_PREFLIGHT`，创建或复用后完成 `FULL_RELAY_PREFLIGHT` 的 Project 检查点，再在 Project 内创建新 Chat 并完成 Chat 检查点，最终 Full Preflight 通过后才可发送首阶段为 `REMOTE_INPUT_IDENTITY_CHECK` 的 C2/C3 Prompt；只有该 Prompt 返回 `REMOTE_INPUT_IDENTITY: PASS` 后才可产生结论。多个同名 Project、无法证明唯一 Project ID/URL、Project-only memory 或设置传播无法确认时输出 `【网页项目阻断】`，不得重复创建或退回全局 Chat。
+
+`P_REMOTE_HANDOFF_COMMIT` 只允许提交和推送本次 C2/C3 网页需要读取的 P、C2 设计候选/Proposal、需求候选、架构输入或事实摘要文档；不得包含业务实现、测试实现、Schema、Migration、Issue、设备/NAS 状态或用户 WIP。没有相关变化时必须复用当前 tracking upstream，不创建空 commit；该例外不创建 X、不改变 Freeze、不授予一般 Git 或业务实现权限。
 
 完整的外环 1～5 和内环 ①～⑧以 [`docs/AI-ENGINEERING-WORKFLOW.md`](docs/AI-ENGINEERING-WORKFLOW.md) 第 4.2 节为准；本文件只保留连续模式的执行边界。
 
@@ -309,11 +324,16 @@ git check-ignore .ai/test
 - `【架构冲突】`；
 - `【计划冲突】`；
 - `【外部条件阻断】`。
+- `【基线冲突】`；
+- `【远端交接阻断】`；
+- `【远端同一性阻断】`；
+- `【推送阻断】`；
+- `【GitHub读取阻断】`；
 - `【网页交接条件阻断】`；
 - `【模型条件阻断】`；
 - `【网页输出不完整】`。
 
-每个结论必须附当前源码、测试、运行时或 Git 证据。不得偷偷修改已冻结设计；网页外审也不得要求 Local Codex 机械执行与真实代码冲突的方案。网页会话不可确认、模型不可用/fallback 或输出不完整时必须 fail-closed；Relay Preflight 失败但可人工交接时标记 `MANUAL_WEB_HANDOFF`，否则停止并报告相应阻断码。详细处理见 [`docs/AI-BROWSER-RELAY.md`](docs/AI-BROWSER-RELAY.md)。
+每个结论必须附当前源码、测试、运行时或 Git 证据。正式 C2/C3/C9/C10/C11/C12 网页节点必须先通过 `WEB_REMOTE_HANDOFF_GATE`，且 `WEB_HANDOFF_STATUS` 只能为 `READY` 或 `NO_CHANGES_REUSE_REMOTE`，远端可见性和 GitHub 可读性必须为 `PASS`；正式 Prompt 第一阶段必须执行 `REMOTE_INPUT_IDENTITY_CHECK`，只有 `REMOTE_INPUT_IDENTITY: PASS` 才能产生设计或审核结论。不得偷偷修改已冻结设计；网页外审也不得要求 Local Codex 机械执行与真实代码冲突的方案。网页会话不可确认、模型不可用/fallback、远端 SHA/Tree 不一致或输出不完整时必须 fail-closed；Relay Preflight 失败但可人工交接时标记 `MANUAL_WEB_HANDOFF`，否则停止并报告相应阻断码。详细处理见 [`docs/AI-BROWSER-RELAY.md`](docs/AI-BROWSER-RELAY.md)。
 
 ## 9. 停止与 Git 规则
 
@@ -337,6 +357,10 @@ FORCE_PUSH = FORBIDDEN
 
 该模式只允许暂存任务合同列出的白名单文件；无差异时输出 `NO_CHANGES`，不创建空 commit、不 push。提交前必须执行暂存区检查，push 后必须证明本地 `HEAD` 与 upstream SHA 完全一致；非快进、权限失败或白名单外差异均输出 `【推送阻断】` 并停止，不得 force push、merge 或丢弃工作区内容。
 
+正式调用 Web A/B/C 前还必须先计算 `HANDOFF_RELEVANT_DIFF` 并执行 `WEB_REMOTE_HANDOFF_GATE`：有相关修改时按“本地验证 → Local 独立审核 → 精确暂存 → commit → push → fetch → 远端 SHA/Tree/branch ref 核验 → GitHub 可见性核验”执行；无相关修改时复用当前 tracking upstream，不创建空 commit。只有 `WEB_HANDOFF_STATUS = READY` 或 `NO_CHANGES_REUSE_REMOTE` 且已发送的身份检查阶段返回 `REMOTE_INPUT_IDENTITY: PASS`，才允许继续正式审核；C3 还必须使用已 push 且包含 C2 设计候选的 `C2_DESIGN_HANDOFF_SHA/tree_sha`；旧 SHA、未推送相关差异和本地完成报告不得替代远端证据。
+
+本轮治理 Markdown 补丁只有在独立对抗审核输出 `REMOTE_WEB_HANDOFF_GOVERNANCE: PASS` 且 Markdownlint、链接、治理合同、UTF-8、CodeGraph、忽略规则和 `git diff --check` 全部通过后，才允许精确暂存、commit 和 push；否则不得提交，不得创建空 commit。
+
 本仓库治理 Markdown 整改的默认白名单仅为：
 
 ~~~text
@@ -356,9 +380,11 @@ docs/AI-BROWSER-RELAY.md
 - 工作模式；
 - 分支；
 - 基线 SHA 与最终 SHA；
+- WEB_HANDOFF_SHA、WEB_HANDOFF_TREE_SHA 与 Compare Base SHA；
 - 根因或设计理由；
 - 修改文件；
 - 测试和运行时证据；
+- WEB_REMOTE_HANDOFF_GATE、HANDOFF_RELEVANT_DIFF、远端可见性、GitHub 可读性和 REMOTE_INPUT_IDENTITY_CHECK；
 - 独立审核结果；
 - 阻断项和剩余风险；
 - commit SHA；
