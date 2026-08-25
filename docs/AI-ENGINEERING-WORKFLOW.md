@@ -2,6 +2,7 @@
 
 **修订历史：**
 
+- V10 (2026-08-25): 固化无人值守任务派发优先级、治理自动化角色合同、GATED_CANDIDATE_SHA 和事务化最终集成字段。
 - V9 (2026-08-24): 收口治理分支事实源、范围 X 阶段切换、不可变 RC 验收合同、目标分支漂移与 C15 集成后证明。
 - V8 (2026-08-24): 根据独立治理审核收紧 P 仅用于 C2/C3，并消除冻结前 Relay 的 X/Freeze 前置条件。
 - V7 (2026-08-24): 建立 PRODUCT_DELIVERY 的 P→X→连续模式转换、C12.5 Pre-Integration、C14 RC 绑定与 C15 最终集成门禁。
@@ -36,6 +37,25 @@ Local Codex 是本项目的总项目经理、技术负责人、架构和方案�
 
 `FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION`
 
+无人值守完整交付的长期角色合同为：
+
+~~~text
+AUTOMATION_MODE = UNATTENDED_FULL_DELIVERY
+ORCHESTRATOR = LOCAL_CODEX
+USER_ROLE = PRODUCT_OWNER_AND_FINAL_ACCEPTOR
+CODEX_ROLE = DELIVERY_OWNER_AND_TECHNICAL_AUTHORITY
+PROJECT_DELIVERY_POLICY = CODEX_FULL_DELIVERY
+FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION
+
+WEB_INTERFACE = CHAT
+WEB_WORK_MODE = FORBIDDEN
+WEB_CODEX_MODE = FORBIDDEN
+WEB_DEEP_RESEARCH_MODE = FORBIDDEN
+WEB_TEMPORARY_CHAT = FORBIDDEN
+WEB_MODEL_OPTION = PRO
+WEB_MODEL_EXPECTED = GPT-5.6_SOL_PRO
+~~~
+
 本政策固定用户与 Local Codex 的长期分工：用户提出产品目标、场景、期望和不可接受结果；Local Codex 以 `TASK_DISPATCH = PRODUCT_DELIVERY` 进入流程 C，将 Product Intent Envelope P 收敛为 C5 后的 Implementation Scope X，并在连续工作模式、范围 X、三级 Freeze 和适用门禁成立时，自行完成 Web A/B/C 交接、技术裁决、切片、开发、测试、整改、Issue/普通分支/PR、commit、push 和 Review 闭环。用户不必逐项批准数据库/Schema 的非破坏性设计、并发模型、测试方法、普通 Bug 修复、切片顺序或正常 Git 行为。
 
 Standing Authorization 不是第四种工作模式，也不会覆盖用户为单个任务明确选择的审核后提交或只读模式。它不覆盖范围 X 之外的新用户功能、新且未 Freeze 的三级风险、已冻结契约变更、密码、2FA、CAPTCHA、新增付费、不可逆真实数据删除、高风险生产写操作、项目 Overlay 硬门、真实 NAS/fnOS 写操作、用户媒体删除、破坏性 SQLite Migration、未授权长时间 FFmpeg、Docker 生产变更、真实 Android/Redroid 操作、force push、历史重写、绕过分支保护、auto-merge、C14 用户最终验收或 C15 之前的最终集成。
@@ -43,6 +63,30 @@ Standing Authorization 不是第四种工作模式，也不会覆盖用户为单
 ### 1.3 PRODUCT_DELIVERY、Product Intent Envelope P 与 Implementation Scope X
 
 `TASK_DISPATCH = PRODUCT_DELIVERY` 是产品交付入口：任务接入后自动从流程 C 的 C0 开始，而不是被默认为流程 A 或 B。P 至少包含产品目标、用户场景、期望结果、不可接受结果、用户提供的业务材料/外部条件、已知约束和明确非目标，并具有可追溯的 P ID 与版本。
+
+任务派发优先级固定为：
+
+~~~text
+EXPLICIT_MODE_OVERRIDE
+>
+PRODUCT_DELIVERY_WITH_WRITE_OUTCOME
+>
+AUDIT_ONLY
+~~~
+
+用户明确说只读、只审核、只规划、只输出提示词、不得修改或改完先看时，使用 `EXPLICIT_MODE_OVERRIDE`，采用更严格限制。含有实施或产品结果的“审核并修复”“检查后整改”“实现功能”“持续开发到交付”“完成当前软件”等请求，使用 `PRODUCT_DELIVERY_WITH_WRITE_OUTCOME` 并自动进入流程 C；不能因为请求中包含“审核”而降级为 `AUDIT_ONLY`。只有分析、报告、问题验证或外部证据检查且没有写入结果的请求才使用 `AUDIT_ONLY`。
+
+自动化必须将派发解析持久化为以下字段，并在 Relay、C8、Issue 写操作和 C15 重复校验：
+
+~~~text
+TASK_DISPATCH: PRODUCT_DELIVERY | AUDIT | DEVELOPMENT
+PRODUCT_DELIVERY_WITH_WRITE_OUTCOME: TRUE | FALSE
+EXPLICIT_MODE_OVERRIDE: NONE | READ_ONLY | REVIEW_AFTER_SUBMIT
+RESOLVED_WORK_MODE: READ_ONLY | CONTINUOUS | REVIEW_AFTER_SUBMIT
+MODE_SOURCE: USER_REQUEST | PROJECT_POLICY | DEFAULT
+~~~
+
+`TASK_DISPATCH = PRODUCT_DELIVERY` 本身不授予写权限；`PRODUCT_DELIVERY_WITH_WRITE_OUTCOME` 缺失或为 `FALSE` 时不得进入写路径。模式解析固定为：`EXPLICIT_MODE_OVERRIDE = READ_ONLY` → `RESOLVED_WORK_MODE = READ_ONLY`；`EXPLICIT_MODE_OVERRIDE = REVIEW_AFTER_SUBMIT` → `RESOLVED_WORK_MODE = REVIEW_AFTER_SUBMIT`；`EXPLICIT_MODE_OVERRIDE = NONE` 且产品交付写结果为 `TRUE` → C5 前按流程 C 的冻结限制运行，C5 后 `RESOLVED_WORK_MODE = CONTINUOUS`；`EXPLICIT_MODE_OVERRIDE = NONE` 且无写结果 → `READ_ONLY`。字段冲突、来源无法追溯或缺失时，必须采用 `READ_ONLY` 并阻止实施、Issue、commit、push、merge 和最终集成。任何字段不一致都必须 fail-closed，不能依赖自然语言或 Standing Authorization 猜测放行。
 
 冻结前，P 只服务 C2 Web A 设计和 C3 Web B 对抗审核，并且只能作为网页设计提示词的最小必要输入。C4 只能使用同一 P 版本产生的 C2/C3 候选需求、架构方案和审核结论，以及当前本地事实作可实施性裁决；不得把未冻结的 P 本身当作实施裁决输入。P 不是冻结需求、不是 Implementation Scope X，也不授权业务实现、Issue、分支、commit、push、PR、外部写操作或稳定分支集成。
 
@@ -247,6 +291,58 @@ Web B 必须重点检查：DB 与文件系统一致性、陈旧 goroutine/task�
 
 `WEB_B_FIX_REVIEW: CONDITIONAL_PASS` 不是通过。它必须冻结未满足条件、回到 C10 验证/整改/重测，并在对应 Target SHA 上取得新的精确 `WEB_B_FIX_REVIEW: PASS`。`CONDITIONAL_PASS`、`FAIL` 和 `BLOCKED` 都不得进入 C11、C12、C12.5、C13、C14、C15 或触发任何 merge。
 
+Gated Candidate 必须由实际审核结果确定，不得用历史 SHA 或未审核的工作树替代：
+
+~~~text
+C9 直接 PASS：
+GATED_CANDIDATE_SHA = Review SHA
+GATED_REVIEW_TYPE = CODE_REVIEW
+Fix SHA = NOT_APPLICABLE
+
+C10 整改后精确 PASS：
+GATED_CANDIDATE_SHA = 最新 Fix SHA
+GATED_REVIEW_TYPE = FIX_REVIEW
+~~~
+
+C11 阶段验收、C12 Release Gate、C12.5 RC 合同、C13、C14 用户验收和 C15 最终集成都必须绑定 `GATED_CANDIDATE_SHA`，并记录 `GATED_CANDIDATE_TREE_SHA` 与 `GATED_CANDIDATE_SOURCE`。C2/C3 在候选尚未创建时必须显式记录 `GATED_CANDIDATE_SHA: NOT_CREATED`。C10 发生整改时不得继续使用 Review SHA；C9 直接通过时不得伪造 Fix SHA。候选 commit、树、来源或目标分支变化时，旧 Prompt、网页裁决和后续 Gate 立即失效，不能用 `current HEAD` 自动替代。
+
+候选三元组的等式和来源固定为：
+
+~~~text
+GATED_CANDIDATE_SHA = rc_source_sha = PR HEAD
+GATED_CANDIDATE_TREE_SHA = git rev-parse <GATED_CANDIDATE_SHA>^{tree} = rc_source_tree_sha
+GATED_CANDIDATE_SOURCE = REVIEW_SHA | FIX_SHA | NOT_CREATED
+~~~
+
+C9 直接 `PASS` 时，三元组来源为 `REVIEW_SHA`；C10 精确 `WEB_B_FIX_REVIEW: PASS` 时，来源为 `FIX_SHA`；C2/C3 尚未创建候选时，SHA、tree 和 source 都必须为 `NOT_CREATED`。C9、C10、C12.5、C14、C15 和每个相关网页裁决必须逐项校验三元组与 `rc_source_sha/tree_sha` 完全相等；未适用字段必须显式为 `NOT_APPLICABLE`，不得留空或用其他 SHA 替代。
+
+所有自动化节点还必须输出：
+
+~~~text
+FINAL_GOVERNANCE_VERDICT: PASS | CHANGES_REQUIRED | BLOCKED
+UNATTENDED_MULTI_ENDPOINT_DELIVERY: PASS | CHANGES_REQUIRED | BLOCKED
+~~~
+
+聚合器只接受精确值，不得用前缀匹配或自由文本推断。`PASS_WITH_EXTERNAL_BLOCKERS`、`PASS_WITH_TECH_DEBT`、`PASS_WITH_DECLARED_LIMITS`、`CONDITIONAL_PASS`、`MANUAL_WEB_HANDOFF`、`未运行`、`UNKNOWN`、缺失字段、候选 SHA/树不一致或任何必需硬门阻断，都不能贡献最终 `PASS`；只有所有适用固定裁决为无条件精确 `PASS`、当前候选和 RC 合同完全匹配、必需验证有当前证据且外部硬门已闭合时，才能输出两个聚合字段为 `PASS`。条件通过应为 `CHANGES_REQUIRED`，外部/证据不可验证应为 `BLOCKED`。
+
+各节点的合法成功值和聚合优先级固定为：
+
+~~~text
+WEB_A_DESIGN: APPROVED
+WEB_B_DESIGN_REVIEW: PASS
+WEB_B_CODE_REVIEW: PASS
+WEB_B_FIX_REVIEW: PASS
+WEB_A_STAGE_ACCEPTANCE: PASS
+WEB_C_RELEASE_GATE: PASS
+PRE_INTEGRATION_GATE: PASS | NOT_APPLICABLE
+USER_PRODUCT_ACCEPTANCE: PASS
+C15_POST_INTEGRATION_ATTESTATION: PASS
+
+FINAL_GOVERNANCE_VERDICT priority: BLOCKED > CHANGES_REQUIRED > PASS
+~~~
+
+`WEB_A_DESIGN: APPROVED` 是 C2 的成功值，不要求写成 `PASS`；`PRE_INTEGRATION_GATE: NOT_APPLICABLE` 只有在没有 PR/merge、目标分支已指向同一 candidate 且同一 RC 合同和无 PR/merge 证据完整时才是该节点的成功值。未到达的后续节点标记 `NOT_APPLICABLE` 并不得按缺失处理；已适用节点缺失、值不合法或无法证明时为 `BLOCKED`。`WEB_A_STAGE_ACCEPTANCE` 的两个 `PASS_WITH_*`、Web C 的 `PASS_WITH_DECLARED_LIMITS` 和 Web B 的 `CONDITIONAL_PASS` 不满足无条件成功，分别按未整改或外部不可验证归为 `CHANGES_REQUIRED` 或 `BLOCKED`。任一节点为 `BLOCKED` 时最终为 `BLOCKED`；无阻断但有整改条件时为 `CHANGES_REQUIRED`；只有所有当前阶段适用成功值精确匹配且后续硬门均满足时才为 `PASS`。
+
 ### 5.4 C12.5 Pre-Integration Gate
 
 Pre-Integration Gate 的 `rc_source_sha` 固定为：发生 C10 时 `rc_source_sha = expected head SHA = PR HEAD = Fix SHA`；C9 直接通过时 `rc_source_sha = expected head SHA = PR HEAD = Review SHA`。`rc_source_tree_sha` 必须由 `git rev-parse <rc_source_sha>^{tree}` 得到。required checks、适用 Review 结论和未解决 review thread 都必须对应该同一 `rc_source_sha`。
@@ -290,6 +386,30 @@ USER_PRODUCT_ACCEPTANCE: PASS | FAIL | BLOCKED
 
 `WEB_C_RELEASE_GATE: PASS_WITH_DECLARED_LIMITS` 不是最终发布通过。它必须记录限制、影响范围、责任人、重新放行条件和回滚边界；在不触及项目红线且 C12.5 已通过时，最多只允许生成受限 RC 供 C14 评估。无论 C14 的产品体验结论为何，在 Web C 对同一 RC 验收合同取得无条件 `PASS` 前，不得进入 C15、Final Release、Tag 或 Close。本规则不改变 `WEB_B_FIX_REVIEW: CONDITIONAL_PASS` 必须回到 C10 的既有语义。
 
+事务化最终交付必须先建立精确的 `FINAL_INTEGRATION_CANDIDATE`，其值等于已通过适用审核且绑定 RC 合同的 `GATED_CANDIDATE_SHA`。稳定分支更新前必须完成：
+
+~~~text
+INTEGRATION_TRANSACTION_ID:
+INTEGRATION_STATE: PREPARED | IN_FLIGHT | COMMITTED | ABORTED | UNKNOWN
+target_old_sha:
+target_new_sha:
+integration_intent_sha256:
+post_ref_sha:
+release_state:
+tag_state:
+issue_close_state:
+FINAL_INTEGRATION_CANDIDATE:
+PRE_UPDATE_FINAL_ATTESTATION: PASS | FAIL | BLOCKED
+TARGET_BRANCH_DRIFT: false | true
+REMOTE_UPDATE_ATTESTATION: PASS | FAIL | BLOCKED
+FINAL_INTEGRATION_ROLLBACK.status: NOT_REQUIRED | REQUIRED | PASS
+post_integration_tests: PASS | FAIL | BLOCKED
+~~~
+
+`PRE_UPDATE_FINAL_ATTESTATION: PASS` 必须证明候选 commit/tree、产物摘要、验收标准版本、RC 合同和目标分支基线均一致；之后重新 fetch 并确认目标分支无漂移，才允许以 `FF_ONLY` 将目标分支更新到该精确 candidate。更新后必须核验远端 commit/tree 与产物摘要，并在最终 commit 上运行 `post_integration_tests`，取得 `REMOTE_UPDATE_ATTESTATION: PASS`。任一步失败都不得 Tag、Release 或 Close；恢复只能使用普通 revert commit/PR，禁止 force push、历史重写和 auto-merge。
+
+集成必须按幂等顺序执行：只读准备 → 持久化不可变 Integration Intent → 携带精确 `target_old_sha` 的单次 `FF_ONLY` ref compare-and-swap update → 立即核验目标 ref/tree/产物/测试 → 仅验证成功后执行 Release/Tag/Close。远端 ref 更新必须以 `target_old_sha` 为 expected-old SHA；条件不匹配时设置 `TARGET_BRANCH_DRIFT = true`、`INTEGRATION_STATE = ABORTED`，不得重试同一事务，必须重建受影响的 C12.5、RC 和 C14 合同。若进程在 ref 更新或后置验证期间崩溃，恢复时先用远端 ref 与 `INTEGRATION_TRANSACTION_ID` 判断是 `COMMITTED` 还是 `UNKNOWN`；`UNKNOWN`、远端已更新但后置验证不完整或状态持久化失败时只能 `BLOCKED`，不得重复更新、Release、Tag、Close 或把状态猜成 PASS。`AUTO_MERGE = FORBIDDEN`；C15 即使在全部条件满足时也只允许显式的 fast-forward ref 更新，不允许 merge commit、`gh pr merge`、rebase 或 auto-merge。
+
 C15 前必须再次 `git fetch` `target_branch`。若其当前 SHA 不等于 RC 验收合同的 `target_base_sha`，必须输出 `TARGET_BRANCH_DRIFT`，停止最终集成，并重新执行受影响的 C12.5、RC 构建和必要的 C14 用户验收。无漂移时才允许进行一次显式正常最终集成，并创建 `C15_POST_INTEGRATION_ATTESTATION`：
 
 ~~~text
@@ -304,7 +424,7 @@ final_artifact_digest / deployment_revision:
 post_integration_tests:
 ~~~
 
-`C15_POST_INTEGRATION_ATTESTATION: PASS` 的必要条件是：`accepted_rc_tree_sha = rc_source_tree_sha`；`final_commit_sha = rc_source_sha`；`final_tree_sha = accepted_rc_tree_sha`；`rc_to_final_tree_diff = EMPTY`；`merge_strategy = FF_ONLY`，或已满足前述 `NOT_APPLICABLE` 条件；最终产物摘要或部署版本与已验收 RC 完全相同；并且 `post_integration_tests` 在 `final_commit_sha` 和同一 `runtime_environment` 上通过。任一树、提交、产物、部署版本、策略或测试证据不等价时，Attestation 必须为 `FAIL` 或 `BLOCKED`，不得 Release、Tag 或 Close。
+`C15_POST_INTEGRATION_ATTESTATION: PASS` 的必要条件是：`accepted_rc_tree_sha = rc_source_tree_sha`；`final_commit_sha = rc_source_sha = FINAL_INTEGRATION_CANDIDATE`；`final_tree_sha = accepted_rc_tree_sha`；`rc_to_final_tree_diff = EMPTY`；`merge_strategy = FF_ONLY`，或已满足前述 `NOT_APPLICABLE` 条件；`PRE_UPDATE_FINAL_ATTESTATION = PASS`；`REMOTE_UPDATE_ATTESTATION = PASS`；`FINAL_INTEGRATION_ROLLBACK.status = NOT_REQUIRED`；`TARGET_BRANCH_DRIFT = false`；最终产物摘要或部署版本与已验收 RC 完全相同；并且 `post_integration_tests` 在 `final_commit_sha` 和同一 `runtime_environment` 上通过。任一树、提交、产物、部署版本、策略或测试证据不等价时，Attestation 必须为 `FAIL` 或 `BLOCKED`，不得 Release、Tag 或 Close。
 
 ## 6. 启动与基线
 
@@ -587,4 +707,66 @@ Issue / PR / merge / Close 状态：
 commit SHA：
 push 状态：
 工作树状态：
+~~~
+
+治理自动化任务还必须输出：
+
+~~~text
+Repository:
+Branch:
+Baseline SHA:
+Commit SHA:
+Upstream SHA:
+Governance Source Branch/SHA:
+
+对应网页 Project:
+- Web A:
+- Web B:
+- Web C:
+
+网页合同:
+- 普通 Chat:
+- Work 禁止:
+- 对应 Project 选择:
+- Project 内新 Chat:
+- Project-only memory:
+- Pro:
+- 自动发送 Prompt:
+- 自动监控回复:
+- 防重复:
+- 重试:
+- 跨重启恢复:
+
+无人值守:
+- P:
+- X:
+- Flow C:
+- Local 技术裁决:
+- Local 开发/测试/审核:
+- GATED_CANDIDATE_SHA:
+- RC:
+- 事务化最终集成:
+
+验证:
+- Markdownlint:
+- 链接:
+- 治理合同:
+- CodeGraph:
+- git check-ignore .ai/test:
+- git diff --check:
+- git diff --cached --check:
+
+Git:
+- commit:
+- push:
+- local/upstream:
+- force push: 未执行
+- merge: 未执行
+
+业务测试:
+未运行（纯治理 Markdown）
+
+最终裁决:
+FINAL_GOVERNANCE_VERDICT: PASS | CHANGES_REQUIRED | BLOCKED
+UNATTENDED_MULTI_ENDPOINT_DELIVERY: PASS | CHANGES_REQUIRED | BLOCKED
 ~~~

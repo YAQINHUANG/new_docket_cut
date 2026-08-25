@@ -94,9 +94,46 @@ Local Codex 不是网页方案的机械执行器；负责在已批准范围内�
 
 三者必须使用相互隔离的 Project-only memory。正式网页交接只允许普通 Chat，模型硬门为 `Model Option: Pro`，其项目契约映射为 `GPT-5.6 Sol Pro`；网页未显示完整底层标签本身不构成阻断。完整会话合同、Preflight、输出监控与阻断规则见 [`docs/AI-BROWSER-RELAY.md`](docs/AI-BROWSER-RELAY.md)。
 
+### 2.4 无人值守完整交付合同
+
+本项目支持以下长期自动化角色合同。它只在当前任务的工作模式、范围 X、Freeze 和全部适用硬门成立时生效，不改变用户明确指定的更严格模式：
+
+~~~text
+AUTOMATION_MODE = UNATTENDED_FULL_DELIVERY
+ORCHESTRATOR = LOCAL_CODEX
+USER_ROLE = PRODUCT_OWNER_AND_FINAL_ACCEPTOR
+CODEX_ROLE = DELIVERY_OWNER_AND_TECHNICAL_AUTHORITY
+PROJECT_DELIVERY_POLICY = CODEX_FULL_DELIVERY
+FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION
+
+WEB_INTERFACE = CHAT
+WEB_WORK_MODE = FORBIDDEN
+WEB_CODEX_MODE = FORBIDDEN
+WEB_DEEP_RESEARCH_MODE = FORBIDDEN
+WEB_TEMPORARY_CHAT = FORBIDDEN
+WEB_MODEL_OPTION = PRO
+WEB_MODEL_EXPECTED = GPT-5.6_SOL_PRO
+~~~
+
+Local Codex 负责本地基线、技术裁决、网页交接、开发、测试、审核、整改和范围 X 内的正常 Git 交付；用户只负责产品目标、只有用户掌握的业务材料或外部条件，以及最终产品体验验收。网页结论不是本地状态或 Git 动作的直接指令。
+
 ## 3. 风险等级与工作模式
 
 风险等级决定审核强度；工作模式决定 Local Codex 可以自动执行到哪里。两者互不替代，一级风险也不会自动获得 commit 或 push 权限。
+
+任务派发优先级固定为：
+
+~~~text
+EXPLICIT_MODE_OVERRIDE
+>
+PRODUCT_DELIVERY_WITH_WRITE_OUTCOME
+>
+AUDIT_ONLY
+~~~
+
+- 用户明确说只读、只审核、只规划、只输出提示词、不得修改或改完先看时，采用 `EXPLICIT_MODE_OVERRIDE`，不得写业务代码、commit 或 push。
+- 含有实施或产品结果的“审核并修复”“检查后整改”“实现功能”“持续开发到交付”“完成当前软件”等请求，必须进入 `PRODUCT_DELIVERY_WITH_WRITE_OUTCOME`，不能因含“审核”而降级为 `AUDIT_ONLY`。
+- 只有分析、报告、问题验证、外部证据检查且没有写入结果的请求才进入 `AUDIT_ONLY`。
 
 ### 3.1 风险等级
 
@@ -250,6 +287,16 @@ npm.cmd run build
 
 按改动范围补充 Docker/compose、浏览器、Redroid、Android、FFmpeg、SMB/NAS、Markdownlint 和 CodeGraph。没有实际执行的验证写 `未运行`；缺少真实环境、授权或材料的验收写 `【阻断】`。不得复用其他 SHA、其他安装包或历史环境的验收证据。
 
+治理 Markdown 整改还必须执行：
+
+~~~powershell
+npx.cmd --no-install markdownlint-cli2 "*.md" "docs/**/*.md" "#.history/**" "#.trae/**" "#.workbuddy/**"
+git diff --check
+git check-ignore .ai/test
+~~~
+
+并检查文档链接、治理合同、CodeGraph、暂存区白名单和 `git diff --cached --check`。`.ai/` 未被忽略或任一治理合同断言失败时，不得提交。
+
 ## 8. 网页交接
 
 冻结后的范围、架构约束、非目标、验收标准、必需测试和基线 SHA 属于强约束。
@@ -275,6 +322,29 @@ npm.cmd run build
 - 只读模式：不修改业务代码、不 commit、不 push。
 
 任何模式都禁止 force push、历史重写、绕过分支保护、auto-merge 和自动启动未批准的新阶段。C12.5 Pre-Integration 只允许进入 RC，不得在 C14 用户验收前 merge 稳定分支。只有连续工作模式、`FULL_DELIVERY_DELEGATION = STANDING_AUTHORIZATION`、范围 X 已批准、C12.5 通过、C14 已验收同一 RC 合同、目标分支无漂移且 C15 集成后证明通过时，才允许一次显式的正常最终集成；审核后提交和只读模式不允许 merge。用户要求只规划、只审核或只输出提示词时，完成对应工作后立即停止。
+
+治理 Markdown 任务只有在任务合同明确声明以下模式时，才允许自动提交和推送：
+
+~~~text
+WORK_MODE = CONTINUOUS_GOVERNANCE_REMEDIATION
+AUTO_COMMIT = ENABLED
+AUTO_PUSH = ENABLED
+AUTO_MERGE = FORBIDDEN
+FORCE_PUSH = FORBIDDEN
+~~~
+
+该模式只允许暂存任务合同列出的白名单文件；无差异时输出 `NO_CHANGES`，不创建空 commit、不 push。提交前必须执行暂存区检查，push 后必须证明本地 `HEAD` 与 upstream SHA 完全一致；非快进、权限失败或白名单外差异均输出 `【推送阻断】` 并停止，不得 force push、merge 或丢弃工作区内容。
+
+本仓库治理 Markdown 整改的默认白名单仅为：
+
+~~~text
+AGENTS.md
+docs/AI-ENGINEERING-WORKFLOW.md
+docs/AI-BROWSER-RELAY.md
+.gitignore
+~~~
+
+只允许使用 `git add -- AGENTS.md docs/AI-ENGINEERING-WORKFLOW.md docs/AI-BROWSER-RELAY.md .gitignore` 暂存；发现其他路径进入暂存区时，必须仅取消其暂存而不丢弃工作区内容。
 
 ## 10. 完成报告
 

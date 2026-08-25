@@ -2,6 +2,7 @@
 
 **修订历史：**
 
+- V7 (2026-08-25): 固化普通 Chat、精确 Project、项目内新 Chat、Pro 选择和正式发送的不可变顺序，补齐项目自动创建、重复发送检查和治理交付状态文件。
 - V6 (2026-08-24): 增加治理源分支比较、不可变 RC 验收合同、目标分支漂移和 C15 集成后证明的 Relay 合同。
 - V5 (2026-08-24): 根据独立治理审核分离 P 设计与 X 交付的 Preflight，避免冻结前要求 X 或 Freeze。
 - V4 (2026-08-24): 增加 PRODUCT_DELIVERY 的 P/X Relay 分界、owner/lease/fencing token、Conditional Pass 阻断和 C15 最终集成 SHA 门禁。
@@ -22,6 +23,8 @@ Browser Relay 可以自动打开已获授权的本地内置浏览器或 Codex Ch
 
 两条路径都必须没有安全、登录、模型、账号、网页输出或外部阻断，且不得突破项目 Overlay 和 [AI 工程工作流](AI-ENGINEERING-WORKFLOW.md) 的硬门。审核后提交或只读任务指令始终优先；审核后提交的实施内环仍严格停在⑦。任一条件不成立时不得自动发送 Prompt。Preflight 失败但可以由受权人员人工完成网页交接时标记 `MANUAL_WEB_HANDOFF`；无法人工交接时输出 【网页交接条件阻断】。无论自动还是人工，浏览器可见状态都不是当前 GitHub SHA、测试、Runtime 或外部验收的替代证据。
 
+在允许自动 Relay 的路径中，Prompt 生成、SHA256、输入、发送确认、输出轮询、缺字段补全、隔离聊天重试、固定裁决解析和本地交接均由 Local Codex 完成；用户不需要复制 Prompt，也不需要监控网页。只有登录、2FA、CAPTCHA、Pro/额度、付费、产品语义、不可逆真实数据、生产硬门或最终产品验收等明确外部门才可中断。
+
 现行流程、工作模式、Freeze、Issue 生命周期和 Git 权限见 [AI 工程工作流](AI-ENGINEERING-WORKFLOW.md)。项目长期数据、安全和外部操作红线见 [项目覆盖层](PROJECT-AGENT-OVERLAY.md)。
 
 ## 2. 技术委员会与聊天隔离
@@ -38,24 +41,51 @@ Web B 不参与 Web A 第一版方案设计。Web C 不是每个 Slice 的必经
 
 每个正式任务使用独立的新聊天。出现 branch、Baseline SHA、Stage、Freeze 契约或审核者角色变化时，必须新建聊天。不得在一个长期聊天中混合多个版本、多个角色或多个冻结契约。
 
-建议聊天名称：
+### 2.1 不可变网页进入顺序
+
+正式网页节点必须严格按以下顺序执行；前一步未确认时不得执行后一步：
 
 ~~~text
-YYYYMMDD-<branch>-<sha8>-WEB-A-DESIGN
-YYYYMMDD-<branch>-<sha8>-WEB-B-DESIGN-REVIEW
-YYYYMMDD-<branch>-<sha8>-WEB-B-CODE-REVIEW
-YYYYMMDD-<branch>-<sha8>-WEB-B-FIX-REVIEW
-YYYYMMDD-<branch>-<sha8>-WEB-A-STAGE-ACCEPTANCE
-YYYYMMDD-<branch>-<sha8>-WEB-C-RELEASE-GATE
+Local Codex 启动本地内置浏览器或 Codex Chrome 扩展
+→ 打开 https://chatgpt.com/
+→ 确认当前页面是 ChatGPT 网页版普通 Chat
+→ 搜索并打开与当前 Web 角色完全匹配的 ChatGPT Project
+→ 验证 Project 名称与 Expected Project 完全相等
+→ 验证 Project-only memory
+→ 在该 Project 内点击/创建“新聊天”
+→ 验证新 Chat 属于该 Project，而不是全局 Chat
+→ 验证 Chat Title 符合当前 Role、Stage、SHA 来源和 Attempt
+→ 选择 Model Option = Pro
+→ 再发送正式 Prompt
 ~~~
+
+浏览器启动宿主可以是 Local Codex，但正式审核界面必须是 ChatGPT 普通 Chat。Project 不存在时只能进入第 4 节的精确名称创建流程；不能退回全局 Chat、错误 Project、Work、Codex、Deep Research 或 Temporary Chat。Observed Project 与 Expected Project 不完全相等，或新 Chat 的归属无法确认时，必须输出 `【网页交接条件阻断】`。
+
+正式 Chat 标题必须使用以下格式，不是建议。`<stage-sha8>` 的来源必须写入会话合同：C2/C3 使用 Baseline SHA，C9 使用 Review SHA，C10 使用 Fix SHA，C11/C12/C13/C14 使用 `GATED_CANDIDATE_SHA` 或 RC Source SHA，C15 使用 Final Integration SHA。首次发送使用 `attempt1` 的等价首轮标题。`SAME_CHAT_COMPLETION` 允许复用原 Chat ID、标题和 Attempt，最多一次；`ISOLATED_CHAT_RETRY` 必须新建 Chat、递增 Attempt 和标题后缀，不得复用原 Chat ID 或标题。
+
+~~~text
+YYYYMMDD-branch-sha8-WEB-A-DESIGN
+YYYYMMDD-branch-sha8-WEB-B-DESIGN-REVIEW
+YYYYMMDD-branch-sha8-WEB-B-CODE-REVIEW
+YYYYMMDD-branch-sha8-WEB-B-FIX-REVIEW
+YYYYMMDD-branch-sha8-WEB-A-STAGE-ACCEPTANCE
+YYYYMMDD-branch-sha8-WEB-C-RELEASE-GATE
+~~~
+
+重试标题在上述首轮标题后追加 `-ATTEMPT-<N>`，并递增 `N`；不得复用首轮 Chat ID 或标题。
+
+`project-map.json` 必须至少记录 `project_map_version`、Repository、Web Role、Expected Project Name、Expected Project ID（页面不暴露时为 `NOT_EXPOSED`）、Project-only memory 期望值和该映射的 SHA256。每次 Preflight 和发送前都必须证明 `Expected Project Name/ID` 与 `Observed Project Name/ID` 完全相等；无法证明时输出 `【网页交接条件阻断】`，不得仅因三个 Project 都存在而继续。
 
 ## 3. 普通 Chat 与模型硬门
 
 正式交接的目标必须满足：
 
 ~~~text
-Interface: ChatGPT 网页版普通 Chat
+Interface: Chat
+Interface Detail: ChatGPT 网页版普通 Chat
+Work Mode: Not Selected
 Model Option: Pro
+Expected Model: GPT-5.6 Sol Pro
 Expected Model Mapping: Pro → GPT-5.6 Sol Pro
 Project Memory: Project-only
 ~~~
@@ -80,8 +110,10 @@ Project Memory: Project-only
 - 内置 Browser 或 Codex Chrome 扩展真实可调用。
 - `chatgpt.com` 在当前任务 allowlist 内。
 - 当前账号已登录且账号正确。
-- `new_docket_cut-Web-A`、`new_docket_cut-Web-B`、`new_docket_cut-Web-C` 三个 Project 均存在。
-- 三个 Project 均确认使用 Project-only memory，且设置已完成传播。
+- `new_docket_cut-Web-A`、`new_docket_cut-Web-B`、`new_docket_cut-Web-C` 三个 Project 均存在；缺失时，若当前任务处于连续工作模式且 Standing Authorization 和 Relay Preflight 均有效，Local Codex 可以自动创建精确名称的 Project。
+- 自动创建后必须重新进入 Project 设置，验证名称完全相等、Project-only memory 已启用且设置已完成传播；无法确认名称、memory 或设置传播时输出 `【网页项目阻断】`，不得退回全局 Chat 或错误 Project。
+- 当前 Web Role 的 `Expected Project Name/ID`、页面 `Observed Project Name/ID` 和 `project-map.json` 的版本/SHA256 必须完全一致；只证明三个 Project 存在不满足 Preflight。若页面不暴露 Project ID，必须证明当前账号中精确名称只有一个可选 Project，并持久化唯一性检查结果；无法证明唯一时输出 `【网页项目阻断】`。
+- `PRODUCT_DELIVERY_WITH_WRITE_OUTCOME`、`EXPLICIT_MODE_OVERRIDE`、`RESOLVED_WORK_MODE` 和 `MODE_SOURCE` 必须存在且无冲突；`EXPLICIT_MODE_OVERRIDE` 不是 `NONE`、写结果标记不是 `TRUE`、模式来源无法追溯或字段不一致时，不得进入 `X_DELIVERY_RELAY`、C8 或任何写路径。
 - 模型选择器可选择 `Pro`，不存在额度耗尽或 fallback。
 - `.ai/` 已被 Git 忽略，本地 relay-state 可读写。
 - 涉及治理规则、RC、Release 或最终集成时，已先 `git fetch origin`，并记录 `GOVERNANCE_SOURCE_BRANCH`、`GOVERNANCE_SOURCE_SHA`、`DEFAULT_BRANCH`、`DEFAULT_BRANCH_SHA`、共同祖先、ahead/behind、治理与业务提交范围及 `OVERALL_MERGE_SCOPE`。三个 Project 的 Branch/Target SHA 必须等于 `GOVERNANCE_SOURCE_BRANCH@GOVERNANCE_SOURCE_SHA`；默认分支未包含该 SHA 时不得写成当前治理源。
@@ -107,11 +139,14 @@ Relay 的本地运行状态统一放在被 Git 忽略的 `.ai/`，不创建可�
     web-b-fix-review.md
     web-a-stage-acceptance.md
     web-c-release-gate.md
+    rc-acceptance-contract.json
+    user-product-acceptance.json
+    final-integration-attestation.json
 ~~~
 
 不得将密码、Token、Cookie、2FA、CAPTCHA、私钥、未脱敏真实数据或敏感完整 URL 写入 `.ai/`。会话记录仅保留完成交接所需的受控摘要、脱敏 Chat ID 与 Prompt SHA256；Prompt 本体中的敏感材料不得复制到状态文件。
 
-`relay-state.json` 至少记录：Repository、canonical repository root、Branch、GOVERNANCE_SOURCE_BRANCH/SHA、DEFAULT_BRANCH/SHA、共同祖先、ahead/behind、治理/业务提交范围、OVERALL_MERGE_SCOPE、Task Dispatch、P ID/版本/摘要、X ID、范围 X 批准引用、C5 Dispatch Source、Baseline SHA、Review SHA、Fix SHA、RC Target SHA、scope_x、freeze_reference、rc_source_sha/tree_sha、target_branch/base_sha、merge_strategy、artifact_name、artifact_sha256/deployment_revision、acceptance_criteria_reference、runtime_environment、USER_PRODUCT_ACCEPTANCE、TARGET_BRANCH_DRIFT、accepted_rc_tree_sha、final_commit/tree_sha、rc_to_final_tree_diff、final_artifact_digest、post_integration_tests、C15_POST_INTEGRATION_ATTESTATION、Stage/Slice、当前 Flow C 状态、当前工作模式、工作模式来源、`PROJECT_DELIVERY_POLICY`、Standing Authorization 状态及来源、Web Role、Project、Chat ID、Prompt SHA256、send status、retry count、observation budget、verdict、next action 和 last successful timestamp。
+`relay-state.json` 至少记录：Repository、canonical repository root、Branch、GOVERNANCE_SOURCE_BRANCH/SHA、DEFAULT_BRANCH/SHA、共同祖先、ahead/behind、治理/业务提交范围、OVERALL_MERGE_SCOPE、Task Dispatch、`PRODUCT_DELIVERY_WITH_WRITE_OUTCOME`、`EXPLICIT_MODE_OVERRIDE`、`RESOLVED_WORK_MODE`、`MODE_SOURCE`、P ID/版本/摘要、X ID、范围 X 批准引用、C5 Dispatch Source、Baseline SHA、Review SHA、Fix SHA、`GATED_CANDIDATE_SHA/tree_sha/source`、`GATED_REVIEW_TYPE`、RC Target SHA、scope_x、freeze_reference、rc_source_sha/tree_sha、target_branch/base_sha、merge_strategy、artifact_name、artifact_sha256/deployment_revision、acceptance_criteria_reference、runtime_environment、USER_PRODUCT_ACCEPTANCE、TARGET_BRANCH_DRIFT、accepted_rc_tree_sha、`FINAL_INTEGRATION_CANDIDATE`、`INTEGRATION_TRANSACTION_ID`、`INTEGRATION_STATE`、target_old_sha、target_new_sha、integration_intent_sha256、post_ref_sha、release_state、tag_state、issue_close_state、`PRE_UPDATE_FINAL_ATTESTATION`、`REMOTE_UPDATE_ATTESTATION`、`FINAL_INTEGRATION_ROLLBACK`、final_commit/tree_sha、rc_to_final_tree_diff、final_artifact_digest、post_integration_tests、C15_POST_INTEGRATION_ATTESTATION、Stage/Slice、当前 Flow C 状态、当前工作模式、工作模式来源、`PROJECT_DELIVERY_POLICY`、Standing Authorization 状态及来源、Web Role、Expected Project/ID、Observed Project/ID、Expected/Observed Project-only memory、Project Settings Propagation Evidence、Project Map Version/SHA256、Chat Title、Chat Name SHA Source、Attempt、Recovery Type、Chat ID、Interface、Work Mode、Model Option、Project Memory、Prompt Type、Prompt SHA256、Prompt Message Position/Digest、Prompt Sent At、Assistant Response Position/Digest、Assistant Response Started At、Output Observation Deadline、send status、retry count、Started At、observation budget、verdict、`FINAL_GOVERNANCE_VERDICT`、`UNATTENDED_MULTI_ENDPOINT_DELIVERY`、next action 和 last successful timestamp。
 
 发送状态只能为 `NOT_SENT`、`SEND_IN_FLIGHT`、`SENT_CONFIRMED` 或 `SEND_UNKNOWN`。执行网页发送前，必须先在持久状态中原子写入 `SEND_IN_FLIGHT`、Prompt SHA256、Chat ID 和 Lock Owner；完成页面发送并确认该条 Prompt 可见后，才能写入 `SENT_CONFIRMED`。可以证明尚未启动页面发送时才允许回到 `NOT_SENT`。一旦页面发送可能已经发生、浏览器崩溃或状态与页面不一致，必须写 `SEND_UNKNOWN`，不得自动重发同一 Prompt，只能 `MANUAL_WEB_HANDOFF`。
 
@@ -151,6 +186,10 @@ BUSINESS_OR_RUNTIME_COMMIT_RANGE:
 OVERALL_MERGE_SCOPE:
 WEB_A_B_C_SOURCE:
 Task Dispatch:
+PRODUCT_DELIVERY_WITH_WRITE_OUTCOME: TRUE | FALSE
+EXPLICIT_MODE_OVERRIDE: NONE | READ_ONLY | REVIEW_AFTER_SUBMIT
+RESOLVED_WORK_MODE: READ_ONLY | CONTINUOUS | REVIEW_AFTER_SUBMIT
+MODE_SOURCE: USER_REQUEST | PROJECT_POLICY | DEFAULT
 P ID / Version / SHA256:
 X ID:
 X Approval Reference:
@@ -161,6 +200,10 @@ Fix SHA:
 RC Target SHA:
 RC Artifact ID / SHA256:
 Stable Target Branch / Baseline SHA:
+GATED_CANDIDATE_SHA:
+GATED_CANDIDATE_TREE_SHA:
+GATED_CANDIDATE_SOURCE:
+GATED_REVIEW_TYPE:
 RC_ACCEPTANCE_CONTRACT:
 scope_x:
 freeze_reference:
@@ -183,6 +226,19 @@ rc_to_final_tree_diff:
 final_artifact_digest / deployment_revision:
 post_integration_tests:
 C15_POST_INTEGRATION_ATTESTATION:
+FINAL_INTEGRATION_CANDIDATE:
+INTEGRATION_TRANSACTION_ID:
+INTEGRATION_STATE: PREPARED | IN_FLIGHT | COMMITTED | ABORTED | UNKNOWN
+target_old_sha:
+target_new_sha:
+integration_intent_sha256:
+post_ref_sha:
+release_state:
+tag_state:
+issue_close_state:
+PRE_UPDATE_FINAL_ATTESTATION:
+REMOTE_UPDATE_ATTESTATION:
+FINAL_INTEGRATION_ROLLBACK.status:
 Target SHA:
 Freeze Reference:
 Approved Scope X:
@@ -196,15 +252,34 @@ Project Delivery Policy:
 Standing Authorization:
 Standing Authorization Source:
 Role:
-ChatGPT Project:
+Expected Project:
+Expected Project ID:
+Observed Project:
+Observed Project ID:
+Project Map Version:
+Project Map SHA256:
 Chat Title:
-Chat URL / Chat ID:
+Chat Name SHA Source:
+Attempt:
+Recovery Type: NONE | SAME_CHAT_COMPLETION | ISOLATED_CHAT_RETRY
+Chat URL:
+Chat ID:
 Interface: Chat
+Work Mode: Not Selected
 Model Option: Pro
+Expected Model: GPT-5.6 Sol Pro
 Expected Model Mapping: Pro → GPT-5.6 Sol Pro
 Project Memory: Project-only
+Expected Project-only Memory: Project-only
+Observed Project-only Memory: Project-only
+Project Settings Propagation Evidence:
 Prompt Type:
 Prompt SHA256:
+Prompt Message Position / Digest:
+Prompt Sent At:
+Assistant Response Position / Digest:
+Assistant Response Started At:
+Output Observation Deadline:
 Send Status:
 Started At:
 Retry Count:
@@ -215,20 +290,34 @@ Last Successful At:
 ~~~
 
 `P_DESIGN_RELAY` 的 P ID/版本/摘要、Flow C=C2/C3、当前 Branch、Baseline SHA 和最小披露范围任一缺失或彼此不一致时，不发送提示词；X/Freeze/RC/Final Integration 字段必须显式写 `NOT_CREATED` 或 `NOT_APPLICABLE`，不得伪造实施授权。`X_DELIVERY_RELAY` 的关键字段缺失、彼此不一致、无法回溯到当前 Freeze，或 Target SHA 尚未按请求类型准备好时，不发送提示词；它还必须确认 `Current Work Mode = CONTINUOUS`、工作模式来源与当前任务一致、Standing Authorization 来源可追溯、范围 X 批准引用和 Freeze reference 绑定同一范围。任何审核后提交或只读指令优先并阻止实施/Git Relay。设计审核可以使用冻结前的 Baseline SHA；C9 代码审核的 Target SHA 必须等于 Review SHA；C10 修复复审的 Target SHA 必须等于 Fix SHA；C13/C14 的 Target SHA 必须等于 RC Target SHA，C15 必须记录独立的 Final Integration SHA。
+以上两个 Relay 路径都必须同时检查会话合同中的模式解析字段；`PRODUCT_DELIVERY_WITH_WRITE_OUTCOME`、`EXPLICIT_MODE_OVERRIDE`、`RESOLVED_WORK_MODE` 或 `MODE_SOURCE` 缺失、冲突或与当前任务不一致时，状态只能为 `BLOCKED`，不得依赖自然语言重新解释或 Standing Authorization 猜测放行。
 
 ## 8. 提示词合同与重复发送防护
 
 每份正式提示词至少包含：
 
 - 会话合同中的 Repository、Branch、Task Dispatch、P 或 X 的适用 reference、Baseline SHA、Target SHA、范围 X、Stage、Slice 和角色；
+- 当前适用的 `GATED_CANDIDATE_SHA`、`GATED_CANDIDATE_TREE_SHA` 和 `GATED_CANDIDATE_SOURCE`；C2/C3 尚未产生候选时必须显式写 `NOT_CREATED`；
 - 当前任务类型、冻结范围、非目标、架构约束、验收标准和必需验证；
 - 只允许使用的事实材料、证据等级和已知外部阻断；
 - 请求的问题、期望输出结构、固定裁决字段和不得越界的事项；
 - 对 Web A/B/C 的职责边界，以及网页结论不能直接修改本地状态的说明。
 
-P 用于 C2/C3 时只可发送经最小披露处理的产品目标、场景、期望、不可接受结果、约束和非目标；不得发送密码、Token、Cookie、真实证书、Secret、本机/NAS 路径、内部 URL、私有媒体、原始模型响应或可还原敏感材料。状态只保存 P ID/版本/摘要，不保存完整敏感 P。
+P 用于 C2/C3 时只可发送经最小披露处理的产品目标、场景、期望、不可接受结果、约束和非目标；不得发送密码、Token、Cookie、真实证书、Secret、本机/NAS 路径、内部 URL、私有媒体、原始模型响应或可还原敏感材料。状态只保存 P ID/版本/摘要，不保存完整敏感 P。每个网页裁决也必须回显同一 `GATED_CANDIDATE_SHA/tree_sha/source`；候选 SHA、树或来源变化会使相关 Prompt、裁决和后续 Gate 失效，不能用 `current HEAD` 自动替代。
 
-发送前计算 Prompt SHA256，并同时记录 Chat ID、Prompt Hash、最后一条用户消息、Lock Owner、Lease ID、Fencing Token 和发送状态。页面卡顿、刷新或恢复后，先核对这些记录与聊天内容和当前 Token；不得重复提交同一 Prompt，避免产生并发且相互矛盾的技术结论。
+候选三元组必须满足：
+
+~~~text
+GATED_CANDIDATE_SHA = rc_source_sha = PR HEAD
+GATED_CANDIDATE_TREE_SHA = git rev-parse <GATED_CANDIDATE_SHA>^{tree} = rc_source_tree_sha
+GATED_CANDIDATE_SOURCE = REVIEW_SHA | FIX_SHA | NOT_CREATED
+~~~
+
+C9 直接通过时来源只能是 `REVIEW_SHA`，C10 精确 Fix Review 通过时来源只能是 `FIX_SHA`；C2/C3 尚未产生候选时三个字段统一为 `NOT_CREATED`。C9/C10/C12.5/C14/C15 的 Prompt、网页裁决和本地状态必须逐项相等；未适用字段必须写 `NOT_APPLICABLE`，不得留空或以其他 SHA 代替。
+
+发送前先确认 `Observed Project = Expected Project`、当前 Chat 确实属于该 Project，并扫描同一 Chat 是否已经出现完全相同的 Prompt 或 Prompt SHA256。若已出现且消息可见，直接记录 `SENT_CONFIRMED` 并继续观察，不得再次发送；若页面和持久状态无法判定是否已出现，记录 `SEND_UNKNOWN`，不得猜测性重发。
+
+没有重复消息时，计算 Prompt SHA256，并同时记录 Chat ID、Prompt Hash、最后一条用户消息、Lock Owner、Lease ID、Fencing Token 和发送状态。执行网页发送前必须原子写入 `SEND_IN_FLIGHT`，消息在页面可见后才能写入 `SENT_CONFIRMED`。页面卡顿、刷新或恢复后，先核对这些记录与聊天内容和当前 Token；不得重复提交同一 Prompt，避免产生并发且相互矛盾的技术结论。
 
 ## 9. 输出完成检测、补全与重试
 
@@ -245,7 +334,9 @@ P 用于 C2/C3 时只可发送经最小披露处理的产品目标、场景、�
 9. 规定的固定裁决字段存在。
 10. 输出不是错误页、空白页或空结论。
 
-检测到输出不完整时，同一聊天最多发送一次补全请求。补全仍不完整时，最多进行两次自动重试；每次重试都必须新建隔离聊天、重新验证会话合同并重新计算 Prompt SHA256。达到上限仍不完整时，输出 【网页输出不完整】，停止自动循环。
+上述检查还必须绑定当前 Prompt：当前 Prompt 必须是 Chat 中最新的用户消息，`Assistant Response Position / Digest` 必须是它之后第一条直接 Assistant 回复，回复开始时间不得早于 `Prompt Sent At`，且回复必须回显当前适用的 `GATED_CANDIDATE_SHA`；C2/C3 在候选尚未创建时必须明确回显 `GATED_CANDIDATE_SHA: NOT_CREATED`。出现中间用户消息、工具/错误消息、多个候选 Assistant 回复、消息身份不明或无法证明直接对应关系时，只能记录 `OUTPUT_UNKNOWN` 并输出 【网页输出不完整】。`observation_budget` 必须是有限时长并转换为 `Output Observation Deadline`；到期、页面状态不明或无法证明回复身份时不得用旧 Chat 回复或固定字段存在替代当前回复。
+
+检测到输出不完整或缺少固定裁决字段时，执行 `SAME_CHAT_COMPLETION`：复用同一 Chat ID、标题和 Attempt，最多发送一次补全请求，并重新记录对应 Prompt/Assistant 位置。补全仍不完整时，执行 `ISOLATED_CHAT_RETRY`：最多进行两次自动重试，每次都必须新建隔离 Chat、递增标题 Attempt、重新验证会话合同并重新计算 Prompt SHA256。不换模型、不并发重发、不把页面卡顿猜成成功。达到上限仍不完整时，输出 【网页输出不完整】，停止自动循环。
 
 ~~~text
 准备会话
@@ -303,6 +394,17 @@ C15_POST_INTEGRATION_ATTESTATION: PASS
 C15_POST_INTEGRATION_ATTESTATION: FAIL
 C15_POST_INTEGRATION_ATTESTATION: BLOCKED
 ~~~
+
+所有自动化节点还必须输出统一聚合结果：
+
+~~~text
+FINAL_GOVERNANCE_VERDICT: PASS | CHANGES_REQUIRED | BLOCKED
+UNATTENDED_MULTI_ENDPOINT_DELIVERY: PASS | CHANGES_REQUIRED | BLOCKED
+~~~
+
+聚合器只接受精确值，不得用前缀匹配或自由文本推断。`WEB_A_STAGE_ACCEPTANCE: PASS_WITH_EXTERNAL_BLOCKERS`、`PASS_WITH_TECH_DEBT`、`WEB_C_RELEASE_GATE: PASS_WITH_DECLARED_LIMITS`、`WEB_B_FIX_REVIEW: CONDITIONAL_PASS`、`MANUAL_WEB_HANDOFF`、`未运行`、`UNKNOWN`、缺失字段、当前候选 SHA/树不一致或任何必需外部硬门阻断，都不能贡献最终 `PASS`；分别按未整改或外部不可验证聚合为 `CHANGES_REQUIRED` 或 `BLOCKED`。只有所有适用固定裁决均为无条件精确 `PASS`、模式/Project/Chat/Pro/Prompt/回复身份和当前 `GATED_CANDIDATE_SHA` 全部匹配、必需验证均有当前证据时，才能输出 `FINAL_GOVERNANCE_VERDICT: PASS`。`UNATTENDED_MULTI_ENDPOINT_DELIVERY` 必须等于该聚合结果，不得由 `.ai/relay-state.json` 中的自由文本 `Verdict` 单独决定。
+
+聚合成功值按节点固定为 `WEB_A_DESIGN: APPROVED`、Web B 各审查 `PASS`、`WEB_A_STAGE_ACCEPTANCE: PASS`、`WEB_C_RELEASE_GATE: PASS`、`PRE_INTEGRATION_GATE: PASS | NOT_APPLICABLE`、`USER_PRODUCT_ACCEPTANCE: PASS` 和 `C15_POST_INTEGRATION_ATTESTATION: PASS`。`NOT_APPLICABLE` 只有在对应节点确实未适用且证据完整时才算成功；未到达的后续节点必须显式记录为 `NOT_APPLICABLE`，缺失的已适用节点为 `BLOCKED`。聚合优先级固定为 `BLOCKED > CHANGES_REQUIRED > PASS`，两个最终字段必须同时输出且值完全相等。
 
 `WEB_B_FIX_REVIEW: CONDITIONAL_PASS` 不是通过裁决。必须冻结全部未满足条件、回到 C10 验证/整改/重测，并在对应 Target SHA 上重新获得精确 `WEB_B_FIX_REVIEW: PASS`。`CONDITIONAL_PASS`、`FAIL` 与 `BLOCKED` 均不得进入 C11、C12、C12.5、C13、C14、C15 或触发任何 merge、发布、Tag、Close。
 
@@ -378,7 +480,7 @@ C0 PRODUCT_DELIVERY 用户需求与 Product Intent Envelope P
 
 C14 只由用户基于同一不可变 RC 验收合同完成产品体验验收，且只能输出 `USER_PRODUCT_ACCEPTANCE: PASS | FAIL | BLOCKED`。该输出必须逐项绑定与 C12.5 完全相同的 `rc_source_sha`、`rc_source_tree_sha`、`artifact_sha256 / deployment_revision`、验收标准版本和运行环境；任一字段缺失、不等、产物不可复现或环境变化时只能为 `BLOCKED`。用户不需要自行阅读技术日志；交付报告必须先说明软件已实现什么、如何安装/启动/访问、如何验收、需要备份的数据、已知限制、回滚方式、版本/产物位置和外部阻断，再附技术证据。C14 `FAIL` 或 `BLOCKED` 时不最终集成、不发布 Final、不创建 Tag、不 Close Issue，并保留或回滚 Release Candidate；只有同一合同上的 `PASS` 才能进入 C15。
 
-C15 前必须 `git fetch` `target_branch`。其当前 SHA 不等于合同 `target_base_sha` 时，必须输出 `TARGET_BRANCH_DRIFT`，停止最终集成，并重新执行受影响的 C12.5、RC 构建和必要的 C14 用户验收。无漂移时才允许显式正常最终集成，并生成：
+C15 前必须建立 `FINAL_INTEGRATION_CANDIDATE = GATED_CANDIDATE_SHA`，并取得标量 `PRE_UPDATE_FINAL_ATTESTATION: PASS`；随后 `git fetch` `target_branch`。其当前 SHA 不等于合同 `target_base_sha` 时，必须输出 `TARGET_BRANCH_DRIFT`，停止最终集成，并重新执行受影响的 C12.5、RC 构建和必要的 C14 用户验收。无漂移时才允许携带精确 `target_old_sha` 作为 expected-old SHA，以 `FF_ONLY` 执行一次 ref compare-and-swap update；条件不匹配时设置 `TARGET_BRANCH_DRIFT = true`、`INTEGRATION_STATE = ABORTED`，不得重试同一事务。更新后必须核验远端 commit/tree/产物并运行 `post_integration_tests`，取得标量 `REMOTE_UPDATE_ATTESTATION: PASS`。失败时不得 Tag、Release 或 Close，只能通过普通 revert commit/PR 恢复，禁止 force push、历史重写和 auto-merge。无须回滚时必须记录 `FINAL_INTEGRATION_ROLLBACK.status: NOT_REQUIRED`，并生成：
 
 ~~~text
 C15_POST_INTEGRATION_ATTESTATION: PASS | FAIL | BLOCKED
@@ -399,6 +501,7 @@ post_integration_tests:
 | 阻断码 | 触发条件 | 必须动作 |
 | --- | --- | --- |
 | 【网页交接条件阻断】 | 不是普通 Chat，账号/Project/会话合同/Project-only memory 无法确认，或关键合同字段缺失。 | 不发送提示词，不降低交接条件。 |
+| 【网页项目阻断】 | 对应 Project 不存在且无法按 Standing Authorization 创建，或创建后无法确认精确名称、Project-only memory 或设置传播。 | 不进入全局 Chat、错误 Project 或其他替代界面；停止自动 Relay。 |
 | 【模型条件阻断】 | Pro 不可用、额度耗尽、模型 fallback、页面明确显示非 Pro，或模型选择器不明确。 | 停止网页交接，不改用其他模型。 |
 | 【网页输出不完整】 | 同聊天补全一次和最多两次新聊天重试后，输出仍不完整或缺少裁决字段。 | 停止自动重试，报告缺失证据。 |
 | `MANUAL_WEB_HANDOFF` | 自动 Relay Preflight 未通过，但受权人员可以按会话合同完成网页交接。 | 记录缺失自动条件；不把人工交接伪装为自动化通过。 |
