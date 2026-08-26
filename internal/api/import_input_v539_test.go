@@ -1172,6 +1172,267 @@ func TestUploadSourceContentHashDoesNotBlockAccepted(t *testing.T) {
 	server.WaitImports()
 }
 
+// TestUploadSourceConcurrentSameNameUsesDistinctPaths 验证同名上传在同项目和跨项目并发时，
+// 每个 Source 都绑定独立文件，后续请求不能覆盖先前请求的内容。
+func TestUploadSourceConcurrentSameNameUsesDistinctPaths(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	if err != nil {
+		_ = st.Close()
+		t.Fatalf("hash password: %v", err)
+	}
+	a := auth.New("admin", string(hash))
+	projectA, err := st.CreateProject("concurrent upload A")
+	if err != nil {
+		_ = st.Close()
+		t.Fatalf("create project A: %v", err)
+	}
+	projectB, err := st.CreateProject("concurrent upload B")
+	if err != nil {
+		_ = st.Close()
+		t.Fatalf("create project B: %v", err)
+	}
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	var scheduled atomic.Int32
+	server, handler := NewWithServer(Deps{
+		Store: st, Auth: a, FPS: 30, SessionLocker: session.New(), DataDir: tmp,
+		MediaRoots: []string{tmp}, FFmpegBin: "ffmpeg-does-not-exist",
+		ProbeFn: func(context.Context, string, string) (media.Meta, error) {
+			return media.Meta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 1}, nil
+		},
+		ScheduleImportFn: func(_ int64, run func()) error {
+			scheduled.Add(1)
+			go func() {
+				<-release
+				run()
+			}()
+			return nil
+		},
+	})
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		server.WaitImports()
+		_ = st.Close()
+	})
+	token := a.NewSession()
+	type uploadResult struct {
+		source  store.Source
+		payload []byte
+		err     error
+	}
+	const uploadCount = 16
+	results := make(chan uploadResult, uploadCount)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < uploadCount; i++ {
+		i := i
+		projectID := projectA.ID
+		if i%2 == 1 {
+			projectID = projectB.ID
+		}
+		payload := bytes.Repeat([]byte{byte(i + 1)}, 64*1024)
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		part, createErr := form.CreateFormFile("file", "same-name.mp4")
+		if createErr != nil {
+			t.Fatalf("create multipart file %d: %v", i, createErr)
+		}
+		if _, writeErr := part.Write(payload); writeErr != nil {
+			t.Fatalf("write multipart file %d: %v", i, writeErr)
+		}
+		if closeErr := form.Close(); closeErr != nil {
+			t.Fatalf("close multipart form %d: %v", i, closeErr)
+		}
+		req := httptest.NewRequest(http.MethodPost,
+			fmt.Sprintf("/api/projects/%d/sources/upload", projectID), bytes.NewReader(body.Bytes()))
+		req.Header.Set("Content-Type", form.FormDataContentType())
+		req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+		recorder := httptest.NewRecorder()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			handler.ServeHTTP(recorder, req)
+			if recorder.Code != http.StatusAccepted {
+				results <- uploadResult{err: fmt.Errorf("upload %d status = %d, body = %s", i, recorder.Code, recorder.Body.String())}
+				return
+			}
+			var source store.Source
+			if decodeErr := json.Unmarshal(recorder.Body.Bytes(), &source); decodeErr != nil {
+				results <- uploadResult{err: fmt.Errorf("decode upload %d response: %w", i, decodeErr)}
+				return
+			}
+			results <- uploadResult{source: source, payload: payload}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+
+	if got := scheduled.Load(); got != uploadCount {
+		t.Fatalf("scheduled uploads = %d, want %d", got, uploadCount)
+	}
+	seenPaths := make(map[string]struct{}, uploadCount)
+	for result := range results {
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+		if result.source.Path == "" {
+			t.Fatal("upload response returned empty source path")
+		}
+		if _, exists := seenPaths[result.source.Path]; exists {
+			t.Fatalf("concurrent same-name uploads reused path %q", result.source.Path)
+		}
+		seenPaths[result.source.Path] = struct{}{}
+		got, readErr := os.ReadFile(result.source.Path)
+		if readErr != nil {
+			t.Fatalf("read uploaded source %q: %v", result.source.Path, readErr)
+		}
+		if !bytes.Equal(got, result.payload) {
+			t.Fatalf("uploaded source %q content was bound to another request", result.source.Path)
+		}
+	}
+}
+
+type closeStoreOnRefreshLocker struct {
+	store *store.Store
+	once  sync.Once
+}
+
+func (l *closeStoreOnRefreshLocker) Acquire(int64, string) (bool, string) { return true, "" }
+func (l *closeStoreOnRefreshLocker) Release(int64, string)                {}
+func (l *closeStoreOnRefreshLocker) Refresh(int64, string) {
+	l.once.Do(func() { _ = l.store.Close() })
+}
+func (l *closeStoreOnRefreshLocker) ForceAcquire(int64, string) {}
+
+// TestUploadSourceCreateSourceFailureCleansOwnFile 验证 Source 建立前失败时，
+// 本请求的临时文件会被清理，且不会留下半成品。
+func TestUploadSourceCreateSourceFailureCleansOwnFile(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	if err != nil {
+		_ = st.Close()
+		t.Fatalf("hash password: %v", err)
+	}
+	a := auth.New("admin", string(hash))
+	project, err := st.CreateProject("upload create failure")
+	if err != nil {
+		_ = st.Close()
+		t.Fatalf("create project: %v", err)
+	}
+	_, handler := NewWithServer(Deps{
+		Store: st, Auth: a, FPS: 30, SessionLocker: &closeStoreOnRefreshLocker{store: st},
+		DataDir: tmp, MediaRoots: []string{tmp},
+	})
+	t.Cleanup(func() { _ = st.Close() })
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	part, err := form.CreateFormFile("file", "create-failure.mp4")
+	if err != nil {
+		t.Fatalf("create multipart file: %v", err)
+	}
+	if _, err := part.Write([]byte("create failure payload")); err != nil {
+		t.Fatalf("write multipart file: %v", err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatalf("close multipart form: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost,
+		fmt.Sprintf("/api/projects/%d/sources/upload", project.ID), bytes.NewReader(body.Bytes()))
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.AddCookie(&http.Cookie{Name: cookieName, Value: a.NewSession()})
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("upload create failure status = %d, want %d", recorder.Code, http.StatusInternalServerError)
+	}
+	entries, err := os.ReadDir(filepath.Join(tmp, "uploads"))
+	if os.IsNotExist(err) {
+		return
+	}
+	if err != nil {
+		t.Fatalf("read uploads directory: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("source creation failure left %d upload file(s)", len(entries))
+	}
+}
+
+// TestUploadSourceScheduleFailurePreservesMedia 验证 Source 建立后调度失败时，
+// 已归属 Source 的媒体文件仍保留，并将 Source 标记为 failed。
+func TestUploadSourceScheduleFailurePreservesMedia(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	if err != nil {
+		_ = st.Close()
+		t.Fatalf("hash password: %v", err)
+	}
+	a := auth.New("admin", string(hash))
+	project, err := st.CreateProject("upload schedule failure")
+	if err != nil {
+		_ = st.Close()
+		t.Fatalf("create project: %v", err)
+	}
+	server, handler := NewWithServer(Deps{
+		Store: st, Auth: a, FPS: 30, SessionLocker: session.New(), DataDir: tmp, MediaRoots: []string{tmp},
+		ScheduleImportFn: func(int64, func()) error { return errors.New("admission rejected") },
+	})
+	t.Cleanup(func() {
+		server.WaitImports()
+		_ = st.Close()
+	})
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	part, err := form.CreateFormFile("file", "schedule-failure.mp4")
+	if err != nil {
+		t.Fatalf("create multipart file: %v", err)
+	}
+	payload := []byte("schedule failure payload")
+	if _, err := part.Write(payload); err != nil {
+		t.Fatalf("write multipart file: %v", err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatalf("close multipart form: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost,
+		fmt.Sprintf("/api/projects/%d/sources/upload", project.ID), bytes.NewReader(body.Bytes()))
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.AddCookie(&http.Cookie{Name: cookieName, Value: a.NewSession()})
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("upload schedule failure status = %d, want %d", recorder.Code, http.StatusInternalServerError)
+	}
+	sources, err := st.ListSources(project.ID)
+	if err != nil {
+		t.Fatalf("list sources: %v", err)
+	}
+	if len(sources) != 1 || sources[0].Status != "failed" {
+		t.Fatalf("sources after schedule failure = %#v, want one failed source", sources)
+	}
+	got, err := os.ReadFile(sources[0].Path)
+	if err != nil {
+		t.Fatalf("read preserved upload %q: %v", sources[0].Path, err)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("preserved upload %q content changed", sources[0].Path)
+	}
+}
+
 // TestImportContentHashCancellationStopsSemaphoreWait 验证关停时等待 hash 并发槽的任务
 // 会收到 context.Canceled，不会把 WaitImports 永久卡在 semaphore 上。
 func TestImportContentHashCancellationStopsSemaphoreWait(t *testing.T) {

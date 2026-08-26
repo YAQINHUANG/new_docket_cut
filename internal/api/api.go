@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"math"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
@@ -4702,6 +4703,40 @@ func (s *server) removeUnreferencedRelinkArtifactsLocked(paths []string) {
 	}
 }
 
+// saveUploadedFileAtomic 为每次上传创建独立的排他文件，并在关闭前完成流式复制。
+// Source 建立前的失败只清理本次创建的临时文件，避免影响其他请求。
+func saveUploadedFileAtomic(file *multipart.FileHeader, uploadDir, ext string) (path string, err error) {
+	if file == nil {
+		return "", errors.New("upload file unavailable")
+	}
+	src, err := file.Open()
+	if err != nil {
+		return "", err
+	}
+	defer src.Close()
+	dst, err := os.CreateTemp(uploadDir, "source-*"+ext)
+	if err != nil {
+		return "", err
+	}
+	path = dst.Name()
+	defer func() {
+		if closeErr := dst.Close(); err == nil && closeErr != nil {
+			err = closeErr
+		}
+		if err != nil {
+			_ = os.Remove(path)
+			path = ""
+		}
+	}()
+	if _, err = io.Copy(dst, src); err != nil {
+		return path, fmt.Errorf("copy upload: %w", err)
+	}
+	if err = dst.Sync(); err != nil {
+		return path, fmt.Errorf("sync upload: %w", err)
+	}
+	return path, nil
+}
+
 // uploadSourceHandler 接收手机端上传的视频文件，保存后走完整导入流水线 (L-19)。
 func (s *server) uploadSourceHandler(c *gin.Context) {
 	pid := pathID(c)
@@ -4744,10 +4779,10 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("create uploads dir", err)})
 		return
 	}
-	// 加时间戳防重名
-	savePath := filepath.Join(uploadDir, fmt.Sprintf("%d_%s", time.Now().Unix(), filename))
-	if err := c.SaveUploadedFile(file, savePath); err != nil {
-		c.JSON(500, gin.H{"error": logInternalError("save upload", err)})
+	// 使用服务端排他临时文件防止同秒同名请求互相覆盖。
+	savePath, saveErr := saveUploadedFileAtomic(file, uploadDir, ext)
+	if saveErr != nil {
+		c.JSON(500, gin.H{"error": logInternalError("save upload", saveErr)})
 		return
 	}
 	// 走完整导入流水线；后台 staging 复制时一次计算 quick_hash 与完整 content_hash。
