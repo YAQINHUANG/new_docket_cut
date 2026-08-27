@@ -1,0 +1,959 @@
+package api
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+	"videoeditor/internal/auth"
+	"videoeditor/internal/session"
+	"videoeditor/internal/store"
+)
+
+type uploadBoundaryEvents struct {
+	mu     sync.Mutex
+	events []string
+}
+
+func (e *uploadBoundaryEvents) add(event string) {
+	e.mu.Lock()
+	e.events = append(e.events, event)
+	e.mu.Unlock()
+}
+
+func (e *uploadBoundaryEvents) snapshot() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.events...)
+}
+
+type uploadBoundarySource struct {
+	reader   *bytes.Reader
+	events   *uploadBoundaryEvents
+	closeErr error
+	closeCnt atomic.Int32
+}
+
+func (s *uploadBoundarySource) Read(p []byte) (int, error) { return s.reader.Read(p) }
+
+func (s *uploadBoundarySource) ReadAt(p []byte, off int64) (int, error) {
+	return s.reader.ReadAt(p, off)
+}
+
+func (s *uploadBoundarySource) Seek(offset int64, whence int) (int64, error) {
+	return s.reader.Seek(offset, whence)
+}
+
+func (s *uploadBoundarySource) Close() error {
+	s.closeCnt.Add(1)
+	if s.events != nil {
+		s.events.add("source.close")
+	}
+	return s.closeErr
+}
+
+type uploadBoundaryTempFile struct {
+	name     string
+	content  bytes.Buffer
+	events   *uploadBoundaryEvents
+	syncErr  error
+	closeErr error
+	syncCnt  atomic.Int32
+	closeCnt atomic.Int32
+}
+
+func (f *uploadBoundaryTempFile) Name() string { return f.name }
+
+func (f *uploadBoundaryTempFile) Write(p []byte) (int, error) { return f.content.Write(p) }
+
+func (f *uploadBoundaryTempFile) Sync() error {
+	f.syncCnt.Add(1)
+	if f.events != nil {
+		f.events.add("dest.sync")
+	}
+	return f.syncErr
+}
+
+func (f *uploadBoundaryTempFile) Close() error {
+	f.closeCnt.Add(1)
+	if f.events != nil {
+		f.events.add("dest.close")
+	}
+	return f.closeErr
+}
+
+func TestUploadFailureBoundarySaveOperationMatrix(t *testing.T) {
+	tests := []struct {
+		name           string
+		openErr        error
+		createErr      error
+		copyErr        error
+		syncErr        error
+		destCloseErr   error
+		sourceCloseErr error
+		wantRemove     int
+		wantSync       int
+		wantSource     int
+		wantDest       int
+		wantEvents     []string
+	}{
+		{
+			name:       "source open",
+			openErr:    errors.New("upload source open sentinel"),
+			wantEvents: nil,
+		},
+		{
+			name:       "create temp",
+			createErr:  errors.New("upload temp create sentinel"),
+			wantSource: 1,
+			wantEvents: []string{"source.close"},
+		},
+		{
+			name:       "copy",
+			copyErr:    errors.New("upload copy sentinel"),
+			wantRemove: 1,
+			wantSource: 1,
+			wantDest:   1,
+			wantEvents: []string{"source.close", "dest.close", "remove"},
+		},
+		{
+			name:       "sync",
+			syncErr:    errors.New("upload sync sentinel"),
+			wantRemove: 1,
+			wantSync:   1,
+			wantSource: 1,
+			wantDest:   1,
+			wantEvents: []string{"dest.sync", "source.close", "dest.close", "remove"},
+		},
+		{
+			name:         "destination close",
+			destCloseErr: errors.New("upload destination close sentinel"),
+			wantRemove:   1,
+			wantSync:     1,
+			wantSource:   1,
+			wantDest:     1,
+			wantEvents:   []string{"dest.sync", "source.close", "dest.close", "remove"},
+		},
+		{
+			name:           "source close",
+			sourceCloseErr: errors.New("upload source close sentinel"),
+			wantRemove:     1,
+			wantSync:       1,
+			wantSource:     1,
+			wantDest:       1,
+			wantEvents:     []string{"dest.sync", "source.close", "dest.close", "remove"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			events := &uploadBoundaryEvents{}
+			var removeCnt atomic.Int32
+			source := &uploadBoundarySource{
+				reader:   bytes.NewReader([]byte("upload boundary payload")),
+				events:   events,
+				closeErr: tt.sourceCloseErr,
+			}
+			dest := &uploadBoundaryTempFile{
+				name:     filepath.Join(t.TempDir(), "source-test.mp4"),
+				events:   events,
+				syncErr:  tt.syncErr,
+				closeErr: tt.destCloseErr,
+			}
+			ops := uploadFileOps{
+				open: func(*multipart.FileHeader) (multipart.File, error) {
+					if tt.openErr != nil {
+						return nil, tt.openErr
+					}
+					return source, nil
+				},
+				createTemp: func(string, string) (uploadTempFile, error) {
+					if tt.createErr != nil {
+						return nil, tt.createErr
+					}
+					return dest, nil
+				},
+				copy: func(io.Writer, io.Reader) (int64, error) {
+					if tt.copyErr != nil {
+						return 0, tt.copyErr
+					}
+					return io.Copy(&dest.content, source)
+				},
+				remove: func(string) error {
+					removeCnt.Add(1)
+					events.add("remove")
+					return nil
+				},
+			}
+
+			path, err := saveUploadedFileAtomicWithOps(ops, &multipart.FileHeader{}, t.TempDir(), ".mp4")
+			var wantErr error
+			switch {
+			case tt.openErr != nil:
+				wantErr = tt.openErr
+			case tt.createErr != nil:
+				wantErr = tt.createErr
+			case tt.copyErr != nil:
+				wantErr = tt.copyErr
+			case tt.syncErr != nil:
+				wantErr = tt.syncErr
+			case tt.destCloseErr != nil:
+				wantErr = tt.destCloseErr
+			case tt.sourceCloseErr != nil:
+				wantErr = tt.sourceCloseErr
+			}
+			if err == nil || !errors.Is(err, wantErr) {
+				t.Fatalf("save error = %v, want errors.Is(..., %v)", err, wantErr)
+			}
+			if path != "" {
+				t.Fatalf("save path = %q, want empty on failure", path)
+			}
+			if got := int(removeCnt.Load()); got != tt.wantRemove {
+				t.Fatalf("remove count = %d, want %d", got, tt.wantRemove)
+			}
+			if got := int(source.closeCnt.Load()); got != tt.wantSource {
+				t.Fatalf("source close count = %d, want %d", got, tt.wantSource)
+			}
+			if got := int(dest.closeCnt.Load()); got != tt.wantDest {
+				t.Fatalf("destination close count = %d, want %d", got, tt.wantDest)
+			}
+			if got := int(dest.syncCnt.Load()); got != tt.wantSync {
+				t.Fatalf("sync count = %d, want %d", got, tt.wantSync)
+			}
+			if got := events.snapshot(); !slicesEqual(got, tt.wantEvents) {
+				t.Fatalf("events = %v, want %v", got, tt.wantEvents)
+			}
+		})
+	}
+}
+
+func TestUploadFailureBoundaryRemoveErrorPreservesPrimary(t *testing.T) {
+	events := &uploadBoundaryEvents{}
+	primary := errors.New("upload copy primary sentinel")
+	removeErr := errors.New("upload remove secondary sentinel")
+	source := &uploadBoundarySource{reader: bytes.NewReader([]byte("payload")), events: events}
+	dest := &uploadBoundaryTempFile{name: filepath.Join(t.TempDir(), "source-test.mp4"), events: events}
+	var removeCnt atomic.Int32
+	path, err := saveUploadedFileAtomicWithOps(uploadFileOps{
+		open:       func(*multipart.FileHeader) (multipart.File, error) { return source, nil },
+		createTemp: func(string, string) (uploadTempFile, error) { return dest, nil },
+		copy:       func(io.Writer, io.Reader) (int64, error) { return 0, primary },
+		remove: func(string) error {
+			removeCnt.Add(1)
+			events.add("remove")
+			return removeErr
+		},
+	}, &multipart.FileHeader{}, t.TempDir(), ".mp4")
+	if err == nil || !errors.Is(err, primary) || !errors.Is(err, removeErr) {
+		t.Fatalf("save error = %v, want primary and remove errors", err)
+	}
+	if path != "" {
+		t.Fatalf("save path = %q, want empty", path)
+	}
+	if got := int(removeCnt.Load()); got != 1 {
+		t.Fatalf("remove count = %d, want 1", got)
+	}
+}
+
+func TestUploadFailureBoundaryClosesResourcesReturnedWithErrors(t *testing.T) {
+	t.Run("source open resource", func(t *testing.T) {
+		openErr := errors.New("upload source open resource sentinel")
+		closeErr := errors.New("upload source open close sentinel")
+		source := &uploadBoundarySource{
+			reader:   bytes.NewReader([]byte("open resource payload")),
+			events:   &uploadBoundaryEvents{},
+			closeErr: closeErr,
+		}
+		var removeCnt atomic.Int32
+		path, err := saveUploadedFileAtomicWithOps(uploadFileOps{
+			open: func(*multipart.FileHeader) (multipart.File, error) {
+				return source, openErr
+			},
+			remove: func(string) error {
+				removeCnt.Add(1)
+				return nil
+			},
+		}, &multipart.FileHeader{}, t.TempDir(), ".mp4")
+		if err == nil || !errors.Is(err, openErr) || !errors.Is(err, closeErr) {
+			t.Fatalf("save error = %v, want open and close errors", err)
+		}
+		if path != "" {
+			t.Fatalf("save path = %q, want empty", path)
+		}
+		if got := source.closeCnt.Load(); got != 1 {
+			t.Fatalf("source close count = %d, want 1", got)
+		}
+		if got := removeCnt.Load(); got != 0 {
+			t.Fatalf("remove count = %d, want 0 before temp creation", got)
+		}
+	})
+
+	t.Run("create temp resource", func(t *testing.T) {
+		createErr := errors.New("upload temp create resource sentinel")
+		closeErr := errors.New("upload temp create close sentinel")
+		source := &uploadBoundarySource{
+			reader: bytes.NewReader([]byte("create resource payload")),
+			events: &uploadBoundaryEvents{},
+		}
+		dest := &uploadBoundaryTempFile{
+			name:     filepath.Join(t.TempDir(), "source-create-resource.mp4"),
+			events:   source.events,
+			closeErr: closeErr,
+		}
+		var removeCnt atomic.Int32
+		path, err := saveUploadedFileAtomicWithOps(uploadFileOps{
+			open: func(*multipart.FileHeader) (multipart.File, error) {
+				return source, nil
+			},
+			createTemp: func(string, string) (uploadTempFile, error) {
+				return dest, createErr
+			},
+			remove: func(string) error {
+				removeCnt.Add(1)
+				return nil
+			},
+		}, &multipart.FileHeader{}, t.TempDir(), ".mp4")
+		if err == nil || !errors.Is(err, createErr) || !errors.Is(err, closeErr) {
+			t.Fatalf("save error = %v, want create and close errors", err)
+		}
+		if path != "" {
+			t.Fatalf("save path = %q, want empty", path)
+		}
+		if got := source.closeCnt.Load(); got != 1 {
+			t.Fatalf("source close count = %d, want 1", got)
+		}
+		if got := dest.closeCnt.Load(); got != 1 {
+			t.Fatalf("destination close count = %d, want 1", got)
+		}
+		if got := removeCnt.Load(); got != 0 {
+			t.Fatalf("remove count = %d, want 0 before temp creation", got)
+		}
+	})
+}
+
+func TestUploadFailureBoundaryAggregatesAllCleanupErrors(t *testing.T) {
+	primary := errors.New("upload copy all cleanup primary sentinel")
+	sourceCloseErr := errors.New("upload source all cleanup sentinel")
+	destCloseErr := errors.New("upload destination all cleanup sentinel")
+	removeErr := errors.New("upload remove all cleanup sentinel")
+	events := &uploadBoundaryEvents{}
+	source := &uploadBoundarySource{
+		reader:   bytes.NewReader([]byte("all cleanup payload")),
+		events:   events,
+		closeErr: sourceCloseErr,
+	}
+	dest := &uploadBoundaryTempFile{
+		name:     filepath.Join(t.TempDir(), "source-all-cleanup.mp4"),
+		events:   events,
+		closeErr: destCloseErr,
+	}
+	path, err := saveUploadedFileAtomicWithOps(uploadFileOps{
+		open:       func(*multipart.FileHeader) (multipart.File, error) { return source, nil },
+		createTemp: func(string, string) (uploadTempFile, error) { return dest, nil },
+		copy:       func(io.Writer, io.Reader) (int64, error) { return 0, primary },
+		remove: func(string) error {
+			events.add("remove")
+			return removeErr
+		},
+	}, &multipart.FileHeader{}, t.TempDir(), ".mp4")
+	if err == nil {
+		t.Fatal("save returned nil error")
+	}
+	for _, sentinel := range []error{primary, sourceCloseErr, destCloseErr, removeErr} {
+		if !errors.Is(err, sentinel) {
+			t.Fatalf("save error = %v, want errors.Is(..., %v)", err, sentinel)
+		}
+	}
+	if path != "" {
+		t.Fatalf("save path = %q, want empty", path)
+	}
+	if got := events.snapshot(); !slicesEqual(got, []string{"source.close", "dest.close", "remove"}) {
+		t.Fatalf("cleanup events = %v, want source close, destination close, remove", got)
+	}
+}
+
+func TestUploadFailureBoundaryLegacyWrapperRejectsNilFile(t *testing.T) {
+	_, err := saveUploadedFileAtomic(nil, t.TempDir(), ".mp4")
+	if err == nil {
+		t.Fatal("saveUploadedFileAtomic(nil) returned nil error")
+	}
+}
+
+func TestUploadFailureBoundaryHandlerUsesFileHooks(t *testing.T) {
+	tests := []struct {
+		name    string
+		install func(*uploadHandlerHooks, *atomic.Int32, error)
+		wantErr string
+	}{
+		{
+			name: "source open",
+			install: func(hooks *uploadHandlerHooks, calls *atomic.Int32, sentinel error) {
+				hooks.fileOps.open = func(*multipart.FileHeader) (multipart.File, error) {
+					calls.Add(1)
+					return nil, sentinel
+				}
+			},
+			wantErr: "upload handler source open sentinel",
+		},
+		{
+			name: "create temp",
+			install: func(hooks *uploadHandlerHooks, calls *atomic.Int32, sentinel error) {
+				hooks.fileOps.createTemp = func(string, string) (uploadTempFile, error) {
+					calls.Add(1)
+					return nil, sentinel
+				}
+			},
+			wantErr: "upload handler create temp sentinel",
+		},
+		{
+			name: "copy",
+			install: func(hooks *uploadHandlerHooks, calls *atomic.Int32, sentinel error) {
+				hooks.fileOps.copy = func(io.Writer, io.Reader) (int64, error) {
+					calls.Add(1)
+					return 0, sentinel
+				}
+			},
+			wantErr: "upload handler copy sentinel",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sentinel := errors.New(tt.wantErr)
+			var calls atomic.Int32
+			hooks := uploadHandlerHooks{}
+			tt.install(&hooks, &calls, sentinel)
+			_, handler, projectID, token, cleanup := newUploadBoundaryServer(t, hooks, nil)
+			defer cleanup()
+			logs := captureUploadBoundaryLogs(t)
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, newUploadBoundaryRequest(t, projectID, token, []byte("hook payload")))
+			assertGenericUploadFailure(t, recorder, sentinel.Error(), "")
+			if calls.Load() != 1 {
+				t.Fatalf("hook calls = %d, want 1", calls.Load())
+			}
+			if !strings.Contains(logs.String(), sentinel.Error()) {
+				t.Fatalf("logs = %q, want sentinel %q", logs.String(), sentinel)
+			}
+		})
+	}
+}
+
+func TestUploadFailureBoundaryHandlerAggregatesOpenAndRemoveErrors(t *testing.T) {
+	openErr := errors.New("upload input open sentinel")
+	closeErr := errors.New("upload input open close sentinel")
+	removeErr := errors.New("upload input remove sentinel")
+	var removedPath string
+	var closeCnt atomic.Int32
+	hooks := uploadHandlerHooks{
+		fileOps: uploadFileOps{
+			remove: func(path string) error {
+				removedPath = path
+				return removeErr
+			},
+		},
+		openInput: func(path string) (*importInput, error) {
+			file, err := os.Open(path)
+			if err != nil {
+				return nil, err
+			}
+			return &importInput{
+				file: file,
+				closeFn: func(f *os.File) error {
+					closeCnt.Add(1)
+					_ = f.Close()
+					return closeErr
+				},
+			}, openErr
+		},
+	}
+	_, handler, projectID, token, cleanup := newUploadBoundaryServer(t, hooks, nil)
+	defer cleanup()
+	logs := captureUploadBoundaryLogs(t)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, newUploadBoundaryRequest(t, projectID, token, []byte("open cleanup payload")))
+	assertGenericUploadFailure(t, recorder, openErr.Error(), closeErr.Error(), removeErr.Error(), removedPath)
+	if removedPath == "" {
+		t.Fatal("remove hook was not called")
+	}
+	if got := closeCnt.Load(); got != 1 {
+		t.Fatalf("input close count = %d, want 1", got)
+	}
+	for _, sentinel := range []error{openErr, closeErr, removeErr} {
+		if !strings.Contains(logs.String(), sentinel.Error()) {
+			t.Fatalf("logs = %q, want sentinel %q", logs.String(), sentinel)
+		}
+	}
+}
+
+func TestUploadFailureBoundaryHandlerUsesCleanupHooks(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(*uploadBoundarySource, *uploadBoundaryTempFile, error)
+	}{
+		{
+			name: "sync",
+			setup: func(_ *uploadBoundarySource, dest *uploadBoundaryTempFile, sentinel error) {
+				dest.syncErr = sentinel
+			},
+		},
+		{
+			name: "destination close",
+			setup: func(_ *uploadBoundarySource, dest *uploadBoundaryTempFile, sentinel error) {
+				dest.closeErr = sentinel
+			},
+		},
+		{
+			name: "source close",
+			setup: func(source *uploadBoundarySource, _ *uploadBoundaryTempFile, sentinel error) {
+				source.closeErr = sentinel
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sentinel := errors.New("upload handler " + tt.name + " sentinel")
+			events := &uploadBoundaryEvents{}
+			source := &uploadBoundarySource{
+				reader: bytes.NewReader([]byte("handler cleanup payload")),
+				events: events,
+			}
+			dest := &uploadBoundaryTempFile{
+				name:   filepath.Join(t.TempDir(), "source-handler-cleanup.mp4"),
+				events: events,
+			}
+			tt.setup(source, dest, sentinel)
+			var removeCnt atomic.Int32
+			hooks := uploadHandlerHooks{
+				fileOps: uploadFileOps{
+					open: func(*multipart.FileHeader) (multipart.File, error) {
+						return source, nil
+					},
+					createTemp: func(string, string) (uploadTempFile, error) {
+						return dest, nil
+					},
+					copy: func(dst io.Writer, src io.Reader) (int64, error) {
+						return io.Copy(dst, src)
+					},
+					remove: func(string) error {
+						removeCnt.Add(1)
+						events.add("remove")
+						return nil
+					},
+				},
+			}
+			_, handler, projectID, token, cleanup := newUploadBoundaryServer(t, hooks, nil)
+			defer cleanup()
+			logs := captureUploadBoundaryLogs(t)
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, newUploadBoundaryRequest(t, projectID, token, []byte("handler cleanup payload")))
+			assertGenericUploadFailure(t, recorder, sentinel.Error())
+			if got := source.closeCnt.Load(); got != 1 {
+				t.Fatalf("source close count = %d, want 1", got)
+			}
+			if got := dest.closeCnt.Load(); got != 1 {
+				t.Fatalf("destination close count = %d, want 1", got)
+			}
+			if got := dest.syncCnt.Load(); got != 1 {
+				t.Fatalf("destination sync count = %d, want 1", got)
+			}
+			if got := removeCnt.Load(); got != 1 {
+				t.Fatalf("remove count = %d, want 1", got)
+			}
+			if !strings.Contains(logs.String(), sentinel.Error()) {
+				t.Fatalf("logs = %q, want sentinel %q", logs.String(), sentinel)
+			}
+		})
+	}
+}
+
+func TestUploadFailureBoundaryHandlerAggregatesCreateSourceErrors(t *testing.T) {
+	createErr := errors.New("upload create source sentinel")
+	closeErr := errors.New("upload input close sentinel")
+	removeErr := errors.New("upload source remove sentinel")
+	var removedPath string
+	var closeCnt atomic.Int32
+	hooks := uploadHandlerHooks{
+		fileOps: uploadFileOps{
+			remove: func(path string) error {
+				removedPath = path
+				return removeErr
+			},
+		},
+		openInput: func(path string) (*importInput, error) {
+			file, err := os.Open(path)
+			if err != nil {
+				return nil, err
+			}
+			return &importInput{
+				file: file,
+				closeFn: func(f *os.File) error {
+					closeCnt.Add(1)
+					_ = f.Close()
+					return closeErr
+				},
+			}, nil
+		},
+		createSource: func(int64, string, string) (*store.Source, error) { return nil, createErr },
+	}
+	_, handler, projectID, token, cleanup := newUploadBoundaryServer(t, hooks, nil)
+	defer cleanup()
+	logs := captureUploadBoundaryLogs(t)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, newUploadBoundaryRequest(t, projectID, token, []byte("create cleanup payload")))
+	assertGenericUploadFailure(t, recorder, createErr.Error(), removedPath)
+	if removedPath == "" {
+		t.Fatal("remove hook was not called")
+	}
+	if got := closeCnt.Load(); got != 1 {
+		t.Fatalf("input close count = %d, want 1", got)
+	}
+	for _, sentinel := range []error{createErr, closeErr, removeErr} {
+		if !strings.Contains(logs.String(), sentinel.Error()) {
+			t.Errorf("logs = %q, want sentinel %q", logs.String(), sentinel)
+		}
+	}
+}
+
+func TestUploadFailureBoundaryHandlerAggregatesScheduleErrorsAndPreservesMedia(t *testing.T) {
+	scheduleErr := errors.New("upload schedule sentinel")
+	closeErr := errors.New("upload scheduled input close sentinel")
+	updateErr := errors.New("upload source update sentinel")
+	var closeCnt atomic.Int32
+	var updateCnt atomic.Int32
+	var updatedID atomic.Int64
+	var removedCnt atomic.Int32
+	hooks := uploadHandlerHooks{
+		fileOps: uploadFileOps{
+			remove: func(string) error {
+				removedCnt.Add(1)
+				return nil
+			},
+		},
+		openInput: func(path string) (*importInput, error) {
+			file, err := os.Open(path)
+			if err != nil {
+				return nil, err
+			}
+			return &importInput{
+				file: file,
+				closeFn: func(f *os.File) error {
+					closeCnt.Add(1)
+					_ = f.Close()
+					return closeErr
+				},
+			}, nil
+		},
+		updateSource: func(id int64, status string) error {
+			if status != "failed" {
+				return fmt.Errorf("unexpected upload source status %q", status)
+			}
+			updatedID.Store(id)
+			updateCnt.Add(1)
+			return updateErr
+		},
+	}
+	schedule := func(int64, func()) error { return scheduleErr }
+	st, _, handler, projectID, token, cleanup := newUploadBoundaryServerWithStore(t, hooks, schedule)
+	defer cleanup()
+	logs := captureUploadBoundaryLogs(t)
+	payload := []byte("schedule preserve payload")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, newUploadBoundaryRequest(t, projectID, token, payload))
+	assertGenericUploadFailure(t, recorder, scheduleErr.Error(), "")
+	if got := closeCnt.Load(); got != 1 {
+		t.Fatalf("input close count = %d, want 1", got)
+	}
+	if got := updateCnt.Load(); got != 1 || updatedID.Load() == 0 {
+		t.Fatalf("update calls/id = %d/%d, want one positive update", got, updatedID.Load())
+	}
+	if got := removedCnt.Load(); got != 0 {
+		t.Fatalf("remove count after Source ownership = %d, want 0", got)
+	}
+	src, err := st.GetSource(updatedID.Load())
+	if err != nil {
+		t.Fatalf("get source: %v", err)
+	}
+	if src == nil || src.Path == "" {
+		t.Fatalf("source = %#v, want persisted path", src)
+	}
+	got, err := os.ReadFile(src.Path)
+	if err != nil {
+		t.Fatalf("read preserved media: %v", err)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("preserved media = %q, want %q", got, payload)
+	}
+	for _, sentinel := range []error{scheduleErr, closeErr, updateErr} {
+		if !strings.Contains(logs.String(), sentinel.Error()) {
+			t.Errorf("logs = %q, want sentinel %q", logs.String(), sentinel)
+		}
+	}
+}
+
+func TestUploadFailureBoundaryInputCloseIsIdempotentAndLoggedBeforeDone(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	server, _ := newServerWithRoutes(Deps{Store: st, Auth: auth.New("admin", ""), SessionLocker: session.New(), DataDir: t.TempDir()})
+	t.Cleanup(func() { _ = st.Close() })
+	tmpFile, err := os.CreateTemp(t.TempDir(), "upload-close-")
+	if err != nil {
+		t.Fatalf("create input: %v", err)
+	}
+	closeErr := errors.New("upload input close race sentinel")
+	var closeCnt atomic.Int32
+	closeStarted := make(chan struct{})
+	releaseClose := make(chan struct{})
+	input := &importInput{
+		file: tmpFile,
+		closeFn: func(file *os.File) error {
+			closeCnt.Add(1)
+			close(closeStarted)
+			<-releaseClose
+			_ = file.Close()
+			return closeErr
+		},
+	}
+	task := server.newImportTask(1, 1, 1, input)
+	logWriter := &uploadBoundaryLogWriter{logged: make(chan struct{}), done: task.done}
+	originalLogWriter := log.Writer()
+	log.SetOutput(logWriter)
+	t.Cleanup(func() { log.SetOutput(originalLogWriter) })
+	server.finishImportTask(task)
+	<-closeStarted
+	const concurrentCallers = 16
+	startCalls := make(chan struct{})
+	entered := make(chan struct{}, concurrentCallers)
+	results := make(chan error, concurrentCallers)
+	var wg sync.WaitGroup
+	wg.Add(concurrentCallers)
+	for i := 0; i < concurrentCallers; i++ {
+		go func() {
+			defer wg.Done()
+			<-startCalls
+			entered <- struct{}{}
+			results <- input.close()
+		}()
+	}
+	close(startCalls)
+	for i := 0; i < concurrentCallers; i++ {
+		<-entered
+	}
+	close(releaseClose)
+	wg.Wait()
+	close(results)
+	for result := range results {
+		if !errors.Is(result, closeErr) {
+			t.Fatalf("close error = %v, want sentinel", result)
+		}
+	}
+	if got := closeCnt.Load(); got != 1 {
+		t.Fatalf("real close count = %d, want 1", got)
+	}
+	select {
+	case <-logWriter.logged:
+	case <-time.After(5 * time.Second):
+		t.Fatal("finishImportTask did not log close error")
+	}
+	if logWriter.doneObserved.Load() {
+		t.Fatal("close error was logged after task.done")
+	}
+	if !strings.Contains(logWriter.String(), closeErr.Error()) {
+		t.Fatalf("logs = %q, want close sentinel before task completion", logWriter.String())
+	}
+	select {
+	case <-task.done:
+	default:
+		t.Fatal("finishImportTask did not close task.done")
+	}
+}
+
+func TestUploadFailureBoundaryDefaultHooksAcceptUpload(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.MinCost)
+	if err != nil {
+		_ = st.Close()
+		t.Fatalf("hash password: %v", err)
+	}
+	a := auth.New("admin", string(hash))
+	project, err := st.CreateProject("upload default hooks")
+	if err != nil {
+		_ = st.Close()
+		t.Fatalf("create project: %v", err)
+	}
+	release := make(chan struct{})
+	server, handler := newServerWithRoutes(Deps{
+		Store: st, Auth: a, FPS: 30, SessionLocker: session.New(), DataDir: t.TempDir(),
+		MediaRoots: []string{t.TempDir()},
+		ScheduleImportFn: func(_ int64, run func()) error {
+			go func() {
+				<-release
+				run()
+			}()
+			return nil
+		},
+	})
+	t.Cleanup(func() {
+		close(release)
+		server.WaitImports()
+		_ = st.Close()
+	})
+	payload := []byte("default hook payload")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, newUploadBoundaryRequest(t, project.ID, a.NewSession(), payload))
+	if recorder.Code != http.StatusAccepted {
+		t.Fatalf("upload status = %d, body = %s, want 202", recorder.Code, recorder.Body.String())
+	}
+	sources, err := st.ListSources(project.ID)
+	if err != nil {
+		t.Fatalf("list sources: %v", err)
+	}
+	if len(sources) != 1 || sources[0].Path == "" {
+		t.Fatalf("sources = %#v, want one source with path", sources)
+	}
+	got, err := os.ReadFile(sources[0].Path)
+	if err != nil {
+		t.Fatalf("read uploaded source: %v", err)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("uploaded source = %q, want %q", got, payload)
+	}
+}
+
+func newUploadBoundaryServer(t *testing.T, hooks uploadHandlerHooks, schedule func(int64, func()) error) (*server, http.Handler, int64, string, func()) {
+	_, server, handler, projectID, token, cleanup := newUploadBoundaryServerWithStore(t, hooks, schedule)
+	return server, handler, projectID, token, cleanup
+}
+
+func newUploadBoundaryServerWithStore(t *testing.T, hooks uploadHandlerHooks, schedule func(int64, func()) error) (*store.Store, *server, http.Handler, int64, string, func()) {
+	t.Helper()
+	dataDir := t.TempDir()
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.MinCost)
+	if err != nil {
+		_ = st.Close()
+		t.Fatalf("hash password: %v", err)
+	}
+	a := auth.New("admin", string(hash))
+	project, err := st.CreateProject("upload failure boundary")
+	if err != nil {
+		_ = st.Close()
+		t.Fatalf("create project: %v", err)
+	}
+	deps := Deps{
+		Store: st, Auth: a, FPS: 30, SessionLocker: session.New(), DataDir: dataDir,
+		MediaRoots: []string{dataDir}, ScheduleImportFn: schedule,
+	}
+	server, handler := newServerWithRoutesAndHooks(deps, hooks)
+	return st, server, handler, project.ID, a.NewSession(), func() {
+		server.WaitImports()
+		_ = st.Close()
+	}
+}
+
+func newUploadBoundaryRequest(t *testing.T, projectID int64, token string, payload []byte) *http.Request {
+	t.Helper()
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	part, err := form.CreateFormFile("file", "failure-boundary.mp4")
+	if err != nil {
+		t.Fatalf("create multipart file: %v", err)
+	}
+	if _, err := part.Write(payload); err != nil {
+		t.Fatalf("write multipart file: %v", err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatalf("close multipart form: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/projects/%d/sources/upload", projectID), bytes.NewReader(body.Bytes()))
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+	return req
+}
+
+func captureUploadBoundaryLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	original := log.Writer()
+	buffer := &bytes.Buffer{}
+	log.SetOutput(buffer)
+	t.Cleanup(func() { log.SetOutput(original) })
+	return buffer
+}
+
+type uploadBoundaryLogWriter struct {
+	mu           sync.Mutex
+	buffer       bytes.Buffer
+	logged       chan struct{}
+	loggedOnce   sync.Once
+	done         <-chan struct{}
+	doneObserved atomic.Bool
+}
+
+func (w *uploadBoundaryLogWriter) Write(p []byte) (int, error) {
+	select {
+	case <-w.done:
+		w.doneObserved.Store(true)
+	default:
+	}
+	w.mu.Lock()
+	count, err := w.buffer.Write(p)
+	w.mu.Unlock()
+	w.loggedOnce.Do(func() { close(w.logged) })
+	return count, err
+}
+
+func (w *uploadBoundaryLogWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buffer.String()
+}
+
+func assertGenericUploadFailure(t *testing.T, recorder *httptest.ResponseRecorder, forbidden ...string) {
+	t.Helper()
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("upload status = %d, body = %s, want 500", recorder.Code, recorder.Body.String())
+	}
+	body := recorder.Body.String()
+	if !strings.Contains(body, "internal error") {
+		t.Fatalf("upload body = %q, want generic error", body)
+	}
+	for _, value := range forbidden {
+		if value != "" && strings.Contains(body, value) {
+			t.Fatalf("upload body = %q, must not contain %q", body, value)
+		}
+	}
+}
+
+func slicesEqual(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if left[i] != right[i] {
+			return false
+		}
+	}
+	return true
+}

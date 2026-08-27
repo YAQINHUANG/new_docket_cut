@@ -94,6 +94,31 @@ type Deps struct {
 	ExternalStorageDirs []string
 }
 
+// uploadTempFile 是上传临时文件的最小操作接口，便于按 server 实例注入故障测试。
+// 生产实现使用 *os.File；测试实现不得在返回错误时同时返回非 nil 资源。
+type uploadTempFile interface {
+	io.Writer
+	Name() string
+	Sync() error
+	Close() error
+}
+
+type uploadFileOps struct {
+	open       func(*multipart.FileHeader) (multipart.File, error)
+	createTemp func(string, string) (uploadTempFile, error)
+	copy       func(io.Writer, io.Reader) (int64, error)
+	remove     func(string) error
+}
+
+// uploadHandlerHooks 在 server 构造期间固定；运行中的 server 不允许修改这些 hook。
+// 生产默认实现仍调用标准库、真实输入校验和 Store。
+type uploadHandlerHooks struct {
+	fileOps      uploadFileOps
+	openInput    func(string) (*importInput, error)
+	createSource func(int64, string, string) (*store.Source, error)
+	updateSource func(int64, string) error
+}
+
 // SessionLocker 抽象会话锁接口，便于测试用 mock 替换 (H-1)。
 // 真实实现 *session.Lock 隐式满足该接口。
 type SessionLocker interface {
@@ -186,6 +211,8 @@ type server struct {
 	// importTasks 管理 Source/Project 维度的导入取消与等待，不持有 Store.mu。
 	importTasksInitMu sync.Mutex
 	importTasks       *importTaskRegistry
+	// uploadHandlerHooks 只在构造时安装，上传 handler 不得绕过其资源和 Store 操作边界。
+	uploadHandlerHooks uploadHandlerHooks
 }
 
 const importTaskWaitTimeout = 5 * time.Second
@@ -343,7 +370,9 @@ func (s *server) finishImportTask(task *importTask) {
 				<-task.hashDone
 			}
 			if task.input != nil {
-				task.input.close()
+				if err := task.input.close(); err != nil {
+					log.Printf("finishImportTask: close input failed task=%d source=%d: %v", task.taskID, task.sourceID, err)
+				}
 			}
 			task.cleanupInput()
 			registry := s.importTaskRegistry()
@@ -489,6 +518,11 @@ func NewWithServer(d Deps) (*Server, http.Handler) {
 // newServerWithRoutes 创建 server 实例并注册路由，返回 server 实例和 http.Handler (P1-后端5)。
 // New 仅返回 http.Handler；newServerWithRoutes 额外返回 *server 供测试访问内部状态（如 aiSessions）。
 func newServerWithRoutes(d Deps) (*server, http.Handler) {
+	return newServerWithRoutesAndHooks(d, uploadHandlerHooks{})
+}
+
+// newServerWithRoutesAndHooks 创建带构造级上传 hook 的 server；hook 在返回前固定，仅供本包故障测试使用。
+func newServerWithRoutesAndHooks(d Deps, hooks uploadHandlerHooks) (*server, http.Handler) {
 	if d.FPS <= 0 {
 		d.FPS = 30
 	}
@@ -514,6 +548,21 @@ func newServerWithRoutes(d Deps) (*server, http.Handler) {
 			bySource:  make(map[int64]map[*importTask]struct{}),
 			byProject: make(map[int64]map[*importTask]struct{}),
 		},
+	}
+	s.uploadHandlerHooks = hooks
+	s.uploadHandlerHooks.fileOps = normalizeUploadFileOps(s.uploadHandlerHooks.fileOps)
+	if s.uploadHandlerHooks.openInput == nil {
+		s.uploadHandlerHooks.openInput = s.openDataImportInput
+	}
+	if s.uploadHandlerHooks.createSource == nil {
+		s.uploadHandlerHooks.createSource = func(projectID int64, path, quickHash string) (*store.Source, error) {
+			return s.d.Store.CreateSourceWithQuickHash(projectID, path, quickHash)
+		}
+	}
+	if s.uploadHandlerHooks.updateSource == nil {
+		s.uploadHandlerHooks.updateSource = func(sourceID int64, status string) error {
+			return s.d.Store.UpdateSourceProxy(sourceID, "", 0, status)
+		}
 	}
 	s.shutdownCtx, s.shutdownCancel = context.WithCancel(context.Background())
 	gin.SetMode(gin.ReleaseMode)
@@ -1481,6 +1530,10 @@ type importInput struct {
 	contentHashErr      error
 	contentHashFinished chan struct{}
 	fileMu              sync.Mutex
+	closeOnce           sync.Once
+	closeErr            error
+	// closeFn 仅供构造级测试 input 注入；生产 input 为空并直接关闭 *os.File。
+	closeFn func(*os.File) error
 }
 
 func (in *importInput) openedFile() *os.File {
@@ -1492,17 +1545,22 @@ func (in *importInput) openedFile() *os.File {
 	return in.file
 }
 
-func (in *importInput) close() {
+func (in *importInput) close() error {
 	if in == nil {
-		return
+		return nil
 	}
-	in.fileMu.Lock()
-	file := in.file
-	in.file = nil
-	in.fileMu.Unlock()
-	if file != nil {
-		_ = file.Close()
-	}
+	in.closeOnce.Do(func() {
+		in.fileMu.Lock()
+		file := in.file
+		in.file = nil
+		in.fileMu.Unlock()
+		if in.closeFn != nil {
+			in.closeErr = in.closeFn(file)
+		} else if file != nil {
+			in.closeErr = file.Close()
+		}
+	})
+	return in.closeErr
 }
 
 // openImportInput 在 HTTP 202 前打开并固定输入文件句柄；完整副本复制延后到后台任务。
@@ -2188,6 +2246,7 @@ func (s *server) snapshotImportInputFromHandleContext(snapshotCtx context.Contex
 		return "", "", "", cleanup, errors.New("import input handle unavailable")
 	}
 	srcFile := input.openedFile()
+	closeSnapshotFile := false
 	if srcFile == nil {
 		// 批量导入在请求返回前释放句柄；后台重新打开并校验原始 FileInfo，
 		// 避免批量请求长期占用最多 100 个 SMB/NAS 文件句柄。
@@ -2195,8 +2254,13 @@ func (s *server) snapshotImportInputFromHandleContext(snapshotCtx context.Contex
 		if err != nil {
 			return "", "", "", cleanup, fmt.Errorf("open source snapshot: %w", err)
 		}
+		closeSnapshotFile = true
 	}
-	defer srcFile.Close()
+	if closeSnapshotFile {
+		defer srcFile.Close()
+	} else {
+		defer input.close()
+	}
 	srcInfo, err := srcFile.Stat()
 	if err != nil {
 		return "", "", "", cleanup, fmt.Errorf("stat source: %w", err)
@@ -4706,33 +4770,102 @@ func (s *server) removeUnreferencedRelinkArtifactsLocked(paths []string) {
 // saveUploadedFileAtomic 为每次上传创建独立的排他文件，并在关闭前完成流式复制。
 // Source 建立前的失败只清理本次创建的临时文件，避免影响其他请求。
 func saveUploadedFileAtomic(file *multipart.FileHeader, uploadDir, ext string) (path string, err error) {
+	return saveUploadedFileAtomicWithOps(defaultUploadFileOps(), file, uploadDir, ext)
+}
+
+func defaultUploadFileOps() uploadFileOps {
+	return uploadFileOps{
+		open: func(file *multipart.FileHeader) (multipart.File, error) {
+			return file.Open()
+		},
+		createTemp: func(dir, pattern string) (uploadTempFile, error) {
+			return os.CreateTemp(dir, pattern)
+		},
+		copy:   io.Copy,
+		remove: os.Remove,
+	}
+}
+
+func normalizeUploadFileOps(ops uploadFileOps) uploadFileOps {
+	defaults := defaultUploadFileOps()
+	if ops.open == nil {
+		ops.open = defaults.open
+	}
+	if ops.createTemp == nil {
+		ops.createTemp = defaults.createTemp
+	}
+	if ops.copy == nil {
+		ops.copy = defaults.copy
+	}
+	if ops.remove == nil {
+		ops.remove = defaults.remove
+	}
+	return ops
+}
+
+func appendUploadError(primary error, context string, secondary error) error {
+	if secondary == nil {
+		return primary
+	}
+	wrapped := fmt.Errorf("%s: %w", context, secondary)
+	if primary == nil {
+		return wrapped
+	}
+	return errors.Join(primary, wrapped)
+}
+
+// saveUploadedFileAtomicWithOps 保存上传文件；ops 由 server 构造时固定，避免测试使用包级可变替换。
+func saveUploadedFileAtomicWithOps(ops uploadFileOps, file *multipart.FileHeader, uploadDir, ext string) (path string, err error) {
+	ops = normalizeUploadFileOps(ops)
 	if file == nil {
 		return "", errors.New("upload file unavailable")
 	}
-	src, err := file.Open()
+	src, err := ops.open(file)
 	if err != nil {
-		return "", err
-	}
-	defer src.Close()
-	dst, err := os.CreateTemp(uploadDir, "source-*"+ext)
-	if err != nil {
-		return "", err
-	}
-	path = dst.Name()
-	defer func() {
-		if closeErr := dst.Close(); err == nil && closeErr != nil {
-			err = closeErr
+		if src != nil {
+			err = appendUploadError(err, "close upload source after open failure", src.Close())
 		}
-		if err != nil {
-			_ = os.Remove(path)
+		return "", fmt.Errorf("open upload source: %w", err)
+	}
+	if src == nil {
+		return "", errors.New("open upload source returned nil")
+	}
+	var dst uploadTempFile
+	defer func() {
+		if closeErr := src.Close(); closeErr != nil {
+			err = appendUploadError(err, "close upload source", closeErr)
+		}
+		if dst != nil {
+			if closeErr := dst.Close(); closeErr != nil {
+				err = appendUploadError(err, "close upload destination", closeErr)
+			}
+		}
+		if err != nil && path != "" {
+			if removeErr := ops.remove(path); removeErr != nil {
+				err = appendUploadError(err, "remove upload temporary file", removeErr)
+			}
 			path = ""
 		}
 	}()
-	if _, err = io.Copy(dst, src); err != nil {
-		return path, fmt.Errorf("copy upload: %w", err)
+	created, createErr := ops.createTemp(uploadDir, "source-*"+ext)
+	if createErr != nil {
+		if created != nil {
+			createErr = appendUploadError(createErr, "close upload destination after create failure", created.Close())
+		}
+		return "", fmt.Errorf("create upload temporary file: %w", createErr)
+	}
+	dst = created
+	if dst == nil {
+		return "", errors.New("create upload temporary file returned nil")
+	}
+	path = dst.Name()
+	if _, err = ops.copy(dst, src); err != nil {
+		err = fmt.Errorf("copy upload: %w", err)
+		return path, err
 	}
 	if err = dst.Sync(); err != nil {
-		return path, fmt.Errorf("sync upload: %w", err)
+		err = fmt.Errorf("sync upload: %w", err)
+		return path, err
 	}
 	return path, nil
 }
@@ -4780,24 +4913,26 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 		return
 	}
 	// 使用服务端排他临时文件防止同秒同名请求互相覆盖。
-	savePath, saveErr := saveUploadedFileAtomic(file, uploadDir, ext)
+	savePath, saveErr := saveUploadedFileAtomicWithOps(s.uploadHandlerHooks.fileOps, file, uploadDir, ext)
 	if saveErr != nil {
 		c.JSON(500, gin.H{"error": logInternalError("save upload", saveErr)})
 		return
 	}
 	// 走完整导入流水线；后台 staging 复制时一次计算 quick_hash 与完整 content_hash。
-	input, inputErr := s.openDataImportInput(savePath)
+	input, inputErr := s.uploadHandlerHooks.openInput(savePath)
 	if inputErr != nil {
-		_ = os.Remove(savePath)
+		inputErr = appendUploadError(inputErr, "close upload input after open failure", input.close())
+		cleanupErr := s.uploadHandlerHooks.fileOps.remove(savePath)
+		inputErr = appendUploadError(inputErr, "remove upload after input open failure", cleanupErr)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("open upload", inputErr)})
 		return
 	}
 	s.importLifecycleMu.Lock()
-	src, err := s.d.Store.CreateSourceWithQuickHash(pid, savePath, "")
+	src, err := s.uploadHandlerHooks.createSource(pid, savePath, "")
 	if err != nil {
 		s.importLifecycleMu.Unlock()
-		input.close()
-		os.Remove(savePath) // 清理残留文件
+		err = appendUploadError(err, "close upload input after source creation failure", input.close())
+		err = appendUploadError(err, "remove upload after source creation failure", s.uploadHandlerHooks.fileOps.remove(savePath))
 		c.JSON(500, gin.H{"error": logInternalError("create upload source", err)})
 		return
 	}
@@ -4806,8 +4941,8 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 	})
 	s.importLifecycleMu.Unlock()
 	if scheduleErr != nil {
-		input.close()
-		_ = s.d.Store.UpdateSourceProxy(src.ID, "", 0, "failed")
+		scheduleErr = appendUploadError(scheduleErr, "close upload input after schedule failure", input.close())
+		scheduleErr = appendUploadError(scheduleErr, "mark upload source failed", s.uploadHandlerHooks.updateSource(src.ID, "failed"))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("schedule upload import", scheduleErr)})
 		return
 	}
