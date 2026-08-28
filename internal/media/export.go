@@ -177,8 +177,8 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		if c.CmdFile != "" {
 			// 有关键帧动画：用 sendcmd 动态修改 eq 参数 (L-20)
 			// eq 初始值用片段静态值，sendcmd 在运行时按帧覆盖
-			fmt.Fprintf(&fc, ",sendcmd=f=%s,eq=brightness=%s:contrast=%s:saturation=%s",
-				escapeFilterFilename(c.CmdFile), trimNum(brightness), trimNum(contrast), trimNum(saturation))
+			fmt.Fprintf(&fc, ",sendcmd=f=%s,%s=brightness=%s:contrast=%s:saturation=%s",
+				escapeFilterFilename(c.CmdFile), dynamicEqTarget(i), trimNum(brightness), trimNum(contrast), trimNum(saturation))
 		} else if brightness != 0 || contrast != 1.0 || saturation != 1.0 {
 			fmt.Fprintf(&fc, ",eq=brightness=%s:contrast=%s:saturation=%s",
 				trimNum(brightness), trimNum(contrast), trimNum(saturation))
@@ -264,6 +264,11 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		o.Out,
 	)
 	return args
+}
+
+// dynamicEqTarget 返回关键帧链路共用的唯一 eq 实例名。
+func dynamicEqTarget(clipIndex int) string {
+	return fmt.Sprintf("eq@eq_clip_%d", clipIndex)
 }
 
 // escapeFilterFilename 将文件路径编码为 FFmpeg filtergraph 中 sendcmd=f 的值。
@@ -440,6 +445,7 @@ func GenerateSendcmdFiles(clips []ExportClipV2, cmdDir string, fps int) error {
 		var sb strings.Builder
 		// v4.2 P2-MEM-3: 预分配估计容量，避免循环内扩容拷贝
 		sb.Grow(totalFrames * 60)
+		target := dynamicEqTarget(i)
 		for frame := 0; frame <= totalFrames; frame++ {
 			outTime := float64(frame) / float64(fps) // sendcmd 滤镜处的时间戳
 			if outTime > dur0 {
@@ -448,13 +454,13 @@ func GenerateSendcmdFiles(clips []ExportClipV2, cmdDir string, fps int) error {
 			// 关键帧 TimeSec 基准为输出时间（与前端 PreviewPlayer 一致），无需乘 speed
 			// 对每个色彩属性插值；无关键帧的属性跳过（保持静态值）
 			if v, ok := interpolateSortedKeyframes(brightnessKFs, outTime); ok {
-				fmt.Fprintf(&sb, "%s eq brightness %s;\n", trimNum(outTime), trimNum(v))
+				fmt.Fprintf(&sb, "%s %s brightness %s;\n", trimNum(outTime), target, trimNum(v))
 			}
 			if v, ok := interpolateSortedKeyframes(contrastKFs, outTime); ok {
-				fmt.Fprintf(&sb, "%s eq contrast %s;\n", trimNum(outTime), trimNum(v))
+				fmt.Fprintf(&sb, "%s %s contrast %s;\n", trimNum(outTime), target, trimNum(v))
 			}
 			if v, ok := interpolateSortedKeyframes(saturationKFs, outTime); ok {
-				fmt.Fprintf(&sb, "%s eq saturation %s;\n", trimNum(outTime), trimNum(v))
+				fmt.Fprintf(&sb, "%s %s saturation %s;\n", trimNum(outTime), target, trimNum(v))
 			}
 		}
 		fpath := filepath.Join(cmdDir, fmt.Sprintf("clip_%d.cmd", i))
