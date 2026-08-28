@@ -453,10 +453,10 @@ func (c *OllamaClient) generatePlanOnce(ctx context.Context, in PlanInput) (Plan
 		return out, err
 	}
 	fallback, fallbackErr := c.generatePlanWithPrompt(ctx, in, "json", ollamaPlanFallbackPrompt(in))
-	if fallbackErr == nil && len(fallback.Items) > 0 {
-		return fallback, nil
+	if fallbackErr != nil {
+		return PlanOutput{}, fallbackErr
 	}
-	return out, nil
+	return fallback, nil
 }
 
 // generatePlanWithFormat 使用指定的 Ollama 输出格式生成并校验计划。

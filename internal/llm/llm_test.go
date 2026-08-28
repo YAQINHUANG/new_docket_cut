@@ -303,6 +303,50 @@ func TestOllamaClientGeneratePlanFallsBackToJSONWhenSchemaPlanEmpty(t *testing.T
 	}
 }
 
+// TestOllamaClientGeneratePlanFailsClosedWhenJSONFallbackInvalid 验证 Schema 空计划后的普通 JSON 回退仍然 fail-closed。
+func TestOllamaClientGeneratePlanFailsClosedWhenJSONFallbackInvalid(t *testing.T) {
+	items := make([]string, 101)
+	for i := range items {
+		items[i] = `{"action":"delete","clip_id":42}`
+	}
+
+	cases := map[string]string{
+		"wrong version":   `{"version":"2","items":[]}`,
+		"unknown action":  `{"version":"1","items":[{"action":"other","clip_id":42}]}`,
+		"unknown clip id": `{"version":"1","items":[{"action":"delete","clip_id":99}]}`,
+		"split range":     `{"version":"1","items":[{"action":"split","clip_id":42,"at_sec":5}]}`,
+		"speed range":     `{"version":"1","items":[{"action":"speed","clip_id":42,"speed":10}]}`,
+		"too many items":  `{"version":"1","items":[` + strings.Join(items, ",") + `]}`,
+	}
+
+	for name, plan := range cases {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				w.Header().Set("Content-Type", "application/json")
+				if calls%2 == 1 {
+					_, _ = io.WriteString(w, `{"response":"{\"version\":\"1\",\"items\":[]}"}`)
+					return
+				}
+				body, _ := json.Marshal(map[string]string{"response": plan})
+				_, _ = w.Write(body)
+			}))
+			defer srv.Close()
+
+			c := NewOllamaClientWithModels(srv.URL, "plan", "vision")
+			c.retryBackoff = time.Millisecond
+			out, err := c.GeneratePlan(context.Background(), PlanInput{Clips: []ClipMeta{{ID: 42, DurationSec: 5}}})
+			if err == nil {
+				t.Fatalf("expected fallback validation error, got output %+v", out)
+			}
+			if calls != 4 {
+				t.Fatalf("calls = %d, want two schema requests plus two JSON fallbacks", calls)
+			}
+		})
+	}
+}
+
 // TestOllamaPlanFallbackPromptStaysCompact 验证普通 JSON 回退提示保持短小，避免小模型输出畸形 JSON。
 func TestOllamaPlanFallbackPromptStaysCompact(t *testing.T) {
 	prompt := ollamaPlanFallbackPrompt(PlanInput{
