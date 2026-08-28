@@ -3167,6 +3167,149 @@ func TestExportEnsureDirFailsUpdatesRecordToFailed(t *testing.T) {
 	}
 }
 
+// TestExportGenerateSendcmdFailsClosed 验证关键帧命令文件目录创建失败时，
+// 导出记录不会停留在 running，且后台 ffmpeg 不会被启动。
+func TestExportGenerateSendcmdFailsClosed(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+
+	tmp := t.TempDir()
+	sendcmdAsFile := filepath.Join(tmp, "sendcmd")
+	if err := os.WriteFile(sendcmdAsFile, []byte("sentinel"), 0o644); err != nil {
+		t.Fatalf("setup sendcmd path: %v", err)
+	}
+	mockProbe := func(ctx context.Context, ffprobe, in string) (media.Meta, error) {
+		return media.Meta{Width: 1920, Height: 1080, Fps: 30, HasAudio: false, DurationSec: 10}, nil
+	}
+	srv := httptest.NewServer(New(Deps{
+		Store:         st,
+		Auth:          a,
+		FPS:           30,
+		SessionLocker: session.New(),
+		ProbeFn:       mockProbe,
+		DataDir:       tmp,
+		FFmpegBin:     "ffmpeg-noop",
+	}))
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, body string) *http.Response {
+		r, err := client.Post(apiURL(p), "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatalf("POST %s: %v", p, err)
+		}
+		return r
+	}
+
+	loginResp := post("/login", `{"username":"admin","password":"pw"}`)
+	loginResp.Body.Close()
+	var project struct{ ID int64 }
+	projectResp := post("/projects", `{"name":"P"}`)
+	if err := json.NewDecoder(projectResp.Body).Decode(&project); err != nil {
+		projectResp.Body.Close()
+		t.Fatalf("create project response: %v", err)
+	}
+	projectResp.Body.Close()
+	src, err := st.CreateSource(project.ID, "/f/1.mp4")
+	if err != nil {
+		t.Fatalf("CreateSource: %v", err)
+	}
+	if _, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 300, 30); err != nil {
+		t.Fatalf("AppendClipWithFPS: %v", err)
+	}
+
+	r := post(fmt.Sprintf("/projects/%d/export", project.ID), `{"resolution":"720p","fps":30}`)
+	if r.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("export with bad sendcmd directory want 500 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+
+	list, err := st.ListExports(project.ID)
+	if err != nil {
+		t.Fatalf("ListExports: %v", err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("want 1 export record, got %d", len(list))
+	}
+	if list[0].Status != "failed" {
+		t.Fatalf("GenerateSendcmdFiles failure must fail closed, got status=%q", list[0].Status)
+	}
+	if list[0].ErrorCode != ExportErrIO {
+		t.Fatalf("GenerateSendcmdFiles failure error_code=%q, want %q", list[0].ErrorCode, ExportErrIO)
+	}
+	if _, err := os.Stat(sendcmdAsFile); err != nil {
+		t.Fatalf("sendcmd sentinel should remain: %v", err)
+	}
+}
+
+// TestExportKeyframeReadFailsClosed 验证关键帧查询失败时，导出不会创建 running 记录。
+func TestExportKeyframeReadFailsClosed(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+	mockProbe := func(ctx context.Context, ffprobe, in string) (media.Meta, error) {
+		return media.Meta{Width: 1920, Height: 1080, Fps: 30, HasAudio: false, DurationSec: 10}, nil
+	}
+	tmp := t.TempDir()
+	srv := httptest.NewServer(New(Deps{
+		Store:         st,
+		Auth:          a,
+		FPS:           30,
+		SessionLocker: session.New(),
+		ProbeFn:       mockProbe,
+		DataDir:       tmp,
+		FFmpegBin:     "ffmpeg-noop",
+	}))
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, body string) *http.Response {
+		r, err := client.Post(apiURL(p), "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatalf("POST %s: %v", p, err)
+		}
+		return r
+	}
+
+	loginResp := post("/login", `{"username":"admin","password":"pw"}`)
+	loginResp.Body.Close()
+	var project struct{ ID int64 }
+	projectResp := post("/projects", `{"name":"P"}`)
+	if err := json.NewDecoder(projectResp.Body).Decode(&project); err != nil {
+		projectResp.Body.Close()
+		t.Fatalf("create project response: %v", err)
+	}
+	projectResp.Body.Close()
+	src, err := st.CreateSource(project.ID, "/f/1.mp4")
+	if err != nil {
+		t.Fatalf("CreateSource: %v", err)
+	}
+	if _, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 300, 30); err != nil {
+		t.Fatalf("AppendClipWithFPS: %v", err)
+	}
+	if _, err := st.Exec("DROP TABLE keyframes"); err != nil {
+		t.Fatalf("drop keyframes table: %v", err)
+	}
+
+	r := post(fmt.Sprintf("/projects/%d/export", project.ID), `{"resolution":"720p","fps":30}`)
+	if r.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("export with keyframe read failure want 500 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+	list, err := st.ListExports(project.ID)
+	if err != nil {
+		t.Fatalf("ListExports: %v", err)
+	}
+	if len(list) != 0 {
+		t.Fatalf("keyframe read failure must not create export record, got %d", len(list))
+	}
+}
+
 // TestProcessImportUsesProbeFn (v2.6 P2-1): 验证 processImport 使用注入的 ProbeFn 而非直接调用 media.Probe。
 // 同时验证 proxy720 ensureDir 失败时 source 被正确标记为 "failed"（覆盖 line 629 异步路径）。
 // 这是 v2.4 defer 到 v2.6 的最后一项 P2，完成后项目达到「零 defer 项」状态。

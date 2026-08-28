@@ -177,8 +177,8 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		if c.CmdFile != "" {
 			// 有关键帧动画：用 sendcmd 动态修改 eq 参数 (L-20)
 			// eq 初始值用片段静态值，sendcmd 在运行时按帧覆盖
-			fmt.Fprintf(&fc, ",sendcmd=c=%s,eq=brightness=%s:contrast=%s:saturation=%s",
-				c.CmdFile, trimNum(brightness), trimNum(contrast), trimNum(saturation))
+			fmt.Fprintf(&fc, ",sendcmd=f=%s,eq=brightness=%s:contrast=%s:saturation=%s",
+				escapeFilterFilename(c.CmdFile), trimNum(brightness), trimNum(contrast), trimNum(saturation))
 		} else if brightness != 0 || contrast != 1.0 || saturation != 1.0 {
 			fmt.Fprintf(&fc, ",eq=brightness=%s:contrast=%s:saturation=%s",
 				trimNum(brightness), trimNum(contrast), trimNum(saturation))
@@ -264,6 +264,49 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		o.Out,
 	)
 	return args
+}
+
+// escapeFilterFilename 将文件路径编码为 FFmpeg filtergraph 中 sendcmd=f 的值。
+// filter_complex 通过 argv 直接传给 FFmpeg，不经过 shell；这里使用 filtergraph
+// 的单引号和反斜杠规则，避免路径被误解析为多个选项或滤镜。
+func escapeFilterFilename(path string) string {
+	normalized := filepath.ToSlash(path)
+	if isWindowsPath(path) {
+		normalized = strings.ReplaceAll(path, `\`, "/")
+	}
+
+	var b strings.Builder
+	b.Grow(len(normalized) + len(normalized)/8 + 2)
+	b.WriteByte('\'')
+	for _, r := range normalized {
+		switch r {
+		case '\\':
+			// 外层单引号保留反斜杠，内层选项解析还会消费一次。
+			b.WriteString(`\\`)
+		case ':':
+			// sendcmd 的选项层使用冒号分隔 key/value。
+			b.WriteString(`\:`)
+		case '\'':
+			// FFmpeg 的 av_get_token 不在单引号内部处理引号；关闭当前
+			// 引号，用三层反斜杠让下一层得到字面引号，再重新开启引号。
+			b.WriteByte('\'')
+			b.WriteString(strings.Repeat(`\`, 3))
+			b.WriteString("''")
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('\'')
+	return b.String()
+}
+
+// isWindowsPath 识别盘符和 UNC 路径，使 Windows 路径在 Linux 容器中做测试时
+// 也能统一转换为 FFmpeg 可解析的斜杠形式。
+func isWindowsPath(path string) bool {
+	if len(path) >= 2 && path[1] == ':' {
+		return (path[0] >= 'a' && path[0] <= 'z') || (path[0] >= 'A' && path[0] <= 'Z')
+	}
+	return strings.HasPrefix(path, `\\`)
 }
 
 // fitScaleGo 计算 contain/cover/blur 的基础缩放系数（blur 与 contain 相同：前景 contain 缩放，背景用模糊覆盖）。

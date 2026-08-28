@@ -3253,10 +3253,11 @@ func (s *server) export(c *gin.Context) {
 	}
 
 	// 加载项目所有关键帧并分配到对应片段 (L-20)。
-	// DB 错误不阻塞导出，但记录警告日志，便于用户排查关键帧动画静默丢失问题 (P2-4)。
+	// 关键帧读取失败时拒绝导出，避免动画静默丢失后生成错误成片。
 	allKfs, kfErr := s.d.Store.ListKeyframesByProject(pid)
 	if kfErr != nil {
-		log.Printf("export: list keyframes for project %d failed, keyframe animation will be skipped: %v", pid, kfErr)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("list keyframes for export", kfErr)})
+		return
 	}
 	clipKfs := make(map[int64][]media.ExportKeyframe)
 	for _, kf := range allKfs {
@@ -3292,6 +3293,10 @@ func (s *server) export(c *gin.Context) {
 
 	if err := media.GenerateSendcmdFiles(ec, cmdDir, fps); err != nil {
 		log.Printf("export %d generate sendcmd files failed: %v", rec.ID, err)
+		_ = os.RemoveAll(cmdDir)
+		s.finalizeExportState(pid, rec.ID, "", "failed", ExportErrIO, err.Error(), 0)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("generate sendcmd files", err)})
+		return
 	}
 
 	// v5.15 P-07 R6: 自动取消旧导出（替代 v3.7 的 409 Conflict 方案）。
