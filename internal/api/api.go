@@ -3294,7 +3294,7 @@ func (s *server) export(c *gin.Context) {
 	if err := media.GenerateSendcmdFiles(ec, cmdDir, fps); err != nil {
 		log.Printf("export %d generate sendcmd files failed: %v", rec.ID, err)
 		_ = os.RemoveAll(cmdDir)
-		s.finalizeExportState(pid, rec.ID, "", "failed", ExportErrIO, err.Error(), 0)
+		s.finalizeSynchronousExportFailure(pid, rec.ID, "", "failed", ExportErrIO, err.Error(), 0)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("generate sendcmd files", err)})
 		return
 	}
@@ -3884,14 +3884,43 @@ func (s *server) setExport(pid int64, st *expState) {
 // 说明新导出已启动并接管了 pid 的状态（auto-cancel 旧导出场景），此时旧 goroutine 不应覆盖。
 // 此时 DB 已由新导出的 CreateExport 创建新记录，旧 goroutine 仅需更新自己负责的旧记录（保留终态供历史查询）。
 func (s *server) finalizeExportState(pid, expectedExportID int64, file, status, errorCode, errMsg string, progress float64) {
+	s.finalizeExportStateWithPolicy(pid, expectedExportID, file, status, errorCode, errMsg, progress,
+		func(cur *expState) bool {
+			return cur == nil || cur.ExportID == 0 || cur.ExportID == expectedExportID
+		})
+}
+
+// finalizeSynchronousExportFailure 记录导出准备阶段的同步失败。
+//
+// 该失败发生在新导出接管 s.exports[pid] 之前，不能直接复用后台 goroutine 的
+// ExportID guard：旧终态会遮蔽刚创建的新失败记录。新失败只替换更旧的非 running
+// 状态；仍在运行的导出以及更大的 ExportID 都必须保留，避免破坏并发导出状态。
+func (s *server) finalizeSynchronousExportFailure(pid, expectedExportID int64, file, status, errorCode, errMsg string, progress float64) {
+	s.finalizeExportStateWithPolicy(pid, expectedExportID, file, status, errorCode, errMsg, progress,
+		func(cur *expState) bool {
+			if cur == nil || cur.ExportID == expectedExportID {
+				return true
+			}
+			if cur.Status == "running" {
+				return false
+			}
+			return cur.ExportID == 0 || cur.ExportID < expectedExportID
+		})
+}
+
+func (s *server) finalizeExportStateWithPolicy(pid, expectedExportID int64, file, status, errorCode, errMsg string, progress float64, shouldReplace func(*expState) bool) {
 	clientErr := sanitizeClientError(errMsg)
 	// 内存更新（带 ExportID guard）
 	s.mu.Lock()
 	cur := s.exports[pid]
-	if cur != nil && cur.ExportID != 0 && cur.ExportID != expectedExportID {
+	if !shouldReplace(cur) {
+		curID := int64(0)
+		if cur != nil {
+			curID = cur.ExportID
+		}
 		s.mu.Unlock()
-		log.Printf("export %d: stale goroutine detected (cur export_id=%d), skip memory state update",
-			expectedExportID, cur.ExportID)
+		log.Printf("export %d: export state guard rejected memory update (cur export_id=%d)",
+			expectedExportID, curID)
 	} else {
 		// ErrorMessage 使用友好文案；LastError 只保留脱敏后的技术详情。
 		s.exports[pid] = &expState{

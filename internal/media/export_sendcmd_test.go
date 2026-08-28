@@ -60,6 +60,34 @@ func TestEscapeFilterFilename(t *testing.T) {
 	}
 }
 
+// TestGenerateSendcmdFilesDoesNotTouchCmdDirWithoutColorKeyframes 验证没有色彩关键帧时，
+// GenerateSendcmdFiles 不应创建或访问命令目录。
+func TestGenerateSendcmdFilesDoesNotTouchCmdDirWithoutColorKeyframes(t *testing.T) {
+	root := t.TempDir()
+	cmdDir := filepath.Join(root, "sendcmd")
+	if err := os.WriteFile(cmdDir, []byte("sentinel"), 0o644); err != nil {
+		t.Fatalf("setup cmd dir sentinel: %v", err)
+	}
+
+	clips := []ExportClipV2{{
+		InSec:  0,
+		OutSec: 1,
+		Keyframes: []ExportKeyframe{
+			{Property: "tx", TimeSec: 0, Value: 10},
+		},
+	}}
+	if err := GenerateSendcmdFiles(clips, cmdDir, 30); err != nil {
+		t.Fatalf("non-color keyframes must not require cmd dir: %v", err)
+	}
+	got, err := os.ReadFile(cmdDir)
+	if err != nil {
+		t.Fatalf("cmd dir sentinel should remain a file: %v", err)
+	}
+	if string(got) != "sentinel" {
+		t.Fatalf("cmd dir sentinel changed: %q", got)
+	}
+}
+
 // TestExportArgsV2RealFFmpegWithSendcmdFile 验证命令文件路径经过 filtergraph 转义后，
 // 真实 FFmpeg 能加载关键帧文件并完成导出。路径故意包含 Windows/Linux 共同允许的特殊字符。
 func TestExportArgsV2RealFFmpegWithSendcmdFile(t *testing.T) {

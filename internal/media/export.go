@@ -393,14 +393,12 @@ func hasColorKeyframes(kfs []ExportKeyframe) bool {
 
 // GenerateSendcmdFiles 为有色彩关键帧的片段生成 sendcmd 命令文件，设置 CmdFile 字段。
 // 调用方在 ExportArgsV2 之前调用此函数，并传入临时目录 cmdDir 和输出 fps。
-// 无关键帧的片段不受影响。
+// 无关键帧或无有效时长的片段不受影响，命令目录仅在确实需要写入时创建。
 func GenerateSendcmdFiles(clips []ExportClipV2, cmdDir string, fps int) error {
 	if cmdDir == "" || fps <= 0 {
 		return nil
 	}
-	if err := os.MkdirAll(cmdDir, 0o755); err != nil {
-		return fmt.Errorf("create cmd dir: %w", err)
-	}
+	cmdDirReady := false
 	for i := range clips {
 		c := &clips[i]
 		if !hasColorKeyframes(c.Keyframes) {
@@ -411,6 +409,12 @@ func GenerateSendcmdFiles(clips []ExportClipV2, cmdDir string, fps int) error {
 		dur0 := rawDur / speed // 调速后实际时长（sendcmd 时间轴）
 		if dur0 <= 0 {
 			continue
+		}
+		if !cmdDirReady {
+			if err := os.MkdirAll(cmdDir, 0o755); err != nil {
+				return fmt.Errorf("create cmd dir: %w", err)
+			}
+			cmdDirReady = true
 		}
 		totalFrames := int(dur0 * float64(fps))
 		if totalFrames < 1 {

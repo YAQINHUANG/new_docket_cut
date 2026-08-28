@@ -3167,7 +3167,7 @@ func TestExportEnsureDirFailsUpdatesRecordToFailed(t *testing.T) {
 	}
 }
 
-// TestExportGenerateSendcmdFailsClosed 验证关键帧命令文件目录创建失败时，
+// TestExportGenerateSendcmdFailsClosed 验证存在色彩关键帧且命令目录创建失败时，
 // 导出记录不会停留在 running，且后台 ffmpeg 不会被启动。
 func TestExportGenerateSendcmdFailsClosed(t *testing.T) {
 	st, _ := store.Open(":memory:")
@@ -3190,6 +3190,10 @@ func TestExportGenerateSendcmdFailsClosed(t *testing.T) {
 		ProbeFn:       mockProbe,
 		DataDir:       tmp,
 		FFmpegBin:     "ffmpeg-noop",
+		RunExportFn: func(context.Context, int64, int64, []string, float64, chan struct{}) error {
+			t.Fatalf("ffmpeg must not start when sendcmd generation fails")
+			return nil
+		},
 	}))
 	t.Cleanup(srv.Close)
 
@@ -3217,8 +3221,12 @@ func TestExportGenerateSendcmdFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSource: %v", err)
 	}
-	if _, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 300, 30); err != nil {
+	clip, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 300, 30)
+	if err != nil {
 		t.Fatalf("AppendClipWithFPS: %v", err)
+	}
+	if _, err := st.AddKeyframe(clip.ID, "brightness", 0, 0, "linear"); err != nil {
+		t.Fatalf("AddKeyframe: %v", err)
 	}
 
 	r := post(fmt.Sprintf("/projects/%d/export", project.ID), `{"resolution":"720p","fps":30}`)
@@ -3242,6 +3250,230 @@ func TestExportGenerateSendcmdFailsClosed(t *testing.T) {
 	}
 	if _, err := os.Stat(sendcmdAsFile); err != nil {
 		t.Fatalf("sendcmd sentinel should remain: %v", err)
+	}
+}
+
+// TestExportGenerateSendcmdPartialFailureCleansCommandDir 验证命令文件已开始生成但写入失败时，
+// API 会清理本次导出的整个 sendcmd 目录，不启动 FFmpeg，也不留下可被后续导出误用的残留。
+func TestExportGenerateSendcmdPartialFailureCleansCommandDir(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	tmp := t.TempDir()
+	s, handler := newServerWithRoutes(Deps{
+		Store:         st,
+		Auth:          auth.New("admin", string(hash)),
+		FPS:           30,
+		SessionLocker: session.New(),
+		ProbeFn: func(context.Context, string, string) (media.Meta, error) {
+			return media.Meta{Width: 1920, Height: 1080, Fps: 30, DurationSec: 10}, nil
+		},
+		DataDir:   tmp,
+		FFmpegBin: "ffmpeg-noop",
+		RunExportFn: func(context.Context, int64, int64, []string, float64, chan struct{}) error {
+			t.Fatalf("ffmpeg must not start when command file creation fails")
+			return nil
+		},
+	})
+	_ = s
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, body string) *http.Response {
+		r, err := client.Post(apiURL(p), "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatalf("POST %s: %v", p, err)
+		}
+		return r
+	}
+
+	loginResp := post("/login", `{"username":"admin","password":"pw"}`)
+	loginResp.Body.Close()
+	projectResp := post("/projects", `{"name":"P"}`)
+	var project struct{ ID int64 }
+	if err := json.NewDecoder(projectResp.Body).Decode(&project); err != nil {
+		projectResp.Body.Close()
+		t.Fatalf("create project response: %v", err)
+	}
+	projectResp.Body.Close()
+
+	previous, err := st.CreateExport(project.ID, "", `{}`, "done")
+	if err != nil {
+		t.Fatalf("CreateExport previous: %v", err)
+	}
+	cmdDir := filepath.Join(tmp, "sendcmd", fmt.Sprintf("%d", previous.ID+1))
+	if err := os.MkdirAll(filepath.Join(cmdDir, "clip_0.cmd"), 0o755); err != nil {
+		t.Fatalf("setup command file blocker: %v", err)
+	}
+
+	src, err := st.CreateSource(project.ID, "/f/1.mp4")
+	if err != nil {
+		t.Fatalf("CreateSource: %v", err)
+	}
+	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{
+		Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready",
+	}); err != nil {
+		t.Fatalf("UpdateSourceMeta: %v", err)
+	}
+	clip, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 300, 30)
+	if err != nil {
+		t.Fatalf("AppendClipWithFPS: %v", err)
+	}
+	if _, err := st.AddKeyframe(clip.ID, "brightness", 0, 0, "linear"); err != nil {
+		t.Fatalf("AddKeyframe: %v", err)
+	}
+
+	r := post(fmt.Sprintf("/projects/%d/export", project.ID), `{"resolution":"720p","fps":30}`)
+	if r.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("export with command file blocker want 500 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+	if _, err := os.Stat(cmdDir); !os.IsNotExist(err) {
+		t.Fatalf("failed export command directory must be removed, stat err=%v", err)
+	}
+
+	list, err := st.ListExports(project.ID)
+	if err != nil {
+		t.Fatalf("ListExports: %v", err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("want previous and failed export records, got %d", len(list))
+	}
+	if list[0].Status != "failed" || list[0].ErrorCode != ExportErrIO {
+		t.Fatalf("latest export must be failed/io, got status=%q error_code=%q", list[0].Status, list[0].ErrorCode)
+	}
+}
+
+// TestSynchronousExportFailureMemoryStateOrdering 验证同步的 sendcmd 生成失败不会破坏导出状态顺序：
+// 新失败应替换旧终态，但不能覆盖仍在运行的旧导出。
+func TestSynchronousExportFailureMemoryStateOrdering(t *testing.T) {
+	for _, tt := range []struct {
+		name           string
+		previousStatus string
+		wantStatus     string
+		wantExportID   func(oldID, newID int64) int64
+	}{
+		{
+			name:           "replace previous terminal state",
+			previousStatus: "done",
+			wantStatus:     "failed",
+			wantExportID: func(_, newID int64) int64 {
+				return newID
+			},
+		},
+		{
+			name:           "preserve previous running state",
+			previousStatus: "running",
+			wantStatus:     "running",
+			wantExportID: func(oldID, _ int64) int64 {
+				return oldID
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			st, _ := store.Open(":memory:")
+			hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+			tmp := t.TempDir()
+			sendcmdAsFile := filepath.Join(tmp, "sendcmd")
+			if err := os.WriteFile(sendcmdAsFile, []byte("sentinel"), 0o644); err != nil {
+				t.Fatalf("setup sendcmd path: %v", err)
+			}
+			s, handler := newServerWithRoutes(Deps{
+				Store:         st,
+				Auth:          auth.New("admin", string(hash)),
+				FPS:           30,
+				SessionLocker: session.New(),
+				ProbeFn: func(context.Context, string, string) (media.Meta, error) {
+					return media.Meta{Width: 1920, Height: 1080, Fps: 30, DurationSec: 10}, nil
+				},
+				DataDir:   tmp,
+				FFmpegBin: "ffmpeg-noop",
+			})
+			srv := httptest.NewServer(handler)
+			t.Cleanup(srv.Close)
+
+			jar, _ := cookiejar.New(nil)
+			client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+			apiURL := func(p string) string { return srv.URL + "/api" + p }
+			post := func(p, body string) *http.Response {
+				r, err := client.Post(apiURL(p), "application/json", strings.NewReader(body))
+				if err != nil {
+					t.Fatalf("POST %s: %v", p, err)
+				}
+				return r
+			}
+
+			loginResp := post("/login", `{"username":"admin","password":"pw"}`)
+			loginResp.Body.Close()
+			projectResp := post("/projects", `{"name":"P"}`)
+			var project struct{ ID int64 }
+			if err := json.NewDecoder(projectResp.Body).Decode(&project); err != nil {
+				projectResp.Body.Close()
+				t.Fatalf("create project response: %v", err)
+			}
+			projectResp.Body.Close()
+
+			oldRec, err := st.CreateExport(project.ID, "", `{}`, tt.previousStatus)
+			if err != nil {
+				t.Fatalf("CreateExport old: %v", err)
+			}
+			s.mu.Lock()
+			s.exports[project.ID] = &expState{Status: tt.previousStatus, ExportID: oldRec.ID}
+			s.mu.Unlock()
+
+			src, err := st.CreateSource(project.ID, "/f/1.mp4")
+			if err != nil {
+				t.Fatalf("CreateSource: %v", err)
+			}
+			if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{
+				Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready",
+			}); err != nil {
+				t.Fatalf("UpdateSourceMeta: %v", err)
+			}
+			clip, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 300, 30)
+			if err != nil {
+				t.Fatalf("AppendClipWithFPS: %v", err)
+			}
+			if _, err := st.AddKeyframe(clip.ID, "brightness", 0, 0, "linear"); err != nil {
+				t.Fatalf("AddKeyframe: %v", err)
+			}
+
+			r := post(fmt.Sprintf("/projects/%d/export", project.ID), `{"resolution":"720p","fps":30}`)
+			if r.StatusCode != http.StatusInternalServerError {
+				t.Fatalf("export with bad sendcmd directory want 500 got %d", r.StatusCode)
+			}
+			r.Body.Close()
+
+			list, err := st.ListExports(project.ID)
+			if err != nil {
+				t.Fatalf("ListExports: %v", err)
+			}
+			if len(list) != 2 {
+				t.Fatalf("want 2 export records, got %d", len(list))
+			}
+			newRec := list[0]
+			if newRec.Status != "failed" || newRec.ErrorCode != ExportErrIO {
+				t.Fatalf("new export must be failed/io, got status=%q error_code=%q", newRec.Status, newRec.ErrorCode)
+			}
+
+			statusResp, err := client.Get(apiURL(fmt.Sprintf("/projects/%d/export", project.ID)))
+			if err != nil {
+				t.Fatalf("GET export status: %v", err)
+			}
+			defer statusResp.Body.Close()
+			var got expState
+			if err := json.NewDecoder(statusResp.Body).Decode(&got); err != nil {
+				t.Fatalf("decode export status: %v", err)
+			}
+			if got.Status != tt.wantStatus {
+				t.Fatalf("export status=%q, want %q", got.Status, tt.wantStatus)
+			}
+			if got.ExportID != tt.wantExportID(oldRec.ID, newRec.ID) {
+				t.Fatalf("export id=%d, want %d", got.ExportID, tt.wantExportID(oldRec.ID, newRec.ID))
+			}
+		})
 	}
 }
 
