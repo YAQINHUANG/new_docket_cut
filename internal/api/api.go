@@ -3667,6 +3667,20 @@ func effectiveFPS(srcFps float64, fallback int) int {
 	return fallback
 }
 
+// aiPlanClipMeta 返回 AI 计划使用的片段时间轴元数据。
+// split 的 at_sec 在生成校验和 apply 阶段都按播放时间解释；speed<=0 与 apply 保持一致回退为 1。
+func aiPlanClipMeta(cl store.Clip, fallbackFPS int) llm.ClipMeta {
+	fps := effectiveFPS(float64(cl.FrameFPS), fallbackFPS)
+	meta := llm.ClipMeta{
+		ID:          cl.ID,
+		FrameLength: cl.OutFrame - cl.InFrame,
+		FrameFPS:    fps,
+		Speed:       cl.Speed,
+	}
+	meta.DurationSec = meta.PlaybackDurationSec()
+	return meta
+}
+
 // clipEffectiveFPS 优先使用 clip 自身记录的 frame_fps，回退到 source fps。
 // 与前端 timelineMath::fpsOfClip 逻辑一致，保证 relink 后前后端换算一致。
 func clipEffectiveFPS(cl store.Clip, srcFps float64, fallback int) int {
@@ -8099,12 +8113,7 @@ func (s *server) generateAIPlanHandler(c *gin.Context) {
 	// 避免 plan 生成后用户编辑导致数组下标漂移（clip_index 失真）。
 	if cls, lerr := s.d.Store.ListClips(pid); lerr == nil {
 		for _, cl := range cls {
-			fps := effectiveFPS(float64(cl.FrameFPS), s.d.FPS)
-			dur := 0.0
-			if fps > 0 {
-				dur = float64(cl.OutFrame-cl.InFrame) / float64(fps)
-			}
-			planInput.Clips = append(planInput.Clips, llm.ClipMeta{ID: cl.ID, DurationSec: dur})
+			planInput.Clips = append(planInput.Clips, aiPlanClipMeta(cl, s.d.FPS))
 		}
 	}
 	// 原子预创建 ai_plans 记录，避免独立 COUNT + INSERT 的并发竞态。
@@ -8363,6 +8372,58 @@ func resolvePlanClip(tcs []timeline.TClip, clipID int64, clipIndex int) (timelin
 	return tcs[clipIndex], clipIndex, true
 }
 
+// prepareAIPlanTimelineClip 为匿名片段临时分配负 ID，使 timeline 的 ID 操作能准确命中指定下标。
+// Store 只会生成正 ID，负值仅存在于本次内存操作副本，返回前必须恢复为 0。
+func prepareAIPlanTimelineClip(tcs []timeline.TClip, idx int) ([]timeline.TClip, int64, bool, error) {
+	if idx < 0 || idx >= len(tcs) {
+		return nil, 0, false, errors.New("clip index out of range")
+	}
+	if tcs[idx].ID != 0 {
+		return tcs, tcs[idx].ID, false, nil
+	}
+	work := append([]timeline.TClip(nil), tcs...)
+	for i := range work {
+		if work[i].ID == 0 {
+			work[i].ID = -int64(i + 1)
+		}
+	}
+	return work, work[idx].ID, true, nil
+}
+
+func restoreAIPlanTimelineClipIDs(tcs []timeline.TClip) {
+	for i := range tcs {
+		if tcs[i].ID < 0 {
+			tcs[i].ID = 0
+		}
+	}
+}
+
+// splitAIPlanClipAtIndex 按 apply 已解析的下标执行 split，避免多个匿名片段都为 ID=0 时命中错误片段。
+func splitAIPlanClipAtIndex(tcs []timeline.TClip, idx, offset int) ([]timeline.TClip, error) {
+	work, targetID, synthetic, err := prepareAIPlanTimelineClip(tcs, idx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := timeline.Split(work, targetID, offset)
+	if synthetic && out != nil {
+		restoreAIPlanTimelineClipIDs(out)
+	}
+	return out, err
+}
+
+// deleteAIPlanClipAtIndex 按 apply 已解析的下标执行 delete，保持匿名片段的索引语义。
+func deleteAIPlanClipAtIndex(tcs []timeline.TClip, idx int) ([]timeline.TClip, error) {
+	work, targetID, synthetic, err := prepareAIPlanTimelineClip(tcs, idx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := timeline.Delete(work, targetID)
+	if synthetic && out != nil {
+		restoreAIPlanTimelineClipIDs(out)
+	}
+	return out, err
+}
+
 // applyAIPlanHandler 解析 plan_json + schema 校验 + 逐项执行 split/delete/transform/speed (L-06)。
 // 冲突项跳过并记录到 skipped 数组；全部冲突或部分冲突时返回 207 多状态。
 func (s *server) applyAIPlanHandler(c *gin.Context) {
@@ -8472,23 +8533,23 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 				if fps <= 0 {
 					fps = s.d.FPS
 				}
-				speed := clip.Speed
-				if speed <= 0 {
-					speed = 1.0
-				}
-				offset := int(item.AtSec * float64(fps) * speed)
-				if offset <= 0 || offset >= clip.Len() {
+				offset, splitOK := (llm.ClipMeta{
+					FrameLength: clip.Len(),
+					FrameFPS:    fps,
+					Speed:       clip.Speed,
+				}).SplitOffset(item.AtSec)
+				if !splitOK {
 					skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "at_sec out of range"})
 					continue
 				}
-				newTcs, splitErr := timeline.Split(tcs, clip.ID, offset)
+				newTcs, splitErr := splitAIPlanClipAtIndex(tcs, idx, offset)
 				if splitErr != nil {
 					skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "split failed"})
 					continue
 				}
 				tcs = newTcs
 			case "delete":
-				newTcs, delErr := timeline.Delete(tcs, clip.ID)
+				newTcs, delErr := deleteAIPlanClipAtIndex(tcs, idx)
 				if delErr != nil {
 					skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "delete failed"})
 					continue

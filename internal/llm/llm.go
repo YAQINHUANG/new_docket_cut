@@ -49,7 +49,36 @@ type PlanInput struct {
 // ClipMeta 是单个时间线片段的摘要，作为 GeneratePlan 输入，使模型能引用稳定 clip_id (F2 修复)。
 type ClipMeta struct {
 	ID          int64   `json:"id"`
-	DurationSec float64 `json:"duration_sec"` // 片段时长（秒）
+	DurationSec float64 `json:"duration_sec"` // 时间线播放时长（秒，已按 speed 换算）
+	FrameLength int     `json:"frame_length,omitempty"`
+	FrameFPS    int     `json:"frame_fps,omitempty"`
+	Speed       float64 `json:"speed,omitempty"`
+}
+
+// PlaybackDurationSec 返回片段当前的时间线播放时长。
+// FrameLength、FrameFPS 齐全时使用与 apply 相同的帧数和速度换算；旧调用方只提供 DurationSec 时保留兼容行为。
+func (c ClipMeta) PlaybackDurationSec() float64 {
+	if c.FrameLength > 0 && c.FrameFPS > 0 {
+		return float64(c.FrameLength) / (float64(c.FrameFPS) * c.effectiveSpeed())
+	}
+	return c.DurationSec
+}
+
+// SplitOffset 将时间线秒数转换为源片段帧偏移，并拒绝无法落到有效帧内的边界。
+// 该换算必须与 applyAIPlanHandler 保持一致，避免生成校验通过后 apply 只能跳过。
+func (c ClipMeta) SplitOffset(atSec float64) (int, bool) {
+	if c.FrameLength <= 0 || c.FrameFPS <= 0 || !finiteFloat(atSec) {
+		return 0, false
+	}
+	offset := int(atSec * float64(c.FrameFPS) * c.effectiveSpeed())
+	return offset, offset > 0 && offset < c.FrameLength
+}
+
+func (c ClipMeta) effectiveSpeed() float64 {
+	if !finiteFloat(c.Speed) || c.Speed <= 0 {
+		return 1
+	}
+	return c.Speed
 }
 
 // PlanItem 是剪辑计划的单个操作项 (L-06)。
@@ -548,18 +577,10 @@ func ValidatePlanOutput(in PlanInput, out PlanOutput) error {
 	if len(out.Items) > 100 {
 		return fmt.Errorf("too many plan items (max 100)")
 	}
-	clips := make(map[int64]float64, len(in.Clips))
-	for _, clip := range in.Clips {
-		if clip.ID > 0 {
-			clips[clip.ID] = clip.DurationSec
-		}
-	}
+	clips := append([]ClipMeta(nil), in.Clips...)
+	allowGeneratedClipIndex := false
 	for i, item := range out.Items {
-		duration, ok := clips[item.ClipID]
-		if item.ClipID == 0 && item.ClipIndex >= 0 && item.ClipIndex < len(in.Clips) {
-			legacy := in.Clips[item.ClipIndex]
-			duration, ok = legacy.DurationSec, legacy.ID > 0
-		}
+		clipIndex, ok := resolvePlanClipIndex(clips, item.ClipID, item.ClipIndex, allowGeneratedClipIndex)
 		if !ok {
 			return fmt.Errorf("item %d clip_id is not in input", i)
 		}
@@ -571,11 +592,44 @@ func ValidatePlanOutput(in PlanInput, out PlanOutput) error {
 		if !finiteFloat(item.AtSec) || item.AtSec < 0 {
 			return fmt.Errorf("item %d at_sec is invalid", i)
 		}
-		if item.Action == "split" && (item.AtSec <= 0 || item.AtSec >= duration) {
-			return fmt.Errorf("item %d split at_sec is out of range", i)
-		}
-		if item.Action == "speed" && (!finiteFloat(item.Speed) || item.Speed < 0.25 || item.Speed > 4) {
-			return fmt.Errorf("item %d speed is out of range", i)
+		switch item.Action {
+		case "split":
+			clip := clips[clipIndex]
+			if item.AtSec <= 0 || item.AtSec >= clip.PlaybackDurationSec() {
+				return fmt.Errorf("item %d split at_sec is out of range", i)
+			}
+			if clip.FrameLength > 0 && clip.FrameFPS > 0 {
+				if _, splitOK := clip.SplitOffset(item.AtSec); !splitOK {
+					return fmt.Errorf("item %d split at_sec is out of range", i)
+				}
+			}
+			right := clip
+			if clip.FrameLength > 0 && clip.FrameFPS > 0 {
+				offset, _ := clip.SplitOffset(item.AtSec)
+				clip.FrameLength = offset
+				right.FrameLength -= offset
+				clip.DurationSec = clip.PlaybackDurationSec()
+				right.DurationSec = right.PlaybackDurationSec()
+			} else {
+				clip.DurationSec = item.AtSec
+				right.DurationSec -= item.AtSec
+			}
+			right.ID = 0
+			clips[clipIndex] = clip
+			clips = append(clips, ClipMeta{})
+			copy(clips[clipIndex+2:], clips[clipIndex+1:])
+			clips[clipIndex+1] = right
+			allowGeneratedClipIndex = true
+		case "delete":
+			clips = append(clips[:clipIndex], clips[clipIndex+1:]...)
+		case "speed":
+			if !finiteFloat(item.Speed) || item.Speed < 0.25 || item.Speed > 4 {
+				return fmt.Errorf("item %d speed is out of range", i)
+			}
+			if clips[clipIndex].FrameLength <= 0 || clips[clipIndex].FrameFPS <= 0 {
+				clips[clipIndex].DurationSec *= clips[clipIndex].effectiveSpeed() / item.Speed
+			}
+			clips[clipIndex].Speed = item.Speed
 		}
 		for name, value := range item.Fields {
 			if !finiteFloat(value) {
@@ -584,6 +638,24 @@ func ValidatePlanOutput(in PlanInput, out PlanOutput) error {
 		}
 	}
 	return nil
+}
+
+func resolvePlanClipIndex(clips []ClipMeta, clipID int64, clipIndex int, allowGenerated bool) (int, bool) {
+	if clipID > 0 {
+		for i := range clips {
+			if clips[i].ID == clipID {
+				return i, true
+			}
+		}
+		return 0, false
+	}
+	if clipID != 0 || clipIndex < 0 || clipIndex >= len(clips) {
+		return 0, false
+	}
+	if clips[clipIndex].ID <= 0 && !allowGenerated {
+		return 0, false
+	}
+	return clipIndex, true
 }
 
 // finiteFloat 拒绝 NaN/Inf，避免非法数值进入计划 JSON 或时间线应用。
