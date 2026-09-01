@@ -35,6 +35,7 @@ import (
 func testServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	st, _ := store.Open(":memory:")
+	t.Cleanup(func() { _ = st.Close() })
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
 	a := auth.New("admin", string(hash))
 	srv := httptest.NewServer(New(Deps{Store: st, Auth: a, FPS: 30, SessionLocker: session.New()}))
@@ -116,6 +117,7 @@ func TestBrowseRejectsOutsideMediaRoots(t *testing.T) {
 func testServerWithStore(t *testing.T) (*httptest.Server, *store.Store) {
 	t.Helper()
 	st, _ := store.Open(":memory:")
+	t.Cleanup(func() { _ = st.Close() })
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
 	a := auth.New("admin", string(hash))
 	srv := httptest.NewServer(New(Deps{Store: st, Auth: a, FPS: 30, SessionLocker: session.New()}))
