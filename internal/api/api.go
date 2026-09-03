@@ -6714,6 +6714,7 @@ func (s *server) transformHandler(c *gin.Context) {
 
 	// P1-3 v3.5: 用 WithLock 串行化「读 clips → 修改字段 → 写回」整段临界区，防 TOCTOU 丢失更新（与 editWithHistory 对齐）。
 	var result []store.Clip
+	changed := false
 	if err := s.d.Store.WithLock(func() error {
 		clips, err := s.d.Store.ListClips(pid)
 		if err != nil {
@@ -6730,6 +6731,7 @@ func (s *server) transformHandler(c *gin.Context) {
 			return errClipNotFound
 		}
 
+		before := clips[idx]
 		manualChanged := body.Scale != nil || body.Rotation != nil || body.TX != nil || body.TY != nil
 		if body.TX != nil {
 			clips[idx].TX = *body.TX
@@ -6777,6 +6779,18 @@ func (s *server) transformHandler(c *gin.Context) {
 		if body.FadeOutSec != nil {
 			clips[idx].FadeOutSec = *body.FadeOutSec
 		}
+		// 与 ReplaceClipsTx 保持一致：比较持久化值而不是未归一化的请求值。
+		if clips[idx].Scale == 0 {
+			clips[idx].Scale = 1
+		}
+		if clips[idx].FitMode == "" {
+			clips[idx].FitMode = "contain"
+		}
+		changed = clips[idx] != before
+		if !changed {
+			result = clips
+			return nil
+		}
 
 		// 推送历史快照 + 替换片段在事务内原子完成 (H-2)
 		if err := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); err != nil {
@@ -6791,6 +6805,10 @@ func (s *server) transformHandler(c *gin.Context) {
 		} else {
 			c.JSON(500, gin.H{"error": logInternalError("api", err)})
 		}
+		return
+	}
+	if !changed {
+		c.JSON(200, gin.H{"clips": result})
 		return
 	}
 	// 把 transform 字段变更打包到 params，供策略权重判断 rotate/zoom 维度 (L-05)
