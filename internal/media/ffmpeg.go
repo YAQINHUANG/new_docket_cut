@@ -36,6 +36,8 @@ func ProxyVariantArgs(in, out string, height int, fps float64, hdr bool) []strin
 		"-r", trimNum(fps), "-vsync", "cfr",
 		"-c:v", VideoCodec, "-b:v", br,
 		"-c:a", "aac", "-b:a", "128k",
+		// 将 MP4 索引前置，避免浏览器首帧定位时额外读取文件尾部。
+		"-movflags", "+faststart",
 		out,
 	}
 }

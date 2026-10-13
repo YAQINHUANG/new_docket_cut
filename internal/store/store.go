@@ -562,7 +562,7 @@ func (s *Store) ensureColumnUserActions(col, decl string) error {
 	return s.ensureColumn("user_actions", col, decl)
 }
 
-// nzf 零值或负值回退默认值（用于 float64 字段，如 speed/volume 历史片段未设置时回退）
+// nzf 零值或负值回退默认值（用于 speed 等需要正值的字段）
 func nzf(v, def float64) float64 {
 	if v <= 0 {
 		return def
@@ -739,7 +739,7 @@ func (s *Store) duplicateProjectDataLocked(srcPID, dstPID int64, srcSources []So
 			fitMode = "contain"
 		}
 		r, err := tx.Exec(`INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			dstPID, newSourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse)
+			dstPID, newSourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), c.Volume, c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse)
 		if err != nil {
 			return fmt.Errorf("insert clip: %w", err)
 		}
@@ -1049,6 +1049,23 @@ func (s *Store) DeleteSourceIfUnreferenced(id int64) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, err := s.db.Exec("DELETE FROM sources WHERE id=? AND NOT EXISTS (SELECT 1 FROM clips WHERE source_id=?)", id, id)
+	if err != nil {
+		return false, err
+	}
+	n, err := r.RowsAffected()
+	return n == 1, err
+}
+
+// DeleteDuplicateSourceIfCurrent 仅在当前代次仍有同项目、同完整内容的 ready 源时删除临时源。
+func (s *Store) DeleteDuplicateSourceIfCurrent(id, projectID, generation, candidateID int64, contentHash string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, err := s.db.Exec(`DELETE FROM sources WHERE id=? AND project_id=? AND import_generation=?
+		AND EXISTS (SELECT 1 FROM projects WHERE id=?)
+		AND NOT EXISTS (SELECT 1 FROM clips WHERE source_id=?)
+		AND EXISTS (SELECT 1 FROM sources AS candidate WHERE candidate.id=? AND candidate.id<>sources.id
+			AND candidate.project_id=? AND candidate.status='ready' AND candidate.content_hash=? AND candidate.content_hash<>'')`,
+		id, projectID, generation, projectID, id, candidateID, projectID, contentHash)
 	if err != nil {
 		return false, err
 	}
@@ -1572,7 +1589,7 @@ func (s *Store) ReplaceClipsTx(tx *sql.Tx, projectID int64, clips []ClipInput) e
 		switch {
 		case c.ID != 0 && existing[c.ID] != 0:
 			res, err := tx.Exec(`UPDATE clips SET source_id=?,in_frame=?,out_frame=?,sort_order=?,tx=?,ty=?,scale=?,rotation=?,fit_mode=?,flip_h=?,flip_v=?,group_id=?,frame_fps=?,speed=?,volume=?,muted=?,brightness=?,contrast=?,saturation=?,temperature=?,tint=?,fade_in_sec=?,fade_out_sec=?,reverse=? WHERE id=? AND project_id=? AND EXISTS (SELECT 1 FROM sources WHERE id=? AND project_id=?)`,
-				c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.ID, projectID, c.SourceID, projectID)
+				c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), c.Volume, c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.ID, projectID, c.SourceID, projectID)
 			if err != nil {
 				return err
 			}
@@ -1584,7 +1601,7 @@ func (s *Store) ReplaceClipsTx(tx *sql.Tx, projectID int64, clips []ClipInput) e
 			}
 		case c.ID != 0:
 			res, err := tx.Exec("INSERT INTO clips(id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM sources WHERE id=? AND project_id=?)",
-				c.ID, projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.SourceID, projectID)
+				c.ID, projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), c.Volume, c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.SourceID, projectID)
 			if err != nil {
 				return err
 			}
@@ -1596,7 +1613,7 @@ func (s *Store) ReplaceClipsTx(tx *sql.Tx, projectID int64, clips []ClipInput) e
 			}
 		default:
 			res, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM sources WHERE id=? AND project_id=?)",
-				projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.SourceID, projectID)
+				projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), c.Volume, c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.SourceID, projectID)
 			if err != nil {
 				return err
 			}
@@ -2293,6 +2310,15 @@ func (s *Store) restoreProject(projectID int64, data SnapshotData) error {
 func unmarshalSnapshot(jsonStr string) (SnapshotData, error) {
 	var snap SnapshotData
 	if err := json.Unmarshal([]byte(jsonStr), &snap); err == nil && snap.Clips != nil {
+		var raw struct {
+			Clips json.RawMessage `json:"clips"`
+		}
+		if err := json.Unmarshal([]byte(jsonStr), &raw); err != nil {
+			return SnapshotData{}, fmt.Errorf("unmarshal snap clips: %w", err)
+		}
+		if err := defaultMissingSnapshotVolumes(raw.Clips, snap.Clips); err != nil {
+			return SnapshotData{}, err
+		}
 		return snap, nil
 	}
 	// 旧格式：裸 []ClipInput
@@ -2300,7 +2326,25 @@ func unmarshalSnapshot(jsonStr string) (SnapshotData, error) {
 	if err := json.Unmarshal([]byte(jsonStr), &inputs); err != nil {
 		return SnapshotData{}, fmt.Errorf("unmarshal snap: %w", err)
 	}
+	if err := defaultMissingSnapshotVolumes([]byte(jsonStr), inputs); err != nil {
+		return SnapshotData{}, err
+	}
 	return SnapshotData{Clips: inputs}, nil
+}
+
+func defaultMissingSnapshotVolumes(raw []byte, clips []ClipInput) error {
+	var fields []struct {
+		Volume *json.RawMessage `json:"volume"`
+	}
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return fmt.Errorf("unmarshal snap volumes: %w", err)
+	}
+	for i := range clips {
+		if fields[i].Volume == nil {
+			clips[i].Volume = 1
+		}
+	}
+	return nil
 }
 
 // Redo 事务化：读当前快照→插入 undo→删除 redo→restoreProject 全部在同一事务内 (T2)。

@@ -14,13 +14,17 @@ export function pinchZoom(startPx: number, dist0: number, dist1: number, min = 0
 export function thumbSlots(
   clipInFrame: number, clipOutFrame: number,
   wClip: number, fps: number, thumbW: number,
+  visibleStart = 0, visibleEnd = wClip,
 ): { offsetX: number; sec: number }[] {
   if (thumbW <= 0 || wClip <= 0) return [];
   if (fps <= 0) fps = 30;
   const lenFrames = clipOutFrame - clipInFrame;
   const n = Math.max(1, Math.ceil(wClip / thumbW));
   const slots: { offsetX: number; sec: number }[] = [];
-  for (let k = 0; k < n; k++) {
+  // 保留原槽位索引和包含相交边界，只生成视口相交的槽位。
+  const first = Math.max(0, Math.ceil((visibleStart - thumbW) / thumbW));
+  const last = Math.min(n - 1, Math.floor(visibleEnd / thumbW));
+  for (let k = first; k <= last; k++) {
     const centerPx = Math.min(k * thumbW + thumbW / 2, wClip);
     const frac = wClip > 0 ? centerPx / wClip : 0;
     const sec = Math.floor((clipInFrame + frac * lenFrames) / fps);

@@ -13,6 +13,8 @@ import (
 	"math"
 	"net/http"
 	"time"
+
+	"videoeditor/internal/timeline"
 )
 
 // Client 抽象 LLM 客户端能力：生成剪辑计划与描述图片 (L-06)。
@@ -632,7 +634,7 @@ func ValidatePlanOutput(in PlanInput, out PlanOutput) error {
 			clips[clipIndex].Speed = item.Speed
 		}
 		for name, value := range item.Fields {
-			if !finiteFloat(value) {
+			if err := timeline.ValidateTransformField(name, value); err != nil {
 				return fmt.Errorf("item %d field %q is invalid", i, name)
 			}
 		}

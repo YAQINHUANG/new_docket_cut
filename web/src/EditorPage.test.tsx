@@ -3383,3 +3383,39 @@ describe("EditorPage D16 对抗性回归 (v3.4)", () => {
     expect(timelinePropsHolder.current!.scrollSec).toBe(1);
   });
 });
+
+describe("EditorPage F5 统一弱网与滚动状态", () => {
+  beforeEach(() => resetMocks());
+  afterEach(() => { Reflect.deleteProperty(navigator, "connection"); });
+
+  it("仅弱网活动手势同时延迟时间线和预览，网络变化、播放与松手立即解除", async () => {
+    const connection = Object.assign(new EventTarget(), { effectiveType: "4g", rtt: 50 });
+    Object.defineProperty(navigator, "connection", { configurable: true, value: connection });
+    const subscribe = vi.spyOn(connection, "addEventListener");
+    const unsubscribe = vi.spyOn(connection, "removeEventListener");
+    const view = render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(previewPropsHolder.current).toBeTruthy());
+    const scroll = (active: boolean) => (timelinePropsHolder.current!.onScrubbingChange as (value: boolean) => void)(active);
+    const play = (playing: boolean) => (previewPropsHolder.current!.onPlayingChange as (value: boolean) => void)(playing);
+    const expectDeferred = (deferred: boolean) => {
+      expect(timelinePropsHolder.current!.deferMediaRequests).toBe(deferred);
+      expect(previewPropsHolder.current!.deferMediaRequests).toBe(deferred);
+    };
+    act(() => scroll(true));
+    expectDeferred(false);
+    for (const [effectiveType, rtt, deferred] of [["2g", 0, true], ["3g", 0, true], ["4g", 500, false], ["4g", 501, true]] as const) {
+      act(() => { Object.assign(connection, { effectiveType, rtt }); connection.dispatchEvent(new Event("change")); });
+      expectDeferred(deferred);
+      expect(previewPropsHolder.current!.lowBandwidth).toBe(deferred);
+    }
+    act(() => play(true));
+    expectDeferred(false);
+    act(() => play(false));
+    expectDeferred(true);
+    act(() => scroll(false));
+    expectDeferred(false);
+    expect(subscribe.mock.calls.filter(call => call[0] === "change")).toHaveLength(1);
+    view.unmount();
+    expect(unsubscribe).toHaveBeenCalledWith("change", expect.any(Function));
+  });
+});

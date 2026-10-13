@@ -2,28 +2,26 @@
 
 **修订历史：**
 
-- V5 (2026-08-11): 同步 AUDIT-001～005 整改后的 Source ownership/历史引用删除防线、必需迁移 fail-closed、统一 AI 计划校验、Origin gate 和 provider 错误隔离边界。
-- V6 (2026-08-13): 基于 `codex/audit-001-005-redroid@c09b4cc3b0c021ef6194776b52bad9c205f76691` 补齐 orphan 列表与删除入口的全局 Source 引用保护；通过 Store 定向测试、临时 SQLite/DataDir 和真实 httptest handler 验证 409、DB 行、B clip 与五类文件保留。当前仍为未提交本地 WIP。
-- V7 (2026-08-18): 核对 `codex/audit-001-005-redroid@d0ce7fa550a62a69525e73ebbcf83c8159cf6e7e` 已推送；继续收口 AUDIT-001 的 Source 删除与新 clip/Source copy 并发边界。本轮本地改动仍为未提交 WIP，Issue #1 等待 Web Fix Review，不能表述为已完成。
-- V8 (2026-08-20): `codex/audit-001-005-redroid@6ba14316454e1c695ddd3166943359f906c3bc3c` 已提交并推送，完成 AUDIT-006 异步 import 生命周期与 PR #6 P2 路径级 cleanup lease/manifest 收口；全量 Go、vet、staticcheck、定向 race、Markdownlint 和 CodeGraph 验证通过，当前工作树干净。真实 NAS、生产文件系统、实体设备和 Web A Final Acceptance 仍未完成，不能扩大为生产通过。
-- V9 (2026-08-21): 基于当前 `23ba6397984506bba3923b6d13f8546f137d03d3` 重新执行 Go/前端全量测试、vet、staticcheck、TypeScript、生产构建和受控 Chromium 冒烟；Go 与前端全量测试、静态检查、构建均通过，浏览器冒烟三组视口六个 Tab 共 18 个场景全部通过且无溢出，Docker daemon 未运行仍保持阻断标记。
-- V10 (2026-08-21): 完成当前 SHA 的 API 并发门禁复核：短模式 20 轮通过（374.451 秒），设计内置 95 秒超时路径单独通过（90.503 秒）；同一集合使用 300 秒预算的首次尝试因累计耗时超时，已证明是预算不足而非测试断言失败。
-- V4 (2026-08-10): 将状态快照基线改为任务开始时动态确认的口径，移除会话级 Git 状态，并验证最近业务代码基线未变化。
-- V1-V3 (2026-08-10): 建立独立状态真源，收敛治理入口、工程流程、长期红线和历史资料边界。
+- V1-V4 (2026-08-10): 建立独立状态真源、收敛治理入口与长期红线，并将快照基线改为任务开始时动态确认。
+- V5-V10 (2026-08-11—2026-08-21): 记录 AUDIT-001～006 的 Source 引用保护、迁移 fail-closed、AI 计划校验、异步导入生命周期和路径级清理收口；历史测试只适用于各自快照。
+- V11-V17 (2026-10-11): 汇总五项整改各阶段 Go、前端、Docker 和浏览器证据；旧首帧样本当时未达标，测试结论仅适用于原记录快照。
+- V18 (2026-10-13): 更新新镜像 P-03 受控结果、ABBA 与 F3 证据边界，纠正首帧目标时间措辞；记录用户已授权的连续交付和最终候选身份门禁。
+- V19 (2026-10-13): 更正候选 Tree 的暂存、隔离测试和复审顺序，区分 V2 正式采样前中止的 attempt 1，并校正 F5 中线与 Docker 历史/当前镜像状态。
 
-## 1. 快照边界
+## 1. 累计基线快照
 
-| 项目 | 当前事实 |
+| 项目 | 启动快照（2026-10-11） |
 | --- | --- |
 | 产品 | 手机端远程视频编辑器，面向 NAS/远程部署与移动端操作。 |
-| 基线分支 | `main`。 |
-| 状态快照起始基线 | `48f0efb41e8386b5df0b4e8755ab1ac55925c9df`；本次状态整理开始时的真实 `HEAD`。 |
-| 最近业务代码基线 | `1fdca6e8fc119767e6fbf16ac21604d2bc001ae7`；已核对其后至状态快照起始基线的提交，均只修改治理 Markdown。 |
-| 当前 GitHub HEAD | 每次任务开始时通过 `git fetch origin`、`git rev-parse HEAD` 和 `git rev-parse origin/main` 动态确认；本文件不维护固定 SHA。 |
+| 基线分支 | `main`，SHA `8a901dd41e254419456c2b8a85e4a1f8e669f840`，Tree `208a6267d0f7dcdbd9352baec87eb671a7db9859`。 |
+| 累计候选分支 | `codex/issue-undo-noop-transform-history-v1`，HEAD/upstream `c0d3f8b5f5d6e3bdd2f998010f32e354da42ed29`，Tree `e2174c0ed47dcde4fe8aa68ae02dfee101d915f2`，领先 main 9 个提交。 |
+| 当前工作树 | 候选目录 `D:/Dev/new_docket_cut-issue-undo-noop-v1`；源码与测试含未提交 WIP，不能把 HEAD/远端 Tree 当成本轮源码 Tree。主目录 `E:/Qin/ai/new_docket_cut` 保持 clean。 |
+| 治理来源 | `GOVERNANCE_SOURCE_BRANCH = main`；当前读取的治理内容在 main 与候选之间一致。 |
 | 远程事实源 | `origin`：`https://github.com/YAQINHUANG/new_docket_cut.git`。 |
-| 快照时间 | 2026-08-10。 |
+| CodeGraph | 主目录历史索引为 205 个文件、3676 个节点、10663 条边；候选 10 月 11 日记录为 219 个文件、3922 个节点、12582 条边。10 月 13 日最终 sync/status 为 220 个文件、3936 个节点、12555 条边、12.35 MB，`Already up to date`、无待同步项；日志 `.ai/first-frame-20261011/resumed-20261013-codegraph-final.log`。 |
+| 快照时间 | 2026-10-11；当前首帧和授权状态另见第 8 节。 |
 
-本文记录的是可追溯状态，不替代运行时测试。后续任务必须先执行 `AGENTS.md` 的启动命令，并按当前 SHA 更新结论。
+本表保留 10 月 11 日任务启动时的基线，不代表 10 月 13 日最终候选身份。本文其他历史事实不因本轮更新而变成当前 Tree 证明。后续任务必须先执行 `AGENTS.md` 的启动命令，并按当前 SHA 更新结论。
 
 `PROJECT-AGENT-OVERLAY.md` 只保留长期项目红线；现行流程以 `AGENTS.md` 和 `AI-ENGINEERING-WORKFLOW.md` 为准，历史流程资料不覆盖现行规则。
 
@@ -60,9 +58,9 @@
 - [`superpowers/specs/2026-08-07-ollama-ai-plan-design.md`](superpowers/specs/2026-08-07-ollama-ai-plan-design.md)
 - [`superpowers/plans/2026-08-07-ollama-ai-plan.md`](superpowers/plans/2026-08-07-ollama-ai-plan.md)
 
-## 5. 本地验证快照
+## 5. 历史本地验证快照（截至 2026-08-21）
 
-以下是最近一次实际修改业务代码基线 `1fdca6e8fc119767e6fbf16ac21604d2bc001ae7` 上的有效验证证据；本节不用于声明当前 GitHub HEAD。
+以下结果来自历史业务代码基线 `1fdca6e8fc119767e6fbf16ac21604d2bc001ae7` 和 2026-08-21 快照；不证明 2026-10-11 候选 WIP 的状态。
 
 | 验证 | 证据 SHA | 结果 | 证据边界 |
 | --- | --- | --- | --- |
@@ -73,30 +71,30 @@
 | `git diff --check` | `1fdca6e8fc119767e6fbf16ac21604d2bc001ae7` | 通过。 | 基线提交前的文本空白检查。 |
 | CodeGraph `status` / `sync` | `1fdca6e8fc119767e6fbf16ac21604d2bc001ae7` | 通过，索引已是最新。 | 静态代码索引，不是运行时验收。 |
 
-### 当前 SHA 复核（2026-08-21）
+### 历史 SHA 复核（2026-08-21）
 
-当前复核基线为 `codex/audit-001-005-redroid@23ba6397984506bba3923b6d13f8546f137d03d3`，本地与远程同名分支 SHA 一致，工作树干净。
+历史复核基线为 `codex/audit-001-005-redroid@23ba6397984506bba3923b6d13f8546f137d03d3`；当时本地与远程同名分支 SHA 一致，工作树干净。
 
 | 验证 | 结果 | 证据边界 |
 | --- | --- | --- |
-| `go test -tags test ./... -short -count=1 -timeout 300s` | 退出码 0，所有有测试包通过。 | 当前 SHA 的本地 Go 单元/集成测试；不替代 NAS、设备或生产环境。 |
-| `npx.cmd vitest run --pool=threads --maxWorkers=1` | 43 个测试文件、901 个测试通过，退出码 0。 | 当前 SHA 的前端回归；测试环境 Canvas/Media `Not implemented` 提示未造成失败。 |
-| `go vet -tags test ./...` / `staticcheck -tags test ./...` | 均退出码 0。 | 当前 SHA 静态检查。 |
-| `npx.cmd tsc -b --pretty false` / `npm.cmd run build` | 均退出码 0。 | 当前 SHA TypeScript 与生产前端构建。 |
-| `go test -tags test ./internal/api -short -run "AIPlan\|V539\|Concurrent" -count=20 -timeout 600s` | 退出码 0，20 轮通过，耗时 374.451 秒。 | 当前 SHA 的并发、AI 计划和 V539 回归；`-short` 只跳过明确标记的长超时测试。 |
-| `go test -tags test ./internal/api -run '^TestGenerateAIPlanTimeout$' -count=1 -timeout 180s` | 退出码 0，耗时 90.503 秒。 | 当前 SHA 的设计内置长超时路径单轮验证。 |
+| `go test -tags test ./... -short -count=1 -timeout 300s` | 退出码 0，所有有测试包通过。 | 当时 SHA 的本地 Go 单元/集成测试；不替代 NAS、设备或生产环境。 |
+| `npx.cmd vitest run --pool=threads --maxWorkers=1` | 43 个测试文件、901 个测试通过，退出码 0。 | 当时 SHA 的前端回归；测试环境 Canvas/Media `Not implemented` 提示未造成失败。 |
+| `go vet -tags test ./...` / `staticcheck -tags test ./...` | 均退出码 0。 | 当时 SHA 静态检查。 |
+| `npx.cmd tsc -b --pretty false` / `npm.cmd run build` | 均退出码 0。 | 当时 SHA TypeScript 与生产前端构建。 |
+| `go test -tags test ./internal/api -short -run "AIPlan\|V539\|Concurrent" -count=20 -timeout 600s` | 退出码 0，20 轮通过，耗时 374.451 秒。 | 当时 SHA 的并发、AI 计划和 V539 回归；`-short` 只跳过明确标记的长超时测试。 |
+| `go test -tags test ./internal/api -run '^TestGenerateAIPlanTimeout$' -count=1 -timeout 180s` | 退出码 0，耗时 90.503 秒。 | 当时 SHA 的设计内置长超时路径单轮验证。 |
 | 同一短模式集合使用 `-timeout 300s` | 退出码 1，约 300 秒测试超时；单轮基线为 19.434 秒。 | 门禁预算不足；不作为业务代码断言失败，正确的 600 秒预算已通过。 |
-| `node.exe scripts/browser-smoke-v539.mjs` | `[v5.39] PASS`；三组视口 × 六个 Tab 共 18 个场景，全部 `failed=0`，页面和 `.phone` 溢出均为 0。 | 当前构建、临时 Go 服务和受控 Chromium；报告见 [`report-v539.json`](test-results-browser-v539/report-v539.json)，不等同实体设备或生产 HTTPS。 |
-| CodeGraph status | 205 个文件、3666 个节点、9177 条边；当前无已知待同步代码变更。 | 静态索引，不是运行时验收。 |
+| `node.exe scripts/browser-smoke-v539.mjs` | `[v5.39] PASS`；当时三组视口 × 六个 Tab 共 18 个场景，全部 `failed=0`，页面和 `.phone` 溢出均为 0。 | 当时构建、临时 Go 服务和受控 Chromium；报告见 [`report-v539.json`](test-results-browser-v539/report-v539.json)，不等同实体设备或生产 HTTPS。 |
+| 2026-08-21 CodeGraph status | 205 个文件、3666 个节点、9177 条边；当时无已知待同步代码变更。 | 历史静态索引，不是运行时验收。 |
 
-`go vet`、`staticcheck` 和完整前端套件的历史缺口已由本节当前 SHA 证据补齐。
+`go vet`、`staticcheck` 和完整前端套件的历史缺口由本节所列 2026-08-21 SHA 证据补齐。
 
 ## 6. 运行时与外部验收矩阵
 
 | 场景 | 最新已知证据 | 当前结论 |
 | --- | --- | --- |
-| 本地 Docker/compose | 2026-08-21 `docker compose version` 可用，但 `docker version` 无法连接 `dockerDesktopLinuxEngine`；未运行当前 compose。 | `【阻断】`；Docker daemon 未运行，不能宣称当前 SHA 的 Docker/compose 通过。 |
-| 当前 SHA 受控 Chromium | 2026-08-21 使用当前 `web/dist`、临时 Go 服务和 Chromium 149.0.7827.55 完成三组视口 × 六个 Tab 的 18 个场景，全部通过；服务和浏览器清理均 `ok=true`。 | `CONTROLLED_LOCAL_BROWSER`；不等同实体设备、真实 NAS 或可信生产 HTTPS。 |
+| 本地 Docker/compose | 10 月 11 日历史受控导出镜像 `sha256:e5324650f3f2ff3d227f40697d925f21d3d802d42dc2698584b553217c8ccec7` 当时在 Docker Desktop `desktop-linux` 运行；60 秒/1080p API 导出分别测 volume=0、1 各 1 次，规格与音量断言通过。2026-08-21 曾无法连接 `dockerDesktopLinuxEngine`，仅作历史记录。 | 本地容器正确性样本通过；每种音量仅 1 个样本，不报告分位数，不代表 NAS、QSV、实体设备或生产环境吞吐。 |
+| 历史受控 Chromium | 2026-08-21 使用当时 `web/dist`、临时 Go 服务和 Chromium 149.0.7827.55 完成三组视口 × 六个 Tab 的 18 个场景；服务和浏览器清理均 `ok=true`。 | 历史 `CONTROLLED_LOCAL_BROWSER`；不等同当前候选、实体设备、真实 NAS 或可信生产 HTTPS。 |
 | Ollama 隔离服务 | 2026-08-07 记录过 `202 → pending → applied` 的非空计划链路。 | 历史本地模型证据；需要使用当前 SHA 和当前环境重新验证。 |
 | Redroid 5554 PWA | 2026-08-07 记录过生成、查看并接受一项计划。 | `CONTROLLED_PWA_REDROID_SUBSTITUTE`，不等同实体设备。 |
 | Redroid 原生 HTTPS | 2026-08-05 记录登录、导入、编辑和 480p 导出。 | `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不等同可信生产 HTTPS。 |
@@ -106,17 +104,35 @@
 
 低等级证据不能覆盖高等级验收。Redroid、mock、受控浏览器、受控 HTTPS、历史报告和单一端点观测都必须保留原有等级标签。
 
-## 7. 当前阻断与剩余风险
+## 7. 当前外部阻断与剩余风险（2026-10-13）
 
 - 飞牛上的实际项目服务地址/API、授权 SMB 账号和可控的真实媒体环境未提供。
 - 可信生产 HTTPS 所需真实 CA 与主机配置未提供；不得用自签名或跳过校验替代。
 - 实体 Android、iOS、鸿蒙设备和人工触控/性能证据未取得。
-- NAS 大文件导入取消、弱网、源变更和 P-03/P-04/P-08 真机原始性能数据未闭合。
+- NAS 大文件导入取消、真实设备 P-04/P-08 原始性能数据未闭合。P-03 桌面端 10 月 11 日 n=5 的 2 次超时是历史观察；10 月 13 日新镜像受控样本另见第 8 节，不代表实体设备或生产验收。
 - release keystore 和正式签名发布包未提供。
 
 这些不是软件测试失败；在缺少对应外部条件时应明确写为 `【阻断】`，而不是降低验收目标。
 
-## 8. 后续工作入口
+## 8. 本轮交付与 P-03 当前状态
+
+五项整改历史和较早首帧样本见 [五项交付阻断整改报告](reports/2026-10-11-delivery-five-blockers-report.md)；10 月 13 日首帧专项目标与新证据见 [首帧延迟专项报告](reports/2026-10-11-first-frame-latency-report.md)。用户于 10 月 13 日明确授权在当前冻结范围内连续完成，并在同 Tree 隔离候选测试与独立审核通过后按精确白名单提交、推送，再进行网页最新 Pro 只读复审。此授权取代先前审核后提交/禁止 Git 的任务边界，但不改变冻结范围、WIP 保护或候选身份门禁。
+
+用户范围内的 WIP 复核比对启动时 672 项文件哈希；根代理记录仅有两项 FFmpeg 源码/测试文件与三项既有文档发生允许变化，其余无意外漂移，核验见忽略文件 `.ai/first-frame-20261011/preserved-wip-check.json`。新首帧报告为本次新增文档。最终暂存范围仍须由根代理按实际 diff 精确核验。
+
+首帧实现的生产变更仅为 `internal/media/ffmpeg.go` 代理 MP4 参数增加 `-movflags +faststart`；对应测试为 `internal/media/ffmpeg_test.go` 与 `internal/media/ffmpeg_proxy_integration_test.go`。开发日志记录 Go 定向、Media 全量、Go short、vet、staticcheck、Vitest 45 文件/915 项、TypeScript 和 Web build 均通过；一轮早期 Vitest 被用户中断，未计为通过。当前完成验证的隔离镜像为 `sha256:fa4d35121275a2dff1643e86d78bcdb5d3581da5a882c5a153239ac11a6866b1`，现已停止；四个代理的完整媒体验证及镜像身份见[首帧专项报告](reports/2026-10-11-first-frame-latency-report.md)第 2 节。
+
+10 月 13 日新镜像连续 20 个有效样本 p50/p95/max 为 154.4/205.5/254.8 ms，0 次超过 1 秒；同日固定 ABBA 五轮共 20 次全部有效，旧组 n=10 p50/p95/max 为 164.8/219.1/219.1 ms，新组 n=10 为 148.0/186.4/186.4 ms，五轮新均值均较低。旧镜像 n=20 是 10 月 11 日跨日历史基线，不能称为同日新旧各 20 次对照。ABBA 样本小、固定顺序；10 月 11 日 n=5 的历史超时唯一原因仍未证实。因此当前仅记 `CONTROLLED_LOCAL_P03: PASS`，不代表真实弱网、NAS/QSV、实体手机或生产验收。
+
+V2 正式采样前中止的 attempt 1 曾启动采样；因版本化文件名被误作 URL、match 缺失并遇旧 Cookie 切换服务 open 409，该尝试中止并记为 `valid=0, invalid=1`，不属于后续有效 V2 系列，也不计入正式样本。路由 HEAD 404 误判和 `reauthenticated=false` 误判均按 GET/原始认证数据更正；contain 画面实际由 `previewGeometry/fitScale` 几何等比居中实现，CSS `object-fit` 是 `fill`。报告列出更正及证据边界。
+
+同镜像另有 F3 去重观察：HTTP 202/pending 的重复源约 2.149 秒后从 sources 列表移除，记录一次 WS exists、自动刷新及最终两条 ready；未捕获临时 pending DOM，且短时 0.1 CPU 限额已恢复，不计为首帧性能样本。该验证镜像的源码清单 214 项和 dist 清单 23 项均无 hash 漂移，server 与来源匹配；完整证据保存在忽略目录，不能作为网页远端审核者可见或独立执行的证明。
+
+报告形成时最终候选 Tree、`CANDIDATE_TEST_ATTESTATION` 与最终同 Tree 独立绑定尚未建立。此时 Astra 结论为 `LOCAL_B_PRELIMINARY_REVIEW: ADVISORY` / `PASS_WITHOUT_BINDING`，不得等同最终审核或提交资格；后续精确候选测试和绑定由根代理继续记录。
+
+五项整改的开发命令、历史 RED 与受控 Docker、浏览器、race 证据仍以五项报告为准；本状态文件只保留当前门禁和摘要，避免把历史快照复述成最新结果。实体设备、NAS/fnOS、可信生产 HTTPS、签名发布包与 NAS/QSV 验收仍未闭合。
+
+## 9. 后续工作入口
 
 不得自动启动业务切片。任何新任务都要先按 [`../AGENTS.md`](../AGENTS.md) 判定风险等级，并从以下入口之一开始：
 
@@ -125,7 +141,7 @@
 - 外部验收：先获得目标设备、NAS、凭证或证书的明确授权，再执行最小必要操作。
 - 文档或流程变更：核对本文件、工程工作流和项目红线是否一致，避免重复事实源。
 
-## 9. 关联文档与维护规则
+## 10. 关联文档与维护规则
 
 | 目的 | 文档 |
 | --- | --- |

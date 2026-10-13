@@ -119,9 +119,6 @@ func InsertAfter(cs []TClip, afterClipID int64, nc TClip) ([]TClip, error) {
 	if nc.Speed == 0 {
 		nc.Speed = 1.0
 	}
-	if nc.Volume == 0 {
-		nc.Volume = 1.0
-	}
 	if nc.Contrast == 0 {
 		nc.Contrast = 1.0
 	}

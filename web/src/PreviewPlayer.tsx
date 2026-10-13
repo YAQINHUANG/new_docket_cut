@@ -7,6 +7,7 @@ import { clipAtSec, totalSec, clipStartsSec, rulerLabelSec, fpsOfClip } from "./
 import { interpolateSorted } from "./keyframeMath";
 import { displayDims } from "./mediaFmt";
 import { hapticLight } from "./native";
+import { useLowBandwidth } from "./useLowBandwidth";
 
 const GEAR_STEPS = [1, 5, 10, 30, 60];
 // 调速循环档位 + seek 节流阈值（秒）：低于阈值不触发 seek，避免微小抖动重复定位
@@ -36,6 +37,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   showProgress = false,
   transformMode = 'off' as const,
   onToggleTransformMode,
+  lowBandwidth,
+  deferMediaRequests = false,
 }: {
   clips: Clip[];
   sources: Source[];
@@ -59,6 +62,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   showProgress?: boolean;
   transformMode?: 'off' | 'scale' | 'rotate';
   onToggleTransformMode?: (mode: 'off' | 'scale' | 'rotate') => void;
+  lowBandwidth?: boolean;
+  deferMediaRequests?: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const bgVideoRef = useRef<HTMLVideoElement>(null); // 模糊背景层视频
@@ -66,22 +71,18 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   const [gear, setGear] = useState(1);
   // 控制栏可隐藏，避免遮挡视频画面
   const [controlsVisible, setControlsVisible] = useState(true);
-  // F-02 弱网自动降级 480p：监听 navigator.connection，2g/3g 或 rtt>500ms 切到 proxy480
-  const [useLowProxy, setUseLowProxy] = useState(false);
-  useEffect(() => {
-    const nav = navigator as unknown as { connection?: { effectiveType?: string; rtt?: number; addEventListener?: (t: string, cb: () => void) => void; removeEventListener?: (t: string, cb: () => void) => void } };
-    const conn = nav.connection;
-    if (!conn) return;
-    const update = () => {
-      const effectiveType = conn.effectiveType ?? "";
-      const rtt = conn.rtt ?? 0;
-      // 弱网条件：2g/3g 或 rtt > 500ms
-      setUseLowProxy(effectiveType === "2g" || effectiveType === "3g" || rtt > 500);
-    };
-    update();
-    conn.addEventListener?.("change", update);
-    return () => conn.removeEventListener?.("change", update);
-  }, []);
+  const detectedLowBandwidth = useLowBandwidth(lowBandwidth === undefined);
+  const useLowProxy = lowBandwidth ?? detectedLowBandwidth;
+  const deferSeek = deferMediaRequests && !playing;
+  const deferSeekRef = useRef(deferSeek);
+  const seekGenerationRef = useRef(0);
+  if (deferSeekRef.current !== deferSeek) seekGenerationRef.current++;
+  deferSeekRef.current = deferSeek;
+  // 时间线读数继续变化，媒体源、档位和定位目标保留最后一次显示值。
+  const displayedTargetRef = useRef({ sec: currentSec, lowProxy: useLowProxy, fitMode });
+  if (!deferSeek) displayedTargetRef.current = { sec: currentSec, lowProxy: useLowProxy, fitMode };
+  const mediaSec = displayedTargetRef.current.sec;
+  const mediaFitMode = displayedTargetRef.current.fitMode;
   const secRef = useRef(currentSec);
   const onSeekSecRef = useRef(onSeekSec);
   const onPlayingChangeRef = useRef(onPlayingChange);
@@ -113,8 +114,13 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const clip = useMemo(() => clipAtSec(clips, sources, currentSec), [clips, sources, currentSec]);
+  const clip = useMemo(() => clipAtSec(clips, sources, mediaSec), [clips, sources, mediaSec]);
   const source = useMemo(() => clip ? sources.find((s) => s.id === clip.source_id) ?? null : null, [clip, sources]);
+  // 代理档位在弱网滚动时随显示目标冻结，避免滚动中换源。
+  const use480 = displayedTargetRef.current.lowProxy && !!source?.proxy480;
+  const proxyUrl = use480 && source
+    ? proxyMediaURL(source.id, "480")
+    : source ? proxyMediaURL(source.id) : "";
   const total = useMemo(() => totalSec(clips, sources), [clips, sources]);
   // 与后端 effectiveFPS 一致：fps 无效时回退 30（后端 default_fps 默认 30）。
   // 若后端配置了非 30 的 default_fps，需从项目配置获取后传入此组件。
@@ -135,14 +141,14 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   // v4.2 2.3: clipIdx O(N) findIndex 提升到 useMemo，播放时每帧不再重复线性扫描
   const clipIdx = useMemo(() => clip ? clips.findIndex((c) => c.id === clip.id) : -1, [clip, clips]);
   const clipStartSec = clipIdx >= 0 ? starts[clipIdx] : 0;
-  const srcSec = clip ? (clipFps > 0 ? clip.in_frame / clipFps : 0) + (currentSec - clipStartSec) * (clip.speed ?? 1) : 0;
+  const srcSec = clip ? (clipFps > 0 ? clip.in_frame / clipFps : 0) + (mediaSec - clipStartSec) * (clip.speed ?? 1) : 0;
   const srcFrame = clipFps > 0 ? Math.round(srcSec * clipFps) : 0; // 当前片段真实源帧(用于显示), v4.0 P1-SRC-1 防NaN
   // seekResume 闭包防陈旧：同步最新 srcSec，loadedmetadata 事件触发时读 ref.current (M-1)
   const srcSecRef = useRef(srcSec);
   srcSecRef.current = srcSec;
 
   // 关键帧插值：根据当前片段内时间用 interpolateKeyframes 计算属性值，有结果则覆盖静态值
-  const tInClip = clip ? currentSec - clipStartSec : 0;
+  const tInClip = clip ? mediaSec - clipStartSec : 0;
   // v4.2 P1-FE-1: 预排序 keyframeMap，避免每帧 7 次 filter+sort+分配
   const keyframeMap = useMemo(() => {
     const map = new Map<string, Keyframe[]>();
@@ -171,11 +177,19 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       scale: interpScale ?? transform.scale,
       rotation: interpRotation ?? transform.rotation,
     };
-    return previewGeometry(effTransform, srcW, srcH, visualContainerW, visualContainerH, fitMode);
-  }, [transform, interpTx, interpTy, interpScale, interpRotation, srcW, srcH, visualContainerW, visualContainerH, fitMode]);
+    return previewGeometry(effTransform, srcW, srcH, visualContainerW, visualContainerH, mediaFitMode);
+  }, [transform, interpTx, interpTy, interpScale, interpRotation, srcW, srcH, visualContainerW, visualContainerH, mediaFitMode]);
   const effBrightness = interpBrightness ?? brightness;
   const effContrast = interpContrast ?? contrast;
   const effSaturation = interpSaturation ?? saturation;
+
+  useEffect(() => {
+    seekGenerationRef.current++;
+    if (pendingSeekRafRef.current != null) {
+      cancelAnimationFrame(pendingSeekRafRef.current);
+      pendingSeekRafRef.current = null;
+    }
+  }, [proxyUrl]);
 
   // 拖动定位时（未播放）把代理视频 seek 到中线所在帧，让预览实时显示当前画面。
   // rAF 节流：快速连续 srcSec 变化（如拖动时间线）合并为单次 rAF 回调，仅最后一次值生效，
@@ -183,9 +197,9 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   useEffect(() => {
     const v = videoRef.current;
     const bg = bgVideoRef.current;
-    if (!v || !clip || playing) {
+    if (!v || !clip || playing || deferSeek) {
       // 暂停→播放切换时取消待执行 rAF，避免回调把视频 seek 回旧位置导致画面回跳(M1)
-      if (playing && pendingSeekRafRef.current != null) {
+      if (pendingSeekRafRef.current != null) {
         cancelAnimationFrame(pendingSeekRafRef.current);
         pendingSeekRafRef.current = null;
       }
@@ -196,7 +210,9 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     // 总是更新最新目标值；若已有 rAF pending 则跳过调度（节流核心）
     pendingSeekValueRef.current = t;
     if (pendingSeekRafRef.current != null) return;
+    const generation = seekGenerationRef.current;
     pendingSeekRafRef.current = requestAnimationFrame(() => {
+      if (deferSeekRef.current || playingRef.current || generation !== seekGenerationRef.current) return;
       pendingSeekRafRef.current = null;
       const latest = pendingSeekValueRef.current;
       if (Math.abs(v.currentTime - latest) > SEEK_THRESHOLD_SEC) {
@@ -207,11 +223,12 @@ export const PreviewPlayer = memo(function PreviewPlayer({
         try { bg.currentTime = latest; } catch { /* no-op */ }
       }
     });
-  }, [srcSec, clip?.id, playing]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [srcSec, clip?.id, playing, deferSeek]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 组件卸载时取消待执行的 rAF，防止泄漏
   useEffect(() => {
     return () => {
+      seekGenerationRef.current++;
       if (pendingSeekRafRef.current != null) {
         cancelAnimationFrame(pendingSeekRafRef.current);
         pendingSeekRafRef.current = null;
@@ -224,26 +241,35 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   useEffect(() => {
     const v = videoRef.current;
     const bg = bgVideoRef.current;
-    if (!v || !clip) return;
-    const seekResume = () => {
+    if (!v || !clip || deferSeek) return;
+    let active = true;
+    const seekResume = (video: HTMLVideoElement) => {
+      if (!active || deferSeekRef.current) return;
       // 读 ref.current 而非闭包变量，避免事件触发延迟期间 srcSec/playing 已变化导致用旧值 seek (M-1)
       const t = srcSecRef.current;
       if (Number.isFinite(t)) {
-        try { v.currentTime = t; } catch { /* no-op */ }
-        if (bg) try { bg.currentTime = t; } catch { /* no-op */ }
+        try { video.currentTime = t; } catch { /* no-op */ }
       }
       if (playingRef.current) {
-        v.play().catch(() => {});
-        if (bg) bg.play().catch(() => {});
+        video.play().catch(() => {});
       }
     };
-    if (v.readyState >= 1) {
-      seekResume();
-    } else {
-      v.addEventListener("loadedmetadata", seekResume, { once: true });
-      return () => v.removeEventListener("loadedmetadata", seekResume);
+    const pending: Array<{ video: HTMLVideoElement; listener: () => void }> = [];
+    for (const video of [v, bg]) {
+      if (!video) continue;
+      const listener = () => seekResume(video);
+      if (video.readyState >= 1) {
+        listener();
+      } else {
+        video.addEventListener("loadedmetadata", listener, { once: true });
+        pending.push({ video, listener });
+      }
     }
-  }, [clip?.id, source?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    return () => {
+      active = false;
+      for (const { video, listener } of pending) video.removeEventListener("loadedmetadata", listener);
+    };
+  }, [clip?.id, source?.id, proxyUrl, mediaFitMode, deferSeek]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Play loop: 按源帧率间隔推进时间线位置，每秒推进 1 时间线秒。
   // 调速片段时间线时长=源时长/speed，故 1 时间线秒对应 speed 源秒(srcSec 乘 speed 换算)。
@@ -515,13 +541,6 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     }
   }, [transform, resetTransformModeTimer]);
 
-  // F-02 弱网降级：弱网且 source 有 proxy480 时使用 480p 代理，否则 720p
-  // 后端 480p 代理文件路径为 proxy/<sid>_480.mp4，与 720p 同目录
-  const use480 = useLowProxy && !!source?.proxy480;
-  const proxyUrl = use480 && source
-    ? proxyMediaURL(source.id, "480")
-    : source ? proxyMediaURL(source.id) : "";
-
   // v2.8 切片92 预览有声：解除静音，同步 clip.volume/muted
   // L-01 spec：0.5x-2x 预览有声，>2x 预览无声（speed=2 边界值有声，speed=4 无声）
   const effectiveMuted = clip?.muted === true || speed > 2;
@@ -557,7 +576,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
         </div>
       )}
       {/* 模糊背景层：fitMode==="blur" 时铺满容器，提供模糊背景填充(L-09) */}
-      {source && fitMode === "blur" && (
+      {source && mediaFitMode === "blur" && (
         <video
           ref={bgVideoRef}
           src={proxyUrl}

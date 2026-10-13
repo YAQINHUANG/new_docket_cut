@@ -30,6 +30,7 @@ const ExportPage = lazy(() => import("./ExportPage").then(m => ({ default: m.Exp
 const SourceBrowser = lazy(() => import("./SourceBrowser").then(m => ({ default: m.SourceBrowser })));
 const SourceLibrary = lazy(() => import("./SourceLibrary").then(m => ({ default: m.SourceLibrary })));
 import { Timeline } from "./Timeline";
+import { useLowBandwidth } from "./useLowBandwidth";
 import { ClipToolbar } from "./ClipToolbar";
 import { GroupToolbar } from "./GroupToolbar";
 import { AISuggestionBubble } from "./AISuggestionBubble";
@@ -61,6 +62,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [clips, setClips] = useState<Clip[]>([]);
   const [pxPerSecond, setPxPerSecond] = useState(60); // 时间线缩放：像素/秒(≈旧 pxPerFrame 2 × 30fps)
   const [scrollSec, setScrollSec] = useState(0);
+  const lowBandwidth = useLowBandwidth();
+  const [timelineScrubbing, setTimelineScrubbing] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [lastAction, setLastAction] = useState("");
@@ -1822,6 +1825,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           clips={clips}
           sources={sources}
           currentSec={centerSec}
+          lowBandwidth={lowBandwidth}
+          deferMediaRequests={lowBandwidth && timelineScrubbing && !playing}
           fps={currentFps}
           aspect={aspect}
           onSeekSec={handlePreviewSeekSec}
@@ -1866,6 +1871,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         scrollSec={scrollSec}
         projectId={projectId}
         onScroll={handleTimelineScroll}
+        onScrubbingChange={setTimelineScrubbing}
+        deferMediaRequests={lowBandwidth && timelineScrubbing && !playing}
         onZoom={handleTimelineZoom}
         multiSelectMode={multiSelectMode}
         selectedClipIds={selectedClipIds}

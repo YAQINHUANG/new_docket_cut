@@ -23,13 +23,22 @@ func TestProxyVariantArgs(t *testing.T) {
 	if !strings.Contains(a, "-r 30") || !strings.Contains(a, "cfr") {
 		t.Fatalf("must force CFR: %s", a)
 	}
+	if !strings.Contains(a, "-movflags +faststart") {
+		t.Fatalf("720 代理缺少 faststart: %s", a)
+	}
 	b := strings.Join(ProxyVariantArgs("/in.mp4", "/o.mp4", 480, 30, false), " ")
 	if !strings.Contains(b, "scale=-2:480") || !strings.Contains(b, "800k") {
 		t.Fatalf("480 args: %s", b)
 	}
+	if !strings.Contains(b, "-movflags +faststart") {
+		t.Fatalf("480 代理缺少 faststart: %s", b)
+	}
 	c := strings.Join(ProxyVariantArgs("/in.mp4", "/o.mp4", 720, 30, true), " ")
 	if !strings.Contains(c, "tonemap") || !strings.Contains(c, "zscale") {
 		t.Fatalf("HDR tonemap missing: %s", c)
+	}
+	if !strings.Contains(c, "-movflags +faststart") {
+		t.Fatalf("HDR 代理缺少 faststart: %s", c)
 	}
 }
 

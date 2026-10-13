@@ -228,7 +228,7 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 			if c.Reverse {
 				fc.WriteString(",areverse")
 			}
-			vol := nz(c.Volume, 1.0)
+			vol := c.Volume
 			if vol != 1.0 {
 				fmt.Fprintf(&fc, ",volume=%s", trimNum(vol))
 			}

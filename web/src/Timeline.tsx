@@ -50,16 +50,21 @@ interface TimelineProps {
   onAspectChange?: (ratio: string) => void;
   // 非剪辑 Tab 保留时间线预览，但压缩画布高度给底部操作区让位。
   compact?: boolean;
+  deferMediaRequests?: boolean;
+  onScrubbingChange?: (active: boolean) => void;
 }
 
 // 时间线 x 轴单位为「秒」：每段宽度 = (out-in)/源fps × pxPerSecond，宽度与时长成正比(混合 fps 不失真)。
-export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe, planItems, onApplyPlanItem, onRejectPlanItem, applyingPlan, snapEnabled, onReorder, onWidthChange, onUndo, onRedo, canUndo, canRedo, aspect, onAspectChange, compact = false }: TimelineProps) {
+export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe, planItems, onApplyPlanItem, onRejectPlanItem, applyingPlan, snapEnabled, onReorder, onWidthChange, onUndo, onRedo, canUndo, canRedo, aspect, onAspectChange, compact = false, deferMediaRequests = false, onScrubbingChange }: TimelineProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // AI 计划 overlay canvas：独立层、绝对定位、不拦截主 canvas 交互(为阶段 4 Canvas 分层预留扩展点)
   const overlayRef = useRef<HTMLCanvasElement>(null);
   // 静态层离屏 canvas：缓存色块/缩略图/波形/分组框/刻度尺/关键帧（数据/视图未变时跳过重建）
   const staticCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const staticDirtyRef = useRef(true);
+  const deferRequestsRef = useRef(deferMediaRequests);
+  if (deferRequestsRef.current !== deferMediaRequests) staticDirtyRef.current = true;
+  deferRequestsRef.current = deferMediaRequests;
   // 开发模式渲染计数器：追踪 static/dynamic 层绘制次数，便于性能调试
   const staticCountRef = useRef(0);
   const dynamicCountRef = useRef(0);
@@ -255,6 +260,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
 
   // 加载有音频片段的波形数据（有时长的源可能有音频）
   useEffect(() => {
+    if (deferMediaRequests) return;
     const audioClips = clips.filter(c => {
       const src = sources.find(s => s.id === c.source_id);
       return src && src.duration_sec > 0;
@@ -269,13 +275,14 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         }
       } catch { /* 忽略波形加载失败 */ }
     });
-  }, [clips, sources, projectId]);
+  }, [clips, sources, projectId, deferMediaRequests]);
 
   const getSheet = useCallback((sid: number, sheet: number): HTMLImageElement | null => {
     const name = `strip_${String(sheet).padStart(3, "0")}.jpg`;
     const url = apiUrl(`/api/projects/${projectId}/sources/${sid}/strip/${name}`);
     let img = imgCache.current.get(url);
     if (!img) {
+      if (deferRequestsRef.current) return null;
       img = new Image();
       // 图片异步加载完成后触发重绘，但需检查组件是否已卸载 (F12)
       img.onload = () => { if (mountedRef.current) setImgVersion((v) => v + 1); };
@@ -357,7 +364,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         const aspect = (probe.naturalWidth / 10) / (probe.naturalHeight / 10);
         thumbW = Math.max(8, Math.min(Math.round(bh * aspect), W));
       }
-      const slots = thumbSlots(c.in_frame, c.out_frame, wClip, fpsOfClip(c, sources), thumbW);
+      const slots = thumbSlots(c.in_frame, c.out_frame, wClip, fpsOfClip(c, sources), thumbW,
+        -xClip, W + 2 * MARGIN_PX - xClip);
       for (const slot of slots) {
         const segX = xClip + slot.offsetX;
         // 切片61 修复 P1-1：缩略图裁剪扩展到全画布范围
@@ -738,6 +746,14 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
 
   // ---- 触摸手势：单指拖动滚动，双指捏合缩放 ----
   const pointers = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const scrubbingRef = useRef(false);
+  const scrubbingCallbackRef = useRef(onScrubbingChange);
+  scrubbingCallbackRef.current = onScrubbingChange;
+  const reportScrubbing = useCallback((active: boolean) => {
+    if (scrubbingRef.current === active) return;
+    scrubbingRef.current = active;
+    scrubbingCallbackRef.current?.(active);
+  }, []);
   const drag = useRef<{ startScroll: number; startX: number; startPx: number; pinchDist0: number } | null>(null);
   // 长按定时器：长按标记点删除，长按空白处添加标记点
   const longPressRef = useRef<{ timer: ReturnType<typeof setTimeout> | null; startX: number; startY: number } | null>(null);
@@ -769,8 +785,9 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     return () => {
       clearLongPress();
       clearReorderLongPress();
+      reportScrubbing(false);
     };
-  }, [clearLongPress, clearReorderLongPress]);
+  }, [clearLongPress, clearReorderLongPress, reportScrubbing]);
 
   const handlePointerDown = (e: React.PointerEvent) => {
     // v4.3 FE-7: 获取一次 rect 缓存到 ref，handlePointerMove 复用，消除每帧 getBoundingClientRect 强制回流
@@ -881,7 +898,9 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         }, 500);
       }
     } else if (pointers.current.size === 2) {
+      reportScrubbing(false);
       clearLongPress(); // 双指缩放时取消长按
+      clearReorderLongPress();
       const pts = [...pointers.current.values()];
       drag.current = {
         startScroll: scrollSec, startX: 0, startPx: pxPerSecond,
@@ -934,6 +953,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       onScroll?.(zoomAnchorScrollSec(d.startScroll, centerX, d.startPx, newPx));
     } else {
       // 单指：水平拖动滚动
+      if (Math.abs(e.clientX - d.startX) > 10) reportScrubbing(true);
       let newScrollSec = dragScrollSec(d.startScroll, e.clientX - d.startX, pxPerSecond);
       // O-06 磁吸对齐：snapEnabled 时将中线吸附到剪辑点边界（8px 阈值）
       if (snapEnabled) {
@@ -972,6 +992,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
+    reportScrubbing(false);
     clearLongPress(); // 抬起时取消标记点长按
     clearReorderLongPress(); // 抬起时取消 O-04 长按（如尚未触发）
     // v4.3 FE-7 对抗性复审：清除缓存的 rect，防止跨手势/布局位移后使用 stale 值
@@ -1008,6 +1029,13 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       // 用 scrollSecRef.current 而非闭包 scrollSec，避免双指拖动期间 setScrollSec 后闭包持有旧值导致切单指瞬间画面跳变 (M-5)
       drag.current = { startScroll: scrollSecRef.current, startX: only.x, startPx: pxPerSecond, pinchDist0: 0 };
     }
+  };
+
+  const handlePointerCancel = (e: React.PointerEvent) => {
+    // 取消和丢失捕获只结束手势，不提交重排。
+    dragReorderRef.current = null;
+    setDragReorder(null);
+    handlePointerUp(e);
   };
 
   return (
@@ -1047,7 +1075,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
+          onLostPointerCapture={handlePointerCancel}
           onDoubleClick={() => onZoom?.(60)}
           style={{ width: W, height: H, background: "var(--color-viz-timeline-bg)", borderRadius: 4, touchAction: "none" }} />
         {/* AI 计划 overlay：绝对定位覆盖在主 canvas 之上，不拦截触摸事件 */}

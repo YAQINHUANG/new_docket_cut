@@ -1816,6 +1816,28 @@ func (s *server) publishImportProgress(task *importTask, pid, sid int64, phase, 
 	return true
 }
 
+// completeDuplicateImport 把临时源删除与 exists 发布放在同一任务取消边界内。
+func (s *server) completeDuplicateImport(task *importTask, candidateID int64, contentHash string) bool {
+	if task == nil {
+		return false
+	}
+	task.stateMu.Lock()
+	defer task.stateMu.Unlock()
+	if task.cancelRequested || task.ctx.Err() != nil {
+		return false
+	}
+	deleted, err := s.d.Store.DeleteDuplicateSourceIfCurrent(task.sourceID, task.projectID, task.generation, candidateID, contentHash)
+	if err != nil {
+		log.Printf("processQuickHashCandidate: duplicate delete failed src=%d: %v", task.sourceID, err)
+		return false
+	}
+	if !deleted {
+		return false
+	}
+	s.pubProgress(task.projectID, task.sourceID, "import", "exists")
+	return true
+}
+
 func (s *server) importTaskSource(src *store.Source, task *importTask) *store.Source {
 	if src == nil || task == nil {
 		return src
@@ -2076,15 +2098,8 @@ func (s *server) processQuickHashCandidateContext(ctx context.Context, task *imp
 	}
 	defer cleanup()
 	if candidate != nil && candidate.Status == "ready" && candidate.ContentHash != "" && candidate.ContentHash == contentHash {
-		currentCandidate, candidateErr := s.d.Store.GetSource(candidate.ID)
-		if candidateErr == nil && currentCandidate != nil && currentCandidate.Status == "ready" && currentCandidate.ContentHash == contentHash {
-			deleted, deleteErr := s.d.Store.DeleteSourceIfUnreferenced(src.ID)
-			if deleteErr != nil {
-				log.Printf("processQuickHashCandidate: duplicate delete failed src=%d: %v", src.ID, deleteErr)
-			} else if deleted {
-				s.publishImportProgress(task, pid, src.ID, "import", "exists")
-				return
-			}
+		if s.completeDuplicateImport(task, candidate.ID, contentHash) {
+			return
 		}
 		log.Printf("processQuickHashCandidate: duplicate source %d retained after delete guard", src.ID)
 	}
@@ -6400,7 +6415,7 @@ func (s *server) pasteHandler(c *gin.Context) {
 		return
 	}
 	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-		return timeline.InsertAfter(tcs, body.AfterClipID, timeline.TClip{SourceID: sid, In: body.InFrame, Out: outFrame, FrameFPS: clipFps})
+		return timeline.InsertAfter(tcs, body.AfterClipID, timeline.TClip{SourceID: sid, In: body.InFrame, Out: outFrame, FrameFPS: clipFps, Volume: 1})
 	})
 	if err != nil {
 		// P1-A 补偿：editWithHistory 失败时（如 PushHistoryAndReplaceTx 回滚），
@@ -8630,6 +8645,9 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 // 范围校验与 transformHandler 一致：brightness -1~1、contrast 0~3、saturation 0~3、temperature -1~1、tint -1~1。
 // 超范围的值返回 error，调用方将该项加入 skipped 列表（不污染已应用的其他字段）。
 func applyTransformField(tc *timeline.TClip, name string, val float64) error {
+	if err := timeline.ValidateTransformField(name, val); err != nil {
+		return err
+	}
 	switch name {
 	case "tx":
 		tc.TX = val
@@ -8640,45 +8658,19 @@ func applyTransformField(tc *timeline.TClip, name string, val float64) error {
 	case "rotation":
 		tc.Rotation = val
 	case "brightness":
-		if val < -1 || val > 1 {
-			return fmt.Errorf("brightness out of range: %v (must be -1 to 1)", val)
-		}
 		tc.Brightness = val
 	case "contrast":
-		if val < 0 || val > 3 {
-			return fmt.Errorf("contrast out of range: %v (must be 0 to 3)", val)
-		}
 		tc.Contrast = val
 	case "saturation":
-		if val < 0 || val > 3 {
-			return fmt.Errorf("saturation out of range: %v (must be 0 to 3)", val)
-		}
 		tc.Saturation = val
 	case "temperature":
-		if val < -1 || val > 1 {
-			return fmt.Errorf("temperature out of range: %v (must be -1 to 1)", val)
-		}
 		tc.Temperature = val
 	case "tint":
-		if val < -1 || val > 1 {
-			return fmt.Errorf("tint out of range: %v (must be -1 to 1)", val)
-		}
 		tc.Tint = val
 	case "fade_in_sec":
-		// D8 v3.4: fade 范围校验 [0, 60]，与 transformHandler 一致
-		// 防止 AI 计划传入极端值（如 fade_out_sec=999999 → afade=t=out:d=999999 → 音频完全静音）
-		if val < 0 || val > 60 {
-			return fmt.Errorf("fade_in_sec out of range: %v (must be 0 to 60)", val)
-		}
 		tc.FadeInSec = val
 	case "fade_out_sec":
-		// D8 v3.4: fade 范围校验 [0, 60]
-		if val < 0 || val > 60 {
-			return fmt.Errorf("fade_out_sec out of range: %v (must be 0 to 60)", val)
-		}
 		tc.FadeOutSec = val
-	default:
-		return fmt.Errorf("unknown field: %s", name)
 	}
 	return nil
 }
