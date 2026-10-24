@@ -11,6 +11,7 @@
 - V28 (2026-10-21): 补录 ec8 隔离测试、F2 UI FAIL 与开发修复、有限 Runtime 证据及 C10 DPR 预检阻断；最终候选门仍未通过。
 - V29 (2026-10-22): 更正独立候选分支无 upstream 的状态，并限定 F2 开发测试范围。
 - V30 (2026-10-22): 补录 ec8 只读数据库审计 PASS_WITH_LIMITS，并注明其快照与 F2 验收边界。
+- V31 (2026-10-25): 补录 P9 F4/F5 冻结合同设备受控执行 8/8 PASS（监控轮次接续中断会话完成）、两处冻结库修订与 36/36 复测、测量协议澄清、授权收尾；证据等级 CONTROLLED_DEVICE_WEBVIEW。
 
 ## 1. 累计基线快照
 
@@ -215,6 +216,10 @@ C8（2026-10-21 07:33:51.9273747Z–07:34:04.0356474Z）BLOCKED：CPU 均值 62.
 F2 实际 UI 检查在撤销后观察到 fresh GET 返回音量 1、面板仍为 0，结果为 FAIL。两个工作区文件已修复，F2 定向 16/16、EditorPage 文件 138/138、TypeScript 与构建开发检查 PASS；修复后未重跑实际 UI，也未运行新的整个 web suite。F3/F4/F5 的既有源码修复不等于本轮 UI 验收通过。新镜像导入、完整解码、静音/有声音量、真实取消与重启有有限 PASS；数据库检查绑定旧 Tree，只证明只读快照完整性。
 
 C10 资源准入为 PASS，但仅授权诊断；后续环境预检因 raw DPR `0.9999999801317828` 不等于输入 `1` 而 BLOCKED，未 arm、未 click、媒体样本为 0。ec8 隔离数据库审计另为 `PASS_WITH_LIMITS`：`query_only=1`、integrity OK、外键违规 0、四项逻辑引用计数为 0，数据库文件前后未变；它不证明迁移或生产。正式首帧 30/40 FAIL（最大 5180.254 ms）和旧 1/9 FAIL 保留，根因 UNKNOWN。F2 修复尚未经过新候选 UI 验收或最终独立审查；候选新 Tree、最终 B、commit/push、Pro、RC 均未完成，设备计划尚未绑定 RC/APK，不能派发。详见[软件续交付报告](reports/2026-10-21-software-delivery-continuation.md)。
+
+### 2026-10-25 P9 F4/F5 受控执行完成
+
+冻结 `p9-execution-freeze-v5`（绑定）+ `v6`（修订，独立审核 GO）下，P9 F4/F5 全部 8 用例于受控设备 192.168.3.65:5554 执行 PASS（run10，2026-10-25 02:12–02:13 +08）：F4 多源缩略图/双指缩放/单指横移/缺失源404 + F5 冷A释放/冷B取消/暖B释放/暖B取消。交付会话因模型服务繁忙于 00:36:44 中断，由监控轮次按无人值守合同接续完成；两处冻结库修订（orientation 解析设备格式、SCRIPT_ID_INVALID 收窄到活跃 registration）经 36/36 离线复测并记入 snapshot-v4。证据等级 CONTROLLED_DEVICE_WEBVIEW，不等同实体设备或生产 HTTPS；PINCH 缩放未见尺度级变化（仅布局重算）已如实记录。CA 262228e6.0 已按授权（仅 5554、测后移除）清除，nginx v2/reverse/forward 已收尾，代理文件恢复核验 200。详见[P9 F4/F5 执行报告](reports/2026-10-25-p9-f4f5-execution-report.md)。候选、最终 B、RC、正式首帧与网页复审状态不变，未创建。
 
 ## 9. 后续工作入口
 
