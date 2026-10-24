@@ -3833,3 +3833,121 @@ describe("EditorPage F5 统一弱网与滚动状态", () => {
     expect(unsubscribe).toHaveBeenCalledWith("change", expect.any(Function));
   });
 });
+
+// F2_UNMOUNT_STALE_WRITE_20261024：撤销/重做已提交服务端但列表未同步（含撤销在途与刷新失败）期间，
+// 卸载清理不得把撤销/重做前的旧同步值回写服务端（后端会把它当成新的真实变换历史）；
+// 非历史窗口的真实未保存编辑卸载补存行为保持不变。
+describe("F2_UNMOUNT_STALE_WRITE_20261024 撤销后卸载禁止旧变换回写", () => {
+  beforeEach(() => { resetMocks(); undoMock.mockClear(); redoMock.mockClear(); });
+  type TestClip = typeof TEST_CLIP & { scale?: number };
+  type HistoryResult = Awaited<ReturnType<typeof apiUndo>>;
+  type ClipsResult = { clips: TestClip[]; can_undo: boolean; can_redo: boolean };
+  const undoMock = vi.mocked(apiUndo);
+  const redoMock = vi.mocked(apiRedo);
+  const clipsResponse = (clips: TestClip[]): ClipsResult => ({ clips, can_undo: true, can_redo: false });
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: Error) => void;
+    const promise = new Promise<T>((accept, fail) => { resolve = accept; reject = fail; });
+    return { promise, resolve, reject };
+  }
+  const undo = () => (timelinePropsHolder.current!.onUndo as () => Promise<void>)();
+  const redo = () => (timelinePropsHolder.current!.onRedo as () => Promise<void>)();
+  const changeTransform = (t: Partial<{ tx: number; ty: number; scale: number; rotation: number }>) => {
+    const onChange = paramPropsHolder.current!.onChange as (t: { tx: number; ty: number; scale: number; rotation: number; flip_h: boolean; flip_v: boolean }) => void;
+    act(() => { onChange({ tx: 0, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false, ...t }); });
+  };
+  async function mount(clips: TestClip[]) {
+    let selectedId = clips[0].id;
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue(clipsResponse(clips));
+    mockClipAtSec.mockImplementation((values) => (values as unknown as TestClip[]).find(clip => clip.id === selectedId) ?? null);
+    mockListSources.mockReset();
+    mockListSources.mockResolvedValue([{ id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4", quick_hash: "abc" }]);
+    const view = render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(paramPropsHolder.current?.volume).toBe(clips[0].volume));
+    await waitFor(() => expect(timelinePropsHolder.current?.clips).toMatchObject(clips));
+    return view;
+  }
+
+  it("Undo成功后列表未同步期间卸载，不把撤销前变换写回服务端", async () => {
+    const view = await mount([{ ...TEST_CLIP, scale: 1.5, volume: 0 }]);
+    // 撤销已在服务端恢复，但刷新列表挂起未落地
+    const hang = deferred<ClipsResult>();
+    mockListClips.mockImplementationOnce(() => hang.promise);
+    undoMock.mockResolvedValueOnce(clipsResponse([]));
+    let task!: Promise<void>;
+    act(() => { task = undo(); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(undoMock).toHaveBeenCalledTimes(1);
+    const writesBefore = mockSetTransform.mock.calls.length;
+    act(() => { view.unmount(); });
+    // 旧 scale=1.5 若被回写，后端会当成新的真实变换历史
+    expect(mockSetTransform).not.toHaveBeenCalledWith(1, 9, expect.objectContaining({ scale: 1.5 }));
+    expect(mockSetTransform.mock.calls.length).toBe(writesBefore);
+    await act(async () => { hang.resolve(clipsResponse([])); await task; });
+  });
+
+  it("Undo后刷新失败历史锁保持，卸载不回写旧变换", async () => {
+    const view = await mount([{ ...TEST_CLIP, scale: 1.5, volume: 0 }]);
+    const boom = deferred<ClipsResult>();
+    mockListClips.mockImplementationOnce(() => boom.promise);
+    undoMock.mockResolvedValueOnce(clipsResponse([]));
+    let task!: Promise<void>;
+    act(() => { task = undo(); });
+    await act(async () => { boom.reject(new Error("网络失败")); await task; });
+    const writesBefore = mockSetTransform.mock.calls.length;
+    act(() => { view.unmount(); });
+    expect(mockSetTransform.mock.calls.length).toBe(writesBefore);
+  });
+
+  it("Redo成功后列表未同步期间卸载，不把重做前变换写回服务端", async () => {
+    const view = await mount([{ ...TEST_CLIP, scale: 2, volume: 0 }]);
+    const hang = deferred<ClipsResult>();
+    mockListClips.mockImplementationOnce(() => hang.promise);
+    redoMock.mockResolvedValueOnce(clipsResponse([]));
+    let task!: Promise<void>;
+    act(() => { task = redo(); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(redoMock).toHaveBeenCalledTimes(1);
+    const writesBefore = mockSetTransform.mock.calls.length;
+    act(() => { view.unmount(); });
+    expect(mockSetTransform.mock.calls.length).toBe(writesBefore);
+    await act(async () => { hang.resolve(clipsResponse([])); await task; });
+  });
+
+  it("Undo请求在途时卸载，不回写撤销前变换", async () => {
+    const view = await mount([{ ...TEST_CLIP, scale: 1.5, volume: 0 }]);
+    const hangUndo = deferred<HistoryResult>();
+    undoMock.mockReturnValueOnce(hangUndo.promise);
+    let task!: Promise<void>;
+    act(() => { task = undo(); });
+    await act(async () => { await Promise.resolve(); });
+    const writesBefore = mockSetTransform.mock.calls.length;
+    act(() => { view.unmount(); });
+    expect(mockSetTransform.mock.calls.length).toBe(writesBefore);
+    await act(async () => { hangUndo.resolve(clipsResponse([])); await task; });
+  });
+
+  it("非历史窗口在线未保存编辑卸载仍补存", async () => {
+    const view = await mount([{ ...TEST_CLIP, volume: 0 }]);
+    changeTransform({ tx: 7, scale: 2 });
+    // 防抖未触发，尚未保存
+    expect(mockSetTransform).not.toHaveBeenCalled();
+    act(() => { view.unmount(); });
+    expect(mockSetTransform).toHaveBeenCalledWith(1, 9, expect.objectContaining({ tx: 7, scale: 2 }));
+  });
+
+  it("未保存编辑拦截撤销后卸载仍补存", async () => {
+    const view = await mount([{ ...TEST_CLIP, volume: 0 }]);
+    changeTransform({ tx: 8 });
+    undoMock.mockResolvedValueOnce(clipsResponse([]));
+    let task!: Promise<void>;
+    act(() => { task = undo(); });
+    await act(async () => { await task; });
+    // dirty 未保存编辑拦截了撤销，不得残留卸载回写禁用状态
+    expect(undoMock).not.toHaveBeenCalled();
+    act(() => { view.unmount(); });
+    expect(mockSetTransform).toHaveBeenCalledWith(1, 9, expect.objectContaining({ tx: 8 }));
+  });
+});

@@ -112,6 +112,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const aiMountedRef = useRef(true); // 卸载保护，防止 setState on unmounted
   const attributeScopeToken = useMemo(() => ({ projectId }), [projectId]);
   const attributeScopeRef = useRef<AttributeScope | null>(null);
+  // F2_UNMOUNT_STALE_WRITE_20261024：撤销/重做已发出且片段列表未同步期间为 true。
+  // 该窗口内卸载清理会把 pendingRef/调色/音量的旧同步值回写服务端，后端将当成新的真实变换历史复活撤销前状态；
+  // 窗口内 dirty 必为空（撤销/重做被 dirty/inFlight 门禁拦截），跳过回写不丢失真实未保存编辑。
+  const historySyncPendingRef = useRef(false);
   useEffect(() => {
     const scope: AttributeScope = { token: attributeScopeToken, active: true, inFlight: 0, dirty: new Map(), historyBusy: false, needsSync: false, syncing: false };
     attributeScopeRef.current = scope;
@@ -119,6 +123,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     setHistoryBusy(false);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 新项目不显示旧项目的历史刷新失败。
     setHistoryRefreshFailed(false);
+    // 新项目不得继承旧项目残留的卸载回写禁用状态（原地切换 projectId 时旧撤销可能仍在途）。
+    historySyncPendingRef.current = false;
     return () => { scope.active = false; };
   }, [attributeScopeToken]);
   const getAttributeScope = useCallback(() => {
@@ -529,33 +535,38 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // 组件卸载时 flush 未保存的 transform/调色/音量并清理防抖定时器，防止丢失和泄漏
   useEffect(() => {
     return () => {
-      const p = pendingRef.current;
-      if (p) {
-        // fire-and-forget：组件已卸载，无法 await
-        apiSetTransform(projectId, p.clipId, { ...p.transform, fit_mode: p.fitMode }).catch(() => {});
-      }
-      // flush 调色/淡入淡出（fire-and-forget）
-      const loadedId = loadedClipId.current;
-      if (loadedId != null && colorDebounceRef.current) {
-        /* eslint-disable react-hooks/exhaustive-deps -- 卸载清理必须读取 useLatest 保存的最后一次编辑值。 */
-        apiSetTransform(projectId, loadedId, {
-          ...transformRef.current,
-          fit_mode: fitModeRef.current,
-          brightness: colorRef.current.brightness,
-          contrast: colorRef.current.contrast,
-          saturation: colorRef.current.saturation,
-          temperature: colorRef.current.temperature,
-          tint: colorRef.current.tint,
-          fade_in_sec: fadeInRef.current,
-          fade_out_sec: fadeOutRef.current,
-        }).catch(() => {});
-        /* eslint-enable react-hooks/exhaustive-deps */
-      }
-      // flush 音量（fire-and-forget）
-      const vp = pendingVolumeRef.current;
-      if (vp) {
-        pendingVolumeRef.current = null;
-        apiSetVolume(projectId, vp.clipId, vp.volume, false).catch(() => {});
+      // F2_UNMOUNT_STALE_WRITE_20261024：撤销/重做已发出且列表未同步（含撤销在途、刷新未决或失败）期间，
+      // 三处待保存数据均为历史操作前的旧同步值，回写会被后端当成新的真实变换历史，必须跳过；
+      // 该窗口内 dirty 必为空，跳过不会丢失真实未保存编辑。
+      if (!historySyncPendingRef.current) {
+        const p = pendingRef.current;
+        if (p) {
+          // fire-and-forget：组件已卸载，无法 await
+          apiSetTransform(projectId, p.clipId, { ...p.transform, fit_mode: p.fitMode }).catch(() => {});
+        }
+        // flush 调色/淡入淡出（fire-and-forget）
+        const loadedId = loadedClipId.current;
+        if (loadedId != null && colorDebounceRef.current) {
+          /* eslint-disable react-hooks/exhaustive-deps -- 卸载清理必须读取 useLatest 保存的最后一次编辑值。 */
+          apiSetTransform(projectId, loadedId, {
+            ...transformRef.current,
+            fit_mode: fitModeRef.current,
+            brightness: colorRef.current.brightness,
+            contrast: colorRef.current.contrast,
+            saturation: colorRef.current.saturation,
+            temperature: colorRef.current.temperature,
+            tint: colorRef.current.tint,
+            fade_in_sec: fadeInRef.current,
+            fade_out_sec: fadeOutRef.current,
+          }).catch(() => {});
+          /* eslint-enable react-hooks/exhaustive-deps */
+        }
+        // flush 音量（fire-and-forget）
+        const vp = pendingVolumeRef.current;
+        if (vp) {
+          pendingVolumeRef.current = null;
+          apiSetVolume(projectId, vp.clipId, vp.volume, false).catch(() => {});
+        }
       }
       // 清理可能残留的防抖定时器
       if (volumeDebounceRef.current) {
@@ -632,6 +643,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     if (scope?.syncing) {
       scope.syncing = false;
       scope.historyBusy = false;
+      // 列表已同步，恢复卸载回写（F2_UNMOUNT_STALE_WRITE_20261024）。
+      historySyncPendingRef.current = false;
       /* eslint-disable react-hooks/set-state-in-effect -- 属性、故障提示与历史锁必须在同一轮同步完成。 */
       setHistoryBusy(false);
       setHistoryRefreshFailed(false);
@@ -897,6 +910,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     scope.historyBusy = true;
     setHistoryBusy(true);
+    // 撤销在途与列表未同步期间禁止卸载回写旧值（F2_UNMOUNT_STALE_WRITE_20261024）。
+    historySyncPendingRef.current = true;
     try {
       const res = await undo(projectId);
       if (getAttributeScope() !== scope) return;
@@ -906,6 +921,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch (e) {
       if (getAttributeScope() !== scope) return;
       scope.historyBusy = false; setHistoryBusy(false);
+      // 服务端未变更，恢复卸载回写（F2_UNMOUNT_STALE_WRITE_20261024）。
+      historySyncPendingRef.current = false;
       // P1-2 v3.7 R2: 区分"已无可撤销"(后端 400 nothing to undo)和服务器错误(500)
       const msg = e instanceof Error ? e.message : "";
       if (msg.includes("nothing to undo")) {
@@ -928,6 +945,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     scope.historyBusy = true;
     setHistoryBusy(true);
+    // 重做在途与列表未同步期间禁止卸载回写旧值（F2_UNMOUNT_STALE_WRITE_20261024）。
+    historySyncPendingRef.current = true;
     try {
       const res = await redo(projectId);
       if (getAttributeScope() !== scope) return;
@@ -937,6 +956,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     } catch (e) {
       if (getAttributeScope() !== scope) return;
       scope.historyBusy = false; setHistoryBusy(false);
+      // 服务端未变更，恢复卸载回写（F2_UNMOUNT_STALE_WRITE_20261024）。
+      historySyncPendingRef.current = false;
       // P1-2 v3.7 R2: 同 handleUndo，区分业务错误和服务器错误
       const msg = e instanceof Error ? e.message : "";
       if (msg.includes("nothing to redo")) {
