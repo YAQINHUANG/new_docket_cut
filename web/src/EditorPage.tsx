@@ -246,6 +246,13 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setCanUndo(clipsResult.can_undo ?? false);
       setCanRedo(clipsResult.can_redo ?? false);
       setMarkers(markers);
+      // P1_DIRTY_STALE_CLIP_20261024：片段已被删除（本页结构操作或 AI 计划应用）时，
+      // 其未保存编辑没有落库对象，清除指向已删除片段的失效 dirty 条目，
+      // 避免撤销/重做被 dirty.size 门禁永久拦截且无自愈路径；仍存在的片段不受影响。
+      const liveClipIds = new Set((clipsResult.clips ?? []).map((c) => c.id));
+      for (const key of Array.from(scope.dirty.keys())) {
+        if (!liveClipIds.has(Number(key.split(":")[0]))) scope.dirty.delete(key);
+      }
       if (scope.needsSync) {
         scope.needsSync = false;
         scope.syncing = true;

@@ -3951,3 +3951,50 @@ describe("F2_UNMOUNT_STALE_WRITE_20261024 撤销后卸载禁止旧变换回写",
     expect(mockSetTransform).toHaveBeenCalledWith(1, 9, expect.objectContaining({ tx: 8 }));
   });
 });
+
+// P1_DIRTY_STALE_CLIP_20261024：片段被删除（本页结构操作或 AI 计划应用）后，
+// 指向已删除片段的失效 dirty 条目没有落库对象，必须在 refresh 落地时清扫，
+// 否则撤销/重做被 dirty.size 门禁永久拦截且无自愈路径。
+describe("P1_DIRTY_STALE_CLIP_20261024 删除片段后清扫失效dirty", () => {
+  beforeEach(() => { resetMocks(); undoMock.mockClear(); });
+  type TestClip = typeof TEST_CLIP & { scale?: number };
+  type ClipsResult = { clips: TestClip[]; can_undo: boolean; can_redo: boolean };
+  const undoMock = vi.mocked(apiUndo);
+  const clipsResponse = (clips: TestClip[]): ClipsResult => ({ clips, can_undo: true, can_redo: false });
+  const undo = () => (timelinePropsHolder.current!.onUndo as () => Promise<void>)();
+  const changeTransform = (t: Partial<{ tx: number; ty: number; scale: number; rotation: number }>) => {
+    const onChange = paramPropsHolder.current!.onChange as (t: { tx: number; ty: number; scale: number; rotation: number; flip_h: boolean; flip_v: boolean }) => void;
+    act(() => { onChange({ tx: 0, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false, ...t }); });
+  };
+  async function mount(clips: TestClip[]) {
+    let selectedId = clips[0].id;
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue(clipsResponse(clips));
+    mockClipAtSec.mockImplementation((values) => (values as unknown as TestClip[]).find(clip => clip.id === selectedId) ?? null);
+    mockListSources.mockReset();
+    mockListSources.mockResolvedValue([{ id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4", quick_hash: "abc" }]);
+    const view = render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(paramPropsHolder.current?.volume).toBe(clips[0].volume));
+    await waitFor(() => expect(timelinePropsHolder.current?.clips).toMatchObject(clips));
+    return view;
+  }
+
+  it("删除带未保存编辑的片段后撤销不再被失效dirty拦截", async () => {
+    const clipY = { ...TEST_CLIP, id: 20 };
+    const view = await mount([{ ...TEST_CLIP, volume: 0 }, clipY]);
+    // 编辑片段 9：dirty[9:transform] 置位，防抖未触发
+    changeTransform({ tx: 6 });
+    // 删除片段 9，refresh 落地后 clips 只剩片段 20
+    mockDeleteClip.mockResolvedValue({ clips: [] });
+    mockListClips.mockResolvedValue(clipsResponse([clipY]));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "删除" })); });
+    await waitFor(() => expect(timelinePropsHolder.current?.clips).toMatchObject([clipY]));
+    // 修复前：dirty[9] 永久残留，撤销被拦截且无自愈路径（RED）
+    undoMock.mockResolvedValueOnce(clipsResponse([]));
+    let task!: Promise<void>;
+    act(() => { task = undo(); });
+    await act(async () => { await task; });
+    expect(undoMock).toHaveBeenCalledTimes(1);
+    act(() => { view.unmount(); });
+  });
+});
