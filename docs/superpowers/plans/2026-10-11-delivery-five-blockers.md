@@ -2,20 +2,21 @@
 
 **修订历史:**
 
-- V1 (2026-10-11): 重新核对候选和五项问题，建立本轮完整范围、兼容性边界及验证合同，待独立审核。
-- V2 (2026-10-11): 按独立 B 收紧去重锁序、代次提交点和单指手势门控，完成本地可实施性复核并冻结。
-- V3 (2026-10-11): 追加 F5 媒体缓存门控的执行澄清和二轮独立意见；Freeze V2 核心边界不变，运行时证据与剩余反证待验证。
-- V4 (2026-10-11): 补录 Go/前端测试和静态检查结果、候选 CodeGraph 最终同步数据；修正首轮 RED 证据边界，运行时与性能证据继续待验证。
-- V5 (2026-10-11): 记录稳定 Go short 全量通过及容器 volume=0/1 导出正确性；首帧初测受并发负载影响不作验收，race 与浏览器性能仍待补证。
-- V6 (2026-10-11): 补录 Docker 两种音量的单次导出样本、主机/容器 FFmpeg 环境差异和稳定 Go short 结果；不把受负载首帧观测计作性能验收。
-- V7 (2026-10-11): 补录 F3 受控浏览器中 pending 项随一次 exists 自动消失的证据与 CPU 限制副作用；race、F4/F5 浏览器验收和性能数据仍待验证。
-- V8 (2026-10-11): 补录首帧 n=5、时间线 n=10 与 F4 浏览器 Canvas/槽位对照数据；首帧 1 秒目标部分未达，F4 不代表实体手机，F5/race 仍待验证。
-- V9 (2026-10-11): 补齐 F5 受控弱网拖动、定向 race 与最终身份核验；五项实现验证通过，但首帧 1 秒目标未满足，开发结果为 FAIL。
-- V10 (2026-10-13): 仅更正历史首帧测量目标为编辑器初始可见时间轴中心；原始样本及当时验收结论不变。
+- V1–V2 (2026-10-11): 重建五项整改范围和兼容边界，经独立审核修订并冻结核心计划。
+- V3–V4 (2026-10-11): 澄清 F5 媒体缓存门控、补录早期检查，并修正 RED 证据边界。
+- V5–V9 (2026-10-11): 补录 Go、Docker、F3–F5 浏览器、race 与身份核验证据；首帧目标未满足，F4/F5 仍保留设备和环境边界。
+- V10 (2026-10-13): 更正历史首帧测量目标为编辑器初始可见时间轴中心；原始样本与当时结论不变。
+- V11 (2026-10-13): 增补 F1-WEB-A01/A02 V1 冻结、白名单和新候选验证门；未声明本轮测试通过。
+- V12 (2026-10-13): 记录 REDv4 揭示的 JSON 大小写/重复键语义偏差，并追加经独立复审通过的 V2 修订冻结。
+- V13 (2026-10-13): 补录 F1 V2 开发 GREEN、Astra advisory 与候选待建状态，更新当前暂存、运行时、首帧和远端复审门禁。
+- V14 (2026-10-21): 补记 ec8 候选构建测试、F2 UI 失败与未闭合的首帧/最终候选门。
 
 ## 1. 基线与授权
 
-- 工作模式：审核后提交；允许必要代码、测试、文档和受控本地验证，禁止暂存、commit、push、merge、Issue 写入及真实外部系统操作。
+- 原冻结时工作模式为审核后提交；该阶段禁止暂存/commit/push 的边界属于历史授权。用户于 2026-10-13 明确恢复 V2 门禁并授权在全部前置门通过后依次执行精确暂存、隔离测试、新镜像真实导入、同条件首帧、Astra 最终复审、commit/push 和最新 Pro 全量复审；不得 merge 或发布。
+
+以下 `main`、`c0d3f8b5` 及“不创建不可变候选”等条目均保留 2026-10-11 启动快照语境；当前 F1 V2 基线、候选身份和 Git 授权以第 8 节为准。
+
 - main：`8a901dd41e254419456c2b8a85e4a1f8e669f840`，Tree `208a6267d0f7dcdbd9352baec87eb671a7db9859`。
 - 累计候选：`codex/issue-undo-noop-transform-history-v1@c0d3f8b5f5d6e3bdd2f998010f32e354da42ed29`，Tree `e2174c0ed47dcde4fe8aa68ae02dfee101d915f2`，领先 main 9 个既有修复提交。
 - `git fetch origin` 后上述远端身份未变化。`GOVERNANCE_SOURCE_BRANCH = main`，治理文件在 main 与候选之间无差异；默认分支治理为 CURRENT。
@@ -109,3 +110,42 @@
 - 主机环境记录在忽略路径 `runtime/host-environment.json`：i5-13500H、12 核/16 逻辑线程、约 31.64 GiB RAM、Go 1.26.3、Node 24.13.1、Docker 29.8.0。容器是 2 CPU/4 GiB 的 Docker Desktop Linux，实际 FFmpeg 为 Debian amd64 5.1.9/libx264；主机素材生成 FFmpeg 8.1.1。
 - 最终 source manifest 211 项与当前源码摘要相符，镜像 server 和 46 项 dist 摘要核验无漂移，证据见忽略路径 `runtime/final-identity-check.json`。测试服务与临时浏览器 harness 已停止，证据数据保留。
 - 最终测试命令、退出码、全部失败/重试记录、端到端性能样本与 Docker/浏览器运行时数据由 [本轮完成报告](../../reports/2026-10-11-delivery-five-blockers-report.md) 统一记录。本轮不暂存；没有 Git Tree 候选，`CANDIDATE_TEST_ATTESTATION = NOT_CREATED`。
+
+## 7. F1-WEB-A01/A02 补充冻结（2026-10-13）
+
+- Freeze：`F1-WEB-A01-A02-20261013-V1`，记录于忽略路径 `.ai/ai-plan-web-fixes-20261013/freeze-v1.json`，SHA-256 `3db1b0bbd07fb5794c507468ad799e51f6462e845901fc834837fcbf39072fab`。基线为提交 `6dff4e1932681875ca794aba021470f2c20dad60`、Tree `92269b6643e3b27747515547740d10e0c0b8aa1d`；范围仅为 `X-20261011-FIVE-BLOCKERS-V2/F1`，维持 L3 审核强度，不扩展架构、Schema 或产品需求。
+- **A01：保留模型 JSON 的字段边界。** 新增仅供 Cloud/Ollama provider（含 fallback）使用的私有共享原始 JSON 解码器，在正常类型校验前保留数值目标与 `fields` 的出现/ `null` 状态。目标字段按出现状态校验；冻结的显式 0 兼容规则（`clip_id`/`clip_index`）必须保留，不能把省略或显式 `null` 当作 0。拒绝数值字段 `null` 及 `fields`/ `fieldvalue` 为 `null`；`ValidatePlanOutput` 拒绝空 transform fields。移除 `ClipIndex` 的 `omitempty`，让显式索引 0 可序列化；历史 apply 匿名 decoder 保持原样。
+- **A02：只对真实净变更提交历史。** 在既有 apply 锁内克隆初始 `TClip` 切片并与最终切片用 `slices.Equal` 比较。存在净变更时沿用原子 clips/history/applied 事务；无净变更时只更新 plan status。`207` 仅在存在非空 skipped 项时返回。
+- 生产文件白名单仅为 `internal/llm/llm.go`、`internal/api/api.go`。测试源码白名单仅为 `internal/llm/plan_json_boundary_test.go`、`internal/api/ai_plan_json_boundary_test.go`、`internal/api/ai_plan_partial_apply_test.go`。不得扩大到其他业务文件。
+- 先编写并运行专属回归以保存 RED，再改生产代码并验证 GREEN。覆盖空/无效计划不写数据库历史、显式索引 0 的生成/序列化/应用及历史省略 0 兼容、多个历史坏字段与合法 speed/delete 的两种顺序、同项混合字段、全无效、相同值、变更后恢复原值、undo/redo、事务失败回滚和重复应用。高耗时 Go 验证串行执行，并将 `GOMAXPROCS=2`。
+- 原始冻结源为已推送候选 `6dff4e1932681875ca794aba021470f2c20dad60`；其测试日志、产物和运行时证据不能替代本次候选。必须为本轮改动建立新的精确暂存 Tree，在隔离环境测试同一 Tree，并为适用的运行时/产物重新绑定来源；首帧性能若需作比较，使用同条件新测量。测试、候选绑定或独立复审尚未完成时不得记录通过结论。
+- 完成后由独立 Astra 对新候选与证据复审；通过本地门后按当前用户授权 commit、push，并进行新的 Pro 远端复审。不得 merge。此补充仅更新 F1 的计划，不改变原五项的历史记录或验收结论。
+
+### V2：原始 JSON 解码语义修订（2026-10-13）
+
+V1 冻结内容保留为历史记录；实现按 V2 冻结执行，V2 supersedes V1。Astra 对修订方案独立审核为 `PASS_REVISED_V2_ASTRA`，root 已将 `F1-WEB-A01-A02-20261013-V2` 冻结为 `FROZEN_BEFORE_V2_PRODUCTION_IMPLEMENTATION`。这只是方案审核，不代表代码或候选通过。
+
+- V1 REDv4 已复现大小写匹配与重复 `fields` 对象语义不一致：Cloud、Ollama schema 和 fallback 对大写/混合大小写目标键及重复对象合并有拒绝合法输入或接受非法输入的情况。日志退出码 1、26.819 秒；`red-go-test-v4.json` 记录源码前后摘要一致。仅作为方案修订依据，不作为 V2 通过证据。
+- V2 私有 wire struct 的数值字段使用 `json.RawMessage`，`fields` 使用值类型 wrapper 并将对象直接解入现有 Map，保持 `encoding/json` 的大小写匹配和重复对象合并语义。重复对象按解码规则合并；`null` 会清空当前 Map，后续对象可重新填充；最终消费值仍为 `null` 时拒绝。重复标量按最终解码值校验，不因后来被覆盖的中间值单独拒绝。
+- 通过校验的 wire 值直接构造 `PlanOutput`，禁止再把原始 JSON 整体解码一次，以免校验和实际消费路径产生差异。`ClipIndex` 显式 0、匿名 split 序列化以及历史 apply 兼容规则保持不变；空 transform fields 仍须拒绝。A02 净变更、事务和 207 语义继续沿用 V1 冻结。
+- V2 生产白名单仍仅为 `internal/llm/llm.go`、`internal/api/api.go`；专属测试白名单仍仅为 `internal/llm/plan_json_boundary_test.go`、`internal/api/ai_plan_json_boundary_test.go`、`internal/api/ai_plan_partial_apply_test.go`。不得扩大文件范围。
+- 测试须覆盖 Cloud、Ollama schema、fallback 三条路径的大小写键、重复 scalar 最终值、重复 `fields` 对象合并顺序、对象与 `null` 的先后顺序、异步大写 `Fields: null` 拒绝、显式数值 0、匿名 split 和历史 apply；并保留 V1 冻结的空计划无副作用、历史部分应用、净变更、事务回滚、undo/redo 与幂等用例。
+- 冻结身份：提交 `6dff4e1932681875ca794aba021470f2c20dad60`、Tree `92269b6643e3b27747515547740d10e0c0b8aa1d`，范围与风险仍为 `X-20261011-FIVE-BLOCKERS-V2/F1`、L3，不扩展依赖、Schema、迁移、认证、路径、媒体或前端。高耗时 Go 测试串行并设 `GOMAXPROCS=2`。
+- V2 仍处于生产实现前冻结；须在新精确 Tree 的隔离环境完成候选测试并绑定适用产物/Runtime，旧 `6dff4e19` 测试及 Runtime 不能代替。之后由 Astra 对同一候选独立审核；按既有授权完成 commit、push 和新的 Pro 远端复审，不 merge。当前不声明 V2 RED/GREEN、候选测试或发布门通过。
+
+## 8. F1 V2 当前开发状态（2026-10-13）
+
+- 本地开发基线仍为分支 `codex/issue-undo-noop-transform-history-v1` 的 HEAD/upstream `6dff4e1932681875ca794aba021470f2c20dad60`、Tree `92269b6643e3b27747515547740d10e0c0b8aa1d`；V2 冻结身份为 `F1-WEB-A01-A02-20261013-V2`。源码两文件和三项新测试仍为未提交 WIP，尚无新候选 Tree。
+- V2 实现按最终消费值统一 JSON 校验：数值字段用 `json.RawMessage`、`fields` wrapper 复用现有 Map 合并语义，并直接从已校验 wire 构造 `PlanOutput`；保留显式 `ClipIndex=0` 序列化、历史 apply 兼容、净变更才写历史的事务边界及既有 207/skip 语义。
+- 开发定向测试 `green-v2-targeted.json` 退出码 0、56.181 秒；相邻回归 `green-v2-adjacent.json` 退出码 0、37.105 秒，均记录在忽略目录 `.ai/ai-plan-web-fixes-20261013/`，且源码摘要前后不变。相邻短模式跳过 `TestGenerateAIPlanTimeout`；这些仅证明以该 HEAD 为基线的当前 WIP 开发反馈，不证明 HEAD Tree。
+- Astra 只读检查源码、测试与 runner，结果为 `LOCAL_B_PRELIMINARY_REVIEW: ADVISORY` / `PASS_WITHOUT_BINDING`；`CANDIDATE_TEST_ATTESTATION = NOT_CREATED`。新镜像真实导入、同条件首帧、新提交/推送及本候选 Pro 复审均未运行。
+- V1 REDv4 中“数值 null 后被合法标量覆盖仍应失败”的预期已因 V2 最终消费值语义作废；保留的大写 `Fields` 中数值 `null` 残留拒绝和错误拒绝合法大小写/重复键输入才是有效反例，V2 新增的顺序组未单独形成 RED。旧 `6dff4e19` 的 Pro 回复虽在 Cloudflare 恢复后完整到达，但晚于原输出观察期限且原始覆盖未全部读取，只能作 advisory，不能算最新候选全量通过。
+- 当前必经顺序为：精确暂存并固定 Tree → 隔离环境测试同一 Tree → 新镜像真实导入 → 同条件首帧测量 → Astra 对同一候选及证据最终复审 → commit/push → 最新 Pro 全量远端复审。历史 SHA 的测试、运行时与网页意见均不得替代本轮候选证据。
+
+## 9. 续交付状态补记（2026-10-21）
+
+本节仅记录后续候选证据，不改写本计划冻结范围或第 1–8 节历史失败。独立候选测试源 Tree `ec8acc4da5b4b70b9ba84c9a797bf6c6a11be7bb` 的八项构建/测试检查通过；这不代表 F2–F5 的 UI 验收或整体候选 attestation 通过。
+
+F2 Undo 后的真实 UI 基线仍为失败：服务 GET 返回 volume=1，而面板为 0。当前两文件修复的开发检查为 F2 定向 16 项、EditorPage 文件 138 项、TSC 与 build 通过；修复后的浏览器验收和新的整个 web suite 均未运行。新镜像运行与数据库审计边界、P-03 正式 30/40 FAIL，以及 C10 预检 BLOCKED 的证据与限制见[软件交付延续报告](../../reports/2026-10-21-software-delivery-continuation.md)。
+
+候选尚无最终 reviewed Tree、最终独立复审、commit、push、Pro 或 RC；P-03 仍未达标。不得把隔离检查、开发反馈或有限 Runtime 当作五项全部完成或发布放行。

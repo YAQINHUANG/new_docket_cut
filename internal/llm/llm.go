@@ -85,9 +85,9 @@ func (c ClipMeta) effectiveSpeed() float64 {
 
 // PlanItem 是剪辑计划的单个操作项 (L-06)。
 type PlanItem struct {
-	Action    string             `json:"action"`               // split/delete/transform/speed
-	ClipID    int64              `json:"clip_id"`              // 稳定片段 ID，优先于 clip_index (F2 修复)
-	ClipIndex int                `json:"clip_index,omitempty"` // 仅旧版兼容，索引在编辑后会漂移
+	Action    string             `json:"action"`     // split/delete/transform/speed
+	ClipID    int64              `json:"clip_id"`    // 稳定片段 ID，优先于 clip_index (F2 修复)
+	ClipIndex int                `json:"clip_index"` // 仅旧版兼容，索引在编辑后会漂移
 	AtSec     float64            `json:"at_sec,omitempty"`
 	Fields    map[string]float64 `json:"fields,omitempty"`
 	Speed     float64            `json:"speed,omitempty"`
@@ -97,6 +97,93 @@ type PlanItem struct {
 type PlanOutput struct {
 	Version string     `json:"version"`
 	Items   []PlanItem `json:"items"`
+}
+
+// generatedPlanFields 按 encoding/json 的原有规则合并重复 fields 对象，同时保留最终 null。
+type generatedPlanFields struct {
+	values map[string]json.RawMessage
+	isNull bool
+}
+
+func (f *generatedPlanFields) UnmarshalJSON(raw []byte) error {
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		f.values = nil
+		f.isNull = true
+		return nil
+	}
+	f.isNull = false
+	if f.values == nil {
+		f.values = make(map[string]json.RawMessage)
+	}
+	return json.Unmarshal(raw, &f.values)
+}
+
+type generatedPlanItemWire struct {
+	Action    string              `json:"action"`
+	ClipID    json.RawMessage     `json:"clip_id"`
+	ClipIndex json.RawMessage     `json:"clip_index"`
+	AtSec     json.RawMessage     `json:"at_sec"`
+	Fields    generatedPlanFields `json:"fields"`
+	Speed     json.RawMessage     `json:"speed"`
+}
+
+func decodeGeneratedNumber(raw json.RawMessage, target any) (bool, error) {
+	if len(raw) == 0 {
+		return false, nil
+	}
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return true, errors.New("数值字段不能为 null")
+	}
+	return true, json.Unmarshal(raw, target)
+}
+
+// decodeGeneratedPlan 从已检查的 wire 直接构造计划；仅用于新生成，不改变历史计划解析。
+func decodeGeneratedPlan(raw []byte) (PlanOutput, error) {
+	var wire struct {
+		Version string                  `json:"version"`
+		Items   []generatedPlanItemWire `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return PlanOutput{}, err
+	}
+	out := PlanOutput{Version: wire.Version}
+	if wire.Items != nil {
+		out.Items = make([]PlanItem, len(wire.Items))
+	}
+	for i, item := range wire.Items {
+		decoded := PlanItem{Action: item.Action}
+		if _, err := decodeGeneratedNumber(item.ClipID, &decoded.ClipID); err != nil {
+			return PlanOutput{}, fmt.Errorf("第 %d 项 clip_id 无效: %w", i, err)
+		}
+		indexPresent, err := decodeGeneratedNumber(item.ClipIndex, &decoded.ClipIndex)
+		if err != nil {
+			return PlanOutput{}, fmt.Errorf("第 %d 项 clip_index 无效: %w", i, err)
+		}
+		if decoded.ClipID <= 0 && !indexPresent {
+			return PlanOutput{}, fmt.Errorf("第 %d 项缺少目标片段", i)
+		}
+		if _, err := decodeGeneratedNumber(item.AtSec, &decoded.AtSec); err != nil {
+			return PlanOutput{}, fmt.Errorf("第 %d 项 at_sec 无效: %w", i, err)
+		}
+		if _, err := decodeGeneratedNumber(item.Speed, &decoded.Speed); err != nil {
+			return PlanOutput{}, fmt.Errorf("第 %d 项 speed 无效: %w", i, err)
+		}
+		if item.Fields.isNull {
+			return PlanOutput{}, fmt.Errorf("第 %d 项 fields 不能为 null", i)
+		}
+		if item.Fields.values != nil {
+			decoded.Fields = make(map[string]float64, len(item.Fields.values))
+			for name, value := range item.Fields.values {
+				var number float64
+				if _, err := decodeGeneratedNumber(value, &number); err != nil {
+					return PlanOutput{}, fmt.Errorf("第 %d 项字段 %s 无效: %w", i, name, err)
+				}
+				decoded.Fields[name] = number
+			}
+		}
+		out.Items[i] = decoded
+	}
+	return out, nil
 }
 
 type planProviderError struct {
@@ -318,8 +405,8 @@ func (c *CloudClient) generatePlanOnce(ctx context.Context, in PlanInput) (PlanO
 	if len(cr.Choices) == 0 {
 		return PlanOutput{}, newInvalidPlanProviderResponseError("Cloud")
 	}
-	var out PlanOutput
-	if err := json.Unmarshal([]byte(cr.Choices[0].Message.Content), &out); err != nil {
+	out, err := decodeGeneratedPlan([]byte(cr.Choices[0].Message.Content))
+	if err != nil {
 		return PlanOutput{}, newPlanProviderError("Cloud", "响应无效", false, err)
 	}
 	return out, nil
@@ -538,8 +625,8 @@ func (c *OllamaClient) generatePlanWithPrompt(ctx context.Context, in PlanInput,
 	if or.Response == "" {
 		return PlanOutput{}, newInvalidPlanProviderResponseError("Ollama")
 	}
-	var out PlanOutput
-	if err := json.Unmarshal([]byte(or.Response), &out); err != nil {
+	out, err := decodeGeneratedPlan([]byte(or.Response))
+	if err != nil {
 		return PlanOutput{}, newPlanProviderError("Ollama", "响应无效", false, err)
 	}
 	if err := ValidatePlanOutput(in, out); err != nil {
@@ -624,6 +711,10 @@ func ValidatePlanOutput(in PlanInput, out PlanOutput) error {
 			allowGeneratedClipIndex = true
 		case "delete":
 			clips = append(clips[:clipIndex], clips[clipIndex+1:]...)
+		case "transform":
+			if len(item.Fields) == 0 {
+				return fmt.Errorf("第 %d 项 transform 字段为空", i)
+			}
 		case "speed":
 			if !finiteFloat(item.Speed) || item.Speed < 0.25 || item.Speed > 4 {
 				return fmt.Errorf("item %d speed is out of range", i)

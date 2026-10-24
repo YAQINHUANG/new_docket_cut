@@ -144,6 +144,8 @@ type server struct {
 	d       Deps
 	mu      sync.Mutex
 	exports map[int64]*expState
+	// diagnosticTiming 只在显式开启时创建，两个目标路由共享观测额度。
+	diagnosticTiming *diagnosticTiming
 	// aiSessions 记录已采纳 AI 建议的 sessionID → 采纳时间，后续操作标记 suggested_by_ai=true。
 	// value 为 time.Time 用于定期清理过期条目，避免 NAS 24/7 长期运行内存累积 (V33 P2-6)。
 	aiSessions sync.Map
@@ -550,6 +552,9 @@ func newServerWithRoutesAndHooks(d Deps, hooks uploadHandlerHooks) (*server, htt
 		},
 	}
 	s.uploadHandlerHooks = hooks
+	if os.Getenv("VIDEOEDITOR_DIAGNOSTIC_TIMING") == "1" {
+		s.diagnosticTiming = &diagnosticTiming{started: time.Now()}
+	}
 	s.uploadHandlerHooks.fileOps = normalizeUploadFileOps(s.uploadHandlerHooks.fileOps)
 	if s.uploadHandlerHooks.openInput == nil {
 		s.uploadHandlerHooks.openInput = s.openDataImportInput
@@ -697,9 +702,17 @@ func (s *server) registerRoutes(r *gin.Engine) {
 	authed.POST("/projects/:id/sources/import", s.importSource)
 	authed.POST("/projects/:id/sources/import-batch", s.importBatchHandler)
 	authed.POST("/projects/:id/sources/upload", s.uploadSourceHandler)
-	authed.GET("/projects/:id/sources", s.listSources)
+	if s.diagnosticTiming != nil {
+		authed.GET("/projects/:id/sources", s.diagnosticTiming.middleware("sources"), s.listSources)
+	} else {
+		authed.GET("/projects/:id/sources", s.listSources)
+	}
 	authed.POST("/projects/:id/clips", s.appendClip)
-	authed.GET("/projects/:id/clips", s.listClips)
+	if s.diagnosticTiming != nil {
+		authed.GET("/projects/:id/clips", s.diagnosticTiming.middleware("clips"), s.listClips)
+	} else {
+		authed.GET("/projects/:id/clips", s.listClips)
+	}
 	authed.POST("/projects/:id/clips/split", s.splitHandler)
 	authed.POST("/projects/:id/clips/:cid/delete", s.deleteHandler)
 	authed.POST("/projects/:id/clips/:cid/move-dir", s.moveDirHandler)
@@ -8550,6 +8563,7 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 			return lerr
 		}
 		tcs := toTClips(cs)
+		initialClips := slices.Clone(tcs)
 		for i, item := range planData.Items {
 			clip, idx, ok := resolvePlanClip(tcs, item.ClipID, item.ClipIndex)
 			if !ok {
@@ -8605,7 +8619,7 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 				skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "unknown action"})
 			}
 		}
-		if len(planData.Items) > 0 && len(skipped) == len(planData.Items) {
+		if slices.Equal(initialClips, tcs) {
 			if uerr := s.d.Store.UpdateAIPlanStatus(planID, "applied"); uerr != nil {
 				return uerr
 			}

@@ -2,20 +2,26 @@
 
 **修订历史:**
 
-- V1 (2026-10-11): 建立本轮五项整改的证据报告；测试、性能、运行时和独立复审仍在进行。
-- V2 (2026-10-11): 补录 Go/前端验证、CodeGraph 同步与首轮 RED 证据校正；完整运行与性能验收仍待完成。
+- V1–V2 (2026-10-11): 建立五项整改证据报告，补录初轮 Go/前端验证、CodeGraph 状态和 RED 证据校正；完整运行与性能验收仍待完成。
 - V3 (2026-10-11): 补录稳定 Go short 全量、Docker 两种音量的 60 秒/1080p API 导出及产物环境边界；race 和有效浏览器行为/性能证据仍待完成。
 - V4 (2026-10-11): 补录 F3 浏览器 UI 链路及首帧/时间线实测样本；首帧 1 秒目标未全部满足，F4 图像复测、F5 实际弱网及 race 仍待收口。
 - V5 (2026-10-11): 补录 F4 桌面 Chromium Canvas 和纯函数对照数据；该模拟视口不代替实体手机 P04 验收，F5 与 race 仍待闭合。
 - V6 (2026-10-11): 补齐受控弱网 F5、race 与运行时身份；五项实现证据闭合，但首帧 1 秒目标未满足，开发结果为 FAIL。
-- V7 (2026-10-13): 仅更正历史首帧样本中 3.108 秒的含义为编辑器初始可见时间轴中心；本报告原有 10 月 11 日结果不变。
-- V8 (2026-10-13): 更正 F5 元数据覆盖的 3.108 秒目标为编辑器初始可见时间轴中线，不是保存位置。
+- V7–V8 (2026-10-13): 更正历史 3.108 秒指编辑器初始可见时间轴中心/中线，不是保存位置；10 月 11 日样本不变。
+- V9 (2026-10-13): 追加 F1 V2 当前开发与审核状态；原五项证据仍绑定各自历史源码，当前候选测试、运行时和远端全量复审尚未完成。
+- V10 (2026-10-21): 澄清禁止暂存文字仅属 10/11 原始边界，并链接当前续交付状态；保留历史失败和候选未创建事实。
+- V11 (2026-10-21): 补录 ec8 隔离测试、F2 实际 UI 失败及开发修复反馈、C10 预检阻断与当前候选发布门。
+- V12 (2026-10-22): 限定 F2 修复后的开发测试范围，并更正候选分支 upstream 状态。
 
 ## 1. 当前结论
 
-本报告对应 `Freeze Reference = X-20261011-FIVE-BLOCKERS-V2` 和审核后提交模式。当前只记录候选工作树的开发反馈；不得暂存、commit、push、merge 或写入 Issue。
+**历史授权说明（2026-10-21）：** 本报告中的“本轮禁止暂存/不暂存”是 2026-10-11 原始边界。2026-10-13 F1 V2 后续授权与候选门禁见第 10 节；当前状态、正式首帧 FAIL 和候选未创建见[软件续交付报告](2026-10-21-software-delivery-continuation.md)。本补记不改写旧 SHA 的五项证据。
 
-Go、前端、静态检查、受控 Docker 导出与定向 race 均通过。F1–F5 的源码 finding 已由测试及受控浏览器证据闭合；F4/F5 的浏览器数据有明确设备、素材和缓存范围。P-03 首帧 5 样本中 2 个超过 1 秒目标，所以 `DEVELOPMENT_TEST_RESULT: FAIL`（这是验收目标未达，不是代码测试断言失败）。Astra 独立复审的最新状态为 `LOCAL_B_PRELIMINARY_REVIEW: ADVISORY` / `CHANGES_REQUIRED`，原因是首帧目标未满足。本轮不会产生候选测试 Tree：`CANDIDATE_TEST_ATTESTATION = NOT_CREATED`；不得给最终 `B_REVIEW: PASS`、`GATED_CANDIDATE_SHA` 或发布授权。逐项命令和退出码见第 5 节。
+**当前续接（2026-10-21）：** 后续 ec8 隔离 Tree 的 7 项检查与 R2 race 检查通过，但正式候选测试 attestation 仍 BLOCKED。F2 浏览器撤销检查实际 FAIL；两文件修复后的 F2 定向 16 项、EditorPage 文件 138 项、TypeScript 和构建反馈通过，未运行新的整个 web suite，也未完成修复后的浏览器复验。候选分支当前未配置 upstream。C10 资源门仅为诊断准入，raw DPR 预检 BLOCKED；首帧正式失败保持原结论。详见[当前软件续交付报告](2026-10-21-software-delivery-continuation.md)。
+
+本报告原始结论对应 `Freeze Reference = X-20261011-FIVE-BLOCKERS-V2` 和审核后提交模式；当时禁止暂存、commit、push、merge 或写入 Issue。2026-10-13 后续 F1 V2 的当前授权和门禁见第 10 节；它不改写本报告中绑定旧 SHA 的五项证据。
+
+Go、前端、静态检查、受控 Docker 导出与定向 race 均通过。F1–F5 的源码 finding 已由测试及受控浏览器证据闭合；F4/F5 的浏览器数据有明确设备、素材和缓存范围。P-03 首帧 5 样本中 2 个超过 1 秒目标，所以 `DEVELOPMENT_TEST_RESULT: FAIL`（这是验收目标未达，不是代码测试断言失败）。Astra 独立复审的最新状态为 `LOCAL_B_PRELIMINARY_REVIEW: ADVISORY` / `CHANGES_REQUIRED`，原因是首帧目标未满足。该 2026-10-11 快照未产生候选测试 Tree：`CANDIDATE_TEST_ATTESTATION = NOT_CREATED`；不得给最终 `B_REVIEW: PASS`、`GATED_CANDIDATE_SHA` 或发布授权。逐项命令和退出码见第 5 节。
 
 ## 2. 基线、WIP 与产物身份
 
@@ -137,6 +143,16 @@ npm.cmd run build
 
 ## 9. 修改文件与任务停止点
 
-本轮文档修改限于五项计划、项目状态与本报告。工具生成的 3 个 `.serena` 配置文件已移至忽略路径 `.ai/delivery-20261011/tooling/serena/` 并保留，不属于业务 WIP 或候选文件。最终身份核验 `runtime/final-identity-check.json` 显示 211 项源码摘要 0 漂移、46 项 dist 摘要 0 漂移、server 摘要匹配当前运行镜像；Docker 测试容器和临时浏览器 harness 已停止，证据数据保留。源码 WIP 和测试文件由实现上下文维护。本轮完成后停在可审核的本地结果，等待用户审核；没有任何 Git 发布动作授权。
+本报告原始记录的文档修改限于五项计划、项目状态与本报告。工具生成的 3 个 `.serena` 配置文件已移至忽略路径 `.ai/delivery-20261011/tooling/serena/` 并保留，不属于业务 WIP 或候选文件。原最终身份核验 `runtime/final-identity-check.json` 显示 211 项源码摘要 0 漂移、46 项 dist 摘要 0 漂移、server 摘要匹配当时运行镜像；Docker 测试容器和临时浏览器 harness 已停止，证据数据保留。原报告形成时没有 Git 发布授权；2026-10-13 F1 V2 当前授权与停止门见第 10 节。
 
 文档检查：仓库 Markdownlint 命令退出码 0，检查 360 个文件、0 个问题；三份本轮文档均通过严格 UTF-8 解码，修订历史各不超过 10 条。基础本地链接扫描覆盖 361 个 Markdown 文件和 425 个本地链接目标；本轮三份文档无缺失目标，全仓其余 46 个未解析目标均来自其他既有文档（历史审核引用、外部项目路径或 UUID/pseudo-path）。该扫描只检查行内链接的文件目标，不检查锚点；没有修改这些无关历史引用。
+
+## 10. F1 V2 当前开发反馈（2026-10-13）
+
+当前冻结为 `F1-WEB-A01-A02-20261013-V2`，基线分支 `codex/issue-undo-noop-transform-history-v1`、HEAD/upstream `6dff4e1932681875ca794aba021470f2c20dad60`、Tree `92269b6643e3b27747515547740d10e0c0b8aa1d`。生产源码仅为 `internal/llm/llm.go`、`internal/api/api.go`；新增测试仅为 `internal/llm/plan_json_boundary_test.go`、`internal/api/ai_plan_json_boundary_test.go`、`internal/api/ai_plan_partial_apply_test.go`。这五项均为未提交 WIP，HEAD 没有对应候选 Tree。
+
+实现以私有 JSON wire 保留数值字段原文并复用 `encoding/json` 对大小写键和重复 `fields` 对象的合并行为；校验最终消费值后直接构造 `PlanOutput`。显式 `ClipIndex=0`、历史 apply 兼容、净变更才写历史及既有 207/skip 行为保持。两组开发命令都退出码 0：定向 GREEN 耗时 56.181 秒，相邻 GREEN 耗时 37.105 秒；记录为 `.ai/ai-plan-web-fixes-20261013/green-v2-targeted.json`、`green-v2-adjacent.json` 和对应日志。相邻短模式跳过 `TestGenerateAIPlanTimeout`。这些仅证明以该 HEAD 为基线的当前 WIP 开发反馈，不证明 HEAD Tree，也不能作为候选测试 attestation。
+
+Astra 只读检查源码、测试和 runner，输出 `LOCAL_B_PRELIMINARY_REVIEW: ADVISORY` / `PASS_WITHOUT_BINDING`。`CANDIDATE_TEST_ATTESTATION = NOT_CREATED`；新镜像真实导入、新首帧样本、最终候选 Astra 复审、commit/push 和最新 Pro 全量复审均为 `NOT_RUN`。V1 REDv4 中“数字 null 后被后续合法标量覆盖仍应失败”的预期已因 V2 最终消费值语义作废；有效 RED 依据限于大写 `Fields` 中数值 `null` 残留拒绝和错误拒绝合法大小写/重复键输入，V2 顺序组未单独形成 RED。旧 `6dff4e19` 的 Pro 回复虽在 Cloudflare 恢复后完整到达，但晚于原定 30 分钟观察期限且原始覆盖未全读，只作 advisory，不能替代最新候选的全量审核。
+
+用户已明确恢复当前执行顺序：精确暂存并固定 Tree → 隔离环境测试同一 Tree → 新镜像真实导入 → 同条件首帧测量 → Astra 对同一候选和证据最终复审 → commit/push → 最新 Pro 全量远端复审。该授权覆盖此前审核后提交/禁止 Git 的旧边界；不授权 merge 或发布。所有新测试、镜像、性能与网页结论必须绑定同一新候选，不得沿用本报告旧 SHA 的历史结果。

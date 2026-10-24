@@ -1,6 +1,7 @@
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { memo, useState } from "react";
+import { undo as apiUndo, redo as apiRedo } from "./api";
 
 // 用 vi.hoisted 声明可在 vi.mock factory 中引用的可配置 mock
 const {
@@ -357,6 +358,419 @@ describe("EditorPage", () => {
 
 // 构造测试片段
 const TEST_CLIP = { id: 9, source_id: 5, sort_order: 0, in_frame: 0, out_frame: 150, speed: 1, volume: 1.0, muted: false };
+
+describe("F2_HISTORY_UI_SYNC_20261021 同片段历史与未保存属性", () => {
+  type HistoryResult = Awaited<ReturnType<typeof apiUndo>>;
+  type TestClip = typeof TEST_CLIP & { tx?: number; scale?: number };
+  const result = (clip: TestClip) => ({ clips: [clip], can_undo: true, can_redo: true });
+  const undoMock = vi.mocked(apiUndo);
+  const redoMock = vi.mocked(apiRedo);
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: Error) => void;
+    const promise = new Promise<T>((accept, fail) => { resolve = accept; reject = fail; });
+    return { promise, resolve, reject };
+  }
+  const changedTransform = { tx: 0.25, ty: 0, scale: 1.5, rotation: 0, flip_h: false, flip_v: false };
+  function changeVolume(value: number) {
+    (paramPropsHolder.current!.onVolumeChange as (value: number) => void)(value);
+  }
+  function history(kind: "onUndo" | "onRedo") {
+    return (timelinePropsHolder.current![kind] as () => Promise<void>)();
+  }
+  async function mount(clip: TestClip = { ...TEST_CLIP, volume: 0, tx: 0 }) {
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue(result(clip));
+    // 选片结果必须来自真实EditorPage传来的clips，固定返回旧对象会掩盖同ID刷新。
+    mockClipAtSec.mockImplementation((clips) => (clips as unknown as TestClip[])[0] ?? null);
+    mockListSources.mockResolvedValue([
+      { id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4", quick_hash: "abc" },
+      { id: 6, status: "missing", path: "/media/missing.mp4" },
+    ]);
+    const view = render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(paramPropsHolder.current?.volume).toBe(clip.volume));
+    await waitFor(() => expect(timelinePropsHolder.current?.clips).toMatchObject([clip]));
+    return view;
+  }
+  // 使用现有真实重链接口触发普通refresh，无新增EditorPage测试专用入口。
+  async function ordinaryRefresh() {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "重链" }));
+    });
+    const input = screen.getByPlaceholderText("输入新路径");
+    await act(async () => {
+      fireEvent.change(input, { target: { value: "/media/relinked.mp4" } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "确认" }));
+    });
+  }
+  beforeEach(() => {
+    resetMocks();
+    undoMock.mockReset().mockResolvedValue({ clips: [], can_undo: true, can_redo: true });
+    redoMock.mockReset().mockResolvedValue({ clips: [], can_undo: true, can_redo: true });
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("undo新clips落地才同步同ID音量与静音，redo保留零音量", async () => {
+    await mount({ ...TEST_CLIP, volume: 0, muted: true });
+    const undoResponse = deferred<HistoryResult>();
+    const undoClips = deferred<ReturnType<typeof result>>();
+    undoMock.mockReturnValueOnce(undoResponse.promise);
+    mockListClips.mockReturnValueOnce(undoClips.promise);
+    let undoTask!: Promise<void>;
+    act(() => { undoTask = history("onUndo"); });
+    await act(async () => { undoResponse.resolve({ clips: [], can_undo: true, can_redo: true }); });
+    expect(mockListClips).toHaveBeenCalledTimes(2);
+    expect(paramPropsHolder.current!.volume).toBe(0);
+    expect(paramPropsHolder.current!.muted).toBe(true);
+    await act(async () => { undoClips.resolve(result({ ...TEST_CLIP, volume: 1, muted: false })); await undoTask; });
+    await waitFor(() => {
+      expect(paramPropsHolder.current!.volume).toBe(1);
+      expect(paramPropsHolder.current!.muted).toBe(false);
+    });
+    const redoClips = deferred<ReturnType<typeof result>>();
+    mockListClips.mockReturnValueOnce(redoClips.promise);
+    let redoTask!: Promise<void>;
+    act(() => { redoTask = history("onRedo"); });
+    await act(async () => { await Promise.resolve(); });
+    expect(paramPropsHolder.current!.volume).toBe(1);
+    await act(async () => { redoClips.resolve(result({ ...TEST_CLIP, volume: 0, muted: true })); await redoTask; });
+    await waitFor(() => {
+      expect(paramPropsHolder.current!.volume).toBe(0);
+      expect(paramPropsHolder.current!.muted).toBe(true);
+    });
+    expect(undoMock).toHaveBeenCalledWith(1);
+    expect(redoMock).toHaveBeenCalledWith(1);
+  });
+
+  it("历史refresh被较新普通refresh接替后仍同步属性，迟到旧响应不能覆盖", async () => {
+    await mount();
+    const oldClips = deferred<ReturnType<typeof result>>();
+    mockListClips.mockReturnValueOnce(oldClips.promise);
+    let task!: Promise<void>;
+    act(() => { task = history("onUndo"); });
+    await act(async () => { await Promise.resolve(); });
+    expect(mockListClips).toHaveBeenCalledTimes(2);
+    const latest = { ...TEST_CLIP, volume: 0.6, tx: 0.4, scale: 1.25 };
+    mockListClips.mockResolvedValue(result(latest));
+    await ordinaryRefresh();
+    await waitFor(() => {
+      expect(paramPropsHolder.current!.volume).toBe(0.6);
+      expect((paramPropsHolder.current!.transform as { tx: number }).tx).toBe(0.4);
+    });
+    await act(async () => { oldClips.resolve(result({ ...TEST_CLIP, volume: 1, tx: 0 })); await task; });
+    expect(paramPropsHolder.current!.volume).toBe(0.6);
+    expect((paramPropsHolder.current!.transform as { tx: number }).tx).toBe(0.4);
+    // 已保存同步分支留下的pending值不能永久挡住下一次历史操作。
+    await act(async () => { await history("onRedo"); });
+    expect(redoMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("普通refresh保留未保存音量和变换，原防抖仍保存用户值", async () => {
+    await mount();
+    vi.useFakeTimers();
+    act(() => {
+      changeVolume(0.3);
+      (paramPropsHolder.current!.onChange as (t: typeof changedTransform) => void)(changedTransform);
+    });
+    await ordinaryRefresh();
+    expect(mockRelinkSource).toHaveBeenCalledWith(1, 6, "/media/relinked.mp4");
+    expect(mockListClips).toHaveBeenCalledTimes(2);
+    expect(paramPropsHolder.current!.volume).toBe(0.3);
+    expect((paramPropsHolder.current!.transform as { tx: number }).tx).toBe(0.25);
+    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+    expect(mockSetVolume).toHaveBeenCalledWith(1, 9, 0.3, false);
+    expect(mockSetTransform).toHaveBeenCalledWith(1, 9, expect.objectContaining({ tx: 0.25, scale: 1.5 }));
+  });
+
+  it("500ms音量timer和在途保存分别拒绝history，完成后正常放行", async () => {
+    await mount();
+    vi.useFakeTimers();
+    const save = deferred<{ clips: never[] }>();
+    mockSetVolume.mockReturnValueOnce(save.promise);
+    act(() => { changeVolume(0.4); });
+    await act(async () => { await history("onUndo"); await history("onRedo"); });
+    expect(undoMock).not.toHaveBeenCalled();
+    expect(redoMock).not.toHaveBeenCalled();
+    expect(mockSetVolume).not.toHaveBeenCalled();
+    expect(paramPropsHolder.current!.volume).toBe(0.4);
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(mockSetVolume).toHaveBeenCalledTimes(1);
+    await act(async () => { await history("onUndo"); await history("onRedo"); });
+    expect(undoMock).not.toHaveBeenCalled();
+    expect(redoMock).not.toHaveBeenCalled();
+    await act(async () => { save.resolve({ clips: [] }); });
+    await act(async () => { await history("onUndo"); });
+    expect(undoMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("变换保存失败后无timer仍拒绝history，成功补存后不永久阻断", async () => {
+    await mount();
+    vi.useFakeTimers();
+    mockSetTransform.mockRejectedValueOnce(new Error("保存失败"));
+    act(() => { (paramPropsHolder.current!.onChange as (t: typeof changedTransform) => void)(changedTransform); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+    expect(mockSetTransform).toHaveBeenCalledTimes(1);
+    await act(async () => { await history("onUndo"); await history("onRedo"); });
+    expect(undoMock).not.toHaveBeenCalled();
+    expect(redoMock).not.toHaveBeenCalled();
+    expect((paramPropsHolder.current!.transform as { tx: number }).tx).toBe(0.25);
+    await act(async () => { await (paramPropsHolder.current!.onSave as () => Promise<void>)(); });
+    expect(mockSetTransform).toHaveBeenCalledTimes(2);
+    await act(async () => { await history("onUndo"); });
+    expect(undoMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("history从API等待到clips落地全程拒绝新属性和重入，落地后恢复输入", async () => {
+    await mount();
+    const undoResponse = deferred<HistoryResult>();
+    const clipsResponse = deferred<ReturnType<typeof result>>();
+    undoMock.mockReturnValueOnce(undoResponse.promise);
+    mockListClips.mockReturnValueOnce(clipsResponse.promise);
+    const volumeChange = paramPropsHolder.current!.onVolumeChange as (value: number) => void;
+    const transformChange = paramPropsHolder.current!.onChange as (t: typeof changedTransform) => void;
+    const muteToggle = paramPropsHolder.current!.onMuteToggle as () => Promise<void>;
+    const speedChange = previewPropsHolder.current!.onSpeedChange as (value: number) => Promise<void>;
+    const undoCallback = timelinePropsHolder.current!.onUndo as () => Promise<void>;
+    let task!: Promise<void>;
+    act(() => { task = undoCallback(); });
+    const tryInputs = async () => {
+      await act(async () => {
+        volumeChange(0.8); transformChange(changedTransform);
+        await muteToggle(); await speedChange(2); await undoCallback();
+      });
+      expect(paramPropsHolder.current!.volume).toBe(0);
+      expect(paramPropsHolder.current!.muted).toBe(false);
+      expect((paramPropsHolder.current!.transform as { tx: number }).tx).toBe(0);
+      expect(previewPropsHolder.current!.speed).toBe(1);
+      expect(mockSetVolume).not.toHaveBeenCalled();
+      expect(mockSetTransform).not.toHaveBeenCalled();
+      expect(mockSetSpeed).not.toHaveBeenCalled();
+      expect(undoMock).toHaveBeenCalledTimes(1);
+    };
+    await tryInputs();
+    await act(async () => { undoResponse.resolve({ clips: [], can_undo: true, can_redo: true }); });
+    await tryInputs();
+    await act(async () => { clipsResponse.resolve(result({ ...TEST_CLIP, volume: 1, tx: 0 })); await task; });
+    await waitFor(() => expect(paramPropsHolder.current!.volume).toBe(1));
+    act(() => { changeVolume(0.2); });
+    expect(paramPropsHolder.current!.volume).toBe(0.2);
+  });
+
+  it.each(["成功", "失败"])("旧项目history%s不能发旧refresh或解锁新项目history", async (outcome) => {
+    const view = await mount();
+    const oldResponse = deferred<HistoryResult>();
+    const newResponse = deferred<HistoryResult>();
+    undoMock.mockReturnValueOnce(oldResponse.promise).mockReturnValueOnce(newResponse.promise);
+    let oldTask!: Promise<void>;
+    act(() => { oldTask = history("onUndo"); });
+    const projectTwoClip = { ...TEST_CLIP, volume: 0.25 };
+    mockListClips.mockResolvedValue(result(projectTwoClip));
+    view.rerender(<EditorPage projectId={2} onBack={() => {}} />);
+    await waitFor(() => expect(paramPropsHolder.current!.volume).toBe(0.25));
+    let newTask!: Promise<void>;
+    act(() => { newTask = history("onUndo"); });
+    expect(undoMock.mock.calls.map(call => call[0])).toEqual([1, 2]);
+    const readsBefore = mockListClips.mock.calls.length;
+    await act(async () => {
+      if (outcome === "成功") oldResponse.resolve({ clips: [], can_undo: true, can_redo: true });
+      else oldResponse.reject(new Error("旧项目历史失败"));
+      await oldTask;
+    });
+    expect(mockListClips).toHaveBeenCalledTimes(readsBefore);
+    act(() => { changeVolume(0.9); });
+    expect(paramPropsHolder.current!.volume).toBe(0.25);
+    await act(async () => { newResponse.resolve({ clips: [], can_undo: true, can_redo: true }); await newTask; });
+    act(() => { changeVolume(0.5); });
+    expect(paramPropsHolder.current!.volume).toBe(0.5);
+    expect(mockListClips.mock.calls.slice(readsBefore).map(call => call[0])).toEqual([2]);
+  });
+
+  it("卸载后的history完成不再刷新或发布属性", async () => {
+    const view = await mount();
+    const response = deferred<HistoryResult>();
+    undoMock.mockReturnValueOnce(response.promise);
+    let task!: Promise<void>;
+    act(() => { task = history("onUndo"); });
+    view.unmount();
+    const readsBefore = mockListClips.mock.calls.length;
+    await act(async () => { response.resolve({ clips: [], can_undo: true, can_redo: true }); await task; });
+    expect(mockListClips).toHaveBeenCalledTimes(readsBefore);
+  });
+});
+
+describe("F2_HISTORY_REQUIRED_20261021 保存归属与历史恢复", () => {
+  type TestClip = typeof TEST_CLIP;
+  const undoMock = vi.mocked(apiUndo);
+  const redoMock = vi.mocked(apiRedo);
+  const response = (clips: TestClip[]) => ({ clips, can_undo: true, can_redo: true });
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: Error) => void;
+    const promise = new Promise<T>((accept, fail) => { resolve = accept; reject = fail; });
+    return { promise, resolve, reject };
+  }
+  const history = () => (timelinePropsHolder.current!.onUndo as () => Promise<void>)();
+  const volume = (value: number) => (paramPropsHolder.current!.onVolumeChange as (value: number) => void)(value);
+  async function mount(clips = [{ ...TEST_CLIP, volume: 0 }]) {
+    let selectedId = clips[0].id;
+    mockListClips.mockReset();
+    mockListClips.mockResolvedValue(response(clips));
+    mockClipAtSec.mockImplementation((values) => (values as unknown as TestClip[]).find(clip => clip.id === selectedId) ?? null);
+    // 健康素材，不提供missing重链入口作为历史失败恢复的替代方案。
+    mockListSources.mockResolvedValue([{ id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4", quick_hash: "abc" }]);
+    const view = render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(paramPropsHolder.current?.volume).toBe(clips[0].volume));
+    await waitFor(() => expect(timelinePropsHolder.current?.clips).toMatchObject(clips));
+    return {
+      view,
+      select(id: number) {
+        selectedId = id;
+        act(() => { (timelinePropsHolder.current!.onScroll as (sec: number) => void)(id === clips[0].id ? 0 : 1); });
+      },
+    };
+  }
+  const currentClips = () => timelinePropsHolder.current!.clips as TestClip[];
+  async function applySuggestion(type: "suggest_rotate" | "suggest_zoom") {
+    mockGetAISuggestion.mockResolvedValue({ suggestion_id: 707, type, message: "" });
+    await act(async () => { fireEvent.click(screen.getByText(/^💡$/)); });
+    await waitFor(() => expect(screen.getByRole("button", { name: "应用" })).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "应用" })); });
+    expect(mockSetTransform).toHaveBeenCalledWith(1, 9,
+      expect.objectContaining(type === "suggest_rotate" ? { rotation: 90 } : { scale: 1.2 }));
+  }
+  beforeEach(() => {
+    resetMocks();
+    undoMock.mockReset().mockResolvedValue({ clips: [], can_undo: true, can_redo: true });
+    redoMock.mockReset().mockResolvedValue({ clips: [], can_undo: true, can_redo: true });
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("健康项目history成功但刷新失败后可见重试只拉取列表，成功后同步并恢复输入", async () => {
+    await mount();
+    mockListClips.mockRejectedValueOnce(new Error("列表读取失败"));
+    await act(async () => { await history(); });
+    expect(undoMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "重链" })).toBeNull();
+    act(() => { volume(0.8); });
+    expect(paramPropsHolder.current!.volume).toBe(0);
+    expect(mockSetVolume).not.toHaveBeenCalled();
+    const retry = await screen.findByRole("button", { name: "重试刷新" });
+    expect(retry.closest('[inert]')).toBeNull();
+    mockListClips.mockResolvedValue(response([{ ...TEST_CLIP, volume: 1 }]));
+    await act(async () => { fireEvent.click(retry); });
+    await waitFor(() => expect(paramPropsHolder.current!.volume).toBe(1));
+    expect(undoMock).toHaveBeenCalledTimes(1);
+    expect(redoMock).not.toHaveBeenCalled();
+    expect(mockListClips).toHaveBeenCalledTimes(3);
+    expect(screen.queryByRole("button", { name: "重试刷新" })).toBeNull();
+    act(() => { volume(0.5); });
+    expect(paramPropsHolder.current!.volume).toBe(0.5);
+  });
+
+  it("A保存失败而B成功仍按A的clipID完整回滚，回到已保存值后允许history", async () => {
+    const fixture = await mount([{ ...TEST_CLIP, volume: 0 }, { ...TEST_CLIP, id: 10, sort_order: 1, volume: 1 }]);
+    vi.useFakeTimers();
+    const saveA = deferred<{ clips: never[] }>();
+    const saveB = deferred<{ clips: never[] }>();
+    mockSetVolume.mockReturnValueOnce(saveA.promise).mockReturnValueOnce(saveB.promise);
+    act(() => { volume(0.2); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    fixture.select(10);
+    expect(paramPropsHolder.current!.volume).toBe(1);
+    act(() => { volume(0.6); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    await act(async () => { saveA.reject(new Error("A保存失败")); });
+    expect(currentClips().find(clip => clip.id === 9)?.volume).toBe(0);
+    expect(paramPropsHolder.current!.volume).toBe(0.6);
+    await act(async () => { saveB.resolve({ clips: [] }); });
+    await act(async () => { await history(); });
+    expect(undoMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("A两次失败恢复的未保存输入不能被B成功清掉dirty归属", async () => {
+    const fixture = await mount([{ ...TEST_CLIP, volume: 0 }, { ...TEST_CLIP, id: 10, sort_order: 1, volume: 1 }]);
+    vi.useFakeTimers();
+    const firstA = deferred<{ clips: never[] }>();
+    const secondA = deferred<{ clips: never[] }>();
+    const saveB = deferred<{ clips: never[] }>();
+    mockSetVolume.mockReturnValueOnce(firstA.promise).mockReturnValueOnce(secondA.promise).mockReturnValueOnce(saveB.promise);
+    act(() => { volume(0.2); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    act(() => { volume(0.4); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    fixture.select(10);
+    act(() => { volume(0.6); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    await act(async () => { firstA.reject(new Error("旧A失败")); });
+    await act(async () => { secondA.reject(new Error("新A失败")); });
+    expect(currentClips().find(clip => clip.id === 9)?.volume).toBe(0.2);
+    expect(paramPropsHolder.current!.volume).toBe(0.6);
+    await act(async () => { saveB.resolve({ clips: [] }); });
+    await act(async () => { await history(); });
+    expect(undoMock).not.toHaveBeenCalled();
+    fixture.select(9);
+    expect(paramPropsHolder.current!.volume).toBe(0.2);
+  });
+
+  it("同clip旧保存成功不清除新输入的timer和dirty，新输入保存后放行", async () => {
+    await mount();
+    vi.useFakeTimers();
+    const oldSave = deferred<{ clips: never[] }>();
+    mockSetVolume.mockReturnValueOnce(oldSave.promise);
+    act(() => { volume(0.2); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    act(() => { volume(0.4); });
+    await act(async () => { oldSave.resolve({ clips: [] }); });
+    await act(async () => { await history(); });
+    expect(undoMock).not.toHaveBeenCalled();
+    expect(paramPropsHolder.current!.volume).toBe(0.4);
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(mockSetVolume).toHaveBeenLastCalledWith(1, 9, 0.4, false);
+    expect(mockSetVolume).toHaveBeenCalledTimes(2);
+    await act(async () => { await history(); });
+    expect(undoMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["suggest_rotate", "suggest_zoom"] as const)("AI %s实际变换保存未决时拒绝history，完成后放行", async (type) => {
+    await mount();
+    const save = deferred<Record<string, never>>();
+    mockSetTransform.mockReturnValueOnce(save.promise);
+    await applySuggestion(type);
+    await act(async () => { await history(); });
+    expect(undoMock).not.toHaveBeenCalled();
+    await act(async () => { save.resolve({}); });
+    await waitFor(() => expect(mockAcceptAISuggestion).toHaveBeenCalledWith(1, 707));
+    await act(async () => { await history(); });
+    expect(undoMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("旧项目AI保存完成不能旧刷新或归还新项目的在途音量保存", async () => {
+    const fixture = await mount();
+    const oldAI = deferred<Record<string, never>>();
+    mockSetTransform.mockReturnValueOnce(oldAI.promise);
+    await applySuggestion("suggest_rotate");
+    mockListClips.mockResolvedValue(response([{ ...TEST_CLIP, volume: 0.25 }]));
+    fixture.view.rerender(<EditorPage projectId={2} onBack={() => {}} />);
+    await waitFor(() => expect(paramPropsHolder.current!.volume).toBe(0.25));
+    vi.useFakeTimers();
+    const newSave = deferred<{ clips: never[] }>();
+    mockSetVolume.mockReturnValueOnce(newSave.promise);
+    act(() => { volume(0.7); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    const readsBefore = mockListClips.mock.calls.length;
+    await act(async () => { oldAI.resolve({}); });
+    expect(mockListClips).toHaveBeenCalledTimes(readsBefore);
+    expect(paramPropsHolder.current!.volume).toBe(0.7);
+    expect(screen.queryByText(/已应用 AI 建议/)).toBeNull();
+    await act(async () => { await history(); });
+    expect(undoMock).not.toHaveBeenCalled();
+    await act(async () => { newSave.resolve({ clips: [] }); });
+    await act(async () => { await history(); });
+    expect(undoMock).toHaveBeenCalledWith(2);
+  });
+});
 
 describe("EditorPage 乐观更新失败回滚 (H2/H3)", () => {
   beforeEach(() => { resetMocks(); });

@@ -2,11 +2,15 @@
 
 **修订历史：**
 
-- V1-V4 (2026-08-10): 建立独立状态真源、收敛治理入口与长期红线，并将快照基线改为任务开始时动态确认。
-- V5-V10 (2026-08-11—2026-08-21): 记录 AUDIT-001～006 的 Source 引用保护、迁移 fail-closed、AI 计划校验、异步导入生命周期和路径级清理收口；历史测试只适用于各自快照。
-- V11-V17 (2026-10-11): 汇总五项整改各阶段 Go、前端、Docker 和浏览器证据；旧首帧样本当时未达标，测试结论仅适用于原记录快照。
-- V18 (2026-10-13): 更新新镜像 P-03 受控结果、ABBA 与 F3 证据边界，纠正首帧目标时间措辞；记录用户已授权的连续交付和最终候选身份门禁。
-- V19 (2026-10-13): 更正候选 Tree 的暂存、隔离测试和复审顺序，区分 V2 正式采样前中止的 attempt 1，并校正 F5 中线与 Docker 历史/当前镜像状态。
+- V1-V18 (2026-08-10—2026-10-13): 建立独立状态真源与长期红线，记录 AUDIT-001～006、五项整改证据、新镜像 P-03 受控结果、ABBA 与 F3 证据边界、首帧目标时间修正及连续交付/候选身份门禁；历史测试只适用于各自快照。
+- V19–V20 (2026-10-13): 校正候选 Tree 的隔离测试和复审顺序，补录 F1 V2 开发 GREEN 与 advisory，并保留候选未建状态。
+- V21–V22 (2026-10-18): 更新恢复、旧 Tree 数据库、新镜像代理与首帧诊断；记录 Media 观测阻断、C1 设置阶段停止、0 个有效样本和恢复状态未知。
+- V23–V25 (2026-10-18): 记录无媒体预检、独立 BLOCKED/额度耗尽和重启后的 getState 诊断；保留旧停止态、0 个有效样本及外部报告边界。
+- V26 (2026-10-21): 汇总 T=4d91 有限通过、正式首帧 FAIL、C6 阻断、真机外部所有权和候选未创建状态，详见新报告。
+- V27 (2026-10-21): 补录 C7 UNKNOWN/SETUP_FAILED、C8 资源 BLOCKED、串行软件验证准入边界及受控 Redroid 设备身份。
+- V28 (2026-10-21): 补录 ec8 隔离测试、F2 UI FAIL 与开发修复、有限 Runtime 证据及 C10 DPR 预检阻断；最终候选门仍未通过。
+- V29 (2026-10-22): 更正独立候选分支无 upstream 的状态，并限定 F2 开发测试范围。
+- V30 (2026-10-22): 补录 ec8 只读数据库审计 PASS_WITH_LIMITS，并注明其快照与 F2 验收边界。
 
 ## 1. 累计基线快照
 
@@ -131,6 +135,86 @@ V2 正式采样前中止的 attempt 1 曾启动采样；因版本化文件名被
 报告形成时最终候选 Tree、`CANDIDATE_TEST_ATTESTATION` 与最终同 Tree 独立绑定尚未建立。此时 Astra 结论为 `LOCAL_B_PRELIMINARY_REVIEW: ADVISORY` / `PASS_WITHOUT_BINDING`，不得等同最终审核或提交资格；后续精确候选测试和绑定由根代理继续记录。
 
 五项整改的开发命令、历史 RED 与受控 Docker、浏览器、race 证据仍以五项报告为准；本状态文件只保留当前门禁和摘要，避免把历史快照复述成最新结果。实体设备、NAS/fnOS、可信生产 HTTPS、签名发布包与 NAS/QSV 验收仍未闭合。
+
+### F1 V2 当前开发状态（2026-10-13）
+
+当前 F1 冻结为 `F1-WEB-A01-A02-20261013-V2`，基线 HEAD/upstream 为 `6dff4e1932681875ca794aba021470f2c20dad60`、Tree `92269b6643e3b27747515547740d10e0c0b8aa1d`。两份生产源码和三项回归测试仍为 WIP；下列结果仅证明以该 HEAD 为基线的当前 WIP 开发反馈，不证明 HEAD Tree。
+
+V2 使用最终解码值统一校验大小写与重复键语义，直接从校验通过的 wire 构造 `PlanOutput`；同时保留显式索引 0、历史 apply 兼容及仅在片段净变更时写入历史的原子事务语义。定向命令 `go test -p 1 -tags test ./internal/llm ./internal/api -short -run "TestPlanJSONProviderBoundary|TestGenerateAIPlanRawJSONFailsClosed|TestGenerateAIPlanExplicitIndexZeroSurvivesPlanJSON|TestGenerateAIPlanAnonymousSplitChainApplies|TestLegacyAIPlanPartialApply" -count=1 -timeout 120s` 退出码 0、56.181 秒；相邻命令 `go test -p 1 -tags test ./internal/llm ./internal/api -short -run "GenerateAIPlan|ValidatePlanOutput|ApplyAIPlan|TransformField" -count=1 -timeout 120s` 退出码 0、37.105 秒。记录见忽略目录 `.ai/ai-plan-web-fixes-20261013/green-v2-targeted.json` 和 `green-v2-adjacent.json`；相邻短模式跳过 `TestGenerateAIPlanTimeout`。
+
+Astra 只读检查源码、测试与 runner，状态为 `LOCAL_B_PRELIMINARY_REVIEW: ADVISORY` / `PASS_WITHOUT_BINDING`。`CANDIDATE_TEST_ATTESTATION = NOT_CREATED`；新镜像真实导入、同条件首帧、最终候选复审、commit/push 和本候选 Pro 全量复审均未运行。V1 REDv4 的“数值 null 后被后续合法标量覆盖仍应失败”预期已作废；有效反例为大写 `Fields` 中数值 `null` 残留拒绝及错误拒绝合法大小写/重复键输入，V2 顺序组没有单独 RED。旧 `6dff4e19` 的 Pro 回复晚于原输出观察期限，且原始覆盖未全读，仅作 advisory。
+
+用户当前明确授权的执行顺序为：精确暂存并固定 Tree → 隔离环境测试同一 Tree → 新镜像真实导入 → 同条件首帧 → Astra 最终复审 → commit/push → 最新 Pro 全量远端复审。此授权覆盖此前对本轮 F1 的审核后提交/禁止 Git 边界；不包含 merge 或发布。具体证据与冻结细节见[五项交付阻断整改计划](superpowers/plans/2026-10-11-delivery-five-blockers.md)及[五项交付阻断整改报告](reports/2026-10-11-delivery-five-blockers-report.md)。
+
+### 2026-10-18 恢复与诊断状态
+
+2026-10-18 恢复后，停止态 SQLite 审计为 `PASS_WITH_LIMITS`，只绑定旧 index Tree `7674abb52e349de8be6fcb39091afda94fe3e7fa`，不能转用为诊断 Tree `3973c56dc12007910152ed1fee47a979ebb33814` 的证明。该诊断 Tree 的隔离账本记录 8 项测试全部通过；源码、产物和媒体绑定均为 `PASS_WITH_LIMITS`，对应新镜像 `sha256:d39e3bded37b7c07ba27a6065fb32cfdc2ba80026be36f756c5ca73983c2cdd9`。真实 HTTP API 导入两条合成素材；媒体绑定验证 4 个代理，检查项通过。
+
+sample-01 的唯一首帧诊断命中匹配帧耗时 `1912.6 ms`，触发 `SLOW_STOP`；预算仍为 1/9，剩余 8 次未用。其服务端 sources/clips 请求 ID 15、16 均为 200，耗时分别为 `4.429754 ms`、`5.691356 ms`。现存 CDP buffer 的目标数据块时间为 `3500.368722` 至 `3500.399672`，请求时间为 `3500.35943`；Range 元数据为 HTTP 206 且范围字段一致，但样本窗内未观察到 `loadingFinished`。这些证据未证明首帧根因。
+
+Media 能力只在健康页进行一次预检：Chrome 155 版本读取成功；`Media.enable` 和 `Media.disable` 均返回 `UNKNOWN_TOOL_ERROR`，错误对象有 name、无 code，未被识别为明确拒绝或超时；关闭专用 tab 3 成功。没有项目点击、媒体加载或目标 GET。Astra 本轮诊断裁决为观测门 `BLOCKED`，原因未知且无代码 Required finding；不能据此判断 Media 域不支持。用户希望优先使用内置浏览器，但当前界面找不到 Developer mode 开关；本机开关状态未知。OpenAI 的[Developer mode 文档](https://learn.chatgpt.com/docs/browser#developer-mode)说明内置浏览器可通过“Settings > Browser > Developer mode > Enable full CDP access”启用完整 CDP 访问；该设置能否解决本次工具错误仍未知。本轮没有新采样或命令重试，1/9 停止保持。
+
+Astra 的独立只读评估认为内置浏览器仍可用于页面与 Network 观测；不批准通过共享 browser 2 的 tab 句柄直接开启 Tracing，因为采集范围、目标实例归属、工具许可和完整交付尚无证明，`getCategories` 成功也不足以放行。上游 Chromium 的 `InitializeDemuxer → ReportMetadata → CreateRenderer/InitializeRenderer` 仅是定位线索，不是本机 Chrome 155 的精确根因；本轮没有新 CDP 命令、采样或设置变更。
+
+2026-10-18T02:51:28Z 的单点宿主读数为可用内存 `7.921 GiB`、CPU `23%`，不代表窗内连续资源观测。指定容器仍为原容器和镜像，`StartedAt=2026-10-18T02:05:12.701273586Z`，状态 running、OOM=false、restart=0；未停止或重启。
+
+当前分支 HEAD 仍为 `6dff4e1932681875ca794aba021470f2c20dad60`，index Tree 仍为 `3973c56dc12007910152ed1fee47a979ebb33814`。本状态更新是未暂存 WIP，更新后的工作树不等于此前隔离测试 Tree，必须为后续候选重新精确暂存、测试并绑定。最终 `CANDIDATE_TEST_ATTESTATION = NOT_CREATED`、`CANDIDATE_QUALIFICATION = NOT_GRANTED`、`TWO_REVIEWER_GOVERNANCE = BLOCKED`、`CANDIDATE_TEST_IDENTITY_GOVERNANCE = BLOCKED`；本轮没有 commit、push 或 Pro 全量复审。正式性能 `FAIL`（30/40，`5180.254 ms`）保持不变。完整外部浏览器、代理或生产日志未取得，现有证据不足以归因；没有代码修复获批。
+
+### 2026-10-18 内置浏览器差异诊断 C1 设置阶段停止
+
+本轮基线为候选分支 HEAD 6dff4e1932681875ca794aba021470f2c20dad60；V4 记录的诊断来源 Tree 为 3973c56dc12007910152ed1fee47a979ebb33814。工作区原有 WIP 保持不变，本次未改业务源码或数据库。V4 冻结状态现为 STOPPED_AT_C1_NETWORK_SETUP_INVALID；准备文件/API绑定及工具测试、独立审核通过，具体文件路径和 SHA 见忽略归档。
+
+准备绑定核对 23 项文件，API准备使用诊断编号17、18；未重复API。官方 markdownlint Node API 0.41.1 按 .markdownlint.json 对恢复方案V2精确检查1篇文档，前后 SHA 均为 74499BC7E5D990FE6A4829C444C85C32367ACAEF0970430D06B0F8780947D3F4，0 issues。Astra 对原方案SHA 9CF496F65D9975D7AA7B5FDDBB0C74BEEF8D2386E7058E0FB392A56E7B3ABD5A 的技术内容为 ADVISORY PASS、无 Required；当前 SHA 只包含地址排版与修订历史更改，未获得新 SHA 的独立内容审核绑定。
+
+实际资源命令为 WMI 操作系统/总 CPU 单点采集，间隔5秒；只读 docker inspect allowlist 投影确认既有容器。三点 RAM 为 10.943/10.929/10.923 GiB，CPU 为 9/7/12%（均值 9.33%，峰值 12%）；C1 前点 10.921 GiB、21%，后点 10.577 GiB、19%。容器身份匹配，镜像 sha256:d39e3bded37b7c07ba27a6065fb32cfdc2ba80026be36f756c5ca73983c2cdd9，StartedAt 2026-10-18T02:05:12.701273586Z，running、OOM=false、restart=0。此资源证据不解释 C1 工具错误。
+
+C1 仅进入自有 tab setup；Network.enable 失败并被中继归类为 RELAY_TOOL_ERROR，发生在冻结 runCase、项目点击、媒体读取和有效首帧之前。清理 reset_viewport 与 close_tab 成功；随后只读清单显示自有 tab 已关闭且原用户 tab 保留，但远端取消未获证明。C1 为1个 INVALID 诊断尝试，recovery UNKNOWN，series STOPPED、next=null、0个有效性能样本；其余案例未执行，未重试。不得把通用错误猜成 Network 不支持或 Developer mode 关闭。
+
+历史 sample-01 的 1912.6 ms / SLOW_STOP / 1/9 预算与正式性能 FAIL（30/40，5180.254 ms）保持不变，首帧产品根因仍 UNKNOWN。旧 SQLite 审计只绑定 Tree 7674abb52e349de8be6fcb39091afda94fe3e7fa，不能替代当前诊断来源 Tree 3973c56dc12007910152ed1fee47a979ebb33814 的数据库审核。最终候选仍未创建，没有 commit 或 push。
+
+Astra 曾判定 C1 为诊断工具 setup INVALID，不是候选必需测试 FAIL。该 C1 阶段记录完成时，无媒体能力预检尚未执行；后续最终预检结果见下一节。这些预检均不恢复或重置已停止的 V4 六例组。详细归档见 .ai/unfinished-20261018/builtin-differential/builtin-cdp-preflight-stage-archive-20261018T041344246Z.md，SHA256 4A2B1B058F567B3AA253E405A09C19F2D47D731263E009710D3B371FE2ED6E6A。
+
+### 2026-10-18 内置浏览器最后一次无媒体能力预检失败
+
+恢复预检计划 V3 和其 Node API Markdown 检查分别绑定 SHA 526082A59BC36151E6E762867A3EC5131ADBA608CAD6CA4A06E806026AB6E51D 与 B1503E149E81BAD281A7D5EFA0AD16422AD25DC276557088725ED593A0DAD25B。第一次无媒体预检因 network_cursor 等待超时为 UNKNOWN；冻结的第二次、最后一次预检结果为 CAPABILITY_PREFLIGHT_ONLY / FAIL。
+
+本次健康页导航和重载均有尝试记录，但网络采集没有找到与该页面关联的精确 GET 或 HTTP 200：cursor 为 18 到 33，event_count=0，页面来源匹配且单页采集完成，exact_get_health_request=false、response_200=false，失败原因 HEALTH_ASSOCIATION_UNPROVEN。readEvents 和 7 项 Runtime capability probe 的步骤状态为成功，不等于健康页网络捕获通过。未执行三个 controls，未调用项目 API，未读取或采样媒体。tab 6 已关闭；remote_timeout_cancellation 未获证明。该结果不证明浏览器不支持网络捕获，也不解释产品首帧原因。
+
+V4 旧组仍 STOPPED_AT_C1_NETWORK_SETUP_INVALID，C1 INVALID、recovery UNKNOWN、有效性能样本为0；不重试 C1、不重跑前两次预检、不恢复旧组六例。既有 1912.6 ms 诊断与正式 FAIL（30/40、5180.254 ms）保持原结论，产品根因仍 UNKNOWN。最终候选未创建，没有源码或数据库变更、commit 或 push。Astra 独立复核结论为 DIAGNOSTIC_CAPABILITY_GATE BLOCKED，核对了 C1、第一次预检和最后一次预检三份收据 SHA；无新增 Required 源码修改。该门禁止继续媒体或正式候选验收，2/2 预检额度已用尽、不得第三次。source_tab_matches=true 但 event_count=0 不是请求身份新证据，reload 调用成功也不证明 HTTP 200。
+
+根的只读平台核验记录： [官方 Browser 文档](https://learn.chatgpt.com/docs/browser#developer-mode)说明 Settings > Browser 的 Enable full CDP，提供[设置页直达入口](codex://settings/browser-use)，并指出组织策略可以禁用。ProgramData 和 user requirements 两处目标文件均不存在，user config 中未发现对应显式 flag；这不证明桌面 Browser 设置当前启用或禁用。观察到的 MSIX OpenAI.Codex 版本为 26.1013.4894.0，primary runtime 版本为 26.1007.641.0；不据此判断最新或过旧。根已异步询问用户直达入口状态，等待回复，未更改设置。
+
+本阶段的证据收据与完整边界见忽略归档 .ai/unfinished-20261018/builtin-differential/builtin-cdp-preflight-final-stage-archive-20261018T042248616Z.md，SHA256 84F535B2E0A8EFE25B33361CC4784CDDE888C1512CC9C2FD849386D7872694AF。
+
+### 2026-10-18 内置浏览器重启后工具检查
+
+恢复方案 SHA256 为 5CED84870094D481ECDCE4B97F1A055BC7A32C7CD795C2854007610D136219C0；Astra 的 PLAN_REVIEW 为 PASS（ADVISORY），不是最终 B 审核。用户报告 Enable full CDP access 已开启，先前设置未知，原因未确定。
+
+公开 js_reset 成功后，首个 getState 仍在 JS 执行前失败（wall 0.0368 秒）。用户随后报告 Codex 已重启。重启后当前 root 聊天仅执行一次 getState 检查，仍在 JS 执行前失败，原始错误为 failed to write kernel assets: 系统找不到指定的路径。 (os error 3)，tool wall time 0.0546 秒；未执行 JS、未取得页面清单、无浏览器操作。当前状态为 USER_REPORT_RESTARTED、POST_RESTART_ORIGINAL_CHAT_TOOL_CHECK=FAIL。此后停止，未重试、未再次 reset。具体内部路径和原因 UNKNOWN。
+
+用户转述另一聊天于 2026-10-18 北京时间约 14:17 的 getState 成功，返回 iab 与 mcpapps 两组 tabs[]。该证据只记为 EXTERNAL_AGENT_REPORT / other_chat_initialization=PASS_REPORTED，不是当前 root 聊天实测。当前聊天失败不能证明全局故障；另一聊天成功报告也不能证明当前聊天恢复。用户安排其他 Agent 排查工具初始化。
+
+本轮仍没有媒体或正式能力预检；旧 C1 STOPPED、预检额度 2/2 已用尽、有效新样本为 0，正式性能 FAIL（30/40，5180.254 ms）保持不变。DIAGNOSTIC_CAPABILITY_GATE、TWO_REVIEWER_GOVERNANCE 和 CANDIDATE_TEST_IDENTITY_GOVERNANCE 仍为 BLOCKED。没有代码、数据库、commit 或 push 操作；原有 WIP 与暂存区保持。完整阶段归档见 .ai/unfinished-20261018/builtin-kernel-recovery-stage-archive-20261018.md，SHA256 96C221EB235E29DCA7F474F27FB5A1AFBAD41CC46C7DE80501898E4DFCB23112。
+
+### 2026-10-21 软件交付延续状态
+
+基线 SHA：4d91b5a90b9e360da55169edbbc9500190b6a5fc（隔离测试 Tree）；日期：2026-10-21。实际命令仅只读核对 git status --short、git diff 并读取冻结与证据 ledger；未运行测试、构建、服务或 Android。T 上 build/test ledger PASS，R4 数据库及导入/导出/取消/重启 PASS_WITH_LIMITS，均不是当前候选验收。首帧仍 FAIL（30/40，最差 5180.254 ms），C6 BLOCKED、C7 资源窗当时 NOT_RUN；10/18 浏览器观测阻断为历史，当前 getState/健康 C3 已恢复，新 C7 媒体诊断 NOT_RUN。真机 EXTERNALLY_OWNED，5554 安装未知不作为本轮软件诊断前置门。候选、最终 B、push、最新 Pro 与 RC 未创建。WIP/index 分离风险见[软件续交付报告](reports/2026-10-21-software-delivery-continuation.md)；10/18 WIP 正文保留。
+
+### 2026-10-21 资源与真机续接
+
+前述 C7 资源窗 NOT_RUN 是较早快照。本次 C7 执行结果为 UNKNOWN/SETUP_FAILED：采样函数在 collector dot-source 前被调用，命令退出码 1；原始 stdout/stderr 缺失，现存 stdout 是事后重构摘要。0 个样本点仅说明没有记录样本，不证明 CIM 未被调用；尝试已消耗，不再补采。
+
+C8（2026-10-21 07:33:51.9273747Z–07:34:04.0356474Z）BLOCKED：CPU 均值 62.333333333333336%、峰值 74%，RAM 最低 6.713455 GiB，未超时。结果 SHA `8690047CEE78137E22B6A65C1FFDE6398FC86E92888CAC11DB58828F91E31E4F`；外层 execution SHA `05ADBC6B0B864E91EF4159991067060EEA0B831AC9561416879C85C6478DD2BC`。按既有 Phase 1 规则可在新软件窗口派生 `BUILD_TEST_SAFETY=ADMITTED_CPU_CONTENDED`，仅用于串行构建/功能测试，性能门仍阻断；未创建新候选、未运行新测试，也不再采集资源。
+
+真机测试由 thread `01a15d0c...` 负责；实例已识别为受控 Redroid（5554，EXTERNALLY_OWNED），不能作为实体 Android 通过或替代真机验收。此前快照中的 5554 描述按本段更新解释；其余旧 WIP 正文保持原样。
+
+### 2026-10-21 ec8 候选与 F2/C10 当前状态
+
+独立候选分支为 `codex/software-delivery-20261021`，HEAD/base 为 `6dff4e1932681875ca794aba021470f2c20dad60`，当前未配置 upstream；现有 index Tree 为 `ec8acc4da5b4b70b9ba84c9a797bf6c6a11be7bb`。该 Tree 上 7 项检查与 R2 定向 race 共 8 项 PASS；账本本身 PASS，但候选测试 attestation 为 BLOCKED。F2 修复和本次文档修改尚未绑定到新 Tree。
+
+F2 实际 UI 检查在撤销后观察到 fresh GET 返回音量 1、面板仍为 0，结果为 FAIL。两个工作区文件已修复，F2 定向 16/16、EditorPage 文件 138/138、TypeScript 与构建开发检查 PASS；修复后未重跑实际 UI，也未运行新的整个 web suite。F3/F4/F5 的既有源码修复不等于本轮 UI 验收通过。新镜像导入、完整解码、静音/有声音量、真实取消与重启有有限 PASS；数据库检查绑定旧 Tree，只证明只读快照完整性。
+
+C10 资源准入为 PASS，但仅授权诊断；后续环境预检因 raw DPR `0.9999999801317828` 不等于输入 `1` 而 BLOCKED，未 arm、未 click、媒体样本为 0。ec8 隔离数据库审计另为 `PASS_WITH_LIMITS`：`query_only=1`、integrity OK、外键违规 0、四项逻辑引用计数为 0，数据库文件前后未变；它不证明迁移或生产。正式首帧 30/40 FAIL（最大 5180.254 ms）和旧 1/9 FAIL 保留，根因 UNKNOWN。F2 修复尚未经过新候选 UI 验收或最终独立审查；候选新 Tree、最终 B、commit/push、Pro、RC 均未完成，设备计划尚未绑定 RC/APK，不能派发。详见[软件续交付报告](reports/2026-10-21-software-delivery-continuation.md)。
 
 ## 9. 后续工作入口
 
