@@ -25,12 +25,18 @@ import (
 // S1 只使用文件 SQLite、合成资产与真实认证 HTTP，不接触外部媒体。
 func s1Fixture(t *testing.T) (*server, *store.Store, string, string, func(string, string) (int, []byte)) {
 	t.Helper()
-	data, target := t.TempDir(), t.TempDir()
+	data, target := canonicalTransferTempDir(t), canonicalTransferTempDir(t)
 	st, err := store.Open(filepath.Join(t.TempDir(), "app.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
+	s, request := s1StorageServer(t, st, data, target)
+	return s, st, data, target, request
+}
+
+func s1StorageServer(t *testing.T, st *store.Store, data, target string) (*server, func(string, string) (int, []byte)) {
+	t.Helper()
 	hash, err := bcrypt.GenerateFromPassword([]byte("synthetic-password"), bcrypt.MinCost)
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +73,7 @@ func s1Fixture(t *testing.T) (*server, *store.Store, string, string, func(string
 	if code != 200 {
 		t.Fatalf("login %d: %s", code, b)
 	}
-	return s, st, data, target, request
+	return s, request
 }
 
 func s1Write(t *testing.T, path, content string) {
@@ -149,7 +155,7 @@ func TestS1TransferCollisionKeepsBothFiles(t *testing.T) {
 	}
 }
 
-func TestS1TransferDirectoryCancellationIsWholeAndPersistent(t *testing.T) {
+func TestS1TransferDirectoryCancellationKeepsWholeAsset(t *testing.T) {
 	for _, cancelAt := range []int{1, 2, 3} {
 		t.Run(fmt.Sprint(cancelAt), func(t *testing.T) {
 			s, st, data, target, request := s1Fixture(t)
@@ -196,17 +202,69 @@ func TestS1TransferDirectoryCancellationIsWholeAndPersistent(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(target, "strip", "complete-asset")); !os.IsNotExist(err) {
 				t.Fatalf("canceled target published: %v", err)
 			}
-			s1Write(t, filepath.Join(data, "waveform", "next.json"), "[]")
-			code, b = request("/api/storage/transfer", fmt.Sprintf(`{"category":"waveform","target_dir":%q,"operation_id":%q}`, target, operation))
-			if code != 200 || !strings.Contains(string(b), `"canceled":true`) {
-				t.Fatalf("next category restarted: %d %s", code, b)
-			}
 			for i := 0; i < 2; i++ {
 				if pending, err := RecoverStorageTransfers(st, data, []string{target}); err != nil || pending != 0 {
 					t.Fatalf("recovery %d %v", pending, err)
 				}
 			}
 		})
+	}
+}
+
+func TestS1TransferCancellationBetweenCategoriesSurvivesRestart(t *testing.T) {
+	data, target, db := canonicalTransferTempDir(t), canonicalTransferTempDir(t), filepath.Join(t.TempDir(), "app.db")
+	st, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	_, request := s1StorageServer(t, st, data, target)
+	const operation = "synthetic-cancel-between-categories"
+	proxy := filepath.Join("proxy", "first.mp4")
+	waveform := filepath.Join("waveform", "next.json")
+	s1Write(t, filepath.Join(data, proxy), "first")
+	s1Write(t, filepath.Join(data, waveform), "[]")
+	transfer := func(cat, id, destination string) transferResult {
+		t.Helper()
+		code, b := request("/api/storage/transfer", fmt.Sprintf(`{"category":%q,"target_dir":%q,"operation_id":%q}`, cat, destination, id))
+		var result transferResult
+		if code != 200 || json.Unmarshal(b, &result) != nil {
+			t.Fatalf("transfer %d %s", code, b)
+		}
+		return result
+	}
+	if got := transfer("proxy", operation, target); got.Status != "completed" || got.TransferredFiles != 1 {
+		t.Fatalf("first category did not finish: %+v", got)
+	}
+	for range 2 {
+		code, b := request("/api/storage/transfer/cancel", fmt.Sprintf(`{"operation_id":%q}`, operation))
+		if code != 200 || !strings.Contains(string(b), `"canceled":true`) {
+			t.Fatalf("cancel between categories %d %s", code, b)
+		}
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	_, request = s1StorageServer(t, reopened, data, target)
+	missingTarget := filepath.Join(target, "late-next-category")
+	if got := transfer("waveform", operation, missingTarget); got.Status != "canceled" || !got.Canceled || got.TransferredFiles != 0 || got.RecoveryPending {
+		t.Fatalf("late next category restarted: %+v", got)
+	}
+	for path, want := range map[string]string{filepath.Join(target, proxy): "first", filepath.Join(data, waveform): "[]"} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Fatalf("cancel lost asset: %q, %v", got, err)
+		}
+	}
+	if _, err := os.Stat(missingTarget); !os.IsNotExist(err) {
+		t.Fatalf("late request published a target: %v", err)
+	}
+	if got := transfer("waveform", "synthetic-fresh-operation", target); got.Status != "completed" || got.TransferredFiles != 1 {
+		t.Fatalf("cancel affected a fresh operation: %+v", got)
 	}
 }
 
@@ -236,6 +294,61 @@ func TestS1TransferDatabaseRejectKeepsOldReferenceAndFiles(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(target, "proxy", "owned.mp4")); !os.IsNotExist(err) {
 		t.Fatalf("DB rejection target not rolled back: %v", err)
+	}
+}
+
+func TestS1TransferDatabaseCommitFailureRollsBackReferencesAndFiles(t *testing.T) {
+	_, st, data, target, request := s1Fixture(t)
+	proxy := filepath.Join(data, "proxy", "shared.mp4")
+	s1Write(t, proxy, "synthetic")
+	var sourceIDs []int64
+	for _, name := range []string{"original", "shared"} {
+		p, err := st.CreateProject(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source, err := st.CreateSource(p.ID, filepath.Join(data, "uploads", name+".mp4"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.UpdateSourceMeta(source.ID, store.SourceMeta{Proxy720: proxy, Status: "ready"}); err != nil {
+			t.Fatal(err)
+		}
+		sourceIDs = append(sourceIDs, source.ID)
+	}
+	for _, ddl := range []string{
+		`CREATE TABLE commit_probe_parent(id INTEGER PRIMARY KEY)`,
+		`CREATE TABLE commit_probe_child(parent_id INTEGER REFERENCES commit_probe_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+		`CREATE TRIGGER reject_s1_commit AFTER UPDATE OF state ON storage_transfer_jobs
+		 WHEN NEW.state='committed' BEGIN INSERT INTO commit_probe_child(parent_id) VALUES(1); END`,
+	} {
+		if err := st.DBExecForTest(ddl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, b := request("/api/storage/transfer", fmt.Sprintf(`{"category":"proxy","target_dir":%q}`, target))
+	var result transferResult
+	if code != 200 || json.Unmarshal(b, &result) != nil || !result.DBUpdateError || result.TransferredFiles != 0 || result.UpdatedSources != 0 || result.RecoveryPending || result.Status != "partial" {
+		t.Fatalf("DB commit failure %d %s", code, b)
+	}
+	for _, id := range sourceIDs {
+		source, err := st.GetSource(id)
+		if err != nil || source.ProxyPath != proxy {
+			t.Fatalf("commit failure changed source %d: %v", id, err)
+		}
+	}
+	if got, err := os.ReadFile(proxy); err != nil || string(got) != "synthetic" {
+		t.Fatalf("commit failure lost original: %q, %v", got, err)
+	}
+	if _, err := os.Lstat(filepath.Join(target, "proxy", "shared.mp4")); !os.IsNotExist(err) {
+		t.Fatalf("commit failure target not rolled back: %v", err)
+	}
+	var rows int
+	if err := st.DBQueryRowForTest(`SELECT count(*) FROM commit_probe_child`).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("failed transaction left a partial write: %d, %v", rows, err)
+	}
+	if pending, err := RecoverStorageTransfers(st, data, []string{target}); err != nil || pending != 0 {
+		t.Fatalf("commit failure left pending recovery: %d, %v", pending, err)
 	}
 }
 
@@ -372,7 +485,7 @@ func TestS1TransferCrashChild(t *testing.T) {
 func TestS1TransferProcessRestartRecovery(t *testing.T) {
 	for _, phase := range []string{"prepared", "copied", "published", "committed"} {
 		t.Run(phase, func(t *testing.T) {
-			data, target, db := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "app.db")
+			data, target, db := canonicalTransferTempDir(t), canonicalTransferTempDir(t), filepath.Join(t.TempDir(), "app.db")
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestS1TransferCrashChild$", "-test.v")
@@ -407,6 +520,121 @@ func TestS1TransferProcessRestartRecovery(t *testing.T) {
 				t.Fatal("restart lost complete asset")
 			}
 		})
+	}
+}
+
+func TestS1TransferDirectoryReleaseResumesAndKeepsEmptyMembers(t *testing.T) {
+	s, st, data, target, request := s1Fixture(t)
+	p, err := st.CreateProject("remaining directory members")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := st.CreateSource(p.ID, filepath.Join(data, "uploads", "synthetic.mp4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(data, "strip", "asset")
+	s1Write(t, filepath.Join(old, "1.jpg"), "first")
+	s1Write(t, filepath.Join(old, "nested", "2.jpg"), "second")
+	empty := filepath.Join("nested", "empty")
+	if err := os.Mkdir(filepath.Join(old, empty), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateSourceMeta(source.ID, store.SourceMeta{StripDir: old, Status: "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	s.d.TransferPhaseHook = func(phase, _ string) {
+		if phase == "committed" {
+			// 模拟上次已释放一个目录成员后中断，当前仍需整理剩余旧成员。
+			if err := os.Remove(filepath.Join(old, "1.jpg")); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	code, b := request("/api/storage/transfer", fmt.Sprintf(`{"category":"strip","target_dir":%q}`, target))
+	var result transferResult
+	if code != 200 || json.Unmarshal(b, &result) != nil || result.Status != "completed" || result.TransferredFiles != 2 || result.RecoveryPending {
+		t.Fatalf("resume directory release %d %s", code, b)
+	}
+	destination := filepath.Join(target, "strip", "asset")
+	updated, err := st.GetSource(source.ID)
+	if err != nil || updated.StripDir != destination {
+		t.Fatalf("directory did not commit: %v", err)
+	}
+	for member, want := range map[string]string{"1.jpg": "first", filepath.Join("nested", "2.jpg"): "second"} {
+		if got, err := os.ReadFile(filepath.Join(destination, member)); err != nil || string(got) != want {
+			t.Fatalf("complete target member missing: %q, %v", got, err)
+		}
+	}
+	if info, err := os.Stat(filepath.Join(destination, empty)); err != nil || !info.IsDir() {
+		t.Fatalf("empty nested directory was lost: %v", err)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatalf("old directory was not retired: %v", err)
+	}
+	for range 2 {
+		if pending, err := RecoverStorageTransfers(st, data, []string{target}); err != nil || pending != 0 {
+			t.Fatalf("directory recovery is not idempotent: %d, %v", pending, err)
+		}
+	}
+}
+
+func TestS1RecoveryCommittedTargetRequiresCompleteRepair(t *testing.T) {
+	s, st, data, target, request := s1Fixture(t)
+	p, err := st.CreateProject("committed repair")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := st.CreateSource(p.ID, filepath.Join(data, "uploads", "synthetic.mp4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(data, "strip", "asset", "1.jpg")
+	destination := filepath.Join(target, "strip", "asset", "1.jpg")
+	s1Write(t, old, "original")
+	if err := st.UpdateSourceMeta(source.ID, store.SourceMeta{StripDir: filepath.Dir(old), Status: "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	s.d.TransferPhaseHook = func(phase, _ string) {
+		if phase == "committed" {
+			if err := os.WriteFile(destination, []byte("changed"), 0o600); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	code, b := request("/api/storage/transfer", fmt.Sprintf(`{"category":"strip","target_dir":%q}`, target))
+	var result transferResult
+	if code != 200 || json.Unmarshal(b, &result) != nil || result.Status != "recovery_pending" || !result.RecoveryPending || result.FreedBytes != 0 {
+		t.Fatalf("unreadable committed target not reported: %d %s", code, b)
+	}
+	for range 2 {
+		if pending, err := RecoverStorageTransfers(st, data, []string{target}); err != nil || pending != 1 {
+			t.Fatalf("changed target should remain pending: %d, %v", pending, err)
+		}
+	}
+	for path, want := range map[string]string{old: "original", destination: "changed"} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Fatalf("recovery lost competing asset: %q, %v", got, err)
+		}
+	}
+	backup := filepath.Join(target, "preserved-synthetic-copy.jpg")
+	if err := os.Rename(destination, backup); err != nil {
+		t.Fatal(err)
+	}
+	s1Write(t, destination, "original")
+	for range 2 {
+		if pending, err := RecoverStorageTransfers(st, data, []string{target}); err != nil || pending != 0 {
+			t.Fatalf("repair did not settle committed transfer: %d, %v", pending, err)
+		}
+	}
+	updated, err := st.GetSource(source.ID)
+	if err != nil || updated.StripDir != filepath.Dir(destination) {
+		t.Fatalf("repair changed the committed reference: %v", err)
+	}
+	for path, want := range map[string]string{backup: "changed", destination: "original"} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Fatalf("repair lost recorded asset: %q, %v", got, err)
+		}
 	}
 }
 
@@ -496,8 +724,9 @@ func TestS1CleanupReferenceLeaseAndQueryFailure(t *testing.T) {
 }
 
 func TestS1RecoveryKeepsChangedPublishedTarget(t *testing.T) {
-	for _, directory := range []bool{false, true} {
-		t.Run(fmt.Sprint(directory), func(t *testing.T) {
+	for _, mode := range []string{"file", "directory-file", "directory-empty", "missing-source"} {
+		t.Run(mode, func(t *testing.T) {
+			directory := strings.HasPrefix(mode, "directory-")
 			_, st, data, target, _ := s1Fixture(t)
 			rel := filepath.Join("proxy", "asset.mp4")
 			if directory {
@@ -512,17 +741,17 @@ func TestS1RecoveryKeepsChangedPublishedTarget(t *testing.T) {
 			s1Write(t, path, "original")
 			sr, _ := os.OpenRoot(data)
 			defer sr.Close()
-			dr, _ := openTransferTarget(target, []string{target})
+			dr, _ := openTransferTarget(target, []string{target}, false)
 			defer dr.Close()
 			var err error
-			u.Files, err = listTransferFiles(sr, rel, directory)
+			u.Files, u.Dirs, err = listTransferAsset(t.Context(), nil, sr, rel, directory)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if err = st.CreateStorageTransfer(id, u); err != nil {
 				t.Fatal(err)
 			}
-			if err = copyTransferUnit(t.Context(), nil, sr, dr, u, nil, data, nil); err != nil {
+			if err = copyTransferUnit(t.Context(), nil, sr, dr, id, u, nil, data, nil); err != nil {
 				t.Fatal(err)
 			}
 			if err = publishTransferUnit(dr, id, u); err != nil {
@@ -532,19 +761,102 @@ func TestS1RecoveryKeepsChangedPublishedTarget(t *testing.T) {
 			if directory {
 				changed = filepath.Join(changed, "1.jpg")
 			}
-			s1Write(t, changed, "changed-after-publication")
+			unknown := filepath.Join(target, rel, "new-empty-directory")
+			sourceBackup := filepath.Join(t.TempDir(), "unavailable.mp4")
+			switch mode {
+			case "directory-empty":
+				if err := os.Mkdir(unknown, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			case "missing-source":
+				if err := os.Rename(path, sourceBackup); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				s1Write(t, changed, "changed-after-publication")
+			}
 			for i := 0; i < 2; i++ {
 				pending, err := RecoverStorageTransfers(st, data, []string{target})
 				if err != nil || pending != 1 {
 					t.Fatalf("changed target should remain pending: %d %v", pending, err)
 				}
 			}
-			if got, _ := os.ReadFile(changed); string(got) != "changed-after-publication" {
-				t.Fatal("recovery deleted changed target")
+			switch mode {
+			case "directory-empty":
+				if info, err := os.Stat(unknown); err != nil || !info.IsDir() {
+					t.Fatal("recovery deleted unknown empty directory")
+				}
+			case "missing-source":
+				if got, _ := os.ReadFile(changed); string(got) != "original" {
+					t.Fatal("recovery deleted the only accessible copy")
+				}
+				if err := os.Rename(sourceBackup, path); err != nil {
+					t.Fatal(err)
+				}
+				if pending, err := RecoverStorageTransfers(st, data, []string{target}); err != nil || pending != 0 {
+					t.Fatalf("restored source did not allow recovery: %d, %v", pending, err)
+				}
+			default:
+				if got, _ := os.ReadFile(changed); string(got) != "changed-after-publication" {
+					t.Fatal("recovery deleted changed target")
+				}
 			}
 			if got, _ := os.ReadFile(path); string(got) != "original" {
 				t.Fatal("recovery deleted original")
 			}
 		})
+	}
+}
+
+func TestS1RecoveryPreservesPreexistingStageContents(t *testing.T) {
+	s, st, data, target, request := s1Fixture(t)
+	old := filepath.Join(data, "proxy", "asset.mp4")
+	s1Write(t, old, "source")
+	s.d.TransferPhaseHook = func(phase, id string) {
+		if phase == "prepared" {
+			dir := filepath.Join(target, ".ndc-transfer-"+id)
+			existing := filepath.Join(dir, "unrelated.txt")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Error(err)
+				return
+			}
+			if err := os.WriteFile(existing, []byte("unrelated"), 0o600); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	code, b := request("/api/storage/transfer", fmt.Sprintf(`{"category":"proxy","target_dir":%q}`, target))
+	var result transferResult
+	if code != 200 || json.Unmarshal(b, &result) != nil || !result.RecoveryPending || result.TransferredFiles != 0 {
+		t.Fatalf("preexisting stage not reported: %d %s", code, b)
+	}
+	if pending, err := RecoverStorageTransfers(st, data, []string{target}); err != nil || pending != 1 {
+		t.Fatalf("preexisting contents should remain pending: %d, %v", pending, err)
+	}
+	jobs, err := st.PendingStorageTransfers()
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("recovery lost the journal: %d, %v", len(jobs), err)
+	}
+	existing := filepath.Join(target, ".ndc-transfer-"+jobs[0].ID, "unrelated.txt")
+	for path, want := range map[string]string{old: "source", existing: "unrelated"} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Fatalf("recovery altered existing data: %q, %v", got, err)
+		}
+	}
+}
+
+func TestS1RecoveryDoesNotCreateMissingTarget(t *testing.T) {
+	_, st, data, target, _ := s1Fixture(t)
+	missing := filepath.Join(target, "not-mounted")
+	const id = "0123456789abcdef0123456789abcdef"
+	u := transferUnit{Target: missing, Rel: filepath.Join("proxy", "asset.mp4"), Stage: filepath.Join(".ndc-transfer-"+id, "asset"), Files: []transferFile{{}}}
+	if err := st.CreateStorageTransfer(id, u); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := RecoverStorageTransfers(st, data, []string{target}); err != nil || pending != 1 {
+		t.Fatalf("unavailable target should remain pending: %d, %v", pending, err)
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatalf("recovery created the missing target: %v", err)
 	}
 }

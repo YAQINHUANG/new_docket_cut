@@ -1,7 +1,9 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 )
 
@@ -105,10 +107,10 @@ func (s *Store) StorageTransferOperationCanceled(id string) (bool, error) {
 	if id == "" {
 		return false, nil
 	}
-	if _, err := s.db.Exec(`INSERT OR IGNORE INTO storage_transfer_operations(id,canceled) VALUES(?,0)`, id); err != nil {
-		return false, err
-	}
 	var canceled bool
 	err := s.db.QueryRow(`SELECT canceled FROM storage_transfer_operations WHERE id=?`, id).Scan(&canceled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
 	return canceled, err
 }

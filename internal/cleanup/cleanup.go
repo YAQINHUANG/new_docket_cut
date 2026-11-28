@@ -52,7 +52,7 @@ type Config struct {
 	// 参数：category 文件分类（proxy/strip/waveform/...），absPath 文件绝对路径。
 	ShouldDelete func(category, absPath string) bool
 	// Remove 将引用校验与物理删除放进调用方持有的同一个路径 lease。
-	Remove func(category, absPath string) (bool, error)
+	Remove func(category, absPath string, remove func() error) (bool, error)
 }
 
 // Result 是清理结果统计。
@@ -79,6 +79,7 @@ type fileEntry struct {
 	size     int64
 	modTime  time.Time
 	category string
+	info     os.FileInfo
 }
 
 // Run 执行 LRU 清理。
@@ -167,6 +168,11 @@ func Run(ctx context.Context, cfg Config) (result *Result, err error) {
 			usage.Total, cfg.CleanupThresholdBytes, usage.Free)
 		return result, nil
 	}
+	root, err := os.OpenRoot(dataAbs)
+	if err != nil {
+		return result, err
+	}
+	defer root.Close()
 
 	result.EmergencyMode = emergency
 	log.Printf("cleanup: start emergency=%v targetFree=%d usage=%d free=%d",
@@ -197,10 +203,34 @@ func Run(ctx context.Context, cfg Config) (result *Result, err error) {
 		}
 		var removed bool
 		var rmErr error
+		remove := func() error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(dataAbs, c.absPath)
+			if err != nil {
+				return err
+			}
+			resolved, err := filepath.EvalSymlinks(c.absPath)
+			if err != nil {
+				return err
+			}
+			if resolved != c.absPath {
+				return fmt.Errorf("cleanup candidate directory changed")
+			}
+			current, err := root.Lstat(rel)
+			if err != nil {
+				return err
+			}
+			if !os.SameFile(c.info, current) || !current.Mode().IsRegular() {
+				return fmt.Errorf("cleanup candidate changed")
+			}
+			return root.Remove(rel)
+		}
 		if cfg.Remove != nil {
-			removed, rmErr = cfg.Remove(c.category, c.absPath)
+			removed, rmErr = cfg.Remove(c.category, c.absPath, remove)
 		} else {
-			rmErr = os.Remove(c.absPath)
+			rmErr = remove()
 			removed = rmErr == nil
 		}
 		if rmErr != nil {
@@ -260,7 +290,7 @@ func collectCandidates(ctx context.Context, dataDir string, emergency bool) []fi
 			continue
 		}
 		_ = filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
-			if err != nil || info == nil || info.IsDir() {
+			if err != nil || info == nil || !info.Mode().IsRegular() {
 				return nil
 			}
 			// 路径穿越校验：确保文件在 dataDir 内（防御性，正常情况下不会越界）
@@ -282,6 +312,7 @@ func collectCandidates(ctx context.Context, dataDir string, emergency bool) []fi
 				size:     info.Size(),
 				modTime:  info.ModTime(),
 				category: cat,
+				info:     info,
 			})
 			return nil
 		})
@@ -312,8 +343,19 @@ func isPathWithinDir(path, dir string) bool {
 // ExtractSourceID 从文件名提取 source ID（如 "proxy/123.mp4" → 123）。
 // 失败返回 -1。供 api.go 的 ShouldDelete 回调使用。
 func ExtractSourceID(absPath, dataDir string) int64 {
-	rel, err := filepath.Rel(dataDir, absPath)
+	base, err := filepath.Abs(dataDir)
 	if err != nil {
+		return -1
+	}
+	if resolved, err := filepath.EvalSymlinks(base); err == nil {
+		base = resolved
+	}
+	absPath, err = filepath.Abs(absPath)
+	if err != nil {
+		return -1
+	}
+	rel, err := filepath.Rel(base, absPath)
+	if err != nil || !filepath.IsLocal(rel) {
 		return -1
 	}
 	// rel 形如 "proxy/123.mp4" 或 "strip/123/strip_001.jpg" 或 "waveform/123.json"
@@ -321,17 +363,34 @@ func ExtractSourceID(absPath, dataDir string) int64 {
 	if len(parts) < 2 {
 		return -1
 	}
-	// 第一级子目录是分类，第二级的第一段是 source ID
-	// 对于 strip/123/strip_001.jpg，parts[1]="123"
-	// 对于 proxy/123.mp4，parts[1]="123.mp4" 需要去掉扩展名
 	name := parts[1]
-	// 去掉扩展名（如有）
-	if idx := strings.IndexByte(name, '.'); idx > 0 {
-		name = name[:idx]
+	switch parts[0] {
+	case diskstat.CategoryProxy:
+		if len(parts) != 2 || !strings.HasSuffix(name, ".mp4") {
+			return -1
+		}
+		name = strings.TrimSuffix(strings.TrimSuffix(name, ".mp4"), "_480")
+	case diskstat.CategoryWaveform:
+		if len(parts) != 2 || !strings.HasSuffix(name, ".json") {
+			return -1
+		}
+		name = strings.TrimSuffix(name, ".json")
+	case diskstat.CategoryStrip:
+		if len(parts) < 3 {
+			return -1
+		}
+	default:
+		return -1
 	}
-	// 去掉质量后缀（如 "456_480" → "456"）
-	if idx := strings.IndexByte(name, '_'); idx > 0 {
-		name = name[:idx]
+	if id, task, ok := strings.Cut(name, "-import-"); ok {
+		// 任务产物格式为 <source>-import-<unix-nano>-<task>，其他版本名仍保留。
+		stamp, seq, valid := strings.Cut(task, "-")
+		stampID, stampErr := strconv.ParseInt(stamp, 10, 64)
+		seqID, seqErr := strconv.ParseUint(seq, 10, 64)
+		if !valid || stampErr != nil || stampID <= 0 || seqErr != nil || seqID == 0 {
+			return -1
+		}
+		name = id
 	}
 	id, err := strconv.ParseInt(name, 10, 64)
 	if err != nil {

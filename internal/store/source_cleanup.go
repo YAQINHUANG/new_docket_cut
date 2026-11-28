@@ -112,7 +112,7 @@ func (s *Store) acquireSourcePathLease(paths []string, write bool) *SourcePathLe
 		conflict := false
 		for _, key := range keys {
 			for active, entry := range m.entries {
-				if (write || entry.write) && SourcePathsOverlap(key, active) {
+				if (write || entry.write) && sourcePathKeysOverlap(key, active) {
 					conflict = true
 					break
 				}
@@ -158,7 +158,10 @@ func (l *SourcePathLease) Release() {
 
 // SourcePathsOverlap 将目录成员、规范化路径及现有符号链接别名视为同一资源边界。
 func SourcePathsOverlap(a, b string) bool {
-	a, b = sourcePathKey(a), sourcePathKey(b)
+	return sourcePathKeysOverlap(sourcePathKey(a), sourcePathKey(b))
+}
+
+func sourcePathKeysOverlap(a, b string) bool {
 	return a != "" && b != "" && (a == b || strings.HasPrefix(a, b+string(os.PathSeparator)) || strings.HasPrefix(b, a+string(os.PathSeparator)))
 }
 
@@ -170,8 +173,18 @@ func sourcePathKey(path string) string {
 	if abs, err := filepath.Abs(cleaned); err == nil {
 		cleaned = abs
 	}
-	if real, err := filepath.EvalSymlinks(cleaned); err == nil {
-		cleaned = real
+	// 发布前文件可能还不存在，仍需将其解析到相同的现有父目录。
+	for prefix := cleaned; ; prefix = filepath.Dir(prefix) {
+		real, err := filepath.EvalSymlinks(prefix)
+		if err == nil {
+			if suffix, err := filepath.Rel(prefix, cleaned); err == nil {
+				cleaned = filepath.Join(real, suffix)
+			}
+			break
+		}
+		if !os.IsNotExist(err) || filepath.Dir(prefix) == prefix {
+			break
+		}
 	}
 	if runtime.GOOS == "windows" {
 		cleaned = strings.ToLower(cleaned)

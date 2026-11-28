@@ -1,6 +1,6 @@
 // StoragePanel 组件测试 (P0-2 必须项)
 // 覆盖：加载态、磁盘比例显示、低空间警告、二次确认、删除 API、409 冲突、离线守卫、卸载安全
-import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // 用 vi.hoisted 声明可在 vi.mock factory 中引用的可配置 mock
@@ -968,6 +968,9 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
     await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(
       expect.stringMatching(/已转移 5 个文件.*DB 更新 5 条/),
     ));
+    const [proxy, strip] = mockTransferStorage.mock.calls;
+    expect(proxy[2]).toMatch(/^[a-f0-9]{32}$/);
+    expect(strip[2]).toBe(proxy[2]);
     expect(onSuccess.mock.calls.flat().join(" ")).not.toMatch(/失败|disk full|C:\\secret|editor\.db|server\.go/i);
     expect(onError).toHaveBeenCalledWith(expect.stringMatching(/转移失败.*建议/));
     expect(onError.mock.calls.flat().join(" ")).not.toMatch(/disk full|C:\\secret|editor\.db|server\.go|at transferStorage/i);
@@ -1510,13 +1513,13 @@ describe("S1 整次转移与恢复", () => {
     mockCancelTransferStorage.mockResolvedValue({ ok: true, canceled: true });
   });
 
-  async function startTransfer() {
+  async function startTransfer(includeStrip = true) {
     await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled());
     fireEvent.click(screen.getByTestId("transfer-button"));
     await waitFor(() => expect(screen.getByTestId("transfer-dialog")).toBeInTheDocument());
     fireEvent.change(screen.getByTestId("transfer-target-input"), { target: { value: "/synthetic/target" } });
-    const strip = screen.getByTestId("transfer-cat-strip") as HTMLInputElement;
-    if (!strip.checked) fireEvent.click(strip);
+    const strip = within(screen.getByTestId("transfer-cat-strip")).getByRole<HTMLInputElement>("checkbox");
+    if (includeStrip !== strip.checked) fireEvent.click(strip);
     fireEvent.click(screen.getByTestId("transfer-confirm"));
     await waitFor(() => expect(mockTransferStorage).toHaveBeenCalledTimes(1));
   }
@@ -1554,6 +1557,72 @@ describe("S1 整次转移与恢复", () => {
     expect(mockTransferStorage).toHaveBeenCalledTimes(1);
     expect(onSuccess).not.toHaveBeenCalled();
     expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("末个分类已完成时，迟到的取消请求不把结果显示为已取消", async () => {
+    let resolve!: (value: unknown) => void;
+    mockTransferStorage.mockReturnValueOnce(new Promise(r => { resolve = r; }));
+    const onError = vi.fn();
+    const onSuccess = vi.fn();
+    render(<StoragePanel projectId={95} online onError={onError} onSuccess={onSuccess} />);
+    await startTransfer(false);
+    fireEvent.click(screen.getByTestId("transfer-cancel-running-button"));
+    await waitFor(() => expect(mockCancelTransferStorage).toHaveBeenCalledTimes(1));
+    await act(async () => resolve({ transferred_files: 1, transferred_bytes: 10, failed_files: [], status: "completed" }));
+    await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled());
+    expect(onSuccess).toHaveBeenCalledWith(expect.stringContaining("已转移 1 个文件"));
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("需要恢复且数据库拒绝更新时保留同一条恢复指引", async () => {
+    let resolve!: (value: unknown) => void;
+    mockTransferStorage.mockReturnValueOnce(new Promise(r => { resolve = r; }));
+    const onError = vi.fn();
+    render(<StoragePanel projectId={96} online onError={onError} />);
+    await startTransfer();
+    await act(async () => resolve({
+      transferred_files: 0,
+      transferred_bytes: 0,
+      failed_files: ["资产转移未完成"],
+      db_update_error: true,
+      status: "recovery_pending",
+    }));
+    await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled());
+    expect(mockTransferStorage).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith(expect.stringMatching(/数据库路径更新失败.*需要恢复.*重启服务/));
+  });
+
+  it("刷新详情时结束取消交互，旧取消响应不会影响下次操作", async () => {
+    let resolveFirst!: (value: unknown) => void;
+    let resolveFirstCancel!: (value: unknown) => void;
+    let resolveDetails!: (value: unknown) => void;
+    mockTransferStorage.mockReturnValueOnce(new Promise(r => { resolveFirst = r; }));
+    mockCancelTransferStorage.mockReturnValueOnce(new Promise(r => { resolveFirstCancel = r; }));
+    render(<StoragePanel projectId={97} online />);
+    await startTransfer(false);
+    fireEvent.click(screen.getByTestId("transfer-cancel-running-button"));
+    const firstId = mockTransferStorage.mock.calls[0][2];
+    mockGetStorageDetails.mockReturnValueOnce(new Promise(r => { resolveDetails = r; }));
+    await act(async () => resolveFirst({ transferred_files: 1, transferred_bytes: 10, failed_files: [], status: "completed" }));
+    expect(screen.queryByTestId("transfer-cancel-running-button")).not.toBeInTheDocument();
+    expect(screen.getByTestId("transfer-button")).toBeDisabled();
+    await act(async () => resolveDetails({ ...DEFAULT_DETAILS, by_category: { proxy: 10, strip: 10 }, count_by_category: { proxy: 1, strip: 1 } }));
+
+    mockTransferStorage.mockClear();
+    let resolveSecond!: (value: unknown) => void;
+    mockTransferStorage.mockReturnValueOnce(new Promise(r => { resolveSecond = r; }));
+    await startTransfer(false);
+    const secondId = mockTransferStorage.mock.calls[0][2];
+    expect(secondId).not.toBe(firstId);
+    expect(screen.getByTestId("transfer-cancel-running-button")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("transfer-cancel-running-button"));
+    expect(mockCancelTransferStorage.mock.calls).toEqual([[firstId], [secondId]]);
+    await act(async () => {
+      resolveFirstCancel({ ok: true, canceled: true });
+      resolveSecond({ transferred_files: 0, transferred_bytes: 0, failed_files: [], status: "canceled" });
+    });
+    await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled());
   });
 
   it("刷新后持续显示服务器恢复状态，且不泄露路径", async () => {

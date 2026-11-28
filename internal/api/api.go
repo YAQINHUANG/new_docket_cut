@@ -2431,7 +2431,13 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 		defer s.importArtifactMu.Unlock()
 	}
 	defer func() {
-		if task != nil && !committed {
+		if task == nil {
+			return
+		}
+		if committed {
+			// 已发布的资产归 Source 所有，只清理本任务的暂存目录。
+			_ = removeStagingDirWithProcessLock(s.d.DataDir, "import-task", task.artifactRoot)
+		} else {
 			s.cleanupImportTaskArtifacts(task)
 		}
 	}()
@@ -2583,6 +2589,9 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 		WaveformPath: waveformPath,
 	}
 	if task != nil {
+		if !s.importTaskCurrent(task) {
+			return false
+		}
 		var publishErr error
 		sm, publishErr = s.publishImportTaskArtifacts(task, sm)
 		if publishErr != nil {
@@ -4148,20 +4157,22 @@ func (s *server) serveFile(c *gin.Context) {
 		return
 	}
 	// 按路径前缀分发归属校验 (P1-1)：
-	// 使用原始 path 参数（路由通配符总是 / 分隔），不受 OS 路径分隔符影响。
+	// 按规范化后实际读取的路径分发，并统一 OS 路径分隔符。
 	// export/<id>.mp4 → exportBelongsToUser；proxy/strip/frames/waveform/<sid>... → source 所属项目校验；
 	// upload/... 保持现状（临时上传目录无归属概念）。
-	relSlash := strings.TrimPrefix(c.Param("path"), "/")
+	relSlash := filepath.ToSlash(rel)
 	segs := strings.SplitN(relSlash, "/", 3)
+	category := strings.ToLower(segs[0])
+	if category == "uploads" || category == "import-tasks" || category == "export-staging" || strings.HasPrefix(category, ".import-") {
+		// 上传原件和暂存产物不走通用文件路由。
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		return
+	}
 	// resolvedAbs 表示最终读盘的绝对路径，默认按 dataDir/<rel> 拼接（向后兼容未转移场景）。
 	// 对 proxy/strip/waveform 三类，若 DB 中 source 已记录转移后的路径，则使用 DB 路径 (v5.12.1 P0-1 修复)。
 	resolvedAbs := filepath.Join(s.d.DataDir, rel)
 	if len(segs) >= 2 {
-		switch segs[0] {
-		case "uploads":
-			// v5.0 P1-SEC-1：禁止经 /files/uploads/* 直读上传暂存文件（导入成功后会删，窗口期内无归属校验）
-			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
-			return
+		switch category {
 		case "export":
 			fname := strings.TrimSuffix(segs[1], ".mp4")
 			eid, err := strconv.ParseInt(fname, 10, 64)
@@ -4198,7 +4209,7 @@ func (s *server) serveFile(c *gin.Context) {
 			}
 			// v5.12.1 P0-1 修复：转移后的文件路径从 DB 读取，避免 serveFile 硬编码 DataDir 导致 404。
 			// 仅当 DB 中有对应路径时才覆盖 resolvedAbs；DB 路径为空时保持 dataDir/<rel> 兜底（新建未转移的源）。
-			switch segs[0] {
+			switch category {
 			case "proxy":
 				// proxy/<sid>.mp4 → src.ProxyPath；proxy/<sid>_480.mp4 → src.Proxy480
 				if strings.HasSuffix(segs[1], "_480.mp4") && src.Proxy480 != "" {
@@ -4842,10 +4853,19 @@ func (s *server) removeUnreferencedRelinkArtifacts(paths []string) {
 // removeUnreferencedRelinkArtifactsLocked 要求调用方已持有 relinkMu。
 // 重链提交路径需要把数据库更新与旧产物清理放在同一临界区，避免与旧任务清理交叉。
 func (s *server) removeUnreferencedRelinkArtifactsLocked(paths []string) {
+	if s.d.Store == nil {
+		return
+	}
+	candidates := make([]store.SourceCleanupPath, 0, len(paths))
 	for _, path := range paths {
-		if path == "" || !s.pathInAllowedDirs(path) {
-			continue
+		if path != "" && s.pathInAllowedDirs(path) {
+			candidates = append(candidates, store.SourceCleanupPath{Path: path})
 		}
+	}
+	lease := s.d.Store.AcquireSourcePathWrite(candidates)
+	defer lease.Release()
+	for _, candidate := range candidates {
+		path := candidate.Path
 		refs, err := s.d.Store.CountSourcesByPath(path)
 		if err != nil {
 			log.Printf("relink: keep old artifact path=%s reason=reference_check_failed", path)
@@ -4853,6 +4873,10 @@ func (s *server) removeUnreferencedRelinkArtifactsLocked(paths []string) {
 		}
 		if refs > 0 {
 			log.Printf("relink: keep shared old artifact path=%s refs=%d", path, refs)
+			continue
+		}
+		protected, err := pendingTransferProtectsPath(s.d.Store, s.d.DataDir, path)
+		if err != nil || protected {
 			continue
 		}
 		if err := os.RemoveAll(path); err != nil {
@@ -5799,8 +5823,7 @@ func (s *server) tryRunCleanup(ctx context.Context, cfg cleanup.Config, reason s
 //   - P1-doc-1: allowedCategory 对齐规格文档 4 类（proxy|strip|waveform|frames），不含 file_frames
 //   - P1-be-1: target_dir 校验使用 EvalSymlinks 解析后比较，并要求在 ExternalStorageDirs 白名单内
 //   - P1-be-2: 串行化保护（transferMu 互斥锁），与 cleanupMu 模式一致
-//   - P1-be-3: copyFile 添加 Sync + Close 错误检查，跨磁盘大文件转移避免丢数据
-//   - P0-5: updateSourcePathsAfterTransfer 事务化（TransferSourcePathsTx 自有锁序）
+//   - 文件和目录完整校验后发布，数据库切换与恢复记录在同一事务提交
 //   - 响应体新增 updated_sources / db_update_error 字段（对齐规格文档 §2.4）
 //
 // 请求体：{"category":"proxy|strip|waveform|frames", "target_dir":"/path/to/hdd"}
@@ -5865,182 +5888,33 @@ func (s *server) storageTransferCancelHandler(c *gin.Context) {
 	c.JSON(200, gin.H{"ok": true, "canceled": true})
 }
 
-// transferPathMapping 记录转移文件的原路径→新路径映射，用于 DB 更新 (v5.12 P-06)。
-type transferPathMapping struct {
-	oldPath string
-	newPath string
-}
-
-// copyFile 复制文件内容（跨磁盘转移时的 fallback）。
-// 使用 io.Copy 流式复制避免大文件占用内存；目标文件权限与源文件一致。
-// v5.12.1 P1-be-3 修复：添加 Sync + Close 错误检查，跨磁盘大文件转移避免丢数据。
-// 原实现仅 io.Copy 后 return nil，未 Sync 也未检查 Close 错误，可能导致：
-//   - 内核页缓存未刷盘，跨设备故障时丢失数据
-//   - Close 错误（如磁盘满）被 defer 静默吞掉，UI 误以为转移成功
-func copyFile(src, dst string) error {
-	srcFile, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer srcFile.Close()
-	srcInfo, err := srcFile.Stat()
-	if err != nil {
-		return err
-	}
-	dstFile, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, srcInfo.Mode())
-	if err != nil {
-		return err
-	}
-	// 不用 defer dstFile.Close()：需在 Sync 后显式 Close 并检查错误
-	written, err := io.Copy(dstFile, srcFile)
-	if err != nil {
-		_ = dstFile.Close()
-		return fmt.Errorf("copy bytes: %w", err)
-	}
-	// Sync 刷盘到磁盘（非页缓存），跨设备故障时确保数据已落盘
-	if err := dstFile.Sync(); err != nil {
-		_ = dstFile.Close()
-		return fmt.Errorf("sync dst: %w", err)
-	}
-	if err := dstFile.Close(); err != nil {
-		return fmt.Errorf("close dst: %w", err)
-	}
-	// 校验写入字节数与源文件大小一致（防止 io.Copy 静默截断）
-	if written != srcInfo.Size() {
-		return fmt.Errorf("copy size mismatch: written=%d, want=%d", written, srcInfo.Size())
-	}
-	return nil
-}
-
-// updateSourcePathsAfterTransfer 更新 DB 中 source 的 proxy_path/proxy480/strip_dir/waveform_path (v5.12 P-06 + v5.12.1 P0 修复)。
-// 遍历转移文件列表，对每个文件路径匹配 DB 中的 source 记录，收集到 TransferPathUpdate 列表，
-// 然后用 TransferSourcePathsTx 一次性事务化更新（P0-5 修复：避免逐字段独立提交导致部分更新）。
-// 事务方法自行取得 path lease 和 Store.mu，避免与 cleanup 的写 lease 形成反向锁序。
-//
-// v5.12.1 P0-3 修复：strip 路径匹配使用前缀匹配（m.oldPath 是文件，src.StripDir 是目录，== 比较永远 false）。
-// v5.12.1 P1-5 修复：proxy 改用 UpdateSourceProxyPath（仅更新 proxy_path 一列），不再覆盖 duration_sec/status。
-// v5.12.1 需求/UI P1-1 修复：proxy480 文件转移后也更新 DB 的 proxy480 字段（_480.mp4 后缀匹配）。
-//
-// 返回：成功更新的 source 路径数量（事务 COMMIT 后统计）；DB 错误时返回 0 + error。
-func (s *server) updateSourcePathsAfterTransfer(category string, mappings []transferPathMapping) (int, error) {
-	if len(mappings) == 0 {
-		return 0, nil
-	}
-	sources, err := s.d.Store.ListAllSources()
-	if err != nil {
-		log.Printf("updateSourcePathsAfterTransfer: ListAllSources error: %v (skip DB update)", err)
-		return 0, err
-	}
-	// 收集所有需要更新的 (sourceID, field, newPath) 元组
-	var updates []store.TransferPathUpdate
-	for _, m := range mappings {
-		for _, src := range sources {
-			switch category {
-			case diskstat.CategoryProxy:
-				// proxy/<sid>.mp4 → src.ProxyPath；proxy/<sid>_480.mp4 → src.Proxy480
-				// 通过 m.oldPath 后缀区分（转移时记录的是完整文件路径）
-				if strings.HasSuffix(m.oldPath, "_480.mp4") {
-					// P1-1 修复：proxy480 DB 路径未在转移时更新 → 前端预览 404
-					if src.Proxy480 == m.oldPath {
-						updates = append(updates, store.TransferPathUpdate{
-							SourceID: src.ID, Field: "proxy480", NewPath: m.newPath,
-						})
-					}
-				} else {
-					// P1-5 修复：用 UpdateSourceProxyPath 仅更新 proxy_path 一列，避免覆盖 duration_sec/status
-					if src.ProxyPath == m.oldPath {
-						updates = append(updates, store.TransferPathUpdate{
-							SourceID: src.ID, Field: "proxy_path", NewPath: m.newPath,
-						})
-					}
-				}
-			case diskstat.CategoryStrip:
-				// P0-3 修复：strip 路径匹配使用前缀匹配。
-				// m.oldPath 是文件路径（如 dataDir/strip/<sid>/strip_001.jpg）；
-				// src.StripDir 是目录路径（如 dataDir/strip/<sid>）。
-				// v5.12 用 == 比较目录与文件路径，永远 false，导致 UpdateSourceStripDir 从不执行。
-				// v5.12.1 改用前缀匹配：m.oldPath 必须以 src.StripDir + 分隔符 开头。
-				if src.StripDir != "" && strings.HasPrefix(m.oldPath, src.StripDir+string(filepath.Separator)) {
-					// 转移到新目录：保留文件名，新 StripDir = dstPath 的目录部分
-					// m.newPath = target_dir/strip/<sid>/strip_001.jpg
-					// 新 StripDir = target_dir/strip/<sid>
-					newStripDir := filepath.Dir(m.newPath)
-					updates = append(updates, store.TransferPathUpdate{
-						SourceID: src.ID, Field: "strip_dir", NewPath: newStripDir,
-					})
-				}
-			case diskstat.CategoryWaveform:
-				if src.WaveformPath == m.oldPath {
-					updates = append(updates, store.TransferPathUpdate{
-						SourceID: src.ID, Field: "waveform_path", NewPath: m.newPath,
-					})
-				}
-			}
-		}
-	}
-	if len(updates) == 0 {
-		return 0, nil
-	}
-	// P0-5 修复：TransferSourcePathsTx 自行按 path lease → Store.mu 顺序执行事务，
-	// 这里不能再用外层 WithLock，否则会反向等待 cleanup path lease。
-	updated, txErr := s.d.Store.TransferSourcePathsTx(updates)
-	if txErr != nil {
-		log.Printf("updateSourcePathsAfterTransfer: TransferSourcePathsTx error: %v (updates=%d)", txErr, len(updates))
-		return updated, txErr
-	}
-	return updated, nil
-}
-
-// shouldDeleteCleanupFile 由 cleanup.Run 调用，判断文件是否可删除 (v5.10)。
-// proxy/strip/waveform 三类文件可能对应仍在 DB 中的 source，删除前需校验：
-//   - 提取 source ID 失败（非数字命名）→ 允许删除（兜底）
-//   - source 已从 DB 删除（ErrNoRows）→ 允许删除（孤儿文件）
-//   - source 仍在 DB 中 → 进一步检查引用计数 (v5.12 P-06)：
-//   - 引用计数 == 0（无 clip 引用）→ 允许删除（孤儿文件，无活跃编辑依赖）
-//   - 引用计数 > 0（有 clip 引用）→ 拒绝删除（活跃源文件，避免影响正在编辑的项目）
-//   - 引用计数查询出错 → 拒绝删除（保守保留，避免误删活跃源）
-//   - DB 查询出错（锁竞争/瞬时故障）→ 拒绝删除（保守保留，避免误删活跃源）
-//
-// export/frames/file_frames 三类始终允许（按年龄/优先级规则清理，可重新生成）。
-//
-// v5.12 P-06: 引用计数严格实现。修复前仅校验 source 是否在 DB，导致：
-//   - source 在 DB 但无 clip 引用时仍保留 proxy/strip/waveform（占用无法释放）
-//
-// 修复后通过 GetSourceRefCount 严格统计 clips 表中引用该 source 的 clip 数量。
 // removeCleanupFile 在路径写 lease 内重查真实引用并删除，阻止检查后新增 Source 引用。
-func (s *server) removeCleanupFile(category, path string) (bool, error) {
+func (s *server) removeCleanupFile(category, path string, remove func() error) (bool, error) {
+	switch category {
+	case diskstat.CategoryProxy, diskstat.CategoryStrip, diskstat.CategoryWaveform:
+		// 导入先发布文件再更新元数据，持有相同的锁才可判定文件无引用。
+		if !s.importArtifactMu.TryLock() {
+			return false, nil
+		}
+		defer s.importArtifactMu.Unlock()
+	}
 	lease := s.d.Store.AcquireSourcePathWrite([]store.SourceCleanupPath{{Path: path}})
 	defer lease.Release()
 	if !s.shouldDeleteCleanupFile(category, path) {
 		return false, nil
 	}
-	root, err := os.OpenRoot(s.d.DataDir)
-	if err != nil {
-		return false, err
-	}
-	defer root.Close()
-	abs, err := filepath.EvalSymlinks(s.d.DataDir)
-	if err != nil {
-		return false, err
-	}
-	abs, err = filepath.Abs(abs)
-	if err != nil {
-		return false, err
-	}
-	rel, err := filepath.Rel(abs, path)
-	if err != nil {
-		return false, err
-	}
-	if err = root.Remove(rel); err != nil {
-		return false, err
-	}
-	return true, nil
+	err := remove()
+	return err == nil, err
 }
 
 func (s *server) shouldDeleteCleanupFile(category, absPath string) bool {
 	// 实际物理引用优先，涵盖共享 Source、有效历史仍依赖的 Source 及目录成员。
 	count, err := s.d.Store.CountSourcesByPath(absPath)
 	if err != nil || count > 0 {
+		return false
+	}
+	protected, err := pendingTransferProtectsPath(s.d.Store, s.d.DataDir, absPath)
+	if err != nil || protected {
 		return false
 	}
 	switch category {

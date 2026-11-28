@@ -272,6 +272,7 @@ func Open(path string) (*Store, error) {
 	if err := execRequired("storage transfer operations", `CREATE TABLE IF NOT EXISTS storage_transfer_operations(id TEXT PRIMARY KEY,canceled INTEGER NOT NULL DEFAULT 0)`); err != nil {
 		return nil, err
 	}
+	execBestEffort(`CREATE INDEX IF NOT EXISTS idx_storage_transfer_jobs_pending ON storage_transfer_jobs(state) WHERE state IN ('preparing','committed')`)
 	if err := execRequired("snaps table", `CREATE TABLE IF NOT EXISTS snaps(project_id INTEGER, stack TEXT, seq INTEGER, json TEXT)`); err != nil {
 		return nil, err
 	}
@@ -497,6 +498,8 @@ var requiredSchemaChecks = []struct {
 	{"ai_strategy_weights", `SELECT project_id,weights_json,updated_at FROM ai_strategy_weights LIMIT 0`},
 	{"ai_plans", `SELECT id,project_id,plan_json,status,created_at,last_error FROM ai_plans LIMIT 0`},
 	{"source_cleanup_jobs", `SELECT id,source_id,paths_json,status,attempts,last_error,created_at,updated_at FROM source_cleanup_jobs LIMIT 0`},
+	{"storage_transfer_jobs", `SELECT id,state,payload FROM storage_transfer_jobs LIMIT 0`},
+	{"storage_transfer_operations", `SELECT id,canceled FROM storage_transfer_operations LIMIT 0`},
 }
 
 // verifyRequiredSchema 防止同名 VIEW 或缺少基础列的残缺表静默通过 IF NOT EXISTS。
@@ -1312,7 +1315,8 @@ func (s *Store) DeleteOrphanSource(id, projectID int64) (deleted bool, err error
 // 不能物理删除（DuplicateSourceToProject 复制路径字段但不复制物理文件）。
 // 任意一个路径字段（path/proxy_path/proxy480/strip_dir/waveform_path）匹配即视为引用。
 func (s *Store) CountSourcesByPath(path string) (int, error) {
-	if path == "" {
+	key := sourcePathKey(path)
+	if key == "" {
 		return 0, nil
 	}
 	sources, err := s.ListAllSources()
@@ -1322,7 +1326,7 @@ func (s *Store) CountSourcesByPath(path string) (int, error) {
 	n := 0
 	for _, src := range sources {
 		for _, asset := range sourcePathStrings(src) {
-			if SourcePathsOverlap(path, asset) {
+			if sourcePathKeysOverlap(key, sourcePathKey(asset)) {
 				n++
 				break
 			}

@@ -1090,7 +1090,7 @@ export type StorageTransferResult = {
 
 // transferStorage 手动转移 dataDir/<category> 下文件到 target_dir/<category>/ (v5.12 P-06)。
 // 用户主动触发（符合 P-06「手动清理」要求）；转移非删除，文件保留在 target_dir。
-// 后端 filepath.Walk + os.Rename 可能耗时较长，前端超时 130s 对齐 cleanupStorage。
+// 同一次界面操作的所有分类共用 operationId。前端超时 130s 对齐 cleanupStorage。
 export const transferStorage = (
   category: StorageTransferCategory,
   targetDir: string,
@@ -1102,11 +1102,8 @@ export const transferStorage = (
     130000,
   ).then(j<StorageTransferResult>);
 
-// cancelTransferStorage 取消进行中的转移任务 (v5.13 P2-5)。
-// 后端 close(transferCancelCh) 后 Walk 回调检测到信号立即 return filepath.SkipAll，
-// 已转移文件保留在 target_dir 不回滚；未转移文件保留在源位置。
-// 多次调用幂等（已取消时仍返回 200）；无转移进行时返回 409。
-// 短超时 10s（仅发送 close 信号，不阻塞用户）。
+// cancelTransferStorage 按 operationId 取消整次转移，重复发送取消信号是幂等的。
+// 当前分类的响应报告已提交资产和取消结果。未传 ID 时以服务端当前进行的转移为准。
 export const cancelTransferStorage = (operationId?: string) =>
   post(apiUrl("/api/storage/transfer/cancel"), { operation_id: operationId }, 10000).then(
     j<{ ok: boolean; canceled: boolean }>,

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,12 +27,14 @@ type transferFile struct {
 	SHA  string `json:"sha"`
 }
 type transferUnit struct {
-	Target    string                        `json:"target"`
-	Rel       string                        `json:"rel"`
-	Stage     string                        `json:"stage"`
-	Directory bool                          `json:"directory"`
-	Files     []transferFile                `json:"files"`
-	Updates   []store.StorageTransferUpdate `json:"updates"`
+	Target     string                        `json:"target"`
+	Rel        string                        `json:"rel"`
+	Stage      string                        `json:"stage"`
+	StageOwner bool                          `json:"stage_owner,omitempty"`
+	Directory  bool                          `json:"directory"`
+	Files      []transferFile                `json:"files"`
+	Dirs       []string                      `json:"dirs,omitempty"`
+	Updates    []store.StorageTransferUpdate `json:"updates"`
 }
 type transferResult struct {
 	TransferredFiles     int      `json:"transferred_files"`
@@ -87,7 +90,7 @@ func noTransferSymlinks(root *os.Root, rel string) error {
 	}
 	return nil
 }
-func openTransferTarget(target string, allowed []string) (*os.Root, error) {
+func openTransferTarget(target string, allowed []string, create bool) (*os.Root, error) {
 	if !filepath.IsAbs(target) {
 		return nil, errors.New("target must be absolute")
 	}
@@ -113,28 +116,30 @@ func openTransferTarget(target string, allowed []string) (*os.Root, error) {
 			anchor.Close()
 			return nil, err
 		}
-		root, err := openTransferSubroot(anchor, rel)
+		root, err := walkTransferSubroot(anchor, rel, create)
 		anchor.Close()
 		if err != nil {
 			return nil, err
 		}
 		child, _ := filepath.Rel(base, target)
-		result, err := openTransferSubroot(root, child)
+		result, err := walkTransferSubroot(root, child, create)
 		root.Close()
 		return result, err
 	}
 	return nil, errors.New("target outside external storage roots")
 }
 func syncTransferDir(root *os.Root, rel string) error {
-	f, err := root.Open(rel)
+	dir, err := walkTransferSubroot(root, rel, false)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	f, err := dir.Open(".")
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	return f.Sync()
-}
-func hashTransferFile(root *os.Root, rel string) (transferFile, error) {
-	return hashTransferFileContext(context.Background(), nil, root, rel)
+	return flushTransferDirectory(f)
 }
 func hashTransferFileContext(ctx context.Context, ch <-chan struct{}, root *os.Root, rel string) (transferFile, error) {
 	info, err := root.Lstat(rel)
@@ -163,40 +168,48 @@ func hashTransferFileContext(ctx context.Context, ch <-chan struct{}, root *os.R
 	}
 	return transferFile{Size: n, SHA: hex.EncodeToString(h.Sum(nil))}, nil
 }
-func listTransferFiles(root *os.Root, rel string, directory bool) ([]transferFile, error) {
-	return listTransferFilesContext(context.Background(), nil, root, rel, directory)
-}
-func listTransferFilesContext(ctx context.Context, ch <-chan struct{}, root *os.Root, rel string, directory bool) ([]transferFile, error) {
+func listTransferAsset(ctx context.Context, ch <-chan struct{}, root *os.Root, rel string, directory bool) ([]transferFile, []string, error) {
 	if err := noTransferSymlinks(root, rel); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !directory {
 		f, err := hashTransferFileContext(ctx, ch, root, rel)
-		return []transferFile{f}, err
+		return []transferFile{f}, nil, err
 	}
 	var files []transferFile
+	var dirs []string
 	err := fs.WalkDir(root.FS(), filepath.ToSlash(rel), func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
+		if transferCanceled(ctx, ch) {
+			return context.Canceled
+		}
 		if d.Type()&os.ModeSymlink != 0 {
 			return errors.New("transfer directory contains symlink")
 		}
+		member, err := filepath.Rel(rel, filepath.FromSlash(path))
+		if err != nil {
+			return err
+		}
 		if d.IsDir() {
+			if member != "." {
+				dirs = append(dirs, member)
+			}
 			return nil
+		}
+		if member == "." {
+			return errors.New("transfer asset is no longer a directory")
 		}
 		f, err := hashTransferFileContext(ctx, ch, root, filepath.FromSlash(path))
 		if err != nil {
 			return err
 		}
-		f.Rel, err = filepath.Rel(rel, filepath.FromSlash(path))
-		if err != nil {
-			return err
-		}
+		f.Rel = member
 		files = append(files, f)
 		return nil
 	})
-	return files, err
+	return files, dirs, err
 }
 func transferAssetFile(base string, f transferFile, directory bool) string {
 	if directory {
@@ -204,12 +217,58 @@ func transferAssetFile(base string, f transferFile, directory bool) string {
 	}
 	return base
 }
-func verifyTransferFiles(root *os.Root, base string, u transferUnit) error {
+
+// 较早的日志只记录文件。从已知文件推导目录，不擅自处理记录中不可确认的空目录。
+func transferDirectories(u transferUnit) []string {
+	if u.Dirs != nil {
+		return u.Dirs
+	}
+	var dirs []string
+	seen := map[string]bool{}
 	for _, f := range u.Files {
-		actual, err := hashTransferFile(root, transferAssetFile(base, f, u.Directory))
-		if err != nil || actual.SHA != f.SHA || actual.Size != f.Size {
-			return errors.New("transfer asset incomplete or changed")
+		for dir := filepath.Dir(f.Rel); dir != "." && !seen[dir]; dir = filepath.Dir(dir) {
+			dirs = append(dirs, dir)
+			seen[dir] = true
 		}
+	}
+	return dirs
+}
+
+// 释放可被中断。允许已删除的成员缺失，但拒绝任何变化或未知成员。
+func verifyTransferAsset(ctx context.Context, ch <-chan struct{}, root *os.Root, base string, u transferUnit, markerID string, allowMissing bool) error {
+	files, dirs, err := listTransferAsset(ctx, ch, root, base, u.Directory)
+	if err != nil {
+		return err
+	}
+	expectedFiles := make(map[string]transferFile, len(u.Files))
+	for _, f := range u.Files {
+		expectedFiles[f.Rel] = f
+	}
+	for _, actual := range files {
+		if markerID != "" && actual.Rel == transferMarker(markerID) {
+			sha := sha256.Sum256([]byte(markerID))
+			if actual.Size != int64(len(markerID)) || actual.SHA != hex.EncodeToString(sha[:]) {
+				return errors.New("transfer ownership marker changed")
+			}
+			continue
+		}
+		if wanted, ok := expectedFiles[actual.Rel]; !ok || actual != wanted {
+			return errors.New("transfer asset changed")
+		}
+		delete(expectedFiles, actual.Rel)
+	}
+	expectedDirs := map[string]bool{}
+	for _, dir := range transferDirectories(u) {
+		expectedDirs[dir] = true
+	}
+	for _, dir := range dirs {
+		if !expectedDirs[dir] {
+			return errors.New("transfer asset contains unknown directory")
+		}
+		delete(expectedDirs, dir)
+	}
+	if !allowMissing && (len(expectedFiles) != 0 || len(expectedDirs) != 0) {
+		return errors.New("transfer asset incomplete")
 	}
 	return nil
 }
@@ -245,13 +304,24 @@ func transferUpdates(sources []store.Source, oldPath, newPath string, directory 
 	}
 	return result
 }
-func copyTransferUnit(ctx context.Context, ch <-chan struct{}, src, dst *os.Root, u transferUnit, hook func(string), dataDir string, copier func(context.Context, <-chan struct{}, io.Writer, io.Reader) (int64, error)) error {
+func copyTransferUnit(ctx context.Context, ch <-chan struct{}, src, dst *os.Root, id string, u transferUnit, hook func(string), dataDir string, copier func(context.Context, <-chan struct{}, io.Writer, io.Reader) (int64, error)) error {
 	if err := dst.Mkdir(filepath.Dir(u.Stage), 0o700); err != nil {
+		return err
+	}
+	if err := writeTransferMarker(dst, filepath.Dir(u.Stage), id); err != nil {
 		return err
 	}
 	if u.Directory {
 		if err := dst.Mkdir(u.Stage, 0o700); err != nil {
 			return err
+		}
+		for _, dir := range u.Dirs {
+			if transferCanceled(ctx, ch) {
+				return context.Canceled
+			}
+			if err := dst.MkdirAll(filepath.Join(u.Stage, dir), 0o700); err != nil {
+				return err
+			}
 		}
 	}
 	for _, f := range u.Files {
@@ -324,43 +394,51 @@ func copyTransferUnit(ctx context.Context, ch <-chan struct{}, src, dst *os.Root
 	return syncTransferDir(dst, filepath.Dir(u.Stage))
 }
 func transferMarker(id string) string { return ".ndc-transfer-owner-" + id }
-func publishTransferUnit(root *os.Root, id string, u transferUnit) error {
-	if err := noTransferSymlinks(root, filepath.Dir(u.Rel)); err != nil {
+func writeTransferMarker(root *os.Root, rel, id string) error {
+	stage, err := walkTransferSubroot(root, rel, false)
+	if err != nil {
 		return err
 	}
-	if err := root.MkdirAll(filepath.Dir(u.Rel), 0o755); err != nil {
+	defer stage.Close()
+	marker, err := stage.OpenFile(transferMarker(id), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = marker.WriteString(id)
+	if err == nil {
+		err = marker.Sync()
+	}
+	if err = errors.Join(err, marker.Close()); err != nil {
+		return err
+	}
+	return syncTransferDir(stage, ".")
+}
+
+func publishTransferUnit(root *os.Root, id string, u transferUnit) error {
+	parent, err := openTransferSubroot(root, filepath.Dir(u.Rel))
+	if err != nil {
+		return err
+	}
+	parent.Close()
+	if u.Directory {
+		if err := writeTransferMarker(root, u.Stage, id); err != nil {
+			return err
+		}
+	}
+	if err := publishTransferPath(root, u.Stage, u.Rel, u.Directory); err != nil {
 		return err
 	}
 	if u.Directory {
-		marker, err := root.OpenFile(filepath.Join(u.Stage, transferMarker(id)), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err != nil {
-			return err
-		}
-		_, err = marker.WriteString(id)
-		if err == nil {
-			err = marker.Sync()
-		}
-		closeErr := marker.Close()
-		if err == nil {
-			err = closeErr
-		}
-		if err != nil {
-			return err
-		}
-		if err = syncTransferDir(root, u.Stage); err != nil {
-			return err
-		}
-		if err = publishTransferDirectory(root, u.Stage, u.Rel); err != nil {
-			return err
-		}
-	} else {
-		if err := root.Link(u.Stage, u.Rel); err != nil {
+		if err := syncTransferDir(root, filepath.Dir(u.Stage)); err != nil {
 			return err
 		}
 	}
-	return syncTransferDir(root, filepath.Dir(u.Rel))
+	if err := syncTransferDir(root, filepath.Dir(u.Rel)); err != nil {
+		return err
+	}
+	return syncTransferDir(root, ".")
 }
-func transferTargetMatches(root *os.Root, target string, u transferUnit) error {
+func transferTargetMatches(ctx context.Context, ch <-chan struct{}, root *os.Root, target, id string, u transferUnit) error {
 	if err := noTransferSymlinks(root, u.Rel); err != nil {
 		return err
 	}
@@ -372,60 +450,156 @@ func transferTargetMatches(root *os.Root, target string, u transferUnit) error {
 	if err != nil || !os.SameFile(anchored, absolute) {
 		return errors.New("transfer target replaced")
 	}
-	return verifyTransferFiles(root, u.Rel, u)
+	return verifyTransferAsset(ctx, ch, root, u.Rel, u, id, false)
 }
 
-// finishStorageTransfer 不自动重做复制或覆盖目标。准备态只撤回本任务发布的目标；
-// 提交态先核验完整目标，再释放没有任何 Source 引用且内容未变化的旧缓存。
+func rollbackTransferTarget(st *store.Store, dst *os.Root, id string, u transferUnit) error {
+	ours := false
+	if u.Directory {
+		ours = hasTransferMarker(dst, u.Rel, id)
+	} else {
+		a, e1 := dst.Lstat(u.Stage)
+		b, e2 := dst.Lstat(u.Rel)
+		ours = e1 == nil && e2 == nil && os.SameFile(a, b)
+	}
+	if !ours {
+		return nil
+	}
+	if err := verifyTransferAsset(context.Background(), nil, dst, u.Rel, u, id, u.Directory); err != nil {
+		return err
+	}
+	refs, err := st.CountSourcesByPath(filepath.Join(u.Target, u.Rel))
+	if err != nil || refs > 0 {
+		return errors.New("transfer target referenced during recovery")
+	}
+	if u.Directory {
+		// 先整体撤回到私有暂存目录，之后即使清理中断也不会暴露部分目标。
+		if err := publishTransferDirectory(dst, u.Rel, u.Stage); err != nil {
+			return err
+		}
+	} else if err := removeTransferEntry(dst, u.Rel); err != nil {
+		return err
+	}
+	return syncTransferDir(dst, filepath.Dir(u.Rel))
+}
+
+func hasTransferMarker(root *os.Root, rel, id string) bool {
+	path := filepath.Join(rel, transferMarker(id))
+	info, err := root.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	f, err := root.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, int64(len(id)+1)))
+	return err == nil && string(data) == id
+}
+
+func cleanupTransferStage(dst *os.Root, id string, u transferUnit) error {
+	parent, asset := filepath.Dir(u.Stage), filepath.Base(u.Stage)
+	stage, err := walkTransferSubroot(dst, parent, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer stage.Close()
+	entries, err := fs.ReadDir(stage.FS(), ".")
+	if err != nil || len(entries) == 0 {
+		// 创建暂存目录与写入凭据之间中断时，无法证明空目录归属。
+		return err
+	}
+	if hasTransferMarker(stage, ".", id) {
+		for _, entry := range entries {
+			if entry.Name() != asset && entry.Name() != transferMarker(id) {
+				return errors.New("transfer stage contains unknown entry")
+			}
+		}
+	} else if u.StageOwner || len(entries) != 1 || entries[0].Name() != asset {
+		return errors.New("transfer stage ownership unavailable")
+	} else if err = verifyTransferAsset(context.Background(), nil, stage, asset, u, id, false); err != nil {
+		// 旧日志没有保留暂存凭据，只清理与完整清单匹配的暂存内容。
+		return err
+	}
+	if err := stage.RemoveAll(asset); err != nil {
+		return err
+	}
+	if err := stage.Remove(transferMarker(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	identity, err := stage.Lstat(".")
+	current, checkErr := dst.Lstat(parent)
+	if err != nil || checkErr != nil || !os.SameFile(identity, current) {
+		return errors.New("transfer stage changed")
+	}
+	return removeTransferEntry(dst, parent)
+}
+
+func removeTransferEntry(root *os.Root, rel string) error {
+	parent, err := walkTransferSubroot(root, filepath.Dir(rel), false)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	return parent.Remove(filepath.Base(rel))
+}
+
+func releaseTransferSource(src *os.Root, u transferUnit) error {
+	if _, err := src.Lstat(u.Rel); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if err := verifyTransferAsset(context.Background(), nil, src, u.Rel, u, "", u.Directory); err != nil {
+		return err
+	}
+	for _, file := range u.Files {
+		if err := removeTransferEntry(src, transferAssetFile(u.Rel, file, u.Directory)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if u.Directory {
+		dirs := slices.Clone(transferDirectories(u))
+		slices.SortFunc(dirs, func(a, b string) int { return len(b) - len(a) })
+		for _, dir := range dirs {
+			if err := removeTransferEntry(src, filepath.Join(u.Rel, dir)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+		if err := removeTransferEntry(src, u.Rel); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return syncTransferDir(src, filepath.Dir(u.Rel))
+}
+
+// finishStorageTransfer 不重做复制或覆盖目标。提交后仅在目标完整且旧资产无引用时释放旧资产。
 func finishStorageTransfer(st *store.Store, src, dst *os.Root, dataDir string, j store.StorageTransferJob, u transferUnit) error {
 	if j.State == "preparing" {
-		ours := false
-		if u.Directory {
-			f, err := dst.Open(filepath.Join(u.Rel, transferMarker(j.ID)))
-			if err == nil {
-				b, e := io.ReadAll(io.LimitReader(f, 128))
-				f.Close()
-				ours = e == nil && string(b) == j.ID
-			}
-		} else {
-			a, e1 := dst.Lstat(u.Stage)
-			b, e2 := dst.Lstat(u.Rel)
-			ours = e1 == nil && e2 == nil && os.SameFile(a, b)
+		// 若旧资产不可读，暂存或已发布副本可能是可恢复的唯一内容。
+		if err := verifyTransferAsset(context.Background(), nil, src, u.Rel, u, "", false); err != nil {
+			return err
 		}
-		if ours {
-			if err := verifyTransferFiles(dst, u.Rel, u); err != nil {
-				return err
-			}
-			refs, err := st.CountSourcesByPath(filepath.Join(u.Target, u.Rel))
-			if err != nil || refs > 0 {
-				return errors.New("transfer target referenced during recovery")
-			}
-			if u.Directory {
-				// 不删除任务发布后加入的未知文件。
-				files, err := listTransferFiles(dst, u.Rel, true)
-				if err != nil || len(files) != len(u.Files)+1 {
-					return errors.New("transfer target changed during recovery")
-				}
-				known := map[string]bool{transferMarker(j.ID): true}
-				for _, f := range u.Files {
-					known[f.Rel] = true
-				}
-				for _, f := range files {
-					if !known[f.Rel] {
-						return errors.New("unknown transfer target file")
-					}
-				}
-			}
-			if err := dst.RemoveAll(u.Rel); err != nil {
-				return err
-			}
+		if err := rollbackTransferTarget(st, dst, j.ID, u); err != nil {
+			return err
 		}
-		if err := dst.RemoveAll(filepath.Dir(u.Stage)); err != nil {
+		if err := cleanupTransferStage(dst, j.ID, u); err != nil {
+			return err
+		}
+		if err := syncTransferDir(dst, "."); err != nil {
 			return err
 		}
 		return st.SetStorageTransferState(j.ID, "rolled_back")
 	}
-	if err := transferTargetMatches(dst, u.Target, u); err != nil {
+	if err := transferTargetMatches(context.Background(), nil, dst, u.Target, j.ID, u); err != nil {
 		return err
 	}
 	refs, err := st.CountSourcesByPath(filepath.Join(dataDir, u.Rel))
@@ -433,32 +607,15 @@ func finishStorageTransfer(st *store.Store, src, dst *os.Root, dataDir string, j
 		return err
 	}
 	if refs == 0 {
-		_, err := src.Lstat(u.Rel)
-		if err == nil {
-			if err = verifyTransferFiles(src, u.Rel, u); err != nil {
-				return err
-			}
-			if u.Directory {
-				files, e := listTransferFiles(src, u.Rel, true)
-				if e != nil || len(files) != len(u.Files) {
-					return errors.New("old transfer directory changed")
-				}
-			}
-			if err = src.RemoveAll(u.Rel); err != nil {
-				return err
-			}
-			if err = syncTransferDir(src, filepath.Dir(u.Rel)); err != nil {
-				return err
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
+		if err := releaseTransferSource(src, u); err != nil {
 			return err
 		}
 	}
-	if err = dst.RemoveAll(filepath.Dir(u.Stage)); err != nil {
+	if err = cleanupTransferStage(dst, j.ID, u); err != nil {
 		return err
 	}
 	if u.Directory {
-		if err = dst.Remove(filepath.Join(u.Rel, transferMarker(j.ID))); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err = removeTransferEntry(dst, filepath.Join(u.Rel, transferMarker(j.ID))); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
@@ -483,7 +640,7 @@ func RecoverStorageTransfers(st *store.Store, dataDir string, external []string)
 			pending++
 			continue
 		}
-		dst, err := openTransferTarget(u.Target, external)
+		dst, err := openTransferTarget(u.Target, external, false)
 		if err != nil {
 			pending++
 			continue
@@ -510,15 +667,27 @@ func validTransferUnit(id string, u transferUnit) bool {
 		return false
 	}
 	parts := strings.Split(filepath.ToSlash(u.Rel), "/")
-	if len(parts) < 2 || !transferCategory(parts[0]) {
+	if len(parts) != 2 || !transferCategory(parts[0]) || filepath.Clean(u.Rel) != u.Rel {
 		return false
 	}
+	if !u.Directory {
+		return len(u.Files) == 1 && u.Files[0].Rel == "" && len(u.Dirs) == 0
+	}
 	for _, f := range u.Files {
-		if u.Directory && !filepath.IsLocal(f.Rel) {
+		if !validTransferMember(f.Rel) {
+			return false
+		}
+	}
+	for _, dir := range u.Dirs {
+		if !validTransferMember(dir) {
 			return false
 		}
 	}
 	return true
+}
+
+func validTransferMember(rel string) bool {
+	return filepath.IsLocal(rel) && rel != "." && filepath.Clean(rel) == rel
 }
 
 func (s *server) transferStorage(c *gin.Context) {
@@ -535,12 +704,6 @@ func (s *server) transferStorage(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "invalid transfer target or storage whitelist"})
 		return
 	}
-	dst, err := openTransferTarget(body.Target, s.d.ExternalStorageDirs)
-	if err != nil {
-		c.JSON(400, gin.H{"error": "目标目录不可用或超出允许范围"})
-		return
-	}
-	defer dst.Close()
 	if !s.transferMu.TryLock() {
 		c.JSON(409, gin.H{"error": "transfer already running", "skipped": true})
 		return
@@ -589,6 +752,18 @@ func (s *server) transferStorage(c *gin.Context) {
 		c.JSON(200, result)
 		return
 	}
+	if transferCanceled(c.Request.Context(), ch) {
+		result.Status = "canceled"
+		result.Canceled = true
+		c.JSON(200, result)
+		return
+	}
+	dst, err := openTransferTarget(body.Target, s.d.ExternalStorageDirs, true)
+	if err != nil {
+		c.JSON(400, gin.H{"error": "目标目录不可用或超出允许范围"})
+		return
+	}
+	defer dst.Close()
 	src, err := os.OpenRoot(s.d.DataDir)
 	if err != nil {
 		c.JSON(500, gin.H{"error": "源存储不可用"})
@@ -601,6 +776,10 @@ func (s *server) transferStorage(c *gin.Context) {
 	}
 	dir, err := src.Open(body.Category)
 	if errors.Is(err, os.ErrNotExist) {
+		if transferCanceled(c.Request.Context(), ch) {
+			result.Status = "canceled"
+			result.Canceled = true
+		}
 		c.JSON(200, result)
 		return
 	}
@@ -628,11 +807,11 @@ func (s *server) transferStorage(c *gin.Context) {
 				return err
 			}
 			id := hex.EncodeToString(idBytes)
-			u := transferUnit{Target: filepath.Clean(body.Target), Rel: rel, Stage: filepath.Join(".ndc-transfer-"+id, "asset"), Directory: entry.IsDir()}
+			u := transferUnit{Target: filepath.Clean(body.Target), Rel: rel, Stage: filepath.Join(".ndc-transfer-"+id, "asset"), StageOwner: true, Directory: entry.IsDir()}
 			lease := s.d.Store.AcquireSourcePathWrite([]store.SourceCleanupPath{{Path: filepath.Join(s.d.DataDir, rel)}, {Path: filepath.Join(body.Target, rel)}})
 			defer lease.Release()
 			var err error
-			u.Files, err = listTransferFilesContext(c.Request.Context(), ch, src, rel, u.Directory)
+			u.Files, u.Dirs, err = listTransferAsset(c.Request.Context(), ch, src, rel, u.Directory)
 			if err != nil {
 				return err
 			}
@@ -674,7 +853,7 @@ func (s *server) transferStorage(c *gin.Context) {
 			if s.d.TransferPhaseHook != nil {
 				s.d.TransferPhaseHook("prepared", id)
 			}
-			if err = copyTransferUnit(c.Request.Context(), ch, src, dst, u, s.d.TransferFileHook, s.d.DataDir, s.d.TransferCopyFn); err != nil {
+			if err = copyTransferUnit(c.Request.Context(), ch, src, dst, id, u, s.d.TransferFileHook, s.d.DataDir, s.d.TransferCopyFn); err != nil {
 				return err
 			}
 			if transferCanceled(c.Request.Context(), ch) {
@@ -689,13 +868,16 @@ func (s *server) transferStorage(c *gin.Context) {
 			if s.d.TransferPhaseHook != nil {
 				s.d.TransferPhaseHook("published", id)
 			}
-			if err = transferTargetMatches(dst, body.Target, u); err != nil {
+			if err = transferTargetMatches(c.Request.Context(), ch, dst, body.Target, id, u); err != nil {
 				return err
 			}
+			s.transferCancelMu.Lock()
 			if transferCanceled(c.Request.Context(), ch) {
+				s.transferCancelMu.Unlock()
 				return context.Canceled
 			}
 			updated, err := s.d.Store.CommitStorageTransfer(id, u.Updates)
+			s.transferCancelMu.Unlock()
 			if err != nil {
 				result.DBUpdateError = true
 				return err
@@ -724,15 +906,25 @@ func (s *server) transferStorage(c *gin.Context) {
 				result.FailedFilesTruncated++
 			}
 			result.Status = "partial"
-			result.FailureCode = "asset_transfer_failed"
+			if result.DBUpdateError {
+				result.FailureCode = "database_update_failed"
+				break
+			} else {
+				result.FailureCode = "asset_transfer_failed"
+			}
 		}
 		if result.RecoveryPending {
 			result.Status = "recovery_pending"
 			break
 		}
 	}
+	if len(entries) == 0 && transferCanceled(c.Request.Context(), ch) {
+		result.Status = "canceled"
+		result.Canceled = true
+	}
 	if result.RecoveryPending {
 		result.Status = "recovery_pending"
+		result.FailureCode = "recovery_required"
 	}
 	log.Printf("storage_transfer category=%s transferred=%d failed=%d failed_truncated=%d updated=%d db_error=%t recovery_pending=%t canceled=%t elapsed_ms=%d", body.Category, result.TransferredFiles, len(result.FailedFiles), result.FailedFilesTruncated, result.UpdatedSources, result.DBUpdateError, result.RecoveryPending, result.Canceled, time.Since(start).Milliseconds())
 	c.JSON(http.StatusOK, result)

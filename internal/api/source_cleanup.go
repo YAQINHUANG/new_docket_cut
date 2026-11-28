@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"log"
 	"os"
@@ -140,6 +141,11 @@ func cleanupSourcePaths(st *store.Store, paths []store.SourceCleanupPath, dataDi
 			markCleanupPending(&result, "shared_reference")
 			continue
 		}
+		protected, err := pendingTransferProtectsPath(st, dataDir, fullAbs)
+		if err != nil || protected {
+			markCleanupPending(&result, "transfer_recovery")
+			continue
+		}
 
 		if removeHook != nil {
 			removeHook(fullAbs)
@@ -156,6 +162,29 @@ func cleanupSourcePaths(st *store.Store, paths []store.SourceCleanupPath, dataDi
 		}
 	}
 	return result
+}
+
+// 未完成的转移需要保留源、目标和暂存内容，即使 Source 已指向另一处。
+func pendingTransferProtectsPath(st *store.Store, dataDir, path string) (bool, error) {
+	jobs, err := st.PendingStorageTransfers()
+	if err != nil {
+		return false, err
+	}
+	for _, job := range jobs {
+		var unit transferUnit
+		if err := json.Unmarshal([]byte(job.Payload), &unit); err != nil {
+			return false, err
+		}
+		if unit.Rel == "." || !filepath.IsLocal(unit.Rel) || !filepath.IsLocal(unit.Stage) || !filepath.IsAbs(unit.Target) {
+			return false, errors.New("invalid pending transfer path")
+		}
+		if store.SourcePathsOverlap(path, filepath.Join(dataDir, unit.Rel)) ||
+			store.SourcePathsOverlap(path, filepath.Join(unit.Target, unit.Rel)) ||
+			store.SourcePathsOverlap(path, filepath.Join(unit.Target, unit.Stage)) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func markCleanupPending(result *sourceCleanupResult, reason string) {

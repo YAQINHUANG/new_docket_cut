@@ -332,8 +332,12 @@ func TestExtractSourceID(t *testing.T) {
 	}{
 		{"proxy/123.mp4", 123},
 		{"proxy/456_480.mp4", 456},
+		{"proxy/456-import-1234567890-3_480.mp4", 456},
+		{"proxy/456_backup.mp4", -1},
+		{"proxy/456.mp4.bak", -1},
 		{"strip/789/strip_001.jpg", 789},
 		{"waveform/12.json", 12},
+		{"waveform/12_notes.json", -1},
 		{"frames/proj1/frame1.jpg", -1}, // parts[1]="proj1" 非 ID
 		{"unknown.txt", -1},
 		{"proxy/abc.mp4", -1}, // abc 非数字

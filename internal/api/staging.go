@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -190,6 +191,11 @@ func cleanupStaleImportArtifactsAt(dataDir string, st *store.Store, maxAge time.
 	} else if !info.IsDir() {
 		return result, fmt.Errorf("import artifact data directory is not a directory: %s", filepath.Base(absDataDir))
 	}
+	dataRoot, err := os.OpenRoot(absDataDir)
+	if err != nil {
+		return result, err
+	}
+	defer dataRoot.Close()
 
 	type artifactSpec struct {
 		category string
@@ -201,11 +207,17 @@ func cleanupStaleImportArtifactsAt(dataDir string, st *store.Store, maxAge time.
 		{category: "strip", isDir: true},
 		{category: "waveform", ext: ".json"},
 	} {
-		root := filepath.Join(absDataDir, spec.category)
-		entries, readErr := os.ReadDir(root)
+		root, readErr := walkTransferSubroot(dataRoot, spec.category, false)
 		if os.IsNotExist(readErr) {
 			continue
 		}
+		if readErr != nil {
+			log.Printf("staging_cleanup_read_failed kind=import-artifact root=%s err=%v", spec.category, readErr)
+			result.Failed++
+			continue
+		}
+		defer root.Close()
+		entries, readErr := fs.ReadDir(root.FS(), ".")
 		if readErr != nil {
 			log.Printf("staging_cleanup_read_failed kind=import-artifact root=%s err=%v", spec.category, readErr)
 			result.Failed++
@@ -215,8 +227,8 @@ func cleanupStaleImportArtifactsAt(dataDir string, st *store.Store, maxAge time.
 			if !isManagedImportArtifactName(entry.Name(), spec.ext, spec.isDir) {
 				continue
 			}
-			path := filepath.Join(root, entry.Name())
-			info, statErr := os.Lstat(path)
+			path := filepath.Join(absDataDir, spec.category, entry.Name())
+			info, statErr := root.Lstat(entry.Name())
 			if statErr != nil {
 				if !os.IsNotExist(statErr) {
 					log.Printf("staging_cleanup_stat_failed kind=import-artifact name=%s err=%v", entry.Name(), statErr)
@@ -227,39 +239,21 @@ func cleanupStaleImportArtifactsAt(dataDir string, st *store.Store, maxAge time.
 			if info.Mode()&os.ModeSymlink != 0 || info.IsDir() != spec.isDir || now.Sub(info.ModTime()) <= maxAge {
 				continue
 			}
-			// 发布路径可能沿用配置中的相对 DataDir，而启动扫描使用规范化绝对路径；
-			// 两种表示都必须查询，避免把仍被 Source 引用的产物误删。
-			refs := 0
-			configuredPath := filepath.Join(dataDir, spec.category, entry.Name())
-			candidates := []string{path}
-			if configuredPath != path {
-				candidates = append(candidates, configuredPath)
-			}
-			referenceFailed := false
-			for _, candidate := range candidates {
-				candidateRefs, countErr := st.CountSourcesByPath(candidate)
-				if countErr != nil {
-					log.Printf("staging_cleanup_reference_failed kind=import-artifact name=%s err=%v", entry.Name(), countErr)
-					referenceFailed = true
-					break
-				}
-				if candidateRefs > 0 {
-					refs = candidateRefs
-					break
-				}
-			}
-			if referenceFailed {
+			refs, countErr := st.CountSourcesByPath(path)
+			protected, transferErr := pendingTransferProtectsPath(st, dataDir, path)
+			if err := errors.Join(countErr, transferErr); err != nil {
+				log.Printf("staging_cleanup_reference_failed kind=import-artifact name=%s err=%v", entry.Name(), err)
 				result.Failed++
 				continue
 			}
-			if refs > 0 {
+			if refs > 0 || protected {
 				continue
 			}
 			var removeErr error
 			if spec.isDir {
-				removeErr = os.RemoveAll(path)
+				removeErr = root.RemoveAll(entry.Name())
 			} else {
-				removeErr = os.Remove(path)
+				removeErr = root.Remove(entry.Name())
 			}
 			if removeErr != nil && !os.IsNotExist(removeErr) {
 				log.Printf("staging_cleanup_failed kind=import-artifact name=%s err=%v", entry.Name(), removeErr)
