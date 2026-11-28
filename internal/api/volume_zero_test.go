@@ -16,7 +16,7 @@ func TestVolumeZeroSurvivesEditingAndCopy(t *testing.T) {
 	t.Cleanup(func() { _ = env.store.Close() })
 	request := func(method, path, body string) []byte {
 		t.Helper()
-		req, err := http.NewRequest(method, env.server.URL+"/api"+path, strings.NewReader(body))
+		req, err := http.NewRequest(method, path, strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -37,7 +37,7 @@ func TestVolumeZeroSurvivesEditingAndCopy(t *testing.T) {
 	}
 	check := func(pid int64, want float64, count int) {
 		t.Helper()
-		data := request("GET", fmt.Sprintf("/projects/%d/clips", pid), "")
+		data := request("GET", fmt.Sprintf("%s/api/projects/%d/clips", env.server.URL, pid), "")
 		var response struct {
 			Clips []store.Clip `json:"clips"`
 		}
@@ -54,9 +54,13 @@ func TestVolumeZeroSurvivesEditingAndCopy(t *testing.T) {
 			}
 		}
 	}
-	base := fmt.Sprintf("/projects/%d", env.projectID)
+	base := fmt.Sprintf("%s/api/projects/%d", env.server.URL, env.projectID)
 	check(env.projectID, 1, 1)
-	data := request("PATCH", fmt.Sprintf("%s/clips/%d/volume", base, env.clipID), `{"volume":0,"muted":false}`)
+	state := readHistoryHTTP(t, env.client, base+"/clips")
+	status, data := writeAtEpoch(t, env.client, http.MethodPatch, fmt.Sprintf("%s/clips/%d/volume", base, env.clipID), `{"volume":0,"muted":false}`, state.Epoch)
+	if status < 200 || status >= 300 {
+		t.Fatalf("保存零音量: %d %s", status, data)
+	}
 	var updated struct {
 		Clips []store.Clip `json:"clips"`
 	}
@@ -67,15 +71,19 @@ func TestVolumeZeroSurvivesEditingAndCopy(t *testing.T) {
 		t.Fatalf("PATCH返回丢失显式零音量: %s", data)
 	}
 	check(env.projectID, 0, 1)
-	request("POST", base+"/undo", "{}")
+	submitFreshHistory(t, env.client, base, "undo", "volume-zero-save-undo").Body.Close()
 	check(env.projectID, 1, 1)
-	request("POST", base+"/redo", "{}")
+	submitFreshHistory(t, env.client, base, "redo", "volume-zero-save-redo").Body.Close()
 	check(env.projectID, 0, 1)
-	request("POST", base+"/clips/split", fmt.Sprintf(`{"clip_id":%d,"offset":150}`, env.clipID))
+	state = readHistoryHTTP(t, env.client, base+"/clips")
+	status, data = writeAtEpoch(t, env.client, http.MethodPost, base+"/clips/split", fmt.Sprintf(`{"clip_id":%d,"offset":150}`, env.clipID), state.Epoch)
+	if status < 200 || status >= 300 {
+		t.Fatalf("重做后分割: %d %s", status, data)
+	}
 	check(env.projectID, 0, 2)
-	request("POST", base+"/undo", "{}")
+	submitFreshHistory(t, env.client, base, "undo", "volume-zero-split-undo").Body.Close()
 	check(env.projectID, 0, 1)
-	request("POST", base+"/redo", "{}")
+	submitFreshHistory(t, env.client, base, "redo", "volume-zero-split-redo").Body.Close()
 	check(env.projectID, 0, 2)
 	copyData := request("POST", base+"/duplicate", "{}")
 	var copied struct {

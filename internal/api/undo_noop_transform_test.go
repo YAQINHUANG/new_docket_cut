@@ -16,8 +16,21 @@ func TestTransformNoOpDoesNotShieldStructuralUndo(t *testing.T) {
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar}
 	apiURL := func(path string) string { return srv.URL + "/api" + path }
+	var projectID int64
 	post := func(path, body string) *http.Response {
-		r, err := client.Post(apiURL(path), "application/json", strings.NewReader(body))
+		req, err := http.NewRequest(http.MethodPost, apiURL(path), strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if projectID > 0 {
+			meta, err := st.HistoryMeta(projectID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set(historyEpochHeader, fmt.Sprint(meta.Epoch))
+		}
+		r, err := client.Do(req)
 		if err != nil {
 			t.Fatalf("POST %s: %v", path, err)
 		}
@@ -33,6 +46,11 @@ func TestTransformNoOpDoesNotShieldStructuralUndo(t *testing.T) {
 			t.Fatalf("request %s: %v", path, err)
 		}
 		req.Header.Set("Content-Type", "application/json")
+		meta, err := st.HistoryMeta(projectID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set(historyEpochHeader, fmt.Sprint(meta.Epoch))
 		r, err := client.Do(req)
 		if err != nil {
 			t.Fatalf("%s %s: %v", method, path, err)
@@ -50,7 +68,6 @@ func TestTransformNoOpDoesNotShieldStructuralUndo(t *testing.T) {
 		}
 		return response.Clips
 	}
-	var projectID int64
 	transformActionCount := func() int {
 		t.Helper()
 		actions, err := st.ListActionsByTypes(projectID, []string{"transform"}, 100)
@@ -106,7 +123,7 @@ func TestTransformNoOpDoesNotShieldStructuralUndo(t *testing.T) {
 	if got := transformActionCount(); got != transformActionsBefore+1 {
 		t.Fatalf("real transform must add one action: before=%d after=%d", transformActionsBefore, got)
 	}
-	if got := len(decodeClips(post(fmt.Sprintf("/projects/%d/undo", project.ID), "{}"))); got != 1 {
+	if got := len(decodeClips(submitFreshHistory(t, client, apiURL(fmt.Sprintf("/projects/%d", project.ID)), "undo", "noop-undo-before-split"))); got != 1 {
 		t.Fatalf("undo after real transform must restore 1 clip, got %d", got)
 	}
 	clips, _ = st.ListClips(project.ID)
@@ -127,7 +144,7 @@ func TestTransformNoOpDoesNotShieldStructuralUndo(t *testing.T) {
 	if got := transformActionCount(); got != transformActionsBefore {
 		t.Fatalf("empty transform must not add action: before=%d after=%d", transformActionsBefore, got)
 	}
-	clips = decodeClips(post(fmt.Sprintf("/projects/%d/redo", project.ID), "{}"))
+	clips = decodeClips(submitFreshHistory(t, client, apiURL(fmt.Sprintf("/projects/%d", project.ID)), "redo", "noop-redo-before-split"))
 	if len(clips) != 1 || clips[0].Scale != 1.5 {
 		t.Fatalf("redo must survive no-op transforms and restore scale=1.5, got %+v", clips)
 	}
@@ -181,11 +198,11 @@ func TestTransformNoOpDoesNotShieldStructuralUndo(t *testing.T) {
 		t.Fatalf("post-split no-op transform must not add action: before=%d after=%d", transformActionsBeforePostSplitNoOp, got)
 	}
 
-	clips = decodeClips(post(fmt.Sprintf("/projects/%d/undo", project.ID), "{}"))
+	clips = decodeClips(submitFreshHistory(t, client, apiURL(fmt.Sprintf("/projects/%d", project.ID)), "undo", "noop-undo-after-split"))
 	if len(clips) != 1 || clips[0].ID != leftID {
 		t.Fatalf("undo after split must restore left clip %d, got %+v", leftID, clips)
 	}
-	clips = decodeClips(post(fmt.Sprintf("/projects/%d/redo", project.ID), "{}"))
+	clips = decodeClips(submitFreshHistory(t, client, apiURL(fmt.Sprintf("/projects/%d", project.ID)), "redo", "noop-redo-after-split"))
 	if len(clips) != 2 || clips[0].ID != leftID || clips[1].ID != rightID {
 		t.Fatalf("redo after split must restore clip IDs %d and %d, got %+v", leftID, rightID, clips)
 	}

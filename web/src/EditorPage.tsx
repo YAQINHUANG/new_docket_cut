@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef, useCallback, useMemo, lazy, Suspense } from "react";
-import type { Source, Clip, Keyframe, AIPlan, AIPlanItem, AISuggestionResult, Marker } from "./api";
+import type { Source, Clip, Keyframe, AIPlan, AIPlanItem, AISuggestionResult, Marker, HistoryList, HistoryMeta, HistoryState, HistoryIntent } from "./api";
 
 // 模块级常量定义
 const DEBOUNCE_TRANSFORM_MS = 800;
@@ -16,7 +16,7 @@ import { listSources, listClips, importSource, appendClip, pasteClip,
   generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems, getAIPlanStatus, getAIPlanLightweightStatus,
   getAISuggestion, acceptAISuggestion, rejectAISuggestion,
   cutClip, pasteClipCrossProject, listProjects,
-  openProject, closeProject, relinkSource } from "./api";
+  openProject, closeProject, relinkSource, withEditEpoch, apiUrl, requestDeadline } from "./api";
 import { OfflineBanner } from "./OfflineBanner";
 import { StatusToasts } from "./StatusToasts";
 import { health, getStorage } from "./api";
@@ -62,10 +62,77 @@ type AttributeScope = {
   active: boolean;
   inFlight: number;
   dirty: Map<string, { saved: boolean }>;
+  writes: Set<Promise<unknown>>;
+  writeRevision: number;
+  markerReadSequence: number;
+  markerReadPublished: number;
+  markerMeta?: HistoryMeta;
+  writeTail: Promise<unknown>;
+  meta?: HistoryMeta;
   historyBusy: boolean;
-  needsSync: boolean;
   syncing: boolean;
+  recovering: boolean;
+  conflicted: boolean;
+  intents: HistoryIntent[];
+  appliedIntent?: HistoryIntent;
+  confirmedKeyframes?: Keyframe[];
+  abort: AbortController;
 };
+
+const MAX_HISTORY_COUNTER = 9223372036854775807n;
+function validCounter(value: unknown): value is string {
+  return typeof value === "string" && /^(0|[1-9][0-9]{0,18})$/.test(value) && BigInt(value) <= MAX_HISTORY_COUNTER;
+}
+
+function historyMeta(value: Partial<HistoryMeta>): HistoryMeta | undefined {
+  if (value?.protocol !== 1 || !validCounter(value.edit_version) || !validCounter(value.history_epoch)) return undefined;
+  return { protocol: 1, edit_version: value.edit_version, history_epoch: value.history_epoch };
+}
+
+function readMatchesEpoch(value: Partial<HistoryMeta> | undefined, meta: HistoryMeta | undefined) {
+  if (!meta || !value) return true;
+  const read = historyMeta(value);
+  return !!read && read.history_epoch === meta.history_epoch && BigInt(read.edit_version) >= BigInt(meta.edit_version);
+}
+
+function intentPrefix(projectId: number) {
+  return `new-cut-history-v1:${apiUrl("/api/projects/")}:${projectId}:`;
+}
+
+function storedIntents(projectId: number): HistoryIntent[] {
+  const prefix = intentPrefix(projectId);
+  const keys: string[] = [];
+  for (let index = 0; index < localStorage.length; index++) {
+    const key = localStorage.key(index);
+    if (key?.startsWith(prefix)) keys.push(key);
+  }
+  return keys.sort().flatMap((key) => {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return [];
+    const intent = JSON.parse(raw) as HistoryIntent;
+    if (intent?.protocol !== 1 || intent.project_id !== projectId ||
+        (intent.action !== "undo" && intent.action !== "redo") ||
+        !/^[A-Za-z0-9_-]{16,128}$/.test(intent.operation_id) ||
+        key !== prefix + intent.operation_id ||
+        !validCounter(intent.expected_version) || !validCounter(intent.expected_history_epoch)) {
+      throw new Error("无法读取已保存的历史命令");
+    }
+    return [intent];
+  });
+}
+
+function confirmedHistory(result: HistoryState, intent: HistoryIntent): boolean {
+  const meta = historyMeta(result);
+  const r = result?.receipt;
+  return !!meta && !!r && !!historyMeta(r) &&
+    r.operation_id === intent.operation_id && r.project_id === intent.project_id &&
+    r.action === intent.action && r.expected_version === intent.expected_version &&
+    r.expected_history_epoch === intent.expected_history_epoch &&
+    ["applied", "conflict", "nothing_to_undo", "nothing_to_redo", "project_deleted"].includes(r.outcome) &&
+    (result.project_exists === false || (result.project_exists === true &&
+      Array.isArray(result.clips) && Array.isArray(result.markers) && Array.isArray(result.keyframes) &&
+      BigInt(meta.edit_version) >= BigInt(r.edit_version) && BigInt(meta.history_epoch) >= BigInt(r.history_epoch)));
+}
 
 export function EditorPage({ projectId, onBack }: { projectId: number; onBack: () => void }) {
   const [sources, setSources] = useState<Source[]>([]);
@@ -112,25 +179,69 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const aiMountedRef = useRef(true); // 卸载保护，防止 setState on unmounted
   const attributeScopeToken = useMemo(() => ({ projectId }), [projectId]);
   const attributeScopeRef = useRef<AttributeScope | null>(null);
-  // F2_UNMOUNT_STALE_WRITE_20261024：撤销/重做已发出且片段列表未同步期间为 true。
-  // 该窗口内卸载清理会把 pendingRef/调色/音量的旧同步值回写服务端，后端将当成新的真实变换历史复活撤销前状态；
-  // 窗口内 dirty 必为空（撤销/重做被 dirty/inFlight 门禁拦截），跳过回写不丢失真实未保存编辑。
   const historySyncPendingRef = useRef(false);
   useEffect(() => {
-    const scope: AttributeScope = { token: attributeScopeToken, active: true, inFlight: 0, dirty: new Map(), historyBusy: false, needsSync: false, syncing: false };
+    const scope: AttributeScope = {
+      token: attributeScopeToken, active: true, inFlight: 0, dirty: new Map(), writes: new Set(), writeRevision: 0, markerReadSequence: 0, markerReadPublished: 0,
+      writeTail: Promise.resolve(), historyBusy: false, syncing: false, recovering: false, conflicted: false,
+      intents: [], abort: new AbortController(),
+    };
     attributeScopeRef.current = scope;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 新项目不继承旧项目的历史操作锁。
-    setHistoryBusy(false);
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 新项目不显示旧项目的历史刷新失败。
-    setHistoryRefreshFailed(false);
-    // 新项目不得继承旧项目残留的卸载回写禁用状态（原地切换 projectId 时旧撤销可能仍在途）。
-    historySyncPendingRef.current = false;
-    return () => { scope.active = false; };
-  }, [attributeScopeToken]);
+    let unavailable = false;
+    try {
+      scope.intents = storedIntents(projectId);
+    } catch {
+      unavailable = true;
+    }
+    scope.historyBusy = unavailable || scope.intents.length > 0;
+    historySyncPendingRef.current = scope.historyBusy;
+    /* eslint-disable react-hooks/set-state-in-effect -- 项目切换时立即恢复已保存的历史保护。 */
+    setHistoryBusy(scope.historyBusy);
+    setHistoryRefreshFailed(unavailable);
+    /* eslint-enable react-hooks/set-state-in-effect */
+    return () => { scope.active = false; scope.abort.abort(); };
+  }, [attributeScopeToken, projectId]);
   const getAttributeScope = useCallback(() => {
     const scope = attributeScopeRef.current;
     return scope?.active && scope.token === attributeScopeToken ? scope : null;
   }, [attributeScopeToken]);
+  const runEdit = useCallback(function runEdit<T>(scope: AttributeScope | null, epoch: string | undefined, send: () => Promise<T>) {
+    if (!scope || scope.historyBusy || scope.conflicted || getAttributeScope() !== scope) {
+      return Promise.reject(new Error("编辑已暂停，请确认项目状态"));
+    }
+    const create = () => {
+      if (getAttributeScope() !== scope || scope.conflicted || scope.meta?.history_epoch !== epoch) {
+        return Promise.reject(new Error("编辑版本已变化，请重新编辑"));
+      }
+      try {
+        return withEditEpoch(epoch, send);
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    };
+    const started = scope.writes.size ? scope.writeTail.then(create) : create();
+    const pending = started.then((value) => {
+      if (getAttributeScope() !== scope || scope.meta?.history_epoch !== epoch) {
+        throw new Error("编辑版本已变化，请重新编辑");
+      }
+      return value;
+    }).catch((error: unknown) => {
+      if (getAttributeScope() === scope && error && typeof error === "object" &&
+          "code" in error && error.code === "history_epoch_conflict") {
+        scope.conflicted = true;
+        setLastError("项目编辑历史已变化。已保留未保存的输入，请重新编辑或放弃。");
+        setHistoryRefreshFailed(true);
+      }
+      throw error;
+    }).finally(() => {
+      scope.writes.delete(pending);
+      scope.writeRevision++;
+    });
+    scope.writeRevision++;
+    scope.writes.add(pending);
+    scope.writeTail = pending.then(() => undefined, () => undefined);
+    return pending;
+  }, [getAttributeScope]);
   const aiReqId = useRef(0); // AI 建议请求序号，防快速切换片段时旧响应覆盖新结果（竞态保护，H1）
   // v5.20 P2-Perf-1: AI 计划异步轮询序号，防止多次点击「生成」时旧轮询覆盖新结果
   const aiPlanPollId = useRef(0);
@@ -227,6 +338,17 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   type TabKey = 'cut' | 'move' | 'props' | 'ai' | 'src' | 'export';
   const [activeTab, setActiveTab] = useState<TabKey>('cut');
 
+  const publishMarkers = useCallback((scope: AttributeScope, sequence: number, updated: HistoryList<Marker>) => {
+    if (sequence < scope.markerReadPublished || !readMatchesEpoch(updated.historyMeta, scope.meta)) return false;
+    const meta = updated.historyMeta && historyMeta(updated.historyMeta);
+    if (meta && scope.markerMeta?.history_epoch === meta.history_epoch &&
+        BigInt(meta.edit_version) < BigInt(scope.markerMeta.edit_version)) return false;
+    scope.markerReadPublished = sequence;
+    if (meta) scope.markerMeta = meta;
+    setMarkers(updated);
+    return true;
+  }, []);
+
   // refresh 包 useCallback 以稳定引用，避免下游 useCallback/handler 把 refresh 作为依赖时每次 render 重建(L-3)
   // refreshReqId: 竞态保护，快速切换项目时旧响应不覆盖新响应（P2-10）
   const refreshReqId = useRef(0);
@@ -234,6 +356,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     const scope = getAttributeScope();
     if (!scope) return; // 旧项目回调不得抢占新项目的刷新序号。
     const reqId = ++refreshReqId.current;
+    const writeRevision = scope.writeRevision;
+    const markerSequence = ++scope.markerReadSequence;
     try {
       const [sources, clipsResult, markers] = await Promise.all([
         listSources(projectId),
@@ -242,29 +366,43 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       ]);
       if (getAttributeScope() !== scope || reqId !== refreshReqId.current) return;
       setSources(sources);
-      setClips(clipsResult.clips ?? []);
-      setCanUndo(clipsResult.can_undo ?? false);
-      setCanRedo(clipsResult.can_redo ?? false);
-      setMarkers(markers);
-      // P1_DIRTY_STALE_CLIP_20261024：片段已被删除（本页结构操作或 AI 计划应用）时，
-      // 其未保存编辑没有落库对象，清除指向已删除片段的失效 dirty 条目，
-      // 避免撤销/重做被 dirty.size 门禁永久拦截且无自愈路径；仍存在的片段不受影响。
-      const liveClipIds = new Set((clipsResult.clips ?? []).map((c) => c.id));
-      for (const key of Array.from(scope.dirty.keys())) {
+      if (scope.historyBusy || scope.conflicted || scope.writes.size || scope.writeRevision !== writeRevision) return;
+      const nextMeta = historyMeta(clipsResult);
+      const previous = scope.meta;
+      if (previous && (!nextMeta || BigInt(nextMeta.edit_version) < BigInt(previous.edit_version) ||
+          BigInt(nextMeta.history_epoch) < BigInt(previous.history_epoch))) return;
+      const liveClipIds = new Set((clipsResult.clips ?? []).map((clip) => clip.id));
+      for (const key of scope.dirty.keys()) {
         if (!liveClipIds.has(Number(key.split(":")[0]))) scope.dirty.delete(key);
       }
-      if (scope.needsSync) {
-        scope.needsSync = false;
+      if (scope.dirty.size) {
+        if (nextMeta && previous && nextMeta.history_epoch !== previous.history_epoch) {
+          scope.conflicted = true;
+          setLastError("项目编辑历史已变化。已保留未保存的输入，请重新编辑或放弃。");
+          setHistoryRefreshFailed(true);
+        }
+        return;
+      }
+      scope.meta = nextMeta;
+      if (previous && nextMeta && previous.history_epoch !== nextMeta.history_epoch) {
+        scope.historyBusy = true;
         scope.syncing = true;
+        historySyncPendingRef.current = true;
+        setHistoryBusy(true);
         setTransformVersion((v) => v + 1);
       }
+      const current = clipsResult.clips ?? [];
+      setClips(current);
+      setCanUndo(clipsResult.can_undo ?? false);
+      setCanRedo(clipsResult.can_redo ?? false);
+      publishMarkers(scope, markerSequence, markers);
+      return current;
     } catch (e) {
-      if (getAttributeScope() !== scope || reqId !== refreshReqId.current) return;
-      if (scope.historyBusy && scope.needsSync) setHistoryRefreshFailed(true);
+      if (getAttributeScope() !== scope || reqId !== refreshReqId.current || scope.historyBusy) return;
       setLastError(formatError("刷新失败", "刷新失败。建议：稍后重试，或检查网络连接。", e));
       clearErrorSoon();
     }
-  }, [clearErrorSoon, projectId, getAttributeScope]);
+  }, [clearErrorSoon, projectId, getAttributeScope, publishMarkers]);
   // 切换项目时先清空 sources/clips/markers 再 refresh，防旧数据残留闪烁（P2-9）
   // 清空放在 useEffect 回调开头而非 refresh 内部，避免每次编辑后 refresh 都清空导致闪烁
   // 用 prevPidRef 跳过首次 mount 的清空（初始 state 已是空数组，无需再清），
@@ -408,6 +546,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const skipNextDebounce = useRef(false);
 
   const flushTransform = useCallback(async (target?: { clipId: number; transform: Transform; fitMode: string }) => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     const scope = getAttributeScope();
     if (!scope || scope.historyBusy) return;
     const p = target ?? pendingRef.current;
@@ -423,7 +563,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     if (shouldClear) pendingRef.current = null;
     scope.inFlight++;
     try {
-      await apiSetTransform(projectId, p.clipId, { ...p.transform, fit_mode: p.fitMode });
+      await runEdit(writeScope, writeEpoch, () => apiSetTransform(projectId, p.clipId, { ...p.transform, fit_mode: p.fitMode }));
       if (edit) edit.saved = true;
       if (getAttributeScope() !== scope) return;
       if (scope.dirty.get(`${p.clipId}:transform`) === edit) scope.dirty.delete(`${p.clipId}:transform`);
@@ -432,10 +572,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       // v3.8 R2: 恢复 pendingRef 以便下次保存重试（原实现提前清空导致瞬时网络失败时数据丢失）
       if (getAttributeScope() === scope && shouldClear && !pendingRef.current) pendingRef.current = p;
     } finally { scope.inFlight--; }
-  }, [projectId, online, clips, getAttributeScope]);
+  }, [projectId, online, clips, getAttributeScope, runEdit]);
 
   // flush 调色/淡入淡出待保存数据（切换片段或卸载时调用）
   const flushColor = useCallback(async (clipId: number) => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     const scope = getAttributeScope();
     if (!scope || scope.historyBusy) return;
     if (!colorDebounceRef.current && !fadeDebounceRef.current) return; // 无待保存的调色/淡入淡出变更
@@ -448,7 +590,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     const colorEdit = scope.dirty.get(`${clipId}:color`), fadeEdit = scope.dirty.get(`${clipId}:fade`);
     scope.inFlight++;
     try {
-      await apiSetTransform(projectId, clipId, {
+      await runEdit(writeScope, writeEpoch, () => apiSetTransform(projectId, clipId, {
         ...transformRef.current,
         fit_mode: fitModeRef.current,
         brightness: colorRef.current.brightness,
@@ -458,7 +600,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         tint: colorRef.current.tint,
         fade_in_sec: fadeInRef.current,
         fade_out_sec: fadeOutRef.current,
-      });
+      }));
       if (colorEdit) colorEdit.saved = true;
       if (fadeEdit) fadeEdit.saved = true;
       if (getAttributeScope() !== scope) return;
@@ -467,10 +609,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setCanUndo(true);
     } catch { /* 保留真实 dirty，历史操作不能覆盖尚未保存的输入。 */ }
     finally { scope.inFlight--; }
-  }, [online, clips, projectId, transformRef, fitModeRef, colorRef, fadeInRef, fadeOutRef, getAttributeScope]);
+  }, [online, clips, projectId, transformRef, fitModeRef, colorRef, fadeInRef, fadeOutRef, getAttributeScope, runEdit]);
 
   // flush 音量待保存数据（切换片段或卸载时调用）
   const flushVolume = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     const scope = getAttributeScope();
     if (!scope || scope.historyBusy) return;
     if (!volumeDebounceRef.current) return; // 无待保存的音量变更
@@ -486,14 +630,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     const edit = scope.dirty.get(`${p.clipId}:volume`);
     scope.inFlight++;
     try {
-      await apiSetVolume(projectId, p.clipId, p.volume, false);
+      await runEdit(writeScope, writeEpoch, () => apiSetVolume(projectId, p.clipId, p.volume, false));
       if (edit) edit.saved = true;
       if (getAttributeScope() !== scope) return;
       if (scope.dirty.get(`${p.clipId}:volume`) === edit) scope.dirty.delete(`${p.clipId}:volume`);
       setCanUndo(true);
     } catch { /* 保留真实 dirty，历史操作不能覆盖尚未保存的输入。 */ }
     finally { scope.inFlight--; }
-  }, [projectId, online, clips, getAttributeScope]);
+  }, [projectId, online, clips, getAttributeScope, runEdit]);
 
   // 切换片段时，先 flush 上一个片段未保存的变换和调色（bug6 关键：防抖未触发就切走会丢失）
   // 不在此处清空 pendingRef — 由 flushTransform 内部根据 online 状态决定清空时机：
@@ -541,21 +685,22 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
 
   // 组件卸载时 flush 未保存的 transform/调色/音量并清理防抖定时器，防止丢失和泄漏
   useEffect(() => {
+    const scope = getAttributeScope();
     return () => {
       // F2_UNMOUNT_STALE_WRITE_20261024：撤销/重做已发出且列表未同步（含撤销在途、刷新未决或失败）期间，
       // 三处待保存数据均为历史操作前的旧同步值，回写会被后端当成新的真实变换历史，必须跳过；
       // 该窗口内 dirty 必为空，跳过不会丢失真实未保存编辑。
-      if (!historySyncPendingRef.current) {
+      if (scope && !scope.conflicted && !historySyncPendingRef.current) {
         const p = pendingRef.current;
-        if (p) {
+        if (p && scope.dirty.has(`${p.clipId}:transform`)) {
           // fire-and-forget：组件已卸载，无法 await
-          apiSetTransform(projectId, p.clipId, { ...p.transform, fit_mode: p.fitMode }).catch(() => {});
+          withEditEpoch(scope.meta?.history_epoch, () => apiSetTransform(projectId, p.clipId, { ...p.transform, fit_mode: p.fitMode })).catch(() => {});
         }
         // flush 调色/淡入淡出（fire-and-forget）
         const loadedId = loadedClipId.current;
-        if (loadedId != null && colorDebounceRef.current) {
+        if (loadedId != null && (scope.dirty.has(`${loadedId}:color`) || scope.dirty.has(`${loadedId}:fade`))) {
           /* eslint-disable react-hooks/exhaustive-deps -- 卸载清理必须读取 useLatest 保存的最后一次编辑值。 */
-          apiSetTransform(projectId, loadedId, {
+          withEditEpoch(scope.meta?.history_epoch, () => apiSetTransform(projectId, loadedId, {
             ...transformRef.current,
             fit_mode: fitModeRef.current,
             brightness: colorRef.current.brightness,
@@ -565,14 +710,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
             tint: colorRef.current.tint,
             fade_in_sec: fadeInRef.current,
             fade_out_sec: fadeOutRef.current,
-          }).catch(() => {});
+          })).catch(() => {});
           /* eslint-enable react-hooks/exhaustive-deps */
         }
         // flush 音量（fire-and-forget）
         const vp = pendingVolumeRef.current;
-        if (vp) {
+        if (vp && scope.dirty.has(`${vp.clipId}:volume`)) {
           pendingVolumeRef.current = null;
-          apiSetVolume(projectId, vp.clipId, vp.volume, false).catch(() => {});
+          withEditEpoch(scope.meta?.history_epoch, () => apiSetVolume(projectId, vp.clipId, vp.volume, false)).catch(() => {});
         }
       }
       // 清理可能残留的防抖定时器
@@ -601,7 +746,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastError("");
       setLastAction("");
     };
-  }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [projectId, getAttributeScope]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 切换片段时从片段同步 transform 到本地状态
   useEffect(() => {
@@ -644,34 +789,46 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
   }, [currentClip?.id, transformVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 两组同步 effect 已提交本地属性后，才释放本项目的历史锁。
+  // 本地属性落地后再删除持久 intent。卸载发生在此之前时，重开继续确认原命令。
   useEffect(() => {
     const scope = getAttributeScope();
-    if (scope?.syncing) {
-      scope.syncing = false;
-      scope.historyBusy = false;
-      // 列表已同步，恢复卸载回写（F2_UNMOUNT_STALE_WRITE_20261024）。
-      historySyncPendingRef.current = false;
-      /* eslint-disable react-hooks/set-state-in-effect -- 属性、故障提示与历史锁必须在同一轮同步完成。 */
-      setHistoryBusy(false);
-      setHistoryRefreshFailed(false);
-      setLastError("");
-      /* eslint-enable react-hooks/set-state-in-effect */
+    if (!scope?.syncing) return;
+    scope.syncing = false;
+    const settled = scope.appliedIntent;
+    scope.appliedIntent = undefined;
+    try {
+      if (settled) localStorage.removeItem(intentPrefix(projectId) + settled.operation_id);
+      scope.intents = storedIntents(projectId);
+      if (settled && scope.intents.some((intent) => intent.operation_id === settled.operation_id)) throw new Error("历史命令仍待确认");
+      scope.historyBusy = scope.intents.length > 0 || (scope.conflicted && scope.dirty.size === 0);
+      historySyncPendingRef.current = scope.historyBusy || scope.conflicted;
+      setHistoryBusy(scope.historyBusy);
+      setHistoryRefreshFailed(scope.intents.length > 0 || (scope.conflicted && scope.dirty.size > 0));
+    } catch {
+      setHistoryRefreshFailed(true);
+      setLastError("历史结果已同步，命令记录仍待确认。");
     }
-  }, [transformVersion, getAttributeScope]);
+  }, [transformVersion, getAttributeScope, projectId]);
 
   // 关键帧加载请求序号，防止快速切换片段时旧请求后返回覆盖新结果（竞态保护）
   const kfReqId = useRef(0);
-  // 切换片段时加载该片段的关键帧
+  // 切换片段或历史同步后加载该片段的关键帧。
   useEffect(() => {
-    /* eslint-disable react-hooks/set-state-in-effect -- 关键帧列表随当前片段异步加载，空片段需立即清空旧数据。 */
-    if (!currentClip) { setKeyframes([]); return; }
+    const scope = getAttributeScope();
     const reqId = ++kfReqId.current;
+    if (!currentClip || !scope) { setKeyframes([]); return; }
+    if (scope.confirmedKeyframes) {
+      setKeyframes(scope.confirmedKeyframes.filter((frame) => frame.clip_id === currentClip.id));
+      scope.confirmedKeyframes = undefined;
+    }
+    const epoch = scope.meta?.history_epoch;
     listKeyframes(projectId, currentClip.id)
-      .then((kfs) => { if (reqId === kfReqId.current) setKeyframes(kfs); })
-      .catch(() => { if (reqId === kfReqId.current) setKeyframes([]); });
-    /* eslint-enable react-hooks/set-state-in-effect */
-  }, [currentClip?.id, projectId]); // eslint-disable-line react-hooks/exhaustive-deps
+      .then((kfs) => {
+        if (reqId === kfReqId.current && getAttributeScope() === scope && scope.meta?.history_epoch === epoch &&
+            !scope.historyBusy && readMatchesEpoch(kfs.historyMeta, scope.meta)) setKeyframes(kfs);
+      })
+      .catch(() => {});
+  }, [currentClip?.id, projectId, transformVersion, getAttributeScope]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 编辑变换时乐观同步本地 clips，避免切走再切回时从陈旧 clips 读回原始值（bug3 根因）
   useEffect(() => {
@@ -719,6 +876,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
 
   // 包 useCallback 稳定引用，避免破坏 ClipToolbar 的 React.memo(L-3)
   const handleSplit = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     const clipIdx = clips.findIndex((c) => c.id === currentClip.id);
@@ -734,7 +893,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     await flushTransform();
     try {
-      const res = await splitClip(projectId, currentClip.id, offsetWithin);
+      const res = await runEdit(writeScope, writeEpoch, () => splitClip(projectId, currentClip.id, offsetWithin));
       setCanUndo(true); setCanRedo(false);
       setLastAction(res?.warning ? `分割完成（${res.warning}）` : "分割完成");
     } catch (e) {
@@ -742,38 +901,44 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     clearLastActionSoon(); clearErrorSoon();
     refresh();
-  }, [online, currentClip, clips, centerSec, clipStarts, currentFps, flushTransform, clearLastActionSoon, clearErrorSoon, refresh, projectId]);
+  }, [online, currentClip, clips, centerSec, clipStarts, currentFps, flushTransform, clearLastActionSoon, clearErrorSoon, refresh, projectId, getAttributeScope, runEdit]);
   const handleDelete = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     try {
-      await deleteClip(projectId, currentClip.id);
+      await runEdit(writeScope, writeEpoch, () => deleteClip(projectId, currentClip.id));
       setCanUndo(true); setCanRedo(false); setLastAction("已删除");
     } catch (e) {
       setLastError(formatError("删除失败", "操作未能完成。建议：稍后重试，或刷新页面后再次尝试。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
     refresh();
-  }, [online, currentClip, clearLastActionSoon, clearErrorSoon, refresh, projectId]);
+  }, [online, currentClip, clearLastActionSoon, clearErrorSoon, refresh, projectId, getAttributeScope, runEdit]);
   const handleMerge = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     await flushTransform();
     try {
-      await mergeNext(projectId, currentClip.id);
+      await runEdit(writeScope, writeEpoch, () => mergeNext(projectId, currentClip.id));
       setCanUndo(true); setCanRedo(false); setLastAction("合并完成");
     } catch (e) {
       setLastError(formatError("合并失败", "操作未能完成。建议：稍后重试，或刷新页面后再次尝试。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
     refresh();
-  }, [online, currentClip, flushTransform, clearLastActionSoon, clearErrorSoon, refresh, projectId]);
+  }, [online, currentClip, flushTransform, clearLastActionSoon, clearErrorSoon, refresh, projectId, getAttributeScope, runEdit]);
   const handleDuplicate = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     await flushTransform();
     try {
-      const res = await duplicateClip(projectId, currentClip.id);
+      const res = await runEdit(writeScope, writeEpoch, () => duplicateClip(projectId, currentClip.id));
       setCanUndo(true); setCanRedo(false);
       setLastAction(res?.warning ? `已复制（${res.warning}）` : "已复制");
     } catch (e) {
@@ -781,12 +946,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     clearLastActionSoon(); clearErrorSoon();
     refresh();
-  }, [online, currentClip, flushTransform, clearLastActionSoon, clearErrorSoon, refresh, projectId]);
+  }, [online, currentClip, flushTransform, clearLastActionSoon, clearErrorSoon, refresh, projectId, getAttributeScope, runEdit]);
   // O-04 拖动排序回调：将 fromClipId 移动到 toIndex 位置
   // 实现策略：通过循环调用 moveClipDir 逐步移动到目标位置（复用现有 API，不新增后端端点）
   // toIndex 是目标间隙索引：0=最前，N=最后；fromIdx 是当前片段在 clips 中的索引
   // 移动方向：toIndex <= fromIdx 时向左移(toIndex-fromIdx 次)；toIndex > fromIdx+1 时向右移(toIndex-fromIdx-1 次)
   const handleReorder = useCallback(async (fromClipId: number, toIndex: number) => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     const fromIdx = clips.findIndex((c) => c.id === fromClipId);
     if (fromIdx < 0) return;
@@ -801,7 +968,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       const dir: -1 | 1 = toIndex <= fromIdx ? -1 : 1;
       // 循环调用 moveClipDir 逐步移动（每步移动 1 位）
       for (let i = 0; i < steps; i++) {
-        await moveClipDir(projectId, fromClipId, dir);
+        await runEdit(writeScope, writeEpoch, () => moveClipDir(projectId, fromClipId, dir));
       }
       setCanUndo(true); setCanRedo(false); setLastAction("已重排序");
     } catch (e) {
@@ -809,8 +976,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     clearLastActionSoon(); clearErrorSoon();
     refresh();
-  }, [online, clips, flushTransform, clearLastActionSoon, clearErrorSoon, refresh, projectId]);
+  }, [online, clips, flushTransform, clearLastActionSoon, clearErrorSoon, refresh, projectId, getAttributeScope, runEdit]);
   const handleMove = useCallback(async (dir: -1 | 1) => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     const idx = clips.findIndex((c) => c.id === currentClip.id);
@@ -825,81 +994,98 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     const offsetWithinSec = centerSec - starts[idx];
     await flushTransform(); // 先保存未提交的变换，避免被结构编辑覆盖
     try {
-      // 按方向移动(整组跨越,bug6)，并用返回的新顺序计算播放头位置，杜绝陈旧 clips(bug2)
-      const res = await moveClipDir(projectId, currentClip.id, dir);
+      // 按方向移动后从权威顺序计算播放头位置。
+      await runEdit(writeScope, writeEpoch, () => moveClipDir(projectId, currentClip.id, dir));
       setCanUndo(true); setCanRedo(false); setLastAction(dir < 0 ? "已左移" : "已右移");
-      const newClips = res?.clips ?? [];
-      if (newClips.length) {
-        setClips(newClips); // 乐观更新顺序，避免 refresh 前用旧 clips+新 scroll 造成画面跳变
+      const newClips = await refresh();
+      if (newClips?.length && getAttributeScope() === writeScope) {
         setScrollSec(clampScrollSec(scrollSecForOffset(newClips, sources, currentClip.id, offsetWithinSec, centerOffsetSec)));
       }
     } catch (e) {
+      if (getAttributeScope() !== writeScope || writeScope?.meta?.history_epoch !== writeEpoch) return;
       setLastError(formatError("移动失败", "操作未能完成。建议：稍后重试，或刷新页面后再次尝试。", e));
+      void refresh();
     }
     clearLastActionSoon(); clearErrorSoon();
-    refresh();
-  }, [online, currentClip, clips, sources, centerSec, flushTransform, clearLastActionSoon, clearErrorSoon, refresh, projectId, clampScrollSec, centerOffsetSec]);
+  }, [online, currentClip, clips, sources, centerSec, flushTransform, clearLastActionSoon, clearErrorSoon, refresh, projectId, clampScrollSec, centerOffsetSec, getAttributeScope, runEdit]);
   const gNew = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     await flushTransform();
-    try { await newGroup(projectId, currentClip.id); setCanUndo(true); setLastAction("已新建分组"); }
+    try { await runEdit(writeScope, writeEpoch, () => newGroup(projectId, currentClip.id)); setCanUndo(true); setLastAction("已新建分组"); }
     catch (e) { setLastError(formatError("新建分组失败", "操作未能完成。建议：稍后重试。", e)); }
     clearLastActionSoon(); clearErrorSoon(); refresh();
-  }, [online, currentClip, flushTransform, clearLastActionSoon, clearErrorSoon, refresh, projectId]);
+  }, [online, currentClip, flushTransform, clearLastActionSoon, clearErrorSoon, refresh, projectId, getAttributeScope, runEdit]);
   const gJoin = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip || !activeGroupId) return;
     await flushTransform();
-    try { await joinGroup(projectId, currentClip.id, activeGroupId); setCanUndo(true); setLastAction("已加入本组"); }
+    try { await runEdit(writeScope, writeEpoch, () => joinGroup(projectId, currentClip.id, activeGroupId)); setCanUndo(true); setLastAction("已加入本组"); }
     catch (e) { setLastError(formatError("加入失败", "操作未能完成。建议：稍后重试。", e)); }
     clearLastActionSoon(); clearErrorSoon(); refresh();
-  }, [online, currentClip, activeGroupId, flushTransform, clearLastActionSoon, clearErrorSoon, refresh, projectId]);
+  }, [online, currentClip, activeGroupId, flushTransform, clearLastActionSoon, clearErrorSoon, refresh, projectId, getAttributeScope, runEdit]);
   const gLeave = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
-    try { await leaveGroup(projectId, currentClip.id); setCanUndo(true); setLastAction("已移出分组"); }
+    try { await runEdit(writeScope, writeEpoch, () => leaveGroup(projectId, currentClip.id)); setCanUndo(true); setLastAction("已移出分组"); }
     catch (e) { setLastError(formatError("移出失败", "操作未能完成。建议：稍后重试。", e)); }
     clearLastActionSoon(); clearErrorSoon(); refresh();
-  }, [online, currentClip, clearLastActionSoon, clearErrorSoon, refresh, projectId]);
+  }, [online, currentClip, clearLastActionSoon, clearErrorSoon, refresh, projectId, getAttributeScope, runEdit]);
   const gDelete = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentGroupId) return;
-    try { await deleteGroup(projectId, currentGroupId); setCanUndo(true); setLastAction("已删除整组"); }
+    try { await runEdit(writeScope, writeEpoch, () => deleteGroup(projectId, currentGroupId)); setCanUndo(true); setLastAction("已删除整组"); }
     catch (e) { setLastError(formatError("删除组失败", "操作未能完成。建议：稍后重试。", e)); }
     clearLastActionSoon(); clearErrorSoon(); refresh();
-  }, [online, currentGroupId, clearLastActionSoon, clearErrorSoon, refresh, projectId]);
+  }, [online, currentGroupId, clearLastActionSoon, clearErrorSoon, refresh, projectId, getAttributeScope, runEdit]);
   const gDuplicate = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentGroupId) return;
-    try { await duplicateGroup(projectId, currentGroupId); setCanUndo(true); setLastAction("已复制整组"); }
+    try { await runEdit(writeScope, writeEpoch, () => duplicateGroup(projectId, currentGroupId)); setCanUndo(true); setLastAction("已复制整组"); }
     catch (e) { setLastError(formatError("复制组失败", "操作未能完成。建议：稍后重试。", e)); }
     clearLastActionSoon(); clearErrorSoon(); refresh();
-  }, [online, currentGroupId, clearLastActionSoon, clearErrorSoon, refresh, projectId]);
+  }, [online, currentGroupId, clearLastActionSoon, clearErrorSoon, refresh, projectId, getAttributeScope, runEdit]);
   const gMove = useCallback(async (dir: number) => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentGroupId || !currentClip) return;
     // 记录选中片段内的相对偏移(秒)，整组移动后让播放头跟随该片段(issue2)
     const idx = clips.findIndex((c) => c.id === currentClip.id);
     const offsetWithinSec = idx >= 0 ? centerSec - clipStarts[idx] : 0;
     try {
-      const res = await moveGroup(projectId, currentGroupId, dir);
+      await runEdit(writeScope, writeEpoch, () => moveGroup(projectId, currentGroupId, dir));
       setCanUndo(true); setLastAction(dir < 0 ? "整组左移" : "整组右移");
-      const newClips = res?.clips ?? [];
-      if (newClips.length) {
-        setClips(newClips);
+      const newClips = await refresh();
+      if (newClips?.length && getAttributeScope() === writeScope) {
         setScrollSec(clampScrollSec(scrollSecForOffset(newClips, sources, currentClip.id, offsetWithinSec, centerOffsetSec)));
       }
-    } catch (e) { setLastError(formatError("移动组失败", "操作未能完成。建议：稍后重试。", e)); }
-    clearLastActionSoon(); clearErrorSoon(); refresh();
-  }, [online, currentGroupId, currentClip, clips, centerSec, clipStarts, clearLastActionSoon, clearErrorSoon, refresh, projectId, clampScrollSec, sources, centerOffsetSec]);
+    } catch (e) {
+      if (getAttributeScope() !== writeScope || writeScope?.meta?.history_epoch !== writeEpoch) return;
+      setLastError(formatError("移动组失败", "操作未能完成。建议：稍后重试。", e));
+      void refresh();
+    }
+    clearLastActionSoon(); clearErrorSoon();
+  }, [online, currentGroupId, currentClip, clips, centerSec, clipStarts, clearLastActionSoon, clearErrorSoon, refresh, projectId, clampScrollSec, sources, centerOffsetSec, getAttributeScope, runEdit]);
   const gDissolve = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentGroupId) return;
-    try { await dissolveGroup(projectId, currentGroupId); setLastAction("已解散分组"); setActiveGroupId(0); userClearedGroupRef.current = true; }
+    try { await runEdit(writeScope, writeEpoch, () => dissolveGroup(projectId, currentGroupId)); setLastAction("已解散分组"); setActiveGroupId(0); userClearedGroupRef.current = true; }
     catch (e) { setLastError(formatError("解散失败", "操作未能完成。建议：稍后重试。", e)); }
     clearLastActionSoon(); clearErrorSoon(); refresh();
-  }, [online, currentGroupId, clearLastActionSoon, clearErrorSoon, refresh, projectId]);
+  }, [online, currentGroupId, clearLastActionSoon, clearErrorSoon, refresh, projectId, getAttributeScope, runEdit]);
   // 整组左/右移稳定引用，避免 inline 箭头破坏 GroupToolbar 的 React.memo(L-3)
   const handleGMoveLeft = useCallback(() => { gMove(-1); }, [gMove]);
   const handleGMoveRight = useCallback(() => { gMove(1); }, [gMove]);
@@ -908,79 +1094,184 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     setActiveGroupId(id);
     userClearedGroupRef.current = false;
   }, []);
-  const handleUndo = useCallback(async () => {
+  const recoverHistory = useCallback(async (scope: AttributeScope, fresh?: HistoryIntent, deadline?: AbortSignal) => {
+    if (scope.recovering || getAttributeScope() !== scope || !online) return;
+    scope.recovering = true;
+    setHistoryRefreshFailed(false);
+    try {
+      scope.intents = storedIntents(projectId);
+      const intent = fresh ?? scope.intents[0];
+      if (!intent) {
+        scope.historyBusy = false;
+        historySyncPendingRef.current = false;
+        setHistoryBusy(false);
+        void refresh();
+        return;
+      }
+      if (!scope.intents.some((stored) => stored.operation_id === intent.operation_id &&
+          stored.action === intent.action && stored.expected_version === intent.expected_version &&
+          stored.expected_history_epoch === intent.expected_history_epoch)) {
+        throw new Error("历史命令尚未安全保存");
+      }
+      const stop = deadline ?? requestDeadline(30000, scope.abort.signal);
+      const submit = () => (intent.action === "undo" ? undo : redo)(projectId, intent, stop);
+      let result: HistoryState | undefined;
+      if (fresh) {
+        try { result = await submit(); } catch { /* GET 仍可确认已提交的命令。 */ }
+      }
+      if (getAttributeScope() !== scope) return;
+      if (stop.aborted) throw new Error("历史确认已超时");
+      if (!result || !confirmedHistory(result, intent)) {
+        result = await listClips(projectId, stop, intent.operation_id);
+        if (historyMeta(result) && result.project_exists !== undefined && result.operation_status === "unknown" && !result.receipt &&
+            !stop.aborted && getAttributeScope() === scope) {
+          try { result = await submit(); } catch { /* 保留 intent，继续以原 ID 查询。 */ }
+          if (getAttributeScope() !== scope) return;
+          if (!confirmedHistory(result, intent)) result = await listClips(projectId, stop, intent.operation_id);
+        }
+      }
+      if (getAttributeScope() !== scope) return;
+      if (!confirmedHistory(result, intent)) throw new Error("服务端尚未确认历史操作");
+      ++refreshReqId.current;
+      ++kfReqId.current;
+      if (scope.dirty.size) {
+        scope.conflicted = true;
+        setLastError("项目编辑历史已变化。已保留未保存的输入，请重新编辑或放弃。");
+      } else {
+        pendingRef.current = null;
+        pendingVolumeRef.current = null;
+      }
+      scope.meta = historyMeta(result);
+      scope.appliedIntent = intent;
+      scope.confirmedKeyframes = result.keyframes ?? [];
+      scope.syncing = true;
+      if (!scope.dirty.size) setClips(result.clips ?? []);
+      scope.markerMeta = scope.meta;
+      scope.markerReadPublished = ++scope.markerReadSequence;
+      setMarkers(result.markers ?? []);
+      setCanUndo(result.can_undo ?? false);
+      setCanRedo(result.can_redo ?? false);
+      setTransformVersion((v) => v + 1);
+      void listSources(projectId).then((updated) => {
+        if (getAttributeScope() === scope) setSources(updated);
+      }).catch(() => {});
+      const outcome = result.receipt?.outcome;
+      if (!result.project_exists) {
+        scope.conflicted = true;
+        setLastError("项目已删除，编辑已停止");
+      } else {
+        if (outcome === "conflict") setLastError("项目已被更新，请查看当前状态后再试");
+        if (outcome === "nothing_to_undo") setLastAction("已无可撤销");
+        if (outcome === "nothing_to_redo") setLastAction("已无重做");
+        clearLastActionSoon();
+      }
+    } catch {
+      if (getAttributeScope() !== scope) return;
+      setHistoryRefreshFailed(true);
+      setLastError("历史操作尚未确认，编辑已暂停。请继续确认。");
+    } finally {
+      scope.recovering = false;
+    }
+  }, [clearLastActionSoon, getAttributeScope, online, projectId, refresh]);
+
+  const startHistory = useCallback(async (action: HistoryIntent["action"]) => {
     if (!online) { setLastError("离线模式：只读"); return; }
     const scope = getAttributeScope();
-    if (!scope || scope.historyBusy) return;
-    if (scope.inFlight || scope.dirty.size) {
-      setLastError("参数正在保存或尚未保存，请完成保存后再试。"); clearErrorSoon(); return;
+    if (!scope || scope.historyBusy || scope.conflicted) return;
+    if (scope.dirty.size && !scope.writes.size) {
+      setLastError("还有未保存的输入，请完成保存后再试");
+      return;
     }
     scope.historyBusy = true;
-    setHistoryBusy(true);
-    // 撤销在途与列表未同步期间禁止卸载回写旧值（F2_UNMOUNT_STALE_WRITE_20261024）。
     historySyncPendingRef.current = true;
+    setHistoryBusy(true);
     try {
-      const res = await undo(projectId);
-      if (getAttributeScope() !== scope) return;
-      setCanUndo(res?.can_undo ?? false);
-      setCanRedo(res?.can_redo ?? false);
-      scope.needsSync = true;
-    } catch (e) {
-      if (getAttributeScope() !== scope) return;
-      scope.historyBusy = false; setHistoryBusy(false);
-      // 服务端未变更，恢复卸载回写（F2_UNMOUNT_STALE_WRITE_20261024）。
-      historySyncPendingRef.current = false;
-      // P1-2 v3.7 R2: 区分"已无可撤销"(后端 400 nothing to undo)和服务器错误(500)
-      const msg = e instanceof Error ? e.message : "";
-      if (msg.includes("nothing to undo")) {
-        setLastAction("已无可撤销");
-      } else {
-        setLastError(formatError("撤销失败", "撤销失败。建议：稍后重试，或刷新页面后再次尝试。", e));
-        clearErrorSoon();
-      }
+      scope.intents = storedIntents(projectId);
+    } catch {
+      setHistoryRefreshFailed(true);
+      setLastError("无法读取历史命令，编辑已暂停。");
+      return;
     }
-    if (getAttributeScope() !== scope) return;
-    clearLastActionSoon();
-    refresh();
-  }, [clearErrorSoon, clearLastActionSoon, online, projectId, refresh, getAttributeScope]);
-  const handleRedo = useCallback(async () => {
-    if (!online) { setLastError("离线模式：只读"); return; }
+    if (scope.intents.length > 0) {
+      await recoverHistory(scope);
+      return;
+    }
+    try {
+      const stop = requestDeadline(30000, scope.abort.signal);
+      if (scope.writes.size) {
+        await Promise.race([
+          Promise.allSettled(scope.writes),
+          new Promise<void>((resolve) => stop.addEventListener("abort", () => resolve(), { once: true })),
+        ]);
+      }
+      if (getAttributeScope() !== scope || stop.aborted) throw new Error("项目已切换");
+      if (scope.dirty.size || scope.conflicted) throw new Error("还有未保存的输入，请完成保存后再试");
+      const state = await listClips(projectId, stop);
+      const meta = historyMeta(state);
+      if (!meta || state.project_exists !== true) throw new Error("编辑历史协议不可用，请更新应用并重试");
+      // 等权威读取时，另一标签页可能已经发布并处理共享命令。
+      if (getAttributeScope() !== scope || scope.recovering || scope.syncing || !scope.historyBusy) return;
+      try {
+        scope.intents = storedIntents(projectId);
+      } catch {
+        setHistoryRefreshFailed(true);
+        setLastError("无法读取历史命令，编辑已暂停。");
+        return;
+      }
+      if (scope.intents.length > 0) {
+        await recoverHistory(scope, undefined, stop);
+        return;
+      }
+      const intent: HistoryIntent = {
+        protocol: 1, operation_id: crypto.randomUUID(), project_id: projectId, action,
+        expected_version: meta.edit_version, expected_history_epoch: meta.history_epoch,
+      };
+      const key = intentPrefix(projectId) + intent.operation_id;
+      const raw = JSON.stringify(intent);
+      try {
+        localStorage.setItem(key, raw);
+        if (localStorage.getItem(key) !== raw) throw new Error("未读回已保存命令");
+      } catch {
+        setHistoryRefreshFailed(true);
+        setLastError("无法保存历史命令，编辑已暂停。");
+        return;
+      }
+      await recoverHistory(scope, intent, stop);
+    } catch (error) {
+      if (getAttributeScope() !== scope) return;
+      scope.historyBusy = false;
+      historySyncPendingRef.current = false;
+      setHistoryBusy(false);
+      setLastError(error instanceof Error ? error.message : "无法读取项目编辑历史");
+    }
+  }, [getAttributeScope, online, projectId, recoverHistory]);
+
+  const handleUndo = useCallback(() => startHistory("undo"), [startHistory]);
+  const handleRedo = useCallback(() => startHistory("redo"), [startHistory]);
+
+  useEffect(() => {
     const scope = getAttributeScope();
-    if (!scope || scope.historyBusy) return;
-    if (scope.inFlight || scope.dirty.size) {
-      setLastError("参数正在保存或尚未保存，请完成保存后再试。"); clearErrorSoon(); return;
-    }
-    scope.historyBusy = true;
-    setHistoryBusy(true);
-    // 重做在途与列表未同步期间禁止卸载回写旧值（F2_UNMOUNT_STALE_WRITE_20261024）。
-    historySyncPendingRef.current = true;
-    try {
-      const res = await redo(projectId);
-      if (getAttributeScope() !== scope) return;
-      setCanUndo(res?.can_undo ?? true);
-      setCanRedo(res?.can_redo ?? false);
-      scope.needsSync = true;
-    } catch (e) {
-      if (getAttributeScope() !== scope) return;
-      scope.historyBusy = false; setHistoryBusy(false);
-      // 服务端未变更，恢复卸载回写（F2_UNMOUNT_STALE_WRITE_20261024）。
-      historySyncPendingRef.current = false;
-      // P1-2 v3.7 R2: 同 handleUndo，区分业务错误和服务器错误
-      const msg = e instanceof Error ? e.message : "";
-      if (msg.includes("nothing to redo")) {
-        setLastAction("已无重做");
-      } else {
-        setLastError(formatError("重做失败", "重做失败。建议：稍后重试，或刷新页面后再次尝试。", e));
-        clearErrorSoon();
+    if (scope?.historyBusy && scope.intents.length && !scope.syncing) void recoverHistory(scope);
+    function onStorage(event: StorageEvent) {
+      if (!scope || (event.key !== null && !event.key.startsWith(intentPrefix(projectId)))) return;
+      try {
+        if (storedIntents(projectId).length === 0) return;
+      } catch {
+        // 存储错误也需要进入保护。
       }
+      scope.historyBusy = true;
+      historySyncPendingRef.current = true;
+      setHistoryBusy(true);
+      void recoverHistory(scope);
     }
-    if (getAttributeScope() !== scope) return;
-    clearLastActionSoon();
-    refresh();
-  }, [clearErrorSoon, clearLastActionSoon, online, projectId, refresh, getAttributeScope]);
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [getAttributeScope, projectId, recoverHistory]);
 
   // ---- 调速持久化 ----
   const handleSpeedChange = useCallback(async (newSpeed: number) => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     const scope = getAttributeScope();
     if (!scope || scope.historyBusy || !currentClip) return;
@@ -993,7 +1284,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     const edit = { saved: false }; scope.dirty.set(`${clipId}:speed`, edit);
     scope.inFlight++;
     try {
-      const res = await apiSetSpeed(projectId, clipId, newSpeed);
+      const res = await runEdit(writeScope, writeEpoch, () => apiSetSpeed(projectId, clipId, newSpeed));
       edit.saved = true;
       if (getAttributeScope() !== scope || scope.dirty.get(`${clipId}:speed`) !== edit) return;
       scope.dirty.delete(`${clipId}:speed`);
@@ -1002,7 +1293,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       if (updated) setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, speed: updated.speed } : c));
       setCanUndo(true);
     } catch (e) {
-      if (getAttributeScope() !== scope || scope.dirty.get(`${clipId}:speed`) !== edit) return;
+      if (writeScope?.conflicted) return;      if (getAttributeScope() !== scope || scope.dirty.get(`${clipId}:speed`) !== edit) return;
       if (previousEdit && !previousEdit.saved) scope.dirty.set(`${clipId}:speed`, previousEdit); else scope.dirty.delete(`${clipId}:speed`);
       // 回滚 clips（用 clipId 过滤，安全）；仅当仍在原片段时回滚本地 state(P0-1)
       setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, speed: oldSpeed } : c));
@@ -1010,13 +1301,15 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastError(formatError("调速失败", "参数保存失败。建议：稍后重试。", e));
       clearErrorSoon();
     } finally { scope.inFlight--; }
-  }, [online, currentClip, projectId, currentClipIdRef, clearErrorSoon, getAttributeScope]);
+  }, [online, currentClip, projectId, currentClipIdRef, clearErrorSoon, getAttributeScope, runEdit]);
 
   // ---- 音量控制（防抖 500ms 持久化）----
   const handleVolumeChange = useCallback((newVolume: number) => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     const scope = getAttributeScope();
-    if (!scope || scope.historyBusy || !currentClip) return;
+    if (!scope || scope.historyBusy || scope.conflicted || !currentClip) return;
     const clipId = currentClip.id;
     // 记录旧值用于失败回滚 (H3)
     const oldVolume = currentClip.volume ?? 1.0;
@@ -1034,14 +1327,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       pendingVolumeRef.current = null; // 本次保存持有输入，较新的输入另记token
       scope.inFlight++;
       try {
-        await apiSetVolume(projectId, clipId, newVolume, false);
+        await runEdit(writeScope, writeEpoch, () => apiSetVolume(projectId, clipId, newVolume, false));
         edit.saved = true;
         if (getAttributeScope() !== scope) return;
         if (scope.dirty.get(`${clipId}:volume`) === edit) scope.dirty.delete(`${clipId}:volume`);
         setCanUndo(true);
         // 不调用 setClips(res.clips)，避免覆盖切换片段后其他片段的乐观更新
       } catch (e) {
-        if (getAttributeScope() !== scope || scope.dirty.get(`${clipId}:volume`) !== edit) return;
+      if (writeScope?.conflicted) return;        if (getAttributeScope() !== scope || scope.dirty.get(`${clipId}:volume`) !== edit) return;
         if (previousEdit && !previousEdit.saved) scope.dirty.set(`${clipId}:volume`, previousEdit); else scope.dirty.delete(`${clipId}:volume`);
         // 回滚 clips（用 clipId 过滤，安全）；仅当仍在原片段时回滚本地 state(P0-1)
         setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, volume: oldVolume, muted: oldMuted } : c));
@@ -1050,10 +1343,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         clearErrorSoon();
       } finally { scope.inFlight--; }
     }, DEBOUNCE_VOLUME_MS);
-  }, [online, currentClip, projectId, currentClipIdRef, clearErrorSoon, getAttributeScope]);
+  }, [online, currentClip, projectId, currentClipIdRef, clearErrorSoon, getAttributeScope, runEdit]);
 
   // ---- 静音切换（立即持久化，清除待处理音量防抖）----
   const handleMuteToggle = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     const scope = getAttributeScope();
     if (!scope || scope.historyBusy || !currentClip) return;
@@ -1071,7 +1366,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     const edit = { saved: false }; scope.dirty.set(`${clipId}:volume`, edit);
     scope.inFlight++;
     try {
-      const res = await apiSetVolume(projectId, clipId, volume, newMuted);
+      const res = await runEdit(writeScope, writeEpoch, () => apiSetVolume(projectId, clipId, volume, newMuted));
       edit.saved = true;
       if (getAttributeScope() !== scope || scope.dirty.get(`${clipId}:volume`) !== edit) return;
       scope.dirty.delete(`${clipId}:volume`);
@@ -1080,20 +1375,22 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       if (updated) setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, volume: updated.volume, muted: updated.muted } : c));
       setCanUndo(true);
     } catch (e) {
-      if (getAttributeScope() !== scope || scope.dirty.get(`${clipId}:volume`) !== edit) return;
+      if (writeScope?.conflicted) return;      if (getAttributeScope() !== scope || scope.dirty.get(`${clipId}:volume`) !== edit) return;
       if (previousEdit && !previousEdit.saved) scope.dirty.set(`${clipId}:volume`, previousEdit); else scope.dirty.delete(`${clipId}:volume`);
       setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, muted: !newMuted } : c)); // 回滚 clips
       if (currentClipIdRef.current === clipId) setMutedState(!newMuted); // 仅当仍在原片段时回滚(P0-1)
       setLastError(formatError("静音切换失败", "参数保存失败。建议：稍后重试。", e));
       clearErrorSoon();
     } finally { scope.inFlight--; }
-  }, [online, currentClip, muted, projectId, volume, currentClipIdRef, clearErrorSoon, getAttributeScope]);
+  }, [online, currentClip, muted, projectId, volume, currentClipIdRef, clearErrorSoon, getAttributeScope, runEdit]);
 
   // ---- 调色控制（防抖 500ms 持久化）(L-02) ----
   const handleColorChange = useCallback((field: string, value: number) => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     const scope = getAttributeScope();
-    if (!scope || scope.historyBusy || !currentClip) return;
+    if (!scope || scope.historyBusy || scope.conflicted || !currentClip) return;
     const clipId = currentClip.id;
     // 记录旧值用于失败回滚 (H3)
     const oldColor = { ...colorRef.current };
@@ -1109,7 +1406,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       colorDebounceRef.current = null;
       scope.inFlight++;
       try {
-        await apiSetTransform(projectId, clipId, {
+        await runEdit(writeScope, writeEpoch, () => apiSetTransform(projectId, clipId, {
           ...transformRef.current,
           fit_mode: fitModeRef.current,
           brightness: colorRef.current.brightness,
@@ -1119,13 +1416,13 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           tint: colorRef.current.tint,
           fade_in_sec: fadeInRef.current,
           fade_out_sec: fadeOutRef.current,
-        });
+        }));
         edit.saved = true;
         if (getAttributeScope() !== scope) return;
         if (scope.dirty.get(`${clipId}:color`) === edit) scope.dirty.delete(`${clipId}:color`);
         setCanUndo(true);
       } catch (e) {
-        if (getAttributeScope() !== scope || scope.dirty.get(`${clipId}:color`) !== edit) return;
+      if (writeScope?.conflicted) return;        if (getAttributeScope() !== scope || scope.dirty.get(`${clipId}:color`) !== edit) return;
         if (previousEdit && !previousEdit.saved) scope.dirty.set(`${clipId}:color`, previousEdit); else scope.dirty.delete(`${clipId}:color`);
         // 回滚 clips（用 clipId 过滤，安全）；仅当仍在原片段时回滚本地 state(P0-1)
         setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, [field]: oldVal } : c));
@@ -1134,13 +1431,15 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         clearErrorSoon();
       } finally { scope.inFlight--; }
     }, DEBOUNCE_VOLUME_MS);
-  }, [online, currentClip, colorRef, projectId, transformRef, fitModeRef, fadeInRef, fadeOutRef, currentClipIdRef, clearErrorSoon, getAttributeScope]);
+  }, [online, currentClip, colorRef, projectId, transformRef, fitModeRef, fadeInRef, fadeOutRef, currentClipIdRef, clearErrorSoon, getAttributeScope, runEdit]);
 
   // ---- 淡入淡出控制（防抖 500ms 持久化）(L-10) ----
   const handleFadeChange = useCallback((field: "fade_in_sec" | "fade_out_sec", value: number) => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     const scope = getAttributeScope();
-    if (!scope || scope.historyBusy || !currentClip) return;
+    if (!scope || scope.historyBusy || scope.conflicted || !currentClip) return;
     const clipId = currentClip.id;
     // 记录旧值用于失败回滚 (H3)
     const oldVal = field === "fade_in_sec" ? fadeInRef.current : fadeOutRef.current;
@@ -1156,7 +1455,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       fadeDebounceRef.current = null;
       scope.inFlight++;
       try {
-        await apiSetTransform(projectId, clipId, {
+        await runEdit(writeScope, writeEpoch, () => apiSetTransform(projectId, clipId, {
           ...transformRef.current,
           fit_mode: fitModeRef.current,
           brightness: colorRef.current.brightness,
@@ -1166,13 +1465,13 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           tint: colorRef.current.tint,
           fade_in_sec: fadeInRef.current,
           fade_out_sec: fadeOutRef.current,
-        });
+        }));
         edit.saved = true;
         if (getAttributeScope() !== scope) return;
         if (scope.dirty.get(`${clipId}:fade`) === edit) scope.dirty.delete(`${clipId}:fade`);
         setCanUndo(true);
       } catch (e) {
-        if (getAttributeScope() !== scope || scope.dirty.get(`${clipId}:fade`) !== edit) return;
+      if (writeScope?.conflicted) return;        if (getAttributeScope() !== scope || scope.dirty.get(`${clipId}:fade`) !== edit) return;
         if (previousEdit && !previousEdit.saved) scope.dirty.set(`${clipId}:fade`, previousEdit); else scope.dirty.delete(`${clipId}:fade`);
         // 回滚 clips（用 clipId 过滤，安全）；仅当仍在原片段时回滚本地 state(P0-1)
         setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, [field]: oldVal } : c));
@@ -1184,17 +1483,18 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         clearErrorSoon();
       } finally { scope.inFlight--; }
     }, DEBOUNCE_VOLUME_MS);
-  }, [online, currentClip, fadeInRef, fadeOutRef, projectId, transformRef, fitModeRef, colorRef, currentClipIdRef, clearErrorSoon, getAttributeScope]);
+  }, [online, currentClip, fadeInRef, fadeOutRef, projectId, transformRef, fitModeRef, colorRef, currentClipIdRef, clearErrorSoon, getAttributeScope, runEdit]);
 
   // ---- 冻结帧：在当前帧处插入冻结帧片段(P1 第三批) ----
   const handleFreeze = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     const clipId = currentClip.id;
     await flushTransform(); // 先保存未提交的变换，避免被结构编辑覆盖
     try {
-      const res = await freezeClip(projectId, clipId, currentSrcFrame);
-      if (res?.clips) setClips(res.clips);
+      const res = await runEdit(writeScope, writeEpoch, () => freezeClip(projectId, clipId, currentSrcFrame));
       setCanUndo(true); setCanRedo(false);
       setLastAction(res?.warning ? `已冻结帧（${res.warning}）` : "已冻结帧");
     } catch (e) {
@@ -1202,10 +1502,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     clearLastActionSoon(); clearErrorSoon();
     refresh();
-  }, [online, currentClip, flushTransform, clearLastActionSoon, clearErrorSoon, refresh, projectId, currentSrcFrame]);
+  }, [online, currentClip, flushTransform, clearLastActionSoon, clearErrorSoon, refresh, projectId, currentSrcFrame, getAttributeScope, runEdit]);
 
   // ---- 反向播放切换(P1 第三批) ----
   const handleReverseToggle = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     const scope = getAttributeScope();
     if (!scope || scope.historyBusy || !currentClip) return;
@@ -1220,7 +1522,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setReverseState(newReverse);
       // 乐观更新本地 clips
       setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, reverse: newReverse } : c));
-      const res = await apiSetReverse(projectId, clipId, newReverse);
+      const res = await runEdit(writeScope, writeEpoch, () => apiSetReverse(projectId, clipId, newReverse));
       edit.saved = true;
       if (getAttributeScope() !== scope || scope.dirty.get(`${clipId}:reverse`) !== edit) return;
       scope.dirty.delete(`${clipId}:reverse`);
@@ -1230,17 +1532,19 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setCanUndo(true); setCanRedo(false);
       setLastAction(newReverse ? "已开启反向" : "已关闭反向");
     } catch (e) {
-      if (getAttributeScope() !== scope || scope.dirty.get(`${clipId}:reverse`) !== edit) return;
+      if (writeScope?.conflicted) return;      if (getAttributeScope() !== scope || scope.dirty.get(`${clipId}:reverse`) !== edit) return;
       if (previousEdit && !previousEdit.saved) scope.dirty.set(`${clipId}:reverse`, previousEdit); else scope.dirty.delete(`${clipId}:reverse`);
       setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, reverse: !newReverse } : c)); // 回滚 clips
       if (currentClipIdRef.current === clipId) setReverseState(!newReverse); // 仅当仍在原片段时回滚(P0-1)
       setLastError(formatError("反向切换失败", "参数保存失败。建议：稍后重试。", e));
     } finally { scope.inFlight--; }
     clearLastActionSoon(); clearErrorSoon();
-  }, [online, currentClip, reverse, flushTransform, clearLastActionSoon, clearErrorSoon, projectId, currentClipIdRef, getAttributeScope]);
+  }, [online, currentClip, reverse, flushTransform, clearLastActionSoon, clearErrorSoon, projectId, currentClipIdRef, getAttributeScope, runEdit]);
 
   // ---- 替换素材(O-23 上下文工具条复用) ----
   const handleReplace = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     const scope = getAttributeScope();
     if (!scope || scope.historyBusy || !currentClip) return;
@@ -1252,7 +1556,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     scope.inFlight++;
     try {
-      await replaceSource(projectId, currentClip.id, readySources[0].id);
+      await runEdit(writeScope, writeEpoch, () => replaceSource(projectId, currentClip.id, readySources[0].id));
       if (getAttributeScope() !== scope) return;
       setLastAction("素材已替换");
       refresh();
@@ -1261,11 +1565,13 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastError(formatError("替换素材失败", "操作未能完成。建议：稍后重试，或检查素材状态。", e));
     } finally { scope.inFlight--; }
     clearLastActionSoon(); clearErrorSoon();
-  }, [online, currentClip, sources, clearLastActionSoon, clearErrorSoon, projectId, refresh, getAttributeScope]);
+  }, [online, currentClip, sources, clearLastActionSoon, clearErrorSoon, projectId, refresh, getAttributeScope, runEdit]);
 
   // ---- 添加关键帧：在当前播放时间(片段内)为指定属性添加关键帧 ----
   // transform/color 通过 ref 读取最新值，避免高频变化导致 useCallback 重建(L-3)
   const handleAddKeyframe = useCallback(async (property: string) => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     const clipId = currentClip.id; // 捕获开始时的 clipId，防止 await 期间切换片段
@@ -1286,59 +1592,81 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     else if (property === "contrast") value = colorRef.current.contrast;
     else if (property === "saturation") value = colorRef.current.saturation;
     try {
-      await addKeyframe(projectId, clipId, property, timeInClip, value);
+      await runEdit(writeScope, writeEpoch, () => addKeyframe(projectId, clipId, property, timeInClip, value));
       const kfs = await listKeyframes(projectId, clipId);
       // 防竞态：await 期间若已切换到其他片段(reqId 不匹配)，丢弃旧片段的关键帧结果(H5)
-      if (reqId === kfReqId.current) setKeyframes(kfs);
+      if (reqId === kfReqId.current && writeScope && getAttributeScope() === writeScope &&
+          !writeScope.historyBusy && writeScope.meta?.history_epoch === writeEpoch &&
+          readMatchesEpoch(kfs.historyMeta, writeScope.meta)) setKeyframes(kfs);
     } catch (e) {
       setLastError(formatError("添加关键帧失败", "操作未能完成。建议：稍后重试。", e));
       clearErrorSoon();
     }
-  }, [online, currentClip, sources, centerSec, currentClipStartSec, transformRef, colorRef, projectId, clearErrorSoon]);
+  }, [online, currentClip, sources, centerSec, currentClipStartSec, transformRef, colorRef, projectId, clearErrorSoon, getAttributeScope, runEdit]);
 
   // ---- 删除关键帧 ----
   const handleDeleteKeyframe = useCallback(async (kid: number) => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     const clipId = currentClip.id; // 捕获开始时的 clipId，防止 await 期间切换片段
     const reqId = ++kfReqId.current; // 复用加载 effect 的 kfReqId 序号防竞态(H5)
     try {
-      await deleteKeyframe(projectId, kid);
+      await runEdit(writeScope, writeEpoch, () => deleteKeyframe(projectId, kid));
       const kfs = await listKeyframes(projectId, clipId);
       // 防竞态：await 期间若已切换到其他片段(reqId 不匹配)，丢弃旧片段的关键帧结果(H5)
-      if (reqId === kfReqId.current) setKeyframes(kfs);
+      if (reqId === kfReqId.current && writeScope && getAttributeScope() === writeScope &&
+          !writeScope.historyBusy && writeScope.meta?.history_epoch === writeEpoch &&
+          readMatchesEpoch(kfs.historyMeta, writeScope.meta)) setKeyframes(kfs);
     } catch (e) {
       setLastError(formatError("删除关键帧失败", "操作未能完成。建议：稍后重试。", e));
       clearErrorSoon();
     }
-  }, [online, currentClip, projectId, clearErrorSoon]);
+  }, [online, currentClip, projectId, clearErrorSoon, getAttributeScope, runEdit]);
 
   // ---- L-16 标记点：添加 / 删除（切片40 重新启用，含 undo 支持） ----
   const handleAddMarker = useCallback(async (sec: number) => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     try {
-      await apiAddMarker(projectId, sec, "", "#ff9500");
-      setMarkers(await listMarkers(projectId));
+      await runEdit(writeScope, writeEpoch, () => apiAddMarker(projectId, sec, "", "#ff9500"));
+      if (!writeScope || getAttributeScope() !== writeScope || writeScope.historyBusy) return;
+      const markerSequence = ++writeScope.markerReadSequence;
+      const updated = await listMarkers(projectId);
+      if (getAttributeScope() !== writeScope || writeScope.historyBusy || writeScope.meta?.history_epoch !== writeEpoch ||
+          !publishMarkers(writeScope, markerSequence, updated)) return;
+      setCanUndo(true);
+      setCanRedo(false);
       setLastAction("已添加标记");
     } catch (e) {
       setLastError(formatError("添加标记失败", "操作未能完成。建议：稍后重试。", e));
       clearErrorSoon();
     }
     clearLastActionSoon();
-  }, [clearErrorSoon, clearLastActionSoon, online, projectId]);
+  }, [clearErrorSoon, clearLastActionSoon, online, projectId, getAttributeScope, runEdit, publishMarkers]);
 
   const handleDeleteMarker = useCallback(async (mid: number) => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     try {
-      await apiDeleteMarker(projectId, mid);
-      setMarkers(await listMarkers(projectId));
+      await runEdit(writeScope, writeEpoch, () => apiDeleteMarker(projectId, mid));
+      if (!writeScope || getAttributeScope() !== writeScope || writeScope.historyBusy) return;
+      const markerSequence = ++writeScope.markerReadSequence;
+      const updated = await listMarkers(projectId);
+      if (getAttributeScope() !== writeScope || writeScope.historyBusy || writeScope.meta?.history_epoch !== writeEpoch ||
+          !publishMarkers(writeScope, markerSequence, updated)) return;
+      setCanUndo(true);
+      setCanRedo(false);
       setLastAction("已删除标记");
     } catch (e) {
       setLastError(formatError("删除标记失败", "操作未能完成。建议：稍后重试。", e));
       clearErrorSoon();
     }
     clearLastActionSoon();
-  }, [clearErrorSoon, clearLastActionSoon, online, projectId]);
+  }, [clearErrorSoon, clearLastActionSoon, online, projectId, getAttributeScope, runEdit, publishMarkers]);
 
   // ---- AI 计划：生成 / 应用 / 拒绝 (L-06) ----
   // v5.20 P2-Perf-1: 生成改为异步任务化——POST 立即返回 {id, status:'generating'}，
@@ -1428,12 +1756,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
 
   // 应用：把最新计划提交给后端执行(实际编辑动作)，后端可能因冲突跳过部分条目
   const handleApplyAIPlanItem = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     const latestPlan = aiPlans[0];
     if (!latestPlan) return;
     setApplyingPlan(true);
     try {
-      const result = await applyAIPlan(projectId, latestPlan.id);
+      const result = await runEdit(writeScope, writeEpoch, () => applyAIPlan(projectId, latestPlan.id));
       if (result?.skipped && result.skipped.length > 0) {
         setLastAction(`应用完成，${result.skipped.length} 项因冲突跳过`);
       } else {
@@ -1449,7 +1779,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setApplyingPlan(false);
     }
     clearLastActionSoon(); clearErrorSoon();
-  }, [online, aiPlans, clearLastActionSoon, clearErrorSoon, projectId, refresh]);
+  }, [online, aiPlans, clearLastActionSoon, clearErrorSoon, projectId, refresh, getAttributeScope, runEdit]);
 
   // 拒绝：丢弃当前计划，通知后端标记为 rejected
   const handleRejectAIPlanItem = useCallback(async () => {
@@ -1519,6 +1849,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // 顺序调换：先执行编辑操作，成功后才标记 accepted；失败则不标记，避免采纳率虚高（M-3）
   // transform/fitMode 通过 ref 读取最新值，避免高频变化导致 useCallback 重建(L-3)
   const handleAcceptSuggestion = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online || !aiSuggestion || !currentClip) return; // 离线守卫
     const scope = getAttributeScope();
     if (!scope || scope.historyBusy) return;
@@ -1541,17 +1873,17 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           clearErrorSoon();
           return;
         }
-        const res = await splitClip(projectId, clipId, offsetFrame);
+        const res = await runEdit(writeScope, writeEpoch, () => splitClip(projectId, clipId, offsetFrame));
         editWarning = res?.warning;
       } else if (type === "suggest_delete") {
-        await deleteClip(projectId, clipId);
+        await runEdit(writeScope, writeEpoch, () => deleteClip(projectId, clipId));
       } else if (type === "suggest_rotate") {
         // 应用 90° 旋转并对 360 取模，避免多次应用后 rotation 持续增长超过 360（P2-F1）
         const newRotation = (((transformRef.current.rotation ?? 0) + 90) % 360 + 360) % 360;
-        await apiSetTransform(projectId, clipId, { ...transformRef.current, fit_mode: fitModeRef.current, rotation: newRotation });
+        await runEdit(writeScope, writeEpoch, () => apiSetTransform(projectId, clipId, { ...transformRef.current, fit_mode: fitModeRef.current, rotation: newRotation }));
       } else if (type === "suggest_zoom") {
         // v3.8 FE-V38-011: 钳制 scale 上限到 10，与手势路径 applyScale 一致，防多次采纳后过度放大
-        await apiSetTransform(projectId, clipId, { ...transformRef.current, fit_mode: fitModeRef.current, scale: Math.min(10, (transformRef.current.scale ?? 1) * 1.2) });
+        await runEdit(writeScope, writeEpoch, () => apiSetTransform(projectId, clipId, { ...transformRef.current, fit_mode: fitModeRef.current, scale: Math.min(10, (transformRef.current.scale ?? 1) * 1.2) }));
       }
       if (getAttributeScope() !== scope) return;
       // 2. 编辑已成功，标记 accepted（失败仅记录日志，不影响 UI）
@@ -1582,7 +1914,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       scope.inFlight--;
       if (aiMountedRef.current && getAttributeScope() === scope) setSuggestionLoading(false);
     }
-  }, [online, aiSuggestion, currentClip, projectId, currentFps, getAttributeScope, refresh]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [online, aiSuggestion, currentClip, projectId, currentFps, getAttributeScope, refresh, runEdit]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 拒绝建议：仅记录到后端，不执行编辑动作（静默失败）
   const handleRejectSuggestion = useCallback(async () => {
@@ -1627,7 +1959,28 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // ---- inline 回调 useCallback 化，避免破坏子组件 React.memo 浅比较(L-3) ----
   // 高频组件(Timeline onScroll/onZoom、PreviewPlayer onSeekSec)优先；
   // gMove/handleMove 依赖过多变量，保留 inline（不影响性能关键路径）
-  const handleStatusRetry = useCallback(() => { refresh(); }, [refresh]);
+  const handleStatusRetry = useCallback(() => {
+    const scope = getAttributeScope();
+    if (scope?.historyBusy) { void recoverHistory(scope); return; }
+    void refresh();
+  }, [getAttributeScope, recoverHistory, refresh]);
+
+  const discardConflictedEdits = useCallback(() => {
+    const scope = getAttributeScope();
+    if (!scope?.conflicted || scope.historyBusy) return;
+    scope.conflicted = false;
+    scope.dirty.clear();
+    historySyncPendingRef.current = false;
+    pendingRef.current = null;
+    pendingVolumeRef.current = null;
+    for (const ref of [colorDebounceRef, fadeDebounceRef, volumeDebounceRef]) {
+      if (ref.current) clearTimeout(ref.current);
+      ref.current = null;
+    }
+    setHistoryRefreshFailed(false);
+    setLastError("");
+    void refresh();
+  }, [getAttributeScope, refresh]);
   const handlePreviewSeekSec = useCallback((sec: number) => {
     setScrollSec(clampScrollSec(sec - centerOffsetSec));
   }, [clampScrollSec, centerOffsetSec]);
@@ -1664,23 +2017,27 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     refresh();
   }, [online, projectId, refresh]);
   const handleSourceLibraryAdd = useCallback(async (sourceId: number, mode: "insert" | "append") => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     try {
       if (mode === "insert" && currentClip) {
         // 插入到当前选中片段后面；out_frame=0 让后端按源全时长统一计算，避免前端硬编码 fps 偏差(bug5)
-        await pasteClip(projectId, { source_id: sourceId, in_frame: 0, out_frame: 0, after_clip_id: currentClip.id });
+        await runEdit(writeScope, writeEpoch, () => pasteClip(projectId, { source_id: sourceId, in_frame: 0, out_frame: 0, after_clip_id: currentClip.id }));
       } else {
         // 追加到末尾
-        await appendClip(projectId, sourceId);
+        await runEdit(writeScope, writeEpoch, () => appendClip(projectId, sourceId));
       }
     } catch (e) {
       setLastError(formatError("添加片段失败", "操作未能完成。建议：稍后重试。", e));
       clearErrorSoon();
     }
     refresh();
-  }, [online, refresh, currentClip, projectId, clearErrorSoon]);
+  }, [online, refresh, currentClip, projectId, clearErrorSoon, getAttributeScope, runEdit]);
 
   const handleBatchDelete = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (selectedClipIds.size === 0) return;
     // D5 v3.4: 防双击。第一次 await 期间 selectedClipIds 未清空，第二次点击会复用闭包内
@@ -1688,8 +2045,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     if (deletingRef.current) return;
     deletingRef.current = true;
     try {
-      const res = await batchDeleteClips(projectId, [...selectedClipIds]);
-      if (res?.clips) setClips(res.clips);
+      const res = await runEdit(writeScope, writeEpoch, () => batchDeleteClips(projectId, [...selectedClipIds]));
       setCanUndo(true); setCanRedo(false);
       setLastAction(`已删除 ${res?.deleted ?? selectedClipIds.size} 个片段`);
     } catch (e) {
@@ -1701,15 +2057,17 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       deletingRef.current = false;
       refresh();
     }
-  }, [online, selectedClipIds, projectId, clearLastActionSoon, clearErrorSoon, refresh]);
+  }, [online, selectedClipIds, projectId, clearLastActionSoon, clearErrorSoon, refresh, getAttributeScope, runEdit]);
 
   // ---- O-08 剪切：成功后写入剪贴板，失败时清空避免污染(issue9) ----
   const handleCut = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     const src = sources.find((s) => s.id === currentClip.source_id);
     try {
-      const res = await cutClip(projectId, currentClip.id);
+      await runEdit(writeScope, writeEpoch, () => cutClip(projectId, currentClip.id));
       // API 成功后才写入剪贴板，避免失败时污染(issue9)
       setCutClipboard({
         sourceId: currentClip.source_id,
@@ -1717,7 +2075,6 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         outFrame: currentClip.out_frame,
         quickHash: src?.quick_hash ?? "",
       });
-      if (res?.clips) setClips(res.clips);
       setCanUndo(true); setCanRedo(false); setLastAction("已剪切");
     } catch (e) {
       // 失败时清空剪贴板，避免跨项目粘贴使用过期数据(issue9)
@@ -1726,10 +2083,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     clearLastActionSoon(); clearErrorSoon();
     refresh();
-  }, [online, currentClip, sources, clearLastActionSoon, clearErrorSoon, refresh, projectId]);
+  }, [online, currentClip, sources, clearLastActionSoon, clearErrorSoon, refresh, projectId, getAttributeScope, runEdit]);
 
   // ---- O-08 跨项目粘贴：从其他项目通过 quick_hash 匹配源后插入到当前项目 ----
   const handlePasteCrossProject = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
     // 剪贴板数据优先，否则用当前片段作为复制源
@@ -1758,21 +2117,20 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         clearErrorSoon();
         return;
       }
-      const res = await pasteClipCrossProject(projectId, {
+      await runEdit(writeScope, writeEpoch, () => pasteClipCrossProject(projectId, {
         target_project_id: target.id,
         quick_hash: resolvedHash,
         in_frame: cb.inFrame,
         out_frame: cb.outFrame,
         after_clip_id: currentClip.id,
-      });
-      if (res?.clips) setClips(res.clips);
+      }));
       setCanUndo(true); setCanRedo(false); setLastAction("已跨项目粘贴");
     } catch (e) {
       setLastError(formatError("跨项目粘贴失败", "操作未能完成。建议：稍后重试，或检查源文件是否可访问。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
     refresh();
-  }, [online, currentClip, cutClipboard, sources, clearLastActionSoon, clearErrorSoon, refresh, projectId]);
+  }, [online, currentClip, cutClipboard, sources, clearLastActionSoon, clearErrorSoon, refresh, projectId, getAttributeScope, runEdit]);
 
   const handleCopy = useCallback(() => {
     if (!online) { setLastError("离线模式：只读"); return; }
@@ -1789,6 +2147,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   }, [online, currentClip, sources, clearLastActionSoon]);
 
   const handlePaste = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; }
     if (!cutClipboard) return;
     // P1-FE-2 (v5.9): 防双击守卫，与 handleDelete deletingRef 模式一致
@@ -1796,13 +2156,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     pastingRef.current = true;
     const afterId = currentClip ? currentClip.id : 0;
     try {
-      const res = await pasteClip(projectId, {
+      await runEdit(writeScope, writeEpoch, () => pasteClip(projectId, {
         source_id: cutClipboard.sourceId,
         in_frame: cutClipboard.inFrame,
         out_frame: cutClipboard.outFrame,
         after_clip_id: afterId,
-      });
-      if (res?.clips) setClips(res.clips);
+      }));
       setCanUndo(true); setCanRedo(false); setLastAction("已粘贴");
     } catch (e) {
       setLastError(formatError("粘贴失败", "操作未能完成。建议：稍后重试。", e));
@@ -1812,7 +2171,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     clearLastActionSoon();
     refresh();
-  }, [online, cutClipboard, currentClip, projectId, clearErrorSoon, clearLastActionSoon, refresh]);
+  }, [online, cutClipboard, currentClip, projectId, clearErrorSoon, clearLastActionSoon, refresh, getAttributeScope, runEdit]);
 
   // ---- O-18 跳到上一剪辑点：跳到当前片段的起始剪辑点 ----
   const handleJumpPrevCut = useCallback(() => {
@@ -1851,14 +2210,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // transform/fitMode 通过 ref 读取最新值，避免高频变化导致 useCallback 重建
   const handleParamChange = useCallback((t: Transform) => {
     const scope = getAttributeScope();
-    if (!scope || scope.historyBusy || !currentClip) return;
+    if (!scope || scope.historyBusy || scope.conflicted || !currentClip) return;
     scope.dirty.set(`${currentClip.id}:transform`, { saved: false });
     setTransformState(t);
     setFitMode("custom");
   }, [getAttributeScope, currentClip?.id]);
   const handleFitModeChange = useCallback((mode: string) => {
     const scope = getAttributeScope();
-    if (!scope || scope.historyBusy || !currentClip || transformMode !== 'off') return;
+    if (!scope || scope.historyBusy || scope.conflicted || !currentClip || transformMode !== 'off') return;
     // v2.8 切片95 O-11: 切回 contain/cover/blur 时若 transform 非默认，弹窗确认
     if ((mode === "contain" || mode === "cover" || mode === "blur") && currentClip) {
       const isDefault = transform.scale === 1 && transform.rotation === 0
@@ -1872,15 +2231,17 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     setFitMode(mode);
   }, [currentClip, transformMode, transform, getAttributeScope]);
   const handleParamSave = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) return; // 离线只读禁用编辑(M-1)(P1-1)
     const scope = getAttributeScope();
-    if (!scope || scope.historyBusy || !currentClip) return;
+    if (!scope || scope.historyBusy || scope.conflicted || !currentClip) return;
     // 清除防抖待保存，避免 onBlur 立即保存与 800ms 防抖重复触发(F10)
     pendingRef.current = null;
     const edit = scope.dirty.get(`${currentClip.id}:transform`) ?? { saved: false }; scope.dirty.set(`${currentClip.id}:transform`, edit);
     scope.inFlight++;
     try {
-      await apiSetTransform(projectId, currentClip.id, { ...transformRef.current, fit_mode: fitModeRef.current });
+      await runEdit(writeScope, writeEpoch, () => apiSetTransform(projectId, currentClip.id, { ...transformRef.current, fit_mode: fitModeRef.current }));
       edit.saved = true;
       if (getAttributeScope() !== scope) return;
       if (scope.dirty.get(`${currentClip.id}:transform`) === edit) scope.dirty.delete(`${currentClip.id}:transform`);
@@ -1891,7 +2252,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastError(formatError("保存变换失败", "参数保存失败。建议：稍后重试。", e));
     } finally { scope.inFlight--; }
     clearLastActionSoon(); clearErrorSoon();
-  }, [online, currentClip, clearLastActionSoon, clearErrorSoon, projectId, transformRef, fitModeRef, getAttributeScope]);
+  }, [online, currentClip, clearLastActionSoon, clearErrorSoon, projectId, transformRef, fitModeRef, getAttributeScope, runEdit]);
   const handleAspectChange = useCallback(async (ratio: string) => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     const scope = getAttributeScope();
@@ -1911,6 +2272,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     clearLastActionSoon(); clearErrorSoon();
   }, [aspectRef, clearErrorSoon, clearLastActionSoon, online, projectId, getAttributeScope]);
   const handleCopyAttrs = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     const scope = getAttributeScope();
     if (!scope || scope.historyBusy || !currentClip) return;
@@ -1921,24 +2284,26 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         .filter((c) => c.id !== currentClip.id)
         .map((c) => c.id);
       if (targetIds.length > 0) {
-        await copyAttrs(projectId, currentClip.id, targetIds);
+        await runEdit(writeScope, writeEpoch, () => copyAttrs(projectId, currentClip.id, targetIds));
         if (getAttributeScope() !== scope) return;
         setLastAction("属性已复制到其他片段");
       } else {
         setLastError("没有其他片段可复制");
       }
     } catch (e) {
-      if (getAttributeScope() !== scope) return;
+      if (writeScope?.conflicted) return;      if (getAttributeScope() !== scope) return;
       setLastError(formatError("复制属性失败", "操作未能完成。建议：稍后重试。", e));
     } finally { scope.inFlight--; }
     clearLastActionSoon(); clearErrorSoon();
-  }, [online, currentClip, transformRef, fitModeRef, clearLastActionSoon, clearErrorSoon, clips, projectId, getAttributeScope]);
+  }, [online, currentClip, transformRef, fitModeRef, clearLastActionSoon, clearErrorSoon, clips, projectId, getAttributeScope, runEdit]);
 
   // 粘贴属性 useCallback 化，避免 inline 箭头函数破坏 ParamPanel memo（审核 P1）
   const handlePasteAttrs = useCallback(async () => {
+    const writeScope = getAttributeScope();
+    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; }
     const scope = getAttributeScope();
-    if (!scope || scope.historyBusy || !currentClip || !clipboardAttrs) return;
+    if (!scope || scope.historyBusy || scope.conflicted || !currentClip || !clipboardAttrs) return;
     const clipId = currentClip.id;
     const t = { tx: clipboardAttrs.tx, ty: clipboardAttrs.ty, scale: clipboardAttrs.scale, rotation: clipboardAttrs.rotation, flip_h: clipboardAttrs.flip_h, flip_v: clipboardAttrs.flip_v };
     const oldTransform = transform;
@@ -1951,14 +2316,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     pendingRef.current = null;
     scope.inFlight++;
     try {
-      await apiSetTransform(projectId, currentClip.id, { ...t, fit_mode: clipboardAttrs.fit_mode });
+      await runEdit(writeScope, writeEpoch, () => apiSetTransform(projectId, currentClip.id, { ...t, fit_mode: clipboardAttrs.fit_mode }));
       edit.saved = true;
       if (getAttributeScope() !== scope || scope.dirty.get(`${currentClip.id}:transform`) !== edit) return;
       scope.dirty.delete(`${currentClip.id}:transform`);
       setCanUndo(true);
       setLastAction("属性已粘贴");
     } catch (e) {
-      if (getAttributeScope() !== scope || scope.dirty.get(`${currentClip.id}:transform`) !== edit) return;
+      if (writeScope?.conflicted) return;      if (getAttributeScope() !== scope || scope.dirty.get(`${currentClip.id}:transform`) !== edit) return;
       if (oldEdit && !oldEdit.saved) scope.dirty.set(`${currentClip.id}:transform`, oldEdit); else scope.dirty.delete(`${currentClip.id}:transform`);
       setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, ...oldTransform, fit_mode: oldFitMode } : c));
       if (currentClipIdRef.current === clipId) {
@@ -1969,7 +2334,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastError(formatError("属性粘贴失败", "操作未能完成。建议：稍后重试。", e));
     } finally { scope.inFlight--; }
     clearLastActionSoon(); clearErrorSoon();
-  }, [online, currentClip, clipboardAttrs, transform, fitMode, clearLastActionSoon, clearErrorSoon, projectId, getAttributeScope, currentClipIdRef]);
+  }, [online, currentClip, clipboardAttrs, transform, fitMode, clearLastActionSoon, clearErrorSoon, projectId, getAttributeScope, currentClipIdRef, runEdit]);
 
   // 预览区真实比例计算：竖屏比例(ah>=aw)以高度驱动，横屏比例以宽度驱动
   // 避免 max-height 裁切导致 aspectRatio 失效（9:16 在 width:100% 下高度超 45vh 被裁，比例失真）
@@ -2062,7 +2427,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       </div>
 
       {/* 第2区：预览区固定，仅在剪辑/移动/属性/AI Tab 显示；素材/导出 Tab 隐藏以腾出空间（display:none 保持挂载状态，避免 video/canvas 重建闪烁） */}
-      <div data-testid="preview-area" style={previewAreaStyle} inert={historyBusy}>
+      <div data-testid="preview-area" style={previewAreaStyle} inert={historyBusy || historyRefreshFailed}>
         <PreviewPlayer
           clips={clips}
           sources={sources}
@@ -2103,10 +2468,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           之前嵌套在 Timeline display 容器内导致素材/导出 Tab 的上传失败/导出错误等反馈不可见。 */}
       {lastAction && <div style={{ background: "var(--color-success)", color: "var(--color-text-h)", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastAction}</div>}
       {lastError && <div role="status" aria-live="polite" style={{ background: "var(--color-error)", color: "var(--color-text-h)", padding: "4px 8px", borderRadius: 4, fontSize: 12, marginBottom: 4 }}>{lastError}</div>}
-      {historyRefreshFailed && <button type="button" onClick={handleStatusRetry}>重试刷新</button>}
+      {historyBusy && <div role="status">历史确认期间暂停编辑</div>}
+      {historyRefreshFailed && historyBusy && <button type="button" onClick={handleStatusRetry}>继续确认历史操作</button>}
+      {historyRefreshFailed && !historyBusy && <button type="button" onClick={discardConflictedEdits}>放弃未保存输入并重新加载</button>}
 
       {/* 第3区：Timeline（固定，预览区下方），仅在剪辑/移动/属性/AI Tab 显示（display:none 保持挂载） */}
-      <div inert={historyBusy} style={{ flexShrink: 0, display: (activeTab === "cut" || activeTab === "move" || activeTab === "props" || activeTab === "ai") ? "block" : "none" }}>
+      <div inert={historyBusy || historyRefreshFailed} style={{ flexShrink: 0, display: (activeTab === "cut" || activeTab === "move" || activeTab === "props" || activeTab === "ai") ? "block" : "none" }}>
       <Timeline
         clips={clips}
         sources={sources}
@@ -2217,7 +2584,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       </div>
 
         {/* 属性 Tab：ParamPanel（含粘贴属性，紧邻复制属性） */}
-        <div inert={historyBusy} style={{ display: activeTab === "props" ? "block" : "none", paddingBottom: 12 }}>
+        <div inert={historyBusy || historyRefreshFailed} style={{ display: activeTab === "props" ? "block" : "none", paddingBottom: 12 }}>
       <ParamPanel
         transform={transform}
         fitMode={fitMode}

@@ -44,7 +44,7 @@ func captureLogOutput(t *testing.T) (*bytes.Buffer, func()) {
 // TestStorageTransferStructuredLog v5.13 P3-1: 验证 storageTransferHandler 输出结构化日志。
 // 期望日志含：storage_transfer category=proxy target=<dir> transferred=<n> failed=0 failed_truncated=0 updated=0 db_error=false elapsed_ms=<n>
 func TestStorageTransferStructuredLog(t *testing.T) {
-	tmp := t.TempDir()
+	tmp := canonicalTransferTempDir(t)
 	dataDir := filepath.Join(tmp, "data")
 	targetDir := filepath.Join(tmp, "target")
 	proxyDir := filepath.Join(dataDir, "proxy")
