@@ -37,6 +37,8 @@ import {
   setSpeed,
   renameProject,
   deleteProject,
+  deleteExport,
+  deleteAllExports,
   fetchWithTimeout,
 } from "./api";
 
@@ -214,6 +216,26 @@ describe("api transform", () => {
     await deleteProject(1);
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/projects/1",
+      expect.objectContaining({ method: "DELETE", credentials: "include" }),
+    );
+  });
+
+  it.each([
+    { call: deleteExport, url: "/api/exports/7" },
+    { call: deleteAllExports, url: "/api/projects/7/exports" },
+  ])("导出删除保留 $url 的物理清理状态", async ({ call, url }) => {
+    const result = {
+      ok: true,
+      cleanup_status: "pending",
+      cleanup_removed: 1,
+      cleanup_protected: true,
+      cleanup_pending: true,
+    };
+    const fetchMock = vi.fn().mockResolvedValue(resMock(result));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(call(7)).resolves.toEqual(result);
+    expect(fetchMock).toHaveBeenCalledWith(
+      url,
       expect.objectContaining({ method: "DELETE", credentials: "include" }),
     );
   });

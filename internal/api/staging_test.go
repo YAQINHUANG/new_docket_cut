@@ -124,55 +124,100 @@ func TestCleanupStaleStagingRemovesOldImportTaskDirectories(t *testing.T) {
 }
 
 func TestCleanupStaleImportArtifactsKeepsReferencedPaths(t *testing.T) {
-	dataDir := canonicalTransferTempDir(t)
-	st, err := store.Open(":memory:")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
+	for _, scenario := range []struct {
+		name        string
+		denyRemoval bool
+	}{
+		{name: "actual-volume-capability"},
+		{name: "denied-volume-capability", denyRemoval: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			dataDir := canonicalTransferTempDir(t)
+			st, err := store.Open(":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = st.Close() })
+			project, err := st.CreateProject("import cleanup")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			proxy := filepath.Join(dataDir, "proxy")
+			const kind = "import-artifact/proxy"
+			referenced := filepath.Join(proxy, "7-import-1700000000000000000-1.mp4")
+			candidate := filepath.Join(proxy, "8-import-1700000000000000000-2_480.mp4")
+			unmarked := filepath.Join(proxy, "9-import-1700000000000000000-3.mp4")
+			malformed := filepath.Join(proxy, "8-import-unknown.mp4")
+			unrelated := filepath.Join(dataDir, "uploads", "unrelated.mp4")
+			alwaysRetained := map[string]string{
+				referenced: "referenced proxy",
+				unmarked:   "unmarked proxy",
+				malformed:  "malformed proxy",
+				unrelated:  "unrelated file",
+			}
+			const candidateBytes = "unreferenced proxy"
+			s1Write(t, candidate, candidateBytes)
+			for path, content := range alwaysRetained {
+				s1Write(t, path, content)
+			}
+			for _, path := range []string{candidate, referenced, malformed} {
+				recordStagingOwner(path, kind, filepath.Base(path))
+			}
+			now := time.Now()
+			old := now.Add(-48 * time.Hour)
+			for _, path := range []string{referenced, candidate, unmarked, malformed, unrelated} {
+				if err := os.Chtimes(path, old, old); err != nil {
+					t.Fatal(err)
+				}
+			}
+			src, err := st.CreateSource(project.ID, "/media/source.mp4")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{Proxy720: referenced, Status: "ready"}); err != nil {
+				t.Fatal(err)
+			}
+
+			if scenario.denyRemoval && confirmedCleanupSupported {
+				// 在独立临时目录模拟无法确认的父目录权限。
+				if err := os.Chmod(proxy, 0o777); err != nil {
+					t.Fatal(err)
+				}
+			}
+			expectedRemoved := physicalCleanupCount(t, proxy, 1)
+			if scenario.denyRemoval && expectedRemoved != 0 {
+				t.Fatal("受控父目录应被判定为不可安全清理")
+			}
+
+			result, err := cleanupStaleImportArtifactsAt(dataDir, st, 24*time.Hour, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			expectedProtected := 3 - expectedRemoved
+			if result.Removed != expectedRemoved || result.Protected != expectedProtected || result.Pending != 0 || result.Failed != 0 {
+				t.Fatalf("清理结果 %+v，预期删除 %d 个对象，保护 %d 个，无失败及待恢复项", result, expectedRemoved, expectedProtected)
+			}
+			t.Logf("由卷能力决定的删除数为 %d", result.Removed)
+			if expectedRemoved == 1 {
+				if _, err := os.Lstat(candidate); !os.IsNotExist(err) {
+					t.Fatalf("已删除的候选应不存在: %v", err)
+				}
+			} else {
+				assertStagingContents(t, candidate, candidateBytes)
+			}
+			for path, content := range alwaysRetained {
+				assertStagingContents(t, path, content)
+			}
+		})
 	}
-	t.Cleanup(func() { _ = st.Close() })
-	project, err := st.CreateProject("import cleanup")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
-	referenced := filepath.Join(dataDir, "proxy", "7-import-1700000000000000000-1.mp4")
-	src, err := st.CreateSource(project.ID, "/media/source.mp4")
-	if err != nil {
-		t.Fatalf("create source: %v", err)
-	}
-	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{Proxy720: referenced, Status: "ready"}); err != nil {
-		t.Fatalf("reference import artifact: %v", err)
-	}
-	unreferenced := filepath.Join(dataDir, "proxy", "8-import-1700000000000000000-2_480.mp4")
-	unmarked := filepath.Join(dataDir, "proxy", "9-import-1700000000000000000-3.mp4")
-	malformed := filepath.Join(dataDir, "proxy", "8-import-unknown.mp4")
-	for _, path := range []string{referenced, unreferenced, unmarked, malformed} {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatalf("create artifact parent: %v", err)
-		}
-		if err := os.WriteFile(path, []byte("artifact"), 0o644); err != nil {
-			t.Fatalf("write artifact: %v", err)
-		}
-		if path != unmarked {
-			recordStagingOwner(path, "import-artifact/proxy", filepath.Base(path))
-		}
-		old := time.Now().Add(-48 * time.Hour)
-		if err := os.Chtimes(path, old, old); err != nil {
-			t.Fatalf("age artifact: %v", err)
-		}
-	}
-	result, err := cleanupStaleImportArtifactsAt(dataDir, st, 24*time.Hour, time.Now())
-	if err != nil {
-		t.Fatalf("cleanup stale import artifacts: %v", err)
-	}
-	expectedRemoved := physicalCleanupCount(t, dataDir, 1)
-	if result.Removed != expectedRemoved || result.Failed != 0 {
-		t.Fatalf("cleanup result = %+v, want removed=%d failed=0", result, expectedRemoved)
-	}
-	if _, err := os.Stat(unreferenced); !os.IsNotExist(err) {
-		t.Fatalf("unreferenced artifact still exists, err=%v", err)
-	}
-	if _, err := os.Stat(referenced); err != nil {
-		t.Fatalf("referenced artifact should remain: %v", err)
+}
+
+func assertStagingContents(t *testing.T, path, want string) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != want {
+		t.Fatalf("%s 应保留原始字节: %q, %v", filepath.Base(path), got, err)
 	}
 }
 
@@ -218,9 +263,7 @@ func TestCleanupStaleImportArtifactsKeepsRelativeReferencedPaths(t *testing.T) {
 	if result.Removed != 0 || result.Failed != 0 {
 		t.Fatalf("cleanup result = %+v, want removed=0 failed=0", result)
 	}
-	if _, err := os.Stat(referenced); err != nil {
-		t.Fatalf("relative referenced artifact should remain: %v", err)
-	}
+	assertStagingContents(t, referenced, "artifact")
 }
 
 func TestCleanupStaleStagingRejectsInvalidRoot(t *testing.T) {

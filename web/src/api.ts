@@ -416,12 +416,12 @@ export const deleteExport = (eid: number) =>
   fetchWithTimeout(apiUrl(`/api/exports/${eid}`), {
     method: "DELETE",
     credentials: "include",
-  }).then(j<{ ok: boolean }>);
+  }).then(j<CleanupDeleteResult>);
 export const deleteAllExports = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/exports`), {
     method: "DELETE",
     credentials: "include",
-  }).then(j<{ ok: boolean }>);
+  }).then(j<CleanupDeleteResult>);
 
 // cancelExport v5.15 P-07: 取消运行中的导出任务。
 // 后端 close(exportCancelChs[eid]) 后 goroutine 检测到信号退出 ffmpeg；
