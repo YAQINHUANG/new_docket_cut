@@ -244,7 +244,8 @@ vi.mock("./ParamPanel", () => ({
   ParamPanel: (p: Record<string, unknown>) => { paramPropsHolder.current = p; return <div data-testid="parampanel-mock" />; },
 }));
 
-vi.mock("./timelineMath", () => ({
+vi.mock("./timelineMath", async (original) => ({
+  ...await original<typeof import("./timelineMath")>(),
   clipAtSec: mockClipAtSec,
   rulerLabelSec: () => "00:00",
   totalSec: mockTotalSec,

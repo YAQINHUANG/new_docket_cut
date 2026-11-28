@@ -84,7 +84,6 @@ func Split(cs []TClip, clipID int64, offset int) ([]TClip, error) {
 			left.Out, right.In = c.In+offset, c.In+offset
 		}
 	}
-	right.Out = c.Out
 	out := slices.Clone(cs)
 	out[i] = left
 	out = slices.Insert(out, i+1, right)

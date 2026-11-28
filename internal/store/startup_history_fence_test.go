@@ -38,6 +38,9 @@ func TestHistoryH26StartupFencesLiveAndLegacySnapshots(t *testing.T) {
 	if _, err := st.AddKeyframe(clip.ID, "rotation", 0.5, 2, "linear"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := st.AddKeyframe(clip.ID, "unsupported", 0.5, 2, "linear"); err != nil {
+		t.Fatal(err)
+	}
 	old, err := st.HistoryMeta(project.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +71,7 @@ func TestHistoryH26StartupFencesLiveAndLegacySnapshots(t *testing.T) {
 	latest.ExpectedVersion = live.Version
 	latest.ExpectedEpoch = live.Epoch
 	got, err := st.RunHistoryCommand(context.Background(), latest)
-	if err != nil || len(got.Clips) != 1 || got.Clips[0].FrameFPS != 60 || got.Clips[0].OutFrame != 60 || got.Keyframes == nil || len(*got.Keyframes) != 0 {
+	if err != nil || len(got.Clips) != 1 || got.Clips[0].FrameFPS != 60 || got.Clips[0].OutFrame != 60 || got.Keyframes == nil || len(*got.Keyframes) != 1 || (*got.Keyframes)[0].Property != "rotation" {
 		t.Fatalf("undo reintroduced old data: %+v %v", got, err)
 	}
 	st.Close()
