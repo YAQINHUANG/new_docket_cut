@@ -1,10 +1,20 @@
 package store
 
 import (
+	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 )
 
 func TestHistoryH26StartupFencesLiveAndLegacySnapshots(t *testing.T) {
@@ -104,5 +114,161 @@ func TestHistoryA04LegacyReferenceSurvivesRollbackAndReopen(t *testing.T) {
 	clips, err := st.ListClips(p.ID)
 	if err != nil || len(clips) != 1 || clips[0].SourceID != s.ID {
 		t.Fatalf("legacy restore: %+v %v", clips, err)
+	}
+}
+
+func TestHistoryH33IsolatedOldProcess(t *testing.T) {
+	mode := os.Getenv("NDC_H33_SYNTHETIC_PROCESS")
+	if mode == "" {
+		t.Skip("helper")
+	}
+	if mode == "holds-db" {
+		conn, err := sql.Open("sqlite", os.Getenv("NDC_H33_SYNTHETIC_DB"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if err := conn.Ping(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fmt.Println("ready")
+	if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHistoryH33IsolatedUpgradePreflight(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("隔离检查使用 Linux 子进程的 procfs")
+	}
+	path := filepath.Join(t.TempDir(), "synthetic.db")
+	legacy, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacy.Exec(schema); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path, err = filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	verifiedStopped := 0
+	for _, test := range []struct{ name, want string }{
+		{"holds-db", "仍持库"},
+		{"alive-without-db", "未停止"},
+		{"check-unavailable", "无法核验"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			exe, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
+			defer cancel()
+			child := exec.CommandContext(ctx, exe, "-test.run=^TestHistoryH33IsolatedOldProcess$")
+			child.Env = append(os.Environ(), "NDC_H33_SYNTHETIC_PROCESS="+test.name, "NDC_H33_SYNTHETIC_DB="+path)
+			stdin, err := child.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			stdout, err := child.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			child.Stderr = os.Stderr
+			if err := child.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = stdin.Close(); _ = child.Wait() }()
+			ready := bufio.NewScanner(stdout)
+			if !ready.Scan() || ready.Text() != "ready" {
+				t.Fatalf("child startup: %q %v", ready.Text(), ready.Err())
+			}
+			fdDir := fmt.Sprintf("/proc/%d/fd", child.Process.Pid)
+			checkHandles := func() ([]os.DirEntry, error) {
+				if test.name == "check-unavailable" {
+					return nil, fs.ErrPermission
+				}
+				return os.ReadDir(fdDir)
+			}
+			// 隔离演练只检查本测试创建的进程。所有拒绝分支都发生在打开新 Store 之前。
+			preflight := func(stopped bool) string {
+				fds, err := checkHandles()
+				if stopped && errors.Is(err, fs.ErrNotExist) {
+					return ""
+				}
+				if err != nil {
+					return "无法核验"
+				}
+				for _, fd := range fds {
+					target, err := os.Readlink(filepath.Join(fdDir, fd.Name()))
+					if errors.Is(err, fs.ErrNotExist) {
+						continue
+					}
+					if err != nil {
+						return "无法核验"
+					}
+					if target == path || target == path+"-wal" || target == path+"-shm" {
+						return "仍持库"
+					}
+				}
+				if !stopped {
+					return "未停止"
+				}
+				return "无法核验"
+			}
+			if result := preflight(false); result != test.want {
+				if result == "无法核验" {
+					t.Skip("隔离环境无法读取自建测试进程的文件句柄")
+				}
+				t.Fatalf("拒绝分支: got %q want %q", result, test.want)
+			}
+			if err := stdin.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := child.Wait(); err != nil {
+				t.Fatal(err)
+			}
+			if test.name == "check-unavailable" {
+				if result := preflight(true); result != test.want {
+					t.Fatalf("进程停止仍无法核验时应保持拒绝: %q", result)
+				}
+				return
+			}
+			if result := preflight(true); result != "" {
+				t.Fatalf("关闭自建子进程后应完成检查: %q", result)
+			}
+			verifiedStopped++
+		})
+	}
+	if verifiedStopped != 2 {
+		t.Skip("旧进程的关闭与文件句柄未能完整核验，保留临时旧库")
+	}
+
+	// 三个拒绝分支完成后，确认临时库仍为旧结构，然后才运行迁移。
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var receipts int
+	if err := old.QueryRow("SELECT count(*) FROM sqlite_schema WHERE name='history_receipts'").Scan(&receipts); err != nil {
+		old.Close()
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if receipts != 0 {
+		t.Fatal("拒绝分支不应提前迁移旧库")
+	}
+	st := historyFileStore(t, path)
+	if err := st.db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE name='history_receipts'").Scan(&receipts); err != nil || receipts != 1 {
+		t.Fatalf("确认关闭后运行隔离迁移: receipts=%d err=%v", receipts, err)
 	}
 }

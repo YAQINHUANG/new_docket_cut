@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef, useCallback, useMemo, lazy, Suspense } from "react";
-import type { Source, Clip, Keyframe, AIPlan, AIPlanItem, AISuggestionResult, Marker, HistoryMeta, HistoryState, HistoryIntent } from "./api";
+import type { Source, Clip, Keyframe, AIPlan, AIPlanItem, AISuggestionResult, Marker, HistoryList, HistoryMeta, HistoryState, HistoryIntent } from "./api";
 
 // 模块级常量定义
 const DEBOUNCE_TRANSFORM_MS = 800;
@@ -64,6 +64,9 @@ type AttributeScope = {
   dirty: Map<string, { saved: boolean }>;
   writes: Set<Promise<unknown>>;
   writeRevision: number;
+  markerReadSequence: number;
+  markerReadPublished: number;
+  markerMeta?: HistoryMeta;
   writeTail: Promise<unknown>;
   meta?: HistoryMeta;
   historyBusy: boolean;
@@ -179,7 +182,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const historySyncPendingRef = useRef(false);
   useEffect(() => {
     const scope: AttributeScope = {
-      token: attributeScopeToken, active: true, inFlight: 0, dirty: new Map(), writes: new Set(), writeRevision: 0,
+      token: attributeScopeToken, active: true, inFlight: 0, dirty: new Map(), writes: new Set(), writeRevision: 0, markerReadSequence: 0, markerReadPublished: 0,
       writeTail: Promise.resolve(), historyBusy: false, syncing: false, recovering: false, conflicted: false,
       intents: [], abort: new AbortController(),
     };
@@ -335,6 +338,17 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   type TabKey = 'cut' | 'move' | 'props' | 'ai' | 'src' | 'export';
   const [activeTab, setActiveTab] = useState<TabKey>('cut');
 
+  const publishMarkers = useCallback((scope: AttributeScope, sequence: number, updated: HistoryList<Marker>) => {
+    if (sequence < scope.markerReadPublished || !readMatchesEpoch(updated.historyMeta, scope.meta)) return false;
+    const meta = updated.historyMeta && historyMeta(updated.historyMeta);
+    if (meta && scope.markerMeta?.history_epoch === meta.history_epoch &&
+        BigInt(meta.edit_version) < BigInt(scope.markerMeta.edit_version)) return false;
+    scope.markerReadPublished = sequence;
+    if (meta) scope.markerMeta = meta;
+    setMarkers(updated);
+    return true;
+  }, []);
+
   // refresh 包 useCallback 以稳定引用，避免下游 useCallback/handler 把 refresh 作为依赖时每次 render 重建(L-3)
   // refreshReqId: 竞态保护，快速切换项目时旧响应不覆盖新响应（P2-10）
   const refreshReqId = useRef(0);
@@ -343,6 +357,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     if (!scope) return; // 旧项目回调不得抢占新项目的刷新序号。
     const reqId = ++refreshReqId.current;
     const writeRevision = scope.writeRevision;
+    const markerSequence = ++scope.markerReadSequence;
     try {
       const [sources, clipsResult, markers] = await Promise.all([
         listSources(projectId),
@@ -376,16 +391,18 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         setHistoryBusy(true);
         setTransformVersion((v) => v + 1);
       }
-      setClips(clipsResult.clips ?? []);
+      const current = clipsResult.clips ?? [];
+      setClips(current);
       setCanUndo(clipsResult.can_undo ?? false);
       setCanRedo(clipsResult.can_redo ?? false);
-      if (readMatchesEpoch(markers.historyMeta, nextMeta)) setMarkers(markers);
+      publishMarkers(scope, markerSequence, markers);
+      return current;
     } catch (e) {
       if (getAttributeScope() !== scope || reqId !== refreshReqId.current || scope.historyBusy) return;
       setLastError(formatError("刷新失败", "刷新失败。建议：稍后重试，或检查网络连接。", e));
       clearErrorSoon();
     }
-  }, [clearErrorSoon, projectId, getAttributeScope]);
+  }, [clearErrorSoon, projectId, getAttributeScope, publishMarkers]);
   // 切换项目时先清空 sources/clips/markers 再 refresh，防旧数据残留闪烁（P2-9）
   // 清空放在 useEffect 回调开头而非 refresh 内部，避免每次编辑后 refresh 都清空导致闪烁
   // 用 prevPidRef 跳过首次 mount 的清空（初始 state 已是空数组，无需再清），
@@ -977,19 +994,19 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     const offsetWithinSec = centerSec - starts[idx];
     await flushTransform(); // 先保存未提交的变换，避免被结构编辑覆盖
     try {
-      // 按方向移动(整组跨越,bug6)，并用返回的新顺序计算播放头位置，杜绝陈旧 clips(bug2)
-      const res = await runEdit(writeScope, writeEpoch, () => moveClipDir(projectId, currentClip.id, dir));
+      // 按方向移动后从权威顺序计算播放头位置。
+      await runEdit(writeScope, writeEpoch, () => moveClipDir(projectId, currentClip.id, dir));
       setCanUndo(true); setCanRedo(false); setLastAction(dir < 0 ? "已左移" : "已右移");
-      const newClips = res?.clips ?? [];
-      if (newClips.length) {
-        setClips(newClips); // 乐观更新顺序，避免 refresh 前用旧 clips+新 scroll 造成画面跳变
+      const newClips = await refresh();
+      if (newClips?.length && getAttributeScope() === writeScope) {
         setScrollSec(clampScrollSec(scrollSecForOffset(newClips, sources, currentClip.id, offsetWithinSec, centerOffsetSec)));
       }
     } catch (e) {
+      if (getAttributeScope() !== writeScope || writeScope?.meta?.history_epoch !== writeEpoch) return;
       setLastError(formatError("移动失败", "操作未能完成。建议：稍后重试，或刷新页面后再次尝试。", e));
+      void refresh();
     }
     clearLastActionSoon(); clearErrorSoon();
-    refresh();
   }, [online, currentClip, clips, sources, centerSec, flushTransform, clearLastActionSoon, clearErrorSoon, refresh, projectId, clampScrollSec, centerOffsetSec, getAttributeScope, runEdit]);
   const gNew = useCallback(async () => {
     const writeScope = getAttributeScope();
@@ -1047,15 +1064,18 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     const idx = clips.findIndex((c) => c.id === currentClip.id);
     const offsetWithinSec = idx >= 0 ? centerSec - clipStarts[idx] : 0;
     try {
-      const res = await runEdit(writeScope, writeEpoch, () => moveGroup(projectId, currentGroupId, dir));
+      await runEdit(writeScope, writeEpoch, () => moveGroup(projectId, currentGroupId, dir));
       setCanUndo(true); setLastAction(dir < 0 ? "整组左移" : "整组右移");
-      const newClips = res?.clips ?? [];
-      if (newClips.length) {
-        setClips(newClips);
+      const newClips = await refresh();
+      if (newClips?.length && getAttributeScope() === writeScope) {
         setScrollSec(clampScrollSec(scrollSecForOffset(newClips, sources, currentClip.id, offsetWithinSec, centerOffsetSec)));
       }
-    } catch (e) { setLastError(formatError("移动组失败", "操作未能完成。建议：稍后重试。", e)); }
-    clearLastActionSoon(); clearErrorSoon(); refresh();
+    } catch (e) {
+      if (getAttributeScope() !== writeScope || writeScope?.meta?.history_epoch !== writeEpoch) return;
+      setLastError(formatError("移动组失败", "操作未能完成。建议：稍后重试。", e));
+      void refresh();
+    }
+    clearLastActionSoon(); clearErrorSoon();
   }, [online, currentGroupId, currentClip, clips, centerSec, clipStarts, clearLastActionSoon, clearErrorSoon, refresh, projectId, clampScrollSec, sources, centerOffsetSec, getAttributeScope, runEdit]);
   const gDissolve = useCallback(async () => {
     const writeScope = getAttributeScope();
@@ -1126,6 +1146,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       scope.confirmedKeyframes = result.keyframes ?? [];
       scope.syncing = true;
       if (!scope.dirty.size) setClips(result.clips ?? []);
+      scope.markerMeta = scope.meta;
+      scope.markerReadPublished = ++scope.markerReadSequence;
       setMarkers(result.markers ?? []);
       setCanUndo(result.can_undo ?? false);
       setCanRedo(result.can_redo ?? false);
@@ -1187,7 +1209,19 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       const state = await listClips(projectId, stop);
       const meta = historyMeta(state);
       if (!meta || state.project_exists !== true) throw new Error("编辑历史协议不可用，请更新应用并重试");
-      if (getAttributeScope() !== scope) return;
+      // 等权威读取时，另一标签页可能已经发布并处理共享命令。
+      if (getAttributeScope() !== scope || scope.recovering || scope.syncing || !scope.historyBusy) return;
+      try {
+        scope.intents = storedIntents(projectId);
+      } catch {
+        setHistoryRefreshFailed(true);
+        setLastError("无法读取历史命令，编辑已暂停。");
+        return;
+      }
+      if (scope.intents.length > 0) {
+        await recoverHistory(scope, undefined, stop);
+        return;
+      }
       const intent: HistoryIntent = {
         protocol: 1, operation_id: crypto.randomUUID(), project_id: projectId, action,
         expected_version: meta.edit_version, expected_history_epoch: meta.history_epoch,
@@ -1598,10 +1632,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     try {
       await runEdit(writeScope, writeEpoch, () => apiAddMarker(projectId, sec, "", "#ff9500"));
+      if (!writeScope || getAttributeScope() !== writeScope || writeScope.historyBusy) return;
+      const markerSequence = ++writeScope.markerReadSequence;
       const updated = await listMarkers(projectId);
-      if (!writeScope || getAttributeScope() !== writeScope || writeScope.historyBusy ||
-          writeScope.meta?.history_epoch !== writeEpoch || !readMatchesEpoch(updated.historyMeta, writeScope.meta)) return;
-      setMarkers(updated);
+      if (getAttributeScope() !== writeScope || writeScope.historyBusy || writeScope.meta?.history_epoch !== writeEpoch ||
+          !publishMarkers(writeScope, markerSequence, updated)) return;
       setCanUndo(true);
       setCanRedo(false);
       setLastAction("已添加标记");
@@ -1610,7 +1645,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       clearErrorSoon();
     }
     clearLastActionSoon();
-  }, [clearErrorSoon, clearLastActionSoon, online, projectId, getAttributeScope, runEdit]);
+  }, [clearErrorSoon, clearLastActionSoon, online, projectId, getAttributeScope, runEdit, publishMarkers]);
 
   const handleDeleteMarker = useCallback(async (mid: number) => {
     const writeScope = getAttributeScope();
@@ -1618,10 +1653,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     try {
       await runEdit(writeScope, writeEpoch, () => apiDeleteMarker(projectId, mid));
+      if (!writeScope || getAttributeScope() !== writeScope || writeScope.historyBusy) return;
+      const markerSequence = ++writeScope.markerReadSequence;
       const updated = await listMarkers(projectId);
-      if (!writeScope || getAttributeScope() !== writeScope || writeScope.historyBusy ||
-          writeScope.meta?.history_epoch !== writeEpoch || !readMatchesEpoch(updated.historyMeta, writeScope.meta)) return;
-      setMarkers(updated);
+      if (getAttributeScope() !== writeScope || writeScope.historyBusy || writeScope.meta?.history_epoch !== writeEpoch ||
+          !publishMarkers(writeScope, markerSequence, updated)) return;
       setCanUndo(true);
       setCanRedo(false);
       setLastAction("已删除标记");
@@ -1630,7 +1666,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       clearErrorSoon();
     }
     clearLastActionSoon();
-  }, [clearErrorSoon, clearLastActionSoon, online, projectId, getAttributeScope, runEdit]);
+  }, [clearErrorSoon, clearLastActionSoon, online, projectId, getAttributeScope, runEdit, publishMarkers]);
 
   // ---- AI 计划：生成 / 应用 / 拒绝 (L-06) ----
   // v5.20 P2-Perf-1: 生成改为异步任务化——POST 立即返回 {id, status:'generating'}，

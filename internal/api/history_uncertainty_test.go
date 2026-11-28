@@ -10,8 +10,10 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,7 +28,7 @@ func historyTestServer(t *testing.T) (*httptest.Server, *store.Store) {
 	return historyTestServerOnPath(t, filepath.Join(t.TempDir(), "history.db"))
 }
 
-func historyTestServerOnPath(t *testing.T, path string) (*httptest.Server, *store.Store) {
+func historyTestServerOnPath(t *testing.T, path string, wrappers ...func(http.Handler) http.Handler) (*httptest.Server, *store.Store) {
 	t.Helper()
 	st, err := store.Open(path)
 	if err != nil {
@@ -37,9 +39,13 @@ func historyTestServerOnPath(t *testing.T, path string) (*httptest.Server, *stor
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(New(Deps{
+	handler := New(Deps{
 		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30, SessionLocker: session.New(),
-	}))
+	})
+	for _, wrap := range wrappers {
+		handler = wrap(handler)
+	}
+	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 	return srv, st
 }
@@ -521,7 +527,7 @@ type historyHTTPResult struct {
 	err    error
 }
 
-func historyAsync(ctx context.Context, client *http.Client, method, url, body string) <-chan historyHTTPResult {
+func historyAsync(ctx context.Context, client *http.Client, method, url, body string, epoch ...int64) <-chan historyHTTPResult {
 	done := make(chan historyHTTPResult, 1)
 	go func() {
 		req, err := http.NewRequestWithContext(ctx, method, url, strings.NewReader(body))
@@ -531,6 +537,9 @@ func historyAsync(ctx context.Context, client *http.Client, method, url, body st
 		}
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
+		}
+		if len(epoch) == 1 {
+			req.Header.Set(historyEpochHeader, strconv.FormatInt(epoch[0], 10))
 		}
 		res, err := client.Do(req)
 		if err != nil {
@@ -902,5 +911,630 @@ func TestHistoryH34CopyRollbackKeepsOldProject(t *testing.T) {
 				t.Fatalf("failed copy changed original: %+v", got)
 			}
 		})
+	}
+}
+
+func runHistoryHTTP(t *testing.T, client *http.Client, base, action, id string, state store.HistoryState, outcome string) store.HistoryState {
+	t.Helper()
+	code, data := historyRequest(t, client, http.MethodPost, base+"/"+action, historyBody(id, state))
+	result := decodeHistoryHTTP(t, code, data)
+	historyOutcome(t, result, outcome)
+	return result
+}
+
+func historySQL(t *testing.T, st *store.Store, query string) {
+	t.Helper()
+	if _, err := st.Exec(query); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func holdTestBoundary(t *testing.T, st *store.Store, boundary string) (<-chan struct{}, func()) {
+	t.Helper()
+	arrived, unblock := make(chan struct{}, 1), make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(unblock) }) }
+	st.SetLifecycleTestHookForTest(func(step string) {
+		if step == boundary {
+			select {
+			case arrived <- struct{}{}:
+			default:
+			}
+			<-unblock
+		}
+	})
+	t.Cleanup(release)
+	return arrived, release
+}
+
+func TestHistoryH04RedoCancellationAndSQLRollback(t *testing.T) {
+	serverContexts := make(chan (<-chan struct{}), 1)
+	observe := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/redo") {
+				select {
+				case serverContexts <- r.Context().Done():
+				default:
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+	srv, st := historyTestServerOnPath(t, filepath.Join(t.TempDir(), "history.db"), observe)
+	client := historyTestClient(t, srv)
+	base, _, _ := seededHistoryProject(t, srv, st, client, 2)
+	initial := readHistoryHTTP(t, client, base+"/clips")
+	before := runHistoryHTTP(t, client, base, "undo", "h04-prepare-redo-01", initial, "applied")
+	arrived, release := holdTestBoundary(t, st, "historyBeforeCommit")
+	defer release()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	const canceledID = "h04-redo-cancel-test"
+	pending := historyAsync(ctx, client, http.MethodPost, base+"/redo", historyBody(canceledID, before))
+	serverDone := awaitHistory(t, serverContexts)
+	awaitHistory(t, arrived)
+	cancel()
+	awaitHistory(t, serverDone)
+	release()
+	if result := awaitHistory(t, pending); result.err == nil {
+		t.Fatalf("redo request was not canceled: %+v", result)
+	}
+	assertUnapplied := func(id string) {
+		t.Helper()
+		state := readHistoryHTTP(t, client, base+"/clips?operation_id="+id)
+		if state.Receipt != nil || state.OperationStatus != "unknown" || state.HistoryMeta != before.HistoryMeta ||
+			!reflect.DeepEqual(state.Clips, before.Clips) || state.CanUndo != before.CanUndo || state.CanRedo != before.CanRedo {
+			t.Fatalf("redo failure left partial state: %+v", state)
+		}
+	}
+	assertUnapplied(canceledID)
+	historySQL(t, st, `CREATE TRIGGER h04_receipt_error BEFORE INSERT ON history_receipts
+		BEGIN SELECT RAISE(ABORT,'synthetic redo failure'); END`)
+	const failedID = "h04-redo-sql-failure"
+	code, data := historyRequest(t, client, http.MethodPost, base+"/redo", historyBody(failedID, before))
+	if code != http.StatusInternalServerError {
+		t.Fatalf("redo SQL failure: %d %s", code, data)
+	}
+	assertUnapplied(failedID)
+	historySQL(t, st, "DROP TRIGGER h04_receipt_error")
+	retried := runHistoryHTTP(t, client, base, "redo", failedID, before, "applied")
+	if len(retried.Clips) != len(initial.Clips) || retried.Epoch != before.Epoch+1 {
+		t.Fatalf("retry must redo exactly once: %+v", retried)
+	}
+}
+
+func TestHistoryH10MarkerAndKeyframeTransactionSteps(t *testing.T) {
+	for _, mutation := range []struct {
+		name, method, path, body, table, verb string
+	}{
+		{"marker-add", "POST", "/markers", `{"position_sec":1.5}`, "markers", "INSERT"},
+		{"marker-delete", "DELETE", "/markers/%d", "", "markers", "DELETE"},
+		{"keyframe-add", "POST", "/clips/%d/keyframes", `{"property":"brightness","time_sec":1.5,"value":0.2}`, "keyframes", "INSERT"},
+		{"keyframe-update", "PATCH", "/keyframes/%d", `{"value":0.3}`, "keyframes", "UPDATE"},
+		{"keyframe-delete", "DELETE", "/keyframes/%d", "", "keyframes", "DELETE"},
+	} {
+		t.Run(mutation.name, func(t *testing.T) {
+			srv, st := historyTestServer(t)
+			client := historyTestClient(t, srv)
+			base, pid, _ := seededHistoryProject(t, srv, st, client, 1)
+			initial := readHistoryHTTP(t, client, base+"/clips")
+			marker, err := st.AddMarker(pid, 0.5, "fixture", "#ff9500")
+			if err != nil {
+				t.Fatal(err)
+			}
+			frame, err := st.AddKeyframe(initial.Clips[0].ID, "brightness", 1, 0.1, "linear")
+			if err != nil {
+				t.Fatal(err)
+			}
+			state := readHistoryHTTP(t, client, base+"/clips")
+			code, body := writeAtEpoch(t, client, "POST", base+"/markers", `{"position_sec":2.5}`, state.Epoch)
+			if code != http.StatusCreated {
+				t.Fatalf("seed marker: %d %s", code, body)
+			}
+			state = readHistoryHTTP(t, client, base+"/clips")
+			// 先建立真实 redo，才能验证失败没有清掉 redo。
+			runHistoryHTTP(t, client, base, "undo", "h10-build-real-redo", state, "applied")
+			state = readHistoryHTTP(t, client, base+"/clips")
+			beforeMarkers, err := st.ListMarkers(pid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			beforeFrames, err := st.ListKeyframes(initial.Clips[0].ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := mutation.path
+			switch mutation.name {
+			case "marker-delete":
+				path = fmt.Sprintf(path, marker.ID)
+			case "keyframe-add":
+				path = fmt.Sprintf(path, initial.Clips[0].ID)
+			case "keyframe-update", "keyframe-delete":
+				path = fmt.Sprintf(path, frame.ID)
+			}
+			for _, trigger := range []string{
+				"BEFORE INSERT ON snaps",
+				"BEFORE DELETE ON snaps WHEN OLD.stack='redo'",
+				"BEFORE " + mutation.verb + " ON " + mutation.table,
+				"BEFORE UPDATE ON projects",
+			} {
+				historySQL(t, st, "CREATE TRIGGER h10_failure "+trigger+" BEGIN SELECT RAISE(ABORT,'synthetic rollback'); END")
+				code, body := writeAtEpoch(t, client, mutation.method, base+path, mutation.body, state.Epoch)
+				historySQL(t, st, "DROP TRIGGER h10_failure")
+				if code != http.StatusInternalServerError {
+					t.Fatalf("fault at %s got %d %s", trigger, code, body)
+				}
+				after := readHistoryHTTP(t, client, base+"/clips")
+				markers, err := st.ListMarkers(pid)
+				if err != nil {
+					t.Fatal(err)
+				}
+				frames, err := st.ListKeyframes(initial.Clips[0].ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(after, state) || !reflect.DeepEqual(markers, beforeMarkers) || !reflect.DeepEqual(frames, beforeFrames) {
+					t.Fatalf("fault at %s changed clips, markers, frames or history", trigger)
+				}
+			}
+		})
+	}
+}
+
+func TestHistoryH11ClipTailsRaceUndoAndRedo(t *testing.T) {
+	for _, op := range []string{"split", "duplicate", "freeze"} {
+		for _, first := range []string{"edit", "undo"} {
+			t.Run(op+"/"+first, func(t *testing.T) {
+				entered := make(chan string, 8)
+				observe := func(next http.Handler) http.Handler {
+					return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						if r.Method == "POST" && (strings.HasSuffix(r.URL.Path, "/undo") || strings.HasSuffix(r.URL.Path, "/"+op)) {
+							entered <- r.URL.Path
+						}
+						next.ServeHTTP(w, r)
+					})
+				}
+				srv, st := historyTestServerOnPath(t, filepath.Join(t.TempDir(), "history.db"), observe)
+				a, b := historyTestClient(t, srv), historyTestClient(t, srv)
+				base, pid, _ := seededHistoryProject(t, srv, st, a, 1)
+				state := readHistoryHTTP(t, a, base+"/clips")
+				cid := state.Clips[0].ID
+				clipPath := fmt.Sprintf("%s/clips/%d", base, cid)
+				code, data := writeAtEpoch(t, a, "POST", clipPath+"/keyframes", `{"property":"brightness","time_sec":2,"value":0.2}`, state.Epoch)
+				if code != 201 {
+					t.Fatalf("keyframe fixture: %d %s", code, data)
+				}
+				state = readHistoryHTTP(t, a, base+"/clips")
+				path, body, wantFrames := clipPath+"/"+op, "{}", 1
+				switch op {
+				case "split":
+					path, body = base+"/clips/split", fmt.Sprintf(`{"clip_id":%d,"offset":30}`, cid)
+				case "duplicate":
+					wantFrames = 2
+				case "freeze":
+					body = `{"frame":30}`
+				}
+				ctx := context.Background()
+				boundary := "editClipsBeforeTail"
+				if first == "undo" {
+					boundary = "historyBeforeCommit"
+				}
+				arrived, release := holdTestBoundary(t, st, boundary)
+				defer release()
+				const id = "h11-paired-undo-001"
+				var edit, history <-chan historyHTTPResult
+				if first == "edit" {
+					edit = historyAsync(ctx, a, "POST", path, body, state.Epoch)
+					awaitHistory(t, arrived)
+					history = historyAsync(ctx, b, "POST", base+"/undo", historyBody(id, state))
+				} else {
+					history = historyAsync(ctx, b, "POST", base+"/undo", historyBody(id, state))
+					awaitHistory(t, arrived)
+					edit = historyAsync(ctx, a, "POST", path, body, state.Epoch)
+				}
+				firstPath, secondPath := awaitHistory(t, entered), awaitHistory(t, entered)
+				if firstPath == secondPath {
+					t.Fatalf("两个真实 HTTP 写请求没有在边界上重叠: %s / %s", firstPath, secondPath)
+				}
+				release()
+				editResult, historyResult := awaitHistory(t, edit), awaitHistory(t, history)
+				if editResult.err != nil || historyResult.err != nil {
+					t.Fatalf("HTTP operations: %+v / %+v", editResult, historyResult)
+				}
+				got := decodeHistoryHTTP(t, historyResult.status, historyResult.body)
+				if first == "undo" {
+					historyOutcome(t, got, "applied")
+					if editResult.status != http.StatusConflict || len(*got.Keyframes) != 0 {
+						t.Fatalf("edit after undo wrote stale data: %+v / %+v", editResult, got)
+					}
+					restored := runHistoryHTTP(t, b, base, "redo", "h11-undo-first-redo", got, "applied")
+					if len(restored.Clips) != 1 || len(*restored.Keyframes) != 1 {
+						t.Fatalf("redo should restore unsplit state: %+v", restored)
+					}
+					return
+				}
+				historyOutcome(t, got, "conflict")
+				if editResult.status != 200 || got.Version != state.Version+1 || got.Epoch != state.Epoch || len(*got.Keyframes) != wantFrames {
+					t.Fatalf("history saw a partial structural edit: %+v / %+v", editResult, got)
+				}
+				undone := runHistoryHTTP(t, b, base, "undo", "h11-edit-first-undo", got, "applied")
+				if len(undone.Clips) != 1 || len(*undone.Keyframes) != 1 || (*undone.Keyframes)[0].ClipID != cid {
+					t.Fatalf("undo did not restore the original keyframe: %+v", undone)
+				}
+				redone := runHistoryHTTP(t, b, base, "redo", "h11-edit-first-redo", undone, "applied")
+				frames, err := st.ListKeyframesByProject(pid)
+				if err != nil || !reflect.DeepEqual(redone.Clips, got.Clips) || !reflect.DeepEqual(frames, *got.Keyframes) {
+					t.Fatalf("redo did not restore the committed tail: %+v / %+v / %v", redone, frames, err)
+				}
+			})
+		}
+	}
+}
+
+func TestHistoryH15IndependentSessionRedoWithAttributeWrite(t *testing.T) {
+	for _, first := range []string{"save", "redo"} {
+		t.Run(first, func(t *testing.T) {
+			srv, st := historyTestServer(t)
+			a, b := historyTestClient(t, srv), historyTestClient(t, srv)
+			base, _, _ := seededHistoryProject(t, srv, st, a, 2)
+			initial := readHistoryHTTP(t, a, base+"/clips")
+			before := runHistoryHTTP(t, a, base, "undo", "h15-independent-undo", initial, "applied")
+			target := fmt.Sprintf("%s/clips/%d/transform", base, before.Clips[0].ID)
+			save := func(want int) {
+				t.Helper()
+				code, body := writeAtEpoch(t, b, "PATCH", target, `{"tx":0.25}`, before.Epoch)
+				if code != want {
+					t.Fatalf("attribute write: %d %s", code, body)
+				}
+			}
+			if first == "save" {
+				save(200)
+				got := runHistoryHTTP(t, a, base, "redo", "h15-save-before-redo", before, "conflict")
+				if len(got.Clips) != 1 || got.Clips[0].TX != 0.25 || got.Epoch != before.Epoch || got.CanRedo {
+					t.Fatalf("redo did not retain the independent save: %+v", got)
+				}
+				return
+			}
+			got := runHistoryHTTP(t, a, base, "redo", "h15-redo-before-save", before, "applied")
+			save(http.StatusConflict)
+			final := readHistoryHTTP(t, b, base+"/clips")
+			if len(got.Clips) != 2 || final.HistoryMeta != got.HistoryMeta || !reflect.DeepEqual(final.Clips, got.Clips) {
+				t.Fatalf("late independent save changed redo: %+v", final)
+			}
+		})
+	}
+}
+
+func TestHistoryH18ConcurrentClipsAndStackSnapshots(t *testing.T) {
+	srv, st := historyTestServer(t)
+	writer, reader := historyTestClient(t, srv), historyTestClient(t, srv)
+	base, _, _ := seededHistoryProject(t, srv, st, writer, 2)
+	initial := readHistoryHTTP(t, reader, base+"/clips")
+	state := initial
+	ctx := context.Background()
+	for i := range 20 {
+		action := "undo"
+		if i%2 == 1 {
+			action = "redo"
+		}
+		edit := historyAsync(ctx, writer, "POST", base+"/"+action, historyBody(fmt.Sprintf("h18-stress-round-%04d", i), state))
+		reads := make([]<-chan historyHTTPResult, 8)
+		for index := range reads {
+			reads[index] = historyAsync(ctx, reader, "GET", base+"/clips", "")
+		}
+		result := awaitHistory(t, edit)
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+		state = decodeHistoryHTTP(t, result.status, result.body)
+		historyOutcome(t, state, "applied")
+		for _, pending := range reads {
+			result := awaitHistory(t, pending)
+			if result.err != nil {
+				t.Fatal(result.err)
+			}
+			got := decodeHistoryHTTP(t, result.status, result.body)
+			delta := got.Epoch - initial.Epoch
+			if delta < int64(i) || delta > int64(i+1) || got.Version != initial.Version+delta ||
+				len(got.Clips) != 2-int(delta%2) || !got.CanUndo || got.CanRedo != (delta%2 == 1) ||
+				got.Receipt != nil || got.Markers != nil || got.Keyframes != nil {
+				t.Fatalf("read combined inconsistent snapshots: %+v", got)
+			}
+		}
+	}
+}
+
+func TestHistoryH32RepeatedHTTPDeadlinesThenSameReceipt(t *testing.T) {
+	srv, st := historyTestServer(t)
+	a, b := historyTestClient(t, srv), historyTestClient(t, srv)
+	base, _, _ := seededHistoryProject(t, srv, st, a, 2)
+	state := readHistoryHTTP(t, a, base+"/clips")
+	arrived, release := holdTestBoundary(t, st, "historyBeforeCommit")
+	defer release()
+	const id = "h32-delayed-confirm"
+	request := historyAsync(context.Background(), a, "POST", base+"/undo", historyBody(id, state))
+	awaitHistory(t, arrived)
+	for range 3 {
+		ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+		result := awaitHistory(t, historyAsync(ctx, b, "GET", base+"/clips?operation_id="+id, ""))
+		cancel()
+		if result.err == nil || !strings.Contains(result.err.Error(), "context deadline exceeded") {
+			t.Fatalf("confirmation behind open write transaction: %+v", result)
+		}
+	}
+	release()
+	result := awaitHistory(t, request)
+	if result.err != nil {
+		t.Fatal(result.err)
+	}
+	committed := decodeHistoryHTTP(t, result.status, result.body)
+	historyOutcome(t, committed, "applied")
+	confirmed := readHistoryHTTP(t, b, base+"/clips?operation_id="+id)
+	if confirmed.Receipt == nil || *confirmed.Receipt != *committed.Receipt ||
+		len(confirmed.Clips) != 1 || confirmed.Epoch != state.Epoch+1 {
+		t.Fatalf("manual confirmation did not see the original commit: %+v", confirmed)
+	}
+	replayed := runHistoryHTTP(t, b, base, "undo", id, state, "applied")
+	if replayed.Epoch != confirmed.Epoch || !reflect.DeepEqual(replayed.Clips, confirmed.Clips) {
+		t.Fatalf("same-ID retry applied again: %+v", replayed)
+	}
+}
+
+func TestHistoryH35SingleConnectionQueuesMarkerAndKeyframeWrites(t *testing.T) {
+	for _, kind := range []string{"markers", "keyframes"} {
+		t.Run(kind, func(t *testing.T) {
+			writeEntered := make(chan struct{}, 1)
+			observe := func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/"+kind) {
+						writeEntered <- struct{}{}
+					}
+					next.ServeHTTP(w, r)
+				})
+			}
+			srv, st := historyTestServerOnPath(t, filepath.Join(t.TempDir(), "history.db"), observe)
+			a, b := historyTestClient(t, srv), historyTestClient(t, srv)
+			base, _, _ := seededHistoryProject(t, srv, st, a, 1)
+			state := readHistoryHTTP(t, a, base+"/clips")
+			path, boundary, body := base+"/markers", "markersReadMeta", `{"position_sec":0.5}`
+			if kind == "keyframes" {
+				path = fmt.Sprintf("%s/clips/%d/keyframes", base, state.Clips[0].ID)
+				boundary, body = "keyframesReadMeta", `{"property":"brightness","time_sec":0.5,"value":0.2}`
+			}
+			arrived, release := holdTestBoundary(t, st, boundary)
+			defer release()
+			ctx := context.Background()
+			read := historyAsync(ctx, a, "GET", path, "")
+			awaitHistory(t, arrived)
+			writer := historyAsync(ctx, b, "POST", path, body, state.Epoch)
+			awaitHistory(t, writeEntered)
+			select {
+			case got := <-writer:
+				t.Fatalf("single SQLite connection published the new state mid-read: %+v", got)
+			case <-time.After(25 * time.Millisecond):
+			}
+			release()
+			decode := func(data []byte, wantVersion int64, count int) {
+				t.Helper()
+				var snapshot struct {
+					store.HistoryMeta
+					Entries map[string]any `json:"-"`
+				}
+				if err := json.Unmarshal(data, &snapshot); err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal(data, &snapshot.Entries); err != nil {
+					t.Fatal(err)
+				}
+				rows, ok := snapshot.Entries[kind].([]any)
+				if !ok || len(rows) != count || snapshot.Version != wantVersion || snapshot.Epoch != state.Epoch {
+					t.Fatalf("%s and metadata disagreed: %s", kind, data)
+				}
+			}
+			if old := awaitHistory(t, read); old.status != 200 || old.err != nil {
+				t.Fatalf("read: %+v", old)
+			} else {
+				decode(old.body, state.Version, 0)
+			}
+			if saved := awaitHistory(t, writer); saved.status != 201 || saved.err != nil {
+				t.Fatalf("write: %+v", saved)
+			}
+			code, data := historyRequest(t, a, "GET", path, "")
+			if code != 200 {
+				t.Fatalf("fresh read: %d %s", code, data)
+			}
+			decode(data, state.Version+1, 1)
+		})
+	}
+}
+
+func TestHistoryH12StructureWritersAdvanceVersion(t *testing.T) {
+	srv, st := historyTestServer(t)
+	client := historyTestClient(t, srv)
+	base, pid, source := seededHistoryProject(t, srv, st, client, 4)
+	state := readHistoryHTTP(t, client, base+"/clips")
+	left, next, spare := state.Clips[0].ID, state.Clips[1].ID, state.Clips[3].ID
+	clip := func(id int64) string { return fmt.Sprintf("/clips/%d", id) }
+	group := func(id int64) string { return fmt.Sprintf("/groups/%d", id) }
+	post := func(path, body string) {
+		t.Helper()
+		code, data := writeAtEpoch(t, client, "POST", base+path, body, state.Epoch)
+		if code != 200 {
+			t.Fatalf("%s: %d %s", path, code, data)
+		}
+		got := readHistoryHTTP(t, client, base+"/clips")
+		if got.Version != state.Version+1 || got.Epoch != state.Epoch || !got.CanUndo || got.CanRedo {
+			t.Fatalf("%s generation or stack wrong: before %+v / after %+v", path, state.HistoryMeta, got)
+		}
+		state = got
+	}
+	post("/clips/split", fmt.Sprintf(`{"clip_id":%d,"offset":30}`, left))
+	post(clip(left)+"/merge-next", "{}")
+	post("/clips/paste", fmt.Sprintf(`{"source_id":%d,"in_frame":0,"out_frame":30,"after_clip_id":%d}`, source, left))
+	post(clip(left)+"/move-dir", `{"dir":1}`)
+	post("/groups/new", fmt.Sprintf(`{"clip_id":%d}`, left))
+	groupID := st.MaxGroupID(pid)
+	post("/groups/join", fmt.Sprintf(`{"clip_id":%d,"group_id":%d}`, next, groupID))
+	post(clip(next)+"/leave-group", "{}")
+	// 单片段组可以复制，复制组有独立组号。
+	post(group(groupID)+"/duplicate", "{}")
+	duplicate := st.MaxGroupID(pid)
+	post(group(groupID)+"/move", `{"dir":1}`)
+	post(group(groupID)+"/dissolve", "{}")
+	post(group(duplicate)+"/delete", "{}")
+	replacement, err := st.CreateSource(pid, filepath.Join(t.TempDir(), "replacement.mp4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateSourceProxy(replacement.ID, "", 4, "ready"); err != nil {
+		t.Fatal(err)
+	}
+	post(clip(left)+"/replace", fmt.Sprintf(`{"source_id":%d}`, replacement.ID))
+	code, data := writeAtEpoch(t, client, "PATCH", base+clip(left)+"/transform", `{"tx":0.25}`, state.Epoch)
+	if code != 200 {
+		t.Fatalf("fixture transform: %d %s", code, data)
+	}
+	state = readHistoryHTTP(t, client, base+"/clips")
+	post(clip(left)+"/copy-attrs-to", fmt.Sprintf(`{"target_clip_ids":[%d]}`, next))
+	post("/clips/batch-delete", fmt.Sprintf(`{"ids":[%d]}`, spare))
+	post(clip(next)+"/delete", "{}")
+	plan, err := st.CreateAIPlan(pid, fmt.Sprintf(`{"version":"1","items":[{"action":"speed","clip_id":%d,"speed":2}]}`, left))
+	if err != nil {
+		t.Fatal(err)
+	}
+	post(fmt.Sprintf("/ai-plans/%d/apply", plan), "{}")
+}
+
+func TestHistoryH24ModernClientPreservesZeroVolumeThroughSplitAndCopy(t *testing.T) {
+	srv, st := historyTestServer(t)
+	client := historyTestClient(t, srv)
+	base, _, _ := seededHistoryProject(t, srv, st, client, 1)
+	state := readHistoryHTTP(t, client, base+"/clips")
+	cid := state.Clips[0].ID
+	check := func(got store.HistoryState, count int, volume float64) {
+		t.Helper()
+		if len(got.Clips) != count {
+			t.Fatalf("clips: %+v", got.Clips)
+		}
+		for _, clip := range got.Clips {
+			if clip.Volume != volume || clip.Muted {
+				t.Fatalf("volume lost: %+v", clip)
+			}
+		}
+	}
+	check(state, 1, 1)
+	code, body := writeAtEpoch(t, client, "PATCH", fmt.Sprintf("%s/clips/%d/volume", base, cid), `{"volume":0,"muted":false}`, state.Epoch)
+	if code != http.StatusOK {
+		t.Fatalf("volume save: %d %s", code, body)
+	}
+	check(decodeHistoryHTTP(t, code, body), 1, 0)
+	state = readHistoryHTTP(t, client, base+"/clips")
+	state = runHistoryHTTP(t, client, base, "undo", "h24-volume-save-undo", state, "applied")
+	check(state, 1, 1)
+	state = runHistoryHTTP(t, client, base, "redo", "h24-volume-save-redo", state, "applied")
+	check(state, 1, 0)
+	code, body = writeAtEpoch(t, client, "POST", base+"/clips/split", fmt.Sprintf(`{"clip_id":%d,"offset":30}`, cid), state.Epoch)
+	if code != http.StatusOK {
+		t.Fatalf("split: %d %s", code, body)
+	}
+	state = readHistoryHTTP(t, client, base+"/clips")
+	check(state, 2, 0)
+	state = runHistoryHTTP(t, client, base, "undo", "h24-volume-split-undo", state, "applied")
+	check(state, 1, 0)
+	state = runHistoryHTTP(t, client, base, "redo", "h24-volume-split-redo", state, "applied")
+	check(state, 2, 0)
+	code, body = historyRequest(t, client, "POST", base+"/duplicate", "{}")
+	var copied store.Project
+	if code != http.StatusOK || json.Unmarshal(body, &copied) != nil || copied.ID == 0 {
+		t.Fatalf("copy: %d %s", code, body)
+	}
+	check(readHistoryHTTP(t, client, fmt.Sprintf("%s/api/projects/%d/clips", srv.URL, copied.ID)), 2, 0)
+}
+
+func TestHistoryH12ModernAIClientPreservesRedoWhenPlanHasNoNetChanges(t *testing.T) {
+	for _, fixture := range []struct {
+		name, items   string
+		code, skipped int
+	}{
+		{"all-invalid", `{"action":"transform","clip_id":%[1]d,"fields":{"unknown_a":1,"unknown_b":1}}`, 207, 2},
+		{"reverted", `{"action":"speed","clip_id":%[1]d,"speed":2},{"action":"speed","clip_id":%[1]d,"speed":1},{"action":"transform","clip_id":%[1]d,"fields":{"unknown_field":1}}`, 207, 1},
+		{"unchanged", `{"action":"speed","clip_id":%[1]d,"speed":1}`, 200, 0},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			srv, st := historyTestServer(t)
+			client := historyTestClient(t, srv)
+			base, pid, _ := seededHistoryProject(t, srv, st, client, 1)
+			initial := readHistoryHTTP(t, client, base+"/clips")
+			target := fmt.Sprintf("%s/clips/%d/speed", base, initial.Clips[0].ID)
+			code, data := writeAtEpoch(t, client, "PATCH", target, `{"speed":2}`, initial.Epoch)
+			if code != 200 {
+				t.Fatalf("seed speed: %d %s", code, data)
+			}
+			runHistoryHTTP(t, client, base, "undo", "h12-ai-fixture-undo", readHistoryHTTP(t, client, base+"/clips"), "applied")
+			before := readHistoryHTTP(t, client, base+"/clips")
+			plan, err := st.CreateAIPlan(pid, `{"version":"1","items":[`+fmt.Sprintf(fixture.items, before.Clips[0].ID)+"]}")
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := fmt.Sprintf("%s/ai-plans/%d/apply", base, plan)
+			code, data = writeAtEpoch(t, client, "POST", path, "{}", before.Epoch)
+			var response struct {
+				Clips   []store.Clip      `json:"clips"`
+				Skipped []json.RawMessage `json:"skipped"`
+			}
+			if code != fixture.code || json.Unmarshal(data, &response) != nil || len(response.Skipped) != fixture.skipped ||
+				!reflect.DeepEqual(response.Clips, before.Clips) {
+				t.Fatalf("apply: %d %s", code, data)
+			}
+			applied, err := st.GetAIPlan(plan)
+			if err != nil || applied == nil || applied.Status != "applied" {
+				t.Fatalf("plan status: %+v %v", applied, err)
+			}
+			code, data = writeAtEpoch(t, client, "POST", path, "{}", before.Epoch)
+			if code != 200 || !reflect.DeepEqual(readHistoryHTTP(t, client, base+"/clips"), before) || !before.CanRedo {
+				t.Fatalf("no-net edit or repeated apply affected redo: %d %s", code, data)
+			}
+		})
+	}
+}
+
+func TestHistoryH28ReceiptReadFailureIsNotTerminal(t *testing.T) {
+	srv, st := historyTestServer(t)
+	client := historyTestClient(t, srv)
+	base, _, _ := seededHistoryProject(t, srv, st, client, 1)
+	code, data := historyRequest(t, client, "DELETE", base, "")
+	if code != http.StatusOK {
+		t.Fatalf("delete: %d %s", code, data)
+	}
+	const id = "h28-receipt-read-error"
+	path := base + "/clips?operation_id=" + id
+	historySQL(t, st, "ALTER TABLE history_receipts RENAME TO h28_unavailable")
+	code, data = historyRequest(t, client, "GET", path, "")
+	if code != 500 || strings.Contains(string(data), "operation_status") || strings.Contains(string(data), "project_deleted") {
+		t.Fatalf("receipt storage error was represented as terminal: %d %s", code, data)
+	}
+	historySQL(t, st, "ALTER TABLE h28_unavailable RENAME TO history_receipts")
+	if got := readHistoryHTTP(t, client, path); got.OperationStatus != "unknown" || got.Exists || got.Receipt != nil {
+		t.Fatalf("restore storage changed operation: %+v", got)
+	}
+}
+
+func TestHistoryH10HistoryPruningFailureRollsBackMarkerWrite(t *testing.T) {
+	srv, st := historyTestServer(t)
+	client := historyTestClient(t, srv)
+	base, pid, _ := seededHistoryProject(t, srv, st, client, 1)
+	for range 50 {
+		if err := st.PushHistory(pid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := readHistoryHTTP(t, client, base+"/clips")
+	historySQL(t, st, `CREATE TRIGGER h10_old_undo_trim BEFORE DELETE ON snaps WHEN OLD.stack='undo'
+		BEGIN SELECT RAISE(ABORT,'synthetic trim failure'); END`)
+	code, data := writeAtEpoch(t, client, "POST", base+"/markers", `{"position_sec":1.5}`, before.Epoch)
+	historySQL(t, st, "DROP TRIGGER h10_old_undo_trim")
+	markers, err := st.ListMarkers(pid)
+	if code != 500 || err != nil || len(markers) != 0 || !reflect.DeepEqual(readHistoryHTTP(t, client, base+"/clips"), before) {
+		t.Fatalf("undo prune failure left partial state: %d %s %+v %v", code, data, markers, err)
 	}
 }

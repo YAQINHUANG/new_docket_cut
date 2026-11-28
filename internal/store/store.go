@@ -1992,6 +1992,9 @@ func (s *Store) EditClips(ctx context.Context, projectID int64, clips []ClipInpu
 	if err != nil {
 		return nil, err
 	}
+	if len(tails) > 0 {
+		s.invokeLifecycleTestHook("editClipsBeforeTail")
+	}
 	for _, tail := range tails {
 		if err := tail(tx, after); err != nil {
 			return nil, err
