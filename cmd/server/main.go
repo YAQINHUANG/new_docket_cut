@@ -38,7 +38,7 @@ func main() {
 	} else if stagingResult.Removed+stagingResult.Protected+stagingResult.Pending+stagingResult.Failed > 0 {
 		log.Printf("cleanup stale staging: removed=%d protected=%d pending=%d failed=%d", stagingResult.Removed, stagingResult.Protected, stagingResult.Pending, stagingResult.Failed)
 	}
-	st, err := store.Open(cfg.Server.DataDir + "/app.db")
+	st, err := store.OpenWithProjectFPS(cfg.Server.DataDir+"/app.db", cfg.Project.DefaultFPS)
 	if err != nil {
 		log.Fatalf("store: %v", err)
 	}

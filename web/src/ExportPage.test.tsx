@@ -43,10 +43,10 @@ describe("ExportPage", () => {
 
   it("启动导出时按所选参数调用 startExportV2", async () => {
     vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
-    render(<ExportPage projectId={5} canExport={true} />);
+    render(<ExportPage projectId={5} canExport projectFPS={60} />);
     await act(async () => {});
     fireEvent.change(screen.getByLabelText("分辨率"), { target: { value: "4k" } });
-    fireEvent.change(screen.getByLabelText("帧率"), { target: { value: "60" } });
+    expect(screen.getByLabelText("帧率")).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
     await waitFor(() => expect(api.startExportV2).toHaveBeenCalled());
     const call = (api.startExportV2 as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
@@ -73,11 +73,16 @@ describe("ExportPage", () => {
     await waitFor(() => expect(api.startExportV2).toHaveBeenCalledWith(5, expect.objectContaining({ resolution: "custom", short_side: 480 }), undefined));
   });
 
-  it("导出帧率默认采用源真实 fps 并补入选项(不再写死 30)", () => {
-    render(<ExportPage projectId={5} canExport={true} sourceFps={50} />);
-    const sel = screen.getByLabelText("帧率") as HTMLSelectElement;
-    expect(sel.value).toBe("50");
-    expect(screen.getByRole("option", { name: "50" })).toBeTruthy();
+  it("空项目保存项目帧率，首段加入后用权威值锁定", async () => {
+    const save = vi.fn().mockResolvedValue(undefined);
+    const { rerender } = render(<ExportPage projectId={5} canExport={false} projectFPS={25} onProjectFPSChange={save} />);
+    expect(screen.getByLabelText("帧率")).toHaveValue("25");
+    await act(async () => fireEvent.change(screen.getByLabelText("帧率"), { target: { value: "50" } }));
+    expect(save).toHaveBeenCalledExactlyOnceWith(50);
+    rerender(<ExportPage projectId={5} canExport projectFPS={50} onProjectFPSChange={save} />);
+    expect(screen.getByLabelText("帧率")).toHaveValue("50");
+    expect(screen.getByLabelText("帧率")).toBeDisabled();
+    expect(screen.getByText("项目已有片段，帧率已锁定")).toBeVisible();
   });
 
   it("导出中显示进度条(running)", async () => {

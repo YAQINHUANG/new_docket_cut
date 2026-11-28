@@ -8,7 +8,7 @@ const HEALTH_CHECK_INTERVAL_MS = 30000;
 import { listSources, listClips, importSource, appendClip, pasteClip,
   splitClip, deleteClip, mergeNext, duplicateClip, moveClipDir, reorderClip, undo, redo,
   newGroup, joinGroup, leaveGroup, deleteGroup, duplicateGroup, moveGroup, dissolveGroup,
-  setTransform as apiSetTransform, setAspect as apiSetAspect, copyAttrs, replaceSource, getProject,
+  setTransform as apiSetTransform, setAspect as apiSetAspect, setProjectFPS as apiSetProjectFPS, copyAttrs, replaceSource, getProject,
   setSpeed as apiSetSpeed, setVolume as apiSetVolume, batchDeleteClips,
   freezeClip, setReverse as apiSetReverse,
   listKeyframes, addKeyframe, deleteKeyframe,
@@ -297,6 +297,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // v2.8 切片95 O-11: 变换模式开关（双指旋转/缩放/平移手势门控）
   const [transformMode, setTransformMode] = useState<'off'|'scale'|'rotate'>('off');
   const [aspect, setAspectState] = useState("16:9");
+  const [projectFPS, setProjectFPS] = useState<number>();
 
   const [playing, setPlaying] = useState(false);
   const [activeGroupId, setActiveGroupId] = useState(0);
@@ -394,6 +395,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       const current = clipsResult.clips ?? [];
       setClips(current);
       if (clipsResult.aspect_ratio) setAspectState(clipsResult.aspect_ratio);
+      if (clipsResult.project_fps) setProjectFPS(clipsResult.project_fps);
       setCanUndo(clipsResult.can_undo ?? false);
       setCanRedo(clipsResult.can_redo ?? false);
       publishMarkers(scope, markerSequence, markers);
@@ -414,6 +416,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setSources([]);
       setClips([]);
       setMarkers([]);
+      setProjectFPS(undefined);
       prevPidRef.current = projectId;
     }
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 项目切换后必须拉取远端编辑状态。
@@ -1138,6 +1141,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       scope.syncing = true;
       if (!scope.dirty.size) setClips(result.clips ?? []);
       if (result.aspect_ratio) setAspectState(result.aspect_ratio);
+      if (result.project_fps) setProjectFPS(result.project_fps);
       scope.markerMeta = scope.meta;
       scope.markerReadPublished = ++scope.markerReadSequence;
       setMarkers(result.markers ?? []);
@@ -2262,6 +2266,21 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     }
     clearLastActionSoon(); clearErrorSoon();
   }, [aspect, clearErrorSoon, clearLastActionSoon, online, projectId, getAttributeScope, runEdit, refresh]);
+  const handleProjectFPSChange = useCallback(async (fps: number) => {
+    const scope = getAttributeScope();
+    if (!online || !projectFPS || clips.length || !scope || scope.historyBusy || scope.writes.size) return;
+    try {
+      await runEdit(scope, scope.meta?.history_epoch, () => apiSetProjectFPS(projectId, fps));
+      if (getAttributeScope() === scope) setLastAction("项目帧率已更新");
+    } catch (e) {
+      if (getAttributeScope() === scope && !scope.conflicted) {
+        setLastError(formatError("更新项目帧率失败", "请确认项目时间线为空后再试。", e));
+      }
+    }
+    await refresh();
+    clearLastActionSoon(); clearErrorSoon();
+  }, [getAttributeScope, online, projectFPS, clips.length, runEdit, projectId, refresh, clearLastActionSoon, clearErrorSoon]);
+
   const handleCopyAttrs = useCallback(async () => {
     const writeScope = getAttributeScope();
     const writeEpoch = writeScope?.meta?.history_epoch;
@@ -2677,7 +2696,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         <div style={{ paddingBottom: 12 }}>
       <div style={{ height: 12 }} />
       <Suspense fallback={<div style={{ padding: 12, color: "var(--color-text-muted)" }}>加载导出面板...</div>}>
-        <ExportPage key={projectId} projectId={projectId} canExport={clips.length > 0} aspect={aspect} sourceFps={currentFps} durationSec={timelineEndSec} onBackToEdit={handleBackToEdit} />
+        <ExportPage key={projectId} projectId={projectId} canExport={clips.length > 0} aspect={aspect} projectFPS={projectFPS} onProjectFPSChange={online && !historyBusy && projectFPS ? handleProjectFPSChange : undefined} durationSec={timelineEndSec} onBackToEdit={handleBackToEdit} />
       </Suspense>
       <div style={{ borderTop: "1px solid var(--color-border)", marginTop: 8, paddingTop: 8 }}>
         <div style={{ fontSize: 13, color: "var(--color-text-muted)", marginBottom: 4 }}>存储管理</div>

@@ -277,3 +277,150 @@ func TestS3ExportRejectsInvalidProductOptions(t *testing.T) {
 		t.Fatalf("非法参数留下导出任务: %+v %v", records, err)
 	}
 }
+
+func TestS3ProjectFPSLockAndFailedWritePreserveHistory(t *testing.T) {
+	srv, st := historyTestServer(t)
+	client := historyTestClient(t, srv)
+	base, pid, sourceID := seededHistoryProject(t, srv, st, client, 0)
+	write := func(method, path, body string, epoch int64, want int) {
+		t.Helper()
+		status, result := writeAtEpoch(t, client, method, base+path, body, epoch)
+		if status != want {
+			t.Fatalf("%s %s: %d != %d: %s", method, path, status, want, result)
+		}
+	}
+	before := readHistoryHTTP(t, client, base+"/clips")
+	if before.ProjectFPS != 30 || before.CanUndo {
+		t.Fatalf("新空项目状态 %+v", before)
+	}
+	if _, err := st.Exec(`CREATE TRIGGER hold_project_rate BEFORE UPDATE OF project_fps ON projects
+		BEGIN SELECT RAISE(ABORT, 'test: simulated database write failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	write(http.MethodPut, "/fps", `{"fps":25}`, before.Epoch, http.StatusInternalServerError)
+	failed := readHistoryHTTP(t, client, base+"/clips")
+	if failed.ProjectFPS != 30 || failed.Version != before.Version || failed.CanUndo {
+		t.Fatalf("失败写入污染了历史: %+v", failed)
+	}
+	if _, err := st.Exec("DROP TRIGGER hold_project_rate"); err != nil {
+		t.Fatal(err)
+	}
+	write(http.MethodPut, "/fps", `{"fps":25}`, before.Epoch, http.StatusOK)
+	write(http.MethodPost, "/clips", fmt.Sprintf(`{"source_id":%d}`, sourceID), before.Epoch, http.StatusCreated)
+	locked := readHistoryHTTP(t, client, base+"/clips")
+	if locked.ProjectFPS != 25 || len(locked.Clips) != 1 || locked.Clips[0].FrameFPS != 30 {
+		t.Fatalf("项目和源帧率应分别持久化: %+v", locked)
+	}
+	write(http.MethodPut, "/fps", `{"fps":50}`, locked.Epoch, http.StatusConflict)
+	write(http.MethodPost, "/export", `{"fps":60,"resolution":"480p"}`, locked.Epoch, http.StatusConflict)
+	if records, err := st.ListExports(pid); err != nil || len(records) != 0 {
+		t.Fatalf("冲突请求创建了编码任务: %+v %v", records, err)
+	}
+	current := readHistoryHTTP(t, client, base+"/clips")
+	if current.Version != locked.Version || current.ProjectFPS != locked.ProjectFPS {
+		t.Fatalf("被拒绝请求推进了版本或改了项目帧率: %+v", current)
+	}
+	status, payload := historyRequest(t, client, http.MethodPost, base+"/duplicate", "")
+	var copy store.Project
+	if status != http.StatusOK || json.Unmarshal(payload, &copy) != nil || copy.ProjectFPS != 25 {
+		t.Fatalf("副本帧率: %d %s", status, payload)
+	}
+	undo := submitFreshHistory(t, client, base, "undo", "s3-project-fps-undo-append")
+	undo.Body.Close()
+	empty := readHistoryHTTP(t, client, base+"/clips")
+	write(http.MethodPut, "/fps", `{"fps":50}`, locked.Epoch, http.StatusConflict)
+	write(http.MethodPut, "/fps", `{"fps":50}`, empty.Epoch, http.StatusOK)
+	newRate := readHistoryHTTP(t, client, base+"/clips")
+	if newRate.ProjectFPS != 50 || len(newRate.Clips) != 0 || newRate.CanRedo {
+		t.Fatalf("空项目的帧率修改未冲掉旧编辑分支: %+v", newRate)
+	}
+}
+
+func TestS3MixedHistoryFiftyStepsReopenUndoRedo(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mixed.db")
+	srv, st := historyTestServerOnPath(t, path)
+	client := historyTestClient(t, srv)
+	base, pid, sourceID := seededHistoryProject(t, srv, st, client, 0)
+
+	snapshot := func(s *store.Store) string {
+		t.Helper()
+		timeline, err := s.ReadExportTimeline(t.Context(), pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		markers, err := s.ListMarkers(pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal([]any{timeline.Project.Name, timeline.Project.AspectRatio, timeline.Project.ProjectFPS, timeline.Clips, markers, timeline.Keyframes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	snapshots := []string{snapshot(st)}
+	save := func(method, suffix, body string, want int) {
+		t.Helper()
+		before := readHistoryHTTP(t, client, base+"/clips")
+		status, data := writeAtEpoch(t, client, method, base+suffix, body, before.Epoch)
+		if status != want {
+			t.Fatalf("%s %s: %d %s", method, suffix, status, data)
+		}
+		after := readHistoryHTTP(t, client, base+"/clips")
+		if after.Version != before.Version+1 {
+			t.Fatalf("%s version %d -> %d", suffix, before.Version, after.Version)
+		}
+		snapshots = append(snapshots, snapshot(st))
+	}
+	save(http.MethodPut, "/fps", `{"fps":24}`, 200)
+	save(http.MethodPut, "/rename", `{"name":"混合时间线"}`, 200)
+	save(http.MethodPut, "/aspect", `{"ratio":"9:16"}`, 200)
+	for range 2 {
+		save(http.MethodPost, "/clips", fmt.Sprintf(`{"source_id":%d}`, sourceID), 201)
+	}
+	a := readHistoryHTTP(t, client, base+"/clips").Clips
+	clip := fmt.Sprintf("/clips/%d", a[0].ID)
+	save(http.MethodPatch, clip+"/speed", `{"speed":2}`, 200)
+	save(http.MethodPatch, clip+"/volume", `{"volume":0,"muted":true}`, 200)
+	save(http.MethodPatch, clip+"/transform", `{"fit_mode":"custom","scale":0.75,"rotation":90,"flip_h":true}`, 200)
+	save(http.MethodPatch, clip+"/reverse", `{"reverse":true}`, 200)
+	save(http.MethodPost, "/markers", `{"position_sec":0.25,"label":"开场"}`, 201)
+	save(http.MethodPost, clip+"/keyframes", `{"property":"brightness","time_sec":0.25,"value":0.15}`, 201)
+	save(http.MethodPost, clip+"/reorder", `{"before_clip_id":0}`, 200)
+	save(http.MethodPost, "/clips/batch-delete", fmt.Sprintf(`{"ids":[%d]}`, a[1].ID), 200)
+	for i := len(snapshots) - 1; i < 52; i++ {
+		if i%2 == 0 {
+			save(http.MethodPut, "/rename", fmt.Sprintf(`{"name":"镜头 %d"}`, i), 200)
+		} else {
+			save(http.MethodPatch, clip+"/transform", fmt.Sprintf(`{"tx":%.2f}`, float64(i)/100), 200)
+		}
+	}
+
+	srv.Close()
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopen, reopenedStore := historyTestServerOnPath(t, path)
+	reopenedClient := historyTestClient(t, reopen)
+	reopenedBase := fmt.Sprintf("%s/api/projects/%d", reopen.URL, pid)
+	compare := func(step int) {
+		t.Helper()
+		if got := snapshot(reopenedStore); got != snapshots[step] {
+			t.Fatalf("第 %d 步状态不一致\n%s\n%s", step, got, snapshots[step])
+		}
+	}
+	compare(52)
+	for step := 51; step >= 2; step-- {
+		r := submitFreshHistory(t, reopenedClient, reopenedBase, "undo", fmt.Sprintf("s3-mixed-history-undo-%02d", step))
+		r.Body.Close()
+		compare(step)
+	}
+	if after := readHistoryHTTP(t, reopenedClient, reopenedBase+"/clips"); after.CanUndo || !after.CanRedo {
+		t.Fatalf("50 步边界不一致: %+v", after)
+	}
+	for step := 3; step <= 52; step++ {
+		r := submitFreshHistory(t, reopenedClient, reopenedBase, "redo", fmt.Sprintf("s3-mixed-history-redo-%02d", step))
+		r.Body.Close()
+		compare(step)
+	}
+}

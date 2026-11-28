@@ -51,7 +51,7 @@ export const _resetApiBaseForTest = () => {
   apiBase = "";
 };
 
-export type Project = { id: number; name: string; aspect_ratio?: string };
+export type Project = { id: number; name: string; aspect_ratio?: string; project_fps?: number };
 export type Source = {
   id: number;
   project_id?: number;
@@ -312,6 +312,7 @@ export type HistoryReceipt = HistoryIntent & HistoryMeta & {
   outcome: "applied" | "conflict" | "nothing_to_undo" | "nothing_to_redo" | "project_deleted";
 };
 export type HistoryState = Partial<HistoryMeta> & {
+  project_fps?: number;
   aspect_ratio?: string;
   clips: Clip[];
   can_undo?: boolean;
@@ -604,6 +605,13 @@ export const setTransform = (pid: number, cid: number, t: ClipTransform) =>
     credentials: "include",
     body: JSON.stringify(t),
   }).then(j<{ clips: Clip[] }>);
+export const setProjectFPS = (pid: number, fps: number) =>
+  fetchWithTimeout(apiUrl(`/api/projects/${pid}/fps`), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ fps }),
+  }).then(j<{ project_fps: number }>);
 export const setAspect = (pid: number, ratio: string) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/aspect`), {
     method: "PUT",

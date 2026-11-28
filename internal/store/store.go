@@ -34,8 +34,9 @@ var (
 
 // Store 封装 SQLite 数据访问。mu 用于保护需要读-改-写串行化的操作（如权重更新），避免并发丢失更新 (L-05)。
 type Store struct {
-	db *sql.DB
-	mu sync.Mutex
+	db                *sql.DB
+	mu                sync.Mutex
+	defaultProjectFPS int
 	// sourcePathLeases 保护 Source 路径生命周期与物理 cleanup 之间的并发关系。
 	sourcePathLeases *sourcePathLeaseManager
 	// lifecycleTestHook 仅供确定性并发测试固定交错窗口；生产默认 nil，不参与业务控制流。
@@ -50,6 +51,7 @@ type Project struct {
 	ID          int64  `json:"id"`
 	Name        string `json:"name"`
 	AspectRatio string `json:"aspect_ratio"`
+	ProjectFPS  int    `json:"project_fps"`
 	Version     int    `json:"version"`
 }
 type Source struct {
@@ -191,6 +193,11 @@ CREATE TABLE IF NOT EXISTS clips (
   sort_order INTEGER NOT NULL);`
 
 func Open(path string) (*Store, error) {
+	return OpenWithProjectFPS(path, 30)
+}
+
+// OpenWithProjectFPS 使用服务的默认帧率初始化新项目和没有项目帧率的旧项目。
+func OpenWithProjectFPS(path string, defaultFPS int) (*Store, error) {
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		return nil, err
@@ -216,7 +223,7 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("set foreign_keys: %w", err)
 	}
 	db.SetMaxOpenConns(1) // SQLite 写串行，单连接避免锁冲突
-	st := &Store{db: db, sourcePathLeases: newSourcePathLeaseManager()}
+	st := &Store{db: db, defaultProjectFPS: normalizeDefaultProjectFPS(defaultFPS), sourcePathLeases: newSourcePathLeaseManager()}
 	ensureColumns := func(table string, columns [][2]string) error {
 		for _, column := range columns {
 			if err := st.ensureColumn(table, column[0], column[1]); err != nil {
@@ -435,6 +442,9 @@ func Open(path string) (*Store, error) {
 	if err := st.migrateHistorySchema(); err != nil {
 		return nil, err
 	}
+	if err := st.migrateProjectFPS(); err != nil {
+		return nil, err
+	}
 	if err := verifyRequiredSchema(st.db); err != nil {
 		return nil, err
 	}
@@ -493,7 +503,7 @@ var requiredSchemaChecks = []struct {
 	table string
 	query string
 }{
-	{"projects", `SELECT id,name,version,aspect_ratio,history_epoch FROM projects LIMIT 0`},
+	{"projects", `SELECT id,name,version,aspect_ratio,history_epoch,project_fps FROM projects LIMIT 0`},
 	{"sources", `SELECT id,project_id,path,proxy_path,duration_sec,status,import_generation,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path FROM sources LIMIT 0`},
 	{"clips", `SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse FROM clips LIMIT 0`},
 	{"snaps", `SELECT project_id,stack,seq,json FROM snaps LIMIT 0`},
@@ -588,12 +598,12 @@ func nzf(v, def float64) float64 {
 }
 
 func (s *Store) CreateProject(name string) (*Project, error) {
-	r, err := s.db.Exec("INSERT INTO projects(name) VALUES(?)", name)
+	r, err := s.db.Exec("INSERT INTO projects(name,project_fps) VALUES(?,?)", name, s.defaultProjectFPS)
 	if err != nil {
 		return nil, err
 	}
 	id, _ := r.LastInsertId()
-	return &Project{ID: id, Name: name}, nil
+	return &Project{ID: id, Name: name, AspectRatio: "16:9", ProjectFPS: s.defaultProjectFPS}, nil
 }
 
 func (s *Store) SetAspectRatio(id int64, r string) error {
@@ -706,7 +716,8 @@ func (s *Store) duplicateProjectDataLocked(ctx context.Context, srcPID, dstPID i
 	}
 	defer tx.Rollback()
 	var sourceName, sourceAspect string
-	if err := tx.QueryRow("SELECT name,aspect_ratio FROM projects WHERE id=?", srcPID).Scan(&sourceName, &sourceAspect); err != nil {
+	var sourceFPS int
+	if err := tx.QueryRow("SELECT name,aspect_ratio,project_fps FROM projects WHERE id=?", srcPID).Scan(&sourceName, &sourceAspect, &sourceFPS); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrProjectNotFound
 		}
@@ -715,7 +726,7 @@ func (s *Store) duplicateProjectDataLocked(ctx context.Context, srcPID, dstPID i
 	var target Project
 	if dstPID == 0 {
 		target.Name = sourceName + "(副本)"
-		result, err := tx.Exec("INSERT INTO projects(name,aspect_ratio,history_epoch) VALUES(?,?,1)", target.Name, sourceAspect)
+		result, err := tx.Exec("INSERT INTO projects(name,aspect_ratio,history_epoch,project_fps) VALUES(?,?,1,?)", target.Name, sourceAspect, sourceFPS)
 		if err != nil {
 			return nil, err
 		}
@@ -726,7 +737,7 @@ func (s *Store) duplicateProjectDataLocked(ctx context.Context, srcPID, dstPID i
 		s.invokeLifecycleTestHook("duplicateProjectInserted")
 	}
 	target.ID = dstPID
-	if err := tx.QueryRow("SELECT name,aspect_ratio FROM projects WHERE id=?", dstPID).Scan(&target.Name, &target.AspectRatio); err != nil {
+	if err := tx.QueryRow("SELECT name,aspect_ratio,project_fps FROM projects WHERE id=?", dstPID).Scan(&target.Name, &target.AspectRatio, &target.ProjectFPS); err != nil {
 		return nil, err
 	}
 	srcClips, err := listClips(tx, srcPID)
@@ -829,9 +840,13 @@ func (s *Store) duplicateProjectDataLocked(ctx context.Context, srcPID, dstPID i
 }
 
 func (s *Store) GetProject(id int64) (*Project, error) {
+	return getProject(s.db, id)
+}
+
+func getProject(q historyQueryer, id int64) (*Project, error) {
 	var p Project
-	err := s.db.QueryRow("SELECT id,name,aspect_ratio,version FROM projects WHERE id=?", id).
-		Scan(&p.ID, &p.Name, &p.AspectRatio, &p.Version)
+	err := q.QueryRow("SELECT id,name,aspect_ratio,version,project_fps FROM projects WHERE id=?", id).
+		Scan(&p.ID, &p.Name, &p.AspectRatio, &p.Version, &p.ProjectFPS)
 	if err != nil {
 		return nil, err
 	}
@@ -1132,7 +1147,11 @@ func (s *Store) DeleteDuplicateSourceIfCurrent(id, projectID, generation, candid
 }
 
 func (s *Store) ListSources(projectID int64) ([]Source, error) {
-	rows, err := s.db.Query("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path FROM sources WHERE project_id=? ORDER BY id", projectID)
+	return listSources(s.db, projectID)
+}
+
+func listSources(q historyQueryer, projectID int64) ([]Source, error) {
+	rows, err := q.Query("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path FROM sources WHERE project_id=? ORDER BY id", projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -2336,6 +2355,7 @@ func TransferKeyframesInTx(tx *sql.Tx, fromClipID, toClipID int64, shouldTransfe
 type SnapshotData struct {
 	// 旧快照的字段缺失时保留当前项目属性。
 	ProjectName *string     `json:"project_name,omitempty"`
+	ProjectFPS  int         `json:"project_fps,omitempty"`
 	AspectRatio *string     `json:"aspect_ratio,omitempty"`
 	Clips       []ClipInput `json:"clips"`
 	// P1-1 v3.5: 移除 omitempty，空切片序列化为 [] 而非省略字段，
@@ -2381,10 +2401,11 @@ func snapshotProject(q historyQueryer, projectID int64) (SnapshotData, error) {
 		markers = []Marker{}
 	}
 	var name, aspect string
-	if err := q.QueryRow("SELECT name,aspect_ratio FROM projects WHERE id=?", projectID).Scan(&name, &aspect); err != nil {
+	var fps int
+	if err := q.QueryRow("SELECT name,aspect_ratio,project_fps FROM projects WHERE id=?", projectID).Scan(&name, &aspect, &fps); err != nil {
 		return SnapshotData{}, err
 	}
-	return SnapshotData{Clips: clips, Keyframes: kfs, Markers: markers, ProjectName: &name, AspectRatio: &aspect}, nil
+	return SnapshotData{Clips: clips, Keyframes: kfs, Markers: markers, ProjectName: &name, AspectRatio: &aspect, ProjectFPS: fps}, nil
 }
 
 // restoreProjectTx 恢复项目的完整状态（片段+关键帧），使用外部传入的 tx (T2)。
@@ -2392,6 +2413,11 @@ func snapshotProject(q historyQueryer, projectID int64) (SnapshotData, error) {
 func (s *Store) restoreProjectTx(tx *sql.Tx, projectID int64, data SnapshotData) error {
 	if data.ProjectName != nil || data.AspectRatio != nil {
 		if _, err := updateProjectMetadata(tx, projectID, data.ProjectName, data.AspectRatio); err != nil {
+			return err
+		}
+	}
+	if data.ProjectFPS != 0 {
+		if _, err := tx.Exec("UPDATE projects SET project_fps=? WHERE id=? AND project_fps<>?", data.ProjectFPS, projectID, data.ProjectFPS); err != nil {
 			return err
 		}
 	}

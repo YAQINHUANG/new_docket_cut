@@ -133,7 +133,7 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		dur0 := rawDur / speed // 调速后实际时长
 		// 背景：blur 模式用源视频模糊版，否则用黑底
 		if c.FitMode == "blur" {
-			// 模糊背景：源视频缩放到输出尺寸 + boxblur（也需调速）。
+			// 模糊背景沿用预览的等比覆盖，略放大后从中心裁切。
 			// 背景层有意不应用 flip/eq/rotate，因模糊后视觉差异不可见 (P2-7)。
 			fmt.Fprintf(&fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS", i, trimNum(c.InSec), trimNum(c.OutSec))
 			if speed != 1.0 {
@@ -141,7 +141,9 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 			}
 			// scale 移到 reverse 之前：reverse 滤镜会缓冲整段片段到内存，
 			// 先 scale 到输出分辨率可避免 4K 源倒放时 OOM（4K 41s ≈ 15GB）
-			fmt.Fprintf(&fc, ",scale=%d:%d", o.OutW, o.OutH)
+			bgW, bgH := int(math.Ceil(float64(o.OutW)*0.55))*2, int(math.Ceil(float64(o.OutH)*0.55))*2
+			fmt.Fprintf(&fc, ",scale=%d:%d:force_original_aspect_ratio=increase:force_divisible_by=2,crop=%d:%d",
+				bgW, bgH, o.OutW, o.OutH)
 			// 倒放：模糊背景也需 reverse，与前景保持一致 (L-15 H-3 修复)
 			if c.Reverse {
 				fc.WriteString(",reverse")
@@ -190,7 +192,12 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 			fmt.Fprintf(&fc, ",colorbalance=rs=%s:bs=%s:gs=%s",
 				trimNum(temp*0.3), trimNum(-temp*0.3), trimNum(tint*0.3))
 		}
-		switch int(c.Rotation) % 360 {
+		angle := math.Mod(c.Rotation, 360)
+		if angle < 0 {
+			angle += 360
+		}
+		switch angle {
+		case 0:
 		case 90:
 			fc.WriteString(",transpose=1")
 		case 180:
@@ -198,9 +205,10 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		case 270:
 			fc.WriteString(",transpose=2")
 		default:
-			if c.Rotation != 0 {
-				fmt.Fprintf(&fc, ",rotate=%s", trimNum(c.Rotation*3.14159265/180))
-			}
+			// 预览按画布裁边，自由旋转的前景先保留扩展边界与透明边角。
+			radians := trimNum(angle * math.Pi / 180)
+			fmt.Fprintf(&fc, ",format=yuva420p,rotate=a=%s:ow=ceil(rotw(%s)/2)*2:oh=ceil(roth(%s)/2)*2:c=none",
+				radians, radians, radians)
 		}
 		fmt.Fprintf(&fc, "[fg%d];", i)
 		fmt.Fprintf(&fc, "[bg%d][fg%d]overlay=x=(W-w)/2+%s*W:y=(H-h)/2+%s*H:shortest=1[v%d];",

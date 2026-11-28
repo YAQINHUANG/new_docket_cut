@@ -41,6 +41,7 @@ type HistoryReceipt struct {
 type HistoryState struct {
 	HistoryMeta
 	AspectRatio     string          `json:"aspect_ratio,omitempty"`
+	ProjectFPS      int             `json:"project_fps,omitempty"`
 	Exists          bool            `json:"project_exists"`
 	Clips           []Clip          `json:"clips"`
 	CanUndo         bool            `json:"can_undo"`
@@ -211,7 +212,7 @@ func readHistoryState(tx *sql.Tx, projectID int64, receipt *HistoryReceipt) (His
 		return HistoryState{}, err
 	}
 	state.Exists = true
-	if err := tx.QueryRow("SELECT aspect_ratio FROM projects WHERE id=?", projectID).Scan(&state.AspectRatio); err != nil {
+	if err := tx.QueryRow("SELECT aspect_ratio,project_fps FROM projects WHERE id=?", projectID).Scan(&state.AspectRatio, &state.ProjectFPS); err != nil {
 		return HistoryState{}, err
 	}
 	state.Clips, err = listClips(tx, projectID)

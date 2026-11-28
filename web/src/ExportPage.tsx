@@ -57,12 +57,10 @@ const REPORT_ACTION_LABELS: Record<string, string> = {
 
 // 导出页：选择参数 → 导出 → 轮询进度 → 结果/重试/降参重试 → 已导出管理。
 // aspect 用于按当前输出比例计算各分辨率档位的真实宽高(bug7)。
-export const ExportPage = memo(function ExportPage({ projectId, canExport, aspect = "16:9", sourceFps, durationSec = 0, onBackToEdit }: { projectId: number; canExport: boolean; aspect?: string; sourceFps?: number; durationSec?: number; onBackToEdit?: (projectId: number) => void }) {
-  const defaultFps = sourceFps && sourceFps >= 1 ? Math.min(60, Math.max(20, Math.round(sourceFps))) : 30;
+export const ExportPage = memo(function ExportPage({ projectId, canExport, aspect = "16:9", projectFPS = 30, onProjectFPSChange, durationSec = 0, onBackToEdit }: { projectId: number; canExport: boolean; aspect?: string; projectFPS?: number; onProjectFPSChange?: (fps: number) => Promise<void>; durationSec?: number; onBackToEdit?: (projectId: number) => void }) {
   const [resolution, setResolution] = useState("1080p");
   const [customShortSide, setCustomShortSide] = useState("1080");
-  const [fps, setFps] = useState(defaultFps);
-  const fpsUserTouched = useRef(false);
+  const [savingFPS, setSavingFPS] = useState(false);
   const [bitrate, setBitrate] = useState("");
   const [vcodec, setVcodec] = useState("");
   // v5.15 P-07: status 扩展 "cancelled"（用户主动取消，与 failed 区分，文案更友好）
@@ -123,16 +121,17 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   const invalidSize = resolution === "custom" && !customValid;
   const shortSide = resolution === "custom" ? customSize : outTier?.short;
   const [outW, outH] = shortSide && !invalidSize ? outputDims(aspect, shortSide) : [0, 0];
-  // 输出帧率选项：基础档位 + 源真实 fps(若不在基础档位中则补入)
-  // 选项始终包含基础档位 + 源真实 fps + 用户当前选择的 fps，避免切换片段后下拉为空(孤值)
-  const fpsOptions = useMemo(() => {
-    const set = new Set(FPS_OPTIONS);
-    set.add(defaultFps);
-    set.add(fps); // 用户已选的值也在选项内
-    return [...set].sort((a, b) => a - b);
-  }, [defaultFps, fps]);
-  // 源 fps 异步加载后同步默认帧率，除非用户已手动选择
-  useEffect(() => { if (!fpsUserTouched.current) setFps(defaultFps); }, [defaultFps]);
+  const fpsOptions = [...new Set([...FPS_OPTIONS, projectFPS])].sort((a, b) => a - b);
+
+  async function changeProjectFPS(fps: number) {
+    if (canExport || savingFPS || !onProjectFPSChange || fps === projectFPS) return;
+    setSavingFPS(true);
+    try {
+      await onProjectFPSChange(fps);
+    } finally {
+      if (mountedRef.current) setSavingFPS(false);
+    }
+  }
 
   const stopTracking = useCallback(() => {
     if (pollTimerRef.current) {
@@ -209,7 +208,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   }, [stalledDialog]);
 
   function params(): ExportParams {
-    return { resolution, fps, bitrate, vcodec, ...(resolution === "custom" ? { short_side: customSize } : {}) };
+    return { resolution, fps: projectFPS, bitrate, vcodec, ...(resolution === "custom" ? { short_side: customSize } : {}) };
   }
 
   // 导出入口：先调用 exportCheck 检测源文件可用性
@@ -508,9 +507,11 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
           <span id="exp-short-side-help" style={{ gridColumn: "2" }}>480–2160 之间的偶数</span>
         </>}
         <label htmlFor="exp-fps">帧率</label>
-        <select id="exp-fps" style={{ fontSize: 16 }} value={fps} onChange={(e) => { fpsUserTouched.current = true; setFps(Number(e.target.value)); }}>
+        <select id="exp-fps" style={{ fontSize: 16 }} value={projectFPS} disabled={canExport || savingFPS || !onProjectFPSChange}
+          aria-describedby={canExport ? "exp-fps-lock" : undefined} onChange={(e) => { void changeProjectFPS(Number(e.target.value)); }}>
           {fpsOptions.map((f) => <option key={f} value={f}>{f}</option>)}
         </select>
+        {canExport && <span id="exp-fps-lock" style={{ gridColumn: "2" }}>项目已有片段，帧率已锁定</span>}
         <label htmlFor="exp-br">码率</label>
         <select id="exp-br" style={{ fontSize: 16 }} value={bitrate} onChange={(e) => setBitrate(e.target.value)}>
           <option value="">自动</option>
@@ -529,7 +530,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       </div>
 
       <div style={{ fontSize: 12, color: "var(--color-text-muted)", marginTop: 6 }}>
-        将导出: {outW}×{outH} · {fps}fps · {bitrate || "自动码率"} · MP4 · 时长 {fmtDuration(durationSec)}
+        将导出: {outW}×{outH} · {projectFPS}fps · {bitrate || "自动码率"} · MP4 · 时长 {fmtDuration(durationSec)}
       </div>
 
       <div style={{ marginTop: 8, display: "flex", gap: 8 }}>

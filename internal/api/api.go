@@ -711,6 +711,7 @@ func (s *server) registerRoutes(r *gin.Engine) {
 	authed.POST("/projects/:id/close", s.closeHandler)
 	authed.PATCH("/projects/:id/clips/:cid/transform", s.transformHandler)
 	authed.PUT("/projects/:id/aspect", s.aspectHandler)
+	authed.PUT("/projects/:id/fps", s.projectFPSHandler)
 	authed.POST("/projects/:id/clips/:cid/copy-attrs-to", s.copyAttrsHandler)
 	authed.POST("/projects/:id/clips/:cid/replace", s.replaceHandler)
 	authed.PATCH("/projects/:id/clips/:cid/speed", s.setClipSpeed)
@@ -3051,12 +3052,9 @@ func (s *server) export(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported resolution"})
 		return
 	}
-	if body.Fps != 0 && (body.Fps < 20 || body.Fps > 60) {
+	if body.Fps != 0 && !store.ValidProjectFPS(body.Fps) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "fps must be between 20 and 60"})
 		return
-	}
-	if c.Query("downscale") == "1080" {
-		body.Resolution = "1080p" // 手动降参重试
 	}
 	// v5.12 P-06: 配额写拒绝 — 开始导出前校验是否超配额（导出文件可能很大）
 	if exceeded, qerr := s.checkQuotaExceeded(); qerr != nil {
@@ -3066,36 +3064,30 @@ func (s *server) export(c *gin.Context) {
 		return
 	}
 
-	clips, err := s.d.Store.ListClips(pid)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("list clips", err)})
+	snapshot, err := s.d.Store.ReadExportTimeline(c.Request.Context(), pid)
+	if errors.Is(err, sql.ErrNoRows) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
 	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("read export timeline", err)})
+		return
+	}
+	clips := snapshot.Clips
 	if len(clips) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "no clips"})
 		return
 	}
-	proj, err := s.d.Store.GetProject(pid)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("get project", err)})
+	fps := snapshot.Project.ProjectFPS
+	if body.Fps != 0 && body.Fps != fps {
+		c.JSON(http.StatusConflict, gin.H{"error": "导出帧率须与项目帧率一致", "code": "project_fps_locked", "project_fps": fps})
 		return
-	}
-	aspect := "16:9"
-	if proj != nil && proj.AspectRatio != "" {
-		aspect = proj.AspectRatio
 	}
 	shortSide := resolutionShortSide(body.Resolution)
 	if strings.EqualFold(body.Resolution, "custom") {
 		shortSide = body.ShortSide
 	}
-	outW, outH := outputDims(aspect, shortSide)
-	fps := body.Fps
-	if fps <= 0 {
-		fps = s.d.FPS
-	}
-	if fps < 20 {
-		fps = 20
-	}
+	outW, outH := outputDims(snapshot.Project.AspectRatio, shortSide)
 	bitrate := body.Bitrate
 	if bitrate == "" {
 		bitrate = defaultBitrate(shortSide)
@@ -3130,11 +3122,7 @@ func (s *server) export(c *gin.Context) {
 		srcPath  string
 		srcFps   float64
 	}
-	allSources, err := s.d.Store.ListSources(pid)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "load sources failed"})
-		return
-	}
+	allSources := snapshot.Sources
 	srcMap := make(map[int64]*store.Source, len(allSources))
 	for i := range allSources {
 		srcMap[allSources[i].ID] = &allSources[i]
@@ -3235,13 +3223,8 @@ func (s *server) export(c *gin.Context) {
 
 	// 加载项目所有关键帧并分配到对应片段 (L-20)。
 	// 关键帧读取失败时拒绝导出，避免动画静默丢失后生成错误成片。
-	allKfs, kfErr := s.d.Store.ListKeyframesByProject(pid)
-	if kfErr != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("list keyframes for export", kfErr)})
-		return
-	}
 	clipKfs := make(map[int64][]media.ExportKeyframe)
-	for _, kf := range allKfs {
+	for _, kf := range snapshot.Keyframes {
 		clipKfs[kf.ClipID] = append(clipKfs[kf.ClipID], media.ExportKeyframe{
 			Property: kf.Property, TimeSec: kf.TimeSec, Value: kf.Value, Easing: kf.Easing,
 		})
@@ -6691,6 +6674,34 @@ func (s *server) aspectHandler(c *gin.Context) {
 	}
 	s.logAction(c, pid, "aspect", 0, mustJSON(map[string]any{"ratio": body.Ratio}))
 	c.JSON(200, gin.H{"ok": true})
+}
+
+func (s *server) projectFPSHandler(c *gin.Context) {
+	pid := pathID(c)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	var body struct {
+		FPS int `json:"fps"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || !store.ValidProjectFPS(body.FPS) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "项目帧率须为 20–60 之间的整数"})
+		return
+	}
+	s.refreshSessionLock(c, pid)
+	err := s.withEditLock(c, pid, func() error {
+		return s.d.Store.SetProjectFPS(c.Request.Context(), pid, body.FPS)
+	})
+	switch {
+	case err == nil:
+		c.JSON(http.StatusOK, gin.H{"project_fps": body.FPS})
+	case errors.Is(err, store.ErrProjectFPSLocked):
+		c.JSON(http.StatusConflict, gin.H{"error": "项目已有片段，帧率已锁定", "code": "project_fps_locked"})
+	case writeHistoryFenceError(c, err):
+	default:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("set project frame rate", err)})
+	}
 }
 
 func (s *server) copyAttrsHandler(c *gin.Context) {
