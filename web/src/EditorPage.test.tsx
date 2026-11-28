@@ -1,7 +1,8 @@
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { memo, useState } from "react";
-import { undo as apiUndo, redo as apiRedo } from "./api";
+import { apiUrl, undo as apiUndo, redo as apiRedo } from "./api";
+import type { Clip, HistoryIntent, HistoryState } from "./api";
 
 // 用 vi.hoisted 声明可在 vi.mock factory 中引用的可配置 mock
 const {
@@ -12,6 +13,10 @@ const {
   mockSetAspect,
   mockListSources,
   mockListClips,
+  mockHistoryPreparation,
+  mockHistoryConfirmation,
+  mockUndo,
+  mockRedo,
   mockAddKeyframe,
   mockListKeyframes,
   mockDeleteKeyframe,
@@ -53,12 +58,16 @@ const {
   timelinePropsHolder,
 } = vi.hoisted(() => ({
   mockClipAtSec: vi.fn<(p: number, s: number) => unknown>(() => null),
-  mockSetSpeed: vi.fn(() => Promise.resolve({ clips: [] })),
+  mockSetSpeed: vi.fn<(pid: number, cid: number, speed: number) => Promise<{ clips: Partial<Clip>[] }>>(() => Promise.resolve({ clips: [] })),
   mockSetVolume: vi.fn(() => Promise.resolve({ clips: [] })),
   mockSetTransform: vi.fn(() => Promise.resolve({})),
   mockSetAspect: vi.fn(() => Promise.resolve({})),
   mockListSources: vi.fn(),
   mockListClips: vi.fn(),
+  mockHistoryPreparation: vi.fn(),
+  mockHistoryConfirmation: vi.fn(),
+  mockUndo: vi.fn(),
+  mockRedo: vi.fn(),
   mockAddKeyframe: vi.fn<(p: number, c: number, prop: string, t: number, v: number) => Promise<unknown>>(() => Promise.resolve({ id: 1, clip_id: 9, property: "scale", time_sec: 0, value: 1, easing: "linear" })),
   mockListKeyframes: vi.fn<(p: number, c: number) => Promise<unknown[]>>(() => Promise.resolve([])),
   mockDeleteKeyframe: vi.fn(() => Promise.resolve({ ok: true })),
@@ -103,9 +112,14 @@ const {
   timelinePropsHolder: { current: null as null | Record<string, unknown> },
 }));
 
-vi.mock("./api", () => ({
+vi.mock("./api", async (original) => ({
+  ...(await original<typeof import("./api")>()),
   listSources: mockListSources,
-  listClips: mockListClips,
+  listClips: (pid: number, signal?: AbortSignal, operationID?: string) => {
+    if (operationID) return mockHistoryConfirmation(pid, operationID, signal);
+    if (signal) return mockHistoryPreparation(pid, signal);
+    return mockListClips(pid);
+  },
   importSource: vi.fn().mockResolvedValue({ id: 5, status: "pending" }),
   appendClip: vi.fn().mockResolvedValue({ id: 9, source_id: 5, sort_order: 0, in_frame: 0, out_frame: 150 }),
   startExport: vi.fn().mockResolvedValue({}),
@@ -121,8 +135,8 @@ vi.mock("./api", () => ({
   mergeNext: mockMergeNext,
   duplicateClip: vi.fn().mockResolvedValue({}),
   moveClipDir: mockMoveClipDir,
-  undo: vi.fn().mockResolvedValue({}),
-  redo: vi.fn().mockResolvedValue({}),
+  undo: mockUndo,
+  redo: mockRedo,
   setTransform: mockSetTransform,
   setAspect: mockSetAspect,
   copyAttrs: vi.fn().mockResolvedValue({}),
@@ -241,7 +255,33 @@ vi.mock("./timelineMath", () => ({
 import { EditorPage } from "./EditorPage";
 
 // 重置所有可配置 mock 到默认行为
+const historyMetaFixture = { protocol: 1 as const, project_exists: true, edit_version: "0", history_epoch: "0" };
+
+function receiptFixture(
+  intent: HistoryIntent,
+  data: Partial<HistoryState> = {},
+): HistoryState {
+  const version = String(BigInt(intent.expected_version) + 1n);
+  const epoch = String(BigInt(intent.expected_history_epoch) + 1n);
+  return {
+    ...historyMetaFixture, clips: [], markers: [], keyframes: [], can_undo: true, can_redo: true, ...data,
+    edit_version: version, history_epoch: epoch, operation_status: "terminal",
+    receipt: { ...intent, edit_version: version, history_epoch: epoch, outcome: "applied" },
+  };
+}
+
 function resetMocks() {
+  localStorage.clear();
+  mockHistoryPreparation.mockReset().mockResolvedValue({ ...historyMetaFixture, clips: [] });
+  mockUndo.mockReset().mockResolvedValue({});
+  mockRedo.mockReset().mockResolvedValue({});
+  mockHistoryConfirmation.mockReset().mockImplementation(async (pid: number, operationID: string) => {
+    const command = [...mockUndo.mock.calls, ...mockRedo.mock.calls]
+      .map((call) => call[1] as HistoryIntent)
+      .find((intent) => intent.operation_id === operationID);
+    if (!command) throw new Error("测试缺少已匹配的命令");
+    return receiptFixture(command, await mockListClips(pid));
+  });
   mockClipAtSec.mockReset();
   mockClipAtSec.mockReturnValue(null);
   mockSetSpeed.mockReset();
@@ -440,29 +480,25 @@ describe("F2_HISTORY_UI_SYNC_20261021 同片段历史与未保存属性", () => 
       expect(paramPropsHolder.current!.volume).toBe(0);
       expect(paramPropsHolder.current!.muted).toBe(true);
     });
-    expect(undoMock).toHaveBeenCalledWith(1);
-    expect(redoMock).toHaveBeenCalledWith(1);
+    expect(undoMock).toHaveBeenCalledWith(1, expect.objectContaining({ action: "undo" }), expect.any(AbortSignal));
+    expect(redoMock).toHaveBeenCalledWith(1, expect.objectContaining({ action: "redo" }), expect.any(AbortSignal));
   });
 
-  it("历史refresh被较新普通refresh接替后仍同步属性，迟到旧响应不能覆盖", async () => {
+  it("普通刷新不能解除待确认保护，匹配回执才能同步同片段属性", async () => {
     await mount();
-    const oldClips = deferred<ReturnType<typeof result>>();
-    mockListClips.mockReturnValueOnce(oldClips.promise);
+    const confirmation = deferred<ReturnType<typeof result>>();
+    mockListClips.mockReturnValueOnce(confirmation.promise);
     let task!: Promise<void>;
-    act(() => { task = history("onUndo"); });
-    await act(async () => { await Promise.resolve(); });
-    expect(mockListClips).toHaveBeenCalledTimes(2);
+    await act(async () => { task = history("onUndo"); });
+    expect(mockHistoryConfirmation).toHaveBeenCalledTimes(1);
     const latest = { ...TEST_CLIP, volume: 0.6, tx: 0.4, scale: 1.25 };
     mockListClips.mockResolvedValue(result(latest));
     await ordinaryRefresh();
-    await waitFor(() => {
-      expect(paramPropsHolder.current!.volume).toBe(0.6);
-      expect((paramPropsHolder.current!.transform as { tx: number }).tx).toBe(0.4);
-    });
-    await act(async () => { oldClips.resolve(result({ ...TEST_CLIP, volume: 1, tx: 0 })); await task; });
+    expect(paramPropsHolder.current!.volume).toBe(0);
+    expect(screen.getByText("历史确认期间暂停编辑")).toBeInTheDocument();
+    await act(async () => { confirmation.resolve(result(latest)); await task; });
     expect(paramPropsHolder.current!.volume).toBe(0.6);
     expect((paramPropsHolder.current!.transform as { tx: number }).tx).toBe(0.4);
-    // 已保存同步分支留下的pending值不能永久挡住下一次历史操作。
     await act(async () => { await history("onRedo"); });
     expect(redoMock).toHaveBeenCalledTimes(1);
   });
@@ -484,7 +520,7 @@ describe("F2_HISTORY_UI_SYNC_20261021 同片段历史与未保存属性", () => 
     expect(mockSetTransform).toHaveBeenCalledWith(1, 9, expect.objectContaining({ tx: 0.25, scale: 1.5 }));
   });
 
-  it("500ms音量timer和在途保存分别拒绝history，完成后正常放行", async () => {
+  it("未开始的真实 dirty 阻止历史，已经发出的音量保存完成后继续原撤销", async () => {
     await mount();
     vi.useFakeTimers();
     const save = deferred<{ clips: never[] }>();
@@ -497,12 +533,15 @@ describe("F2_HISTORY_UI_SYNC_20261021 同片段历史与未保存属性", () => 
     expect(paramPropsHolder.current!.volume).toBe(0.4);
     await act(async () => { await vi.advanceTimersByTimeAsync(500); });
     expect(mockSetVolume).toHaveBeenCalledTimes(1);
-    await act(async () => { await history("onUndo"); await history("onRedo"); });
+    let undoTask!: Promise<void>;
+    await act(async () => { undoTask = history("onUndo"); await history("onRedo"); });
     expect(undoMock).not.toHaveBeenCalled();
     expect(redoMock).not.toHaveBeenCalled();
-    await act(async () => { save.resolve({ clips: [] }); });
-    await act(async () => { await history("onUndo"); });
+    expect(mockHistoryPreparation).not.toHaveBeenCalled();
+    mockHistoryPreparation.mockResolvedValue({ ...historyMetaFixture, edit_version: "7", clips: [] });
+    await act(async () => { save.resolve({ clips: [] }); await undoTask; });
     expect(undoMock).toHaveBeenCalledTimes(1);
+    expect(undoMock.mock.calls[0][1].expected_version).toBe("7");
   });
 
   it("变换保存失败后无timer仍拒绝history，成功补存后不永久阻断", async () => {
@@ -564,13 +603,13 @@ describe("F2_HISTORY_UI_SYNC_20261021 同片段历史与未保存属性", () => 
     const newResponse = deferred<HistoryResult>();
     undoMock.mockReturnValueOnce(oldResponse.promise).mockReturnValueOnce(newResponse.promise);
     let oldTask!: Promise<void>;
-    act(() => { oldTask = history("onUndo"); });
+    await act(async () => { oldTask = history("onUndo"); });
     const projectTwoClip = { ...TEST_CLIP, volume: 0.25 };
     mockListClips.mockResolvedValue(result(projectTwoClip));
     view.rerender(<EditorPage projectId={2} onBack={() => {}} />);
     await waitFor(() => expect(paramPropsHolder.current!.volume).toBe(0.25));
     let newTask!: Promise<void>;
-    act(() => { newTask = history("onUndo"); });
+    await act(async () => { newTask = history("onUndo"); });
     expect(undoMock.mock.calls.map(call => call[0])).toEqual([1, 2]);
     const readsBefore = mockListClips.mock.calls.length;
     await act(async () => {
@@ -656,7 +695,7 @@ describe("F2_HISTORY_REQUIRED_20261021 保存归属与历史恢复", () => {
     act(() => { volume(0.8); });
     expect(paramPropsHolder.current!.volume).toBe(0);
     expect(mockSetVolume).not.toHaveBeenCalled();
-    const retry = await screen.findByRole("button", { name: "重试刷新" });
+    const retry = await screen.findByRole("button", { name: "继续确认历史操作" });
     expect(retry.closest('[inert]')).toBeNull();
     mockListClips.mockResolvedValue(response([{ ...TEST_CLIP, volume: 1 }]));
     await act(async () => { fireEvent.click(retry); });
@@ -664,7 +703,7 @@ describe("F2_HISTORY_REQUIRED_20261021 保存归属与历史恢复", () => {
     expect(undoMock).toHaveBeenCalledTimes(1);
     expect(redoMock).not.toHaveBeenCalled();
     expect(mockListClips).toHaveBeenCalledTimes(3);
-    expect(screen.queryByRole("button", { name: "重试刷新" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "继续确认历史操作" })).toBeNull();
     act(() => { volume(0.5); });
     expect(paramPropsHolder.current!.volume).toBe(0.5);
   });
@@ -733,16 +772,16 @@ describe("F2_HISTORY_REQUIRED_20261021 保存归属与历史恢复", () => {
     expect(undoMock).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["suggest_rotate", "suggest_zoom"] as const)("AI %s实际变换保存未决时拒绝history，完成后放行", async (type) => {
+  it.each(["suggest_rotate", "suggest_zoom"] as const)("AI %s 的真实变换保存完成后继续原历史命令", async (type) => {
     await mount();
     const save = deferred<Record<string, never>>();
     mockSetTransform.mockReturnValueOnce(save.promise);
     await applySuggestion(type);
-    await act(async () => { await history(); });
+    let historyTask!: Promise<void>;
+    await act(async () => { historyTask = history(); });
     expect(undoMock).not.toHaveBeenCalled();
-    await act(async () => { save.resolve({}); });
+    await act(async () => { save.resolve({}); await historyTask; });
     await waitFor(() => expect(mockAcceptAISuggestion).toHaveBeenCalledWith(1, 707));
-    await act(async () => { await history(); });
     expect(undoMock).toHaveBeenCalledTimes(1);
   });
 
@@ -764,11 +803,11 @@ describe("F2_HISTORY_REQUIRED_20261021 保存归属与历史恢复", () => {
     expect(mockListClips).toHaveBeenCalledTimes(readsBefore);
     expect(paramPropsHolder.current!.volume).toBe(0.7);
     expect(screen.queryByText(/已应用 AI 建议/)).toBeNull();
-    await act(async () => { await history(); });
+    let historyTask!: Promise<void>;
+    await act(async () => { historyTask = history(); });
     expect(undoMock).not.toHaveBeenCalled();
-    await act(async () => { newSave.resolve({ clips: [] }); });
-    await act(async () => { await history(); });
-    expect(undoMock).toHaveBeenCalledWith(2);
+    await act(async () => { newSave.resolve({ clips: [] }); await historyTask; });
+    expect(undoMock).toHaveBeenCalledWith(2, expect.objectContaining({ action: "undo" }), expect.any(AbortSignal));
   });
 });
 
@@ -3045,7 +3084,7 @@ describe("EditorPage 标记点端到端 (L-16 markers)", () => {
     await waitFor(() => expect(mockListMarkers).toHaveBeenCalledWith(1));
   });
 
-  it("undo 后 markers 列表刷新（mockListMarkers 返回空数组模拟 undo 清空 markers）", async () => {
+  it("undo 后使用同一回执的 markers 快照", async () => {
     mockListClips.mockReset();
     mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
     mockClipAtSec.mockReturnValue(TEST_CLIP);
@@ -3063,9 +3102,9 @@ describe("EditorPage 标记点端到端 (L-16 markers)", () => {
     const onUndo = timelinePropsHolder.current!.onUndo as () => Promise<void>;
     await act(async () => { await onUndo(); });
 
-    // undo 后应调用 refresh() → listMarkers(projectId) 刷新标记列表
-    await waitFor(() => expect(mockListMarkers).toHaveBeenCalledWith(1));
-    // markers 应为空数组（listMarkers 返回 []）
+    expect(mockHistoryConfirmation).toHaveBeenCalledWith(1, expect.any(String), expect.any(AbortSignal));
+    expect(mockListMarkers).not.toHaveBeenCalled();
+    // 历史确认携带的完整快照清空标记列表。
     await waitFor(() => expect((timelinePropsHolder.current!.markers as unknown[]).length).toBe(0));
   });
 });
@@ -3996,5 +4035,340 @@ describe("P1_DIRTY_STALE_CLIP_20261024 删除片段后清扫失效dirty", () => 
     await act(async () => { await task; });
     expect(undoMock).toHaveBeenCalledTimes(1);
     act(() => { view.unmount(); });
+  });
+});
+
+describe("S2 持久历史命令确认", () => {
+  const clip = { ...TEST_CLIP, volume: 0, scale: 1.5 };
+  const unknown = { ...historyMetaFixture, clips: [clip], operation_status: "unknown" as const };
+  const undo = () => (timelinePropsHolder.current!.onUndo as () => Promise<void>)();
+
+  async function mountS2(projectId = 1) {
+    const result = render(<EditorPage projectId={projectId} onBack={() => {}} />);
+    await waitFor(() => expect(mockListSources).toHaveBeenCalledWith(projectId));
+    return result;
+  }
+
+  beforeEach(() => {
+    resetMocks();
+    mockListClips.mockReset().mockResolvedValue({ ...historyMetaFixture, clips: [clip], can_undo: true });
+    mockClipAtSec.mockImplementation((values) => (values as unknown as (typeof clip)[])[0] ?? null);
+  });
+
+  it("H19 未知后恢复只复用已写入并读回的原命令，GET 失败保留保护", async () => {
+    await mountS2();
+    mockUndo.mockImplementation(async (_pid, intent: HistoryIntent) => {
+      expect(JSON.parse(localStorage.getItem(localStorage.key(0)!)!)).toEqual(intent);
+      throw new DOMException("模拟网络中断", "TimeoutError");
+    });
+    mockHistoryConfirmation.mockResolvedValueOnce(unknown).mockRejectedValueOnce(new Error("模拟确认断线"));
+    await act(async () => { await undo(); });
+    expect(mockUndo).toHaveBeenCalledTimes(2);
+    expect(mockUndo.mock.calls[1][1]).toEqual(mockUndo.mock.calls[0][1]);
+    expect(screen.getByRole("button", { name: "继续确认历史操作" })).toBeInTheDocument();
+    expect(localStorage.length).toBe(1);
+    expect(paramPropsHolder.current?.volume).toBe(0);
+  });
+
+  it("H21 切换项目与重载后继续确认，项目隔离且保留多个命令", async () => {
+    const first = await mountS2();
+    mockUndo.mockRejectedValueOnce(new Error("模拟回包丢失"));
+    mockHistoryConfirmation.mockRejectedValueOnce(new Error("模拟断线"));
+    await act(async () => { await undo(); });
+    const intent = mockUndo.mock.calls[0][1] as HistoryIntent;
+    const key = localStorage.key(0)!;
+    const secondIntent = { ...intent, operation_id: "zzzz-second-synthetic-intent" };
+    localStorage.setItem(key.replace(intent.operation_id, secondIntent.operation_id), JSON.stringify(secondIntent));
+    first.unmount();
+    const other = await mountS2(2);
+    expect(mockHistoryConfirmation.mock.calls.every((call) => call[0] === 1)).toBe(true);
+    other.unmount();
+    mockHistoryConfirmation.mockImplementation(async (_pid, id) =>
+      receiptFixture(id === intent.operation_id ? intent : secondIntent, { clips: [{ ...clip, volume: 1 }] }));
+    await mountS2();
+    await waitFor(() => expect(localStorage.length).toBe(1));
+    expect(screen.getByText("历史确认期间暂停编辑")).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "继续确认历史操作" })); });
+    await waitFor(() => expect(localStorage.length).toBe(0));
+    expect(mockUndo).toHaveBeenCalledTimes(1);
+    expect(paramPropsHolder.current?.volume).toBe(1);
+  });
+
+  it("H21 存储写入失败时不发送历史命令", async () => {
+    await mountS2();
+    const storage = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("模拟存储故障", "QuotaExceededError");
+    });
+    try {
+      await act(async () => { await undo(); });
+      expect(mockUndo).not.toHaveBeenCalled();
+      expect(screen.getByText("无法保存历史命令，编辑已暂停。")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "继续确认历史操作" })).toBeInTheDocument();
+    } finally {
+      storage.mockRestore();
+    }
+  });
+
+  it("H20 回执返回后在 React 落地前卸载，保留原 ID 并阻止补存", async () => {
+    const view = await mountS2();
+    let settle!: (v: HistoryState) => void;
+    const returning = new Promise<HistoryState>((resolve) => { settle = resolve; });
+    mockUndo.mockReturnValueOnce(returning);
+    let pending!: Promise<void>;
+    await act(async () => { pending = undo(); });
+    const intent = mockUndo.mock.calls[0][1] as HistoryIntent;
+    const before = mockSetTransform.mock.calls.length;
+    await act(async () => {
+      settle(receiptFixture(intent, { clips: [{ ...clip, volume: 1 }] }));
+      await pending;
+      view.unmount();
+    });
+    expect(localStorage.length).toBe(1);
+    expect(mockSetTransform).toHaveBeenCalledTimes(before);
+    mockHistoryConfirmation.mockResolvedValue(receiptFixture(intent, { clips: [{ ...clip, volume: 1 }] }));
+    await mountS2();
+    await waitFor(() => expect(localStorage.length).toBe(0));
+    expect(mockUndo).toHaveBeenCalledTimes(1);
+  });
+
+  it("H32 受控超时后重载仍只读，手动确认后解除保护", async () => {
+    const view = await mountS2();
+    vi.useFakeTimers();
+    const clock = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), ms);
+      return controller.signal;
+    });
+    try {
+      mockUndo.mockImplementation((_pid, _intent, signal: AbortSignal) =>
+        new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("模拟提交超时")), { once: true })));
+      mockHistoryConfirmation.mockImplementation((_pid, _id, signal: AbortSignal) =>
+        new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("模拟确认超时")), { once: true })));
+      await act(async () => { void undo(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+      const intent = mockUndo.mock.calls[0][1] as HistoryIntent;
+      expect(screen.getByText("历史确认期间暂停编辑")).toBeInTheDocument();
+      expect(localStorage.length).toBe(1);
+      view.unmount();
+      render(<EditorPage projectId={1} onBack={() => {}} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+      expect(localStorage.length).toBe(1);
+      expect(mockUndo).toHaveBeenCalledTimes(1);
+      mockHistoryConfirmation.mockResolvedValue(receiptFixture(intent, { clips: [{ ...clip, volume: 1 }] }));
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "继续确认历史操作" })); });
+      expect(localStorage.length).toBe(0);
+      expect(paramPropsHolder.current?.volume).toBe(1);
+    } finally {
+      clock.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  function deferredResult<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((done) => { resolve = done; });
+    return { promise, resolve };
+  }
+
+  function publishOtherTabIntent(projectId = 1): HistoryIntent {
+    const intent: HistoryIntent = {
+      protocol: 1, operation_id: `shared-tab-intent-${projectId}`, project_id: projectId, action: "undo",
+      expected_version: "0", expected_history_epoch: "0",
+    };
+    const key = `new-cut-history-v1:${apiUrl("/api/projects/")}:${projectId}:${intent.operation_id}`;
+    const newValue = JSON.stringify(intent);
+    localStorage.setItem(key, newValue);
+    window.dispatchEvent(new StorageEvent("storage", { key, newValue, storageArea: localStorage }));
+    return intent;
+  }
+
+  const marker = {
+    id: 41, project_id: 1, position_sec: 0.5, label: "合成标记", color: "#ff9500", created_at: "",
+  };
+
+  it("H21 intent 写入成功但读回失败时保持保护，读回后只恢复原 ID", async () => {
+    await mountS2();
+    const original = Storage.prototype.getItem;
+    const failed = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key) {
+      if (key.startsWith("new-cut-history-v1:")) throw new DOMException("模拟读回失败", "SecurityError");
+      return original.call(this, key);
+    });
+    try {
+      await act(async () => { await undo(); });
+      expect(mockUndo).not.toHaveBeenCalled();
+      expect(mockHistoryConfirmation).not.toHaveBeenCalled();
+      expect(screen.getByText("无法保存历史命令，编辑已暂停。")).toBeInTheDocument();
+      expect(localStorage.length).toBe(1);
+    } finally {
+      failed.mockRestore();
+    }
+    const intent = JSON.parse(localStorage.getItem(localStorage.key(0)!)!) as HistoryIntent;
+    mockHistoryConfirmation.mockResolvedValueOnce(unknown);
+    mockUndo.mockImplementation(async (_pid, command: HistoryIntent) => receiptFixture(command, { clips: [clip] }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "继续确认历史操作" })); });
+    expect(mockHistoryConfirmation).toHaveBeenCalledWith(1, intent.operation_id, expect.any(AbortSignal));
+    expect(mockUndo).toHaveBeenCalledExactlyOnceWith(1, intent, expect.any(AbortSignal));
+    expect(localStorage.length).toBe(0);
+  });
+
+  it("H21 另一标签页在 PREPARING 时发布命令，本页只确认已共享的命令", async () => {
+    await mountS2();
+    const preparation = deferredResult<HistoryState>();
+    const confirmation = deferredResult<HistoryState>();
+    mockHistoryPreparation.mockReturnValueOnce(preparation.promise);
+    mockHistoryConfirmation.mockReturnValueOnce(confirmation.promise);
+    let pending!: Promise<void>;
+    await act(async () => { pending = undo(); });
+    let intent!: HistoryIntent;
+    await act(async () => { intent = publishOtherTabIntent(); });
+    expect(mockHistoryConfirmation).toHaveBeenCalledExactlyOnceWith(1, intent.operation_id, expect.any(AbortSignal));
+    await act(async () => {
+      preparation.resolve({ ...historyMetaFixture, clips: [clip] });
+      await pending;
+    });
+    expect(localStorage.length).toBe(1);
+    expect(mockUndo).not.toHaveBeenCalled();
+    expect(screen.getByText("历史确认期间暂停编辑")).toBeInTheDocument();
+    await act(async () => { confirmation.resolve(receiptFixture(intent, { clips: [clip] })); });
+    await waitFor(() => expect(localStorage.length).toBe(0));
+  });
+
+  it("H25 标记与关键帧保存已排队，撤销用两项提交后的权威版本", async () => {
+    await mountS2();
+    await waitFor(() => expect(timelinePropsHolder.current?.clips).toEqual([clip]));
+    const markerSave = deferredResult<Omit<typeof marker, "created_at">>();
+    const keyframeSave = deferredResult<unknown>();
+    mockAddMarker.mockReturnValueOnce(markerSave.promise);
+    mockAddKeyframe.mockReturnValueOnce(keyframeSave.promise);
+    const addMarker = timelinePropsHolder.current!.onAddMarker as (sec: number) => Promise<void>;
+    const addKeyframe = paramPropsHolder.current!.onAddKeyframe as (property: string) => Promise<void>;
+    let markerTask!: Promise<void>;
+    let keyframeTask!: Promise<void>;
+    let undoTask!: Promise<void>;
+    await act(async () => {
+      markerTask = addMarker(0.5);
+      keyframeTask = addKeyframe("brightness");
+      undoTask = undo();
+    });
+    expect(mockAddMarker).toHaveBeenCalledTimes(1);
+    expect(mockAddKeyframe).not.toHaveBeenCalled();
+    expect(mockHistoryPreparation).not.toHaveBeenCalled();
+    await act(async () => { markerSave.resolve(marker); });
+    expect(mockAddKeyframe).toHaveBeenCalledTimes(1);
+    expect(mockHistoryPreparation).not.toHaveBeenCalled();
+    mockHistoryPreparation.mockResolvedValue({ ...historyMetaFixture, clips: [clip], edit_version: "2" });
+    mockUndo.mockImplementation(async (_pid, intent: HistoryIntent) => receiptFixture(intent, { clips: [clip], markers: [marker] }));
+    await act(async () => {
+      keyframeSave.resolve({ id: 1 });
+      await Promise.all([markerTask, keyframeTask, undoTask]);
+    });
+    expect(mockUndo.mock.calls[0][1]).toMatchObject({ expected_version: "2", expected_history_epoch: "0" });
+    expect(timelinePropsHolder.current?.markers).toEqual([marker]);
+  });
+
+  it("H29 标记读取在历史确认后到达时保留确认结果", async () => {
+    await mountS2();
+    const staleRead = deferredResult<unknown[]>();
+    mockListMarkers.mockReturnValueOnce(staleRead.promise);
+    const addMarker = timelinePropsHolder.current!.onAddMarker as (sec: number) => Promise<void>;
+    let pending!: Promise<void>;
+    await act(async () => { pending = addMarker(0.5); });
+    expect(mockListMarkers).toHaveBeenCalledTimes(2);
+    mockUndo.mockImplementation(async (_pid, intent: HistoryIntent) => receiptFixture(intent, { clips: [clip], markers: [] }));
+    await act(async () => { await undo(); });
+    await act(async () => { staleRead.resolve([marker]); await pending; });
+    expect(timelinePropsHolder.current?.markers).toEqual([]);
+  });
+
+  it("H29 另一标签确认后，迟到的完整移动响应不能覆盖画面", async () => {
+    const second = { ...clip, id: 10, sort_order: 1 };
+    mockListClips.mockResolvedValue({ ...historyMetaFixture, clips: [clip, second], can_undo: true });
+    await mountS2();
+    await waitFor(() => expect(timelinePropsHolder.current?.clips).toMatchObject([clip, second]));
+    fireEvent.click(screen.getByTestId("tab-move"));
+    const stale = deferredResult<{ clips: unknown[] }>();
+    mockMoveClipDir.mockReturnValueOnce(stale.promise);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /右移片段/ })); });
+    expect(mockMoveClipDir).toHaveBeenCalledTimes(1);
+    const current = { ...clip, volume: 0.4 };
+    mockHistoryConfirmation.mockImplementation(async (_pid, id) => receiptFixture({
+      ...historyMetaFixture, operation_id: id, project_id: 1, action: "undo", expected_version: "0", expected_history_epoch: "0",
+    }, { clips: [current, second] }));
+    await act(async () => { publishOtherTabIntent(); });
+    expect(timelinePropsHolder.current?.clips).toMatchObject([current, second]);
+    await act(async () => { stale.resolve({ clips: [second, { ...clip, volume: 0.9 }] }); });
+    expect(timelinePropsHolder.current?.clips).toMatchObject([current, second]);
+  });
+
+  it("H30 同代际标记读取乱序时保留较新已确认列表", async () => {
+    await mountS2();
+    const slow = deferredResult<unknown[]>();
+    mockListMarkers.mockReturnValueOnce(slow.promise).mockResolvedValueOnce([]);
+    const addMarker = timelinePropsHolder.current!.onAddMarker as (sec: number) => Promise<void>;
+    const removeMarker = timelinePropsHolder.current!.onDeleteMarker as (id: number) => Promise<void>;
+    let added!: Promise<void>;
+    await act(async () => { added = addMarker(0.5); });
+    await act(async () => { await removeMarker(marker.id); });
+    expect(timelinePropsHolder.current?.markers).toEqual([]);
+    await act(async () => { slow.resolve([marker]); await added; });
+    expect(timelinePropsHolder.current?.markers).toEqual([]);
+    expect(mockAddMarker).toHaveBeenCalledBefore(mockDeleteMarker);
+  });
+
+  it("H30 已发送速度保存按序完成，旧 ACK 不覆盖本地较新的编辑", async () => {
+    await mountS2();
+    await waitFor(() => expect(timelinePropsHolder.current?.clips).toEqual([clip]));
+    const first = deferredResult<{ clips: Partial<Clip>[] }>();
+    const second = deferredResult<{ clips: Partial<Clip>[] }>();
+    mockSetSpeed.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const change = previewPropsHolder.current!.onSpeedChange as (speed: number) => Promise<void>;
+    let firstTask!: Promise<void>;
+    let secondTask!: Promise<void>;
+    await act(async () => { firstTask = change(1.5); secondTask = change(2); });
+    expect(mockSetSpeed).toHaveBeenCalledExactlyOnceWith(1, clip.id, 1.5);
+    expect(timelinePropsHolder.current?.clips).toMatchObject([{ ...clip, speed: 2 }]);
+    await act(async () => { first.resolve({ clips: [{ ...clip, speed: 1.5 }] }); await firstTask; });
+    expect(mockSetSpeed).toHaveBeenNthCalledWith(2, 1, clip.id, 2);
+    expect(timelinePropsHolder.current?.clips).toMatchObject([{ ...clip, speed: 2 }]);
+    await act(async () => { second.resolve({ clips: [{ ...clip, speed: 2 }] }); await secondTask; });
+  });
+
+  it("H30 移动的完整回包不能覆盖已显示的字段，结构由之后的 GET 提交", async () => {
+    const second = { ...clip, id: 10, sort_order: 1 };
+    mockListClips.mockResolvedValue({ ...historyMetaFixture, clips: [clip, second] });
+    await mountS2();
+    await waitFor(() => expect(timelinePropsHolder.current?.clips).toMatchObject([clip, second]));
+    fireEvent.click(screen.getByTestId("tab-move"));
+    const authority = deferredResult<unknown>();
+    mockListClips.mockReturnValueOnce(authority.promise);
+    mockMoveClipDir.mockResolvedValueOnce({ clips: [second, { ...clip, volume: 0.9 }] });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /右移片段/ })); });
+    expect(mockMoveClipDir).toHaveBeenCalledTimes(1);
+    expect(timelinePropsHolder.current?.clips).toMatchObject([clip, second]);
+    const reordered = [second, { ...clip, volume: 0.4 }];
+    await act(async () => { authority.resolve({ ...historyMetaFixture, clips: reordered, edit_version: "2" }); });
+    expect(timelinePropsHolder.current?.clips).toMatchObject(reordered);
+  });
+
+  it("H23 缺少协议或旧缓存的普通 GET 不产生历史 POST", async () => {
+    await mountS2();
+    mockHistoryPreparation.mockResolvedValue({ clips: [clip], can_undo: true });
+    await act(async () => { await undo(); });
+    expect(mockUndo).not.toHaveBeenCalled();
+    expect(localStorage.length).toBe(0);
+    expect(screen.getByText(/编辑历史协议不可用/)).toBeInTheDocument();
+  });
+
+  it("H29 迟到关键帧列表不能覆盖历史确认", async () => {
+    let oldRead!: (frames: unknown[]) => void;
+    mockListKeyframes.mockImplementationOnce(() => new Promise((resolve) => { oldRead = resolve; }));
+    mockListKeyframes.mockReturnValue(new Promise(() => {}));
+    await mountS2();
+    await waitFor(() => expect(oldRead).toBeDefined());
+    const keyframe = { id: 17, clip_id: clip.id, property: "brightness", time_sec: 0.1, value: 0.3, easing: "linear", created_at: "" };
+    mockUndo.mockImplementation(async (_pid, intent: HistoryIntent) => receiptFixture(intent, { clips: [clip], keyframes: [keyframe] }));
+    await act(async () => { await undo(); });
+    await act(async () => { oldRead([]); });
+    expect(timelinePropsHolder.current?.keyframes).toEqual([keyframe]);
   });
 });

@@ -518,7 +518,11 @@ func TestSourceMetaCAS(t *testing.T) {
 // TestDeleteSourceIfUnreferenced 验证引用检查与删除在同一 SQL 语句内完成。
 func TestDeleteSourceIfUnreferenced(t *testing.T) {
 	s := newTestStore(t)
-	orphan, err := s.CreateSource(1, "/f/orphan.mp4")
+	project, err := s.CreateProject("source references")
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphan, err := s.CreateSource(project.ID, "/f/orphan.mp4")
 	if err != nil {
 		t.Fatalf("CreateSource orphan: %v", err)
 	}
@@ -526,11 +530,11 @@ func TestDeleteSourceIfUnreferenced(t *testing.T) {
 	if err != nil || !deleted {
 		t.Fatalf("orphan delete = %v, err=%v", deleted, err)
 	}
-	referenced, err := s.CreateSource(1, "/f/referenced.mp4")
+	referenced, err := s.CreateSource(project.ID, "/f/referenced.mp4")
 	if err != nil {
 		t.Fatalf("CreateSource referenced: %v", err)
 	}
-	if _, err := s.AppendClip(1, referenced.ID, 0, 30); err != nil {
+	if _, err := s.AppendClip(project.ID, referenced.ID, 0, 30); err != nil {
 		t.Fatalf("AppendClip: %v", err)
 	}
 	deleted, err = s.DeleteSourceIfUnreferenced(referenced.ID)

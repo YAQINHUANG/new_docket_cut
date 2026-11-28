@@ -630,7 +630,7 @@ func CORSMiddleware(allowedOrigins []string) gin.HandlerFunc {
 			c.Header("Access-Control-Allow-Origin", origin)
 			c.Header("Access-Control-Allow-Credentials", "true")
 			c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			c.Header("Access-Control-Allow-Headers", "Content-Type")
+			c.Header("Access-Control-Allow-Headers", "Content-Type, X-History-Epoch")
 			c.Header("Access-Control-Max-Age", "3600")
 		}
 		// OPTIONS 预检短路，必须在 requireAuth 之前 abort (P0-4 修复)
@@ -1091,28 +1091,12 @@ func (s *server) renameProjectHandler(c *gin.Context) {
 
 func (s *server) duplicateProjectHandler(c *gin.Context) {
 	pid := pathID(c)
-	// 校验项目归属当前用户，防越权操作他人项目 (P0)
-	proj, ok := s.projectBelongsToUser(pid)
-	if !ok {
-		c.JSON(404, gin.H{"error": "project not found"})
-		return
-	}
-	dup, err := s.d.Store.CreateProject(proj.Name + "(副本)")
+	dup, err := s.d.Store.DuplicateProject(c.Request.Context(), pid)
 	if err != nil {
-		c.JSON(500, gin.H{"error": logInternalError("api", err)})
+		writeHistoryError(c, err)
 		return
 	}
-	// 复制片段、标记点、关键帧等关联数据 (T5)
-	if err := s.d.Store.DuplicateProjectData(pid, dup.ID); err != nil {
-		// 复制失败时清理已创建的空壳项目，避免残留无效项目
-		// P1-9 v3.7 R3: 检查 DeleteProject 返回值，清理失败记录日志（best-effort，不影响主错误返回）
-		if derr := s.d.Store.DeleteProject(dup.ID); derr != nil {
-			log.Printf("duplicateProject %d: cleanup orphan project %d failed: %v", pid, dup.ID, derr)
-		}
-		c.JSON(500, gin.H{"error": logInternalError("api", err)})
-		return
-	}
-	c.JSON(200, dup)
+	c.JSON(http.StatusOK, dup)
 }
 
 func (s *server) deleteProjectHandler(c *gin.Context) {
@@ -2602,7 +2586,7 @@ func (s *server) appendClip(c *gin.Context) {
 	var clips []store.Clip
 	var src *store.Source
 	var validationErr *httpError
-	if werr := s.d.Store.WithLock(func() error {
+	if werr := s.withEditLock(c, pid, func() error {
 		// Source 读取、ready/duration/ownership 校验必须在同一生命周期锁内，
 		// 不能依赖锁外快照再写入 clips。
 		var sourceErr error
@@ -2640,6 +2624,9 @@ func (s *server) appendClip(c *gin.Context) {
 		clips, lerr2 = s.d.Store.ListClips(pid)
 		return lerr2
 	}); werr != nil {
+		if writeHistoryFenceError(c, werr) {
+			return
+		}
 		if validationErr != nil {
 			c.JSON(validationErr.code, gin.H{"error": validationErr.msg})
 			return
@@ -2652,17 +2639,35 @@ func (s *server) appendClip(c *gin.Context) {
 
 func (s *server) listClips(c *gin.Context) {
 	pid := pathID(c)
-	if _, ok := s.projectBelongsToUser(pid); !ok {
+	query, err := url.ParseQuery(c.Request.URL.RawQuery)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid history query"})
+		return
+	}
+	ids, confirming := query["operation_id"]
+	var operationID string
+	if confirming {
+		if len(ids) != 1 || !validHistoryOperationID(ids[0]) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid operation_id"})
+			return
+		}
+		operationID = ids[0]
+	}
+	if pid <= 0 {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
 	}
-	list, err := s.d.Store.ListClips(pid)
+	state, err := s.d.Store.ReadHistoryState(c.Request.Context(), pid, operationID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
+		writeHistoryError(c, err)
 		return
 	}
-	canUndo, canRedo := s.d.Store.CanUndoRedo(pid)
-	c.JSON(http.StatusOK, gin.H{"clips": list, "can_undo": canUndo, "can_redo": canRedo})
+	if !state.Exists && !confirming {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, state)
 }
 
 // v5.15 P-07: 导出错误分类枚举（持久化到 exports.error_code 字段，前端可做文案映射）。
@@ -5095,17 +5100,17 @@ var errClipNotFound = errors.New("clip not found")
 
 // editWithHistorySnapshot 同 editWithHistory，但额外返回编辑前的 clips 快照 (v4.4 P2-1)。
 // 消除 6 个结构编辑 handler 在调用前单独 ListClips 获取 before 的冗余 DB 往返。
-func (s *server) editWithHistorySnapshot(c *gin.Context, pid int64, fn func([]timeline.TClip) ([]timeline.TClip, error)) (after, before []store.Clip, err error) {
+func (s *server) editWithHistorySnapshot(c *gin.Context, pid int64, fn func([]timeline.TClip) ([]timeline.TClip, error), tails ...store.ClipEditTail) (after, before []store.Clip, err error) {
 	// 入口处续期会话锁，防止长编辑操作期间 TTL 过期被他人抢占 (H-1)
 	s.refreshSessionLock(c, pid)
 	// F4-conc 并发安全：用 Store.mu 串行化「读 clips → 内存变换 → 事务写回」整段临界区，
 	// 防止同项目并发两次编辑读到相同片段列表、各自变换后最后一次写覆盖前一次
 	// （丢失更新 / 片段状态撕裂）。原仅 group_new/group_duplicate 在外层包裹 WithLock，
 	// 其余编辑入口未串行化；此处集中到 editWithHistory 内部，使全部编辑入口获得一致语义。
-	if err = s.d.Store.WithLock(func() error {
+	if err = s.withEditLock(c, pid, func() error {
 		cs, lerr := s.d.Store.ListClips(pid)
 		if lerr != nil {
-			return lerr
+			return fmt.Errorf("%w: %w", errEditStorage, lerr)
 		}
 		before = cs // 捕获编辑前快照（锁内，比锁外读更一致）
 		tcs := toTClips(cs)
@@ -5113,12 +5118,15 @@ func (s *server) editWithHistorySnapshot(c *gin.Context, pid int64, fn func([]ti
 		if ferr != nil {
 			return ferr
 		}
-		// 事务化推送快照并替换片段，避免二者中间失败导致状态不一致 (M-3)
-		if perr := s.d.Store.PushHistoryAndReplaceTx(pid, toClipInputs(result)); perr != nil {
-			return perr
+		ctx := context.Background()
+		if c.Request != nil {
+			ctx = c.Request.Context()
 		}
-		after, lerr = s.d.Store.ListClips(pid)
-		return lerr
+		after, lerr = s.d.Store.EditClips(ctx, pid, toClipInputs(result), tails...)
+		if lerr != nil {
+			return fmt.Errorf("%w: %w", errEditStorage, lerr)
+		}
+		return nil
 	}); err != nil {
 		return nil, nil, err
 	}
@@ -5270,54 +5278,30 @@ func (s *server) splitHandler(c *gin.Context) {
 	// v4.4 P2-1: editWithHistorySnapshot 在锁内捕获 before 快照，消除锁外 ListClips 的 TOCTOU 窗口
 	clips, before, err := s.editWithHistorySnapshot(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.Split(tcs, body.ClipID, body.Offset)
-	})
-	// 获取原片段的 frame_fps 和 speed 用于关键帧时间换算 (M-2)
-	// 从 editWithHistory 返回的 clips 查找（左半保留原 ID），避免二次 ListClips 调用
-	var origFPS float64
-	var origSpeed float64
-	for _, cl := range clips {
-		if cl.ID == body.ClipID {
-			origFPS = float64(cl.FrameFPS)
-			origSpeed = cl.Speed
-			break
-		}
-	}
-	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
-	// 转移关键帧到右半片段 (M-2)，事务化避免部分转移 (P1-后端3)
-	// 关键帧 time_sec 是时间线坐标（已除 speed），splitTimeSec 也需用时间线坐标。
-	// 左半保留原 ID，关键帧 time_sec < splitTimeSec 的留在左半（split 点本身归 right）
-	// 右半获得新 ID，关键帧 time_sec >= splitTimeSec 的移到右半并调整时间
-	// 片段已分割成功（事务已提交无法回滚），关键帧转移失败时记录错误并返回 500 (T3)
-	if origFPS > 0 {
-		// speed≠1 时 body.Offset 是源帧号，需除以 fps*speed 得到时间线秒数 (与 freezeHandler 一致)
-		speed := origSpeed
-		if speed <= 0 {
-			speed = 1.0
-		}
-		splitTimeSec := float64(body.Offset) / float64(origFPS*speed)
-		// 找到右半片段的新 ID（原片段后面的那个）
-		for i, cl := range clips {
-			if cl.ID == body.ClipID && i+1 < len(clips) {
-				rightID := clips[i+1].ID
-				if err := s.d.Store.TransferKeyframesTx(body.ClipID, rightID,
-					func(kf store.Keyframe) bool { return kf.TimeSec >= splitTimeSec },
-					func(kf store.Keyframe) float64 { return kf.TimeSec - splitTimeSec },
-				); err != nil {
-					// P0-6 v3.7 R3: 片段已分割成功（事务已提交），关键帧转移失败不能再回滚。
-					// 改为返回 200 + warning 字段，前端提示"操作成功但关键帧转移部分失败"并刷新状态，
-					// 避免前端收到 500 不刷新导致前后端状态永久不一致。
-					log.Printf("split clip %d transfer keyframes to %d failed: %v", body.ClipID, rightID, err)
-					s.logActionSnapshot(c, pid, "split", body.ClipID, mustJSON(map[string]any{"offset": body.Offset}), clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
-					c.JSON(200, gin.H{"clips": clips, "warning": "keyframe transfer failed"})
-					return
+	}, func(tx *sql.Tx, after []store.Clip) error {
+		for i, clip := range after {
+			if clip.ID == body.ClipID && i+1 < len(after) && clip.FrameFPS > 0 {
+				speed := clip.Speed
+				if speed <= 0 {
+					speed = 1
 				}
-				break
+				splitTime := float64(body.Offset) / (float64(clip.FrameFPS) * speed)
+				_, err := store.TransferKeyframesInTx(tx, clip.ID, after[i+1].ID,
+					func(kf store.Keyframe) bool { return kf.TimeSec >= splitTime },
+					func(kf store.Keyframe) float64 { return kf.TimeSec - splitTime })
+				return err
 			}
 		}
+		return nil
+	})
+
+	if err != nil {
+		if !writeHistoryFenceError(c, err) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": sanitizeClientError(err.Error())})
+		}
+		return
 	}
+
 	s.logActionSnapshot(c, pid, "split", body.ClipID, mustJSON(map[string]any{"offset": body.Offset}), clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
 	c.JSON(200, gin.H{"clips": clips})
 }
@@ -5334,6 +5318,9 @@ func (s *server) deleteHandler(c *gin.Context) {
 		return timeline.Delete(tcs, cid)
 	})
 	if err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -5492,6 +5479,10 @@ func (s *server) deleteOrphanSourceHandler(c *gin.Context) {
 	// 返回后 Store.mu 已释放，物理文件 cleanup 在 lease 内执行。
 	deleted, batch, err := s.d.Store.DeleteOrphanSourceWithCleanup(sid, pid)
 	if err != nil {
+		if errors.Is(err, store.ErrSourceReferencedByHistory) {
+			c.JSON(http.StatusConflict, gin.H{"error": "素材仍可从撤销或重做中恢复，已保留"})
+			return
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "source not found"})
 			return
@@ -5846,7 +5837,11 @@ func (s *server) cleanupFilePolicy(category, absPath string) (bool, cleanup.Disp
 			return false, cleanup.Protected, err
 		}
 		refs, err := s.d.Store.GetSourceRefCount(sid)
-		return err == nil && refs == 0, cleanup.Protected, err
+		if err != nil || refs > 0 {
+			return false, cleanup.Protected, err
+		}
+		retained, err := s.d.Store.SourceHasHistory(sid)
+		return err == nil && !retained, cleanup.Protected, err
 	default:
 		return true, cleanup.Protected, nil
 	}
@@ -5914,6 +5909,9 @@ func (s *server) moveDirHandler(c *gin.Context) {
 		return timeline.MoveClipDir(tcs, cid, body.Dir)
 	})
 	if err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -5933,6 +5931,9 @@ func (s *server) mergeHandler(c *gin.Context) {
 		return timeline.MergeWithNext(tcs, cid)
 	})
 	if err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -5950,24 +5951,23 @@ func (s *server) duplicateHandler(c *gin.Context) {
 	cid := pathIDFromParam(c, "cid")
 	clips, before, err := s.editWithHistorySnapshot(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.Duplicate(tcs, cid)
+	}, func(tx *sql.Tx, after []store.Clip) error {
+		for i, clip := range after {
+			if clip.ID == cid && i+1 < len(after) {
+				_, err := store.CopyKeyframesInTx(tx, cid, after[i+1].ID)
+				return err
+			}
+		}
+		return nil
 	})
+
 	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
+		if !writeHistoryFenceError(c, err) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": sanitizeClientError(err.Error())})
+		}
 		return
 	}
-	// P0-6 v3.7 R3: 复制关键帧到新片段。片段已复制成功（事务已提交），关键帧复制失败不能回滚。
-	// 改为返回 200 + warning，前端刷新后显示提示，避免前端收到 500 不刷新导致前后端不一致。
-	for i, cl := range clips {
-		if cl.ID == cid && i+1 < len(clips) {
-			if err := s.d.Store.CopyKeyframes(cid, clips[i+1].ID); err != nil {
-				log.Printf("duplicate clip %d copy keyframes failed: %v", cid, err)
-				s.logActionSnapshot(c, pid, "duplicate", cid, "", clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
-				c.JSON(200, gin.H{"clips": clips, "warning": "keyframe copy failed"})
-				return
-			}
-			break
-		}
-	}
+
 	s.logActionSnapshot(c, pid, "duplicate", cid, "", clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
 	c.JSON(200, gin.H{"clips": clips})
 }
@@ -6081,6 +6081,9 @@ func (s *server) pasteHandler(c *gin.Context) {
 		return timeline.InsertAfter(tcs, body.AfterClipID, timeline.TClip{SourceID: sid, In: body.InFrame, Out: outFrame, FrameFPS: clipFps, Volume: 1})
 	})
 	if err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		// P1-A 补偿：editWithHistory 失败时（如 PushHistoryAndReplaceTx 回滚），
 		// 清理本轮跨项目粘贴新复制的源，避免孤儿残留。复用已有源或非跨项目场景不清理。
 		if newDupSid != 0 {
@@ -6122,6 +6125,9 @@ func (s *server) groupNewHandler(c *gin.Context) {
 		return timeline.NewGroup(tcs, body.ClipID, newID)
 	})
 	if err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -6148,6 +6154,9 @@ func (s *server) groupJoinHandler(c *gin.Context) {
 		return timeline.JoinGroup(tcs, body.ClipID, body.GroupID)
 	})
 	if err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -6167,6 +6176,9 @@ func (s *server) groupLeaveHandler(c *gin.Context) {
 		return timeline.LeaveGroup(tcs, cid)
 	})
 	if err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -6186,6 +6198,9 @@ func (s *server) groupDeleteHandler(c *gin.Context) {
 		return timeline.DeleteGroup(tcs, gid)
 	})
 	if err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -6208,6 +6223,9 @@ func (s *server) groupDuplicateHandler(c *gin.Context) {
 		return timeline.DuplicateGroup(tcs, gid, newID)
 	})
 	if err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -6234,6 +6252,9 @@ func (s *server) groupMoveHandler(c *gin.Context) {
 		return timeline.MoveGroup(tcs, gid, body.Dir)
 	})
 	if err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -6253,6 +6274,9 @@ func (s *server) groupDissolveHandler(c *gin.Context) {
 		return timeline.Dissolve(tcs, gid)
 	})
 	if err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -6260,70 +6284,138 @@ func (s *server) groupDissolveHandler(c *gin.Context) {
 	c.JSON(200, gin.H{"clips": clips})
 }
 
-func (s *server) undoHandler(c *gin.Context) {
-	pid := pathID(c)
-	if _, ok := s.projectBelongsToUser(pid); !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
-		return
+func validHistoryOperationID(id string) bool {
+	if len(id) < 16 || len(id) > 128 {
+		return false
 	}
-	s.refreshSessionLock(c, pid)
-	var cs []store.Clip
-	var canUndo, canRedo bool
-	err := s.d.Store.WithLock(func() error {
-		if err := s.d.Store.Undo(pid); err != nil {
-			return err
+	for _, b := range id {
+		if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') ||
+			(b >= '0' && b <= '9') || b == '-' || b == '_' {
+			continue
 		}
-		var lerr error
-		cs, lerr = s.d.Store.ListClips(pid)
-		if lerr != nil {
-			return lerr
-		}
-		canUndo, canRedo = s.d.Store.CanUndoRedo(pid)
-		return nil
-	})
-	if err != nil {
-		if errors.Is(err, store.ErrNothingToUndo) {
-			c.JSON(400, gin.H{"error": err.Error()})
-		} else {
-			c.JSON(500, gin.H{"error": logInternalError("api", err)})
-		}
-		return
+		return false
 	}
-	ai.InvalidatePatternCache(pid)
-	c.JSON(200, gin.H{"clips": cs, "can_undo": canUndo, "can_redo": canRedo})
+	return true
 }
 
-func (s *server) redoHandler(c *gin.Context) {
+func parseHistoryCounter(raw string) (int64, bool) {
+	n, err := strconv.ParseInt(raw, 10, 64)
+	return n, err == nil && n >= 0 && strconv.FormatInt(n, 10) == raw
+}
+
+func (s *server) undoHandler(c *gin.Context) { s.historyCommandHandler(c, "undo") }
+func (s *server) redoHandler(c *gin.Context) { s.historyCommandHandler(c, "redo") }
+
+func (s *server) historyCommandHandler(c *gin.Context, action string) {
 	pid := pathID(c)
-	if _, ok := s.projectBelongsToUser(pid); !ok {
+	if pid <= 0 {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
 	}
-	s.refreshSessionLock(c, pid)
-	var cs []store.Clip
-	var canUndo, canRedo bool
-	err := s.d.Store.WithLock(func() error {
-		if err := s.d.Store.Redo(pid); err != nil {
-			return err
+	invalid := func() {
+		if _, ok := s.projectBelongsToUser(pid); !ok {
+			c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+			return
 		}
-		var lerr error
-		cs, lerr = s.d.Store.ListClips(pid)
-		if lerr != nil {
-			return lerr
-		}
-		canUndo, canRedo = s.d.Store.CanUndoRedo(pid)
-		return nil
-	})
-	if err != nil {
-		if errors.Is(err, store.ErrNothingToRedo) {
-			c.JSON(400, gin.H{"error": err.Error()})
-		} else {
-			c.JSON(500, gin.H{"error": logInternalError("api", err)})
-		}
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid history command"})
+	}
+	var body struct {
+		Protocol int    `json:"protocol"`
+		ID       string `json:"operation_id"`
+		Version  string `json:"expected_version"`
+		Epoch    string `json:"expected_history_epoch"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		invalid()
 		return
 	}
-	ai.InvalidatePatternCache(pid)
-	c.JSON(200, gin.H{"clips": cs, "can_undo": canUndo, "can_redo": canRedo})
+	version, validVersion := parseHistoryCounter(body.Version)
+	epoch, validEpoch := parseHistoryCounter(body.Epoch)
+	if body.Protocol != store.HistoryProtocol || !validHistoryOperationID(body.ID) || !validVersion || !validEpoch {
+		invalid()
+		return
+	}
+	// 系统只有一个认证用户，项目 ID 与命令绑定由数据库事务确定，已删除项目的回执仍可确认。
+	s.refreshSessionLock(c, pid)
+	state, err := s.d.Store.RunHistoryCommand(c.Request.Context(), store.HistoryCommand{
+		ID: body.ID, Protocol: body.Protocol, ProjectID: pid, Action: action, ExpectedVersion: version, ExpectedEpoch: epoch,
+	})
+	if err != nil {
+		writeHistoryError(c, err)
+		return
+	}
+	if state.Receipt.Outcome == "applied" {
+		ai.InvalidatePatternCache(pid)
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, state)
+}
+
+func writeHistoryError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, store.ErrHistoryOperationConflict):
+		c.JSON(http.StatusConflict, gin.H{"error": "history operation ID conflict"})
+	case writeHistoryFenceError(c, err):
+	default:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("history", err)})
+	}
+}
+
+const historyEpochHeader = "X-History-Epoch"
+
+var (
+	errHistoryEpochConflict = errors.New("history epoch changed")
+	errInvalidHistoryEpoch  = errors.New("invalid history epoch")
+	errEditStorage          = errors.New("edit storage failed")
+)
+
+func writeHistoryFenceError(c *gin.Context, err error) bool {
+	switch {
+	case errors.Is(err, errHistoryEpochConflict):
+		c.JSON(http.StatusConflict, gin.H{"error": "history epoch changed", "code": "history_epoch_conflict"})
+	case errors.Is(err, errInvalidHistoryEpoch):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid history epoch"})
+	case errors.Is(err, store.ErrProjectNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+	case errors.Is(err, errEditStorage), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("edit", err)})
+	default:
+		return false
+	}
+	return true
+}
+
+func (s *server) withEditLock(c *gin.Context, pid int64, edit func() error) error {
+	var epoch int64
+	if c.Request != nil {
+		headers := c.Request.Header.Values(historyEpochHeader)
+		if len(headers) > 0 {
+			parsed, ok := parseHistoryCounter(headers[0])
+			if len(headers) != 1 || !ok {
+				return errInvalidHistoryEpoch
+			}
+			epoch = parsed
+		}
+	}
+	return s.d.Store.WithLock(func() error {
+		if c.Request != nil {
+			if err := c.Request.Context().Err(); err != nil {
+				return err
+			}
+		}
+		meta, err := s.d.Store.HistoryMeta(pid)
+		if errors.Is(err, sql.ErrNoRows) {
+			return store.ErrProjectNotFound
+		}
+		if err != nil {
+			return err
+		}
+		// 旧客户端只允许在尚未建立历史屏障的初始代际保存。
+		if meta.Epoch != epoch {
+			return errHistoryEpochConflict
+		}
+		return edit()
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -6393,7 +6485,7 @@ func (s *server) transformHandler(c *gin.Context) {
 	// P1-3 v3.5: 用 WithLock 串行化「读 clips → 修改字段 → 写回」整段临界区，防 TOCTOU 丢失更新（与 editWithHistory 对齐）。
 	var result []store.Clip
 	changed := false
-	if err := s.d.Store.WithLock(func() error {
+	if err := s.withEditLock(c, pid, func() error {
 		clips, err := s.d.Store.ListClips(pid)
 		if err != nil {
 			return err
@@ -6478,6 +6570,9 @@ func (s *server) transformHandler(c *gin.Context) {
 		result, lerr = s.d.Store.ListClips(pid)
 		return lerr
 	}); err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		if errors.Is(err, errClipNotFound) {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
@@ -6562,7 +6657,7 @@ func (s *server) copyAttrsHandler(c *gin.Context) {
 
 	// P1-1 v3.6: 用 WithLock 串行化「读 clips → 拷贝属性到 targets → 写回」整段临界区
 	var result []store.Clip
-	if err := s.d.Store.WithLock(func() error {
+	if err := s.withEditLock(c, pid, func() error {
 		clips, err := s.d.Store.ListClips(pid)
 		if err != nil {
 			return err
@@ -6613,6 +6708,9 @@ func (s *server) copyAttrsHandler(c *gin.Context) {
 		result, lerr = s.d.Store.ListClips(pid)
 		return lerr
 	}); err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		if errors.Is(err, errClipNotFound) {
 			c.JSON(400, gin.H{"error": "source clip not found"})
 		} else {
@@ -6659,7 +6757,7 @@ func (s *server) replaceHandler(c *gin.Context) {
 	// P1-1 v3.6: 用 WithLock 串行化「读 clips → 替换 source → 写回」整段临界区
 	// GetSource 和源校验在锁外完成（source 元数据 ready 后不可变，无需锁保护）
 	var result []store.Clip
-	if err := s.d.Store.WithLock(func() error {
+	if err := s.withEditLock(c, pid, func() error {
 		clips, lerr := s.d.Store.ListClips(pid)
 		if lerr != nil {
 			return lerr
@@ -6693,6 +6791,9 @@ func (s *server) replaceHandler(c *gin.Context) {
 		result, rlerr = s.d.Store.ListClips(pid)
 		return rlerr
 	}); err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		if errors.Is(err, errClipNotFound) {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
@@ -6727,7 +6828,7 @@ func (s *server) setClipSpeed(c *gin.Context) {
 	}
 	// P1-1 v3.6: 用 WithLock 串行化「读 clips → 修改 Speed → 写回」整段临界区，防 TOCTOU 丢失更新
 	var result []store.Clip
-	if err := s.d.Store.WithLock(func() error {
+	if err := s.withEditLock(c, pid, func() error {
 		clips, err := s.d.Store.ListClips(pid)
 		if err != nil {
 			return err
@@ -6750,6 +6851,9 @@ func (s *server) setClipSpeed(c *gin.Context) {
 		result, lerr = s.d.Store.ListClips(pid)
 		return lerr
 	}); err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		if errors.Is(err, errClipNotFound) {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
@@ -6785,7 +6889,7 @@ func (s *server) setClipVolume(c *gin.Context) {
 	}
 	// P1-1 v3.6: 用 WithLock 串行化「读 clips → 修改 Volume/Muted → 写回」整段临界区
 	var result []store.Clip
-	if err := s.d.Store.WithLock(func() error {
+	if err := s.withEditLock(c, pid, func() error {
 		clips, err := s.d.Store.ListClips(pid)
 		if err != nil {
 			return err
@@ -6809,6 +6913,9 @@ func (s *server) setClipVolume(c *gin.Context) {
 		result, lerr = s.d.Store.ListClips(pid)
 		return lerr
 	}); err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		if errors.Is(err, errClipNotFound) {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
@@ -6843,7 +6950,7 @@ func (s *server) batchDeleteClips(c *gin.Context) {
 	// P1-2 v3.5: 用 WithLock 串行化「读 clips → 过滤 → 写回」整段临界区，防 TOCTOU 丢失更新（与 editWithHistory 对齐）。
 	var clips, result []store.Clip
 	deleted := 0
-	if err := s.d.Store.WithLock(func() error {
+	if err := s.withEditLock(c, pid, func() error {
 		cs, err := s.d.Store.ListClips(pid)
 		if err != nil {
 			return err
@@ -6900,6 +7007,9 @@ func (s *server) batchDeleteClips(c *gin.Context) {
 		result, lerr = s.d.Store.ListClips(pid)
 		return lerr
 	}); err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		if errors.Is(err, errNoMatchingClips) {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
@@ -6998,53 +7108,37 @@ func (s *server) freezeHandler(c *gin.Context) {
 		out := slices.Clone(tcs)
 		out = append(out[:idx], append(newClips, out[idx+1:]...)...)
 		return out, nil
-	})
-	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
-	// 转移关键帧 (H-3, M-1)，事务化避免部分转移 (P1-后端3)：
-	// 关键帧 time_sec 是时间线坐标（已除 speed），freezeTimeSec 也需用时间线坐标。
-	// left 沿用原 ID，关键帧 time_sec < freezeTimeSec 的留在 left（不含 freeze 点本身）
-	// freeze 是新片段，占用 [freezeTimeSec, freezeTimeSec + frameDurSec) 时间窗口，不转移关键帧
-	// right 是新片段（若存在），关键帧 time_sec >= freezeTimeSec + frameDurSec 的移到 right 并调整时间：
-	//   right 从 freeze 帧之后开始，freeze 帧本身占 1/(fps*speed) 时长，故转移时间 =
-	//   kf.TimeSec - (freezeTimeSec + frameDurSec)
-	// 落在 freeze 时间窗口 (freezeTimeSec, freezeTimeSec + frameDurSec) 内的关键帧留在 left
-	//   （沿用原 ID，虽然超出 left 时长但不产生负 time_sec）
-	// 若 right 不存在（freeze 在片段末尾），>= freezeTimeSec + frameDurSec 的关键帧直接丢弃
-	if origFPS > 0 {
+	}, func(tx *sql.Tx, after []store.Clip) error {
+		if origFPS <= 0 {
+			return nil
+		}
 		speed := origSpeed
 		if speed <= 0 {
-			speed = 1.0
+			speed = 1
 		}
-		fpsEff := float64(origFPS) * speed
-		freezeTimeSec := float64(body.Frame-origInFrame) / fpsEff
-		frameDurSec := 1.0 / fpsEff
-		freezeEndSec := freezeTimeSec + frameDurSec
-		hasRight := body.Frame+1 < origOutFrame
+		freezeEnd := float64(body.Frame+1-origInFrame) / (float64(origFPS) * speed)
 		var rightID int64
-		if hasRight {
-			// 在结果中查找 right 片段（InFrame == body.Frame+1 且 OutFrame == 原 Out）
-			for _, cl := range clips {
-				if cl.InFrame == body.Frame+1 && cl.OutFrame == origOutFrame {
-					rightID = cl.ID
+		if body.Frame+1 < origOutFrame {
+			for i, clip := range after {
+				if clip.ID == cid && i+2 < len(after) {
+					rightID = after[i+2].ID
 					break
 				}
 			}
 		}
-		// P0-6 v3.7 R3: TransferKeyframesTx 失败时片段已分割/插入成功（事务已提交无法回滚）。
-		// 改为返回 200 + warning，前端刷新状态，避免前后端不一致。
-		if err := s.d.Store.TransferKeyframesTx(cid, rightID,
-			func(kf store.Keyframe) bool { return kf.TimeSec >= freezeEndSec },
-			func(kf store.Keyframe) float64 { return kf.TimeSec - freezeEndSec },
-		); err != nil {
-			log.Printf("freeze clip %d transfer keyframes failed: %v", cid, err)
-			s.logActionSnapshot(c, pid, "freeze", cid, mustJSON(map[string]any{"frame": body.Frame}), clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
-			c.JSON(200, gin.H{"clips": clips, "warning": "keyframe transfer failed"})
-			return
+		_, err := store.TransferKeyframesInTx(tx, cid, rightID,
+			func(kf store.Keyframe) bool { return kf.TimeSec >= freezeEnd },
+			func(kf store.Keyframe) float64 { return kf.TimeSec - freezeEnd })
+		return err
+	})
+
+	if err != nil {
+		if !writeHistoryFenceError(c, err) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": sanitizeClientError(err.Error())})
 		}
+		return
 	}
+
 	s.logActionSnapshot(c, pid, "freeze", cid, mustJSON(map[string]any{"frame": body.Frame}), clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
 	c.JSON(200, gin.H{"clips": clips})
 }
@@ -7069,7 +7163,7 @@ func (s *server) reverseHandler(c *gin.Context) {
 	// P1-1 v3.6: 用 WithLock 串行化「读 clips → beforeSnapshot → 修改 Reverse → 写回」整段临界区
 	var result []store.Clip
 	var beforeSnapshot string
-	if err := s.d.Store.WithLock(func() error {
+	if err := s.withEditLock(c, pid, func() error {
 		clips, lerr := s.d.Store.ListClips(pid)
 		if lerr != nil {
 			return lerr
@@ -7093,6 +7187,9 @@ func (s *server) reverseHandler(c *gin.Context) {
 		result, rlerr = s.d.Store.ListClips(pid)
 		return rlerr
 	}); err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		if errors.Is(err, errClipNotFound) {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
@@ -7426,18 +7523,16 @@ func (s *server) rejectAISuggestionHandler(c *gin.Context) {
 
 // listMarkersHandler 返回项目的所有标记点 (L-16)。
 func (s *server) listMarkersHandler(c *gin.Context) {
-	pid := pathID(c)
-	// 校验项目归属当前用户 (P1-5)
-	if _, ok := s.projectBelongsToUser(pid); !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
-		return
-	}
-	list, err := s.d.Store.ListMarkers(pid)
+	list, meta, err := s.d.Store.ReadMarkers(c.Request.Context(), pathID(c))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
+		writeHistoryError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"markers": list})
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, struct {
+		store.HistoryMeta
+		Markers []store.Marker `json:"markers"`
+	}{meta, list})
 }
 
 // addMarkerHandler 添加标记点 (L-16)。
@@ -7471,17 +7566,19 @@ func (s *server) addMarkerHandler(c *gin.Context) {
 	// P0-2 v3.7 R3: 用 WithLock 串行化「快照 → AddMarker」整段临界区，防止两个并发 addMarker
 	// 各自独立 PushHistory 拍到相同 before 快照，后写覆盖前写 undo 点，导致 undo 栈错乱。
 	var m store.Marker
-	if werr := s.d.Store.WithLock(func() error {
-		if err := s.d.Store.PushHistory(pid); err != nil {
-			return fmt.Errorf("push history: %w", err)
-		}
-		mk, err := s.d.Store.AddMarker(pid, body.PositionSec, body.Label, body.Color)
-		if err != nil {
-			return err
-		}
-		m = *mk
-		return nil
+	if werr := s.withEditLock(c, pid, func() error {
+		return s.d.Store.EditSnapshot(c.Request.Context(), pid, func(tx *sql.Tx) (bool, error) {
+			mk, err := store.AddMarkerInTx(tx, pid, body.PositionSec, body.Label, body.Color)
+			if err != nil {
+				return false, err
+			}
+			m = *mk
+			return true, nil
+		})
 	}); werr != nil {
+		if writeHistoryFenceError(c, werr) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", werr)})
 		return
 	}
@@ -7499,12 +7596,14 @@ func (s *server) deleteMarkerHandler(c *gin.Context) {
 	s.refreshSessionLock(c, pid)
 	mid := pathIDFromParam(c, "mid")
 	// P0-2 v3.7 R3: 同 addMarker，WithLock 串行化快照+删除，PushHistory 错误不吞
-	if werr := s.d.Store.WithLock(func() error {
-		if err := s.d.Store.PushHistory(pid); err != nil {
-			return fmt.Errorf("push history: %w", err)
-		}
-		return s.d.Store.DeleteMarker(mid, pid)
+	if werr := s.withEditLock(c, pid, func() error {
+		return s.d.Store.EditSnapshot(c.Request.Context(), pid, func(tx *sql.Tx) (bool, error) {
+			return store.DeleteMarkerInTx(tx, mid, pid)
+		})
 	}); werr != nil {
+		if writeHistoryFenceError(c, werr) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", werr)})
 		return
 	}
@@ -7551,26 +7650,13 @@ var keyframeEasingWhitelist = map[string]bool{
 
 // listKeyframesHandler 返回指定片段的所有关键帧 (L-20)。
 func (s *server) listKeyframesHandler(c *gin.Context) {
-	pid := pathID(c)
-	// 校验项目归属当前用户，防越权操作他人项目 (P0)
-	if _, ok := s.projectBelongsToUser(pid); !ok {
-		c.JSON(404, gin.H{"error": "project not found"})
-		return
-	}
-	cid := pathIDFromParam(c, "cid")
-	// 校验片段归属项目 (H-3 防越权)
-	ok, err := s.d.Store.ClipBelongsToProject(cid, pid)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
-		return
-	}
-	if !ok {
+	kfs, meta, err := s.d.Store.ReadKeyframes(c.Request.Context(), pathID(c), pathIDFromParam(c, "cid"))
+	if errors.Is(err, store.ErrClipNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "clip not found"})
 		return
 	}
-	kfs, err := s.d.Store.ListKeyframes(cid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
+		writeHistoryError(c, err)
 		return
 	}
 	// P1-5 v3.5: 过滤非白名单属性的孤儿关键帧（D2 收窄白名单后残留的 scale/rotation/tx/ty 等）。
@@ -7581,7 +7667,11 @@ func (s *server) listKeyframesHandler(c *gin.Context) {
 			filtered = append(filtered, kf)
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{"keyframes": filtered})
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, struct {
+		store.HistoryMeta
+		Keyframes []store.Keyframe `json:"keyframes"`
+	}{meta, filtered})
 }
 
 // addKeyframeHandler 为片段添加关键帧 (L-20)。
@@ -7639,17 +7729,30 @@ func (s *server) addKeyframeHandler(c *gin.Context) {
 	// P0-3 v3.7 R3: 关键帧写操作纳入 WithLock 串行化+PushHistory 记录快照，使关键帧增删改可撤销。
 	// 此前关键帧修改完全无快照、无锁，undo 时关键帧不会回滚导致片段与关键帧状态错位。
 	var kf store.Keyframe
-	if werr := s.d.Store.WithLock(func() error {
-		if err := s.d.Store.PushHistory(pid); err != nil {
-			return fmt.Errorf("push history: %w", err)
-		}
-		k, err := s.d.Store.AddKeyframe(cid, body.Property, body.TimeSec, body.Value, easing)
+	if werr := s.withEditLock(c, pid, func() error {
+		owned, err := s.d.Store.ClipBelongsToProject(cid, pid)
 		if err != nil {
 			return err
 		}
-		kf = *k
-		return nil
+		if !owned {
+			return store.ErrClipNotFound
+		}
+		return s.d.Store.EditSnapshot(c.Request.Context(), pid, func(tx *sql.Tx) (bool, error) {
+			k, err := store.AddKeyframeInTx(tx, cid, body.Property, body.TimeSec, body.Value, easing)
+			if err != nil {
+				return false, err
+			}
+			kf = *k
+			return true, nil
+		})
 	}); werr != nil {
+		if errors.Is(werr, store.ErrClipNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "clip not found"})
+			return
+		}
+		if writeHistoryFenceError(c, werr) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", werr)})
 		return
 	}
@@ -7697,7 +7800,7 @@ func (s *server) updateKeyframeHandler(c *gin.Context) {
 	}
 	// P0-3 v3.7 R3: 关键帧更新纳入 WithLock 串行化+PushHistory，使关键帧修改可撤销
 	var validationErr *httpError
-	if werr := s.d.Store.WithLock(func() error {
+	if werr := s.withEditLock(c, pid, func() error {
 		existing, err := s.d.Store.GetKeyframe(kid)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -7718,11 +7821,13 @@ func (s *server) updateKeyframeHandler(c *gin.Context) {
 		} else {
 			value = existing.Value
 		}
-		if err := s.d.Store.PushHistory(pid); err != nil {
-			return fmt.Errorf("push history: %w", err)
-		}
-		return s.d.Store.UpdateKeyframe(kid, value, easing)
+		return s.d.Store.EditSnapshot(c.Request.Context(), pid, func(tx *sql.Tx) (bool, error) {
+			return store.UpdateKeyframeInTx(tx, kid, value, easing)
+		})
 	}); werr != nil {
+		if writeHistoryFenceError(c, werr) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", werr)})
 		return
 	}
@@ -7754,12 +7859,25 @@ func (s *server) deleteKeyframeHandler(c *gin.Context) {
 		return
 	}
 	// P0-3 v3.7 R3: 关键帧删除纳入 WithLock+PushHistory
-	if werr := s.d.Store.WithLock(func() error {
-		if err := s.d.Store.PushHistory(pid); err != nil {
-			return fmt.Errorf("push history: %w", err)
+	if werr := s.withEditLock(c, pid, func() error {
+		owned, err := s.d.Store.KeyframeBelongsToProject(kid, pid)
+		if err != nil {
+			return err
 		}
-		return s.d.Store.DeleteKeyframe(kid)
+		if !owned {
+			return sql.ErrNoRows
+		}
+		return s.d.Store.EditSnapshot(c.Request.Context(), pid, func(tx *sql.Tx) (bool, error) {
+			return store.DeleteKeyframeInTx(tx, kid)
+		})
 	}); werr != nil {
+		if errors.Is(werr, sql.ErrNoRows) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "keyframe not found"})
+			return
+		}
+		if writeHistoryFenceError(c, werr) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", werr)})
 		return
 	}
@@ -8189,7 +8307,7 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 	var skipped []map[string]any
 	var alreadyApplied bool
 	var conflictStatus string
-	if err := s.d.Store.WithLock(func() error {
+	if err := s.withEditLock(c, pid, func() error {
 		p, gerr := s.d.Store.GetAIPlan(planID)
 		if gerr != nil {
 			return gerr
@@ -8285,6 +8403,9 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 		result, rlerr = s.d.Store.ListClips(pid)
 		return rlerr
 	}); err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}

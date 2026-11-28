@@ -141,11 +141,13 @@ export type Keyframe = {
 /** 携带结构化 HTTP 状态的 API 错误，供上层识别已知业务冲突。 */
 export class ApiError extends Error {
   readonly status: number;
+  readonly code?: string;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -157,13 +159,15 @@ async function j<T>(res: Response): Promise<T> {
     }
     // 解析后端 {"error": "..."} 响应体，同时保留结构化 HTTP 状态供上层识别业务冲突。
     let msg = `HTTP ${res.status}`;
+    let code: string | undefined;
     try {
       const err = await res.json();
       if (err?.error) msg = err.error;
+      if (typeof err?.code === "string") code = err.code;
     } catch {
       /* 非 JSON 响应时用默认 msg */
     }
-    throw new ApiError(res.status, msg);
+    throw new ApiError(res.status, msg, code);
   }
   const text = await res.text();
   if (!text) return {} as T;
@@ -191,29 +195,45 @@ export class AuthError extends Error {
   }
 }
 
-// 切片89a：统一 fetch 超时；AbortSignal.timeout 不可用时降级为无超时普通 fetch
-// v4.0 P2-FETCH-1: 当调用方传入 signal 时，组合超时与外部 signal 共同 abort
-// AbortSignal.any 在 Chrome 116+ 可用（晚于 timeout 的 Chrome 103+），因此需额外检查
+// 请求由回调同步创建，作用域只覆盖构造请求的这一调用栈。
+let editEpoch: string | undefined;
+export function withEditEpoch<T>(epoch: string | undefined, createRequest: () => Promise<T>): Promise<T> {
+  const previous = editEpoch;
+  editEpoch = epoch;
+  try {
+    return createRequest();
+  } finally {
+    editEpoch = previous;
+  }
+}
+
+export function requestDeadline(timeoutMs: number, parent?: AbortSignal): AbortSignal {
+  if (typeof AbortSignal.timeout === "function" && typeof AbortSignal.any === "function") {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    return parent ? AbortSignal.any([parent, timeout]) : timeout;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const abort = () => controller.abort();
+  controller.signal.addEventListener("abort", () => {
+    clearTimeout(timer);
+    parent?.removeEventListener("abort", abort);
+  }, { once: true });
+  if (parent?.aborted) abort();
+  else parent?.addEventListener("abort", abort, { once: true });
+  return controller.signal;
+}
+
 export async function fetchWithTimeout(
   url: string,
   init?: RequestInit,
   timeoutMs = 30000,
 ): Promise<Response> {
-  if (
-    typeof AbortSignal !== "undefined" &&
-    typeof AbortSignal.timeout === "function"
-  ) {
-    if (typeof AbortSignal.any === "function") {
-      const combined = AbortSignal.any([
-        AbortSignal.timeout(timeoutMs),
-        ...(init?.signal ? [init.signal] : []),
-      ]);
-      return fetch(url, { ...init, signal: combined });
-    }
-    // AbortSignal.any 不可用：仅使用 timeout，丢弃外部 signal（信号丢失但保留超时）
-    return fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
-  }
-  return fetch(url, init);
+  const headers = editEpoch === undefined ? init?.headers : {
+    ...Object.fromEntries(new Headers(init?.headers)),
+    "X-History-Epoch": editEpoch,
+  };
+  return fetch(url, { ...init, ...(headers ? { headers } : {}), signal: typeof AbortSignal.timeout === "function" ? requestDeadline(timeoutMs, init?.signal ?? undefined) : init?.signal });
 }
 
 // post helper：统一加 credentials: "include"（跨域发送 cookie，同源无副作用）
@@ -279,10 +299,37 @@ export const pasteClipCrossProject = (
   post(apiUrl(`/api/projects/${pid}/clips/paste`), data).then(
     j<{ clips: Clip[] }>,
   );
-export const listClips = (pid: number) =>
-  fetchWithTimeout(apiUrl(`/api/projects/${pid}/clips`), {
+export type HistoryMeta = { protocol: 1; edit_version: string; history_epoch: string };
+export type HistoryIntent = {
+  protocol: 1;
+  operation_id: string;
+  project_id: number;
+  action: "undo" | "redo";
+  expected_version: string;
+  expected_history_epoch: string;
+};
+export type HistoryReceipt = HistoryIntent & HistoryMeta & {
+  outcome: "applied" | "conflict" | "nothing_to_undo" | "nothing_to_redo" | "project_deleted";
+};
+export type HistoryState = Partial<HistoryMeta> & {
+  clips: Clip[];
+  can_undo?: boolean;
+  can_redo?: boolean;
+  project_exists?: boolean;
+  receipt?: HistoryReceipt;
+  operation_status?: "unknown" | "terminal";
+  markers?: Marker[];
+  keyframes?: Keyframe[];
+};
+
+export const listClips = (pid: number, signal?: AbortSignal, operationID?: string) => {
+  const query = operationID === undefined ? "" : `?operation_id=${encodeURIComponent(operationID)}`;
+  return fetchWithTimeout(apiUrl(`/api/projects/${pid}/clips${query}`), {
     credentials: "include",
-  }).then(j<{ clips: Clip[]; can_undo?: boolean; can_redo?: boolean }>);
+    cache: "no-store",
+    signal,
+  }).then(j<HistoryState>);
+};
 // O-08 剪切：剪切=复制到剪贴板 state（由调用方维护）+ 调用 deleteClip API
 export const cutClip = (pid: number, cid: number) =>
   post(apiUrl(`/api/projects/${pid}/clips/${cid}/delete`)).then(
@@ -339,14 +386,21 @@ export const dissolveGroup = (pid: number, gid: number) =>
   post(apiUrl(`/api/projects/${pid}/groups/${gid}/dissolve`)).then(
     j<{ clips: Clip[] }>,
   );
-export const undo = (pid: number) =>
-  post(apiUrl(`/api/projects/${pid}/undo`)).then(
-    j<{ clips: Clip[]; can_undo?: boolean; can_redo?: boolean }>,
-  );
-export const redo = (pid: number) =>
-  post(apiUrl(`/api/projects/${pid}/redo`)).then(
-    j<{ clips: Clip[]; can_undo?: boolean; can_redo?: boolean }>,
-  );
+function sendHistoryIntent(pid: number, intent: HistoryIntent, signal?: AbortSignal) {
+  return fetchWithTimeout(apiUrl(`/api/projects/${pid}/${intent.action}`), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    cache: "no-store",
+    body: JSON.stringify(intent),
+    signal: requestDeadline(10000, signal),
+  }, 10000).then(j<HistoryState>);
+}
+
+export const undo = (pid: number, intent: HistoryIntent, signal?: AbortSignal) =>
+  sendHistoryIntent(pid, intent, signal);
+export const redo = (pid: number, intent: HistoryIntent, signal?: AbortSignal) =>
+  sendHistoryIntent(pid, intent, signal);
 // P0-5 v3.7 R3: 旧版 startExport 补 .then(j())，非 2xx 时正确解析后端 error 消息并抛错
 export const startExport = (pid: number) =>
   post(apiUrl(`/api/projects/${pid}/export`)).then(
@@ -641,12 +695,20 @@ export const setReverse = (pid: number, cid: number, reverse: boolean) =>
   }).then(j<{ clips: Clip[] }>);
 
 // 标记点 CRUD
+export type HistoryList<T> = T[] & { readonly historyMeta?: Partial<HistoryMeta> };
+
+function historyList<T>(items: T[], result: Partial<HistoryMeta>): HistoryList<T> {
+  return Object.defineProperty(items, "historyMeta", {
+    value: { protocol: result.protocol, edit_version: result.edit_version, history_epoch: result.history_epoch },
+  });
+}
+
 export const listMarkers = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/markers`), {
     credentials: "include",
   })
-    .then(j<{ markers: Marker[] }>)
-    .then((r) => r.markers ?? []);
+    .then(j<Partial<HistoryMeta> & { markers: Marker[] }>)
+    .then((r) => historyList(r.markers ?? [], r));
 export const addMarker = (
   pid: number,
   position_sec: number,
@@ -669,8 +731,8 @@ export const listKeyframes = (pid: number, cid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/clips/${cid}/keyframes`), {
     credentials: "include",
   })
-    .then(j<{ keyframes: Keyframe[] }>)
-    .then((r) => r.keyframes ?? []);
+    .then(j<Partial<HistoryMeta> & { keyframes: Keyframe[] }>)
+    .then((r) => historyList(r.keyframes ?? [], r));
 export const addKeyframe = (
   pid: number,
   cid: number,
