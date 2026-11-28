@@ -5026,7 +5026,7 @@ func TestMarkerUndoRedo(t *testing.T) {
 	}
 
 	// Undo 应恢复 marker
-	ur := post(fmt.Sprintf("/projects/%d/undo", proj.ID), `{}`)
+	ur := submitFreshHistory(t, client, apiURL(fmt.Sprintf("/projects/%d", proj.ID)), "undo", "http-legacy-marker-undo")
 	if ur.StatusCode != 200 {
 		t.Fatalf("undo want 200 got %d", ur.StatusCode)
 	}
@@ -5039,7 +5039,7 @@ func TestMarkerUndoRedo(t *testing.T) {
 	}
 
 	// Redo 应重新删除 marker
-	rr := post(fmt.Sprintf("/projects/%d/redo", proj.ID), `{}`)
+	rr := submitFreshHistory(t, client, apiURL(fmt.Sprintf("/projects/%d", proj.ID)), "redo", "http-legacy-marker-redo")
 	if rr.StatusCode != 200 {
 		t.Fatalf("redo want 200 got %d", rr.StatusCode)
 	}
@@ -7305,7 +7305,7 @@ func TestAppendClipUndoRemovesClip(t *testing.T) {
 	if len(beforeUndo) != 1 {
 		t.Fatalf("want 1 clip after append, got %d", len(beforeUndo))
 	}
-	ur := post(fmt.Sprintf("/projects/%d/undo", proj.ID), `{}`)
+	ur := submitFreshHistory(t, client, apiURL(fmt.Sprintf("/projects/%d", proj.ID)), "undo", "http-append-clip-undo")
 	ur.Body.Close()
 	afterUndo, _ := st.ListClips(proj.ID)
 	if len(afterUndo) != 0 {

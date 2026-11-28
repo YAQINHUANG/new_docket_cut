@@ -62,7 +62,7 @@ func main() {
 	}
 	// 历史片段 fps 迁移：把 frame_fps=0 的旧片段从 30fps 基准换算为源真实 fps
 	if err := st.MigrateFrameFPS(cfg.Project.DefaultFPS); err != nil {
-		log.Printf("warning: migrate frame_fps failed: %v", err)
+		log.Fatalf("migrate frame_fps: %v", err)
 	}
 	if exportsN, sourcesN, err := st.RecoverStaleStatus(); err != nil {
 		log.Printf("warning: recover stale status failed: %v", err)

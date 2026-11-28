@@ -26,7 +26,7 @@ import (
 )
 
 // S1 只使用文件 SQLite、合成资产与真实认证 HTTP，不接触外部媒体。
-func s1Fixture(t *testing.T) (*server, *store.Store, string, string, func(string, string) (int, []byte)) {
+func s1Fixture(t *testing.T) (*server, *store.Store, string, string, func(string, string, ...int64) (int, []byte)) {
 	t.Helper()
 	data, target := canonicalTransferTempDir(t), canonicalTransferTempDir(t)
 	st, err := store.Open(filepath.Join(t.TempDir(), "app.db"))
@@ -38,7 +38,7 @@ func s1Fixture(t *testing.T) (*server, *store.Store, string, string, func(string
 	return s, st, data, target, request
 }
 
-func s1StorageServer(t *testing.T, st *store.Store, data, target string) (*server, func(string, string) (int, []byte)) {
+func s1StorageServer(t *testing.T, st *store.Store, data, target string) (*server, func(string, string, ...int64) (int, []byte)) {
 	t.Helper()
 	hash, err := bcrypt.GenerateFromPassword([]byte("synthetic-password"), bcrypt.MinCost)
 	if err != nil {
@@ -49,7 +49,7 @@ func s1StorageServer(t *testing.T, st *store.Store, data, target string) (*serve
 		SessionLocker: session.New(), CleanupThresholdBytes: 1})
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar}
-	request := func(path, body string) (int, []byte) {
+	request := func(path, body string, epochs ...int64) (int, []byte) {
 		t.Helper()
 		method := http.MethodPost
 		if strings.HasPrefix(path, "DELETE ") {
@@ -61,6 +61,9 @@ func s1StorageServer(t *testing.T, st *store.Store, data, target string) (*serve
 			t.Fatal(err)
 		}
 		req.Header.Set("Content-Type", "application/json")
+		if len(epochs) == 1 {
+			req.Header.Set(historyEpochHeader, fmt.Sprint(epochs[0]))
+		}
 		r, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -673,8 +676,12 @@ func TestS1CleanupCopyProjectAndHistoryKeepActualAssets(t *testing.T) {
 	if len(clips) != 1 || clips[0].SourceID == src.ID {
 		t.Fatal("duplicate ownership regression")
 	}
-	// 有效历史仍依赖现存 Source；显式删孤儿 Source 的 A04/R1 协议继续留在 S2。
-	code, b = request(fmt.Sprintf("/api/projects/%d/clips/%d/delete", duplicate.ID, clips[0].ID), `{}`)
+	// 历史窗口内 Source 及共享代理继续可恢复。
+	meta, err := st.HistoryMeta(duplicate.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, b = request(fmt.Sprintf("/api/projects/%d/clips/%d/delete", duplicate.ID, clips[0].ID), `{}`, meta.Epoch)
 	if code != 200 {
 		t.Fatalf("delete clip %d %s", code, b)
 	}
@@ -682,7 +689,11 @@ func TestS1CleanupCopyProjectAndHistoryKeepActualAssets(t *testing.T) {
 	if code != 200 {
 		t.Fatal(string(b))
 	}
-	code, b = request(fmt.Sprintf("/api/projects/%d/undo", duplicate.ID), `{}`)
+	meta, err = st.HistoryMeta(duplicate.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, b = request(fmt.Sprintf("/api/projects/%d/undo", duplicate.ID), historyBody("a04-shared-asset-undo", store.HistoryState{HistoryMeta: meta}))
 	if code != 200 {
 		t.Fatalf("history restore %d %s", code, b)
 	}

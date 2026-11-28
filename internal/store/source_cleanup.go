@@ -398,6 +398,12 @@ func (s *Store) DeleteOrphanSourceWithCleanup(id, projectID int64) (bool, *Sourc
 			lease.Release()
 			return false, nil, err
 		}
+		if err := preserveHistorySource(tx, id); err != nil {
+			_ = tx.Rollback()
+			s.mu.Unlock()
+			lease.Release()
+			return false, nil, err
+		}
 		manifest, err := insertSourceCleanupManifestTx(tx, current.ID, sourceCleanupPaths(*current))
 		if err != nil {
 			_ = tx.Rollback()
@@ -406,28 +412,12 @@ func (s *Store) DeleteOrphanSourceWithCleanup(id, projectID int64) (bool, *Sourc
 			return false, nil, err
 		}
 		s.invokeLifecycleTestHook("beforeOrphanSourceDelete")
-		result, err := tx.Exec(`DELETE FROM sources
-			WHERE id=?
-			  AND project_id=?
-			  AND NOT EXISTS (SELECT 1 FROM clips WHERE clips.source_id=?)`, id, projectID, id)
-		if err != nil {
+		deleted, err := deleteOrphanSourceTx(tx, id, projectID)
+		if err != nil || !deleted {
 			_ = tx.Rollback()
 			s.mu.Unlock()
 			lease.Release()
 			return false, nil, err
-		}
-		rows, err := result.RowsAffected()
-		if err != nil {
-			_ = tx.Rollback()
-			s.mu.Unlock()
-			lease.Release()
-			return false, nil, err
-		}
-		if rows != 1 {
-			_ = tx.Rollback()
-			s.mu.Unlock()
-			lease.Release()
-			return false, nil, nil
 		}
 		if err := tx.Commit(); err != nil {
 			s.mu.Unlock()
@@ -494,6 +484,12 @@ func (s *Store) DeleteProjectWithCleanup(id int64) (*SourceCleanupBatch, error) 
 			s.mu.Unlock()
 			lease.Release()
 			return nil, ErrProjectSourceReferencedExternally
+		}
+		if err := preserveOtherProjectHistory(tx, id); err != nil {
+			_ = tx.Rollback()
+			s.mu.Unlock()
+			lease.Release()
+			return nil, err
 		}
 		manifests := make([]SourceCleanupManifest, 0, len(current))
 		for _, src := range current {
