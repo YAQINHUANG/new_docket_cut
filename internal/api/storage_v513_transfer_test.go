@@ -69,7 +69,7 @@ func TestShouldFallbackToCopy(t *testing.T) {
 // 测试策略：在目标目录预创建同名文件（使 os.Rename 在 Windows 下失败但通常非 EXDEV）。
 // 期望：源文件内容保持不变（如果触发 copyFile 并成功，源文件会被 os.Remove 删除）。
 func TestStorageTransferHandlerNonExdevSkipsFallback(t *testing.T) {
-	tmp := t.TempDir()
+	tmp := canonicalTransferTempDir(t)
 	// dataDir 与 target_dir 都在 tmp 下（同磁盘，不会触发 EXDEV）
 	dataDir := filepath.Join(tmp, "data")
 	targetDir := filepath.Join(tmp, "target")
@@ -179,7 +179,7 @@ func TestStorageTransferCancelNoTransferInProgress(t *testing.T) {
 // 设计：创建 50 个文件，启动转移（goroutine 异步），主线程立即 cancel，等待转移响应。
 // 期望：转移响应包含 transferred_files < 50（部分文件未转移）；未转移文件保留在源位置。
 func TestStorageTransferCancelDuringTransfer(t *testing.T) {
-	tmp := t.TempDir()
+	tmp := canonicalTransferTempDir(t)
 	dataDir := filepath.Join(tmp, "data")
 	targetDir := filepath.Join(tmp, "target")
 	proxyDir := filepath.Join(dataDir, "proxy")
@@ -295,7 +295,7 @@ func TestStorageTransferCancelDuringTransfer(t *testing.T) {
 // TestStorageTransferCancelIdempotent v5.13 P2-5: 多次调用 cancel 端点不 panic。
 // 设计：转移中连续调用 cancel 多次，应全部返回 200，无 panic。
 func TestStorageTransferCancelIdempotent(t *testing.T) {
-	tmp := t.TempDir()
+	tmp := canonicalTransferTempDir(t)
 	dataDir := filepath.Join(tmp, "data")
 	targetDir := filepath.Join(tmp, "target")
 	proxyDir := filepath.Join(dataDir, "proxy")

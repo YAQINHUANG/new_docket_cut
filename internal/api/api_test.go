@@ -6084,9 +6084,7 @@ func TestCleanupSourceFilesSharedPath(t *testing.T) {
 	// 此时 CountSourcesByPath 返回 0（两个 source 都已从 DB 删除），物理文件应被删除
 	st.DeleteSource(src2.ID)
 	cleanupSourceFiles(st, src2, dir, nil)
-	if _, err := os.Stat(sharedPath); err == nil {
-		t.Fatalf("场景2: 无共享时文件应被删除")
-	}
+	assertPhysicalCleanup(t, sharedPath)
 }
 
 // TestDeleteProjectCleansProxyStripWaveformExport 验证删项目后清理 proxy/strip/waveform 等源磁盘文件。
@@ -6139,13 +6137,9 @@ func TestDeleteProjectCleansProxyStripWaveformExport(t *testing.T) {
 	}
 
 	for _, p := range []string{proxy, proxy480, waveform, sourcePath} {
-		if _, err := os.Stat(p); err == nil {
-			t.Fatalf("file should be removed: %s", p)
-		}
+		assertPhysicalCleanup(t, p)
 	}
-	if _, err := os.Stat(stripDir); err == nil {
-		t.Fatalf("strip dir should be removed")
-	}
+	assertPhysicalCleanup(t, stripDir)
 }
 
 // TestDeleteProjectCleansExportFiles 验证删项目后清理导出磁盘文件。
@@ -6180,9 +6174,7 @@ func TestDeleteProjectCleansExportFiles(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("delete want 200 got %d", resp.StatusCode)
 	}
-	if _, err := os.Stat(exportPath); err == nil {
-		t.Fatalf("export file should be removed")
-	}
+	assertPhysicalCleanup(t, exportPath)
 }
 
 // TestDeleteProjectPreservesSharedSourcePath 验证删项目时跨项目共享路径不被误删。

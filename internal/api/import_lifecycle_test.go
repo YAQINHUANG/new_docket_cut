@@ -117,24 +117,27 @@ func TestImportTaskWaitsForContentHashChild(t *testing.T) {
 }
 
 func TestImportTaskPublishesAndCleansManagedArtifacts(t *testing.T) {
-	dataDir := t.TempDir()
+	dataDir := canonicalTransferTempDir(t)
 	s := &server{d: Deps{DataDir: dataDir}}
 	task := s.newImportTask(14, 24, 1, nil)
 	taskSource := s.importTaskSource(&store.Source{ID: 14, ProjectID: 24}, task)
-	if err := os.MkdirAll(taskSource.StripDir, 0o755); err != nil {
-		t.Fatalf("create strip staging: %v", err)
+	stage, err := createImportTaskStaging(dataDir, task.artifactRoot)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, path := range []string{taskSource.ProxyPath, taskSource.Proxy480, taskSource.WaveformPath, filepath.Join(taskSource.StripDir, "strip_001.jpg")} {
-		if path == taskSource.StripDir {
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatalf("create artifact parent: %v", err)
+	task.stage = stage
+	if err := task.reserveArtifact(taskSource.StripDir, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{taskSource.ProxyPath, taskSource.Proxy480, taskSource.WaveformPath} {
+		if err := task.reserveArtifact(path, false); err != nil {
+			t.Fatal(err)
 		}
 		if err := os.WriteFile(path, []byte("artifact"), 0o644); err != nil {
-			t.Fatalf("write artifact: %v", err)
+			t.Fatal(err)
 		}
 	}
+	s1Write(t, filepath.Join(taskSource.StripDir, "strip_001.jpg"), "frame")
 	meta, err := s.publishImportTaskArtifacts(task, store.SourceMeta{
 		Proxy720: taskSource.ProxyPath, Proxy480: taskSource.Proxy480,
 		StripDir: taskSource.StripDir, WaveformPath: taskSource.WaveformPath,
@@ -155,14 +158,12 @@ func TestImportTaskPublishesAndCleansManagedArtifacts(t *testing.T) {
 	}
 	s.cleanupImportTaskArtifacts(task)
 	for _, path := range []string{meta.Proxy720, meta.Proxy480, meta.StripDir, meta.WaveformPath} {
-		if _, err := os.Stat(path); !os.IsNotExist(err) {
-			t.Fatalf("uncommitted artifact %s was not cleaned, err=%v", path, err)
-		}
+		assertPhysicalCleanup(t, path)
 	}
 }
 
 func TestImportTaskPublishRejectsExistingDestination(t *testing.T) {
-	dataDir := t.TempDir()
+	dataDir := canonicalTransferTempDir(t)
 	s := &server{d: Deps{DataDir: dataDir}}
 	task := s.newImportTask(15, 25, 1, nil)
 	taskSource := s.importTaskSource(&store.Source{ID: 15, ProjectID: 25}, task)
@@ -170,8 +171,13 @@ func TestImportTaskPublishRejectsExistingDestination(t *testing.T) {
 		s.finishImportTask(task)
 		<-task.done
 	}()
-	if err := os.MkdirAll(filepath.Dir(taskSource.ProxyPath), 0o755); err != nil {
-		t.Fatalf("create proxy staging parent: %v", err)
+	stage, err := createImportTaskStaging(dataDir, task.artifactRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.stage = stage
+	if err := task.reserveArtifact(taskSource.ProxyPath, false); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.WriteFile(taskSource.ProxyPath, []byte("staged"), 0o644); err != nil {
 		t.Fatalf("write proxy staging: %v", err)
@@ -186,6 +192,11 @@ func TestImportTaskPublishRejectsExistingDestination(t *testing.T) {
 	if _, err := s.publishImportTaskArtifacts(task, store.SourceMeta{Proxy720: taskSource.ProxyPath}); err == nil {
 		t.Fatal("publishing must reject an existing managed destination")
 	}
+	s.cleanupImportTaskArtifacts(task)
+	if contents, err := os.ReadFile(destination); err != nil || string(contents) != "existing" {
+		t.Fatalf("既有目标应保留: %q %v", contents, err)
+	}
+	assertPhysicalCleanup(t, task.artifactRoot)
 }
 
 func TestCancelledImportCannotCommitReady(t *testing.T) {
@@ -270,4 +281,35 @@ func TestCancelledImportRejectsFinalMetadataCommit(t *testing.T) {
 		t.Fatal("cancelled task must not set source ready")
 	}
 	srv.finishImportTask(task)
+}
+
+func TestImportCleanupKeepsObjectsWithoutCreationReceipt(t *testing.T) {
+	data := canonicalTransferTempDir(t)
+	s := &server{d: Deps{DataDir: data}}
+	t.Run("rejected-stage", func(t *testing.T) {
+		task := s.newImportTask(30, 1, 1, nil)
+		manual := filepath.Join(task.artifactRoot, "proxy.mp4")
+		s1Write(t, manual, "already present")
+		if _, err := createImportTaskStaging(data, task.artifactRoot); err == nil {
+			t.Fatal("拒绝沿用任务未创建的目录")
+		}
+		s.cleanupImportTaskArtifacts(task)
+		if got, err := os.ReadFile(manual); err != nil || string(got) != "already present" {
+			t.Fatalf("收尾改动了既有对象: %q %v", got, err)
+		}
+	})
+	t.Run("unrecorded-member", func(t *testing.T) {
+		task := s.newImportTask(31, 1, 1, nil)
+		stage, err := createImportTaskStaging(data, task.artifactRoot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		task.stage = stage
+		manual := filepath.Join(task.artifactRoot, "waveform.json")
+		s1Write(t, manual, "unowned member")
+		s.cleanupImportTaskArtifacts(task)
+		if got, err := os.ReadFile(manual); err != nil || string(got) != "unowned member" {
+			t.Fatalf("收尾改动了未登记对象: %q %v", got, err)
+		}
+	})
 }

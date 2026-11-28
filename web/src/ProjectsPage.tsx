@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from "react";
 import type { Project } from "./api";
 import { listProjects, createProject, renameProject, duplicateProject, deleteProject, logout } from "./api";
 import { formatError } from "./utils/formatError";
+import { formatCleanupDelete } from "./utils/cleanupStatus";
 
 // 二次点击确认复位的自动复位延时（ms）
 const CONFIRM_RESET_MS = 3000;
@@ -12,6 +13,7 @@ export function ProjectsPage({ onOpen, onLogout }: { onOpen: (id: number) => voi
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editName, setEditName] = useState("");
   const [err, setErr] = useState("");
+  const [cleanupNotice, setCleanupNotice] = useState("");
   // 删除项目：二次点击确认模式，避免使用 window.confirm
   // confirmingId 记录当前在确认态的项目 id，3 秒后自动复位
   const [confirmingId, setConfirmingId] = useState<number | null>(null);
@@ -95,9 +97,12 @@ export function ProjectsPage({ onOpen, onLogout }: { onOpen: (id: number) => voi
     // 第二次点击：执行删除
     setConfirmingId(null);
     if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
-    deleteProject(p.id).then(() => {
+    setCleanupNotice("");
+    deleteProject(p.id).then((result) => {
       if (!mountedRef.current) return;
-      setErr(""); refresh();
+      setErr("");
+      setCleanupNotice(formatCleanupDelete(result, "项目"));
+      refresh();
     }).catch((e) => {
       if (!mountedRef.current) return;
       setErr(formatError("删除失败", "项目删除失败。建议：检查项目是否被其他设备占用，或稍后重试。", e));
@@ -122,6 +127,7 @@ export function ProjectsPage({ onOpen, onLogout }: { onOpen: (id: number) => voi
           </button>
         )}
       </div>
+      {cleanupNotice && <p role="status">{cleanupNotice}</p>}
       {err && <p role="status" aria-live="polite" style={{ color: "var(--color-error)", fontSize: 13 }}>{err}</p>}
       <div className="row project-create-row">
         <input placeholder="新项目名" value={name} onChange={(e) => setName(e.target.value)}
