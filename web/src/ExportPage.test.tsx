@@ -8,7 +8,7 @@ vi.mock("./api", async (orig) => {
   return {
     ...actual,
     startExportV2: vi.fn(() => Promise.resolve({ status: "running", export_id: 1 })),
-    exportStatus: vi.fn(() => Promise.resolve({ status: "running" })),
+    exportStatus: vi.fn(() => Promise.resolve({ status: "idle" })),
     exportCheck: vi.fn(() => Promise.resolve({ missing: 0, fallback_proxy: 0, ok: true })),
     listExports: vi.fn(() => Promise.resolve([])),
     // ActionSummaryPanel 依赖 getActionSummary，需 mock 以避免 jsdom 无 fetch
@@ -32,7 +32,7 @@ vi.mock("./api", async (orig) => {
 });
 
 describe("ExportPage", () => {
-  beforeEach(() => { vi.clearAllMocks(); });
+  beforeEach(() => { vi.clearAllMocks(); vi.mocked(api.exportStatus).mockReset().mockResolvedValue({ status: "idle" }); });
 
   it("renders parameter controls", () => {
     render(<ExportPage projectId={5} canExport={true} />);
@@ -42,7 +42,9 @@ describe("ExportPage", () => {
   });
 
   it("启动导出时按所选参数调用 startExportV2", async () => {
+    vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
     render(<ExportPage projectId={5} canExport={true} />);
+    await act(async () => {});
     fireEvent.change(screen.getByLabelText("分辨率"), { target: { value: "4k" } });
     fireEvent.change(screen.getByLabelText("帧率"), { target: { value: "60" } });
     fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
@@ -58,6 +60,19 @@ describe("ExportPage", () => {
     expect(screen.getByRole("option", { name: "4k (2160×3840)" })).toBeTruthy();
   });
 
+  it("自定义画幅预览实际尺寸并拒绝奇数短边", async () => {
+    render(<ExportPage projectId={5} canExport aspect="9:16" />);
+    await act(async () => {});
+    fireEvent.change(screen.getByLabelText("分辨率"), { target: { value: "custom" } });
+    const shortSide = screen.getByLabelText("短边像素");
+    fireEvent.change(shortSide, { target: { value: "481" } });
+    expect(screen.getByRole("button", { name: /开始导出/ })).toBeDisabled();
+    fireEvent.change(shortSide, { target: { value: "480" } });
+    expect(screen.getByText(/将导出.*480×854/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+    await waitFor(() => expect(api.startExportV2).toHaveBeenCalledWith(5, expect.objectContaining({ resolution: "custom", short_side: 480 }), undefined));
+  });
+
   it("导出帧率默认采用源真实 fps 并补入选项(不再写死 30)", () => {
     render(<ExportPage projectId={5} canExport={true} sourceFps={50} />);
     const sel = screen.getByLabelText("帧率") as HTMLSelectElement;
@@ -67,7 +82,9 @@ describe("ExportPage", () => {
 
   it("导出中显示进度条(running)", async () => {
     (api.startExportV2 as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ status: "running", export_id: 1 });
+    vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
     render(<ExportPage projectId={5} canExport={true} />);
+    await act(async () => {});
     fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
     // 应显示自定义进度条（蓝色填充 div，审核 P0 改为自定义 div 替代原生 <progress>）
     await waitFor(() => {
@@ -92,7 +109,9 @@ describe("ExportPage", () => {
 
   it("startExportV2 失败时显示重试与降参重试", async () => {
     (api.startExportV2 as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("boom"));
+    vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
     render(<ExportPage projectId={5} canExport={true} />);
+    await act(async () => {});
     fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
     await waitFor(() => expect(screen.getByText("导出失败")).toBeTruthy());
     expect(screen.getByRole("button", { name: /^重试$/ })).toBeTruthy();
@@ -102,7 +121,9 @@ describe("ExportPage", () => {
   // v5.31 错误提示优化：startExportV2 失败时 errorMessage 含统一格式（含建议）
   it("v5.31: startExportV2 失败时显示统一格式错误提示（含建议）", async () => {
     (api.startExportV2 as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("boom"));
+    vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
     render(<ExportPage projectId={5} canExport={true} />);
+    await act(async () => {});
     fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
     const errEl = await screen.findByText(/导出失败：/);
     expect(errEl).toBeInTheDocument();
@@ -110,7 +131,9 @@ describe("ExportPage", () => {
   });
 
   it("点击「操作摘要」按钮显示/隐藏 ActionSummaryPanel", async () => {
+    vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
     render(<ExportPage projectId={5} canExport={true} />);
+    await act(async () => {});
     const btn = screen.getByRole("button", { name: "操作摘要" });
     // 初始未渲染面板
     expect(screen.queryByText(/总操作数/)).toBeNull();
@@ -135,7 +158,9 @@ describe("ExportPage", () => {
       () => new Promise(() => {})
     );
 
+    vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
     render(<ExportPage projectId={5} canExport={true} />);
+    await act(async () => {});
     const btn = screen.getByRole("button", { name: /开始导出/ });
 
     // 两次 click 在同一 act 中：React 不会在中间 re-render，DOM disabled 未更新
@@ -154,9 +179,11 @@ describe("ExportPage", () => {
     try {
       // 首次 running → 后端返回 progress=0.45 和 eta
       (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
-        status: "running", progress: 0.45, eta: "约 30 秒",
+        status: "running", export_id: 1, progress: 0.45, eta: "约 30 秒",
       });
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -176,9 +203,11 @@ describe("ExportPage", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
-        status: "running",
+        status: "running", export_id: 1,
       });
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -196,10 +225,12 @@ describe("ExportPage", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
-        status: "done", file: "/files/export/1.mp4",
+        status: "done", export_id: 1, file: "/files/export/1.mp4",
       });
       (api.getActionReport as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -215,19 +246,21 @@ describe("ExportPage", () => {
 });
 
 describe("ExportPage 导出报告 (阶段4)", () => {
-  beforeEach(() => { vi.clearAllMocks(); });
+  beforeEach(() => { vi.clearAllMocks(); vi.mocked(api.exportStatus).mockReset().mockResolvedValue({ status: "idle" }); });
 
   it("导出完成后显示采纳率/操作分布/编辑时长", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "done", file: "/files/export/1.mp4" });
+      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "done", export_id: 1, file: "/files/export/1.mp4" });
       (api.getActionReport as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
         adoption: { total: 10, accepted: 4, rejected: 3, pending: 3, rate: 0.4 },
         action_distribution: { split: 3, delete: 2, speed: 5 },
         edit_duration_sec: 600,
         total_actions: 10,
       });
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -255,9 +288,11 @@ describe("ExportPage 导出报告 (阶段4)", () => {
   it("getActionReport 失败时不崩溃（静默处理，不显示报告区块）", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "done", file: "/files/export/1.mp4" });
+      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "done", export_id: 1, file: "/files/export/1.mp4" });
       (api.getActionReport as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("boom"));
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -277,14 +312,16 @@ describe("ExportPage 导出报告 (阶段4)", () => {
   it("操作分布 span 有 title 属性显示次数与占比", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "done", file: "/files/export/1.mp4" });
+      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "done", export_id: 1, file: "/files/export/1.mp4" });
       (api.getActionReport as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
         adoption: { total: 10, accepted: 4, rejected: 3, pending: 3, rate: 0.4 },
         action_distribution: { split: 3, delete: 2, speed: 5 },
         edit_duration_sec: 600,
         total_actions: 10,
       });
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -309,7 +346,7 @@ describe("ExportPage 导出报告 (阶段4)", () => {
   it("total_actions=0 时操作分布 span 显示 0% (除零防御)", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "done", file: "/files/export/1.mp4" });
+      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "done", export_id: 1, file: "/files/export/1.mp4" });
       (api.getActionReport as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
         adoption: { total: 0, accepted: 0, rejected: 0, pending: 0, rate: 0 },
         // action_distribution 仍有条目但 total_actions=0 → 触发除零路径
@@ -317,7 +354,9 @@ describe("ExportPage 导出报告 (阶段4)", () => {
         edit_duration_sec: 0,
         total_actions: 0,
       });
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -339,7 +378,7 @@ describe("ExportPage 导出报告 (阶段4)", () => {
   it("P2-F3: adoption.rate=NaN 时采纳率显示 0%（NaN 防护）", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "done", file: "/files/export/1.mp4" });
+      (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "done", export_id: 1, file: "/files/export/1.mp4" });
       (api.getActionReport as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
         // 后端理论上不会返回 NaN，但前端防御避免渲染 "NaN%"
         adoption: { total: 0, accepted: 0, rejected: 0, pending: 0, rate: NaN },
@@ -347,7 +386,9 @@ describe("ExportPage 导出报告 (阶段4)", () => {
         edit_duration_sec: 0,
         total_actions: 0,
       });
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -375,7 +416,7 @@ describe("ExportPage v5.8 P2 健壮性", () => {
     (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockReset();
     (api.exportCheck as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ missing: 0, fallback_proxy: 0, ok: true });
     (api.startExportV2 as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "running", export_id: 1 });
-    (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "running" });
+    (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "idle" });
   });
 
   it("P2: 降级弹窗期间重试按钮 disabled", async () => {
@@ -383,7 +424,9 @@ describe("ExportPage v5.8 P2 健壮性", () => {
     (api.startExportV2 as unknown as ReturnType<typeof vi.fn>)
       .mockRejectedValueOnce(new Error("encode failed"));
 
+    vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
     render(<ExportPage projectId={5} canExport={true} />);
+    await act(async () => {});
 
     // 第一次导出失败
     fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
@@ -408,7 +451,9 @@ describe("ExportPage v5.8 P2 健壮性", () => {
     (api.startExportV2 as unknown as ReturnType<typeof vi.fn>)
       .mockResolvedValue({ status: "running", export_id: 1 });
 
+    vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
     render(<ExportPage projectId={5} canExport={true} />);
+    await act(async () => {});
 
     // 点击开始导出 → 弹窗出现
     fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
@@ -426,7 +471,9 @@ describe("ExportPage v5.8 P2 健壮性", () => {
     (api.exportCheck as unknown as ReturnType<typeof vi.fn>)
       .mockResolvedValue({ missing: 0, fallback_proxy: 2, ok: false });
 
+    vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
     render(<ExportPage projectId={5} canExport={true} />);
+    await act(async () => {});
 
     // 点击开始导出 → 弹窗出现
     fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
@@ -455,14 +502,16 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
     (api.cancelExport as unknown as ReturnType<typeof vi.fn>).mockReset();
     (api.exportCheck as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ missing: 0, fallback_proxy: 0, ok: true });
     (api.startExportV2 as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "running", export_id: 1 });
-    (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "running" });
+    (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "idle" });
     (api.cancelExport as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, export_id: 1, status: "cancelled" });
   });
 
   it("导出进行中显示「取消导出」按钮（红色边框，触摸目标≥36pt）", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -479,7 +528,9 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
   it("点击「取消导出」弹出确认弹窗（防误触）", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -502,7 +553,9 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
   it("点击「继续导出」关闭确认弹窗，不调用 cancelExport", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -523,7 +576,9 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
   it("点击「确认取消」调用 cancelExport API（export_id 来自 startExportV2 返回值）", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -548,7 +603,9 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
       (api.cancelExport as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(
         () => new Promise(() => {})
       );
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -572,9 +629,11 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
-        status: "cancelled", error_code: "cancelled", error_message: "导出已取消", progress: 0.3,
+        status: "cancelled", export_id: 1, error_code: "cancelled", error_message: "导出已取消", progress: 0.3,
       });
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -596,9 +655,11 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
-        status: "failed", error_code: "cancelled", error_message: "导出已取消", progress: 0.3,
+        status: "failed", export_id: 1, error_code: "cancelled", error_message: "导出已取消", progress: 0.3,
       });
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -618,9 +679,11 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
-        status: "cancelled", error_code: "cancelled", error_message: "导出已取消", progress: 0.3,
+        status: "cancelled", export_id: 1, error_code: "cancelled", error_message: "导出已取消", progress: 0.3,
       });
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -645,9 +708,11 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
-        status: "failed", error_code: "oom", error_message: "ffmpeg oom", progress: 0.5,
+        status: "failed", export_id: 1, error_code: "oom", error_message: "ffmpeg oom", progress: 0.5,
       });
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -665,9 +730,11 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
-        status: "failed", error_code: "codec", error_message: "raw", progress: 0.1,
+        status: "failed", export_id: 1, error_code: "codec", error_message: "raw", progress: 0.1,
       });
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -684,9 +751,11 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
-        status: "failed", error_code: "interrupted", error_message: "raw", progress: 0,
+        status: "failed", export_id: 1, error_code: "interrupted", error_message: "raw", progress: 0,
       });
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -706,7 +775,9 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
       (api.cancelExport as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(
         () => new Promise(() => {})
       );
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -730,9 +801,11 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
-        status: "running", progress: 0.3, retry_count: 2,
+        status: "running", export_id: 1, progress: 0.3, retry_count: 2,
       });
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -750,7 +823,9 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       (api.cancelExport as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("network"));
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -773,7 +848,9 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
 
   // ---- v5.16 P0-1/P0-2/P0-4 ----
   it("v5.16: 启动导出后调用 connectProgress 订阅 WS", async () => {
+    vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
     render(<ExportPage projectId={5} canExport={true} />);
+    await act(async () => {});
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
     });
@@ -789,7 +866,9 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
       onMsg = cb;
       return () => {};
     });
+    vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
     render(<ExportPage projectId={5} canExport={true} />);
+    await act(async () => {});
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
     });
@@ -811,7 +890,9 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
       onMsg = cb;
       return () => {};
     });
+    vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
     render(<ExportPage projectId={5} canExport={true} />);
+    await act(async () => {});
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
     });
@@ -830,9 +911,11 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
       return () => {};
     });
     (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
-      status: "running", progress: 0.2,
+      status: "running", export_id: 1, progress: 0.2,
     });
+    vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
     render(<ExportPage projectId={5} canExport={true} />);
+    await act(async () => {});
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
     });
@@ -846,13 +929,15 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
-        status: "failed",
+        status: "failed", export_id: 1,
         error_code: "probe",
         error_message: "源文件损坏或格式不支持",
         last_error: "Invalid data found when processing input",
         progress: 0.1,
       });
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -874,9 +959,11 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
-        status: "failed", error_code: "oom", error_message: "内存不足", progress: 0.5,
+        status: "failed", export_id: 1, error_code: "oom", error_message: "内存不足", progress: 0.5,
       });
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -891,7 +978,9 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
   it("v5.16: stalled 弹窗继续等待不改 status；取消走二次确认", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -928,7 +1017,9 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
   it("v5.16: stalled 后继续等待不会 setStatus failed（禁止硬失败）", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
+      vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
       render(<ExportPage projectId={5} canExport={true} />);
+      await act(async () => {});
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
       });
@@ -951,7 +1042,9 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
   it("v5.19: unmount 时调用 connectProgress 返回的 disconnect", async () => {
     const disconnectSpy = vi.fn();
     (api.connectProgress as unknown as ReturnType<typeof vi.fn>).mockReturnValue(disconnectSpy);
+    vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" });
     const { unmount } = render(<ExportPage projectId={5} canExport={true} />);
+    await act(async () => {});
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
     });
@@ -977,5 +1070,72 @@ describe("v5.16 pollIntervalForElapsed / resolveExportIdFromMsg", () => {
     expect(resolveExportIdFromMsg({ source_id: 0, phase: "export", status: "running", export_id: 9 })).toBe(9);
     expect(resolveExportIdFromMsg({ source_id: 7, phase: "export", status: "running" })).toBe(7);
     expect(resolveExportIdFromMsg({ source_id: 0, phase: "export", status: "running" })).toBeUndefined();
+  });
+});
+
+
+describe("S3 导出任务身份和恢复", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.exportStatus).mockReset();
+    vi.mocked(api.connectProgress).mockReset().mockReturnValue(() => {});
+    vi.mocked(api.cancelExport).mockReset().mockResolvedValue({ ok: true, export_id: 8, status: "cancelled" });
+  });
+
+  it("重开恢复正在运行的任务，重连后采用持久终态和文件", async () => {
+    vi.mocked(api.exportStatus).mockResolvedValue({ status: "running", export_id: 8, progress: 0.27 });
+    const opened = render(<ExportPage projectId={5} canExport />);
+    expect(await screen.findByText("27%")).toBeVisible();
+    opened.unmount();
+    const reopened = render(<ExportPage projectId={5} canExport />);
+    expect(await screen.findByText("27%")).toBeVisible();
+    expect(api.startExportV2).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /取消当前导出任务/ }));
+    vi.mocked(api.exportStatus).mockResolvedValue({ status: "done", export_id: 8, file: "/files/export/8.mp4" });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /确认取消导出/ }));
+    });
+    expect(api.cancelExport).toHaveBeenCalledWith(8);
+    expect(reopened.container.querySelector("video")).toHaveAttribute("src", "/files/export/8.mp4");
+    expect(screen.queryByText("导出已取消")).toBeNull();
+  });
+
+  it("较旧的 WebSocket 和迟到的 GET 终态不会替换当前进度或取消目标", async () => {
+    vi.mocked(api.exportStatus).mockResolvedValue({ status: "running", export_id: 7, progress: 0.12 });
+    render(<ExportPage projectId={5} canExport />);
+    expect(await screen.findByText("12%")).toBeVisible();
+    const [, notify, reconnect] = vi.mocked(api.connectProgress).mock.calls[0];
+    fireEvent.click(screen.getByRole("button", { name: /取消当前导出任务/ }));
+    let resolveOld!: (status: api.ExportStatus) => void;
+    vi.mocked(api.exportStatus).mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve; }));
+    await act(async () => { reconnect?.(); });
+    vi.mocked(api.exportStatus).mockResolvedValue({ status: "running", export_id: 8, progress: 0.31 });
+    await act(async () => { reconnect?.(); });
+    expect(screen.queryByRole("dialog", { name: /取消导出确认/ })).toBeNull();
+    await act(async () => {
+      notify({ phase: "export", status: "running", source_id: 0, export_id: 7, project_id: 5, progress: 0.97 });
+      notify({ phase: "export", status: "running", source_id: 0, export_id: 8, project_id: 6, progress: 0.98 });
+      resolveOld({ status: "done", export_id: 7, file: "/files/export/7.mp4" });
+    });
+    expect(screen.getByText("31%")).toBeVisible();
+    expect(screen.queryByText("97%")).toBeNull();
+    expect(screen.queryByText("98%")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /取消当前导出任务/ }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /确认取消导出/ })); });
+    expect(api.cancelExport).toHaveBeenCalledTimes(1);
+    expect(api.cancelExport).toHaveBeenCalledWith(8);
+  });
+
+  it("启动回包丢失时接续已启动的任务", async () => {
+    vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" })
+      .mockResolvedValue({ status: "running", export_id: 8, progress: 0.4 });
+    vi.mocked(api.startExportV2).mockRejectedValueOnce(new Error("response lost"));
+    render(<ExportPage projectId={5} canExport />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+    expect(await screen.findByText("40%")).toBeVisible();
+    expect(screen.getByRole("button", { name: /取消当前导出任务/ })).toBeEnabled();
+    expect(api.startExportV2).toHaveBeenCalledTimes(1);
   });
 });

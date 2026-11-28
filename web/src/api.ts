@@ -312,6 +312,7 @@ export type HistoryReceipt = HistoryIntent & HistoryMeta & {
   outcome: "applied" | "conflict" | "nothing_to_undo" | "nothing_to_redo" | "project_deleted";
 };
 export type HistoryState = Partial<HistoryMeta> & {
+  aspect_ratio?: string;
   clips: Clip[];
   can_undo?: boolean;
   can_redo?: boolean;
@@ -355,6 +356,10 @@ export const duplicateClip = (pid: number, clipId: number) =>
 // 按方向移动：相邻视频组会被整体跨越(bug6)，返回移动后的 clips。
 export const moveClipDir = (pid: number, clipId: number, dir: number) =>
   post(apiUrl(`/api/projects/${pid}/clips/${clipId}/move-dir`), { dir }).then(
+    j<{ clips: Clip[] }>,
+  );
+export const reorderClip = (pid: number, clipId: number, beforeClipId: number) =>
+  post(apiUrl(`/api/projects/${pid}/clips/${clipId}/reorder`), { before_clip_id: beforeClipId }).then(
     j<{ clips: Clip[] }>,
   );
 export const newGroup = (pid: number, clipId: number) =>
@@ -409,6 +414,7 @@ export const startExport = (pid: number) =>
 // v5.15 P-07: ExportStatus 扩展 error_code/error_message/retry_count/export_id/progress 字段，从 DB 终态恢复时携带。
 // 旧字段 status/file/progress/eta 保持向后兼容；新字段 omitempty 兼容旧后端响应。
 export type ExportStatus = {
+  project_id?: number;
   status: string;
   file?: string;
   progress?: number;
@@ -423,6 +429,7 @@ export type ExportStatus = {
 export const exportStatus = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/export`), {
     credentials: "include",
+    cache: "no-store",
   }).then(j<ExportStatus>);
 export const exportCheck = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/export/check`), {
@@ -431,6 +438,7 @@ export const exportCheck = (pid: number) =>
 
 export type ExportParams = {
   resolution: string;
+  short_side?: number;
   fps: number;
   bitrate: string;
   vcodec: string;
@@ -996,6 +1004,7 @@ export interface OrphanItem {
 // 素材处理进度 WS 消息：后端 pubProgress 发送 {source_id, phase, status}
 /** v5.16: 导入仍用三字段；导出扩展 export_id/progress/eta…（phase==="export"） */
 export interface ProgressMsg {
+  project_id?: number;
   source_id: number;
   phase: string;
   status: string;
@@ -1185,6 +1194,7 @@ export function connectProgress(
   onMsg: (m: ProgressMsg) => void,
   onOpen?: () => void,
   onAuthFail?: () => void,
+  syncOnFirstOpen = false,
 ): () => void {
   let ws: WebSocket | null = null;
   let closed = false;
@@ -1218,11 +1228,8 @@ export function connectProgress(
       everOpened = true;
       retryCount = 0;
       // P2-1 v3.6: 首次连接不触发（mount 时已有 refresh），重连后触发补偿刷新以追回断连期间错过的终态消息
-      if (firstOpen) {
-        firstOpen = false;
-      } else {
-        onOpen?.();
-      }
+      if (!firstOpen || syncOnFirstOpen) onOpen?.();
+      firstOpen = false;
     };
     ws.onclose = (ev) => {
       // P1-10 v3.7 R3: 首次连接从未 open 就因服务端拒绝而关闭(close code 1008=policy violation/鉴权失败)

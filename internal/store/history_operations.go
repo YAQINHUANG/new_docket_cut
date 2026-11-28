@@ -40,6 +40,7 @@ type HistoryReceipt struct {
 
 type HistoryState struct {
 	HistoryMeta
+	AspectRatio     string          `json:"aspect_ratio,omitempty"`
 	Exists          bool            `json:"project_exists"`
 	Clips           []Clip          `json:"clips"`
 	CanUndo         bool            `json:"can_undo"`
@@ -210,6 +211,9 @@ func readHistoryState(tx *sql.Tx, projectID int64, receipt *HistoryReceipt) (His
 		return HistoryState{}, err
 	}
 	state.Exists = true
+	if err := tx.QueryRow("SELECT aspect_ratio FROM projects WHERE id=?", projectID).Scan(&state.AspectRatio); err != nil {
+		return HistoryState{}, err
+	}
 	state.Clips, err = listClips(tx, projectID)
 	if err != nil {
 		return HistoryState{}, err
@@ -320,7 +324,25 @@ func (s *Store) migrateHistorySchema() error {
 	return nil
 }
 
-// EditSnapshot 执行已经通过代际校验的标记点或关键帧写入，失败时不推进历史或版本。
+// EditProjectMetadata 将显式改名或改画幅纳入现有项目历史，不改变旧快照的恢复合同。
+func (s *Store) EditProjectMetadata(ctx context.Context, projectID int64, name, aspect *string) error {
+	return s.EditSnapshot(ctx, projectID, func(tx *sql.Tx) (bool, error) {
+		return updateProjectMetadata(tx, projectID, name, aspect)
+	})
+}
+
+func updateProjectMetadata(tx *sql.Tx, projectID int64, name, aspect *string) (bool, error) {
+	result, err := tx.Exec(`UPDATE projects SET name=COALESCE(?,name), aspect_ratio=COALESCE(?,aspect_ratio)
+		WHERE id=? AND (name IS NOT COALESCE(?,name) OR aspect_ratio IS NOT COALESCE(?,aspect_ratio))`,
+		name, aspect, projectID, name, aspect)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n > 0, err
+}
+
+// EditSnapshot 在一个事务内记录并应用写入，失败或无变化时不推进历史或版本。
 func (s *Store) EditSnapshot(ctx context.Context, projectID int64, write func(*sql.Tx) (bool, error)) error {
 	ctx, cancel := context.WithTimeout(ctx, historySQLBudget)
 	defer cancel()

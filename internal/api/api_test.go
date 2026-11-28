@@ -5835,25 +5835,25 @@ func TestGetExportProgress(t *testing.T) {
 	s := srv // *server 实例
 
 	// 未设置时返回 0
-	if p := s.getExportProgress(999); p != 0 {
+	if p := s.exportTaskProgress(999, 0); p != 0 {
 		t.Fatalf("unset export progress want 0, got %v", p)
 	}
 
 	// 设置进度 0.45 → 读取应返回 0.45
-	s.setExport(1, &expState{Status: "running", Progress: 0.45, ETA: "约 30 秒"})
-	if p := s.getExportProgress(1); p != 0.45 {
+	s.exports[1] = &expState{Status: "running", Progress: 0.45, ETA: "约 30 秒"}
+	if p := s.exportTaskProgress(1, 0); p != 0.45 {
 		t.Fatalf("after setExport(0.45) want 0.45, got %v", p)
 	}
 
 	// 更新为 0.80 → 读取应返回 0.80
-	s.setExport(1, &expState{Status: "running", Progress: 0.80, ETA: "约 10 秒"})
-	if p := s.getExportProgress(1); p != 0.80 {
+	s.exports[1] = &expState{Status: "running", Progress: 0.80, ETA: "约 10 秒"}
+	if p := s.exportTaskProgress(1, 0); p != 0.80 {
 		t.Fatalf("after setExport(0.80) want 0.80, got %v", p)
 	}
 
 	// done 状态（Progress=0 因 omitempty）→ 读取返回 0
-	s.setExport(1, &expState{Status: "done", File: "/files/export/1.mp4"})
-	if p := s.getExportProgress(1); p != 0 {
+	s.exports[1] = &expState{Status: "done", File: "/files/export/1.mp4"}
+	if p := s.exportTaskProgress(1, 0); p != 0 {
 		t.Fatalf("done state progress want 0, got %v", p)
 	}
 }
@@ -7063,16 +7063,22 @@ func TestExportConflictWhileRunning(t *testing.T) {
 	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
 	st.AppendClipWithFPS(proj.ID, src.ID, 0, 300, 30)
 
-	// 预置 running 导出状态（模拟已有导出进行中，含 export_id）
-	const prevEID = int64(999)
-	s.exports[proj.ID] = &expState{Status: "running", ExportID: prevEID}
-	// 预置 cancel channel 模拟活跃导出（cancelExportByID 会 close 它）
+	previous, err := st.CreateExport(proj.ID, "", "{}", "running")
+	if err != nil {
+		t.Fatal(err)
+	}
 	prevCh := make(chan struct{})
-	s.exportCancelChs[prevEID] = prevCh
+	if _, ok := s.activateExport(proj.ID, previous.ID, prevCh); !ok {
+		t.Fatal("previous export should be active")
+	}
 
 	r := post(fmt.Sprintf("/projects/%d/export", proj.ID), `{}`)
 	if r.StatusCode != http.StatusAccepted {
 		t.Fatalf("export while running: want 202 (auto-cancel prev) got %d", r.StatusCode)
+	}
+	var started expState
+	if err := json.NewDecoder(r.Body).Decode(&started); err != nil || started.ExportID <= previous.ID {
+		t.Fatalf("new export ID = %d; previous = %d; decode error: %v", started.ExportID, previous.ID, err)
 	}
 	r.Body.Close()
 	// 验证旧 cancel channel 已被关闭

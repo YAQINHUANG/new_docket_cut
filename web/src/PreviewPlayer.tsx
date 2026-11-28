@@ -3,7 +3,7 @@ import type { Clip, Source, Keyframe } from "./api";
 import { proxyMediaURL } from "./api";
 import type { Transform } from "./transform";
 import { previewGeometry, applyPan, applyScale, applyRotation, colorFilter } from "./transform";
-import { clipAtSec, totalSec, clipStartsSec, rulerLabelSec, fpsOfClip } from "./timelineMath";
+import { clipAtSec, totalSec, clipStartsSec, rulerLabelSec, fpsOfClip, stepFrameSec } from "./timelineMath";
 import { interpolateSorted } from "./keyframeMath";
 import { displayDims } from "./mediaFmt";
 import { hapticLight } from "./native";
@@ -39,6 +39,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   onToggleTransformMode,
   lowBandwidth,
   deferMediaRequests = false,
+  scrubbing = false,
 }: {
   clips: Clip[];
   sources: Source[];
@@ -64,6 +65,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   onToggleTransformMode?: (mode: 'off' | 'scale' | 'rotate') => void;
   lowBandwidth?: boolean;
   deferMediaRequests?: boolean;
+  scrubbing?: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const bgVideoRef = useRef<HTMLVideoElement>(null); // 模糊背景层视频
@@ -89,7 +91,9 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   // rAF seek 节流：合并快速连续 srcSec 变化（拖动时间线），仅最后一次值写入 video.currentTime。
   // pendingSeekRafRef == null 表示无待执行 rAF；pendingSeekValueRef 总是保存最新目标值。
   const pendingSeekRafRef = useRef<number | null>(null);
-  const pendingSeekValueRef = useRef<number>(0);
+  const pendingSeekValueRef = useRef(0);
+  const seekThresholdRef = useRef(0);
+  seekThresholdRef.current = scrubbing ? SEEK_THRESHOLD_SEC : 1e-7;
   // seekResume 闭包防陈旧：readyState<1 时 addEventListener("loadedmetadata") 注册的回调
   // 可能在 srcSec/playing 已变化后才触发，用 ref 同步最新值，回调读 ref.current (M-1)
   const playingRef = useRef(playing);
@@ -212,18 +216,18 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     if (pendingSeekRafRef.current != null) return;
     const generation = seekGenerationRef.current;
     pendingSeekRafRef.current = requestAnimationFrame(() => {
-      if (deferSeekRef.current || playingRef.current || generation !== seekGenerationRef.current) return;
       pendingSeekRafRef.current = null;
+      if (deferSeekRef.current || playingRef.current || generation !== seekGenerationRef.current) return;
       const latest = pendingSeekValueRef.current;
-      if (Math.abs(v.currentTime - latest) > SEEK_THRESHOLD_SEC) {
+      if (Math.abs(v.currentTime - latest) > seekThresholdRef.current) {
         try { v.currentTime = latest; } catch { /* jsdom/no-op */ }
       }
       // 模糊背景层同步 seek
-      if (bg && Math.abs(bg.currentTime - latest) > SEEK_THRESHOLD_SEC) {
+      if (bg && Math.abs(bg.currentTime - latest) > seekThresholdRef.current) {
         try { bg.currentTime = latest; } catch { /* no-op */ }
       }
     });
-  }, [srcSec, clip?.id, playing, deferSeek]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [srcSec, clip?.id, playing, deferSeek, scrubbing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 组件卸载时取消待执行的 rAF，防止泄漏
   useEffect(() => {
@@ -321,14 +325,11 @@ export const PreviewPlayer = memo(function PreviewPlayer({
 
   const handleStep = useCallback(
     (dir: number) => {
-      // 防 speed=0 除零（P2-F2）；speed 异常时禁用步进避免 NaN 污染播放头
-      if (speed <= 0) return;
-      // gear 表示源帧数；时间线秒 = 源帧 / (fps * speed)，因调速片段时间线时长被压缩
-      // v4.3 FE-3: 用 secRef.current 替代 currentSec 依赖，播放时每帧不再重建 handleStep
-      const newSec = secRef.current + (dir * gear) / (effectiveFps * speed);
-      onSeekSec(Math.max(0, Math.min(total, newSec)));
+      if (speed <= 0 || !clips.length) return;
+      if (playing) onPlayingChange(false);
+      onSeekSec(stepFrameSec(clips, sources, secRef.current, dir * gear));
     },
-    [gear, onSeekSec, total, effectiveFps, speed],
+    [gear, onSeekSec, speed, clips, sources, playing, onPlayingChange],
   );
 
   const cycleGear = useCallback(() => {
@@ -428,6 +429,9 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     startX: number; startY: number;
     startAngle: number;
     pointerStart: Map<number, { x: number; y: number }>;
+    pairStart: Array<{ x: number; y: number }>;
+    blocked: boolean;
+    mode: typeof transformMode;
     frameSwipeTriggered: boolean;
     // v4.2 P1-FE-3: 缓存容器尺寸，避免 onPointerMove 中每帧 getBoundingClientRect 强制回流
     containerW: number; containerH: number;
@@ -435,15 +439,23 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     startTransform: transform, startDist: 0, startX: 0, startY: 0,
     startAngle: 0,
     pointerStart: new Map(),
-    frameSwipeTriggered: false,
+    pairStart: [], blocked: false, mode: transformMode, frameSwipeTriggered: false,
     containerW: 0, containerH: 0,
   });
 
+  useEffect(() => {
+    const gesture = gestureRef.current;
+    if (gesture.pointerStart.size && gesture.mode !== transformMode) gesture.blocked = true;
+  }, [transformMode]);
+
   const onPointerDown = useCallback((e: React.PointerEvent) => {
+    if ((e.target as Element).closest("button, input, [role=slider]")) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
     gestureRef.current.pointerStart.set(e.pointerId, { x: e.clientX, y: e.clientY });
     // P2-FE-2: 更新最后一次指针事件时间戳，用于 30s 自动退出时的活跃手势判断
     lastPointerAtRef.current = Date.now();
     if (gestureRef.current.pointerStart.size === 1) {
+      gestureRef.current.mode = transformMode;
       gestureRef.current.startTransform = transform;
       gestureRef.current.startX = e.clientX;
       gestureRef.current.startY = e.clientY;
@@ -458,32 +470,40 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       }
     } else if (gestureRef.current.pointerStart.size === 2) {
       const pts = [...gestureRef.current.pointerStart.values()];
+      gestureRef.current.pairStart = pts;
       gestureRef.current.startDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
       // v2.8 切片95: 记录起始角度（atan2 返回弧度，转角度）
       gestureRef.current.startAngle = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x) * 180 / Math.PI;
       gestureRef.current.startTransform = transform;
+    } else {
+      gestureRef.current.blocked = true;
     }
-  }, [transform]);
+  }, [transform, transformMode]);
 
   const onPointerMove = useCallback((e: React.PointerEvent) => {
     if (!gestureRef.current.pointerStart.has(e.pointerId)) return;
     // P2-FE-2: 更新最后一次指针事件时间戳，用于 30s 自动退出时的活跃手势判断
     lastPointerAtRef.current = Date.now();
-    const all = [...gestureRef.current.pointerStart.values()];
+    const gesture = gestureRef.current;
+    gesture.pointerStart.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (gesture.mode !== transformMode) gesture.blocked = true;
+    if (gesture.blocked) return;
 
-    if (all.length >= 2) {
-      // 更新当前指针位置
-      gestureRef.current.pointerStart.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      const updatedAll = [...gestureRef.current.pointerStart.values()];
-
-      if (transformMode === 'off' && !gestureRef.current.frameSwipeTriggered) {
-        const dx = Math.abs(updatedAll[1].x - updatedAll[0].x);
-        const dy = Math.abs(updatedAll[1].y - updatedAll[0].y);
-        if (dx > 40 && dy < 30) {
-          const direction = (updatedAll[1].x - updatedAll[0].x) > 0 ? 1 : -1;
-          handleStep(direction);
+    if (gesture.pointerStart.size === 2) {
+      const updatedAll = [...gesture.pointerStart.values()];
+      if (transformMode === 'off' && !gesture.frameSwipeTriggered) {
+        const [a, b] = gesture.pairStart;
+        const [nowA, nowB] = updatedAll;
+        const dxA = nowA.x - a.x;
+        const dxB = nowB.x - b.x;
+        const dx = (dxA + dxB) / 2;
+        const dy = Math.max(Math.abs(nowA.y - a.y), Math.abs(nowB.y - b.y));
+        // 两指都沿同一方向移动，同时限制相对位移以排除捏合和转动。
+        const drift = Math.hypot(dxA - dxB, (nowA.y - a.y) - (nowB.y - b.y));
+        if (Math.abs(dx) >= 40 && dy < 30 && dxA * dxB > 0 && drift <= Math.abs(dx) / 2) {
+          gesture.frameSwipeTriggered = true;
+          handleStep(Math.sign(dx));
           hapticLight();
-          gestureRef.current.frameSwipeTriggered = true;
           return;
         }
       }
@@ -523,12 +543,14 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   }, [onTransformChange, transformMode, handleStep, resetTransformModeTimer]);
 
   const onPointerUp = useCallback((e: React.PointerEvent) => {
-    gestureRef.current.pointerStart.delete(e.pointerId);
+    if (!gestureRef.current.pointerStart.delete(e.pointerId)) return;
+    if (e.type !== "pointerup") gestureRef.current.blocked = true;
     // P2-FE-2: 更新最后一次指针事件时间戳，用于 30s 自动退出时的活跃手势判断
     lastPointerAtRef.current = Date.now();
     if (gestureRef.current.pointerStart.size === 0) {
       // 全部手指抬起时重置帧步进触发标志
       gestureRef.current.frameSwipeTriggered = false;
+      gestureRef.current.blocked = false;
       // D15 v3.4: 手势结束恢复 30s 计时器（onPointerDown 时已暂停）
       resetTransformModeTimer();
     }
@@ -558,6 +580,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
+      onLostPointerCapture={onPointerUp}
       style={{
         position: "relative",
         overflow: "hidden",

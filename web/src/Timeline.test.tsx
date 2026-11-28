@@ -72,7 +72,7 @@ describe("Timeline", () => {
       <Timeline clips={clips} sources={sources} pxPerSecond={400} scrollSec={1} projectId={1} onScroll={onScroll} />,
     );
     fireEvent.click(getByText(/帧 ▶/)); // 默认 1 帧 → +1/25 秒
-    expect(onScroll.mock.calls[0][0]).toBeCloseTo(1 + 1 / 25);
+    expect(onScroll.mock.calls[0][0]).toBeCloseTo(1.52 - 195 / 400);
     fireEvent.click(getByText(/步进/)); // 切到下一档 5 帧
     expect(getByText("步进 5帧")).toBeTruthy();
   });
@@ -900,6 +900,31 @@ describe("Timeline 拖动排序 (O-04)", () => {
     }
   });
 
+  it("A08 组内片段边界不是落点，画布把拖动吸到整组之后", () => {
+    vi.useFakeTimers();
+    try {
+      const onReorder = vi.fn();
+      const blocks = [
+        { ...clips[1], id: 1 },
+        { ...clips[1], id: 2, group_id: 8 },
+        { ...clips[1], id: 3, group_id: 8 },
+        { ...clips[1], id: 4 },
+      ];
+      const { container } = render(
+        <Timeline clips={blocks} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} onReorder={onReorder} />,
+      );
+      const canvas = container.querySelector("canvas")!;
+      canvas.setPointerCapture = vi.fn();
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 20, clientY: 50 });
+      act(() => { vi.advanceTimersByTime(510); });
+      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 92, clientY: 50 });
+      fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 92, clientY: 50 });
+      expect(onReorder).toHaveBeenCalledExactlyOnceWith(1, 3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("O-04: 松手时调用 onReorder(fromClipId, toIndex)", () => {
     vi.useFakeTimers();
     try {
@@ -1414,7 +1439,7 @@ describe("Timeline 正确性 P2 修复（v1.9 切片63）", () => {
     const newScroll = onScroll.mock.calls[0][0];
     expect(Number.isFinite(newScroll)).toBe(true);
     // scrollSec 应从 1 前进 1/30 秒（不是 +Infinity）
-    expect(newScroll).toBeCloseTo(1 + 1 / 30, 3);
+    expect(newScroll).toBeCloseTo(1.5 - 195 / 400, 3);
   });
 
   // v1.9 切片65 审核 P1-TEST-5: clip.frame_fps=0 测试（与 source.fps=0 不同路径）
@@ -1435,7 +1460,7 @@ describe("Timeline 正确性 P2 修复（v1.9 切片63）", () => {
     const newScroll = onScroll.mock.calls[0][0];
     expect(Number.isFinite(newScroll)).toBe(true);
     // stepSec 应为 1/25（frame_fps=0 回退到 source.fps=25），不是 1/30 也不是 Infinity
-    expect(newScroll).toBeCloseTo(1 + 1 / 25, 3);
+    expect(newScroll).toBeCloseTo(1.52 - 195 / 400, 3);
   });
 
   // P2-CORR-5: 缩略图 aspect 计算增加 naturalHeight=0 防护

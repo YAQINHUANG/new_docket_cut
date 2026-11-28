@@ -6,7 +6,7 @@ const DEBOUNCE_TRANSFORM_MS = 800;
 const DEBOUNCE_VOLUME_MS = 500;
 const HEALTH_CHECK_INTERVAL_MS = 30000;
 import { listSources, listClips, importSource, appendClip, pasteClip,
-  splitClip, deleteClip, mergeNext, duplicateClip, moveClipDir, undo, redo,
+  splitClip, deleteClip, mergeNext, duplicateClip, moveClipDir, reorderClip, undo, redo,
   newGroup, joinGroup, leaveGroup, deleteGroup, duplicateGroup, moveGroup, dissolveGroup,
   setTransform as apiSetTransform, setAspect as apiSetAspect, copyAttrs, replaceSource, getProject,
   setSpeed as apiSetSpeed, setVolume as apiSetVolume, batchDeleteClips,
@@ -297,7 +297,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // v2.8 切片95 O-11: 变换模式开关（双指旋转/缩放/平移手势门控）
   const [transformMode, setTransformMode] = useState<'off'|'scale'|'rotate'>('off');
   const [aspect, setAspectState] = useState("16:9");
-  const aspectRef = useLatest(aspect);
+
   const [playing, setPlaying] = useState(false);
   const [activeGroupId, setActiveGroupId] = useState(0);
   const [clipboardAttrs, setClipboardAttrs] = useState<{tx:number;ty:number;scale:number;rotation:number;fit_mode:string;flip_h:boolean;flip_v:boolean} | null>(null);
@@ -393,6 +393,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       }
       const current = clipsResult.clips ?? [];
       setClips(current);
+      if (clipsResult.aspect_ratio) setAspectState(clipsResult.aspect_ratio);
       setCanUndo(clipsResult.can_undo ?? false);
       setCanRedo(clipsResult.can_redo ?? false);
       publishMarkers(scope, markerSequence, markers);
@@ -423,11 +424,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   useEffect(() => {
     // v4.2 F2: cancelled 标志防止 projectId 切换后旧项目 aspect 覆盖新项目
     let cancelled = false;
+    const scope = getAttributeScope();
     getProject(projectId).then((p) => {
-      if (!cancelled && p.aspect_ratio) setAspectState(p.aspect_ratio);
+      if (!cancelled && !scope?.meta && p.aspect_ratio) setAspectState(p.aspect_ratio);
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [projectId]);
+  }, [projectId, getAttributeScope]);
 
   // F-06 会话冲突：mount 时调用 openProject 获取会话锁，409 时显示冲突横幅
   // unmount 时调用 closeProject 释放会话锁（避免锁泄漏阻止其他会话编辑）
@@ -947,35 +949,24 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     clearLastActionSoon(); clearErrorSoon();
     refresh();
   }, [online, currentClip, flushTransform, clearLastActionSoon, clearErrorSoon, refresh, projectId, getAttributeScope, runEdit]);
-  // O-04 拖动排序回调：将 fromClipId 移动到 toIndex 位置
-  // 实现策略：通过循环调用 moveClipDir 逐步移动到目标位置（复用现有 API，不新增后端端点）
-  // toIndex 是目标间隙索引：0=最前，N=最后；fromIdx 是当前片段在 clips 中的索引
-  // 移动方向：toIndex <= fromIdx 时向左移(toIndex-fromIdx 次)；toIndex > fromIdx+1 时向右移(toIndex-fromIdx-1 次)
+  // 整个拖动只提交一个结构操作，锚点使用目标块首片段的持久 ID。
   const handleReorder = useCallback(async (fromClipId: number, toIndex: number) => {
     const writeScope = getAttributeScope();
     const writeEpoch = writeScope?.meta?.history_epoch;
-    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; }
     const fromIdx = clips.findIndex((c) => c.id === fromClipId);
-    if (fromIdx < 0) return;
-    // toIndex 是间隙索引：若 toIndex===fromIdx 或 toIndex===fromIdx+1 表示位置不变（Timeline 已过滤，这里二次防御）
-    if (toIndex === fromIdx || toIndex === fromIdx + 1) return;
-    await flushTransform(); // 先保存未提交的变换，避免被结构编辑覆盖
+    if (fromIdx < 0 || toIndex < 0 || toIndex > clips.length) return;
+    if (toIndex === fromIdx || (toIndex === fromIdx + 1 && !clips[fromIdx].group_id)) return;
+    const beforeClipId = clips[toIndex]?.id ?? 0;
+    await flushTransform();
     try {
-      // 计算需要移动的步数和方向
-      // toIndex <= fromIdx：向左移动 (fromIdx - toIndex) 步
-      // toIndex > fromIdx + 1：向右移动 (toIndex - fromIdx - 1) 步
-      const steps = toIndex <= fromIdx ? (fromIdx - toIndex) : (toIndex - fromIdx - 1);
-      const dir: -1 | 1 = toIndex <= fromIdx ? -1 : 1;
-      // 循环调用 moveClipDir 逐步移动（每步移动 1 位）
-      for (let i = 0; i < steps; i++) {
-        await runEdit(writeScope, writeEpoch, () => moveClipDir(projectId, fromClipId, dir));
-      }
-      setCanUndo(true); setCanRedo(false); setLastAction("已重排序");
+      await runEdit(writeScope, writeEpoch, () => reorderClip(projectId, fromClipId, beforeClipId));
+      setLastAction("已重排序");
     } catch (e) {
       setLastError(formatError("重排序失败", "操作未能完成。建议：稍后重试，或刷新页面后再次尝试。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
-    refresh();
+    await refresh();
   }, [online, clips, flushTransform, clearLastActionSoon, clearErrorSoon, refresh, projectId, getAttributeScope, runEdit]);
   const handleMove = useCallback(async (dir: -1 | 1) => {
     const writeScope = getAttributeScope();
@@ -1146,6 +1137,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       scope.confirmedKeyframes = result.keyframes ?? [];
       scope.syncing = true;
       if (!scope.dirty.size) setClips(result.clips ?? []);
+      if (result.aspect_ratio) setAspectState(result.aspect_ratio);
       scope.markerMeta = scope.meta;
       scope.markerReadPublished = ++scope.markerReadSequence;
       setMarkers(result.markers ?? []);
@@ -2257,20 +2249,19 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     const scope = getAttributeScope();
     if (!scope || scope.historyBusy) return;
-    const oldRatio = aspectRef.current; // v3.8 FE-V38-007: 乐观更新失败时回滚
-    setAspectState(ratio);
-    scope.inFlight++;
+    if (ratio === aspect || scope.writes.size) return;
     try {
-      await apiSetAspect(projectId, ratio);
+      await runEdit(scope, scope.meta?.history_epoch, () => apiSetAspect(projectId, ratio));
       if (getAttributeScope() !== scope) return;
+      setAspectState(ratio);
       setLastAction("比例已更新");
+      await refresh();
     } catch (e) {
       if (getAttributeScope() !== scope) return;
-      setAspectState(oldRatio); // 回滚到旧值，避免 UI 与后端不一致导致导出比例错误
       setLastError(formatError("更新比例失败", "参数保存失败。建议：稍后重试。", e));
-    } finally { scope.inFlight--; }
+    }
     clearLastActionSoon(); clearErrorSoon();
-  }, [aspectRef, clearErrorSoon, clearLastActionSoon, online, projectId, getAttributeScope]);
+  }, [aspect, clearErrorSoon, clearLastActionSoon, online, projectId, getAttributeScope, runEdit, refresh]);
   const handleCopyAttrs = useCallback(async () => {
     const writeScope = getAttributeScope();
     const writeEpoch = writeScope?.meta?.history_epoch;
@@ -2437,6 +2428,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           fps={currentFps}
           aspect={aspect}
           onSeekSec={handlePreviewSeekSec}
+          scrubbing={timelineScrubbing}
           transform={transform}
           fitMode={fitMode}
           playing={playing}

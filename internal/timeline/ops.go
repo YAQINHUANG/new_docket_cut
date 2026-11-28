@@ -190,3 +190,33 @@ func MoveClipDir(cs []TClip, clipID int64, dir int) ([]TClip, error) {
 	out = slices.Insert(out, nbStart, c)
 	return out, nil
 }
+
+// MoveBlockBefore 移动整个相邻块。beforeID=0 代表末尾，组内间隙不可用。
+func MoveBlockBefore(cs []TClip, clipID, beforeID int64) ([]TClip, error) {
+	i := indexOf(cs, clipID)
+	if i < 0 {
+		return nil, errors.New("clip not found")
+	}
+	start, end := blockRange(cs, i)
+	target := len(cs)
+	if beforeID != 0 {
+		target = indexOf(cs, beforeID)
+		if target < 0 {
+			return nil, errors.New("target clip not found")
+		}
+		first, _ := blockRange(cs, target)
+		if target != first {
+			return nil, errors.New("target gap is inside a group")
+		}
+	}
+	if target >= start && target <= end+1 {
+		return cs, nil
+	}
+	out := slices.Clone(cs)
+	block := slices.Clone(cs[start : end+1])
+	out = slices.Delete(out, start, end+1)
+	if target > end {
+		target -= len(block)
+	}
+	return slices.Insert(out, target, block...), nil
+}

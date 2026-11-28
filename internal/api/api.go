@@ -133,6 +133,7 @@ type SessionLocker interface {
 }
 
 type expState struct {
+	ProjectID    int64   `json:"project_id,omitempty"`
 	Status       string  `json:"status"`
 	File         string  `json:"file,omitempty"`
 	Progress     float64 `json:"progress,omitempty"`      // 0-1，导出进度百分比
@@ -684,6 +685,7 @@ func (s *server) registerRoutes(r *gin.Engine) {
 	authed.POST("/projects/:id/clips/split", s.splitHandler)
 	authed.POST("/projects/:id/clips/:cid/delete", s.deleteHandler)
 	authed.POST("/projects/:id/clips/:cid/move-dir", s.moveDirHandler)
+	authed.POST("/projects/:id/clips/:cid/reorder", s.reorderClipHandler)
 	authed.GET("/projects/:id/missing", s.missingHandler)
 	authed.GET("/storage", s.storageHandler)
 	// v5.10: 存储详情（分类统计 + 配额信息）与手动清理触发
@@ -1082,7 +1084,9 @@ func (s *server) renameProjectHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "项目名过长"})
 		return
 	}
-	if err := s.d.Store.RenameProject(pid, body.Name); err != nil {
+	if err := s.d.Store.WithLock(func() error {
+		return s.d.Store.EditProjectMetadata(c.Request.Context(), pid, &body.Name, nil)
+	}); err != nil {
 		c.JSON(500, gin.H{"error": logInternalError("api", err)})
 		return
 	}
@@ -2529,11 +2533,12 @@ func (s *server) pubExportProgress(pid, exportID int64, status string, progress 
 		return
 	}
 	msg := map[string]any{
-		"source_id": 0,
-		"phase":     "export",
-		"status":    status,
-		"export_id": exportID,
-		"progress":  progress,
+		"source_id":  0,
+		"project_id": pid,
+		"phase":      "export",
+		"status":     status,
+		"export_id":  exportID,
+		"progress":   progress,
 	}
 	if eta != "" {
 		msg["eta"] = eta
@@ -3021,13 +3026,33 @@ func (s *server) export(c *gin.Context) {
 	}
 	s.refreshSessionLock(c, pid) // (P1-2) 续期会话锁，避免长导出期间 TTL 过期被抢占
 	var body struct {
-		Resolution string `json:"resolution"` // 720p|1080p|4k
+		Resolution string `json:"resolution"`
+		ShortSide  int    `json:"short_side"`
 		Fps        int    `json:"fps"`
 		Bitrate    string `json:"bitrate"`
 		VCodec     string `json:"vcodec"`
 	}
 	if err := c.BindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
+	if c.Query("downscale") == "1080" {
+		body.Resolution = "1080p"
+		body.ShortSide = 0
+	}
+	switch strings.ToLower(body.Resolution) {
+	case "custom":
+		if body.ShortSide < 480 || body.ShortSide > 2160 || body.ShortSide%2 != 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "自定义短边应为 480–2160 之间的偶数"})
+			return
+		}
+	case "", "480p", "480", "720p", "720", "1080p", "1080", "2k", "1440p", "1440", "4k", "2160p", "2160":
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported resolution"})
+		return
+	}
+	if body.Fps != 0 && (body.Fps < 20 || body.Fps > 60) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "fps must be between 20 and 60"})
 		return
 	}
 	if c.Query("downscale") == "1080" {
@@ -3060,6 +3085,9 @@ func (s *server) export(c *gin.Context) {
 		aspect = proj.AspectRatio
 	}
 	shortSide := resolutionShortSide(body.Resolution)
+	if strings.EqualFold(body.Resolution, "custom") {
+		shortSide = body.ShortSide
+	}
 	outW, outH := outputDims(aspect, shortSide)
 	fps := body.Fps
 	if fps <= 0 {
@@ -3086,7 +3114,7 @@ func (s *server) export(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported vcodec"})
 		return
 	}
-	if !validBitrate(bitrate) {
+	if !validBitrate(bitrate, 1_000_000, 50_000_000) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid bitrate"})
 		return
 	}
@@ -3225,7 +3253,7 @@ func (s *server) export(c *gin.Context) {
 	}
 
 	params, _ := json.Marshal(map[string]any{
-		"resolution": body.Resolution, "out_w": outW, "out_h": outH,
+		"resolution": body.Resolution, "short_side": shortSide, "out_w": outW, "out_h": outH,
 		"fps": fps, "bitrate": bitrate, "vcodec": vcodec,
 	})
 	rec, err := s.d.Store.CreateExport(pid, "", string(params), "running")
@@ -3235,9 +3263,7 @@ func (s *server) export(c *gin.Context) {
 	}
 	out := filepath.Join(s.d.DataDir, "export", strconv.FormatInt(rec.ID, 10)+".mp4")
 	if err := ensureDir(filepath.Dir(out)); err != nil {
-		s.d.Store.UpdateExport(rec.ID, "", "failed")
-		s.setExport(pid, &expState{Status: "failed", ExportID: rec.ID, ErrorCode: ExportErrIO, ErrorMessage: "创建导出目录失败", LastError: sanitizeClientError(truncateErr(err.Error(), maxExportLastErrorLen))})
-		s.pubExportProgress(pid, rec.ID, "failed", 0, "", 0, ExportErrIO, "创建导出目录失败")
+		s.finalizeSynchronousExportFailure(pid, rec.ID, "", "failed", ExportErrIO, err.Error(), 0)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("create export dir", err)})
 		return
 	}
@@ -3252,29 +3278,17 @@ func (s *server) export(c *gin.Context) {
 		return
 	}
 
-	// v5.15 P-07 R6: 自动取消旧导出（替代 v3.7 的 409 Conflict 方案）。
-	// 设计权衡：409 拒绝会让用户必须先手动取消旧导出才能开始新的，体验差；
-	// 自动取消允许用户连续触发新导出，旧 goroutine 由 cancel 信号优雅退出，ffmpeg 进程被 SIGTERM 终止。
-	// ExportID guard 保证旧 goroutine 退出时不覆盖新导出的内存状态（finalizeExportState 内部校验）。
-	s.mu.Lock()
-	if existing := s.exports[pid]; existing != nil && existing.Status == "running" {
-		if existing.ExportID != 0 && existing.ExportID != rec.ID {
-			log.Printf("export %d: auto-cancel previous running export %d", rec.ID, existing.ExportID)
-			// cancelExportByID 内部会加 exportMu 锁，与 s.mu 无嵌套依赖，可安全调用
-			s.mu.Unlock()
-			s.cancelExportByID(existing.ExportID, "auto")
-			s.mu.Lock()
-		}
-	}
-	s.exports[pid] = &expState{Status: "running", Progress: 0, ExportID: rec.ID}
-	s.mu.Unlock()
-
-	// v5.15 P-07: 创建 per-export cancel channel，goroutine 启动时注册到 exportCancelChs map，
-	// defer 中删除条目（防止内存泄漏与重复 cancel 误命中已退出的 eid）。
 	cancelCh := make(chan struct{})
-	s.exportMu.Lock()
-	s.exportCancelChs[rec.ID] = cancelCh
-	s.exportMu.Unlock()
+	previous, active := s.activateExport(pid, rec.ID, cancelCh)
+	if !active {
+		_ = os.RemoveAll(cmdDir)
+		s.finalizeExportState(pid, rec.ID, "", "cancelled", ExportErrCancelled, "导出已被较新任务替换", 0)
+		c.JSON(http.StatusConflict, gin.H{"error": "导出已被较新任务替换", "export_id": rec.ID})
+		return
+	}
+	if previous != 0 {
+		s.cancelExportByID(previous, "auto")
+	}
 
 	// v3.8 P0-1: 修复 v3.7 P1-2 引入的回归——c.Request.Context() 在 handler
 	// 返回（ServeHTTP 结束）时即被取消，会导致 goroutine 内 ffmpeg 立即被 SIGKILL。
@@ -3311,8 +3325,8 @@ func (s *server) export(c *gin.Context) {
 			if r := recover(); r != nil {
 				log.Printf("export %d panic: %v", thisExportID, r)
 				raw := truncateErr(fmt.Sprintf("导出异常崩溃: %v", r), maxExportLastErrorLen)
-				s.finalizeExportState(pid, thisExportID, "", "failed", ExportErrPanic, raw, s.getExportProgress(pid))
-				s.pubExportProgress(pid, thisExportID, "failed", s.getExportProgress(pid), "", 0, ExportErrPanic, friendlyExportErrMsg(ExportErrPanic, raw))
+				s.finalizeExportState(pid, thisExportID, "", "failed", ExportErrPanic, raw, s.exportTaskProgress(pid, thisExportID))
+				s.pubExportProgress(pid, thisExportID, "failed", s.exportTaskProgress(pid, thisExportID), "", 0, ExportErrPanic, friendlyExportErrMsg(ExportErrPanic, raw))
 			}
 		}()
 		// v5.3: 派生自 shutdownCtx，优雅关闭时取消以尽快结束 WaitBackground
@@ -3332,14 +3346,14 @@ func (s *server) export(c *gin.Context) {
 			if revalidateErr := s.revalidateExportSources(ctx, sources, ec, probeFn); revalidateErr != nil {
 				log.Printf("export %d background source validation failed: %v", thisExportID, revalidateErr)
 				if isCancelled() {
-					prog := s.getExportProgress(pid)
+					prog := s.exportTaskProgress(pid, thisExportID)
 					s.finalizeExportState(pid, thisExportID, "", "cancelled", ExportErrCancelled, "导出已取消", prog)
 					s.pubExportProgress(pid, thisExportID, "cancelled", prog, "", 0, ExportErrCancelled, "导出已取消")
 					return
 				}
 				raw := truncateErr(revalidateErr.Error(), maxExportLastErrorLen)
 				code, _ := classifyExportErr(revalidateErr, raw)
-				prog := s.getExportProgress(pid)
+				prog := s.exportTaskProgress(pid, thisExportID)
 				s.finalizeExportState(pid, thisExportID, "", "failed", code, raw, prog)
 				s.pubExportProgress(pid, thisExportID, "failed", prog, "", 0, code, friendlyExportErrMsg(code, raw))
 				return
@@ -3350,14 +3364,14 @@ func (s *server) export(c *gin.Context) {
 			if stageErr != nil {
 				log.Printf("export %d source staging failed: %v", thisExportID, stageErr)
 				if isCancelled() || errors.Is(stageErr, context.Canceled) {
-					prog := s.getExportProgress(pid)
+					prog := s.exportTaskProgress(pid, thisExportID)
 					s.finalizeExportState(pid, thisExportID, "", "cancelled", ExportErrCancelled, "导出已取消", prog)
 					s.pubExportProgress(pid, thisExportID, "cancelled", prog, "", 0, ExportErrCancelled, "导出已取消")
 					return
 				}
 				raw := truncateErr(stageErr.Error(), maxExportLastErrorLen)
 				code, _ := classifyExportErr(stageErr, raw)
-				prog := s.getExportProgress(pid)
+				prog := s.exportTaskProgress(pid, thisExportID)
 				s.finalizeExportState(pid, thisExportID, "", "failed", code, raw, prog)
 				s.pubExportProgress(pid, thisExportID, "failed", prog, "", 0, code, friendlyExportErrMsg(code, raw))
 				return
@@ -3381,7 +3395,7 @@ func (s *server) export(c *gin.Context) {
 			case <-timer.C:
 			}
 		}
-		err := media.RunWithRetry(3, func() error {
+		err := media.RunWithRetry(1+3, func() error {
 			if isCancelled() {
 				return context.Canceled
 			}
@@ -3403,7 +3417,7 @@ func (s *server) export(c *gin.Context) {
 			if attempt > 1 {
 				rc = attempt - 1
 			}
-			s.pubExportProgress(pid, thisExportID, "running", s.getExportProgress(pid), "", rc, "", "")
+			s.pubExportProgress(pid, thisExportID, "running", s.exportTaskProgress(pid, thisExportID), "", rc, "", "")
 			retryErr := s.runExport(ctx, pid, thisExportID, args, totalSec, cancelCh)
 			if retryErr != nil {
 				lastErrStr = retryErr.Error()
@@ -3414,7 +3428,7 @@ func (s *server) export(c *gin.Context) {
 		case "cancelled":
 			// cancelCh 关闭可能来自用户取消或 auto-cancel 顶替；具体 reason 已由 cancelExportByID 记录
 			log.Printf("export %d cancelled (cancelCh closed)\nargs: %v", thisExportID, args)
-			prog := s.getExportProgress(pid)
+			prog := s.exportTaskProgress(pid, thisExportID)
 			s.finalizeExportState(pid, thisExportID, "", "cancelled", ExportErrCancelled, "导出已取消", prog)
 			s.pubExportProgress(pid, thisExportID, "cancelled", prog, "", 0, ExportErrCancelled, "导出已取消")
 			return
@@ -3426,7 +3440,7 @@ func (s *server) export(c *gin.Context) {
 			if raw == "" {
 				raw = msg
 			}
-			prog := s.getExportProgress(pid)
+			prog := s.exportTaskProgress(pid, thisExportID)
 			s.finalizeExportState(pid, thisExportID, "", "failed", code, raw, prog)
 			s.pubExportProgress(pid, thisExportID, "failed", prog, "", 0, code, friendlyExportErrMsg(code, raw))
 			return
@@ -3545,30 +3559,25 @@ var allowedVideoCodecs = map[string]bool{
 // bitrateRe 校验导出码率格式：纯数字（单位 bps）或数字 + k/K/M/m 后缀（单位 kbps/Mbps）(F4 安全)。
 var bitrateRe = regexp.MustCompile(`^\d{1,9}[kKmM]?$`)
 
-// validBitrate 在格式合法基础上额外限制量级上限，避免极端值导致 ffmpeg 资源异常 (F4 安全)。
-// 上限：k 后缀 ≤ 1_000_000 kbps，M 后缀 ≤ 1_000 Mbps，无后缀 ≤ 1_000_000_000 bps（约 1 Gbps）。
-func validBitrate(s string) bool {
+// validBitrate 校验码率表示并按 bps 比较上下限。
+func validBitrate(s string, minBits, maxBits int64) bool {
 	if !bitrateRe.MatchString(s) {
 		return false
 	}
-	numStr := s
-	suffix := ""
-	if last := s[len(s)-1]; last == 'k' || last == 'K' || last == 'M' || last == 'm' {
-		numStr = s[:len(s)-1]
-		suffix = strings.ToLower(string(last))
-	}
-	n, err := strconv.Atoi(numStr)
-	if err != nil {
-		return false
-	}
+	suffix := s[len(s)-1]
+	multiplier := int64(1)
 	switch suffix {
-	case "k":
-		return n <= 1000000
-	case "m":
-		return n <= 1000
-	default:
-		return n <= 1000000000
+	case 'k', 'K':
+		multiplier = 1000
+	case 'm', 'M':
+		multiplier = 1000000
 	}
+	if multiplier > 1 {
+		s = s[:len(s)-1]
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	bits := n * multiplier
+	return err == nil && bits >= minBits && bits <= maxBits
 }
 
 func defaultBitrate(shortSide int) string {
@@ -3782,7 +3791,11 @@ func (s *server) exportStatus(c *gin.Context) {
 		// 这样前端刷新页面后仍能看到上次导出的最终状态（done/failed/cancelled），不会回到 idle。
 		// running 状态已被 RecoverStaleStatus 标记为 failed+interrupted，DB 中无 running 记录。
 		last, err := s.d.Store.GetLastExport(pid)
-		if err != nil || last == nil {
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("load export status", err)})
+			return
+		}
+		if last == nil {
 			c.JSON(http.StatusOK, gin.H{"status": "idle"})
 			return
 		}
@@ -3790,6 +3803,7 @@ func (s *server) exportStatus(c *gin.Context) {
 		c.JSON(http.StatusOK, expStateFromExport(last))
 		return
 	}
+	snapshot.ProjectID = pid
 	snapshot.LastError = sanitizeClientError(snapshot.LastError)
 	snapshot.ErrorMessage = friendlyExportErrMsg(snapshot.ErrorCode, snapshot.LastError)
 	c.JSON(http.StatusOK, snapshot)
@@ -3800,6 +3814,7 @@ func (s *server) exportStatus(c *gin.Context) {
 func expStateFromExport(e *store.Export) expState {
 	lastError := sanitizeClientError(e.LastError)
 	st := expState{
+		ProjectID:    e.ProjectID,
 		Status:       e.Status,
 		File:         e.File,
 		Progress:     e.Progress,
@@ -3841,10 +3856,23 @@ func friendlyExportErrMsg(code, lastError string) string {
 	return sanitizeClientError(lastError)
 }
 
-func (s *server) setExport(pid int64, st *expState) {
+// activateExport 发布状态前注册取消通道，较早准备完成的请求也不能接管较新的任务。
+func (s *server) activateExport(pid, eid int64, cancelCh chan struct{}) (previous int64, active bool) {
 	s.mu.Lock()
-	s.exports[pid] = st
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	if cur := s.exports[pid]; cur != nil {
+		if cur.ExportID >= eid {
+			return 0, false
+		}
+		if cur.Status == "running" {
+			previous = cur.ExportID
+		}
+	}
+	s.exportMu.Lock()
+	s.exportCancelChs[eid] = cancelCh
+	s.exportMu.Unlock()
+	s.exports[pid] = &expState{Status: "running", ExportID: eid}
+	return previous, true
 }
 
 // finalizeExportState v5.15 P-07: 统一终态更新入口（done/failed/cancelled 三态共用）。
@@ -3880,6 +3908,12 @@ func (s *server) finalizeSynchronousExportFailure(pid, expectedExportID int64, f
 
 func (s *server) finalizeExportStateWithPolicy(pid, expectedExportID int64, file, status, errorCode, errMsg string, progress float64, shouldReplace func(*expState) bool) {
 	clientErr := sanitizeClientError(errMsg)
+	// DB 终态更新（error_code/last_error/finished_at/progress）；last_error 截断防膨胀
+	finishedAt := time.Now().Format(time.RFC3339)
+	lastErr := truncateErr(clientErr, maxExportLastErrorLen)
+	if dbErr := s.d.Store.UpdateExportResult(expectedExportID, file, status, errorCode, lastErr, finishedAt, progress); dbErr != nil {
+		log.Printf("export %d: UpdateExportResult failed: %v", expectedExportID, dbErr)
+	}
 	// 内存更新（带 ExportID guard）
 	s.mu.Lock()
 	cur := s.exports[pid]
@@ -3893,36 +3927,50 @@ func (s *server) finalizeExportStateWithPolicy(pid, expectedExportID int64, file
 			expectedExportID, curID)
 	} else {
 		// ErrorMessage 使用友好文案；LastError 只保留脱敏后的技术详情。
+		retryCount := 0
+		if cur != nil && cur.ExportID == expectedExportID {
+			retryCount = cur.RetryCount
+		}
 		s.exports[pid] = &expState{
 			Status:       status,
 			File:         file,
 			Progress:     progress,
 			ExportID:     expectedExportID,
+			RetryCount:   retryCount,
 			ErrorCode:    errorCode,
 			ErrorMessage: friendlyExportErrMsg(errorCode, clientErr),
 			LastError:    clientErr,
 		}
 		s.mu.Unlock()
 	}
-	// DB 终态更新（error_code/last_error/finished_at/progress）；last_error 截断防膨胀
-	finishedAt := time.Now().Format(time.RFC3339)
-	lastErr := truncateErr(clientErr, maxExportLastErrorLen)
-	if dbErr := s.d.Store.UpdateExportResult(expectedExportID, file, status, errorCode, lastErr, finishedAt, progress); dbErr != nil {
-		log.Printf("export %d: UpdateExportResult failed: %v", expectedExportID, dbErr)
-	}
 }
 
-// getExportProgress 返回当前导出进度（0-1），用于重试时防止进度回跳（审核 P1）。
-func (s *server) getExportProgress(pid int64) float64 {
+// exportTaskProgress 只读取请求任务自己的进度，旧任务可用已持久化的值收尾。
+func (s *server) exportTaskProgress(pid, eid int64) float64 {
 	s.mu.Lock()
 	st := s.exports[pid]
-	if st == nil {
+	if st != nil && st.ExportID == eid {
+		progress := st.Progress
 		s.mu.Unlock()
-		return 0
+		return progress
 	}
-	progress := st.Progress
 	s.mu.Unlock()
-	return progress
+	if e, err := s.d.Store.GetExport(eid); err == nil && e != nil && e.ProjectID == pid {
+		return e.Progress
+	}
+	return 0
+}
+
+func (s *server) updateActiveExportProgress(pid, eid int64, progress float64, eta string) (int, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur := s.exports[pid]
+	if cur == nil || cur.ExportID != eid || cur.Status != "running" || progress < cur.Progress {
+		return 0, false
+	}
+	cur.Progress = progress
+	cur.ETA = eta
+	return cur.RetryCount, true
 }
 
 // runExport v5.21 TC-3: RunWithRetry 闭包内调用的导出执行入口。
@@ -3961,7 +4009,7 @@ func (s *server) runFFmpegWithProgress(ctx context.Context, pid, eid int64, args
 	// 崩溃恢复时前端可见最后进度；正常完成时由 finalizeExportState 写入终态 progress=1.0。
 	var lastPersistedProgress float64
 	lastPersistAt := time.Now()
-	persistProgress := func(p float64, eta string) {
+	persistProgress := func(p float64, eta string, retryCount int) {
 		if p-lastPersistedProgress < 0.05 && time.Since(lastPersistAt) < 10*time.Second {
 			return
 		}
@@ -3970,29 +4018,16 @@ func (s *server) runFFmpegWithProgress(ctx context.Context, pid, eid int64, args
 		}
 		lastPersistedProgress = p
 		lastPersistAt = time.Now()
-		// v5.16 P0-1: 与 DB 节流同节奏推送 WS 进度
-		rc := 0
-		s.mu.Lock()
-		if cur := s.exports[pid]; cur != nil && cur.ExportID == eid {
-			rc = cur.RetryCount
-		}
-		s.mu.Unlock()
-		s.pubExportProgress(pid, eid, "running", p, eta, rc, "", "")
+		s.pubExportProgress(pid, eid, "running", p, eta, retryCount, "", "")
 	}
 	// 解析 -progress 输出：每秒一组 key=value，最后一行 progress=continue/end
 	scanner := bufio.NewScanner(stdout)
 	var processedSec, speed float64
-	// v5.15.1: 使用标签 break——Go 的 select 内裸 break 只跳出 select 不跳出 for（P1 正确性）
-scanLoop:
 	for scanner.Scan() {
-		// 快速检测取消信号（cancelCh 已关闭），避免 ffmpeg stdout 阻塞读取导致取消响应延迟。
-		// 收到取消信号后主动跳出扫描循环，让 cmd.Wait 返回（cancel 端点会发送 SIGTERM/SIGKILL）。
+		// 取消后停止发布进度，同时让当前读取者排空 stdout 后再 Wait。
 		select {
 		case <-cancelCh:
-			log.Printf("export %d: cancel signal detected in progress loop, breaking scan", eid)
-			// 排空 stdout 防止 ffmpeg 因 SIGPIPE 异常退出（但不再解析进度）
-			go func() { _, _ = io.Copy(io.Discard, stdout) }()
-			break scanLoop
+			continue
 		default:
 		}
 		line := scanner.Text()
@@ -4010,10 +4045,6 @@ scanLoop:
 				if p > 0.99 {
 					p = 0.99
 				}
-				// 重试进度回跳防护：若当前已有更大进度（重试场景），不回退（审核 P1）
-				if cur := s.getExportProgress(pid); cur > p {
-					continue
-				}
 				eta := ""
 				if speed > 0 && processedSec < totalSec {
 					remaining := (totalSec - processedSec) / speed
@@ -4024,15 +4055,9 @@ scanLoop:
 						eta = "约 " + strconv.Itoa(secs/60) + " 分 " + strconv.Itoa(secs%60) + " 秒"
 					}
 				}
-				// 保留 RetryCount：进度更新勿抹掉重试计数（前端「第 N 次重试中…」）
-				rc := 0
-				s.mu.Lock()
-				if cur := s.exports[pid]; cur != nil && cur.ExportID == eid {
-					rc = cur.RetryCount
+				if retryCount, active := s.updateActiveExportProgress(pid, eid, p, eta); active {
+					persistProgress(p, eta, retryCount)
 				}
-				s.exports[pid] = &expState{Status: "running", Progress: p, ETA: eta, ExportID: eid, RetryCount: rc}
-				s.mu.Unlock()
-				persistProgress(p, eta)
 			}
 		}
 	}
@@ -5919,6 +5944,33 @@ func (s *server) moveDirHandler(c *gin.Context) {
 	c.JSON(200, gin.H{"clips": clips})
 }
 
+// reorderClipHandler 在一次历史事务内持久化拖动结果。
+func (s *server) reorderClipHandler(c *gin.Context) {
+	pid, cid := pathID(c), pathIDFromParam(c, "cid")
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	var body struct {
+		BeforeClipID *int64 `json:"before_clip_id"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || body.BeforeClipID == nil || *body.BeforeClipID < 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid target gap"})
+		return
+	}
+	clips, before, err := s.editWithHistorySnapshot(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		return timeline.MoveBlockBefore(tcs, cid, *body.BeforeClipID)
+	})
+	if err != nil {
+		if !writeHistoryFenceError(c, err) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		}
+		return
+	}
+	s.logActionSnapshot(c, pid, "move", cid, mustJSON(body), clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
+	c.JSON(http.StatusOK, gin.H{"clips": clips})
+}
+
 func (s *server) mergeHandler(c *gin.Context) {
 	pid := pathID(c)
 	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
@@ -6629,9 +6681,12 @@ func (s *server) aspectHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "ratio components must be positive integers 1-32"})
 		return
 	}
-	// P0-4 v3.7 R3: 检查 SetAspectRatio 返回值，DB 错误返回 500 而非静默吞掉
-	if err := s.d.Store.SetAspectRatio(pid, body.Ratio); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
+	if err := s.withEditLock(c, pid, func() error {
+		return s.d.Store.EditProjectMetadata(c.Request.Context(), pid, nil, &body.Ratio)
+	}); err != nil {
+		if !writeHistoryFenceError(c, err) {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("aspect", err)})
+		}
 		return
 	}
 	s.logAction(c, pid, "aspect", 0, mustJSON(map[string]any{"ratio": body.Ratio}))

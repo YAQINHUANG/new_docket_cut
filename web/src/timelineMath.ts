@@ -87,6 +87,32 @@ export function clipAtSec(clips: Clip[], sources: Source[], sec: number): Clip |
   }
   return clips.length ? clips[clips.length - 1] : null;
 }
+// 帧步进在每段自己的裁剪范围、帧率和速度上计数，跨段时切换到下一段的帧网格。
+export function stepFrameSec(clips: Clip[], sources: Source[], sec: number, frames: number): number {
+  if (!clips.length) return sec;
+  const starts = clipStartsSec(clips, sources);
+  const current = clipAtSec(clips, sources, Math.max(0, sec));
+  if (!current) return sec;
+  const clipIndex = clips.indexOf(current);
+  const clip = current;
+  const length = clip.out_frame - clip.in_frame;
+  const offset = Math.max(0, (sec - starts[clipIndex]) * fpsOfClip(clip, sources) * (clip.speed && clip.speed > 0 ? clip.speed : 1));
+  // 浮点误差不会把整帧边界视作上一帧。
+  const frame = frames > 0 ? Math.floor(offset + 1e-7) : Math.ceil(offset - 1e-7);
+  let target = Math.min(length, frame) + frames;
+  let i = clipIndex;
+  while (target < 0 && i > 0) {
+    i--;
+    target += clips[i].out_frame - clips[i].in_frame;
+  }
+  while (i < clips.length - 1 && target >= clips[i].out_frame - clips[i].in_frame) {
+    target -= clips[i].out_frame - clips[i].in_frame;
+    i++;
+  }
+  const dest = clips[i];
+  const last = Math.max(0, dest.out_frame - dest.in_frame - 1);
+  return starts[i] + Math.min(last, Math.max(target, 0)) / (fpsOfClip(dest, sources) * (dest.speed && dest.speed > 0 ? dest.speed : 1));
+}
 // 秒 ↔ 像素（秒为连续量，不取整）。
 export const secToX = (sec: number, pxPerSec: number, scrollSec: number) => (sec - scrollSec) * pxPerSec;
 export const xToSec = (x: number, pxPerSec: number, scrollSec: number) => x / pxPerSec + scrollSec;

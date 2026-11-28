@@ -705,8 +705,8 @@ func (s *Store) duplicateProjectDataLocked(ctx context.Context, srcPID, dstPID i
 		return nil, err
 	}
 	defer tx.Rollback()
-	var sourceName string
-	if err := tx.QueryRow("SELECT name FROM projects WHERE id=?", srcPID).Scan(&sourceName); err != nil {
+	var sourceName, sourceAspect string
+	if err := tx.QueryRow("SELECT name,aspect_ratio FROM projects WHERE id=?", srcPID).Scan(&sourceName, &sourceAspect); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrProjectNotFound
 		}
@@ -715,7 +715,7 @@ func (s *Store) duplicateProjectDataLocked(ctx context.Context, srcPID, dstPID i
 	var target Project
 	if dstPID == 0 {
 		target.Name = sourceName + "(副本)"
-		result, err := tx.Exec("INSERT INTO projects(name,history_epoch) VALUES(?,1)", target.Name)
+		result, err := tx.Exec("INSERT INTO projects(name,aspect_ratio,history_epoch) VALUES(?,?,1)", target.Name, sourceAspect)
 		if err != nil {
 			return nil, err
 		}
@@ -2334,7 +2334,10 @@ func TransferKeyframesInTx(tx *sql.Tx, fromClipID, toClipID int64, shouldTransfe
 
 // SnapshotData 是 undo/redo 快照的完整数据（含关键帧和标记点）(H-2, 切片40)。
 type SnapshotData struct {
-	Clips []ClipInput `json:"clips"`
+	// 旧快照的字段缺失时保留当前项目属性。
+	ProjectName *string     `json:"project_name,omitempty"`
+	AspectRatio *string     `json:"aspect_ratio,omitempty"`
+	Clips       []ClipInput `json:"clips"`
 	// P1-1 v3.5: 移除 omitempty，空切片序列化为 [] 而非省略字段，
 	// 反序列化后为空切片（非 nil），区分旧格式快照（裸 []ClipInput，无 keyframes 字段，反序列化后 Keyframes == nil）。
 	// restoreProjectTx 据此判断：nil=旧格式快照保留现有 keyframes，空切片=新格式快照清空 keyframes。
@@ -2377,12 +2380,21 @@ func snapshotProject(q historyQueryer, projectID int64) (SnapshotData, error) {
 	if markers == nil {
 		markers = []Marker{}
 	}
-	return SnapshotData{Clips: clips, Keyframes: kfs, Markers: markers}, nil
+	var name, aspect string
+	if err := q.QueryRow("SELECT name,aspect_ratio FROM projects WHERE id=?", projectID).Scan(&name, &aspect); err != nil {
+		return SnapshotData{}, err
+	}
+	return SnapshotData{Clips: clips, Keyframes: kfs, Markers: markers, ProjectName: &name, AspectRatio: &aspect}, nil
 }
 
 // restoreProjectTx 恢复项目的完整状态（片段+关键帧），使用外部传入的 tx (T2)。
 // 所有 DELETE/INSERT 均检查 error，保证事务内失败时整体回滚。
 func (s *Store) restoreProjectTx(tx *sql.Tx, projectID int64, data SnapshotData) error {
+	if data.ProjectName != nil || data.AspectRatio != nil {
+		if _, err := updateProjectMetadata(tx, projectID, data.ProjectName, data.AspectRatio); err != nil {
+			return err
+		}
+	}
 	if err := s.ReplaceClipsTx(tx, projectID, data.Clips); err != nil {
 		return err
 	}
