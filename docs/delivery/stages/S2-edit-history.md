@@ -2,13 +2,14 @@
 
 **修订历史：**
 
+- V4（2026-11-28）登记用户批准的两份既有测试迁移，保留前一候选的全量失败记录。
 - V3（2026-11-28）补测 H 矩阵，记录 v1 旧测试迁移边界及送审状态。
 - V2（2026-11-28）记录 S1 网页裁决、S2 实现与开发者证据。
 - V1（2026-11-28）建立 Issue #7、H01–H35 与 A04 验收任务。
 
 ## 1. 当前状态与用户结果
 
-**状态：S2 草稿收尾，暂不可送审。** 全量 Go 的两个旧测试文件需要单独授权更新。固定候选及同 Tree 自测记录见 [PR #10](https://github.com/YAQINHUANG/new_docket_cut/pull/10)。
+**状态：S2 草稿。** 两份既有测试的请求迁移已获单独授权。固定候选、全量 Go 自测结果与待审核状态见 [PR #10](https://github.com/YAQINHUANG/new_docket_cut/pull/10)。
 
 S1 网页 6 Pro 已独立通过 [PR #9](https://github.com/YAQINHUANG/new_docket_cut/pull/9) 的 HEAD `a544938de2fc1fb5db41608689915aa5ebe4347b`、Tree `604800551b0c6370a94e38f28cde08286c446b3a`，复核 12 项后端、152 项前端和 TypeScript 通过，同时明确放行 S2。PR #10 以该候选分支为比较基线。
 
@@ -30,6 +31,8 @@ S1 网页 6 Pro 已独立通过 [PR #9](https://github.com/YAQINHUANG/new_docket
 - [ ] 重读 GitHub 最新分支、HEAD、四份治理文档和 Issue #7 当前正文，核对实际代码与既有正确行为。
 - [ ] R1 沿用 #7 精确文件范围；条件文件逐项说明必要性。A04 改动单列范围与原因，不借其扩大 R1 非目标。
 - [ ] Store/API/Editor 与事务迁移由单一写入负责人维护；使用临时文件 SQLite、合成素材和可控制的故障边界。
+
+2026-11-28，用户批准在 PR #10 中仅补充 `internal/api/volume_zero_test.go` 和 `internal/api/ai_plan_partial_apply_test.go` 两份既有测试。以当时 HEAD `4e576960927d05b1303436953a2e4aa260b3e2ed` 为起点，仅按现行 v1 命令和当前代际迁移测试端请求，保留原业务断言。此补充适用于当前 S2 候选；旧 Freeze 保留原记录，生产协议沿用现行要求。
 
 ## 3. 按优先顺序实施 R1
 
@@ -87,7 +90,7 @@ S1 网页 6 Pro 已独立通过 [PR #9](https://github.com/YAQINHUANG/new_docket
 | H21 | intent 跨重载/切项目，多 ID 与 localStorage 故障 | 存储写失败、写成功读回失败、重载、跨项目、多 ID 已覆盖。PREPARING 期间接收另一标签页 intent 时只确认共享 ID。 |
 | H22 | epoch E 创建的 payload 在 E+1 后到达 API | 旧 epoch 写入到达真实 API 时被拒绝，通过 |
 | H23 | 新旧前后端协议不匹配及旧缓存缺协议 | 旧缓存或旧服务缺协议的新端拒绝发出历史命令，旧端空命令被拒绝，通过 |
-| H24 | 既有 F2 dirty 补存、transform no-op、同步与提示 | 真实 dirty 补存、变换 no-op 和同 ID 参数同步通过。新增 v1 等价 HTTP 回归，验证零音量保存、撤销、重做、分割与项目复制。原 Go fixture 仍失败。 |
+| H24 | 既有 F2 dirty 补存、transform no-op、同步与提示 | 真实 dirty 补存、变换 no-op 和同 ID 参数同步通过。v1 HTTP 回归覆盖零音量保存、撤销、重做、分割与项目复制；原 Go 测试也迁移至同一请求合同。 |
 | H25 | 保存已成功而本地 version 旧时立即 Undo，含保存乱序 | 音量、AI、标记与关键帧收到待完成保存时，撤销等待写链。标记先应答、关键帧后应答，随后用权威读取的新版本提交撤销。 |
 | H26 | 旧 intent、frame_fps=0/非法关键帧经启动迁移 | 已有 intent 与帧率、非法关键帧启动迁移的回归及两次打开通过 |
 | H27 | applied 后删除项目，再确认/重试原 ID | 已应用命令在项目删除后确认、重试且保留原结果，通过 |
@@ -124,9 +127,11 @@ S1 网页 6 Pro 已独立通过 [PR #9](https://github.com/YAQINHUANG/new_docket
 
 ### 全量 Go 的旧请求边界
 
-- `internal/api/volume_zero_test.go` 中的 `TestVolumeZeroSurvivesEditingAndCopy` 将 `{}` 发送给撤销、重做处理器，首个撤销返回 400。最小迁移是为四次命令分别读取当前版本和代际，发送 v1 字段及独立 operation ID。重做后的普通 split 请求附当前 `X-History-Epoch`。原零音量、片段数和复制断言保留。
-- `internal/api/ai_plan_partial_apply_test.go` 中的 `TestLegacyAIPlanPartialApplyKeepsNetChanges` 在「全部非法」「变更撤回原值」「合法同值变速」先执行 Store 撤销，再发送无代际的 apply，三个分支均返回 409。最小迁移是撤销后 GET `/clips`，让首次及重复 apply 都发送其当前 `X-History-Epoch`。保留原净变更、状态和幂等断言。
-- 两文件在当前精确路径之外，均保持原样。范围内新增同等 v1 行为测试用于验证失败源于调用合同，并正常执行未筛选的全套 Go。因此全套仍报告失败，暂不可送审。测试使用生产相同的协议与代际要求。
+前一候选 `4e576960927d05b1303436953a2e4aa260b3e2ed` 的未筛选全量 Go 因两处旧请求返回失败。该轮结果保留；本轮迁移及复测如下。
+
+- `TestVolumeZeroSurvivesEditingAndCopy` 的首个空撤销命令返回 400。迁移后四次撤销／重做各读取当前版本和代际，以独立操作 ID 发送 v1 命令。音量保存及重做后的 split 发送当前 `X-History-Epoch`。保留原零音量、片段数和复制断言。
+- `TestLegacyAIPlanPartialApplyKeepsNetChanges` 的「全部非法」「变更撤回原值」「合法同值变速」在 Store 撤销后以无代际的 apply 请求收到 409。迁移后首次和重复 apply 均从 GET `/clips` 读取当前代际并发送 `X-History-Epoch`，事务回滚测试也走同一请求合同。保留原净变更、状态、撤销、幂等和回滚断言。
+- 定向测试与未筛选全量 Go 短测在同一干净候选上执行，实际数量和候选身份记在 PR #10。
 
 ## 7. 完成标准
 

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
-	"strings"
 	"testing"
 
 	"videoeditor/internal/store"
@@ -86,26 +85,23 @@ func TestLegacyAIPlanPartialApplyKeepsNetChanges(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			path := fmt.Sprintf("%s/api/projects/%d/ai-plans/%d/apply", env.server.URL, env.projectID, planID)
-			resp, err := env.client.Post(path, "application/json", strings.NewReader(`{}`))
-			if err != nil {
-				t.Fatal(err)
-			}
+			base := fmt.Sprintf("%s/api/projects/%d", env.server.URL, env.projectID)
+			path := fmt.Sprintf("%s/ai-plans/%d/apply", base, planID)
+			state := readHistoryHTTP(t, env.client, base+"/clips")
+			status, data := writeAtEpoch(t, env.client, http.MethodPost, path, `{}`, state.Epoch)
 			var body struct {
 				Clips   []store.Clip     `json:"clips"`
 				Skipped []map[string]any `json:"skipped"`
 			}
-			if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-				resp.Body.Close()
-				t.Fatal(err)
+			if err := json.Unmarshal(data, &body); err != nil {
+				t.Fatalf("解析应用响应: %d %s: %v", status, data, err)
 			}
-			resp.Body.Close()
 			wantStatus := http.StatusOK
 			if tc.wantSkipped > 0 {
 				wantStatus = http.StatusMultiStatus
 			}
-			if resp.StatusCode != wantStatus || len(body.Skipped) != tc.wantSkipped {
-				t.Fatalf("响应不匹配: status=%d skipped=%+v, want status=%d skipped=%d", resp.StatusCode, body.Skipped, wantStatus, tc.wantSkipped)
+			if status != wantStatus || len(body.Skipped) != tc.wantSkipped {
+				t.Fatalf("响应不匹配: status=%d skipped=%+v, want status=%d skipped=%d", status, body.Skipped, wantStatus, tc.wantSkipped)
 			}
 			after, err := env.store.ListClips(env.projectID)
 			if err != nil {
@@ -137,13 +133,10 @@ func TestLegacyAIPlanPartialApplyKeepsNetChanges(t *testing.T) {
 				}
 			}
 			// 已应用计划重复提交应幂等，不能再新增历史或修改片段。
-			again, err := env.client.Post(path, "application/json", strings.NewReader(`{}`))
-			if err != nil {
-				t.Fatal(err)
-			}
-			again.Body.Close()
-			if again.StatusCode != http.StatusOK {
-				t.Fatalf("重复应用未幂等: %d", again.StatusCode)
+			state = readHistoryHTTP(t, env.client, base+"/clips")
+			status, data = writeAtEpoch(t, env.client, http.MethodPost, path, `{}`, state.Epoch)
+			if status != http.StatusOK {
+				t.Fatalf("重复应用未幂等: %d %s", status, data)
 			}
 			repeated, err := env.store.ListClips(env.projectID)
 			if err != nil {
@@ -186,14 +179,12 @@ func TestLegacyAIPlanPartialApplyTransactionFailureRollsBack(t *testing.T) {
 	if _, err := env.store.Exec(`CREATE TRIGGER fail_ai_plan_status BEFORE UPDATE OF status ON ai_plans WHEN NEW.status='applied' BEGIN SELECT RAISE(ABORT, 'test rollback'); END`); err != nil {
 		t.Fatal(err)
 	}
-	path := fmt.Sprintf("%s/api/projects/%d/ai-plans/%d/apply", env.server.URL, env.projectID, planID)
-	resp, err := env.client.Post(path, "application/json", strings.NewReader(`{}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusInternalServerError {
-		t.Fatalf("事务失败应返回500: %d", resp.StatusCode)
+	base := fmt.Sprintf("%s/api/projects/%d", env.server.URL, env.projectID)
+	path := fmt.Sprintf("%s/ai-plans/%d/apply", base, planID)
+	state := readHistoryHTTP(t, env.client, base+"/clips")
+	status, data := writeAtEpoch(t, env.client, http.MethodPost, path, `{}`, state.Epoch)
+	if status != http.StatusInternalServerError {
+		t.Fatalf("事务失败应返回500: %d %s", status, data)
 	}
 	after, err := env.store.ListClips(env.projectID)
 	if err != nil {
