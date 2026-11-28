@@ -5382,48 +5382,26 @@ func TestWriteHandlersProjectOwnership(t *testing.T) {
 	}
 }
 
-// TestKeyframeWhitelistRejectsNonColor (D2 v3.4) 验证后端拒绝 tx/ty/scale/rotation 关键帧。
-// 修复前：白名单包含这 4 个属性，但导出不实现它们的动画 → 预览动而导出静。
-// 修复后：仅 brightness/contrast/saturation 允许。
-func TestKeyframeWhitelistRejectsNonColor(t *testing.T) {
-	srv, st := testServerWithStore(t)
-	jar, _ := cookiejar.New(nil)
-	client := &http.Client{Jar: jar}
-	apiURL := func(p string) string { return srv.URL + "/api" + p }
-	post := func(p, b string) *http.Response {
-		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
-		return r
+func TestKeyframeWhitelistAllowsSupportedGeometryAndColor(t *testing.T) {
+	srv, st := historyTestServer(t)
+	client := historyTestClient(t, srv)
+	base, _, _ := seededHistoryProject(t, srv, st, client, 1)
+	clip := readHistoryHTTP(t, client, base+"/clips").Clips[0]
+	route := fmt.Sprintf("/clips/%d/keyframes", clip.ID)
+	for _, property := range []string{"tx", "ty", "scale", "rotation", "brightness", "contrast", "saturation"} {
+		s3Edit(t, client, base, http.MethodPost, route,
+			fmt.Sprintf(`{"property":%q,"time_sec":1,"value":0.5,"easing":"linear"}`, property), http.StatusCreated)
 	}
-	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
-
-	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
-	var proj struct{ ID int64 }
-	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
-	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
-	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
-	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
-	var listResp struct{ Clips []store.Clip }
-	json.NewDecoder(get(fmt.Sprintf("/projects/%d/clips", proj.ID)).Body).Decode(&listResp)
-	clipID := listResp.Clips[0].ID
-
-	// 这 4 个属性应被拒绝（导出无法实现动画，禁止创建防预览导出分叉）
-	for _, prop := range []string{"tx", "ty", "scale", "rotation"} {
-		r := post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, clipID),
-			fmt.Sprintf(`{"property":%q,"time_sec":1.0,"value":0.5,"easing":"linear"}`, prop))
-		r.Body.Close()
-		if r.StatusCode != 400 {
-			t.Fatalf("property %q want 400 (rejected by whitelist) got %d", prop, r.StatusCode)
-		}
+	for _, invalid := range []string{
+		`{"property":"unknown","time_sec":1,"value":0.5}`,
+		`{"property":"scale","time_sec":1,"value":0}`,
+		`{"property":"rotation","time_sec":1,"value":3601}`,
+	} {
+		s3Edit(t, client, base, http.MethodPost, route, invalid, http.StatusBadRequest)
 	}
-
-	// 这 3 个色彩属性应被接受
-	for _, prop := range []string{"brightness", "contrast", "saturation"} {
-		r := post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, clipID),
-			fmt.Sprintf(`{"property":%q,"time_sec":1.0,"value":0.5,"easing":"linear"}`, prop))
-		r.Body.Close()
-		if r.StatusCode != 200 && r.StatusCode != 201 {
-			t.Fatalf("property %q want 200/201 (color keyframe allowed) got %d", prop, r.StatusCode)
-		}
+	keys, err := st.ListKeyframes(clip.ID)
+	if err != nil || len(keys) != 7 {
+		t.Fatalf("expected exactly seven supported keyframes: %+v, %v", keys, err)
 	}
 }
 
