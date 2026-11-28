@@ -42,6 +42,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("store: %v", err)
 	}
+	if pending, err := api.RecoverStorageTransfers(st, cfg.Server.DataDir, cfg.Server.ExternalStorageDirs); err != nil {
+		log.Fatalf("recover storage transfers: %v", err)
+	} else if pending > 0 {
+		log.Printf("storage transfers require recovery: pending=%d", pending)
+	}
 	// Store 打开后恢复 Source 删除留下的 cleanup manifest；单条物理清理失败保留为可重试状态，
 	// 不因用户媒体、外部磁盘或临时权限问题阻断服务启动。
 	if cleanupN, cleanupErr := api.RecoverSourceCleanup(st, cfg.Server.DataDir, cfg.Server.ExternalStorageDirs); cleanupErr != nil {

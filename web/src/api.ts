@@ -1017,6 +1017,7 @@ export type StorageCategory =
 
 // StorageDetails /api/storage/details 返回结构
 export type StorageDetails = {
+  transfer_recovery_pending?: number;
   total_bytes: number;
   free_bytes: number;
   disk_total_bytes: number;
@@ -1071,8 +1072,14 @@ export type StorageTransferCategory = "proxy" | "strip" | "waveform" | "frames";
 // v5.12.1 新增 updated_sources / db_update_error 字段（对齐规格文档 §2.4 + 后端事务化更新）
 // v5.13 P2-1: 新增 failed_files_truncated 字段消费（后端 v5.12.2 已实现，超 1000 条截断计数）
 export type StorageTransferResult = {
+  status?: "completed" | "partial" | "canceled" | "recovery_pending";
+  canceled?: boolean;
+  recovery_pending?: boolean;
+  failure_code?: string;
+  operation_id?: string;
   transferred_files: number;
   transferred_bytes: number;
+  freed_bytes?: number;
   failed_files: string[];
   // failed_files_truncated 表示 failed_files 数组因超过 1000 项上限被截断的数量；
   // 0 或 undefined 表示无截断；> 0 时前端应在 toast 中追加「(已截断 N 条)」提示用户。
@@ -1087,10 +1094,11 @@ export type StorageTransferResult = {
 export const transferStorage = (
   category: StorageTransferCategory,
   targetDir: string,
+  operationId?: string,
 ) =>
   post(
     apiUrl("/api/storage/transfer"),
-    { category, target_dir: targetDir },
+    { category, target_dir: targetDir, operation_id: operationId },
     130000,
   ).then(j<StorageTransferResult>);
 
@@ -1099,8 +1107,8 @@ export const transferStorage = (
 // 已转移文件保留在 target_dir 不回滚；未转移文件保留在源位置。
 // 多次调用幂等（已取消时仍返回 200）；无转移进行时返回 409。
 // 短超时 10s（仅发送 close 信号，不阻塞用户）。
-export const cancelTransferStorage = () =>
-  post(apiUrl("/api/storage/transfer/cancel"), {}, 10000).then(
+export const cancelTransferStorage = (operationId?: string) =>
+  post(apiUrl("/api/storage/transfer/cancel"), { operation_id: operationId }, 10000).then(
     j<{ ok: boolean; canceled: boolean }>,
   );
 

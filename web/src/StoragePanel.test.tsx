@@ -1501,3 +1501,68 @@ describe("StoragePanel v5.13 P3-2 转移历史 localStorage 缓存", () => {
     }
   });
 });
+
+describe("S1 整次转移与恢复", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: [] });
+    mockGetStorageDetails.mockResolvedValue({ ...DEFAULT_DETAILS, by_category: { proxy: 10, strip: 10 }, count_by_category: { proxy: 1, strip: 1 } });
+    mockCancelTransferStorage.mockResolvedValue({ ok: true, canceled: true });
+  });
+
+  async function startTransfer() {
+    await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled());
+    fireEvent.click(screen.getByTestId("transfer-button"));
+    await waitFor(() => expect(screen.getByTestId("transfer-dialog")).toBeInTheDocument());
+    fireEvent.change(screen.getByTestId("transfer-target-input"), { target: { value: "/synthetic/target" } });
+    const strip = screen.getByTestId("transfer-cat-strip") as HTMLInputElement;
+    if (!strip.checked) fireEvent.click(strip);
+    fireEvent.click(screen.getByTestId("transfer-confirm"));
+    await waitFor(() => expect(mockTransferStorage).toHaveBeenCalledTimes(1));
+  }
+
+  it("取消后即使首类别迟到返回完成，也不请求后续类别；HTTP 页面无需 randomUUID", async () => {
+    const oldUUID = crypto.randomUUID;
+    Object.defineProperty(crypto, "randomUUID", { value: undefined, configurable: true });
+    try {
+      let resolve!: (value: unknown) => void;
+      mockTransferStorage.mockReturnValueOnce(new Promise(r => { resolve = r; }));
+      const onError = vi.fn();
+      render(<StoragePanel projectId={91} online onError={onError} />);
+      await startTransfer();
+      const id = mockTransferStorage.mock.calls[0][2];
+      expect(id).toMatch(/^[a-f0-9]{32}$/);
+      fireEvent.click(screen.getByTestId("transfer-cancel-running-button"));
+      await waitFor(() => expect(mockCancelTransferStorage).toHaveBeenCalledWith(id));
+      await act(async () => resolve({ transferred_files: 1, transferred_bytes: 10, failed_files: [], status: "completed" }));
+      await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled());
+      expect(mockTransferStorage).toHaveBeenCalledTimes(1);
+      expect(onError).toHaveBeenCalledWith(expect.stringContaining("后续分类未启动"));
+    } finally {
+      Object.defineProperty(crypto, "randomUUID", { value: oldUUID, configurable: true });
+    }
+  });
+
+  it("切项目后旧请求返回不能发起后续分类或污染新项目", async () => {
+    let resolve!: (value: unknown) => void;
+    mockTransferStorage.mockReturnValueOnce(new Promise(r => { resolve = r; }));
+    const onError = vi.fn(), onSuccess = vi.fn();
+    const view = render(<StoragePanel projectId={92} online onError={onError} onSuccess={onSuccess} />);
+    await startTransfer();
+    view.rerender(<StoragePanel projectId={93} online onError={onError} onSuccess={onSuccess} />);
+    await act(async () => resolve({ transferred_files: 1, transferred_bytes: 10, failed_files: [], status: "completed" }));
+    expect(mockTransferStorage).toHaveBeenCalledTimes(1);
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("刷新后持续显示服务器恢复状态，且不泄露路径", async () => {
+    mockGetStorageDetails.mockResolvedValue({ ...DEFAULT_DETAILS, transfer_recovery_pending: 1 });
+    render(<StoragePanel projectId={94} online />);
+    const warning = await screen.findByTestId("transfer-recovery-warning");
+    expect(warning.textContent).toContain("需要恢复");
+    expect(warning.textContent).not.toContain("/synthetic");
+    fireEvent.click(screen.getByText("刷新"));
+    await waitFor(() => expect(screen.getByTestId("transfer-recovery-warning")).toBeInTheDocument());
+  });
+});

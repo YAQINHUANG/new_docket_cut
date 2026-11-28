@@ -103,6 +103,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
   const [transferDialog, setTransferDialog] = useState<{ targetDir: string; selectedCats: StorageTransferCategory[] } | null>(null);
   const [transferRunning, setTransferRunning] = useState(false);
   const transferRunningRef = useRef(false);
+  const transferOperationRef = useRef<{ id: string; canceled: boolean } | null>(null);
 
   // v5.12.2 P1-9 修复：handleCleanupClick 双击竞态守卫
   // handleCleanupClick 是 async 函数，await getStorageDetails() 期间 cleanupEstimate/cleanupRunning 均未 set，
@@ -241,6 +242,12 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
   // v5.12.2 P1-8 修复：同时复位 running 状态与 ref，避免跨项目状态泄漏（A 项目清理中切到 B 仍显示清理中）。
   // v5.13 P2-5: 同时复位取消状态与 ref（避免 A 项目取消中切到 B 仍显示取消中）。
   useEffect(() => {
+    const oldOperation = transferOperationRef.current;
+    if (oldOperation) {
+      oldOperation.canceled = true;
+      void cancelTransferStorage(oldOperation.id).catch(() => {});
+      transferOperationRef.current = null;
+    }
     setConfirmingId(null);
     setCleanupEstimate(null);
     setTransferDialog(null);
@@ -505,6 +512,8 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       onError?.("请至少选择一个分类");
       return;
     }
+    const operation = { id: Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join(""), canceled: false };
+    transferOperationRef.current = operation;
     transferRunningRef.current = true;
     if (mountedRef.current) {
       setTransferRunning(true);
@@ -520,13 +529,18 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
     // 转移失败（无成功分类）→ 不追加到历史；至少一个分类成功才追加
     const successCats: string[] = [];
     try {
+      let recoveryPending = false;
       for (const cat of selectedCats) {
+        if (operation.canceled || transferOperationRef.current !== operation || !mountedRef.current) break;
         try {
-          const result = await transferStorage(cat, trimmed);
+          const result = await transferStorage(cat, trimmed, operation.id);
+          if (transferOperationRef.current !== operation || !mountedRef.current) return;
+          if (result.canceled || result.status === "canceled") operation.canceled = true;
+          if (result.recovery_pending || result.status === "recovery_pending") recoveryPending = true;
           if (mountedRef.current) {
             const transferred = result.transferred_files ?? 0;
             totalFiles += transferred;
-            totalBytes += result.transferred_bytes ?? 0;
+            totalBytes += result.freed_bytes ?? result.transferred_bytes ?? 0;
             totalUpdated += result.updated_sources ?? 0;
             if (result.db_update_error) dbError = true;
             // v5.12.2 P1-7 修复：failed_files 防御性 fallback
@@ -543,19 +557,24 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
             }
             // v5.13 P3-2: 记录成功分类（transferred > 0 或无失败均为成功）
             // category 在成功调用 API 且无异常时视为成功（即使 transferred=0 也算成功调用）
-            successCats.push(cat);
+            if (!operation.canceled && !recoveryPending && failedFiles.length === 0 && !result.db_update_error) successCats.push(cat);
           }
+          if (operation.canceled || recoveryPending || dbError) break;
         } catch (e) {
           failedCats.push(formatError(
             `${cat} 转移失败`,
             "建议：检查目标目录和磁盘空间后重试。",
             e,
           ));
+          break;
         }
       }
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || transferOperationRef.current !== operation) return;
       // 转移完成后刷新详情
       await refresh();
+      if (transferOperationRef.current !== operation || !mountedRef.current) return;
+      if (operation.canceled) onError?.("转移已取消；已完成资产保留，后续分类未启动");
+      if (recoveryPending) onError?.("转移需要恢复；原资产已保留，请重启服务后刷新存储信息，若仍提示恢复请联系维护者");
       const successParts: string[] = [];
       if (totalFiles > 0) {
         successParts.push(`已转移 ${totalFiles} 个文件，释放 ${fmtSize(totalBytes)} 空间`);
@@ -579,7 +598,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
           "转移失败",
           `${failureParts.join("；")}。建议：检查目标目录、磁盘空间和存储信息后重试。`,
         ));
-      } else if (successParts.length === 0) {
+      } else if (successParts.length === 0 && !operation.canceled && !recoveryPending) {
         onError?.("无可转移文件");
       }
       // v5.13 P3-2: 转移成功后追加到历史记录（仅当至少一个分类成功时）
@@ -599,6 +618,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
         saveTransferHistory(storageHistoryKey, newHistory);
       }
     } catch (e) {
+      if (transferOperationRef.current !== operation || !mountedRef.current) return;
       // v5.12.2 P2-2 修复：外层 catch 防御 refresh 等异常冒泡到 React 错误边界
       onError?.(formatError(
         "转移失败",
@@ -606,6 +626,8 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
         e,
       ));
     } finally {
+      if (transferOperationRef.current !== operation) return;
+      transferOperationRef.current = null;
       transferRunningRef.current = false;
       if (mountedRef.current) setTransferRunning(false);
     }
@@ -627,15 +649,20 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
     // 防双击：cancel 请求进行中时忽略后续点击
     if (transferCancelRef.current) return;
     if (!transferRunningRef.current) return; // 无转移进行中，不应显示按钮
+    const operation = transferOperationRef.current;
+    if (!operation) return;
+    operation.canceled = true;
     transferCancelRef.current = true;
     if (mountedRef.current) setTransferCanceling(true);
     try {
-      await cancelTransferStorage();
+      await cancelTransferStorage(operation.id);
+      if (transferOperationRef.current !== operation) return;
       // 成功提示用户取消信号已发送，等待转移响应返回后 toast 会更新最终结果
       if (mountedRef.current) {
         onSuccess?.("已发送取消信号，等待转移中止...");
       }
     } catch (e) {
+      if (transferOperationRef.current !== operation || !mountedRef.current) return;
       // 409 表示无转移进行中（可能刚结束），其他错误使用稳定脱敏文案。
       if (hasHTTPStatus(e, 409)) {
         // 转移刚结束，无需提示错误
@@ -647,8 +674,10 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
         ));
       }
     } finally {
-      transferCancelRef.current = false;
-      if (mountedRef.current) setTransferCanceling(false);
+      if (transferOperationRef.current === operation || transferOperationRef.current === null) {
+        transferCancelRef.current = false;
+        if (mountedRef.current) setTransferCanceling(false);
+      }
     }
   }, [onError, onSuccess]);
 
@@ -688,6 +717,12 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
           磁盘剩余 {fmtPct(freeRatio)}{spaceWarning ? "（不足）" : ""}
         </span>
       </div>
+
+      {(details?.transfer_recovery_pending ?? 0) > 0 && (
+        <div role="alert" data-testid="transfer-recovery-warning">
+          部分转移需要恢复；原资产已保留。请重启服务后刷新存储信息，若提示仍在，请联系维护者。
+        </div>
+      )}
 
       {/* v5.10: 紧急空间告警 */}
       {emergency && (

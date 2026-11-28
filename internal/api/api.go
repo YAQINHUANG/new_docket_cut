@@ -74,6 +74,10 @@ type Deps struct {
 	ScheduleImportFn func(srcID int64, run func()) error
 	// TransferFileHook 用于测试在转移单个文件前注入可控阻塞；生产环境为 nil，不改变转移行为。
 	TransferFileHook func(path string)
+	// S1 故障注入点：生产为 nil；不改变运行配置或对外契约。
+	TransferPhaseHook func(phase, jobID string)
+	TransferCopyFn    func(context.Context, <-chan struct{}, io.Writer, io.Reader) (int64, error)
+
 	// CORSAllowedOrigins：CORS 回显和 unsafe request Origin gate 的明确信任来源；空时保持 PWA 同源。
 	CORSAllowedOrigins []string
 	// CookieSameSite v1.5 新增：Cookie SameSite 策略 lax|none|strict，空=lax（保持 PWA 同源行为）。
@@ -195,8 +199,9 @@ type server struct {
 	// transferCancelMu 保护 transferCancelCh 字段的并发读写（cancel 端点与 transfer 入口/退出均需加锁）。
 	// nil 表示当前无转移进行中，cancel 端点返回 409；非 nil（含已关闭）表示有转移进行中，cancel 返回 200。
 	// 多次 cancel 幂等：channel 已关闭时再次 cancel 返回 200（idempotent），不重复 close 避免 panic。
-	transferCancelMu sync.Mutex
-	transferCancelCh chan struct{}
+	transferCancelMu    sync.Mutex
+	transferCancelCh    chan struct{}
+	transferOperationID string
 	// v5.15 P-07: 导出任务取消机制（per-export，参考 v5.13 transferCancelCh 模式但用 map 支持未来并发多导出）。
 	// exportCancelChs: key=export_id（rec.ID），value=close 信号 channel。goroutine 启动时创建，defer 中删除。
 	// exportCmds: key=export_id，value=运行中的 ffmpeg *exec.Cmd 指针，用于 cancel 端点发送 SIGTERM/SIGKILL。
@@ -1856,12 +1861,11 @@ func (s *server) importTaskSource(src *store.Source, task *importTask) *store.So
 		return src
 	}
 	copy := *src
-	if copy.ProxyPath == "" && copy.Proxy480 == "" && copy.StripDir == "" && copy.WaveformPath == "" {
-		copy.ProxyPath = filepath.Join(task.artifactRoot, "proxy.mp4")
-		copy.Proxy480 = filepath.Join(task.artifactRoot, "proxy480.mp4")
-		copy.StripDir = filepath.Join(task.artifactRoot, "strip")
-		copy.WaveformPath = filepath.Join(task.artifactRoot, "waveform.json")
-	}
+	// 每个任务始终写自己的 staging，不能复用/覆盖既有有效或共享代理。
+	copy.ProxyPath = filepath.Join(task.artifactRoot, "proxy.mp4")
+	copy.Proxy480 = filepath.Join(task.artifactRoot, "proxy480.mp4")
+	copy.StripDir = filepath.Join(task.artifactRoot, "strip")
+	copy.WaveformPath = filepath.Join(task.artifactRoot, "waveform.json")
 	task.registerArtifactPaths(copy.ProxyPath, copy.Proxy480, copy.StripDir, copy.WaveformPath)
 	return &copy
 }
@@ -1890,6 +1894,9 @@ func (s *server) publishImportTaskArtifacts(task *importTask, m store.SourceMeta
 	}
 	move := func(path *string, category string, required bool) error {
 		if *path == "" {
+			if required {
+				return errors.New("required task artifact unavailable")
+			}
 			return nil
 		}
 		if !task.artifactPathOwned(*path) || !s.pathInDataDir(*path) {
@@ -2479,6 +2486,10 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 		markFailed("proxy720", "failed")
 		return
 	}
+	if err := s.validateImportProxy(ctx, proxy720); err != nil {
+		markFailed("proxy720", "failed")
+		return false
+	}
 	if !s.publishImportProgress(task, pid, src.ID, "proxy720", "done") {
 		return false
 	}
@@ -2488,19 +2499,22 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 	if proxy480 == "" {
 		proxy480 = filepath.Join(s.d.DataDir, "proxy", strconv.FormatInt(src.ID, 10)+"_480.mp4")
 	}
-	if err := media.Run(ctx, s.d.FFmpegBin, media.ProxyVariantArgs(path, proxy480, 480, fps, hdr)); err != nil {
-		// 480p optional, don't fail
-		log.Printf("480p proxy failed for source %d: %v", src.ID, err)
-	} else {
+	proxy480Path := ""
+	optionalErr := media.Run(ctx, s.d.FFmpegBin, media.ProxyVariantArgs(path, proxy480, 480, fps, hdr))
+	if optionalErr == nil {
+		optionalErr = s.validateImportProxy(ctx, proxy480)
+	}
+	if optionalErr == nil && ctx.Err() == nil {
+		proxy480Path = proxy480
 		s.publishImportProgress(task, pid, src.ID, "proxy480", "done")
+	} else {
+		log.Printf("optional proxy unavailable source=%d", src.ID)
+		if task != nil && task.artifactPathOwned(proxy480) {
+			_ = os.Remove(proxy480)
+		}
 	}
-	if err := ctx.Err(); err != nil {
+	if ctx.Err() != nil {
 		return false
-	}
-	// store proxy480 path
-	proxy480Path := proxy480
-	if _, err := os.Stat(proxy480); err != nil {
-		proxy480Path = ""
 	}
 
 	// 4. generate strips
@@ -2514,7 +2528,11 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 		log.Printf("ensureDir strips failed for source %d: %v", src.ID, err)
 	}
 	if err := media.Run(ctx, s.d.FFmpegBin, media.StripArgs(proxy720, filepath.Join(stripDir, "strip_%03d.jpg"), 10, 10, 160, 1.0)); err != nil {
-		log.Printf("strips failed for source %d: %v", src.ID, err)
+		log.Printf("strips failed for source %d", src.ID)
+		if task != nil && task.artifactPathOwned(stripDir) {
+			_ = os.RemoveAll(stripDir)
+		}
+		stripDir = ""
 	} else {
 		s.publishImportProgress(task, pid, src.ID, "strips", "done")
 	}
@@ -5669,15 +5687,21 @@ func (s *server) storageDetailsHandler(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("storage details", err)})
 		return
 	}
+	pendingTransfers, pendingErr := s.d.Store.PendingStorageTransfers()
+	if pendingErr != nil {
+		c.JSON(500, gin.H{"error": "读取存储恢复状态失败"})
+		return
+	}
 	resp := gin.H{
-		"total_bytes":             usage.Total,
-		"free_bytes":              usage.Free,
-		"disk_total_bytes":        usage.TotalDisk,
-		"by_category":             usage.ByCategory,
-		"count_by_category":       usage.CountByCat,
-		"storage_quota_bytes":     s.d.StorageQuotaBytes,
-		"min_free_bytes":          s.d.MinFreeBytes,
-		"cleanup_threshold_bytes": s.d.CleanupThresholdBytes,
+		"transfer_recovery_pending": len(pendingTransfers),
+		"total_bytes":               usage.Total,
+		"free_bytes":                usage.Free,
+		"disk_total_bytes":          usage.TotalDisk,
+		"by_category":               usage.ByCategory,
+		"count_by_category":         usage.CountByCat,
+		"storage_quota_bytes":       s.d.StorageQuotaBytes,
+		"min_free_bytes":            s.d.MinFreeBytes,
+		"cleanup_threshold_bytes":   s.d.CleanupThresholdBytes,
 		// v5.11: 磁盘空间告警字段（前端 DiskAlertBanner 据此渲染）
 		"disk_alert_threshold_bytes": s.d.DiskAlertThresholdBytes,
 		"disk_free_low":              diskstat.IsDiskFreeLow(s.d.DataDir, s.d.DiskAlertThresholdBytes),
@@ -5727,7 +5751,7 @@ func (s *server) storageCleanupHandler(c *gin.Context) {
 		CleanupThresholdBytes: cleanupThreshold,
 		// v5.10.1: cleanup.Config.StorageQuotaBytes 字段已删除（Run() 从未引用，死代码）。
 		// 配额由 api.Deps.StorageQuotaBytes 在 storage stats 端点单独报告。
-		ShouldDelete: s.shouldDeleteCleanupFile,
+		Remove: s.removeCleanupFile,
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Minute)
 	defer cancel()
@@ -5781,214 +5805,7 @@ func (s *server) tryRunCleanup(ctx context.Context, cfg cleanup.Config, reason s
 //
 // 请求体：{"category":"proxy|strip|waveform|frames", "target_dir":"/path/to/hdd"}
 // 响应体：{"transferred_files":N, "transferred_bytes":M, "failed_files":[...], "updated_sources":K, "db_update_error":false}
-func (s *server) storageTransferHandler(c *gin.Context) {
-	var body struct {
-		Category  string `json:"category"`
-		TargetDir string `json:"target_dir"`
-	}
-	if err := c.BindJSON(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
-		return
-	}
-	// P1-doc-1 修复：allowedCategory 对齐规格文档 4 类（不含 file_frames）。
-	// file_frames 是「未导入文件的帧预览」，不属于 source 元数据，转移意义不大；保留 frames（项目内帧截图）。
-	allowedCategory := map[string]bool{
-		diskstat.CategoryProxy: true, diskstat.CategoryStrip: true,
-		diskstat.CategoryWaveform: true, diskstat.CategoryFrames: true,
-	}
-	if !allowedCategory[body.Category] {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid category (allowed: proxy/strip/waveform/frames)"})
-		return
-	}
-	// 校验 target_dir：必须是绝对路径
-	if !filepath.IsAbs(body.TargetDir) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "target_dir must be absolute path"})
-		return
-	}
-	// 校验 target_dir：不能在 dataDir 之内（否则转移后文件仍计入 dataDir 占用）
-	// 规格文档 §2.4：使用 EvalSymlinks 解析后比较，避免符号链接绕过校验
-	dataDirReal, err := filepath.EvalSymlinks(s.d.DataDir)
-	if err != nil {
-		dataDirReal, _ = filepath.Abs(s.d.DataDir)
-	}
-	targetAbs, err := filepath.Abs(body.TargetDir)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid target_dir"})
-		return
-	}
-	// EvalSymlinks 解析 target_dir（不存在时回退到 filepath.Abs）
-	targetReal, terr := filepath.EvalSymlinks(targetAbs)
-	if terr != nil {
-		targetReal = targetAbs // 目录可能尚不存在，回退到 abs 路径
-	}
-	if isPathWithinDir(targetReal, dataDirReal) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "target_dir must not be inside data_dir"})
-		return
-	}
-	// P1-be-1 修复：target_dir 必须在 ExternalStorageDirs 白名单内（防任意系统目录写入）。
-	// 白名单为空时 fail-closed；转移是写入外部路径的高风险操作，不能因未配置而放行任意绝对路径。
-	// 推荐部署：配置 ExternalStorageDirs 列出允许转移的目标目录（如 HDD 挂载点）。
-	// v5.13 P2-2: 提取为 pathInExternalDirsOnly 纯函数（与 pathInAllowedDirs 区别：仅校验白名单不含 DataDir）
-	if len(s.d.ExternalStorageDirs) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "external_storage_dirs whitelist is required"})
-		return
-	}
-	if !pathInExternalDirsOnly(targetReal, s.d.ExternalStorageDirs) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "target_dir not in external_storage_dirs whitelist"})
-		return
-	}
-	// P1-be-2 修复：transferMu 互斥锁串行化，避免并发转移冲突（与 cleanupMu 模式一致）。
-	// TryLock 失败时返回 409 + skipped:true，避免长时间阻塞用户请求。
-	if !s.transferMu.TryLock() {
-		c.JSON(http.StatusConflict, gin.H{"error": "transfer already running", "skipped": true})
-		return
-	}
-	defer s.transferMu.Unlock()
-	// 导入任务最终发布/清理期间不允许转移读取同一批产物。
-	s.importArtifactMu.Lock()
-	defer s.importArtifactMu.Unlock()
-	// v5.13 P2-5: 创建本次转移的取消信号 channel，存入 server.transferCancelCh 供 cancel 端点访问。
-	// 在 transferMu 持有期间创建，保证同一时刻只有一个活跃 transferCancelCh。
-	// transferCancelMu 仅保护 channel 字段读写，不保护 Walk 循环（Walk 用本地 ch 引用避免锁竞争）。
-	cancelCh := make(chan struct{})
-	s.transferCancelMu.Lock()
-	s.transferCancelCh = cancelCh
-	s.transferCancelMu.Unlock()
-	// defer 顺序：先清理 transferCancelCh（让 cancel 端点返回 409），再释放 transferMu（允许下次转移）
-	defer func() {
-		s.transferCancelMu.Lock()
-		// 仅当仍是本次 channel 时才清空，避免覆盖下一次转移的 channel（虽然 defer 在 transferMu Unlock 前执行，理论不会发生）
-		if s.transferCancelCh == cancelCh {
-			s.transferCancelCh = nil
-		}
-		s.transferCancelMu.Unlock()
-	}()
-	// v5.13 P3-1: 转移开始时间，用于结束时输出 elapsed_ms 结构化日志
-	transferStart := time.Now()
-	// 创建 target_dir/<category>/ 子目录
-	dstCategoryDir := filepath.Join(targetAbs, body.Category)
-	if err := ensureDir(dstCategoryDir); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("create target dir", err)})
-		return
-	}
-	// 遍历 dataDir/<category>/ 下所有文件，逐个 os.Rename 到 target_dir/<category>/
-	srcCategoryDir := filepath.Join(dataDirReal, body.Category)
-	// 源目录不存在时直接返回 0（不是错误：用户可能误触发）
-	if _, err := os.Stat(srcCategoryDir); err != nil {
-		c.JSON(http.StatusOK, gin.H{
-			"transferred_files": 0,
-			"transferred_bytes": 0,
-			"failed_files":      []string{},
-			"updated_sources":   0,
-			"db_update_error":   false,
-		})
-		return
-	}
-	type transferResult struct {
-		TransferredFiles     int      `json:"transferred_files"`
-		TransferredBytes     int64    `json:"transferred_bytes"`
-		FailedFiles          []string `json:"failed_files"`
-		FailedFilesTruncated int      `json:"failed_files_truncated"`
-		UpdatedSources       int      `json:"updated_sources"`
-		DBUpdateError        bool     `json:"db_update_error"`
-	}
-	// v5.12.2 P2 修复：failed_files 数组上限，防 10 万级文件批量失败导致响应体过大（>10MB）
-	const maxFailedFiles = 1000
-	result := transferResult{FailedFiles: []string{}}
-	appendFailed := func(path string) {
-		if len(result.FailedFiles) < maxFailedFiles {
-			result.FailedFiles = append(result.FailedFiles, path)
-		} else {
-			result.FailedFilesTruncated++
-		}
-	}
-	// 记录已转移文件的原路径→新路径映射，用于后续 DB 更新
-	var mappings []transferPathMapping
-
-	walkErr := filepath.Walk(srcCategoryDir, func(path string, info os.FileInfo, err error) error {
-		// v5.13 P2-5: 检查取消信号，收到信号立即停止遍历（filepath.SkipAll 跳过剩余文件）
-		// 使用本地 cancelCh 引用避免每次循环都加锁（cancel 端点 close 后此 case 立即触发）
-		select {
-		case <-cancelCh:
-			return filepath.SkipAll
-		default:
-		}
-		if err != nil {
-			// 单个文件访问错误不中断，记录到 failed_files
-			appendFailed(path)
-			return nil
-		}
-		if info == nil || info.IsDir() {
-			return nil
-		}
-		if s.d.TransferFileHook != nil {
-			s.d.TransferFileHook(path)
-		}
-		// 计算目标路径：保持相对 srcCategoryDir 的子目录结构
-		rel, relErr := filepath.Rel(srcCategoryDir, path)
-		if relErr != nil {
-			appendFailed(path)
-			return nil
-		}
-		dstPath := filepath.Join(dstCategoryDir, rel)
-		// 确保目标子目录存在
-		if err := ensureDir(filepath.Dir(dstPath)); err != nil {
-			appendFailed(path)
-			return nil
-		}
-		// 尝试 os.Rename（同磁盘快速）；跨磁盘失败时回退 copy+delete
-		if renameErr := os.Rename(path, dstPath); renameErr != nil {
-			// v5.13 P2-3: 仅跨设备错误 (EXDEV) 时 fallback copy+delete；
-			// 其他错误（权限不足/目标已存在/磁盘满等）直接 appendFailed 避免无效 IO 与日志噪声。
-			if !shouldFallbackToCopy(renameErr) {
-				log.Printf("storageTransfer: rename failed (non-EXDEV, skip copy fallback): %s -> %s: %v",
-					path, dstPath, renameErr)
-				appendFailed(path)
-				return nil
-			}
-			// EXDEV: 跨设备错误，回退 copy+delete
-			if copyErr := copyFile(path, dstPath); copyErr != nil {
-				log.Printf("storageTransfer: rename+copy failed for %s -> %s: rename=%v copy=%v",
-					path, dstPath, renameErr, copyErr)
-				appendFailed(path)
-				return nil
-			}
-			// copy 成功后删除源文件
-			// v5.12.2 P1 修复：copy 成功但 Remove 失败时，源文件未释放空间，不应计入成功，
-			// 也不应更新 DB 路径（保持 DB 与 dataDir 一致，避免后续 cleanup 误删新路径文件）。
-			if rmErr := os.Remove(path); rmErr != nil {
-				log.Printf("storageTransfer: copy succeeded but source remove failed: %s: %v", path, rmErr)
-				appendFailed(path + " (copied but source remove failed)")
-				return nil
-			}
-		}
-		result.TransferredFiles++
-		result.TransferredBytes += info.Size()
-		mappings = append(mappings, transferPathMapping{oldPath: path, newPath: dstPath})
-		return nil
-	})
-	if walkErr != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("walk source dir", walkErr), "result": result})
-		return
-	}
-	// 更新 DB：proxy/strip/waveform 三类的 source 路径需更新（frames 与 source 无关，跳过）
-	// P0-5 修复：使用事务化更新（TransferSourcePathsTx 自行取得 path lease 和 Store.mu）
-	if body.Category == diskstat.CategoryProxy || body.Category == diskstat.CategoryStrip || body.Category == diskstat.CategoryWaveform {
-		updated, dbErr := s.updateSourcePathsAfterTransfer(body.Category, mappings)
-		result.UpdatedSources = updated
-		if dbErr != nil {
-			result.DBUpdateError = true
-		}
-	}
-	// v5.13 P3-1: 结构化日志 key=value 格式（ELK/Loki 友好，便于告警与解析）
-	// 字段：category / target / transferred / failed / failed_truncated / updated / db_error / elapsed_ms
-	// elapsed_ms 用 time.Since(transferStart).Milliseconds() 精确到毫秒
-	log.Printf("storage_transfer category=%s target=%s transferred=%d failed=%d failed_truncated=%d updated=%d db_error=%t elapsed_ms=%d",
-		body.Category, targetAbs, result.TransferredFiles, len(result.FailedFiles),
-		result.FailedFilesTruncated, result.UpdatedSources, result.DBUpdateError,
-		time.Since(transferStart).Milliseconds())
-	c.JSON(http.StatusOK, result)
-}
+func (s *server) storageTransferHandler(c *gin.Context) { s.transferStorage(c) }
 
 // storageTransferCancelHandler v5.13 P2-5: 用户主动取消进行中的转移任务。
 //
@@ -6007,19 +5824,45 @@ func (s *server) storageTransferHandler(c *gin.Context) {
 //   - 多次 cancel 幂等：channel 已关闭时再次 cancel 返回 200（不重复 close 避免 panic）
 //   - cancel 与 transfer 入口互不阻塞（cancel 不获取 transferMu，避免长时间阻塞用户请求）
 func (s *server) storageTransferCancelHandler(c *gin.Context) {
+	var body struct {
+		OperationID string `json:"operation_id"`
+	}
+	_ = c.ShouldBindJSON(&body)
+	if len(body.OperationID) > 128 {
+		c.JSON(400, gin.H{"error": "invalid operation id"})
+		return
+	}
 	s.transferCancelMu.Lock()
 	defer s.transferCancelMu.Unlock()
+	id := body.OperationID
+	if id == "" {
+		id = s.transferOperationID
+	}
+	// 带操作 ID 的取消允许发生在类别间，并持久化防止重启或迟到请求重新启动后续类别。
+	if id != "" {
+		if err := s.d.Store.CancelStorageTransferOperation(id); err != nil {
+			c.JSON(500, gin.H{"error": "取消状态未能保存"})
+			return
+		}
+	}
 	if s.transferCancelCh == nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "no transfer in progress"})
+		if id != "" {
+			c.JSON(200, gin.H{"ok": true, "canceled": true})
+			return
+		}
+		c.JSON(409, gin.H{"error": "no transfer in progress"})
+		return
+	}
+	if body.OperationID != "" && body.OperationID != s.transferOperationID {
+		c.JSON(200, gin.H{"ok": true, "canceled": true})
 		return
 	}
 	select {
 	case <-s.transferCancelCh:
-		// channel 已关闭：cancel 幂等，仍返回 200（用户感知一致）
 	default:
 		close(s.transferCancelCh)
 	}
-	c.JSON(http.StatusOK, gin.H{"ok": true, "canceled": true})
+	c.JSON(200, gin.H{"ok": true, "canceled": true})
 }
 
 // transferPathMapping 记录转移文件的原路径→新路径映射，用于 DB 更新 (v5.12 P-06)。
@@ -6044,7 +5887,7 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	dstFile, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, srcInfo.Mode())
+	dstFile, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, srcInfo.Mode())
 	if err != nil {
 		return err
 	}
@@ -6164,39 +6007,58 @@ func (s *server) updateSourcePathsAfterTransfer(category string, mappings []tran
 //   - source 在 DB 但无 clip 引用时仍保留 proxy/strip/waveform（占用无法释放）
 //
 // 修复后通过 GetSourceRefCount 严格统计 clips 表中引用该 source 的 clip 数量。
+// removeCleanupFile 在路径写 lease 内重查真实引用并删除，阻止检查后新增 Source 引用。
+func (s *server) removeCleanupFile(category, path string) (bool, error) {
+	lease := s.d.Store.AcquireSourcePathWrite([]store.SourceCleanupPath{{Path: path}})
+	defer lease.Release()
+	if !s.shouldDeleteCleanupFile(category, path) {
+		return false, nil
+	}
+	root, err := os.OpenRoot(s.d.DataDir)
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	abs, err := filepath.EvalSymlinks(s.d.DataDir)
+	if err != nil {
+		return false, err
+	}
+	abs, err = filepath.Abs(abs)
+	if err != nil {
+		return false, err
+	}
+	rel, err := filepath.Rel(abs, path)
+	if err != nil {
+		return false, err
+	}
+	if err = root.Remove(rel); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (s *server) shouldDeleteCleanupFile(category, absPath string) bool {
+	// 实际物理引用优先，涵盖共享 Source、有效历史仍依赖的 Source 及目录成员。
+	count, err := s.d.Store.CountSourcesByPath(absPath)
+	if err != nil || count > 0 {
+		return false
+	}
 	switch category {
 	case diskstat.CategoryProxy, diskstat.CategoryStrip, diskstat.CategoryWaveform:
+		// 无归属的未知名称保留；旧规范名称只用于识别可回收的无引用缓存，不能用于否定引用。
 		sid := cleanup.ExtractSourceID(absPath, s.d.DataDir)
 		if sid <= 0 {
-			return true // 无法提取 ID（如非数字命名），按可删处理
+			return false
 		}
 		src, err := s.d.Store.GetSource(sid)
-		if err != nil {
-			// P1 修复：DB 错误（锁竞争/瞬时故障）保守保留，避免误删活跃源文件
-			// 仅 ErrNoRows（source 真正不存在）才视为孤儿可删
-			if errors.Is(err, sql.ErrNoRows) {
-				return true
-			}
-			log.Printf("shouldDeleteCleanupFile: GetSource(%d) error: %v (skip delete for safety)", sid, err)
+		if errors.Is(err, sql.ErrNoRows) {
+			return true
+		}
+		if err != nil || src == nil {
 			return false
 		}
-		if src == nil {
-			return true // source 已从 DB 删除，文件为孤儿
-		}
-		// v5.12 P-06: source 在 DB 时进一步检查引用计数。
-		// 引用计数=0 表示无 clip 引用（孤儿），可删除以释放占用；
-		// 引用计数>0 表示有活跃 clip 引用，必须保留避免影响正在编辑的项目；
-		// DB 错误时保守保留，避免误删活跃源（与 GetSource 错误处理一致）。
-		refCount, rcErr := s.d.Store.GetSourceRefCount(sid)
-		if rcErr != nil {
-			log.Printf("shouldDeleteCleanupFile: GetSourceRefCount(%d) error: %v (skip delete for safety)", sid, rcErr)
-			return false
-		}
-		if refCount > 0 {
-			return false // 活跃源（有 clip 引用），保留文件
-		}
-		return true // source 在 DB 但无 clip 引用（孤儿），可删除
+		refs, err := s.d.Store.GetSourceRefCount(sid)
+		return err == nil && refs == 0
 	default:
 		return true
 	}

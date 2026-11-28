@@ -51,14 +51,16 @@ type Config struct {
 	// nil = 始终允许删除（仅按分类规则和年龄判断）。
 	// 参数：category 文件分类（proxy/strip/waveform/...），absPath 文件绝对路径。
 	ShouldDelete func(category, absPath string) bool
+	// Remove 将引用校验与物理删除放进调用方持有的同一个路径 lease。
+	Remove func(category, absPath string) (bool, error)
 }
 
 // Result 是清理结果统计。
 type Result struct {
-	DeletedFiles  int                       `json:"deleted_files"`
-	FreedBytes    int64                     `json:"freed_bytes"`
-	EmergencyMode bool                      `json:"emergency_mode"`
-	Categories    map[string]CategoryStats  `json:"categories"`
+	DeletedFiles  int                      `json:"deleted_files"`
+	FreedBytes    int64                    `json:"freed_bytes"`
+	EmergencyMode bool                     `json:"emergency_mode"`
+	Categories    map[string]CategoryStats `json:"categories"`
 	// Skipped 是否跳过清理（无需清理或配置无效）。
 	Skipped bool `json:"skipped,omitempty"`
 	// Reason 跳过或清理的原因，用于日志诊断。
@@ -193,9 +195,19 @@ func Run(ctx context.Context, cfg Config) (result *Result, err error) {
 		if cfg.ShouldDelete != nil && !cfg.ShouldDelete(c.category, c.absPath) {
 			continue
 		}
-		if rmErr := os.Remove(c.absPath); rmErr != nil {
-			// 文件不存在或权限错误，跳过不中断
-			log.Printf("cleanup: remove %q error: %v", c.absPath, rmErr)
+		var removed bool
+		var rmErr error
+		if cfg.Remove != nil {
+			removed, rmErr = cfg.Remove(c.category, c.absPath)
+		} else {
+			rmErr = os.Remove(c.absPath)
+			removed = rmErr == nil
+		}
+		if rmErr != nil {
+			log.Printf("cleanup: remove failed: %v", rmErr)
+			continue
+		}
+		if !removed {
 			continue
 		}
 		deleted += c.size
@@ -220,6 +232,7 @@ func Run(ctx context.Context, cfg Config) (result *Result, err error) {
 //  4. waveform/
 //  5. strip/
 //  6. proxy/
+//
 // uploads/ 不收集（永不清理）
 //
 // P1-BE-3: dataDir 已由 Run() 中 EvalSymlinks 解析为真实路径，
