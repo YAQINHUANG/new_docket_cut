@@ -329,8 +329,10 @@ try {
   await wait(async () => !(await clips()).clips.some(c => c.freeze_duration_sec), 'one undo restores original clip');
   await page.getByRole('button', { name: '重做', exact: true }).click();
   await wait(async () => (await clips()).clips.find(c => c.id === held.id)?.freeze_duration_sec === 0.6, 'redo restores held frame');
-  const newDuration = Number(await page.getByRole('slider', { name: '进度', exact: true }).getAttribute('aria-valuemax'));
-  assert(Math.abs(newDuration - 2.56) < 0.02, newDuration);
+  const newDuration = await wait(async () => {
+    const duration = Number(await page.getByRole('slider', { name: '进度', exact: true }).getAttribute('aria-valuemax'));
+    return Math.abs(duration - 2.56) < 0.02 && duration;
+  }, 'rendered timeline reflects the committed held duration');
   console.log('chromium adjustable freeze and atomic history', { frame: held.in_frame, duration: held.freeze_duration_sec, newDuration });
 
 } catch (e) {
