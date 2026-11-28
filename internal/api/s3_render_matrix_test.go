@@ -393,7 +393,7 @@ func TestS3RealExportMatrix(t *testing.T) {
 			for _, point := range []struct {
 				sec string
 				hz  int
-			}{{"0.40", 660}, {"3.45", 330}} {
+			}{{"0.40", 660}, {"3.45", 330}, {"4.45", 330}, {"5.45", 330}} {
 				s3AssertTone(t, output, point.sec, point.hz)
 			}
 		}
