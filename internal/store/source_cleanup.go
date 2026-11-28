@@ -15,8 +15,9 @@ import (
 
 // SourceCleanupPath 描述一个待清理的 Source 物理路径。
 type SourceCleanupPath struct {
-	Path  string `json:"path"`
-	IsDir bool   `json:"is_dir"`
+	Path     string `json:"path"`
+	IsDir    bool   `json:"is_dir"`
+	Identity string `json:"identity,omitempty"`
 }
 
 // SourceCleanupManifest 是 Source 删除事务持久化的 cleanup 任务。
@@ -263,6 +264,22 @@ func (s *Store) MarkSourceCleanupRunning(id int64) error {
 	result, err := s.db.Exec(`UPDATE source_cleanup_jobs
 		SET status='running',attempts=attempts+1,updated_at=?
 		WHERE id=? AND status IN ('pending','failed','running')`, now, id)
+	if err != nil {
+		return err
+	}
+	return cleanupRowsAffectedError(result, id)
+}
+
+// BindSourceCleanupPaths 仅在首次执行时保存已确认的对象身份，供重启和重试使用。
+func (s *Store) BindSourceCleanupPaths(id int64, paths []SourceCleanupPath) error {
+	encoded, err := json.Marshal(paths)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	result, err := s.db.Exec(`UPDATE source_cleanup_jobs
+		SET paths_json=?,status='running',attempts=attempts+1,updated_at=?
+		WHERE id=? AND status='pending' AND attempts=0`, string(encoded), now, id)
 	if err != nil {
 		return err
 	}

@@ -1922,6 +1922,7 @@ func (s *server) publishImportTaskArtifacts(task *importTask, m store.SourceMeta
 			return fmt.Errorf("create task artifact destination: %w", err)
 		}
 		if *path != destination {
+			recordStagingOwner(*path, "import-artifact/"+filepath.Base(filepath.Dir(destination)), filepath.Base(destination))
 			if err := os.Rename(*path, destination); err != nil {
 				return fmt.Errorf("publish task artifact %s: %w", filepath.Base(*path), err)
 			}
@@ -2327,6 +2328,7 @@ func (s *server) snapshotImportInputFromHandleContext(snapshotCtx context.Contex
 	if err != nil {
 		return "", "", "", cleanup, fmt.Errorf("create import staging: %w", err)
 	}
+	recordStagingOwner(stagingDir, "import", filepath.Base(stagingDir))
 	cleanupNow := func() { _ = removeStagingDir("import", stagingDir) }
 	cleanup = func() {
 		if s.d.DataDir == "" {
@@ -2429,6 +2431,13 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 	if task != nil {
 		s.importArtifactMu.Lock()
 		defer s.importArtifactMu.Unlock()
+		if confirmedCleanupSupported {
+			if err := createImportTaskStaging(s.d.DataDir, task.artifactRoot); err != nil {
+				log.Printf("processImport: task staging unavailable src=%d: %v", src.ID, err)
+				markFailed("import", "failed")
+				return false
+			}
+		}
 	}
 	defer func() {
 		if task == nil {
@@ -2988,6 +2997,7 @@ func (s *server) stageExportSources(ctx context.Context, cancelCh <-chan struct{
 	if err != nil {
 		return func() {}, fmt.Errorf("create export staging: %w", err)
 	}
+	recordStagingOwner(stageDir, "export", filepath.Base(stageDir))
 	cleanupNow := func() { _ = removeStagingDir("export", stageDir) }
 	cleanup := func() {
 		if s.d.DataDir == "" {

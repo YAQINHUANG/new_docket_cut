@@ -90,17 +90,74 @@ func noTransferSymlinks(root *os.Root, rel string) error {
 	}
 	return nil
 }
-func openTransferTarget(target string, allowed []string, create bool) (*os.Root, error) {
+
+// 在创建目标、暂存或分类目录前统一检查请求和恢复记录。
+func validateTransferDestination(dataDir, target, category string) error {
+	target, err := cleanTransferTarget(target)
+	if err != nil || strings.TrimSpace(dataDir) == "" {
+		return errors.New("invalid transfer roots")
+	}
+	dataAbs, err := filepath.Abs(dataDir)
+	if err != nil {
+		return err
+	}
+	dataReal, err := filepath.EvalSymlinks(dataAbs)
+	if err != nil {
+		return err
+	}
+	dataInfo, err := os.Stat(dataReal)
+	if err != nil || !dataInfo.IsDir() {
+		return errors.New("data root identity unavailable")
+	}
+	destination := filepath.Join(target, category)
+	if pathLexicallyWithinDir(target, dataAbs) || pathLexicallyWithinDir(destination, dataAbs) ||
+		pathLexicallyWithinDir(dataAbs, destination) {
+		return errors.New("transfer destination overlaps the data root")
+	}
+	for _, path := range []string{target, destination} {
+		for prefix := path; ; prefix = filepath.Dir(prefix) {
+			info, err := os.Stat(prefix)
+			if err == nil {
+				real, err := filepath.EvalSymlinks(prefix)
+				if err != nil {
+					return err
+				}
+				if os.SameFile(dataInfo, info) || pathLexicallyWithinDir(real, dataReal) ||
+					(prefix == destination && pathLexicallyWithinDir(dataReal, real)) {
+					return errors.New("transfer destination overlaps the data root")
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			if filepath.Dir(prefix) == prefix {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+func cleanTransferTarget(target string) (string, error) {
 	if !filepath.IsAbs(target) {
-		return nil, errors.New("target must be absolute")
+		return "", errors.New("target must be absolute")
 	}
 	for _, part := range strings.Split(filepath.ToSlash(target), "/") {
 		if part == ".." {
-			return nil, errors.New("target traversal rejected")
+			return "", errors.New("target traversal rejected")
 		}
 	}
-	target = filepath.Clean(target)
+	return filepath.Clean(target), nil
+}
+
+func openTransferTarget(target string, allowed []string, create bool) (*os.Root, error) {
+	target, err := cleanTransferTarget(target)
+	if err != nil {
+		return nil, err
+	}
 	for _, base := range allowed {
+		if strings.TrimSpace(base) == "" {
+			continue
+		}
 		base, err := filepath.Abs(base)
 		if err != nil || !pathLexicallyWithinDir(target, base) {
 			continue
@@ -640,6 +697,10 @@ func RecoverStorageTransfers(st *store.Store, dataDir string, external []string)
 			pending++
 			continue
 		}
+		if err := validateTransferDestination(dataDir, u.Target, filepath.Dir(u.Rel)); err != nil {
+			pending++
+			continue
+		}
 		dst, err := openTransferTarget(u.Target, external, false)
 		if err != nil {
 			pending++
@@ -700,7 +761,7 @@ func (s *server) transferStorage(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "invalid transfer request"})
 		return
 	}
-	if !filepath.IsAbs(body.Target) || isPathWithinDir(body.Target, s.d.DataDir) || len(s.d.ExternalStorageDirs) == 0 {
+	if len(s.d.ExternalStorageDirs) == 0 || validateTransferDestination(s.d.DataDir, body.Target, body.Category) != nil {
 		c.JSON(400, gin.H{"error": "invalid transfer target or storage whitelist"})
 		return
 	}

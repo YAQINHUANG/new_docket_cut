@@ -860,3 +860,104 @@ func TestS1RecoveryDoesNotCreateMissingTarget(t *testing.T) {
 		t.Fatalf("recovery created the missing target: %v", err)
 	}
 }
+
+func TestS1TransferNormalizesDataRootBeforeCreatingDestination(t *testing.T) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, spelling := range []string{"absolute", "relative"} {
+		t.Run(spelling, func(t *testing.T) {
+			data := canonicalTransferTempDir(t)
+			whitelist := filepath.Dir(data)
+			configured := data
+			if spelling == "relative" {
+				configured, err = filepath.Rel(cwd, data)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			st, err := store.Open(filepath.Join(t.TempDir(), "app.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			_, request := s1StorageServer(t, st, configured, whitelist)
+			source := filepath.Join(data, "proxy", "sample.mp4")
+			s1Write(t, source, "synthetic source")
+			for _, target := range []string{data, filepath.Join(data, "never-created", "nested")} {
+				body, err := json.Marshal(map[string]string{"category": "proxy", "target_dir": target})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if code, result := request("/api/storage/transfer", string(body)); code != 400 {
+					t.Fatalf("内部路径返回 %d: %s", code, result)
+				}
+				entries, err := os.ReadDir(data)
+				if err != nil || len(entries) != 1 || entries[0].Name() != "proxy" {
+					t.Fatalf("拒绝的目标产生文件系统副作用: %v %v", entries, err)
+				}
+				if got, err := os.ReadFile(source); err != nil || string(got) != "synthetic source" {
+					t.Fatalf("拒绝后源文件发生变化: %q %v", got, err)
+				}
+				if jobs, err := st.PendingStorageTransfers(); err != nil || len(jobs) != 0 {
+					t.Fatalf("拒绝后出现转移记录: %v %v", jobs, err)
+				}
+			}
+			target := filepath.Join(whitelist, "external-"+spelling)
+			body, err := json.Marshal(map[string]string{"category": "proxy", "target_dir": target})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if code, result := request("/api/storage/transfer", string(body)); code != 200 {
+				t.Fatalf("合法外部路径返回 %d: %s", code, result)
+			}
+			if got, err := os.ReadFile(filepath.Join(target, "proxy", "sample.mp4")); err != nil || string(got) != "synthetic source" {
+				t.Fatalf("合法外部路径未得到完整副本: %q %v", got, err)
+			}
+		})
+	}
+}
+
+func TestS1TransferRefusesInternalCategoryAndAliasBeforeWrites(t *testing.T) {
+	parent := canonicalTransferTempDir(t)
+	data := filepath.Join(parent, "proxy")
+	source := filepath.Join(data, "proxy", "sample.mp4")
+	s1Write(t, source, "synthetic source")
+	st, err := store.Open(filepath.Join(t.TempDir(), "app.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	_, request := s1StorageServer(t, st, data, parent)
+	t.Run("generated-category", func(t *testing.T) {
+		body, _ := json.Marshal(map[string]string{"category": "proxy", "target_dir": parent})
+		if code, result := request("/api/storage/transfer", string(body)); code != 400 {
+			t.Fatalf("内部分类目标返回 %d: %s", code, result)
+		}
+		entries, err := os.ReadDir(parent)
+		if err != nil || len(entries) != 1 || entries[0].Name() != "proxy" {
+			t.Fatalf("拒绝后出现暂存内容: %v %v", entries, err)
+		}
+	})
+	t.Run("resolved-alias", func(t *testing.T) {
+		alias := filepath.Join(parent, "alias")
+		if err := os.Symlink(data, alias); err != nil {
+			t.Skipf("当前环境无法建立目录别名: %v", err)
+		}
+		target := filepath.Join(alias, "never-created")
+		body, _ := json.Marshal(map[string]string{"category": "proxy", "target_dir": target})
+		if code, result := request("/api/storage/transfer", string(body)); code != 400 {
+			t.Fatalf("内部别名目标返回 %d: %s", code, result)
+		}
+		if _, err := os.Stat(filepath.Join(data, "never-created")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("别名目标产生文件系统副作用: %v", err)
+		}
+	})
+	if got, err := os.ReadFile(source); err != nil || string(got) != "synthetic source" {
+		t.Fatalf("拒绝后源文件发生变化: %q %v", got, err)
+	}
+	if jobs, err := st.PendingStorageTransfers(); err != nil || len(jobs) != 0 {
+		t.Fatalf("拒绝后出现转移记录: %v %v", jobs, err)
+	}
+}
