@@ -55,6 +55,9 @@ func s1StorageServer(t *testing.T, st *store.Store, data, target string) (*serve
 		if strings.HasPrefix(path, "DELETE ") {
 			method = http.MethodDelete
 			path = strings.TrimPrefix(path, "DELETE ")
+		} else if strings.HasPrefix(path, "GET ") {
+			method = http.MethodGet
+			path = strings.TrimPrefix(path, "GET ")
 		}
 		req, err := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
 		if err != nil {
@@ -126,7 +129,7 @@ func TestS1CleanupKeepsActualSharedAndUnknownAssets(t *testing.T) {
 	}
 	unknown := filepath.Join(data, "waveform", "unattributed.json")
 	s1Write(t, unknown, "[]")
-	code, b := request("/api/storage/cleanup", `{}`)
+	code, b := request("/api/storage/cleanup", `{"confirm":true}`)
 	if code != 200 {
 		t.Fatalf("cleanup %d: %s", code, b)
 	}
@@ -665,7 +668,7 @@ func TestS1CleanupCopyProjectAndHistoryKeepActualAssets(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("delete original %d %s", code, b)
 	}
-	code, b = request("/api/storage/cleanup", `{}`)
+	code, b = request("/api/storage/cleanup", `{"confirm":true}`)
 	if code != 200 {
 		t.Fatalf("cleanup %d %s", code, b)
 	}
@@ -685,7 +688,7 @@ func TestS1CleanupCopyProjectAndHistoryKeepActualAssets(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("delete clip %d %s", code, b)
 	}
-	code, b = request("/api/storage/cleanup", `{}`)
+	code, b = request("/api/storage/cleanup", `{"confirm":true}`)
 	if code != 200 {
 		t.Fatal(string(b))
 	}
@@ -710,7 +713,7 @@ func TestS1CleanupReferenceLeaseAndQueryFailure(t *testing.T) {
 	s1Write(t, path, "synthetic")
 	lease := st.AcquireSourcePathRead([]string{path})
 	done := make(chan struct{})
-	go func() { request("/api/storage/cleanup", `{}`); close(done) }()
+	go func() { request("/api/storage/cleanup", `{"confirm":true}`); close(done) }()
 	select {
 	case <-done:
 		t.Fatal("cleanup passed live publication lease")
@@ -1049,7 +1052,7 @@ func TestS1ManualCleanupReportsActualRemovalAndRetention(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	code, body := request("/api/storage/cleanup", "{}")
+	code, body := request("/api/storage/cleanup", `{"confirm":true}`)
 	var stats cleanup.Result
 	if code != 200 || json.Unmarshal(body, &stats) != nil {
 		t.Fatalf("cleanup response: %d %s", code, body)
@@ -1067,7 +1070,7 @@ func TestS1ManualCleanupReportsActualRemovalAndRetention(t *testing.T) {
 	}
 }
 
-func TestS1ProjectCleanupReportsRetainedAuxiliaryAssets(t *testing.T) {
+func TestArchiveProjectRetainsProtectedAuxiliaryAssets(t *testing.T) {
 	_, st, data, _, request := s1Fixture(t)
 	project, err := st.CreateProject("synthetic cleanup")
 	if err != nil {
@@ -1094,15 +1097,12 @@ func TestS1ProjectCleanupReportsRetainedAuxiliaryAssets(t *testing.T) {
 	}
 	code, body := request(fmt.Sprintf("DELETE /api/projects/%d", project.ID), "")
 	var result struct {
-		Removed int    `json:"cleanup_removed"`
-		Status  string `json:"cleanup_status"`
+		Archived bool `json:"archived"`
 	}
-	if code != 200 || json.Unmarshal(body, &result) != nil || result.Status != "protected" ||
-		result.Removed != physicalCleanupCount(t, filepath.Dir(source), 1) {
-		t.Fatalf("删除项目应如实反馈清理和保留结果: %d %s", code, body)
+	if code != 200 || json.Unmarshal(body, &result) != nil || !result.Archived {
+		t.Fatalf("archive response=%d %s", code, body)
 	}
-	assertPhysicalCleanup(t, source)
-	for path, want := range map[string]string{frame: "unknown content", export: "shared"} {
+	for path, want := range map[string]string{frame: "unknown content", export: "shared", source: "source"} {
 		if got, err := os.ReadFile(path); err != nil || string(got) != want {
 			t.Fatalf("项目保留资产发生变化: %q %v", got, err)
 		}

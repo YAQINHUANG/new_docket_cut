@@ -146,6 +146,10 @@ type expState struct {
 }
 
 type server struct {
+	// Serialize explicit export-file changes, including rename.
+	exportFileMu            sync.Mutex
+	removeExportForDeletion func(*os.Root, string, os.FileInfo) error // fixture override
+
 	d       Deps
 	mu      sync.Mutex
 	exports map[int64]*expState
@@ -756,6 +760,8 @@ func (s *server) registerRoutes(r *gin.Engine) {
 	authed.PUT("/projects/:id/rename", s.renameProjectHandler)
 	authed.POST("/projects/:id/duplicate", s.duplicateProjectHandler)
 	authed.DELETE("/projects/:id", s.deleteProjectHandler)
+	authed.GET("/projects/archived", s.listArchivedProjects)
+	authed.POST("/projects/:id/restore", s.restoreProjectHandler)
 	authed.PUT("/exports/:eid/rename", s.renameExportHandler)
 	authed.POST("/exports/:eid/cancel", s.cancelExportHandler)
 	authed.GET("/projects/:id/exports", s.listExportsHandler)
@@ -1107,48 +1113,48 @@ func (s *server) duplicateProjectHandler(c *gin.Context) {
 }
 
 func (s *server) deleteProjectHandler(c *gin.Context) {
-	pid := pathID(c)
-	// 校验项目归属当前用户，防越权操作他人项目 (P0)
-	if _, ok := s.projectBelongsToUser(pid); !ok {
-		c.JSON(404, gin.H{"error": "project not found"})
-		return
-	}
-	s.importLifecycleMu.Lock()
-	defer s.importLifecycleMu.Unlock()
-	// 锁内重新确认项目仍存在，避免两个并发删除请求都在锁外通过鉴权后返回成功。
-	if _, err := s.d.Store.GetProject(pid); err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
-		return
-	}
-	if !s.cancelImportTasks(nil, pid) {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "project import is still running"})
-		return
-	}
-	exports, ferr := s.d.Store.ListExports(pid)
-	if ferr != nil {
-		log.Printf("deleteProject %d: list exports for cleanup failed: %v", pid, ferr)
-	}
-	batch, err := s.d.Store.DeleteProjectWithCleanup(pid)
+	s.changeProjectArchive(c, true)
+}
+
+func (s *server) restoreProjectHandler(c *gin.Context) {
+	s.changeProjectArchive(c, false)
+}
+
+func (s *server) listArchivedProjects(c *gin.Context) {
+	list, err := s.d.Store.ListArchivedProjects()
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
-			return
-		}
-		if errors.Is(err, store.ErrProjectSourceReferencedExternally) {
-			c.JSON(http.StatusConflict, gin.H{"error": "project sources are referenced by another project"})
-			return
-		}
-		c.JSON(500, gin.H{"error": logInternalError("api", err)})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("list archived projects", err)})
 		return
 	}
-	// 失效模式缓存：项目已删，patternCache 残留会指向不存在的 projectID (低危 N6)。
-	ai.InvalidatePatternCache(pid)
-	result := s.cleanupDeletedSources(batch)
-	result.Protected = result.Protected || ferr != nil
-	for _, e := range exports {
-		result.add(s.removeExportFile(e.File))
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{"projects": list})
+}
+
+func (s *server) changeProjectArchive(c *gin.Context, archived bool) {
+	pid := pathID(c)
+	if archived {
+		s.importLifecycleMu.Lock()
+		defer s.importLifecycleMu.Unlock()
+		registry := s.importTaskRegistry()
+		registry.mu.Lock()
+		importing := len(registry.byProject[pid]) > 0
+		registry.mu.Unlock()
+		if importing {
+			c.JSON(http.StatusConflict, gin.H{"error": "素材仍在导入，请在导入结束后移出项目"})
+			return
+		}
 	}
-	c.JSON(http.StatusOK, cleanupDeleteResponse(result))
+	err := s.d.Store.SetProjectArchived(pid, archived)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+	case errors.Is(err, store.ErrProjectSourceReferencedExternally):
+		c.JSON(http.StatusConflict, gin.H{"error": "project sources are referenced by another project"})
+	case err != nil:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("archive project", err)})
+	default:
+		c.JSON(http.StatusOK, gin.H{"ok": true, "archived": archived})
+	}
 }
 
 func (s *server) renameExportHandler(c *gin.Context) {
@@ -1169,32 +1175,61 @@ func (s *server) renameExportHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid name"})
 		return
 	}
+	s.exportFileMu.Lock()
+	defer s.exportFileMu.Unlock()
 	rec, ok := s.exportBelongsToUser(eid)
 	if !ok {
 		c.JSON(404, gin.H{"error": "export not found"})
 		return
 	}
-	if rec.File == "" {
+	if deletion, err := s.d.Store.GetExportDeletion(eid); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("read export deletion", err)})
+		return
+	} else if deletion != nil && deletion.File == rec.File && deletion.Outcome == "pending" {
+		c.JSON(http.StatusConflict, gin.H{"error": "成片正在等待删除恢复"})
+		return
+	}
+	if rec.Status != "done" || rec.File == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "export has no file to rename"})
 		return
 	}
-	// 旧磁盘路径：/files/export/xxx.mp4 → DataDir/export/xxx.mp4 (T4)
-	rel := filepath.Clean(strings.TrimPrefix(rec.File, "/files/"))
-	oldDiskPath := filepath.Join(s.d.DataDir, rel)
-	// 取扩展名
-	ext := ""
-	if i := strings.LastIndex(rec.File, "."); i >= 0 {
-		ext = rec.File[i:]
+	oldName, ok := strings.CutPrefix(rec.File, "/files/export/")
+	if !ok || !filepath.IsLocal(oldName) || strings.ContainsAny(oldName, `/\`) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid export filename"})
+		return
 	}
-	newDiskPath := filepath.Join(filepath.Dir(oldDiskPath), body.Name+ext)
-	newFile := "/files/export/" + body.Name + ext
+	newName := body.Name + filepath.Ext(oldName)
+	newFile := "/files/export/" + newName
+	if newFile == rec.File {
+		c.JSON(http.StatusOK, gin.H{"file": newFile})
+		return
+	}
+	oldDiskPath := filepath.Join(s.d.DataDir, "export", oldName)
+	newDiskPath := filepath.Join(s.d.DataDir, "export", newName)
+	lease := s.d.Store.AcquireSourcePathWrite([]store.SourceCleanupPath{{Path: oldDiskPath}, {Path: newDiskPath}})
+	defer lease.Release()
+	parent, err := openCleanupParent(oldDiskPath)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("open export directory", err)})
+		return
+	}
+	defer parent.Close()
+	referenced, err := s.d.Store.ExportFileReferencedExcept(newFile, eid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("read export filename reference", err)})
+		return
+	}
+	if _, err := parent.Lstat(newName); referenced || !errors.Is(err, os.ErrNotExist) {
+		c.JSON(http.StatusConflict, gin.H{"error": "该成片名称不可用"})
+		return
+	}
 	// review-v3.0 F8：先更新 DB 再重命名磁盘文件，磁盘失败则回滚 DB，
 	// 避免「磁盘已改名而 DB 仍指向旧名」导致导出既无法播放也无法按旧名清理(残留孤立文件)。
 	if err := s.d.Store.UpdateExport(eid, newFile, rec.Status); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
-	if err := os.Rename(oldDiskPath, newDiskPath); err != nil {
+	if err := parent.Rename(oldName, newName); err != nil {
 		log.Printf("rename export %d disk file failed, rolling back db: %v", eid, err)
 		_ = s.d.Store.UpdateExport(eid, rec.File, rec.Status)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "rename disk file failed"})
@@ -3244,7 +3279,9 @@ func (s *server) export(c *gin.Context) {
 		"resolution": body.Resolution, "short_side": shortSide, "out_w": outW, "out_h": outH,
 		"fps": fps, "bitrate": bitrate, "vcodec": vcodec,
 	})
+	s.exportFileMu.Lock()
 	rec, err := s.d.Store.CreateExport(pid, "", string(params), "running")
+	s.exportFileMu.Unlock()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
@@ -3647,6 +3684,8 @@ func (s *server) listExportsHandler(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
 	}
+	s.exportFileMu.Lock()
+	defer s.exportFileMu.Unlock()
 	list, err := s.d.Store.ListExports(pid)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
@@ -3655,18 +3694,13 @@ func (s *server) listExportsHandler(c *gin.Context) {
 	for i := range list {
 		list[i].LastError = sanitizeClientError(list[i].LastError)
 	}
-	c.JSON(http.StatusOK, gin.H{"exports": list})
-}
-
-func (s *server) removeExportFile(file string) sourceCleanupResult {
-	if file == "" {
-		return sourceCleanupResult{}
+	deletions, err := s.d.Store.ListExportDeletions(pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("list export deletions", err)})
+		return
 	}
-	name, ok := strings.CutPrefix(file, "/files/export/")
-	if !ok || !filepath.IsLocal(name) || name == "." || strings.ContainsAny(name, `/\`) {
-		return sourceCleanupResult{Protected: true}
-	}
-	return s.cleanupProjectAsset(filepath.Join(s.d.DataDir, "export", name), "export", false)
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{"exports": list, "deletions": deletions})
 }
 
 // exportBelongsToUser 校验 export 是否属于当前用户的某个项目。
@@ -3718,43 +3752,6 @@ func (s *server) cancelExportHandler(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true, "export_id": eid, "status": "cancelled"})
-}
-
-func (s *server) deleteExportHandler(c *gin.Context) {
-	eid := pathIDFromParam(c, "eid")
-	e, ok := s.exportBelongsToUser(eid)
-	if !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "export not found"})
-		return
-	}
-	if err := s.d.Store.DeleteExport(eid); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
-		return
-	}
-	c.JSON(http.StatusOK, cleanupDeleteResponse(s.removeExportFile(e.File)))
-}
-
-func (s *server) deleteAllExportsHandler(c *gin.Context) {
-	pid := pathID(c)
-	// 校验项目归属当前用户 (P1-3)
-	if _, ok := s.projectBelongsToUser(pid); !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
-		return
-	}
-	list, err := s.d.Store.ListExports(pid)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("list exports", err)})
-		return
-	}
-	if err := s.d.Store.DeleteAllExports(pid); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
-		return
-	}
-	var result sourceCleanupResult
-	for _, e := range list {
-		result.add(s.removeExportFile(e.File))
-	}
-	c.JSON(http.StatusOK, cleanupDeleteResponse(result))
 }
 
 func (s *server) exportStatus(c *gin.Context) {
@@ -5439,98 +5436,20 @@ func (s *server) storageHandler(c *gin.Context) {
 				c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 				return
 			}
-			// P1-6 修复：不再静默吞掉 OrphanSources 错误，返回 500 便于排查
-			orphans, err := s.d.Store.OrphanSources(pid)
+			orphans, receipts, err := s.d.Store.OrphansAndCleanupReceipts(pid)
 			if err != nil {
-				log.Printf("storageHandler OrphanSources(pid=%d): %v", pid, err)
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list orphan sources"})
+				c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("list orphan cleanup receipts", err)})
 				return
 			}
 			if orphans == nil {
 				orphans = []store.Source{}
 			}
 			resp["orphans"] = orphans
+			resp["orphan_cleanup"] = receipts
+			c.Header("Cache-Control", "no-store")
 		}
 	}
 	c.JSON(200, resp)
-}
-
-// deleteOrphanSourceHandler 删除指定孤儿源（无 clip 引用的源）及其磁盘文件 (切片42)。
-// 对抗性审核 P0-5/P1-1 修复：
-// - 原子校验：DELETE SQL 带全局 NOT EXISTS (SELECT source_id FROM clips) 防并发引用
-// - 级联磁盘清理：删除 path/proxy_path/proxy480/strip_dir/waveform_path 五个路径
-// - 文件不存在不阻塞（DB 删除成功即可）
-// - projectBelongsToUser 鉴权防越权
-// - P0-1 修复：跨项目文件共享保护（DuplicateSourceToProject 复制路径不复制物理文件）
-// - P1-2 修复：路径穿越校验，防止清理越界
-func (s *server) deleteOrphanSourceHandler(c *gin.Context) {
-	pid := pathID(c)
-	// 校验项目归属当前用户，防越权操作他人项目 (P1)
-	if _, ok := s.projectBelongsToUser(pid); !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
-		return
-	}
-	s.importLifecycleMu.Lock()
-	defer s.importLifecycleMu.Unlock()
-	s.refreshSessionLock(c, pid)
-	sid := pathIDFromParam(c, "sid")
-	// 先确认 Source 存在且归属当前项目；cleanup 不使用这个锁外快照，
-	// 而由 Store 在生命周期锁内重新读取删除前的当前 Source。
-	src, err := s.d.Store.GetSource(sid)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "source not found"})
-		return
-	}
-	if src.ProjectID != pid {
-		c.JSON(http.StatusNotFound, gin.H{"error": "source not found"})
-		return
-	}
-	if !s.cancelImportTasks([]int64{sid}, 0) {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "source import is still running"})
-		return
-	}
-	// 原子删除：Store 在路径写 lease + Store.mu 边界内写入 manifest 并删除 Source；
-	// 返回后 Store.mu 已释放，物理文件 cleanup 在 lease 内执行。
-	deleted, batch, err := s.d.Store.DeleteOrphanSourceWithCleanup(sid, pid)
-	if err != nil {
-		if errors.Is(err, store.ErrSourceReferencedByHistory) {
-			c.JSON(http.StatusConflict, gin.H{"error": "素材仍可从撤销或重做中恢复，已保留"})
-			return
-		}
-		if errors.Is(err, sql.ErrNoRows) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "source not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("delete orphan source", err)})
-		return
-	}
-	if !deleted {
-		// 并发引用：source 已被 clip 引用，不能删
-		c.JSON(http.StatusConflict, gin.H{"error": "source is referenced by clips, cannot delete"})
-		return
-	}
-	c.JSON(http.StatusOK, cleanupDeleteResponse(s.cleanupDeletedSources(batch)))
-}
-
-func (s *server) cleanupDeletedSources(batch *store.SourceCleanupBatch) sourceCleanupResult {
-	var result sourceCleanupResult
-	if batch == nil {
-		return result
-	}
-	for _, manifest := range batch.Manifests {
-		result.add(executeSourceCleanupManifest(s.d.Store, manifest, s.d.DataDir, s.d.ExternalStorageDirs, batch.Lease))
-	}
-	batch.Release()
-	for _, manifest := range batch.Manifests {
-		path := filepath.Join(s.d.DataDir, "frames", strconv.FormatInt(manifest.SourceID, 10))
-		result.add(s.cleanupProjectAsset(path, "frames", true))
-	}
-	return result
-}
-
-func cleanupDeleteResponse(result sourceCleanupResult) gin.H {
-	return gin.H{"ok": true, "cleanup_status": sourceCleanupStatus(result.Pending, result.Protected),
-		"cleanup_pending": result.Pending, "cleanup_protected": result.Protected, "cleanup_removed": result.Removed}
 }
 
 // v5.10: 存储配额管理 — 分类统计详情 + 手动清理触发 + 自动清理钩子
@@ -5650,9 +5569,12 @@ func (s *server) storageDetailsHandler(c *gin.Context) {
 func (s *server) storageCleanupHandler(c *gin.Context) {
 	var body struct {
 		TargetGB *int64 `json:"target_gb"`
+		Confirm  bool   `json:"confirm"`
 	}
-	// 允许空 body：使用 ShouldBindJSON 不自动写 400 响应
-	_ = c.ShouldBindJSON(&body)
+	if c.ShouldBindJSON(&body) != nil || !body.Confirm {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请确认永久清理无引用的文件"})
+		return
+	}
 
 	cleanupThreshold := s.d.CleanupThresholdBytes
 	if body.TargetGB != nil && *body.TargetGB > 0 {
@@ -5814,8 +5736,10 @@ func (s *server) removeCleanupFile(category, path string, expected os.FileInfo) 
 		return cleanup.Removed, nil
 	case errors.Is(err, errCleanupQuarantined):
 		return cleanup.Pending, err
-	default:
+	case errors.Is(err, errCleanupIdentity), errors.Is(err, errCleanupUnsupported), errors.Is(err, os.ErrNotExist):
 		return cleanup.Protected, err
+	default:
+		return cleanup.Failed, err
 	}
 }
 
@@ -5838,6 +5762,9 @@ func (s *server) cleanupFilePolicy(category, absPath string) (bool, cleanup.Disp
 		return false, cleanup.Pending, nil
 	}
 	switch category {
+	case diskstat.CategoryExport:
+		referenced, err := s.d.Store.ExportFileReferencedExcept("/files/export/"+filepath.Base(absPath), 0)
+		return err == nil && !referenced, cleanup.Protected, err
 	case diskstat.CategoryProxy, diskstat.CategoryStrip, diskstat.CategoryWaveform:
 		sid := cleanup.ExtractSourceID(absPath, s.d.DataDir)
 		if sid <= 0 {

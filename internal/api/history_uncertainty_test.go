@@ -389,16 +389,16 @@ func TestHistoryH10H11H31InjectedSQLRollbacks(t *testing.T) {
 func TestHistoryH13H27H28ProjectDeleted(t *testing.T) {
 	srv, st := historyTestServer(t)
 	client := historyTestClient(t, srv)
-	base, _, _ := seededHistoryProject(t, srv, st, client, 1)
+	base, pid, _ := seededHistoryProject(t, srv, st, client, 1)
 	before := readHistoryHTTP(t, client, base+"/clips")
 	const appliedID = "history-then-delete-01"
 	body := historyBody(appliedID, before)
 	status, data := historyRequest(t, client, http.MethodPost, base+"/undo", body)
 	applied := decodeHistoryHTTP(t, status, data)
 	historyOutcome(t, applied, "applied")
-	status, data = historyRequest(t, client, http.MethodDelete, base, "")
-	if status != 200 {
-		t.Fatalf("delete: %d %s", status, data)
+	// Seed a physically absent legacy project to exercise its existing receipt protocol.
+	if err := st.DeleteProject(pid); err != nil {
+		t.Fatalf("prepare deleted project: %v", err)
 	}
 	for _, request := range []struct{ method, url, body string }{
 		{http.MethodGet, base + "/clips?operation_id=" + appliedID, ""},
@@ -411,7 +411,7 @@ func TestHistoryH13H27H28ProjectDeleted(t *testing.T) {
 			t.Fatalf("receipt no longer original: %+v", got)
 		}
 	}
-	lateBase, _, _ := seededHistoryProject(t, srv, st, client, 1)
+	lateBase, latePID, _ := seededHistoryProject(t, srv, st, client, 1)
 	lateState := readHistoryHTTP(t, client, lateBase+"/clips")
 	arrived, release := make(chan struct{}, 1), make(chan struct{})
 	released := false
@@ -428,9 +428,8 @@ func TestHistoryH13H27H28ProjectDeleted(t *testing.T) {
 	})
 	late := historyAsync(context.Background(), client, http.MethodPost, lateBase+"/undo", historyBody("history-while-deleting", lateState))
 	awaitHistory(t, arrived)
-	status, data = historyRequest(t, client, http.MethodDelete, lateBase, "")
-	if status != 200 {
-		t.Fatalf("delete before queued history: %d %s", status, data)
+	if err := st.DeleteProject(latePID); err != nil {
+		t.Fatalf("prepare deletion before queued history: %v", err)
 	}
 	close(release)
 	released = true
@@ -508,7 +507,11 @@ func TestHistoryA04OrphanCleanupPreservesUndo(t *testing.T) {
 	if orphans, err := st.OrphanSources(pid); err != nil || len(orphans) != 0 {
 		t.Fatalf("history material advertised as orphan: %+v %v", orphans, err)
 	}
-	status, data = historyRequest(t, a, http.MethodDelete, fmt.Sprintf("%s/orphans/%d", base, sid), "")
+	source, err := st.GetSource(sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, data = historyRequest(t, a, http.MethodDelete, fmt.Sprintf("%s/orphans/%d", base, sid), confirmedOrphanPayload(source.Path))
 	if status != 409 || !strings.Contains(string(data), "仍可从撤销或重做中恢复") {
 		t.Fatalf("history material cleanup: %d %s", status, data)
 	}
@@ -1501,15 +1504,14 @@ func TestHistoryH12ModernAIClientPreservesRedoWhenPlanHasNoNetChanges(t *testing
 func TestHistoryH28ReceiptReadFailureIsNotTerminal(t *testing.T) {
 	srv, st := historyTestServer(t)
 	client := historyTestClient(t, srv)
-	base, _, _ := seededHistoryProject(t, srv, st, client, 1)
-	code, data := historyRequest(t, client, "DELETE", base, "")
-	if code != http.StatusOK {
-		t.Fatalf("delete: %d %s", code, data)
+	base, pid, _ := seededHistoryProject(t, srv, st, client, 1)
+	if err := st.DeleteProject(pid); err != nil {
+		t.Fatalf("prepare deleted project: %v", err)
 	}
 	const id = "h28-receipt-read-error"
 	path := base + "/clips?operation_id=" + id
 	historySQL(t, st, "ALTER TABLE history_receipts RENAME TO h28_unavailable")
-	code, data = historyRequest(t, client, "GET", path, "")
+	code, data := historyRequest(t, client, "GET", path, "")
 	if code != 500 || strings.Contains(string(data), "operation_status") || strings.Contains(string(data), "project_deleted") {
 		t.Fatalf("receipt storage error was represented as terminal: %d %s", code, data)
 	}

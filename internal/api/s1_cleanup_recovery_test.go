@@ -40,7 +40,7 @@ func TestS1CleanupUsesRelativeRootAndKeepsRecoveryCopy(t *testing.T) {
 	if _, err := st.CommitStorageTransfer("synthetic-recovery", nil); err != nil {
 		t.Fatal(err)
 	}
-	if code, body := request("/api/storage/cleanup", "{}"); code != 200 {
+	if code, body := request("/api/storage/cleanup", `{"confirm":true}`); code != 200 {
 		t.Fatalf("cleanup %d: %s", code, body)
 	}
 	for _, file := range []string{legacy, orphan} {

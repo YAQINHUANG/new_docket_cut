@@ -261,6 +261,10 @@ export const listProjects = () =>
   fetchWithTimeout(apiUrl("/api/projects"), { credentials: "include" })
     .then(j<{ projects: Project[] }>)
     .then((r) => r.projects ?? []);
+export const listArchivedProjects = () =>
+  fetchWithTimeout(apiUrl("/api/projects/archived"), { credentials: "include" })
+    .then(j<{ projects: Project[] }>)
+    .then((r) => r.projects ?? []);
 export const importSource = (pid: number, path: string) =>
   post(apiUrl(`/api/projects/${pid}/sources/import`), { path }).then(j<Source>);
 export const listSources = (pid: number) =>
@@ -474,22 +478,31 @@ export const startExportV2 = (
     ),
     params,
   ).then(j<{ status: string; export_id: number }>);
+export type ExportDeleteTarget = Pick<ExportRecord, "id" | "file">;
+export type ExportDeletion = {
+  export_id: number;
+  outcome: "deleted" | "protected" | "missing" | "pending" | "failed";
+  reason?: string;
+};
+export type ExportDeletionResponse = { results: ExportDeletion[] };
+export type ExportInventory = { exports: ExportRecord[]; deletions: ExportDeletion[] };
 export const listExports = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/exports`), {
     credentials: "include",
-  })
-    .then(j<{ exports: ExportRecord[] }>)
-    .then((r) => r.exports ?? []);
-export const deleteExport = (eid: number) =>
-  fetchWithTimeout(apiUrl(`/api/exports/${eid}`), {
-    method: "DELETE",
-    credentials: "include",
-  }).then(j<CleanupDeleteResult>);
-export const deleteAllExports = (pid: number) =>
+    cache: "no-store",
+  }).then(j<ExportInventory>);
+export const deleteExport = (target: ExportDeleteTarget) =>
+  fetchWithTimeout(apiUrl(`/api/exports/${target.id}`), {
+    method: "DELETE", credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm: true, file: target.file }),
+  }).then(j<ExportDeletionResponse>);
+export const deleteAllExports = (pid: number, targets: ExportDeleteTarget[]) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/exports`), {
-    method: "DELETE",
-    credentials: "include",
-  }).then(j<CleanupDeleteResult>);
+    method: "DELETE", credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm: true, targets }),
+  }).then(j<ExportDeletionResponse>);
 
 // cancelExport v5.15 P-07: 取消运行中的导出任务。
 // 后端 close(exportCancelChs[eid]) 后 goroutine 检测到信号退出 ffmpeg；
@@ -687,18 +700,13 @@ export const duplicateProject = (pid: number) =>
     method: "POST",
     credentials: "include",
   }).then(j<Project>);
-export type CleanupDeleteResult = {
-  ok: boolean;
-  cleanup_status?: "completed" | "protected" | "pending";
-  cleanup_removed?: number;
-  cleanup_protected?: boolean;
-  cleanup_pending?: boolean;
-};
 export const deleteProject = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}`), {
     method: "DELETE",
     credentials: "include",
-  }).then(j<CleanupDeleteResult>);
+  }).then(j<{ ok: boolean; archived: boolean }>);
+export const restoreProject = (pid: number) =>
+  post(apiUrl(`/api/projects/${pid}/restore`)).then(j<{ ok: boolean; archived: boolean }>);
 export const renameExport = (eid: number, name: string) =>
   fetchWithTimeout(apiUrl(`/api/exports/${eid}/rename`), {
     method: "PUT",
@@ -1088,18 +1096,30 @@ export const getStorage = (pid?: number) =>
       free_ratio: number;
       low: boolean;
       orphans?: OrphanItem[];
+      orphan_cleanup?: OrphanCleanupReceipt[];
       disk_alert_threshold_bytes?: number;
       disk_free_low?: boolean;
       disk_free_percent?: number;
     }>,
   );
-// 删除指定孤儿源及其磁盘文件 (切片42)。返回 409 表示源已被 clip 引用（并发保护）。
-// P1-8 v3.7 R3: 复用 j() 解析错误体，非 2xx 时展示后端 error 消息（如"源正在被使用"）
-export const deleteOrphanSource = (pid: number, sid: number) =>
+export type OrphanCleanupReceipt = {
+  source_id: number;
+  outcome: "deleted" | "protected" | "missing" | "pending" | "failed";
+  reason?: string;
+  removed: number;
+};
+export type OrphanCleanupResult = {
+  cleanup_outcome: OrphanCleanupReceipt["outcome"];
+  cleanup_reason?: string;
+  record_removed: boolean;
+};
+export const deleteOrphanSource = (pid: number, sid: number, path: string) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/orphans/${sid}`), {
     method: "DELETE",
     credentials: "include",
-  }).then(j<CleanupDeleteResult>);
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm: true, path }),
+  }).then(j<OrphanCleanupResult>);
 
 // v5.10: 存储配额管理 — 分类统计详情 + 手动清理触发
 
@@ -1139,6 +1159,7 @@ export type CleanupResult = {
   freed_bytes: number;
   protected_files?: number;
   pending_files?: number;
+  failed_files?: number;
   emergency_mode: boolean;
   categories: Record<string, { deleted: number; bytes: number }>;
   skipped?: boolean;
@@ -1160,7 +1181,7 @@ export const getStorageDetails = () =>
 export const cleanupStorage = (targetGB?: number) =>
   post(
     apiUrl("/api/storage/cleanup"),
-    targetGB ? { target_gb: targetGB } : {},
+    { confirm: true, target_gb: targetGB },
     130000,
   ).then(j<CleanupResult>);
 

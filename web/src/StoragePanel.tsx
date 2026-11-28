@@ -7,8 +7,7 @@
 // v5.12.1 P1-doc-1 修复：对齐规格文档 4 类（不含 file_frames）
 
 import { memo, useEffect, useState, useCallback, useRef } from "react";
-import { formatCleanupDelete } from "./utils/cleanupStatus";
-import { getStorage, deleteOrphanSource, getStorageDetails, cleanupStorage, transferStorage, cancelTransferStorage, type OrphanItem, type StorageDetails, type StorageCategory, type StorageTransferCategory } from "./api";
+import { getStorage, deleteOrphanSource, getStorageDetails, cleanupStorage, transferStorage, cancelTransferStorage, type OrphanItem, type OrphanCleanupReceipt, type StorageDetails, type StorageCategory, type StorageTransferCategory } from "./api";
 import { formatError } from "./utils/formatError";
 
 interface StoragePanelProps {
@@ -80,14 +79,24 @@ type TransferHistoryEntry = {
   dbError: boolean;
 };
 
+const ORPHAN_OUTCOME: Record<OrphanCleanupReceipt["outcome"], string> = {
+  deleted: "文件和素材记录已永久删除",
+  protected: "受保护，素材记录已保留",
+  missing: "文件缺失，素材记录已保留",
+  pending: "待恢复，素材记录已保留",
+  failed: "清理失败，素材记录已保留",
+};
+
 export const StoragePanel = memo(function StoragePanel({ projectId, online, onError, onSuccess }: StoragePanelProps) {
   // 初始值 -1 表示未知，避免首次加载前显示 0.0% 误导（与后端 free_ratio=-1 语义一致）
   const [freeRatio, setFreeRatio] = useState(-1);
   const [low, setLow] = useState(false);
   const [orphans, setOrphans] = useState<OrphanItem[]>([]);
+  const [orphanCleanup, setOrphanCleanup] = useState<OrphanCleanupReceipt[]>([]);
   const [loading, setLoading] = useState(false);
-  const [confirmingId, setConfirmingId] = useState<number | null>(null); // 二次确认状态
+  const [confirming, setConfirming] = useState<Pick<OrphanItem, "id" | "path"> | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const orphanDeletingRef = useRef(false);
 
   // v5.10: 分类详情与配额信息
   const [details, setDetails] = useState<StorageDetails | null>(null);
@@ -196,6 +205,8 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       setFreeRatio(s.free_ratio);
       setLow(s.low);
       setOrphans(s.orphans ?? []);
+      setOrphanCleanup(s.orphan_cleanup ?? []);
+
       setDetails(d);
     } catch {
       if (!mountedRef.current || localId !== reqIdRef.current) return;
@@ -209,10 +220,10 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
 
   // 二次确认 3 秒自动复位（与 ExportedList/ProjectsPage 一致）
   useEffect(() => {
-    if (confirmingId == null) return;
-    const id = setTimeout(() => setConfirmingId(null), 3000);
+    if (confirming == null) return;
+    const id = setTimeout(() => setConfirming(null), 3000);
     return () => clearTimeout(id);
-  }, [confirmingId]);
+  }, [confirming]);
 
   // v5.11: Esc 键关闭清理预估弹窗（参考 ExportPage 降级弹窗模式 P1-UI-4）
   useEffect(() => {
@@ -249,7 +260,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       void cancelTransferStorage(oldOperation.id).catch(() => {});
     }
     transferOperationRef.current = null;
-    setConfirmingId(null);
+    setConfirming(null);
     setCleanupEstimate(null);
     setTransferDialog(null);
     setCleanupRunning(false);
@@ -280,37 +291,43 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
     }
   }, [cleanupEstimate]);
 
-  const handleDelete = useCallback(async (sid: number) => {
+  const handleDelete = useCallback(async (source: Pick<OrphanItem, "id" | "path">) => {
     if (!online) {
       onError?.("离线模式：只读");
       return;
     }
-    // 第一次点击：进入确认态
-    if (confirmingId !== sid) {
-      setConfirmingId(sid);
+    if (orphanDeletingRef.current) return;
+    if (confirming?.id !== source.id) {
+      setConfirming(source);
       return;
     }
-    // 第二次点击：执行删除
-    setConfirmingId(null);
+    orphanDeletingRef.current = true;
+    setConfirming(null);
     setDeleting(true);
     try {
-      const result = await deleteOrphanSource(projectId, sid);
-      if (mountedRef.current) onSuccess?.(formatCleanupDelete(result, "素材记录"));
+      const result = await deleteOrphanSource(projectId, confirming.id, confirming.path);
+      if (mountedRef.current) {
+        if (result.cleanup_reason === "target_changed") onSuccess?.("素材目标已变化，未执行清理。");
+        else if (result.cleanup_outcome === "deleted" && result.record_removed) onSuccess?.(ORPHAN_OUTCOME.deleted);
+        else if (result.cleanup_outcome !== "deleted") onSuccess?.(ORPHAN_OUTCOME[result.cleanup_outcome]);
+      }
       await refresh();
     } catch (e) {
       if (hasHTTPStatus(e, 409)) {
         onError?.("该素材已被片段引用，无法清理");
       } else {
         onError?.(formatError(
-          "清理失败",
-          "孤儿素材清理失败。建议：刷新存储信息后重试。",
+          "清理响应未收到",
+          "请查看刷新后的素材列表和清理结果。",
           e,
         ));
       }
+      await refresh();
     } finally {
-      setDeleting(false);
+      orphanDeletingRef.current = false;
+      if (mountedRef.current) setDeleting(false);
     }
-  }, [online, confirmingId, projectId, refresh, onError, onSuccess]);
+  }, [online, confirming, projectId, refresh, onError, onSuccess]);
 
   // v5.11: 一键 LRU 清理 - 预估弹窗两步流程
   // 第一步：点击「一键清理」→ 拉取最新 details → 计算预估释放大小 → 显示弹窗
@@ -358,7 +375,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
           totalBytes += exportBytes;
         } else {
           // normal 模式：显示但仅标注，不计入 totalBytes（后端未返回 > 30 天细分）
-          categories.push({ cat: "export", bytes: exportBytes, note: "仅清理 30 天前的导出文件" });
+          categories.push({ cat: "export", bytes: exportBytes, note: "仅考虑 30 天前的无引用成片" });
         }
       }
       for (const cat of cleanupCats) {
@@ -411,17 +428,20 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
         const deleted = result.deleted_files ?? 0;
         const protectedCount = result.protected_files ?? 0;
         const pending = result.pending_files ?? 0;
+        const failed = result.failed_files ?? 0;
         const parts: string[] = [];
         if (deleted > 0) parts.push(`已清理 ${deleted} 个文件，释放 ${fmtSize(result.freed_bytes ?? 0)}`);
         if (protectedCount > 0) parts.push(`${protectedCount} 个受保护文件已保留`);
         if (pending > 0) parts.push(`${pending} 个文件待恢复`);
-        const headline = pending > 0 ? "清理待恢复" : "清理完成";
+        if (failed > 0) parts.push(`${failed} 个文件清理失败`);
+        const headline = pending > 0 || failed > 0 ? "清理未完成" : "清理完成";
         onSuccess?.(parts.length ? `${headline}：${parts.join("，")}` : "清理完成：无文件需要删除");
       }
     } catch (e) {
-      onError?.(formatError(
-        "清理失败",
-        "存储清理未完成。建议：刷新存储信息并检查磁盘空间后重试。",
+      await refresh();
+      if (mountedRef.current) onError?.(formatError(
+        "清理结果待核对",
+        "请查看刷新后的存储信息。",
         e,
       ));
     } finally {
@@ -1062,9 +1082,9 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
           <div style={{ color: "#ddd", marginBottom: 8 }}>
             清理候选上限 <b style={{ color: "#ffb74d" }}>{fmtSize(cleanupEstimate.totalBytes)}</b>
             {cleanupEstimate.emergency && (
-              <span style={{ color: "var(--color-viz-warning-text)", marginLeft: 6 }}>（紧急模式：将清理全部导出文件）</span>
+              <span style={{ color: "var(--color-viz-warning-text)", marginLeft: 6 }}>（紧急模式：也考虑最近的无引用成片）</span>
             )}
-            ，将清理以下分类。文件清理后无法从编辑历史恢复。
+            。仍有引用的文件受保护。实际永久清理的文件无法恢复。
           </div>
           {cleanupEstimate.categories.length === 0 ? (
             <div style={{ color: "#888", marginBottom: 8 }}>无可清理文件</div>
@@ -1142,6 +1162,11 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
         </div>
       )}
 
+      {orphanCleanup.length > 0 && (
+        <ul aria-label="素材清理结果" aria-live="polite">
+          {orphanCleanup.map((item) => <li key={item.source_id}>#{item.source_id} {ORPHAN_OUTCOME[item.outcome]}</li>)}
+        </ul>
+      )}
       {orphans.length > 0 ? (
         <div>
           <div style={{ color: "#aaa", marginBottom: 4 }}>
@@ -1159,24 +1184,30 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
                 </div>
               </div>
               <button
-                onClick={() => handleDelete(o.id)}
+                onClick={() => handleDelete(o)}
                 disabled={deleting}
-                aria-label={confirmingId === o.id ? "再次点击确认清理" : "清理孤儿素材"}
-                title={confirmingId === o.id ? "确认后按引用保护规则永久清理，编辑历史无法恢复物理文件" : undefined}
+                aria-label={confirming?.id === o.id ? "再次点击确认清理" : "清理孤儿素材"}
+                title={confirming?.id === o.id ? "确认后按引用保护规则永久清理，编辑历史无法恢复物理文件" : undefined}
                 style={{
                   padding: "4px 8px",
                   minHeight: "var(--toolbar-min-h)",
                   fontSize: 11,
                   borderRadius: 4,
                   border: "1px solid var(--color-border-2)",
-                  background: confirmingId === o.id ? "#c4452b" : "var(--color-border)",
+                  background: confirming?.id === o.id ? "#c4452b" : "var(--color-border)",
                   color: "var(--color-text)",
                   cursor: deleting ? "wait" : "pointer",
                   flexShrink: 0,
                 }}
               >
-                {confirmingId === o.id ? "确认清理" : "清理"}
+                {confirming?.id === o.id ? "确认清理" : "清理"}
               </button>
+              {confirming?.id === o.id && (
+                <>
+                  <span role="status">实际永久删除的文件及对应记录不可撤销。</span>
+                  <button type="button" onClick={() => setConfirming(null)}>取消</button>
+                </>
+              )}
             </div>
           ))}
         </div>

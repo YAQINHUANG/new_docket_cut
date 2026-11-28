@@ -1,39 +1,35 @@
 import { useEffect, useState, useRef } from "react";
 import type { Project } from "./api";
-import { listProjects, createProject, renameProject, duplicateProject, deleteProject, logout } from "./api";
+import { listProjects, listArchivedProjects, createProject, renameProject, duplicateProject, deleteProject, restoreProject, logout } from "./api";
 import { formatError } from "./utils/formatError";
-import { formatCleanupDelete } from "./utils/cleanupStatus";
-
-// 二次点击确认复位的自动复位延时（ms）
-const CONFIRM_RESET_MS = 3000;
 
 export function ProjectsPage({ onOpen, onLogout }: { onOpen: (id: number) => void; onLogout?: () => void }) {
   const [projects, setProjects] = useState<Project[]>([]);
+  const [archived, setArchived] = useState<Project[]>([]);
   const [name, setName] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editName, setEditName] = useState("");
   const [err, setErr] = useState("");
   const [cleanupNotice, setCleanupNotice] = useState("");
-  // 删除项目：二次点击确认模式，避免使用 window.confirm
-  // confirmingId 记录当前在确认态的项目 id，3 秒后自动复位
   const [confirmingId, setConfirmingId] = useState<number | null>(null);
-  const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const changeInFlight = useRef(false);
+  const [changing, setChanging] = useState(false);
   const mountedRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
     };
   }, []);
 
   async function refresh() {
     try {
-      const list = await listProjects();
+      const [list, archivedList] = await Promise.all([listProjects(), listArchivedProjects()]);
       // v5.0 P2-FE-1: 卸载后不 setState
       if (!mountedRef.current) return;
       setProjects(list);
+      setArchived(archivedList);
     } catch (e) {
       if (!mountedRef.current) return;
       setErr(formatError("加载项目失败", "项目列表加载失败。建议：刷新页面后重试。", e));
@@ -44,14 +40,6 @@ export function ProjectsPage({ onOpen, onLogout }: { onOpen: (id: number) => voi
     // eslint-disable-next-line react-hooks/set-state-in-effect -- refresh 内部根据异步结果更新列表/错误状态。
     refresh();
   }, []);
-  // projects 列表变化后，若 confirmingId 指向的项目已不存在（如被其他途径删除），清理确认态避免 state 泄漏
-  useEffect(() => {
-    if (confirmingId !== null && !projects.some((p) => p.id === confirmingId)) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- 删除或外部刷新后清理失效的确认态。
-      setConfirmingId(null);
-      if (confirmTimerRef.current) { clearTimeout(confirmTimerRef.current); confirmTimerRef.current = null; }
-    }
-  }, [projects, confirmingId]);
   async function create() {
     if (!name) return;
     try {
@@ -86,27 +74,26 @@ export function ProjectsPage({ onOpen, onLogout }: { onOpen: (id: number) => voi
     }
   }
 
-  function handleDeleteClick(p: Project) {
-    if (confirmingId !== p.id) {
-      // 第一次点击：进入确认态，3 秒后自动复位
-      setConfirmingId(p.id);
-      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
-      confirmTimerRef.current = setTimeout(() => setConfirmingId(null), CONFIRM_RESET_MS);
-      return;
-    }
-    // 第二次点击：执行删除
+  async function changeArchive(p: Project, remove: boolean) {
+    if (changeInFlight.current) return;
+    changeInFlight.current = true;
+    setChanging(true);
     setConfirmingId(null);
-    if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
     setCleanupNotice("");
-    deleteProject(p.id).then((result) => {
+    setErr("");
+    try {
+      await (remove ? deleteProject(p.id) : restoreProject(p.id));
       if (!mountedRef.current) return;
-      setErr("");
-      setCleanupNotice(formatCleanupDelete(result, "项目"));
-      refresh();
-    }).catch((e) => {
-      if (!mountedRef.current) return;
-      setErr(formatError("删除失败", "项目删除失败。建议：检查项目是否被其他设备占用，或稍后重试。", e));
-    });
+      setCleanupNotice(remove ? "项目已移出列表，可在已移出的项目中恢复。" : "项目已恢复。");
+    } catch (e) {
+      if (mountedRef.current) {
+        setErr(formatError("操作结果待核对", "请查看刷新后的项目列表和已移出的项目。", e));
+      }
+    } finally {
+      if (mountedRef.current) await refresh();
+      changeInFlight.current = false;
+      if (mountedRef.current) setChanging(false);
+    }
   }
 
   async function handleLogout() {
@@ -147,18 +134,30 @@ export function ProjectsPage({ onOpen, onLogout }: { onOpen: (id: number) => voi
               <span style={{ flex: 1, cursor: "pointer" }} onClick={() => onOpen(p.id)}>{p.name}</span>
               <button onClick={() => { setEditingId(p.id); setEditName(p.name); }} style={{ fontSize: 11 }} title="重命名项目">重命名</button>
               <button onClick={() => handleDuplicate(p)} style={{ fontSize: 11 }} title="复制项目">复制</button>
-              <button
-                onClick={() => handleDeleteClick(p)}
-                style={{ fontSize: 11, color: "var(--color-error)", fontWeight: confirmingId === p.id ? "bold" : "normal" }}
-                title={confirmingId === p.id ? "再次点击确认删除" : "删除项目"}
-              >{confirmingId === p.id ? "确认删除" : "删除"}</button>
-              {confirmingId === p.id && <span role="status" style={{fontSize:11}}>
-                删除项目后无法从编辑历史恢复；无引用的受管文件可能永久删除。
-              </span>}
+              {confirmingId === p.id ? (
+                <>
+                  <span role="status" style={{fontSize:11}}>可恢复项目，素材及编辑历史会保留。</span>
+                  <button type="button" disabled={changing} onClick={() => void changeArchive(p, true)}>确认移出</button>
+                  <button type="button" onClick={() => setConfirmingId(null)}>取消</button>
+                </>
+              ) : (
+                <button type="button" disabled={changing} onClick={() => setConfirmingId(p.id)} title="移出项目列表">移出列表</button>
+              )}
             </>
           )}
         </div>
       ))}
+      {archived.length > 0 && (
+        <details>
+          <summary>已移出的项目 ({archived.length})</summary>
+          {archived.map((p) => (
+            <div key={p.id} className="list-item">
+              <span>{p.name}</span>
+              <button type="button" disabled={changing} onClick={() => void changeArchive(p, false)}>恢复项目</button>
+            </div>
+          ))}
+        </details>
+      )}
     </div>
   );
 }

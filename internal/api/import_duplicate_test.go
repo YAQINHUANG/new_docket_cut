@@ -124,12 +124,12 @@ drained:
 	}
 }
 
-func TestDuplicateImportHTTPNoLateExistsAfterDeleteOrReplacement(t *testing.T) {
+func TestDuplicateImportHTTPArchiveOrSourceReplacement(t *testing.T) {
 	for _, tc := range []struct {
-		name          string
-		deleteProject bool
+		name           string
+		archiveProject bool
 	}{
-		{name: "project delete handler", deleteProject: true},
+		{name: "archive waits for active import", archiveProject: true},
 		{name: "source generation replaced"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -213,7 +213,29 @@ func TestDuplicateImportHTTPNoLateExistsAfterDeleteOrReplacement(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("完整hash未进入受控等待点")
 			}
-			if tc.deleteProject {
+			if tc.archiveProject {
+				req, err := http.NewRequest(http.MethodDelete, fmt.Sprintf("%s/api/projects/%d", srv.URL, project.ID), nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp, err := client.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusConflict {
+					t.Fatalf("移出项目应保护在途导入，状态=%d", resp.StatusCode)
+				}
+			} else {
+				if err := st.RelinkSource(pending.ID, path, store.SourceMeta{Status: "pending"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			close(release)
+			if !apiServer.WaitImportsTimeout(5 * time.Second) {
+				t.Fatal("导入任务未收敛")
+			}
+			if tc.archiveProject {
 				req, err := http.NewRequest(http.MethodDelete, fmt.Sprintf("%s/api/projects/%d", srv.URL, project.ID), nil)
 				if err != nil {
 					t.Fatal(err)
@@ -224,16 +246,14 @@ func TestDuplicateImportHTTPNoLateExistsAfterDeleteOrReplacement(t *testing.T) {
 				}
 				resp.Body.Close()
 				if resp.StatusCode != http.StatusOK {
-					t.Fatalf("删除项目状态=%d", resp.StatusCode)
+					t.Fatalf("导入结束后可以移出项目，状态=%d", resp.StatusCode)
 				}
-			} else {
-				if err := st.RelinkSource(pending.ID, path, store.SourceMeta{Status: "pending"}); err != nil {
-					t.Fatal(err)
+				sources, err := st.ListSources(project.ID)
+				if err != nil || len(sources) != 1 || sources[0].ID != candidate.ID {
+					t.Fatalf("移出项目应保留导入结果: %+v %v", sources, err)
 				}
-			}
-			close(release)
-			if !apiServer.WaitImportsTimeout(5 * time.Second) {
-				t.Fatal("导入任务未收敛")
+				checkFixtureBytes(t, path, "受控重复导入内容")
+				return
 			}
 			for {
 				select {

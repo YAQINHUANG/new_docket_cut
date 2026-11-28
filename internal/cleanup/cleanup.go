@@ -62,12 +62,14 @@ const (
 	Protected Disposition = iota
 	Removed
 	Pending
+	Failed
 )
 
 // Result 是清理结果统计。
 type Result struct {
 	ProtectedFiles int                      `json:"protected_files"`
 	PendingFiles   int                      `json:"pending_files"`
+	FailedFiles    int                      `json:"failed_files"`
 	DeletedFiles   int                      `json:"deleted_files"`
 	FreedBytes     int64                    `json:"freed_bytes"`
 	EmergencyMode  bool                     `json:"emergency_mode"`
@@ -218,6 +220,9 @@ func Run(ctx context.Context, cfg Config) (result *Result, err error) {
 		switch outcome {
 		case Pending:
 			result.PendingFiles++
+			continue
+		case Failed:
+			result.FailedFiles++
 			continue
 		case Removed:
 		default:

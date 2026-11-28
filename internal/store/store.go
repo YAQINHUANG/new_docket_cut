@@ -290,6 +290,12 @@ func OpenWithProjectFPS(path string, defaultFPS int) (*Store, error) {
 	if err := execRequired("exports table", `CREATE TABLE IF NOT EXISTS exports(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, file TEXT, params TEXT, created_at TEXT, status TEXT)`); err != nil {
 		return nil, err
 	}
+	if err := execRequired("orphan cleanup receipts", orphanCleanupReceiptSchema); err != nil {
+		return nil, err
+	}
+	if err := execRequired("export deletion receipts", exportDeletionSchema); err != nil {
+		return nil, err
+	}
 	// 标记点表 (L-16)
 	if err := execRequired("markers table", `CREATE TABLE IF NOT EXISTS markers(
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -393,6 +399,9 @@ func OpenWithProjectFPS(path string, defaultFPS int) (*Store, error) {
 	execBestEffort(`CREATE INDEX IF NOT EXISTS idx_ai_plans_status_created ON ai_plans(status, created_at)`)
 	// v5.20 P2-Perf-1: 旧库迁移——为已存在的 ai_plans 表添加 last_error 列
 	if err := st.ensureColumn("ai_plans", "last_error", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return nil, err
+	}
+	if err := st.ensureColumn("projects", "archived", "INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1))"); err != nil {
 		return nil, err
 	}
 	if err := st.ensureColumn("projects", "version", "INTEGER NOT NULL DEFAULT 0"); err != nil {
@@ -857,7 +866,11 @@ func getProject(q historyQueryer, id int64) (*Project, error) {
 }
 
 func (s *Store) ListProjects() ([]Project, error) {
-	rows, err := s.db.Query("SELECT id,name FROM projects ORDER BY id DESC")
+	return s.listProjects(false)
+}
+
+func (s *Store) listProjects(archived bool) ([]Project, error) {
+	rows, err := s.db.Query("SELECT id,name FROM projects WHERE archived=? ORDER BY id DESC", archived)
 	if err != nil {
 		return nil, err
 	}
@@ -1394,6 +1407,10 @@ func deleteOrphanSourceTx(tx *sql.Tx, id, projectID int64) (bool, error) {
 // 不能物理删除（DuplicateSourceToProject 复制路径字段但不复制物理文件）。
 // 任意一个路径字段（path/proxy_path/proxy480/strip_dir/waveform_path）匹配即视为引用。
 func (s *Store) CountSourcesByPath(path string) (int, error) {
+	return s.CountSourcesByPathExcept(path, 0)
+}
+
+func (s *Store) CountSourcesByPathExcept(path string, exceptID int64) (int, error) {
 	key := sourcePathKey(path)
 	if key == "" {
 		return 0, nil
@@ -1404,6 +1421,9 @@ func (s *Store) CountSourcesByPath(path string) (int, error) {
 	}
 	n := 0
 	for _, src := range sources {
+		if src.ID == exceptID {
+			continue
+		}
 		for _, asset := range sourcePathStrings(src) {
 			if sourcePathKeysOverlap(key, sourcePathKey(asset)) {
 				n++

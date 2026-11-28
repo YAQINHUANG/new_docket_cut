@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
 const { chromium } = createRequire(import.meta.url)('playwright-core');
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 
 const home = process.env.S3_BROWSER_ORIGIN;
 const output = process.env.S3_BROWSER_OUT;
@@ -246,6 +246,50 @@ try {
   const originalFile = await context.request.get(home + exported.file);
   assert.equal(originalFile.status(), 200);
   console.log('offline then refresh recovered target, cancel preserved first file', { second: second.export_id, terminal: terminal.status, first: exported.export_id });
+
+  stage = 'F-04 explicit deletion and refreshed receipt';
+  const exportDeletePath = '/api/exports/' + exported.export_id;
+  const physicalOutput = join(output, 'data', 'export', exported.file.split('/').pop());
+  const originalBytes = await readFile(physicalOutput);
+  const sourceMedia = ['S3-red.mp4', 'S3-blue.mp4'].map(name => join(output, 'media', name));
+  const sourceBytes = await Promise.all(sourceMedia.map(path => readFile(path)));
+  let deletionRequests = 0;
+  page.on('request', request => {
+    if (request.method() === 'DELETE' && new URL(request.url()).pathname === exportDeletePath) deletionRequests++;
+  });
+  const deleteControl = page.getByRole('button', { name: '删除成片 #' + exported.export_id, exact: true });
+  await deleteControl.click();
+  const confirmDelete = page.getByRole('dialog', { name: '确认永久删除成片' });
+  assert.match(await confirmDelete.innerText(), /不可撤销/);
+  assert.equal(deletionRequests, 0);
+  assert.deepEqual(await readFile(physicalOutput), originalBytes);
+  assert.equal((await read('/api/projects/' + pid + '/exports')).exports.length, 2);
+  await confirmDelete.getByRole('button', { name: '取消', exact: true }).click();
+  assert.equal(await confirmDelete.count(), 0);
+  assert.equal(deletionRequests, 0);
+  assert.deepEqual(await readFile(physicalOutput), originalBytes);
+  assert.equal((await read('/api/projects/' + pid + '/exports')).exports.length, 2);
+  await deleteControl.click();
+  const deletion = page.waitForResponse(r => r.request().method() === 'DELETE' && r.url().endsWith(exportDeletePath));
+  await confirmDelete.getByRole('button', { name: '确认永久删除', exact: true }).click();
+  const deletionResponse = await deletion;
+  assert.equal(deletionResponse.status(), 200);
+  assert.deepEqual((await deletionResponse.json()).results, [{ export_id: exported.export_id, outcome: 'deleted' }]);
+  assert.equal(deletionRequests, 1);
+  await deleteControl.waitFor({ state: "detached" });
+  await assert.rejects(readFile(physicalOutput), { code: 'ENOENT' });
+  for (const [index, source] of sourceMedia.entries()) assert.deepEqual(await readFile(source), sourceBytes[index]);
+  await page.reload();
+  await page.getByText(projectName, { exact: true }).click();
+  await page.getByTestId('tab-export').click();
+  await page.getByText('#' + exported.export_id + ' 文件和记录已永久删除', { exact: true }).waitFor();
+  assert.equal(await deleteControl.count(), 0);
+  const afterDeletion = await read('/api/projects/' + pid + '/exports');
+  assert.deepEqual(afterDeletion.exports.map(row => [row.id, row.status]), [[second.export_id, 'cancelled']]);
+  console.log('F-04 browser deletion verified', {
+    firstClickRequests: 0, cancelRequests: 0, confirmedRequests: deletionRequests,
+    removed: exported.export_id, retained: second.export_id, originalMediaUnchanged: sourceMedia.length,
+  });
 
   stage = 'effects project with live reverse playback';
   await page.getByRole('button', { name: '← 项目', exact: true }).click();
