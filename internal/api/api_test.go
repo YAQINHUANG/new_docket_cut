@@ -6174,9 +6174,7 @@ func TestDeleteProjectCleansExportFiles(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("delete want 200 got %d", resp.StatusCode)
 	}
-	if _, err := os.Stat(exportPath); err == nil {
-		t.Fatalf("export file should be removed")
-	}
+	assertPhysicalCleanup(t, exportPath)
 }
 
 // TestDeleteProjectPreservesSharedSourcePath 验证删项目时跨项目共享路径不被误删。

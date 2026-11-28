@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -18,6 +20,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 	"videoeditor/internal/auth"
+	"videoeditor/internal/cleanup"
 	"videoeditor/internal/session"
 	"videoeditor/internal/store"
 )
@@ -959,5 +962,138 @@ func TestS1TransferRefusesInternalCategoryAndAliasBeforeWrites(t *testing.T) {
 	}
 	if jobs, err := st.PendingStorageTransfers(); err != nil || len(jobs) != 0 {
 		t.Fatalf("拒绝后出现转移记录: %v %v", jobs, err)
+	}
+}
+
+func TestS1RecoveryPreservesRecordedInternalDestination(t *testing.T) {
+	_, st, data, _, _ := s1Fixture(t)
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relative, err := filepath.Rel(cwd, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := strings.Repeat("1", 32)
+	rel := filepath.Join("proxy", "fixture.mp4")
+	unit := transferUnit{
+		Target: filepath.Join(data, "existing-internal"), Rel: rel,
+		Stage: filepath.Join(".ndc-transfer-"+id, "asset"), StageOwner: true,
+		Files: []transferFile{{Size: 9, SHA: fmt.Sprintf("%x", sha256.Sum256([]byte("synthetic")))}},
+	}
+	source := filepath.Join(data, rel)
+	sentinel := filepath.Join(unit.Target, "keep.txt")
+	s1Write(t, source, "synthetic")
+	s1Write(t, sentinel, "undisturbed")
+	if !validTransferUnit(id, unit) {
+		t.Fatal("恢复记录应与现有日志格式兼容")
+	}
+	if err := st.CreateStorageTransfer(id, unit); err != nil {
+		t.Fatal(err)
+	}
+	before, err := st.PendingStorageTransfers()
+	if err != nil || len(before) != 1 {
+		t.Fatalf("待恢复的合成记录缺失: %v %v", before, err)
+	}
+
+	for _, root := range []string{data, relative} {
+		if err := validateTransferDestination(root, unit.Target, filepath.Dir(rel)); err == nil {
+			t.Fatal("现有内部转移目标应被拒绝")
+		}
+		if pending, err := RecoverStorageTransfers(st, root, []string{data}); err != nil || pending != 1 {
+			t.Fatalf("内部恢复记录应保留: %d %v", pending, err)
+		}
+	}
+	after, err := st.PendingStorageTransfers()
+	if err != nil || len(after) != 1 || after[0] != before[0] {
+		t.Fatalf("拒绝后恢复记录发生变化: %v %v", after, err)
+	}
+	for path, wanted := range map[string]string{source: "synthetic", sentinel: "undisturbed"} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != wanted {
+			t.Fatalf("拒绝后文件发生变化: %q %v", got, err)
+		}
+	}
+	if entries, err := os.ReadDir(unit.Target); err != nil || len(entries) != 1 || entries[0].Name() != "keep.txt" {
+		t.Fatalf("拒绝后内部位置发生变化: %v %v", entries, err)
+	}
+}
+
+func TestS1ManualCleanupReportsActualRemovalAndRetention(t *testing.T) {
+	_, st, data, target, request := s1Fixture(t)
+	cleanable := filepath.Join(data, "proxy", "7001.mp4")
+	unknown := filepath.Join(data, "proxy", "unknown.mp4")
+	unconfirmed := filepath.Join(data, "frames", "unconfirmed", "keep.jpg")
+	recovering := filepath.Join(data, "proxy", "7002.mp4")
+	for _, path := range []string{cleanable, unknown, unconfirmed, recovering} {
+		s1Write(t, path, "synthetic")
+	}
+	if confirmedCleanupSupported {
+		if err := os.Chmod(filepath.Dir(unconfirmed), 0o777); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.CreateStorageTransfer("synthetic-hold", transferUnit{
+		Target: target, Rel: filepath.Join("proxy", "7002.mp4"), Stage: filepath.Join(".synthetic-transfer", "asset"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, body := request("/api/storage/cleanup", "{}")
+	var stats cleanup.Result
+	if code != 200 || json.Unmarshal(body, &stats) != nil {
+		t.Fatalf("cleanup response: %d %s", code, body)
+	}
+	removed := physicalCleanupCount(t, filepath.Dir(cleanable), 1)
+	if stats.DeletedFiles != removed || stats.FreedBytes != int64(removed*len("synthetic")) ||
+		stats.ProtectedFiles != 3-removed || stats.PendingFiles != 1 {
+		t.Fatalf("保留项不能计为释放: %+v", stats)
+	}
+	assertPhysicalCleanup(t, cleanable)
+	for _, path := range []string{unknown, unconfirmed, recovering} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != "synthetic" {
+			t.Fatalf("保留对象发生变化: %q %v", got, err)
+		}
+	}
+}
+
+func TestS1ProjectCleanupReportsRetainedAuxiliaryAssets(t *testing.T) {
+	_, st, data, _, request := s1Fixture(t)
+	project, err := st.CreateProject("synthetic cleanup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := st.CreateProject("synthetic shared export")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(data, "uploads", "source.mp4")
+	s1Write(t, source, "source")
+	src, err := st.CreateSource(project.ID, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := filepath.Join(data, "frames", strconv.FormatInt(src.ID, 10), "manual-note.txt")
+	export := filepath.Join(data, "export", "shared.mp4")
+	s1Write(t, frame, "unknown content")
+	s1Write(t, export, "shared")
+	for _, pid := range []int64{project.ID, other.ID} {
+		if _, err := st.CreateExport(pid, "/files/export/shared.mp4", "{}", "done"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, body := request(fmt.Sprintf("DELETE /api/projects/%d", project.ID), "")
+	var result struct {
+		Removed int    `json:"cleanup_removed"`
+		Status  string `json:"cleanup_status"`
+	}
+	if code != 200 || json.Unmarshal(body, &result) != nil || result.Status != "protected" ||
+		result.Removed != physicalCleanupCount(t, filepath.Dir(source), 1) {
+		t.Fatalf("删除项目应如实反馈清理和保留结果: %d %s", code, body)
+	}
+	assertPhysicalCleanup(t, source)
+	for path, want := range map[string]string{frame: "unknown content", export: "shared"} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Fatalf("项目保留资产发生变化: %q %v", got, err)
+		}
 	}
 }

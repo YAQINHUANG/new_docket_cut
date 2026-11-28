@@ -8,7 +8,7 @@ vi.mock("./api", () => ({
   createProject: vi.fn().mockResolvedValue({ id: 2, name: "Beta" }),
   renameProject: vi.fn().mockResolvedValue(undefined),
   duplicateProject: vi.fn().mockResolvedValue(undefined),
-  deleteProject: vi.fn().mockResolvedValue(undefined),
+  deleteProject: vi.fn().mockResolvedValue({ ok: true }),
   logout: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -34,6 +34,18 @@ describe("ProjectsPage", () => {
     // 第二次点击：执行删除
     fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
     await waitFor(() => expect(api.deleteProject).toHaveBeenCalledWith(1));
+  });
+
+  it("项目记录删除后显示物理清理和保留结果", async () => {
+    vi.mocked(api.deleteProject).mockResolvedValueOnce({
+      ok: true, cleanup_status: "pending", cleanup_removed: 1,
+      cleanup_protected: true, cleanup_pending: true,
+    });
+    render(<ProjectsPage onOpen={() => {}} />);
+    await screen.findByText("Alpha");
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("项目已删除，已清理 1 项，受保护文件已保留，仍有文件待恢复");
   });
 
   it("删除确认态 3 秒后自动复位", async () => {

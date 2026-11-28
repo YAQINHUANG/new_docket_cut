@@ -184,6 +184,18 @@ describe("StoragePanel", () => {
 
   // g. 离线（online=false）时清理按钮触发只读守卫
   // 注：按钮 HTML disabled 属性未设，但 handleDelete 内部 if(!online) 守卫阻止 API 调用
+  it("删除孤儿素材后显示保留及待恢复状态", async () => {
+    mockGetStorage.mockResolvedValue({ free_ratio: 0.9, low: false, orphans: ORPHANS });
+    mockDeleteOrphanSource.mockResolvedValue({
+      ok: true, cleanup_protected: true, cleanup_pending: true, cleanup_removed: 0,
+    });
+    const onSuccess = vi.fn();
+    render(<StoragePanel projectId={1} online onSuccess={onSuccess} />);
+    fireEvent.click(await screen.findByLabelText("清理孤儿素材"));
+    fireEvent.click(await screen.findByLabelText("再次点击确认清理"));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith("素材记录已删除，受保护文件已保留，仍有文件待恢复"));
+  });
+
   it("g. 离线（online=false）时点击清理触发只读守卫，不调用 deleteOrphanSource", async () => {
     mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: ORPHANS });
 
@@ -1024,6 +1036,18 @@ describe("StoragePanel v5.12.2 P0/P1 修复", () => {
     // 应调用 onSuccess（绿色通道），不应调用 onError
     await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(expect.stringContaining("清理完成")));
     expect(onError).not.toHaveBeenCalledWith(expect.stringContaining("清理完成"));
+  });
+
+  it("一键清理同时报告实际释放、保护和待恢复", async () => {
+    mockCleanupStorage.mockResolvedValue({
+      deleted_files: 1, freed_bytes: 1024, protected_files: 2, pending_files: 1,
+      emergency_mode: false, categories: {},
+    });
+    const onSuccess = vi.fn();
+    render(<StoragePanel projectId={1} online onSuccess={onSuccess} />);
+    fireEvent.click(await screen.findByLabelText("一键清理（点击查看预估释放空间）"));
+    fireEvent.click(await screen.findByLabelText("确认执行清理"));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(expect.stringMatching(/已清理 1 个文件.*释放 1(?:\.0)? KB.*2 个受保护文件已保留.*1 个文件待恢复/)));
   });
 
   // v5.12.2 P1-7: target_dir 必须是绝对路径（拒绝相对路径）

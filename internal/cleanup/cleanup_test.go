@@ -26,17 +26,32 @@ func writeTestFile(t *testing.T, path string, size int, modTime time.Time) {
 	}
 }
 
+// 测试只对各用例自行创建的临时文件模拟执行器。
+func runTestCleanup(ctx context.Context, cfg Config) (*Result, error) {
+	cfg.Remove = func(_, path string, expected os.FileInfo) (Disposition, error) {
+		current, err := os.Lstat(path)
+		if err != nil || !os.SameFile(expected, current) {
+			return Protected, err
+		}
+		if err := os.Remove(path); err != nil {
+			return Protected, err
+		}
+		return Removed, nil
+	}
+	return Run(ctx, cfg)
+}
+
 // TestCleanupNoCleanupNeeded 验证未超阈值时跳过清理。
 func TestCleanupNoCleanupNeeded(t *testing.T) {
 	dir := t.TempDir()
 	// 写入少量文件，远低于阈值
 	writeTestFile(t, filepath.Join(dir, "proxy", "1.mp4"), 100, time.Time{})
 	cfg := Config{
-		DataDir:              dir,
-		MinFreeBytes:         1,  // 极小值，不触发紧急
+		DataDir:               dir,
+		MinFreeBytes:          1,           // 极小值，不触发紧急
 		CleanupThresholdBytes: 1024 * 1024, // 1MB 阈值，100B 占用远低于
 	}
-	result, err := Run(context.Background(), cfg)
+	result, err := runTestCleanup(context.Background(), cfg)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -61,11 +76,11 @@ func TestCleanupEmergencyMode(t *testing.T) {
 	writeTestFile(t, filepath.Join(dir, "frames", "frame2.jpg"), 200, time.Now().Add(-24*time.Hour))
 	writeTestFile(t, filepath.Join(dir, "uploads", "raw.mp4"), 1000, time.Now().Add(-48*time.Hour))
 	cfg := Config{
-		DataDir:       dir,
-		MinFreeBytes:  1 << 62, // 极大值，必然触发紧急
+		DataDir:               dir,
+		MinFreeBytes:          1 << 62, // 极大值，必然触发紧急
 		CleanupThresholdBytes: 1,
 	}
-	result, err := Run(context.Background(), cfg)
+	result, err := runTestCleanup(context.Background(), cfg)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -95,15 +110,15 @@ func TestCleanupExportAgeLimit(t *testing.T) {
 	writeTestFile(t, filepath.Join(dir, "frames", "frame.jpg"), 500, now.Add(-1*time.Hour))
 	// 触发普通清理：阈值极低
 	cfg := Config{
-		DataDir:              dir,
-		MinFreeBytes:         1,
+		DataDir:               dir,
+		MinFreeBytes:          1,
 		CleanupThresholdBytes: 1,
 		// v5.10.1: StorageQuotaBytes 字段已删除（cleanup.Config 死代码）；
 		// 配额由 api.Deps.StorageQuotaBytes 在 storage stats 端点单独报告。
 	}
 	// 让普通模式触发：MinFreeBytes=1（远小于实际 free），不触发紧急
 	// usage=800 > threshold=1，触发普通清理
-	result, err := Run(context.Background(), cfg)
+	result, err := runTestCleanup(context.Background(), cfg)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -129,11 +144,11 @@ func TestCleanupExportEmergencyBypassAge(t *testing.T) {
 	writeTestFile(t, filepath.Join(dir, "export", "new.mp4"), 100, now.Add(-1*time.Hour))
 	writeTestFile(t, filepath.Join(dir, "frames", "frame.jpg"), 200, now.Add(-1*time.Hour))
 	cfg := Config{
-		DataDir:              dir,
-		MinFreeBytes:         1 << 62, // 紧急模式
+		DataDir:               dir,
+		MinFreeBytes:          1 << 62, // 紧急模式
 		CleanupThresholdBytes: 1,
 	}
-	result, err := Run(context.Background(), cfg)
+	result, err := runTestCleanup(context.Background(), cfg)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -153,11 +168,11 @@ func TestCleanupUploadsNeverDeleted(t *testing.T) {
 	writeTestFile(t, filepath.Join(dir, "uploads", "raw2.mp4"), 2000, time.Now().Add(-365*24*time.Hour))
 	writeTestFile(t, filepath.Join(dir, "frames", "frame.jpg"), 100, time.Now().Add(-365*24*time.Hour))
 	cfg := Config{
-		DataDir:              dir,
-		MinFreeBytes:         1 << 62, // 紧急模式
+		DataDir:               dir,
+		MinFreeBytes:          1 << 62, // 紧急模式
 		CleanupThresholdBytes: 1,
 	}
-	_, err := Run(context.Background(), cfg)
+	_, err := runTestCleanup(context.Background(), cfg)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -177,15 +192,15 @@ func TestCleanupShouldDeleteCallback(t *testing.T) {
 	writeTestFile(t, filepath.Join(dir, "frames", "keep.jpg"), 100, time.Now().Add(-48*time.Hour))
 	writeTestFile(t, filepath.Join(dir, "frames", "delete.jpg"), 200, time.Now().Add(-48*time.Hour))
 	cfg := Config{
-		DataDir:              dir,
-		MinFreeBytes:         1 << 62, // 紧急模式
+		DataDir:               dir,
+		MinFreeBytes:          1 << 62, // 紧急模式
 		CleanupThresholdBytes: 1,
 		ShouldDelete: func(category, absPath string) bool {
 			// 含 "keep" 的文件不删
 			return !containsString(absPath, "keep")
 		},
 	}
-	result, err := Run(context.Background(), cfg)
+	result, err := runTestCleanup(context.Background(), cfg)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -222,8 +237,8 @@ func TestCleanupContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // 立即取消
 	cfg := Config{
-		DataDir:              dir,
-		MinFreeBytes:         1 << 62, // 紧急模式
+		DataDir:               dir,
+		MinFreeBytes:          1 << 62, // 紧急模式
 		CleanupThresholdBytes: 1,
 	}
 	result, err := Run(ctx, cfg)
@@ -242,15 +257,15 @@ func TestCleanupPanicRecovery(t *testing.T) {
 	writeTestFile(t, filepath.Join(dir, "frames", "f.jpg"), 100, time.Now().Add(-48*time.Hour))
 	// ShouldDelete 回调 panic
 	cfg := Config{
-		DataDir:              dir,
-		MinFreeBytes:         1,
+		DataDir:               dir,
+		MinFreeBytes:          1,
 		CleanupThresholdBytes: 1,
 		ShouldDelete: func(category, absPath string) bool {
 			panic("test panic")
 		},
 	}
 	// 不应该 panic
-	_, err := Run(context.Background(), cfg)
+	_, err := runTestCleanup(context.Background(), cfg)
 	if err == nil {
 		t.Errorf("expected error from panic recovery")
 	}
@@ -269,11 +284,11 @@ func TestCleanupPriorityOrder(t *testing.T) {
 	writeTestFile(t, filepath.Join(dir, "proxy", "1.mp4"), 100, now.Add(-31*24*time.Hour))
 	// 紧急模式 + 小目标释放量，验证优先级顺序
 	cfg := Config{
-		DataDir:              dir,
-		MinFreeBytes:         1 << 62, // 紧急模式
+		DataDir:               dir,
+		MinFreeBytes:          1 << 62, // 紧急模式
 		CleanupThresholdBytes: 1,
 	}
-	result, err := Run(context.Background(), cfg)
+	result, err := runTestCleanup(context.Background(), cfg)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -299,11 +314,11 @@ func TestCleanupTargetReachedStops(t *testing.T) {
 	usage, _ := getFreeBytes(dir)
 	targetFreeBytes := int64(250) // 需要释放 250 字节
 	cfg := Config{
-		DataDir:              dir,
-		MinFreeBytes:         usage + targetFreeBytes, // free < MinFree，触发紧急
+		DataDir:               dir,
+		MinFreeBytes:          usage + targetFreeBytes, // free < MinFree，触发紧急
 		CleanupThresholdBytes: 1,
 	}
-	result, err := Run(context.Background(), cfg)
+	result, err := runTestCleanup(context.Background(), cfg)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -377,11 +392,11 @@ func TestIsPathWithinDir(t *testing.T) {
 // TestCleanupNonExistentDataDir 验证不存在的 dataDir 返回错误。
 func TestCleanupNonExistentDataDir(t *testing.T) {
 	cfg := Config{
-		DataDir:              "/nonexistent/path/cleanup/test",
-		MinFreeBytes:         1,
+		DataDir:               "/nonexistent/path/cleanup/test",
+		MinFreeBytes:          1,
 		CleanupThresholdBytes: 1,
 	}
-	result, err := Run(context.Background(), cfg)
+	result, err := runTestCleanup(context.Background(), cfg)
 	if err == nil {
 		t.Errorf("expected error for non-existent dataDir")
 	}

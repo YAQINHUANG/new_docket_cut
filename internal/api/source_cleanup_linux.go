@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -27,12 +28,7 @@ func controlledCleanupDir(info os.FileInfo) bool {
 	return ok && info.IsDir() && (stat.Uid == uint32(os.Geteuid()) || stat.Uid == 0) && info.Mode().Perm()&0o022 == 0
 }
 
-func removeConfirmedCleanupEntry(parent *os.Root, name string, expected os.FileInfo) error {
-	dir, err := parent.Open(".")
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
+func cleanupParentCapability(dir *os.File) error {
 	info, err := dir.Stat()
 	if err != nil || !controlledCleanupDir(info) {
 		return errCleanupUnsupported
@@ -47,6 +43,18 @@ func removeConfirmedCleanupEntry(parent *os.Root, name string, expected os.FileI
 	default:
 		return errCleanupUnsupported
 	}
+	return nil
+}
+
+func removeConfirmedCleanupEntry(parent *os.Root, name string, expected os.FileInfo) error {
+	dir, err := parent.Open(".")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err := cleanupParentCapability(dir); err != nil {
+		return err
+	}
 	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return errors.Join(errCleanupIdentity, err)
@@ -59,6 +67,15 @@ func removeConfirmedCleanupEntry(parent *os.Root, name string, expected os.FileI
 	}
 	if !actual.Mode().IsRegular() && !actual.IsDir() {
 		return errCleanupIdentity
+	}
+
+	if actual.Mode().IsRegular() && actual.Sys().(*syscall.Stat_t).Nlink != 1 {
+		return errCleanupUnsupported
+	}
+	if actual.IsDir() {
+		if err := checkCleanupTree(dir, name); err != nil {
+			return errors.Join(errCleanupUnsupported, err)
+		}
 	}
 
 	var nonce [16]byte
@@ -94,11 +111,15 @@ func removeConfirmedCleanupEntry(parent *os.Root, name string, expected os.FileI
 	// 原子移入已打开的私有目录后核对真正移入的对象，再决定是否删除。
 	payload := name
 	if err := renameTransferDirectory(dir, name, vaultDir, payload); err != nil {
+		if errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EOPNOTSUPP) || errors.Is(err, unix.EXDEV) ||
+			errors.Is(err, unix.EBUSY) || errors.Is(err, unix.EINVAL) {
+			return errors.Join(errCleanupUnsupported, err)
+		}
 		return err
 	}
 	restore := func(cause error) error {
 		if err := renameTransferDirectory(vaultDir, payload, dir, name); err != nil {
-			return errors.Join(cause, fmt.Errorf("retained at %s/%s: %w", vaultName, payload, err))
+			return errors.Join(cause, errCleanupQuarantined, fmt.Errorf("retained at %s/%s: %w", vaultName, payload, err))
 		}
 		return cause
 	}
@@ -111,7 +132,7 @@ func removeConfirmedCleanupEntry(parent *os.Root, name string, expected os.FileI
 			return restore(errors.Join(errCleanupUnsupported, err))
 		}
 		if err := vault.RemoveAll(payload); err != nil {
-			return fmt.Errorf("retained remainder at %s/%s: %w", vaultName, payload, err)
+			return errors.Join(errCleanupQuarantined, fmt.Errorf("retained remainder at %s/%s: %w", vaultName, payload, err))
 		}
 		return nil
 	}
@@ -145,7 +166,21 @@ func checkCleanupTree(parent *os.File, name string) error {
 			if err := checkCleanupTree(dir, entry.Name()); err != nil {
 				return err
 			}
-		} else if !entry.Type().IsRegular() {
+			continue
+		}
+		if !entry.Type().IsRegular() {
+			return errCleanupUnsupported
+		}
+		fd, err := unix.Openat2(int(dir.Fd()), entry.Name(), &unix.OpenHow{
+			Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_XDEV | unix.RESOLVE_NO_SYMLINKS,
+		})
+		if err != nil {
+			return err
+		}
+		var stat unix.Stat_t
+		err = unix.Fstat(fd, &stat)
+		_ = unix.Close(fd)
+		if err != nil || stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Nlink != 1 {
 			return errCleanupUnsupported
 		}
 	}
@@ -153,17 +188,32 @@ func checkCleanupTree(parent *os.File, name string) error {
 }
 
 // 扩展属性和文件对象一起移动。旧版本没有登记的文件保留供人工确认。
-const stagingOwnerAttribute = "user.new_docket_cut.staging"
+func stagingOwnerAttribute(kind string) string {
+	if strings.HasPrefix(kind, "import-member/") {
+		return "user.new_docket_cut.staging_member"
+	}
+	return "user.new_docket_cut.staging"
+}
 
-func recordStagingOwnerAt(parent *os.Root, entry, kind, name string) {
+func recordStagingOwnerAt(parent *os.Root, entry, kind, name string, expected os.FileInfo) {
 	f, err := openStagingEntry(parent, entry)
 	if err == nil {
 		defer f.Close()
-		err = unix.Fsetxattr(int(f.Fd()), stagingOwnerAttribute, []byte(kind+":"+name), unix.XATTR_CREATE)
+		info, statErr := f.Stat()
+		if statErr != nil || !os.SameFile(expected, info) || cleanupFileIdentity(expected) != cleanupFileIdentity(info) {
+			err = errCleanupIdentity
+		} else {
+			err = unix.Fsetxattr(int(f.Fd()), stagingOwnerAttribute(kind), []byte(stagingOwnerValue(info, kind, name)), unix.XATTR_CREATE)
+		}
 	}
 	if err != nil {
 		log.Printf("staging ownership unrecorded kind=%s name=%s: %v", kind, name, err)
 	}
+}
+
+func stagingOwnerValue(info os.FileInfo, kind, name string) string {
+	stat := info.Sys().(*syscall.Stat_t)
+	return fmt.Sprintf("%s:%s:%d:%d", kind, name, stat.Dev, stat.Ino)
 }
 
 func openStagingEntry(parent *os.Root, name string) (*os.File, error) {
@@ -193,8 +243,8 @@ func hasStagingOwner(parent *os.Root, name, kind string, expected os.FileInfo) b
 	if !ok || stat.Uid != uint32(os.Geteuid()) {
 		return false
 	}
-	want := kind + ":" + name
+	want := stagingOwnerValue(info, kind, name)
 	buf := make([]byte, len(want)+1)
-	n, err := unix.Fgetxattr(int(f.Fd()), stagingOwnerAttribute, buf)
+	n, err := unix.Fgetxattr(int(f.Fd()), stagingOwnerAttribute(kind), buf)
 	return err == nil && string(buf[:n]) == want
 }

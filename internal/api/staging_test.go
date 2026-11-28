@@ -3,7 +3,6 @@ package api
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
@@ -60,7 +59,7 @@ func TestCleanupStaleStagingRemovesOnlyOldInternalDirectories(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cleanup stale staging: %v", err)
 	}
-	expectedRemoved := physicalCleanupCount(2)
+	expectedRemoved := physicalCleanupCount(t, dataDir, 2)
 	if result.Removed != expectedRemoved || result.Failed != 0 {
 		t.Fatalf("cleanup result = %+v, want removed=%d failed=0", result, expectedRemoved)
 	}
@@ -87,6 +86,9 @@ func TestCleanupStaleStagingRemovesOldImportTaskDirectories(t *testing.T) {
 	}
 	s1Write(t, filepath.Join(oldTask, "strip", "strip_001.jpg"), "frame")
 	s1Write(t, filepath.Join(oldTask, "proxy480.mp4"), "proxy")
+	for _, name := range []string{"strip", "proxy480.mp4"} {
+		recordStagingOwner(filepath.Join(oldTask, name), "import-member/"+filepath.Base(oldTask), name)
+	}
 	recordStagingOwner(oldTask, "import-task/7", filepath.Base(oldTask))
 	recordStagingOwner(newTask, "import-task/7", filepath.Base(newTask))
 	unknown := filepath.Join(dataDir, "import-tasks", "7", "manual")
@@ -111,7 +113,7 @@ func TestCleanupStaleStagingRemovesOldImportTaskDirectories(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cleanup stale import task: %v", err)
 	}
-	expectedRemoved := physicalCleanupCount(1)
+	expectedRemoved := physicalCleanupCount(t, dataDir, 1)
 	if result.Removed != expectedRemoved || result.Failed != 0 {
 		t.Fatalf("cleanup result = %+v, want removed=%d failed=0", result, expectedRemoved)
 	}
@@ -162,7 +164,7 @@ func TestCleanupStaleImportArtifactsKeepsReferencedPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cleanup stale import artifacts: %v", err)
 	}
-	expectedRemoved := physicalCleanupCount(1)
+	expectedRemoved := physicalCleanupCount(t, dataDir, 1)
 	if result.Removed != expectedRemoved || result.Failed != 0 {
 		t.Fatalf("cleanup result = %+v, want removed=%d failed=0", result, expectedRemoved)
 	}
@@ -227,17 +229,19 @@ func TestCleanupStaleStagingRejectsInvalidRoot(t *testing.T) {
 	}
 }
 
-func TestRemoveStagingDirIsIdempotent(t *testing.T) {
-	path := filepath.Join(t.TempDir(), ".import-test")
-	if err := os.MkdirAll(path, 0o755); err != nil {
-		t.Fatalf("create staging directory: %v", err)
+func TestOwnedStagingCleanupIsIdempotent(t *testing.T) {
+	data := canonicalTransferTempDir(t)
+	path := filepath.Join(data, ".import-123")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
 	}
-	if err := removeStagingDir("import", path); err != nil {
-		t.Fatalf("remove staging directory: %v", err)
+	stage, err := openOwnedStagingDir(path, "import")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := removeStagingDir("import", path); err != nil {
-		t.Fatalf("second staging cleanup should be idempotent: %v", err)
-	}
+	stage.cleanup(data, false)
+	stage.cleanup(data, false)
+	assertPhysicalCleanup(t, path)
 }
 
 func TestIsExportStagingNameRequiresDecimalExportID(t *testing.T) {
@@ -255,20 +259,26 @@ func TestIsExportStagingNameRequiresDecimalExportID(t *testing.T) {
 	}
 }
 
-func physicalCleanupCount(count int) int {
-	if runtime.GOOS == "linux" {
-		return count
+func physicalCleanupCount(t *testing.T, dir string, count int) int {
+	t.Helper()
+	root, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return 0
+	defer root.Close()
+	if cleanupParentCapability(root) != nil {
+		return 0
+	}
+	return count
 }
 
 func assertPhysicalCleanup(t *testing.T, path string) {
 	t.Helper()
 	_, err := os.Stat(path)
-	if physicalCleanupCount(1) == 1 && !os.IsNotExist(err) {
+	if physicalCleanupCount(t, filepath.Dir(path), 1) == 1 && !os.IsNotExist(err) {
 		t.Fatalf("已确认的对象应被清理: %s: %v", filepath.Base(path), err)
 	}
-	if physicalCleanupCount(1) == 0 && err != nil {
-		t.Fatalf("当前平台应保留对象: %s: %v", filepath.Base(path), err)
+	if physicalCleanupCount(t, filepath.Dir(path), 1) == 0 && err != nil {
+		t.Fatalf("当前卷应保留对象: %s: %v", filepath.Base(path), err)
 	}
 }

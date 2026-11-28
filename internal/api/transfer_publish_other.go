@@ -15,3 +15,7 @@ func publishTransferAt(src *os.File, from string, dst *os.File, to string, direc
 func openTransferChild(parent *os.File, part string, create bool) (*os.File, error) {
 	return nil, errors.New("atomic no-follow directory access unavailable on this platform")
 }
+
+func moveImportArtifactAt(*os.File, string, *os.File, string, bool) error {
+	return errCleanupUnsupported
+}

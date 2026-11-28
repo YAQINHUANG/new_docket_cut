@@ -236,8 +236,8 @@ type importTask struct {
 	done                chan struct{}
 	started             chan struct{}
 	hashDone            <-chan struct{}
-	artifactMu          sync.Mutex
-	artifactPaths       []string
+	stage               *ownedStagingDir
+	publishedArtifacts  map[string]os.FileInfo
 	inputCleanup        func()
 	inputCleanupOnce    sync.Once
 	artifactCleanupOnce sync.Once
@@ -313,43 +313,6 @@ func (s *server) newImportTask(sourceID, projectID, generation int64, input *imp
 	registry.byProject[projectID][task] = struct{}{}
 	registry.mu.Unlock()
 	return task
-}
-
-func (task *importTask) registerArtifactPaths(paths ...string) {
-	if task == nil {
-		return
-	}
-	task.artifactMu.Lock()
-	defer task.artifactMu.Unlock()
-	for _, path := range paths {
-		if path == "" {
-			continue
-		}
-		found := false
-		for _, existing := range task.artifactPaths {
-			if existing == path {
-				found = true
-				break
-			}
-		}
-		if !found {
-			task.artifactPaths = append(task.artifactPaths, path)
-		}
-	}
-}
-
-func (task *importTask) artifactPathOwned(path string) bool {
-	if task == nil || path == "" {
-		return false
-	}
-	task.artifactMu.Lock()
-	defer task.artifactMu.Unlock()
-	for _, existing := range task.artifactPaths {
-		if existing == path {
-			return true
-		}
-	}
-	return false
 }
 
 func (task *importTask) setInputCleanup(cleanup func()) {
@@ -948,13 +911,12 @@ func (s *server) scheduleImport(srcID int64, run func()) error {
 // scheduleImportTask 创建并登记一个带 Source/Project/代次的导入任务。
 // 任务登记先于调度，确保删除入口不会漏掉已经进入队列但尚未开始运行的任务。
 func (s *server) scheduleImportTask(srcID, projectID, generation int64, input *importInput, run func(*importTask)) error {
-	return s.scheduleImportTaskWithCleanup(srcID, projectID, generation, input, nil, nil, run)
+	return s.scheduleImportTaskWithCleanup(srcID, projectID, generation, input, nil, run)
 }
 
-func (s *server) scheduleImportTaskWithCleanup(srcID, projectID, generation int64, input *importInput, cleanup func(), artifactPaths []string, run func(*importTask)) error {
+func (s *server) scheduleImportTaskWithCleanup(srcID, projectID, generation int64, input *importInput, cleanup func(), run func(*importTask)) error {
 	task := s.newImportTask(srcID, projectID, generation, input)
 	task.setInputCleanup(cleanup)
-	task.registerArtifactPaths(artifactPaths...)
 	if input != nil {
 		task.hashDone = s.startImportContentHashContext(task.ctx, input)
 	}
@@ -995,8 +957,7 @@ func (s *server) scheduleSourceImportWithCleanup(src *store.Source, input *impor
 		}
 		return fmt.Errorf("read source import generation: %w", err)
 	}
-	return s.scheduleImportTaskWithCleanup(src.ID, src.ProjectID, generation, input, cleanup,
-		[]string{src.ProxyPath, src.Proxy480, src.StripDir, src.WaveformPath}, run)
+	return s.scheduleImportTaskWithCleanup(src.ID, src.ProjectID, generation, input, cleanup, run)
 }
 
 // WaitImports 等待所有在途导入（含队列满 fallback）完成，须在 Store.Close 之前调用。
@@ -1191,25 +1152,12 @@ func (s *server) deleteProjectHandler(c *gin.Context) {
 	}
 	// 失效模式缓存：项目已删，patternCache 残留会指向不存在的 projectID (低危 N6)。
 	ai.InvalidatePatternCache(pid)
-	cleanupPending := false
-	cleanupProtected := false
-	if batch != nil {
-		for _, manifest := range batch.Manifests {
-			// frames 不属于 Source 五路径字段，但仍是该 Source 的服务端缓存；
-			// 它在 Store.mu 释放后清理，不进入共享路径 lease。
-			if err := os.RemoveAll(filepath.Join(s.d.DataDir, "frames", strconv.FormatInt(manifest.SourceID, 10))); err != nil {
-				log.Printf("deleteProject %d: remove frames for source %d failed: %v", pid, manifest.SourceID, err)
-			}
-			result := executeSourceCleanupManifest(s.d.Store, manifest, s.d.DataDir, s.d.ExternalStorageDirs, batch.Lease)
-			cleanupPending = cleanupPending || result.Pending
-			cleanupProtected = cleanupProtected || result.Protected
-		}
-		batch.Release()
-	}
+	result := s.cleanupDeletedSources(batch)
+	result.Protected = result.Protected || ferr != nil
 	for _, e := range exports {
-		s.removeExportFile(e.File)
+		result.add(s.removeExportFile(e.File))
 	}
-	c.JSON(200, gin.H{"ok": true, "cleanup_status": sourceCleanupStatus(cleanupPending, cleanupProtected), "cleanup_pending": cleanupPending, "cleanup_protected": cleanupProtected})
+	c.JSON(http.StatusOK, cleanupDeleteResponse(result))
 }
 
 func (s *server) renameExportHandler(c *gin.Context) {
@@ -1866,7 +1814,6 @@ func (s *server) importTaskSource(src *store.Source, task *importTask) *store.So
 	copy.Proxy480 = filepath.Join(task.artifactRoot, "proxy480.mp4")
 	copy.StripDir = filepath.Join(task.artifactRoot, "strip")
 	copy.WaveformPath = filepath.Join(task.artifactRoot, "waveform.json")
-	task.registerArtifactPaths(copy.ProxyPath, copy.Proxy480, copy.StripDir, copy.WaveformPath)
 	return &copy
 }
 
@@ -1899,35 +1846,24 @@ func (s *server) publishImportTaskArtifacts(task *importTask, m store.SourceMeta
 			}
 			return nil
 		}
-		if !task.artifactPathOwned(*path) || !s.pathInDataDir(*path) {
-			return fmt.Errorf("task artifact is not owned by data directory: %s", filepath.Base(*path))
+		source := filepath.Base(*path)
+		stage := task.stage
+		if stage == nil || filepath.Dir(*path) != task.artifactRoot {
+			return errCleanupIdentity
 		}
-		if _, err := os.Stat(*path); err != nil {
-			if os.IsNotExist(err) && !required {
-				*path = ""
-				return nil
-			}
-			return fmt.Errorf("stat task artifact %s: %w", filepath.Base(*path), err)
+		expected := stage.entries[source].info
+		actual, err := stage.root.Lstat(source)
+		if err != nil || expected == nil || !os.SameFile(expected, actual) {
+			return errors.Join(errCleanupIdentity, err)
 		}
 		destination := s.importTaskFinalArtifactPath(task, category)
 		if destination == "" || !s.pathInDataDir(destination) {
 			return errors.New("task artifact destination is outside data directory")
 		}
-		if _, err := os.Lstat(destination); err == nil {
-			return fmt.Errorf("task artifact destination already exists: %s", filepath.Base(destination))
-		} else if !os.IsNotExist(err) {
-			return fmt.Errorf("stat task artifact destination %s: %w", filepath.Base(destination), err)
+		if err := s.publishOwnedImportArtifact(task, source, destination, actual); err != nil {
+			return err
 		}
-		if err := ensureDir(filepath.Dir(destination)); err != nil {
-			return fmt.Errorf("create task artifact destination: %w", err)
-		}
-		if *path != destination {
-			recordStagingOwner(*path, "import-artifact/"+filepath.Base(filepath.Dir(destination)), filepath.Base(destination))
-			if err := os.Rename(*path, destination); err != nil {
-				return fmt.Errorf("publish task artifact %s: %w", filepath.Base(*path), err)
-			}
-		}
-		task.registerArtifactPaths(destination)
+
 		*path = destination
 		return nil
 	}
@@ -1944,39 +1880,6 @@ func (s *server) publishImportTaskArtifacts(task *importTask, m store.SourceMeta
 		return m, err
 	}
 	return m, nil
-}
-
-func (s *server) cleanupImportTaskArtifacts(task *importTask) {
-	if task == nil {
-		return
-	}
-	task.artifactCleanupOnce.Do(func() {
-		if s.d.DataDir == "" {
-			return
-		}
-		dataAbs, err := filepath.Abs(s.d.DataDir)
-		if err != nil {
-			return
-		}
-		task.artifactMu.Lock()
-		paths := append([]string{}, task.artifactPaths...)
-		task.artifactMu.Unlock()
-		paths = append(paths, task.artifactRoot)
-		for _, path := range paths {
-			rootAbs, absErr := filepath.Abs(path)
-			if absErr != nil {
-				continue
-			}
-			rel, relErr := filepath.Rel(dataAbs, rootAbs)
-			if relErr != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				log.Printf("cleanupImportTaskArtifacts: reject path=%s", rootAbs)
-				continue
-			}
-			if removeErr := removeStagingDirWithProcessLock(s.d.DataDir, "import-task", rootAbs); removeErr != nil {
-				log.Printf("cleanupImportTaskArtifacts: path=%s err=%v", rootAbs, removeErr)
-			}
-		}
-	})
 }
 
 func (s *server) markImportFailed(task *importTask, src *store.Source, pid int64, phase, status string, guard *importCommitGuard) bool {
@@ -2328,15 +2231,12 @@ func (s *server) snapshotImportInputFromHandleContext(snapshotCtx context.Contex
 	if err != nil {
 		return "", "", "", cleanup, fmt.Errorf("create import staging: %w", err)
 	}
-	recordStagingOwner(stagingDir, "import", filepath.Base(stagingDir))
-	cleanupNow := func() { _ = removeStagingDir("import", stagingDir) }
-	cleanup = func() {
-		if s.d.DataDir == "" {
-			cleanupNow()
-			return
-		}
-		_ = removeStagingDirWithProcessLock(s.d.DataDir, "import", stagingDir)
+	stage, ownershipErr := openOwnedStagingDir(stagingDir, "import")
+	if ownershipErr == nil {
+		stage.recordOwner()
 	}
+	cleanupNow := func() { stage.cleanup(s.d.DataDir, false) }
+	cleanup = func() { stage.cleanup(s.d.DataDir, true) }
 	ext := filepath.Ext(input.resolvedPath)
 	dstFile, err := os.CreateTemp(stagingDir, "source-*"+ext)
 	if err != nil {
@@ -2431,25 +2331,20 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 	if task != nil {
 		s.importArtifactMu.Lock()
 		defer s.importArtifactMu.Unlock()
-		if confirmedCleanupSupported {
-			if err := createImportTaskStaging(s.d.DataDir, task.artifactRoot); err != nil {
-				log.Printf("processImport: task staging unavailable src=%d: %v", src.ID, err)
-				markFailed("import", "failed")
-				return false
+		stage, err := createImportTaskStaging(s.d.DataDir, task.artifactRoot)
+		if err != nil {
+			log.Printf("processImport: task staging unavailable src=%d: %v", src.ID, err)
+			markFailed("import", "failed")
+			return false
+		}
+		task.stage = stage
+		defer func() {
+			if committed {
+				task.publishedArtifacts = nil
 			}
-		}
-	}
-	defer func() {
-		if task == nil {
-			return
-		}
-		if committed {
-			// 已发布的资产归 Source 所有，只清理本任务的暂存目录。
-			_ = removeStagingDirWithProcessLock(s.d.DataDir, "import-task", task.artifactRoot)
-		} else {
 			s.cleanupImportTaskArtifacts(task)
-		}
-	}()
+		}()
+	}
 	// 异步 goroutine panic 保护 (P2-2)：processImport 内部已有错误处理，
 	// 但外部命令/驱动调用存在理论 panic 风险，缺 recover 会拖垮整个 HTTP 服务进程。
 	// panic 时标记 source 为 failed 并广播进度，避免前端永久 loading。
@@ -2497,6 +2392,10 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 		fps = float64(s.d.FPS)
 	}
 
+	if err := task.reserveArtifact(proxy720, false); err != nil {
+		markFailed("proxy720", "failed")
+		return false
+	}
 	if err := media.Run(ctx, s.d.FFmpegBin, media.ProxyVariantArgs(path, proxy720, 720, fps, hdr)); err != nil {
 		markFailed("proxy720", "failed")
 		return
@@ -2515,7 +2414,10 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 		proxy480 = filepath.Join(s.d.DataDir, "proxy", strconv.FormatInt(src.ID, 10)+"_480.mp4")
 	}
 	proxy480Path := ""
-	optionalErr := media.Run(ctx, s.d.FFmpegBin, media.ProxyVariantArgs(path, proxy480, 480, fps, hdr))
+	optionalErr := task.reserveArtifact(proxy480, false)
+	if optionalErr == nil {
+		optionalErr = media.Run(ctx, s.d.FFmpegBin, media.ProxyVariantArgs(path, proxy480, 480, fps, hdr))
+	}
 	if optionalErr == nil {
 		optionalErr = s.validateImportProxy(ctx, proxy480)
 	}
@@ -2524,9 +2426,6 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 		s.publishImportProgress(task, pid, src.ID, "proxy480", "done")
 	} else {
 		log.Printf("optional proxy unavailable source=%d", src.ID)
-		if task != nil && task.artifactPathOwned(proxy480) {
-			_ = os.Remove(proxy480)
-		}
 	}
 	if ctx.Err() != nil {
 		return false
@@ -2539,14 +2438,17 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 	}
 	// 非致命降级策略：strips 失败时降级为无条带（源仍可编辑，仅时间线缩略图缺失）。
 	// proxy720 是必需的（编辑/预览依赖），strips/waveform 是增强体验，失败不阻塞导入流程。
-	if err := ensureDir(stripDir); err != nil { // ffmpeg 不会自动建目录，必须先创建否则条带生成失败
-		log.Printf("ensureDir strips failed for source %d: %v", src.ID, err)
+	var stripErr error
+	if task == nil {
+		stripErr = ensureDir(stripDir)
+	} else {
+		stripErr = task.reserveArtifact(stripDir, true)
 	}
-	if err := media.Run(ctx, s.d.FFmpegBin, media.StripArgs(proxy720, filepath.Join(stripDir, "strip_%03d.jpg"), 10, 10, 160, 1.0)); err != nil {
+	if stripErr == nil {
+		stripErr = media.Run(ctx, s.d.FFmpegBin, media.StripArgs(proxy720, filepath.Join(stripDir, "strip_%03d.jpg"), 10, 10, 160, 1.0))
+	}
+	if stripErr != nil {
 		log.Printf("strips failed for source %d", src.ID)
-		if task != nil && task.artifactPathOwned(stripDir) {
-			_ = os.RemoveAll(stripDir)
-		}
 		stripDir = ""
 	} else {
 		s.publishImportProgress(task, pid, src.ID, "strips", "done")
@@ -2563,10 +2465,14 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 			wp = filepath.Join(s.d.DataDir, "waveform", strconv.FormatInt(src.ID, 10)+".json")
 		}
 		// 非致命降级策略：waveform 失败时降级为无波形（源仍可编辑，仅音频波形不显示）。
-		if err := ensureDir(filepath.Dir(wp)); err != nil {
-			log.Printf("ensureDir waveform failed for source %d: %v", src.ID, err)
+		waveErr := ensureDir(filepath.Dir(wp))
+		if waveErr == nil {
+			waveErr = task.reserveArtifact(wp, false)
 		}
-		if err := media.ExtractWaveform(ctx, s.d.FFmpegBin, path, wp, 200); err != nil {
+		if waveErr == nil {
+			waveErr = media.ExtractWaveform(ctx, s.d.FFmpegBin, path, wp, 200)
+		}
+		if waveErr != nil {
 			log.Printf("waveform failed for source %d: %v", src.ID, err)
 		} else {
 			waveformPath = wp
@@ -2620,26 +2526,6 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 	committed = true
 	s.publishImportProgress(task, pid, src.ID, "complete", "ready")
 
-	// 清理 uploads 目录中的非视频文件（视频文件保留供导出使用）。
-	uploadDir := filepath.Join(s.d.DataDir, "uploads")
-	if absPath, err := filepath.Abs(path); err == nil {
-		if absUpload, err := filepath.Abs(uploadDir); err == nil {
-			if rel, err := filepath.Rel(absUpload, absPath); err == nil && !strings.HasPrefix(rel, "..") && rel != "." {
-				ext := strings.ToLower(filepath.Ext(absPath))
-				videoExts := map[string]bool{".mp4": true, ".mov": true, ".mkv": true, ".avi": true, ".webm": true, ".m4v": true, ".3gp": true, ".flv": true, ".wmv": true, ".ts": true, ".mts": true}
-				if !videoExts[ext] {
-					if err := os.Remove(absPath); err != nil {
-						log.Printf("cleanup non-video file failed src=%d path=%s: %v", src.ID, absPath, err)
-					} else {
-						log.Printf("cleanup non-video file: %s (not a video format)", absPath)
-					}
-				}
-			}
-		}
-	}
-
-	// v5.10.1: 移除导入后自动触发清理（回归 P-06 "系统不自动删除任何文件"）
-	// 清理仅通过手动 POST /api/storage/cleanup 端点触发
 	return true
 }
 
@@ -2997,15 +2883,12 @@ func (s *server) stageExportSources(ctx context.Context, cancelCh <-chan struct{
 	if err != nil {
 		return func() {}, fmt.Errorf("create export staging: %w", err)
 	}
-	recordStagingOwner(stageDir, "export", filepath.Base(stageDir))
-	cleanupNow := func() { _ = removeStagingDir("export", stageDir) }
-	cleanup := func() {
-		if s.d.DataDir == "" {
-			cleanupNow()
-			return
-		}
-		_ = removeStagingDirWithProcessLock(s.d.DataDir, "export", stageDir)
+	stage, ownershipErr := openOwnedStagingDir(stageDir, "export")
+	if ownershipErr == nil {
+		stage.recordOwner()
 	}
+	cleanupNow := func() { stage.cleanup(s.d.DataDir, false) }
+	cleanup := func() { stage.cleanup(s.d.DataDir, true) }
 	stagedBySource := make(map[int64]string, len(sources))
 	for i, src := range sources {
 		if src == nil || ec[i].SrcPath == "" {
@@ -3773,12 +3656,15 @@ func (s *server) listExportsHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"exports": list})
 }
 
-func (s *server) removeExportFile(file string) {
+func (s *server) removeExportFile(file string) sourceCleanupResult {
 	if file == "" {
-		return
+		return sourceCleanupResult{}
 	}
-	rel := filepath.Clean(strings.TrimPrefix(file, "/files/"))
-	os.Remove(filepath.Join(s.d.DataDir, rel))
+	name, ok := strings.CutPrefix(file, "/files/export/")
+	if !ok || !filepath.IsLocal(name) || name == "." || strings.ContainsAny(name, `/\`) {
+		return sourceCleanupResult{Protected: true}
+	}
+	return s.cleanupProjectAsset(filepath.Join(s.d.DataDir, "export", name), "export", false)
 }
 
 // exportBelongsToUser 校验 export 是否属于当前用户的某个项目。
@@ -3839,12 +3725,11 @@ func (s *server) deleteExportHandler(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "export not found"})
 		return
 	}
-	s.removeExportFile(e.File)
 	if err := s.d.Store.DeleteExport(eid); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"ok": true})
+	c.JSON(http.StatusOK, cleanupDeleteResponse(s.removeExportFile(e.File)))
 }
 
 func (s *server) deleteAllExportsHandler(c *gin.Context) {
@@ -3859,14 +3744,15 @@ func (s *server) deleteAllExportsHandler(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("list exports", err)})
 		return
 	}
-	for _, e := range list {
-		s.removeExportFile(e.File)
-	}
 	if err := s.d.Store.DeleteAllExports(pid); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"ok": true})
+	var result sourceCleanupResult
+	for _, e := range list {
+		result.add(s.removeExportFile(e.File))
+	}
+	c.JSON(http.StatusOK, cleanupDeleteResponse(result))
 }
 
 func (s *server) exportStatus(c *gin.Context) {
@@ -4874,24 +4760,14 @@ func (s *server) removeUnreferencedRelinkArtifactsLocked(paths []string) {
 	}
 	lease := s.d.Store.AcquireSourcePathWrite(candidates)
 	defer lease.Release()
-	for _, candidate := range candidates {
-		path := candidate.Path
-		refs, err := s.d.Store.CountSourcesByPath(path)
-		if err != nil {
-			log.Printf("relink: keep old artifact path=%s reason=reference_check_failed", path)
-			continue
-		}
-		if refs > 0 {
-			log.Printf("relink: keep shared old artifact path=%s refs=%d", path, refs)
-			continue
-		}
-		protected, err := pendingTransferProtectsPath(s.d.Store, s.d.DataDir, path)
-		if err != nil || protected {
-			continue
-		}
-		if err := os.RemoveAll(path); err != nil {
-			log.Printf("relink: remove old artifact failed path=%s: %v", path, err)
-		}
+	for i := range candidates {
+		// Relink 旧产物中只有已确认的受管条带目录允许递归处理。
+		path := candidates[i].Path
+		candidates[i].IsDir = filepath.Base(filepath.Dir(path)) == "strip"
+	}
+	bound := bindSourceCleanupPaths(candidates, s.d.DataDir, s.d.ExternalStorageDirs)
+	if result := cleanupSourcePaths(s.d.Store, bound, s.d.DataDir, s.d.ExternalStorageDirs, nil); result.Pending || result.Protected {
+		log.Printf("relink: old artifacts retained reason=%s", result.Reason)
 	}
 }
 
@@ -5628,17 +5504,28 @@ func (s *server) deleteOrphanSourceHandler(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "source is referenced by clips, cannot delete"})
 		return
 	}
-	cleanupPending := false
-	cleanupProtected := false
-	if batch != nil {
-		for _, manifest := range batch.Manifests {
-			result := executeSourceCleanupManifest(s.d.Store, manifest, s.d.DataDir, s.d.ExternalStorageDirs, batch.Lease)
-			cleanupPending = cleanupPending || result.Pending
-			cleanupProtected = cleanupProtected || result.Protected
-		}
-		batch.Release()
+	c.JSON(http.StatusOK, cleanupDeleteResponse(s.cleanupDeletedSources(batch)))
+}
+
+func (s *server) cleanupDeletedSources(batch *store.SourceCleanupBatch) sourceCleanupResult {
+	var result sourceCleanupResult
+	if batch == nil {
+		return result
 	}
-	c.JSON(http.StatusOK, gin.H{"ok": true, "cleanup_status": sourceCleanupStatus(cleanupPending, cleanupProtected), "cleanup_pending": cleanupPending, "cleanup_protected": cleanupProtected})
+	for _, manifest := range batch.Manifests {
+		result.add(executeSourceCleanupManifest(s.d.Store, manifest, s.d.DataDir, s.d.ExternalStorageDirs, batch.Lease))
+	}
+	batch.Release()
+	for _, manifest := range batch.Manifests {
+		path := filepath.Join(s.d.DataDir, "frames", strconv.FormatInt(manifest.SourceID, 10))
+		result.add(s.cleanupProjectAsset(path, "frames", true))
+	}
+	return result
+}
+
+func cleanupDeleteResponse(result sourceCleanupResult) gin.H {
+	return gin.H{"ok": true, "cleanup_status": sourceCleanupStatus(result.Pending, result.Protected),
+		"cleanup_pending": result.Pending, "cleanup_protected": result.Protected, "cleanup_removed": result.Removed}
 }
 
 // v5.10: 存储配额管理 — 分类统计详情 + 手动清理触发 + 自动清理钩子
@@ -5817,6 +5704,9 @@ func (s *server) tryRunCleanup(ctx context.Context, cfg cleanup.Config, reason s
 		return &cleanup.Result{Skipped: true, Reason: "already running"}, nil
 	}
 	defer s.cleanupMu.Unlock()
+	if cfg.Remove == nil {
+		cfg.Remove = s.removeCleanupFile
+	}
 	return cleanup.Run(ctx, cfg)
 }
 
@@ -5899,52 +5789,66 @@ func (s *server) storageTransferCancelHandler(c *gin.Context) {
 }
 
 // removeCleanupFile 在路径写 lease 内重查真实引用并删除，阻止检查后新增 Source 引用。
-func (s *server) removeCleanupFile(category, path string, remove func() error) (bool, error) {
+func (s *server) removeCleanupFile(category, path string, expected os.FileInfo) (cleanup.Disposition, error) {
 	switch category {
 	case diskstat.CategoryProxy, diskstat.CategoryStrip, diskstat.CategoryWaveform:
 		// 导入先发布文件再更新元数据，持有相同的锁才可判定文件无引用。
 		if !s.importArtifactMu.TryLock() {
-			return false, nil
+			return cleanup.Protected, nil
 		}
 		defer s.importArtifactMu.Unlock()
 	}
 	lease := s.d.Store.AcquireSourcePathWrite([]store.SourceCleanupPath{{Path: path}})
 	defer lease.Release()
-	if !s.shouldDeleteCleanupFile(category, path) {
-		return false, nil
+	if allowed, retained, err := s.cleanupFilePolicy(category, path); !allowed {
+		return retained, err
 	}
-	err := remove()
-	return err == nil, err
+	err := removeBoundCleanupPath(path, s.d.DataDir, nil, expected)
+	switch {
+	case err == nil:
+		return cleanup.Removed, nil
+	case errors.Is(err, errCleanupQuarantined):
+		return cleanup.Pending, err
+	default:
+		return cleanup.Protected, err
+	}
 }
 
 func (s *server) shouldDeleteCleanupFile(category, absPath string) bool {
-	// 实际物理引用优先，涵盖共享 Source、有效历史仍依赖的 Source 及目录成员。
+	allowed, _, _ := s.cleanupFilePolicy(category, absPath)
+	return allowed
+}
+
+func (s *server) cleanupFilePolicy(category, absPath string) (bool, cleanup.Disposition, error) {
+	// 实际引用覆盖共享 Source、历史及目录成员，待恢复转移单独报告。
 	count, err := s.d.Store.CountSourcesByPath(absPath)
 	if err != nil || count > 0 {
-		return false
+		return false, cleanup.Protected, err
 	}
-	protected, err := pendingTransferProtectsPath(s.d.Store, s.d.DataDir, absPath)
-	if err != nil || protected {
-		return false
+	pending, err := pendingTransferProtectsPath(s.d.Store, s.d.DataDir, absPath)
+	if err != nil {
+		return false, cleanup.Protected, err
+	}
+	if pending {
+		return false, cleanup.Pending, nil
 	}
 	switch category {
 	case diskstat.CategoryProxy, diskstat.CategoryStrip, diskstat.CategoryWaveform:
-		// 无归属的未知名称保留；旧规范名称只用于识别可回收的无引用缓存，不能用于否定引用。
 		sid := cleanup.ExtractSourceID(absPath, s.d.DataDir)
 		if sid <= 0 {
-			return false
+			return false, cleanup.Protected, nil
 		}
 		src, err := s.d.Store.GetSource(sid)
 		if errors.Is(err, sql.ErrNoRows) {
-			return true
+			return true, cleanup.Protected, nil
 		}
 		if err != nil || src == nil {
-			return false
+			return false, cleanup.Protected, err
 		}
 		refs, err := s.d.Store.GetSourceRefCount(sid)
-		return err == nil && refs == 0
+		return err == nil && refs == 0, cleanup.Protected, err
 	default:
-		return true
+		return true, cleanup.Protected, nil
 	}
 }
 

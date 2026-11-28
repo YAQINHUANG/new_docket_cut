@@ -116,7 +116,7 @@ func TestExecuteSourceCleanupManifestKeepsSharedPathAndRetries(t *testing.T) {
 	}
 
 	result := executeSourceCleanupManifest(st, *manifest, dataDir, nil, nil)
-	if physicalCleanupCount(1) == 0 {
+	if physicalCleanupCount(t, dataDir, 1) == 0 {
 		if !result.Protected || result.Pending {
 			t.Fatalf("当前平台应保留文件: %+v", result)
 		}
@@ -211,7 +211,7 @@ func TestExecuteSourceCleanupManifestKeepsRemoveFailureRetryable(t *testing.T) {
 		t.Fatalf("create manifest: %v", err)
 	}
 	result := executeSourceCleanupManifest(st, *manifest, dataDir, nil, nil)
-	if physicalCleanupCount(1) == 1 && (!result.Pending || result.Reason != "remove_failed") {
+	if physicalCleanupCount(t, dataDir, 1) == 1 && (!result.Pending || result.Reason != "remove_failed") {
 		t.Fatalf("remove failure should remain retryable: %+v", result)
 	}
 	if _, err := os.Stat(blockedDir); err != nil {
@@ -274,10 +274,10 @@ func TestRecoverSourceCleanupHandlesRunningManifest(t *testing.T) {
 }
 
 func TestSourceCleanupFileIODoesNotHoldStoreMutex(t *testing.T) {
-	if physicalCleanupCount(1) == 0 {
-		t.Skip("当前平台保留未能安全删除的对象")
-	}
 	dataDir := canonicalTransferTempDir(t)
+	if physicalCleanupCount(t, dataDir, 1) == 0 {
+		t.Skip("当前卷保留未能安全删除的对象")
+	}
 	path := filepath.Join(dataDir, "blocked.mp4")
 	if err := os.WriteFile(path, []byte("blocked"), 0o644); err != nil {
 		t.Fatalf("write file: %v", err)

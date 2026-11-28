@@ -570,3 +570,10 @@ func scanSourceCleanupManifest(scanner interface{ Scan(...any) error }) (*Source
 	}
 	return &manifest, nil
 }
+
+// ExportFileReferenced 检查在删除项目或导出记录后仍存在的受管导出引用。
+func (s *Store) ExportFileReferenced(file string) (bool, error) {
+	var exists bool
+	err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM exports WHERE file=?)", file).Scan(&exists)
+	return exists, err
+}

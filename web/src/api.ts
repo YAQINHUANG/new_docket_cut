@@ -605,11 +605,18 @@ export const duplicateProject = (pid: number) =>
     method: "POST",
     credentials: "include",
   }).then(j<Project>);
+export type CleanupDeleteResult = {
+  ok: boolean;
+  cleanup_status?: "completed" | "protected" | "pending";
+  cleanup_removed?: number;
+  cleanup_protected?: boolean;
+  cleanup_pending?: boolean;
+};
 export const deleteProject = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}`), {
     method: "DELETE",
     credentials: "include",
-  }).then(j<{ ok: boolean }>);
+  }).then(j<CleanupDeleteResult>);
 export const renameExport = (eid: number, name: string) =>
   fetchWithTimeout(apiUrl(`/api/exports/${eid}/rename`), {
     method: "PUT",
@@ -1000,7 +1007,7 @@ export const deleteOrphanSource = (pid: number, sid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/orphans/${sid}`), {
     method: "DELETE",
     credentials: "include",
-  }).then(j<{ ok: boolean }>);
+  }).then(j<CleanupDeleteResult>);
 
 // v5.10: 存储配额管理 — 分类统计详情 + 手动清理触发
 
@@ -1038,6 +1045,8 @@ export type StorageDetails = {
 export type CleanupResult = {
   deleted_files: number;
   freed_bytes: number;
+  protected_files?: number;
+  pending_files?: number;
   emergency_mode: boolean;
   categories: Record<string, { deleted: number; bytes: number }>;
   skipped?: boolean;

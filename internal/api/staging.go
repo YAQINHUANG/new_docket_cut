@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -21,8 +22,10 @@ const DefaultStagingCleanupAge = 24 * time.Hour
 
 // StagingCleanupResult 描述一次启动期 staging 扫描结果。
 type StagingCleanupResult struct {
-	Removed int
-	Failed  int
+	Removed   int
+	Protected int
+	Pending   int
+	Failed    int
 }
 
 // CleanupStaleStaging 清理服务异常退出后遗留的内部 staging 目录。
@@ -98,34 +101,49 @@ func openStagingDataRoot(dataDir string) (*os.Root, string, error) {
 	return root, abs, err
 }
 
-func createImportTaskStaging(dataDir, taskDir string) error {
+func createImportTaskStaging(dataDir, taskDir string) (*ownedStagingDir, error) {
 	if dataDir == "" {
 		dataDir = "."
 	}
 	if err := ensureDir(dataDir); err != nil {
-		return err
+		return nil, err
 	}
 	root, err := os.OpenRoot(dataDir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer root.Close()
 	dir := filepath.Dir(taskDir)
 	rel, err := filepath.Rel(dataDir, dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	parent, err := openTransferSubroot(root, rel)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer parent.Close()
 	name := filepath.Base(taskDir)
 	if err := parent.Mkdir(name, 0o700); err != nil {
-		return err
+		return nil, err
 	}
-	recordStagingOwnerAt(parent, name, "import-task/"+filepath.Base(dir), name)
-	return nil
+	kind := "import-task/" + filepath.Base(dir)
+	opened, err := openTransferComponent(parent, name, false)
+	if err != nil {
+		return nil, err
+	}
+	abs, err := filepath.Abs(taskDir)
+	if err != nil {
+		opened.Close()
+		return nil, err
+	}
+	info, err := opened.Lstat(".")
+	if err != nil {
+		opened.Close()
+		return nil, err
+	}
+	recordStagingOwnerAt(parent, name, kind, name, info)
+	return &ownedStagingDir{root: opened, info: info, path: abs, kind: kind, entries: make(map[string]ownedStagingEntry)}, nil
 }
 
 func recordStagingOwner(path, kind, name string) {
@@ -138,7 +156,10 @@ func recordStagingOwner(path, kind, name string) {
 		return
 	}
 	defer parent.Close()
-	recordStagingOwnerAt(parent, filepath.Base(path), kind, name)
+	entry := filepath.Base(path)
+	if info, err := parent.Lstat(entry); err == nil {
+		recordStagingOwnerAt(parent, entry, kind, name, info)
+	}
 }
 
 func optionalStagingSubroot(root *os.Root, name string) (*os.Root, error) {
@@ -172,7 +193,11 @@ func scanStagingDirectories(root *os.Root, kind string, validName func(string) b
 			result.Failed++
 			continue
 		}
-		if !info.IsDir() || now.Sub(info.ModTime()) <= maxAge || !hasStagingOwner(root, entry.Name(), kind, info) {
+		if !info.IsDir() || now.Sub(info.ModTime()) <= maxAge {
+			continue
+		}
+		if !hasStagingOwner(root, entry.Name(), kind, info) {
+			result.Protected++
 			continue
 		}
 		removeStaleStagingEntry(root, entry.Name(), kind, info, result)
@@ -181,15 +206,44 @@ func scanStagingDirectories(root *os.Root, kind string, validName func(string) b
 }
 
 func removeStaleStagingEntry(root *os.Root, name, kind string, info os.FileInfo, result *StagingCleanupResult) {
-	if info.IsDir() && !knownStagingContents(root, name, kind, info) {
+	if info.IsDir() && (!knownStagingContents(root, name, kind, info) ||
+		(strings.HasPrefix(kind, "import-task/") && !recordedImportMembers(root, name, info))) {
+		result.Protected++
 		return
 	}
 	if err := removeConfirmedCleanupEntry(root, name, info); err != nil {
 		log.Printf("staging_cleanup_kept kind=%s name=%s err=%v", kind, name, err)
-		result.Failed++
+		if errors.Is(err, errCleanupQuarantined) {
+			result.Pending++
+		} else {
+			result.Protected++
+		}
 		return
 	}
 	result.Removed++
+}
+
+func recordedImportMembers(parent *os.Root, name string, expected os.FileInfo) bool {
+	dir, err := openTransferComponent(parent, name, false)
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	info, err := dir.Lstat(".")
+	if err != nil || !os.SameFile(expected, info) {
+		return false
+	}
+	entries, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		info, err := dir.Lstat(entry.Name())
+		if err != nil || !hasStagingOwner(dir, entry.Name(), "import-member/"+name, info) {
+			return false
+		}
+	}
+	return true
 }
 
 func knownStagingContents(parent *os.Root, name, kind string, expected os.FileInfo) bool {
@@ -232,6 +286,11 @@ func isKnownStagingMember(kind, path string, entry fs.DirEntry) bool {
 			file, ok := strings.CutPrefix(path, "strip/")
 			return ok && entry.Type().IsRegular() && isStagingStripFrame(file)
 		}
+	case kind == "frames":
+		stem, ok := strings.CutSuffix(path, ".jpg")
+		sec, err := strconv.ParseFloat(stem, 64)
+		return ok && err == nil && sec >= 0 && !math.IsInf(sec, 0) &&
+			strconv.FormatFloat(sec, 'f', -1, 64) == stem && entry.Type().IsRegular()
 	case kind == "import-artifact/strip":
 		return entry.Type().IsRegular() && isStagingStripFrame(path)
 	default:
@@ -329,7 +388,11 @@ func cleanupStaleImportArtifact(root *os.Root, name, path, kind string, isDir bo
 		return
 	}
 	if (isDir && !info.IsDir()) || (!isDir && !info.Mode().IsRegular()) ||
-		now.Sub(info.ModTime()) <= maxAge || !hasStagingOwner(root, name, kind, info) {
+		now.Sub(info.ModTime()) <= maxAge {
+		return
+	}
+	if !hasStagingOwner(root, name, kind, info) {
+		result.Protected++
 		return
 	}
 	refs, countErr := st.CountSourcesByPath(path)
@@ -339,7 +402,11 @@ func cleanupStaleImportArtifact(root *os.Root, name, path, kind string, isDir bo
 		result.Failed++
 		return
 	}
-	if refs == 0 && !protected {
+	if protected {
+		result.Pending++
+	} else if refs > 0 {
+		result.Protected++
+	} else {
 		removeStaleStagingEntry(root, name, kind, info, result)
 	}
 }
@@ -378,24 +445,4 @@ func isManagedImportArtifactName(name, ext string, isDir bool) bool {
 		task = strings.TrimSuffix(task, "_480")
 	}
 	return ok && canonicalStagingNumber(id, 63, true) && isImportTaskName(task)
-}
-
-func removeStagingDir(kind, path string) error {
-	if err := os.RemoveAll(path); err != nil {
-		log.Printf("staging_cleanup_failed kind=%s name=%s err=%v", kind, filepath.Base(path), err)
-		return err
-	}
-	return nil
-}
-
-// removeStagingDirWithProcessLock 在任务结束时重新获取跨进程锁，
-// 防止启动扫描与长生命周期任务的清理动作交叉删除同一临时目录。
-func removeStagingDirWithProcessLock(dataDir, kind, path string) error {
-	release, err := acquireStagingProcessLock(context.Background(), dataDir)
-	if err != nil {
-		log.Printf("staging_cleanup_lock_failed kind=%s name=%s err=%v", kind, filepath.Base(path), err)
-		return err
-	}
-	defer release()
-	return removeStagingDir(kind, path)
 }

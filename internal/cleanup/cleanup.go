@@ -48,19 +48,30 @@ type Config struct {
 	CleanupThresholdBytes int64
 	// ShouldDelete 由调用方提供的回调，用于判断文件是否可删除。
 	// 返回 false 时跳过该文件（如 proxy 文件对应的 source 仍在 DB 中）。
-	// nil = 始终允许删除（仅按分类规则和年龄判断）。
+	// nil = 由 Remove 执行授权判断。
 	// 参数：category 文件分类（proxy/strip/waveform/...），absPath 文件绝对路径。
 	ShouldDelete func(category, absPath string) bool
 	// Remove 将引用校验与物理删除放进调用方持有的同一个路径 lease。
-	Remove func(category, absPath string, remove func() error) (bool, error)
+	Remove func(category, absPath string, expected os.FileInfo) (Disposition, error)
 }
+
+// Disposition 表示一个候选项的最终处理结果。
+type Disposition uint8
+
+const (
+	Protected Disposition = iota
+	Removed
+	Pending
+)
 
 // Result 是清理结果统计。
 type Result struct {
-	DeletedFiles  int                      `json:"deleted_files"`
-	FreedBytes    int64                    `json:"freed_bytes"`
-	EmergencyMode bool                     `json:"emergency_mode"`
-	Categories    map[string]CategoryStats `json:"categories"`
+	ProtectedFiles int                      `json:"protected_files"`
+	PendingFiles   int                      `json:"pending_files"`
+	DeletedFiles   int                      `json:"deleted_files"`
+	FreedBytes     int64                    `json:"freed_bytes"`
+	EmergencyMode  bool                     `json:"emergency_mode"`
+	Categories     map[string]CategoryStats `json:"categories"`
 	// Skipped 是否跳过清理（无需清理或配置无效）。
 	Skipped bool `json:"skipped,omitempty"`
 	// Reason 跳过或清理的原因，用于日志诊断。
@@ -168,12 +179,6 @@ func Run(ctx context.Context, cfg Config) (result *Result, err error) {
 			usage.Total, cfg.CleanupThresholdBytes, usage.Free)
 		return result, nil
 	}
-	root, err := os.OpenRoot(dataAbs)
-	if err != nil {
-		return result, err
-	}
-	defer root.Close()
-
 	result.EmergencyMode = emergency
 	log.Printf("cleanup: start emergency=%v targetFree=%d usage=%d free=%d",
 		emergency, targetFree, usage.Total, usage.Free)
@@ -199,45 +204,24 @@ func Run(ctx context.Context, cfg Config) (result *Result, err error) {
 		}
 		// 调用方校验（如 proxy 文件对应 source 仍在 DB 则跳过）
 		if cfg.ShouldDelete != nil && !cfg.ShouldDelete(c.category, c.absPath) {
+			result.ProtectedFiles++
 			continue
 		}
-		var removed bool
-		var rmErr error
-		remove := func() error {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			rel, err := filepath.Rel(dataAbs, c.absPath)
-			if err != nil {
-				return err
-			}
-			resolved, err := filepath.EvalSymlinks(c.absPath)
-			if err != nil {
-				return err
-			}
-			if resolved != c.absPath {
-				return fmt.Errorf("cleanup candidate directory changed")
-			}
-			current, err := root.Lstat(rel)
-			if err != nil {
-				return err
-			}
-			if !os.SameFile(c.info, current) || !current.Mode().IsRegular() {
-				return fmt.Errorf("cleanup candidate changed")
-			}
-			return root.Remove(rel)
-		}
+		outcome := Protected
 		if cfg.Remove != nil {
-			removed, rmErr = cfg.Remove(c.category, c.absPath, remove)
-		} else {
-			rmErr = remove()
-			removed = rmErr == nil
+			var err error
+			outcome, err = cfg.Remove(c.category, c.absPath, c.info)
+			if err != nil {
+				log.Printf("cleanup: retained candidate: %v", err)
+			}
 		}
-		if rmErr != nil {
-			log.Printf("cleanup: remove failed: %v", rmErr)
+		switch outcome {
+		case Pending:
+			result.PendingFiles++
 			continue
-		}
-		if !removed {
+		case Removed:
+		default:
+			result.ProtectedFiles++
 			continue
 		}
 		deleted += c.size

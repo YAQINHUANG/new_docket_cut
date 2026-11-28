@@ -7,6 +7,7 @@
 // v5.12.1 P1-doc-1 修复：对齐规格文档 4 类（不含 file_frames）
 
 import { memo, useEffect, useState, useCallback, useRef } from "react";
+import { formatCleanupDelete } from "./utils/cleanupStatus";
 import { getStorage, deleteOrphanSource, getStorageDetails, cleanupStorage, transferStorage, cancelTransferStorage, type OrphanItem, type StorageDetails, type StorageCategory, type StorageTransferCategory } from "./api";
 import { formatError } from "./utils/formatError";
 
@@ -293,7 +294,8 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
     setConfirmingId(null);
     setDeleting(true);
     try {
-      await deleteOrphanSource(projectId, sid);
+      const result = await deleteOrphanSource(projectId, sid);
+      if (mountedRef.current) onSuccess?.(formatCleanupDelete(result, "素材记录"));
       await refresh();
     } catch (e) {
       if (hasHTTPStatus(e, 409)) {
@@ -308,7 +310,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
     } finally {
       setDeleting(false);
     }
-  }, [online, confirmingId, projectId, refresh, onError]);
+  }, [online, confirmingId, projectId, refresh, onError, onSuccess]);
 
   // v5.11: 一键 LRU 清理 - 预估弹窗两步流程
   // 第一步：点击「一键清理」→ 拉取最新 details → 计算预估释放大小 → 显示弹窗
@@ -405,13 +407,16 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       } else {
         // 清理完成后刷新详情
         await refresh();
-        // v5.12.2 P1-3 修复：成功信息走 onSuccess 通道（绿色 toast），不再走 onError 红色错误通道
-        const freed = result.deleted_files ?? 0;
-        if (freed > 0) {
-          onSuccess?.(`清理完成：删除 ${freed} 个文件`);
-        } else {
-          onSuccess?.("清理完成：无文件需要删除");
-        }
+        if (!mountedRef.current) return;
+        const deleted = result.deleted_files ?? 0;
+        const protectedCount = result.protected_files ?? 0;
+        const pending = result.pending_files ?? 0;
+        const parts: string[] = [];
+        if (deleted > 0) parts.push(`已清理 ${deleted} 个文件，释放 ${fmtSize(result.freed_bytes ?? 0)}`);
+        if (protectedCount > 0) parts.push(`${protectedCount} 个受保护文件已保留`);
+        if (pending > 0) parts.push(`${pending} 个文件待恢复`);
+        const headline = pending > 0 ? "清理待恢复" : "清理完成";
+        onSuccess?.(parts.length ? `${headline}：${parts.join("，")}` : "清理完成：无文件需要删除");
       }
     } catch (e) {
       onError?.(formatError(
@@ -1055,7 +1060,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
             ⚠ 清理预估
           </div>
           <div style={{ color: "#ddd", marginBottom: 8 }}>
-            预计释放 <b style={{ color: "#ffb74d" }}>{fmtSize(cleanupEstimate.totalBytes)}</b>
+            清理候选上限 <b style={{ color: "#ffb74d" }}>{fmtSize(cleanupEstimate.totalBytes)}</b>
             {cleanupEstimate.emergency && (
               <span style={{ color: "var(--color-viz-warning-text)", marginLeft: 6 }}>（紧急模式：将清理全部导出文件）</span>
             )}
