@@ -52,6 +52,41 @@ describe("ExportedList", () => {
     await waitFor(() => expect(api.deleteAllExports).toHaveBeenCalledWith(5));
   });
 
+  it.each([
+    { result: { ok: true, cleanup_status: "completed", cleanup_removed: 1 }, message: "导出记录已删除，已清理 1 个文件" },
+    { result: { ok: true, cleanup_status: "completed", cleanup_removed: 0 }, message: "导出记录已删除" },
+    { result: { ok: true, cleanup_status: "protected" }, message: "导出记录已删除，受保护文件已保留" },
+    { result: { ok: true, cleanup_status: "pending" }, message: "导出记录已删除，仍有文件待恢复" },
+  ] satisfies { result: api.CleanupDeleteResult; message: string }[])(
+    "删除最后一条后保留后端结果 $message",
+    async ({ result, message }) => {
+      vi.mocked(api.listExports).mockResolvedValueOnce([records[0]]).mockResolvedValue([]);
+      vi.mocked(api.deleteExport).mockResolvedValueOnce(result);
+      render(<ExportedList projectId={5} />);
+      await screen.findByText("#2");
+      fireEvent.click(screen.getByRole("button", { name: "删除" }));
+      expect(await screen.findByRole("status")).toHaveTextContent(message);
+      expect(screen.getByRole("status").textContent).toBe(message);
+      expect(screen.queryByText("#2")).toBeNull();
+      expect(screen.queryByRole("button", { name: "全部删除" })).toBeNull();
+    },
+  );
+
+  it("批量删除清空列表后显示已清理、受保护和待恢复", async () => {
+    vi.mocked(api.listExports).mockResolvedValueOnce(records).mockResolvedValue([]);
+    vi.mocked(api.deleteAllExports).mockResolvedValueOnce({
+      ok: true, cleanup_status: "pending", cleanup_removed: 1, cleanup_protected: true, cleanup_pending: true,
+    });
+    render(<ExportedList projectId={5} />);
+    fireEvent.click(await screen.findByRole("button", { name: "全部删除" }));
+    fireEvent.click(screen.getByRole("button", { name: "再次点击确认" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "导出记录已删除，已清理 1 个文件，受保护文件已保留，仍有文件待恢复",
+    );
+    expect(screen.queryByText("#2")).toBeNull();
+    expect(screen.queryByText("#1")).toBeNull();
+  });
+
   // ---- 切片35 Task 1.2 二次确认 3 秒自动复位 ----
   it("全部删除确认态 3 秒后自动复位", async () => {
     (api.listExports as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(records);
@@ -104,8 +139,53 @@ describe("ExportedList", () => {
     rerender(<ExportedList projectId={6} />);
     // 确认态必须复位，且不得误删新项目
     expect(screen.queryByRole("button", { name: "再次点击确认" })).toBeNull();
-    expect(screen.getByRole("button", { name: "全部删除" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "全部删除" })).toBeTruthy();
     expect(api.deleteAllExports).not.toHaveBeenCalled();
+  });
+
+  it.each(["single", "batch"] as const)("切换项目后忽略旧项目的 %s 删除响应", async (mode) => {
+    let complete!: (result: api.CleanupDeleteResult) => void;
+    const deletion = new Promise<api.CleanupDeleteResult>((resolve) => { complete = resolve; });
+    const list = vi.mocked(api.listExports);
+    list.mockImplementation(async (id) => id === 5 ? [records[0]] : [{ ...records[0], id: 9, project_id: 6 }]);
+    vi.mocked(mode === "single" ? api.deleteExport : api.deleteAllExports).mockReturnValueOnce(deletion);
+    const { rerender } = render(<ExportedList projectId={5} />);
+    await screen.findByText("#2");
+    if (mode === "single") {
+      fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "全部删除" }));
+      fireEvent.click(screen.getByRole("button", { name: "再次点击确认" }));
+    }
+
+    rerender(<ExportedList projectId={6} />);
+    await screen.findByText("#9");
+    await act(async () => complete({ ok: true, cleanup_status: "protected" }));
+    expect(list.mock.calls).toEqual([[5], [6]]);
+    expect(screen.getByText("#9")).toBeInTheDocument();
+    expect(screen.queryByText("#2")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("切换项目后忽略旧项目删除触发的延迟刷新", async () => {
+    let complete!: (list: api.ExportRecord[]) => void;
+    const refresh = new Promise<api.ExportRecord[]>((resolve) => { complete = resolve; });
+    const list = vi.mocked(api.listExports);
+    list.mockResolvedValueOnce(records).mockReturnValueOnce(refresh)
+      .mockResolvedValue([{ ...records[0], id: 9, project_id: 6 }]);
+    vi.mocked(api.deleteExport).mockResolvedValueOnce({ ok: true, cleanup_status: "protected" });
+    const { rerender } = render(<ExportedList projectId={5} />);
+    await screen.findByText("#2");
+    fireEvent.click(screen.getAllByRole("button", { name: "删除" })[0]);
+    expect(await screen.findByRole("status")).toHaveTextContent("受保护文件已保留");
+    expect(list.mock.calls).toEqual([[5], [5]]);
+
+    rerender(<ExportedList projectId={6} />);
+    await screen.findByText("#9");
+    await act(async () => complete([records[1]]));
+    expect(screen.getByText("#9")).toBeInTheDocument();
+    expect(screen.queryByText("#1")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   // v4.9 P2-FE-1: A→B→C 竞态，旧 listExports 不覆盖新项目

@@ -36,7 +36,7 @@ type storageTransferResponse struct {
 
 // TestStorageTransferHandler 验证正常转移 proxy 文件到 target_dir（v5.12 P-06）。
 func TestStorageTransferHandler(t *testing.T) {
-	tmp := t.TempDir()
+	tmp := canonicalTransferTempDir(t)
 	st, _ := store.Open(":memory:")
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
 
@@ -47,7 +47,7 @@ func TestStorageTransferHandler(t *testing.T) {
 	os.WriteFile(filepath.Join(proxyDir, "2.mp4"), []byte("proxy2"), 0o644)
 
 	// target_dir 在 tmp 之外（模拟转移到 HDD）
-	targetDir := t.TempDir()
+	targetDir := canonicalTransferTempDir(t)
 
 	deps := Deps{
 		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
@@ -194,7 +194,7 @@ func TestStorageTransferHandlerRelativePath(t *testing.T) {
 // TestStorageTransferHandlerUpdatesDB 验证转移后 DB 中 proxy_path 更新到新路径（v5.12 P-06）。
 // 设计：DB 路径必须更新避免后续 cleanup 误删；proxy_path 更新到 target_dir/proxy/<id>.mp4。
 func TestStorageTransferHandlerUpdatesDB(t *testing.T) {
-	tmp := t.TempDir()
+	tmp := canonicalTransferTempDir(t)
 	st, _ := store.Open(":memory:")
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
 
@@ -210,7 +210,7 @@ func TestStorageTransferHandlerUpdatesDB(t *testing.T) {
 	// 更新 DB proxy_path 为旧路径
 	st.UpdateSourceProxy(src.ID, proxyPath, 5.0, "ready")
 
-	targetDir := t.TempDir()
+	targetDir := canonicalTransferTempDir(t)
 
 	deps := Deps{
 		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
@@ -265,7 +265,7 @@ func TestStorageTransferHandlerUpdatesDB(t *testing.T) {
 // TestStorageTransferHandlerFailedFile 验证单个文件转移失败不中断（v5.12 P-06）。
 // 设计：单个文件转移失败（如权限不足）不应中断整体转移流程，失败文件记录到 failed_files 数组。
 func TestStorageTransferHandlerFailedFile(t *testing.T) {
-	tmp := t.TempDir()
+	tmp := canonicalTransferTempDir(t)
 	st, _ := store.Open(":memory:")
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
 
@@ -279,7 +279,7 @@ func TestStorageTransferHandlerFailedFile(t *testing.T) {
 	os.Chmod(badFile, 0o000)       // 无读写权限
 	defer os.Chmod(badFile, 0o644) // 恢复权限便于清理
 
-	targetDir := t.TempDir()
+	targetDir := canonicalTransferTempDir(t)
 
 	deps := Deps{
 		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,

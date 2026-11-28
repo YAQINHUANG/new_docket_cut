@@ -416,12 +416,12 @@ export const deleteExport = (eid: number) =>
   fetchWithTimeout(apiUrl(`/api/exports/${eid}`), {
     method: "DELETE",
     credentials: "include",
-  }).then(j<{ ok: boolean }>);
+  }).then(j<CleanupDeleteResult>);
 export const deleteAllExports = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/exports`), {
     method: "DELETE",
     credentials: "include",
-  }).then(j<{ ok: boolean }>);
+  }).then(j<CleanupDeleteResult>);
 
 // cancelExport v5.15 P-07: 取消运行中的导出任务。
 // 后端 close(exportCancelChs[eid]) 后 goroutine 检测到信号退出 ffmpeg；
@@ -605,11 +605,18 @@ export const duplicateProject = (pid: number) =>
     method: "POST",
     credentials: "include",
   }).then(j<Project>);
+export type CleanupDeleteResult = {
+  ok: boolean;
+  cleanup_status?: "completed" | "protected" | "pending";
+  cleanup_removed?: number;
+  cleanup_protected?: boolean;
+  cleanup_pending?: boolean;
+};
 export const deleteProject = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}`), {
     method: "DELETE",
     credentials: "include",
-  }).then(j<{ ok: boolean }>);
+  }).then(j<CleanupDeleteResult>);
 export const renameExport = (eid: number, name: string) =>
   fetchWithTimeout(apiUrl(`/api/exports/${eid}/rename`), {
     method: "PUT",
@@ -1000,7 +1007,7 @@ export const deleteOrphanSource = (pid: number, sid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/orphans/${sid}`), {
     method: "DELETE",
     credentials: "include",
-  }).then(j<{ ok: boolean }>);
+  }).then(j<CleanupDeleteResult>);
 
 // v5.10: 存储配额管理 — 分类统计详情 + 手动清理触发
 
@@ -1017,6 +1024,7 @@ export type StorageCategory =
 
 // StorageDetails /api/storage/details 返回结构
 export type StorageDetails = {
+  transfer_recovery_pending?: number;
   total_bytes: number;
   free_bytes: number;
   disk_total_bytes: number;
@@ -1037,6 +1045,8 @@ export type StorageDetails = {
 export type CleanupResult = {
   deleted_files: number;
   freed_bytes: number;
+  protected_files?: number;
+  pending_files?: number;
   emergency_mode: boolean;
   categories: Record<string, { deleted: number; bytes: number }>;
   skipped?: boolean;
@@ -1071,8 +1081,14 @@ export type StorageTransferCategory = "proxy" | "strip" | "waveform" | "frames";
 // v5.12.1 新增 updated_sources / db_update_error 字段（对齐规格文档 §2.4 + 后端事务化更新）
 // v5.13 P2-1: 新增 failed_files_truncated 字段消费（后端 v5.12.2 已实现，超 1000 条截断计数）
 export type StorageTransferResult = {
+  status?: "completed" | "partial" | "canceled" | "recovery_pending";
+  canceled?: boolean;
+  recovery_pending?: boolean;
+  failure_code?: string;
+  operation_id?: string;
   transferred_files: number;
   transferred_bytes: number;
+  freed_bytes?: number;
   failed_files: string[];
   // failed_files_truncated 表示 failed_files 数组因超过 1000 项上限被截断的数量；
   // 0 或 undefined 表示无截断；> 0 时前端应在 toast 中追加「(已截断 N 条)」提示用户。
@@ -1083,24 +1099,22 @@ export type StorageTransferResult = {
 
 // transferStorage 手动转移 dataDir/<category> 下文件到 target_dir/<category>/ (v5.12 P-06)。
 // 用户主动触发（符合 P-06「手动清理」要求）；转移非删除，文件保留在 target_dir。
-// 后端 filepath.Walk + os.Rename 可能耗时较长，前端超时 130s 对齐 cleanupStorage。
+// 同一次界面操作的所有分类共用 operationId。前端超时 130s 对齐 cleanupStorage。
 export const transferStorage = (
   category: StorageTransferCategory,
   targetDir: string,
+  operationId?: string,
 ) =>
   post(
     apiUrl("/api/storage/transfer"),
-    { category, target_dir: targetDir },
+    { category, target_dir: targetDir, operation_id: operationId },
     130000,
   ).then(j<StorageTransferResult>);
 
-// cancelTransferStorage 取消进行中的转移任务 (v5.13 P2-5)。
-// 后端 close(transferCancelCh) 后 Walk 回调检测到信号立即 return filepath.SkipAll，
-// 已转移文件保留在 target_dir 不回滚；未转移文件保留在源位置。
-// 多次调用幂等（已取消时仍返回 200）；无转移进行时返回 409。
-// 短超时 10s（仅发送 close 信号，不阻塞用户）。
-export const cancelTransferStorage = () =>
-  post(apiUrl("/api/storage/transfer/cancel"), {}, 10000).then(
+// cancelTransferStorage 按 operationId 取消整次转移，重复发送取消信号是幂等的。
+// 当前分类的响应报告已提交资产和取消结果。未传 ID 时以服务端当前进行的转移为准。
+export const cancelTransferStorage = (operationId?: string) =>
+  post(apiUrl("/api/storage/transfer/cancel"), { operation_id: operationId }, 10000).then(
     j<{ ok: boolean; canceled: boolean }>,
   );
 
