@@ -55,7 +55,7 @@ export const ClipToolbar = memo(function ClipToolbar({
       <button style={btn} disabled={!hasClip} onClick={() => {
         const input = durationInput.current;
         if (input?.reportValidity()) onFreeze?.(input.valueAsNumber);
-      }} aria-label="定格当前帧">{freezeDuration ? "更新定格" : "❄ 定格"}</button>
+      }} aria-label="定格当前帧" title={freezeDuration ? "更新定格时长" : "按设置的时长定格当前帧"}>{freezeDuration ? "更新定格" : "❄ 定格"}</button>
       <button style={btn} disabled={!hasClip} onClick={onReplace} title="替换素材源：保留时间线位置和变换，只替换视频素材" aria-label="替换素材源">替换</button>
       <button
         style={activeBtnScale}
