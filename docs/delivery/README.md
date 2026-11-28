@@ -14,16 +14,16 @@
 
 ## 2. 阶段入口
 
-各任务单保存在对应阶段分支。PR编号在创建后登记，实时入口以总控PR #8为准。
+六个阶段Draft PR均已建立，任务单保存在各自分支；下面链接是实际GitHub入口。后续执行状态以各PR及总控PR #8的最新记录为准。
 
 | 阶段 | 用户将得到的结果 | PR | 任务单 | 当前状态 | 预计有效工程日 |
 | --- | --- | --- | --- | --- | --- |
-| S1 文件安全 | 清理/转移/取消/失败后，应保留素材仍可用 | 建立中 | [S1任务单](https://github.com/YAQINHUANG/new_docket_cut/blob/codex/s1-file-safety-20261128/docs/delivery/stages/S1-file-safety.md) | 可执行，尚未实施 | 4–7 |
-| S2 编辑历史 | 撤销/重做/保存/断线/重开不损坏编辑 | 建立中 | [S2任务单](https://github.com/YAQINHUANG/new_docket_cut/blob/codex/s2-edit-history-20261128/docs/delivery/stages/S2-edit-history.md) | 待S1审核通过，尚未实施 | 5–8 |
-| S3 编辑与导出 | 正确剪辑、保存并生成画面/声音正确的成片 | 建立中 | [S3任务单](https://github.com/YAQINHUANG/new_docket_cut/blob/codex/s3-edit-export-20261128/docs/delivery/stages/S3-edit-export.md) | 待S2审核通过，尚未实施 | 3–5 |
-| S4 性能与弱网 | 预览/拖动/播放/升级达到既定速度与稳定性 | 建立中 | [S4任务单](https://github.com/YAQINHUANG/new_docket_cut/blob/codex/s4-performance-offline-20261128/docs/delivery/stages/S4-performance-offline.md) | 待S3审核通过，尚未实施 | 2–4 |
-| S5 真实环境 | 在目标NAS与鸿蒙手机走通完整使用链路 | 建立中 | [S5任务单](https://github.com/YAQINHUANG/new_docket_cut/blob/codex/s5-real-environment-20261128/docs/delivery/stages/S5-real-environment.md) | 待S4审核和真实条件，尚未实施 | 3–5 |
-| S6 最终交付 | 同版本体验验收，具备使用/备份/恢复/升级说明 | 建立中 | [S6任务单](https://github.com/YAQINHUANG/new_docket_cut/blob/codex/s6-release-handoff-20261128/docs/delivery/stages/S6-release-handoff.md) | 待S5审核通过，尚未实施 | 1–2 |
+| S1 文件安全 | 清理/转移/取消/失败后，应保留素材仍可用 | [PR #9](https://github.com/YAQINHUANG/new_docket_cut/pull/9) | [S1任务单](https://github.com/YAQINHUANG/new_docket_cut/blob/codex/s1-file-safety-20261128/docs/delivery/stages/S1-file-safety.md) | 可执行，尚未实施 | 4–7 |
+| S2 编辑历史 | 撤销/重做/保存/断线/重开不损坏编辑 | [PR #10](https://github.com/YAQINHUANG/new_docket_cut/pull/10) | [S2任务单](https://github.com/YAQINHUANG/new_docket_cut/blob/codex/s2-edit-history-20261128/docs/delivery/stages/S2-edit-history.md) | 待S1审核通过，尚未实施 | 5–8 |
+| S3 编辑与导出 | 正确剪辑、保存并生成画面/声音正确的成片 | [PR #11](https://github.com/YAQINHUANG/new_docket_cut/pull/11) | [S3任务单](https://github.com/YAQINHUANG/new_docket_cut/blob/codex/s3-edit-export-20261128/docs/delivery/stages/S3-edit-export.md) | 待S2审核通过，尚未实施 | 3–5 |
+| S4 性能与弱网 | 预览/拖动/播放/升级达到既定速度与稳定性 | [PR #12](https://github.com/YAQINHUANG/new_docket_cut/pull/12) | [S4任务单](https://github.com/YAQINHUANG/new_docket_cut/blob/codex/s4-performance-offline-20261128/docs/delivery/stages/S4-performance-offline.md) | 待S3审核通过，尚未实施 | 2–4 |
+| S5 真实环境 | 在目标NAS与鸿蒙手机走通完整使用链路 | [PR #13](https://github.com/YAQINHUANG/new_docket_cut/pull/13) | [S5任务单](https://github.com/YAQINHUANG/new_docket_cut/blob/codex/s5-real-environment-20261128/docs/delivery/stages/S5-real-environment.md) | 待S4审核和真实条件，尚未实施 | 3–5 |
+| S6 最终交付 | 同版本体验验收，具备使用/备份/恢复/升级说明 | [PR #14](https://github.com/YAQINHUANG/new_docket_cut/pull/14) | [S6任务单](https://github.com/YAQINHUANG/new_docket_cut/blob/codex/s6-release-handoff-20261128/docs/delivery/stages/S6-release-handoff.md) | 待S5审核通过，尚未实施 | 1–2 |
 
 合计仍为原审核估算的18–31个有效工程日，外部等待另计；S1/S2结束后按实际结果重估。这不是发布日期承诺，不通过压缩测试、放宽指标或增加未授权并行任务来凑日期。
 
