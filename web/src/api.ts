@@ -99,6 +99,7 @@ export type Clip = {
   fade_in_sec?: number;
   fade_out_sec?: number;
   reverse?: boolean;
+  freeze_duration_sec?: number;
 };
 export type ClipTransform = {
   tx: number;
@@ -279,6 +280,8 @@ export const pasteClip = (
     source_id: number;
     in_frame: number;
     out_frame: number;
+    freeze_duration_sec?: number;
+    reverse?: boolean;
     after_clip_id: number;
   },
 ) =>
@@ -293,6 +296,8 @@ export const pasteClipCrossProject = (
     quick_hash: string;
     in_frame: number;
     out_frame: number;
+    freeze_duration_sec?: number;
+    reverse?: boolean;
     after_clip_id: number;
   },
 ) =>
@@ -537,6 +542,13 @@ export const fileFrameURL = (path: string) =>
 export const sourceFrameURL = (pid: number, sid: number, sec: number) =>
   apiUrl(`/api/projects/${pid}/sources/${sid}/frame?sec=${sec}`);
 // 切片51 新增 URL helper：替代 PreviewPlayer/SourcePreviewModal 中硬编码的 /files/proxy/ 路径
+export async function loadReversePreview(projectId: number, clipId: number, signal: AbortSignal): Promise<Blob> {
+  const response = await fetchWithTimeout(apiUrl(`/api/projects/${projectId}/clips/${clipId}/reverse-preview`), {
+    method: "POST", credentials: "include", signal,
+  }, 185000);
+  if (!response.ok) await j(response);
+  return response.blob();
+}
 export const proxyMediaURL = (sourceId: number, quality?: "480" | "720") =>
   apiUrl(
     quality
@@ -696,8 +708,8 @@ export const renameExport = (eid: number, name: string) =>
   }).then(j<{ file: string }>);
 
 // 冻结帧：在指定帧处插入冻结帧片段，返回更新后的 clips
-export const freezeClip = (pid: number, cid: number, frame: number) =>
-  post(apiUrl(`/api/projects/${pid}/clips/${cid}/freeze`), { frame }).then(
+export const freezeClip = (pid: number, cid: number, frame: number, durationSec?: number) =>
+  post(apiUrl(`/api/projects/${pid}/clips/${cid}/freeze`), { frame, duration_sec: durationSec }).then(
     j<{ clips: Clip[]; warning?: string }>,
   );
 
@@ -766,14 +778,15 @@ export const addKeyframe = (
 export const updateKeyframe = (
   pid: number,
   kid: number,
-  value: number,
+  value?: number,
   easing?: string,
+  timeSec?: number,
 ) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/keyframes/${kid}`), {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     credentials: "include",
-    body: JSON.stringify(easing !== undefined ? { value, easing } : { value }),
+    body: JSON.stringify({ value, easing, time_sec: timeSec }),
   }).then(j<{ ok: boolean }>);
 export const deleteKeyframe = (pid: number, kid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/keyframes/${kid}`), {

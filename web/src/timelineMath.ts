@@ -64,8 +64,22 @@ export const fpsOfClip = (clip: Clip, sources: Source[]): number => {
 // 单段在时间线上的时长(秒)。调速片段时长 = 帧时长 / speed。
 export function clipDurSec(clip: Clip, sources: Source[]): number {
   const speed = clip.speed && clip.speed > 0 ? clip.speed : 1;
-  return (clip.out_frame - clip.in_frame) / fpsOfClip(clip, sources) / speed;
+  return clip.freeze_duration_sec || (clip.out_frame - clip.in_frame) / fpsOfClip(clip, sources) / speed;
 }
+// 源帧是半开区间 [in, out)。倒放从最后一帧开始；定格始终选同一源帧。
+export function sourceFrameAt(clip: Clip, offsetSec: number, fps: number): number {
+  if (clip.freeze_duration_sec) return clip.in_frame;
+  const relative = offsetSec * fps * (clip.speed ?? 1);
+  const offset = clip.reverse ? Math.floor(relative + 1e-7) : Math.round(relative);
+  const frame = clip.reverse ? clip.out_frame - 1 - offset : clip.in_frame + offset;
+  return Math.max(clip.in_frame, Math.min(clip.out_frame - 1, frame));
+}
+
+function frameLength(clip: Clip, sources: Source[]): number {
+  if (!clip.freeze_duration_sec) return clip.out_frame - clip.in_frame;
+  return Math.max(1, Math.ceil(clip.freeze_duration_sec * fpsOfClip(clip, sources) - 1e-7));
+}
+
 // 各段起点(秒)累计。
 export function clipStartsSec(clips: Clip[], sources: Source[]): number[] {
   const starts: number[] = [];
@@ -95,7 +109,7 @@ export function stepFrameSec(clips: Clip[], sources: Source[], sec: number, fram
   if (!current) return sec;
   const clipIndex = clips.indexOf(current);
   const clip = current;
-  const length = clip.out_frame - clip.in_frame;
+  const length = frameLength(clip, sources);
   const offset = Math.max(0, (sec - starts[clipIndex]) * fpsOfClip(clip, sources) * (clip.speed && clip.speed > 0 ? clip.speed : 1));
   // 浮点误差不会把整帧边界视作上一帧。
   const frame = frames > 0 ? Math.floor(offset + 1e-7) : Math.ceil(offset - 1e-7);
@@ -103,14 +117,14 @@ export function stepFrameSec(clips: Clip[], sources: Source[], sec: number, fram
   let i = clipIndex;
   while (target < 0 && i > 0) {
     i--;
-    target += clips[i].out_frame - clips[i].in_frame;
+    target += frameLength(clips[i], sources);
   }
-  while (i < clips.length - 1 && target >= clips[i].out_frame - clips[i].in_frame) {
-    target -= clips[i].out_frame - clips[i].in_frame;
+  while (i < clips.length - 1 && target >= frameLength(clips[i], sources)) {
+    target -= frameLength(clips[i], sources);
     i++;
   }
   const dest = clips[i];
-  const last = Math.max(0, dest.out_frame - dest.in_frame - 1);
+  const last = Math.max(0, frameLength(dest, sources) - 1);
   return starts[i] + Math.min(last, Math.max(target, 0)) / (fpsOfClip(dest, sources) * (dest.speed && dest.speed > 0 ? dest.speed : 1));
 }
 // 秒 ↔ 像素（秒为连续量，不取整）。

@@ -424,3 +424,43 @@ func TestS3MixedHistoryFiftyStepsReopenUndoRedo(t *testing.T) {
 		compare(step)
 	}
 }
+
+func TestS3FreezeDurationRollbackWithGeometry(t *testing.T) {
+	srv, st := historyTestServer(t)
+	client := historyTestClient(t, srv)
+	base, _, _ := seededHistoryProject(t, srv, st, client, 1)
+	before := readHistoryHTTP(t, client, base+"/clips")
+	clip := before.Clips[0]
+	keyPath := fmt.Sprintf("/clips/%d/keyframes", clip.ID)
+	s3Edit(t, client, base, http.MethodPost, keyPath, `{"property":"rotation","time_sec":0,"value":0}`, 201)
+	s3Edit(t, client, base, http.MethodPost, keyPath, `{"property":"rotation","time_sec":1,"value":90}`, 201)
+	before = readHistoryHTTP(t, client, base+"/clips")
+	if _, err := st.Exec(`CREATE TRIGGER reject_freeze_effect BEFORE UPDATE OF rotation ON clips
+        WHEN new.freeze_duration_sec > 0
+        BEGIN SELECT RAISE(ABORT,'simulated geometry write failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	route := fmt.Sprintf("/clips/%d/freeze", clip.ID)
+	s3Edit(t, client, base, http.MethodPost, route, `{"frame":15,"duration_sec":0.6}`, http.StatusInternalServerError)
+	failed := readHistoryHTTP(t, client, base+"/clips")
+	if failed.Version != before.Version || len(failed.Clips) != 1 || failed.Clips[0] != before.Clips[0] {
+		t.Fatalf("failed transaction changed state %+v", failed)
+	}
+	if _, err := st.Exec("DROP TRIGGER reject_freeze_effect"); err != nil {
+		t.Fatal(err)
+	}
+	s3Edit(t, client, base, http.MethodPost, route, `{"frame":15,"duration_sec":0.6}`, 200)
+	after := readHistoryHTTP(t, client, base+"/clips")
+	if len(after.Clips) != 3 || after.Clips[1].FreezeDurationSec != 0.6 || after.Clips[1].Rotation != 45 {
+		t.Fatalf("expected one atomic held image with evaluated rotation: %+v", after.Clips)
+	}
+	submitFreshHistory(t, client, base, "undo", "s3-failed-freeze-then-undo").Body.Close()
+	restored := readHistoryHTTP(t, client, base+"/clips")
+	if len(restored.Clips) != 1 || restored.Clips[0] != before.Clips[0] {
+		t.Fatalf("undo must restore original clip %+v", restored.Clips)
+	}
+	keys, err := st.ListKeyframes(clip.ID)
+	if err != nil || len(keys) != 2 || keys[1].TimeSec != 1 || keys[1].Value != 90 {
+		t.Fatalf("undo must restore geometry keys %+v %v", keys, err)
+	}
+}

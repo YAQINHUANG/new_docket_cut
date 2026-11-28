@@ -508,7 +508,7 @@ func (s *Store) migrateKeyframeHistory() error {
 		return err
 	}
 	defer tx.Rollback()
-	const invalid = "property NOT IN ('brightness','contrast','saturation')"
+	const invalid = "property NOT IN ('tx','ty','scale','rotation','brightness','contrast','saturation')"
 	rows, err := tx.Query("SELECT DISTINCT c.project_id FROM keyframes k JOIN clips c ON c.id=k.clip_id WHERE k." + invalid)
 	if err != nil {
 		return err
@@ -533,7 +533,7 @@ func (s *Store) migrateKeyframeHistory() error {
 		filtered := snapshot.Keyframes[:0]
 		for _, frame := range snapshot.Keyframes {
 			switch frame.Property {
-			case "brightness", "contrast", "saturation":
+			case "tx", "ty", "scale", "rotation", "brightness", "contrast", "saturation":
 				filtered = append(filtered, frame)
 			}
 		}

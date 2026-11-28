@@ -135,7 +135,8 @@ type Clip struct {
 	FadeInSec  float64 `json:"fade_in_sec"`
 	FadeOutSec float64 `json:"fade_out_sec"`
 	// 倒放 (L-15)
-	Reverse bool `json:"reverse"`
+	Reverse           bool    `json:"reverse"`
+	FreezeDurationSec float64 `json:"freeze_duration_sec,omitempty"`
 }
 
 type ClipInput struct {
@@ -165,7 +166,8 @@ type ClipInput struct {
 	FadeInSec  float64 `json:"fade_in_sec"`
 	FadeOutSec float64 `json:"fade_out_sec"`
 	// 倒放 (L-15)
-	Reverse bool `json:"reverse"`
+	Reverse           bool    `json:"reverse"`
+	FreezeDurationSec float64 `json:"freeze_duration_sec,omitempty"`
 }
 
 // Keyframe 表示片段某属性的关键帧动画节点 (L-20)。
@@ -417,6 +419,7 @@ func OpenWithProjectFPS(path string, defaultFPS int) (*Store, error) {
 		{"fade_in_sec", "REAL NOT NULL DEFAULT 0"},
 		{"fade_out_sec", "REAL NOT NULL DEFAULT 0"},
 		{"reverse", "INTEGER NOT NULL DEFAULT 0"},
+		{"freeze_duration_sec", "REAL NOT NULL DEFAULT 0 CHECK(freeze_duration_sec BETWEEN 0 AND 30)"},
 	}); err != nil {
 		return nil, err
 	}
@@ -505,7 +508,7 @@ var requiredSchemaChecks = []struct {
 }{
 	{"projects", `SELECT id,name,version,aspect_ratio,history_epoch,project_fps FROM projects LIMIT 0`},
 	{"sources", `SELECT id,project_id,path,proxy_path,duration_sec,status,import_generation,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path FROM sources LIMIT 0`},
-	{"clips", `SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse FROM clips LIMIT 0`},
+	{"clips", `SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse,freeze_duration_sec FROM clips LIMIT 0`},
 	{"snaps", `SELECT project_id,stack,seq,json FROM snaps LIMIT 0`},
 	{"history_receipts", `SELECT operation_id,protocol,project_id,action,expected_version,expected_epoch,outcome,version,epoch FROM history_receipts LIMIT 0`},
 	{"exports", `SELECT id,project_id,file,params,created_at,status,error_code,last_error,finished_at,retry_count,progress FROM exports LIMIT 0`},
@@ -795,8 +798,8 @@ func (s *Store) duplicateProjectDataLocked(ctx context.Context, srcPID, dstPID i
 		if fitMode == "" {
 			fitMode = "contain"
 		}
-		r, err := tx.Exec(`INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			dstPID, newSourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), c.Volume, c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse)
+		r, err := tx.Exec(`INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse,freeze_duration_sec) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			dstPID, newSourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), c.Volume, c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.FreezeDurationSec)
 		if err != nil {
 			return nil, fmt.Errorf("insert clip: %w", err)
 		}
@@ -1508,7 +1511,7 @@ func (s *Store) ListClips(projectID int64) ([]Clip, error) {
 }
 
 func listClips(q historyQueryer, projectID int64) ([]Clip, error) {
-	rows, err := q.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
+	rows, err := q.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse,freeze_duration_sec FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -1516,7 +1519,7 @@ func listClips(q historyQueryer, projectID int64) ([]Clip, error) {
 	out := make([]Clip, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
 		var c Clip
-		if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder, &c.TX, &c.TY, &c.Scale, &c.Rotation, &c.FitMode, &c.FlipH, &c.FlipV, &c.GroupID, &c.FrameFPS, &c.Speed, &c.Volume, &c.Muted, &c.Brightness, &c.Contrast, &c.Saturation, &c.Temperature, &c.Tint, &c.FadeInSec, &c.FadeOutSec, &c.Reverse); err != nil {
+		if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder, &c.TX, &c.TY, &c.Scale, &c.Rotation, &c.FitMode, &c.FlipH, &c.FlipV, &c.GroupID, &c.FrameFPS, &c.Speed, &c.Volume, &c.Muted, &c.Brightness, &c.Contrast, &c.Saturation, &c.Temperature, &c.Tint, &c.FadeInSec, &c.FadeOutSec, &c.Reverse, &c.FreezeDurationSec); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -1706,8 +1709,8 @@ func (s *Store) ReplaceClipsTx(tx *sql.Tx, projectID int64, clips []ClipInput) e
 		}
 		switch {
 		case c.ID != 0 && existing[c.ID] != 0:
-			res, err := tx.Exec(`UPDATE clips SET source_id=?,in_frame=?,out_frame=?,sort_order=?,tx=?,ty=?,scale=?,rotation=?,fit_mode=?,flip_h=?,flip_v=?,group_id=?,frame_fps=?,speed=?,volume=?,muted=?,brightness=?,contrast=?,saturation=?,temperature=?,tint=?,fade_in_sec=?,fade_out_sec=?,reverse=? WHERE id=? AND project_id=? AND EXISTS (SELECT 1 FROM sources WHERE id=? AND project_id=?)`,
-				c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), c.Volume, c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.ID, projectID, c.SourceID, projectID)
+			res, err := tx.Exec(`UPDATE clips SET source_id=?,in_frame=?,out_frame=?,sort_order=?,tx=?,ty=?,scale=?,rotation=?,fit_mode=?,flip_h=?,flip_v=?,group_id=?,frame_fps=?,speed=?,volume=?,muted=?,brightness=?,contrast=?,saturation=?,temperature=?,tint=?,fade_in_sec=?,fade_out_sec=?,reverse=?,freeze_duration_sec=? WHERE id=? AND project_id=? AND EXISTS (SELECT 1 FROM sources WHERE id=? AND project_id=?)`,
+				c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), c.Volume, c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.FreezeDurationSec, c.ID, projectID, c.SourceID, projectID)
 			if err != nil {
 				return err
 			}
@@ -1718,8 +1721,8 @@ func (s *Store) ReplaceClipsTx(tx *sql.Tx, projectID int64, clips []ClipInput) e
 				return fmt.Errorf("source %d disappeared while updating clip %d", c.SourceID, c.ID)
 			}
 		case c.ID != 0:
-			res, err := tx.Exec("INSERT INTO clips(id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM sources WHERE id=? AND project_id=?)",
-				c.ID, projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), c.Volume, c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.SourceID, projectID)
+			res, err := tx.Exec("INSERT INTO clips(id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse,freeze_duration_sec) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM sources WHERE id=? AND project_id=?)",
+				c.ID, projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), c.Volume, c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.FreezeDurationSec, c.SourceID, projectID)
 			if err != nil {
 				return err
 			}
@@ -1730,8 +1733,8 @@ func (s *Store) ReplaceClipsTx(tx *sql.Tx, projectID int64, clips []ClipInput) e
 				return fmt.Errorf("source %d disappeared while inserting clip %d", c.SourceID, c.ID)
 			}
 		default:
-			res, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM sources WHERE id=? AND project_id=?)",
-				projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), c.Volume, c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.SourceID, projectID)
+			res, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse,freeze_duration_sec) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM sources WHERE id=? AND project_id=?)",
+				projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), c.Volume, c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.FreezeDurationSec, c.SourceID, projectID)
 			if err != nil {
 				return err
 			}
@@ -1928,7 +1931,7 @@ func snapshotClips(q historyQueryer, projectID int64) ([]ClipInput, error) {
 			FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS,
 			Speed: c.Speed, Volume: c.Volume, Muted: c.Muted,
 			Brightness: c.Brightness, Contrast: c.Contrast, Saturation: c.Saturation, Temperature: c.Temperature, Tint: c.Tint,
-			FadeInSec: c.FadeInSec, FadeOutSec: c.FadeOutSec, Reverse: c.Reverse}
+			FadeInSec: c.FadeInSec, FadeOutSec: c.FadeOutSec, Reverse: c.Reverse, FreezeDurationSec: c.FreezeDurationSec}
 	}
 	return out, nil
 }
@@ -2171,6 +2174,10 @@ func (s *Store) ListKeyframes(clipID int64) ([]Keyframe, error) {
 	return listKeyframes(s.db, clipID)
 }
 
+func ListKeyframesInTx(tx *sql.Tx, clipID int64) ([]Keyframe, error) {
+	return listKeyframes(tx, clipID)
+}
+
 func listKeyframes(q historyQueryer, clipID int64) ([]Keyframe, error) {
 	rows, err := q.Query("SELECT id,clip_id,property,time_sec,value,easing,created_at FROM keyframes WHERE clip_id=? ORDER BY time_sec", clipID)
 	if err != nil {
@@ -2257,6 +2264,11 @@ func getKeyframe(q historyQueryer, id int64) (*Keyframe, error) {
 func UpdateKeyframeInTx(tx *sql.Tx, id int64, value float64, easing string) (bool, error) {
 	return rowChanged(tx.Exec(`UPDATE keyframes SET value=?,easing=COALESCE(NULLIF(?,''),easing)
 		WHERE id=? AND (value<>? OR (?<>'' AND easing<>?))`, value, easing, id, value, easing, easing))
+}
+
+// RetimeKeyframeInTx changes only the timeline position within the same edit transaction.
+func RetimeKeyframeInTx(tx *sql.Tx, id int64, timeSec float64) (bool, error) {
+	return rowChanged(tx.Exec("UPDATE keyframes SET time_sec=? WHERE id=? AND time_sec<>?", timeSec, id, timeSec))
 }
 
 func DeleteKeyframeInTx(tx *sql.Tx, id int64) (bool, error) {

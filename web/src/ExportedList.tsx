@@ -130,6 +130,7 @@ function ProjectExportedList({ projectId, refreshKey, onBackToEdit }: ExportedLi
         {err && <p role="status" aria-live="polite" style={{ color: "var(--color-error)", fontSize: 12 }}>{err}</p>}
         {items.length > 0 && <button style={{ marginLeft: "auto", color: confirmAll ? "var(--color-viz-delete)" : undefined }} onClick={onDeleteAllClick} title={confirmAll ? "再次点击确认删除全部导出记录" : "删除该项目的全部导出记录"}>{confirmAll ? "再次点击确认" : "全部删除"}</button>}
       </div>
+      {items.length > 0 && <p style={{fontSize:12, color:"var(--color-text-muted)"}}>删除记录会清理对应成片，编辑历史无法恢复。</p>}
       {cleanupNotice && <p role="status" style={{ fontSize: 12 }}>{cleanupNotice}</p>}
       {items.map((e) => {
         const params = parseExportParams(e.params);

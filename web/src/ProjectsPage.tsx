@@ -152,6 +152,9 @@ export function ProjectsPage({ onOpen, onLogout }: { onOpen: (id: number) => voi
                 style={{ fontSize: 11, color: "var(--color-error)", fontWeight: confirmingId === p.id ? "bold" : "normal" }}
                 title={confirmingId === p.id ? "再次点击确认删除" : "删除项目"}
               >{confirmingId === p.id ? "确认删除" : "删除"}</button>
+              {confirmingId === p.id && <span role="status" style={{fontSize:11}}>
+                删除项目后无法从编辑历史恢复；无引用的受管文件可能永久删除。
+              </span>}
             </>
           )}
         </div>

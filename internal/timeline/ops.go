@@ -32,7 +32,8 @@ type TClip struct {
 	FadeInSec  float64 `json:"fade_in_sec"`
 	FadeOutSec float64 `json:"fade_out_sec"`
 	// 倒放 (L-15)
-	Reverse bool `json:"reverse"`
+	Reverse           bool    `json:"reverse"`
+	FreezeDurationSec float64 `json:"freeze_duration_sec,omitempty"`
 }
 
 func (c TClip) Len() int { return c.Out - c.In }
@@ -60,15 +61,29 @@ func Split(cs []TClip, clipID int64, offset int) ([]TClip, error) {
 		return nil, errors.New("clip not found")
 	}
 	c := cs[i]
-	if offset <= 0 || offset >= c.Len() {
-		return nil, errors.New("split offset out of range")
-	}
-	left := c
-	left.Out = c.In + offset
-	// 右半继承原片段的全部变换参数（仅 ID 置 0 表示新片段、In 改为切点）
-	right := c
+	left, right := c, c
 	right.ID = 0
-	right.In = c.In + offset
+	if c.FreezeDurationSec > 0 {
+		fps := c.FrameFPS
+		if fps <= 0 {
+			fps = 30
+		}
+		split := float64(offset) / float64(fps)
+		if split < 0.04 || c.FreezeDurationSec-split < 0.04-1e-9 {
+			return nil, errors.New("定格分割后每段至少为 0.04 秒")
+		}
+		left.FreezeDurationSec, right.FreezeDurationSec = split, c.FreezeDurationSec-split
+	} else {
+		if offset <= 0 || offset >= c.Len() {
+			return nil, errors.New("split offset out of range")
+		}
+		if c.Reverse {
+			// Timeline offset advances from the last source frame.
+			left.In, right.Out = c.Out-offset, c.Out-offset
+		} else {
+			left.Out, right.In = c.In+offset, c.In+offset
+		}
+	}
 	right.Out = c.Out
 	out := slices.Clone(cs)
 	out[i] = left
@@ -94,6 +109,9 @@ func MergeWithNext(cs []TClip, clipID int64) ([]TClip, error) {
 		return nil, errors.New("no next clip")
 	}
 	a, b := cs[i], cs[i+1]
+	if a.FreezeDurationSec > 0 || b.FreezeDurationSec > 0 {
+		return nil, errors.New("定格片段不能合并")
+	}
 	if a.SourceID != b.SourceID {
 		return nil, errors.New("clips not mergeable (different source)")
 	}

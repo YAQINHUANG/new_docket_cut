@@ -1064,7 +1064,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
             {cleanupEstimate.emergency && (
               <span style={{ color: "var(--color-viz-warning-text)", marginLeft: 6 }}>（紧急模式：将清理全部导出文件）</span>
             )}
-            ，将清理以下分类：
+            ，将清理以下分类。文件清理后无法从编辑历史恢复。
           </div>
           {cleanupEstimate.categories.length === 0 ? (
             <div style={{ color: "#888", marginBottom: 8 }}>无可清理文件</div>
@@ -1162,6 +1162,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
                 onClick={() => handleDelete(o.id)}
                 disabled={deleting}
                 aria-label={confirmingId === o.id ? "再次点击确认清理" : "清理孤儿素材"}
+                title={confirmingId === o.id ? "确认后按引用保护规则永久清理，编辑历史无法恢复物理文件" : undefined}
                 style={{
                   padding: "4px 8px",
                   minHeight: "var(--toolbar-min-h)",

@@ -189,7 +189,8 @@ type server struct {
 	importArtifactMu sync.Mutex
 	// quotaCheckMu v5.12.1 P1-be-2 修复：配额校验互斥锁，串行化 checkQuotaExceeded 调用缩小 TOCTOU 窗口。
 	// 并发写操作（如同时导入两个源）可能同时通过校验，导致双倍写入超配额；加锁后串行化检查。
-	quotaCheckMu sync.Mutex
+	quotaCheckMu     sync.Mutex
+	reversePreviewMu sync.Mutex
 	// quotaReservedBytes 记录正在写入 staging 的源文件预留字节；由 quotaCheckMu 保护，
 	// 避免多个导入在“检查通过→复制”窗口内共同突破 storage_quota_gb。
 	quotaReservedBytes int64
@@ -718,6 +719,7 @@ func (s *server) registerRoutes(r *gin.Engine) {
 	authed.PATCH("/projects/:id/clips/:cid/volume", s.setClipVolume)
 	authed.POST("/projects/:id/clips/:cid/freeze", s.freezeHandler)
 	authed.PATCH("/projects/:id/clips/:cid/reverse", s.reverseHandler)
+	authed.POST("/projects/:id/clips/:cid/reverse-preview", s.reversePreview)
 	authed.GET("/projects/:id/markers", s.listMarkersHandler)
 	authed.POST("/projects/:id/markers", s.addMarkerHandler)
 	authed.DELETE("/projects/:id/markers/:mid", s.deleteMarkerHandler)
@@ -3217,7 +3219,7 @@ func (s *server) export(c *gin.Context) {
 			Speed: cl.Speed, Volume: cl.Volume, Muted: cl.Muted,
 			Brightness: cl.Brightness, Contrast: cl.Contrast, Saturation: cl.Saturation, Temperature: cl.Temperature, Tint: cl.Tint,
 			FadeInSec: cl.FadeInSec, FadeOutSec: cl.FadeOutSec,
-			Reverse: cl.Reverse,
+			Reverse: cl.Reverse, FreezeDurationSec: cl.FreezeDurationSec,
 		})
 	}
 
@@ -3225,6 +3227,9 @@ func (s *server) export(c *gin.Context) {
 	// 关键帧读取失败时拒绝导出，避免动画静默丢失后生成错误成片。
 	clipKfs := make(map[int64][]media.ExportKeyframe)
 	for _, kf := range snapshot.Keyframes {
+		if !validateKeyframeValue(kf.Property, kf.Value) {
+			continue
+		}
 		clipKfs[kf.ClipID] = append(clipKfs[kf.ClipID], media.ExportKeyframe{
 			Property: kf.Property, TimeSec: kf.TimeSec, Value: kf.Value, Easing: kf.Easing,
 		})
@@ -3283,7 +3288,7 @@ func (s *server) export(c *gin.Context) {
 			sp = 1
 		}
 		if clp.OutSec > clp.InSec {
-			totalSec += (clp.OutSec - clp.InSec) / sp
+			totalSec += clp.DurationSec(sp)
 		}
 	}
 	thisExportID := rec.ID
@@ -5050,7 +5055,7 @@ func toTClips(clips []store.Clip) []timeline.TClip {
 			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS,
 			Speed: c.Speed, Volume: c.Volume, Muted: c.Muted,
 			Brightness: c.Brightness, Contrast: c.Contrast, Saturation: c.Saturation, Temperature: c.Temperature, Tint: c.Tint,
-			FadeInSec: c.FadeInSec, FadeOutSec: c.FadeOutSec, Reverse: c.Reverse}
+			FadeInSec: c.FadeInSec, FadeOutSec: c.FadeOutSec, Reverse: c.Reverse, FreezeDurationSec: c.FreezeDurationSec}
 	}
 	return out
 }
@@ -5062,7 +5067,7 @@ func toClipInputs(tcs []timeline.TClip) []store.ClipInput {
 			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS,
 			Speed: c.Speed, Volume: c.Volume, Muted: c.Muted,
 			Brightness: c.Brightness, Contrast: c.Contrast, Saturation: c.Saturation, Temperature: c.Temperature, Tint: c.Tint,
-			FadeInSec: c.FadeInSec, FadeOutSec: c.FadeOutSec, Reverse: c.Reverse}
+			FadeInSec: c.FadeInSec, FadeOutSec: c.FadeOutSec, Reverse: c.Reverse, FreezeDurationSec: c.FreezeDurationSec}
 	}
 	return out
 }
@@ -5071,30 +5076,31 @@ func clipsToInputs(clips []store.Clip) []store.ClipInput {
 	out := make([]store.ClipInput, len(clips))
 	for i, c := range clips {
 		out[i] = store.ClipInput{
-			ID:          c.ID,
-			SourceID:    c.SourceID,
-			InFrame:     c.InFrame,
-			OutFrame:    c.OutFrame,
-			TX:          c.TX,
-			TY:          c.TY,
-			Scale:       c.Scale,
-			Rotation:    c.Rotation,
-			FitMode:     c.FitMode,
-			FlipH:       c.FlipH,
-			FlipV:       c.FlipV,
-			GroupID:     c.GroupID,
-			FrameFPS:    c.FrameFPS,
-			Speed:       c.Speed,
-			Volume:      c.Volume,
-			Muted:       c.Muted,
-			Brightness:  c.Brightness,
-			Contrast:    c.Contrast,
-			Saturation:  c.Saturation,
-			Temperature: c.Temperature,
-			Tint:        c.Tint,
-			FadeInSec:   c.FadeInSec,
-			FadeOutSec:  c.FadeOutSec,
-			Reverse:     c.Reverse,
+			ID:                c.ID,
+			SourceID:          c.SourceID,
+			InFrame:           c.InFrame,
+			OutFrame:          c.OutFrame,
+			TX:                c.TX,
+			TY:                c.TY,
+			Scale:             c.Scale,
+			Rotation:          c.Rotation,
+			FitMode:           c.FitMode,
+			FlipH:             c.FlipH,
+			FlipV:             c.FlipV,
+			GroupID:           c.GroupID,
+			FrameFPS:          c.FrameFPS,
+			Speed:             c.Speed,
+			Volume:            c.Volume,
+			Muted:             c.Muted,
+			Brightness:        c.Brightness,
+			Contrast:          c.Contrast,
+			Saturation:        c.Saturation,
+			Temperature:       c.Temperature,
+			Tint:              c.Tint,
+			FadeInSec:         c.FadeInSec,
+			FadeOutSec:        c.FadeOutSec,
+			Reverse:           c.Reverse,
+			FreezeDurationSec: c.FreezeDurationSec,
 		}
 	}
 	return out
@@ -6015,15 +6021,22 @@ func (s *server) pasteHandler(c *gin.Context) {
 		return
 	}
 	var body struct {
-		SourceID        int64  `json:"source_id"`
-		InFrame         int    `json:"in_frame"`
-		OutFrame        int    `json:"out_frame"`
-		AfterClipID     int64  `json:"after_clip_id"`
-		QuickHash       string `json:"quick_hash,omitempty"`
-		TargetProjectID int64  `json:"target_project_id,omitempty"` // O-08 跨项目粘贴：在该项目内按 quick_hash 查找源
+		SourceID          int64   `json:"source_id"`
+		InFrame           int     `json:"in_frame"`
+		OutFrame          int     `json:"out_frame"`
+		AfterClipID       int64   `json:"after_clip_id"`
+		FreezeDurationSec float64 `json:"freeze_duration_sec"`
+		Reverse           bool    `json:"reverse"`
+		QuickHash         string  `json:"quick_hash,omitempty"`
+		TargetProjectID   int64   `json:"target_project_id,omitempty"` // O-08 跨项目粘贴：在该项目内按 quick_hash 查找源
 	}
 	if err := c.BindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
+	if body.FreezeDurationSec != 0 && (body.FreezeDurationSec < 0.04 || body.FreezeDurationSec > 30 ||
+		body.InFrame < 0 || body.OutFrame != body.InFrame+1 || body.Reverse) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid held frame"})
 		return
 	}
 	sid := body.SourceID
@@ -6113,7 +6126,7 @@ func (s *server) pasteHandler(c *gin.Context) {
 		return
 	}
 	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-		return timeline.InsertAfter(tcs, body.AfterClipID, timeline.TClip{SourceID: sid, In: body.InFrame, Out: outFrame, FrameFPS: clipFps, Volume: 1})
+		return timeline.InsertAfter(tcs, body.AfterClipID, timeline.TClip{SourceID: sid, In: body.InFrame, Out: outFrame, FrameFPS: clipFps, Volume: 1, Reverse: body.Reverse, FreezeDurationSec: body.FreezeDurationSec})
 	})
 	if err != nil {
 		if writeHistoryFenceError(c, err) {
@@ -7121,10 +7134,25 @@ func (s *server) freezeHandler(c *gin.Context) {
 	}
 	cid := pathIDFromParam(c, "cid")
 	var body struct {
-		Frame int `json:"frame"`
+		Frame       int      `json:"frame"`
+		DurationSec *float64 `json:"duration_sec"`
 	}
 	if err := c.BindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
+	if body.DurationSec != nil {
+		clips, before, err := s.editFreezeDuration(c, pid, cid, body.Frame, *body.DurationSec)
+		if err != nil {
+			if !writeHistoryFenceError(c, err) {
+				c.JSON(http.StatusBadRequest, gin.H{"error": sanitizeClientError(err.Error())})
+			}
+			return
+		}
+		if before != nil {
+			s.logActionSnapshot(c, pid, "freeze", cid, mustJSON(body), clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
+		}
+		c.JSON(http.StatusOK, gin.H{"clips": clips})
 		return
 	}
 	// 捕获原片段的 In/Out/FrameFPS/Speed 用于关键帧时间换算 (H-3, M-1)
@@ -7210,6 +7238,8 @@ func (s *server) freezeHandler(c *gin.Context) {
 }
 
 // reverseHandler 设置片段倒放 (L-15)。
+var errReverseHeldFrame = errors.New("定格片段无需倒放")
+
 func (s *server) reverseHandler(c *gin.Context) {
 	pid := pathID(c)
 	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
@@ -7245,6 +7275,9 @@ func (s *server) reverseHandler(c *gin.Context) {
 			return errClipNotFound
 		}
 		beforeSnapshot = clipsSnapshotJSON(clips)
+		if clips[idx].FreezeDurationSec > 0 {
+			return errReverseHeldFrame
+		}
 		clips[idx].Reverse = body.Reverse
 		if perr := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); perr != nil {
 			return perr
@@ -7256,7 +7289,7 @@ func (s *server) reverseHandler(c *gin.Context) {
 		if writeHistoryFenceError(c, err) {
 			return
 		}
-		if errors.Is(err, errClipNotFound) {
+		if errors.Is(err, errClipNotFound) || errors.Is(err, errReverseHeldFrame) {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
 			c.JSON(500, gin.H{"error": logInternalError("api", err)})
@@ -7393,6 +7426,9 @@ func (s *server) actionReportHandler(c *gin.Context) {
 
 // clipDurationSec 根据 clip 的帧号和 frame_fps 计算时长（秒），fps 无效回退到 30 (L-05)。
 func clipDurationSec(c store.Clip) float64 {
+	if c.FreezeDurationSec > 0 {
+		return c.FreezeDurationSec
+	}
 	fps := c.FrameFPS
 	if fps <= 0 {
 		fps = 30
@@ -7679,21 +7715,10 @@ func (s *server) deleteMarkerHandler(c *gin.Context) {
 // ---------------------------------------------------------------------------
 // Keyframe handlers (L-20)
 
-// keyframePropertyWhitelist 允许的关键帧属性白名单 (D2 v3.4)。
-// 仅保留导出滤镜链能实现的色彩属性（brightness/contrast/saturation 通过 sendcmd 动态修改 eq 滤镜）。
-// tx/ty/scale/rotation 移除：导出 scale 用片段静态值、无 sendcmd 覆盖，
-// 允许这些属性会导致"预览动而导出静"的语义分叉（export.go:hasColorKeyframes 已正确过滤）。
-var keyframePropertyWhitelist = map[string]bool{
-	"brightness": true, "contrast": true, "saturation": true,
-}
-
-// keyframeValueRange 关键帧 value 的合法范围（按属性分组）(D10 v3.4)。
-// 与 transformHandler 的范围校验保持一致：brightness -1~1、contrast/saturation 0~3。
-// 防止 AI 计划或绕过前端的攻击者传入极端值（如 brightness=9999 → 全白帧）。
+// Keyframe ranges use canvas fractions, a scale factor, or degrees.
 var keyframeValueRange = map[string][2]float64{
-	"brightness": {-1, 1},
-	"contrast":   {0, 3},
-	"saturation": {0, 3},
+	"tx": {-2, 2}, "ty": {-2, 2}, "scale": {0.1, 10}, "rotation": {-3600, 3600},
+	"brightness": {-1, 1}, "contrast": {0, 3}, "saturation": {0, 3},
 }
 
 // validateKeyframeValue 校验关键帧 value 是否在属性对应范围内 (D10 v3.4)。
@@ -7704,7 +7729,7 @@ func validateKeyframeValue(property string, value float64) bool {
 	}
 	rng, ok := keyframeValueRange[property]
 	if !ok {
-		return false // 未在白名单的属性（已在 keyframePropertyWhitelist 拒绝）
+		return false
 	}
 	return value >= rng[0] && value <= rng[1]
 }
@@ -7725,11 +7750,10 @@ func (s *server) listKeyframesHandler(c *gin.Context) {
 		writeHistoryError(c, err)
 		return
 	}
-	// P1-5 v3.5: 过滤非白名单属性的孤儿关键帧（D2 收窄白名单后残留的 scale/rotation/tx/ty 等）。
-	// 启动迁移已 DELETE 绝大多数，此处作为运行时双重保险防止旧数据残留或外部写入。
+	// Protect preview from unsupported historical or externally written values.
 	filtered := kfs[:0]
 	for _, kf := range kfs {
-		if keyframePropertyWhitelist[kf.Property] {
+		if validateKeyframeValue(kf.Property, kf.Value) {
 			filtered = append(filtered, kf)
 		}
 	}
@@ -7770,7 +7794,7 @@ func (s *server) addKeyframeHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
-	if !keyframePropertyWhitelist[body.Property] {
+	if _, ok := keyframeValueRange[body.Property]; !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid property"})
 		return
 	}
@@ -7846,8 +7870,9 @@ func (s *server) updateKeyframeHandler(c *gin.Context) {
 		return
 	}
 	var body struct {
-		Value  *float64 `json:"value"`
-		Easing *string  `json:"easing"`
+		Value   *float64 `json:"value"`
+		Easing  *string  `json:"easing"`
+		TimeSec *float64 `json:"time_sec"`
 	}
 	if err := c.BindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
@@ -7863,6 +7888,10 @@ func (s *server) updateKeyframeHandler(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid easing"})
 			return
 		}
+	}
+	if body.TimeSec != nil && (*body.TimeSec < 0 || *body.TimeSec > store.MaxKeyframeTimeSec) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "time_sec out of range"})
+		return
 	}
 	// P0-3 v3.7 R3: 关键帧更新纳入 WithLock 串行化+PushHistory，使关键帧修改可撤销
 	var validationErr *httpError
@@ -7888,7 +7917,12 @@ func (s *server) updateKeyframeHandler(c *gin.Context) {
 			value = existing.Value
 		}
 		return s.d.Store.EditSnapshot(c.Request.Context(), pid, func(tx *sql.Tx) (bool, error) {
-			return store.UpdateKeyframeInTx(tx, kid, value, easing)
+			changed, err := store.UpdateKeyframeInTx(tx, kid, value, easing)
+			if err != nil || body.TimeSec == nil {
+				return changed, err
+			}
+			moved, err := store.RetimeKeyframeInTx(tx, kid, *body.TimeSec)
+			return changed || moved, err
 		})
 	}); werr != nil {
 		if writeHistoryFenceError(c, werr) {

@@ -15,6 +15,9 @@ ffmpeg -nostdin -v error -f lavfi -i "color=c=red:s=320x180:r=30:d=2,drawbox=col
 ffmpeg -nostdin -v error -f lavfi -i color=c=blue:s=320x180:r=25:d=2 \
   -c:v libx264 -pix_fmt yuv420p "$out/media/S3-blue.mp4"
 
+ffmpeg -nostdin -v error -f lavfi -i "color=c=red:s=320x180:r=25:d=2,drawbox=color=blue:t=fill:enable='gte(t,1)'" \
+  -f lavfi -i sine=frequency=510:sample_rate=44100:duration=2 -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest "$out/media/S3-motion.mp4"
+
 # Give the browser time to leave the tab or refresh during a real export.
 cat > "$out/ffmpeg-paced" <<'WRAPPER'
 #!/usr/bin/env bash

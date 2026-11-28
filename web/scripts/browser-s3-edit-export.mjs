@@ -246,6 +246,93 @@ try {
   const originalFile = await context.request.get(home + exported.file);
   assert.equal(originalFile.status(), 200);
   console.log('offline then refresh recovered target, cancel preserved first file', { second: second.export_id, terminal: terminal.status, first: exported.export_id });
+
+  stage = 'effects project with live reverse playback';
+  await page.getByRole('button', { name: '← 项目', exact: true }).click();
+  const effectsProject = projectName + ' 效果';
+  await page.getByPlaceholder('新项目名').fill(effectsProject);
+  await page.getByRole('button', { name: '新建', exact: true }).click();
+  await page.getByText(effectsProject, { exact: true }).waitFor();
+  pid = (await read('/api/projects')).projects.find(p => p.name === effectsProject).id;
+  await page.getByText(effectsProject, { exact: true }).click();
+  await page.getByTestId('tab-src').click();
+  await page.locator('input[type=file]').first().setInputFiles(join(output, 'media', 'S3-motion.mp4'));
+  await wait(async () => (await read('/api/projects/' + pid + '/sources')).sources?.[0]?.status === 'ready', 'motion proxy ready', 35000);
+  await page.getByRole('button', { name: '追加到末尾' }).click();
+  const effectClip = await wait(async () => (await clips()).clips[0], 'added effect clip');
+  await page.getByTestId('tab-props').click();
+  await page.locator('summary').filter({ hasText: '高级' }).click();
+  await page.getByRole('button', { name: '倒放', exact: true }).click();
+  await wait(async () => (await clips()).clips[0].reverse, 'reverse setting saved');
+  await seekByFraction(0);
+  const mediaPreview = page.getByTestId('preview-area').locator('video').first();
+  const lastSourceFrame = await wait(async () => {
+    const color = await colorOf(mediaPreview);
+    const time = await mediaPreview.evaluate(video => video.currentTime);
+    return blue(color) && time > 1.85 && { time, color };
+  }, 'paused reverse previews last source frame');
+  await page.getByRole('button', { name: '播放', exact: true }).click();
+  const duringReverse = await wait(async () => {
+    const media = await mediaPreview.evaluate(video => ({ url: video.currentSrc, time: video.currentTime, paused: video.paused }));
+    const color = await colorOf(mediaPreview);
+    return media.url.startsWith('blob:') && !media.paused && media.time > 0.15 && blue(color) && { time: media.time, color };
+  }, 'browser plays actual reverse video', 16000);
+  await wait(async () => {
+    const color = await colorOf(mediaPreview);
+    const media = await mediaPreview.evaluate(video => ({ url: video.currentSrc, time: video.currentTime }));
+    return media.url.startsWith('blob:') && media.time > 1.10 && color?.[0] > 150 && color[2] < 100;
+  }, 'reverse playback reaches original red frames');
+  await page.getByRole('button', { name: '暂停', exact: true }).click();
+  await page.getByRole('button', { name: '倒放（已开启）', exact: true }).click();
+  await wait(async () => !(await clips()).clips[0].reverse, 'forward playback restored');
+  console.log('chromium reverse preview', { lastSourceFrame, duringReverse });
+
+  stage = 'browser geometry keyframes and timeline drag';
+  const listEffectKeys = () => read('/api/projects/' + pid + '/clips/' + effectClip.id + '/keyframes').then(r => r.keyframes);
+  await seekByFraction(0.20);
+  await page.getByRole('button', { name: 'Keyframe rotation', exact: true }).click();
+  await wait(async () => (await listEffectKeys()).length === 1, 'initial rotation key saved');
+  await seekByFraction(0.65);
+  await page.getByLabel('旋转', { exact: true }).fill('90');
+  await page.getByRole('button', { name: 'Keyframe rotation', exact: true }).click();
+  const geometryKeys = await wait(async () => {
+    const keys = await listEffectKeys();
+    return keys.length === 2 && keys[1].value === 90 && keys;
+  }, 'second rotation key captures input');
+  await wait(async () => await mediaPreview.evaluate(video => Math.abs(Number(/rotate\(([-.0-9]+)deg\)/.exec(video.style.transform)?.[1]) - 90) < 0.5), 'real preview rotates at key');
+  await page.getByLabel('缓动 rotation', { exact: true }).selectOption('ease_in_out');
+  await wait(async () => (await listEffectKeys())[1]?.easing === 'ease_in_out', 'easing save');
+  const timeline = page.locator('canvas[aria-label^="时间线预览"]');
+  const timelineBox = await timeline.boundingBox();
+  assert(timelineBox);
+  const timelineCenter = Number(await page.getByRole('slider', { name: '进度', exact: true }).getAttribute('aria-valuenow'));
+  const diamondX = timelineBox.x + timelineBox.width / 2 + (geometryKeys[1].time_sec - timelineCenter) * 60;
+  const diamondY = timelineBox.y + timelineBox.height / 2;
+  await page.mouse.move(diamondX, diamondY);
+  await page.mouse.down();
+  await page.mouse.move(diamondX + 15, diamondY, { steps: 4 });
+  await page.mouse.up();
+  const movedKey = await wait(async () => {
+    const keys = await listEffectKeys();
+    const target = keys.find(key => key.id === geometryKeys[1].id);
+    return target && target.time_sec > geometryKeys[1].time_sec + 0.16 && target;
+  }, 'diamond drag retimes the same key');
+  console.log('chromium rotation keyframe', { from: geometryKeys[1].time_sec, to: movedKey.time_sec, easing: movedKey.easing });
+
+  stage = 'browser adjustable freeze';
+  await page.getByTestId('tab-cut').click();
+  await seekByFraction(0.42);
+  await page.getByLabel('定格秒数').fill('0.6');
+  await page.getByRole('button', { name: '定格当前帧', exact: true }).click();
+  const held = await wait(async () => (await clips()).clips.find(c => c.freeze_duration_sec === 0.6), 'freeze duration saved');
+  await page.getByRole('button', { name: '撤销', exact: true }).click();
+  await wait(async () => !(await clips()).clips.some(c => c.freeze_duration_sec), 'one undo restores original clip');
+  await page.getByRole('button', { name: '重做', exact: true }).click();
+  await wait(async () => (await clips()).clips.find(c => c.id === held.id)?.freeze_duration_sec === 0.6, 'redo restores held frame');
+  const newDuration = Number(await page.getByRole('slider', { name: '进度', exact: true }).getAttribute('aria-valuemax'));
+  assert(Math.abs(newDuration - 2.56) < 0.02, newDuration);
+  console.log('chromium adjustable freeze and atomic history', { frame: held.in_frame, duration: held.freeze_duration_sec, newDuration });
+
 } catch (e) {
   console.error('failed at ' + stage, e.message, warnings);
   console.error((await page.locator('body').innerText()).slice(-2600));

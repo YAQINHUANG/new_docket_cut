@@ -1,9 +1,9 @@
 import { useState, useRef, useEffect, useCallback, useMemo, memo } from "react";
 import type { Clip, Source, Keyframe } from "./api";
-import { proxyMediaURL } from "./api";
+import { loadReversePreview, proxyMediaURL } from "./api";
 import type { Transform } from "./transform";
 import { previewGeometry, applyPan, applyScale, applyRotation, colorFilter } from "./transform";
-import { clipAtSec, totalSec, clipStartsSec, rulerLabelSec, fpsOfClip, stepFrameSec } from "./timelineMath";
+import { clipAtSec, totalSec, clipStartsSec, rulerLabelSec, fpsOfClip, stepFrameSec, sourceFrameAt, clipDurSec } from "./timelineMath";
 import { interpolateSorted } from "./keyframeMath";
 import { displayDims } from "./mediaFmt";
 import { hapticLight } from "./native";
@@ -15,6 +15,7 @@ const SPEED_OPTIONS = [0.5, 1, 2, 4];
 const SEEK_THRESHOLD_SEC = 0.04;
 
 export const PreviewPlayer = memo(function PreviewPlayer({
+  projectId,
   clips,
   sources,
   currentSec,
@@ -41,6 +42,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   deferMediaRequests = false,
   scrubbing = false,
 }: {
+  projectId?: number;
   clips: Clip[];
   sources: Source[];
   currentSec: number;
@@ -96,8 +98,6 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   seekThresholdRef.current = scrubbing ? SEEK_THRESHOLD_SEC : 1e-7;
   // seekResume 闭包防陈旧：readyState<1 时 addEventListener("loadedmetadata") 注册的回调
   // 可能在 srcSec/playing 已变化后才触发，用 ref 同步最新值，回调读 ref.current (M-1)
-  const playingRef = useRef(playing);
-  playingRef.current = playing;
   secRef.current = currentSec;
   onSeekSecRef.current = onSeekSec;
   onPlayingChangeRef.current = onPlayingChange;
@@ -122,7 +122,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   const source = useMemo(() => clip ? sources.find((s) => s.id === clip.source_id) ?? null : null, [clip, sources]);
   // 代理档位在弱网滚动时随显示目标冻结，避免滚动中换源。
   const use480 = displayedTargetRef.current.lowProxy && !!source?.proxy480;
-  const proxyUrl = use480 && source
+  const forwardUrl = use480 && source
     ? proxyMediaURL(source.id, "480")
     : source ? proxyMediaURL(source.id) : "";
   const total = useMemo(() => totalSec(clips, sources), [clips, sources]);
@@ -145,8 +145,48 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   // v4.2 2.3: clipIdx O(N) findIndex 提升到 useMemo，播放时每帧不再重复线性扫描
   const clipIdx = useMemo(() => clip ? clips.findIndex((c) => c.id === clip.id) : -1, [clip, clips]);
   const clipStartSec = clipIdx >= 0 ? starts[clipIdx] : 0;
-  const srcSec = clip ? (clipFps > 0 ? clip.in_frame / clipFps : 0) + (mediaSec - clipStartSec) * (clip.speed ?? 1) : 0;
-  const srcFrame = clipFps > 0 ? Math.round(srcSec * clipFps) : 0; // 当前片段真实源帧(用于显示), v4.0 P1-SRC-1 防NaN
+  const offsetInClip = Math.max(0, mediaSec - clipStartSec);
+  const srcFrame = clip ? sourceFrameAt(clip, offsetInClip, clipFps) : 0;
+  const isFreeze = !!clip?.freeze_duration_sec;
+  const wantsReverse = playing && !!clip?.reverse && !isFreeze && !!projectId;
+  const reverseKey = wantsReverse
+    ? [projectId, clip.id, clip.in_frame, clip.out_frame, clipFps, source?.proxy_path, source?.quick_hash].join("/")
+    : "";
+  const reverseClipId = wantsReverse ? clip.id : undefined;
+  const [reverseMedia, setReverseMedia] = useState<{ key: string; url?: string; failure?: string }>();
+  useEffect(() => {
+    if (!reverseKey || !projectId || reverseClipId === undefined) return;
+    const controller = new AbortController();
+    let url: string | undefined;
+    loadReversePreview(projectId, reverseClipId, controller.signal).then((blob) => {
+      if (controller.signal.aborted) return;
+      url = URL.createObjectURL(blob);
+      setReverseMedia({ key: reverseKey, url });
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      setReverseMedia({ key: reverseKey, failure: error instanceof Error ? error.message : "无法生成倒放预览" });
+      onPlayingChangeRef.current(false);
+    });
+    return () => {
+      controller.abort();
+      if (url) {
+        URL.revokeObjectURL(url);
+        setReverseMedia((previous) => previous?.url === url ? undefined : previous);
+      }
+    };
+  }, [projectId, reverseClipId, reverseKey]);
+  const reverseUrl = reverseKey && reverseMedia?.key === reverseKey ? reverseMedia.url : undefined;
+  const proxyUrl = reverseUrl || forwardUrl;
+  const waitingForReverse = wantsReverse && !reverseUrl;
+  const mediaPlaying = playing && !waitingForReverse && !isFreeze;
+  const clipSpeed = clip?.speed || 1;
+  const srcSec = reverseUrl
+    ? offsetInClip * clipSpeed
+    : clip?.reverse || isFreeze
+      ? srcFrame / clipFps
+      : clip ? clip.in_frame / clipFps + offsetInClip * clipSpeed : 0;
+  const mediaPlayingRef = useRef(mediaPlaying);
+  mediaPlayingRef.current = mediaPlaying;
   // seekResume 闭包防陈旧：同步最新 srcSec，loadedmetadata 事件触发时读 ref.current (M-1)
   const srcSecRef = useRef(srcSec);
   srcSecRef.current = srcSec;
@@ -201,7 +241,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   useEffect(() => {
     const v = videoRef.current;
     const bg = bgVideoRef.current;
-    if (!v || !clip || playing || deferSeek) {
+    if (!v || !clip || mediaPlaying || deferSeek) {
       // 暂停→播放切换时取消待执行 rAF，避免回调把视频 seek 回旧位置导致画面回跳(M1)
       if (pendingSeekRafRef.current != null) {
         cancelAnimationFrame(pendingSeekRafRef.current);
@@ -217,7 +257,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     const generation = seekGenerationRef.current;
     pendingSeekRafRef.current = requestAnimationFrame(() => {
       pendingSeekRafRef.current = null;
-      if (deferSeekRef.current || playingRef.current || generation !== seekGenerationRef.current) return;
+      if (deferSeekRef.current || mediaPlayingRef.current || generation !== seekGenerationRef.current) return;
       const latest = pendingSeekValueRef.current;
       if (Math.abs(v.currentTime - latest) > seekThresholdRef.current) {
         try { v.currentTime = latest; } catch { /* jsdom/no-op */ }
@@ -227,7 +267,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
         try { bg.currentTime = latest; } catch { /* no-op */ }
       }
     });
-  }, [srcSec, clip?.id, playing, deferSeek, scrubbing]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [srcSec, clip?.id, mediaPlaying, deferSeek, scrubbing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 组件卸载时取消待执行的 rAF，防止泄漏
   useEffect(() => {
@@ -254,7 +294,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       if (Number.isFinite(t)) {
         try { video.currentTime = t; } catch { /* no-op */ }
       }
-      if (playingRef.current) {
+      if (mediaPlayingRef.current) {
         video.play().catch(() => {});
       }
     };
@@ -280,14 +320,19 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   // 视频通过 playbackRate=speed 播放，每秒覆盖 speed 源秒，与 srcSec 推进量一致。
   // interval 频率随 speed 缩放(高 speed 需更频繁更新 UI)，16ms 下限钳位时用实际 interval 计算。
   useEffect(() => {
-    if (!playing) return;
+    if (!playing || waitingForReverse) return;
     // 防除零：speed=0 时回退到 0.01，避免 Infinity(P1-7)
     const safeSpeed = Math.max(speed, 0.01);
     const rawIntervalMs = 1000 / (effectiveFps * safeSpeed);
     const intervalMs = Math.max(rawIntervalMs, 16);
     const advancePerTick = intervalMs / 1000; // 每 tick 推进时间线秒数(不含 speed，由 srcSec 换算源帧)
     const id = window.setInterval(() => {
-      const next = secRef.current + advancePerTick;
+      let next = secRef.current + advancePerTick;
+      if (reverseUrl && videoRef.current) {
+        const video = videoRef.current;
+        const clipEnd = clipStartSec + (clip ? clipDurSec(clip, sources) : 0);
+        next = video.ended ? clipEnd : Math.min(clipEnd, clipStartSec + video.currentTime / clipSpeed);
+      }
       if (next < total) {
         onSeekSecRef.current(next);
       } else {
@@ -295,21 +340,21 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       }
     }, intervalMs);
     return () => clearInterval(id);
-  }, [playing, effectiveFps, total, speed]);
+  }, [playing, waitingForReverse, effectiveFps, total, speed, reverseUrl, clipStartSec, clip, sources, clipSpeed]);
 
   // Sync video element play/pause with playing prop
   useEffect(() => {
     const video = videoRef.current;
     const bg = bgVideoRef.current;
     if (!video) return;
-    if (playing) {
+    if (mediaPlaying) {
       video.play().catch(() => {});
       if (bg) bg.play().catch(() => {});
     } else {
       video.pause();
       if (bg) bg.pause();
     }
-  }, [playing]);
+  }, [mediaPlaying]);
 
   // 调速：视频 playbackRate 同步 speed 状态
   useEffect(() => {
@@ -565,8 +610,13 @@ export const PreviewPlayer = memo(function PreviewPlayer({
 
   // v2.8 切片92 预览有声：解除静音，同步 clip.volume/muted
   // L-01 spec：0.5x-2x 预览有声，>2x 预览无声（speed=2 边界值有声，speed=4 无声）
-  const effectiveMuted = clip?.muted === true || speed > 2;
-  const effectiveVolume = effectiveMuted ? 0 : Math.max(0, Math.min(1, clip?.volume ?? 1.0));
+  const effectiveMuted = isFreeze || clip?.muted === true || speed > 2;
+  const fadeIn = clip?.fade_in_sec || 0;
+  const fadeOut = clip?.fade_out_sec || 0;
+  const remaining = clip ? Math.max(0, clipDurSec(clip, sources) - offsetInClip) : 0;
+  const fade = (fadeIn ? Math.min(1, offsetInClip / fadeIn) : 1) *
+    (fadeOut ? Math.min(1, remaining / fadeOut) : 1);
+  const effectiveVolume = effectiveMuted ? 0 : Math.max(0, Math.min(1, clip?.volume ?? 1.0)) * fade;
   // volume 需通过 ref 设置：React JSX volume prop 不映射到 HTMLMediaElement.volume property
   useEffect(() => {
     const v = videoRef.current;
@@ -639,6 +689,10 @@ export const PreviewPlayer = memo(function PreviewPlayer({
           }}
         />
       )}
+
+      {waitingForReverse && <div role="status" style={{ position: "absolute", top: 4, left: 8, zIndex: 4 }}>正在生成倒放预览…</div>}
+      {clip?.reverse && !playing && reverseMedia?.failure && reverseMedia.key.startsWith(`${projectId}/${clip.id}/`) &&
+        <div role="alert" style={{ position: "absolute", top: 4, left: 8, zIndex: 4 }}>{reverseMedia.failure}</div>}
 
       {/* Timecode overlay */}
       <div

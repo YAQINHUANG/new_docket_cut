@@ -32,6 +32,7 @@ interface TimelineProps {
   onDeleteMarker?: (id: number) => void;
   keyframes?: Keyframe[];
   onDeleteKeyframe?: (kid: number) => void;
+  onMoveKeyframe?: (kid: number, timeSec: number) => void;
   planItems?: AIPlanItem[];
   onApplyPlanItem?: (index: number) => void;
   onRejectPlanItem?: (index: number) => void;
@@ -55,7 +56,7 @@ interface TimelineProps {
 }
 
 // 时间线 x 轴单位为「秒」：每段宽度 = (out-in)/源fps × pxPerSecond，宽度与时长成正比(混合 fps 不失真)。
-export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe, planItems, onApplyPlanItem, onRejectPlanItem, applyingPlan, snapEnabled, onReorder, onWidthChange, onUndo, onRedo, canUndo, canRedo, aspect, onAspectChange, compact = false, deferMediaRequests = false, onScrubbingChange }: TimelineProps) {
+export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe, onMoveKeyframe, planItems, onApplyPlanItem, onRejectPlanItem, applyingPlan, snapEnabled, onReorder, onWidthChange, onUndo, onRedo, canUndo, canRedo, aspect, onAspectChange, compact = false, deferMediaRequests = false, onScrubbingChange }: TimelineProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // AI 计划 overlay canvas：独立层、绝对定位、不拦截主 canvas 交互(为阶段 4 Canvas 分层预留扩展点)
   const overlayRef = useRef<HTMLCanvasElement>(null);
@@ -749,6 +750,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   useEffect(() => { drawPlan(); }, [drawPlan]);
 
   // ---- 触摸手势：单指拖动滚动，双指捏合缩放 ----
+  const keyframeDrag = useRef<{ id: number; pointer: number; startX: number; time: number; duration: number } | null>(null);
+  const [keyframeDragX, setKeyframeDragX] = useState<number>();
   const pointers = useRef<Map<number, { x: number; y: number }>>(new Map());
   const scrubbingRef = useRef(false);
   const scrubbingCallbackRef = useRef(onScrubbingChange);
@@ -816,6 +819,18 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.current.size === 1) {
+      if (onMoveKeyframe && Math.abs(e.clientY - rect.top - H/2) <= 10) {
+        const x = e.clientX - rect.left;
+        const key = keyframes?.find((frame) => {
+          const index = clipIdxMap.get(frame.clip_id);
+          return index !== undefined && Math.abs((clipStarts[index] + frame.time_sec - scrollSec) * pxPerSecond - x) <= 7;
+        });
+        if (key) {
+          const clip = clips[clipIdxMap.get(key.clip_id)!];
+          keyframeDrag.current = { id: key.id, pointer: e.pointerId, startX: e.clientX, time: key.time_sec, duration: clipDurSec(clip, sources) };
+          return;
+        }
+      }
       drag.current = { startScroll: scrollSec, startX: e.clientX, startPx: pxPerSecond, pinchDist0: 0 };
       // O-04 拖动排序长按：onReorder 存在 + 命中片段内部 → 启动 500ms 长按定时器
       // 与标记点长按独立：命中片段内部时不启动原 longPressRef，避免冲突
@@ -902,6 +917,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         }, 500);
       }
     } else if (pointers.current.size === 2) {
+      keyframeDrag.current = null;
+      setKeyframeDragX(undefined);
       reportScrubbing(false);
       clearLongPress(); // 双指缩放时取消长按
       clearReorderLongPress();
@@ -918,6 +935,12 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   const handlePointerMove = (e: React.PointerEvent) => {
     if (!pointers.current.has(e.pointerId)) return;
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const movingKey = keyframeDrag.current;
+    if (movingKey?.pointer === e.pointerId) {
+      const rect = canvasRectRef.current;
+      if (rect && Math.abs(e.clientX - movingKey.startX) >= 4) setKeyframeDragX(e.clientX - rect.left);
+      return;
+    }
     // O-04 拖动排序：进入拖动态后计算最近间隙并更新插入指示线位置
     if (dragReorderRef.current) {
       // v4.3 FE-6: 复用 handlePointerDown 缓存的 rect，避免每帧 getBoundingClientRect 强制回流
@@ -998,6 +1021,16 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     clearReorderLongPress(); // 抬起时取消 O-04 长按（如尚未触发）
     // v4.3 FE-7 对抗性复审：清除缓存的 rect，防止跨手势/布局位移后使用 stale 值
     canvasRectRef.current = null;
+    const movingKey = keyframeDrag.current;
+    if (movingKey?.pointer === e.pointerId) {
+      keyframeDrag.current = null;
+      setKeyframeDragX(undefined);
+      const delta = e.clientX - movingKey.startX;
+      const time = Math.max(0, Math.min(movingKey.duration, movingKey.time + delta / pxPerSecond));
+      if (Math.abs(delta) >= 4 && time !== movingKey.time) onMoveKeyframe?.(movingKey.id, time);
+      finishPointerUp(e.pointerId);
+      return;
+    }
     // O-04 拖动排序释放：计算目标索引并调用 onReorder
     if (dragReorderRef.current) {
       if (dragReorderRef.current.pointerId !== e.pointerId) {
@@ -1033,6 +1066,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   };
 
   const handlePointerCancel = (e: React.PointerEvent) => {
+    keyframeDrag.current = null;
+    setKeyframeDragX(undefined);
     // 取消和丢失捕获只结束手势，不提交重排。
     dragReorderRef.current = null;
     setDragReorder(null);
@@ -1041,6 +1076,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
 
   return (
     <div style={{ position: "relative" }}>
+      {keyframeDragX !== undefined && <span aria-hidden="true" style={{position:"absolute", left:keyframeDragX, bottom:H/2-4, width:8,height:8,background:"var(--color-accent-blue)", transform:"rotate(45deg)",pointerEvents:"none",zIndex:5}} />}
       <div style={{ display: "flex", gap: 4, marginBottom: 4, fontSize: 12, alignItems: "center", flexWrap: "wrap" }}>
         {/* 全局控制：撤销/重做（所有 Tab 可用） — 缩减到 2/3 尺寸 */}
         {onUndo && <button aria-label="撤销" onClick={onUndo} disabled={!canUndo} style={{ opacity: canUndo ? 1 : 0.4, padding: "4px 6px", minHeight: "var(--toolbar-min-h)", fontSize: 12 }} title="撤销">↶</button>}

@@ -45,10 +45,27 @@ type ExportClipV2 struct {
 	FadeInSec  float64
 	FadeOutSec float64
 	// 倒放 (L-15)
-	Reverse bool
+	Reverse           bool
+	FreezeDurationSec float64
 	// 关键帧动画 (L-20)
 	Keyframes []ExportKeyframe
 	CmdFile   string // sendcmd 命令文件路径（有色彩关键帧时由 GenerateSendcmdFiles 设置）
+}
+
+func (clip ExportClipV2) DurationSec(speed float64) float64 {
+	if clip.FreezeDurationSec > 0 {
+		return clip.FreezeDurationSec
+	}
+	return (clip.OutSec - clip.InSec) / speed
+}
+
+func (clip ExportClipV2) writeVideoTiming(fc *strings.Builder, speed float64, fps int) {
+	if clip.FreezeDurationSec > 0 {
+		fmt.Fprintf(fc, ",trim=end_frame=1,tpad=stop_mode=clone:stop_duration=%s,fps=%d,trim=duration=%s",
+			trimNum(clip.FreezeDurationSec), fps, trimNum(clip.FreezeDurationSec))
+	} else if speed != 1 {
+		fmt.Fprintf(fc, ",setpts=PTS/%s", trimNum(speed))
+	}
 }
 
 // ExportOpts 是导出输出参数。
@@ -126,19 +143,21 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		if srcW <= 0 || srcH <= 0 {
 			srcW, srcH = o.OutW, o.OutH
 		}
-		base := fitScaleGo(srcW, srcH, o.OutW, o.OutH, c.FitMode) * nz(c.Scale, 1)
+		animation := keyframeGeometry(c.Keyframes)
+		scale := nz(c.Scale, 1)
+		if c.CmdFile != "" && animation.scale {
+			scale = 1
+		}
+		base := fitScaleGo(srcW, srcH, o.OutW, o.OutH, c.FitMode) * scale
 		sw, sh := clampDims(int(float64(srcW)*base), int(float64(srcH)*base), maxIntermediateDim)
 		speed := nz(c.Speed, 1.0)
-		rawDur := c.OutSec - c.InSec
-		dur0 := rawDur / speed // 调速后实际时长
+		dur0 := c.DurationSec(speed) // 调速后实际时长
 		// 背景：blur 模式用源视频模糊版，否则用黑底
 		if c.FitMode == "blur" {
 			// 模糊背景沿用预览的等比覆盖，略放大后从中心裁切。
 			// 背景层有意不应用 flip/eq/rotate，因模糊后视觉差异不可见 (P2-7)。
 			fmt.Fprintf(&fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS", i, trimNum(c.InSec), trimNum(c.OutSec))
-			if speed != 1.0 {
-				fmt.Fprintf(&fc, ",setpts=PTS/%s", trimNum(speed))
-			}
+			c.writeVideoTiming(&fc, speed, o.Fps)
 			// scale 移到 reverse 之前：reverse 滤镜会缓冲整段片段到内存，
 			// 先 scale 到输出分辨率可避免 4K 源倒放时 OOM（4K 41s ≈ 15GB）
 			bgW, bgH := int(math.Ceil(float64(o.OutW)*0.55))*2, int(math.Ceil(float64(o.OutH)*0.55))*2
@@ -154,9 +173,7 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		}
 		// 视频链：trim → setpts(归零) → setpts(调速) → fps → flip → scale → reverse → eq(色彩) → rotate
 		fmt.Fprintf(&fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS", i, trimNum(c.InSec), trimNum(c.OutSec))
-		if speed != 1.0 {
-			fmt.Fprintf(&fc, ",setpts=PTS/%s", trimNum(speed))
-		}
+		c.writeVideoTiming(&fc, speed, o.Fps)
 		fmt.Fprintf(&fc, ",fps=%d", o.Fps)
 		if c.FlipH {
 			fc.WriteString(",hflip")
@@ -177,10 +194,13 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		contrast := c.Contrast
 		saturation := c.Saturation
 		if c.CmdFile != "" {
+			fmt.Fprintf(&fc, ",sendcmd=f=%s", escapeFilterFilename(c.CmdFile))
+		}
+		if c.CmdFile != "" && hasColorKeyframes(c.Keyframes) {
 			// 有关键帧动画：用 sendcmd 动态修改 eq 参数 (L-20)
 			// eq 初始值用片段静态值，sendcmd 在运行时按帧覆盖
-			fmt.Fprintf(&fc, ",sendcmd=f=%s,%s=brightness=%s:contrast=%s:saturation=%s",
-				escapeFilterFilename(c.CmdFile), dynamicEqTarget(i), trimNum(brightness), trimNum(contrast), trimNum(saturation))
+			fmt.Fprintf(&fc, ",%s=brightness=%s:contrast=%s:saturation=%s",
+				dynamicEqTarget(i), trimNum(brightness), trimNum(contrast), trimNum(saturation))
 		} else if brightness != 0 || contrast != 1.0 || saturation != 1.0 {
 			fmt.Fprintf(&fc, ",eq=brightness=%s:contrast=%s:saturation=%s",
 				trimNum(brightness), trimNum(contrast), trimNum(saturation))
@@ -192,30 +212,43 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 			fmt.Fprintf(&fc, ",colorbalance=rs=%s:bs=%s:gs=%s",
 				trimNum(temp*0.3), trimNum(-temp*0.3), trimNum(tint*0.3))
 		}
-		angle := math.Mod(c.Rotation, 360)
-		if angle < 0 {
-			angle += 360
+		if c.CmdFile != "" && animation.rotation {
+			const diagonal = "ceil(sqrt(iw*iw+ih*ih)/2)*2"
+			fmt.Fprintf(&fc, ",format=yuva420p,%s=a=%s:ow=%s:oh=%s:c=none",
+				dynamicGeometryTarget("rotate", i), trimNum(c.Rotation*math.Pi/180), diagonal, diagonal)
+		} else {
+			angle := math.Mod(c.Rotation, 360)
+			if angle < 0 {
+				angle += 360
+			}
+			switch angle {
+			case 0:
+			case 90:
+				fc.WriteString(",transpose=1")
+			case 180:
+				fc.WriteString(",transpose=2,transpose=2")
+			case 270:
+				fc.WriteString(",transpose=2")
+			default:
+				// 预览按画布裁边，自由旋转的前景先保留扩展边界与透明边角。
+				radians := trimNum(angle * math.Pi / 180)
+				fmt.Fprintf(&fc, ",format=yuva420p,rotate=a=%s:ow=ceil(rotw(%s)/2)*2:oh=ceil(roth(%s)/2)*2:c=none",
+					radians, radians, radians)
+			}
 		}
-		switch angle {
-		case 0:
-		case 90:
-			fc.WriteString(",transpose=1")
-		case 180:
-			fc.WriteString(",transpose=2,transpose=2")
-		case 270:
-			fc.WriteString(",transpose=2")
-		default:
-			// 预览按画布裁边，自由旋转的前景先保留扩展边界与透明边角。
-			radians := trimNum(angle * math.Pi / 180)
-			fmt.Fprintf(&fc, ",format=yuva420p,rotate=a=%s:ow=ceil(rotw(%s)/2)*2:oh=ceil(roth(%s)/2)*2:c=none",
-				radians, radians, radians)
+		if c.CmdFile != "" && animation.scale {
+			fmt.Fprintf(&fc, ",%s=w=iw:h=-2:eval=frame,setsar=1", dynamicGeometryTarget("scale", i))
 		}
 		fmt.Fprintf(&fc, "[fg%d];", i)
-		fmt.Fprintf(&fc, "[bg%d][fg%d]overlay=x=(W-w)/2+%s*W:y=(H-h)/2+%s*H:shortest=1[v%d];",
-			i, i, trimNum(c.TX), trimNum(c.TY), i)
+		overlay := "overlay"
+		if c.CmdFile != "" && animation.position {
+			overlay = dynamicGeometryTarget("overlay", i)
+		}
+		fmt.Fprintf(&fc, "[bg%d][fg%d]%s=x=(W-w)/2+%s*W:y=(H-h)/2+%s*H:shortest=1[v%d];",
+			i, i, overlay, trimNum(c.TX), trimNum(c.TY), i)
 		// 音频链：有音频且未静音 → atrim → asetpts → atempo(调速) → volume(音量) → aresample
 		// 无音频或静音 → anullsrc 静音占位（时长用调速后 dur0）
-		if c.HasAudio && !c.Muted {
+		if c.HasAudio && !c.Muted && c.FreezeDurationSec == 0 {
 			fmt.Fprintf(&fc, "[%d:a]atrim=start=%s:end=%s,asetpts=PTS-STARTPTS", i, trimNum(c.InSec), trimNum(c.OutSec))
 			if speed != 1.0 {
 				// atempo 仅支持 0.5-2.0 范围，超出需链式拼接
@@ -275,6 +308,29 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 }
 
 // dynamicEqTarget 返回关键帧链路共用的唯一 eq 实例名。
+type geometryKeyframes struct {
+	position, scale, rotation bool
+}
+
+func keyframeGeometry(kfs []ExportKeyframe) geometryKeyframes {
+	var geometry geometryKeyframes
+	for _, frame := range kfs {
+		switch frame.Property {
+		case "tx", "ty":
+			geometry.position = true
+		case "scale":
+			geometry.scale = true
+		case "rotation":
+			geometry.rotation = true
+		}
+	}
+	return geometry
+}
+
+func dynamicGeometryTarget(filter string, clipIndex int) string {
+	return fmt.Sprintf("%s@%s_clip_%d", filter, filter, clipIndex)
+}
+
 func dynamicEqTarget(clipIndex int) string {
 	return fmt.Sprintf("eq@eq_clip_%d", clipIndex)
 }
@@ -351,6 +407,11 @@ func nz(v, d float64) float64 {
 
 // ---- 关键帧插值 (L-20) ----
 
+// InterpolateKeyframes evaluates keys already ordered by time.
+func InterpolateKeyframes(kfs []ExportKeyframe, t float64) (float64, bool) {
+	return interpolateSortedKeyframes(kfs, t)
+}
+
 // interpolateSortedKeyframes 对已按 TimeSec 排序的关键帧切片进行插值。
 // v4.2 4.1: 提取此函数使 GenerateSendcmdFiles 可预排序一次、每帧零分配插值。
 // v4.4 R1: 线性扫描改 sort.Search 二分搜索，O(N)→O(log N)，导出热路径 F×K→F×log K。
@@ -414,12 +475,12 @@ func GenerateSendcmdFiles(clips []ExportClipV2, cmdDir string, fps int) error {
 	cmdDirReady := false
 	for i := range clips {
 		c := &clips[i]
-		if !hasColorKeyframes(c.Keyframes) {
+		geometry := keyframeGeometry(c.Keyframes)
+		if !hasColorKeyframes(c.Keyframes) && !geometry.position && !geometry.scale && !geometry.rotation {
 			continue
 		}
 		speed := nz(c.Speed, 1.0)
-		rawDur := c.OutSec - c.InSec
-		dur0 := rawDur / speed // 调速后实际时长（sendcmd 时间轴）
+		dur0 := c.DurationSec(speed) // 调速后实际时长（sendcmd 时间轴）
 		if dur0 <= 0 {
 			continue
 		}
@@ -447,6 +508,8 @@ func GenerateSendcmdFiles(clips []ExportClipV2, cmdDir string, fps int) error {
 			// v4.4 P2-6: slices.SortFunc 替代 sort.Slice，泛型零反射
 			slices.SortFunc(kfByProp[prop], func(a, b ExportKeyframe) int { return cmp.Compare(a.TimeSec, b.TimeSec) })
 		}
+		txKFs, tyKFs := kfByProp["tx"], kfByProp["ty"]
+		scaleKFs, rotationKFs := kfByProp["scale"], kfByProp["rotation"]
 		brightnessKFs := kfByProp["brightness"]
 		contrastKFs := kfByProp["contrast"]
 		saturationKFs := kfByProp["saturation"]
@@ -461,6 +524,20 @@ func GenerateSendcmdFiles(clips []ExportClipV2, cmdDir string, fps int) error {
 			}
 			// 关键帧 TimeSec 基准为输出时间（与前端 PreviewPlayer 一致），无需乘 speed
 			// 对每个色彩属性插值；无关键帧的属性跳过（保持静态值）
+			stamp := trimNum(outTime)
+			if v, ok := interpolateSortedKeyframes(txKFs, outTime); ok {
+				fmt.Fprintf(&sb, "%s %s x (W-w)/2+%s*W;\n", stamp, dynamicGeometryTarget("overlay", i), trimNum(v))
+			}
+			if v, ok := interpolateSortedKeyframes(tyKFs, outTime); ok {
+				fmt.Fprintf(&sb, "%s %s y (H-h)/2+%s*H;\n", stamp, dynamicGeometryTarget("overlay", i), trimNum(v))
+			}
+			if v, ok := interpolateSortedKeyframes(scaleKFs, outTime); ok {
+				fmt.Fprintf(&sb, "%s %s w max(2\\,floor(iw*min(%s\\,%d/max(iw\\,ih))/2)*2);\n",
+					stamp, dynamicGeometryTarget("scale", i), trimNum(math.Max(0.1, math.Min(10, v))), maxIntermediateDim)
+			}
+			if v, ok := interpolateSortedKeyframes(rotationKFs, outTime); ok {
+				fmt.Fprintf(&sb, "%s %s angle %s;\n", stamp, dynamicGeometryTarget("rotate", i), trimNum(v*math.Pi/180))
+			}
 			if v, ok := interpolateSortedKeyframes(brightnessKFs, outTime); ok {
 				fmt.Fprintf(&sb, "%s %s brightness %s;\n", trimNum(outTime), target, trimNum(v))
 			}

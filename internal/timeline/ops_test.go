@@ -7,7 +7,7 @@ func TestSplitInheritsReverse(t *testing.T) {
 	cs := []TClip{
 		{ID: 1, SourceID: 10, In: 0, Out: 100, Reverse: true},
 	}
-	out, err := Split(cs, 1, 50)
+	out, err := Split(cs, 1, 40)
 	if err != nil {
 		t.Fatalf("Split failed: %v", err)
 	}
@@ -24,12 +24,8 @@ func TestSplitInheritsReverse(t *testing.T) {
 	if !right.Reverse {
 		t.Errorf("right clip should inherit Reverse=true, got false")
 	}
-	// 验证拆分位置正确
-	if left.Out != 50 {
-		t.Errorf("left clip Out should be 50, got %d", left.Out)
-	}
-	if right.In != 50 {
-		t.Errorf("right clip In should be 50, got %d", right.In)
+	if left.In != 60 || left.Out != 100 || right.In != 0 || right.Out != 60 {
+		t.Fatalf("split must retain reverse playback order: %+v", out)
 	}
 }
 

@@ -62,9 +62,9 @@ func TestEscapeFilterFilename(t *testing.T) {
 	}
 }
 
-// TestGenerateSendcmdFilesDoesNotTouchCmdDirWithoutColorKeyframes 验证没有色彩关键帧时，
+// TestGenerateSendcmdFilesDoesNotTouchCmdDirWithoutSupportedKeyframes 验证没有受支持的关键帧时，
 // GenerateSendcmdFiles 不应创建或访问命令目录。
-func TestGenerateSendcmdFilesDoesNotTouchCmdDirWithoutColorKeyframes(t *testing.T) {
+func TestGenerateSendcmdFilesDoesNotTouchCmdDirWithoutSupportedKeyframes(t *testing.T) {
 	root := t.TempDir()
 	cmdDir := filepath.Join(root, "sendcmd")
 	if err := os.WriteFile(cmdDir, []byte("sentinel"), 0o644); err != nil {
@@ -75,11 +75,11 @@ func TestGenerateSendcmdFilesDoesNotTouchCmdDirWithoutColorKeyframes(t *testing.
 		InSec:  0,
 		OutSec: 1,
 		Keyframes: []ExportKeyframe{
-			{Property: "tx", TimeSec: 0, Value: 10},
+			{Property: "unsupported", TimeSec: 0, Value: 10},
 		},
 	}}
 	if err := GenerateSendcmdFiles(clips, cmdDir, 30); err != nil {
-		t.Fatalf("non-color keyframes must not require cmd dir: %v", err)
+		t.Fatalf("unsupported keyframes must not require cmd dir: %v", err)
 	}
 	got, err := os.ReadFile(cmdDir)
 	if err != nil {

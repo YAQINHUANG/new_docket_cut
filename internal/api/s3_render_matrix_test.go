@@ -304,6 +304,142 @@ func TestS3RealExportMatrix(t *testing.T) {
 		}
 	})
 
+	t.Run("geometry-keyframes-actual-pixels", func(t *testing.T) {
+		base, pid := create(t)
+		clip := add(t, pid, base, grid)
+		route := fmt.Sprintf("/clips/%d/keyframes", clip.ID)
+		for _, row := range []struct {
+			key         string
+			first, last float64
+		}{{"tx", 0, 0.2}, {"ty", 0, 0.1}, {"scale", 0.45, 0.8}, {"rotation", 0, 90}} {
+			s3Edit(t, client, base, http.MethodPost, route, fmt.Sprintf(`{"property":%q,"time_sec":0,"value":%g,"easing":"ease_in_out"}`, row.key, row.first), 201)
+			s3Edit(t, client, base, http.MethodPost, route, fmt.Sprintf(`{"property":%q,"time_sec":0.8,"value":%g}`, row.key, row.last), 201)
+		}
+		path := render(t, base, pid, 854, 480, 1)
+		first, last := s3RGB(t, path, "0.04"), s3RGB(t, path, "0.88")
+		s3AssertColor(t, first, 35, 35, "red")
+		s3AssertColor(t, first, 82, 40, "black")
+		s3AssertColor(t, last, 65, 40, "lime")
+		s3AssertColor(t, last, 82, 40, "red")
+	})
+
+	t.Run("freeze-adjust-undo-redo-and-silent-render", func(t *testing.T) {
+		base, pid := create(t)
+		clip := add(t, pid, base, scene)
+		s3Edit(t, client, base, http.MethodPost, fmt.Sprintf("/clips/%d/freeze", clip.ID), `{"frame":24,"duration_sec":0.6}`, 200)
+		state := readHistoryHTTP(t, client, base+"/clips")
+		if len(state.Clips) != 3 || state.Clips[1].InFrame != 24 || state.Clips[1].FreezeDurationSec != 0.6 {
+			t.Fatalf("freeze clips %+v", state.Clips)
+		}
+		hold := fmt.Sprintf("/clips/%d/freeze", state.Clips[1].ID)
+		s3Edit(t, client, base, http.MethodPost, hold, `{"frame":24,"duration_sec":0.8}`, 200)
+		submitFreshHistory(t, client, base, "undo", "s3-adjust-freeze-time-undo").Body.Close()
+		if state = readHistoryHTTP(t, client, base+"/clips"); state.Clips[1].FreezeDurationSec != 0.6 {
+			t.Fatalf("undo freeze duration %+v", state.Clips[1])
+		}
+		submitFreshHistory(t, client, base, "redo", "s3-adjust-freeze-time-redo").Body.Close()
+		if state = readHistoryHTTP(t, client, base+"/clips"); state.Clips[1].FreezeDurationSec != 0.8 {
+			t.Fatalf("redo freeze duration %+v", state.Clips[1])
+		}
+		path := render(t, base, pid, 854, 480, 2.76)
+		for _, sec := range []string{"1.08", "1.68"} {
+			s3AssertColor(t, s3RGB(t, path, sec), 50, 50, "yellow")
+		}
+		s3AssertColor(t, s3RGB(t, path, "1.88"), 50, 50, "blue")
+		if got := s3RMS(t, path, "1.12", "0.44"); got > 3 {
+			t.Fatalf("held audio RMS %.1f", got)
+		}
+	})
+
+	t.Run("reverse-preview-product-and-export", func(t *testing.T) {
+		base, pid := create(t)
+		mediaPath := filepath.Join(root, "reverse-colors.mp4")
+		s3FFmpeg(t, "-f", "lavfi", "-i", "color=c=red:s=320x180:r=25:d=6,drawbox=color=blue:t=fill:enable='gte(t,3)'",
+			"-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=3",
+			"-f", "lavfi", "-i", "sine=frequency=660:sample_rate=48000:duration=3",
+			"-filter_complex", "[1:a][2:a]concat=n=2:v=0:a=1[a]", "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-c:a", "aac", mediaPath)
+		clip := add(t, pid, base, mediaPath)
+		if err := st.UpdateSourceProxy(clip.SourceID, mediaPath, 6, "ready"); err != nil {
+			t.Fatal(err)
+		}
+		s3Edit(t, client, base, http.MethodPatch, fmt.Sprintf("/clips/%d/reverse", clip.ID), `{"reverse":true}`, 200)
+		status, body := historyRequest(t, client, http.MethodPost, fmt.Sprintf("%s/clips/%d/reverse-preview", base, clip.ID), "")
+		if status != http.StatusOK {
+			t.Fatalf("reverse preview %d %s", status, body)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			stageEntries, stageErr := os.ReadDir(filepath.Join(root, "export-staging"))
+			if stageErr == nil && len(stageEntries) == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("reverse preview staging was not cleaned: %v, %v", stageEntries, stageErr)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		preview := filepath.Join(root, "reverse-preview-response.mp4")
+		if err := os.WriteFile(preview, body, 0600); err != nil {
+			t.Fatal(err)
+		}
+		path := render(t, base, pid, 854, 480, 6)
+		for _, output := range []string{preview, path} {
+			meta, err := media.Probe(t.Context(), "ffprobe", output)
+			if err != nil || math.Abs(meta.DurationSec-6) > 0.06 || meta.FrameCount != 150 {
+				t.Fatalf("reverse duration/count: %+v %v", meta, err)
+			}
+			s3AssertColor(t, s3RGB(t, output, "0.35"), 50, 50, "blue")
+			s3AssertColor(t, s3RGB(t, output, "3.30"), 50, 50, "red")
+			for _, point := range []struct {
+				sec string
+				hz  int
+			}{{"0.40", 660}, {"3.45", 330}} {
+				s3AssertTone(t, output, point.sec, point.hz)
+			}
+		}
+	})
+
+	t.Run("vfr-h264-mp4-and-hevc-mov-mixed-audio", func(t *testing.T) {
+		base, pid := create(t)
+		vfr := filepath.Join(root, "variable-h264.mp4")
+		mov := filepath.Join(root, "fixed-hevc.mov")
+		s3FFmpeg(t, "-f", "lavfi", "-i", "color=c=red:s=320x180:r=30:d=2,drawbox=color=lime:t=fill:enable='gte(t,1)',select='gte(t,1)+not(mod(n,2))'",
+			"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=2",
+			"-fps_mode", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", vfr)
+		s3FFmpeg(t, "-f", "lavfi", "-i", "color=c=blue:s=320x180:r=25:d=1",
+			"-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=1",
+			"-c:v", "libx265", "-x265-params", "pools=1:frame-threads=1:wpp=0:log-level=error",
+			"-tag:v", "hvc1", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", mov)
+		var imported []store.Source
+		for _, fixture := range []struct{ path, codec string }{{vfr, "h264"}, {mov, "hevc"}} {
+			status, body := historyRequest(t, client, http.MethodPost, base+"/sources/import", fmt.Sprintf(`{"path":%q}`, fixture.path))
+			var source store.Source
+			if (status != http.StatusOK && status != http.StatusCreated && status != http.StatusAccepted) || json.Unmarshal(body, &source) != nil || source.ID == 0 || !server.WaitImportsTimeout(30*time.Second) {
+				t.Fatalf("产品导入 %d %s", status, body)
+			}
+			ready, err := st.GetSource(source.ID)
+			if err != nil || ready == nil || ready.Status != "ready" || ready.Codec != fixture.codec || ready.ProxyPath == "" {
+				t.Fatalf("实际导入/代理 %+v %v", ready, err)
+			}
+			imported = append(imported, *ready)
+			s3Edit(t, client, base, http.MethodPost, "/clips", fmt.Sprintf(`{"source_id":%d}`, source.ID), 201)
+		}
+		if imported[0].Fps < 20 || imported[0].Fps > 25 {
+			t.Fatalf("expected measured average VFR cadence: %+v", imported[0])
+		}
+		s3AssertColor(t, s3RGB(t, imported[0].ProxyPath, "0.30"), 50, 50, "red")
+		s3AssertColor(t, s3RGB(t, imported[0].ProxyPath, "1.30"), 50, 50, "lime")
+		s3AssertColor(t, s3RGB(t, imported[1].ProxyPath, "0.30"), 50, 50, "blue")
+		path := render(t, base, pid, 854, 480, 3)
+		for _, point := range []struct {
+			sec, color string
+			hz         int
+		}{{"0.30", "red", 440}, {"1.30", "lime", 440}, {"2.35", "blue", 880}} {
+			s3AssertColor(t, s3RGB(t, path, point.sec), 50, 50, point.color)
+			s3AssertTone(t, path, point.sec, point.hz)
+		}
+	})
+
 	t.Run("missing-source-relink-and-render", func(t *testing.T) {
 		base, pid := create(t)
 		original := filepath.Join(root, "original.mp4")
@@ -395,6 +531,20 @@ func s3AssertColor(t *testing.T, frame []byte, x, y int, want string) {
 		if math.Abs(float64(int(p[i])-expected[i])) > 45 {
 			t.Fatalf("取样 (%d,%d) 得到 %v，期望 %s", x, y, p, want)
 		}
+	}
+}
+
+func s3AssertTone(t *testing.T, path, sec string, expectedHz int) {
+	t.Helper()
+	pcm := s3FFmpeg(t, "-ss", sec, "-i", path, "-t", "0.25", "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "s16le", "-")
+	crossings := 0
+	for i := 2; i+1 < len(pcm); i += 2 {
+		if int16(binary.LittleEndian.Uint16(pcm[i-2:])) < 0 && int16(binary.LittleEndian.Uint16(pcm[i:])) >= 0 {
+			crossings++
+		}
+	}
+	if math.Abs(float64(crossings*4-expectedHz)) > 24 {
+		t.Fatalf("audio at %s got %d Hz, want %d", sec, crossings*4, expectedHz)
 	}
 }
 

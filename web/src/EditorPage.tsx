@@ -11,7 +11,7 @@ import { listSources, listClips, importSource, appendClip, pasteClip,
   setTransform as apiSetTransform, setAspect as apiSetAspect, setProjectFPS as apiSetProjectFPS, copyAttrs, replaceSource, getProject,
   setSpeed as apiSetSpeed, setVolume as apiSetVolume, batchDeleteClips,
   freezeClip, setReverse as apiSetReverse,
-  listKeyframes, addKeyframe, deleteKeyframe,
+  listKeyframes, addKeyframe, updateKeyframe, deleteKeyframe,
   listMarkers, addMarker as apiAddMarker, deleteMarker as apiDeleteMarker,
   generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems, getAIPlanStatus, getAIPlanLightweightStatus,
   getAISuggestion, acceptAISuggestion, rejectAISuggestion,
@@ -35,7 +35,7 @@ import { ClipToolbar } from "./ClipToolbar";
 import { GroupToolbar } from "./GroupToolbar";
 import { AISuggestionBubble } from "./AISuggestionBubble";
 import { StoragePanel } from "./StoragePanel"; // 切片42 存储管理面板
-import { clipAtSec, clipStartsSec, scrollSecForOffset, rulerLabelSec, totalSec, fpsOfClip, clipDurSec } from "./timelineMath";
+import { clipAtSec, clipStartsSec, scrollSecForOffset, rulerLabelSec, totalSec, fpsOfClip, clipDurSec, sourceFrameAt } from "./timelineMath";
 
 // AI 建议类型 → 简短中文标签（用于应用成功后的 toast 反馈，M2）
 function suggestionActionLabel(t: string): string {
@@ -333,7 +333,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [snapEnabled, setSnapEnabled] = useState(true);
 
   // O-08 剪切板：存储被剪切的片段信息（source_id + in/out_frame + quick_hash），供跨项目粘贴使用
-  const [cutClipboard, setCutClipboard] = useState<{ sourceId: number; inFrame: number; outFrame: number; quickHash: string } | null>(null);
+  const [cutClipboard, setCutClipboard] = useState<{ sourceId: number; inFrame: number; outFrame: number; quickHash: string; freezeDuration?: number; reverse?: boolean } | null>(null);
 
   // Task 5: Tab 模式（剪辑/移动/属性/AI/素材/导出），默认剪辑 Tab
   type TabKey = 'cut' | 'move' | 'props' | 'ai' | 'src' | 'export';
@@ -540,7 +540,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const currentIdx = useMemo(() => currentClip ? clips.findIndex((c) => c.id === currentClip.id) : -1, [currentClip, clips]);
   const currentClipStartSec = currentIdx >= 0 ? clipStarts[currentIdx] : 0;
   const currentSrcFrame = useMemo(
-    () => currentClip ? currentClip.in_frame + Math.round((centerSec - currentClipStartSec) * (currentClip.speed ?? 1) * currentFps) : 0,
+    () => currentClip ? sourceFrameAt(currentClip, centerSec - currentClipStartSec, currentFps) : 0,
     [currentClip, centerSec, currentClipStartSec, currentFps],
   );
 
@@ -890,7 +890,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     const offsetSec = centerSec - clipStarts[clipIdx]; // 中线在片段内的偏移(秒)
     // 调速片段时间线时长 = 源时长/speed，故时间线偏移需乘 speed 才能得到源内帧偏移(H1)
     const offsetWithin = Math.round(offsetSec * (currentClip.speed ?? 1) * currentFps);
-    const clipLen = currentClip.out_frame - currentClip.in_frame;
+    const clipLen = currentClip.freeze_duration_sec
+      ? Math.ceil(currentClip.freeze_duration_sec * currentFps - 1e-7)
+      : currentClip.out_frame - currentClip.in_frame;
     if (offsetWithin <= 0 || offsetWithin >= clipLen) {
       setLastError("分割位置无效（中线在片段边界上）");
       clearErrorSoon();
@@ -1482,7 +1484,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   }, [online, currentClip, fadeInRef, fadeOutRef, projectId, transformRef, fitModeRef, colorRef, currentClipIdRef, clearErrorSoon, getAttributeScope, runEdit]);
 
   // ---- 冻结帧：在当前帧处插入冻结帧片段(P1 第三批) ----
-  const handleFreeze = useCallback(async () => {
+  const handleFreeze = useCallback(async (durationSec: number) => {
     const writeScope = getAttributeScope();
     const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
@@ -1490,7 +1492,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     const clipId = currentClip.id;
     await flushTransform(); // 先保存未提交的变换，避免被结构编辑覆盖
     try {
-      const res = await runEdit(writeScope, writeEpoch, () => freezeClip(projectId, clipId, currentSrcFrame));
+      const res = await runEdit(writeScope, writeEpoch, () => freezeClip(projectId, clipId, currentSrcFrame, durationSec));
       setCanUndo(true); setCanRedo(false);
       setLastAction(res?.warning ? `已冻结帧（${res.warning}）` : "已冻结帧");
     } catch (e) {
@@ -1599,6 +1601,31 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       clearErrorSoon();
     }
   }, [online, currentClip, sources, centerSec, currentClipStartSec, transformRef, colorRef, projectId, clearErrorSoon, getAttributeScope, runEdit]);
+
+  const handleUpdateKeyframe = useCallback(async (kid: number, timeSec?: number, easing?: string) => {
+    const scope = getAttributeScope();
+    const clipId = currentClip?.id;
+    if (!online || !scope || !clipId || !keyframes.some((key) => key.id === kid && key.clip_id === clipId)) return;
+    const requestId = ++kfReqId.current;
+    const epoch = scope.meta?.history_epoch;
+    try {
+      await runEdit(scope, epoch, () => updateKeyframe(projectId, kid, undefined, easing, timeSec));
+      const latest = await listKeyframes(projectId, clipId);
+      if (requestId === kfReqId.current && getAttributeScope() === scope && !scope.historyBusy &&
+          readMatchesEpoch(latest.historyMeta, scope.meta)) setKeyframes(latest);
+    } catch (error) {
+      if (getAttributeScope() === scope && !scope.conflicted) {
+        setLastError(formatError("关键帧保存失败", "请重试。", error));
+        clearErrorSoon();
+      }
+    }
+  }, [currentClip, clearErrorSoon, getAttributeScope, keyframes, online, projectId, runEdit]);
+  const handleMoveKeyframe = useCallback((kid: number, timeSec: number) => {
+    void handleUpdateKeyframe(kid, timeSec);
+  }, [handleUpdateKeyframe]);
+  const handleKeyframeEasing = useCallback((kid: number, easing: string) => {
+    void handleUpdateKeyframe(kid, undefined, easing);
+  }, [handleUpdateKeyframe]);
 
   // ---- 删除关键帧 ----
   const handleDeleteKeyframe = useCallback(async (kid: number) => {
@@ -2069,6 +2096,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         sourceId: currentClip.source_id,
         inFrame: currentClip.in_frame,
         outFrame: currentClip.out_frame,
+        freezeDuration: currentClip.freeze_duration_sec,
+        reverse: currentClip.reverse,
         quickHash: src?.quick_hash ?? "",
       });
       setCanUndo(true); setCanRedo(false); setLastAction("已剪切");
@@ -2092,6 +2121,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       sourceId: currentClip.source_id,
       inFrame: currentClip.in_frame,
       outFrame: currentClip.out_frame,
+        freezeDuration: currentClip.freeze_duration_sec,
+        reverse: currentClip.reverse,
       quickHash: sources.find((s) => s.id === currentClip.source_id)?.quick_hash ?? "",
     };
     // v5.18: 剪切时 sources 可能尚未就绪导致 quickHash=""；粘贴时按 sourceId 回退解析
@@ -2118,6 +2149,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         quick_hash: resolvedHash,
         in_frame: cb.inFrame,
         out_frame: cb.outFrame,
+        ...(cb.freezeDuration ? { freeze_duration_sec: cb.freezeDuration } : {}),
+        ...(cb.reverse ? { reverse: true } : {}),
         after_clip_id: currentClip.id,
       }));
       setCanUndo(true); setCanRedo(false); setLastAction("已跨项目粘贴");
@@ -2136,6 +2169,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       sourceId: currentClip.source_id,
       inFrame: currentClip.in_frame,
       outFrame: currentClip.out_frame,
+        freezeDuration: currentClip.freeze_duration_sec,
+        reverse: currentClip.reverse,
       quickHash: src?.quick_hash ?? "",
     });
     setLastAction("已复制到剪贴板");
@@ -2156,6 +2191,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         source_id: cutClipboard.sourceId,
         in_frame: cutClipboard.inFrame,
         out_frame: cutClipboard.outFrame,
+        ...(cutClipboard.freezeDuration ? { freeze_duration_sec: cutClipboard.freezeDuration } : {}),
+        ...(cutClipboard.reverse ? { reverse: true } : {}),
         after_clip_id: afterId,
       }));
       setCanUndo(true); setCanRedo(false); setLastAction("已粘贴");
@@ -2439,6 +2476,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       {/* 第2区：预览区固定，仅在剪辑/移动/属性/AI Tab 显示；素材/导出 Tab 隐藏以腾出空间（display:none 保持挂载状态，避免 video/canvas 重建闪烁） */}
       <div data-testid="preview-area" style={previewAreaStyle} inert={historyBusy || historyRefreshFailed}>
         <PreviewPlayer
+          projectId={projectId}
           clips={clips}
           sources={sources}
           currentSec={centerSec}
@@ -2503,6 +2541,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onDeleteMarker={handleDeleteMarker}
         keyframes={keyframes}
         onDeleteKeyframe={handleDeleteKeyframe}
+        onMoveKeyframe={handleMoveKeyframe}
         planItems={planItems}
         onApplyPlanItem={handleApplyAIPlanItem}
         onRejectPlanItem={handleRejectAIPlanItem}
@@ -2535,6 +2574,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onMerge={handleMerge}
         onDuplicate={handleDuplicate}
         onFreeze={handleFreeze}
+        freezeClipId={currentClip?.id}
+        freezeDuration={currentClip?.freeze_duration_sec}
         onReplace={handleReplace}
         onCut={handleCut}
         onCopy={handleCopy}
@@ -2619,11 +2660,13 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         fadeOutSec={fadeOutSec}
         onFadeChange={handleFadeChange}
         reverse={reverse}
+        freeze={Boolean(currentClip?.freeze_duration_sec)}
         onReverseToggle={handleReverseToggle}
         currentSec={currentClip ? centerSec - currentClipStartSec : 0}
         keyframes={keyframes}
         onAddKeyframe={handleAddKeyframe}
         onDeleteKeyframe={handleDeleteKeyframe}
+        onKeyframeEasing={handleKeyframeEasing}
         planItems={planItems}
         currentClipIndex={currentIdx}
         onApplyPlanItem={handleApplyAIPlanItem}
