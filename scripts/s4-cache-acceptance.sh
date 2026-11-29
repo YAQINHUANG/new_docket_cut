@@ -9,6 +9,10 @@ harness="$repo/web/scripts/s4-cache-acceptance"
 mkdir "$run"
 cd "$run"
 mkdir data web
+if [[ -n "${S4_CACHE_SEEDED_FROM:-}" ]]; then
+  [[ "${S4_CACHE_MODE:-}" == m03-export-cpu ]]
+  python3 "$harness/seed-synthetic-projects.py" "$S4_CACHE_SEEDED_FROM" "$run"
+fi
 if [[ -n "${S4_CACHE_MEDIA_DIR:-}" ]]; then
   mkdir media
   for i in {1..5}; do cp -- "$S4_CACHE_MEDIA_DIR/s4-$i.mp4" media/; done

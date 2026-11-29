@@ -300,6 +300,22 @@ async function list(screen) {
   await screen.getByRole('button', { name: '← 项目', exact: true }).click();
   await screen.getByPlaceholder('新项目名').waitFor();
 }
+async function fixtureEntry(source, ident) {
+  const pathname = sourcePath(source);
+  if (ident < 5) {
+    const proxy = join(root, 'data', 'proxy', basename(source.proxy480));
+    const [probe, hash] = await Promise.all([
+      exec('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries',
+        'packet=pts_time,pos,size,flags', '-of', 'json', proxy]),
+      exec('sha256sum', [proxy]),
+    ]);
+    const packets = JSON.parse(probe.stdout).packets;
+    await writeFile(join(root, 'packets-' + ident + '.json'), JSON.stringify({
+      ident, pathname, proxySHA256: hash.stdout.split(' ')[0], packets,
+    }));
+  }
+  return { id: source.id, ident, pathname };
+}
 async function setup(name, identifiers) {
   await page.getByPlaceholder('新项目名').fill(name);
   await page.getByRole('button', { name: '新建', exact: true }).click();
@@ -314,26 +330,26 @@ async function setup(name, identifiers) {
       return response.sources.find(row => !entries.some(old => old.id === row.id) && row.status === 'ready');
     }, 75000);
     assert(source?.proxy480, 'real import did not produce 480p for ' + ident);
-    const pathname = sourcePath(source);
-    entries.push({ id: source.id, ident, pathname });
-    if (ident < 5) {
-      const proxy = join(root, 'data', 'proxy', basename(source.proxy480));
-      const [probe, hash] = await Promise.all([
-        exec('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries',
-          'packet=pts_time,pos,size,flags', '-of', 'json', proxy]),
-        exec('sha256sum', [proxy]),
-      ]);
-      const packets = JSON.parse(probe.stdout).packets;
-      await writeFile(join(root, 'packets-' + ident + '.json'), JSON.stringify({
-        ident, pathname, proxySHA256: hash.stdout.split(' ')[0], packets,
-      }));
-    }
+    entries.push(await fixtureEntry(source, ident));
     await page.locator('.list-item').filter({ has: page.getByText(basename(source.path), { exact: true }) })
       .getByRole('button', { name: '追加到末尾' }).click();
   }
   const clips = (await api('/api/projects/' + id + '/clips')).clips;
   assert.deepEqual(clips.map(row => row.source_id), entries.map(row => row.id));
   await list(page);
+  return { id, entries };
+}
+async function reuseSetup(name, identifiers) {
+  const { id } = await project(name);
+  const { sources } = await api('/api/projects/' + id + '/sources');
+  const { clips } = await api('/api/projects/' + id + '/clips');
+  assert.deepEqual(clips.map(clip => clip.source_id), identifiers);
+  const entries = [];
+  for (const ident of identifiers) {
+    const source = sources.find(row => row.id === ident && row.status === 'ready');
+    assert(source?.proxy480, `the synthetic fixture ${ident} is not ready`);
+    entries.push(await fixtureEntry(source, ident));
+  }
   return { id, entries };
 }
 function timeAt(ident, frame) {
@@ -659,8 +675,10 @@ try {
   await page.getByPlaceholder('用户名').fill('s3');
   await page.getByPlaceholder('密码').fill('s3-local-test');
   await page.getByRole('button', { name: '登录', exact: true }).click();
-  run = await setup(runName, [1, 2, 3, 4]);
-  load = feedbackCheck ? run : await setup(loadName, [5]);
+  const prepareProject = cpuDiagnostic && process.env.S4_CACHE_SEEDED_FROM ? reuseSetup : setup;
+  if (prepareProject === reuseSetup) raw.fixturePreparation = 'copy-of-ready-synthetic-projects';
+  run = await prepareProject(runName, [1, 2, 3, 4]);
+  load = feedbackCheck ? run : await prepareProject(loadName, [5]);
   raw.fixture = run.entries;
   if (!feedbackCheck) {
     worker = await context.newPage();
