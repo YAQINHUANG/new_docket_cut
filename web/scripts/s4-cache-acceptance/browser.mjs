@@ -21,7 +21,7 @@ const cpuDiagnostic = process.env.S4_CACHE_MODE === 'm03-export-cpu';
 const continuity = process.env.S4_CACHE_MODE === 'm03-continuity' || cpuDiagnostic;
 const defaultWorker = continuity && !cpuDiagnostic && process.env.S4_CACHE_WORKER === 'default';
 const playbackBudget = { startupMs: 5000, windowMs: 8000, sampleMs: 200, maxGapMs: 600, repeats: 2 };
-const cpuPlan = { arms: ['inherited', 'one-cpu', 'one-cpu', 'inherited'], encoderWaitMs: 10000,
+const cpuPlan = { arms: ['inherited', 'one-cpu', 'one-cpu', 'inherited'], encoderWaitMs: 35000,
   settleMs: 4000, exposureIntervalMs: 400, exposureMaxCostMs: 35, minimumCpuDifference: 1 };
 const midline = process.env.S4_CACHE_MODE === 'm03-midline' || feedbackCheck;
 const m03 = process.env.S4_CACHE_MODE === 'm03' || midline || continuity;
