@@ -1,0 +1,379 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
+const origin = process.env.S4_CACHE_ORIGIN;
+const root = process.env.S4_CACHE_OUT;
+assert.equal(new URL(origin).hostname, '127.0.0.1');
+const deadlineMs = 5000;
+const profile = { offline: false, latency: 260, downloadThroughput: 300 * 1024,
+  uploadThroughput: 160 * 1024, connectionType: 'cellular3g' };
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN || '/usr/bin/chromium',
+  args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+const context = await browser.newContext({ viewport: { width: 1050, height: 920 }, serviceWorkers: 'block' });
+const page = await context.newPage();
+page.setDefaultTimeout(8000);
+const cdp = await context.newCDPSession(page);
+await cdp.send('Network.enable');
+const raw = { browser: browser.version(), profile, deadlineMs, requests: [], rows: [], playback: [], jobs: [],
+  fixture: [], screenshots: [], errors: [] };
+const media = new Map();
+cdp.on('Network.requestWillBeSent', event => {
+  const pathname = new URL(event.request.url).pathname;
+  if (!pathname.startsWith('/files/proxy/')) return;
+  const row = { id: event.requestId, pathname, start: event.wallTime * 1000, tick: event.timestamp,
+    range: event.request.headers.Range, data: [] };
+  media.set(row.id, row);
+  raw.requests.push(row);
+});
+cdp.on('Network.responseReceived', event => {
+  const row = media.get(event.requestId);
+  if (!row) return;
+  row.headers = (event.timestamp - row.tick) * 1000;
+  row.status = event.response.status;
+  row.diskCache = event.response.fromDiskCache;
+  row.contentRange = Object.entries(event.response.headers).find(([name]) => name.toLowerCase() === 'content-range')?.[1];
+});
+cdp.on('Network.requestServedFromCache', event => {
+  const row = media.get(event.requestId);
+  if (row) row.servedFromCache = true;
+});
+cdp.on('Network.dataReceived', event => {
+  const row = media.get(event.requestId);
+  if (row) row.data.push([(event.timestamp - row.tick) * 1000, event.dataLength, event.encodedDataLength]);
+});
+cdp.on('Network.loadingFinished', event => {
+  const row = media.get(event.requestId);
+  if (row) {
+    row.end = (event.timestamp - row.tick) * 1000;
+    row.wireBytes = event.encodedDataLength;
+  }
+});
+cdp.on('Network.loadingFailed', event => {
+  const row = media.get(event.requestId);
+  if (row) {
+    row.end = (event.timestamp - row.tick) * 1000;
+    row.failure = event.errorText;
+    row.cancelled = event.canceled;
+  }
+});
+page.on('pageerror', error => raw.errors.push(String(error)));
+
+await page.addInitScript(() => {
+  let action;
+  let newest;
+  const seen = new WeakSet();
+  const canvas = document.createElement('canvas');
+  canvas.width = 854;
+  canvas.height = 1;
+  const probe = canvas.getContext('2d', { willReadFrequently: true });
+  const clock = () => performance.timeOrigin + performance.now();
+  const player = document.querySelector.bind(document, '[data-testid="preview-area"]');
+  const active = document.querySelector.bind(document, '[data-testid="preview-media"]');
+  const pathname = video => new URL(video.currentSrc || video.src).pathname;
+  const box = node => node?.getBoundingClientRect().toJSON();
+  function visible(node) {
+    if (!node || document.hidden) return false;
+    const { x, y, width, height } = box(node);
+    if (width <= 0 || height <= 0 || x + width <= 0 || x >= innerWidth || y + height <= 0 || y >= innerHeight) return false;
+    const style = getComputedStyle(node);
+    return style.display !== 'none' && style.visibility === 'visible' && Number(style.opacity) > 0;
+  }
+  function state() {
+    return Array.from(player()?.querySelectorAll('video') ?? [], video => ({
+      pathname: pathname(video), active: video === active(), visibility: visible(video),
+      at: video.currentTime, ready: video.readyState, seeking: video.seeking,
+      buffered: Array.from({ length: video.buffered.length }, (_, i) => [video.buffered.start(i), video.buffered.end(i)]),
+    }));
+  }
+  function pixels(video) {
+    probe.drawImage(video, 0, Math.floor(235 * video.videoHeight / 480), video.videoWidth, 1, 0, 0, 854, 1);
+    const strip = probe.getImageData(0, 0, 854, 1).data;
+    const levels = Array.from({ length: 13 }, (_, bit) => strip[(47 + bit * 61) * 4]);
+    const code = levels.reduce((value, level, bit) => value + (level > 175 ? 2 ** bit : 0), 0);
+    return { ident: code >> 10, frame: code & 1023, levels };
+  }
+  function attach() {
+    for (const video of player()?.querySelectorAll('video') ?? []) {
+      if (seen.has(video)) continue;
+      seen.add(video);
+      function frame(timestamp, meta) {
+        if (video === active()) {
+          newest = { video, at: clock(), pts: Math.round(meta.mediaTime * 1e6),
+            expectedAt: performance.timeOrigin + meta.expectedDisplayTime,
+            presentedAt: performance.timeOrigin + meta.presentationTime,
+            decodeMs: meta.processingDuration * 1000, callbackMs: timestamp };
+        }
+        if (video.isConnected) video.requestVideoFrameCallback(frame);
+      }
+      video.requestVideoFrameCallback(frame);
+      for (const event of ['loadedmetadata', 'loadeddata', 'seeking', 'seeked', 'waiting', 'playing']) {
+        video.addEventListener(event, () => {
+          if (action?.start && !action.done) action.events.push({ event, at: clock(),
+            time: video.currentTime, state: video.readyState, pathname: pathname(video) });
+        });
+      }
+    }
+  }
+  new MutationObserver(attach).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-testid'] });
+  for (const name of ['pointerdown', 'pointerup', 'click']) {
+    document.addEventListener(name, () => {
+      if (!action || action.start) return;
+      if (name === 'pointerdown') action.down = clock();
+      if (name !== action.event) return;
+      action.start = clock();
+      action.visibility = document.visibilityState;
+      action.before = state();
+    }, true);
+  }
+  function loading() {
+    const area = player();
+    if (!area) return [];
+    const marks = Array.from(area.querySelectorAll('[role=status],[role=progressbar],[aria-live],[aria-busy=true]'),
+      node => ({ visible: visible(node), text: node.textContent.trim().slice(0, 150), label: node.getAttribute('aria-label'),
+        role: node.getAttribute('role'), busy: node.getAttribute('aria-busy') }));
+    const explicit = (area.innerText.match(/[^\n]*(?:正在加载|加载中|正在缓冲|缓冲中|loading|buffering)[^\n]*/gi) || []);
+    return [...marks.filter(mark => mark.visible), ...explicit];
+  }
+  function sample() {
+    if (action?.start && !action.done && !document.hidden) {
+      const status = loading();
+      if (JSON.stringify(status) !== action.lastNotice) {
+        action.lastNotice = JSON.stringify(status);
+        if (status.length || action.notices.length) action.notices.push({ at: clock(), status });
+      }
+      if (newest && newest !== action.lastFrame && newest.at >= action.start &&
+          newest.video === active() && visible(newest.video) && newest.video.readyState >= 2 &&
+          clock() >= newest.expectedAt) {
+        const { video, ...frame } = newest;
+        action.lastFrame = newest;
+        const row = { ...frame, pathname: pathname(video), pixels: pixels(video), width: video.videoWidth,
+          currentTime: video.currentTime, visibleAt: clock(), box: box(video) };
+        action.lastVisible = row;
+        if (row.pixels.ident === action.ident && row.pixels.frame === action.frame && row.pts === action.frame * 40000 &&
+            row.pathname === action.pathname) {
+          action.correct = row;
+          action.done = true;
+        }
+      }
+    }
+    requestAnimationFrame(sample);
+  }
+  requestAnimationFrame(sample);
+  window.s4CacheArm = spec => { action = { ...spec, notices: [], events: [] }; };
+  window.s4CacheEvidence = () => {
+    const { lastFrame, ...row } = action;
+    return { ...row, atRead: clock(), after: state() };
+  };
+  window.s4Playback = () => {
+    const video = active();
+    if (!video) return null;
+    const { totalVideoFrames, droppedVideoFrames } = video.getVideoPlaybackQuality();
+    return { at: clock(), mediaTime: video.currentTime, pathname: pathname(video), visible: visible(video),
+      paused: video.paused, totalVideoFrames, droppedVideoFrames };
+  };
+});
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function until(fn, timeout = 8000) {
+  const end = performance.now() + timeout;
+  do {
+    const reply = await fn();
+    if (reply) return reply;
+    await sleep(35);
+  } while (performance.now() < end);
+  return null;
+}
+async function api(path) {
+  const response = await context.request.get(origin + path);
+  assert(response.ok(), path + ' ' + response.status());
+  return await response.json();
+}
+const runName = 'S4 preview cache evidence';
+const loadName = 'S4 concurrent synthetic export';
+const slider = page.getByRole('slider', { name: '进度', exact: true });
+const video = page.getByTestId('preview-media');
+const project = name => api('/api/projects').then(data => data.projects.find(row => row.name === name));
+const sourcePath = source => new URL(source.proxy480, origin).pathname;
+const open = async (screen, name) => {
+  await screen.getByText(name, { exact: true }).click();
+  await screen.getByTestId('tab-cut').click();
+};
+async function list(screen) {
+  await screen.getByRole('button', { name: '← 项目', exact: true }).click();
+  await screen.getByPlaceholder('新项目名').waitFor();
+}
+async function setup(name, identifiers) {
+  await page.getByPlaceholder('新项目名').fill(name);
+  await page.getByRole('button', { name: '新建', exact: true }).click();
+  await open(page, name);
+  const { id } = await project(name);
+  await page.getByTestId('tab-src').click();
+  const entries = [];
+  for (const ident of identifiers) {
+    await page.locator('input[type=file]').first().setInputFiles(join(root, 'media', 's4-' + ident + '.mp4'));
+    const source = await until(async () => {
+      const response = await api('/api/projects/' + id + '/sources');
+      return response.sources.find(row => !entries.some(old => old.id === row.id) && row.status === 'ready');
+    }, 30000);
+    assert(source?.proxy480, 'real import did not produce 480p for ' + ident);
+    const pathname = sourcePath(source);
+    entries.push({ id: source.id, ident, pathname });
+    await page.locator('.list-item').filter({ has: page.getByText(basename(source.path), { exact: true }) })
+      .getByRole('button', { name: '追加到末尾' }).click();
+  }
+  const clips = (await api('/api/projects/' + id + '/clips')).clips;
+  assert.deepEqual(clips.map(row => row.source_id), entries.map(row => row.id));
+  await list(page);
+  return { id, entries };
+}
+function timeAt(ident, frame) {
+  return (ident - 1) * 24 + frame / 25 + .017;
+}
+async function xAt(time) {
+  const maximum = await until(async () => Number(await slider.getAttribute('aria-valuemax')));
+  const box = await slider.boundingBox();
+  assert(maximum && box);
+  return { x: box.x + time * box.width / maximum, y: box.y + box.height / 2 };
+}
+async function drag(time) {
+  const start = Number(await slider.getAttribute('aria-valuenow'));
+  const a = await xAt(start);
+  const b = await xAt(time);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 5 });
+  await page.mouse.up();
+}
+let run, load, worker;
+async function status() {
+  const { export_id, status, progress } = await api('/api/projects/' + load.id + '/export');
+  return { at: Date.now(), id: export_id, status, progress };
+}
+async function ensureWork() {
+  const previous = await status();
+  if (['pending', 'running'].includes(previous.status)) {
+    return assertRunning();
+  }
+  await worker.getByLabel('分辨率').selectOption('custom');
+  await worker.getByLabel('短边像素').fill('2160');
+  await worker.getByLabel('编码').selectOption('libx264');
+  await worker.getByRole('button', { name: '开始导出', exact: true }).click();
+  const started = await assertRunning();
+  raw.jobs.push(started);
+  return started;
+}
+async function assertRunning() {
+  const running = await until(async () => {
+    const job = await status();
+    return job.status === 'running' && job;
+  }, 10000);
+  assert(running, 'concurrent user export did not become active');
+  await page.bringToFront();
+  return running;
+}
+async function checkpoint() {
+  await writeFile(join(root, 'observations.json'), JSON.stringify(raw));
+}
+async function observe(spec, input) {
+  const row = { ...spec, beforeJob: spec.load === 'export' ? await ensureWork() : await status() };
+  raw.rows.push(row);
+  await page.evaluate(spec => window.s4CacheArm(spec), spec);
+  await input();
+  await until(() => page.evaluate(() => Boolean(window.s4CacheEvidence().correct)), deadlineMs);
+  row.observation = await page.evaluate(() => window.s4CacheEvidence());
+  row.afterJob = await status();
+  console.log(JSON.stringify({ kind: spec.kind, load: spec.load, pair: spec.pair, ident: spec.ident, frame: spec.frame,
+    ms: row.observation.correct && +(row.observation.correct.visibleAt - row.observation.start).toFixed(1),
+    last: row.observation.lastVisible?.pixels, note: row.observation.notices.length,
+    latest: await slider.getAttribute('aria-valuenow'), job: row.afterJob.status }));
+  return row;
+}
+async function shot(name, row) {
+  if (!row.observation.correct) return;
+  const file = name + '.png';
+  await page.screenshot({ path: join(root, file), scale: 'css', timeout: 5000 });
+  raw.screenshots.push({ file, expected: [row.ident, row.frame], box: row.observation.correct.box });
+}
+async function play(loadLabel) {
+  if (loadLabel === 'export') await ensureWork();
+  const row = { load: loadLabel, beforeJob: await status() };
+  raw.playback.push(row);
+  await page.getByRole('button', { name: '播放', exact: true }).click();
+  const start = await until(async () => {
+    const current = await page.evaluate(() => window.s4Playback());
+    return current && !current.paused && current.totalVideoFrames > 3 && current;
+  }, 5000);
+  row.start = start;
+  if (start) await sleep(2700);
+  row.finish = await page.evaluate(() => window.s4Playback());
+  row.afterJob = await status();
+  await page.getByRole('button', { name: '暂停', exact: true }).click();
+}
+try {
+  await page.goto(origin);
+  await page.getByPlaceholder('用户名').fill('s3');
+  await page.getByPlaceholder('密码').fill('s3-local-test');
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  run = await setup(runName, [1, 2, 3, 4]);
+  load = await setup(loadName, [5]);
+  raw.fixture = run.entries;
+  worker = await context.newPage();
+  await worker.goto(origin);
+  await open(worker, loadName);
+  await worker.getByTestId('tab-export').click();
+  await page.bringToFront();
+  await cdp.send('Network.emulateNetworkConditions', profile);
+  const data = await page.evaluate(async () => {
+    const start = performance.now();
+    const response = await fetch('/__s4_calibration.bin', { cache: 'no-store' });
+    return { bytes: (await response.arrayBuffer()).byteLength, ms: performance.now() - start,
+      rtt: navigator.connection?.rtt, downlink: navigator.connection?.downlink };
+  });
+  raw.calibration = data;
+  assert.equal(data.bytes, 65536);
+  const spec = (ident, frame, extra) => ({ event: 'pointerup', ident, frame, pathname: run.entries[ident - 1].pathname, ...extra });
+  for (const loadLabel of ['idle', 'export']) {
+    await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
+    const first = await observe(spec(1, 89, { event: 'click', kind: 'cold-open', load: loadLabel }),
+      () => page.getByText(runName, { exact: true }).click());
+    await page.getByTestId('tab-cut').click();
+    await shot(loadLabel + '-open', first);
+    await checkpoint();
+    for (const base of [1, 3]) {
+      for (const pair of ['same', 'cross']) {
+        for (let sample = 0; sample < 4; sample++) {
+          const ident = pair === 'same' ? base : base + 1;
+          // Settle a natural anchor. The cold target is remote in the source, never preloaded by the harness.
+          const anchor = 53 + 14 * sample;
+          const anchorRow = await observe(spec(base, anchor, { kind: 'anchor', load: loadLabel, pair, sample }),
+            () => drag(timeAt(base, anchor)));
+          const target = (pair === 'same' ? 477 : 445) + sample * 28;
+          const cold = await observe(spec(ident, target, { kind: 'cold-candidate', load: loadLabel, pair, sample,
+            complexity: base === 1 ? 'moving' : 'textured', anchorSettled: Boolean(anchorRow.observation.correct) }),
+          () => drag(timeAt(ident, target)));
+          if (sample === 0) await shot(loadLabel + '-' + ident + '-' + pair, cold);
+          const warmFrame = pair === 'same' ? target + 2 : anchor + 2;
+          await observe(spec(base, warmFrame, { kind: 'warm-candidate', load: loadLabel, pair, sample,
+            complexity: base === 1 ? 'moving' : 'textured' }), () => drag(timeAt(base, warmFrame)));
+          await checkpoint();
+        }
+      }
+      const playback = await observe(spec(base, 80, { kind: 'play-anchor', load: loadLabel }),
+        () => drag(timeAt(base, 80)));
+      if (playback.observation.correct) await play(loadLabel);
+      await checkpoint();
+    }
+    await list(page);
+  }
+  raw.finalJob = await status();
+} catch (error) {
+  raw.errors.push(error.stack);
+  console.error(error);
+  process.exitCode = 1;
+} finally {
+  await checkpoint();
+  await browser.close();
+}
