@@ -1,0 +1,72 @@
+{
+  "version": "156.0.8078.79",
+  "baseline": {
+    "entry": "index-Cr67xGJ8.js",
+    "library": "SourceLibrary-CzDeutRf.js",
+    "lazyExport": "ExportPage-DERR0bS1.js",
+    "worker": "0fb394bb4ff922e8202580fd0b2f42dfdac87a0fec8cd364309511856b8c3e42",
+    "project": {
+      "id": 1,
+      "width": 1920,
+      "height": 1080,
+      "durationSec": 60,
+      "oldWarmed": "/assets/SourceLibrary-CzDeutRf.js",
+      "oldMissing": "/assets/ExportPage-DERR0bS1.js"
+    }
+  },
+  "candidate": {
+    "entry": "index-udKb8UqT.js",
+    "library": "SourceLibrary-DpC63z_G.js",
+    "lazyExport": "ExportPage-DPzVHtjg.js",
+    "worker": "afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e"
+  },
+  "errors": [
+    {
+      "stage": "candidate update at the same origin",
+      "stack": "page.goto: Timeout 30000ms exceeded.\nCall log:\n\u001b[2m  - navigating to \"http://127.0.0.1:4196/\", waiting until \"load\"\u001b[22m\n\n    at /workspace/new_cut_s4/web/scripts/browser-s4-upgrade.mjs:159:29"
+    }
+  ],
+  "traffic": [
+    {
+      "stage": "older build and warmed lazy chunk",
+      "path": "/assets/index-LfyvWChM.css",
+      "status": 200,
+      "worker": false
+    },
+    {
+      "stage": "older build and warmed lazy chunk",
+      "path": "/assets/index-Cr67xGJ8.js",
+      "status": 200,
+      "worker": false
+    },
+    {
+      "stage": "older build and warmed lazy chunk",
+      "path": "/assets/SourceBrowser-C70gFa6-.js",
+      "status": 200,
+      "worker": true
+    },
+    {
+      "stage": "older build and warmed lazy chunk",
+      "path": "/assets/SourcePreviewModal-BvmjSmCL.js",
+      "status": 200,
+      "worker": true
+    },
+    {
+      "stage": "older build and warmed lazy chunk",
+      "path": "/assets/SourceLibrary-CzDeutRf.js",
+      "status": 200,
+      "worker": true
+    },
+    {
+      "stage": "candidate update at the same origin",
+      "path": "/assets/SourceLibrary-CzDeutRf.js",
+      "status": 404,
+      "worker": true
+    }
+  ],
+  "fixture": {
+    "path": "S4-long.mp4",
+    "sha256": "4c230084b6d9d5332eac40324126f4a62bcd6f2086417ed83e25253a50467845",
+    "bytes": 613500
+  }
+}

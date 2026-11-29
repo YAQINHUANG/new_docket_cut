@@ -1,0 +1,10 @@
+page.goto: Timeout 30000ms exceeded.
+Call log:
+[2m  - navigating to "http://127.0.0.1:4194/", waiting until "load"[22m
+
+    at /workspace/new_cut_s4/web/scripts/browser-s4-upgrade.mjs:159:29 {
+  log: [
+    '  - navigating to "http://127.0.0.1:4194/", waiting until "load"'
+  ],
+  name: 'TimeoutError'
+}
