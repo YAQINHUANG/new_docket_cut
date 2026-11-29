@@ -3839,6 +3839,25 @@ describe("EditorPage F5 统一弱网与滚动状态", () => {
   beforeEach(() => resetMocks());
   afterEach(() => { Reflect.deleteProperty(navigator, "connection"); });
 
+  it("冷打开只结束当前项目的读取等待，包括当前读取失败", async () => {
+    let rejectOld!: (error: Error) => void;
+    let rejectCurrent!: (error: Error) => void;
+    mockListSources.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectOld = reject; }));
+    mockListSources.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectCurrent = reject; }));
+    const onBack = () => {};
+    const { rerender } = render(<EditorPage projectId={1} onBack={onBack} />);
+    await waitFor(() => expect(mockListSources).toHaveBeenCalledWith(1));
+    expect(previewPropsHolder.current!.initialProjectLoading).toBe(true);
+    rerender(<EditorPage projectId={2} onBack={onBack} />);
+    await waitFor(() => expect(mockListSources).toHaveBeenCalledWith(2));
+    await act(async () => { rejectOld(new Error("旧项目读取失败")); });
+    expect(previewPropsHolder.current!.initialProjectLoading).toBe(true);
+    expect(screen.queryByText(/刷新失败/)).toBeNull();
+    await act(async () => { rejectCurrent(new Error("当前项目读取失败")); });
+    expect(previewPropsHolder.current!.initialProjectLoading).toBe(false);
+    expect(screen.getByText(/刷新失败/)).toBeVisible();
+  });
+
   it.each(["first preview", "faster connection"])(
     "publishes the weak-link editor before fetching markers, releasing them on %s",
     async (condition) => {

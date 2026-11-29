@@ -184,6 +184,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [suggestionLoading, setSuggestionLoading] = useState(false);
   const aiMountedRef = useRef(true); // 卸载保护，防止 setState on unmounted
   const attributeScopeToken = useMemo(() => ({ projectId }), [projectId]);
+  const [previewDataScope, setPreviewDataScope] = useState<AttributeScope["token"]>();
   const attributeScopeRef = useRef<AttributeScope | null>(null);
   const historySyncPendingRef = useRef(false);
   useEffect(() => {
@@ -462,6 +463,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       if (getAttributeScope() !== scope || reqId !== refreshReqId.current || scope.historyBusy) return;
       setLastError(formatError("刷新失败", "刷新失败。建议：稍后重试，或检查网络连接。", e));
       clearErrorSoon();
+    } finally {
+      if (getAttributeScope() === scope && reqId === refreshReqId.current) {
+        setPreviewDataScope(scope.token);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- useLatest returns a stable ref for this editor mount.
   }, [clearErrorSoon, projectId, getAttributeScope, publishMarkers]);
@@ -2541,6 +2546,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           currentSec={centerSec}
           lowBandwidth={lowBandwidth}
           onPreviewReady={handlePreviewReady}
+          initialProjectLoading={previewDataScope !== attributeScopeToken}
           deferMediaRequests={lowBandwidth && timelineScrubbing && !playing}
           fps={currentFps}
           aspect={aspect}

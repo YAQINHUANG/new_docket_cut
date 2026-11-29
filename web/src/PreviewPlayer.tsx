@@ -43,6 +43,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   transformMode = 'off' as const,
   onToggleTransformMode,
   onPreviewReady,
+  initialProjectLoading,
   lowBandwidth,
   deferMediaRequests = false,
   scrubbing = false,
@@ -73,6 +74,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   transformMode?: 'off' | 'scale' | 'rotate';
   onToggleTransformMode?: (mode: 'off' | 'scale' | 'rotate') => void;
   onPreviewReady?: () => void;
+  initialProjectLoading?: boolean;
   lowBandwidth?: boolean;
   deferMediaRequests?: boolean;
   scrubbing?: boolean;
@@ -262,10 +264,20 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   };
 
   const deferredScrub = useRef<{ progress: boolean } | null>(null);
+  const openingPreview = useRef({ projectId, pending: true });
   const [seekNotice, setSeekNotice] = useState<"loading" | "failed" | null>(null);
   const seekNoticeRef = useRef<typeof seekNotice>(null);
   const sourceFPS = source?.fps && source.fps > 0 ? source.fps : clipFps;
+  const hasPreviewProxy = use480 || Boolean(source?.proxy_path);
+  const notice = initialProjectLoading && seekFeedbackEnabled && useLowProxy && !playing && !deferSeek
+    ? "project-loading"
+    : seekNotice;
   useLayoutEffect(() => {
+    if (openingPreview.current.projectId !== projectId) {
+      openingPreview.current = { projectId, pending: true };
+      deferredScrub.current = null;
+    }
+    const opening = openingPreview.current;
     const show = (notice: typeof seekNotice) => {
       if (seekNoticeRef.current === notice) return;
       seekNoticeRef.current = notice;
@@ -273,31 +285,48 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     };
     show(null);
     if (deferSeek) {
+      opening.pending = false;
       deferredScrub.current = { progress: dragging || !!deferredScrub.current?.progress };
       return;
     }
     const released = deferredScrub.current;
     deferredScrub.current = null;
-    const cancelled = released?.progress ? progressCancelled.current : scrubCancelled;
+    const cancelled = released && (released.progress ? progressCancelled.current : scrubCancelled);
+    if (cancelled || !seekFeedbackEnabled || playing) {
+      opening.pending = false;
+      return;
+    }
+    if (initialProjectLoading) return;
+    const isOpening = opening.pending && initialProjectLoading === false;
+    if (!released && !isOpening) return;
     const element = videoRef.current;
-    if (!released || cancelled || !seekFeedbackEnabled || !useLowProxy || playing ||
-        source?.status !== "ready" || !element || !Number.isFinite(srcSec)) return;
+    if (!useLowProxy || source?.status !== "ready" || !element || !Number.isFinite(srcSec) || (isOpening && !hasPreviewProxy)) {
+      opening.pending = false;
+      return;
+    }
 
     const video = element;
     const url = video.src;
-    const sameMedia = () => videoRef.current === video && video.currentSrc === url;
-    if (sameMedia() && readyAtTarget(video) && video.style.visibility !== "hidden") return;
+    const ownsMedia = () => videoRef.current === video && video.src === url;
+    const sameMedia = () => ownsMedia() && video.currentSrc === url;
+    if (sameMedia() && readyAtTarget(video) && video.style.visibility !== "hidden") {
+      opening.pending = false;
+      return;
+    }
     if (sameMedia()) {
       for (let i = 0; i < video.buffered.length; i++) {
-        if (video.buffered.start(i) <= srcSec && srcSec < video.buffered.end(i)) return;
+        if (video.buffered.start(i) <= srcSec && srcSec < video.buffered.end(i)) {
+          opening.pending = false;
+          return;
+        }
       }
     }
     if (video.error && (sameMedia() || !video.currentSrc)) {
+      opening.pending = false;
       show("failed");
       return;
     }
-    // A cold request owns this notice. Media events from the old element or
-    // target cannot finish it. Subscribe before the normal seek effects run.
+    // 冷打开和冷定位复用当前目标的送显观察，旧媒体及过期目标不能结束提示。
     let active = true;
     let frameId: number | undefined;
     let paintId: number | undefined;
@@ -314,8 +343,9 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       video.removeEventListener("loadeddata", legacyReady);
     };
     function finish(notice: "failed" | null) {
-      if (!active || videoRef.current !== video || video.src !== url) return;
+      if (!active || !ownsMedia() || (video.currentSrc && !sameMedia())) return;
       cleanup();
+      opening.pending = false;
       show(notice);
     }
     function failed() { finish("failed"); }
@@ -359,8 +389,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       legacyReady();
     }
     return cleanup;
-  }, [deferSeek, dragging, playing, proxyUrl, activeVideoKey, clip?.id, srcSec, sourceFPS, source?.status, scrubCancelled,
-    seekFeedbackEnabled, useLowProxy, readyAtTarget]);
+  }, [projectId, initialProjectLoading, hasPreviewProxy, deferSeek, dragging, playing, proxyUrl, activeVideoKey,
+    clip?.id, srcSec, sourceFPS, source?.status, scrubCancelled, seekFeedbackEnabled, useLowProxy, readyAtTarget]);
 
   // 关键帧插值：根据当前片段内时间用 interpolateKeyframes 计算属性值，有结果则覆盖静态值
   const tInClip = clip ? mediaSec - clipStartSec : 0;
@@ -880,12 +910,12 @@ export const PreviewPlayer = memo(function PreviewPlayer({
         );
       })}
 
-      {seekNotice && <div
-        data-testid={seekNotice === "loading" ? "preview-seek-loading" : undefined}
-        role={seekNotice === "loading" ? "status" : "alert"}
+      {notice && <div
+        data-testid={notice === "loading" ? "preview-seek-loading" : notice === "project-loading" ? "preview-project-loading" : undefined}
+        role={notice === "failed" ? "alert" : "status"}
         style={{ position: "absolute", left: 8, top: 34,
           zIndex: 4, padding: "6px 10px", borderRadius: 4, color: "white", background: "rgba(0,0,0,0.75)", pointerEvents: "none" }}
-      >{seekNotice === "loading" ? "正在加载预览…" : "无法加载预览"}</div>}
+      >{notice === "loading" ? "正在加载预览…" : notice === "project-loading" ? "正在加载项目…" : "无法加载预览"}</div>}
       {waitingForReverse && <div role="status" style={{ position: "absolute", top: 4, left: 8, zIndex: 4 }}>正在生成倒放预览…</div>}
       {clip?.reverse && !playing && reverseMedia?.failure && reverseMedia.key === reverseKey &&
         <div role="alert" style={{ position: "absolute", top: 4, left: 8, zIndex: 4 }}>{reverseMedia.failure}</div>}

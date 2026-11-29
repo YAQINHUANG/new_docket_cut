@@ -378,6 +378,8 @@ describe("PreviewPlayer", () => {
       cancelSpy.mockRestore();
       if (desc) {
         Object.defineProperty(HTMLVideoElement.prototype, "currentTime", desc);
+      } else {
+        Reflect.deleteProperty(HTMLVideoElement.prototype, "currentTime");
       }
     }
   });
@@ -536,7 +538,7 @@ describe("PreviewPlayer 弱网降级 (F-02)", () => {
     };
   }
 
-  it("shows a cold scrub notice at release through the requested frame's presentation", () => {
+  it.each(["冷定位", "冷打开"])("%s 持续提示直至目标正帧送显", kind => {
     const callbacks = new Map<number, FrameRequestCallback>();
     let sequence = 0;
     const raf = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation(fn => {
@@ -552,11 +554,14 @@ describe("PreviewPlayer 弱网降级 (F-02)", () => {
     });
     try {
       const props = { ...f02Base, projectId: 1, lowBandwidth: true };
-      const { rerender } = render(<PreviewPlayer {...props} deferMediaRequests />);
+      const opening = kind === "冷打开";
+      const { rerender } = render(<PreviewPlayer {...props}
+        initialProjectLoading={opening ? true : undefined} deferMediaRequests={!opening} />);
       const video = screen.getByTestId("preview-media") as HTMLVideoElement;
       const frames = mockPresentation(video);
-      expect(screen.queryByRole("status")).toBeNull();
-      rerender(<PreviewPlayer {...props} currentSec={1.017} />);
+      if (opening) expect(screen.getByRole("status")).toHaveTextContent("正在加载项目");
+      else expect(screen.queryByRole("status")).toBeNull();
+      rerender(<PreviewPlayer {...props} currentSec={1.017} initialProjectLoading={opening ? false : undefined} />);
       expect(screen.getByRole("status")).toHaveTextContent("正在加载预览");
       fireEvent.seeked(video);
       frames.emit(0);
@@ -569,6 +574,60 @@ describe("PreviewPlayer 弱网降级 (F-02)", () => {
       raf.mockRestore();
       cancel.mockRestore();
     }
+  });
+
+  it.each(["error", "abort"] as const)("冷打开忽略旧项目及旧源的帧回调，当前源 %s 时结束提示", event => {
+    const props = { ...f02Base, projectId: 1, lowBandwidth: true, currentSec: 1 };
+    const another = { ...f02Sources[0], id: 11, proxy480: "/proxy480/11.mp4" };
+    const { rerender } = render(<PreviewPlayer {...props} initialProjectLoading />);
+    const first = screen.getByTestId("preview-media") as HTMLVideoElement;
+    const firstFrames = mockPresentation(first);
+    first.currentTime = 0;
+    rerender(<PreviewPlayer {...props} initialProjectLoading={false} />);
+    const oldProjectFrame = firstFrames.request.mock.calls[0][0];
+
+    const nextProps = { ...props, projectId: 2 };
+    rerender(<PreviewPlayer {...nextProps} initialProjectLoading />);
+    expect(screen.getByRole("status")).toHaveTextContent("正在加载项目");
+    const next = screen.getByTestId("preview-media") as HTMLVideoElement;
+    const nextFrames = mockPresentation(next);
+    next.currentTime = 0;
+    rerender(<PreviewPlayer {...nextProps} initialProjectLoading={false} />);
+    const oldSourceFrame = nextFrames.request.mock.calls[0][0];
+
+    const switched = {
+      ...nextProps,
+      sources: [another],
+      clips: [{ ...f02Clips[0], source_id: another.id }],
+    };
+    rerender(<PreviewPlayer {...switched} initialProjectLoading={false} />);
+    act(() => {
+      oldProjectFrame(0, { mediaTime: 1 } as VideoFrameCallbackMetadata);
+      oldSourceFrame(0, { mediaTime: 1 } as VideoFrameCallbackMetadata);
+      fireEvent.abort(next);
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("正在加载预览");
+    fireEvent[event](screen.getByTestId("preview-media"));
+    expect(screen.queryByRole("status")).toBeNull();
+    if (event === "error") expect(screen.getByRole("alert")).toHaveTextContent("无法加载预览");
+    else expect(screen.queryByRole("alert")).toBeNull();
+    rerender(<PreviewPlayer {...switched} initialProjectLoading={false} seekFeedbackEnabled={false} />);
+    rerender(<PreviewPlayer {...switched} initialProjectLoading={false} />);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each(["无预览", "已缓冲"])("冷打开确认%s后不显示预览加载提示", condition => {
+    const props = { ...f02Base, projectId: 1, lowBandwidth: true, currentSec: 1 };
+    const { rerender } = render(<PreviewPlayer {...props} initialProjectLoading />);
+    if (condition === "已缓冲") {
+      const video = screen.getByTestId("preview-media") as HTMLVideoElement;
+      mockPresentation(video);
+      Object.defineProperty(video, "buffered", { value: { length: 1, start: () => 0, end: () => 3 } });
+    }
+    rerender(<PreviewPlayer {...props} initialProjectLoading={false}
+      sources={condition === "无预览" ? [] : props.sources} />);
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("ignores replaced frame callbacks, handles media failure, and suppresses cancelled and buffered scrubs", () => {
