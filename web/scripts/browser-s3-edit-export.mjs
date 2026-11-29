@@ -439,44 +439,49 @@ try {
   console.log('chromium project rename', { stale: staleRename.status(), staleEpoch: '0', afterUndo: undoState.history_epoch,
     freshEpoch: currentEpoch, redoAndReopen: true });
 
+  const prepareHeldAndMovingClips = async () => {
+    await page.getByTestId('tab-src').click();
+    await page.locator('input[type=file]').first().setInputFiles(join(output, 'media', 'S3-motion.mp4'));
+    await wait(async () => (await read('/api/projects/' + pid + '/sources')).sources?.[0]?.status === 'ready', 'review source ready', 35000);
+    await page.getByRole('button', { name: '追加到末尾' }).click();
+    await wait(async () => (await clips()).clips.length === 1, 'review source appended');
+    await page.getByTestId('tab-cut').click();
+    await seekByFraction(0.60);
+    await page.getByLabel('定格秒数').fill('1');
+    await page.getByRole('button', { name: '定格当前帧', exact: true }).click();
+    const fixed = await wait(async () => (await clips()).clips.find(c => c.freeze_duration_sec === 1), 'one-second blue hold saved');
+    assert.equal(fixed.in_frame, 30);
+    await seekByFraction(0);
+    await page.getByRole('button', { name: '删除当前片段', exact: true }).click();
+    await wait(async () => (await clips()).clips.length === 2, 'remove moving lead');
+    await seekByFraction(0.90);
+    await page.getByRole('button', { name: '删除当前片段', exact: true }).click();
+    await wait(async () => (await clips()).clips.length === 1, 'remove moving tail');
+    await page.getByTestId('tab-src').click();
+    await page.getByRole('button', { name: '追加到末尾' }).click();
+    const two = await wait(async () => {
+      const state = await clips();
+      return state.clips.length === 2 && state.clips;
+    }, 'append normal moving clip after hold');
+    await page.getByTestId('tab-cut').click();
+    const speedButton = page.getByRole('button', { name: '切换倍速', exact: true });
+    await seekByFraction(0);
+    await speedButton.click();
+    await wait(async () => (await clips()).clips[0].speed === 2, 'hold stored at 2x');
+    await speedButton.getByText('定格时长固定', { exact: true }).waitFor();
+    await seekByFraction(0.60);
+    await speedButton.click();
+    await wait(async () => (await clips()).clips[1].id === two[1].id && (await clips()).clips[1].speed === 2, 'normal clip stored at 2x');
+    const slider = page.getByRole('slider', { name: '进度', exact: true });
+    await wait(async () => Number(await slider.getAttribute('aria-valuemax')) === 2, 'hold 1s and normal 2x 1s');
+    return { fixed, slider };
+  };
+
   stage = 'review held frame split and normal 2x playback';
   await page.getByTestId('tab-export').click();
   await page.getByLabel('帧率', { exact: true }).selectOption('25');
   await wait(async () => (await clips()).project_fps === 25, '25 fps held-frame project');
-  await page.getByTestId('tab-src').click();
-  await page.locator('input[type=file]').first().setInputFiles(join(output, 'media', 'S3-motion.mp4'));
-  await wait(async () => (await read(projectEndpoint + '/sources')).sources?.[0]?.status === 'ready', 'review source ready', 35000);
-  await page.getByRole('button', { name: '追加到末尾' }).click();
-  await wait(async () => (await clips()).clips.length === 1, 'review source appended');
-  await page.getByTestId('tab-cut').click();
-  await seekByFraction(0.60);
-  await page.getByLabel('定格秒数').fill('1');
-  await page.getByRole('button', { name: '定格当前帧', exact: true }).click();
-  const fixed = await wait(async () => (await clips()).clips.find(c => c.freeze_duration_sec === 1), 'one-second blue hold saved');
-  assert.equal(fixed.in_frame, 30);
-  await seekByFraction(0);
-  await page.getByRole('button', { name: '删除当前片段', exact: true }).click();
-  await wait(async () => (await clips()).clips.length === 2, 'remove moving lead');
-  await seekByFraction(0.90);
-  await page.getByRole('button', { name: '删除当前片段', exact: true }).click();
-  await wait(async () => (await clips()).clips.length === 1, 'remove moving tail');
-  await page.getByTestId('tab-src').click();
-  await page.getByRole('button', { name: '追加到末尾' }).click();
-  const two = await wait(async () => {
-    const state = await clips();
-    return state.clips.length === 2 && state.clips;
-  }, 'append normal moving clip after hold');
-  await page.getByTestId('tab-cut').click();
-  const speedButton = page.getByRole('button', { name: '切换倍速', exact: true });
-  await seekByFraction(0);
-  await speedButton.click();
-  await wait(async () => (await clips()).clips[0].speed === 2, 'hold stored at 2x');
-  await speedButton.getByText('定格时长固定', { exact: true }).waitFor();
-  await seekByFraction(0.60);
-  await speedButton.click();
-  await wait(async () => (await clips()).clips[1].id === two[1].id && (await clips()).clips[1].speed === 2, 'normal clip stored at 2x');
-  const slider = page.getByRole('slider', { name: '进度', exact: true });
-  await wait(async () => Number(await slider.getAttribute('aria-valuemax')) === 2, 'hold 1s and normal 2x 1s');
+  const { fixed, slider } = await prepareHeldAndMovingClips();
   const step = async (direction, expected) => {
     await page.getByRole('button', { name: direction, exact: true }).click();
     await wait(async () => Math.abs(Number(await slider.getAttribute('aria-valuenow')) - expected) < 1e-8,
@@ -523,7 +528,7 @@ try {
   const renderReviewFilm = async (previous = 0) => {
     await page.getByRole('button', { name: '开始导出', exact: true }).click();
     return wait(async () => {
-      const state = await read(projectEndpoint + '/export');
+      const state = await read('/api/projects/' + pid + '/export');
       if (state.export_id <= previous) return false;
       if (state.status === 'failed') throw new Error('review export failed: ' + JSON.stringify(state));
       return state.status === 'done' && state;
@@ -574,6 +579,60 @@ try {
   await checkEmpty([frozenMovie, firstBulk, secondBulk]);
   console.log('chromium empty export receipts', { single: frozenMovie.export_id, batch: [firstBulk.export_id, secondBulk.export_id],
     afterReload: 3 });
+
+  stage = 'review cumulative grid with 25 fps sources and 30 fps output';
+  await page.getByRole('button', { name: '← 项目', exact: true }).click();
+  const gridName = projectName + ' 累计边界';
+  await page.getByPlaceholder('新项目名').fill(gridName);
+  await page.getByRole('button', { name: '新建', exact: true }).click();
+  await page.getByText(gridName, { exact: true }).waitFor();
+  pid = (await read('/api/projects')).projects.find(p => p.name === gridName).id;
+  await page.getByText(gridName, { exact: true }).click();
+  assert.equal((await clips()).project_fps, 30);
+  const { fixed: gridHold } = await prepareHeldAndMovingClips();
+  const openGridExport = async () => {
+    await page.getByTestId('tab-export').click();
+    await page.getByLabel('分辨率').selectOption('custom');
+    await page.getByLabel('短边像素').fill('480');
+    await page.getByLabel('编码').selectOption('libx264');
+    assert.equal(await page.getByLabel('帧率', { exact: true }).inputValue(), '30');
+  };
+  const captureGridMovie = async (movie, name) => {
+    const video = page.locator(`video[src*="${movie.file}"]`).first();
+    await video.waitFor();
+    await video.evaluate(v => v.play());
+    await wait(async () => (await video.evaluate(v => v.currentTime)) > 1.1, '30 fps actual playback crosses the cut');
+    const downloaded = await context.request.get(home + movie.file);
+    assert(downloaded.ok());
+    await writeFile(join(output, name), await downloaded.body());
+  };
+  await openGridExport();
+  const beforeGrid = await renderReviewFilm();
+  await captureGridMovie(beforeGrid, 'review-grid-before.mp4');
+  await page.getByTestId('tab-cut').click();
+  await seekByFraction(0.24 / 2);
+  await page.getByRole('button', { name: '分割当前片段', exact: true }).click();
+  const firstParts = await wait(async () => {
+    const state = await clips();
+    return state.clips.length === 3 && state.clips;
+  }, 'first hold cut at .24');
+  assert.equal(firstParts[0].id, gridHold.id);
+  await seekByFraction(0.48 / 2);
+  await page.getByRole('button', { name: '分割当前片段', exact: true }).click();
+  const gridParts = await wait(async () => {
+    const state = await clips();
+    return state.clips.length === 4 && state.clips;
+  }, 'second hold cut at .48');
+  assert.deepEqual(gridParts.map(c => [Number((c.freeze_duration_sec ?? 0).toFixed(2)), c.speed]), [[0.24, 2], [0.24, 2], [0.52, 2], [0, 2]]);
+  await page.reload();
+  await page.getByText(gridName, { exact: true }).click();
+  assert.deepEqual((await clips()).clips, gridParts);
+  await openGridExport();
+  const afterGrid = await renderReviewFilm(beforeGrid.export_id);
+  await captureGridMovie(afterGrid, 'review-grid-after.mp4');
+  console.log('chromium cumulative output grid', { fps: 30, sourceFps: gridHold.frame_fps,
+    fpsPersisted: (await clips()).project_fps, before: beforeGrid.export_id, after: afterGrid.export_id,
+    heldSeconds: [0.24, 0.24, 0.52], reopened: true });
 
 } catch (e) {
   console.error('failed at ' + stage, e.message, warnings);

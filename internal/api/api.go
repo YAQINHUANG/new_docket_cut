@@ -3317,12 +3317,7 @@ func (s *server) export(c *gin.Context) {
 	// v3.8 P0-1: 修复 v3.7 P1-2 引入的回归——c.Request.Context() 在 handler
 	// 返回（ServeHTTP 结束）时即被取消，会导致 goroutine 内 ffmpeg 立即被 SIGKILL。
 	// v5.3: 改用 jobContext（父为 shutdownCtx），HTTP 返回不取消；优雅关闭时 BeginShutdown 取消。
-	totalSec := 0.0
-	for _, clp := range ec {
-		if clp.OutSec > clp.InSec {
-			totalSec += clp.DurationSec()
-		}
-	}
+	totalSec := media.ExportDurationSec(ec, fps)
 	thisExportID := rec.ID
 	startExportReady := make(chan struct{})
 	s.goBackground(func() {
@@ -5105,6 +5100,13 @@ var errClipNotFound = errors.New("clip not found")
 // editWithHistorySnapshot 同 editWithHistory，但额外返回编辑前的 clips 快照 (v4.4 P2-1)。
 // 消除 6 个结构编辑 handler 在调用前单独 ListClips 获取 before 的冗余 DB 往返。
 func (s *server) editWithHistorySnapshot(c *gin.Context, pid int64, fn func([]timeline.TClip) ([]timeline.TClip, error), tails ...store.ClipEditTail) (after, before []store.Clip, err error) {
+	return s.editWithSplitsSnapshot(c, pid, func(clips []timeline.TClip, _ *timelineSplits) ([]timeline.TClip, error) {
+		return fn(clips)
+	}, tails...)
+}
+
+func (s *server) editWithSplitsSnapshot(c *gin.Context, pid int64, fn func([]timeline.TClip, *timelineSplits) ([]timeline.TClip, error), tails ...store.ClipEditTail) (after, before []store.Clip, err error) {
+
 	// 入口处续期会话锁，防止长编辑操作期间 TTL 过期被他人抢占 (H-1)
 	s.refreshSessionLock(c, pid)
 	// F4-conc 并发安全：用 Store.mu 串行化「读 clips → 内存变换 → 事务写回」整段临界区，
@@ -5118,7 +5120,8 @@ func (s *server) editWithHistorySnapshot(c *gin.Context, pid int64, fn func([]ti
 		}
 		before = cs // 捕获编辑前快照（锁内，比锁外读更一致）
 		tcs := toTClips(cs)
-		result, ferr := fn(tcs)
+		var splits timelineSplits
+		result, ferr := fn(tcs, &splits)
 		if ferr != nil {
 			return ferr
 		}
@@ -5126,7 +5129,7 @@ func (s *server) editWithHistorySnapshot(c *gin.Context, pid int64, fn func([]ti
 		if c.Request != nil {
 			ctx = c.Request.Context()
 		}
-		after, lerr = s.d.Store.EditClips(ctx, pid, toClipInputs(result), tails...)
+		after, lerr = splits.save(ctx, s.d.Store, pid, result, tails...)
 		if lerr != nil {
 			return fmt.Errorf("%w: %w", errEditStorage, lerr)
 		}
@@ -5279,37 +5282,16 @@ func (s *server) splitHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
-	// v4.4 P2-1: editWithHistorySnapshot 在锁内捕获 before 快照，消除锁外 ListClips 的 TOCTOU 窗口
-	clips, before, err := s.editWithHistorySnapshot(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-		for i, clip := range tcs {
-			if clip.ID == body.ClipID && clip.FreezeDurationSec > 0 && clip.FrameFPS <= 0 {
-				fps, err := s.freezeFrameFPS(clip)
-				if err != nil {
-					return nil, err
-				}
-				tcs[i].FrameFPS = fps
-				break
-			}
+	clips, before, err := s.editWithSplitsSnapshot(c, pid, func(tcs []timeline.TClip, splits *timelineSplits) ([]timeline.TClip, error) {
+		index := slices.IndexFunc(tcs, func(clip timeline.TClip) bool { return clip.ID == body.ClipID })
+		if index < 0 {
+			return nil, errClipNotFound
 		}
-		return timeline.Split(tcs, body.ClipID, body.Offset)
-	}, func(tx *sql.Tx, after []store.Clip) error {
-		for i, clip := range after {
-			if clip.ID == body.ClipID && i+1 < len(after) && clip.FrameFPS > 0 {
-				splitTime := clip.FreezeDurationSec
-				if splitTime == 0 {
-					speed := clip.Speed
-					if speed <= 0 {
-						speed = 1
-					}
-					splitTime = float64(body.Offset) / (float64(clip.FrameFPS) * speed)
-				}
-				_, err := store.TransferKeyframesInTx(tx, clip.ID, after[i+1].ID,
-					func(kf store.Keyframe) bool { return kf.TimeSec >= splitTime },
-					func(kf store.Keyframe) float64 { return kf.TimeSec - splitTime })
-				return err
-			}
+		fps, err := s.clipFrameFPS(tcs[index])
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", errEditStorage, err)
 		}
-		return nil
+		return splits.apply(tcs, index, body.Offset, fps)
 	})
 
 	if err != nil {
@@ -7976,7 +7958,7 @@ func (s *server) generateAIPlanHandler(c *gin.Context) {
 	// 避免 plan 生成后用户编辑导致数组下标漂移（clip_index 失真）。
 	if cls, lerr := s.d.Store.ListClips(pid); lerr == nil {
 		for _, cl := range cls {
-			if cl.FreezeDurationSec > 0 && cl.FrameFPS <= 0 {
+			if cl.FrameFPS <= 0 {
 				if index := slices.IndexFunc(srcs, func(src store.Source) bool { return src.ID == cl.SourceID }); index >= 0 {
 					cl.FrameFPS = effectiveFPS(srcs[index].Fps, s.d.FPS)
 				}
@@ -8226,6 +8208,9 @@ func (s *server) getAIPlanLightweightStatusHandler(c *gin.Context) {
 // 返回命中的片段副本、其在当前 tcs 中的下标，以及是否命中。
 // 每次应用前都应在「当前」tcs 上重新调用，避免 split/delete 改变数组长度后引用漂移。
 func resolvePlanClip(tcs []timeline.TClip, clipID int64, clipIndex int) (timeline.TClip, int, bool) {
+	if clipID < 0 {
+		return timeline.TClip{}, 0, false
+	}
 	if clipID != 0 {
 		for k := range tcs {
 			if tcs[k].ID == clipID {
@@ -8238,58 +8223,6 @@ func resolvePlanClip(tcs []timeline.TClip, clipID int64, clipIndex int) (timelin
 		return timeline.TClip{}, 0, false
 	}
 	return tcs[clipIndex], clipIndex, true
-}
-
-// prepareAIPlanTimelineClip 为匿名片段临时分配负 ID，使 timeline 的 ID 操作能准确命中指定下标。
-// Store 只会生成正 ID，负值仅存在于本次内存操作副本，返回前必须恢复为 0。
-func prepareAIPlanTimelineClip(tcs []timeline.TClip, idx int) ([]timeline.TClip, int64, bool, error) {
-	if idx < 0 || idx >= len(tcs) {
-		return nil, 0, false, errors.New("clip index out of range")
-	}
-	if tcs[idx].ID != 0 {
-		return tcs, tcs[idx].ID, false, nil
-	}
-	work := append([]timeline.TClip(nil), tcs...)
-	for i := range work {
-		if work[i].ID == 0 {
-			work[i].ID = -int64(i + 1)
-		}
-	}
-	return work, work[idx].ID, true, nil
-}
-
-func restoreAIPlanTimelineClipIDs(tcs []timeline.TClip) {
-	for i := range tcs {
-		if tcs[i].ID < 0 {
-			tcs[i].ID = 0
-		}
-	}
-}
-
-// splitAIPlanClipAtIndex 按 apply 已解析的下标执行 split，避免多个匿名片段都为 ID=0 时命中错误片段。
-func splitAIPlanClipAtIndex(tcs []timeline.TClip, idx, offset int) ([]timeline.TClip, error) {
-	work, targetID, synthetic, err := prepareAIPlanTimelineClip(tcs, idx)
-	if err != nil {
-		return nil, err
-	}
-	out, err := timeline.Split(work, targetID, offset)
-	if synthetic && out != nil {
-		restoreAIPlanTimelineClipIDs(out)
-	}
-	return out, err
-}
-
-// deleteAIPlanClipAtIndex 按 apply 已解析的下标执行 delete，保持匿名片段的索引语义。
-func deleteAIPlanClipAtIndex(tcs []timeline.TClip, idx int) ([]timeline.TClip, error) {
-	work, targetID, synthetic, err := prepareAIPlanTimelineClip(tcs, idx)
-	if err != nil {
-		return nil, err
-	}
-	out, err := timeline.Delete(work, targetID)
-	if synthetic && out != nil {
-		restoreAIPlanTimelineClipIDs(out)
-	}
-	return out, err
 }
 
 // applyAIPlanHandler 解析 plan_json + schema 校验 + 逐项执行 split/delete/transform/speed (L-06)。
@@ -8386,6 +8319,7 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 		}
 		tcs := toTClips(cs)
 		initialClips := slices.Clone(tcs)
+		var splits timelineSplits
 		for i, item := range planData.Items {
 			clip, idx, ok := resolvePlanClip(tcs, item.ClipID, item.ClipIndex)
 			if !ok {
@@ -8398,16 +8332,9 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 			}
 			switch item.Action {
 			case "split":
-				fps := clip.FrameFPS
-				if fps <= 0 {
-					fps = s.d.FPS
-					if clip.FreezeDurationSec > 0 {
-						var err error
-						fps, err = s.freezeFrameFPS(clip)
-						if err != nil {
-							return err
-						}
-					}
+				fps, err := s.clipFrameFPS(clip)
+				if err != nil {
+					return err
 				}
 				offset, splitOK := (llm.ClipMeta{
 					FrameLength: clip.Len(), FrameFPS: fps, Speed: clip.Speed,
@@ -8417,22 +8344,14 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 					skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "at_sec out of range"})
 					continue
 				}
-				if clip.FreezeDurationSec > 0 {
-					tcs[idx].FrameFPS = fps
-				}
-				newTcs, splitErr := splitAIPlanClipAtIndex(tcs, idx, offset)
+				newTcs, splitErr := splits.apply(tcs, idx, offset, fps)
 				if splitErr != nil {
 					skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "split failed"})
 					continue
 				}
 				tcs = newTcs
 			case "delete":
-				newTcs, delErr := deleteAIPlanClipAtIndex(tcs, idx)
-				if delErr != nil {
-					skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "delete failed"})
-					continue
-				}
-				tcs = newTcs
+				tcs = slices.Delete(tcs, idx, idx+1)
 			case "transform":
 				for name, val := range item.Fields {
 					if aerr := applyTransformField(&tcs[idx], name, val); aerr != nil {
@@ -8458,13 +8377,10 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 			result, rlerr = s.d.Store.ListClips(pid)
 			return rlerr
 		}
-		// v5.6 P1-BE-2: clips 替换与 plan 状态更新同一事务，失败整体回滚
-		if perr := s.d.Store.PushHistoryReplaceAndSetAIPlanTx(pid, toClipInputs(tcs), planID, "applied"); perr != nil {
-			return perr
-		}
-		var rlerr error
-		result, rlerr = s.d.Store.ListClips(pid)
-		return rlerr
+		result, lerr = splits.save(c.Request.Context(), s.d.Store, pid, tcs, func(tx *sql.Tx, _ []store.Clip) error {
+			return store.ApplyPendingAIPlanInTx(tx, pid, planID)
+		})
+		return lerr
 	}); err != nil {
 		if writeHistoryFenceError(c, err) {
 			return
@@ -8476,11 +8392,11 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "plan is not pending", "status": conflictStatus})
 		return
 	}
-	s.logAction(c, pid, "apply_ai_plan", planID, "")
 	if alreadyApplied {
 		c.JSON(http.StatusOK, gin.H{"clips": result, "skipped": []map[string]any{{"reason": "plan already applied"}}})
 		return
 	}
+	s.logAction(c, pid, "apply_ai_plan", planID, "")
 	if len(skipped) > 0 {
 		c.JSON(http.StatusMultiStatus, gin.H{"clips": result, "skipped": skipped})
 		return

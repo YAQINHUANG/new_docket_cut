@@ -66,15 +66,18 @@ func (clip ExportClipV2) playbackSpeed() float64 {
 	return nz(clip.Speed, 1)
 }
 
-func (clip ExportClipV2) writeVideoTiming(fc *strings.Builder, speed float64, fps int) {
+func (clip ExportClipV2) writeVideoTiming(fc *strings.Builder, fps int, frames int64) {
 	if clip.FreezeDurationSec > 0 {
-		// A trimmed one-frame input may discard tpad at EOF. Generate the
-		// exact held frame count with explicit timestamps on the output grid.
-		frames := max(1, int(math.Ceil(clip.FreezeDurationSec*float64(fps)-1e-7)))
-		fmt.Fprintf(fc, ",trim=end_frame=1,loop=loop=%d:size=1:start=0,settb=expr=1/%d,setpts=N", frames-1, fps)
-	} else if speed != 1 {
-		fmt.Fprintf(fc, ",setpts=PTS/%s", trimNum(speed))
+		// Repeat the selected image for the span allocated on the project grid.
+		fmt.Fprintf(fc, ",trim=end_frame=1,loop=loop=%d:size=1:start=0", frames-1)
+	} else {
+		if speed := clip.playbackSpeed(); speed != 1 {
+			fmt.Fprintf(fc, ",setpts=PTS/%s", trimNum(speed))
+		}
+		// Keep the moving frames, filling only a short EOF on the output grid.
+		fmt.Fprintf(fc, ",fps=%d:eof_action=pass,tpad=stop_mode=clone:stop=%d,trim=end_frame=%d", fps, frames, frames)
 	}
+	fmt.Fprintf(fc, ",settb=expr=1/%d,setpts=N", fps)
 }
 
 // ExportOpts 是导出输出参数。
@@ -140,14 +143,23 @@ func DisplayDims(w, h, rotation int) (int, int) {
 func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 	// v4.4 P1-1: -nostats 抑制每秒统计行输出，避免 stderr strings.Builder 积累 3.6-15MB
 	args := []string{"-y", "-hide_banner", "-nostats"}
-	for _, c := range clips {
-		args = append(args, "-i", c.SrcPath)
+	grid := exportFrameGrid(clips, o.Fps)
+	for i, c := range clips {
+		if grid[i].frames() > 0 {
+			args = append(args, "-i", c.SrcPath)
+		}
 	}
 	// v4.3 BE-2: 预分配 filter_complex 字符串容量（每片段约 400-500 字符）
 	var fc strings.Builder
 	fc.Grow(len(clips) * 512)
-	var avLabels []string
+	var videoLabels, audioLabels []string
 	for i, c := range clips {
+		frames := grid[i].frames()
+		if frames == 0 {
+			continue
+		}
+		samples := grid[i].samples(o.Fps)
+		input := len(videoLabels)
 		srcW, srcH := c.SrcW, c.SrcH
 		if srcW <= 0 || srcH <= 0 {
 			srcW, srcH = o.OutW, o.OutH
@@ -160,13 +172,13 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		base := fitScaleGo(srcW, srcH, o.OutW, o.OutH, c.FitMode) * scale
 		sw, sh := clampDims(int(float64(srcW)*base), int(float64(srcH)*base), maxIntermediateDim)
 		speed := c.playbackSpeed()
-		dur0 := c.DurationSec() // 调速后实际时长
+		dur0 := c.DurationSec() // Fade timing is in local playback seconds.
 		// 背景：blur 模式用源视频模糊版，否则用黑底
 		if c.FitMode == "blur" {
 			// 模糊背景沿用预览的等比覆盖，略放大后从中心裁切。
 			// 背景层有意不应用 flip/eq/rotate，因模糊后视觉差异不可见 (P2-7)。
-			fmt.Fprintf(&fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS", i, trimNum(c.InSec), trimNum(c.OutSec))
-			c.writeVideoTiming(&fc, speed, o.Fps)
+			fmt.Fprintf(&fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS", input, trimNum(c.InSec), trimNum(c.OutSec))
+			c.writeVideoTiming(&fc, o.Fps, frames)
 			// scale 移到 reverse 之前：reverse 滤镜会缓冲整段片段到内存，
 			// 先 scale 到输出分辨率可避免 4K 源倒放时 OOM（4K 41s ≈ 15GB）
 			bgW, bgH := int(math.Ceil(float64(o.OutW)*0.55))*2, int(math.Ceil(float64(o.OutH)*0.55))*2
@@ -178,14 +190,11 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 			}
 			fmt.Fprintf(&fc, ",boxblur=20:1[bg%d];", i)
 		} else {
-			fmt.Fprintf(&fc, "color=c=black:s=%dx%d:r=%d:d=%s[bg%d];", o.OutW, o.OutH, o.Fps, trimNum(dur0), i)
+			fmt.Fprintf(&fc, "color=c=black:s=%dx%d:r=%d,trim=end_frame=%d[bg%d];", o.OutW, o.OutH, o.Fps, frames, i)
 		}
 		// 视频链：trim → setpts(归零) → setpts(调速) → fps → flip → scale → reverse → eq(色彩) → rotate
-		fmt.Fprintf(&fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS", i, trimNum(c.InSec), trimNum(c.OutSec))
-		c.writeVideoTiming(&fc, speed, o.Fps)
-		if c.FreezeDurationSec == 0 {
-			fmt.Fprintf(&fc, ",fps=%d", o.Fps)
-		}
+		fmt.Fprintf(&fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS", input, trimNum(c.InSec), trimNum(c.OutSec))
+		c.writeVideoTiming(&fc, o.Fps, frames)
 		if c.FlipH {
 			fc.WriteString(",hflip")
 		}
@@ -260,7 +269,7 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		// 音频链：有音频且未静音 → atrim → asetpts → atempo(调速) → volume(音量) → aresample
 		// 无音频或静音 → anullsrc 静音占位（时长用调速后 dur0）
 		if c.HasAudio && !c.Muted && c.FreezeDurationSec == 0 {
-			fmt.Fprintf(&fc, "[%d:a]atrim=start=%s:end=%s,asetpts=PTS-STARTPTS", i, trimNum(c.InSec), trimNum(c.OutSec))
+			fmt.Fprintf(&fc, "[%d:a]atrim=start=%s:end=%s,asetpts=PTS-STARTPTS", input, trimNum(c.InSec), trimNum(c.OutSec))
 			if speed != 1.0 {
 				// atempo 仅支持 0.5-2.0 范围，超出需链式拼接
 				tempo := speed
@@ -284,7 +293,7 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 			if vol != 1.0 {
 				fmt.Fprintf(&fc, ",volume=%s", trimNum(vol))
 			}
-			fc.WriteString(",aresample=async=1")
+			fmt.Fprintf(&fc, ",aresample=%d:async=1,aformat=channel_layouts=stereo", exportAudioRate)
 			// 音频淡入淡出 (L-10)
 			fadeIn := nz(c.FadeInSec, 0)
 			fadeOut := nz(c.FadeOutSec, 0)
@@ -298,13 +307,19 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 				}
 				fmt.Fprintf(&fc, ",afade=t=out:st=%s:d=%s", trimNum(fadeOutStart), trimNum(fadeOut))
 			}
-			fmt.Fprintf(&fc, "[a%d];", i)
+			fmt.Fprintf(&fc, ",apad=whole_len=%d", samples)
 		} else {
-			fmt.Fprintf(&fc, "anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=%s[a%d];", trimNum(dur0), i)
+			fmt.Fprintf(&fc, "anullsrc=channel_layout=stereo:sample_rate=%d", exportAudioRate)
 		}
-		avLabels = append(avLabels, fmt.Sprintf("[v%d][a%d]", i, i))
+		fmt.Fprintf(&fc, ",atrim=end_sample=%d,asetpts=N/SR/TB[a%d];", samples, i)
+		videoLabels = append(videoLabels, fmt.Sprintf("[v%d]", i))
+		audioLabels = append(audioLabels, fmt.Sprintf("[a%d]", i))
 	}
-	fmt.Fprintf(&fc, "%sconcat=n=%d:v=1:a=1[v][a]", strings.Join(avLabels, ""), len(clips))
+	// Join each grid independently so fractional audio timestamps cannot shift video cuts.
+	fmt.Fprintf(&fc, "%sconcat=n=%d:v=1:a=0,settb=expr=1/%d,setpts=N[v];",
+		strings.Join(videoLabels, ""), len(videoLabels), o.Fps)
+	fmt.Fprintf(&fc, "%sconcat=n=%d:v=0:a=1,asetpts=N/SR/TB[a]",
+		strings.Join(audioLabels, ""), len(audioLabels))
 	args = append(args,
 		"-filter_complex", fc.String(),
 		"-map", "[v]", "-map", "[a]",
@@ -483,6 +498,7 @@ func GenerateSendcmdFiles(clips []ExportClipV2, cmdDir string, fps int) error {
 	if cmdDir == "" || fps <= 0 {
 		return nil
 	}
+	grid := exportFrameGrid(clips, fps)
 	cmdDirReady := false
 	for i := range clips {
 		c := &clips[i]
@@ -491,7 +507,7 @@ func GenerateSendcmdFiles(clips []ExportClipV2, cmdDir string, fps int) error {
 			continue
 		}
 		dur0 := c.DurationSec() // 调速后实际时长（sendcmd 时间轴）
-		if dur0 <= 0 {
+		if grid[i].frames() == 0 {
 			continue
 		}
 		if !cmdDirReady {
@@ -500,10 +516,7 @@ func GenerateSendcmdFiles(clips []ExportClipV2, cmdDir string, fps int) error {
 			}
 			cmdDirReady = true
 		}
-		totalFrames := int(dur0 * float64(fps))
-		if totalFrames < 1 {
-			totalFrames = 1
-		}
+		totalFrames := int(grid[i].frames())
 		// v4.2 D1: 上限保护，防止超长视频（如 24h@60fps=5.18M 帧）导致 sb.Grow 分配 ~311MB OOM
 		const maxSendcmdFrames = 200000 // ~55min@60fps，色彩关键帧精度足够
 		if totalFrames > maxSendcmdFrames {

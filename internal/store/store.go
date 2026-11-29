@@ -2007,6 +2007,16 @@ func (s *Store) PushHistoryAndReplaceTx(projectID int64, clips []ClipInput) erro
 
 // EditClips 在调用方持有写锁时写入历史、片段和关键帧。
 func (s *Store) EditClips(ctx context.Context, projectID int64, clips []ClipInput, tails ...ClipEditTail) ([]Clip, error) {
+	return s.editClips(ctx, projectID, clips, splitKeyframes{}, tails...)
+}
+
+// EditClipsWithSplits persists the resulting clips and their keyframe ownership
+// using the same history transaction and the original snapshot.
+func (s *Store) EditClipsWithSplits(ctx context.Context, projectID int64, clips []ClipInput, refs []int64, cuts []ClipKeyframeSplit, tails ...ClipEditTail) ([]Clip, error) {
+	return s.editClips(ctx, projectID, clips, splitKeyframes{refs: refs, cuts: cuts}, tails...)
+}
+
+func (s *Store) editClips(ctx context.Context, projectID int64, clips []ClipInput, splits splitKeyframes, tails ...ClipEditTail) ([]Clip, error) {
 	ctx, cancel := context.WithTimeout(ctx, historySQLBudget)
 	defer cancel()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -2018,7 +2028,7 @@ func (s *Store) EditClips(ctx context.Context, projectID int64, clips []ClipInpu
 	if err != nil {
 		return nil, err
 	}
-	if len(tails) == 0 && slices.Equal(snapshot.Clips, clips) {
+	if len(tails) == 0 && len(splits.cuts) == 0 && slices.Equal(snapshot.Clips, clips) {
 		current, err := listClips(tx, projectID)
 		if err != nil {
 			return nil, err
@@ -2035,8 +2045,13 @@ func (s *Store) EditClips(ctx context.Context, projectID int64, clips []ClipInpu
 	if err != nil {
 		return nil, err
 	}
-	if len(tails) > 0 {
+	if len(tails) > 0 || len(splits.cuts) > 0 {
 		s.invokeLifecycleTestHook("editClipsBeforeTail")
+	}
+	if len(splits.cuts) > 0 {
+		if err := splits.apply(tx, snapshot.Keyframes, after); err != nil {
+			return nil, err
+		}
 	}
 	for _, tail := range tails {
 		if err := tail(tx, after); err != nil {
@@ -2062,24 +2077,16 @@ func (s *Store) pushHistorySnapshot(tx *sql.Tx, projectID int64, snapshot Snapsh
 	return s.PushHistoryTx(tx, projectID, raw)
 }
 
-// PushHistoryReplaceAndSetAIPlanTx 原子地：推送 undo 快照 + 替换 clips + 更新 AI 计划状态 (v5.6 P1-BE-2)。
-// 避免 clips 已写入但 plan 仍 pending 时客户端重试导致重复编辑。
-func (s *Store) PushHistoryReplaceAndSetAIPlanTx(projectID int64, clips []ClipInput, planID int64, status string) error {
-	tx, err := s.db.Begin()
+// ApplyPendingAIPlanInTx is called after its edits and before their commit.
+func ApplyPendingAIPlanInTx(tx *sql.Tx, projectID, planID int64) error {
+	changed, err := rowChanged(tx.Exec("UPDATE ai_plans SET status='applied' WHERE id=? AND project_id=? AND status='pending'", planID, projectID))
 	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	defer tx.Rollback()
-	if err := s.pushCurrentHistory(tx, projectID); err != nil {
 		return err
 	}
-	if err := s.ReplaceClipsTx(tx, projectID, clips); err != nil {
-		return err
+	if !changed {
+		return fmt.Errorf("AI plan is no longer pending")
 	}
-	if _, err := tx.Exec("UPDATE ai_plans SET status=? WHERE id=?", status, planID); err != nil {
-		return fmt.Errorf("update ai_plan status: %w", err)
-	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) Undo(projectID int64) error {
@@ -2487,8 +2494,7 @@ func (s *Store) restoreProjectTx(tx *sql.Tx, projectID int64, data SnapshotData)
 	}
 	for _, kf := range data.Keyframes {
 		if clipExists[kf.ClipID] {
-			if _, err := tx.Exec("INSERT INTO keyframes(id,clip_id,property,time_sec,value,easing,created_at) VALUES(NULLIF(?,0),?,?,?,?,?,COALESCE(NULLIF(?,''),CURRENT_TIMESTAMP))",
-				kf.ID, kf.ClipID, kf.Property, kf.TimeSec, kf.Value, kf.Easing, kf.CreatedAt); err != nil {
+			if err := insertSnapshotKeyframe(tx, kf); err != nil {
 				return fmt.Errorf("insert keyframe: %w", err)
 			}
 		}

@@ -137,3 +137,30 @@ with open(path, 'rb') as clip:
 print(json.dumps({'review_video': 'H264 25fps 50 frames', 'duration': video['duration'],
                   'hold_blue_frames': 25, 'normal_2x_frames': 25, 'first_normal_frame': pixels[25], 'sha256': digest}))
 PYTHON
+
+python3 - "$out/review-grid-before.mp4" "$out/review-grid-after.mp4" <<'PYTHON'
+import hashlib
+import json
+import subprocess
+import sys
+
+for path in sys.argv[1:]:
+    info = json.loads(subprocess.check_output([
+        'ffprobe', '-v', 'error', '-show_streams', '-of', 'json', path
+    ]))
+    video, audio = info['streams']
+    assert (video['avg_frame_rate'], int(video['nb_frames']), float(video['duration'])) == ('30/1', 60, 2), video
+    assert abs(float(audio['duration']) - 2) <= .025, audio
+    raw = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', path, '-map', '0:v:0',
+                                  '-vf', 'crop=2:2,scale=1:1', '-threads', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'])
+    pixels = list(zip(raw[::3], raw[1::3], raw[2::3]))
+    blue = lambda p: p[0] < 30 and p[2] > 220
+    red = lambda p: p[0] > 220 and p[2] < 30
+    assert len(pixels) == 60 and all(map(blue, pixels[:30])), pixels
+    assert red(pixels[30]) and all(map(red, pixels[31:44])) and all(map(blue, pixels[46:])), pixels
+    with open(path, 'rb') as clip:
+        digest = hashlib.sha256(clip.read()).hexdigest()
+    print(json.dumps({'grid_artifact': path.rsplit('/', 1)[-1], 'fps': 30, 'frames': 60,
+                      'cut': 1.0, 'before_cut': pixels[29], 'at_cut': pixels[30],
+                      'video_seconds': video['duration'], 'audio_seconds': audio['duration'], 'sha256': digest}))
+PYTHON

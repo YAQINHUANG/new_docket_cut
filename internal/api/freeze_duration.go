@@ -15,7 +15,7 @@ import (
 
 var errFreezeDurationUnchanged = errors.New("freeze duration unchanged")
 
-func (s *server) freezeFrameFPS(clip timeline.TClip) (int, error) {
+func (s *server) clipFrameFPS(clip timeline.TClip) (int, error) {
 	if clip.FrameFPS > 0 {
 		return clip.FrameFPS, nil
 	}
@@ -52,7 +52,7 @@ func (s *server) editFreezeDuration(c *gin.Context, pid, cid int64, frame int, d
 		if frame < clip.In || frame >= clip.Out {
 			return nil, errors.New("frame must be within the clip range")
 		}
-		fps, err := s.freezeFrameFPS(clip)
+		fps, err := s.clipFrameFPS(clip)
 		if err != nil {
 			return nil, err
 		}
