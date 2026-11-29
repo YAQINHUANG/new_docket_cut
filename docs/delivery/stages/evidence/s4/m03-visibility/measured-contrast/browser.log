@@ -1,0 +1,11 @@
+Copied two previously imported synthetic projects into the isolated runner
+{"kind":"play-anchor","load":"idle","ident":3,"frame":80,"ms":1503.9,"last":{"ident":3,"frame":80,"levels":[0,0,0,0,255,0,255,0,0,0,255,255,2]},"note":1,"latest":"51.216998364640226","job":"cancelled"}
+{"kind":"continuity","load":"export","base":3,"repeat":0,"start":true,"samples":39,"presentations":176,"worker":null}
+locator.click: Timeout 30000ms exceeded.
+Call log:
+[2m  - waiting for getByRole('button', { name: '取消导出', exact: true })[22m
+
+    at checkExportCpu ($CHECKOUT/web/scripts/s4-cache-acceptance/browser.mjs:591:69)
+    at async file://$CHECKOUT/web/scripts/s4-cache-acceptance/browser.mjs:705:22 {
+  name: 'TimeoutError'
+}

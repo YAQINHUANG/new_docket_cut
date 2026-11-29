@@ -1,0 +1,12 @@
+test_counts_only_complete_forward_playback (test_playback_summary.PlaybackSummaryTest.test_counts_only_complete_forward_playback) ... ok
+test_detects_transitions_completely_between_samples (test_playback_summary.PlaybackSummaryTest.test_detects_transitions_completely_between_samples) ... ok
+test_distinguishes_edge_controls_and_picture_obstruction (test_playback_summary.PlaybackSummaryTest.test_distinguishes_edge_controls_and_picture_obstruction) ... ok
+test_keeps_incomplete_attempt (test_playback_summary.PlaybackSummaryTest.test_keeps_incomplete_attempt) ... ok
+test_preserves_counter_reset_and_rejects_short_window (test_playback_summary.PlaybackSummaryTest.test_preserves_counter_reset_and_rejects_short_window) ... ok
+test_rejects_different_element_and_same_path_new_load (test_playback_summary.PlaybackSummaryTest.test_rejects_different_element_and_same_path_new_load) ... ok
+test_requires_actual_presentation_and_calibrated_profile (test_playback_summary.PlaybackSummaryTest.test_requires_actual_presentation_and_calibrated_profile) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.001s
+
+OK

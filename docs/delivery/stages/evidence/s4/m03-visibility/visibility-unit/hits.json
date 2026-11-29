@@ -1,0 +1,126 @@
+{
+  "open": {
+    "at": 1795986878431,
+    "costMs": 11.243400000000065,
+    "hits": [
+      {
+        "x": 140,
+        "y": 98,
+        "region": "core",
+        "backendNodeId": 6,
+        "kind": "video"
+      },
+      {
+        "x": 476,
+        "y": 98,
+        "region": "core",
+        "backendNodeId": 6,
+        "kind": "video"
+      },
+      {
+        "x": 308,
+        "y": 188,
+        "region": "core",
+        "backendNodeId": 6,
+        "kind": "video"
+      },
+      {
+        "x": 140,
+        "y": 278,
+        "region": "core",
+        "backendNodeId": 6,
+        "kind": "video"
+      },
+      {
+        "x": 476,
+        "y": 278,
+        "region": "core",
+        "backendNodeId": 6,
+        "kind": "video"
+      },
+      {
+        "x": 308,
+        "y": 17,
+        "region": "edge",
+        "backendNodeId": 6,
+        "kind": "video"
+      },
+      {
+        "x": 308,
+        "y": 359,
+        "region": "edge",
+        "backendNodeId": 8,
+        "kind": "control",
+        "tag": "BUTTON",
+        "id": null,
+        "role": null,
+        "label": "播放"
+      }
+    ]
+  },
+  "covered": {
+    "at": 1795986878715,
+    "costMs": 11.95029199999999,
+    "hits": [
+      {
+        "x": 140,
+        "y": 98,
+        "region": "core",
+        "backendNodeId": 10,
+        "kind": "ui-cover",
+        "tag": "DIV",
+        "id": "inert-cover",
+        "role": null
+      },
+      {
+        "x": 476,
+        "y": 98,
+        "region": "core",
+        "backendNodeId": 10,
+        "kind": "ui-cover",
+        "tag": "DIV",
+        "id": "inert-cover",
+        "role": null
+      },
+      {
+        "x": 308,
+        "y": 188,
+        "region": "core",
+        "backendNodeId": 10,
+        "kind": "ui-cover",
+        "tag": "DIV",
+        "id": "inert-cover",
+        "role": null
+      },
+      {
+        "x": 140,
+        "y": 278,
+        "region": "core",
+        "backendNodeId": 10,
+        "kind": "ui-cover",
+        "tag": "DIV",
+        "id": "inert-cover",
+        "role": null
+      },
+      {
+        "x": 476,
+        "y": 278,
+        "region": "core",
+        "backendNodeId": 10,
+        "kind": "ui-cover",
+        "tag": "DIV",
+        "id": "inert-cover",
+        "role": null
+      }
+    ]
+  },
+  "hidden": {
+    "visible": false,
+    "bounds": [
+      8,
+      8,
+      600,
+      360
+    ]
+  }
+}

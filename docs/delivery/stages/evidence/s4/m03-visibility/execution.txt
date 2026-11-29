@@ -1,0 +1,115 @@
+Source IDs
+Private Draft input c87bf2c286cd5cf82897221b8d254ea0a9465255
+Tree 89ea6c192425c18825f4aef064c4e6310726d80b
+Measured product a119c1ae15c1ce794a3daf3c3a7ddf0755c42100
+Tree 891f49c8603ac21acebcdc580d0d49903974a493
+Frozen observer and diagnostic aeafd4a8c66d2279815dfbdee2010fe6ccbf649c
+Tree f31e19516814d4b6dbd75d7daf4d856d6ddffb34
+
+Linux 6.18.57 x86_64 / Debian 13.7, Intel Xeon Platinum 8573C. The test cgroup
+has CPU quota 400000/100000 and effective cpuset 0-4. Real headless Chromium
+156.0.8078.79, Node 24.22.3, FFmpeg/FFprobe 7.1.5, Pillow 13. Loopback only.
+Browser uses the same 1050x1140 viewport as §16, same five synthetic imports,
+and the same qualifying 260 ms / 300 KiB/s / 160 KiB/s with Worker blocked.
+
+(cd "$build" && sha256sum -c "$manifest")
+Exit 0 for the Go server and all 23 Vite production files. Manifest is
+../m03-continuity/product-build.sha256. Product source and build inputs match.
+git diff --exit-code a119c1ae15c1ce794a3daf3c3a7ddf0755c42100 aeafd4a8c66d2279815dfbdee2010fe6ccbf649c -- web/src web/public cmd internal web/package.json web/package-lock.json
+Exit 0. There is no product behavior change in this round.
+
+PLAYWRIGHT_MODULE="$playwright_core" S4_EXPOSURE_OUT="$visibility_unit" node --test web/scripts/s4-cache-acceptance/test-frame-exposure.mjs web/scripts/s4-cache-acceptance/test-playback-observer.mjs
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s web/scripts/s4-cache-acceptance -p 'test_playback_summary.py' -v
+node --check web/scripts/s4-cache-acceptance/browser.mjs
+git diff --check
+All exit 0. Two Chromium tests and seven Python cases. The harmless opaque
+pointer-transparent overlay is seen by the Chromium hit test. The edge button
+stays a control; the hidden video has no picture samples. Unit screenshots are
+completely outside any production playback timing.
+
+A single ABBA comparison, four planned 8-second full windows in order.
+A inherits the encoder's thread affinity. B pins only the identified child FFmpeg
+of the isolated Go server to one allowed CPU after encoder startup. The same
+synthetic job setup is recreated and cancelled through the UI for each trial.
+The first playing event starts the playback window, after the fixed four-second
+settle after identifying the encoder. Exposure costs, media and encoder timestamps
+and process scope are retained. Only stationary screenshots before play are
+recorded. Controller status, media calibration and job overlap are checked.
+
+PLAYWRIGHT_MODULE="$playwright_core" S4_CACHE_MEDIA_DIR="$synthetic_media" S4_CACHE_MODE=m03-export-cpu S4_CACHE_PORT=4291 bash scripts/s4-cache-acceptance.sh "$out/contrast" "$build"
+PYTHONDONTWRITEBYTECODE=1 python3 web/scripts/s4-cache-acceptance/summarize.py "$evidence/contrast" --screenshots
+
+The initial invocation stopped with exit 1 before opening a playback window.
+The normal UI reported an active job while the server was still staging its
+synthetic source. The original 10-second encoder detection budget expired and
+server shutdown interrupted the copy. setup-stopped preserves the process exit,
+server/browser logs, stationary screenshot, incomplete row and all four planned
+arms. No frame counter from this setup was treated as a playback result.
+
+The reversible setup correction increases only the pre-window encoder wait
+from 10 to 35 seconds. The four-second settle begins after locating FFmpeg,
+so the 8-second windows, exposure rules, same ABBA order and 360-second outer
+bound are unchanged. This readiness invocation also opened no playback window.
+Corrected diagnostic harness 39638937bd6b003ee0083d44ab133305c8b37a0b
+Tree 6860c5a383775df7ecdf9edd1a4d030e588c3d4b
+PLAYWRIGHT_MODULE="$playwright_core" S4_CACHE_MEDIA_DIR="$synthetic_media" S4_CACHE_MODE=m03-export-cpu S4_CACHE_PORT=4291 bash scripts/s4-cache-acceptance.sh "$out/qualified-contrast" "$build"
+PYTHONDONTWRITEBYTECODE=1 python3 web/scripts/s4-cache-acceptance/summarize.py "$evidence/qualified-contrast" --screenshots
+
+The second setup also exited 1 before opening playback. The actual synthetic encoder
+was found manually as a direct child with a libx264 command and the exact staging
+path. This kernel omits /proc/<pid>/task/<tid>/children, confirmed independently on
+a disposable child. Preserve the partial run as encoder-discovery-stopped. It
+contains no qualified or shortened playback intervals. Replace only child discovery
+with ps --ppid. Retain exact /proc parent, start-time, encoder, job-path and thread
+mask checks. A separate small synthetic encoder test verifies identification, rejects
+another job ID, sets the exact single-CPU mask and checks thread count. Exit 0.
+node --test web/scripts/s4-cache-acceptance/test-export-cpu-probe.mjs
+
+Final capture harness 152c9c7062a7a0a2074358330b44c772641876b7
+Tree c37ab0dc48b5b45028959a497d73b903531481bd
+Both setup failures are retained. The final invocation still has one planned ABBA
+playback result per position and does not replenish measured windows.
+PLAYWRIGHT_MODULE="$playwright_core" S4_CACHE_MEDIA_DIR="$synthetic_media" S4_CACHE_MODE=m03-export-cpu S4_CACHE_PORT=4291 bash scripts/s4-cache-acceptance.sh "$out/final-contrast" "$build"
+PYTHONDONTWRITEBYTECODE=1 python3 web/scripts/s4-cache-acceptance/summarize.py "$evidence/final-contrast" --screenshots
+The final-contrast command above stopped in fixture import with exit 1 before
+opening windows. Its prepared 60-second export source did not become ready
+within the existing import budget. import-stopped holds that evidence. Instead of
+repeating large probe transcodes, copy the two already imported synthetic projects
+from setup-stopped into a new isolated root. The source database is read-only.
+The fixture types and source IDs are checked, only five synthetic media path
+columns in the copied DB are rebased, and each proxy is re-probed and hashed by
+the normal code. Cold browser context and fresh synthetic exports still use the
+actual app. There were no measured windows in any of the three setup invocations.
+
+Measured harness 7c0cff5a0455c2866d6e31a07969db1e2159c235
+Tree 43eaf75c2b17b8d0204d9f6f61de97390425535c
+PLAYWRIGHT_MODULE="$playwright_core" S4_CACHE_MEDIA_DIR="$synthetic_media" S4_CACHE_SEEDED_FROM="$out/contrast" S4_CACHE_MODE=m03-export-cpu S4_CACHE_PORT=4291 bash scripts/s4-cache-acceptance.sh "$out/measured-contrast" "$build"
+PYTHONDONTWRITEBYTECODE=1 python3 web/scripts/s4-cache-acceptance/summarize.py "$evidence/measured-contrast" --screenshots
+The copied-fixture run captured original position A (ordinal 1) and checked
+its window against the original criteria. The raw frame counters were 0/199.
+A picture hit-test batch exceeded the 35 ms predeclared budget. This window
+remains incomparable and is not replaced. After playback the UI cancellation
+locator used the visible string, which did not match the button's accessible
+name, and the run stopped. The trace and screenshot are in measured-contrast.
+
+Remaining positions B, B, A are resumed once from the same synthetic seed and
+product. Only the accessible cancellation label and the guarded resume input
+change. The continuation checks the original CPU plan, network profile and
+completed ordinal sequence, and records the original trace checksum. The
+server/browser are restarted. Do not use this as a drift-free paired causal test.
+Continuation harness 2fd2cba7ba8d9dd395e72627cac66d032e43b073
+Tree fc7cb40269d6ad9d911907b935fd46482c5adc95
+PLAYWRIGHT_MODULE="$playwright_core" S4_CACHE_MEDIA_DIR="$synthetic_media" S4_CACHE_SEEDED_FROM="$out/contrast" S4_CPU_CONTINUATION="$out/measured-contrast/observations.json" S4_CACHE_MODE=m03-export-cpu S4_CACHE_PORT=4291 bash scripts/s4-cache-acceptance.sh "$out/remaining-contrast" "$build"
+PYTHONDONTWRITEBYTECODE=1 python3 web/scripts/s4-cache-acceptance/summarize.py "$evidence/remaining-contrast" --screenshots
+Evidence copies substitute $RUN, $BUILD and $CHECKOUT for disposable local
+path prefixes; timing, counts, command arguments and file hashes are retained.
+
+Process exits, in order: 1 (staging), 1 (missing child discovery), 1 (import),
+1 (first playback captured; cancellation label), 0 (three remaining positions).
+There are four timed windows, one per planned position. An over-budget probe makes
+A1 incomparable. A2 retains a 2/201 failure. Seven qualifier tests and three Node
+tests exit 0. All five archives and the previous §16 blocked archive recompute
+identically. Both measured copies have the same source-3 proxy packet map and hash
+as §16. Normalized FFmpeg argument arrays differ only in the output job file name.
+The original A1 raw trace SHA before local path substitution is
+51e85dabe8ce792c062e54365e267782f1bb302cde9a6c8b655302a86442a434.
