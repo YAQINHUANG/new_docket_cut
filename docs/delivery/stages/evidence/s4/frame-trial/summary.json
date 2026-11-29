@@ -1,0 +1,1180 @@
+{
+  "baseline": {
+    "network": [
+      {
+        "limited": false,
+        "status": 200,
+        "bytes": 65536,
+        "ms": 3.1000000000931323,
+        "rtt": 100,
+        "downlink": 1.3,
+        "effectiveType": "4g"
+      },
+      {
+        "limited": true,
+        "status": 200,
+        "bytes": 65536,
+        "ms": 474.09999999962747,
+        "rtt": 250,
+        "downlink": 2.15,
+        "effectiveType": "4g"
+      }
+    ],
+    "groups": [
+      {
+        "group": "open",
+        "cache": "cold",
+        "n": 1,
+        "values": [
+          850.4
+        ],
+        "p95": 850.4,
+        "under300": 0
+      },
+      {
+        "group": "ordinary-same",
+        "cache": "cold",
+        "n": 3,
+        "values": [
+          32.3,
+          26.1,
+          18.6
+        ],
+        "p95": 32.3,
+        "under300": 3
+      },
+      {
+        "group": "ordinary-cross",
+        "cache": "cold",
+        "n": 3,
+        "values": [
+          580.5,
+          22.8,
+          164.5
+        ],
+        "p95": 580.5,
+        "under300": 2
+      },
+      {
+        "group": "setup",
+        "cache": "cold",
+        "n": 1,
+        "values": [
+          2916.3
+        ],
+        "p95": 2916.3,
+        "under300": 0
+      },
+      {
+        "group": "textured-same",
+        "cache": "cold",
+        "n": 3,
+        "values": [
+          30.3,
+          461.4,
+          626.1
+        ],
+        "p95": 626.1,
+        "under300": 1
+      },
+      {
+        "group": "textured-cross",
+        "cache": "cold",
+        "n": 3,
+        "values": [
+          "timeout",
+          36.1,
+          643.8
+        ],
+        "p95": "unconfirmed",
+        "under300": 1
+      },
+      {
+        "group": "open",
+        "cache": "warm",
+        "n": 1,
+        "values": [
+          364
+        ],
+        "p95": 364,
+        "under300": 0
+      },
+      {
+        "group": "ordinary-same",
+        "cache": "warm",
+        "n": 3,
+        "values": [
+          25.1,
+          31.8,
+          30.9
+        ],
+        "p95": 31.8,
+        "under300": 3
+      },
+      {
+        "group": "ordinary-cross",
+        "cache": "warm",
+        "n": 3,
+        "values": [
+          496.6,
+          36.3,
+          92.6
+        ],
+        "p95": 496.6,
+        "under300": 2
+      },
+      {
+        "group": "setup",
+        "cache": "warm",
+        "n": 1,
+        "values": [
+          2771.9
+        ],
+        "p95": 2771.9,
+        "under300": 0
+      },
+      {
+        "group": "textured-same",
+        "cache": "warm",
+        "n": 3,
+        "values": [
+          26.9,
+          460.6,
+          622.1
+        ],
+        "p95": 622.1,
+        "under300": 1
+      },
+      {
+        "group": "textured-cross",
+        "cache": "warm",
+        "n": 3,
+        "values": [
+          40,
+          28.4,
+          25.8
+        ],
+        "p95": 40,
+        "under300": 3
+      },
+      {
+        "group": "legacy-fallback",
+        "cache": "first",
+        "n": 1,
+        "values": [
+          "timeout"
+        ],
+        "p95": "unconfirmed",
+        "under300": 0
+      }
+    ],
+    "indexedColdBreakdown": [],
+    "errors": [
+      "mouse.click: Protocol error (Input.dispatchMouseEvent): Invalid parameters\n    at clickTime (/workspace/new_cut_s4/web/scripts/s4-frame-trial/browser.mjs:179:20)\n    at async observe (/workspace/new_cut_s4/web/scripts/s4-frame-trial/browser.mjs:222:3)\n    at async file:///workspace/new_cut_s4/web/scripts/s4-frame-trial/browser.mjs:357:37"
+    ]
+  },
+  "prototype": {
+    "network": [
+      {
+        "limited": false,
+        "status": 200,
+        "bytes": 65536,
+        "ms": 2.6999999997206032,
+        "rtt": 100,
+        "downlink": 1.55,
+        "effectiveType": "4g"
+      },
+      {
+        "limited": true,
+        "status": 200,
+        "bytes": 65536,
+        "ms": 479.5,
+        "rtt": 300,
+        "downlink": 2.5,
+        "effectiveType": "4g"
+      }
+    ],
+    "groups": [
+      {
+        "group": "open",
+        "cache": "cold",
+        "n": 1,
+        "values": [
+          662.4
+        ],
+        "p95": 662.4,
+        "under300": 0
+      },
+      {
+        "group": "ordinary-same",
+        "cache": "cold",
+        "n": 3,
+        "values": [
+          554.5,
+          320.9,
+          315.5
+        ],
+        "p95": 554.5,
+        "under300": 0
+      },
+      {
+        "group": "ordinary-cross",
+        "cache": "cold",
+        "n": 3,
+        "values": [
+          311.6,
+          333.3,
+          319.8
+        ],
+        "p95": 333.3,
+        "under300": 0
+      },
+      {
+        "group": "setup",
+        "cache": "cold",
+        "n": 1,
+        "values": [
+          470.2
+        ],
+        "p95": 470.2,
+        "under300": 0
+      },
+      {
+        "group": "textured-same",
+        "cache": "cold",
+        "n": 3,
+        "values": [
+          355.9,
+          355.2,
+          362.8
+        ],
+        "p95": 362.8,
+        "under300": 0
+      },
+      {
+        "group": "textured-cross",
+        "cache": "cold",
+        "n": 3,
+        "values": [
+          343.9,
+          342.6,
+          363.9
+        ],
+        "p95": 363.9,
+        "under300": 0
+      },
+      {
+        "group": "open",
+        "cache": "warm",
+        "n": 1,
+        "values": [
+          363.8
+        ],
+        "p95": 363.8,
+        "under300": 0
+      },
+      {
+        "group": "ordinary-same",
+        "cache": "warm",
+        "n": 3,
+        "values": [
+          53.2,
+          65.2,
+          61.2
+        ],
+        "p95": 65.2,
+        "under300": 3
+      },
+      {
+        "group": "ordinary-cross",
+        "cache": "warm",
+        "n": 3,
+        "values": [
+          53.4,
+          58.9,
+          54.1
+        ],
+        "p95": 58.9,
+        "under300": 3
+      },
+      {
+        "group": "setup",
+        "cache": "warm",
+        "n": 1,
+        "values": [
+          69.1
+        ],
+        "p95": 69.1,
+        "under300": 1
+      },
+      {
+        "group": "textured-same",
+        "cache": "warm",
+        "n": 3,
+        "values": [
+          59.2,
+          51.8,
+          58.9
+        ],
+        "p95": 59.2,
+        "under300": 3
+      },
+      {
+        "group": "textured-cross",
+        "cache": "warm",
+        "n": 3,
+        "values": [
+          54.1,
+          60.5,
+          54.4
+        ],
+        "p95": 60.5,
+        "under300": 3
+      },
+      {
+        "group": "legacy-fallback",
+        "cache": "first",
+        "n": 2,
+        "values": [
+          479.4,
+          201.9
+        ],
+        "p95": 479.4,
+        "under300": 1
+      }
+    ],
+    "indexedColdBreakdown": [
+      {
+        "ident": 1,
+        "frame": 90,
+        "group": "open",
+        "ms": 662.4,
+        "actionStages": {
+          "dispatch": 343.7,
+          "headers": 608.1,
+          "body": 617.6,
+          "decoded": 620.0,
+          "draw": 621.4,
+          "present": 644.6
+        },
+        "payload": 1815,
+        "bytesAtPresent": 1815,
+        "lifetimeWireBytes": 2053,
+        "matchingRequest": "4182.20"
+      },
+      {
+        "ident": 1,
+        "frame": 31,
+        "group": "ordinary-same",
+        "ms": 554.5,
+        "actionStages": {
+          "dispatch": 4.4,
+          "headers": 504.1,
+          "body": 508.4,
+          "decoded": 509.6,
+          "draw": 510.9,
+          "present": 537.5
+        },
+        "payload": 1807,
+        "bytesAtPresent": 1807,
+        "lifetimeWireBytes": 2045,
+        "matchingRequest": "4182.28"
+      },
+      {
+        "ident": 1,
+        "frame": 115,
+        "group": "ordinary-same",
+        "ms": 320.9,
+        "actionStages": {
+          "dispatch": 2.7,
+          "headers": 268.3,
+          "body": 273.4,
+          "decoded": 274.4,
+          "draw": 276.0,
+          "present": 303.9
+        },
+        "payload": 1818,
+        "bytesAtPresent": 1818,
+        "lifetimeWireBytes": 2056,
+        "matchingRequest": "4182.30"
+      },
+      {
+        "ident": 1,
+        "frame": 181,
+        "group": "ordinary-same",
+        "ms": 315.5,
+        "actionStages": {
+          "dispatch": 3.0,
+          "headers": 269.0,
+          "body": 274.1,
+          "decoded": 275.4,
+          "draw": 277.3,
+          "present": 304.0
+        },
+        "payload": 1834,
+        "bytesAtPresent": 1834,
+        "lifetimeWireBytes": 2072,
+        "matchingRequest": "4182.31"
+      },
+      {
+        "ident": 2,
+        "frame": 39,
+        "group": "ordinary-cross",
+        "ms": 311.6,
+        "actionStages": {
+          "dispatch": 3.9,
+          "headers": 272.9,
+          "body": 276.7,
+          "decoded": 278.0,
+          "draw": 282.5,
+          "present": 294.6
+        },
+        "payload": 1782,
+        "bytesAtPresent": 1782,
+        "lifetimeWireBytes": 2020,
+        "matchingRequest": "4182.33"
+      },
+      {
+        "ident": 1,
+        "frame": 78,
+        "group": "ordinary-cross",
+        "ms": 333.3,
+        "actionStages": {
+          "dispatch": 4.1,
+          "headers": 273.1,
+          "body": 284.2,
+          "decoded": 285.4,
+          "draw": 289.3,
+          "present": 316.0
+        },
+        "payload": 1795,
+        "bytesAtPresent": 1795,
+        "lifetimeWireBytes": 2033,
+        "matchingRequest": "4182.37"
+      },
+      {
+        "ident": 2,
+        "frame": 143,
+        "group": "ordinary-cross",
+        "ms": 319.8,
+        "actionStages": {
+          "dispatch": 5.2,
+          "headers": 273.2,
+          "body": 283.6,
+          "decoded": 284.9,
+          "draw": 295.9,
+          "present": 304.7
+        },
+        "payload": 1824,
+        "bytesAtPresent": 1824,
+        "lifetimeWireBytes": 2062,
+        "matchingRequest": "4182.40"
+      },
+      {
+        "ident": 3,
+        "frame": 17,
+        "group": "setup",
+        "ms": 470.2,
+        "actionStages": {
+          "dispatch": 6.4,
+          "headers": 275.3,
+          "body": 425.5,
+          "decoded": 427.8,
+          "draw": 429.5,
+          "present": 453.3
+        },
+        "payload": 23194,
+        "bytesAtPresent": 23194,
+        "lifetimeWireBytes": 23433,
+        "matchingRequest": "4182.43"
+      },
+      {
+        "ident": 3,
+        "frame": 31,
+        "group": "textured-same",
+        "ms": 355.9,
+        "actionStages": {
+          "dispatch": 2.3,
+          "headers": 269.5,
+          "body": 313.1,
+          "decoded": 315.3,
+          "draw": 324.2,
+          "present": 338.8
+        },
+        "payload": 13412,
+        "bytesAtPresent": 13412,
+        "lifetimeWireBytes": 13651,
+        "matchingRequest": "4182.45"
+      },
+      {
+        "ident": 3,
+        "frame": 115,
+        "group": "textured-same",
+        "ms": 355.2,
+        "actionStages": {
+          "dispatch": 2.6,
+          "headers": 271.0,
+          "body": 310.3,
+          "decoded": 312.0,
+          "draw": 314.5,
+          "present": 338.3
+        },
+        "payload": 13086,
+        "bytesAtPresent": 13086,
+        "lifetimeWireBytes": 13325,
+        "matchingRequest": "4182.47"
+      },
+      {
+        "ident": 3,
+        "frame": 181,
+        "group": "textured-same",
+        "ms": 362.8,
+        "actionStages": {
+          "dispatch": 3.0,
+          "headers": 268.9,
+          "body": 317.5,
+          "decoded": 319.9,
+          "draw": 322.0,
+          "present": 345.7
+        },
+        "payload": 15230,
+        "bytesAtPresent": 15230,
+        "lifetimeWireBytes": 15469,
+        "matchingRequest": "4182.48"
+      },
+      {
+        "ident": 4,
+        "frame": 39,
+        "group": "textured-cross",
+        "ms": 343.9,
+        "actionStages": {
+          "dispatch": 4.8,
+          "headers": 273.7,
+          "body": 297.9,
+          "decoded": 299.6,
+          "draw": 301.7,
+          "present": 327.0
+        },
+        "payload": 7919,
+        "bytesAtPresent": 7919,
+        "lifetimeWireBytes": 8157,
+        "matchingRequest": "4182.50"
+      },
+      {
+        "ident": 3,
+        "frame": 78,
+        "group": "textured-cross",
+        "ms": 342.6,
+        "actionStages": {
+          "dispatch": 5.3,
+          "headers": 270.0,
+          "body": 304.6,
+          "decoded": 306.4,
+          "draw": 308.2,
+          "present": 325.4
+        },
+        "payload": 8611,
+        "bytesAtPresent": 8611,
+        "lifetimeWireBytes": 8849,
+        "matchingRequest": "4182.53"
+      },
+      {
+        "ident": 4,
+        "frame": 143,
+        "group": "textured-cross",
+        "ms": 363.9,
+        "actionStages": {
+          "dispatch": 4.6,
+          "headers": 272.6,
+          "body": 327.2,
+          "decoded": 329.0,
+          "draw": 331.0,
+          "present": 347.0
+        },
+        "payload": 13429,
+        "bytesAtPresent": 13429,
+        "lifetimeWireBytes": 13668,
+        "matchingRequest": "4182.56"
+      }
+    ],
+    "errors": [],
+    "index": [
+      {
+        "key": "8035f2ff50aeacc7ad80bb96",
+        "width": 854,
+        "height": 480,
+        "total": 353391,
+        "allocated": 819200,
+        "proxyToIndependentPSNR": "51.356410",
+        "proxyBytes": 121592,
+        "prepareMs": 628,
+        "proxyHash": "cb0173eb72391c5ed3e79c48774340084262931f360428b0060f26c592356630",
+        "projectId": 2,
+        "ident": 1,
+        "n": 200,
+        "storageRatioBytes": 2.91,
+        "storageRatioAllocated": 6.74,
+        "packetP95": 1913,
+        "maxPacket": 2155
+      },
+      {
+        "key": "72aaf1d295df7deffa1b40e9",
+        "width": 854,
+        "height": 480,
+        "total": 355445,
+        "allocated": 819200,
+        "proxyToIndependentPSNR": "51.741996",
+        "proxyBytes": 121439,
+        "prepareMs": 633,
+        "proxyHash": "c849b7428960810c26ffa1860b7da9820b674ae2b2cf37428af00e492c2adf4b",
+        "projectId": 2,
+        "ident": 2,
+        "n": 200,
+        "storageRatioBytes": 2.93,
+        "storageRatioAllocated": 6.75,
+        "packetP95": 1893,
+        "maxPacket": 2189
+      },
+      {
+        "key": "27c6cfede46c718744fe68d7",
+        "width": 854,
+        "height": 480,
+        "total": 2871886,
+        "allocated": 3334144,
+        "proxyToIndependentPSNR": "36.404433",
+        "proxyBytes": 1145297,
+        "prepareMs": 1018,
+        "proxyHash": "ace766a8565adc4cb3aaafb08f384d9cf7f5345be9000fee7943d0bc124c9033",
+        "projectId": 2,
+        "ident": 3,
+        "n": 200,
+        "storageRatioBytes": 2.51,
+        "storageRatioAllocated": 2.91,
+        "packetP95": 23194,
+        "maxPacket": 136200
+      },
+      {
+        "key": "d706e3bc995a8d061acdeada",
+        "width": 854,
+        "height": 480,
+        "total": 2738134,
+        "allocated": 3223552,
+        "proxyToIndependentPSNR": "36.456906",
+        "proxyBytes": 1180928,
+        "prepareMs": 1031,
+        "proxyHash": "53f8eb1fcaa5c97368e8b0daf0c4a9b8a13f7ca9f87007f589a2227fc97354fc",
+        "projectId": 2,
+        "ident": 4,
+        "n": 200,
+        "storageRatioBytes": 2.32,
+        "storageRatioAllocated": 2.73,
+        "packetP95": 23922,
+        "maxPacket": 132707
+      }
+    ]
+  },
+  "frozen": {
+    "network": [
+      {
+        "limited": false,
+        "status": 200,
+        "bytes": 65536,
+        "ms": 3.400000000372529,
+        "rtt": 100,
+        "downlink": 1.35,
+        "effectiveType": "4g"
+      },
+      {
+        "limited": true,
+        "status": 200,
+        "bytes": 65536,
+        "ms": 479.59999999962747,
+        "rtt": 250,
+        "downlink": 2.2,
+        "effectiveType": "4g"
+      }
+    ],
+    "groups": [
+      {
+        "group": "open",
+        "cache": "cold",
+        "n": 1,
+        "values": [
+          662.8
+        ],
+        "p95": 662.8,
+        "under300": 0
+      },
+      {
+        "group": "ordinary-same",
+        "cache": "cold",
+        "n": 3,
+        "values": [
+          554.5,
+          316.7,
+          310
+        ],
+        "p95": 554.5,
+        "under300": 0
+      },
+      {
+        "group": "ordinary-cross",
+        "cache": "cold",
+        "n": 3,
+        "values": [
+          322.3,
+          341.1,
+          318.9
+        ],
+        "p95": 341.1,
+        "under300": 0
+      },
+      {
+        "group": "setup",
+        "cache": "cold",
+        "n": 1,
+        "values": [
+          462
+        ],
+        "p95": 462,
+        "under300": 0
+      },
+      {
+        "group": "textured-same",
+        "cache": "cold",
+        "n": 3,
+        "values": [
+          354.4,
+          359,
+          363.9
+        ],
+        "p95": 363.9,
+        "under300": 0
+      },
+      {
+        "group": "textured-cross",
+        "cache": "cold",
+        "n": 3,
+        "values": [
+          332.9,
+          355.1,
+          373.2
+        ],
+        "p95": 373.2,
+        "under300": 0
+      },
+      {
+        "group": "open",
+        "cache": "warm",
+        "n": 1,
+        "values": [
+          363.9
+        ],
+        "p95": 363.9,
+        "under300": 0
+      },
+      {
+        "group": "ordinary-same",
+        "cache": "warm",
+        "n": 3,
+        "values": [
+          54.6,
+          65.9,
+          63.4
+        ],
+        "p95": 65.9,
+        "under300": 3
+      },
+      {
+        "group": "ordinary-cross",
+        "cache": "warm",
+        "n": 3,
+        "values": [
+          60.2,
+          55.1,
+          62.1
+        ],
+        "p95": 62.1,
+        "under300": 3
+      },
+      {
+        "group": "setup",
+        "cache": "warm",
+        "n": 1,
+        "values": [
+          58.2
+        ],
+        "p95": 58.2,
+        "under300": 1
+      },
+      {
+        "group": "textured-same",
+        "cache": "warm",
+        "n": 3,
+        "values": [
+          65.9,
+          62,
+          56.5
+        ],
+        "p95": 65.9,
+        "under300": 3
+      },
+      {
+        "group": "textured-cross",
+        "cache": "warm",
+        "n": 3,
+        "values": [
+          50.8,
+          60.2,
+          54.6
+        ],
+        "p95": 60.2,
+        "under300": 3
+      },
+      {
+        "group": "legacy-fallback",
+        "cache": "first",
+        "n": 2,
+        "values": [
+          476.9,
+          203.3
+        ],
+        "p95": 476.9,
+        "under300": 1
+      }
+    ],
+    "indexedColdBreakdown": [
+      {
+        "ident": 1,
+        "frame": 90,
+        "group": "open",
+        "ms": 662.8,
+        "actionStages": {
+          "dispatch": 344.9,
+          "headers": 609.6,
+          "body": 618.8,
+          "decoded": 620.9,
+          "draw": 622.4,
+          "present": 645.0
+        },
+        "payload": 1815,
+        "bytesAtPresent": 1815,
+        "lifetimeWireBytes": 2053,
+        "matchingRequest": "6098.20"
+      },
+      {
+        "ident": 1,
+        "frame": 31,
+        "group": "ordinary-same",
+        "ms": 554.5,
+        "actionStages": {
+          "dispatch": 3.6,
+          "headers": 504.8,
+          "body": 508.5,
+          "decoded": 509.7,
+          "draw": 511.2,
+          "present": 537.7
+        },
+        "payload": 1807,
+        "bytesAtPresent": 1807,
+        "lifetimeWireBytes": 2045,
+        "matchingRequest": "6098.28"
+      },
+      {
+        "ident": 1,
+        "frame": 115,
+        "group": "ordinary-same",
+        "ms": 316.7,
+        "actionStages": {
+          "dispatch": 3.2,
+          "headers": 269.7,
+          "body": 275.2,
+          "decoded": 276.2,
+          "draw": 277.8,
+          "present": 299.9
+        },
+        "payload": 1818,
+        "bytesAtPresent": 1818,
+        "lifetimeWireBytes": 2056,
+        "matchingRequest": "6098.30"
+      },
+      {
+        "ident": 1,
+        "frame": 181,
+        "group": "ordinary-same",
+        "ms": 310,
+        "actionStages": {
+          "dispatch": 3.1,
+          "headers": 269.3,
+          "body": 274.4,
+          "decoded": 275.6,
+          "draw": 277.3,
+          "present": 293.1
+        },
+        "payload": 1834,
+        "bytesAtPresent": 1834,
+        "lifetimeWireBytes": 2072,
+        "matchingRequest": "6098.31"
+      },
+      {
+        "ident": 2,
+        "frame": 39,
+        "group": "ordinary-cross",
+        "ms": 322.3,
+        "actionStages": {
+          "dispatch": 4.5,
+          "headers": 271.4,
+          "body": 276.2,
+          "decoded": 277.2,
+          "draw": 278.6,
+          "present": 305.5
+        },
+        "payload": 1782,
+        "bytesAtPresent": 1782,
+        "lifetimeWireBytes": 2020,
+        "matchingRequest": "6098.33"
+      },
+      {
+        "ident": 1,
+        "frame": 78,
+        "group": "ordinary-cross",
+        "ms": 341.1,
+        "actionStages": {
+          "dispatch": 7.1,
+          "headers": 280.4,
+          "body": 290.2,
+          "decoded": 291.9,
+          "draw": 293.6,
+          "present": 324.3
+        },
+        "payload": 1795,
+        "bytesAtPresent": 1795,
+        "lifetimeWireBytes": 2033,
+        "matchingRequest": "6098.37"
+      },
+      {
+        "ident": 2,
+        "frame": 143,
+        "group": "ordinary-cross",
+        "ms": 318.9,
+        "actionStages": {
+          "dispatch": 4.4,
+          "headers": 272.9,
+          "body": 281.0,
+          "decoded": 282.1,
+          "draw": 292.5,
+          "present": 302.0
+        },
+        "payload": 1824,
+        "bytesAtPresent": 1824,
+        "lifetimeWireBytes": 2062,
+        "matchingRequest": "6098.40"
+      },
+      {
+        "ident": 3,
+        "frame": 17,
+        "group": "setup",
+        "ms": 462,
+        "actionStages": {
+          "dispatch": 7.2,
+          "headers": 275.9,
+          "body": 422.2,
+          "decoded": 424.3,
+          "draw": 425.8,
+          "present": 445.3
+        },
+        "payload": 23194,
+        "bytesAtPresent": 23194,
+        "lifetimeWireBytes": 23433,
+        "matchingRequest": "6098.43"
+      },
+      {
+        "ident": 3,
+        "frame": 31,
+        "group": "textured-same",
+        "ms": 354.4,
+        "actionStages": {
+          "dispatch": 3.1,
+          "headers": 268.1,
+          "body": 312.0,
+          "decoded": 313.8,
+          "draw": 315.4,
+          "present": 332.3
+        },
+        "payload": 13412,
+        "bytesAtPresent": 13412,
+        "lifetimeWireBytes": 13651,
+        "matchingRequest": "6098.45"
+      },
+      {
+        "ident": 3,
+        "frame": 115,
+        "group": "textured-same",
+        "ms": 359,
+        "actionStages": {
+          "dispatch": 2.9,
+          "headers": 268.0,
+          "body": 307.7,
+          "decoded": 309.8,
+          "draw": 311.4,
+          "present": 342.1
+        },
+        "payload": 13086,
+        "bytesAtPresent": 13086,
+        "lifetimeWireBytes": 13325,
+        "matchingRequest": "6098.47"
+      },
+      {
+        "ident": 3,
+        "frame": 181,
+        "group": "textured-same",
+        "ms": 363.9,
+        "actionStages": {
+          "dispatch": 2.5,
+          "headers": 268.8,
+          "body": 317.5,
+          "decoded": 319.4,
+          "draw": 321.3,
+          "present": 347.1
+        },
+        "payload": 15230,
+        "bytesAtPresent": 15230,
+        "lifetimeWireBytes": 15469,
+        "matchingRequest": "6098.48"
+      },
+      {
+        "ident": 4,
+        "frame": 39,
+        "group": "textured-cross",
+        "ms": 332.9,
+        "actionStages": {
+          "dispatch": 3.2,
+          "headers": 272.8,
+          "body": 297.6,
+          "decoded": 299.1,
+          "draw": 301.2,
+          "present": 316.1
+        },
+        "payload": 7919,
+        "bytesAtPresent": 7919,
+        "lifetimeWireBytes": 8157,
+        "matchingRequest": "6098.50"
+      },
+      {
+        "ident": 3,
+        "frame": 78,
+        "group": "textured-cross",
+        "ms": 355.1,
+        "actionStages": {
+          "dispatch": 4.2,
+          "headers": 270.2,
+          "body": 304.5,
+          "decoded": 306.1,
+          "draw": 308.2,
+          "present": 338.2
+        },
+        "payload": 8611,
+        "bytesAtPresent": 8611,
+        "lifetimeWireBytes": 8849,
+        "matchingRequest": "6098.53"
+      },
+      {
+        "ident": 4,
+        "frame": 143,
+        "group": "textured-cross",
+        "ms": 373.2,
+        "actionStages": {
+          "dispatch": 3.7,
+          "headers": 273.9,
+          "body": 327.3,
+          "decoded": 329.3,
+          "draw": 335.2,
+          "present": 356.1
+        },
+        "payload": 13429,
+        "bytesAtPresent": 13429,
+        "lifetimeWireBytes": 13668,
+        "matchingRequest": "6098.56"
+      }
+    ],
+    "errors": [],
+    "index": [
+      {
+        "key": "8035f2ff50aeacc7ad80bb96",
+        "width": 854,
+        "height": 480,
+        "total": 353391,
+        "allocated": 819200,
+        "proxyToIndependentPSNR": "51.356410",
+        "packThroughEncodeMs": 374,
+        "proxyBytes": 121592,
+        "prepareMs": 628,
+        "proxyHash": "cb0173eb72391c5ed3e79c48774340084262931f360428b0060f26c592356630",
+        "projectId": 2,
+        "ident": 1,
+        "n": 200,
+        "storageRatioBytes": 2.91,
+        "storageRatioAllocated": 6.74,
+        "packetP95": 1913,
+        "maxPacket": 2155
+      },
+      {
+        "key": "72aaf1d295df7deffa1b40e9",
+        "width": 854,
+        "height": 480,
+        "total": 355445,
+        "allocated": 819200,
+        "proxyToIndependentPSNR": "51.741996",
+        "packThroughEncodeMs": 381,
+        "proxyBytes": 121439,
+        "prepareMs": 586,
+        "proxyHash": "c849b7428960810c26ffa1860b7da9820b674ae2b2cf37428af00e492c2adf4b",
+        "projectId": 2,
+        "ident": 2,
+        "n": 200,
+        "storageRatioBytes": 2.93,
+        "storageRatioAllocated": 6.75,
+        "packetP95": 1893,
+        "maxPacket": 2189
+      },
+      {
+        "key": "27c6cfede46c718744fe68d7",
+        "width": 854,
+        "height": 480,
+        "total": 2871886,
+        "allocated": 3334144,
+        "proxyToIndependentPSNR": "36.404433",
+        "packThroughEncodeMs": 634,
+        "proxyBytes": 1145297,
+        "prepareMs": 959,
+        "proxyHash": "ace766a8565adc4cb3aaafb08f384d9cf7f5345be9000fee7943d0bc124c9033",
+        "projectId": 2,
+        "ident": 3,
+        "n": 200,
+        "storageRatioBytes": 2.51,
+        "storageRatioAllocated": 2.91,
+        "packetP95": 23194,
+        "maxPacket": 136200
+      },
+      {
+        "key": "d706e3bc995a8d061acdeada",
+        "width": 854,
+        "height": 480,
+        "total": 2738134,
+        "allocated": 3223552,
+        "proxyToIndependentPSNR": "36.456906",
+        "packThroughEncodeMs": 644,
+        "proxyBytes": 1180928,
+        "prepareMs": 1014,
+        "proxyHash": "53f8eb1fcaa5c97368e8b0daf0c4a9b8a13f7ca9f87007f589a2227fc97354fc",
+        "projectId": 2,
+        "ident": 4,
+        "n": 200,
+        "storageRatioBytes": 2.32,
+        "storageRatioAllocated": 2.73,
+        "packetP95": 23922,
+        "maxPacket": 132707
+      }
+    ]
+  }
+}
