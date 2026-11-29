@@ -21,14 +21,21 @@ const cdp = await context.newCDPSession(page);
 const client = context.request;
 const result = { version: browser.version(), media: Object.fromEntries(await Promise.all(media.map(async file => [file, digest(await readFile(join(fixtures, file)))]))),
   network: {}, opens: [], scrub: [], playback: [], reverse: [], drag: [], pinch: [], errors: [] };
+const diagnostic = process.env.S4_DIAGNOSTIC === '1';
 const traffic = [];
+const mediaEvents = [];
 const requests = new Map();
 await cdp.send('Network.enable');
+if (diagnostic) {
+  cdp.on('Media.playerEventsAdded', event => mediaEvents.push(event));
+  await cdp.send('Media.enable');
+}
 const isMedia = path => path.startsWith('/files/') || path.includes('reverse-preview') || /\/(thumb|strip|frame|frame-strip|waveform)(\/|$)/.test(path);
 cdp.on('Network.requestWillBeSent', e => {
   const path = new URL(e.request.url).pathname;
   if (!isMedia(path)) return;
   const row = { path, method: e.request.method, at: performance.now(), time: e.timestamp };
+  if (diagnostic) Object.assign(row, { requestId: e.requestId, wallStart: e.wallTime * 1000, range: Object.entries(e.request.headers).find(([key]) => key.toLowerCase() === 'range')?.[1] });
   requests.set(e.requestId, row);
   traffic.push(row);
 });
@@ -39,11 +46,17 @@ cdp.on('Network.responseReceived', e => {
     row.status = e.response.status;
     row.cached = e.response.fromDiskCache;
     row.type = e.response.mimeType;
+    if (diagnostic) row.contentRange = Object.entries(e.response.headers).find(([key]) => key.toLowerCase() === 'content-range')?.[1];
   }
 });
 cdp.on('Network.dataReceived', e => {
   const row = requests.get(e.requestId);
-  if (row) row.receivedBytes = (row.receivedBytes ?? 0) + e.dataLength;
+  if (row) {
+    row.receivedBytes = (row.receivedBytes ?? 0) + e.dataLength;
+    if (diagnostic && row.path.startsWith('/files/proxy/')) {
+      (row.chunks ??= []).push([(e.timestamp - row.time) * 1000, e.dataLength, row.receivedBytes]);
+    }
+  }
 });
 cdp.on('Network.loadingFinished', e => {
   const row = requests.get(e.requestId);
@@ -75,14 +88,26 @@ const wait = async (fn, label, timeout = 20000) => {
   } while (performance.now() < until);
   throw Error(label);
 };
-await page.addInitScript(() => {
+await page.addInitScript(diagnostic => {
   const swatch = document.createElement('canvas');
   swatch.width = swatch.height = 1;
   const painter = swatch.getContext('2d', { willReadFrequently: true });
   let observation;
+  const recent = [];
+  const record = (video, name, time = performance.now(), extra = {}) => {
+    if (!diagnostic) return;
+    const ranges = Array.from({ length: video.buffered.length }, (_, i) => [video.buffered.start(i), video.buffered.end(i)]);
+    recent.push({ name, time: performance.timeOrigin + time, src: video.currentSrc, currentTime: video.currentTime,
+      ready: video.readyState, seeking: video.seeking, ranges, ...extra });
+    if (recent.length > 1500) recent.shift();
+  };
   function observe(video) {
     video.requestVideoFrameCallback((_, frame) => {
       const active = observation;
+      if (active?.start !== undefined && !active.frame) {
+        record(video, 'video-frame', performance.now(), { mediaTime: frame.mediaTime, presentedFrames: frame.presentedFrames,
+          processingMs: frame.processingDuration === undefined ? undefined : frame.processingDuration * 1000 });
+      }
       window.s4Inspection = { time: frame.mediaTime, currentTime: video.currentTime, seeking: video.seeking, visibility: document.visibilityState };
       if (active?.start !== undefined && frame.expectedDisplayTime >= active.start &&
           (!active.playing || !video.paused) && document.visibilityState === 'visible' && video.videoWidth > 0 &&
@@ -96,6 +121,7 @@ await page.addInitScript(() => {
             if (observation === active && !active.frame && Math.abs(video.currentTime - frame.mediaTime) <= 0.20) {
               active.frame = { ms: performance.now() - active.start, mediaTime: frame.mediaTime,
                 expectedDisplayTime: frame.expectedDisplayTime - active.start, rgb, width: video.videoWidth,
+                actionWall: performance.timeOrigin + active.start,
                 src: video.currentSrc.startsWith('blob:') ? 'blob:' : new URL(video.currentSrc).pathname + new URL(video.currentSrc).search };
             }
           });
@@ -109,6 +135,9 @@ await page.addInitScript(() => {
     const video = document.querySelector('[data-testid="preview-area"] video');
     if (video && !seen.has(video)) {
       seen.add(video);
+      if (diagnostic) for (const event of ['loadstart', 'loadedmetadata', 'loadeddata', 'progress', 'waiting', 'seeking', 'seeked', 'canplay', 'stalled', 'emptied']) {
+        video.addEventListener(event, () => record(video, event));
+      }
       observe(video);
     }
   };
@@ -129,7 +158,8 @@ await page.addInitScript(() => {
     } };
   };
   window.s4Frame = () => observation?.frame;
-});
+  window.s4History = () => ({ action: observation?.start === undefined ? null : performance.timeOrigin + observation.start, events: recent.slice() });
+}, diagnostic);
 const arm = (target, expected, src, tolerance = 0.10, event = 'pointerdown', playing = false) =>
   page.evaluate(spec => window.s4Arm(spec), { target, expected, src, tolerance, event, playing });
 const actual = (timeout = 8000) => wait(() => page.evaluate(() => window.s4Frame()), 'correct displayed frame timed out', timeout);
@@ -166,6 +196,16 @@ async function sample(rows, spec, action, timeout) {
     row.inspection = await page.evaluate(() => window.s4Inspection).catch(() => null);
   }
   row.requests = traffic.slice(begin);
+  if (diagnostic) {
+    const history = await page.evaluate(() => window.s4History()).catch(() => null);
+    if (history?.action) {
+      const done = history.action + (row.frame?.ms ?? timeout ?? 8000);
+      row.diagnostic = { action: history.action,
+        inFlight: traffic.filter(item => item.wallStart < history.action && (item.endMs === undefined || item.wallStart + item.endMs >= history.action))
+          .map(item => item.requestId),
+        video: history.events.filter(item => item.time >= history.action - 250 && item.time <= done + 35) };
+    }
+  }
   console.log(JSON.stringify(row));
 }
 async function shape(limited) {
@@ -433,6 +473,7 @@ try {
   process.exitCode = 1;
 } finally {
   result.traffic = traffic;
+  if (diagnostic) await writeFile(join(out, 'media-events.json'), JSON.stringify(mediaEvents));
   await writeFile(join(out, 'metrics.json'), JSON.stringify(result, null, 2));
   await browser.close();
 }
