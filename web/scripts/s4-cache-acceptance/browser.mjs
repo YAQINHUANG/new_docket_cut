@@ -13,28 +13,31 @@ assert.equal(new URL(origin).hostname, '127.0.0.1');
 const deadlineMs = 5000;
 const diagnostic = process.env.S4_CACHE_MODE === 'diagnostic';
 const feedback = process.env.S4_CACHE_MODE === 'feedback';
-const m03 = process.env.S4_CACHE_MODE === 'm03';
+const midline = process.env.S4_CACHE_MODE === 'm03-midline';
+const m03 = process.env.S4_CACHE_MODE === 'm03' || midline;
 const profile = { offline: false, latency: 260, downloadThroughput: 300 * 1024,
   uploadThroughput: 160 * 1024, connectionType: 'cellular3g' };
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN || '/usr/bin/chromium',
   args: ['--no-sandbox', '--disable-dev-shm-usage'] });
-const context = await browser.newContext({ viewport: { width: 1050, height: 920 }, serviceWorkers: 'block' });
+const context = await browser.newContext({ viewport: { width: 1050, height: midline ? 1140 : 920 }, serviceWorkers: 'block' });
 const page = await context.newPage();
 page.setDefaultTimeout(8000);
 const cdp = await context.newCDPSession(page);
 await cdp.send('Network.enable');
 const raw = { browser: browser.version(), profile, deadlineMs, requests: [], rows: [], playback: [], jobs: [],
   fixture: [], screenshots: [], errors: [], editorRequests: [], guards: [] };
-if (m03) raw.mode = 'm03';
+if (m03) Object.assign(raw, { mode: 'm03', gesture: midline ? 'midline' : 'progress-slider', timelineRequests: [] });
 const media = new Map();
 cdp.on('Network.requestWillBeSent', event => {
   const pathname = new URL(event.request.url).pathname;
   const proxy = pathname.startsWith('/files/proxy/');
-  if (!proxy && !/^\/api\/projects\/\d+(?:\/(?:sources|clips|markers))?$/.test(pathname)) return;
+  const timeline = m03 && /^\/api\/projects\/\d+\/sources\/\d+\/(?:waveform|strip\/.+|frame-strip\/.+)$/.test(pathname);
+  if (!proxy && !timeline && !/^\/api\/projects\/\d+(?:\/(?:sources|clips|markers))?$/.test(pathname)) return;
   const row = { id: event.requestId, pathname, start: event.wallTime * 1000, tick: event.timestamp,
-    range: event.request.headers.Range, initiator: event.initiator.type, data: [] };
+    range: Object.entries(event.request.headers).find(([name]) => name.toLowerCase() === 'range')?.[1],
+    initiator: event.initiator.type, data: [] };
   media.set(row.id, row);
-  (proxy ? raw.requests : raw.editorRequests).push(row);
+  (proxy ? raw.requests : timeline ? raw.timelineRequests : raw.editorRequests).push(row);
 });
 cdp.on('Network.responseReceived', event => {
   const row = media.get(event.requestId);
@@ -302,6 +305,20 @@ async function drag(time) {
   await sleep(110);
   await page.mouse.up();
 }
+async function dragMidline(time) {
+  const box = await page.getByLabel('时间线预览，显示片段色块、缩略图、波形与播放头').boundingBox();
+  const current = Number(await slider.getAttribute('aria-valuenow'));
+  assert(box && Number.isFinite(current));
+  const delta = Math.round((current - time) * 60); // Default timeline scale in pixels per second.
+  assert(Math.abs(delta) > 10 && Math.abs(delta) < box.width - 20);
+  const x = Math.round(box.x + (box.width - delta) / 2);
+  const y = Math.round(box.y + box.height / 4);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + delta, y, { steps: 5 });
+  await sleep(110);
+  await page.mouse.up();
+}
 let run, load, worker;
 async function status() {
   const { export_id, status, progress } = await api('/api/projects/' + load.id + '/export');
@@ -406,6 +423,7 @@ try {
   raw.calibration = data;
   assert.equal(data.bytes, 65536);
   const spec = (ident, frame, extra) => ({ event: 'pointerup', ident, frame, pathname: run.entries[ident - 1].pathname, ...extra });
+  const scrub = midline ? dragMidline : drag;
   for (const loadLabel of ['idle', 'export']) {
     await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
     if (m03) {
@@ -420,7 +438,7 @@ try {
     let firstPair = true;
     for (const base of diagnostic ? [1] : [1, 3]) {
       for (const pair of diagnostic ? ['same'] : ['same', 'cross']) {
-        for (let sample = 0; sample < (diagnostic ? 2 : 4); sample++) {
+        for (let sample = 0; sample < (diagnostic || midline ? 2 : 4); sample++) {
           if (!firstPair) {
             await list(page);
             await open(page, runName);
@@ -428,24 +446,27 @@ try {
           firstPair = false;
           const ident = pair === 'same' ? base : base + 1;
           // Settle a natural anchor. The cold target is remote in the source, never preloaded by the harness.
-          const anchor = 53 + 14 * sample;
+          const anchor = (midline && pair === 'cross' ? 533 : 53) + 14 * sample;
           const anchorRow = await observe(spec(base, anchor, { kind: 'anchor', load: loadLabel, pair, sample }),
             () => drag(timeAt(base, anchor)));
-          const target = (pair === 'same' ? 477 : 445) + sample * 28;
+          const target = midline ? anchor + 150 - (pair === 'cross' ? 600 : 0) :
+            (pair === 'same' ? 477 : 445) + sample * 28;
           const cold = await observe(spec(ident, target, { kind: 'cold-candidate', load: loadLabel, pair, sample,
             complexity: base === 1 ? 'moving' : 'textured', anchorSettled: Boolean(anchorRow.observation.correct) }),
-          () => drag(timeAt(ident, target)));
+          () => scrub(timeAt(ident, target)));
           if (sample === 0) await shot(loadLabel + '-' + ident + '-' + pair, cold);
-          const warmFrame = pair === 'same' ? target + 2 : anchor + 2;
+          const warmFrame = (pair === 'same' ? target : anchor) + (midline ? 5 : 2);
           const warm = await observe(spec(base, warmFrame, { kind: 'warm-candidate', load: loadLabel, pair, sample,
-            complexity: base === 1 ? 'moving' : 'textured' }), () => drag(timeAt(base, warmFrame)));
+            complexity: base === 1 ? 'moving' : 'textured' }), () => scrub(timeAt(base, warmFrame)));
           if (m03 && sample === 0) await shot(loadLabel + '-' + ident + '-' + pair + '-warm', warm);
           await checkpoint();
         }
       }
-      const playback = await observe(spec(base, 80, { kind: 'play-anchor', load: loadLabel }),
-        () => drag(timeAt(base, 80)));
-      if (playback.observation.correct) await play(loadLabel, base);
+      if (!midline) {
+        const playback = await observe(spec(base, 80, { kind: 'play-anchor', load: loadLabel }),
+          () => drag(timeAt(base, 80)));
+        if (playback.observation.correct) await play(loadLabel, base);
+      }
       await checkpoint();
     }
     if (feedback) {
@@ -468,7 +489,7 @@ try {
     }
     await list(page);
   }
-  if (feedback || m03) {
+  if (feedback || (m03 && !midline)) {
     const notice = page.getByTestId('preview-seek-loading');
     await open(page, runName);
     const first = spec(4, 529, { kind: 'guard-replaced', load: 'export' });

@@ -129,7 +129,7 @@ def request_groups(observation, requests, stop, transfers):
 def calculate(directory):
     raw = read(directory / 'observations.json')
     packets = {entry['ident']: read(directory / f'packets-{entry["ident"]}.json')['packets'] for entry in raw['fixture']}
-    output = {key: raw[key] for key in ['mode', 'browser', 'profile', 'deadlineMs', 'calibration', 'errors', 'jobs'] if key in raw}
+    output = {key: raw[key] for key in ['mode', 'gesture', 'browser', 'profile', 'deadlineMs', 'calibration', 'errors', 'jobs'] if key in raw}
     output['rows'] = []
     classes = defaultdict(list)
     for source in raw['rows']:
@@ -176,6 +176,9 @@ def calculate(directory):
             row['targetPacketSpan'] = span
             if 'downBefore' in observed:
                 row['requests'] = request_groups(observed, raw['requests'], stop, row['transfers'])
+                if 'timelineRequests' in raw:
+                    row['requests']['heldTimelineStarts'] = [req['id'] for req in raw['timelineRequests']
+                                                             if observed['down'] <= req['start'] < start]
         output['rows'].append(row)
         is_scrub = row['kind'] in ('cold-candidate', 'warm-candidate', 'anchor')
         if is_scrub and row['class'] == 'miss':
