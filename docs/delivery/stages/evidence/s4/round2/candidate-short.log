@@ -1,0 +1,17 @@
+?   	videoeditor/cmd/hashpw	[no test files]
+?   	videoeditor/cmd/server	[no test files]
+ok  	videoeditor/internal/ai	0.220s
+ok  	videoeditor/internal/api	145.445s
+ok  	videoeditor/internal/auth	1.871s
+ok  	videoeditor/internal/cleanup	0.083s
+ok  	videoeditor/internal/config	0.080s
+ok  	videoeditor/internal/diskstat	0.031s
+ok  	videoeditor/internal/jobs	0.194s
+ok  	videoeditor/internal/llm	0.459s
+ok  	videoeditor/internal/media	0.069s
+?   	videoeditor/internal/observability	[no test files]
+ok  	videoeditor/internal/relink	0.024s
+ok  	videoeditor/internal/session	0.007s
+ok  	videoeditor/internal/store	17.151s
+ok  	videoeditor/internal/timeline	0.009s
+ok  	videoeditor/internal/wshub	0.099s

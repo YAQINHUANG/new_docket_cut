@@ -1,0 +1,106 @@
+=== RUN   TestAPIKeyframeExportRealFFmpeg
+--- PASS: TestAPIKeyframeExportRealFFmpeg (2.55s)
+=== RUN   TestS3RealExportMatrix
+=== RUN   TestS3RealExportMatrix/landscape-contain
+    s3_render_matrix_test.go:251: 854x480 1.000s 25fps 25 帧，SHA256 09ebbd3db8d73dbaf34bd3560431fb9497b1e55501e11b2ff96e9e713927c01d
+=== RUN   TestS3RealExportMatrix/portrait-contain
+    s3_render_matrix_test.go:251: 480x854 1.000s 25fps 25 帧，SHA256 1bb6a81fa909df32dd02210042c67876a51d76ed425ba2c559a6baf174721ce4
+=== RUN   TestS3RealExportMatrix/classic-cover
+    s3_render_matrix_test.go:251: 640x480 1.000s 25fps 25 帧，SHA256 b3bd9c0531629becd9b5f5424a3f34a2e5ab8723094aad3048d913d564b663f1
+=== RUN   TestS3RealExportMatrix/portrait-custom-turn-and-mirror
+    s3_render_matrix_test.go:251: 480x640 1.000s 25fps 25 帧，SHA256 ffc0d2cfeed2676027d541372c60743965909257ffa5f3f7e19e1ce8e79f0480
+=== RUN   TestS3RealExportMatrix/square-vertical-mirror
+    s3_render_matrix_test.go:251: 480x480 1.000s 25fps 25 帧，SHA256 e231865256652023fbecbd90db69c10479c0b19dc2e88c987d68ae8b67f7b38e
+=== RUN   TestS3RealExportMatrix/landscape-free-rotation
+    s3_render_matrix_test.go:251: 854x480 1.000s 25fps 25 帧，SHA256 93ee9f04c83d342b23ba594cbb4ad7e602cd124473d528b195ada510c8232eba
+=== RUN   TestS3RealExportMatrix/wide-blur
+    s3_render_matrix_test.go:251: 1120x480 1.000s 25fps 25 帧，SHA256 9034ced80f2932055d007dd14d54da94a86f604d4e6ea36b4fe30636fc5a81ed
+=== RUN   TestS3RealExportMatrix/tall-custom-offset
+    s3_render_matrix_test.go:251: 480x1120 1.000s 25fps 25 帧，SHA256 96a5d1544fe641894b8857c5b79ee62eb64ebed229d9e20e45ce316e2d8515ec
+=== RUN   TestS3RealExportMatrix/speed-reverse-fades-volume-and-mute
+    s3_render_matrix_test.go:272: 854x480 3.000s 25fps 75 帧，SHA256 ab2a42b2a7f5f22a118ff174878ab5c593fafcaae5dbc601f1cd44284c2e9c55
+    s3_render_matrix_test.go:277: 淡入/中段/淡出/静音 RMS 262.5/1027.2/262.4/0.0
+=== RUN   TestS3RealExportMatrix/color-keyframes-freeze-marker-and-batch-delete
+    s3_render_matrix_test.go:298: 854x480 3.000s 25fps 75 帧，SHA256 e51b978d384d33cc8aa9455d6d25eb76ab76f48e7459b8b339f23762b09015b3
+=== RUN   TestS3RealExportMatrix/geometry-keyframes-actual-pixels
+    s3_render_matrix_test.go:318: 854x480 1.000s 25fps 25 帧，SHA256 28546e0d2267204128ad64b51da482eb5d1c80447e2ef5e2abbd3a0391d76bf2
+=== RUN   TestS3RealExportMatrix/freeze-adjust-undo-redo-and-silent-render
+    s3_render_matrix_test.go:344: 854x480 2.760s 25fps 69 帧，SHA256 6e76fd54b1cbe971abac8fde0a00d3dea85923cf0de7ee6b6f8423f539a58fb5
+=== RUN   TestS3RealExportMatrix/split-2x-hold-preserves-the-export-cut-frame
+    s3_render_matrix_test.go:366: 854x480 2.000s 25fps 50 帧，SHA256 6b75859177e06c1e742f5c52903d5b5ea8c6f0c232046a54db51350011874b23
+=== RUN   TestS3RealExportMatrix/reverse-preview-product-and-export
+    s3_render_matrix_test.go:410: 854x480 6.000s 25fps 150 帧，SHA256 aebb8c61bd2801caf85cde5407230b7380f279a9fd06d52d219732daba05fdab
+=== RUN   TestS3RealExportMatrix/vfr-h264-mp4-and-hevc-mov-mixed-audio
+    s3_render_matrix_test.go:458: 854x480 3.000s 25fps 75 帧，SHA256 0a6951116fd7aacb90d319290a79623ad605a0017c7aca54d826ddc1d8831b78
+=== RUN   TestS3RealExportMatrix/missing-source-relink-and-render
+2026/11/29 02:13:48 ERROR [export probe]: export source unavailable
+    s3_render_matrix_test.go:511: 854x480 2.000s 25fps 50 帧，SHA256 77449619ba27f4f3715802bed2108ee4aff6eb8c7c51b3d6c93161777e32a267
+--- PASS: TestS3RealExportMatrix (66.44s)
+    --- PASS: TestS3RealExportMatrix/landscape-contain (2.34s)
+    --- PASS: TestS3RealExportMatrix/portrait-contain (2.02s)
+    --- PASS: TestS3RealExportMatrix/classic-cover (1.76s)
+    --- PASS: TestS3RealExportMatrix/portrait-custom-turn-and-mirror (1.82s)
+    --- PASS: TestS3RealExportMatrix/square-vertical-mirror (1.51s)
+    --- PASS: TestS3RealExportMatrix/landscape-free-rotation (3.24s)
+    --- PASS: TestS3RealExportMatrix/wide-blur (2.66s)
+    --- PASS: TestS3RealExportMatrix/tall-custom-offset (2.48s)
+    --- PASS: TestS3RealExportMatrix/speed-reverse-fades-volume-and-mute (4.99s)
+    --- PASS: TestS3RealExportMatrix/color-keyframes-freeze-marker-and-batch-delete (5.84s)
+    --- PASS: TestS3RealExportMatrix/geometry-keyframes-actual-pixels (2.93s)
+    --- PASS: TestS3RealExportMatrix/freeze-adjust-undo-redo-and-silent-render (2.15s)
+    --- PASS: TestS3RealExportMatrix/split-2x-hold-preserves-the-export-cut-frame (2.21s)
+    --- PASS: TestS3RealExportMatrix/reverse-preview-product-and-export (6.36s)
+    --- PASS: TestS3RealExportMatrix/vfr-h264-mp4-and-hevc-mov-mixed-audio (16.62s)
+    --- PASS: TestS3RealExportMatrix/missing-source-relink-and-render (6.30s)
+PASS
+ok  	videoeditor/internal/api	69.246s
+=== RUN   TestExportArgsV2RealFFmpegUsesProjectFrameGrid
+=== RUN   TestExportArgsV2RealFFmpegUsesProjectFrameGrid/short-clip-on-and-between-grid-boundaries
+=== RUN   TestExportArgsV2RealFFmpegUsesProjectFrameGrid/short-clip-on-and-between-grid-boundaries/sole-short-clip
+=== RUN   TestExportArgsV2RealFFmpegUsesProjectFrameGrid/short-clip-on-and-between-grid-boundaries/sub-frame-project-keeps-first-image
+=== RUN   TestExportArgsV2RealFFmpegUsesProjectFrameGrid/short-clip-on-and-between-grid-boundaries/zero-width-clip-before-moving
+=== RUN   TestExportArgsV2RealFFmpegUsesProjectFrameGrid/30fps-unsplit
+=== RUN   TestExportArgsV2RealFFmpegUsesProjectFrameGrid/30fps-three-holds
+=== RUN   TestExportArgsV2RealFFmpegUsesProjectFrameGrid/24fps-unsplit
+=== RUN   TestExportArgsV2RealFFmpegUsesProjectFrameGrid/24fps-two-holds
+=== RUN   TestExportArgsV2RealFFmpegUsesProjectFrameGrid/25fps-two-holds
+=== RUN   TestExportArgsV2RealFFmpegUsesProjectFrameGrid/29fps-audio-sample-grid
+=== RUN   TestExportArgsV2RealFFmpegUsesProjectFrameGrid/25fps-normal-only
+--- PASS: TestExportArgsV2RealFFmpegUsesProjectFrameGrid (11.82s)
+    --- PASS: TestExportArgsV2RealFFmpegUsesProjectFrameGrid/short-clip-on-and-between-grid-boundaries (1.59s)
+        --- PASS: TestExportArgsV2RealFFmpegUsesProjectFrameGrid/short-clip-on-and-between-grid-boundaries/sole-short-clip (0.52s)
+        --- PASS: TestExportArgsV2RealFFmpegUsesProjectFrameGrid/short-clip-on-and-between-grid-boundaries/sub-frame-project-keeps-first-image (0.28s)
+        --- PASS: TestExportArgsV2RealFFmpegUsesProjectFrameGrid/short-clip-on-and-between-grid-boundaries/zero-width-clip-before-moving (0.79s)
+    --- PASS: TestExportArgsV2RealFFmpegUsesProjectFrameGrid/30fps-unsplit (1.72s)
+    --- PASS: TestExportArgsV2RealFFmpegUsesProjectFrameGrid/30fps-three-holds (1.58s)
+    --- PASS: TestExportArgsV2RealFFmpegUsesProjectFrameGrid/24fps-unsplit (1.33s)
+    --- PASS: TestExportArgsV2RealFFmpegUsesProjectFrameGrid/24fps-two-holds (1.48s)
+    --- PASS: TestExportArgsV2RealFFmpegUsesProjectFrameGrid/25fps-two-holds (1.25s)
+    --- PASS: TestExportArgsV2RealFFmpegUsesProjectFrameGrid/29fps-audio-sample-grid (1.06s)
+    --- PASS: TestExportArgsV2RealFFmpegUsesProjectFrameGrid/25fps-normal-only (1.19s)
+=== RUN   TestExportArgsV2RealFFmpeg
+--- PASS: TestExportArgsV2RealFFmpeg (1.88s)
+=== RUN   TestExportArgsV2RealFFmpegIsolatesBrightnessPerClip
+--- PASS: TestExportArgsV2RealFFmpegIsolatesBrightnessPerClip (3.90s)
+=== RUN   TestExportArgsV2RealFFmpegWithSendcmdFile
+--- PASS: TestExportArgsV2RealFFmpegWithSendcmdFile (1.27s)
+=== RUN   TestExportVolumeZeroRealAudio
+=== RUN   TestExportVolumeZeroRealAudio/silent
+    export_volume_test.go:49: volume=0 samples=48128 RMS=0.000000
+=== RUN   TestExportVolumeZeroRealAudio/audible
+    export_volume_test.go:49: volume=1 samples=48128 RMS=2043.742449
+--- PASS: TestExportVolumeZeroRealAudio (1.67s)
+    --- PASS: TestExportVolumeZeroRealAudio/silent (0.64s)
+    --- PASS: TestExportVolumeZeroRealAudio/audible (0.78s)
+=== RUN   TestExportRealFFmpeg
+--- PASS: TestExportRealFFmpeg (0.93s)
+=== RUN   TestProxyVariantFaststartRealFFmpeg
+=== RUN   TestProxyVariantFaststartRealFFmpeg/480
+=== RUN   TestProxyVariantFaststartRealFFmpeg/720
+--- PASS: TestProxyVariantFaststartRealFFmpeg (8.40s)
+    --- PASS: TestProxyVariantFaststartRealFFmpeg/480 (3.11s)
+    --- PASS: TestProxyVariantFaststartRealFFmpeg/720 (4.71s)
+=== RUN   TestFrameStripAdjacentProxyFrames
+--- PASS: TestFrameStripAdjacentProxyFrames (1.40s)
+PASS
+ok  	videoeditor/internal/media	31.352s

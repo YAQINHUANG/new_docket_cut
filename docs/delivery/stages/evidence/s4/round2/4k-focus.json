@@ -1,0 +1,363 @@
+{
+  "browser": "156.0.8078.79",
+  "historyBefore": [
+    {
+      "id": 2,
+      "status": "failed",
+      "progress": 0.5793333333333333
+    }
+  ],
+  "statuses": [
+    {
+      "elapsedMs": 1149,
+      "id": 3,
+      "state": "running"
+    },
+    {
+      "elapsedMs": 4484,
+      "id": 3,
+      "state": "running",
+      "progress": 0.011333333333333334
+    },
+    {
+      "elapsedMs": 4928,
+      "id": 3,
+      "state": "running",
+      "progress": 0.02666666666666667
+    },
+    {
+      "elapsedMs": 5563,
+      "id": 3,
+      "state": "running",
+      "progress": 0.04733333333333333
+    },
+    {
+      "elapsedMs": 5984,
+      "id": 3,
+      "state": "running",
+      "progress": 0.06866666666666667
+    },
+    {
+      "elapsedMs": 6397,
+      "id": 3,
+      "state": "running",
+      "progress": 0.08600000000000001
+    },
+    {
+      "elapsedMs": 7023,
+      "id": 3,
+      "state": "running",
+      "progress": 0.10133333333333333
+    },
+    {
+      "elapsedMs": 7438,
+      "id": 3,
+      "state": "running",
+      "progress": 0.12066666666666667
+    },
+    {
+      "elapsedMs": 7867,
+      "id": 3,
+      "state": "running",
+      "progress": 0.13666666666666666
+    },
+    {
+      "elapsedMs": 8512,
+      "id": 3,
+      "state": "running",
+      "progress": 0.15533333333333335
+    },
+    {
+      "elapsedMs": 8952,
+      "id": 3,
+      "state": "running",
+      "progress": 0.1673333333333333
+    },
+    {
+      "elapsedMs": 9366,
+      "id": 3,
+      "state": "running",
+      "progress": 0.18733333333333332
+    },
+    {
+      "elapsedMs": 9987,
+      "id": 3,
+      "state": "running",
+      "progress": 0.20533333333333334
+    },
+    {
+      "elapsedMs": 10398,
+      "id": 3,
+      "state": "running",
+      "progress": 0.22466666666666668
+    },
+    {
+      "elapsedMs": 11024,
+      "id": 3,
+      "state": "running",
+      "progress": 0.23933333333333331
+    },
+    {
+      "elapsedMs": 11460,
+      "id": 3,
+      "state": "running",
+      "progress": 0.25533333333333336
+    },
+    {
+      "elapsedMs": 11874,
+      "id": 3,
+      "state": "running",
+      "progress": 0.27599999999999997
+    },
+    {
+      "elapsedMs": 12494,
+      "id": 3,
+      "state": "running",
+      "progress": 0.29533333333333334
+    },
+    {
+      "elapsedMs": 12919,
+      "id": 3,
+      "state": "running",
+      "progress": 0.31
+    },
+    {
+      "elapsedMs": 13530,
+      "id": 3,
+      "state": "running",
+      "progress": 0.328
+    },
+    {
+      "elapsedMs": 13945,
+      "id": 3,
+      "state": "running",
+      "progress": 0.3466666666666667
+    },
+    {
+      "elapsedMs": 14567,
+      "id": 3,
+      "state": "running",
+      "progress": 0.366
+    },
+    {
+      "elapsedMs": 14983,
+      "id": 3,
+      "state": "running",
+      "progress": 0.386
+    },
+    {
+      "elapsedMs": 15404,
+      "id": 3,
+      "state": "running",
+      "progress": 0.4053333333333333
+    },
+    {
+      "elapsedMs": 16032,
+      "id": 3,
+      "state": "running",
+      "progress": 0.42266666666666663
+    },
+    {
+      "elapsedMs": 16456,
+      "id": 3,
+      "state": "running",
+      "progress": 0.44333333333333336
+    },
+    {
+      "elapsedMs": 17076,
+      "id": 3,
+      "state": "running",
+      "progress": 0.46066666666666667
+    },
+    {
+      "elapsedMs": 17488,
+      "id": 3,
+      "state": "running",
+      "progress": 0.48133333333333334
+    },
+    {
+      "elapsedMs": 17912,
+      "id": 3,
+      "state": "running",
+      "progress": 0.498
+    },
+    {
+      "elapsedMs": 18555,
+      "id": 3,
+      "state": "running",
+      "progress": 0.5193333333333333
+    },
+    {
+      "elapsedMs": 18988,
+      "id": 3,
+      "state": "running",
+      "progress": 0.538
+    },
+    {
+      "elapsedMs": 19409,
+      "id": 3,
+      "state": "running",
+      "progress": 0.5486666666666667
+    },
+    {
+      "elapsedMs": 20067,
+      "id": 3,
+      "state": "running",
+      "progress": 0.5566666666666666
+    },
+    {
+      "elapsedMs": 20493,
+      "id": 3,
+      "state": "running",
+      "progress": 0.5686666666666667
+    },
+    {
+      "elapsedMs": 20920,
+      "id": 3,
+      "state": "running",
+      "progress": 0.5846666666666667
+    },
+    {
+      "elapsedMs": 21561,
+      "id": 3,
+      "state": "running",
+      "progress": 0.6046666666666667
+    },
+    {
+      "elapsedMs": 21974,
+      "id": 3,
+      "state": "running",
+      "progress": 0.6246666666666666
+    },
+    {
+      "elapsedMs": 22395,
+      "id": 3,
+      "state": "running",
+      "progress": 0.6446666666666666
+    },
+    {
+      "elapsedMs": 23020,
+      "id": 3,
+      "state": "running",
+      "progress": 0.6613333333333333
+    },
+    {
+      "elapsedMs": 23453,
+      "id": 3,
+      "state": "running",
+      "progress": 0.682
+    },
+    {
+      "elapsedMs": 24087,
+      "id": 3,
+      "state": "running",
+      "progress": 0.702
+    },
+    {
+      "elapsedMs": 24508,
+      "id": 3,
+      "state": "running",
+      "progress": 0.7226666666666667
+    },
+    {
+      "elapsedMs": 24927,
+      "id": 3,
+      "state": "running",
+      "progress": 0.7420000000000001
+    },
+    {
+      "elapsedMs": 25556,
+      "id": 3,
+      "state": "running",
+      "progress": 0.7566666666666666
+    },
+    {
+      "elapsedMs": 25969,
+      "id": 3,
+      "state": "running",
+      "progress": 0.7746666666666666
+    },
+    {
+      "elapsedMs": 26380,
+      "id": 3,
+      "state": "running",
+      "progress": 0.7959999999999999
+    },
+    {
+      "elapsedMs": 27008,
+      "id": 3,
+      "state": "running",
+      "progress": 0.8140000000000001
+    },
+    {
+      "elapsedMs": 27429,
+      "id": 3,
+      "state": "running",
+      "progress": 0.828
+    },
+    {
+      "elapsedMs": 28060,
+      "id": 3,
+      "state": "running",
+      "progress": 0.85
+    },
+    {
+      "elapsedMs": 28480,
+      "id": 3,
+      "state": "running",
+      "progress": 0.8733333333333333
+    },
+    {
+      "elapsedMs": 28894,
+      "id": 3,
+      "state": "running",
+      "progress": 0.8913333333333333
+    },
+    {
+      "elapsedMs": 29514,
+      "id": 3,
+      "state": "running",
+      "progress": 0.9086666666666667
+    },
+    {
+      "elapsedMs": 29929,
+      "id": 3,
+      "state": "running",
+      "progress": 0.9299999999999999
+    },
+    {
+      "elapsedMs": 30586,
+      "id": 3,
+      "state": "running",
+      "progress": 0.9513333333333333
+    },
+    {
+      "elapsedMs": 31206,
+      "id": 3,
+      "state": "done",
+      "progress": 1
+    }
+  ],
+  "errors": [],
+  "offPanel": {
+    "id": 3,
+    "progress": 0.011333333333333334,
+    "editorActive": true
+  },
+  "rejoinedRunning": true,
+  "output": {
+    "id": 3,
+    "elapsedMs": 32271,
+    "bytes": 1170379,
+    "hash": "c1f5ba12b142a84ad3d36e69e4cc43be5b0a0ecae4c148da29035670c3b831f5",
+    "width": 3840,
+    "height": 2160,
+    "frames": 1500,
+    "duration": 60,
+    "codec": "h264",
+    "audio": {
+      "codec": "aac",
+      "duration": 60
+    }
+  }
+}
