@@ -35,6 +35,7 @@ const {
   mockMergeNext,
   mockPasteClipCrossProject,
   mockMoveClipDir,
+  mockReorderClip,
   mockOpenProject,
   mockCloseProject,
   mockRelinkSource,
@@ -87,6 +88,7 @@ const {
   mockDeleteClip: vi.fn(() => Promise.resolve({})),
   mockMergeNext: vi.fn(() => Promise.resolve({})),
   mockPasteClipCrossProject: vi.fn<(pid: number, data: { target_project_id: number; quick_hash: string; in_frame: number; out_frame: number; after_clip_id: number }) => Promise<{ clips: unknown[] }>>(() => Promise.resolve({ clips: [] })),
+  mockReorderClip: vi.fn(),
   mockMoveClipDir: vi.fn<(pid: number, cid: number, dir: number) => Promise<{ clips: unknown[] }>>(() => Promise.resolve({ clips: [] })),
   mockOpenProject: vi.fn<(pid: number) => Promise<{ ok: boolean; holder?: string }>>(() => Promise.resolve({ ok: true })),
   mockCloseProject: vi.fn<(pid: number) => Promise<{ ok: boolean }>>(() => Promise.resolve({ ok: true })),
@@ -135,6 +137,7 @@ vi.mock("./api", async (original) => ({
   mergeNext: mockMergeNext,
   duplicateClip: vi.fn().mockResolvedValue({}),
   moveClipDir: mockMoveClipDir,
+  reorderClip: mockReorderClip,
   undo: mockUndo,
   redo: mockRedo,
   setTransform: mockSetTransform,
@@ -241,7 +244,8 @@ vi.mock("./ParamPanel", () => ({
   ParamPanel: (p: Record<string, unknown>) => { paramPropsHolder.current = p; return <div data-testid="parampanel-mock" />; },
 }));
 
-vi.mock("./timelineMath", () => ({
+vi.mock("./timelineMath", async (original) => ({
+  ...await original<typeof import("./timelineMath")>(),
   clipAtSec: mockClipAtSec,
   rulerLabelSec: () => "00:00",
   totalSec: mockTotalSec,
@@ -2553,12 +2557,12 @@ describe("EditorPage 11 个 useCallback 缺 online 依赖 (H-2)", () => {
 });
 
 // ============================================================================
-// O-04 拖动排序：EditorPage onReorder 回调通过 moveClipDir 逐步移动
+// O-04 拖动排序：EditorPage 提交持久落点锚点并刷新权威顺序
 // ============================================================================
 describe("EditorPage 拖动排序 onReorder (O-04)", () => {
-  beforeEach(() => { resetMocks(); });
+  beforeEach(() => { resetMocks(); mockReorderClip.mockReset().mockResolvedValue({ clips: [] }); });
 
-  it("O-04: onReorder 向右移动 (toIndex > fromIdx+1) 调用 moveClipDir 多次", async () => {
+  it("O-04: onReorder 以一次请求移动到末尾并读回新顺序", async () => {
     // 3 个片段 [id=1, id=2, id=3]，将 id=1 移到 toIndex=3（最后）
     const CLIPS = [
       { ...TEST_CLIP, id: 1 },
@@ -2575,16 +2579,14 @@ describe("EditorPage 拖动排序 onReorder (O-04)", () => {
     await waitFor(() => expect((timelinePropsHolder.current!.clips as unknown[]).length).toBe(3));
 
     const onReorder = timelinePropsHolder.current!.onReorder as (fromClipId: number, toIndex: number) => Promise<void>;
+    mockListClips.mockResolvedValueOnce({ clips: [CLIPS[1], CLIPS[2], CLIPS[0]], can_undo: true, can_redo: false });
     await act(async () => { await onReorder(1, 3); });
 
-    // fromIdx=0, toIndex=3 → 向右移动 3-0-1=2 步
-    expect(mockMoveClipDir).toHaveBeenCalledTimes(2);
-    // 每次都向右移动 (dir=1)
-    expect(mockMoveClipDir).toHaveBeenNthCalledWith(1, 1, 1, 1);
-    expect(mockMoveClipDir).toHaveBeenNthCalledWith(2, 1, 1, 1);
+    expect(mockReorderClip).toHaveBeenCalledExactlyOnceWith(1, 1, 0);
+    expect(timelinePropsHolder.current!.clips).toEqual([CLIPS[1], CLIPS[2], CLIPS[0]]);
   });
 
-  it("O-04: onReorder 向左移动 (toIndex <= fromIdx) 调用 moveClipDir 多次", async () => {
+  it("O-04: onReorder 向左移动以首片段 ID 作为落点", async () => {
     // 3 个片段 [id=1, id=2, id=3]，将 id=3 移到 toIndex=0（最前）
     const CLIPS = [
       { ...TEST_CLIP, id: 1 },
@@ -2603,14 +2605,10 @@ describe("EditorPage 拖动排序 onReorder (O-04)", () => {
     const onReorder = timelinePropsHolder.current!.onReorder as (fromClipId: number, toIndex: number) => Promise<void>;
     await act(async () => { await onReorder(3, 0); });
 
-    // fromIdx=2, toIndex=0 → 向左移动 2-0=2 步
-    expect(mockMoveClipDir).toHaveBeenCalledTimes(2);
-    // 每次都向左移动 (dir=-1)
-    expect(mockMoveClipDir).toHaveBeenNthCalledWith(1, 1, 3, -1);
-    expect(mockMoveClipDir).toHaveBeenNthCalledWith(2, 1, 3, -1);
+    expect(mockReorderClip).toHaveBeenCalledExactlyOnceWith(1, 3, 1);
   });
 
-  it("O-04: onReorder 位置不变 (toIndex === fromIdx) 不调用 moveClipDir", async () => {
+  it("O-04: onReorder 位置不变 (toIndex === fromIdx) 不提交重排", async () => {
     const CLIPS = [{ ...TEST_CLIP, id: 1 }];
     mockListClips.mockReset();
     mockListClips.mockResolvedValue({ clips: CLIPS, can_undo: false, can_redo: false });
@@ -2622,8 +2620,8 @@ describe("EditorPage 拖动排序 onReorder (O-04)", () => {
     const onReorder = timelinePropsHolder.current!.onReorder as (fromClipId: number, toIndex: number) => Promise<void>;
     await act(async () => { await onReorder(1, 0); });
 
-    // toIndex===fromIdx → 位置不变，不调用 moveClipDir
-    expect(mockMoveClipDir).not.toHaveBeenCalled();
+    // toIndex===fromIdx → 位置不变，不提交重排
+    expect(mockReorderClip).not.toHaveBeenCalled();
   });
 });
 

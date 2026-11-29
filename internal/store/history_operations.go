@@ -14,6 +14,8 @@ const (
 	historySQLBudget = 10 * time.Second
 )
 
+var ErrHistoryEpochConflict = errors.New("history epoch changed")
+
 var ErrHistoryOperationConflict = errors.New("history operation ID is already bound to another command")
 
 type HistoryMeta struct {
@@ -40,6 +42,8 @@ type HistoryReceipt struct {
 
 type HistoryState struct {
 	HistoryMeta
+	AspectRatio     string          `json:"aspect_ratio,omitempty"`
+	ProjectFPS      int             `json:"project_fps,omitempty"`
 	Exists          bool            `json:"project_exists"`
 	Clips           []Clip          `json:"clips"`
 	CanUndo         bool            `json:"can_undo"`
@@ -210,6 +214,9 @@ func readHistoryState(tx *sql.Tx, projectID int64, receipt *HistoryReceipt) (His
 		return HistoryState{}, err
 	}
 	state.Exists = true
+	if err := tx.QueryRow("SELECT aspect_ratio,project_fps FROM projects WHERE id=?", projectID).Scan(&state.AspectRatio, &state.ProjectFPS); err != nil {
+		return HistoryState{}, err
+	}
 	state.Clips, err = listClips(tx, projectID)
 	if err != nil {
 		return HistoryState{}, err
@@ -320,8 +327,30 @@ func (s *Store) migrateHistorySchema() error {
 	return nil
 }
 
-// EditSnapshot 执行已经通过代际校验的标记点或关键帧写入，失败时不推进历史或版本。
+// EditProjectMetadata 将显式改名或改画幅纳入现有项目历史，不改变旧快照的恢复合同。
+func (s *Store) EditProjectMetadata(ctx context.Context, projectID, expectedEpoch int64, name, aspect *string) error {
+	return s.editSnapshot(ctx, projectID, &expectedEpoch, func(tx *sql.Tx) (bool, error) {
+		return updateProjectMetadata(tx, projectID, name, aspect)
+	})
+}
+
+func updateProjectMetadata(tx *sql.Tx, projectID int64, name, aspect *string) (bool, error) {
+	result, err := tx.Exec(`UPDATE projects SET name=COALESCE(?,name), aspect_ratio=COALESCE(?,aspect_ratio)
+		WHERE id=? AND (name IS NOT COALESCE(?,name) OR aspect_ratio IS NOT COALESCE(?,aspect_ratio))`,
+		name, aspect, projectID, name, aspect)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n > 0, err
+}
+
+// EditSnapshot 在一个事务内记录并应用写入，失败或无变化时不推进历史或版本。
 func (s *Store) EditSnapshot(ctx context.Context, projectID int64, write func(*sql.Tx) (bool, error)) error {
+	return s.editSnapshot(ctx, projectID, nil, write)
+}
+
+func (s *Store) editSnapshot(ctx context.Context, projectID int64, expectedEpoch *int64, write func(*sql.Tx) (bool, error)) error {
 	ctx, cancel := context.WithTimeout(ctx, historySQLBudget)
 	defer cancel()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -329,6 +358,18 @@ func (s *Store) EditSnapshot(ctx context.Context, projectID int64, write func(*s
 		return err
 	}
 	defer tx.Rollback()
+	if expectedEpoch != nil {
+		meta, err := readHistoryMeta(tx, projectID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrProjectNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if meta.Epoch != *expectedEpoch {
+			return ErrHistoryEpochConflict
+		}
+	}
 	if err := s.pushCurrentHistory(tx, projectID); err != nil {
 		return err
 	}
@@ -485,7 +526,7 @@ func (s *Store) migrateKeyframeHistory() error {
 		return err
 	}
 	defer tx.Rollback()
-	const invalid = "property NOT IN ('brightness','contrast','saturation')"
+	const invalid = "property NOT IN ('tx','ty','scale','rotation','brightness','contrast','saturation')"
 	rows, err := tx.Query("SELECT DISTINCT c.project_id FROM keyframes k JOIN clips c ON c.id=k.clip_id WHERE k." + invalid)
 	if err != nil {
 		return err
@@ -510,7 +551,7 @@ func (s *Store) migrateKeyframeHistory() error {
 		filtered := snapshot.Keyframes[:0]
 		for _, frame := range snapshot.Keyframes {
 			switch frame.Property {
-			case "brightness", "contrast", "saturation":
+			case "tx", "ty", "scale", "rotation", "brightness", "contrast", "saturation":
 				filtered = append(filtered, frame)
 			}
 		}

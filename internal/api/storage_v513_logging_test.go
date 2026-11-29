@@ -131,9 +131,9 @@ func TestCleanupStructuredLog(t *testing.T) {
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
 	deps := Deps{
 		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
-		DataDir:             tmp,
-		MediaRoots:          []string{tmp},
-		SessionLocker:       session.New(),
+		DataDir:       tmp,
+		MediaRoots:    []string{tmp},
+		SessionLocker: session.New(),
 		// 配置 cleanup_threshold_bytes 使其进入 tryRunCleanup 而非 400
 		CleanupThresholdBytes: 100 * 1024 * 1024, // 100MB
 	}
@@ -149,7 +149,7 @@ func TestCleanupStructuredLog(t *testing.T) {
 	defer restoreLog()
 
 	// 触发清理（target_gb=1 设置 1GB 阈值）
-	resp, err := client.Post(apiURL("/storage/cleanup"), "application/json", strings.NewReader(`{"target_gb":1}`))
+	resp, err := client.Post(apiURL("/storage/cleanup"), "application/json", strings.NewReader(`{"confirm":true,"target_gb":1}`))
 	if err != nil {
 		t.Fatalf("POST /storage/cleanup error: %v", err)
 	}

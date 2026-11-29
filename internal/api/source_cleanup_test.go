@@ -376,15 +376,10 @@ func TestDeleteProjectProtectsUserMediaOutsideManagedRoots(t *testing.T) {
 		t.Fatalf("delete project status=%d", resp.StatusCode)
 	}
 	var body struct {
-		CleanupStatus    string `json:"cleanup_status"`
-		CleanupPending   bool   `json:"cleanup_pending"`
-		CleanupProtected bool   `json:"cleanup_protected"`
+		Archived bool `json:"archived"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		t.Fatalf("decode delete response: %v", err)
-	}
-	if body.CleanupStatus != "protected" || body.CleanupPending || !body.CleanupProtected {
-		t.Fatalf("user media cleanup response=%+v", body)
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || !body.Archived {
+		t.Fatalf("archive response=%+v err=%v", body, err)
 	}
 	if _, err := os.Stat(mediaPath); err != nil {
 		t.Fatalf("user media should remain: %v", err)

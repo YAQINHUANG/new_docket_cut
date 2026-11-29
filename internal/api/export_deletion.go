@@ -1,0 +1,213 @@
+package api
+
+import (
+	"errors"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+
+	"videoeditor/internal/store"
+)
+
+type exportDeleteTarget struct {
+	ID   int64  `json:"id"`
+	File string `json:"file"`
+}
+
+type confirmExportDeletion struct {
+	Confirm bool    `json:"confirm"`
+	File    *string `json:"file"`
+}
+
+func (s *server) deleteExportHandler(c *gin.Context) {
+	id := pathIDFromParam(c, "eid")
+	s.exportFileMu.Lock()
+	defer s.exportFileMu.Unlock()
+	row, err := s.d.Store.GetExport(id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("read export", err)})
+		return
+	}
+	var pid int64
+	if row != nil {
+		pid = row.ProjectID
+	} else {
+		receipt, err := s.d.Store.GetExportDeletion(id)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("read export deletion", err)})
+			return
+		}
+		if receipt != nil {
+			pid = receipt.ProjectID
+		}
+	}
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "export not found"})
+		return
+	}
+	var confirmation confirmExportDeletion
+	if c.ShouldBindJSON(&confirmation) != nil || !confirmation.Confirm || confirmation.File == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请明确确认成片及文件后再永久删除"})
+		return
+	}
+	result := s.deleteConfirmedExport(pid, exportDeleteTarget{ID: id, File: *confirmation.File})
+	c.JSON(http.StatusOK, gin.H{"results": []store.ExportDeletion{result}})
+}
+
+func (s *server) deleteAllExportsHandler(c *gin.Context) {
+	pid := pathID(c)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	var body struct {
+		Confirm bool                 `json:"confirm"`
+		Targets []exportDeleteTarget `json:"targets"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+	if c.ShouldBindJSON(&body) != nil || !body.Confirm || len(body.Targets) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请确认要永久删除的明确成片列表"})
+		return
+	}
+	seen := make(map[int64]bool, len(body.Targets))
+	for _, target := range body.Targets {
+		if target.ID <= 0 || seen[target.ID] {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "成片列表无效"})
+			return
+		}
+		seen[target.ID] = true
+	}
+	s.exportFileMu.Lock()
+	defer s.exportFileMu.Unlock()
+	results := make([]store.ExportDeletion, 0, len(body.Targets))
+	for _, target := range body.Targets {
+		if c.Request.Context().Err() != nil {
+			break
+		}
+		results = append(results, s.deleteConfirmedExport(pid, target))
+	}
+	c.JSON(http.StatusOK, gin.H{"results": results})
+}
+
+// deleteConfirmedExport runs with exportFileMu held and uses the same identity-bound
+// cleanup primitive and source-path lease as storage cleanup.
+func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) store.ExportDeletion {
+	result := store.ExportDeletion{ExportID: target.ID, ProjectID: pid, File: target.File, Outcome: "failed"}
+	prior, err := s.d.Store.GetExportDeletion(target.ID)
+	if err != nil {
+		return exportDeletionResult(result, "failed", "receipt_read")
+	}
+	confirmedPrior := prior != nil && prior.ProjectID == pid && prior.File == target.File
+	if confirmedPrior && prior.Outcome == "deleted" {
+		return *prior
+	}
+	row, err := s.d.Store.GetExport(target.ID)
+	if err != nil {
+		return exportDeletionResult(result, "failed", "record_read")
+	}
+	if row == nil || row.ProjectID != pid || row.File != target.File {
+		return exportDeletionResult(result, "protected", "target_changed")
+	}
+	save := func(state, reason string) store.ExportDeletion {
+		result = exportDeletionResult(result, state, reason)
+		if err := s.d.Store.SaveExportDeletion(result); err != nil {
+			log.Printf("export deletion %d: persist %s: %v", target.ID, state, err)
+			return exportDeletionResult(result, "failed", "receipt_write")
+		}
+		return result
+	}
+	s.exportMu.Lock()
+	active := s.exportCancelChs[target.ID] != nil
+	s.exportMu.Unlock()
+	if row.Status == "running" || active {
+		return save("protected", "active_export")
+	}
+	if target.File == "" {
+		return save("missing", "no_file")
+	}
+	name, ok := strings.CutPrefix(target.File, "/files/export/")
+	if !ok || !filepath.IsLocal(name) || name == "." || strings.ContainsAny(name, `/\`) || row.Status != "done" {
+		return save("protected", "identity_unconfirmed")
+	}
+	abs, err := cleanupPathAbsolute(filepath.Join(s.d.DataDir, "export", name), s.d.DataDir, nil)
+	if err != nil {
+		return save("protected", "identity_unconfirmed")
+	}
+	lease := s.d.Store.AcquireSourcePathWrite([]store.SourceCleanupPath{{Path: abs}})
+	defer lease.Release()
+	parent, err := openCleanupParent(abs)
+	if err != nil {
+		if confirmedPrior && prior.Outcome == "pending" {
+			return *prior
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			return save("missing", "file_absent")
+		}
+		return save("protected", "identity_unconfirmed")
+	}
+	defer parent.Close()
+	info, err := parent.Lstat(name)
+	if confirmedPrior && prior.Outcome == "pending" &&
+		(err != nil || prior.Identity == "" || cleanupFileIdentity(info) != prior.Identity) {
+		return *prior
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return save("missing", "file_absent")
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return save("protected", "identity_unconfirmed")
+	}
+	result.Identity = cleanupFileIdentity(info)
+	if result.Identity == "" {
+		return save("protected", "identity_unconfirmed")
+	}
+	referenced, refErr := s.d.Store.ExportFileReferencedExcept(target.File, target.ID)
+	sourceRefs, sourceErr := countSourcePathReferences(s.d.Store, abs, abs)
+	if refErr != nil || sourceErr != nil {
+		return save("failed", "reference_query")
+	}
+	if referenced || sourceRefs > 0 {
+		return save("protected", "shared_reference")
+	}
+	if pending, err := pendingTransferProtectsPath(s.d.Store, s.d.DataDir, abs); err != nil {
+		return save("failed", "reference_query")
+	} else if pending {
+		return save("pending", "transfer_recovery")
+	}
+	if pending := save("pending", "completion_unconfirmed"); pending.Outcome != "pending" {
+		return pending
+	}
+
+	remove := s.removeExportForDeletion
+	if remove == nil {
+		remove = removeConfirmedCleanupEntry
+	}
+	switch err := remove(parent, name, info); {
+	case errors.Is(err, errCleanupQuarantined):
+		return save("pending", "isolation_recovery")
+	case errors.Is(err, errCleanupIdentity), errors.Is(err, errCleanupUnsupported):
+		return save("protected", "identity_unconfirmed")
+	case err != nil:
+		log.Printf("export deletion %d failed: %v", target.ID, err)
+		return save("failed", "remove_failed")
+	}
+	if err := s.d.Store.FinishExportDeletion(result); err != nil {
+		log.Printf("export deletion %d: finish: %v", target.ID, err)
+		return result
+	}
+	s.mu.Lock()
+	if latest := s.exports[pid]; latest != nil && latest.ExportID == target.ID {
+		delete(s.exports, pid)
+	}
+	s.mu.Unlock()
+	return exportDeletionResult(result, "deleted", "")
+}
+
+func exportDeletionResult(result store.ExportDeletion, outcome, reason string) store.ExportDeletion {
+	result.Outcome, result.Reason = outcome, reason
+	return result
+}

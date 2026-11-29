@@ -1,7 +1,7 @@
 import { useEffect, useRef, useCallback, useState, useMemo, memo } from "react";
 import { getWaveform, apiUrl, type Source, type Marker, type Keyframe, type AIPlanItem } from "./api";
 import { pinchZoom, stripTileIndex, thumbSlots,
-  clipStartsSec, clipDurSec, clipAtSec, rulerLabelSec, rulerStepSec,
+  clipStartsSec, clipDurSec, clipAtSec, rulerLabelSec, rulerStepSec, stepFrameSec,
   zoomAnchorScrollSec, dragScrollSec, fpsOfClip, snapSec, totalSec } from "./timelineMath";
 import { hapticLight } from "./native";
 
@@ -32,6 +32,7 @@ interface TimelineProps {
   onDeleteMarker?: (id: number) => void;
   keyframes?: Keyframe[];
   onDeleteKeyframe?: (kid: number) => void;
+  onMoveKeyframe?: (kid: number, timeSec: number) => void;
   planItems?: AIPlanItem[];
   onApplyPlanItem?: (index: number) => void;
   onRejectPlanItem?: (index: number) => void;
@@ -55,7 +56,7 @@ interface TimelineProps {
 }
 
 // 时间线 x 轴单位为「秒」：每段宽度 = (out-in)/源fps × pxPerSecond，宽度与时长成正比(混合 fps 不失真)。
-export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe, planItems, onApplyPlanItem, onRejectPlanItem, applyingPlan, snapEnabled, onReorder, onWidthChange, onUndo, onRedo, canUndo, canRedo, aspect, onAspectChange, compact = false, deferMediaRequests = false, onScrubbingChange }: TimelineProps) {
+export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe, onMoveKeyframe, planItems, onApplyPlanItem, onRejectPlanItem, applyingPlan, snapEnabled, onReorder, onWidthChange, onUndo, onRedo, canUndo, canRedo, aspect, onAspectChange, compact = false, deferMediaRequests = false, onScrubbingChange }: TimelineProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // AI 计划 overlay canvas：独立层、绝对定位、不拦截主 canvas 交互(为阶段 4 Canvas 分层预留扩展点)
   const overlayRef = useRef<HTMLCanvasElement>(null);
@@ -86,17 +87,15 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   const centerX = W / 2;
   const centerSec = scrollSec + centerX / pxPerSecond;
 
-  // 步进：按中线片段源 fps 把"帧"换算为秒，优先 clip.frame_fps(relink 安全)(issue3，与预览区可调一致)
-  // 调速片段 1 源帧 = 1/(fps*speed) 时间线秒，故除以 speed 与 PreviewPlayer handleStep 一致
-  // 防除零：speed=0 时回退到 0.01，避免 Infinity(P1-8)
-  // 防御性兜底：fpsOfClip 正常不会返回 0（有 30fps 回退），但保留 Math.max(..., 1) 作为最后一道防线 (P2-CORR-2/3/4)
+  // 时间线与预览使用同一段内帧网格。
   const [stepGear, setStepGear] = useState(1);
   // v4.3 FE-5: centerClip 提升到 useMemo，静止状态下重渲染时避免重复 O(N) clipAtSec
   // 注：centerSec 在滚动时每帧变化，memo 在滚动场景下仍每帧重算（非热点优化）
   const centerClip = useMemo(() => clipAtSec(clips, sources, centerSec), [clips, sources, centerSec]);
-  const safeSpeed = Math.max(centerClip?.speed ?? 1, 0.01);
-  const safeFps = Math.max(centerClip ? fpsOfClip(centerClip, sources) : 30, 1);
-  const stepSec = stepGear / (safeFps * safeSpeed);
+  const stepScroll = (direction: number) => {
+    const target = stepFrameSec(clips, sources, centerSec, direction * stepGear);
+    onScroll?.(target - centerX / pxPerSecond);
+  };
 
   // 组件卸载标志：防止图片异步加载完成后对已卸载组件 setState (F12)
   // StrictMode 下 effect 双调用：mount → cleanup → mount，需在 mount 时重置为 true，否则第二次 mount 后仍为 false 导致卸载保护失效 (H-1)
@@ -205,17 +204,23 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     return [0, ...clipStarts, end];
   }, [clipStarts, clips, sources]);
 
-  // O-04 拖动排序间隙位置缓存（P1-PERF-2：useMemo 避免每次 pointermove/up 重复计算）
-  // 间隙位置数组：gapsX[0]=开头, gapsX[i]=clip[i-1] 末尾, ..., gapsX[N]=末尾
-  const gapsX = useMemo(() => {
-    const gaps: number[] = [0];
+  // 只显示块之间的落点，连续组成员之间没有可插入的间隙。
+  const reorderGaps = useMemo(() => {
+    const gaps = [{ index: 0, x: -scrollSec * pxPerSecond }];
     for (let i = 0; i < clips.length; i++) {
-      const s = clipStarts[i];
-      const dur = clipDurSec(clips[i], sources);
-      gaps.push((s - scrollSec) * pxPerSecond + dur * pxPerSecond);
+      const group = clips[i].group_id;
+      if (group && group === clips[i + 1]?.group_id) continue;
+      const end = clipStarts[i] + clipDurSec(clips[i], sources);
+      gaps.push({ index: i + 1, x: (end - scrollSec) * pxPerSecond });
     }
     return gaps;
   }, [clips, sources, scrollSec, pxPerSecond, clipStarts]);
+
+  function nearestReorderGap(x: number) {
+    return reorderGaps.reduce((closest, gap) => (
+      Math.abs(gap.x - x) < Math.abs(closest.x - x) ? gap : closest
+    ));
+  }
 
   // v5.8 P2-PERF: 最近标记缓存 useMemo —— 避免每次 render 遍历 markers O(N) 查找
   const nearestMarker = useMemo(() => {
@@ -745,6 +750,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   useEffect(() => { drawPlan(); }, [drawPlan]);
 
   // ---- 触摸手势：单指拖动滚动，双指捏合缩放 ----
+  const keyframeDrag = useRef<{ id: number; pointer: number; startX: number; time: number; duration: number } | null>(null);
+  const [keyframeDragX, setKeyframeDragX] = useState<number>();
   const pointers = useRef<Map<number, { x: number; y: number }>>(new Map());
   const scrubbingRef = useRef(false);
   const scrubbingCallbackRef = useRef(onScrubbingChange);
@@ -769,7 +776,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   // 500ms 触发后进入拖动态(dragReorderRef)，移动超过 10px 时取消（判定为滚动）
   const reorderLongPressRef = useRef<{ timer: ReturnType<typeof setTimeout> | null; clipId: number; startX: number; startY: number; pointerId: number } | null>(null);
   // O-04 拖动态：进入后 drag.current 置 null 避免滚动；onPointerMove 更新 indicatorX，onPointerUp 调用 onReorder
-  const dragReorderRef = useRef<{ clipId: number; pointerId: number } | null>(null);
+  const dragReorderRef = useRef<{ clipId: number; pointerId: number; targetIndex?: number; beforeClipId?: number } | null>(null);
   // v4.3 FE-6: 缓存 canvas getBoundingClientRect，handlePointerMove 复用避免每帧强制回流
   const canvasRectRef = useRef<DOMRect | null>(null);
   const clearReorderLongPress = useCallback(() => {
@@ -812,6 +819,18 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.current.size === 1) {
+      if (onMoveKeyframe && Math.abs(e.clientY - rect.top - H/2) <= 10) {
+        const x = e.clientX - rect.left;
+        const key = keyframes?.find((frame) => {
+          const index = clipIdxMap.get(frame.clip_id);
+          return index !== undefined && Math.abs((clipStarts[index] + frame.time_sec - scrollSec) * pxPerSecond - x) <= 7;
+        });
+        if (key) {
+          const clip = clips[clipIdxMap.get(key.clip_id)!];
+          keyframeDrag.current = { id: key.id, pointer: e.pointerId, startX: e.clientX, time: key.time_sec, duration: clipDurSec(clip, sources) };
+          return;
+        }
+      }
       drag.current = { startScroll: scrollSec, startX: e.clientX, startPx: pxPerSecond, pinchDist0: 0 };
       // O-04 拖动排序长按：onReorder 存在 + 命中片段内部 → 启动 500ms 长按定时器
       // 与标记点长按独立：命中片段内部时不启动原 longPressRef，避免冲突
@@ -898,9 +917,13 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         }, 500);
       }
     } else if (pointers.current.size === 2) {
+      keyframeDrag.current = null;
+      setKeyframeDragX(undefined);
       reportScrubbing(false);
       clearLongPress(); // 双指缩放时取消长按
       clearReorderLongPress();
+      dragReorderRef.current = null;
+      setDragReorder(null);
       const pts = [...pointers.current.values()];
       drag.current = {
         startScroll: scrollSec, startX: 0, startPx: pxPerSecond,
@@ -912,22 +935,23 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   const handlePointerMove = (e: React.PointerEvent) => {
     if (!pointers.current.has(e.pointerId)) return;
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const movingKey = keyframeDrag.current;
+    if (movingKey?.pointer === e.pointerId) {
+      const rect = canvasRectRef.current;
+      if (rect && Math.abs(e.clientX - movingKey.startX) >= 4) setKeyframeDragX(e.clientX - rect.left);
+      return;
+    }
     // O-04 拖动排序：进入拖动态后计算最近间隙并更新插入指示线位置
     if (dragReorderRef.current) {
       // v4.3 FE-6: 复用 handlePointerDown 缓存的 rect，避免每帧 getBoundingClientRect 强制回流
       const rect = canvasRectRef.current;
       const x = rect ? e.clientX - rect.left : 0;
-      // P1-PERF-2：复用 useMemo 缓存的 gapsX，避免每次 pointermove 重复计算
-      // 找到 x 最近的间隙
-      let nearestIdx = 0;
-      let minDist = Math.abs(x - gapsX[0]);
-      for (let i = 1; i < gapsX.length; i++) {
-        const d = Math.abs(x - gapsX[i]);
-        if (d < minDist) { minDist = d; nearestIdx = i; }
-      }
-      setDragReorder({ clipId: dragReorderRef.current.clipId, indicatorX: gapsX[nearestIdx] });
-      // P1-CORR-4: 同步更新 ref 镜像
-      dragReorderXRef.current = gapsX[nearestIdx];
+      if (dragReorderRef.current.pointerId !== e.pointerId) return;
+      const gap = nearestReorderGap(x);
+      dragReorderRef.current.targetIndex = gap.index;
+      dragReorderRef.current.beforeClipId = clips[gap.index]?.id ?? 0;
+      setDragReorder({ clipId: dragReorderRef.current.clipId, indicatorX: gap.x });
+      dragReorderXRef.current = gap.x;
       return;
     }
     // O-04 长按期间移动超过阈值 → 取消长按（判定为滚动而非长按拾起）
@@ -997,23 +1021,33 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     clearReorderLongPress(); // 抬起时取消 O-04 长按（如尚未触发）
     // v4.3 FE-7 对抗性复审：清除缓存的 rect，防止跨手势/布局位移后使用 stale 值
     canvasRectRef.current = null;
+    const movingKey = keyframeDrag.current;
+    if (movingKey?.pointer === e.pointerId) {
+      keyframeDrag.current = null;
+      setKeyframeDragX(undefined);
+      const delta = e.clientX - movingKey.startX;
+      const time = Math.max(0, Math.min(movingKey.duration, movingKey.time + delta / pxPerSecond));
+      if (Math.abs(delta) >= 4 && time !== movingKey.time) onMoveKeyframe?.(movingKey.id, time);
+      finishPointerUp(e.pointerId);
+      return;
+    }
     // O-04 拖动排序释放：计算目标索引并调用 onReorder
     if (dragReorderRef.current) {
-      const { clipId } = dragReorderRef.current;
-      dragReorderRef.current = null;
-      const indicatorX = dragReorder?.indicatorX ?? 0;
-      setDragReorder(null);
-      // P1-PERF-2：复用 useMemo 缓存的 gapsX，避免重复计算
-      let toIndex = 0;
-      let minDist = Math.abs(indicatorX - gapsX[0]);
-      for (let i = 1; i < gapsX.length; i++) {
-        const d = Math.abs(indicatorX - gapsX[i]);
-        if (d < minDist) { minDist = d; toIndex = i; }
+      if (dragReorderRef.current.pointerId !== e.pointerId) {
+        finishPointerUp(e.pointerId);
+        return;
       }
+      const { clipId, targetIndex, beforeClipId } = dragReorderRef.current;
+      dragReorderRef.current = null;
+      setDragReorder(null);
       const fromIdx = clips.findIndex(c => c.id === clipId);
-      // 仅当 toIndex 不等于原索引且不等于原索引+1（即插入位置不变）时调用
-      if (fromIdx >= 0 && toIndex !== fromIdx && toIndex !== fromIdx + 1) {
-        onReorder?.(clipId, toIndex);
+      if (fromIdx >= 0 && targetIndex !== undefined && (clips[targetIndex]?.id ?? 0) === beforeClipId) {
+        const group = clips[fromIdx].group_id;
+        let first = fromIdx;
+        let last = fromIdx;
+        while (group && clips[first - 1]?.group_id === group) first--;
+        while (group && clips[last + 1]?.group_id === group) last++;
+        if (targetIndex < first || targetIndex > last + 1) onReorder?.(clipId, targetIndex);
       }
       finishPointerUp(e.pointerId);
       return;
@@ -1032,6 +1066,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   };
 
   const handlePointerCancel = (e: React.PointerEvent) => {
+    keyframeDrag.current = null;
+    setKeyframeDragX(undefined);
     // 取消和丢失捕获只结束手势，不提交重排。
     dragReorderRef.current = null;
     setDragReorder(null);
@@ -1040,12 +1076,13 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
 
   return (
     <div style={{ position: "relative" }}>
+      {keyframeDragX !== undefined && <span aria-hidden="true" style={{position:"absolute", left:keyframeDragX, bottom:H/2-4, width:8,height:8,background:"var(--color-accent-blue)", transform:"rotate(45deg)",pointerEvents:"none",zIndex:5}} />}
       <div style={{ display: "flex", gap: 4, marginBottom: 4, fontSize: 12, alignItems: "center", flexWrap: "wrap" }}>
         {/* 全局控制：撤销/重做（所有 Tab 可用） — 缩减到 2/3 尺寸 */}
         {onUndo && <button aria-label="撤销" onClick={onUndo} disabled={!canUndo} style={{ opacity: canUndo ? 1 : 0.4, padding: "4px 6px", minHeight: "var(--toolbar-min-h)", fontSize: 12 }} title="撤销">↶</button>}
         {onRedo && <button aria-label="重做" onClick={onRedo} disabled={!canRedo} style={{ opacity: canRedo ? 1 : 0.4, padding: "4px 6px", minHeight: "var(--toolbar-min-h)", fontSize: 12 }} title="重做">↷</button>}
-        <button aria-label="向左步进" onClick={() => onScroll?.(scrollSec - stepSec)} style={{ padding: "4px 6px", minHeight: "var(--toolbar-min-h)", fontSize: 12 }}>◀ {stepGear}帧</button>
-        <button aria-label="向右步进" onClick={() => onScroll?.(scrollSec + stepSec)} style={{ padding: "4px 6px", minHeight: "var(--toolbar-min-h)", fontSize: 12 }}>{stepGear}帧 ▶</button>
+        <button aria-label="向左步进" onClick={() => stepScroll(-1)} style={{ padding: "4px 6px", minHeight: "var(--toolbar-min-h)", fontSize: 12 }}>◀ {stepGear}帧</button>
+        <button aria-label="向右步进" onClick={() => stepScroll(1)} style={{ padding: "4px 6px", minHeight: "var(--toolbar-min-h)", fontSize: 12 }}>{stepGear}帧 ▶</button>
         <button aria-label="切换时间线步进" onClick={() => setStepGear(STEP_GEARS[(STEP_GEARS.indexOf(stepGear) + 1) % STEP_GEARS.length])} style={{ padding: "4px 6px", minHeight: "var(--toolbar-min-h)", fontSize: 12 }}>步进 {stepGear}帧</button>
         {onAddMarker && <button aria-label="添加标记点" title="标记点：在中线位置添加一个标记点，用于快速定位重要时间点" onClick={() => onAddMarker(centerSec)} style={{ padding: "4px 6px", minHeight: "var(--toolbar-min-h)", fontSize: 12 }}>+ 标记</button>}
         {onDeleteMarker && nearestMarker && (

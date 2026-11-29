@@ -6,12 +6,12 @@ const DEBOUNCE_TRANSFORM_MS = 800;
 const DEBOUNCE_VOLUME_MS = 500;
 const HEALTH_CHECK_INTERVAL_MS = 30000;
 import { listSources, listClips, importSource, appendClip, pasteClip,
-  splitClip, deleteClip, mergeNext, duplicateClip, moveClipDir, undo, redo,
+  splitClip, deleteClip, mergeNext, duplicateClip, moveClipDir, reorderClip, undo, redo,
   newGroup, joinGroup, leaveGroup, deleteGroup, duplicateGroup, moveGroup, dissolveGroup,
-  setTransform as apiSetTransform, setAspect as apiSetAspect, copyAttrs, replaceSource, getProject,
+  setTransform as apiSetTransform, setAspect as apiSetAspect, setProjectFPS as apiSetProjectFPS, copyAttrs, replaceSource, getProject,
   setSpeed as apiSetSpeed, setVolume as apiSetVolume, batchDeleteClips,
   freezeClip, setReverse as apiSetReverse,
-  listKeyframes, addKeyframe, deleteKeyframe,
+  listKeyframes, addKeyframe, updateKeyframe, deleteKeyframe,
   listMarkers, addMarker as apiAddMarker, deleteMarker as apiDeleteMarker,
   generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems, getAIPlanStatus, getAIPlanLightweightStatus,
   getAISuggestion, acceptAISuggestion, rejectAISuggestion,
@@ -35,7 +35,7 @@ import { ClipToolbar } from "./ClipToolbar";
 import { GroupToolbar } from "./GroupToolbar";
 import { AISuggestionBubble } from "./AISuggestionBubble";
 import { StoragePanel } from "./StoragePanel"; // 切片42 存储管理面板
-import { clipAtSec, clipStartsSec, scrollSecForOffset, rulerLabelSec, totalSec, fpsOfClip, clipDurSec } from "./timelineMath";
+import { clipAtSec, clipStartsSec, scrollSecForOffset, rulerLabelSec, totalSec, fpsOfClip, clipDurSec, sourceFrameAt, splitFrameOffset } from "./timelineMath";
 
 // AI 建议类型 → 简短中文标签（用于应用成功后的 toast 反馈，M2）
 function suggestionActionLabel(t: string): string {
@@ -297,7 +297,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // v2.8 切片95 O-11: 变换模式开关（双指旋转/缩放/平移手势门控）
   const [transformMode, setTransformMode] = useState<'off'|'scale'|'rotate'>('off');
   const [aspect, setAspectState] = useState("16:9");
-  const aspectRef = useLatest(aspect);
+  const [projectFPS, setProjectFPS] = useState<number>();
+
   const [playing, setPlaying] = useState(false);
   const [activeGroupId, setActiveGroupId] = useState(0);
   const [clipboardAttrs, setClipboardAttrs] = useState<{tx:number;ty:number;scale:number;rotation:number;fit_mode:string;flip_h:boolean;flip_v:boolean} | null>(null);
@@ -332,7 +333,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [snapEnabled, setSnapEnabled] = useState(true);
 
   // O-08 剪切板：存储被剪切的片段信息（source_id + in/out_frame + quick_hash），供跨项目粘贴使用
-  const [cutClipboard, setCutClipboard] = useState<{ sourceId: number; inFrame: number; outFrame: number; quickHash: string } | null>(null);
+  const [cutClipboard, setCutClipboard] = useState<{ sourceId: number; inFrame: number; outFrame: number; quickHash: string; freezeDuration?: number; reverse?: boolean } | null>(null);
 
   // Task 5: Tab 模式（剪辑/移动/属性/AI/素材/导出），默认剪辑 Tab
   type TabKey = 'cut' | 'move' | 'props' | 'ai' | 'src' | 'export';
@@ -393,6 +394,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       }
       const current = clipsResult.clips ?? [];
       setClips(current);
+      if (clipsResult.aspect_ratio) setAspectState(clipsResult.aspect_ratio);
+      if (clipsResult.project_fps) setProjectFPS(clipsResult.project_fps);
       setCanUndo(clipsResult.can_undo ?? false);
       setCanRedo(clipsResult.can_redo ?? false);
       publishMarkers(scope, markerSequence, markers);
@@ -413,6 +416,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setSources([]);
       setClips([]);
       setMarkers([]);
+      setProjectFPS(undefined);
       prevPidRef.current = projectId;
     }
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 项目切换后必须拉取远端编辑状态。
@@ -423,11 +427,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   useEffect(() => {
     // v4.2 F2: cancelled 标志防止 projectId 切换后旧项目 aspect 覆盖新项目
     let cancelled = false;
+    const scope = getAttributeScope();
     getProject(projectId).then((p) => {
-      if (!cancelled && p.aspect_ratio) setAspectState(p.aspect_ratio);
+      if (!cancelled && !scope?.meta && p.aspect_ratio) setAspectState(p.aspect_ratio);
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [projectId]);
+  }, [projectId, getAttributeScope]);
 
   // F-06 会话冲突：mount 时调用 openProject 获取会话锁，409 时显示冲突横幅
   // unmount 时调用 closeProject 释放会话锁（避免锁泄漏阻止其他会话编辑）
@@ -535,7 +540,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const currentIdx = useMemo(() => currentClip ? clips.findIndex((c) => c.id === currentClip.id) : -1, [currentClip, clips]);
   const currentClipStartSec = currentIdx >= 0 ? clipStarts[currentIdx] : 0;
   const currentSrcFrame = useMemo(
-    () => currentClip ? currentClip.in_frame + Math.round((centerSec - currentClipStartSec) * (currentClip.speed ?? 1) * currentFps) : 0,
+    () => currentClip ? sourceFrameAt(currentClip, centerSec - currentClipStartSec, currentFps) : 0,
     [currentClip, centerSec, currentClipStartSec, currentFps],
   );
 
@@ -883,10 +888,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     const clipIdx = clips.findIndex((c) => c.id === currentClip.id);
     if (clipIdx < 0) { setLastError("找不到片段"); clearErrorSoon(); return; }
     const offsetSec = centerSec - clipStarts[clipIdx]; // 中线在片段内的偏移(秒)
-    // 调速片段时间线时长 = 源时长/speed，故时间线偏移需乘 speed 才能得到源内帧偏移(H1)
-    const offsetWithin = Math.round(offsetSec * (currentClip.speed ?? 1) * currentFps);
-    const clipLen = currentClip.out_frame - currentClip.in_frame;
-    if (offsetWithin <= 0 || offsetWithin >= clipLen) {
+    const offsetWithin = splitFrameOffset(currentClip, currentFps, offsetSec);
+    if (offsetWithin === null) {
       setLastError("分割位置无效（中线在片段边界上）");
       clearErrorSoon();
       return;
@@ -947,35 +950,24 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     clearLastActionSoon(); clearErrorSoon();
     refresh();
   }, [online, currentClip, flushTransform, clearLastActionSoon, clearErrorSoon, refresh, projectId, getAttributeScope, runEdit]);
-  // O-04 拖动排序回调：将 fromClipId 移动到 toIndex 位置
-  // 实现策略：通过循环调用 moveClipDir 逐步移动到目标位置（复用现有 API，不新增后端端点）
-  // toIndex 是目标间隙索引：0=最前，N=最后；fromIdx 是当前片段在 clips 中的索引
-  // 移动方向：toIndex <= fromIdx 时向左移(toIndex-fromIdx 次)；toIndex > fromIdx+1 时向右移(toIndex-fromIdx-1 次)
+  // 整个拖动只提交一个结构操作，锚点使用目标块首片段的持久 ID。
   const handleReorder = useCallback(async (fromClipId: number, toIndex: number) => {
     const writeScope = getAttributeScope();
     const writeEpoch = writeScope?.meta?.history_epoch;
-    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
+    if (!online) { setLastError("离线模式：只读"); return; }
     const fromIdx = clips.findIndex((c) => c.id === fromClipId);
-    if (fromIdx < 0) return;
-    // toIndex 是间隙索引：若 toIndex===fromIdx 或 toIndex===fromIdx+1 表示位置不变（Timeline 已过滤，这里二次防御）
-    if (toIndex === fromIdx || toIndex === fromIdx + 1) return;
-    await flushTransform(); // 先保存未提交的变换，避免被结构编辑覆盖
+    if (fromIdx < 0 || toIndex < 0 || toIndex > clips.length) return;
+    if (toIndex === fromIdx || (toIndex === fromIdx + 1 && !clips[fromIdx].group_id)) return;
+    const beforeClipId = clips[toIndex]?.id ?? 0;
+    await flushTransform();
     try {
-      // 计算需要移动的步数和方向
-      // toIndex <= fromIdx：向左移动 (fromIdx - toIndex) 步
-      // toIndex > fromIdx + 1：向右移动 (toIndex - fromIdx - 1) 步
-      const steps = toIndex <= fromIdx ? (fromIdx - toIndex) : (toIndex - fromIdx - 1);
-      const dir: -1 | 1 = toIndex <= fromIdx ? -1 : 1;
-      // 循环调用 moveClipDir 逐步移动（每步移动 1 位）
-      for (let i = 0; i < steps; i++) {
-        await runEdit(writeScope, writeEpoch, () => moveClipDir(projectId, fromClipId, dir));
-      }
-      setCanUndo(true); setCanRedo(false); setLastAction("已重排序");
+      await runEdit(writeScope, writeEpoch, () => reorderClip(projectId, fromClipId, beforeClipId));
+      setLastAction("已重排序");
     } catch (e) {
       setLastError(formatError("重排序失败", "操作未能完成。建议：稍后重试，或刷新页面后再次尝试。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
-    refresh();
+    await refresh();
   }, [online, clips, flushTransform, clearLastActionSoon, clearErrorSoon, refresh, projectId, getAttributeScope, runEdit]);
   const handleMove = useCallback(async (dir: -1 | 1) => {
     const writeScope = getAttributeScope();
@@ -1146,6 +1138,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       scope.confirmedKeyframes = result.keyframes ?? [];
       scope.syncing = true;
       if (!scope.dirty.size) setClips(result.clips ?? []);
+      if (result.aspect_ratio) setAspectState(result.aspect_ratio);
+      if (result.project_fps) setProjectFPS(result.project_fps);
       scope.markerMeta = scope.meta;
       scope.markerReadPublished = ++scope.markerReadSequence;
       setMarkers(result.markers ?? []);
@@ -1486,7 +1480,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   }, [online, currentClip, fadeInRef, fadeOutRef, projectId, transformRef, fitModeRef, colorRef, currentClipIdRef, clearErrorSoon, getAttributeScope, runEdit]);
 
   // ---- 冻结帧：在当前帧处插入冻结帧片段(P1 第三批) ----
-  const handleFreeze = useCallback(async () => {
+  const handleFreeze = useCallback(async (durationSec: number) => {
     const writeScope = getAttributeScope();
     const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
@@ -1494,7 +1488,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     const clipId = currentClip.id;
     await flushTransform(); // 先保存未提交的变换，避免被结构编辑覆盖
     try {
-      const res = await runEdit(writeScope, writeEpoch, () => freezeClip(projectId, clipId, currentSrcFrame));
+      const res = await runEdit(writeScope, writeEpoch, () => freezeClip(projectId, clipId, currentSrcFrame, durationSec));
       setCanUndo(true); setCanRedo(false);
       setLastAction(res?.warning ? `已冻结帧（${res.warning}）` : "已冻结帧");
     } catch (e) {
@@ -1603,6 +1597,31 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       clearErrorSoon();
     }
   }, [online, currentClip, sources, centerSec, currentClipStartSec, transformRef, colorRef, projectId, clearErrorSoon, getAttributeScope, runEdit]);
+
+  const handleUpdateKeyframe = useCallback(async (kid: number, timeSec?: number, easing?: string) => {
+    const scope = getAttributeScope();
+    const clipId = currentClip?.id;
+    if (!online || !scope || !clipId || !keyframes.some((key) => key.id === kid && key.clip_id === clipId)) return;
+    const requestId = ++kfReqId.current;
+    const epoch = scope.meta?.history_epoch;
+    try {
+      await runEdit(scope, epoch, () => updateKeyframe(projectId, kid, undefined, easing, timeSec));
+      const latest = await listKeyframes(projectId, clipId);
+      if (requestId === kfReqId.current && getAttributeScope() === scope && !scope.historyBusy &&
+          readMatchesEpoch(latest.historyMeta, scope.meta)) setKeyframes(latest);
+    } catch (error) {
+      if (getAttributeScope() === scope && !scope.conflicted) {
+        setLastError(formatError("关键帧保存失败", "请重试。", error));
+        clearErrorSoon();
+      }
+    }
+  }, [currentClip, clearErrorSoon, getAttributeScope, keyframes, online, projectId, runEdit]);
+  const handleMoveKeyframe = useCallback((kid: number, timeSec: number) => {
+    void handleUpdateKeyframe(kid, timeSec);
+  }, [handleUpdateKeyframe]);
+  const handleKeyframeEasing = useCallback((kid: number, easing: string) => {
+    void handleUpdateKeyframe(kid, undefined, easing);
+  }, [handleUpdateKeyframe]);
 
   // ---- 删除关键帧 ----
   const handleDeleteKeyframe = useCallback(async (kid: number) => {
@@ -1865,10 +1884,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       // v3.8 R2: 消费 splitClip 返回的 warning 字段，与 handleSplit 路径一致
       let editWarning: string | undefined;
       if (type === "suggest_split" && atSec != null) {
-        // 调速片段的源帧偏移 = 时间线秒 × speed × fps（与 handleSplit 一致）
-        const offsetFrame = Math.round(atSec * (currentClip.speed ?? 1) * currentFps);
-        // 边界校验：分割位置必须在 clip 帧范围内(P1-3)
-        if (offsetFrame <= (currentClip.in_frame ?? 0) || offsetFrame >= (currentClip.out_frame ?? 0)) {
+        const offsetFrame = splitFrameOffset(currentClip, currentFps, atSec);
+        if (offsetFrame === null) {
           setLastError("分割位置无效");
           clearErrorSoon();
           return;
@@ -2073,6 +2090,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         sourceId: currentClip.source_id,
         inFrame: currentClip.in_frame,
         outFrame: currentClip.out_frame,
+        freezeDuration: currentClip.freeze_duration_sec,
+        reverse: currentClip.reverse,
         quickHash: src?.quick_hash ?? "",
       });
       setCanUndo(true); setCanRedo(false); setLastAction("已剪切");
@@ -2096,6 +2115,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       sourceId: currentClip.source_id,
       inFrame: currentClip.in_frame,
       outFrame: currentClip.out_frame,
+        freezeDuration: currentClip.freeze_duration_sec,
+        reverse: currentClip.reverse,
       quickHash: sources.find((s) => s.id === currentClip.source_id)?.quick_hash ?? "",
     };
     // v5.18: 剪切时 sources 可能尚未就绪导致 quickHash=""；粘贴时按 sourceId 回退解析
@@ -2122,6 +2143,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         quick_hash: resolvedHash,
         in_frame: cb.inFrame,
         out_frame: cb.outFrame,
+        ...(cb.freezeDuration ? { freeze_duration_sec: cb.freezeDuration } : {}),
+        ...(cb.reverse ? { reverse: true } : {}),
         after_clip_id: currentClip.id,
       }));
       setCanUndo(true); setCanRedo(false); setLastAction("已跨项目粘贴");
@@ -2140,6 +2163,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       sourceId: currentClip.source_id,
       inFrame: currentClip.in_frame,
       outFrame: currentClip.out_frame,
+        freezeDuration: currentClip.freeze_duration_sec,
+        reverse: currentClip.reverse,
       quickHash: src?.quick_hash ?? "",
     });
     setLastAction("已复制到剪贴板");
@@ -2160,6 +2185,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         source_id: cutClipboard.sourceId,
         in_frame: cutClipboard.inFrame,
         out_frame: cutClipboard.outFrame,
+        ...(cutClipboard.freezeDuration ? { freeze_duration_sec: cutClipboard.freezeDuration } : {}),
+        ...(cutClipboard.reverse ? { reverse: true } : {}),
         after_clip_id: afterId,
       }));
       setCanUndo(true); setCanRedo(false); setLastAction("已粘贴");
@@ -2257,20 +2284,34 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     const scope = getAttributeScope();
     if (!scope || scope.historyBusy) return;
-    const oldRatio = aspectRef.current; // v3.8 FE-V38-007: 乐观更新失败时回滚
-    setAspectState(ratio);
-    scope.inFlight++;
+    if (ratio === aspect || scope.writes.size) return;
     try {
-      await apiSetAspect(projectId, ratio);
+      await runEdit(scope, scope.meta?.history_epoch, () => apiSetAspect(projectId, ratio));
       if (getAttributeScope() !== scope) return;
+      setAspectState(ratio);
       setLastAction("比例已更新");
+      await refresh();
     } catch (e) {
       if (getAttributeScope() !== scope) return;
-      setAspectState(oldRatio); // 回滚到旧值，避免 UI 与后端不一致导致导出比例错误
       setLastError(formatError("更新比例失败", "参数保存失败。建议：稍后重试。", e));
-    } finally { scope.inFlight--; }
+    }
     clearLastActionSoon(); clearErrorSoon();
-  }, [aspectRef, clearErrorSoon, clearLastActionSoon, online, projectId, getAttributeScope]);
+  }, [aspect, clearErrorSoon, clearLastActionSoon, online, projectId, getAttributeScope, runEdit, refresh]);
+  const handleProjectFPSChange = useCallback(async (fps: number) => {
+    const scope = getAttributeScope();
+    if (!online || !projectFPS || clips.length || !scope || scope.historyBusy || scope.writes.size) return;
+    try {
+      await runEdit(scope, scope.meta?.history_epoch, () => apiSetProjectFPS(projectId, fps));
+      if (getAttributeScope() === scope) setLastAction("项目帧率已更新");
+    } catch (e) {
+      if (getAttributeScope() === scope && !scope.conflicted) {
+        setLastError(formatError("更新项目帧率失败", "请确认项目时间线为空后再试。", e));
+      }
+    }
+    await refresh();
+    clearLastActionSoon(); clearErrorSoon();
+  }, [getAttributeScope, online, projectFPS, clips.length, runEdit, projectId, refresh, clearLastActionSoon, clearErrorSoon]);
+
   const handleCopyAttrs = useCallback(async () => {
     const writeScope = getAttributeScope();
     const writeEpoch = writeScope?.meta?.history_epoch;
@@ -2429,6 +2470,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       {/* 第2区：预览区固定，仅在剪辑/移动/属性/AI Tab 显示；素材/导出 Tab 隐藏以腾出空间（display:none 保持挂载状态，避免 video/canvas 重建闪烁） */}
       <div data-testid="preview-area" style={previewAreaStyle} inert={historyBusy || historyRefreshFailed}>
         <PreviewPlayer
+          projectId={projectId}
           clips={clips}
           sources={sources}
           currentSec={centerSec}
@@ -2437,6 +2479,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           fps={currentFps}
           aspect={aspect}
           onSeekSec={handlePreviewSeekSec}
+          scrubbing={timelineScrubbing}
           transform={transform}
           fitMode={fitMode}
           playing={playing}
@@ -2492,6 +2535,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onDeleteMarker={handleDeleteMarker}
         keyframes={keyframes}
         onDeleteKeyframe={handleDeleteKeyframe}
+        onMoveKeyframe={handleMoveKeyframe}
         planItems={planItems}
         onApplyPlanItem={handleApplyAIPlanItem}
         onRejectPlanItem={handleRejectAIPlanItem}
@@ -2524,6 +2568,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onMerge={handleMerge}
         onDuplicate={handleDuplicate}
         onFreeze={handleFreeze}
+        freezeClipId={currentClip?.id}
+        freezeDuration={currentClip?.freeze_duration_sec}
         onReplace={handleReplace}
         onCut={handleCut}
         onCopy={handleCopy}
@@ -2608,11 +2654,13 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         fadeOutSec={fadeOutSec}
         onFadeChange={handleFadeChange}
         reverse={reverse}
+        freeze={Boolean(currentClip?.freeze_duration_sec)}
         onReverseToggle={handleReverseToggle}
         currentSec={currentClip ? centerSec - currentClipStartSec : 0}
         keyframes={keyframes}
         onAddKeyframe={handleAddKeyframe}
         onDeleteKeyframe={handleDeleteKeyframe}
+        onKeyframeEasing={handleKeyframeEasing}
         planItems={planItems}
         currentClipIndex={currentIdx}
         onApplyPlanItem={handleApplyAIPlanItem}
@@ -2685,7 +2733,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         <div style={{ paddingBottom: 12 }}>
       <div style={{ height: 12 }} />
       <Suspense fallback={<div style={{ padding: 12, color: "var(--color-text-muted)" }}>加载导出面板...</div>}>
-        <ExportPage key={projectId} projectId={projectId} canExport={clips.length > 0} aspect={aspect} sourceFps={currentFps} durationSec={timelineEndSec} onBackToEdit={handleBackToEdit} />
+        <ExportPage key={projectId} projectId={projectId} canExport={clips.length > 0} aspect={aspect} projectFPS={projectFPS} onProjectFPSChange={online && !historyBusy && projectFPS ? handleProjectFPSChange : undefined} durationSec={timelineEndSec} onBackToEdit={handleBackToEdit} />
       </Suspense>
       <div style={{ borderTop: "1px solid var(--color-border)", marginTop: 8, paddingTop: 8 }}>
         <div style={{ fontSize: 13, color: "var(--color-text-muted)", marginBottom: 4 }}>存储管理</div>

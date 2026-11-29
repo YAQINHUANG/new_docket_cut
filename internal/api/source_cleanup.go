@@ -19,16 +19,6 @@ type sourceCleanupResult struct {
 	Removed   int
 }
 
-func sourceCleanupStatus(pending, protected bool) string {
-	if pending {
-		return "pending"
-	}
-	if protected {
-		return "protected"
-	}
-	return "completed"
-}
-
 func sourceCleanupPaths(src store.Source) []store.SourceCleanupPath {
 	return []store.SourceCleanupPath{
 		{Path: src.Path},
@@ -91,7 +81,7 @@ func RecoverSourceCleanup(st *store.Store, dataDir string, externalDirs []string
 	return len(manifests), nil
 }
 
-// cleanupSourceFiles 保留旧的测试/内部调用契约；生产删除入口使用 manifest 执行器。
+// cleanupSourceFiles 保留旧的测试/内部调用契约。启动恢复仍处理旧 manifest。
 func cleanupSourceFiles(st *store.Store, src *store.Source, dataDir string, externalDirs []string) {
 	if src == nil {
 		return
@@ -153,6 +143,16 @@ func cleanupSourcePaths(st *store.Store, paths []store.SourceCleanupPath, dataDi
 }
 
 func cleanupSourcePath(st *store.Store, target store.SourceCleanupPath, dataDir string, externalDirs []string, removeHook func(string)) (reason string, pending, removed bool) {
+	return cleanupSourcePathWithOptions(st, target, dataDir, externalDirs, sourceCleanupOptions{removeHook: removeHook})
+}
+
+type sourceCleanupOptions struct {
+	exceptSource int64
+	dryRun       bool
+	removeHook   func(string)
+}
+
+func cleanupSourcePathWithOptions(st *store.Store, target store.SourceCleanupPath, dataDir string, externalDirs []string, options sourceCleanupOptions) (reason string, pending, removed bool) {
 	fullAbs, err := cleanupPathAbsolute(target.Path, dataDir, externalDirs)
 	if errors.Is(err, errCleanupOutsideRoots) {
 		return "path_outside_allowlist", false, false
@@ -161,6 +161,9 @@ func cleanupSourcePath(st *store.Store, target store.SourceCleanupPath, dataDir 
 		return "path_resolve", false, false
 	}
 	parent, err := openCleanupParent(fullAbs)
+	if options.exceptSource != 0 && errors.Is(err, os.ErrNotExist) {
+		return "file_absent", false, false
+	}
 	if err != nil {
 		return "path_unconfirmed", false, false
 	}
@@ -168,6 +171,9 @@ func cleanupSourcePath(st *store.Store, target store.SourceCleanupPath, dataDir 
 	name := filepath.Base(fullAbs)
 	info, err := parent.Lstat(name)
 	if errors.Is(err, os.ErrNotExist) {
+		if options.exceptSource != 0 {
+			return "file_absent", false, false
+		}
 		return "", false, false
 	}
 	if err != nil {
@@ -195,7 +201,7 @@ func cleanupSourcePath(st *store.Store, target store.SourceCleanupPath, dataDir 
 		return "physical_cleanup_unavailable", false, false
 	}
 
-	count, err := countSourcePathReferences(st, target.Path, fullAbs)
+	count, err := countSourcePathReferencesExcept(st, target.Path, fullAbs, options.exceptSource)
 	if err != nil {
 		log.Printf("source cleanup reference query failed: %v", err)
 		return "reference_query", true, false
@@ -206,8 +212,11 @@ func cleanupSourcePath(st *store.Store, target store.SourceCleanupPath, dataDir 
 	if protected, err := pendingTransferProtectsPath(st, dataDir, fullAbs); err != nil || protected {
 		return "transfer_recovery", true, false
 	}
-	if removeHook != nil {
-		removeHook(fullAbs)
+	if options.dryRun {
+		return "", false, false
+	}
+	if options.removeHook != nil {
+		options.removeHook(fullAbs)
 	}
 
 	currentParent, err := openCleanupParent(fullAbs)
@@ -350,6 +359,10 @@ func pathLexicallyWithinDir(path, root string) bool {
 }
 
 func countSourcePathReferences(st *store.Store, rawPath, absolutePath string) (int, error) {
+	return countSourcePathReferencesExcept(st, rawPath, absolutePath, 0)
+}
+
+func countSourcePathReferencesExcept(st *store.Store, rawPath, absolutePath string, exceptID int64) (int, error) {
 	candidates := []string{rawPath}
 	if absolutePath != rawPath {
 		candidates = append(candidates, absolutePath)
@@ -363,7 +376,7 @@ func countSourcePathReferences(st *store.Store, rawPath, absolutePath string) (i
 			continue
 		}
 		seen[candidate] = struct{}{}
-		count, err := st.CountSourcesByPath(candidate)
+		count, err := st.CountSourcesByPathExcept(candidate, exceptID)
 		if err != nil {
 			return 0, err
 		}
@@ -372,61 +385,4 @@ func countSourcePathReferences(st *store.Store, rawPath, absolutePath string) (i
 		}
 	}
 	return 0, nil
-}
-
-func (result *sourceCleanupResult) add(other sourceCleanupResult) {
-	result.Removed += other.Removed
-	result.Pending = result.Pending || other.Pending
-	result.Protected = result.Protected || other.Protected
-}
-
-// 项目附属资产来自已删除记录或由 Source ID 推导的受管缓存。
-func (s *server) cleanupProjectAsset(path, kind string, isDir bool) sourceCleanupResult {
-	abs, err := cleanupPathAbsolute(path, s.d.DataDir, nil)
-	if err != nil {
-		return sourceCleanupResult{Protected: true}
-	}
-	lease := s.d.Store.AcquireSourcePathWrite([]store.SourceCleanupPath{{Path: abs, IsDir: isDir}})
-	defer lease.Release()
-	parent, err := openCleanupParent(abs)
-	if errors.Is(err, os.ErrNotExist) {
-		return sourceCleanupResult{}
-	}
-	if err != nil {
-		return sourceCleanupResult{Protected: true}
-	}
-	defer parent.Close()
-	name := filepath.Base(abs)
-	info, err := parent.Lstat(name)
-	if errors.Is(err, os.ErrNotExist) {
-		return sourceCleanupResult{}
-	}
-	if err != nil || (isDir && !info.IsDir()) || (!isDir && !info.Mode().IsRegular()) {
-		return sourceCleanupResult{Protected: true}
-	}
-	if kind == "frames" && !knownStagingContents(parent, name, kind, info) {
-		return sourceCleanupResult{Protected: true}
-	}
-	if kind == "export" {
-		referenced, err := s.d.Store.ExportFileReferenced("/files/export/" + name)
-		if err != nil || referenced {
-			return sourceCleanupResult{Protected: true}
-		}
-	}
-	refs, refErr := s.d.Store.CountSourcesByPath(abs)
-	recovery, recoveryErr := pendingTransferProtectsPath(s.d.Store, s.d.DataDir, abs)
-	if recovery {
-		return sourceCleanupResult{Pending: true}
-	}
-	if refs > 0 || refErr != nil || recoveryErr != nil {
-		return sourceCleanupResult{Protected: true}
-	}
-	if err := removeConfirmedCleanupEntry(parent, name, info); err != nil {
-		log.Printf("cleanup kept project asset kind=%s: %v", kind, err)
-		if errors.Is(err, errCleanupQuarantined) {
-			return sourceCleanupResult{Pending: true}
-		}
-		return sourceCleanupResult{Protected: true}
-	}
-	return sourceCleanupResult{Removed: 1}
 }

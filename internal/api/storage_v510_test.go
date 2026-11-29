@@ -98,7 +98,7 @@ func TestStorageCleanupHandlerNotConfigured(t *testing.T) {
 	apiURL := func(p string) string { return srv.URL + "/api" + p }
 	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
 
-	resp, err := client.Post(apiURL("/storage/cleanup"), "application/json", strings.NewReader(`{}`))
+	resp, err := client.Post(apiURL("/storage/cleanup"), "application/json", strings.NewReader(`{"confirm":true}`))
 	if err != nil {
 		t.Fatalf("POST /storage/cleanup error: %v", err)
 	}
@@ -136,7 +136,7 @@ func TestStorageCleanupHandlerWithConfig(t *testing.T) {
 	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
 
 	// 调用清理（同步执行）
-	resp, err := client.Post(apiURL("/storage/cleanup"), "application/json", strings.NewReader(`{}`))
+	resp, err := client.Post(apiURL("/storage/cleanup"), "application/json", strings.NewReader(`{"confirm":true}`))
 	if err != nil {
 		t.Fatalf("POST /storage/cleanup error: %v", err)
 	}
@@ -187,7 +187,8 @@ func TestStorageCleanupHandlerEmptyBody(t *testing.T) {
 	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
 
 	// 空 body POST
-	req, _ := http.NewRequest("POST", apiURL("/storage/cleanup"), nil)
+	req, _ := http.NewRequest("POST", apiURL("/storage/cleanup"), strings.NewReader(`{"confirm":true}`))
+	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("POST /storage/cleanup error: %v", err)

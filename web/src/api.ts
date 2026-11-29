@@ -51,7 +51,7 @@ export const _resetApiBaseForTest = () => {
   apiBase = "";
 };
 
-export type Project = { id: number; name: string; aspect_ratio?: string };
+export type Project = { id: number; name: string; aspect_ratio?: string; project_fps?: number; history_epoch?: string };
 export type Source = {
   id: number;
   project_id?: number;
@@ -99,6 +99,7 @@ export type Clip = {
   fade_in_sec?: number;
   fade_out_sec?: number;
   reverse?: boolean;
+  freeze_duration_sec?: number;
 };
 export type ClipTransform = {
   tx: number;
@@ -257,7 +258,11 @@ export const logout = () => post(apiUrl("/api/logout"));
 export const createProject = (name: string) =>
   post(apiUrl("/api/projects"), { name }).then(j<Project>);
 export const listProjects = () =>
-  fetchWithTimeout(apiUrl("/api/projects"), { credentials: "include" })
+  fetchWithTimeout(apiUrl("/api/projects"), { credentials: "include", cache: "no-store" })
+    .then(j<{ projects: Project[] }>)
+    .then((r) => r.projects ?? []);
+export const listArchivedProjects = () =>
+  fetchWithTimeout(apiUrl("/api/projects/archived"), { credentials: "include" })
     .then(j<{ projects: Project[] }>)
     .then((r) => r.projects ?? []);
 export const importSource = (pid: number, path: string) =>
@@ -279,6 +284,8 @@ export const pasteClip = (
     source_id: number;
     in_frame: number;
     out_frame: number;
+    freeze_duration_sec?: number;
+    reverse?: boolean;
     after_clip_id: number;
   },
 ) =>
@@ -293,6 +300,8 @@ export const pasteClipCrossProject = (
     quick_hash: string;
     in_frame: number;
     out_frame: number;
+    freeze_duration_sec?: number;
+    reverse?: boolean;
     after_clip_id: number;
   },
 ) =>
@@ -312,6 +321,8 @@ export type HistoryReceipt = HistoryIntent & HistoryMeta & {
   outcome: "applied" | "conflict" | "nothing_to_undo" | "nothing_to_redo" | "project_deleted";
 };
 export type HistoryState = Partial<HistoryMeta> & {
+  project_fps?: number;
+  aspect_ratio?: string;
   clips: Clip[];
   can_undo?: boolean;
   can_redo?: boolean;
@@ -355,6 +366,10 @@ export const duplicateClip = (pid: number, clipId: number) =>
 // 按方向移动：相邻视频组会被整体跨越(bug6)，返回移动后的 clips。
 export const moveClipDir = (pid: number, clipId: number, dir: number) =>
   post(apiUrl(`/api/projects/${pid}/clips/${clipId}/move-dir`), { dir }).then(
+    j<{ clips: Clip[] }>,
+  );
+export const reorderClip = (pid: number, clipId: number, beforeClipId: number) =>
+  post(apiUrl(`/api/projects/${pid}/clips/${clipId}/reorder`), { before_clip_id: beforeClipId }).then(
     j<{ clips: Clip[] }>,
   );
 export const newGroup = (pid: number, clipId: number) =>
@@ -409,6 +424,7 @@ export const startExport = (pid: number) =>
 // v5.15 P-07: ExportStatus 扩展 error_code/error_message/retry_count/export_id/progress 字段，从 DB 终态恢复时携带。
 // 旧字段 status/file/progress/eta 保持向后兼容；新字段 omitempty 兼容旧后端响应。
 export type ExportStatus = {
+  project_id?: number;
   status: string;
   file?: string;
   progress?: number;
@@ -423,6 +439,7 @@ export type ExportStatus = {
 export const exportStatus = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/export`), {
     credentials: "include",
+    cache: "no-store",
   }).then(j<ExportStatus>);
 export const exportCheck = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/export/check`), {
@@ -431,6 +448,7 @@ export const exportCheck = (pid: number) =>
 
 export type ExportParams = {
   resolution: string;
+  short_side?: number;
   fps: number;
   bitrate: string;
   vcodec: string;
@@ -460,22 +478,31 @@ export const startExportV2 = (
     ),
     params,
   ).then(j<{ status: string; export_id: number }>);
+export type ExportDeleteTarget = Pick<ExportRecord, "id" | "file">;
+export type ExportDeletion = {
+  export_id: number;
+  outcome: "deleted" | "protected" | "missing" | "pending" | "failed";
+  reason?: string;
+};
+export type ExportDeletionResponse = { results: ExportDeletion[] };
+export type ExportInventory = { exports: ExportRecord[]; deletions: ExportDeletion[] };
 export const listExports = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/exports`), {
     credentials: "include",
-  })
-    .then(j<{ exports: ExportRecord[] }>)
-    .then((r) => r.exports ?? []);
-export const deleteExport = (eid: number) =>
-  fetchWithTimeout(apiUrl(`/api/exports/${eid}`), {
-    method: "DELETE",
-    credentials: "include",
-  }).then(j<CleanupDeleteResult>);
-export const deleteAllExports = (pid: number) =>
+    cache: "no-store",
+  }).then(j<ExportInventory>);
+export const deleteExport = (target: ExportDeleteTarget) =>
+  fetchWithTimeout(apiUrl(`/api/exports/${target.id}`), {
+    method: "DELETE", credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm: true, file: target.file }),
+  }).then(j<ExportDeletionResponse>);
+export const deleteAllExports = (pid: number, targets: ExportDeleteTarget[]) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/exports`), {
-    method: "DELETE",
-    credentials: "include",
-  }).then(j<CleanupDeleteResult>);
+    method: "DELETE", credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm: true, targets }),
+  }).then(j<ExportDeletionResponse>);
 
 // cancelExport v5.15 P-07: 取消运行中的导出任务。
 // 后端 close(exportCancelChs[eid]) 后 goroutine 检测到信号退出 ffmpeg；
@@ -528,6 +555,13 @@ export const fileFrameURL = (path: string) =>
 export const sourceFrameURL = (pid: number, sid: number, sec: number) =>
   apiUrl(`/api/projects/${pid}/sources/${sid}/frame?sec=${sec}`);
 // 切片51 新增 URL helper：替代 PreviewPlayer/SourcePreviewModal 中硬编码的 /files/proxy/ 路径
+export async function loadReversePreview(projectId: number, clipId: number, signal: AbortSignal): Promise<Blob> {
+  const response = await fetchWithTimeout(apiUrl(`/api/projects/${projectId}/clips/${clipId}/reverse-preview`), {
+    method: "POST", credentials: "include", signal,
+  }, 185000);
+  if (!response.ok) await j(response);
+  return response.blob();
+}
 export const proxyMediaURL = (sourceId: number, quality?: "480" | "720") =>
   apiUrl(
     quality
@@ -596,6 +630,13 @@ export const setTransform = (pid: number, cid: number, t: ClipTransform) =>
     credentials: "include",
     body: JSON.stringify(t),
   }).then(j<{ clips: Clip[] }>);
+export const setProjectFPS = (pid: number, fps: number) =>
+  fetchWithTimeout(apiUrl(`/api/projects/${pid}/fps`), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ fps }),
+  }).then(j<{ project_fps: number }>);
 export const setAspect = (pid: number, ratio: string) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/aspect`), {
     method: "PUT",
@@ -647,30 +688,27 @@ export const getProject = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}`), {
     credentials: "include",
   }).then(j<Project>);
-export const renameProject = (pid: number, name: string) =>
-  fetchWithTimeout(apiUrl(`/api/projects/${pid}/rename`), {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
-    body: JSON.stringify({ name }),
-  }).then(j<{ ok: boolean }>);
+export const renameProject = (pid: number, name: string, epoch: string) =>
+  withEditEpoch(epoch, () =>
+    fetchWithTimeout(apiUrl(`/api/projects/${pid}/rename`), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ name }),
+    }).then(j<{ ok: boolean }>),
+  );
 export const duplicateProject = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/duplicate`), {
     method: "POST",
     credentials: "include",
   }).then(j<Project>);
-export type CleanupDeleteResult = {
-  ok: boolean;
-  cleanup_status?: "completed" | "protected" | "pending";
-  cleanup_removed?: number;
-  cleanup_protected?: boolean;
-  cleanup_pending?: boolean;
-};
 export const deleteProject = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}`), {
     method: "DELETE",
     credentials: "include",
-  }).then(j<CleanupDeleteResult>);
+  }).then(j<{ ok: boolean; archived: boolean }>);
+export const restoreProject = (pid: number) =>
+  post(apiUrl(`/api/projects/${pid}/restore`)).then(j<{ ok: boolean; archived: boolean }>);
 export const renameExport = (eid: number, name: string) =>
   fetchWithTimeout(apiUrl(`/api/exports/${eid}/rename`), {
     method: "PUT",
@@ -680,8 +718,8 @@ export const renameExport = (eid: number, name: string) =>
   }).then(j<{ file: string }>);
 
 // 冻结帧：在指定帧处插入冻结帧片段，返回更新后的 clips
-export const freezeClip = (pid: number, cid: number, frame: number) =>
-  post(apiUrl(`/api/projects/${pid}/clips/${cid}/freeze`), { frame }).then(
+export const freezeClip = (pid: number, cid: number, frame: number, durationSec?: number) =>
+  post(apiUrl(`/api/projects/${pid}/clips/${cid}/freeze`), { frame, duration_sec: durationSec }).then(
     j<{ clips: Clip[]; warning?: string }>,
   );
 
@@ -750,14 +788,15 @@ export const addKeyframe = (
 export const updateKeyframe = (
   pid: number,
   kid: number,
-  value: number,
+  value?: number,
   easing?: string,
+  timeSec?: number,
 ) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/keyframes/${kid}`), {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     credentials: "include",
-    body: JSON.stringify(easing !== undefined ? { value, easing } : { value }),
+    body: JSON.stringify({ value, easing, time_sec: timeSec }),
   }).then(j<{ ok: boolean }>);
 export const deleteKeyframe = (pid: number, kid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/keyframes/${kid}`), {
@@ -996,6 +1035,7 @@ export interface OrphanItem {
 // 素材处理进度 WS 消息：后端 pubProgress 发送 {source_id, phase, status}
 /** v5.16: 导入仍用三字段；导出扩展 export_id/progress/eta…（phase==="export"） */
 export interface ProgressMsg {
+  project_id?: number;
   source_id: number;
   phase: string;
   status: string;
@@ -1058,18 +1098,30 @@ export const getStorage = (pid?: number) =>
       free_ratio: number;
       low: boolean;
       orphans?: OrphanItem[];
+      orphan_cleanup?: OrphanCleanupReceipt[];
       disk_alert_threshold_bytes?: number;
       disk_free_low?: boolean;
       disk_free_percent?: number;
     }>,
   );
-// 删除指定孤儿源及其磁盘文件 (切片42)。返回 409 表示源已被 clip 引用（并发保护）。
-// P1-8 v3.7 R3: 复用 j() 解析错误体，非 2xx 时展示后端 error 消息（如"源正在被使用"）
-export const deleteOrphanSource = (pid: number, sid: number) =>
+export type OrphanCleanupReceipt = {
+  source_id: number;
+  outcome: "deleted" | "protected" | "missing" | "pending" | "failed";
+  reason?: string;
+  removed: number;
+};
+export type OrphanCleanupResult = {
+  cleanup_outcome: OrphanCleanupReceipt["outcome"];
+  cleanup_reason?: string;
+  record_removed: boolean;
+};
+export const deleteOrphanSource = (pid: number, sid: number, path: string) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/orphans/${sid}`), {
     method: "DELETE",
     credentials: "include",
-  }).then(j<CleanupDeleteResult>);
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm: true, path }),
+  }).then(j<OrphanCleanupResult>);
 
 // v5.10: 存储配额管理 — 分类统计详情 + 手动清理触发
 
@@ -1109,6 +1161,7 @@ export type CleanupResult = {
   freed_bytes: number;
   protected_files?: number;
   pending_files?: number;
+  failed_files?: number;
   emergency_mode: boolean;
   categories: Record<string, { deleted: number; bytes: number }>;
   skipped?: boolean;
@@ -1130,7 +1183,7 @@ export const getStorageDetails = () =>
 export const cleanupStorage = (targetGB?: number) =>
   post(
     apiUrl("/api/storage/cleanup"),
-    targetGB ? { target_gb: targetGB } : {},
+    { confirm: true, target_gb: targetGB },
     130000,
   ).then(j<CleanupResult>);
 
@@ -1185,6 +1238,7 @@ export function connectProgress(
   onMsg: (m: ProgressMsg) => void,
   onOpen?: () => void,
   onAuthFail?: () => void,
+  syncOnFirstOpen = false,
 ): () => void {
   let ws: WebSocket | null = null;
   let closed = false;
@@ -1218,11 +1272,8 @@ export function connectProgress(
       everOpened = true;
       retryCount = 0;
       // P2-1 v3.6: 首次连接不触发（mount 时已有 refresh），重连后触发补偿刷新以追回断连期间错过的终态消息
-      if (firstOpen) {
-        firstOpen = false;
-      } else {
-        onOpen?.();
-      }
+      if (!firstOpen || syncOnFirstOpen) onOpen?.();
+      firstOpen = false;
     };
     ws.onclose = (ev) => {
       // P1-10 v3.7 R3: 首次连接从未 open 就因服务端拒绝而关闭(close code 1008=policy violation/鉴权失败)

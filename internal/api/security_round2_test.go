@@ -157,13 +157,13 @@ func TestValidBitrateWhitelist(t *testing.T) {
 		{"8000k", true},
 		{"35000k", true},
 		{"4M", true},
-		{"1000M", true},  // 上限 1000 Mbps
-		{"1001M", false}, // 超过 M 上限
-		{"1000000k", true},  // 上限 1_000_000 kbps
-		{"1000001k", false}, // 超过 k 上限
+		{"1000M", true},       // 上限 1000 Mbps
+		{"1001M", false},      // 超过 M 上限
+		{"1000000k", true},    // 上限 1_000_000 kbps
+		{"1000001k", false},   // 超过 k 上限
 		{"8000000000", false}, // 无后缀超过 1e9 bps
 		{"800000000", true},   // 刚好 8e8 bps
-		{"4000", true}, // 纯 bps
+		{"4000", true},        // 纯 bps
 		{"0", true},
 		{"abc", false},
 		{"4000x", false},
@@ -173,7 +173,7 @@ func TestValidBitrateWhitelist(t *testing.T) {
 		{"9999999999k", false}, // 超过 1e6 kbps 上限
 	}
 	for _, c := range cases {
-		if got := validBitrate(c.in); got != c.want {
+		if got := validBitrate(c.in, 0, 1_000_000_000); got != c.want {
 			t.Errorf("validBitrate(%q) = %v, want %v", c.in, got, c.want)
 		}
 	}

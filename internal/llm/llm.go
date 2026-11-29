@@ -50,16 +50,20 @@ type PlanInput struct {
 
 // ClipMeta 是单个时间线片段的摘要，作为 GeneratePlan 输入，使模型能引用稳定 clip_id (F2 修复)。
 type ClipMeta struct {
-	ID          int64   `json:"id"`
-	DurationSec float64 `json:"duration_sec"` // 时间线播放时长（秒，已按 speed 换算）
-	FrameLength int     `json:"frame_length,omitempty"`
-	FrameFPS    int     `json:"frame_fps,omitempty"`
-	Speed       float64 `json:"speed,omitempty"`
+	ID                int64   `json:"id"`
+	DurationSec       float64 `json:"duration_sec"` // 时间线播放时长（秒，已按 speed 换算）
+	FrameLength       int     `json:"frame_length,omitempty"`
+	FrameFPS          int     `json:"frame_fps,omitempty"`
+	Speed             float64 `json:"speed,omitempty"`
+	FreezeDurationSec float64 `json:"-"`
 }
 
 // PlaybackDurationSec 返回片段当前的时间线播放时长。
 // FrameLength、FrameFPS 齐全时使用与 apply 相同的帧数和速度换算；旧调用方只提供 DurationSec 时保留兼容行为。
 func (c ClipMeta) PlaybackDurationSec() float64 {
+	if c.FreezeDurationSec > 0 {
+		return c.FreezeDurationSec
+	}
 	if c.FrameLength > 0 && c.FrameFPS > 0 {
 		return float64(c.FrameLength) / (float64(c.FrameFPS) * c.effectiveSpeed())
 	}
@@ -71,6 +75,11 @@ func (c ClipMeta) PlaybackDurationSec() float64 {
 func (c ClipMeta) SplitOffset(atSec float64) (int, bool) {
 	if c.FrameLength <= 0 || c.FrameFPS <= 0 || !finiteFloat(atSec) {
 		return 0, false
+	}
+	if c.FreezeDurationSec > 0 {
+		offset := int(math.Round(atSec * float64(c.FrameFPS)))
+		_, _, valid := timeline.FreezeSplitDurations(c.FreezeDurationSec, c.FrameFPS, offset)
+		return offset, valid
 	}
 	offset := int(atSec * float64(c.FrameFPS) * c.effectiveSpeed())
 	return offset, offset > 0 && offset < c.FrameLength
@@ -693,7 +702,14 @@ func ValidatePlanOutput(in PlanInput, out PlanOutput) error {
 				}
 			}
 			right := clip
-			if clip.FrameLength > 0 && clip.FrameFPS > 0 {
+			if clip.FreezeDurationSec > 0 {
+				offset, valid := clip.SplitOffset(item.AtSec)
+				if !valid {
+					return fmt.Errorf("item %d split at_sec is out of range", i)
+				}
+				clip.FreezeDurationSec, right.FreezeDurationSec, _ = timeline.FreezeSplitDurations(clip.FreezeDurationSec, clip.FrameFPS, offset)
+				clip.DurationSec, right.DurationSec = clip.FreezeDurationSec, right.FreezeDurationSec
+			} else if clip.FrameLength > 0 && clip.FrameFPS > 0 {
 				offset, _ := clip.SplitOffset(item.AtSec)
 				clip.FrameLength = offset
 				right.FrameLength -= offset

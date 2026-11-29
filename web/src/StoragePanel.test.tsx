@@ -67,7 +67,7 @@ describe("StoragePanel", () => {
     mockGetStorageDetails.mockReset();
     mockCleanupStorage.mockReset();
     mockTransferStorage.mockReset();
-    mockDeleteOrphanSource.mockResolvedValue({ ok: true });
+    mockDeleteOrphanSource.mockResolvedValue({ cleanup_outcome: "deleted", record_removed: true });
     mockGetStorageDetails.mockResolvedValue(DEFAULT_DETAILS);
     mockCleanupStorage.mockResolvedValue(DEFAULT_CLEANUP_RESULT);
     mockTransferStorage.mockResolvedValue({ transferred_files: 0, transferred_bytes: 0, failed_files: [] });
@@ -117,26 +117,14 @@ describe("StoragePanel", () => {
     await waitFor(() => expect(screen.getByText(/（不足）/)).toBeInTheDocument());
   });
 
-  // d. 点击清理按钮触发二次确认（3 秒复位）
-  it("d. 点击清理按钮触发二次确认，3 秒后自动复位", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: ORPHANS });
-
-      render(<StoragePanel projectId={1} online={true} />);
-      await waitFor(() => expect(screen.getByText("清理")).toBeInTheDocument());
-
-      // 第一次点击 → 进入确认态，按钮变为"确认清理"
-      act(() => { fireEvent.click(screen.getByLabelText("清理孤儿素材")); });
-      expect(screen.getByText("确认清理")).toBeInTheDocument();
-
-      // 推进 3 秒 → 自动复位回"清理"
-      act(() => { vi.advanceTimersByTime(3000); });
-      expect(screen.getByText("清理")).toBeInTheDocument();
-      expect(screen.queryByText("确认清理")).not.toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-    }
+  it("首次点击与取消清理孤儿素材不发写请求", async () => {
+    mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: ORPHANS });
+    render(<StoragePanel projectId={1} online />);
+    fireEvent.click(await screen.findByLabelText("清理孤儿素材"));
+    expect(screen.getByText("实际永久删除的文件及对应记录不可撤销。")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(mockDeleteOrphanSource).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("清理孤儿素材")).toBeVisible();
   });
 
   // e. 确认后调用 deleteOrphanSource API
@@ -156,7 +144,7 @@ describe("StoragePanel", () => {
     });
 
     // 应调用 deleteOrphanSource(projectId=1, sid=10)
-    expect(mockDeleteOrphanSource).toHaveBeenCalledWith(1, 10);
+    expect(mockDeleteOrphanSource).toHaveBeenCalledWith(1, 10, ORPHANS[0].path);
   });
 
   // f. 409 冲突错误显示提示
@@ -187,13 +175,13 @@ describe("StoragePanel", () => {
   it("删除孤儿素材后显示保留及待恢复状态", async () => {
     mockGetStorage.mockResolvedValue({ free_ratio: 0.9, low: false, orphans: ORPHANS });
     mockDeleteOrphanSource.mockResolvedValue({
-      ok: true, cleanup_protected: true, cleanup_pending: true, cleanup_removed: 0,
+      cleanup_outcome: "pending", record_removed: false,
     });
     const onSuccess = vi.fn();
     render(<StoragePanel projectId={1} online onSuccess={onSuccess} />);
     fireEvent.click(await screen.findByLabelText("清理孤儿素材"));
     fireEvent.click(await screen.findByLabelText("再次点击确认清理"));
-    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith("素材记录已删除，受保护文件已保留，仍有文件待恢复"));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith("待恢复，素材记录已保留"));
   });
 
   it("g. 离线（online=false）时点击清理触发只读守卫，不调用 deleteOrphanSource", async () => {
@@ -244,7 +232,7 @@ describe("StoragePanel refresh 失败 + 竞态 (P2-11/P2-12)", () => {
     mockDeleteOrphanSource.mockReset();
     mockGetStorageDetails.mockReset();
     mockCleanupStorage.mockReset();
-    mockDeleteOrphanSource.mockResolvedValue({ ok: true });
+    mockDeleteOrphanSource.mockResolvedValue({ cleanup_outcome: "deleted", record_removed: true });
     mockGetStorageDetails.mockResolvedValue(DEFAULT_DETAILS);
     mockCleanupStorage.mockResolvedValue(DEFAULT_CLEANUP_RESULT);
   });
@@ -307,7 +295,7 @@ describe("StoragePanel v5.10 配额+清理", () => {
     mockDeleteOrphanSource.mockReset();
     mockGetStorageDetails.mockReset();
     mockCleanupStorage.mockReset();
-    mockDeleteOrphanSource.mockResolvedValue({ ok: true });
+    mockDeleteOrphanSource.mockResolvedValue({ cleanup_outcome: "deleted", record_removed: true });
     mockGetStorageDetails.mockResolvedValue(DEFAULT_DETAILS);
     mockCleanupStorage.mockResolvedValue(DEFAULT_CLEANUP_RESULT);
     mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: [] });
@@ -538,8 +526,8 @@ describe("StoragePanel v5.10 配额+清理", () => {
     });
 
     await waitFor(() => expect(errors).toHaveLength(1));
-    expect(errors[0]).toContain("清理失败");
-    expect(errors[0]).toContain("建议");
+    expect(errors[0]).toContain("清理结果待核对");
+    expect(errors[0]).toContain("请查看刷新后的存储信息");
     expect(errors[0]).not.toMatch(/disk full|C:\\secret|editor\.db|server\.go|at cleanupStorage/i);
   });
 });
@@ -555,7 +543,7 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
     mockCleanupStorage.mockReset();
     // v5.12: 同样需重置 mockTransferStorage，避免跨测试 mock.calls 累积污染
     mockTransferStorage.mockReset();
-    mockDeleteOrphanSource.mockResolvedValue({ ok: true });
+    mockDeleteOrphanSource.mockResolvedValue({ cleanup_outcome: "deleted", record_removed: true });
     mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: [] });
     mockCleanupStorage.mockResolvedValue({
       deleted_files: 0,
@@ -629,7 +617,7 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
     // 用 queryByText 在弹窗 DOM 内查找更精确，此处仅验证 uploads 在「分类占用详情」中存在
     expect(screen.getAllByText("上传源文件").length).toBeGreaterThanOrEqual(1);
     // export 在 normal 模式应标注「仅清理 30 天前的」
-    expect(screen.getByText(/仅清理 30 天前的导出文件/)).toBeInTheDocument();
+    expect(screen.getByText(/仅考虑 30 天前的无引用成片/)).toBeInTheDocument();
   });
 
   // v5.11-3: 「确认清理」调用 cleanupStorage + cleanupRunningRef 防双击
@@ -704,7 +692,7 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
     // 紧急模式提示应显示
     expect(screen.getByText(/紧急模式/)).toBeInTheDocument();
     // export 不应标注「仅清理 30 天前的」
-    expect(screen.queryByText(/仅清理 30 天前的导出文件/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/仅考虑 30 天前的无引用成片/)).not.toBeInTheDocument();
   });
 
   // v5.11-5: 无可清理文件时显示「无可清理文件」

@@ -330,3 +330,27 @@ func TestHistoryCapacityFixedSeed(t *testing.T) {
 		})
 	}
 }
+
+func TestS3LegacySnapshotKeepsProjectMetadata(t *testing.T) {
+	s := newTestStore(t)
+	p, err := s.CreateProject("保留现有名称")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAspectRatio(p.ID, "9:16"); err != nil {
+		t.Fatal(err)
+	}
+	for _, old := range []string{`[]`, `{"clips":[],"markers":[],"keyframes":[]}`} {
+		snapshot, err := unmarshalSnapshot(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.restoreProject(p.ID, snapshot); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.GetProject(p.ID)
+		if err != nil || got.Name != p.Name || got.AspectRatio != "9:16" {
+			t.Fatalf("旧快照恢复覆盖了项目属性: %+v %v", got, err)
+		}
+	}
+}
