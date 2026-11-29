@@ -106,6 +106,39 @@ describe("ExportedList", () => {
     expect(screen.getByRole("button", { name: "删除成片 #1" })).toBeVisible();
   });
 
+  it.each(["single", "batch"] as const)("清空列表后保留 %s 的逐条回执，刷新及重开可读回", async (mode) => {
+    const rows = mode === "single" ? records.slice(0, 1) : records;
+    const results = rows.map(({ id }) => ({ export_id: id, outcome: "deleted" as const }));
+    const completed = inventory([], results);
+    let finishRefresh!: (value: api.ExportInventory) => void;
+    const afterConfirm = new Promise<api.ExportInventory>(resolve => { finishRefresh = resolve; });
+    vi.mocked(api.listExports).mockResolvedValueOnce(inventory(rows)).mockReturnValueOnce(afterConfirm).mockResolvedValue(completed);
+    const deletion = mode === "single" ? vi.mocked(api.deleteExport) : vi.mocked(api.deleteAllExports);
+    deletion.mockResolvedValueOnce({ results });
+    const control = mode === "single" ? "删除成片 #2" : "全部删除";
+    const { rerender, unmount } = render(<ExportedList projectId={5} refreshKey={1} />);
+    fireEvent.click(await screen.findByRole("button", { name: control }));
+    confirm();
+    await screen.findByText("已导出 (0)");
+    expect(deletion.mock.calls).toEqual(mode === "single" ? [[targets[0]]] : [[5, targets]]);
+    const check = () => {
+      expect(screen.getByText("已导出 (0)")).toBeVisible();
+      const list = screen.getByRole("list", { name: "逐条清理结果" });
+      for (const { export_id } of results) expect(list).toHaveTextContent(`#${export_id} 文件和记录已永久删除`);
+      expect(screen.getAllByRole("listitem")).toHaveLength(results.length);
+      expect(screen.queryByRole("button", { name: "全部删除" })).toBeNull();
+    };
+    check();
+    await act(async () => finishRefresh(completed));
+    rerender(<ExportedList projectId={5} refreshKey={2} />);
+    await waitFor(() => expect(api.listExports).toHaveBeenCalledTimes(3));
+    check();
+    unmount();
+    render(<ExportedList projectId={5} />);
+    await screen.findByText("已导出 (0)");
+    check();
+  });
+
   // ---- 切片35 F-04 回退编辑按钮 ----
   it("回退编辑按钮点击调用 onBackToEdit(projectId)", async () => {
     (api.listExports as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(inventory(records));

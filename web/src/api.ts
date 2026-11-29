@@ -51,7 +51,7 @@ export const _resetApiBaseForTest = () => {
   apiBase = "";
 };
 
-export type Project = { id: number; name: string; aspect_ratio?: string; project_fps?: number };
+export type Project = { id: number; name: string; aspect_ratio?: string; project_fps?: number; history_epoch?: string };
 export type Source = {
   id: number;
   project_id?: number;
@@ -258,7 +258,7 @@ export const logout = () => post(apiUrl("/api/logout"));
 export const createProject = (name: string) =>
   post(apiUrl("/api/projects"), { name }).then(j<Project>);
 export const listProjects = () =>
-  fetchWithTimeout(apiUrl("/api/projects"), { credentials: "include" })
+  fetchWithTimeout(apiUrl("/api/projects"), { credentials: "include", cache: "no-store" })
     .then(j<{ projects: Project[] }>)
     .then((r) => r.projects ?? []);
 export const listArchivedProjects = () =>
@@ -688,13 +688,15 @@ export const getProject = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}`), {
     credentials: "include",
   }).then(j<Project>);
-export const renameProject = (pid: number, name: string) =>
-  fetchWithTimeout(apiUrl(`/api/projects/${pid}/rename`), {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
-    body: JSON.stringify({ name }),
-  }).then(j<{ ok: boolean }>);
+export const renameProject = (pid: number, name: string, epoch: string) =>
+  withEditEpoch(epoch, () =>
+    fetchWithTimeout(apiUrl(`/api/projects/${pid}/rename`), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ name }),
+    }).then(j<{ ok: boolean }>),
+  );
 export const duplicateProject = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/duplicate`), {
     method: "POST",

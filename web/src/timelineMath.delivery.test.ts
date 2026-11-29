@@ -1,4 +1,4 @@
-import { stepFrameSec } from "./timelineMath";
+import { sourceFrameAt, splitFrameOffset, stepFrameSec } from "./timelineMath";
 import { describe, expect, it } from "vitest";
 import { thumbSlots } from "./timelineMath";
 
@@ -72,4 +72,19 @@ describe("S3 跨帧率的逐帧选择", () => {
     expect(stepFrameSec(clips, [], lastFrame, 2)).toBeCloseTo(0.54, 10);
     expect(stepFrameSec(clips, [], 0, -1)).toBe(0);
   });
+});
+
+it("25 fps 的 2x 定格按显式秒数步进，并在边界切换正常片段的速率", () => {
+  const held = { id: 1, source_id: 1, in_frame: 12, out_frame: 13, frame_fps: 25, sort_order: 0, speed: 2, freeze_duration_sec: 1 };
+  const moving = { ...held, id: 2, out_frame: 62, sort_order: 1, freeze_duration_sec: 0 };
+  expect(stepFrameSec([held, moving], [], 0.48, 1)).toBeCloseTo(0.52, 10);
+  expect(stepFrameSec([held, moving], [], 0.52, -1)).toBeCloseTo(0.48, 10);
+  expect(stepFrameSec([held, moving], [], 0.96, 1)).toBeCloseTo(1, 10);
+  expect(stepFrameSec([held, moving], [], 1, -1)).toBeCloseTo(0.96, 10);
+  expect(stepFrameSec([held, moving], [], 1, 1)).toBeCloseTo(1.02, 10);
+  expect(sourceFrameAt(held, 0.52, 25)).toBe(12);
+  expect(splitFrameOffset(held, 25, 0.60)).toBe(15);
+  expect(splitFrameOffset(held, 25, 0)).toBeNull();
+  expect(splitFrameOffset(held, 25, 1)).toBeNull();
+  expect(splitFrameOffset(moving, 25, 0.60)).toBe(30);
 });

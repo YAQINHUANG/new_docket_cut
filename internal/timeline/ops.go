@@ -55,6 +55,16 @@ func indexOf(cs []TClip, id int64) int {
 	return -1
 }
 
+// FreezeSplitDurations divides the explicit hold time on its frame grid.
+func FreezeSplitDurations(duration float64, fps, offset int) (left, right float64, valid bool) {
+	if fps <= 0 {
+		fps = 30
+	}
+	left = float64(offset) / float64(fps)
+	right = duration - left
+	return left, right, left >= 0.04 && right >= 0.04-1e-9
+}
+
 func Split(cs []TClip, clipID int64, offset int) ([]TClip, error) {
 	i := indexOf(cs, clipID)
 	if i < 0 {
@@ -64,15 +74,11 @@ func Split(cs []TClip, clipID int64, offset int) ([]TClip, error) {
 	left, right := c, c
 	right.ID = 0
 	if c.FreezeDurationSec > 0 {
-		fps := c.FrameFPS
-		if fps <= 0 {
-			fps = 30
-		}
-		split := float64(offset) / float64(fps)
-		if split < 0.04 || c.FreezeDurationSec-split < 0.04-1e-9 {
+		first, second, valid := FreezeSplitDurations(c.FreezeDurationSec, c.FrameFPS, offset)
+		if !valid {
 			return nil, errors.New("定格分割后每段至少为 0.04 秒")
 		}
-		left.FreezeDurationSec, right.FreezeDurationSec = split, c.FreezeDurationSec-split
+		left.FreezeDurationSec, right.FreezeDurationSec = first, second
 	} else {
 		if offset <= 0 || offset >= c.Len() {
 			return nil, errors.New("split offset out of range")

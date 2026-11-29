@@ -2,6 +2,7 @@
 
 **修订历史：**
 
+- V6（2026-11-29）：处理 6 Pro 对上一候选的整改意见，补齐改名代际、定格时间与成片清空后的回执验证。
 - V5（2026-11-28）：落实已确认的永久删除例外，补齐成片二次确认、逐条结果和恢复核对。
 - V4（2026-11-28）：补齐倒放、几何关键帧、定格时长和素材格式验证，明确永久清理的 O-07 口径。
 - V3（2026-11-28）：补充项目帧率、混合历史、恢复和成片的可重跑门槛。
@@ -303,3 +304,15 @@ NODE_PATH="$work/driver/node_modules" bash scripts/s3-browser-acceptance.sh "$wo
 受控证据见 `TestS3ExportDeletionReceipts`、`TestS3ExportUnconfirmedCompletionSurvivesRestart`、`TestS3StorageCleanupAndOrphanReceipts`、`TestArchiveProjectKeepsSourceAndProxyFiles`、`TestHistoryA04OrphanCleanupPreservesUndo` 以及组件与 `scripts/s3-browser-acceptance.sh`。HTTP 混合批次核对每个保留行和对应原字节，使用临时 SQLite 重开并再次确认。提交中断采用隔离的 SQLite 模拟，真实断电留 S5。Chromium 使用合成媒体核对首次点击／取消、实际单条确认前后的文件与记录、刷新后结果及原素材字节。
 
 用匹配版本的完整备份回退几何关键帧和定格数据库。早期发布版本的关键帧迁移只保留当时支持属性，回退需还原对应备份。实际系统升级及断电由目标环境验收。详细执行结果绑定本候选的 PR HEAD。
+
+## 12. 独立审核整改
+
+6 Pro 对 `98a8cd0d68ae101c5c04ba0c28998e065207aad7`（Tree `c6fff83f2a61123c28fc578e7d7aa675d3f12f17`）提出 **CHANGES REQUIRED**。原 Draft PR #11 继续承接同一阶段，当前整改候选待精准复审。
+
+| 审核项 | 产品行为与验证 |
+| --- | --- |
+| 项目改名 | 列表从同次读取返回项目名称和历史代际。进入改名时锁定项目 ID 和代际，保存事务在写快照前验证 S2 的 `X-History-Epoch`。陈旧请求返回 409，列表回读当前名称，等待用户重新发起意图。文件 SQLite 回归核对名称、画幅、撤销和重做状态，以及重启后原代际。实际浏览器两页以撤销建立屏障，核对旧改名被拒绝、现行改名可撤销和重做、刷新可重新打开。 |
+| 定格时间 | 显式定格秒数定义片段时长。倍速可保存并显示，时间推进、分割、关键帧转移和编码使用定格的时间网格。定格始终显示同一源帧。普通调速片段仍按源帧率及倍速换算。缺少已存帧率的旧定格使用现有源帧率回退。25 fps、1 秒、2× 验证 0.48→0.52、反向步进和普通 2× 边界。0.60 秒分割得到 0.60 和 0.40 秒，核对两段持有帧、关键帧位置、撤销／重做和重开。实际导出在输出帧网格明确生成每段定格帧，并逐帧核对与后接普通 2× 片段的切点。 |
+| 删除至空 | 单条及批量确认后空列表仍有逐条持久化回执，确认后立即显示，刷新或重开后从服务端读回。沿用 §11 的物理删除边界。 |
+
+可重跑证据见 `internal/api/s3_review_test.go`、`web/src/timelineMath.delivery.test.ts`、`web/src/ProjectsPage.test.tsx`、`web/src/ExportedList.test.tsx` 和 `scripts/s3-browser-acceptance.sh`。实际浏览器在环回地址使用合成媒体、临时文件 SQLite 和正常用户入口。最终浏览器版本、命令、实际成片及源码身份与测试计数记录在同一 PR 的当前候选交接。目标设备、真实存储和性能验收按原阶段边界。

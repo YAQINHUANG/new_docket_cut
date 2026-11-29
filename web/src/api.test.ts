@@ -199,12 +199,13 @@ describe("api transform", () => {
   it("renameProject PUT 包含 credentials: include", async () => {
     const fetchMock = vi.fn().mockResolvedValue(resMock({ ok: true }));
     vi.stubGlobal("fetch", fetchMock);
-    await renameProject(1, "new-name");
+    await renameProject(1, "new-name", "42");
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/projects/1/rename",
       expect.objectContaining({
         method: "PUT",
         credentials: "include",
+        headers: expect.objectContaining({ "X-History-Epoch": "42" }),
         body: JSON.stringify({ name: "new-name" }),
       }),
     );

@@ -1093,10 +1093,8 @@ func (s *server) renameProjectHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "项目名过长"})
 		return
 	}
-	if err := s.d.Store.WithLock(func() error {
-		return s.d.Store.EditProjectMetadata(c.Request.Context(), pid, &body.Name, nil)
-	}); err != nil {
-		c.JSON(500, gin.H{"error": logInternalError("api", err)})
+	if err := s.editProjectMetadata(c, pid, &body.Name, nil); err != nil {
+		writeHistoryError(c, err)
 		return
 	}
 	c.JSON(200, gin.H{"ok": true})
@@ -1244,6 +1242,7 @@ func (s *server) listProjects(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
+	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{"projects": list})
 }
 
@@ -3320,12 +3319,8 @@ func (s *server) export(c *gin.Context) {
 	// v5.3: 改用 jobContext（父为 shutdownCtx），HTTP 返回不取消；优雅关闭时 BeginShutdown 取消。
 	totalSec := 0.0
 	for _, clp := range ec {
-		sp := clp.Speed
-		if sp <= 0 {
-			sp = 1
-		}
 		if clp.OutSec > clp.InSec {
-			totalSec += clp.DurationSec(sp)
+			totalSec += clp.DurationSec()
 		}
 	}
 	thisExportID := rec.ID
@@ -3659,10 +3654,8 @@ func effectiveFPS(srcFps float64, fallback int) int {
 func aiPlanClipMeta(cl store.Clip, fallbackFPS int) llm.ClipMeta {
 	fps := effectiveFPS(float64(cl.FrameFPS), fallbackFPS)
 	meta := llm.ClipMeta{
-		ID:          cl.ID,
-		FrameLength: cl.OutFrame - cl.InFrame,
-		FrameFPS:    fps,
-		Speed:       cl.Speed,
+		ID: cl.ID, FrameLength: cl.OutFrame - cl.InFrame, FrameFPS: fps,
+		Speed: cl.Speed, FreezeDurationSec: cl.FreezeDurationSec,
 	}
 	meta.DurationSec = meta.PlaybackDurationSec()
 	return meta
@@ -5288,15 +5281,28 @@ func (s *server) splitHandler(c *gin.Context) {
 	}
 	// v4.4 P2-1: editWithHistorySnapshot 在锁内捕获 before 快照，消除锁外 ListClips 的 TOCTOU 窗口
 	clips, before, err := s.editWithHistorySnapshot(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		for i, clip := range tcs {
+			if clip.ID == body.ClipID && clip.FreezeDurationSec > 0 && clip.FrameFPS <= 0 {
+				fps, err := s.freezeFrameFPS(clip)
+				if err != nil {
+					return nil, err
+				}
+				tcs[i].FrameFPS = fps
+				break
+			}
+		}
 		return timeline.Split(tcs, body.ClipID, body.Offset)
 	}, func(tx *sql.Tx, after []store.Clip) error {
 		for i, clip := range after {
 			if clip.ID == body.ClipID && i+1 < len(after) && clip.FrameFPS > 0 {
-				speed := clip.Speed
-				if speed <= 0 {
-					speed = 1
+				splitTime := clip.FreezeDurationSec
+				if splitTime == 0 {
+					speed := clip.Speed
+					if speed <= 0 {
+						speed = 1
+					}
+					splitTime = float64(body.Offset) / (float64(clip.FrameFPS) * speed)
 				}
-				splitTime := float64(body.Offset) / (float64(clip.FrameFPS) * speed)
 				_, err := store.TransferKeyframesInTx(tx, clip.ID, after[i+1].ID,
 					func(kf store.Keyframe) bool { return kf.TimeSec >= splitTime },
 					func(kf store.Keyframe) float64 { return kf.TimeSec - splitTime })
@@ -6339,14 +6345,13 @@ func writeHistoryError(c *gin.Context, err error) {
 const historyEpochHeader = "X-History-Epoch"
 
 var (
-	errHistoryEpochConflict = errors.New("history epoch changed")
-	errInvalidHistoryEpoch  = errors.New("invalid history epoch")
-	errEditStorage          = errors.New("edit storage failed")
+	errInvalidHistoryEpoch = errors.New("invalid history epoch")
+	errEditStorage         = errors.New("edit storage failed")
 )
 
 func writeHistoryFenceError(c *gin.Context, err error) bool {
 	switch {
-	case errors.Is(err, errHistoryEpochConflict):
+	case errors.Is(err, store.ErrHistoryEpochConflict):
 		c.JSON(http.StatusConflict, gin.H{"error": "history epoch changed", "code": "history_epoch_conflict"})
 	case errors.Is(err, errInvalidHistoryEpoch):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid history epoch"})
@@ -6360,17 +6365,36 @@ func writeHistoryFenceError(c *gin.Context, err error) bool {
 	return true
 }
 
+func historyEditEpoch(c *gin.Context) (int64, error) {
+	if c.Request == nil {
+		return 0, nil
+	}
+	headers := c.Request.Header.Values(historyEpochHeader)
+	// S2 permits a legacy request without a header only in the initial epoch.
+	if len(headers) == 0 {
+		return 0, nil
+	}
+	epoch, ok := parseHistoryCounter(headers[0])
+	if len(headers) != 1 || !ok {
+		return 0, errInvalidHistoryEpoch
+	}
+	return epoch, nil
+}
+
+func (s *server) editProjectMetadata(c *gin.Context, pid int64, name, aspect *string) error {
+	epoch, err := historyEditEpoch(c)
+	if err != nil {
+		return err
+	}
+	return s.d.Store.WithLock(func() error {
+		return s.d.Store.EditProjectMetadata(c.Request.Context(), pid, epoch, name, aspect)
+	})
+}
+
 func (s *server) withEditLock(c *gin.Context, pid int64, edit func() error) error {
-	var epoch int64
-	if c.Request != nil {
-		headers := c.Request.Header.Values(historyEpochHeader)
-		if len(headers) > 0 {
-			parsed, ok := parseHistoryCounter(headers[0])
-			if len(headers) != 1 || !ok {
-				return errInvalidHistoryEpoch
-			}
-			epoch = parsed
-		}
+	epoch, err := historyEditEpoch(c)
+	if err != nil {
+		return err
 	}
 	return s.d.Store.WithLock(func() error {
 		if c.Request != nil {
@@ -6387,7 +6411,7 @@ func (s *server) withEditLock(c *gin.Context, pid int64, edit func() error) erro
 		}
 		// 旧客户端只允许在尚未建立历史屏障的初始代际保存。
 		if meta.Epoch != epoch {
-			return errHistoryEpochConflict
+			return store.ErrHistoryEpochConflict
 		}
 		return edit()
 	})
@@ -6604,9 +6628,7 @@ func (s *server) aspectHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "ratio components must be positive integers 1-32"})
 		return
 	}
-	if err := s.withEditLock(c, pid, func() error {
-		return s.d.Store.EditProjectMetadata(c.Request.Context(), pid, nil, &body.Ratio)
-	}); err != nil {
+	if err := s.editProjectMetadata(c, pid, nil, &body.Ratio); err != nil {
 		if !writeHistoryFenceError(c, err) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("aspect", err)})
 		}
@@ -7954,6 +7976,11 @@ func (s *server) generateAIPlanHandler(c *gin.Context) {
 	// 避免 plan 生成后用户编辑导致数组下标漂移（clip_index 失真）。
 	if cls, lerr := s.d.Store.ListClips(pid); lerr == nil {
 		for _, cl := range cls {
+			if cl.FreezeDurationSec > 0 && cl.FrameFPS <= 0 {
+				if index := slices.IndexFunc(srcs, func(src store.Source) bool { return src.ID == cl.SourceID }); index >= 0 {
+					cl.FrameFPS = effectiveFPS(srcs[index].Fps, s.d.FPS)
+				}
+			}
 			planInput.Clips = append(planInput.Clips, aiPlanClipMeta(cl, s.d.FPS))
 		}
 	}
@@ -8374,15 +8401,24 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 				fps := clip.FrameFPS
 				if fps <= 0 {
 					fps = s.d.FPS
+					if clip.FreezeDurationSec > 0 {
+						var err error
+						fps, err = s.freezeFrameFPS(clip)
+						if err != nil {
+							return err
+						}
+					}
 				}
 				offset, splitOK := (llm.ClipMeta{
-					FrameLength: clip.Len(),
-					FrameFPS:    fps,
-					Speed:       clip.Speed,
+					FrameLength: clip.Len(), FrameFPS: fps, Speed: clip.Speed,
+					FreezeDurationSec: clip.FreezeDurationSec,
 				}).SplitOffset(item.AtSec)
 				if !splitOK {
 					skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "at_sec out of range"})
 					continue
+				}
+				if clip.FreezeDurationSec > 0 {
+					tcs[idx].FrameFPS = fps
 				}
 				newTcs, splitErr := splitAIPlanClipAtIndex(tcs, idx, offset)
 				if splitErr != nil {

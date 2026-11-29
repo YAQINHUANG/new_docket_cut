@@ -14,6 +14,8 @@ const (
 	historySQLBudget = 10 * time.Second
 )
 
+var ErrHistoryEpochConflict = errors.New("history epoch changed")
+
 var ErrHistoryOperationConflict = errors.New("history operation ID is already bound to another command")
 
 type HistoryMeta struct {
@@ -326,8 +328,8 @@ func (s *Store) migrateHistorySchema() error {
 }
 
 // EditProjectMetadata 将显式改名或改画幅纳入现有项目历史，不改变旧快照的恢复合同。
-func (s *Store) EditProjectMetadata(ctx context.Context, projectID int64, name, aspect *string) error {
-	return s.EditSnapshot(ctx, projectID, func(tx *sql.Tx) (bool, error) {
+func (s *Store) EditProjectMetadata(ctx context.Context, projectID, expectedEpoch int64, name, aspect *string) error {
+	return s.editSnapshot(ctx, projectID, &expectedEpoch, func(tx *sql.Tx) (bool, error) {
 		return updateProjectMetadata(tx, projectID, name, aspect)
 	})
 }
@@ -345,6 +347,10 @@ func updateProjectMetadata(tx *sql.Tx, projectID int64, name, aspect *string) (b
 
 // EditSnapshot 在一个事务内记录并应用写入，失败或无变化时不推进历史或版本。
 func (s *Store) EditSnapshot(ctx context.Context, projectID int64, write func(*sql.Tx) (bool, error)) error {
+	return s.editSnapshot(ctx, projectID, nil, write)
+}
+
+func (s *Store) editSnapshot(ctx context.Context, projectID int64, expectedEpoch *int64, write func(*sql.Tx) (bool, error)) error {
 	ctx, cancel := context.WithTimeout(ctx, historySQLBudget)
 	defer cancel()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -352,6 +358,18 @@ func (s *Store) EditSnapshot(ctx context.Context, projectID int64, write func(*s
 		return err
 	}
 	defer tx.Rollback()
+	if expectedEpoch != nil {
+		meta, err := readHistoryMeta(tx, projectID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrProjectNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if meta.Epoch != *expectedEpoch {
+			return ErrHistoryEpochConflict
+		}
+	}
 	if err := s.pushCurrentHistory(tx, projectID); err != nil {
 		return err
 	}

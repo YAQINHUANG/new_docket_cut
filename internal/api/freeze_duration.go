@@ -15,6 +15,17 @@ import (
 
 var errFreezeDurationUnchanged = errors.New("freeze duration unchanged")
 
+func (s *server) freezeFrameFPS(clip timeline.TClip) (int, error) {
+	if clip.FrameFPS > 0 {
+		return clip.FrameFPS, nil
+	}
+	source, err := s.d.Store.GetSource(clip.SourceID)
+	if err != nil {
+		return 0, err
+	}
+	return effectiveFPS(source.Fps, s.d.FPS), nil
+}
+
 // editFreezeDuration holds one source frame for a duration on the project timeline.
 // The other fragments retain their original playback directions and source references.
 func (s *server) editFreezeDuration(c *gin.Context, pid, cid int64, frame int, duration float64) ([]store.Clip, []store.Clip, error) {
@@ -41,14 +52,9 @@ func (s *server) editFreezeDuration(c *gin.Context, pid, cid int64, frame int, d
 		if frame < clip.In || frame >= clip.Out {
 			return nil, errors.New("frame must be within the clip range")
 		}
-		fps := clip.FrameFPS
-		if fps <= 0 {
-			fps = s.d.FPS
-			if source, err := s.d.Store.GetSource(clip.SourceID); err != nil {
-				return nil, err
-			} else if source != nil {
-				fps = effectiveFPS(source.Fps, fps)
-			}
+		fps, err := s.freezeFrameFPS(clip)
+		if err != nil {
+			return nil, err
 		}
 		speed := clip.Speed
 		if speed <= 0 {
@@ -64,7 +70,7 @@ func (s *server) editFreezeDuration(c *gin.Context, pid, cid int64, frame int, d
 		frameStart = float64(offset) / (float64(fps) * speed)
 		frameEnd = float64(offset+1) / (float64(fps) * speed)
 		hold := clip
-		hold.In, hold.Out = frame, frame+1
+		hold.In, hold.Out, hold.FrameFPS = frame, frame+1, fps
 		hold.FreezeDurationSec, hold.Speed, hold.Reverse = duration, 1, false
 		replacement := make([]timeline.TClip, 0, 3)
 		if before.In < before.Out {

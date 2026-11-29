@@ -179,7 +179,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   const proxyUrl = reverseUrl || forwardUrl;
   const waitingForReverse = wantsReverse && !reverseUrl;
   const mediaPlaying = playing && !waitingForReverse && !isFreeze;
-  const clipSpeed = clip?.speed || 1;
+  const clipSpeed = isFreeze ? 1 : clip?.speed || 1;
+  const playbackSpeed = isFreeze ? 1 : speed;
   const srcSec = reverseUrl
     ? offsetInClip * clipSpeed
     : clip?.reverse || isFreeze
@@ -322,7 +323,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   useEffect(() => {
     if (!playing || waitingForReverse) return;
     // 防除零：speed=0 时回退到 0.01，避免 Infinity(P1-7)
-    const safeSpeed = Math.max(speed, 0.01);
+    const safeSpeed = Math.max(playbackSpeed, 0.01);
     const rawIntervalMs = 1000 / (effectiveFps * safeSpeed);
     const intervalMs = Math.max(rawIntervalMs, 16);
     const advancePerTick = intervalMs / 1000; // 每 tick 推进时间线秒数(不含 speed，由 srcSec 换算源帧)
@@ -340,7 +341,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       }
     }, intervalMs);
     return () => clearInterval(id);
-  }, [playing, waitingForReverse, effectiveFps, total, speed, reverseUrl, clipStartSec, clip, sources, clipSpeed]);
+  }, [playing, waitingForReverse, effectiveFps, total, playbackSpeed, reverseUrl, clipStartSec, clip, sources, clipSpeed]);
 
   // Sync video element play/pause with playing prop
   useEffect(() => {
@@ -360,9 +361,9 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   useEffect(() => {
     const v = videoRef.current;
     const bg = bgVideoRef.current;
-    if (v) v.playbackRate = speed;
-    if (bg) bg.playbackRate = speed;
-  }, [speed]);
+    if (v) v.playbackRate = playbackSpeed;
+    if (bg) bg.playbackRate = playbackSpeed;
+  }, [playbackSpeed]);
 
   const handlePlayPause = useCallback(() => {
     onPlayingChange(!playing);
@@ -814,10 +815,10 @@ export const PreviewPlayer = memo(function PreviewPlayer({
           <button aria-label={playing ? "暂停" : "播放"} onClick={handlePlayPause} style={{ minHeight: "var(--toolbar-min-h)", minWidth: 44, fontSize: 13, padding: "2px 4px" }}>{playing ? "⏸" : "▶️"}</button>
           <button aria-label="下一帧" onClick={() => handleStep(1)} style={{ minHeight: "var(--toolbar-min-h)", minWidth: 44, fontSize: 13, padding: "2px 4px" }}>⏩</button>
           <button aria-label="切换齿轮" onClick={cycleGear} style={{ minHeight: "var(--toolbar-min-h)", minWidth: 44, fontSize: 12, padding: "2px 4px" }}>{gear}</button>
-          <button aria-label="切换倍速" onClick={() => {
+          <button aria-label="切换倍速" title={isFreeze ? "定格时长固定，倍速仅影响普通片段" : undefined} onClick={() => {
             const idx = SPEED_OPTIONS.indexOf(speed);
             onSpeedChange?.(SPEED_OPTIONS[(idx + 1) % SPEED_OPTIONS.length]);
-          }} style={{ minHeight: "var(--toolbar-min-h)", minWidth: 44, fontSize: 12, padding: "2px 4px" }}>{speed}x</button>
+          }} style={{ minHeight: "var(--toolbar-min-h)", minWidth: 44, fontSize: 12, padding: "2px 4px" }}>{speed}x{isFreeze && <small style={{ display: "block" }}>定格时长固定</small>}</button>
           <button aria-label="全屏" onClick={handleFullscreen} style={{ minHeight: "var(--toolbar-min-h)", minWidth: 44, fontSize: 13, padding: "2px 4px" }}>⛶</button>
         </div>
       )}

@@ -60,7 +60,7 @@ const blue = rgb => rgb && rgb[2] > 150 && rgb[0] < 90;
 
 try {
   const shell = await page.goto(home);
-  console.log('shell', shell.status(), page.url(), await page.locator('script[src]').evaluateAll(xs => xs.map(x => x.getAttribute('src'))));
+  console.log('shell', { chromium: browser.version() }, shell.status(), page.url(), await page.locator('script[src]').evaluateAll(xs => xs.map(x => x.getAttribute('src'))));
   await page.getByPlaceholder('用户名').fill('s3');
   await page.getByPlaceholder('密码').fill('s3-local-test');
   await page.getByRole('button', { name: '登录', exact: true }).click();
@@ -378,6 +378,202 @@ try {
     return Math.abs(duration - 2.56) < 0.02 && duration;
   }, 'rendered timeline reflects the committed held duration');
   console.log('chromium adjustable freeze and atomic history', { frame: held.in_frame, duration: held.freeze_duration_sec, newDuration });
+
+  stage = 'review rename transaction from two browser pages';
+  await page.getByRole('button', { name: '← 项目', exact: true }).click();
+  const originalName = projectName + ' 复审';
+  const editedName = originalName + ' 初次改名';
+  const finalName = originalName + ' 已保存';
+  await page.getByPlaceholder('新项目名').fill(originalName);
+  await page.getByRole('button', { name: '新建', exact: true }).click();
+  await page.getByText(originalName, { exact: true }).waitFor();
+  pid = (await read('/api/projects')).projects.find(p => p.name === originalName).id;
+  const projectEndpoint = '/api/projects/' + pid;
+  const beginRename = async (from, to) => {
+    await page.locator('.list-item').filter({ has: page.getByText(from, { exact: true }) })
+      .getByRole('button', { name: '重命名', exact: true }).click();
+    await page.getByRole('textbox').filter({ visible: true }).nth(1).fill(to);
+  };
+  const saveRename = async status => {
+    const received = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith(projectEndpoint + '/rename'));
+    await page.getByRole('button', { name: '确定', exact: true }).click();
+    const response = await received;
+    assert.equal(response.status(), status, await response.text());
+    return response;
+  };
+  await beginRename(originalName, editedName);
+  assert.equal((await saveRename(200)).request().headers()['x-history-epoch'], '0');
+  await page.getByText(editedName, { exact: true }).waitFor();
+  await beginRename(editedName, originalName + ' 旧请求');
+  const other = await context.newPage();
+  await other.goto(home);
+  await other.getByText(editedName, { exact: true }).click();
+  await other.getByRole('button', { name: '撤销', exact: true }).click();
+  const undoState = await wait(async () => {
+    const state = await clips();
+    return state.can_redo && (await read(projectEndpoint)).name === originalName && state;
+  }, 'other browser page undoes the first rename');
+  const staleRename = await saveRename(409);
+  assert.equal(staleRename.request().headers()['x-history-epoch'], '0');
+  assert.equal((await staleRename.json()).code, 'history_epoch_conflict');
+  await page.getByText('项目历史已更新，请核对当前名称后重新改名。', { exact: true }).waitFor();
+  await page.getByText(originalName, { exact: true }).waitFor();
+  assert.deepEqual(await clips(), undoState);
+  await other.getByRole('button', { name: '重做', exact: true }).click();
+  await wait(async () => (await read(projectEndpoint)).name === editedName, 'redo survives stale rename');
+  const otherClosed = other.waitForResponse(r => r.url().endsWith(projectEndpoint + '/close'));
+  await other.getByRole('button', { name: '← 项目', exact: true }).click();
+  await otherClosed;
+  await other.close();
+  await page.reload();
+  const currentEpoch = (await clips()).history_epoch;
+  await beginRename(editedName, finalName);
+  assert.equal((await saveRename(200)).request().headers()['x-history-epoch'], currentEpoch);
+  await page.getByText(finalName, { exact: true }).click();
+  await page.getByRole('button', { name: '撤销', exact: true }).click();
+  await wait(async () => (await read(projectEndpoint)).name === editedName, 'current rename is undoable');
+  await page.getByRole('button', { name: '重做', exact: true }).click();
+  await wait(async () => (await read(projectEndpoint)).name === finalName, 'current rename can be redone');
+  await page.reload();
+  await page.getByText(finalName, { exact: true }).click();
+  console.log('chromium project rename', { stale: staleRename.status(), staleEpoch: '0', afterUndo: undoState.history_epoch,
+    freshEpoch: currentEpoch, redoAndReopen: true });
+
+  stage = 'review held frame split and normal 2x playback';
+  await page.getByTestId('tab-export').click();
+  await page.getByLabel('帧率', { exact: true }).selectOption('25');
+  await wait(async () => (await clips()).project_fps === 25, '25 fps held-frame project');
+  await page.getByTestId('tab-src').click();
+  await page.locator('input[type=file]').first().setInputFiles(join(output, 'media', 'S3-motion.mp4'));
+  await wait(async () => (await read(projectEndpoint + '/sources')).sources?.[0]?.status === 'ready', 'review source ready', 35000);
+  await page.getByRole('button', { name: '追加到末尾' }).click();
+  await wait(async () => (await clips()).clips.length === 1, 'review source appended');
+  await page.getByTestId('tab-cut').click();
+  await seekByFraction(0.60);
+  await page.getByLabel('定格秒数').fill('1');
+  await page.getByRole('button', { name: '定格当前帧', exact: true }).click();
+  const fixed = await wait(async () => (await clips()).clips.find(c => c.freeze_duration_sec === 1), 'one-second blue hold saved');
+  assert.equal(fixed.in_frame, 30);
+  await seekByFraction(0);
+  await page.getByRole('button', { name: '删除当前片段', exact: true }).click();
+  await wait(async () => (await clips()).clips.length === 2, 'remove moving lead');
+  await seekByFraction(0.90);
+  await page.getByRole('button', { name: '删除当前片段', exact: true }).click();
+  await wait(async () => (await clips()).clips.length === 1, 'remove moving tail');
+  await page.getByTestId('tab-src').click();
+  await page.getByRole('button', { name: '追加到末尾' }).click();
+  const two = await wait(async () => {
+    const state = await clips();
+    return state.clips.length === 2 && state.clips;
+  }, 'append normal moving clip after hold');
+  await page.getByTestId('tab-cut').click();
+  const speedButton = page.getByRole('button', { name: '切换倍速', exact: true });
+  await seekByFraction(0);
+  await speedButton.click();
+  await wait(async () => (await clips()).clips[0].speed === 2, 'hold stored at 2x');
+  await speedButton.getByText('定格时长固定', { exact: true }).waitFor();
+  await seekByFraction(0.60);
+  await speedButton.click();
+  await wait(async () => (await clips()).clips[1].id === two[1].id && (await clips()).clips[1].speed === 2, 'normal clip stored at 2x');
+  const slider = page.getByRole('slider', { name: '进度', exact: true });
+  await wait(async () => Number(await slider.getAttribute('aria-valuemax')) === 2, 'hold 1s and normal 2x 1s');
+  const step = async (direction, expected) => {
+    await page.getByRole('button', { name: direction, exact: true }).click();
+    await wait(async () => Math.abs(Number(await slider.getAttribute('aria-valuenow')) - expected) < 1e-8,
+      direction + ' reaches timeline ' + expected);
+  };
+  await seekByFraction(0);
+  for (let frame = 1; frame <= 12; frame++) await step('下一帧', frame / 25);
+  await step('下一帧', 0.52);
+  const reviewPreview = page.getByTestId('preview-area').locator('video').first();
+  await wait(async () => blue(await colorOf(reviewPreview)) &&
+    Math.abs(await reviewPreview.evaluate(v => v.currentTime) - 1.2) < 0.002, 'held source image is still blue frame 30');
+  await step('上一帧', 0.48);
+  await step('下一帧', 0.52);
+  await step('下一帧', 0.56);
+  await step('下一帧', 0.60);
+  const split = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(projectEndpoint + '/clips/split'));
+  await page.getByRole('button', { name: '分割当前片段', exact: true }).click();
+  const splitResult = await split;
+  assert.equal(splitResult.status(), 200, await splitResult.text());
+  assert.deepEqual(splitResult.request().postDataJSON(), { clip_id: fixed.id, offset: 15 });
+  const fragments = await wait(async () => {
+    const { clips: current } = await clips();
+    return current.length === 3 && current;
+  }, 'two held fragments and normal clip');
+  assert.deepEqual(fragments.map(c => [c.freeze_duration_sec ?? 0, c.speed]), [[0.6, 2], [0.4, 2], [0, 2]]);
+  assert.deepEqual(fragments.slice(0, 2).map(c => c.in_frame), [30, 30]);
+  await seekByFraction(0.485);
+  await step('下一帧', 1);
+  await step('上一帧', 0.96);
+  await step('下一帧', 1);
+  await step('下一帧', 1.02);
+  await page.getByRole('button', { name: '撤销', exact: true }).click();
+  await wait(async () => (await clips()).clips.length === 2 && (await clips()).clips[0].freeze_duration_sec === 1, 'undo hold split');
+  await page.getByRole('button', { name: '重做', exact: true }).click();
+  await wait(async () => (await clips()).clips.length === 3, 'redo hold split');
+  await page.reload();
+  await page.getByText(finalName, { exact: true }).click();
+  await page.getByTestId('tab-cut').click();
+  assert.deepEqual((await clips()).clips, fragments);
+  await page.getByTestId('tab-export').click();
+  await page.getByLabel('分辨率').selectOption('custom');
+  await page.getByLabel('短边像素').fill('480');
+  await page.getByLabel('编码').selectOption('libx264');
+  const renderReviewFilm = async (previous = 0) => {
+    await page.getByRole('button', { name: '开始导出', exact: true }).click();
+    return wait(async () => {
+      const state = await read(projectEndpoint + '/export');
+      if (state.export_id <= previous) return false;
+      if (state.status === 'failed') throw new Error('review export failed: ' + JSON.stringify(state));
+      return state.status === 'done' && state;
+    }, 'physical review export completion', 55000);
+  };
+  const frozenMovie = await renderReviewFilm();
+  const heldVideo = page.locator(`video[src*="${frozenMovie.file}"]`).first();
+  await heldVideo.waitFor();
+  await heldVideo.evaluate(v => v.play());
+  await wait(async () => (await heldVideo.evaluate(v => v.currentTime)) > 1.1, 'real playback crosses into the normal 2x clip');
+  const frozenBytes = await context.request.get(home + frozenMovie.file);
+  assert(frozenBytes.ok());
+  await writeFile(join(output, 'review-freeze.mp4'), await frozenBytes.body());
+  console.log('chromium held frame review', { frame: fixed.in_frame, fps: 25, steps: [0.48, 0.52, 0.60, 0.96, 1, 1.02],
+    split: [0.6, 0.4], storedSpeed: 2, normalSpeed: 2, total: 2, undoRedoAndReopen: true });
+
+  stage = 'review single and bulk deletion receipts with zero rows';
+  const checkEmpty = async targets => {
+    const resultList = page.getByRole('list', { name: '逐条清理结果', exact: true });
+    await page.getByText('已导出 (0)', { exact: true }).waitFor();
+    for (const target of targets) {
+      await resultList.getByText('#' + target.export_id + ' 文件和记录已永久删除', { exact: true }).waitFor();
+      await assert.rejects(readFile(join(output, 'data', 'export', target.file.split('/').pop())), { code: 'ENOENT' });
+    }
+    const state = await read(projectEndpoint + '/exports');
+    assert.deepEqual(state.exports, []);
+    for (const target of targets) assert(state.deletions.some(r => r.export_id === target.export_id && r.outcome === 'deleted'));
+  };
+  const reloadExport = async () => {
+    await page.reload();
+    await page.getByText(finalName, { exact: true }).click();
+    await page.getByTestId('tab-export').click();
+  };
+  await page.getByRole('button', { name: '删除成片 #' + frozenMovie.export_id, exact: true }).click();
+  await page.getByRole('button', { name: '确认永久删除', exact: true }).click();
+  await checkEmpty([frozenMovie]);
+  await reloadExport();
+  await checkEmpty([frozenMovie]);
+  await page.getByLabel('分辨率').selectOption('custom');
+  await page.getByLabel('短边像素').fill('480');
+  await page.getByLabel('编码').selectOption('libx264');
+  const firstBulk = await renderReviewFilm(frozenMovie.export_id);
+  const secondBulk = await renderReviewFilm(firstBulk.export_id);
+  await page.getByRole('button', { name: '全部删除', exact: true }).click();
+  await page.getByRole('button', { name: '确认永久删除', exact: true }).click();
+  await checkEmpty([firstBulk, secondBulk]);
+  await reloadExport();
+  await checkEmpty([frozenMovie, firstBulk, secondBulk]);
+  console.log('chromium empty export receipts', { single: frozenMovie.export_id, batch: [firstBulk.export_id, secondBulk.export_id],
+    afterReload: 3 });
 
 } catch (e) {
   console.error('failed at ' + stage, e.message, warnings);

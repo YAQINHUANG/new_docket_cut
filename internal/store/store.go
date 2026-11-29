@@ -48,11 +48,12 @@ type Store struct {
 const maxHistoryStack = 50
 
 type Project struct {
-	ID          int64  `json:"id"`
-	Name        string `json:"name"`
-	AspectRatio string `json:"aspect_ratio"`
-	ProjectFPS  int    `json:"project_fps"`
-	Version     int    `json:"version"`
+	ID           int64  `json:"id"`
+	Name         string `json:"name"`
+	AspectRatio  string `json:"aspect_ratio"`
+	ProjectFPS   int    `json:"project_fps"`
+	Version      int    `json:"version"`
+	HistoryEpoch *int64 `json:"history_epoch,string,omitempty"`
 }
 type Source struct {
 	ID          int64   `json:"id"`
@@ -870,7 +871,7 @@ func (s *Store) ListProjects() ([]Project, error) {
 }
 
 func (s *Store) listProjects(archived bool) ([]Project, error) {
-	rows, err := s.db.Query("SELECT id,name FROM projects WHERE archived=? ORDER BY id DESC", archived)
+	rows, err := s.db.Query("SELECT id,name,history_epoch FROM projects WHERE archived=? ORDER BY id DESC", archived)
 	if err != nil {
 		return nil, err
 	}
@@ -878,7 +879,7 @@ func (s *Store) listProjects(archived bool) ([]Project, error) {
 	out := make([]Project, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
 		var p Project
-		if err := rows.Scan(&p.ID, &p.Name); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.HistoryEpoch); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

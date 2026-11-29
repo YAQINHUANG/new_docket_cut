@@ -35,7 +35,7 @@ import { ClipToolbar } from "./ClipToolbar";
 import { GroupToolbar } from "./GroupToolbar";
 import { AISuggestionBubble } from "./AISuggestionBubble";
 import { StoragePanel } from "./StoragePanel"; // 切片42 存储管理面板
-import { clipAtSec, clipStartsSec, scrollSecForOffset, rulerLabelSec, totalSec, fpsOfClip, clipDurSec, sourceFrameAt } from "./timelineMath";
+import { clipAtSec, clipStartsSec, scrollSecForOffset, rulerLabelSec, totalSec, fpsOfClip, clipDurSec, sourceFrameAt, splitFrameOffset } from "./timelineMath";
 
 // AI 建议类型 → 简短中文标签（用于应用成功后的 toast 反馈，M2）
 function suggestionActionLabel(t: string): string {
@@ -888,12 +888,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     const clipIdx = clips.findIndex((c) => c.id === currentClip.id);
     if (clipIdx < 0) { setLastError("找不到片段"); clearErrorSoon(); return; }
     const offsetSec = centerSec - clipStarts[clipIdx]; // 中线在片段内的偏移(秒)
-    // 调速片段时间线时长 = 源时长/speed，故时间线偏移需乘 speed 才能得到源内帧偏移(H1)
-    const offsetWithin = Math.round(offsetSec * (currentClip.speed ?? 1) * currentFps);
-    const clipLen = currentClip.freeze_duration_sec
-      ? Math.ceil(currentClip.freeze_duration_sec * currentFps - 1e-7)
-      : currentClip.out_frame - currentClip.in_frame;
-    if (offsetWithin <= 0 || offsetWithin >= clipLen) {
+    const offsetWithin = splitFrameOffset(currentClip, currentFps, offsetSec);
+    if (offsetWithin === null) {
       setLastError("分割位置无效（中线在片段边界上）");
       clearErrorSoon();
       return;
@@ -1888,10 +1884,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       // v3.8 R2: 消费 splitClip 返回的 warning 字段，与 handleSplit 路径一致
       let editWarning: string | undefined;
       if (type === "suggest_split" && atSec != null) {
-        // 调速片段的源帧偏移 = 时间线秒 × speed × fps（与 handleSplit 一致）
-        const offsetFrame = Math.round(atSec * (currentClip.speed ?? 1) * currentFps);
-        // 边界校验：分割位置必须在 clip 帧范围内(P1-3)
-        if (offsetFrame <= (currentClip.in_frame ?? 0) || offsetFrame >= (currentClip.out_frame ?? 0)) {
+        const offsetFrame = splitFrameOffset(currentClip, currentFps, atSec);
+        if (offsetFrame === null) {
           setLastError("分割位置无效");
           clearErrorSoon();
           return;

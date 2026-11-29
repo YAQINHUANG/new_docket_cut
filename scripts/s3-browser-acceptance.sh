@@ -108,3 +108,32 @@ print(json.dumps({'video': '480x854 25fps 99 frames H264', 'audio': 'AAC 48000 s
                   'duration': probe['format']['duration'], 'pixel_times': times, 'pixels': pixels,
                   'silent_1_8': silence, 'tone_2_0': tone, 'sha256': digest}))
 PYTHON
+
+python3 - "$out/review-freeze.mp4" <<'PYTHON'
+import hashlib
+import json
+import subprocess
+import sys
+
+path = sys.argv[1]
+probe = json.loads(subprocess.check_output([
+    'ffprobe', '-v', 'error', '-show_streams', '-show_format', '-of', 'json', path,
+]))
+video, audio = probe['streams']
+assert (video['codec_name'], video['avg_frame_rate'], int(video['nb_frames'])) == ('h264', '25/1', 50), video
+assert float(video['duration']) == 2, video
+assert audio['codec_name'] == 'aac', audio
+raw = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', path, '-map', '0:v:0',
+                              '-vf', 'crop=2:2,scale=1:1', '-threads', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'])
+pixels = list(zip(raw[::3], raw[1::3], raw[2::3]))
+assert len(pixels) == 50, len(pixels)
+is_blue = lambda p: p[0] < 30 and p[2] > 220
+is_red = lambda p: p[0] > 220 and p[2] < 30
+assert all(map(is_blue, pixels[:25])), pixels
+assert all(map(is_red, pixels[25:37])), pixels
+assert all(map(is_blue, pixels[38:])), pixels
+with open(path, 'rb') as clip:
+    digest = hashlib.sha256(clip.read()).hexdigest()
+print(json.dumps({'review_video': 'H264 25fps 50 frames', 'duration': video['duration'],
+                  'hold_blue_frames': 25, 'normal_2x_frames': 25, 'first_normal_frame': pixels[25], 'sha256': digest}))
+PYTHON

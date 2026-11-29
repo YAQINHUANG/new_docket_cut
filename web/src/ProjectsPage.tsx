@@ -7,7 +7,8 @@ export function ProjectsPage({ onOpen, onLogout }: { onOpen: (id: number) => voi
   const [projects, setProjects] = useState<Project[]>([]);
   const [archived, setArchived] = useState<Project[]>([]);
   const [name, setName] = useState("");
-  const [editingId, setEditingId] = useState<number | null>(null);
+  const [renameIntent, setRenameIntent] = useState<{ id: number; epoch: string } | null>(null);
+  const renameInFlight = useRef(false);
   const [editName, setEditName] = useState("");
   const [err, setErr] = useState("");
   const [cleanupNotice, setCleanupNotice] = useState("");
@@ -52,14 +53,38 @@ export function ProjectsPage({ onOpen, onLogout }: { onOpen: (id: number) => voi
     }
   }
 
-  async function handleRename(p: Project) {
+  function beginRename(project: Project) {
+    if (renameInFlight.current) return;
+    if (project.history_epoch === undefined) {
+      setErr("暂时无法确认项目历史，请刷新列表后重新改名。");
+      void refresh();
+      return;
+    }
+    setRenameIntent({ id: project.id, epoch: project.history_epoch });
+    setEditName(project.name);
+    setErr("");
+  }
+
+  async function handleRename() {
+    if (!renameIntent || renameInFlight.current) return;
+    renameInFlight.current = true;
     try {
-      await renameProject(p.id, editName);
+      await renameProject(renameIntent.id, editName, renameIntent.epoch);
       if (!mountedRef.current) return;
-      setEditingId(null); setErr(""); refresh();
+      setRenameIntent(null);
+      setErr("");
+      await refresh();
     } catch (e) {
       if (!mountedRef.current) return;
-      setErr(formatError("重命名失败", "项目重命名失败。建议：刷新页面后重试，或检查名称是否重复。", e));
+      if (typeof e === "object" && e !== null && "code" in e && e.code === "history_epoch_conflict") {
+        setRenameIntent(null);
+        setErr("项目历史已更新，请核对当前名称后重新改名。");
+        await refresh();
+      } else {
+        setErr(formatError("重命名失败", "项目重命名失败。建议：刷新页面后重试，或检查名称是否重复。", e));
+      }
+    } finally {
+      renameInFlight.current = false;
     }
   }
 
@@ -123,16 +148,16 @@ export function ProjectsPage({ onOpen, onLogout }: { onOpen: (id: number) => voi
       </div>
       {projects.map((p) => (
         <div key={p.id} className="list-item" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          {editingId === p.id ? (
+          {renameIntent?.id === p.id ? (
             <>
               <input value={editName} onChange={(e) => setEditName(e.target.value)} autoFocus
-                onKeyDown={(e) => e.key === "Enter" && handleRename(p)} style={{ flex: 1 }} />
-              <button onClick={() => handleRename(p)} style={{ fontSize: 11 }} title="确认重命名">确定</button>
+                onKeyDown={(e) => e.key === "Enter" && handleRename()} style={{ flex: 1 }} />
+              <button onClick={() => handleRename()} style={{ fontSize: 11 }} title="确认重命名">确定</button>
             </>
           ) : (
             <>
               <span style={{ flex: 1, cursor: "pointer" }} onClick={() => onOpen(p.id)}>{p.name}</span>
-              <button onClick={() => { setEditingId(p.id); setEditName(p.name); }} style={{ fontSize: 11 }} title="重命名项目">重命名</button>
+              <button onClick={() => beginRename(p)} style={{ fontSize: 11 }} title="重命名项目">重命名</button>
               <button onClick={() => handleDuplicate(p)} style={{ fontSize: 11 }} title="复制项目">复制</button>
               {confirmingId === p.id ? (
                 <>

@@ -52,17 +52,26 @@ type ExportClipV2 struct {
 	CmdFile   string // sendcmd 命令文件路径（有色彩关键帧时由 GenerateSendcmdFiles 设置）
 }
 
-func (clip ExportClipV2) DurationSec(speed float64) float64 {
+func (clip ExportClipV2) DurationSec() float64 {
 	if clip.FreezeDurationSec > 0 {
 		return clip.FreezeDurationSec
 	}
-	return (clip.OutSec - clip.InSec) / speed
+	return (clip.OutSec - clip.InSec) / clip.playbackSpeed()
+}
+
+func (clip ExportClipV2) playbackSpeed() float64 {
+	if clip.FreezeDurationSec > 0 {
+		return 1
+	}
+	return nz(clip.Speed, 1)
 }
 
 func (clip ExportClipV2) writeVideoTiming(fc *strings.Builder, speed float64, fps int) {
 	if clip.FreezeDurationSec > 0 {
-		fmt.Fprintf(fc, ",trim=end_frame=1,tpad=stop_mode=clone:stop_duration=%s,fps=%d,trim=duration=%s",
-			trimNum(clip.FreezeDurationSec), fps, trimNum(clip.FreezeDurationSec))
+		// A trimmed one-frame input may discard tpad at EOF. Generate the
+		// exact held frame count with explicit timestamps on the output grid.
+		frames := max(1, int(math.Ceil(clip.FreezeDurationSec*float64(fps)-1e-7)))
+		fmt.Fprintf(fc, ",trim=end_frame=1,loop=loop=%d:size=1:start=0,settb=expr=1/%d,setpts=N", frames-1, fps)
 	} else if speed != 1 {
 		fmt.Fprintf(fc, ",setpts=PTS/%s", trimNum(speed))
 	}
@@ -150,8 +159,8 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		}
 		base := fitScaleGo(srcW, srcH, o.OutW, o.OutH, c.FitMode) * scale
 		sw, sh := clampDims(int(float64(srcW)*base), int(float64(srcH)*base), maxIntermediateDim)
-		speed := nz(c.Speed, 1.0)
-		dur0 := c.DurationSec(speed) // 调速后实际时长
+		speed := c.playbackSpeed()
+		dur0 := c.DurationSec() // 调速后实际时长
 		// 背景：blur 模式用源视频模糊版，否则用黑底
 		if c.FitMode == "blur" {
 			// 模糊背景沿用预览的等比覆盖，略放大后从中心裁切。
@@ -174,7 +183,9 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		// 视频链：trim → setpts(归零) → setpts(调速) → fps → flip → scale → reverse → eq(色彩) → rotate
 		fmt.Fprintf(&fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS", i, trimNum(c.InSec), trimNum(c.OutSec))
 		c.writeVideoTiming(&fc, speed, o.Fps)
-		fmt.Fprintf(&fc, ",fps=%d", o.Fps)
+		if c.FreezeDurationSec == 0 {
+			fmt.Fprintf(&fc, ",fps=%d", o.Fps)
+		}
 		if c.FlipH {
 			fc.WriteString(",hflip")
 		}
@@ -479,8 +490,7 @@ func GenerateSendcmdFiles(clips []ExportClipV2, cmdDir string, fps int) error {
 		if !hasColorKeyframes(c.Keyframes) && !geometry.position && !geometry.scale && !geometry.rotation {
 			continue
 		}
-		speed := nz(c.Speed, 1.0)
-		dur0 := c.DurationSec(speed) // 调速后实际时长（sendcmd 时间轴）
+		dur0 := c.DurationSec() // 调速后实际时长（sendcmd 时间轴）
 		if dur0 <= 0 {
 			continue
 		}

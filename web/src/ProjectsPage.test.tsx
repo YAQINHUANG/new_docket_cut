@@ -17,6 +17,27 @@ vi.mock("./api", () => ({
 describe("ProjectsPage", () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
+  it("拒绝陈旧改名后读回名称，只有新确认才使用新历史代际", async () => {
+    const list = vi.mocked(api.listProjects);
+    list.mockResolvedValueOnce([{ id: 1, name: "旧列表名称", history_epoch: "4" }])
+      .mockResolvedValueOnce([{ id: 1, name: "撤销后的名称", history_epoch: "5" }])
+      .mockResolvedValueOnce([{ id: 1, name: "新确认名称", history_epoch: "5" }]);
+    vi.mocked(api.renameProject).mockRejectedValueOnce({ code: "history_epoch_conflict" });
+    render(<ProjectsPage onOpen={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "重命名" }));
+    fireEvent.change(screen.getByDisplayValue("旧列表名称"), { target: { value: "旧意图" } });
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+    expect(await screen.findByText("撤销后的名称")).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("项目历史已更新");
+    expect(api.renameProject).toHaveBeenCalledExactlyOnceWith(1, "旧意图", "4");
+    expect(screen.queryByDisplayValue("旧意图")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "重命名" }));
+    fireEvent.change(screen.getByDisplayValue("撤销后的名称"), { target: { value: "新确认名称" } });
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+    expect(await screen.findByText("新确认名称")).toBeVisible();
+    expect(api.renameProject).toHaveBeenNthCalledWith(2, 1, "新确认名称", "5");
+  });
+
   it("lists projects and opens one", async () => {
     const onOpen = vi.fn();
     render(<ProjectsPage onOpen={onOpen} />);

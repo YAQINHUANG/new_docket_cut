@@ -61,10 +61,23 @@ export const fpsOfClip = (clip: Clip, sources: Source[]): number => {
   return fpsOf(sources, clip.source_id);
 };
 
-// 单段在时间线上的时长(秒)。调速片段时长 = 帧时长 / speed。
+// A held frame uses its recorded FPS and explicit timeline duration, regardless of stored speed.
+function playbackFrameRate(clip: Clip, fps: number): number {
+  return fps * (!clip.freeze_duration_sec && clip.speed && clip.speed > 0 ? clip.speed : 1);
+}
+
 export function clipDurSec(clip: Clip, sources: Source[]): number {
-  const speed = clip.speed && clip.speed > 0 ? clip.speed : 1;
-  return clip.freeze_duration_sec || (clip.out_frame - clip.in_frame) / fpsOfClip(clip, sources) / speed;
+  return clip.freeze_duration_sec || (clip.out_frame - clip.in_frame) / playbackFrameRate(clip, fpsOfClip(clip, sources));
+}
+
+export function splitFrameOffset(clip: Clip, fps: number, offsetSec: number): number | null {
+  const offset = Math.round(offsetSec * playbackFrameRate(clip, fps));
+  if (!Number.isFinite(offset) || offset <= 0) return null;
+  if (clip.freeze_duration_sec) {
+    const splitSec = offset / fps;
+    return splitSec >= 0.04 && clip.freeze_duration_sec - splitSec >= 0.04 - 1e-9 ? offset : null;
+  }
+  return offset < clip.out_frame - clip.in_frame ? offset : null;
 }
 // 源帧是半开区间 [in, out)。倒放从最后一帧开始；定格始终选同一源帧。
 export function sourceFrameAt(clip: Clip, offsetSec: number, fps: number): number {
@@ -110,7 +123,7 @@ export function stepFrameSec(clips: Clip[], sources: Source[], sec: number, fram
   const clipIndex = clips.indexOf(current);
   const clip = current;
   const length = frameLength(clip, sources);
-  const offset = Math.max(0, (sec - starts[clipIndex]) * fpsOfClip(clip, sources) * (clip.speed && clip.speed > 0 ? clip.speed : 1));
+  const offset = Math.max(0, (sec - starts[clipIndex]) * playbackFrameRate(clip, fpsOfClip(clip, sources)));
   // 浮点误差不会把整帧边界视作上一帧。
   const frame = frames > 0 ? Math.floor(offset + 1e-7) : Math.ceil(offset - 1e-7);
   let target = Math.min(length, frame) + frames;
@@ -125,7 +138,7 @@ export function stepFrameSec(clips: Clip[], sources: Source[], sec: number, fram
   }
   const dest = clips[i];
   const last = Math.max(0, frameLength(dest, sources) - 1);
-  return starts[i] + Math.min(last, Math.max(target, 0)) / (fpsOfClip(dest, sources) * (dest.speed && dest.speed > 0 ? dest.speed : 1));
+  return starts[i] + Math.min(last, Math.max(target, 0)) / playbackFrameRate(dest, fpsOfClip(dest, sources));
 }
 // 秒 ↔ 像素（秒为连续量，不取整）。
 export const secToX = (sec: number, pxPerSec: number, scrollSec: number) => (sec - scrollSec) * pxPerSec;

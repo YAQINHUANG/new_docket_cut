@@ -351,6 +351,31 @@ func TestS3RealExportMatrix(t *testing.T) {
 		}
 	})
 
+	t.Run("split-2x-hold-preserves-the-export-cut-frame", func(t *testing.T) {
+		base, pid := create(t)
+		source := add(t, pid, base, scene)
+		s3Edit(t, client, base, http.MethodPost, fmt.Sprintf("/clips/%d/freeze", source.ID), `{"frame":30,"duration_sec":1}`, 200)
+		parts := readHistoryHTTP(t, client, base+"/clips").Clips
+		s3Edit(t, client, base, http.MethodPost, fmt.Sprintf("/clips/%d/delete", parts[0].ID), "", 200)
+		s3Edit(t, client, base, http.MethodPost, fmt.Sprintf("/clips/%d/delete", parts[2].ID), "", 200)
+		s3Edit(t, client, base, http.MethodPatch, fmt.Sprintf("/clips/%d/speed", parts[1].ID), `{"speed":2}`, 200)
+		s3Edit(t, client, base, http.MethodPost, "/clips/split", fmt.Sprintf(`{"clip_id":%d,"offset":15}`, parts[1].ID), 200)
+		s3Edit(t, client, base, http.MethodPost, "/clips", fmt.Sprintf(`{"source_id":%d}`, source.SourceID), 201)
+		result := readHistoryHTTP(t, client, base+"/clips").Clips
+		s3Edit(t, client, base, http.MethodPatch, fmt.Sprintf("/clips/%d/speed", result[2].ID), `{"speed":2}`, 200)
+		path := render(t, base, pid, 854, 480, 2)
+		meta, err := media.Probe(t.Context(), "ffprobe", path)
+		if err != nil || meta.FrameCount != 50 {
+			t.Fatalf("2-second render must contain 50 frames: %+v %v", meta, err)
+		}
+		for _, sample := range []struct{ at, color string }{
+			{"0.00", "blue"}, {"0.56", "blue"}, {"0.60", "blue"}, {"0.96", "blue"},
+			{"1.00", "red"}, {"1.32", "red"}, {"1.76", "blue"},
+		} {
+			s3AssertColor(t, s3RGB(t, path, sample.at), 50, 50, sample.color)
+		}
+	})
+
 	t.Run("reverse-preview-product-and-export", func(t *testing.T) {
 		base, pid := create(t)
 		mediaPath := filepath.Join(root, "reverse-colors.mp4")
