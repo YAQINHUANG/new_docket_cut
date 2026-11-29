@@ -441,7 +441,7 @@ try {
   await page.getByPlaceholder('用户名').fill('s3');
   await page.getByPlaceholder('密码').fill('s3-local-test');
   await page.getByRole('button', { name: '登录', exact: true }).click();
-  run = await setup(runName, feedbackCheck ? [1] : [1, 2, 3, 4]);
+  run = await setup(runName, [1, 2, 3, 4]);
   load = feedbackCheck ? run : await setup(loadName, [5]);
   raw.fixture = run.entries;
   if (!feedbackCheck) {
