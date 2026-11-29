@@ -835,6 +835,42 @@ describe("PreviewPlayer 进度条 (Task 2)", () => {
     expect(onSeek).toHaveBeenCalledWith(2.5);
   });
 
+  it.each(["pointerUp", "pointerCancel", "lostPointerCapture"] as const)(
+    "进度条请求门控在 %s 后恢复，连续手势忽略迟到的捕获事件",
+    end => {
+      const onSeekSec = vi.fn();
+      const onProgressDraggingChange = vi.fn();
+      render(<PreviewPlayer {...baseProps} showProgress onSeekSec={onSeekSec}
+        onProgressDraggingChange={onProgressDraggingChange} />);
+      const bar = screen.getByRole("slider", { name: "进度" });
+      bar.getBoundingClientRect = vi.fn(() => new DOMRect(0, 0, 100, 6));
+      let captured: number | null = null;
+      bar.setPointerCapture = id => { captured = id; };
+      bar.hasPointerCapture = id => captured === id;
+      bar.releasePointerCapture = id => { if (captured === id) captured = null; };
+
+      fireEvent.pointerDown(bar, { pointerId: 1, clientX: 0 });
+      expect(onProgressDraggingChange.mock.calls).toEqual([[true]]);
+      expect(onProgressDraggingChange.mock.invocationCallOrder[0]).toBeLessThan(onSeekSec.mock.invocationCallOrder[0]);
+      fireEvent.pointerDown(bar, { pointerId: 2, clientX: 20 });
+      fireEvent.pointerCancel(bar, { pointerId: 2 });
+      expect(onProgressDraggingChange.mock.calls).toEqual([[true]]);
+
+      if (end === "lostPointerCapture") captured = null;
+      fireEvent[end](bar, { pointerId: 1 });
+      expect(onProgressDraggingChange.mock.calls).toEqual([[true], [false]]);
+
+      fireEvent.pointerDown(bar, { pointerId: 1, clientX: 10 });
+      fireEvent.lostPointerCapture(bar, { pointerId: 1 });
+      fireEvent.pointerMove(bar, { pointerId: 1, clientX: 80 });
+      expect(onProgressDraggingChange.mock.calls).toEqual([[true], [false], [true]]);
+      expect(onSeekSec).toHaveBeenLastCalledWith(4);
+      fireEvent.pointerUp(bar, { pointerId: 1 });
+      fireEvent.lostPointerCapture(bar, { pointerId: 1 });
+      expect(onProgressDraggingChange.mock.calls).toEqual([[true], [false], [true], [false]]);
+    },
+  );
+
   it("进度条 width 反映 currentSec 占 totalSec 的百分比", () => {
     // currentSec=2.5, total=5s → 50%
     render(

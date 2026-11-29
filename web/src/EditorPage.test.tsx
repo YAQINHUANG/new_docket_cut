@@ -3880,6 +3880,42 @@ describe("EditorPage F5 统一弱网与滚动状态", () => {
     },
   );
 
+  it("预览进度条请求门控复用弱网时间线策略，兼容独立的时间线手势", async () => {
+    const connection = Object.assign(new EventTarget(), { effectiveType: "3g", rtt: 260 });
+    Object.defineProperty(navigator, "connection", { configurable: true, value: connection });
+    mockTotalSec.mockReturnValue(6);
+    mockListClips.mockReset().mockResolvedValue({ clips: [TEST_CLIP], aspect_ratio: "16:9" });
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(previewPropsHolder.current!.clips).toHaveLength(1));
+    act(() => (previewPropsHolder.current!.onPreviewReady as () => void)());
+    const progress = (active: boolean) => (previewPropsHolder.current!.onProgressDraggingChange as (a: boolean) => void)(active);
+    const timeline = (active: boolean) => (timelinePropsHolder.current!.onScrubbingChange as (a: boolean) => void)(active);
+    const expectGates = (strip: boolean, preview: boolean) => {
+      expect(timelinePropsHolder.current!.deferMediaRequests).toBe(strip);
+      expect(previewPropsHolder.current!.deferMediaRequests).toBe(preview);
+    };
+    expectGates(false, false);
+    act(() => progress(true));
+    expectGates(true, false);
+    act(() => { timeline(true); progress(false); });
+    expectGates(true, true);
+    act(() => timeline(false));
+    expectGates(false, false);
+    act(() => progress(true));
+    expectGates(true, false);
+    act(() => {
+      Object.assign(connection, { effectiveType: "4g", rtt: 50 });
+      connection.dispatchEvent(new Event("change"));
+    });
+    expectGates(false, false);
+    act(() => {
+      progress(false);
+      Object.assign(connection, { effectiveType: "3g", rtt: 260 });
+      connection.dispatchEvent(new Event("change"));
+    });
+    expectGates(false, false);
+  });
+
   it("弱网下优先加载预览并延迟活动手势的媒体请求，松手后恢复", async () => {
     mockTotalSec.mockReturnValue(6);
     const connection = Object.assign(new EventTarget(), { effectiveType: "4g", rtt: 50 });

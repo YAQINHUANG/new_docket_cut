@@ -40,6 +40,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   tint = 0,
   keyframes = [],
   showProgress = false,
+  onProgressDraggingChange,
   transformMode = 'off' as const,
   onToggleTransformMode,
   onPreviewReady,
@@ -71,6 +72,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   tint?: number;
   keyframes?: Keyframe[];
   showProgress?: boolean;
+  onProgressDraggingChange?: (active: boolean) => void;
   transformMode?: 'off' | 'scale' | 'rotate';
   onToggleTransformMode?: (mode: 'off' | 'scale' | 'rotate') => void;
   onPreviewReady?: () => void;
@@ -597,48 +599,49 @@ export const PreviewPlayer = memo(function PreviewPlayer({
 
   // ---- 进度条拖动 seek (Task 2) ----
   // 进度条仅在 showProgress=true 时渲染；通过 onSeekSec 反向同步到 currentSec
-  const barRef = useRef<HTMLDivElement>(null);
-  // v4.4 P1-FE-4: 缓存进度条 getBoundingClientRect，pointermove 时复用避免每帧强制回流
-  const barRectRef = useRef<DOMRect | null>(null);
+  // 一个手势只接收其起始指针，并在移动时复用起始矩形。
+  const progressDrag = useRef<{ pointerId: number; rect: DOMRect } | null>(null);
   // 计算并触发 seek：按 clientX 在 bar 内的百分比 × total
-  const seekToPointer = (e: React.PointerEvent) => {
-    if (!barRef.current || total <= 0) return; // 除零防护：total=0 不触发 seek
-    const rect = barRectRef.current ?? barRef.current.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  const seekToPointer = (clientX: number, rect: DOMRect) => {
+    if (total <= 0 || rect.width <= 0) return;
+    const pct = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     onSeekSec(pct * total);
   };
-  const handleProgressDown = (e: React.PointerEvent) => {
+  const handleProgressDown = (e: React.PointerEvent<HTMLDivElement>) => {
     // stopPropagation 防止冒泡到 container 触发 transform 平移手势
     e.stopPropagation();
+    if (progressDrag.current) return;
+    const el = e.currentTarget;
+    const rect = el.getBoundingClientRect();
+    progressDrag.current = { pointerId: e.pointerId, rect };
     progressCancelled.current = false;
     setDragging(true);
+    onProgressDraggingChange?.(true);
     if (playing) onPlayingChange(false);
-    // v4.4 P1-FE-4: down 时缓存 rect，move 时复用，消除每帧 getBoundingClientRect 强制回流
-    barRectRef.current = barRef.current!.getBoundingClientRect();
     // setPointerCapture 在 jsdom/旧 WebView 可能不存在，特性检测后调用
-    const el = e.currentTarget as HTMLElement & {
-      setPointerCapture?: (id: number) => void;
-    };
     try { el.setPointerCapture?.(e.pointerId); } catch { /* no-op */ }
-    seekToPointer(e);
+    seekToPointer(e.clientX, rect);
   };
-  const handleProgressMove = (e: React.PointerEvent) => {
-    if (!dragging) return;
+  const handleProgressMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = progressDrag.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
     e.stopPropagation();
-    seekToPointer(e);
+    seekToPointer(e.clientX, drag.rect);
   };
-  const handleProgressUp = (e: React.PointerEvent) => {
+  const handleProgressUp = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
-    if (!barRectRef.current) return;
+    const drag = progressDrag.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const el = e.currentTarget;
+    // 连续手势可能复用同一个指针 ID。旧的丢失捕获事件不得结束已重新捕获的手势。
+    if (e.type === "lostpointercapture" && el.hasPointerCapture?.(e.pointerId)) return;
+    progressDrag.current = null;
     progressCancelled.current = e.type !== "pointerup";
     setDragging(false);
-    // v4.4 P1-FE-4: 清除缓存的 rect，防止跨手势/布局位移后使用 stale 值
-    barRectRef.current = null;
-    const el = e.currentTarget as HTMLElement & {
-      releasePointerCapture?: (id: number) => void;
-    };
-    try { el.releasePointerCapture?.(e.pointerId); } catch { /* no-op */ }
+    onProgressDraggingChange?.(false);
+    if (e.type !== "lostpointercapture") {
+      try { el.releasePointerCapture?.(e.pointerId); } catch { /* no-op */ }
+    }
   };
 
   // ---- v2.8 切片95: 变换模式 30s 无操作自动退出 ----
@@ -943,7 +946,6 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       {/* 进度条 (Task 2)：仅在 showProgress 时渲染，控制条上方 bottom:42 避开按钮 */}
       {showProgress && (
         <div
-          ref={barRef}
           role="slider"
           aria-label="进度"
           aria-valuemin={0}

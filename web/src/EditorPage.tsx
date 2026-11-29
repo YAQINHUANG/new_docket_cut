@@ -143,6 +143,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const lowBandwidth = useLowBandwidth();
   const [timelineScrubbing, setTimelineScrubbing] = useState(false);
   const [timelineScrubCancelled, setTimelineScrubCancelled] = useState(false);
+  const [previewProgressDragging, setPreviewProgressDragging] = useState(false);
   const [previewReadyProject, setPreviewReadyProject] = useState<number>();
   const previewReadyProjectRef = useRef<number>(undefined);
   const deferredPreviewReads = useRef<{ projectId: number; read: () => void } | null>(null);
@@ -2551,6 +2552,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           fps={currentFps}
           aspect={aspect}
           onSeekSec={handlePreviewSeekSec}
+          onProgressDraggingChange={setPreviewProgressDragging}
           scrubbing={timelineScrubbing}
           scrubCancelled={timelineScrubCancelled}
           seekFeedbackEnabled={online && showPreview && !historyBusy && !historyRefreshFailed}
@@ -2599,7 +2601,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         projectId={projectId}
         onScroll={handleTimelineScroll}
         onScrubbingChange={handleTimelineScrubbing}
-        deferMediaRequests={waitingForInitialPreview || (lowBandwidth && timelineScrubbing)}
+        deferMediaRequests={waitingForInitialPreview || (lowBandwidth && (timelineScrubbing || previewProgressDragging))}
         onZoom={handleTimelineZoom}
         multiSelectMode={multiSelectMode}
         selectedClipIds={selectedClipIds}
