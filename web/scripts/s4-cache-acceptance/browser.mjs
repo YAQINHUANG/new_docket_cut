@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -569,7 +570,20 @@ async function checkExportCpu(spec) {
   await calibrateContinuity();
   const server = Number(process.env.S4_CACHE_SERVER_PID);
   const clockTicks = await clockTicksPerSecond();
+  let attempted = 0;
+  if (process.env.S4_CPU_CONTINUATION) {
+    const input = await readFile(process.env.S4_CPU_CONTINUATION);
+    const previous = JSON.parse(input);
+    assert.deepEqual(previous.cpuPlan, cpuPlan);
+    assert.deepEqual(previous.profile, profile);
+    assert(previous.playback.length > 0 && previous.playback.length < cpuPlan.arms.length);
+    assert(previous.playback.every((row, index) => row.continuity?.done && row.repeat === index && row.arm === cpuPlan.arms[index]));
+    attempted = previous.playback.length;
+    raw.continuation = { attempted, previousTraceSHA256: createHash('sha256').update(input).digest('hex') };
+    await checkpoint();
+  }
   for (const [repeat, arm] of cpuPlan.arms.entries()) {
+    if (repeat < attempted) continue;
     await open(page, runName);
     const anchor = await observe(spec(3, 80, { kind: 'play-anchor', load: 'idle', repeat }), () => drag(timeAt(3, 80)));
     // Stationary proof only. Neither PNG capture nor canvas pixel reading runs during playback.
@@ -588,7 +602,7 @@ async function checkExportCpu(spec) {
     const pinned = arm === 'one-cpu' ? await restrictEncoder(encoder, server) : null;
     await sleep(Math.max(0, detected + cpuPlan.settleMs - Date.now()));
     await playContinuity('export', 3, repeat, anchor, { arm, server, encoder, pinned, clockTicks, probe, before });
-    await worker.getByRole('button', { name: '取消导出', exact: true }).click();
+    await worker.getByRole('button', { name: '取消当前导出任务，当前进度将丢失', exact: true }).click();
     await worker.getByRole('button', { name: '确认取消导出，当前进度将丢失', exact: true }).click();
     const done = await until(async () => {
       const job = await status();
