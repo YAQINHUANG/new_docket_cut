@@ -5,6 +5,8 @@ import { pinchZoom, stripTileIndex, thumbSlots,
   zoomAnchorScrollSec, dragScrollSec, fpsOfClip, snapSec, totalSec } from "./timelineMath";
 import { hapticLight } from "./native";
 
+const FRAMES_PER_SHEET = 100;
+const MAX_TIMELINE_SHEETS = 64;
 const STEP_GEARS = [1, 5, 10, 30, 60]; // 时间线步进档位(帧)，与预览区一致可调
 
 export interface ClipData {
@@ -14,6 +16,9 @@ export interface ClipData {
   out_frame: number;
   sort_order: number;
   group_id?: number;
+  speed?: number;
+  reverse?: boolean;
+  freeze_duration_sec?: number;
 }
 
 interface TimelineProps {
@@ -287,18 +292,23 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     }
   }, [clips, sources, projectId, deferMediaRequests]);
 
-  const getSheet = useCallback((sid: number, sheet: number): HTMLImageElement | null => {
+  const getSheet = useCallback((sid: number, sheet: number, revision?: string): HTMLImageElement | null => {
     const name = `strip_${String(sheet).padStart(3, "0")}.jpg`;
-    const url = apiUrl(`/api/projects/${projectId}/sources/${sid}/strip/${name}`);
-    let img = imgCache.current.get(url);
+    const path = revision === undefined ? `strip/${name}` : `frame-strip/${sheet}`;
+    const url = apiUrl(`/api/projects/${projectId}/sources/${sid}/${path}`);
+    const key = revision === undefined ? url : `${url}#${revision}`;
+    let img = imgCache.current.get(key);
     if (!img) {
       if (deferRequestsRef.current) return null;
       img = new Image();
       // 图片异步加载完成后触发重绘，但需检查组件是否已卸载 (F12)
       img.onload = () => { if (mountedRef.current) setImgVersion((v) => v + 1); };
-      img.onerror = () => {};
+      imgCache.current.set(key, img);
+      if (imgCache.current.size > MAX_TIMELINE_SHEETS) {
+        const oldest = imgCache.current.keys().next().value;
+        if (oldest !== undefined) imgCache.current.delete(oldest);
+      }
       img.src = url;
-      imgCache.current.set(url, img);
       return null;
     }
     return img.complete && img.naturalWidth > 0 ? img : null;
@@ -388,14 +398,34 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
           sctx.drawImage(img, col * tw, row * th, tw, th, segX, top, thumbW, bh);
         }
       }
+      // Draw the true source frame in each visible frame slot once the
+      // timeline has room to show individual frames. Coarse sheets stay
+      // visible while the precise sheet is loading.
+      const source = sources.find(s => s.id === c.source_id);
+      const clipFps = fpsOfClip(c, sources);
+      const frameWidth = pxPerSecond / (clipFps * (c.speed ?? 1));
+      if (source?.status === "ready" && frameWidth >= 16 && !c.freeze_duration_sec) {
+        const sourceFps = source.fps && source.fps <= 120 ? source.fps : clipFps;
+        const first = Math.max(0, Math.floor(-xClip / frameWidth));
+        const end = Math.min(c.out_frame - c.in_frame, Math.ceil((W + 2 * MARGIN_PX - xClip) / frameWidth));
+        for (let i = first; i < end; i++) {
+          const clipFrame = c.reverse ? c.out_frame - 1 - i : c.in_frame + i;
+          const sourceFrame = Math.round(clipFrame * sourceFps / clipFps);
+          const tile = sourceFrame % FRAMES_PER_SHEET;
+          const img = getSheet(c.source_id, Math.floor(sourceFrame / FRAMES_PER_SHEET), source.quick_hash || source.proxy_path || "");
+          if (!img) continue;
+          const tw = img.naturalWidth / 10;
+          const th = img.naturalHeight / 10;
+          sctx.drawImage(img, (tile % 10) * tw, Math.floor(tile / 10) * th, tw, th, xClip + i * frameWidth, top, frameWidth, bh);
+        }
+      }
       sctx.restore();
 
       // 绘制波形 (L-04)
       const waveData = waveformCache.current.get(c.source_id);
       if (waveData && waveData.length > 0) {
-        const src = sources.find(s => s.id === c.source_id);
-        const srcDur = src?.duration_sec ?? 0;
-        const srcFps = fpsOfClip(c, sources);
+        const srcDur = source?.duration_sec ?? 0;
+        const srcFps = clipFps;
         let startIdx = 0, endIdx = waveData.length;
         if (srcDur > 0 && srcFps > 0) {
           const inSec = c.in_frame / srcFps;

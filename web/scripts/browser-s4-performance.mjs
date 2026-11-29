@@ -24,7 +24,7 @@ const result = { version: browser.version(), media: Object.fromEntries(await Pro
 const traffic = [];
 const requests = new Map();
 await cdp.send('Network.enable');
-const isMedia = path => path.startsWith('/files/') || path.includes('reverse-preview') || /\/(thumb|strip|frame|waveform)(\/|$)/.test(path);
+const isMedia = path => path.startsWith('/files/') || path.includes('reverse-preview') || /\/(thumb|strip|frame|frame-strip|waveform)(\/|$)/.test(path);
 cdp.on('Network.requestWillBeSent', e => {
   const path = new URL(e.request.url).pathname;
   if (!isMedia(path)) return;
@@ -84,7 +84,8 @@ await page.addInitScript(() => {
     video.requestVideoFrameCallback((_, frame) => {
       const active = observation;
       window.s4Inspection = { time: frame.mediaTime, currentTime: video.currentTime, seeking: video.seeking, visibility: document.visibilityState };
-      if (active && document.visibilityState === 'visible' && video.videoWidth > 0 &&
+      if (active?.start !== undefined && frame.expectedDisplayTime >= active.start &&
+          (!active.playing || !video.paused) && document.visibilityState === 'visible' && video.videoWidth > 0 &&
           video.getClientRects().length && getComputedStyle(video).visibility === 'visible' &&
           (!active.src || video.currentSrc.includes(active.src)) && Math.abs(frame.mediaTime - active.target) <= active.tolerance) {
         painter.drawImage(video, video.videoWidth / 2 - 1, video.videoHeight / 2 - 1, 2, 2, 0, 0, 1, 1);
@@ -112,8 +113,13 @@ await page.addInitScript(() => {
     }
   };
   new MutationObserver(attach).observe(document, { childList: true, subtree: true });
-  window.s4Arm = ({ target, tolerance, src, expected }) => {
-    observation = { target, tolerance, src, start: performance.now(), color: ([r, g, b]) => {
+  for (const event of ['click', 'pointerdown', 'pointerup']) {
+    document.addEventListener(event, () => {
+      if (observation?.event === event && observation.start === undefined) observation.start = performance.now();
+    }, true);
+  }
+  window.s4Arm = ({ target, tolerance, src, expected, event, playing }) => {
+    observation = { target, tolerance, src, event, playing, color: ([r, g, b]) => {
       if (expected === 'yellow') return r > 150 && g > 150 && b < 110;
       if (expected === 'cyan') return r < 110 && g > 150 && b > 150;
       if (expected === 'magenta') return r > 150 && g < 110 && b > 150;
@@ -124,7 +130,8 @@ await page.addInitScript(() => {
   };
   window.s4Frame = () => observation?.frame;
 });
-const arm = (target, expected, src, tolerance = 0.10) => page.evaluate(spec => window.s4Arm(spec), { target, expected, src, tolerance });
+const arm = (target, expected, src, tolerance = 0.10, event = 'pointerdown', playing = false) =>
+  page.evaluate(spec => window.s4Arm(spec), { target, expected, src, tolerance, event, playing });
 const actual = (timeout = 8000) => wait(() => page.evaluate(() => window.s4Frame()), 'correct displayed frame timed out', timeout);
 const preview = page.getByTestId('preview-area').locator('video').first();
 const live = () => preview.evaluate(v => ({ src: v.currentSrc.replace(/blob:.*/, 'blob:'), time: v.currentTime, paused: v.paused, ready: v.readyState, width: v.videoWidth }));
@@ -217,7 +224,7 @@ try {
       if (cache === 'warm') await page.getByRole('button', { name: '← 项目', exact: true }).click();
       const center = 430 / 2 / 60;
       await sample(result.opens, { network, cache, target: center }, async () => {
-        await arm(center, 'yellow', undefined, 0.17);
+        await arm(center, 'yellow', undefined, 0.17, 'click');
         await link.click();
       });
       await page.getByTestId('tab-cut').click();
@@ -243,6 +250,7 @@ try {
   result.playback.push(clock);
 
   stage = 'weak drag and frame trace';
+  await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
   const timeline = page.getByLabel(/时间线预览，显示/);
   const rectangle = await timeline.boundingBox();
   assert(rectangle);
@@ -267,7 +275,7 @@ try {
   const desired = releasedTarget < 60 ? releasedTarget : releasedTarget - 60;
   const color = releasedTarget < 60 ? desired < 20 ? 'yellow' : desired < 40 ? 'cyan' : 'magenta' : desired < 2 ? 'red' : desired < 4 ? 'green' : 'blue';
   await sample(result.drag, { releasedTarget, gestureRequests }, async () => {
-    await arm(desired, color, undefined, 0.24);
+    await arm(desired, color, undefined, 0.24, 'pointerup');
     await page.mouse.up();
   });
   stage = 'pinch';
@@ -299,8 +307,28 @@ try {
   const pixelsPerSecondBefore = markerBefore === null ? null : (markerBefore - rectangle.width / 2) / (markerSec - anchorBefore);
   const pixelsPerSecondAfter = markerAfter === null ? null : (markerAfter - rectangle.width / 2) / (markerSec - anchorAfter);
   result.pinch.push({ anchorBefore, anchorAfter, inputScale: 150 / 38, markerSec, markerBefore, markerAfter, pixelsPerSecondBefore, pixelsPerSecondAfter });
-  const stop = traffic.length;
-  result.pinch[0].mediaRequests = stop - begin - gestureRequests.length;
+  stage = 'exact adjacent filmstrip frames at high zoom';
+  try {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: touchAt(38) });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: touchAt(150) });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await seek(64);
+    const startSheet = traffic.length;
+    const colorsAtCut = await wait(async () => {
+      const colors = await timeline.evaluate(canvas => {
+        const paint = canvas.getContext('2d');
+        return [-13, 13].map(offset => Array.from(paint.getImageData(canvas.width / 2 + offset, 43, 1, 1).data.slice(0, 3)));
+      });
+      const [green, blue] = colors;
+      return green[1] > 180 && green[0] < 65 && green[2] < 65 &&
+        blue[2] > 180 && blue[0] < 65 && blue[1] < 65 && colors;
+    }, 'green frame 99 and blue frame 100 on visible timeline', 12000);
+    result.filmstrip = { target: Number(await progress.getAttribute('aria-valuenow')), colorsAtCut,
+      sheetRequests: traffic.slice(startSheet).filter(row => row.path.includes('/frame-strip/')) };
+  } catch (error) {
+    result.filmstrip = { error: error.message };
+  }
+  await cdp.send('Network.setCacheDisabled', { cacheDisabled: false });
   await cdp.send('Tracing.end');
   await traceDone;
   const structured = JSON.stringify({ traceEvents: trace });
@@ -335,7 +363,7 @@ try {
       for (const cache of ['cold', 'pause-replay']) {
         await sample(result.reverse, { network: limited ? 'limited' : 'normal', name, cache }, async () => {
           await seek(position);
-          await arm(0.23, expected, 'blob:', 0.23);
+          await arm(0.23, expected, 'blob:', 0.23, 'click', true);
           await play().click();
         }, 18000);
         if (await pause().isVisible()) await pause().click();

@@ -3839,7 +3839,7 @@ describe("EditorPage F5 统一弱网与滚动状态", () => {
   beforeEach(() => resetMocks());
   afterEach(() => { Reflect.deleteProperty(navigator, "connection"); });
 
-  it("仅弱网活动手势同时延迟时间线和预览，网络变化、播放与松手立即解除", async () => {
+  it("弱网下优先加载预览并延迟活动手势的媒体请求，松手后恢复", async () => {
     const connection = Object.assign(new EventTarget(), { effectiveType: "4g", rtt: 50 });
     Object.defineProperty(navigator, "connection", { configurable: true, value: connection });
     const subscribe = vi.spyOn(connection, "addEventListener");
@@ -3852,17 +3852,21 @@ describe("EditorPage F5 统一弱网与滚动状态", () => {
       expect(timelinePropsHolder.current!.deferMediaRequests).toBe(deferred);
       expect(previewPropsHolder.current!.deferMediaRequests).toBe(deferred);
     };
-    act(() => scroll(true));
+    act(() => { Object.assign(connection, { effectiveType: "3g" }); connection.dispatchEvent(new Event("change")); });
+    expect(timelinePropsHolder.current!.deferMediaRequests).toBe(true);
+    expect(previewPropsHolder.current!.deferMediaRequests).toBe(false);
+    act(() => (previewPropsHolder.current!.onPreviewReady as () => void)());
     expectDeferred(false);
-    for (const [effectiveType, rtt, deferred] of [["2g", 0, true], ["3g", 0, true], ["4g", 500, false], ["4g", 501, true]] as const) {
-      act(() => { Object.assign(connection, { effectiveType, rtt }); connection.dispatchEvent(new Event("change")); });
+    act(() => play(true));
+    act(() => scroll(true));
+    expect(previewPropsHolder.current!.playing).toBe(false);
+    expectDeferred(true);
+    for (const [effectiveType, rtt, downlink, deferred] of [["2g", 0, 3, true], ["3g", 0, 3, true],
+      ["4g", 100, 1.3, false], ["4g", 250, 2.1, true], ["4g", 500, 10, false], ["4g", 501, 10, true]] as const) {
+      act(() => { Object.assign(connection, { effectiveType, rtt, downlink }); connection.dispatchEvent(new Event("change")); });
       expectDeferred(deferred);
       expect(previewPropsHolder.current!.lowBandwidth).toBe(deferred);
     }
-    act(() => play(true));
-    expectDeferred(false);
-    act(() => play(false));
-    expectDeferred(true);
     act(() => scroll(false));
     expectDeferred(false);
     expect(subscribe.mock.calls.filter(call => call[0] === "change")).toHaveLength(1);
