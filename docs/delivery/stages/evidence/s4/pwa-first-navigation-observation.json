@@ -1,0 +1,389 @@
+{
+  "measurement": "One observed Chromium run through the original two-build harness steps and its first load wait",
+  "browser": "156.0.8078.79",
+  "playwrightCore": "1.65.1",
+  "browserExit": 0,
+  "source": {
+    "old": [
+      "70ae966470500f18f8ccaf9635133bc1b27825ae",
+      "622b507b4c6fb8b02deb6071946faa297bcb092c"
+    ],
+    "candidate": [
+      "0730e39280d473680e6cf99465a1c5aadde18a1a",
+      "8878d45a3ad96a96c8bf3fa2036daabb8222430b"
+    ],
+    "synthetic": true,
+    "network": "unthrottled loopback; no request interception or cache bypass"
+  },
+  "fixture": {
+    "path": "S4-long.mp4",
+    "sha256": "4c230084b6d9d5332eac40324126f4a62bcd6f2086417ed83e25253a50467845",
+    "bytes": 613500
+  },
+  "artifactSHA256": {
+    "baseline": {
+      "server": "ca6fd6e94f4bad209247bddf4ae3126294fa2450c4464a149d0e8cc1f5b5b7b4",
+      "dist/index.html": "0814d2adae0e7a325e98c8c27462b5754f4a83358e7dba5a13db0e16fd6a2847",
+      "dist/sw.js": "0fb394bb4ff922e8202580fd0b2f42dfdac87a0fec8cd364309511856b8c3e42",
+      "dist/assets/index-Cr67xGJ8.js": "264b8367c746c3e0cf826f527dc2be71f3b40d08e201519fccde4c111c63c257"
+    },
+    "candidate": {
+      "server": "2fee6e23b605ea3550c712bbe8279d329b15d0b9a23ea6ac9f80664125864b34",
+      "dist/index.html": "13c716912f731e69e0fa87901461b26ca702a19696e67356d0d9aea388d7b9c8",
+      "dist/sw.js": "afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e",
+      "dist/assets/index-IBkKYmYd.js": "d77ac0b9c19a22ad3c842546f16d9046e547568eb4b712328509faa58e2ea944"
+    }
+  },
+  "baselineArtifactNote": "All baseline static artifact hashes match the historical baseline manifest. The local rebuilt Go executable hash differs.",
+  "theOldChunksWithoutSW": {
+    "warmed": 404,
+    "notCached": 404
+  },
+  "navTiming": {
+    "responseStart": 10.599999999627471,
+    "responseEnd": 13.900000000372529,
+    "domInteractive": 43.700000000186265,
+    "domContentLoaded": 91.29999999981374,
+    "load": 91.70000000018626,
+    "workerStart": 2.7000000001862645
+  },
+  "serverAfterNavigation": [
+    {
+      "path": "/health",
+      "status": 200,
+      "ms": 28,
+      "bytes": 11
+    },
+    {
+      "path": "/",
+      "status": 200,
+      "ms": 17,
+      "bytes": 2637,
+      "entryInHtml": true
+    },
+    {
+      "path": "/sw.js",
+      "status": 200,
+      "ms": 18,
+      "bytes": 7140,
+      "sha256": "afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e"
+    },
+    {
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "ms": 26,
+      "bytes": 373378,
+      "sha256": "d77ac0b9c19a22ad3c842546f16d9046e547568eb4b712328509faa58e2ea944"
+    }
+  ],
+  "events": [
+    {
+      "msRelativeToGoto": -16700.9,
+      "type": "server-health-200",
+      "label": "baseline"
+    },
+    {
+      "msRelativeToGoto": -16672.3,
+      "type": "frame-committed",
+      "label": "old",
+      "path": "/"
+    },
+    {
+      "msRelativeToGoto": -16478.7,
+      "type": "worker-version",
+      "versionId": "0",
+      "status": "activated",
+      "running": "running",
+      "script": "/sw.js",
+      "controlledClientCount": 1
+    },
+    {
+      "msRelativeToGoto": -72.8,
+      "type": "server-health-200",
+      "label": "candidate"
+    },
+    {
+      "msRelativeToGoto": -67.3,
+      "type": "update-start"
+    },
+    {
+      "msRelativeToGoto": -50.6,
+      "type": "request",
+      "id": 74,
+      "owner": "page",
+      "path": "/assets/SourceLibrary-CzDeutRf.js",
+      "resource": "fetch",
+      "method": "GET"
+    },
+    {
+      "msRelativeToGoto": -48.6,
+      "type": "request",
+      "id": 75,
+      "owner": "worker",
+      "path": "/assets/SourceLibrary-CzDeutRf.js",
+      "resource": "fetch",
+      "method": "GET"
+    },
+    {
+      "msRelativeToGoto": -47.1,
+      "type": "response",
+      "id": 75,
+      "path": "/assets/SourceLibrary-CzDeutRf.js",
+      "status": 404,
+      "fromServiceWorker": false
+    },
+    {
+      "msRelativeToGoto": -45.8,
+      "type": "response",
+      "id": 74,
+      "path": "/assets/SourceLibrary-CzDeutRf.js",
+      "status": 404,
+      "fromServiceWorker": true
+    },
+    {
+      "msRelativeToGoto": 0,
+      "type": "goto-start",
+      "timeoutMs": 30000,
+      "waitUntil": "load"
+    },
+    {
+      "msRelativeToGoto": 7.1,
+      "type": "request",
+      "id": 76,
+      "owner": "navigation",
+      "path": "/",
+      "resource": "document",
+      "method": "GET"
+    },
+    {
+      "msRelativeToGoto": 10,
+      "type": "request",
+      "id": 77,
+      "owner": "worker",
+      "path": "/",
+      "resource": "fetch",
+      "method": "GET"
+    },
+    {
+      "msRelativeToGoto": 10,
+      "type": "worker-version",
+      "versionId": "0",
+      "status": "activated",
+      "running": "running",
+      "script": "/sw.js",
+      "controlledClientCount": 1
+    },
+    {
+      "msRelativeToGoto": 12,
+      "type": "response",
+      "id": 77,
+      "path": "/",
+      "status": 200,
+      "fromServiceWorker": false
+    },
+    {
+      "msRelativeToGoto": 12.9,
+      "type": "requestfinished",
+      "id": 77,
+      "path": "/"
+    },
+    {
+      "msRelativeToGoto": 17.7,
+      "type": "response",
+      "id": 76,
+      "path": "/",
+      "status": 200,
+      "fromServiceWorker": true
+    },
+    {
+      "msRelativeToGoto": 22.8,
+      "type": "frame-committed",
+      "label": "candidate",
+      "path": "/"
+    },
+    {
+      "msRelativeToGoto": 31.6,
+      "type": "request",
+      "id": 78,
+      "owner": "worker",
+      "path": "/assets/index-IBkKYmYd.js",
+      "resource": "fetch",
+      "method": "GET"
+    },
+    {
+      "msRelativeToGoto": 32.5,
+      "type": "request",
+      "id": 79,
+      "owner": "page",
+      "path": "/assets/index-IBkKYmYd.js",
+      "resource": "script",
+      "method": "GET"
+    },
+    {
+      "msRelativeToGoto": 32.5,
+      "type": "request",
+      "id": 80,
+      "owner": "page",
+      "path": "/assets/index-LfyvWChM.css",
+      "resource": "stylesheet",
+      "method": "GET"
+    },
+    {
+      "msRelativeToGoto": 34.6,
+      "type": "page-milestone",
+      "label": "candidate",
+      "event": "document-script",
+      "atDocumentMs": 24.5,
+      "readyState": "loading",
+      "controlled": true
+    },
+    {
+      "msRelativeToGoto": 34.6,
+      "type": "requestfinished",
+      "id": 76,
+      "path": "/"
+    },
+    {
+      "msRelativeToGoto": 34.7,
+      "type": "request",
+      "id": 81,
+      "owner": "worker",
+      "path": "/assets/index-LfyvWChM.css",
+      "resource": "fetch",
+      "method": "GET"
+    },
+    {
+      "msRelativeToGoto": 36.1,
+      "type": "response",
+      "id": 78,
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "fromServiceWorker": false
+    },
+    {
+      "msRelativeToGoto": 37.6,
+      "type": "response",
+      "id": 81,
+      "path": "/assets/index-LfyvWChM.css",
+      "status": 200,
+      "fromServiceWorker": false
+    },
+    {
+      "msRelativeToGoto": 42,
+      "type": "requestfinished",
+      "id": 78,
+      "path": "/assets/index-IBkKYmYd.js"
+    },
+    {
+      "msRelativeToGoto": 42,
+      "type": "requestfinished",
+      "id": 81,
+      "path": "/assets/index-LfyvWChM.css"
+    },
+    {
+      "msRelativeToGoto": 45.4,
+      "type": "response",
+      "id": 80,
+      "path": "/assets/index-LfyvWChM.css",
+      "status": 200,
+      "fromServiceWorker": true
+    },
+    {
+      "msRelativeToGoto": 45.8,
+      "type": "requestfinished",
+      "id": 80,
+      "path": "/assets/index-LfyvWChM.css"
+    },
+    {
+      "msRelativeToGoto": 50.9,
+      "type": "page-milestone",
+      "label": "candidate",
+      "event": "readystate",
+      "atDocumentMs": 44,
+      "readyState": "interactive",
+      "controlled": true
+    },
+    {
+      "msRelativeToGoto": 71.3,
+      "type": "response",
+      "id": 79,
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "fromServiceWorker": true
+    },
+    {
+      "msRelativeToGoto": 71.3,
+      "type": "requestfinished",
+      "id": 79,
+      "path": "/assets/index-IBkKYmYd.js"
+    },
+    {
+      "msRelativeToGoto": 96.7,
+      "type": "page-milestone",
+      "label": "candidate",
+      "event": "domcontentloaded",
+      "atDocumentMs": 91,
+      "readyState": "interactive",
+      "controlled": true
+    },
+    {
+      "msRelativeToGoto": 97.2,
+      "type": "chromium-lifecycle",
+      "label": "candidate",
+      "name": "DOMContentLoaded"
+    },
+    {
+      "msRelativeToGoto": 97.2,
+      "type": "page-milestone",
+      "label": "candidate",
+      "event": "readystate",
+      "atDocumentMs": 91.5,
+      "readyState": "complete",
+      "controlled": true
+    },
+    {
+      "msRelativeToGoto": 97.2,
+      "type": "page-milestone",
+      "label": "candidate",
+      "event": "load",
+      "atDocumentMs": 91.59999999962747,
+      "readyState": "complete",
+      "controlled": true
+    },
+    {
+      "msRelativeToGoto": 97.6,
+      "type": "goto-resolved",
+      "status": 200,
+      "fromServiceWorker": true
+    },
+    {
+      "msRelativeToGoto": 98,
+      "type": "chromium-lifecycle",
+      "label": "candidate",
+      "name": "load"
+    },
+    {
+      "msRelativeToGoto": 148.9,
+      "type": "candidate-entry-verified",
+      "entry": "index-IBkKYmYd.js"
+    },
+    {
+      "msRelativeToGoto": 509.7,
+      "type": "candidate-login-and-project-list-ready"
+    }
+  ],
+  "pollDiagnostic": [
+    "Playwright 1.65.1, installed poll callback executed in Node without launching Chromium.",
+    "async false returned false with 0 repolls. sync false scheduled 1 repoll."
+  ],
+  "observationLimits": [
+    "No candidate Service Worker activation was observed during this single run.",
+    "The raw observer labeled continuing past the Playwright wait as old-hot-chunk-ready. The label did not measure the response. The browser response was 404.",
+    "The prior navigation timeouts do not have equivalent frame, worker or new-tab network events. Their cause is still undetermined."
+  ],
+  "rawBrowserTraceSHA256": "ff9b31c32fdbb75494e228b9a2187b00bfd84619f4505ba8961d8ff6d8c82393",
+  "serverLogSHA256": {
+    "baseline": "54a8f48ae55430a452a5ed4a686831502b9e3f18e70a3f2715828a118048be95",
+    "candidate": "1a36be342d31ed985e92c525be0c9483cf907946130c31359adef30c6bb6f42c"
+  }
+}

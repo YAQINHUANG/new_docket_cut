@@ -1,0 +1,194 @@
+{
+  "measurement": "Retained cold-open trace excerpt from the prior real project-card Chromium synthetic run",
+  "head": "592358c21027dc2996889b702ad135d61226e1f0",
+  "tree": "810ff33a0dea78403a78e4145215b17aa99baff3",
+  "browser": "156.0.8078.79",
+  "profile": {
+    "offline": false,
+    "latency": 260,
+    "downloadThroughput": 307200,
+    "uploadThroughput": 163840,
+    "connectionType": "cellular3g"
+  },
+  "units": {
+    "latency": "ms",
+    "downloadThroughput": "bytes/s",
+    "uploadThroughput": "bytes/s"
+  },
+  "previewFile": {
+    "pathname": "/files/proxy/1_480.mp4",
+    "hashBefore": "29ff57c06f77b1d6ecd57685968c76a0055dd0fcb630533077bdef1e59df2d2f",
+    "programs": [],
+    "stream_groups": [],
+    "streams": [
+      {
+        "index": 0,
+        "codec_name": "h264",
+        "codec_type": "video",
+        "width": 854,
+        "height": 480,
+        "avg_frame_rate": "25/1"
+      },
+      {
+        "index": 1,
+        "codec_name": "aac",
+        "codec_type": "audio",
+        "sample_rate": "48000",
+        "channels": 1,
+        "avg_frame_rate": "0/0"
+      }
+    ],
+    "hashAfter": "29ff57c06f77b1d6ecd57685968c76a0055dd0fcb630533077bdef1e59df2d2f"
+  },
+  "secondRangeOffsetToTargetPacketEndBytes": 80407,
+  "samples": [
+    {
+      "load": "idle",
+      "correctFrameMs": 1483.0,
+      "correctPtsUs": 3560000,
+      "correctFramePixels": {
+        "ident": 1,
+        "frame": 89,
+        "levels": [
+          255,
+          0,
+          0,
+          255,
+          255,
+          0,
+          255,
+          0,
+          0,
+          0,
+          255,
+          0,
+          0
+        ]
+      },
+      "audio": {
+        "muted": false,
+        "volume": 1,
+        "webkitAudioDecodedByteCount": 7310
+      },
+      "screenshotSha256": "99923af9d0346b0fb14d590991daa79dc96b1d3a7a65fb4b8b5ebbdf3115b4dd",
+      "encoderBefore": null,
+      "encoderAfter": null,
+      "timeline": {
+        "targetWriteMs": 377.3,
+        "firstRangeDispatchMs": 362.86,
+        "firstRangeHeadersMs": 631.91,
+        "firstRangeBytesAtMetadataEvent": 35339,
+        "loadedmetadataMs": 747.3,
+        "secondRangeDispatchMs": 765.16,
+        "secondRangeHeadersMs": 1033.38,
+        "targetPacketEndMs": 1294.76,
+        "correctFrameMs": 1483.0
+      },
+      "rangeRequestsBeforeCorrect": [
+        {
+          "range": "bytes=0-",
+          "status": 206,
+          "contentRange": "bytes 0-2626143/2626144",
+          "dispatchMs": 362.86,
+          "initiator": "other",
+          "bodyBytesBeforeCorrect": 41339
+        },
+        {
+          "range": "bytes=327680-",
+          "status": 206,
+          "contentRange": "bytes 327680-2626143/2626144",
+          "dispatchMs": 765.16,
+          "initiator": "other",
+          "bodyBytesBeforeCorrect": 133120
+        }
+      ],
+      "firstEditorUpdateStatus": [
+        {
+          "visible": true,
+          "text": "正在加载项目…",
+          "label": null,
+          "role": "status",
+          "busy": null
+        },
+        "正在加载项目…"
+      ],
+      "noticeAfterPresentation": false,
+      "waitingFramesWithoutNotice": 0
+    },
+    {
+      "load": "export",
+      "correctFrameMs": 1497.5,
+      "correctPtsUs": 3560000,
+      "correctFramePixels": {
+        "ident": 1,
+        "frame": 89,
+        "levels": [
+          255,
+          0,
+          0,
+          255,
+          255,
+          0,
+          255,
+          0,
+          0,
+          0,
+          255,
+          0,
+          0
+        ]
+      },
+      "audio": {
+        "muted": false,
+        "volume": 1,
+        "webkitAudioDecodedByteCount": 6922
+      },
+      "screenshotSha256": "99923af9d0346b0fb14d590991daa79dc96b1d3a7a65fb4b8b5ebbdf3115b4dd",
+      "encoderBefore": 9424,
+      "encoderAfter": 9424,
+      "timeline": {
+        "targetWriteMs": 406.2,
+        "firstRangeDispatchMs": 390.73,
+        "firstRangeHeadersMs": 662.68,
+        "firstRangeBytesAtMetadataEvent": 33839,
+        "loadedmetadataMs": 771.3,
+        "secondRangeDispatchMs": 779.95,
+        "secondRangeHeadersMs": 1051.31,
+        "targetPacketEndMs": 1317.44,
+        "correctFrameMs": 1497.5
+      },
+      "rangeRequestsBeforeCorrect": [
+        {
+          "range": "bytes=0-",
+          "status": 206,
+          "contentRange": "bytes 0-2626143/2626144",
+          "dispatchMs": 390.73,
+          "initiator": "other",
+          "bodyBytesBeforeCorrect": 36839
+        },
+        {
+          "range": "bytes=327680-",
+          "status": 206,
+          "contentRange": "bytes 327680-2626143/2626144",
+          "dispatchMs": 779.95,
+          "initiator": "other",
+          "bodyBytesBeforeCorrect": 135500
+        }
+      ],
+      "firstEditorUpdateStatus": [
+        {
+          "visible": true,
+          "text": "正在加载项目…",
+          "label": null,
+          "role": "status",
+          "busy": null
+        },
+        "正在加载项目…"
+      ],
+      "noticeAfterPresentation": false,
+      "waitingFramesWithoutNotice": 0
+    }
+  ],
+  "sourceTraceSHA256": "406385e49548c4c43db9dd428c4c636b4e6c693b5b97aa44f8d10aacb86a7f98",
+  "sourceSchedulingSHA256": "fe61b3a3a1bbca301c2d46464ea628c805caaa091a716ec5867411319d88a810"
+}

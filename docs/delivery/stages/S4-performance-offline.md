@@ -2,6 +2,7 @@
 
 **修订历史：**
 
+- V7（2026-11-29）：记录弱网冷打开首帧未达标并暂缓，补充两构建首次导航超时诊断。
 - V6（2026-11-29）：修复弱网定位提示，拆开启动关键数据和标记读取，复测同源补流与阶段性能门。
 - V5（2026-11-29）：记录用户批准的弱网缓存分层，补默认路径的冷暖、并发和首帧证据。保留 Draft。
 - V4（2026-11-29）：完成独立视频帧原型的有限验收，冷定位未达 300 ms，保留试验工具和证据。
@@ -13,7 +14,7 @@
 
 | 项目 | 当前内容 |
 | --- | --- |
-| 状态 | **Draft；已实施并验证部分指标，P-03 弱网门槛未达标，阶段未就绪** |
+| 状态 | **Draft，阶段未就绪。P-03 弱网冷打开首帧 < 1 s 为 NOT_MET / DEFERRED** |
 | 启动依赖 | S3 独立通过，零阻断；已获许可开始 S4 |
 | 编制参考 | 计划 PR #8 的已推送版本 `bba8777542f49c12199359f4a9c1cc1a9bcb43e4`；历史业务基线 `3896541c1d38655aec02a6c8941edf776b37562b` |
 | 开工基线 | 已审 S3 `5b1d0ed4eff37d901f6835972f287f62aa22cb9d`，Tree `ed4937223ffcf141719cb0b314a000afadf86faf` |
@@ -30,7 +31,7 @@
 
 | 要求 | 保留的验收口径 | 证据边界 |
 | --- | --- | --- |
-| P-03 首帧 | 代理目标首帧 **< 1s** | 从规定用户动作到当前目标画面实际绘制，不能以请求完成或任意第一帧替代 |
+| P-03 首帧 | 代理目标首帧 **< 1s** | 从规定用户动作到当前目标画面实际绘制，不能以请求完成或任意第一帧替代。弱网冷打开 **NOT_MET / DEFERRED**，详见第 12 节 |
 | P-03 拖动 | 弱网缓存命中的中线 scrub **p95 < 300ms**。未命中须及时给出明确加载态，随后显示最新目标。冷态时长上限待批准 | 冷热按实际缓存证据分组。加载提示、旧帧、缩略图、绘制调用和响应开始均不能计入正确可见。保留失败和超时。其他既定网络条件的指标保持 |
 | P-03 播放/弱网 | 中线跟随播放不掉帧；弱网自动降为有效 480p 代理 | 元数据伪装为 3G 不等于实际限速、延迟或丢包 |
 | P-04 绘制 | 主线程单帧渲染 **< 16ms**，缩放/滚动不阻塞触摸 | 测量实际整帧及事件处理，不以 draw 函数、纯函数或注入事件耗时代替 |
@@ -455,3 +456,30 @@ python3 web/scripts/s4-cache-acceptance/summarize.py "$out" --screenshots > summ
 最终 Go/Vite 构建、Chromium 及完整 Vitest **45 文件／989 项**通过。浏览器运行后只补一行解释稳定 ref 的静态检查注释，重建生产目录逐文件与受测构建相同。`diff -qr` 和完整 SHA-256 校验均退出 0。ESLint 起点和交付都退出 1，归一化后均为 **7 个错误、2 个警告**，没有新增条目。[命令与退出码](evidence/s4/preview-feedback/execution.txt) · [交付静态文件校验](evidence/s4/preview-feedback/final/dist-sha256-check.txt) · [ESLint 差异](evidence/s4/preview-feedback/final/lint-comparison.txt)
 
 最终产物的两构建检查再次记录首次导航超时，随后在新隔离源同产物复验通过。复验实际通过旧标签恢复、离线只读和动态资源隔离、重连及 S2 权威回执恢复，视频在 **9.571 秒**导出并真实回放。FFprobe/FFmpeg 再次核对 60 秒、1500 帧 1080p H.264、双声道 48 kHz AAC、指定像素和 660 Hz 音轨。保留两个运行各自的异常和通过证据。重复导航超时的根因未证实。[最终首次导航超时](evidence/s4/preview-feedback/final/ready-upgrade/upgrade.json) · [最终隔离复验](evidence/s4/preview-feedback/final/ready-upgrade-retry/upgrade.json)
+
+## 12. 弱网冷打开首帧和独立工作
+
+接手时从 origin 核对 Draft #12 为 `0730e39280d473680e6cf99465a1c5aadde18a1a`，Tree `8878d45a3ad96a96c8bf3fa2036daabb8222430b`。
+
+**弱网冷打开 < 1 s 为 NOT_MET / DEFERRED。** Quinn 同意标记后开展其他独立工作。保留原生 MP4/AAC 和现有加载反馈，继续采用原 < 1 s 门槛，首个正确帧未通过，不增加替代帧路线。弱网缓存命中的 scrub p95 < 300 ms 和未命中加载反馈仍按第 2 节单独验收。S4 整体未就绪。
+
+沿用上一轮实测，受测源为 `592358c21027dc2996889b702ad135d61226e1f0`，Tree `810ff33a0dea78403a78e4145215b17aa99baff3`。Chromium 在 260 ms 延迟、下行 300 KiB/s、上行 160 KiB/s 的合成条件下从真实项目卡进入。以卡片点击为起点，以正确 PTS 3.560 s 且实际像素匹配素材 1 第 89 帧的可见时刻为终点。两次均走同一 480p MP4/AAC，使用两个原生 206。
+
+| 从点击起算 | 空闲 | 并发 4K 导出 |
+| --- | ---: | ---: |
+| 第一段 Range 发出 | 362.86 ms | 390.73 ms |
+| 第二段 Range 发出 / 206 响应头 | 765.16 / 1033.38 ms | 779.95 / 1051.31 ms |
+| 目标视频包收齐 | 1294.76 ms | 1317.44 ms |
+| 正确画面可见 | **1483 ms** | **1498 ms**（原始 1497.5 ms） |
+
+[冷打开时序、代理校验和与 PTS/像素观测](evidence/s4/cold-open-deferred.json)
+
+### 12.1 两构建首次导航超时诊断
+
+历次两个首跑均在切换候选后，新标签的 Playwright `goto` 等待 `load` **30 秒**超时并退出 1。各组隔离复验与对应首跑的两份构建校验清单逐字相同，复验均退出 0。首跑原始日志的资源监听只覆盖旧标签。服务日志显示候选已监听并在超时后正常关闭，缺少当时新标签的文档提交、资源响应和 Worker 激活时序。两次首跑和随后通过的证据均保留。[首轮首跑](evidence/s4/preview-feedback/upgrade-attempt/upgrade.json) · [首轮隔离复验](evidence/s4/preview-feedback/upgrade-retry/upgrade.json) · [最终首跑](evidence/s4/preview-feedback/final/ready-upgrade/upgrade.json) · [最终隔离复验](evidence/s4/preview-feedback/final/ready-upgrade-retry/upgrade.json)
+
+本轮在新 loopback 源仅用 Chromium 156 做一次合成检查，旧源 `70ae966470500f18f8ccaf9635133bc1b27825ae` 切换至本节候选 `0730e39280d473680e6cf99465a1c5aadde18a1a`。旧静态文件与历史基线校验一致，Go 服务由同一旧源码本地重建，二进制校验不同。沿用同源切换、新标签和 30 秒 `load` 等待。新首页、候选入口 JS 与 CSS 均经 Worker 返回 200。导航计时为 **91.3 ms** 到 DOMContentLoaded、**91.7 ms** 到 `load` 结束，随后登录并看到已有合成项目。进程切换前后记录健康检查，导航后直连候选服务的健康、首页、`/sw.js` 与入口 JS 均返回 200，Worker 及入口文件校验与候选产物一致。[本轮时序、构建校验及探针](evidence/s4/pwa-first-navigation-observation.json)
+
+**已确认脚本的就绪检查可提前结束。** 脚本两次将异步谓词交给 Playwright 1.65.1 的 `waitForFunction`。用安装版本的轮询回调在 Node 中复现，异步结果为 `false` 时零次重查，返回 `false` 后脚本继续。浏览器实际看到旧热 chunk 经 Worker 返回 404 后仍进入新标签。CDP 只观察到原 Worker 活跃，本轮未观测到候选 Worker 接管。历史两次超时仍未归因到脚本、Worker、导航或服务。后续验证须显式核对候选 Worker 激活与接管，并实际取得旧热 chunk 的 200，再把新标签首次打开计入升级证据。本轮保留现有产品与测试脚本，仅补记录。[脚本的两处等待](../../../web/scripts/browser-s4-upgrade.mjs#L156) · [404 与轮询复现](evidence/s4/pwa-first-navigation-observation.json)
+
+缓存淘汰、失败回退及登录/会话边界仍需按 §4.4 验收。弱网强滑动的 Chromium 原生补流与并发前景掉帧仍有历史失败，本轮未重新测量。S4 保持 Draft。
