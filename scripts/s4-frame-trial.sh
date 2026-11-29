@@ -7,10 +7,18 @@ baseline=$(realpath "${2:?built current candidate directory with server and dist
 legacy=$(realpath "${3:?built legacy candidate directory with server and dist}")
 port=${S4_TRIAL_PORT:-4202}
 tools="$repo/web/scripts/s4-frame-trial"
+setup_deadline=$((SECONDS + 240))
+within_setup() {
+  local limit="$1" remaining=$((setup_deadline - SECONDS))
+  shift
+  (( remaining > 0 )) || return 124
+  (( remaining < limit )) && limit="$remaining"
+  timeout "$limit" "$@"
+}
 mkdir "$run"
 cd "$run"
 mkdir data web
-python3 "$tools/fixtures.py" "$run/media"
+within_setup 75 python3 "$tools/fixtures.py" "$run/media"
 mkdir "$run/native"
 cp -a "$baseline/dist/." "$run/native/"
 head -c 65536 /dev/zero > "$run/native/__s4_calibration.bin"
@@ -51,10 +59,10 @@ start() {
   return 1
 }
 start "$legacy" legacy
-timeout 75 node "$tools/browser.mjs" legacy
+within_setup 75 node "$tools/browser.mjs" legacy
 stop
 start "$baseline" native
-timeout 135 node "$tools/browser.mjs" prepare
+within_setup 135 node "$tools/browser.mjs" prepare
 
 if [[ "${S4_TRIAL_MODE:-baseline}" == baseline ]]; then
   timeout 155 node "$tools/browser.mjs" baseline
@@ -65,12 +73,12 @@ else
   cp -a "$repo"/web/{src,public,package.json,index.html,tsconfig*.json,vite.config.*} "$shadow/"
   ln -s "$repo/web/node_modules" "$shadow/node_modules"
   python3 "$tools/shadow.py" "$repo" "$shadow"
-  npm --prefix "$shadow" run build
+  within_setup 65 npm --prefix "$shadow" run build
   cp "$run/native/__s4_calibration.bin" "$shadow/dist/"
   stop
   ln -sfn "$shadow/dist" "$run/web/dist"
   start "$baseline" indexed
-  timeout 100 node "$tools/browser.mjs" pack
+  within_setup 100 node "$tools/browser.mjs" pack
   timeout 155 node "$tools/browser.mjs" "${S4_TRIAL_MODE}"
   if [[ "${S4_TRIAL_MODE}" == frozen ]]; then
     timeout 50 node "$tools/browser.mjs" guards

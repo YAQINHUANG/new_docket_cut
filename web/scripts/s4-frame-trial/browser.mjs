@@ -315,6 +315,8 @@ try {
       result.switchRequests = result.traffic.slice(prior);
       assert.equal(latest.status, 'observed');
       assert(!latest.observation.events.some(e => e.event === 'present' && e.frame === 149));
+      assert(result.switchRequests.some(request => request.path.endsWith('/149.bin') && request.cancelled));
+      await page.getByTestId('s4-trial-frame').screenshot({ path: join(root, 'latest.png'), scale: 'css' });
 
       // Make the description stale in this fixture only. The real editor must use native video.
       const firstId = (await saved(mainName)).records[0].id;
@@ -326,6 +328,8 @@ try {
       await wait(async () => await view.evaluate(v => !v.paused && v.currentTime > 4.9), 'native playback after trial');
       await page.getByRole('button', { name: '暂停', exact: true }).click();
       await page.getByTestId('tab-export').click();
+      await page.getByLabel('分辨率').selectOption('custom');
+      await page.getByLabel('短边像素').fill('480');
       await page.getByLabel('编码').selectOption('libx264');
       await page.getByRole('button', { name: '开始导出', exact: true }).click();
       const { pid } = await saved(mainName);
@@ -350,6 +354,9 @@ try {
             const group = label + (ident === a && [31,115,181].includes(frame) ? '-same' : '-cross');
             await observe(target(ident, frame, group, cache), () => clickTime(frameAt(ident, frame)));
           }
+        }
+        if (mode === 'frozen' && cache === 'warm') {
+          await page.getByTestId('s4-trial-frame').screenshot({ path: join(root, 'textured.png'), scale: 'css' });
         }
         await page.getByRole('button', { name: '← 项目', exact: true }).click();
       }

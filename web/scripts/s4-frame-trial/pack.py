@@ -37,6 +37,7 @@ sp.run(["ffmpeg", "-nostdin", "-v", "error", "-threads", "2", "-i", str(src), "-
         "-profile:v", "baseline", "-level:v", "3.1", "-preset", "veryfast", "-crf", str(quality),
         "-g", "1", "-bf", "0", "-pix_fmt", "yuv420p", "-x264-params", "repeat-headers=1",
         "-f", "h264", str(video)], check=True)
+encode_ms = round((time.monotonic() - started) * 1000)
 packets = probe(video, "-show_packets", "packet=pos,size,flags")["packets"]
 assert len(packets) == len(pts) and len(set(pts)) == len(pts)
 lengths = []
@@ -58,5 +59,5 @@ psnr = re.findall(r"average:([0-9.]+|inf)", quality_report)
 video.unlink()
 print(json.dumps({"key": key, "pts": pts, "width": stream["width"], "height": stream["height"], "bytes": lengths,
                   "total": sum(lengths), "allocated": sum(part.stat().st_blocks * 512 for part in out.iterdir()),
-                  "proxyToIndependentPSNR": psnr[-1] if psnr else None, "proxyBytes": src.stat().st_size, "prepareMs": round((time.monotonic() - started) * 1000),
+                  "proxyToIndependentPSNR": psnr[-1] if psnr else None, "packThroughEncodeMs": encode_ms, "proxyBytes": src.stat().st_size, "prepareMs": round((time.monotonic() - started) * 1000),
                   "proxyHash": hashlib.sha256(src.read_bytes()).hexdigest()}))
