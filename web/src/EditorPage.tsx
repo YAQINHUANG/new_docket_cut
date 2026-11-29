@@ -463,6 +463,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastError(formatError("刷新失败", "刷新失败。建议：稍后重试，或检查网络连接。", e));
       clearErrorSoon();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- useLatest returns a stable ref for this editor mount.
   }, [clearErrorSoon, projectId, getAttributeScope, publishMarkers]);
   // 切换项目时先清空 sources/clips/markers 再 refresh，防旧数据残留闪烁（P2-9）
   // 清空放在 useEffect 回调开头而非 refresh 内部，避免每次编辑后 refresh 都清空导致闪烁
