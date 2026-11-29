@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, useMemo, memo, type SyntheticEvent } from "react";
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, memo, type SyntheticEvent } from "react";
 import type { Clip, Source, Keyframe } from "./api";
 import { loadReversePreview, proxyMediaURL } from "./api";
 import type { Transform } from "./transform";
@@ -13,6 +13,8 @@ const GEAR_STEPS = [1, 5, 10, 30, 60];
 // 调速循环档位 + seek 节流阈值（秒）：低于阈值不触发 seek，避免微小抖动重复定位
 const SPEED_OPTIONS = [0.5, 1, 2, 4];
 const SEEK_THRESHOLD_SEC = 0.04;
+
+type RetainedProxy = { key: string; projectId: number; sourceId: number; path: string; url: string };
 
 export const PreviewPlayer = memo(function PreviewPlayer({
   projectId,
@@ -72,6 +74,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   scrubbing?: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const parkedVideoRef = useRef<HTMLVideoElement>(null);
+  const issuedProxyRef = useRef<string>(null);
   const bgVideoRef = useRef<HTMLVideoElement>(null); // 模糊背景层视频
   const containerRef = useRef<HTMLDivElement>(null);
   const [gear, setGear] = useState(1);
@@ -196,6 +200,28 @@ export const PreviewPlayer = memo(function PreviewPlayer({
 
   const reverseUrl = reverseKey && reverseMedia?.key === reverseKey ? reverseMedia.url : undefined;
   const proxyUrl = reverseUrl || forwardUrl;
+  const weakProxy = projectId && use480 && source?.status === "ready" && source.proxy480 && !reverseUrl
+    ? { key: JSON.stringify([projectId, source.id, source.proxy480]), projectId, sourceId: source.id, path: source.proxy480, url: forwardUrl }
+    : null;
+  const [proxyPool, setProxyPool] = useState<{ current: RetainedProxy | null; parked: RetainedProxy | null; hideUntilSeek: boolean }>(
+    { current: weakProxy, parked: null, hideUntilSeek: false },
+  );
+  const weakKey = weakProxy?.key;
+  if (proxyPool.current?.key !== weakKey) {
+    const previous = proxyPool.current;
+    setProxyPool({
+      current: weakProxy,
+      parked: weakProxy && previous?.projectId === weakProxy.projectId && issuedProxyRef.current === previous.key ? previous : null,
+      hideUntilSeek: Boolean(weakKey && weakKey === proxyPool.parked?.key),
+    });
+  }
+  const parked = proxyPool.parked && sources.some(item => item.id === proxyPool.parked?.sourceId && item.status === "ready" &&
+    item.proxy480 === proxyPool.parked.path) ? proxyPool.parked : null;
+  const activeVideoKey = weakKey ?? "active";
+  useLayoutEffect(() => {
+    parkedVideoRef.current?.pause();
+  }, [activeVideoKey, parked?.key]);
+
   const waitingForReverse = playing && !!reverseKey && !reverseUrl;
   const mediaPlaying = playing && !waitingForReverse && !isFreeze;
   const clipSpeed = isFreeze ? 1 : clip?.speed || 1;
@@ -210,8 +236,19 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   // seekResume 闭包防陈旧：同步最新 srcSec，loadedmetadata 事件触发时读 ref.current (M-1)
   const srcSecRef = useRef(srcSec);
   srcSecRef.current = srcSec;
+  const readyAtTarget = useCallback((video: HTMLVideoElement) =>
+    video.readyState >= 2 && !video.seeking && Math.abs(video.currentTime - srcSecRef.current) <= 1e-6, []);
+  const revealRetained = useCallback(() => {
+    setProxyPool(pool => pool.current?.key === weakKey && pool.hideUntilSeek ? { ...pool, hideUntilSeek: false } : pool);
+  }, [weakKey]);
+  useLayoutEffect(() => {
+    const video = videoRef.current;
+    if (proxyPool.hideUntilSeek && video && readyAtTarget(video)) revealRetained();
+  }, [proxyPool.hideUntilSeek, readyAtTarget, revealRetained]);
   const reportPreviewReady = (event: SyntheticEvent<HTMLVideoElement>) => {
     const video = event.currentTarget;
+    if (weakKey && video.readyState >= 2) issuedProxyRef.current = weakKey;
+    if (proxyPool.hideUntilSeek && readyAtTarget(video)) revealRetained();
     if (video.readyState >= 2 && !video.seeking && Math.abs(video.currentTime - srcSecRef.current) <= 1 / clipFps) {
       onPreviewReady?.();
     }
@@ -259,7 +296,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       cancelAnimationFrame(pendingSeekRafRef.current);
       pendingSeekRafRef.current = null;
     }
-  }, [proxyUrl]);
+  }, [proxyUrl, activeVideoKey]);
 
   // 拖动定位时（未播放）把代理视频 seek 到中线所在帧，让预览实时显示当前画面。
   // rAF 节流：快速连续 srcSec 变化（如拖动时间线）合并为单次 rAF 回调，仅最后一次值生效，
@@ -336,7 +373,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       active = false;
       for (const { video, listener } of pending) video.removeEventListener("loadedmetadata", listener);
     };
-  }, [clip?.id, source?.id, proxyUrl, mediaFitMode, deferSeek]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [clip?.id, source?.id, proxyUrl, mediaFitMode, deferSeek, activeVideoKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Playhead follows the decoded media clock. A seek, stall or rejected
   // play keeps the current clip in place until a frame can be presented.
@@ -369,14 +406,26 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       return;
     }
     let active = true;
-    video.play().catch((error: unknown) => {
-      if (active && !(error instanceof DOMException && error.name === "AbortError")) {
-        onPlayingChangeRef.current(false);
+    const updatePlayback = () => {
+      if (document.hidden) {
+        video.pause();
+        bg?.pause();
+        return;
       }
-    });
-    bg?.play().catch(() => {});
-    return () => { active = false; };
-  }, [mediaPlaying, proxyUrl, mediaFitMode]);
+      video.play().catch((error: unknown) => {
+        if (active && !(error instanceof DOMException && error.name === "AbortError")) {
+          onPlayingChangeRef.current(false);
+        }
+      });
+      bg?.play().catch(() => {});
+    };
+    document.addEventListener("visibilitychange", updatePlayback);
+    updatePlayback();
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", updatePlayback);
+    };
+  }, [mediaPlaying, proxyUrl, mediaFitMode, activeVideoKey]);
 
   // 调速：视频 playbackRate 同步 speed 状态
   useEffect(() => {
@@ -384,7 +433,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     const bg = bgVideoRef.current;
     if (v) v.playbackRate = playbackSpeed;
     if (bg) bg.playbackRate = playbackSpeed;
-  }, [playbackSpeed]);
+  }, [playbackSpeed, activeVideoKey]);
 
   const handlePlayPause = useCallback(() => {
     onPlayingChange(!playing);
@@ -643,7 +692,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   useEffect(() => {
     const v = videoRef.current;
     if (v) v.volume = effectiveVolume;
-  }, [effectiveVolume]);
+  }, [effectiveVolume, activeVideoKey]);
 
   return (
     <div
@@ -690,30 +739,35 @@ export const PreviewPlayer = memo(function PreviewPlayer({
           }}
         />
       )}
-      {source && (
-        <video
-          ref={videoRef}
-          data-testid="preview-media"
-          onLoadedData={reportPreviewReady}
-          onSeeked={reportPreviewReady}
-          src={proxyUrl}
-          playsInline
-          muted={effectiveMuted}
-          preload="auto"
-          style={{
-            position: "absolute",
-            top: `${fg.top}px`,
-            left: `${fg.left}px`,
-            width: `${fg.width}px`,
-            height: `${fg.height}px`,
-            objectFit: "fill",
-            transformOrigin: "center center",
-            transform: fg.transform,
-            filter: colorFilter(effBrightness, effContrast, effSaturation, temperature, tint),
-            zIndex: 1,
-          }}
-        />
-      )}
+      {source && [parked, { key: activeVideoKey, url: proxyUrl }].filter(entry => entry !== null).map(entry => {
+        const active = entry.key === activeVideoKey;
+        return (
+          <video
+            key={entry.key}
+            ref={active ? videoRef : parkedVideoRef}
+            data-testid={active ? "preview-media" : undefined}
+            onLoadedData={active ? reportPreviewReady : undefined}
+            onSeeked={active ? reportPreviewReady : undefined}
+            src={entry.url}
+            playsInline
+            muted={!active || effectiveMuted}
+            preload={active ? "auto" : "none"}
+            style={active ? {
+              visibility: proxyPool.hideUntilSeek ? "hidden" : undefined,
+              position: "absolute",
+              top: `${fg.top}px`,
+              left: `${fg.left}px`,
+              width: `${fg.width}px`,
+              height: `${fg.height}px`,
+              objectFit: "fill",
+              transformOrigin: "center center",
+              transform: fg.transform,
+              filter: colorFilter(effBrightness, effContrast, effSaturation, temperature, tint),
+              zIndex: 1,
+            } : { display: "none" }}
+          />
+        );
+      })}
 
       {waitingForReverse && <div role="status" style={{ position: "absolute", top: 4, left: 8, zIndex: 4 }}>正在生成倒放预览…</div>}
       {clip?.reverse && !playing && reverseMedia?.failure && reverseMedia.key === reverseKey &&

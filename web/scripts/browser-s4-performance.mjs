@@ -111,14 +111,15 @@ await page.addInitScript(diagnostic => {
       window.s4Inspection = { time: frame.mediaTime, currentTime: video.currentTime, seeking: video.seeking, visibility: document.visibilityState };
       if (active?.start !== undefined && frame.expectedDisplayTime >= active.start &&
           (!active.playing || !video.paused) && document.visibilityState === 'visible' && video.videoWidth > 0 &&
-          video.getClientRects().length && getComputedStyle(video).visibility === 'visible' &&
+          video.getClientRects().length && video.dataset.testid === 'preview-media' &&
           (!active.src || video.currentSrc.includes(active.src)) && Math.abs(frame.mediaTime - active.target) <= active.tolerance) {
         painter.drawImage(video, video.videoWidth / 2 - 1, video.videoHeight / 2 - 1, 2, 2, 0, 0, 1, 1);
         const rgb = [...painter.getImageData(0, 0, 1, 1).data.slice(0, 3)];
         window.s4Inspection.rgb = rgb;
         if (active.color(rgb)) {
           requestAnimationFrame(() => {
-            if (observation === active && !active.frame && Math.abs(video.currentTime - frame.mediaTime) <= 0.20) {
+            if (observation === active && !active.frame && video.dataset.testid === 'preview-media' &&
+                getComputedStyle(video).visibility === 'visible' && Math.abs(video.currentTime - frame.mediaTime) <= 0.20) {
               active.frame = { ms: performance.now() - active.start, mediaTime: frame.mediaTime,
                 expectedDisplayTime: frame.expectedDisplayTime - active.start, rgb, width: video.videoWidth,
                 actionWall: performance.timeOrigin + active.start,
@@ -132,7 +133,7 @@ await page.addInitScript(diagnostic => {
   }
   const seen = new WeakSet();
   const attach = () => {
-    const video = document.querySelector('[data-testid="preview-area"] video');
+    const video = document.querySelector('[data-testid="preview-media"]');
     if (video && !seen.has(video)) {
       seen.add(video);
       if (diagnostic) for (const event of ['loadstart', 'loadedmetadata', 'loadeddata', 'progress', 'waiting', 'seeking', 'seeked', 'canplay', 'stalled', 'emptied']) {
@@ -141,7 +142,7 @@ await page.addInitScript(diagnostic => {
       observe(video);
     }
   };
-  new MutationObserver(attach).observe(document, { childList: true, subtree: true });
+  new MutationObserver(attach).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-testid'] });
   for (const event of ['click', 'pointerdown', 'pointerup']) {
     document.addEventListener(event, () => {
       if (observation?.event === event && observation.start === undefined) observation.start = performance.now();
@@ -163,7 +164,7 @@ await page.addInitScript(diagnostic => {
 const arm = (target, expected, src, tolerance = 0.10, event = 'pointerdown', playing = false) =>
   page.evaluate(spec => window.s4Arm(spec), { target, expected, src, tolerance, event, playing });
 const actual = (timeout = 8000) => wait(() => page.evaluate(() => window.s4Frame()), 'correct displayed frame timed out', timeout);
-const preview = page.getByTestId('preview-area').locator('video').first();
+const preview = page.getByTestId('preview-media');
 const live = () => preview.evaluate(v => ({ src: v.currentSrc.replace(/blob:.*/, 'blob:'), time: v.currentTime, paused: v.paused, ready: v.readyState, width: v.videoWidth }));
 const progress = page.getByRole('slider', { name: '进度', exact: true });
 const slider = async target => {

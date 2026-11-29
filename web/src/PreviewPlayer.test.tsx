@@ -480,6 +480,37 @@ describe("PreviewPlayer 弱网降级 (F-02)", () => {
     delete nav.connection;
   });
 
+  it("reuses only the previously loaded weak proxy and conceals its old frame until the new seek", () => {
+    const another = { ...f02Sources[0], id: 11, proxy480: "/proxy480/11.mp4" };
+    const props = {
+      ...f02Base, projectId: 1, lowBandwidth: true,
+      clips: [...f02Clips, { ...f02Clips[0], id: 2, source_id: 11, sort_order: 1 }],
+      sources: [...f02Sources, another],
+    };
+    const { container, rerender } = render(<PreviewPlayer {...props} />);
+    const first = screen.getByTestId("preview-media") as HTMLVideoElement;
+    Object.defineProperty(first, "readyState", { value: 4 });
+    fireEvent.loadedData(first);
+    rerender(<PreviewPlayer {...props} currentSec={4} />);
+    const second = screen.getByTestId("preview-media") as HTMLVideoElement;
+    Object.defineProperty(second, "readyState", { value: 4 });
+    fireEvent.loadedData(second);
+    expect(first.style.display).toBe("none");
+    expect(first.preload).toBe("none");
+    expect(first.muted).toBe(true);
+    Object.defineProperty(first, "seeking", { value: true, configurable: true });
+    rerender(<PreviewPlayer {...props} currentSec={1} />);
+    expect(screen.getByTestId("preview-media")).toBe(first);
+    expect(first.style.visibility).toBe("hidden");
+    Object.defineProperty(first, "seeking", { value: false });
+    fireEvent.seeked(first);
+    expect(first.style.visibility).toBe("");
+    expect(first.currentTime).toBe(1);
+    rerender(<PreviewPlayer {...props} currentSec={1} sources={[...f02Sources, { ...another, proxy480: "/proxy480/relinked.mp4" }]} />);
+    expect(container.querySelectorAll("video")).toHaveLength(1);
+    expect(second.isConnected).toBe(false);
+  });
+
   it("effectiveType=2g 时使用 480p 代理 URL", () => {
     setConnection({ effectiveType: "2g", rtt: 0 });
     const { container } = render(<PreviewPlayer {...f02Base} />);
