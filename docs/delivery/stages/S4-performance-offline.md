@@ -593,4 +593,6 @@ Web 6 Pro 审核尚待进行，S4 仍为 Draft。弱网冷打开 `< 1 s` 仍为 
 
 受测源码与脚本为 `640b5734823a6ad26e3af246c8e7e1afcb8de360`、Tree `7c50933daa902b85169fbb123c1d968b4f4bf371`。源码冻结后从隔离仓库构建 Vite 和 Go，证据提交仅更新账本和报告。两轮 Chromium、Vite、Go 定向及 Go 全量短测试、46 文件共 1005 项 Vitest 均通过。ESLint 仍有 7 个历史错误、1 个历史警告。见[构建指纹](evidence/s4/m02-transform-recovery/builds.json)、[完整命令及退出码](evidence/s4/m02-transform-recovery/execution.txt)、[截断响应体终版](evidence/s4/m02-transform-recovery/partial-body.json)、[响应头前断开终版](evidence/s4/m02-transform-recovery/before-headers.json)及[原五次传输记录](evidence/s4/offline-handoff/before-headers.json)。
 
-M02 待原 Web 6 Pro 差分复审。弱网冷打开 `< 1 s` 仍未达标并独立延期。
+### 14.4 Web 6 Pro 单模块差分复审
+
+原网页版 Web 6 Pro 对 M02 离线只读与重连恢复给出独立 **PASS**，绑定 Draft #12 提交 `e68b80e4271a33bec02284ff301ab2719204d9c2`、Tree `b64cf416dd52878a2d4dd5c95d45657aedb6d15c`。独立运行覆盖原 800 ms 反例 1 项、额外保存模拟 7 项、连接模拟 4 项、仓内前端 107 项及 Go API 2 项。Worker 接管与明确停用两条路径的真实 Chromium 运行仍为 §14.3 所述开发证据。裁决范围仅含 M02，M01 按 §13 的已记录裁决追溯。弱网冷打开 `< 1 s` 仍为 **NOT_MET / DEFERRED**。

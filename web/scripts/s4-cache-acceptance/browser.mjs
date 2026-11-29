@@ -13,6 +13,7 @@ assert.equal(new URL(origin).hostname, '127.0.0.1');
 const deadlineMs = 5000;
 const diagnostic = process.env.S4_CACHE_MODE === 'diagnostic';
 const feedback = process.env.S4_CACHE_MODE === 'feedback';
+const m03 = process.env.S4_CACHE_MODE === 'm03';
 const profile = { offline: false, latency: 260, downloadThroughput: 300 * 1024,
   uploadThroughput: 160 * 1024, connectionType: 'cellular3g' };
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN || '/usr/bin/chromium',
@@ -24,6 +25,7 @@ const cdp = await context.newCDPSession(page);
 await cdp.send('Network.enable');
 const raw = { browser: browser.version(), profile, deadlineMs, requests: [], rows: [], playback: [], jobs: [],
   fixture: [], screenshots: [], errors: [], editorRequests: [], guards: [] };
+if (m03) raw.mode = 'm03';
 const media = new Map();
 cdp.on('Network.requestWillBeSent', event => {
   const pathname = new URL(event.request.url).pathname;
@@ -67,7 +69,7 @@ cdp.on('Network.loadingFailed', event => {
 });
 page.on('pageerror', error => raw.errors.push(String(error)));
 
-await page.addInitScript(() => {
+await page.addInitScript(m03 => {
   let action;
   let newest;
   const seen = new WeakSet();
@@ -93,6 +95,14 @@ await page.addInitScript(() => {
       mediaTime.set.call(this, value);
     },
   });
+  if (m03) {
+    const prototype = HTMLMediaElement.prototype;
+    const load = prototype.load;
+    prototype.load = function () {
+      if (this instanceof HTMLVideoElement) event('media.load()', this);
+      return load.call(this);
+    };
+  }
   const box = node => node?.getBoundingClientRect().toJSON();
   function visible(node) {
     if (!node || document.hidden) return false;
@@ -143,7 +153,10 @@ await page.addInitScript(() => {
   for (const name of ['pointerdown', 'pointerup', 'click']) {
     document.addEventListener(name, () => {
       if (!action || action.start) return;
-      if (name === 'pointerdown') action.down = clock();
+      if (name === 'pointerdown') {
+        action.down = clock();
+        if (m03) action.downBefore = state();
+      }
       if (name !== action.event) return;
       action.start = clock();
       action.visibility = document.visibilityState;
@@ -161,7 +174,10 @@ await page.addInitScript(() => {
   }
   function sample() {
     if (action?.start && !action.done && !document.hidden) {
-      action.firstUpdateAt ??= clock();
+      if (action.firstUpdateAt === undefined) {
+        action.firstUpdateAt = clock();
+        if (m03) action.waitingOnFirstUpdate = visible(player()?.querySelector('[data-testid="preview-seek-loading"]'));
+      }
       const status = loading();
       if (JSON.stringify(status) !== action.lastNotice) {
         action.lastNotice = JSON.stringify(status);
@@ -196,9 +212,11 @@ await page.addInitScript(() => {
     if (!video) return null;
     const { totalVideoFrames, droppedVideoFrames } = video.getVideoPlaybackQuality();
     return { at: clock(), mediaTime: video.currentTime, pathname: pathname(video), visible: visible(video),
-      paused: video.paused, totalVideoFrames, droppedVideoFrames };
+      paused: video.paused, totalVideoFrames, droppedVideoFrames,
+      ...(m03 ? { pageVisibility: document.visibilityState, readyState: video.readyState,
+        presented: newest?.video === video ? newest.pts : null } : {}) };
   };
-});
+}, m03);
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(fn, timeout = 8000) {
@@ -339,7 +357,7 @@ async function shot(name, row) {
   await page.screenshot({ path: join(root, file), scale: 'css', timeout: 5000 });
   raw.screenshots.push({ file, expected: [row.ident, row.frame], box: row.observation.correct.box });
 }
-async function play(loadLabel) {
+async function play(loadLabel, base) {
   if (loadLabel === 'export') await ensureWork();
   const row = { load: loadLabel, beforeJob: await status() };
   raw.playback.push(row);
@@ -349,7 +367,18 @@ async function play(loadLabel) {
     return current && !current.paused && current.totalVideoFrames > 3 && current;
   }, 5000);
   row.start = start;
-  if (start) await sleep(2700);
+  if (m03) {
+    row.ident = base;
+    row.complexity = base === 1 ? 'moving' : 'textured';
+    row.samples = [];
+    if (start) {
+      const stop = performance.now() + 2700;
+      do {
+        await sleep(Math.min(200, Math.max(0, stop - performance.now())));
+        row.samples.push(await page.evaluate(() => window.s4Playback()));
+      } while (performance.now() < stop);
+    }
+  } else if (start) await sleep(2700);
   row.finish = await page.evaluate(() => window.s4Playback());
   row.afterJob = await status();
   await page.getByRole('button', { name: '暂停', exact: true }).click();
@@ -379,10 +408,14 @@ try {
   const spec = (ident, frame, extra) => ({ event: 'pointerup', ident, frame, pathname: run.entries[ident - 1].pathname, ...extra });
   for (const loadLabel of ['idle', 'export']) {
     await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
-    const first = await observe(spec(1, 89, { event: 'click', kind: 'cold-open', load: loadLabel }),
-      () => page.getByText(runName, { exact: true }).click());
-    await page.getByTestId('tab-cut').click();
-    await shot(loadLabel + '-open', first);
+    if (m03) {
+      await open(page, runName);
+    } else {
+      const first = await observe(spec(1, 89, { event: 'click', kind: 'cold-open', load: loadLabel }),
+        () => page.getByText(runName, { exact: true }).click());
+      await page.getByTestId('tab-cut').click();
+      await shot(loadLabel + '-open', first);
+    }
     await checkpoint();
     let firstPair = true;
     for (const base of diagnostic ? [1] : [1, 3]) {
@@ -404,14 +437,15 @@ try {
           () => drag(timeAt(ident, target)));
           if (sample === 0) await shot(loadLabel + '-' + ident + '-' + pair, cold);
           const warmFrame = pair === 'same' ? target + 2 : anchor + 2;
-          await observe(spec(base, warmFrame, { kind: 'warm-candidate', load: loadLabel, pair, sample,
+          const warm = await observe(spec(base, warmFrame, { kind: 'warm-candidate', load: loadLabel, pair, sample,
             complexity: base === 1 ? 'moving' : 'textured' }), () => drag(timeAt(base, warmFrame)));
+          if (m03 && sample === 0) await shot(loadLabel + '-' + ident + '-' + pair + '-warm', warm);
           await checkpoint();
         }
       }
       const playback = await observe(spec(base, 80, { kind: 'play-anchor', load: loadLabel }),
         () => drag(timeAt(base, 80)));
-      if (playback.observation.correct) await play(loadLabel);
+      if (playback.observation.correct) await play(loadLabel, base);
       await checkpoint();
     }
     if (feedback) {
@@ -434,7 +468,7 @@ try {
     }
     await list(page);
   }
-  if (feedback) {
+  if (feedback || m03) {
     const notice = page.getByTestId('preview-seek-loading');
     await open(page, runName);
     const first = spec(4, 529, { kind: 'guard-replaced', load: 'export' });

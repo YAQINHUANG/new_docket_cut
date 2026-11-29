@@ -89,10 +89,47 @@ def overlap(row):
     return 'partial'
 
 
+def started_offset(request):
+    match = re.fullmatch(r'bytes=(\d+)-\d*', request.get('range', ''))
+    return int(match[1]) if match else None
+
+
+def request_groups(observation, requests, stop, transfers):
+    down, release = observation['down'], observation['start']
+    old = next((video['pathname'] for video in observation['downBefore'] if video['active']), None)
+    held_actions = [event for event in observation['events'] if down <= event['at'] < release and
+                    event['event'] in ('currentTime write', 'active source', 'media.load()')]
+    target = {transfer['id'] for transfer in transfers}
+    result = {'oldInFlight': [], 'nativeOldContinuation': [], 'heldOtherStarts': [],
+              'heldApplicationEvents': held_actions, 'cancelledAfterRelease': [],
+              'releasedTargetStarts': [], 'releasedTargetTransfers': sorted(target), 'releasedOtherStarts': []}
+    for index, req in enumerate(requests):
+        start = req['start']
+        if start > stop:
+            continue
+        end = start + req.get('end', float('inf'))
+        if start < down and req['pathname'] == old and any(down <= start + t < release and size
+                                                          for t, size, _ in req['data']):
+            result['oldInFlight'].append(req['id'])
+        if down <= start < release:
+            offset = started_offset(req)
+            predecessor = next((prior for prior in reversed(requests[:index]) if prior['pathname'] == old), None)
+            previous_offset = started_offset(predecessor) if predecessor else None
+            continued_old = (old is not None and req['pathname'] == old and not held_actions and
+                             req['initiator'] == 'other' and offset is not None and offset > 0 and
+                             previous_offset is not None and previous_offset < offset)
+            result['nativeOldContinuation' if continued_old else 'heldOtherStarts'].append(req['id'])
+        if release <= start:
+            result['releasedTargetStarts' if req['id'] in target else 'releasedOtherStarts'].append(req['id'])
+        if release <= end <= stop and req.get('cancelled'):
+            result['cancelledAfterRelease'].append(req['id'])
+    return result
+
+
 def calculate(directory):
     raw = read(directory / 'observations.json')
     packets = {entry['ident']: read(directory / f'packets-{entry["ident"]}.json')['packets'] for entry in raw['fixture']}
-    output = {key: raw[key] for key in ['browser', 'profile', 'deadlineMs', 'calibration', 'errors', 'jobs'] if key in raw}
+    output = {key: raw[key] for key in ['mode', 'browser', 'profile', 'deadlineMs', 'calibration', 'errors', 'jobs'] if key in raw}
     output['rows'] = []
     classes = defaultdict(list)
     for source in raw['rows']:
@@ -120,6 +157,8 @@ def calculate(directory):
             row['firstUpdateMs'] = round(observed['firstUpdateAt'] - start, 2)
             # Both observations are taken in the same animation callback.
             row['loadingOnFirstUpdate'] = row['loadingMs'] is not None and abs(row['loadingMs'] - row['firstUpdateMs']) < 2
+        if raw.get('mode') == 'm03':
+            row['loadingOnFirstUpdate'] = observed.get('waitingOnFirstUpdate', False)
         if 'noticeAfterPresentation' in observed:
             row['noticeAfterPresentation'] = observed['noticeAfterPresentation']
         row['newMediaDuringDrag'] = []
@@ -135,6 +174,8 @@ def calculate(directory):
             row['class'], row['bufferedAtRelease'], row['transfers'] = classification(
                 observed, raw['requests'], span, source['pathname'], source['frame'], stop)
             row['targetPacketSpan'] = span
+            if 'downBefore' in observed:
+                row['requests'] = request_groups(observed, raw['requests'], stop, row['transfers'])
         output['rows'].append(row)
         is_scrub = row['kind'] in ('cold-candidate', 'warm-candidate', 'anchor')
         if is_scrub and row['class'] == 'miss':
@@ -160,6 +201,18 @@ def calculate(directory):
             'dropped': b['droppedVideoFrames'] - a['droppedVideoFrames'] if comparable else None,
             'mediaSec': round(b['mediaTime'] - a['mediaTime'], 3) if comparable else None,
         })
+        if raw.get('mode') == 'm03':
+            expected = next(entry['pathname'] for entry in raw['fixture'] if entry['ident'] == row['ident'])
+            samples = [a, *row['samples'], b]
+            visible = all(sample and sample['visible'] and sample['pageVisibility'] == 'visible' and
+                          not sample['paused'] and sample['pathname'] == expected for sample in samples)
+            steps = [(next_sample['at'] - prev['at'], next_sample['presented'] > prev['presented'])
+                     for prev, next_sample in zip(samples, samples[1:])
+                     if prev and next_sample and prev['presented'] is not None and next_sample['presented'] is not None]
+            output['playback'][-1].update(ident=row['ident'], complexity=row['complexity'], samples=len(samples),
+                                           allExpectedVisible=visible,
+                                           stalledSteps=sum(duration >= 100 and not advances for duration, advances in steps),
+                                           wallSec=round((b['at'] - a['at']) / 1000, 3) if comparable else None)
     return output
 
 
