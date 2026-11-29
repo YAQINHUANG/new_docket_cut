@@ -26,23 +26,20 @@ func ProxyVariantArgs(in, out string, height int, fps float64, hdr bool) []strin
 			"zscale=primaries=bt709:transfer=bt709:matrix=bt709", "format=yuv420p")
 	}
 	vf = append(vf, fmt.Sprintf("scale=-2:%d", height))
-	br := proxyBitrate720p
-	if height <= 480 {
-		br = proxyBitrate480p
-	}
-	// v4.3 BE-4: -loglevel error 减少 CombinedOutput 内存占用（代理生成 stderr 可达数 MB）
-	return []string{
+	args := []string{
 		"-y", "-hide_banner", "-loglevel", "error", "-i", in,
 		"-vf", strings.Join(vf, ","),
 		"-r", trimNum(fps), "-vsync", "cfr",
-		// Short random-access intervals make seeks and bounded reverse reads
-		// decode at most about a second before the requested frame.
-		"-c:v", VideoCodec, "-b:v", br, "-g", strconv.Itoa(max(1, int(math.Round(fps)))),
-		"-c:a", "aac", "-b:a", "128k",
-		// 将 MP4 索引前置，避免浏览器首帧定位时额外读取文件尾部。
-		"-movflags", "+faststart",
-		out,
+		"-c:v", VideoCodec, "-g", strconv.Itoa(max(1, int(math.Round(fps)))),
 	}
+	if height <= 480 {
+		// The weak-link proxy favours random access: no frame reordering
+		// table and less interleaved preview audio to cross before a seek.
+		args = append(args, "-b:v", proxyBitrate480p, "-bf", "0", "-c:a", "aac", "-b:a", "64k")
+	} else {
+		args = append(args, "-b:v", proxyBitrate720p, "-c:a", "aac", "-b:a", "128k")
+	}
+	return append(args, "-movflags", "+faststart", out)
 }
 
 func ProxyArgs(in, out string) []string {
