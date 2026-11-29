@@ -8,7 +8,8 @@ const isSlow = (connection?: Connection) => {
   return connection?.saveData === true
     || ["slow-2g", "2g", "3g"].includes(connection?.effectiveType ?? "")
     || rtt > 500
-    || (rtt >= 200 && typeof link === "number" && link > 0 && link <= 2.5);
+    // NetInfo rounds and smooths throughput; allow headroom on high-RTT links.
+    || (rtt >= 200 && typeof link === "number" && link > 0 && link <= 3);
 };
 
 // 编辑器统一持有网络状态；独立预览仍可监听，父层已传入时不重复订阅。

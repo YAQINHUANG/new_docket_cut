@@ -38,6 +38,21 @@ ffmpeg -version > "$out/ffmpeg.txt"
 
 export S4_ORIGIN="$origin" S4_FIXTURES="$out/fixtures"
 if [[ "${S4_SUITE:-performance}" == "upgrade" ]]; then
+  if [[ "${S4_HEADED:-0}" == 1 ]]; then
+    : "${DISPLAY:?set a dedicated local X11 display}"
+    profile="$out/chromium-profile"
+    mkdir "$profile"
+    "${CHROMIUM_BIN:-/usr/bin/chromium}" --remote-debugging-port=0 --user-data-dir="$profile"       --no-sandbox --disable-dev-shm-usage --no-first-run --no-default-browser-check about:blank       > "$out/chromium.log" 2>&1 &
+    browser_pid=$!
+    trap 'kill "$browser_pid" 2>/dev/null || true; wait "$browser_pid" 2>/dev/null || true' EXIT
+    for _ in {1..50}; do
+      kill -0 "$browser_pid"
+      if [[ -s "$profile/DevToolsActivePort" ]]; then break; fi
+      sleep .1
+    done
+    read -r browser_port < "$profile/DevToolsActivePort"
+    export S4_CDP_ORIGIN="http://127.0.0.1:$browser_port"
+  fi
   S4_OUT="$out" S4_BASELINE="$old_build" S4_CANDIDATE="$new_build" \
     node "$root/web/scripts/browser-s4-upgrade.mjs"
   exit

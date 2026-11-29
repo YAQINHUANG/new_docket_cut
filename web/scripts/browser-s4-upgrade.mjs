@@ -15,10 +15,15 @@ assert.equal(url.hostname, '127.0.0.1');
 assert(out && baseline && candidate && fixtures);
 const projects = '/api/projects';
 const name = 'S4 upgrade synthetic';
+const cdpOrigin = process.env.S4_CDP_ORIGIN;
+const headed = Boolean(cdpOrigin);
+if (cdpOrigin) assert.equal(new URL(cdpOrigin).hostname, '127.0.0.1');
 const options = { executablePath: process.env.CHROMIUM_BIN || '/usr/bin/chromium', args: ['--no-sandbox', '--disable-dev-shm-usage'] };
-const browser = await chromium.launch(options);
-const context = await browser.newContext({ viewport: { width: 1050, height: 920 } });
-const page = await context.newPage();
+// Playwright normally emulates focus on every managed page. The dedicated
+// headed browser keeps its original window/tab visibility for this suite.
+const browser = cdpOrigin ? await chromium.connectOverCDP(cdpOrigin, { noDefaults: true }) : await chromium.launch(options);
+const context = headed ? browser.contexts()[0] : await browser.newContext({ viewport: { width: 1050, height: 920 } });
+const page = context.pages()[0] ?? await context.newPage();
 const elapsed = (since) => Math.round(performance.now() - since);
 const digest = data => createHash('sha256').update(data).digest('hex');
 const evidence = { version: browser.version(), baseline: {}, candidate: {}, errors: [], traffic: [] };
@@ -302,6 +307,107 @@ project:
   evidence.history = { originalAspect: '4:3', recoveredAspect: await aspect.inputValue(), undoPosts, heldReads,
     receiptOutcome: confirmedOnServer.receipt?.outcome };
   await historyContext.close();
+  if (process.env.S4_EXTENDED === '1') {
+    stage = 'real playback and browser tab background/foreground';
+    try {
+      await page.bringToFront();
+      await page.getByTestId('tab-cut').click();
+      const media = page.getByTestId('preview-media');
+      const clock = () => media.evaluate(video => {
+        const quality = video.getVideoPlaybackQuality();
+        return { hidden: document.hidden, time: video.currentTime, paused: video.paused,
+          total: quality.totalVideoFrames, dropped: quality.droppedVideoFrames };
+      });
+      await page.getByRole('button', { name: '播放', exact: true }).click();
+      const startPlay = await wait(async () => {
+        const value = await clock();
+        return value.time > 3.8 && !value.paused && value;
+      }, 'foreground proxy playback');
+      const playing = await wait(async () => {
+        const value = await clock();
+        return value.total - startPlay.total >= 20 && value;
+      }, 'real presented frame count');
+      const other = await context.newPage();
+      try {
+        const [tabCDP, otherCDP] = await Promise.all([context.newCDPSession(page), context.newCDPSession(other)]);
+        const [editorWindow, otherWindow] = await Promise.all([
+          tabCDP.send('Browser.getWindowForTarget'), otherCDP.send('Browser.getWindowForTarget'),
+        ]);
+        assert.equal(editorWindow.windowId, otherWindow.windowId);
+        await other.bringToFront();
+        const hidden = await wait(async () => {
+          const value = await clock();
+          return value.hidden && value;
+        }, 'Chromium observed a real hidden document', 4000);
+        assert(hidden.paused);
+        await other.waitForTimeout(700);
+        const stayed = await clock();
+        assert(stayed.hidden && stayed.paused);
+        assert(Math.abs(stayed.time - hidden.time) < 0.04);
+        await page.bringToFront();
+        const resumed = await wait(async () => {
+          const value = await clock();
+          return !value.hidden && !value.paused && value.time >= hidden.time + 0.24 && value;
+        }, 'resumed actual playback on the original clip');
+        assert(resumed.time < hidden.time + 0.9);
+        evidence.tabPlayback = { headed, sameWindow: true, startPlay, playing, hidden, stayed, resumed,
+          foregroundFrames: playing.total - startPlay.total, foregroundDropped: playing.dropped - startPlay.dropped,
+          resumeDropped: resumed.dropped - stayed.dropped };
+      } finally {
+        await other.close();
+        if (await page.getByRole('button', { name: '暂停', exact: true }).isVisible()) {
+          await page.getByRole('button', { name: '暂停', exact: true }).click();
+        }
+      }
+    } catch (error) {
+      evidence.errors.push({ stage, stack: error.stack });
+      process.exitCode = 1;
+    }
+
+    stage = '4K export progressing off the export panel';
+    await page.getByTestId('tab-export').click();
+    await page.getByLabel('分辨率').selectOption('custom');
+    await page.getByLabel('短边像素').fill('2160');
+    await page.getByLabel('编码').selectOption('libx264');
+    const began = performance.now();
+    await page.getByRole('button', { name: '开始导出', exact: true }).click();
+    await page.getByTestId('tab-cut').click();
+    const statuses = [];
+    let prev;
+    const monitor = async () => {
+      const row = await read(context.request, `${projects}/${pid}/export`);
+      if (row.export_id === exported.export_id) return;
+      if (row.status === 'failed') throw Error(JSON.stringify(row));
+      const pair = [row.status, row.progress];
+      if (JSON.stringify(pair) !== prev) {
+        prev = JSON.stringify(pair);
+        statuses.push({ atMs: elapsed(began), status: row.status, progress: row.progress, id: row.export_id });
+      }
+      return row;
+    };
+    const offPanel = await wait(async () => {
+      const row = await monitor();
+      return row?.status === 'running' && row.progress > 0 && row.progress < 1 && row;
+    }, 'actual export progress while video editor is active', 110000);
+    await page.getByTestId('tab-export').click();
+    await page.getByRole('button', { name: '取消导出，将二次确认', exact: true }).waitFor();
+    const finished = await wait(async () => {
+      const row = await monitor();
+      return row?.status === 'done' && row;
+    }, 'completed 4K software export', 150000);
+    assert.equal(finished.export_id, offPanel.export_id);
+    const download = await context.request.get(origin + finished.file);
+    assert(download.ok());
+    const resultBytes = await download.body();
+    const path4k = join(out, 's4-export-4k.mp4');
+    await writeFile(path4k, resultBytes);
+    const resultProbe = JSON.parse((await run('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_streams', '-of', 'json', path4k])).stdout).streams[0];
+    assert.deepEqual([resultProbe.width, resultProbe.height, resultProbe.codec_name, +resultProbe.nb_frames], [3840, 2160, 'h264', 1500]);
+    await run('ffmpeg', ['-v', 'error', '-ss', '30', '-i', path4k, '-frames:v', '1', '-f', 'null', '-']);
+    evidence.export4k = { elapsedMs: elapsed(began), id: finished.export_id, statuses, offPanelProgress: offPanel.progress,
+      info: [resultProbe.width, resultProbe.height, resultProbe.codec_name, resultProbe.nb_frames],
+      bytes: resultBytes.length, sha256: digest(resultBytes) };
+  }
 } catch (error) {
   evidence.errors.push({ stage, stack: error.stack });
   console.error(error);

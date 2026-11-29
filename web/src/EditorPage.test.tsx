@@ -3863,7 +3863,7 @@ describe("EditorPage F5 统一弱网与滚动状态", () => {
     expect(previewPropsHolder.current!.playing).toBe(false);
     expectDeferred(true);
     for (const [effectiveType, rtt, downlink, deferred] of [["2g", 0, 3, true], ["3g", 0, 3, true],
-      ["4g", 100, 1.3, false], ["4g", 250, 2.1, true], ["4g", 500, 10, false], ["4g", 501, 10, true]] as const) {
+      ["4g", 100, 1.3, false], ["4g", 250, 2.1, true], ["4g", 300, 2.6, true], ["4g", 300, 3.1, false], ["4g", 500, 10, false], ["4g", 501, 10, true]] as const) {
       act(() => { Object.assign(connection, { effectiveType, rtt, downlink }); connection.dispatchEvent(new Event("change")); });
       expectDeferred(deferred);
       expect(previewPropsHolder.current!.lowBandwidth).toBe(deferred);
