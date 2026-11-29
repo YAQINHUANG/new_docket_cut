@@ -676,7 +676,10 @@ try {
   await page.getByPlaceholder('密码').fill('s3-local-test');
   await page.getByRole('button', { name: '登录', exact: true }).click();
   const prepareProject = cpuDiagnostic && process.env.S4_CACHE_SEEDED_FROM ? reuseSetup : setup;
-  if (prepareProject === reuseSetup) raw.fixturePreparation = 'copy-of-ready-synthetic-projects';
+  if (prepareProject === reuseSetup) {
+    await page.getByPlaceholder('新项目名').waitFor();
+    raw.fixturePreparation = 'copy-of-ready-synthetic-projects';
+  }
   run = await prepareProject(runName, [1, 2, 3, 4]);
   load = feedbackCheck ? run : await prepareProject(loadName, [5]);
   raw.fixture = run.entries;
