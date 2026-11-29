@@ -103,12 +103,14 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   useEffect(() => {
     const imageCache = imgCache.current;
     const waveformDataCache = waveformCache.current;
+    const waveformRequests = pendingWaveforms.current;
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       // v3.9 P2-CACHE-1: 组件卸载时清空缩略图和波形缓存，避免长 session 多项目切换累积内存
       imageCache.clear();
       waveformDataCache.clear();
+      waveformRequests.clear();
     };
   }, []);
 
@@ -126,6 +128,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
 
   // 音频波形缓存：source_id -> number[]；加载完成后递增 waveformVersion 触发静态层重建 (L-04)
   const waveformCache = useRef<Map<number, number[]>>(new Map());
+  const pendingWaveforms = useRef(new Map<number, Promise<number[]>>());
   const [waveformVersion, setWaveformVersion] = useState(0);
 
   // v3.8 FE-V38-005: 项目切换时清理缓存，避免历史项目的 Image/波形数据驻留内存
@@ -134,6 +137,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     prevPidRef.current = projectId;
     imgCache.current.clear();
     waveformCache.current.clear();
+    pendingWaveforms.current.clear();
   }
 
   // 视图版本：ResizeObserver 等触发重绘但不涉及静态层内容变化的场景用（P1-PERF-4）
@@ -266,20 +270,21 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   // 加载有音频片段的波形数据（有时长的源可能有音频）
   useEffect(() => {
     if (deferMediaRequests) return;
-    const audioClips = clips.filter(c => {
-      const src = sources.find(s => s.id === c.source_id);
-      return src && src.duration_sec > 0;
-    });
-    audioClips.forEach(async (clip) => {
-      if (waveformCache.current.has(clip.source_id)) return;
-      try {
-        const data = await getWaveform(projectId, clip.source_id);
-        if (data.length > 0) {
-          waveformCache.current.set(clip.source_id, data);
-          if (mountedRef.current) setWaveformVersion(v => v + 1);
+    const sourceIds = new Set(clips.map(clip => clip.source_id));
+    for (const source of sources) {
+      const sid = source.id;
+      if (!sourceIds.has(sid) || source.duration_sec <= 0 || waveformCache.current.has(sid) || pendingWaveforms.current.has(sid)) continue;
+      const request = getWaveform(projectId, sid);
+      pendingWaveforms.current.set(sid, request);
+      void request.then((data) => {
+        if (mountedRef.current && pendingWaveforms.current.get(sid) === request && data.length > 0) {
+          waveformCache.current.set(sid, data);
+          setWaveformVersion(version => version + 1);
         }
-      } catch { /* 忽略波形加载失败 */ }
-    });
+      }).catch(() => {}).finally(() => {
+        if (pendingWaveforms.current.get(sid) === request) pendingWaveforms.current.delete(sid);
+      });
+    }
   }, [clips, sources, projectId, deferMediaRequests]);
 
   const getSheet = useCallback((sid: number, sheet: number): HTMLImageElement | null => {
@@ -919,7 +924,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     } else if (pointers.current.size === 2) {
       keyframeDrag.current = null;
       setKeyframeDragX(undefined);
-      reportScrubbing(false);
+      reportScrubbing(true);
       clearLongPress(); // 双指缩放时取消长按
       clearReorderLongPress();
       dragReorderRef.current = null;

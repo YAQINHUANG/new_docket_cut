@@ -141,6 +141,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [scrollSec, setScrollSec] = useState(0);
   const lowBandwidth = useLowBandwidth();
   const [timelineScrubbing, setTimelineScrubbing] = useState(false);
+  const [previewReady, setPreviewReady] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [lastAction, setLastAction] = useState("");
@@ -162,7 +163,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [transformVersion, setTransformVersion] = useState(0); // 最新历史刷新落地后同步属性
   const [historyBusy, setHistoryBusy] = useState(false);
   const [historyRefreshFailed, setHistoryRefreshFailed] = useState(false);
-  const [online, setOnline] = useState(true);
+  const [online, setOnline] = useState(() => navigator.onLine);
   const [storageLow, setStorageLow] = useState(false);
   // v5.11 P-06: 磁盘剩余空间告警 banner 状态（与 storageLow 解耦，独立字段便于扩展）
   const [diskAlert, setDiskAlert] = useState<{ low: boolean; freePercent: number; thresholdGB: number }>({ low: false, freePercent: 0, thresholdGB: 0 });
@@ -252,8 +253,17 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   useEffect(() => {
     // v4.2 F1: cancelled 标志防止 unmount/projectId 切换后旧 fetch 回调 setState 到已卸载组件
     let cancelled = false;
+    let healthGeneration = 0;
     const check = () => {
-      health().then((h) => { if (!cancelled) setOnline(h.ok); }).catch(() => { if (!cancelled) setOnline(false); });
+      const generation = ++healthGeneration;
+      if (!navigator.onLine) {
+        setOnline(false);
+        return;
+      }
+      const setHealth = (ok: boolean) => {
+        if (!cancelled && generation === healthGeneration) setOnline(ok && navigator.onLine);
+      };
+      health().then((h) => setHealth(h.ok)).catch(() => setHealth(false));
       // v5.11 P-06: 复用现有 30s 健康检查轮询，避免新增 60s 轮询；
       // 同一次 getStorage 请求既覆盖 storageLow 又覆盖 disk_alert_threshold_bytes/disk_free_low/disk_free_percent
       getStorage(projectId).then((s) => {
@@ -279,15 +289,17 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     // 监听浏览器 online/offline 事件，实现秒级离线感知（P1-C）
     // 30s 轮询间隔下，网络断开后用户最长等待 30s 才看到「断网只读」提示；
     // 浏览器事件可在网络变化的瞬间触发，弥补轮询延迟。
-    const onOffline = () => setOnline(false);
-    const onOnline = () => { setOnline(true); check(); }; // 恢复时立即探测
+    const onOffline = () => {
+      healthGeneration++;
+      setOnline(false);
+    };
     window.addEventListener('offline', onOffline);
-    window.addEventListener('online', onOnline);
+    window.addEventListener('online', check);
     return () => {
       cancelled = true;
       clearInterval(id);
       window.removeEventListener('offline', onOffline);
-      window.removeEventListener('online', onOnline);
+      window.removeEventListener('online', check);
     };
   }, [projectId]);
 
@@ -300,6 +312,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [projectFPS, setProjectFPS] = useState<number>();
 
   const [playing, setPlaying] = useState(false);
+  const handleTimelineScrubbing = useCallback((active: boolean) => {
+    setTimelineScrubbing(active);
+    if (active) setPlaying(false);
+  }, []);
+  const handlePreviewReady = useCallback(() => setPreviewReady(true), []);
   const [activeGroupId, setActiveGroupId] = useState(0);
   const [clipboardAttrs, setClipboardAttrs] = useState<{tx:number;ty:number;scale:number;rotation:number;fit_mode:string;flip_h:boolean;flip_v:boolean} | null>(null);
 
@@ -514,6 +531,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // P1-7 v3.5: 当 timelineEndSec < centerOffsetSec（时间线短于半屏宽度）时 upper 为负，
   // 会导致 scrollSec 被锁到负值无法滚动。此时不加上限，仅保留下限。
   const timelineEndSec = useMemo(() => totalSec(clips, sources), [clips, sources]);
+  const waitingForInitialPreview = lowBandwidth && !previewReady && timelineEndSec > 0;
+  useEffect(() => {
+    if (!waitingForInitialPreview) return;
+    // Audio/waveform and strip requests yield to the first proxy load on a
+    // constrained link. A failed decoder must not starve the timeline.
+    const timer = window.setTimeout(handlePreviewReady, 1800);
+    return () => window.clearTimeout(timer);
+  }, [waitingForInitialPreview, handlePreviewReady]);
   // v4.2 1.1: 稳定 onBackToEdit 引用，避免 ExportPage memo 被 inline 闭包击穿
   const handleBackToEdit = useCallback(() => { setActiveTab("cut"); }, []);
   // v5.11 P1-1: 稳定 DiskAlertBanner onCleanup 引用，避免 inline 闭包击穿 React.memo
@@ -2003,7 +2028,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   }, [clampScrollSec, centerOffsetSec]);
   const handlePreviewTransformChange = useCallback((t: Transform) => {
     const scope = getAttributeScope();
-    if (!scope || scope.historyBusy || !currentClip) return;
+    if (!online || !scope || scope.historyBusy || !currentClip) return;
     scope.dirty.set(`${currentClip.id}:transform`, { saved: false });
     setTransformState(t);
     setFitMode("custom");
@@ -2011,9 +2036,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // v2.8 切片95 O-11: 切换变换模式（ClipToolbar ✋ 按钮 / PreviewPlayer 30s 自动退出）
   const handleSetTransformMode = useCallback((mode: 'off'|'scale'|'rotate') => {
     const scope = getAttributeScope();
-    if (!scope || scope.historyBusy) return;
+    if (!scope || scope.historyBusy || (!online && mode !== 'off')) return;
     setTransformMode(mode);
-  }, [getAttributeScope]);
+  }, [getAttributeScope, online]);
   const handleTimelineScroll = useCallback((sec: number) => {
     setScrollSec(clampScrollSec(sec));
   }, [clampScrollSec]);
@@ -2475,6 +2500,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           sources={sources}
           currentSec={centerSec}
           lowBandwidth={lowBandwidth}
+          onPreviewReady={handlePreviewReady}
           deferMediaRequests={lowBandwidth && timelineScrubbing && !playing}
           fps={currentFps}
           aspect={aspect}
@@ -2524,8 +2550,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         scrollSec={scrollSec}
         projectId={projectId}
         onScroll={handleTimelineScroll}
-        onScrubbingChange={setTimelineScrubbing}
-        deferMediaRequests={lowBandwidth && timelineScrubbing && !playing}
+        onScrubbingChange={handleTimelineScrubbing}
+        deferMediaRequests={waitingForInitialPreview || (lowBandwidth && timelineScrubbing)}
         onZoom={handleTimelineZoom}
         multiSelectMode={multiSelectMode}
         selectedClipIds={selectedClipIds}
@@ -2545,8 +2571,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onWidthChange={setTimelineW}
         onUndo={handleUndo}
         onRedo={handleRedo}
-        canUndo={canUndo && !historyBusy}
-        canRedo={canRedo && !historyBusy}
+        canUndo={online && canUndo && !historyBusy}
+        canRedo={online && canRedo && !historyBusy}
         aspect={aspect}
         onAspectChange={handleAspectChange}
         compact={compactPreview}
@@ -2562,7 +2588,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         {/* 剪辑 Tab：ClipToolbar + 跳剪辑点 + 磁吸/剪切/跨项目粘贴 */}
         <div style={{ display: activeTab === "cut" ? "block" : "none" }}>
       <ClipToolbar
-        hasClip={!!currentClip && currentGroupId === 0 && !historyBusy}
+        hasClip={online && !!currentClip && currentGroupId === 0 && !historyBusy}
         onSplit={handleSplit}
         onDelete={handleDelete}
         onMerge={handleMerge}
@@ -2574,7 +2600,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onCut={handleCut}
         onCopy={handleCopy}
         onPaste={handlePaste}
-        canPaste={!!cutClipboard}
+        canPaste={online && !!cutClipboard}
         transformMode={transformMode}
         onSetTransformMode={handleSetTransformMode}
       />

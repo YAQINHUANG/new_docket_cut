@@ -1,9 +1,15 @@
 import { useEffect, useState } from "react";
 
-type Connection = EventTarget & { effectiveType?: string; rtt?: number };
+type Connection = EventTarget & { effectiveType?: string; rtt?: number; downlink?: number; saveData?: boolean };
 const connectionOf = () => (navigator as Navigator & { connection?: Connection }).connection;
-const isSlow = (connection?: Connection) => connection?.effectiveType === "2g"
-  || connection?.effectiveType === "3g" || (connection?.rtt ?? 0) > 500;
+const isSlow = (connection?: Connection) => {
+  const link = connection?.downlink;
+  const rtt = connection?.rtt ?? 0;
+  return connection?.saveData === true
+    || ["slow-2g", "2g", "3g"].includes(connection?.effectiveType ?? "")
+    || rtt > 500
+    || (rtt >= 200 && typeof link === "number" && link > 0 && link <= 2.5);
+};
 
 // 编辑器统一持有网络状态；独立预览仍可监听，父层已传入时不重复订阅。
 export function useLowBandwidth(enabled = true): boolean {

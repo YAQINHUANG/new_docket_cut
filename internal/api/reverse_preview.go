@@ -52,10 +52,10 @@ func (s *server) reversePreview(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "倒放预览需要已就绪的代理"})
 		return
 	}
-	lease := s.d.Store.AcquireSourcePathRead([]string{src.ProxyPath})
+	lease := s.d.Store.AcquireSourcePathRead([]string{src.ProxyPath, src.Proxy480})
 	defer lease.Release()
 	latest, err := s.d.Store.GetSource(src.ID)
-	if err != nil || latest == nil || latest.ProjectID != pid || latest.ProxyPath != src.ProxyPath {
+	if err != nil || latest == nil || latest.ProjectID != pid || latest.Status != "ready" || latest.ProxyPath != src.ProxyPath || latest.Proxy480 != src.Proxy480 {
 		c.JSON(http.StatusConflict, gin.H{"error": "代理已变化，请重试"})
 		return
 	}
@@ -68,7 +68,17 @@ func (s *server) reversePreview(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "倒放预览需要有效帧率"})
 		return
 	}
-	meta, err := media.Probe(ctx, s.d.FFprobe, src.ProxyPath)
+	// The 480p preview does not need to decode and downscale the 720p
+	// variant when an equivalent ready proxy is already available.
+	proxy := src.ProxyPath
+	if src.Proxy480 != "" && s.pathInAllowedDirs(src.Proxy480) {
+		proxy = src.Proxy480
+	}
+	meta, err := media.Probe(ctx, s.d.FFprobe, proxy)
+	if err != nil && proxy != src.ProxyPath && ctx.Err() == nil {
+		proxy = src.ProxyPath
+		meta, err = media.Probe(ctx, s.d.FFprobe, proxy)
+	}
 	if err != nil {
 		c.JSON(http.StatusConflict, gin.H{"error": logInternalError("reverse preview probe", err)})
 		return
@@ -112,7 +122,7 @@ func (s *server) reversePreview(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("reverse preview staging", err)})
 		return
 	}
-	if err := media.RenderReversePreview(ctx, s.d.FFmpegBin, src.ProxyPath, dir, clip.InFrame, clip.OutFrame, fps, meta.HasAudio); err != nil {
+	if err := media.RenderReversePreview(ctx, s.d.FFmpegBin, proxy, dir, clip.InFrame, clip.OutFrame, fps, meta.HasAudio); err != nil {
 		if c.Request.Context().Err() == nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("reverse preview encode", err)})
 		}

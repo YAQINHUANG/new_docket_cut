@@ -3,6 +3,7 @@ package media
 import (
 	"context"
 	"fmt"
+	"math"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -34,7 +35,9 @@ func ProxyVariantArgs(in, out string, height int, fps float64, hdr bool) []strin
 		"-y", "-hide_banner", "-loglevel", "error", "-i", in,
 		"-vf", strings.Join(vf, ","),
 		"-r", trimNum(fps), "-vsync", "cfr",
-		"-c:v", VideoCodec, "-b:v", br,
+		// Short random-access intervals make seeks and bounded reverse reads
+		// decode at most about a second before the requested frame.
+		"-c:v", VideoCodec, "-b:v", br, "-g", strconv.Itoa(max(1, int(math.Round(fps)))),
 		"-c:a", "aac", "-b:a", "128k",
 		// 将 MP4 索引前置，避免浏览器首帧定位时额外读取文件尾部。
 		"-movflags", "+faststart",

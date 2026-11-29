@@ -173,29 +173,22 @@ describe("PreviewPlayer", () => {
     expect(video?.hasAttribute("playsinline")).toBe(true);
   });
 
-  it("调速后帧推进间隔随 speed 实时变化(bug1)", () => {
+  it("uses the native clock and converts a 2× trimmed clip to project seconds", () => {
     vi.useFakeTimers();
     try {
       const onSeekSec = vi.fn();
-      let speed = 1;
-      const onSpeedChange = vi.fn((s: number) => { speed = s; });
-      // fps=10 → 1x 间隔 100ms；2x 应变为 50ms。
-      const { rerender } = render(
-        <PreviewPlayer {...baseProps} fps={10} speed={speed} onSpeedChange={onSpeedChange} playing={true} currentSec={0} onSeekSec={onSeekSec} />,
-      );
-      act(() => { vi.advanceTimersByTime(110); });
-      const at1x = onSeekSec.mock.calls.length;
-      onSeekSec.mockClear();
-      act(() => { fireEvent.click(screen.getByRole("button", { name: /切换倍速/i })); });
-      // onSpeedChange 被调用，模拟父组件更新 speed 后 rerender
-      expect(onSpeedChange).toHaveBeenCalled();
-      speed = onSpeedChange.mock.calls[0][0] as number;
-      rerender(
-        <PreviewPlayer {...baseProps} fps={10} speed={speed} onSpeedChange={onSpeedChange} playing={true} currentSec={0} onSeekSec={onSeekSec} />,
-      );
-      act(() => { vi.advanceTimersByTime(110); });
-      const at2x = onSeekSec.mock.calls.length;
-      expect(at2x).toBeGreaterThan(at1x);
+      const input = [{ ...clips[0], in_frame: 30, speed: 2 }, clips[1]];
+      render(<PreviewPlayer {...baseProps} clips={input} speed={2} playing onSeekSec={onSeekSec} />);
+      const video = screen.getByTestId("preview-media") as HTMLVideoElement;
+      Object.defineProperties(video, { readyState: { value: 4 }, paused: { value: false } });
+      expect(video.playbackRate).toBe(2);
+      video.currentTime = 1.6;
+      act(() => { vi.advanceTimersByTime(34); });
+      expect(onSeekSec).toHaveBeenCalledOnce();
+      expect(onSeekSec.mock.calls[0][0]).toBeCloseTo(0.3);
+      video.currentTime = 3;
+      act(() => { vi.advanceTimersByTime(34); });
+      expect(onSeekSec).toHaveBeenLastCalledWith(1);
     } finally {
       vi.useRealTimers();
     }
@@ -298,41 +291,37 @@ describe("PreviewPlayer", () => {
     expect(parseFloat(video.style.height)).toBeGreaterThan(0);
   });
 
-  it("高帧源×高速档 interval 被 16ms 钳位时，每 tick 推进 intervalMs/1000(speed 由 srcSec 换算)", () => {
+  it("keeps the playhead still through a seek or buffer stall", () => {
     vi.useFakeTimers();
     try {
       const onSeekSec = vi.fn();
-      // fps=30, speed=4 → 原始间隔 1000/120≈8.33ms < 16 → 钳位到 16ms
-      // 每 tick 推进 = 16/1000 = 0.016 秒（speed 补偿由 srcSec 乘 speed 换算源帧，不在推进量中乘 speed）
-      render(
-        <PreviewPlayer {...baseProps} fps={30} speed={4} playing={true} currentSec={0} onSeekSec={onSeekSec} />,
-      );
-      act(() => { vi.advanceTimersByTime(16); });
-      expect(onSeekSec).toHaveBeenCalledTimes(1);
-      expect(onSeekSec.mock.calls[0][0]).toBeCloseTo(0.016, 5);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("未钳位时每 tick 推进 1/fps（与原逻辑一致，F1 不回归）", () => {
-    vi.useFakeTimers();
-    try {
-      const onSeekSec = vi.fn();
-      // fps=30, speed=1 → 间隔 1000/30≈33.3ms > 16，未钳位
-      // 每 tick 推进 = 33.3/1000 = 1/30 ≈ 0.0333
-      render(
-        <PreviewPlayer {...baseProps} fps={30} speed={1} playing={true} currentSec={0} onSeekSec={onSeekSec} />,
-      );
+      render(<PreviewPlayer {...baseProps} playing onSeekSec={onSeekSec} />);
+      const video = screen.getByTestId("preview-media") as HTMLVideoElement;
+      Object.defineProperties(video, {
+        readyState: { value: 1, configurable: true },
+        paused: { value: false },
+      });
+      video.currentTime = 0.5;
+      act(() => { vi.advanceTimersByTime(450); });
+      expect(onSeekSec).not.toHaveBeenCalled();
+      Object.defineProperty(video, "readyState", { value: 3 });
       act(() => { vi.advanceTimersByTime(34); });
-      expect(onSeekSec).toHaveBeenCalledTimes(1);
-      expect(onSeekSec.mock.calls[0][0]).toBeCloseTo(1 / 30, 5);
+      expect(onSeekSec).toHaveBeenLastCalledWith(0.5);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  // ---- 阶段 4：seek rAF 节流（性能优化） ----
+  it("makes a rejected play available to retry without moving the playhead", async () => {
+    HTMLVideoElement.prototype.play = vi.fn().mockRejectedValue(new DOMException("gesture required", "NotAllowedError"));
+    const onPlayingChange = vi.fn();
+    const onSeekSec = vi.fn();
+    render(<PreviewPlayer {...baseProps} playing onPlayingChange={onPlayingChange} onSeekSec={onSeekSec} />);
+    await act(async () => {});
+    expect(onPlayingChange).toHaveBeenCalledWith(false);
+    expect(onSeekSec).not.toHaveBeenCalled();
+  });
+
   it("快速连续 seek 通过 rAF 节流合并（仅最后一次值写入 video.currentTime）", () => {
     // 拦截 rAF：捕获回调但不自动调用，需手动 flush
     const rafCallbacks: FrameRequestCallback[] = [];

@@ -21,7 +21,7 @@ func RenderReversePreview(ctx context.Context, ffmpeg, input, dir string, first,
 		name := fmt.Sprintf("source-%d.mkv", part)
 		duration := trimNum(float64(end-start) / float64(fps))
 		args := []string{
-			"-nostdin", "-y", "-loglevel", "error", "-ss", trimNum(float64(start) / float64(fps)),
+			"-nostdin", "-y", "-loglevel", "error", "-filter_threads", "2", "-threads", "2", "-ss", trimNum(float64(start) / float64(fps)),
 			"-t", duration, "-i", input,
 			"-map", "0:v:0", "-vf", fmt.Sprintf("fps=%d,scale=854:480:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,reverse", min(fps, 60)),
 			"-c:v", "libx264", "-pix_fmt", "yuv420p", "-threads", "2", "-preset", "veryfast", "-crf", "24",
