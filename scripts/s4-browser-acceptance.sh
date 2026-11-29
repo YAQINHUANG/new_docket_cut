@@ -10,14 +10,18 @@ origin="http://127.0.0.1:$port"
 mkdir "$out"
 mkdir "$out/fixtures"
 
-ffmpeg -nostdin -v error -f lavfi -i 'testsrc2=s=1920x1080:r=25:d=60' \
-  -f lavfi -i 'sine=frequency=660:sample_rate=48000:duration=60' \
-  -vf "drawbox=c=yellow:t=fill:enable='lt(t,20)',drawbox=c=cyan:t=fill:enable='between(t,20,39.999)',drawbox=c=magenta:t=fill:enable='gte(t,40)',drawbox=x=8:y=8:w=96:h=96:c=gray:t=fill" \
-  -c:v libx264 -preset ultrafast -threads 2 -pix_fmt yuv420p -c:a aac -movflags +faststart "$out/fixtures/S4-long.mp4"
-ffmpeg -nostdin -v error -f lavfi -i 'testsrc2=s=1280x720:r=25:d=6' \
-  -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=6' \
-  -vf "drawbox=c=red:t=fill:enable='lt(t,2)',drawbox=c=lime:t=fill:enable='between(t,2,3.999)',drawbox=c=blue:t=fill:enable='gte(t,4)',drawbox=x=8:y=8:w=96:h=96:c=gray:t=fill" \
-  -c:v libx264 -preset ultrafast -threads 2 -pix_fmt yuv420p -c:a aac -movflags +faststart "$out/fixtures/S4-short.mp4"
+if [[ -n "${S4_MEDIA_DIR:-}" ]]; then
+  cp "$S4_MEDIA_DIR/S4-long.mp4" "$S4_MEDIA_DIR/S4-short.mp4" "$out/fixtures/"
+else
+  ffmpeg -nostdin -v error -f lavfi -i 'testsrc2=s=1920x1080:r=25:d=60' \
+    -f lavfi -i 'sine=frequency=660:sample_rate=48000:duration=60' \
+    -vf "drawbox=c=yellow:t=fill:enable='lt(t,20)',drawbox=c=cyan:t=fill:enable='between(t,20,39.999)',drawbox=c=magenta:t=fill:enable='gte(t,40)',drawbox=x=8:y=8:w=96:h=96:c=gray:t=fill" \
+    -c:v libx264 -preset ultrafast -threads 2 -pix_fmt yuv420p -c:a aac -movflags +faststart "$out/fixtures/S4-long.mp4"
+  ffmpeg -nostdin -v error -f lavfi -i 'testsrc2=s=1280x720:r=25:d=6' \
+    -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=6' \
+    -vf "drawbox=c=red:t=fill:enable='lt(t,2)',drawbox=c=lime:t=fill:enable='between(t,2,3.999)',drawbox=c=blue:t=fill:enable='gte(t,4)',drawbox=x=8:y=8:w=96:h=96:c=gray:t=fill" \
+    -c:v libx264 -preset ultrafast -threads 2 -pix_fmt yuv420p -c:a aac -movflags +faststart "$out/fixtures/S4-short.mp4"
+fi
 
 for kind in baseline candidate; do
   case "$kind" in

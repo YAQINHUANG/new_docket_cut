@@ -261,11 +261,12 @@ try {
   }));
   const trace = [];
   cdp.on('Tracing.dataCollected', event => trace.push(...event.value));
-  await cdp.send('Tracing.start', { categories: 'devtools.timeline,disabled-by-default-devtools.timeline,disabled-by-default-devtools.timeline.frame', transferMode: 'ReportEvents' });
+  await cdp.send('Tracing.start', { categories: 'blink.user_timing,devtools.timeline,disabled-by-default-devtools.timeline,disabled-by-default-devtools.timeline.frame', transferMode: 'ReportEvents' });
   const traceDone = new Promise(resolve => cdp.once('Tracing.tracingComplete', resolve));
   const x = rectangle.x + rectangle.width / 2;
   const y = rectangle.y + 12;
   await page.mouse.move(x, y);
+  await page.evaluate(() => performance.mark('S4 drag start'));
   await page.mouse.down();
   await page.waitForTimeout(40);
   const begin = traffic.length;
@@ -277,9 +278,39 @@ try {
   await sample(result.drag, { releasedTarget, gestureRequests }, async () => {
     await arm(desired, color, undefined, 0.24, 'pointerup');
     await page.mouse.up();
+    await page.evaluate(() => performance.mark('S4 drag end'));
   });
   stage = 'pinch';
-  const touchAt = (span) => [{ x: x - span, y, id: 1 }, { x: x + span, y, id: 2 }];
+  const gestures = [];
+  const pinch = async (label) => {
+    await timeline.scrollIntoViewIfNeeded();
+    const box = await timeline.boundingBox();
+    const center = box.x + box.width / 2;
+    const y = box.y + Math.floor(box.height / 2);
+    const touchAt = (span) => [{ x: center - span, y, id: 1 }, { x: center + span, y, id: 2 }];
+    const locations = await timeline.evaluate((canvas, points) => points.map(({ x, y }) => ({
+      x, y, hitCanvas: document.elementFromPoint(x, y) === canvas,
+    })), touchAt(150));
+    const gesture = { label, locations };
+    gestures.push(gesture);
+    if (locations.some(point => !point.hitCanvas)) return false;
+    await timeline.evaluate(canvas => {
+      window.s4Pointers = [];
+      const record = event => window.s4Pointers.push({ type: event.type, x: event.clientX, y: event.clientY, id: event.pointerId });
+      for (const event of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) canvas.addEventListener(event, record, { signal: AbortSignal.timeout(5000) });
+    });
+    await page.evaluate(label => performance.mark('S4 ' + label + ' start'), label);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: touchAt(38).slice(0, 1) });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: touchAt(38) });
+    for (const span of [57, 76, 100, 120, 150]) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: touchAt(span) });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.evaluate(label => performance.mark('S4 ' + label + ' end'), label);
+    gesture.events = await page.evaluate(() => window.s4Pointers);
+    return true;
+  };
+  result.gestures = gestures;
   await seek(releasedTarget + 0.65);
   const markerSec = Number(await progress.getAttribute('aria-valuenow'));
   await page.getByRole('button', { name: '添加标记点' }).click();
@@ -298,22 +329,20 @@ try {
   });
   const anchorBefore = Number(await progress.getAttribute('aria-valuenow'));
   const markerBefore = await wait(markerPixel, 'orange marker at initial scale').catch(() => null);
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: touchAt(38) });
-  for (const span of [57, 76, 100, 120, 150]) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: touchAt(span) });
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await page.waitForTimeout(220);
+  const moved = await pinch('pinch');
+  const markerAfter = moved ? await wait(async () => {
+    const location = await markerPixel();
+    return location && Math.abs(location - markerBefore) > 20 && location;
+  }, 'orange marker at zoomed scale', 3000).catch(() => null) : null;
   const anchorAfter = Number(await progress.getAttribute('aria-valuenow'));
-  const markerAfter = await wait(markerPixel, 'orange marker at zoomed scale').catch(() => null);
   const pixelsPerSecondBefore = markerBefore === null ? null : (markerBefore - rectangle.width / 2) / (markerSec - anchorBefore);
   const pixelsPerSecondAfter = markerAfter === null ? null : (markerAfter - rectangle.width / 2) / (markerSec - anchorAfter);
   result.pinch.push({ anchorBefore, anchorAfter, inputScale: 150 / 38, markerSec, markerBefore, markerAfter, pixelsPerSecondBefore, pixelsPerSecondAfter });
   stage = 'exact adjacent filmstrip frames at high zoom';
   try {
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: touchAt(38) });
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: touchAt(150) });
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await seek(64);
+    await pinch('frame zoom');
     const startSheet = traffic.length;
+    await seek(64);
     const colorsAtCut = await wait(async () => {
       const colors = await timeline.evaluate(canvas => {
         const paint = canvas.getContext('2d');
@@ -338,15 +367,27 @@ try {
   if (thread) {
     let start;
     const spans = [];
+    const frameSpans = [];
+    const marks = Object.fromEntries(trace.filter(event => event.name.startsWith('S4 ')).map(event => [event.name, event.ts]));
     for (const event of trace.filter(e => e.pid === thread.pid && e.tid === thread.tid).sort((a, b) => a.ts - b.ts)) {
       if (event.name === 'BeginMainThreadFrame') start = event.ts;
       if (event.name === 'Commit' && start !== undefined) {
-        spans.push((event.ts + event.dur - start) / 1000);
+        const ms = (event.ts + event.dur - start) / 1000;
+        spans.push(ms);
+        frameSpans.push({ start, ms });
         start = undefined;
       }
     }
     result.mainFramesMs = spans;
     result.mainFrameWorstMs = Math.max(...spans);
+    result.activeFrameGroups = Object.fromEntries(['drag', 'pinch', 'frame zoom'].flatMap(label => {
+      const from = marks['S4 ' + label + ' start'], to = marks['S4 ' + label + ' end'];
+      if (!from || !to) return [];
+      const active = frameSpans.filter(frame => frame.start >= from && frame.start < to + 17000).map(frame => frame.ms);
+      const dispatch = trace.filter(event => event.name === 'EventDispatch' && event.pid === thread.pid &&
+        event.tid === thread.tid && event.ts >= from && event.ts < to && /^(pointer|touch|mouse)/.test(event.args.data?.type ?? ''));
+      return [[label, { active, dispatchMs: dispatch.map(event => event.dur / 1000) }]];
+    }));
   }
   stage = 'reverse';
   for (const limited of [false, true]) {
@@ -355,7 +396,7 @@ try {
       await page.getByTestId('tab-props').click();
       await seek(position);
       const summary = page.locator('summary').filter({ hasText: '高级' });
-      if (!await page.getByRole('button', { name: /^倒放/ }).isVisible()) await summary.click();
+      if (!await page.getByRole('button', { name: /^倒放/ }).isVisible()) await summary.press('Enter');
       if (!await page.getByRole('button', { name: '倒放（已开启）', exact: true }).isVisible()) {
         await page.getByRole('button', { name: '倒放', exact: true }).click();
         await wait(async () => (await clipData()).clips[name === 'six' ? 1 : 0].reverse, 'saved reverse');
