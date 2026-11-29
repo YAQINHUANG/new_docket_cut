@@ -20,9 +20,14 @@ async function whileAlive(read, fallback = null) {
 
 export async function findSyntheticEncoder(server, run, job) {
   assert(Number.isSafeInteger(server) && server > 1 && Number.isSafeInteger(job) && job > 0);
-  const threads = await readdir(`/proc/${server}/task`);
-  const children = await Promise.all(threads.map(tid => whileAlive(() => readFile(`/proc/${server}/task/${tid}/children`, 'utf8'), '')));
-  const pids = new Set(children.join(' ').trim().split(/\s+/).filter(Boolean).map(Number));
+  let children;
+  try {
+    children = (await exec('ps', ['-o', 'pid=', '--ppid', String(server)])).stdout;
+  } catch (error) {
+    if (error.code === 1 && !error.stdout && !error.stderr) return null;
+    throw error;
+  }
+  const pids = children.trim().split(/\s+/).filter(Boolean).map(Number);
   const found = [];
   for (const pid of pids) {
     const process = await whileAlive(async () => {
