@@ -16,6 +16,14 @@ const SEEK_THRESHOLD_SEC = 0.04;
 // Native currentTime is quantized to microseconds even for a fractional timeline target.
 const MEDIA_TIME_EPSILON = 1e-6;
 
+function previewProxyCredentials(url: string) {
+  const media = new URL(url, window.location.href);
+  // The Worker's no-store fetch preserves native Range in CORS mode. Scope this
+  // to same-origin proxies so they keep session credentials and remote URLs keep their mode.
+  return media.origin === window.location.origin && /^https?:$/.test(media.protocol) &&
+    media.pathname.startsWith("/files/proxy/") ? "use-credentials" : undefined;
+}
+
 type RetainedProxy = { key: string; projectId: number; sourceId: number; path: string; url: string };
 
 export const PreviewPlayer = memo(function PreviewPlayer({
@@ -869,6 +877,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       {source && mediaFitMode === "blur" && (
         <video
           ref={bgVideoRef}
+          crossOrigin={previewProxyCredentials(proxyUrl)}
           src={proxyUrl}
           playsInline
           muted
@@ -894,6 +903,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
             data-testid={active ? "preview-media" : undefined}
             onLoadedData={active ? reportPreviewReady : undefined}
             onSeeked={active ? reportPreviewReady : undefined}
+            crossOrigin={previewProxyCredentials(entry.url)}
             src={entry.url}
             playsInline
             muted={!active || effectiveMuted}

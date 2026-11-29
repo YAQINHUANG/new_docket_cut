@@ -1,6 +1,7 @@
 import { render, fireEvent, screen, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { PreviewPlayer } from "./PreviewPlayer";
+import { _resetApiBaseForTest, setApiBase } from "./api";
 
 describe("PreviewPlayer", () => {
   beforeEach(() => {
@@ -666,6 +667,22 @@ describe("PreviewPlayer 弱网降级 (F-02)", () => {
     const video = container.querySelector("video") as HTMLVideoElement;
     expect(video).toBeTruthy();
     expect(video.getAttribute("src")).toBe("/files/proxy/10_480.mp4");
+  });
+
+  it("preserves native Range with credentials only on same-origin previews", () => {
+    const props = { ...f02Base, fitMode: "blur", lowBandwidth: true };
+    const first = render(<PreviewPlayer {...props} />);
+    expect([...first.container.querySelectorAll("video")].map(video => video.crossOrigin))
+      .toEqual(["use-credentials", "use-credentials"]);
+    first.unmount();
+    try {
+      setApiBase("https://media.example.invalid");
+      const other = render(<PreviewPlayer {...props} />);
+      expect([...other.container.querySelectorAll("video")].map(video => video.crossOrigin)).toEqual([null, null]);
+      expect(screen.getByTestId("preview-media")).toHaveAttribute("src", "https://media.example.invalid/files/proxy/10_480.mp4");
+    } finally {
+      _resetApiBaseForTest();
+    }
   });
 
   it("effectiveType=4g 时使用 720p 代理 URL", () => {
