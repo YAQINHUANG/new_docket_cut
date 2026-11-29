@@ -1239,6 +1239,7 @@ export function connectProgress(
   onOpen?: () => void,
   onAuthFail?: () => void,
   syncOnFirstOpen = false,
+  onRetriesExhausted?: () => void,
 ): () => void {
   let ws: WebSocket | null = null;
   let closed = false;
@@ -1249,33 +1250,36 @@ export function connectProgress(
   let everOpened = false; // P1-10 v3.7 R3: 记录是否曾成功连接，用于区分鉴权失败与网络中断
 
   const connect = () => {
-    if (closed || retryCount >= MAX_RETRY) {
-      if (!closed && retryCount >= MAX_RETRY) {
-        console.warn(
-          "WS reconnect gave up after",
-          MAX_RETRY,
-          "attempts; page refresh required",
-        );
-      }
+    reconnectTimer = null;
+    if (closed) return;
+    if (retryCount >= MAX_RETRY) {
+      console.warn("WS reconnect gave up after", MAX_RETRY, "attempts");
+      onRetriesExhausted?.();
       return;
     }
     const wsBase = (apiBase || location.origin).replace(/^http/, "ws");
-    ws = new WebSocket(`${wsBase}/ws/progress?project_id=${pid}`);
-    ws.onmessage = (e) => {
+    const socket = new WebSocket(`${wsBase}/ws/progress?project_id=${pid}`);
+    ws = socket;
+    const active = () => !closed && ws === socket;
+    socket.onmessage = (e) => {
+      if (!active()) return;
       try {
         onMsg(JSON.parse(e.data));
       } catch {
         // 忽略解析错误
       }
     };
-    ws.onopen = () => {
+    socket.onopen = () => {
+      if (!active()) return;
       everOpened = true;
       retryCount = 0;
       // P2-1 v3.6: 首次连接不触发（mount 时已有 refresh），重连后触发补偿刷新以追回断连期间错过的终态消息
       if (!firstOpen || syncOnFirstOpen) onOpen?.();
       firstOpen = false;
     };
-    ws.onclose = (ev) => {
+    socket.onclose = (ev) => {
+      if (!active()) return;
+      ws = null;
       // P1-10 v3.7 R3: 首次连接从未 open 就因服务端拒绝而关闭(close code 1008=policy violation/鉴权失败)
       // → 判定为鉴权/权限错误，停止重连。其他首次失败（如网络瞬断）仍走指数退避重连。
       // ev.code === 1008 是服务端主动发送的明确拒绝码（后端若实现可直接使用）；
@@ -1287,13 +1291,13 @@ export function connectProgress(
         onAuthFail?.();
         return;
       }
-      if (closed || retryCount >= MAX_RETRY) return;
+      if (retryCount >= MAX_RETRY) return;
       const delay = Math.min(1000 * Math.pow(2, retryCount), 30000);
       retryCount++;
       reconnectTimer = setTimeout(connect, delay);
     };
-    ws.onerror = () => {
-      ws?.close();
+    socket.onerror = () => {
+      if (active()) socket.close();
     };
   };
   connect();

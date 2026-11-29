@@ -2,19 +2,44 @@ import assert from 'node:assert/strict';
 import { createServer, request } from 'node:http';
 
 // 受控代理只转发到本机。证据只记录 Worker 脚本重新验证相关的字段。
-export async function startLoopbackProxy(origin, backendPort, trace, getStage) {
+export async function startLoopbackProxy(origin, backendPort, trace, getStage, hooks = {}) {
   const upstreamOptions = incoming => ({
     hostname: '127.0.0.1', port: backendPort, path: incoming.url,
     method: incoming.method, headers: incoming.headers,
   });
   const proxy = createServer((incoming, outgoing) => {
-    const path = new URL(incoming.url, origin).pathname;
+    const target = new URL(incoming.url, origin);
+    const path = target.pathname;
+    if (hooks.dropRequest?.(incoming.method, target)) {
+      incoming.resume();
+      outgoing.destroy();
+      return;
+    }
     const validators = path === '/sw.js' && {
       stage: getStage(), method: incoming.method, path,
       ifNoneMatch: incoming.headers['if-none-match'] ?? null,
       ifModifiedSince: incoming.headers['if-modified-since'] ?? null,
     };
     const upstream = request(upstreamOptions(incoming), response => {
+      const loss = hooks.dropResponse?.(incoming.method, target, response.statusCode);
+      if (loss === 'before headers') {
+        response.resume();
+        response.on('end', () => outgoing.destroy());
+        return;
+      }
+      if (loss === 'partial body') {
+        response.once('data', chunk => {
+          outgoing.writeHead(response.statusCode, {
+            'Content-Type': response.headers['content-type'],
+            'Content-Length': response.headers['content-length'] || 2,
+            'Connection': 'close',
+          });
+          outgoing.end(chunk.subarray(0, 1));
+        });
+        response.once('end', () => { if (!outgoing.headersSent) outgoing.destroy(); });
+        response.resume();
+        return;
+      }
       if (validators) trace.workerResponses.push({
         ...validators, status: response.statusCode, etag: response.headers.etag ?? null,
         lastModified: response.headers['last-modified'] ?? null,
@@ -32,15 +57,23 @@ export async function startLoopbackProxy(origin, backendPort, trace, getStage) {
     incoming.pipe(upstream);
   });
   proxy.on('upgrade', (incoming, socket, head) => {
+    const target = new URL(incoming.url, origin);
+    if (hooks.rejectUpgrade?.(target)) {
+      socket.destroy();
+      return;
+    }
     const upstream = request(upstreamOptions(incoming));
     socket.on('error', () => upstream.destroy());
     upstream.on('error', () => socket.destroy());
     upstream.on('response', response => {
+      hooks.onUpgradeReply?.(target, response.statusCode);
       response.resume();
       socket.end(`HTTP/1.1 ${response.statusCode} ${response.statusMessage}\r\nConnection: close\r\n\r\n`);
     });
     upstream.on('upgrade', (response, connected, upstreamHead) => {
       trace.webSocketUpgrades++;
+      hooks.onUpgradeReply?.(target, response.statusCode);
+      hooks.onUpgradeSocket?.(target, socket);
       const headers = [];
       for (let i = 0; i < response.rawHeaders.length; i += 2) {
         headers.push(`${response.rawHeaders[i]}: ${response.rawHeaders[i + 1]}`);

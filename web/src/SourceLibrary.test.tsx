@@ -40,6 +40,49 @@ describe("SourceLibrary", () => {
     expect(screen.getByText(/pending/)).toBeTruthy();
   });
 
+  it("重试耗尽时可在原素材库恢复，服务端快照和连接补偿各读取一次", async () => {
+    const { listSources, connectProgress } = await import("./api");
+    const progress = vi.mocked(connectProgress);
+    const list = vi.mocked(listSources);
+    const disconnect = vi.fn();
+    progress.mockReturnValue(disconnect);
+    const onAdd = vi.fn();
+    const { rerender } = render(<SourceLibrary projectId={1} onAdd={onAdd} online={false} />);
+    await screen.findByText(/pending/);
+    act(() => progress.mock.calls[0][5]!());
+    const button = screen.getByRole("button", { name: "恢复素材进度" });
+    expect(button).toBeDisabled();
+    rerender(<SourceLibrary projectId={1} onAdd={onAdd} online />);
+    expect(button).toBeEnabled();
+    list.mockResolvedValueOnce(DEFAULT_SOURCES).mockResolvedValueOnce([
+      DEFAULT_SOURCES[0], { ...DEFAULT_SOURCES[1], status: "ready" },
+    ]);
+    fireEvent.click(button);
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    expect(progress).toHaveBeenCalledTimes(2);
+    expect(progress.mock.calls[1][4]).toBe(true);
+    expect(list).toHaveBeenCalledTimes(2);
+    act(() => progress.mock.calls[1][2]!());
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "追加到末尾" })).toHaveLength(2));
+    act(() => progress.mock.calls[0][5]!());
+    expect(screen.queryByRole("button", { name: "恢复素材进度" })).toBeNull();
+    expect(onAdd).not.toHaveBeenCalled();
+  });
+
+  it("切换项目会清除已耗尽状态，迟来的旧项目通知不会显示恢复按钮", async () => {
+    const { connectProgress } = await import("./api");
+    const progress = vi.mocked(connectProgress);
+    const onAdd = vi.fn();
+    const { rerender } = render(<SourceLibrary projectId={1} onAdd={onAdd} />);
+    await screen.findByText(/pending/);
+    const oldExhausted = progress.mock.calls[0][5]!;
+    act(() => oldExhausted());
+    expect(screen.getByRole("button", { name: "恢复素材进度" })).toBeVisible();
+    rerender(<SourceLibrary projectId={2} onAdd={onAdd} />);
+    act(() => oldExhausted());
+    expect(screen.queryByRole("button", { name: "恢复素材进度" })).toBeNull();
+  });
+
   it("Windows 路径按反斜杠取素材文件名", async () => {
     const { listSources } = await import("./api");
     (listSources as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce([

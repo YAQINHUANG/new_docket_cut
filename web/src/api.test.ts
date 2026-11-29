@@ -453,7 +453,7 @@ describe("api connectProgress 指数退避 (P1-D)", () => {
   interface FakeWS {
     url: string;
     onopen: (() => void) | null;
-    onclose: (() => void) | null;
+    onclose: ((event?: { code: number }) => void) | null;
     onerror: (() => void) | null;
     onmessage: ((e: { data: string }) => void) | null;
     close: () => void;
@@ -486,7 +486,7 @@ describe("api connectProgress 指数退避 (P1-D)", () => {
       class {
         url = "";
         onopen: (() => void) | null = null;
-        onclose: (() => void) | null = null;
+        onclose: ((event?: { code: number }) => void) | null = null;
         onerror: (() => void) | null = null;
         onmessage: ((e: { data: string }) => void) | null = null;
         constructor(url: string) {
@@ -558,7 +558,8 @@ describe("api connectProgress 指数退避 (P1-D)", () => {
 
   it("达到 MAX_RETRY=10 后不再创建新连接且不再调度 setTimeout", () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const stop = connectProgress(1, () => {});
+    const exhausted = vi.fn();
+    const stop = connectProgress(1, () => {}, undefined, undefined, false, exhausted);
 
     // 连续失败 10 次，每次 onclose 后执行重连 cb（最后一次除外）
     for (let i = 0; i < 10; i++) {
@@ -575,7 +576,9 @@ describe("api connectProgress 指数退避 (P1-D)", () => {
     }
 
     // 第 10 次 onclose 后 retryCount=10，执行重连 cb 时 connect() 提前 return，不创建新 WS
+    expect(exhausted).not.toHaveBeenCalled();
     timeoutCalls[9].cb();
+    expect(exhausted).toHaveBeenCalledTimes(1);
     expect(instances.length).toBe(10);
     // 不应再调度新的 setTimeout（connect 未创建 WS 也就不会触发 onclose）
     expect(timeoutCalls.length).toBe(10);
@@ -585,12 +588,25 @@ describe("api connectProgress 指数退避 (P1-D)", () => {
     expect(warnSpy).toHaveBeenCalledWith(
       "WS reconnect gave up after",
       10,
-      "attempts; page refresh required",
+      "attempts",
     );
     expect(warnSpy).toHaveBeenCalledTimes(1);
     warnSpy.mockRestore();
 
     stop();
+  });
+
+  it("首次策略拒绝单独回报，不进入断线重试", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const authFailed = vi.fn();
+    const exhausted = vi.fn();
+    const stop = connectProgress(1, () => {}, undefined, authFailed, false, exhausted);
+    instances[0].onclose!({ code: 1008 });
+    expect(authFailed).toHaveBeenCalledTimes(1);
+    expect(exhausted).not.toHaveBeenCalled();
+    expect(timeoutCalls).toHaveLength(0);
+    stop();
+    warnSpy.mockRestore();
   });
 
   it("cleanup 设置 closed=true 阻止后续重连，并 clearTimeout 清除待重连 timer", () => {
