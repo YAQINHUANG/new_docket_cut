@@ -1,0 +1,169 @@
+{
+  "version": "156.0.8078.79",
+  "baseline": {
+    "entry": "index-IBkKYmYd.js",
+    "library": "SourceLibrary-6vKhIlg8.js",
+    "lazyExport": "ExportPage-DOeL1r_I.js",
+    "cacheName": "v5.40-pwa-20261129",
+    "worker": "afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e",
+    "workerHTTP": {
+      "status": 200,
+      "lastModified": null,
+      "etag": "\"afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e\"",
+      "cacheControl": "no-cache",
+      "modified": "2026-11-29T15:22:35.000Z",
+      "sha256": "afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e"
+    },
+    "lastControlCheck": {
+      "controller": "activated",
+      "active": "activated",
+      "installing": null,
+      "waiting": null,
+      "controlsPage": true,
+      "stillOldController": false,
+      "installCache": null,
+      "cachedEntryStatus": null
+    },
+    "control": {
+      "controller": "activated",
+      "active": "activated",
+      "installing": null,
+      "waiting": null,
+      "controlsPage": true,
+      "stillOldController": false,
+      "installCache": null,
+      "cachedEntryStatus": null
+    }
+  },
+  "candidate": {},
+  "errors": [
+    {
+      "stage": "older project setup and old warm cache",
+      "stack": "locator.click: Timeout 30000ms exceeded.\nCall log:\n\u001b[2m  - waiting for getByRole('button', { name: '追加到末尾', exact: true })\u001b[22m\n\n    at <worktree>/web/scripts/browser-s4-upgrade.mjs:192:66"
+    }
+  ],
+  "traffic": [
+    {
+      "stage": "older build navigation",
+      "path": "/",
+      "status": 200,
+      "worker": false,
+      "resource": "document"
+    },
+    {
+      "stage": "older build navigation",
+      "path": "/assets/index-LfyvWChM.css",
+      "status": 200,
+      "worker": false,
+      "resource": "stylesheet"
+    },
+    {
+      "stage": "older build navigation",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "script"
+    },
+    {
+      "stage": "older build navigation",
+      "path": "/sw.js",
+      "status": 200,
+      "worker": false,
+      "resource": "script"
+    },
+    {
+      "stage": "older build navigation",
+      "path": "/",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "older build navigation",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "older build navigation",
+      "path": "/assets/index-LfyvWChM.css",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "older project setup and old warm cache",
+      "path": "/assets/SourceBrowser-Bg1RjWJs.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "older project setup and old warm cache",
+      "path": "/assets/SourcePreviewModal-MZDGpWCF.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "older project setup and old warm cache",
+      "path": "/assets/SourceLibrary-6vKhIlg8.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "older project setup and old warm cache",
+      "path": "/assets/SourceBrowser-Bg1RjWJs.js",
+      "status": 200,
+      "worker": true,
+      "resource": "script"
+    },
+    {
+      "stage": "older project setup and old warm cache",
+      "path": "/assets/SourcePreviewModal-MZDGpWCF.js",
+      "status": 200,
+      "worker": true,
+      "resource": "script"
+    },
+    {
+      "stage": "older project setup and old warm cache",
+      "path": "/assets/SourceLibrary-6vKhIlg8.js",
+      "status": 200,
+      "worker": true,
+      "resource": "script"
+    }
+  ],
+  "fixture": {
+    "path": "S4-long.mp4",
+    "sha256": "87ba11bd5e502a49e3b985e376ee45f9db13791662d07ee9b2eb821411bae8e6",
+    "bytes": 611708
+  },
+  "proxy": [
+    {
+      "stage": "older build navigation",
+      "method": "GET",
+      "path": "/sw.js",
+      "ifNoneMatch": null,
+      "ifModifiedSince": null,
+      "status": 200,
+      "etag": "\"afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e\"",
+      "lastModified": null,
+      "cacheControl": "no-cache",
+      "contentLength": "7140"
+    },
+    {
+      "stage": "older build navigation",
+      "method": "GET",
+      "path": "/sw.js",
+      "ifNoneMatch": null,
+      "ifModifiedSince": null,
+      "status": 200,
+      "etag": "\"afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e\"",
+      "lastModified": null,
+      "cacheControl": "no-cache",
+      "contentLength": "7140"
+    }
+  ]
+}

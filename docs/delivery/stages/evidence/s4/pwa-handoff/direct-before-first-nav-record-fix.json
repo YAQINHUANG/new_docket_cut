@@ -1,0 +1,2701 @@
+{
+  "version": "156.0.8078.79",
+  "baseline": {
+    "entry": "index-Cr67xGJ8.js",
+    "library": "SourceLibrary-CzDeutRf.js",
+    "lazyExport": "ExportPage-DERR0bS1.js",
+    "cacheName": "v5.39-pwa-20260727",
+    "worker": "0fb394bb4ff922e8202580fd0b2f42dfdac87a0fec8cd364309511856b8c3e42",
+    "workerHTTP": {
+      "status": 200,
+      "lastModified": "Sun, 29 Nov 2026 15:26:11 GMT",
+      "etag": null,
+      "cacheControl": "no-cache",
+      "modified": "2026-11-29T15:26:11.000Z",
+      "sha256": "0fb394bb4ff922e8202580fd0b2f42dfdac87a0fec8cd364309511856b8c3e42"
+    },
+    "lastControlCheck": {
+      "controller": "activated",
+      "active": "activated",
+      "installing": null,
+      "waiting": null,
+      "controlsPage": true,
+      "stillOldController": false,
+      "installCache": null,
+      "cachedEntryStatus": null
+    },
+    "control": {
+      "controller": "activated",
+      "active": "activated",
+      "installing": null,
+      "waiting": null,
+      "controlsPage": true,
+      "stillOldController": false,
+      "installCache": null,
+      "cachedEntryStatus": null
+    },
+    "warmCache": {
+      "status": 200,
+      "sha256": "754dfc6a5e2490f726f66dc69c3079b0497c22b24b408583068365839f26b4c3",
+      "coldCached": false
+    },
+    "project": {
+      "id": 1,
+      "width": 1920,
+      "height": 1080,
+      "durationSec": 60,
+      "oldWarmed": "/assets/SourceLibrary-CzDeutRf.js",
+      "oldMissing": "/assets/ExportPage-DERR0bS1.js"
+    },
+    "cacheKeysBeforeUpgrade": [
+      "v5.39-pwa-20260727",
+      "s4-unrelated-acceptance-cache",
+      "v5.37-pwa-20260727",
+      "v5.38-pwa-20260727"
+    ]
+  },
+  "candidate": {
+    "entry": "index-IBkKYmYd.js",
+    "library": "SourceLibrary-6vKhIlg8.js",
+    "lazyExport": "ExportPage-DOeL1r_I.js",
+    "cacheName": "v5.41-pwa-20261129",
+    "worker": "659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af",
+    "workerHTTP": {
+      "status": 200,
+      "lastModified": null,
+      "etag": "\"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\"",
+      "cacheControl": "no-cache",
+      "modified": "2026-11-29T15:22:35.000Z",
+      "sha256": "659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af"
+    },
+    "lastControlCheck": {
+      "controller": "activated",
+      "active": "activated",
+      "installing": null,
+      "waiting": null,
+      "controlsPage": true,
+      "stillOldController": false,
+      "installCache": "v5.41-pwa-20261129",
+      "cachedEntryStatus": 200
+    },
+    "control": {
+      "controller": "activated",
+      "active": "activated",
+      "installing": null,
+      "waiting": null,
+      "controlsPage": true,
+      "stillOldController": false,
+      "installCache": "v5.41-pwa-20261129",
+      "cachedEntryStatus": 200
+    },
+    "navigation": {
+      "failures": [],
+      "commitMs": 29026,
+      "domContentLoadedMs": 87,
+      "loadMs": 94,
+      "status": 200,
+      "fromWorker": true,
+      "entry": "index-IBkKYmYd.js",
+      "control": {
+        "controller": "activated",
+        "active": "activated",
+        "installing": null,
+        "waiting": null,
+        "controlsPage": true,
+        "stillOldController": false,
+        "installCache": "v5.41-pwa-20261129",
+        "cachedEntryStatus": 200
+      }
+    }
+  },
+  "errors": [],
+  "traffic": [
+    {
+      "stage": "older build navigation",
+      "path": "/",
+      "status": 200,
+      "worker": false,
+      "resource": "document"
+    },
+    {
+      "stage": "older build navigation",
+      "path": "/assets/index-LfyvWChM.css",
+      "status": 200,
+      "worker": false,
+      "resource": "stylesheet"
+    },
+    {
+      "stage": "older build navigation",
+      "path": "/assets/index-Cr67xGJ8.js",
+      "status": 200,
+      "worker": false,
+      "resource": "script"
+    },
+    {
+      "stage": "older build navigation",
+      "path": "/sw.js",
+      "status": 200,
+      "worker": false,
+      "resource": "script"
+    },
+    {
+      "stage": "older project setup and old warm cache",
+      "path": "/assets/SourceBrowser-C70gFa6-.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "older project setup and old warm cache",
+      "path": "/assets/SourcePreviewModal-BvmjSmCL.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "older project setup and old warm cache",
+      "path": "/assets/SourceLibrary-CzDeutRf.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "older project setup and old warm cache",
+      "path": "/assets/SourceBrowser-C70gFa6-.js",
+      "status": 200,
+      "worker": true,
+      "resource": "script"
+    },
+    {
+      "stage": "older project setup and old warm cache",
+      "path": "/assets/SourcePreviewModal-BvmjSmCL.js",
+      "status": 200,
+      "worker": true,
+      "resource": "script"
+    },
+    {
+      "stage": "older project setup and old warm cache",
+      "path": "/assets/SourceLibrary-CzDeutRf.js",
+      "status": 200,
+      "worker": true,
+      "resource": "script"
+    },
+    {
+      "stage": "candidate Service Worker activation and control",
+      "path": "/sw.js",
+      "status": 200,
+      "worker": false,
+      "resource": "other"
+    },
+    {
+      "stage": "candidate Service Worker activation and control",
+      "path": "/",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "candidate Service Worker activation and control",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "candidate Service Worker activation and control",
+      "path": "/assets/index-LfyvWChM.css",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "old warm chunk fallback through candidate worker",
+      "path": "/assets/SourceLibrary-CzDeutRf.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "candidate first new-tab navigation",
+      "path": "/",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "candidate first new-tab navigation",
+      "path": "/",
+      "status": 200,
+      "worker": true,
+      "resource": "document"
+    },
+    {
+      "stage": "candidate first new-tab navigation",
+      "path": "/assets/index-LfyvWChM.css",
+      "status": 200,
+      "worker": true,
+      "resource": "stylesheet"
+    },
+    {
+      "stage": "candidate first new-tab navigation",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "script"
+    },
+    {
+      "stage": "candidate login and old tab recovery",
+      "path": "/assets/SourceLibrary-CzDeutRf.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "candidate login and old tab recovery",
+      "path": "/assets/ExportPage-DERR0bS1.js",
+      "status": 404,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "candidate login and old tab recovery",
+      "path": "/assets/ExportPage-DERR0bS1.js",
+      "status": 404,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "candidate login and old tab recovery",
+      "path": "/assets/ExportPage-DERR0bS1.js",
+      "status": 404,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "candidate login and old tab recovery",
+      "path": "/assets/ExportPage-DERR0bS1.js",
+      "status": 404,
+      "worker": true,
+      "resource": "script"
+    },
+    {
+      "stage": "candidate login and old tab recovery",
+      "path": "/",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "candidate login and old tab recovery",
+      "path": "/",
+      "status": 200,
+      "worker": true,
+      "resource": "document"
+    },
+    {
+      "stage": "candidate login and old tab recovery",
+      "path": "/assets/index-LfyvWChM.css",
+      "status": 200,
+      "worker": true,
+      "resource": "stylesheet"
+    },
+    {
+      "stage": "candidate login and old tab recovery",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "script"
+    },
+    {
+      "stage": "offline read-only and fresh offline shell",
+      "path": "/",
+      "status": 200,
+      "worker": true,
+      "resource": "document"
+    },
+    {
+      "stage": "offline read-only and fresh offline shell",
+      "path": "/assets/index-LfyvWChM.css",
+      "status": 200,
+      "worker": true,
+      "resource": "stylesheet"
+    },
+    {
+      "stage": "offline read-only and fresh offline shell",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "script"
+    },
+    {
+      "stage": "60-second 1080p/H.264 export from the upgraded editor",
+      "path": "/assets/ExportPage-DOeL1r_I.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "60-second 1080p/H.264 export from the upgraded editor",
+      "path": "/assets/ExportPage-DOeL1r_I.js",
+      "status": 200,
+      "worker": true,
+      "resource": "script"
+    },
+    {
+      "stage": "authenticated dynamic routes and isolated browser sessions",
+      "path": "/",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "authenticated dynamic routes and isolated browser sessions",
+      "path": "/",
+      "status": 200,
+      "worker": true,
+      "resource": "document"
+    },
+    {
+      "stage": "authenticated dynamic routes and isolated browser sessions",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "script"
+    },
+    {
+      "stage": "authenticated dynamic routes and isolated browser sessions",
+      "path": "/assets/index-LfyvWChM.css",
+      "status": 200,
+      "worker": true,
+      "resource": "stylesheet"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": false,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "fetch"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/",
+      "status": 200,
+      "worker": true,
+      "resource": "document"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-LfyvWChM.css",
+      "status": 200,
+      "worker": true,
+      "resource": "stylesheet"
+    },
+    {
+      "stage": "real Chromium Cache Storage entry eviction",
+      "path": "/assets/index-IBkKYmYd.js",
+      "status": 200,
+      "worker": true,
+      "resource": "script"
+    }
+  ],
+  "fixture": {
+    "path": "S4-long.mp4",
+    "sha256": "87ba11bd5e502a49e3b985e376ee45f9db13791662d07ee9b2eb821411bae8e6",
+    "bytes": 611708
+  },
+  "revalidation": {
+    "request": {
+      "If-Modified-Since": "Sun, 29 Nov 2026 15:26:11 GMT"
+    },
+    "changed": {
+      "status": 200,
+      "etag": "\"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\"",
+      "lastModified": null,
+      "cacheControl": "no-cache",
+      "sha256": "659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af"
+    },
+    "unchanged": {
+      "status": 304,
+      "bytes": 0
+    }
+  },
+  "upgrade": {
+    "directWarmed": 404,
+    "directMissing": 404,
+    "warmBeforeNavigation": {
+      "status": 200,
+      "sha256": "754dfc6a5e2490f726f66dc69c3079b0497c22b24b408583068365839f26b4c3"
+    },
+    "cached": 200,
+    "missing": 404,
+    "keys": [
+      "v5.39-pwa-20260727",
+      "s4-unrelated-acceptance-cache",
+      "v5.41-pwa-20261129"
+    ],
+    "oldTabRecovered": true
+  },
+  "offline": {
+    "readOnly": true,
+    "unsavedDurationInput": "1.25",
+    "shell": 200,
+    "noDynamic": [
+      {
+        "path": "/api/projects",
+        "cached": false,
+        "online": false
+      },
+      {
+        "path": "/api/projects/1/clips",
+        "cached": false,
+        "online": false
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "cached": false,
+        "online": false
+      },
+      {
+        "path": "/exports/1.mp4",
+        "cached": false,
+        "online": false
+      }
+    ],
+    "reconnect": true,
+    "clipId": 1
+  },
+  "export": {
+    "wallMs": 23868,
+    "progress": [
+      {
+        "elapsedMs": 39,
+        "state": "idle"
+      },
+      {
+        "elapsedMs": 1035,
+        "state": "running",
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 3364,
+        "state": "running",
+        "progress": 0.018666666666666668,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 3935,
+        "state": "running",
+        "progress": 0.048,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 4416,
+        "state": "running",
+        "progress": 0.07400000000000001,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 4909,
+        "state": "running",
+        "progress": 0.10333333333333333,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 5412,
+        "state": "running",
+        "progress": 0.12866666666666665,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 5865,
+        "state": "running",
+        "progress": 0.15466666666666665,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 6409,
+        "state": "running",
+        "progress": 0.17733333333333334,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 6880,
+        "state": "running",
+        "progress": 0.198,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 7382,
+        "state": "running",
+        "progress": 0.224,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 7938,
+        "state": "running",
+        "progress": 0.24800000000000003,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 8405,
+        "state": "running",
+        "progress": 0.2693333333333333,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 8875,
+        "state": "running",
+        "progress": 0.29133333333333333,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 9405,
+        "state": "running",
+        "progress": 0.314,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 9969,
+        "state": "running",
+        "progress": 0.3313333333333333,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 10401,
+        "state": "running",
+        "progress": 0.35733333333333334,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 10984,
+        "state": "running",
+        "progress": 0.37933333333333336,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 11466,
+        "state": "running",
+        "progress": 0.40066666666666667,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 11928,
+        "state": "running",
+        "progress": 0.42733333333333334,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 12394,
+        "state": "running",
+        "progress": 0.45,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 12880,
+        "state": "running",
+        "progress": 0.47533333333333333,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 13496,
+        "state": "running",
+        "progress": 0.49466666666666664,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 13933,
+        "state": "running",
+        "progress": 0.522,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 14417,
+        "state": "running",
+        "progress": 0.5413333333333333,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 14916,
+        "state": "running",
+        "progress": 0.5619999999999999,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 15468,
+        "state": "running",
+        "progress": 0.5806666666666668,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 15915,
+        "state": "running",
+        "progress": 0.6046666666666667,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 16424,
+        "state": "running",
+        "progress": 0.6286666666666666,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 16977,
+        "state": "running",
+        "progress": 0.6533333333333334,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 17430,
+        "state": "running",
+        "progress": 0.6726666666666666,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 17916,
+        "state": "running",
+        "progress": 0.6966666666666667,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 18401,
+        "state": "running",
+        "progress": 0.7153333333333334,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 18965,
+        "state": "running",
+        "progress": 0.7393333333333333,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 19440,
+        "state": "running",
+        "progress": 0.7653333333333333,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 19895,
+        "state": "running",
+        "progress": 0.7926666666666667,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 20462,
+        "state": "running",
+        "progress": 0.8206666666666667,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 20902,
+        "state": "running",
+        "progress": 0.8420000000000001,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 21438,
+        "state": "running",
+        "progress": 0.866,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 21901,
+        "state": "running",
+        "progress": 0.8873333333333334,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 22477,
+        "state": "running",
+        "progress": 0.91,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 22909,
+        "state": "running",
+        "progress": 0.9326666666666666,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 23491,
+        "state": "running",
+        "progress": 0.9540000000000001,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 23868,
+        "state": "done",
+        "progress": 1,
+        "exportId": 1
+      }
+    ],
+    "bytes": 907852,
+    "sha256": "f4032ccb4e1e4db854a5e2023d013d256c0b403bef1eba7f0ee359151759a7f3",
+    "played": {
+      "time": 0.337334,
+      "duration": 60,
+      "width": 1920,
+      "height": 1080
+    },
+    "rgb": [
+      [
+        255,
+        255,
+        0
+      ],
+      [
+        0,
+        254,
+        255
+      ],
+      [
+        255,
+        0,
+        254
+      ]
+    ],
+    "toneHz": 660,
+    "rms": 2045.2764841621454,
+    "duration": [
+      "60.000000",
+      "60.000000"
+    ],
+    "video": [
+      "h264",
+      1920,
+      1080,
+      "25/1",
+      1500
+    ],
+    "audio": [
+      "aac",
+      "48000",
+      2
+    ],
+    "encoder": "Lavc61.19.101 libx264"
+  },
+  "dynamic": {
+    "authenticated": [
+      {
+        "path": "/api/projects",
+        "range": false,
+        "status": 200,
+        "cacheControl": "no-store",
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/api/projects/1/clips",
+        "range": false,
+        "status": 200,
+        "cacheControl": "no-store",
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/api/projects/1/export",
+        "range": false,
+        "status": 200,
+        "cacheControl": null,
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "range": false,
+        "status": 200,
+        "cacheControl": null,
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "range": false,
+        "status": 200,
+        "cacheControl": null,
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "range": true,
+        "status": 206,
+        "cacheControl": null,
+        "contentRange": "bytes 0-127/713546",
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "range": true,
+        "status": 206,
+        "cacheControl": null,
+        "contentRange": "bytes 0-127/907852",
+        "cached": false,
+        "cachedAfter": false
+      }
+    ],
+    "offline": [
+      {
+        "path": "/api/projects",
+        "range": false,
+        "status": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/api/projects/1/clips",
+        "range": false,
+        "status": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/api/projects/1/export",
+        "range": false,
+        "status": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "range": false,
+        "status": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "range": false,
+        "status": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "range": true,
+        "status": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "range": true,
+        "status": null,
+        "cached": false,
+        "cachedAfter": false
+      }
+    ],
+    "independentBeforeLogin": [
+      {
+        "path": "/api/projects",
+        "range": false,
+        "status": 401,
+        "cacheControl": null,
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/api/projects/1/clips",
+        "range": false,
+        "status": 401,
+        "cacheControl": null,
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/api/projects/1/export",
+        "range": false,
+        "status": 401,
+        "cacheControl": null,
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "range": false,
+        "status": 401,
+        "cacheControl": null,
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "range": false,
+        "status": 401,
+        "cacheControl": null,
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "range": true,
+        "status": 401,
+        "cacheControl": null,
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "range": true,
+        "status": 401,
+        "cacheControl": null,
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      }
+    ],
+    "independentProject": {
+      "id": 2,
+      "clips": 0,
+      "duration": "0.5"
+    },
+    "afterLogout": [
+      {
+        "path": "/api/projects",
+        "range": false,
+        "status": 401,
+        "cacheControl": null,
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/api/projects/1/clips",
+        "range": false,
+        "status": 401,
+        "cacheControl": null,
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/api/projects/1/export",
+        "range": false,
+        "status": 401,
+        "cacheControl": null,
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "range": false,
+        "status": 401,
+        "cacheControl": null,
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "range": false,
+        "status": 401,
+        "cacheControl": null,
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "range": true,
+        "status": 401,
+        "cacheControl": null,
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "range": true,
+        "status": 401,
+        "cacheControl": null,
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      }
+    ],
+    "independentAfterLogout": [
+      {
+        "path": "/api/projects",
+        "range": false,
+        "status": 200,
+        "cacheControl": "no-store",
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/api/projects/1/clips",
+        "range": false,
+        "status": 200,
+        "cacheControl": "no-store",
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/api/projects/1/export",
+        "range": false,
+        "status": 200,
+        "cacheControl": null,
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "range": false,
+        "status": 200,
+        "cacheControl": null,
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "range": false,
+        "status": 200,
+        "cacheControl": null,
+        "contentRange": null,
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "range": true,
+        "status": 206,
+        "cacheControl": null,
+        "contentRange": "bytes 0-127/713546",
+        "cached": false,
+        "cachedAfter": false
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "range": true,
+        "status": 206,
+        "cacheControl": null,
+        "contentRange": "bytes 0-127/907852",
+        "cached": false,
+        "cachedAfter": false
+      }
+    ],
+    "reloadShowsLogin": true
+  },
+  "eviction": {
+    "before": 4,
+    "statuses": [
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200
+    ],
+    "staticEntries": 100,
+    "shell": 200,
+    "bootAssets": [
+      {
+        "path": "/assets/index-IBkKYmYd.js",
+        "status": 200
+      },
+      {
+        "path": "/assets/index-LfyvWChM.css",
+        "status": 200
+      }
+    ],
+    "firstRetained": false,
+    "latestRetained": true,
+    "cacheNames": [
+      "v5.39-pwa-20260727",
+      "s4-unrelated-acceptance-cache",
+      "v5.41-pwa-20261129"
+    ],
+    "httpCacheCleared": true,
+    "offlineNavigation": {
+      "status": 200,
+      "fromWorker": true,
+      "startsApp": true
+    }
+  },
+  "history": {
+    "originalAspect": "4:3",
+    "recoveredAspect": "16:9",
+    "undoPosts": 1,
+    "heldReads": 1,
+    "receiptOutcome": "applied"
+  }
+}
