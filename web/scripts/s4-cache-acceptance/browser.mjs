@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+const exec = promisify(execFile);
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const origin = process.env.S4_CACHE_ORIGIN;
@@ -196,7 +199,7 @@ const loadName = 'S4 concurrent synthetic export';
 const slider = page.getByRole('slider', { name: '进度', exact: true });
 const video = page.getByTestId('preview-media');
 const project = name => api('/api/projects').then(data => data.projects.find(row => row.name === name));
-const sourcePath = source => new URL(source.proxy480, origin).pathname;
+const sourcePath = source => '/files/proxy/' + source.id + '_480.mp4';
 const open = async (screen, name) => {
   await screen.getByText(name, { exact: true }).click();
   await screen.getByTestId('tab-cut').click();
@@ -221,6 +224,18 @@ async function setup(name, identifiers) {
     assert(source?.proxy480, 'real import did not produce 480p for ' + ident);
     const pathname = sourcePath(source);
     entries.push({ id: source.id, ident, pathname });
+    if (ident < 5) {
+      const proxy = join(root, 'data', 'proxy', basename(source.proxy480));
+      const [probe, hash] = await Promise.all([
+        exec('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries',
+          'packet=pts_time,pos,size,flags', '-of', 'json', proxy]),
+        exec('sha256sum', [proxy]),
+      ]);
+      const packets = JSON.parse(probe.stdout).packets;
+      await writeFile(join(root, 'packets-' + ident + '.json'), JSON.stringify({
+        ident, pathname, proxySHA256: hash.stdout.split(' ')[0], packets,
+      }));
+    }
     await page.locator('.list-item').filter({ has: page.getByText(basename(source.path), { exact: true }) })
       .getByRole('button', { name: '追加到末尾' }).click();
   }
@@ -245,6 +260,7 @@ async function drag(time) {
   await page.mouse.move(a.x, a.y);
   await page.mouse.down();
   await page.mouse.move(b.x, b.y, { steps: 5 });
+  await sleep(110);
   await page.mouse.up();
 }
 let run, load, worker;
@@ -285,10 +301,11 @@ async function observe(spec, input) {
   await until(() => page.evaluate(() => Boolean(window.s4CacheEvidence().correct)), deadlineMs);
   row.observation = await page.evaluate(() => window.s4CacheEvidence());
   row.afterJob = await status();
+  row.sliderTime = await slider.getAttribute('aria-valuenow');
   console.log(JSON.stringify({ kind: spec.kind, load: spec.load, pair: spec.pair, ident: spec.ident, frame: spec.frame,
     ms: row.observation.correct && +(row.observation.correct.visibleAt - row.observation.start).toFixed(1),
     last: row.observation.lastVisible?.pixels, note: row.observation.notices.length,
-    latest: await slider.getAttribute('aria-valuenow'), job: row.afterJob.status }));
+    latest: row.sliderTime, job: row.afterJob.status }));
   return row;
 }
 async function shot(name, row) {
@@ -342,9 +359,15 @@ try {
     await page.getByTestId('tab-cut').click();
     await shot(loadLabel + '-open', first);
     await checkpoint();
+    let firstPair = true;
     for (const base of [1, 3]) {
       for (const pair of ['same', 'cross']) {
         for (let sample = 0; sample < 4; sample++) {
+          if (!firstPair) {
+            await list(page);
+            await open(page, runName);
+          }
+          firstPair = false;
           const ident = pair === 'same' ? base : base + 1;
           // Settle a natural anchor. The cold target is remote in the source, never preloaded by the harness.
           const anchor = 53 + 14 * sample;
