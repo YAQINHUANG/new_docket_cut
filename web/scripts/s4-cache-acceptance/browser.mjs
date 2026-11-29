@@ -4,6 +4,7 @@ import { writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { installPlaybackObserver } from './playback-observer.mjs';
 const exec = promisify(execFile);
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
@@ -14,13 +15,17 @@ const deadlineMs = 5000;
 const diagnostic = process.env.S4_CACHE_MODE === 'diagnostic';
 const feedback = process.env.S4_CACHE_MODE === 'feedback';
 const feedbackCheck = process.env.S4_CACHE_MODE === 'm03-feedback-check';
+const continuity = process.env.S4_CACHE_MODE === 'm03-continuity';
+const defaultWorker = continuity && process.env.S4_CACHE_WORKER === 'default';
+const playbackBudget = { startupMs: 5000, windowMs: 8000, sampleMs: 200, maxGapMs: 600, repeats: 2 };
 const midline = process.env.S4_CACHE_MODE === 'm03-midline' || feedbackCheck;
-const m03 = process.env.S4_CACHE_MODE === 'm03' || midline;
+const m03 = process.env.S4_CACHE_MODE === 'm03' || midline || continuity;
 const profile = { offline: false, latency: 260, downloadThroughput: 300 * 1024,
   uploadThroughput: 160 * 1024, connectionType: 'cellular3g' };
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN || '/usr/bin/chromium',
   args: ['--no-sandbox', '--disable-dev-shm-usage'] });
-const context = await browser.newContext({ viewport: { width: 1050, height: midline ? 1140 : 920 }, serviceWorkers: 'block' });
+const context = await browser.newContext({ viewport: { width: 1050, height: midline || continuity ? 1140 : 920 },
+  ...(!defaultWorker ? { serviceWorkers: 'block' } : {}) });
 const page = await context.newPage();
 page.setDefaultTimeout(8000);
 const cdp = await context.newCDPSession(page);
@@ -28,6 +33,8 @@ await cdp.send('Network.enable');
 const raw = { browser: browser.version(), profile, deadlineMs, requests: [], rows: [], playback: [], jobs: [],
   fixture: [], screenshots: [], errors: [], editorRequests: [], guards: [] };
 if (m03) Object.assign(raw, { mode: 'm03', gesture: midline ? 'midline' : 'progress-slider', timelineRequests: [] });
+if (continuity) Object.assign(raw, { measurement: 'foreground-continuity', playbackBudget,
+  workerMode: defaultWorker ? 'default' : 'blocked', gesture: 'both' });
 const media = new Map();
 cdp.on('Network.requestWillBeSent', event => {
   const pathname = new URL(event.request.url).pathname;
@@ -46,6 +53,7 @@ cdp.on('Network.responseReceived', event => {
   row.headers = (event.timestamp - row.tick) * 1000;
   row.status = event.response.status;
   row.diskCache = event.response.fromDiskCache;
+  if (continuity) row.fromServiceWorker = event.response.fromServiceWorker;
   row.contentRange = Object.entries(event.response.headers).find(([name]) => name.toLowerCase() === 'content-range')?.[1];
 });
 cdp.on('Network.requestServedFromCache', event => {
@@ -73,7 +81,8 @@ cdp.on('Network.loadingFailed', event => {
 });
 page.on('pageerror', error => raw.errors.push(String(error)));
 
-await page.addInitScript(({ m03, feedbackCheck }) => {
+if (continuity) await page.addInitScript(installPlaybackObserver);
+await page.addInitScript(({ m03, feedbackCheck, continuity }) => {
   let action;
   let newest;
   const seen = new WeakSet();
@@ -87,9 +96,9 @@ await page.addInitScript(({ m03, feedbackCheck }) => {
   const active = document.querySelector.bind(document, '[data-testid="preview-media"]');
   const pathname = video => new URL(video.currentSrc || video.src, location.href).pathname;
   function event(type, video, extra) {
-    if (!(action?.down || action?.start) || (action.done && !feedbackCheck)) return;
+    if (!(action?.down || action?.start || (continuity && action?.armedAt)) || (action.done && !feedbackCheck)) return;
     action.events.push({ event: type, at: clock(), time: video.currentTime, state: video.readyState,
-      pathname: pathname(video), preload: video.preload, ...extra });
+      pathname: pathname(video), preload: video.preload, ...window.s4MediaIdentity?.(video), ...extra });
   }
   const mediaTime = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
   Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
@@ -103,7 +112,10 @@ await page.addInitScript(({ m03, feedbackCheck }) => {
     const prototype = HTMLMediaElement.prototype;
     const load = prototype.load;
     prototype.load = function () {
-      if (this instanceof HTMLVideoElement) event('media.load()', this);
+      if (this instanceof HTMLVideoElement) {
+        event('media.load()', this);
+        window.s4ContinuityLoad?.(this);
+      }
       return load.call(this);
     };
   }
@@ -138,6 +150,7 @@ await page.addInitScript(({ m03, feedbackCheck }) => {
     return Array.from(player()?.querySelectorAll('video') ?? [], video => ({
       pathname: pathname(video), active: video === active(), visibility: visible(video),
       at: video.currentTime, ready: video.readyState, seeking: video.seeking,
+      ...window.s4MediaIdentity?.(video),
       buffered: Array.from({ length: video.buffered.length }, (_, i) => [video.buffered.start(i), video.buffered.end(i)]),
     }));
   }
@@ -167,12 +180,22 @@ await page.addInitScript(({ m03, feedbackCheck }) => {
         if (video.isConnected) video.requestVideoFrameCallback(frame);
       }
       video.requestVideoFrameCallback(frame);
-      for (const type of ['loadedmetadata', 'loadeddata', 'seeking', 'seeked', 'waiting', 'playing', 'abort', 'error', 'suspend']) {
+      for (const type of ['loadedmetadata', 'loadeddata', 'seeking', 'seeked', 'waiting', 'playing', 'abort', 'error', 'suspend',
+        ...(continuity ? ['loadstart', 'emptied'] : [])]) {
         video.addEventListener(type, () => event(type, video));
       }
     }
   }
-  new MutationObserver(attach).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-testid', 'src'] });
+  new MutationObserver(records => {
+    if (continuity) for (const { target, attributeName, oldValue } of records) {
+      if (attributeName === 'src' && player()?.contains(target)) {
+        const video = target.closest('video');
+        if (video) event('src attribute', video, { oldValue, value: target.getAttribute('src') });
+      }
+    }
+    attach();
+  }).observe(document, { childList: true, subtree: true, attributes: true, attributeOldValue: continuity,
+    attributeFilter: ['data-testid', 'src'] });
   for (const name of ['pointerdown', 'pointerup', 'click']) {
     document.addEventListener(name, () => {
       if (!action || action.start) return;
@@ -225,7 +248,8 @@ await page.addInitScript(({ m03, feedbackCheck }) => {
     requestAnimationFrame(sample);
   }
   requestAnimationFrame(sample);
-  window.s4CacheArm = spec => { action = { ...spec, notices: [], events: [], visibleFrames: [] }; };
+  window.s4CacheArm = spec => { action = { ...spec, notices: [], events: [], visibleFrames: [],
+    ...(continuity ? { armedAt: clock(), armedMedia: state() } : {}) }; };
   window.s4CacheEvidence = () => {
     const { lastFrame, ...row } = action;
     return { ...row, atRead: clock(), after: state() };
@@ -239,7 +263,7 @@ await page.addInitScript(({ m03, feedbackCheck }) => {
       ...(m03 ? { pageVisibility: document.visibilityState, readyState: video.readyState,
         presented: newest?.video === video ? newest.pts : null } : {}) };
   };
-}, { m03, feedbackCheck });
+}, { m03, feedbackCheck, continuity });
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(fn, timeout = 8000) {
@@ -420,6 +444,90 @@ async function play(loadLabel, base) {
   row.afterJob = await status();
   await page.getByRole('button', { name: '暂停', exact: true }).click();
 }
+const workerIdentity = () => page.evaluate(() => navigator.serviceWorker.controller?.scriptURL ?? null);
+
+async function playContinuity(loadLabel, base, repeat, anchor) {
+  const beforeJob = loadLabel === 'export' ? await ensureWork() : await status();
+  const row = { load: loadLabel, ident: base, repeat, expectedPath: anchor.pathname,
+    complexity: base === 1 ? 'moving' : 'textured', beforeJob, workerBefore: await workerIdentity() };
+  raw.playback.push(row);
+  if (!anchor.observation.correct) row.setupIssue = 'anchor-unverified';
+  await page.evaluate(budget => window.s4ContinuityArm(budget), playbackBudget);
+  try {
+    await page.getByRole('button', { name: '播放', exact: true }).click({ timeout: playbackBudget.startupMs });
+  } catch (error) {
+    row.setupIssue = 'play-click-failed';
+    row.setupError = String(error);
+  }
+  row.continuity = await page.evaluate(() => window.s4ContinuityResult());
+  row.workerAfter = await workerIdentity();
+  row.afterJob = await status();
+  const pause = page.getByRole('button', { name: '暂停', exact: true });
+  if (await pause.isVisible()) await pause.click();
+  console.log(JSON.stringify({ kind: 'continuity', load: loadLabel, base, repeat,
+    start: Boolean(row.continuity.start), samples: row.continuity.samples.length,
+    presentations: row.continuity.frames.length, worker: row.workerAfter }));
+  await checkpoint();
+}
+
+async function checkContinuity(spec) {
+  await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
+  // Use an authenticated, uncached Range on the same dynamic route as the player.
+  const calibrationPath = run.entries[3].pathname;
+  raw.mediaCalibration = await page.evaluate(async path => {
+    const at = performance.timeOrigin + performance.now();
+    const response = await fetch(path, { cache: 'no-store', headers: { Range: 'bytes=0-65535' } });
+    const bytes = (await response.arrayBuffer()).byteLength;
+    return { path, at, ms: performance.timeOrigin + performance.now() - at, bytes,
+      status: response.status, range: response.headers.get('content-range') };
+  }, calibrationPath);
+  raw.workerCalibration = await workerIdentity();
+  await checkpoint();
+  for (const loadLabel of ['idle', 'export']) {
+    for (const base of [1, 3]) {
+      for (let repeat = 0; repeat < playbackBudget.repeats; repeat++) {
+        await open(page, runName);
+        const anchor = await observe(spec(base, 80, { kind: 'play-anchor', load: loadLabel, repeat }),
+          () => drag(timeAt(base, 80)));
+        await playContinuity(loadLabel, base, repeat, anchor);
+        await list(page);
+      }
+    }
+  }
+  for (const [gesture, scrub] of [['progress-slider', drag], ['midline', dragMidline]]) {
+    await open(page, runName);
+    const prepare = await observe(spec(1, 533, { kind: 'range-prepare', gesture, control: 'progress-slider', load: 'export' }),
+      () => drag(timeAt(1, 533)));
+    const cold = await observe(spec(2, 83, { kind: 'cold-candidate', complexity: 'moving', gesture, load: 'export',
+      anchorSettled: Boolean(prepare.observation.correct) }), () => scrub(timeAt(2, 83)));
+    await shot(gesture + '-cold', cold);
+    const warm = await observe(spec(1, 538, { kind: 'warm-candidate', complexity: 'moving', gesture, load: 'export' }),
+      () => scrub(timeAt(1, 538)));
+    await shot(gesture + '-warm', warm);
+    await list(page);
+
+    await open(page, runName);
+    await observe(spec(1, 533, { kind: 'range-prepare-replacement', gesture, control: 'progress-slider', load: 'export' }),
+      () => drag(timeAt(1, 533)));
+    const first = spec(2, 97, { kind: 'range-pending', gesture, load: 'export' });
+    const pendingRow = { ...first, beforeJob: await status() };
+    raw.rows.push(pendingRow);
+    await page.evaluate(spec => window.s4CacheArm(spec), first);
+    await scrub(timeAt(2, 97));
+    const notice = page.getByTestId('preview-seek-loading');
+    const waiting = Boolean(await until(() => notice.isVisible(), 1000));
+    const pending = await page.evaluate(() => window.s4CacheEvidence());
+    pendingRow.observation = pending;
+    pendingRow.afterJob = await status();
+    const latest = await observe(spec(1, 557, { kind: 'guard-replacement', gesture, load: 'export' }),
+      () => scrub(timeAt(1, 557)));
+    raw.guards.push({ gesture, pending: waiting && !pending.correct, first: pending,
+      staleTargetVisible: latest.observation.visibleFrames.some(frame => frame.ident === first.ident && frame.frame === first.frame) });
+    await checkpoint();
+    await list(page);
+  }
+}
+
 async function checkFeedback(spec) {
   for (const sample of [0, 1, 2, 3]) {
     await open(page, runName);
@@ -438,6 +546,11 @@ async function checkFeedback(spec) {
 }
 try {
   await page.goto(origin);
+  if (continuity) {
+    if (defaultWorker) await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller), null, { timeout: 12000 });
+    raw.workerStartup = await workerIdentity();
+    assert.equal(Boolean(raw.workerStartup), defaultWorker);
+  }
   await page.getByPlaceholder('用户名').fill('s3');
   await page.getByPlaceholder('密码').fill('s3-local-test');
   await page.getByRole('button', { name: '登录', exact: true }).click();
@@ -462,11 +575,12 @@ try {
   assert.equal(data.bytes, 65536);
   const spec = (ident, frame, extra) => ({ event: 'pointerup', ident, frame, pathname: run.entries[ident - 1].pathname, ...extra });
   const scrub = midline ? dragMidline : drag;
+  if (continuity) await checkContinuity(spec);
   if (feedbackCheck) {
     await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
     await checkFeedback(spec);
   }
-  for (const loadLabel of feedbackCheck ? [] : ['idle', 'export']) {
+  for (const loadLabel of feedbackCheck || continuity ? [] : ['idle', 'export']) {
     await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
     if (m03) {
       await open(page, runName);
@@ -531,7 +645,7 @@ try {
     }
     await list(page);
   }
-  if (feedback || (m03 && !midline)) {
+  if (!continuity && (feedback || (m03 && !midline))) {
     const notice = page.getByTestId('preview-seek-loading');
     await open(page, runName);
     const first = spec(4, 529, { kind: 'guard-replaced', load: 'export' });

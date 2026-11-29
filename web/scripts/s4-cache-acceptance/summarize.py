@@ -6,6 +6,7 @@ from math import ceil
 from pathlib import Path
 import re
 import sys
+from playback_summary import summarize_window
 
 
 def read(path):
@@ -126,10 +127,61 @@ def request_groups(observation, requests, stop, transfers):
     return result
 
 
+def range_attribution(observation, requests, target_path, target_span, stop):
+    down, release = observation['down'], observation['start']
+    active = next((video for video in observation['downBefore'] if video['active']), {})
+    grouped = {'held': [], 'preparation': []}
+    for index, request in enumerate(requests):
+        start = request['start']
+        if not observation['armedAt'] <= start <= stop or start >= release:
+            continue
+        path = request['pathname']
+        offset = started_offset(request)
+        prior = next((row for row in reversed(requests[:index]) if row['pathname'] == path), None)
+        prior_offset = started_offset(prior) if prior else None
+        prior_bytes = sum(size for elapsed, size, _ in prior['data'] if prior['start'] + elapsed < start) if prior else 0
+        byte_gap = offset - (prior_offset + prior_bytes) if prior_offset is not None and offset is not None else None
+        events = [event for event in observation['events'] if event['pathname'] == path and
+                  start - 260 <= event['at'] <= start]
+        app = [event for event in events if event['event'] in ('currentTime write', 'active source', 'src attribute', 'media.load()')]
+        native = [event for event in events if event['event'] in ('loadedmetadata', 'seeking', 'loadstart', 'suspend')]
+        if request['initiator'] == 'script':
+            inference = 'script-initiated'
+        elif app:
+            inference = 'application-action-nearby'
+        elif request['initiator'] == 'other' and offset and prior and (native or (byte_gap is not None and abs(byte_gap) <= 32768)):
+            inference = 'compatible-with-native-continuation'
+        else:
+            inference = 'unresolved'
+        phase = 'held' if start >= down else 'preparation'
+        grouped[phase].append({'id': request['id'], 'offsetMs': round(start - release, 2), 'path': path,
+                               'isTargetPath': path == target_path, 'isOldActivePath': path == active.get('pathname'),
+                               'oldActiveElement': active.get('element'), 'oldActiveGeneration': active.get('generation'),
+                               'range': request.get('range'), 'firstByteInsideTargetSpan': bool(path == target_path and
+                                   offset is not None and target_span[0] <= offset < target_span[1]),
+                               'priorId': prior['id'] if prior else None, 'offsetFromPriorReceivedEnd': byte_gap,
+                               'appEvents': app, 'nativeEvents': native, 'attribution': inference})
+    return grouped
+
+
 def calculate(directory):
     raw = read(directory / 'observations.json')
     packets = {entry['ident']: read(directory / f'packets-{entry["ident"]}.json')['packets'] for entry in raw['fixture']}
-    output = {key: raw[key] for key in ['mode', 'gesture', 'browser', 'profile', 'deadlineMs', 'calibration', 'errors', 'jobs'] if key in raw}
+    output = {key: raw[key] for key in ['mode', 'gesture', 'browser', 'profile', 'deadlineMs', 'calibration', 'errors', 'jobs',
+                                       'measurement', 'workerMode', 'workerStartup', 'workerCalibration', 'mediaCalibration',
+                                       'playbackBudget'] if key in raw}
+    continuity = raw.get('measurement') == 'foreground-continuity'
+    if continuity:
+        calibration = raw.get('mediaCalibration', {})
+        calibration_request = next((req for req in raw['requests'] if req['pathname'] == calibration.get('path') and
+                                    req.get('range') == 'bytes=0-65535' and req['start'] >= calibration['at'] - 15 and
+                                    req['start'] < calibration['at'] + calibration['ms'] + 10), {})
+        output['profileQualified'] = (calibration.get('status') == 206 and calibration.get('bytes') == 65536 and
+                                      min(calibration.get('ms', 0), raw.get('calibration', {}).get('ms', 0)) >= 360 and
+                                      bool(raw.get('workerCalibration')) == (raw['workerMode'] == 'default') and
+                                      bool(calibration_request.get('fromServiceWorker')) == (raw['workerMode'] == 'default') and
+                                      bool(calibration_request))
+        output['mediaCalibrationRequest'] = calibration_request.get('id')
     output['rows'] = []
     classes = defaultdict(list)
     for source in raw['rows']:
@@ -142,13 +194,17 @@ def calculate(directory):
             correct_ms = None
         elif correct_ms is not None and correct_ms <= raw['deadlineMs']:
             outcome = 'visible'
+        elif source['kind'] == 'range-pending':
+            outcome = 'replaced-before-observation'
+            correct_ms = None
         elif observed['atRead'] - start >= raw['deadlineMs']:
             outcome = 'timeout'
             correct_ms = None
         else:
             outcome = 'incomplete'
             correct_ms = None
-        row = {key: source[key] for key in ['kind', 'load', 'ident', 'frame', 'pair', 'complexity', 'sample', 'sliderTime'] if key in source}
+        row = {key: source[key] for key in ['kind', 'load', 'ident', 'frame', 'pair', 'complexity', 'sample', 'sliderTime',
+                                            'gesture', 'control', 'repeat'] if key in source}
         row['loadObserved'] = overlap(source) if 'afterJob' in source else 'incomplete'
         row['outcome'] = outcome
         row['visibleMs'] = correct_ms
@@ -169,7 +225,8 @@ def calculate(directory):
             if 'down' in observed:
                 row['newMediaDuringDrag'] = [req['id'] for req in raw['requests'] if observed['down'] <= req['start'] < start]
                 row['dragMs'] = round(start - observed['down'], 2)
-            stop = start + (correct_ms if correct_ms is not None else raw['deadlineMs'])
+            stop = observed['atRead'] if outcome == 'replaced-before-observation' else start + (
+                correct_ms if correct_ms is not None else raw['deadlineMs'])
             span = target_span(packets[source['ident']], source['frame'])
             row['class'], row['bufferedAtRelease'], row['transfers'] = classification(
                 observed, raw['requests'], span, source['pathname'], source['frame'], stop)
@@ -179,6 +236,9 @@ def calculate(directory):
                 if 'timelineRequests' in raw:
                     row['requests']['heldTimelineStarts'] = [req['id'] for req in raw['timelineRequests']
                                                              if observed['down'] <= req['start'] < start]
+                if continuity:
+                    row['rangeAttribution'] = range_attribution(observed, raw['requests'], source['pathname'], span, stop)
+                    row['strictHeldNetwork'] = 'FAIL' if row['newMediaDuringDrag'] or row['requests']['heldTimelineStarts'] else 'PASS'
         output['rows'].append(row)
         is_scrub = row['kind'] in ('cold-candidate', 'warm-candidate', 'anchor')
         if is_scrub and row['class'] == 'miss':
@@ -195,6 +255,12 @@ def calculate(directory):
     output['statistics'] = {key: statistics(rows) for key, rows in sorted(classes.items())}
     output['playback'] = []
     for row in raw['playback']:
+        if continuity:
+            seen = overlap(row) if 'afterJob' in row else 'incomplete'
+            window = summarize_window({**row, 'loadObserved': seen, 'profileQualified': output['profileQualified']})
+            output['playback'].append({**{key: row.get(key) for key in ['load', 'complexity', 'ident', 'repeat', 'workerBefore', 'workerAfter']},
+                                       'loadObserved': seen, **window})
+            continue
         a, b = row['start'], row['finish']
         comparable = a and b and a['visible'] and b['visible'] and not a['paused'] and not b['paused'] and a['pathname'] == b['pathname']
         output['playback'].append({
