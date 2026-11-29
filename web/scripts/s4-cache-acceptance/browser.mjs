@@ -13,7 +13,8 @@ assert.equal(new URL(origin).hostname, '127.0.0.1');
 const deadlineMs = 5000;
 const diagnostic = process.env.S4_CACHE_MODE === 'diagnostic';
 const feedback = process.env.S4_CACHE_MODE === 'feedback';
-const midline = process.env.S4_CACHE_MODE === 'm03-midline';
+const feedbackCheck = process.env.S4_CACHE_MODE === 'm03-feedback-check';
+const midline = process.env.S4_CACHE_MODE === 'm03-midline' || feedbackCheck;
 const m03 = process.env.S4_CACHE_MODE === 'm03' || midline;
 const profile = { offline: false, latency: 260, downloadThroughput: 300 * 1024,
   uploadThroughput: 160 * 1024, connectionType: 'cellular3g' };
@@ -72,7 +73,7 @@ cdp.on('Network.loadingFailed', event => {
 });
 page.on('pageerror', error => raw.errors.push(String(error)));
 
-await page.addInitScript(m03 => {
+await page.addInitScript(({ m03, feedbackCheck }) => {
   let action;
   let newest;
   const seen = new WeakSet();
@@ -86,7 +87,7 @@ await page.addInitScript(m03 => {
   const active = document.querySelector.bind(document, '[data-testid="preview-media"]');
   const pathname = video => new URL(video.currentSrc || video.src, location.href).pathname;
   function event(type, video, extra) {
-    if (!(action?.down || action?.start) || action.done) return;
+    if (!(action?.down || action?.start) || (action.done && !feedbackCheck)) return;
     action.events.push({ event: type, at: clock(), time: video.currentTime, state: video.readyState,
       pathname: pathname(video), preload: video.preload, ...extra });
   }
@@ -104,6 +105,25 @@ await page.addInitScript(m03 => {
     prototype.load = function () {
       if (this instanceof HTMLVideoElement) event('media.load()', this);
       return load.call(this);
+    };
+  }
+  if (feedbackCheck) {
+    const prototype = HTMLVideoElement.prototype;
+    const requestFrame = prototype.requestVideoFrameCallback;
+    prototype.requestVideoFrameCallback = function (callback) {
+      // The harness's named frame callback is already recorded by the normal observer.
+      if (callback.name === 'frame') return requestFrame.call(this, callback);
+      event('app frame registered', this, { callback: callback.name });
+      return requestFrame.call(this, (now, metadata) => {
+        event('app frame callback', this, { callback: callback.name, pts: metadata.mediaTime,
+          displayMs: metadata.expectedDisplayTime, seeking: this.seeking, currentSrc: this.currentSrc });
+        callback(now, metadata);
+      });
+    };
+    const cancelFrame = prototype.cancelVideoFrameCallback;
+    prototype.cancelVideoFrameCallback = function (id) {
+      event('app frame cancelled', this, { id });
+      return cancelFrame.call(this, id);
     };
   }
   const box = node => node?.getBoundingClientRect().toJSON();
@@ -219,7 +239,7 @@ await page.addInitScript(m03 => {
       ...(m03 ? { pageVisibility: document.visibilityState, readyState: video.readyState,
         presented: newest?.video === video ? newest.pts : null } : {}) };
   };
-}, m03);
+}, { m03, feedbackCheck });
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(fn, timeout = 8000) {
@@ -400,18 +420,36 @@ async function play(loadLabel, base) {
   row.afterJob = await status();
   await page.getByRole('button', { name: '暂停', exact: true }).click();
 }
+async function checkFeedback(spec) {
+  for (const sample of [0, 1, 2, 3]) {
+    await open(page, runName);
+    const anchor = sample === 3 ? 67 : 53;
+    await observe(spec(1, anchor, { kind: 'anchor', load: 'idle', sample }), () => drag(timeAt(1, anchor)));
+    const target = anchor + 150;
+    const row = await observe(spec(1, target, { kind: 'cold-candidate', load: 'idle', pair: 'same',
+      sample, complexity: 'moving' }), () => dragMidline(timeAt(1, target)));
+    await shot('feedback-' + sample, row);
+    await sleep(1250);
+    row.settled = await page.evaluate(() => ({ ...window.s4CacheEvidence(),
+      notice: Boolean(document.querySelector('[data-testid="preview-seek-loading"]')) }));
+    await checkpoint();
+    await list(page);
+  }
+}
 try {
   await page.goto(origin);
   await page.getByPlaceholder('用户名').fill('s3');
   await page.getByPlaceholder('密码').fill('s3-local-test');
   await page.getByRole('button', { name: '登录', exact: true }).click();
-  run = await setup(runName, [1, 2, 3, 4]);
-  load = await setup(loadName, [5]);
+  run = await setup(runName, feedbackCheck ? [1] : [1, 2, 3, 4]);
+  load = feedbackCheck ? run : await setup(loadName, [5]);
   raw.fixture = run.entries;
-  worker = await context.newPage();
-  await worker.goto(origin);
-  await open(worker, loadName);
-  await worker.getByTestId('tab-export').click();
+  if (!feedbackCheck) {
+    worker = await context.newPage();
+    await worker.goto(origin);
+    await open(worker, loadName);
+    await worker.getByTestId('tab-export').click();
+  }
   await page.bringToFront();
   await cdp.send('Network.emulateNetworkConditions', profile);
   const data = await page.evaluate(async () => {
@@ -424,7 +462,11 @@ try {
   assert.equal(data.bytes, 65536);
   const spec = (ident, frame, extra) => ({ event: 'pointerup', ident, frame, pathname: run.entries[ident - 1].pathname, ...extra });
   const scrub = midline ? dragMidline : drag;
-  for (const loadLabel of ['idle', 'export']) {
+  if (feedbackCheck) {
+    await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
+    await checkFeedback(spec);
+  }
+  for (const loadLabel of feedbackCheck ? [] : ['idle', 'export']) {
     await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
     if (m03) {
       await open(page, runName);
