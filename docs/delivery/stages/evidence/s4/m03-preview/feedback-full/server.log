@@ -1,0 +1,10 @@
+2026/11/29 19:15:08 recovered stale status: exports=0 sources=0
+2026/11/29 19:15:08 listening on 127.0.0.1:4276
+2026/11/29 19:15:12 processing job 1 kind=import
+2026/11/29 19:15:27 probeFileHandler: Probe "/workspace/docket-s4-m03-results/feedback-full/media/s4-4.mp4": ffprobe: signal: killed
+2026/11/29 19:15:31 processing job 2 kind=import
+2026/11/29 19:15:35 probeFileHandler: Probe "/workspace/docket-s4-m03-results/feedback-full/media/s4-5.mp4": ffprobe: signal: killed
+2026/11/29 19:15:43 processing job 3 kind=import
+2026/11/29 19:16:09 processing job 4 kind=import
+2026/11/29 19:16:53 shutting down...
+2026/11/29 19:16:53 server stopped

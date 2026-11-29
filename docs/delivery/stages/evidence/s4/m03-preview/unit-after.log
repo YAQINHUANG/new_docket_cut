@@ -1,0 +1,26 @@
+
+> web@0.0.0 test
+> vitest run --passWithNoTests
+
+
+ RUN  v4.1.8 /workspace/docket-s4-m03/web
+
+Not implemented: HTMLCanvasElement's getContext() method: without installing the canvas npm package
+Not implemented: HTMLMediaElement's pause() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+
+ Test Files  46 passed (46)
+      Tests  1006 passed (1006)
+   Start at  19:17:38
+   Duration  59.93s (transform 1.90s, setup 1.55s, import 3.92s, tests 25.15s, environment 23.39s)
