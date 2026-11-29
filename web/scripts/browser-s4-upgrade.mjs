@@ -375,6 +375,7 @@ project:
     await page.getByRole('button', { name: '开始导出', exact: true }).click();
     await page.getByTestId('tab-cut').click();
     const statuses = [];
+    evidence.export4k = { statuses };
     let prev;
     const monitor = async () => {
       const row = await read(context.request, `${projects}/${pid}/export`);
@@ -392,7 +393,8 @@ project:
       return row?.status === 'running' && row.progress > 0 && row.progress < 1 && row;
     }, 'actual export progress while video editor is active', 110000);
     await page.getByTestId('tab-export').click();
-    await page.getByRole('button', { name: '取消导出，将二次确认', exact: true }).waitFor();
+    evidence.export4k.offPanelProgress = offPanel.progress;
+    await page.getByRole('button', { name: '取消当前导出任务，当前进度将丢失', exact: true }).waitFor();
     const finished = await wait(async () => {
       const row = await monitor();
       return row?.status === 'done' && row;
