@@ -1,0 +1,62 @@
+{
+  "errors": [
+    {
+      "stage": "only progress transport interrupted until bounded retries end",
+      "message": "bounded failed attempt 2"
+    }
+  ],
+  "transport": [
+    {
+      "kind": "origin upgrade reply",
+      "project": 1,
+      "status": 101,
+      "stage": "pending import and controlled page setup"
+    },
+    {
+      "kind": "origin socket closed",
+      "project": 1,
+      "stage": "pending import and controlled page setup"
+    },
+    {
+      "kind": "origin upgrade reply",
+      "project": 1,
+      "status": 101,
+      "stage": "pending import and controlled page setup"
+    },
+    {
+      "kind": "origin socket closed",
+      "project": 1,
+      "stage": "only progress transport interrupted until bounded retries end"
+    },
+    {
+      "kind": "transport drop",
+      "project": 1,
+      "stage": "only progress transport interrupted until bounded retries end"
+    }
+  ],
+  "progress": {
+    "project": 1,
+    "source": 1,
+    "controller": true,
+    "browserOnlineBefore": true,
+    "observedDelays": [
+      1000,
+      2000
+    ]
+  },
+  "health": [
+    {
+      "stage": "pending import and controlled page setup",
+      "status": 200,
+      "fromWorker": false
+    }
+  ],
+  "history": {},
+  "artifacts": {
+    "server": "47da23a091582fa095978ba807a7c4ebd014fcabd3fa3ea8a9ef6111b81ed9e6",
+    "index": "ced2466942f3e287deea3766b2d696d6f86c81b73b0c8906cf8aef4ff282cf0d",
+    "worker": "659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af",
+    "fixture": "87ba11bd5e502a49e3b985e376ee45f9db13791662d07ee9b2eb821411bae8e6"
+  },
+  "chromium": "156.0.8078.79"
+}
