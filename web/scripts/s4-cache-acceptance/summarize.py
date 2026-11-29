@@ -169,7 +169,7 @@ def calculate(directory):
     packets = {entry['ident']: read(directory / f'packets-{entry["ident"]}.json')['packets'] for entry in raw['fixture']}
     output = {key: raw[key] for key in ['mode', 'gesture', 'browser', 'profile', 'deadlineMs', 'calibration', 'errors', 'jobs',
                                        'measurement', 'workerMode', 'workerStartup', 'workerCalibration', 'mediaCalibration',
-                                       'playbackBudget'] if key in raw}
+                                       'workerThrottle', 'playbackBudget'] if key in raw}
     continuity = raw.get('measurement') == 'foreground-continuity'
     if continuity:
         calibration = raw.get('mediaCalibration', {})

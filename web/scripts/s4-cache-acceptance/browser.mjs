@@ -446,6 +446,40 @@ async function play(loadLabel, base) {
 }
 const workerIdentity = () => page.evaluate(() => navigator.serviceWorker.controller?.scriptURL ?? null);
 
+async function throttleWorker(scriptURL) {
+  const session = await browser.newBrowserCDPSession();
+  const target = await until(async () => {
+    const { targetInfos } = await session.send('Target.getTargets');
+    return targetInfos.find(info => info.type === 'service_worker' && info.url === scriptURL);
+  }, 3000);
+  assert(target, 'the controlling Worker has no DevTools target');
+  const { sessionId } = await session.send('Target.attachToTarget', { targetId: target.targetId, flatten: false });
+  // The page session shapes page traffic. NetworkOnly fetches are issued from the Worker target.
+  let sequence = 0;
+  function command(method, params) {
+    const id = ++sequence;
+    return new Promise((resolve, reject) => {
+      const settle = error => {
+        clearTimeout(timer);
+        session.off('Target.receivedMessageFromTarget', receive);
+        if (error) reject(error);
+        else resolve();
+      };
+      const receive = event => {
+        if (event.sessionId !== sessionId) return;
+        const response = JSON.parse(event.message);
+        if (response.id === id) settle(response.error && new Error(`${method}: ${response.error.message}`));
+      };
+      const timer = setTimeout(() => settle(new Error(`${method} did not reply on the Worker target`)), 3000);
+      session.on('Target.receivedMessageFromTarget', receive);
+      session.send('Target.sendMessageToTarget', { sessionId, message: JSON.stringify({ id, method, params }) }).catch(settle);
+    });
+  }
+  await command('Network.enable', {});
+  await command('Network.emulateNetworkConditions', profile);
+  return { scriptURL, profile, targetType: target.type };
+}
+
 async function playContinuity(loadLabel, base, repeat, anchor) {
   const beforeJob = loadLabel === 'export' ? await ensureWork() : await status();
   const row = { load: loadLabel, ident: base, repeat, expectedPath: anchor.pathname,
@@ -565,6 +599,7 @@ try {
   }
   await page.bringToFront();
   await cdp.send('Network.emulateNetworkConditions', profile);
+  if (defaultWorker) raw.workerThrottle = await throttleWorker(await workerIdentity());
   const data = await page.evaluate(async () => {
     const start = performance.now();
     const response = await fetch('/__s4_calibration.bin', { cache: 'no-store' });
