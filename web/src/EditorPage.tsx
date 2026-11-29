@@ -322,15 +322,18 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     setTimelineScrubCancelled(cancelled);
     if (active) setPlaying(false);
   }, []);
-  const handlePreviewReady = useCallback(() => {
-    previewReadyProjectRef.current = projectId;
-    setPreviewReadyProject(projectId);
+  const flushDeferredPreviewReads = useCallback(() => {
     if (deferredPreviewReads.current?.projectId === projectId) {
       const { read } = deferredPreviewReads.current;
       deferredPreviewReads.current = null;
       read();
     }
   }, [projectId]);
+  const handlePreviewReady = useCallback(() => {
+    previewReadyProjectRef.current = projectId;
+    setPreviewReadyProject(projectId);
+    flushDeferredPreviewReads();
+  }, [projectId, flushDeferredPreviewReads]);
   const [activeGroupId, setActiveGroupId] = useState(0);
   const [clipboardAttrs, setClipboardAttrs] = useState<{tx:number;ty:number;scale:number;rotation:number;fit_mode:string;flip_h:boolean;flip_v:boolean} | null>(null);
 
@@ -563,12 +566,16 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const timelineEndSec = useMemo(() => totalSec(clips, sources), [clips, sources]);
   const waitingForInitialPreview = lowBandwidth && previewReadyProject !== projectId && timelineEndSec > 0;
   useEffect(() => {
+    if (!lowBandwidth) {
+      flushDeferredPreviewReads();
+      return;
+    }
     if (!waitingForInitialPreview) return;
-    // Audio/waveform and strip requests yield to the first proxy load on a
-    // constrained link. A failed decoder must not starve the timeline.
+    // Supporting reads yield to the first proxy load on a constrained link.
+    // A failed decoder must not starve the timeline.
     const timer = window.setTimeout(handlePreviewReady, 1800);
     return () => window.clearTimeout(timer);
-  }, [waitingForInitialPreview, handlePreviewReady]);
+  }, [lowBandwidth, waitingForInitialPreview, handlePreviewReady, flushDeferredPreviewReads]);
   // v4.2 1.1: 稳定 onBackToEdit 引用，避免 ExportPage memo 被 inline 闭包击穿
   const handleBackToEdit = useCallback(() => { setActiveTab("cut"); }, []);
   // v5.11 P1-1: 稳定 DiskAlertBanner onCleanup 引用，避免 inline 闭包击穿 React.memo
