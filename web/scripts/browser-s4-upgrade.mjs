@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { copyFile, mkdir, open, readFile, readdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
+import { wait, waitForPageCondition } from './s4-upgrade-wait.mjs';
 
 const run = promisify(execFile);
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
@@ -15,6 +16,7 @@ assert.equal(url.hostname, '127.0.0.1');
 assert(out && baseline && candidate && fixtures);
 const projects = '/api/projects';
 const name = 'S4 upgrade synthetic';
+const upgradeTimeout = 30000;
 const cdpOrigin = process.env.S4_CDP_ORIGIN;
 const headed = Boolean(cdpOrigin);
 if (cdpOrigin) assert.equal(new URL(cdpOrigin).hostname, '127.0.0.1');
@@ -34,15 +36,6 @@ const dist = join(out, 'web', 'dist');
 const cfgPath = join(out, 'config.yaml');
 const data = join(out, 'data');
 const media = join(out, 'media');
-const wait = async (predicate, description, timeout = 18000) => {
-  const started = performance.now();
-  while (elapsed(started) < timeout) {
-    const result = await predicate();
-    if (result) return result;
-    await new Promise(resolve => setTimeout(resolve, 100));
-  }
-  throw Error(description);
-};
 async function stopServer() {
   if (!server) return;
   const child = server;
@@ -68,7 +61,17 @@ async function startServer(build, label) {
   const entry = assets.find(file => /^index-.*\.js$/.test(file));
   const library = assets.find(file => /^SourceLibrary-.*\.js$/.test(file));
   const lazyExport = assets.find(file => /^ExportPage-.*\.js$/.test(file));
-  evidence[label] = { entry, library, lazyExport, worker: digest(await readFile(join(build, 'dist', 'sw.js'))) };
+  const worker = await readFile(join(build, 'dist', 'sw.js'));
+  const cacheName = worker.toString().match(/\bconst CACHE_NAME = '([^']+)'/)?.[1];
+  assert(cacheName, label + ' worker cache name');
+  const response = await fetch(origin + '/sw.js', { signal: AbortSignal.timeout(3000) });
+  const deliveredWorker = digest(Buffer.from(await response.arrayBuffer()));
+  evidence[label] = {
+    entry, library, lazyExport, cacheName, worker: digest(worker),
+    workerHTTP: { status: response.status, lastModified: response.headers.get('last-modified'), sha256: deliveredWorker },
+  };
+  assert.equal(response.status, 200, label + ' worker HTTP status');
+  assert.equal(deliveredWorker, evidence[label].worker, label + ' worker bytes served');
 }
 const login = async tab => {
   await tab.getByPlaceholder('用户名').fill('s3');
@@ -89,8 +92,33 @@ async function makeProject(tab, client, projectName) {
 }
 const openProject = tab => tab.getByText(name, { exact: true }).click();
 const assetURL = name => '/assets/' + name;
-const cacheHas = (tab, path) => tab.evaluate(path => caches.match(new URL(path, location.origin).href).then(Boolean), path);
 const checkAssets = tab => tab.locator('script[src]').evaluateAll(nodes => nodes.map(node => node.getAttribute('src')));
+
+function waitForController(tab, label, previous = null) {
+  const installCache = label === 'candidate' ? evidence.candidate.cacheName : null;
+  const entry = assetURL(evidence[label].entry);
+  return wait(async () => {
+    const state = await tab.evaluate(async ({ previous, installCache, entry }) => {
+      const registration = await navigator.serviceWorker.getRegistration();
+      const controller = navigator.serviceWorker.controller;
+      const cachedEntry = installCache && await caches.match(entry, { cacheName: installCache });
+      return {
+        controller: controller?.state ?? null,
+        active: registration?.active?.state ?? null,
+        installing: registration?.installing?.state ?? null,
+        waiting: registration?.waiting?.state ?? null,
+        controlsPage: !!controller && controller === registration?.active,
+        stillOldController: !!previous && controller === previous,
+        installCache,
+        cachedEntryStatus: cachedEntry?.status ?? null,
+      };
+    }, { previous, installCache, entry });
+    evidence[label].lastControlCheck = state;
+    if (state.controller !== 'activated' || !state.controlsPage || state.stillOldController) return false;
+    if (installCache && state.cachedEntryStatus !== 200) return false;
+    return state;
+  }, label + ' Service Worker must be active and control the page', upgradeTimeout);
+}
 
 try {
   await mkdir(join(out, 'web'));
@@ -114,15 +142,24 @@ project:
   default_fps: 25
 `);
 
-  stage = 'older build and warmed lazy chunk';
+  stage = 'older build navigation';
   await startServer(baseline, 'baseline');
-  page.on('response', response => {
-    const path = new URL(response.url()).pathname;
-    if (path.startsWith('/assets/')) evidence.traffic.push({ stage, path, status: response.status(), worker: response.fromServiceWorker() });
+  context.on('response', response => {
+    const resource = new URL(response.url());
+    const path = resource.pathname;
+    if (resource.origin === origin && (path === '/' || path === '/sw.js' || path.startsWith('/assets/'))) {
+      evidence.traffic.push({
+        stage, path, status: response.status(), worker: response.fromServiceWorker(), resource: response.request().resourceType(),
+      });
+    }
   });
   await page.goto(origin);
   assert((await checkAssets(page)).includes(assetURL(evidence.baseline.entry)));
-  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  stage = 'old Service Worker activation and control';
+  evidence.baseline.control = await waitForController(page, 'baseline');
+  const oldController = await page.evaluateHandle(() => navigator.serviceWorker.controller);
+
+  stage = 'older project setup and old warm cache';
   await login(page);
   pid = await makeProject(page, context.request, name);
   await page.getByTestId('tab-src').click();
@@ -135,8 +172,19 @@ project:
   await wait(async () => (await read(context.request, `${projects}/${pid}/clips`)).clips.length === 1, 'one persisted clip');
   const oldWarmed = assetURL(evidence.baseline.library);
   const oldMissing = assetURL(evidence.baseline.lazyExport);
-  assert.equal(await cacheHas(page, oldWarmed), true);
-  assert.equal(await cacheHas(page, oldMissing), false);
+  const oldWarmSha = digest(await readFile(join(baseline, 'dist', oldWarmed)));
+  const warmCache = await page.evaluate(async ({ cacheName, warm, cold }) => {
+    const response = await caches.match(warm, { cacheName });
+    return {
+      status: response?.status ?? null,
+      bytes: response ? Array.from(new Uint8Array(await response.arrayBuffer())) : null,
+      coldCached: !!(await caches.match(cold)),
+    };
+  }, { cacheName: evidence.baseline.cacheName, warm: oldWarmed, cold: oldMissing });
+  evidence.baseline.warmCache = { status: warmCache.status, sha256: warmCache.bytes && digest(Buffer.from(warmCache.bytes)), coldCached: warmCache.coldCached };
+  assert.equal(warmCache.status, 200, 'old warm chunk in the old worker cache');
+  assert.equal(evidence.baseline.warmCache.sha256, oldWarmSha, 'old cached chunk bytes match the baseline build');
+  assert.equal(warmCache.coldCached, false, 'old cold chunk has not been cached');
   evidence.baseline.project = { id: pid, width: ready.width, height: ready.height, durationSec: ready.duration_sec, oldWarmed, oldMissing };
   await page.getByTestId('tab-cut').click();
   await page.evaluate(() => caches.open('s4-unrelated-acceptance-cache'));
@@ -145,19 +193,49 @@ project:
   await startServer(candidate, 'candidate');
   assert.notEqual(evidence.baseline.entry, evidence.candidate.entry);
   assert.notEqual(evidence.baseline.worker, evidence.candidate.worker);
+  assert.notEqual(evidence.baseline.cacheName, evidence.candidate.cacheName);
   const directWarm = await context.request.get(origin + oldWarmed);
-  assert.equal(directWarm.status(), 404);
   const directCold = await context.request.get(origin + oldMissing);
+  evidence.upgrade = { directWarmed: directWarm.status(), directMissing: directCold.status() };
+  assert.equal(directWarm.status(), 404);
   assert.equal(directCold.status(), 404);
+
+  stage = 'candidate Service Worker activation and control';
   await page.evaluate(async () => {
-    const registration = await navigator.serviceWorker.ready;
+    const registration = await navigator.serviceWorker.getRegistration();
     await registration.update();
   });
-  await page.waitForFunction(async () => (await caches.keys()).some(name => name.startsWith('v5.40-pwa-')));
-  await page.waitForFunction(async path => (await fetch(path, { cache: 'reload' })).ok, oldWarmed);
+  evidence.candidate.control = await waitForController(page, 'candidate', oldController);
+  await oldController.dispose();
+
+  stage = 'old warm chunk fallback through candidate worker';
+  evidence.upgrade.warmBeforeNavigation = await waitForPageCondition(page, async path => {
+    const response = await fetch(path, { cache: 'reload', signal: AbortSignal.timeout(2000) }).catch(() => null);
+    if (response?.status !== 200) return false;
+    const checksum = await crypto.subtle.digest('SHA-256', await response.arrayBuffer());
+    const sha256 = Array.from(new Uint8Array(checksum), byte => byte.toString(16).padStart(2, '0')).join('');
+    return { status: response.status, sha256 };
+  }, oldWarmed, 'candidate worker must serve the old warm chunk', upgradeTimeout);
+  assert.equal(evidence.upgrade.warmBeforeNavigation.sha256, oldWarmSha, 'old fallback chunk bytes match the baseline build');
+
+  stage = 'candidate first new-tab navigation';
   const candidateNavigation = await context.newPage();
-  await candidateNavigation.goto(origin);
+  const navStarted = performance.now();
+  const navigation = evidence.candidate.navigation = {};
+  candidateNavigation.on('framenavigated', frame => {
+    if (frame === candidateNavigation.mainFrame()) navigation.commitMs = elapsed(navStarted);
+  });
+  candidateNavigation.once('domcontentloaded', () => { navigation.domContentLoadedMs = elapsed(navStarted); });
+  candidateNavigation.once('load', () => { navigation.loadMs = elapsed(navStarted); });
+  const navigationResponse = await candidateNavigation.goto(origin, { waitUntil: 'load', timeout: upgradeTimeout });
+  navigation.status = navigationResponse.status();
+  navigation.fromWorker = navigationResponse.fromServiceWorker();
+  assert.equal(navigation.status, 200);
+  assert(navigation.fromWorker);
   assert((await checkAssets(candidateNavigation)).includes(assetURL(evidence.candidate.entry)));
+  navigation.entry = evidence.candidate.entry;
+  navigation.control = await waitForController(candidateNavigation, 'candidate');
+  stage = 'candidate login and old tab recovery';
   await login(candidateNavigation);
   await page.bringToFront();
   const cachedState = await page.evaluate(async ([warm, cold]) => ({
@@ -168,7 +246,7 @@ project:
   assert.equal(cachedState.cached, 200);
   assert.equal(cachedState.missing, 404);
   assert(cachedState.keys.includes('s4-unrelated-acceptance-cache'));
-  evidence.upgrade = { directWarmed: directWarm.status(), directMissing: directCold.status(), ...cachedState };
+  Object.assign(evidence.upgrade, cachedState);
   await page.getByTestId('tab-export').click();
   await page.getByRole('button', { name: '刷新页面', exact: true }).waitFor();
   await page.getByRole('button', { name: '刷新页面', exact: true }).click();

@@ -2,6 +2,7 @@
 
 **修订历史：**
 
+- V8（2026-11-29）：修复两构建验收脚本的异步就绪判断，记录同一对构建的一次严格升级验证。
 - V7（2026-11-29）：记录弱网冷打开首帧未达标并暂缓，补充两构建首次导航超时诊断。
 - V6（2026-11-29）：修复弱网定位提示，拆开启动关键数据和标记读取，复测同源补流与阶段性能门。
 - V5（2026-11-29）：记录用户批准的弱网缓存分层，补默认路径的冷暖、并发和首帧证据。保留 Draft。
@@ -480,6 +481,18 @@ python3 web/scripts/s4-cache-acceptance/summarize.py "$out" --screenshots > summ
 
 本轮在新 loopback 源仅用 Chromium 156 做一次合成检查，旧源 `70ae966470500f18f8ccaf9635133bc1b27825ae` 切换至本节候选 `0730e39280d473680e6cf99465a1c5aadde18a1a`。旧静态文件与历史基线校验一致，Go 服务由同一旧源码本地重建，二进制校验不同。沿用同源切换、新标签和 30 秒 `load` 等待。新首页、候选入口 JS 与 CSS 均经 Worker 返回 200。导航计时为 **91.3 ms** 到 DOMContentLoaded、**91.7 ms** 到 `load` 结束，随后登录并看到已有合成项目。进程切换前后记录健康检查，导航后直连候选服务的健康、首页、`/sw.js` 与入口 JS 均返回 200，Worker 及入口文件校验与候选产物一致。[本轮时序、构建校验及探针](evidence/s4/pwa-first-navigation-observation.json)
 
-**已确认脚本的就绪检查可提前结束。** 脚本两次将异步谓词交给 Playwright 1.65.1 的 `waitForFunction`。用安装版本的轮询回调在 Node 中复现，异步结果为 `false` 时零次重查，返回 `false` 后脚本继续。浏览器实际看到旧热 chunk 经 Worker 返回 404 后仍进入新标签。CDP 只观察到原 Worker 活跃，本轮未观测到候选 Worker 接管。历史两次超时仍未归因到脚本、Worker、导航或服务。后续验证须显式核对候选 Worker 激活与接管，并实际取得旧热 chunk 的 200，再把新标签首次打开计入升级证据。本轮保留现有产品与测试脚本，仅补记录。[脚本的两处等待](../../../web/scripts/browser-s4-upgrade.mjs#L156) · [404 与轮询复现](evidence/s4/pwa-first-navigation-observation.json)
+**已确认脚本的就绪检查可提前结束。** 脚本两次将异步谓词交给 Playwright 1.65.1 的 `waitForFunction`。用安装版本的轮询回调在 Node 中复现，异步结果为 `false` 时零次重查，返回 `false` 后脚本继续。浏览器实际看到旧热 chunk 经 Worker 返回 404 后仍进入新标签。CDP 只观察到原 Worker 活跃，本轮未观测到候选 Worker 接管。历史两次超时仍未归因到脚本、Worker、导航或服务。后续验证须显式核对候选 Worker 激活与接管，并实际取得旧热 chunk 的 200，再把新标签首次打开计入升级证据。本轮保留现有产品与测试脚本，仅补记录。[当时脚本的两处等待](https://github.com/YAQINHUANG/new_docket_cut/blob/da7293f449269f07df8a131d1637700f6bb795a2/web/scripts/browser-s4-upgrade.mjs#L156-L157) · [404 与轮询复现](evidence/s4/pwa-first-navigation-observation.json)
 
 缓存淘汰、失败回退及登录/会话边界仍需按 §4.4 验收。弱网强滑动的 Chromium 原生补流与并发前景掉帧仍有历史失败，本轮未重新测量。S4 保持 Draft。
+
+### 12.2 两构建脚本等待修正
+
+从 origin 核对起点为 `da7293f449269f07df8a131d1637700f6bb795a2`，Tree `23cf9bb15d6c5a545bcd7b89b1c1e043a91bef3e`。验收脚本在 Node 端等待每次异步求值，条件为假时继续轮询。假时间回归覆盖起初为假后变为真，以及持续为假直至超时。旧写法两项均失败，修正后两项均通过。[定向回归](../../../web/scripts/s4-upgrade-wait.test.mjs)
+
+严格检查依次确认旧 Worker 已激活并控制页面，旧版本缓存内热 chunk 为 200 且字节校验匹配，再切到候选服务。升级须观察候选 Worker 替换旧控制器、进入激活态且缓存已包含候选入口 JS。旧热 chunk 经候选 Worker 返回 200 且校验匹配后，才打开新标签并按原 30 秒 `load` 口径作记录。产品代码和阶段验收门槛保持原样。[升级脚本](../../../web/scripts/browser-s4-upgrade.mjs)
+
+Chromium 156.0.8078.79 在新 loopback 源只运行一次，沿用 §12.1 的相同两组构建产物和合成素材，全部校验匹配。旧 Worker 已激活并控制页面。旧热资源 `SourceLibrary-CzDeutRf.js` 在 `v5.39-pwa-20260727` 缓存内为 200，字节与旧产物 SHA-256 匹配，冷资源无缓存。切换后，两条旧资源直连候选服务均为 404。
+
+**该次运行在候选 Worker 激活与接管阶段失败（退出 1）。** 候选服务无条件请求 `/sw.js` 返回 200，字节与候选构建匹配。Chromium 更新同一路径时带旧响应的 `If-Modified-Since`（15:26:11 UTC），候选文件的 `Last-Modified` 是更早的 15:22:35 UTC，服务实际返回 **304**。浏览器继续使用旧控制器。18 秒观测结束时无候选 Worker 正在安装或等待，候选入口也未写入新版本缓存。未执行候选 Worker 上的旧热回退及首次新标签导航。交付脚本显式保留原等待及导航的 30 秒预算，唯一浏览器样本使用接管探查时的 18 秒观测窗口。该运行未重试。
+
+以上 HTTP 证据只解释这一次同源换包为何没有接管。§12.1 的两次历史 30 秒导航超时仍无根因结论。原始浏览器报告 SHA-256 为 `a565a93b8166f45e7d5251a841d4be00750bcc49b62557af1b046a669da3f194`，Chromium NetLog SHA-256 为 `5bdac06288e3b36ffd78888d1cb4348ae1c3566c1171e4fee93be01c3a2085a7`。S4 保持 Draft。
