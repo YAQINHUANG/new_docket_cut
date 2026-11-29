@@ -57,7 +57,7 @@ interface TimelineProps {
   // 非剪辑 Tab 保留时间线预览，但压缩画布高度给底部操作区让位。
   compact?: boolean;
   deferMediaRequests?: boolean;
-  onScrubbingChange?: (active: boolean) => void;
+  onScrubbingChange?: (active: boolean, cancelled?: boolean) => void;
 }
 
 // 时间线 x 轴单位为「秒」：每段宽度 = (out-in)/源fps × pxPerSecond，宽度与时长成正比(混合 fps 不失真)。
@@ -791,10 +791,11 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   const scrubbingRef = useRef(false);
   const scrubbingCallbackRef = useRef(onScrubbingChange);
   scrubbingCallbackRef.current = onScrubbingChange;
-  const reportScrubbing = useCallback((active: boolean) => {
+  const reportScrubbing = useCallback((active: boolean, cancelled = false) => {
     if (scrubbingRef.current === active) return;
     scrubbingRef.current = active;
-    scrubbingCallbackRef.current?.(active);
+    if (cancelled) scrubbingCallbackRef.current?.(active, true);
+    else scrubbingCallbackRef.current?.(active);
   }, []);
   const drag = useRef<{ startScroll: number; startX: number; startPx: number; pinchDist0: number } | null>(null);
   // 长按定时器：长按标记点删除，长按空白处添加标记点
@@ -827,7 +828,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     return () => {
       clearLongPress();
       clearReorderLongPress();
-      reportScrubbing(false);
+      reportScrubbing(false, true);
     };
   }, [clearLongPress, clearReorderLongPress, reportScrubbing]);
 
@@ -1051,7 +1052,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
-    reportScrubbing(false);
+    reportScrubbing(false, e.type !== "pointerup");
     clearLongPress(); // 抬起时取消标记点长按
     clearReorderLongPress(); // 抬起时取消 O-04 长按（如尚未触发）
     // v4.3 FE-7 对抗性复审：清除缓存的 rect，防止跨手势/布局位移后使用 stale 值

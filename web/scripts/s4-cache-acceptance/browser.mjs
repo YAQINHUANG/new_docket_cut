@@ -12,6 +12,7 @@ const root = process.env.S4_CACHE_OUT;
 assert.equal(new URL(origin).hostname, '127.0.0.1');
 const deadlineMs = 5000;
 const diagnostic = process.env.S4_CACHE_MODE === 'diagnostic';
+const feedback = process.env.S4_CACHE_MODE === 'feedback';
 const profile = { offline: false, latency: 260, downloadThroughput: 300 * 1024,
   uploadThroughput: 160 * 1024, connectionType: 'cellular3g' };
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN || '/usr/bin/chromium',
@@ -22,7 +23,7 @@ page.setDefaultTimeout(8000);
 const cdp = await context.newCDPSession(page);
 await cdp.send('Network.enable');
 const raw = { browser: browser.version(), profile, deadlineMs, requests: [], rows: [], playback: [], jobs: [],
-  fixture: [], screenshots: [], errors: [], editorRequests: [] };
+  fixture: [], screenshots: [], errors: [], editorRequests: [], guards: [] };
 const media = new Map();
 cdp.on('Network.requestWillBeSent', event => {
   const pathname = new URL(event.request.url).pathname;
@@ -174,6 +175,7 @@ await page.addInitScript(() => {
         const row = { ...frame, pathname: pathname(video), pixels: pixels(video), width: video.videoWidth,
           currentTime: video.currentTime, visibleAt: clock(), box: box(video) };
         action.lastVisible = row;
+        action.visibleFrames.push({ at: row.visibleAt, ident: row.pixels.ident, frame: row.pixels.frame, pts: row.pts });
         if (row.pixels.ident === action.ident && row.pixels.frame === action.frame && row.pts === action.frame * 40000 &&
             row.pathname === action.pathname) {
           action.correct = row;
@@ -184,7 +186,7 @@ await page.addInitScript(() => {
     requestAnimationFrame(sample);
   }
   requestAnimationFrame(sample);
-  window.s4CacheArm = spec => { action = { ...spec, notices: [], events: [] }; };
+  window.s4CacheArm = spec => { action = { ...spec, notices: [], events: [], visibleFrames: [] }; };
   window.s4CacheEvidence = () => {
     const { lastFrame, ...row } = action;
     return { ...row, atRead: clock(), after: state() };
@@ -412,7 +414,50 @@ try {
       if (playback.observation.correct) await play(loadLabel);
       await checkpoint();
     }
+    if (feedback) {
+      await list(page);
+      const opened = await observe(spec(1, 89, { event: 'click', kind: 'preload-probe-open', load: loadLabel }),
+        () => page.getByText(runName, { exact: true }).click());
+      await page.getByTestId('tab-cut').click();
+      await shot(loadLabel + '-preload-probe-open', opened);
+      await observe(spec(1, 53, { kind: 'preload-probe-anchor', load: loadLabel }), () => drag(timeAt(1, 53)));
+      await page.evaluate(() => {
+        const slider = document.querySelector('[role=slider][aria-label="进度"]');
+        slider.addEventListener('pointerdown', () => {
+          const media = document.querySelector('[data-testid="preview-media"]');
+          media.preload = 'none';
+          slider.addEventListener('pointerup', () => { media.preload = 'auto'; }, { capture: true, once: true });
+        }, { capture: true, once: true });
+      });
+      await observe(spec(1, 477, { kind: 'preload-probe', load: loadLabel }), () => drag(timeAt(1, 477)));
+      await checkpoint();
+    }
     await list(page);
+  }
+  if (feedback) {
+    const notice = page.getByTestId('preview-seek-loading');
+    await open(page, runName);
+    const first = spec(4, 529, { kind: 'guard-replaced', load: 'export' });
+    await page.evaluate(target => window.s4CacheArm(target), first);
+    await drag(timeAt(4, 529));
+    await notice.waitFor({ timeout: deadlineMs });
+    const replaced = await page.evaluate(() => window.s4CacheEvidence());
+    raw.guards.push({ kind: 'replacement-start', pending: !replaced.correct, first: replaced });
+    const replacement = await observe(spec(2, 501, { kind: 'guard-replacement', load: 'export' }), () => drag(timeAt(2, 501)));
+    assert(raw.guards[0].pending && replacement.observation.correct && !replacement.observation.noticeAfterPresentation);
+    assert(!replacement.observation.visibleFrames.some(frame => frame.ident === 4 && frame.frame === 529));
+    const cancelledTarget = spec(3, 477, { kind: 'guard-cancelled', load: 'export' });
+    await page.evaluate(target => window.s4CacheArm(target), cancelledTarget);
+    await drag(timeAt(3, 477));
+    await notice.waitFor({ timeout: deadlineMs });
+    const pending = await page.evaluate(() => window.s4CacheEvidence());
+    await page.getByTestId('tab-src').click();
+    const afterExit = await notice.count();
+    await page.getByTestId('tab-cut').click();
+    const afterReturn = await notice.count();
+    raw.guards.push({ kind: 'tab-cancellation', pending: !pending.correct, before: pending, afterExit, afterReturn });
+    assert(!pending.correct && afterExit === 0 && afterReturn === 0);
+    await checkpoint();
   }
   raw.finalJob = await status();
 } catch (error) {

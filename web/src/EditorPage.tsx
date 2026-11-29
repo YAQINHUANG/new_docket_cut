@@ -67,6 +67,7 @@ type AttributeScope = {
   markerReadSequence: number;
   markerReadPublished: number;
   markerMeta?: HistoryMeta;
+  aspectFallbackRequested?: boolean;
   writeTail: Promise<unknown>;
   meta?: HistoryMeta;
   historyBusy: boolean;
@@ -141,7 +142,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [scrollSec, setScrollSec] = useState(0);
   const lowBandwidth = useLowBandwidth();
   const [timelineScrubbing, setTimelineScrubbing] = useState(false);
-  const [previewReady, setPreviewReady] = useState(false);
+  const [timelineScrubCancelled, setTimelineScrubCancelled] = useState(false);
+  const [previewReadyProject, setPreviewReadyProject] = useState<number>();
+  const previewReadyProjectRef = useRef<number>(undefined);
+  const deferredPreviewReads = useRef<{ projectId: number; read: () => void } | null>(null);
+  const lowBandwidthRef = useRef(lowBandwidth);
+  lowBandwidthRef.current = lowBandwidth;
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [lastAction, setLastAction] = useState("");
@@ -312,11 +318,20 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [projectFPS, setProjectFPS] = useState<number>();
 
   const [playing, setPlaying] = useState(false);
-  const handleTimelineScrubbing = useCallback((active: boolean) => {
+  const handleTimelineScrubbing = useCallback((active: boolean, cancelled = false) => {
     setTimelineScrubbing(active);
+    setTimelineScrubCancelled(cancelled);
     if (active) setPlaying(false);
   }, []);
-  const handlePreviewReady = useCallback(() => setPreviewReady(true), []);
+  const handlePreviewReady = useCallback(() => {
+    previewReadyProjectRef.current = projectId;
+    setPreviewReadyProject(projectId);
+    if (deferredPreviewReads.current?.projectId === projectId) {
+      const { read } = deferredPreviewReads.current;
+      deferredPreviewReads.current = null;
+      read();
+    }
+  }, [projectId]);
   const [activeGroupId, setActiveGroupId] = useState(0);
   const [clipboardAttrs, setClipboardAttrs] = useState<{tx:number;ty:number;scale:number;rotation:number;fit_mode:string;flip_h:boolean;flip_v:boolean} | null>(null);
 
@@ -377,11 +392,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     const writeRevision = scope.writeRevision;
     const markerSequence = ++scope.markerReadSequence;
     try {
-      const [sources, clipsResult, markers] = await Promise.all([
-        listSources(projectId),
-        listClips(projectId),
-        listMarkers(projectId),
-      ]);
+      const [sources, clipsResult] = await Promise.all([listSources(projectId), listClips(projectId)]);
       if (getAttributeScope() !== scope || reqId !== refreshReqId.current) return;
       setSources(sources);
       if (scope.historyBusy || scope.conflicted || scope.writes.size || scope.writeRevision !== writeRevision) return;
@@ -415,7 +426,35 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       if (clipsResult.project_fps) setProjectFPS(clipsResult.project_fps);
       setCanUndo(clipsResult.can_undo ?? false);
       setCanRedo(clipsResult.can_redo ?? false);
-      publishMarkers(scope, markerSequence, markers);
+      const isCurrentRead = () => getAttributeScope() === scope && reqId === refreshReqId.current;
+      const readSupportingData = () => {
+        if (!isCurrentRead()) return;
+        void listMarkers(projectId).then((markers) => {
+          if (isCurrentRead() && scope.writeRevision === writeRevision && !scope.conflicted) {
+            publishMarkers(scope, markerSequence, markers);
+          }
+        }).catch((error) => {
+          if (!isCurrentRead() || scope.historyBusy) return;
+          setLastError(formatError("刷新标记失败", "刷新标记失败。建议：稍后重试，或检查网络连接。", error));
+          clearErrorSoon();
+        });
+        // Current history replies already carry the aspect. Only a legacy
+        // reply with no authoritative aspect needs an additional request.
+        if (!clipsResult.aspect_ratio && !scope.meta && !scope.aspectFallbackRequested) {
+          scope.aspectFallbackRequested = true;
+          void getProject(projectId).then((project) => {
+            if (getAttributeScope() === scope && !scope.meta && project.aspect_ratio) {
+              setAspectState(project.aspect_ratio);
+            }
+          }).catch(() => {});
+        }
+      };
+      if (lowBandwidthRef.current && previewReadyProjectRef.current !== projectId && totalSec(current, sources) > 0) {
+        deferredPreviewReads.current = { projectId, read: readSupportingData };
+      } else {
+        deferredPreviewReads.current = null;
+        readSupportingData();
+      }
       return current;
     } catch (e) {
       if (getAttributeScope() !== scope || reqId !== refreshReqId.current || scope.historyBusy) return;
@@ -434,22 +473,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setClips([]);
       setMarkers([]);
       setProjectFPS(undefined);
+      setPreviewReadyProject(undefined);
+      previewReadyProjectRef.current = undefined;
+      deferredPreviewReads.current = null;
       prevPidRef.current = projectId;
     }
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 项目切换后必须拉取远端编辑状态。
     refresh();
   }, [projectId, refresh]);
-
-  // Load project aspect on mount
-  useEffect(() => {
-    // v4.2 F2: cancelled 标志防止 projectId 切换后旧项目 aspect 覆盖新项目
-    let cancelled = false;
-    const scope = getAttributeScope();
-    getProject(projectId).then((p) => {
-      if (!cancelled && !scope?.meta && p.aspect_ratio) setAspectState(p.aspect_ratio);
-    }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [projectId, getAttributeScope]);
 
   // F-06 会话冲突：mount 时调用 openProject 获取会话锁，409 时显示冲突横幅
   // unmount 时调用 closeProject 释放会话锁（避免锁泄漏阻止其他会话编辑）
@@ -531,7 +562,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // P1-7 v3.5: 当 timelineEndSec < centerOffsetSec（时间线短于半屏宽度）时 upper 为负，
   // 会导致 scrollSec 被锁到负值无法滚动。此时不加上限，仅保留下限。
   const timelineEndSec = useMemo(() => totalSec(clips, sources), [clips, sources]);
-  const waitingForInitialPreview = lowBandwidth && !previewReady && timelineEndSec > 0;
+  const waitingForInitialPreview = lowBandwidth && previewReadyProject !== projectId && timelineEndSec > 0;
   useEffect(() => {
     if (!waitingForInitialPreview) return;
     // Audio/waveform and strip requests yield to the first proxy load on a
@@ -2410,9 +2441,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // 移动/属性/AI Tab 还需要显示底部操作区；缩小预览区，避免固定时间线把操作区压成零高度。
   const compactPreview = activeTab === "move" || activeTab === "props" || activeTab === "ai";
   const previewViewportHeight = compactPreview ? "20vh" : "45vh";
+  const showPreview = activeTab === "cut" || compactPreview;
   const previewAreaStyle: React.CSSProperties = isPortraitPreview
-    ? { flexShrink: 0, position: "relative", height: previewViewportHeight, aspectRatio: aspect.replace(":", "/"), maxWidth: "100%", margin: "0 auto", minHeight: 120, overflowX: "hidden", overflowY: "visible", display: (activeTab === "cut" || activeTab === "move" || activeTab === "props" || activeTab === "ai") ? "block" : "none" }
-    : { flexShrink: 0, position: "relative", width: "100%", aspectRatio: aspect.replace(":", "/"), maxHeight: previewViewportHeight, minHeight: 120, overflowX: "hidden", overflowY: "visible", display: (activeTab === "cut" || activeTab === "move" || activeTab === "props" || activeTab === "ai") ? "block" : "none" };
+    ? { flexShrink: 0, position: "relative", height: previewViewportHeight, aspectRatio: aspect.replace(":", "/"), maxWidth: "100%", margin: "0 auto", minHeight: 120, overflowX: "hidden", overflowY: "visible", display: showPreview ? "block" : "none" }
+    : { flexShrink: 0, position: "relative", width: "100%", aspectRatio: aspect.replace(":", "/"), maxHeight: previewViewportHeight, minHeight: 120, overflowX: "hidden", overflowY: "visible", display: showPreview ? "block" : "none" };
 
   return (
     <div className="phone" style={{ display: "flex", flexDirection: "column", height: "100dvh", overflow: "hidden", padding: 8 }}>
@@ -2507,6 +2539,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           aspect={aspect}
           onSeekSec={handlePreviewSeekSec}
           scrubbing={timelineScrubbing}
+          scrubCancelled={timelineScrubCancelled}
+          seekFeedbackEnabled={online && showPreview && !historyBusy && !historyRefreshFailed}
           transform={transform}
           fitMode={fitMode}
           playing={playing}
@@ -2543,7 +2577,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       {historyRefreshFailed && !historyBusy && <button type="button" onClick={discardConflictedEdits}>放弃未保存输入并重新加载</button>}
 
       {/* 第3区：Timeline（固定，预览区下方），仅在剪辑/移动/属性/AI Tab 显示（display:none 保持挂载） */}
-      <div inert={historyBusy || historyRefreshFailed} style={{ flexShrink: 0, display: (activeTab === "cut" || activeTab === "move" || activeTab === "props" || activeTab === "ai") ? "block" : "none" }}>
+      <div inert={historyBusy || historyRefreshFailed} style={{ flexShrink: 0, display: showPreview ? "block" : "none" }}>
       <Timeline
         clips={clips}
         sources={sources}

@@ -511,6 +511,92 @@ describe("PreviewPlayer 弱网降级 (F-02)", () => {
     expect(second.isConnected).toBe(false);
   });
 
+  function mockPresentation(video: HTMLVideoElement) {
+    const callbacks = new Map<number, VideoFrameRequestCallback>();
+    let sequence = 0;
+    const request = vi.fn((fn: VideoFrameRequestCallback) => {
+      const id = ++sequence;
+      callbacks.set(id, fn);
+      return id;
+    });
+    Object.defineProperties(video, {
+      requestVideoFrameCallback: { value: request },
+      cancelVideoFrameCallback: { value: (id: number) => callbacks.delete(id) },
+      currentSrc: { get: () => video.src },
+      readyState: { value: 4 },
+      duration: { value: 3 },
+    });
+    return {
+      request,
+      emit: (time: number) => act(() => {
+        const next = [...callbacks.values()];
+        callbacks.clear();
+        next.forEach(fn => fn(0, { mediaTime: time, expectedDisplayTime: 0 } as VideoFrameCallbackMetadata));
+      }),
+    };
+  }
+
+  it("shows a cold scrub notice at release through the requested frame's presentation", () => {
+    const callbacks = new Map<number, FrameRequestCallback>();
+    let sequence = 0;
+    const raf = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation(fn => {
+      const id = ++sequence;
+      callbacks.set(id, fn);
+      return id;
+    });
+    const cancel = vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation(id => { callbacks.delete(id); });
+    const paint = () => act(() => {
+      const next = [...callbacks.values()];
+      callbacks.clear();
+      next.forEach(fn => fn(100));
+    });
+    try {
+      const props = { ...f02Base, projectId: 1, lowBandwidth: true };
+      const { rerender } = render(<PreviewPlayer {...props} deferMediaRequests />);
+      const video = screen.getByTestId("preview-media") as HTMLVideoElement;
+      const frames = mockPresentation(video);
+      expect(screen.queryByRole("status")).toBeNull();
+      rerender(<PreviewPlayer {...props} currentSec={1.017} />);
+      expect(screen.getByRole("status")).toHaveTextContent("正在加载预览");
+      fireEvent.seeked(video);
+      frames.emit(0);
+      paint();
+      expect(screen.getByRole("status")).toHaveTextContent("正在加载预览");
+      frames.emit(1);
+      paint();
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      raf.mockRestore();
+      cancel.mockRestore();
+    }
+  });
+
+  it("ignores replaced frame callbacks, handles media failure, and suppresses cancelled and buffered scrubs", () => {
+    const props = { ...f02Base, projectId: 1, lowBandwidth: true, showProgress: true };
+    const { rerender } = render(<PreviewPlayer {...props} deferMediaRequests />);
+    const video = screen.getByTestId("preview-media") as HTMLVideoElement;
+    const frames = mockPresentation(video);
+    rerender(<PreviewPlayer {...props} currentSec={1} />);
+    expect(screen.getByRole("status")).toBeVisible();
+    const previous = frames.request.mock.calls[0][0];
+    rerender(<PreviewPlayer {...props} currentSec={1} deferMediaRequests />);
+    expect(screen.queryByRole("status")).toBeNull();
+    rerender(<PreviewPlayer {...props} currentSec={2} />);
+    act(() => previous(0, { mediaTime: 1, expectedDisplayTime: 0 } as VideoFrameCallbackMetadata));
+    expect(screen.getByRole("status")).toBeVisible();
+    fireEvent.error(video);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("无法加载预览");
+    rerender(<PreviewPlayer {...props} currentSec={2} deferMediaRequests />);
+    rerender(<PreviewPlayer {...props} currentSec={1} scrubCancelled />);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    rerender(<PreviewPlayer {...props} currentSec={1} deferMediaRequests />);
+    Object.defineProperty(video, "buffered", { value: { length: 1, start: () => 1, end: () => 3 } });
+    rerender(<PreviewPlayer {...props} currentSec={2.5} />);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   it("effectiveType=2g 时使用 480p 代理 URL", () => {
     setConnection({ effectiveType: "2g", rtt: 0 });
     const { container } = render(<PreviewPlayer {...f02Base} />);

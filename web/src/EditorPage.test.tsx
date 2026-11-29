@@ -3839,6 +3839,18 @@ describe("EditorPage F5 统一弱网与滚动状态", () => {
   beforeEach(() => resetMocks());
   afterEach(() => { Reflect.deleteProperty(navigator, "connection"); });
 
+  it("publishes the weak-link editor before fetching noncritical markers", async () => {
+    const connection = Object.assign(new EventTarget(), { effectiveType: "3g", rtt: 260 });
+    Object.defineProperty(navigator, "connection", { configurable: true, value: connection });
+    mockTotalSec.mockReturnValue(6);
+    mockListClips.mockResolvedValueOnce({ clips: [TEST_CLIP], aspect_ratio: "16:9" });
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(previewPropsHolder.current!.clips).toEqual([TEST_CLIP]));
+    expect(mockListMarkers).not.toHaveBeenCalled();
+    act(() => (previewPropsHolder.current!.onPreviewReady as () => void)());
+    await waitFor(() => expect(mockListMarkers).toHaveBeenCalledTimes(1));
+  });
+
   it("弱网下优先加载预览并延迟活动手势的媒体请求，松手后恢复", async () => {
     mockTotalSec.mockReturnValue(6);
     const connection = Object.assign(new EventTarget(), { effectiveType: "4g", rtt: 50 });

@@ -65,15 +65,15 @@ describe("F5 单指滚动态", () => {
     pointer(canvas, "pointermove", 1, 123);
     expect(change).toHaveBeenLastCalledWith(true);
     pointer(canvas, "pointercancel", 1, 123);
-    expect(change).toHaveBeenLastCalledWith(false);
+    expect(change).toHaveBeenLastCalledWith(false, true);
     pointer(canvas, "pointerdown", 1, 100);
     pointer(canvas, "pointermove", 1, 130);
     pointer(canvas, "lostpointercapture", 1, 130);
-    expect(change).toHaveBeenLastCalledWith(false);
+    expect(change).toHaveBeenLastCalledWith(false, true);
     pointer(canvas, "pointerdown", 1, 100);
     pointer(canvas, "pointermove", 1, 130);
     view.unmount();
-    expect(change).toHaveBeenLastCalledWith(false);
+    expect(change).toHaveBeenLastCalledWith(false, true);
   });
   it("长按拾起后的重排不会进入滚动态", () => {
     vi.useFakeTimers();

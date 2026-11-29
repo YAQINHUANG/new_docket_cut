@@ -71,6 +71,8 @@ def statistics(rows):
               'within300': sum(t < 300 for t in times),
               'within1000': sum(t < 1000 for t in times),
               'withLoading': sum(row['loadingMs'] is not None for row in rows),
+              'withLoadingOnFirstUpdate': sum(bool(row.get('loadingOnFirstUpdate')) for row in rows),
+              'stillLoadingAfterFrame': sum(row.get('noticeAfterPresentation') is True for row in rows),
               'withRequestsDuringDrag': sum(bool(row['newMediaDuringDrag']) for row in rows)}
     for name, percentile in [('p50Ms', .5), ('p95Ms', .95), ('maxMs', 1)]:
         value = times[ceil(percentile * len(times)) - 1]
@@ -114,6 +116,12 @@ def calculate(directory):
         row['outcome'] = outcome
         row['visibleMs'] = correct_ms
         row['loadingMs'] = round(observed['notices'][0]['at'] - start, 2) if observed.get('notices') else None
+        if start is not None and 'firstUpdateAt' in observed:
+            row['firstUpdateMs'] = round(observed['firstUpdateAt'] - start, 2)
+            # Both observations are taken in the same animation callback.
+            row['loadingOnFirstUpdate'] = row['loadingMs'] is not None and abs(row['loadingMs'] - row['firstUpdateMs']) < 2
+        if 'noticeAfterPresentation' in observed:
+            row['noticeAfterPresentation'] = observed['noticeAfterPresentation']
         row['newMediaDuringDrag'] = []
         row['class'] = 'unknown'
         if start is not None:
@@ -138,6 +146,8 @@ def calculate(directory):
             classes['open/' + row['loadObserved']].append(row)
         elif row['kind'] == 'anchor':
             classes[f'early-anchor/{row["class"]}/{row.get("pairObserved", "unproven")}/{row["loadObserved"]}'].append(row)
+        elif row['kind'] == 'preload-probe':
+            classes['preload-probe/' + row['loadObserved']].append(row)
     output['statistics'] = {key: statistics(rows) for key, rows in sorted(classes.items())}
     output['playback'] = []
     for row in raw['playback']:

@@ -13,6 +13,8 @@ const GEAR_STEPS = [1, 5, 10, 30, 60];
 // 调速循环档位 + seek 节流阈值（秒）：低于阈值不触发 seek，避免微小抖动重复定位
 const SPEED_OPTIONS = [0.5, 1, 2, 4];
 const SEEK_THRESHOLD_SEC = 0.04;
+// Native currentTime is quantized to microseconds even for a fractional timeline target.
+const MEDIA_TIME_EPSILON = 1e-6;
 
 type RetainedProxy = { key: string; projectId: number; sourceId: number; path: string; url: string };
 
@@ -44,6 +46,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   lowBandwidth,
   deferMediaRequests = false,
   scrubbing = false,
+  scrubCancelled = false,
+  seekFeedbackEnabled = true,
 }: {
   projectId?: number;
   clips: Clip[];
@@ -72,6 +76,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   lowBandwidth?: boolean;
   deferMediaRequests?: boolean;
   scrubbing?: boolean;
+  scrubCancelled?: boolean;
+  seekFeedbackEnabled?: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const parkedVideoRef = useRef<HTMLVideoElement>(null);
@@ -82,6 +88,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   // 控制栏可隐藏，避免遮挡视频画面
   const [controlsVisible, setControlsVisible] = useState(true);
   const [dragging, setDragging] = useState(false);
+  const progressCancelled = useRef(false);
   const detectedLowBandwidth = useLowBandwidth(lowBandwidth === undefined);
   const useLowProxy = lowBandwidth ?? detectedLowBandwidth;
   const deferSeek = (deferMediaRequests || (useLowProxy && dragging)) && !playing;
@@ -102,7 +109,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   const pendingSeekRafRef = useRef<number | null>(null);
   const pendingSeekValueRef = useRef(0);
   const seekThresholdRef = useRef(0);
-  seekThresholdRef.current = scrubbing ? SEEK_THRESHOLD_SEC : 1e-7;
+  seekThresholdRef.current = scrubbing ? SEEK_THRESHOLD_SEC : MEDIA_TIME_EPSILON;
   // seekResume 闭包防陈旧：readyState<1 时 addEventListener("loadedmetadata") 注册的回调
   // 可能在 srcSec/playing 已变化后才触发，用 ref 同步最新值，回调读 ref.current (M-1)
   secRef.current = currentSec;
@@ -237,7 +244,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   const srcSecRef = useRef(srcSec);
   srcSecRef.current = srcSec;
   const readyAtTarget = useCallback((video: HTMLVideoElement) =>
-    video.readyState >= 2 && !video.seeking && Math.abs(video.currentTime - srcSecRef.current) <= 1e-6, []);
+    video.readyState >= 2 && !video.seeking && Math.abs(video.currentTime - srcSecRef.current) <= MEDIA_TIME_EPSILON, []);
   const revealRetained = useCallback(() => {
     setProxyPool(pool => pool.current?.key === weakKey && pool.hideUntilSeek ? { ...pool, hideUntilSeek: false } : pool);
   }, [weakKey]);
@@ -253,6 +260,103 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       onPreviewReady?.();
     }
   };
+
+  const deferredScrub = useRef<{ progress: boolean } | null>(null);
+  const [seekNotice, setSeekNotice] = useState<"loading" | "failed" | null>(null);
+  const seekNoticeRef = useRef<typeof seekNotice>(null);
+  const sourceFPS = source?.fps && source.fps > 0 ? source.fps : clipFps;
+  useLayoutEffect(() => {
+    const show = (notice: typeof seekNotice) => {
+      if (seekNoticeRef.current === notice) return;
+      seekNoticeRef.current = notice;
+      setSeekNotice(notice);
+    };
+    show(null);
+    if (deferSeek) {
+      deferredScrub.current = { progress: dragging || !!deferredScrub.current?.progress };
+      return;
+    }
+    const released = deferredScrub.current;
+    deferredScrub.current = null;
+    const cancelled = released?.progress ? progressCancelled.current : scrubCancelled;
+    const element = videoRef.current;
+    if (!released || cancelled || !seekFeedbackEnabled || !useLowProxy || playing ||
+        source?.status !== "ready" || !element || !Number.isFinite(srcSec)) return;
+
+    const video = element;
+    const url = video.src;
+    const sameMedia = () => videoRef.current === video && video.currentSrc === url;
+    if (sameMedia() && readyAtTarget(video) && video.style.visibility !== "hidden") return;
+    if (sameMedia()) {
+      for (let i = 0; i < video.buffered.length; i++) {
+        if (video.buffered.start(i) <= srcSec && srcSec < video.buffered.end(i)) return;
+      }
+    }
+    // A cold request owns this notice. Media events from the old element or
+    // target cannot finish it. Subscribe before the normal seek effects run.
+    let active = true;
+    let frameId: number | undefined;
+    let paintId: number | undefined;
+    const hasFrameCallback = typeof video.requestVideoFrameCallback === "function";
+    const matchesTarget = () => active && sameMedia() && readyAtTarget(video) &&
+      video.style.visibility !== "hidden";
+    const cleanup = () => {
+      active = false;
+      if (frameId !== undefined) video.cancelVideoFrameCallback(frameId);
+      if (paintId !== undefined) cancelAnimationFrame(paintId);
+      video.removeEventListener("error", failed);
+      video.removeEventListener("abort", cancelledLoad);
+      video.removeEventListener("seeked", legacyReady);
+      video.removeEventListener("loadeddata", legacyReady);
+    };
+    function finish(notice: "failed" | null) {
+      if (!active || videoRef.current !== video || video.src !== url) return;
+      cleanup();
+      show(notice);
+    }
+    function failed() { finish("failed"); }
+    function cancelledLoad() { finish(null); }
+    function legacyReady() {
+      if (!matchesTarget() || paintId !== undefined) return;
+      // Older WebViews lack a presentation callback. Give the settled frame
+      // a paint before removing the feedback.
+      paintId = requestAnimationFrame(() => {
+        paintId = requestAnimationFrame(() => {
+          paintId = undefined;
+          if (matchesTarget()) finish(null);
+        });
+      });
+    }
+    function frame(_now: number, info: VideoFrameCallbackMetadata) {
+      frameId = undefined;
+      if (!active) return;
+      const end = Number.isFinite(video.duration) ? video.duration : Infinity;
+      const target = Math.min(Math.floor(srcSec * sourceFPS + 1e-6), Math.ceil(end * sourceFPS - 1e-6) - 1);
+      if (!sameMedia() || Math.round(info.mediaTime * sourceFPS) !== target) {
+        frameId = video.requestVideoFrameCallback(frame);
+        return;
+      }
+      const confirmPaint = (now: number) => {
+        paintId = undefined;
+        if (!active) return;
+        if (now >= info.expectedDisplayTime && matchesTarget()) finish(null);
+        else paintId = requestAnimationFrame(confirmPaint);
+      };
+      paintId = requestAnimationFrame(confirmPaint);
+    }
+    show("loading");
+    video.addEventListener("error", failed);
+    video.addEventListener("abort", cancelledLoad);
+    if (hasFrameCallback) {
+      frameId = video.requestVideoFrameCallback(frame);
+    } else {
+      video.addEventListener("seeked", legacyReady);
+      video.addEventListener("loadeddata", legacyReady);
+      legacyReady();
+    }
+    return cleanup;
+  }, [deferSeek, dragging, playing, proxyUrl, activeVideoKey, clip?.id, srcSec, sourceFPS, source?.status, scrubCancelled,
+    seekFeedbackEnabled, useLowProxy, readyAtTarget]);
 
   // 关键帧插值：根据当前片段内时间用 interpolateKeyframes 计算属性值，有结果则覆盖静态值
   const tInClip = clip ? mediaSec - clipStartSec : 0;
@@ -354,7 +458,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       if (!active || deferSeekRef.current) return;
       // 读 ref.current 而非闭包变量，避免事件触发延迟期间 srcSec/playing 已变化导致用旧值 seek (M-1)
       const t = srcSecRef.current;
-      if (Number.isFinite(t) && Math.abs(video.currentTime - t) > 1e-7) {
+      if (Number.isFinite(t) && Math.abs(video.currentTime - t) > MEDIA_TIME_EPSILON) {
         try { video.currentTime = t; } catch { /* no-op */ }
       }
     };
@@ -473,6 +577,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   const handleProgressDown = (e: React.PointerEvent) => {
     // stopPropagation 防止冒泡到 container 触发 transform 平移手势
     e.stopPropagation();
+    progressCancelled.current = false;
     setDragging(true);
     if (playing) onPlayingChange(false);
     // v4.4 P1-FE-4: down 时缓存 rect，move 时复用，消除每帧 getBoundingClientRect 强制回流
@@ -491,6 +596,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   };
   const handleProgressUp = (e: React.PointerEvent) => {
     e.stopPropagation();
+    if (!barRectRef.current) return;
+    progressCancelled.current = e.type !== "pointerup";
     setDragging(false);
     // v4.4 P1-FE-4: 清除缓存的 rect，防止跨手势/布局位移后使用 stale 值
     barRectRef.current = null;
@@ -769,6 +876,12 @@ export const PreviewPlayer = memo(function PreviewPlayer({
         );
       })}
 
+      {seekNotice && <div
+        data-testid={seekNotice === "loading" ? "preview-seek-loading" : undefined}
+        role={seekNotice === "loading" ? "status" : "alert"}
+        style={{ position: "absolute", left: 8, top: 34,
+          zIndex: 4, padding: "6px 10px", borderRadius: 4, color: "white", background: "rgba(0,0,0,0.75)", pointerEvents: "none" }}
+      >{seekNotice === "loading" ? "正在加载预览…" : "无法加载预览"}</div>}
       {waitingForReverse && <div role="status" style={{ position: "absolute", top: 4, left: 8, zIndex: 4 }}>正在生成倒放预览…</div>}
       {clip?.reverse && !playing && reverseMedia?.failure && reverseMedia.key === reverseKey &&
         <div role="alert" style={{ position: "absolute", top: 4, left: 8, zIndex: 4 }}>{reverseMedia.failure}</div>}
@@ -806,6 +919,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
           onPointerMove={handleProgressMove}
           onPointerUp={handleProgressUp}
           onPointerCancel={handleProgressUp}
+          onLostPointerCapture={handleProgressUp}
           style={{
             position: "absolute",
             bottom: 36,
