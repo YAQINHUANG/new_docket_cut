@@ -3840,6 +3840,7 @@ describe("EditorPage F5 统一弱网与滚动状态", () => {
   afterEach(() => { Reflect.deleteProperty(navigator, "connection"); });
 
   it("弱网下优先加载预览并延迟活动手势的媒体请求，松手后恢复", async () => {
+    mockTotalSec.mockReturnValue(6);
     const connection = Object.assign(new EventTarget(), { effectiveType: "4g", rtt: 50 });
     Object.defineProperty(navigator, "connection", { configurable: true, value: connection });
     const subscribe = vi.spyOn(connection, "addEventListener");

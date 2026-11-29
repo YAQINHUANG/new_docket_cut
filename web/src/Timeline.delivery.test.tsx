@@ -46,7 +46,7 @@ function pointer(canvas: HTMLCanvasElement, type: string, id: number, x: number,
 }
 
 describe("F5 单指滚动态", () => {
-  it("仅横移超过10px激活，第二指退出，切回单指重设基准，cancel/lost capture/unmount清理", () => {
+  it("单指越过阈值后及双指缩放期间门控请求，释放和取消后重设基准", () => {
     const change = vi.fn();
     const view = render(<Timeline clips={clips} sources={sources} projectId={1} pxPerSecond={100} scrollSec={0} onScrubbingChange={change} />);
     const canvas = view.container.querySelector("canvas")!;
@@ -56,8 +56,9 @@ describe("F5 单指滚动态", () => {
     pointer(canvas, "pointermove", 1, 111);
     expect(change).toHaveBeenLastCalledWith(true);
     pointer(canvas, "pointerdown", 2, 200);
-    expect(change).toHaveBeenLastCalledWith(false);
+    expect(change).toHaveBeenLastCalledWith(true);
     pointer(canvas, "pointerup", 2, 200);
+    expect(change).toHaveBeenLastCalledWith(false);
     change.mockClear();
     pointer(canvas, "pointermove", 1, 119);
     expect(change).not.toHaveBeenCalledWith(true);
