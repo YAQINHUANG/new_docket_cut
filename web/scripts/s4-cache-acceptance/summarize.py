@@ -169,7 +169,7 @@ def calculate(directory):
     packets = {entry['ident']: read(directory / f'packets-{entry["ident"]}.json')['packets'] for entry in raw['fixture']}
     output = {key: raw[key] for key in ['mode', 'gesture', 'browser', 'profile', 'deadlineMs', 'calibration', 'errors', 'jobs',
                                        'measurement', 'workerMode', 'workerStartup', 'workerCalibration', 'mediaCalibration',
-                                       'workerThrottle', 'playbackBudget'] if key in raw}
+                                       'workerThrottle', 'playbackBudget', 'cpuPlan'] if key in raw}
     continuity = raw.get('measurement') == 'foreground-continuity'
     if continuity:
         calibration = raw.get('mediaCalibration', {})
@@ -258,7 +258,10 @@ def calculate(directory):
         if continuity:
             seen = overlap(row) if 'afterJob' in row else 'incomplete'
             window = summarize_window({**row, 'loadObserved': seen, 'profileQualified': output['profileQualified']})
-            output['playback'].append({**{key: row.get(key) for key in ['load', 'complexity', 'ident', 'repeat', 'workerBefore', 'workerAfter']},
+            out_row = {key: row.get(key) for key in ['load', 'complexity', 'ident', 'repeat', 'workerBefore', 'workerAfter']}
+            if 'arm' in row:
+                out_row['arm'] = row['arm']
+            output['playback'].append({**out_row,
                                        'loadObserved': seen, **window})
             continue
         a, b = row['start'], row['finish']

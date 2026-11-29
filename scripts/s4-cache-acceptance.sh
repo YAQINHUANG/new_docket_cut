@@ -43,6 +43,7 @@ CONFIG="$run/config.yaml" "$build/server" > server.log 2>&1 &
 server=$!
 trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
 export S4_CACHE_ORIGIN="http://127.0.0.1:$port" S4_CACHE_OUT="$run"
+export S4_CACHE_SERVER_PID="$server"
 for _ in {1..50}; do
   kill -0 "$server"
   if curl -fsS "$S4_CACHE_ORIGIN/health" >/dev/null 2>&1; then break; fi

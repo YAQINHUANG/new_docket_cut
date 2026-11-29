@@ -31,9 +31,11 @@ export function installPlaybackObserver() {
   function snapshot(video = active()) {
     if (!video) return null;
     const { totalVideoFrames, droppedVideoFrames } = video.getVideoPlaybackQuality();
+    const bounds = trace?.budget.exposure ? video.getBoundingClientRect() : null;
     return { at: clock(), ...describe(video), mediaTime: video.currentTime, visible: visible(video),
       readyState: video.readyState, paused: video.paused, seeking: video.seeking, rate: video.playbackRate,
-      pageVisibility: document.visibilityState, totalVideoFrames, droppedVideoFrames };
+      pageVisibility: document.visibilityState, totalVideoFrames, droppedVideoFrames,
+      ...(bounds && { bounds: [bounds.x, bounds.y, bounds.width, bounds.height] }) };
   }
   function event(type, video, extra) {
     if (!trace || trace.done || (video && video !== pinned && video !== active())) return;

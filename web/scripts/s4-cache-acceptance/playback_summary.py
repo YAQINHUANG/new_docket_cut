@@ -23,6 +23,48 @@ _INTERRUPTS = {
 }
 
 
+def exposure_reasons(row):
+    trace = row['continuity']
+    seen = row.get('exposure', {})
+    start, finish = trace['start']['at'], trace['finish']['at']
+    samples = [sample for sample in seen.get('samples', []) if start <= sample['at'] <= finish]
+    times = [start, *(sample['at'] for sample in samples), finish]
+    gap = max(b - a for a, b in zip(times, times[1:]))
+    cost = max((sample['costMs'] for sample in samples), default=0)
+    bounds = seen.get('initial', {}).get('bounds')
+    states = [trace['start'], *(sample['video'] for sample in trace['samples']), trace['finish']]
+    reasons = set()
+    if not seen.get('initial', {}).get('visible'):
+        reasons.add('picture-not-visible')
+    if not bounds or any(state and (not state.get('bounds') or
+                                     any(abs(a - b) > 2 for a, b in zip(state['bounds'], bounds))) for state in states):
+        reasons.add('picture-geometry-unverified')
+    if not samples or gap > trace['budget']['maxGapMs']:
+        reasons.add('picture-probe-gap')
+    if cost > trace['budget']['exposureMaxCostMs']:
+        reasons.add('picture-probe-over-budget')
+    for sample in samples:
+        kinds = [point['kind'] for point in sample['hits'] if point['region'] == 'core']
+        if 'ui-cover' in kinds:
+            reasons.add('picture-covered-by-ui')
+        if 'control' in kinds:
+            reasons.add('control-over-picture-core')
+        if len(kinds) != 5 or any(kind not in ('video', 'ui-cover', 'control') for kind in kinds):
+            reasons.add('picture-hit-unverified')
+    return reasons, {'samples': len(samples), 'maxGapMs': round(gap, 2), 'maxCostMs': round(cost, 2),
+                     'baselineEdgeHits': [point['kind'] for point in seen.get('before', {}).get('hits', []) if point['region'] == 'edge']}
+
+
+def export_cpu_evidence(row):
+    observed = row.get('exportCpu', {})
+    a, b = observed.get('before'), observed.get('after')
+    expected = [observed['pinned']] if row['arm'] == 'one-cpu' else observed.get('encoder', {}).get('mask', {}).get('allowed')
+    if not a or not b or b['at'] <= a['at'] or b['ticks'] < a['ticks']:
+        return None, False
+    cores = (b['ticks'] - a['ticks']) / observed['clockTicks'] / ((b['at'] - a['at']) / 1000)
+    return round(cores, 3), bool(expected and a['allowed'] == b['allowed'] == expected and min(a['threads'], b['threads']) > 1)
+
+
 def summarize_window(row):
     trace = row.get('continuity')
     if not trace or not trace.get('start') or not trace.get('finish'):
@@ -32,6 +74,17 @@ def summarize_window(row):
     budget = trace['budget']
     frames = trace['frames']
     reasons = set()
+    exposure = {}
+    if budget.get('exposure'):
+        uncovered, evidence = exposure_reasons(row)
+        reasons.update(uncovered)
+        exposure = {'exposure': evidence}
+    cpu = {}
+    if 'arm' in row:
+        mean_cores, verified = export_cpu_evidence(row)
+        if not verified:
+            reasons.add('export-affinity-unverified')
+        cpu = {'meanExportCores': mean_cores, 'exportAffinityVerified': verified}
     if row.get('setupIssue'):
         reasons.add(row['setupIssue'])
     if not row['profileQualified']:
@@ -104,4 +157,4 @@ def summarize_window(row):
             'wallMs': round(wall_ms, 2), 'mediaSec': round(media_sec, 3), 'rawDelta': raw_delta,
             'dropped': dropped if not reasons else None, 'count': count if not reasons else None,
             'maxCallbackGapMs': round(max(gaps), 2), 'samples': len(trace['samples']), 'presentations': len(frames),
-            'dropSteps': drop_steps}
+            'dropSteps': drop_steps, **exposure, **cpu}

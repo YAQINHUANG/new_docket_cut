@@ -66,3 +66,23 @@ class PlaybackSummaryTest(unittest.TestCase):
     def test_keeps_incomplete_attempt(self):
         self.assertEqual(summarize_window({'setupIssue': 'anchor-unverified'}),
                          {'verdict': 'INCOMPARABLE', 'reasons': ['anchor-unverified']})
+
+    def test_distinguishes_edge_controls_and_picture_obstruction(self):
+        row = window()
+        trace = row['continuity']
+        trace['budget'].update(exposure=True, exposureMaxCostMs=35)
+        bounds = [0, 0, 400, 300]
+        for state in [trace['start'], trace['finish'], *(sample['video'] for sample in trace['samples'])]:
+            state['bounds'] = bounds
+        row['exposure'] = {'initial': {'visible': True, 'bounds': bounds},
+                           'before': {'hits': [{'region': 'edge', 'kind': 'control'}]},
+                           'samples': [{'at': at, 'costMs': 1, 'hits': [{'region': 'core', 'kind': 'video'} for _ in range(5)]}
+                                       for at in [300, 700]]}
+        self.assertEqual(summarize_window(row)['verdict'], 'PASS')
+        row['exposure']['samples'][1]['hits'][1]['kind'] = 'ui-cover'
+        result = summarize_window(row)
+        self.assertEqual(result['reasons'], ['picture-covered-by-ui'])
+        self.assertEqual(result['rawDelta'], {'total': 20, 'dropped': 0})
+        self.assertIsNone(result['count'])
+        row['exposure']['samples'][1]['hits'][1]['kind'] = 'control'
+        self.assertEqual(summarize_window(row)['reasons'], ['control-over-picture-core'])

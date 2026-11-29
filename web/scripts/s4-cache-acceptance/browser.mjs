@@ -5,6 +5,8 @@ import { basename, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { installPlaybackObserver } from './playback-observer.mjs';
+import { prepareExposure } from './frame-exposure.mjs';
+import { findSyntheticEncoder, encoderSnapshot, restrictEncoder, clockTicksPerSecond } from './export-cpu-probe.mjs';
 const exec = promisify(execFile);
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
@@ -15,9 +17,12 @@ const deadlineMs = 5000;
 const diagnostic = process.env.S4_CACHE_MODE === 'diagnostic';
 const feedback = process.env.S4_CACHE_MODE === 'feedback';
 const feedbackCheck = process.env.S4_CACHE_MODE === 'm03-feedback-check';
-const continuity = process.env.S4_CACHE_MODE === 'm03-continuity';
-const defaultWorker = continuity && process.env.S4_CACHE_WORKER === 'default';
+const cpuDiagnostic = process.env.S4_CACHE_MODE === 'm03-export-cpu';
+const continuity = process.env.S4_CACHE_MODE === 'm03-continuity' || cpuDiagnostic;
+const defaultWorker = continuity && !cpuDiagnostic && process.env.S4_CACHE_WORKER === 'default';
 const playbackBudget = { startupMs: 5000, windowMs: 8000, sampleMs: 200, maxGapMs: 600, repeats: 2 };
+const cpuPlan = { arms: ['inherited', 'one-cpu', 'one-cpu', 'inherited'], encoderWaitMs: 10000,
+  settleMs: 4000, exposureIntervalMs: 400, exposureMaxCostMs: 35, minimumCpuDifference: 1 };
 const midline = process.env.S4_CACHE_MODE === 'm03-midline' || feedbackCheck;
 const m03 = process.env.S4_CACHE_MODE === 'm03' || midline || continuity;
 const profile = { offline: false, latency: 260, downloadThroughput: 300 * 1024,
@@ -35,6 +40,7 @@ const raw = { browser: browser.version(), profile, deadlineMs, requests: [], row
 if (m03) Object.assign(raw, { mode: 'm03', gesture: midline ? 'midline' : 'progress-slider', timelineRequests: [] });
 if (continuity) Object.assign(raw, { measurement: 'foreground-continuity', playbackBudget,
   workerMode: defaultWorker ? 'default' : 'blocked', gesture: 'both' });
+if (cpuDiagnostic) Object.assign(raw, { cpuPlan, gesture: 'none-during-measurement' });
 const media = new Map();
 cdp.on('Network.requestWillBeSent', event => {
   const pathname = new URL(event.request.url).pathname;
@@ -480,20 +486,44 @@ async function throttleWorker(scriptURL) {
   return { scriptURL, profile, targetType: target.type };
 }
 
-async function playContinuity(loadLabel, base, repeat, anchor) {
+async function sampleExposure(probe, done) {
+  let finished = false;
+  const end = done.then(() => { finished = true; }, () => { finished = true; });
+  const samples = [];
+  while (!finished) {
+    const sample = await probe.sample();
+    samples.push(sample);
+    await Promise.race([end, sleep(Math.max(0, cpuPlan.exposureIntervalMs - sample.costMs))]);
+  }
+  return samples;
+}
+
+async function playContinuity(loadLabel, base, repeat, anchor, experiment) {
   const beforeJob = loadLabel === 'export' ? await ensureWork() : await status();
   const row = { load: loadLabel, ident: base, repeat, expectedPath: anchor.pathname,
     complexity: base === 1 ? 'moving' : 'textured', beforeJob, workerBefore: await workerIdentity() };
+  if (experiment) {
+    row.arm = experiment.arm;
+    row.exportCpu = { encoder: experiment.encoder, pinned: experiment.pinned, clockTicks: experiment.clockTicks,
+      before: await encoderSnapshot(experiment.encoder, experiment.server) };
+  }
   raw.playback.push(row);
   if (!anchor.observation.correct) row.setupIssue = 'anchor-unverified';
-  await page.evaluate(budget => window.s4ContinuityArm(budget), playbackBudget);
+  const budget = experiment ? { ...playbackBudget, exposure: true, exposureMaxCostMs: cpuPlan.exposureMaxCostMs } : playbackBudget;
+  await page.evaluate(budget => window.s4ContinuityArm(budget), budget);
   try {
     await page.getByRole('button', { name: '播放', exact: true }).click({ timeout: playbackBudget.startupMs });
   } catch (error) {
     row.setupIssue = 'play-click-failed';
     row.setupError = String(error);
   }
-  row.continuity = await page.evaluate(() => window.s4ContinuityResult());
+  const done = page.evaluate(() => window.s4ContinuityResult());
+  if (experiment) {
+    row.exposure = { initial: experiment.probe.initial, expected: experiment.probe.expected,
+      before: experiment.before, samples: await sampleExposure(experiment.probe, done) };
+  }
+  row.continuity = await done;
+  if (experiment) row.exportCpu.after = await encoderSnapshot(experiment.encoder, experiment.server);
   row.workerAfter = await workerIdentity();
   row.afterJob = await status();
   const pause = page.getByRole('button', { name: '暂停', exact: true });
@@ -504,7 +534,7 @@ async function playContinuity(loadLabel, base, repeat, anchor) {
   await checkpoint();
 }
 
-async function checkContinuity(spec) {
+async function calibrateContinuity() {
   await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
   // Use an authenticated, uncached Range on the same dynamic route as the player.
   const calibrationPath = run.entries[3].pathname;
@@ -517,6 +547,47 @@ async function checkContinuity(spec) {
   }, calibrationPath);
   raw.workerCalibration = await workerIdentity();
   await checkpoint();
+}
+
+async function checkExportCpu(spec) {
+  await calibrateContinuity();
+  const server = Number(process.env.S4_CACHE_SERVER_PID);
+  const clockTicks = await clockTicksPerSecond();
+  for (const [repeat, arm] of cpuPlan.arms.entries()) {
+    await open(page, runName);
+    const anchor = await observe(spec(3, 80, { kind: 'play-anchor', load: 'idle', repeat }), () => drag(timeAt(3, 80)));
+    // Stationary proof only. Neither PNG capture nor canvas pixel reading runs during playback.
+    await shot(`attempt-${repeat + 1}-before`, anchor);
+    const probe = await prepareExposure(page, cdp);
+    const before = await probe.sample(true);
+    const started = await ensureWork();
+    const encoder = await until(() => findSyntheticEncoder(server, root, started.id), cpuPlan.encoderWaitMs);
+    if (!encoder) {
+      raw.playback.push({ load: 'export', complexity: 'textured', repeat, arm, beforeJob: started, setupIssue: 'encoder-not-found' });
+      await checkpoint();
+      throw new Error('synthetic export encoder could not be identified');
+    }
+    const detected = Date.now();
+    await sleep(750); // Encoder starts at its normal affinity in both arms.
+    const pinned = arm === 'one-cpu' ? await restrictEncoder(encoder, server) : null;
+    await sleep(Math.max(0, detected + cpuPlan.settleMs - Date.now()));
+    await playContinuity('export', 3, repeat, anchor, { arm, server, encoder, pinned, clockTicks, probe, before });
+    await worker.getByRole('button', { name: '取消导出', exact: true }).click();
+    await worker.getByRole('button', { name: '确认取消导出，当前进度将丢失', exact: true }).click();
+    const done = await until(async () => {
+      const job = await status();
+      return job.id === started.id && !['pending', 'running'].includes(job.status) &&
+        !(await encoderSnapshot(encoder, server)) && job;
+    }, 10000);
+    raw.playback.at(-1).cancelledJob = done;
+    await checkpoint();
+    assert(done, 'synthetic export was not stopped before the next trial');
+    await list(page);
+  }
+}
+
+async function checkContinuity(spec) {
+  await calibrateContinuity();
   for (const loadLabel of ['idle', 'export']) {
     for (const base of [1, 3]) {
       for (let repeat = 0; repeat < playbackBudget.repeats; repeat++) {
@@ -610,7 +681,8 @@ try {
   assert.equal(data.bytes, 65536);
   const spec = (ident, frame, extra) => ({ event: 'pointerup', ident, frame, pathname: run.entries[ident - 1].pathname, ...extra });
   const scrub = midline ? dragMidline : drag;
-  if (continuity) await checkContinuity(spec);
+  if (cpuDiagnostic) await checkExportCpu(spec);
+  else if (continuity) await checkContinuity(spec);
   if (feedbackCheck) {
     await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
     await checkFeedback(spec);
