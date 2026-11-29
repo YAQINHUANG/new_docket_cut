@@ -3,10 +3,11 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { join } from 'node:path';
-import { copyFile, mkdir, open, readFile, readdir, symlink, unlink, writeFile } from 'node:fs/promises';
+import { join, relative, sep } from 'node:path';
+import { copyFile, mkdir, open, readFile, readdir, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { wait, waitForPageCondition } from './s4-upgrade-wait.mjs';
+import { checkDynamicRoutes, checkEntryEviction, checkWorkerValidators, startLoopbackProxy } from './s4-pwa-boundaries.mjs';
 
 const run = promisify(execFile);
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
@@ -14,6 +15,9 @@ const { S4_ORIGIN: origin, S4_OUT: out, S4_BASELINE: baseline, S4_CANDIDATE: can
 const url = new URL(origin);
 assert.equal(url.hostname, '127.0.0.1');
 assert(out && baseline && candidate && fixtures);
+const backendPort = process.env.S4_BACKEND_PORT;
+const boundaries = process.env.S4_PWA_BOUNDARIES === '1';
+if (backendPort) assert(/^\d+$/.test(backendPort) && backendPort !== url.port);
 const projects = '/api/projects';
 const name = 'S4 upgrade synthetic';
 const upgradeTimeout = 30000;
@@ -21,6 +25,7 @@ const cdpOrigin = process.env.S4_CDP_ORIGIN;
 const headed = Boolean(cdpOrigin);
 if (cdpOrigin) assert.equal(new URL(cdpOrigin).hostname, '127.0.0.1');
 const options = { executablePath: process.env.CHROMIUM_BIN || '/usr/bin/chromium', args: ['--no-sandbox', '--disable-dev-shm-usage'] };
+if (boundaries && !headed) options.args.push('--log-net-log=' + join(out, 'netlog.json'));
 // Playwright normally emulates focus on every managed page. The dedicated
 // headed browser keeps its original window/tab visibility for this suite.
 const browser = cdpOrigin ? await chromium.connectOverCDP(cdpOrigin, { noDefaults: true }) : await chromium.launch(options);
@@ -31,6 +36,7 @@ const digest = data => createHash('sha256').update(data).digest('hex');
 const evidence = { version: browser.version(), baseline: {}, candidate: {}, errors: [], traffic: [] };
 let stage = 'prepare', pid;
 let server;
+let proxy;
 const serverCwd = out;
 const dist = join(out, 'web', 'dist');
 const cfgPath = join(out, 'config.yaml');
@@ -68,7 +74,11 @@ async function startServer(build, label) {
   const deliveredWorker = digest(Buffer.from(await response.arrayBuffer()));
   evidence[label] = {
     entry, library, lazyExport, cacheName, worker: digest(worker),
-    workerHTTP: { status: response.status, lastModified: response.headers.get('last-modified'), sha256: deliveredWorker },
+    workerHTTP: {
+      status: response.status, lastModified: response.headers.get('last-modified'), etag: response.headers.get('etag'),
+      cacheControl: response.headers.get('cache-control'), modified: (await stat(join(build, 'dist', 'sw.js'))).mtime.toISOString(),
+      sha256: deliveredWorker,
+    },
   };
   assert.equal(response.status, 200, label + ' worker HTTP status');
   assert.equal(deliveredWorker, evidence[label].worker, label + ' worker bytes served');
@@ -93,6 +103,12 @@ async function makeProject(tab, client, projectName) {
 const openProject = tab => tab.getByText(name, { exact: true }).click();
 const assetURL = name => '/assets/' + name;
 const checkAssets = tab => tab.locator('script[src]').evaluateAll(nodes => nodes.map(node => node.getAttribute('src')));
+async function ageSyntheticMedia(path) {
+  const inside = relative(data, path);
+  assert(inside.startsWith('proxy' + sep) || inside.startsWith('export' + sep));
+  const aged = new Date('2024-01-02T00:00:00Z');
+  await utimes(path, aged, aged);
+}
 
 function waitForController(tab, label, previous = null) {
   const installCache = label === 'candidate' ? evidence.candidate.cacheName : null;
@@ -128,7 +144,7 @@ try {
   const sample = await readFile(join(media, 'S4-long.mp4'));
   evidence.fixture = { path: 'S4-long.mp4', sha256: digest(sample), bytes: sample.length };
   await writeFile(cfgPath, `server:
-  addr: "${url.host}"
+  addr: "127.0.0.1:${backendPort || url.port}"
   data_dir: "${data}"
   media_roots: ["${media}"]
 auth:
@@ -143,6 +159,10 @@ project:
 `);
 
   stage = 'older build navigation';
+  if (backendPort) {
+    evidence.proxy = { workerResponses: [], webSocketUpgrades: 0 };
+    proxy = await startLoopbackProxy(url, backendPort, evidence.proxy, () => stage);
+  }
   await startServer(baseline, 'baseline');
   context.on('response', response => {
     const resource = new URL(response.url());
@@ -168,6 +188,7 @@ project:
     const response = await read(context.request, `${projects}/${pid}/sources`);
     return response.sources?.[0]?.status === 'ready' && response.sources[0];
   }, 'real long proxy generation', 150000);
+  if (boundaries) await ageSyntheticMedia(ready.proxy_path);
   await page.getByRole('button', { name: '追加到末尾', exact: true }).click();
   await wait(async () => (await read(context.request, `${projects}/${pid}/clips`)).clips.length === 1, 'one persisted clip');
   const oldWarmed = assetURL(evidence.baseline.library);
@@ -188,12 +209,22 @@ project:
   evidence.baseline.project = { id: pid, width: ready.width, height: ready.height, durationSec: ready.duration_sec, oldWarmed, oldMissing };
   await page.getByTestId('tab-cut').click();
   await page.evaluate(() => caches.open('s4-unrelated-acceptance-cache'));
+  const expiredCaches = ['v5.37-pwa-20260727', 'v5.38-pwa-20260727'];
+  if (boundaries) {
+    evidence.baseline.cacheKeysBeforeUpgrade = await page.evaluate(async ({ keys, warm, oldName }) => {
+      const response = await caches.match(warm, { cacheName: oldName });
+      for (const key of keys) await (await caches.open(key)).put(warm, response.clone());
+      return caches.keys();
+    }, { keys: expiredCaches, warm: oldWarmed, oldName: evidence.baseline.cacheName });
+    assert(expiredCaches.every(key => evidence.baseline.cacheKeysBeforeUpgrade.includes(key)));
+  }
 
   stage = 'candidate update at the same origin';
   await startServer(candidate, 'candidate');
   assert.notEqual(evidence.baseline.entry, evidence.candidate.entry);
   assert.notEqual(evidence.baseline.worker, evidence.candidate.worker);
   assert.notEqual(evidence.baseline.cacheName, evidence.candidate.cacheName);
+  if (boundaries) await checkWorkerValidators(origin, evidence, digest);
   const directWarm = await context.request.get(origin + oldWarmed);
   const directCold = await context.request.get(origin + oldMissing);
   evidence.upgrade = { directWarmed: directWarm.status(), directMissing: directCold.status() };
@@ -222,8 +253,20 @@ project:
   const candidateNavigation = await context.newPage();
   const navStarted = performance.now();
   const navigation = evidence.candidate.navigation = {};
+  if (boundaries) {
+    navigation.failures = [];
+    candidateNavigation.on('requestfailed', req => {
+      if (stage !== 'candidate first new-tab navigation') return;
+      const target = new URL(req.url());
+      if (target.origin === origin && (target.pathname === '/' || target.pathname.startsWith('/assets/'))) {
+        navigation.failures.push({ path: target.pathname, elapsedMs: elapsed(navStarted), error: req.failure()?.errorText });
+      }
+    });
+  }
   candidateNavigation.on('framenavigated', frame => {
-    if (frame === candidateNavigation.mainFrame()) navigation.commitMs = elapsed(navStarted);
+    if (frame === candidateNavigation.mainFrame() && navigation.commitMs === undefined) {
+      navigation.commitMs = elapsed(navStarted);
+    }
   });
   candidateNavigation.once('domcontentloaded', () => { navigation.domContentLoadedMs = elapsed(navStarted); });
   candidateNavigation.once('load', () => { navigation.loadMs = elapsed(navStarted); });
@@ -237,6 +280,7 @@ project:
   navigation.control = await waitForController(candidateNavigation, 'candidate');
   stage = 'candidate login and old tab recovery';
   await login(candidateNavigation);
+  await candidateNavigation.getByText(name, { exact: true }).waitFor();
   await page.bringToFront();
   const cachedState = await page.evaluate(async ([warm, cold]) => ({
     cached: (await fetch(warm, { cache: 'reload' })).status,
@@ -247,6 +291,11 @@ project:
   assert.equal(cachedState.missing, 404);
   assert(cachedState.keys.includes('s4-unrelated-acceptance-cache'));
   Object.assign(evidence.upgrade, cachedState);
+  if (boundaries) {
+    assert(cachedState.keys.includes(evidence.baseline.cacheName));
+    assert(cachedState.keys.includes(evidence.candidate.cacheName));
+    assert(expiredCaches.every(key => !cachedState.keys.includes(key)));
+  }
   await page.getByTestId('tab-export').click();
   await page.getByRole('button', { name: '刷新页面', exact: true }).waitFor();
   await page.getByRole('button', { name: '刷新页面', exact: true }).click();
@@ -277,7 +326,8 @@ project:
     path, cached: await caches.match(new URL(path, location.origin).href).then(Boolean),
     online: await fetch(path).then(response => response.ok).catch(() => false),
   }))), [projects, apiPath, mediaPath, '/exports/1.mp4']);
-  assert(noDynamic.every(route => !route.cached && !route.online));
+  const noOfflineDynamic = noDynamic.every(route => !route.cached && !route.online);
+  if (!boundaries) assert(noOfflineDynamic);
   await context.setOffline(false);
   await offline.waitFor({ state: 'hidden' });
   assert.equal(await duration.inputValue(), '1.25');
@@ -285,6 +335,10 @@ project:
   await fresh.getByText(name, { exact: true }).waitFor();
   assert.deepEqual((await read(context.request, apiPath)).clips, saved.clips);
   evidence.offline = { readOnly: true, unsavedDurationInput: await duration.inputValue(), shell: shell.status(), noDynamic, reconnect: true, clipId: saved.clips[0].id };
+  if (boundaries && !noOfflineDynamic) {
+    evidence.errors.push({ stage, message: 'a dynamic route returned a response from the offline shell', noDynamic });
+    process.exitCode = 1;
+  }
   await fresh.close();
   await page.bringToFront();
 
@@ -308,6 +362,10 @@ project:
   }, 'one minute software export', 180000);
   const wallMs = elapsed(start);
   assert(progress.some(sample => sample.state === 'running'));
+  if (boundaries) {
+    assert(/^\/files\/export\/\d+\.mp4$/.test(exported.file));
+    await ageSyntheticMedia(join(data, exported.file.slice('/files/'.length)));
+  }
   const outputVideo = page.locator('video[src*="/files/export/"]').first();
   await outputVideo.waitFor();
   await outputVideo.evaluate(video => video.play());
@@ -345,6 +403,28 @@ project:
   evidence.export = { wallMs, progress, bytes: bytes.length, sha256: digest(bytes), played, rgb, toneHz, rms,
     duration: [video.duration, audio.duration], video: [video.codec_name, video.width, video.height, video.avg_frame_rate, +video.nb_frames],
     audio: [audio.codec_name, audio.sample_rate, audio.channels], encoder: video.tags?.encoder };
+
+  if (boundaries) {
+    stage = 'authenticated dynamic routes and isolated browser sessions';
+    try {
+      await checkDynamicRoutes({ evidence, browser, context, page, candidateNavigation, origin, projects, pid,
+        paths: [projects, apiPath, `${projects}/${pid}/export`, mediaPath, exported.file],
+        waitForController, login, makeProject, read,
+      });
+    } catch (error) {
+      evidence.errors.push({ stage, stack: error.stack });
+      console.error(error);
+      process.exitCode = 1;
+    }
+    stage = 'real Chromium Cache Storage entry eviction';
+    try {
+      await checkEntryEviction(page, context, origin, evidence, assetURL(evidence.candidate.entry));
+    } catch (error) {
+      evidence.errors.push({ stage, stack: error.stack });
+      console.error(error);
+      process.exitCode = 1;
+    }
+  }
 
   stage = 'S2 authoritative recovery through a lost acknowledgement';
   const historyContext = await browser.newContext({ serviceWorkers: 'block' });
@@ -490,6 +570,7 @@ project:
       info: [resultProbe.width, resultProbe.height, resultProbe.codec_name, resultProbe.nb_frames],
       bytes: resultBytes.length, sha256: digest(resultBytes) };
   }
+  if (proxy) assert(evidence.proxy.webSocketUpgrades > 0);
 } catch (error) {
   evidence.errors.push({ stage, stack: error.stack });
   console.error(error);
@@ -498,4 +579,5 @@ project:
   await writeFile(join(out, 'upgrade.json'), JSON.stringify(evidence, null, 2));
   await browser.close();
   await stopServer();
+  if (proxy) await new Promise(resolve => proxy.close(resolve));
 }

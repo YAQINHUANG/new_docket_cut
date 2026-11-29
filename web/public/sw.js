@@ -5,7 +5,7 @@
 // - 静态 JS/CSS/字体（带哈希文件名）→ CacheFirst（不可变资源）
 // - index.html → NetworkFirst（确保版本更新，P1-5 修复）
 // - 其他 → 直接放行
-// P1-5 修复：缓存条目上限 MAX_CACHE_ENTRIES=100，超过时按 LRU 策略驱逐最旧条目
+// 哈希静态资源上限为 100 条，淘汰时保留离线首页引用的资源
 // P2-6 修复：CacheFirst fetch 失败时优先返回缓存，无缓存时返回 503 离线提示
 
 // v5.26: CACHE_NAME 与项目版本同步（v5.19 P1-2 修复后每版更新）。
@@ -18,7 +18,9 @@
 //        index.html / app.css / csp_nonce.go / main.go 变更需触发 SW 更新。
 // v5.39: 当前缓存优先、确定性上一版本回退与真实 44px 触控修复。
 // v5.40: 支持实际 Vite 产物命名，保留上一版本的静态资源供已打开的标签使用。
-const CACHE_NAME = 'v5.40-pwa-20261129';
+// v5.41: 保护离线入口，动态请求跳过浏览器 HTTP 缓存。
+const CACHE_NAME = 'v5.41-pwa-20261129';
+const APP_SHELL_URL = new URL('/', self.location.origin);
 const STATIC_ASSET_RE = /^\/assets\/[^/]+(?:-[\w-]{8,}|\.[0-9a-f]{8,})\.(js|css|woff2?|ttf|png|jpg|jpeg|svg|webp)$/i;
 const MAX_CACHE_ENTRIES = 100; // P1-5 修复：缓存条目上限
 
@@ -48,25 +50,28 @@ function isStaticAsset(url) {
   return url.origin === self.location.origin && STATIC_ASSET_RE.test(url.pathname);
 }
 
+function shellAssets(html) {
+  const assets = new Set();
+  for (const match of html.matchAll(/\b(?:src|href)="([^"]+)"/g)) {
+    const url = new URL(match[1], APP_SHELL_URL);
+    if (isStaticAsset(url)) assets.add(url.href);
+  }
+  return assets;
+}
+
 // 首次打开时页面尚未被 worker 控制。在激活前缓存同一构建的首页和入口资源。
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
-    const page = new URL('/', self.location.origin);
-    const response = await fetch(page.href, { cache: 'reload' });
+    const response = await fetch(APP_SHELL_URL.href, { cache: 'reload' });
     if (!response.ok) throw new Error('应用首页加载失败');
-    const html = await response.clone().text();
-    const assets = new Set();
-    for (const match of html.matchAll(/\b(?:src|href)="([^"]+)"/g)) {
-      const url = new URL(match[1], page);
-      if (isStaticAsset(url)) assets.add(url.href);
-    }
+    const assets = shellAssets(await response.clone().text());
     const entries = await Promise.all([...assets].map(async (url) => {
       const asset = await fetch(url, { cache: 'reload' });
       if (!asset.ok) throw new Error('应用入口资源加载失败');
       return [url, asset];
     }));
     const cache = await caches.open(CACHE_NAME);
-    await Promise.all([[page.href, response], ...entries].map(([url, res]) => cache.put(url, res)));
+    await Promise.all([[APP_SHELL_URL.href, response], ...entries].map(([url, res]) => cache.put(url, res)));
     await self.skipWaiting();
   })());
 });
@@ -84,17 +89,15 @@ self.addEventListener('activate', (event) => {
   })());
 });
 
-// trimCache 驱逐最旧条目，确保缓存不超过 MAX_CACHE_ENTRIES (P1-5 修复)
-// P2-3 修复：cache.keys() 顺序未定义，此处为粗略驱逐非严格 LRU
-// 遍历缓存所有 request，按 keys() 返回顺序删除前 (length - max) 个条目
+// 按 cache.keys() 顺序淘汰，非严格 LRU。保留缓存首页直接引用的启动资源。
 async function trimCache(cache, max) {
   const keys = (await cache.keys()).filter((request) => isStaticAsset(new URL(request.url)));
-  if (keys.length <= max) return;
-  // cache.keys() 顺序未定义，此处为粗略驱逐非严格 LRU（实际驱逐行为不保证按访问时间）
-  const toDelete = keys.length - max;
-  for (let i = 0; i < toDelete; i++) {
-    await cache.delete(keys[i]);
-  }
+  const excess = keys.length - max;
+  if (excess <= 0) return;
+  const shell = await cache.match(APP_SHELL_URL.href);
+  const required = shellAssets(shell ? await shell.text() : '');
+  const evictable = keys.filter((request) => !required.has(request.url));
+  await Promise.all(evictable.slice(0, excess).map((request) => cache.delete(request)));
 }
 
 // fetch 路由策略（P0-4 修复：动态资源绝不缓存）
@@ -112,9 +115,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 动态资源：NetworkOnly，绝不缓存（防切换项目看到旧视频/导出）
+  // 动态资源：NetworkOnly。每次交由服务端校验会话，跳过浏览器 HTTP 缓存。
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/files/') || url.pathname.startsWith('/exports/')) {
-    event.respondWith(fetch(req));
+    event.respondWith(fetch(req, { cache: 'no-store' }));
     return;
   }
 
@@ -128,7 +131,6 @@ self.addEventListener('fetch', (event) => {
         if (res && res.ok) {
           const cache = await caches.open(CACHE_NAME);
           await cache.put(req, res.clone());
-          // P1-5 修复：缓存条目上限 LRU 驱逐
           await trimCache(cache, MAX_CACHE_ENTRIES);
         }
         return res;
@@ -142,7 +144,7 @@ self.addEventListener('fetch', (event) => {
   // index.html：NetworkFirst。动态资源和未识别的路径不会进入 Cache Storage。
   if (url.pathname !== '/' && url.pathname !== '/index.html') return;
   event.respondWith((async () => {
-    const key = new URL('/', self.location.origin).href;
+    const key = APP_SHELL_URL.href;
     try {
       const res = await fetch(req);
       if (res.ok) {
