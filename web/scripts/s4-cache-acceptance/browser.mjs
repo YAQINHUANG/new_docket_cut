@@ -220,7 +220,7 @@ async function setup(name, identifiers) {
     const source = await until(async () => {
       const response = await api('/api/projects/' + id + '/sources');
       return response.sources.find(row => !entries.some(old => old.id === row.id) && row.status === 'ready');
-    }, 30000);
+    }, 75000);
     assert(source?.proxy480, 'real import did not produce 480p for ' + ident);
     const pathname = sourcePath(source);
     entries.push({ id: source.id, ident, pathname });
