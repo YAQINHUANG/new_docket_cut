@@ -90,6 +90,27 @@ describe("PreviewPlayer", () => {
     expect(onSeekSec).not.toHaveBeenCalled();
   });
 
+  it("A10 静止时两层视频都寻址到 60fps 的相邻源帧", () => {
+    const callbacks: FrameRequestCallback[] = [];
+    const raf = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((callback) => callbacks.push(callback));
+    const paint = () => act(() => callbacks.splice(0).forEach((callback) => callback(0)));
+    try {
+      const input = [{ ...baseProps.clips[0], frame_fps: 60 }];
+      const { container, rerender } = render(
+        <PreviewPlayer {...baseProps} clips={input} currentSec={1} fitMode="blur" />,
+      );
+      const videos = [...container.querySelectorAll("video")];
+      expect(videos).toHaveLength(2);
+      paint();
+      videos.forEach(video => expect(video.currentTime).toBeCloseTo(1, 7));
+      rerender(<PreviewPlayer {...baseProps} clips={input} currentSec={1 + 1 / 60} fitMode="blur" />);
+      paint();
+      videos.forEach(video => expect(video.currentTime).toBeCloseTo(1 + 1 / 60, 7));
+    } finally {
+      raf.mockRestore();
+    }
+  });
+
   it("cycles gear step sizes on gear button click", () => {
     render(<PreviewPlayer {...baseProps} />);
     fireEvent.click(screen.getByRole("button", { name: /切换齿轮/i }));
@@ -810,73 +831,78 @@ describe("v2.8 切片94 O-14 帧步进手势", () => {
     onSpeedChange: vi.fn(),
   };
 
-  it("双指右滑 >40px → stepFrame(+1) 被调用", () => {
+  function touch(p: HTMLElement, type: "pointerDown" | "pointerMove" | "pointerUp" | "pointerCancel", id: number, x: number, y = 100) {
+    fireEvent[type](p, { pointerId: id, clientX: x, clientY: y, pointerType: "touch" });
+  }
+
+  it.each([1, -1])("双指自然平移触发一次正确方向 %d，落指顺序不改变方向", (direction) => {
     const onSeekSec = vi.fn();
     const { container } = render(<PreviewPlayer {...baseProps} onSeekSec={onSeekSec} />);
     const preview = container.firstChild as HTMLElement;
-    // 两指同点落下，第二指右移 50px → dx=50>40, direction=+1
-    fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
-    fireEvent.pointerDown(preview, { pointerId: 2, clientX: 100, clientY: 100 });
-    fireEvent.pointerMove(preview, { pointerId: 2, clientX: 150, clientY: 100 });
-    // gear=1, fps=30, speed=1 → 推进 1/30 秒
+    touch(preview, "pointerDown", 2, 210);
+    touch(preview, "pointerDown", 1, 100);
+    touch(preview, "pointerMove", 1, 100 + direction * 48);
+    expect(onSeekSec).not.toHaveBeenCalled();
+    touch(preview, "pointerMove", 2, 210 + direction * 49);
+    touch(preview, "pointerMove", 1, 100 + direction * 60);
     expect(onSeekSec).toHaveBeenCalledTimes(1);
-    expect(onSeekSec.mock.calls[0][0]).toBeCloseTo(1.0 + 1 / 30, 5);
+    expect(onSeekSec.mock.calls[0][0]).toBeCloseTo(1.0 + direction / 30, 7);
   });
 
-  it("双指左滑 >40px → stepFrame(-1) 被调用", () => {
+  it("自然指间距下的 1px 漂移、捏合、竖移均不步进", () => {
     const onSeekSec = vi.fn();
     const { container } = render(<PreviewPlayer {...baseProps} onSeekSec={onSeekSec} />);
     const preview = container.firstChild as HTMLElement;
-    // 两指同点落在 (150,100)，第二指左移到 (100,100) → dx=50, direction=-1
-    fireEvent.pointerDown(preview, { pointerId: 1, clientX: 150, clientY: 100 });
-    fireEvent.pointerDown(preview, { pointerId: 2, clientX: 150, clientY: 100 });
-    fireEvent.pointerMove(preview, { pointerId: 2, clientX: 100, clientY: 100 });
-    expect(onSeekSec).toHaveBeenCalledTimes(1);
-    expect(onSeekSec.mock.calls[0][0]).toBeCloseTo(1.0 - 1 / 30, 5);
-  });
-
-  it("双指滑动 <40px → 不触发（防误触）", () => {
-    const onSeekSec = vi.fn();
-    const { container } = render(<PreviewPlayer {...baseProps} onSeekSec={onSeekSec} />);
-    const preview = container.firstChild as HTMLElement;
-    // 两指同点落下，第二指右移仅 30px → dx=30<40
-    fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
-    fireEvent.pointerDown(preview, { pointerId: 2, clientX: 100, clientY: 100 });
-    fireEvent.pointerMove(preview, { pointerId: 2, clientX: 130, clientY: 100 });
+    touch(preview, "pointerDown", 1, 100);
+    touch(preview, "pointerDown", 2, 210);
+    touch(preview, "pointerMove", 1, 101);
+    touch(preview, "pointerMove", 2, 211);
+    touch(preview, "pointerMove", 1, 55);
+    touch(preview, "pointerMove", 2, 255);
+    touch(preview, "pointerMove", 1, 100, 156);
+    touch(preview, "pointerMove", 2, 210, 156);
     expect(onSeekSec).not.toHaveBeenCalled();
   });
 
-  it("双指垂直滑动（Y差>30）→ 不触发（非水平滑动）", () => {
+  it("第三指或取消使当次双指手势失效，全部抬起后可以再次步进", () => {
     const onSeekSec = vi.fn();
     const { container } = render(<PreviewPlayer {...baseProps} onSeekSec={onSeekSec} />);
     const preview = container.firstChild as HTMLElement;
-    // 两指同点落下，第二指移到 (150,140) → dx=50>40 但 dy=40>30（非水平）
-    fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
-    fireEvent.pointerDown(preview, { pointerId: 2, clientX: 100, clientY: 100 });
-    fireEvent.pointerMove(preview, { pointerId: 2, clientX: 150, clientY: 140 });
+    touch(preview, "pointerDown", 1, 100);
+    touch(preview, "pointerDown", 2, 210);
+    touch(preview, "pointerDown", 3, 300);
+    touch(preview, "pointerUp", 3, 300);
+    touch(preview, "pointerMove", 1, 150);
+    touch(preview, "pointerMove", 2, 260);
+    touch(preview, "pointerCancel", 1, 150);
+    touch(preview, "pointerDown", 4, 150);
+    touch(preview, "pointerMove", 4, 200);
+    touch(preview, "pointerMove", 2, 310);
     expect(onSeekSec).not.toHaveBeenCalled();
+    touch(preview, "pointerUp", 2, 310);
+    touch(preview, "pointerUp", 4, 200);
+    touch(preview, "pointerDown", 1, 100);
+    touch(preview, "pointerDown", 2, 210);
+    touch(preview, "pointerMove", 2, 260);
+    touch(preview, "pointerMove", 1, 150);
+    expect(onSeekSec).toHaveBeenCalledTimes(1);
   });
 
-  it("触发后需手指抬起重置（不连续触发）", () => {
+  it("开始手势后切换变换模式必须等下一次落指", () => {
     const onSeekSec = vi.fn();
-    const { container } = render(<PreviewPlayer {...baseProps} onSeekSec={onSeekSec} />);
+    const onTransformChange = vi.fn();
+    const props = { ...baseProps, onSeekSec, onTransformChange };
+    const { container, rerender } = render(<PreviewPlayer {...props} />);
     const preview = container.firstChild as HTMLElement;
-    // 第一次双指右滑 → 触发
-    fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
-    fireEvent.pointerDown(preview, { pointerId: 2, clientX: 100, clientY: 100 });
-    fireEvent.pointerMove(preview, { pointerId: 2, clientX: 150, clientY: 100 });
-    expect(onSeekSec).toHaveBeenCalledTimes(1);
-    // 继续移动 → 不应再次触发（frameSwipeTriggered=true）
-    fireEvent.pointerMove(preview, { pointerId: 2, clientX: 200, clientY: 100 });
-    expect(onSeekSec).toHaveBeenCalledTimes(1);
-    // 抬起所有手指 → 重置
-    fireEvent.pointerUp(preview, { pointerId: 1, clientX: 100, clientY: 100 });
-    fireEvent.pointerUp(preview, { pointerId: 2, clientX: 200, clientY: 100 });
-    // 再次双指右滑 → 应再次触发
-    fireEvent.pointerDown(preview, { pointerId: 1, clientX: 100, clientY: 100 });
-    fireEvent.pointerDown(preview, { pointerId: 2, clientX: 100, clientY: 100 });
-    fireEvent.pointerMove(preview, { pointerId: 2, clientX: 150, clientY: 100 });
-    expect(onSeekSec).toHaveBeenCalledTimes(2);
+    touch(preview, "pointerDown", 1, 100);
+    touch(preview, "pointerDown", 2, 210);
+    rerender(<PreviewPlayer {...props} transformMode="scale" />);
+    rerender(<PreviewPlayer {...props} transformMode="rotate" />);
+    rerender(<PreviewPlayer {...props} />);
+    touch(preview, "pointerMove", 1, 155);
+    touch(preview, "pointerMove", 2, 265);
+    expect(onSeekSec).not.toHaveBeenCalled();
+    expect(onTransformChange).not.toHaveBeenCalled();
   });
 
   it("变换模式激活时双指滑动不触发帧步进（门控）", () => {

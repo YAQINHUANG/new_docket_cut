@@ -7,7 +7,7 @@
 // v5.12.1 P1-doc-1 修复：对齐规格文档 4 类（不含 file_frames）
 
 import { memo, useEffect, useState, useCallback, useRef } from "react";
-import { getStorage, deleteOrphanSource, getStorageDetails, cleanupStorage, transferStorage, cancelTransferStorage, type OrphanItem, type StorageDetails, type StorageCategory, type StorageTransferCategory } from "./api";
+import { getStorage, deleteOrphanSource, getStorageDetails, cleanupStorage, transferStorage, cancelTransferStorage, type OrphanItem, type OrphanCleanupReceipt, type StorageDetails, type StorageCategory, type StorageTransferCategory } from "./api";
 import { formatError } from "./utils/formatError";
 
 interface StoragePanelProps {
@@ -79,14 +79,24 @@ type TransferHistoryEntry = {
   dbError: boolean;
 };
 
+const ORPHAN_OUTCOME: Record<OrphanCleanupReceipt["outcome"], string> = {
+  deleted: "文件和素材记录已永久删除",
+  protected: "受保护，素材记录已保留",
+  missing: "文件缺失，素材记录已保留",
+  pending: "待恢复，素材记录已保留",
+  failed: "清理失败，素材记录已保留",
+};
+
 export const StoragePanel = memo(function StoragePanel({ projectId, online, onError, onSuccess }: StoragePanelProps) {
   // 初始值 -1 表示未知，避免首次加载前显示 0.0% 误导（与后端 free_ratio=-1 语义一致）
   const [freeRatio, setFreeRatio] = useState(-1);
   const [low, setLow] = useState(false);
   const [orphans, setOrphans] = useState<OrphanItem[]>([]);
+  const [orphanCleanup, setOrphanCleanup] = useState<OrphanCleanupReceipt[]>([]);
   const [loading, setLoading] = useState(false);
-  const [confirmingId, setConfirmingId] = useState<number | null>(null); // 二次确认状态
+  const [confirming, setConfirming] = useState<Pick<OrphanItem, "id" | "path"> | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const orphanDeletingRef = useRef(false);
 
   // v5.10: 分类详情与配额信息
   const [details, setDetails] = useState<StorageDetails | null>(null);
@@ -103,6 +113,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
   const [transferDialog, setTransferDialog] = useState<{ targetDir: string; selectedCats: StorageTransferCategory[] } | null>(null);
   const [transferRunning, setTransferRunning] = useState(false);
   const transferRunningRef = useRef(false);
+  const transferOperationRef = useRef<{ id: string; cancelRequested: boolean; settled: boolean } | null>(null);
 
   // v5.12.2 P1-9 修复：handleCleanupClick 双击竞态守卫
   // handleCleanupClick 是 async 函数，await getStorageDetails() 期间 cleanupEstimate/cleanupRunning 均未 set，
@@ -111,7 +122,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
 
   // v5.13 P2-5: 转移取消守卫
   // transferCancelRef 防止取消按钮双击：用户点击「取消转移」后立即 disable，等待 cancelTransferStorage 返回。
-  // 取消信号发送后 transferStorage 的 await 仍需等待后端 Walk 回调检测到信号后退出（可能耗数毫秒到数秒），
+  // 取消信号发送后，继续等待当前分类返回已提交资产和取消结果，
   // 此期间按钮显示「取消中…」禁用状态，避免重复发送 cancel 请求。
   const transferCancelRef = useRef(false);
   // transferCanceling: cancel API 进行中状态（用于按钮显示「取消中…」文案）
@@ -194,6 +205,8 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       setFreeRatio(s.free_ratio);
       setLow(s.low);
       setOrphans(s.orphans ?? []);
+      setOrphanCleanup(s.orphan_cleanup ?? []);
+
       setDetails(d);
     } catch {
       if (!mountedRef.current || localId !== reqIdRef.current) return;
@@ -207,10 +220,10 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
 
   // 二次确认 3 秒自动复位（与 ExportedList/ProjectsPage 一致）
   useEffect(() => {
-    if (confirmingId == null) return;
-    const id = setTimeout(() => setConfirmingId(null), 3000);
+    if (confirming == null) return;
+    const id = setTimeout(() => setConfirming(null), 3000);
     return () => clearTimeout(id);
-  }, [confirmingId]);
+  }, [confirming]);
 
   // v5.11: Esc 键关闭清理预估弹窗（参考 ExportPage 降级弹窗模式 P1-UI-4）
   useEffect(() => {
@@ -241,7 +254,13 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
   // v5.12.2 P1-8 修复：同时复位 running 状态与 ref，避免跨项目状态泄漏（A 项目清理中切到 B 仍显示清理中）。
   // v5.13 P2-5: 同时复位取消状态与 ref（避免 A 项目取消中切到 B 仍显示取消中）。
   useEffect(() => {
-    setConfirmingId(null);
+    const oldOperation = transferOperationRef.current;
+    if (oldOperation && !oldOperation.settled) {
+      oldOperation.cancelRequested = true;
+      void cancelTransferStorage(oldOperation.id).catch(() => {});
+    }
+    transferOperationRef.current = null;
+    setConfirming(null);
     setCleanupEstimate(null);
     setTransferDialog(null);
     setCleanupRunning(false);
@@ -272,36 +291,43 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
     }
   }, [cleanupEstimate]);
 
-  const handleDelete = useCallback(async (sid: number) => {
+  const handleDelete = useCallback(async (source: Pick<OrphanItem, "id" | "path">) => {
     if (!online) {
       onError?.("离线模式：只读");
       return;
     }
-    // 第一次点击：进入确认态
-    if (confirmingId !== sid) {
-      setConfirmingId(sid);
+    if (orphanDeletingRef.current) return;
+    if (confirming?.id !== source.id) {
+      setConfirming(source);
       return;
     }
-    // 第二次点击：执行删除
-    setConfirmingId(null);
+    orphanDeletingRef.current = true;
+    setConfirming(null);
     setDeleting(true);
     try {
-      await deleteOrphanSource(projectId, sid);
+      const result = await deleteOrphanSource(projectId, confirming.id, confirming.path);
+      if (mountedRef.current) {
+        if (result.cleanup_reason === "target_changed") onSuccess?.("素材目标已变化，未执行清理。");
+        else if (result.cleanup_outcome === "deleted" && result.record_removed) onSuccess?.(ORPHAN_OUTCOME.deleted);
+        else if (result.cleanup_outcome !== "deleted") onSuccess?.(ORPHAN_OUTCOME[result.cleanup_outcome]);
+      }
       await refresh();
     } catch (e) {
       if (hasHTTPStatus(e, 409)) {
         onError?.("该素材已被片段引用，无法清理");
       } else {
         onError?.(formatError(
-          "清理失败",
-          "孤儿素材清理失败。建议：刷新存储信息后重试。",
+          "清理响应未收到",
+          "请查看刷新后的素材列表和清理结果。",
           e,
         ));
       }
+      await refresh();
     } finally {
-      setDeleting(false);
+      orphanDeletingRef.current = false;
+      if (mountedRef.current) setDeleting(false);
     }
-  }, [online, confirmingId, projectId, refresh, onError]);
+  }, [online, confirming, projectId, refresh, onError, onSuccess]);
 
   // v5.11: 一键 LRU 清理 - 预估弹窗两步流程
   // 第一步：点击「一键清理」→ 拉取最新 details → 计算预估释放大小 → 显示弹窗
@@ -349,7 +375,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
           totalBytes += exportBytes;
         } else {
           // normal 模式：显示但仅标注，不计入 totalBytes（后端未返回 > 30 天细分）
-          categories.push({ cat: "export", bytes: exportBytes, note: "仅清理 30 天前的导出文件" });
+          categories.push({ cat: "export", bytes: exportBytes, note: "仅考虑 30 天前的无引用成片" });
         }
       }
       for (const cat of cleanupCats) {
@@ -398,18 +424,24 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       } else {
         // 清理完成后刷新详情
         await refresh();
-        // v5.12.2 P1-3 修复：成功信息走 onSuccess 通道（绿色 toast），不再走 onError 红色错误通道
-        const freed = result.deleted_files ?? 0;
-        if (freed > 0) {
-          onSuccess?.(`清理完成：删除 ${freed} 个文件`);
-        } else {
-          onSuccess?.("清理完成：无文件需要删除");
-        }
+        if (!mountedRef.current) return;
+        const deleted = result.deleted_files ?? 0;
+        const protectedCount = result.protected_files ?? 0;
+        const pending = result.pending_files ?? 0;
+        const failed = result.failed_files ?? 0;
+        const parts: string[] = [];
+        if (deleted > 0) parts.push(`已清理 ${deleted} 个文件，释放 ${fmtSize(result.freed_bytes ?? 0)}`);
+        if (protectedCount > 0) parts.push(`${protectedCount} 个受保护文件已保留`);
+        if (pending > 0) parts.push(`${pending} 个文件待恢复`);
+        if (failed > 0) parts.push(`${failed} 个文件清理失败`);
+        const headline = pending > 0 || failed > 0 ? "清理未完成" : "清理完成";
+        onSuccess?.(parts.length ? `${headline}：${parts.join("，")}` : "清理完成：无文件需要删除");
       }
     } catch (e) {
-      onError?.(formatError(
-        "清理失败",
-        "存储清理未完成。建议：刷新存储信息并检查磁盘空间后重试。",
+      await refresh();
+      if (mountedRef.current) onError?.(formatError(
+        "清理结果待核对",
+        "请查看刷新后的存储信息。",
         e,
       ));
     } finally {
@@ -505,6 +537,9 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       onError?.("请至少选择一个分类");
       return;
     }
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+    const operation = { id, cancelRequested: false, settled: false };
+    transferOperationRef.current = operation;
     transferRunningRef.current = true;
     if (mountedRef.current) {
       setTransferRunning(true);
@@ -520,42 +555,54 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
     // 转移失败（无成功分类）→ 不追加到历史；至少一个分类成功才追加
     const successCats: string[] = [];
     try {
+      let recoveryPending = false;
+      let canceled = false;
+      let stoppedBeforeNextCategory = false;
       for (const cat of selectedCats) {
+        if (transferOperationRef.current !== operation || !mountedRef.current) return;
+        if (operation.cancelRequested) {
+          stoppedBeforeNextCategory = true;
+          break;
+        }
         try {
-          const result = await transferStorage(cat, trimmed);
-          if (mountedRef.current) {
-            const transferred = result.transferred_files ?? 0;
-            totalFiles += transferred;
-            totalBytes += result.transferred_bytes ?? 0;
-            totalUpdated += result.updated_sources ?? 0;
-            if (result.db_update_error) dbError = true;
-            // v5.12.2 P1-7 修复：failed_files 防御性 fallback
-            // 后端 JSON.parse 失败时 api.ts j() 返回 {}，result.failed_files 为 undefined
-            const failedFiles = Array.isArray(result.failed_files) ? result.failed_files : [];
-            totalFailed += failedFiles.length;
-            if (failedFiles.length > 0) {
-              // v5.13 P2-1: 消费 failed_files_truncated 字段
-              // 后端超 1000 条会截断 failed_files 数组并通过 failed_files_truncated 字段告知前端截断数；
-              // 0 或 undefined 表示无截断；> 0 时 toast 追加「(已截断 N 条)」提示用户。
-              const truncated = result.failed_files_truncated ?? 0;
-              const truncatedSuffix = truncated > 0 ? `（已截断 ${truncated} 条）` : "";
-              failedCats.push(`${cat}: ${failedFiles.length} 个失败${truncatedSuffix}`);
-            }
-            // v5.13 P3-2: 记录成功分类（transferred > 0 或无失败均为成功）
-            // category 在成功调用 API 且无异常时视为成功（即使 transferred=0 也算成功调用）
+          const result = await transferStorage(cat, trimmed, operation.id);
+          if (transferOperationRef.current !== operation || !mountedRef.current) return;
+          canceled = result.canceled === true || result.status === "canceled";
+          recoveryPending = result.recovery_pending === true || result.status === "recovery_pending";
+          dbError = result.db_update_error === true;
+          const transferred = result.transferred_files ?? 0;
+          totalFiles += transferred;
+          totalBytes += result.freed_bytes ?? result.transferred_bytes ?? 0;
+          totalUpdated += result.updated_sources ?? 0;
+          // 兼容旧响应及无法读取的 JSON 错误列表，且不展示服务端返回的文件名。
+          const failedFiles = Array.isArray(result.failed_files) ? result.failed_files.length : 0;
+          const truncated = result.failed_files_truncated ?? 0;
+          totalFailed += failedFiles + truncated;
+          if (failedFiles + truncated > 0) {
+            const truncatedSuffix = truncated > 0 ? `（已截断 ${truncated} 条）` : "";
+            failedCats.push(`${cat}: ${failedFiles} 个失败${truncatedSuffix}`);
+          } else if (result.status === "partial") {
+            failedCats.push(`${cat} 部分资产转移失败`);
+          }
+          if (transferred > 0 || (!canceled && !recoveryPending && !dbError && failedFiles + truncated === 0 && result.status !== "partial")) {
             successCats.push(cat);
           }
+          if (canceled || recoveryPending || dbError) break;
         } catch (e) {
           failedCats.push(formatError(
             `${cat} 转移失败`,
             "建议：检查目标目录和磁盘空间后重试。",
             e,
           ));
+          break;
         }
       }
-      if (!mountedRef.current) return;
-      // 转移完成后刷新详情
+      if (!mountedRef.current || transferOperationRef.current !== operation) return;
+      // 分类请求结束后只刷新详情，期间不再接受取消。
+      operation.settled = true;
+      setTransferRunning(false);
       await refresh();
+      if (transferOperationRef.current !== operation || !mountedRef.current) return;
       const successParts: string[] = [];
       if (totalFiles > 0) {
         successParts.push(`已转移 ${totalFiles} 个文件，释放 ${fmtSize(totalBytes)} 空间`);
@@ -574,11 +621,19 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       if (failedCats.length > 0) {
         failureParts.push(failedCats.join("；"));
       }
+      if (canceled || stoppedBeforeNextCategory) {
+        failureParts.push(stoppedBeforeNextCategory
+          ? "转移已取消，已完成资产保留，后续分类未启动"
+          : "转移已取消，已完成资产保留");
+      }
+      if (recoveryPending) {
+        failureParts.push("转移需要恢复。请保留现有文件，重启服务后刷新存储信息，若仍提示恢复请联系维护者");
+      }
       if (failureParts.length > 0) {
-        onError?.(formatError(
-          "转移失败",
-          `${failureParts.join("；")}。建议：检查目标目录、磁盘空间和存储信息后重试。`,
-        ));
+        const failure = failureParts.join("；");
+        onError?.(dbError || failedCats.length > 0
+          ? formatError("转移失败", recoveryPending ? failure : `${failure}。建议：检查目标目录、磁盘空间和存储信息后重试。`)
+          : failure);
       } else if (successParts.length === 0) {
         onError?.("无可转移文件");
       }
@@ -599,6 +654,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
         saveTransferHistory(storageHistoryKey, newHistory);
       }
     } catch (e) {
+      if (transferOperationRef.current !== operation || !mountedRef.current) return;
       // v5.12.2 P2-2 修复：外层 catch 防御 refresh 等异常冒泡到 React 错误边界
       onError?.(formatError(
         "转移失败",
@@ -606,8 +662,15 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
         e,
       ));
     } finally {
-      transferRunningRef.current = false;
-      if (mountedRef.current) setTransferRunning(false);
+      if (transferOperationRef.current === operation) {
+        transferOperationRef.current = null;
+        transferRunningRef.current = false;
+        transferCancelRef.current = false;
+        if (mountedRef.current) {
+          setTransferRunning(false);
+          setTransferCanceling(false);
+        }
+      }
     }
   }, [online, transferDialog, cleanupRunning, refresh, onError, onSuccess, transferHistory, storageHistoryKey, saveTransferHistory]);
 
@@ -618,8 +681,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
   }, []);
 
   // v5.13 P2-5: 取消进行中的转移任务（用户主动中止长耗时转移）
-  // 调用 POST /api/storage/transfer/cancel 后端 close(transferCancelCh)，
-  // Walk 回调检测到信号立即 return filepath.SkipAll；已转移文件保留不回滚。
+  // 向服务端发送操作 ID，停止同一次操作的后续分类。
   // 取消信号发送后 transferStorage 的 await 仍需等待后端响应（可能耗数秒），
   // 此期间按钮显示「取消中…」禁用状态，避免重复发送 cancel 请求。
   // transferCancelRef 防双击守卫（与 exportingRef 模式一致）。
@@ -627,15 +689,20 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
     // 防双击：cancel 请求进行中时忽略后续点击
     if (transferCancelRef.current) return;
     if (!transferRunningRef.current) return; // 无转移进行中，不应显示按钮
+    const operation = transferOperationRef.current;
+    if (!operation || operation.settled) return;
+    operation.cancelRequested = true;
     transferCancelRef.current = true;
     if (mountedRef.current) setTransferCanceling(true);
     try {
-      await cancelTransferStorage();
+      await cancelTransferStorage(operation.id);
+      if (transferOperationRef.current !== operation || operation.settled) return;
       // 成功提示用户取消信号已发送，等待转移响应返回后 toast 会更新最终结果
       if (mountedRef.current) {
         onSuccess?.("已发送取消信号，等待转移中止...");
       }
     } catch (e) {
+      if (transferOperationRef.current !== operation || operation.settled || !mountedRef.current) return;
       // 409 表示无转移进行中（可能刚结束），其他错误使用稳定脱敏文案。
       if (hasHTTPStatus(e, 409)) {
         // 转移刚结束，无需提示错误
@@ -647,8 +714,10 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
         ));
       }
     } finally {
-      transferCancelRef.current = false;
-      if (mountedRef.current) setTransferCanceling(false);
+      if (transferOperationRef.current === operation || transferOperationRef.current === null) {
+        transferCancelRef.current = false;
+        if (mountedRef.current) setTransferCanceling(false);
+      }
     }
   }, [onError, onSuccess]);
 
@@ -688,6 +757,12 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
           磁盘剩余 {fmtPct(freeRatio)}{spaceWarning ? "（不足）" : ""}
         </span>
       </div>
+
+      {(details?.transfer_recovery_pending ?? 0) > 0 && (
+        <div role="alert" data-testid="transfer-recovery-warning">
+          部分转移需要恢复。请保留现有文件，重启服务后刷新存储信息，若提示仍在，请联系维护者。
+        </div>
+      )}
 
       {/* v5.10: 紧急空间告警 */}
       {emergency && (
@@ -1005,11 +1080,11 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
             ⚠ 清理预估
           </div>
           <div style={{ color: "#ddd", marginBottom: 8 }}>
-            预计释放 <b style={{ color: "#ffb74d" }}>{fmtSize(cleanupEstimate.totalBytes)}</b>
+            清理候选上限 <b style={{ color: "#ffb74d" }}>{fmtSize(cleanupEstimate.totalBytes)}</b>
             {cleanupEstimate.emergency && (
-              <span style={{ color: "var(--color-viz-warning-text)", marginLeft: 6 }}>（紧急模式：将清理全部导出文件）</span>
+              <span style={{ color: "var(--color-viz-warning-text)", marginLeft: 6 }}>（紧急模式：也考虑最近的无引用成片）</span>
             )}
-            ，将清理以下分类：
+            。仍有引用的文件受保护。实际永久清理的文件无法恢复。
           </div>
           {cleanupEstimate.categories.length === 0 ? (
             <div style={{ color: "#888", marginBottom: 8 }}>无可清理文件</div>
@@ -1087,6 +1162,11 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
         </div>
       )}
 
+      {orphanCleanup.length > 0 && (
+        <ul aria-label="素材清理结果" aria-live="polite">
+          {orphanCleanup.map((item) => <li key={item.source_id}>#{item.source_id} {ORPHAN_OUTCOME[item.outcome]}</li>)}
+        </ul>
+      )}
       {orphans.length > 0 ? (
         <div>
           <div style={{ color: "#aaa", marginBottom: 4 }}>
@@ -1104,23 +1184,30 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
                 </div>
               </div>
               <button
-                onClick={() => handleDelete(o.id)}
+                onClick={() => handleDelete(o)}
                 disabled={deleting}
-                aria-label={confirmingId === o.id ? "再次点击确认清理" : "清理孤儿素材"}
+                aria-label={confirming?.id === o.id ? "再次点击确认清理" : "清理孤儿素材"}
+                title={confirming?.id === o.id ? "确认后按引用保护规则永久清理，编辑历史无法恢复物理文件" : undefined}
                 style={{
                   padding: "4px 8px",
                   minHeight: "var(--toolbar-min-h)",
                   fontSize: 11,
                   borderRadius: 4,
                   border: "1px solid var(--color-border-2)",
-                  background: confirmingId === o.id ? "#c4452b" : "var(--color-border)",
+                  background: confirming?.id === o.id ? "#c4452b" : "var(--color-border)",
                   color: "var(--color-text)",
                   cursor: deleting ? "wait" : "pointer",
                   flexShrink: 0,
                 }}
               >
-                {confirmingId === o.id ? "确认清理" : "清理"}
+                {confirming?.id === o.id ? "确认清理" : "清理"}
               </button>
+              {confirming?.id === o.id && (
+                <>
+                  <span role="status">实际永久删除的文件及对应记录不可撤销。</span>
+                  <button type="button" onClick={() => setConfirming(null)}>取消</button>
+                </>
+              )}
             </div>
           ))}
         </div>

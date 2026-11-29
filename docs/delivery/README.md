@@ -2,6 +2,7 @@
 
 **修订历史：**
 
+- V2（2026-11-28）：登记 S1 候选交接状态。
 - V1（2026-11-28，北京时间）：按用户要求，将六阶段分别建立为任务单Draft PR；统一执行顺序、完成标准和云Codex接手办法。
 
 ## 1. 当前安排
@@ -18,7 +19,7 @@
 
 | 阶段 | 用户将得到的结果 | PR | 任务单 | 当前状态 | 预计有效工程日 |
 | --- | --- | --- | --- | --- | --- |
-| S1 文件安全 | 清理/转移/取消/失败后，应保留素材仍可用 | [PR #9](https://github.com/YAQINHUANG/new_docket_cut/pull/9) | [S1任务单](https://github.com/YAQINHUANG/new_docket_cut/blob/codex/s1-file-safety-20261128/docs/delivery/stages/S1-file-safety.md) | 可执行，尚未实施 | 4–7 |
+| S1 文件安全 | 清理/转移/取消/失败后，应保留素材仍可用 | [PR #9](https://github.com/YAQINHUANG/new_docket_cut/pull/9) | [S1任务单](https://github.com/YAQINHUANG/new_docket_cut/blob/codex/s1-file-safety-20261128/docs/delivery/stages/S1-file-safety.md) | 候选待网页独立审核，测试与剩余验证见 PR | 4–7 |
 | S2 编辑历史 | 撤销/重做/保存/断线/重开不损坏编辑 | [PR #10](https://github.com/YAQINHUANG/new_docket_cut/pull/10) | [S2任务单](https://github.com/YAQINHUANG/new_docket_cut/blob/codex/s2-edit-history-20261128/docs/delivery/stages/S2-edit-history.md) | 待S1审核通过，尚未实施 | 5–8 |
 | S3 编辑与导出 | 正确剪辑、保存并生成画面/声音正确的成片 | [PR #11](https://github.com/YAQINHUANG/new_docket_cut/pull/11) | [S3任务单](https://github.com/YAQINHUANG/new_docket_cut/blob/codex/s3-edit-export-20261128/docs/delivery/stages/S3-edit-export.md) | 待S2审核通过，尚未实施 | 3–5 |
 | S4 性能与弱网 | 预览/拖动/播放/升级达到既定速度与稳定性 | [PR #12](https://github.com/YAQINHUANG/new_docket_cut/pull/12) | [S4任务单](https://github.com/YAQINHUANG/new_docket_cut/blob/codex/s4-performance-offline-20261128/docs/delivery/stages/S4-performance-offline.md) | 待S3审核通过，尚未实施 | 2–4 |
@@ -63,6 +64,6 @@ S2–S6开工时由Codex完成以下正常衔接，不让用户选择Git策略�
 
 ## 6. 交付状态
 
-本次只有任务单和流程文档更新；六阶段没有新增业务测试通过记录，原有缺陷和真实环境欠项仍有效。项目总体状态仍为CHANGES_REQUIRED。
+S1 候选包含业务实现和回归证据，详见 PR #9。项目总体状态仍为 CHANGES_REQUIRED。
 
 最终交付必须是同一版本完成适用功能/性能验证、真实目标环境验证、网页最终审核和用户体验验收，并具备可执行的恢复与回退办法。未经对应授权，不合并、部署、发布或关闭Issue。

@@ -1,3 +1,4 @@
+import { sourceFrameAt, splitFrameOffset, stepFrameSec } from "./timelineMath";
 import { describe, expect, it } from "vitest";
 import { thumbSlots } from "./timelineMath";
 
@@ -56,4 +57,34 @@ it("F4 记录同输入的完整生成与可见生成数量和纯函数耗时", (
     console.info("F4_PURE_FUNCTION_BENCHMARK", JSON.stringify({ width, viewport_px: 780, full_slots: Math.ceil(width / 60), visible_slots: visible().length,
       original: samples(original), visible: samples(visible), evidence_level: "纯函数，不代表浏览器Canvas或实体触控" }));
   }
+});
+
+describe("S3 跨帧率的逐帧选择", () => {
+  it.each([24, 25, 30, 50, 60])("在裁剪和 2 倍速片段上按原始帧计数（%d fps）", fps => {
+    const clips = [
+      { id: 1, source_id: 1, in_frame: 12, out_frame: 12 + fps, frame_fps: fps, sort_order: 0, speed: 2 },
+      { id: 2, source_id: 2, in_frame: 25, out_frame: 50, frame_fps: 25, sort_order: 1 },
+    ];
+    const lastFrame = (fps - 1) / fps / 2;
+    expect(stepFrameSec(clips, [], 0, 1)).toBeCloseTo(1 / fps / 2, 10);
+    expect(stepFrameSec(clips, [], lastFrame, 1)).toBeCloseTo(0.5, 10);
+    expect(stepFrameSec(clips, [], 0.5, -1)).toBeCloseTo(lastFrame, 10);
+    expect(stepFrameSec(clips, [], lastFrame, 2)).toBeCloseTo(0.54, 10);
+    expect(stepFrameSec(clips, [], 0, -1)).toBe(0);
+  });
+});
+
+it("25 fps 的 2x 定格按显式秒数步进，并在边界切换正常片段的速率", () => {
+  const held = { id: 1, source_id: 1, in_frame: 12, out_frame: 13, frame_fps: 25, sort_order: 0, speed: 2, freeze_duration_sec: 1 };
+  const moving = { ...held, id: 2, out_frame: 62, sort_order: 1, freeze_duration_sec: 0 };
+  expect(stepFrameSec([held, moving], [], 0.48, 1)).toBeCloseTo(0.52, 10);
+  expect(stepFrameSec([held, moving], [], 0.52, -1)).toBeCloseTo(0.48, 10);
+  expect(stepFrameSec([held, moving], [], 0.96, 1)).toBeCloseTo(1, 10);
+  expect(stepFrameSec([held, moving], [], 1, -1)).toBeCloseTo(0.96, 10);
+  expect(stepFrameSec([held, moving], [], 1, 1)).toBeCloseTo(1.02, 10);
+  expect(sourceFrameAt(held, 0.52, 25)).toBe(12);
+  expect(splitFrameOffset(held, 25, 0.60)).toBe(15);
+  expect(splitFrameOffset(held, 25, 0)).toBeNull();
+  expect(splitFrameOffset(held, 25, 1)).toBeNull();
+  expect(splitFrameOffset(moving, 25, 0.60)).toBe(30);
 });

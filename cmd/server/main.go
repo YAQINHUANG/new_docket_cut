@@ -35,12 +35,17 @@ func main() {
 	// 启动期只清理服务自身遗留的 staging 临时目录；用户源文件、导出成品和媒体根目录不在范围内。
 	if stagingResult, stagingErr := api.CleanupStaleStaging(cfg.Server.DataDir, api.DefaultStagingCleanupAge); stagingErr != nil {
 		log.Printf("warning: cleanup stale staging failed: %v", stagingErr)
-	} else if stagingResult.Removed > 0 || stagingResult.Failed > 0 {
-		log.Printf("cleanup stale staging: removed=%d failed=%d", stagingResult.Removed, stagingResult.Failed)
+	} else if stagingResult.Removed+stagingResult.Protected+stagingResult.Pending+stagingResult.Failed > 0 {
+		log.Printf("cleanup stale staging: removed=%d protected=%d pending=%d failed=%d", stagingResult.Removed, stagingResult.Protected, stagingResult.Pending, stagingResult.Failed)
 	}
-	st, err := store.Open(cfg.Server.DataDir + "/app.db")
+	st, err := store.OpenWithProjectFPS(cfg.Server.DataDir+"/app.db", cfg.Project.DefaultFPS)
 	if err != nil {
 		log.Fatalf("store: %v", err)
+	}
+	if pending, err := api.RecoverStorageTransfers(st, cfg.Server.DataDir, cfg.Server.ExternalStorageDirs); err != nil {
+		log.Fatalf("recover storage transfers: %v", err)
+	} else if pending > 0 {
+		log.Printf("storage transfers require recovery: pending=%d", pending)
 	}
 	// Store 打开后恢复 Source 删除留下的 cleanup manifest；单条物理清理失败保留为可重试状态，
 	// 不因用户媒体、外部磁盘或临时权限问题阻断服务启动。
@@ -52,12 +57,12 @@ func main() {
 	// Store 打开后再清理导入发布残留；只有数据库未引用的过期受管产物才允许删除。
 	if importResult, importErr := api.CleanupStaleImportArtifacts(cfg.Server.DataDir, st, api.DefaultStagingCleanupAge); importErr != nil {
 		log.Printf("warning: cleanup stale import artifacts failed: %v", importErr)
-	} else if importResult.Removed > 0 || importResult.Failed > 0 {
-		log.Printf("cleanup stale import artifacts: removed=%d failed=%d", importResult.Removed, importResult.Failed)
+	} else if importResult.Removed+importResult.Protected+importResult.Pending+importResult.Failed > 0 {
+		log.Printf("cleanup stale import artifacts: removed=%d protected=%d pending=%d failed=%d", importResult.Removed, importResult.Protected, importResult.Pending, importResult.Failed)
 	}
 	// 历史片段 fps 迁移：把 frame_fps=0 的旧片段从 30fps 基准换算为源真实 fps
 	if err := st.MigrateFrameFPS(cfg.Project.DefaultFPS); err != nil {
-		log.Printf("warning: migrate frame_fps failed: %v", err)
+		log.Fatalf("migrate frame_fps: %v", err)
 	}
 	if exportsN, sourcesN, err := st.RecoverStaleStatus(); err != nil {
 		log.Printf("warning: recover stale status failed: %v", err)

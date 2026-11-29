@@ -32,7 +32,8 @@ type TClip struct {
 	FadeInSec  float64 `json:"fade_in_sec"`
 	FadeOutSec float64 `json:"fade_out_sec"`
 	// 倒放 (L-15)
-	Reverse bool `json:"reverse"`
+	Reverse           bool    `json:"reverse"`
+	FreezeDurationSec float64 `json:"freeze_duration_sec,omitempty"`
 }
 
 func (c TClip) Len() int { return c.Out - c.In }
@@ -54,26 +55,65 @@ func indexOf(cs []TClip, id int64) int {
 	return -1
 }
 
+// FreezeSplitDurations divides the explicit hold time on its frame grid.
+func FreezeSplitDurations(duration float64, fps, offset int) (left, right float64, valid bool) {
+	if fps <= 0 {
+		fps = 30
+	}
+	left = float64(offset) / float64(fps)
+	right = duration - left
+	return left, right, left >= 0.04 && right >= 0.04-1e-9
+}
+
 func Split(cs []TClip, clipID int64, offset int) ([]TClip, error) {
 	i := indexOf(cs, clipID)
 	if i < 0 {
 		return nil, errors.New("clip not found")
 	}
-	c := cs[i]
-	if offset <= 0 || offset >= c.Len() {
-		return nil, errors.New("split offset out of range")
+	clips, _, err := SplitAt(cs, i, offset, cs[i].FrameFPS)
+	return clips, err
+}
+
+// SplitAt returns both fragments and the cut on the original local timeline.
+func SplitAt(cs []TClip, i, offset, fps int) ([]TClip, float64, error) {
+	if i < 0 || i >= len(cs) {
+		return nil, 0, errors.New("clip not found")
 	}
-	left := c
-	left.Out = c.In + offset
-	// 右半继承原片段的全部变换参数（仅 ID 置 0 表示新片段、In 改为切点）
-	right := c
+	if fps <= 0 {
+		fps = 30
+	}
+	c := cs[i]
+	left, right := c, c
+	left.FrameFPS, right.FrameFPS = fps, fps
 	right.ID = 0
-	right.In = c.In + offset
-	right.Out = c.Out
+	var at float64
+	if c.FreezeDurationSec > 0 {
+		first, second, valid := FreezeSplitDurations(c.FreezeDurationSec, fps, offset)
+		if !valid {
+			return nil, 0, errors.New("定格分割后每段至少为 0.04 秒")
+		}
+		left.FreezeDurationSec, right.FreezeDurationSec = first, second
+		at = first
+	} else {
+		if offset <= 0 || offset >= c.Len() {
+			return nil, 0, errors.New("split offset out of range")
+		}
+		speed := c.Speed
+		if speed <= 0 {
+			speed = 1
+		}
+		at = float64(offset) / (float64(fps) * speed)
+		if c.Reverse {
+			// Timeline offset advances from the last source frame.
+			left.In, right.Out = c.Out-offset, c.Out-offset
+		} else {
+			left.Out, right.In = c.In+offset, c.In+offset
+		}
+	}
 	out := slices.Clone(cs)
 	out[i] = left
 	out = slices.Insert(out, i+1, right)
-	return out, nil
+	return out, at, nil
 }
 
 func Delete(cs []TClip, clipID int64) ([]TClip, error) {
@@ -94,6 +134,9 @@ func MergeWithNext(cs []TClip, clipID int64) ([]TClip, error) {
 		return nil, errors.New("no next clip")
 	}
 	a, b := cs[i], cs[i+1]
+	if a.FreezeDurationSec > 0 || b.FreezeDurationSec > 0 {
+		return nil, errors.New("定格片段不能合并")
+	}
 	if a.SourceID != b.SourceID {
 		return nil, errors.New("clips not mergeable (different source)")
 	}
@@ -189,4 +232,34 @@ func MoveClipDir(cs []TClip, clipID int64, dir int) ([]TClip, error) {
 	out = slices.Delete(out, i, i+1)
 	out = slices.Insert(out, nbStart, c)
 	return out, nil
+}
+
+// MoveBlockBefore 移动整个相邻块。beforeID=0 代表末尾，组内间隙不可用。
+func MoveBlockBefore(cs []TClip, clipID, beforeID int64) ([]TClip, error) {
+	i := indexOf(cs, clipID)
+	if i < 0 {
+		return nil, errors.New("clip not found")
+	}
+	start, end := blockRange(cs, i)
+	target := len(cs)
+	if beforeID != 0 {
+		target = indexOf(cs, beforeID)
+		if target < 0 {
+			return nil, errors.New("target clip not found")
+		}
+		first, _ := blockRange(cs, target)
+		if target != first {
+			return nil, errors.New("target gap is inside a group")
+		}
+	}
+	if target >= start && target <= end+1 {
+		return cs, nil
+	}
+	out := slices.Clone(cs)
+	block := slices.Clone(cs[start : end+1])
+	out = slices.Delete(out, start, end+1)
+	if target > end {
+		target -= len(block)
+	}
+	return slices.Insert(out, target, block...), nil
 }

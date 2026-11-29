@@ -74,6 +74,10 @@ type Deps struct {
 	ScheduleImportFn func(srcID int64, run func()) error
 	// TransferFileHook 用于测试在转移单个文件前注入可控阻塞；生产环境为 nil，不改变转移行为。
 	TransferFileHook func(path string)
+	// S1 故障注入点：生产为 nil；不改变运行配置或对外契约。
+	TransferPhaseHook func(phase, jobID string)
+	TransferCopyFn    func(context.Context, <-chan struct{}, io.Writer, io.Reader) (int64, error)
+
 	// CORSAllowedOrigins：CORS 回显和 unsafe request Origin gate 的明确信任来源；空时保持 PWA 同源。
 	CORSAllowedOrigins []string
 	// CookieSameSite v1.5 新增：Cookie SameSite 策略 lax|none|strict，空=lax（保持 PWA 同源行为）。
@@ -129,6 +133,7 @@ type SessionLocker interface {
 }
 
 type expState struct {
+	ProjectID    int64   `json:"project_id,omitempty"`
 	Status       string  `json:"status"`
 	File         string  `json:"file,omitempty"`
 	Progress     float64 `json:"progress,omitempty"`      // 0-1，导出进度百分比
@@ -141,6 +146,10 @@ type expState struct {
 }
 
 type server struct {
+	// Serialize explicit export-file changes, including rename.
+	exportFileMu            sync.Mutex
+	removeExportForDeletion func(*os.Root, string, os.FileInfo) error // fixture override
+
 	d       Deps
 	mu      sync.Mutex
 	exports map[int64]*expState
@@ -184,7 +193,8 @@ type server struct {
 	importArtifactMu sync.Mutex
 	// quotaCheckMu v5.12.1 P1-be-2 修复：配额校验互斥锁，串行化 checkQuotaExceeded 调用缩小 TOCTOU 窗口。
 	// 并发写操作（如同时导入两个源）可能同时通过校验，导致双倍写入超配额；加锁后串行化检查。
-	quotaCheckMu sync.Mutex
+	quotaCheckMu     sync.Mutex
+	reversePreviewMu sync.Mutex
 	// quotaReservedBytes 记录正在写入 staging 的源文件预留字节；由 quotaCheckMu 保护，
 	// 避免多个导入在“检查通过→复制”窗口内共同突破 storage_quota_gb。
 	quotaReservedBytes int64
@@ -195,8 +205,9 @@ type server struct {
 	// transferCancelMu 保护 transferCancelCh 字段的并发读写（cancel 端点与 transfer 入口/退出均需加锁）。
 	// nil 表示当前无转移进行中，cancel 端点返回 409；非 nil（含已关闭）表示有转移进行中，cancel 返回 200。
 	// 多次 cancel 幂等：channel 已关闭时再次 cancel 返回 200（idempotent），不重复 close 避免 panic。
-	transferCancelMu sync.Mutex
-	transferCancelCh chan struct{}
+	transferCancelMu    sync.Mutex
+	transferCancelCh    chan struct{}
+	transferOperationID string
 	// v5.15 P-07: 导出任务取消机制（per-export，参考 v5.13 transferCancelCh 模式但用 map 支持未来并发多导出）。
 	// exportCancelChs: key=export_id（rec.ID），value=close 信号 channel。goroutine 启动时创建，defer 中删除。
 	// exportCmds: key=export_id，value=运行中的 ffmpeg *exec.Cmd 指针，用于 cancel 端点发送 SIGTERM/SIGKILL。
@@ -231,8 +242,8 @@ type importTask struct {
 	done                chan struct{}
 	started             chan struct{}
 	hashDone            <-chan struct{}
-	artifactMu          sync.Mutex
-	artifactPaths       []string
+	stage               *ownedStagingDir
+	publishedArtifacts  map[string]os.FileInfo
 	inputCleanup        func()
 	inputCleanupOnce    sync.Once
 	artifactCleanupOnce sync.Once
@@ -308,43 +319,6 @@ func (s *server) newImportTask(sourceID, projectID, generation int64, input *imp
 	registry.byProject[projectID][task] = struct{}{}
 	registry.mu.Unlock()
 	return task
-}
-
-func (task *importTask) registerArtifactPaths(paths ...string) {
-	if task == nil {
-		return
-	}
-	task.artifactMu.Lock()
-	defer task.artifactMu.Unlock()
-	for _, path := range paths {
-		if path == "" {
-			continue
-		}
-		found := false
-		for _, existing := range task.artifactPaths {
-			if existing == path {
-				found = true
-				break
-			}
-		}
-		if !found {
-			task.artifactPaths = append(task.artifactPaths, path)
-		}
-	}
-}
-
-func (task *importTask) artifactPathOwned(path string) bool {
-	if task == nil || path == "" {
-		return false
-	}
-	task.artifactMu.Lock()
-	defer task.artifactMu.Unlock()
-	for _, existing := range task.artifactPaths {
-		if existing == path {
-			return true
-		}
-	}
-	return false
 }
 
 func (task *importTask) setInputCleanup(cleanup func()) {
@@ -662,7 +636,7 @@ func CORSMiddleware(allowedOrigins []string) gin.HandlerFunc {
 			c.Header("Access-Control-Allow-Origin", origin)
 			c.Header("Access-Control-Allow-Credentials", "true")
 			c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			c.Header("Access-Control-Allow-Headers", "Content-Type")
+			c.Header("Access-Control-Allow-Headers", "Content-Type, X-History-Epoch")
 			c.Header("Access-Control-Max-Age", "3600")
 		}
 		// OPTIONS 预检短路，必须在 requireAuth 之前 abort (P0-4 修复)
@@ -716,6 +690,7 @@ func (s *server) registerRoutes(r *gin.Engine) {
 	authed.POST("/projects/:id/clips/split", s.splitHandler)
 	authed.POST("/projects/:id/clips/:cid/delete", s.deleteHandler)
 	authed.POST("/projects/:id/clips/:cid/move-dir", s.moveDirHandler)
+	authed.POST("/projects/:id/clips/:cid/reorder", s.reorderClipHandler)
 	authed.GET("/projects/:id/missing", s.missingHandler)
 	authed.GET("/storage", s.storageHandler)
 	// v5.10: 存储详情（分类统计 + 配额信息）与手动清理触发
@@ -741,12 +716,14 @@ func (s *server) registerRoutes(r *gin.Engine) {
 	authed.POST("/projects/:id/close", s.closeHandler)
 	authed.PATCH("/projects/:id/clips/:cid/transform", s.transformHandler)
 	authed.PUT("/projects/:id/aspect", s.aspectHandler)
+	authed.PUT("/projects/:id/fps", s.projectFPSHandler)
 	authed.POST("/projects/:id/clips/:cid/copy-attrs-to", s.copyAttrsHandler)
 	authed.POST("/projects/:id/clips/:cid/replace", s.replaceHandler)
 	authed.PATCH("/projects/:id/clips/:cid/speed", s.setClipSpeed)
 	authed.PATCH("/projects/:id/clips/:cid/volume", s.setClipVolume)
 	authed.POST("/projects/:id/clips/:cid/freeze", s.freezeHandler)
 	authed.PATCH("/projects/:id/clips/:cid/reverse", s.reverseHandler)
+	authed.POST("/projects/:id/clips/:cid/reverse-preview", s.reversePreview)
 	authed.GET("/projects/:id/markers", s.listMarkersHandler)
 	authed.POST("/projects/:id/markers", s.addMarkerHandler)
 	authed.DELETE("/projects/:id/markers/:mid", s.deleteMarkerHandler)
@@ -783,6 +760,8 @@ func (s *server) registerRoutes(r *gin.Engine) {
 	authed.PUT("/projects/:id/rename", s.renameProjectHandler)
 	authed.POST("/projects/:id/duplicate", s.duplicateProjectHandler)
 	authed.DELETE("/projects/:id", s.deleteProjectHandler)
+	authed.GET("/projects/archived", s.listArchivedProjects)
+	authed.POST("/projects/:id/restore", s.restoreProjectHandler)
 	authed.PUT("/exports/:eid/rename", s.renameExportHandler)
 	authed.POST("/exports/:eid/cancel", s.cancelExportHandler)
 	authed.GET("/projects/:id/exports", s.listExportsHandler)
@@ -943,13 +922,12 @@ func (s *server) scheduleImport(srcID int64, run func()) error {
 // scheduleImportTask 创建并登记一个带 Source/Project/代次的导入任务。
 // 任务登记先于调度，确保删除入口不会漏掉已经进入队列但尚未开始运行的任务。
 func (s *server) scheduleImportTask(srcID, projectID, generation int64, input *importInput, run func(*importTask)) error {
-	return s.scheduleImportTaskWithCleanup(srcID, projectID, generation, input, nil, nil, run)
+	return s.scheduleImportTaskWithCleanup(srcID, projectID, generation, input, nil, run)
 }
 
-func (s *server) scheduleImportTaskWithCleanup(srcID, projectID, generation int64, input *importInput, cleanup func(), artifactPaths []string, run func(*importTask)) error {
+func (s *server) scheduleImportTaskWithCleanup(srcID, projectID, generation int64, input *importInput, cleanup func(), run func(*importTask)) error {
 	task := s.newImportTask(srcID, projectID, generation, input)
 	task.setInputCleanup(cleanup)
-	task.registerArtifactPaths(artifactPaths...)
 	if input != nil {
 		task.hashDone = s.startImportContentHashContext(task.ctx, input)
 	}
@@ -990,8 +968,7 @@ func (s *server) scheduleSourceImportWithCleanup(src *store.Source, input *impor
 		}
 		return fmt.Errorf("read source import generation: %w", err)
 	}
-	return s.scheduleImportTaskWithCleanup(src.ID, src.ProjectID, generation, input, cleanup,
-		[]string{src.ProxyPath, src.Proxy480, src.StripDir, src.WaveformPath}, run)
+	return s.scheduleImportTaskWithCleanup(src.ID, src.ProjectID, generation, input, cleanup, run)
 }
 
 // WaitImports 等待所有在途导入（含队列满 fallback）完成，须在 Store.Close 之前调用。
@@ -1116,8 +1093,8 @@ func (s *server) renameProjectHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "项目名过长"})
 		return
 	}
-	if err := s.d.Store.RenameProject(pid, body.Name); err != nil {
-		c.JSON(500, gin.H{"error": logInternalError("api", err)})
+	if err := s.editProjectMetadata(c, pid, &body.Name, nil); err != nil {
+		writeHistoryError(c, err)
 		return
 	}
 	c.JSON(200, gin.H{"ok": true})
@@ -1125,86 +1102,57 @@ func (s *server) renameProjectHandler(c *gin.Context) {
 
 func (s *server) duplicateProjectHandler(c *gin.Context) {
 	pid := pathID(c)
-	// 校验项目归属当前用户，防越权操作他人项目 (P0)
-	proj, ok := s.projectBelongsToUser(pid)
-	if !ok {
-		c.JSON(404, gin.H{"error": "project not found"})
-		return
-	}
-	dup, err := s.d.Store.CreateProject(proj.Name + "(副本)")
+	dup, err := s.d.Store.DuplicateProject(c.Request.Context(), pid)
 	if err != nil {
-		c.JSON(500, gin.H{"error": logInternalError("api", err)})
+		writeHistoryError(c, err)
 		return
 	}
-	// 复制片段、标记点、关键帧等关联数据 (T5)
-	if err := s.d.Store.DuplicateProjectData(pid, dup.ID); err != nil {
-		// 复制失败时清理已创建的空壳项目，避免残留无效项目
-		// P1-9 v3.7 R3: 检查 DeleteProject 返回值，清理失败记录日志（best-effort，不影响主错误返回）
-		if derr := s.d.Store.DeleteProject(dup.ID); derr != nil {
-			log.Printf("duplicateProject %d: cleanup orphan project %d failed: %v", pid, dup.ID, derr)
-		}
-		c.JSON(500, gin.H{"error": logInternalError("api", err)})
-		return
-	}
-	c.JSON(200, dup)
+	c.JSON(http.StatusOK, dup)
 }
 
 func (s *server) deleteProjectHandler(c *gin.Context) {
-	pid := pathID(c)
-	// 校验项目归属当前用户，防越权操作他人项目 (P0)
-	if _, ok := s.projectBelongsToUser(pid); !ok {
-		c.JSON(404, gin.H{"error": "project not found"})
-		return
-	}
-	s.importLifecycleMu.Lock()
-	defer s.importLifecycleMu.Unlock()
-	// 锁内重新确认项目仍存在，避免两个并发删除请求都在锁外通过鉴权后返回成功。
-	if _, err := s.d.Store.GetProject(pid); err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
-		return
-	}
-	if !s.cancelImportTasks(nil, pid) {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "project import is still running"})
-		return
-	}
-	exports, ferr := s.d.Store.ListExports(pid)
-	if ferr != nil {
-		log.Printf("deleteProject %d: list exports for cleanup failed: %v", pid, ferr)
-	}
-	batch, err := s.d.Store.DeleteProjectWithCleanup(pid)
+	s.changeProjectArchive(c, true)
+}
+
+func (s *server) restoreProjectHandler(c *gin.Context) {
+	s.changeProjectArchive(c, false)
+}
+
+func (s *server) listArchivedProjects(c *gin.Context) {
+	list, err := s.d.Store.ListArchivedProjects()
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
-			return
-		}
-		if errors.Is(err, store.ErrProjectSourceReferencedExternally) {
-			c.JSON(http.StatusConflict, gin.H{"error": "project sources are referenced by another project"})
-			return
-		}
-		c.JSON(500, gin.H{"error": logInternalError("api", err)})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("list archived projects", err)})
 		return
 	}
-	// 失效模式缓存：项目已删，patternCache 残留会指向不存在的 projectID (低危 N6)。
-	ai.InvalidatePatternCache(pid)
-	cleanupPending := false
-	cleanupProtected := false
-	if batch != nil {
-		for _, manifest := range batch.Manifests {
-			// frames 不属于 Source 五路径字段，但仍是该 Source 的服务端缓存；
-			// 它在 Store.mu 释放后清理，不进入共享路径 lease。
-			if err := os.RemoveAll(filepath.Join(s.d.DataDir, "frames", strconv.FormatInt(manifest.SourceID, 10))); err != nil {
-				log.Printf("deleteProject %d: remove frames for source %d failed: %v", pid, manifest.SourceID, err)
-			}
-			result := executeSourceCleanupManifest(s.d.Store, manifest, s.d.DataDir, s.d.ExternalStorageDirs, batch.Lease)
-			cleanupPending = cleanupPending || result.Pending
-			cleanupProtected = cleanupProtected || result.Protected
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{"projects": list})
+}
+
+func (s *server) changeProjectArchive(c *gin.Context, archived bool) {
+	pid := pathID(c)
+	if archived {
+		s.importLifecycleMu.Lock()
+		defer s.importLifecycleMu.Unlock()
+		registry := s.importTaskRegistry()
+		registry.mu.Lock()
+		importing := len(registry.byProject[pid]) > 0
+		registry.mu.Unlock()
+		if importing {
+			c.JSON(http.StatusConflict, gin.H{"error": "素材仍在导入，请在导入结束后移出项目"})
+			return
 		}
-		batch.Release()
 	}
-	for _, e := range exports {
-		s.removeExportFile(e.File)
+	err := s.d.Store.SetProjectArchived(pid, archived)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+	case errors.Is(err, store.ErrProjectSourceReferencedExternally):
+		c.JSON(http.StatusConflict, gin.H{"error": "project sources are referenced by another project"})
+	case err != nil:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("archive project", err)})
+	default:
+		c.JSON(http.StatusOK, gin.H{"ok": true, "archived": archived})
 	}
-	c.JSON(200, gin.H{"ok": true, "cleanup_status": sourceCleanupStatus(cleanupPending, cleanupProtected), "cleanup_pending": cleanupPending, "cleanup_protected": cleanupProtected})
 }
 
 func (s *server) renameExportHandler(c *gin.Context) {
@@ -1225,32 +1173,61 @@ func (s *server) renameExportHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid name"})
 		return
 	}
+	s.exportFileMu.Lock()
+	defer s.exportFileMu.Unlock()
 	rec, ok := s.exportBelongsToUser(eid)
 	if !ok {
 		c.JSON(404, gin.H{"error": "export not found"})
 		return
 	}
-	if rec.File == "" {
+	if deletion, err := s.d.Store.GetExportDeletion(eid); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("read export deletion", err)})
+		return
+	} else if deletion != nil && deletion.File == rec.File && deletion.Outcome == "pending" {
+		c.JSON(http.StatusConflict, gin.H{"error": "成片正在等待删除恢复"})
+		return
+	}
+	if rec.Status != "done" || rec.File == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "export has no file to rename"})
 		return
 	}
-	// 旧磁盘路径：/files/export/xxx.mp4 → DataDir/export/xxx.mp4 (T4)
-	rel := filepath.Clean(strings.TrimPrefix(rec.File, "/files/"))
-	oldDiskPath := filepath.Join(s.d.DataDir, rel)
-	// 取扩展名
-	ext := ""
-	if i := strings.LastIndex(rec.File, "."); i >= 0 {
-		ext = rec.File[i:]
+	oldName, ok := strings.CutPrefix(rec.File, "/files/export/")
+	if !ok || !filepath.IsLocal(oldName) || strings.ContainsAny(oldName, `/\`) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid export filename"})
+		return
 	}
-	newDiskPath := filepath.Join(filepath.Dir(oldDiskPath), body.Name+ext)
-	newFile := "/files/export/" + body.Name + ext
+	newName := body.Name + filepath.Ext(oldName)
+	newFile := "/files/export/" + newName
+	if newFile == rec.File {
+		c.JSON(http.StatusOK, gin.H{"file": newFile})
+		return
+	}
+	oldDiskPath := filepath.Join(s.d.DataDir, "export", oldName)
+	newDiskPath := filepath.Join(s.d.DataDir, "export", newName)
+	lease := s.d.Store.AcquireSourcePathWrite([]store.SourceCleanupPath{{Path: oldDiskPath}, {Path: newDiskPath}})
+	defer lease.Release()
+	parent, err := openCleanupParent(oldDiskPath)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("open export directory", err)})
+		return
+	}
+	defer parent.Close()
+	referenced, err := s.d.Store.ExportFileReferencedExcept(newFile, eid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("read export filename reference", err)})
+		return
+	}
+	if _, err := parent.Lstat(newName); referenced || !errors.Is(err, os.ErrNotExist) {
+		c.JSON(http.StatusConflict, gin.H{"error": "该成片名称不可用"})
+		return
+	}
 	// review-v3.0 F8：先更新 DB 再重命名磁盘文件，磁盘失败则回滚 DB，
 	// 避免「磁盘已改名而 DB 仍指向旧名」导致导出既无法播放也无法按旧名清理(残留孤立文件)。
 	if err := s.d.Store.UpdateExport(eid, newFile, rec.Status); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
-	if err := os.Rename(oldDiskPath, newDiskPath); err != nil {
+	if err := parent.Rename(oldName, newName); err != nil {
 		log.Printf("rename export %d disk file failed, rolling back db: %v", eid, err)
 		_ = s.d.Store.UpdateExport(eid, rec.File, rec.Status)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "rename disk file failed"})
@@ -1265,6 +1242,7 @@ func (s *server) listProjects(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
+	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{"projects": list})
 }
 
@@ -1856,13 +1834,11 @@ func (s *server) importTaskSource(src *store.Source, task *importTask) *store.So
 		return src
 	}
 	copy := *src
-	if copy.ProxyPath == "" && copy.Proxy480 == "" && copy.StripDir == "" && copy.WaveformPath == "" {
-		copy.ProxyPath = filepath.Join(task.artifactRoot, "proxy.mp4")
-		copy.Proxy480 = filepath.Join(task.artifactRoot, "proxy480.mp4")
-		copy.StripDir = filepath.Join(task.artifactRoot, "strip")
-		copy.WaveformPath = filepath.Join(task.artifactRoot, "waveform.json")
-	}
-	task.registerArtifactPaths(copy.ProxyPath, copy.Proxy480, copy.StripDir, copy.WaveformPath)
+	// 每个任务始终写自己的 staging，不能复用/覆盖既有有效或共享代理。
+	copy.ProxyPath = filepath.Join(task.artifactRoot, "proxy.mp4")
+	copy.Proxy480 = filepath.Join(task.artifactRoot, "proxy480.mp4")
+	copy.StripDir = filepath.Join(task.artifactRoot, "strip")
+	copy.WaveformPath = filepath.Join(task.artifactRoot, "waveform.json")
 	return &copy
 }
 
@@ -1890,36 +1866,29 @@ func (s *server) publishImportTaskArtifacts(task *importTask, m store.SourceMeta
 	}
 	move := func(path *string, category string, required bool) error {
 		if *path == "" {
+			if required {
+				return errors.New("required task artifact unavailable")
+			}
 			return nil
 		}
-		if !task.artifactPathOwned(*path) || !s.pathInDataDir(*path) {
-			return fmt.Errorf("task artifact is not owned by data directory: %s", filepath.Base(*path))
+		source := filepath.Base(*path)
+		stage := task.stage
+		if stage == nil || filepath.Dir(*path) != task.artifactRoot {
+			return errCleanupIdentity
 		}
-		if _, err := os.Stat(*path); err != nil {
-			if os.IsNotExist(err) && !required {
-				*path = ""
-				return nil
-			}
-			return fmt.Errorf("stat task artifact %s: %w", filepath.Base(*path), err)
+		expected := stage.entries[source].info
+		actual, err := stage.root.Lstat(source)
+		if err != nil || expected == nil || !os.SameFile(expected, actual) {
+			return errors.Join(errCleanupIdentity, err)
 		}
 		destination := s.importTaskFinalArtifactPath(task, category)
 		if destination == "" || !s.pathInDataDir(destination) {
 			return errors.New("task artifact destination is outside data directory")
 		}
-		if _, err := os.Lstat(destination); err == nil {
-			return fmt.Errorf("task artifact destination already exists: %s", filepath.Base(destination))
-		} else if !os.IsNotExist(err) {
-			return fmt.Errorf("stat task artifact destination %s: %w", filepath.Base(destination), err)
+		if err := s.publishOwnedImportArtifact(task, source, destination, actual); err != nil {
+			return err
 		}
-		if err := ensureDir(filepath.Dir(destination)); err != nil {
-			return fmt.Errorf("create task artifact destination: %w", err)
-		}
-		if *path != destination {
-			if err := os.Rename(*path, destination); err != nil {
-				return fmt.Errorf("publish task artifact %s: %w", filepath.Base(*path), err)
-			}
-		}
-		task.registerArtifactPaths(destination)
+
 		*path = destination
 		return nil
 	}
@@ -1936,39 +1905,6 @@ func (s *server) publishImportTaskArtifacts(task *importTask, m store.SourceMeta
 		return m, err
 	}
 	return m, nil
-}
-
-func (s *server) cleanupImportTaskArtifacts(task *importTask) {
-	if task == nil {
-		return
-	}
-	task.artifactCleanupOnce.Do(func() {
-		if s.d.DataDir == "" {
-			return
-		}
-		dataAbs, err := filepath.Abs(s.d.DataDir)
-		if err != nil {
-			return
-		}
-		task.artifactMu.Lock()
-		paths := append([]string{}, task.artifactPaths...)
-		task.artifactMu.Unlock()
-		paths = append(paths, task.artifactRoot)
-		for _, path := range paths {
-			rootAbs, absErr := filepath.Abs(path)
-			if absErr != nil {
-				continue
-			}
-			rel, relErr := filepath.Rel(dataAbs, rootAbs)
-			if relErr != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				log.Printf("cleanupImportTaskArtifacts: reject path=%s", rootAbs)
-				continue
-			}
-			if removeErr := removeStagingDirWithProcessLock(s.d.DataDir, "import-task", rootAbs); removeErr != nil {
-				log.Printf("cleanupImportTaskArtifacts: path=%s err=%v", rootAbs, removeErr)
-			}
-		}
-	})
 }
 
 func (s *server) markImportFailed(task *importTask, src *store.Source, pid int64, phase, status string, guard *importCommitGuard) bool {
@@ -2320,14 +2256,12 @@ func (s *server) snapshotImportInputFromHandleContext(snapshotCtx context.Contex
 	if err != nil {
 		return "", "", "", cleanup, fmt.Errorf("create import staging: %w", err)
 	}
-	cleanupNow := func() { _ = removeStagingDir("import", stagingDir) }
-	cleanup = func() {
-		if s.d.DataDir == "" {
-			cleanupNow()
-			return
-		}
-		_ = removeStagingDirWithProcessLock(s.d.DataDir, "import", stagingDir)
+	stage, ownershipErr := openOwnedStagingDir(stagingDir, "import")
+	if ownershipErr == nil {
+		stage.recordOwner()
 	}
+	cleanupNow := func() { stage.cleanup(s.d.DataDir, false) }
+	cleanup = func() { stage.cleanup(s.d.DataDir, true) }
 	ext := filepath.Ext(input.resolvedPath)
 	dstFile, err := os.CreateTemp(stagingDir, "source-*"+ext)
 	if err != nil {
@@ -2422,12 +2356,20 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 	if task != nil {
 		s.importArtifactMu.Lock()
 		defer s.importArtifactMu.Unlock()
-	}
-	defer func() {
-		if task != nil && !committed {
-			s.cleanupImportTaskArtifacts(task)
+		stage, err := createImportTaskStaging(s.d.DataDir, task.artifactRoot)
+		if err != nil {
+			log.Printf("processImport: task staging unavailable src=%d: %v", src.ID, err)
+			markFailed("import", "failed")
+			return false
 		}
-	}()
+		task.stage = stage
+		defer func() {
+			if committed {
+				task.publishedArtifacts = nil
+			}
+			s.cleanupImportTaskArtifacts(task)
+		}()
+	}
 	// 异步 goroutine panic 保护 (P2-2)：processImport 内部已有错误处理，
 	// 但外部命令/驱动调用存在理论 panic 风险，缺 recover 会拖垮整个 HTTP 服务进程。
 	// panic 时标记 source 为 failed 并广播进度，避免前端永久 loading。
@@ -2475,9 +2417,17 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 		fps = float64(s.d.FPS)
 	}
 
+	if err := task.reserveArtifact(proxy720, false); err != nil {
+		markFailed("proxy720", "failed")
+		return false
+	}
 	if err := media.Run(ctx, s.d.FFmpegBin, media.ProxyVariantArgs(path, proxy720, 720, fps, hdr)); err != nil {
 		markFailed("proxy720", "failed")
 		return
+	}
+	if err := s.validateImportProxy(ctx, proxy720); err != nil {
+		markFailed("proxy720", "failed")
+		return false
 	}
 	if !s.publishImportProgress(task, pid, src.ID, "proxy720", "done") {
 		return false
@@ -2488,19 +2438,22 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 	if proxy480 == "" {
 		proxy480 = filepath.Join(s.d.DataDir, "proxy", strconv.FormatInt(src.ID, 10)+"_480.mp4")
 	}
-	if err := media.Run(ctx, s.d.FFmpegBin, media.ProxyVariantArgs(path, proxy480, 480, fps, hdr)); err != nil {
-		// 480p optional, don't fail
-		log.Printf("480p proxy failed for source %d: %v", src.ID, err)
-	} else {
+	proxy480Path := ""
+	optionalErr := task.reserveArtifact(proxy480, false)
+	if optionalErr == nil {
+		optionalErr = media.Run(ctx, s.d.FFmpegBin, media.ProxyVariantArgs(path, proxy480, 480, fps, hdr))
+	}
+	if optionalErr == nil {
+		optionalErr = s.validateImportProxy(ctx, proxy480)
+	}
+	if optionalErr == nil && ctx.Err() == nil {
+		proxy480Path = proxy480
 		s.publishImportProgress(task, pid, src.ID, "proxy480", "done")
+	} else {
+		log.Printf("optional proxy unavailable source=%d", src.ID)
 	}
-	if err := ctx.Err(); err != nil {
+	if ctx.Err() != nil {
 		return false
-	}
-	// store proxy480 path
-	proxy480Path := proxy480
-	if _, err := os.Stat(proxy480); err != nil {
-		proxy480Path = ""
 	}
 
 	// 4. generate strips
@@ -2510,11 +2463,18 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 	}
 	// 非致命降级策略：strips 失败时降级为无条带（源仍可编辑，仅时间线缩略图缺失）。
 	// proxy720 是必需的（编辑/预览依赖），strips/waveform 是增强体验，失败不阻塞导入流程。
-	if err := ensureDir(stripDir); err != nil { // ffmpeg 不会自动建目录，必须先创建否则条带生成失败
-		log.Printf("ensureDir strips failed for source %d: %v", src.ID, err)
+	var stripErr error
+	if task == nil {
+		stripErr = ensureDir(stripDir)
+	} else {
+		stripErr = task.reserveArtifact(stripDir, true)
 	}
-	if err := media.Run(ctx, s.d.FFmpegBin, media.StripArgs(proxy720, filepath.Join(stripDir, "strip_%03d.jpg"), 10, 10, 160, 1.0)); err != nil {
-		log.Printf("strips failed for source %d: %v", src.ID, err)
+	if stripErr == nil {
+		stripErr = media.Run(ctx, s.d.FFmpegBin, media.StripArgs(proxy720, filepath.Join(stripDir, "strip_%03d.jpg"), 10, 10, 160, 1.0))
+	}
+	if stripErr != nil {
+		log.Printf("strips failed for source %d", src.ID)
+		stripDir = ""
 	} else {
 		s.publishImportProgress(task, pid, src.ID, "strips", "done")
 	}
@@ -2530,10 +2490,14 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 			wp = filepath.Join(s.d.DataDir, "waveform", strconv.FormatInt(src.ID, 10)+".json")
 		}
 		// 非致命降级策略：waveform 失败时降级为无波形（源仍可编辑，仅音频波形不显示）。
-		if err := ensureDir(filepath.Dir(wp)); err != nil {
-			log.Printf("ensureDir waveform failed for source %d: %v", src.ID, err)
+		waveErr := ensureDir(filepath.Dir(wp))
+		if waveErr == nil {
+			waveErr = task.reserveArtifact(wp, false)
 		}
-		if err := media.ExtractWaveform(ctx, s.d.FFmpegBin, path, wp, 200); err != nil {
+		if waveErr == nil {
+			waveErr = media.ExtractWaveform(ctx, s.d.FFmpegBin, path, wp, 200)
+		}
+		if waveErr != nil {
 			log.Printf("waveform failed for source %d: %v", src.ID, err)
 		} else {
 			waveformPath = wp
@@ -2565,6 +2529,9 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 		WaveformPath: waveformPath,
 	}
 	if task != nil {
+		if !s.importTaskCurrent(task) {
+			return false
+		}
 		var publishErr error
 		sm, publishErr = s.publishImportTaskArtifacts(task, sm)
 		if publishErr != nil {
@@ -2584,26 +2551,6 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 	committed = true
 	s.publishImportProgress(task, pid, src.ID, "complete", "ready")
 
-	// 清理 uploads 目录中的非视频文件（视频文件保留供导出使用）。
-	uploadDir := filepath.Join(s.d.DataDir, "uploads")
-	if absPath, err := filepath.Abs(path); err == nil {
-		if absUpload, err := filepath.Abs(uploadDir); err == nil {
-			if rel, err := filepath.Rel(absUpload, absPath); err == nil && !strings.HasPrefix(rel, "..") && rel != "." {
-				ext := strings.ToLower(filepath.Ext(absPath))
-				videoExts := map[string]bool{".mp4": true, ".mov": true, ".mkv": true, ".avi": true, ".webm": true, ".m4v": true, ".3gp": true, ".flv": true, ".wmv": true, ".ts": true, ".mts": true}
-				if !videoExts[ext] {
-					if err := os.Remove(absPath); err != nil {
-						log.Printf("cleanup non-video file failed src=%d path=%s: %v", src.ID, absPath, err)
-					} else {
-						log.Printf("cleanup non-video file: %s (not a video format)", absPath)
-					}
-				}
-			}
-		}
-	}
-
-	// v5.10.1: 移除导入后自动触发清理（回归 P-06 "系统不自动删除任何文件"）
-	// 清理仅通过手动 POST /api/storage/cleanup 端点触发
 	return true
 }
 
@@ -2623,11 +2570,12 @@ func (s *server) pubExportProgress(pid, exportID int64, status string, progress 
 		return
 	}
 	msg := map[string]any{
-		"source_id": 0,
-		"phase":     "export",
-		"status":    status,
-		"export_id": exportID,
-		"progress":  progress,
+		"source_id":  0,
+		"project_id": pid,
+		"phase":      "export",
+		"status":     status,
+		"export_id":  exportID,
+		"progress":   progress,
 	}
 	if eta != "" {
 		msg["eta"] = eta
@@ -2680,7 +2628,7 @@ func (s *server) appendClip(c *gin.Context) {
 	var clips []store.Clip
 	var src *store.Source
 	var validationErr *httpError
-	if werr := s.d.Store.WithLock(func() error {
+	if werr := s.withEditLock(c, pid, func() error {
 		// Source 读取、ready/duration/ownership 校验必须在同一生命周期锁内，
 		// 不能依赖锁外快照再写入 clips。
 		var sourceErr error
@@ -2718,6 +2666,9 @@ func (s *server) appendClip(c *gin.Context) {
 		clips, lerr2 = s.d.Store.ListClips(pid)
 		return lerr2
 	}); werr != nil {
+		if writeHistoryFenceError(c, werr) {
+			return
+		}
 		if validationErr != nil {
 			c.JSON(validationErr.code, gin.H{"error": validationErr.msg})
 			return
@@ -2730,17 +2681,35 @@ func (s *server) appendClip(c *gin.Context) {
 
 func (s *server) listClips(c *gin.Context) {
 	pid := pathID(c)
-	if _, ok := s.projectBelongsToUser(pid); !ok {
+	query, err := url.ParseQuery(c.Request.URL.RawQuery)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid history query"})
+		return
+	}
+	ids, confirming := query["operation_id"]
+	var operationID string
+	if confirming {
+		if len(ids) != 1 || !validHistoryOperationID(ids[0]) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid operation_id"})
+			return
+		}
+		operationID = ids[0]
+	}
+	if pid <= 0 {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
 	}
-	list, err := s.d.Store.ListClips(pid)
+	state, err := s.d.Store.ReadHistoryState(c.Request.Context(), pid, operationID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
+		writeHistoryError(c, err)
 		return
 	}
-	canUndo, canRedo := s.d.Store.CanUndoRedo(pid)
-	c.JSON(http.StatusOK, gin.H{"clips": list, "can_undo": canUndo, "can_redo": canRedo})
+	if !state.Exists && !confirming {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, state)
 }
 
 // v5.15 P-07: 导出错误分类枚举（持久化到 exports.error_code 字段，前端可做文案映射）。
@@ -2961,14 +2930,12 @@ func (s *server) stageExportSources(ctx context.Context, cancelCh <-chan struct{
 	if err != nil {
 		return func() {}, fmt.Errorf("create export staging: %w", err)
 	}
-	cleanupNow := func() { _ = removeStagingDir("export", stageDir) }
-	cleanup := func() {
-		if s.d.DataDir == "" {
-			cleanupNow()
-			return
-		}
-		_ = removeStagingDirWithProcessLock(s.d.DataDir, "export", stageDir)
+	stage, ownershipErr := openOwnedStagingDir(stageDir, "export")
+	if ownershipErr == nil {
+		stage.recordOwner()
 	}
+	cleanupNow := func() { stage.cleanup(s.d.DataDir, false) }
+	cleanup := func() { stage.cleanup(s.d.DataDir, true) }
 	stagedBySource := make(map[int64]string, len(sources))
 	for i, src := range sources {
 		if src == nil || ec[i].SrcPath == "" {
@@ -3096,7 +3063,8 @@ func (s *server) export(c *gin.Context) {
 	}
 	s.refreshSessionLock(c, pid) // (P1-2) 续期会话锁，避免长导出期间 TTL 过期被抢占
 	var body struct {
-		Resolution string `json:"resolution"` // 720p|1080p|4k
+		Resolution string `json:"resolution"`
+		ShortSide  int    `json:"short_side"`
 		Fps        int    `json:"fps"`
 		Bitrate    string `json:"bitrate"`
 		VCodec     string `json:"vcodec"`
@@ -3106,7 +3074,23 @@ func (s *server) export(c *gin.Context) {
 		return
 	}
 	if c.Query("downscale") == "1080" {
-		body.Resolution = "1080p" // 手动降参重试
+		body.Resolution = "1080p"
+		body.ShortSide = 0
+	}
+	switch strings.ToLower(body.Resolution) {
+	case "custom":
+		if body.ShortSide < 480 || body.ShortSide > 2160 || body.ShortSide%2 != 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "自定义短边应为 480–2160 之间的偶数"})
+			return
+		}
+	case "", "480p", "480", "720p", "720", "1080p", "1080", "2k", "1440p", "1440", "4k", "2160p", "2160":
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported resolution"})
+		return
+	}
+	if body.Fps != 0 && !store.ValidProjectFPS(body.Fps) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "fps must be between 20 and 60"})
+		return
 	}
 	// v5.12 P-06: 配额写拒绝 — 开始导出前校验是否超配额（导出文件可能很大）
 	if exceeded, qerr := s.checkQuotaExceeded(); qerr != nil {
@@ -3116,33 +3100,30 @@ func (s *server) export(c *gin.Context) {
 		return
 	}
 
-	clips, err := s.d.Store.ListClips(pid)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("list clips", err)})
+	snapshot, err := s.d.Store.ReadExportTimeline(c.Request.Context(), pid)
+	if errors.Is(err, sql.ErrNoRows) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
 	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("read export timeline", err)})
+		return
+	}
+	clips := snapshot.Clips
 	if len(clips) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "no clips"})
 		return
 	}
-	proj, err := s.d.Store.GetProject(pid)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("get project", err)})
+	fps := snapshot.Project.ProjectFPS
+	if body.Fps != 0 && body.Fps != fps {
+		c.JSON(http.StatusConflict, gin.H{"error": "导出帧率须与项目帧率一致", "code": "project_fps_locked", "project_fps": fps})
 		return
 	}
-	aspect := "16:9"
-	if proj != nil && proj.AspectRatio != "" {
-		aspect = proj.AspectRatio
-	}
 	shortSide := resolutionShortSide(body.Resolution)
-	outW, outH := outputDims(aspect, shortSide)
-	fps := body.Fps
-	if fps <= 0 {
-		fps = s.d.FPS
+	if strings.EqualFold(body.Resolution, "custom") {
+		shortSide = body.ShortSide
 	}
-	if fps < 20 {
-		fps = 20
-	}
+	outW, outH := outputDims(snapshot.Project.AspectRatio, shortSide)
 	bitrate := body.Bitrate
 	if bitrate == "" {
 		bitrate = defaultBitrate(shortSide)
@@ -3161,7 +3142,7 @@ func (s *server) export(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported vcodec"})
 		return
 	}
-	if !validBitrate(bitrate) {
+	if !validBitrate(bitrate, 1_000_000, 50_000_000) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid bitrate"})
 		return
 	}
@@ -3177,11 +3158,7 @@ func (s *server) export(c *gin.Context) {
 		srcPath  string
 		srcFps   float64
 	}
-	allSources, err := s.d.Store.ListSources(pid)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "load sources failed"})
-		return
-	}
+	allSources := snapshot.Sources
 	srcMap := make(map[int64]*store.Source, len(allSources))
 	for i := range allSources {
 		srcMap[allSources[i].ID] = &allSources[i]
@@ -3276,19 +3253,17 @@ func (s *server) export(c *gin.Context) {
 			Speed: cl.Speed, Volume: cl.Volume, Muted: cl.Muted,
 			Brightness: cl.Brightness, Contrast: cl.Contrast, Saturation: cl.Saturation, Temperature: cl.Temperature, Tint: cl.Tint,
 			FadeInSec: cl.FadeInSec, FadeOutSec: cl.FadeOutSec,
-			Reverse: cl.Reverse,
+			Reverse: cl.Reverse, FreezeDurationSec: cl.FreezeDurationSec,
 		})
 	}
 
 	// 加载项目所有关键帧并分配到对应片段 (L-20)。
 	// 关键帧读取失败时拒绝导出，避免动画静默丢失后生成错误成片。
-	allKfs, kfErr := s.d.Store.ListKeyframesByProject(pid)
-	if kfErr != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("list keyframes for export", kfErr)})
-		return
-	}
 	clipKfs := make(map[int64][]media.ExportKeyframe)
-	for _, kf := range allKfs {
+	for _, kf := range snapshot.Keyframes {
+		if !validateKeyframeValue(kf.Property, kf.Value) {
+			continue
+		}
 		clipKfs[kf.ClipID] = append(clipKfs[kf.ClipID], media.ExportKeyframe{
 			Property: kf.Property, TimeSec: kf.TimeSec, Value: kf.Value, Easing: kf.Easing,
 		})
@@ -3300,19 +3275,19 @@ func (s *server) export(c *gin.Context) {
 	}
 
 	params, _ := json.Marshal(map[string]any{
-		"resolution": body.Resolution, "out_w": outW, "out_h": outH,
+		"resolution": body.Resolution, "short_side": shortSide, "out_w": outW, "out_h": outH,
 		"fps": fps, "bitrate": bitrate, "vcodec": vcodec,
 	})
+	s.exportFileMu.Lock()
 	rec, err := s.d.Store.CreateExport(pid, "", string(params), "running")
+	s.exportFileMu.Unlock()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
 	out := filepath.Join(s.d.DataDir, "export", strconv.FormatInt(rec.ID, 10)+".mp4")
 	if err := ensureDir(filepath.Dir(out)); err != nil {
-		s.d.Store.UpdateExport(rec.ID, "", "failed")
-		s.setExport(pid, &expState{Status: "failed", ExportID: rec.ID, ErrorCode: ExportErrIO, ErrorMessage: "创建导出目录失败", LastError: sanitizeClientError(truncateErr(err.Error(), maxExportLastErrorLen))})
-		s.pubExportProgress(pid, rec.ID, "failed", 0, "", 0, ExportErrIO, "创建导出目录失败")
+		s.finalizeSynchronousExportFailure(pid, rec.ID, "", "failed", ExportErrIO, err.Error(), 0)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("create export dir", err)})
 		return
 	}
@@ -3327,43 +3302,22 @@ func (s *server) export(c *gin.Context) {
 		return
 	}
 
-	// v5.15 P-07 R6: 自动取消旧导出（替代 v3.7 的 409 Conflict 方案）。
-	// 设计权衡：409 拒绝会让用户必须先手动取消旧导出才能开始新的，体验差；
-	// 自动取消允许用户连续触发新导出，旧 goroutine 由 cancel 信号优雅退出，ffmpeg 进程被 SIGTERM 终止。
-	// ExportID guard 保证旧 goroutine 退出时不覆盖新导出的内存状态（finalizeExportState 内部校验）。
-	s.mu.Lock()
-	if existing := s.exports[pid]; existing != nil && existing.Status == "running" {
-		if existing.ExportID != 0 && existing.ExportID != rec.ID {
-			log.Printf("export %d: auto-cancel previous running export %d", rec.ID, existing.ExportID)
-			// cancelExportByID 内部会加 exportMu 锁，与 s.mu 无嵌套依赖，可安全调用
-			s.mu.Unlock()
-			s.cancelExportByID(existing.ExportID, "auto")
-			s.mu.Lock()
-		}
-	}
-	s.exports[pid] = &expState{Status: "running", Progress: 0, ExportID: rec.ID}
-	s.mu.Unlock()
-
-	// v5.15 P-07: 创建 per-export cancel channel，goroutine 启动时注册到 exportCancelChs map，
-	// defer 中删除条目（防止内存泄漏与重复 cancel 误命中已退出的 eid）。
 	cancelCh := make(chan struct{})
-	s.exportMu.Lock()
-	s.exportCancelChs[rec.ID] = cancelCh
-	s.exportMu.Unlock()
+	previous, active := s.activateExport(pid, rec.ID, cancelCh)
+	if !active {
+		_ = os.RemoveAll(cmdDir)
+		s.finalizeExportState(pid, rec.ID, "", "cancelled", ExportErrCancelled, "导出已被较新任务替换", 0)
+		c.JSON(http.StatusConflict, gin.H{"error": "导出已被较新任务替换", "export_id": rec.ID})
+		return
+	}
+	if previous != 0 {
+		s.cancelExportByID(previous, "auto")
+	}
 
 	// v3.8 P0-1: 修复 v3.7 P1-2 引入的回归——c.Request.Context() 在 handler
 	// 返回（ServeHTTP 结束）时即被取消，会导致 goroutine 内 ffmpeg 立即被 SIGKILL。
 	// v5.3: 改用 jobContext（父为 shutdownCtx），HTTP 返回不取消；优雅关闭时 BeginShutdown 取消。
-	totalSec := 0.0
-	for _, clp := range ec {
-		sp := clp.Speed
-		if sp <= 0 {
-			sp = 1
-		}
-		if clp.OutSec > clp.InSec {
-			totalSec += (clp.OutSec - clp.InSec) / sp
-		}
-	}
+	totalSec := media.ExportDurationSec(ec, fps)
 	thisExportID := rec.ID
 	startExportReady := make(chan struct{})
 	s.goBackground(func() {
@@ -3386,8 +3340,8 @@ func (s *server) export(c *gin.Context) {
 			if r := recover(); r != nil {
 				log.Printf("export %d panic: %v", thisExportID, r)
 				raw := truncateErr(fmt.Sprintf("导出异常崩溃: %v", r), maxExportLastErrorLen)
-				s.finalizeExportState(pid, thisExportID, "", "failed", ExportErrPanic, raw, s.getExportProgress(pid))
-				s.pubExportProgress(pid, thisExportID, "failed", s.getExportProgress(pid), "", 0, ExportErrPanic, friendlyExportErrMsg(ExportErrPanic, raw))
+				s.finalizeExportState(pid, thisExportID, "", "failed", ExportErrPanic, raw, s.exportTaskProgress(pid, thisExportID))
+				s.pubExportProgress(pid, thisExportID, "failed", s.exportTaskProgress(pid, thisExportID), "", 0, ExportErrPanic, friendlyExportErrMsg(ExportErrPanic, raw))
 			}
 		}()
 		// v5.3: 派生自 shutdownCtx，优雅关闭时取消以尽快结束 WaitBackground
@@ -3407,14 +3361,14 @@ func (s *server) export(c *gin.Context) {
 			if revalidateErr := s.revalidateExportSources(ctx, sources, ec, probeFn); revalidateErr != nil {
 				log.Printf("export %d background source validation failed: %v", thisExportID, revalidateErr)
 				if isCancelled() {
-					prog := s.getExportProgress(pid)
+					prog := s.exportTaskProgress(pid, thisExportID)
 					s.finalizeExportState(pid, thisExportID, "", "cancelled", ExportErrCancelled, "导出已取消", prog)
 					s.pubExportProgress(pid, thisExportID, "cancelled", prog, "", 0, ExportErrCancelled, "导出已取消")
 					return
 				}
 				raw := truncateErr(revalidateErr.Error(), maxExportLastErrorLen)
 				code, _ := classifyExportErr(revalidateErr, raw)
-				prog := s.getExportProgress(pid)
+				prog := s.exportTaskProgress(pid, thisExportID)
 				s.finalizeExportState(pid, thisExportID, "", "failed", code, raw, prog)
 				s.pubExportProgress(pid, thisExportID, "failed", prog, "", 0, code, friendlyExportErrMsg(code, raw))
 				return
@@ -3425,14 +3379,14 @@ func (s *server) export(c *gin.Context) {
 			if stageErr != nil {
 				log.Printf("export %d source staging failed: %v", thisExportID, stageErr)
 				if isCancelled() || errors.Is(stageErr, context.Canceled) {
-					prog := s.getExportProgress(pid)
+					prog := s.exportTaskProgress(pid, thisExportID)
 					s.finalizeExportState(pid, thisExportID, "", "cancelled", ExportErrCancelled, "导出已取消", prog)
 					s.pubExportProgress(pid, thisExportID, "cancelled", prog, "", 0, ExportErrCancelled, "导出已取消")
 					return
 				}
 				raw := truncateErr(stageErr.Error(), maxExportLastErrorLen)
 				code, _ := classifyExportErr(stageErr, raw)
-				prog := s.getExportProgress(pid)
+				prog := s.exportTaskProgress(pid, thisExportID)
 				s.finalizeExportState(pid, thisExportID, "", "failed", code, raw, prog)
 				s.pubExportProgress(pid, thisExportID, "failed", prog, "", 0, code, friendlyExportErrMsg(code, raw))
 				return
@@ -3456,7 +3410,7 @@ func (s *server) export(c *gin.Context) {
 			case <-timer.C:
 			}
 		}
-		err := media.RunWithRetry(3, func() error {
+		err := media.RunWithRetry(1+3, func() error {
 			if isCancelled() {
 				return context.Canceled
 			}
@@ -3478,7 +3432,7 @@ func (s *server) export(c *gin.Context) {
 			if attempt > 1 {
 				rc = attempt - 1
 			}
-			s.pubExportProgress(pid, thisExportID, "running", s.getExportProgress(pid), "", rc, "", "")
+			s.pubExportProgress(pid, thisExportID, "running", s.exportTaskProgress(pid, thisExportID), "", rc, "", "")
 			retryErr := s.runExport(ctx, pid, thisExportID, args, totalSec, cancelCh)
 			if retryErr != nil {
 				lastErrStr = retryErr.Error()
@@ -3489,7 +3443,7 @@ func (s *server) export(c *gin.Context) {
 		case "cancelled":
 			// cancelCh 关闭可能来自用户取消或 auto-cancel 顶替；具体 reason 已由 cancelExportByID 记录
 			log.Printf("export %d cancelled (cancelCh closed)\nargs: %v", thisExportID, args)
-			prog := s.getExportProgress(pid)
+			prog := s.exportTaskProgress(pid, thisExportID)
 			s.finalizeExportState(pid, thisExportID, "", "cancelled", ExportErrCancelled, "导出已取消", prog)
 			s.pubExportProgress(pid, thisExportID, "cancelled", prog, "", 0, ExportErrCancelled, "导出已取消")
 			return
@@ -3501,7 +3455,7 @@ func (s *server) export(c *gin.Context) {
 			if raw == "" {
 				raw = msg
 			}
-			prog := s.getExportProgress(pid)
+			prog := s.exportTaskProgress(pid, thisExportID)
 			s.finalizeExportState(pid, thisExportID, "", "failed", code, raw, prog)
 			s.pubExportProgress(pid, thisExportID, "failed", prog, "", 0, code, friendlyExportErrMsg(code, raw))
 			return
@@ -3620,30 +3574,25 @@ var allowedVideoCodecs = map[string]bool{
 // bitrateRe 校验导出码率格式：纯数字（单位 bps）或数字 + k/K/M/m 后缀（单位 kbps/Mbps）(F4 安全)。
 var bitrateRe = regexp.MustCompile(`^\d{1,9}[kKmM]?$`)
 
-// validBitrate 在格式合法基础上额外限制量级上限，避免极端值导致 ffmpeg 资源异常 (F4 安全)。
-// 上限：k 后缀 ≤ 1_000_000 kbps，M 后缀 ≤ 1_000 Mbps，无后缀 ≤ 1_000_000_000 bps（约 1 Gbps）。
-func validBitrate(s string) bool {
+// validBitrate 校验码率表示并按 bps 比较上下限。
+func validBitrate(s string, minBits, maxBits int64) bool {
 	if !bitrateRe.MatchString(s) {
 		return false
 	}
-	numStr := s
-	suffix := ""
-	if last := s[len(s)-1]; last == 'k' || last == 'K' || last == 'M' || last == 'm' {
-		numStr = s[:len(s)-1]
-		suffix = strings.ToLower(string(last))
-	}
-	n, err := strconv.Atoi(numStr)
-	if err != nil {
-		return false
-	}
+	suffix := s[len(s)-1]
+	multiplier := int64(1)
 	switch suffix {
-	case "k":
-		return n <= 1000000
-	case "m":
-		return n <= 1000
-	default:
-		return n <= 1000000000
+	case 'k', 'K':
+		multiplier = 1000
+	case 'm', 'M':
+		multiplier = 1000000
 	}
+	if multiplier > 1 {
+		s = s[:len(s)-1]
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	bits := n * multiplier
+	return err == nil && bits >= minBits && bits <= maxBits
 }
 
 func defaultBitrate(shortSide int) string {
@@ -3700,10 +3649,8 @@ func effectiveFPS(srcFps float64, fallback int) int {
 func aiPlanClipMeta(cl store.Clip, fallbackFPS int) llm.ClipMeta {
 	fps := effectiveFPS(float64(cl.FrameFPS), fallbackFPS)
 	meta := llm.ClipMeta{
-		ID:          cl.ID,
-		FrameLength: cl.OutFrame - cl.InFrame,
-		FrameFPS:    fps,
-		Speed:       cl.Speed,
+		ID: cl.ID, FrameLength: cl.OutFrame - cl.InFrame, FrameFPS: fps,
+		Speed: cl.Speed, FreezeDurationSec: cl.FreezeDurationSec,
 	}
 	meta.DurationSec = meta.PlaybackDurationSec()
 	return meta
@@ -3725,6 +3672,8 @@ func (s *server) listExportsHandler(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
 	}
+	s.exportFileMu.Lock()
+	defer s.exportFileMu.Unlock()
 	list, err := s.d.Store.ListExports(pid)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
@@ -3733,15 +3682,13 @@ func (s *server) listExportsHandler(c *gin.Context) {
 	for i := range list {
 		list[i].LastError = sanitizeClientError(list[i].LastError)
 	}
-	c.JSON(http.StatusOK, gin.H{"exports": list})
-}
-
-func (s *server) removeExportFile(file string) {
-	if file == "" {
+	deletions, err := s.d.Store.ListExportDeletions(pid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("list export deletions", err)})
 		return
 	}
-	rel := filepath.Clean(strings.TrimPrefix(file, "/files/"))
-	os.Remove(filepath.Join(s.d.DataDir, rel))
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{"exports": list, "deletions": deletions})
 }
 
 // exportBelongsToUser 校验 export 是否属于当前用户的某个项目。
@@ -3795,43 +3742,6 @@ func (s *server) cancelExportHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true, "export_id": eid, "status": "cancelled"})
 }
 
-func (s *server) deleteExportHandler(c *gin.Context) {
-	eid := pathIDFromParam(c, "eid")
-	e, ok := s.exportBelongsToUser(eid)
-	if !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "export not found"})
-		return
-	}
-	s.removeExportFile(e.File)
-	if err := s.d.Store.DeleteExport(eid); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"ok": true})
-}
-
-func (s *server) deleteAllExportsHandler(c *gin.Context) {
-	pid := pathID(c)
-	// 校验项目归属当前用户 (P1-3)
-	if _, ok := s.projectBelongsToUser(pid); !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
-		return
-	}
-	list, err := s.d.Store.ListExports(pid)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("list exports", err)})
-		return
-	}
-	for _, e := range list {
-		s.removeExportFile(e.File)
-	}
-	if err := s.d.Store.DeleteAllExports(pid); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"ok": true})
-}
-
 func (s *server) exportStatus(c *gin.Context) {
 	pid := pathID(c)
 	// 校验项目归属当前用户，防止枚举他人导出进度
@@ -3854,7 +3764,11 @@ func (s *server) exportStatus(c *gin.Context) {
 		// 这样前端刷新页面后仍能看到上次导出的最终状态（done/failed/cancelled），不会回到 idle。
 		// running 状态已被 RecoverStaleStatus 标记为 failed+interrupted，DB 中无 running 记录。
 		last, err := s.d.Store.GetLastExport(pid)
-		if err != nil || last == nil {
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("load export status", err)})
+			return
+		}
+		if last == nil {
 			c.JSON(http.StatusOK, gin.H{"status": "idle"})
 			return
 		}
@@ -3862,6 +3776,7 @@ func (s *server) exportStatus(c *gin.Context) {
 		c.JSON(http.StatusOK, expStateFromExport(last))
 		return
 	}
+	snapshot.ProjectID = pid
 	snapshot.LastError = sanitizeClientError(snapshot.LastError)
 	snapshot.ErrorMessage = friendlyExportErrMsg(snapshot.ErrorCode, snapshot.LastError)
 	c.JSON(http.StatusOK, snapshot)
@@ -3872,6 +3787,7 @@ func (s *server) exportStatus(c *gin.Context) {
 func expStateFromExport(e *store.Export) expState {
 	lastError := sanitizeClientError(e.LastError)
 	st := expState{
+		ProjectID:    e.ProjectID,
 		Status:       e.Status,
 		File:         e.File,
 		Progress:     e.Progress,
@@ -3913,10 +3829,23 @@ func friendlyExportErrMsg(code, lastError string) string {
 	return sanitizeClientError(lastError)
 }
 
-func (s *server) setExport(pid int64, st *expState) {
+// activateExport 发布状态前注册取消通道，较早准备完成的请求也不能接管较新的任务。
+func (s *server) activateExport(pid, eid int64, cancelCh chan struct{}) (previous int64, active bool) {
 	s.mu.Lock()
-	s.exports[pid] = st
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	if cur := s.exports[pid]; cur != nil {
+		if cur.ExportID >= eid {
+			return 0, false
+		}
+		if cur.Status == "running" {
+			previous = cur.ExportID
+		}
+	}
+	s.exportMu.Lock()
+	s.exportCancelChs[eid] = cancelCh
+	s.exportMu.Unlock()
+	s.exports[pid] = &expState{Status: "running", ExportID: eid}
+	return previous, true
 }
 
 // finalizeExportState v5.15 P-07: 统一终态更新入口（done/failed/cancelled 三态共用）。
@@ -3952,6 +3881,12 @@ func (s *server) finalizeSynchronousExportFailure(pid, expectedExportID int64, f
 
 func (s *server) finalizeExportStateWithPolicy(pid, expectedExportID int64, file, status, errorCode, errMsg string, progress float64, shouldReplace func(*expState) bool) {
 	clientErr := sanitizeClientError(errMsg)
+	// DB 终态更新（error_code/last_error/finished_at/progress）；last_error 截断防膨胀
+	finishedAt := time.Now().Format(time.RFC3339)
+	lastErr := truncateErr(clientErr, maxExportLastErrorLen)
+	if dbErr := s.d.Store.UpdateExportResult(expectedExportID, file, status, errorCode, lastErr, finishedAt, progress); dbErr != nil {
+		log.Printf("export %d: UpdateExportResult failed: %v", expectedExportID, dbErr)
+	}
 	// 内存更新（带 ExportID guard）
 	s.mu.Lock()
 	cur := s.exports[pid]
@@ -3965,36 +3900,50 @@ func (s *server) finalizeExportStateWithPolicy(pid, expectedExportID int64, file
 			expectedExportID, curID)
 	} else {
 		// ErrorMessage 使用友好文案；LastError 只保留脱敏后的技术详情。
+		retryCount := 0
+		if cur != nil && cur.ExportID == expectedExportID {
+			retryCount = cur.RetryCount
+		}
 		s.exports[pid] = &expState{
 			Status:       status,
 			File:         file,
 			Progress:     progress,
 			ExportID:     expectedExportID,
+			RetryCount:   retryCount,
 			ErrorCode:    errorCode,
 			ErrorMessage: friendlyExportErrMsg(errorCode, clientErr),
 			LastError:    clientErr,
 		}
 		s.mu.Unlock()
 	}
-	// DB 终态更新（error_code/last_error/finished_at/progress）；last_error 截断防膨胀
-	finishedAt := time.Now().Format(time.RFC3339)
-	lastErr := truncateErr(clientErr, maxExportLastErrorLen)
-	if dbErr := s.d.Store.UpdateExportResult(expectedExportID, file, status, errorCode, lastErr, finishedAt, progress); dbErr != nil {
-		log.Printf("export %d: UpdateExportResult failed: %v", expectedExportID, dbErr)
-	}
 }
 
-// getExportProgress 返回当前导出进度（0-1），用于重试时防止进度回跳（审核 P1）。
-func (s *server) getExportProgress(pid int64) float64 {
+// exportTaskProgress 只读取请求任务自己的进度，旧任务可用已持久化的值收尾。
+func (s *server) exportTaskProgress(pid, eid int64) float64 {
 	s.mu.Lock()
 	st := s.exports[pid]
-	if st == nil {
+	if st != nil && st.ExportID == eid {
+		progress := st.Progress
 		s.mu.Unlock()
-		return 0
+		return progress
 	}
-	progress := st.Progress
 	s.mu.Unlock()
-	return progress
+	if e, err := s.d.Store.GetExport(eid); err == nil && e != nil && e.ProjectID == pid {
+		return e.Progress
+	}
+	return 0
+}
+
+func (s *server) updateActiveExportProgress(pid, eid int64, progress float64, eta string) (int, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur := s.exports[pid]
+	if cur == nil || cur.ExportID != eid || cur.Status != "running" || progress < cur.Progress {
+		return 0, false
+	}
+	cur.Progress = progress
+	cur.ETA = eta
+	return cur.RetryCount, true
 }
 
 // runExport v5.21 TC-3: RunWithRetry 闭包内调用的导出执行入口。
@@ -4033,7 +3982,7 @@ func (s *server) runFFmpegWithProgress(ctx context.Context, pid, eid int64, args
 	// 崩溃恢复时前端可见最后进度；正常完成时由 finalizeExportState 写入终态 progress=1.0。
 	var lastPersistedProgress float64
 	lastPersistAt := time.Now()
-	persistProgress := func(p float64, eta string) {
+	persistProgress := func(p float64, eta string, retryCount int) {
 		if p-lastPersistedProgress < 0.05 && time.Since(lastPersistAt) < 10*time.Second {
 			return
 		}
@@ -4042,29 +3991,16 @@ func (s *server) runFFmpegWithProgress(ctx context.Context, pid, eid int64, args
 		}
 		lastPersistedProgress = p
 		lastPersistAt = time.Now()
-		// v5.16 P0-1: 与 DB 节流同节奏推送 WS 进度
-		rc := 0
-		s.mu.Lock()
-		if cur := s.exports[pid]; cur != nil && cur.ExportID == eid {
-			rc = cur.RetryCount
-		}
-		s.mu.Unlock()
-		s.pubExportProgress(pid, eid, "running", p, eta, rc, "", "")
+		s.pubExportProgress(pid, eid, "running", p, eta, retryCount, "", "")
 	}
 	// 解析 -progress 输出：每秒一组 key=value，最后一行 progress=continue/end
 	scanner := bufio.NewScanner(stdout)
 	var processedSec, speed float64
-	// v5.15.1: 使用标签 break——Go 的 select 内裸 break 只跳出 select 不跳出 for（P1 正确性）
-scanLoop:
 	for scanner.Scan() {
-		// 快速检测取消信号（cancelCh 已关闭），避免 ffmpeg stdout 阻塞读取导致取消响应延迟。
-		// 收到取消信号后主动跳出扫描循环，让 cmd.Wait 返回（cancel 端点会发送 SIGTERM/SIGKILL）。
+		// 取消后停止发布进度，同时让当前读取者排空 stdout 后再 Wait。
 		select {
 		case <-cancelCh:
-			log.Printf("export %d: cancel signal detected in progress loop, breaking scan", eid)
-			// 排空 stdout 防止 ffmpeg 因 SIGPIPE 异常退出（但不再解析进度）
-			go func() { _, _ = io.Copy(io.Discard, stdout) }()
-			break scanLoop
+			continue
 		default:
 		}
 		line := scanner.Text()
@@ -4082,10 +4018,6 @@ scanLoop:
 				if p > 0.99 {
 					p = 0.99
 				}
-				// 重试进度回跳防护：若当前已有更大进度（重试场景），不回退（审核 P1）
-				if cur := s.getExportProgress(pid); cur > p {
-					continue
-				}
 				eta := ""
 				if speed > 0 && processedSec < totalSec {
 					remaining := (totalSec - processedSec) / speed
@@ -4096,15 +4028,9 @@ scanLoop:
 						eta = "约 " + strconv.Itoa(secs/60) + " 分 " + strconv.Itoa(secs%60) + " 秒"
 					}
 				}
-				// 保留 RetryCount：进度更新勿抹掉重试计数（前端「第 N 次重试中…」）
-				rc := 0
-				s.mu.Lock()
-				if cur := s.exports[pid]; cur != nil && cur.ExportID == eid {
-					rc = cur.RetryCount
+				if retryCount, active := s.updateActiveExportProgress(pid, eid, p, eta); active {
+					persistProgress(p, eta, retryCount)
 				}
-				s.exports[pid] = &expState{Status: "running", Progress: p, ETA: eta, ExportID: eid, RetryCount: rc}
-				s.mu.Unlock()
-				persistProgress(p, eta)
 			}
 		}
 	}
@@ -4130,20 +4056,22 @@ func (s *server) serveFile(c *gin.Context) {
 		return
 	}
 	// 按路径前缀分发归属校验 (P1-1)：
-	// 使用原始 path 参数（路由通配符总是 / 分隔），不受 OS 路径分隔符影响。
+	// 按规范化后实际读取的路径分发，并统一 OS 路径分隔符。
 	// export/<id>.mp4 → exportBelongsToUser；proxy/strip/frames/waveform/<sid>... → source 所属项目校验；
 	// upload/... 保持现状（临时上传目录无归属概念）。
-	relSlash := strings.TrimPrefix(c.Param("path"), "/")
+	relSlash := filepath.ToSlash(rel)
 	segs := strings.SplitN(relSlash, "/", 3)
+	category := strings.ToLower(segs[0])
+	if category == "uploads" || category == "import-tasks" || category == "export-staging" || strings.HasPrefix(category, ".import-") {
+		// 上传原件和暂存产物不走通用文件路由。
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		return
+	}
 	// resolvedAbs 表示最终读盘的绝对路径，默认按 dataDir/<rel> 拼接（向后兼容未转移场景）。
 	// 对 proxy/strip/waveform 三类，若 DB 中 source 已记录转移后的路径，则使用 DB 路径 (v5.12.1 P0-1 修复)。
 	resolvedAbs := filepath.Join(s.d.DataDir, rel)
 	if len(segs) >= 2 {
-		switch segs[0] {
-		case "uploads":
-			// v5.0 P1-SEC-1：禁止经 /files/uploads/* 直读上传暂存文件（导入成功后会删，窗口期内无归属校验）
-			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
-			return
+		switch category {
 		case "export":
 			fname := strings.TrimSuffix(segs[1], ".mp4")
 			eid, err := strconv.ParseInt(fname, 10, 64)
@@ -4180,7 +4108,7 @@ func (s *server) serveFile(c *gin.Context) {
 			}
 			// v5.12.1 P0-1 修复：转移后的文件路径从 DB 读取，避免 serveFile 硬编码 DataDir 导致 404。
 			// 仅当 DB 中有对应路径时才覆盖 resolvedAbs；DB 路径为空时保持 dataDir/<rel> 兜底（新建未转移的源）。
-			switch segs[0] {
+			switch category {
 			case "proxy":
 				// proxy/<sid>.mp4 → src.ProxyPath；proxy/<sid>_480.mp4 → src.Proxy480
 				if strings.HasSuffix(segs[1], "_480.mp4") && src.Proxy480 != "" {
@@ -4824,22 +4752,25 @@ func (s *server) removeUnreferencedRelinkArtifacts(paths []string) {
 // removeUnreferencedRelinkArtifactsLocked 要求调用方已持有 relinkMu。
 // 重链提交路径需要把数据库更新与旧产物清理放在同一临界区，避免与旧任务清理交叉。
 func (s *server) removeUnreferencedRelinkArtifactsLocked(paths []string) {
+	if s.d.Store == nil {
+		return
+	}
+	candidates := make([]store.SourceCleanupPath, 0, len(paths))
 	for _, path := range paths {
-		if path == "" || !s.pathInAllowedDirs(path) {
-			continue
+		if path != "" && s.pathInAllowedDirs(path) {
+			candidates = append(candidates, store.SourceCleanupPath{Path: path})
 		}
-		refs, err := s.d.Store.CountSourcesByPath(path)
-		if err != nil {
-			log.Printf("relink: keep old artifact path=%s reason=reference_check_failed", path)
-			continue
-		}
-		if refs > 0 {
-			log.Printf("relink: keep shared old artifact path=%s refs=%d", path, refs)
-			continue
-		}
-		if err := os.RemoveAll(path); err != nil {
-			log.Printf("relink: remove old artifact failed path=%s: %v", path, err)
-		}
+	}
+	lease := s.d.Store.AcquireSourcePathWrite(candidates)
+	defer lease.Release()
+	for i := range candidates {
+		// Relink 旧产物中只有已确认的受管条带目录允许递归处理。
+		path := candidates[i].Path
+		candidates[i].IsDir = filepath.Base(filepath.Dir(path)) == "strip"
+	}
+	bound := bindSourceCleanupPaths(candidates, s.d.DataDir, s.d.ExternalStorageDirs)
+	if result := cleanupSourcePaths(s.d.Store, bound, s.d.DataDir, s.d.ExternalStorageDirs, nil); result.Pending || result.Protected {
+		log.Printf("relink: old artifacts retained reason=%s", result.Reason)
 	}
 }
 
@@ -5109,7 +5040,7 @@ func toTClips(clips []store.Clip) []timeline.TClip {
 			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS,
 			Speed: c.Speed, Volume: c.Volume, Muted: c.Muted,
 			Brightness: c.Brightness, Contrast: c.Contrast, Saturation: c.Saturation, Temperature: c.Temperature, Tint: c.Tint,
-			FadeInSec: c.FadeInSec, FadeOutSec: c.FadeOutSec, Reverse: c.Reverse}
+			FadeInSec: c.FadeInSec, FadeOutSec: c.FadeOutSec, Reverse: c.Reverse, FreezeDurationSec: c.FreezeDurationSec}
 	}
 	return out
 }
@@ -5121,7 +5052,7 @@ func toClipInputs(tcs []timeline.TClip) []store.ClipInput {
 			TX: c.TX, TY: c.TY, Scale: c.Scale, Rotation: c.Rotation, FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS,
 			Speed: c.Speed, Volume: c.Volume, Muted: c.Muted,
 			Brightness: c.Brightness, Contrast: c.Contrast, Saturation: c.Saturation, Temperature: c.Temperature, Tint: c.Tint,
-			FadeInSec: c.FadeInSec, FadeOutSec: c.FadeOutSec, Reverse: c.Reverse}
+			FadeInSec: c.FadeInSec, FadeOutSec: c.FadeOutSec, Reverse: c.Reverse, FreezeDurationSec: c.FreezeDurationSec}
 	}
 	return out
 }
@@ -5130,30 +5061,31 @@ func clipsToInputs(clips []store.Clip) []store.ClipInput {
 	out := make([]store.ClipInput, len(clips))
 	for i, c := range clips {
 		out[i] = store.ClipInput{
-			ID:          c.ID,
-			SourceID:    c.SourceID,
-			InFrame:     c.InFrame,
-			OutFrame:    c.OutFrame,
-			TX:          c.TX,
-			TY:          c.TY,
-			Scale:       c.Scale,
-			Rotation:    c.Rotation,
-			FitMode:     c.FitMode,
-			FlipH:       c.FlipH,
-			FlipV:       c.FlipV,
-			GroupID:     c.GroupID,
-			FrameFPS:    c.FrameFPS,
-			Speed:       c.Speed,
-			Volume:      c.Volume,
-			Muted:       c.Muted,
-			Brightness:  c.Brightness,
-			Contrast:    c.Contrast,
-			Saturation:  c.Saturation,
-			Temperature: c.Temperature,
-			Tint:        c.Tint,
-			FadeInSec:   c.FadeInSec,
-			FadeOutSec:  c.FadeOutSec,
-			Reverse:     c.Reverse,
+			ID:                c.ID,
+			SourceID:          c.SourceID,
+			InFrame:           c.InFrame,
+			OutFrame:          c.OutFrame,
+			TX:                c.TX,
+			TY:                c.TY,
+			Scale:             c.Scale,
+			Rotation:          c.Rotation,
+			FitMode:           c.FitMode,
+			FlipH:             c.FlipH,
+			FlipV:             c.FlipV,
+			GroupID:           c.GroupID,
+			FrameFPS:          c.FrameFPS,
+			Speed:             c.Speed,
+			Volume:            c.Volume,
+			Muted:             c.Muted,
+			Brightness:        c.Brightness,
+			Contrast:          c.Contrast,
+			Saturation:        c.Saturation,
+			Temperature:       c.Temperature,
+			Tint:              c.Tint,
+			FadeInSec:         c.FadeInSec,
+			FadeOutSec:        c.FadeOutSec,
+			Reverse:           c.Reverse,
+			FreezeDurationSec: c.FreezeDurationSec,
 		}
 	}
 	return out
@@ -5167,30 +5099,41 @@ var errClipNotFound = errors.New("clip not found")
 
 // editWithHistorySnapshot 同 editWithHistory，但额外返回编辑前的 clips 快照 (v4.4 P2-1)。
 // 消除 6 个结构编辑 handler 在调用前单独 ListClips 获取 before 的冗余 DB 往返。
-func (s *server) editWithHistorySnapshot(c *gin.Context, pid int64, fn func([]timeline.TClip) ([]timeline.TClip, error)) (after, before []store.Clip, err error) {
+func (s *server) editWithHistorySnapshot(c *gin.Context, pid int64, fn func([]timeline.TClip) ([]timeline.TClip, error), tails ...store.ClipEditTail) (after, before []store.Clip, err error) {
+	return s.editWithSplitsSnapshot(c, pid, func(clips []timeline.TClip, _ *timelineSplits) ([]timeline.TClip, error) {
+		return fn(clips)
+	}, tails...)
+}
+
+func (s *server) editWithSplitsSnapshot(c *gin.Context, pid int64, fn func([]timeline.TClip, *timelineSplits) ([]timeline.TClip, error), tails ...store.ClipEditTail) (after, before []store.Clip, err error) {
+
 	// 入口处续期会话锁，防止长编辑操作期间 TTL 过期被他人抢占 (H-1)
 	s.refreshSessionLock(c, pid)
 	// F4-conc 并发安全：用 Store.mu 串行化「读 clips → 内存变换 → 事务写回」整段临界区，
 	// 防止同项目并发两次编辑读到相同片段列表、各自变换后最后一次写覆盖前一次
 	// （丢失更新 / 片段状态撕裂）。原仅 group_new/group_duplicate 在外层包裹 WithLock，
 	// 其余编辑入口未串行化；此处集中到 editWithHistory 内部，使全部编辑入口获得一致语义。
-	if err = s.d.Store.WithLock(func() error {
+	if err = s.withEditLock(c, pid, func() error {
 		cs, lerr := s.d.Store.ListClips(pid)
 		if lerr != nil {
-			return lerr
+			return fmt.Errorf("%w: %w", errEditStorage, lerr)
 		}
 		before = cs // 捕获编辑前快照（锁内，比锁外读更一致）
 		tcs := toTClips(cs)
-		result, ferr := fn(tcs)
+		var splits timelineSplits
+		result, ferr := fn(tcs, &splits)
 		if ferr != nil {
 			return ferr
 		}
-		// 事务化推送快照并替换片段，避免二者中间失败导致状态不一致 (M-3)
-		if perr := s.d.Store.PushHistoryAndReplaceTx(pid, toClipInputs(result)); perr != nil {
-			return perr
+		ctx := context.Background()
+		if c.Request != nil {
+			ctx = c.Request.Context()
 		}
-		after, lerr = s.d.Store.ListClips(pid)
-		return lerr
+		after, lerr = splits.save(ctx, s.d.Store, pid, result, tails...)
+		if lerr != nil {
+			return fmt.Errorf("%w: %w", errEditStorage, lerr)
+		}
+		return nil
 	}); err != nil {
 		return nil, nil, err
 	}
@@ -5339,57 +5282,25 @@ func (s *server) splitHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
-	// v4.4 P2-1: editWithHistorySnapshot 在锁内捕获 before 快照，消除锁外 ListClips 的 TOCTOU 窗口
-	clips, before, err := s.editWithHistorySnapshot(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-		return timeline.Split(tcs, body.ClipID, body.Offset)
-	})
-	// 获取原片段的 frame_fps 和 speed 用于关键帧时间换算 (M-2)
-	// 从 editWithHistory 返回的 clips 查找（左半保留原 ID），避免二次 ListClips 调用
-	var origFPS float64
-	var origSpeed float64
-	for _, cl := range clips {
-		if cl.ID == body.ClipID {
-			origFPS = float64(cl.FrameFPS)
-			origSpeed = cl.Speed
-			break
+	clips, before, err := s.editWithSplitsSnapshot(c, pid, func(tcs []timeline.TClip, splits *timelineSplits) ([]timeline.TClip, error) {
+		index := slices.IndexFunc(tcs, func(clip timeline.TClip) bool { return clip.ID == body.ClipID })
+		if index < 0 {
+			return nil, errClipNotFound
 		}
-	}
+		fps, err := s.clipFrameFPS(tcs[index])
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", errEditStorage, err)
+		}
+		return splits.apply(tcs, index, body.Offset, fps)
+	})
+
 	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
+		if !writeHistoryFenceError(c, err) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": sanitizeClientError(err.Error())})
+		}
 		return
 	}
-	// 转移关键帧到右半片段 (M-2)，事务化避免部分转移 (P1-后端3)
-	// 关键帧 time_sec 是时间线坐标（已除 speed），splitTimeSec 也需用时间线坐标。
-	// 左半保留原 ID，关键帧 time_sec < splitTimeSec 的留在左半（split 点本身归 right）
-	// 右半获得新 ID，关键帧 time_sec >= splitTimeSec 的移到右半并调整时间
-	// 片段已分割成功（事务已提交无法回滚），关键帧转移失败时记录错误并返回 500 (T3)
-	if origFPS > 0 {
-		// speed≠1 时 body.Offset 是源帧号，需除以 fps*speed 得到时间线秒数 (与 freezeHandler 一致)
-		speed := origSpeed
-		if speed <= 0 {
-			speed = 1.0
-		}
-		splitTimeSec := float64(body.Offset) / float64(origFPS*speed)
-		// 找到右半片段的新 ID（原片段后面的那个）
-		for i, cl := range clips {
-			if cl.ID == body.ClipID && i+1 < len(clips) {
-				rightID := clips[i+1].ID
-				if err := s.d.Store.TransferKeyframesTx(body.ClipID, rightID,
-					func(kf store.Keyframe) bool { return kf.TimeSec >= splitTimeSec },
-					func(kf store.Keyframe) float64 { return kf.TimeSec - splitTimeSec },
-				); err != nil {
-					// P0-6 v3.7 R3: 片段已分割成功（事务已提交），关键帧转移失败不能再回滚。
-					// 改为返回 200 + warning 字段，前端提示"操作成功但关键帧转移部分失败"并刷新状态，
-					// 避免前端收到 500 不刷新导致前后端状态永久不一致。
-					log.Printf("split clip %d transfer keyframes to %d failed: %v", body.ClipID, rightID, err)
-					s.logActionSnapshot(c, pid, "split", body.ClipID, mustJSON(map[string]any{"offset": body.Offset}), clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
-					c.JSON(200, gin.H{"clips": clips, "warning": "keyframe transfer failed"})
-					return
-				}
-				break
-			}
-		}
-	}
+
 	s.logActionSnapshot(c, pid, "split", body.ClipID, mustJSON(map[string]any{"offset": body.Offset}), clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
 	c.JSON(200, gin.H{"clips": clips})
 }
@@ -5406,6 +5317,9 @@ func (s *server) deleteHandler(c *gin.Context) {
 		return timeline.Delete(tcs, cid)
 	})
 	if err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -5510,83 +5424,20 @@ func (s *server) storageHandler(c *gin.Context) {
 				c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 				return
 			}
-			// P1-6 修复：不再静默吞掉 OrphanSources 错误，返回 500 便于排查
-			orphans, err := s.d.Store.OrphanSources(pid)
+			orphans, receipts, err := s.d.Store.OrphansAndCleanupReceipts(pid)
 			if err != nil {
-				log.Printf("storageHandler OrphanSources(pid=%d): %v", pid, err)
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list orphan sources"})
+				c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("list orphan cleanup receipts", err)})
 				return
 			}
 			if orphans == nil {
 				orphans = []store.Source{}
 			}
 			resp["orphans"] = orphans
+			resp["orphan_cleanup"] = receipts
+			c.Header("Cache-Control", "no-store")
 		}
 	}
 	c.JSON(200, resp)
-}
-
-// deleteOrphanSourceHandler 删除指定孤儿源（无 clip 引用的源）及其磁盘文件 (切片42)。
-// 对抗性审核 P0-5/P1-1 修复：
-// - 原子校验：DELETE SQL 带全局 NOT EXISTS (SELECT source_id FROM clips) 防并发引用
-// - 级联磁盘清理：删除 path/proxy_path/proxy480/strip_dir/waveform_path 五个路径
-// - 文件不存在不阻塞（DB 删除成功即可）
-// - projectBelongsToUser 鉴权防越权
-// - P0-1 修复：跨项目文件共享保护（DuplicateSourceToProject 复制路径不复制物理文件）
-// - P1-2 修复：路径穿越校验，防止清理越界
-func (s *server) deleteOrphanSourceHandler(c *gin.Context) {
-	pid := pathID(c)
-	// 校验项目归属当前用户，防越权操作他人项目 (P1)
-	if _, ok := s.projectBelongsToUser(pid); !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
-		return
-	}
-	s.importLifecycleMu.Lock()
-	defer s.importLifecycleMu.Unlock()
-	s.refreshSessionLock(c, pid)
-	sid := pathIDFromParam(c, "sid")
-	// 先确认 Source 存在且归属当前项目；cleanup 不使用这个锁外快照，
-	// 而由 Store 在生命周期锁内重新读取删除前的当前 Source。
-	src, err := s.d.Store.GetSource(sid)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "source not found"})
-		return
-	}
-	if src.ProjectID != pid {
-		c.JSON(http.StatusNotFound, gin.H{"error": "source not found"})
-		return
-	}
-	if !s.cancelImportTasks([]int64{sid}, 0) {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "source import is still running"})
-		return
-	}
-	// 原子删除：Store 在路径写 lease + Store.mu 边界内写入 manifest 并删除 Source；
-	// 返回后 Store.mu 已释放，物理文件 cleanup 在 lease 内执行。
-	deleted, batch, err := s.d.Store.DeleteOrphanSourceWithCleanup(sid, pid)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "source not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("delete orphan source", err)})
-		return
-	}
-	if !deleted {
-		// 并发引用：source 已被 clip 引用，不能删
-		c.JSON(http.StatusConflict, gin.H{"error": "source is referenced by clips, cannot delete"})
-		return
-	}
-	cleanupPending := false
-	cleanupProtected := false
-	if batch != nil {
-		for _, manifest := range batch.Manifests {
-			result := executeSourceCleanupManifest(s.d.Store, manifest, s.d.DataDir, s.d.ExternalStorageDirs, batch.Lease)
-			cleanupPending = cleanupPending || result.Pending
-			cleanupProtected = cleanupProtected || result.Protected
-		}
-		batch.Release()
-	}
-	c.JSON(http.StatusOK, gin.H{"ok": true, "cleanup_status": sourceCleanupStatus(cleanupPending, cleanupProtected), "cleanup_pending": cleanupPending, "cleanup_protected": cleanupProtected})
 }
 
 // v5.10: 存储配额管理 — 分类统计详情 + 手动清理触发 + 自动清理钩子
@@ -5669,15 +5520,21 @@ func (s *server) storageDetailsHandler(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("storage details", err)})
 		return
 	}
+	pendingTransfers, pendingErr := s.d.Store.PendingStorageTransfers()
+	if pendingErr != nil {
+		c.JSON(500, gin.H{"error": "读取存储恢复状态失败"})
+		return
+	}
 	resp := gin.H{
-		"total_bytes":             usage.Total,
-		"free_bytes":              usage.Free,
-		"disk_total_bytes":        usage.TotalDisk,
-		"by_category":             usage.ByCategory,
-		"count_by_category":       usage.CountByCat,
-		"storage_quota_bytes":     s.d.StorageQuotaBytes,
-		"min_free_bytes":          s.d.MinFreeBytes,
-		"cleanup_threshold_bytes": s.d.CleanupThresholdBytes,
+		"transfer_recovery_pending": len(pendingTransfers),
+		"total_bytes":               usage.Total,
+		"free_bytes":                usage.Free,
+		"disk_total_bytes":          usage.TotalDisk,
+		"by_category":               usage.ByCategory,
+		"count_by_category":         usage.CountByCat,
+		"storage_quota_bytes":       s.d.StorageQuotaBytes,
+		"min_free_bytes":            s.d.MinFreeBytes,
+		"cleanup_threshold_bytes":   s.d.CleanupThresholdBytes,
 		// v5.11: 磁盘空间告警字段（前端 DiskAlertBanner 据此渲染）
 		"disk_alert_threshold_bytes": s.d.DiskAlertThresholdBytes,
 		"disk_free_low":              diskstat.IsDiskFreeLow(s.d.DataDir, s.d.DiskAlertThresholdBytes),
@@ -5700,9 +5557,12 @@ func (s *server) storageDetailsHandler(c *gin.Context) {
 func (s *server) storageCleanupHandler(c *gin.Context) {
 	var body struct {
 		TargetGB *int64 `json:"target_gb"`
+		Confirm  bool   `json:"confirm"`
 	}
-	// 允许空 body：使用 ShouldBindJSON 不自动写 400 响应
-	_ = c.ShouldBindJSON(&body)
+	if c.ShouldBindJSON(&body) != nil || !body.Confirm {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请确认永久清理无引用的文件"})
+		return
+	}
 
 	cleanupThreshold := s.d.CleanupThresholdBytes
 	if body.TargetGB != nil && *body.TargetGB > 0 {
@@ -5727,7 +5587,7 @@ func (s *server) storageCleanupHandler(c *gin.Context) {
 		CleanupThresholdBytes: cleanupThreshold,
 		// v5.10.1: cleanup.Config.StorageQuotaBytes 字段已删除（Run() 从未引用，死代码）。
 		// 配额由 api.Deps.StorageQuotaBytes 在 storage stats 端点单独报告。
-		ShouldDelete: s.shouldDeleteCleanupFile,
+		Remove: s.removeCleanupFile,
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Minute)
 	defer cancel()
@@ -5759,6 +5619,9 @@ func (s *server) tryRunCleanup(ctx context.Context, cfg cleanup.Config, reason s
 		return &cleanup.Result{Skipped: true, Reason: "already running"}, nil
 	}
 	defer s.cleanupMu.Unlock()
+	if cfg.Remove == nil {
+		cfg.Remove = s.removeCleanupFile
+	}
 	return cleanup.Run(ctx, cfg)
 }
 
@@ -5775,220 +5638,12 @@ func (s *server) tryRunCleanup(ctx context.Context, cfg cleanup.Config, reason s
 //   - P1-doc-1: allowedCategory 对齐规格文档 4 类（proxy|strip|waveform|frames），不含 file_frames
 //   - P1-be-1: target_dir 校验使用 EvalSymlinks 解析后比较，并要求在 ExternalStorageDirs 白名单内
 //   - P1-be-2: 串行化保护（transferMu 互斥锁），与 cleanupMu 模式一致
-//   - P1-be-3: copyFile 添加 Sync + Close 错误检查，跨磁盘大文件转移避免丢数据
-//   - P0-5: updateSourcePathsAfterTransfer 事务化（TransferSourcePathsTx 自有锁序）
+//   - 文件和目录完整校验后发布，数据库切换与恢复记录在同一事务提交
 //   - 响应体新增 updated_sources / db_update_error 字段（对齐规格文档 §2.4）
 //
 // 请求体：{"category":"proxy|strip|waveform|frames", "target_dir":"/path/to/hdd"}
 // 响应体：{"transferred_files":N, "transferred_bytes":M, "failed_files":[...], "updated_sources":K, "db_update_error":false}
-func (s *server) storageTransferHandler(c *gin.Context) {
-	var body struct {
-		Category  string `json:"category"`
-		TargetDir string `json:"target_dir"`
-	}
-	if err := c.BindJSON(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
-		return
-	}
-	// P1-doc-1 修复：allowedCategory 对齐规格文档 4 类（不含 file_frames）。
-	// file_frames 是「未导入文件的帧预览」，不属于 source 元数据，转移意义不大；保留 frames（项目内帧截图）。
-	allowedCategory := map[string]bool{
-		diskstat.CategoryProxy: true, diskstat.CategoryStrip: true,
-		diskstat.CategoryWaveform: true, diskstat.CategoryFrames: true,
-	}
-	if !allowedCategory[body.Category] {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid category (allowed: proxy/strip/waveform/frames)"})
-		return
-	}
-	// 校验 target_dir：必须是绝对路径
-	if !filepath.IsAbs(body.TargetDir) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "target_dir must be absolute path"})
-		return
-	}
-	// 校验 target_dir：不能在 dataDir 之内（否则转移后文件仍计入 dataDir 占用）
-	// 规格文档 §2.4：使用 EvalSymlinks 解析后比较，避免符号链接绕过校验
-	dataDirReal, err := filepath.EvalSymlinks(s.d.DataDir)
-	if err != nil {
-		dataDirReal, _ = filepath.Abs(s.d.DataDir)
-	}
-	targetAbs, err := filepath.Abs(body.TargetDir)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid target_dir"})
-		return
-	}
-	// EvalSymlinks 解析 target_dir（不存在时回退到 filepath.Abs）
-	targetReal, terr := filepath.EvalSymlinks(targetAbs)
-	if terr != nil {
-		targetReal = targetAbs // 目录可能尚不存在，回退到 abs 路径
-	}
-	if isPathWithinDir(targetReal, dataDirReal) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "target_dir must not be inside data_dir"})
-		return
-	}
-	// P1-be-1 修复：target_dir 必须在 ExternalStorageDirs 白名单内（防任意系统目录写入）。
-	// 白名单为空时 fail-closed；转移是写入外部路径的高风险操作，不能因未配置而放行任意绝对路径。
-	// 推荐部署：配置 ExternalStorageDirs 列出允许转移的目标目录（如 HDD 挂载点）。
-	// v5.13 P2-2: 提取为 pathInExternalDirsOnly 纯函数（与 pathInAllowedDirs 区别：仅校验白名单不含 DataDir）
-	if len(s.d.ExternalStorageDirs) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "external_storage_dirs whitelist is required"})
-		return
-	}
-	if !pathInExternalDirsOnly(targetReal, s.d.ExternalStorageDirs) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "target_dir not in external_storage_dirs whitelist"})
-		return
-	}
-	// P1-be-2 修复：transferMu 互斥锁串行化，避免并发转移冲突（与 cleanupMu 模式一致）。
-	// TryLock 失败时返回 409 + skipped:true，避免长时间阻塞用户请求。
-	if !s.transferMu.TryLock() {
-		c.JSON(http.StatusConflict, gin.H{"error": "transfer already running", "skipped": true})
-		return
-	}
-	defer s.transferMu.Unlock()
-	// 导入任务最终发布/清理期间不允许转移读取同一批产物。
-	s.importArtifactMu.Lock()
-	defer s.importArtifactMu.Unlock()
-	// v5.13 P2-5: 创建本次转移的取消信号 channel，存入 server.transferCancelCh 供 cancel 端点访问。
-	// 在 transferMu 持有期间创建，保证同一时刻只有一个活跃 transferCancelCh。
-	// transferCancelMu 仅保护 channel 字段读写，不保护 Walk 循环（Walk 用本地 ch 引用避免锁竞争）。
-	cancelCh := make(chan struct{})
-	s.transferCancelMu.Lock()
-	s.transferCancelCh = cancelCh
-	s.transferCancelMu.Unlock()
-	// defer 顺序：先清理 transferCancelCh（让 cancel 端点返回 409），再释放 transferMu（允许下次转移）
-	defer func() {
-		s.transferCancelMu.Lock()
-		// 仅当仍是本次 channel 时才清空，避免覆盖下一次转移的 channel（虽然 defer 在 transferMu Unlock 前执行，理论不会发生）
-		if s.transferCancelCh == cancelCh {
-			s.transferCancelCh = nil
-		}
-		s.transferCancelMu.Unlock()
-	}()
-	// v5.13 P3-1: 转移开始时间，用于结束时输出 elapsed_ms 结构化日志
-	transferStart := time.Now()
-	// 创建 target_dir/<category>/ 子目录
-	dstCategoryDir := filepath.Join(targetAbs, body.Category)
-	if err := ensureDir(dstCategoryDir); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("create target dir", err)})
-		return
-	}
-	// 遍历 dataDir/<category>/ 下所有文件，逐个 os.Rename 到 target_dir/<category>/
-	srcCategoryDir := filepath.Join(dataDirReal, body.Category)
-	// 源目录不存在时直接返回 0（不是错误：用户可能误触发）
-	if _, err := os.Stat(srcCategoryDir); err != nil {
-		c.JSON(http.StatusOK, gin.H{
-			"transferred_files": 0,
-			"transferred_bytes": 0,
-			"failed_files":      []string{},
-			"updated_sources":   0,
-			"db_update_error":   false,
-		})
-		return
-	}
-	type transferResult struct {
-		TransferredFiles     int      `json:"transferred_files"`
-		TransferredBytes     int64    `json:"transferred_bytes"`
-		FailedFiles          []string `json:"failed_files"`
-		FailedFilesTruncated int      `json:"failed_files_truncated"`
-		UpdatedSources       int      `json:"updated_sources"`
-		DBUpdateError        bool     `json:"db_update_error"`
-	}
-	// v5.12.2 P2 修复：failed_files 数组上限，防 10 万级文件批量失败导致响应体过大（>10MB）
-	const maxFailedFiles = 1000
-	result := transferResult{FailedFiles: []string{}}
-	appendFailed := func(path string) {
-		if len(result.FailedFiles) < maxFailedFiles {
-			result.FailedFiles = append(result.FailedFiles, path)
-		} else {
-			result.FailedFilesTruncated++
-		}
-	}
-	// 记录已转移文件的原路径→新路径映射，用于后续 DB 更新
-	var mappings []transferPathMapping
-
-	walkErr := filepath.Walk(srcCategoryDir, func(path string, info os.FileInfo, err error) error {
-		// v5.13 P2-5: 检查取消信号，收到信号立即停止遍历（filepath.SkipAll 跳过剩余文件）
-		// 使用本地 cancelCh 引用避免每次循环都加锁（cancel 端点 close 后此 case 立即触发）
-		select {
-		case <-cancelCh:
-			return filepath.SkipAll
-		default:
-		}
-		if err != nil {
-			// 单个文件访问错误不中断，记录到 failed_files
-			appendFailed(path)
-			return nil
-		}
-		if info == nil || info.IsDir() {
-			return nil
-		}
-		if s.d.TransferFileHook != nil {
-			s.d.TransferFileHook(path)
-		}
-		// 计算目标路径：保持相对 srcCategoryDir 的子目录结构
-		rel, relErr := filepath.Rel(srcCategoryDir, path)
-		if relErr != nil {
-			appendFailed(path)
-			return nil
-		}
-		dstPath := filepath.Join(dstCategoryDir, rel)
-		// 确保目标子目录存在
-		if err := ensureDir(filepath.Dir(dstPath)); err != nil {
-			appendFailed(path)
-			return nil
-		}
-		// 尝试 os.Rename（同磁盘快速）；跨磁盘失败时回退 copy+delete
-		if renameErr := os.Rename(path, dstPath); renameErr != nil {
-			// v5.13 P2-3: 仅跨设备错误 (EXDEV) 时 fallback copy+delete；
-			// 其他错误（权限不足/目标已存在/磁盘满等）直接 appendFailed 避免无效 IO 与日志噪声。
-			if !shouldFallbackToCopy(renameErr) {
-				log.Printf("storageTransfer: rename failed (non-EXDEV, skip copy fallback): %s -> %s: %v",
-					path, dstPath, renameErr)
-				appendFailed(path)
-				return nil
-			}
-			// EXDEV: 跨设备错误，回退 copy+delete
-			if copyErr := copyFile(path, dstPath); copyErr != nil {
-				log.Printf("storageTransfer: rename+copy failed for %s -> %s: rename=%v copy=%v",
-					path, dstPath, renameErr, copyErr)
-				appendFailed(path)
-				return nil
-			}
-			// copy 成功后删除源文件
-			// v5.12.2 P1 修复：copy 成功但 Remove 失败时，源文件未释放空间，不应计入成功，
-			// 也不应更新 DB 路径（保持 DB 与 dataDir 一致，避免后续 cleanup 误删新路径文件）。
-			if rmErr := os.Remove(path); rmErr != nil {
-				log.Printf("storageTransfer: copy succeeded but source remove failed: %s: %v", path, rmErr)
-				appendFailed(path + " (copied but source remove failed)")
-				return nil
-			}
-		}
-		result.TransferredFiles++
-		result.TransferredBytes += info.Size()
-		mappings = append(mappings, transferPathMapping{oldPath: path, newPath: dstPath})
-		return nil
-	})
-	if walkErr != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("walk source dir", walkErr), "result": result})
-		return
-	}
-	// 更新 DB：proxy/strip/waveform 三类的 source 路径需更新（frames 与 source 无关，跳过）
-	// P0-5 修复：使用事务化更新（TransferSourcePathsTx 自行取得 path lease 和 Store.mu）
-	if body.Category == diskstat.CategoryProxy || body.Category == diskstat.CategoryStrip || body.Category == diskstat.CategoryWaveform {
-		updated, dbErr := s.updateSourcePathsAfterTransfer(body.Category, mappings)
-		result.UpdatedSources = updated
-		if dbErr != nil {
-			result.DBUpdateError = true
-		}
-	}
-	// v5.13 P3-1: 结构化日志 key=value 格式（ELK/Loki 友好，便于告警与解析）
-	// 字段：category / target / transferred / failed / failed_truncated / updated / db_error / elapsed_ms
-	// elapsed_ms 用 time.Since(transferStart).Milliseconds() 精确到毫秒
-	log.Printf("storage_transfer category=%s target=%s transferred=%d failed=%d failed_truncated=%d updated=%d db_error=%t elapsed_ms=%d",
-		body.Category, targetAbs, result.TransferredFiles, len(result.FailedFiles),
-		result.FailedFilesTruncated, result.UpdatedSources, result.DBUpdateError,
-		time.Since(transferStart).Milliseconds())
-	c.JSON(http.StatusOK, result)
-}
+func (s *server) storageTransferHandler(c *gin.Context) { s.transferStorage(c) }
 
 // storageTransferCancelHandler v5.13 P2-5: 用户主动取消进行中的转移任务。
 //
@@ -6007,198 +5662,117 @@ func (s *server) storageTransferHandler(c *gin.Context) {
 //   - 多次 cancel 幂等：channel 已关闭时再次 cancel 返回 200（不重复 close 避免 panic）
 //   - cancel 与 transfer 入口互不阻塞（cancel 不获取 transferMu，避免长时间阻塞用户请求）
 func (s *server) storageTransferCancelHandler(c *gin.Context) {
+	var body struct {
+		OperationID string `json:"operation_id"`
+	}
+	_ = c.ShouldBindJSON(&body)
+	if len(body.OperationID) > 128 {
+		c.JSON(400, gin.H{"error": "invalid operation id"})
+		return
+	}
 	s.transferCancelMu.Lock()
 	defer s.transferCancelMu.Unlock()
+	id := body.OperationID
+	if id == "" {
+		id = s.transferOperationID
+	}
+	// 带操作 ID 的取消允许发生在类别间，并持久化防止重启或迟到请求重新启动后续类别。
+	if id != "" {
+		if err := s.d.Store.CancelStorageTransferOperation(id); err != nil {
+			c.JSON(500, gin.H{"error": "取消状态未能保存"})
+			return
+		}
+	}
 	if s.transferCancelCh == nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "no transfer in progress"})
+		if id != "" {
+			c.JSON(200, gin.H{"ok": true, "canceled": true})
+			return
+		}
+		c.JSON(409, gin.H{"error": "no transfer in progress"})
+		return
+	}
+	if body.OperationID != "" && body.OperationID != s.transferOperationID {
+		c.JSON(200, gin.H{"ok": true, "canceled": true})
 		return
 	}
 	select {
 	case <-s.transferCancelCh:
-		// channel 已关闭：cancel 幂等，仍返回 200（用户感知一致）
 	default:
 		close(s.transferCancelCh)
 	}
-	c.JSON(http.StatusOK, gin.H{"ok": true, "canceled": true})
+	c.JSON(200, gin.H{"ok": true, "canceled": true})
 }
 
-// transferPathMapping 记录转移文件的原路径→新路径映射，用于 DB 更新 (v5.12 P-06)。
-type transferPathMapping struct {
-	oldPath string
-	newPath string
-}
-
-// copyFile 复制文件内容（跨磁盘转移时的 fallback）。
-// 使用 io.Copy 流式复制避免大文件占用内存；目标文件权限与源文件一致。
-// v5.12.1 P1-be-3 修复：添加 Sync + Close 错误检查，跨磁盘大文件转移避免丢数据。
-// 原实现仅 io.Copy 后 return nil，未 Sync 也未检查 Close 错误，可能导致：
-//   - 内核页缓存未刷盘，跨设备故障时丢失数据
-//   - Close 错误（如磁盘满）被 defer 静默吞掉，UI 误以为转移成功
-func copyFile(src, dst string) error {
-	srcFile, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer srcFile.Close()
-	srcInfo, err := srcFile.Stat()
-	if err != nil {
-		return err
-	}
-	dstFile, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, srcInfo.Mode())
-	if err != nil {
-		return err
-	}
-	// 不用 defer dstFile.Close()：需在 Sync 后显式 Close 并检查错误
-	written, err := io.Copy(dstFile, srcFile)
-	if err != nil {
-		_ = dstFile.Close()
-		return fmt.Errorf("copy bytes: %w", err)
-	}
-	// Sync 刷盘到磁盘（非页缓存），跨设备故障时确保数据已落盘
-	if err := dstFile.Sync(); err != nil {
-		_ = dstFile.Close()
-		return fmt.Errorf("sync dst: %w", err)
-	}
-	if err := dstFile.Close(); err != nil {
-		return fmt.Errorf("close dst: %w", err)
-	}
-	// 校验写入字节数与源文件大小一致（防止 io.Copy 静默截断）
-	if written != srcInfo.Size() {
-		return fmt.Errorf("copy size mismatch: written=%d, want=%d", written, srcInfo.Size())
-	}
-	return nil
-}
-
-// updateSourcePathsAfterTransfer 更新 DB 中 source 的 proxy_path/proxy480/strip_dir/waveform_path (v5.12 P-06 + v5.12.1 P0 修复)。
-// 遍历转移文件列表，对每个文件路径匹配 DB 中的 source 记录，收集到 TransferPathUpdate 列表，
-// 然后用 TransferSourcePathsTx 一次性事务化更新（P0-5 修复：避免逐字段独立提交导致部分更新）。
-// 事务方法自行取得 path lease 和 Store.mu，避免与 cleanup 的写 lease 形成反向锁序。
-//
-// v5.12.1 P0-3 修复：strip 路径匹配使用前缀匹配（m.oldPath 是文件，src.StripDir 是目录，== 比较永远 false）。
-// v5.12.1 P1-5 修复：proxy 改用 UpdateSourceProxyPath（仅更新 proxy_path 一列），不再覆盖 duration_sec/status。
-// v5.12.1 需求/UI P1-1 修复：proxy480 文件转移后也更新 DB 的 proxy480 字段（_480.mp4 后缀匹配）。
-//
-// 返回：成功更新的 source 路径数量（事务 COMMIT 后统计）；DB 错误时返回 0 + error。
-func (s *server) updateSourcePathsAfterTransfer(category string, mappings []transferPathMapping) (int, error) {
-	if len(mappings) == 0 {
-		return 0, nil
-	}
-	sources, err := s.d.Store.ListAllSources()
-	if err != nil {
-		log.Printf("updateSourcePathsAfterTransfer: ListAllSources error: %v (skip DB update)", err)
-		return 0, err
-	}
-	// 收集所有需要更新的 (sourceID, field, newPath) 元组
-	var updates []store.TransferPathUpdate
-	for _, m := range mappings {
-		for _, src := range sources {
-			switch category {
-			case diskstat.CategoryProxy:
-				// proxy/<sid>.mp4 → src.ProxyPath；proxy/<sid>_480.mp4 → src.Proxy480
-				// 通过 m.oldPath 后缀区分（转移时记录的是完整文件路径）
-				if strings.HasSuffix(m.oldPath, "_480.mp4") {
-					// P1-1 修复：proxy480 DB 路径未在转移时更新 → 前端预览 404
-					if src.Proxy480 == m.oldPath {
-						updates = append(updates, store.TransferPathUpdate{
-							SourceID: src.ID, Field: "proxy480", NewPath: m.newPath,
-						})
-					}
-				} else {
-					// P1-5 修复：用 UpdateSourceProxyPath 仅更新 proxy_path 一列，避免覆盖 duration_sec/status
-					if src.ProxyPath == m.oldPath {
-						updates = append(updates, store.TransferPathUpdate{
-							SourceID: src.ID, Field: "proxy_path", NewPath: m.newPath,
-						})
-					}
-				}
-			case diskstat.CategoryStrip:
-				// P0-3 修复：strip 路径匹配使用前缀匹配。
-				// m.oldPath 是文件路径（如 dataDir/strip/<sid>/strip_001.jpg）；
-				// src.StripDir 是目录路径（如 dataDir/strip/<sid>）。
-				// v5.12 用 == 比较目录与文件路径，永远 false，导致 UpdateSourceStripDir 从不执行。
-				// v5.12.1 改用前缀匹配：m.oldPath 必须以 src.StripDir + 分隔符 开头。
-				if src.StripDir != "" && strings.HasPrefix(m.oldPath, src.StripDir+string(filepath.Separator)) {
-					// 转移到新目录：保留文件名，新 StripDir = dstPath 的目录部分
-					// m.newPath = target_dir/strip/<sid>/strip_001.jpg
-					// 新 StripDir = target_dir/strip/<sid>
-					newStripDir := filepath.Dir(m.newPath)
-					updates = append(updates, store.TransferPathUpdate{
-						SourceID: src.ID, Field: "strip_dir", NewPath: newStripDir,
-					})
-				}
-			case diskstat.CategoryWaveform:
-				if src.WaveformPath == m.oldPath {
-					updates = append(updates, store.TransferPathUpdate{
-						SourceID: src.ID, Field: "waveform_path", NewPath: m.newPath,
-					})
-				}
-			}
-		}
-	}
-	if len(updates) == 0 {
-		return 0, nil
-	}
-	// P0-5 修复：TransferSourcePathsTx 自行按 path lease → Store.mu 顺序执行事务，
-	// 这里不能再用外层 WithLock，否则会反向等待 cleanup path lease。
-	updated, txErr := s.d.Store.TransferSourcePathsTx(updates)
-	if txErr != nil {
-		log.Printf("updateSourcePathsAfterTransfer: TransferSourcePathsTx error: %v (updates=%d)", txErr, len(updates))
-		return updated, txErr
-	}
-	return updated, nil
-}
-
-// shouldDeleteCleanupFile 由 cleanup.Run 调用，判断文件是否可删除 (v5.10)。
-// proxy/strip/waveform 三类文件可能对应仍在 DB 中的 source，删除前需校验：
-//   - 提取 source ID 失败（非数字命名）→ 允许删除（兜底）
-//   - source 已从 DB 删除（ErrNoRows）→ 允许删除（孤儿文件）
-//   - source 仍在 DB 中 → 进一步检查引用计数 (v5.12 P-06)：
-//   - 引用计数 == 0（无 clip 引用）→ 允许删除（孤儿文件，无活跃编辑依赖）
-//   - 引用计数 > 0（有 clip 引用）→ 拒绝删除（活跃源文件，避免影响正在编辑的项目）
-//   - 引用计数查询出错 → 拒绝删除（保守保留，避免误删活跃源）
-//   - DB 查询出错（锁竞争/瞬时故障）→ 拒绝删除（保守保留，避免误删活跃源）
-//
-// export/frames/file_frames 三类始终允许（按年龄/优先级规则清理，可重新生成）。
-//
-// v5.12 P-06: 引用计数严格实现。修复前仅校验 source 是否在 DB，导致：
-//   - source 在 DB 但无 clip 引用时仍保留 proxy/strip/waveform（占用无法释放）
-//
-// 修复后通过 GetSourceRefCount 严格统计 clips 表中引用该 source 的 clip 数量。
-func (s *server) shouldDeleteCleanupFile(category, absPath string) bool {
+// removeCleanupFile 在路径写 lease 内重查真实引用并删除，阻止检查后新增 Source 引用。
+func (s *server) removeCleanupFile(category, path string, expected os.FileInfo) (cleanup.Disposition, error) {
 	switch category {
+	case diskstat.CategoryProxy, diskstat.CategoryStrip, diskstat.CategoryWaveform:
+		// 导入先发布文件再更新元数据，持有相同的锁才可判定文件无引用。
+		if !s.importArtifactMu.TryLock() {
+			return cleanup.Protected, nil
+		}
+		defer s.importArtifactMu.Unlock()
+	}
+	lease := s.d.Store.AcquireSourcePathWrite([]store.SourceCleanupPath{{Path: path}})
+	defer lease.Release()
+	if allowed, retained, err := s.cleanupFilePolicy(category, path); !allowed {
+		return retained, err
+	}
+	err := removeBoundCleanupPath(path, s.d.DataDir, nil, expected)
+	switch {
+	case err == nil:
+		return cleanup.Removed, nil
+	case errors.Is(err, errCleanupQuarantined):
+		return cleanup.Pending, err
+	case errors.Is(err, errCleanupIdentity), errors.Is(err, errCleanupUnsupported), errors.Is(err, os.ErrNotExist):
+		return cleanup.Protected, err
+	default:
+		return cleanup.Failed, err
+	}
+}
+
+func (s *server) shouldDeleteCleanupFile(category, absPath string) bool {
+	allowed, _, _ := s.cleanupFilePolicy(category, absPath)
+	return allowed
+}
+
+func (s *server) cleanupFilePolicy(category, absPath string) (bool, cleanup.Disposition, error) {
+	// 实际引用覆盖共享 Source、历史及目录成员，待恢复转移单独报告。
+	count, err := s.d.Store.CountSourcesByPath(absPath)
+	if err != nil || count > 0 {
+		return false, cleanup.Protected, err
+	}
+	pending, err := pendingTransferProtectsPath(s.d.Store, s.d.DataDir, absPath)
+	if err != nil {
+		return false, cleanup.Protected, err
+	}
+	if pending {
+		return false, cleanup.Pending, nil
+	}
+	switch category {
+	case diskstat.CategoryExport:
+		referenced, err := s.d.Store.ExportFileReferencedExcept("/files/export/"+filepath.Base(absPath), 0)
+		return err == nil && !referenced, cleanup.Protected, err
 	case diskstat.CategoryProxy, diskstat.CategoryStrip, diskstat.CategoryWaveform:
 		sid := cleanup.ExtractSourceID(absPath, s.d.DataDir)
 		if sid <= 0 {
-			return true // 无法提取 ID（如非数字命名），按可删处理
+			return false, cleanup.Protected, nil
 		}
 		src, err := s.d.Store.GetSource(sid)
-		if err != nil {
-			// P1 修复：DB 错误（锁竞争/瞬时故障）保守保留，避免误删活跃源文件
-			// 仅 ErrNoRows（source 真正不存在）才视为孤儿可删
-			if errors.Is(err, sql.ErrNoRows) {
-				return true
-			}
-			log.Printf("shouldDeleteCleanupFile: GetSource(%d) error: %v (skip delete for safety)", sid, err)
-			return false
+		if errors.Is(err, sql.ErrNoRows) {
+			return true, cleanup.Protected, nil
 		}
-		if src == nil {
-			return true // source 已从 DB 删除，文件为孤儿
+		if err != nil || src == nil {
+			return false, cleanup.Protected, err
 		}
-		// v5.12 P-06: source 在 DB 时进一步检查引用计数。
-		// 引用计数=0 表示无 clip 引用（孤儿），可删除以释放占用；
-		// 引用计数>0 表示有活跃 clip 引用，必须保留避免影响正在编辑的项目；
-		// DB 错误时保守保留，避免误删活跃源（与 GetSource 错误处理一致）。
-		refCount, rcErr := s.d.Store.GetSourceRefCount(sid)
-		if rcErr != nil {
-			log.Printf("shouldDeleteCleanupFile: GetSourceRefCount(%d) error: %v (skip delete for safety)", sid, rcErr)
-			return false
+		refs, err := s.d.Store.GetSourceRefCount(sid)
+		if err != nil || refs > 0 {
+			return false, cleanup.Protected, err
 		}
-		if refCount > 0 {
-			return false // 活跃源（有 clip 引用），保留文件
-		}
-		return true // source 在 DB 但无 clip 引用（孤儿），可删除
+		retained, err := s.d.Store.SourceHasHistory(sid)
+		return err == nil && !retained, cleanup.Protected, err
 	default:
-		return true
+		return true, cleanup.Protected, nil
 	}
 }
 
@@ -6264,11 +5838,41 @@ func (s *server) moveDirHandler(c *gin.Context) {
 		return timeline.MoveClipDir(tcs, cid, body.Dir)
 	})
 	if err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
 	s.logActionSnapshot(c, pid, "move", cid, mustJSON(map[string]any{"dir": body.Dir}), clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
 	c.JSON(200, gin.H{"clips": clips})
+}
+
+// reorderClipHandler 在一次历史事务内持久化拖动结果。
+func (s *server) reorderClipHandler(c *gin.Context) {
+	pid, cid := pathID(c), pathIDFromParam(c, "cid")
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	var body struct {
+		BeforeClipID *int64 `json:"before_clip_id"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || body.BeforeClipID == nil || *body.BeforeClipID < 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid target gap"})
+		return
+	}
+	clips, before, err := s.editWithHistorySnapshot(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
+		return timeline.MoveBlockBefore(tcs, cid, *body.BeforeClipID)
+	})
+	if err != nil {
+		if !writeHistoryFenceError(c, err) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		}
+		return
+	}
+	s.logActionSnapshot(c, pid, "move", cid, mustJSON(body), clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
+	c.JSON(http.StatusOK, gin.H{"clips": clips})
 }
 
 func (s *server) mergeHandler(c *gin.Context) {
@@ -6283,6 +5887,9 @@ func (s *server) mergeHandler(c *gin.Context) {
 		return timeline.MergeWithNext(tcs, cid)
 	})
 	if err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -6300,24 +5907,23 @@ func (s *server) duplicateHandler(c *gin.Context) {
 	cid := pathIDFromParam(c, "cid")
 	clips, before, err := s.editWithHistorySnapshot(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
 		return timeline.Duplicate(tcs, cid)
+	}, func(tx *sql.Tx, after []store.Clip) error {
+		for i, clip := range after {
+			if clip.ID == cid && i+1 < len(after) {
+				_, err := store.CopyKeyframesInTx(tx, cid, after[i+1].ID)
+				return err
+			}
+		}
+		return nil
 	})
+
 	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
+		if !writeHistoryFenceError(c, err) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": sanitizeClientError(err.Error())})
+		}
 		return
 	}
-	// P0-6 v3.7 R3: 复制关键帧到新片段。片段已复制成功（事务已提交），关键帧复制失败不能回滚。
-	// 改为返回 200 + warning，前端刷新后显示提示，避免前端收到 500 不刷新导致前后端不一致。
-	for i, cl := range clips {
-		if cl.ID == cid && i+1 < len(clips) {
-			if err := s.d.Store.CopyKeyframes(cid, clips[i+1].ID); err != nil {
-				log.Printf("duplicate clip %d copy keyframes failed: %v", cid, err)
-				s.logActionSnapshot(c, pid, "duplicate", cid, "", clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
-				c.JSON(200, gin.H{"clips": clips, "warning": "keyframe copy failed"})
-				return
-			}
-			break
-		}
-	}
+
 	s.logActionSnapshot(c, pid, "duplicate", cid, "", clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
 	c.JSON(200, gin.H{"clips": clips})
 }
@@ -6330,15 +5936,22 @@ func (s *server) pasteHandler(c *gin.Context) {
 		return
 	}
 	var body struct {
-		SourceID        int64  `json:"source_id"`
-		InFrame         int    `json:"in_frame"`
-		OutFrame        int    `json:"out_frame"`
-		AfterClipID     int64  `json:"after_clip_id"`
-		QuickHash       string `json:"quick_hash,omitempty"`
-		TargetProjectID int64  `json:"target_project_id,omitempty"` // O-08 跨项目粘贴：在该项目内按 quick_hash 查找源
+		SourceID          int64   `json:"source_id"`
+		InFrame           int     `json:"in_frame"`
+		OutFrame          int     `json:"out_frame"`
+		AfterClipID       int64   `json:"after_clip_id"`
+		FreezeDurationSec float64 `json:"freeze_duration_sec"`
+		Reverse           bool    `json:"reverse"`
+		QuickHash         string  `json:"quick_hash,omitempty"`
+		TargetProjectID   int64   `json:"target_project_id,omitempty"` // O-08 跨项目粘贴：在该项目内按 quick_hash 查找源
 	}
 	if err := c.BindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
+	if body.FreezeDurationSec != 0 && (body.FreezeDurationSec < 0.04 || body.FreezeDurationSec > 30 ||
+		body.InFrame < 0 || body.OutFrame != body.InFrame+1 || body.Reverse) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid held frame"})
 		return
 	}
 	sid := body.SourceID
@@ -6428,9 +6041,12 @@ func (s *server) pasteHandler(c *gin.Context) {
 		return
 	}
 	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-		return timeline.InsertAfter(tcs, body.AfterClipID, timeline.TClip{SourceID: sid, In: body.InFrame, Out: outFrame, FrameFPS: clipFps, Volume: 1})
+		return timeline.InsertAfter(tcs, body.AfterClipID, timeline.TClip{SourceID: sid, In: body.InFrame, Out: outFrame, FrameFPS: clipFps, Volume: 1, Reverse: body.Reverse, FreezeDurationSec: body.FreezeDurationSec})
 	})
 	if err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		// P1-A 补偿：editWithHistory 失败时（如 PushHistoryAndReplaceTx 回滚），
 		// 清理本轮跨项目粘贴新复制的源，避免孤儿残留。复用已有源或非跨项目场景不清理。
 		if newDupSid != 0 {
@@ -6472,6 +6088,9 @@ func (s *server) groupNewHandler(c *gin.Context) {
 		return timeline.NewGroup(tcs, body.ClipID, newID)
 	})
 	if err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -6498,6 +6117,9 @@ func (s *server) groupJoinHandler(c *gin.Context) {
 		return timeline.JoinGroup(tcs, body.ClipID, body.GroupID)
 	})
 	if err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -6517,6 +6139,9 @@ func (s *server) groupLeaveHandler(c *gin.Context) {
 		return timeline.LeaveGroup(tcs, cid)
 	})
 	if err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -6536,6 +6161,9 @@ func (s *server) groupDeleteHandler(c *gin.Context) {
 		return timeline.DeleteGroup(tcs, gid)
 	})
 	if err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -6558,6 +6186,9 @@ func (s *server) groupDuplicateHandler(c *gin.Context) {
 		return timeline.DuplicateGroup(tcs, gid, newID)
 	})
 	if err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -6584,6 +6215,9 @@ func (s *server) groupMoveHandler(c *gin.Context) {
 		return timeline.MoveGroup(tcs, gid, body.Dir)
 	})
 	if err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -6603,6 +6237,9 @@ func (s *server) groupDissolveHandler(c *gin.Context) {
 		return timeline.Dissolve(tcs, gid)
 	})
 	if err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -6610,70 +6247,156 @@ func (s *server) groupDissolveHandler(c *gin.Context) {
 	c.JSON(200, gin.H{"clips": clips})
 }
 
-func (s *server) undoHandler(c *gin.Context) {
-	pid := pathID(c)
-	if _, ok := s.projectBelongsToUser(pid); !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
-		return
+func validHistoryOperationID(id string) bool {
+	if len(id) < 16 || len(id) > 128 {
+		return false
 	}
-	s.refreshSessionLock(c, pid)
-	var cs []store.Clip
-	var canUndo, canRedo bool
-	err := s.d.Store.WithLock(func() error {
-		if err := s.d.Store.Undo(pid); err != nil {
-			return err
+	for _, b := range id {
+		if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') ||
+			(b >= '0' && b <= '9') || b == '-' || b == '_' {
+			continue
 		}
-		var lerr error
-		cs, lerr = s.d.Store.ListClips(pid)
-		if lerr != nil {
-			return lerr
-		}
-		canUndo, canRedo = s.d.Store.CanUndoRedo(pid)
-		return nil
-	})
-	if err != nil {
-		if errors.Is(err, store.ErrNothingToUndo) {
-			c.JSON(400, gin.H{"error": err.Error()})
-		} else {
-			c.JSON(500, gin.H{"error": logInternalError("api", err)})
-		}
-		return
+		return false
 	}
-	ai.InvalidatePatternCache(pid)
-	c.JSON(200, gin.H{"clips": cs, "can_undo": canUndo, "can_redo": canRedo})
+	return true
 }
 
-func (s *server) redoHandler(c *gin.Context) {
+func parseHistoryCounter(raw string) (int64, bool) {
+	n, err := strconv.ParseInt(raw, 10, 64)
+	return n, err == nil && n >= 0 && strconv.FormatInt(n, 10) == raw
+}
+
+func (s *server) undoHandler(c *gin.Context) { s.historyCommandHandler(c, "undo") }
+func (s *server) redoHandler(c *gin.Context) { s.historyCommandHandler(c, "redo") }
+
+func (s *server) historyCommandHandler(c *gin.Context, action string) {
 	pid := pathID(c)
-	if _, ok := s.projectBelongsToUser(pid); !ok {
+	if pid <= 0 {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
 	}
-	s.refreshSessionLock(c, pid)
-	var cs []store.Clip
-	var canUndo, canRedo bool
-	err := s.d.Store.WithLock(func() error {
-		if err := s.d.Store.Redo(pid); err != nil {
-			return err
+	invalid := func() {
+		if _, ok := s.projectBelongsToUser(pid); !ok {
+			c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+			return
 		}
-		var lerr error
-		cs, lerr = s.d.Store.ListClips(pid)
-		if lerr != nil {
-			return lerr
-		}
-		canUndo, canRedo = s.d.Store.CanUndoRedo(pid)
-		return nil
-	})
-	if err != nil {
-		if errors.Is(err, store.ErrNothingToRedo) {
-			c.JSON(400, gin.H{"error": err.Error()})
-		} else {
-			c.JSON(500, gin.H{"error": logInternalError("api", err)})
-		}
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid history command"})
+	}
+	var body struct {
+		Protocol int    `json:"protocol"`
+		ID       string `json:"operation_id"`
+		Version  string `json:"expected_version"`
+		Epoch    string `json:"expected_history_epoch"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		invalid()
 		return
 	}
-	ai.InvalidatePatternCache(pid)
-	c.JSON(200, gin.H{"clips": cs, "can_undo": canUndo, "can_redo": canRedo})
+	version, validVersion := parseHistoryCounter(body.Version)
+	epoch, validEpoch := parseHistoryCounter(body.Epoch)
+	if body.Protocol != store.HistoryProtocol || !validHistoryOperationID(body.ID) || !validVersion || !validEpoch {
+		invalid()
+		return
+	}
+	// 系统只有一个认证用户，项目 ID 与命令绑定由数据库事务确定，已删除项目的回执仍可确认。
+	s.refreshSessionLock(c, pid)
+	state, err := s.d.Store.RunHistoryCommand(c.Request.Context(), store.HistoryCommand{
+		ID: body.ID, Protocol: body.Protocol, ProjectID: pid, Action: action, ExpectedVersion: version, ExpectedEpoch: epoch,
+	})
+	if err != nil {
+		writeHistoryError(c, err)
+		return
+	}
+	if state.Receipt.Outcome == "applied" {
+		ai.InvalidatePatternCache(pid)
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, state)
+}
+
+func writeHistoryError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, store.ErrHistoryOperationConflict):
+		c.JSON(http.StatusConflict, gin.H{"error": "history operation ID conflict"})
+	case writeHistoryFenceError(c, err):
+	default:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("history", err)})
+	}
+}
+
+const historyEpochHeader = "X-History-Epoch"
+
+var (
+	errInvalidHistoryEpoch = errors.New("invalid history epoch")
+	errEditStorage         = errors.New("edit storage failed")
+)
+
+func writeHistoryFenceError(c *gin.Context, err error) bool {
+	switch {
+	case errors.Is(err, store.ErrHistoryEpochConflict):
+		c.JSON(http.StatusConflict, gin.H{"error": "history epoch changed", "code": "history_epoch_conflict"})
+	case errors.Is(err, errInvalidHistoryEpoch):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid history epoch"})
+	case errors.Is(err, store.ErrProjectNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+	case errors.Is(err, errEditStorage), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("edit", err)})
+	default:
+		return false
+	}
+	return true
+}
+
+func historyEditEpoch(c *gin.Context) (int64, error) {
+	if c.Request == nil {
+		return 0, nil
+	}
+	headers := c.Request.Header.Values(historyEpochHeader)
+	// S2 permits a legacy request without a header only in the initial epoch.
+	if len(headers) == 0 {
+		return 0, nil
+	}
+	epoch, ok := parseHistoryCounter(headers[0])
+	if len(headers) != 1 || !ok {
+		return 0, errInvalidHistoryEpoch
+	}
+	return epoch, nil
+}
+
+func (s *server) editProjectMetadata(c *gin.Context, pid int64, name, aspect *string) error {
+	epoch, err := historyEditEpoch(c)
+	if err != nil {
+		return err
+	}
+	return s.d.Store.WithLock(func() error {
+		return s.d.Store.EditProjectMetadata(c.Request.Context(), pid, epoch, name, aspect)
+	})
+}
+
+func (s *server) withEditLock(c *gin.Context, pid int64, edit func() error) error {
+	epoch, err := historyEditEpoch(c)
+	if err != nil {
+		return err
+	}
+	return s.d.Store.WithLock(func() error {
+		if c.Request != nil {
+			if err := c.Request.Context().Err(); err != nil {
+				return err
+			}
+		}
+		meta, err := s.d.Store.HistoryMeta(pid)
+		if errors.Is(err, sql.ErrNoRows) {
+			return store.ErrProjectNotFound
+		}
+		if err != nil {
+			return err
+		}
+		// 旧客户端只允许在尚未建立历史屏障的初始代际保存。
+		if meta.Epoch != epoch {
+			return store.ErrHistoryEpochConflict
+		}
+		return edit()
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -6743,7 +6466,7 @@ func (s *server) transformHandler(c *gin.Context) {
 	// P1-3 v3.5: 用 WithLock 串行化「读 clips → 修改字段 → 写回」整段临界区，防 TOCTOU 丢失更新（与 editWithHistory 对齐）。
 	var result []store.Clip
 	changed := false
-	if err := s.d.Store.WithLock(func() error {
+	if err := s.withEditLock(c, pid, func() error {
 		clips, err := s.d.Store.ListClips(pid)
 		if err != nil {
 			return err
@@ -6828,6 +6551,9 @@ func (s *server) transformHandler(c *gin.Context) {
 		result, lerr = s.d.Store.ListClips(pid)
 		return lerr
 	}); err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		if errors.Is(err, errClipNotFound) {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
@@ -6884,13 +6610,42 @@ func (s *server) aspectHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "ratio components must be positive integers 1-32"})
 		return
 	}
-	// P0-4 v3.7 R3: 检查 SetAspectRatio 返回值，DB 错误返回 500 而非静默吞掉
-	if err := s.d.Store.SetAspectRatio(pid, body.Ratio); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
+	if err := s.editProjectMetadata(c, pid, nil, &body.Ratio); err != nil {
+		if !writeHistoryFenceError(c, err) {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("aspect", err)})
+		}
 		return
 	}
 	s.logAction(c, pid, "aspect", 0, mustJSON(map[string]any{"ratio": body.Ratio}))
 	c.JSON(200, gin.H{"ok": true})
+}
+
+func (s *server) projectFPSHandler(c *gin.Context) {
+	pid := pathID(c)
+	if _, ok := s.projectBelongsToUser(pid); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
+		return
+	}
+	var body struct {
+		FPS int `json:"fps"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || !store.ValidProjectFPS(body.FPS) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "项目帧率须为 20–60 之间的整数"})
+		return
+	}
+	s.refreshSessionLock(c, pid)
+	err := s.withEditLock(c, pid, func() error {
+		return s.d.Store.SetProjectFPS(c.Request.Context(), pid, body.FPS)
+	})
+	switch {
+	case err == nil:
+		c.JSON(http.StatusOK, gin.H{"project_fps": body.FPS})
+	case errors.Is(err, store.ErrProjectFPSLocked):
+		c.JSON(http.StatusConflict, gin.H{"error": "项目已有片段，帧率已锁定", "code": "project_fps_locked"})
+	case writeHistoryFenceError(c, err):
+	default:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("set project frame rate", err)})
+	}
 }
 
 func (s *server) copyAttrsHandler(c *gin.Context) {
@@ -6912,7 +6667,7 @@ func (s *server) copyAttrsHandler(c *gin.Context) {
 
 	// P1-1 v3.6: 用 WithLock 串行化「读 clips → 拷贝属性到 targets → 写回」整段临界区
 	var result []store.Clip
-	if err := s.d.Store.WithLock(func() error {
+	if err := s.withEditLock(c, pid, func() error {
 		clips, err := s.d.Store.ListClips(pid)
 		if err != nil {
 			return err
@@ -6963,6 +6718,9 @@ func (s *server) copyAttrsHandler(c *gin.Context) {
 		result, lerr = s.d.Store.ListClips(pid)
 		return lerr
 	}); err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		if errors.Is(err, errClipNotFound) {
 			c.JSON(400, gin.H{"error": "source clip not found"})
 		} else {
@@ -7009,7 +6767,7 @@ func (s *server) replaceHandler(c *gin.Context) {
 	// P1-1 v3.6: 用 WithLock 串行化「读 clips → 替换 source → 写回」整段临界区
 	// GetSource 和源校验在锁外完成（source 元数据 ready 后不可变，无需锁保护）
 	var result []store.Clip
-	if err := s.d.Store.WithLock(func() error {
+	if err := s.withEditLock(c, pid, func() error {
 		clips, lerr := s.d.Store.ListClips(pid)
 		if lerr != nil {
 			return lerr
@@ -7043,6 +6801,9 @@ func (s *server) replaceHandler(c *gin.Context) {
 		result, rlerr = s.d.Store.ListClips(pid)
 		return rlerr
 	}); err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		if errors.Is(err, errClipNotFound) {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
@@ -7077,7 +6838,7 @@ func (s *server) setClipSpeed(c *gin.Context) {
 	}
 	// P1-1 v3.6: 用 WithLock 串行化「读 clips → 修改 Speed → 写回」整段临界区，防 TOCTOU 丢失更新
 	var result []store.Clip
-	if err := s.d.Store.WithLock(func() error {
+	if err := s.withEditLock(c, pid, func() error {
 		clips, err := s.d.Store.ListClips(pid)
 		if err != nil {
 			return err
@@ -7100,6 +6861,9 @@ func (s *server) setClipSpeed(c *gin.Context) {
 		result, lerr = s.d.Store.ListClips(pid)
 		return lerr
 	}); err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		if errors.Is(err, errClipNotFound) {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
@@ -7135,7 +6899,7 @@ func (s *server) setClipVolume(c *gin.Context) {
 	}
 	// P1-1 v3.6: 用 WithLock 串行化「读 clips → 修改 Volume/Muted → 写回」整段临界区
 	var result []store.Clip
-	if err := s.d.Store.WithLock(func() error {
+	if err := s.withEditLock(c, pid, func() error {
 		clips, err := s.d.Store.ListClips(pid)
 		if err != nil {
 			return err
@@ -7159,6 +6923,9 @@ func (s *server) setClipVolume(c *gin.Context) {
 		result, lerr = s.d.Store.ListClips(pid)
 		return lerr
 	}); err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		if errors.Is(err, errClipNotFound) {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
@@ -7193,7 +6960,7 @@ func (s *server) batchDeleteClips(c *gin.Context) {
 	// P1-2 v3.5: 用 WithLock 串行化「读 clips → 过滤 → 写回」整段临界区，防 TOCTOU 丢失更新（与 editWithHistory 对齐）。
 	var clips, result []store.Clip
 	deleted := 0
-	if err := s.d.Store.WithLock(func() error {
+	if err := s.withEditLock(c, pid, func() error {
 		cs, err := s.d.Store.ListClips(pid)
 		if err != nil {
 			return err
@@ -7250,6 +7017,9 @@ func (s *server) batchDeleteClips(c *gin.Context) {
 		result, lerr = s.d.Store.ListClips(pid)
 		return lerr
 	}); err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		if errors.Is(err, errNoMatchingClips) {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
@@ -7295,10 +7065,25 @@ func (s *server) freezeHandler(c *gin.Context) {
 	}
 	cid := pathIDFromParam(c, "cid")
 	var body struct {
-		Frame int `json:"frame"`
+		Frame       int      `json:"frame"`
+		DurationSec *float64 `json:"duration_sec"`
 	}
 	if err := c.BindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
+		return
+	}
+	if body.DurationSec != nil {
+		clips, before, err := s.editFreezeDuration(c, pid, cid, body.Frame, *body.DurationSec)
+		if err != nil {
+			if !writeHistoryFenceError(c, err) {
+				c.JSON(http.StatusBadRequest, gin.H{"error": sanitizeClientError(err.Error())})
+			}
+			return
+		}
+		if before != nil {
+			s.logActionSnapshot(c, pid, "freeze", cid, mustJSON(body), clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
+		}
+		c.JSON(http.StatusOK, gin.H{"clips": clips})
 		return
 	}
 	// 捕获原片段的 In/Out/FrameFPS/Speed 用于关键帧时间换算 (H-3, M-1)
@@ -7348,58 +7133,44 @@ func (s *server) freezeHandler(c *gin.Context) {
 		out := slices.Clone(tcs)
 		out = append(out[:idx], append(newClips, out[idx+1:]...)...)
 		return out, nil
-	})
-	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
-	// 转移关键帧 (H-3, M-1)，事务化避免部分转移 (P1-后端3)：
-	// 关键帧 time_sec 是时间线坐标（已除 speed），freezeTimeSec 也需用时间线坐标。
-	// left 沿用原 ID，关键帧 time_sec < freezeTimeSec 的留在 left（不含 freeze 点本身）
-	// freeze 是新片段，占用 [freezeTimeSec, freezeTimeSec + frameDurSec) 时间窗口，不转移关键帧
-	// right 是新片段（若存在），关键帧 time_sec >= freezeTimeSec + frameDurSec 的移到 right 并调整时间：
-	//   right 从 freeze 帧之后开始，freeze 帧本身占 1/(fps*speed) 时长，故转移时间 =
-	//   kf.TimeSec - (freezeTimeSec + frameDurSec)
-	// 落在 freeze 时间窗口 (freezeTimeSec, freezeTimeSec + frameDurSec) 内的关键帧留在 left
-	//   （沿用原 ID，虽然超出 left 时长但不产生负 time_sec）
-	// 若 right 不存在（freeze 在片段末尾），>= freezeTimeSec + frameDurSec 的关键帧直接丢弃
-	if origFPS > 0 {
+	}, func(tx *sql.Tx, after []store.Clip) error {
+		if origFPS <= 0 {
+			return nil
+		}
 		speed := origSpeed
 		if speed <= 0 {
-			speed = 1.0
+			speed = 1
 		}
-		fpsEff := float64(origFPS) * speed
-		freezeTimeSec := float64(body.Frame-origInFrame) / fpsEff
-		frameDurSec := 1.0 / fpsEff
-		freezeEndSec := freezeTimeSec + frameDurSec
-		hasRight := body.Frame+1 < origOutFrame
+		freezeEnd := float64(body.Frame+1-origInFrame) / (float64(origFPS) * speed)
 		var rightID int64
-		if hasRight {
-			// 在结果中查找 right 片段（InFrame == body.Frame+1 且 OutFrame == 原 Out）
-			for _, cl := range clips {
-				if cl.InFrame == body.Frame+1 && cl.OutFrame == origOutFrame {
-					rightID = cl.ID
+		if body.Frame+1 < origOutFrame {
+			for i, clip := range after {
+				if clip.ID == cid && i+2 < len(after) {
+					rightID = after[i+2].ID
 					break
 				}
 			}
 		}
-		// P0-6 v3.7 R3: TransferKeyframesTx 失败时片段已分割/插入成功（事务已提交无法回滚）。
-		// 改为返回 200 + warning，前端刷新状态，避免前后端不一致。
-		if err := s.d.Store.TransferKeyframesTx(cid, rightID,
-			func(kf store.Keyframe) bool { return kf.TimeSec >= freezeEndSec },
-			func(kf store.Keyframe) float64 { return kf.TimeSec - freezeEndSec },
-		); err != nil {
-			log.Printf("freeze clip %d transfer keyframes failed: %v", cid, err)
-			s.logActionSnapshot(c, pid, "freeze", cid, mustJSON(map[string]any{"frame": body.Frame}), clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
-			c.JSON(200, gin.H{"clips": clips, "warning": "keyframe transfer failed"})
-			return
+		_, err := store.TransferKeyframesInTx(tx, cid, rightID,
+			func(kf store.Keyframe) bool { return kf.TimeSec >= freezeEnd },
+			func(kf store.Keyframe) float64 { return kf.TimeSec - freezeEnd })
+		return err
+	})
+
+	if err != nil {
+		if !writeHistoryFenceError(c, err) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": sanitizeClientError(err.Error())})
 		}
+		return
 	}
+
 	s.logActionSnapshot(c, pid, "freeze", cid, mustJSON(map[string]any{"frame": body.Frame}), clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
 	c.JSON(200, gin.H{"clips": clips})
 }
 
 // reverseHandler 设置片段倒放 (L-15)。
+var errReverseHeldFrame = errors.New("定格片段无需倒放")
+
 func (s *server) reverseHandler(c *gin.Context) {
 	pid := pathID(c)
 	// 校验项目归属当前用户，防越权操作他人项目 (P1-后端1)
@@ -7419,7 +7190,7 @@ func (s *server) reverseHandler(c *gin.Context) {
 	// P1-1 v3.6: 用 WithLock 串行化「读 clips → beforeSnapshot → 修改 Reverse → 写回」整段临界区
 	var result []store.Clip
 	var beforeSnapshot string
-	if err := s.d.Store.WithLock(func() error {
+	if err := s.withEditLock(c, pid, func() error {
 		clips, lerr := s.d.Store.ListClips(pid)
 		if lerr != nil {
 			return lerr
@@ -7435,6 +7206,9 @@ func (s *server) reverseHandler(c *gin.Context) {
 			return errClipNotFound
 		}
 		beforeSnapshot = clipsSnapshotJSON(clips)
+		if clips[idx].FreezeDurationSec > 0 {
+			return errReverseHeldFrame
+		}
 		clips[idx].Reverse = body.Reverse
 		if perr := s.d.Store.PushHistoryAndReplaceTx(pid, clipsToInputs(clips)); perr != nil {
 			return perr
@@ -7443,7 +7217,10 @@ func (s *server) reverseHandler(c *gin.Context) {
 		result, rlerr = s.d.Store.ListClips(pid)
 		return rlerr
 	}); err != nil {
-		if errors.Is(err, errClipNotFound) {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
+		if errors.Is(err, errClipNotFound) || errors.Is(err, errReverseHeldFrame) {
 			c.JSON(400, gin.H{"error": err.Error()})
 		} else {
 			c.JSON(500, gin.H{"error": logInternalError("api", err)})
@@ -7580,6 +7357,9 @@ func (s *server) actionReportHandler(c *gin.Context) {
 
 // clipDurationSec 根据 clip 的帧号和 frame_fps 计算时长（秒），fps 无效回退到 30 (L-05)。
 func clipDurationSec(c store.Clip) float64 {
+	if c.FreezeDurationSec > 0 {
+		return c.FreezeDurationSec
+	}
 	fps := c.FrameFPS
 	if fps <= 0 {
 		fps = 30
@@ -7776,18 +7556,16 @@ func (s *server) rejectAISuggestionHandler(c *gin.Context) {
 
 // listMarkersHandler 返回项目的所有标记点 (L-16)。
 func (s *server) listMarkersHandler(c *gin.Context) {
-	pid := pathID(c)
-	// 校验项目归属当前用户 (P1-5)
-	if _, ok := s.projectBelongsToUser(pid); !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
-		return
-	}
-	list, err := s.d.Store.ListMarkers(pid)
+	list, meta, err := s.d.Store.ReadMarkers(c.Request.Context(), pathID(c))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
+		writeHistoryError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"markers": list})
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, struct {
+		store.HistoryMeta
+		Markers []store.Marker `json:"markers"`
+	}{meta, list})
 }
 
 // addMarkerHandler 添加标记点 (L-16)。
@@ -7821,17 +7599,19 @@ func (s *server) addMarkerHandler(c *gin.Context) {
 	// P0-2 v3.7 R3: 用 WithLock 串行化「快照 → AddMarker」整段临界区，防止两个并发 addMarker
 	// 各自独立 PushHistory 拍到相同 before 快照，后写覆盖前写 undo 点，导致 undo 栈错乱。
 	var m store.Marker
-	if werr := s.d.Store.WithLock(func() error {
-		if err := s.d.Store.PushHistory(pid); err != nil {
-			return fmt.Errorf("push history: %w", err)
-		}
-		mk, err := s.d.Store.AddMarker(pid, body.PositionSec, body.Label, body.Color)
-		if err != nil {
-			return err
-		}
-		m = *mk
-		return nil
+	if werr := s.withEditLock(c, pid, func() error {
+		return s.d.Store.EditSnapshot(c.Request.Context(), pid, func(tx *sql.Tx) (bool, error) {
+			mk, err := store.AddMarkerInTx(tx, pid, body.PositionSec, body.Label, body.Color)
+			if err != nil {
+				return false, err
+			}
+			m = *mk
+			return true, nil
+		})
 	}); werr != nil {
+		if writeHistoryFenceError(c, werr) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", werr)})
 		return
 	}
@@ -7849,12 +7629,14 @@ func (s *server) deleteMarkerHandler(c *gin.Context) {
 	s.refreshSessionLock(c, pid)
 	mid := pathIDFromParam(c, "mid")
 	// P0-2 v3.7 R3: 同 addMarker，WithLock 串行化快照+删除，PushHistory 错误不吞
-	if werr := s.d.Store.WithLock(func() error {
-		if err := s.d.Store.PushHistory(pid); err != nil {
-			return fmt.Errorf("push history: %w", err)
-		}
-		return s.d.Store.DeleteMarker(mid, pid)
+	if werr := s.withEditLock(c, pid, func() error {
+		return s.d.Store.EditSnapshot(c.Request.Context(), pid, func(tx *sql.Tx) (bool, error) {
+			return store.DeleteMarkerInTx(tx, mid, pid)
+		})
 	}); werr != nil {
+		if writeHistoryFenceError(c, werr) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", werr)})
 		return
 	}
@@ -7864,21 +7646,10 @@ func (s *server) deleteMarkerHandler(c *gin.Context) {
 // ---------------------------------------------------------------------------
 // Keyframe handlers (L-20)
 
-// keyframePropertyWhitelist 允许的关键帧属性白名单 (D2 v3.4)。
-// 仅保留导出滤镜链能实现的色彩属性（brightness/contrast/saturation 通过 sendcmd 动态修改 eq 滤镜）。
-// tx/ty/scale/rotation 移除：导出 scale 用片段静态值、无 sendcmd 覆盖，
-// 允许这些属性会导致"预览动而导出静"的语义分叉（export.go:hasColorKeyframes 已正确过滤）。
-var keyframePropertyWhitelist = map[string]bool{
-	"brightness": true, "contrast": true, "saturation": true,
-}
-
-// keyframeValueRange 关键帧 value 的合法范围（按属性分组）(D10 v3.4)。
-// 与 transformHandler 的范围校验保持一致：brightness -1~1、contrast/saturation 0~3。
-// 防止 AI 计划或绕过前端的攻击者传入极端值（如 brightness=9999 → 全白帧）。
+// Keyframe ranges use canvas fractions, a scale factor, or degrees.
 var keyframeValueRange = map[string][2]float64{
-	"brightness": {-1, 1},
-	"contrast":   {0, 3},
-	"saturation": {0, 3},
+	"tx": {-2, 2}, "ty": {-2, 2}, "scale": {0.1, 10}, "rotation": {-3600, 3600},
+	"brightness": {-1, 1}, "contrast": {0, 3}, "saturation": {0, 3},
 }
 
 // validateKeyframeValue 校验关键帧 value 是否在属性对应范围内 (D10 v3.4)。
@@ -7889,7 +7660,7 @@ func validateKeyframeValue(property string, value float64) bool {
 	}
 	rng, ok := keyframeValueRange[property]
 	if !ok {
-		return false // 未在白名单的属性（已在 keyframePropertyWhitelist 拒绝）
+		return false
 	}
 	return value >= rng[0] && value <= rng[1]
 }
@@ -7901,37 +7672,27 @@ var keyframeEasingWhitelist = map[string]bool{
 
 // listKeyframesHandler 返回指定片段的所有关键帧 (L-20)。
 func (s *server) listKeyframesHandler(c *gin.Context) {
-	pid := pathID(c)
-	// 校验项目归属当前用户，防越权操作他人项目 (P0)
-	if _, ok := s.projectBelongsToUser(pid); !ok {
-		c.JSON(404, gin.H{"error": "project not found"})
-		return
-	}
-	cid := pathIDFromParam(c, "cid")
-	// 校验片段归属项目 (H-3 防越权)
-	ok, err := s.d.Store.ClipBelongsToProject(cid, pid)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
-		return
-	}
-	if !ok {
+	kfs, meta, err := s.d.Store.ReadKeyframes(c.Request.Context(), pathID(c), pathIDFromParam(c, "cid"))
+	if errors.Is(err, store.ErrClipNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "clip not found"})
 		return
 	}
-	kfs, err := s.d.Store.ListKeyframes(cid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
+		writeHistoryError(c, err)
 		return
 	}
-	// P1-5 v3.5: 过滤非白名单属性的孤儿关键帧（D2 收窄白名单后残留的 scale/rotation/tx/ty 等）。
-	// 启动迁移已 DELETE 绝大多数，此处作为运行时双重保险防止旧数据残留或外部写入。
+	// Protect preview from unsupported historical or externally written values.
 	filtered := kfs[:0]
 	for _, kf := range kfs {
-		if keyframePropertyWhitelist[kf.Property] {
+		if validateKeyframeValue(kf.Property, kf.Value) {
 			filtered = append(filtered, kf)
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{"keyframes": filtered})
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, struct {
+		store.HistoryMeta
+		Keyframes []store.Keyframe `json:"keyframes"`
+	}{meta, filtered})
 }
 
 // addKeyframeHandler 为片段添加关键帧 (L-20)。
@@ -7964,7 +7725,7 @@ func (s *server) addKeyframeHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
-	if !keyframePropertyWhitelist[body.Property] {
+	if _, ok := keyframeValueRange[body.Property]; !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid property"})
 		return
 	}
@@ -7989,17 +7750,30 @@ func (s *server) addKeyframeHandler(c *gin.Context) {
 	// P0-3 v3.7 R3: 关键帧写操作纳入 WithLock 串行化+PushHistory 记录快照，使关键帧增删改可撤销。
 	// 此前关键帧修改完全无快照、无锁，undo 时关键帧不会回滚导致片段与关键帧状态错位。
 	var kf store.Keyframe
-	if werr := s.d.Store.WithLock(func() error {
-		if err := s.d.Store.PushHistory(pid); err != nil {
-			return fmt.Errorf("push history: %w", err)
-		}
-		k, err := s.d.Store.AddKeyframe(cid, body.Property, body.TimeSec, body.Value, easing)
+	if werr := s.withEditLock(c, pid, func() error {
+		owned, err := s.d.Store.ClipBelongsToProject(cid, pid)
 		if err != nil {
 			return err
 		}
-		kf = *k
-		return nil
+		if !owned {
+			return store.ErrClipNotFound
+		}
+		return s.d.Store.EditSnapshot(c.Request.Context(), pid, func(tx *sql.Tx) (bool, error) {
+			k, err := store.AddKeyframeInTx(tx, cid, body.Property, body.TimeSec, body.Value, easing)
+			if err != nil {
+				return false, err
+			}
+			kf = *k
+			return true, nil
+		})
 	}); werr != nil {
+		if errors.Is(werr, store.ErrClipNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "clip not found"})
+			return
+		}
+		if writeHistoryFenceError(c, werr) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", werr)})
 		return
 	}
@@ -8027,8 +7801,9 @@ func (s *server) updateKeyframeHandler(c *gin.Context) {
 		return
 	}
 	var body struct {
-		Value  *float64 `json:"value"`
-		Easing *string  `json:"easing"`
+		Value   *float64 `json:"value"`
+		Easing  *string  `json:"easing"`
+		TimeSec *float64 `json:"time_sec"`
 	}
 	if err := c.BindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
@@ -8045,9 +7820,13 @@ func (s *server) updateKeyframeHandler(c *gin.Context) {
 			return
 		}
 	}
+	if body.TimeSec != nil && (*body.TimeSec < 0 || *body.TimeSec > store.MaxKeyframeTimeSec) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "time_sec out of range"})
+		return
+	}
 	// P0-3 v3.7 R3: 关键帧更新纳入 WithLock 串行化+PushHistory，使关键帧修改可撤销
 	var validationErr *httpError
-	if werr := s.d.Store.WithLock(func() error {
+	if werr := s.withEditLock(c, pid, func() error {
 		existing, err := s.d.Store.GetKeyframe(kid)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -8068,11 +7847,18 @@ func (s *server) updateKeyframeHandler(c *gin.Context) {
 		} else {
 			value = existing.Value
 		}
-		if err := s.d.Store.PushHistory(pid); err != nil {
-			return fmt.Errorf("push history: %w", err)
-		}
-		return s.d.Store.UpdateKeyframe(kid, value, easing)
+		return s.d.Store.EditSnapshot(c.Request.Context(), pid, func(tx *sql.Tx) (bool, error) {
+			changed, err := store.UpdateKeyframeInTx(tx, kid, value, easing)
+			if err != nil || body.TimeSec == nil {
+				return changed, err
+			}
+			moved, err := store.RetimeKeyframeInTx(tx, kid, *body.TimeSec)
+			return changed || moved, err
+		})
 	}); werr != nil {
+		if writeHistoryFenceError(c, werr) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", werr)})
 		return
 	}
@@ -8104,12 +7890,25 @@ func (s *server) deleteKeyframeHandler(c *gin.Context) {
 		return
 	}
 	// P0-3 v3.7 R3: 关键帧删除纳入 WithLock+PushHistory
-	if werr := s.d.Store.WithLock(func() error {
-		if err := s.d.Store.PushHistory(pid); err != nil {
-			return fmt.Errorf("push history: %w", err)
+	if werr := s.withEditLock(c, pid, func() error {
+		owned, err := s.d.Store.KeyframeBelongsToProject(kid, pid)
+		if err != nil {
+			return err
 		}
-		return s.d.Store.DeleteKeyframe(kid)
+		if !owned {
+			return sql.ErrNoRows
+		}
+		return s.d.Store.EditSnapshot(c.Request.Context(), pid, func(tx *sql.Tx) (bool, error) {
+			return store.DeleteKeyframeInTx(tx, kid)
+		})
 	}); werr != nil {
+		if errors.Is(werr, sql.ErrNoRows) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "keyframe not found"})
+			return
+		}
+		if writeHistoryFenceError(c, werr) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", werr)})
 		return
 	}
@@ -8159,6 +7958,11 @@ func (s *server) generateAIPlanHandler(c *gin.Context) {
 	// 避免 plan 生成后用户编辑导致数组下标漂移（clip_index 失真）。
 	if cls, lerr := s.d.Store.ListClips(pid); lerr == nil {
 		for _, cl := range cls {
+			if cl.FrameFPS <= 0 {
+				if index := slices.IndexFunc(srcs, func(src store.Source) bool { return src.ID == cl.SourceID }); index >= 0 {
+					cl.FrameFPS = effectiveFPS(srcs[index].Fps, s.d.FPS)
+				}
+			}
 			planInput.Clips = append(planInput.Clips, aiPlanClipMeta(cl, s.d.FPS))
 		}
 	}
@@ -8404,6 +8208,9 @@ func (s *server) getAIPlanLightweightStatusHandler(c *gin.Context) {
 // 返回命中的片段副本、其在当前 tcs 中的下标，以及是否命中。
 // 每次应用前都应在「当前」tcs 上重新调用，避免 split/delete 改变数组长度后引用漂移。
 func resolvePlanClip(tcs []timeline.TClip, clipID int64, clipIndex int) (timeline.TClip, int, bool) {
+	if clipID < 0 {
+		return timeline.TClip{}, 0, false
+	}
 	if clipID != 0 {
 		for k := range tcs {
 			if tcs[k].ID == clipID {
@@ -8416,58 +8223,6 @@ func resolvePlanClip(tcs []timeline.TClip, clipID int64, clipIndex int) (timelin
 		return timeline.TClip{}, 0, false
 	}
 	return tcs[clipIndex], clipIndex, true
-}
-
-// prepareAIPlanTimelineClip 为匿名片段临时分配负 ID，使 timeline 的 ID 操作能准确命中指定下标。
-// Store 只会生成正 ID，负值仅存在于本次内存操作副本，返回前必须恢复为 0。
-func prepareAIPlanTimelineClip(tcs []timeline.TClip, idx int) ([]timeline.TClip, int64, bool, error) {
-	if idx < 0 || idx >= len(tcs) {
-		return nil, 0, false, errors.New("clip index out of range")
-	}
-	if tcs[idx].ID != 0 {
-		return tcs, tcs[idx].ID, false, nil
-	}
-	work := append([]timeline.TClip(nil), tcs...)
-	for i := range work {
-		if work[i].ID == 0 {
-			work[i].ID = -int64(i + 1)
-		}
-	}
-	return work, work[idx].ID, true, nil
-}
-
-func restoreAIPlanTimelineClipIDs(tcs []timeline.TClip) {
-	for i := range tcs {
-		if tcs[i].ID < 0 {
-			tcs[i].ID = 0
-		}
-	}
-}
-
-// splitAIPlanClipAtIndex 按 apply 已解析的下标执行 split，避免多个匿名片段都为 ID=0 时命中错误片段。
-func splitAIPlanClipAtIndex(tcs []timeline.TClip, idx, offset int) ([]timeline.TClip, error) {
-	work, targetID, synthetic, err := prepareAIPlanTimelineClip(tcs, idx)
-	if err != nil {
-		return nil, err
-	}
-	out, err := timeline.Split(work, targetID, offset)
-	if synthetic && out != nil {
-		restoreAIPlanTimelineClipIDs(out)
-	}
-	return out, err
-}
-
-// deleteAIPlanClipAtIndex 按 apply 已解析的下标执行 delete，保持匿名片段的索引语义。
-func deleteAIPlanClipAtIndex(tcs []timeline.TClip, idx int) ([]timeline.TClip, error) {
-	work, targetID, synthetic, err := prepareAIPlanTimelineClip(tcs, idx)
-	if err != nil {
-		return nil, err
-	}
-	out, err := timeline.Delete(work, targetID)
-	if synthetic && out != nil {
-		restoreAIPlanTimelineClipIDs(out)
-	}
-	return out, err
 }
 
 // applyAIPlanHandler 解析 plan_json + schema 校验 + 逐项执行 split/delete/transform/speed (L-06)。
@@ -8539,7 +8294,7 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 	var skipped []map[string]any
 	var alreadyApplied bool
 	var conflictStatus string
-	if err := s.d.Store.WithLock(func() error {
+	if err := s.withEditLock(c, pid, func() error {
 		p, gerr := s.d.Store.GetAIPlan(planID)
 		if gerr != nil {
 			return gerr
@@ -8564,6 +8319,7 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 		}
 		tcs := toTClips(cs)
 		initialClips := slices.Clone(tcs)
+		var splits timelineSplits
 		for i, item := range planData.Items {
 			clip, idx, ok := resolvePlanClip(tcs, item.ClipID, item.ClipIndex)
 			if !ok {
@@ -8576,32 +8332,26 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 			}
 			switch item.Action {
 			case "split":
-				fps := clip.FrameFPS
-				if fps <= 0 {
-					fps = s.d.FPS
+				fps, err := s.clipFrameFPS(clip)
+				if err != nil {
+					return err
 				}
 				offset, splitOK := (llm.ClipMeta{
-					FrameLength: clip.Len(),
-					FrameFPS:    fps,
-					Speed:       clip.Speed,
+					FrameLength: clip.Len(), FrameFPS: fps, Speed: clip.Speed,
+					FreezeDurationSec: clip.FreezeDurationSec,
 				}).SplitOffset(item.AtSec)
 				if !splitOK {
 					skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "at_sec out of range"})
 					continue
 				}
-				newTcs, splitErr := splitAIPlanClipAtIndex(tcs, idx, offset)
+				newTcs, splitErr := splits.apply(tcs, idx, offset, fps)
 				if splitErr != nil {
 					skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "split failed"})
 					continue
 				}
 				tcs = newTcs
 			case "delete":
-				newTcs, delErr := deleteAIPlanClipAtIndex(tcs, idx)
-				if delErr != nil {
-					skipped = append(skipped, map[string]any{"item_index": i, "clip_id": item.ClipID, "reason": "delete failed"})
-					continue
-				}
-				tcs = newTcs
+				tcs = slices.Delete(tcs, idx, idx+1)
 			case "transform":
 				for name, val := range item.Fields {
 					if aerr := applyTransformField(&tcs[idx], name, val); aerr != nil {
@@ -8627,14 +8377,14 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 			result, rlerr = s.d.Store.ListClips(pid)
 			return rlerr
 		}
-		// v5.6 P1-BE-2: clips 替换与 plan 状态更新同一事务，失败整体回滚
-		if perr := s.d.Store.PushHistoryReplaceAndSetAIPlanTx(pid, toClipInputs(tcs), planID, "applied"); perr != nil {
-			return perr
-		}
-		var rlerr error
-		result, rlerr = s.d.Store.ListClips(pid)
-		return rlerr
+		result, lerr = splits.save(c.Request.Context(), s.d.Store, pid, tcs, func(tx *sql.Tx, _ []store.Clip) error {
+			return store.ApplyPendingAIPlanInTx(tx, pid, planID)
+		})
+		return lerr
 	}); err != nil {
+		if writeHistoryFenceError(c, err) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
@@ -8642,11 +8392,11 @@ func (s *server) applyAIPlanHandler(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "plan is not pending", "status": conflictStatus})
 		return
 	}
-	s.logAction(c, pid, "apply_ai_plan", planID, "")
 	if alreadyApplied {
 		c.JSON(http.StatusOK, gin.H{"clips": result, "skipped": []map[string]any{{"reason": "plan already applied"}}})
 		return
 	}
+	s.logAction(c, pid, "apply_ai_plan", planID, "")
 	if len(skipped) > 0 {
 		c.JSON(http.StatusMultiStatus, gin.H{"clips": result, "skipped": skipped})
 		return

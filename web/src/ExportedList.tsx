@@ -1,10 +1,20 @@
-import { useEffect, useState, useCallback, useRef, memo } from "react";
-import type { ExportRecord } from "./api";
+import { useEffect, useLayoutEffect, useState, useCallback, useRef, memo } from "react";
+import type { ExportDeletion, ExportDeleteTarget, ExportRecord } from "./api";
 import { listExports, deleteExport, deleteAllExports, renameExport, exportFileURL } from "./api";
 import { formatError } from "./utils/formatError";
+const DELETION_LABEL: Record<ExportDeletion["outcome"], string> = {
+  deleted: "文件和记录已永久删除",
+  protected: "受保护，记录已保留",
+  missing: "文件原本不在，记录已保留",
+  pending: "待恢复，记录已保留",
+  failed: "清理失败，记录已保留",
+};
 
-// 二次点击确认复位的自动复位延时（ms）
-const CONFIRM_RESET_MS = 3000;
+function deletionLabel(result: ExportDeletion) {
+  if (result.reason === "target_changed") return "目标已变化，未执行清理";
+  if (result.reason === "active_export") return "导出仍在运行，记录已保留";
+  return DELETION_LABEL[result.outcome];
+}
 
 /** v5.16: 导出 status → 中文短标签 */
 const EXPORT_STATUS_LABEL: Record<string, string> = {
@@ -26,83 +36,130 @@ const EXPORT_ERROR_SHORT: Record<string, string> = {
   unknown: "未知错误",
 };
 
-// 已导出项目管理：列出、播放、删除、重命名、属性显示、回退编辑(F-04)。
-export const ExportedList = memo(function ExportedList({ projectId, refreshKey, onBackToEdit }: { projectId: number; refreshKey?: number; onBackToEdit?: (projectId: number) => void }) {
+type ExportedListProps = {
+  projectId: number;
+  refreshKey?: number;
+  onBackToEdit?: (projectId: number) => void;
+};
+
+// 各项目持有独立的列表、确认态和异步操作结果。
+export const ExportedList = memo(function ExportedList(props: ExportedListProps) {
+  return <ProjectExportedList key={props.projectId} {...props} />;
+});
+
+function ProjectExportedList({ projectId, refreshKey, onBackToEdit }: ExportedListProps) {
   const [items, setItems] = useState<ExportRecord[]>([]);
   const [renamingId, setRenamingId] = useState<number | null>(null);
   const [renameVal, setRenameVal] = useState("");
   const [err, setErr] = useState("");
+  const [deletions, setDeletions] = useState<ExportDeletion[]>([]);
+  const [recent, setRecent] = useState<ExportDeletion[]>([]);
+  const [confirmation, setConfirmation] = useState<{ targets: ExportDeleteTarget[]; bulk: boolean } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const deletionInFlight = useRef(false);
   // v5.16: 行内展开 last_error 详情
   const [detailId, setDetailId] = useState<number | null>(null);
-  // 删除全部：二次点击确认模式，避免使用 window.confirm
-  // 第一次点击 → confirmAll=true 显示"再次点击确认"，3 秒后自动复位
-  const [confirmAll, setConfirmAll] = useState(false);
-  const confirmAllTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mountedRef = useRef(true);
+  const mountedRef = useRef(false);
   const reqIdRef = useRef(0);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; };
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   const reload = useCallback(async () => {
+    if (!mountedRef.current) return;
     const reqId = ++reqIdRef.current;
     try {
       const list = await listExports(projectId);
       // v4.9 P2-FE-1: 卸载/切换项目后不覆盖 state
       if (!mountedRef.current || reqId !== reqIdRef.current) return;
-      setItems(list);
-    } catch { /* 忽略 */ }
+      setItems(list.exports ?? []);
+      setDeletions(list.deletions ?? []);
+      return true;
+    } catch {
+      return false;
+    }
   }, [projectId]);
 
   useEffect(() => { reload(); }, [reload, refreshKey]);
-  useEffect(() => () => { if (confirmAllTimerRef.current) clearTimeout(confirmAllTimerRef.current); }, []);
 
-  // 对抗性审查 B2：projectId 同挂载切换时复位 confirmAll，避免切到新项目后
-  // 残留的「再次点击确认」态导致误删新项目的全部导出(静默数据丢失)。
-  useEffect(() => { setConfirmAll(false); setDetailId(null); }, [projectId]);
-
-  async function onDelete(eid: number) {
-    try { await deleteExport(eid); setErr(""); reload(); }
-    catch (e) { setErr(formatError("删除失败", "导出记录删除失败。建议：刷新页面后重试。", e)); }
+  function requestConfirmation(records: ExportRecord[], bulk = false) {
+    if (deletionInFlight.current) return;
+    setConfirmation({ targets: records.map(({ id, file }) => ({ id, file })), bulk });
   }
-  function onDeleteAllClick() {
-    if (!confirmAll) {
-      // 第一次点击：进入确认态，3 秒后自动复位
-      setConfirmAll(true);
-      if (confirmAllTimerRef.current) clearTimeout(confirmAllTimerRef.current);
-      confirmAllTimerRef.current = setTimeout(() => setConfirmAll(false), CONFIRM_RESET_MS);
-      return;
+
+  async function confirmDeletion() {
+    if (!confirmation?.targets.length || deletionInFlight.current) return;
+    const { targets, bulk } = confirmation;
+    deletionInFlight.current = true;
+    setDeleting(true);
+    setConfirmation(null);
+    setRecent([]);
+    setErr("");
+    // Ignore any list response started before the confirmed deletion.
+    ++reqIdRef.current;
+    try {
+      const response = bulk
+        ? await deleteAllExports(projectId, targets)
+        : await deleteExport(targets[0]);
+      if (!mountedRef.current) return;
+      const results = response.results ?? [];
+      setRecent(results);
+      const deleted = new Set(results.filter((result) => result.outcome === "deleted").map((result) => result.export_id));
+      setItems((current) => current.filter((item) => !deleted.has(item.id)));
+      if (!(await reload()) && mountedRef.current) setErr("列表暂时无法核对，请刷新后查看最新清理结果。");
+    } catch {
+      const checked = await reload();
+      if (mountedRef.current) setErr(checked
+        ? "删除响应未收到，已重新读取列表和清理结果。"
+        : "暂时无法核对清理结果，请刷新后查看。");
+    } finally {
+      deletionInFlight.current = false;
+      if (mountedRef.current) setDeleting(false);
     }
-    // 第二次点击：执行删除
-    setConfirmAll(false);
-    if (confirmAllTimerRef.current) clearTimeout(confirmAllTimerRef.current);
-    deleteAllExports(projectId).then(() => { setErr(""); reload(); }).catch((e) => setErr(formatError("删除失败", "全部删除失败。建议：刷新页面后重试，或检查记录是否被占用。", e)));
   }
 
   async function handleRename(eid: number) {
     const name = renameVal.replace(/\.mp4$/i, "");
-    try { await renameExport(eid, name); setRenamingId(null); setErr(""); reload(); }
-    catch (e) { setErr(formatError("重命名失败", "导出记录重命名失败。建议：刷新页面后重试。", e)); }
+    try {
+      await renameExport(eid, name);
+      if (!mountedRef.current) return;
+      setRenamingId(null);
+      setErr("");
+      void reload();
+    } catch (e) {
+      if (mountedRef.current) setErr(formatError("重命名失败", "导出记录重命名失败。建议：刷新页面后重试。", e));
+    }
   }
 
-  // items 变空时重置 confirmAll 状态，避免 refreshKey 触发 reload 后残留确认态（移到 useEffect 避免 render 阶段副作用）
-  useEffect(() => {
-    if (items.length === 0 && confirmAll) {
-      setConfirmAll(false);
-      if (confirmAllTimerRef.current) { clearTimeout(confirmAllTimerRef.current); confirmAllTimerRef.current = null; }
-    }
-  }, [items.length, confirmAll]);
-
-  if (items.length === 0) return null;
+  const outcomes = new Map(deletions.map((result) => [result.export_id, result]));
+  for (const result of recent) {
+    if (!outcomes.has(result.export_id) || result.reason === "target_changed") outcomes.set(result.export_id, result);
+  }
+  if (items.length === 0 && outcomes.size === 0 && !err) return null;
   return (
     <div style={{ marginTop: 12 }}>
       <div className="row">
         <h4>已导出 ({items.length})</h4>
         {err && <p role="status" aria-live="polite" style={{ color: "var(--color-error)", fontSize: 12 }}>{err}</p>}
-        <button style={{ marginLeft: "auto", color: confirmAll ? "var(--color-viz-delete)" : undefined }} onClick={onDeleteAllClick} title={confirmAll ? "再次点击确认删除全部导出文件" : "删除该项目的全部导出文件"}>{confirmAll ? "再次点击确认" : "全部删除"}</button>
+        {items.length > 0 && <button type="button" style={{ marginLeft: "auto" }} disabled={deleting} onClick={() => requestConfirmation(items, true)}>全部删除</button>}
       </div>
+      {confirmation && (
+        <section role="dialog" aria-label="确认永久删除成片">
+          <p>确认清理以下成片。实际永久删除的文件及其记录不可撤销。</p>
+          <ul>{confirmation.targets.map(({ id, file }) => <li key={id}>#{id} {file.split("/").pop() || "无成片文件"}</li>)}</ul>
+          <button type="button" onClick={() => void confirmDeletion()}>确认永久删除</button>
+          <button type="button" onClick={() => setConfirmation(null)}>取消</button>
+        </section>
+      )}
+      {outcomes.size > 0 && (
+        <ul aria-label="逐条清理结果" aria-live="polite">
+          {[...outcomes.values()].map((result) => <li key={result.export_id}>#{result.export_id} {deletionLabel(result)}</li>)}
+        </ul>
+      )}
       {items.map((e) => {
         const params = parseExportParams(e.params);
         const statusLabel = EXPORT_STATUS_LABEL[e.status] ?? e.status;
@@ -150,7 +207,7 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey, 
             {onBackToEdit && (
               <button onClick={() => onBackToEdit(projectId)} style={{ fontSize: 11, minHeight: 44 }} aria-label="回退编辑">回退编辑</button>
             )}
-            <button style={{ marginLeft: "auto" }} onClick={() => onDelete(e.id)}>删除</button>
+            <button type="button" style={{ marginLeft: "auto" }} disabled={deleting} aria-label={`删除成片 #${e.id}`} onClick={() => requestConfirmation([e])}>删除</button>
           </div>
           {detailId === e.id && e.last_error && (
             <pre
@@ -162,7 +219,7 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey, 
               {e.last_error}
             </pre>
           )}
-          {e.status === "done" && e.file && (
+          {e.status === "done" && e.file && !["pending", "missing"].includes(outcomes.get(e.id)?.outcome ?? "") && (
             <video src={exportFileURL(e.file)} controls style={{ width: "100%", marginTop: 4, background: "var(--color-bg)" }} />
           )}
         </div>
@@ -170,7 +227,7 @@ export const ExportedList = memo(function ExportedList({ projectId, refreshKey, 
       })}
     </div>
   );
-});
+}
 
 function parseExportParams(s: string): { out_w?: number; out_h?: number; fps?: number; bitrate?: string; vcodec?: string; resolution?: string } | null {
   try { return JSON.parse(s); } catch { return null; }

@@ -1627,9 +1627,15 @@ func TestExportFallsBackToProxyWhenSourceContentChanged(t *testing.T) {
 			return nil
 		},
 	}
-	_, handler := NewWithServer(deps)
+	server, handler := NewWithServer(deps)
 	httpSrv := httptest.NewServer(handler)
 	t.Cleanup(httpSrv.Close)
+	t.Cleanup(func() {
+		// HTTP 202 precedes the background staging and cleanup.
+		if !server.WaitBackgroundTimeout(5 * time.Second) {
+			t.Error("export did not finish before fixture teardown")
+		}
+	})
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatalf("create cookie jar: %v", err)

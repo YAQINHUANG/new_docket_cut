@@ -98,7 +98,7 @@ func TestStorageCleanupHandlerNotConfigured(t *testing.T) {
 	apiURL := func(p string) string { return srv.URL + "/api" + p }
 	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
 
-	resp, err := client.Post(apiURL("/storage/cleanup"), "application/json", strings.NewReader(`{}`))
+	resp, err := client.Post(apiURL("/storage/cleanup"), "application/json", strings.NewReader(`{"confirm":true}`))
 	if err != nil {
 		t.Fatalf("POST /storage/cleanup error: %v", err)
 	}
@@ -136,7 +136,7 @@ func TestStorageCleanupHandlerWithConfig(t *testing.T) {
 	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
 
 	// 调用清理（同步执行）
-	resp, err := client.Post(apiURL("/storage/cleanup"), "application/json", strings.NewReader(`{}`))
+	resp, err := client.Post(apiURL("/storage/cleanup"), "application/json", strings.NewReader(`{"confirm":true}`))
 	if err != nil {
 		t.Fatalf("POST /storage/cleanup error: %v", err)
 	}
@@ -154,8 +154,8 @@ func TestStorageCleanupHandlerWithConfig(t *testing.T) {
 	if r.Skipped {
 		t.Fatalf("cleanup should not be skipped: %s", r.Reason)
 	}
-	if r.DeletedFiles == 0 {
-		t.Errorf("expected some files deleted, got 0")
+	if (physicalCleanupCount(t, tmp, 1) == 1) != (r.DeletedFiles > 0) {
+		t.Errorf("删除数与卷能力不匹配: %d", r.DeletedFiles)
 	}
 	// uploads 文件应保留
 	if _, err := os.Stat(filepath.Join(tmp, "uploads", "keep.mp4")); err != nil {
@@ -187,7 +187,8 @@ func TestStorageCleanupHandlerEmptyBody(t *testing.T) {
 	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
 
 	// 空 body POST
-	req, _ := http.NewRequest("POST", apiURL("/storage/cleanup"), nil)
+	req, _ := http.NewRequest("POST", apiURL("/storage/cleanup"), strings.NewReader(`{"confirm":true}`))
+	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("POST /storage/cleanup error: %v", err)
@@ -340,9 +341,7 @@ func TestTryRunCleanupTriggersOnConfig(t *testing.T) {
 	}
 
 	// 文件应已被删除
-	if _, err := os.Stat(filepath.Join(tmp, "frames", "f.jpg")); err == nil {
-		t.Errorf("frames/f.jpg should be deleted by tryRunCleanup")
-	}
+	assertPhysicalCleanup(t, filepath.Join(tmp, "frames", "f.jpg"))
 }
 
 // v5.12 P-06 引用计数测试

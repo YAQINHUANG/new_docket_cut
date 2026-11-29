@@ -518,7 +518,11 @@ func TestSourceMetaCAS(t *testing.T) {
 // TestDeleteSourceIfUnreferenced 验证引用检查与删除在同一 SQL 语句内完成。
 func TestDeleteSourceIfUnreferenced(t *testing.T) {
 	s := newTestStore(t)
-	orphan, err := s.CreateSource(1, "/f/orphan.mp4")
+	project, err := s.CreateProject("source references")
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphan, err := s.CreateSource(project.ID, "/f/orphan.mp4")
 	if err != nil {
 		t.Fatalf("CreateSource orphan: %v", err)
 	}
@@ -526,11 +530,11 @@ func TestDeleteSourceIfUnreferenced(t *testing.T) {
 	if err != nil || !deleted {
 		t.Fatalf("orphan delete = %v, err=%v", deleted, err)
 	}
-	referenced, err := s.CreateSource(1, "/f/referenced.mp4")
+	referenced, err := s.CreateSource(project.ID, "/f/referenced.mp4")
 	if err != nil {
 		t.Fatalf("CreateSource referenced: %v", err)
 	}
-	if _, err := s.AppendClip(1, referenced.ID, 0, 30); err != nil {
+	if _, err := s.AppendClip(project.ID, referenced.ID, 0, 30); err != nil {
 		t.Fatalf("AppendClip: %v", err)
 	}
 	deleted, err = s.DeleteSourceIfUnreferenced(referenced.ID)
@@ -2257,6 +2261,81 @@ func TestListActionTimeline(t *testing.T) {
 func (s *Store) mustListActions(pid int64, limit int) []UserAction {
 	list, _ := s.ListActions(pid, limit)
 	return list
+}
+
+func TestStorageTransferJournalMigrationPreservesLegacySources(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(schema + `
+		INSERT INTO projects(id,name) VALUES(1,'legacy');
+		INSERT INTO sources(id,project_id,path,proxy_path,status) VALUES(1,1,'input.mp4','existing.mp4','ready');
+	`); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := range 2 {
+		s, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		source, err := s.GetSource(1)
+		if err != nil || source.ProxyPath != "existing.mp4" || source.Status != "ready" {
+			t.Fatalf("migration changed existing source: %v", err)
+		}
+		if attempt == 0 {
+			if err := s.CreateStorageTransfer("synthetic-journal", map[string]string{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.CancelStorageTransferOperation("synthetic-operation"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		jobs, err := s.PendingStorageTransfers()
+		if err != nil || len(jobs) != 1 || jobs[0].State != "preparing" {
+			t.Fatalf("migration lost the journal: %+v, %v", jobs, err)
+		}
+		canceled, err := s.StorageTransferOperationCanceled("synthetic-operation")
+		if err != nil || !canceled {
+			t.Fatalf("migration lost the cancellation: %t, %v", canceled, err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestOpenRejectsInvalidStorageTransferSchema(t *testing.T) {
+	for _, test := range []struct{ table, ddl string }{
+		{"storage_transfer_jobs", `CREATE VIEW storage_transfer_jobs AS SELECT 1 AS id, 'preparing' AS state, '{}' AS payload`},
+		{"storage_transfer_operations", `CREATE TABLE storage_transfer_operations(id TEXT PRIMARY KEY)`},
+	} {
+		t.Run(test.table, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "invalid.db")
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = db.Exec(test.ddl)
+			closeErr := db.Close()
+			if err != nil || closeErr != nil {
+				t.Fatalf("prepare migration failure: %v, %v", err, closeErr)
+			}
+			s, err := Open(path)
+			if s != nil {
+				_ = s.Close()
+			}
+			if s != nil || err == nil || !strings.Contains(err.Error(), test.table) {
+				t.Fatalf("required schema accepted: %v", err)
+			}
+		})
+	}
 }
 
 // TestOpenFailsWhenRequiredColumnMigrationFails 验证必需列迁移失败时 Open 必须 fail-closed。

@@ -129,7 +129,7 @@ func TestAPIKeyframeExportRealFFmpeg(t *testing.T) {
 		t.Fatalf("AddKeyframe end: %v", err)
 	}
 
-	exportResp := post("/projects/"+strconv.FormatInt(project.ID, 10)+"/export", `{"resolution":"720p","fps":30,"bitrate":"500k","vcodec":"libx264"}`)
+	exportResp := post("/projects/"+strconv.FormatInt(project.ID, 10)+"/export", `{"resolution":"720p","fps":30,"bitrate":"1000k","vcodec":"libx264"}`)
 	if exportResp.StatusCode != http.StatusAccepted {
 		t.Fatalf("keyframe export want 202 got %d", exportResp.StatusCode)
 	}

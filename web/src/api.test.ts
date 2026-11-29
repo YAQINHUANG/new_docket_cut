@@ -37,6 +37,8 @@ import {
   setSpeed,
   renameProject,
   deleteProject,
+  deleteExport,
+  deleteAllExports,
   fetchWithTimeout,
 } from "./api";
 
@@ -197,12 +199,13 @@ describe("api transform", () => {
   it("renameProject PUT 包含 credentials: include", async () => {
     const fetchMock = vi.fn().mockResolvedValue(resMock({ ok: true }));
     vi.stubGlobal("fetch", fetchMock);
-    await renameProject(1, "new-name");
+    await renameProject(1, "new-name", "42");
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/projects/1/rename",
       expect.objectContaining({
         method: "PUT",
         credentials: "include",
+        headers: expect.objectContaining({ "X-History-Epoch": "42" }),
         body: JSON.stringify({ name: "new-name" }),
       }),
     );
@@ -215,6 +218,21 @@ describe("api transform", () => {
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/projects/1",
       expect.objectContaining({ method: "DELETE", credentials: "include" }),
+    );
+  });
+
+  const target = { id: 7, file: "/files/export/7.mp4" };
+  it.each([
+    { call: () => deleteExport(target), url: "/api/exports/7", body: { confirm: true, file: target.file } },
+    { call: () => deleteAllExports(7, [target]), url: "/api/projects/7/exports", body: { confirm: true, targets: [target] } },
+  ])("导出删除发送已确认目标并保留 $url 的逐条结果", async ({ call, url, body }) => {
+    const result = { results: [{ export_id: 7, outcome: "pending", reason: "completion_unconfirmed" }] };
+    const fetchMock = vi.fn().mockResolvedValue(resMock(result));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(call()).resolves.toEqual(result);
+    expect(fetchMock).toHaveBeenCalledWith(
+      url,
+      expect.objectContaining({ method: "DELETE", credentials: "include", body: JSON.stringify(body) }),
     );
   });
 });
@@ -667,23 +685,18 @@ describe("api openProject/closeProject/relinkSource (F-06/F-07)", () => {
 // P0-2: 存储管理 API — deleteOrphanSource + getStorage
 // ============================================================================
 describe("api storage (P0-2)", () => {
-  it("deleteOrphanSource 调用 DELETE /projects/:pid/orphans/:sid 且返回 {ok:true}", async () => {
-    // P1-8 v3.7 R3: deleteOrphanSource 改用 j() 解析，mock 需提供 text() 方法
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue({
-        ok: true,
-        status: 200,
-        text: async () => JSON.stringify({ ok: true }),
-        json: async () => ({ ok: true }),
-      });
+  it("deleteOrphanSource 提交原素材路径，保留后端结果", async () => {
+    const path = "/media/example.mp4";
+    const result = { cleanup_outcome: "protected", record_removed: false };
+    const fetchMock = vi.fn().mockResolvedValue(resMock(result));
     vi.stubGlobal("fetch", fetchMock);
-    const r = await deleteOrphanSource(1, 5);
-    expect(r).toEqual({ ok: true });
-    // 切片51：DELETE 统一加 credentials: "include"
+    await expect(deleteOrphanSource(1, 5, path)).resolves.toEqual(result);
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/projects/1/orphans/5",
-      expect.objectContaining({ method: "DELETE" }),
+      expect.objectContaining({
+        method: "DELETE", credentials: "include",
+        body: JSON.stringify({ confirm: true, path }),
+      }),
     );
   });
 
@@ -698,7 +711,7 @@ describe("api storage (P0-2)", () => {
         json: async () => ({}),
       });
     vi.stubGlobal("fetch", fetchMock);
-    const error = await deleteOrphanSource(1, 5).catch(
+    const error = await deleteOrphanSource(1, 5, "/media/example.mp4").catch(
       (caught: unknown) => caught,
     );
     expect(error).toMatchObject({ status: 409 });
@@ -1231,7 +1244,7 @@ describe("api cleanupStorage 超时对齐 (v5.11.1 P1-FE-1)", () => {
       expect.objectContaining({
         method: "POST",
         credentials: "include",
-        body: JSON.stringify({ target_gb: 50 }),
+        body: JSON.stringify({ confirm: true, target_gb: 50 }),
       }),
     );
 

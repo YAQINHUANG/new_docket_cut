@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useCallback, memo, lazy, Suspense } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useCallback, memo, lazy, Suspense } from "react";
 import type { ExportParams, ActionReport, ExportStatus, ProgressMsg } from "./api";
 import { startExportV2, exportStatus, cancelExport, getActionReport, exportFileURL, exportCheck, connectProgress } from "./api";
 import { ExportedList } from "./ExportedList";
@@ -8,7 +8,7 @@ import { resolutionOptions, outputDims, RESOLUTION_TIERS } from "./exportDims";
 import { fmtDuration } from "./mediaFmt";
 import { formatError } from "./utils/formatError";
 
-const FPS_OPTIONS = [20, 24, 30, 60];
+const FPS_OPTIONS = [20, 24, 25, 30, 50, 60];
 // v5.16: 轮询退避 1.5s → 3s → 5s → 10s；有 progress 变化时重置到 1.5s
 const POLL_INTERVALS_MS = [1500, 3000, 5000, 10000] as const;
 // v5.16 P0-4: 自上次进度变化起超过 STALL_MS 弹出可交互 stalled 弹窗（禁止硬失败）
@@ -57,11 +57,10 @@ const REPORT_ACTION_LABELS: Record<string, string> = {
 
 // 导出页：选择参数 → 导出 → 轮询进度 → 结果/重试/降参重试 → 已导出管理。
 // aspect 用于按当前输出比例计算各分辨率档位的真实宽高(bug7)。
-export const ExportPage = memo(function ExportPage({ projectId, canExport, aspect = "16:9", sourceFps, durationSec = 0, onBackToEdit }: { projectId: number; canExport: boolean; aspect?: string; sourceFps?: number; durationSec?: number; onBackToEdit?: (projectId: number) => void }) {
-  const defaultFps = sourceFps && sourceFps >= 1 ? Math.round(sourceFps) : 30;
+export const ExportPage = memo(function ExportPage({ projectId, canExport, aspect = "16:9", projectFPS = 30, onProjectFPSChange, durationSec = 0, onBackToEdit }: { projectId: number; canExport: boolean; aspect?: string; projectFPS?: number; onProjectFPSChange?: (fps: number) => Promise<void>; durationSec?: number; onBackToEdit?: (projectId: number) => void }) {
   const [resolution, setResolution] = useState("1080p");
-  const [fps, setFps] = useState(defaultFps);
-  const fpsUserTouched = useRef(false);
+  const [customShortSide, setCustomShortSide] = useState("1080");
+  const [savingFPS, setSavingFPS] = useState(false);
   const [bitrate, setBitrate] = useState("");
   const [vcodec, setVcodec] = useState("");
   // v5.15 P-07: status 扩展 "cancelled"（用户主动取消，与 failed 区分，文案更友好）
@@ -78,7 +77,8 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   // v5.15 P-07: 取消中状态（按钮 disabled + 显示"取消中…"）
   const [canceling, setCanceling] = useState(false);
   // v5.15 P-07: 取消确认弹窗（与 transferCancelRef/降级弹窗模式一致，避免误触）
-  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState<number | null>(null);
+  const [checkingStatus, setCheckingStatus] = useState(true);
   // v5.16 P0-4: stalled 可交互弹窗（继续等待 / 取消→二次确认）；禁止 10 分钟硬失败
   const [stalledDialog, setStalledDialog] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -103,10 +103,11 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   const exportingRef = useRef(false);
   // v5.15 P-07: 当前运行中的导出 ID（startExportV2 返回值），用于 cancel 端点定位
   const exportIdRef = useRef<number | undefined>(undefined);
+  const lastTaskStatusRef = useRef<string | undefined>(undefined);
+  const requestEpochRef = useRef(0);
+  const startPendingRef = useRef(false);
   // v5.15 P-07: 防双击取消按钮（与 exportingRef 模式一致，ref 同步守卫避免重复触发 cancel API）
-  const exportCancelRef = useRef(false);
-  const wsDisconnectRef = useRef<(() => void) | null>(null);
-  const stopTrackingRef = useRef<() => void>(() => {});
+  const cancelRequestIdRef = useRef<number | null>(null);
   // 导出前检查结果：当 fallbackProxy>0 时弹窗确认是否用 720p proxy 继续
   // P2-FE-1: 类型与后端 exportCheck 返回对齐（含 ok 字段）
   const [exportCheckResult, setExportCheckResult] = useState<{ missing: number; fallback_proxy: number; ok: boolean } | null>(null);
@@ -115,17 +116,22 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   const resOptions = useMemo(() => resolutionOptions(aspect), [aspect]);
   // 当前所选档位的实际输出宽高（用于导出摘要）
   const outTier = RESOLUTION_TIERS.find((t) => t.label === resolution);
-  const [outW, outH] = outTier ? outputDims(aspect, outTier.short) : [0, 0];
-  // 输出帧率选项：基础档位 + 源真实 fps(若不在基础档位中则补入)
-  // 选项始终包含基础档位 + 源真实 fps + 用户当前选择的 fps，避免切换片段后下拉为空(孤值)
-  const fpsOptions = useMemo(() => {
-    const set = new Set(FPS_OPTIONS);
-    set.add(defaultFps);
-    set.add(fps); // 用户已选的值也在选项内
-    return [...set].sort((a, b) => a - b);
-  }, [defaultFps, fps]);
-  // 源 fps 异步加载后同步默认帧率，除非用户已手动选择
-  useEffect(() => { if (!fpsUserTouched.current) setFps(defaultFps); }, [defaultFps]);
+  const customSize = Number(customShortSide);
+  const customValid = customSize >= 480 && customSize <= 2160 && customSize % 2 === 0;
+  const invalidSize = resolution === "custom" && !customValid;
+  const shortSide = resolution === "custom" ? customSize : outTier?.short;
+  const [outW, outH] = shortSide && !invalidSize ? outputDims(aspect, shortSide) : [0, 0];
+  const fpsOptions = [...new Set([...FPS_OPTIONS, projectFPS])].sort((a, b) => a - b);
+
+  async function changeProjectFPS(fps: number) {
+    if (canExport || savingFPS || !onProjectFPSChange || fps === projectFPS) return;
+    setSavingFPS(true);
+    try {
+      await onProjectFPSChange(fps);
+    } finally {
+      if (mountedRef.current) setSavingFPS(false);
+    }
+  }
 
   const stopTracking = useCallback(() => {
     if (pollTimerRef.current) {
@@ -136,20 +142,33 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       clearInterval(stallCheckTimerRef.current);
       stallCheckTimerRef.current = null;
     }
-    if (wsDisconnectRef.current) {
-      wsDisconnectRef.current();
-      wsDisconnectRef.current = null;
-    }
   }, []);
-  stopTrackingRef.current = stopTracking;
 
-  useEffect(() => {
+  // 重入先恢复服务端身份，订阅从挂载到离开持续接收任务变化。
+  const restoreTracking = useEffectEvent(() => {
     mountedRef.current = true;
+    requestEpochRef.current++;
+    let live = true;
+    exportIdRef.current = undefined;
+    lastTaskStatusRef.current = undefined;
+    startPendingRef.current = false;
+    exportingRef.current = false;
+    setCheckingStatus(true);
+    setStatus("idle");
+    setConfirmCancel(null);
+    const disconnect = connectProgress(projectId, (msg) => {
+      if (live) handleExportWsMsg(msg);
+    }, () => { if (live) void syncExportStatus(); }, undefined, true);
+    void syncExportStatus().then((loaded) => { if (live && !loaded) schedulePoll(); });
     return () => {
+      live = false;
       mountedRef.current = false;
-      stopTrackingRef.current();
+      requestEpochRef.current++;
+      stopTracking();
+      disconnect?.();
     };
-  }, []);
+  });
+  useEffect(() => restoreTracking(), [projectId]);
 
   // P1-UI-4 (v5.9): 降级弹窗 Esc 键关闭
   useEffect(() => {
@@ -189,7 +208,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   }, [stalledDialog]);
 
   function params(): ExportParams {
-    return { resolution, fps, bitrate, vcodec };
+    return { resolution, fps: projectFPS, bitrate, vcodec, ...(resolution === "custom" ? { short_side: customSize } : {}) };
   }
 
   // 导出入口：先调用 exportCheck 检测源文件可用性
@@ -197,12 +216,13 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   // - fallback_proxy>0：弹窗询问是否用 720p proxy 继续
   // - ok：直接导出
   async function run(downscale?: number) {
-    if (exportingRef.current) return;
+    if (exportingRef.current || checkingStatus || (invalidSize && downscale === undefined)) return;
+    const epoch = requestEpochRef.current;
     if (exportCheckResult) return;
     exportingRef.current = true;
     try {
       const r = await exportCheck(projectId);
-      if (!mountedRef.current) { exportingRef.current = false; return; }
+      if (!mountedRef.current || epoch !== requestEpochRef.current || lastTaskStatusRef.current === "running") return;
       if (r.missing > 0) {
         setStatus("failed");
         setErrorMessage(`有 ${r.missing} 个片段的源文件缺失且无代理文件可用，无法导出。请重新上传或重链源文件。`);
@@ -220,6 +240,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       console.warn("exportCheck failed, fallback to direct export:", e instanceof Error ? e.message : e);
       pendingDownscaleRef.current = undefined;
     }
+    if (!mountedRef.current || epoch !== requestEpochRef.current || lastTaskStatusRef.current === "running") return;
     exportingRef.current = false;
     await doExport(downscale);
   }
@@ -243,6 +264,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   /** 进度数值变化时重置无进展计时，并重置轮询退避起点 */
   function noteProgressUpdate(p: number | undefined) {
     if (typeof p !== "number" || !Number.isFinite(p)) return;
+    if (p < lastProgressValRef.current) return;
     if (p !== lastProgressValRef.current) {
       lastProgressValRef.current = p;
       lastProgressChangeAtRef.current = Date.now();
@@ -255,7 +277,17 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
 
   /** 应用终态/运行态（WS 与轮询共用） */
   function applyExportStatus(st: ExportStatus) {
-    if (!mountedRef.current) return;
+    const eid = st.export_id;
+    const previous = exportIdRef.current;
+    if (!mountedRef.current || !eid || (st.project_id != null && st.project_id !== projectId) || (previous != null && eid < previous)) return;
+    if (eid === previous && lastTaskStatusRef.current && lastTaskStatusRef.current !== "running") return;
+    if (eid !== previous) resetTaskDisplay();
+    exportIdRef.current = eid;
+    lastTaskStatusRef.current = st.status;
+    if (st.status !== "running") {
+      setCanceling(false);
+      setConfirmCancel(null);
+    }
     if (st.status === "done") {
       setStatus("done");
       setFile(st.file || "");
@@ -265,10 +297,12 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       setLastError("");
       setShowErrorDetail(false);
       exportingRef.current = false;
-      exportIdRef.current = undefined;
       setRefreshKey((k) => k + 1);
-      stopTrackingRef.current();
-      getActionReport(projectId).then((r) => { if (mountedRef.current) setReport(r); }).catch(() => {});
+      stopTracking();
+      const epoch = requestEpochRef.current;
+      getActionReport(projectId).then((r) => {
+        if (mountedRef.current && epoch === requestEpochRef.current && exportIdRef.current === eid) setReport(r);
+      }).catch(() => {});
     } else if (st.status === "cancelled" || (st.status === "failed" && st.error_code === "cancelled")) {
       setStatus("cancelled");
       setErrorCode(st.error_code ?? "cancelled");
@@ -278,10 +312,9 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       setLastError("");
       setShowErrorDetail(false);
       exportingRef.current = false;
-      exportIdRef.current = undefined;
       setCanceling(false);
       setStalledDialog(false);
-      stopTrackingRef.current();
+      stopTracking();
     } else if (st.status === "failed") {
       const code = st.error_code ?? "";
       const friendlyMsg = code ? (EXPORT_ERROR_CODE_MSG[code] ?? st.error_message ?? "导出失败") : (st.error_message ?? "导出失败");
@@ -294,35 +327,48 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       setEta("");
       if (typeof st.retry_count === "number") setRetryCount(st.retry_count);
       exportingRef.current = false;
-      exportIdRef.current = undefined;
       setStalledDialog(false);
-      stopTrackingRef.current();
+      stopTracking();
     } else if (st.status === "running") {
-      noteProgressUpdate(st.progress);
-      if (typeof st.eta === "string") setEta(st.eta);
-      if (typeof st.retry_count === "number") setRetryCount(st.retry_count);
-      if (typeof st.export_id === "number") exportIdRef.current = st.export_id;
+      exportingRef.current = true;
+      setStatus("running");
+      if (!stallCheckTimerRef.current) startStallWatcher();
+      if (st.progress === undefined || st.progress >= lastProgressValRef.current) {
+        noteProgressUpdate(st.progress);
+        if (typeof st.eta === "string") setEta(st.eta);
+      }
+      if (typeof st.retry_count === "number") setRetryCount((previousCount) => Math.max(previousCount, st.retry_count ?? 0));
+      schedulePoll();
+    }
+  }
+
+  async function syncExportStatus() {
+    const epoch = requestEpochRef.current;
+    try {
+      const st = await exportStatus(projectId);
+      if (!mountedRef.current || epoch !== requestEpochRef.current || startPendingRef.current) return true;
+      if (!st) {
+        setCheckingStatus(false);
+        return true;
+      }
+      setCheckingStatus(false);
+      applyExportStatus(st);
+      return true;
+    } catch {
+      return false;
     }
   }
 
   function schedulePoll() {
-    if (!mountedRef.current) return;
+    if (!mountedRef.current || pollTimerRef.current) return;
     const elapsed = Date.now() - pollStartedAtRef.current;
-    const delay = pollIntervalForElapsed(elapsed);
+    const epoch = requestEpochRef.current;
     pollTimerRef.current = setTimeout(async () => {
-      if (!mountedRef.current) return;
-      try {
-        const st = await exportStatus(projectId);
-        if (!mountedRef.current) return;
-        applyExportStatus(st);
-        // 仅 running 继续退避轮询（终态由 applyExportStatus 内 stopTracking）
-        if (st.status === "running") {
-          schedulePoll();
-        }
-      } catch {
-        if (mountedRef.current && exportingRef.current) schedulePoll();
-      }
-    }, delay);
+      pollTimerRef.current = null;
+      if (!mountedRef.current || epoch !== requestEpochRef.current) return;
+      const loaded = await syncExportStatus();
+      if (epoch === requestEpochRef.current && (!loaded || lastTaskStatusRef.current === "running")) schedulePoll();
+    }, pollIntervalForElapsed(elapsed));
   }
 
   function startStallWatcher() {
@@ -336,94 +382,78 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   }
 
   function handleExportWsMsg(m: ProgressMsg) {
-    if (m.phase !== "export") return;
+    if (m.phase !== "export" || (m.project_id != null && m.project_id !== projectId) || startPendingRef.current) return;
     const eid = resolveExportIdFromMsg(m);
-    const want = exportIdRef.current;
-    // export_id 未设置或与当前一致才处理；兼容旧消息无 export_id 时用 source_id
-    if (want != null && eid != null && eid !== want) return;
-    if (want == null && eid != null) exportIdRef.current = eid;
-
-    if (m.status === "running") {
-      noteProgressUpdate(m.progress);
-      if (typeof m.eta === "string") setEta(m.eta);
-      if (typeof m.retry_count === "number") setRetryCount(m.retry_count);
-      return;
+    const current = exportIdRef.current;
+    if (!eid || (current != null && eid < current)) return;
+    if (eid === current && lastTaskStatusRef.current === "running" && m.status === "running") {
+      applyExportStatus({ ...m, export_id: eid });
+    } else if (eid !== current || lastTaskStatusRef.current === "running") {
+      // GET 提供当前身份、持久终态和文件；WS 终态只触发同步。
+      void syncExportStatus().then((loaded) => { if (!loaded) schedulePoll(); });
     }
-    // 终态：补拉 exportStatus 以获取 last_error 原文（WS 不推 last_error）
-    exportStatus(projectId).then((st) => {
-      if (mountedRef.current) applyExportStatus(st);
-    }).catch(() => {
-      if (!mountedRef.current) return;
-      applyExportStatus({
-        status: m.status,
-        progress: m.progress,
-        eta: m.eta,
-        export_id: eid,
-        retry_count: m.retry_count,
-        error_code: m.error_code,
-        error_message: m.error_message,
-      });
-    });
   }
 
-  // 实际执行导出（已通过检查或用户已确认）。startExportV2 + WS 订阅 + 退避轮询。
-  async function doExport(downscale?: number) {
-    // M-4：防双击触发双导出。ref 同步守卫，第二次调用直接返回。
-    if (exportingRef.current) return;
-    exportingRef.current = true;
-    setStatus("running"); setFile("");
+  function resetTaskDisplay() {
+    setExportCheckResult(null);
+    pendingDownscaleRef.current = undefined;
+    setFile("");
     setErrorMessage("");
     setErrorCode("");
     setRetryCount(0);
     setCanceling(false);
+    setConfirmCancel(null);
     setStalledDialog(false);
     setLastError("");
     setShowErrorDetail(false);
-    exportIdRef.current = undefined;
+    setShowSummary(false);
     setReport(null);
-    setProgress(0); setEta("");
+    setProgress(0);
+    setEta("");
     lastProgressValRef.current = -1;
     lastProgressChangeAtRef.current = Date.now();
     pollStartedAtRef.current = Date.now();
-    stopTrackingRef.current();
+  }
+
+  async function doExport(downscale?: number) {
+    if (exportingRef.current) return;
+    exportingRef.current = true;
+    startPendingRef.current = true;
+    const epoch = ++requestEpochRef.current;
+    const previous = exportIdRef.current;
+    setStatus("running");
+    resetTaskDisplay();
+    stopTracking();
     try {
       const r = await startExportV2(projectId, params(), downscale);
-      exportIdRef.current = r.export_id;
+      if (!mountedRef.current || epoch !== requestEpochRef.current) return;
+      startPendingRef.current = false;
+      applyExportStatus({ status: "running", export_id: r.export_id });
+      void syncExportStatus();
     } catch (e) {
-      if (!mountedRef.current) { exportingRef.current = false; return; }
+      if (!mountedRef.current || epoch !== requestEpochRef.current) return;
+      startPendingRef.current = false;
+      const loaded = await syncExportStatus();
+      if (!mountedRef.current || epoch !== requestEpochRef.current) return;
+      if (exportIdRef.current !== previous || lastTaskStatusRef.current === "running") return;
       setStatus("failed");
       setErrorMessage(formatError("导出失败", "导出启动失败。建议：检查参数后重试，或刷新页面。", e));
       exportingRef.current = false;
-      return;
+      if (!loaded) schedulePoll();
     }
-    if (!mountedRef.current) { exportingRef.current = false; return; }
-
-    // v5.16 P0-1: 首次订阅导出进度；重连 onOpen → 立即补一次 exportStatus
-    wsDisconnectRef.current = connectProgress(
-      projectId,
-      handleExportWsMsg,
-      () => {
-        if (!mountedRef.current || !exportingRef.current) return;
-        exportStatus(projectId).then((st) => {
-          if (mountedRef.current) applyExportStatus(st);
-        }).catch(() => {});
-      },
-    );
-    startStallWatcher();
-    schedulePoll();
   }
 
   // v5.15 P-07: 用户点击「取消导出」按钮 → 弹出确认弹窗（防误触）
   function onCancelClick() {
-    if (exportCancelRef.current) return;
-    if (!exportIdRef.current) return;
-    setConfirmCancel(true);
+    if (cancelRequestIdRef.current === exportIdRef.current) return;
+    if (!exportIdRef.current || lastTaskStatusRef.current !== "running") return;
+    setConfirmCancel(exportIdRef.current ?? null);
   }
 
   // v5.16 P0-4: stalled 弹窗「取消导出」→ 必须二次确认（打开现有取消确认框，不直接打 API）
   function onStalledCancelClick() {
     setStalledDialog(false);
-    setConfirmCancel(true);
+    setConfirmCancel(exportIdRef.current ?? null);
   }
 
   function onStalledContinue() {
@@ -433,29 +463,31 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
 
   // v5.15 P-07: 用户确认取消 → 调用 cancelExport API
   async function confirmCancelExport() {
-    if (exportCancelRef.current) return;
-    const eid = exportIdRef.current;
-    if (!eid) {
-      setConfirmCancel(false);
+    const eid = confirmCancel;
+    if (eid != null && cancelRequestIdRef.current === eid) return;
+    const epoch = requestEpochRef.current;
+    if (!eid || eid !== exportIdRef.current || lastTaskStatusRef.current !== "running") {
+      setConfirmCancel(null);
       return;
     }
-    exportCancelRef.current = true;
+    cancelRequestIdRef.current = eid;
     setCanceling(true);
     try {
       await cancelExport(eid);
-      // 不立即 setStatus("cancelled")，等待 WS/轮询终态
-    } catch (e) {
-      if (!mountedRef.current) { exportCancelRef.current = false; setCanceling(false); return; }
-      setCanceling(false);
-      console.error("cancelExport failed:", e instanceof Error ? e.message : e);
+      // 只有持久终态决定取消或成功。
+    } catch {
+      if (mountedRef.current && epoch === requestEpochRef.current && eid === exportIdRef.current) setCanceling(false);
     } finally {
-      exportCancelRef.current = false;
-      setConfirmCancel(false);
+      if (cancelRequestIdRef.current === eid) cancelRequestIdRef.current = null;
+      if (mountedRef.current && epoch === requestEpochRef.current && eid === exportIdRef.current) {
+        setConfirmCancel(null);
+        void syncExportStatus();
+      }
     }
   }
 
   function abortCancel() {
-    setConfirmCancel(false);
+    setConfirmCancel(null);
   }
 
   return (
@@ -465,19 +497,31 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
         <label htmlFor="exp-res">分辨率</label>
         <select id="exp-res" style={{ fontSize: 16 }} value={resolution} onChange={(e) => setResolution(e.target.value)}>
           {resOptions.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+          <option value="custom">自定义</option>
         </select>
+        {resolution === "custom" && <>
+          <label htmlFor="exp-short-side">短边像素</label>
+          <input id="exp-short-side" type="number" min={480} max={2160} step={2} value={customShortSide}
+            onChange={(e) => setCustomShortSide(e.target.value)} aria-invalid={invalidSize}
+            aria-describedby="exp-short-side-help" />
+          <span id="exp-short-side-help" style={{ gridColumn: "2" }}>480–2160 之间的偶数</span>
+        </>}
         <label htmlFor="exp-fps">帧率</label>
-        <select id="exp-fps" style={{ fontSize: 16 }} value={fps} onChange={(e) => { fpsUserTouched.current = true; setFps(Number(e.target.value)); }}>
+        <select id="exp-fps" style={{ fontSize: 16 }} value={projectFPS} disabled={canExport || savingFPS || !onProjectFPSChange}
+          aria-describedby={canExport ? "exp-fps-lock" : undefined} onChange={(e) => { void changeProjectFPS(Number(e.target.value)); }}>
           {fpsOptions.map((f) => <option key={f} value={f}>{f}</option>)}
         </select>
+        {canExport && <span id="exp-fps-lock" style={{ gridColumn: "2" }}>项目已有片段，帧率已锁定</span>}
         <label htmlFor="exp-br">码率</label>
         <select id="exp-br" style={{ fontSize: 16 }} value={bitrate} onChange={(e) => setBitrate(e.target.value)}>
           <option value="">自动</option>
           <option value="2000k">2 Mbps</option>
+          <option value="1000k">1 Mbps</option>
           <option value="4000k">4 Mbps</option>
           <option value="8000k">8 Mbps</option>
           <option value="15000k">15 Mbps</option>
           <option value="35000k">35 Mbps</option>
+          <option value="50000k">50 Mbps</option>
         </select>
         <label htmlFor="exp-vc">编码</label>
         <select id="exp-vc" style={{ fontSize: 16 }} value={vcodec} onChange={(e) => setVcodec(e.target.value)}>
@@ -486,18 +530,19 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       </div>
 
       <div style={{ fontSize: 12, color: "var(--color-text-muted)", marginTop: 6 }}>
-        将导出: {outW}×{outH} · {fps}fps · {bitrate || "自动码率"} · MP4 · 时长 {fmtDuration(durationSec)}
+        将导出: {outW}×{outH} · {projectFPS}fps · {bitrate || "自动码率"} · MP4 · 时长 {fmtDuration(durationSec)}
       </div>
 
       <div style={{ marginTop: 8, display: "flex", gap: 8 }}>
-        <button disabled={!canExport || status === "running" || !!exportCheckResult} onClick={() => run()} style={{ minHeight: "var(--toolbar-min-h)", fontSize: 14, padding: "8px 16px" }}>
+        <button disabled={!canExport || checkingStatus || invalidSize || status === "running" || !!exportCheckResult} onClick={() => run()} style={{ minHeight: "var(--toolbar-min-h)", fontSize: 14, padding: "8px 16px" }}>
           {status === "running" ? "导出中…" : "开始导出"}
         </button>
+        {checkingStatus && <span role="status">正在确认导出状态…</span>}
         {/* v5.15 P-07: 导出进行中显示红色边框「取消导出」按钮（参考 StoragePanel 转移取消按钮模式） */}
         {status === "running" && (
           <button
             onClick={onCancelClick}
-            disabled={canceling || !exportIdRef.current}
+            disabled={canceling || lastTaskStatusRef.current !== "running"}
             aria-label="取消当前导出任务，当前进度将丢失"
             style={{
               minHeight: "var(--toolbar-min-h)", fontSize: 14, padding: "8px 16px",

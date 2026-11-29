@@ -54,7 +54,9 @@ func loginAndCreateProject(t *testing.T, srv *httptest.Server) int64 {
 		t.Fatalf("create project: %v", err)
 	}
 	defer r.Body.Close()
-	var proj struct{ ID int64 `json:"id"` }
+	var proj struct {
+		ID int64 `json:"id"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&proj); err != nil {
 		t.Fatalf("decode project: %v", err)
 	}
@@ -220,9 +222,9 @@ func TestExportCancelNonExistentEID(t *testing.T) {
 // 验证各种错误模式正确映射到 error_code 枚举（cancelled/timeout/oom/codec/io/probe/unknown）。
 func TestClassifyExportErr(t *testing.T) {
 	cases := []struct {
-		name    string
-		err     error
-		errStr  string
+		name     string
+		err      error
+		errStr   string
 		wantCode string
 	}{
 		{"nil_error", nil, "", ""},
@@ -439,7 +441,9 @@ func TestExportCancelDeletesHalfFile(t *testing.T) {
 	if resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("want 202, got %d", resp.StatusCode)
 	}
-	var r struct{ ExportID int64 `json:"export_id"` }
+	var r struct {
+		ExportID int64 `json:"export_id"`
+	}
 	json.NewDecoder(resp.Body).Decode(&r)
 	resp.Body.Close()
 	if r.ExportID == 0 {
@@ -691,9 +695,9 @@ func TestExportTerminalOutcome(t *testing.T) {
 
 // TestExportRetryCountIncrementOnRetry v5.21 TC-3 端到端回归测试：
 // 验证 v5.15.1 retry_count 短路路径——通过 HTTP POST /api/projects/:id/export 触发真实导出流程，
-// 注入 Deps.RunExportFn mock（前 2 次失败 + 第 3 次成功），验证：
-//   - RunExportFn 被调用 3 次（2 失败 + 1 成功）
-//   - DB retry_count 持久化为 2（attempt=3 时 rc=attempt-1=2）
+// 注入 Deps.RunExportFn mock（前 3 次失败 + 第 4 次成功），验证：
+//   - RunExportFn 被调用 4 次（3 失败 + 1 成功）
+//   - DB retry_count 持久化为 3（attempt=4 时 rc=attempt-1=3）
 //   - 终态 status='done'（成功路径）
 //
 // 此测试替换 v5.20 的闭包逻辑复刻版本，走真实生产代码路径（api.go:1477-1585 goroutine + RunWithRetry 闭包 + runExport helper），
@@ -703,14 +707,14 @@ func TestExportRetryCountIncrementOnRetry(t *testing.T) {
 	st, _ := store.Open(":memory:")
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
 
-	// RunExportFn mock：失败 2 次后成功，记录调用次数
+	// RunExportFn mock：失败 3 次后成功，记录调用次数
 	var callCount int32
 	runExportFn := func(ctx context.Context, pid, eid int64, args []string, totalSec float64, cancelCh chan struct{}) error {
 		n := atomic.AddInt32(&callCount, 1)
-		if n < 3 {
+		if n < 4 {
 			return errors.New("ffmpeg mock failure (simulated)")
 		}
-		return nil // 第 3 次成功
+		return nil // 第 4 次成功
 	}
 
 	deps := Deps{
@@ -755,21 +759,24 @@ func TestExportRetryCountIncrementOnRetry(t *testing.T) {
 		t.Fatal("export_id should not be 0")
 	}
 
-	// 轮询 GET /export 直到 status != "running"（mock 退避 1s+2s=3s，留 15s 余量）
+	// 轮询 GET /export 直到 status != "running"（mock 退避 1s+2s+4s=7s，留 15s 余量）
 	deadline := time.Now().Add(15 * time.Second)
 	var finalStatus string
+	var finalRetryCount int
 	for time.Now().Before(deadline) {
 		gr, gerr := client.Get(apiURL(fmt.Sprintf("/projects/%d/export", pid)))
 		if gerr != nil {
 			t.Fatalf("GET /export: %v", gerr)
 		}
 		var gs struct {
-			Status string `json:"status"`
+			Status     string `json:"status"`
+			RetryCount int    `json:"retry_count"`
 		}
 		json.NewDecoder(gr.Body).Decode(&gs)
 		gr.Body.Close()
 		if gs.Status != "running" {
 			finalStatus = gs.Status
+			finalRetryCount = gs.RetryCount
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -778,24 +785,25 @@ func TestExportRetryCountIncrementOnRetry(t *testing.T) {
 		t.Fatalf("export did not finish within 15s (callCount=%d)", atomic.LoadInt32(&callCount))
 	}
 
-	// 验证 RunExportFn 调用 3 次（2 失败 + 1 成功）
-	if got := atomic.LoadInt32(&callCount); got != 3 {
-		t.Errorf("RunExportFn call count = %d, want 3 (2 failures + 1 success)", got)
+	// 验证 RunExportFn 调用 4 次（3 失败 + 1 成功）
+	if got := atomic.LoadInt32(&callCount); got != 4 {
+		t.Errorf("RunExportFn call count = %d, want 4 (3 failures + 1 success)", got)
 	}
 	// 验证终态 = done（成功路径）
 	if finalStatus != "done" {
 		t.Errorf("final status = %q, want done", finalStatus)
 	}
-	// 验证 DB retry_count=2（UpdateExportRetryCount 在 attempt=3 时写入 rc=2，
-	// finalizeExportState 调用 UpdateExportResult 不重置 retry_count，DB 保留 2）
-	// 注意：内存 expState 在 done 终态由 finalizeExportState 重写，RetryCount 字段未设置（zero value 0），
-	// 故仅通过 DB 验证 retry_count 持久化。
+	// 三次重试的计数应同时保留在 GET 终态和持久导出记录里。
+	if finalRetryCount != 3 {
+		t.Errorf("terminal retry_count = %d, want 3", finalRetryCount)
+	}
+
 	e, gerr := st.GetExport(r.ExportID)
 	if gerr != nil || e == nil {
 		t.Fatalf("GetExport: %v (e=%v)", gerr, e)
 	}
-	if e.RetryCount != 2 {
-		t.Errorf("DB retry_count = %d, want 2 (last write wins, attempt=3 rc=attempt-1)", e.RetryCount)
+	if e.RetryCount != 3 {
+		t.Errorf("DB retry_count = %d, want 3 (attempt=4 rc=attempt-1)", e.RetryCount)
 	}
 	if e.Status != "done" {
 		t.Errorf("DB status = %q, want done", e.Status)
