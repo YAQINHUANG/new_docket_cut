@@ -1,0 +1,359 @@
+{
+  "version": "156.0.8078.79",
+  "baseline": {
+    "entry": "index-Cr67xGJ8.js",
+    "library": "SourceLibrary-CzDeutRf.js",
+    "lazyExport": "ExportPage-DERR0bS1.js",
+    "worker": "0fb394bb4ff922e8202580fd0b2f42dfdac87a0fec8cd364309511856b8c3e42",
+    "project": {
+      "id": 1,
+      "width": 1920,
+      "height": 1080,
+      "durationSec": 60,
+      "oldWarmed": "/assets/SourceLibrary-CzDeutRf.js",
+      "oldMissing": "/assets/ExportPage-DERR0bS1.js"
+    }
+  },
+  "candidate": {
+    "entry": "index-d3y0xHzH.js",
+    "library": "SourceLibrary-D3lBIiBk.js",
+    "lazyExport": "ExportPage-DXwcnbcf.js",
+    "worker": "afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e"
+  },
+  "errors": [],
+  "traffic": [
+    {
+      "stage": "older build and warmed lazy chunk",
+      "path": "/assets/index-LfyvWChM.css",
+      "status": 200,
+      "worker": false
+    },
+    {
+      "stage": "older build and warmed lazy chunk",
+      "path": "/assets/index-Cr67xGJ8.js",
+      "status": 200,
+      "worker": false
+    },
+    {
+      "stage": "older build and warmed lazy chunk",
+      "path": "/assets/SourceBrowser-C70gFa6-.js",
+      "status": 200,
+      "worker": true
+    },
+    {
+      "stage": "older build and warmed lazy chunk",
+      "path": "/assets/SourcePreviewModal-BvmjSmCL.js",
+      "status": 200,
+      "worker": true
+    },
+    {
+      "stage": "older build and warmed lazy chunk",
+      "path": "/assets/SourceLibrary-CzDeutRf.js",
+      "status": 200,
+      "worker": true
+    },
+    {
+      "stage": "candidate update at the same origin",
+      "path": "/assets/SourceLibrary-CzDeutRf.js",
+      "status": 404,
+      "worker": true
+    },
+    {
+      "stage": "candidate update at the same origin",
+      "path": "/assets/SourceLibrary-CzDeutRf.js",
+      "status": 200,
+      "worker": true
+    },
+    {
+      "stage": "candidate update at the same origin",
+      "path": "/assets/ExportPage-DERR0bS1.js",
+      "status": 404,
+      "worker": true
+    },
+    {
+      "stage": "candidate update at the same origin",
+      "path": "/assets/ExportPage-DERR0bS1.js",
+      "status": 404,
+      "worker": true
+    },
+    {
+      "stage": "candidate update at the same origin",
+      "path": "/assets/index-LfyvWChM.css",
+      "status": 200,
+      "worker": true
+    },
+    {
+      "stage": "candidate update at the same origin",
+      "path": "/assets/index-d3y0xHzH.js",
+      "status": 200,
+      "worker": true
+    },
+    {
+      "stage": "60-second 1080p/H.264 export from the upgraded editor",
+      "path": "/assets/ExportPage-DXwcnbcf.js",
+      "status": 200,
+      "worker": true
+    }
+  ],
+  "fixture": {
+    "path": "S4-long.mp4",
+    "sha256": "87ba11bd5e502a49e3b985e376ee45f9db13791662d07ee9b2eb821411bae8e6",
+    "bytes": 611708
+  },
+  "upgrade": {
+    "directWarmed": 404,
+    "directMissing": 404,
+    "cached": 200,
+    "missing": 404,
+    "keys": [
+      "v5.39-pwa-20260727",
+      "s4-unrelated-acceptance-cache",
+      "v5.40-pwa-20261129"
+    ],
+    "oldTabRecovered": true
+  },
+  "offline": {
+    "readOnly": true,
+    "unsavedDurationInput": "1.25",
+    "shell": 200,
+    "noDynamic": [
+      {
+        "path": "/api/projects",
+        "cached": false,
+        "online": false
+      },
+      {
+        "path": "/api/projects/1/clips",
+        "cached": false,
+        "online": false
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "cached": false,
+        "online": false
+      },
+      {
+        "path": "/exports/1.mp4",
+        "cached": false,
+        "online": false
+      }
+    ],
+    "reconnect": true,
+    "clipId": 1
+  },
+  "export": {
+    "wallMs": 15906,
+    "progress": [
+      {
+        "elapsedMs": 1694,
+        "state": "idle"
+      },
+      {
+        "elapsedMs": 2659,
+        "state": "running",
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 4341,
+        "state": "running",
+        "progress": 0.0006666666666666666,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 4775,
+        "state": "running",
+        "progress": 0.035333333333333335,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 5236,
+        "state": "running",
+        "progress": 0.08333333333333333,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 5756,
+        "state": "running",
+        "progress": 0.11,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 6324,
+        "state": "running",
+        "progress": 0.15266666666666667,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 6756,
+        "state": "running",
+        "progress": 0.19466666666666665,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 7307,
+        "state": "running",
+        "progress": 0.23733333333333334,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 7835,
+        "state": "running",
+        "progress": 0.27133333333333337,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 8255,
+        "state": "running",
+        "progress": 0.3233333333333333,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 8797,
+        "state": "running",
+        "progress": 0.37133333333333335,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 9346,
+        "state": "running",
+        "progress": 0.422,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 9888,
+        "state": "running",
+        "progress": 0.46199999999999997,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 10249,
+        "state": "running",
+        "progress": 0.49466666666666664,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 10780,
+        "state": "running",
+        "progress": 0.534,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 11329,
+        "state": "running",
+        "progress": 0.5833333333333334,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 11764,
+        "state": "running",
+        "progress": 0.6306666666666667,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 12281,
+        "state": "running",
+        "progress": 0.6613333333333333,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 12841,
+        "state": "running",
+        "progress": 0.7033333333333334,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 13280,
+        "state": "running",
+        "progress": 0.7493333333333333,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 13861,
+        "state": "running",
+        "progress": 0.8,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 14294,
+        "state": "running",
+        "progress": 0.8473333333333334,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 14757,
+        "state": "running",
+        "progress": 0.89,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 15361,
+        "state": "running",
+        "progress": 0.9359999999999999,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 15793,
+        "state": "running",
+        "progress": 0.99,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 15906,
+        "state": "done",
+        "progress": 1,
+        "exportId": 1
+      }
+    ],
+    "bytes": 907852,
+    "sha256": "f4032ccb4e1e4db854a5e2023d013d256c0b403bef1eba7f0ee359151759a7f3",
+    "played": {
+      "time": 0.381951,
+      "duration": 60,
+      "width": 1920,
+      "height": 1080
+    },
+    "rgb": [
+      [
+        255,
+        255,
+        0
+      ],
+      [
+        0,
+        254,
+        255
+      ],
+      [
+        255,
+        0,
+        254
+      ]
+    ],
+    "toneHz": 660,
+    "rms": 2045.2764841621454,
+    "duration": [
+      "60.000000",
+      "60.000000"
+    ],
+    "video": [
+      "h264",
+      1920,
+      1080,
+      "25/1",
+      1500
+    ],
+    "audio": [
+      "aac",
+      "48000",
+      2
+    ],
+    "encoder": "Lavc61.19.101 libx264"
+  },
+  "history": {
+    "originalAspect": "4:3",
+    "recoveredAspect": "16:9",
+    "undoPosts": 1,
+    "heldReads": 1,
+    "receiptOutcome": "applied"
+  }
+}

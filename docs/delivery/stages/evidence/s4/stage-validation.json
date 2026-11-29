@@ -1,0 +1,2597 @@
+{
+  "version": "156.0.8078.79",
+  "media": {
+    "S4-long.mp4": "4c230084b6d9d5332eac40324126f4a62bcd6f2086417ed83e25253a50467845",
+    "S4-short.mp4": "15f657d33da1d4ef74f620c87d5554d0f3989d2ab67db16a36528c16785bcc7a"
+  },
+  "network": {
+    "normal": {
+      "effectiveType": "4g",
+      "rtt": 100,
+      "downlink": 1.35,
+      "status": 206,
+      "bytes": 65536,
+      "ms": 4.399999998509884,
+      "settings": {
+        "offline": false,
+        "latency": 0,
+        "downloadThroughput": -1,
+        "uploadThroughput": -1,
+        "connectionType": "ethernet"
+      }
+    },
+    "limited": {
+      "effectiveType": "4g",
+      "rtt": 250,
+      "downlink": 2.2,
+      "status": 206,
+      "bytes": 65536,
+      "ms": 479,
+      "settings": {
+        "offline": false,
+        "latency": 260,
+        "downloadThroughput": 307200,
+        "uploadThroughput": 163840,
+        "connectionType": "cellular3g"
+      }
+    }
+  },
+  "opens": [
+    {
+      "network": "normal",
+      "cache": "cold",
+      "target": 3.5833333333333335,
+      "frame": {
+        "ms": 66.30000000074506,
+        "mediaTime": 3.56,
+        "expectedDisplayTime": 51.4000000007436,
+        "rgb": [
+          255,
+          241,
+          2
+        ],
+        "width": 1280,
+        "src": "/files/proxy/1.mp4"
+      },
+      "status": "observed",
+      "requests": [
+        {
+          "path": "/files/proxy/1.mp4",
+          "method": "GET",
+          "at": 18629.883452,
+          "time": 27508.261123,
+          "responseMs": 1.9460000003164168,
+          "status": 206,
+          "cached": false,
+          "type": "video/mp4",
+          "receivedBytes": 747670,
+          "endMs": 7.240999999339692,
+          "bytes": 747924
+        },
+        {
+          "path": "/api/projects/1/sources/1/waveform",
+          "method": "GET",
+          "at": 18634.41853,
+          "time": 27508.261903,
+          "responseMs": 14.93300000220188,
+          "status": 200,
+          "cached": false,
+          "type": "application/json",
+          "receivedBytes": 2202,
+          "endMs": 6.348000002617482,
+          "bytes": 2342
+        },
+        {
+          "path": "/api/projects/1/sources/2/waveform",
+          "method": "GET",
+          "at": 18634.436667,
+          "time": 27508.262234,
+          "responseMs": 14.443999996728962,
+          "status": 200,
+          "cached": false,
+          "type": "application/json",
+          "receivedBytes": 2211,
+          "endMs": 5.644999997457489,
+          "bytes": 2351
+        },
+        {
+          "path": "/api/projects/1/sources/1/strip/strip_000.jpg",
+          "method": "GET",
+          "at": 18640.87403,
+          "time": 27508.269484,
+          "responseMs": 5.806000001030043,
+          "status": 200,
+          "cached": false,
+          "type": "image/jpeg",
+          "receivedBytes": 27620,
+          "endMs": 2.6099999995494727,
+          "bytes": 27823
+        }
+      ]
+    },
+    {
+      "network": "normal",
+      "cache": "warm",
+      "target": 3.5833333333333335,
+      "frame": {
+        "ms": 50.100000001490116,
+        "mediaTime": 3.56,
+        "expectedDisplayTime": 43.70000000298023,
+        "rgb": [
+          255,
+          241,
+          2
+        ],
+        "width": 1280,
+        "src": "/files/proxy/1.mp4"
+      },
+      "status": "observed",
+      "requests": [
+        {
+          "path": "/api/projects/1/sources/1/waveform",
+          "method": "GET",
+          "at": 19444.581819,
+          "time": 27509.075105,
+          "responseMs": 4.5339999996940605,
+          "status": 200,
+          "cached": false,
+          "type": "application/json",
+          "receivedBytes": 2202,
+          "endMs": 2.5539999987813644,
+          "bytes": 2342
+        },
+        {
+          "path": "/api/projects/1/sources/2/waveform",
+          "method": "GET",
+          "at": 19444.889142,
+          "time": 27509.075335,
+          "responseMs": 4.449000000022352,
+          "status": 200,
+          "cached": false,
+          "type": "application/json",
+          "receivedBytes": 2211,
+          "endMs": 2.4309999971592333,
+          "bytes": 2351
+        }
+      ]
+    },
+    {
+      "network": "limited",
+      "cache": "cold",
+      "target": 3.5833333333333335,
+      "frame": {
+        "ms": 1021,
+        "mediaTime": 3.56,
+        "expectedDisplayTime": 1012.5000000022337,
+        "rgb": [
+          255,
+          255,
+          2
+        ],
+        "width": 854,
+        "src": "/files/proxy/1_480.mp4"
+      },
+      "status": "observed",
+      "requests": [
+        {
+          "path": "/files/proxy/1_480.mp4",
+          "method": "GET",
+          "at": 22096.136065,
+          "time": 27511.726263,
+          "responseMs": 265.2620000008028,
+          "status": 206,
+          "cached": false,
+          "type": "video/mp4",
+          "receivedBytes": 374000,
+          "endMs": 1607.3319999995874,
+          "cancelled": true,
+          "error": "net::ERR_ABORTED"
+        },
+        {
+          "path": "/api/projects/1/sources/1/waveform",
+          "method": "GET",
+          "at": 22814.561813,
+          "time": 27512.443415,
+          "responseMs": 270.236999996996,
+          "status": 200,
+          "cached": false,
+          "type": "application/json",
+          "receivedBytes": 2202,
+          "endMs": 289.8719999975583,
+          "bytes": 2342
+        },
+        {
+          "path": "/api/projects/1/sources/2/waveform",
+          "method": "GET",
+          "at": 22814.569404,
+          "time": 27512.443743,
+          "responseMs": 274.98800000103074,
+          "status": 200,
+          "cached": false,
+          "type": "application/json",
+          "receivedBytes": 2211,
+          "endMs": 293.87900000074296,
+          "bytes": 2351
+        },
+        {
+          "path": "/api/projects/1/sources/1/strip/strip_000.jpg",
+          "method": "GET",
+          "at": 22820.449356,
+          "time": 27512.450372,
+          "responseMs": 277.92699999918113,
+          "status": 200,
+          "cached": false,
+          "type": "image/jpeg",
+          "receivedBytes": 27620,
+          "endMs": 468.11000000161584,
+          "bytes": 27823
+        }
+      ]
+    },
+    {
+      "network": "limited",
+      "cache": "warm",
+      "target": 3.5833333333333335,
+      "frame": {
+        "ms": 362.0999999977648,
+        "mediaTime": 3.56,
+        "expectedDisplayTime": 340.5,
+        "rgb": [
+          255,
+          255,
+          2
+        ],
+        "width": 854,
+        "src": "/files/proxy/1_480.mp4"
+      },
+      "status": "observed",
+      "requests": [
+        {
+          "path": "/api/projects/1/sources/1/waveform",
+          "method": "GET",
+          "at": 26410.586371,
+          "time": 27516.037093,
+          "responseMs": 265.16800000172225,
+          "status": 200,
+          "cached": false,
+          "type": "application/json",
+          "receivedBytes": 2202,
+          "endMs": 275.05999999993946,
+          "bytes": 2342
+        },
+        {
+          "path": "/api/projects/1/sources/2/waveform",
+          "method": "GET",
+          "at": 26410.592941,
+          "time": 27516.037879,
+          "responseMs": 268.60600000145496,
+          "status": 200,
+          "cached": false,
+          "type": "application/json",
+          "receivedBytes": 2211,
+          "endMs": 278.6689999993541,
+          "bytes": 2351
+        }
+      ]
+    }
+  ],
+  "scrub": [
+    {
+      "network": "normal",
+      "cache": "cold",
+      "target": 5,
+      "kind": "same",
+      "frame": {
+        "ms": 33.19999999925494,
+        "mediaTime": 5,
+        "expectedDisplayTime": 15.300000001490844,
+        "rgb": [
+          255,
+          241,
+          2
+        ],
+        "width": 1280,
+        "src": "/files/proxy/1.mp4"
+      },
+      "status": "observed",
+      "requests": []
+    },
+    {
+      "network": "normal",
+      "cache": "cold",
+      "target": 25,
+      "kind": "same",
+      "frame": {
+        "ms": 29,
+        "mediaTime": 25,
+        "expectedDisplayTime": 9.500000000745786,
+        "rgb": [
+          0,
+          229,
+          254
+        ],
+        "width": 1280,
+        "src": "/files/proxy/1.mp4"
+      },
+      "status": "observed",
+      "requests": []
+    },
+    {
+      "network": "normal",
+      "cache": "cold",
+      "target": 45,
+      "kind": "same",
+      "frame": {
+        "ms": 24.5,
+        "mediaTime": 45,
+        "expectedDisplayTime": 6.300000000745058,
+        "rgb": [
+          255,
+          39,
+          253
+        ],
+        "width": 1280,
+        "src": "/files/proxy/1.mp4"
+      },
+      "status": "observed",
+      "requests": []
+    },
+    {
+      "network": "normal",
+      "cache": "cold",
+      "target": 61,
+      "kind": "cross",
+      "frame": {
+        "ms": 33,
+        "mediaTime": 1,
+        "expectedDisplayTime": 21.700000000000728,
+        "rgb": [
+          255,
+          24,
+          0
+        ],
+        "width": 1280,
+        "src": "/files/proxy/2.mp4"
+      },
+      "status": "observed",
+      "requests": [
+        {
+          "path": "/api/projects/1/sources/2/strip/strip_000.jpg",
+          "method": "GET",
+          "at": 19037.902643,
+          "time": 27508.667262,
+          "responseMs": 3.018999999767402,
+          "status": 200,
+          "cached": false,
+          "type": "image/jpeg",
+          "receivedBytes": 10565,
+          "endMs": 2.0350000013422687,
+          "bytes": 10768
+        },
+        {
+          "path": "/files/proxy/2.mp4",
+          "method": "GET",
+          "at": 19038.751455,
+          "time": 27508.669673,
+          "responseMs": 1.8319999981031287,
+          "status": 206,
+          "cached": false,
+          "type": "video/mp4",
+          "receivedBytes": 96462,
+          "endMs": 1.1569999987841584,
+          "bytes": 96713
+        }
+      ]
+    },
+    {
+      "network": "normal",
+      "cache": "cold",
+      "target": 63,
+      "kind": "same",
+      "frame": {
+        "ms": 21.5,
+        "mediaTime": 3,
+        "expectedDisplayTime": 7.5,
+        "rgb": [
+          0,
+          215,
+          1
+        ],
+        "width": 1280,
+        "src": "/files/proxy/2.mp4"
+      },
+      "status": "observed",
+      "requests": []
+    },
+    {
+      "network": "normal",
+      "cache": "cold",
+      "target": 10,
+      "kind": "cross",
+      "frame": {
+        "ms": 41,
+        "mediaTime": 10,
+        "expectedDisplayTime": 27.900000000743603,
+        "rgb": [
+          255,
+          241,
+          2
+        ],
+        "width": 1280,
+        "src": "/files/proxy/1.mp4"
+      },
+      "status": "observed",
+      "requests": [
+        {
+          "path": "/files/proxy/1.mp4",
+          "method": "GET",
+          "at": 19244.029802,
+          "time": 27508.873545,
+          "responseMs": 4.9230000004172325,
+          "status": 206,
+          "cached": false,
+          "type": "video/mp4",
+          "receivedBytes": 747670,
+          "endMs": 3.555000002961606,
+          "bytes": 747924
+        }
+      ]
+    },
+    {
+      "network": "normal",
+      "cache": "warm",
+      "target": 5,
+      "kind": "same",
+      "frame": {
+        "ms": 83.59999999776483,
+        "mediaTime": 5,
+        "expectedDisplayTime": 12,
+        "rgb": [
+          255,
+          241,
+          2
+        ],
+        "width": 1280,
+        "src": "/files/proxy/1.mp4"
+      },
+      "status": "observed",
+      "requests": []
+    },
+    {
+      "network": "normal",
+      "cache": "warm",
+      "target": 25,
+      "kind": "same",
+      "frame": {
+        "ms": 37.69999999925494,
+        "mediaTime": 25,
+        "expectedDisplayTime": 25.5,
+        "rgb": [
+          0,
+          229,
+          254
+        ],
+        "width": 1280,
+        "src": "/files/proxy/1.mp4"
+      },
+      "status": "observed",
+      "requests": []
+    },
+    {
+      "network": "normal",
+      "cache": "warm",
+      "target": 45,
+      "kind": "same",
+      "frame": {
+        "ms": 35,
+        "mediaTime": 45,
+        "expectedDisplayTime": 16.60000000074433,
+        "rgb": [
+          255,
+          39,
+          253
+        ],
+        "width": 1280,
+        "src": "/files/proxy/1.mp4"
+      },
+      "status": "observed",
+      "requests": []
+    },
+    {
+      "network": "normal",
+      "cache": "warm",
+      "target": 61,
+      "kind": "cross",
+      "frame": {
+        "ms": 46.30000000074506,
+        "mediaTime": 1,
+        "expectedDisplayTime": 28.700000002234447,
+        "rgb": [
+          255,
+          24,
+          0
+        ],
+        "width": 1280,
+        "src": "/files/proxy/2.mp4"
+      },
+      "status": "observed",
+      "requests": []
+    },
+    {
+      "network": "normal",
+      "cache": "warm",
+      "target": 63,
+      "kind": "same",
+      "frame": {
+        "ms": 40.599999997764826,
+        "mediaTime": 3,
+        "expectedDisplayTime": 11.400000000001455,
+        "rgb": [
+          0,
+          215,
+          1
+        ],
+        "width": 1280,
+        "src": "/files/proxy/2.mp4"
+      },
+      "status": "observed",
+      "requests": []
+    },
+    {
+      "network": "normal",
+      "cache": "warm",
+      "target": 10,
+      "kind": "cross",
+      "frame": {
+        "ms": 43.80000000074506,
+        "mediaTime": 10,
+        "expectedDisplayTime": 27.900000000743603,
+        "rgb": [
+          255,
+          241,
+          2
+        ],
+        "width": 1280,
+        "src": "/files/proxy/1.mp4"
+      },
+      "status": "observed",
+      "requests": []
+    },
+    {
+      "network": "limited",
+      "cache": "cold",
+      "target": 5,
+      "kind": "same",
+      "frame": {
+        "ms": 23.699999999254942,
+        "mediaTime": 5,
+        "expectedDisplayTime": 5.800000000745058,
+        "rgb": [
+          255,
+          255,
+          2
+        ],
+        "width": 854,
+        "src": "/files/proxy/1_480.mp4"
+      },
+      "status": "observed",
+      "requests": []
+    },
+    {
+      "network": "limited",
+      "cache": "cold",
+      "target": 25,
+      "kind": "same",
+      "frame": {
+        "ms": 650.6000000014901,
+        "mediaTime": 25,
+        "expectedDisplayTime": 640.9000000022352,
+        "rgb": [
+          0,
+          254,
+          254
+        ],
+        "width": 854,
+        "src": "/files/proxy/1_480.mp4"
+      },
+      "status": "observed",
+      "requests": []
+    },
+    {
+      "network": "limited",
+      "cache": "cold",
+      "target": 45,
+      "kind": "same",
+      "frame": {
+        "ms": 404.9000000022352,
+        "mediaTime": 45,
+        "expectedDisplayTime": 390.30000000223663,
+        "rgb": [
+          255,
+          0,
+          253
+        ],
+        "width": 854,
+        "src": "/files/proxy/1_480.mp4"
+      },
+      "status": "observed",
+      "requests": [
+        {
+          "path": "/files/proxy/1_480.mp4",
+          "method": "GET",
+          "at": 23701.555314,
+          "time": 27513.331388,
+          "responseMs": 265.8080000001064,
+          "status": 206,
+          "cached": false,
+          "type": "video/mp4",
+          "receivedBytes": 54837,
+          "endMs": 442.59100000272156,
+          "cancelled": true,
+          "error": "net::ERR_ABORTED"
+        }
+      ]
+    },
+    {
+      "network": "limited",
+      "cache": "cold",
+      "target": 61,
+      "kind": "cross",
+      "frame": {
+        "ms": 445,
+        "mediaTime": 1,
+        "expectedDisplayTime": 427.8000000029788,
+        "rgb": [
+          254,
+          0,
+          0
+        ],
+        "width": 854,
+        "src": "/files/proxy/2_480.mp4"
+      },
+      "status": "observed",
+      "requests": [
+        {
+          "path": "/api/projects/1/sources/2/strip/strip_000.jpg",
+          "method": "GET",
+          "at": 24141.099889,
+          "time": 27513.768173,
+          "responseMs": 263.6160000001837,
+          "status": 200,
+          "cached": false,
+          "type": "image/jpeg",
+          "receivedBytes": 10565,
+          "endMs": 326.7630000009376,
+          "bytes": 10768
+        },
+        {
+          "path": "/files/proxy/2_480.mp4",
+          "method": "GET",
+          "at": 24144.080294,
+          "time": 27513.772608,
+          "responseMs": 269.05600000100094,
+          "status": 206,
+          "cached": false,
+          "type": "video/mp4",
+          "receivedBytes": 94001,
+          "endMs": 600.774000002275,
+          "bytes": 94252
+        }
+      ]
+    },
+    {
+      "network": "limited",
+      "cache": "cold",
+      "target": 63,
+      "kind": "same",
+      "frame": {
+        "ms": 12.199999999254942,
+        "mediaTime": 3,
+        "expectedDisplayTime": 9.900000000001455,
+        "rgb": [
+          0,
+          254,
+          1
+        ],
+        "width": 854,
+        "src": "/files/proxy/2_480.mp4"
+      },
+      "status": "observed",
+      "requests": []
+    },
+    {
+      "network": "limited",
+      "cache": "cold",
+      "target": 10,
+      "kind": "cross",
+      "frame": {
+        "ms": 922.8000000007451,
+        "mediaTime": 10,
+        "expectedDisplayTime": 917.8000000022366,
+        "rgb": [
+          255,
+          255,
+          2
+        ],
+        "width": 854,
+        "src": "/files/proxy/1_480.mp4"
+      },
+      "status": "observed",
+      "requests": [
+        {
+          "path": "/files/proxy/1_480.mp4",
+          "method": "GET",
+          "at": 24760.725622,
+          "time": 27514.383802,
+          "responseMs": 263.25899999937974,
+          "status": 206,
+          "cached": false,
+          "type": "video/mp4",
+          "receivedBytes": 296342,
+          "endMs": 1235.6919999983802,
+          "cancelled": true,
+          "error": "net::ERR_ABORTED"
+        }
+      ]
+    },
+    {
+      "network": "limited",
+      "cache": "warm",
+      "target": 5,
+      "kind": "same",
+      "frame": {
+        "ms": 25.600000001490116,
+        "mediaTime": 5,
+        "expectedDisplayTime": 6.500000001491571,
+        "rgb": [
+          255,
+          255,
+          2
+        ],
+        "width": 854,
+        "src": "/files/proxy/1_480.mp4"
+      },
+      "status": "observed",
+      "requests": []
+    },
+    {
+      "network": "limited",
+      "cache": "warm",
+      "target": 25,
+      "kind": "same",
+      "frame": {
+        "ms": 388.20000000298023,
+        "mediaTime": 25,
+        "expectedDisplayTime": 377.8000000029788,
+        "rgb": [
+          0,
+          254,
+          254
+        ],
+        "width": 854,
+        "src": "/files/proxy/1_480.mp4"
+      },
+      "status": "observed",
+      "requests": [
+        {
+          "path": "/files/proxy/1_480.mp4",
+          "method": "GET",
+          "at": 26568.509127,
+          "time": 27516.199429,
+          "responseMs": 263.32800000091083,
+          "status": 206,
+          "cached": false,
+          "type": "video/mp4",
+          "receivedBytes": 54837,
+          "endMs": 441.87800000145216,
+          "cancelled": true,
+          "error": "net::ERR_ABORTED"
+        }
+      ]
+    },
+    {
+      "network": "limited",
+      "cache": "warm",
+      "target": 45,
+      "kind": "same",
+      "frame": {
+        "ms": 404.5999999977648,
+        "mediaTime": 45,
+        "expectedDisplayTime": 393.9000000007436,
+        "rgb": [
+          255,
+          0,
+          253
+        ],
+        "width": 854,
+        "src": "/files/proxy/1_480.mp4"
+      },
+      "status": "observed",
+      "requests": [
+        {
+          "path": "/files/proxy/1_480.mp4",
+          "method": "GET",
+          "at": 27012.050886,
+          "time": 27516.639776,
+          "responseMs": 267.60899999862886,
+          "status": 206,
+          "cached": false,
+          "type": "video/mp4",
+          "receivedBytes": 47337,
+          "endMs": 422.7400000017951,
+          "cancelled": true,
+          "error": "net::ERR_ABORTED"
+        }
+      ]
+    },
+    {
+      "network": "limited",
+      "cache": "warm",
+      "target": 61,
+      "kind": "cross",
+      "frame": {
+        "ms": 33.5,
+        "mediaTime": 1,
+        "expectedDisplayTime": 26.40000000148939,
+        "rgb": [
+          254,
+          0,
+          0
+        ],
+        "width": 854,
+        "src": "/files/proxy/2_480.mp4"
+      },
+      "status": "observed",
+      "requests": []
+    },
+    {
+      "network": "limited",
+      "cache": "warm",
+      "target": 63,
+      "kind": "same",
+      "frame": {
+        "ms": 13.900000002235174,
+        "mediaTime": 3,
+        "expectedDisplayTime": 7.500000002979505,
+        "rgb": [
+          0,
+          254,
+          1
+        ],
+        "width": 854,
+        "src": "/files/proxy/2_480.mp4"
+      },
+      "status": "observed",
+      "requests": []
+    },
+    {
+      "network": "limited",
+      "cache": "warm",
+      "target": 10,
+      "kind": "cross",
+      "frame": {
+        "ms": 27.800000000745058,
+        "mediaTime": 10,
+        "expectedDisplayTime": 20.000000002979505,
+        "rgb": [
+          255,
+          255,
+          2
+        ],
+        "width": 854,
+        "src": "/files/proxy/1_480.mp4"
+      },
+      "status": "observed",
+      "requests": []
+    }
+  ],
+  "playback": [
+    [
+      {
+        "src": "http://127.0.0.1:4195/files/proxy/1_480.mp4",
+        "time": 59.380413,
+        "paused": false,
+        "ready": 4,
+        "width": 854,
+        "center": 59.359997665006226
+      },
+      {
+        "src": "http://127.0.0.1:4195/files/proxy/1_480.mp4",
+        "time": 59.418978,
+        "paused": false,
+        "ready": 4,
+        "width": 854,
+        "center": 59.396384
+      },
+      {
+        "src": "http://127.0.0.1:4195/files/proxy/1_480.mp4",
+        "time": 59.499378,
+        "paused": false,
+        "ready": 4,
+        "width": 854,
+        "center": 59.476422
+      },
+      {
+        "src": "http://127.0.0.1:4195/files/proxy/1_480.mp4",
+        "time": 59.5808,
+        "paused": false,
+        "ready": 4,
+        "width": 854,
+        "center": 59.556268
+      },
+      {
+        "src": "http://127.0.0.1:4195/files/proxy/1_480.mp4",
+        "time": 59.789075,
+        "paused": false,
+        "ready": 4,
+        "width": 854,
+        "center": 59.776958
+      },
+      {
+        "src": "http://127.0.0.1:4195/files/proxy/1_480.mp4",
+        "time": 59.869817,
+        "paused": false,
+        "ready": 4,
+        "width": 854,
+        "center": 59.835773
+      },
+      {
+        "src": "http://127.0.0.1:4195/files/proxy/1_480.mp4",
+        "time": 59.951852,
+        "paused": false,
+        "ready": 4,
+        "width": 854,
+        "center": 59.9164
+      },
+      {
+        "src": "http://127.0.0.1:4195/files/proxy/1_480.mp4",
+        "time": 60.01,
+        "paused": true,
+        "ready": 4,
+        "width": 854,
+        "center": 59.996397
+      },
+      {
+        "src": "http://127.0.0.1:4195/files/proxy/2_480.mp4",
+        "time": 0.017215,
+        "paused": false,
+        "ready": 4,
+        "width": 854,
+        "center": 60.017215
+      },
+      {
+        "src": "http://127.0.0.1:4195/files/proxy/2_480.mp4",
+        "time": 0.068267,
+        "paused": false,
+        "ready": 4,
+        "width": 854,
+        "center": 60.033594
+      },
+      {
+        "src": "http://127.0.0.1:4195/files/proxy/2_480.mp4",
+        "time": 0.147501,
+        "paused": false,
+        "ready": 4,
+        "width": 854,
+        "center": 60.11353
+      },
+      {
+        "src": "http://127.0.0.1:4195/files/proxy/2_480.mp4",
+        "time": 0.228758,
+        "paused": false,
+        "ready": 4,
+        "width": 854,
+        "center": 60.193527
+      },
+      {
+        "src": "http://127.0.0.1:4195/files/proxy/2_480.mp4",
+        "time": 0.310118,
+        "paused": false,
+        "ready": 4,
+        "width": 854,
+        "center": 60.273515
+      },
+      {
+        "src": "http://127.0.0.1:4195/files/proxy/2_480.mp4",
+        "time": 0.396575,
+        "paused": false,
+        "ready": 4,
+        "width": 854,
+        "center": 60.393178
+      },
+      {
+        "src": "http://127.0.0.1:4195/files/proxy/2_480.mp4",
+        "time": 0.479496,
+        "paused": false,
+        "ready": 4,
+        "width": 854,
+        "center": 60.47351
+      },
+      {
+        "src": "http://127.0.0.1:4195/files/proxy/2_480.mp4",
+        "time": 0.5621,
+        "paused": false,
+        "ready": 4,
+        "width": 854,
+        "center": 60.553242
+      },
+      {
+        "src": "http://127.0.0.1:4195/files/proxy/2_480.mp4",
+        "time": 0.643805,
+        "paused": false,
+        "ready": 4,
+        "width": 854,
+        "center": 60.63358
+      },
+      {
+        "src": "http://127.0.0.1:4195/files/proxy/2_480.mp4",
+        "time": 0.727486,
+        "paused": false,
+        "ready": 4,
+        "width": 854,
+        "center": 60.713514
+      },
+      {
+        "src": "http://127.0.0.1:4195/files/proxy/2_480.mp4",
+        "time": 0.80956,
+        "paused": false,
+        "ready": 4,
+        "width": 854,
+        "center": 60.793539
+      },
+      {
+        "src": "http://127.0.0.1:4195/files/proxy/2_480.mp4",
+        "time": 0.893006,
+        "paused": false,
+        "ready": 4,
+        "width": 854,
+        "center": 60.873519
+      }
+    ]
+  ],
+  "reverse": [
+    {
+      "network": "normal",
+      "name": "six",
+      "cache": "cold",
+      "frame": {
+        "ms": 953.4000000022352,
+        "mediaTime": 0.12,
+        "expectedDisplayTime": 939.9000000029773,
+        "rgb": [
+          0,
+          0,
+          253
+        ],
+        "width": 854,
+        "src": "blob:"
+      },
+      "status": "observed",
+      "requests": [
+        {
+          "path": "/api/projects/1/clips/2/reverse-preview",
+          "method": "POST",
+          "at": 33587.364187,
+          "time": 27523.215729,
+          "responseMs": 918.8720000020112,
+          "status": 200,
+          "cached": false,
+          "type": "video/mp4",
+          "receivedBytes": 0,
+          "endMs": 918.6220000010508,
+          "bytes": 108031
+        }
+      ]
+    },
+    {
+      "network": "normal",
+      "name": "six",
+      "cache": "pause-replay",
+      "frame": {
+        "ms": 97.19999999925494,
+        "mediaTime": 0.16,
+        "expectedDisplayTime": 111.3000000014872,
+        "rgb": [
+          0,
+          0,
+          253
+        ],
+        "width": 854,
+        "src": "blob:"
+      },
+      "status": "observed",
+      "requests": []
+    },
+    {
+      "network": "normal",
+      "name": "sixty",
+      "cache": "cold",
+      "frame": {
+        "ms": 6011.599999997765,
+        "mediaTime": 0.12,
+        "expectedDisplayTime": 6000.9000000000015,
+        "rgb": [
+          255,
+          0,
+          253
+        ],
+        "width": 854,
+        "src": "blob:"
+      },
+      "status": "observed",
+      "requests": [
+        {
+          "path": "/api/projects/1/clips/1/reverse-preview",
+          "method": "POST",
+          "at": 35161.384815,
+          "time": 27524.791004,
+          "responseMs": 5975.063000001683,
+          "status": 200,
+          "cached": false,
+          "type": "video/mp4",
+          "receivedBytes": 0,
+          "endMs": 5974.2500000029395,
+          "bytes": 1057005
+        }
+      ]
+    },
+    {
+      "network": "normal",
+      "name": "sixty",
+      "cache": "pause-replay",
+      "frame": {
+        "ms": 96.40000000223517,
+        "mediaTime": 0.16,
+        "expectedDisplayTime": 110.30000000223663,
+        "rgb": [
+          255,
+          0,
+          253
+        ],
+        "width": 854,
+        "src": "blob:"
+      },
+      "status": "observed",
+      "requests": []
+    },
+    {
+      "network": "limited",
+      "name": "six",
+      "cache": "cold",
+      "frame": {
+        "ms": 1094.2000000029802,
+        "mediaTime": 0.12,
+        "expectedDisplayTime": 1077.8000000029788,
+        "rgb": [
+          0,
+          0,
+          253
+        ],
+        "width": 854,
+        "src": "blob:"
+      },
+      "status": "observed",
+      "requests": [
+        {
+          "path": "/api/projects/1/clips/2/reverse-preview",
+          "method": "POST",
+          "at": 42613.011744,
+          "time": 27532.240496,
+          "responseMs": 706.3600000001315,
+          "status": 200,
+          "cached": false,
+          "type": "video/mp4",
+          "receivedBytes": 0,
+          "endMs": 1061.451000001398,
+          "bytes": 108031
+        }
+      ]
+    },
+    {
+      "network": "limited",
+      "name": "six",
+      "cache": "pause-replay",
+      "frame": {
+        "ms": 124.89999999850988,
+        "mediaTime": 0.16,
+        "expectedDisplayTime": 112.3000000014872,
+        "rgb": [
+          0,
+          0,
+          253
+        ],
+        "width": 854,
+        "src": "blob:"
+      },
+      "status": "observed",
+      "requests": []
+    },
+    {
+      "network": "limited",
+      "name": "sixty",
+      "cache": "cold",
+      "frame": {
+        "ms": 9046.5,
+        "mediaTime": 0.12,
+        "expectedDisplayTime": 9032.800000000003,
+        "rgb": [
+          255,
+          0,
+          253
+        ],
+        "width": 854,
+        "src": "blob:"
+      },
+      "status": "observed",
+      "requests": [
+        {
+          "path": "/api/projects/1/clips/1/reverse-preview",
+          "method": "POST",
+          "at": 44209.713618,
+          "time": 27533.838549,
+          "responseMs": 5575.861000001169,
+          "status": 200,
+          "cached": false,
+          "type": "video/mp4",
+          "receivedBytes": 0,
+          "endMs": 9012.675999998464,
+          "bytes": 1057005
+        },
+        {
+          "path": "/files/proxy/1_480.mp4",
+          "method": "GET",
+          "at": 44643.696144,
+          "time": 27534.274393,
+          "responseMs": 264.10000000032596,
+          "status": 206,
+          "cached": false,
+          "type": "video/mp4",
+          "receivedBytes": 33853,
+          "endMs": 370.0170000010985,
+          "bytes": 34111
+        }
+      ]
+    },
+    {
+      "network": "limited",
+      "name": "sixty",
+      "cache": "pause-replay",
+      "frame": {
+        "ms": 99.10000000149012,
+        "mediaTime": 0.16,
+        "expectedDisplayTime": 112.8000000014872,
+        "rgb": [
+          255,
+          0,
+          253
+        ],
+        "width": 854,
+        "src": "blob:"
+      },
+      "status": "observed",
+      "requests": []
+    }
+  ],
+  "drag": [
+    {
+      "releasedTarget": 56.916666666666664,
+      "gestureRequests": [],
+      "frame": {
+        "ms": 991,
+        "mediaTime": 56.88,
+        "expectedDisplayTime": 987.9000000007436,
+        "rgb": [
+          255,
+          0,
+          253
+        ],
+        "width": 854,
+        "src": "/files/proxy/1_480.mp4"
+      },
+      "status": "observed",
+      "requests": [
+        {
+          "path": "/files/proxy/1_480.mp4",
+          "method": "GET",
+          "at": 30557.78558,
+          "time": 27520.188184,
+          "responseMs": 269.0370000018447,
+          "status": 206,
+          "cached": false,
+          "type": "video/mp4",
+          "receivedBytes": 68342,
+          "endMs": 491.0230000023148,
+          "cancelled": true,
+          "error": "net::ERR_ABORTED"
+        },
+        {
+          "path": "/files/proxy/1_480.mp4",
+          "method": "GET",
+          "at": 31048.360763,
+          "time": 27520.678921,
+          "responseMs": 266.03400000021793,
+          "status": 206,
+          "cached": false,
+          "type": "video/mp4",
+          "receivedBytes": 66621,
+          "endMs": 485.3880000009667,
+          "bytes": 66879
+        }
+      ]
+    }
+  ],
+  "pinch": [
+    {
+      "anchorBefore": 56.91666504514321,
+      "anchorAfter": 56.91666504514321,
+      "inputScale": 3.9473684210526314,
+      "markerSec": 57.5666689367995,
+      "markerBefore": 253.5,
+      "markerAfter": 338,
+      "pixelsPerSecondBefore": 59.230414608591424,
+      "pixelsPerSecondAfter": 189.22963628199338
+    }
+  ],
+  "errors": [],
+  "assets": [
+    "/assets/index-DBoj5abi.js"
+  ],
+  "sources": [
+    {
+      "id": 1,
+      "width": 1920,
+      "height": 1080,
+      "fps": 25,
+      "proxy480": true
+    },
+    {
+      "id": 2,
+      "width": 1280,
+      "height": 720,
+      "fps": 25,
+      "proxy480": true
+    }
+  ],
+  "gestures": [
+    {
+      "label": "pinch",
+      "locations": [
+        {
+          "x": 74.015625,
+          "y": 526.984375,
+          "hitCanvas": true
+        },
+        {
+          "x": 374.015625,
+          "y": 526.984375,
+          "hitCanvas": true
+        }
+      ],
+      "events": [
+        {
+          "type": "pointerdown",
+          "x": 186.015625,
+          "y": 526.984375,
+          "id": 2
+        },
+        {
+          "type": "pointerdown",
+          "x": 262.015625,
+          "y": 526.984375,
+          "id": 3
+        },
+        {
+          "type": "pointermove",
+          "x": 281.015625,
+          "y": 526.984375,
+          "id": 3
+        },
+        {
+          "type": "pointermove",
+          "x": 167.015625,
+          "y": 526.984375,
+          "id": 2
+        },
+        {
+          "type": "pointermove",
+          "x": 300.015625,
+          "y": 526.984375,
+          "id": 3
+        },
+        {
+          "type": "pointermove",
+          "x": 148.015625,
+          "y": 526.984375,
+          "id": 2
+        },
+        {
+          "type": "pointermove",
+          "x": 324.015625,
+          "y": 526.984375,
+          "id": 3
+        },
+        {
+          "type": "pointermove",
+          "x": 124.015625,
+          "y": 526.984375,
+          "id": 2
+        },
+        {
+          "type": "pointermove",
+          "x": 344.015625,
+          "y": 526.984375,
+          "id": 3
+        },
+        {
+          "type": "pointermove",
+          "x": 104.015625,
+          "y": 526.984375,
+          "id": 2
+        },
+        {
+          "type": "pointermove",
+          "x": 374.015625,
+          "y": 526.984375,
+          "id": 3
+        },
+        {
+          "type": "pointermove",
+          "x": 74.015625,
+          "y": 526.984375,
+          "id": 2
+        },
+        {
+          "type": "pointerup",
+          "x": 74.015625,
+          "y": 526.984375,
+          "id": 2
+        },
+        {
+          "type": "pointerup",
+          "x": 374.015625,
+          "y": 526.984375,
+          "id": 3
+        }
+      ]
+    },
+    {
+      "label": "frame zoom",
+      "locations": [
+        {
+          "x": 74.015625,
+          "y": 526.984375,
+          "hitCanvas": true
+        },
+        {
+          "x": 374.015625,
+          "y": 526.984375,
+          "hitCanvas": true
+        }
+      ],
+      "events": [
+        {
+          "type": "pointerdown",
+          "x": 186.015625,
+          "y": 526.984375,
+          "id": 4
+        },
+        {
+          "type": "pointerdown",
+          "x": 186.015625,
+          "y": 526.984375,
+          "id": 4
+        },
+        {
+          "type": "pointerdown",
+          "x": 262.015625,
+          "y": 526.984375,
+          "id": 5
+        },
+        {
+          "type": "pointerdown",
+          "x": 262.015625,
+          "y": 526.984375,
+          "id": 5
+        },
+        {
+          "type": "pointermove",
+          "x": 281.015625,
+          "y": 526.984375,
+          "id": 5
+        },
+        {
+          "type": "pointermove",
+          "x": 281.015625,
+          "y": 526.984375,
+          "id": 5
+        },
+        {
+          "type": "pointermove",
+          "x": 167.015625,
+          "y": 526.984375,
+          "id": 4
+        },
+        {
+          "type": "pointermove",
+          "x": 167.015625,
+          "y": 526.984375,
+          "id": 4
+        },
+        {
+          "type": "pointermove",
+          "x": 300.015625,
+          "y": 526.984375,
+          "id": 5
+        },
+        {
+          "type": "pointermove",
+          "x": 300.015625,
+          "y": 526.984375,
+          "id": 5
+        },
+        {
+          "type": "pointermove",
+          "x": 148.015625,
+          "y": 526.984375,
+          "id": 4
+        },
+        {
+          "type": "pointermove",
+          "x": 148.015625,
+          "y": 526.984375,
+          "id": 4
+        },
+        {
+          "type": "pointermove",
+          "x": 324.015625,
+          "y": 526.984375,
+          "id": 5
+        },
+        {
+          "type": "pointermove",
+          "x": 324.015625,
+          "y": 526.984375,
+          "id": 5
+        },
+        {
+          "type": "pointermove",
+          "x": 124.015625,
+          "y": 526.984375,
+          "id": 4
+        },
+        {
+          "type": "pointermove",
+          "x": 124.015625,
+          "y": 526.984375,
+          "id": 4
+        },
+        {
+          "type": "pointermove",
+          "x": 344.015625,
+          "y": 526.984375,
+          "id": 5
+        },
+        {
+          "type": "pointermove",
+          "x": 344.015625,
+          "y": 526.984375,
+          "id": 5
+        },
+        {
+          "type": "pointermove",
+          "x": 104.015625,
+          "y": 526.984375,
+          "id": 4
+        },
+        {
+          "type": "pointermove",
+          "x": 104.015625,
+          "y": 526.984375,
+          "id": 4
+        },
+        {
+          "type": "pointermove",
+          "x": 374.015625,
+          "y": 526.984375,
+          "id": 5
+        },
+        {
+          "type": "pointermove",
+          "x": 374.015625,
+          "y": 526.984375,
+          "id": 5
+        },
+        {
+          "type": "pointermove",
+          "x": 74.015625,
+          "y": 526.984375,
+          "id": 4
+        },
+        {
+          "type": "pointermove",
+          "x": 74.015625,
+          "y": 526.984375,
+          "id": 4
+        },
+        {
+          "type": "pointerup",
+          "x": 74.015625,
+          "y": 526.984375,
+          "id": 4
+        },
+        {
+          "type": "pointerup",
+          "x": 74.015625,
+          "y": 526.984375,
+          "id": 4
+        },
+        {
+          "type": "pointerup",
+          "x": 374.015625,
+          "y": 526.984375,
+          "id": 5
+        },
+        {
+          "type": "pointerup",
+          "x": 374.015625,
+          "y": 526.984375,
+          "id": 5
+        }
+      ]
+    }
+  ],
+  "filmstrip": {
+    "target": 64,
+    "colorsAtCut": [
+      [
+        0,
+        254,
+        0
+      ],
+      [
+        0,
+        0,
+        254
+      ]
+    ],
+    "sheetRequests": [
+      {
+        "path": "/api/projects/1/sources/2/frame-strip/0",
+        "method": "GET",
+        "at": 32560.91497,
+        "time": 27522.18893,
+        "responseMs": 264.59999999860884,
+        "status": 200,
+        "cached": false,
+        "type": "image/jpeg",
+        "receivedBytes": 4902,
+        "endMs": 287.84799999993993,
+        "bytes": 5070
+      },
+      {
+        "path": "/api/projects/1/sources/2/frame-strip/1",
+        "method": "GET",
+        "at": 32561.605799,
+        "time": 27522.189069,
+        "responseMs": 408.05700000055367,
+        "status": 200,
+        "cached": false,
+        "type": "image/jpeg",
+        "receivedBytes": 4644,
+        "endMs": 408.064999999624,
+        "bytes": 4812
+      }
+    ]
+  },
+  "traceSha256": "9ee6be815e2423002a11b9cdeeef2bee41ad9d4fe495afd33daedee237d9c588",
+  "mainFramesMs": [
+    0.741,
+    2.5,
+    1.183,
+    3.291,
+    1.83,
+    1.428,
+    2.558,
+    2.335,
+    3.132,
+    1.948,
+    1.858,
+    1.606,
+    2.283,
+    7.448,
+    2.452,
+    6.204,
+    1.392,
+    1.78,
+    2.132,
+    1.986,
+    2.018,
+    2.8,
+    2.117,
+    0.723,
+    1.336,
+    0.649,
+    1.503,
+    0.293,
+    1.758,
+    2.706,
+    1.088,
+    0.708,
+    0.323,
+    0.783,
+    1.581,
+    2.126,
+    0.208,
+    3.631,
+    0.348,
+    0.394,
+    0.139,
+    0.256,
+    3.492,
+    0.874,
+    1.709,
+    0.734,
+    1.793,
+    1.626,
+    1.971,
+    1.091,
+    0.207,
+    0.34,
+    0.158,
+    0.133,
+    1.13,
+    0.637,
+    1.631,
+    0.531,
+    1.602,
+    1.395,
+    1.482,
+    3.109,
+    1.276
+  ],
+  "mainFrameWorstMs": 7.448,
+  "activeFrameGroups": {
+    "drag": {
+      "active": [
+        1.183,
+        3.291,
+        1.83,
+        1.428,
+        2.558,
+        2.335,
+        3.132,
+        1.948,
+        1.858,
+        1.606,
+        2.283,
+        7.448,
+        2.452,
+        6.204,
+        1.392,
+        1.78,
+        2.132,
+        1.986,
+        2.018,
+        2.8,
+        2.117,
+        0.723
+      ],
+      "dispatchMs": [
+        0.432,
+        0.059,
+        0.434,
+        0.165,
+        0.609,
+        0.086,
+        0.3,
+        0.084,
+        0.15,
+        0.1,
+        0.758,
+        0.129,
+        0.41,
+        0.119,
+        0.282,
+        0.144,
+        0.276,
+        0.122,
+        0.28,
+        0.075,
+        0.24,
+        0.088,
+        0.284,
+        0.183,
+        0.281,
+        0.129,
+        0.496,
+        0.181,
+        0.489,
+        0.224,
+        0.15,
+        0.096,
+        0.256,
+        0.263,
+        0.297,
+        0.167,
+        0.21,
+        0.163,
+        0.237,
+        0.084,
+        0.262,
+        0.612,
+        1.474,
+        0.086,
+        0.139,
+        0.029,
+        0.034,
+        0.011
+      ]
+    },
+    "pinch": {
+      "active": [
+        0.139,
+        0.256,
+        3.492,
+        0.874,
+        1.709,
+        0.734,
+        1.793,
+        1.626,
+        1.971,
+        1.091
+      ],
+      "dispatchMs": [
+        0.13,
+        0.176,
+        0.083,
+        0.091,
+        0.921,
+        0.035,
+        0.364,
+        0.057,
+        0.02,
+        0.306,
+        0.081,
+        0.016,
+        0.181,
+        0.039,
+        0.014,
+        0.251,
+        0.058,
+        0.014,
+        0.255,
+        0.077,
+        0.02,
+        0.553,
+        0.094,
+        0.056,
+        0.082,
+        0.046,
+        0.032
+      ]
+    },
+    "frame zoom": {
+      "active": [
+        0.158,
+        0.133,
+        1.13,
+        0.637,
+        1.631,
+        0.531,
+        1.602,
+        1.395,
+        1.482
+      ],
+      "dispatchMs": [
+        0.126,
+        0.138,
+        0.026,
+        0.112,
+        0.821,
+        0.04,
+        0.147,
+        0.049,
+        0.017,
+        0.24,
+        0.04,
+        0.016,
+        0.171,
+        0.058,
+        0.016,
+        0.157,
+        0.04,
+        0.027,
+        0.288,
+        0.04,
+        0.021,
+        0.397,
+        0.032,
+        0.031,
+        0.091,
+        0.026,
+        0.019
+      ]
+    }
+  },
+  "switch": {
+    "oldRequest": {
+      "path": "/api/projects/1/clips/1/reverse-preview",
+      "method": "POST",
+      "at": 53641.599516,
+      "time": 27543.271341,
+      "endMs": 30.191000001650536,
+      "cancelled": true,
+      "error": "net::ERR_ABORTED"
+    },
+    "stagingAfter": [],
+    "selected": {
+      "src": "http://127.0.0.1:4195/files/proxy/2_480.mp4",
+      "time": 4.96,
+      "paused": true,
+      "ready": 4,
+      "width": 854
+    }
+  },
+  "traffic": [
+    {
+      "path": "/api/projects/1/sources/1/frame",
+      "method": "GET",
+      "at": 16224.674377,
+      "time": 27505.855565,
+      "responseMs": 114.5909999977448,
+      "status": 200,
+      "cached": false,
+      "type": "image/jpeg",
+      "receivedBytes": 6840,
+      "endMs": 113.20699999851058,
+      "bytes": 7042
+    },
+    {
+      "path": "/api/projects/1/sources/2/frame",
+      "method": "GET",
+      "at": 17784.398913,
+      "time": 27507.414335,
+      "responseMs": 110.91799999849172,
+      "status": 200,
+      "cached": false,
+      "type": "image/jpeg",
+      "receivedBytes": 5624,
+      "endMs": 108.40999999709311,
+      "bytes": 5826
+    },
+    {
+      "path": "/files/proxy/1.mp4",
+      "method": "GET",
+      "at": 17892.883399,
+      "time": 27507.524172,
+      "responseMs": 10.378999999375083,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 747670,
+      "endMs": 7.486999998945976,
+      "bytes": 747924
+    },
+    {
+      "path": "/api/projects/1/sources/1/waveform",
+      "method": "GET",
+      "at": 17897.895361,
+      "time": 27507.52681,
+      "responseMs": 16.555000001972076,
+      "status": 200,
+      "cached": false,
+      "type": "application/json",
+      "receivedBytes": 2202,
+      "endMs": 4.469999999855645,
+      "bytes": 2342
+    },
+    {
+      "path": "/api/projects/1/sources/1/strip/strip_000.jpg",
+      "method": "GET",
+      "at": 17912.42612,
+      "time": 27507.542246,
+      "responseMs": 4.247999997460283,
+      "status": 200,
+      "cached": false,
+      "type": "image/jpeg",
+      "receivedBytes": 27620,
+      "endMs": 2.8710000005958136,
+      "bytes": 27823
+    },
+    {
+      "path": "/api/projects/1/sources/2/waveform",
+      "method": "GET",
+      "at": 17950.278261,
+      "time": 27507.580899,
+      "responseMs": 2.5539999987813644,
+      "status": 200,
+      "cached": false,
+      "type": "application/json",
+      "receivedBytes": 2211,
+      "endMs": 2.348999998503132,
+      "bytes": 2351
+    },
+    {
+      "path": "/files/proxy/1.mp4",
+      "method": "GET",
+      "at": 18521.696344,
+      "time": 27508.15266,
+      "responseMs": 2.0839999997406267,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 65536,
+      "endMs": 2.024000001256354,
+      "bytes": 65788
+    },
+    {
+      "path": "/files/proxy/1.mp4",
+      "method": "GET",
+      "at": 18629.883452,
+      "time": 27508.261123,
+      "responseMs": 1.9460000003164168,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 747670,
+      "endMs": 7.240999999339692,
+      "bytes": 747924
+    },
+    {
+      "path": "/api/projects/1/sources/1/waveform",
+      "method": "GET",
+      "at": 18634.41853,
+      "time": 27508.261903,
+      "responseMs": 14.93300000220188,
+      "status": 200,
+      "cached": false,
+      "type": "application/json",
+      "receivedBytes": 2202,
+      "endMs": 6.348000002617482,
+      "bytes": 2342
+    },
+    {
+      "path": "/api/projects/1/sources/2/waveform",
+      "method": "GET",
+      "at": 18634.436667,
+      "time": 27508.262234,
+      "responseMs": 14.443999996728962,
+      "status": 200,
+      "cached": false,
+      "type": "application/json",
+      "receivedBytes": 2211,
+      "endMs": 5.644999997457489,
+      "bytes": 2351
+    },
+    {
+      "path": "/api/projects/1/sources/1/strip/strip_000.jpg",
+      "method": "GET",
+      "at": 18640.87403,
+      "time": 27508.269484,
+      "responseMs": 5.806000001030043,
+      "status": 200,
+      "cached": false,
+      "type": "image/jpeg",
+      "receivedBytes": 27620,
+      "endMs": 2.6099999995494727,
+      "bytes": 27823
+    },
+    {
+      "path": "/api/projects/1/sources/2/strip/strip_000.jpg",
+      "method": "GET",
+      "at": 19037.902643,
+      "time": 27508.667262,
+      "responseMs": 3.018999999767402,
+      "status": 200,
+      "cached": false,
+      "type": "image/jpeg",
+      "receivedBytes": 10565,
+      "endMs": 2.0350000013422687,
+      "bytes": 10768
+    },
+    {
+      "path": "/files/proxy/2.mp4",
+      "method": "GET",
+      "at": 19038.751455,
+      "time": 27508.669673,
+      "responseMs": 1.8319999981031287,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 96462,
+      "endMs": 1.1569999987841584,
+      "bytes": 96713
+    },
+    {
+      "path": "/files/proxy/1.mp4",
+      "method": "GET",
+      "at": 19244.029802,
+      "time": 27508.873545,
+      "responseMs": 4.9230000004172325,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 747670,
+      "endMs": 3.555000002961606,
+      "bytes": 747924
+    },
+    {
+      "path": "/api/projects/1/sources/1/waveform",
+      "method": "GET",
+      "at": 19444.581819,
+      "time": 27509.075105,
+      "responseMs": 4.5339999996940605,
+      "status": 200,
+      "cached": false,
+      "type": "application/json",
+      "receivedBytes": 2202,
+      "endMs": 2.5539999987813644,
+      "bytes": 2342
+    },
+    {
+      "path": "/api/projects/1/sources/2/waveform",
+      "method": "GET",
+      "at": 19444.889142,
+      "time": 27509.075335,
+      "responseMs": 4.449000000022352,
+      "status": 200,
+      "cached": false,
+      "type": "application/json",
+      "receivedBytes": 2211,
+      "endMs": 2.4309999971592333,
+      "bytes": 2351
+    },
+    {
+      "path": "/files/proxy/1_480.mp4",
+      "method": "GET",
+      "at": 20259.847177,
+      "time": 27509.887739,
+      "responseMs": 267.7259999982198,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 296342,
+      "endMs": 1448.908999998821,
+      "cancelled": true,
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "path": "/files/proxy/1.mp4",
+      "method": "GET",
+      "at": 20753.11899,
+      "time": 27510.384221,
+      "responseMs": 269.21199999924283,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 65536,
+      "endMs": 693.0370000009134,
+      "bytes": 65788
+    },
+    {
+      "path": "/files/proxy/1_480.mp4",
+      "method": "GET",
+      "at": 22096.136065,
+      "time": 27511.726263,
+      "responseMs": 265.2620000008028,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 374000,
+      "endMs": 1607.3319999995874,
+      "cancelled": true,
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "path": "/api/projects/1/sources/1/waveform",
+      "method": "GET",
+      "at": 22814.561813,
+      "time": 27512.443415,
+      "responseMs": 270.236999996996,
+      "status": 200,
+      "cached": false,
+      "type": "application/json",
+      "receivedBytes": 2202,
+      "endMs": 289.8719999975583,
+      "bytes": 2342
+    },
+    {
+      "path": "/api/projects/1/sources/2/waveform",
+      "method": "GET",
+      "at": 22814.569404,
+      "time": 27512.443743,
+      "responseMs": 274.98800000103074,
+      "status": 200,
+      "cached": false,
+      "type": "application/json",
+      "receivedBytes": 2211,
+      "endMs": 293.87900000074296,
+      "bytes": 2351
+    },
+    {
+      "path": "/api/projects/1/sources/1/strip/strip_000.jpg",
+      "method": "GET",
+      "at": 22820.449356,
+      "time": 27512.450372,
+      "responseMs": 277.92699999918113,
+      "status": 200,
+      "cached": false,
+      "type": "image/jpeg",
+      "receivedBytes": 27620,
+      "endMs": 468.11000000161584,
+      "bytes": 27823
+    },
+    {
+      "path": "/files/proxy/1_480.mp4",
+      "method": "GET",
+      "at": 23701.555314,
+      "time": 27513.331388,
+      "responseMs": 265.8080000001064,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 54837,
+      "endMs": 442.59100000272156,
+      "cancelled": true,
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "path": "/api/projects/1/sources/2/strip/strip_000.jpg",
+      "method": "GET",
+      "at": 24141.099889,
+      "time": 27513.768173,
+      "responseMs": 263.6160000001837,
+      "status": 200,
+      "cached": false,
+      "type": "image/jpeg",
+      "receivedBytes": 10565,
+      "endMs": 326.7630000009376,
+      "bytes": 10768
+    },
+    {
+      "path": "/files/proxy/2_480.mp4",
+      "method": "GET",
+      "at": 24144.080294,
+      "time": 27513.772608,
+      "responseMs": 269.05600000100094,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 94001,
+      "endMs": 600.774000002275,
+      "bytes": 94252
+    },
+    {
+      "path": "/files/proxy/1_480.mp4",
+      "method": "GET",
+      "at": 24760.725622,
+      "time": 27514.383802,
+      "responseMs": 263.25899999937974,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 296342,
+      "endMs": 1235.6919999983802,
+      "cancelled": true,
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "path": "/api/projects/1/sources/1/waveform",
+      "method": "GET",
+      "at": 26410.586371,
+      "time": 27516.037093,
+      "responseMs": 265.16800000172225,
+      "status": 200,
+      "cached": false,
+      "type": "application/json",
+      "receivedBytes": 2202,
+      "endMs": 275.05999999993946,
+      "bytes": 2342
+    },
+    {
+      "path": "/api/projects/1/sources/2/waveform",
+      "method": "GET",
+      "at": 26410.592941,
+      "time": 27516.037879,
+      "responseMs": 268.60600000145496,
+      "status": 200,
+      "cached": false,
+      "type": "application/json",
+      "receivedBytes": 2211,
+      "endMs": 278.6689999993541,
+      "bytes": 2351
+    },
+    {
+      "path": "/files/proxy/1_480.mp4",
+      "method": "GET",
+      "at": 26568.509127,
+      "time": 27516.199429,
+      "responseMs": 263.32800000091083,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 54837,
+      "endMs": 441.87800000145216,
+      "cancelled": true,
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "path": "/files/proxy/1_480.mp4",
+      "method": "GET",
+      "at": 27012.050886,
+      "time": 27516.639776,
+      "responseMs": 267.60899999862886,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 47337,
+      "endMs": 422.7400000017951,
+      "cancelled": true,
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "path": "/files/proxy/1_480.mp4",
+      "method": "GET",
+      "at": 27757.759313,
+      "time": 27517.38785,
+      "responseMs": 266.22300000235555,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 33853,
+      "endMs": 373.7440000004426,
+      "bytes": 34111
+    },
+    {
+      "path": "/files/proxy/1_480.mp4",
+      "method": "GET",
+      "at": 30557.78558,
+      "time": 27520.188184,
+      "responseMs": 269.0370000018447,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 68342,
+      "endMs": 491.0230000023148,
+      "cancelled": true,
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "path": "/files/proxy/1_480.mp4",
+      "method": "GET",
+      "at": 31048.360763,
+      "time": 27520.678921,
+      "responseMs": 266.03400000021793,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 66621,
+      "endMs": 485.3880000009667,
+      "bytes": 66879
+    },
+    {
+      "path": "/api/projects/1/sources/2/frame-strip/0",
+      "method": "GET",
+      "at": 32560.91497,
+      "time": 27522.18893,
+      "responseMs": 264.59999999860884,
+      "status": 200,
+      "cached": false,
+      "type": "image/jpeg",
+      "receivedBytes": 4902,
+      "endMs": 287.84799999993993,
+      "bytes": 5070
+    },
+    {
+      "path": "/api/projects/1/sources/2/frame-strip/1",
+      "method": "GET",
+      "at": 32561.605799,
+      "time": 27522.189069,
+      "responseMs": 408.05700000055367,
+      "status": 200,
+      "cached": false,
+      "type": "image/jpeg",
+      "receivedBytes": 4644,
+      "endMs": 408.064999999624,
+      "bytes": 4812
+    },
+    {
+      "path": "/files/proxy/2_480.mp4",
+      "method": "GET",
+      "at": 32561.659257,
+      "time": 27522.192598,
+      "responseMs": 270.6819999984873,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 94001,
+      "endMs": 335.14199999990524,
+      "cancelled": true,
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "path": "/files/proxy/2.mp4",
+      "method": "GET",
+      "at": 32897.579521,
+      "time": 27522.527489,
+      "responseMs": 4.876999999396503,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 96462,
+      "endMs": 4.4149999994260725,
+      "bytes": 96713
+    },
+    {
+      "path": "/files/proxy/1.mp4",
+      "method": "GET",
+      "at": 33398.059596,
+      "time": 27523.027318,
+      "responseMs": 2.6829999987967312,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 65536,
+      "endMs": 1.975999999558553,
+      "bytes": 65788
+    },
+    {
+      "path": "/api/projects/1/sources/1/frame-strip/14",
+      "method": "GET",
+      "at": 33456.572761,
+      "time": 27523.084873,
+      "responseMs": 206.32000000114203,
+      "status": 200,
+      "cached": false,
+      "type": "image/jpeg",
+      "receivedBytes": 12397,
+      "endMs": 206.04300000195508,
+      "bytes": 12566
+    },
+    {
+      "path": "/api/projects/1/clips/2/reverse-preview",
+      "method": "POST",
+      "at": 33587.364187,
+      "time": 27523.215729,
+      "responseMs": 918.8720000020112,
+      "status": 200,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 0,
+      "endMs": 918.6220000010508,
+      "bytes": 108031
+    },
+    {
+      "path": "/api/projects/1/sources/1/frame-strip/0",
+      "method": "GET",
+      "at": 34956.77736,
+      "time": 27524.586575,
+      "responseMs": 169.662000000244,
+      "status": 200,
+      "cached": false,
+      "type": "image/jpeg",
+      "receivedBytes": 16370,
+      "endMs": 167.72299999865936,
+      "bytes": 16539
+    },
+    {
+      "path": "/api/projects/1/clips/1/reverse-preview",
+      "method": "POST",
+      "at": 35161.384815,
+      "time": 27524.791004,
+      "responseMs": 5975.063000001683,
+      "status": 200,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 0,
+      "endMs": 5974.2500000029395,
+      "bytes": 1057005
+    },
+    {
+      "path": "/files/proxy/1.mp4",
+      "method": "GET",
+      "at": 42019.282508,
+      "time": 27531.649222,
+      "responseMs": 269.00799999930314,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 65536,
+      "endMs": 476.0050000004412,
+      "bytes": 65788
+    },
+    {
+      "path": "/api/projects/1/clips/2/reverse-preview",
+      "method": "POST",
+      "at": 42613.011744,
+      "time": 27532.240496,
+      "responseMs": 706.3600000001315,
+      "status": 200,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 0,
+      "endMs": 1061.451000001398,
+      "bytes": 108031
+    },
+    {
+      "path": "/files/proxy/1_480.mp4",
+      "method": "GET",
+      "at": 44155.342224,
+      "time": 27533.78556,
+      "responseMs": 264.7050000014133,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 69842,
+      "endMs": 489.1939999979513,
+      "cancelled": true,
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "path": "/api/projects/1/clips/1/reverse-preview",
+      "method": "POST",
+      "at": 44209.713618,
+      "time": 27533.838549,
+      "responseMs": 5575.861000001169,
+      "status": 200,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 0,
+      "endMs": 9012.675999998464,
+      "bytes": 1057005
+    },
+    {
+      "path": "/files/proxy/1_480.mp4",
+      "method": "GET",
+      "at": 44643.696144,
+      "time": 27534.274393,
+      "responseMs": 264.10000000032596,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 33853,
+      "endMs": 370.0170000010985,
+      "bytes": 34111
+    },
+    {
+      "path": "/files/proxy/2_480.mp4",
+      "method": "GET",
+      "at": 53585.573161,
+      "time": 27543.216472,
+      "endMs": 26.537999998254236,
+      "cancelled": true,
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "path": "/files/proxy/1_480.mp4",
+      "method": "GET",
+      "at": 53612.008937,
+      "time": 27543.242432,
+      "endMs": 61.67900000218651,
+      "cancelled": true,
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "path": "/api/projects/1/clips/1/reverse-preview",
+      "method": "POST",
+      "at": 53641.599516,
+      "time": 27543.271341,
+      "endMs": 30.191000001650536,
+      "cancelled": true,
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "path": "/files/proxy/2_480.mp4",
+      "method": "GET",
+      "at": 53673.534924,
+      "time": 27543.303391,
+      "responseMs": 266.5180000003602,
+      "status": 206,
+      "cached": false,
+      "type": "video/mp4",
+      "receivedBytes": 94001,
+      "endMs": 578.1589999969583,
+      "bytes": 94252
+    }
+  ]
+}
