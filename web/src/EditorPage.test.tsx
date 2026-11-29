@@ -3843,7 +3843,7 @@ describe("EditorPage F5 统一弱网与滚动状态", () => {
     const connection = Object.assign(new EventTarget(), { effectiveType: "3g", rtt: 260 });
     Object.defineProperty(navigator, "connection", { configurable: true, value: connection });
     mockTotalSec.mockReturnValue(6);
-    mockListClips.mockResolvedValueOnce({ clips: [TEST_CLIP], aspect_ratio: "16:9" });
+    mockListClips.mockReset().mockResolvedValue({ clips: [TEST_CLIP], aspect_ratio: "16:9" });
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(previewPropsHolder.current!.clips).toEqual([TEST_CLIP]));
     expect(mockListMarkers).not.toHaveBeenCalled();

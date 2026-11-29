@@ -292,6 +292,10 @@ export const PreviewPlayer = memo(function PreviewPlayer({
         if (video.buffered.start(i) <= srcSec && srcSec < video.buffered.end(i)) return;
       }
     }
+    if (video.error && (sameMedia() || !video.currentSrc)) {
+      show("failed");
+      return;
+    }
     // A cold request owns this notice. Media events from the old element or
     // target cannot finish it. Subscribe before the normal seek effects run.
     let active = true;
@@ -317,7 +321,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     function failed() { finish("failed"); }
     function cancelledLoad() { finish(null); }
     function legacyReady() {
-      if (!matchesTarget() || paintId !== undefined) return;
+      if (!active || !sameMedia() || !readyAtTarget(video) || paintId !== undefined) return;
       // Older WebViews lack a presentation callback. Give the settled frame
       // a paint before removing the feedback.
       paintId = requestAnimationFrame(() => {
