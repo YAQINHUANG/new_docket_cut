@@ -1,0 +1,105 @@
+Frozen input
+Private Draft #12 SHA 69a5d6e3e7a0645f801bcb2fcd2871254707ac19
+Tree f110a91182c3971b66b77fcccd3b414babdb1970
+Product runtime SHA 16f3062ccf8754637ce68307ed9319f73b016e8d
+Tree a1ed0a6836ea0d15205e5c4050c98aa0f09ff05c
+Capture harness SHA 774d757bc058a5e469ecd84722dcd7cfb0ae04e1
+Tree 3c8d92e4f2673aea565ad1ef68fee2ac72df7bd6
+
+Linux 6.18.57 x86_64, Debian 13, Intel Xeon Platinum 8573C, cgroup CPU quota 4 cores.
+Chromium 156.0.8078.79 (headless with an actual foreground page), Node 24.22.3,
+Playwright Core 1.60.0, FFmpeg/FFprobe 7.1.5. Local HTTP on 127.0.0.1.
+The original 5 deterministic synthetic clips were reimported through the actual editor UI.
+
+(cd "$build" && sha256sum -c "$manifest")
+Exit 0 (23 production Vite files and the Go server). Manifest is ../m03-preview/fixed-build.sha256.
+git diff --exit-code 16f3062ccf8754637ce68307ed9319f73b016e8d 774d757bc058a5e469ecd84722dcd7cfb0ae04e1 -- ':!docs' ':!web/scripts/s4-cache-acceptance'
+Exit 0 (identical product source and build input).
+node --check web/scripts/s4-cache-acceptance/browser.mjs
+node --check web/scripts/s4-cache-acceptance/playback-observer.mjs
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s web/scripts/s4-cache-acceptance -p 'test_playback_summary.py' -v
+PLAYWRIGHT_MODULE="$playwright_module" node --test web/scripts/s4-cache-acceptance/playback-observer.test.mjs
+All exit 0. The six qualification tests include a valid dropped interval, replacement, same-path reload,
+transient interruption, reset, missing presentation and startup failure. The Chromium observer unit
+exercises transient events and element swap/restore completely between two scheduled samples.
+
+Whole browser process budget is 360 seconds per serial Worker mode. Per planned play attempt the startup
+budget is 5000 ms, fixed foreground window is 8000 ms from the first playing event, sample interval is
+200 ms and qualification gap is 600 ms. Each of idle/export × moving/textured has two attempts, all kept.
+No selected shorter intervals are accepted. Preview seek observation is capped at 5 seconds for data
+capture. The cold-seek product has no numerical latency ceiling adopted in this stage.
+
+PLAYWRIGHT_MODULE="$playwright_module" S4_CACHE_MEDIA_DIR="$synthetic_media" S4_CACHE_MODE=m03-continuity S4_CACHE_WORKER=default S4_CACHE_PORT=4281 bash scripts/s4-cache-acceptance.sh "$out/default" "$build"
+PLAYWRIGHT_MODULE="$playwright_module" S4_CACHE_MEDIA_DIR="$synthetic_media" S4_CACHE_MODE=m03-continuity S4_CACHE_WORKER=blocked S4_CACHE_PORT=4282 bash scripts/s4-cache-acceptance.sh "$out/blocked" "$build"
+
+stage=docs/delivery/stages/evidence/s4/m03-continuity
+PYTHONDONTWRITEBYTECODE=1 python3 web/scripts/s4-cache-acceptance/summarize.py "$stage/default" --screenshots
+PYTHONDONTWRITEBYTECODE=1 python3 web/scripts/s4-cache-acceptance/summarize.py "$stage/blocked" --screenshots
+
+Reversible fixture issue discovered in the first default Worker run
+The page DevTools session alone throttles the static 64 KiB calibration. An authenticated
+64 KiB 206 from the controlling Worker bypassed that session (478.2 ms static vs 5.4 ms media).
+The initial default run is archived intact as profile-unqualified. The 360-second process
+budget and original playback repetitions remained fixed. A tiny separate localhost Worker
+probe reproduced 9.6 ms with the page session alone and 492.9 ms after attaching the profile
+also to the actual Service Worker DevTools target. This probe ran during the already
+unqualified collection; measured qualified runs are serial and had no such overlap.
+
+Calibrated Default Worker harness SHA 2c1ece78a96bceb520fac4c833bab46972966ae2
+Tree 1752b4f1f753640c01b088e9fa9ab9f1432d16c4
+The second Default Worker run retains normal app registration and the same HTTP origin.
+Only the DevTools measurement routing changes. It applies the same profile separately
+on the page and the controlling Worker target, then repeats the same archived cases.
+The direct path has no Worker target. Its capture and classification are identical
+across these two harness commits. No product runtime changes in either commit.
+PLAYWRIGHT_MODULE="$playwright_module" S4_CACHE_MEDIA_DIR="$synthetic_media" S4_CACHE_MODE=m03-continuity S4_CACHE_WORKER=default S4_CACHE_PORT=4283 bash scripts/s4-cache-acceptance.sh "$out/default-calibrated" "$build"
+PYTHONDONTWRITEBYTECODE=1 python3 web/scripts/s4-cache-acceptance/summarize.py "$stage/default-calibrated" --screenshots
+
+Native Range detection and product candidate
+All three original product Chromium jobs completed, exit 0. Direct and calibrated default
+have qualifying connection measurements. The calibrated default baseline still serves all
+53 responding native Range requests as 200, and it retains all seven unusable play windows.
+The origin probe uses the exact frozen SW and one synthetic film. Client and server observations
+are in native-range-probe.jsonl, exit 0. The archived probe accepts PLAYWRIGHT_MODULE; the executed
+local copy used the identical installed module by absolute path.
+PLAYWRIGHT_MODULE="$playwright_module" node "$stage/native-range-probe.mjs" "$build/dist/sw.js" "$synthetic_media/s4-1.mp4"
+
+# Add the component regression to the original PreviewPlayer before the runtime change.
+(cd web && npm ci --offline --cache "$npm_cache" --no-fund --no-audit)
+(cd web && npm test -- src/PreviewPlayer.test.tsx -t 'preserves native Range')
+Install exit 0. Regression exit 1, missing the expected foreground and blur video mode.
+
+Product source and runtime harness a119c1ae15c1ce794a3daf3c3a7ddf0755c42100
+Tree 891f49c8603ac21acebcdc580d0d49903974a493
+npm --prefix web test
+npm --prefix web run build
+Initial commands exit 0. The initial Vitest discovery also imported the separate node:test file,
+which emitted its own Chromium teardown failure outside the Vitest count. That mixed result is
+retained in product-unit-mixed.log and is not the final frontend suite result. Archive the identical
+measured dist and Go executable using product-build.sha256. Finish both serial browser runs before
+running the corrected frontend suite.
+
+PLAYWRIGHT_MODULE="$playwright_module" S4_CACHE_MEDIA_DIR="$synthetic_media" S4_CACHE_MODE=m03-continuity S4_CACHE_WORKER=default S4_CACHE_PORT=4284 bash scripts/s4-cache-acceptance.sh "$out/fixed-default" "$fixed_build"
+PLAYWRIGHT_MODULE="$playwright_module" S4_CACHE_MEDIA_DIR="$synthetic_media" S4_CACHE_MODE=m03-continuity S4_CACHE_WORKER=blocked S4_CACHE_PORT=4285 bash scripts/s4-cache-acceptance.sh "$out/fixed-blocked" "$fixed_build"
+PYTHONDONTWRITEBYTECODE=1 python3 web/scripts/s4-cache-acceptance/summarize.py "$stage/fixed-default" --screenshots
+PYTHONDONTWRITEBYTECODE=1 python3 web/scripts/s4-cache-acceptance/summarize.py "$stage/fixed-blocked" --screenshots
+
+Outside the browser, the optional CPU samples are cgroup aggregate counters read every
+250 ms on a shared timestamp axis. They can indicate overlapping quota throttling and
+cannot identify a renderer or decoder thread. No CPU quota was changed.
+
+Correctly isolated test runner candidate 02814bc9405b4e35610592bc2607332fcc44a437
+Tree 9900a2f6b370740a1c5354e5f22ee868b2f45299
+Only rename the standalone node:test filename out of Vitest's discovery pattern.
+PLAYWRIGHT_MODULE="$playwright_module" node --test web/scripts/s4-cache-acceptance/test-playback-observer.mjs
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s web/scripts/s4-cache-acceptance -p 'test_playback_summary.py' -v
+npm --prefix web test
+npm --prefix web run build
+diff -qr web/dist "$fixed_build/dist"
+All five commands above exit 0. Browser capture exit codes of both fixed cases are 0.
+Final Vitest reports 46 files and 1007 tests. The isolated Chromium node:test reports
+one passing recorder test; six Python qualification tests pass. Final Vite dist is
+byte-for-byte identical to the measured dist. All five raw archives recompute with
+identical summaries and screenshot proofs, and the previous §15 fixed matrix also
+recomputes identically. The new evidence has a confirmed product Range fix and
+retains every valid drop, incomparable window, and strict-zero counterexample.
