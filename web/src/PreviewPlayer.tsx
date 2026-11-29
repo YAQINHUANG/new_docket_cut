@@ -333,8 +333,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     let frameId: number | undefined;
     let paintId: number | undefined;
     const hasFrameCallback = typeof video.requestVideoFrameCallback === "function";
-    const matchesTarget = () => active && sameMedia() && readyAtTarget(video) &&
-      video.style.visibility !== "hidden";
+    const visibleMedia = () => active && sameMedia() && video.style.visibility !== "hidden";
     const cleanup = () => {
       active = false;
       if (frameId !== undefined) video.cancelVideoFrameCallback(frameId);
@@ -359,7 +358,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       paintId = requestAnimationFrame(() => {
         paintId = requestAnimationFrame(() => {
           paintId = undefined;
-          if (matchesTarget()) finish(null);
+          if (visibleMedia() && readyAtTarget(video)) finish(null);
         });
       });
     }
@@ -375,7 +374,10 @@ export const PreviewPlayer = memo(function PreviewPlayer({
       const confirmPaint = (now: number) => {
         paintId = undefined;
         if (!active) return;
-        if (now >= info.expectedDisplayTime && matchesTarget()) finish(null);
+        // A scrub already matched the exact presented PTS. The native clock
+        // can round the settled seek position differently from the requested seconds.
+        const settled = released ? !video.seeking && video.readyState >= 2 : readyAtTarget(video);
+        if (now >= info.expectedDisplayTime && settled && visibleMedia()) finish(null);
         else paintId = requestAnimationFrame(confirmPaint);
       };
       paintId = requestAnimationFrame(confirmPaint);

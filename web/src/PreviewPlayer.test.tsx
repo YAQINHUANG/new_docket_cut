@@ -538,7 +538,11 @@ describe("PreviewPlayer 弱网降级 (F-02)", () => {
     };
   }
 
-  it.each(["冷定位", "冷打开"])("%s 持续提示直至目标正帧送显", kind => {
+  it.each([
+    { kind: "冷定位", opening: false },
+    { kind: "冷打开", opening: true },
+    { kind: "冷定位原生时间量化", opening: false, settledTime: 1.016998 },
+  ])("$kind 持续提示直至目标正帧送显", ({ opening, settledTime }) => {
     const callbacks = new Map<number, FrameRequestCallback>();
     let sequence = 0;
     const raf = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation(fn => {
@@ -554,7 +558,6 @@ describe("PreviewPlayer 弱网降级 (F-02)", () => {
     });
     try {
       const props = { ...f02Base, projectId: 1, lowBandwidth: true };
-      const opening = kind === "冷打开";
       const { rerender } = render(<PreviewPlayer {...props}
         initialProjectLoading={opening ? true : undefined} deferMediaRequests={!opening} />);
       const video = screen.getByTestId("preview-media") as HTMLVideoElement;
@@ -567,6 +570,7 @@ describe("PreviewPlayer 弱网降级 (F-02)", () => {
       frames.emit(0);
       paint();
       expect(screen.getByRole("status")).toHaveTextContent("正在加载预览");
+      if (settledTime !== undefined) video.currentTime = settledTime;
       frames.emit(1);
       paint();
       expect(screen.queryByRole("status")).toBeNull();
