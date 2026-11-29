@@ -159,6 +159,7 @@ project:
   await candidateNavigation.goto(origin);
   assert((await checkAssets(candidateNavigation)).includes(assetURL(evidence.candidate.entry)));
   await login(candidateNavigation);
+  await page.bringToFront();
   const cachedState = await page.evaluate(async ([warm, cold]) => ({
     cached: (await fetch(warm, { cache: 'reload' })).status,
     missing: (await fetch(cold, { cache: 'reload' })).status,
@@ -207,6 +208,7 @@ project:
   assert.deepEqual((await read(context.request, apiPath)).clips, saved.clips);
   evidence.offline = { readOnly: true, unsavedDurationInput: await duration.inputValue(), shell: shell.status(), noDynamic, reconnect: true, clipId: saved.clips[0].id };
   await fresh.close();
+  await page.bringToFront();
 
   stage = '60-second 1080p/H.264 export from the upgraded editor';
   await page.getByTestId('tab-export').click();
