@@ -2026,13 +2026,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const handlePreviewSeekSec = useCallback((sec: number) => {
     setScrollSec(clampScrollSec(sec - centerOffsetSec));
   }, [clampScrollSec, centerOffsetSec]);
+  const previewClipId = currentClip?.id;
   const handlePreviewTransformChange = useCallback((t: Transform) => {
     const scope = getAttributeScope();
-    if (!online || !scope || scope.historyBusy || !currentClip) return;
-    scope.dirty.set(`${currentClip.id}:transform`, { saved: false });
+    if (!online || !scope || scope.historyBusy || previewClipId === undefined) return;
+    scope.dirty.set(`${previewClipId}:transform`, { saved: false });
     setTransformState(t);
     setFitMode("custom");
-  }, [getAttributeScope, currentClip?.id]);
+  }, [getAttributeScope, online, previewClipId]);
   // v2.8 切片95 O-11: 切换变换模式（ClipToolbar ✋ 按钮 / PreviewPlayer 30s 自动退出）
   const handleSetTransformMode = useCallback((mode: 'off'|'scale'|'rotate') => {
     const scope = getAttributeScope();
