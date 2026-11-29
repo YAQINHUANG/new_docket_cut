@@ -623,13 +623,13 @@ export const uploadSource = (
   });
 };
 
-export const setTransform = (pid: number, cid: number, t: ClipTransform) =>
+export const setTransform = (pid: number, cid: number, t: Partial<ClipTransform>) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/clips/${cid}/transform`), {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     credentials: "include",
     body: JSON.stringify(t),
-  }).then(j<{ clips: Clip[] }>);
+  }).then(j<{ clips: Clip[]; changed?: boolean }>);
 export const setProjectFPS = (pid: number, fps: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/fps`), {
     method: "PUT",

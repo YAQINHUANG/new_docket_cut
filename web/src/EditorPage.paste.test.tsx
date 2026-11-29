@@ -26,7 +26,7 @@ vi.mock("./api", async (orig) => {
     listMarkers: vi.fn(() => Promise.resolve([])),
     listKeyframes: vi.fn(() => Promise.resolve([])),
     copyAttrs: vi.fn(() => Promise.resolve({ clips: [] })),
-    setTransform: vi.fn(() => Promise.resolve({ clips: [] })),
+    setTransform: vi.fn(async (_pid: number, id: number, values: object) => ({ clips: [{ id, ...values }], changed: true })),
     health: vi.fn(() => Promise.resolve({ ok: true })),
     getStorage: vi.fn(() => Promise.resolve({ free_ratio: 0.5, low: false })),
   };
@@ -40,19 +40,27 @@ describe("EditorPage 粘贴属性", () => {
 
   it("粘贴属性应立即持久化到当前片段(bug4)", async () => {
     render(<EditorPage projectId={1} onBack={() => {}} />);
+    fireEvent.click(screen.getByTestId("tab-props"));
     // 片段加载后 ParamPanel 出现"复制属性"，点击设置剪贴板
     await screen.findByText("复制属性");
     fireEvent.click(screen.getByText("复制属性"));
     // 粘贴属性按钮启用
     const pasteBtn = screen.getByText("粘贴属性") as HTMLButtonElement;
     await waitFor(() => expect(pasteBtn.disabled).toBe(false));
-    // 清掉挂载期防抖可能产生的调用，确保只统计粘贴触发的"立即保存"
-    (api.setTransform as unknown as ReturnType<typeof vi.fn>).mockClear();
+    // 原值粘贴不新增历史。先保存不同的位置，再粘贴剪贴板里的原值。
+    fireEvent.click(pasteBtn);
+    expect(api.setTransform).not.toHaveBeenCalled();
+    const x = screen.getByRole("spinbutton", { name: "X" });
+    fireEvent.change(x, { target: { value: "0.25" } });
+    fireEvent.blur(x);
+    await screen.findByText("变换已保存");
+    expect(api.setTransform).toHaveBeenCalledTimes(1);
+    vi.mocked(api.setTransform).mockClear();
+
     fireEvent.click(pasteBtn);
     // 关键：必须同步立即调用持久化，而非依赖 800ms 防抖
     expect(api.setTransform).toHaveBeenCalledTimes(1);
-    const call = (api.setTransform as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
-    expect(call[0]).toBe(1); // projectId
-    expect(call[1]).toBe(1); // currentClip.id
+    expect(api.setTransform).toHaveBeenCalledWith(1, 1, expect.objectContaining({ tx: 0 }));
+    await screen.findByText("属性已粘贴");
   });
 });

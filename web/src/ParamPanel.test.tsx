@@ -34,22 +34,22 @@ describe("ParamPanel", () => {
     expect(screen.getByText("自定义")).toBeInTheDocument();
   });
 
-  it("修改缩放触发 onChange 和 onFitModeChange('custom')", () => {
+  it("修改缩放只提交一次几何编辑", () => {
     const onChange = vi.fn();
     const onFitModeChange = vi.fn();
     render(<ParamPanel {...baseProps} onChange={onChange} onFitModeChange={onFitModeChange} />);
     fireEvent.change(screen.getByLabelText("缩放"), { target: { value: "2" } });
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ scale: 2 }));
-    expect(onFitModeChange).toHaveBeenCalledWith("custom");
+    expect(onFitModeChange).not.toHaveBeenCalled();
   });
 
-  it("修改 X 触发 onChange 和 onFitModeChange('custom')", () => {
+  it("修改 X 不另发适配模式编辑", () => {
     const onChange = vi.fn();
     const onFitModeChange = vi.fn();
     render(<ParamPanel {...baseProps} onChange={onChange} onFitModeChange={onFitModeChange} />);
     fireEvent.change(screen.getByLabelText("X"), { target: { value: "0.5" } });
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ tx: 0.5 }));
-    expect(onFitModeChange).toHaveBeenCalledWith("custom");
+    expect(onFitModeChange).not.toHaveBeenCalled();
   });
 
   it("外部值变化时更新输入框", () => {
@@ -80,8 +80,8 @@ describe("ParamPanel", () => {
       rotation: 0,
       flip_h: false,
       flip_v: false,
-    });
-    expect(onFitModeChange).toHaveBeenCalledWith("contain");
+    }, "contain");
+    expect(onFitModeChange).not.toHaveBeenCalled();
   });
 
   it("flip_h 按钮切换 flip_h 状态", () => {

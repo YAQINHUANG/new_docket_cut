@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { access, copyFile, mkdir, open, readFile, symlink, writeFile } from 'node:fs/promises';
@@ -19,6 +19,9 @@ const mediaFile = 'S4-offline-synthetic.mp4';
 const retryDelays = [1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000, 30000, 30000];
 const replyLoss = process.env.S4_LOSS_BEFORE_HEADERS === '1' ? 'before headers' : 'partial body';
 const evidence = { errors: [], transport: [], progress: {}, health: [], history: {} };
+const mutations = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const upstreamWrites = [];
+const now = () => Math.round(performance.now());
 const proxyTrace = { workerResponses: [], webSocketUpgrades: 0 };
 const sockets = new Map();
 const delayRelease = join(out, 'release-transcode');
@@ -26,6 +29,7 @@ const transcodeEntered = join(out, 'transcode-started');
 let stage = 'prepare';
 let cutProgress = false;
 let lostHistory = null;
+let transformFault = null;
 let browser, proxy, server;
 
 function eventsOf(kind, project) {
@@ -59,6 +63,184 @@ const hasWorker = page => page.evaluate(() => navigator.serviceWorker.controller
 const workerReady = page => wait(() => hasWorker(page), '需要真实 Service Worker 已接管页面');
 const sourceRows = (context, project) => read(context.request, `${projects}/${project}/sources`).then(body => body.sources);
 const projectClips = (context, project) => read(context.request, `${projects}/${project}/clips`);
+
+function observeWrites(page) {
+  const writes = [];
+  page.on('request', req => {
+    if (!mutations.has(req.method())) return;
+    const path = new URL(req.url()).pathname;
+    writes.push({ method: req.method(), path, at: now(),
+      ...(path.endsWith('/transform') ? { body: req.postDataJSON() } : {}) });
+  });
+  return writes;
+}
+
+function fixtureDatabase(project, clearHistory = false) {
+  // 只操作此运行新建的合成 SQLite。保留已保存片段并建立无可撤销快照的检查点。
+  return JSON.parse(execFileSync('python3', ['-c', `
+import json, sqlite3, sys
+db = sqlite3.connect(sys.argv[1], timeout=5)
+pid = int(sys.argv[2])
+if sys.argv[3] == 'true':
+    with db:
+        db.execute("DELETE FROM snaps WHERE project_id=?", (pid,))
+version, epoch = db.execute("SELECT version, history_epoch FROM projects WHERE id=?", (pid,)).fetchone()
+clips = db.execute("SELECT id,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,freeze_duration_sec FROM clips WHERE project_id=? ORDER BY id", (pid,)).fetchall()
+undo = db.execute("SELECT count(*) FROM snaps WHERE project_id=? AND stack='undo'", (pid,)).fetchone()[0]
+redo = db.execute("SELECT count(*) FROM snaps WHERE project_id=? AND stack='redo'", (pid,)).fetchone()[0]
+print(json.dumps(dict(version=version, epoch=epoch, clips=clips, undo=undo, redo=redo)))
+`, join(out, 'data/app.db'), String(project), String(clearHistory)], { encoding: 'utf8' }));
+}
+
+async function proveShortOffline(context, page, project, withWorker, writes) {
+  stage = withWorker ? 'short reconnect with Worker' : 'short reconnect with Worker disabled';
+  assert.equal(await hasWorker(page), withWorker);
+  const duration = page.getByLabel('定格秒数');
+  const undo = page.getByRole('button', { name: '撤销', exact: true });
+  const redo = page.getByRole('button', { name: '重做', exact: true });
+  const split = page.getByRole('button', { name: '分割当前片段', exact: true });
+  await wait(async () => !(await duration.isDisabled()) && await undo.isDisabled(), '已加载有片段且无撤销的检查点');
+  await sleep(1200);
+  const before = await projectClips(context, project);
+  const dbBefore = fixtureDatabase(project);
+  assert.equal(before.can_undo, false);
+  assert(dbBefore.clips.length > 0 && dbBefore.undo === 0);
+  const from = writes.length, proxyFrom = upstreamWrites.length;
+  await duration.fill('1.25');
+  await context.setOffline(true);
+  const banner = page.getByText('网络已断开 · 只读模式', { exact: true });
+  await banner.waitFor();
+  assert(await split.isDisabled());
+  assert.equal(await duration.inputValue(), '1.25');
+  const reconnect = now();
+  await context.setOffline(false);
+  await banner.waitFor({ state: 'hidden' });
+  const onlineSince = now();
+  await sleep(2300);
+  const waitedMs = now() - onlineSince;
+  const after = await projectClips(context, project);
+  const dbAfter = fixtureDatabase(project);
+  const sample = {
+    controller: await hasWorker(page), waitedMs, readOnly: true, duration: await duration.inputValue(),
+    appWrites: writes.slice(from).map(({ at, ...row }) => ({ ...row, sinceReconnectMs: at - reconnect })),
+    upstreamWrites: upstreamWrites.slice(proxyFrom).map(({ at, ...row }) => ({ ...row, sinceReconnectMs: at - reconnect })),
+    undoEnabled: !(await undo.isDisabled()), redoEnabled: !(await redo.isDisabled()),
+    serverBefore: { version: before.edit_version, undo: before.can_undo, redo: before.can_redo, clips: before.clips },
+    serverAfter: { version: after.edit_version, undo: after.can_undo, redo: after.can_redo, clips: after.clips },
+    dbBefore, dbAfter,
+  };
+  (evidence.shortOffline ??= {})[withWorker ? 'withWorker' : 'withoutWorker'] = sample;
+  try {
+    assert(waitedMs >= 2000);
+    assert.equal(sample.duration, '1.25');
+    assert.deepEqual(sample.serverAfter, sample.serverBefore);
+    assert.deepEqual(dbAfter, dbBefore);
+    assert.deepEqual({
+      appWrites: sample.appWrites, upstreamWrites: sample.upstreamWrites,
+      undo: sample.undoEnabled, redo: sample.redoEnabled,
+    }, { appWrites: [], upstreamWrites: [], undo: before.can_undo, redo: before.can_redo });
+  } catch {
+    evidence.errors.push({ stage, message: 'unchanged input must preserve persisted contents, history controls and zero mutation traffic' });
+    process.exitCode = 1;
+  }
+}
+
+async function setOfflineThenOnline(context, page) {
+  const banner = page.getByText('网络已断开 · 只读模式', { exact: true });
+  await context.setOffline(true);
+  await banner.waitFor();
+  await context.setOffline(false);
+  await banner.waitFor({ state: 'hidden' });
+}
+
+async function proveTransformEdits(context, page, project, writes) {
+  stage = 'transform round trip without a persisted change';
+  const original = fixtureDatabase(project);
+  const clip = original.clips[0][0];
+  const path = `${projects}/${project}/clips/${clip}/transform`;
+  const patches = () => writes.filter(row => row.method === 'PATCH' && row.path === path);
+  const forwarded = () => upstreamWrites.filter(row => row.method === 'PATCH' && row.path === path);
+  const undo = page.getByRole('button', { name: '撤销', exact: true });
+  const redo = page.getByRole('button', { name: '重做', exact: true });
+  const error = page.getByText(/保存变换失败/);
+  const x = page.getByRole('spinbutton', { name: 'X', exact: true });
+  await page.getByTestId('tab-props').click();
+  await x.waitFor();
+  const edit = async value => {
+    await x.fill(String(value));
+    assert.equal(await x.inputValue(), String(value));
+    await x.blur();
+  };
+  const base = { app: patches().length, upstream: forwarded().length };
+  await x.fill('0.2');
+  await edit(0);
+  await sleep(2200);
+  assert.deepEqual(fixtureDatabase(project), original);
+  assert.equal(patches().length, base.app);
+  assert.equal(forwarded().length, base.upstream);
+  assert(await undo.isDisabled());
+  evidence.transform = { roundTrip: { appPatches: 0, upstreamPatches: 0, version: original.version } };
+
+  stage = 'online transform with a real history entry';
+  await edit(0.25);
+  await wait(() => fixtureDatabase(project).clips[0][1] === 0.25, '保存了真实变换');
+  await wait(async () => !(await undo.isDisabled()), '真实变换回执启用撤销');
+  assert.equal(fixtureDatabase(project).version, original.version + 1);
+  assert.equal(patches().length - base.app, 1);
+  assert.equal(forwarded().length - base.upstream, 1);
+  await undo.click();
+  await wait(async () => !(await redo.isDisabled()) && await x.inputValue() === '0', '撤销恢复真实持久化变换');
+  assert.equal(fixtureDatabase(project).version, original.version + 2);
+  assert.equal(patches().length - base.app, 1);
+  evidence.transform.online = { saved: 0.25, undone: 0, appPatches: 1, upstreamPatches: 1,
+    versions: [original.version, original.version + 1, original.version + 2] };
+
+  async function trial(mode, value) {
+    const previous = fixtureDatabase(project);
+    const from = patches().length;
+    const originFrom = forwarded().length;
+    transformFault = { path, mode, rejections: 0 };
+    await edit(value);
+    await error.waitFor();
+    const beforeRecovery = fixtureDatabase(project);
+    const lostApplied = mode === 'partial body';
+    assert.equal(beforeRecovery.version, previous.version + Number(lostApplied));
+    assert.equal(beforeRecovery.clips[0][1], lostApplied ? value : previous.clips[0][1]);
+    const rejected = transformFault.rejections;
+    transformFault = null;
+    await setOfflineThenOnline(context, page);
+    await wait(() => fixtureDatabase(project).clips[0][1] === value, '数据库确认变换已保存');
+    await sleep(2200);
+    const after = fixtureDatabase(project);
+    assert.equal(after.version, previous.version + 1);
+    assert.equal((await projectClips(context, project)).edit_version, String(after.version));
+    assert.equal(await x.inputValue(), String(value));
+    assert(!(await undo.isDisabled()));
+    assert(await redo.isDisabled());
+    assert.equal(patches().length - from, lostApplied ? 1 : 2);
+    assert.equal(forwarded().length - originFrom, 1);
+    assert.equal(rejected, lostApplied ? 0 : 1);
+    return { value, versions: [previous.version, beforeRecovery.version, after.version], proxyRejected: rejected,
+      appPatches: patches().slice(from), upstreamPatches: forwarded().slice(originFrom) };
+  }
+  stage = 'in-flight transform committed with a lost response';
+  evidence.transform.lostReceipt = await trial('partial body', 0.4);
+  stage = 'in-flight transform rejected before reaching the origin';
+  await error.waitFor({ state: 'hidden' });
+  evidence.transform.notApplied = await trial('reject', 0.55);
+
+  stage = 'leave project with an unresolved failed transform';
+  await error.waitFor({ state: 'hidden' });
+  const oldCheckpoint = fixtureDatabase(project);
+  transformFault = { path, mode: 'reject', rejections: 0 };
+  await edit(0.75);
+  await error.waitFor();
+  assert.equal(transformFault.rejections, 1);
+  transformFault = null;
+  const onLeave = { checkpoint: oldCheckpoint, patchCount: patches().length, upstreamCount: forwarded().length, path };
+  await page.getByTestId('tab-cut').click();
+  return onLeave;
+}
 
 async function proveHistory(context, page, project, withWorker) {
   stage = withWorker ? 'S2 authority with Worker' : 'S2 authority without Worker';
@@ -179,12 +361,18 @@ project:
       });
     },
     dropRequest(method, target) {
+      if (method === 'PATCH' && transformFault?.mode === 'reject' && target.pathname === transformFault.path) {
+        transformFault.rejections++;
+        return 503;
+      }
       if (method !== 'GET' || !lostHistory || lostHistory.allowReceipt ||
         target.pathname !== lostHistory.basePath + '/clips' || !target.searchParams.has('operation_id')) return false;
       lostHistory.readDrops++;
       return true;
     },
     dropResponse(method, target, status) {
+      if (mutations.has(method)) upstreamWrites.push({ method, path: target.pathname, status, at: now() });
+      if (method === 'PATCH' && transformFault?.mode === 'partial body' && target.pathname === transformFault.path) return transformFault.mode;
       if (method !== 'POST' || !lostHistory || target.pathname !== lostHistory.basePath + '/undo') return false;
       lostHistory.writes++;
       lostHistory.status = status;
@@ -201,7 +389,7 @@ project:
   const context = await browser.newContext();
   const page = await context.newPage();
   const ws = [];
-  const writes = [];
+  const writes = observeWrites(page);
   let documents = 0;
   page.on('framenavigated', frame => { if (frame === page.mainFrame()) documents++; });
   page.on('websocket', socket => {
@@ -210,9 +398,6 @@ project:
     const entry = { project: Number(target.searchParams.get('project_id')), closed: false };
     ws.push(entry);
     socket.on('close', () => { entry.closed = true; });
-  });
-  page.on('request', req => {
-    if (req.method() === 'POST') writes.push(new URL(req.url()).pathname);
   });
   page.on('response', response => {
     if (new URL(response.url()).pathname === '/health') {
@@ -241,7 +426,7 @@ project:
   await wait(() => sockets.has(project), 'already mounted source library subscribed');
   await panel(page).evaluate(node => { node.dataset.s4Mounted = 'before-outage'; });
   const originalDocuments = documents;
-  const appSourceWrites = () => writes.filter(path => path === `${projects}/${project}/sources/upload`).length;
+  const appSourceWrites = () => writes.filter(row => row.method === 'POST' && row.path === `${projects}/${project}/sources/upload`).length;
   assert.equal(appSourceWrites(), 1);
 
   stage = 'only progress transport interrupted until bounded retries end';
@@ -323,7 +508,7 @@ project:
     return data.clips.length === 1 && data.clips[0];
   }, 'user can add recovered source exactly once');
   assert.equal(saved.source_id, ready.id);
-  assert.equal(writes.filter(path => path === `${projects}/${project}/clips`).length, 1);
+  assert.equal(writes.filter(row => row.method === 'POST' && row.path === `${projects}/${project}/clips`).length, 1);
   progress.recovery = { ready: true, currentMount: true, noNavigation: true, posts: { upload: 1, append: 1 },
     source: ready.id, clip: saved.id, fromWorker: restoredListing.fromServiceWorker() };
 
@@ -336,33 +521,24 @@ project:
   assert.equal(await panel(page).getAttribute('data-s4-mounted'), 'before-outage');
   evidence.shortProgress = { automatic: true, controller: await hasWorker(page) };
 
-  stage = 'short real browser offline and persisted state';
-  await page.getByTestId('tab-cut').click();
-  const duration = page.getByLabel('定格秒数');
-  await duration.fill('1.25');
-  await context.setOffline(true);
-  const banner = page.getByText('网络已断开 · 只读模式', { exact: true });
-  await banner.waitFor();
-  const split = page.getByRole('button', { name: '分割当前片段', exact: true });
-  assert(await split.isDisabled());
-  assert.equal(await duration.inputValue(), '1.25');
-  const posts = writes.length;
-  await context.setOffline(false);
-  await banner.waitFor({ state: 'hidden' });
-  assert.equal(await duration.inputValue(), '1.25');
-  assert.equal(writes.length, posts);
-  assert.deepEqual((await projectClips(context, project)).clips, [saved]);
-  evidence.shortOffline = { controller: await hasWorker(page), readOnly: true,
-    duration: await duration.inputValue(), persistedClip: saved.id, postsDuringRecovery: writes.length - posts };
+  stage = 'prepare saved clip with empty fixture history';
+  await page.getByRole('button', { name: '← 项目', exact: true }).click();
+  await page.getByPlaceholder('新项目名').waitFor();
+  fixtureDatabase(project, true);
+  await page.getByText('S4 synthetic offline project', { exact: true }).click();
+  await proveShortOffline(context, page, project, true, writes);
+  const oldProjectTransform = process.env.S4_QUIET_ONLY === '1' ? null : await proveTransformEdits(context, page, project, writes);
 
   stage = 'leave the source library with a pending reconnect';
   await page.getByTestId('tab-src').click();
   await wait(() => sockets.has(project), 'source subscription restored on reentry');
+  await wait(() => ws.at(-1)?.project === project && !ws.at(-1).closed, 'browser recorded the current progress socket');
   await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 500);
   sockets.get(project).destroy();
   await wait(() => ws.at(-1)?.closed, 'browser saw the source socket close before leaving');
   const lifetimeCount = ws.length;
   await page.getByTestId('tab-cut').click();
+  await panel(page).waitFor({ state: 'hidden' });
   await page.clock.runFor(35000);
   assert.equal(ws.length, lifetimeCount);
   assert.equal(sockets.has(project), false);
@@ -378,12 +554,27 @@ project:
   assert.equal(sockets.has(project), false);
   assert.equal(await panel(page).locator('..').getByText(mediaFile, { exact: true }).count(), 0);
   Object.assign(evidence.leaveAndSwitch, { otherProject, otherEmpty: true });
+  if (oldProjectTransform) {
+    await sleep(2200);
+    const { checkpoint, patchCount, path, upstreamCount } = oldProjectTransform;
+    assert.deepEqual(fixtureDatabase(project), checkpoint);
+    assert.equal(writes.filter(row => row.method === 'PATCH' && row.path === path).length, patchCount);
+    assert.equal(upstreamWrites.filter(row => row.method === 'PATCH' && row.path === path).length, upstreamCount);
+    assert.equal(fixtureDatabase(otherProject).clips.length, 0);
+    evidence.transform.projectSwitch = { oldProject: project, newProject: otherProject, unchangedVersion: checkpoint.version,
+      oldProjectAppPatchesAfterLeaving: 0, oldProjectUpstreamPatchesAfterLeaving: 0 };
+  }
   await page.getByTestId('tab-cut').click();
   await proveHistory(context, page, otherProject, true);
 
   const unprotected = await browser.newContext({ serviceWorkers: 'block' });
   const unprotectedPage = await unprotected.newPage();
+  const unprotectedWrites = observeWrites(unprotectedPage);
   await login(unprotectedPage);
+  fixtureDatabase(project, true);
+  await unprotectedPage.getByText('S4 synthetic offline project', { exact: true }).click();
+  await proveShortOffline(unprotected, unprotectedPage, project, false, unprotectedWrites);
+  await unprotectedPage.getByRole('button', { name: '← 项目', exact: true }).click();
   const unprotectedProject = await makeProject(unprotectedPage, unprotected, 'S4 synthetic history without worker');
   await proveHistory(unprotected, unprotectedPage, unprotectedProject, false);
   await unprotected.close();

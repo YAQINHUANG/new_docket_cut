@@ -10,9 +10,15 @@ export async function startLoopbackProxy(origin, backendPort, trace, getStage, h
   const proxy = createServer((incoming, outgoing) => {
     const target = new URL(incoming.url, origin);
     const path = target.pathname;
-    if (hooks.dropRequest?.(incoming.method, target)) {
+    const rejection = hooks.dropRequest?.(incoming.method, target);
+    if (rejection) {
       incoming.resume();
-      outgoing.destroy();
+      if (typeof rejection === 'number') {
+        outgoing.writeHead(rejection);
+        outgoing.end();
+      } else {
+        outgoing.destroy();
+      }
       return;
     }
     const validators = path === '/sw.js' && {

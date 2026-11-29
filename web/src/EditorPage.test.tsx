@@ -61,7 +61,7 @@ const {
   mockClipAtSec: vi.fn<(p: number, s: number) => unknown>(() => null),
   mockSetSpeed: vi.fn<(pid: number, cid: number, speed: number) => Promise<{ clips: Partial<Clip>[] }>>(() => Promise.resolve({ clips: [] })),
   mockSetVolume: vi.fn(() => Promise.resolve({ clips: [] })),
-  mockSetTransform: vi.fn(() => Promise.resolve({})),
+  mockSetTransform: vi.fn<(pid: number, clipId: number, values: object) => Promise<object>>(),
   mockSetAspect: vi.fn(() => Promise.resolve({})),
   mockListSources: vi.fn(),
   mockListClips: vi.fn(),
@@ -293,7 +293,7 @@ function resetMocks() {
   mockSetVolume.mockReset();
   mockSetVolume.mockResolvedValue({ clips: [] });
   mockSetTransform.mockReset();
-  mockSetTransform.mockResolvedValue({});
+  mockSetTransform.mockImplementation(async (_pid, id, values) => ({ clips: [{ id, ...values }], changed: true }));
   mockSetAspect.mockReset();
   mockSetAspect.mockResolvedValue({});
   mockListSources.mockReset();
@@ -563,6 +563,26 @@ describe("F2_HISTORY_UI_SYNC_20261021 同片段历史与未保存属性", () => 
     expect(mockSetTransform).toHaveBeenCalledTimes(2);
     await act(async () => { await history("onUndo"); });
     expect(undoMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("项目切换后晚到的变换回执不能写入新项目或改变其撤销状态", async () => {
+    const view = await mount();
+    vi.useFakeTimers();
+    const oldReceipt = deferred<{ changed: boolean; clips: TestClip[] }>();
+    mockSetTransform.mockReturnValueOnce(oldReceipt.promise);
+    act(() => { (paramPropsHolder.current!.onChange as (t: typeof changedTransform) => void)(changedTransform); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+    expect(mockSetTransform).toHaveBeenCalledTimes(1);
+    mockListClips.mockResolvedValue({ clips: [{ ...TEST_CLIP, tx: 7 }], can_undo: false, can_redo: false });
+    await act(async () => { view.rerender(<EditorPage projectId={2} onBack={() => {}} />); });
+    expect((paramPropsHolder.current!.transform as { tx: number }).tx).toBe(7);
+    await act(async () => {
+      oldReceipt.resolve({ changed: true, clips: [{ ...TEST_CLIP, ...changedTransform }] });
+      await vi.advanceTimersByTimeAsync(2400);
+    });
+    expect(mockSetTransform).toHaveBeenCalledTimes(1);
+    expect((paramPropsHolder.current!.transform as { tx: number }).tx).toBe(7);
+    expect(timelinePropsHolder.current!.canUndo).toBe(false);
   });
 
   it("history从API等待到clips落地全程拒绝新属性和重入，落地后恢复输入", async () => {
@@ -2262,13 +2282,7 @@ describe("EditorPage 离线 flush 守卫 (P1-B)", () => {
     expect(mockSetTransform).not.toHaveBeenCalled();
   });
 
-  // 修复 2（P1-B）：验证 pendingRef 真正被保留 — 通过卸载组件触发卸载 effect 读取 pendingRef
-  // 注意：不能在"切换片段后"卸载验证，因为 transform sync effect 会重置 transform state
-  // 并覆盖 pendingRef（skipNextDebounce 分支），所以 pendingRef 中的 tx:5 会被覆盖为 tx:0。
-  // 此测试不切换片段，直接验证"离线时 onChange 设置的 pendingRef 被保留至卸载"，
-  // 卸载 effect 是唯一直接读取 pendingRef 的路径：若 pendingRef 被保留，卸载时会
-  // fire-and-forget 调用 apiSetTransform with pendingRef 中的 tx:5。
-  it("离线时 pendingRef 被保留，卸载时通过卸载 effect 补存 (P1-B)", async () => {
+  it("离线只读拒绝新变换，离开时也不发送写入", async () => {
     const CLIP_A = { ...TEST_CLIP, id: 100 };
     mockListClips.mockReset();
     mockListClips.mockResolvedValue({ clips: [CLIP_A], can_undo: false, can_redo: false });
@@ -2280,17 +2294,12 @@ describe("EditorPage 离线 flush 守卫 (P1-B)", () => {
     await waitFor(() => expect(paramPropsHolder.current).not.toBeNull());
     await waitFor(() => expect(screen.getByText("网络已断开 · 只读模式")).toBeInTheDocument());
 
-    // 触发 transform 变化（onChange 无离线守卫，pendingRef 会被设置但 timer 不启动）
     const onChange = paramPropsHolder.current!.onChange as (t: { tx: number; ty: number; scale: number; rotation: number; flip_h: boolean; flip_v: boolean }) => void;
     act(() => { onChange({ tx: 5, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false }); });
-
-    // 离线时 flushTransform 守卫不调用 API
+    expect((paramPropsHolder.current!.transform as { tx: number }).tx).toBe(0);
     expect(mockSetTransform).not.toHaveBeenCalled();
-
-    // 卸载组件 → 卸载 effect 同步读取 pendingRef 并 fire-and-forget 调用 apiSetTransform
     act(() => { unmount(); });
-    // pendingRef 被保留 → 卸载 effect 读取 pendingRef 并调用 apiSetTransform with tx:5
-    expect(mockSetTransform).toHaveBeenCalledWith(1, 100, expect.objectContaining({ tx: 5 }));
+    expect(mockSetTransform).not.toHaveBeenCalled();
   });
 
   // 离线时切换片段触发 clip-switch effect → flushColor 内部离线守卫返回 early

@@ -6565,7 +6565,7 @@ func (s *server) transformHandler(c *gin.Context) {
 		return
 	}
 	if !changed {
-		c.JSON(200, gin.H{"clips": result})
+		c.JSON(200, gin.H{"clips": result, "changed": false})
 		return
 	}
 	// 把 transform 字段变更打包到 params，供策略权重判断 rotate/zoom 维度 (L-05)
@@ -6583,7 +6583,7 @@ func (s *server) transformHandler(c *gin.Context) {
 		transformParams["ty"] = *body.TY
 	}
 	s.logAction(c, pid, "transform", cid, mustJSON(transformParams))
-	c.JSON(200, gin.H{"clips": result})
+	c.JSON(200, gin.H{"clips": result, "changed": true})
 }
 
 func (s *server) aspectHandler(c *gin.Context) {
