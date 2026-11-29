@@ -9,7 +9,12 @@ harness="$repo/web/scripts/s4-cache-acceptance"
 mkdir "$run"
 cd "$run"
 mkdir data web
-timeout 145 python3 "$harness/fixtures.py" "$run/media"
+if [[ -n "${S4_CACHE_MEDIA_DIR:-}" ]]; then
+  mkdir media
+  for i in {1..5}; do cp -- "$S4_CACHE_MEDIA_DIR/s4-$i.mp4" media/; done
+else
+  timeout 145 python3 "$harness/fixtures.py" "$run/media"
+fi
 cp -a "$build/dist" "$run/web/dist"
 head -c 65536 /dev/zero > "$run/web/dist/__s4_calibration.bin"
 cat > config.yaml <<CONFIG
