@@ -146,8 +146,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [previewReadyProject, setPreviewReadyProject] = useState<number>();
   const previewReadyProjectRef = useRef<number>(undefined);
   const deferredPreviewReads = useRef<{ projectId: number; read: () => void } | null>(null);
-  const lowBandwidthRef = useRef(lowBandwidth);
-  lowBandwidthRef.current = lowBandwidth;
+  const lowBandwidthRef = useLatest(lowBandwidth);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [lastAction, setLastAction] = useState("");
