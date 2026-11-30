@@ -1,0 +1,2 @@
+$ M03_PREPARE_ONLY=1 S4_CACHE_MODE=m03-export-cpu S4_CACHE_PORT=4291 … bash harness/scripts/s4-cache-acceptance.sh prepared build
+exit=0

@@ -1,0 +1,751 @@
+{
+  "p05": {
+    "verified": true,
+    "draw": {
+      "wall": 1796029229470.8,
+      "batch": 7,
+      "tiles": {
+        "99": {
+          "path": "/api/projects/1/sources/2/frame-strip/0",
+          "tile": 99,
+          "sx": 864,
+          "sy": 486,
+          "sw": 96,
+          "sh": 54,
+          "dx": 392.6038781163402,
+          "dy": 20,
+          "dw": 37.396121883656505,
+          "dh": 60
+        },
+        "100": {
+          "path": "/api/projects/1/sources/2/frame-strip/1",
+          "tile": 0,
+          "sx": 0,
+          "sy": 0,
+          "sw": 96,
+          "sh": 54,
+          "dx": 429.9999999999968,
+          "dy": 20,
+          "dw": 37.396121883656505,
+          "dh": 60
+        }
+      },
+      "blit": [
+        215,
+        0,
+        430,
+        100,
+        0,
+        0,
+        430,
+        100
+      ],
+      "colors": {
+        "99": {
+          "x": 196,
+          "y": 50,
+          "rgb": [
+            0,
+            254,
+            0
+          ]
+        },
+        "100": {
+          "x": 234,
+          "y": 50,
+          "rgb": [
+            1,
+            0,
+            254
+          ]
+        }
+      }
+    },
+    "requests": [
+      {
+        "id": "14207.26",
+        "path": "/api/projects/1/sources/2/frame-strip/0",
+        "urlOrigin": "http://127.0.0.1:4384",
+        "start": 1796029228781.555,
+        "method": "GET",
+        "redirect": false,
+        "status": 200,
+        "url": "http://127.0.0.1:4384/api/projects/1/sources/2/frame-strip/0",
+        "remote": "127.0.0.1",
+        "port": 4384,
+        "fromDisk": false,
+        "fromWorker": false,
+        "fromPrefetch": false,
+        "headers": {
+          "cache-control": "private, no-store"
+        },
+        "bytes": 5070
+      },
+      {
+        "id": "14207.27",
+        "path": "/api/projects/1/sources/2/frame-strip/1",
+        "urlOrigin": "http://127.0.0.1:4384",
+        "start": 1796029228781.617,
+        "method": "GET",
+        "redirect": false,
+        "status": 200,
+        "url": "http://127.0.0.1:4384/api/projects/1/sources/2/frame-strip/1",
+        "remote": "127.0.0.1",
+        "port": 4384,
+        "fromDisk": false,
+        "fromWorker": false,
+        "fromPrefetch": false,
+        "headers": {
+          "cache-control": "private, no-store"
+        },
+        "bytes": 4812
+      }
+    ],
+    "observedBlits": 7
+  },
+  "historicalStrictExit2": "preserved, historical raw inputs unavailable",
+  "physicalTouch": "not verified",
+  "scenarioErrors": {},
+  "windows": [
+    {
+      "label": "pinch",
+      "eligibleSynthetic": true,
+      "reasons": [],
+      "frameCount": 9,
+      "maximumFrameMs": 1.651,
+      "under16Count": 9,
+      "verdict": "PASS",
+      "frames": [
+        {
+          "beginUs": 7548481620,
+          "endUs": 7548482071,
+          "ms": 0.451
+        },
+        {
+          "beginUs": 7548498295,
+          "endUs": 7548499059,
+          "ms": 0.764
+        },
+        {
+          "beginUs": 7548515021,
+          "endUs": 7548515679,
+          "ms": 0.658
+        },
+        {
+          "beginUs": 7548531707,
+          "endUs": 7548532737,
+          "ms": 1.03
+        },
+        {
+          "beginUs": 7548548271,
+          "endUs": 7548548910,
+          "ms": 0.639
+        },
+        {
+          "beginUs": 7548564946,
+          "endUs": 7548566597,
+          "ms": 1.651
+        },
+        {
+          "beginUs": 7548581607,
+          "endUs": 7548582875,
+          "ms": 1.268
+        },
+        {
+          "beginUs": 7548598289,
+          "endUs": 7548599535,
+          "ms": 1.246
+        },
+        {
+          "beginUs": 7548614944,
+          "endUs": 7548616406,
+          "ms": 1.462
+        }
+      ],
+      "dispatch": [
+        {
+          "type": "touchstart",
+          "beginUs": 7548474915,
+          "ms": 0.035
+        },
+        {
+          "type": "pointerover",
+          "beginUs": 7548482889,
+          "ms": 0.129
+        },
+        {
+          "type": "pointerdown",
+          "beginUs": 7548483034,
+          "ms": 0.659
+        },
+        {
+          "type": "touchstart",
+          "beginUs": 7548483712,
+          "ms": 0.038
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7548515136,
+          "ms": 0.211
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7548515380,
+          "ms": 0.051
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7548515446,
+          "ms": 0.092
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7548548315,
+          "ms": 0.282
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7548548616,
+          "ms": 0.081
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7548548746,
+          "ms": 0.056
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7548564986,
+          "ms": 0.185
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7548565181,
+          "ms": 0.098
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7548565319,
+          "ms": 0.018
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7548581673,
+          "ms": 0.156
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7548581839,
+          "ms": 0.105
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7548581969,
+          "ms": 0.02
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7548598353,
+          "ms": 0.201
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7548598565,
+          "ms": 0.048
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7548598623,
+          "ms": 0.016
+        },
+        {
+          "type": "pointerup",
+          "beginUs": 7548600357,
+          "ms": 1.009
+        },
+        {
+          "type": "pointerout",
+          "beginUs": 7548601589,
+          "ms": 0.05
+        },
+        {
+          "type": "touchend",
+          "beginUs": 7548601717,
+          "ms": 0.033
+        },
+        {
+          "type": "pointerup",
+          "beginUs": 7548601853,
+          "ms": 0.335
+        }
+      ],
+      "cpuDelta": {
+        "usage_usec": 96473,
+        "user_usec": 73633,
+        "system_usec": 22839,
+        "nice_usec": 0,
+        "nr_periods": 2,
+        "nr_throttled": 0,
+        "throttled_usec": 0,
+        "nr_bursts": 0,
+        "burst_usec": 0
+      },
+      "meanCgroupCores": 0.5107708491095617,
+      "rendererSchedstat": [
+        "441234140 49230780 1179",
+        "465246524 50052967 1249"
+      ],
+      "before": 4.55,
+      "target": 4.55,
+      "origin": {
+        "id": "14308.22",
+        "path": "/api/projects/2/sources/3/frame-strip/1",
+        "urlOrigin": "http://127.0.0.1:4384",
+        "start": 1796029232214.534,
+        "method": "GET",
+        "redirect": false,
+        "status": 200,
+        "url": "http://127.0.0.1:4384/api/projects/2/sources/3/frame-strip/1",
+        "remote": "127.0.0.1",
+        "port": 4384,
+        "fromDisk": false,
+        "fromWorker": false,
+        "fromPrefetch": false,
+        "headers": {
+          "cache-control": "private, no-store"
+        },
+        "bytes": 16540
+      }
+    },
+    {
+      "label": "reversal",
+      "eligibleSynthetic": true,
+      "reasons": [],
+      "frameCount": 26,
+      "maximumFrameMs": 1.402,
+      "under16Count": 26,
+      "verdict": "PASS",
+      "frames": [
+        {
+          "beginUs": 7548998299,
+          "endUs": 7548998930,
+          "ms": 0.631
+        },
+        {
+          "beginUs": 7549015173,
+          "endUs": 7549015713,
+          "ms": 0.54
+        },
+        {
+          "beginUs": 7549031666,
+          "endUs": 7549032778,
+          "ms": 1.112
+        },
+        {
+          "beginUs": 7549048521,
+          "endUs": 7549049006,
+          "ms": 0.485
+        },
+        {
+          "beginUs": 7549065150,
+          "endUs": 7549066469,
+          "ms": 1.319
+        },
+        {
+          "beginUs": 7549081627,
+          "endUs": 7549082747,
+          "ms": 1.12
+        },
+        {
+          "beginUs": 7549098270,
+          "endUs": 7549099432,
+          "ms": 1.162
+        },
+        {
+          "beginUs": 7549115134,
+          "endUs": 7549116237,
+          "ms": 1.103
+        },
+        {
+          "beginUs": 7549131705,
+          "endUs": 7549132869,
+          "ms": 1.164
+        },
+        {
+          "beginUs": 7549148267,
+          "endUs": 7549149551,
+          "ms": 1.284
+        },
+        {
+          "beginUs": 7549164945,
+          "endUs": 7549166238,
+          "ms": 1.293
+        },
+        {
+          "beginUs": 7549181623,
+          "endUs": 7549182820,
+          "ms": 1.197
+        },
+        {
+          "beginUs": 7549198284,
+          "endUs": 7549199564,
+          "ms": 1.28
+        },
+        {
+          "beginUs": 7549215069,
+          "endUs": 7549216276,
+          "ms": 1.207
+        },
+        {
+          "beginUs": 7549231631,
+          "endUs": 7549232705,
+          "ms": 1.074
+        },
+        {
+          "beginUs": 7549248268,
+          "endUs": 7549249644,
+          "ms": 1.376
+        },
+        {
+          "beginUs": 7549264908,
+          "endUs": 7549266048,
+          "ms": 1.14
+        },
+        {
+          "beginUs": 7549281695,
+          "endUs": 7549283033,
+          "ms": 1.338
+        },
+        {
+          "beginUs": 7549298343,
+          "endUs": 7549299534,
+          "ms": 1.191
+        },
+        {
+          "beginUs": 7549314919,
+          "endUs": 7549316146,
+          "ms": 1.227
+        },
+        {
+          "beginUs": 7549331766,
+          "endUs": 7549332865,
+          "ms": 1.099
+        },
+        {
+          "beginUs": 7549348259,
+          "endUs": 7549349302,
+          "ms": 1.043
+        },
+        {
+          "beginUs": 7549364912,
+          "endUs": 7549366314,
+          "ms": 1.402
+        },
+        {
+          "beginUs": 7549381629,
+          "endUs": 7549382422,
+          "ms": 0.793
+        },
+        {
+          "beginUs": 7549398258,
+          "endUs": 7549399266,
+          "ms": 1.008
+        },
+        {
+          "beginUs": 7549414962,
+          "endUs": 7549415777,
+          "ms": 0.815
+        }
+      ],
+      "dispatch": [
+        {
+          "type": "touchstart",
+          "beginUs": 7548983079,
+          "ms": 0.06
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549015319,
+          "ms": 0.15
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549015529,
+          "ms": 0.042
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549048579,
+          "ms": 0.286
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549048877,
+          "ms": 0.02
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549065283,
+          "ms": 0.161
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549065476,
+          "ms": 0.109
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549081696,
+          "ms": 0.183
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549081891,
+          "ms": 0.022
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549098369,
+          "ms": 0.174
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549098554,
+          "ms": 0.049
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549115225,
+          "ms": 0.166
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549115418,
+          "ms": 0.019
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549131776,
+          "ms": 0.221
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549132042,
+          "ms": 0.03
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549148367,
+          "ms": 0.2
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549148578,
+          "ms": 0.045
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549165084,
+          "ms": 0.148
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549165278,
+          "ms": 0.022
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549181719,
+          "ms": 0.17
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549181915,
+          "ms": 0.02
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549198351,
+          "ms": 0.246
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549198609,
+          "ms": 0.101
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549215141,
+          "ms": 0.146
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549215343,
+          "ms": 0.021
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549231746,
+          "ms": 0.173
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549231930,
+          "ms": 0.019
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549248338,
+          "ms": 0.149
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549248547,
+          "ms": 0.056
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549265003,
+          "ms": 0.143
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549265157,
+          "ms": 0.043
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549281767,
+          "ms": 0.209
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549281987,
+          "ms": 0.02
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549298445,
+          "ms": 0.165
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549298625,
+          "ms": 0.086
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549314987,
+          "ms": 0.139
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549315183,
+          "ms": 0.02
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549331868,
+          "ms": 0.193
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549332072,
+          "ms": 0.019
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549348380,
+          "ms": 0.222
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549348614,
+          "ms": 0.022
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549364984,
+          "ms": 0.321
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549365317,
+          "ms": 0.02
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549381701,
+          "ms": 0.189
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549381902,
+          "ms": 0.017
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549398330,
+          "ms": 0.213
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549398554,
+          "ms": 0.021
+        },
+        {
+          "type": "pointermove",
+          "beginUs": 7549415030,
+          "ms": 0.167
+        },
+        {
+          "type": "touchmove",
+          "beginUs": 7549415208,
+          "ms": 0.018
+        },
+        {
+          "type": "pointerup",
+          "beginUs": 7549417197,
+          "ms": 1.546
+        }
+      ],
+      "cpuDelta": {
+        "usage_usec": 227492,
+        "user_usec": 149442,
+        "system_usec": 78051,
+        "nice_usec": 0,
+        "nr_periods": 5,
+        "nr_throttled": 0,
+        "throttled_usec": 0,
+        "nr_bursts": 0,
+        "burst_usec": 0
+      },
+      "meanCgroupCores": 0.4556748851473627,
+      "rendererSchedstat": [
+        "483020408 50177469 1282",
+        "559610458 53189239 1425"
+      ],
+      "before": 4.55,
+      "target": 4.34677037037037,
+      "origin": {
+        "id": "14308.23",
+        "path": "/api/projects/2/sources/3/frame-strip/0",
+        "urlOrigin": "http://127.0.0.1:4384",
+        "start": 1796029233032.093,
+        "method": "GET",
+        "redirect": false,
+        "status": 200,
+        "url": "http://127.0.0.1:4384/api/projects/2/sources/3/frame-strip/0",
+        "remote": "127.0.0.1",
+        "port": 4384,
+        "fromDisk": false,
+        "fromWorker": false,
+        "fromPrefetch": false,
+        "headers": {
+          "cache-control": "private, no-store"
+        },
+        "bytes": 16539
+      }
+    }
+  ]
+}

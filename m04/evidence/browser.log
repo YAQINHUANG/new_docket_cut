@@ -1,0 +1,6 @@
+$ timeout 300s node browser-m04.mjs /workspace/scratch/new-cut-m04-20261130
+baseline AssertionError [ERR_ASSERTION]: 合成媒体未识别 S4-long.mp4
+    at createProject (file:///workspace/scratch/new-cut-m04-20261130/browser-m04.mjs:117:7)
+    at async run (file:///workspace/scratch/new-cut-m04-20261130/browser-m04.mjs:173:37)
+    at async file:///workspace/scratch/new-cut-m04-20261130/browser-m04.mjs:338:20
+exit=1

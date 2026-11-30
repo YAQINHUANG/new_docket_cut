@@ -1,0 +1,4 @@
+$ python3 summarize.py
+exit=0
+baseline 40 12.299 56 1.201 {'usage_usec': 1442234, 'nr_periods': 15, 'nr_throttled': 0, 'throttled_usec': 0} UNSCORED
+candidate 37 2.507 56 2.096 {'usage_usec': 496133, 'nr_periods': 15, 'nr_throttled': 0, 'throttled_usec': 0} UNSCORED

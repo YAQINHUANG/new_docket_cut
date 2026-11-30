@@ -1,0 +1,4288 @@
+{
+  "fixture": {
+    "sha256": "29ff57c06f77b1d6ecd57685968c76a0055dd0fcb630533077bdef1e59df2d2f",
+    "length": 2626144
+  },
+  "scenarios": {
+    "native": {
+      "mode": "control",
+      "name": "native",
+      "path": "/native-a.mp4",
+      "alternate": null,
+      "profile": {
+        "offline": false,
+        "latency": 260,
+        "downloadThroughput": 307200,
+        "uploadThroughput": 163840,
+        "connectionType": "cellular3g"
+      },
+      "requests": [
+        {
+          "id": "14995.2",
+          "path": "/native-a.mp4",
+          "at": 1796032839310.064,
+          "tick": 11155.71123,
+          "frame": "C5E59C09C91D5EF96E4C9C0317CA86EC",
+          "loader": "5022970E936BA38880763FB5447D4D55",
+          "type": "Media",
+          "initiator": "other",
+          "range": "bytes=0-",
+          "chunks": [
+            [
+              1796032839580.169,
+              1500
+            ],
+            [
+              1796032839584.477,
+              2345
+            ],
+            [
+              1796032839588.736,
+              1500
+            ],
+            [
+              1796032839593.9958,
+              1500
+            ],
+            [
+              1796032839599.2869,
+              1500
+            ],
+            [
+              1796032839603.608,
+              1500
+            ],
+            [
+              1796032839608.905,
+              1500
+            ],
+            [
+              1796032839613.129,
+              1500
+            ],
+            [
+              1796032839618.385,
+              1500
+            ],
+            [
+              1796032839623.691,
+              1500
+            ],
+            [
+              1796032839627.959,
+              1500
+            ],
+            [
+              1796032839633.3708,
+              1500
+            ],
+            [
+              1796032839637.77,
+              1500
+            ],
+            [
+              1796032839643.018,
+              1500
+            ],
+            [
+              1796032839647.279,
+              1500
+            ],
+            [
+              1796032839652.52,
+              1500
+            ],
+            [
+              1796032839657.79,
+              1500
+            ],
+            [
+              1796032839662.102,
+              1500
+            ],
+            [
+              1796032839667.426,
+              1500
+            ],
+            [
+              1796032839671.708,
+              1500
+            ],
+            [
+              1796032839677.029,
+              1500
+            ],
+            [
+              1796032839682.263,
+              1500
+            ],
+            [
+              1796032839686.689,
+              1500
+            ],
+            [
+              1796032839694.213,
+              1500
+            ],
+            [
+              1796032839696.498,
+              1500
+            ],
+            [
+              1796032839701.803,
+              1500
+            ],
+            [
+              1796032839706.15,
+              1500
+            ],
+            [
+              1796032839711.4648,
+              1500
+            ],
+            [
+              1796032839715.7659,
+              1500
+            ],
+            [
+              1796032839721.013,
+              1500
+            ],
+            [
+              1796032839726.237,
+              1500
+            ],
+            [
+              1796032839730.675,
+              1500
+            ],
+            [
+              1796032839736.108,
+              1500
+            ],
+            [
+              1796032839740.795,
+              1500
+            ],
+            [
+              1796032839745.049,
+              1500
+            ],
+            [
+              1796032839750.375,
+              1500
+            ],
+            [
+              1796032839755.792,
+              1500
+            ],
+            [
+              1796032839760.064,
+              1500
+            ],
+            [
+              1796032839765.31,
+              1500
+            ],
+            [
+              1796032839769.851,
+              1500
+            ],
+            [
+              1796032839775.498,
+              1500
+            ],
+            [
+              1796032839780.846,
+              1500
+            ],
+            [
+              1796032839784.242,
+              1500
+            ],
+            [
+              1796032839789.546,
+              1500
+            ],
+            [
+              1796032839793.911,
+              1500
+            ],
+            [
+              1796032839799.249,
+              1500
+            ],
+            [
+              1796032839803.502,
+              1500
+            ],
+            [
+              1796032839809.518,
+              1500
+            ],
+            [
+              1796032839814.093,
+              1500
+            ],
+            [
+              1796032839818.987,
+              1500
+            ],
+            [
+              1796032839823.249,
+              1500
+            ],
+            [
+              1796032839832.1208,
+              1500
+            ],
+            [
+              1796032839833.826,
+              1500
+            ],
+            [
+              1796032839838.249,
+              1500
+            ],
+            [
+              1796032839843.534,
+              1500
+            ],
+            [
+              1796032839847.83,
+              1500
+            ],
+            [
+              1796032839853.747,
+              1500
+            ],
+            [
+              1796032839858.059,
+              1500
+            ],
+            [
+              1796032839862.363,
+              1500
+            ],
+            [
+              1796032839867.677,
+              1500
+            ],
+            [
+              1796032839871.959,
+              1500
+            ],
+            [
+              1796032839877.352,
+              1500
+            ],
+            [
+              1796032839883.247,
+              1500
+            ],
+            [
+              1796032839887.222,
+              1500
+            ],
+            [
+              1796032839891.583,
+              1500
+            ],
+            [
+              1796032839896.8699,
+              1500
+            ],
+            [
+              1796032839902.124,
+              1500
+            ],
+            [
+              1796032839906.477,
+              1500
+            ],
+            [
+              1796032839911.992,
+              1500
+            ],
+            [
+              1796032839916.29,
+              1500
+            ],
+            [
+              1796032839921.703,
+              1500
+            ],
+            [
+              1796032839926.055,
+              1500
+            ],
+            [
+              1796032839931.437,
+              1500
+            ],
+            [
+              1796032839935.727,
+              1500
+            ],
+            [
+              1796032839941.044,
+              1500
+            ],
+            [
+              1796032839945.354,
+              1343
+            ],
+            [
+              1796032840077.94,
+              1500
+            ],
+            [
+              1796032840082.268,
+              1500
+            ],
+            [
+              1796032840087.534,
+              1500
+            ],
+            [
+              1796032840091.872,
+              1500
+            ],
+            [
+              1796032840097.164,
+              1500
+            ],
+            [
+              1796032840101.669,
+              1500
+            ],
+            [
+              1796032840106.928,
+              1500
+            ],
+            [
+              1796032840111.196,
+              1500
+            ],
+            [
+              1796032840116.501,
+              1500
+            ],
+            [
+              1796032840121.753,
+              1500
+            ],
+            [
+              1796032840126.026,
+              1384
+            ],
+            [
+              1796032840127.6519,
+              0
+            ]
+          ],
+          "document": "http://127.0.0.1:34905/native",
+          "status": 206,
+          "headersAt": 1796032839575.473,
+          "worker": false,
+          "diskCache": false,
+          "contentRange": "bytes 0-131071/2626144",
+          "ended": 1796032840126.02,
+          "outcome": "loadingFinished"
+        },
+        {
+          "id": "14995.3",
+          "path": "/native-a.mp4",
+          "at": 1796032840152.0679,
+          "tick": 11156.55326,
+          "frame": "C5E59C09C91D5EF96E4C9C0317CA86EC",
+          "loader": "5022970E936BA38880763FB5447D4D55",
+          "type": "Media",
+          "initiator": "other",
+          "range": "bytes=131072-",
+          "chunks": [
+            [
+              1796032840423.9429,
+              1500
+            ],
+            [
+              1796032840429.222,
+              2338
+            ],
+            [
+              1796032840433.545,
+              1500
+            ],
+            [
+              1796032840438.776,
+              1500
+            ],
+            [
+              1796032840443.077,
+              1500
+            ],
+            [
+              1796032840448.296,
+              1500
+            ],
+            [
+              1796032840453.5498,
+              1500
+            ],
+            [
+              1796032840457.796,
+              1500
+            ],
+            [
+              1796032840463.057,
+              1500
+            ],
+            [
+              1796032840468.3748,
+              1500
+            ],
+            [
+              1796032840472.5989,
+              1500
+            ],
+            [
+              1796032840477.835,
+              1500
+            ],
+            [
+              1796032840482.095,
+              1500
+            ],
+            [
+              1796032840487.368,
+              1500
+            ],
+            [
+              1796032840492.6648,
+              1500
+            ],
+            [
+              1796032840496.928,
+              1500
+            ],
+            [
+              1796032840502.1719,
+              1500
+            ],
+            [
+              1796032840507.5078,
+              1500
+            ],
+            [
+              1796032840511.742,
+              1500
+            ],
+            [
+              1796032840516.9968,
+              1500
+            ],
+            [
+              1796032840521.203,
+              1500
+            ],
+            [
+              1796032840526.428,
+              1500
+            ],
+            [
+              1796032840531.6758,
+              1500
+            ],
+            [
+              1796032840535.9348,
+              1500
+            ],
+            [
+              1796032840541.2678,
+              1500
+            ],
+            [
+              1796032840546.532,
+              1500
+            ],
+            [
+              1796032840550.7688,
+              1500
+            ],
+            [
+              1796032840556.0278,
+              1500
+            ],
+            [
+              1796032840560.292,
+              1500
+            ],
+            [
+              1796032840565.6858,
+              1500
+            ],
+            [
+              1796032840570.959,
+              1500
+            ],
+            [
+              1796032840575.4219,
+              1500
+            ],
+            [
+              1796032840580.688,
+              1500
+            ],
+            [
+              1796032840584.972,
+              1500
+            ],
+            [
+              1796032840590.2258,
+              1500
+            ],
+            [
+              1796032840594.505,
+              1500
+            ],
+            [
+              1796032840599.6658,
+              1500
+            ],
+            [
+              1796032840604.9258,
+              1500
+            ],
+            [
+              1796032840609.1628,
+              1500
+            ],
+            [
+              1796032840614.4268,
+              1500
+            ],
+            [
+              1796032840619.6628,
+              1500
+            ],
+            [
+              1796032840623.9329,
+              1500
+            ],
+            [
+              1796032840629.1738,
+              1500
+            ],
+            [
+              1796032840634.4438,
+              1500
+            ],
+            [
+              1796032840638.6948,
+              1500
+            ],
+            [
+              1796032840643.9678,
+              1500
+            ],
+            [
+              1796032840648.1978,
+              1500
+            ],
+            [
+              1796032840653.431,
+              1500
+            ],
+            [
+              1796032840658.7168,
+              1500
+            ],
+            [
+              1796032840663.107,
+              1500
+            ],
+            [
+              1796032840668.346,
+              1500
+            ],
+            [
+              1796032840672.618,
+              1500
+            ],
+            [
+              1796032840677.887,
+              1500
+            ],
+            [
+              1796032840683.1428,
+              1500
+            ],
+            [
+              1796032840687.3958,
+              1500
+            ],
+            [
+              1796032840692.6409,
+              1500
+            ],
+            [
+              1796032840697.88,
+              1500
+            ],
+            [
+              1796032840702.1028,
+              1500
+            ],
+            [
+              1796032840707.336,
+              1500
+            ],
+            [
+              1796032840711.588,
+              1500
+            ],
+            [
+              1796032840716.8088,
+              1500
+            ],
+            [
+              1796032840722.0208,
+              1500
+            ],
+            [
+              1796032840726.2659,
+              1500
+            ],
+            [
+              1796032840731.565,
+              1500
+            ],
+            [
+              1796032840736.838,
+              1500
+            ],
+            [
+              1796032840741.115,
+              1500
+            ],
+            [
+              1796032840746.4,
+              1500
+            ],
+            [
+              1796032840750.67,
+              1500
+            ],
+            [
+              1796032840755.973,
+              1500
+            ],
+            [
+              1796032840761.244,
+              1500
+            ],
+            [
+              1796032840765.565,
+              1500
+            ],
+            [
+              1796032840771.1868,
+              1500
+            ],
+            [
+              1796032840775.6208,
+              1500
+            ],
+            [
+              1796032840780.9119,
+              1500
+            ],
+            [
+              1796032840785.2498,
+              1500
+            ],
+            [
+              1796032840790.5989,
+              1500
+            ],
+            [
+              1796032840795.3298,
+              1500
+            ],
+            [
+              1796032840799.651,
+              1500
+            ],
+            [
+              1796032840805.47,
+              1500
+            ],
+            [
+              1796032840809.8928,
+              1500
+            ],
+            [
+              1796032840814.128,
+              1500
+            ],
+            [
+              1796032840819.401,
+              1500
+            ],
+            [
+              1796032840824.6929,
+              1500
+            ],
+            [
+              1796032840828.939,
+              1500
+            ],
+            [
+              1796032840834.3418,
+              1500
+            ],
+            [
+              1796032840838.627,
+              1500
+            ],
+            [
+              1796032840843.878,
+              1500
+            ],
+            [
+              1796032840849.1528,
+              1500
+            ],
+            [
+              1796032840853.4148,
+              1500
+            ],
+            [
+              1796032840858.6548,
+              1500
+            ],
+            [
+              1796032840862.89,
+              1500
+            ],
+            [
+              1796032840868.1199,
+              1500
+            ],
+            [
+              1796032840873.4739,
+              1500
+            ],
+            [
+              1796032840877.8079,
+              1500
+            ],
+            [
+              1796032840883.109,
+              1500
+            ],
+            [
+              1796032840887.3738,
+              1500
+            ],
+            [
+              1796032840892.741,
+              1500
+            ],
+            [
+              1796032840898.066,
+              1500
+            ],
+            [
+              1796032840902.338,
+              1500
+            ],
+            [
+              1796032840907.64,
+              1500
+            ],
+            [
+              1796032840911.9219,
+              1500
+            ],
+            [
+              1796032840917.179,
+              1500
+            ],
+            [
+              1796032840921.441,
+              1500
+            ],
+            [
+              1796032840926.713,
+              1500
+            ],
+            [
+              1796032840931.9578,
+              1500
+            ],
+            [
+              1796032840936.211,
+              1500
+            ],
+            [
+              1796032840941.462,
+              1500
+            ],
+            [
+              1796032840946.7798,
+              1500
+            ],
+            [
+              1796032840951.0608,
+              1500
+            ],
+            [
+              1796032840956.356,
+              1500
+            ],
+            [
+              1796032840960.5798,
+              1500
+            ],
+            [
+              1796032840965.8308,
+              1500
+            ],
+            [
+              1796032840971.085,
+              1500
+            ],
+            [
+              1796032840975.337,
+              1500
+            ],
+            [
+              1796032840980.597,
+              1500
+            ],
+            [
+              1796032840985.866,
+              1500
+            ],
+            [
+              1796032840990.105,
+              1500
+            ],
+            [
+              1796032840995.3508,
+              1500
+            ],
+            [
+              1796032840999.576,
+              1500
+            ],
+            [
+              1796032841004.8198,
+              1500
+            ],
+            [
+              1796032841010.046,
+              1500
+            ],
+            [
+              1796032841014.283,
+              1500
+            ],
+            [
+              1796032841019.5908,
+              1248
+            ],
+            [
+              1796032841025.139,
+              1500
+            ],
+            [
+              1796032841029.4258,
+              1500
+            ],
+            [
+              1796032841034.68,
+              1500
+            ],
+            [
+              1796032841039.0298,
+              1500
+            ],
+            [
+              1796032841044.359,
+              1500
+            ],
+            [
+              1796032841048.6519,
+              1500
+            ],
+            [
+              1796032841053.9558,
+              1500
+            ],
+            [
+              1796032841058.3438,
+              1500
+            ],
+            [
+              1796032841063.6438,
+              1500
+            ],
+            [
+              1796032841068.9329,
+              1500
+            ],
+            [
+              1796032841073.199,
+              1500
+            ],
+            [
+              1796032841078.5618,
+              1500
+            ],
+            [
+              1796032841082.8508,
+              1500
+            ],
+            [
+              1796032841088.18,
+              1500
+            ],
+            [
+              1796032841092.554,
+              1500
+            ],
+            [
+              1796032841097.8289,
+              1500
+            ],
+            [
+              1796032841102.6628,
+              1500
+            ],
+            [
+              1796032841106.9958,
+              1500
+            ],
+            [
+              1796032841112.296,
+              1500
+            ],
+            [
+              1796032841117.5828,
+              1500
+            ],
+            [
+              1796032841121.8118,
+              1500
+            ],
+            [
+              1796032841128.3298,
+              1500
+            ],
+            [
+              1796032841131.6418,
+              1500
+            ],
+            [
+              1796032841136.9458,
+              1500
+            ],
+            [
+              1796032841141.1838,
+              1500
+            ],
+            [
+              1796032841146.5378,
+              1500
+            ],
+            [
+              1796032841151.7979,
+              1500
+            ],
+            [
+              1796032841156.053,
+              1500
+            ],
+            [
+              1796032841161.283,
+              1500
+            ],
+            [
+              1796032841166.6248,
+              1500
+            ]
+          ],
+          "document": "http://127.0.0.1:34905/native",
+          "status": 206,
+          "headersAt": 1796032840420.0928,
+          "worker": false,
+          "diskCache": false,
+          "contentRange": "bytes 131072-2626143/2626144",
+          "ended": 1796032841167.003,
+          "outcome": "loadingFailed",
+          "cancelled": true,
+          "error": "net::ERR_ABORTED"
+        }
+      ],
+      "players": [
+        {
+          "event": "playerCreated",
+          "delivered": 1796032839313.828,
+          "player": {
+            "playerId": "F55EF88649324EF6538231317CDC7646"
+          }
+        },
+        {
+          "event": "playerEventsAdded",
+          "delivered": 1796032840310.1104,
+          "playerId": "F55EF88649324EF6538231317CDC7646",
+          "events": [
+            {
+              "timestamp": 11155.710271,
+              "value": "{\"created\":\"2026-11-30 10:00:39.309048 UTC\",\"event\":\"kMediaLogCreated\"}"
+            },
+            {
+              "timestamp": 11155.710788,
+              "value": "{\"event\":\"kWebMediaPlayerCreated\",\"origin_url\":\"http://127.0.0.1:34905/\"}"
+            },
+            {
+              "timestamp": 11155.710983,
+              "value": "{\"event\":\"kLoad\",\"url\":\"http://127.0.0.1:34905/native-a.mp4\"}"
+            },
+            {
+              "timestamp": 11156.083737,
+              "value": "{\"event\":\"kPipelineStateChange\",\"pipeline_state\":\"kStarting\"}"
+            },
+            {
+              "timestamp": 11156.178832,
+              "value": "{\"event\":\"kPipelineStateChange\",\"pipeline_state\":\"kPlaying\"}"
+            },
+            {
+              "timestamp": 11156.184388,
+              "value": "{\"dimensions\":\"854x480\",\"event\":\"kVideoSizeChanged\"}"
+            },
+            {
+              "timestamp": 11156.087147,
+              "value": "{\"duration\":24.0,\"event\":\"kDurationChanged\"}"
+            },
+            {
+              "timestamp": 11156.19599,
+              "value": "{\"event\":\"kBufferingStateChanged\",\"video_buffering_state\":{\"state\":\"BUFFERING_HAVE_ENOUGH\"}}"
+            },
+            {
+              "timestamp": 11156.200079,
+              "value": "{\"audio_buffering_state\":{\"state\":\"BUFFERING_HAVE_ENOUGH\"},\"event\":\"kBufferingStateChanged\"}"
+            },
+            {
+              "timestamp": 11156.200148,
+              "value": "{\"event\":\"kBufferingStateChanged\",\"pipeline_buffering_state\":{\"for_suspended_start\":false,\"state\":\"BUFFERING_HAVE_ENOUGH\"}}"
+            }
+          ]
+        },
+        {
+          "event": "playerPropertiesChanged",
+          "delivered": 1796032840310.1658,
+          "playerId": "F55EF88649324EF6538231317CDC7646",
+          "properties": [
+            {
+              "name": "kVideoDecoderName",
+              "value": "FFmpegVideoDecoder"
+            },
+            {
+              "name": "kIsStreaming",
+              "value": "false"
+            },
+            {
+              "name": "kFrameUrl",
+              "value": "http://127.0.0.1:34905/native"
+            },
+            {
+              "name": "kAudioTracks",
+              "value": "[{\"bytes per channel\":4,\"bytes per frame\":4,\"channel layout\":\"MONO\",\"channels\":1,\"codec\":\"aac\",\"codec delay\":0,\"discard decoder delay\":true,\"encryption scheme\":\"Unencrypted\",\"has extra data\":true,\"profile\":\"unknown\",\"sample format\":\"Float 32-bit planar\",\"samples per second\":48000,\"seek preroll\":\"0us\"}]"
+            },
+            {
+              "name": "kResolution",
+              "value": "854x480"
+            },
+            {
+              "name": "kRendererName",
+              "value": "RendererImpl"
+            },
+            {
+              "name": "kTotalBytes",
+              "value": "0x281260"
+            },
+            {
+              "name": "kMaxDuration",
+              "value": "24.0"
+            },
+            {
+              "name": "kFrameTitle",
+              "value": "native observer control"
+            },
+            {
+              "name": "kIsPlatformAudioDecoder",
+              "value": "false"
+            },
+            {
+              "name": "kAudioDecoderName",
+              "value": "FFmpegAudioDecoder"
+            },
+            {
+              "name": "kVideoTracks",
+              "value": "[{\"alpha mode\":\"is_opaque\",\"codec\":\"h264\",\"coded size\":\"854x480\",\"color space\":{\"matrix\":\"SMPTE170M\",\"primaries\":\"SMPTE170M\",\"range\":\"LIMITED\",\"transfer\":\"SMPTE170M\"},\"encryption scheme\":\"Unencrypted\",\"has extra data\":true,\"hdr metadata\":{},\"natural size\":\"854x480\",\"orientation\":\"0°\",\"profile\":\"h264 high\",\"visible rect\":\"0,0 854x480\"}]"
+            },
+            {
+              "name": "kIsRangeHeaderSupported",
+              "value": "true"
+            },
+            {
+              "name": "kIsVideoDecryptingDemuxerStream",
+              "value": "false"
+            },
+            {
+              "name": "kStartTime",
+              "value": "-0.021333"
+            },
+            {
+              "name": "kBitrate",
+              "value": "875381"
+            },
+            {
+              "name": "kIsPlatformVideoDecoder",
+              "value": "false"
+            },
+            {
+              "name": "kIsSingleOrigin",
+              "value": "true"
+            },
+            {
+              "name": "kIsAudioDecryptingDemuxerStream",
+              "value": "false"
+            }
+          ]
+        },
+        {
+          "event": "playerMessagesLogged",
+          "delivered": 1796032840310.2163,
+          "playerId": "F55EF88649324EF6538231317CDC7646",
+          "messages": [
+            {
+              "level": "info",
+              "message": "FFmpegDemuxer: created video stream, config codec: h264, profile: h264 high, level: not available, alpha_mode: is_opaque, coded size: [854,480], visible rect: [0,0,854,480], natural size: [854,480], has extra data: true, encryption scheme: Unencrypted, rotation: 0°, flipped: 0, color space: {primaries:SMPTE170M, transfer:SMPTE170M, matrix:SMPTE170M, range:LIMITED}, spatial format: [projection_type: none, stereo_mode: mono]"
+            },
+            {
+              "level": "info",
+              "message": "FFmpegDemuxer: created audio stream, config codec: aac, profile: unknown, bytes_per_channel: 4, channel_layout: MONO, channels: 1, samples_per_second: 48000, sample_format: Float 32-bit planar, bytes_per_frame: 4, seek_preroll: 0us, codec_delay: 0, has extra data: true, encryption scheme: Unencrypted, discard decoder delay: true, target_output_channel_layout: NONE, target_output_sample_format: Unknown sample format"
+            },
+            {
+              "level": "info",
+              "message": "Cannot select SymphoniaAudioDecoder for audio decoding. status=DecoderStatus::Codes::kUnsupportedCodec"
+            },
+            {
+              "level": "info",
+              "message": "Cannot select IamfAudioDecoder for audio decoding. status=DecoderStatus::Codes::kUnsupportedCodec"
+            },
+            {
+              "level": "info",
+              "message": "Cannot select OpusAudioDecoder for audio decoding. status=DecoderStatus::Codes::kUnsupportedConfig"
+            },
+            {
+              "level": "info",
+              "message": "Selected FFmpegAudioDecoder for audio decoding, config: codec: aac, profile: unknown, bytes_per_channel: 4, channel_layout: MONO, channels: 1, samples_per_second: 48000, sample_format: Float 32-bit planar, bytes_per_frame: 4, seek_preroll: 0us, codec_delay: 0, has extra data: true, encryption scheme: Unencrypted, discard decoder delay: true, target_output_channel_layout: STEREO, target_output_sample_format: Unknown sample format"
+            },
+            {
+              "level": "info",
+              "message": "Cannot select DecryptingVideoDecoder for video decoding. status=DecoderStatus::Codes::kUnsupportedEncryptionMode"
+            },
+            {
+              "level": "info",
+              "message": "Cannot select VpxVideoDecoder for video decoding. status=DecoderStatus::Codes::kUnsupportedConfig"
+            },
+            {
+              "level": "info",
+              "message": "Cannot select Dav1dVideoDecoder for video decoding. status=DecoderStatus::Codes::kUnsupportedCodec"
+            },
+            {
+              "level": "info",
+              "message": "Selected FFmpegVideoDecoder for video decoding, config: codec: h264, profile: h264 high, level: not available, alpha_mode: is_opaque, coded size: [854,480], visible rect: [0,0,854,480], natural size: [854,480], has extra data: true, encryption scheme: Unencrypted, rotation: 0°, flipped: 0, color space: {primaries:SMPTE170M, transfer:SMPTE170M, matrix:SMPTE170M, range:LIMITED}, spatial format: [projection_type: none, stereo_mode: mono]"
+            }
+          ]
+        }
+      ],
+      "server": [
+        {
+          "id": 1,
+          "at": 1796032839312.0662,
+          "path": "/native-a.mp4",
+          "method": "GET",
+          "range": "bytes=0-",
+          "destination": "video",
+          "headersAt": 1796032839312.2793,
+          "status": 206,
+          "contentRange": "bytes 0-131071/2626144",
+          "length": 131072,
+          "finished": 1796032840072.4927
+        },
+        {
+          "id": 2,
+          "at": 1796032840153.4897,
+          "path": "/native-a.mp4",
+          "method": "GET",
+          "range": "bytes=131072-",
+          "destination": "video",
+          "headersAt": 1796032840153.62,
+          "status": 206,
+          "contentRange": "bytes 131072-2626143/2626144",
+          "length": 2495072,
+          "finished": 1796032840160.6753
+        }
+      ],
+      "backend": {
+        "before": 6,
+        "after": 6
+      },
+      "domProtocol": [
+        {
+          "event": "attributeModified",
+          "at": 1796032839310.85,
+          "payload": {
+            "nodeId": 6,
+            "name": "src",
+            "value": "/native-a.mp4"
+          }
+        }
+      ],
+      "pictures": [
+        {
+          "label": "registered-before-initial-load",
+          "backend": 6,
+          "at": 1796032839304.7002,
+          "source": "",
+          "ready": 0,
+          "paused": true,
+          "document": "visible",
+          "visibleCenter": true,
+          "width": 480,
+          "height": 270,
+          "totalVideos": 1
+        },
+        {
+          "label": "before-pointer",
+          "backend": 6,
+          "at": 1796032839817.3,
+          "source": "http://127.0.0.1:34905/native-a.mp4",
+          "ready": 4,
+          "paused": true,
+          "document": "visible",
+          "visibleCenter": true,
+          "width": 480,
+          "height": 270,
+          "totalVideos": 1
+        },
+        {
+          "label": "after-pointer",
+          "backend": 6,
+          "at": 1796032843586.8,
+          "source": "http://127.0.0.1:34905/native-a.mp4",
+          "ready": 4,
+          "paused": true,
+          "document": "visible",
+          "visibleCenter": true,
+          "width": 480,
+          "height": 270,
+          "totalVideos": 1
+        }
+      ],
+      "errors": [],
+      "action": {
+        "type": "synthetic-origin-finish-original-206",
+        "at": 1796032840072.0261
+      },
+      "dom": {
+        "documentStarted": 1796032838884.6,
+        "events": [
+          {
+            "at": 1796032839191.1,
+            "kind": "app",
+            "type": "insert",
+            "owner": {
+              "element": 1,
+              "generation": 0,
+              "current": null,
+              "assigned": null,
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "costMs": 0.2000000011175871
+          },
+          {
+            "at": 1796032839191.6,
+            "kind": "app",
+            "type": "insert",
+            "owner": {
+              "element": 1,
+              "generation": 0,
+              "current": null,
+              "assigned": null,
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "costMs": 0
+          },
+          {
+            "at": 1796032839191.7002,
+            "kind": "app",
+            "type": "insert",
+            "owner": {
+              "element": 1,
+              "generation": 0,
+              "current": null,
+              "assigned": null,
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "costMs": 0
+          },
+          {
+            "at": 1796032839192.2002,
+            "kind": "app",
+            "type": "active",
+            "owner": {
+              "element": 1,
+              "generation": 0,
+              "current": null,
+              "assigned": null,
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "costMs": 0
+          },
+          {
+            "at": 1796032839308.6,
+            "kind": "app",
+            "type": "src",
+            "owner": {
+              "element": 1,
+              "generation": 1,
+              "current": null,
+              "assigned": null,
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "target": "/native-a.mp4",
+            "costMs": 0
+          },
+          {
+            "at": 1796032839308.9001,
+            "kind": "app",
+            "type": "src",
+            "owner": {
+              "element": 1,
+              "generation": 2,
+              "current": null,
+              "assigned": "http://127.0.0.1:34905/native-a.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "oldValue": null,
+            "value": "/native-a.mp4",
+            "costMs": 0
+          },
+          {
+            "at": 1796032839311.7002,
+            "kind": "native",
+            "type": "loadstart",
+            "owner": {
+              "element": 1,
+              "generation": 3,
+              "current": "http://127.0.0.1:34905/native-a.mp4",
+              "assigned": "http://127.0.0.1:34905/native-a.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 0,
+            "costMs": 0
+          },
+          {
+            "at": 1796032839661.6,
+            "kind": "native",
+            "type": "progress",
+            "owner": {
+              "element": 1,
+              "generation": 3,
+              "current": "http://127.0.0.1:34905/native-a.mp4",
+              "assigned": "http://127.0.0.1:34905/native-a.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 0,
+            "costMs": 0
+          },
+          {
+            "at": 1796032839687.7002,
+            "kind": "native",
+            "type": "loadedmetadata",
+            "owner": {
+              "element": 1,
+              "generation": 3,
+              "current": "http://127.0.0.1:34905/native-a.mp4",
+              "assigned": "http://127.0.0.1:34905/native-a.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 1,
+            "costMs": 0
+          },
+          {
+            "at": 1796032839799.2002,
+            "kind": "native",
+            "type": "loadeddata",
+            "owner": {
+              "element": 1,
+              "generation": 3,
+              "current": "http://127.0.0.1:34905/native-a.mp4",
+              "assigned": "http://127.0.0.1:34905/native-a.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 4,
+            "costMs": 0
+          },
+          {
+            "at": 1796032840020.9001,
+            "kind": "native",
+            "type": "progress",
+            "owner": {
+              "element": 1,
+              "generation": 3,
+              "current": "http://127.0.0.1:34905/native-a.mp4",
+              "assigned": "http://127.0.0.1:34905/native-a.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 4,
+            "costMs": 0
+          },
+          {
+            "at": 1796032840380.4001,
+            "kind": "native",
+            "type": "progress",
+            "owner": {
+              "element": 1,
+              "generation": 3,
+              "current": "http://127.0.0.1:34905/native-a.mp4",
+              "assigned": "http://127.0.0.1:34905/native-a.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 4,
+            "costMs": 0
+          },
+          {
+            "at": 1796032840739.7002,
+            "kind": "native",
+            "type": "progress",
+            "owner": {
+              "element": 1,
+              "generation": 3,
+              "current": "http://127.0.0.1:34905/native-a.mp4",
+              "assigned": "http://127.0.0.1:34905/native-a.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 4,
+            "costMs": 0
+          },
+          {
+            "at": 1796032841099.1,
+            "kind": "native",
+            "type": "progress",
+            "owner": {
+              "element": 1,
+              "generation": 3,
+              "current": "http://127.0.0.1:34905/native-a.mp4",
+              "assigned": "http://127.0.0.1:34905/native-a.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 4,
+            "costMs": 0
+          },
+          {
+            "at": 1796032841167.4001,
+            "kind": "native",
+            "type": "progress",
+            "owner": {
+              "element": 1,
+              "generation": 3,
+              "current": "http://127.0.0.1:34905/native-a.mp4",
+              "assigned": "http://127.0.0.1:34905/native-a.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 4,
+            "costMs": 0
+          },
+          {
+            "at": 1796032841167.5,
+            "kind": "native",
+            "type": "suspend",
+            "owner": {
+              "element": 1,
+              "generation": 3,
+              "current": "http://127.0.0.1:34905/native-a.mp4",
+              "assigned": "http://127.0.0.1:34905/native-a.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 4,
+            "costMs": 0
+          }
+        ],
+        "gestures": [
+          {
+            "name": "native",
+            "armedAt": 1796032839832.8,
+            "points": [
+              {
+                "at": 1796032839834.8,
+                "x": 519.7999877929688,
+                "y": 270,
+                "type": "pointerdown",
+                "active": {
+                  "element": 1,
+                  "generation": 3,
+                  "current": "http://127.0.0.1:34905/native-a.mp4",
+                  "assigned": "http://127.0.0.1:34905/native-a.mp4",
+                  "attached": true,
+                  "sources": [],
+                  "srcObject": false,
+                  "preload": "metadata"
+                },
+                "visibility": "visible",
+                "inventory": [
+                  {
+                    "element": 1,
+                    "generation": 3,
+                    "current": "http://127.0.0.1:34905/native-a.mp4",
+                    "assigned": "http://127.0.0.1:34905/native-a.mp4",
+                    "attached": true,
+                    "sources": [],
+                    "srcObject": false,
+                    "preload": "metadata"
+                  }
+                ],
+                "costMs": 0
+              },
+              {
+                "at": 1796032839853,
+                "x": 535.280029296875,
+                "y": 270,
+                "type": "pointermove",
+                "costMs": 0
+              },
+              {
+                "at": 1796032839869.6,
+                "x": 550.760009765625,
+                "y": 270,
+                "type": "pointermove",
+                "costMs": 0
+              },
+              {
+                "at": 1796032839886.2002,
+                "x": 566.239990234375,
+                "y": 270,
+                "type": "pointermove",
+                "costMs": 0
+              },
+              {
+                "at": 1796032839903,
+                "x": 581.719970703125,
+                "y": 270,
+                "type": "pointermove",
+                "costMs": 0
+              },
+              {
+                "at": 1796032839919.8,
+                "x": 597.2000122070312,
+                "y": 270,
+                "type": "pointermove",
+                "costMs": 0
+              },
+              {
+                "at": 1796032843574.6,
+                "x": 597.2000122070312,
+                "y": 270,
+                "type": "pointerup",
+                "active": {
+                  "element": 1,
+                  "generation": 3,
+                  "current": "http://127.0.0.1:34905/native-a.mp4",
+                  "assigned": "http://127.0.0.1:34905/native-a.mp4",
+                  "attached": true,
+                  "sources": [],
+                  "srcObject": false,
+                  "preload": "metadata"
+                },
+                "visibility": "visible",
+                "inventory": [
+                  {
+                    "element": 1,
+                    "generation": 3,
+                    "current": "http://127.0.0.1:34905/native-a.mp4",
+                    "assigned": "http://127.0.0.1:34905/native-a.mp4",
+                    "attached": true,
+                    "sources": [],
+                    "srcObject": false,
+                    "preload": "metadata"
+                  }
+                ],
+                "costMs": 0.2000000011175871
+              }
+            ],
+            "mutations": [],
+            "pointer": 1,
+            "down": {
+              "at": 1796032839834.8,
+              "x": 519.7999877929688,
+              "y": 270,
+              "type": "pointerdown",
+              "active": {
+                "element": 1,
+                "generation": 3,
+                "current": "http://127.0.0.1:34905/native-a.mp4",
+                "assigned": "http://127.0.0.1:34905/native-a.mp4",
+                "attached": true,
+                "sources": [],
+                "srcObject": false,
+                "preload": "metadata"
+              },
+              "visibility": "visible",
+              "inventory": [
+                {
+                  "element": 1,
+                  "generation": 3,
+                  "current": "http://127.0.0.1:34905/native-a.mp4",
+                  "assigned": "http://127.0.0.1:34905/native-a.mp4",
+                  "attached": true,
+                  "sources": [],
+                  "srcObject": false,
+                  "preload": "metadata"
+                }
+              ],
+              "costMs": 0
+            },
+            "up": {
+              "at": 1796032843574.6,
+              "x": 597.2000122070312,
+              "y": 270,
+              "type": "pointerup",
+              "active": {
+                "element": 1,
+                "generation": 3,
+                "current": "http://127.0.0.1:34905/native-a.mp4",
+                "assigned": "http://127.0.0.1:34905/native-a.mp4",
+                "attached": true,
+                "sources": [],
+                "srcObject": false,
+                "preload": "metadata"
+              },
+              "visibility": "visible",
+              "inventory": [
+                {
+                  "element": 1,
+                  "generation": 3,
+                  "current": "http://127.0.0.1:34905/native-a.mp4",
+                  "assigned": "http://127.0.0.1:34905/native-a.mp4",
+                  "attached": true,
+                  "sources": [],
+                  "srcObject": false,
+                  "preload": "metadata"
+                }
+              ],
+              "costMs": 0.2000000011175871
+            }
+          }
+        ]
+      },
+      "frames": [
+        {
+          "at": 1796032839787.3,
+          "mediaTime": 0,
+          "presentedFrames": 1,
+          "source": "http://127.0.0.1:34905/native-a.mp4"
+        }
+      ]
+    },
+    "app": {
+      "mode": "control",
+      "name": "app",
+      "path": "/app-a.mp4",
+      "alternate": "/app-b.mp4",
+      "profile": {
+        "offline": false,
+        "latency": 260,
+        "downloadThroughput": 307200,
+        "uploadThroughput": 163840,
+        "connectionType": "cellular3g"
+      },
+      "requests": [
+        {
+          "id": "15047.2",
+          "path": "/app-a.mp4",
+          "at": 1796032844421.936,
+          "tick": 11160.823115,
+          "frame": "365FBA0506D37F49F105E557346ECDB1",
+          "loader": "99F73064B292285D234CD9F9D8B52BE7",
+          "type": "Media",
+          "initiator": "other",
+          "range": "bytes=0-",
+          "chunks": [
+            [
+              1796032844692.082,
+              1500
+            ],
+            [
+              1796032844696.513,
+              2343
+            ],
+            [
+              1796032844700.825,
+              1500
+            ],
+            [
+              1796032844706.087,
+              1500
+            ],
+            [
+              1796032844710.382,
+              1500
+            ],
+            [
+              1796032844715.69,
+              1500
+            ],
+            [
+              1796032844720.975,
+              1500
+            ],
+            [
+              1796032844725.266,
+              1500
+            ],
+            [
+              1796032844730.604,
+              1500
+            ],
+            [
+              1796032844734.865,
+              1500
+            ],
+            [
+              1796032844740.178,
+              1500
+            ],
+            [
+              1796032844745.4832,
+              1500
+            ],
+            [
+              1796032844749.787,
+              1500
+            ],
+            [
+              1796032844755.124,
+              1500
+            ],
+            [
+              1796032844759.443,
+              1500
+            ],
+            [
+              1796032844764.753,
+              1500
+            ],
+            [
+              1796032844768.986,
+              1500
+            ],
+            [
+              1796032844774.256,
+              1500
+            ],
+            [
+              1796032844779.538,
+              1500
+            ],
+            [
+              1796032844783.816,
+              1500
+            ],
+            [
+              1796032844789.133,
+              1500
+            ],
+            [
+              1796032844794.355,
+              1500
+            ],
+            [
+              1796032844798.75,
+              1500
+            ],
+            [
+              1796032844804.033,
+              1500
+            ],
+            [
+              1796032844808.386,
+              1500
+            ],
+            [
+              1796032844813.6821,
+              1500
+            ],
+            [
+              1796032844817.851,
+              1500
+            ],
+            [
+              1796032844823.166,
+              1500
+            ],
+            [
+              1796032844827.573,
+              1500
+            ],
+            [
+              1796032844832.8901,
+              1500
+            ],
+            [
+              1796032844838.389,
+              1500
+            ],
+            [
+              1796032844843.145,
+              1500
+            ],
+            [
+              1796032844847.481,
+              1500
+            ],
+            [
+              1796032844852.749,
+              1500
+            ],
+            [
+              1796032844857.0042,
+              1500
+            ],
+            [
+              1796032844862.404,
+              1500
+            ],
+            [
+              1796032844866.731,
+              1500
+            ],
+            [
+              1796032844871.991,
+              1500
+            ],
+            [
+              1796032844878.968,
+              1500
+            ],
+            [
+              1796032844881.3801,
+              1500
+            ],
+            [
+              1796032844886.716,
+              1500
+            ],
+            [
+              1796032844891.012,
+              1500
+            ],
+            [
+              1796032844896.2861,
+              1500
+            ],
+            [
+              1796032844902.041,
+              1500
+            ],
+            [
+              1796032844906.381,
+              1500
+            ],
+            [
+              1796032844910.742,
+              1500
+            ],
+            [
+              1796032844916.093,
+              1500
+            ],
+            [
+              1796032844920.413,
+              1500
+            ],
+            [
+              1796032844925.8801,
+              1500
+            ],
+            [
+              1796032844930.399,
+              1500
+            ],
+            [
+              1796032844935.038,
+              1500
+            ],
+            [
+              1796032844940.2861,
+              1500
+            ],
+            [
+              1796032844945.6191,
+              1500
+            ],
+            [
+              1796032844953.503,
+              1500
+            ],
+            [
+              1796032844955.014,
+              1500
+            ],
+            [
+              1796032844959.45,
+              1500
+            ],
+            [
+              1796032844964.707,
+              1500
+            ],
+            [
+              1796032844970.111,
+              1500
+            ],
+            [
+              1796032844974.34,
+              1500
+            ],
+            [
+              1796032844979.642,
+              1500
+            ],
+            [
+              1796032844983.955,
+              1500
+            ],
+            [
+              1796032844989.271,
+              1500
+            ],
+            [
+              1796032844993.575,
+              1500
+            ],
+            [
+              1796032844998.919,
+              1500
+            ],
+            [
+              1796032845004.209,
+              1500
+            ],
+            [
+              1796032845008.8,
+              1500
+            ],
+            [
+              1796032845013.114,
+              1500
+            ],
+            [
+              1796032845018.446,
+              1500
+            ],
+            [
+              1796032845023.873,
+              1500
+            ],
+            [
+              1796032845028.207,
+              1500
+            ],
+            [
+              1796032845033.7441,
+              1500
+            ],
+            [
+              1796032845038.038,
+              1500
+            ],
+            [
+              1796032845043.4312,
+              1500
+            ],
+            [
+              1796032845047.698,
+              1500
+            ],
+            [
+              1796032845052.99,
+              1500
+            ],
+            [
+              1796032845057.43,
+              1500
+            ],
+            [
+              1796032845062.918,
+              1500
+            ],
+            [
+              1796032845067.165,
+              1500
+            ],
+            [
+              1796032845072.428,
+              1500
+            ],
+            [
+              1796032845076.693,
+              1500
+            ],
+            [
+              1796032845081.975,
+              1500
+            ],
+            [
+              1796032845087.217,
+              1500
+            ],
+            [
+              1796032845091.468,
+              1500
+            ],
+            [
+              1796032845096.758,
+              1500
+            ],
+            [
+              1796032845101.7332,
+              1500
+            ],
+            [
+              1796032845106.012,
+              1500
+            ],
+            [
+              1796032845111.283,
+              1500
+            ],
+            [
+              1796032845116.591,
+              1500
+            ],
+            [
+              1796032845120.825,
+              1500
+            ],
+            [
+              1796032845126.085,
+              1500
+            ],
+            [
+              1796032845130.488,
+              1500
+            ],
+            [
+              1796032845136.199,
+              1500
+            ],
+            [
+              1796032845140.517,
+              1500
+            ],
+            [
+              1796032845145.872,
+              1500
+            ],
+            [
+              1796032845150.1821,
+              1500
+            ],
+            [
+              1796032845155.55,
+              1500
+            ],
+            [
+              1796032845159.829,
+              1500
+            ],
+            [
+              1796032845165.0981,
+              1500
+            ],
+            [
+              1796032845169.373,
+              1500
+            ],
+            [
+              1796032845175.121,
+              1500
+            ]
+          ],
+          "document": "http://127.0.0.1:34905/app",
+          "status": 206,
+          "headersAt": 1796032844687.2761,
+          "worker": false,
+          "diskCache": false,
+          "contentRange": "bytes 0-2626143/2626144",
+          "ended": 1796032845177.107,
+          "outcome": "loadingFailed",
+          "cancelled": true,
+          "error": "net::ERR_ABORTED"
+        },
+        {
+          "id": "15047.3",
+          "path": "/app-b.mp4",
+          "at": 1796032845176.848,
+          "tick": 11161.578042,
+          "frame": "365FBA0506D37F49F105E557346ECDB1",
+          "loader": "99F73064B292285D234CD9F9D8B52BE7",
+          "type": "Media",
+          "initiator": "other",
+          "range": "bytes=0-",
+          "chunks": [
+            [
+              1796032845448.7788,
+              1500
+            ],
+            [
+              1796032845453.094,
+              2343
+            ],
+            [
+              1796032845457.4048,
+              1500
+            ],
+            [
+              1796032845462.921,
+              1500
+            ],
+            [
+              1796032845467.187,
+              1500
+            ],
+            [
+              1796032845472.566,
+              1500
+            ],
+            [
+              1796032845477.8298,
+              1500
+            ],
+            [
+              1796032845482.0679,
+              1500
+            ],
+            [
+              1796032845487.441,
+              1500
+            ],
+            [
+              1796032845491.7048,
+              1500
+            ],
+            [
+              1796032845496.9639,
+              1500
+            ],
+            [
+              1796032845502.2039,
+              1500
+            ],
+            [
+              1796032845506.47,
+              1500
+            ],
+            [
+              1796032845511.7458,
+              1500
+            ],
+            [
+              1796032845516.013,
+              1500
+            ],
+            [
+              1796032845521.2488,
+              1500
+            ],
+            [
+              1796032845526.503,
+              1500
+            ],
+            [
+              1796032845530.739,
+              1500
+            ],
+            [
+              1796032845535.992,
+              1500
+            ],
+            [
+              1796032845541.263,
+              1500
+            ],
+            [
+              1796032845545.5498,
+              1500
+            ],
+            [
+              1796032845550.802,
+              1500
+            ],
+            [
+              1796032845555.2039,
+              1500
+            ],
+            [
+              1796032845562.9949,
+              1500
+            ],
+            [
+              1796032845565.2769,
+              1500
+            ],
+            [
+              1796032845570.6619,
+              1500
+            ],
+            [
+              1796032845574.9739,
+              1500
+            ],
+            [
+              1796032845580.2258,
+              1500
+            ],
+            [
+              1796032845584.5088,
+              1500
+            ],
+            [
+              1796032845589.7869,
+              1500
+            ],
+            [
+              1796032845594.4348,
+              1500
+            ],
+            [
+              1796032845599.761,
+              1500
+            ],
+            [
+              1796032845604.0378,
+              1500
+            ],
+            [
+              1796032845609.3418,
+              1500
+            ],
+            [
+              1796032845613.688,
+              1500
+            ],
+            [
+              1796032845619.218,
+              1500
+            ],
+            [
+              1796032845623.5398,
+              1500
+            ],
+            [
+              1796032845628.9258,
+              1500
+            ],
+            [
+              1796032845633.275,
+              1500
+            ],
+            [
+              1796032845638.907,
+              1500
+            ],
+            [
+              1796032845643.2769,
+              1500
+            ],
+            [
+              1796032845648.7058,
+              1500
+            ],
+            [
+              1796032845652.9329,
+              1500
+            ],
+            [
+              1796032845658.197,
+              1500
+            ],
+            [
+              1796032845662.5579,
+              1500
+            ],
+            [
+              1796032845667.8518,
+              1500
+            ],
+            [
+              1796032845673.1338,
+              1500
+            ],
+            [
+              1796032845677.4219,
+              1500
+            ],
+            [
+              1796032845682.699,
+              1500
+            ],
+            [
+              1796032845687.303,
+              1500
+            ],
+            [
+              1796032845692.573,
+              1500
+            ],
+            [
+              1796032845696.816,
+              1500
+            ],
+            [
+              1796032845702.0688,
+              1500
+            ],
+            [
+              1796032845706.326,
+              1500
+            ],
+            [
+              1796032845711.572,
+              1500
+            ],
+            [
+              1796032845716.802,
+              1500
+            ],
+            [
+              1796032845721.0068,
+              1500
+            ],
+            [
+              1796032845726.234,
+              1500
+            ],
+            [
+              1796032845731.584,
+              1500
+            ],
+            [
+              1796032845735.8308,
+              1500
+            ],
+            [
+              1796032845741.0688,
+              1500
+            ],
+            [
+              1796032845746.293,
+              1500
+            ],
+            [
+              1796032845750.5488,
+              1500
+            ],
+            [
+              1796032845755.921,
+              1500
+            ],
+            [
+              1796032845760.231,
+              1500
+            ],
+            [
+              1796032845765.4868,
+              1500
+            ],
+            [
+              1796032845770.764,
+              1500
+            ],
+            [
+              1796032845775.0579,
+              1500
+            ],
+            [
+              1796032845780.364,
+              1500
+            ],
+            [
+              1796032845785.1548,
+              1500
+            ],
+            [
+              1796032845789.459,
+              1500
+            ],
+            [
+              1796032845794.7168,
+              1500
+            ],
+            [
+              1796032845799.9658,
+              1500
+            ],
+            [
+              1796032845804.265,
+              1500
+            ],
+            [
+              1796032845809.6008,
+              1500
+            ],
+            [
+              1796032845813.845,
+              1500
+            ],
+            [
+              1796032845819.146,
+              1500
+            ],
+            [
+              1796032845824.3928,
+              1500
+            ],
+            [
+              1796032845828.6318,
+              1500
+            ],
+            [
+              1796032845833.8608,
+              1500
+            ],
+            [
+              1796032845838.219,
+              1500
+            ],
+            [
+              1796032845843.4739,
+              1500
+            ],
+            [
+              1796032845848.712,
+              1500
+            ],
+            [
+              1796032845852.927,
+              1500
+            ],
+            [
+              1796032845858.16,
+              1500
+            ],
+            [
+              1796032845863.449,
+              1500
+            ],
+            [
+              1796032845867.6948,
+              1500
+            ],
+            [
+              1796032845872.9668,
+              1500
+            ],
+            [
+              1796032845877.338,
+              1500
+            ],
+            [
+              1796032845882.743,
+              1500
+            ],
+            [
+              1796032845886.959,
+              1500
+            ],
+            [
+              1796032845892.218,
+              1500
+            ],
+            [
+              1796032845897.4958,
+              1500
+            ],
+            [
+              1796032845901.764,
+              1500
+            ],
+            [
+              1796032845907.063,
+              1500
+            ],
+            [
+              1796032845912.395,
+              1500
+            ],
+            [
+              1796032845916.6528,
+              1500
+            ],
+            [
+              1796032845922.066,
+              1500
+            ],
+            [
+              1796032845926.376,
+              1500
+            ],
+            [
+              1796032845931.627,
+              1500
+            ],
+            [
+              1796032845935.89,
+              1500
+            ],
+            [
+              1796032845941.137,
+              1500
+            ],
+            [
+              1796032845946.411,
+              1500
+            ],
+            [
+              1796032845950.753,
+              1500
+            ],
+            [
+              1796032845955.992,
+              1500
+            ],
+            [
+              1796032845960.2478,
+              1500
+            ],
+            [
+              1796032845965.533,
+              1500
+            ],
+            [
+              1796032845970.847,
+              1500
+            ],
+            [
+              1796032845975.2769,
+              1500
+            ],
+            [
+              1796032845980.578,
+              1500
+            ],
+            [
+              1796032845984.8928,
+              1500
+            ],
+            [
+              1796032845990.275,
+              1500
+            ],
+            [
+              1796032845994.596,
+              1500
+            ],
+            [
+              1796032845999.8618,
+              1500
+            ],
+            [
+              1796032846004.098,
+              1500
+            ],
+            [
+              1796032846009.411,
+              1500
+            ],
+            [
+              1796032846014.689,
+              1500
+            ],
+            [
+              1796032846018.9448,
+              1500
+            ],
+            [
+              1796032846024.2458,
+              1500
+            ],
+            [
+              1796032846029.5469,
+              1500
+            ],
+            [
+              1796032846033.8389,
+              1500
+            ],
+            [
+              1796032846039.1848,
+              1500
+            ],
+            [
+              1796032846043.5498,
+              1500
+            ],
+            [
+              1796032846048.941,
+              1500
+            ],
+            [
+              1796032846053.218,
+              1500
+            ],
+            [
+              1796032846058.4988,
+              1500
+            ],
+            [
+              1796032846062.7988,
+              1500
+            ],
+            [
+              1796032846068.0898,
+              1500
+            ],
+            [
+              1796032846073.462,
+              1500
+            ],
+            [
+              1796032846077.763,
+              988
+            ],
+            [
+              1796032846082.973,
+              1500
+            ],
+            [
+              1796032846087.2778,
+              1500
+            ],
+            [
+              1796032846092.572,
+              1500
+            ],
+            [
+              1796032846098.1619,
+              1500
+            ],
+            [
+              1796032846101.908,
+              1500
+            ],
+            [
+              1796032846107.2048,
+              1500
+            ],
+            [
+              1796032846112.4868,
+              1500
+            ],
+            [
+              1796032846116.773,
+              1500
+            ],
+            [
+              1796032846122.054,
+              1500
+            ],
+            [
+              1796032846126.4258,
+              1500
+            ],
+            [
+              1796032846131.7878,
+              1500
+            ],
+            [
+              1796032846136.0999,
+              1500
+            ],
+            [
+              1796032846141.472,
+              1500
+            ],
+            [
+              1796032846145.815,
+              1500
+            ],
+            [
+              1796032846151.128,
+              1500
+            ],
+            [
+              1796032846155.46,
+              1500
+            ],
+            [
+              1796032846160.762,
+              1500
+            ],
+            [
+              1796032846166.0398,
+              1500
+            ],
+            [
+              1796032846170.3398,
+              1500
+            ],
+            [
+              1796032846175.6338,
+              1500
+            ],
+            [
+              1796032846180.0488,
+              1500
+            ],
+            [
+              1796032846185.419,
+              1500
+            ],
+            [
+              1796032846189.6628,
+              1500
+            ],
+            [
+              1796032846195.25,
+              1500
+            ],
+            [
+              1796032846199.596,
+              1500
+            ],
+            [
+              1796032846204.8909,
+              1500
+            ],
+            [
+              1796032846209.177,
+              1500
+            ],
+            [
+              1796032846214.513,
+              1500
+            ],
+            [
+              1796032846219.7979,
+              1500
+            ],
+            [
+              1796032846224.098,
+              1500
+            ],
+            [
+              1796032846229.385,
+              1500
+            ],
+            [
+              1796032846233.7578,
+              1500
+            ],
+            [
+              1796032846239.1218,
+              1500
+            ],
+            [
+              1796032846243.409,
+              1500
+            ],
+            [
+              1796032846248.72,
+              1500
+            ],
+            [
+              1796032846254.054,
+              1500
+            ],
+            [
+              1796032846258.302,
+              1500
+            ],
+            [
+              1796032846263.681,
+              1500
+            ],
+            [
+              1796032846267.952,
+              1500
+            ],
+            [
+              1796032846273.265,
+              1500
+            ],
+            [
+              1796032846277.6438,
+              1500
+            ],
+            [
+              1796032846283.097,
+              1500
+            ],
+            [
+              1796032846287.535,
+              1500
+            ],
+            [
+              1796032846292.885,
+              1500
+            ],
+            [
+              1796032846297.22,
+              1500
+            ],
+            [
+              1796032846302.722,
+              1500
+            ],
+            [
+              1796032846307.052,
+              1500
+            ],
+            [
+              1796032846312.366,
+              1500
+            ],
+            [
+              1796032846316.6829,
+              1500
+            ],
+            [
+              1796032846321.969,
+              1500
+            ],
+            [
+              1796032846327.2769,
+              1500
+            ],
+            [
+              1796032846331.657,
+              1500
+            ],
+            [
+              1796032846336.918,
+              1500
+            ],
+            [
+              1796032846341.2588,
+              1500
+            ],
+            [
+              1796032846346.645,
+              1500
+            ],
+            [
+              1796032846350.9038,
+              1500
+            ],
+            [
+              1796032846356.23,
+              1500
+            ],
+            [
+              1796032846360.574,
+              1500
+            ],
+            [
+              1796032846365.898,
+              1500
+            ],
+            [
+              1796032846371.212,
+              1500
+            ],
+            [
+              1796032846375.585,
+              1500
+            ],
+            [
+              1796032846380.939,
+              1500
+            ],
+            [
+              1796032846385.396,
+              2232
+            ],
+            [
+              1796032846390.837,
+              1500
+            ],
+            [
+              1796032846395.167,
+              1500
+            ],
+            [
+              1796032846400.5078,
+              1500
+            ],
+            [
+              1796032846404.866,
+              1500
+            ],
+            [
+              1796032846410.145,
+              1500
+            ],
+            [
+              1796032846414.4868,
+              1500
+            ],
+            [
+              1796032846419.869,
+              1500
+            ],
+            [
+              1796032846424.1128,
+              1500
+            ],
+            [
+              1796032846429.343,
+              1500
+            ],
+            [
+              1796032846434.647,
+              1500
+            ],
+            [
+              1796032846438.9668,
+              1500
+            ],
+            [
+              1796032846444.326,
+              1500
+            ],
+            [
+              1796032846448.6409,
+              1500
+            ],
+            [
+              1796032846453.982,
+              1500
+            ],
+            [
+              1796032846458.49,
+              1500
+            ],
+            [
+              1796032846463.858,
+              1500
+            ],
+            [
+              1796032846468.1938,
+              1500
+            ],
+            [
+              1796032846473.583,
+              1500
+            ],
+            [
+              1796032846477.932,
+              1500
+            ],
+            [
+              1796032846483.2458,
+              1500
+            ],
+            [
+              1796032846487.6958,
+              1500
+            ],
+            [
+              1796032846493.046,
+              1500
+            ],
+            [
+              1796032846497.3918,
+              1500
+            ],
+            [
+              1796032846502.7268,
+              1500
+            ],
+            [
+              1796032846507.9668,
+              1500
+            ],
+            [
+              1796032846512.324,
+              1500
+            ],
+            [
+              1796032846517.648,
+              1500
+            ],
+            [
+              1796032846521.9768,
+              1500
+            ],
+            [
+              1796032846527.3608,
+              1500
+            ],
+            [
+              1796032846531.6948,
+              1500
+            ],
+            [
+              1796032846536.953,
+              1500
+            ],
+            [
+              1796032846541.322,
+              1500
+            ],
+            [
+              1796032846546.651,
+              1500
+            ],
+            [
+              1796032846550.9648,
+              1500
+            ],
+            [
+              1796032846556.2668,
+              1500
+            ],
+            [
+              1796032846561.5999,
+              1500
+            ],
+            [
+              1796032846565.92,
+              1500
+            ],
+            [
+              1796032846571.208,
+              1500
+            ],
+            [
+              1796032846575.449,
+              1500
+            ],
+            [
+              1796032846580.774,
+              1500
+            ],
+            [
+              1796032846585.1099,
+              1500
+            ],
+            [
+              1796032846590.428,
+              1500
+            ],
+            [
+              1796032846595.01,
+              1500
+            ],
+            [
+              1796032846599.949,
+              1500
+            ],
+            [
+              1796032846605.468,
+              1500
+            ],
+            [
+              1796032846609.7969,
+              1500
+            ],
+            [
+              1796032846615.5698,
+              1500
+            ]
+          ],
+          "document": "http://127.0.0.1:34905/app",
+          "status": 206,
+          "headersAt": 1796032845443.869,
+          "worker": false,
+          "diskCache": false,
+          "contentRange": "bytes 0-2626143/2626144",
+          "ended": 1796032846615.825,
+          "outcome": "loadingFailed",
+          "cancelled": true,
+          "error": "net::ERR_ABORTED"
+        }
+      ],
+      "players": [
+        {
+          "event": "playerCreated",
+          "delivered": 1796032844431.992,
+          "player": {
+            "playerId": "30E4CD884888401AE518CDF967FAB36A"
+          }
+        },
+        {
+          "event": "playerEventsAdded",
+          "delivered": 1796032845175.911,
+          "playerId": "30E4CD884888401AE518CDF967FAB36A",
+          "events": [
+            {
+              "timestamp": 11160.822122,
+              "value": "{\"created\":\"2026-11-30 10:00:44.420899 UTC\",\"event\":\"kMediaLogCreated\"}"
+            },
+            {
+              "timestamp": 11160.822592,
+              "value": "{\"event\":\"kWebMediaPlayerCreated\",\"origin_url\":\"http://127.0.0.1:34905/\"}"
+            },
+            {
+              "timestamp": 11160.822896,
+              "value": "{\"event\":\"kLoad\",\"url\":\"http://127.0.0.1:34905/app-a.mp4\"}"
+            },
+            {
+              "timestamp": 11161.195772,
+              "value": "{\"event\":\"kPipelineStateChange\",\"pipeline_state\":\"kStarting\"}"
+            },
+            {
+              "timestamp": 11161.201017,
+              "value": "{\"event\":\"kPipelineStateChange\",\"pipeline_state\":\"kPlaying\"}"
+            },
+            {
+              "timestamp": 11161.203232,
+              "value": "{\"dimensions\":\"854x480\",\"event\":\"kVideoSizeChanged\"}"
+            },
+            {
+              "timestamp": 11161.574293,
+              "value": "{\"event\":\"kPipelineStateChange\",\"pipeline_state\":\"kStopping\"}"
+            },
+            {
+              "timestamp": 11161.574414,
+              "value": "{\"event\":\"kWebMediaPlayerDestroyed\"}"
+            },
+            {
+              "timestamp": 11161.197941,
+              "value": "{\"duration\":24.0,\"event\":\"kDurationChanged\"}"
+            },
+            {
+              "timestamp": 11161.308262,
+              "value": "{\"event\":\"kBufferingStateChanged\",\"video_buffering_state\":{\"state\":\"BUFFERING_HAVE_ENOUGH\"}}"
+            },
+            {
+              "timestamp": 11161.308467,
+              "value": "{\"audio_buffering_state\":{\"state\":\"BUFFERING_HAVE_ENOUGH\"},\"event\":\"kBufferingStateChanged\"}"
+            },
+            {
+              "timestamp": 11161.308524,
+              "value": "{\"event\":\"kBufferingStateChanged\",\"pipeline_buffering_state\":{\"for_suspended_start\":false,\"state\":\"BUFFERING_HAVE_ENOUGH\"}}"
+            }
+          ]
+        },
+        {
+          "event": "playerPropertiesChanged",
+          "delivered": 1796032845175.9324,
+          "playerId": "30E4CD884888401AE518CDF967FAB36A",
+          "properties": [
+            {
+              "name": "kVideoDecoderName",
+              "value": "FFmpegVideoDecoder"
+            },
+            {
+              "name": "kIsStreaming",
+              "value": "false"
+            },
+            {
+              "name": "kFrameUrl",
+              "value": "http://127.0.0.1:34905/app"
+            },
+            {
+              "name": "kAudioTracks",
+              "value": "[{\"bytes per channel\":4,\"bytes per frame\":4,\"channel layout\":\"MONO\",\"channels\":1,\"codec\":\"aac\",\"codec delay\":0,\"discard decoder delay\":true,\"encryption scheme\":\"Unencrypted\",\"has extra data\":true,\"profile\":\"unknown\",\"sample format\":\"Float 32-bit planar\",\"samples per second\":48000,\"seek preroll\":\"0us\"}]"
+            },
+            {
+              "name": "kResolution",
+              "value": "854x480"
+            },
+            {
+              "name": "kRendererName",
+              "value": "RendererImpl"
+            },
+            {
+              "name": "kTotalBytes",
+              "value": "0x281260"
+            },
+            {
+              "name": "kMaxDuration",
+              "value": "24.0"
+            },
+            {
+              "name": "kFrameTitle",
+              "value": "app observer control"
+            },
+            {
+              "name": "kIsPlatformAudioDecoder",
+              "value": "false"
+            },
+            {
+              "name": "kAudioDecoderName",
+              "value": "FFmpegAudioDecoder"
+            },
+            {
+              "name": "kVideoTracks",
+              "value": "[{\"alpha mode\":\"is_opaque\",\"codec\":\"h264\",\"coded size\":\"854x480\",\"color space\":{\"matrix\":\"SMPTE170M\",\"primaries\":\"SMPTE170M\",\"range\":\"LIMITED\",\"transfer\":\"SMPTE170M\"},\"encryption scheme\":\"Unencrypted\",\"has extra data\":true,\"hdr metadata\":{},\"natural size\":\"854x480\",\"orientation\":\"0°\",\"profile\":\"h264 high\",\"visible rect\":\"0,0 854x480\"}]"
+            },
+            {
+              "name": "kIsRangeHeaderSupported",
+              "value": "true"
+            },
+            {
+              "name": "kIsVideoDecryptingDemuxerStream",
+              "value": "false"
+            },
+            {
+              "name": "kStartTime",
+              "value": "-0.021333"
+            },
+            {
+              "name": "kBitrate",
+              "value": "875381"
+            },
+            {
+              "name": "kIsPlatformVideoDecoder",
+              "value": "false"
+            },
+            {
+              "name": "kIsSingleOrigin",
+              "value": "true"
+            },
+            {
+              "name": "kIsAudioDecryptingDemuxerStream",
+              "value": "false"
+            }
+          ]
+        },
+        {
+          "event": "playerMessagesLogged",
+          "delivered": 1796032845175.95,
+          "playerId": "30E4CD884888401AE518CDF967FAB36A",
+          "messages": [
+            {
+              "level": "info",
+              "message": "FFmpegDemuxer: created video stream, config codec: h264, profile: h264 high, level: not available, alpha_mode: is_opaque, coded size: [854,480], visible rect: [0,0,854,480], natural size: [854,480], has extra data: true, encryption scheme: Unencrypted, rotation: 0°, flipped: 0, color space: {primaries:SMPTE170M, transfer:SMPTE170M, matrix:SMPTE170M, range:LIMITED}, spatial format: [projection_type: none, stereo_mode: mono]"
+            },
+            {
+              "level": "info",
+              "message": "FFmpegDemuxer: created audio stream, config codec: aac, profile: unknown, bytes_per_channel: 4, channel_layout: MONO, channels: 1, samples_per_second: 48000, sample_format: Float 32-bit planar, bytes_per_frame: 4, seek_preroll: 0us, codec_delay: 0, has extra data: true, encryption scheme: Unencrypted, discard decoder delay: true, target_output_channel_layout: NONE, target_output_sample_format: Unknown sample format"
+            },
+            {
+              "level": "info",
+              "message": "Cannot select SymphoniaAudioDecoder for audio decoding. status=DecoderStatus::Codes::kUnsupportedCodec"
+            },
+            {
+              "level": "info",
+              "message": "Cannot select IamfAudioDecoder for audio decoding. status=DecoderStatus::Codes::kUnsupportedCodec"
+            },
+            {
+              "level": "info",
+              "message": "Cannot select OpusAudioDecoder for audio decoding. status=DecoderStatus::Codes::kUnsupportedConfig"
+            },
+            {
+              "level": "info",
+              "message": "Selected FFmpegAudioDecoder for audio decoding, config: codec: aac, profile: unknown, bytes_per_channel: 4, channel_layout: MONO, channels: 1, samples_per_second: 48000, sample_format: Float 32-bit planar, bytes_per_frame: 4, seek_preroll: 0us, codec_delay: 0, has extra data: true, encryption scheme: Unencrypted, discard decoder delay: true, target_output_channel_layout: STEREO, target_output_sample_format: Unknown sample format"
+            },
+            {
+              "level": "info",
+              "message": "Cannot select DecryptingVideoDecoder for video decoding. status=DecoderStatus::Codes::kUnsupportedEncryptionMode"
+            },
+            {
+              "level": "info",
+              "message": "Cannot select VpxVideoDecoder for video decoding. status=DecoderStatus::Codes::kUnsupportedConfig"
+            },
+            {
+              "level": "info",
+              "message": "Cannot select Dav1dVideoDecoder for video decoding. status=DecoderStatus::Codes::kUnsupportedCodec"
+            },
+            {
+              "level": "info",
+              "message": "Selected FFmpegVideoDecoder for video decoding, config: codec: h264, profile: h264 high, level: not available, alpha_mode: is_opaque, coded size: [854,480], visible rect: [0,0,854,480], natural size: [854,480], has extra data: true, encryption scheme: Unencrypted, rotation: 0°, flipped: 0, color space: {primaries:SMPTE170M, transfer:SMPTE170M, matrix:SMPTE170M, range:LIMITED}, spatial format: [projection_type: none, stereo_mode: mono]"
+            }
+          ]
+        },
+        {
+          "event": "playerCreated",
+          "delivered": 1796032845177.9932,
+          "player": {
+            "playerId": "DC1F057404CDA1CDC6F19AB7A027CDA0"
+          }
+        },
+        {
+          "event": "playerEventsAdded",
+          "delivered": 1796032846177.411,
+          "playerId": "DC1F057404CDA1CDC6F19AB7A027CDA0",
+          "events": [
+            {
+              "timestamp": 11161.57778,
+              "value": "{\"created\":\"2026-11-30 10:00:45.176557 UTC\",\"event\":\"kMediaLogCreated\"}"
+            },
+            {
+              "timestamp": 11161.57786,
+              "value": "{\"event\":\"kWebMediaPlayerCreated\",\"origin_url\":\"http://127.0.0.1:34905/\"}"
+            },
+            {
+              "timestamp": 11161.577934,
+              "value": "{\"event\":\"kLoad\",\"url\":\"http://127.0.0.1:34905/app-b.mp4\"}"
+            },
+            {
+              "timestamp": 11161.952346,
+              "value": "{\"event\":\"kPipelineStateChange\",\"pipeline_state\":\"kStarting\"}"
+            },
+            {
+              "timestamp": 11161.956396,
+              "value": "{\"event\":\"kPipelineStateChange\",\"pipeline_state\":\"kPlaying\"}"
+            },
+            {
+              "timestamp": 11161.959775,
+              "value": "{\"dimensions\":\"854x480\",\"event\":\"kVideoSizeChanged\"}"
+            },
+            {
+              "timestamp": 11161.953351,
+              "value": "{\"duration\":24.0,\"event\":\"kDurationChanged\"}"
+            },
+            {
+              "timestamp": 11162.061211,
+              "value": "{\"event\":\"kBufferingStateChanged\",\"video_buffering_state\":{\"state\":\"BUFFERING_HAVE_ENOUGH\"}}"
+            },
+            {
+              "timestamp": 11162.064098,
+              "value": "{\"audio_buffering_state\":{\"state\":\"BUFFERING_HAVE_ENOUGH\"},\"event\":\"kBufferingStateChanged\"}"
+            },
+            {
+              "timestamp": 11162.064158,
+              "value": "{\"event\":\"kBufferingStateChanged\",\"pipeline_buffering_state\":{\"for_suspended_start\":false,\"state\":\"BUFFERING_HAVE_ENOUGH\"}}"
+            }
+          ]
+        },
+        {
+          "event": "playerPropertiesChanged",
+          "delivered": 1796032846177.5051,
+          "playerId": "DC1F057404CDA1CDC6F19AB7A027CDA0",
+          "properties": [
+            {
+              "name": "kVideoDecoderName",
+              "value": "FFmpegVideoDecoder"
+            },
+            {
+              "name": "kIsStreaming",
+              "value": "false"
+            },
+            {
+              "name": "kFrameUrl",
+              "value": "http://127.0.0.1:34905/app"
+            },
+            {
+              "name": "kAudioTracks",
+              "value": "[{\"bytes per channel\":4,\"bytes per frame\":4,\"channel layout\":\"MONO\",\"channels\":1,\"codec\":\"aac\",\"codec delay\":0,\"discard decoder delay\":true,\"encryption scheme\":\"Unencrypted\",\"has extra data\":true,\"profile\":\"unknown\",\"sample format\":\"Float 32-bit planar\",\"samples per second\":48000,\"seek preroll\":\"0us\"}]"
+            },
+            {
+              "name": "kResolution",
+              "value": "854x480"
+            },
+            {
+              "name": "kRendererName",
+              "value": "RendererImpl"
+            },
+            {
+              "name": "kTotalBytes",
+              "value": "0x281260"
+            },
+            {
+              "name": "kMaxDuration",
+              "value": "24.0"
+            },
+            {
+              "name": "kFrameTitle",
+              "value": "app observer control"
+            },
+            {
+              "name": "kIsPlatformAudioDecoder",
+              "value": "false"
+            },
+            {
+              "name": "kAudioDecoderName",
+              "value": "FFmpegAudioDecoder"
+            },
+            {
+              "name": "kVideoTracks",
+              "value": "[{\"alpha mode\":\"is_opaque\",\"codec\":\"h264\",\"coded size\":\"854x480\",\"color space\":{\"matrix\":\"SMPTE170M\",\"primaries\":\"SMPTE170M\",\"range\":\"LIMITED\",\"transfer\":\"SMPTE170M\"},\"encryption scheme\":\"Unencrypted\",\"has extra data\":true,\"hdr metadata\":{},\"natural size\":\"854x480\",\"orientation\":\"0°\",\"profile\":\"h264 high\",\"visible rect\":\"0,0 854x480\"}]"
+            },
+            {
+              "name": "kIsRangeHeaderSupported",
+              "value": "true"
+            },
+            {
+              "name": "kIsVideoDecryptingDemuxerStream",
+              "value": "false"
+            },
+            {
+              "name": "kStartTime",
+              "value": "-0.021333"
+            },
+            {
+              "name": "kBitrate",
+              "value": "875381"
+            },
+            {
+              "name": "kIsPlatformVideoDecoder",
+              "value": "false"
+            },
+            {
+              "name": "kIsSingleOrigin",
+              "value": "true"
+            },
+            {
+              "name": "kIsAudioDecryptingDemuxerStream",
+              "value": "false"
+            }
+          ]
+        },
+        {
+          "event": "playerMessagesLogged",
+          "delivered": 1796032846177.5295,
+          "playerId": "DC1F057404CDA1CDC6F19AB7A027CDA0",
+          "messages": [
+            {
+              "level": "info",
+              "message": "FFmpegDemuxer: created video stream, config codec: h264, profile: h264 high, level: not available, alpha_mode: is_opaque, coded size: [854,480], visible rect: [0,0,854,480], natural size: [854,480], has extra data: true, encryption scheme: Unencrypted, rotation: 0°, flipped: 0, color space: {primaries:SMPTE170M, transfer:SMPTE170M, matrix:SMPTE170M, range:LIMITED}, spatial format: [projection_type: none, stereo_mode: mono]"
+            },
+            {
+              "level": "info",
+              "message": "FFmpegDemuxer: created audio stream, config codec: aac, profile: unknown, bytes_per_channel: 4, channel_layout: MONO, channels: 1, samples_per_second: 48000, sample_format: Float 32-bit planar, bytes_per_frame: 4, seek_preroll: 0us, codec_delay: 0, has extra data: true, encryption scheme: Unencrypted, discard decoder delay: true, target_output_channel_layout: NONE, target_output_sample_format: Unknown sample format"
+            },
+            {
+              "level": "info",
+              "message": "Cannot select SymphoniaAudioDecoder for audio decoding. status=DecoderStatus::Codes::kUnsupportedCodec"
+            },
+            {
+              "level": "info",
+              "message": "Cannot select IamfAudioDecoder for audio decoding. status=DecoderStatus::Codes::kUnsupportedCodec"
+            },
+            {
+              "level": "info",
+              "message": "Cannot select OpusAudioDecoder for audio decoding. status=DecoderStatus::Codes::kUnsupportedConfig"
+            },
+            {
+              "level": "info",
+              "message": "Selected FFmpegAudioDecoder for audio decoding, config: codec: aac, profile: unknown, bytes_per_channel: 4, channel_layout: MONO, channels: 1, samples_per_second: 48000, sample_format: Float 32-bit planar, bytes_per_frame: 4, seek_preroll: 0us, codec_delay: 0, has extra data: true, encryption scheme: Unencrypted, discard decoder delay: true, target_output_channel_layout: STEREO, target_output_sample_format: Unknown sample format"
+            },
+            {
+              "level": "info",
+              "message": "Cannot select DecryptingVideoDecoder for video decoding. status=DecoderStatus::Codes::kUnsupportedEncryptionMode"
+            },
+            {
+              "level": "info",
+              "message": "Cannot select VpxVideoDecoder for video decoding. status=DecoderStatus::Codes::kUnsupportedConfig"
+            },
+            {
+              "level": "info",
+              "message": "Cannot select Dav1dVideoDecoder for video decoding. status=DecoderStatus::Codes::kUnsupportedCodec"
+            },
+            {
+              "level": "info",
+              "message": "Selected FFmpegVideoDecoder for video decoding, config: codec: h264, profile: h264 high, level: not available, alpha_mode: is_opaque, coded size: [854,480], visible rect: [0,0,854,480], natural size: [854,480], has extra data: true, encryption scheme: Unencrypted, rotation: 0°, flipped: 0, color space: {primaries:SMPTE170M, transfer:SMPTE170M, matrix:SMPTE170M, range:LIMITED}, spatial format: [projection_type: none, stereo_mode: mono]"
+            }
+          ]
+        }
+      ],
+      "server": [
+        {
+          "id": 1,
+          "at": 1796032844423.2095,
+          "path": "/app-a.mp4",
+          "method": "GET",
+          "range": "bytes=0-",
+          "destination": "video",
+          "headersAt": 1796032844423.251,
+          "status": 206,
+          "contentRange": "bytes 0-2626143/2626144",
+          "length": 2626144,
+          "finished": 1796032844431.5264
+        },
+        {
+          "id": 2,
+          "at": 1796032845178.5278,
+          "path": "/app-b.mp4",
+          "method": "GET",
+          "range": "bytes=0-",
+          "destination": "video",
+          "headersAt": 1796032845178.556,
+          "status": 206,
+          "contentRange": "bytes 0-2626143/2626144",
+          "length": 2626144,
+          "finished": 1796032845185.1934
+        }
+      ],
+      "backend": {
+        "before": 6,
+        "after": 6
+      },
+      "domProtocol": [
+        {
+          "event": "attributeModified",
+          "at": 1796032844422.0605,
+          "payload": {
+            "nodeId": 6,
+            "name": "src",
+            "value": "/app-a.mp4"
+          }
+        },
+        {
+          "event": "attributeModified",
+          "at": 1796032845175.956,
+          "payload": {
+            "nodeId": 15,
+            "name": "src",
+            "value": "/app-b.mp4"
+          }
+        }
+      ],
+      "pictures": [
+        {
+          "label": "registered-before-initial-load",
+          "backend": 6,
+          "at": 1796032844418.3,
+          "source": "",
+          "ready": 0,
+          "paused": true,
+          "document": "visible",
+          "visibleCenter": true,
+          "width": 480,
+          "height": 270,
+          "totalVideos": 1
+        },
+        {
+          "label": "before-pointer",
+          "backend": 6,
+          "at": 1796032844933.4,
+          "source": "http://127.0.0.1:34905/app-a.mp4",
+          "ready": 4,
+          "paused": true,
+          "document": "visible",
+          "visibleCenter": true,
+          "width": 480,
+          "height": 270,
+          "totalVideos": 1
+        },
+        {
+          "label": "after-pointer",
+          "backend": 6,
+          "at": 1796032848689.7,
+          "source": "http://127.0.0.1:34905/app-b.mp4",
+          "ready": 4,
+          "paused": true,
+          "document": "visible",
+          "visibleCenter": true,
+          "width": 480,
+          "height": 270,
+          "totalVideos": 1
+        }
+      ],
+      "errors": [],
+      "action": {
+        "type": "app-src-assignment",
+        "path": "/app-b.mp4",
+        "at": 1796032845172.8
+      },
+      "dom": {
+        "documentStarted": 1796032844063.5,
+        "events": [
+          {
+            "at": 1796032844349.2,
+            "kind": "app",
+            "type": "insert",
+            "owner": {
+              "element": 1,
+              "generation": 0,
+              "current": null,
+              "assigned": null,
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "costMs": 0.19999999925494194
+          },
+          {
+            "at": 1796032844349.7,
+            "kind": "app",
+            "type": "insert",
+            "owner": {
+              "element": 1,
+              "generation": 0,
+              "current": null,
+              "assigned": null,
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "costMs": 0.09999999962747097
+          },
+          {
+            "at": 1796032844349.9,
+            "kind": "app",
+            "type": "insert",
+            "owner": {
+              "element": 1,
+              "generation": 0,
+              "current": null,
+              "assigned": null,
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "costMs": 0
+          },
+          {
+            "at": 1796032844350.3,
+            "kind": "app",
+            "type": "active",
+            "owner": {
+              "element": 1,
+              "generation": 0,
+              "current": null,
+              "assigned": null,
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "costMs": 0
+          },
+          {
+            "at": 1796032844420.4,
+            "kind": "app",
+            "type": "src",
+            "owner": {
+              "element": 1,
+              "generation": 1,
+              "current": null,
+              "assigned": null,
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "target": "/app-a.mp4",
+            "costMs": 0
+          },
+          {
+            "at": 1796032844420.7,
+            "kind": "app",
+            "type": "src",
+            "owner": {
+              "element": 1,
+              "generation": 2,
+              "current": null,
+              "assigned": "http://127.0.0.1:34905/app-a.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "oldValue": null,
+            "value": "/app-a.mp4",
+            "costMs": 0
+          },
+          {
+            "at": 1796032844422.9,
+            "kind": "native",
+            "type": "loadstart",
+            "owner": {
+              "element": 1,
+              "generation": 3,
+              "current": "http://127.0.0.1:34905/app-a.mp4",
+              "assigned": "http://127.0.0.1:34905/app-a.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 0,
+            "costMs": 0
+          },
+          {
+            "at": 1796032844786.4,
+            "kind": "native",
+            "type": "progress",
+            "owner": {
+              "element": 1,
+              "generation": 3,
+              "current": "http://127.0.0.1:34905/app-a.mp4",
+              "assigned": "http://127.0.0.1:34905/app-a.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 0,
+            "costMs": 0
+          },
+          {
+            "at": 1796032844797.3,
+            "kind": "native",
+            "type": "loadedmetadata",
+            "owner": {
+              "element": 1,
+              "generation": 3,
+              "current": "http://127.0.0.1:34905/app-a.mp4",
+              "assigned": "http://127.0.0.1:34905/app-a.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 1,
+            "costMs": 0
+          },
+          {
+            "at": 1796032844907.7,
+            "kind": "native",
+            "type": "loadeddata",
+            "owner": {
+              "element": 1,
+              "generation": 3,
+              "current": "http://127.0.0.1:34905/app-a.mp4",
+              "assigned": "http://127.0.0.1:34905/app-a.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 4,
+            "costMs": 0.19999999925494194
+          },
+          {
+            "at": 1796032845145.9,
+            "kind": "native",
+            "type": "progress",
+            "owner": {
+              "element": 1,
+              "generation": 3,
+              "current": "http://127.0.0.1:34905/app-a.mp4",
+              "assigned": "http://127.0.0.1:34905/app-a.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 4,
+            "costMs": 0.10000000149011612
+          },
+          {
+            "at": 1796032845172.8,
+            "kind": "app",
+            "type": "src",
+            "owner": {
+              "element": 1,
+              "generation": 4,
+              "current": "http://127.0.0.1:34905/app-a.mp4",
+              "assigned": "http://127.0.0.1:34905/app-a.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "target": "/app-b.mp4",
+            "costMs": 0
+          },
+          {
+            "at": 1796032845174.8,
+            "kind": "app",
+            "type": "src",
+            "owner": {
+              "element": 1,
+              "generation": 5,
+              "current": "http://127.0.0.1:34905/app-a.mp4",
+              "assigned": "http://127.0.0.1:34905/app-b.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "oldValue": "/app-a.mp4",
+            "value": "/app-b.mp4",
+            "costMs": 0
+          },
+          {
+            "at": 1796032845176,
+            "kind": "native",
+            "type": "abort",
+            "owner": {
+              "element": 1,
+              "generation": 5,
+              "current": "http://127.0.0.1:34905/app-a.mp4",
+              "assigned": "http://127.0.0.1:34905/app-b.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 0,
+            "costMs": 0
+          },
+          {
+            "at": 1796032845176.2,
+            "kind": "native",
+            "type": "emptied",
+            "owner": {
+              "element": 1,
+              "generation": 6,
+              "current": "http://127.0.0.1:34905/app-a.mp4",
+              "assigned": "http://127.0.0.1:34905/app-b.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 0,
+            "costMs": 0
+          },
+          {
+            "at": 1796032845177,
+            "kind": "native",
+            "type": "loadstart",
+            "owner": {
+              "element": 1,
+              "generation": 7,
+              "current": "http://127.0.0.1:34905/app-b.mp4",
+              "assigned": "http://127.0.0.1:34905/app-b.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 0,
+            "costMs": 0
+          },
+          {
+            "at": 1796032845536.4,
+            "kind": "native",
+            "type": "progress",
+            "owner": {
+              "element": 1,
+              "generation": 7,
+              "current": "http://127.0.0.1:34905/app-b.mp4",
+              "assigned": "http://127.0.0.1:34905/app-b.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 0,
+            "costMs": 0
+          },
+          {
+            "at": 1796032845553,
+            "kind": "native",
+            "type": "loadedmetadata",
+            "owner": {
+              "element": 1,
+              "generation": 7,
+              "current": "http://127.0.0.1:34905/app-b.mp4",
+              "assigned": "http://127.0.0.1:34905/app-b.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 1,
+            "costMs": 0
+          },
+          {
+            "at": 1796032845663,
+            "kind": "native",
+            "type": "loadeddata",
+            "owner": {
+              "element": 1,
+              "generation": 7,
+              "current": "http://127.0.0.1:34905/app-b.mp4",
+              "assigned": "http://127.0.0.1:34905/app-b.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 4,
+            "costMs": 0
+          },
+          {
+            "at": 1796032845895.7,
+            "kind": "native",
+            "type": "progress",
+            "owner": {
+              "element": 1,
+              "generation": 7,
+              "current": "http://127.0.0.1:34905/app-b.mp4",
+              "assigned": "http://127.0.0.1:34905/app-b.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 4,
+            "costMs": 0
+          },
+          {
+            "at": 1796032846255.2,
+            "kind": "native",
+            "type": "progress",
+            "owner": {
+              "element": 1,
+              "generation": 7,
+              "current": "http://127.0.0.1:34905/app-b.mp4",
+              "assigned": "http://127.0.0.1:34905/app-b.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 4,
+            "costMs": 0
+          },
+          {
+            "at": 1796032846614.5,
+            "kind": "native",
+            "type": "progress",
+            "owner": {
+              "element": 1,
+              "generation": 7,
+              "current": "http://127.0.0.1:34905/app-b.mp4",
+              "assigned": "http://127.0.0.1:34905/app-b.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 4,
+            "costMs": 0.09999999962747097
+          },
+          {
+            "at": 1796032846615.8,
+            "kind": "native",
+            "type": "progress",
+            "owner": {
+              "element": 1,
+              "generation": 7,
+              "current": "http://127.0.0.1:34905/app-b.mp4",
+              "assigned": "http://127.0.0.1:34905/app-b.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 4,
+            "costMs": 0.09999999962747097
+          },
+          {
+            "at": 1796032846615.9,
+            "kind": "native",
+            "type": "suspend",
+            "owner": {
+              "element": 1,
+              "generation": 7,
+              "current": "http://127.0.0.1:34905/app-b.mp4",
+              "assigned": "http://127.0.0.1:34905/app-b.mp4",
+              "attached": true,
+              "sources": [],
+              "srcObject": false,
+              "preload": "metadata"
+            },
+            "mediaTime": 0,
+            "ready": 4,
+            "costMs": 0
+          }
+        ],
+        "gestures": [
+          {
+            "name": "app",
+            "armedAt": 1796032844944.9,
+            "points": [
+              {
+                "at": 1796032844946.1,
+                "x": 519.7999877929688,
+                "y": 270,
+                "type": "pointerdown",
+                "active": {
+                  "element": 1,
+                  "generation": 3,
+                  "current": "http://127.0.0.1:34905/app-a.mp4",
+                  "assigned": "http://127.0.0.1:34905/app-a.mp4",
+                  "attached": true,
+                  "sources": [],
+                  "srcObject": false,
+                  "preload": "metadata"
+                },
+                "visibility": "visible",
+                "inventory": [
+                  {
+                    "element": 1,
+                    "generation": 3,
+                    "current": "http://127.0.0.1:34905/app-a.mp4",
+                    "assigned": "http://127.0.0.1:34905/app-a.mp4",
+                    "attached": true,
+                    "sources": [],
+                    "srcObject": false,
+                    "preload": "metadata"
+                  }
+                ],
+                "costMs": 0.09999999962747097
+              },
+              {
+                "at": 1796032844952.5,
+                "x": 535.280029296875,
+                "y": 270,
+                "type": "pointermove",
+                "costMs": 0
+              },
+              {
+                "at": 1796032844969.2,
+                "x": 550.760009765625,
+                "y": 270,
+                "type": "pointermove",
+                "costMs": 0.09999999962747097
+              },
+              {
+                "at": 1796032844986,
+                "x": 566.239990234375,
+                "y": 270,
+                "type": "pointermove",
+                "costMs": 0
+              },
+              {
+                "at": 1796032845002.5,
+                "x": 581.719970703125,
+                "y": 270,
+                "type": "pointermove",
+                "costMs": 0.09999999962747097
+              },
+              {
+                "at": 1796032845019.3,
+                "x": 597.2000122070312,
+                "y": 270,
+                "type": "pointermove",
+                "costMs": 0
+              },
+              {
+                "at": 1796032848677.2,
+                "x": 597.2000122070312,
+                "y": 270,
+                "type": "pointerup",
+                "active": {
+                  "element": 1,
+                  "generation": 7,
+                  "current": "http://127.0.0.1:34905/app-b.mp4",
+                  "assigned": "http://127.0.0.1:34905/app-b.mp4",
+                  "attached": true,
+                  "sources": [],
+                  "srcObject": false,
+                  "preload": "metadata"
+                },
+                "visibility": "visible",
+                "inventory": [
+                  {
+                    "element": 1,
+                    "generation": 7,
+                    "current": "http://127.0.0.1:34905/app-b.mp4",
+                    "assigned": "http://127.0.0.1:34905/app-b.mp4",
+                    "attached": true,
+                    "sources": [],
+                    "srcObject": false,
+                    "preload": "metadata"
+                  }
+                ],
+                "costMs": 0
+              }
+            ],
+            "mutations": [
+              {
+                "at": 1796032845174.7,
+                "count": 1,
+                "recorded": 1,
+                "costMs": 0.09999999962747097
+              }
+            ],
+            "pointer": 1,
+            "down": {
+              "at": 1796032844946.1,
+              "x": 519.7999877929688,
+              "y": 270,
+              "type": "pointerdown",
+              "active": {
+                "element": 1,
+                "generation": 3,
+                "current": "http://127.0.0.1:34905/app-a.mp4",
+                "assigned": "http://127.0.0.1:34905/app-a.mp4",
+                "attached": true,
+                "sources": [],
+                "srcObject": false,
+                "preload": "metadata"
+              },
+              "visibility": "visible",
+              "inventory": [
+                {
+                  "element": 1,
+                  "generation": 3,
+                  "current": "http://127.0.0.1:34905/app-a.mp4",
+                  "assigned": "http://127.0.0.1:34905/app-a.mp4",
+                  "attached": true,
+                  "sources": [],
+                  "srcObject": false,
+                  "preload": "metadata"
+                }
+              ],
+              "costMs": 0.09999999962747097
+            },
+            "up": {
+              "at": 1796032848677.2,
+              "x": 597.2000122070312,
+              "y": 270,
+              "type": "pointerup",
+              "active": {
+                "element": 1,
+                "generation": 7,
+                "current": "http://127.0.0.1:34905/app-b.mp4",
+                "assigned": "http://127.0.0.1:34905/app-b.mp4",
+                "attached": true,
+                "sources": [],
+                "srcObject": false,
+                "preload": "metadata"
+              },
+              "visibility": "visible",
+              "inventory": [
+                {
+                  "element": 1,
+                  "generation": 7,
+                  "current": "http://127.0.0.1:34905/app-b.mp4",
+                  "assigned": "http://127.0.0.1:34905/app-b.mp4",
+                  "attached": true,
+                  "sources": [],
+                  "srcObject": false,
+                  "preload": "metadata"
+                }
+              ],
+              "costMs": 0
+            }
+          }
+        ]
+      },
+      "frames": [
+        {
+          "at": 1796032844802.6,
+          "mediaTime": 0,
+          "presentedFrames": 1,
+          "source": "http://127.0.0.1:34905/app-a.mp4"
+        },
+        {
+          "at": 1796032845569.2,
+          "mediaTime": 0,
+          "presentedFrames": 1,
+          "source": "http://127.0.0.1:34905/app-b.mp4"
+        }
+      ]
+    }
+  },
+  "trace": {
+    "completion": {
+      "dataLossOccurred": false
+    },
+    "events": 52202
+  },
+  "chromium": "156.0.8078.79",
+  "protocol": {
+    "protocolVersion": "1.3",
+    "product": "Chrome/156.0.8078.79",
+    "revision": "@a21ce95c24ce3964416f09ae1862f53f319eb4d0",
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36",
+    "jsVersion": "15.6.75.27"
+  }
+}

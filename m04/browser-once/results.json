@@ -1,0 +1,21 @@
+{
+  "version": "156.0.8078.79",
+  "preparation": {},
+  "runs": [
+    {
+      "kind": "baseline",
+      "phases": [
+        "login"
+      ],
+      "traffic": [],
+      "browserErrors": [],
+      "entryAsset": "/assets/index-DpiWheZ7.js",
+      "error": "AssertionError [ERR_ASSERTION]: 合成媒体未识别 S4-long.mp4\n    at createProject (file:///workspace/scratch/new-cut-m04-20261130/browser-m04.mjs:117:7)\n    at async run (file:///workspace/scratch/new-cut-m04-20261130/browser-m04.mjs:173:37)\n    at async file:///workspace/scratch/new-cut-m04-20261130/browser-m04.mjs:338:20",
+      "serverExit": {
+        "code": 0,
+        "signal": null
+      }
+    }
+  ],
+  "error": "Error: 两份合成工程未完成准备\n    at file:///workspace/scratch/new-cut-m04-20261130/browser-m04.mjs:339:39"
+}

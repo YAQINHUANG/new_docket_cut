@@ -1,0 +1,13 @@
+$ sha256sum -c --quiet SHA256SUMS and evidence/build-sha256.txt
+exit=0
+$ git -C candidate rev-parse HEAD HEAD^{tree}
+3d3016f72b848ba9f4b072937ddddee43472cc97
+cf59c832d19a12ef33174fd0dd89fcae56abcdb4
+exit=0
+$ node --check supplement/collect.mjs
+exit=0
+$ python3 supplement/seed.py
+合成项目及 2/50 片段已在 scratch 复制，原库只读
+exit=0
+$ timeout 120s node supplement/collect.mjs
+exit=0

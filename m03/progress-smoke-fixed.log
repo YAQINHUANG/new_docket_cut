@@ -1,0 +1,11 @@
+$ cc -std=gnu11 -Wall -Wextra -Werror -O2 -shared -fPIC -o progress-tap.so progress-tap.c -ldl
+exit=0
+$ mkdir tap-smoke-fixed
+exit=0
+$ ffmpeg with original -progress pipe:1 under progress-tap.so
+exit=0
+$ python3 read-progress.py tap-smoke-fixed/*.progress.bin
+exit=0
+$ python3 -c import\ json\,pathlib\;\ p=pathlib.Path\(\"tap-smoke-fixed\"\)\;\ d=json.loads\(\(p/\"groups.json\"\).read_text\(\)\)\[0\]\;\ g=d\[\"groups\"\]\;\ assert\ len\(g\)\ \>\ 2\ and\ g\[-1\]\[\"progress\"\]==\"end\"\ and\ all\(row\[\"pid\"\]==d\[\"pid\"\]\ for\ row\ in\ g\)\;\ assert\ \"\\n\".join\(line\ for\ row\ in\ g\ for\ line\ in\ row\[\"lines\"\]\)+\"\\n\"==\(p/\"original.stdout\"\).read_text\(\)\;\ print\(\[\(row\[\"frame\"\]\,row\[\"out_time_us\"\]\,row\[\"progress\"\]\)\ for\ row\ in\ g\]\)
+[(0, None, 'continue'), (0, None, 'continue'), (0, None, 'continue'), (12, 400000, 'continue'), (24, 1120000, 'continue'), (75, 2920000, 'end')]
+exit=0

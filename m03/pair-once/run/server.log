@@ -1,0 +1,11 @@
+2026/11/30 07:06:38 recovered stale status: exports=0 sources=0
+2026/11/30 07:06:38 listening on 127.0.0.1:4291
+2026/11/30 07:07:17 export cancel: eid=1 reason=user
+2026/11/30 07:07:17 export 1 cancelled (cancelCh closed)
+args: [-y -hide_banner -nostats -i /workspace/scratch/new-cut-m03-20261130/pair-once/run/data/export-staging/1-3565862539/source-5.mp4 -filter_complex color=c=black:s=3840x2160:r=25,trim=end_frame=1500[bg0];[0:v]trim=start=0:end=60,setpts=PTS-STARTPTS,fps=25:eof_action=pass,tpad=stop_mode=clone:stop=1500,trim=end_frame=1500,settb=expr=1/25,setpts=N,scale=3838:2158[fg0];[bg0][fg0]overlay=x=(W-w)/2+0*W:y=(H-h)/2+0*H:shortest=1[v0];anullsrc=channel_layout=stereo:sample_rate=48000,atrim=end_sample=2880000,asetpts=N/SR/TB[a0];[v0]concat=n=1:v=1:a=0,settb=expr=1/25,setpts=N[v];[a0]concat=n=1:v=0:a=1,asetpts=N/SR/TB[a] -map [v] -map [a] -c:v libx264 -b:v 35000k -r 25 -c:a aac -b:a 192k -max_muxing_queue_size 1024 -movflags +faststart /workspace/scratch/new-cut-m03-20261130/pair-once/run/data/export/1.mp4 -progress pipe:1]
+2026/11/30 07:07:20 export cancel: SIGKILL after 3s: os: process already finished (process may have exited cleanly)
+2026/11/30 07:07:51 export cancel: eid=2 reason=user
+2026/11/30 07:07:51 export 2 cancelled (cancelCh closed)
+args: [-y -hide_banner -nostats -i /workspace/scratch/new-cut-m03-20261130/pair-once/run/data/export-staging/2-1344263202/source-5.mp4 -filter_complex color=c=black:s=3840x2160:r=25,trim=end_frame=1500[bg0];[0:v]trim=start=0:end=60,setpts=PTS-STARTPTS,fps=25:eof_action=pass,tpad=stop_mode=clone:stop=1500,trim=end_frame=1500,settb=expr=1/25,setpts=N,scale=3838:2158[fg0];[bg0][fg0]overlay=x=(W-w)/2+0*W:y=(H-h)/2+0*H:shortest=1[v0];anullsrc=channel_layout=stereo:sample_rate=48000,atrim=end_sample=2880000,asetpts=N/SR/TB[a0];[v0]concat=n=1:v=1:a=0,settb=expr=1/25,setpts=N[v];[a0]concat=n=1:v=0:a=1,asetpts=N/SR/TB[a] -map [v] -map [a] -c:v libx264 -b:v 35000k -r 25 -c:a aac -b:a 192k -max_muxing_queue_size 1024 -movflags +faststart /workspace/scratch/new-cut-m03-20261130/pair-once/run/data/export/2.mp4 -progress pipe:1]
+2026/11/30 07:07:51 shutting down...
+2026/11/30 07:07:51 server stopped

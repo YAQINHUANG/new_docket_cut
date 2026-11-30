@@ -1,0 +1,11 @@
+2026/11/30 07:01:31 recovered stale status: exports=0 sources=0
+2026/11/30 07:01:31 listening on 127.0.0.1:4291
+2026/11/30 07:01:35 processing job 1 kind=import
+2026/11/30 07:01:54 processing job 2 kind=import
+2026/11/30 07:01:58 probeFileHandler: Probe "/workspace/scratch/new-cut-m03-20261130/prepared/media/s4-5.mp4": ffprobe: signal: killed
+2026/11/30 07:02:06 processing job 3 kind=import
+2026/11/30 07:02:34 processing job 4 kind=import
+2026/11/30 07:03:04 processing job 5 kind=import
+2026/11/30 07:03:26 probeFileHandler: Probe "/workspace/scratch/new-cut-m03-20261130/prepared/media/s4-5.mp4": ffprobe: signal: killed
+2026/11/30 07:04:09 shutting down...
+2026/11/30 07:04:09 server stopped

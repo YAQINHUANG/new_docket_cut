@@ -1,0 +1,567 @@
+{
+  "version": "156.0.8078.79",
+  "preparation": {
+    "boundary": {
+      "id": 1,
+      "sources": [
+        {
+          "id": 1,
+          "width": 1920,
+          "fps": 25
+        },
+        {
+          "id": 2,
+          "width": 1280,
+          "fps": 25
+        }
+      ]
+    },
+    "long": {
+      "id": 2,
+      "sources": [
+        {
+          "id": 3,
+          "width": 1920,
+          "fps": 25
+        }
+      ],
+      "clips": 50
+    }
+  },
+  "reversalOnly": true,
+  "runs": [
+    {
+      "kind": "baseline",
+      "phases": [
+        "login",
+        "long-ready-before-media",
+        "done"
+      ],
+      "traffic": [
+        {
+          "id": "11765.11",
+          "path": "/files/proxy/1_480.mp4",
+          "start": 1796028530237.945,
+          "range": "bytes=0-65535",
+          "response": 206,
+          "diskCache": false,
+          "serviceWorker": false,
+          "prefetchCache": false,
+          "headers": {
+            "Content-Range": "bytes 0-65535/595719"
+          },
+          "encodedBytes": 65788
+        },
+        {
+          "id": "11765.18",
+          "path": "/files/proxy/3_480.mp4",
+          "start": 1796028531179.878,
+          "range": "bytes=0-",
+          "response": 206,
+          "diskCache": false,
+          "serviceWorker": false,
+          "prefetchCache": false,
+          "headers": {
+            "Content-Range": "bytes 0-595718/595719"
+          },
+          "error": "net::ERR_ABORTED"
+        },
+        {
+          "id": "11765.20",
+          "path": "/api/projects/2/sources/3/waveform",
+          "start": 1796028532439.3699,
+          "response": 200,
+          "diskCache": false,
+          "serviceWorker": false,
+          "prefetchCache": false,
+          "headers": {},
+          "encodedBytes": 2342
+        },
+        {
+          "id": "11765.21",
+          "path": "/api/projects/2/sources/3/strip/strip_000.jpg",
+          "start": 1796028532445.005,
+          "response": 200,
+          "diskCache": false,
+          "serviceWorker": false,
+          "prefetchCache": false,
+          "headers": {},
+          "encodedBytes": 27823
+        },
+        {
+          "id": "11765.22",
+          "path": "/api/projects/2/sources/3/frame-strip/0",
+          "start": 1796028532445.341,
+          "response": 200,
+          "diskCache": false,
+          "serviceWorker": false,
+          "prefetchCache": false,
+          "headers": {
+            "Cache-Control": "private, no-store"
+          },
+          "encodedBytes": 16539
+        },
+        {
+          "id": "11765.23",
+          "path": "/api/projects/2/sources/3/frame-strip/1",
+          "start": 1796028532445.6711,
+          "response": 200,
+          "diskCache": false,
+          "serviceWorker": false,
+          "prefetchCache": false,
+          "headers": {
+            "Cache-Control": "private, no-store"
+          },
+          "encodedBytes": 16540
+        }
+      ],
+      "browserErrors": [],
+      "entryAsset": "/assets/index-DpiWheZ7.js",
+      "network": {
+        "ms": 476.90000000037253,
+        "bytes": 65536,
+        "status": 206,
+        "rtt": 250,
+        "downlink": 2.15,
+        "effectiveType": "4g"
+      },
+      "long": {
+        "total": 3000,
+        "intercepted": 1,
+        "before": 3.583333333333333,
+        "heapBefore": {
+          "usedSize": 4327852,
+          "totalSize": 5255168,
+          "embedderHeapUsedSize": 1241496,
+          "backingStorageSize": 368391
+        },
+        "cpuBefore": "usage_usec 1257427312\nuser_usec 1122706792\nsystem_usec 134720520\nnice_usec 0\nnr_periods 16149\nnr_throttled 1776\nthrottled_usec 107373399\nnr_bursts 0\nburst_usec 0\n",
+        "start": 1796028531797.0999,
+        "moves": [
+          3.7384296296296293,
+          3.438933333333333,
+          3.8186518518518513,
+          3.6314666666666664
+        ],
+        "end": 1796028533286.0999,
+        "cpuAfter": "usage_usec 1258869546\nuser_usec 1123626124\nsystem_usec 135243421\nnice_usec 0\nnr_periods 16164\nnr_throttled 1776\nthrottled_usec 107373399\nnr_bursts 0\nburst_usec 0\n",
+        "target": 3.6314666666666664,
+        "events": [
+          {
+            "type": "pointerdown",
+            "at": 1796028531260.9,
+            "x": 186.015625,
+            "pointer": 2
+          },
+          {
+            "type": "pointerdown",
+            "at": 1796028531275.5999,
+            "x": 262.015625,
+            "pointer": 3
+          },
+          {
+            "type": "pointerup",
+            "at": 1796028531377.8,
+            "x": 74.015625,
+            "pointer": 2
+          },
+          {
+            "type": "pointerup",
+            "at": 1796028531379.4,
+            "x": 374.015625,
+            "pointer": 3
+          },
+          {
+            "type": "pointerdown",
+            "at": 1796028531511.4,
+            "x": 186.015625,
+            "pointer": 4
+          },
+          {
+            "type": "pointerdown",
+            "at": 1796028531525.7,
+            "x": 262.015625,
+            "pointer": 5
+          },
+          {
+            "type": "pointerup",
+            "at": 1796028531626.8,
+            "x": 74.015625,
+            "pointer": 4
+          },
+          {
+            "type": "pointerup",
+            "at": 1796028531627.7,
+            "x": 374.015625,
+            "pointer": 5
+          },
+          {
+            "type": "pointerdown",
+            "at": 1796028531798.4,
+            "x": 224.015625,
+            "pointer": 1
+          },
+          {
+            "type": "seeked",
+            "at": 1796028532435.5,
+            "currentTime": 3.583333
+          },
+          {
+            "type": "loadeddata",
+            "at": 1796028532441.0999,
+            "currentTime": 3.583333
+          },
+          {
+            "type": "pointerup",
+            "at": 1796028533281,
+            "x": 179.015625,
+            "pointer": 1
+          },
+          {
+            "type": "seeked",
+            "at": 1796028533297.5999,
+            "currentTime": 3.631466
+          }
+        ],
+        "during": [
+          {
+            "id": "11765.20",
+            "path": "/api/projects/2/sources/3/waveform",
+            "start": 1796028532439.3699,
+            "response": 200,
+            "diskCache": false,
+            "serviceWorker": false,
+            "prefetchCache": false,
+            "headers": {},
+            "encodedBytes": 2342
+          },
+          {
+            "id": "11765.21",
+            "path": "/api/projects/2/sources/3/strip/strip_000.jpg",
+            "start": 1796028532445.005,
+            "response": 200,
+            "diskCache": false,
+            "serviceWorker": false,
+            "prefetchCache": false,
+            "headers": {},
+            "encodedBytes": 27823
+          },
+          {
+            "id": "11765.22",
+            "path": "/api/projects/2/sources/3/frame-strip/0",
+            "start": 1796028532445.341,
+            "response": 200,
+            "diskCache": false,
+            "serviceWorker": false,
+            "prefetchCache": false,
+            "headers": {
+              "Cache-Control": "private, no-store"
+            },
+            "encodedBytes": 16539
+          },
+          {
+            "id": "11765.23",
+            "path": "/api/projects/2/sources/3/frame-strip/1",
+            "start": 1796028532445.6711,
+            "response": 200,
+            "diskCache": false,
+            "serviceWorker": false,
+            "prefetchCache": false,
+            "headers": {
+              "Cache-Control": "private, no-store"
+            },
+            "encodedBytes": 16540
+          }
+        ],
+        "after": [],
+        "afterMedia": {
+          "time": 3.631466,
+          "readyState": 4,
+          "paused": true,
+          "path": "/files/proxy/3_480.mp4"
+        },
+        "heapAfter": {
+          "usedSize": 4540896,
+          "totalSize": 4993024,
+          "embedderHeapUsedSize": 1252704,
+          "backingStorageSize": 368430
+        },
+        "sweep": []
+      },
+      "traceComplete": {
+        "dataLossOccurred": false
+      },
+      "serverExit": {
+        "code": 0,
+        "signal": null
+      }
+    },
+    {
+      "kind": "candidate",
+      "phases": [
+        "login",
+        "long-ready-before-media",
+        "done"
+      ],
+      "traffic": [
+        {
+          "id": "11855.11",
+          "path": "/files/proxy/1_480.mp4",
+          "start": 1796028536441.0059,
+          "range": "bytes=0-65535",
+          "response": 206,
+          "diskCache": false,
+          "serviceWorker": false,
+          "prefetchCache": false,
+          "headers": {
+            "Content-Range": "bytes 0-65535/595719"
+          },
+          "encodedBytes": 65788
+        },
+        {
+          "id": "11855.18",
+          "path": "/files/proxy/3_480.mp4",
+          "start": 1796028537356.194,
+          "range": "bytes=0-",
+          "response": 206,
+          "diskCache": false,
+          "serviceWorker": false,
+          "prefetchCache": false,
+          "headers": {
+            "Content-Range": "bytes 0-595718/595719"
+          },
+          "error": "net::ERR_ABORTED"
+        },
+        {
+          "id": "11855.20",
+          "path": "/api/projects/2/sources/3/waveform",
+          "start": 1796028539369.691,
+          "response": 200,
+          "diskCache": false,
+          "serviceWorker": false,
+          "prefetchCache": false,
+          "headers": {},
+          "encodedBytes": 2342
+        },
+        {
+          "id": "11855.21",
+          "path": "/api/projects/2/sources/3/strip/strip_000.jpg",
+          "start": 1796028539372.363,
+          "response": 200,
+          "diskCache": false,
+          "serviceWorker": false,
+          "prefetchCache": false,
+          "headers": {},
+          "encodedBytes": 27823
+        },
+        {
+          "id": "11855.22",
+          "path": "/api/projects/2/sources/3/frame-strip/0",
+          "start": 1796028539372.551,
+          "response": 200,
+          "diskCache": false,
+          "serviceWorker": false,
+          "prefetchCache": false,
+          "headers": {
+            "Cache-Control": "private, no-store"
+          },
+          "encodedBytes": 16539
+        },
+        {
+          "id": "11855.23",
+          "path": "/api/projects/2/sources/3/frame-strip/1",
+          "start": 1796028539372.9292,
+          "response": 200,
+          "diskCache": false,
+          "serviceWorker": false,
+          "prefetchCache": false,
+          "headers": {
+            "Cache-Control": "private, no-store"
+          },
+          "encodedBytes": 16540
+        }
+      ],
+      "browserErrors": [],
+      "entryAsset": "/assets/index-8lFcnWjQ.js",
+      "network": {
+        "ms": 478,
+        "bytes": 65536,
+        "status": 206,
+        "rtt": 300,
+        "downlink": 2.55,
+        "effectiveType": "4g"
+      },
+      "long": {
+        "total": 3000,
+        "intercepted": 1,
+        "before": 3.583333333333333,
+        "heapBefore": {
+          "usedSize": 4326540,
+          "totalSize": 5255168,
+          "embedderHeapUsedSize": 1239840,
+          "backingStorageSize": 368569
+        },
+        "cpuBefore": "usage_usec 1261349851\nuser_usec 1125373450\nsystem_usec 135976401\nnice_usec 0\nnr_periods 16208\nnr_throttled 1776\nthrottled_usec 107373399\nnr_bursts 0\nburst_usec 0\n",
+        "start": 1796028537932.2,
+        "moves": [
+          3.7384296296296293,
+          3.438933333333333,
+          3.8186518518518513,
+          3.6314666666666664
+        ],
+        "end": 1796028539374.7,
+        "cpuAfter": "usage_usec 1261845984\nuser_usec 1125761604\nsystem_usec 136084379\nnice_usec 0\nnr_periods 16223\nnr_throttled 1776\nthrottled_usec 107373399\nnr_bursts 0\nburst_usec 0\n",
+        "target": 3.6314666666666664,
+        "events": [
+          {
+            "type": "pointerdown",
+            "at": 1796028537407.4001,
+            "x": 186.015625,
+            "pointer": 2
+          },
+          {
+            "type": "pointerdown",
+            "at": 1796028537428,
+            "x": 262.015625,
+            "pointer": 3
+          },
+          {
+            "type": "pointerup",
+            "at": 1796028537526.9001,
+            "x": 74.015625,
+            "pointer": 2
+          },
+          {
+            "type": "pointerup",
+            "at": 1796028537528.7,
+            "x": 374.015625,
+            "pointer": 3
+          },
+          {
+            "type": "pointerdown",
+            "at": 1796028537660.4001,
+            "x": 186.015625,
+            "pointer": 4
+          },
+          {
+            "type": "pointerdown",
+            "at": 1796028537676.1,
+            "x": 262.015625,
+            "pointer": 5
+          },
+          {
+            "type": "pointerup",
+            "at": 1796028537776.2,
+            "x": 74.015625,
+            "pointer": 4
+          },
+          {
+            "type": "pointerup",
+            "at": 1796028537777.3,
+            "x": 374.015625,
+            "pointer": 5
+          },
+          {
+            "type": "pointerdown",
+            "at": 1796028537933.1,
+            "x": 224.015625,
+            "pointer": 1
+          },
+          {
+            "type": "seeked",
+            "at": 1796028538550,
+            "currentTime": 3.583333
+          },
+          {
+            "type": "loadeddata",
+            "at": 1796028538552,
+            "currentTime": 3.583333
+          },
+          {
+            "type": "pointerup",
+            "at": 1796028539367.8,
+            "x": 179.015625,
+            "pointer": 1
+          },
+          {
+            "type": "seeked",
+            "at": 1796028539387.1,
+            "currentTime": 3.631466
+          }
+        ],
+        "during": [],
+        "after": [
+          {
+            "id": "11855.20",
+            "path": "/api/projects/2/sources/3/waveform",
+            "start": 1796028539369.691,
+            "response": 200,
+            "diskCache": false,
+            "serviceWorker": false,
+            "prefetchCache": false,
+            "headers": {},
+            "encodedBytes": 2342
+          },
+          {
+            "id": "11855.21",
+            "path": "/api/projects/2/sources/3/strip/strip_000.jpg",
+            "start": 1796028539372.363,
+            "response": 200,
+            "diskCache": false,
+            "serviceWorker": false,
+            "prefetchCache": false,
+            "headers": {},
+            "encodedBytes": 27823
+          },
+          {
+            "id": "11855.22",
+            "path": "/api/projects/2/sources/3/frame-strip/0",
+            "start": 1796028539372.551,
+            "response": 200,
+            "diskCache": false,
+            "serviceWorker": false,
+            "prefetchCache": false,
+            "headers": {
+              "Cache-Control": "private, no-store"
+            },
+            "encodedBytes": 16539
+          },
+          {
+            "id": "11855.23",
+            "path": "/api/projects/2/sources/3/frame-strip/1",
+            "start": 1796028539372.9292,
+            "response": 200,
+            "diskCache": false,
+            "serviceWorker": false,
+            "prefetchCache": false,
+            "headers": {
+              "Cache-Control": "private, no-store"
+            },
+            "encodedBytes": 16540
+          }
+        ],
+        "afterMedia": {
+          "time": 3.631466,
+          "readyState": 4,
+          "paused": true,
+          "path": "/files/proxy/3_480.mp4"
+        },
+        "heapAfter": {
+          "usedSize": 4526356,
+          "totalSize": 5255168,
+          "embedderHeapUsedSize": 1249000,
+          "backingStorageSize": 368600
+        },
+        "sweep": []
+      },
+      "traceComplete": {
+        "dataLossOccurred": false
+      },
+      "serverExit": {
+        "code": 0,
+        "signal": null
+      }
+    }
+  ],
+  "error": null
+}

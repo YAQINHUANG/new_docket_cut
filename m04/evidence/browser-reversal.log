@@ -1,0 +1,2 @@
+$ timeout 100s node browser-m04.mjs /workspace/scratch/new-cut-m04-20261130 browser-reversal reversal-only
+exit=0

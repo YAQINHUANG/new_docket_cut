@@ -1,0 +1,7 @@
+2026/11/30 08:46:18 recovered stale status: exports=0 sources=0
+2026/11/30 08:46:18 listening on 127.0.0.1:4374
+2026/11/30 08:46:19 processing job 1 kind=import
+2026/11/30 08:46:19 processing job 2 kind=import
+2026/11/30 08:46:32 processing job 3 kind=import
+2026/11/30 08:46:53 shutting down...
+2026/11/30 08:46:53 server stopped

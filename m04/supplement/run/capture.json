@@ -1,0 +1,1147 @@
+{
+  "port": 4384,
+  "serverPid": 14097,
+  "scenarioErrors": {},
+  "p05": {
+    "browserErrors": [],
+    "traffic": [
+      {
+        "id": "14207.17",
+        "path": "/api/projects/1/sources/1/strip/strip_000.jpg",
+        "urlOrigin": "http://127.0.0.1:4384",
+        "start": 1796029228109.555,
+        "method": "GET",
+        "redirect": false,
+        "status": 200,
+        "url": "http://127.0.0.1:4384/api/projects/1/sources/1/strip/strip_000.jpg",
+        "remote": "127.0.0.1",
+        "port": 4384,
+        "fromDisk": false,
+        "fromWorker": false,
+        "fromPrefetch": false,
+        "headers": {},
+        "bytes": 27823
+      },
+      {
+        "id": "14207.18",
+        "path": "/files/proxy/1.mp4",
+        "urlOrigin": "http://127.0.0.1:4384",
+        "start": 1796029228115.425,
+        "method": "GET",
+        "redirect": false,
+        "status": 206,
+        "url": "http://127.0.0.1:4384/files/proxy/1.mp4",
+        "remote": "127.0.0.1",
+        "port": 4384,
+        "fromDisk": false,
+        "fromWorker": false,
+        "fromPrefetch": false,
+        "headers": {
+          "content-range": "bytes 0-747669/747670"
+        },
+        "bytes": 747924
+      },
+      {
+        "id": "14207.19",
+        "path": "/api/projects/1/sources/1/waveform",
+        "urlOrigin": "http://127.0.0.1:4384",
+        "start": 1796029228120.389,
+        "method": "GET",
+        "redirect": false,
+        "status": 200,
+        "url": "http://127.0.0.1:4384/api/projects/1/sources/1/waveform",
+        "remote": "127.0.0.1",
+        "port": 4384,
+        "fromDisk": false,
+        "fromWorker": false,
+        "fromPrefetch": false,
+        "headers": {},
+        "bytes": 2342
+      },
+      {
+        "id": "14207.20",
+        "path": "/api/projects/1/sources/2/waveform",
+        "urlOrigin": "http://127.0.0.1:4384",
+        "start": 1796029228120.6912,
+        "method": "GET",
+        "redirect": false,
+        "status": 200,
+        "url": "http://127.0.0.1:4384/api/projects/1/sources/2/waveform",
+        "remote": "127.0.0.1",
+        "port": 4384,
+        "fromDisk": false,
+        "fromWorker": false,
+        "fromPrefetch": false,
+        "headers": {},
+        "bytes": 2351
+      },
+      {
+        "id": "14207.22",
+        "path": "/api/projects/1/sources/1/frame-strip/0",
+        "urlOrigin": "http://127.0.0.1:4384",
+        "start": 1796029228715.014,
+        "method": "GET",
+        "redirect": false,
+        "status": 200,
+        "url": "http://127.0.0.1:4384/api/projects/1/sources/1/frame-strip/0",
+        "remote": "127.0.0.1",
+        "port": 4384,
+        "fromDisk": false,
+        "fromWorker": false,
+        "fromPrefetch": false,
+        "headers": {
+          "cache-control": "private, no-store"
+        },
+        "bytes": 16539
+      },
+      {
+        "id": "14207.23",
+        "path": "/api/projects/1/sources/1/frame-strip/1",
+        "urlOrigin": "http://127.0.0.1:4384",
+        "start": 1796029228715.152,
+        "method": "GET",
+        "redirect": false,
+        "status": 200,
+        "url": "http://127.0.0.1:4384/api/projects/1/sources/1/frame-strip/1",
+        "remote": "127.0.0.1",
+        "port": 4384,
+        "fromDisk": false,
+        "fromWorker": false,
+        "fromPrefetch": false,
+        "headers": {
+          "cache-control": "private, no-store"
+        },
+        "bytes": 16540
+      },
+      {
+        "id": "14207.25",
+        "path": "/api/projects/1/sources/2/strip/strip_000.jpg",
+        "urlOrigin": "http://127.0.0.1:4384",
+        "start": 1796029228781.44,
+        "method": "GET",
+        "redirect": false,
+        "status": 200,
+        "url": "http://127.0.0.1:4384/api/projects/1/sources/2/strip/strip_000.jpg",
+        "remote": "127.0.0.1",
+        "port": 4384,
+        "fromDisk": false,
+        "fromWorker": false,
+        "fromPrefetch": false,
+        "headers": {},
+        "bytes": 10768
+      },
+      {
+        "id": "14207.26",
+        "path": "/api/projects/1/sources/2/frame-strip/0",
+        "urlOrigin": "http://127.0.0.1:4384",
+        "start": 1796029228781.555,
+        "method": "GET",
+        "redirect": false,
+        "status": 200,
+        "url": "http://127.0.0.1:4384/api/projects/1/sources/2/frame-strip/0",
+        "remote": "127.0.0.1",
+        "port": 4384,
+        "fromDisk": false,
+        "fromWorker": false,
+        "fromPrefetch": false,
+        "headers": {
+          "cache-control": "private, no-store"
+        },
+        "bytes": 5070
+      },
+      {
+        "id": "14207.27",
+        "path": "/api/projects/1/sources/2/frame-strip/1",
+        "urlOrigin": "http://127.0.0.1:4384",
+        "start": 1796029228781.617,
+        "method": "GET",
+        "redirect": false,
+        "status": 200,
+        "url": "http://127.0.0.1:4384/api/projects/1/sources/2/frame-strip/1",
+        "remote": "127.0.0.1",
+        "port": 4384,
+        "fromDisk": false,
+        "fromWorker": false,
+        "fromPrefetch": false,
+        "headers": {
+          "cache-control": "private, no-store"
+        },
+        "bytes": 4812
+      },
+      {
+        "id": "14207.28",
+        "path": "/files/proxy/2.mp4",
+        "urlOrigin": "http://127.0.0.1:4384",
+        "start": 1796029228783.7988,
+        "method": "GET",
+        "redirect": false,
+        "status": 206,
+        "url": "http://127.0.0.1:4384/files/proxy/2.mp4",
+        "remote": "127.0.0.1",
+        "port": 4384,
+        "fromDisk": false,
+        "fromWorker": false,
+        "fromPrefetch": false,
+        "headers": {
+          "content-range": "bytes 0-96461/96462"
+        },
+        "bytes": 96713
+      }
+    ],
+    "entryAsset": "/assets/index-8lFcnWjQ.js",
+    "center": 64,
+    "canvas": {
+      "records": [
+        {
+          "wall": 1796029228766.7,
+          "batch": 1,
+          "tiles": {},
+          "blit": [
+            215,
+            0,
+            430,
+            100,
+            0,
+            0,
+            430,
+            100
+          ],
+          "colors": {}
+        },
+        {
+          "wall": 1796029228781.3,
+          "batch": 2,
+          "tiles": {},
+          "blit": [
+            215,
+            0,
+            430,
+            100,
+            0,
+            0,
+            430,
+            100
+          ],
+          "colors": {}
+        },
+        {
+          "wall": 1796029228812.5999,
+          "batch": 3,
+          "tiles": {},
+          "blit": [
+            215,
+            0,
+            430,
+            100,
+            0,
+            0,
+            430,
+            100
+          ],
+          "colors": {}
+        },
+        {
+          "wall": 1796029228957.5,
+          "batch": 4,
+          "tiles": {},
+          "blit": [
+            215,
+            0,
+            430,
+            100,
+            0,
+            0,
+            430,
+            100
+          ],
+          "colors": {}
+        },
+        {
+          "wall": 1796029229176.0999,
+          "batch": 5,
+          "tiles": {},
+          "blit": [
+            215,
+            0,
+            430,
+            100,
+            0,
+            0,
+            430,
+            100
+          ],
+          "colors": {}
+        },
+        {
+          "wall": 1796029229325.4,
+          "batch": 6,
+          "tiles": {
+            "99": {
+              "path": "/api/projects/1/sources/2/frame-strip/0",
+              "tile": 99,
+              "sx": 864,
+              "sy": 486,
+              "sw": 96,
+              "sh": 54,
+              "dx": 392.6038781163402,
+              "dy": 20,
+              "dw": 37.396121883656505,
+              "dh": 60
+            }
+          },
+          "blit": [
+            215,
+            0,
+            430,
+            100,
+            0,
+            0,
+            430,
+            100
+          ],
+          "colors": {}
+        },
+        {
+          "wall": 1796029229470.8,
+          "batch": 7,
+          "tiles": {
+            "99": {
+              "path": "/api/projects/1/sources/2/frame-strip/0",
+              "tile": 99,
+              "sx": 864,
+              "sy": 486,
+              "sw": 96,
+              "sh": 54,
+              "dx": 392.6038781163402,
+              "dy": 20,
+              "dw": 37.396121883656505,
+              "dh": 60
+            },
+            "100": {
+              "path": "/api/projects/1/sources/2/frame-strip/1",
+              "tile": 0,
+              "sx": 0,
+              "sy": 0,
+              "sw": 96,
+              "sh": 54,
+              "dx": 429.9999999999968,
+              "dy": 20,
+              "dw": 37.396121883656505,
+              "dh": 60
+            }
+          },
+          "blit": [
+            215,
+            0,
+            430,
+            100,
+            0,
+            0,
+            430,
+            100
+          ],
+          "colors": {
+            "99": {
+              "x": 196,
+              "y": 50,
+              "rgb": [
+                0,
+                254,
+                0
+              ]
+            },
+            "100": {
+              "x": 234,
+              "y": 50,
+              "rgb": [
+                1,
+                0,
+                254
+              ]
+            }
+          }
+        }
+      ],
+      "pair": {
+        "wall": 1796029229470.8,
+        "batch": 7,
+        "tiles": {
+          "99": {
+            "path": "/api/projects/1/sources/2/frame-strip/0",
+            "tile": 99,
+            "sx": 864,
+            "sy": 486,
+            "sw": 96,
+            "sh": 54,
+            "dx": 392.6038781163402,
+            "dy": 20,
+            "dw": 37.396121883656505,
+            "dh": 60
+          },
+          "100": {
+            "path": "/api/projects/1/sources/2/frame-strip/1",
+            "tile": 0,
+            "sx": 0,
+            "sy": 0,
+            "sw": 96,
+            "sh": 54,
+            "dx": 429.9999999999968,
+            "dy": 20,
+            "dw": 37.396121883656505,
+            "dh": 60
+          }
+        },
+        "blit": [
+          215,
+          0,
+          430,
+          100,
+          0,
+          0,
+          430,
+          100
+        ],
+        "colors": {
+          "99": {
+            "x": 196,
+            "y": 50,
+            "rgb": [
+              0,
+              254,
+              0
+            ]
+          },
+          "100": {
+            "x": 234,
+            "y": 50,
+            "rgb": [
+              1,
+              0,
+              254
+            ]
+          }
+        }
+      }
+    }
+  },
+  "p04": {
+    "phases": [
+      {
+        "label": "pinch",
+        "expectedPage": 1,
+        "before": 4.55,
+        "errors": [],
+        "cpuBefore": {
+          "wall": 1796029232058,
+          "mono": "7548459461086",
+          "cpu": "usage_usec 1416584532\nuser_usec 1254545554\nsystem_usec 162038978\nnice_usec 0\nnr_periods 18295\nnr_throttled 1892\nthrottled_usec 116345850\nnr_bursts 0\nburst_usec 0\n",
+          "max": "400000 100000",
+          "set": "0-4",
+          "renderer": {
+            "14298": "379862588 30331658 610\n",
+            "14307": "24692867 8860482 45\n",
+            "14308": "441234140 49230780 1179\n"
+          }
+        },
+        "cpuAfter": {
+          "wall": 1796029232247,
+          "mono": "7548648338349",
+          "cpu": "usage_usec 1416681005\nuser_usec 1254619187\nsystem_usec 162061817\nnice_usec 0\nnr_periods 18297\nnr_throttled 1892\nthrottled_usec 116345850\nnr_bursts 0\nburst_usec 0\n",
+          "max": "400000 100000",
+          "set": "0-4",
+          "renderer": {
+            "14298": "379862588 30331658 610\n",
+            "14307": "24692867 8860482 45\n",
+            "14308": "465246524 50052967 1249\n"
+          }
+        },
+        "target": 4.55,
+        "final": {
+          "time": 4.55,
+          "ready": 4,
+          "seeking": false,
+          "paused": true,
+          "path": "/files/proxy/3_480.mp4",
+          "visibility": "visible",
+          "width": 854
+        },
+        "pageOrigin": {
+          "id": "14308.22",
+          "path": "/api/projects/2/sources/3/frame-strip/1",
+          "urlOrigin": "http://127.0.0.1:4384",
+          "start": 1796029232214.534,
+          "method": "GET",
+          "redirect": false,
+          "status": 200,
+          "url": "http://127.0.0.1:4384/api/projects/2/sources/3/frame-strip/1",
+          "remote": "127.0.0.1",
+          "port": 4384,
+          "fromDisk": false,
+          "fromWorker": false,
+          "fromPrefetch": false,
+          "headers": {
+            "cache-control": "private, no-store"
+          },
+          "bytes": 16540
+        }
+      },
+      {
+        "label": "reversal",
+        "expectedPage": 0,
+        "before": 4.55,
+        "errors": [],
+        "cpuBefore": {
+          "wall": 1796029232563,
+          "mono": "7548964278791",
+          "cpu": "usage_usec 1417034782\nuser_usec 1254846783\nsystem_usec 162187998\nnice_usec 0\nnr_periods 18300\nnr_throttled 1892\nthrottled_usec 116345850\nnr_bursts 0\nburst_usec 0\n",
+          "max": "400000 100000",
+          "set": "0-4",
+          "renderer": {
+            "14298": "379862588 30331658 610\n",
+            "14307": "24692867 8860482 45\n",
+            "14308": "483020408 50177469 1282\n"
+          }
+        },
+        "cpuAfter": {
+          "wall": 1796029233062,
+          "mono": "7549463520701",
+          "cpu": "usage_usec 1417262274\nuser_usec 1254996225\nsystem_usec 162266049\nnice_usec 0\nnr_periods 18305\nnr_throttled 1892\nthrottled_usec 116345850\nnr_bursts 0\nburst_usec 0\n",
+          "max": "400000 100000",
+          "set": "0-4",
+          "renderer": {
+            "14298": "379862588 30331658 610\n",
+            "14307": "24692867 8860482 45\n",
+            "14308": "559610458 53189239 1425\n"
+          }
+        },
+        "target": 4.34677037037037,
+        "final": {
+          "time": 4.34677,
+          "ready": 4,
+          "seeking": false,
+          "paused": true,
+          "path": "/files/proxy/3_480.mp4",
+          "visibility": "visible",
+          "width": 854
+        },
+        "pageOrigin": {
+          "id": "14308.23",
+          "path": "/api/projects/2/sources/3/frame-strip/0",
+          "urlOrigin": "http://127.0.0.1:4384",
+          "start": 1796029233032.093,
+          "method": "GET",
+          "redirect": false,
+          "status": 200,
+          "url": "http://127.0.0.1:4384/api/projects/2/sources/3/frame-strip/0",
+          "remote": "127.0.0.1",
+          "port": 4384,
+          "fromDisk": false,
+          "fromWorker": false,
+          "fromPrefetch": false,
+          "headers": {
+            "cache-control": "private, no-store"
+          },
+          "bytes": 16539
+        }
+      }
+    ],
+    "browserErrors": [],
+    "traffic": [
+      {
+        "id": "14308.11",
+        "path": "/files/proxy/1_480.mp4",
+        "urlOrigin": "http://127.0.0.1:4384",
+        "start": 1796029230043.677,
+        "method": "GET",
+        "redirect": false,
+        "status": 206,
+        "url": "http://127.0.0.1:4384/files/proxy/1_480.mp4",
+        "remote": "127.0.0.1",
+        "port": 4384,
+        "fromDisk": false,
+        "fromWorker": false,
+        "fromPrefetch": false,
+        "headers": {
+          "content-range": "bytes 0-65535/595719"
+        },
+        "bytes": 65788
+      },
+      {
+        "id": "14308.18",
+        "path": "/files/proxy/3_480.mp4",
+        "urlOrigin": "http://127.0.0.1:4384",
+        "start": 1796029230923.541,
+        "method": "GET",
+        "redirect": false,
+        "status": 206,
+        "url": "http://127.0.0.1:4384/files/proxy/3_480.mp4",
+        "remote": "127.0.0.1",
+        "port": 4384,
+        "fromDisk": false,
+        "fromWorker": false,
+        "fromPrefetch": false,
+        "headers": {
+          "content-range": "bytes 0-595718/595719"
+        },
+        "error": "net::ERR_ABORTED"
+      },
+      {
+        "id": "14308.20",
+        "path": "/api/projects/2/sources/3/waveform",
+        "urlOrigin": "http://127.0.0.1:4384",
+        "start": 1796029231524.543,
+        "method": "GET",
+        "redirect": false,
+        "status": 200,
+        "url": "http://127.0.0.1:4384/api/projects/2/sources/3/waveform",
+        "remote": "127.0.0.1",
+        "port": 4384,
+        "fromDisk": false,
+        "fromWorker": false,
+        "fromPrefetch": false,
+        "headers": {},
+        "bytes": 2342
+      },
+      {
+        "id": "14308.21",
+        "path": "/api/projects/2/sources/3/strip/strip_000.jpg",
+        "urlOrigin": "http://127.0.0.1:4384",
+        "start": 1796029231531.227,
+        "method": "GET",
+        "redirect": false,
+        "status": 200,
+        "url": "http://127.0.0.1:4384/api/projects/2/sources/3/strip/strip_000.jpg",
+        "remote": "127.0.0.1",
+        "port": 4384,
+        "fromDisk": false,
+        "fromWorker": false,
+        "fromPrefetch": false,
+        "headers": {},
+        "bytes": 27823
+      },
+      {
+        "id": "14308.22",
+        "path": "/api/projects/2/sources/3/frame-strip/1",
+        "urlOrigin": "http://127.0.0.1:4384",
+        "start": 1796029232214.534,
+        "method": "GET",
+        "redirect": false,
+        "status": 200,
+        "url": "http://127.0.0.1:4384/api/projects/2/sources/3/frame-strip/1",
+        "remote": "127.0.0.1",
+        "port": 4384,
+        "fromDisk": false,
+        "fromWorker": false,
+        "fromPrefetch": false,
+        "headers": {
+          "cache-control": "private, no-store"
+        },
+        "bytes": 16540
+      },
+      {
+        "id": "14308.23",
+        "path": "/api/projects/2/sources/3/frame-strip/0",
+        "urlOrigin": "http://127.0.0.1:4384",
+        "start": 1796029233032.093,
+        "method": "GET",
+        "redirect": false,
+        "status": 200,
+        "url": "http://127.0.0.1:4384/api/projects/2/sources/3/frame-strip/0",
+        "remote": "127.0.0.1",
+        "port": 4384,
+        "fromDisk": false,
+        "fromWorker": false,
+        "fromPrefetch": false,
+        "headers": {
+          "cache-control": "private, no-store"
+        },
+        "bytes": 16539
+      }
+    ],
+    "entryAsset": "/assets/index-8lFcnWjQ.js",
+    "profile": {
+      "offline": false,
+      "latency": 260,
+      "downloadThroughput": 307200,
+      "uploadThroughput": 163840,
+      "connectionType": "cellular3g"
+    },
+    "calibration": {
+      "status": 206,
+      "bytes": 65536,
+      "ms": 475.29999999981374,
+      "range": "bytes 0-65535/595719",
+      "rtt": 300,
+      "downlink": 2.5
+    },
+    "total": 3000,
+    "prepared": {
+      "center": 4.55,
+      "viewport": {
+        "x": 9.015625,
+        "y": 418.09375,
+        "width": 430,
+        "height": 100
+      },
+      "state": {
+        "time": 4.55,
+        "ready": 4,
+        "seeking": false,
+        "paused": true,
+        "path": "/files/proxy/3_480.mp4",
+        "visibility": "visible",
+        "width": 854
+      }
+    },
+    "events": [
+      {
+        "label": "pinch",
+        "type": "pointerdown",
+        "at": 1796029232073.0999,
+        "x": 186.015625,
+        "y": 453.09375,
+        "id": 4,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "pinch",
+        "type": "pointerdown",
+        "at": 1796029232081.7998,
+        "x": 262.015625,
+        "y": 453.09375,
+        "id": 5,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "pinch",
+        "type": "pointermove",
+        "at": 1796029232114,
+        "x": 281.015625,
+        "y": 453.09375,
+        "id": 5,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "pinch",
+        "type": "pointermove",
+        "at": 1796029232114.2,
+        "x": 167.015625,
+        "y": 453.09375,
+        "id": 4,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "pinch",
+        "type": "pointermove",
+        "at": 1796029232147.2998,
+        "x": 300.015625,
+        "y": 453.09375,
+        "id": 5,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "pinch",
+        "type": "pointermove",
+        "at": 1796029232147.5,
+        "x": 148.015625,
+        "y": 453.09375,
+        "id": 4,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "pinch",
+        "type": "pointermove",
+        "at": 1796029232163.7998,
+        "x": 324.015625,
+        "y": 453.09375,
+        "id": 5,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "pinch",
+        "type": "pointermove",
+        "at": 1796029232164,
+        "x": 124.015625,
+        "y": 453.09375,
+        "id": 4,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "pinch",
+        "type": "pointermove",
+        "at": 1796029232180.5,
+        "x": 344.015625,
+        "y": 453.09375,
+        "id": 5,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "pinch",
+        "type": "pointermove",
+        "at": 1796029232180.5999,
+        "x": 104.015625,
+        "y": 453.09375,
+        "id": 4,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "pinch",
+        "type": "pointermove",
+        "at": 1796029232197.2,
+        "x": 374.015625,
+        "y": 453.09375,
+        "id": 5,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "pinch",
+        "type": "pointermove",
+        "at": 1796029232197.4,
+        "x": 74.015625,
+        "y": 453.09375,
+        "id": 4,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "pinch",
+        "type": "pointerup",
+        "at": 1796029232199.2,
+        "x": 74.015625,
+        "y": 453.09375,
+        "id": 4,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "pinch",
+        "type": "pointerup",
+        "at": 1796029232200.7,
+        "x": 374.015625,
+        "y": 453.09375,
+        "id": 5,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointerdown",
+        "at": 1796029232581.4,
+        "x": 224.015625,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232614.0999,
+        "x": 248.1822967529297,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232647.4,
+        "x": 272.3489685058594,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232664.0999,
+        "x": 296.515625,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232680.5,
+        "x": 320.6822814941406,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232697.2,
+        "x": 344.8489685058594,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232714.0999,
+        "x": 369.015625,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232730.5999,
+        "x": 322.3489685058594,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232747.2,
+        "x": 275.6822814941406,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232764,
+        "x": 229.015625,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232780.5,
+        "x": 182.3489532470703,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232797.2,
+        "x": 135.6822967529297,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232813.9,
+        "x": 89.015625,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232830.5999,
+        "x": 144.515625,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232847.2,
+        "x": 200.015625,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232863.7998,
+        "x": 255.515625,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232880.5999,
+        "x": 311.015625,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232897.2998,
+        "x": 366.515625,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232913.7998,
+        "x": 422.015625,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232930.7,
+        "x": 420.6822814941406,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232947.2,
+        "x": 419.3489685058594,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232963.9,
+        "x": 418.015625,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232980.5999,
+        "x": 416.6822814941406,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029232997.0999,
+        "x": 415.3489685058594,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointermove",
+        "at": 1796029233013.7998,
+        "x": 414.015625,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      },
+      {
+        "label": "reversal",
+        "type": "pointerup",
+        "at": 1796029233016,
+        "x": 414.015625,
+        "y": 432.09375,
+        "id": 6,
+        "input": "touch",
+        "trusted": true,
+        "visibility": "visible"
+      }
+    ],
+    "traceComplete": {
+      "dataLossOccurred": false
+    }
+  },
+  "chromium": "156.0.8078.79",
+  "serverExit": {
+    "code": 0,
+    "signal": null
+  }
+}

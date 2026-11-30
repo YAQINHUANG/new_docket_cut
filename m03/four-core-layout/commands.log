@@ -1,0 +1,31 @@
+$ findmnt -n -o FSTYPE\,OPTIONS /sys/fs/cgroup
+cgroup2 ro,nosuid,nodev,noexec,relatime,nsdelegate
+exit=0
+$ lscpu -e=CPU\,CORE\,SOCKET\,NODE\,ONLINE
+CPU CORE SOCKET NODE ONLINE
+  0    0      0    0    yes
+  1    1      0    0    yes
+  2    2      0    0    yes
+  3    3      0    0    yes
+  4    4      0    0    yes
+exit=0
+$ sha256sum -c --quiet SHA256SUMS
+exit=0
+$ sha256sum -c --quiet frozen-harness.sha256
+exit=0
+$ node --input-type=module -e import\ \{\ plan\ \}\ from\ \"./harness/web/scripts/s4-cache-acceptance/m03-pair.mjs\"\;\ console.log\(JSON.stringify\(\{minCores:plan.minCores\,maxCores:plan.maxCores\,maxRelativeSlope:plan.maxRelativeSlope\}\)\)\;
+{"minCores":2.7,"maxCores":3.3,"maxRelativeSlope":0.1}
+exit=0
+$ timeout 12s python3 four-core-layout/probe.py > four-core-layout/layout.json
+exit=0
+$ git -C product rev-parse HEAD HEAD\^\{tree\}
+a119c1ae15c1ce794a3daf3c3a7ddf0755c42100
+891f49c8603ac21acebcdc580d0d49903974a493
+exit=0
+$ git -C evidence rev-parse HEAD HEAD\^\{tree\}
+5a8b546e8213e5dd954882b7c1bceb9bba27099c
+df3fdcc089ec6581911feaba87dbbae6219284b8
+exit=0
+$ git -C /workspace/new_docket_cut status --short --branch
+## work
+exit=0

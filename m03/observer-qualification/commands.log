@@ -1,0 +1,20 @@
+$ sha256sum -c --quiet SHA256SUMS
+exit=0
+$ git -C evidence rev-parse HEAD HEAD\^\{tree\}
+5a8b546e8213e5dd954882b7c1bceb9bba27099c
+df3fdcc089ec6581911feaba87dbbae6219284b8
+exit=0
+$ git -C source.git show -s --format=%H\ %T cf0266486cb2ca10eb4c1ff3d175a251ea835fe4
+cf0266486cb2ca10eb4c1ff3d175a251ea835fe4 25a85a3e72ff66914dd7d821617c538b65846ed3
+exit=0
+$ node --check observer-qualification/collect.mjs
+exit=0
+$ node --check observer-qualification/qualify.mjs
+exit=0
+$ sha256sum prepared/data/proxy/1-import-1796022095626237508-1_480.mp4
+29ff57c06f77b1d6ecd57685968c76a0055dd0fcb630533077bdef1e59df2d2f  prepared/data/proxy/1-import-1796022095626237508-1_480.mp4
+exit=0
+$ mkdir observer-qualification/attempt-once
+exit=0
+$ timeout 45s node observer-qualification/collect.mjs prepared/data/proxy/1-import-1796022095626237508-1_480.mp4
+exit=0

@@ -1,0 +1,204 @@
+{
+  "layout": {
+    "requestedAffinitiesSetAndReadBack": {
+      "chromium": [
+        0
+      ],
+      "A": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "B": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    "availableCpus": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "cpuMax": [
+      "400000",
+      "100000"
+    ],
+    "cgroupPath": "0::/",
+    "cgroupReadonly": true,
+    "browserEncoderOverlap": {
+      "A": [
+        0
+      ],
+      "B": []
+    },
+    "freeOfBrowserAndEitherEncoder": [],
+    "fixedCollectorChoices": {
+      "0": [
+        "A"
+      ],
+      "1": [
+        "A",
+        "B"
+      ],
+      "2": [
+        "A",
+        "B"
+      ],
+      "3": [
+        "A",
+        "B"
+      ],
+      "4": [
+        "B"
+      ]
+    },
+    "frozenProductGate": {
+      "ffmpegCoreEquivalents": [
+        2.7,
+        3.3
+      ],
+      "maxRelativeProgressSlope": 0.1,
+      "windowSeconds": 8,
+      "requirePositiveFrameAndOutTimeUs": true
+    }
+  },
+  "quotaBoundaryProbe": {
+    "cpu0Only": {
+      "pidsByCpu": {
+        "0": 6849
+      },
+      "elapsedNs": 1500115608,
+      "schedstatBefore": {
+        "0": [
+          354404,
+          0,
+          2
+        ]
+      },
+      "schedstatAfter": {
+        "0": [
+          1496225145,
+          2549859,
+          13
+        ]
+      },
+      "cpu0CoreEquivalents": 0.9971703067567843,
+      "cgroupBefore": {
+        "usage_usec": 906045702,
+        "user_usec": 835742044,
+        "system_usec": 70303657,
+        "nice_usec": 0,
+        "nr_periods": 5153,
+        "nr_throttled": 1303,
+        "throttled_usec": 76649946,
+        "nr_bursts": 0,
+        "burst_usec": 0
+      },
+      "cgroupAfter": {
+        "usage_usec": 907543276,
+        "user_usec": 837238891,
+        "system_usec": 70304384,
+        "nice_usec": 0,
+        "nr_periods": 5168,
+        "nr_throttled": 1303,
+        "throttled_usec": 76649946,
+        "nr_bursts": 0,
+        "burst_usec": 0
+      },
+      "throttledPeriods": 0
+    },
+    "allFivePinned": {
+      "pidsByCpu": {
+        "0": 6850,
+        "1": 6851,
+        "2": 6852,
+        "3": 6853,
+        "4": 6854
+      },
+      "elapsedNs": 1502678589,
+      "schedstatBefore": {
+        "0": [
+          1157902,
+          95586,
+          3
+        ],
+        "1": [
+          634364,
+          0,
+          4
+        ],
+        "2": [
+          426051,
+          0,
+          2
+        ],
+        "3": [
+          303056,
+          0,
+          1
+        ],
+        "4": [
+          308854,
+          0,
+          2
+        ]
+      },
+      "schedstatAfter": {
+        "0": [
+          1245159193,
+          258561741,
+          25
+        ],
+        "1": [
+          1212289187,
+          290836861,
+          45
+        ],
+        "2": [
+          1228261021,
+          274636009,
+          25
+        ],
+        "3": [
+          1235657247,
+          267096817,
+          38
+        ],
+        "4": [
+          1217585574,
+          285271481,
+          24
+        ]
+      },
+      "cpu0CoreEquivalents": 0.827855870248245,
+      "cgroupBefore": {
+        "usage_usec": 907551282,
+        "user_usec": 837242467,
+        "system_usec": 70308814,
+        "nice_usec": 0,
+        "nr_periods": 5168,
+        "nr_throttled": 1303,
+        "throttled_usec": 76649946,
+        "nr_bursts": 0,
+        "burst_usec": 0
+      },
+      "cgroupAfter": {
+        "usage_usec": 913690001,
+        "user_usec": 843381186,
+        "system_usec": 70308814,
+        "nice_usec": 0,
+        "nr_periods": 5183,
+        "nr_throttled": 1317,
+        "throttled_usec": 78017515,
+        "nr_bursts": 0,
+        "burst_usec": 0
+      },
+      "throttledPeriods": 14
+    }
+  }
+}
