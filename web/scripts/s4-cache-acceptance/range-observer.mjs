@@ -1,4 +1,4 @@
-export function installRangeObserver() {
+export function installRangeObserver({ nativeAudit = false } = {}) {
   const selector = 'video[data-testid="preview-media"]';
   const clock = () => performance.timeOrigin + performance.now();
   const tracked = new Map();
@@ -11,7 +11,9 @@ export function installRangeObserver() {
     if (!video) return null;
     if (!tracked.has(video)) tracked.set(video, { element: tracked.size + 1, generation: 0 });
     return { ...tracked.get(video), current: video.currentSrc || null,
-      assigned: video.hasAttribute('src') ? video.src : null, attached: video.isConnected };
+      assigned: video.hasAttribute('src') ? video.src : null, attached: video.isConnected,
+      ...(nativeAudit && { sources: Array.from(video.querySelectorAll('source'), node => node.src),
+        srcObject: Boolean(video.srcObject), preload: video.preload }) };
   }
   function record(kind, type, video, extra = {}) {
     const now = performance.now();
@@ -24,7 +26,7 @@ export function installRangeObserver() {
     tracked.get(video).generation++;
   }
   window.s4RangeOperation = (video, type, target) => {
-    if (type === 'load') generation(video);
+    if (['load', 'src', 'srcObject', 'source child'].includes(type)) generation(video);
     record('app', type, video, { target });
   };
   const nativeFastSeek = HTMLMediaElement.prototype.fastSeek;
@@ -33,6 +35,23 @@ export function installRangeObserver() {
       if (this instanceof HTMLVideoElement) window.s4RangeOperation(this, 'fastSeek', time);
       return nativeFastSeek.call(this, time);
     };
+  }
+  if (nativeAudit) {
+    const prototype = HTMLMediaElement.prototype;
+    for (const name of ['currentTime', 'src', 'srcObject', 'preload']) {
+      const descriptor = Object.getOwnPropertyDescriptor(prototype, name);
+      Object.defineProperty(prototype, name, { ...descriptor, set(value) {
+        if (this instanceof HTMLVideoElement) window.s4RangeOperation(this, name, name === 'srcObject' ? Boolean(value) : value);
+        return descriptor.set.call(this, value);
+      } });
+    }
+    for (const name of ['load', 'play', 'pause']) {
+      const method = prototype[name];
+      prototype[name] = function () {
+        if (this instanceof HTMLVideoElement) window.s4RangeOperation(this, name);
+        return method.call(this);
+      };
+    }
   }
   for (const type of ['emptied', 'loadstart', 'loadedmetadata', 'loadeddata', 'seeking', 'seeked',
     'progress', 'suspend', 'abort', 'error']) {
@@ -57,6 +76,13 @@ export function installRangeObserver() {
           record('app', 'src', video, { oldValue, value: target.getAttribute('src') });
         }
       }
+      if (nativeAudit && attributeName === 'preload' && target instanceof HTMLVideoElement) {
+        record('app', 'preload attribute', target, { oldValue });
+      }
+      if (nativeAudit && target instanceof Element && [...addedNodes, ...removedNodes].some(node => node.nodeName === 'SOURCE')) {
+        const video = target.closest('video');
+        if (video) window.s4RangeOperation(video, 'source child');
+      }
       for (const node of addedNodes) {
         for (const video of watchedVideos(node)) record('app', 'insert', video);
       }
@@ -74,7 +100,7 @@ export function installRangeObserver() {
         recorded: events.length - before, costMs: performance.now() - now });
     }
   }).observe(document, { childList: true, subtree: true, attributes: true, attributeOldValue: true,
-    attributeFilter: ['src', 'data-testid'] });
+    attributeFilter: nativeAudit ? ['src', 'data-testid', 'preload'] : ['src', 'data-testid'] });
   for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
     document.addEventListener(type, e => {
       if (!gesture || gesture.up || (type !== 'pointerdown' && gesture.pointer !== e.pointerId)) return;
@@ -83,6 +109,10 @@ export function installRangeObserver() {
       if (type === 'pointerdown' || type === 'pointerup' || type === 'pointercancel') {
         point.active = snapshot(document.querySelector(selector));
         point.visibility = document.visibilityState;
+        if (nativeAudit) {
+          for (const video of document.querySelectorAll('video')) snapshot(video);
+          point.inventory = Array.from(tracked.keys(), snapshot);
+        }
       }
       if (type === 'pointerdown') {
         gesture.pointer = e.pointerId;

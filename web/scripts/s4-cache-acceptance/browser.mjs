@@ -7,12 +7,17 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { installPlaybackObserver } from './playback-observer.mjs';
 import { installRangeObserver } from './range-observer.mjs';
+import { activeBackendNode, captureNativeMedia, continuationTrace, holdMs, startProductObserver,
+  weakNetwork } from './continuation-probe.mjs';
 import { prepareExposure } from './frame-exposure.mjs';
 import { findSyntheticEncoder, encoderSnapshot, restrictEncoder, clockTicksPerSecond } from './export-cpu-probe.mjs';
 const exec = promisify(execFile);
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
-const origin = process.env.S4_CACHE_ORIGIN;
+const nativeContinuation = process.env.S4_CACHE_MODE === 'm03-native-continuation';
+const nativeTrace = nativeContinuation && continuationTrace();
+const gateway = nativeContinuation && await startProductObserver(process.env.S4_CACHE_ORIGIN, nativeTrace.server);
+const origin = gateway ? gateway.origin : process.env.S4_CACHE_ORIGIN;
 const root = process.env.S4_CACHE_OUT;
 assert.equal(new URL(origin).hostname, '127.0.0.1');
 const deadlineMs = 5000;
@@ -22,7 +27,7 @@ const feedbackCheck = process.env.S4_CACHE_MODE === 'm03-feedback-check';
 const cpuDiagnostic = process.env.S4_CACHE_MODE === 'm03-export-cpu';
 const rangePolicy = process.env.S4_CACHE_MODE === 'm03-range-policy';
 const rangeRecheck = rangePolicy && process.env.S4_RANGE_RECHECK === 'midline';
-const continuity = process.env.S4_CACHE_MODE === 'm03-continuity' || cpuDiagnostic || rangePolicy;
+const continuity = process.env.S4_CACHE_MODE === 'm03-continuity' || cpuDiagnostic || rangePolicy || nativeContinuation;
 const defaultWorker = continuity && !cpuDiagnostic && process.env.S4_CACHE_WORKER === 'default';
 const rangePlan = [
   { name: 'slider-same', surface: 'slider', anchor: [1, 150], target: [1, 477] },
@@ -37,8 +42,7 @@ const cpuPlan = { arms: ['inherited', 'one-cpu', 'one-cpu', 'inherited'], encode
   settleMs: 4000, exposureIntervalMs: 400, exposureMaxCostMs: 35, minimumCpuDifference: 1 };
 const midline = process.env.S4_CACHE_MODE === 'm03-midline' || feedbackCheck;
 const m03 = process.env.S4_CACHE_MODE === 'm03' || midline || continuity;
-const profile = { offline: false, latency: 260, downloadThroughput: 300 * 1024,
-  uploadThroughput: 160 * 1024, connectionType: 'cellular3g' };
+const profile = weakNetwork;
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN || '/usr/bin/chromium',
   args: ['--no-sandbox', '--disable-dev-shm-usage'] });
 const context = await browser.newContext({ viewport: { width: 1050, height: midline || continuity ? 1140 : 920 },
@@ -47,12 +51,15 @@ const page = await context.newPage();
 page.setDefaultTimeout(8000);
 const cdp = await context.newCDPSession(page);
 await cdp.send('Network.enable');
+if (nativeContinuation) await captureNativeMedia(cdp, origin, nativeTrace);
 const raw = { browser: browser.version(), profile, deadlineMs, requests: [], rows: [], playback: [], jobs: [],
   fixture: [], screenshots: [], errors: [], editorRequests: [], guards: [] };
 if (m03) Object.assign(raw, { mode: 'm03', gesture: midline ? 'midline' : 'progress-slider', timelineRequests: [] });
 if (continuity) Object.assign(raw, { measurement: 'foreground-continuity', playbackBudget,
   workerMode: defaultWorker ? 'default' : 'blocked', gesture: 'both' });
 if (cpuDiagnostic) Object.assign(raw, { cpuPlan, gesture: 'none-during-measurement' });
+if (nativeContinuation) Object.assign(raw, { measurement: 'native-continuation', native: nativeTrace, holdMs,
+  gesture: 'one-same-source-progress-slider' });
 if (rangePolicy) Object.assign(raw, { measurement: 'range-policy', quietAfterReleaseMs: 400,
   rangePlan: rangeRecheck ? rangePlan.filter(gesture => gesture.surface === 'midline') : rangePlan,
   pointerHoldMs: 200, midlineFirstHoldMs: 390 });
@@ -105,8 +112,8 @@ cdp.on('Network.loadingFailed', event => {
 page.on('pageerror', error => raw.errors.push(String(error)));
 
 if (continuity) await page.addInitScript(installPlaybackObserver);
-if (rangePolicy) await page.addInitScript(installRangeObserver);
-await page.addInitScript(({ m03, feedbackCheck, continuity }) => {
+if (rangePolicy || nativeContinuation) await page.addInitScript(installRangeObserver, { nativeAudit: nativeContinuation });
+await page.addInitScript(({ m03, feedbackCheck, continuity, nativeContinuation }) => {
   let action;
   let newest;
   const seen = new WeakSet();
@@ -130,7 +137,7 @@ await page.addInitScript(({ m03, feedbackCheck, continuity }) => {
     set(value) {
       if (this instanceof HTMLVideoElement) {
         event('currentTime write', this, { target: value });
-        window.s4RangeOperation?.(this, 'currentTime', value);
+        if (!nativeContinuation) window.s4RangeOperation?.(this, 'currentTime', value);
       }
       mediaTime.set.call(this, value);
     },
@@ -142,7 +149,7 @@ await page.addInitScript(({ m03, feedbackCheck, continuity }) => {
       if (this instanceof HTMLVideoElement) {
         event('media.load()', this);
         window.s4ContinuityLoad?.(this);
-        window.s4RangeOperation?.(this, 'load');
+        if (!nativeContinuation) window.s4RangeOperation?.(this, 'load');
       }
       return load.call(this);
     };
@@ -291,7 +298,7 @@ await page.addInitScript(({ m03, feedbackCheck, continuity }) => {
       ...(m03 ? { pageVisibility: document.visibilityState, readyState: video.readyState,
         presented: newest?.video === video ? newest.pts : null } : {}) };
   };
-}, { m03, feedbackCheck, continuity });
+}, { m03, feedbackCheck, continuity, nativeContinuation });
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(fn, timeout = 8000) {
@@ -635,6 +642,41 @@ async function checkRangePolicy(spec) {
   }
 }
 
+async function checkNativeContinuation(spec) {
+  assert(defaultWorker, 'this diagnostic requires the default Worker');
+  await calibrateContinuity();
+  assert.equal(raw.mediaCalibration.status, 206);
+  assert.equal(raw.mediaCalibration.bytes, 65536);
+  assert(raw.mediaCalibration.ms >= 400);
+  assert.equal(raw.workerCalibration, raw.workerStartup);
+  const path = run.entries[0].pathname;
+  nativeTrace.path = path;
+  await open(page, runName);
+  await page.waitForFunction(path => {
+    const video = document.querySelector('[data-testid="preview-media"]');
+    const playback = window.s4Playback();
+    return video?.currentSrc.endsWith(path) && video.paused && !video.seeking && playback?.visible &&
+      playback.readyState >= 2 && playback.presented === 0;
+  }, path, { timeout: 12000 });
+  await sleep(500);
+  const start = Number(await slider.getAttribute('aria-valuenow'));
+  assert(start >= 0 && start < 1);
+  const a = await xAt(start);
+  const b = await xAt(timeAt(1, 477));
+  nativeTrace.backend.before = await activeBackendNode(cdp);
+  await observe(spec(1, 477, { kind: 'native-continuation', load: 'idle' }), async () => {
+    await page.mouse.move(a.x, a.y);
+    await page.evaluate(() => window.s4RangeArm('product'));
+    await page.mouse.down();
+    await page.mouse.move(b.x, b.y, { steps: 5 });
+    await sleep(holdMs);
+    await page.mouse.up();
+  });
+  nativeTrace.backend.after = await activeBackendNode(cdp);
+  await sleep(400);
+  nativeTrace.workerAfter = await workerIdentity();
+}
+
 async function checkExportCpu(spec) {
   await calibrateContinuity();
   const server = Number(process.env.S4_CACHE_SERVER_PID);
@@ -758,7 +800,7 @@ try {
   await page.getByPlaceholder('用户名').fill('s3');
   await page.getByPlaceholder('密码').fill('s3-local-test');
   await page.getByRole('button', { name: '登录', exact: true }).click();
-  const prepareProject = (cpuDiagnostic || rangePolicy) && process.env.S4_CACHE_SEEDED_FROM ? reuseSetup : setup;
+  const prepareProject = (cpuDiagnostic || rangePolicy || nativeContinuation) && process.env.S4_CACHE_SEEDED_FROM ? reuseSetup : setup;
   if (prepareProject === reuseSetup) {
     await page.getByPlaceholder('新项目名').waitFor();
     raw.fixturePreparation = 'copy-of-ready-synthetic-projects';
@@ -766,7 +808,7 @@ try {
   run = await prepareProject(runName, [1, 2, 3, 4]);
   load = feedbackCheck ? run : await prepareProject(loadName, [5]);
   raw.fixture = run.entries;
-  if (!feedbackCheck && !rangePolicy) {
+  if (!feedbackCheck && !rangePolicy && !nativeContinuation) {
     worker = await context.newPage();
     await worker.goto(origin);
     await open(worker, loadName);
@@ -785,7 +827,8 @@ try {
   assert.equal(data.bytes, 65536);
   const spec = (ident, frame, extra) => ({ event: 'pointerup', ident, frame, pathname: run.entries[ident - 1].pathname, ...extra });
   const scrub = midline ? dragMidline : drag;
-  if (rangePolicy) await checkRangePolicy(spec);
+  if (nativeContinuation) await checkNativeContinuation(spec);
+  else if (rangePolicy) await checkRangePolicy(spec);
   else if (cpuDiagnostic) await checkExportCpu(spec);
   else if (continuity) await checkContinuity(spec);
   if (feedbackCheck) {
@@ -889,6 +932,14 @@ try {
   process.exitCode = 1;
 } finally {
   if (rangePolicy) raw.rangeTrace = await page.evaluate(() => window.s4RangeEvidence()).catch(() => raw.rangeTrace);
-  await checkpoint();
+  if (nativeContinuation) {
+    nativeTrace.dom = await page.evaluate(() => window.s4RangeEvidence()).catch(() => null);
+  } else {
+    await checkpoint();
+  }
   await browser.close();
+  if (gateway) {
+    await gateway.close();
+    await checkpoint();
+  }
 }

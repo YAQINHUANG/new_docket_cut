@@ -11,7 +11,7 @@ cd "$run"
 mkdir data web
 if [[ -n "${S4_CACHE_SEEDED_FROM:-}" ]]; then
   case "${S4_CACHE_MODE:-}" in
-    m03-export-cpu|m03-range-policy) ;;
+    m03-export-cpu|m03-range-policy|m03-native-continuation) ;;
     *) exit 2 ;;
   esac
   python3 "$harness/seed-synthetic-projects.py" "$S4_CACHE_SEEDED_FROM" "$run"
