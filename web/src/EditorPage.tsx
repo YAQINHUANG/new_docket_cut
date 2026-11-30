@@ -122,6 +122,16 @@ function readMatchesEpoch(value: Partial<HistoryMeta> | undefined, meta: History
   return !!read && read.history_epoch === meta.history_epoch && BigInt(read.edit_version) >= BigInt(meta.edit_version);
 }
 
+function historyOperationId(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  // randomUUID 需要安全连接，局域网 HTTP 仍可使用 getRandomValues。
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 function intentPrefix(projectId: number) {
   return `new-cut-history-v1:${apiUrl("/api/projects/")}:${projectId}:`;
 }
@@ -1434,7 +1444,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         return;
       }
       const intent: HistoryIntent = {
-        protocol: 1, operation_id: crypto.randomUUID(), project_id: projectId, action,
+        protocol: 1, operation_id: historyOperationId(), project_id: projectId, action,
         expected_version: meta.edit_version, expected_history_epoch: meta.history_epoch,
       };
       const key = intentPrefix(projectId) + intent.operation_id;

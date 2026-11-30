@@ -1,0 +1,82 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+
+umask 077
+smoke_dir=$(mktemp -d)
+export COMPOSE_PROJECT_NAME="docket-rc1-smoke-$$"
+export DOCKET_IMAGE=${RC1_SMOKE_IMAGE:-docket-cut:v1.0.0-rc1}
+export APP_HOST_PORT=${RC1_SMOKE_PORT:-18087}
+export DOCKET_DATA_DIR="$smoke_dir/data"
+export DOCKET_MEDIA_DIR="$smoke_dir/media"
+export DOCKET_CONFIG_FILE="$smoke_dir/config.yaml"
+base="http://127.0.0.1:$APP_HOST_PORT"
+fixture_password="rc1-browser-fixture"
+
+cleanup() {
+    ./scripts/compose.sh down --timeout 15 >/dev/null 2>&1 || true
+    # This directory contains only generated test media and app data.
+    docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
+        --volume "$smoke_dir:/fixture" "$DOCKET_IMAGE" -ec 'find /fixture -mindepth 1 -delete' >/dev/null 2>&1 || true
+    rmdir "$smoke_dir" 2>/dev/null || true
+}
+trap cleanup 0
+trap 'exit 1' HUP INT TERM
+
+wait_app() {
+    for count in $(seq 1 50); do
+        if curl -fsS "$base/health" > "$smoke_dir/health.json" 2>/dev/null; then
+            return
+        fi
+        sleep 1
+    done
+    echo 'RC1 未能启动。' >&2
+    return 1
+}
+
+mkdir "$DOCKET_DATA_DIR" "$DOCKET_MEDIA_DIR"
+cp config.example.yaml "$DOCKET_CONFIG_FILE"
+if ./scripts/compose.sh run --no-deps --rm -T app > "$smoke_dir/placeholder.log" 2>&1; then
+    echo '配置占位密码时应用应拒绝启动。' >&2
+    exit 1
+fi
+grep -q 'auth.password_hash 无效' "$smoke_dir/placeholder.log"
+hash=$(printf '%s\n' "$fixture_password" | docker run --rm -i "$DOCKET_IMAGE" /app/hashpw)
+sed -i "s|REPLACE_WITH_HASH_FROM_go_run_cmd_hashpw|$hash|" "$DOCKET_CONFIG_FILE"
+ffmpeg -v error -y -f lavfi -i 'testsrc2=size=320x240:rate=30:duration=4' \
+    -f lavfi -i 'sine=frequency=440:duration=4' -c:v libx264 -threads:v 2 -c:a aac \
+    -movflags +faststart "$DOCKET_MEDIA_DIR/rc1-source.mp4"
+# The app runs as a different uid in the container, and only reads this fixture.
+chmod 755 "$DOCKET_MEDIA_DIR"
+chmod 644 "$DOCKET_MEDIA_DIR/rc1-source.mp4"
+
+./scripts/compose.sh up -d --no-build
+wait_app
+node -e '
+    const assert = require("node:assert/strict");
+    const health = require(process.argv[1]);
+    assert.equal(health.version, "v1.0.0-rc1");
+    for (const key of ["encoder", "encoder_4k", "proxy_encoder"]) assert.equal(health[key], "libx264");
+' "$smoke_dir/health.json"
+node web/scripts/rc1-browser-smoke.mjs "$base" "$fixture_password"
+
+assert_tracks() {
+    tracks=$(docker run --rm --pull never --network none --user 0 --entrypoint ffprobe \
+        --volume "$1:/smoke-data:ro" "$DOCKET_IMAGE" -v error -show_entries stream=codec_type \
+        -of csv=p=0 /smoke-data/export/1.mp4)
+    printf '%s\n' "$tracks" | grep -qx video
+    printf '%s\n' "$tracks" | grep -qx audio
+}
+assert_tracks "$DOCKET_DATA_DIR"
+./scripts/backup.sh "$smoke_dir/backup-smoke.tar.gz"
+./scripts/restore.sh "$smoke_dir/backup-smoke.tar.gz" "$smoke_dir/restored"
+./scripts/compose.sh stop app
+export DOCKET_CONFIG_FILE="$smoke_dir/restored/config.yaml"
+export DOCKET_DATA_DIR="$smoke_dir/restored/data"
+./scripts/compose.sh up -d --no-build
+wait_app
+curl -fsS -c "$smoke_dir/session" -H 'Content-Type: application/json' \
+    -d "{\"username\":\"admin\",\"password\":\"$fixture_password\"}" "$base/api/login" >/dev/null
+curl -fsS -b "$smoke_dir/session" "$base/api/projects" | grep -q 'RC1 安装试剪'
+assert_tracks "$DOCKET_DATA_DIR"
+echo '成片与恢复后的文件均确认包含视频和音频，项目和登录配置已恢复。'

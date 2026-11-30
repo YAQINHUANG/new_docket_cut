@@ -4185,6 +4185,20 @@ describe("S2 持久历史命令确认", () => {
     mockClipAtSec.mockImplementation((values) => (values as unknown as (typeof clip)[])[0] ?? null);
   });
 
+  it("局域网 HTTP 没有 randomUUID 时仍可提交撤销命令", async () => {
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    try {
+      await mountS2();
+      mockUndo.mockImplementation(async (_pid, intent: HistoryIntent) => receiptFixture(intent, { clips: [clip] }));
+      await act(async () => { await undo(); });
+      expect(mockUndo).toHaveBeenCalledTimes(1);
+      expect(mockUndo.mock.calls[0][1].operation_id)
+        .toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("H19 未知后恢复只复用已写入并读回的原命令，GET 失败保留保护", async () => {
     await mountS2();
     mockUndo.mockImplementation(async (_pid, intent: HistoryIntent) => {

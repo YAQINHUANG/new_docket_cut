@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, codex/v1-stage1-rc1]
+    branches: [main]
 
 permissions:
   contents: read
@@ -55,3 +55,11 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: docker build -t docket-cut:ci .
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: RC1_SMOKE_IMAGE=docket-cut:ci ./scripts/smoke-rc1.sh
