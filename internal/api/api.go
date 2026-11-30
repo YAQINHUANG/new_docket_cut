@@ -129,6 +129,7 @@ type uploadHandlerHooks struct {
 // 真实实现 *session.Lock 隐式满足该接口。
 type SessionLocker interface {
 	Acquire(projectID int64, token string) (bool, time.Time)
+	Conflict(projectID int64, token string) (bool, time.Time)
 	Release(projectID int64, token string)
 	Refresh(projectID int64, token string)
 	ForceAcquire(projectID int64, token string)
@@ -148,6 +149,7 @@ type expState struct {
 }
 
 type server struct {
+	projectAccess sync.Map // project ID → *sync.RWMutex
 	// Serialize explicit export-file changes, including rename.
 	exportFileMu            sync.Mutex
 	removeExportForDeletion func(*os.Root, string, os.FileInfo) error // fixture override
@@ -676,7 +678,7 @@ func setAuthCookie(c *gin.Context, name, value string, maxAge int, sameSite stri
 func (s *server) registerRoutes(r *gin.Engine) {
 	r.POST("/api/login", s.login)
 	r.POST("/api/logout", s.logout)
-	authed := r.Group("/api", s.requireAuth)
+	authed := r.Group("/api", s.requireAuth, s.guardProjectWrite)
 	authed.POST("/projects", s.createProject)
 	authed.GET("/projects", s.listProjects)
 	authed.GET("/projects/:id", s.getProjectHandler)
@@ -5914,6 +5916,52 @@ func (s *server) cleanupFilePolicy(category, absPath string) (bool, cleanup.Disp
 // v5.10.1: RunStartupCleanup 已移除（回归 P-06 "系统不自动删除任何文件"）
 // 清理仅通过手动 POST /api/storage/cleanup 端点触发
 
+func (s *server) projectAccessGate(projectID int64) *sync.RWMutex {
+	if gate, ok := s.projectAccess.Load(projectID); ok {
+		return gate.(*sync.RWMutex)
+	}
+	gate, _ := s.projectAccess.LoadOrStore(projectID, &sync.RWMutex{})
+	return gate.(*sync.RWMutex)
+}
+
+// guardProjectWrite 持有项目访问门直到写入完成，接管需等已接受的请求完成。
+func (s *server) guardProjectWrite(c *gin.Context) {
+	if s.d.SessionLocker == nil || c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead {
+		c.Next()
+		return
+	}
+	route := c.FullPath()
+	var pid int64
+	switch {
+	case route == "/api/projects/:id/open", route == "/api/projects/:id/close",
+		route == "/api/projects/:id/clips/:cid/reverse-preview":
+		c.Next()
+		return
+	case strings.HasPrefix(route, "/api/projects/:id"):
+		pid = pathID(c)
+	case strings.HasPrefix(route, "/api/exports/:eid"):
+		if export, ok := s.exportBelongsToUser(pathIDFromParam(c, "eid")); ok {
+			pid = export.ProjectID
+		}
+	}
+	if pid <= 0 {
+		c.Next()
+		return
+	}
+	gate := s.projectAccessGate(pid)
+	gate.RLock()
+	defer gate.RUnlock()
+	token, _ := c.Cookie(cookieName)
+	if blocked, startedAt := s.d.SessionLocker.Conflict(pid, token); blocked {
+		c.AbortWithStatusJSON(http.StatusConflict, gin.H{
+			"error": "另一台设备正在编辑，这台设备只能查看。", "code": "project_read_only",
+			"holder": "另一台设备", "started_at": startedAt,
+		})
+		return
+	}
+	c.Next()
+}
+
 // openHandler 检测项目是否被其他会话打开。force=true 时强制占用（覆盖他人锁）。
 func (s *server) openHandler(c *gin.Context) {
 	pid := pathID(c)
@@ -5925,6 +5973,13 @@ func (s *server) openHandler(c *gin.Context) {
 	tok, _ := c.Cookie(cookieName)
 	force := c.Query("force") == "true"
 	if s.d.SessionLocker != nil {
+		gate := s.projectAccessGate(pid)
+		gate.Lock()
+		defer gate.Unlock()
+		if c.Request.Context().Err() != nil {
+			c.Status(http.StatusRequestTimeout)
+			return
+		}
 		if force {
 			s.d.SessionLocker.ForceAcquire(pid, tok)
 		} else {
@@ -5947,6 +6002,9 @@ func (s *server) closeHandler(c *gin.Context) {
 	}
 	tok, _ := c.Cookie(cookieName)
 	if s.d.SessionLocker != nil {
+		gate := s.projectAccessGate(pid)
+		gate.Lock()
+		defer gate.Unlock()
 		s.d.SessionLocker.Release(pid, tok)
 	}
 	c.JSON(200, gin.H{"ok": true})

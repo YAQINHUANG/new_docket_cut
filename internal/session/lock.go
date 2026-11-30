@@ -42,6 +42,17 @@ func (l *Lock) Acquire(projectID int64, token string) (bool, time.Time) {
 	return true, time.Time{}
 }
 
+// Conflict 检查当前编辑权，无占用时保留已有客户端的编辑行为。
+func (l *Lock) Conflict(projectID int64, token string) (bool, time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e, ok := l.held[projectID]
+	if !ok || e.token == token || (l.ttl > 0 && time.Since(e.acquiredAt) > l.ttl) {
+		return false, time.Time{}
+	}
+	return true, e.startedAt
+}
+
 // Release 释放该 token 持有的锁。
 func (l *Lock) Release(projectID int64, token string) {
 	l.mu.Lock()

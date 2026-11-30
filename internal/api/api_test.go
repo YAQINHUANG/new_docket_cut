@@ -1316,6 +1316,7 @@ type mockLocker struct {
 }
 
 func (m *mockLocker) Acquire(int64, string) (bool, time.Time) { return true, time.Time{} }
+func (*mockLocker) Conflict(int64, string) (bool, time.Time)  { return false, time.Time{} }
 func (m *mockLocker) Release(int64, string)                   {}
 func (m *mockLocker) ForceAcquire(int64, string)              {}
 func (m *mockLocker) Refresh(pid int64, tok string) {

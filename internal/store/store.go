@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -201,9 +203,42 @@ func Open(path string) (*Store, error) {
 	return OpenWithProjectFPS(path, 30)
 }
 
+func sqliteDSN(path string) (string, error) {
+	var databaseURL *url.URL
+	switch {
+	case path == ":memory:":
+		databaseURL = &url.URL{Scheme: "file", Opaque: ":memory:"}
+	case strings.HasPrefix(path, "file:"):
+		var err error
+		databaseURL, err = url.Parse(path)
+		if err != nil {
+			return "", err
+		}
+	default:
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return "", err
+		}
+		name := filepath.ToSlash(abs)
+		if len(name) >= 2 && name[1] == ':' {
+			name = "/" + name
+		}
+		databaseURL = &url.URL{Scheme: "file", Path: name}
+	}
+	q := databaseURL.Query()
+	q.Add("_pragma", "foreign_keys(ON)")
+	q.Add("_pragma", "busy_timeout(5000)")
+	databaseURL.RawQuery = q.Encode()
+	return databaseURL.String(), nil
+}
+
 // OpenWithProjectFPS 使用服务的默认帧率初始化新项目和没有项目帧率的旧项目。
 func OpenWithProjectFPS(path string, defaultFPS int) (*Store, error) {
-	db, err := sql.Open("sqlite", path)
+	dsn, err := sqliteDSN(path)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
@@ -216,16 +251,9 @@ func OpenWithProjectFPS(path string, defaultFPS int) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
-	// 启用 WAL 模式提升并发读写性能，设置 busy_timeout 避免锁冲突
+	// WAL 保持数据库级设置。外键和 busy_timeout 由每个连接的 DSN 设置。
 	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
 		return nil, fmt.Errorf("set WAL: %w", err)
-	}
-	if _, err := db.Exec("PRAGMA busy_timeout=5000"); err != nil {
-		return nil, fmt.Errorf("set busy_timeout: %w", err)
-	}
-	// 启用外键约束，使 ON DELETE CASCADE 生效（关键帧级联删除）(L-20)
-	if _, err := db.Exec("PRAGMA foreign_keys = ON"); err != nil {
-		return nil, fmt.Errorf("set foreign_keys: %w", err)
 	}
 	db.SetMaxOpenConns(1) // SQLite 写串行，单连接避免锁冲突
 	st := &Store{db: db, defaultProjectFPS: normalizeDefaultProjectFPS(defaultFPS), sourcePathLeases: newSourcePathLeaseManager()}

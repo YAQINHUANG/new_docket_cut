@@ -1050,9 +1050,11 @@ export interface ProgressMsg {
 
 export type OpenProjectResult = { ok: boolean; holder?: string; started_at?: string };
 
-export const openProject = async (pid: number, force?: boolean): Promise<OpenProjectResult> => {
+export const openProject = async (pid: number, force?: boolean, signal?: AbortSignal): Promise<OpenProjectResult> => {
   const path = `/api/projects/${pid}/open${force ? "?force=true" : ""}`;
-  const res = await post(apiUrl(path));
+  const res = await fetchWithTimeout(apiUrl(path), {
+    method: "POST", credentials: "include", signal,
+  }, 10_000);
   if (res.status !== 409) return j<OpenProjectResult>(res);
   const body = await res.json().catch(() => ({}));
   const started = typeof body?.started_at === "string" && Number.isFinite(Date.parse(body.started_at));

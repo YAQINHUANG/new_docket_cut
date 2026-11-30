@@ -39,6 +39,7 @@ const EXPORT_ERROR_SHORT: Record<string, string> = {
 type ExportedListProps = {
   projectId: number;
   refreshKey?: number;
+  readOnly?: boolean;
   onBackToEdit?: (projectId: number) => void;
 };
 
@@ -47,7 +48,7 @@ export const ExportedList = memo(function ExportedList(props: ExportedListProps)
   return <ProjectExportedList key={props.projectId} {...props} />;
 });
 
-function ProjectExportedList({ projectId, refreshKey, onBackToEdit }: ExportedListProps) {
+function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackToEdit }: ExportedListProps) {
   const [items, setItems] = useState<ExportRecord[]>([]);
   const [renamingId, setRenamingId] = useState<number | null>(null);
   const [renameVal, setRenameVal] = useState("");
@@ -151,9 +152,9 @@ function ProjectExportedList({ projectId, refreshKey, onBackToEdit }: ExportedLi
       <div className="row">
         <h4>已导出 ({items.length})</h4>
         {err && <p role="status" aria-live="polite" style={{ color: "var(--color-error)", fontSize: 12 }}>{err}</p>}
-        {items.length > 0 && <button type="button" style={{ marginLeft: "auto" }} disabled={deleting} onClick={() => requestConfirmation(items, true)}>全部删除</button>}
+        {!readOnly && items.length > 0 && <button type="button" style={{ marginLeft: "auto" }} disabled={deleting} onClick={() => requestConfirmation(items, true)}>全部删除</button>}
       </div>
-      {confirmation && (
+      {!readOnly && confirmation && (
         <section role="dialog" aria-label="确认永久删除成片">
           <p>确认清理以下成片。实际永久删除的文件及其记录不可撤销。</p>
           <ul>{confirmation.targets.map(({ id, file }) => <li key={id}>#{id} {file.split("/").pop() || "无成片文件"}</li>)}</ul>
@@ -176,7 +177,7 @@ function ProjectExportedList({ projectId, refreshKey, onBackToEdit }: ExportedLi
           : "";
         return (
         <div key={e.id} style={{ borderTop: "1px solid var(--color-border)", padding: "6px 0" }}>
-          {renamingId === e.id ? (
+          {!readOnly && renamingId === e.id ? (
             <div style={{ display: "flex", gap: 4, marginBottom: 4 }}>
               <input value={renameVal} onChange={(e2) => setRenameVal(e2.target.value)}
                 autoFocus onKeyDown={(e2) => e2.key === "Enter" && handleRename(e.id)} style={{ flex: 1, fontSize: 16 }} />
@@ -207,13 +208,13 @@ function ProjectExportedList({ projectId, refreshKey, onBackToEdit }: ExportedLi
                 {detailId === e.id ? "收起" : "详情"}
               </button>
             )}
-            {renamingId !== e.id && (
+            {!readOnly && renamingId !== e.id && (
               <button onClick={() => { setRenamingId(e.id); setRenameVal(e.file?.split("/").pop()?.replace(/\.mp4$/i, "") ?? ""); }} style={{ fontSize: 11 }}>重命名</button>
             )}
             {onBackToEdit && (
               <button onClick={() => onBackToEdit(projectId)} style={{ fontSize: 11, minHeight: 44 }} aria-label="回退编辑">回退编辑</button>
             )}
-            <button type="button" style={{ marginLeft: "auto" }} disabled={deleting} aria-label={`删除成片 #${e.id}`} onClick={() => requestConfirmation([e])}>删除</button>
+            {!readOnly && <button type="button" style={{ marginLeft: "auto" }} disabled={deleting} aria-label={`删除成片 #${e.id}`} onClick={() => requestConfirmation([e])}>删除</button>}
           </div>
           {detailId === e.id && e.last_error && (
             <pre

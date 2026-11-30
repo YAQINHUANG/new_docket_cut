@@ -2666,7 +2666,7 @@ describe("EditorPage 会话冲突 (F-06)", () => {
     mockOpenProject.mockResolvedValue({ ok: true });
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
-    await waitFor(() => expect(mockOpenProject).toHaveBeenCalledWith(1));
+    await waitFor(() => expect(mockOpenProject).toHaveBeenCalledWith(1, undefined, expect.any(AbortSignal)));
     // 无冲突 → 不显示冲突横幅
     expect(screen.queryByText(/另一台设备正在编辑/)).not.toBeInTheDocument();
   });
@@ -2696,6 +2696,35 @@ describe("EditorPage 会话冲突 (F-06)", () => {
     await act(async () => { fireEvent.click(screen.getByText("接管编辑")); });
     // 成功后横幅消失
     await waitFor(() => expect(screen.queryByText(/另一台设备正在编辑/)).not.toBeInTheDocument());
+  });
+
+  it("只读设备不能分割，接管后解除限制", async () => {
+    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: true });
+    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockOpenProject.mockResolvedValueOnce({ ok: false, holder: "另一台设备" }).mockResolvedValue({ ok: true });
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    await screen.findByText(/另一台设备正在编辑/);
+    expect(screen.getByRole("button", { name: "分割" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "接管编辑" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "分割" })).toBeEnabled());
+  });
+
+  it("旧设备在检查占用状态时变为只读", async () => {
+    vi.useFakeTimers();
+    try {
+      mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: true });
+      mockClipAtSec.mockReturnValue(TEST_CLIP);
+      mockOpenProject.mockResolvedValueOnce({ ok: true }).mockResolvedValue({ ok: false, holder: "另一台设备" });
+      render(<EditorPage projectId={1} onBack={() => {}} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.getByRole("button", { name: "分割" })).toBeEnabled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+      expect(screen.getByText(/另一台设备正在编辑/)).toBeVisible();
+      expect(screen.getByRole("button", { name: "分割" })).toBeDisabled();
+      expect(screen.getByTestId("previewplayer-mock")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("F-06: unmount 时调用 closeProject 释放会话锁", async () => {

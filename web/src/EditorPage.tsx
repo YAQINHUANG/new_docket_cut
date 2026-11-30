@@ -26,6 +26,7 @@ import { DiskAlertBanner } from "./DiskAlertBanner"; // v5.11 P-06 磁盘空间�
 import { ParamPanel } from "./ParamPanel";
 import { formatError } from "./utils/formatError";
 // 懒加载：导出/素材浏览/素材库体积较大，按需加载减少初始 bundle 大小
+const ExportedList = lazy(() => import("./ExportedList").then(m => ({ default: m.ExportedList })));
 const ExportPage = lazy(() => import("./ExportPage").then(m => ({ default: m.ExportPage })));
 const SourceBrowser = lazy(() => import("./SourceBrowser").then(m => ({ default: m.SourceBrowser })));
 const SourceLibrary = lazy(() => import("./SourceLibrary").then(m => ({ default: m.SourceLibrary })));
@@ -194,8 +195,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [transformVersion, setTransformVersion] = useState(0); // 最新历史刷新落地后同步属性
   const [historyBusy, setHistoryBusy] = useState(false);
   const [historyRefreshFailed, setHistoryRefreshFailed] = useState(false);
-  const [online, setOnline] = useState(() => navigator.onLine);
+  const [connected, setOnline] = useState(() => navigator.onLine);
+  const [conflict, setConflict] = useState<{ projectId: number; info: OpenProjectResult } | null>(null);
+  const sessionConflict = conflict?.projectId === projectId ? conflict.info : null;
+  const online = connected && !sessionConflict;
   const onlineRef = useLatest(online);
+  const sessionReadOnlyRef = useLatest(!!sessionConflict);
+  const sessionCheckVersion = useRef(0);
+  const takeoverInProgress = useRef<number | null>(null);
   const [storageLow, setStorageLow] = useState(false);
   // v5.11 P-06: 磁盘剩余空间告警 banner 状态（与 storageLow 解耦，独立字段便于扩展）
   const [diskAlert, setDiskAlert] = useState<{ low: boolean; freePercent: number; thresholdGB: number }>({ low: false, freePercent: 0, thresholdGB: 0 });
@@ -240,11 +247,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     return scope?.active && scope.token === attributeScopeToken ? scope : null;
   }, [attributeScopeToken]);
   const runEdit = useCallback(function runEdit<T>(scope: AttributeScope | null, epoch: string | undefined, send: () => Promise<T>) {
+    if (sessionReadOnlyRef.current) return Promise.reject(new Error("另一台设备正在编辑，这台设备只能查看。"));
     if (!scope || scope.historyBusy || scope.conflicted || getAttributeScope() !== scope) {
       return Promise.reject(new Error("编辑已暂停，请确认项目状态"));
     }
     const create = () => {
-      if (getAttributeScope() !== scope || scope.conflicted || scope.meta?.history_epoch !== epoch) {
+      if (sessionReadOnlyRef.current || getAttributeScope() !== scope || scope.conflicted || scope.meta?.history_epoch !== epoch) {
         return Promise.reject(new Error("编辑版本已变化，请重新编辑"));
       }
       try {
@@ -275,7 +283,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     scope.writes.add(pending);
     scope.writeTail = pending.then(() => undefined, () => undefined);
     return pending;
-  }, [getAttributeScope]);
+  }, [getAttributeScope, sessionReadOnlyRef]);
   const aiReqId = useRef(0); // AI 建议请求序号，防快速切换片段时旧响应覆盖新结果（竞态保护，H1）
   // v5.20 P2-Perf-1: AI 计划异步轮询序号，防止多次点击「生成」时旧轮询覆盖新结果
   const aiPlanPollId = useRef(0);
@@ -524,40 +532,62 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     refresh();
   }, [projectId, refresh]);
 
-  // F-06 会话冲突：mount 时调用 openProject 获取会话锁，409 时显示冲突横幅
-  // unmount 时调用 closeProject 释放会话锁（避免锁泄漏阻止其他会话编辑）
-  const [sessionConflict, setSessionConflict] = useState<OpenProjectResult | null>(null);
+  // 前台设备检查编辑权，接管后旧设备可继续播放和浏览。
   useEffect(() => {
-    let cancelled = false;
-    openProject(projectId).then((r) => {
-      if (cancelled) return;
-      setSessionConflict(r.ok ? null : r);
-    }).catch(() => {
-      // 网络错误等：不阻塞编辑（后端可能未启用会话锁）
-    });
+    const controller = new AbortController();
+    let checking = false;
+    function check() {
+      if (checking || takeoverInProgress.current === projectId ||
+          !navigator.onLine || document.visibilityState === "hidden") return;
+      checking = true;
+      const version = ++sessionCheckVersion.current;
+      openProject(projectId, undefined, controller.signal).then((info) => {
+        if (controller.signal.aborted || version !== sessionCheckVersion.current) return;
+        setConflict((previous) => {
+          if (info.ok) return null;
+          if (previous?.projectId === projectId && previous.info.started_at === info.started_at) return previous;
+          return { projectId, info };
+        });
+      }).catch(() => {}).finally(() => { checking = false; });
+    }
+    check();
+    const timer = setInterval(check, 2500);
+    window.addEventListener("online", check);
+    document.addEventListener("visibilitychange", check);
     return () => {
-      cancelled = true;
-      // 卸载时释放会话锁（fire-and-forget，不阻塞卸载）
+      controller.abort();
+      clearInterval(timer);
+      window.removeEventListener("online", check);
+      document.removeEventListener("visibilitychange", check);
       closeProject(projectId).catch(() => {});
     };
   }, [projectId]);
 
-  // F-06 强制占用：用户点击"Force acquire"后调用 openProject(force=true) 强制覆盖他人锁
   const handleForceAcquire = useCallback(async () => {
-    if (!online) { setLastError("离线模式：只读"); clearErrorSoon(); return; } // v5.6 P1-FE-4
+    if (!connected) { setLastError("离线模式：只读"); clearErrorSoon(); return; }
+    const scope = getAttributeScope();
+    if (!scope || takeoverInProgress.current === projectId) return;
+    takeoverInProgress.current = projectId;
+    ++sessionCheckVersion.current;
     try {
-      const r = await openProject(projectId, true);
-      if (r.ok) {
-        setSessionConflict(null);
+      const result = await openProject(projectId, true, scope.abort.signal);
+      if (getAttributeScope() !== scope) return;
+      if (result.ok) {
+        setConflict(null);
         setLastAction("已接管编辑");
+        void refresh();
       } else {
         setLastError("项目仍由另一台设备编辑，请稍后再试。");
       }
-    } catch (e) {
-      setLastError(formatError("占用失败", "强制占用失败。建议：稍后重试，或检查网络连接。", e));
+    } catch (error) {
+      if (getAttributeScope() !== scope) return;
+      setLastError(formatError("接管失败", "请检查网络并稍后重试。", error));
+    } finally {
+      if (takeoverInProgress.current === projectId) takeoverInProgress.current = null;
     }
-    clearLastActionSoon(); clearErrorSoon();
-  }, [online, clearLastActionSoon, clearErrorSoon, projectId]);
+    clearLastActionSoon();
+    clearErrorSoon();
+  }, [connected, getAttributeScope, clearLastActionSoon, clearErrorSoon, projectId, refresh]);
 
   // F-07 源重链：用户输入新路径后调用 relinkSource API，成功后刷新素材列表
   const handleRelink = useCallback(async (sourceId: number, newPath: string) => {
@@ -2384,30 +2414,30 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
 
   // ---- O-18 跳到上一剪辑点：跳到当前片段的起始剪辑点 ----
   const handleJumpPrevCut = useCallback(() => {
-    if (!online) return; // 离线只读禁用导航(issue8b)
+    if (!connected) return; // 离线只读禁用导航(issue8b)
     if (currentIdx < 0) return;
     setScrollSec(clampScrollSec(clipStarts[currentIdx] - centerOffsetSec));
-  }, [online, currentIdx, clipStarts, centerOffsetSec, clampScrollSec]);
+  }, [connected, currentIdx, clipStarts, centerOffsetSec, clampScrollSec]);
 
   // ---- O-18 跳到下一剪辑点：跳到下一片段的起始剪辑点 ----
   const handleJumpNextCut = useCallback(() => {
-    if (!online) return; // 离线只读禁用导航(issue8b)
+    if (!connected) return; // 离线只读禁用导航(issue8b)
     if (currentIdx < 0) return;
     const nextStart = currentIdx + 1 < clipStarts.length ? clipStarts[currentIdx + 1] : totalSec(clips, sources);
     setScrollSec(clampScrollSec(nextStart - centerOffsetSec));
-  }, [online, currentIdx, clipStarts, clips, sources, centerOffsetSec, clampScrollSec]);
+  }, [connected, currentIdx, clipStarts, clips, sources, centerOffsetSec, clampScrollSec]);
 
   // ---- O-22 跳到起点：中线对齐到时间线起始(0s) ----
   const handleJumpStart = useCallback(() => {
-    if (!online) return; // 离线只读禁用导航(issue8b)
+    if (!connected) return; // 离线只读禁用导航(issue8b)
     setScrollSec(clampScrollSec(-centerOffsetSec));
-  }, [online, centerOffsetSec, clampScrollSec]);
+  }, [connected, centerOffsetSec, clampScrollSec]);
 
   // ---- O-22 跳到末尾：中线对齐到时间线末尾(totalSec) ----
   const handleJumpEnd = useCallback(() => {
-    if (!online) return; // 离线只读禁用导航(issue8b)
+    if (!connected) return; // 离线只读禁用导航(issue8b)
     setScrollSec(clampScrollSec(totalSec(clips, sources) - centerOffsetSec));
-  }, [online, clips, sources, centerOffsetSec, clampScrollSec]);
+  }, [connected, clips, sources, centerOffsetSec, clampScrollSec]);
 
   // ---- O-06 磁吸开关切换 ----
   const toggleSnap = useCallback(() => {
@@ -2544,7 +2574,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
             {suggestionLoading ? "💡…" : "💡"}
           </button>
         </div>
-        <OfflineBanner online={online} />
+        <OfflineBanner online={connected} />
         {/* v5.11 P-06: 磁盘剩余空间告警 banner（仅 disk_alert_threshold_gb > 0 且剩余 < 阈值时显示） */}
         <DiskAlertBanner
           low={diskAlert.low}
@@ -2555,7 +2585,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         {/* F-06 会话冲突横幅：409 时显示占用者标识 + 强制占用按钮 */}
         {sessionConflict && (
           <div style={{ background: "var(--color-error)", color: "var(--color-text-h)", padding: "8px 12px", fontSize: 12, display: "flex", alignItems: "center", gap: 8 }}>
-            <span style={{ flex: "1 1 auto", minWidth: 0, overflowWrap: "anywhere" }}>另一台设备正在编辑。{sessionConflict.started_at && `开始于 ${new Date(sessionConflict.started_at).toLocaleString()}`}</span>
+            <span style={{ flex: "1 1 auto", minWidth: 0, overflowWrap: "anywhere" }}>另一台设备正在编辑，本机只读。{sessionConflict.started_at && `开始于 ${new Date(sessionConflict.started_at).toLocaleString()}`}</span>
             <button onClick={handleForceAcquire} style={{ flexShrink: 0, background: "var(--color-surface)", color: "var(--color-error)", border: "none", padding: "10px 12px", borderRadius: 4, fontWeight: "bold", minHeight: 44 }}>接管编辑</button>
           </div>
         )}
@@ -2604,7 +2634,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       </div>
 
       {/* 第2区：预览区固定，仅在剪辑/移动/属性/AI Tab 显示；素材/导出 Tab 隐藏以腾出空间（display:none 保持挂载状态，避免 video/canvas 重建闪烁） */}
-      <div data-testid="preview-area" style={previewAreaStyle} inert={historyBusy || historyRefreshFailed}>
+      <div data-testid="preview-area" style={previewAreaStyle} inert={!!sessionConflict || historyBusy || historyRefreshFailed}>
         <PreviewPlayer
           projectId={projectId}
           clips={clips}
@@ -2620,7 +2650,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           onProgressDraggingChange={handlePreviewProgressDragging}
           scrubbing={timelineScrubbing}
           scrubCancelled={timelineScrubCancelled}
-          seekFeedbackEnabled={online && showPreview && !historyBusy && !historyRefreshFailed}
+          seekFeedbackEnabled={connected && showPreview && !historyBusy && !historyRefreshFailed}
           transform={transform}
           fitMode={fitMode}
           playing={playing}
@@ -2657,7 +2687,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       {historyRefreshFailed && !historyBusy && <button type="button" onClick={discardConflictedEdits}>放弃未保存输入并重新加载</button>}
 
       {/* 第3区：Timeline（固定，预览区下方），仅在剪辑/移动/属性/AI Tab 显示（display:none 保持挂载） */}
-      <div inert={historyBusy || historyRefreshFailed} style={{ flexShrink: 0, display: showPreview ? "block" : "none" }}>
+      <div inert={!!sessionConflict || historyBusy || historyRefreshFailed} style={{ flexShrink: 0, display: showPreview ? "block" : "none" }}>
       <Timeline
         clips={clips}
         sources={sources}
@@ -2674,24 +2704,24 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         selectedClipIds={selectedClipIds}
         onClipClick={handleClipClick}
         markers={markers}
-        onAddMarker={handleAddMarker}
-        onDeleteMarker={handleDeleteMarker}
+        onAddMarker={sessionConflict ? undefined : handleAddMarker}
+        onDeleteMarker={sessionConflict ? undefined : handleDeleteMarker}
         keyframes={keyframes}
-        onDeleteKeyframe={handleDeleteKeyframe}
-        onMoveKeyframe={handleMoveKeyframe}
+        onDeleteKeyframe={sessionConflict ? undefined : handleDeleteKeyframe}
+        onMoveKeyframe={sessionConflict ? undefined : handleMoveKeyframe}
         planItems={planItems}
         onApplyPlanItem={handleApplyAIPlanItem}
         onRejectPlanItem={handleRejectAIPlanItem}
         applyingPlan={applyingPlan}
         snapEnabled={snapEnabled}
-        onReorder={handleReorder}
+        onReorder={sessionConflict ? undefined : handleReorder}
         onWidthChange={setTimelineW}
         onUndo={handleUndo}
         onRedo={handleRedo}
         canUndo={online && canUndo && !historyBusy}
         canRedo={online && canRedo && !historyBusy}
         aspect={aspect}
-        onAspectChange={handleAspectChange}
+        onAspectChange={sessionConflict ? undefined : handleAspectChange}
         compact={compactPreview}
       />
       <div style={{ fontSize: 11, color: "var(--color-text-muted)", marginTop: 2 }}>
@@ -2733,7 +2763,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       </div>
 
         {/* 移动 Tab：组操作 + 左右移动片段 + 多选/批量删除 */}
-        <div style={{ display: activeTab === "move" ? "block" : "none", paddingBottom: 12 }}>
+        <div inert={!!sessionConflict} style={{ display: activeTab === "move" ? "block" : "none", paddingBottom: 12 }}>
       <GroupToolbar
         grouped={currentGroupId !== 0}
         hasActiveGroup={activeGroupId !== 0}
@@ -2773,7 +2803,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       </div>
 
         {/* 属性 Tab：ParamPanel（含粘贴属性，紧邻复制属性） */}
-        <div inert={historyBusy || historyRefreshFailed} style={{ display: activeTab === "props" ? "block" : "none", paddingBottom: 12 }}>
+        <div inert={!!sessionConflict || historyBusy || historyRefreshFailed} style={{ display: activeTab === "props" ? "block" : "none", paddingBottom: 12 }}>
       <ParamPanel
         transform={transform}
         fitMode={fitMode}
@@ -2802,7 +2832,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         currentSec={currentClip ? centerSec - currentClipStartSec : 0}
         keyframes={keyframes}
         onAddKeyframe={handleAddKeyframe}
-        onDeleteKeyframe={handleDeleteKeyframe}
+        onDeleteKeyframe={sessionConflict ? undefined : handleDeleteKeyframe}
         onKeyframeEasing={handleKeyframeEasing}
         planItems={planItems}
         currentClipIndex={currentIdx}
@@ -2815,7 +2845,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       </div>
 
         {/* AI Tab：AI 计划生成/应用/拒绝 + AI 建议获取 */}
-        <div style={{ display: activeTab === "ai" ? "block" : "none", paddingBottom: 12 }}>
+        <div inert={!!sessionConflict} style={{ display: activeTab === "ai" ? "block" : "none", paddingBottom: 12 }}>
       {/* AI 计划 */}
       {clips.length > 0 && (
         <div style={{ marginBottom: 8 }}>
@@ -2872,7 +2902,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
 
         {/* 导出 Tab 内容区：ExportPage + 存储管理面板（切片42） */}
         {/* v5.39 FE-1: 条件挂载替代 display:none，离开 export Tab 时组件完全卸载 */}
-        {activeTab === "export" && (
+        {activeTab === "export" && sessionConflict && (
+          <Suspense fallback={<div>加载成片…</div>}>
+            <ExportedList projectId={projectId} readOnly />
+          </Suspense>
+        )}
+        {activeTab === "export" && !sessionConflict && (
         <div style={{ paddingBottom: 12 }}>
       <div style={{ height: 12 }} />
       <Suspense fallback={<div style={{ padding: 12, color: "var(--color-text-muted)" }}>加载导出面板...</div>}>
