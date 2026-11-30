@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, codex/v1-stage1-rc1]
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: go test -tags test ./... -short -count=1 -timeout 300s
+      - run: go vet -tags test ./...
+      - run: go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+      - run: "$(go env GOPATH)/bin/staticcheck" -tags test ./...
+
+  long-media:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: go test -tags test ./internal/media -run '^TestExportArgsV2RealFFmpeg$' -count=1 -timeout 300s -v
+
+  web:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npx vitest run --pool=threads --maxWorkers=1
+      - run: npx tsc -b
+      - run: npm run lint
+      - run: npm run build
+
+  docker:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -t docket-cut:ci .

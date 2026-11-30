@@ -8,6 +8,7 @@ shadow = pathlib.Path(sys.argv[2]).resolve()
 assert shadow != root and root not in shadow.parents
 assert shadow.is_dir()
 shutil.copyfile(root / "web/scripts/s4-frame-trial/adapter.tsx", shadow / "src/s4FrameTrial.tsx")
+shutil.copyfile(root / "web/scripts/s4-frame-trial/selectTrialFrame.ts", shadow / "src/selectTrialFrame.ts")
 path = shadow / "src/PreviewPlayer.tsx"
 code = path.read_text()
 
@@ -19,7 +20,7 @@ def change(old, new):
 
 
 change('import { useLowBandwidth } from "./useLowBandwidth";',
-       'import { useLowBandwidth } from "./useLowBandwidth";\nimport { selectTrialFrame, TrialVideoFrame } from "./s4FrameTrial";')
+       'import { useLowBandwidth } from "./useLowBandwidth";\nimport { TrialVideoFrame } from "./s4FrameTrial";\nimport { selectTrialFrame } from "./selectTrialFrame";')
 change('  const isFreeze = !!clip?.freeze_duration_sec;',
        '''  const isFreeze = !!clip?.freeze_duration_sec;
   const trial = use480 && !playing && !clip?.reverse && mediaFitMode !== "blur"

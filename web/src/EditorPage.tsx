@@ -994,21 +994,24 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   useEffect(() => {
     const scope = getAttributeScope();
     if (!scope?.syncing) return;
-    scope.syncing = false;
-    const settled = scope.appliedIntent;
-    scope.appliedIntent = undefined;
-    try {
-      if (settled) localStorage.removeItem(intentPrefix(projectId) + settled.operation_id);
-      scope.intents = storedIntents(projectId);
-      if (settled && scope.intents.some((intent) => intent.operation_id === settled.operation_id)) throw new Error("历史命令仍待确认");
-      scope.historyBusy = scope.intents.length > 0 || (scope.conflicted && scope.dirty.size === 0);
-      historySyncPendingRef.current = scope.historyBusy || scope.conflicted;
-      setHistoryBusy(scope.historyBusy);
-      setHistoryRefreshFailed(scope.intents.length > 0 || (scope.conflicted && scope.dirty.size > 0));
-    } catch {
-      setHistoryRefreshFailed(true);
-      setLastError("历史结果已同步，命令记录仍待确认。");
-    }
+    queueMicrotask(() => {
+      if (getAttributeScope() !== scope || !scope.syncing) return;
+      scope.syncing = false;
+      const settled = scope.appliedIntent;
+      scope.appliedIntent = undefined;
+      try {
+        if (settled) localStorage.removeItem(intentPrefix(projectId) + settled.operation_id);
+        scope.intents = storedIntents(projectId);
+        if (settled && scope.intents.some((intent) => intent.operation_id === settled.operation_id)) throw new Error("历史命令仍待确认");
+        scope.historyBusy = scope.intents.length > 0 || (scope.conflicted && scope.dirty.size === 0);
+        historySyncPendingRef.current = scope.historyBusy || scope.conflicted;
+        setHistoryBusy(scope.historyBusy);
+        setHistoryRefreshFailed(scope.intents.length > 0 || (scope.conflicted && scope.dirty.size > 0));
+      } catch {
+        setHistoryRefreshFailed(true);
+        setLastError("历史结果已同步，命令记录仍待确认。");
+      }
+    });
   }, [transformVersion, getAttributeScope, projectId]);
 
   // 关键帧加载请求序号，防止快速切换片段时旧请求后返回覆盖新结果（竞态保护）
@@ -1017,11 +1020,15 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   useEffect(() => {
     const scope = getAttributeScope();
     const reqId = ++kfReqId.current;
-    if (!currentClip || !scope) { setKeyframes([]); return; }
-    if (scope.confirmedKeyframes) {
-      setKeyframes(scope.confirmedKeyframes.filter((frame) => frame.clip_id === currentClip.id));
-      scope.confirmedKeyframes = undefined;
-    }
+    queueMicrotask(() => {
+      if (reqId !== kfReqId.current || getAttributeScope() !== scope) return;
+      if (!currentClip || !scope) { setKeyframes([]); return; }
+      if (scope.confirmedKeyframes) {
+        setKeyframes(scope.confirmedKeyframes.filter((frame) => frame.clip_id === currentClip.id));
+        scope.confirmedKeyframes = undefined;
+      }
+    });
+    if (!currentClip || !scope) return;
     const epoch = scope.meta?.history_epoch;
     listKeyframes(projectId, currentClip.id)
       .then((kfs) => {
@@ -1429,7 +1436,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
 
   useEffect(() => {
     const scope = getAttributeScope();
-    if (scope?.historyBusy && scope.intents.length && !scope.syncing) void recoverHistory(scope);
+    queueMicrotask(() => {
+      if (getAttributeScope() === scope && scope?.historyBusy && scope.intents.length && !scope.syncing) void recoverHistory(scope);
+    });
     function onStorage(event: StorageEvent) {
       if (!scope || (event.key !== null && !event.key.startsWith(intentPrefix(projectId)))) return;
       try {

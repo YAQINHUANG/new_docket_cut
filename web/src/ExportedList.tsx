@@ -84,7 +84,13 @@ function ProjectExportedList({ projectId, refreshKey, onBackToEdit }: ExportedLi
     }
   }, [projectId]);
 
-  useEffect(() => { reload(); }, [reload, refreshKey]);
+  useEffect(() => {
+    let active = true;
+    queueMicrotask(() => {
+      if (active) void reload();
+    });
+    return () => { active = false; };
+  }, [reload, refreshKey]);
 
   function requestConfirmation(records: ExportRecord[], bulk = false) {
     if (deletionInFlight.current) return;

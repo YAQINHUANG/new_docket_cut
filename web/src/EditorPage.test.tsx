@@ -3987,7 +3987,7 @@ describe("F2_UNMOUNT_STALE_WRITE_20261024 撤销后卸载禁止旧变换回写",
     act(() => { onChange({ tx: 0, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false, ...t }); });
   };
   async function mount(clips: TestClip[]) {
-    let selectedId = clips[0].id;
+    const selectedId = clips[0].id;
     mockListClips.mockReset();
     mockListClips.mockResolvedValue(clipsResponse(clips));
     mockClipAtSec.mockImplementation((values) => (values as unknown as TestClip[]).find(clip => clip.id === selectedId) ?? null);
@@ -4096,7 +4096,7 @@ describe("P1_DIRTY_STALE_CLIP_20261024 删除片段后清扫失效dirty", () => 
     act(() => { onChange({ tx: 0, ty: 0, scale: 1, rotation: 0, flip_h: false, flip_v: false, ...t }); });
   };
   async function mount(clips: TestClip[]) {
-    let selectedId = clips[0].id;
+    const selectedId = clips[0].id;
     mockListClips.mockReset();
     mockListClips.mockResolvedValue(clipsResponse(clips));
     mockClipAtSec.mockImplementation((values) => (values as unknown as TestClip[]).find(clip => clip.id === selectedId) ?? null);

@@ -1,16 +1,14 @@
 # Frontend build
-FROM node:20 AS web
+FROM node:24 AS web
 WORKDIR /web
 COPY web/package*.json ./
-# 使用国内 npm 镜像（避免代理/网络问题）
-RUN npm config set registry https://registry.npmmirror.com && npm ci
+RUN npm ci
 COPY web/ ./
 RUN npm run build
 
 # Backend build
 FROM golang:1.26 AS gobuild
 WORKDIR /src
-ENV GOPROXY=https://goproxy.cn,direct
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
