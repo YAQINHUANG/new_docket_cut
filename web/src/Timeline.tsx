@@ -28,7 +28,7 @@ interface TimelineProps {
   scrollSec: number;
   projectId: number;
   onScroll?: (sec: number) => void;
-  onZoom?: (pxPerSecond: number) => void;
+  onZoom?: (pxPerSecond: number, anchoredScrollSec: number) => void;
   multiSelectMode?: boolean;
   selectedClipIds?: Set<number>;
   onClipClick?: (clipId: number) => void;
@@ -69,9 +69,12 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   // 静态层离屏 canvas：缓存色块/缩略图/波形/分组框/刻度尺/关键帧（数据/视图未变时跳过重建）
   const staticCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const staticDirtyRef = useRef(true);
-  const deferRequestsRef = useRef(deferMediaRequests);
-  if (deferRequestsRef.current !== deferMediaRequests) staticDirtyRef.current = true;
-  deferRequestsRef.current = deferMediaRequests;
+  const pointers = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const [hasPointer, setHasPointer] = useState(false);
+  const deferRequests = deferMediaRequests || (lowBandwidth && hasPointer);
+  const deferRequestsRef = useRef(deferRequests);
+  if (deferRequestsRef.current && !deferRequests) staticDirtyRef.current = true;
+  deferRequestsRef.current = deferRequests;
   // 开发模式渲染计数器：追踪 static/dynamic 层绘制次数，便于性能调试
   const staticCountRef = useRef(0);
   const dynamicCountRef = useRef(0);
@@ -275,7 +278,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
 
   // 加载有音频片段的波形数据（有时长的源可能有音频）
   useEffect(() => {
-    if (deferMediaRequests) return;
+    if (deferRequests || (lowBandwidth && pointers.current.size > 0)) return;
     const sourceIds = new Set(clips.map(clip => clip.source_id));
     for (const source of sources) {
       const sid = source.id;
@@ -291,7 +294,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
         if (pendingWaveforms.current.get(sid) === request) pendingWaveforms.current.delete(sid);
       });
     }
-  }, [clips, sources, projectId, deferMediaRequests]);
+  }, [clips, sources, projectId, deferRequests, lowBandwidth]);
 
   const getSheet = useCallback((sid: number, sheet: number, revision?: string): HTMLImageElement | null => {
     const name = `strip_${String(sheet).padStart(3, "0")}.jpg`;
@@ -300,7 +303,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     const key = revision === undefined ? url : `${url}#${revision}`;
     let img = imgCache.current.get(key);
     if (!img) {
-      if (deferRequestsRef.current) return null;
+      if (deferRequestsRef.current || (lowBandwidth && pointers.current.size > 0)) return null;
       img = new Image();
       // 图片异步加载完成后触发重绘，但需检查组件是否已卸载 (F12)
       img.onload = () => { if (mountedRef.current) setImgVersion((v) => v + 1); };
@@ -313,7 +316,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       return null;
     }
     return img.complete && img.naturalWidth > 0 ? img : null;
-  }, [projectId]);
+  }, [projectId, lowBandwidth]);
 
   // ---- 静态层绘制（离屏 canvas）：色块/缩略图/波形/分组框/刻度尺/关键帧/片段边框 ----
   // 数据/视图未变时跳过重建（staticDirtyRef 控制），主 canvas 仅 blit 离屏图像 + 绘制动态层。
@@ -788,7 +791,6 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   // ---- 触摸手势：单指拖动滚动，双指捏合缩放 ----
   const keyframeDrag = useRef<{ id: number; pointer: number; startX: number; time: number; duration: number } | null>(null);
   const [keyframeDragX, setKeyframeDragX] = useState<number>();
-  const pointers = useRef<Map<number, { x: number; y: number }>>(new Map());
   const scrubbingRef = useRef(false);
   const scrubbingCallbackRef = useRef(onScrubbingChange);
   scrubbingCallbackRef.current = onScrubbingChange;
@@ -856,6 +858,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.current.size === 1) {
+      setHasPointer(true);
       if (onMoveKeyframe && Math.abs(e.clientY - rect.top - H/2) <= 10) {
         const x = e.clientX - rect.left;
         const key = keyframes?.find((frame) => {
@@ -1010,8 +1013,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       const pts = [...pointers.current.values()];
       const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
       const newPx = pinchZoom(d.startPx, d.pinchDist0, dist, 0.2, 2000);
-      onZoom?.(newPx);
-      onScroll?.(zoomAnchorScrollSec(d.startScroll, centerX, d.startPx, newPx));
+      onZoom?.(newPx, zoomAnchorScrollSec(d.startScroll, centerX, d.startPx, newPx));
     } else {
       // 单指：水平拖动滚动
       const deltaX = e.clientX - d.startX;
@@ -1052,10 +1054,14 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   // 抬起时统一清理指针追踪 + drag 状态（P2-F4：提取 dragReorder 早退分支的重复清理）
   const finishPointerUp = (pid: number) => {
     pointers.current.delete(pid);
-    if (pointers.current.size === 0) drag.current = null;
+    if (pointers.current.size === 0) {
+      drag.current = null;
+      setHasPointer(false);
+    }
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
+    if (!pointers.current.has(e.pointerId)) return;
     reportScrubbing(false, e.type !== "pointerup");
     clearLongPress(); // 抬起时取消标记点长按
     clearReorderLongPress(); // 抬起时取消 O-04 长按（如尚未触发）
@@ -1095,10 +1101,8 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     // O-06 磁吸辅助线在抬起时清空，避免残留(issue5)
     if (snapLineSec !== null) setSnapLineSec(null);
     lastSnapRef.current = null; // v1.7 切片58: 审核 P2-2 修复，清空 snap 追踪以便下次手势重新触发触觉
-    pointers.current.delete(e.pointerId);
-    if (pointers.current.size === 0) {
-      drag.current = null;
-    } else {
+    finishPointerUp(e.pointerId);
+    if (pointers.current.size === 1) {
       const [only] = [...pointers.current.values()];
       // 用 scrollSecRef.current 而非闭包 scrollSec，避免双指拖动期间 setScrollSec 后闭包持有旧值导致切单指瞬间画面跳变 (M-5)
       drag.current = { startScroll: scrollSecRef.current, startX: only.x, startPx: pxPerSecond, pinchDist0: 0 };
@@ -1106,6 +1110,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   };
 
   const handlePointerCancel = (e: React.PointerEvent) => {
+    if (!pointers.current.has(e.pointerId)) return;
     keyframeDrag.current = null;
     setKeyframeDragX(undefined);
     // 取消和丢失捕获只结束手势，不提交重排。
@@ -1154,7 +1159,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerCancel}
           onLostPointerCapture={handlePointerCancel}
-          onDoubleClick={() => onZoom?.(60)}
+          onDoubleClick={() => onZoom?.(60, zoomAnchorScrollSec(scrollSec, centerX, pxPerSecond, 60))}
           style={{ width: W, height: H, background: "var(--color-viz-timeline-bg)", borderRadius: 4, touchAction: "none" }} />
         {/* AI 计划 overlay：绝对定位覆盖在主 canvas 之上，不拦截触摸事件 */}
         <canvas ref={overlayRef} width={W * dpr} height={H * dpr} data-testid="plan-overlay"

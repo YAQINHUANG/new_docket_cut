@@ -1767,6 +1767,26 @@ describe("EditorPage React.memo 防重渲染 (阶段4)", () => {
 describe("EditorPage 跳剪辑点 / 首尾跳转 (O-18/O-22)", () => {
   beforeEach(() => { resetMocks(); });
 
+  it.each([{ anchor: 0.02, before: 1000, after: 725 }, { anchor: 4.98, before: 725, after: 1000 }])(
+    "M04 缩放在新比例的边界内保持中线 $anchor s",
+    async ({ anchor, before, after }) => {
+      mockListClips.mockReset();
+      mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
+      mockClipAtSec.mockReturnValue(TEST_CLIP);
+      mockClipStartsSec.mockReturnValue([0]);
+      mockTotalSec.mockReturnValue(5);
+      render(<EditorPage projectId={1} onBack={() => {}} />);
+      await waitFor(() => expect(timelinePropsHolder.current?.clips).toHaveLength(1));
+      const zoom = (px: number) =>
+        (timelinePropsHolder.current!.onZoom as (px: number, scroll: number) => void)(px, anchor - 195 / px);
+      act(() => zoom(before));
+      act(() => (timelinePropsHolder.current!.onScroll as (scroll: number) => void)(anchor - 195 / before));
+      act(() => zoom(after));
+      expect(timelinePropsHolder.current!.pxPerSecond).toBe(after);
+      expect(Number(timelinePropsHolder.current!.scrollSec) + 195 / after).toBeCloseTo(anchor, 8);
+    },
+  );
+
   it("O-18: handleJumpPrevCut 从 scrollSec=3 跳到上一剪辑点(2) - centerOffset", async () => {
     // 3 个片段 [0-2s, 2-4s, 4-6s]
     const CLIPS = [

@@ -126,6 +126,37 @@ describe("F5 单指滚动态", () => {
 });
 
 describe("F5 缩略图内存门控", () => {
+  it("M04 从按下到最后释放保持旧请求，异步解除外部门控后也只补最终视口", () => {
+    vi.useFakeTimers();
+    const loadWaveform = vi.mocked(getWaveform);
+    loadWaveform.mockClear();
+    const props = { clips, sources, projectId: 1, pxPerSecond: 900, scrollSec: 0, lowBandwidth: true };
+    const view = render(<Timeline {...props} deferMediaRequests />);
+    const canvas = view.container.querySelector("canvas")!;
+    pointer(canvas, "pointerdown", 1, 100);
+    // 模拟按住时预览 seeked 及后续绘制解除外部延迟。
+    view.rerender(<Timeline {...props} />);
+    act(() => vi.advanceTimersByTime(25));
+    expect(loadWaveform).not.toHaveBeenCalled();
+    expect(imageRequests).toHaveLength(0);
+    pointer(canvas, "pointermove", 1, 150);
+    pointer(canvas, "pointerdown", 2, 240);
+    view.rerender(<Timeline {...props} scrollSec={1000} />);
+    act(() => vi.advanceTimersByTime(25));
+    pointer(canvas, "pointerup", 2, 240);
+    pointer(canvas, "pointermove", 1, 70);
+    view.rerender(<Timeline {...props} scrollSec={504} />);
+    act(() => vi.advanceTimersByTime(25));
+    expect(loadWaveform).not.toHaveBeenCalled();
+    expect(imageRequests).toHaveLength(0);
+    pointer(canvas, "pointerup", 1, 70);
+    act(() => vi.advanceTimersByTime(25));
+    expect(loadWaveform).toHaveBeenCalledTimes(2);
+    expect(imageRequests.some(url => /\/frame-strip\/151$/.test(url))).toBe(true);
+    expect(imageRequests.some(url => /\/frame-strip\/300$/.test(url))).toBe(false);
+    expect(imageRequests.some(url => url.includes("strip_005"))).toBe(true);
+  });
+
   it("冷波形在强滑期间不请求，松手后加载", () => {
     const loadWaveform = vi.mocked(getWaveform);
     loadWaveform.mockClear();

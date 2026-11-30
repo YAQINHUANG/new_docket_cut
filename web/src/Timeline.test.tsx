@@ -482,7 +482,7 @@ describe("Timeline 标尺双击复位 (O-22)", () => {
     const canvas = container.querySelector("canvas")!;
     canvas.getBoundingClientRect = vi.fn(() => ({ left: 0, top: 0, width: 390, height: 150, right: 390, bottom: 150, x: 0, y: 0, toJSON: () => {} }) as DOMRect);
     fireEvent.doubleClick(canvas, { clientX: 100, clientY: 10 });
-    expect(onZoom).toHaveBeenCalledWith(60);
+    expect(onZoom).toHaveBeenCalledWith(60, -1.625);
   });
 
   it("O-22: 未传 onZoom 时双击不报错", () => {
@@ -735,9 +735,9 @@ describe("Timeline 双指切单指 scrollSec 陈旧 (M-5)", () => {
   it("M-5: 双指拖动后切单指时使用最新 scrollSec（不跳变）", () => {
     const onScroll = vi.fn();
     const onZoom = vi.fn();
-    const { container } = render(
-      <Timeline clips={clips} sources={sources} pxPerSecond={40} scrollSec={0} projectId={1} onScroll={onScroll} onZoom={onZoom} />,
-    );
+    const timeline = (pxPerSecond: number, scrollSec: number) =>
+      <Timeline clips={clips} sources={sources} pxPerSecond={pxPerSecond} scrollSec={scrollSec} projectId={1} onScroll={onScroll} onZoom={onZoom} />;
+    const { container, rerender } = render(timeline(40, 0));
     const canvas = container.querySelector("canvas")!;
     canvas.setPointerCapture = vi.fn();
     canvas.getBoundingClientRect = vi.fn(() => ({ left: 0, top: 0, width: 390, height: 150, right: 390, bottom: 150, x: 0, y: 0, toJSON: () => {} }) as DOMRect);
@@ -745,31 +745,20 @@ describe("Timeline 双指切单指 scrollSec 陈旧 (M-5)", () => {
     // 双指按下
     fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 100, clientY: 50 });
     fireEvent.pointerDown(canvas, { pointerId: 2, clientX: 200, clientY: 50 });
-    // 双指拖动触发缩放（onZoom 被调用，onScroll 也会被调用更新 scrollSec）
+    // 双指缩放把比例与滚动位置交给父级一起更新。
     fireEvent.pointerMove(canvas, { pointerId: 2, clientX: 250, clientY: 50 });
 
-    // 收集双指拖动后 onScroll 的最后一次值（这是最新的 scrollSec）
-    const lastScrollDuringPinch = onScroll.mock.calls[onScroll.mock.calls.length - 1]?.[0];
-    expect(lastScrollDuringPinch).toBeDefined();
+    expect(onZoom).toHaveBeenCalledTimes(1);
+    expect(onScroll).not.toHaveBeenCalled();
+    const [zoomedPx, zoomedScroll] = onZoom.mock.calls[0];
+    expect(zoomedScroll + 195 / zoomedPx).toBeCloseTo(195 / 40);
+    rerender(timeline(zoomedPx, zoomedScroll));
 
     // 抬起一只指头（pointerId=1），切单指
     fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 100, clientY: 50 });
 
-    // 切单指后继续拖动（pointerId=2）
-    // 修复前：drag.current.startScroll 用闭包旧 scrollSec(0) → 切单指瞬间画面跳变
-    // 修复后：drag.current.startScroll 用最新 scrollSec → 平滑过渡
-    onScroll.mockClear();
     fireEvent.pointerMove(canvas, { pointerId: 2, clientX: 270, clientY: 50 });
-
-    // 切单指后的第一次 move 应触发 onScroll，且基于最新 scrollSec 计算
-    expect(onScroll).toHaveBeenCalled();
-    // 验证：切单指后的 scrollSec 应基于双指拖动后的最新 scrollSec，而非初始 0
-    // 双指拖动后 scrollSec 已变化（zoomAnchorScrollSec），切单指继续拖动应在此基础上
-    const firstScrollAfterSwitch = onScroll.mock.calls[0][0];
-    // 修复前：startScroll=0（陈旧），dx=270-100=170 → newScrollSec = 0 - 170/40 = -4.25
-    // 修复后：startScroll=lastScrollDuringPinch（最新），dx 基于 pointerUp 时记录的 only.x
-    // 关键验证：firstScrollAfterSwitch 不应等于 0 - 170/40 = -4.25（陈旧闭包导致的跳变）
-    expect(firstScrollAfterSwitch).not.toBeCloseTo(-4.25, 2);
+    expect(onScroll.mock.calls[0][0]).toBeCloseTo(zoomedScroll - 20 / zoomedPx);
   });
 });
 
