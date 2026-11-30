@@ -167,7 +167,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const lowBandwidth = useLowBandwidth();
   const [timelineScrubbing, setTimelineScrubbing] = useState(false);
   const [timelineScrubCancelled, setTimelineScrubCancelled] = useState(false);
-  const [previewProgressDragging, setPreviewProgressDragging] = useState(false);
+  const [previewProgressStartedWeak, setPreviewProgressStartedWeak] = useState<boolean | null>(null);
   const [previewReadyProject, setPreviewReadyProject] = useState<number>();
   const previewReadyProjectRef = useRef<number>(undefined);
   const deferredPreviewReads = useRef<{ projectId: number; read: () => void } | null>(null);
@@ -349,6 +349,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     setTimelineScrubCancelled(cancelled);
     if (active) setPlaying(false);
   }, []);
+  const handlePreviewProgressDragging = useCallback((active: boolean) => {
+    setPreviewProgressStartedWeak(active ? lowBandwidth : null);
+  }, [lowBandwidth]);
   const flushDeferredPreviewReads = useCallback(() => {
     if (deferredPreviewReads.current?.projectId === projectId) {
       const { read } = deferredPreviewReads.current;
@@ -2604,7 +2607,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           fps={currentFps}
           aspect={aspect}
           onSeekSec={handlePreviewSeekSec}
-          onProgressDraggingChange={setPreviewProgressDragging}
+          onProgressDraggingChange={handlePreviewProgressDragging}
           scrubbing={timelineScrubbing}
           scrubCancelled={timelineScrubCancelled}
           seekFeedbackEnabled={online && showPreview && !historyBusy && !historyRefreshFailed}
@@ -2654,7 +2657,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onScroll={handleTimelineScroll}
         onScrubbingChange={handleTimelineScrubbing}
         lowBandwidth={lowBandwidth}
-        deferMediaRequests={waitingForInitialPreview || (lowBandwidth && (timelineScrubbing || previewProgressDragging))}
+        deferMediaRequests={waitingForInitialPreview || (lowBandwidth && timelineScrubbing) ||
+          (previewProgressStartedWeak !== null && (previewProgressStartedWeak || lowBandwidth))}
         onZoom={handleTimelineZoom}
         multiSelectMode={multiSelectMode}
         selectedClipIds={selectedClipIds}

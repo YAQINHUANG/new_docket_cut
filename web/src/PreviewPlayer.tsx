@@ -99,11 +99,13 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   const [gear, setGear] = useState(1);
   // 控制栏可隐藏，避免遮挡视频画面
   const [controlsVisible, setControlsVisible] = useState(true);
-  const [dragging, setDragging] = useState(false);
+  const [progressDragStartedWeak, setProgressDragStartedWeak] = useState<boolean | null>(null);
+  const dragging = progressDragStartedWeak !== null;
   const progressCancelled = useRef(false);
   const detectedLowBandwidth = useLowBandwidth(lowBandwidth === undefined);
   const useLowProxy = lowBandwidth ?? detectedLowBandwidth;
-  const deferSeek = (deferMediaRequests || (useLowProxy && dragging)) && !playing;
+  // Keep the weak-start gate until the owning pointer ends, even if the link report improves.
+  const deferSeek = (deferMediaRequests || progressDragStartedWeak === true || (useLowProxy && dragging)) && !playing;
   const deferSeekRef = useRef(deferSeek);
   const seekGenerationRef = useRef(0);
   if (deferSeekRef.current !== deferSeek) seekGenerationRef.current++;
@@ -625,7 +627,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     const rect = el.getBoundingClientRect();
     progressDrag.current = { pointerId: e.pointerId, rect };
     progressCancelled.current = false;
-    setDragging(true);
+    setProgressDragStartedWeak(useLowProxy);
     onProgressDraggingChange?.(true);
     if (playing) onPlayingChange(false);
     // setPointerCapture 在 jsdom/旧 WebView 可能不存在，特性检测后调用
@@ -647,7 +649,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     if (e.type === "lostpointercapture" && el.hasPointerCapture?.(e.pointerId)) return;
     progressDrag.current = null;
     progressCancelled.current = e.type !== "pointerup";
-    setDragging(false);
+    setProgressDragStartedWeak(null);
     onProgressDraggingChange?.(false);
     if (e.type !== "lostpointercapture") {
       try { el.releasePointerCapture?.(e.pointerId); } catch { /* no-op */ }

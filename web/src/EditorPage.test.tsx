@@ -3916,9 +3916,10 @@ describe("EditorPage F5 统一弱网与滚动状态", () => {
       Object.assign(connection, { effectiveType: "4g", rtt: 50 });
       connection.dispatchEvent(new Event("change"));
     });
+    expectGates(true, false);
+    act(() => progress(false));
     expectGates(false, false);
     act(() => {
-      progress(false);
       Object.assign(connection, { effectiveType: "3g", rtt: 260 });
       connection.dispatchEvent(new Event("change"));
     });

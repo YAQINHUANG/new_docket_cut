@@ -1,4 +1,4 @@
-export function installRangeObserver({ nativeAudit = false } = {}) {
+export function installRangeObserver({ nativeAudit = false, externalGesture = false } = {}) {
   const selector = 'video[data-testid="preview-media"]';
   const clock = () => performance.timeOrigin + performance.now();
   const tracked = new Map();
@@ -101,7 +101,8 @@ export function installRangeObserver({ nativeAudit = false } = {}) {
     }
   }).observe(document, { childList: true, subtree: true, attributes: true, attributeOldValue: true,
     attributeFilter: nativeAudit ? ['src', 'data-testid', 'preload'] : ['src', 'data-testid'] });
-  for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
+  if (externalGesture) window.s4RangeSnapshot = () => snapshot(document.querySelector(selector));
+  for (const type of externalGesture ? [] : ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
     document.addEventListener(type, e => {
       if (!gesture || gesture.up || (type !== 'pointerdown' && gesture.pointer !== e.pointerId)) return;
       const now = performance.now();

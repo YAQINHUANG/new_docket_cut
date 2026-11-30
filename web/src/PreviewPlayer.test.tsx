@@ -856,6 +856,44 @@ describe("PreviewPlayer 进度条 (Task 2)", () => {
     expect(onSeek).toHaveBeenCalledWith(2.5);
   });
 
+  it("M03 weak-start progress drag holds its source through a transient faster report", () => {
+    const props = { ...baseProps, projectId: 1, showProgress: true, lowBandwidth: true,
+      sources: sources.map(source => ({ ...source, proxy480: `/proxy/${source.id}_480.mp4` })) };
+    const { rerender } = render(<PreviewPlayer {...props} />);
+    const slider = screen.getByRole("slider", { name: "进度" });
+    const video = screen.getByTestId("preview-media") as HTMLVideoElement;
+    slider.getBoundingClientRect = () => new DOMRect(0, 0, 100, 10);
+    fireEvent.pointerDown(slider, { pointerId: 1, clientX: 0 });
+    fireEvent.pointerMove(slider, { pointerId: 1, clientX: 50 });
+    rerender(<PreviewPlayer {...props} currentSec={2.5} lowBandwidth={false} />);
+    expect(screen.getByTestId("preview-media")).toBe(video);
+    expect(video).toHaveAttribute("src", "/files/proxy/10_480.mp4");
+    expect(video.currentTime).toBe(0);
+    rerender(<PreviewPlayer {...props} currentSec={2.5} />);
+    fireEvent.pointerUp(slider, { pointerId: 1, clientX: 50 });
+    expect(video.currentTime).toBe(2.5);
+    rerender(<PreviewPlayer {...props} currentSec={2.5} lowBandwidth={false} />);
+    expect(screen.getByTestId("preview-media")).toHaveAttribute("src", "/files/proxy/10.mp4");
+  });
+
+  it("M03 weak-start progress drag reflects real source replacement and clears its hold on cancel", () => {
+    const props = { ...baseProps, projectId: 1, showProgress: true, lowBandwidth: true,
+      sources: sources.map(source => ({ ...source, proxy480: `/proxy/${source.id}_480.mp4` })) };
+    const { rerender } = render(<PreviewPlayer {...props} />);
+    const slider = screen.getByRole("slider", { name: "进度" });
+    slider.getBoundingClientRect = () => new DOMRect(0, 0, 100, 10);
+    fireEvent.pointerDown(slider, { pointerId: 1, clientX: 0 });
+    const replaced = [{ ...clips[0], source_id: 11 }, clips[1]];
+    rerender(<PreviewPlayer {...props} clips={replaced} currentSec={1} lowBandwidth={false} />);
+    expect(screen.getByTestId("preview-media")).toHaveAttribute("src", "/files/proxy/11_480.mp4");
+    fireEvent.pointerCancel(slider, { pointerId: 2 });
+    expect(screen.getByTestId("preview-media")).toHaveAttribute("src", "/files/proxy/11_480.mp4");
+    fireEvent.pointerCancel(slider, { pointerId: 1 });
+    const video = screen.getByTestId("preview-media") as HTMLVideoElement;
+    expect(video).toHaveAttribute("src", "/files/proxy/11.mp4");
+    expect(video.currentTime).toBe(1);
+  });
+
   it.each(["pointerUp", "pointerCancel", "lostPointerCapture"] as const)(
     "进度条请求门控在 %s 后恢复，连续手势忽略迟到的捕获事件",
     end => {
