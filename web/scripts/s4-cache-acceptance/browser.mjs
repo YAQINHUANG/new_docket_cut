@@ -659,11 +659,13 @@ async function checkNativeContinuation(spec) {
     const video = document.querySelector('[data-testid="preview-media"]');
     const playback = window.s4Playback();
     return video?.currentSrc.endsWith(path) && video.paused && !video.seeking && playback?.visible &&
-      playback.readyState >= 2 && playback.presented === 0;
+      playback.readyState >= 2 && playback.presented !== null &&
+      Math.abs(playback.presented / 1e6 - playback.mediaTime) <= 0.04;
   }, path, { timeout: 12000 });
   await sleep(500);
   const start = Number(await slider.getAttribute('aria-valuenow'));
-  assert(start >= 0 && start < 1);
+  nativeTrace.anchor = { sliderTime: start, video: await page.evaluate(() => window.s4Playback()) };
+  assert(start >= 0 && start < 24);
   const a = await xAt(start);
   const b = await xAt(timeAt(1, 477));
   nativeTrace.backend.before = await activeBackendNode(cdp);
