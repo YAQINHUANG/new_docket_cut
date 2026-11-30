@@ -290,3 +290,27 @@ describe("F5 预览媒体门控", () => {
     expect(HTMLVideoElement.prototype.play).toHaveBeenCalled();
   });
 });
+
+it("弱网缩放最后一指丢失捕获时恢复素材请求且忽略重复结束事件", () => {
+  vi.useFakeTimers();
+  const loadWaveform = vi.mocked(getWaveform);
+  loadWaveform.mockClear();
+  const props = { clips, sources, projectId: 1, pxPerSecond: 900, scrollSec: 504, lowBandwidth: true };
+  const view = render(<Timeline {...props} deferMediaRequests />);
+  const canvas = view.container.querySelector("canvas")!;
+  pointer(canvas, "pointerdown", 1, 100);
+  pointer(canvas, "pointerdown", 2, 230);
+  pointer(canvas, "pointerup", 2, 230);
+  view.rerender(<Timeline {...props} />);
+  act(() => vi.advanceTimersByTime(25));
+  expect(loadWaveform).not.toHaveBeenCalled();
+  expect(imageRequests).toHaveLength(0);
+  pointer(canvas, "lostpointercapture", 1, 100);
+  act(() => vi.advanceTimersByTime(25));
+  expect(loadWaveform).toHaveBeenCalledTimes(2);
+  expect(imageRequests.some(url => url.includes("strip_005"))).toBe(true);
+  const requests = imageRequests.length;
+  pointer(canvas, "pointercancel", 1, 100);
+  act(() => vi.advanceTimersByTime(25));
+  expect(imageRequests).toHaveLength(requests);
+});
