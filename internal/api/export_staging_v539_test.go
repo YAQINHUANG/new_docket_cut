@@ -27,7 +27,7 @@ func TestStageExportSourcesKeepsSnapshotAfterSourceMutation(t *testing.T) {
 	sources := []*store.Source{{ID: 1, Path: sourcePath, ContentHash: contentHash}}
 	ec := []media.ExportClipV2{{SrcPath: sourcePath}}
 
-	cleanup, err := s.stageExportSources(context.Background(), make(chan struct{}), sources, ec, 1)
+	_, cleanup, err := s.stageExportSources(context.Background(), make(chan struct{}), sources, ec, 1)
 	if err != nil {
 		t.Fatalf("stage export source: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestStageExportSourcesRejectsCancelledTask(t *testing.T) {
 	close(cancelCh)
 	s := &server{d: Deps{DataDir: tmp}}
 	ec := []media.ExportClipV2{{SrcPath: sourcePath}}
-	_, err := s.stageExportSources(context.Background(), cancelCh, []*store.Source{{ID: 1, Path: sourcePath}}, ec, 1)
+	_, _, err := s.stageExportSources(context.Background(), cancelCh, []*store.Source{{ID: 1, Path: sourcePath}}, ec, 1)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("want context.Canceled, got %v", err)
 	}
@@ -81,7 +81,7 @@ func TestStageExportSourcesRejectsChangedRawContent(t *testing.T) {
 	}
 	s := &server{d: Deps{DataDir: tmp}}
 	ec := []media.ExportClipV2{{SrcPath: sourcePath}}
-	_, err = s.stageExportSources(context.Background(), make(chan struct{}), []*store.Source{{ID: 1, Path: sourcePath, ContentHash: expectedHash}}, ec, 1)
+	_, _, err = s.stageExportSources(context.Background(), make(chan struct{}), []*store.Source{{ID: 1, Path: sourcePath, ContentHash: expectedHash}}, ec, 1)
 	if err == nil || !strings.Contains(err.Error(), "changed while staging") {
 		t.Fatalf("want changed-content error, got %v", err)
 	}

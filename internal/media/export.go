@@ -46,6 +46,7 @@ type ExportClipV2 struct {
 	FadeOutSec float64
 	// 倒放 (L-15)
 	Reverse           bool
+	reversePrepared   bool
 	FreezeDurationSec float64
 	// 关键帧动画 (L-20)
 	Keyframes []ExportKeyframe
@@ -78,6 +79,36 @@ func (clip ExportClipV2) writeVideoTiming(fc *strings.Builder, fps int, frames i
 		fmt.Fprintf(fc, ",fps=%d:eof_action=pass,tpad=stop_mode=clone:stop=%d,trim=end_frame=%d", fps, frames, frames)
 	}
 	fmt.Fprintf(fc, ",settb=expr=1/%d,setpts=N", fps)
+}
+
+func (clip ExportClipV2) writeVideoInput(fc *strings.Builder, input, fps int, frames int64) {
+	if clip.reversePrepared {
+		fmt.Fprintf(fc, "[%d:v]settb=expr=1/%d,setpts=N", input, fps)
+		return
+	}
+	fmt.Fprintf(fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS", input, trimNum(clip.InSec), trimNum(clip.OutSec))
+	clip.writeVideoTiming(fc, fps, frames)
+}
+
+func (clip ExportClipV2) writeAudioInput(fc *strings.Builder, input int) {
+	if clip.reversePrepared {
+		fmt.Fprintf(fc, "[%d:a]asetpts=N/SR/TB", input)
+		return
+	}
+	fmt.Fprintf(fc, "[%d:a]atrim=start=%s:end=%s,asetpts=PTS-STARTPTS", input, trimNum(clip.InSec), trimNum(clip.OutSec))
+	// atempo 仅支持 0.5–2.0，超出时串接。
+	tempo := clip.playbackSpeed()
+	for tempo > 2 {
+		fc.WriteString(",atempo=2.0")
+		tempo /= 2
+	}
+	for tempo < 0.5 {
+		fc.WriteString(",atempo=0.5")
+		tempo /= 0.5
+	}
+	if tempo != 1 {
+		fmt.Fprintf(fc, ",atempo=%s", trimNum(tempo))
+	}
 }
 
 // ExportOpts 是导出输出参数。
@@ -143,9 +174,16 @@ func DisplayDims(w, h, rotation int) (int, int) {
 func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 	// v4.4 P1-1: -nostats 抑制每秒统计行输出，避免 stderr strings.Builder 积累 3.6-15MB
 	args := []string{"-y", "-hide_banner", "-nostats"}
+	boundedThreads := slices.ContainsFunc(clips, func(clip ExportClipV2) bool { return clip.reversePrepared })
+	if boundedThreads {
+		args = append(args, "-filter_complex_threads", "2")
+	}
 	grid := exportFrameGrid(clips, o.Fps)
 	for i, c := range clips {
 		if grid[i].frames() > 0 {
+			if boundedThreads {
+				args = append(args, "-threads", "2")
+			}
 			args = append(args, "-i", c.SrcPath)
 		}
 	}
@@ -171,21 +209,19 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		}
 		base := fitScaleGo(srcW, srcH, o.OutW, o.OutH, c.FitMode) * scale
 		sw, sh := clampDims(int(float64(srcW)*base), int(float64(srcH)*base), maxIntermediateDim)
-		speed := c.playbackSpeed()
 		dur0 := c.DurationSec() // Fade timing is in local playback seconds.
 		// 背景：blur 模式用源视频模糊版，否则用黑底
 		if c.FitMode == "blur" {
 			// 模糊背景沿用预览的等比覆盖，略放大后从中心裁切。
 			// 背景层有意不应用 flip/eq/rotate，因模糊后视觉差异不可见 (P2-7)。
-			fmt.Fprintf(&fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS", input, trimNum(c.InSec), trimNum(c.OutSec))
-			c.writeVideoTiming(&fc, o.Fps, frames)
+			c.writeVideoInput(&fc, input, o.Fps, frames)
 			// scale 移到 reverse 之前：reverse 滤镜会缓冲整段片段到内存，
 			// 先 scale 到输出分辨率可避免 4K 源倒放时 OOM（4K 41s ≈ 15GB）
 			bgW, bgH := int(math.Ceil(float64(o.OutW)*0.55))*2, int(math.Ceil(float64(o.OutH)*0.55))*2
 			fmt.Fprintf(&fc, ",scale=%d:%d:force_original_aspect_ratio=increase:force_divisible_by=2,crop=%d:%d",
 				bgW, bgH, o.OutW, o.OutH)
 			// 倒放：模糊背景也需 reverse，与前景保持一致 (L-15 H-3 修复)
-			if c.Reverse {
+			if c.Reverse && !c.reversePrepared {
 				fc.WriteString(",reverse")
 			}
 			fmt.Fprintf(&fc, ",boxblur=20:1[bg%d];", i)
@@ -193,8 +229,7 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 			fmt.Fprintf(&fc, "color=c=black:s=%dx%d:r=%d,trim=end_frame=%d[bg%d];", o.OutW, o.OutH, o.Fps, frames, i)
 		}
 		// 视频链：trim → setpts(归零) → setpts(调速) → fps → flip → scale → reverse → eq(色彩) → rotate
-		fmt.Fprintf(&fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS", input, trimNum(c.InSec), trimNum(c.OutSec))
-		c.writeVideoTiming(&fc, o.Fps, frames)
+		c.writeVideoInput(&fc, input, o.Fps, frames)
 		if c.FlipH {
 			fc.WriteString(",hflip")
 		}
@@ -205,7 +240,7 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		// 先 scale 到输出分辨率可避免 4K 源倒放时 OOM（4K 41s ≈ 15GB）
 		fmt.Fprintf(&fc, ",scale=%d:%d", sw, sh)
 		// 倒放：reverse 滤镜需要整段片段载入内存 (L-15)
-		if c.Reverse {
+		if c.Reverse && !c.reversePrepared {
 			fc.WriteString(",reverse")
 		}
 		// 色彩调色 eq 滤镜 (L-02)
@@ -269,24 +304,9 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		// 音频链：有音频且未静音 → atrim → asetpts → atempo(调速) → volume(音量) → aresample
 		// 无音频或静音 → anullsrc 静音占位（时长用调速后 dur0）
 		if c.HasAudio && !c.Muted && c.FreezeDurationSec == 0 {
-			fmt.Fprintf(&fc, "[%d:a]atrim=start=%s:end=%s,asetpts=PTS-STARTPTS", input, trimNum(c.InSec), trimNum(c.OutSec))
-			if speed != 1.0 {
-				// atempo 仅支持 0.5-2.0 范围，超出需链式拼接
-				tempo := speed
-				for tempo > 2.0 {
-					fc.WriteString(",atempo=2.0")
-					tempo /= 2.0
-				}
-				for tempo < 0.5 {
-					fc.WriteString(",atempo=0.5")
-					tempo /= 0.5
-				}
-				if tempo != 1.0 {
-					fmt.Fprintf(&fc, ",atempo=%s", trimNum(tempo))
-				}
-			}
+			c.writeAudioInput(&fc, input)
 			// 倒放音频：areverse 需要整段音频载入内存 (L-15)
-			if c.Reverse {
+			if c.Reverse && !c.reversePrepared {
 				fc.WriteString(",areverse")
 			}
 			vol := c.Volume
@@ -320,6 +340,9 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		strings.Join(videoLabels, ""), len(videoLabels), o.Fps)
 	fmt.Fprintf(&fc, "%sconcat=n=%d:v=0:a=1,asetpts=N/SR/TB[a]",
 		strings.Join(audioLabels, ""), len(audioLabels))
+	if boundedThreads {
+		args = append(args, "-threads:v", "2")
+	}
 	args = append(args,
 		"-filter_complex", fc.String(),
 		"-map", "[v]", "-map", "[a]",

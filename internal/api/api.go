@@ -2960,34 +2960,35 @@ func (s *server) revalidateExportSources(ctx context.Context, sources []*store.S
 
 // stageExportSources 为导出建立稳定快照，避免完整 hash 校验结束后原始文件再次被替换。
 // 快照复制同时监听任务 context 和导出取消 channel；原始源有 ContentHash 时，复制结果必须匹配该指纹。
-func (s *server) stageExportSources(ctx context.Context, cancelCh <-chan struct{}, sources []*store.Source, ec []media.ExportClipV2, exportID int64) (func(), error) {
+func (s *server) stageExportSources(ctx context.Context, cancelCh <-chan struct{}, sources []*store.Source, ec []media.ExportClipV2, exportID int64) (string, func(), error) {
 	if len(sources) != len(ec) {
-		return func() {}, errors.New("export source/clip count mismatch")
+		return "", func() {}, errors.New("export source/clip count mismatch")
 	}
 	releaseLock, lockErr := acquireStagingProcessLock(ctx, s.d.DataDir)
 	if lockErr != nil {
-		return func() {}, lockErr
+		return "", func() {}, lockErr
 	}
 	defer releaseLock()
 	stageRoot := filepath.Join(s.d.DataDir, "export-staging")
 	if err := ensureDir(stageRoot); err != nil {
-		return func() {}, fmt.Errorf("create export staging root: %w", err)
+		return "", func() {}, fmt.Errorf("create export staging root: %w", err)
 	}
 	stageDir, err := os.MkdirTemp(stageRoot, fmt.Sprintf("%d-", exportID))
 	if err != nil {
-		return func() {}, fmt.Errorf("create export staging: %w", err)
+		return "", func() {}, fmt.Errorf("create export staging: %w", err)
 	}
 	stage, ownershipErr := openOwnedStagingDir(stageDir, "export")
-	if ownershipErr == nil {
-		stage.recordOwner()
+	if ownershipErr != nil {
+		return "", func() {}, ownershipErr
 	}
+	stage.recordOwner()
 	cleanupNow := func() { stage.cleanup(s.d.DataDir, false) }
 	cleanup := func() { stage.cleanup(s.d.DataDir, true) }
 	stagedBySource := make(map[int64]string, len(sources))
 	for i, src := range sources {
 		if src == nil || ec[i].SrcPath == "" {
 			cleanupNow()
-			return func() {}, errors.New("export source unavailable")
+			return "", func() {}, errors.New("export source unavailable")
 		}
 		if stagedPath, ok := stagedBySource[src.ID]; ok {
 			ec[i].SrcPath = stagedPath
@@ -3004,12 +3005,12 @@ func (s *server) stageExportSources(ctx context.Context, cancelCh <-chan struct{
 		}
 		if err := copyExportSource(ctx, cancelCh, ec[i].SrcPath, dstPath, expectedHash); err != nil {
 			cleanupNow()
-			return func() {}, err
+			return "", func() {}, err
 		}
 		stagedBySource[src.ID] = dstPath
 		ec[i].SrcPath = dstPath
 	}
-	return cleanup, nil
+	return stageDir, cleanup, nil
 }
 
 func sameExportPath(a, b string) bool {
@@ -3394,8 +3395,12 @@ func (s *server) export(c *gin.Context) {
 				return
 			}
 		}
-		if requiresExportRevalidation {
-			stageCleanup, stageErr := s.stageExportSources(ctx, cancelCh, sources, ec, thisExportID)
+		needsReverse := slices.ContainsFunc(ec, func(clip media.ExportClipV2) bool {
+			return clip.Reverse && clip.FreezeDurationSec == 0
+		})
+		var exportWorkDir string
+		if requiresExportRevalidation || needsReverse {
+			stageDir, stageCleanup, stageErr := s.stageExportSources(ctx, cancelCh, sources, ec, thisExportID)
 			if stageErr != nil {
 				log.Printf("export %d source staging failed: %v", thisExportID, stageErr)
 				if isCancelled() || errors.Is(stageErr, context.Canceled) {
@@ -3412,6 +3417,21 @@ func (s *server) export(c *gin.Context) {
 				return
 			}
 			defer stageCleanup()
+			exportWorkDir = stageDir
+		}
+		if err := media.PrepareReverseExport(ctx, s.d.FFmpegBin, s.d.FFprobe, ec, opts, exportWorkDir); err != nil {
+			prog := s.exportTaskProgress(pid, thisExportID)
+			if isCancelled() {
+				s.finalizeExportState(pid, thisExportID, "", "cancelled", ExportErrCancelled, "导出已取消", prog)
+				s.pubExportProgress(pid, thisExportID, "cancelled", prog, "", 0, ExportErrCancelled, "导出已取消")
+				return
+			}
+			log.Printf("export %d reverse preparation failed (%T)", thisExportID, err)
+			code, _ := classifyExportErr(err, err.Error())
+			const message = "倒放片段处理失败，请检查原视频和数据盘剩余空间后重试。"
+			s.finalizeExportState(pid, thisExportID, "", "failed", code, message, prog)
+			s.pubExportProgress(pid, thisExportID, "failed", prog, "", 0, code, friendlyExportErrMsg(code, message))
+			return
 		}
 		args := media.ExportArgsV2(ec, opts)
 		args = append(args, "-progress", "pipe:1")

@@ -273,6 +273,9 @@ func isKnownStagingMember(kind, path string, entry fs.DirEntry) bool {
 		suffix, ok := strings.CutPrefix(path, "source-")
 		bits, positive := 32, false
 		if kind == "export" {
+			if strings.HasPrefix(path, "reverse-") {
+				return isReverseExportStagingMember(path, entry)
+			}
 			bits, positive = 63, true
 		}
 		return ok && entry.Type().IsRegular() && canonicalStagingNumber(strings.TrimSuffix(suffix, filepath.Ext(suffix)), bits, positive)
@@ -296,6 +299,27 @@ func isKnownStagingMember(kind, path string, entry fs.DirEntry) bool {
 	default:
 		return false
 	}
+}
+
+func isReverseExportStagingMember(path string, entry fs.DirEntry) bool {
+	dir, name, nested := strings.Cut(strings.TrimPrefix(path, "reverse-"), "/")
+	if !canonicalStagingNumber(dir, 32, false) {
+		return false
+	}
+	if !nested {
+		return entry.IsDir()
+	}
+	if !entry.Type().IsRegular() {
+		return false
+	}
+	switch name {
+	case "forward.pcm", "reversed.pcm", "video.txt", "prepared.mov":
+		return true
+	}
+	phase, base, ok := strings.Cut(name, "-")
+	number, hasExt := strings.CutSuffix(base, ".mov")
+	n, err := strconv.ParseUint(number, 10, 32)
+	return ok && hasExt && (phase == "forward" || phase == "reversed") && err == nil && fmt.Sprintf("%08d", n) == number
 }
 
 func isStagingStripFrame(name string) bool {
