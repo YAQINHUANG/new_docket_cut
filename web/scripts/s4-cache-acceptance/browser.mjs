@@ -51,7 +51,10 @@ const page = await context.newPage();
 page.setDefaultTimeout(8000);
 const cdp = await context.newCDPSession(page);
 await cdp.send('Network.enable');
-if (nativeContinuation) await captureNativeMedia(cdp, origin, nativeTrace);
+if (nativeContinuation) {
+  await cdp.send('DOM.enable');
+  await captureNativeMedia(cdp, origin, nativeTrace);
+}
 const raw = { browser: browser.version(), profile, deadlineMs, requests: [], rows: [], playback: [], jobs: [],
   fixture: [], screenshots: [], errors: [], editorRequests: [], guards: [] };
 if (m03) Object.assign(raw, { mode: 'm03', gesture: midline ? 'midline' : 'progress-slider', timelineRequests: [] });
