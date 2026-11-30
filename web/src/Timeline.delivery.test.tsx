@@ -46,6 +46,44 @@ function pointer(canvas: HTMLCanvasElement, type: string, id: number, x: number,
 }
 
 describe("F5 单指滚动态", () => {
+  it("弱网在识别拖动前不移动中线，激活后反向回到阈值内仍跟手", () => {
+    const change = vi.fn();
+    const scroll = vi.fn();
+    const view = render(<Timeline clips={clips} sources={sources} projectId={1} pxPerSecond={100} scrollSec={25}
+      onScrubbingChange={change} onScroll={scroll} lowBandwidth />);
+    const canvas = view.container.querySelector("canvas")!;
+    pointer(canvas, "pointerdown", 1, 100);
+    pointer(canvas, "pointermove", 1, 100);
+    pointer(canvas, "pointermove", 1, 91);
+    expect(change).not.toHaveBeenCalled();
+    expect(scroll).not.toHaveBeenCalled();
+    pointer(canvas, "pointermove", 1, 89);
+    expect(change).toHaveBeenLastCalledWith(true);
+    expect(scroll).toHaveBeenLastCalledWith(25.11);
+    expect(change.mock.invocationCallOrder[0]).toBeLessThan(scroll.mock.invocationCallOrder[0]);
+    pointer(canvas, "pointermove", 1, 104);
+    expect(scroll).toHaveBeenLastCalledWith(24.96);
+    pointer(canvas, "pointercancel", 1, 104);
+    expect(change).toHaveBeenLastCalledWith(false, true);
+    pointer(canvas, "pointerdown", 1, 100);
+    pointer(canvas, "pointermove", 1, 109);
+    pointer(canvas, "pointerup", 1, 109);
+    expect(scroll).toHaveBeenCalledTimes(2);
+  });
+
+  it("常规网络保留小幅移动", () => {
+    const change = vi.fn();
+    const scroll = vi.fn();
+    const view = render(<Timeline clips={clips} sources={sources} projectId={1} pxPerSecond={100} scrollSec={25}
+      onScrubbingChange={change} onScroll={scroll} />);
+    const canvas = view.container.querySelector("canvas")!;
+    pointer(canvas, "pointerdown", 1, 100);
+    pointer(canvas, "pointermove", 1, 91);
+    pointer(canvas, "pointerup", 1, 91);
+    expect(scroll).toHaveBeenCalledWith(25.09);
+    expect(change).not.toHaveBeenCalled();
+  });
+
   it("单指越过阈值后及双指缩放期间门控请求，释放和取消后重设基准", () => {
     const change = vi.fn();
     const view = render(<Timeline clips={clips} sources={sources} projectId={1} pxPerSecond={100} scrollSec={0} onScrubbingChange={change} />);

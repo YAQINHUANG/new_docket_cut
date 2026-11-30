@@ -56,12 +56,13 @@ interface TimelineProps {
   onAspectChange?: (ratio: string) => void;
   // 非剪辑 Tab 保留时间线预览，但压缩画布高度给底部操作区让位。
   compact?: boolean;
+  lowBandwidth?: boolean;
   deferMediaRequests?: boolean;
   onScrubbingChange?: (active: boolean, cancelled?: boolean) => void;
 }
 
 // 时间线 x 轴单位为「秒」：每段宽度 = (out-in)/源fps × pxPerSecond，宽度与时长成正比(混合 fps 不失真)。
-export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe, onMoveKeyframe, planItems, onApplyPlanItem, onRejectPlanItem, applyingPlan, snapEnabled, onReorder, onWidthChange, onUndo, onRedo, canUndo, canRedo, aspect, onAspectChange, compact = false, deferMediaRequests = false, onScrubbingChange }: TimelineProps) {
+export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe, onMoveKeyframe, planItems, onApplyPlanItem, onRejectPlanItem, applyingPlan, snapEnabled, onReorder, onWidthChange, onUndo, onRedo, canUndo, canRedo, aspect, onAspectChange, compact = false, lowBandwidth = false, deferMediaRequests = false, onScrubbingChange }: TimelineProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // AI 计划 overlay canvas：独立层、绝对定位、不拦截主 canvas 交互(为阶段 4 Canvas 分层预留扩展点)
   const overlayRef = useRef<HTMLCanvasElement>(null);
@@ -1013,8 +1014,11 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       onScroll?.(zoomAnchorScrollSec(d.startScroll, centerX, d.startPx, newPx));
     } else {
       // 单指：水平拖动滚动
-      if (Math.abs(e.clientX - d.startX) > 10) reportScrubbing(true);
-      let newScrollSec = dragScrollSec(d.startScroll, e.clientX - d.startX, pxPerSecond);
+      const deltaX = e.clientX - d.startX;
+      if (Math.abs(deltaX) > 10) reportScrubbing(true);
+      // 弱网先识别拖动，再更新中线，避免轻微移动或吸附先触发预览切源。
+      else if (lowBandwidth && !scrubbingRef.current) return;
+      let newScrollSec = dragScrollSec(d.startScroll, deltaX, pxPerSecond);
       // O-06 磁吸对齐：snapEnabled 时将中线吸附到剪辑点边界（8px 阈值）
       if (snapEnabled) {
         const newCenterSec = newScrollSec + centerX / pxPerSecond;

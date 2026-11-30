@@ -2653,6 +2653,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         projectId={projectId}
         onScroll={handleTimelineScroll}
         onScrubbingChange={handleTimelineScrubbing}
+        lowBandwidth={lowBandwidth}
         deferMediaRequests={waitingForInitialPreview || (lowBandwidth && (timelineScrubbing || previewProgressDragging))}
         onZoom={handleTimelineZoom}
         multiSelectMode={multiSelectMode}

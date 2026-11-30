@@ -21,6 +21,7 @@ const feedback = process.env.S4_CACHE_MODE === 'feedback';
 const feedbackCheck = process.env.S4_CACHE_MODE === 'm03-feedback-check';
 const cpuDiagnostic = process.env.S4_CACHE_MODE === 'm03-export-cpu';
 const rangePolicy = process.env.S4_CACHE_MODE === 'm03-range-policy';
+const rangeRecheck = rangePolicy && process.env.S4_RANGE_RECHECK === 'midline';
 const continuity = process.env.S4_CACHE_MODE === 'm03-continuity' || cpuDiagnostic || rangePolicy;
 const defaultWorker = continuity && !cpuDiagnostic && process.env.S4_CACHE_WORKER === 'default';
 const rangePlan = [
@@ -52,7 +53,8 @@ if (m03) Object.assign(raw, { mode: 'm03', gesture: midline ? 'midline' : 'progr
 if (continuity) Object.assign(raw, { measurement: 'foreground-continuity', playbackBudget,
   workerMode: defaultWorker ? 'default' : 'blocked', gesture: 'both' });
 if (cpuDiagnostic) Object.assign(raw, { cpuPlan, gesture: 'none-during-measurement' });
-if (rangePolicy) Object.assign(raw, { measurement: 'range-policy', rangePlan, quietAfterReleaseMs: 400,
+if (rangePolicy) Object.assign(raw, { measurement: 'range-policy', quietAfterReleaseMs: 400,
+  rangePlan: rangeRecheck ? rangePlan.filter(gesture => gesture.surface === 'midline') : rangePlan,
   pointerHoldMs: 200, midlineFirstHoldMs: 390 });
 const media = new Map();
 cdp.on('Network.requestWillBeSent', event => {
@@ -620,7 +622,7 @@ async function checkRangePolicy(spec) {
   assert.equal(raw.mediaCalibration.bytes, 65536);
   assert(raw.mediaCalibration.ms >= 400);
   assert.equal(raw.workerCalibration, raw.workerStartup);
-  for (const gesture of rangePlan) {
+  for (const gesture of raw.rangePlan) {
     await open(page, runName);
     await observe(spec(...gesture.anchor, { kind: 'range-anchor', gesture: gesture.name, load: 'idle' }),
       () => drag(timeAt(...gesture.anchor)));
@@ -629,7 +631,7 @@ async function checkRangePolicy(spec) {
     await sleep(raw.quietAfterReleaseMs);
     raw.rangeTrace = await page.evaluate(() => window.s4RangeEvidence());
     await checkpoint();
-    if (gesture !== rangePlan.at(-1)) await list(page);
+    if (gesture !== raw.rangePlan.at(-1)) await list(page);
   }
 }
 
