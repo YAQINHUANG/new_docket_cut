@@ -1114,3 +1114,26 @@ describe("v5.8 P2: SourceBrowser 健壮性增强", () => {
     expect(onError).toHaveBeenCalledWith(expect.stringContaining("已跳过 2 个非视频文件"));
   });
 });
+
+it("按扩展名和 2 GB 上限在手机上先校验上传", async () => {
+  mockBrowse.mockResolvedValue([]);
+  mockUploadSource.mockClear();
+  const onError = vi.fn();
+  const view = render(<SourceBrowser basePath="/test" onImport={() => {}} projectId={1} onError={onError} />);
+  await waitFor(() => expect(mockBrowse).toHaveBeenCalled());
+  const input = view.container.querySelector('input[type="file"]')!;
+  const file = (name: string, bytes: number, type = "video/mp4") => {
+    const result = new File(["fixture"], name, { type });
+    Object.defineProperty(result, "size", { value: bytes });
+    return result;
+  };
+  const maxBytes = 2 * 1024 ** 3;
+  fireEvent.change(input, { target: { files: [file("large.mp4", maxBytes + 1)] } });
+  expect(onError).toHaveBeenLastCalledWith(expect.stringContaining("2 GB"));
+  fireEvent.change(input, { target: { files: [file("wrong.xyz", 123)] } });
+  expect(onError).toHaveBeenLastCalledWith(expect.stringContaining("格式"));
+  expect(mockUploadSource).not.toHaveBeenCalled();
+  const allowed = file("clip.MP4", maxBytes, "");
+  fireEvent.change(input, { target: { files: [allowed] } });
+  expect(mockUploadSource).toHaveBeenCalledWith(1, allowed, expect.any(Function));
+});

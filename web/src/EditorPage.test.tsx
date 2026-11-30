@@ -2667,7 +2667,7 @@ describe("EditorPage 会话冲突 (F-06)", () => {
     render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(mockOpenProject).toHaveBeenCalledWith(1));
     // 无冲突 → 不显示冲突横幅
-    expect(screen.queryByText(/会话冲突/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/另一台设备正在编辑/)).not.toBeInTheDocument();
   });
 
   it("F-06: openProject 409 冲突时显示横幅 + Force acquire 按钮", async () => {
@@ -2675,11 +2675,11 @@ describe("EditorPage 会话冲突 (F-06)", () => {
     mockOpenProject.mockResolvedValue({ ok: false, holder: "session-abc" });
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
-    await waitFor(() => expect(screen.getByText(/会话冲突/)).toBeInTheDocument());
-    // 显示 holder 标识
-    expect(screen.getByText(/session-abc/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/另一台设备正在编辑/)).toBeInTheDocument());
+    // 仅显示安全的设备名称
+    expect(screen.queryByText(/session-abc/)).not.toBeInTheDocument();
     // 显示 Force acquire 按钮
-    expect(screen.getByText("强制占用")).toBeInTheDocument();
+    expect(screen.getByText("接管编辑")).toBeInTheDocument();
   });
 
   it("F-06: 点击 Force acquire 重新调用 openProject，成功后清除横幅", async () => {
@@ -2690,11 +2690,11 @@ describe("EditorPage 会话冲突 (F-06)", () => {
     mockOpenProject.mockResolvedValueOnce({ ok: true });
 
     render(<EditorPage projectId={1} onBack={() => {}} />);
-    await waitFor(() => expect(screen.getByText("强制占用")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("接管编辑")).toBeInTheDocument());
 
-    await act(async () => { fireEvent.click(screen.getByText("强制占用")); });
+    await act(async () => { fireEvent.click(screen.getByText("接管编辑")); });
     // 成功后横幅消失
-    await waitFor(() => expect(screen.queryByText(/会话冲突/)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(/另一台设备正在编辑/)).not.toBeInTheDocument());
   });
 
   it("F-06: unmount 时调用 closeProject 释放会话锁", async () => {

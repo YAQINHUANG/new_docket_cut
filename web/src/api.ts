@@ -1048,28 +1048,15 @@ export interface ProgressMsg {
   error_message?: string;
 }
 
-// F-06 会话冲突：openProject 返回 {ok, holder?}；409 时 holder 是占用会话标识
-export type OpenProjectResult = { ok: boolean; holder?: string };
-// 打开项目：获取会话锁；返回 ok=true 占用成功，ok=false+holder 表示已被其他会话占用
-// force=true 时强制占用（覆盖他人锁）；409 冲突时 res.ok=false 但 body 含 holder，需特殊解析（不抛错）
-export const openProject = async (
-  pid: number,
-  force?: boolean,
-): Promise<OpenProjectResult> => {
-  const url = force
-    ? `/api/projects/${pid}/open?force=true`
-    : `/api/projects/${pid}/open`;
-  const res = await post(apiUrl(url));
-  const text = await res.text();
-  let body: { holder?: string };
-  try {
-    body = text ? (JSON.parse(text) as { holder?: string }) : {};
-  } catch {
-    body = {};
-  }
-  if (res.ok) return { ok: true, holder: body.holder };
-  // 409 冲突：返回 ok=false + holder，供前端展示冲突横幅
-  return { ok: false, holder: body.holder };
+export type OpenProjectResult = { ok: boolean; holder?: string; started_at?: string };
+
+export const openProject = async (pid: number, force?: boolean): Promise<OpenProjectResult> => {
+  const path = `/api/projects/${pid}/open${force ? "?force=true" : ""}`;
+  const res = await post(apiUrl(path));
+  if (res.status !== 409) return j<OpenProjectResult>(res);
+  const body = await res.json().catch(() => ({}));
+  const started = typeof body?.started_at === "string" && Number.isFinite(Date.parse(body.started_at));
+  return { ok: false, holder: "另一台设备", started_at: started ? body.started_at : undefined };
 };
 // 关闭项目：释放会话锁（卸载时调用）
 export const closeProject = (pid: number) =>

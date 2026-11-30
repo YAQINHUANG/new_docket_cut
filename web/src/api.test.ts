@@ -653,23 +653,16 @@ describe("api openProject/closeProject/relinkSource (F-06/F-07)", () => {
     );
   });
 
-  it("F-06: openProject 409 冲突时返回 holder", async () => {
-    // 409 响应：resMock 的 ok=false，body 含 holder
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(
-        resMock(
-          {
-            error: "project is already being edited by another session",
-            holder: "session-abc",
-          },
-          false,
-        ),
-      );
+  it("F-06: openProject 409 仅采用安全的设备名称和开始时间", async () => {
+    const started = "2026-11-30T04:00:00Z";
+    const fetchMock = vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ holder: "unexpected-server-value", started_at: started }),
+      { status: 409 },
+    ));
     vi.stubGlobal("fetch", fetchMock);
     const r = await openProject(1);
-    // holder 字段应被解析返回
-    expect(r.holder).toBe("session-abc");
+    expect(r.holder).toBe("另一台设备");
+    expect(r.started_at).toBe(started);
     expect(r.ok).toBe(false);
   });
 

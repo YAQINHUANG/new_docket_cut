@@ -1315,9 +1315,9 @@ type mockLocker struct {
 	refreshTok   string
 }
 
-func (m *mockLocker) Acquire(int64, string) (bool, string) { return true, "" }
-func (m *mockLocker) Release(int64, string)                {}
-func (m *mockLocker) ForceAcquire(int64, string)           {}
+func (m *mockLocker) Acquire(int64, string) (bool, time.Time) { return true, time.Time{} }
+func (m *mockLocker) Release(int64, string)                   {}
+func (m *mockLocker) ForceAcquire(int64, string)              {}
 func (m *mockLocker) Refresh(pid int64, tok string) {
 	m.refreshCount++
 	m.refreshPID = pid

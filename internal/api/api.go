@@ -109,7 +109,7 @@ type uploadTempFile interface {
 }
 
 type uploadFileOps struct {
-	open       func(*multipart.FileHeader) (multipart.File, error)
+	open       func(io.ReadCloser) (io.ReadCloser, error)
 	createTemp func(string, string) (uploadTempFile, error)
 	copy       func(io.Writer, io.Reader) (int64, error)
 	remove     func(string) error
@@ -127,7 +127,7 @@ type uploadHandlerHooks struct {
 // SessionLocker 抽象会话锁接口，便于测试用 mock 替换 (H-1)。
 // 真实实现 *session.Lock 隐式满足该接口。
 type SessionLocker interface {
-	Acquire(projectID int64, token string) (bool, string)
+	Acquire(projectID int64, token string) (bool, time.Time)
 	Release(projectID int64, token string)
 	Refresh(projectID int64, token string)
 	ForceAcquire(projectID int64, token string)
@@ -4836,14 +4836,14 @@ func (s *server) removeUnreferencedRelinkArtifactsLocked(paths []string) {
 
 // saveUploadedFileAtomic 为每次上传创建独立的排他文件，并在关闭前完成流式复制。
 // Source 建立前的失败只清理本次创建的临时文件，避免影响其他请求。
-func saveUploadedFileAtomic(file *multipart.FileHeader, uploadDir, ext string) (path string, err error) {
+func saveUploadedFileAtomic(file io.ReadCloser, uploadDir, ext string) (path string, err error) {
 	return saveUploadedFileAtomicWithOps(defaultUploadFileOps(), file, uploadDir, ext)
 }
 
 func defaultUploadFileOps() uploadFileOps {
 	return uploadFileOps{
-		open: func(file *multipart.FileHeader) (multipart.File, error) {
-			return file.Open()
+		open: func(file io.ReadCloser) (io.ReadCloser, error) {
+			return file, nil
 		},
 		createTemp: func(dir, pattern string) (uploadTempFile, error) {
 			return os.CreateTemp(dir, pattern)
@@ -4882,7 +4882,7 @@ func appendUploadError(primary error, context string, secondary error) error {
 }
 
 // saveUploadedFileAtomicWithOps 保存上传文件；ops 由 server 构造时固定，避免测试使用包级可变替换。
-func saveUploadedFileAtomicWithOps(ops uploadFileOps, file *multipart.FileHeader, uploadDir, ext string) (path string, err error) {
+func saveUploadedFileAtomicWithOps(ops uploadFileOps, file io.ReadCloser, uploadDir, ext string) (path string, err error) {
 	ops = normalizeUploadFileOps(ops)
 	if file == nil {
 		return "", errors.New("upload file unavailable")
@@ -4926,15 +4926,46 @@ func saveUploadedFileAtomicWithOps(ops uploadFileOps, file *multipart.FileHeader
 		return "", errors.New("create upload temporary file returned nil")
 	}
 	path = dst.Name()
-	if _, err = ops.copy(dst, src); err != nil {
+	limited := &io.LimitedReader{R: src, N: maxUploadSize + 1}
+	if _, err = ops.copy(dst, limited); err != nil {
 		err = fmt.Errorf("copy upload: %w", err)
 		return path, err
+	}
+	if limited.N == 0 {
+		return path, errUploadTooLarge
 	}
 	if err = dst.Sync(); err != nil {
 		err = fmt.Errorf("sync upload: %w", err)
 		return path, err
 	}
 	return path, nil
+}
+
+const maxUploadSize int64 = 2 << 30
+const maxUploadRequest = maxUploadSize + 64<<10 // multipart 头及边界空间
+const uploadTooLargeMessage = "文件过大，上传上限为 2 GB。"
+
+var errUploadTooLarge = errors.New(uploadTooLargeMessage)
+
+func uploadSizeExceeded(err error) bool {
+	var maxBytes *http.MaxBytesError
+	return errors.Is(err, errUploadTooLarge) || errors.As(err, &maxBytes)
+}
+
+func drainUploadForm(form *multipart.Reader, body io.Reader) error {
+	for {
+		part, err := form.NextPart()
+		if err == io.EOF {
+			_, err = io.Copy(io.Discard, body)
+			return err
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := io.Copy(io.Discard, part); err != nil {
+			return err
+		}
+	}
 }
 
 // uploadSourceHandler 接收手机端上传的视频文件，保存后走完整导入流水线 (L-19)。
@@ -4946,17 +4977,11 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 		return
 	}
 	s.refreshSessionLock(c, pid)
-	file, err := c.FormFile("file")
-	if err != nil {
-		c.JSON(400, gin.H{"error": "no file"})
+	if c.Request.ContentLength > maxUploadRequest {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": uploadTooLargeMessage})
 		return
 	}
-	// 文件大小限制：2GB（防止恶意上传耗尽磁盘）
-	const maxUploadSize = 2 * 1024 * 1024 * 1024
-	if file.Size > maxUploadSize {
-		c.JSON(413, gin.H{"error": "file too large (max 2GB)"})
-		return
-	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUploadRequest)
 	// v5.12 P-06: 配额写拒绝 — 上传新源前校验是否超配额
 	if exceeded, qerr := s.checkQuotaExceeded(); qerr != nil {
 		log.Printf("uploadSource: checkQuotaExceeded error: %v (conservatively allow)", qerr)
@@ -4964,25 +4989,59 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 		c.JSON(http.StatusInsufficientStorage, gin.H{"error": "存储配额已超限，请手动清理或调整 storage_quota_gb 配置"})
 		return
 	}
-	// 防路径穿越：只取文件名
-	filename := filepath.Base(file.Filename)
+	form, err := c.Request.MultipartReader()
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请重新选择要上传的视频文件。"})
+		return
+	}
+	var file *multipart.Part
+	for {
+		part, readErr := form.NextPart()
+		if readErr != nil {
+			if uploadSizeExceeded(readErr) {
+				c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": uploadTooLargeMessage})
+			} else {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "请重新选择要上传的视频文件。"})
+			}
+			return
+		}
+		if part.FormName() == "file" && part.FileName() != "" {
+			file = part
+			break
+		}
+	}
+	filename := filepath.Base(file.FileName())
 	// 扩展名白名单
 	ext := strings.ToLower(filepath.Ext(filename))
 	allowed := map[string]bool{".mp4": true, ".mov": true, ".mkv": true, ".avi": true, ".webm": true, ".m4v": true, ".3gp": true}
 	if !allowed[ext] {
-		c.JSON(400, gin.H{"error": "unsupported file type"})
+		c.JSON(400, gin.H{"error": "不支持该文件格式，请选择常见的视频文件。"})
 		return
 	}
-	// 保存到 media/uploads/
+	// 排他临时文件直接写入数据目录，读完后才交给导入流程。
 	uploadDir := filepath.Join(s.d.DataDir, "uploads")
-	if err := ensureDir(uploadDir); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("create uploads dir", err)})
+	if !s.pathInDataDir(uploadDir) || ensureDir(uploadDir) != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "上传目录不可用。"})
 		return
 	}
-	// 使用服务端排他临时文件防止同秒同名请求互相覆盖。
-	savePath, saveErr := saveUploadedFileAtomicWithOps(s.uploadHandlerHooks.fileOps, file, uploadDir, ext)
+	savePath, saveErr := saveUploadedFileAtomicWithOps(s.uploadHandlerHooks.fileOps, io.NopCloser(file), uploadDir, ext)
 	if saveErr != nil {
-		c.JSON(500, gin.H{"error": logInternalError("save upload", saveErr)})
+		if uploadSizeExceeded(saveErr) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": uploadTooLargeMessage})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("save upload", saveErr)})
+		return
+	}
+	if err := drainUploadForm(form, c.Request.Body); err != nil {
+		if removeErr := s.uploadHandlerHooks.fileOps.remove(savePath); removeErr != nil {
+			log.Printf("upload: incomplete upload cleanup failed (%T)", removeErr)
+		}
+		if uploadSizeExceeded(err) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": uploadTooLargeMessage})
+		} else {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "上传中断，请重新上传。"})
+		}
 		return
 	}
 	// 走完整导入流水线；后台 staging 复制时一次计算 quick_hash 与完整 content_hash。
@@ -5856,9 +5915,9 @@ func (s *server) openHandler(c *gin.Context) {
 		if force {
 			s.d.SessionLocker.ForceAcquire(pid, tok)
 		} else {
-			ok, holder := s.d.SessionLocker.Acquire(pid, tok)
+			ok, startedAt := s.d.SessionLocker.Acquire(pid, tok)
 			if !ok {
-				c.JSON(409, gin.H{"error": "project is already being edited by another session", "holder": holder})
+				c.JSON(409, gin.H{"holder": "另一台设备", "started_at": startedAt})
 				return
 			}
 		}

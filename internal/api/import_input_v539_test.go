@@ -1304,8 +1304,10 @@ type closeStoreOnRefreshLocker struct {
 	once  sync.Once
 }
 
-func (l *closeStoreOnRefreshLocker) Acquire(int64, string) (bool, string) { return true, "" }
-func (l *closeStoreOnRefreshLocker) Release(int64, string)                {}
+func (l *closeStoreOnRefreshLocker) Acquire(int64, string) (bool, time.Time) {
+	return true, time.Time{}
+}
+func (l *closeStoreOnRefreshLocker) Release(int64, string) {}
 func (l *closeStoreOnRefreshLocker) Refresh(int64, string) {
 	l.once.Do(func() { _ = l.store.Close() })
 }

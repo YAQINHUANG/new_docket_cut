@@ -16,7 +16,7 @@ import { listSources, listClips, importSource, appendClip, pasteClip,
   generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems, getAIPlanStatus, getAIPlanLightweightStatus,
   getAISuggestion, acceptAISuggestion, rejectAISuggestion,
   cutClip, pasteClipCrossProject, listProjects,
-  openProject, closeProject, relinkSource, withEditEpoch, apiUrl, requestDeadline } from "./api";
+  openProject, closeProject, relinkSource, type OpenProjectResult, withEditEpoch, apiUrl, requestDeadline } from "./api";
 import { OfflineBanner } from "./OfflineBanner";
 import { StatusToasts } from "./StatusToasts";
 import { health, getStorage } from "./api";
@@ -525,17 +525,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
 
   // F-06 会话冲突：mount 时调用 openProject 获取会话锁，409 时显示冲突横幅
   // unmount 时调用 closeProject 释放会话锁（避免锁泄漏阻止其他会话编辑）
-  const [sessionConflict, setSessionConflict] = useState<string | null>(null);
+  const [sessionConflict, setSessionConflict] = useState<OpenProjectResult | null>(null);
   useEffect(() => {
     let cancelled = false;
     openProject(projectId).then((r) => {
       if (cancelled) return;
-      if (!r.ok && r.holder) {
-        // 409 冲突：记录 holder（占用会话标识），展示冲突横幅
-        setSessionConflict(r.holder);
-      } else {
-        setSessionConflict(null);
-      }
+      setSessionConflict(r.ok ? null : r);
     }).catch(() => {
       // 网络错误等：不阻塞编辑（后端可能未启用会话锁）
     });
@@ -553,9 +548,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       const r = await openProject(projectId, true);
       if (r.ok) {
         setSessionConflict(null);
-        setLastAction("已强制占用项目");
+        setLastAction("已接管编辑");
       } else {
-        setLastError(formatError("占用失败", `项目被其他会话占用（${r.holder ?? "未知"}）。建议：稍后重试，或点击「强制占用」。`));
+        setLastError("项目仍由另一台设备编辑，请稍后再试。");
       }
     } catch (e) {
       setLastError(formatError("占用失败", "强制占用失败。建议：稍后重试，或检查网络连接。", e));
@@ -2555,8 +2550,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         {/* F-06 会话冲突横幅：409 时显示占用者标识 + 强制占用按钮 */}
         {sessionConflict && (
           <div style={{ background: "var(--color-error)", color: "var(--color-text-h)", padding: "8px 12px", fontSize: 12, display: "flex", alignItems: "center", gap: 8 }}>
-            <span style={{ flex: "1 1 auto", minWidth: 0, overflowWrap: "anywhere" }}>会话冲突：被 {sessionConflict} 占用</span>
-            <button onClick={handleForceAcquire} style={{ flexShrink: 0, background: "var(--color-surface)", color: "var(--color-error)", border: "none", padding: "10px 12px", borderRadius: 4, fontWeight: "bold", minHeight: 44 }}>强制占用</button>
+            <span style={{ flex: "1 1 auto", minWidth: 0, overflowWrap: "anywhere" }}>另一台设备正在编辑。{sessionConflict.started_at && `开始于 ${new Date(sessionConflict.started_at).toLocaleString()}`}</span>
+            <button onClick={handleForceAcquire} style={{ flexShrink: 0, background: "var(--color-surface)", color: "var(--color-error)", border: "none", padding: "10px 12px", borderRadius: 4, fontWeight: "bold", minHeight: 44 }}>接管编辑</button>
           </div>
         )}
         <StatusToasts sources={sources} storageLow={storageLow} onRetry={handleStatusRetry} onRelink={handleRelink} />

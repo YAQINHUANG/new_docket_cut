@@ -174,7 +174,7 @@ func TestUploadFailureBoundarySaveOperationMatrix(t *testing.T) {
 				closeErr: tt.destCloseErr,
 			}
 			ops := uploadFileOps{
-				open: func(*multipart.FileHeader) (multipart.File, error) {
+				open: func(io.ReadCloser) (io.ReadCloser, error) {
 					if tt.openErr != nil {
 						return nil, tt.openErr
 					}
@@ -199,7 +199,7 @@ func TestUploadFailureBoundarySaveOperationMatrix(t *testing.T) {
 				},
 			}
 
-			path, err := saveUploadedFileAtomicWithOps(ops, &multipart.FileHeader{}, t.TempDir(), ".mp4")
+			path, err := saveUploadedFileAtomicWithOps(ops, io.NopCloser(strings.NewReader("fixture")), t.TempDir(), ".mp4")
 			var wantErr error
 			switch {
 			case tt.openErr != nil:
@@ -248,7 +248,7 @@ func TestUploadFailureBoundaryRemoveErrorPreservesPrimary(t *testing.T) {
 	dest := &uploadBoundaryTempFile{name: filepath.Join(t.TempDir(), "source-test.mp4"), events: events}
 	var removeCnt atomic.Int32
 	path, err := saveUploadedFileAtomicWithOps(uploadFileOps{
-		open:       func(*multipart.FileHeader) (multipart.File, error) { return source, nil },
+		open:       func(io.ReadCloser) (io.ReadCloser, error) { return source, nil },
 		createTemp: func(string, string) (uploadTempFile, error) { return dest, nil },
 		copy:       func(io.Writer, io.Reader) (int64, error) { return 0, primary },
 		remove: func(string) error {
@@ -256,7 +256,7 @@ func TestUploadFailureBoundaryRemoveErrorPreservesPrimary(t *testing.T) {
 			events.add("remove")
 			return removeErr
 		},
-	}, &multipart.FileHeader{}, t.TempDir(), ".mp4")
+	}, io.NopCloser(strings.NewReader("fixture")), t.TempDir(), ".mp4")
 	if err == nil || !errors.Is(err, primary) || !errors.Is(err, removeErr) {
 		t.Fatalf("save error = %v, want primary and remove errors", err)
 	}
@@ -279,14 +279,14 @@ func TestUploadFailureBoundaryClosesResourcesReturnedWithErrors(t *testing.T) {
 		}
 		var removeCnt atomic.Int32
 		path, err := saveUploadedFileAtomicWithOps(uploadFileOps{
-			open: func(*multipart.FileHeader) (multipart.File, error) {
+			open: func(io.ReadCloser) (io.ReadCloser, error) {
 				return source, openErr
 			},
 			remove: func(string) error {
 				removeCnt.Add(1)
 				return nil
 			},
-		}, &multipart.FileHeader{}, t.TempDir(), ".mp4")
+		}, io.NopCloser(strings.NewReader("fixture")), t.TempDir(), ".mp4")
 		if err == nil || !errors.Is(err, openErr) || !errors.Is(err, closeErr) {
 			t.Fatalf("save error = %v, want open and close errors", err)
 		}
@@ -315,7 +315,7 @@ func TestUploadFailureBoundaryClosesResourcesReturnedWithErrors(t *testing.T) {
 		}
 		var removeCnt atomic.Int32
 		path, err := saveUploadedFileAtomicWithOps(uploadFileOps{
-			open: func(*multipart.FileHeader) (multipart.File, error) {
+			open: func(io.ReadCloser) (io.ReadCloser, error) {
 				return source, nil
 			},
 			createTemp: func(string, string) (uploadTempFile, error) {
@@ -325,7 +325,7 @@ func TestUploadFailureBoundaryClosesResourcesReturnedWithErrors(t *testing.T) {
 				removeCnt.Add(1)
 				return nil
 			},
-		}, &multipart.FileHeader{}, t.TempDir(), ".mp4")
+		}, io.NopCloser(strings.NewReader("fixture")), t.TempDir(), ".mp4")
 		if err == nil || !errors.Is(err, createErr) || !errors.Is(err, closeErr) {
 			t.Fatalf("save error = %v, want create and close errors", err)
 		}
@@ -361,14 +361,14 @@ func TestUploadFailureBoundaryAggregatesAllCleanupErrors(t *testing.T) {
 		closeErr: destCloseErr,
 	}
 	path, err := saveUploadedFileAtomicWithOps(uploadFileOps{
-		open:       func(*multipart.FileHeader) (multipart.File, error) { return source, nil },
+		open:       func(io.ReadCloser) (io.ReadCloser, error) { return source, nil },
 		createTemp: func(string, string) (uploadTempFile, error) { return dest, nil },
 		copy:       func(io.Writer, io.Reader) (int64, error) { return 0, primary },
 		remove: func(string) error {
 			events.add("remove")
 			return removeErr
 		},
-	}, &multipart.FileHeader{}, t.TempDir(), ".mp4")
+	}, io.NopCloser(strings.NewReader("fixture")), t.TempDir(), ".mp4")
 	if err == nil {
 		t.Fatal("save returned nil error")
 	}
@@ -401,7 +401,7 @@ func TestUploadFailureBoundaryHandlerUsesFileHooks(t *testing.T) {
 		{
 			name: "source open",
 			install: func(hooks *uploadHandlerHooks, calls *atomic.Int32, sentinel error) {
-				hooks.fileOps.open = func(*multipart.FileHeader) (multipart.File, error) {
+				hooks.fileOps.open = func(io.ReadCloser) (io.ReadCloser, error) {
 					calls.Add(1)
 					return nil, sentinel
 				}
@@ -540,7 +540,7 @@ func TestUploadFailureBoundaryHandlerUsesCleanupHooks(t *testing.T) {
 			var removeCnt atomic.Int32
 			hooks := uploadHandlerHooks{
 				fileOps: uploadFileOps{
-					open: func(*multipart.FileHeader) (multipart.File, error) {
+					open: func(io.ReadCloser) (io.ReadCloser, error) {
 						return source, nil
 					},
 					createTemp: func(string, string) (uploadTempFile, error) {
@@ -956,4 +956,127 @@ func slicesEqual(left, right []string) bool {
 		}
 	}
 	return true
+}
+
+type unexpectedUploadBody struct {
+	read bool
+}
+
+func (b *unexpectedUploadBody) Read([]byte) (int, error) {
+	b.read = true
+	return 0, errors.New("oversized upload body was read")
+}
+func (*unexpectedUploadBody) Close() error { return nil }
+
+func TestUploadRejectsOversizedContentLengthWithoutReading(t *testing.T) {
+	_, handler, projectID, token, cleanup := newUploadBoundaryServer(t, uploadHandlerHooks{}, nil)
+	defer cleanup()
+	req := newUploadBoundaryRequest(t, projectID, token, nil)
+	body := &unexpectedUploadBody{}
+	req.Body = body
+	req.ContentLength = (2 << 30) + (1 << 20)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge || body.read {
+		t.Fatalf("oversized upload: status=%d body read=%v", rec.Code, body.read)
+	}
+}
+
+func TestUploadStreamsBeforeMultipartEnds(t *testing.T) {
+	opened := make(chan string, 1)
+	hooks := uploadHandlerHooks{fileOps: uploadFileOps{
+		createTemp: func(dir, pattern string) (uploadTempFile, error) {
+			opened <- dir
+			return os.CreateTemp(dir, pattern)
+		},
+	}}
+	s, handler, projectID, token, cleanup := newUploadBoundaryServer(t, hooks, nil)
+	defer cleanup()
+	reader, writer := io.Pipe()
+	form := multipart.NewWriter(writer)
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/projects/%d/sources/upload", projectID), reader)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+	rec := httptest.NewRecorder()
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		handler.ServeHTTP(rec, req)
+	}()
+	sendTail := make(chan struct{})
+	writeError := make(chan error, 1)
+	go func() {
+		part, err := form.CreateFormFile("file", "synthetic.mp4")
+		if err == nil {
+			_, err = io.WriteString(part, "upload proof")
+		}
+		<-sendTail
+		if err == nil {
+			err = form.Close()
+		}
+		writeError <- err
+		_ = writer.CloseWithError(err)
+	}()
+	select {
+	case path := <-opened:
+		if path != filepath.Join(s.d.DataDir, "uploads") {
+			t.Error("upload did not write into its data directory")
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("upload read ahead of file creation and did not stream")
+	}
+	close(sendTail)
+	if err := <-writeError; err != nil {
+		t.Fatal(err)
+	}
+	<-finished
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("upload status %d, expected accepted", rec.Code)
+	}
+}
+
+type uploadZeroBytes struct{}
+
+func (uploadZeroBytes) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+func TestUploadChunkedFileLimitRemovesPartial(t *testing.T) {
+	hooks := uploadHandlerHooks{fileOps: uploadFileOps{
+		// Exercise the actual 2 GB limit with streamed fixture bytes and no large file on disk.
+		copy: func(_ io.Writer, input io.Reader) (int64, error) {
+			return io.Copy(io.Discard, input)
+		},
+	}}
+	st, s, handler, projectID, token, cleanup := newUploadBoundaryServerWithStore(t, hooks, nil)
+	defer cleanup()
+	var formBytes bytes.Buffer
+	form := multipart.NewWriter(&formBytes)
+	if _, err := form.CreateFormFile("file", "large.mp4"); err != nil {
+		t.Fatal(err)
+	}
+	headerLen := formBytes.Len()
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	header, footer := formBytes.Bytes()[:headerLen], formBytes.Bytes()[headerLen:]
+	payload := io.MultiReader(bytes.NewReader(header), io.LimitReader(uploadZeroBytes{}, maxUploadSize+1), bytes.NewReader(footer))
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/projects/%d/sources/upload", projectID), payload)
+	req.ContentLength = -1
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("chunked upload: status %d, expected 413", rec.Code)
+	}
+	files, err := os.ReadDir(filepath.Join(s.d.DataDir, "uploads"))
+	if err != nil || len(files) != 0 {
+		t.Fatalf("partial upload was retained: files=%d (%v)", len(files), err)
+	}
+	sources, err := st.ListSources(projectID)
+	if err != nil || len(sources) != 0 {
+		t.Fatalf("partial upload published a source: %d (%v)", len(sources), err)
+	}
 }
