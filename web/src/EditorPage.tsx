@@ -617,9 +617,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // v5.11 P1-1: 稳定 DiskAlertBanner onCleanup 引用，避免 inline 闭包击穿 React.memo
   const handleDiskAlertCleanup = useCallback(() => { setActiveTab("export"); }, []);
   const clampScrollSec = useCallback(
-    (s: number) => {
-      const lower = -centerOffsetSec;
-      const upper = timelineEndSec > centerOffsetSec ? timelineEndSec - centerOffsetSec : Number.MAX_SAFE_INTEGER;
+    (s: number, offset = centerOffsetSec) => {
+      const lower = -offset;
+      const upper = timelineEndSec > offset ? timelineEndSec - offset : Number.MAX_SAFE_INTEGER;
       return Math.min(upper, Math.max(lower, s));
     },
     [centerOffsetSec, timelineEndSec]
@@ -2190,9 +2190,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const handleTimelineScroll = useCallback((sec: number) => {
     setScrollSec(clampScrollSec(sec));
   }, [clampScrollSec]);
-  const handleTimelineZoom = useCallback((px: number) => {
+  const handleTimelineZoom = useCallback((px: number, anchoredScroll: number) => {
     setPxPerSecond(px);
-  }, []);
+    setScrollSec(clampScrollSec(anchoredScroll, timelineW / 2 / px));
+  }, [clampScrollSec, timelineW]);
   const handleSourceBrowserImport = useCallback(async (paths: string[]) => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     let lastErr: string | null = null;
