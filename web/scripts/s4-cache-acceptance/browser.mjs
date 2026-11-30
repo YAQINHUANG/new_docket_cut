@@ -6,6 +6,7 @@ import { basename, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { installPlaybackObserver } from './playback-observer.mjs';
+import { installRangeObserver } from './range-observer.mjs';
 import { prepareExposure } from './frame-exposure.mjs';
 import { findSyntheticEncoder, encoderSnapshot, restrictEncoder, clockTicksPerSecond } from './export-cpu-probe.mjs';
 const exec = promisify(execFile);
@@ -19,8 +20,17 @@ const diagnostic = process.env.S4_CACHE_MODE === 'diagnostic';
 const feedback = process.env.S4_CACHE_MODE === 'feedback';
 const feedbackCheck = process.env.S4_CACHE_MODE === 'm03-feedback-check';
 const cpuDiagnostic = process.env.S4_CACHE_MODE === 'm03-export-cpu';
-const continuity = process.env.S4_CACHE_MODE === 'm03-continuity' || cpuDiagnostic;
+const rangePolicy = process.env.S4_CACHE_MODE === 'm03-range-policy';
+const continuity = process.env.S4_CACHE_MODE === 'm03-continuity' || cpuDiagnostic || rangePolicy;
 const defaultWorker = continuity && !cpuDiagnostic && process.env.S4_CACHE_WORKER === 'default';
+const rangePlan = [
+  { name: 'slider-same', surface: 'slider', anchor: [1, 150], target: [1, 477] },
+  { name: 'slider-cross', surface: 'slider', anchor: [2, 385], target: [3, 100] },
+  { name: 'slider-reverse', surface: 'slider', anchor: [3, 150], via: [4, 70], target: [2, 480] },
+  { name: 'midline-same', surface: 'midline', anchor: [3, 80], target: [3, 275] },
+  { name: 'midline-cross', surface: 'midline', anchor: [1, 597], firstDx: -9, target: [2, 125] },
+  { name: 'midline-reverse', surface: 'midline', anchor: [2, 99], via: [2, 150], target: [1, 550] },
+];
 const playbackBudget = { startupMs: 5000, windowMs: 8000, sampleMs: 200, maxGapMs: 600, repeats: 2 };
 const cpuPlan = { arms: ['inherited', 'one-cpu', 'one-cpu', 'inherited'], encoderWaitMs: 35000,
   settleMs: 4000, exposureIntervalMs: 400, exposureMaxCostMs: 35, minimumCpuDifference: 1 };
@@ -42,6 +52,8 @@ if (m03) Object.assign(raw, { mode: 'm03', gesture: midline ? 'midline' : 'progr
 if (continuity) Object.assign(raw, { measurement: 'foreground-continuity', playbackBudget,
   workerMode: defaultWorker ? 'default' : 'blocked', gesture: 'both' });
 if (cpuDiagnostic) Object.assign(raw, { cpuPlan, gesture: 'none-during-measurement' });
+if (rangePolicy) Object.assign(raw, { measurement: 'range-policy', rangePlan, quietAfterReleaseMs: 400,
+  pointerHoldMs: 200, midlineFirstHoldMs: 390 });
 const media = new Map();
 cdp.on('Network.requestWillBeSent', event => {
   const pathname = new URL(event.request.url).pathname;
@@ -51,6 +63,8 @@ cdp.on('Network.requestWillBeSent', event => {
   const row = { id: event.requestId, pathname, start: event.wallTime * 1000, tick: event.timestamp,
     range: Object.entries(event.request.headers).find(([name]) => name.toLowerCase() === 'range')?.[1],
     initiator: event.initiator.type, data: [] };
+  if (rangePolicy) Object.assign(row, { resourceType: event.type, frameId: event.frameId, loaderId: event.loaderId,
+    initiatorFunctions: event.initiator.stack?.callFrames.map(frame => frame.functionName) });
   media.set(row.id, row);
   (proxy ? raw.requests : timeline ? raw.timelineRequests : raw.editorRequests).push(row);
 });
@@ -89,6 +103,7 @@ cdp.on('Network.loadingFailed', event => {
 page.on('pageerror', error => raw.errors.push(String(error)));
 
 if (continuity) await page.addInitScript(installPlaybackObserver);
+if (rangePolicy) await page.addInitScript(installRangeObserver);
 await page.addInitScript(({ m03, feedbackCheck, continuity }) => {
   let action;
   let newest;
@@ -111,7 +126,10 @@ await page.addInitScript(({ m03, feedbackCheck, continuity }) => {
   Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
     ...mediaTime,
     set(value) {
-      if (this instanceof HTMLVideoElement) event('currentTime write', this, { target: value });
+      if (this instanceof HTMLVideoElement) {
+        event('currentTime write', this, { target: value });
+        window.s4RangeOperation?.(this, 'currentTime', value);
+      }
       mediaTime.set.call(this, value);
     },
   });
@@ -122,6 +140,7 @@ await page.addInitScript(({ m03, feedbackCheck, continuity }) => {
       if (this instanceof HTMLVideoElement) {
         event('media.load()', this);
         window.s4ContinuityLoad?.(this);
+        window.s4RangeOperation?.(this, 'load');
       }
       return load.call(this);
     };
@@ -566,6 +585,54 @@ async function calibrateContinuity() {
   await checkpoint();
 }
 
+async function dragForRangePolicy(gesture) {
+  const current = Number(await slider.getAttribute('aria-valuenow'));
+  const stages = [gesture.via, gesture.target].filter(Boolean).map(time => timeAt(...time));
+  let initial, points;
+  if (gesture.surface === 'slider') {
+    initial = await xAt(current);
+    points = await Promise.all(stages.map(xAt));
+  } else {
+    const box = await page.getByLabel('时间线预览，显示片段色块、缩略图、波形与播放头').boundingBox();
+    assert(box);
+    const offsets = stages.map(time => Math.round((current - time) * 60));
+    if (gesture.firstDx) offsets.unshift(gesture.firstDx);
+    const left = Math.min(0, ...offsets);
+    const right = Math.max(0, ...offsets);
+    assert(right - left < box.width - 20);
+    initial = { x: Math.round(box.x + (box.width - right - left) / 2), y: Math.round(box.y + box.height / 4) };
+    points = offsets.map(offset => ({ x: initial.x + offset, y: initial.y }));
+  }
+  await page.mouse.move(initial.x, initial.y);
+  await page.evaluate(name => window.s4RangeArm(name), gesture.name);
+  await page.mouse.down();
+  for (const [index, point] of points.entries()) {
+    const first = index === 0 && Boolean(gesture.firstDx);
+    await page.mouse.move(point.x, point.y, { steps: first ? 1 : 5 });
+    await sleep(first ? raw.midlineFirstHoldMs : raw.pointerHoldMs);
+  }
+  await page.mouse.up();
+}
+
+async function checkRangePolicy(spec) {
+  await calibrateContinuity();
+  assert.equal(raw.mediaCalibration.status, 206);
+  assert.equal(raw.mediaCalibration.bytes, 65536);
+  assert(raw.mediaCalibration.ms >= 400);
+  assert.equal(raw.workerCalibration, raw.workerStartup);
+  for (const gesture of rangePlan) {
+    await open(page, runName);
+    await observe(spec(...gesture.anchor, { kind: 'range-anchor', gesture: gesture.name, load: 'idle' }),
+      () => drag(timeAt(...gesture.anchor)));
+    await observe(spec(...gesture.target, { kind: 'range-gesture', gesture: gesture.name, load: 'idle' }),
+      () => dragForRangePolicy(gesture));
+    await sleep(raw.quietAfterReleaseMs);
+    raw.rangeTrace = await page.evaluate(() => window.s4RangeEvidence());
+    await checkpoint();
+    if (gesture !== rangePlan.at(-1)) await list(page);
+  }
+}
+
 async function checkExportCpu(spec) {
   await calibrateContinuity();
   const server = Number(process.env.S4_CACHE_SERVER_PID);
@@ -689,7 +756,7 @@ try {
   await page.getByPlaceholder('用户名').fill('s3');
   await page.getByPlaceholder('密码').fill('s3-local-test');
   await page.getByRole('button', { name: '登录', exact: true }).click();
-  const prepareProject = cpuDiagnostic && process.env.S4_CACHE_SEEDED_FROM ? reuseSetup : setup;
+  const prepareProject = (cpuDiagnostic || rangePolicy) && process.env.S4_CACHE_SEEDED_FROM ? reuseSetup : setup;
   if (prepareProject === reuseSetup) {
     await page.getByPlaceholder('新项目名').waitFor();
     raw.fixturePreparation = 'copy-of-ready-synthetic-projects';
@@ -697,7 +764,7 @@ try {
   run = await prepareProject(runName, [1, 2, 3, 4]);
   load = feedbackCheck ? run : await prepareProject(loadName, [5]);
   raw.fixture = run.entries;
-  if (!feedbackCheck) {
+  if (!feedbackCheck && !rangePolicy) {
     worker = await context.newPage();
     await worker.goto(origin);
     await open(worker, loadName);
@@ -716,7 +783,8 @@ try {
   assert.equal(data.bytes, 65536);
   const spec = (ident, frame, extra) => ({ event: 'pointerup', ident, frame, pathname: run.entries[ident - 1].pathname, ...extra });
   const scrub = midline ? dragMidline : drag;
-  if (cpuDiagnostic) await checkExportCpu(spec);
+  if (rangePolicy) await checkRangePolicy(spec);
+  else if (cpuDiagnostic) await checkExportCpu(spec);
   else if (continuity) await checkContinuity(spec);
   if (feedbackCheck) {
     await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
@@ -818,6 +886,7 @@ try {
   console.error(error);
   process.exitCode = 1;
 } finally {
+  if (rangePolicy) raw.rangeTrace = await page.evaluate(() => window.s4RangeEvidence()).catch(() => raw.rangeTrace);
   await checkpoint();
   await browser.close();
 }

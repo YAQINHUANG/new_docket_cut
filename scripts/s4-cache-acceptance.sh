@@ -10,7 +10,10 @@ mkdir "$run"
 cd "$run"
 mkdir data web
 if [[ -n "${S4_CACHE_SEEDED_FROM:-}" ]]; then
-  [[ "${S4_CACHE_MODE:-}" == m03-export-cpu ]]
+  case "${S4_CACHE_MODE:-}" in
+    m03-export-cpu|m03-range-policy) ;;
+    *) exit 2 ;;
+  esac
   python3 "$harness/seed-synthetic-projects.py" "$S4_CACHE_SEEDED_FROM" "$run"
 fi
 if [[ -n "${S4_CACHE_MEDIA_DIR:-}" ]]; then
