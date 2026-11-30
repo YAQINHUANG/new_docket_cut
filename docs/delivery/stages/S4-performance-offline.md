@@ -2,6 +2,7 @@
 
 **修订历史：**
 
+- V17（2026-11-30）：登记 R4 中线起步修复的独立限域通过，补一次原生续读正对照及一次产品验证。产品续读继续 NOT_PROVEN。
 - V16（2026-11-30）：登记 Quinn 批准的拖动续读边界，复现并修复弱网中线起步提前请求目标素材，分别记录拖动与前景播放结论。
 - V15（2026-11-29）：补 M03 画面遮挡反例和一次导出 CPU 竞争对照，保留连续播放与旧 Range 门槛。
 - V14（2026-11-29）：登记 M03 独立差分裁决，补连续播放窗口、Worker 对照及旧源 Range 归因证据。
@@ -773,3 +774,13 @@ A2 的两帧掉落在 7413.7–7685.6 ms 内，视频就绪状态为 4，同区�
 | 前景连续无掉帧 | **CHANGES REQUIRED。** §17 的 2/201 有效窗在 `readyState=4` 时出现，覆盖 201 和 61 ms 两段主线程长任务。原始计数与解码／呈现事件无法指出具体工作栈。B 两窗随导出 CPU 限制改善，唯一有效 A 且经历重启，无法据此定位可安全整改的产品瓶颈。保留历史 1/197、3/197 和原有不可比窗。§16 默认 Worker 的受控通过范围有效。本轮未重新取播放窗口。 |
 | 弱网冷打开 `<1 s` | **NOT_MET / DEFERRED。** 单独延期。 |
 | 实际环境 | 本轮未验证停用 Worker、并发导出、生产代理、真实账号、NAS 或实体设备。 |
+
+## 19. M03 R5 原生续读正对照与一次产品手势
+
+原 Web 6 Pro 对 Draft `6638c46e10e45516ea2b3ee901429ef5c1d823f3`、Tree `b36ee9249cc1a01e40764c6d46444f7cd0c04d6f` 的 **9 px 中线起步提前切源修复给出限域 PASS**。本轮只查 Quinn 批准的同元素、同素材、同代际原生续读。实际产品使用 `cf0266486cb2ca10eb4c1ff3d175a251ea835fe4`、Tree `25a85a3e72ff66914dd7d821617c538b65846ed3` 的既有构建。[固定计划](evidence/s4/m03-native-continuation/plan.md) · [运行身份与退出码](evidence/s4/m03-native-continuation/execution.txt)
+
+**合成正对照通过。** 独立页面只含一个原生视频、唯一合成 URL 和无播放器回调的滑块。初次 `206` 在按下后 283.6 ms 正常完成，按下后计入其继续收包 65,727 字节。浏览器随后在按下后 309.6 ms 启动独立 ID `52341.3`，带 `bytes=131072-`。服务端在 310.7 ms 接收新的 GET，返回新的 206。两端点 DOM backend ID 均为 3，元素 1、代际 1、同页 frame/loader，只有一条 Chromium 原生播放器 `kLoad`，期间无应用写入、替换或其他候选媒体元素。新请求的响应后来由 Chromium 取消。正对照的唯一消费者和完整双端时序支持归属。[正对照摘要](evidence/s4/m03-native-continuation/control/summary.json) · [原始记录](evidence/s4/m03-native-continuation/control/observations.json.gz)
+
+**当前产品 NOT_PROVEN。** 首次准备错误地要求编辑器默认呈现第 0 帧。正常入口实际从 4.475 s 打开，探针超时退出 1，手势数为 0。保留失败，下一次直接沿用正常入口位置。唯一产品手势从源 1 的 4.475 s（可见 PTS 4.44 s）拖向第 477 帧。实际默认 Worker 接管，页面与 Worker 均施加冻结弱网，64 KiB 静态／鉴权视频 206 为 478.6／475.8 ms。真实 Chromium 前台按住 6585 ms，两端点 backend ID 35、元素 1、代际 1，期间无应用写时间、seek、load、src、preload 或播放调用，也无替换或候选元素。浏览器和服务端的按住窗口均没有新媒体请求。提前 1247.7 ms 发出的 `52914.32` 期间又收到 106,020 字节，单列为已在途。[首次准备失败](evidence/s4/m03-native-continuation/setup-stopped/summary.json) · [产品摘要](evidence/s4/m03-native-continuation/product/summary.json) · [原始浏览器及服务端记录](evidence/s4/m03-native-continuation/product/observations.json.gz)
+
+松手后 12.9 ms 开始源 1 的 `52914.48`（`bytes=2064384-`），服务端 15.6 ms 收到并返回 206。944.1 ms 以素材位码和 PTS 验证了源 1 第 477 帧，等待提示在正帧后消失。服务端于松手后 1413.1 ms 另记同素材的 `/files/proxy/1.mp4`，页面 CDP 无配对记录，归因未知。两份 Chromium 原生播放器创建事件均省略可选的 DOM 节点字段，独立 CDP DOM 仍可检查手势两端元素相同。产品没有第二个按住内请求可用于归属验证。按预定停止条件结束，历史三个 Range 场景保持 UNKNOWN，本轮未获得新的产品通过依据。前景连续播放的 **2/201** 掉帧仍为独立阻断，弱网冷打开 **<1 s NOT_MET / DEFERRED**。本轮仅为本机合成、默认 Worker、空闲证据。[产品包表](evidence/s4/m03-native-continuation/product/packets-1.json.gz) · [判定测试](evidence/s4/m03-native-continuation/analysis-tests.log)

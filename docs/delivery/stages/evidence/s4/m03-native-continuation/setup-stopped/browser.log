@@ -1,0 +1,6 @@
+Copied two previously imported synthetic projects into the isolated runner
+page.waitForFunction: Timeout 12000ms exceeded.
+    at checkNativeContinuation (/workspace/docket-s4-m03-continuation/web/scripts/s4-cache-acceptance/browser.mjs:658:14)
+    at async file:///workspace/docket-s4-m03-continuation/web/scripts/s4-cache-acceptance/browser.mjs:833:27 {
+  name: 'TimeoutError'
+}

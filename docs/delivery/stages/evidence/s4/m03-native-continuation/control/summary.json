@@ -1,0 +1,108 @@
+{
+  "result": "CONTROL_POSITIVE",
+  "reasons": [],
+  "path": "/synthetic-native-fee61523-1487-47dd-a48b-9cbfab2111c7.mp4",
+  "holdMs": 6735.199951171875,
+  "identity": {
+    "clean": true,
+    "binding": "SOLE_CONTROL_ELEMENT",
+    "sameNode": true,
+    "startNode": 3,
+    "releaseNode": 3,
+    "sameGeneration": true,
+    "old": {
+      "element": 1,
+      "generation": 1,
+      "current": "http://127.0.0.1:34001/synthetic-native-fee61523-1487-47dd-a48b-9cbfab2111c7.mp4",
+      "assigned": "http://127.0.0.1:34001/synthetic-native-fee61523-1487-47dd-a48b-9cbfab2111c7.mp4",
+      "attached": true,
+      "sources": [],
+      "srcObject": false,
+      "preload": "metadata"
+    },
+    "release": {
+      "element": 1,
+      "generation": 1,
+      "current": "http://127.0.0.1:34001/synthetic-native-fee61523-1487-47dd-a48b-9cbfab2111c7.mp4",
+      "assigned": "http://127.0.0.1:34001/synthetic-native-fee61523-1487-47dd-a48b-9cbfab2111c7.mp4",
+      "attached": true,
+      "sources": [],
+      "srcObject": false,
+      "preload": "metadata"
+    },
+    "alternateElements": [],
+    "load": {
+      "playerId": "9096E3577E65BD265121105B791A1051",
+      "url": "http://127.0.0.1:34001/synthetic-native-fee61523-1487-47dd-a48b-9cbfab2111c7.mp4",
+      "at": 1796001548481.181
+    },
+    "reportedDomNode": null,
+    "heldAppWrites": [],
+    "heldReplacements": []
+  },
+  "inFlight": [
+    {
+      "id": "52341.2",
+      "path": "/synthetic-native-fee61523-1487-47dd-a48b-9cbfab2111c7.mp4",
+      "range": "bytes=0-",
+      "bytes": 65727
+    }
+  ],
+  "newRequests": [
+    {
+      "id": "52341.3",
+      "path": "/synthetic-native-fee61523-1487-47dd-a48b-9cbfab2111c7.mp4",
+      "range": "bytes=131072-",
+      "offsetMs": 309.637939453125,
+      "server": {
+        "id": 2,
+        "at": 1796001549274.1885,
+        "path": "/synthetic-native-fee61523-1487-47dd-a48b-9cbfab2111c7.mp4",
+        "method": "GET",
+        "range": "bytes=131072-",
+        "destination": "video",
+        "headersAt": 1796001549274.4062,
+        "status": 206,
+        "contentRange": "bytes 131072-2626143/2626144",
+        "length": 2495072,
+        "finished": 1796001549282.196
+      },
+      "predecessor": "52341.2",
+      "beforeServer": {
+        "id": 1,
+        "at": 1796001548483.7832,
+        "path": "/synthetic-native-fee61523-1487-47dd-a48b-9cbfab2111c7.mp4",
+        "method": "GET",
+        "range": "bytes=0-",
+        "destination": "video",
+        "headersAt": 1796001548483.9558,
+        "status": 206,
+        "contentRange": "bytes 0-131071/2626144",
+        "length": 131072,
+        "finished": 1796001549195.9265
+      },
+      "eligible": true
+    }
+  ],
+  "serverDuring": [
+    {
+      "id": 2,
+      "at": 1796001549274.1885,
+      "path": "/synthetic-native-fee61523-1487-47dd-a48b-9cbfab2111c7.mp4",
+      "method": "GET",
+      "range": "bytes=131072-",
+      "destination": "video",
+      "headersAt": 1796001549274.4062,
+      "status": 206,
+      "contentRange": "bytes 131072-2626143/2626144",
+      "length": 2495072,
+      "finished": 1796001549282.196,
+      "offsetMs": -6424.511474609375,
+      "pageRequest": "52341.3"
+    }
+  ],
+  "ambiguousPhase": [],
+  "serverAfter": [],
+  "after": [],
+  "errors": []
+}

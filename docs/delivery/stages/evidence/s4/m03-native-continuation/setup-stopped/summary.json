@@ -1,0 +1,7 @@
+{
+  "result": "NOT_PROVEN",
+  "reason": "NO_COMPLETE_GESTURE",
+  "errors": [
+    "page.waitForFunction: Timeout 12000ms exceeded.\n    at checkNativeContinuation (/workspace/docket-s4-m03-continuation/web/scripts/s4-cache-acceptance/browser.mjs:658:14)\n    at async file:///workspace/docket-s4-m03-continuation/web/scripts/s4-cache-acceptance/browser.mjs:833:27"
+  ]
+}
