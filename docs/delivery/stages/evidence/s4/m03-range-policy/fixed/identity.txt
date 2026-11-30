@@ -1,0 +1,30 @@
+cf0266486cb2ca10eb4c1ff3d175a251ea835fe4
+25a85a3e72ff66914dd7d821617c538b65846ed3
+bd23a20205e26f8565c9d71d5c8838c1f9c8651f9920ac5b443356a8b960c2f7  /workspace/docket-s4-m03-range/web/scripts/s4-cache-acceptance/browser.mjs
+5e4dd7df0da954b226b267178bd843533d20db4176c348a768abaa2da6d33d4c  /workspace/docket-s4-m03-range/web/scripts/s4-cache-acceptance/export-cpu-probe.mjs
+5b40b7a901a154a5dfc5453324d38408f5ca694e60b82e2f74c3057c6d253958  /workspace/docket-s4-m03-range/web/scripts/s4-cache-acceptance/fixtures.py
+ea24c37712471e24492847c0e5f98588edc1f44099dca1fb1afbd46e00dd16e3  /workspace/docket-s4-m03-range/web/scripts/s4-cache-acceptance/frame-exposure.mjs
+4cadb41403842ca2c1018f9582711b0cec4dd4639a3ad70e4c4e9031d88b1462  /workspace/docket-s4-m03-range/web/scripts/s4-cache-acceptance/playback-observer.mjs
+9e39ebd44af35fad7b15dc76f4469e8f5b9792f0f2a7c1ce0183ba5119ccc644  /workspace/docket-s4-m03-range/web/scripts/s4-cache-acceptance/playback_summary.py
+dd6a773a9bd1119662b98a9696fcf97156522898fc9b9faf6947f8af7b499a04  /workspace/docket-s4-m03-range/web/scripts/s4-cache-acceptance/range-observer.mjs
+fbd319440da26dfb4b827a3e6bdc9c6e6cfecaa6fe8c3ad131d838ca4adcf813  /workspace/docket-s4-m03-range/web/scripts/s4-cache-acceptance/range-policy.mjs
+6a25e893466f70576e0ffcdea765783aa35f2f2fa5adc053213b8aa04927c2d4  /workspace/docket-s4-m03-range/web/scripts/s4-cache-acceptance/seed-synthetic-projects.py
+dc8cc01b245f9db25db90f17eedeb78ca081820faba00308fb04b82405f42335  /workspace/docket-s4-m03-range/web/scripts/s4-cache-acceptance/summarize.py
+4a131e6351224a7e9f6ecfe00215e868774af097ac2b6f4eabd37742ba16a5f3  /workspace/docket-s4-m03-range/web/scripts/s4-cache-acceptance/test-export-cpu-probe.mjs
+5e8147d85c6d77f38021285f8e592d6315781fbe89d27fac50049355122ea567  /workspace/docket-s4-m03-range/web/scripts/s4-cache-acceptance/test-frame-exposure.mjs
+a6d752a00bdf8a6aa55dd24284d45b8b677962a56b81356504644b2d32968d16  /workspace/docket-s4-m03-range/web/scripts/s4-cache-acceptance/test-playback-observer.mjs
+06b61fbccbee5002e010fdcc338f955ed1ceb10ed7d12b175fc05450f08b2d9f  /workspace/docket-s4-m03-range/web/scripts/s4-cache-acceptance/test-range-policy.mjs
+339c26ac1728f1f98eef420c4d0f2c10115dd1dabf8a6a9ce3959b57aee61dad  /workspace/docket-s4-m03-range/web/scripts/s4-cache-acceptance/test_playback_summary.py
+5fda45ec79dc1299000d15710aa63447a8227f2841ae427f09f84861cde0fd33  /workspace/docket-s4-m03-range/scripts/s4-cache-acceptance.sh
+56f5aefd77b723a27f063255be9068f28ac6500575dd199922c83612c4dfea11  /workspace/docket-s4-m03-range-results/fixed-build/server
+de20f1b4852252fd29c50a0dd0628adfedc2e2cf2c082c5e5207f36bc3600d1f  /workspace/docket-s4-m03-range-results/fixed-build/dist/index.html
+659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af  /workspace/docket-s4-m03-range-results/fixed-build/dist/sw.js
+700722cfc8229f23881ef8e78b14cf0d3601e9c9aec7ca2c0df7ae2794189edf  /workspace/docket-s4-m03-range-results/fixed-build/dist/assets/index-DpiWheZ7.js
+2a43d79ea36df450d2113073acb55051470021017d68a3effee7fdbc5fed0e04  media/s4-1.mp4
+9129d53970d1db99a2a6ef90cf6dc86d6845d49a1eb73004d65f1028f6d3b5d0  media/s4-2.mp4
+eb3f99b3e73078d410e19adddb85d1e61990d4d0637a174968e5ca0f8309ed1a  media/s4-3.mp4
+97bd8be36bda422ed1f2fec99bc053f694def0462c334e6ddc62f560b33095f5  media/s4-4.mp4
+4cfa78cabb4331abf18c187ae0a36543a7bd6144c8a52783caba48c0573c3c7c  media/s4-5.mp4
+Chromium 156.0.8078.79 built on Debian GNU/Linux 13 (trixie)
+ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers
+v24.22.3

@@ -1,0 +1,11 @@
+✔ separates in-flight bytes, held target, ambiguous input phase and final packet (2.724315ms)
+✔ source insertion, activation and a unique native load identify an early app source change (1.816026ms)
+✔ sequential bytes and same URL do not establish element or generation ownership (1.033528ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 123.167734
