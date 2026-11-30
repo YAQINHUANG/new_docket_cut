@@ -1,11 +1,12 @@
 services:
   app:
-    image: docket-cut:v1.0.0-rc1
+    image: ${DOCKET_IMAGE:-docket-cut:v1.0.0-rc1}
     build:
       context: .
     ports: ["${APP_HOST_PORT:-8080}:8080"]
+    stop_grace_period: 110s
     environment: { CONFIG: "/app/config.yaml" }
     volumes:
-      - ./config.yaml:/app/config.yaml:ro
+      - ${DOCKET_CONFIG_FILE:-./config.yaml}:/app/config.yaml:ro
       - ${DOCKET_MEDIA_DIR:-./media}:/app/media:ro
       - ${DOCKET_DATA_DIR:-./data}:/app/data

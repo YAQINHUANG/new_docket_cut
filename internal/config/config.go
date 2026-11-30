@@ -1,12 +1,14 @@
 package config
 
 import (
+	"encoding/base64"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/yaml.v3"
 )
 
@@ -66,6 +68,23 @@ type LLMConfig struct {
 	VisionModel string `yaml:"vision_model"` // provider=ollama 的缩略图描述模型，空=回退旧 Model/客户端默认值
 }
 
+var bcryptEncoding = base64.NewEncoding("./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789").WithPadding(base64.NoPadding).Strict()
+
+func validPasswordHash(hash string) bool {
+	if len(hash) != 60 || hash[:2] != "$2" || !strings.ContainsRune("aby", rune(hash[2])) || hash[3] != '$' || hash[6] != '$' {
+		return false
+	}
+	if hash[4] < '0' || hash[4] > '9' || hash[5] < '0' || hash[5] > '9' {
+		return false
+	}
+	if _, err := bcrypt.Cost([]byte(hash)); err != nil {
+		return false
+	}
+	salt, saltErr := bcryptEncoding.DecodeString(hash[7:29])
+	digest, digestErr := bcryptEncoding.DecodeString(hash[29:])
+	return saltErr == nil && digestErr == nil && len(salt) == 16 && len(digest) == 23
+}
+
 func Load(path string) (*Config, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -73,7 +92,7 @@ func Load(path string) (*Config, error) {
 	}
 	var c Config
 	if err := yaml.Unmarshal(b, &c); err != nil {
-		return nil, fmt.Errorf("parse config: %w", err)
+		return nil, fmt.Errorf("无法读取配置格式，请检查 config.yaml 的缩进和引号")
 	}
 	if c.FFmpeg.VCodec == "" {
 		c.FFmpeg.VCodec = "auto"
@@ -87,8 +106,11 @@ func Load(path string) (*Config, error) {
 	if c.Server.DataDir == "" {
 		return nil, fmt.Errorf("config: server.data_dir is required")
 	}
-	if c.Auth.Username == "" || c.Auth.PasswordHash == "" {
-		return nil, fmt.Errorf("config: auth.username and auth.password_hash are required")
+	if c.Auth.Username == "" {
+		return nil, fmt.Errorf("请在 config.yaml 中填写 auth.username")
+	}
+	if !validPasswordHash(c.Auth.PasswordHash) {
+		return nil, fmt.Errorf("auth.password_hash 无效，请生成新的密码哈希并填写到 config.yaml。参见安装说明")
 	}
 	// 校验 LLM Provider 合法性，防止拼写错误（如 "cluod"）导致 main.go 静默不注入客户端 (P2-10)
 	switch c.LLM.Provider {

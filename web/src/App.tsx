@@ -8,6 +8,16 @@ import { SettingsPanel } from "./SettingsPanel";
 import { isNativePlatform } from "./native";
 
 export default function App() {
+  if (globalThis.isSecureContext) return <AppContent />;
+  return (
+    <div className="app-insecure">
+      <p className="connection-notice">当前不是安全连接，添加到桌面和断网页面不可用</p>
+      <AppContent />
+    </div>
+  );
+}
+
+function AppContent() {
   // null=正在用 cookie 探测会话；避免刷新后有有效 cookie 仍强制登录 (v5.5 P1-FE-1)
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [projectId, setProjectId] = useState<number | null>(null);

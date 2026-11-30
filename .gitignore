@@ -48,3 +48,7 @@ docs/perf/recordings/
 
 # L-11 原生 Android 工程（npx cap add android 生成，本地构建产物不入库）
 /android/
+
+# 安装目录设置与本地备份
+/.env
+/backup-*.tar.gz

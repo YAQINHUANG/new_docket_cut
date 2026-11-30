@@ -46,7 +46,7 @@ server:
   # 例如：external_storage_dirs: ["/mnt/hdd/video_editor"]
 auth:
   username: "admin"
-  # P1-SEC-1: 占位符，部署前必须用 `go run ./cmd/hashpw <your-password>` 重新生成
+  # 按 docs/install 生成哈希，把下面引号内的占位文字替换成哈希
   password_hash: "REPLACE_WITH_HASH_FROM_go_run_cmd_hashpw"
 ffmpeg:
   bin: "ffmpeg"
