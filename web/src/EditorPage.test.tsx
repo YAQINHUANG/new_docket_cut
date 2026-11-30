@@ -2787,7 +2787,7 @@ describe("EditorPage Tab 模式 (Task 5)", () => {
     await waitFor(() => {
       expect(mockMediaRoots).toHaveBeenCalledTimes(1);
       expect(mockBrowse).toHaveBeenCalled();
-      expect(mockProbeFile).toHaveBeenCalledWith("/app/media/clip.mp4");
+      expect(mockProbeFile).toHaveBeenCalledWith("/app/media/clip.mp4", expect.any(AbortSignal));
       expect(mockConnectProgress).toHaveBeenCalledTimes(1);
     });
 

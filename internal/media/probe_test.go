@@ -110,3 +110,27 @@ func TestSupportedCodec(t *testing.T) {
 		t.Fatal("vp9 not supported")
 	}
 }
+
+func TestProbePrefersContainerCountAndFallsBackToPackets(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("使用 POSIX 命令替身")
+	}
+	ffprobe := filepath.Join(t.TempDir(), "ffprobe")
+	if err := os.WriteFile(ffprobe, []byte(`#!/bin/sh
+case " $* " in
+  *" -count_frames "*) exit 1 ;;
+  *" -count_packets "*" indexed.mp4 "*) exit 1 ;;
+  *" -count_packets "*) printf '%s' '{"streams":[{"nb_read_packets":"48"}]}' ;;
+  *" indexed.mp4 "*) printf '%s' '{"streams":[{"codec_type":"video","codec_name":"h264","nb_frames":"48"},{"codec_type":"audio"}]}' ;;
+  *) printf '%s' '{"streams":[{"codec_type":"video","codec_name":"h264"},{"codec_type":"audio"}]}' ;;
+esac
+`), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"indexed.mp4", "unindexed.mkv"} {
+		meta, err := Probe(t.Context(), ffprobe, name)
+		if err != nil || meta.FrameCount != 48 || !meta.HasAudio {
+			t.Fatalf("%s: expected 48 frames and audio, got %+v (%v)", name, meta, err)
+		}
+	}
+}

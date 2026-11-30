@@ -2521,6 +2521,7 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 		Fps:          meta.Fps,
 		Rotation:     meta.Rotation,
 		IsHDR:        meta.IsHDR,
+		HasAudio:     &meta.HasAudio,
 		DurationSec:  meta.DurationSec,
 		Bitrate:      meta.Bitrate,
 		FrameCount:   meta.FrameCount,
@@ -2729,6 +2730,10 @@ const (
 	ExportErrUnknown     = "unknown"     // 其他未分类错误
 )
 
+const exportAudioUnknownMessage = "无法确认原视频是否有声音，请检查原视频能否播放，或重新导入后再导出。"
+
+var errExportAudioUnknown = errors.New(exportAudioUnknownMessage)
+
 // maxExportLastErrorLen v5.15 P-07: last_error 字段持久化长度上限（保留末尾关键错误）。
 const maxExportLastErrorLen = 500
 
@@ -2770,6 +2775,8 @@ func classifyExportErr(err error, errStr string) (code, message string) {
 		return ExportErrTimeout, "导出超时（超过60分钟）"
 	case strings.Contains(errStr, "signal: killed"), strings.Contains(errStr, "out of memory"):
 		return ExportErrOOM, "内存不足，请尝试降低分辨率或关闭其他应用"
+	case errors.Is(err, errExportAudioUnknown):
+		return ExportErrProbe, exportAudioUnknownMessage
 	case strings.Contains(errStr, "Invalid data found"), strings.Contains(errStr, "moov atom not found"):
 		return ExportErrProbe, "源文件损坏或格式不支持"
 	case strings.Contains(errStr, "Permission denied"), strings.Contains(errStr, "no space left"):
@@ -2854,7 +2861,13 @@ func (s *server) resolveExportSourcePathForRequest(src *store.Source) (path stri
 	if src == nil || src.ContentHash == "" {
 		return s.resolveExportSourcePath(src)
 	}
-	// 代理是请求阶段的轻量探测路径；后台完整 hash 通过后仍会切回未变更的原始源。
+	// 原片元数据完整时优先使用库中信息；后台仍校验内容指纹。
+	if src.HasAudio != nil && src.Width > 0 && src.Height > 0 && s.exportRawPathAllowed(src.Path) {
+		if _, err := os.Stat(src.Path); err == nil {
+			return src.Path, false, nil
+		}
+	}
+	// 历史记录先用轻量的代理探测路径，后台校验后再决定实际输入。
 	if src.ProxyPath != "" {
 		if !s.pathInAllowedDirs(src.ProxyPath) {
 			return "", false, fmt.Errorf("export: proxy path outside allowed dirs: %s", src.ProxyPath)
@@ -2871,18 +2884,56 @@ func (s *server) resolveExportSourcePathForRequest(src *store.Source) (path stri
 	return "", false, errors.New("export source unavailable")
 }
 
-// revalidateExportSources 在导出后台任务启动前，对每个唯一 source 执行一次完整 hash 校验并重新 probe。
-// 同一 source 被多个 clip 引用时只读一次，内容变化时安全回退到代理，且不阻塞 HTTP 202。
-func (s *server) revalidateExportSources(ctx context.Context, sources []*store.Source, ec []media.ExportClipV2, probeFn func(context.Context, string, string) (media.Meta, error)) error {
-	type resolved struct {
-		path       string
-		usingProxy bool
-		width      int
-		height     int
-		rotation   int
-		hasAudio   bool
+type exportSourceProbe struct {
+	path          string
+	width, height int
+	rotation      int
+	hasAudio      bool
+}
+
+func (s *server) probeExportSource(ctx context.Context, src *store.Source, path string, usingProxy bool) (exportSourceProbe, error) {
+	r := exportSourceProbe{path: path, width: src.Width, height: src.Height, rotation: src.Rotation}
+	knownAudio := !usingProxy && src.HasAudio != nil
+	if knownAudio {
+		r.hasAudio = *src.HasAudio
+		if r.width > 0 && r.height > 0 {
+			return r, nil
+		}
 	}
-	cache := make(map[int64]resolved, len(sources))
+	probeFn := s.d.ProbeFn
+	if probeFn == nil {
+		probeFn = media.ProbeMetadata
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	meta, err := probeFn(probeCtx, s.d.FFprobe, path)
+	if err != nil {
+		if ctx.Err() != nil {
+			return r, ctx.Err()
+		}
+		if usingProxy {
+			return r, errors.New("导出代理视频探测失败")
+		}
+		if !knownAudio {
+			return r, errExportAudioUnknown
+		}
+		return r, err
+	}
+	if !knownAudio {
+		r.hasAudio = meta.HasAudio
+	}
+	if usingProxy || r.width <= 0 || r.height <= 0 {
+		r.width, r.height = meta.Width, meta.Height
+	}
+	if usingProxy || r.rotation == 0 {
+		r.rotation = meta.Rotation
+	}
+	return r, nil
+}
+
+// revalidateExportSources 在后台校验完整指纹。同一 source 被多个片段引用时只读一次。
+func (s *server) revalidateExportSources(ctx context.Context, sources []*store.Source, ec []media.ExportClipV2) error {
+	cache := make(map[int64]exportSourceProbe, len(sources))
 	for i, src := range sources {
 		r, ok := cache[src.ID]
 		if !ok {
@@ -2890,21 +2941,10 @@ func (s *server) revalidateExportSources(ctx context.Context, sources []*store.S
 			if err != nil {
 				return err
 			}
-			probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			meta, probeErr := probeFn(probeCtx, s.d.FFprobe, path)
-			cancel()
-			if probeErr != nil && usingProxy {
-				return fmt.Errorf("export: probe failed for proxy %s: %w", path, probeErr)
+			r, err = s.probeExportSource(ctx, src, path, usingProxy)
+			if err != nil {
+				return err
 			}
-			width, height := src.Width, src.Height
-			if usingProxy || width <= 0 || height <= 0 {
-				width, height = meta.Width, meta.Height
-			}
-			rotation := src.Rotation
-			if rotation == 0 {
-				rotation = meta.Rotation
-			}
-			r = resolved{path: path, usingProxy: usingProxy, width: width, height: height, rotation: rotation, hasAudio: meta.HasAudio}
 			cache[src.ID] = r
 		}
 		ec[i].SrcPath = r.path
@@ -3152,15 +3192,6 @@ func (s *server) export(c *gin.Context) {
 
 	// 每个片段使用独立 10s 超时，并行执行 probe 避免多片段串行耗时累加 (B10/Task 4.2 Step 2)
 	// 批量查询项目所有 source（一次 SQL），内存按 ID 匹配，避免 N+1 查询 (V33 P2-7)
-	type probeResult struct {
-		idx      int
-		hasAudio bool
-		srcW     int
-		srcH     int
-		rot      int
-		srcPath  string
-		srcFps   float64
-	}
 	allSources := snapshot.Sources
 	srcMap := make(map[int64]*store.Source, len(allSources))
 	for i := range allSources {
@@ -3179,14 +3210,10 @@ func (s *server) export(c *gin.Context) {
 			requiresExportRevalidation = true
 		}
 	}
-	probeFn := s.d.ProbeFn
-	if probeFn == nil {
-		probeFn = media.Probe
-	}
-	results := make([]probeResult, len(clips))
+	results := make([]exportSourceProbe, len(clips))
 	type probeCacheEntry struct {
 		once   sync.Once
-		result probeResult
+		result exportSourceProbe
 		err    error
 	}
 	probeCache := make(map[int64]*probeCacheEntry, len(srcMap))
@@ -3207,35 +3234,21 @@ func (s *server) export(c *gin.Context) {
 					entry.err = pathErr
 					return
 				}
-				r := probeResult{srcW: src.Width, srcH: src.Height, rot: src.Rotation, srcPath: exportPath, srcFps: src.Fps}
-				probeCtx, probeCancel := context.WithTimeout(gctx, 10*time.Second)
-				defer probeCancel()
-				if meta, err := probeFn(probeCtx, s.d.FFprobe, exportPath); err == nil {
-					r.hasAudio = meta.HasAudio
-					if usingProxy || r.srcW <= 0 || r.srcH <= 0 {
-						r.srcW, r.srcH = meta.Width, meta.Height
-					}
-					if r.rot == 0 {
-						r.rot = meta.Rotation
-					}
-				} else if usingProxy {
-					// P1-BE-2 (v5.9): probe 失败且 usingProxy=true 时拒绝导出，避免用 DB 原始尺寸（如 4K）导出 720p proxy 导致拉伸失真
-					entry.err = fmt.Errorf("export: probe failed for proxy %s: %w", exportPath, err)
-					return
-				}
-				entry.result = r
+				entry.result, entry.err = s.probeExportSource(gctx, src, exportPath, usingProxy)
 			})
 			if entry.err != nil {
 				return entry.err
 			}
-			r := entry.result
-			r.idx = i
-			results[i] = r
+			results[i] = entry.result
 			return nil
 		})
 	}
 	// P1-BE-1/2 (v5.9): probe goroutine 现在可能返回 error（pathInAllowedDirs 校验失败 / proxy probe 失败）
 	if werr := g.Wait(); werr != nil {
+		if errors.Is(werr, errExportAudioUnknown) {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": exportAudioUnknownMessage})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("export probe", werr)})
 		return
 	}
@@ -3244,11 +3257,11 @@ func (s *server) export(c *gin.Context) {
 	for i, cl := range clips {
 		r := results[i]
 		// 旋转 90/270 源：ffmpeg 解码已按显示朝向自动旋转，故用显示维度算 scale，避免竖屏被拉伸成横屏(issue)
-		srcW, srcH := media.DisplayDims(r.srcW, r.srcH, r.rot)
+		srcW, srcH := media.DisplayDims(r.width, r.height, r.rotation)
 		// 优先使用 clip 自身记录的 frame_fps 换算帧号→秒（relink 后 source.Fps 可能变化）
-		clipFps := clipEffectiveFPS(cl, r.srcFps, s.d.FPS)
+		clipFps := clipEffectiveFPS(cl, sources[i].Fps, s.d.FPS)
 		ec = append(ec, media.ExportClipV2{
-			SrcPath: r.srcPath, SrcW: srcW, SrcH: srcH,
+			SrcPath: r.path, SrcW: srcW, SrcH: srcH,
 			InSec:  timeline.FramesToSeconds(cl.InFrame, clipFps),
 			OutSec: timeline.FramesToSeconds(cl.OutFrame, clipFps),
 			TX:     cl.TX, TY: cl.TY, Scale: cl.Scale, Rotation: cl.Rotation,
@@ -3361,7 +3374,7 @@ func (s *server) export(c *gin.Context) {
 			}
 		}
 		if requiresExportRevalidation {
-			if revalidateErr := s.revalidateExportSources(ctx, sources, ec, probeFn); revalidateErr != nil {
+			if revalidateErr := s.revalidateExportSources(ctx, sources, ec); revalidateErr != nil {
 				log.Printf("export %d background source validation failed: %v", thisExportID, revalidateErr)
 				if isCancelled() {
 					prog := s.exportTaskProgress(pid, thisExportID)
@@ -3818,6 +3831,9 @@ func friendlyExportErrMsg(code, lastError string) string {
 	case ExportErrIO:
 		return "磁盘空间不足或无写入权限"
 	case ExportErrProbe:
+		if lastError == exportAudioUnknownMessage {
+			return lastError
+		}
 		return "源文件损坏或格式不支持"
 	case ExportErrPanic:
 		return "导出过程异常崩溃"
@@ -4405,14 +4421,30 @@ func (s *server) fileFrameHandler(c *gin.Context) {
 		// 探测时长，短视频用中点而非第 1 秒避免 seek 越界
 		atSec := 1.0
 		pctx, pcancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
-		meta, perr := media.Probe(pctx, s.d.FFprobe, path)
+		duration, perr := media.ProbeDuration(pctx, s.d.FFprobe, path)
 		pcancel()
-		if perr == nil && meta.DurationSec > 0 && meta.DurationSec < 1.0 {
-			atSec = meta.DurationSec / 2
+		if perr == nil && duration > 0 && duration < 1 {
+			atSec = duration / 2
 		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 		defer cancel()
-		if err := media.Run(ctx, s.d.FFmpegBin, media.FrameArgs(path, fpath, atSec)); err != nil {
+		temp, err := os.CreateTemp(dir, ".frame-*.jpg")
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "frame extraction failed"})
+			return
+		}
+		tempPath := temp.Name()
+		defer os.Remove(tempPath)
+		if err := temp.Close(); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "frame extraction failed"})
+			return
+		}
+		if err := media.Run(ctx, s.d.FFmpegBin, media.FrameArgs(path, tempPath, atSec)); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "frame extraction failed"})
+			return
+		}
+		info, err := os.Stat(tempPath)
+		if err != nil || info.Size() == 0 || os.Rename(tempPath, fpath) != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "frame extraction failed"})
 			return
 		}
@@ -4662,6 +4694,7 @@ func (s *server) relinkHandler(c *gin.Context) {
 		Fps:          meta.Fps,
 		Rotation:     meta.Rotation,
 		IsHDR:        meta.IsHDR,
+		HasAudio:     &meta.HasAudio,
 		DurationSec:  meta.DurationSec,
 		Bitrate:      meta.Bitrate,
 		FrameCount:   meta.FrameCount,
@@ -7047,7 +7080,7 @@ func (s *server) probeFileHandler(c *gin.Context) {
 	meta, err := media.Probe(ctx, s.d.FFprobe, path)
 	if err != nil {
 		// v4.5 P1-SEC-1: 不回传 FFprobe 内部错误（可能含绝对路径）
-		log.Printf("probeFileHandler: Probe %q: %v", path, err)
+		log.Printf("probeFileHandler: metadata unavailable (%T)", err)
 		c.JSON(400, gin.H{"error": "probe failed"})
 		return
 	}

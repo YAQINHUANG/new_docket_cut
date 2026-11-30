@@ -21,7 +21,7 @@ type Meta struct {
 	HasAudio    bool
 	DurationSec float64
 	Bitrate     int   // 总码率(bps)，来自 ffprobe format.bit_rate
-	FrameCount  int64 // 视频帧数，来自 ffprobe video.nb_frames/nb_read_frames
+	FrameCount  int64 // 容器帧数，缺失时按视频包计数
 	FileSize    int64 // 源文件大小（字节，ffprobe 未提供时为 0）
 }
 
@@ -34,22 +34,49 @@ func Supported(codec string) bool {
 	return false
 }
 
-// Probe 调用 ffprobe 探测视频文件并返回结构化元数据。
+// Probe 优先读容器帧数。容器没有记录时只遍历视频包，无需逐帧解码。
 func Probe(ctx context.Context, ffprobe, in string) (Meta, error) {
-	// -count_frames 让缺少容器级 nb_frames 的素材也能得到可用的实际帧数；
-	// 仅对导入/探测执行一次，避免前端自行用时长×帧率估算而产生伪数据。
+	m, err := ProbeMetadata(ctx, ffprobe, in)
+	if err != nil || m.FrameCount > 0 {
+		return m, err
+	}
+	out, err := exec.CommandContext(ctx, ffprobe, "-v", "error", "-select_streams", "v:0",
+		"-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "json", in).Output()
+	if err != nil {
+		return Meta{}, fmt.Errorf("ffprobe packet count: %w", err)
+	}
+	var p struct {
+		Streams []struct {
+			Count string `json:"nb_read_packets"`
+		} `json:"streams"`
+	}
+	if err := json.Unmarshal(out, &p); err != nil {
+		return Meta{}, err
+	}
+	if len(p.Streams) > 0 {
+		m.FrameCount = parseInt64(p.Streams[0].Count)
+	}
+	return m, nil
+}
+
+// ProbeMetadata 读取流和容器头。仅需尺寸、旋转或音轨时无需遍历全片。
+func ProbeMetadata(ctx context.Context, ffprobe, in string) (Meta, error) {
 	out, err := exec.CommandContext(ctx, ffprobe,
-		"-v", "error", "-count_frames", "-show_streams", "-show_format", "-of", "json", in).Output()
+		"-v", "error", "-show_streams", "-show_format", "-of", "json", in).Output()
 	if err != nil {
 		return Meta{}, fmt.Errorf("ffprobe: %w", err)
 	}
-	m, err := parseProbe(out)
+	return parseProbe(out)
+}
+
+// ProbeDuration 只读取容器时长，供短视频缩略图选择取帧位置。
+func ProbeDuration(ctx context.Context, ffprobe, in string) (float64, error) {
+	out, err := exec.CommandContext(ctx, ffprobe, "-v", "error",
+		"-show_entries", "format=duration", "-of", "default=nw=1:nk=1", in).Output()
 	if err != nil {
-		return Meta{}, err
+		return 0, fmt.Errorf("ffprobe duration: %w", err)
 	}
-	// 文件大小来自同一次 ffprobe 的 format.size，避免命令完成后再对
-	// Windows/SMB/NAS 源路径执行一次无法绑定 context 的 os.Stat。
-	return m, nil
+	return strconv.ParseFloat(strings.TrimSpace(string(out)), 64)
 }
 
 // parseProbe 解析 ffprobe JSON 输出并提取视频元数据。

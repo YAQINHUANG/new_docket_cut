@@ -4,7 +4,6 @@ import type { BrowseEntry, MediaRoot } from "./api";
 import { SourcePreviewModal } from "./SourcePreviewModal";
 import { fmtDuration, fmtDims } from "./mediaFmt";
 import { isNativePlatform, pickVideoFromGallery } from "./native";
-import { withTimeout } from "./withTimeout";
 import { formatError } from "./utils/formatError";
 
 type FileMeta = {
@@ -103,19 +102,23 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
     const videoFiles = entries.filter((e) => !e.is_dir && /\.(mp4|mov|avi|mkv|webm|m4v|flv|wmv|ts|mts|3gp)$/i.test(e.name));
     if (videoFiles.length === 0) return;
     const reqId = ++metaReqId.current;
-    let cancelled = false;
+    let active = true;
+    let abortBatch: (() => void) | undefined;
     const queue = videoFiles.filter((f) => !metaCache[f.path]);
     const CONCURRENCY = 4;
     async function run() {
-      while (queue.length > 0 && !cancelled && reqId === metaReqId.current) {
+      while (queue.length > 0 && active && reqId === metaReqId.current) {
         const batch = queue.splice(0, CONCURRENCY);
-        // P1-PERF-6: 用 Promise.allSettled 而非 Promise.all + try/catch，等整个批次完成
-        // P2-PERF-2: 单文件 10s 超时保护，慢文件 reject 后由 allSettled 静默跳过，不拖慢同批探测
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 10000);
+        abortBatch = () => { clearTimeout(timer); controller.abort(); };
         const results = await Promise.allSettled(batch.map(async (f) => {
-          const m = await withTimeout(probeFile(f.path), 10000);
+          const m = await probeFile(f.path, controller.signal);
           return { path: f.path, meta: m };
         }));
-        if (cancelled || !mountedRef.current || reqId !== metaReqId.current) return;
+        clearTimeout(timer);
+        abortBatch = undefined;
+        if (!active || !mountedRef.current || reqId !== metaReqId.current) return;
         // 批量合并：一个批次只调用一次 setState
         const newEntries: Record<string, FileMeta> = {};
         for (const r of results) {
@@ -136,7 +139,7 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
       }
     }
     run();
-    return () => { cancelled = true; };
+    return () => { active = false; abortBatch?.(); };
   }, [entries]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function toggle(p: string) {

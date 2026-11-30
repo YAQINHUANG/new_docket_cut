@@ -4,7 +4,7 @@ import { Profiler } from "react";
 
 const { mockBrowse, mockProbeFile, mockUploadSource, mockPreviewModal, mockMediaRoots } = vi.hoisted(() => ({
   mockBrowse: vi.fn<(path: string) => Promise<unknown[]>>(),
-  mockProbeFile: vi.fn<(path: string) => Promise<unknown | null>>(() => Promise.resolve(null)),
+  mockProbeFile: vi.fn<(path: string, signal?: AbortSignal) => Promise<unknown | null>>(() => Promise.resolve(null)),
   mockUploadSource: vi.fn(() => Promise.resolve()),
   mockPreviewModal: vi.fn(({ path }: { path?: string; source?: unknown; onClose: () => void }) =>
     path ? <div data-testid="preview-modal" data-path={path}>preview</div> : null
@@ -196,7 +196,7 @@ describe("SourceBrowser meta probe race (P2-TEST-4)", () => {
     // 等待 /A 条目渲染
     await waitFor(() => expect(screen.getByText("vA1.mp4")).toBeInTheDocument());
     // probeFile 已对 /A 文件发起调用（pending）
-    await waitFor(() => expect(mockProbeFile).toHaveBeenCalledWith("/A/vA1.mp4"));
+    await waitFor(() => expect(mockProbeFile).toHaveBeenCalledWith("/A/vA1.mp4", expect.any(AbortSignal)));
 
     // 点击 "B" 目录项切换到 /B
     fireEvent.click(screen.getByText("B"));
@@ -590,7 +590,7 @@ describe("SourceBrowser metaCache 批量更新（v1.9 切片64 P1-PERF-6）", ()
     }, { timeout: 2000 });
 
     // 验证失败的文件没有显示元数据（但也不应崩溃）
-    expect(mockProbeFile).toHaveBeenCalledWith("/test/fail.mp4");
+    expect(mockProbeFile).toHaveBeenCalledWith("/test/fail.mp4", expect.any(AbortSignal));
   });
 
   // P2-TEST-2: 用 React.Profiler 验证 setState 次数在批量范围内（远小于 8 次）
@@ -627,7 +627,7 @@ describe("SourceBrowser metaCache 批量更新（v1.9 切片64 P1-PERF-6）", ()
 
 // ============================================================================
 // v2.2 P2-PERF-2: probeFile 单文件超时保护测试
-// 慢文件（>10s）触发 withTimeout reject，由 Promise.allSettled 静默跳过，
+// 慢文件（>10s）中止底层请求，由 Promise.allSettled 静默跳过，
 // 不拖慢同批次快速文件的元数据缓存。
 // ============================================================================
 describe("SourceBrowser probeFile 超时保护（v2.2 P2-PERF-2）", () => {
@@ -654,12 +654,12 @@ describe("SourceBrowser probeFile 超时保护（v2.2 P2-PERF-2）", () => {
     ];
     mockBrowse.mockResolvedValue(entries);
     // slow.mp4 延迟 15s（超过 10s 超时阈值），fast.mp4 立即返回
-    mockProbeFile.mockImplementation((path: string) => {
+    mockProbeFile.mockImplementation((path, signal) => {
       if (path === "/test/slow.mp4") {
-        return new Promise((res) => setTimeout(
-          () => res({ codec: "h264", width: 640, height: 480, duration_sec: 5 }),
-          15000,
-        ));
+        return new Promise((resolve, reject) => {
+          setTimeout(() => resolve({ codec: "h264", width: 640, height: 480, duration_sec: 5 }), 15000);
+          signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+        });
       }
       return Promise.resolve({ codec: "h264", width: 1920, height: 1080, duration_sec: 10, fps: 30 });
     });
@@ -672,15 +672,18 @@ describe("SourceBrowser probeFile 超时保护（v2.2 P2-PERF-2）", () => {
     });
     // 两个文件的 probeFile 均已发起
     expect(mockProbeFile).toHaveBeenCalledTimes(2);
+    const signal = mockProbeFile.mock.calls.find(([path]) => path.endsWith("slow.mp4"))?.[1];
+    expect(signal?.aborted).toBe(false);
 
     // 批次内 slow.mp4 仍在等待超时，整个批次尚未 setState
     expect(screen.queryByText("1920x1080")).toBeNull();
 
-    // 推进时间 10s，触发 withTimeout 的超时 reject
+    // 推进时间 10s，触发中止
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10000);
     });
 
+    expect(signal?.aborted).toBe(true);
     // slow.mp4 超时后被 allSettled 标记为 rejected，静默跳过（不显示 640x480）
     expect(screen.queryByText("640x480")).toBeNull();
     // fast.mp4 正常缓存，元数据显示

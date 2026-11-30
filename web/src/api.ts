@@ -532,9 +532,10 @@ export const browse = (path: string) =>
   })
     .then(j<{ entries: BrowseEntry[] }>)
     .then((r) => r.entries ?? []);
-export const probeFile = (path: string) =>
+export const probeFile = (path: string, signal?: AbortSignal) =>
   fetchWithTimeout(apiUrl(`/api/probe-file?path=${encodeURIComponent(path)}`), {
     credentials: "include",
+    signal,
   }).then(
     j<{
       codec: string;
