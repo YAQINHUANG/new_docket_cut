@@ -16,7 +16,7 @@ func TestProxyArgs(t *testing.T) {
 }
 
 func TestProxyVariantArgs(t *testing.T) {
-	a := strings.Join(ProxyVariantArgs("/in.mp4", "/o.mp4", 720, 30, false), " ")
+	a := strings.Join(ProxyVariantArgs("/in.mp4", "/o.mp4", 720, 30, false, "h264_qsv"), " ")
 	if !strings.Contains(a, "scale=-2:720") || !strings.Contains(a, "h264_qsv") {
 		t.Fatalf("720 args: %s", a)
 	}
@@ -26,14 +26,14 @@ func TestProxyVariantArgs(t *testing.T) {
 	if !strings.Contains(a, "-movflags +faststart") {
 		t.Fatalf("720 代理缺少 faststart: %s", a)
 	}
-	b := strings.Join(ProxyVariantArgs("/in.mp4", "/o.mp4", 480, 30, false), " ")
+	b := strings.Join(ProxyVariantArgs("/in.mp4", "/o.mp4", 480, 30, false, SoftwareEncoder), " ")
 	if !strings.Contains(b, "scale=-2:480") || !strings.Contains(b, "800k") {
 		t.Fatalf("480 args: %s", b)
 	}
 	if !strings.Contains(b, "-movflags +faststart") {
 		t.Fatalf("480 代理缺少 faststart: %s", b)
 	}
-	c := strings.Join(ProxyVariantArgs("/in.mp4", "/o.mp4", 720, 30, true), " ")
+	c := strings.Join(ProxyVariantArgs("/in.mp4", "/o.mp4", 720, 30, true, SoftwareEncoder), " ")
 	if !strings.Contains(c, "tonemap") || !strings.Contains(c, "zscale") {
 		t.Fatalf("HDR tonemap missing: %s", c)
 	}

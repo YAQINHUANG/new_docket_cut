@@ -51,6 +51,7 @@ type Deps struct {
 	Auth          *auth.Auth
 	FFmpegBin     string
 	FFprobe       string
+	Encoders      media.Encoders
 	DataDir       string
 	MediaRoots    []string
 	FPS           int
@@ -500,6 +501,9 @@ func newServerWithRoutes(d Deps) (*server, http.Handler) {
 
 // newServerWithRoutesAndHooks 创建带构造级上传 hook 的 server；hook 在返回前固定，仅供本包故障测试使用。
 func newServerWithRoutesAndHooks(d Deps, hooks uploadHandlerHooks) (*server, http.Handler) {
+	if d.Encoders.Export == "" {
+		d.Encoders = media.Encoders{Export: media.SoftwareEncoder, Export4K: media.SoftwareEncoder, Proxy: media.SoftwareEncoder}
+	}
 	if d.FPS <= 0 {
 		d.FPS = 30
 	}
@@ -2424,7 +2428,7 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 		markFailed("proxy720", "failed")
 		return false
 	}
-	if err := media.Run(ctx, s.d.FFmpegBin, media.ProxyVariantArgs(path, proxy720, 720, fps, hdr)); err != nil {
+	if err := media.Run(ctx, s.d.FFmpegBin, media.ProxyVariantArgs(path, proxy720, 720, fps, hdr, s.d.Encoders.Proxy)); err != nil {
 		markFailed("proxy720", "failed")
 		return
 	}
@@ -2444,7 +2448,7 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 	proxy480Path := ""
 	optionalErr := task.reserveArtifact(proxy480, false)
 	if optionalErr == nil {
-		optionalErr = media.Run(ctx, s.d.FFmpegBin, media.ProxyVariantArgs(path, proxy480, 480, fps, hdr))
+		optionalErr = media.Run(ctx, s.d.FFmpegBin, media.ProxyVariantArgs(path, proxy480, 480, fps, hdr, s.d.Encoders.Proxy))
 	}
 	if optionalErr == nil {
 		optionalErr = s.validateImportProxy(ctx, proxy480)
@@ -3173,9 +3177,9 @@ func (s *server) export(c *gin.Context) {
 	}
 	vcodec := body.VCodec
 	if vcodec == "" {
-		vcodec = media.VideoCodec
-		if shortSide >= 2160 && vcodec == "h264_qsv" {
-			vcodec = "hevc_qsv" // 4K 默认 H.265
+		vcodec = s.d.Encoders.Export
+		if shortSide >= 2160 {
+			vcodec = s.d.Encoders.Export4K
 		}
 	}
 	// F4 安全：导出 vcodec/bitrate 白名单与格式校验。
@@ -5365,7 +5369,10 @@ func (s *server) deleteHandler(c *gin.Context) {
 
 // healthHandler 返回服务健康状态。
 func (s *server) healthHandler(c *gin.Context) {
-	c.JSON(200, gin.H{"ok": true})
+	c.JSON(http.StatusOK, gin.H{
+		"ok": true, "version": "v1.0.0-rc1", "encoder": s.d.Encoders.Export,
+		"encoder_4k": s.d.Encoders.Export4K, "proxy_encoder": s.d.Encoders.Proxy,
+	})
 }
 
 // missingHandler 检测并标记项目内源文件缺失的源。

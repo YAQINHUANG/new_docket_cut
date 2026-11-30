@@ -45,7 +45,7 @@ type Config struct {
 	FFmpeg struct {
 		Bin     string `yaml:"bin"`
 		FFprobe string `yaml:"ffprobe"`
-		VCodec  string `yaml:"vcodec"` // 视频编码器，空=h264_qsv；本地无 QSV 可设 libx264
+		VCodec  string `yaml:"vcodec"` // auto 在启动时自检，必要时使用软件编码
 	} `yaml:"ffmpeg"`
 	Project struct {
 		DefaultFPS int `yaml:"default_fps"`
@@ -74,6 +74,9 @@ func Load(path string) (*Config, error) {
 	var c Config
 	if err := yaml.Unmarshal(b, &c); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
+	}
+	if c.FFmpeg.VCodec == "" {
+		c.FFmpeg.VCodec = "auto"
 	}
 	if c.Project.DefaultFPS <= 0 {
 		c.Project.DefaultFPS = 30

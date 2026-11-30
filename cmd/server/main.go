@@ -83,9 +83,8 @@ func main() {
 	} else if cleanupN > 0 {
 		log.Printf("cleanup old ai_plans: deleted=%d (keepDays=7)", cleanupN)
 	}
-	if cfg.FFmpeg.VCodec != "" {
-		media.VideoCodec = cfg.FFmpeg.VCodec
-	}
+	encoders := media.SelectEncoders(context.Background(), cfg.FFmpeg.Bin, cfg.FFmpeg.VCodec)
+	log.Printf("编码器：成片 %s，4K 成片 %s，预览 %s", encoders.Export, encoders.Export4K, encoders.Proxy)
 	a := auth.New(cfg.Auth.Username, cfg.Auth.PasswordHash)
 	// 定期清理过期 session 与 aiSessions，避免 map 内存泄漏 (P1-测试2 + V33 P2-6)
 	// apiSrv 在下方 NewWithServer 后赋值；ticker 首次触发在 1 小时后，apiSrv 早已就绪。
@@ -120,7 +119,7 @@ func main() {
 	}
 	apiSrv, h = api.NewWithServer(api.Deps{
 		Store: st, Auth: a,
-		FFmpegBin: cfg.FFmpeg.Bin, FFprobe: cfg.FFmpeg.FFprobe,
+		FFmpegBin: cfg.FFmpeg.Bin, FFprobe: cfg.FFmpeg.FFprobe, Encoders: encoders,
 		DataDir: cfg.Server.DataDir, MediaRoots: cfg.Server.MediaRoots,
 		FPS:  cfg.Project.DefaultFPS,
 		Jobs: importQueue, WS: wsHub,

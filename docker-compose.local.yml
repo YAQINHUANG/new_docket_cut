@@ -1,4 +1,3 @@
-# 本地 Windows 开发用：移除 /dev/dri（无 Intel QSV 设备），ffmpeg 走软件编码
+# 兼容旧的本地 Compose 命令。默认配置已支持没有 Intel 显卡的电脑。
 services:
-  app:
-    devices: !reset []
+  app: {}

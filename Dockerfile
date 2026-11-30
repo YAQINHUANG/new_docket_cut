@@ -1,46 +1,38 @@
-# Frontend build
-FROM node:24 AS web
+FROM node:24-bookworm-slim AS web
 WORKDIR /web
 COPY web/package*.json ./
 RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-# Backend build
-FROM golang:1.26 AS gobuild
+FROM golang:1.26.3-bookworm AS gobuild
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY . .
+COPY cmd/ cmd/
+COPY internal/ internal/
 RUN CGO_ENABLED=0 go build -o /out/server ./cmd/server
 
-# Runtime with ffmpeg（Debian 包为主；可选 jellyfin QSV，失败则回退 apt 且构建必须验证 ffmpeg）
-FROM debian:bookworm-slim
-# 替换为清华镜像源（避免 Tailscale MagicDNS 网络层拦截 deb.debian.org）
-RUN sed -i 's|deb.debian.org|mirrors.tuna.tsinghua.edu.cn|g; s|security.debian.org|mirrors.tuna.tsinghua.edu.cn|g' /etc/apt/sources.list.d/debian.sources 2>/dev/null || \
-    sed -i 's|deb.debian.org|mirrors.tuna.tsinghua.edu.cn|g; s|security.debian.org|mirrors.tuna.tsinghua.edu.cn|g' /etc/apt/sources.list 2>/dev/null || true
+FROM debian:trixie-slim
+# Debian 的签名软件包索引也会校验其余依赖包。
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends ca-certificates wget; \
-    JELLYFIN_OK=0; \
-    if wget -q -O /tmp/ff.deb "https://repo.jellyfin.org/files/ffmpeg/debian/latest-7.x/amd64/jellyfin-ffmpeg7_7.1.2-1-bookworm_amd64.deb" \
-       && dpkg -i /tmp/ff.deb; then \
-      JELLYFIN_OK=1; \
-    fi; \
-    rm -f /tmp/ff.deb; \
-    if [ "$JELLYFIN_OK" = "0" ]; then \
-      apt-get install -y --no-install-recommends ffmpeg; \
-    fi; \
-    export PATH="/usr/lib/jellyfin-ffmpeg:${PATH}"; \
-    command -v ffmpeg; \
-    ffmpeg -version; \
-    rm -rf /var/lib/apt/lists/*
-ENV PATH="/usr/lib/jellyfin-ffmpeg:${PATH}"
+    mkdir /tmp/ffmpeg-build; \
+    cd /tmp/ffmpeg-build; \
+    apt-get download 'ffmpeg=7:7.1.5-0+deb13u1'; \
+    printf '%s  %s\n' '8669bc77e55393c14e0dd257ba9a916007cb6da0e1074c9b5e1d53812024f2af' ./ffmpeg_*.deb | sha256sum -c -; \
+    apt-get install -y --no-install-recommends ./ffmpeg_*.deb libmfx-gen1.2 intel-media-va-driver ca-certificates util-linux; \
+    ffmpeg -hide_banner -encoders > /tmp/encoders; \
+    for encoder in libx264 libx265 h264_qsv hevc_qsv aac mjpeg; do \
+      grep -Eq "^[[:space:]]+[A-Z.]+[[:space:]]+${encoder}[[:space:]]" /tmp/encoders; \
+    done; \
+    rm -rf /tmp/ffmpeg-build /tmp/encoders /var/lib/apt/lists/*
+
+RUN useradd -u 1000 -M -s /bin/false app
+WORKDIR /app
 COPY --from=gobuild /out/server /app/server
 COPY --from=web /web/dist /app/web/dist
-# v4.0 P1-DOCKER-1: 创建非root用户运行，降低容器逃逸后权限
-RUN useradd -M -s /bin/false app && chown -R app:app /app
-USER app
-WORKDIR /app
+COPY scripts/docker-entrypoint.sh /usr/local/bin/docket-entrypoint
 EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/docket-entrypoint"]
 CMD ["/app/server"]

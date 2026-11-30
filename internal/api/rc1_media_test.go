@@ -96,9 +96,6 @@ func TestRC1LongMedia(t *testing.T) {
 			t.Fatalf("%s: %v", bin, err)
 		}
 	}
-	previous := media.VideoCodec
-	media.VideoCodec = "libx264"
-	t.Cleanup(func() { media.VideoCodec = previous })
 	const frames = 200 * 30
 	root := t.TempDir()
 	path := filepath.Join(root, "long-portrait.mp4")

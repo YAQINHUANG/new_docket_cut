@@ -37,3 +37,6 @@ docs/test-results-*
 .idea
 *.swp
 *.tmp
+
+# 运行时配置（含密码哈希）
+config.yaml

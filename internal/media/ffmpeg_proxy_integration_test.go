@@ -40,7 +40,7 @@ func TestProxyVariantFaststartRealFFmpeg(t *testing.T) {
 	for _, height := range []int{480, 720} {
 		t.Run(strconv.Itoa(height), func(t *testing.T) {
 			out := filepath.Join(dir, fmt.Sprintf("proxy_%d.mp4", height))
-			args := ProxyVariantArgs(source, out, height, 30, false)
+			args := ProxyVariantArgs(source, out, height, 30, false, SoftwareEncoder)
 			// 测试环境没有 QSV；仅替换编码器，其他参数保持生产路径原样。
 			foundCodec := false
 			for i := 0; i+1 < len(args); i++ {

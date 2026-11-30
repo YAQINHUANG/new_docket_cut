@@ -51,7 +51,7 @@ auth:
 ffmpeg:
   bin: "ffmpeg"
   ffprobe: "ffprobe"
-  vcodec: "libx264"    # 软编码(默认)；有 QSV 硬解时可改为 h264_qsv
+  vcodec: "auto"       # 自动检查 Intel 显卡，必要时改用软件编码
 project:
   default_fps: 30
 llm:

@@ -738,3 +738,20 @@ auth:
 		t.Errorf("expected MinFreeGB=20 preserved, got %d", cfg.Server.MinFreeGB)
 	}
 }
+
+func TestConfigDefaultsToAutoEncoder(t *testing.T) {
+	path := writeTestConfig(t, `server:
+  addr: ":8080"
+  data_dir: "./data"
+auth:
+  username: "admin"
+  password_hash: "$2a$10$abc"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.FFmpeg.VCodec != "auto" {
+		t.Fatalf("default encoder = %q, want auto", cfg.FFmpeg.VCodec)
+	}
+}

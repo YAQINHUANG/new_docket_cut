@@ -119,9 +119,6 @@ func TestS3RealExportMatrix(t *testing.T) {
 			t.Skipf("缺少 %s", tool)
 		}
 	}
-	oldCodec := media.VideoCodec
-	media.VideoCodec = "libx264"
-	t.Cleanup(func() { media.VideoCodec = oldCodec })
 
 	root := t.TempDir()
 	st, err := store.Open(filepath.Join(root, "test.db"))

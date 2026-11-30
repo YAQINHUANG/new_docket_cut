@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"videoeditor/internal/media"
 	"videoeditor/internal/store"
 )
 
@@ -75,9 +74,6 @@ os.execv(%s,["ffmpeg"]+sys.argv[1:])
 			}
 			s.d.FFmpegBin = wrapper
 			s.d.FFprobe = "ffprobe"
-			previous := media.VideoCodec
-			media.VideoCodec = "libx264"
-			defer func() { media.VideoCodec = previous }()
 			p, _ := st.CreateProject("synthetic import")
 			code, b := request(fmt.Sprintf("/api/projects/%d/sources/import", p.ID), fmt.Sprintf(`{"path":%q}`, input))
 			if code != 202 {

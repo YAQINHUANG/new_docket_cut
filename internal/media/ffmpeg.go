@@ -9,17 +9,13 @@ import (
 	"strings"
 )
 
-// VideoCodec 是导出/代理使用的视频编码器，默认 Intel QSV 硬编；
-// 无 QSV 设备的环境（如本地 Docker）可经配置改为 libx264 软件编码。
-var VideoCodec = "h264_qsv"
-
 // 代理视频码率（按高度分档）
 const (
 	proxyBitrate720p = "1500k"
 	proxyBitrate480p = "800k"
 )
 
-func ProxyVariantArgs(in, out string, height int, fps float64, hdr bool) []string {
+func ProxyVariantArgs(in, out string, height int, fps float64, hdr bool, codec string) []string {
 	var vf []string
 	if hdr {
 		vf = append(vf, "zscale=transfer=linear:npl=100", "tonemap=tonemap=hable:desat=0",
@@ -30,7 +26,7 @@ func ProxyVariantArgs(in, out string, height int, fps float64, hdr bool) []strin
 		"-y", "-hide_banner", "-loglevel", "error", "-i", in,
 		"-vf", strings.Join(vf, ","),
 		"-r", trimNum(fps), "-vsync", "cfr",
-		"-c:v", VideoCodec, "-g", strconv.Itoa(max(1, int(math.Round(fps)))),
+		"-c:v", codec, "-g", strconv.Itoa(max(1, int(math.Round(fps)))),
 	}
 	if height <= 480 {
 		// The weak-link proxy favours random access: no frame reordering
@@ -43,7 +39,7 @@ func ProxyVariantArgs(in, out string, height int, fps float64, hdr bool) []strin
 }
 
 func ProxyArgs(in, out string) []string {
-	return ProxyVariantArgs(in, out, 720, 30, false)
+	return ProxyVariantArgs(in, out, 720, 30, false, "h264_qsv")
 }
 
 type ExportClip struct {
@@ -68,7 +64,7 @@ func ExportArgs(clips []ExportClip, out string) []string {
 	args = append(args,
 		"-filter_complex", filter.String(),
 		"-map", "[v]",
-		"-c:v", VideoCodec, "-b:v", "8000k",
+		"-c:v", "h264_qsv", "-b:v", "8000k",
 		out,
 	)
 	return args
