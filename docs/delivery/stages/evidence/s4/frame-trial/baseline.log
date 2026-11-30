@@ -1,0 +1,35 @@
+{"stage":"baseline","group":"open","cache":"cold","ident":1,"frame":89,"status":"observed","ms":850.400146484375,"near":{"code":89,"pts":3560000},"path":"native"}
+{"stage":"baseline","group":"ordinary-same","cache":"cold","ident":1,"frame":31,"status":"observed","ms":32.300048828125,"near":{"code":31,"pts":1240000},"path":"native"}
+{"stage":"baseline","group":"ordinary-same","cache":"cold","ident":1,"frame":115,"status":"observed","ms":26.099853515625,"near":{"code":115,"pts":4600000},"path":"native"}
+{"stage":"baseline","group":"ordinary-same","cache":"cold","ident":1,"frame":181,"status":"observed","ms":18.60009765625,"near":{"code":181,"pts":7240000},"path":"native"}
+{"stage":"baseline","group":"ordinary-cross","cache":"cold","ident":2,"frame":39,"status":"observed","ms":580.5,"near":{"code":39,"pts":1560000},"path":"native"}
+{"stage":"baseline","group":"ordinary-cross","cache":"cold","ident":1,"frame":78,"status":"observed","ms":22.800048828125,"near":{"code":78,"pts":3120000},"path":"native"}
+{"stage":"baseline","group":"ordinary-cross","cache":"cold","ident":2,"frame":143,"status":"observed","ms":164.5,"near":{"code":143,"pts":5720000},"path":"native"}
+{"stage":"baseline","group":"setup","cache":"cold","ident":3,"frame":17,"status":"observed","ms":2916.2998046875,"near":{"code":17,"pts":680000},"path":"native"}
+{"stage":"baseline","group":"textured-same","cache":"cold","ident":3,"frame":31,"status":"observed","ms":30.300048828125,"near":{"code":31,"pts":1240000},"path":"native"}
+{"stage":"baseline","group":"textured-same","cache":"cold","ident":3,"frame":115,"status":"observed","ms":461.39990234375,"near":{"code":115,"pts":4600000},"path":"native"}
+{"stage":"baseline","group":"textured-same","cache":"cold","ident":3,"frame":181,"status":"observed","ms":626.10009765625,"near":{"code":181,"pts":7240000},"path":"native"}
+{"stage":"baseline","group":"textured-cross","cache":"cold","ident":4,"frame":39,"status":"timeout"}
+{"stage":"baseline","group":"textured-cross","cache":"cold","ident":3,"frame":78,"status":"observed","ms":36.10009765625,"near":{"code":78,"pts":3120000},"path":"native"}
+{"stage":"baseline","group":"textured-cross","cache":"cold","ident":4,"frame":143,"status":"observed","ms":643.800048828125,"near":{"code":143,"pts":5720000},"path":"native"}
+{"stage":"baseline","group":"open","cache":"warm","ident":1,"frame":89,"status":"observed","ms":364,"near":{"code":89,"pts":3560000},"path":"native"}
+{"stage":"baseline","group":"ordinary-same","cache":"warm","ident":1,"frame":31,"status":"observed","ms":25.10009765625,"near":{"code":31,"pts":1240000},"path":"native"}
+{"stage":"baseline","group":"ordinary-same","cache":"warm","ident":1,"frame":115,"status":"observed","ms":31.800048828125,"near":{"code":115,"pts":4600000},"path":"native"}
+{"stage":"baseline","group":"ordinary-same","cache":"warm","ident":1,"frame":181,"status":"observed","ms":30.89990234375,"near":{"code":181,"pts":7240000},"path":"native"}
+{"stage":"baseline","group":"ordinary-cross","cache":"warm","ident":2,"frame":39,"status":"observed","ms":496.599853515625,"near":{"code":39,"pts":1560000},"path":"native"}
+{"stage":"baseline","group":"ordinary-cross","cache":"warm","ident":1,"frame":78,"status":"observed","ms":36.300048828125,"near":{"code":78,"pts":3120000},"path":"native"}
+{"stage":"baseline","group":"ordinary-cross","cache":"warm","ident":2,"frame":143,"status":"observed","ms":92.599853515625,"near":{"code":143,"pts":5720000},"path":"native"}
+{"stage":"baseline","group":"setup","cache":"warm","ident":3,"frame":17,"status":"observed","ms":2771.89990234375,"near":{"code":17,"pts":680000},"path":"native"}
+{"stage":"baseline","group":"textured-same","cache":"warm","ident":3,"frame":31,"status":"observed","ms":26.89990234375,"near":{"code":31,"pts":1240000},"path":"native"}
+{"stage":"baseline","group":"textured-same","cache":"warm","ident":3,"frame":115,"status":"observed","ms":460.60009765625,"near":{"code":115,"pts":4600000},"path":"native"}
+{"stage":"baseline","group":"textured-same","cache":"warm","ident":3,"frame":181,"status":"observed","ms":622.10009765625,"near":{"code":181,"pts":7240000},"path":"native"}
+{"stage":"baseline","group":"textured-cross","cache":"warm","ident":4,"frame":39,"status":"observed","ms":40,"near":{"code":39,"pts":1560000},"path":"native"}
+{"stage":"baseline","group":"textured-cross","cache":"warm","ident":3,"frame":78,"status":"observed","ms":28.400146484375,"near":{"code":78,"pts":3120000},"path":"native"}
+{"stage":"baseline","group":"textured-cross","cache":"warm","ident":4,"frame":143,"status":"observed","ms":25.7998046875,"near":{"code":143,"pts":5720000},"path":"native"}
+mouse.click: Protocol error (Input.dispatchMouseEvent): Invalid parameters
+    at clickTime (/workspace/new_cut_s4/web/scripts/s4-frame-trial/browser.mjs:179:20)
+    at async observe (/workspace/new_cut_s4/web/scripts/s4-frame-trial/browser.mjs:222:3)
+    at async file:///workspace/new_cut_s4/web/scripts/s4-frame-trial/browser.mjs:357:37 {
+  log: [],
+  name: 'Error'
+}

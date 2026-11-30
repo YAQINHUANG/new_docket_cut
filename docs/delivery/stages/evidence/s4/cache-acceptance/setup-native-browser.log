@@ -1,0 +1,8 @@
+apiRequestContext.get: Target page, context or browser has been closed
+    at api (/workspace/new_cut_s4/web/scripts/s4-cache-acceptance/browser.mjs:190:42)
+    at /workspace/new_cut_s4/web/scripts/s4-cache-acceptance/browser.mjs:218:30
+    at until (/workspace/new_cut_s4/web/scripts/s4-cache-acceptance/browser.mjs:183:25)
+    at async setup (/workspace/new_cut_s4/web/scripts/s4-cache-acceptance/browser.mjs:217:20)
+    at async file:///workspace/new_cut_s4/web/scripts/s4-cache-acceptance/browser.mjs:320:9 {
+  log: []
+}

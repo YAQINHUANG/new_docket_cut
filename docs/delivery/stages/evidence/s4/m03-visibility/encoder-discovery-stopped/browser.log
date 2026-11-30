@@ -1,0 +1,4 @@
+{"kind":"play-anchor","load":"idle","ident":3,"frame":80,"ms":1507,"last":{"ident":3,"frame":80,"levels":[0,0,0,0,255,0,255,0,0,0,255,255,2]},"note":1,"latest":"51.216998364640226","job":"idle"}
+Error: synthetic export encoder could not be identified
+    at checkExportCpu (file://$CHECKOUT/web/scripts/s4-cache-acceptance/browser.mjs:568:13)
+    at async file://$CHECKOUT/web/scripts/s4-cache-acceptance/browser.mjs:684:22

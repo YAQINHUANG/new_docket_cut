@@ -1,0 +1,50 @@
+Default candidate source
+5030f38216d878b482d310d7012501e0d6e2a331
+d280ebd94311ec43eaaa188da0bad37c0ba001f4
+
+Baseline diagnostic harness source
+c77415651f237f8fefedba0fdc8b097eb3c3b779
+f02751937e3812703e93616236e1b1dccab7a543
+Baseline runtime is the unchanged checked-in default build used in §10.
+
+Commands and recorded exit codes
+0  GOFLAGS=-buildvcs=false go build -o /tmp/newcut-s4-feedback/final-build/server ./cmd/server
+0  npm --prefix web run build
+0  (cd web && npx --offline vitest run --pool=threads --maxWorkers=1)
+0  S4_CACHE_MODE=diagnostic S4_CACHE_MEDIA_DIR=/tmp/newcut-s4-cache/measured/media scripts/s4-cache-acceptance.sh /tmp/newcut-s4-feedback/diagnostic /tmp/newcut-s4-cache/build
+0  S4_CACHE_MODE=feedback S4_CACHE_MEDIA_DIR=/tmp/newcut-s4-cache/measured/media scripts/s4-cache-acceptance.sh /tmp/newcut-s4-feedback/measured /tmp/newcut-s4-feedback/final-build
+0  python3 web/scripts/s4-cache-acceptance/summarize.py <baseline-or-candidate-evidence-directory> --screenshots
+0  cmp (archived and original candidate summary)
+0  node --check web/scripts/s4-cache-acceptance/browser.mjs
+0  bash -n scripts/s4-cache-acceptance.sh
+0  git diff --check
+1  S4_SUITE=upgrade S4_MEDIA_DIR=/tmp/newcut-s4/fixtures timeout 220 scripts/s4-browser-acceptance.sh /tmp/newcut-s4/baseline /tmp/newcut-s4-feedback/final-build /tmp/newcut-s4-feedback/upgrade
+   Timed out opening the first new tab during the two-build handoff, before offline or export.
+
+Preparatory checks had a TypeScript null-narrowing error and then a test fixture consumed by an earlier mock. Both were corrected before the frozen source. The unchanged older mock also needed to observe the new optional cancellation argument. The frozen full test run recorded 45 files and 988 tests.
+
+The test context uses a real browser and loopback-only synthetic projects. Set PLAYWRIGHT_MODULE to the installed playwright-core. S4_CACHE_MEDIA_DIR may be omitted to regenerate fixtures with FFmpeg. The timed browser command exits 0 when observation completes. Product gate results are in the stage ledger.
+
+Bounded upgrade rerun
+0  S4_PORT=4195 S4_SUITE=upgrade S4_MEDIA_DIR=/tmp/newcut-s4/fixtures timeout 220 scripts/s4-browser-acceptance.sh /tmp/newcut-s4/baseline /tmp/newcut-s4-feedback/final-build /tmp/newcut-s4-feedback/upgrade-retry
+   Same binaries and fixture, fresh Chromium context and isolated loopback origin.
+
+Final frozen browser source
+74537cd95d5859af268562155f37c643fcf4882a
+fc1c3dd830bacb97f929403d7ab2411acc0e8dfb
+Delivery built again at 71d140dd293975e072ef0cf530f387f740715014 after a lint-only comment.
+
+0  GOFLAGS=-buildvcs=false go build -o /tmp/newcut-s4-feedback/ready-build/server ./cmd/server
+0  npm --prefix web run build
+0  npm --prefix web test -- --pool=threads --maxWorkers=1
+0  S4_CACHE_MODE=feedback S4_CACHE_MEDIA_DIR=/tmp/newcut-s4-cache/measured/media scripts/s4-cache-acceptance.sh /tmp/newcut-s4-feedback/ready /tmp/newcut-s4-feedback/ready-build
+0  python3 web/scripts/s4-cache-acceptance/summarize.py docs/delivery/stages/evidence/s4/preview-feedback/final --screenshots
+0  cmp (original vs archived final recomputation)
+0  diff -qr /tmp/newcut-s4-feedback/ready-build/dist web/dist
+0  sha256sum -c <complete delivered dist manifest> (against the browser-tested build)
+1  npm --prefix web run lint -- --format json --output-file <report> (start and delivery)
+0  Normalized lint comparison (same 7 errors and 2 warnings)
+1  S4_PORT=4196 S4_SUITE=upgrade S4_MEDIA_DIR=/tmp/newcut-s4/fixtures timeout 220 scripts/s4-browser-acceptance.sh /tmp/newcut-s4/baseline /tmp/newcut-s4-feedback/ready-build /tmp/newcut-s4-feedback/ready-upgrade
+   New-tab navigation timed out at the two-build handoff, before offline/history/export checks.
+0  S4_PORT=4197 S4_SUITE=upgrade S4_MEDIA_DIR=/tmp/newcut-s4/fixtures timeout 220 scripts/s4-browser-acceptance.sh /tmp/newcut-s4/baseline /tmp/newcut-s4-feedback/ready-build /tmp/newcut-s4-feedback/ready-upgrade-retry
+   Same final build on a fresh loopback origin. Completed all two-build, offline, history, and 60-second software export checks.

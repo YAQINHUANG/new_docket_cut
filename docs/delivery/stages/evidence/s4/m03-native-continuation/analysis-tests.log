@@ -1,0 +1,14 @@
+✔ a normally completed response and a separate matching HTTP request establish the sealed control (2.702904ms)
+✔ seek, detach, same-URL alternate player and unpaired server records cannot qualify (0.867698ms)
+✔ product cannot use the sealed-control fallback for missing backend DOM ownership (0.678123ms)
+✔ separates in-flight bytes, held target, ambiguous input phase and final packet (2.738534ms)
+✔ source insertion, activation and a unique native load identify an early app source change (1.829184ms)
+✔ sequential bytes and same URL do not establish element or generation ownership (0.985069ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 94.050468

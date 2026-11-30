@@ -1,0 +1,43 @@
+M03 R5，2026-11-30 UTC
+远端起点 6638c46e10e45516ea2b3ee901429ef5c1d823f3 / b36ee9249cc1a01e40764c6d46444f7cd0c04d6f
+实际产品 cf0266486cb2ca10eb4c1ff3d175a251ea835fe4 / 25a85a3e72ff66914dd7d821617c538b65846ed3
+对照采集 dcc3b7dfe976ce9d9c08b5656cc5172285b9e1d8 / 99167fe4805f6a9887bc407f0caff828cf577b16
+产品准备超时采集 b0c819008d4563c7d7e000f099e65559f2cf3756 / fd72d13ef891557182c961c9904df8328b6055b1
+唯一产品手势采集 102fbde2036cc58dc2ba0ded894f87d9fba94f1c / e92a4060d97534f9b1695a9a9323ee95e6e6b16b
+
+工作目录 /workspace/docket-s4-m03-continuation
+隔离 Linux x86_64 6.18.57，4 核配额（cpu.max 400000 100000），有效 CPU 0–4。
+Chromium 156.0.8078.79，Playwright Core 1.60.0，Node 24.22.3，FFmpeg 7.1.5。
+独立真实无头 Chromium，目标标签页均带到前台。采集到的双端点 visibilityState 均为 visible。
+页面和实际 Worker target 使用冻结 260 ms RTT、300 KiB/s 下行、160 KiB/s 上行。
+对照独立页面停用 Worker，Go 产品保留默认 Worker。产品原生 Range 未分段、未设闸、未修改。
+额外指针和 MutationObserver 批次同步耗时最大 0.20 ms，两份有效记录均如此。仪器对总时序的影响未估计。
+
+对照命令（0，首批有效 128 KiB 206 在按住后正常完成）
+  PLAYWRIGHT_MODULE=/workspace/new_docket_cut/node_modules/playwright-core \
+    timeout 35 node web/scripts/s4-cache-acceptance/native-continuation-control.mjs \
+    /workspace/docket-s4-m03-range-results/fixed/data/proxy/1-import-*_480.mp4 \
+    /workspace/docket-s4-m03-continuation-results/control.json
+代理源 1 的完整散列在 control/observations.json.gz，和产品源 1 的 ffprobe 包表内散列相同。
+
+产品执行命令（首次准备目录 product，退出 1，完成手势数 0，原始证据归档 setup-stopped）
+  S4_CACHE_PORT=4295 S4_CACHE_MODE=m03-native-continuation S4_CACHE_WORKER=default \
+    S4_CACHE_SEEDED_FROM=/workspace/docket-s4-m03-visibility-results/contrast \
+    S4_CACHE_MEDIA_DIR=/workspace/docket-s4-m03-results/matrix/media \
+    PLAYWRIGHT_MODULE=/workspace/new_docket_cut/node_modules/playwright-core \
+    bash scripts/s4-cache-acceptance.sh /workspace/docket-s4-m03-continuation-results/product \
+    /workspace/docket-s4-m03-range-results/fixed-build
+
+随后命令完全相同，仅改输出目录为 /workspace/docket-s4-m03-continuation-results/measured（退出 0，完成唯一手势，归档 product）。
+准备阶段探针错误要求第 0 帧，真实起始位置是 4.475 s。采用正常起始位置，继续使用暂停、可见、媒体时间和实际呈现 PTS 的检查。没有额外产品手势。
+在产品构建目录运行 sha256sum -c <本仓库>/docs/delivery/stages/evidence/s4/m03-range-policy/fixed-build.sha256（24/24，退出 0）。
+与实际源码比较 web/src、web/public、lockfile、Go 和构建入口，运行时无差分。两个目录的 identity.txt 另绑定采集源码和实际构建散列。
+产品 HTTP 记录器只记录本机媒体请求、状态及头时序，转发原 HTTP 请求和响应。服务端记录的 finish 指本机 HTTP 响应出站，与浏览器收完的时间分开。
+
+判定与校验
+  node web/scripts/s4-cache-acceptance/continuation-result.mjs <已解压的 observations.json>
+  各目录重新计算的 JSON 和对应 summary.json 比较（退出 0）
+  node --test web/scripts/s4-cache-acceptance/test-{continuation-result,range-policy}.mjs（6/6，退出 0）
+  node --check 新增及受影响的采集脚本，bash -n scripts/s4-cache-acceptance.sh，git diff --check（均退出 0）
+
+对照 CONTROL_POSITIVE，产品 NOT_PROVEN。实际产品未验证停用 Worker、导出并发、真实设备、NAS 或生产代理。没有重跑连续播放或前景 CPU 对照。

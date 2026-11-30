@@ -1,0 +1,299 @@
+{
+  "version": "156.0.8078.79",
+  "baseline": {
+    "entry": "index-Cr67xGJ8.js",
+    "library": "SourceLibrary-CzDeutRf.js",
+    "lazyExport": "ExportPage-DERR0bS1.js",
+    "worker": "0fb394bb4ff922e8202580fd0b2f42dfdac87a0fec8cd364309511856b8c3e42",
+    "project": {
+      "id": 1,
+      "width": 1920,
+      "height": 1080,
+      "durationSec": 60,
+      "oldWarmed": "/assets/SourceLibrary-CzDeutRf.js",
+      "oldMissing": "/assets/ExportPage-DERR0bS1.js"
+    }
+  },
+  "candidate": {
+    "entry": "index-BUeo2CJl.js",
+    "library": "SourceLibrary-CtV2DRaD.js",
+    "lazyExport": "ExportPage-akwOIX9h.js",
+    "worker": "afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e"
+  },
+  "errors": [],
+  "traffic": [
+    {
+      "stage": "older build and warmed lazy chunk",
+      "path": "/assets/index-LfyvWChM.css",
+      "status": 200,
+      "worker": false
+    },
+    {
+      "stage": "older build and warmed lazy chunk",
+      "path": "/assets/index-Cr67xGJ8.js",
+      "status": 200,
+      "worker": false
+    },
+    {
+      "stage": "older build and warmed lazy chunk",
+      "path": "/assets/SourcePreviewModal-BvmjSmCL.js",
+      "status": 200,
+      "worker": true
+    },
+    {
+      "stage": "older build and warmed lazy chunk",
+      "path": "/assets/SourceBrowser-C70gFa6-.js",
+      "status": 200,
+      "worker": true
+    },
+    {
+      "stage": "older build and warmed lazy chunk",
+      "path": "/assets/SourceLibrary-CzDeutRf.js",
+      "status": 200,
+      "worker": true
+    },
+    {
+      "stage": "candidate update at the same origin",
+      "path": "/assets/SourceLibrary-CzDeutRf.js",
+      "status": 404,
+      "worker": true
+    },
+    {
+      "stage": "candidate update at the same origin",
+      "path": "/assets/SourceLibrary-CzDeutRf.js",
+      "status": 200,
+      "worker": true
+    },
+    {
+      "stage": "candidate update at the same origin",
+      "path": "/assets/ExportPage-DERR0bS1.js",
+      "status": 404,
+      "worker": true
+    },
+    {
+      "stage": "candidate update at the same origin",
+      "path": "/assets/ExportPage-DERR0bS1.js",
+      "status": 404,
+      "worker": true
+    },
+    {
+      "stage": "candidate update at the same origin",
+      "path": "/assets/index-LfyvWChM.css",
+      "status": 200,
+      "worker": true
+    },
+    {
+      "stage": "candidate update at the same origin",
+      "path": "/assets/index-BUeo2CJl.js",
+      "status": 200,
+      "worker": true
+    },
+    {
+      "stage": "60-second 1080p/H.264 export from the upgraded editor",
+      "path": "/assets/ExportPage-akwOIX9h.js",
+      "status": 200,
+      "worker": true
+    }
+  ],
+  "fixture": {
+    "path": "S4-long.mp4",
+    "sha256": "4c230084b6d9d5332eac40324126f4a62bcd6f2086417ed83e25253a50467845",
+    "bytes": 613500
+  },
+  "upgrade": {
+    "directWarmed": 404,
+    "directMissing": 404,
+    "cached": 200,
+    "missing": 404,
+    "keys": [
+      "v5.39-pwa-20260727",
+      "s4-unrelated-acceptance-cache",
+      "v5.40-pwa-20261129"
+    ],
+    "oldTabRecovered": true
+  },
+  "offline": {
+    "readOnly": true,
+    "unsavedDurationInput": "1.25",
+    "shell": 200,
+    "noDynamic": [
+      {
+        "path": "/api/projects",
+        "cached": false,
+        "online": false
+      },
+      {
+        "path": "/api/projects/1/clips",
+        "cached": false,
+        "online": false
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "cached": false,
+        "online": false
+      },
+      {
+        "path": "/exports/1.mp4",
+        "cached": false,
+        "online": false
+      }
+    ],
+    "reconnect": true,
+    "clipId": 1
+  },
+  "export": {
+    "wallMs": 9242,
+    "progress": [
+      {
+        "elapsedMs": 72,
+        "state": "idle"
+      },
+      {
+        "elapsedMs": 1009,
+        "state": "running",
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 2584,
+        "state": "running",
+        "progress": 0.012,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 3025,
+        "state": "running",
+        "progress": 0.08333333333333333,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 3564,
+        "state": "running",
+        "progress": 0.158,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 4097,
+        "state": "running",
+        "progress": 0.22866666666666668,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 4516,
+        "state": "running",
+        "progress": 0.30333333333333334,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 5055,
+        "state": "running",
+        "progress": 0.37266666666666665,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 5592,
+        "state": "running",
+        "progress": 0.446,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 6025,
+        "state": "running",
+        "progress": 0.518,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 6553,
+        "state": "running",
+        "progress": 0.5886666666666667,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 7093,
+        "state": "running",
+        "progress": 0.6613333333333333,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 7523,
+        "state": "running",
+        "progress": 0.7473333333333334,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 8060,
+        "state": "running",
+        "progress": 0.8193333333333332,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 8604,
+        "state": "running",
+        "progress": 0.8873333333333334,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 9030,
+        "state": "running",
+        "progress": 0.9540000000000001,
+        "exportId": 1
+      },
+      {
+        "elapsedMs": 9242,
+        "state": "done",
+        "progress": 1,
+        "exportId": 1
+      }
+    ],
+    "bytes": 909582,
+    "sha256": "dc1cf33bfb77c007cb676c20d6fceaeb56d484675793362787cb13a0b6c5cf71",
+    "played": {
+      "time": 0.320514,
+      "duration": 60,
+      "width": 1920,
+      "height": 1080
+    },
+    "rgb": [
+      [
+        255,
+        255,
+        0
+      ],
+      [
+        0,
+        254,
+        255
+      ],
+      [
+        255,
+        0,
+        254
+      ]
+    ],
+    "toneHz": 660,
+    "rms": 2045.2764841621454,
+    "duration": [
+      "60.000000",
+      "60.000000"
+    ],
+    "video": [
+      "h264",
+      1920,
+      1080,
+      "25/1",
+      1500
+    ],
+    "audio": [
+      "aac",
+      "48000",
+      2
+    ],
+    "encoder": "Lavc61.19.101 libx264"
+  },
+  "history": {
+    "originalAspect": "4:3",
+    "recoveredAspect": "16:9",
+    "undoPosts": 1,
+    "heldReads": 1,
+    "receiptOutcome": "applied"
+  }
+}

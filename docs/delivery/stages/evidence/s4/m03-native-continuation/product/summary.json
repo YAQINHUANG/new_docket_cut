@@ -1,0 +1,106 @@
+{
+  "result": "NOT_PROVEN",
+  "reasons": [
+    "IDENTITY_NOT_PROVEN",
+    "NO_NEW_MEDIA_REQUEST_DURING_HOLD"
+  ],
+  "path": "/files/proxy/1_480.mp4",
+  "holdMs": 6585,
+  "identity": {
+    "clean": true,
+    "binding": "UNAVAILABLE",
+    "sameNode": true,
+    "startNode": 35,
+    "releaseNode": 35,
+    "sameGeneration": true,
+    "old": {
+      "element": 1,
+      "generation": 1,
+      "current": "http://127.0.0.1:35709/files/proxy/1_480.mp4",
+      "assigned": "http://127.0.0.1:35709/files/proxy/1_480.mp4",
+      "attached": true,
+      "sources": [],
+      "srcObject": false,
+      "preload": "metadata"
+    },
+    "release": {
+      "element": 1,
+      "generation": 1,
+      "current": "http://127.0.0.1:35709/files/proxy/1_480.mp4",
+      "assigned": "http://127.0.0.1:35709/files/proxy/1_480.mp4",
+      "attached": true,
+      "sources": [],
+      "srcObject": false,
+      "preload": "metadata"
+    },
+    "alternateElements": [],
+    "load": {
+      "playerId": "A79F48223BEF35E4961147E26AD5E0A9",
+      "url": "http://127.0.0.1:35709/files/proxy/1_480.mp4",
+      "at": 1796001691335.0698
+    },
+    "reportedDomNode": null,
+    "heldAppWrites": [],
+    "heldReplacements": []
+  },
+  "inFlight": [
+    {
+      "id": "52914.32",
+      "path": "/files/proxy/1_480.mp4",
+      "range": "bytes=425984-",
+      "bytes": 106020
+    }
+  ],
+  "newRequests": [],
+  "serverDuring": [],
+  "ambiguousPhase": [],
+  "serverAfter": [
+    {
+      "id": 4,
+      "at": 1796001699608.8474,
+      "path": "/files/proxy/1_480.mp4",
+      "method": "GET",
+      "range": "bytes=2064384-",
+      "destination": "empty",
+      "headersAt": 1796001699611.2568,
+      "status": 206,
+      "contentRange": "bytes 2064384-2626143/2626144",
+      "length": "561760",
+      "finished": 1796001699612.895,
+      "offsetMs": 15.6474609375,
+      "pageRequest": "52914.48"
+    },
+    {
+      "id": 5,
+      "at": 1796001701006.2795,
+      "path": "/files/proxy/1.mp4",
+      "method": "GET",
+      "range": "bytes=0-",
+      "destination": "empty",
+      "headersAt": 1796001701007.6494,
+      "status": 206,
+      "contentRange": "bytes 0-4794058/4794059",
+      "length": "4794059",
+      "finished": 1796001701041.6406,
+      "offsetMs": 1413.07958984375
+    }
+  ],
+  "after": [
+    {
+      "id": "52914.48",
+      "path": "/files/proxy/1_480.mp4",
+      "range": "bytes=2064384-",
+      "offsetMs": 12.883056640625,
+      "status": 206,
+      "worker": true,
+      "serverId": 4
+    }
+  ],
+  "finalFrame": {
+    "source": 1,
+    "frame": 477,
+    "pts": 19080000,
+    "timeMs": 944.10009765625
+  },
+  "errors": []
+}

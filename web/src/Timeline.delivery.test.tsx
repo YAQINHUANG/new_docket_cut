@@ -46,7 +46,45 @@ function pointer(canvas: HTMLCanvasElement, type: string, id: number, x: number,
 }
 
 describe("F5 单指滚动态", () => {
-  it("仅横移超过10px激活，第二指退出，切回单指重设基准，cancel/lost capture/unmount清理", () => {
+  it("弱网在识别拖动前不移动中线，激活后反向回到阈值内仍跟手", () => {
+    const change = vi.fn();
+    const scroll = vi.fn();
+    const view = render(<Timeline clips={clips} sources={sources} projectId={1} pxPerSecond={100} scrollSec={25}
+      onScrubbingChange={change} onScroll={scroll} lowBandwidth />);
+    const canvas = view.container.querySelector("canvas")!;
+    pointer(canvas, "pointerdown", 1, 100);
+    pointer(canvas, "pointermove", 1, 100);
+    pointer(canvas, "pointermove", 1, 91);
+    expect(change).not.toHaveBeenCalled();
+    expect(scroll).not.toHaveBeenCalled();
+    pointer(canvas, "pointermove", 1, 89);
+    expect(change).toHaveBeenLastCalledWith(true);
+    expect(scroll).toHaveBeenLastCalledWith(25.11);
+    expect(change.mock.invocationCallOrder[0]).toBeLessThan(scroll.mock.invocationCallOrder[0]);
+    pointer(canvas, "pointermove", 1, 104);
+    expect(scroll).toHaveBeenLastCalledWith(24.96);
+    pointer(canvas, "pointercancel", 1, 104);
+    expect(change).toHaveBeenLastCalledWith(false, true);
+    pointer(canvas, "pointerdown", 1, 100);
+    pointer(canvas, "pointermove", 1, 109);
+    pointer(canvas, "pointerup", 1, 109);
+    expect(scroll).toHaveBeenCalledTimes(2);
+  });
+
+  it("常规网络保留小幅移动", () => {
+    const change = vi.fn();
+    const scroll = vi.fn();
+    const view = render(<Timeline clips={clips} sources={sources} projectId={1} pxPerSecond={100} scrollSec={25}
+      onScrubbingChange={change} onScroll={scroll} />);
+    const canvas = view.container.querySelector("canvas")!;
+    pointer(canvas, "pointerdown", 1, 100);
+    pointer(canvas, "pointermove", 1, 91);
+    pointer(canvas, "pointerup", 1, 91);
+    expect(scroll).toHaveBeenCalledWith(25.09);
+    expect(change).not.toHaveBeenCalled();
+  });
+
+  it("单指越过阈值后及双指缩放期间门控请求，释放和取消后重设基准", () => {
     const change = vi.fn();
     const view = render(<Timeline clips={clips} sources={sources} projectId={1} pxPerSecond={100} scrollSec={0} onScrubbingChange={change} />);
     const canvas = view.container.querySelector("canvas")!;
@@ -56,23 +94,24 @@ describe("F5 单指滚动态", () => {
     pointer(canvas, "pointermove", 1, 111);
     expect(change).toHaveBeenLastCalledWith(true);
     pointer(canvas, "pointerdown", 2, 200);
-    expect(change).toHaveBeenLastCalledWith(false);
+    expect(change).toHaveBeenLastCalledWith(true);
     pointer(canvas, "pointerup", 2, 200);
+    expect(change).toHaveBeenLastCalledWith(false);
     change.mockClear();
     pointer(canvas, "pointermove", 1, 119);
     expect(change).not.toHaveBeenCalledWith(true);
     pointer(canvas, "pointermove", 1, 123);
     expect(change).toHaveBeenLastCalledWith(true);
     pointer(canvas, "pointercancel", 1, 123);
-    expect(change).toHaveBeenLastCalledWith(false);
+    expect(change).toHaveBeenLastCalledWith(false, true);
     pointer(canvas, "pointerdown", 1, 100);
     pointer(canvas, "pointermove", 1, 130);
     pointer(canvas, "lostpointercapture", 1, 130);
-    expect(change).toHaveBeenLastCalledWith(false);
+    expect(change).toHaveBeenLastCalledWith(false, true);
     pointer(canvas, "pointerdown", 1, 100);
     pointer(canvas, "pointermove", 1, 130);
     view.unmount();
-    expect(change).toHaveBeenLastCalledWith(false);
+    expect(change).toHaveBeenLastCalledWith(false, true);
   });
   it("长按拾起后的重排不会进入滚动态", () => {
     vi.useFakeTimers();

@@ -1,0 +1,32 @@
+
+> web@0.0.0 test
+> vitest run --passWithNoTests --pool=threads --maxWorkers=1
+
+
+ RUN  v4.1.8 /workspace/new_cut_s4/web
+
+Not implemented: HTMLCanvasElement's getContext() method: without installing the canvas npm package
+Not implemented: HTMLMediaElement's pause() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+Not implemented: HTMLMediaElement's load() method
+
+ Test Files  45 passed (45)
+      Tests  989 passed (989)
+   Start at  09:26:39
+   Duration  54.15s (transform 1.77s, setup 1.57s, import 3.54s, tests 22.34s, environment 22.17s)
+
+npm notice
+npm notice New major version of npm available! 11.19.1 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice

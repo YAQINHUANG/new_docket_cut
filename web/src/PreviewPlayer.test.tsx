@@ -1,6 +1,7 @@
 import { render, fireEvent, screen, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { PreviewPlayer } from "./PreviewPlayer";
+import { _resetApiBaseForTest, setApiBase } from "./api";
 
 describe("PreviewPlayer", () => {
   beforeEach(() => {
@@ -173,29 +174,22 @@ describe("PreviewPlayer", () => {
     expect(video?.hasAttribute("playsinline")).toBe(true);
   });
 
-  it("调速后帧推进间隔随 speed 实时变化(bug1)", () => {
+  it("uses the native clock and converts a 2× trimmed clip to project seconds", () => {
     vi.useFakeTimers();
     try {
       const onSeekSec = vi.fn();
-      let speed = 1;
-      const onSpeedChange = vi.fn((s: number) => { speed = s; });
-      // fps=10 → 1x 间隔 100ms；2x 应变为 50ms。
-      const { rerender } = render(
-        <PreviewPlayer {...baseProps} fps={10} speed={speed} onSpeedChange={onSpeedChange} playing={true} currentSec={0} onSeekSec={onSeekSec} />,
-      );
-      act(() => { vi.advanceTimersByTime(110); });
-      const at1x = onSeekSec.mock.calls.length;
-      onSeekSec.mockClear();
-      act(() => { fireEvent.click(screen.getByRole("button", { name: /切换倍速/i })); });
-      // onSpeedChange 被调用，模拟父组件更新 speed 后 rerender
-      expect(onSpeedChange).toHaveBeenCalled();
-      speed = onSpeedChange.mock.calls[0][0] as number;
-      rerender(
-        <PreviewPlayer {...baseProps} fps={10} speed={speed} onSpeedChange={onSpeedChange} playing={true} currentSec={0} onSeekSec={onSeekSec} />,
-      );
-      act(() => { vi.advanceTimersByTime(110); });
-      const at2x = onSeekSec.mock.calls.length;
-      expect(at2x).toBeGreaterThan(at1x);
+      const input = [{ ...clips[0], in_frame: 30, speed: 2 }, clips[1]];
+      render(<PreviewPlayer {...baseProps} clips={input} speed={2} playing onSeekSec={onSeekSec} />);
+      const video = screen.getByTestId("preview-media") as HTMLVideoElement;
+      Object.defineProperties(video, { readyState: { value: 4 }, paused: { value: false } });
+      expect(video.playbackRate).toBe(2);
+      video.currentTime = 1.6;
+      act(() => { vi.advanceTimersByTime(34); });
+      expect(onSeekSec).toHaveBeenCalledOnce();
+      expect(onSeekSec.mock.calls[0][0]).toBeCloseTo(0.3);
+      video.currentTime = 3;
+      act(() => { vi.advanceTimersByTime(34); });
+      expect(onSeekSec).toHaveBeenLastCalledWith(1);
     } finally {
       vi.useRealTimers();
     }
@@ -298,41 +292,37 @@ describe("PreviewPlayer", () => {
     expect(parseFloat(video.style.height)).toBeGreaterThan(0);
   });
 
-  it("高帧源×高速档 interval 被 16ms 钳位时，每 tick 推进 intervalMs/1000(speed 由 srcSec 换算)", () => {
+  it("keeps the playhead still through a seek or buffer stall", () => {
     vi.useFakeTimers();
     try {
       const onSeekSec = vi.fn();
-      // fps=30, speed=4 → 原始间隔 1000/120≈8.33ms < 16 → 钳位到 16ms
-      // 每 tick 推进 = 16/1000 = 0.016 秒（speed 补偿由 srcSec 乘 speed 换算源帧，不在推进量中乘 speed）
-      render(
-        <PreviewPlayer {...baseProps} fps={30} speed={4} playing={true} currentSec={0} onSeekSec={onSeekSec} />,
-      );
-      act(() => { vi.advanceTimersByTime(16); });
-      expect(onSeekSec).toHaveBeenCalledTimes(1);
-      expect(onSeekSec.mock.calls[0][0]).toBeCloseTo(0.016, 5);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("未钳位时每 tick 推进 1/fps（与原逻辑一致，F1 不回归）", () => {
-    vi.useFakeTimers();
-    try {
-      const onSeekSec = vi.fn();
-      // fps=30, speed=1 → 间隔 1000/30≈33.3ms > 16，未钳位
-      // 每 tick 推进 = 33.3/1000 = 1/30 ≈ 0.0333
-      render(
-        <PreviewPlayer {...baseProps} fps={30} speed={1} playing={true} currentSec={0} onSeekSec={onSeekSec} />,
-      );
+      render(<PreviewPlayer {...baseProps} playing onSeekSec={onSeekSec} />);
+      const video = screen.getByTestId("preview-media") as HTMLVideoElement;
+      Object.defineProperties(video, {
+        readyState: { value: 1, configurable: true },
+        paused: { value: false },
+      });
+      video.currentTime = 0.5;
+      act(() => { vi.advanceTimersByTime(450); });
+      expect(onSeekSec).not.toHaveBeenCalled();
+      Object.defineProperty(video, "readyState", { value: 3 });
       act(() => { vi.advanceTimersByTime(34); });
-      expect(onSeekSec).toHaveBeenCalledTimes(1);
-      expect(onSeekSec.mock.calls[0][0]).toBeCloseTo(1 / 30, 5);
+      expect(onSeekSec).toHaveBeenLastCalledWith(0.5);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  // ---- 阶段 4：seek rAF 节流（性能优化） ----
+  it("makes a rejected play available to retry without moving the playhead", async () => {
+    HTMLVideoElement.prototype.play = vi.fn().mockRejectedValue(new DOMException("gesture required", "NotAllowedError"));
+    const onPlayingChange = vi.fn();
+    const onSeekSec = vi.fn();
+    render(<PreviewPlayer {...baseProps} playing onPlayingChange={onPlayingChange} onSeekSec={onSeekSec} />);
+    await act(async () => {});
+    expect(onPlayingChange).toHaveBeenCalledWith(false);
+    expect(onSeekSec).not.toHaveBeenCalled();
+  });
+
   it("快速连续 seek 通过 rAF 节流合并（仅最后一次值写入 video.currentTime）", () => {
     // 拦截 rAF：捕获回调但不自动调用，需手动 flush
     const rafCallbacks: FrameRequestCallback[] = [];
@@ -389,6 +379,8 @@ describe("PreviewPlayer", () => {
       cancelSpy.mockRestore();
       if (desc) {
         Object.defineProperty(HTMLVideoElement.prototype, "currentTime", desc);
+      } else {
+        Reflect.deleteProperty(HTMLVideoElement.prototype, "currentTime");
       }
     }
   });
@@ -491,12 +483,206 @@ describe("PreviewPlayer 弱网降级 (F-02)", () => {
     delete nav.connection;
   });
 
+  it("reuses only the previously loaded weak proxy and conceals its old frame until the new seek", () => {
+    const another = { ...f02Sources[0], id: 11, proxy480: "/proxy480/11.mp4" };
+    const props = {
+      ...f02Base, projectId: 1, lowBandwidth: true,
+      clips: [...f02Clips, { ...f02Clips[0], id: 2, source_id: 11, sort_order: 1 }],
+      sources: [...f02Sources, another],
+    };
+    const { container, rerender } = render(<PreviewPlayer {...props} />);
+    const first = screen.getByTestId("preview-media") as HTMLVideoElement;
+    Object.defineProperty(first, "readyState", { value: 4 });
+    fireEvent.loadedData(first);
+    rerender(<PreviewPlayer {...props} currentSec={4} />);
+    const second = screen.getByTestId("preview-media") as HTMLVideoElement;
+    Object.defineProperty(second, "readyState", { value: 4 });
+    fireEvent.loadedData(second);
+    expect(first.style.display).toBe("none");
+    expect(first.preload).toBe("none");
+    expect(first.muted).toBe(true);
+    Object.defineProperty(first, "seeking", { value: true, configurable: true });
+    rerender(<PreviewPlayer {...props} currentSec={1} />);
+    expect(screen.getByTestId("preview-media")).toBe(first);
+    expect(first.style.visibility).toBe("hidden");
+    Object.defineProperty(first, "seeking", { value: false });
+    fireEvent.seeked(first);
+    expect(first.style.visibility).toBe("");
+    expect(first.currentTime).toBe(1);
+    rerender(<PreviewPlayer {...props} currentSec={1} sources={[...f02Sources, { ...another, proxy480: "/proxy480/relinked.mp4" }]} />);
+    expect(container.querySelectorAll("video")).toHaveLength(1);
+    expect(second.isConnected).toBe(false);
+  });
+
+  function mockPresentation(video: HTMLVideoElement) {
+    const callbacks = new Map<number, VideoFrameRequestCallback>();
+    let sequence = 0;
+    const request = vi.fn((fn: VideoFrameRequestCallback) => {
+      const id = ++sequence;
+      callbacks.set(id, fn);
+      return id;
+    });
+    Object.defineProperties(video, {
+      requestVideoFrameCallback: { value: request },
+      cancelVideoFrameCallback: { value: (id: number) => callbacks.delete(id) },
+      currentSrc: { get: () => video.src },
+      readyState: { value: 4 },
+      duration: { value: 3 },
+    });
+    return {
+      request,
+      emit: (time: number) => act(() => {
+        const next = [...callbacks.values()];
+        callbacks.clear();
+        next.forEach(fn => fn(0, { mediaTime: time, expectedDisplayTime: 0 } as VideoFrameCallbackMetadata));
+      }),
+    };
+  }
+
+  it.each([
+    { kind: "冷定位", opening: false },
+    { kind: "冷打开", opening: true },
+    { kind: "冷定位原生时间量化", opening: false, settledTime: 1.016998 },
+  ])("$kind 持续提示直至目标正帧送显", ({ opening, settledTime }) => {
+    const callbacks = new Map<number, FrameRequestCallback>();
+    let sequence = 0;
+    const raf = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation(fn => {
+      const id = ++sequence;
+      callbacks.set(id, fn);
+      return id;
+    });
+    const cancel = vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation(id => { callbacks.delete(id); });
+    const paint = () => act(() => {
+      const next = [...callbacks.values()];
+      callbacks.clear();
+      next.forEach(fn => fn(100));
+    });
+    try {
+      const props = { ...f02Base, projectId: 1, lowBandwidth: true };
+      const { rerender } = render(<PreviewPlayer {...props}
+        initialProjectLoading={opening ? true : undefined} deferMediaRequests={!opening} />);
+      const video = screen.getByTestId("preview-media") as HTMLVideoElement;
+      const frames = mockPresentation(video);
+      if (opening) expect(screen.getByRole("status")).toHaveTextContent("正在加载项目");
+      else expect(screen.queryByRole("status")).toBeNull();
+      rerender(<PreviewPlayer {...props} currentSec={1.017} initialProjectLoading={opening ? false : undefined} />);
+      expect(screen.getByRole("status")).toHaveTextContent("正在加载预览");
+      fireEvent.seeked(video);
+      frames.emit(0);
+      paint();
+      expect(screen.getByRole("status")).toHaveTextContent("正在加载预览");
+      if (settledTime !== undefined) video.currentTime = settledTime;
+      frames.emit(1);
+      paint();
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      raf.mockRestore();
+      cancel.mockRestore();
+    }
+  });
+
+  it.each(["error", "abort"] as const)("冷打开忽略旧项目及旧源的帧回调，当前源 %s 时结束提示", event => {
+    const props = { ...f02Base, projectId: 1, lowBandwidth: true, currentSec: 1 };
+    const another = { ...f02Sources[0], id: 11, proxy480: "/proxy480/11.mp4" };
+    const { rerender } = render(<PreviewPlayer {...props} initialProjectLoading />);
+    const first = screen.getByTestId("preview-media") as HTMLVideoElement;
+    const firstFrames = mockPresentation(first);
+    first.currentTime = 0;
+    rerender(<PreviewPlayer {...props} initialProjectLoading={false} />);
+    const oldProjectFrame = firstFrames.request.mock.calls[0][0];
+
+    const nextProps = { ...props, projectId: 2 };
+    rerender(<PreviewPlayer {...nextProps} initialProjectLoading />);
+    expect(screen.getByRole("status")).toHaveTextContent("正在加载项目");
+    const next = screen.getByTestId("preview-media") as HTMLVideoElement;
+    const nextFrames = mockPresentation(next);
+    next.currentTime = 0;
+    rerender(<PreviewPlayer {...nextProps} initialProjectLoading={false} />);
+    const oldSourceFrame = nextFrames.request.mock.calls[0][0];
+
+    const switched = {
+      ...nextProps,
+      sources: [another],
+      clips: [{ ...f02Clips[0], source_id: another.id }],
+    };
+    rerender(<PreviewPlayer {...switched} initialProjectLoading={false} />);
+    act(() => {
+      oldProjectFrame(0, { mediaTime: 1 } as VideoFrameCallbackMetadata);
+      oldSourceFrame(0, { mediaTime: 1 } as VideoFrameCallbackMetadata);
+      fireEvent.abort(next);
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("正在加载预览");
+    fireEvent[event](screen.getByTestId("preview-media"));
+    expect(screen.queryByRole("status")).toBeNull();
+    if (event === "error") expect(screen.getByRole("alert")).toHaveTextContent("无法加载预览");
+    else expect(screen.queryByRole("alert")).toBeNull();
+    rerender(<PreviewPlayer {...switched} initialProjectLoading={false} seekFeedbackEnabled={false} />);
+    rerender(<PreviewPlayer {...switched} initialProjectLoading={false} />);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each(["无预览", "已缓冲"])("冷打开确认%s后不显示预览加载提示", condition => {
+    const props = { ...f02Base, projectId: 1, lowBandwidth: true, currentSec: 1 };
+    const { rerender } = render(<PreviewPlayer {...props} initialProjectLoading />);
+    if (condition === "已缓冲") {
+      const video = screen.getByTestId("preview-media") as HTMLVideoElement;
+      mockPresentation(video);
+      Object.defineProperty(video, "buffered", { value: { length: 1, start: () => 0, end: () => 3 } });
+    }
+    rerender(<PreviewPlayer {...props} initialProjectLoading={false}
+      sources={condition === "无预览" ? [] : props.sources} />);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("ignores replaced frame callbacks, handles media failure, and suppresses cancelled and buffered scrubs", () => {
+    const props = { ...f02Base, projectId: 1, lowBandwidth: true, showProgress: true };
+    const { rerender } = render(<PreviewPlayer {...props} deferMediaRequests />);
+    const video = screen.getByTestId("preview-media") as HTMLVideoElement;
+    const frames = mockPresentation(video);
+    rerender(<PreviewPlayer {...props} currentSec={1} />);
+    expect(screen.getByRole("status")).toBeVisible();
+    const previous = frames.request.mock.calls[0][0];
+    rerender(<PreviewPlayer {...props} currentSec={1} deferMediaRequests />);
+    expect(screen.queryByRole("status")).toBeNull();
+    rerender(<PreviewPlayer {...props} currentSec={2} />);
+    act(() => previous(0, { mediaTime: 1, expectedDisplayTime: 0 } as VideoFrameCallbackMetadata));
+    expect(screen.getByRole("status")).toBeVisible();
+    fireEvent.error(video);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("无法加载预览");
+    rerender(<PreviewPlayer {...props} currentSec={2} deferMediaRequests />);
+    rerender(<PreviewPlayer {...props} currentSec={1} scrubCancelled />);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    rerender(<PreviewPlayer {...props} currentSec={1} deferMediaRequests />);
+    Object.defineProperty(video, "buffered", { value: { length: 1, start: () => 1, end: () => 3 } });
+    rerender(<PreviewPlayer {...props} currentSec={2.5} />);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   it("effectiveType=2g 时使用 480p 代理 URL", () => {
     setConnection({ effectiveType: "2g", rtt: 0 });
     const { container } = render(<PreviewPlayer {...f02Base} />);
     const video = container.querySelector("video") as HTMLVideoElement;
     expect(video).toBeTruthy();
     expect(video.getAttribute("src")).toBe("/files/proxy/10_480.mp4");
+  });
+
+  it("preserves native Range with credentials only on same-origin previews", () => {
+    const props = { ...f02Base, fitMode: "blur", lowBandwidth: true };
+    const first = render(<PreviewPlayer {...props} />);
+    expect([...first.container.querySelectorAll("video")].map(video => video.crossOrigin))
+      .toEqual(["use-credentials", "use-credentials"]);
+    first.unmount();
+    try {
+      setApiBase("https://media.example.invalid");
+      const other = render(<PreviewPlayer {...props} />);
+      expect([...other.container.querySelectorAll("video")].map(video => video.crossOrigin)).toEqual([null, null]);
+      expect(screen.getByTestId("preview-media")).toHaveAttribute("src", "https://media.example.invalid/files/proxy/10_480.mp4");
+    } finally {
+      _resetApiBaseForTest();
+    }
   });
 
   it("effectiveType=4g 时使用 720p 代理 URL", () => {
@@ -669,6 +855,80 @@ describe("PreviewPlayer 进度条 (Task 2)", () => {
     // total=5s, 50% → 2.5s
     expect(onSeek).toHaveBeenCalledWith(2.5);
   });
+
+  it("M03 weak-start progress drag holds its source through a transient faster report", () => {
+    const props = { ...baseProps, projectId: 1, showProgress: true, lowBandwidth: true,
+      sources: sources.map(source => ({ ...source, proxy480: `/proxy/${source.id}_480.mp4` })) };
+    const { rerender } = render(<PreviewPlayer {...props} />);
+    const slider = screen.getByRole("slider", { name: "进度" });
+    const video = screen.getByTestId("preview-media") as HTMLVideoElement;
+    slider.getBoundingClientRect = () => new DOMRect(0, 0, 100, 10);
+    fireEvent.pointerDown(slider, { pointerId: 1, clientX: 0 });
+    fireEvent.pointerMove(slider, { pointerId: 1, clientX: 50 });
+    rerender(<PreviewPlayer {...props} currentSec={2.5} lowBandwidth={false} />);
+    expect(screen.getByTestId("preview-media")).toBe(video);
+    expect(video).toHaveAttribute("src", "/files/proxy/10_480.mp4");
+    expect(video.currentTime).toBe(0);
+    rerender(<PreviewPlayer {...props} currentSec={2.5} />);
+    fireEvent.pointerUp(slider, { pointerId: 1, clientX: 50 });
+    expect(video.currentTime).toBe(2.5);
+    rerender(<PreviewPlayer {...props} currentSec={2.5} lowBandwidth={false} />);
+    expect(screen.getByTestId("preview-media")).toHaveAttribute("src", "/files/proxy/10.mp4");
+  });
+
+  it("M03 weak-start progress drag reflects real source replacement and clears its hold on cancel", () => {
+    const props = { ...baseProps, projectId: 1, showProgress: true, lowBandwidth: true,
+      sources: sources.map(source => ({ ...source, proxy480: `/proxy/${source.id}_480.mp4` })) };
+    const { rerender } = render(<PreviewPlayer {...props} />);
+    const slider = screen.getByRole("slider", { name: "进度" });
+    slider.getBoundingClientRect = () => new DOMRect(0, 0, 100, 10);
+    fireEvent.pointerDown(slider, { pointerId: 1, clientX: 0 });
+    const replaced = [{ ...clips[0], source_id: 11 }, clips[1]];
+    rerender(<PreviewPlayer {...props} clips={replaced} currentSec={1} lowBandwidth={false} />);
+    expect(screen.getByTestId("preview-media")).toHaveAttribute("src", "/files/proxy/11_480.mp4");
+    fireEvent.pointerCancel(slider, { pointerId: 2 });
+    expect(screen.getByTestId("preview-media")).toHaveAttribute("src", "/files/proxy/11_480.mp4");
+    fireEvent.pointerCancel(slider, { pointerId: 1 });
+    const video = screen.getByTestId("preview-media") as HTMLVideoElement;
+    expect(video).toHaveAttribute("src", "/files/proxy/11.mp4");
+    expect(video.currentTime).toBe(1);
+  });
+
+  it.each(["pointerUp", "pointerCancel", "lostPointerCapture"] as const)(
+    "进度条请求门控在 %s 后恢复，连续手势忽略迟到的捕获事件",
+    end => {
+      const onSeekSec = vi.fn();
+      const onProgressDraggingChange = vi.fn();
+      render(<PreviewPlayer {...baseProps} showProgress onSeekSec={onSeekSec}
+        onProgressDraggingChange={onProgressDraggingChange} />);
+      const bar = screen.getByRole("slider", { name: "进度" });
+      bar.getBoundingClientRect = vi.fn(() => new DOMRect(0, 0, 100, 6));
+      let captured: number | null = null;
+      bar.setPointerCapture = id => { captured = id; };
+      bar.hasPointerCapture = id => captured === id;
+      bar.releasePointerCapture = id => { if (captured === id) captured = null; };
+
+      fireEvent.pointerDown(bar, { pointerId: 1, clientX: 0 });
+      expect(onProgressDraggingChange.mock.calls).toEqual([[true]]);
+      expect(onProgressDraggingChange.mock.invocationCallOrder[0]).toBeLessThan(onSeekSec.mock.invocationCallOrder[0]);
+      fireEvent.pointerDown(bar, { pointerId: 2, clientX: 20 });
+      fireEvent.pointerCancel(bar, { pointerId: 2 });
+      expect(onProgressDraggingChange.mock.calls).toEqual([[true]]);
+
+      if (end === "lostPointerCapture") captured = null;
+      fireEvent[end](bar, { pointerId: 1 });
+      expect(onProgressDraggingChange.mock.calls).toEqual([[true], [false]]);
+
+      fireEvent.pointerDown(bar, { pointerId: 1, clientX: 10 });
+      fireEvent.lostPointerCapture(bar, { pointerId: 1 });
+      fireEvent.pointerMove(bar, { pointerId: 1, clientX: 80 });
+      expect(onProgressDraggingChange.mock.calls).toEqual([[true], [false], [true]]);
+      expect(onSeekSec).toHaveBeenLastCalledWith(4);
+      fireEvent.pointerUp(bar, { pointerId: 1 });
+      fireEvent.lostPointerCapture(bar, { pointerId: 1 });
+      expect(onProgressDraggingChange.mock.calls).toEqual([[true], [false], [true], [false]]);
+    },
+  );
 
   it("进度条 width 反映 currentSec 占 totalSec 的百分比", () => {
     // currentSec=2.5, total=5s → 50%

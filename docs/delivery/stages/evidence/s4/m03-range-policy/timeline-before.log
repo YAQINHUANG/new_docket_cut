@@ -1,0 +1,47 @@
+
+> web@0.0.0 test
+> vitest run --passWithNoTests src/Timeline.delivery.test.tsx
+
+
+ RUN  v4.1.8 /workspace/docket-s4-m03-range/web
+
+ ❯ src/Timeline.delivery.test.tsx (12 tests | 1 failed) 445ms
+     × 弱网在识别拖动前不移动中线，激活后反向回到阈值内仍跟手 74ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/Timeline.delivery.test.tsx > F5 单指滚动态 > 弱网在识别拖动前不移动中线，激活后反向回到阈值内仍跟手
+AssertionError: expected "vi.fn()" to not be called at all, but actually been called 2 times
+
+Received:
+
+  1st vi.fn() call:
+
+    Array [
+      25,
+    ]
+
+  2nd vi.fn() call:
+
+    Array [
+      25.09,
+    ]
+
+
+Number of calls: 2
+
+ ❯ src/Timeline.delivery.test.tsx:59:24
+     57|     pointer(canvas, "pointermove", 1, 91);
+     58|     expect(change).not.toHaveBeenCalled();
+     59|     expect(scroll).not.toHaveBeenCalled();
+       |                        ^
+     60|     pointer(canvas, "pointermove", 1, 89);
+     61|     expect(change).toHaveBeenLastCalledWith(true);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 11 passed (12)
+   Start at  00:52:34
+   Duration  1.96s (transform 286ms, setup 75ms, import 379ms, tests 445ms, environment 867ms)

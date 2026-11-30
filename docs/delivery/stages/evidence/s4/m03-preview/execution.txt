@@ -1,0 +1,87 @@
+Environment
+Debian 13 Linux amd64, cgroup CPU quota 4 cores, headless Chromium 156.0.8078.79,
+Playwright Core 1.60.0, Node 24.22.3, FFmpeg/FFprobe 7.1.5, Pillow 13.0.0.
+Isolated HTTP loopback, SQLite and locally synthesized materials. No parallel benchmark.
+Profile 260 ms RTT, 307200 bytes/s download, 163840 bytes/s upload (CDP).
+Service workers blocked and HTTP cache disabled in the foreground Chromium page.
+
+Runtime reused from the independently pinned M02 candidate
+Commit 640b5734823a6ad26e3af246c8e7e1afcb8de360
+Tree 7c50933daa902b85169fbb123c1d968b4f4bf371
+Recorded Go/Vite build commands and hashes in ../m02-transform-recovery/execution.txt
+and ../m02-transform-recovery/builds.json. Checked all 23/23 static files and executable
+against the M02 manifest, exit 0. The harness adds only a loopback calibration fixture
+outside the hashed runtime dist. No product compilation or unrelated M01/M02 suite rerun.
+
+git diff --exit-code 640b5734823a6ad26e3af246c8e7e1afcb8de360 ab0ec99edd91258999f53d989b6e93d9b6f2cb4a -- ':!docs' ':!web/scripts/s4-cache-acceptance'
+Exit 0. Product build inputs are identical.
+
+# Progress slider with four repetitions per type, foreground playback and seek guards.
+# Harness 5a8fc6e8bf8c96f440185abafb6d604b912972fa tree dacc6bd56e0ca238ea1f815e139604256c6d990b.
+PLAYWRIGHT_MODULE="$playwright_core" S4_CACHE_MODE=m03 S4_CACHE_PORT=4273 bash scripts/s4-cache-acceptance.sh "$results/matrix" "$build" > "$results/matrix.console.log" 2>&1
+
+# Actual timeline midline with two repetitions per type, after the slider process ends.
+# Harness ab0ec99edd91258999f53d989b6e93d9b6f2cb4a tree 0db75a83d07290f452006512162e86411f07928e.
+PLAYWRIGHT_MODULE="$playwright_core" S4_CACHE_MEDIA_DIR="$results/matrix/media" S4_CACHE_MODE=m03-midline S4_CACHE_PORT=4274 bash scripts/s4-cache-acceptance.sh "$results/midline" "$build" > "$results/midline.console.log" 2>&1
+
+The runner budgets 145 s for initial fixture generation, 360 s for Chromium (including
+imports) and a 5 s observation window for each action. The last limit censors observations,
+no cold-locate threshold was approved. Each result folder contains the process exit code,
+stdout/stderr, server output, build and fixture fingerprint, browser event log, FFprobe packet
+maps and independent Chromium screenshots. The commands below also accept the compressed
+raw JSON files as checked in. No generated media, sessions, exports or database are needed
+for recomputation.
+
+stage=docs/delivery/stages/evidence/s4/m03-preview
+python3 web/scripts/s4-cache-acceptance/summarize.py "$stage/matrix" --screenshots
+python3 web/scripts/s4-cache-acceptance/summarize.py "$stage/midline" --screenshots
+node --check web/scripts/s4-cache-acceptance/browser.mjs
+PYTHONPYCACHEPREFIX="$tmp_pycache" python3 -m py_compile web/scripts/s4-cache-acceptance/summarize.py
+git diff --check
+
+The same summarizer was also checked on the unchanged §11 archive. It still gives 32 hits,
+64 misses including early actions and 12/12 screenshot matches, exit 0.
+
+Additional feedback diagnosis using the original executable and web assets
+# First four actions use one project source. Harness cd3f8645cfc8c81e0f5818f6e63bc90873eeabfe.
+# Tree a31218ccdc53377e21d9e62721cf0aacdee1ff5b.
+PLAYWRIGHT_MODULE="$playwright_core" S4_CACHE_MEDIA_DIR="$results/matrix/media" S4_CACHE_MODE=m03-feedback-check S4_CACHE_PORT=4275 bash scripts/s4-cache-acceptance.sh "$results/feedback-before" "$build"
+Exit 0. All 3 reproducer gestures and the control clear the notice in the reduced project.
+# Then restore the full four-source project. Harness cd74be8fa902dc5268f24221585de1d65479e1db.
+# Tree e03fb84a75c8243be2e7c5456be7d8e2277803a7.
+PLAYWRIGHT_MODULE="$playwright_core" S4_CACHE_MEDIA_DIR="$results/matrix/media" S4_CACHE_MODE=m03-feedback-check S4_CACHE_PORT=4276 bash scripts/s4-cache-acceptance.sh "$results/feedback-full" "$build"
+Exit 0 for trace collection. Three reproducer gestures keep the notice for at least 1.36 s
+past the visible target frame. Frame 217 is the control and clears the notice. The diagnostic
+instruments the application's native frame callback as well as the ordinary observer.
+
+(cd web && npm ci --offline --cache "$npm_cache" --no-fund --no-audit)
+Exit 0.
+# Original PreviewPlayer.tsx at cd74be8, new precision test as frozen below.
+(cd web && npm test -- src/PreviewPlayer.test.tsx -t 冷定位原生时间量化)
+Exit 1. One failed test, 89 skipped, exact target frame delivered while the status remains.
+
+Post-fix runtime and harness
+Commit 16f3062ccf8754637ce68307ed9319f73b016e8d
+Tree a1ed0a6836ea0d15205e5c4050c98aa0f09ff05c
+(cd web && npm test)
+Exit 0. 46 files, 1006 tests. The cold-open simulations in the existing suite still pass.
+(cd web && npm run build)
+Exit 0. New Vite dist, previous byte-identical Go executable. See fixed-build.sha256.
+cp -a web/dist "$fixed_build/dist"
+cp "$build/server" "$fixed_build/server"
+(cd "$fixed_build" && sha256sum -c "$fixed_manifest")
+
+# Sequential browser runs from the post-fix commit using identical synthetic input files.
+PLAYWRIGHT_MODULE="$playwright_core" S4_CACHE_MEDIA_DIR="$results/matrix/media" S4_CACHE_MODE=m03-midline S4_CACHE_PORT=4277 bash scripts/s4-cache-acceptance.sh "$results/fixed-midline" "$fixed_build"
+PLAYWRIGHT_MODULE="$playwright_core" S4_CACHE_MEDIA_DIR="$results/matrix/media" S4_CACHE_MODE=m03 S4_CACHE_PORT=4278 bash scripts/s4-cache-acceptance.sh "$results/fixed-matrix" "$fixed_build"
+
+python3 web/scripts/s4-cache-acceptance/summarize.py "$stage/fixed-midline" --screenshots
+python3 web/scripts/s4-cache-acceptance/summarize.py "$stage/fixed-matrix" --screenshots
+Both post-fix Chromium commands and both archive recomputations exit 0. All six browser
+process codes are in the corresponding browser.exit files. Exit 0 means collection
+completed. The acceptance ledger retains notice persistence before the fix, native
+traffic on earlier ranges, and foreground frame drops as separate observations.
+The final candidate byte manifest verifies 23 static files plus the Go executable,
+and the archive recomputation confirms 32/32 post-fix screenshot marks and exact
+source, PTS and pixels for all 149 post-fix observed targets. Foreground playback
+is sampled by the installed Chromium; the 3/65 drop is present in its raw counters.

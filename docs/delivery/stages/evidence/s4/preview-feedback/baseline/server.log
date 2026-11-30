@@ -1,0 +1,12 @@
+2026/11/29 09:09:44 recovered stale status: exports=0 sources=0
+2026/11/29 09:09:44 listening on 127.0.0.1:4211
+2026/11/29 09:09:49 processing job 1 kind=import
+2026/11/29 09:10:05 processing job 2 kind=import
+2026/11/29 09:10:11 probeFileHandler: Probe "/tmp/newcut-s4-feedback/diagnostic/media/s4-5.mp4": ffprobe: signal: killed
+2026/11/29 09:10:17 processing job 3 kind=import
+2026/11/29 09:10:41 processing job 4 kind=import
+2026/11/29 09:11:05 processing job 5 kind=import
+2026/11/29 09:11:26 probeFileHandler: Probe "/tmp/newcut-s4-feedback/diagnostic/media/s4-5.mp4": ffprobe: signal: killed
+2026/11/29 09:12:24 shutting down...
+2026/11/29 09:12:24 export 1 source staging failed: copy export source: context canceled
+2026/11/29 09:12:24 server stopped

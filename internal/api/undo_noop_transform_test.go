@@ -115,11 +115,24 @@ func TestTransformNoOpDoesNotShieldStructuralUndo(t *testing.T) {
 	}
 
 	transformActionsBefore := transformActionCount()
+	requireTransformChanged := func(r *http.Response, want bool) {
+		t.Helper()
+		var receipt struct {
+			Changed *bool `json:"changed"`
+		}
+		defer r.Body.Close()
+		if err := json.NewDecoder(r.Body).Decode(&receipt); err != nil {
+			t.Fatalf("decode transform receipt: %v", err)
+		}
+		if receipt.Changed == nil || *receipt.Changed != want {
+			t.Fatalf("transform receipt changed want %t got %+v", want, receipt)
+		}
+	}
 	transformResponse := doJSON(http.MethodPatch, fmt.Sprintf("/projects/%d/clips/%d/transform", project.ID, clips[0].ID), map[string]any{"scale": 1.5})
 	if transformResponse.StatusCode != http.StatusOK {
 		t.Fatalf("real transform want 200 got %d", transformResponse.StatusCode)
 	}
-	decodeClips(transformResponse)
+	requireTransformChanged(transformResponse, true)
 	if got := transformActionCount(); got != transformActionsBefore+1 {
 		t.Fatalf("real transform must add one action: before=%d after=%d", transformActionsBefore, got)
 	}
@@ -132,7 +145,7 @@ func TestTransformNoOpDoesNotShieldStructuralUndo(t *testing.T) {
 	if transformResponse.StatusCode != http.StatusOK {
 		t.Fatalf("normalized no-op transform want 200 got %d", transformResponse.StatusCode)
 	}
-	decodeClips(transformResponse)
+	requireTransformChanged(transformResponse, false)
 	if got := transformActionCount(); got != transformActionsBefore {
 		t.Fatalf("scale=0 and empty fit_mode must be a no-op after normalization: before=%d after=%d", transformActionsBefore, got)
 	}

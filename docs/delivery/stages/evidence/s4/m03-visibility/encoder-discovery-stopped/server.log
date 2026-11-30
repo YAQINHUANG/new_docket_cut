@@ -1,0 +1,15 @@
+2026/11/29 21:19:06 recovered stale status: exports=0 sources=0
+2026/11/29 21:19:06 listening on 127.0.0.1:4291
+2026/11/29 21:19:11 processing job 1 kind=import
+2026/11/29 21:19:25 probeFileHandler: Probe "$RUN/media/s4-3.mp4": ffprobe: signal: killed
+2026/11/29 21:19:26 probeFileHandler: Probe "$RUN/media/s4-4.mp4": ffprobe: signal: killed
+2026/11/29 21:19:30 processing job 2 kind=import
+2026/11/29 21:19:33 probeFileHandler: Probe "$RUN/media/s4-5.mp4": ffprobe: signal: killed
+2026/11/29 21:19:42 processing job 3 kind=import
+2026/11/29 21:20:12 processing job 4 kind=import
+2026/11/29 21:20:42 processing job 5 kind=import
+2026/11/29 21:21:03 probeFileHandler: Probe "$RUN/media/s4-5.mp4": ffprobe: signal: killed
+2026/11/29 21:22:29 shutting down...
+2026/11/29 21:22:36 export 1 failed: ffmpeg start: context canceled
+args: [-y -hide_banner -nostats -i $RUN/data/export-staging/1-2394190078/source-5.mp4 -filter_complex color=c=black:s=3840x2160:r=25,trim=end_frame=1500[bg0];[0:v]trim=start=0:end=60,setpts=PTS-STARTPTS,fps=25:eof_action=pass,tpad=stop_mode=clone:stop=1500,trim=end_frame=1500,settb=expr=1/25,setpts=N,scale=3838:2158[fg0];[bg0][fg0]overlay=x=(W-w)/2+0*W:y=(H-h)/2+0*H:shortest=1[v0];anullsrc=channel_layout=stereo:sample_rate=48000,atrim=end_sample=2880000,asetpts=N/SR/TB[a0];[v0]concat=n=1:v=1:a=0,settb=expr=1/25,setpts=N[v];[a0]concat=n=1:v=0:a=1,asetpts=N/SR/TB[a] -map [v] -map [a] -c:v libx264 -b:v 35000k -r 25 -c:a aac -b:a 192k -max_muxing_queue_size 1024 -movflags +faststart $RUN/data/export/1.mp4 -progress pipe:1]
+2026/11/29 21:22:36 server stopped

@@ -1,0 +1,18 @@
+8dd13e04deeb94c9bb6519663702533595384072
+89519e0c5f276fa76337865e4ab469d5eca80cf9
+c0ba61b0699b9021b50784f2bfbfc66abb347b49435683a65519da7540b3d5ae  /workspace/new_cut_s4/web/scripts/s4-cache-acceptance/browser.mjs
+5b40b7a901a154a5dfc5453324d38408f5ca694e60b82e2f74c3057c6d253958  /workspace/new_cut_s4/web/scripts/s4-cache-acceptance/fixtures.py
+d0f898fa6466b84daf3b221ff8ac287aba09f6ab74127768eb2dd9e7fc4de728  /workspace/new_cut_s4/web/scripts/s4-cache-acceptance/summarize.py
+8d1c225ecfaa5165df050e04374188fc8d4360fcc82fba33b4369711978cfada  /workspace/new_cut_s4/scripts/s4-cache-acceptance.sh
+baf8376f9fdc22778b31953a0fcf97071928557b17274dbf6d91c2d7ed5c7c0c  /tmp/newcut-s4-cache/build/server
+23d3a7f381a829c9969199af07df03a67b4a9ec4cfa9f60ae16630ef5641529c  /tmp/newcut-s4-cache/build/dist/index.html
+afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e  /tmp/newcut-s4-cache/build/dist/sw.js
+9066cbe1f6ddf852c78e5523ff223915fa0ca4c9002e59ac8ca27edc8ce96fc9  /tmp/newcut-s4-cache/build/dist/assets/index-8CKIILfi.js
+2a43d79ea36df450d2113073acb55051470021017d68a3effee7fdbc5fed0e04  media/s4-1.mp4
+9129d53970d1db99a2a6ef90cf6dc86d6845d49a1eb73004d65f1028f6d3b5d0  media/s4-2.mp4
+eb3f99b3e73078d410e19adddb85d1e61990d4d0637a174968e5ca0f8309ed1a  media/s4-3.mp4
+97bd8be36bda422ed1f2fec99bc053f694def0462c334e6ddc62f560b33095f5  media/s4-4.mp4
+4cfa78cabb4331abf18c187ae0a36543a7bd6144c8a52783caba48c0573c3c7c  media/s4-5.mp4
+Chromium 156.0.8078.79 built on Debian GNU/Linux 13 (trixie)
+ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers
+v24.22.3

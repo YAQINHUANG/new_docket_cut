@@ -1,0 +1,10 @@
+✔ Chromium distinguishes picture, controls, and an inert opaque cover (1249.425576ms)
+✔ native event capture retains element changes, same-path reload and between-sample interruptions (1291.800513ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1865.061362

@@ -1,0 +1,46 @@
+{
+  "mode": "m03",
+  "gesture": "none-during-measurement",
+  "browser": "156.0.8078.79",
+  "profile": {
+    "offline": false,
+    "latency": 260,
+    "downloadThroughput": 307200,
+    "uploadThroughput": 163840,
+    "connectionType": "cellular3g"
+  },
+  "deadlineMs": 5000,
+  "errors": [
+    "AssertionError [ERR_ASSERTION]: real import did not produce 480p for 5\n    at setup (file://$CHECKOUT/web/scripts/s4-cache-acceptance/browser.mjs:316:5)\n    at async file://$CHECKOUT/web/scripts/s4-cache-acceptance/browser.mjs:663:32"
+  ],
+  "jobs": [],
+  "measurement": "foreground-continuity",
+  "workerMode": "blocked",
+  "workerStartup": null,
+  "playbackBudget": {
+    "startupMs": 5000,
+    "windowMs": 8000,
+    "sampleMs": 200,
+    "maxGapMs": 600,
+    "repeats": 2
+  },
+  "cpuPlan": {
+    "arms": [
+      "inherited",
+      "one-cpu",
+      "one-cpu",
+      "inherited"
+    ],
+    "encoderWaitMs": 35000,
+    "settleMs": 4000,
+    "exposureIntervalMs": 400,
+    "exposureMaxCostMs": 35,
+    "minimumCpuDifference": 1
+  },
+  "profileQualified": false,
+  "mediaCalibrationRequest": null,
+  "rows": [],
+  "statistics": {},
+  "playback": [],
+  "screenshotProof": []
+}

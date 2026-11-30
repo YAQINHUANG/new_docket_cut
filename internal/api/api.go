@@ -195,6 +195,7 @@ type server struct {
 	// 并发写操作（如同时导入两个源）可能同时通过校验，导致双倍写入超配额；加锁后串行化检查。
 	quotaCheckMu     sync.Mutex
 	reversePreviewMu sync.Mutex
+	frameStripSlots  chan struct{}
 	// quotaReservedBytes 记录正在写入 staging 的源文件预留字节；由 quotaCheckMu 保护，
 	// 避免多个导入在“检查通过→复制”窗口内共同突破 storage_quota_gb。
 	quotaReservedBytes int64
@@ -513,6 +514,7 @@ func newServerWithRoutesAndHooks(d Deps, hooks uploadHandlerHooks) (*server, htt
 		wsOriginPatterns = d.CORSAllowedOrigins
 	}
 	s := &server{
+		frameStripSlots:  make(chan struct{}, 1),
 		d:                d,
 		exports:          map[int64]*expState{},
 		cookieSameSite:   d.CookieSameSite,
@@ -776,6 +778,7 @@ func (s *server) registerRoutes(r *gin.Engine) {
 	authed.GET("/preview-file", s.previewFileHandler)
 	authed.GET("/file-frame", s.fileFrameHandler)
 	authed.GET("/projects/:id/sources/:sid/frame", s.frameHandler)
+	authed.GET("/projects/:id/sources/:sid/frame-strip/:page", s.frameStrip)
 	authed.GET("/projects/:id/sources/:sid/strip/*n", s.stripHandler)
 	authed.GET("/projects/:id/sources/:sid/waveform", s.waveformHandler)
 	// F-07 源重链：检测新路径与原源规格匹配后更新源路径
@@ -6562,7 +6565,7 @@ func (s *server) transformHandler(c *gin.Context) {
 		return
 	}
 	if !changed {
-		c.JSON(200, gin.H{"clips": result})
+		c.JSON(200, gin.H{"clips": result, "changed": false})
 		return
 	}
 	// 把 transform 字段变更打包到 params，供策略权重判断 rotate/zoom 维度 (L-05)
@@ -6580,7 +6583,7 @@ func (s *server) transformHandler(c *gin.Context) {
 		transformParams["ty"] = *body.TY
 	}
 	s.logAction(c, pid, "transform", cid, mustJSON(transformParams))
-	c.JSON(200, gin.H{"clips": result})
+	c.JSON(200, gin.H{"clips": result, "changed": true})
 }
 
 func (s *server) aspectHandler(c *gin.Context) {

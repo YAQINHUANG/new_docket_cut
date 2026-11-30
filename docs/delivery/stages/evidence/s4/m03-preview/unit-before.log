@@ -1,0 +1,42 @@
+
+> web@0.0.0 test
+> vitest run --passWithNoTests src/PreviewPlayer.test.tsx -t 冷定位原生时间量化
+
+
+ RUN  v4.1.8 /workspace/docket-s4-m03/web
+
+ ❯ src/PreviewPlayer.test.tsx (90 tests | 1 failed | 89 skipped) 190ms
+     × '冷定位原生时间量化' 持续提示直至目标正帧送显 188ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/PreviewPlayer.test.tsx > PreviewPlayer 弱网降级 (F-02) > '冷定位原生时间量化' 持续提示直至目标正帧送显
+AssertionError: expected <div …(3)></div> to be null
+
+- Expected:
+null
+
++ Received:
+<div
+  data-testid="preview-seek-loading"
+  role="status"
+  style="position: absolute; left: 8px; top: 34px; z-index: 4; padding: 6px 10px; border-radius: 4px; color: white; background: rgba(0, 0, 0, 0.75); pointer-events: none;"
+>
+  正在加载预览…
+</div>
+
+ ❯ src/PreviewPlayer.test.tsx:576:44
+    574|       frames.emit(1);
+    575|       paint();
+    576|       expect(screen.queryByRole("status")).toBeNull();
+       |                                            ^
+    577|     } finally {
+    578|       raf.mockRestore();
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 89 skipped (90)
+   Start at  19:17:01
+   Duration  1.14s (transform 194ms, setup 56ms, import 242ms, tests 190ms, environment 521ms)

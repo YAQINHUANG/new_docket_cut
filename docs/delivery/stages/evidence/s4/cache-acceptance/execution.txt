@@ -1,0 +1,28 @@
+Product build source
+4234b7adf73d4b617adee18cce02246c3936fa5e
+dedf64c44c0cd163f89060930b3902e14fba2245
+
+Browser measurements source
+8dd13e04deeb94c9bb6519663702533595384072
+89519e0c5f276fa76337865e4ab469d5eca80cf9
+
+Commands and actual exit statuses
+0  Go 1.26.3: GOFLAGS=-buildvcs=false go build -o /tmp/newcut-s4-cache/build/server ./cmd/server
+0  Node 24.22.3: npm --prefix web run build
+0  cp -a web/dist /tmp/newcut-s4-cache/build/dist
+0  (cd /tmp/newcut-s4-cache/build && sha256sum -c <repo>/docs/delivery/stages/evidence/s4/round2/final-performance-build.txt)
+1  PLAYWRIGHT_MODULE=/tmp/s3-browser/node_modules/playwright-core scripts/s4-cache-acceptance.sh /tmp/newcut-s4-cache/native /tmp/newcut-s4-cache/build
+   Stopped during setup when the proxy route instrumentation mismatch was identified. No timed samples.
+1  PLAYWRIGHT_MODULE=/tmp/s3-browser/node_modules/playwright-core scripts/s4-cache-acceptance.sh /tmp/newcut-s4-cache/frozen /tmp/newcut-s4-cache/build
+   Setup exceeded the harness's 30 s import wait for the 60 s concurrent-workload fixture. No timed samples.
+0  PLAYWRIGHT_MODULE=/tmp/s3-browser/node_modules/playwright-core scripts/s4-cache-acceptance.sh /tmp/newcut-s4-cache/measured /tmp/newcut-s4-cache/build
+0  python3 web/scripts/s4-cache-acceptance/summarize.py /tmp/newcut-s4-cache/measured --screenshots
+0  python3 web/scripts/s4-cache-acceptance/summarize.py docs/delivery/stages/evidence/s4/cache-acceptance --screenshots
+0  cmp (summary recomputed from raw output versus the archived gzip inputs)
+0  bash -n scripts/s4-cache-acceptance.sh
+0  node --check web/scripts/s4-cache-acceptance/browser.mjs
+0  Python ast.parse on fixtures.py and summarize.py and a nearest-rank censoring smoke check
+0  git diff --check
+
+Go/npm/Chromium/playwright executable location overrides are local tools.
+Browser exit 0 refers to the harness recording the bounded series. See summary.json for product acceptance.

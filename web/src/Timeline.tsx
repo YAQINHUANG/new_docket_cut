@@ -5,6 +5,8 @@ import { pinchZoom, stripTileIndex, thumbSlots,
   zoomAnchorScrollSec, dragScrollSec, fpsOfClip, snapSec, totalSec } from "./timelineMath";
 import { hapticLight } from "./native";
 
+const FRAMES_PER_SHEET = 100;
+const MAX_TIMELINE_SHEETS = 64;
 const STEP_GEARS = [1, 5, 10, 30, 60]; // 时间线步进档位(帧)，与预览区一致可调
 
 export interface ClipData {
@@ -14,6 +16,9 @@ export interface ClipData {
   out_frame: number;
   sort_order: number;
   group_id?: number;
+  speed?: number;
+  reverse?: boolean;
+  freeze_duration_sec?: number;
 }
 
 interface TimelineProps {
@@ -51,12 +56,13 @@ interface TimelineProps {
   onAspectChange?: (ratio: string) => void;
   // 非剪辑 Tab 保留时间线预览，但压缩画布高度给底部操作区让位。
   compact?: boolean;
+  lowBandwidth?: boolean;
   deferMediaRequests?: boolean;
-  onScrubbingChange?: (active: boolean) => void;
+  onScrubbingChange?: (active: boolean, cancelled?: boolean) => void;
 }
 
 // 时间线 x 轴单位为「秒」：每段宽度 = (out-in)/源fps × pxPerSecond，宽度与时长成正比(混合 fps 不失真)。
-export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe, onMoveKeyframe, planItems, onApplyPlanItem, onRejectPlanItem, applyingPlan, snapEnabled, onReorder, onWidthChange, onUndo, onRedo, canUndo, canRedo, aspect, onAspectChange, compact = false, deferMediaRequests = false, onScrubbingChange }: TimelineProps) {
+export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, scrollSec, projectId, onScroll, onZoom, multiSelectMode, selectedClipIds, onClipClick, markers, onAddMarker, onDeleteMarker, keyframes, onDeleteKeyframe, onMoveKeyframe, planItems, onApplyPlanItem, onRejectPlanItem, applyingPlan, snapEnabled, onReorder, onWidthChange, onUndo, onRedo, canUndo, canRedo, aspect, onAspectChange, compact = false, lowBandwidth = false, deferMediaRequests = false, onScrubbingChange }: TimelineProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // AI 计划 overlay canvas：独立层、绝对定位、不拦截主 canvas 交互(为阶段 4 Canvas 分层预留扩展点)
   const overlayRef = useRef<HTMLCanvasElement>(null);
@@ -103,12 +109,14 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   useEffect(() => {
     const imageCache = imgCache.current;
     const waveformDataCache = waveformCache.current;
+    const waveformRequests = pendingWaveforms.current;
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       // v3.9 P2-CACHE-1: 组件卸载时清空缩略图和波形缓存，避免长 session 多项目切换累积内存
       imageCache.clear();
       waveformDataCache.clear();
+      waveformRequests.clear();
     };
   }, []);
 
@@ -126,6 +134,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
 
   // 音频波形缓存：source_id -> number[]；加载完成后递增 waveformVersion 触发静态层重建 (L-04)
   const waveformCache = useRef<Map<number, number[]>>(new Map());
+  const pendingWaveforms = useRef(new Map<number, Promise<number[]>>());
   const [waveformVersion, setWaveformVersion] = useState(0);
 
   // v3.8 FE-V38-005: 项目切换时清理缓存，避免历史项目的 Image/波形数据驻留内存
@@ -134,6 +143,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     prevPidRef.current = projectId;
     imgCache.current.clear();
     waveformCache.current.clear();
+    pendingWaveforms.current.clear();
   }
 
   // 视图版本：ResizeObserver 等触发重绘但不涉及静态层内容变化的场景用（P1-PERF-4）
@@ -266,34 +276,40 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   // 加载有音频片段的波形数据（有时长的源可能有音频）
   useEffect(() => {
     if (deferMediaRequests) return;
-    const audioClips = clips.filter(c => {
-      const src = sources.find(s => s.id === c.source_id);
-      return src && src.duration_sec > 0;
-    });
-    audioClips.forEach(async (clip) => {
-      if (waveformCache.current.has(clip.source_id)) return;
-      try {
-        const data = await getWaveform(projectId, clip.source_id);
-        if (data.length > 0) {
-          waveformCache.current.set(clip.source_id, data);
-          if (mountedRef.current) setWaveformVersion(v => v + 1);
+    const sourceIds = new Set(clips.map(clip => clip.source_id));
+    for (const source of sources) {
+      const sid = source.id;
+      if (!sourceIds.has(sid) || source.duration_sec <= 0 || waveformCache.current.has(sid) || pendingWaveforms.current.has(sid)) continue;
+      const request = getWaveform(projectId, sid);
+      pendingWaveforms.current.set(sid, request);
+      void request.then((data) => {
+        if (mountedRef.current && pendingWaveforms.current.get(sid) === request && data.length > 0) {
+          waveformCache.current.set(sid, data);
+          setWaveformVersion(version => version + 1);
         }
-      } catch { /* 忽略波形加载失败 */ }
-    });
+      }).catch(() => {}).finally(() => {
+        if (pendingWaveforms.current.get(sid) === request) pendingWaveforms.current.delete(sid);
+      });
+    }
   }, [clips, sources, projectId, deferMediaRequests]);
 
-  const getSheet = useCallback((sid: number, sheet: number): HTMLImageElement | null => {
+  const getSheet = useCallback((sid: number, sheet: number, revision?: string): HTMLImageElement | null => {
     const name = `strip_${String(sheet).padStart(3, "0")}.jpg`;
-    const url = apiUrl(`/api/projects/${projectId}/sources/${sid}/strip/${name}`);
-    let img = imgCache.current.get(url);
+    const path = revision === undefined ? `strip/${name}` : `frame-strip/${sheet}`;
+    const url = apiUrl(`/api/projects/${projectId}/sources/${sid}/${path}`);
+    const key = revision === undefined ? url : `${url}#${revision}`;
+    let img = imgCache.current.get(key);
     if (!img) {
       if (deferRequestsRef.current) return null;
       img = new Image();
       // 图片异步加载完成后触发重绘，但需检查组件是否已卸载 (F12)
       img.onload = () => { if (mountedRef.current) setImgVersion((v) => v + 1); };
-      img.onerror = () => {};
+      imgCache.current.set(key, img);
+      if (imgCache.current.size > MAX_TIMELINE_SHEETS) {
+        const oldest = imgCache.current.keys().next().value;
+        if (oldest !== undefined) imgCache.current.delete(oldest);
+      }
       img.src = url;
-      imgCache.current.set(url, img);
       return null;
     }
     return img.complete && img.naturalWidth > 0 ? img : null;
@@ -383,14 +399,34 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
           sctx.drawImage(img, col * tw, row * th, tw, th, segX, top, thumbW, bh);
         }
       }
+      // Draw the true source frame in each visible frame slot once the
+      // timeline has room to show individual frames. Coarse sheets stay
+      // visible while the precise sheet is loading.
+      const source = sources.find(s => s.id === c.source_id);
+      const clipFps = fpsOfClip(c, sources);
+      const frameWidth = pxPerSecond / (clipFps * (c.speed ?? 1));
+      if (source?.status === "ready" && frameWidth >= 16 && !c.freeze_duration_sec) {
+        const sourceFps = source.fps && source.fps <= 120 ? source.fps : clipFps;
+        const first = Math.max(0, Math.floor(-xClip / frameWidth));
+        const end = Math.min(c.out_frame - c.in_frame, Math.ceil((W + 2 * MARGIN_PX - xClip) / frameWidth));
+        for (let i = first; i < end; i++) {
+          const clipFrame = c.reverse ? c.out_frame - 1 - i : c.in_frame + i;
+          const sourceFrame = Math.round(clipFrame * sourceFps / clipFps);
+          const tile = sourceFrame % FRAMES_PER_SHEET;
+          const img = getSheet(c.source_id, Math.floor(sourceFrame / FRAMES_PER_SHEET), source.quick_hash || source.proxy_path || "");
+          if (!img) continue;
+          const tw = img.naturalWidth / 10;
+          const th = img.naturalHeight / 10;
+          sctx.drawImage(img, (tile % 10) * tw, Math.floor(tile / 10) * th, tw, th, xClip + i * frameWidth, top, frameWidth, bh);
+        }
+      }
       sctx.restore();
 
       // 绘制波形 (L-04)
       const waveData = waveformCache.current.get(c.source_id);
       if (waveData && waveData.length > 0) {
-        const src = sources.find(s => s.id === c.source_id);
-        const srcDur = src?.duration_sec ?? 0;
-        const srcFps = fpsOfClip(c, sources);
+        const srcDur = source?.duration_sec ?? 0;
+        const srcFps = clipFps;
         let startIdx = 0, endIdx = waveData.length;
         if (srcDur > 0 && srcFps > 0) {
           const inSec = c.in_frame / srcFps;
@@ -756,10 +792,11 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   const scrubbingRef = useRef(false);
   const scrubbingCallbackRef = useRef(onScrubbingChange);
   scrubbingCallbackRef.current = onScrubbingChange;
-  const reportScrubbing = useCallback((active: boolean) => {
+  const reportScrubbing = useCallback((active: boolean, cancelled = false) => {
     if (scrubbingRef.current === active) return;
     scrubbingRef.current = active;
-    scrubbingCallbackRef.current?.(active);
+    if (cancelled) scrubbingCallbackRef.current?.(active, true);
+    else scrubbingCallbackRef.current?.(active);
   }, []);
   const drag = useRef<{ startScroll: number; startX: number; startPx: number; pinchDist0: number } | null>(null);
   // 长按定时器：长按标记点删除，长按空白处添加标记点
@@ -792,7 +829,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     return () => {
       clearLongPress();
       clearReorderLongPress();
-      reportScrubbing(false);
+      reportScrubbing(false, true);
     };
   }, [clearLongPress, clearReorderLongPress, reportScrubbing]);
 
@@ -919,7 +956,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
     } else if (pointers.current.size === 2) {
       keyframeDrag.current = null;
       setKeyframeDragX(undefined);
-      reportScrubbing(false);
+      reportScrubbing(true);
       clearLongPress(); // 双指缩放时取消长按
       clearReorderLongPress();
       dragReorderRef.current = null;
@@ -977,8 +1014,11 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
       onScroll?.(zoomAnchorScrollSec(d.startScroll, centerX, d.startPx, newPx));
     } else {
       // 单指：水平拖动滚动
-      if (Math.abs(e.clientX - d.startX) > 10) reportScrubbing(true);
-      let newScrollSec = dragScrollSec(d.startScroll, e.clientX - d.startX, pxPerSecond);
+      const deltaX = e.clientX - d.startX;
+      if (Math.abs(deltaX) > 10) reportScrubbing(true);
+      // 弱网先识别拖动，再更新中线，避免轻微移动或吸附先触发预览切源。
+      else if (lowBandwidth && !scrubbingRef.current) return;
+      let newScrollSec = dragScrollSec(d.startScroll, deltaX, pxPerSecond);
       // O-06 磁吸对齐：snapEnabled 时将中线吸附到剪辑点边界（8px 阈值）
       if (snapEnabled) {
         const newCenterSec = newScrollSec + centerX / pxPerSecond;
@@ -1016,7 +1056,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
-    reportScrubbing(false);
+    reportScrubbing(false, e.type !== "pointerup");
     clearLongPress(); // 抬起时取消标记点长按
     clearReorderLongPress(); // 抬起时取消 O-04 长按（如尚未触发）
     // v4.3 FE-7 对抗性复审：清除缓存的 rect，防止跨手势/布局位移后使用 stale 值

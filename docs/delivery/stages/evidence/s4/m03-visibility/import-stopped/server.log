@@ -1,0 +1,14 @@
+2026/11/29 21:24:24 recovered stale status: exports=0 sources=0
+2026/11/29 21:24:24 listening on 127.0.0.1:4291
+2026/11/29 21:24:28 processing job 1 kind=import
+2026/11/29 21:24:43 probeFileHandler: Probe "$RUN/media/s4-3.mp4": ffprobe: signal: killed
+2026/11/29 21:24:43 probeFileHandler: Probe "$RUN/media/s4-4.mp4": ffprobe: signal: killed
+2026/11/29 21:24:50 processing job 2 kind=import
+2026/11/29 21:24:51 probeFileHandler: Probe "$RUN/media/s4-5.mp4": ffprobe: signal: killed
+2026/11/29 21:25:02 processing job 3 kind=import
+2026/11/29 21:25:31 processing job 4 kind=import
+2026/11/29 21:26:12 processing job 5 kind=import
+2026/11/29 21:26:33 probeFileHandler: Probe "$RUN/media/s4-5.mp4": ffprobe: signal: killed
+2026/11/29 21:27:24 shutting down...
+2026/11/29 21:27:24 optional proxy unavailable source=5
+2026/11/29 21:27:24 server stopped

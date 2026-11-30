@@ -57,16 +57,41 @@ function useLatest<T>(value: T) {
   return ref;
 }
 
+type TransformValues = Transform & { fit_mode: string };
+type TransformDraft = { value: TransformValues; epoch?: string; saved: boolean };
+type TransformEdit = {
+  persisted: TransformValues;
+  draft?: TransformDraft;
+  inFlight?: { draft: TransformDraft; result: Promise<boolean> };
+  uncertain?: boolean;
+};
+
+function savedTransform(clip: Clip): TransformValues {
+  return { tx: clip.tx ?? 0, ty: clip.ty ?? 0, scale: clip.scale || 1, rotation: clip.rotation ?? 0,
+    flip_h: !!clip.flip_h, flip_v: !!clip.flip_v, fit_mode: clip.fit_mode ?? "custom" };
+}
+
+function sameGeometry(a: Transform, b: Transform) {
+  return a.tx === b.tx && a.ty === b.ty && a.scale === b.scale && a.rotation === b.rotation &&
+    a.flip_h === b.flip_h && a.flip_v === b.flip_v;
+}
+
+function sameTransform(a: TransformValues, b: TransformValues) {
+  return a.fit_mode === b.fit_mode && sameGeometry(a, b);
+}
+
 type AttributeScope = {
   token: object;
   active: boolean;
   inFlight: number;
   dirty: Map<string, { saved: boolean }>;
+  transforms: Map<number, TransformEdit>;
   writes: Set<Promise<unknown>>;
   writeRevision: number;
   markerReadSequence: number;
   markerReadPublished: number;
   markerMeta?: HistoryMeta;
+  aspectFallbackRequested?: boolean;
   writeTail: Promise<unknown>;
   meta?: HistoryMeta;
   historyBusy: boolean;
@@ -141,6 +166,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [scrollSec, setScrollSec] = useState(0);
   const lowBandwidth = useLowBandwidth();
   const [timelineScrubbing, setTimelineScrubbing] = useState(false);
+  const [timelineScrubCancelled, setTimelineScrubCancelled] = useState(false);
+  const [previewProgressStartedWeak, setPreviewProgressStartedWeak] = useState<boolean | null>(null);
+  const [previewReadyProject, setPreviewReadyProject] = useState<number>();
+  const previewReadyProjectRef = useRef<number>(undefined);
+  const deferredPreviewReads = useRef<{ projectId: number; read: () => void } | null>(null);
+  const lowBandwidthRef = useLatest(lowBandwidth);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [lastAction, setLastAction] = useState("");
@@ -162,7 +193,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [transformVersion, setTransformVersion] = useState(0); // 最新历史刷新落地后同步属性
   const [historyBusy, setHistoryBusy] = useState(false);
   const [historyRefreshFailed, setHistoryRefreshFailed] = useState(false);
-  const [online, setOnline] = useState(true);
+  const [online, setOnline] = useState(() => navigator.onLine);
+  const onlineRef = useLatest(online);
   const [storageLow, setStorageLow] = useState(false);
   // v5.11 P-06: 磁盘剩余空间告警 banner 状态（与 storageLow 解耦，独立字段便于扩展）
   const [diskAlert, setDiskAlert] = useState<{ low: boolean; freePercent: number; thresholdGB: number }>({ low: false, freePercent: 0, thresholdGB: 0 });
@@ -178,11 +210,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [suggestionLoading, setSuggestionLoading] = useState(false);
   const aiMountedRef = useRef(true); // 卸载保护，防止 setState on unmounted
   const attributeScopeToken = useMemo(() => ({ projectId }), [projectId]);
+  const [previewDataScope, setPreviewDataScope] = useState<AttributeScope["token"]>();
   const attributeScopeRef = useRef<AttributeScope | null>(null);
   const historySyncPendingRef = useRef(false);
   useEffect(() => {
     const scope: AttributeScope = {
-      token: attributeScopeToken, active: true, inFlight: 0, dirty: new Map(), writes: new Set(), writeRevision: 0, markerReadSequence: 0, markerReadPublished: 0,
+      token: attributeScopeToken, active: true, inFlight: 0, dirty: new Map(), transforms: new Map(), writes: new Set(), writeRevision: 0, markerReadSequence: 0, markerReadPublished: 0,
       writeTail: Promise.resolve(), historyBusy: false, syncing: false, recovering: false, conflicted: false,
       intents: [], abort: new AbortController(),
     };
@@ -252,8 +285,17 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   useEffect(() => {
     // v4.2 F1: cancelled 标志防止 unmount/projectId 切换后旧 fetch 回调 setState 到已卸载组件
     let cancelled = false;
+    let healthGeneration = 0;
     const check = () => {
-      health().then((h) => { if (!cancelled) setOnline(h.ok); }).catch(() => { if (!cancelled) setOnline(false); });
+      const generation = ++healthGeneration;
+      if (!navigator.onLine) {
+        setOnline(false);
+        return;
+      }
+      const setHealth = (ok: boolean) => {
+        if (!cancelled && generation === healthGeneration) setOnline(ok && navigator.onLine);
+      };
+      health().then((h) => setHealth(h.ok)).catch(() => setHealth(false));
       // v5.11 P-06: 复用现有 30s 健康检查轮询，避免新增 60s 轮询；
       // 同一次 getStorage 请求既覆盖 storageLow 又覆盖 disk_alert_threshold_bytes/disk_free_low/disk_free_percent
       getStorage(projectId).then((s) => {
@@ -279,15 +321,17 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     // 监听浏览器 online/offline 事件，实现秒级离线感知（P1-C）
     // 30s 轮询间隔下，网络断开后用户最长等待 30s 才看到「断网只读」提示；
     // 浏览器事件可在网络变化的瞬间触发，弥补轮询延迟。
-    const onOffline = () => setOnline(false);
-    const onOnline = () => { setOnline(true); check(); }; // 恢复时立即探测
+    const onOffline = () => {
+      healthGeneration++;
+      setOnline(false);
+    };
     window.addEventListener('offline', onOffline);
-    window.addEventListener('online', onOnline);
+    window.addEventListener('online', check);
     return () => {
       cancelled = true;
       clearInterval(id);
       window.removeEventListener('offline', onOffline);
-      window.removeEventListener('online', onOnline);
+      window.removeEventListener('online', check);
     };
   }, [projectId]);
 
@@ -300,6 +344,26 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [projectFPS, setProjectFPS] = useState<number>();
 
   const [playing, setPlaying] = useState(false);
+  const handleTimelineScrubbing = useCallback((active: boolean, cancelled = false) => {
+    setTimelineScrubbing(active);
+    setTimelineScrubCancelled(cancelled);
+    if (active) setPlaying(false);
+  }, []);
+  const handlePreviewProgressDragging = useCallback((active: boolean) => {
+    setPreviewProgressStartedWeak(active ? lowBandwidth : null);
+  }, [lowBandwidth]);
+  const flushDeferredPreviewReads = useCallback(() => {
+    if (deferredPreviewReads.current?.projectId === projectId) {
+      const { read } = deferredPreviewReads.current;
+      deferredPreviewReads.current = null;
+      read();
+    }
+  }, [projectId]);
+  const handlePreviewReady = useCallback(() => {
+    previewReadyProjectRef.current = projectId;
+    setPreviewReadyProject(projectId);
+    flushDeferredPreviewReads();
+  }, [projectId, flushDeferredPreviewReads]);
   const [activeGroupId, setActiveGroupId] = useState(0);
   const [clipboardAttrs, setClipboardAttrs] = useState<{tx:number;ty:number;scale:number;rotation:number;fit_mode:string;flip_h:boolean;flip_v:boolean} | null>(null);
 
@@ -360,11 +424,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     const writeRevision = scope.writeRevision;
     const markerSequence = ++scope.markerReadSequence;
     try {
-      const [sources, clipsResult, markers] = await Promise.all([
-        listSources(projectId),
-        listClips(projectId),
-        listMarkers(projectId),
-      ]);
+      const [sources, clipsResult] = await Promise.all([listSources(projectId), listClips(projectId)]);
       if (getAttributeScope() !== scope || reqId !== refreshReqId.current) return;
       setSources(sources);
       if (scope.historyBusy || scope.conflicted || scope.writes.size || scope.writeRevision !== writeRevision) return;
@@ -376,6 +436,9 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       for (const key of scope.dirty.keys()) {
         if (!liveClipIds.has(Number(key.split(":")[0]))) scope.dirty.delete(key);
       }
+      for (const id of scope.transforms.keys()) {
+        if (!liveClipIds.has(id)) scope.transforms.delete(id);
+      }
       if (scope.dirty.size) {
         if (nextMeta && previous && nextMeta.history_epoch !== previous.history_epoch) {
           scope.conflicted = true;
@@ -385,6 +448,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         return;
       }
       scope.meta = nextMeta;
+      scope.transforms.clear();
       if (previous && nextMeta && previous.history_epoch !== nextMeta.history_epoch) {
         scope.historyBusy = true;
         scope.syncing = true;
@@ -398,13 +462,46 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       if (clipsResult.project_fps) setProjectFPS(clipsResult.project_fps);
       setCanUndo(clipsResult.can_undo ?? false);
       setCanRedo(clipsResult.can_redo ?? false);
-      publishMarkers(scope, markerSequence, markers);
+      const isCurrentRead = () => getAttributeScope() === scope && reqId === refreshReqId.current;
+      const readSupportingData = () => {
+        if (!isCurrentRead()) return;
+        void listMarkers(projectId).then((markers) => {
+          if (isCurrentRead() && scope.writeRevision === writeRevision && !scope.conflicted) {
+            publishMarkers(scope, markerSequence, markers);
+          }
+        }).catch((error) => {
+          if (!isCurrentRead() || scope.historyBusy) return;
+          setLastError(formatError("刷新标记失败", "刷新标记失败。建议：稍后重试，或检查网络连接。", error));
+          clearErrorSoon();
+        });
+        // Current history replies already carry the aspect. Only a legacy
+        // reply with no authoritative aspect needs an additional request.
+        if (!clipsResult.aspect_ratio && !scope.meta && !scope.aspectFallbackRequested) {
+          scope.aspectFallbackRequested = true;
+          void getProject(projectId).then((project) => {
+            if (getAttributeScope() === scope && !scope.meta && project.aspect_ratio) {
+              setAspectState(project.aspect_ratio);
+            }
+          }).catch(() => {});
+        }
+      };
+      if (lowBandwidthRef.current && previewReadyProjectRef.current !== projectId && totalSec(current, sources) > 0) {
+        deferredPreviewReads.current = { projectId, read: readSupportingData };
+      } else {
+        deferredPreviewReads.current = null;
+        readSupportingData();
+      }
       return current;
     } catch (e) {
       if (getAttributeScope() !== scope || reqId !== refreshReqId.current || scope.historyBusy) return;
       setLastError(formatError("刷新失败", "刷新失败。建议：稍后重试，或检查网络连接。", e));
       clearErrorSoon();
+    } finally {
+      if (getAttributeScope() === scope && reqId === refreshReqId.current) {
+        setPreviewDataScope(scope.token);
+      }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- useLatest returns a stable ref for this editor mount.
   }, [clearErrorSoon, projectId, getAttributeScope, publishMarkers]);
   // 切换项目时先清空 sources/clips/markers 再 refresh，防旧数据残留闪烁（P2-9）
   // 清空放在 useEffect 回调开头而非 refresh 内部，避免每次编辑后 refresh 都清空导致闪烁
@@ -417,22 +514,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setClips([]);
       setMarkers([]);
       setProjectFPS(undefined);
+      setPreviewReadyProject(undefined);
+      previewReadyProjectRef.current = undefined;
+      deferredPreviewReads.current = null;
       prevPidRef.current = projectId;
     }
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 项目切换后必须拉取远端编辑状态。
     refresh();
   }, [projectId, refresh]);
-
-  // Load project aspect on mount
-  useEffect(() => {
-    // v4.2 F2: cancelled 标志防止 projectId 切换后旧项目 aspect 覆盖新项目
-    let cancelled = false;
-    const scope = getAttributeScope();
-    getProject(projectId).then((p) => {
-      if (!cancelled && !scope?.meta && p.aspect_ratio) setAspectState(p.aspect_ratio);
-    }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [projectId, getAttributeScope]);
 
   // F-06 会话冲突：mount 时调用 openProject 获取会话锁，409 时显示冲突横幅
   // unmount 时调用 closeProject 释放会话锁（避免锁泄漏阻止其他会话编辑）
@@ -514,6 +603,18 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // P1-7 v3.5: 当 timelineEndSec < centerOffsetSec（时间线短于半屏宽度）时 upper 为负，
   // 会导致 scrollSec 被锁到负值无法滚动。此时不加上限，仅保留下限。
   const timelineEndSec = useMemo(() => totalSec(clips, sources), [clips, sources]);
+  const waitingForInitialPreview = lowBandwidth && previewReadyProject !== projectId && timelineEndSec > 0;
+  useEffect(() => {
+    if (!lowBandwidth) {
+      flushDeferredPreviewReads();
+      return;
+    }
+    if (!waitingForInitialPreview) return;
+    // Supporting reads yield to the first proxy load on a constrained link.
+    // A failed decoder must not starve the timeline.
+    const timer = window.setTimeout(handlePreviewReady, 1800);
+    return () => window.clearTimeout(timer);
+  }, [lowBandwidth, waitingForInitialPreview, handlePreviewReady, flushDeferredPreviewReads]);
   // v4.2 1.1: 稳定 onBackToEdit 引用，避免 ExportPage memo 被 inline 闭包击穿
   const handleBackToEdit = useCallback(() => { setActiveTab("cut"); }, []);
   // v5.11 P1-1: 稳定 DiskAlertBanner onCleanup 引用，避免 inline 闭包击穿 React.memo
@@ -544,40 +645,148 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     [currentClip, centerSec, currentClipStartSec, currentFps],
   );
 
-  // 待保存的变换（每个片段独立）。切换片段前先 flush，避免 800ms 防抖未触发就切走导致调整丢失（bug6）。
-  const pendingRef = useRef<{ clipId: number; transform: Transform; fitMode: string } | null>(null);
+  const [transformEditRevision, setTransformEditRevision] = useState(0);
+  const transformTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadedClipId = useRef<number | null>(null); // transform 当前对应的片段，避免切换瞬间把旧值写到新片段
   const prevClipId = useRef<number | null>(null);
-  const skipNextDebounce = useRef(false);
 
-  const flushTransform = useCallback(async (target?: { clipId: number; transform: Transform; fitMode: string }) => {
-    const writeScope = getAttributeScope();
-    const writeEpoch = writeScope?.meta?.history_epoch;
+  const stageTransform = useCallback((clip: Clip, geometry: Transform, mode?: string) => {
     const scope = getAttributeScope();
-    if (!scope || scope.historyBusy) return;
-    const p = target ?? pendingRef.current;
-    if (!p) return;
-    // 离线时保留 pendingRef，待在线时重试(P1-B)
-    if (!online) return;
-    // 对抗性审查 B1：跨项目污染防护 — 仅当片段仍属于当前项目时才落库，
-    // 避免 projectId 同挂载切换后把 A 项目的变换写入 B 项目的同名片段(静默损坏另一项目数据)。
-    if (!clips.some(c => c.id === p.clipId)) return;
-    // v3.8 R2: 先标记待清除，API 成功后才清空 pendingRef；失败时恢复以便下次重试
-    const shouldClear = pendingRef.current === p;
-    const edit = scope.dirty.get(`${p.clipId}:transform`);
-    if (shouldClear) pendingRef.current = null;
-    scope.inFlight++;
-    try {
-      await runEdit(writeScope, writeEpoch, () => apiSetTransform(projectId, p.clipId, { ...p.transform, fit_mode: p.fitMode }));
-      if (edit) edit.saved = true;
-      if (getAttributeScope() !== scope) return;
-      if (scope.dirty.get(`${p.clipId}:transform`) === edit) scope.dirty.delete(`${p.clipId}:transform`);
-      setCanUndo(true);
-    } catch {
-      // v3.8 R2: 恢复 pendingRef 以便下次保存重试（原实现提前清空导致瞬时网络失败时数据丢失）
-      if (getAttributeScope() === scope && shouldClear && !pendingRef.current) pendingRef.current = p;
-    } finally { scope.inFlight--; }
-  }, [projectId, online, clips, getAttributeScope, runEdit]);
+    if (!online || !scope || scope.historyBusy || scope.conflicted ||
+        previewDataScope !== scope.token || loadedClipId.current !== clip.id) return false;
+    let edit = scope.transforms.get(clip.id);
+    if (!edit) {
+      edit = { persisted: savedTransform(clip) };
+      scope.transforms.set(clip.id, edit);
+    }
+    const fit = mode ?? (sameGeometry(geometry, edit.persisted) ? edit.persisted.fit_mode : "custom");
+    const value = { ...geometry, fit_mode: fit };
+    setTransformState(geometry);
+    setFitMode(fit);
+    const key = `${clip.id}:transform`;
+    if (!edit.inFlight && !edit.uncertain && sameTransform(value, edit.persisted)) {
+      if (scope.dirty.get(key) === edit.draft) scope.dirty.delete(key);
+      edit.draft = undefined;
+    } else if (!edit.draft || !sameTransform(value, edit.draft.value)) {
+      const draft = { value, epoch: scope.meta?.history_epoch, saved: false };
+      edit.draft = draft;
+      scope.dirty.set(key, draft);
+    }
+    setTransformEditRevision((revision) => revision + 1);
+    return !!edit.draft;
+  }, [online, getAttributeScope, previewDataScope]);
+
+  const flushTransform = useCallback(async (onlyClipId?: number): Promise<boolean> => {
+    const scope = getAttributeScope();
+    if (!scope || !onlineRef.current || scope.historyBusy || scope.conflicted) return false;
+    if (transformTimerRef.current && (onlyClipId === undefined || scope.transforms.get(onlyClipId)?.draft)) {
+      clearTimeout(transformTimerRef.current);
+      transformTimerRef.current = null;
+    }
+    const owns = (id: number, edit: TransformEdit, epoch: string | undefined) =>
+      getAttributeScope() === scope && scope.transforms.get(id) === edit && scope.meta?.history_epoch === epoch && !scope.conflicted;
+    let saved = false;
+    for (const [id, edit] of scope.transforms) {
+      if (onlyClipId !== undefined && id !== onlyClipId) continue;
+      if (edit.inFlight) {
+        const running = edit.inFlight;
+        saved = await running.result || saved;
+        if (!edit.draft || edit.draft === running.draft || edit.inFlight) continue;
+      }
+      const draft = edit.draft;
+      const key = `${id}:transform`;
+      if (!draft || scope.dirty.get(key) !== draft || !owns(id, edit, draft.epoch) || !onlineRef.current || scope.historyBusy) continue;
+      const publish = (value: TransformValues) => {
+        edit.persisted = value;
+        setClips(prev => prev.map(clip => clip.id === id ? { ...clip, ...value } : clip));
+        const latest = edit.draft;
+        if (latest && sameTransform(latest.value, value) && scope.dirty.get(key) === latest) {
+          latest.saved = true;
+          edit.draft = undefined;
+          scope.dirty.delete(key);
+        }
+      };
+      const result = (async () => {
+        let sent = false;
+        scope.inFlight++;
+        try {
+          const reconcile = async () => {
+            const state = await listClips(projectId);
+            if (!owns(id, edit, draft.epoch)) return false;
+            const meta = historyMeta(state);
+            if (meta && draft.epoch !== undefined && meta.history_epoch !== draft.epoch) {
+              scope.conflicted = true;
+              setLastError("项目编辑历史已变化。已保留未保存的输入，请重新编辑或放弃。");
+              setHistoryRefreshFailed(true);
+              return false;
+            }
+            if (!readMatchesEpoch(state, scope.meta)) return false;
+            const clip = state.clips.find(clip => clip.id === id);
+            if (!clip) return false;
+            if (meta) scope.meta = meta;
+            edit.uncertain = false;
+            publish(savedTransform(clip));
+            if (!scope.historyBusy) {
+              setCanUndo(state.can_undo ?? false);
+              setCanRedo(state.can_redo ?? false);
+            }
+            return true;
+          };
+          // 响应丢失时先查实际保存值。已落库的值不再发送 PATCH。
+          if (edit.uncertain && !await reconcile()) return false;
+          if (edit.draft !== draft) return !edit.draft;
+          if (sameTransform(draft.value, edit.persisted)) {
+            publish(edit.persisted);
+            return false;
+          }
+          const receipt = await runEdit(scope, draft.epoch, () => {
+            if (!onlineRef.current || edit.draft !== draft || !owns(id, edit, draft.epoch)) {
+              throw new Error("变换编辑已变化");
+            }
+            sent = true;
+            return apiSetTransform(projectId, id, draft.value);
+          });
+          if (!owns(id, edit, draft.epoch)) return false;
+          const clip = receipt.clips?.find(clip => clip.id === id);
+          if (!clip || receipt.changed === undefined) {
+            edit.uncertain = true;
+            return await reconcile() && !edit.draft;
+          }
+          edit.uncertain = false;
+          publish(savedTransform(clip));
+          if (scope.dirty.get(key) === draft) {
+            // 服务端可能归一化输入。有效回执确认的是该次命令的持久化结果。
+            draft.saved = true;
+            scope.dirty.delete(key);
+            edit.draft = undefined;
+          }
+          if (receipt.changed && !scope.historyBusy) {
+            setCanUndo(true);
+            setCanRedo(false);
+          }
+          return receipt.changed;
+        } catch (error) {
+          if (owns(id, edit, draft.epoch) && sent) {
+            edit.uncertain = true;
+            setLastError(formatError("保存变换失败", "已保留变换输入，可在重连后确认或再次保存。", error));
+            clearErrorSoon();
+          }
+          return false;
+        } finally { scope.inFlight--; }
+      })();
+      edit.inFlight = { draft, result };
+      try {
+        saved = await result || saved;
+      } finally {
+        edit.inFlight = undefined;
+        if (owns(id, edit, draft.epoch) && edit.draft && edit.draft !== draft) {
+          setTransformEditRevision(revision => revision + 1);
+        }
+      }
+    }
+    return saved;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- useLatest returns a stable ref for this editor mount.
+  }, [projectId, getAttributeScope, runEdit, clearErrorSoon]);
 
   // flush 调色/淡入淡出待保存数据（切换片段或卸载时调用）
   const flushColor = useCallback(async (clipId: number) => {
@@ -596,8 +805,6 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     scope.inFlight++;
     try {
       await runEdit(writeScope, writeEpoch, () => apiSetTransform(projectId, clipId, {
-        ...transformRef.current,
-        fit_mode: fitModeRef.current,
         brightness: colorRef.current.brightness,
         contrast: colorRef.current.contrast,
         saturation: colorRef.current.saturation,
@@ -614,7 +821,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setCanUndo(true);
     } catch { /* 保留真实 dirty，历史操作不能覆盖尚未保存的输入。 */ }
     finally { scope.inFlight--; }
-  }, [online, clips, projectId, transformRef, fitModeRef, colorRef, fadeInRef, fadeOutRef, getAttributeScope, runEdit]);
+  }, [online, clips, projectId, colorRef, fadeInRef, fadeOutRef, getAttributeScope, runEdit]);
 
   // flush 音量待保存数据（切换片段或卸载时调用）
   const flushVolume = useCallback(async () => {
@@ -644,15 +851,11 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     finally { scope.inFlight--; }
   }, [projectId, online, clips, getAttributeScope, runEdit]);
 
-  // 切换片段时，先 flush 上一个片段未保存的变换和调色（bug6 关键：防抖未触发就切走会丢失）
-  // 不在此处清空 pendingRef — 由 flushTransform 内部根据 online 状态决定清空时机：
-  // 离线时 flushTransform 守卫返回 early 保留 pendingRef 以便后续重试；在线时清空并调用 API(P1-B)
+  // 切换片段时保存上一片段真实留下的编辑。
   useEffect(() => {
     const cur = currentClip?.id ?? null;
     if (prevClipId.current !== null && prevClipId.current !== cur) {
-      if (pendingRef.current && pendingRef.current.clipId === prevClipId.current) {
-        flushTransform();
-      }
+      void flushTransform(prevClipId.current);
       // flush 调色/淡入淡出（离线时由 flushColor 内部守卫保留 timer）
       flushColor(prevClipId.current);
       // flush 音量（离线时由 flushVolume 内部守卫保留待保存数据）
@@ -667,26 +870,21 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     setTransformMode('off');
   }, [currentClip?.id]);
 
-  // 参数变化后防抖自动保存（仅当 transform 已对应当前片段时记录，避免切换瞬间污染下一个片段）
+  // 用户编辑和重连只调度实际存在的草稿，载入的持久化参数不会启动定时器。
   useEffect(() => {
     const scope = getAttributeScope();
-    if (!scope || scope.historyBusy) return;
-    if (!currentClip) return;
-    if (loadedClipId.current !== currentClip.id) return;
-    // 粘贴属性时已立即保存，跳过本次防抖避免双重历史
-    if (skipNextDebounce.current) {
-      skipNextDebounce.current = false;
-      // 仍记录 pendingRef，但不启动防抖 timer — 粘贴已立即保存。
-      // 如果用户随后手动修改，下一次 effect 会正常启动防抖；
-      // 如果用户不再修改，pendingRef 记录的是已保存的值，不会产生额外保存。
-      pendingRef.current = { clipId: currentClip.id, transform, fitMode };
-      return;
-    }
-    pendingRef.current = { clipId: currentClip.id, transform, fitMode };
-    if (!online) return; // 离线时不启动防抖 timer，pendingRef 保留待下次在线时重试(M-1)
-    const timer = setTimeout(() => { flushTransform(); }, DEBOUNCE_TRANSFORM_MS);
-    return () => clearTimeout(timer);
-  }, [transform, fitMode, currentClip?.id, projectId, flushTransform, getAttributeScope]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!online || !scope || scope.historyBusy || scope.conflicted ||
+        ![...scope.transforms.values()].some(edit => !!edit.draft)) return;
+    const timer = setTimeout(() => {
+      transformTimerRef.current = null;
+      void flushTransform();
+    }, DEBOUNCE_TRANSFORM_MS);
+    transformTimerRef.current = timer;
+    return () => {
+      clearTimeout(timer);
+      if (transformTimerRef.current === timer) transformTimerRef.current = null;
+    };
+  }, [online, transformEditRevision, flushTransform, getAttributeScope]);
 
   // 组件卸载时 flush 未保存的 transform/调色/音量并清理防抖定时器，防止丢失和泄漏
   useEffect(() => {
@@ -696,18 +894,21 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       // 三处待保存数据均为历史操作前的旧同步值，回写会被后端当成新的真实变换历史，必须跳过；
       // 该窗口内 dirty 必为空，跳过不会丢失真实未保存编辑。
       if (scope && !scope.conflicted && !historySyncPendingRef.current) {
-        const p = pendingRef.current;
-        if (p && scope.dirty.has(`${p.clipId}:transform`)) {
-          // fire-and-forget：组件已卸载，无法 await
-          withEditEpoch(scope.meta?.history_epoch, () => apiSetTransform(projectId, p.clipId, { ...p.transform, fit_mode: p.fitMode })).catch(() => {});
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- 离开时必须读取最新联网状态。
+        if (onlineRef.current && navigator.onLine) {
+          for (const [id, edit] of scope.transforms) {
+            const draft = edit.draft;
+            if (draft && !edit.inFlight && !edit.uncertain && draft.epoch === scope.meta?.history_epoch &&
+                scope.dirty.get(`${id}:transform`) === draft && !sameTransform(draft.value, edit.persisted)) {
+              withEditEpoch(draft.epoch, () => apiSetTransform(projectId, id, draft.value)).catch(() => {});
+            }
+          }
         }
         // flush 调色/淡入淡出（fire-and-forget）
         const loadedId = loadedClipId.current;
         if (loadedId != null && (scope.dirty.has(`${loadedId}:color`) || scope.dirty.has(`${loadedId}:fade`))) {
           /* eslint-disable react-hooks/exhaustive-deps -- 卸载清理必须读取 useLatest 保存的最后一次编辑值。 */
           withEditEpoch(scope.meta?.history_epoch, () => apiSetTransform(projectId, loadedId, {
-            ...transformRef.current,
-            fit_mode: fitModeRef.current,
             brightness: colorRef.current.brightness,
             contrast: colorRef.current.contrast,
             saturation: colorRef.current.saturation,
@@ -753,25 +954,20 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     };
   }, [projectId, getAttributeScope]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 切换片段时从片段同步 transform 到本地状态
+  // 同片段的回执更新持久化值。若还有新草稿，编辑界面继续显示该草稿。
   useEffect(() => {
     if (currentClip) {
-      // 跳过由片段切换触发的首次防抖保存：这些值来自片段本身，无需重复落库
-      skipNextDebounce.current = true;
+      const edit = getAttributeScope()?.transforms.get(currentClip.id);
+      const { fit_mode, ...geometry } = edit?.draft?.value ?? edit?.persisted ?? savedTransform(currentClip);
       /* eslint-disable react-hooks/set-state-in-effect -- 当前片段切换时需同步服务端持久化参数到本地编辑状态。 */
-      setTransformState({
-        tx: currentClip.tx ?? 0,
-        ty: currentClip.ty ?? 0,
-        scale: currentClip.scale ?? 1,
-        rotation: currentClip.rotation ?? 0,
-        flip_h: !!currentClip.flip_h,
-        flip_v: !!currentClip.flip_v,
-      });
-      setFitMode(currentClip.fit_mode ?? "custom");
+      setTransformState(geometry);
+      setFitMode(fit_mode);
       loadedClipId.current = currentClip.id;
       /* eslint-enable react-hooks/set-state-in-effect */
+    } else {
+      loadedClipId.current = null;
     }
-  }, [currentClip?.id, transformVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [currentClip, transformVersion, getAttributeScope]);
 
   // 切换片段时同步 speed/volume/muted/reverse/color/fade 到本地状态（transformVersion 覆盖 undo/redo 场景）
   useEffect(() => {
@@ -834,18 +1030,6 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       })
       .catch(() => {});
   }, [currentClip?.id, projectId, transformVersion, getAttributeScope]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // 编辑变换时乐观同步本地 clips，避免切走再切回时从陈旧 clips 读回原始值（bug3 根因）
-  useEffect(() => {
-    const id = loadedClipId.current;
-    if (id == null) return;
-    setClips((prev) => prev.map((c) =>
-      c.id === id
-        ? { ...c, tx: transform.tx, ty: transform.ty, scale: transform.scale,
-            rotation: transform.rotation, flip_h: transform.flip_h, flip_v: transform.flip_v, fit_mode: fitMode }
-        : c,
-    ));
-  }, [transform, fitMode]);
 
   // 项目中所有已存在的组 ID（从 clips 派生，按 id 升序保证顺序稳定），用于"加入本组"选择目标组
   const existingGroupIds = useMemo(
@@ -1130,7 +1314,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         scope.conflicted = true;
         setLastError("项目编辑历史已变化。已保留未保存的输入，请重新编辑或放弃。");
       } else {
-        pendingRef.current = null;
+        scope.transforms.clear();
         pendingVolumeRef.current = null;
       }
       scope.meta = historyMeta(result);
@@ -1401,8 +1585,6 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       scope.inFlight++;
       try {
         await runEdit(writeScope, writeEpoch, () => apiSetTransform(projectId, clipId, {
-          ...transformRef.current,
-          fit_mode: fitModeRef.current,
           brightness: colorRef.current.brightness,
           contrast: colorRef.current.contrast,
           saturation: colorRef.current.saturation,
@@ -1425,7 +1607,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         clearErrorSoon();
       } finally { scope.inFlight--; }
     }, DEBOUNCE_VOLUME_MS);
-  }, [online, currentClip, colorRef, projectId, transformRef, fitModeRef, fadeInRef, fadeOutRef, currentClipIdRef, clearErrorSoon, getAttributeScope, runEdit]);
+  }, [online, currentClip, colorRef, projectId, fadeInRef, fadeOutRef, currentClipIdRef, clearErrorSoon, getAttributeScope, runEdit]);
 
   // ---- 淡入淡出控制（防抖 500ms 持久化）(L-10) ----
   const handleFadeChange = useCallback((field: "fade_in_sec" | "fade_out_sec", value: number) => {
@@ -1450,8 +1632,6 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       scope.inFlight++;
       try {
         await runEdit(writeScope, writeEpoch, () => apiSetTransform(projectId, clipId, {
-          ...transformRef.current,
-          fit_mode: fitModeRef.current,
           brightness: colorRef.current.brightness,
           contrast: colorRef.current.contrast,
           saturation: colorRef.current.saturation,
@@ -1477,7 +1657,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         clearErrorSoon();
       } finally { scope.inFlight--; }
     }, DEBOUNCE_VOLUME_MS);
-  }, [online, currentClip, fadeInRef, fadeOutRef, projectId, transformRef, fitModeRef, colorRef, currentClipIdRef, clearErrorSoon, getAttributeScope, runEdit]);
+  }, [online, currentClip, fadeInRef, fadeOutRef, projectId, colorRef, currentClipIdRef, clearErrorSoon, getAttributeScope, runEdit]);
 
   // ---- 冻结帧：在当前帧处插入冻结帧片段(P1 第三批) ----
   const handleFreeze = useCallback(async (durationSec: number) => {
@@ -1988,7 +2168,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     scope.conflicted = false;
     scope.dirty.clear();
     historySyncPendingRef.current = false;
-    pendingRef.current = null;
+    scope.transforms.clear();
     pendingVolumeRef.current = null;
     for (const ref of [colorDebounceRef, fadeDebounceRef, volumeDebounceRef]) {
       if (ref.current) clearTimeout(ref.current);
@@ -2002,18 +2182,14 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     setScrollSec(clampScrollSec(sec - centerOffsetSec));
   }, [clampScrollSec, centerOffsetSec]);
   const handlePreviewTransformChange = useCallback((t: Transform) => {
-    const scope = getAttributeScope();
-    if (!scope || scope.historyBusy || !currentClip) return;
-    scope.dirty.set(`${currentClip.id}:transform`, { saved: false });
-    setTransformState(t);
-    setFitMode("custom");
-  }, [getAttributeScope, currentClip?.id]);
+    if (currentClip) stageTransform(currentClip, t);
+  }, [currentClip, stageTransform]);
   // v2.8 切片95 O-11: 切换变换模式（ClipToolbar ✋ 按钮 / PreviewPlayer 30s 自动退出）
   const handleSetTransformMode = useCallback((mode: 'off'|'scale'|'rotate') => {
     const scope = getAttributeScope();
-    if (!scope || scope.historyBusy) return;
+    if (!scope || scope.historyBusy || (!online && mode !== 'off')) return;
     setTransformMode(mode);
-  }, [getAttributeScope]);
+  }, [getAttributeScope, online]);
   const handleTimelineScroll = useCallback((sec: number) => {
     setScrollSec(clampScrollSec(sec));
   }, [clampScrollSec]);
@@ -2234,52 +2410,27 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   }, [online]);
 
   // ---- ParamPanel inline 回调 useCallback 化，避免破坏 ParamPanel 的 React.memo(L-3) ----
-  // transform/fitMode 通过 ref 读取最新值，避免高频变化导致 useCallback 重建
-  const handleParamChange = useCallback((t: Transform) => {
-    const scope = getAttributeScope();
-    if (!scope || scope.historyBusy || scope.conflicted || !currentClip) return;
-    scope.dirty.set(`${currentClip.id}:transform`, { saved: false });
-    setTransformState(t);
-    setFitMode("custom");
-  }, [getAttributeScope, currentClip?.id]);
+  const handleParamChange = useCallback((t: Transform, mode?: string) => {
+    if (currentClip) stageTransform(currentClip, t, mode);
+  }, [currentClip, stageTransform]);
   const handleFitModeChange = useCallback((mode: string) => {
     const scope = getAttributeScope();
-    if (!scope || scope.historyBusy || scope.conflicted || !currentClip || transformMode !== 'off') return;
-    // v2.8 切片95 O-11: 切回 contain/cover/blur 时若 transform 非默认，弹窗确认
-    if ((mode === "contain" || mode === "cover" || mode === "blur") && currentClip) {
-      const isDefault = transform.scale === 1 && transform.rotation === 0
-        && transform.tx === 0 && transform.ty === 0;
-      if (!isDefault) {
-        if (!window.confirm("切换适配模式将重置画面变换，确定？")) return;
-      }
-      setTransformState((prev) => ({ ...prev, scale: 1, tx: 0, ty: 0, rotation: 0 }));
+    if (!online || !scope || scope.historyBusy || scope.conflicted || !currentClip || transformMode !== 'off') return;
+    if (mode === "contain" || mode === "cover" || mode === "blur") {
+      const isDefault = transform.scale === 1 && transform.rotation === 0 && transform.tx === 0 && transform.ty === 0;
+      if (!isDefault && !window.confirm("切换适配模式将重置画面变换，确定？")) return;
+      stageTransform(currentClip, { ...transform, scale: 1, tx: 0, ty: 0, rotation: 0 }, mode);
+    } else {
+      stageTransform(currentClip, transform, mode);
     }
-    scope.dirty.set(`${currentClip.id}:transform`, { saved: false });
-    setFitMode(mode);
-  }, [currentClip, transformMode, transform, getAttributeScope]);
+  }, [online, currentClip, transformMode, transform, getAttributeScope, stageTransform]);
   const handleParamSave = useCallback(async () => {
-    const writeScope = getAttributeScope();
-    const writeEpoch = writeScope?.meta?.history_epoch;
-    if (!online) return; // 离线只读禁用编辑(M-1)(P1-1)
     const scope = getAttributeScope();
-    if (!scope || scope.historyBusy || scope.conflicted || !currentClip) return;
-    // 清除防抖待保存，避免 onBlur 立即保存与 800ms 防抖重复触发(F10)
-    pendingRef.current = null;
-    const edit = scope.dirty.get(`${currentClip.id}:transform`) ?? { saved: false }; scope.dirty.set(`${currentClip.id}:transform`, edit);
-    scope.inFlight++;
-    try {
-      await runEdit(writeScope, writeEpoch, () => apiSetTransform(projectId, currentClip.id, { ...transformRef.current, fit_mode: fitModeRef.current }));
-      edit.saved = true;
-      if (getAttributeScope() !== scope) return;
-      if (scope.dirty.get(`${currentClip.id}:transform`) === edit) scope.dirty.delete(`${currentClip.id}:transform`);
-      setCanUndo(true);
+    if (scope && currentClip && await flushTransform(currentClip.id) && getAttributeScope() === scope && !scope.historyBusy) {
       setLastAction("变换已保存");
-    } catch (e) {
-      if (getAttributeScope() !== scope) return;
-      setLastError(formatError("保存变换失败", "参数保存失败。建议：稍后重试。", e));
-    } finally { scope.inFlight--; }
-    clearLastActionSoon(); clearErrorSoon();
-  }, [online, currentClip, clearLastActionSoon, clearErrorSoon, projectId, transformRef, fitModeRef, getAttributeScope, runEdit]);
+      clearLastActionSoon();
+    }
+  }, [currentClip, clearLastActionSoon, getAttributeScope, flushTransform]);
   const handleAspectChange = useCallback(async (ratio: string) => {
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     const scope = getAttributeScope();
@@ -2340,42 +2491,16 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
 
   // 粘贴属性 useCallback 化，避免 inline 箭头函数破坏 ParamPanel memo（审核 P1）
   const handlePasteAttrs = useCallback(async () => {
-    const writeScope = getAttributeScope();
-    const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; }
     const scope = getAttributeScope();
     if (!scope || scope.historyBusy || scope.conflicted || !currentClip || !clipboardAttrs) return;
-    const clipId = currentClip.id;
-    const t = { tx: clipboardAttrs.tx, ty: clipboardAttrs.ty, scale: clipboardAttrs.scale, rotation: clipboardAttrs.rotation, flip_h: clipboardAttrs.flip_h, flip_v: clipboardAttrs.flip_v };
-    const oldTransform = transform;
-    const oldFitMode = fitMode;
-    const oldEdit = scope.dirty.get(`${currentClip.id}:transform`), oldPending = pendingRef.current;
-    const edit = { saved: false }; scope.dirty.set(`${currentClip.id}:transform`, edit);
-    skipNextDebounce.current = true;
-    setTransformState(t);
-    setFitMode(clipboardAttrs.fit_mode);
-    pendingRef.current = null;
-    scope.inFlight++;
-    try {
-      await runEdit(writeScope, writeEpoch, () => apiSetTransform(projectId, currentClip.id, { ...t, fit_mode: clipboardAttrs.fit_mode }));
-      edit.saved = true;
-      if (getAttributeScope() !== scope || scope.dirty.get(`${currentClip.id}:transform`) !== edit) return;
-      scope.dirty.delete(`${currentClip.id}:transform`);
-      setCanUndo(true);
+    const { fit_mode, ...geometry } = clipboardAttrs;
+    if (stageTransform(currentClip, geometry, fit_mode) && await flushTransform(currentClip.id) &&
+        getAttributeScope() === scope && !scope.historyBusy) {
       setLastAction("属性已粘贴");
-    } catch (e) {
-      if (writeScope?.conflicted) return;      if (getAttributeScope() !== scope || scope.dirty.get(`${currentClip.id}:transform`) !== edit) return;
-      if (oldEdit && !oldEdit.saved) scope.dirty.set(`${currentClip.id}:transform`, oldEdit); else scope.dirty.delete(`${currentClip.id}:transform`);
-      setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, ...oldTransform, fit_mode: oldFitMode } : c));
-      if (currentClipIdRef.current === clipId) {
-        pendingRef.current = oldPending;
-        setTransformState(oldTransform);
-        setFitMode(oldFitMode);
-      }
-      setLastError(formatError("属性粘贴失败", "操作未能完成。建议：稍后重试。", e));
-    } finally { scope.inFlight--; }
-    clearLastActionSoon(); clearErrorSoon();
-  }, [online, currentClip, clipboardAttrs, transform, fitMode, clearLastActionSoon, clearErrorSoon, projectId, getAttributeScope, currentClipIdRef, runEdit]);
+      clearLastActionSoon();
+    }
+  }, [online, currentClip, clipboardAttrs, clearLastActionSoon, getAttributeScope, stageTransform, flushTransform]);
 
   // 预览区真实比例计算：竖屏比例(ah>=aw)以高度驱动，横屏比例以宽度驱动
   // 避免 max-height 裁切导致 aspectRatio 失效（9:16 在 width:100% 下高度超 45vh 被裁，比例失真）
@@ -2384,9 +2509,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // 移动/属性/AI Tab 还需要显示底部操作区；缩小预览区，避免固定时间线把操作区压成零高度。
   const compactPreview = activeTab === "move" || activeTab === "props" || activeTab === "ai";
   const previewViewportHeight = compactPreview ? "20vh" : "45vh";
+  const showPreview = activeTab === "cut" || compactPreview;
   const previewAreaStyle: React.CSSProperties = isPortraitPreview
-    ? { flexShrink: 0, position: "relative", height: previewViewportHeight, aspectRatio: aspect.replace(":", "/"), maxWidth: "100%", margin: "0 auto", minHeight: 120, overflowX: "hidden", overflowY: "visible", display: (activeTab === "cut" || activeTab === "move" || activeTab === "props" || activeTab === "ai") ? "block" : "none" }
-    : { flexShrink: 0, position: "relative", width: "100%", aspectRatio: aspect.replace(":", "/"), maxHeight: previewViewportHeight, minHeight: 120, overflowX: "hidden", overflowY: "visible", display: (activeTab === "cut" || activeTab === "move" || activeTab === "props" || activeTab === "ai") ? "block" : "none" };
+    ? { flexShrink: 0, position: "relative", height: previewViewportHeight, aspectRatio: aspect.replace(":", "/"), maxWidth: "100%", margin: "0 auto", minHeight: 120, overflowX: "hidden", overflowY: "visible", display: showPreview ? "block" : "none" }
+    : { flexShrink: 0, position: "relative", width: "100%", aspectRatio: aspect.replace(":", "/"), maxHeight: previewViewportHeight, minHeight: 120, overflowX: "hidden", overflowY: "visible", display: showPreview ? "block" : "none" };
 
   return (
     <div className="phone" style={{ display: "flex", flexDirection: "column", height: "100dvh", overflow: "hidden", padding: 8 }}>
@@ -2475,11 +2601,16 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
           sources={sources}
           currentSec={centerSec}
           lowBandwidth={lowBandwidth}
+          onPreviewReady={handlePreviewReady}
+          initialProjectLoading={previewDataScope !== attributeScopeToken}
           deferMediaRequests={lowBandwidth && timelineScrubbing && !playing}
           fps={currentFps}
           aspect={aspect}
           onSeekSec={handlePreviewSeekSec}
+          onProgressDraggingChange={handlePreviewProgressDragging}
           scrubbing={timelineScrubbing}
+          scrubCancelled={timelineScrubCancelled}
+          seekFeedbackEnabled={online && showPreview && !historyBusy && !historyRefreshFailed}
           transform={transform}
           fitMode={fitMode}
           playing={playing}
@@ -2516,7 +2647,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       {historyRefreshFailed && !historyBusy && <button type="button" onClick={discardConflictedEdits}>放弃未保存输入并重新加载</button>}
 
       {/* 第3区：Timeline（固定，预览区下方），仅在剪辑/移动/属性/AI Tab 显示（display:none 保持挂载） */}
-      <div inert={historyBusy || historyRefreshFailed} style={{ flexShrink: 0, display: (activeTab === "cut" || activeTab === "move" || activeTab === "props" || activeTab === "ai") ? "block" : "none" }}>
+      <div inert={historyBusy || historyRefreshFailed} style={{ flexShrink: 0, display: showPreview ? "block" : "none" }}>
       <Timeline
         clips={clips}
         sources={sources}
@@ -2524,8 +2655,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         scrollSec={scrollSec}
         projectId={projectId}
         onScroll={handleTimelineScroll}
-        onScrubbingChange={setTimelineScrubbing}
-        deferMediaRequests={lowBandwidth && timelineScrubbing && !playing}
+        onScrubbingChange={handleTimelineScrubbing}
+        lowBandwidth={lowBandwidth}
+        deferMediaRequests={waitingForInitialPreview || (lowBandwidth && timelineScrubbing) ||
+          (previewProgressStartedWeak !== null && (previewProgressStartedWeak || lowBandwidth))}
         onZoom={handleTimelineZoom}
         multiSelectMode={multiSelectMode}
         selectedClipIds={selectedClipIds}
@@ -2545,8 +2678,8 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onWidthChange={setTimelineW}
         onUndo={handleUndo}
         onRedo={handleRedo}
-        canUndo={canUndo && !historyBusy}
-        canRedo={canRedo && !historyBusy}
+        canUndo={online && canUndo && !historyBusy}
+        canRedo={online && canRedo && !historyBusy}
         aspect={aspect}
         onAspectChange={handleAspectChange}
         compact={compactPreview}
@@ -2562,7 +2695,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         {/* 剪辑 Tab：ClipToolbar + 跳剪辑点 + 磁吸/剪切/跨项目粘贴 */}
         <div style={{ display: activeTab === "cut" ? "block" : "none" }}>
       <ClipToolbar
-        hasClip={!!currentClip && currentGroupId === 0 && !historyBusy}
+        hasClip={online && !!currentClip && currentGroupId === 0 && !historyBusy}
         onSplit={handleSplit}
         onDelete={handleDelete}
         onMerge={handleMerge}
@@ -2574,7 +2707,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onCut={handleCut}
         onCopy={handleCopy}
         onPaste={handlePaste}
-        canPaste={!!cutClipboard}
+        canPaste={online && !!cutClipboard}
         transformMode={transformMode}
         onSetTransformMode={handleSetTransformMode}
       />

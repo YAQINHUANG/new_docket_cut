@@ -1,0 +1,778 @@
+{
+  "calibration": {
+    "bytes": 65536,
+    "ms": 479.8999999985099,
+    "rtt": 250,
+    "downlink": 2.35
+  },
+  "mediaCalibration": {
+    "path": "/files/proxy/4_480.mp4",
+    "at": 1795999830591.2,
+    "ms": 476.10009765625,
+    "bytes": 65536,
+    "status": 206,
+    "range": "bytes 0-65535/2712204"
+  },
+  "workerThrottle": {
+    "scriptURL": "http://127.0.0.1:4292/sw.js",
+    "profile": {
+      "offline": false,
+      "latency": 260,
+      "downloadThroughput": 307200,
+      "uploadThroughput": 163840,
+      "connectionType": "cellular3g"
+    },
+    "targetType": "service_worker"
+  },
+  "worker": "http://127.0.0.1:4292/sw.js",
+  "errors": [],
+  "gestures": [
+    {
+      "name": "slider-same",
+      "result": "NO HELD REQUEST",
+      "problems": [],
+      "old": {
+        "element": 1,
+        "generation": 1,
+        "current": "http://127.0.0.1:4292/files/proxy/1_480.mp4",
+        "assigned": "http://127.0.0.1:4292/files/proxy/1_480.mp4",
+        "attached": true
+      },
+      "release": {
+        "element": 1,
+        "generation": 1,
+        "current": "http://127.0.0.1:4292/files/proxy/1_480.mp4",
+        "assigned": "http://127.0.0.1:4292/files/proxy/1_480.mp4",
+        "attached": true
+      },
+      "hasDirectionChange": false,
+      "maxHookMs": 0.09999999776482582,
+      "durationMs": 286.900146484375,
+      "inFlight": [
+        {
+          "id": "50603.32",
+          "pathname": "/files/proxy/1_480.mp4",
+          "range": "bytes=655360-",
+          "fromReleaseMs": -888.362060546875,
+          "resourceType": "Media",
+          "initiator": "other",
+          "status": 206,
+          "worker": true,
+          "cancelled": true,
+          "bytes": 75286
+        },
+        {
+          "id": "50603.36",
+          "pathname": "/api/projects/1/sources/1/waveform",
+          "fromReleaseMs": -399.60107421875,
+          "resourceType": "Fetch",
+          "initiator": "script",
+          "status": 200,
+          "worker": true,
+          "bytes": 2191
+        },
+        {
+          "id": "50603.37",
+          "pathname": "/api/projects/1/sources/2/waveform",
+          "fromReleaseMs": -398.996826171875,
+          "resourceType": "Fetch",
+          "initiator": "script",
+          "status": 200,
+          "worker": true,
+          "bytes": 2199
+        },
+        {
+          "id": "50603.39",
+          "pathname": "/api/projects/1/sources/3/waveform",
+          "fromReleaseMs": -398.31201171875,
+          "resourceType": "Fetch",
+          "initiator": "script",
+          "status": 200,
+          "worker": true,
+          "bytes": 2196
+        },
+        {
+          "id": "50603.41",
+          "pathname": "/api/projects/1/sources/4/waveform",
+          "fromReleaseMs": -397.27197265625,
+          "resourceType": "Fetch",
+          "initiator": "script",
+          "status": 200,
+          "worker": true,
+          "bytes": 2193
+        }
+      ],
+      "newDuring": [],
+      "afterRelease": [
+        {
+          "id": "50603.48",
+          "pathname": "/files/proxy/1_480.mp4",
+          "range": "bytes=2064384-",
+          "fromReleaseMs": 14.861083984375,
+          "resourceType": "Media",
+          "initiator": "other",
+          "status": 206,
+          "worker": true,
+          "cancelled": true,
+          "target": true,
+          "broughtFinalPacket": true
+        },
+        {
+          "id": "50603.46",
+          "pathname": "/api/projects/1/sources/2/strip/strip_000.jpg",
+          "fromReleaseMs": 12.260009765625,
+          "resourceType": "Image",
+          "initiator": "other",
+          "status": 200,
+          "worker": true,
+          "target": false,
+          "broughtFinalPacket": false
+        }
+      ],
+      "appOperations": [],
+      "activeChanges": [],
+      "finalFrameMs": 1123.400146484375,
+      "firstUpdateWaiting": true,
+      "finalFramePacket": {
+        "pts_time": "19.080000",
+        "size": "3379",
+        "pos": "2110107",
+        "flags": "___"
+      }
+    },
+    {
+      "name": "slider-cross",
+      "result": "NO HELD REQUEST",
+      "problems": [],
+      "old": {
+        "element": 3,
+        "generation": 1,
+        "current": "http://127.0.0.1:4292/files/proxy/2_480.mp4",
+        "assigned": "http://127.0.0.1:4292/files/proxy/2_480.mp4",
+        "attached": true
+      },
+      "release": {
+        "element": 3,
+        "generation": 1,
+        "current": "http://127.0.0.1:4292/files/proxy/2_480.mp4",
+        "assigned": "http://127.0.0.1:4292/files/proxy/2_480.mp4",
+        "attached": true
+      },
+      "hasDirectionChange": false,
+      "maxHookMs": 0.09999999776482582,
+      "durationMs": 290.60009765625,
+      "inFlight": [
+        {
+          "id": "50603.71",
+          "pathname": "/files/proxy/1_480.mp4",
+          "range": "bytes=425984-",
+          "fromReleaseMs": -1544.4990234375,
+          "resourceType": "Media",
+          "initiator": "other",
+          "status": 206,
+          "worker": true,
+          "cancelled": true,
+          "bytes": 39000
+        },
+        {
+          "id": "50603.73",
+          "pathname": "/files/proxy/2_480.mp4",
+          "range": "bytes=1638400-",
+          "fromReleaseMs": -1307.06201171875,
+          "resourceType": "Media",
+          "initiator": "other",
+          "status": 206,
+          "worker": true,
+          "cancelled": true,
+          "bytes": 40642
+        },
+        {
+          "id": "50603.76",
+          "pathname": "/api/projects/1/sources/1/waveform",
+          "fromReleaseMs": -399.39501953125,
+          "resourceType": "Fetch",
+          "initiator": "script",
+          "status": 200,
+          "worker": true,
+          "bytes": 2191
+        },
+        {
+          "id": "50603.78",
+          "pathname": "/api/projects/1/sources/2/waveform",
+          "fromReleaseMs": -398.97705078125,
+          "resourceType": "Fetch",
+          "initiator": "script",
+          "status": 200,
+          "worker": true,
+          "bytes": 2199
+        },
+        {
+          "id": "50603.79",
+          "pathname": "/api/projects/1/sources/3/waveform",
+          "fromReleaseMs": -398.6259765625,
+          "resourceType": "Fetch",
+          "initiator": "script",
+          "status": 200,
+          "worker": true,
+          "bytes": 2196
+        }
+      ],
+      "newDuring": [],
+      "afterRelease": [
+        {
+          "id": "50603.90",
+          "pathname": "/files/proxy/3_480.mp4",
+          "range": "bytes=0-",
+          "fromReleaseMs": 10.406982421875,
+          "resourceType": "Media",
+          "initiator": "other",
+          "status": 206,
+          "worker": true,
+          "cancelled": true,
+          "target": true,
+          "broughtFinalPacket": false
+        },
+        {
+          "id": "50603.92",
+          "pathname": "/files/proxy/3_480.mp4",
+          "range": "bytes=557056-",
+          "fromReleaseMs": 1553.11083984375,
+          "resourceType": "Media",
+          "initiator": "other",
+          "status": 206,
+          "worker": true,
+          "cancelled": true,
+          "target": true,
+          "broughtFinalPacket": true
+        }
+      ],
+      "appOperations": [],
+      "activeChanges": [],
+      "finalFrameMs": 2071.599853515625,
+      "firstUpdateWaiting": true,
+      "finalFramePacket": {
+        "pts_time": "4.000000",
+        "size": "1887",
+        "pos": "570736",
+        "flags": "___"
+      }
+    },
+    {
+      "name": "slider-reverse",
+      "result": "NO HELD REQUEST",
+      "problems": [],
+      "old": {
+        "element": 6,
+        "generation": 1,
+        "current": "http://127.0.0.1:4292/files/proxy/3_480.mp4",
+        "assigned": "http://127.0.0.1:4292/files/proxy/3_480.mp4",
+        "attached": true
+      },
+      "release": {
+        "element": 6,
+        "generation": 1,
+        "current": "http://127.0.0.1:4292/files/proxy/3_480.mp4",
+        "assigned": "http://127.0.0.1:4292/files/proxy/3_480.mp4",
+        "attached": true
+      },
+      "hasDirectionChange": true,
+      "maxHookMs": 0,
+      "durationMs": 569.800048828125,
+      "inFlight": [
+        {
+          "id": "50603.117",
+          "pathname": "/files/proxy/1_480.mp4",
+          "range": "bytes=425984-",
+          "fromReleaseMs": -1839.953857421875,
+          "resourceType": "Media",
+          "initiator": "other",
+          "status": 206,
+          "worker": true,
+          "cancelled": true,
+          "bytes": 79972
+        },
+        {
+          "id": "50603.119",
+          "pathname": "/files/proxy/3_480.mp4",
+          "range": "bytes=720896-",
+          "fromReleaseMs": -1181.31494140625,
+          "resourceType": "Media",
+          "initiator": "other",
+          "status": 206,
+          "worker": true,
+          "cancelled": true,
+          "bytes": 79500
+        },
+        {
+          "id": "50603.123",
+          "pathname": "/api/projects/1/sources/1/waveform",
+          "fromReleaseMs": -660.484130859375,
+          "resourceType": "Fetch",
+          "initiator": "script",
+          "status": 200,
+          "worker": true,
+          "bytes": 2191
+        },
+        {
+          "id": "50603.124",
+          "pathname": "/api/projects/1/sources/2/waveform",
+          "fromReleaseMs": -660.14599609375,
+          "resourceType": "Fetch",
+          "initiator": "script",
+          "status": 200,
+          "worker": true,
+          "bytes": 2199
+        },
+        {
+          "id": "50603.125",
+          "pathname": "/api/projects/1/sources/3/waveform",
+          "fromReleaseMs": -659.507080078125,
+          "resourceType": "Fetch",
+          "initiator": "script",
+          "status": 200,
+          "worker": true,
+          "bytes": 2196
+        },
+        {
+          "id": "50603.126",
+          "pathname": "/api/projects/1/sources/4/waveform",
+          "fromReleaseMs": -659.002197265625,
+          "resourceType": "Fetch",
+          "initiator": "script",
+          "status": 200,
+          "worker": true,
+          "bytes": 2193
+        }
+      ],
+      "newDuring": [],
+      "afterRelease": [
+        {
+          "id": "50603.139",
+          "pathname": "/files/proxy/2_480.mp4",
+          "range": "bytes=0-",
+          "fromReleaseMs": 14.225830078125,
+          "resourceType": "Media",
+          "initiator": "other",
+          "status": 206,
+          "worker": true,
+          "cancelled": true,
+          "target": true,
+          "broughtFinalPacket": false
+        },
+        {
+          "id": "50603.141",
+          "pathname": "/files/proxy/2_480.mp4",
+          "range": "bytes=2064384-",
+          "fromReleaseMs": 634.080810546875,
+          "resourceType": "Media",
+          "initiator": "other",
+          "status": 206,
+          "worker": true,
+          "cancelled": true,
+          "target": true,
+          "broughtFinalPacket": true
+        }
+      ],
+      "appOperations": [],
+      "activeChanges": [],
+      "finalFrameMs": 1396.5,
+      "firstUpdateWaiting": true,
+      "finalFramePacket": {
+        "pts_time": "19.200000",
+        "size": "3850",
+        "pos": "2122558",
+        "flags": "___"
+      }
+    },
+    {
+      "name": "midline-same",
+      "result": "NO HELD REQUEST",
+      "problems": [],
+      "old": {
+        "element": 9,
+        "generation": 1,
+        "current": "http://127.0.0.1:4292/files/proxy/3_480.mp4",
+        "assigned": "http://127.0.0.1:4292/files/proxy/3_480.mp4",
+        "attached": true
+      },
+      "release": {
+        "element": 9,
+        "generation": 1,
+        "current": "http://127.0.0.1:4292/files/proxy/3_480.mp4",
+        "assigned": "http://127.0.0.1:4292/files/proxy/3_480.mp4",
+        "attached": true
+      },
+      "hasDirectionChange": false,
+      "maxHookMs": 0.09999999776482582,
+      "durationMs": 287.199951171875,
+      "inFlight": [
+        {
+          "id": "50603.166",
+          "pathname": "/files/proxy/1_480.mp4",
+          "range": "bytes=425984-",
+          "fromReleaseMs": -1721.69091796875,
+          "resourceType": "Media",
+          "initiator": "other",
+          "status": 206,
+          "worker": true,
+          "cancelled": true,
+          "bytes": 37972
+        },
+        {
+          "id": "50603.168",
+          "pathname": "/files/proxy/3_480.mp4",
+          "range": "bytes=491520-",
+          "fromReleaseMs": -1073.3349609375,
+          "resourceType": "Media",
+          "initiator": "other",
+          "status": 206,
+          "worker": true,
+          "cancelled": true,
+          "bytes": 37500
+        },
+        {
+          "id": "50603.172",
+          "pathname": "/api/projects/1/sources/1/waveform",
+          "fromReleaseMs": -370.666015625,
+          "resourceType": "Fetch",
+          "initiator": "script",
+          "status": 200,
+          "worker": true,
+          "bytes": 2191
+        },
+        {
+          "id": "50603.173",
+          "pathname": "/api/projects/1/sources/2/waveform",
+          "fromReleaseMs": -370.26904296875,
+          "resourceType": "Fetch",
+          "initiator": "script",
+          "status": 200,
+          "worker": true,
+          "bytes": 2199
+        },
+        {
+          "id": "50603.174",
+          "pathname": "/api/projects/1/sources/3/waveform",
+          "fromReleaseMs": -369.9638671875,
+          "resourceType": "Fetch",
+          "initiator": "script",
+          "status": 200,
+          "worker": true,
+          "bytes": 2196
+        }
+      ],
+      "newDuring": [],
+      "afterRelease": [
+        {
+          "id": "50603.182",
+          "pathname": "/files/proxy/3_480.mp4",
+          "range": "bytes=1179648-",
+          "fromReleaseMs": 15.05908203125,
+          "resourceType": "Media",
+          "initiator": "other",
+          "status": 206,
+          "worker": true,
+          "cancelled": true,
+          "target": true,
+          "broughtFinalPacket": true
+        }
+      ],
+      "appOperations": [],
+      "activeChanges": [],
+      "finalFrameMs": 801.300048828125,
+      "firstUpdateWaiting": true,
+      "finalFramePacket": {
+        "pts_time": "11.000000",
+        "size": "2284",
+        "pos": "1229685",
+        "flags": "___"
+      }
+    },
+    {
+      "name": "midline-cross",
+      "result": "HELD REQUEST",
+      "problems": [],
+      "old": {
+        "element": 10,
+        "generation": 1,
+        "current": "http://127.0.0.1:4292/files/proxy/1_480.mp4",
+        "assigned": "http://127.0.0.1:4292/files/proxy/1_480.mp4",
+        "attached": true
+      },
+      "release": {
+        "element": 11,
+        "generation": 1,
+        "current": "http://127.0.0.1:4292/files/proxy/2_480.mp4",
+        "assigned": "http://127.0.0.1:4292/files/proxy/2_480.mp4",
+        "attached": true
+      },
+      "hasDirectionChange": false,
+      "maxHookMs": 0,
+      "durationMs": 706,
+      "inFlight": [
+        {
+          "id": "50603.205",
+          "pathname": "/api/projects/1/sources/1/waveform",
+          "fromReleaseMs": -792.0478515625,
+          "resourceType": "Fetch",
+          "initiator": "script",
+          "status": 200,
+          "worker": true,
+          "bytes": 2191
+        },
+        {
+          "id": "50603.206",
+          "pathname": "/api/projects/1/sources/2/waveform",
+          "fromReleaseMs": -791.559814453125,
+          "resourceType": "Fetch",
+          "initiator": "script",
+          "status": 200,
+          "worker": true,
+          "bytes": 2199
+        },
+        {
+          "id": "50603.207",
+          "pathname": "/api/projects/1/sources/3/waveform",
+          "fromReleaseMs": -791.305908203125,
+          "resourceType": "Fetch",
+          "initiator": "script",
+          "status": 200,
+          "worker": true,
+          "bytes": 2196
+        },
+        {
+          "id": "50603.209",
+          "pathname": "/api/projects/1/sources/4/waveform",
+          "fromReleaseMs": -790.72998046875,
+          "resourceType": "Fetch",
+          "initiator": "script",
+          "status": 200,
+          "worker": true,
+          "bytes": 2193
+        }
+      ],
+      "newDuring": [
+        {
+          "id": "50603.215",
+          "pathname": "/files/proxy/2_480.mp4",
+          "range": "bytes=0-",
+          "fromReleaseMs": -687.3828125,
+          "resourceType": "Media",
+          "initiator": "other",
+          "status": 206,
+          "worker": true,
+          "cancelled": true,
+          "result": "APP SOURCE CHANGE",
+          "change": {
+            "activation": {
+              "at": 1795999850296.7,
+              "kind": "app",
+              "type": "active",
+              "owner": {
+                "element": 11,
+                "generation": 0,
+                "current": null,
+                "assigned": "http://127.0.0.1:4292/files/proxy/2_480.mp4",
+                "attached": true
+              },
+              "costMs": 0
+            },
+            "update": {
+              "at": 1795999850296.7,
+              "kind": "app",
+              "type": "insert",
+              "owner": {
+                "element": 11,
+                "generation": 0,
+                "current": null,
+                "assigned": "http://127.0.0.1:4292/files/proxy/2_480.mp4",
+                "attached": true
+              },
+              "costMs": 0
+            },
+            "native": {
+              "at": 1795999850299.5999,
+              "kind": "native",
+              "type": "loadstart",
+              "owner": {
+                "element": 11,
+                "generation": 1,
+                "current": "http://127.0.0.1:4292/files/proxy/2_480.mp4",
+                "assigned": "http://127.0.0.1:4292/files/proxy/2_480.mp4",
+                "attached": true
+              },
+              "mediaTime": 0,
+              "ready": 0,
+              "costMs": 0
+            }
+          }
+        }
+      ],
+      "afterRelease": [
+        {
+          "id": "50603.219",
+          "pathname": "/files/proxy/2_480.mp4",
+          "range": "bytes=557056-",
+          "fromReleaseMs": 10.65625,
+          "resourceType": "Media",
+          "initiator": "other",
+          "status": 206,
+          "worker": true,
+          "cancelled": true,
+          "target": true,
+          "broughtFinalPacket": true
+        }
+      ],
+      "appOperations": [],
+      "activeChanges": [
+        {
+          "at": 1795999850296.7,
+          "kind": "app",
+          "type": "active",
+          "owner": {
+            "element": 11,
+            "generation": 0,
+            "current": null,
+            "assigned": "http://127.0.0.1:4292/files/proxy/2_480.mp4",
+            "attached": true
+          },
+          "costMs": 0
+        }
+      ],
+      "finalFrameMs": 513.900146484375,
+      "firstUpdateWaiting": true,
+      "finalFramePacket": {
+        "pts_time": "5.000000",
+        "size": "13368",
+        "pos": "557631",
+        "flags": "K__"
+      }
+    },
+    {
+      "name": "midline-reverse",
+      "result": "NO HELD REQUEST",
+      "problems": [],
+      "old": {
+        "element": 13,
+        "generation": 1,
+        "current": "http://127.0.0.1:4292/files/proxy/2_480.mp4",
+        "assigned": "http://127.0.0.1:4292/files/proxy/2_480.mp4",
+        "attached": true
+      },
+      "release": {
+        "element": 13,
+        "generation": 1,
+        "current": "http://127.0.0.1:4292/files/proxy/2_480.mp4",
+        "assigned": "http://127.0.0.1:4292/files/proxy/2_480.mp4",
+        "attached": true
+      },
+      "hasDirectionChange": true,
+      "maxHookMs": 0.10000000149011612,
+      "durationMs": 568.599853515625,
+      "inFlight": [
+        {
+          "id": "50603.242",
+          "pathname": "/files/proxy/1_480.mp4",
+          "range": "bytes=425984-",
+          "fromReleaseMs": -2222.146728515625,
+          "resourceType": "Media",
+          "initiator": "other",
+          "status": 206,
+          "worker": true,
+          "cancelled": true,
+          "bytes": 81000
+        },
+        {
+          "id": "50603.244",
+          "pathname": "/files/proxy/2_480.mp4",
+          "range": "bytes=327680-",
+          "fromReleaseMs": -1988.52490234375,
+          "resourceType": "Media",
+          "initiator": "other",
+          "status": 206,
+          "worker": true,
+          "cancelled": true,
+          "bytes": 81472
+        },
+        {
+          "id": "50603.248",
+          "pathname": "/api/projects/1/sources/1/waveform",
+          "fromReleaseMs": -803.784912109375,
+          "resourceType": "Fetch",
+          "initiator": "script",
+          "status": 200,
+          "worker": true,
+          "bytes": 2191
+        },
+        {
+          "id": "50603.249",
+          "pathname": "/api/projects/1/sources/2/waveform",
+          "fromReleaseMs": -803.137939453125,
+          "resourceType": "Fetch",
+          "initiator": "script",
+          "status": 200,
+          "worker": true,
+          "bytes": 2199
+        },
+        {
+          "id": "50603.251",
+          "pathname": "/api/projects/1/sources/3/waveform",
+          "fromReleaseMs": -802.72900390625,
+          "resourceType": "Fetch",
+          "initiator": "script",
+          "status": 200,
+          "worker": true,
+          "bytes": 2196
+        },
+        {
+          "id": "50603.252",
+          "pathname": "/api/projects/1/sources/4/waveform",
+          "fromReleaseMs": -802.111083984375,
+          "resourceType": "Fetch",
+          "initiator": "script",
+          "status": 200,
+          "worker": true,
+          "bytes": 2193
+        }
+      ],
+      "newDuring": [],
+      "afterRelease": [
+        {
+          "id": "50603.260",
+          "pathname": "/files/proxy/1_480.mp4",
+          "range": "bytes=0-",
+          "fromReleaseMs": 16.028076171875,
+          "resourceType": "Media",
+          "initiator": "other",
+          "status": 206,
+          "worker": true,
+          "cancelled": true,
+          "target": true,
+          "broughtFinalPacket": false
+        },
+        {
+          "id": "50603.262",
+          "pathname": "/files/proxy/1_480.mp4",
+          "range": "bytes=2392064-",
+          "fromReleaseMs": 587.049072265625,
+          "resourceType": "Media",
+          "initiator": "other",
+          "status": 206,
+          "worker": true,
+          "target": true,
+          "broughtFinalPacket": true
+        }
+      ],
+      "appOperations": [],
+      "activeChanges": [],
+      "finalFrameMs": 1234.199951171875,
+      "firstUpdateWaiting": true,
+      "finalFramePacket": {
+        "pts_time": "22.000000",
+        "size": "12518",
+        "pos": "2412934",
+        "flags": "K__"
+      }
+    }
+  ]
+}

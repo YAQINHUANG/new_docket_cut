@@ -1,0 +1,24 @@
+{
+  "version": "156.0.8078.79",
+  "media": {
+    "S4-long.mp4": "4c230084b6d9d5332eac40324126f4a62bcd6f2086417ed83e25253a50467845",
+    "S4-short.mp4": "15f657d33da1d4ef74f620c87d5554d0f3989d2ab67db16a36528c16785bcc7a"
+  },
+  "network": {},
+  "opens": [],
+  "scrub": [],
+  "playback": [],
+  "reverse": [],
+  "drag": [],
+  "pinch": [],
+  "errors": [
+    {
+      "stage": "prepare fixtures",
+      "stack": "locator.click: Timeout 10000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('.list-item').filter({ has: getByText('S4-long.mp4', { exact: true }) }).getByRole('button', { name: '追加到末尾' })\u001b[22m\n\n    at /workspace/new_cut_s4/web/scripts/browser-s4-performance.mjs:192:132"
+    }
+  ],
+  "assets": [
+    "/assets/index-Cr67xGJ8.js"
+  ],
+  "traffic": []
+}

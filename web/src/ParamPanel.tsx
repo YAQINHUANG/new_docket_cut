@@ -15,7 +15,7 @@ const COLOR_CONFIGS = [
 interface ParamPanelProps {
   transform: Transform;
   fitMode: string;
-  onChange: (t: Transform) => void;
+  onChange: (t: Transform, fitMode?: string) => void;
   onFitModeChange: (mode: string) => void;
   onSave: () => void;
   onCopyAttrs: () => void;
@@ -155,7 +155,6 @@ export const ParamPanel = memo(function ParamPanel({
         // v3.8 FE-V38-010: scale 下限钳制到 0.1，与手势路径 applyScale 一致，防 0/负值导致画面消失
         const clamped = field === "scale" ? Math.max(0.1, val) : val;
         onChange({ ...transform, [field]: clamped });
-        onFitModeChange("custom");
       }
     };
 
@@ -353,8 +352,7 @@ export const ParamPanel = memo(function ParamPanel({
               rotation: 0,
               flip_h: false,
               flip_v: false,
-            });
-            onFitModeChange("contain");
+            }, "contain");
           }}
         >
           重置

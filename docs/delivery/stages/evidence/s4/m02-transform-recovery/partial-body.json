@@ -1,0 +1,636 @@
+{
+  "errors": [],
+  "transport": [
+    {
+      "kind": "origin upgrade reply",
+      "project": 1,
+      "status": 101,
+      "stage": "pending import and controlled page setup"
+    },
+    {
+      "kind": "origin socket closed",
+      "project": 1,
+      "stage": "pending import and controlled page setup"
+    },
+    {
+      "kind": "origin upgrade reply",
+      "project": 1,
+      "status": 101,
+      "stage": "pending import and controlled page setup"
+    },
+    {
+      "kind": "origin socket closed",
+      "project": 1,
+      "stage": "only progress transport interrupted until bounded retries end"
+    },
+    {
+      "kind": "transport drop",
+      "project": 1,
+      "stage": "only progress transport interrupted until bounded retries end"
+    },
+    {
+      "kind": "transport drop",
+      "project": 1,
+      "stage": "only progress transport interrupted until bounded retries end"
+    },
+    {
+      "kind": "transport drop",
+      "project": 1,
+      "stage": "only progress transport interrupted until bounded retries end"
+    },
+    {
+      "kind": "transport drop",
+      "project": 1,
+      "stage": "only progress transport interrupted until bounded retries end"
+    },
+    {
+      "kind": "transport drop",
+      "project": 1,
+      "stage": "only progress transport interrupted until bounded retries end"
+    },
+    {
+      "kind": "transport drop",
+      "project": 1,
+      "stage": "only progress transport interrupted until bounded retries end"
+    },
+    {
+      "kind": "transport drop",
+      "project": 1,
+      "stage": "only progress transport interrupted until bounded retries end"
+    },
+    {
+      "kind": "transport drop",
+      "project": 1,
+      "stage": "only progress transport interrupted until bounded retries end"
+    },
+    {
+      "kind": "transport drop",
+      "project": 1,
+      "stage": "only progress transport interrupted until bounded retries end"
+    },
+    {
+      "kind": "origin upgrade reply",
+      "project": 1,
+      "status": 101,
+      "stage": "recover from the visible same-library action"
+    },
+    {
+      "kind": "origin socket closed",
+      "project": 1,
+      "stage": "brief progress interruption recovers automatically"
+    },
+    {
+      "kind": "origin upgrade reply",
+      "project": 1,
+      "status": 101,
+      "stage": "brief progress interruption recovers automatically"
+    },
+    {
+      "kind": "origin socket closed",
+      "project": 1,
+      "stage": "prepare saved clip with empty fixture history"
+    },
+    {
+      "kind": "origin upgrade reply",
+      "project": 1,
+      "status": 101,
+      "stage": "leave the source library with a pending reconnect"
+    },
+    {
+      "kind": "origin socket closed",
+      "project": 1,
+      "stage": "leave the source library with a pending reconnect"
+    },
+    {
+      "kind": "origin upgrade reply",
+      "project": 2,
+      "status": 101,
+      "stage": "changing projects isolates the mounted source library"
+    },
+    {
+      "kind": "origin socket closed",
+      "project": 2,
+      "stage": "changing projects isolates the mounted source library"
+    },
+    {
+      "kind": "origin upgrade reply",
+      "project": 1,
+      "status": 401,
+      "stage": "ordinary unauthenticated denial"
+    }
+  ],
+  "progress": {
+    "project": 1,
+    "source": 1,
+    "controller": true,
+    "browserOnlineBefore": true,
+    "observedDelays": [
+      1000,
+      2000,
+      4000,
+      8000,
+      16000,
+      30000,
+      30000,
+      30000,
+      30000,
+      30000
+    ],
+    "clockSlackMs": 2000,
+    "refusedRetries": 9,
+    "authoritativeReady": {
+      "id": 1,
+      "status": "ready"
+    },
+    "beforeRecovery": {
+      "pending": true,
+      "recoveryVisible": true,
+      "online": true,
+      "documentNavigations": 0,
+      "uploadPosts": 1
+    },
+    "recovery": {
+      "ready": true,
+      "currentMount": true,
+      "noNavigation": true,
+      "posts": {
+        "upload": 1,
+        "append": 1
+      },
+      "source": 1,
+      "clip": 1,
+      "fromWorker": true
+    }
+  },
+  "health": [
+    {
+      "stage": "pending import and controlled page setup",
+      "status": 200,
+      "fromWorker": false
+    },
+    {
+      "stage": "only progress transport interrupted until bounded retries end",
+      "status": 200,
+      "fromWorker": false
+    },
+    {
+      "stage": "only progress transport interrupted until bounded retries end",
+      "status": 200,
+      "fromWorker": false
+    },
+    {
+      "stage": "only progress transport interrupted until bounded retries end",
+      "status": 200,
+      "fromWorker": false
+    },
+    {
+      "stage": "only progress transport interrupted until bounded retries end",
+      "status": 200,
+      "fromWorker": false
+    },
+    {
+      "stage": "only progress transport interrupted until bounded retries end",
+      "status": 200,
+      "fromWorker": false
+    },
+    {
+      "stage": "only progress transport interrupted until bounded retries end",
+      "status": 200,
+      "fromWorker": false
+    },
+    {
+      "stage": "real source finishes while progress is still interrupted",
+      "status": 200,
+      "fromWorker": false
+    },
+    {
+      "stage": "prepare saved clip with empty fixture history",
+      "status": 200,
+      "fromWorker": false
+    },
+    {
+      "stage": "short reconnect with Worker",
+      "status": 200,
+      "fromWorker": false
+    },
+    {
+      "stage": "in-flight transform committed with a lost response",
+      "status": 200,
+      "fromWorker": false
+    },
+    {
+      "stage": "in-flight transform rejected before reaching the origin",
+      "status": 200,
+      "fromWorker": false
+    },
+    {
+      "stage": "leave the source library with a pending reconnect",
+      "status": 200,
+      "fromWorker": false
+    },
+    {
+      "stage": "changing projects isolates the mounted source library",
+      "status": 200,
+      "fromWorker": false
+    }
+  ],
+  "history": {
+    "withWorker": {
+      "controller": true,
+      "replyLoss": "partial body",
+      "appPosts": 1,
+      "receiptFromWorker": true,
+      "versionBefore": "1",
+      "versionAfter": "2",
+      "ordinaryGetLeftLocked": true,
+      "aspect": "16:9",
+      "receipt": "applied",
+      "basePath": "/api/projects/2",
+      "writes": 1,
+      "readDrops": 5,
+      "allowReceipt": true,
+      "status": 200
+    },
+    "withoutWorker": {
+      "controller": false,
+      "replyLoss": "partial body",
+      "appPosts": 1,
+      "receiptFromWorker": false,
+      "versionBefore": "1",
+      "versionAfter": "2",
+      "ordinaryGetLeftLocked": true,
+      "aspect": "16:9",
+      "receipt": "applied",
+      "basePath": "/api/projects/3",
+      "writes": 1,
+      "readDrops": 5,
+      "allowReceipt": true,
+      "status": 200
+    }
+  },
+  "artifacts": {
+    "server": "56f5aefd77b723a27f063255be9068f28ac6500575dd199922c83612c4dfea11",
+    "index": "462dd082bc5d85110bd34a16b0d7bc88b58431c51ddfbe5ded8b26c9de3479ae",
+    "worker": "659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af",
+    "fixture": "87ba11bd5e502a49e3b985e376ee45f9db13791662d07ee9b2eb821411bae8e6"
+  },
+  "chromium": "156.0.8078.79",
+  "shortProgress": {
+    "automatic": true,
+    "controller": true
+  },
+  "shortOffline": {
+    "withWorker": {
+      "controller": true,
+      "waitedMs": 2300,
+      "readOnly": true,
+      "duration": "1.25",
+      "appWrites": [],
+      "upstreamWrites": [],
+      "undoEnabled": false,
+      "redoEnabled": false,
+      "serverBefore": {
+        "version": "1",
+        "undo": false,
+        "redo": false,
+        "clips": [
+          {
+            "id": 1,
+            "project_id": 1,
+            "source_id": 1,
+            "in_frame": 0,
+            "out_frame": 1500,
+            "sort_order": 0,
+            "tx": 0,
+            "ty": 0,
+            "scale": 1,
+            "rotation": 0,
+            "fit_mode": "contain",
+            "flip_h": false,
+            "flip_v": false,
+            "group_id": 0,
+            "frame_fps": 25,
+            "speed": 1,
+            "volume": 1,
+            "muted": false,
+            "brightness": 0,
+            "contrast": 1,
+            "saturation": 1,
+            "temperature": 0,
+            "tint": 0,
+            "fade_in_sec": 0,
+            "fade_out_sec": 0,
+            "reverse": false
+          }
+        ]
+      },
+      "serverAfter": {
+        "version": "1",
+        "undo": false,
+        "redo": false,
+        "clips": [
+          {
+            "id": 1,
+            "project_id": 1,
+            "source_id": 1,
+            "in_frame": 0,
+            "out_frame": 1500,
+            "sort_order": 0,
+            "tx": 0,
+            "ty": 0,
+            "scale": 1,
+            "rotation": 0,
+            "fit_mode": "contain",
+            "flip_h": false,
+            "flip_v": false,
+            "group_id": 0,
+            "frame_fps": 25,
+            "speed": 1,
+            "volume": 1,
+            "muted": false,
+            "brightness": 0,
+            "contrast": 1,
+            "saturation": 1,
+            "temperature": 0,
+            "tint": 0,
+            "fade_in_sec": 0,
+            "fade_out_sec": 0,
+            "reverse": false
+          }
+        ]
+      },
+      "dbBefore": {
+        "version": 1,
+        "epoch": 0,
+        "clips": [
+          [
+            1,
+            0,
+            0,
+            1,
+            0,
+            "contain",
+            0,
+            0,
+            0
+          ]
+        ],
+        "undo": 0,
+        "redo": 0
+      },
+      "dbAfter": {
+        "version": 1,
+        "epoch": 0,
+        "clips": [
+          [
+            1,
+            0,
+            0,
+            1,
+            0,
+            "contain",
+            0,
+            0,
+            0
+          ]
+        ],
+        "undo": 0,
+        "redo": 0
+      }
+    },
+    "withoutWorker": {
+      "controller": false,
+      "waitedMs": 2300,
+      "readOnly": true,
+      "duration": "1.25",
+      "appWrites": [],
+      "upstreamWrites": [],
+      "undoEnabled": false,
+      "redoEnabled": false,
+      "serverBefore": {
+        "version": "5",
+        "undo": false,
+        "redo": false,
+        "clips": [
+          {
+            "id": 1,
+            "project_id": 1,
+            "source_id": 1,
+            "in_frame": 0,
+            "out_frame": 1500,
+            "sort_order": 0,
+            "tx": 0.55,
+            "ty": 0,
+            "scale": 1,
+            "rotation": 0,
+            "fit_mode": "custom",
+            "flip_h": false,
+            "flip_v": false,
+            "group_id": 0,
+            "frame_fps": 25,
+            "speed": 1,
+            "volume": 1,
+            "muted": false,
+            "brightness": 0,
+            "contrast": 1,
+            "saturation": 1,
+            "temperature": 0,
+            "tint": 0,
+            "fade_in_sec": 0,
+            "fade_out_sec": 0,
+            "reverse": false
+          }
+        ]
+      },
+      "serverAfter": {
+        "version": "5",
+        "undo": false,
+        "redo": false,
+        "clips": [
+          {
+            "id": 1,
+            "project_id": 1,
+            "source_id": 1,
+            "in_frame": 0,
+            "out_frame": 1500,
+            "sort_order": 0,
+            "tx": 0.55,
+            "ty": 0,
+            "scale": 1,
+            "rotation": 0,
+            "fit_mode": "custom",
+            "flip_h": false,
+            "flip_v": false,
+            "group_id": 0,
+            "frame_fps": 25,
+            "speed": 1,
+            "volume": 1,
+            "muted": false,
+            "brightness": 0,
+            "contrast": 1,
+            "saturation": 1,
+            "temperature": 0,
+            "tint": 0,
+            "fade_in_sec": 0,
+            "fade_out_sec": 0,
+            "reverse": false
+          }
+        ]
+      },
+      "dbBefore": {
+        "version": 5,
+        "epoch": 1,
+        "clips": [
+          [
+            1,
+            0.55,
+            0,
+            1,
+            0,
+            "custom",
+            0,
+            0,
+            0
+          ]
+        ],
+        "undo": 0,
+        "redo": 0
+      },
+      "dbAfter": {
+        "version": 5,
+        "epoch": 1,
+        "clips": [
+          [
+            1,
+            0.55,
+            0,
+            1,
+            0,
+            "custom",
+            0,
+            0,
+            0
+          ]
+        ],
+        "undo": 0,
+        "redo": 0
+      }
+    }
+  },
+  "transform": {
+    "roundTrip": {
+      "appPatches": 0,
+      "upstreamPatches": 0,
+      "version": 1
+    },
+    "online": {
+      "saved": 0.25,
+      "undone": 0,
+      "appPatches": 1,
+      "upstreamPatches": 1,
+      "versions": [
+        1,
+        2,
+        3
+      ]
+    },
+    "lostReceipt": {
+      "value": 0.4,
+      "versions": [
+        3,
+        4,
+        4
+      ],
+      "proxyRejected": 0,
+      "appPatches": [
+        {
+          "method": "PATCH",
+          "path": "/api/projects/1/clips/1/transform",
+          "at": 28363,
+          "body": {
+            "tx": 0.4,
+            "ty": 0,
+            "scale": 1,
+            "rotation": 0,
+            "flip_h": false,
+            "flip_v": false,
+            "fit_mode": "custom"
+          }
+        }
+      ],
+      "upstreamPatches": [
+        {
+          "method": "PATCH",
+          "path": "/api/projects/1/clips/1/transform",
+          "status": 200,
+          "at": 28365
+        }
+      ]
+    },
+    "notApplied": {
+      "value": 0.55,
+      "versions": [
+        4,
+        4,
+        5
+      ],
+      "proxyRejected": 1,
+      "appPatches": [
+        {
+          "method": "PATCH",
+          "path": "/api/projects/1/clips/1/transform",
+          "at": 30846,
+          "body": {
+            "tx": 0.55,
+            "ty": 0,
+            "scale": 1,
+            "rotation": 0,
+            "flip_h": false,
+            "flip_v": false,
+            "fit_mode": "custom"
+          }
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/projects/1/clips/1/transform",
+          "at": 31718,
+          "body": {
+            "tx": 0.55,
+            "ty": 0,
+            "scale": 1,
+            "rotation": 0,
+            "flip_h": false,
+            "flip_v": false,
+            "fit_mode": "custom"
+          }
+        }
+      ],
+      "upstreamPatches": [
+        {
+          "method": "PATCH",
+          "path": "/api/projects/1/clips/1/transform",
+          "status": 200,
+          "at": 31722
+        }
+      ]
+    },
+    "projectSwitch": {
+      "oldProject": 1,
+      "newProject": 2,
+      "unchangedVersion": 5,
+      "oldProjectAppPatchesAfterLeaving": 0,
+      "oldProjectUpstreamPatchesAfterLeaving": 0
+    }
+  },
+  "leaveAndSwitch": {
+    "noOldRetry": true,
+    "oldProject": 1,
+    "otherProject": 2,
+    "otherEmpty": true
+  },
+  "auth": {
+    "http": 401,
+    "progressHandshake": 401,
+    "browserClose": 1006
+  }
+}

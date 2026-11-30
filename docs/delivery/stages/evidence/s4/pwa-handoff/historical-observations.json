@@ -1,0 +1,32 @@
+{
+  "upgrade-attempt": {
+    "sha256": "6a27f3da9bade6c457db78e64525b48025d0c8abde682f839d081086eee131dc",
+    "navigationTimeout": true,
+    "oldWarmResponsesDuringUpdate": {
+      "404": 1
+    }
+  },
+  "upgrade-retry": {
+    "sha256": "cbe2da35de35eedfd2b44585763266ae22d0c14b19401576fa52b5fc69901bb3",
+    "navigationTimeout": false,
+    "oldWarmResponsesDuringUpdate": {
+      "404": 1,
+      "200": 1
+    }
+  },
+  "final/ready-upgrade": {
+    "sha256": "49ba90842d0ca2a902ed2952503f06fecc1ae83349f5f43d4a3d020b93386c77",
+    "navigationTimeout": true,
+    "oldWarmResponsesDuringUpdate": {
+      "404": 1
+    }
+  },
+  "final/ready-upgrade-retry": {
+    "sha256": "6c4cad3dadd133ebf608abb08b4563a6f5c3b977dd5daa7eecaf10147a528bfc",
+    "navigationTimeout": false,
+    "oldWarmResponsesDuringUpdate": {
+      "404": 1,
+      "200": 1
+    }
+  }
+}

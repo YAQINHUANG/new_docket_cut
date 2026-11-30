@@ -29,6 +29,11 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
   const [loading, setLoading] = useState(true);
   // P1-5 v3.6: 错误态——listSources 失败时展示提示+重试按钮，不再静默吞错让用户看到永远转圈
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [progress, setProgress] = useState({ projectId, reconnect: 0, exhausted: false });
+  if (progress.projectId !== projectId) {
+    setProgress({ projectId, reconnect: 0, exhausted: false });
+  }
+  const { reconnect, exhausted } = progress;
 
   const reqIdRef = useRef(0);
   const mountedRef = useRef(true);
@@ -81,13 +86,23 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
     }, () => {
       // WS 重连后补偿刷新，追回断连期间错过的终态消息
       scheduleRefresh();
+    }, undefined, reconnect > 0, () => {
+      setProgress(current => current.projectId === projectId && current.reconnect === reconnect
+        ? { ...current, exhausted: true } : current);
     });
     return () => {
       disconnect();
       if (wsThrottleRef.current !== null) { clearTimeout(wsThrottleRef.current); wsThrottleRef.current = null; }
       wsPendingRef.current = false;
     };
-  }, [projectId, scheduleRefresh]);
+  }, [projectId, reconnect, scheduleRefresh]);
+
+  function restoreProgress() {
+    if (!online || !exhausted) return;
+    setProgress({ projectId, reconnect: reconnect + 1, exhausted: false });
+    // HTTP 可能已恢复，而进度通道仍在重试。先读取服务端状态，连接成功后再补偿一次。
+    void refresh();
+  }
 
   const codecs = useMemo(() => [...new Set(sources.map((s) => s.codec).filter((c): c is string => !!c))], [sources]);
   const filtered = useMemo(
@@ -140,6 +155,12 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
         <div style={{ color: "var(--color-viz-warning-text)", fontSize: 12 }}>
           <p style={{ margin: "4px 0" }}>{loadError}</p>
           <button onClick={() => { setLoading(true); setLoadError(null); refresh(); }} style={{ fontSize: 12, minHeight: "var(--toolbar-min-h)", padding: "4px 10px" }}>重试</button>
+        </div>
+      )}
+      {exhausted && (
+        <div style={{ color: "var(--color-viz-warning-text)", fontSize: 12 }}>
+          <p role="status" style={{ margin: "4px 0" }}>素材进度连接已停止，列表可能未更新。</p>
+          <button type="button" disabled={!online} onClick={restoreProgress} style={{ fontSize: 12, minHeight: "var(--toolbar-min-h)", padding: "4px 10px" }}>恢复素材进度</button>
         </div>
       )}
       {!loading && !loadError && filtered.length === 0 && <p style={{ color: "var(--color-text-muted)" }}>暂无素材</p>}
