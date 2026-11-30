@@ -31,6 +31,7 @@ const SourceBrowser = lazy(() => import("./SourceBrowser").then(m => ({ default:
 const SourceLibrary = lazy(() => import("./SourceLibrary").then(m => ({ default: m.SourceLibrary })));
 import { Timeline } from "./Timeline";
 import { useLowBandwidth } from "./useLowBandwidth";
+import { PreviewQualitySetting } from "./PreviewQualitySetting";
 import { ClipToolbar } from "./ClipToolbar";
 import { GroupToolbar } from "./GroupToolbar";
 import { AISuggestionBubble } from "./AISuggestionBubble";
@@ -2526,6 +2527,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         <div className="row" style={{ minHeight: "auto", padding: "2px 0", alignItems: "center" }}>
           <button onClick={onBack} style={{ fontSize: 12, padding: "2px 6px", minHeight: "var(--toolbar-min-h)", minWidth: 44 }}>← 项目</button>
           <h3 style={{ fontSize: 16, margin: 0 }}>编辑器</h3>
+          <details className="preview-settings">
+            <summary>预览设置</summary>
+            <PreviewQualitySetting />
+          </details>
           {/* AI 建议按钮移到标题行（原预览区灯泡图标，用户反馈遮挡画面）
               始终渲染保持入口可见性，离线/无片段/已有建议时 disabled+opacity 提示
               loading 态保持💡图标避免文字撑爆标题行布局 */}

@@ -6,6 +6,7 @@ import { ProjectsPage } from "./ProjectsPage";
 import { EditorPage } from "./EditorPage";
 import { SettingsPanel } from "./SettingsPanel";
 import { isNativePlatform } from "./native";
+import { useLowBandwidth } from "./useLowBandwidth";
 
 export default function App() {
   if (globalThis.isSecureContext) return <AppContent />;
@@ -24,6 +25,7 @@ function AppContent() {
   // v5.6 P1-FE-2: 网络错误不误判为未登录
   const [bootError, setBootError] = useState(false);
   const [bootRetry, setBootRetry] = useState(0);
+  useLowBandwidth(authed === true && !bootError);
   const nativeNeedsBackend = isNativePlatform() && !isApiBaseConfigured();
 
   useEffect(() => {

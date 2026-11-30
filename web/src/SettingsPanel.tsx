@@ -2,6 +2,7 @@ import { useState, memo } from "react";
 import { setApiBase } from "./api";
 import { isNativePlatform, setNativePref, removeNativePref } from "./native";
 import { useTheme, type ThemePref } from "./theme";
+import { PreviewQualitySetting } from "./PreviewQualitySetting";
 
 // 后端地址设置面板（v1.5 切片51）
 // 用于 L-11 原生壳跨域场景：用户配置后端 base URL 后，所有 fetch/WS/媒体 URL 拼接该地址
@@ -113,6 +114,7 @@ function SettingsPanelBase() {
       {/* v5.33 主题切换 */}
       <h3 style={{ margin: "8px 0 0", fontSize: 14 }}>主题</h3>
       <ThemeToggle />
+      <PreviewQualitySetting />
     </div>
   );
 }

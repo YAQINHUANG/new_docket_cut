@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -42,5 +43,25 @@ func TestProjectConflictRedactsSession(t *testing.T) {
 	}
 	if err := json.Unmarshal(data, &conflict); err != nil || conflict.Holder != "另一台设备" || conflict.StartedAt.IsZero() {
 		t.Fatalf("missing user-facing occupancy information (%v)", err)
+	}
+}
+
+func TestPreviewNetworkSampleRequiresLoginAndBypassesCache(t *testing.T) {
+	srv, _ := historyTestServer(t)
+	endpoint := srv.URL + "/api/preview-network-sample"
+	status, _ := historyRequest(t, srv.Client(), http.MethodGet, endpoint, "")
+	if status != http.StatusUnauthorized {
+		t.Fatalf("anonymous speed sample status %d", status)
+	}
+	client := historyTestClient(t, srv)
+	res, err := client.Get(endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	if err != nil || res.StatusCode != http.StatusOK || len(body) != 64*1024 ||
+		!strings.Contains(res.Header.Get("Cache-Control"), "no-store") {
+		t.Fatalf("speed sample status=%d bytes=%d cache=%q (%v)", res.StatusCode, len(body), res.Header.Get("Cache-Control"), err)
 	}
 }

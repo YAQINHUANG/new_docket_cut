@@ -2,6 +2,7 @@ import { render, screen, fireEvent, waitFor, act } from "@testing-library/react"
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { memo, useState } from "react";
 import { apiUrl, undo as apiUndo, redo as apiRedo } from "./api";
+import { isWeakNasLink, setPreviewQuality } from "./useLowBandwidth";
 import type { Clip, HistoryIntent, HistoryState } from "./api";
 
 // 用 vi.hoisted 声明可在 vi.mock factory 中引用的可配置 mock
@@ -3866,7 +3867,7 @@ describe("EditorPage D16 对抗性回归 (v3.4)", () => {
 
 describe("EditorPage F5 统一弱网与滚动状态", () => {
   beforeEach(() => resetMocks());
-  afterEach(() => { Reflect.deleteProperty(navigator, "connection"); });
+  afterEach(() => { localStorage.removeItem("docket.previewQuality"); });
 
   it("冷打开只结束当前项目的读取等待，包括当前读取失败", async () => {
     let rejectOld!: (error: Error) => void;
@@ -3890,8 +3891,7 @@ describe("EditorPage F5 统一弱网与滚动状态", () => {
   it.each(["first preview", "faster connection"])(
     "publishes the weak-link editor before fetching markers, releasing them on %s",
     async (condition) => {
-      const connection = Object.assign(new EventTarget(), { effectiveType: "3g", rtt: 260 });
-      Object.defineProperty(navigator, "connection", { configurable: true, value: connection });
+      setPreviewQuality("smooth");
       mockTotalSec.mockReturnValue(6);
       mockListClips.mockReset().mockResolvedValue({ clips: [TEST_CLIP], aspect_ratio: "16:9" });
       render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -3901,8 +3901,7 @@ describe("EditorPage F5 统一弱网与滚动状态", () => {
         if (condition === "first preview") {
           (previewPropsHolder.current!.onPreviewReady as () => void)();
         } else {
-          Object.assign(connection, { effectiveType: "4g", rtt: 50 });
-          connection.dispatchEvent(new Event("change"));
+          setPreviewQuality("clear");
         }
       });
       await waitFor(() => expect(mockListMarkers).toHaveBeenCalledTimes(1));
@@ -3910,8 +3909,7 @@ describe("EditorPage F5 统一弱网与滚动状态", () => {
   );
 
   it("预览进度条请求门控复用弱网时间线策略，兼容独立的时间线手势", async () => {
-    const connection = Object.assign(new EventTarget(), { effectiveType: "3g", rtt: 260 });
-    Object.defineProperty(navigator, "connection", { configurable: true, value: connection });
+    setPreviewQuality("smooth");
     mockTotalSec.mockReturnValue(6);
     mockListClips.mockReset().mockResolvedValue({ clips: [TEST_CLIP], aspect_ratio: "16:9" });
     render(<EditorPage projectId={1} onBack={() => {}} />);
@@ -3933,25 +3931,20 @@ describe("EditorPage F5 统一弱网与滚动状态", () => {
     act(() => progress(true));
     expectGates(true, false);
     act(() => {
-      Object.assign(connection, { effectiveType: "4g", rtt: 50 });
-      connection.dispatchEvent(new Event("change"));
+      setPreviewQuality("clear");
     });
     expectGates(true, false);
     act(() => progress(false));
     expectGates(false, false);
     act(() => {
-      Object.assign(connection, { effectiveType: "3g", rtt: 260 });
-      connection.dispatchEvent(new Event("change"));
+      setPreviewQuality("smooth");
     });
     expectGates(false, false);
   });
 
   it("弱网下优先加载预览并延迟活动手势的媒体请求，松手后恢复", async () => {
     mockTotalSec.mockReturnValue(6);
-    const connection = Object.assign(new EventTarget(), { effectiveType: "4g", rtt: 50 });
-    Object.defineProperty(navigator, "connection", { configurable: true, value: connection });
-    const subscribe = vi.spyOn(connection, "addEventListener");
-    const unsubscribe = vi.spyOn(connection, "removeEventListener");
+    setPreviewQuality("clear");
     const view = render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(previewPropsHolder.current).toBeTruthy());
     const scroll = (active: boolean) => (timelinePropsHolder.current!.onScrubbingChange as (value: boolean) => void)(active);
@@ -3960,7 +3953,7 @@ describe("EditorPage F5 统一弱网与滚动状态", () => {
       expect(timelinePropsHolder.current!.deferMediaRequests).toBe(deferred);
       expect(previewPropsHolder.current!.deferMediaRequests).toBe(deferred);
     };
-    act(() => { Object.assign(connection, { effectiveType: "3g" }); connection.dispatchEvent(new Event("change")); });
+    act(() => setPreviewQuality("smooth"));
     expect(timelinePropsHolder.current!.deferMediaRequests).toBe(true);
     expect(previewPropsHolder.current!.deferMediaRequests).toBe(false);
     act(() => (previewPropsHolder.current!.onPreviewReady as () => void)());
@@ -3969,17 +3962,15 @@ describe("EditorPage F5 统一弱网与滚动状态", () => {
     act(() => scroll(true));
     expect(previewPropsHolder.current!.playing).toBe(false);
     expectDeferred(true);
-    for (const [effectiveType, rtt, downlink, deferred] of [["2g", 0, 3, true], ["3g", 0, 3, true],
-      ["4g", 100, 1.3, false], ["4g", 250, 2.1, true], ["4g", 300, 2.6, true], ["4g", 300, 3.1, false], ["4g", 500, 10, false], ["4g", 501, 10, true]] as const) {
-      act(() => { Object.assign(connection, { effectiveType, rtt, downlink }); connection.dispatchEvent(new Event("change")); });
+    for (const [latency, mbps, deferred] of [[100, 0.3, true], [300, 1, true],
+      [100, 3, false], [250, 2.1, true], [300, 2.6, true], [300, 3.1, false], [500, 10, false], [501, 10, true]] as const) {
+      act(() => setPreviewQuality(isWeakNasLink(latency, mbps) ? "smooth" : "clear"));
       expectDeferred(deferred);
       expect(previewPropsHolder.current!.lowBandwidth).toBe(deferred);
     }
     act(() => scroll(false));
     expectDeferred(false);
-    expect(subscribe.mock.calls.filter(call => call[0] === "change")).toHaveLength(1);
     view.unmount();
-    expect(unsubscribe).toHaveBeenCalledWith("change", expect.any(Function));
   });
 });
 

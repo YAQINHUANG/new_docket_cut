@@ -3,6 +3,7 @@ package api
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -778,6 +779,7 @@ func (s *server) registerRoutes(r *gin.Engine) {
 	authed.GET("/media-roots", s.mediaRootsHandler)
 	authed.GET("/projects/:id/export/check", s.exportCheckHandler)
 	authed.GET("/probe-file", s.probeFileHandler)
+	authed.GET("/preview-network-sample", s.previewNetworkSampleHandler)
 	// 预览未导入的文件：复用 pathAllowed 校验防路径穿越，c.File 支持 Range 请求
 	authed.GET("/preview-file", s.previewFileHandler)
 	authed.GET("/file-frame", s.fileFrameHandler)
@@ -5444,6 +5446,17 @@ func (s *server) deleteHandler(c *gin.Context) {
 	}
 	s.logActionSnapshot(c, pid, "delete", cid, "", clipsSnapshotJSON(before), clipsSnapshotJSON(clips))
 	c.JSON(200, gin.H{"clips": clips})
+}
+
+var previewNetworkSample = sync.OnceValue(func() []byte {
+	payload := make([]byte, 64*1024)
+	_, _ = rand.Read(payload)
+	return payload
+})
+
+func (s *server) previewNetworkSampleHandler(c *gin.Context) {
+	c.Header("Cache-Control", "no-store, no-transform")
+	c.Data(http.StatusOK, "application/octet-stream", previewNetworkSample())
 }
 
 // healthHandler 返回服务健康状态。

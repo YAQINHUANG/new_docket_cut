@@ -1,6 +1,7 @@
-import { render, fireEvent, screen, act } from "@testing-library/react";
+import { render, fireEvent, screen, act, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { PreviewPlayer } from "./PreviewPlayer";
+import { setPreviewQuality } from "./useLowBandwidth";
 import { _resetApiBaseForTest, setApiBase } from "./api";
 
 describe("PreviewPlayer", () => {
@@ -458,29 +459,10 @@ describe("PreviewPlayer 弱网降级 (F-02)", () => {
     onSpeedChange: vi.fn(),
   };
 
-  // 辅助：mock navigator.connection
-  function setConnection(conn: { effectiveType: string; rtt: number } | null) {
-    const nav = navigator as unknown as { connection?: unknown };
-    if (conn === null) {
-      delete nav.connection;
-      return;
-    }
-    Object.defineProperty(nav, "connection", {
-      value: {
-        effectiveType: conn.effectiveType,
-        rtt: conn.rtt,
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-      },
-      configurable: true,
-      writable: true,
-    });
-  }
-
   afterEach(() => {
-    // 清理 mock，避免污染其他测试
-    const nav = navigator as unknown as { connection?: unknown };
-    delete nav.connection;
+    localStorage.removeItem("docket.previewQuality");
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("reuses only the previously loaded weak proxy and conceals its old frame until the new seek", () => {
@@ -661,8 +643,8 @@ describe("PreviewPlayer 弱网降级 (F-02)", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("effectiveType=2g 时使用 480p 代理 URL", () => {
-    setConnection({ effectiveType: "2g", rtt: 0 });
+  it("流畅优先使用 480p 代理 URL", () => {
+    setPreviewQuality("smooth");
     const { container } = render(<PreviewPlayer {...f02Base} />);
     const video = container.querySelector("video") as HTMLVideoElement;
     expect(video).toBeTruthy();
@@ -685,31 +667,35 @@ describe("PreviewPlayer 弱网降级 (F-02)", () => {
     }
   });
 
-  it("effectiveType=4g 时使用 720p 代理 URL", () => {
-    setConnection({ effectiveType: "4g", rtt: 50 });
+  it("清晰优先使用 720p 代理 URL", () => {
+    setPreviewQuality("clear");
     const { container } = render(<PreviewPlayer {...f02Base} />);
     const video = container.querySelector("video") as HTMLVideoElement;
     expect(video).toBeTruthy();
     expect(video.getAttribute("src")).toBe("/files/proxy/10.mp4");
   });
 
-  it("无 navigator.connection 时默认 720p 代理", () => {
-    setConnection(null);
+  it("尚无测速结果时默认 720p 代理", () => {
     const { container } = render(<PreviewPlayer {...f02Base} />);
     const video = container.querySelector("video") as HTMLVideoElement;
     expect(video).toBeTruthy();
     expect(video.getAttribute("src")).toBe("/files/proxy/10.mp4");
   });
 
-  it("rtt>500 时使用 480p 代理 URL（即便 effectiveType=4g）", () => {
-    setConnection({ effectiveType: "4g", rtt: 800 });
+  it("NAS 响应超过 500ms 时自动使用 480p", async () => {
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      now += 800;
+      return new Response(new Uint8Array(64 * 1024));
+    }));
     const { container } = render(<PreviewPlayer {...f02Base} />);
     const video = container.querySelector("video") as HTMLVideoElement;
-    expect(video.getAttribute("src")).toBe("/files/proxy/10_480.mp4");
+    await waitFor(() => expect(video.getAttribute("src")).toBe("/files/proxy/10_480.mp4"));
   });
 
   it("source 无 proxy480 时即便弱网也回退 720p", () => {
-    setConnection({ effectiveType: "2g", rtt: 0 });
+    setPreviewQuality("smooth");
     const sourcesNo480 = [
       { id: 10, status: "ready", proxy_path: "/proxy/10.mp4", duration_sec: 3, path: "/src/10.mp4", fps: 30 },
     ];
@@ -719,7 +705,7 @@ describe("PreviewPlayer 弱网降级 (F-02)", () => {
   });
 
   it("弱网时 UI 显示 480p 档位标签", () => {
-    setConnection({ effectiveType: "2g", rtt: 0 });
+    setPreviewQuality("smooth");
     render(<PreviewPlayer {...f02Base} />);
     expect(screen.getByText(/480p/i)).toBeTruthy();
   });

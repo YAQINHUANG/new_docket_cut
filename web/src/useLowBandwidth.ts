@@ -1,27 +1,115 @@
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
+import { apiUrl, requestDeadline } from "./api";
 
-type Connection = EventTarget & { effectiveType?: string; rtt?: number; downlink?: number; saveData?: boolean };
-const connectionOf = () => (navigator as Navigator & { connection?: Connection }).connection;
-const isSlow = (connection?: Connection) => {
-  const link = connection?.downlink;
-  const rtt = connection?.rtt ?? 0;
-  return connection?.saveData === true
-    || ["slow-2g", "2g", "3g"].includes(connection?.effectiveType ?? "")
-    || rtt > 500
-    // NetInfo rounds and smooths throughput; allow headroom on high-RTT links.
-    || (rtt >= 200 && typeof link === "number" && link > 0 && link <= 3);
-};
+export type PreviewQuality = "auto" | "smooth" | "clear";
 
-// 编辑器统一持有网络状态；独立预览仍可监听，父层已传入时不重复订阅。
+const preferenceKey = "docket.previewQuality";
+const preferenceEvents = new EventTarget();
+let fallbackPreference: PreviewQuality | undefined;
+
+function readPreference(): PreviewQuality {
+  if (fallbackPreference) return fallbackPreference;
+  try {
+    const saved = localStorage.getItem(preferenceKey);
+    return saved === "smooth" || saved === "clear" ? saved : "auto";
+  } catch {
+    return "auto";
+  }
+}
+
+function subscribePreference(notify: () => void) {
+  function onStorage(event: StorageEvent) {
+    if (event.key === preferenceKey || event.key === null) notify();
+  }
+  preferenceEvents.addEventListener("change", notify);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    preferenceEvents.removeEventListener("change", notify);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+export function setPreviewQuality(value: PreviewQuality) {
+  try {
+    localStorage.setItem(preferenceKey, value);
+    fallbackPreference = undefined;
+  } catch {
+    fallbackPreference = value;
+  }
+  preferenceEvents.dispatchEvent(new Event("change"));
+}
+
+export function usePreviewQuality() {
+  return useSyncExternalStore(subscribePreference, readPreference);
+}
+
+const sampleBytes = 64 * 1024;
+const linkListeners = new Set<() => void>();
+let weak = false;
+let inFlight: AbortController | undefined;
+
+export function isWeakNasLink(latencyMs: number, mbps: number) {
+  return latencyMs > 500 || mbps < 3;
+}
+
+function publishMeasurement(next: boolean) {
+  if (next === weak) return;
+  weak = next;
+  for (const notify of linkListeners) notify();
+}
+
+async function measure() {
+  if (inFlight || !navigator.onLine || document.visibilityState === "hidden") return;
+  const controller = new AbortController();
+  inFlight = controller;
+  const signal = requestDeadline(3000, controller.signal);
+  try {
+    const start = performance.now();
+    const response = await fetch(apiUrl("/api/preview-network-sample"), {
+      credentials: "include", cache: "no-store", signal,
+    });
+    const receivedHeaders = performance.now();
+    if (!response.ok) return;
+    const bytes = await response.arrayBuffer();
+    if (bytes.byteLength !== sampleBytes || controller.signal.aborted) return;
+    const transferMs = Math.max(1, performance.now() - receivedHeaders);
+    publishMeasurement(isWeakNasLink(receivedHeaders - start, bytes.byteLength * 8 / (transferMs * 1000)));
+  } catch {
+    if (signal.aborted && !controller.signal.aborted) publishMeasurement(true);
+  } finally {
+    if (inFlight === controller) inFlight = undefined;
+  }
+}
+
+let timer: ReturnType<typeof setInterval> | undefined;
+
+function subscribeLink(notify: () => void) {
+  linkListeners.add(notify);
+  if (linkListeners.size === 1) {
+    void measure();
+    window.addEventListener("online", measure);
+    document.addEventListener("visibilitychange", measure);
+    timer = setInterval(measure, 60_000);
+  }
+  return () => {
+    linkListeners.delete(notify);
+    if (linkListeners.size !== 0) return;
+    clearInterval(timer);
+    window.removeEventListener("online", measure);
+    document.removeEventListener("visibilitychange", measure);
+    inFlight?.abort();
+    inFlight = undefined;
+    weak = false;
+  };
+}
+
+const subscribeIdle = () => () => {};
+const readWeak = () => weak;
+
+// 登录后和编辑器共用一次测速。手动档位切换时立即更新并暂停自动测速。
 export function useLowBandwidth(enabled = true): boolean {
-  const [slow, setSlow] = useState(() => enabled && isSlow(connectionOf()));
-  useEffect(() => {
-    if (!enabled) return;
-    const connection = connectionOf();
-    const update = () => setSlow(isSlow(connection));
-    update();
-    connection?.addEventListener?.("change", update);
-    return () => connection?.removeEventListener?.("change", update);
-  }, [enabled]);
-  return slow;
+  const preference = usePreviewQuality();
+  const auto = enabled && preference === "auto";
+  const measuredWeak = useSyncExternalStore(auto ? subscribeLink : subscribeIdle, readWeak);
+  return enabled && (preference === "smooth" || (auto && measuredWeak));
 }
