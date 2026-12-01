@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,7 +24,7 @@ func TestExportCompletionBeforeReceiptPublication(t *testing.T) {
 		t.Skip("ffmpeg is needed for the export regression")
 	}
 	data := canonicalTransferTempDir(t)
-	s, srv, st := rc1MediaServer(t, Deps{DataDir: data})
+	s, srv, st := rc1MediaServer(t, Deps{DataDir: data, MediaRoots: []string{data}})
 	client := historyTestClient(t, srv)
 	project, err := st.CreateProject("成片凭据中断")
 	if err != nil {
@@ -82,6 +84,13 @@ func TestExportCompletionBeforeReceiptPublication(t *testing.T) {
 		if code, _ := historyRequest(t, client, http.MethodGet, srv.URL+exportPlaybackURL(row.ID), ""); code != http.StatusForbidden {
 			t.Errorf("unproved output became playable: %d", code)
 		}
+		exportDir := filepath.Join(data, "export")
+		if code, body := historyRequest(t, client, http.MethodGet, srv.URL+"/api/browse?path="+url.QueryEscape(exportDir), ""); code != http.StatusOK || strings.Contains(string(body), out.name) {
+			t.Errorf("browse exposed unregistered export: %d %s", code, body)
+		}
+		if code, _ := historyRequest(t, client, http.MethodGet, srv.URL+"/api/preview-file?path="+url.QueryEscape(filepath.Join(exportDir, out.name)), ""); code != http.StatusForbidden {
+			t.Errorf("preview exposed unregistered export: %d", code)
+		}
 		endpoint := fmt.Sprintf("%s/api/exports/%d", srv.URL, row.ID)
 		code, body := historyRequest(t, client, http.MethodDelete, endpoint, `{"confirm":true,"file":""}`)
 		var response struct{ Results []store.ExportDeletion }
@@ -91,6 +100,23 @@ func TestExportCompletionBeforeReceiptPublication(t *testing.T) {
 		if _, err := out.parent.Lstat(out.name); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("owned output survived confirmed removal: %v", err)
 		}
+	})
+	t.Run("同名文件归属未知", func(t *testing.T) {
+		row, err := st.CreateExport(project.ID, "", "{}", "running")
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(data, "export", filepath.Base(exportPlaybackURL(row.ID)))
+		s1Write(t, file, "independent user file")
+		s1Write(t, filepath.Join(data, "export", exportCompletionName(row.ID)), "")
+		if _, _, err := st.RecoverStaleStatus(); err != nil {
+			t.Fatal(err)
+		}
+		code, body := historyRequest(t, client, http.MethodDelete, fmt.Sprintf("%s/api/exports/%d", srv.URL, row.ID), `{"confirm":true,"file":""}`)
+		if code != http.StatusOK || !strings.Contains(string(body), `"outcome":"missing"`) {
+			t.Errorf("unowned file must be retained: %d %s", code, body)
+		}
+		assertStagingContents(t, file, "independent user file")
 	})
 }
 

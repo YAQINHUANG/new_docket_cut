@@ -4466,6 +4466,9 @@ func (s *server) pathAllowed(p string) bool {
 	if s.isStagedUploadPath(abs) {
 		return false
 	}
+	if s.isExportBrowseDir(filepath.Dir(abs)) && s.hideUnregisteredExport(filepath.Base(abs)) {
+		return false
+	}
 	for _, root := range s.d.MediaRoots {
 		rabs, _ := filepath.Abs(root)
 		rReal, err := filepath.EvalSymlinks(rabs)
@@ -4584,6 +4587,8 @@ func (s *server) browseHandler(c *gin.Context) {
 		return
 	}
 	var out []map[string]any
+	abs, _ := filepath.Abs(path)
+	isExportDir := s.isExportBrowseDir(resolveExistingPrefix(abs))
 	for _, e := range entries {
 		info, err := e.Info()
 		if err != nil {
@@ -4591,7 +4596,7 @@ func (s *server) browseHandler(c *gin.Context) {
 		}
 		name := e.Name()
 		full := filepath.Join(path, name)
-		if isUploadStagingName(name) && !s.pathAllowed(full) {
+		if (isUploadStagingName(name) && !s.pathAllowed(full)) || (isExportDir && s.hideUnregisteredExport(name)) {
 			continue
 		}
 		// v2.8 切片93 O-19: mod_time 用于前端按日期排序（Unix 秒，int64）

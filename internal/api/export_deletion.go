@@ -148,6 +148,9 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 			return exportDeletionResult(result, "pending", "completion_unconfirmed")
 		}
 		if !hasUnregisteredExportOutput(exportRoot, row) {
+			if confirmedPrior && prior.Outcome == "pending" {
+				return *prior
+			}
 			return save("missing", "no_file")
 		}
 		if errors.Is(markerErr, errUnprovedExportCompletion) {

@@ -230,6 +230,26 @@ func hasUnregisteredExportOutput(root *os.Root, row *store.Export) bool {
 	return err == nil && info.Mode().IsRegular() && hasStagingOwner(root, name, exportOutputKind(row.ProjectID), info)
 }
 
+func (s *server) isExportBrowseDir(dir string) bool {
+	expected, err := filepath.Abs(filepath.Join(s.d.DataDir, "export"))
+	return err == nil && dir == resolveExistingPrefix(expected)
+}
+
+func (s *server) hideUnregisteredExport(name string) bool {
+	if strings.HasPrefix(name, exportCompletionPrefix) || strings.HasPrefix(name, exportCompletionPendingPrefix) {
+		return true
+	}
+	id, err := strconv.ParseInt(strings.TrimSuffix(name, ".mp4"), 10, 64)
+	if err != nil || id <= 0 || name != filepath.Base(exportPlaybackURL(id)) {
+		return false
+	}
+	if s.d.Store == nil {
+		return true
+	}
+	row, err := s.d.Store.GetExport(id)
+	return err != nil || (row != nil && row.File == "")
+}
+
 // RecoverCompletedExports 必须先于将运行中任务标记为中断的启动恢复执行。
 func RecoverCompletedExports(st *store.Store, dataDir string) (int, error) {
 	root, err := openExportRoot(dataDir)
