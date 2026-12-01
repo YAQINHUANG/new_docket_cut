@@ -6,6 +6,12 @@ if [ "$#" -ne 1 ]; then
     exit 1
 fi
 compose=$(cd "$(dirname "$0")" && pwd)/compose.sh
+# 锁定安装目录的文件描述符，覆盖估算、停机、归档和重新启动。
+exec 9< "$(dirname "$compose")/.."
+if ! flock -n 9; then
+    echo '此安装已有备份正在进行，请等备份完成后重试。' >&2
+    exit 1
+fi
 parent=$(cd "$(dirname "$1")" && pwd)
 destination=$parent/$(basename "$1")
 if [ -e "$destination" ] || [ -L "$destination" ]; then
@@ -15,6 +21,10 @@ fi
 
 # 在停机前按文件内容大小和 tar 头部估算写入量。
 estimated=$("$compose" run --no-deps --rm -T --user 0 --entrypoint /bin/sh app -ec '
+    if [ ! -f /app/config.yaml ] || [ -L /app/config.yaml ]; then
+        echo "请检查配置文件路径，备份需要一个普通的 config.yaml 文件。" >&2
+        exit 1
+    fi
     sizes=$(du -sb /app/config.yaml /app/data)
     entries=$(find /app/data -printf . | wc -c)
     printf "%s\n" "$sizes" | awk -v entries="$entries" "{ bytes += \$1 } END { printf \"%.0f\n\", bytes + (entries + 2) * 4096 }"
@@ -51,7 +61,7 @@ fi
 # 应用已停止。数据库、事务日志和关联文件都在同一停止点打包。
 "$compose" run --no-deps --rm -T --user 0 --entrypoint /bin/sh app -ec '
     unsupported=$(find /app/data ! -type d ! -type f -print -quit)
-    if [ -L /app/config.yaml ] || [ -n "$unsupported" ]; then
+    if [ ! -f /app/config.yaml ] || [ -L /app/config.yaml ] || [ -n "$unsupported" ]; then
         echo "备份目录中有符号链接或特殊文件，无法生成可恢复的备份。" >&2
         exit 1
     fi

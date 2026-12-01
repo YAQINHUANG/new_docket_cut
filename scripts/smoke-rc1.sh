@@ -102,6 +102,18 @@ fi
 grep -q '备份位置剩余空间不足' "$smoke_dir/no-space.log"
 test ! -e "$smoke_dir/no-space.tar"
 test "$(docker inspect -f '{{.State.StartedAt}}' "$application")" = "$started_at"
+
+mkdir "$smoke_dir/config-path-is-directory"
+if DOCKET_CONFIG_FILE="$smoke_dir/config-path-is-directory" \
+    ./scripts/backup.sh "$smoke_dir/invalid-config.tar" > "$smoke_dir/invalid-config.log" 2>&1; then
+    echo '配置路径指向目录时应拒绝备份。' >&2
+    exit 1
+fi
+grep -q '请检查配置文件路径' "$smoke_dir/invalid-config.log"
+test ! -e "$smoke_dir/invalid-config.tar"
+test "$(docker inspect -f '{{.State.StartedAt}}' "$application")" = "$started_at"
+echo '错误配置路径在停止应用前被拒绝。'
+
 docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
     --volume "$DOCKET_DATA_DIR:/smoke-data" "$DOCKET_IMAGE" -ec 'ln -s app.db /smoke-data/rc1-fixture-link'
 if ./scripts/backup.sh "$smoke_dir/rejected.tar" > "$smoke_dir/rejected-backup.log" 2>&1; then
@@ -113,7 +125,48 @@ test ! -e "$smoke_dir/rejected.tar"
 wait_app
 docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
     --volume "$DOCKET_DATA_DIR:/smoke-data" "$DOCKET_IMAGE" -ec 'rm /smoke-data/rc1-fixture-link'
-./scripts/backup.sh "$smoke_dir/backup-smoke.tar"
+backup_with_overlap_check() (
+    gate="$smoke_dir/backup-gate"
+    mkdir "$gate"
+    export RC1_BACKUP_GATE="$gate" RC1_REAL_DOCKER="$(command -v docker)"
+    cat > "$gate/docker" <<'SH'
+#!/bin/sh
+for arg do
+    case "$arg" in
+        *'tar --xattrs'*'-cf -'*)
+            touch "$RC1_BACKUP_GATE/paused"
+            while [ ! -f "$RC1_BACKUP_GATE/resume" ]; do sleep 0.1; done
+            break
+            ;;
+    esac
+done
+exec "$RC1_REAL_DOCKER" "$@"
+SH
+    chmod +x "$gate/docker"
+    PATH="$gate:$PATH" ./scripts/backup.sh "$smoke_dir/backup-smoke.tar" > "$gate/first.log" 2>&1 &
+    first=$!
+    trap 'touch "$gate/resume"; wait "$first" || true' 0
+    for count in $(seq 1 300); do
+        [ ! -f "$gate/paused" ] || break
+        sleep 0.1
+    done
+    test -f "$gate/paused"
+    test -z "$(./scripts/compose.sh ps -q --status running app)"
+    if ./scripts/backup.sh "$smoke_dir/overlapping.tar" > "$gate/second.log" 2>&1; then
+        echo '第一份备份未完成时应拒绝第二份。' >&2
+        exit 1
+    fi
+    grep -q '已有备份正在进行' "$gate/second.log"
+    test ! -e "$smoke_dir/overlapping.tar"
+    test -z "$(./scripts/compose.sh ps -q --status running app)"
+    touch "$gate/resume"
+    wait "$first"
+    trap - 0
+    cat "$gate/first.log"
+    echo '重叠的备份被拒绝，第一份归档结束后应用才重启。'
+)
+backup_with_overlap_check
+wait_app
 test "$(od -An -tx1 -N2 "$smoke_dir/backup-smoke.tar" | tr -d ' \n')" != 1f8b
 ./scripts/restore.sh "$smoke_dir/backup-smoke.tar" "$smoke_dir/restored"
 ./scripts/compose.sh stop app
