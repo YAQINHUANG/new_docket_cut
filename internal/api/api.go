@@ -2914,15 +2914,19 @@ func (s *server) matchesExportOriginal(ctx context.Context, src *store.Source) b
 }
 
 func matchesExportPreflight(src *store.Source, info os.FileInfo) bool {
-	if (src.FileSize > 0 && src.FileSize != info.Size()) ||
-		(src.FileModTimeNS != 0 && src.FileModTimeNS != info.ModTime().UnixNano()) {
+	if src.FileSize > 0 && src.FileSize != info.Size() {
 		return false
 	}
 	if src.QuickHash == "" {
 		return true
 	}
-	current, err := media.QuickHash(src.Path)
-	return err == nil && current == src.QuickHash
+	file, err := os.Open(src.Path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	// 地址或内容变化要重新核对。单独改过修改时间的原片仍由后台验证完整指纹。
+	return matchesQuickFingerprint(file, info, src.QuickHash)
 }
 
 func (s *server) resolveExportSourcePathWithContext(ctx context.Context, src *store.Source) (path string, usingProxy bool, err error) {
@@ -3542,6 +3546,17 @@ func (s *server) export(c *gin.Context) {
 		keepOutput := false
 		defer func() { output.release(keepOutput) }()
 		finish := func(status, code, message string, progress float64) {
+			// 和取消接口使用同一把锁。已经接受的取消优先于准备阶段晚到的失败。
+			s.exportMu.Lock()
+			if status == "failed" {
+				select {
+				case <-cancelCh:
+					status, code, message = "cancelled", ExportErrCancelled, "导出已取消"
+				default:
+				}
+			}
+			delete(s.exportCancelChs, thisExportID)
+			s.exportMu.Unlock()
 			if s.finalizeExportState(pid, thisExportID, "", status, code, message, progress) {
 				s.pubExportProgress(pid, thisExportID, status, progress, "", 0, code, friendlyExportErrMsg(code, message))
 			}
@@ -3609,15 +3624,17 @@ func (s *server) export(c *gin.Context) {
 			finish("failed", code, message, 0)
 			return
 		}
-		if err := media.PrepareReverseExport(ctx, s.d.FFmpegBin, s.d.FFprobe, ec, opts, exportWorkDir); err != nil {
+		if err := media.PrepareReverseExport(ctx, s.d.FFmpegBin, s.d.FFprobe, ec, opts, exportWorkDir, s.checkExportSpace); err != nil {
 			prog := s.exportTaskProgress(pid, thisExportID)
 			if isCancelled() {
 				finish("cancelled", ExportErrCancelled, "导出已取消", prog)
 				return
 			}
 			log.Printf("export %d reverse preparation failed (%T)", thisExportID, err)
-			code, _ := classifyExportErr(err, err.Error())
-			const message = "倒放片段处理失败，请检查原视频和数据盘剩余空间后重试。"
+			code, message := classifyExportErr(err, err.Error())
+			if code != ExportErrSpace {
+				message = "倒放片段处理失败，请检查原视频和数据盘剩余空间后重试。"
+			}
 			finish("failed", code, message, prog)
 			return
 		}

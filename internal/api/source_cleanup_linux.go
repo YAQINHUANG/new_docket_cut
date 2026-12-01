@@ -158,7 +158,7 @@ func removeCleanupEntry(parent *os.Root, name string, expected os.FileInfo, expo
 		if err != nil {
 			return restore(errCleanupIdentity)
 		}
-		matches := os.SameFile(parked, info) && matchesRegisteredExportFingerprint(file, info, exportFingerprint)
+		matches := os.SameFile(parked, info) && matchesQuickFingerprint(file, info, exportFingerprint)
 		file.Close()
 		if !matches {
 			return restore(errCleanupIdentity)

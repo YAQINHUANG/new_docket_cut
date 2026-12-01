@@ -20,7 +20,7 @@ func TestReverseExportPreservesEveryFrameAcrossChunks(t *testing.T) {
 		t.Fatal(err)
 	}
 	clips := []ExportClipV2{{SrcPath: source, SrcW: 128, SrcH: 96, InSec: 0, OutSec: 5, Reverse: true}}
-	if err := PrepareReverseExport(t.Context(), "ffmpeg", "ffprobe", clips, ExportOpts{OutW: 128, OutH: 96, Fps: 24}, dir); err != nil {
+	if err := PrepareReverseExport(t.Context(), "ffmpeg", "ffprobe", clips, ExportOpts{OutW: 128, OutH: 96, Fps: 24}, dir, nil); err != nil {
 		t.Fatal(err)
 	}
 	digests := func(path string) []string {

@@ -204,6 +204,14 @@ func TestExportUsesVerifiedOriginalDespiteCorruptProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	proxy := filepath.Join(data, "proxy", "1.mp4")
+	quickHash, err := media.QuickHash(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s1Write(t, proxy, "corrupt proxy")
 	s, srv, st := rc1MediaServer(t, Deps{DataDir: data, FFmpegBin: "ffmpeg", FFprobe: "ffprobe"})
 	p, err := st.CreateProject("尚未记录音轨")
@@ -214,13 +222,38 @@ func TestExportUsesVerifiedOriginalDespiteCorruptProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{ContentHash: contentHash, Width: 160, Height: 90, Fps: 30, DurationSec: 2, Proxy720: proxy, Status: "ready"}); err != nil {
+	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{ContentHash: contentHash, QuickHash: quickHash, FileSize: info.Size(),
+		FileModTimeNS: info.ModTime().UnixNano(), Width: 160, Height: 90, Fps: 30, DurationSec: 2, Proxy720: proxy, Status: "ready"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.AppendClipWithFPS(p.ID, src.ID, 0, 30, 30); err != nil {
 		t.Fatal(err)
 	}
-	code, body := historyRequest(t, historyTestClient(t, srv), http.MethodPost, fmt.Sprintf("%s/api/projects/%d/export", srv.URL, p.ID), `{"resolution":"480p"}`)
+	mtime := info.ModTime().Add(time.Minute)
+	if err := os.Chtimes(path, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+	client := historyTestClient(t, srv)
+	exportURL := fmt.Sprintf("%s/api/projects/%d/export", srv.URL, p.ID)
+	for _, proxyPresent := range []bool{true, false} {
+		if !proxyPresent {
+			if err := os.Rename(proxy, proxy+".hidden"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		code, body := historyRequest(t, client, http.MethodGet, exportURL+"/check", "")
+		var result struct {
+			OK       bool `json:"ok"`
+			Fallback int  `json:"fallback_proxy"`
+		}
+		if code != http.StatusOK || json.Unmarshal(body, &result) != nil || !result.OK || result.Fallback != 0 {
+			t.Errorf("a timestamp change must accept the same original (proxy present=%t): %d %s", proxyPresent, code, body)
+		}
+	}
+	if err := os.Rename(proxy+".hidden", proxy); err != nil {
+		t.Fatal(err)
+	}
+	code, body := historyRequest(t, client, http.MethodPost, exportURL, `{"resolution":"480p"}`)
 	var receipt expState
 	if code != http.StatusAccepted || json.Unmarshal(body, &receipt) != nil || receipt.ExportID <= 0 {
 		t.Fatalf("export should accept the available original: %d %s", code, body)

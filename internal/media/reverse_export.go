@@ -9,24 +9,31 @@ import (
 	"strings"
 )
 
-// ReverseExportTemporaryBytes uses one uncompressed video and PCM pass as an
-// early estimate for the lossless compressed intermediates.
+const reversePCMBytesPerSample = 4 // s16le stereo
+
+// ReverseExportTemporaryBytes estimates one uncompressed pass and the largest
+// overlapping chunk. The final mux uses actual sizes once the chunks exist.
 func ReverseExportTemporaryBytes(clips []ExportClipV2, opts ExportOpts) int64 {
 	grid := exportFrameGrid(clips, opts.Fps)
-	var total int64
+	var total, overlap int64
 	for i, clip := range clips {
 		frames := grid[i].frames()
 		if !clip.Reverse || clip.FreezeDurationSec > 0 || frames == 0 {
 			continue
 		}
 		width, height := reverseClipDimensions(clip, opts)
-		bytes := frames * int64(width) * int64(height) * 3 / 2
+		frameBytes := int64(width) * int64(height) * 3 / 2
+		bytes := frames * frameBytes
+		chunkBytes := min(frames, int64(reverseChunkFrames(opts.Fps, width, height))) * frameBytes
 		if clip.HasAudio && !clip.Muted {
-			bytes += grid[i].samples(opts.Fps) * 4
+			pcmBytes := grid[i].samples(opts.Fps) * reversePCMBytesPerSample
+			bytes += pcmBytes
+			chunkBytes = max(chunkBytes, pcmBytes)
 		}
 		total += bytes
+		overlap = max(overlap, chunkBytes)
 	}
-	return total
+	return total + overlap
 }
 
 func reverseClipDimensions(clip ExportClipV2, opts ExportOpts) (int, int) {
@@ -36,9 +43,13 @@ func reverseClipDimensions(clip ExportClipV2, opts ExportOpts) (int, int) {
 	return clampDims(clip.SrcW, clip.SrcH, maxIntermediateDim)
 }
 
+func reverseChunkFrames(fps, width, height int) int {
+	return min(fps*2, max(1, (256<<20)/(width*height*4)))
+}
+
 // PrepareReverseExport reverses clips on the same video and audio grids as
 // the final export. The temporary video is lossless at source resolution.
-func PrepareReverseExport(ctx context.Context, ffmpeg, ffprobe string, clips []ExportClipV2, opts ExportOpts, workDir string) error {
+func PrepareReverseExport(ctx context.Context, ffmpeg, ffprobe string, clips []ExportClipV2, opts ExportOpts, workDir string, checkSpace func(int64) error) error {
 	grid := exportFrameGrid(clips, opts.Fps)
 	for i, clip := range clips {
 		if !clip.Reverse || grid[i].frames() == 0 {
@@ -52,7 +63,7 @@ func PrepareReverseExport(ctx context.Context, ffmpeg, ffprobe string, clips []E
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return err
 		}
-		path, err := prepareReverseClip(ctx, ffmpeg, ffprobe, clip, grid[i], opts, dir)
+		path, err := prepareReverseClip(ctx, ffmpeg, ffprobe, clip, grid[i], opts, dir, checkSpace)
 		if err != nil {
 			return err
 		}
@@ -62,14 +73,14 @@ func PrepareReverseExport(ctx context.Context, ffmpeg, ffprobe string, clips []E
 	return nil
 }
 
-func prepareReverseClip(ctx context.Context, ffmpeg, ffprobe string, clip ExportClipV2, span exportFrameSpan, opts ExportOpts, dir string) (string, error) {
+func prepareReverseClip(ctx context.Context, ffmpeg, ffprobe string, clip ExportClipV2, span exportFrameSpan, opts ExportOpts, dir string, checkSpace func(int64) error) (string, error) {
 	fps := opts.Fps
 	frames, samples := span.frames(), span.samples(fps)
 	hasAudio := clip.HasAudio && !clip.Muted
 	width, height := reverseClipDimensions(clip, opts)
 	// Limit buffered pixels as well as time. Only one chunk is decoded into
 	// the reverse filter, and it always uses a fixed, known pixel format.
-	chunkFrames := min(fps*2, max(1, (256<<20)/(width*height*4)))
+	chunkFrames := reverseChunkFrames(fps, width, height)
 	chunkSeconds := float64(chunkFrames) / float64(fps)
 
 	common := []string{"-nostdin", "-y", "-loglevel", "error", "-filter_complex_threads", "2", "-filter_threads", "2", "-threads", "2"}
@@ -107,7 +118,7 @@ func prepareReverseClip(ctx context.Context, ffmpeg, ffprobe string, clip Export
 		}
 	}
 	var concat strings.Builder
-	var counted int64
+	var counted, muxBytes int64
 	for i := len(pieces) - 1; i >= 0; i-- {
 		part, err := ProbeMetadata(ctx, ffprobe, pieces[i])
 		if err != nil {
@@ -120,15 +131,30 @@ func prepareReverseClip(ctx context.Context, ffmpeg, ffprobe string, clip Export
 		args = append(append([]string{}, common...), "-i", pieces[i], "-an",
 			"-vf", fmt.Sprintf("reverse,settb=expr=1/%d,setpts=N", fps))
 		args = append(args, encode...)
-		if err := Run(ctx, ffmpeg, append(args, filepath.Join(dir, name))); err != nil {
+		piecePath := filepath.Join(dir, name)
+		if err := Run(ctx, ffmpeg, append(args, piecePath)); err != nil {
 			return "", err
 		}
+		piece, err := os.Stat(piecePath)
+		if err != nil {
+			return "", err
+		}
+		muxBytes += piece.Size()
 		_ = os.Remove(pieces[i])
 		fmt.Fprintf(&concat, "file %s\nduration %s\n", name, trimNum(float64(part.FrameCount)/float64(fps)))
 		counted += part.FrameCount
 	}
 	if counted != frames {
 		return "", fmt.Errorf("倒放分段总帧数不一致：得到 %d 帧，预期 %d 帧", counted, frames)
+	}
+	if hasAudio {
+		muxBytes += samples * reversePCMBytesPerSample
+	}
+	// The chunks and PCM remain on disk while the MOV muxer writes its own copy.
+	if checkSpace != nil {
+		if err := checkSpace(muxBytes + (1 << 20)); err != nil {
+			return "", err
+		}
 	}
 	list := filepath.Join(dir, "video.txt")
 	if err := os.WriteFile(list, []byte(concat.String()), 0600); err != nil {
@@ -159,7 +185,7 @@ func prepareReverseClip(ctx context.Context, ffmpeg, ffprobe string, clip Export
 }
 
 func reverseStereoPCM(ctx context.Context, in, out string, samples int64) (err error) {
-	const bytesPerSample = 4 // 16 bits per channel, two channels
+	const bytesPerSample = reversePCMBytesPerSample
 	src, err := os.Open(in)
 	if err != nil {
 		return err

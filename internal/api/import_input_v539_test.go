@@ -2000,10 +2000,11 @@ func TestExportCheckSkipsFullContentHash(t *testing.T) {
 	for _, changed := range []struct {
 		name, bytes string
 		mtime       time.Time
+		wantMissing int
 	}{
-		{name: "size", bytes: "longer", mtime: info.ModTime()},
+		{name: "size", bytes: "longer", mtime: info.ModTime(), wantMissing: 2},
 		{name: "mtime", bytes: "raw", mtime: info.ModTime().Add(time.Second)},
-		{name: "quick fingerprint", bytes: "new", mtime: info.ModTime()},
+		{name: "quick fingerprint", bytes: "new", mtime: info.ModTime(), wantMissing: 2},
 	} {
 		if err := os.WriteFile(rawPath, []byte(changed.bytes), 0o644); err != nil {
 			t.Fatal(err)
@@ -2018,8 +2019,8 @@ func TestExportCheckSkipsFullContentHash(t *testing.T) {
 		var changedCheck struct{ Missing int }
 		decodeErr := json.NewDecoder(res.Body).Decode(&changedCheck)
 		res.Body.Close()
-		if decodeErr != nil || res.StatusCode != http.StatusOK || changedCheck.Missing != 2 {
-			t.Fatalf("preflight did not reject changed %s: %+v (%v)", changed.name, changedCheck, decodeErr)
+		if decodeErr != nil || res.StatusCode != http.StatusOK || changedCheck.Missing != changed.wantMissing {
+			t.Errorf("preflight after changing %s = %+v (%v), want missing=%d", changed.name, changedCheck, decodeErr, changed.wantMissing)
 		}
 	}
 	if got := hashCalls.Load(); got != 0 {
