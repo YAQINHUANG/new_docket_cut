@@ -2998,6 +2998,8 @@ func TestAcceptAlreadyAcceptedReturns409(t *testing.T) {
 // 通过计时 export 端点响应时间 + 统计峰值并发数双重验证并行性（probe 阶段同步阻塞响应）。
 func TestExportProbeParallel(t *testing.T) {
 	st, _ := store.Open(":memory:")
+	t.Cleanup(func() { _ = st.Close() })
+	dataDir := t.TempDir()
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
 	a := auth.New("admin", string(hash))
 
@@ -3022,14 +3024,24 @@ func TestExportProbeParallel(t *testing.T) {
 			return media.Meta{}, ctx.Err()
 		}
 	}
-	srv := httptest.NewServer(New(Deps{
+	server, handler := NewWithServer(Deps{
 		Store:         st,
 		Auth:          a,
 		FPS:           30,
 		SessionLocker: session.New(),
 		ProbeFn:       mockProbe,
-		FFmpegBin:     "ffmpeg-noop", // 不会被实际调用，避免污染测试环境
-	}))
+		DataDir:       dataDir,
+		RunExportFn: func(context.Context, int64, int64, []string, float64, chan struct{}) error {
+			return nil
+		},
+	})
+	t.Cleanup(func() {
+		server.BeginShutdown()
+		if !server.WaitBackgroundTimeout(5 * time.Second) {
+			t.Error("parallel-probe export did not finish before fixture teardown")
+		}
+	})
+	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
 	jar, _ := cookiejar.New(nil)
@@ -3046,7 +3058,9 @@ func TestExportProbeParallel(t *testing.T) {
 
 	// 创建 4 个 source（不同路径），各自加 1 个 clip
 	for i := 0; i < 4; i++ {
-		src, _ := st.CreateSource(proj.ID, fmt.Sprintf("/f/%d.mp4", i+1))
+		path := filepath.Join(dataDir, fmt.Sprintf("input-%d.mp4", i+1))
+		s1Write(t, path, "synthetic source for the parallel probe")
+		src, _ := st.CreateSource(proj.ID, path)
 		st.UpdateSourceMeta(src.ID, store.SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
 		st.AppendClipWithFPS(proj.ID, src.ID, 0, 300, 30)
 	}
