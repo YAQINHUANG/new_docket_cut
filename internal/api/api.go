@@ -252,6 +252,8 @@ type importTask struct {
 	cancelFunc          context.CancelCauseFunc
 	processingStarted   time.Time
 	processingTimer     *time.Timer
+	processingLimit     time.Duration
+	hashProcessingTime  time.Duration
 	input               *importInput
 	artifactRoot        string
 	done                chan struct{}
@@ -944,7 +946,7 @@ func (s *server) scheduleImportTaskWithCleanup(srcID, projectID, generation int6
 	task := s.newImportTask(srcID, projectID, generation, input)
 	task.setInputCleanup(cleanup)
 	if input != nil {
-		task.hashDone = s.startImportContentHashContext(task.ctx, input)
+		task.hashDone = s.startImportContentHashContext(task.ctx, input, task)
 	}
 	execute := func() {
 		task.startOnce.Do(func() {
@@ -954,14 +956,28 @@ func (s *server) scheduleImportTaskWithCleanup(srcID, projectID, generation int6
 				s.finishImportTask(task)
 				<-task.done
 			}()
-			if task.ctx.Err() == nil {
-				task.processingStarted = time.Now()
-				task.processingTimer = time.AfterFunc(minImportProcessingTime, func() {
-					task.cancelFunc(context.DeadlineExceeded)
-				})
-				defer task.processingTimer.Stop()
-				run(task)
+			// The asynchronous fingerprint preserves the request's input baseline.
+			// Its actual reading time counts, but waiting for either queue does not.
+			select {
+			case <-task.hashDone:
+			case <-task.ctx.Done():
+				return
 			}
+			if task.ctx.Err() != nil {
+				return
+			}
+			task.processingLimit = max(task.processingLimit, minImportProcessingTime)
+			remaining := task.processingLimit - task.hashProcessingTime
+			if remaining <= 0 {
+				task.cancelFunc(context.DeadlineExceeded)
+				return
+			}
+			task.processingStarted = time.Now().Add(-task.hashProcessingTime)
+			task.processingTimer = time.AfterFunc(remaining, func() {
+				task.cancelFunc(context.DeadlineExceeded)
+			})
+			defer task.processingTimer.Stop()
+			run(task)
 		})
 	}
 	if err := s.scheduleImport(srcID, execute); err != nil {
@@ -970,7 +986,7 @@ func (s *server) scheduleImportTaskWithCleanup(srcID, projectID, generation int6
 		<-task.done
 		return err
 	}
-	// 任务自身的时限从出队开始。上层如有截止时间，仍可取消排队中的任务。
+	// 读取耗尽预算或上层到达截止时间时，即使尚未出队也要收尾。
 	context.AfterFunc(task.ctx, func() {
 		if errors.Is(context.Cause(task.ctx), context.DeadlineExceeded) {
 			select {
@@ -984,10 +1000,15 @@ func (s *server) scheduleImportTaskWithCleanup(srcID, projectID, generation int6
 }
 
 func (task *importTask) extendProcessingLimit(seconds float64) {
-	limit := time.Duration(seconds * 4 * float64(time.Second))
-	if task != nil && task.processingTimer != nil && limit > minImportProcessingTime {
+	limit := importProcessingLimit(seconds)
+	if task != nil && task.processingTimer != nil && limit > task.processingLimit && task.processingTimer.Stop() {
+		task.processingLimit = limit
 		task.processingTimer.Reset(time.Until(task.processingStarted.Add(limit)))
 	}
+}
+
+func importProcessingLimit(seconds float64) time.Duration {
+	return max(minImportProcessingTime, time.Duration(seconds*4*float64(time.Second)))
 }
 
 // The snapshot and transcode locks are queues. Only the work between them consumes the processing budget.
@@ -997,7 +1018,7 @@ func (task *importTask) waitForImportLock(acquire func() (func(), error)) (func(
 		return acquire()
 	}
 	waitStart := time.Now()
-	remaining := task.processingStarted.Add(minImportProcessingTime).Sub(waitStart)
+	remaining := task.processingStarted.Add(task.processingLimit).Sub(waitStart)
 	if !timer.Stop() || remaining <= 0 {
 		task.cancelFunc(context.DeadlineExceeded)
 		return nil, context.DeadlineExceeded
@@ -1706,7 +1727,7 @@ func validateImportInputState(input *importInput, srcFile *os.File) error {
 // computeImportContentHashContext 在受控句柄上计算请求基线 hash。普通导入复用已打开句柄，
 // 批量导入若已释放句柄则重新打开同一路径并重新校验身份；两种路径都不会把原始路径
 // 直接交给后续媒体处理。hash 前后都做状态检查，避免读期间的替换/截断被误接收。
-func (s *server) computeImportContentHashContext(hashCtx context.Context, input *importInput) (string, error) {
+func (s *server) computeImportContentHashContext(hashCtx context.Context, input *importInput, task *importTask) (string, error) {
 	if input == nil {
 		return "", errors.New("import input unavailable")
 	}
@@ -1715,6 +1736,10 @@ func (s *server) computeImportContentHashContext(hashCtx context.Context, input 
 		return "", err
 	}
 	defer release()
+	started := time.Now()
+	if task != nil {
+		defer func() { task.hashProcessingTime = time.Since(started) }()
+	}
 	srcFile := input.openedFile()
 	closeFile := false
 	if srcFile == nil {
@@ -1730,6 +1755,31 @@ func (s *server) computeImportContentHashContext(hashCtx context.Context, input 
 	}
 	if err := validateImportInputState(input, srcFile); err != nil {
 		return "", err
+	}
+	if task != nil {
+		// Read only the container duration before the full read. The snapshot and
+		// fingerprint still determine the actual input consumed by the encoder.
+		limit := minImportProcessingTime
+		if s.d.FFprobe != "" {
+			probeCtx, cancel := context.WithDeadline(hashCtx, started.Add(limit))
+			seconds, err := media.ProbeDuration(probeCtx, s.d.FFprobe, input.resolvedPath)
+			cancel()
+			if err == nil {
+				limit = importProcessingLimit(seconds)
+			}
+		}
+		task.processingLimit = limit
+		var cancel context.CancelFunc
+		hashCtx, cancel = context.WithDeadline(hashCtx, started.Add(limit))
+		defer func() {
+			if errors.Is(hashCtx.Err(), context.DeadlineExceeded) {
+				task.cancelFunc(context.DeadlineExceeded)
+			}
+			cancel()
+		}()
+		if err := hashCtx.Err(); err != nil {
+			return "", err
+		}
 	}
 	hash, err := s.contentHashFileContext(hashCtx, srcFile)
 	if err != nil {
@@ -1757,10 +1807,10 @@ func (s *server) startImportContentHash(input *importInput) {
 	if s.shutdownCtx != nil {
 		hashCtx = s.shutdownCtx
 	}
-	s.startImportContentHashContext(hashCtx, input)
+	s.startImportContentHashContext(hashCtx, input, nil)
 }
 
-func (s *server) startImportContentHashContext(hashCtx context.Context, input *importInput) <-chan struct{} {
+func (s *server) startImportContentHashContext(hashCtx context.Context, input *importInput, task *importTask) <-chan struct{} {
 	if input == nil {
 		done := make(chan struct{})
 		close(done)
@@ -1793,7 +1843,7 @@ func (s *server) startImportContentHashContext(hashCtx context.Context, input *i
 		go func() {
 			defer s.importWG.Done()
 			defer close(done)
-			hash, err := s.computeImportContentHashContext(hashCtx, input)
+			hash, err := s.computeImportContentHashContext(hashCtx, input, task)
 			input.contentHashMu.Lock()
 			input.contentHashDone = true
 			input.contentHashErr = err
@@ -1833,7 +1883,7 @@ func (s *server) awaitImportContentHashContext(waitCtx context.Context, input *i
 	ready := input.contentHashReady
 	input.contentHashMu.Unlock()
 	if ready == nil {
-		s.startImportContentHashContext(waitCtx, input)
+		s.startImportContentHashContext(waitCtx, input, nil)
 		input.contentHashMu.Lock()
 		ready = input.contentHashReady
 		input.contentHashMu.Unlock()
@@ -3108,7 +3158,7 @@ func (s *server) stageExportSources(ctx context.Context, cancelCh <-chan struct{
 	if len(sources) != len(ec) {
 		return "", func() {}, errors.New("export source/clip count mismatch")
 	}
-	releaseLock, lockErr := acquireStagingProcessLock(ctx, s.d.DataDir)
+	releaseLock, lockErr := waitStagingProcessLock(ctx, s.d.DataDir)
 	if lockErr != nil {
 		return "", func() {}, lockErr
 	}
@@ -5067,6 +5117,10 @@ func (s *server) relinkHandler(c *gin.Context) {
 	}
 	inputPath, hash, contentHash, cleanup, prepErr := s.snapshotImportInputFromHandle(input)
 	if prepErr != nil {
+		if errors.Is(prepErr, errStagingBusy) {
+			c.JSON(http.StatusConflict, gin.H{"error": stagingBusyMessage})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("relink input", prepErr)})
 		return
 	}

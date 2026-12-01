@@ -14,6 +14,9 @@ import (
 const stagingLockFileName = ".staging.lock"
 
 const stagingProcessLockWaitTimeout = 30 * time.Second
+const stagingBusyMessage = "数据目录繁忙，请稍后重试"
+
+var errStagingBusy = errors.New("staging lock wait expired")
 
 // acquireStagingProcessLock 使用操作系统文件锁串行化跨进程 staging 临界区。
 // 锁文件故障退出后由操作系统释放；等待锁有界且仍响应调用方取消，不猜测 stale lock。
@@ -23,10 +26,14 @@ func acquireStagingProcessLock(ctx context.Context, dataDir string) (func(), err
 	}
 	lockCtx, cancel := context.WithTimeout(ctx, stagingProcessLockWaitTimeout)
 	defer cancel()
-	return waitStagingProcessLock(lockCtx, dataDir)
+	release, err := waitStagingProcessLock(lockCtx, dataDir)
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return nil, errStagingBusy
+	}
+	return release, err
 }
 
-// Accepted imports can wait for their turn using the task's cancellation context.
+// Accepted background tasks can wait for their turn using the job's cancellation context.
 func waitStagingProcessLock(ctx context.Context, dataDir string) (func(), error) {
 	if strings.TrimSpace(dataDir) == "" {
 		return nil, errors.New("staging data directory is empty")

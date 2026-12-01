@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -92,6 +93,10 @@ func (s *server) reversePreview(c *gin.Context) {
 	defer releaseQuota()
 	releaseLock, err := acquireStagingProcessLock(ctx, s.d.DataDir)
 	if err != nil {
+		if errors.Is(err, errStagingBusy) {
+			c.JSON(http.StatusConflict, gin.H{"error": stagingBusyMessage})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("reverse preview staging", err)})
 		return
 	}
