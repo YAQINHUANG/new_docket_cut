@@ -453,10 +453,6 @@ type importContentHashResult struct {
 	err  error
 }
 
-func (s *server) contentHash(path string) (string, error) {
-	return s.contentHashContext(context.Background(), path)
-}
-
 func (s *server) contentHashFileContext(ctx context.Context, file *os.File) (string, error) {
 	if s.d.ContentHashFileFn != nil {
 		return s.d.ContentHashFileFn(ctx, file)
