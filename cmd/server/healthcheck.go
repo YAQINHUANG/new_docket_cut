@@ -6,12 +6,29 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"strings"
 	"time"
 
 	"videoeditor/internal/config"
 )
 
+const (
+	runtimeConfigPath    = "/run/docket-cut/config.yaml"
+	healthInstancePath   = "/run/docket-cut/health-instance"
+	healthInstanceEnv    = "DOCKET_HEALTH_INSTANCE"
+	healthInstanceHeader = "X-Docket-Instance"
+)
+
 func checkConfiguredHealth(configPath string) bool {
+	expected := os.Getenv(healthInstanceEnv)
+	if configPath == runtimeConfigPath {
+		raw, err := os.ReadFile(healthInstancePath)
+		expected = strings.TrimSpace(string(raw))
+		if err != nil || expected == "" {
+			return false
+		}
+	}
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		return false
@@ -39,5 +56,6 @@ func checkConfiguredHealth(configPath string) bool {
 	defer response.Body.Close()
 	var status struct{ OK bool }
 	return response.StatusCode == http.StatusOK &&
+		(expected == "" || response.Header.Get(healthInstanceHeader) == expected) &&
 		json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&status) == nil && status.OK
 }

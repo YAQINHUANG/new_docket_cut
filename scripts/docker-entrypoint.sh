@@ -42,6 +42,13 @@ if [ "$1" = /app/server ]; then
     fi
     install -d -m 0750 -o root -g app /run/docket-cut
     install -m 0400 -o app -g app "$config" /run/docket-cut/config.yaml
+    # Each start has its own health marker, even if another app serves the
+    # same URL from a shared network.
+    DOCKET_HEALTH_INSTANCE=$(od -An -v -tx1 -N16 /dev/urandom | tr -d ' \n')
+    test "${#DOCKET_HEALTH_INSTANCE}" -eq 32
+    (umask 027; printf '%s\n' "$DOCKET_HEALTH_INSTANCE" > /run/docket-cut/health-instance)
+    chgrp app /run/docket-cut/health-instance
+    export DOCKET_HEALTH_INSTANCE
     export CONFIG=/run/docket-cut/config.yaml
     exec setpriv --reuid=app --regid=app --init-groups --no-new-privs -- /bin/sh -ec '
         lock=/app/data/.docket-write.lock

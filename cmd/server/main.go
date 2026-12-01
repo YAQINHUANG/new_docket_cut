@@ -28,8 +28,8 @@ func main() {
 	if len(os.Args) == 2 && os.Args[1] == "healthcheck" {
 		// The entrypoint snapshots the effective config for this start. The
 		// Docker health process has the original container environment.
-		if _, err := os.Stat("/run/docket-cut/config.yaml"); err == nil {
-			cfgPath = "/run/docket-cut/config.yaml"
+		if _, err := os.Stat(runtimeConfigPath); err == nil {
+			cfgPath = runtimeConfigPath
 		}
 		if !checkConfiguredHealth(cfgPath) {
 			os.Exit(1)
@@ -165,7 +165,13 @@ func main() {
 	mux.Handle("/api/", h)
 	mux.Handle("/files/", h)
 	mux.Handle("/ws/", h)
-	mux.Handle("/health", h)
+	instance := os.Getenv(healthInstanceEnv)
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		if instance != "" {
+			w.Header().Set(healthInstanceHeader, instance)
+		}
+		h.ServeHTTP(w, r)
+	})
 	registerWebAssets(mux, "web/dist")
 	srv := &http.Server{Addr: cfg.Server.Addr, Handler: mux}
 	log.Printf("listening on %s", cfg.Server.Addr)
