@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useRef, useCallback, memo } from "react";
 import { listSources, connectProgress, sourceFrameURL } from "./api";
 import type { Source, ProgressMsg } from "./api";
-import { fmtDuration, fmtBitrate, fmtFrames, fmtSize, fileFormat, fmtDims } from "./mediaFmt";
+import { fmtDuration, fmtBitrate, fmtFrames, fmtSize, fileFormat, fmtDims, sourceDisplayName } from "./mediaFmt";
 import { SourcePreviewModal } from "./SourcePreviewModal";
 import { formatError } from "./utils/formatError";
 
@@ -110,9 +110,6 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
     [sources, filterCodec],
   );
 
-  // 从 path 取文件名
-  const fileName = (s: Source) => s.path.split(/[\\/]/).pop() ?? s.path;
-
   // 行1元信息：分辨率 · 帧率 · 格式 · 时长
   const metaRow1 = (s: Source): string => {
     const parts: string[] = [];
@@ -165,6 +162,7 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
       )}
       {!loading && !loadError && filtered.length === 0 && <p style={{ color: "var(--color-text-muted)" }}>暂无素材</p>}
       {filtered.map((s) => {
+        const displayName = sourceDisplayName(s);
         const isReady = s.status === "ready";
         const isMissing = s.status === "missing";
         const isFailed = s.status === "failed";
@@ -185,7 +183,7 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
               ) : isReady ? (
                 <img
                   src={sourceFrameURL(projectId, s.id, 0)}
-                  alt={fileName(s)}
+                  alt={displayName}
                   loading="lazy"
                   style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
                   onError={(e) => {
@@ -213,7 +211,7 @@ export const SourceLibrary = memo(function SourceLibrary({ projectId, onAdd, cur
 
             {/* 信息区 */}
             <div style={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
-              <div style={{ fontWeight: 600, fontSize: 12, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={fileName(s)}>{fileName(s)}</div>
+              <div style={{ fontWeight: 600, fontSize: 12, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={displayName}>{displayName}</div>
               {/* 状态 badge（非 ready 显示；missing 显示中文"文件缺失"，其他保持 status 原文便于检索） */}
               {!isReady && (
                 <div style={{ fontSize: 10, color: statusColor, marginTop: 1 }}>

@@ -57,6 +57,7 @@ export type Source = {
   project_id?: number;
   status: string;
   path: string;
+  display_name?: string;
   proxy_path?: string;
   duration_sec: number;
   width?: number;
@@ -1027,6 +1028,7 @@ export interface MissingItem {
 export interface OrphanItem {
   id: number;
   path: string;
+  display_name?: string;
   size?: number;
   duration_sec?: number;
   codec?: string;

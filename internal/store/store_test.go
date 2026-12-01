@@ -2338,6 +2338,62 @@ func TestOpenRejectsInvalidStorageTransferSchema(t *testing.T) {
 	}
 }
 
+func TestDisplayNamesMigrateAndPersistAcrossReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	legacy, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = legacy.Exec(schema + `
+		INSERT INTO projects(id,name) VALUES(1,'legacy'), (2,'duplicate');
+		INSERT INTO sources(id,project_id,path,proxy_path,status) VALUES(1,1,'input.mp4','proxy.mp4','ready');
+		CREATE TABLE exports(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, file TEXT, params TEXT, created_at TEXT, status TEXT);
+		INSERT INTO exports(id,project_id,file,params,created_at,status) VALUES(1,1,'/files/export/old name.mp4','{}','2026-11-30','done');
+	`)
+	if err := errors.Join(err, legacy.Close()); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if source, err := s.GetSource(1); err != nil || source.Path != "input.mp4" || source.ProxyPath != "proxy.mp4" || source.DisplayName != "" {
+		t.Fatalf("read old source after migration: %+v (%v)", source, err)
+	}
+	export, err := s.GetExport(1)
+	if err != nil || export == nil || export.File != "/files/export/old name.mp4" || export.DisplayName != "" {
+		t.Fatalf("read old export after migration: %+v (%v)", export, err)
+	}
+	if updated, err := s.UpdateExportDisplayName(export.ID, export.File, "新成片.mp4"); err != nil || !updated {
+		t.Fatalf("update export label: updated=%t, err=%v", updated, err)
+	}
+	source, err := s.CreateUploadedSource(1, "uploads/source-8732.mp4", "海边日落.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyID, err := s.DuplicateSourceToProject(source.ID, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{source.ID, copyID} {
+		got, err := s.GetSource(id)
+		if err != nil || got.DisplayName != "海边日落.mp4" || got.Path != source.Path {
+			t.Errorf("source %d after reopening: %+v (%v)", id, got, err)
+		}
+	}
+	if got, err := s.GetLastExport(1); err != nil || got == nil || got.DisplayName != "新成片.mp4" || got.File != export.File {
+		t.Errorf("export after reopening: %+v (%v)", got, err)
+	}
+}
+
 // TestOpenFailsWhenRequiredColumnMigrationFails 验证必需列迁移失败时 Open 必须 fail-closed。
 func TestOpenFailsWhenRequiredColumnMigrationFails(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "required_column_failure.db")

@@ -544,9 +544,7 @@ func newServerWithRoutesAndHooks(d Deps, hooks uploadHandlerHooks) (*server, htt
 		s.uploadHandlerHooks.openInput = s.openDataImportInput
 	}
 	if s.uploadHandlerHooks.createSource == nil {
-		s.uploadHandlerHooks.createSource = func(projectID int64, path, quickHash string) (*store.Source, error) {
-			return s.d.Store.CreateSourceWithQuickHash(projectID, path, quickHash)
-		}
+		s.uploadHandlerHooks.createSource = s.d.Store.CreateUploadedSource
 	}
 	if s.uploadHandlerHooks.updateSource == nil {
 		s.uploadHandlerHooks.updateSource = func(sourceID int64, status string) error {
@@ -5069,7 +5067,7 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 			break
 		}
 	}
-	filename := filepath.Base(file.FileName())
+	filename := filepath.Base(strings.ReplaceAll(file.FileName(), `\`, "/"))
 	// 扩展名白名单
 	ext := strings.ToLower(filepath.Ext(filename))
 	allowed := map[string]bool{".mp4": true, ".mov": true, ".mkv": true, ".avi": true, ".webm": true, ".m4v": true, ".3gp": true}
@@ -5112,8 +5110,14 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("open upload", inputErr)})
 		return
 	}
+	displayName := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, filename)
 	s.importLifecycleMu.Lock()
-	src, err := s.uploadHandlerHooks.createSource(pid, savePath, "")
+	src, err := s.uploadHandlerHooks.createSource(pid, savePath, displayName)
 	if err != nil {
 		s.importLifecycleMu.Unlock()
 		err = appendUploadError(err, "close upload input after source creation failure", input.close())

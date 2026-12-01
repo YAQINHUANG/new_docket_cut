@@ -62,6 +62,7 @@ type Source struct {
 	ID          int64   `json:"id"`
 	ProjectID   int64   `json:"project_id"`
 	Path        string  `json:"path"`
+	DisplayName string  `json:"display_name,omitempty"`
 	ProxyPath   string  `json:"proxy_path"`
 	DurationSec float64 `json:"duration_sec"`
 	Status      string  `json:"status"`
@@ -267,6 +268,7 @@ func OpenWithProjectFPS(path string, defaultFPS int) (*Store, error) {
 		return nil
 	}
 	if err := ensureColumns("sources", [][2]string{
+		{"display_name", "TEXT NOT NULL DEFAULT ''"},
 		{"import_generation", "INTEGER NOT NULL DEFAULT 1"},
 		{"quick_hash", "TEXT NOT NULL DEFAULT ''"},
 		{"content_hash", "TEXT NOT NULL DEFAULT ''"},
@@ -550,7 +552,7 @@ var requiredSchemaChecks = []struct {
 	query string
 }{
 	{"projects", `SELECT id,name,version,aspect_ratio,history_epoch,project_fps FROM projects LIMIT 0`},
-	{"sources", `SELECT id,project_id,path,proxy_path,duration_sec,status,import_generation,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path,has_audio FROM sources LIMIT 0`},
+	{"sources", `SELECT id,project_id,path,proxy_path,duration_sec,status,import_generation,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name FROM sources LIMIT 0`},
 	{"clips", `SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse,freeze_duration_sec FROM clips LIMIT 0`},
 	{"snaps", `SELECT project_id,stack,seq,json FROM snaps LIMIT 0`},
 	{"history_receipts", `SELECT operation_id,protocol,project_id,action,expected_version,expected_epoch,outcome,version,epoch FROM history_receipts LIMIT 0`},
@@ -921,25 +923,29 @@ func (s *Store) listProjects(archived bool) ([]Project, error) {
 }
 
 func (s *Store) CreateSource(projectID int64, path string) (*Source, error) {
-	return s.createSource(projectID, path, "", false)
+	return s.createSource(projectID, path, "", "", false)
 }
 
 // CreateSourceWithQuickHash 在创建 pending source 时一并写入请求阶段的快速指纹。
 // 这样同一项目的后续并发导入可以看到候选记录，不必等待后台完整 hash 完成。
 func (s *Store) CreateSourceWithQuickHash(projectID int64, path, quickHash string) (*Source, error) {
-	return s.createSource(projectID, path, quickHash, true)
+	return s.createSource(projectID, path, quickHash, "", true)
 }
 
-func (s *Store) createSource(projectID int64, path, quickHash string, requireProject bool) (*Source, error) {
+func (s *Store) CreateUploadedSource(projectID int64, path, displayName string) (*Source, error) {
+	return s.createSource(projectID, path, "", displayName, true)
+}
+
+func (s *Store) createSource(projectID int64, path, quickHash, displayName string, requireProject bool) (*Source, error) {
 	pathLease := s.AcquireSourcePathRead([]string{path})
 	defer pathLease.Release()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	query := "INSERT INTO sources(project_id,path,quick_hash,status) VALUES(?,?,?,'pending')"
-	args := []any{projectID, path, quickHash}
+	query := "INSERT INTO sources(project_id,path,quick_hash,display_name,status) VALUES(?,?,?,?,'pending')"
+	args := []any{projectID, path, quickHash, displayName}
 	if requireProject {
-		query = `INSERT INTO sources(project_id,path,quick_hash,status)
-			SELECT ?, ?, ?, 'pending'
+		query = `INSERT INTO sources(project_id,path,quick_hash,display_name,status)
+			SELECT ?, ?, ?, ?, 'pending'
 			WHERE EXISTS (SELECT 1 FROM projects WHERE id=?)`
 		args = append(args, projectID)
 	}
@@ -953,7 +959,7 @@ func (s *Store) createSource(projectID int64, path, quickHash string, requirePro
 		return nil, ErrProjectNotFound
 	}
 	id, _ := r.LastInsertId()
-	return &Source{ID: id, ProjectID: projectID, Path: path, QuickHash: quickHash, Status: "pending"}, nil
+	return &Source{ID: id, ProjectID: projectID, Path: path, DisplayName: displayName, QuickHash: quickHash, Status: "pending"}, nil
 }
 
 func (s *Store) UpdateSourceProxy(id int64, proxyPath string, durationSec float64, status string) error {
@@ -1093,9 +1099,9 @@ func (s *Store) UpdateSourceProxyIfCurrent(id int64, expectedPath, expectedConte
 
 func (s *Store) GetSource(id int64) (*Source, error) {
 	var src Source
-	err := s.db.QueryRow("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path,has_audio FROM sources WHERE id=?", id).
+	err := s.db.QueryRow("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name FROM sources WHERE id=?", id).
 		Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-			&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath, &src.HasAudio)
+			&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath, &src.HasAudio, &src.DisplayName)
 	if err != nil {
 		return nil, err
 	}
@@ -1104,9 +1110,9 @@ func (s *Store) GetSource(id int64) (*Source, error) {
 
 func (s *Store) FindSourceByHash(projectID int64, hash string) (*Source, error) {
 	var src Source
-	err := s.db.QueryRow("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path,has_audio FROM sources WHERE project_id=? AND quick_hash=?", projectID, hash).Scan(
+	err := s.db.QueryRow("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name FROM sources WHERE project_id=? AND quick_hash=?", projectID, hash).Scan(
 		&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-		&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath, &src.HasAudio)
+		&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath, &src.HasAudio, &src.DisplayName)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -1121,9 +1127,9 @@ type sourceExecutor interface {
 }
 
 func insertDuplicatedSource(exec sourceExecutor, src Source, targetProjectID int64) (int64, error) {
-	r, err := exec.Exec(`INSERT INTO sources(project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path,has_audio) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	r, err := exec.Exec(`INSERT INTO sources(project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		targetProjectID, src.Path, src.ProxyPath, src.DurationSec, src.Status,
-		src.QuickHash, src.ContentHash, src.Codec, src.Width, src.Height, src.Fps, src.Rotation, src.IsHDR, src.FrameCount, src.FileSize, src.Proxy480, src.StripDir, src.Bitrate, src.WaveformPath, src.HasAudio)
+		src.QuickHash, src.ContentHash, src.Codec, src.Width, src.Height, src.Fps, src.Rotation, src.IsHDR, src.FrameCount, src.FileSize, src.Proxy480, src.StripDir, src.Bitrate, src.WaveformPath, src.HasAudio, src.DisplayName)
 	if err != nil {
 		return 0, fmt.Errorf("insert duplicated source: %w", err)
 	}
@@ -1207,7 +1213,7 @@ func (s *Store) ListSources(projectID int64) ([]Source, error) {
 }
 
 func listSources(q historyQueryer, projectID int64) ([]Source, error) {
-	rows, err := q.Query("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path,has_audio FROM sources WHERE project_id=? ORDER BY id", projectID)
+	rows, err := q.Query("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name FROM sources WHERE project_id=? ORDER BY id", projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -1216,7 +1222,7 @@ func listSources(q historyQueryer, projectID int64) ([]Source, error) {
 	for rows.Next() {
 		var src Source
 		if err := rows.Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-			&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath, &src.HasAudio); err != nil {
+			&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath, &src.HasAudio, &src.DisplayName); err != nil {
 			return nil, err
 		}
 		out = append(out, src)
@@ -1228,7 +1234,7 @@ func listSources(q historyQueryer, projectID int64) ([]Source, error) {
 // 转移功能需扫描全部 source 更新 proxy_path/strip_dir/waveform_path，
 // 不限项目范围（与 cleanup.Run 全盘扫描 shouldDeleteCleanupFile 一致）。
 func (s *Store) ListAllSources() ([]Source, error) {
-	rows, err := s.db.Query("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path,has_audio FROM sources ORDER BY id")
+	rows, err := s.db.Query("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name FROM sources ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
@@ -1237,7 +1243,7 @@ func (s *Store) ListAllSources() ([]Source, error) {
 	for rows.Next() {
 		var src Source
 		if err := rows.Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-			&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath, &src.HasAudio); err != nil {
+			&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath, &src.HasAudio, &src.DisplayName); err != nil {
 			return nil, err
 		}
 		out = append(out, src)
@@ -1384,7 +1390,7 @@ func (s *Store) OrphanSources(projectID int64) ([]Source, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.Query(`SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path,has_audio
+	rows, err := tx.Query(`SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name
 		FROM sources AS src
 		WHERE src.project_id=?
 		  AND NOT EXISTS (SELECT 1 FROM clips AS c WHERE c.source_id=src.id)`, projectID)
@@ -1396,7 +1402,7 @@ func (s *Store) OrphanSources(projectID int64) ([]Source, error) {
 	for rows.Next() {
 		var src Source
 		if err := rows.Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-			&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath, &src.HasAudio); err != nil {
+			&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath, &src.HasAudio, &src.DisplayName); err != nil {
 			return nil, err
 		}
 		out = append(out, src)

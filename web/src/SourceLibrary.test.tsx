@@ -231,6 +231,18 @@ describe("SourceLibrary", () => {
   });
 
   // ---- Task 3 横向卡片增强 ----
+  it("上传素材卡片和播放器显示原文件名", async () => {
+    const { listSources } = await import("./api");
+    vi.mocked(listSources).mockResolvedValue([
+      { id: 1, path: "/data/uploads/source-8732.mp4", display_name: "海边日落.mp4", status: "ready", proxy_path: "/proxy/1.mp4", duration_sec: 5 },
+    ]);
+    render(<SourceLibrary projectId={1} onAdd={() => {}} />);
+    expect(await screen.findByText("海边日落.mp4")).toBeVisible();
+    expect(screen.queryByText("source-8732.mp4")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /播放/ }));
+    expect(screen.getAllByText("海边日落.mp4")).toHaveLength(2);
+  });
+
   it("renders horizontal card with thumbnail and metadata", async () => {
     const { listSources } = await import("./api");
     (listSources as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([

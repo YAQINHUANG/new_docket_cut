@@ -1225,6 +1225,7 @@ func TestUploadSourceConcurrentSameNameUsesDistinctPaths(t *testing.T) {
 		payload []byte
 		err     error
 	}
+	const originalFilename = "海边日落.mp4"
 	const uploadCount = 16
 	results := make(chan uploadResult, uploadCount)
 	start := make(chan struct{})
@@ -1238,7 +1239,7 @@ func TestUploadSourceConcurrentSameNameUsesDistinctPaths(t *testing.T) {
 		payload := bytes.Repeat([]byte{byte(i + 1)}, 64*1024)
 		var body bytes.Buffer
 		form := multipart.NewWriter(&body)
-		part, createErr := form.CreateFormFile("file", "same-name.mp4")
+		part, createErr := form.CreateFormFile("file", originalFilename)
 		if createErr != nil {
 			t.Fatalf("create multipart file %d: %v", i, createErr)
 		}
@@ -1285,6 +1286,9 @@ func TestUploadSourceConcurrentSameNameUsesDistinctPaths(t *testing.T) {
 		if result.source.Path == "" {
 			t.Fatal("upload response returned empty source path")
 		}
+		if result.source.DisplayName != originalFilename {
+			t.Errorf("upload display name = %q, want %q", result.source.DisplayName, originalFilename)
+		}
 		if _, exists := seenPaths[result.source.Path]; exists {
 			t.Fatalf("concurrent same-name uploads reused path %q", result.source.Path)
 		}
@@ -1295,6 +1299,23 @@ func TestUploadSourceConcurrentSameNameUsesDistinctPaths(t *testing.T) {
 		}
 		if !bytes.Equal(got, result.payload) {
 			t.Fatalf("uploaded source %q content was bound to another request", result.source.Path)
+		}
+	}
+	for _, project := range []*store.Project{projectA, projectB} {
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/projects/%d/sources", project.ID), nil)
+		req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, req)
+		var response struct {
+			Sources []store.Source `json:"sources"`
+		}
+		if recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &response) != nil || len(response.Sources) != uploadCount/2 {
+			t.Fatalf("list uploaded sources status=%d count=%d: %s", recorder.Code, len(response.Sources), recorder.Body)
+		}
+		for _, item := range response.Sources {
+			if item.ProjectID != project.ID || item.DisplayName != originalFilename {
+				t.Errorf("refreshed source did not keep project and original filename: %+v", item)
+			}
 		}
 	}
 }

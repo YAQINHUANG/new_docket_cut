@@ -9,6 +9,7 @@
 import { memo, useEffect, useState, useCallback, useRef } from "react";
 import { getStorage, deleteOrphanSource, getStorageDetails, cleanupStorage, transferStorage, cancelTransferStorage, type OrphanItem, type OrphanCleanupReceipt, type StorageDetails, type StorageCategory, type StorageTransferCategory } from "./api";
 import { formatError } from "./utils/formatError";
+import { sourceDisplayName } from "./mediaFmt";
 
 interface StoragePanelProps {
   projectId: number;
@@ -1175,7 +1176,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
           {orphans.map((o) => (
             <div key={o.id} style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 0", borderBottom: "1px solid #222" }}>
               <div style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                <div style={{ color: "#ddd" }}>{o.path.split("/").pop() || o.path}</div>
+                <div style={{ color: "#ddd" }}>{sourceDisplayName(o)}</div>
                 <div style={{ color: "#777", fontSize: 11 }}>
                   {fmtSize(o.size)}
                   {o.duration_sec ? ` · ${o.duration_sec.toFixed(1)}s` : ""}
