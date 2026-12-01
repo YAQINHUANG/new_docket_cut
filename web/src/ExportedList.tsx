@@ -48,6 +48,7 @@ type ExportedListProps = {
   refreshKey?: number;
   readOnly?: boolean;
   onBackToEdit?: (projectId: number) => void;
+  onDeleted?: (ids: number[]) => void;
 };
 
 // 各项目持有独立的列表、确认态和异步操作结果。
@@ -55,7 +56,7 @@ export const ExportedList = memo(function ExportedList(props: ExportedListProps)
   return <ProjectExportedList key={props.projectId} {...props} />;
 });
 
-function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackToEdit }: ExportedListProps) {
+function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackToEdit, onDeleted }: ExportedListProps) {
   const [items, setItems] = useState<ExportRecord[]>([]);
   const [renamingId, setRenamingId] = useState<number | null>(null);
   const [renameVal, setRenameVal] = useState("");
@@ -86,7 +87,7 @@ function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackTo
       if (!mountedRef.current || reqId !== reqIdRef.current) return;
       setItems(list.exports ?? []);
       setDeletions(list.deletions ?? []);
-      return true;
+      return list;
     } catch {
       return false;
     }
@@ -109,6 +110,12 @@ function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackTo
     if (!confirmation?.records.length || deletionInFlight.current) return;
     const { records, bulk } = confirmation;
     const targets = records.map(({ id, file }) => ({ id, file }));
+    const targetIDs = new Set(targets.map((target) => target.id));
+    const notifyDeleted = (results: ExportDeletion[]) => {
+      const ids = results.filter((result) => result.outcome === "deleted" && targetIDs.has(result.export_id)).map((result) => result.export_id);
+      if (ids.length > 0) onDeleted?.(ids);
+      return new Set(ids);
+    };
     deletionInFlight.current = true;
     setDeleting(true);
     setConfirmation(null);
@@ -123,11 +130,12 @@ function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackTo
       if (!mountedRef.current) return;
       const results = response.results ?? [];
       setRecent(results);
-      const deleted = new Set(results.filter((result) => result.outcome === "deleted").map((result) => result.export_id));
+      const deleted = notifyDeleted(results);
       setItems((current) => current.filter((item) => !deleted.has(item.id)));
       if (!(await reload()) && mountedRef.current) setErr("列表暂时无法核对，请刷新后查看最新清理结果。");
     } catch {
       const checked = await reload();
+      if (checked) notifyDeleted(checked.deletions ?? []);
       if (mountedRef.current) setErr(checked
         ? "删除响应未收到，已重新读取列表和清理结果。"
         : "暂时无法核对清理结果，请刷新后查看。");

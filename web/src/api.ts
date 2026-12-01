@@ -1161,6 +1161,7 @@ export type CleanupResult = {
   protected_files?: number;
   pending_files?: number;
   failed_files?: number;
+  upload_staging_deferred?: boolean;
   emergency_mode: boolean;
   categories: Record<string, { deleted: number; bytes: number }>;
   skipped?: boolean;

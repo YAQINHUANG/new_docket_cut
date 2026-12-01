@@ -11,6 +11,7 @@ import { formatError } from "./utils/formatError";
 const FPS_OPTIONS = [20, 24, 25, 30, 50, 60];
 // v5.16: 轮询退避 1.5s → 3s → 5s → 10s；有 progress 变化时重置到 1.5s
 const POLL_INTERVALS_MS = [1500, 3000, 5000, 10000] as const;
+const RECOVERY_POLL_MS = 10000;
 // v5.16 P0-4: 自上次进度变化起超过 STALL_MS 弹出可交互 stalled 弹窗（禁止硬失败）
 const STALL_MS = 10 * 60 * 1000;
 const DOWNSCALE_RETRY_SHORT = 1080;
@@ -109,6 +110,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   const exportingRef = useRef(false);
   // v5.15 P-07: 当前运行中的导出 ID（startExportV2 返回值），用于 cancel 端点定位
   const exportIdRef = useRef<number | undefined>(undefined);
+  const deletedExportsRef = useRef(new Set<number>());
   const lastTaskStatusRef = useRef<string | undefined>(undefined);
   const lastTaskErrorCodeRef = useRef<string | undefined>(undefined);
   const requestEpochRef = useRef(0);
@@ -154,6 +156,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     requestEpochRef.current++;
     let live = true;
     exportIdRef.current = undefined;
+    deletedExportsRef.current.clear();
     lastTaskStatusRef.current = undefined;
     lastTaskErrorCodeRef.current = undefined;
     lastExportRequestRef.current = undefined;
@@ -282,7 +285,8 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   function applyExportStatus(st: ExportStatus) {
     const eid = st.export_id;
     const previous = exportIdRef.current;
-    if (!mountedRef.current || !eid || (st.project_id != null && st.project_id !== projectId) || (previous != null && eid < previous)) return;
+    if (!mountedRef.current || !eid || deletedExportsRef.current.has(eid) ||
+        (st.project_id != null && st.project_id !== projectId) || (previous != null && eid < previous)) return;
     const recovered = st.status === "done" && !!st.file && canRecoverExport(lastTaskErrorCodeRef.current);
     if (eid === previous && lastTaskStatusRef.current && lastTaskStatusRef.current !== "running" && !recovered) return;
     if (eid !== previous) resetTaskDisplay();
@@ -338,6 +342,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       setStalledDialog(false);
       setRefreshKey((k) => k + 1);
       stopTracking();
+      if (canRecoverExport(code)) schedulePoll();
     } else if (st.status === "running") {
       exportingRef.current = true;
       setStatus("running");
@@ -372,12 +377,13 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     if (!mountedRef.current || pollTimerRef.current) return;
     const elapsed = Date.now() - pollStartedAtRef.current;
     const epoch = requestEpochRef.current;
+    const waitingForRecovery = () => lastTaskStatusRef.current === "failed" && canRecoverExport(lastTaskErrorCodeRef.current);
     pollTimerRef.current = setTimeout(async () => {
       pollTimerRef.current = null;
       if (!mountedRef.current || epoch !== requestEpochRef.current) return;
       const loaded = await syncExportStatus();
-      if (epoch === requestEpochRef.current && (!loaded || lastTaskStatusRef.current === "running")) schedulePoll();
-    }, pollIntervalForElapsed(elapsed));
+      if (epoch === requestEpochRef.current && (!loaded || lastTaskStatusRef.current === "running" || waitingForRecovery())) schedulePoll();
+    }, waitingForRecovery() ? RECOVERY_POLL_MS : pollIntervalForElapsed(elapsed));
   }
 
   function startStallWatcher() {
@@ -394,13 +400,30 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     if (m.phase !== "export" || (m.project_id != null && m.project_id !== projectId) || startPendingRef.current) return;
     const eid = resolveExportIdFromMsg(m);
     const current = exportIdRef.current;
-    if (!eid || (current != null && eid < current)) return;
+    if (!eid || deletedExportsRef.current.has(eid) || (current != null && eid < current)) return;
     if (eid === current && lastTaskStatusRef.current === "running" && m.status === "running") {
       applyExportStatus({ ...m, export_id: eid });
     } else if (eid !== current || lastTaskStatusRef.current === "running" || (m.status === "done" && canRecoverExport(lastTaskErrorCodeRef.current))) {
       // GET 提供当前身份、持久终态和文件；WS 终态只触发同步。
       void syncExportStatus().then((loaded) => { if (!loaded) schedulePoll(); });
     }
+  }
+
+  function handleDeletedExports(ids: number[]) {
+    for (const id of ids) deletedExportsRef.current.add(id);
+    const selected = exportIdRef.current;
+    if (selected == null || !ids.includes(selected) || startPendingRef.current) return;
+    const epoch = ++requestEpochRef.current;
+    exportIdRef.current = undefined;
+    lastTaskStatusRef.current = undefined;
+    lastTaskErrorCodeRef.current = undefined;
+    exportingRef.current = false;
+    setStatus("idle");
+    resetTaskDisplay();
+    stopTracking();
+    void syncExportStatus().then((loaded) => {
+      if (!loaded && epoch === requestEpochRef.current) schedulePoll();
+    });
   }
 
   function resetTaskDisplay() {
@@ -793,7 +816,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
         </Suspense>
       )}
 
-      <ExportedList projectId={projectId} refreshKey={refreshKey} onBackToEdit={onBackToEdit} />
+      <ExportedList projectId={projectId} refreshKey={refreshKey} onBackToEdit={onBackToEdit} onDeleted={handleDeletedExports} />
     </div>
   );
 });

@@ -105,6 +105,7 @@ type Export struct {
 	Params      string `json:"params"`
 	CreatedAt   string `json:"created_at"`
 	Status      string `json:"status"`
+	OutputOwner string `json:"-"` // private reservation proof, retained by SQLite backups
 	// v5.15 P-07: 导出取消与失败恢复相关字段（向后兼容，旧记录 NULL/0）
 	ErrorCode  string  `json:"error_code,omitempty"`  // 错误分类枚举（cancelled/timeout/oom/codec/io/probe/panic/interrupted/unknown）
 	LastError  string  `json:"last_error,omitempty"`  // 截断后的错误描述（≤500 字符）
@@ -479,6 +480,7 @@ func OpenWithProjectFPS(path string, defaultFPS int) (*Store, error) {
 	//   - progress: 进度持久化（0-1），崩溃恢复时前端可见最后进度
 	if err := ensureColumns("exports", [][2]string{
 		{"display_name", "TEXT NOT NULL DEFAULT ''"},
+		{"output_owner", "TEXT NOT NULL DEFAULT ''"},
 		{"error_code", "TEXT"},
 		{"last_error", "TEXT"},
 		{"finished_at", "DATETIME"},
@@ -556,7 +558,7 @@ var requiredSchemaChecks = []struct {
 	{"clips", `SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse,freeze_duration_sec FROM clips LIMIT 0`},
 	{"snaps", `SELECT project_id,stack,seq,json FROM snaps LIMIT 0`},
 	{"history_receipts", `SELECT operation_id,protocol,project_id,action,expected_version,expected_epoch,outcome,version,epoch FROM history_receipts LIMIT 0`},
-	{"exports", `SELECT id,project_id,file,display_name,params,created_at,status,error_code,last_error,finished_at,retry_count,progress FROM exports LIMIT 0`},
+	{"exports", "SELECT " + exportSelectFields + " FROM exports LIMIT 0"},
 	{"markers", `SELECT id,project_id,position_sec,label,color,created_at FROM markers LIMIT 0`},
 	{"keyframes", `SELECT id,clip_id,property,time_sec,value,easing,created_at FROM keyframes LIMIT 0`},
 	{"user_actions", `SELECT id,project_id,action_type,clip_id,params_json,created_at,session_id,suggested_by_ai,before_state,after_state FROM user_actions LIMIT 0`},
@@ -1875,8 +1877,15 @@ func (s *Store) CreateExport(projectID int64, file, params, status string) (*Exp
 	return &Export{ID: id, ProjectID: projectID, File: file, Params: params, CreatedAt: now, Status: status}, nil
 }
 
+func (s *Store) SetExportOutputOwner(id, projectID int64, owner string) (bool, error) {
+	return rowChanged(s.db.Exec(`UPDATE exports SET output_owner=? WHERE id=? AND project_id=?
+		AND status='running' AND file='' AND output_owner=''`, owner, id, projectID))
+}
+
+const exportSelectFields = "id,project_id,file,display_name,params,created_at,status,error_code,last_error,finished_at,retry_count,progress,output_owner"
+
 func (s *Store) ListExports(projectID int64) ([]Export, error) {
-	rows, err := s.db.Query("SELECT id,project_id,file,display_name,params,created_at,status,error_code,last_error,finished_at,retry_count,progress FROM exports WHERE project_id=? ORDER BY id DESC", projectID)
+	rows, err := s.db.Query("SELECT "+exportSelectFields+" FROM exports WHERE project_id=? ORDER BY id DESC", projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -1886,7 +1895,7 @@ func (s *Store) ListExports(projectID int64) ([]Export, error) {
 		var e Export
 		// error_code/last_error/finished_at 可能为 NULL（旧记录或成功导出），用 sql.NullString 容错扫描
 		var ec, le, fa sql.NullString
-		if err := rows.Scan(&e.ID, &e.ProjectID, &e.File, &e.DisplayName, &e.Params, &e.CreatedAt, &e.Status, &ec, &le, &fa, &e.RetryCount, &e.Progress); err != nil {
+		if err := rows.Scan(&e.ID, &e.ProjectID, &e.File, &e.DisplayName, &e.Params, &e.CreatedAt, &e.Status, &ec, &le, &fa, &e.RetryCount, &e.Progress, &e.OutputOwner); err != nil {
 			return nil, err
 		}
 		e.ErrorCode = ec.String
@@ -1900,8 +1909,8 @@ func (s *Store) ListExports(projectID int64) ([]Export, error) {
 func (s *Store) GetExport(id int64) (*Export, error) {
 	var e Export
 	var ec, le, fa sql.NullString
-	err := s.db.QueryRow("SELECT id,project_id,file,display_name,params,created_at,status,error_code,last_error,finished_at,retry_count,progress FROM exports WHERE id=?", id).
-		Scan(&e.ID, &e.ProjectID, &e.File, &e.DisplayName, &e.Params, &e.CreatedAt, &e.Status, &ec, &le, &fa, &e.RetryCount, &e.Progress)
+	err := s.db.QueryRow("SELECT "+exportSelectFields+" FROM exports WHERE id=?", id).
+		Scan(&e.ID, &e.ProjectID, &e.File, &e.DisplayName, &e.Params, &e.CreatedAt, &e.Status, &ec, &le, &fa, &e.RetryCount, &e.Progress, &e.OutputOwner)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -1970,8 +1979,8 @@ func (s *Store) UpdateExportRetryCount(id int64, retryCount int) error {
 func (s *Store) GetLastExport(projectID int64) (*Export, error) {
 	var e Export
 	var ec, le, fa sql.NullString
-	err := s.db.QueryRow("SELECT id,project_id,file,display_name,params,created_at,status,error_code,last_error,finished_at,retry_count,progress FROM exports WHERE project_id=? ORDER BY id DESC LIMIT 1", projectID).
-		Scan(&e.ID, &e.ProjectID, &e.File, &e.DisplayName, &e.Params, &e.CreatedAt, &e.Status, &ec, &le, &fa, &e.RetryCount, &e.Progress)
+	err := s.db.QueryRow("SELECT "+exportSelectFields+" FROM exports WHERE project_id=? ORDER BY id DESC LIMIT 1", projectID).
+		Scan(&e.ID, &e.ProjectID, &e.File, &e.DisplayName, &e.Params, &e.CreatedAt, &e.Status, &ec, &le, &fa, &e.RetryCount, &e.Progress, &e.OutputOwner)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

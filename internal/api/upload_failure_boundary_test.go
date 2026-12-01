@@ -1418,6 +1418,36 @@ func TestStaleUploadCleanupManualAndAfterArchive(t *testing.T) {
 	})
 }
 
+func TestManualCleanupReportsActiveUploadInsteadOfEmptyScan(t *testing.T) {
+	if !confirmedCleanupSupported || physicalCleanupCount(t, t.TempDir(), 1) == 0 {
+		t.Skip("requires ownership attributes and safe removal support")
+	}
+	data := canonicalTransferTempDir(t)
+	stage := filepath.Join(data, "uploads", ".uploading-42.mp4")
+	s1Write(t, stage, "old partial")
+	old := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(stage, old, old); err != nil {
+		t.Fatal(err)
+	}
+	recordStagingOwner(stage, uploadStagingKind, filepath.Base(stage))
+	s, srv, _ := rc1MediaServer(t, Deps{DataDir: data})
+	client := historyTestClient(t, srv)
+	url := srv.URL + "/api/storage/cleanup"
+	s.uploadStagingMu.RLock()
+	status, body := historyRequest(t, client, http.MethodPost, url, `{"confirm":true}`)
+	s.uploadStagingMu.RUnlock()
+	if status != http.StatusOK || !strings.Contains(string(body), `"upload_staging_deferred":true`) || strings.Contains(string(body), "cleanup_not_configured") {
+		t.Errorf("cleanup must indicate the active upload prevented the scan: %d %s", status, body)
+	}
+	assertStagingContents(t, stage, "old partial")
+	status, body = historyRequest(t, client, http.MethodPost, url, `{"confirm":true}`)
+	var result cleanup.Result
+	if status != http.StatusOK || json.Unmarshal(body, &result) != nil || result.DeletedFiles != 1 {
+		t.Errorf("retry after the upload did not reclaim the expired partial: %d %s", status, body)
+	}
+	assertPhysicalCleanup(t, stage)
+}
+
 func TestUploadPublishCollisionKeepsUnrelatedMedia(t *testing.T) {
 	var st *store.Store
 	var occupied string

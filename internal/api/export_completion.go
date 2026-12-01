@@ -21,6 +21,7 @@ const (
 	exportCompletionPrefix        = ".completed-"
 	exportCompletionPendingPrefix = ".completing-"
 	exportCompletionFailure       = "成片尚未登记。可在「已导出」中查看或清理保留的文件。"
+	exportReservationKindPrefix   = "reserved-export/"
 )
 
 var errUnprovedExportCompletion = errors.New("invalid export completion receipt")
@@ -48,6 +49,18 @@ func exportCompletionPendingName(id int64) string {
 
 func exportOutputKind(projectID int64) string {
 	return fmt.Sprintf("export-output/%d", projectID)
+}
+
+func exportReservationKind(projectID int64, owner string) string {
+	return fmt.Sprintf("%s%d/%s", exportReservationKindPrefix, projectID, owner)
+}
+
+func ownsExportOutput(root *os.Root, name string, info fs.FileInfo, row *store.Export) bool {
+	kind := exportOutputKind(row.ProjectID)
+	if row.OutputOwner != "" {
+		kind = exportReservationKind(row.ProjectID, row.OutputOwner)
+	}
+	return hasStagingOwner(root, name, kind, info)
 }
 
 func (out *reservedExportOutput) release(keep bool) {
@@ -192,12 +205,7 @@ func registerExportCompletion(st *store.Store, root *os.Root, id, projectID int6
 	if !exportMayNeedRegistration(row) {
 		return nil, false, nil
 	}
-	output, info, err := openRegularFileInRoot(root, filepath.Base(url))
-	if err != nil {
-		return nil, false, err
-	}
-	defer output.Close()
-	if hash, err := media.QuickHashFile(output); err != nil || info.Size() == 0 || hash != receipt.Fingerprint {
+	if matching, err := exportCompletionMatchesOutput(root, filepath.Base(url), receipt); err != nil || !matching {
 		return nil, false, errors.Join(errCleanupIdentity, err)
 	}
 	if name == exportCompletionPendingName(id) {
@@ -216,18 +224,53 @@ func registerExportCompletion(st *store.Store, root *os.Root, id, projectID int6
 	return row, true, nil
 }
 
+func exportCompletionMatchesOutput(root *os.Root, name string, receipt exportCompletion) (bool, error) {
+	output, info, err := openRegularFileInRoot(root, name)
+	if err != nil {
+		return false, err
+	}
+	defer output.Close()
+	hash, err := media.QuickHashFile(output)
+	return err == nil && info.Size() != 0 && hash == receipt.Fingerprint, err
+}
+
 func exportMayNeedRegistration(row *store.Export) bool {
 	return row.File == "" && (row.Status == "running" ||
 		(row.Status == "failed" && (row.ErrorCode == ExportErrInterrupted || row.ErrorCode == ExportErrRegistration)))
 }
 
-func hasUnregisteredExportOutput(root *os.Root, row *store.Export) bool {
+type unregisteredExportInspection struct {
+	outcome     string
+	reason      string
+	fileInfo    fs.FileInfo
+	receiptName string
+	receiptInfo fs.FileInfo
+}
+
+// A recoverable file stays available for registration. A damaged or incomplete
+// file can only be removed after verifying the separate reservation ownership.
+func inspectUnregisteredExport(root *os.Root, row *store.Export) unregisteredExportInspection {
 	if row.File != "" || (row.Status != "failed" && row.Status != "cancelled") {
-		return false
+		return unregisteredExportInspection{outcome: "protected", reason: "identity_unconfirmed"}
 	}
 	name := filepath.Base(exportPlaybackURL(row.ID))
 	info, err := root.Lstat(name)
-	return err == nil && info.Mode().IsRegular() && hasStagingOwner(root, name, exportOutputKind(row.ProjectID), info)
+	if errors.Is(err, os.ErrNotExist) {
+		return unregisteredExportInspection{outcome: "missing", reason: "no_file"}
+	}
+	if err != nil || !info.Mode().IsRegular() || !ownsExportOutput(root, name, info, row) {
+		return unregisteredExportInspection{outcome: "protected", reason: "identity_unconfirmed"}
+	}
+	receipt, markerName, markerInfo, err := readExportCompletion(root, row.ID)
+	if err == nil {
+		matching, checkErr := exportCompletionMatchesOutput(root, name, receipt)
+		if receipt.ProjectID != row.ProjectID || checkErr != nil || (matching && exportMayNeedRegistration(row)) {
+			return unregisteredExportInspection{outcome: "pending", reason: "completion_unconfirmed"}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errUnprovedExportCompletion) {
+		return unregisteredExportInspection{outcome: "pending", reason: "completion_unconfirmed"}
+	}
+	return unregisteredExportInspection{fileInfo: info, receiptName: markerName, receiptInfo: markerInfo}
 }
 
 func (s *server) isExportBrowseDir(dir string) bool {

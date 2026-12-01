@@ -195,6 +195,15 @@ func stagingOwnerAttribute(kind string) string {
 	return "user.new_docket_cut.staging"
 }
 
+func portableStagingOwner(kind, name string) string {
+	// Backup restores change the inode. These two kinds require matching scope
+	// and filename, and export ownership also requires the database reservation.
+	if kind == uploadStagingKind || strings.HasPrefix(kind, exportReservationKindPrefix) {
+		return kind + "/2:" + name
+	}
+	return ""
+}
+
 func recordStagingOwnerAt(parent *os.Root, entry, kind, name string, expected os.FileInfo) {
 	f, err := openStagingEntry(parent, entry)
 	if err == nil {
@@ -204,15 +213,18 @@ func recordStagingOwnerAt(parent *os.Root, entry, kind, name string, expected os
 			err = errCleanupIdentity
 		} else {
 			value := stagingOwnerValue(info, kind, name)
-			if kind == uploadStagingKind {
-				// tar 恢复会换 inode。上传的受管暂存名称与文件自身属性一同保存。
-				value = uploadStagingKind + "/2:" + name
+			if portable := portableStagingOwner(kind, name); portable != "" {
+				value = portable
 			}
 			err = unix.Fsetxattr(int(f.Fd()), stagingOwnerAttribute(kind), []byte(value), unix.XATTR_CREATE)
 		}
 	}
 	if err != nil {
-		log.Printf("staging ownership unrecorded kind=%s name=%s: %v", kind, name, err)
+		label := kind
+		if strings.HasPrefix(kind, exportReservationKindPrefix) {
+			label = "reserved-export"
+		}
+		log.Printf("staging ownership unrecorded kind=%s name=%s (%T)", label, name, err)
 	}
 }
 
@@ -262,5 +274,5 @@ func hasStagingOwner(parent *os.Root, name, kind string, expected os.FileInfo) b
 		return false
 	}
 	value := string(buf[:n])
-	return value == want || (kind == uploadStagingKind && value == uploadStagingKind+"/2:"+name)
+	return value == want || value == portableStagingOwner(kind, name) && value != ""
 }

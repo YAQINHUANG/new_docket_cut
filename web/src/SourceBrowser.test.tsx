@@ -336,7 +336,7 @@ describe("SourceBrowser UX 打磨", () => {
     await waitFor(() => expect(onError).toHaveBeenCalled());
     const msg = onError.mock.calls[0][0] as string;
     expect(msg).toMatch(/上传失败：/);
-    expect(msg).toContain("建议：");
+    expect(msg).toContain("请先查看素材列表，再决定是否重试");
   });
 
   it("v5.31: 目录读取失败时 onError 收到统一格式提示（含建议）", async () => {
@@ -1078,7 +1078,7 @@ describe("v5.8 P2: SourceBrowser 健壮性增强", () => {
     // uploading 应为 false（finally 重置），上传进度条不显示
     expect(screen.queryByText(/上传中/)).toBeNull();
     // onError 应被调用报告第一个文件失败
-    expect(onError).toHaveBeenCalledWith(expect.stringMatching(/上传失败.*v1\.mp4.*建议/));
+    expect(onError).toHaveBeenCalledWith(expect.stringMatching(/上传失败.*v1\.mp4.*请先查看素材列表/));
   });
 
   // P2-5: 多文件上传过滤空类型文件（与单文件一致）

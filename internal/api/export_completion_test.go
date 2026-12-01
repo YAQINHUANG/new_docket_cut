@@ -19,6 +19,115 @@ import (
 	"videoeditor/internal/store"
 )
 
+func TestUnregisteredExportCanBeDeletedAfterRestoreOrDamage(t *testing.T) {
+	if !confirmedCleanupSupported || physicalCleanupCount(t, t.TempDir(), 1) == 0 {
+		t.Skip("requires safe ownership-based deletion")
+	}
+	for _, scenario := range []string{"restored", "damaged", "registration_deferred"} {
+		t.Run(scenario, func(t *testing.T) {
+			data := canonicalTransferTempDir(t)
+			openStore := func(data string) *store.Store {
+				t.Helper()
+				st, err := store.Open(filepath.Join(data, "app.db"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = st.Close() })
+				return st
+			}
+			st := openStore(data)
+			project, err := st.CreateProject("未登记成片的归属")
+			if err != nil {
+				t.Fatal(err)
+			}
+			row, err := st.CreateExport(project.ID, "", "{}", "running")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(filepath.Join(data, "export"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			s := &server{d: Deps{Store: st, DataDir: data}}
+			output, err := s.reserveExportOutput(row.ID, project.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if output != nil {
+					output.release(true)
+				}
+			}()
+			if _, err := output.file.Write([]byte("completed output fixture before registration")); err != nil {
+				t.Fatal(err)
+			}
+			name := output.name
+			if scenario != "restored" {
+				completion, err := output.completion(project.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := saveExportCompletion(output.parent, row.ID, completion); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "damaged" {
+				if err := output.file.Truncate(3); err != nil {
+					t.Fatal(err)
+				}
+			}
+			output.release(true)
+			output = nil
+			if scenario == "restored" {
+				if err := st.Close(); err != nil {
+					t.Fatal(err)
+				}
+				restored := canonicalTransferTempDir(t)
+				archive := filepath.Join(t.TempDir(), "backup.tar.gz")
+				tar := func(args ...string) {
+					t.Helper()
+					args = append([]string{"--xattrs", "--xattrs-include=user.new_docket_cut.staging"}, args...)
+					if out, err := exec.CommandContext(t.Context(), "tar", args...).CombinedOutput(); err != nil {
+						t.Fatalf("archive export: %v %s", err, out)
+					}
+				}
+				tar("-czf", archive, "-C", data, ".")
+				tar("-xzf", archive, "-C", restored)
+				data, st = restored, openStore(restored)
+				s = &server{d: Deps{Store: st, DataDir: data}}
+			}
+			if _, _, err := st.RecoverStaleStatus(); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "registration_deferred" {
+				if _, err := st.Exec(`CREATE TRIGGER defer_export_registration BEFORE UPDATE OF status ON exports
+					WHEN NEW.status='done' BEGIN SELECT RAISE(ABORT, 'synthetic database fault'); END`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			target := exportDeleteTarget{ID: row.ID, File: ""}
+			s.exportFileMu.Lock()
+			result := s.deleteConfirmedExport(project.ID, target)
+			s.exportFileMu.Unlock()
+			file := filepath.Join(data, "export", name)
+			if scenario == "registration_deferred" {
+				if result.Outcome != "pending" {
+					t.Errorf("temporary database failure made a recoverable output deletable: %+v", result)
+				}
+				if _, err := os.Stat(file); err != nil {
+					t.Errorf("recoverable output was lost: %v", err)
+				}
+				return
+			}
+			if result.Outcome != "deleted" {
+				t.Errorf("confirmed deletion of the owned unregistered output failed: %+v", result)
+			}
+			if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("unregistered export remained on disk: %v", err)
+			}
+		})
+	}
+}
+
 func TestExportCompletionBeforeReceiptPublication(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg is needed for the export regression")
@@ -113,7 +222,7 @@ func TestExportCompletionBeforeReceiptPublication(t *testing.T) {
 			t.Fatal(err)
 		}
 		code, body := historyRequest(t, client, http.MethodDelete, fmt.Sprintf("%s/api/exports/%d", srv.URL, row.ID), `{"confirm":true,"file":""}`)
-		if code != http.StatusOK || !strings.Contains(string(body), `"outcome":"missing"`) {
+		if code != http.StatusOK || !strings.Contains(string(body), `"outcome":"protected"`) {
 			t.Errorf("unowned file must be retained: %d %s", code, body)
 		}
 		assertStagingContents(t, file, "independent user file")

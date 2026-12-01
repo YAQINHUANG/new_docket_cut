@@ -147,12 +147,18 @@ func TestQuickHashFileMatchesPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QuickHash: %v", err)
 	}
+	if _, err := f.Seek(4, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
 	fromFile, err := QuickHashFile(f)
 	if err != nil {
 		t.Fatalf("QuickHashFile: %v", err)
 	}
 	if fromFile != fromPath {
 		t.Fatalf("QuickHashFile = %q, QuickHash = %q", fromFile, fromPath)
+	}
+	if offset, err := f.Seek(0, io.SeekCurrent); err != nil || offset != 4 {
+		t.Errorf("QuickHashFile changed the caller's offset: %d (%v)", offset, err)
 	}
 }
 

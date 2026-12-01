@@ -718,6 +718,17 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
     expect(screen.getByText(/超过 24 小时的未完成上传/)).toBeInTheDocument();
   });
 
+  it("上传占用暂存目录时提示等上传结束后重试", async () => {
+    mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: [] });
+    mockGetStorageDetails.mockResolvedValue(DEFAULT_DETAILS);
+    mockCleanupStorage.mockResolvedValue({ ...DEFAULT_CLEANUP_RESULT, skipped: false, upload_staging_deferred: true });
+    const onSuccess = vi.fn();
+    render(<StoragePanel projectId={1} online onSuccess={onSuccess} />);
+    fireEvent.click(await screen.findByLabelText("一键清理（点击查看预估释放空间）"));
+    fireEvent.click(await screen.findByLabelText("确认执行清理"));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(expect.stringContaining("请在上传结束后重试")));
+  });
+
   // ============ v5.12 P-06 转移到 HDD 测试 ============
 
   // v5.12-1: 点击「转移到 HDD」按钮显示弹窗

@@ -24,11 +24,6 @@ func QuickHashFile(f *os.File) (string, error) {
 	if f == nil {
 		return "", fmt.Errorf("quick hash file: nil handle")
 	}
-	originalOffset, err := f.Seek(0, io.SeekCurrent)
-	if err != nil {
-		return "", fmt.Errorf("quick hash position: %w", err)
-	}
-	defer func() { _, _ = f.Seek(originalOffset, io.SeekStart) }()
 	st, err := f.Stat()
 	if err != nil {
 		return "", err
@@ -37,7 +32,7 @@ func QuickHashFile(f *os.File) (string, error) {
 	h := sha256.New()
 	fmt.Fprintf(h, "size:%d\n", st.Size())
 	head := make([]byte, chunk)
-	n, err := f.Read(head)
+	n, err := f.ReadAt(head, 0)
 	if err != nil && err != io.EOF {
 		return "", fmt.Errorf("read head: %w", err)
 	}
@@ -47,11 +42,8 @@ func QuickHashFile(f *os.File) (string, error) {
 		if off < int64(n) {
 			off = int64(n)
 		}
-		if _, err := f.Seek(off, io.SeekStart); err != nil {
-			return "", fmt.Errorf("seek tail: %w", err)
-		}
 		tail := make([]byte, chunk)
-		tn, err := f.Read(tail)
+		tn, err := f.ReadAt(tail, off)
 		if err != nil && err != io.EOF {
 			return "", fmt.Errorf("read tail: %w", err)
 		}
@@ -112,11 +104,11 @@ func ContentHashFileContext(ctx context.Context, f *os.File) (string, error) {
 			return "", fmt.Errorf("content hash seek: %w", err)
 		}
 	}
-// os.File 的 Read 没有 deadline；取消返回前 best-effort 关闭当前句柄，促使
-// 可中断的管道/句柄读尽快返回。Go Windows 普通 regular/SMB 的同步 ReadFile
-// 是否能被 Close 打断仍依赖运行时和文件系统，不能由此宣称跨环境保证。
-// 调用方在取消后不应继续复用该句柄，导入关停路径正是如此。只在 hash 因取消
-// 返回错误时关闭，避免成功 hash 与紧随其后的 context 取消竞态误关调用方仍要复用的句柄。
+	// os.File 的 Read 没有 deadline；取消返回前 best-effort 关闭当前句柄，促使
+	// 可中断的管道/句柄读尽快返回。Go Windows 普通 regular/SMB 的同步 ReadFile
+	// 是否能被 Close 打断仍依赖运行时和文件系统，不能由此宣称跨环境保证。
+	// 调用方在取消后不应继续复用该句柄，导入关停路径正是如此。只在 hash 因取消
+	// 返回错误时关闭，避免成功 hash 与紧随其后的 context 取消竞态误关调用方仍要复用的句柄。
 	hash, hashErr := contentHashReaderContext(ctx, f)
 	if hashErr != nil && ctx.Err() != nil {
 		_ = f.Close()

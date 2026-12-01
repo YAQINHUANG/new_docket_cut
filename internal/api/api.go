@@ -3818,7 +3818,7 @@ func (s *server) listExportsHandler(c *gin.Context) {
 	items := make([]exportListing, len(list))
 	for i := range list {
 		list[i].LastError = sanitizeClientError(list[i].LastError)
-		items[i] = exportListing{Export: list[i], UnregisteredFile: root != nil && hasUnregisteredExportOutput(root, &list[i])}
+		items[i] = exportListing{Export: list[i], UnregisteredFile: root != nil && inspectUnregisteredExport(root, &list[i]).outcome == ""}
 	}
 	deletions, err := s.d.Store.ListExportDeletions(pid)
 	if err != nil {
@@ -4380,8 +4380,19 @@ func (s *server) reserveExportOutput(id, projectID int64) (*reservedExportOutput
 		parent.Close()
 		return nil, err
 	}
-	recordStagingOwnerAt(parent, name, exportOutputKind(projectID), name, reserved)
-	return &reservedExportOutput{parent: parent, file: file, name: name, info: reserved}, nil
+	output := &reservedExportOutput{parent: parent, file: file, name: name, info: reserved}
+	owner := rand.Text()
+	set, err := s.d.Store.SetExportOutputOwner(id, projectID, owner)
+	if err != nil || !set {
+		output.release(false)
+		return nil, errors.Join(errCleanupIdentity, err)
+	}
+	recordStagingOwnerAt(parent, name, exportReservationKind(projectID, owner), name, reserved)
+	if err := errors.Join(file.Sync(), syncTransferDir(parent, ".")); err != nil {
+		output.release(false)
+		return nil, err
+	}
+	return output, nil
 }
 
 func (s *server) serveExportFile(c *gin.Context, requestName string) {
@@ -6025,7 +6036,8 @@ func (s *server) storageCleanupHandler(c *gin.Context) {
 		return
 	}
 	if cleanupThreshold == 0 && s.d.MinFreeBytes == 0 && s.d.StorageQuotaBytes == 0 &&
-		result != nil && !result.Skipped && result.DeletedFiles+result.ProtectedFiles+result.PendingFiles+result.FailedFiles == 0 {
+		result != nil && !result.Skipped && !result.UploadStagingDeferred &&
+		result.DeletedFiles+result.ProtectedFiles+result.PendingFiles+result.FailedFiles == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "当前没有过期的未完成上传。", "code": "cleanup_not_configured"})
 		return
 	}
@@ -6053,12 +6065,17 @@ func (s *server) tryRunCleanup(ctx context.Context, cfg cleanup.Config, reason s
 		cfg.Remove = s.removeCleanupFile
 	}
 	var uploads StagingCleanupResult
-	if reason == "manual" && s.uploadStagingMu.TryLock() {
-		err := s.cleanExpiredUploadStages(ctx, cfg.DataDir, &uploads)
-		s.uploadStagingMu.Unlock()
-		if err != nil {
-			log.Printf("manual upload staging cleanup deferred (%T)", err)
-			uploads.Failed++
+	uploadStagingDeferred := false
+	if reason == "manual" {
+		if s.uploadStagingMu.TryLock() {
+			err := s.cleanExpiredUploadStages(ctx, cfg.DataDir, &uploads)
+			s.uploadStagingMu.Unlock()
+			if err != nil {
+				log.Printf("manual upload staging cleanup deferred (%T)", err)
+				uploads.Failed++
+			}
+		} else {
+			uploadStagingDeferred = true
 		}
 	}
 	var result *cleanup.Result
@@ -6074,6 +6091,7 @@ func (s *server) tryRunCleanup(ctx context.Context, cfg cleanup.Config, reason s
 		result.ProtectedFiles += uploads.Protected
 		result.PendingFiles += uploads.Pending
 		result.FailedFiles += uploads.Failed
+		result.UploadStagingDeferred = uploadStagingDeferred
 		if uploads.Removed > 0 {
 			result.Categories["upload_partials"] = cleanup.CategoryStats{Deleted: uploads.Removed, Bytes: uploads.FreedBytes}
 			result.Skipped, result.Reason = false, ""

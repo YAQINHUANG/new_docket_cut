@@ -11,6 +11,7 @@ vi.mock("./api", async (orig) => {
     exportStatus: vi.fn(() => Promise.resolve({ status: "idle" })),
     exportCheck: vi.fn(() => Promise.resolve({ missing: 0, fallback_proxy: 0, ok: true })),
     listExports: vi.fn(() => Promise.resolve([])),
+    deleteExport: vi.fn(() => Promise.resolve({ results: [] })),
     // ActionSummaryPanel 依赖 getActionSummary，需 mock 以避免 jsdom 无 fetch
     getActionSummary: vi.fn(() => Promise.resolve({
       total: 2,
@@ -1109,6 +1110,57 @@ describe("S3 导出任务身份和恢复", () => {
     vi.mocked(api.exportStatus).mockReset();
     vi.mocked(api.connectProgress).mockReset().mockReturnValue(() => {});
     vi.mocked(api.cancelExport).mockReset().mockResolvedValue({ ok: true, export_id: 8, status: "cancelled" });
+  });
+
+  it("页面在线五分钟后仍会核对可恢复的中断任务", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(api.exportStatus).mockResolvedValue({ status: "failed", export_id: 8, error_code: "interrupted" });
+      const opened = render(<ExportPage projectId={5} canExport />);
+      await act(async () => {});
+      expect(screen.getByText(/程序异常中断/)).toBeVisible();
+      await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });
+      expect(screen.getByText(/程序异常中断/)).toBeVisible();
+
+      vi.mocked(api.exportStatus).mockResolvedValue({ status: "done", export_id: 8, file: "/files/export/8.mp4" });
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      expect(opened.container.querySelector("video")).toHaveAttribute("src", "/files/export/8.mp4");
+      expect(screen.queryByText(/程序异常中断/)).toBeNull();
+      const calls = vi.mocked(api.exportStatus).mock.calls.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(api.exportStatus).toHaveBeenCalledTimes(calls);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["删除回执", "删除响应丢失后的列表"])("通过%s确认删除最新成片后不保留旧播放器", async (evidence) => {
+    const record = {
+      id: 8, project_id: 5, file: "/files/export/8.mp4", params: "{}", created_at: "2026-11-30T10:00:00Z", status: "done",
+    };
+    const deletion = { export_id: record.id, outcome: "deleted" as const };
+    vi.mocked(api.exportStatus).mockResolvedValue({ status: "done", export_id: record.id, file: record.file });
+    vi.mocked(api.listExports).mockResolvedValue({ exports: [record], deletions: [] });
+    const opened = render(<ExportPage projectId={5} canExport />);
+    fireEvent.click(await screen.findByRole("button", { name: "删除成片 #8" }));
+    expect(opened.container.querySelectorAll("video")).toHaveLength(2);
+
+    const [, , reconnect] = vi.mocked(api.connectProgress).mock.calls[0];
+    let delayedStatus!: (st: api.ExportStatus) => void;
+    vi.mocked(api.exportStatus).mockReturnValueOnce(new Promise(resolve => { delayedStatus = resolve; }));
+    await act(async () => { reconnect?.(); });
+    vi.mocked(api.exportStatus).mockResolvedValue({ status: "idle" });
+    vi.mocked(api.listExports).mockResolvedValue({ exports: [], deletions: [deletion] });
+    if (evidence === "删除回执") {
+      vi.mocked(api.deleteExport).mockResolvedValueOnce({ results: [deletion] });
+    } else {
+      vi.mocked(api.deleteExport).mockRejectedValueOnce(new Error("response lost"));
+    }
+    fireEvent.click(screen.getByRole("button", { name: "确认永久删除" }));
+    await waitFor(() => expect(screen.getByText(/已导出 \(0\)/)).toBeVisible());
+    await act(async () => { delayedStatus({ status: "done", export_id: record.id, file: record.file }); });
+    expect(opened.container.querySelector("video")).toBeNull();
+    expect(screen.getByRole("button", { name: "开始导出" })).toBeEnabled();
   });
 
   it.each(["完成通知", "重连查询"])("已中断的同一任务补登记后通过%s显示播放器", async (event) => {

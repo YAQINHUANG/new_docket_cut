@@ -67,13 +67,14 @@ const (
 
 // Result 是清理结果统计。
 type Result struct {
-	ProtectedFiles int                      `json:"protected_files"`
-	PendingFiles   int                      `json:"pending_files"`
-	FailedFiles    int                      `json:"failed_files"`
-	DeletedFiles   int                      `json:"deleted_files"`
-	FreedBytes     int64                    `json:"freed_bytes"`
-	EmergencyMode  bool                     `json:"emergency_mode"`
-	Categories     map[string]CategoryStats `json:"categories"`
+	ProtectedFiles        int                      `json:"protected_files"`
+	PendingFiles          int                      `json:"pending_files"`
+	FailedFiles           int                      `json:"failed_files"`
+	UploadStagingDeferred bool                     `json:"upload_staging_deferred,omitempty"`
+	DeletedFiles          int                      `json:"deleted_files"`
+	FreedBytes            int64                    `json:"freed_bytes"`
+	EmergencyMode         bool                     `json:"emergency_mode"`
+	Categories            map[string]CategoryStats `json:"categories"`
 	// Skipped 是否跳过清理（无需清理或配置无效）。
 	Skipped bool `json:"skipped,omitempty"`
 	// Reason 跳过或清理的原因，用于日志诊断。

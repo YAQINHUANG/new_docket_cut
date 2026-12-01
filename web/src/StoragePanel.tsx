@@ -420,7 +420,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
     try {
       const result = await cleanupStorage();
       if (!mountedRef.current) return;
-      if (result.skipped) {
+      if (result.skipped && !result.upload_staging_deferred) {
         onError?.("无需清理：当前未达到清理条件");
       } else {
         // 清理完成后刷新详情
@@ -435,7 +435,8 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
         if (protectedCount > 0) parts.push(`${protectedCount} 个受保护文件已保留`);
         if (pending > 0) parts.push(`${pending} 个文件待恢复`);
         if (failed > 0) parts.push(`${failed} 个文件清理失败`);
-        const headline = pending > 0 || failed > 0 ? "清理未完成" : "清理完成";
+        if (result.upload_staging_deferred) parts.push("上传暂存暂缓清理，请在上传结束后重试");
+        const headline = pending > 0 || failed > 0 || result.upload_staging_deferred ? "清理未完成" : "清理完成";
         onSuccess?.(parts.length ? `${headline}：${parts.join("，")}` : "清理完成：无文件需要删除");
       }
     } catch (e) {
