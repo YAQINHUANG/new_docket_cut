@@ -247,6 +247,87 @@ func TestRepeatImportKeepsVerifiedDurationWhenFastProbeFails(t *testing.T) {
 	})
 }
 
+func TestResentUploadUsesVerifiedDuration(t *testing.T) {
+	for _, bin := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skipf("requires %s", bin)
+		}
+	}
+	for _, processing := range []time.Duration{29 * time.Minute, 31 * time.Minute, 81 * time.Minute} {
+		t.Run(processing.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var run func()
+				st, s, handler, project, token, closeServer := newUploadBoundaryServerWithStore(t, uploadHandlerHooks{}, func(_ int64, job func()) error {
+					run = job
+					return nil
+				})
+				defer closeServer()
+				s.d.FFmpegBin, s.d.FFprobe = "ffmpeg", filepath.Join(s.d.DataDir, "unavailable-fast-probe")
+				if err := os.WriteFile(s.d.FFprobe, []byte(`#!/bin/sh
+case " $* " in *" format=duration "*) exit 1 ;; esac
+exec ffprobe "$@"
+`), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				uploads := filepath.Join(s.d.DataDir, "uploads")
+				if err := os.Mkdir(uploads, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				path := filepath.Join(uploads, "source-ABCDEFGHIJKLMNOPQRSTUVWXYZ.mp4")
+				s3FFmpeg(t, "-f", "lavfi", "-i", "color=s=32x32:r=1/1200:d=1200", "-frames:v", "1", "-c:v", "libx264", "-threads:v", "1", path)
+				payload, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				digest, err := media.ContentHash(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				original, err := st.CreateUploadedSource(project, path, "长视频.mp4", digest)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := st.UpdateSourceMeta(original.ID, store.SourceMeta{Status: "failed", ContentHash: digest, DurationSec: 1200}); err != nil {
+					t.Fatal(err)
+				}
+				var elapsed time.Duration
+				s.d.ProbeFn = func(ctx context.Context, _, snapshot string) (media.Meta, error) {
+					started := time.Now()
+					timer := time.NewTimer(processing)
+					defer timer.Stop()
+					select {
+					case <-ctx.Done():
+						elapsed = time.Since(started)
+						return media.Meta{}, ctx.Err()
+					case <-timer.C:
+						elapsed = time.Since(started)
+					}
+					meta, err := media.Probe(ctx, "ffprobe", snapshot)
+					meta.Fps = 1
+					return meta, err
+				}
+				reply := httptest.NewRecorder()
+				handler.ServeHTTP(reply, newUploadBoundaryRequest(t, project, token, payload))
+				var accepted store.Source
+				if reply.Code != http.StatusAccepted || json.Unmarshal(reply.Body.Bytes(), &accepted) != nil ||
+					accepted.ID != original.ID || run == nil {
+					t.Fatalf("retry must reuse the verified source: %d %s", reply.Code, reply.Body)
+				}
+				run()
+				want := "ready"
+				if processing > 80*time.Minute {
+					want = "failed"
+				}
+				rows, err := st.ListSources(project)
+				if err != nil || len(rows) != 1 || rows[0].ID != original.ID || rows[0].Status != want || rows[0].DurationSec != 1200 ||
+					elapsed != min(processing, 80*time.Minute) {
+					t.Errorf("retry processed for %v, rows=%+v (%v), want %s after %v", elapsed, rows, err, want, min(processing, 80*time.Minute))
+				}
+			})
+		})
+	}
+}
+
 func TestBatchImportWaitsForReadSlotsWithoutUsingProcessingBudget(t *testing.T) {
 	for _, bin := range []string{"ffmpeg", "ffprobe"} {
 		if _, err := exec.LookPath(bin); err != nil {

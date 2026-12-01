@@ -431,7 +431,7 @@ func (s *server) resumeRecoveredUpload(upload RecoveredUpload, expectedGeneratio
 
 func (s *server) scheduleReceivedUpload(source *store.Source, input *importInput, stage string, receipt fs.FileInfo, publication uploadPublication) error {
 	input.receivedContentHash = publication.ContentHash
-	return s.scheduleImportTask(source.ID, source.ProjectID, publication.Generation, input, func(task *importTask) {
+	return s.scheduleImportTaskWithCleanup(source.ID, source.ProjectID, publication.Generation, source.DurationSec, input, nil, func(task *importTask) {
 		s.processQueuedImportFromHandleTask(task, source, input, source.ProjectID)
 		current, err := s.d.Store.GetSource(source.ID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
