@@ -39,7 +39,7 @@ func ReverseExportTemporaryBytes(clips []ExportClipV2, opts ExportOpts) int64 {
 
 func reverseForwardVideoBytes(frames, frameBytes int64, chunkFrames int) int64 {
 	chunks := (frames + int64(chunkFrames) - 1) / int64(chunkFrames)
-	// Raw I420 frames have a fixed size. Leave room for AVI headers, packet
+	// Raw I420 frames have a fixed size. Leave room for container headers, packet
 	// headers and indexes in each of the independently muxed chunks.
 	return frames*(frameBytes+64) + chunks*(64<<10)
 }
@@ -113,9 +113,11 @@ func prepareReverseClip(ctx context.Context, ffmpeg, ffprobe string, clip Export
 			exportAudioRate, samples, samples)
 	}
 	args := append(append([]string{}, common...), "-i", clip.SrcPath, "-filter_complex", graph.String(), "-map", "[v]")
+	// Matroska carries the matrix and range for raw YUV, including BT.709 full
+	// range. AVI's I420 stream discarded both before the reverse pass.
 	args = append(args, "-c:v", "rawvideo", "-pix_fmt", "yuv420p", "-tag:v", "I420", "-threads:v", "1", "-r", strconv.Itoa(fps), "-fps_mode", "cfr",
-		"-f", "segment", "-segment_format", "avi", "-segment_time", trimNum(chunkSeconds),
-		"-segment_time_delta", trimNum(0.5/float64(fps)), "-reset_timestamps", "1", filepath.Join(dir, "forward-%08d.avi"))
+		"-f", "segment", "-segment_format", "matroska", "-segment_format_options", "allow_raw_vfw=1", "-segment_time", trimNum(chunkSeconds),
+		"-segment_time_delta", trimNum(0.5/float64(fps)), "-reset_timestamps", "1", filepath.Join(dir, "forward-%08d.mkv"))
 	forwardPCM := filepath.Join(dir, "forward.pcm")
 	if hasAudio {
 		args = append(args, "-map", "[a]", "-c:a", "pcm_s16le", "-f", "s16le", forwardPCM)
@@ -129,14 +131,14 @@ func prepareReverseClip(ctx context.Context, ffmpeg, ffprobe string, clip Export
 	}
 	var pieces []string
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), "forward-") && strings.HasSuffix(entry.Name(), ".avi") {
+		if strings.HasPrefix(entry.Name(), "forward-") && strings.HasSuffix(entry.Name(), ".mkv") {
 			pieces = append(pieces, filepath.Join(dir, entry.Name()))
 		}
 	}
 	var concat strings.Builder
 	var counted, muxBytes int64
 	for i := len(pieces) - 1; i >= 0; i-- {
-		part, err := ProbeMetadata(ctx, ffprobe, pieces[i])
+		part, err := Probe(ctx, ffprobe, pieces[i])
 		if err != nil {
 			return "", err
 		}

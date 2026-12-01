@@ -127,7 +127,7 @@ func TestReverseExportChecksSpaceForOverlappingFiles(t *testing.T) {
 					return 40 << 20, nil
 				}
 				pieces, err := filepath.Glob(filepath.Join(data, "export-staging", "*", "reverse-*", "reversed-*.mov"))
-				forward, forwardErr := filepath.Glob(filepath.Join(data, "export-staging", "*", "reverse-*", "forward-*.avi"))
+				forward, forwardErr := filepath.Glob(filepath.Join(data, "export-staging", "*", "reverse-*", "forward-*.mkv"))
 				if forwardErr != nil {
 					return 0, forwardErr
 				}
@@ -165,7 +165,7 @@ func TestReverseExportChecksBeforeWritingReversedPieces(t *testing.T) {
 	s, st, client, _, url := reversePreparationFixture(t)
 	checkedBeforePiece := false
 	s.exportFreeBytes = func(data string) (int64, error) {
-		forward, err := filepath.Glob(filepath.Join(data, "export-staging", "*", "reverse-*", "forward-*.avi"))
+		forward, err := filepath.Glob(filepath.Join(data, "export-staging", "*", "reverse-*", "forward-*.mkv"))
 		if len(forward) > 0 {
 			checkedBeforePiece = true
 			return 1 << 20, err
