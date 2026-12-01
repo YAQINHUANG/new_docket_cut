@@ -20,7 +20,8 @@ jobs:
       - run: go test -tags test ./... -short -count=1 -timeout 300s
       - run: go vet -tags test ./...
       - run: go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
-      - run: "$(go env GOPATH)/bin/staticcheck" -tags test ./...
+      - run: |
+          "$(go env GOPATH)/bin/staticcheck" -tags test ./...
 
   long-media:
     runs-on: ubuntu-24.04
