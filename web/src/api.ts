@@ -456,6 +456,7 @@ export type ExportParams = {
   fps: number;
   bitrate: string;
   vcodec: string;
+  allow_proxy_fallback?: boolean;
 };
 /** v5.16 P0-3: 历史列表展示 status/error_code/finished_at/progress/last_error */
 export type ExportRecord = {

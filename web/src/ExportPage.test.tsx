@@ -424,6 +424,30 @@ describe("ExportPage v5.8 P2 健壮性", () => {
     (api.exportStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "idle" });
   });
 
+  it("4K 预检超时后仍需用户确认才允许使用代理", async () => {
+    vi.mocked(api.exportCheck).mockRejectedValueOnce(new DOMException("超时", "TimeoutError"));
+    vi.mocked(api.startExportV2).mockResolvedValueOnce({ status: "running", export_id: 1 })
+      .mockResolvedValueOnce({ status: "running", export_id: 2 });
+    vi.mocked(api.exportStatus).mockResolvedValueOnce({ status: "idle" })
+      .mockResolvedValueOnce({ status: "failed", export_id: 1, error_code: "proxy_consent_required" });
+    render(<ExportPage projectId={5} canExport />);
+    await act(async () => {});
+    fireEvent.change(screen.getByLabelText("分辨率"), { target: { value: "4k" } });
+    fireEvent.click(screen.getByRole("button", { name: /开始导出/ }));
+    const chooseProxy = await screen.findByRole("button", { name: "使用代理重新导出…" });
+    expect(api.startExportV2).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.startExportV2).mock.calls[0][1]).not.toHaveProperty("allow_proxy_fallback", true);
+
+    fireEvent.click(chooseProxy);
+    expect(await screen.findByText(/画质可能降低/)).toBeVisible();
+    expect(api.startExportV2).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "继续导出（720p）" }));
+    await waitFor(() => expect(api.startExportV2).toHaveBeenCalledTimes(2));
+    expect(api.startExportV2).toHaveBeenLastCalledWith(5, expect.objectContaining({
+      resolution: "4k", allow_proxy_fallback: true,
+    }), undefined);
+  });
+
   it("P2: 降级弹窗期间重试按钮 disabled", async () => {
     // 第一次导出：exportCheck 通过 → startExportV2 失败 → status=failed
     (api.startExportV2 as unknown as ReturnType<typeof vi.fn>)
@@ -1085,6 +1109,27 @@ describe("S3 导出任务身份和恢复", () => {
     vi.mocked(api.exportStatus).mockReset();
     vi.mocked(api.connectProgress).mockReset().mockReturnValue(() => {});
     vi.mocked(api.cancelExport).mockReset().mockResolvedValue({ ok: true, export_id: 8, status: "cancelled" });
+  });
+
+  it.each(["完成通知", "重连查询"])("已中断的同一任务补登记后通过%s显示播放器", async (event) => {
+    vi.mocked(api.exportStatus).mockResolvedValue({ status: "failed", export_id: 8, error_code: "interrupted" });
+    const opened = render(<ExportPage projectId={5} canExport />);
+    expect(await screen.findByText(/程序异常中断/)).toBeVisible();
+    const [, notify, reconnect] = vi.mocked(api.connectProgress).mock.calls[0];
+    vi.mocked(api.exportStatus).mockResolvedValue({ status: "done", export_id: 8, file: "/files/export/8.mp4" });
+    await act(async () => {
+      if (event === "完成通知") {
+        notify({ phase: "export", status: "done", source_id: 0, export_id: 8, project_id: 5 });
+      } else {
+        reconnect?.();
+      }
+    });
+    expect(opened.container.querySelector("video")).toHaveAttribute("src", "/files/export/8.mp4");
+    expect(screen.queryByText(/程序异常中断/)).toBeNull();
+
+    vi.mocked(api.exportStatus).mockResolvedValue({ status: "failed", export_id: 8, error_code: "interrupted" });
+    await act(async () => { reconnect?.(); });
+    expect(opened.container.querySelector("video")).toHaveAttribute("src", "/files/export/8.mp4");
   });
 
   it("重开恢复正在运行的任务，重连后采用持久终态和文件", async () => {

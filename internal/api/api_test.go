@@ -7559,8 +7559,17 @@ func TestExportProxyFallbackProbeFails(t *testing.T) {
 	st.UpdateSourceProxy(s.ID, proxyPath, 10, "ready")
 	st.AppendClipWithFPS(proj.ID, s.ID, 0, 300, 30)
 
-	// 调用 export：probe 失败 + usingProxy=true 应返回 500
-	r := post(fmt.Sprintf("/projects/%d/export", proj.ID), `{"resolution":"720p","fps":30}`)
+	endpoint := fmt.Sprintf("/projects/%d/export", proj.ID)
+	unconfirmed := post(endpoint, `{"resolution":"720p","fps":30}`)
+	var conflict struct{ Code string }
+	err := json.NewDecoder(unconfirmed.Body).Decode(&conflict)
+	unconfirmed.Body.Close()
+	if unconfirmed.StatusCode != http.StatusConflict || err != nil || conflict.Code != ExportErrProxyConsent {
+		t.Fatalf("proxy export needs consent: status %d, %+v (%v)", unconfirmed.StatusCode, conflict, err)
+	}
+
+	// 确认后才探测代理；探测失败应返回脱敏的 500。
+	r := post(endpoint, `{"resolution":"720p","fps":30,"allow_proxy_fallback":true}`)
 	defer r.Body.Close()
 	if r.StatusCode != http.StatusInternalServerError {
 		t.Errorf("probe fail + usingProxy want 500 got %d", r.StatusCode)

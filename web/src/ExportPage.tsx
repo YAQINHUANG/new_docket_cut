@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useCallback, memo, lazy, Suspense } from "react";
 import type { ExportParams, ActionReport, ExportStatus, ProgressMsg } from "./api";
-import { startExportV2, exportStatus, cancelExport, getActionReport, exportFileURL, exportCheck, connectProgress } from "./api";
+import { ApiError, startExportV2, exportStatus, cancelExport, getActionReport, exportFileURL, exportCheck, connectProgress } from "./api";
 import { ExportedList } from "./ExportedList";
 // 懒加载：操作摘要面板仅在用户点击查看时加载，减少初始 bundle 大小
 const ActionSummaryPanel = lazy(() => import("./ActionSummaryPanel").then(m => ({ default: m.ActionSummaryPanel })));
@@ -14,6 +14,7 @@ const POLL_INTERVALS_MS = [1500, 3000, 5000, 10000] as const;
 // v5.16 P0-4: 自上次进度变化起超过 STALL_MS 弹出可交互 stalled 弹窗（禁止硬失败）
 const STALL_MS = 10 * 60 * 1000;
 const DOWNSCALE_RETRY_SHORT = 1080;
+const PROXY_CONSENT_REQUIRED = "proxy_consent_required";
 
 /** 按已运行时长选择轮询间隔（阶梯退避，上限 10s） */
 // eslint-disable-next-line react-refresh/only-export-components -- 纯函数需由导出页回归测试直接验证。
@@ -45,6 +46,7 @@ const EXPORT_ERROR_CODE_MSG: Record<string, string> = {
   probe: "源文件损坏或格式不支持",
   panic: "导出异常崩溃",
   interrupted: "程序异常中断，请重新导出",
+  [PROXY_CONSENT_REQUIRED]: "部分原视频已变化或不可用。请先确认是否使用代理视频继续导出。",
   unknown: "导出失败",
 };
 
@@ -69,9 +71,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   // 导出失败原因（status==="failed" 时显示，P1-6）
   // v5.15 P-07: 优先使用后端 error_message 友好文案；后端无 error_code 时回退到原 errorMessage
   const [errorMessage, setErrorMessage] = useState("");
-  // v5.15 P-07: 错误分类代码（cancelled/timeout/oom/codec/io/probe/panic/interrupted/unknown）
-  // 仅用于内部状态追踪，UI 展示使用 errorMessage（已通过 EXPORT_ERROR_CODE_MSG 映射为友好文案）
-  const [, setErrorCode] = useState("");
+  const [errorCode, setErrorCode] = useState("");
   // v5.15 P-07: 自动重试次数（后端 RunWithRetry 内部计数，"第N次重试中…"展示用）
   const [retryCount, setRetryCount] = useState(0);
   // v5.15 P-07: 取消中状态（按钮 disabled + 显示"取消中…"）
@@ -104,15 +104,13 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   // v5.15 P-07: 当前运行中的导出 ID（startExportV2 返回值），用于 cancel 端点定位
   const exportIdRef = useRef<number | undefined>(undefined);
   const lastTaskStatusRef = useRef<string | undefined>(undefined);
+  const lastTaskErrorCodeRef = useRef<string | undefined>(undefined);
   const requestEpochRef = useRef(0);
   const startPendingRef = useRef(false);
   // v5.15 P-07: 防双击取消按钮（与 exportingRef 模式一致，ref 同步守卫避免重复触发 cancel API）
   const cancelRequestIdRef = useRef<number | null>(null);
-  // 导出前检查结果：当 fallbackProxy>0 时弹窗确认是否用 720p proxy 继续
-  // P2-FE-1: 类型与后端 exportCheck 返回对齐（含 ok 字段）
-  const [exportCheckResult, setExportCheckResult] = useState<{ missing: number; fallback_proxy: number; ok: boolean } | null>(null);
-  // 用户确认降级导出后，跳过检查直接执行；downscale 参数透传(降参重试场景)
-  const pendingDownscaleRef = useRef<number | undefined>(undefined);
+  const [proxyConfirmation, setProxyConfirmation] = useState<{ clipCount?: number; downscale?: number } | null>(null);
+  const lastExportRequestRef = useRef<{ id: number; downscale?: number } | undefined>(undefined);
   const resOptions = useMemo(() => resolutionOptions(aspect), [aspect]);
   // 当前所选档位的实际输出宽高（用于导出摘要）
   const outTier = RESOLUTION_TIERS.find((t) => t.label === resolution);
@@ -151,10 +149,13 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     let live = true;
     exportIdRef.current = undefined;
     lastTaskStatusRef.current = undefined;
+    lastTaskErrorCodeRef.current = undefined;
+    lastExportRequestRef.current = undefined;
     startPendingRef.current = false;
     exportingRef.current = false;
     setCheckingStatus(true);
     setStatus("idle");
+    setProxyConfirmation(null);
     setConfirmCancel(null);
     const disconnect = connectProgress(projectId, (msg) => {
       if (live) handleExportWsMsg(msg);
@@ -172,7 +173,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
 
   // P1-UI-4 (v5.9): 降级弹窗 Esc 键关闭
   useEffect(() => {
-    if (!exportCheckResult) return;
+    if (!proxyConfirmation) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         cancelFallbackExport();
@@ -180,7 +181,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [exportCheckResult]);
+  }, [proxyConfirmation]);
 
   // v5.15.1: 取消确认弹窗 Esc → 继续导出（与降级弹窗一致）
   useEffect(() => {
@@ -218,27 +219,25 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   async function run(downscale?: number) {
     if (exportingRef.current || checkingStatus || (invalidSize && downscale === undefined)) return;
     const epoch = requestEpochRef.current;
-    if (exportCheckResult) return;
+    if (proxyConfirmation) return;
     exportingRef.current = true;
     try {
       const r = await exportCheck(projectId);
       if (!mountedRef.current || epoch !== requestEpochRef.current || lastTaskStatusRef.current === "running") return;
       if (r.missing > 0) {
         setStatus("failed");
+        setErrorCode("");
         setErrorMessage(`有 ${r.missing} 个片段的源文件缺失且无代理文件可用，无法导出。请重新上传或重链源文件。`);
         exportingRef.current = false;
         return;
       }
       if (r.fallback_proxy > 0) {
-        pendingDownscaleRef.current = downscale;
-        // P2-FE-1: 直接透传 r（含 ok 字段），避免类型不匹配
-        setExportCheckResult(r);
+        setProxyConfirmation({ clipCount: r.fallback_proxy, downscale });
         exportingRef.current = false; // P2: 弹窗等待用户输入时重置，并非正在导出
         return;
       }
-    } catch (e) {
-      console.warn("exportCheck failed, fallback to direct export:", e instanceof Error ? e.message : e);
-      pendingDownscaleRef.current = undefined;
+    } catch {
+      // 即使浏览器预检超时，服务端也会检查实际输入并阻止未经确认的代理回退。
     }
     if (!mountedRef.current || epoch !== requestEpochRef.current || lastTaskStatusRef.current === "running") return;
     exportingRef.current = false;
@@ -247,17 +246,15 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
 
   // 用户确认用 proxy 降级导出
   async function confirmFallbackExport() {
-    if (exportingRef.current) return; // P2: 防双击（doExport 同步设置 exportingRef=true 阻止二次进入）
-    const ds = pendingDownscaleRef.current;
-    pendingDownscaleRef.current = undefined;
-    setExportCheckResult(null);
-    await doExport(ds);
+    if (exportingRef.current || !proxyConfirmation) return;
+    const { downscale } = proxyConfirmation;
+    setProxyConfirmation(null);
+    await doExport(downscale, true);
   }
 
   // 用户取消降级导出
   function cancelFallbackExport() {
-    pendingDownscaleRef.current = undefined;
-    setExportCheckResult(null);
+    setProxyConfirmation(null);
     exportingRef.current = false;
   }
 
@@ -280,10 +277,12 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     const eid = st.export_id;
     const previous = exportIdRef.current;
     if (!mountedRef.current || !eid || (st.project_id != null && st.project_id !== projectId) || (previous != null && eid < previous)) return;
-    if (eid === previous && lastTaskStatusRef.current && lastTaskStatusRef.current !== "running") return;
+    const recovered = st.status === "done" && !!st.file && lastTaskErrorCodeRef.current === "interrupted";
+    if (eid === previous && lastTaskStatusRef.current && lastTaskStatusRef.current !== "running" && !recovered) return;
     if (eid !== previous) resetTaskDisplay();
     exportIdRef.current = eid;
     lastTaskStatusRef.current = st.status;
+    lastTaskErrorCodeRef.current = st.error_code;
     if (st.status !== "running") {
       setCanceling(false);
       setConfirmCancel(null);
@@ -291,6 +290,8 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     if (st.status === "done") {
       setStatus("done");
       setFile(st.file || "");
+      setErrorCode("");
+      setErrorMessage("");
       setProgress(1);
       setEta("");
       setStalledDialog(false);
@@ -388,15 +389,14 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     if (!eid || (current != null && eid < current)) return;
     if (eid === current && lastTaskStatusRef.current === "running" && m.status === "running") {
       applyExportStatus({ ...m, export_id: eid });
-    } else if (eid !== current || lastTaskStatusRef.current === "running") {
+    } else if (eid !== current || lastTaskStatusRef.current === "running" || (m.status === "done" && lastTaskErrorCodeRef.current === "interrupted")) {
       // GET 提供当前身份、持久终态和文件；WS 终态只触发同步。
       void syncExportStatus().then((loaded) => { if (!loaded) schedulePoll(); });
     }
   }
 
   function resetTaskDisplay() {
-    setExportCheckResult(null);
-    pendingDownscaleRef.current = undefined;
+    setProxyConfirmation(null);
     setFile("");
     setErrorMessage("");
     setErrorCode("");
@@ -415,7 +415,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     pollStartedAtRef.current = Date.now();
   }
 
-  async function doExport(downscale?: number) {
+  async function doExport(downscale?: number, allowProxyFallback = false) {
     if (exportingRef.current) return;
     exportingRef.current = true;
     startPendingRef.current = true;
@@ -425,9 +425,13 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     resetTaskDisplay();
     stopTracking();
     try {
-      const r = await startExportV2(projectId, params(), downscale);
+      const r = await startExportV2(projectId, {
+        ...params(),
+        ...(allowProxyFallback ? { allow_proxy_fallback: true } : {}),
+      }, downscale);
       if (!mountedRef.current || epoch !== requestEpochRef.current) return;
       startPendingRef.current = false;
+      lastExportRequestRef.current = { id: r.export_id, downscale };
       applyExportStatus({ status: "running", export_id: r.export_id });
       void syncExportStatus();
     } catch (e) {
@@ -437,7 +441,13 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       if (!mountedRef.current || epoch !== requestEpochRef.current) return;
       if (exportIdRef.current !== previous || lastTaskStatusRef.current === "running") return;
       setStatus("failed");
-      setErrorMessage(formatError("导出失败", "导出启动失败。建议：检查参数后重试，或刷新页面。", e));
+      if (e instanceof ApiError && e.code === PROXY_CONSENT_REQUIRED) {
+        setErrorCode(PROXY_CONSENT_REQUIRED);
+        setErrorMessage(e.message);
+        setProxyConfirmation({ downscale });
+      } else {
+        setErrorMessage(formatError("导出失败", "导出启动失败。建议：检查参数后重试，或刷新页面。", e));
+      }
       exportingRef.current = false;
       if (!loaded) schedulePoll();
     }
@@ -534,7 +544,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       </div>
 
       <div style={{ marginTop: 8, display: "flex", gap: 8 }}>
-        <button disabled={!canExport || checkingStatus || invalidSize || status === "running" || !!exportCheckResult} onClick={() => run()} style={{ minHeight: "var(--toolbar-min-h)", fontSize: 14, padding: "8px 16px" }}>
+        <button disabled={!canExport || checkingStatus || invalidSize || status === "running" || !!proxyConfirmation} onClick={() => run()} style={{ minHeight: "var(--toolbar-min-h)", fontSize: 14, padding: "8px 16px" }}>
           {status === "running" ? "导出中…" : "开始导出"}
         </button>
         {checkingStatus && <span role="status">正在确认导出状态…</span>}
@@ -672,8 +682,20 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
               )}
             </div>
           )}
-          <button disabled={!!exportCheckResult} onClick={() => run()} style={{ minHeight: "var(--toolbar-min-h)", fontSize: 12, padding: "6px 8px", marginTop: 6 }}>重试</button>
-          <button disabled={!!exportCheckResult} onClick={() => run(DOWNSCALE_RETRY_SHORT)} style={{ marginLeft: 6, minHeight: "var(--toolbar-min-h)", fontSize: 12, padding: "6px 8px" }}>降参重试(1080p)</button>
+          <button disabled={!!proxyConfirmation} onClick={() => run()} style={{ minHeight: "var(--toolbar-min-h)", fontSize: 12, padding: "6px 8px", marginTop: 6 }}>重试</button>
+          <button disabled={!!proxyConfirmation} onClick={() => run(DOWNSCALE_RETRY_SHORT)} style={{ marginLeft: 6, minHeight: "var(--toolbar-min-h)", fontSize: 12, padding: "6px 8px" }}>降参重试(1080p)</button>
+          {errorCode === PROXY_CONSENT_REQUIRED && (
+            <button
+              disabled={!canExport || invalidSize || !!proxyConfirmation}
+              onClick={() => {
+                const lastRequest = lastExportRequestRef.current;
+                const downscale = lastRequest?.id === exportIdRef.current ? lastRequest?.downscale : undefined;
+                setProxyConfirmation({ downscale });
+              }}
+            >
+              使用代理重新导出…
+            </button>
+          )}
         </div>
       )}
       {/* v5.15 P-07: cancelled 状态展示（与 failed 区分，文案更友好） */}
@@ -683,15 +705,16 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
           {errorMessage && errorMessage !== "导出已取消" && (
             <div style={{ color: "var(--color-text-muted)", fontSize: 12, marginTop: 2 }}>{errorMessage}</div>
           )}
-          <button disabled={!!exportCheckResult} onClick={() => run()} style={{ minHeight: "var(--toolbar-min-h)", fontSize: 12, padding: "6px 8px", marginTop: 4 }}>重新导出</button>
+          <button disabled={!!proxyConfirmation} onClick={() => run()} style={{ minHeight: "var(--toolbar-min-h)", fontSize: 12, padding: "6px 8px", marginTop: 4 }}>重新导出</button>
         </div>
       )}
       {/* 导出前检查：部分源文件缺失但有 720p proxy 可用，弹窗询问是否降级导出 */}
-      {exportCheckResult && (
+      {proxyConfirmation && (
         <div role="dialog" aria-modal="true" aria-labelledby="export-fallback-title" style={{ marginTop: 8, padding: 10, background: "#3a2a10", border: "1px solid var(--color-warning)", borderRadius: 8, fontSize: 12 }}>
           <div id="export-fallback-title" style={{ color: "var(--color-warning)", fontWeight: "bold", marginBottom: 6 }}>⚠ 源文件缺失提示</div>
           <div style={{ color: "var(--color-text)", marginBottom: 8 }}>
-            有 <b>{exportCheckResult.fallback_proxy}</b> 个片段的源文件缺失，将使用 720p 代理文件导出，画质可能降低。是否继续导出？
+            {proxyConfirmation.clipCount ? `有 ${proxyConfirmation.clipCount} 个片段的原视频已变化或不可用。` : "部分原视频已变化或不可用。"}
+            本次导出可使用 720p 代理，画质可能降低，成片尺寸仍按导出设置。是否继续？
           </div>
           <div style={{ display: "flex", gap: 8 }}>
             <button onClick={confirmFallbackExport} aria-label="继续导出（720p）" style={{ minHeight: "var(--toolbar-min-h)", fontSize: 13, padding: "6px 14px", background: "var(--color-warning)", color: "var(--color-bg)", border: "none", borderRadius: 4, cursor: "pointer" }}>

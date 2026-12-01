@@ -1715,29 +1715,51 @@ func TestExportFallsBackToProxyWhenSourceContentChanged(t *testing.T) {
 	if _, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 30, 30); err != nil {
 		t.Fatalf("append clip: %v", err)
 	}
+	exportURL := fmt.Sprintf("/projects/%d/export", project.ID)
+	checkResp, err := client.Get(httpSrv.URL + "/api" + exportURL + "/check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var check struct {
+		Missing       int `json:"missing"`
+		FallbackProxy int `json:"fallback_proxy"`
+	}
+	err = json.NewDecoder(checkResp.Body).Decode(&check)
+	checkResp.Body.Close()
+	if err != nil || checkResp.StatusCode != http.StatusOK || check.Missing != 0 || check.FallbackProxy != 0 {
+		t.Fatalf("original should pass preflight before changing: %+v (%v)", check, err)
+	}
 	if err := os.WriteFile(rawPath, []byte("replacement source"), 0o644); err != nil {
 		t.Fatalf("replace raw source: %v", err)
 	}
-	resp = post(fmt.Sprintf("/projects/%d/export", project.ID), `{"resolution":"720p","fps":30}`)
-	if resp.StatusCode != http.StatusAccepted {
-		resp.Body.Close()
-		t.Fatalf("export want 202 got %d", resp.StatusCode)
+	run := func(body string) int64 {
+		t.Helper()
+		resp := post(exportURL, body)
+		defer resp.Body.Close()
+		var accepted struct {
+			ExportID int64 `json:"export_id"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&accepted); resp.StatusCode != http.StatusAccepted || err != nil || accepted.ExportID <= 0 {
+			t.Fatalf("read export receipt: status %d, %+v (%v)", resp.StatusCode, accepted, err)
+		}
+		if !server.WaitBackgroundTimeout(15 * time.Second) {
+			t.Fatal("proxy export did not reach a terminal state")
+		}
+		return accepted.ExportID
 	}
-	var accepted struct {
-		ExportID int64 `json:"export_id"`
+	unconfirmed := run(`{"resolution":"4k","fps":30}`)
+	rejected, err := st.GetExport(unconfirmed)
+	if err != nil || rejected == nil || rejected.Status != "failed" || rejected.ErrorCode != "proxy_consent_required" || rejected.File != "" || probedPath.Load() != nil {
+		t.Fatalf("4K export must require consent before processing replacement with proxy: %+v (%v)", rejected, err)
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&accepted); err != nil || accepted.ExportID <= 0 {
-		resp.Body.Close()
-		t.Fatalf("read export receipt: %+v (%v)", accepted, err)
+	if _, err := os.Stat(filepath.Join(tmp, "export", fmt.Sprintf("%d.mp4", unconfirmed))); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unconfirmed 4K export left an output: %v", err)
 	}
-	resp.Body.Close()
-	if !server.WaitBackgroundTimeout(15 * time.Second) {
-		t.Fatal("proxy export did not reach a terminal state")
-	}
+	confirmed := run(`{"resolution":"720p","fps":30,"allow_proxy_fallback":true}`)
 	if got := probedPath.Load(); got == nil || got.(string) != proxyPath {
 		t.Fatalf("export probe path = %v, want proxy %q", got, proxyPath)
 	}
-	row, err := st.GetExport(accepted.ExportID)
+	row, err := st.GetExport(confirmed)
 	if err != nil || row == nil || row.Status != "done" || row.File == "" {
 		t.Fatalf("proxy export did not finish successfully: %+v (%v)", row, err)
 	}

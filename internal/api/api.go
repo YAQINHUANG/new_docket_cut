@@ -2742,20 +2742,23 @@ func (s *server) listClips(c *gin.Context) {
 // v5.15 P-07: 导出错误分类枚举（持久化到 exports.error_code 字段，前端可做文案映射）。
 // 与 friendlyExportErrMsg 的文案保持一致；新增枚举需同步更新 friendlyExportErrMsg 与前端 ExportErrorCodeMsg。
 const (
-	ExportErrCancelled   = "cancelled"   // 用户主动取消
-	ExportErrTimeout     = "timeout"     // 60min jobContext 超时
-	ExportErrOOM         = "oom"         // ffmpeg 被 OOM killer 终止（signal 9）
-	ExportErrCodec       = "codec"       // 编码不支持/参数错误
-	ExportErrIO          = "io"          // 文件读写失败（磁盘满/权限）
-	ExportErrProbe       = "probe"       // ffprobe 失败（源文件损坏）
-	ExportErrPanic       = "panic"       // panic recovered
-	ExportErrInterrupted = "interrupted" // 进程崩溃/异常中断（RecoverStaleStatus 恢复用）
-	ExportErrUnknown     = "unknown"     // 其他未分类错误
+	ExportErrCancelled    = "cancelled"   // 用户主动取消
+	ExportErrTimeout      = "timeout"     // 60min jobContext 超时
+	ExportErrOOM          = "oom"         // ffmpeg 被 OOM killer 终止（signal 9）
+	ExportErrCodec        = "codec"       // 编码不支持/参数错误
+	ExportErrIO           = "io"          // 文件读写失败（磁盘满/权限）
+	ExportErrProbe        = "probe"       // ffprobe 失败（源文件损坏）
+	ExportErrPanic        = "panic"       // panic recovered
+	ExportErrInterrupted  = "interrupted" // 进程崩溃/异常中断（RecoverStaleStatus 恢复用）
+	ExportErrProxyConsent = "proxy_consent_required"
+	ExportErrUnknown      = "unknown" // 其他未分类错误
 )
 
 const exportAudioUnknownMessage = "无法确认原视频是否有声音，请检查原视频能否播放，或重新导入后再导出。"
+const exportProxyConsentMessage = "部分原视频已变化或不可用。请先确认是否使用代理视频继续导出。"
 
 var errExportAudioUnknown = errors.New(exportAudioUnknownMessage)
+var errExportProxyConsent = errors.New(exportProxyConsentMessage)
 
 // maxExportLastErrorLen v5.15 P-07: last_error 字段持久化长度上限（保留末尾关键错误）。
 const maxExportLastErrorLen = 500
@@ -2800,6 +2803,8 @@ func classifyExportErr(err error, errStr string) (code, message string) {
 		return ExportErrOOM, "内存不足，请尝试降低分辨率或关闭其他应用"
 	case errors.Is(err, errExportAudioUnknown):
 		return ExportErrProbe, exportAudioUnknownMessage
+	case errors.Is(err, errExportProxyConsent):
+		return ExportErrProxyConsent, exportProxyConsentMessage
 	case strings.Contains(errStr, "Invalid data found"), strings.Contains(errStr, "moov atom not found"):
 		return ExportErrProbe, "源文件损坏或格式不支持"
 	case strings.Contains(errStr, "Permission denied"), strings.Contains(errStr, "no space left"):
@@ -2948,7 +2953,7 @@ func (s *server) probeExportSource(ctx context.Context, src *store.Source, path 
 }
 
 // revalidateExportSources 在后台校验完整指纹。同一 source 被多个片段引用时只读一次。
-func (s *server) revalidateExportSources(ctx context.Context, sources []*store.Source, ec []media.ExportClipV2) error {
+func (s *server) revalidateExportSources(ctx context.Context, sources []*store.Source, ec []media.ExportClipV2, allowProxyFallback bool) error {
 	cache := make(map[int64]exportSourceProbe, len(sources))
 	for i, src := range sources {
 		r, ok := cache[src.ID]
@@ -2956,6 +2961,9 @@ func (s *server) revalidateExportSources(ctx context.Context, sources []*store.S
 			path, usingProxy, err := s.resolveExportSourcePathWithContext(ctx, src)
 			if err != nil {
 				return err
+			}
+			if usingProxy && !allowProxyFallback {
+				return errExportProxyConsent
 			}
 			r, err = s.probeExportSource(ctx, src, path, usingProxy)
 			if err != nil {
@@ -3123,11 +3131,12 @@ func (s *server) export(c *gin.Context) {
 	}
 	s.refreshSessionLock(c, pid) // (P1-2) 续期会话锁，避免长导出期间 TTL 过期被抢占
 	var body struct {
-		Resolution string `json:"resolution"`
-		ShortSide  int    `json:"short_side"`
-		Fps        int    `json:"fps"`
-		Bitrate    string `json:"bitrate"`
-		VCodec     string `json:"vcodec"`
+		Resolution         string `json:"resolution"`
+		ShortSide          int    `json:"short_side"`
+		Fps                int    `json:"fps"`
+		Bitrate            string `json:"bitrate"`
+		VCodec             string `json:"vcodec"`
+		AllowProxyFallback bool   `json:"allow_proxy_fallback"`
 	}
 	if err := c.BindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
@@ -3251,6 +3260,10 @@ func (s *server) export(c *gin.Context) {
 					entry.err = pathErr
 					return
 				}
+				if usingProxy && !body.AllowProxyFallback {
+					entry.err = errExportProxyConsent
+					return
+				}
 				if src.ContentHash != "" {
 					// 后台先核对原片指纹，再探测真正用于导出的输入。
 					entry.result = exportSourceProbe{path: exportPath, width: src.Width, height: src.Height, rotation: src.Rotation}
@@ -3267,6 +3280,10 @@ func (s *server) export(c *gin.Context) {
 	}
 	// P1-BE-1/2 (v5.9): probe goroutine 现在可能返回 error（pathInAllowedDirs 校验失败 / proxy probe 失败）
 	if werr := g.Wait(); werr != nil {
+		if errors.Is(werr, errExportProxyConsent) {
+			c.JSON(http.StatusConflict, gin.H{"error": exportProxyConsentMessage, "code": ExportErrProxyConsent})
+			return
+		}
 		if errors.Is(werr, errExportAudioUnknown) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": exportAudioUnknownMessage})
 			return
@@ -3410,7 +3427,7 @@ func (s *server) export(c *gin.Context) {
 			}
 		}
 		if requiresExportRevalidation {
-			if revalidateErr := s.revalidateExportSources(ctx, sources, ec); revalidateErr != nil {
+			if revalidateErr := s.revalidateExportSources(ctx, sources, ec, body.AllowProxyFallback); revalidateErr != nil {
 				log.Printf("export %d background source validation failed: %v", thisExportID, revalidateErr)
 				if isCancelled() {
 					prog := s.exportTaskProgress(pid, thisExportID)
@@ -3918,6 +3935,8 @@ func friendlyExportErrMsg(code, lastError string) string {
 		return "导出过程异常崩溃"
 	case ExportErrInterrupted:
 		return "程序异常中断，请重新导出"
+	case ExportErrProxyConsent:
+		return exportProxyConsentMessage
 	case ExportErrUnknown, "":
 		if lastError == "" {
 			return ""
@@ -4463,7 +4482,7 @@ func (s *server) exportCheckHandler(c *gin.Context) {
 					if src.ContentHash == "" {
 						check.rawReady = true
 					} else {
-						currentHash, hashErr := s.contentHash(src.Path)
+						currentHash, hashErr := s.contentHashContext(c.Request.Context(), src.Path)
 						check.rawReady = hashErr == nil && currentHash == src.ContentHash
 					}
 				}
