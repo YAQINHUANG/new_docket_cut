@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/gin-gonic/gin"
 
@@ -241,7 +242,10 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 		}
 		removeErr = removeCleanupEntry(parent, name, info, fingerprint)
 	}
-	if removeErr != nil && !errors.Is(removeErr, errCleanupQuarantined) && target.File != "" && row.OutputFingerprint != "" {
+	manualStorage := errors.Is(removeErr, errCleanupUnsupported) || errors.Is(removeErr, errCleanupIdentity) ||
+		errors.Is(removeErr, errCleanupStorage) || errors.Is(removeErr, os.ErrPermission) ||
+		errors.Is(removeErr, syscall.EBUSY) || errors.Is(removeErr, syscall.EROFS)
+	if manualStorage && !errors.Is(removeErr, errCleanupQuarantined) && target.File != "" && row.OutputFingerprint != "" {
 		// A share can refuse rename or unlink even though the registered
 		// A share can cache a pre-rename timestamp after restoring a name.
 		// Verify the current named file using metadata from its open handle.
