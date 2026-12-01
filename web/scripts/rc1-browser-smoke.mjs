@@ -8,6 +8,7 @@ const upstream = new URL(process.argv[2]);
 const password = process.argv[3];
 const projectName = "RC1 安装试剪";
 let throttledSamples = 0;
+let limitSamples = true;
 
 // Limit only the real NAS speed sample over HTTP. Browser connection
 // properties and media requests go through the normal browser path.
@@ -15,7 +16,7 @@ const proxy = createServer((req, res) => {
   const path = req.url;
   const forwarded = request(new URL(path, upstream), { method: req.method, headers: req.headers }, async (incoming) => {
     res.writeHead(incoming.statusCode, incoming.headers);
-    if (path !== "/api/preview-network-sample" || incoming.statusCode !== 200) {
+    if (path !== "/api/preview-network-sample" || incoming.statusCode !== 200 || !limitSamples) {
       incoming.pipe(res);
       return;
     }
@@ -95,6 +96,45 @@ async function readJSON(page, path) {
   return reply.body;
 }
 
+async function touchWithQualityChange(page, cdp, start, end, longPress = false) {
+  const media = page.getByTestId("preview-media");
+  const player = await media.elementHandle();
+  const original = await media.getAttribute("src");
+  assert.ok(original?.endsWith(".mp4"));
+  limitSamples = !original.includes("_480.mp4");
+  const replies = [];
+  const recordSample = response => {
+    if (response.ok() && new URL(response.url()).pathname === "/api/preview-network-sample") replies.push(response);
+  };
+  let held;
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [start] });
+  try {
+    if (longPress) await delay(600);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [end] });
+    page.on("response", recordSample);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await eventually(() => replies.length, count => count >= 2, "手势期间未完成两次实际测速");
+    for (const response of replies.slice(0, 2)) assert.equal(await response.finished(), null);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    held = await media.getAttribute("src") === original &&
+      await player.evaluate(node => node === document.querySelector('[data-testid="preview-media"]'));
+  } finally {
+    page.off("response", recordSample);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await player.dispose();
+  }
+  await eventually(() => media.getAttribute("src"), src => src?.endsWith(".mp4") && src.includes("_480.mp4") === limitSamples,
+    "手势释放后未应用已确认的画质");
+  return held;
+}
+
+async function visibleBounds(locator) {
+  await locator.scrollIntoViewIfNeeded();
+  const box = await locator.boundingBox();
+  assert.ok(box);
+  return box;
+}
+
 let browser;
 try {
   browser = await chromium.launch({
@@ -143,6 +183,42 @@ try {
   await primary.getByLabel("预览画质").selectOption("auto");
   await eventually(proxyURL, src => src?.includes("_480.mp4"), "恢复自动后未切换到 480p");
   console.log("真实 HTTP 限速触发 480p，手动画质切换和刷新保留通过。");
+
+  await primary.getByText("预览设置", { exact: true }).click();
+  const cdp = await primary.context().newCDPSession(primary);
+  const prematureSwitches = [];
+  const scale = primary.getByRole("button", { name: "缩放模式", exact: true });
+  await scale.click();
+  const preview = await visibleBounds(primary.getByTestId("preview-area"));
+  const panStart = { x: preview.x + preview.width / 2, y: preview.y + preview.height / 3 };
+  if (!await touchWithQualityChange(primary, cdp, panStart, { x: panStart.x + 26, y: panStart.y })) prematureSwitches.push("平移画面");
+  await eventually(() => readJSON(primary, base + "/clips"), value => Math.abs(value.clips[0].tx ?? 0) > 0.01, "平移未保存");
+  await scale.click();
+
+  const timeline = primary.getByLabel(/时间线预览，显示片段/);
+  const originalClip = (await clipCount(primary, 1)).clips[0];
+  await primary.getByTestId("tab-props").click();
+  await primary.getByRole("button", { name: "Keyframe scale", exact: true }).click();
+  const keysUrl = base + `/clips/${originalClip.id}/keyframes`;
+  const originalKey = (await eventually(() => readJSON(primary, keysUrl), value => value.keyframes.length === 1, "未创建关键帧")).keyframes[0];
+  const keyTrack = await visibleBounds(timeline);
+  const keyStart = { x: keyTrack.x + keyTrack.width / 2, y: keyTrack.y + keyTrack.height / 2 };
+  if (!await touchWithQualityChange(primary, cdp, keyStart, { x: keyStart.x - 24, y: keyStart.y })) prematureSwitches.push("拖关键帧");
+  await eventually(() => readJSON(primary, keysUrl), value => Math.abs(value.keyframes[0].time_sec - originalKey.time_sec) > 0.2, "关键帧未移动");
+
+  await primary.getByTestId("tab-cut").click();
+  const seek = await visibleBounds(primary.getByRole("slider", { name: "进度" }));
+  await primary.mouse.click(seek.x + seek.width / 2, seek.y + seek.height / 2);
+  await primary.getByRole("button", { name: "分割当前片段" }).click();
+  const [, rightClip] = (await clipCount(primary, 2)).clips;
+  const reorderTrack = await visibleBounds(timeline);
+  const trackCenter = reorderTrack.x + reorderTrack.width / 2;
+  const reorderY = reorderTrack.y + reorderTrack.height / 4;
+  if (!await touchWithQualityChange(primary, cdp, { x: trackCenter - 45, y: reorderY },
+    { x: trackCenter + 125, y: reorderY }, true)) prematureSwitches.push("长按重排");
+  await eventually(() => readJSON(primary, base + "/clips"), value => value.clips[0].id === rightClip.id, "长按重排未保存");
+  assert.deepEqual(prematureSwitches, [], "两次测速确认也要等到触摸手势释放后再切换画质");
+  console.log("平移、拖关键帧与长按重排期间保持播放器，释放后应用新画质。");
 
   const second = await signedIn(browser, 412);
   await openEditor(second);

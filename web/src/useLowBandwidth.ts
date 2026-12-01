@@ -127,13 +127,17 @@ export function useLowBandwidth(enabled = true, holdAutomaticSwitch = false): bo
   const preference = usePreviewQuality();
   const auto = enabled && preference === "auto";
   const measuredWeak = useSyncExternalStore(auto ? subscribeLink : subscribeIdle, readWeak);
+  useAutomaticQualityHold(auto && holdAutomaticSwitch);
+  return enabled && (preference === "smooth" || (auto && measuredWeak));
+}
+
+export function useAutomaticQualityHold(active: boolean) {
   useLayoutEffect(() => {
-    if (!auto || !holdAutomaticSwitch) return;
+    if (!active) return;
     switchHolds++;
     return () => {
       switchHolds--;
       applyMeasuredQuality();
     };
-  }, [auto, holdAutomaticSwitch]);
-  return enabled && (preference === "smooth" || (auto && measuredWeak));
+  }, [active]);
 }

@@ -4,6 +4,7 @@ import { pinchZoom, stripTileIndex, thumbSlots,
   clipStartsSec, clipDurSec, clipAtSec, rulerLabelSec, rulerStepSec, stepFrameSec,
   zoomAnchorScrollSec, dragScrollSec, fpsOfClip, snapSec, totalSec } from "./timelineMath";
 import { hapticLight } from "./native";
+import { useAutomaticQualityHold } from "./useLowBandwidth";
 
 const FRAMES_PER_SHEET = 100;
 const MAX_TIMELINE_SHEETS = 64;
@@ -71,6 +72,7 @@ export const Timeline = memo(function Timeline({ clips, sources, pxPerSecond, sc
   const staticDirtyRef = useRef(true);
   const pointers = useRef<Map<number, { x: number; y: number }>>(new Map());
   const [hasPointer, setHasPointer] = useState(false);
+  useAutomaticQualityHold(hasPointer);
   const deferRequests = deferMediaRequests || (lowBandwidth && hasPointer);
   const deferRequestsRef = useRef(deferRequests);
   if (deferRequestsRef.current && !deferRequests) staticDirtyRef.current = true;

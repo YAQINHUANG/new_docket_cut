@@ -7,7 +7,7 @@ import { clipAtSec, totalSec, clipStartsSec, rulerLabelSec, fpsOfClip, stepFrame
 import { interpolateSorted } from "./keyframeMath";
 import { displayDims } from "./mediaFmt";
 import { hapticLight } from "./native";
-import { useLowBandwidth } from "./useLowBandwidth";
+import { useAutomaticQualityHold, useLowBandwidth } from "./useLowBandwidth";
 
 const GEAR_STEPS = [1, 5, 10, 30, 60];
 // 调速循环档位 + seek 节流阈值（秒）：低于阈值不触发 seek，避免微小抖动重复定位
@@ -100,6 +100,8 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   // 控制栏可隐藏，避免遮挡视频画面
   const [controlsVisible, setControlsVisible] = useState(true);
   const [progressDragStartedWeak, setProgressDragStartedWeak] = useState<boolean | null>(null);
+  const [transformGestureActive, setTransformGestureActive] = useState(false);
+  useAutomaticQualityHold(transformGestureActive);
   const dragging = progressDragStartedWeak !== null;
   const progressCancelled = useRef(false);
   const detectedLowBandwidth = useLowBandwidth(lowBandwidth === undefined, playing || scrubbing || dragging);
@@ -727,6 +729,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     // P2-FE-2: 更新最后一次指针事件时间戳，用于 30s 自动退出时的活跃手势判断
     lastPointerAtRef.current = Date.now();
     if (gestureRef.current.pointerStart.size === 1) {
+      if (transformMode !== 'off') setTransformGestureActive(true);
       gestureRef.current.mode = transformMode;
       gestureRef.current.startTransform = transform;
       gestureRef.current.startX = e.clientX;
@@ -820,6 +823,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
     // P2-FE-2: 更新最后一次指针事件时间戳，用于 30s 自动退出时的活跃手势判断
     lastPointerAtRef.current = Date.now();
     if (gestureRef.current.pointerStart.size === 0) {
+      setTransformGestureActive(false);
       // 全部手指抬起时重置帧步进触发标志
       gestureRef.current.frameSwipeTriggered = false;
       gestureRef.current.blocked = false;
