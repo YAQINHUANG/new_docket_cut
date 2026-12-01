@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"videoeditor/internal/media"
 	"videoeditor/internal/store"
 )
 
@@ -153,6 +154,9 @@ func TestNewExportProtectsLegacyNumericFilename(t *testing.T) {
 			root := canonicalTransferTempDir(t)
 			s, httpServer, st := rc1MediaServer(t, Deps{
 				DataDir: root, MediaRoots: []string{root},
+				ProbeFn: func(context.Context, string, string) (media.Meta, error) {
+					return media.Meta{Width: 160, Height: 90, Fps: 30, DurationSec: 1}, nil
+				},
 				RunExportFn: func(_ context.Context, _, _ int64, args []string, _ float64, _ chan struct{}) error {
 					return os.WriteFile(args[len(args)-3], []byte("another video"), 0o600)
 				},

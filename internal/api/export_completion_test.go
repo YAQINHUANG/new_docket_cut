@@ -364,7 +364,10 @@ func TestExportTerminalWriteCanBeRetried(t *testing.T) {
 		t.Run(terminal, func(t *testing.T) {
 			data := canonicalTransferTempDir(t)
 			started := make(chan struct{})
-			deps := Deps{DataDir: data, FFmpegBin: "ffmpeg"}
+			deps := Deps{DataDir: data, FFmpegBin: "ffmpeg", ProbeFn: func(context.Context, string, string) (media.Meta, error) {
+				// Let the fixture reach the encoder, where the invalid video must fail.
+				return media.Meta{Width: 160, Height: 90, Fps: 30, DurationSec: 1}, nil
+			}}
 			if terminal == "cancelled" {
 				deps.RunExportFn = func(ctx context.Context, _, _ int64, _ []string, _ float64, _ chan struct{}) error {
 					close(started)

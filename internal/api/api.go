@@ -3155,7 +3155,10 @@ func (s *server) probeExportSource(ctx context.Context, src *store.Source, path 
 		if ctx.Err() != nil {
 			return r, ctx.Err()
 		}
-		if !usingProxy && !knownAudio {
+		if usingProxy {
+			return r, errors.New("导出代理视频探测失败")
+		}
+		if !knownAudio {
 			return r, errExportAudioUnknown
 		}
 		return r, errExportColorUnknown
@@ -3566,8 +3569,12 @@ func (s *server) export(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": exportProxyConsentMessage, "code": ExportErrProxyConsent})
 			return
 		}
-		if errors.Is(werr, errExportAudioUnknown) || errors.Is(werr, errExportColorUnknown) {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": werr.Error()})
+		if errors.Is(werr, errExportAudioUnknown) {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": exportAudioUnknownMessage})
+			return
+		}
+		if errors.Is(werr, errExportColorUnknown) {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": exportColorUnknownMessage})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("export probe", werr)})
