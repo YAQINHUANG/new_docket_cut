@@ -3325,7 +3325,7 @@ func (s *server) export(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("generate sendcmd files", err)})
 		return
 	}
-	releaseOutput, err := s.reserveExportOutput(rec.ID)
+	output, err := s.reserveExportOutput(rec.ID)
 	if err != nil {
 		_ = os.RemoveAll(cmdDir)
 		const conflict = "这个位置已有成片，请重新导出。已有文件已保留。"
@@ -3342,7 +3342,7 @@ func (s *server) export(c *gin.Context) {
 	cancelCh := make(chan struct{})
 	previous, active := s.activateExport(pid, rec.ID, cancelCh)
 	if !active {
-		releaseOutput(false)
+		output.release(false)
 		_ = os.RemoveAll(cmdDir)
 		s.finalizeExportState(pid, rec.ID, "", "cancelled", ExportErrCancelled, "导出已被较新任务替换", 0)
 		c.JSON(http.StatusConflict, gin.H{"error": "导出已被较新任务替换", "export_id": rec.ID})
@@ -3368,14 +3368,18 @@ func (s *server) export(c *gin.Context) {
 			s.exportMu.Unlock()
 		}()
 		defer os.RemoveAll(cmdDir)
-		success := false
-		defer func() { releaseOutput(success) }()
+		keepOutput := false
+		defer func() { output.release(keepOutput) }()
+		finish := func(status, code, message string, progress float64) {
+			if s.finalizeExportState(pid, thisExportID, "", status, code, message, progress) {
+				s.pubExportProgress(pid, thisExportID, status, progress, "", 0, code, friendlyExportErrMsg(code, message))
+			}
+		}
 		defer func() {
 			if r := recover(); r != nil {
 				log.Printf("export %d panic: %v", thisExportID, r)
 				raw := truncateErr(fmt.Sprintf("导出异常崩溃: %v", r), maxExportLastErrorLen)
-				s.finalizeExportState(pid, thisExportID, "", "failed", ExportErrPanic, raw, s.exportTaskProgress(pid, thisExportID))
-				s.pubExportProgress(pid, thisExportID, "failed", s.exportTaskProgress(pid, thisExportID), "", 0, ExportErrPanic, friendlyExportErrMsg(ExportErrPanic, raw))
+				finish("failed", ExportErrPanic, raw, s.exportTaskProgress(pid, thisExportID))
 			}
 		}()
 		// v5.3: 派生自 shutdownCtx，优雅关闭时取消以尽快结束 WaitBackground
@@ -3396,15 +3400,13 @@ func (s *server) export(c *gin.Context) {
 				log.Printf("export %d background source validation failed: %v", thisExportID, revalidateErr)
 				if isCancelled() {
 					prog := s.exportTaskProgress(pid, thisExportID)
-					s.finalizeExportState(pid, thisExportID, "", "cancelled", ExportErrCancelled, "导出已取消", prog)
-					s.pubExportProgress(pid, thisExportID, "cancelled", prog, "", 0, ExportErrCancelled, "导出已取消")
+					finish("cancelled", ExportErrCancelled, "导出已取消", prog)
 					return
 				}
 				raw := truncateErr(revalidateErr.Error(), maxExportLastErrorLen)
 				code, _ := classifyExportErr(revalidateErr, raw)
 				prog := s.exportTaskProgress(pid, thisExportID)
-				s.finalizeExportState(pid, thisExportID, "", "failed", code, raw, prog)
-				s.pubExportProgress(pid, thisExportID, "failed", prog, "", 0, code, friendlyExportErrMsg(code, raw))
+				finish("failed", code, raw, prog)
 				return
 			}
 		}
@@ -3418,15 +3420,13 @@ func (s *server) export(c *gin.Context) {
 				log.Printf("export %d source staging failed: %v", thisExportID, stageErr)
 				if isCancelled() || errors.Is(stageErr, context.Canceled) {
 					prog := s.exportTaskProgress(pid, thisExportID)
-					s.finalizeExportState(pid, thisExportID, "", "cancelled", ExportErrCancelled, "导出已取消", prog)
-					s.pubExportProgress(pid, thisExportID, "cancelled", prog, "", 0, ExportErrCancelled, "导出已取消")
+					finish("cancelled", ExportErrCancelled, "导出已取消", prog)
 					return
 				}
 				raw := truncateErr(stageErr.Error(), maxExportLastErrorLen)
 				code, _ := classifyExportErr(stageErr, raw)
 				prog := s.exportTaskProgress(pid, thisExportID)
-				s.finalizeExportState(pid, thisExportID, "", "failed", code, raw, prog)
-				s.pubExportProgress(pid, thisExportID, "failed", prog, "", 0, code, friendlyExportErrMsg(code, raw))
+				finish("failed", code, raw, prog)
 				return
 			}
 			defer stageCleanup()
@@ -3435,15 +3435,13 @@ func (s *server) export(c *gin.Context) {
 		if err := media.PrepareReverseExport(ctx, s.d.FFmpegBin, s.d.FFprobe, ec, opts, exportWorkDir); err != nil {
 			prog := s.exportTaskProgress(pid, thisExportID)
 			if isCancelled() {
-				s.finalizeExportState(pid, thisExportID, "", "cancelled", ExportErrCancelled, "导出已取消", prog)
-				s.pubExportProgress(pid, thisExportID, "cancelled", prog, "", 0, ExportErrCancelled, "导出已取消")
+				finish("cancelled", ExportErrCancelled, "导出已取消", prog)
 				return
 			}
 			log.Printf("export %d reverse preparation failed (%T)", thisExportID, err)
 			code, _ := classifyExportErr(err, err.Error())
 			const message = "倒放片段处理失败，请检查原视频和数据盘剩余空间后重试。"
-			s.finalizeExportState(pid, thisExportID, "", "failed", code, message, prog)
-			s.pubExportProgress(pid, thisExportID, "failed", prog, "", 0, code, friendlyExportErrMsg(code, message))
+			finish("failed", code, message, prog)
 			return
 		}
 		args := media.ExportArgsV2(ec, opts)
@@ -3497,8 +3495,7 @@ func (s *server) export(c *gin.Context) {
 			// cancelCh 关闭可能来自用户取消或 auto-cancel 顶替；具体 reason 已由 cancelExportByID 记录
 			log.Printf("export %d cancelled (cancelCh closed)\nargs: %v", thisExportID, args)
 			prog := s.exportTaskProgress(pid, thisExportID)
-			s.finalizeExportState(pid, thisExportID, "", "cancelled", ExportErrCancelled, "导出已取消", prog)
-			s.pubExportProgress(pid, thisExportID, "cancelled", prog, "", 0, ExportErrCancelled, "导出已取消")
+			finish("cancelled", ExportErrCancelled, "导出已取消", prog)
 			return
 		case "failed":
 			log.Printf("export %d failed: %v\nargs: %v", thisExportID, err, args)
@@ -3509,15 +3506,20 @@ func (s *server) export(c *gin.Context) {
 				raw = msg
 			}
 			prog := s.exportTaskProgress(pid, thisExportID)
-			s.finalizeExportState(pid, thisExportID, "", "failed", code, raw, prog)
-			s.pubExportProgress(pid, thisExportID, "failed", prog, "", 0, code, friendlyExportErrMsg(code, raw))
+			finish("failed", code, raw, prog)
 			return
 		default: // done：成片已成功，忽略晚到 cancel（EXP-P1-1）
-			file := exportPlaybackURL(thisExportID)
-			// done 终态 progress=1.0，错误字段留空（向后兼容旧客户端不展示错误区）
-			s.finalizeExportState(pid, thisExportID, file, "done", "", "", 1.0)
-			s.pubExportProgress(pid, thisExportID, "done", 1.0, "", 0, "", "")
-			success = true
+			receipt, err := output.completion(pid)
+			if err != nil {
+				log.Printf("export %d: output could not be verified (%T)", thisExportID, err)
+				finish("failed", ExportErrIO, "无法确认成片已经写入，请检查数据盘后重试。", 0)
+				return
+			}
+			keepOutput = true
+			if err := s.completeExport(output, thisExportID, receipt); err != nil {
+				log.Printf("export %d: completion receipt could not be written (%T)", thisExportID, err)
+				finish("failed", ExportErrIO, "成片已保存在数据盘，登记记录未能写入。", 0)
+			}
 		}
 		// v5.10.1: 移除导出后自动触发清理（回归 P-06 "系统不自动删除任何文件"）
 	})
@@ -3732,6 +3734,17 @@ func (s *server) listExportsHandler(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
 		return
 	}
+	root, err := openExportRoot(s.d.DataDir)
+	if err == nil {
+		defer root.Close()
+		for i := range list {
+			if exportMayNeedRegistration(&list[i]) {
+				if completed := s.replayCompletedExport(root, list[i].ID, pid); completed != nil {
+					list[i] = *completed
+				}
+			}
+		}
+	}
 	for i := range list {
 		list[i].LastError = sanitizeClientError(list[i].LastError)
 	}
@@ -3825,9 +3838,20 @@ func (s *server) exportStatus(c *gin.Context) {
 			c.JSON(http.StatusOK, gin.H{"status": "idle"})
 			return
 		}
+		if exportMayNeedRegistration(last) {
+			if completed := s.retryCompletedExport(pid, last.ID); completed != nil {
+				last = completed
+			}
+		}
 		// 将 DB 记录转换为 expState 响应（含 error_code/error_message/retry_count/export_id/progress）
 		c.JSON(http.StatusOK, expStateFromExport(last))
 		return
+	}
+	if snapshot.Status == "running" {
+		if completed := s.retryCompletedExport(pid, snapshot.ExportID); completed != nil {
+			result := expStateFromExport(completed)
+			snapshot = &result
+		}
 	}
 	snapshot.ProjectID = pid
 	snapshot.LastError = sanitizeClientError(snapshot.LastError)
@@ -3914,8 +3938,8 @@ func (s *server) activateExport(pid, eid int64, cancelCh chan struct{}) (previou
 // ExportID guard 防覆盖：若内存中 pid 对应的 expState.ExportID 已不等于 expectedExportID，
 // 说明新导出已启动并接管了 pid 的状态（auto-cancel 旧导出场景），此时旧 goroutine 不应覆盖。
 // 此时 DB 已由新导出的 CreateExport 创建新记录，旧 goroutine 仅需更新自己负责的旧记录（保留终态供历史查询）。
-func (s *server) finalizeExportState(pid, expectedExportID int64, file, status, errorCode, errMsg string, progress float64) {
-	s.finalizeExportStateWithPolicy(pid, expectedExportID, file, status, errorCode, errMsg, progress,
+func (s *server) finalizeExportState(pid, expectedExportID int64, file, status, errorCode, errMsg string, progress float64) bool {
+	return s.finalizeExportStateWithPolicy(pid, expectedExportID, file, status, errorCode, errMsg, progress,
 		func(cur *expState) bool {
 			return cur == nil || cur.ExportID == 0 || cur.ExportID == expectedExportID
 		})
@@ -3939,13 +3963,14 @@ func (s *server) finalizeSynchronousExportFailure(pid, expectedExportID int64, f
 		})
 }
 
-func (s *server) finalizeExportStateWithPolicy(pid, expectedExportID int64, file, status, errorCode, errMsg string, progress float64, shouldReplace func(*expState) bool) {
+func (s *server) finalizeExportStateWithPolicy(pid, expectedExportID int64, file, status, errorCode, errMsg string, progress float64, shouldReplace func(*expState) bool) bool {
 	clientErr := sanitizeClientError(errMsg)
 	// DB 终态更新（error_code/last_error/finished_at/progress）；last_error 截断防膨胀
 	finishedAt := time.Now().Format(time.RFC3339)
 	lastErr := truncateErr(clientErr, maxExportLastErrorLen)
 	if dbErr := s.d.Store.UpdateExportResult(expectedExportID, file, status, errorCode, lastErr, finishedAt, progress); dbErr != nil {
-		log.Printf("export %d: UpdateExportResult failed: %v", expectedExportID, dbErr)
+		log.Printf("export %d: UpdateExportResult failed (%T)", expectedExportID, dbErr)
+		return false
 	}
 	// 内存更新（带 ExportID guard）
 	s.mu.Lock()
@@ -3976,6 +4001,7 @@ func (s *server) finalizeExportStateWithPolicy(pid, expectedExportID int64, file
 		}
 		s.mu.Unlock()
 	}
+	return true
 }
 
 // exportTaskProgress 只读取请求任务自己的进度，旧任务可用已持久化的值收尾。
@@ -4204,8 +4230,8 @@ func exportStoredFilename(file string) (string, bool) {
 	return name, ok && filepath.IsLocal(name) && !strings.ContainsAny(name, `:/\`) && strings.EqualFold(filepath.Ext(name), ".mp4")
 }
 
-func (s *server) openExportRoot() (*os.Root, error) {
-	data, err := os.OpenRoot(filepath.Clean(s.d.DataDir))
+func openExportRoot(dataDir string) (*os.Root, error) {
+	data, err := os.OpenRoot(filepath.Clean(dataDir))
 	if err != nil {
 		return nil, err
 	}
@@ -4214,19 +4240,26 @@ func (s *server) openExportRoot() (*os.Root, error) {
 }
 
 // reserveExportOutput prevents an old numeric filename from being reused by a new export.
-func (s *server) reserveExportOutput(id int64) (func(bool), error) {
+func (s *server) reserveExportOutput(id int64) (*reservedExportOutput, error) {
 	playback := exportPlaybackURL(id)
 	if exists, err := s.d.Store.ExportFileReferencedExcept(playback, id); err != nil {
 		return nil, err
 	} else if exists {
 		return nil, os.ErrExist
 	}
-	parent, err := s.openExportRoot()
+	parent, err := openExportRoot(s.d.DataDir)
 	if err != nil {
 		return nil, err
 	}
+	if _, err := parent.Lstat(exportCompletionName(id)); !errors.Is(err, os.ErrNotExist) {
+		parent.Close()
+		if err == nil {
+			err = os.ErrExist
+		}
+		return nil, err
+	}
 	name := filepath.Base(playback)
-	file, err := parent.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	file, err := parent.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if err != nil {
 		parent.Close()
 		return nil, err
@@ -4237,17 +4270,7 @@ func (s *server) reserveExportOutput(id int64) (func(bool), error) {
 		parent.Close()
 		return nil, err
 	}
-	return func(success bool) {
-		defer parent.Close()
-		defer file.Close()
-		if !success {
-			if actual, err := parent.Lstat(name); err == nil && os.SameFile(reserved, actual) {
-				if err := parent.Remove(name); err != nil {
-					log.Printf("export %d: failed to remove reserved output (%T)", id, err)
-				}
-			}
-		}
-	}, nil
+	return &reservedExportOutput{parent: parent, file: file, name: name, info: reserved}, nil
 }
 
 func (s *server) serveExportFile(c *gin.Context, requestName string) {
@@ -4266,27 +4289,18 @@ func (s *server) serveExportFile(c *gin.Context, requestName string) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
-	parent, err := s.openExportRoot()
+	parent, err := openExportRoot(s.d.DataDir)
 	if err != nil {
 		c.AbortWithStatus(http.StatusNotFound)
 		return
 	}
 	defer parent.Close()
-	expected, err := parent.Lstat(name)
-	if err != nil || !expected.Mode().IsRegular() {
-		c.AbortWithStatus(http.StatusNotFound)
-		return
-	}
-	file, err := parent.Open(name)
+	file, expected, err := openExportRegularFile(parent, name)
 	if err != nil {
 		c.AbortWithStatus(http.StatusNotFound)
 		return
 	}
 	defer file.Close()
-	if actual, err := file.Stat(); err != nil || !os.SameFile(expected, actual) {
-		c.AbortWithStatus(http.StatusNotFound)
-		return
-	}
 	http.ServeContent(c.Writer, c.Request, name, expected.ModTime(), file)
 }
 
@@ -5997,7 +6011,17 @@ func (s *server) cleanupFilePolicy(category, absPath string) (bool, cleanup.Disp
 	}
 	switch category {
 	case diskstat.CategoryExport:
-		referenced, err := s.d.Store.ExportFileReferencedExcept("/files/export/"+filepath.Base(absPath), 0)
+		name := filepath.Base(absPath)
+		if strings.HasPrefix(name, exportCompletionPrefix) {
+			return false, cleanup.Pending, nil
+		}
+		if id, err := strconv.ParseInt(strings.TrimSuffix(name, ".mp4"), 10, 64); err == nil && id > 0 && name == filepath.Base(exportPlaybackURL(id)) {
+			_, err := os.Lstat(filepath.Join(filepath.Dir(absPath), exportCompletionName(id)))
+			if !errors.Is(err, os.ErrNotExist) {
+				return false, cleanup.Pending, err
+			}
+		}
+		referenced, err := s.d.Store.ExportFileReferencedExcept("/files/export/"+name, 0)
 		return err == nil && !referenced, cleanup.Protected, err
 	case diskstat.CategoryProxy, diskstat.CategoryStrip, diskstat.CategoryWaveform:
 		sid := cleanup.ExtractSourceID(absPath, s.d.DataDir)

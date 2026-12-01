@@ -43,7 +43,7 @@ func TestS3OutputPresetAndRetryOptions(t *testing.T) {
 		},
 		RunExportFn: func(_ context.Context, _, _ int64, args []string, _ float64, _ chan struct{}) error {
 			encoderArgs <- args
-			return nil
+			return os.WriteFile(args[len(args)-3], []byte("completed test export"), 0o600)
 		},
 	})
 	defer func() {

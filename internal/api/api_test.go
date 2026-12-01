@@ -3031,8 +3031,8 @@ func TestExportProbeParallel(t *testing.T) {
 		SessionLocker: session.New(),
 		ProbeFn:       mockProbe,
 		DataDir:       dataDir,
-		RunExportFn: func(context.Context, int64, int64, []string, float64, chan struct{}) error {
-			return nil
+		RunExportFn: func(_ context.Context, _, _ int64, args []string, _ float64, _ chan struct{}) error {
+			return os.WriteFile(args[len(args)-3], []byte("completed test export"), 0o600)
 		},
 	})
 	t.Cleanup(func() {

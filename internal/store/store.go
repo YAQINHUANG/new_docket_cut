@@ -1904,9 +1904,20 @@ func (s *Store) UpdateExportDisplayName(id int64, file, name string) (bool, erro
 // file 为空表示保持原值不变；errorCode/lastError 为空字符串表示清空（成功导出时清空错误信息）。
 // finishedAt 为空表示不设置结束时间（一般调用方传入 time.Now().UTC().Format(time.RFC3339)）。
 func (s *Store) UpdateExportResult(id int64, file, status, errorCode, lastError, finishedAt string, progress float64) error {
-	_, err := s.db.Exec(`UPDATE exports SET file=?,status=?,error_code=?,last_error=?,finished_at=?,progress=? WHERE id=?`,
-		file, status, errorCode, lastError, finishedAt, progress, id)
+	updated, err := rowChanged(s.db.Exec(`UPDATE exports SET file=?,status=?,error_code=?,last_error=?,finished_at=?,progress=? WHERE id=?`,
+		file, status, errorCode, lastError, finishedAt, progress, id))
+	if err == nil && !updated {
+		return sql.ErrNoRows
+	}
 	return err
+}
+
+// RegisterCompletedExport 提交已成功生成的成片，允许恢复启动中断标记。
+func (s *Store) RegisterCompletedExport(id, projectID int64, file, finishedAt string) (bool, error) {
+	return rowChanged(s.db.Exec(`UPDATE exports
+		SET file=?,status='done',error_code='',last_error='',finished_at=?,progress=1
+		WHERE id=? AND project_id=? AND file='' AND (status='running' OR (status='failed' AND error_code='interrupted'))
+		  AND EXISTS (SELECT 1 FROM projects WHERE id=exports.project_id)`, file, finishedAt, id, projectID))
 }
 
 // UpdateExportProgress v5.15 P-07: 节流持久化导出进度（每 5% 或每 10s 调用一次）。

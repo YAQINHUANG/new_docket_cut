@@ -64,6 +64,11 @@ func main() {
 	if err := st.MigrateFrameFPS(cfg.Project.DefaultFPS); err != nil {
 		log.Fatalf("migrate frame_fps: %v", err)
 	}
+	if n, err := api.RecoverCompletedExports(st, cfg.Server.DataDir); err != nil {
+		log.Printf("warning: recover completed exports: registered=%d error=%T", n, err)
+	} else if n > 0 {
+		log.Printf("recovered completed exports: count=%d", n)
+	}
 	if exportsN, sourcesN, err := st.RecoverStaleStatus(); err != nil {
 		log.Printf("warning: recover stale status failed: %v", err)
 	} else {

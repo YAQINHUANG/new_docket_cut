@@ -727,7 +727,7 @@ func TestExportRetryCountIncrementOnRetry(t *testing.T) {
 		if n < 4 {
 			return errors.New("ffmpeg mock failure (simulated)")
 		}
-		return nil // 第 4 次成功
+		return os.WriteFile(args[len(args)-3], []byte("completed test export"), 0o600)
 	}
 
 	deps := Deps{
