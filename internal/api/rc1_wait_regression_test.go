@@ -15,6 +15,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"videoeditor/internal/jobs"
 	"videoeditor/internal/media"
 	"videoeditor/internal/store"
 )
@@ -118,6 +119,80 @@ func TestImportProcessingCountsReadsButNotWaitingForReadSlot(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestBatchImportWaitsForReadSlotsWithoutUsingProcessingBudget(t *testing.T) {
+	for _, bin := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skipf("requires %s", bin)
+		}
+	}
+	fixture := filepath.Join(t.TempDir(), "sample.mp4")
+	s3FFmpeg(t, "-f", "lavfi", "-i", "color=s=32x32:r=30:d=0.2", "-c:v", "libx264", "-threads:v", "1", fixture)
+	payload, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		st, s, handler, pid, token, closeServer := newUploadBoundaryServerWithStore(t, uploadHandlerHooks{}, nil)
+		defer closeServer()
+		s.d.FFmpegBin, s.d.FFprobe = "ffmpeg", "ffprobe"
+		s.d.Jobs = jobs.New(2, func(jobs.Job) {})
+		defer s.d.Jobs.Close()
+		var releaseSlots []func()
+		for range importContentHashConcurrency {
+			release, err := s.acquireImportContentHashSlot(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			releaseSlots = append(releaseSlots, release)
+		}
+		defer func() {
+			for _, release := range releaseSlots {
+				release()
+			}
+		}()
+		var paths []string
+		for i := range 12 {
+			name := filepath.Join(s.d.DataDir, fmt.Sprintf("source-%02d.mp4", i))
+			// Giving each valid MP4 a distinct trailing byte avoids content deduplication.
+			if err := os.WriteFile(name, append(payload, byte(i)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			paths = append(paths, name)
+		}
+		body, err := json.Marshal(map[string][]string{"paths": paths})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/projects/%d/sources/import-batch", pid), strings.NewReader(string(body)))
+		req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		if response.Code != http.StatusAccepted {
+			t.Fatalf("batch import = %d %s", response.Code, response.Body)
+		}
+		check := func(want string) {
+			rows, err := st.ListSources(pid)
+			if err != nil || len(rows) != len(paths) {
+				t.Fatalf("batch has %d sources (%v), want %d", len(rows), err, len(paths))
+			}
+			for _, row := range rows {
+				if row.Status != want {
+					t.Errorf("source %d is %s, want %s", row.ID, row.Status, want)
+				}
+			}
+		}
+		time.Sleep(31 * time.Minute)
+		synctest.Wait()
+		check("pending")
+		for _, release := range releaseSlots {
+			release()
+		}
+		releaseSlots = nil
+		s.WaitImports()
+		check("ready")
+	})
 }
 
 func TestRelinkReportsBusyWithStagingLockHeld(t *testing.T) {
