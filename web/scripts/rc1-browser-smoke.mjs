@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createServer, request } from "node:http";
+import { Agent, createServer, request } from "node:http";
 import { connect } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright";
@@ -10,12 +10,13 @@ const projectName = "RC1 安装试剪";
 let throttledSamples = 0;
 let limitSamples = true;
 const tunnels = new Set();
+const upstreamAgent = new Agent();
 
 // Limit only the real NAS speed sample over HTTP. Browser connection
 // properties and media requests go through the normal browser path.
 const proxy = createServer((req, res) => {
   const path = req.url;
-  const forwarded = request(new URL(path, upstream), { method: req.method, headers: req.headers }, async (incoming) => {
+  const forwarded = request(new URL(path, upstream), { agent: upstreamAgent, method: req.method, headers: req.headers }, async (incoming) => {
     res.writeHead(incoming.statusCode, incoming.headers);
     if (path !== "/api/preview-network-sample" || incoming.statusCode !== 200 || !limitSamples) {
       incoming.pipe(res);
@@ -273,6 +274,7 @@ try {
   console.log("412px 竖屏通过接管编辑、旧设备只读与软件编码导出。");
 } finally {
   await browser?.close();
+  upstreamAgent.destroy();
   for (const socket of tunnels) socket.destroy();
   proxy.closeAllConnections();
   proxy.close();
