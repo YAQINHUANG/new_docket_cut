@@ -35,10 +35,19 @@ func CheckDataDirectory(path string) DataDirectoryStatus {
 	}
 	// Upgrades can already have shared directories with different permissions
 	// and mount capabilities from the fresh private startup probe.
-	status.UploadPublication = checkInstalledPublication(root, "uploads")
-	status.ExportPublication = checkInstalledPublication(root, "export")
+	status.UploadPublication = checkInstalledPublications(root, "uploads", "import-tasks", "proxy", "strip", "waveform")
+	status.ExportPublication = checkInstalledPublications(root, "export", "export-staging", "sendcmd")
 	status.Publication = status.UploadPublication && status.ExportPublication
 	return status
+}
+
+func checkInstalledPublications(root *os.Root, dirs ...string) bool {
+	for _, dir := range dirs {
+		if !checkInstalledPublication(root, dir) {
+			return false
+		}
+	}
+	return true
 }
 
 func checkInstalledPublication(root *os.Root, subdir string) bool {

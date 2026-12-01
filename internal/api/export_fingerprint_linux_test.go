@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -25,6 +26,8 @@ func TestExportFingerprintIsSufficientWithoutXattrs(t *testing.T) {
 		name                        string
 		unsupported, group, replace bool
 		storageType                 int64
+		removeErr                   error
+		changeDuringRemoval         bool
 	}{
 		{name: "unsupported xattr", unsupported: true},
 		{name: "remove xattr"},
@@ -34,6 +37,9 @@ func TestExportFingerprintIsSufficientWithoutXattrs(t *testing.T) {
 		{name: "exFAT requires manual cleanup", storageType: unix.EXFAT_SUPER_MAGIC},
 		{name: "SMB requires manual cleanup", storageType: unix.SMB2_SUPER_MAGIC},
 		{name: "NFS requires manual cleanup", storageType: unix.NFS_SUPER_MAGIC},
+		{name: "share cannot isolate verified file", removeErr: errors.Join(errCleanupUnsupported, unix.EBUSY)},
+		{name: "share denies deleting verified file", removeErr: unix.EACCES},
+		{name: "file changed during denied removal", removeErr: unix.EBUSY, changeDuringRemoval: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			data := canonicalTransferTempDir(t)
@@ -87,6 +93,17 @@ func TestExportFingerprintIsSufficientWithoutXattrs(t *testing.T) {
 				}
 				wantDeletion = "protected"
 			}
+			if scenario.removeErr != nil {
+				s.removeExportForDeletion = func(*os.Root, string, os.FileInfo) error {
+					if scenario.changeDuringRemoval {
+						if err := os.WriteFile(path, []byte("不同文件"), 0o600); err != nil {
+							return err
+						}
+					}
+					return scenario.removeErr
+				}
+				wantDeletion = "protected"
+			}
 			if scenario.replace {
 				if err := os.WriteFile(path, []byte("不同文件"), 0o600); err != nil {
 					t.Fatal(err)
@@ -102,7 +119,7 @@ func TestExportFingerprintIsSufficientWithoutXattrs(t *testing.T) {
 			if code != http.StatusOK || json.Unmarshal(body, &deletion) != nil || len(deletion.Results) != 1 || deletion.Results[0].Outcome != wantDeletion {
 				t.Fatalf("deletion = %d %s, want %s", code, body, wantDeletion)
 			}
-			if scenario.storageType != 0 {
+			if scenario.storageType != 0 || (scenario.removeErr != nil && !scenario.changeDuringRemoval) {
 				if deletion.Results[0].Reason != "manual_cleanup_storage" || deletion.Results[0].RelativePath != "export/"+filepath.Base(path) {
 					t.Fatalf("unsupported storage must explain manual cleanup: %s", body)
 				}
@@ -110,9 +127,42 @@ func TestExportFingerprintIsSufficientWithoutXattrs(t *testing.T) {
 					t.Errorf("manual-cleanup notice must preserve the playable file and its record: %d", code)
 				}
 			} else if wantDeletion == "protected" {
+				if deletion.Results[0].RelativePath != "" {
+					t.Errorf("a changed output must not be offered for manual removal: %s", body)
+				}
 				assertStagingContents(t, path, "不同文件")
 			} else if _, err := os.Lstat(path); !os.IsNotExist(err) {
 				t.Errorf("deleted export still has a file: %v", err)
+			}
+		})
+	}
+}
+
+func TestDataDirectoryDetectsReadOnlyWorkDirectories(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("requires a non-root app account to enforce permissions")
+	}
+	for _, tc := range []struct {
+		dir           string
+		uploadBlocked bool
+	}{
+		{"import-tasks", true},
+		{"proxy", true},
+		{"strip", true},
+		{"waveform", true},
+		{"export-staging", false},
+		{"sendcmd", false},
+	} {
+		t.Run(tc.dir, func(t *testing.T) {
+			data := canonicalTransferTempDir(t)
+			path := filepath.Join(data, tc.dir)
+			if err := os.Mkdir(path, 0o555); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(path, 0o700) })
+			status := CheckDataDirectory(data)
+			if !status.Writable || status.Publication || status.UploadPublication == tc.uploadBlocked || status.ExportPublication != tc.uploadBlocked {
+				t.Errorf("read-only %s reported incorrect availability: %+v", tc.dir, status)
 			}
 		})
 	}

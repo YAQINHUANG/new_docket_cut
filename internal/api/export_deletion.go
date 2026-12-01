@@ -241,6 +241,21 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 		}
 		removeErr = removeCleanupEntry(parent, name, info, fingerprint)
 	}
+	if removeErr != nil && !errors.Is(removeErr, errCleanupQuarantined) && target.File != "" && row.OutputFingerprint != "" {
+		// A share can refuse rename or unlink even though the registered
+		// file is readable. Only show its location after rechecking the
+		// same file and its fingerprint at the published name.
+		file, current, issue := openRegisteredExport(parent, row)
+		if file != nil {
+			file.Close()
+		}
+		if issue == "" && os.SameFile(info, current) {
+			return save("protected", "manual_cleanup_storage")
+		}
+		if issue == exportFileChanged || issue == "" {
+			return save("protected", exportFileChanged)
+		}
+	}
 	switch err := removeErr; {
 	case errors.Is(err, errCleanupQuarantined):
 		return save("pending", "isolation_recovery")
