@@ -13,6 +13,7 @@ trap 'rm -rf -- "$stage"' EXIT
 mkdir -p "$stage/docket-cut/scripts"
 sed "s/v1\.0\.0-rc1/$version/g" docker-compose.yml > "$stage/docket-cut/docker-compose.yml"
 sed "s/v1\.0\.0-rc1/$version/g" docs/install/README.md > "$stage/docket-cut/README.md"
-cp docker-compose.qsv.yml config.example.yaml "$stage/docket-cut/"
+sed 's@"\./media"@"/app/media"@' config.example.yaml > "$stage/docket-cut/config.example.yaml"
+cp docker-compose.qsv.yml "$stage/docket-cut/"
 cp scripts/compose.sh scripts/backup.sh scripts/restore.sh "$stage/docket-cut/scripts/"
 tar -czf "$destination" -C "$stage" docket-cut

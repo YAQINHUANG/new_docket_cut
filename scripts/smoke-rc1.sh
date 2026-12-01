@@ -37,6 +37,7 @@ test "$(find . -type f | LC_ALL=C sort)" = './README.md
 ./scripts/backup.sh
 ./scripts/compose.sh
 ./scripts/restore.sh'
+grep -Fqx '    - "/app/media"' config.example.yaml
 echo '已从发布压缩包启动安装验证。'
 
 wait_app() {
