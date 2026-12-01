@@ -96,7 +96,7 @@ async function readJSON(page, path) {
   return reply.body;
 }
 
-async function touchWithQualityChange(page, cdp, start, end, longPress = false) {
+async function touchWithQualityChange(page, cdp, start, end, { longPress = false, cancel = false } = {}) {
   const media = page.getByTestId("preview-media");
   const player = await media.elementHandle();
   const original = await media.getAttribute("src");
@@ -107,10 +107,10 @@ async function touchWithQualityChange(page, cdp, start, end, longPress = false) 
     if (response.ok() && new URL(response.url()).pathname === "/api/preview-network-sample") replies.push(response);
   };
   let held;
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [start] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: start });
   try {
     if (longPress) await delay(600);
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [end] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: end });
     page.on("response", recordSample);
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await eventually(() => replies.length, count => count >= 2, "手势期间未完成两次实际测速");
@@ -120,7 +120,7 @@ async function touchWithQualityChange(page, cdp, start, end, longPress = false) 
       await player.evaluate(node => node === document.querySelector('[data-testid="preview-media"]'));
   } finally {
     page.off("response", recordSample);
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await cdp.send("Input.dispatchTouchEvent", { type: cancel ? "touchCancel" : "touchEnd", touchPoints: [] });
     await player.dispose();
   }
   await eventually(() => media.getAttribute("src"), src => src?.endsWith(".mp4") && src.includes("_480.mp4") === limitSamples,
@@ -191,7 +191,7 @@ try {
   await scale.click();
   const preview = await visibleBounds(primary.getByTestId("preview-area"));
   const panStart = { x: preview.x + preview.width / 2, y: preview.y + preview.height / 3 };
-  if (!await touchWithQualityChange(primary, cdp, panStart, { x: panStart.x + 26, y: panStart.y })) prematureSwitches.push("平移画面");
+  if (!await touchWithQualityChange(primary, cdp, [panStart], [{ x: panStart.x + 26, y: panStart.y }])) prematureSwitches.push("平移画面");
   await eventually(() => readJSON(primary, base + "/clips"), value => Math.abs(value.clips[0].tx ?? 0) > 0.01, "平移未保存");
   await scale.click();
 
@@ -203,7 +203,7 @@ try {
   const originalKey = (await eventually(() => readJSON(primary, keysUrl), value => value.keyframes.length === 1, "未创建关键帧")).keyframes[0];
   const keyTrack = await visibleBounds(timeline);
   const keyStart = { x: keyTrack.x + keyTrack.width / 2, y: keyTrack.y + keyTrack.height / 2 };
-  if (!await touchWithQualityChange(primary, cdp, keyStart, { x: keyStart.x - 24, y: keyStart.y })) prematureSwitches.push("拖关键帧");
+  if (!await touchWithQualityChange(primary, cdp, [keyStart], [{ x: keyStart.x - 24, y: keyStart.y }])) prematureSwitches.push("拖关键帧");
   await eventually(() => readJSON(primary, keysUrl), value => Math.abs(value.keyframes[0].time_sec - originalKey.time_sec) > 0.2, "关键帧未移动");
 
   await primary.getByTestId("tab-cut").click();
@@ -214,11 +214,36 @@ try {
   const reorderTrack = await visibleBounds(timeline);
   const trackCenter = reorderTrack.x + reorderTrack.width / 2;
   const reorderY = reorderTrack.y + reorderTrack.height / 4;
-  if (!await touchWithQualityChange(primary, cdp, { x: trackCenter - 45, y: reorderY },
-    { x: trackCenter + 125, y: reorderY }, true)) prematureSwitches.push("长按重排");
+  if (!await touchWithQualityChange(primary, cdp, [{ x: trackCenter - 45, y: reorderY }],
+    [{ x: trackCenter + 125, y: reorderY }], { longPress: true })) prematureSwitches.push("长按重排");
   await eventually(() => readJSON(primary, base + "/clips"), value => value.clips[0].id === rightClip.id, "长按重排未保存");
+
+  const frameSwipeArea = await visibleBounds(primary.getByTestId("preview-area"));
+  const swipeStart = [0.25, 0.5].map((fraction, id) => ({
+    x: frameSwipeArea.x + frameSwipeArea.width * fraction, y: frameSwipeArea.y + frameSwipeArea.height / 3, id,
+  }));
+  const playhead = primary.getByRole("slider", { name: "进度", exact: true });
+  const beforeSwipe = Number(await playhead.getAttribute("aria-valuenow"));
+  if (!await touchWithQualityChange(primary, cdp, swipeStart, swipeStart.map(point => ({ ...point, x: point.x + 55 })))) {
+    prematureSwitches.push("默认双指滑帧");
+  }
+  assert.notEqual(Number(await playhead.getAttribute("aria-valuenow")), beforeSwipe, "默认双指滑帧应改变播放头位置");
+
+  await primary.getByTestId("tab-props").click();
+  await primary.getByText(/高级（调色\/音量/).click();
+  for (const name of ["亮度", "对比度", "饱和度", "色温", "色调", "音量"]) {
+    const slider = primary.getByRole("slider", { name, exact: true });
+    const box = await visibleBounds(slider);
+    const value = await slider.inputValue();
+    const fraction = (Number(value) - Number(await slider.getAttribute("min"))) /
+      (Number(await slider.getAttribute("max")) - Number(await slider.getAttribute("min")));
+    const thumb = { x: box.x + 8 + (box.width - 16) * fraction, y: box.y + box.height / 2 };
+    const moved = { x: box.x + box.width * (fraction < 0.6 ? 0.8 : 0.2), y: thumb.y };
+    if (!await touchWithQualityChange(primary, cdp, [thumb], [moved], { cancel: name === "音量" })) prematureSwitches.push(name);
+    assert.notEqual(await slider.inputValue(), value, `${name}滑块应提交新值`);
+  }
   assert.deepEqual(prematureSwitches, [], "两次测速确认也要等到触摸手势释放后再切换画质");
-  console.log("平移、拖关键帧与长按重排期间保持播放器，释放后应用新画质。");
+  console.log("平移、双指滑帧、拖关键帧、长按重排及六个属性滑块在释放或取消后才切换画质。");
 
   const second = await signedIn(browser, 412);
   await openEditor(second);

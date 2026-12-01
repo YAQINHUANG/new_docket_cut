@@ -1,7 +1,8 @@
-import { memo, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { Transform } from "./transform";
 import type { Keyframe, AIPlanItem } from "./api";
 import { hasKeyframeAt } from "./keyframeMath";
+import { useAutomaticQualityHold } from "./useLowBandwidth";
 
 // v4.2 P2-FE-3: 静态配置提升到模块级，避免每次渲染重建
 const COLOR_CONFIGS = [
@@ -142,6 +143,24 @@ export const ParamPanel = memo(function ParamPanel({
 }: ParamPanelProps) {
   // Task 6: 高级折叠开关（默认折叠）。调色/音量/淡入淡出/倒放/AI建议 移入 details
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const sliderPointers = useRef(new Set<number>());
+  const [sliderDragging, setSliderDragging] = useState(false);
+  useAutomaticQualityHold(sliderDragging);
+
+  useEffect(() => {
+    const endDrag = (event: PointerEvent) => {
+      if (sliderPointers.current.delete(event.pointerId) && sliderPointers.current.size === 0) setSliderDragging(false);
+    };
+    // A native slider can release the pointer outside the property panel.
+    window.addEventListener("pointerup", endDrag, true);
+    window.addEventListener("pointercancel", endDrag, true);
+    window.addEventListener("lostpointercapture", endDrag, true);
+    return () => {
+      window.removeEventListener("pointerup", endDrag, true);
+      window.removeEventListener("pointercancel", endDrag, true);
+      window.removeEventListener("lostpointercapture", endDrag, true);
+    };
+  }, []);
 
   const handleNumChange =
     (field: keyof Transform) => (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -217,6 +236,13 @@ export const ParamPanel = memo(function ParamPanel({
 
   return (
     <div
+      onPointerDownCapture={(event) => {
+        const target = event.target;
+        if (target instanceof HTMLInputElement && target.type === "range" && !target.disabled) {
+          sliderPointers.current.add(event.pointerId);
+          setSliderDragging(true);
+        }
+      }}
       style={{
         display: "flex",
         flexDirection: "column",
