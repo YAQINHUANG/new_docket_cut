@@ -247,6 +247,60 @@ func TestRepeatImportKeepsVerifiedDurationWhenFastProbeFails(t *testing.T) {
 	})
 }
 
+func TestReplacementCannotKeepLongerSourceProcessingBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st, s, handler, pid, token, closeServer := newUploadBoundaryServerWithStore(t, uploadHandlerHooks{}, nil)
+		defer closeServer()
+		s.d.FFprobe = filepath.Join(s.d.DataDir, "unavailable-ffprobe")
+		path := filepath.Join(s.d.DataDir, "replaced.mp4")
+		s1Write(t, path, "new short input")
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		quick, err := media.QuickHash(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := filepath.Join(s.d.DataDir, "previous.mp4")
+		s1Write(t, old, "old long input")
+		digest, err := media.ContentHash(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		original, err := st.CreateSourceWithQuickHash(pid, path, quick)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Model a replacement with the same quick samples, size and mtime.
+		// Its full fingerprint is different from the stored 21:40 source.
+		if err := st.UpdateSourceMeta(original.ID, store.SourceMeta{Status: "ready", QuickHash: quick,
+			ContentHash: digest, DurationSec: 1300, FileSize: info.Size(), FileModTimeNS: info.ModTime().UnixNano()}); err != nil {
+			t.Fatal(err)
+		}
+		var elapsed time.Duration
+		s.d.ProbeFn = func(ctx context.Context, _, _ string) (media.Meta, error) {
+			started := time.Now()
+			<-ctx.Done()
+			elapsed = time.Since(started)
+			return media.Meta{}, ctx.Err()
+		}
+		req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/projects/%d/sources/import", pid), strings.NewReader(fmt.Sprintf(`{"path":%q}`, path)))
+		req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		if response.Code != http.StatusAccepted {
+			t.Fatalf("replacement import = %d %s", response.Code, response.Body)
+		}
+		s.WaitImports()
+		rows, err := st.ListSources(pid)
+		if elapsed != 30*time.Minute || err != nil || len(rows) != 2 || rows[0].Status != "ready" ||
+			rows[0].DurationSec != 1300 || rows[1].Status != "failed" {
+			t.Errorf("replacement ran for %v, want 30 minutes with the existing record preserved: %+v (%v)", elapsed, rows, err)
+		}
+	})
+}
+
 func TestResentUploadUsesVerifiedDuration(t *testing.T) {
 	for _, bin := range []string{"ffmpeg", "ffprobe"} {
 		if _, err := exec.LookPath(bin); err != nil {

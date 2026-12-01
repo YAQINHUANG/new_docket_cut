@@ -26,6 +26,22 @@ type controlledImportDeadline struct {
 	expired <-chan struct{}
 }
 
+func TestImportUsesConfirmedShorterDuration(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		task := &importTask{ctx: ctx, cancelFunc: cancel, processingStarted: time.Now(), processingLimit: importProcessingLimit(1300)}
+		task.processingTimer = time.AfterFunc(task.processingLimit, func() { cancel(context.DeadlineExceeded) })
+		defer task.processingTimer.Stop()
+		time.Sleep(8 * time.Minute)
+		task.setProcessingDuration(1)
+		<-ctx.Done()
+		if elapsed := time.Since(task.processingStarted); elapsed != 30*time.Minute {
+			t.Errorf("confirmed short input processing stopped at %v, want 30 minutes", elapsed)
+		}
+	})
+}
+
 func TestImportCanWaitInQueueBeyondThirtyMinutes(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "queue.db"))
 	if err != nil {
@@ -51,7 +67,7 @@ func TestImportCanWaitInQueueBeyondThirtyMinutes(t *testing.T) {
 			if task.ctx.Err() != nil {
 				return
 			}
-			task.extendProcessingLimit(15 * 60) // a 15-minute source gets one hour
+			task.setProcessingDuration(15 * 60) // a 15-minute source gets one hour
 			time.Sleep(59 * time.Minute)
 			if task.ctx.Err() != nil {
 				t.Error("a 15-minute source must get one hour of processing time")

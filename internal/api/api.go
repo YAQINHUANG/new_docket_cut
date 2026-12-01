@@ -947,7 +947,6 @@ func (s *server) scheduleImportTaskWithCleanup(srcID, projectID, generation int6
 	task.processingLimit = importProcessingLimit(durationSec)
 	task.setInputCleanup(cleanup)
 	if input != nil {
-		task.processingLimit = max(task.processingLimit, importProcessingLimit(input.knownDuration))
 		task.hashDone = s.startImportContentHashContext(task.ctx, input, task)
 	}
 	execute := func() {
@@ -1001,11 +1000,19 @@ func (s *server) scheduleImportTaskWithCleanup(srcID, projectID, generation int6
 	return nil
 }
 
-func (task *importTask) extendProcessingLimit(seconds float64) {
+func (task *importTask) setProcessingDuration(seconds float64) {
+	if task == nil || task.processingTimer == nil || seconds <= 0 {
+		return
+	}
 	limit := importProcessingLimit(seconds)
-	if task != nil && task.processingTimer != nil && limit > task.processingLimit && task.processingTimer.Stop() {
+	if limit != task.processingLimit && task.processingTimer.Stop() {
 		task.processingLimit = limit
-		task.processingTimer.Reset(time.Until(task.processingStarted.Add(limit)))
+		remaining := time.Until(task.processingStarted.Add(limit))
+		if remaining <= 0 {
+			task.cancelFunc(context.DeadlineExceeded)
+			return
+		}
+		task.processingTimer.Reset(remaining)
 	}
 }
 
@@ -1593,7 +1600,8 @@ type importInput struct {
 	resolvedPath        string
 	size                int64
 	modTime             time.Time
-	knownDuration       float64
+	durationHint        float64
+	durationHintHash    string
 	identity            os.FileInfo
 	receivedContentHash string // uploaded bytes, set before handing the file to a worker
 	expectedContentHash string
@@ -1613,11 +1621,11 @@ type importInput struct {
 // A duration hint only changes the budget. The full fingerprint still has to
 // match before the importer can reuse a source selected by its quick hash.
 func (in *importInput) useCandidateDuration(src *store.Source) {
-	if src.FileModTimeNS != in.modTime.UnixNano() || src.FileSize != in.size {
+	if src.ContentHash == "" || src.FileModTimeNS != in.modTime.UnixNano() || src.FileSize != in.size {
 		return
 	}
 	if path, err := filepath.Abs(src.Path); err == nil && resolveExistingPrefix(path) == in.resolvedPath {
-		in.knownDuration = src.DurationSec
+		in.durationHint, in.durationHintHash = src.DurationSec, src.ContentHash
 	}
 }
 
@@ -1772,16 +1780,19 @@ func (s *server) computeImportContentHashContext(hashCtx context.Context, input 
 	if err := validateImportInputState(input, srcFile); err != nil {
 		return "", err
 	}
+	var confirmedLimit time.Duration
 	if task != nil {
 		// Read only the container duration before the full read. The snapshot and
 		// fingerprint still determine the actual input consumed by the encoder.
-		limit := task.processingLimit
+		confirmedLimit = task.processingLimit
+		limit := max(confirmedLimit, importProcessingLimit(input.durationHint))
 		if s.d.FFprobe != "" {
 			probeCtx, cancel := context.WithDeadline(hashCtx, started.Add(limit))
 			seconds, err := media.ProbeDuration(probeCtx, s.d.FFprobe, input.resolvedPath)
 			cancel()
 			if err == nil && seconds > 0 {
-				limit = importProcessingLimit(seconds)
+				confirmedLimit = importProcessingLimit(seconds)
+				limit = confirmedLimit
 			}
 		}
 		task.processingLimit = limit
@@ -1812,6 +1823,13 @@ func (s *server) computeImportContentHashContext(hashCtx context.Context, input 
 	}
 	if err := validateImportInputState(input, srcFile); err != nil {
 		return "", errors.New("source changed during content hash")
+	}
+	if task != nil && task.processingLimit > confirmedLimit && hash != input.durationHintHash {
+		task.processingLimit = confirmedLimit
+		if time.Since(started) >= confirmedLimit {
+			task.cancelFunc(context.DeadlineExceeded)
+			return "", context.DeadlineExceeded
+		}
 	}
 	return hash, nil
 }
@@ -2552,10 +2570,10 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 		markFailed("probe", "failed")
 		return
 	}
+	task.setProcessingDuration(meta.DurationSec)
 	if err := ctx.Err(); err != nil {
 		return false
 	}
-	task.extendProcessingLimit(meta.DurationSec)
 	if !media.Supported(meta.Codec) {
 		markFailed("codec", "unsupported: "+meta.Codec)
 		return
