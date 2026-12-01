@@ -210,7 +210,7 @@ func Open(path string) (*Store, error) {
 	return OpenWithProjectFPS(path, 30)
 }
 
-func sqliteDSN(path string) (string, error) {
+func sqliteDSN(path string) (string, bool, error) {
 	var databaseURL *url.URL
 	switch {
 	case path == ":memory:":
@@ -219,12 +219,12 @@ func sqliteDSN(path string) (string, error) {
 		var err error
 		databaseURL, err = url.Parse(path)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 	default:
 		abs, err := filepath.Abs(path)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		name := filepath.ToSlash(abs)
 		if len(name) >= 2 && name[1] == ':' {
@@ -235,13 +235,24 @@ func sqliteDSN(path string) (string, error) {
 	q := databaseURL.Query()
 	q.Add("_pragma", "foreign_keys(ON)")
 	q.Add("_pragma", "busy_timeout(5000)")
+	fsPath := databaseURL.Path
+	if fsPath == "" {
+		fsPath, _ = url.PathUnescape(databaseURL.Opaque)
+	}
+	smb := q.Get("mode") != "memory" && sqliteOnSMB(fsPath)
+	if smb {
+		// SMB mandatory byte-range locks can reject the ordinary shared to
+		// exclusive upgrade even for one writer. This VFS takes a real
+		// exclusive OS lock before use and holds it until the connection closes.
+		q.Set("vfs", "unix-excl")
+	}
 	databaseURL.RawQuery = q.Encode()
-	return databaseURL.String(), nil
+	return databaseURL.String(), smb, nil
 }
 
 // OpenWithProjectFPS 使用服务的默认帧率初始化新项目和没有项目帧率的旧项目。
 func OpenWithProjectFPS(path string, defaultFPS int) (*Store, error) {
-	dsn, err := sqliteDSN(path)
+	dsn, smb, err := sqliteDSN(path)
 	if err != nil {
 		return nil, err
 	}
@@ -255,14 +266,27 @@ func OpenWithProjectFPS(path string, defaultFPS int) (*Store, error) {
 			_ = db.Close()
 		}
 	}()
+	db.SetMaxOpenConns(1) // SQLite 写串行，单连接避免锁冲突
+	if smb {
+		// A rollback journal keeps the SQLite recovery protocol on the share
+		// without requiring WAL shared-memory coordination on a network mount.
+		var mode string
+		if err := db.QueryRow("PRAGMA journal_mode=DELETE").Scan(&mode); err != nil {
+			return nil, fmt.Errorf("set SMB rollback journal: %w", err)
+		}
+		if mode != "delete" {
+			return nil, fmt.Errorf("SMB rollback journal unavailable: %s", mode)
+		}
+	}
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
 	// WAL 保持数据库级设置。外键和 busy_timeout 由每个连接的 DSN 设置。
-	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
-		return nil, fmt.Errorf("set WAL: %w", err)
+	if !smb {
+		if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+			return nil, fmt.Errorf("set WAL: %w", err)
+		}
 	}
-	db.SetMaxOpenConns(1) // SQLite 写串行，单连接避免锁冲突
 	st := &Store{db: db, defaultProjectFPS: normalizeDefaultProjectFPS(defaultFPS), sourcePathLeases: newSourcePathLeaseManager()}
 	ensureColumns := func(table string, columns [][2]string) error {
 		for _, column := range columns {
