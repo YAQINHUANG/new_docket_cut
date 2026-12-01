@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -121,6 +122,75 @@ func TestImportCanWaitForArtifactGateBeyondThirtyMinutes(t *testing.T) {
 			t.Error("取得转码锁后，第二段素材应执行媒体探测")
 		}
 	})
+}
+
+func TestAcceptedUploadWaitsForSnapshotLock(t *testing.T) {
+	for _, bin := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skipf("requires %s", bin)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "upload.mp4")
+	s3FFmpeg(t, "-f", "lavfi", "-i", "color=c=red:s=160x90:r=30:d=1", "-c:v", "libx264", "-threads:v", "1", path)
+	payload, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cancelWaiting := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cancel=%t", cancelWaiting), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var run func()
+				st, s, handler, pid, token, closeServer := newUploadBoundaryServerWithStore(t, uploadHandlerHooks{}, func(_ int64, job func()) error {
+					run = job
+					return nil
+				})
+				defer closeServer()
+				s.d.FFmpegBin, s.d.FFprobe = "ffmpeg", "ffprobe"
+				probes := 0
+				s.d.ProbeFn = func(ctx context.Context, ffprobe, path string) (media.Meta, error) {
+					probes++
+					return media.Probe(ctx, ffprobe, path)
+				}
+				release, err := acquireStagingProcessLock(t.Context(), s.d.DataDir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer release()
+				response := httptest.NewRecorder()
+				handler.ServeHTTP(response, newUploadBoundaryRequest(t, pid, token, payload))
+				var source store.Source
+				if response.Code != http.StatusAccepted || json.Unmarshal(response.Body.Bytes(), &source) != nil || source.ID <= 0 || run == nil {
+					t.Fatalf("upload must be accepted while the snapshot lock is held: %d %s", response.Code, response.Body)
+				}
+				finished := make(chan struct{})
+				go func() { defer close(finished); run() }()
+				synctest.Wait()
+				time.Sleep(31 * time.Second)
+				synctest.Wait()
+				if row, err := st.GetSource(source.ID); err != nil || row.Status != "pending" || probes != 0 {
+					t.Errorf("upload should still be waiting after 31 seconds: %+v, probes=%d (%v)", row, probes, err)
+				}
+				if cancelWaiting {
+					if !s.cancelImportTasks([]int64{source.ID}, 0) {
+						t.Fatal("could not cancel the waiting upload")
+					}
+					<-finished
+					if probes != 0 {
+						t.Error("cancelled waiting upload ran a probe")
+					}
+				} else {
+					release()
+					<-finished
+					if row, err := st.GetSource(source.ID); err != nil || row.Status != "ready" || probes != 1 {
+						t.Errorf("accepted upload must finish after release without retry: %+v, probes=%d (%v)", row, probes, err)
+					}
+				}
+				if _, err := os.Stat(source.Path); err != nil {
+					t.Errorf("the uploaded original must remain in place: %v", err)
+				}
+			})
+		})
+	}
 }
 
 func TestImportBuilds480pFrom720pProxy(t *testing.T) {
@@ -384,7 +454,7 @@ func TestImportDeadlineReleasesSnapshotWhileArtifactGateIsBusy(t *testing.T) {
 		if err := s.awaitImportContentHashContext(task.ctx, input); err != nil {
 			return
 		}
-		file, quick, content, cleanup, err := s.snapshotImportInputFromHandleContext(task.ctx, input)
+		file, quick, content, cleanup, err := s.snapshotImportInputFromHandleContext(task.ctx, task, input)
 		if err != nil {
 			return
 		}

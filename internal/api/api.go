@@ -990,6 +990,31 @@ func (task *importTask) extendProcessingLimit(seconds float64) {
 	}
 }
 
+// The snapshot and transcode locks are queues. Only the work between them consumes the processing budget.
+func (task *importTask) waitForImportLock(acquire func() (func(), error)) (func(), error) {
+	timer := task.processingTimer
+	if timer == nil {
+		return acquire()
+	}
+	waitStart := time.Now()
+	remaining := task.processingStarted.Add(minImportProcessingTime).Sub(waitStart)
+	if !timer.Stop() || remaining <= 0 {
+		task.cancelFunc(context.DeadlineExceeded)
+		return nil, context.DeadlineExceeded
+	}
+	release, err := acquire()
+	if err != nil {
+		return nil, err
+	}
+	if err := task.ctx.Err(); err != nil {
+		release()
+		return nil, err
+	}
+	task.processingStarted = task.processingStarted.Add(time.Since(waitStart))
+	timer.Reset(remaining)
+	return release, nil
+}
+
 func (s *server) failTimedOutImport(task *importTask) {
 	task.stateMu.Lock()
 	defer task.stateMu.Unlock()
@@ -2050,7 +2075,7 @@ func (s *server) processQueuedImportFromHandleContext(ctx context.Context, task 
 		s.cleanupImportTaskArtifacts(task)
 		return
 	}
-	inputPath, inputHash, contentHash, cleanup, err := s.snapshotImportInputFromHandleContext(ctx, input)
+	inputPath, inputHash, contentHash, cleanup, err := s.snapshotImportInputFromHandleContext(ctx, task, input)
 	if err != nil {
 		log.Printf("processQueuedImport: prepare input failed src=%d stage=prepare_input", src.ID)
 		s.markImportFailed(task, src, pid, "import", "failed", nil)
@@ -2081,7 +2106,7 @@ func (s *server) processQuickHashCandidateContext(ctx context.Context, task *imp
 		s.cleanupImportTaskArtifacts(task)
 		return
 	}
-	inputPath, inputHash, contentHash, cleanup, err := s.snapshotImportInputFromHandleContext(ctx, input)
+	inputPath, inputHash, contentHash, cleanup, err := s.snapshotImportInputFromHandleContext(ctx, task, input)
 	if err != nil {
 		log.Printf("processQuickHashCandidate: prepare input failed src=%d stage=prepare_input", src.ID)
 		s.markImportFailed(task, src, pid, "import", "failed", nil)
@@ -2125,7 +2150,7 @@ func (s *server) snapshotImportInputWithContentHash(path string) (inputPath, inp
 	if s.shutdownCtx != nil {
 		snapshotCtx = s.shutdownCtx
 	}
-	return s.snapshotImportInputFromHandleContext(snapshotCtx, input)
+	return s.snapshotImportInputFromHandleContext(snapshotCtx, nil, input)
 }
 
 // copyReaderWithContext 在读取已阻塞时仍能响应关停/取消：读取放到单独 goroutine，
@@ -2244,10 +2269,10 @@ func (s *server) snapshotImportInputFromHandle(input *importInput) (inputPath, i
 	if s.shutdownCtx != nil {
 		snapshotCtx = s.shutdownCtx
 	}
-	return s.snapshotImportInputFromHandleContext(snapshotCtx, input)
+	return s.snapshotImportInputFromHandleContext(snapshotCtx, nil, input)
 }
 
-func (s *server) snapshotImportInputFromHandleContext(snapshotCtx context.Context, input *importInput) (inputPath, inputHash, contentHash string, cleanup func(), err error) {
+func (s *server) snapshotImportInputFromHandleContext(snapshotCtx context.Context, task *importTask, input *importInput) (inputPath, inputHash, contentHash string, cleanup func(), err error) {
 	cleanup = func() {}
 	if input == nil || input.resolvedPath == "" {
 		return "", "", "", cleanup, errors.New("import input handle unavailable")
@@ -2279,7 +2304,15 @@ func (s *server) snapshotImportInputFromHandleContext(snapshotCtx context.Contex
 	if snapshotCtx == nil {
 		snapshotCtx = context.Background()
 	}
-	releaseLock, lockErr := acquireStagingProcessLock(snapshotCtx, s.d.DataDir)
+	var releaseLock func()
+	var lockErr error
+	if task == nil {
+		releaseLock, lockErr = acquireStagingProcessLock(snapshotCtx, s.d.DataDir)
+	} else {
+		releaseLock, lockErr = task.waitForImportLock(func() (func(), error) {
+			return waitStagingProcessLock(snapshotCtx, s.d.DataDir)
+		})
+	}
 	if lockErr != nil {
 		return "", "", "", cleanup, lockErr
 	}
@@ -2398,26 +2431,18 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 		ctx = context.Background()
 	}
 	if task != nil {
-		waitStart := time.Now()
-		var remaining time.Duration
-		if timer := task.processingTimer; timer != nil {
-			remaining = task.processingStarted.Add(minImportProcessingTime).Sub(waitStart)
-			if !timer.Stop() || remaining <= 0 {
-				task.cancelFunc(context.DeadlineExceeded)
-				return false
+		releaseLock, err := task.waitForImportLock(func() (func(), error) {
+			if err := s.importArtifactMu.LockContext(ctx); err != nil {
+				return nil, err
 			}
-		}
-		if err := s.importArtifactMu.LockContext(ctx); err != nil {
+			return s.importArtifactMu.Unlock, nil
+		})
+		if err != nil {
 			return false
 		}
-		defer s.importArtifactMu.Unlock()
+		defer releaseLock()
 		if ctx.Err() != nil {
 			return false
-		}
-		// 转码锁仍属于排队。前面的快照等实际处理已用掉的时间保留在预算内。
-		if timer := task.processingTimer; timer != nil {
-			task.processingStarted = task.processingStarted.Add(time.Since(waitStart))
-			timer.Reset(remaining)
 		}
 		stage, err := createImportTaskStaging(s.d.DataDir, task.artifactRoot)
 		if err != nil {

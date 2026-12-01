@@ -23,6 +23,11 @@ func acquireStagingProcessLock(ctx context.Context, dataDir string) (func(), err
 	}
 	lockCtx, cancel := context.WithTimeout(ctx, stagingProcessLockWaitTimeout)
 	defer cancel()
+	return waitStagingProcessLock(lockCtx, dataDir)
+}
+
+// Accepted imports can wait for their turn using the task's cancellation context.
+func waitStagingProcessLock(ctx context.Context, dataDir string) (func(), error) {
 	if strings.TrimSpace(dataDir) == "" {
 		return nil, errors.New("staging data directory is empty")
 	}
@@ -41,7 +46,7 @@ func acquireStagingProcessLock(ctx context.Context, dataDir string) (func(), err
 	if err != nil {
 		return nil, fmt.Errorf("open staging lock: %w", err)
 	}
-	if err := lockStagingFile(lockCtx, file); err != nil {
+	if err := lockStagingFile(ctx, file); err != nil {
 		_ = file.Close()
 		return nil, fmt.Errorf("acquire staging lock: %w", err)
 	}
