@@ -98,14 +98,15 @@ type SourceMeta struct {
 }
 
 type Export struct {
-	ID          int64  `json:"id"`
-	ProjectID   int64  `json:"project_id"`
-	File        string `json:"file"`
-	DisplayName string `json:"display_name,omitempty"`
-	Params      string `json:"params"`
-	CreatedAt   string `json:"created_at"`
-	Status      string `json:"status"`
-	OutputOwner string `json:"-"` // private reservation proof, retained by SQLite backups
+	ID                int64  `json:"id"`
+	ProjectID         int64  `json:"project_id"`
+	File              string `json:"file"`
+	DisplayName       string `json:"display_name,omitempty"`
+	Params            string `json:"params"`
+	CreatedAt         string `json:"created_at"`
+	Status            string `json:"status"`
+	OutputOwner       string `json:"-"` // private reservation proof, retained by SQLite backups
+	OutputFingerprint string `json:"-"`
 	// v5.15 P-07: 导出取消与失败恢复相关字段（向后兼容，旧记录 NULL/0）
 	ErrorCode  string  `json:"error_code,omitempty"`  // 错误分类枚举（cancelled/timeout/oom/codec/io/probe/panic/interrupted/unknown）
 	LastError  string  `json:"last_error,omitempty"`  // 截断后的错误描述（≤500 字符）
@@ -481,6 +482,7 @@ func OpenWithProjectFPS(path string, defaultFPS int) (*Store, error) {
 	if err := ensureColumns("exports", [][2]string{
 		{"display_name", "TEXT NOT NULL DEFAULT ''"},
 		{"output_owner", "TEXT NOT NULL DEFAULT ''"},
+		{"output_fingerprint", "TEXT NOT NULL DEFAULT ''"},
 		{"error_code", "TEXT"},
 		{"last_error", "TEXT"},
 		{"finished_at", "DATETIME"},
@@ -1872,7 +1874,22 @@ func (s *Store) SetExportOutputOwner(id, projectID int64, owner string) (bool, e
 		AND status='running' AND file='' AND output_owner=''`, owner, id, projectID))
 }
 
-const exportSelectFields = "id,project_id,file,display_name,params,created_at,status,error_code,last_error,finished_at,retry_count,progress,output_owner"
+const exportSelectFields = "id,project_id,file,display_name,params,created_at,status,error_code,last_error,finished_at,retry_count,progress,output_owner,output_fingerprint"
+
+func scanExport(row interface{ Scan(...any) error }) (*Export, error) {
+	var e Export
+	var ec, le, fa sql.NullString
+	err := row.Scan(&e.ID, &e.ProjectID, &e.File, &e.DisplayName, &e.Params, &e.CreatedAt, &e.Status,
+		&ec, &le, &fa, &e.RetryCount, &e.Progress, &e.OutputOwner, &e.OutputFingerprint)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	e.ErrorCode, e.LastError, e.FinishedAt = ec.String, le.String, fa.String
+	return &e, nil
+}
 
 func (s *Store) ListExports(projectID int64) ([]Export, error) {
 	rows, err := s.db.Query("SELECT "+exportSelectFields+" FROM exports WHERE project_id=? ORDER BY id DESC", projectID)
@@ -1882,35 +1899,17 @@ func (s *Store) ListExports(projectID int64) ([]Export, error) {
 	defer rows.Close()
 	out := make([]Export, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
-		var e Export
-		// error_code/last_error/finished_at 可能为 NULL（旧记录或成功导出），用 sql.NullString 容错扫描
-		var ec, le, fa sql.NullString
-		if err := rows.Scan(&e.ID, &e.ProjectID, &e.File, &e.DisplayName, &e.Params, &e.CreatedAt, &e.Status, &ec, &le, &fa, &e.RetryCount, &e.Progress, &e.OutputOwner); err != nil {
+		e, err := scanExport(rows)
+		if err != nil {
 			return nil, err
 		}
-		e.ErrorCode = ec.String
-		e.LastError = le.String
-		e.FinishedAt = fa.String
-		out = append(out, e)
+		out = append(out, *e)
 	}
 	return out, rows.Err()
 }
 
 func (s *Store) GetExport(id int64) (*Export, error) {
-	var e Export
-	var ec, le, fa sql.NullString
-	err := s.db.QueryRow("SELECT "+exportSelectFields+" FROM exports WHERE id=?", id).
-		Scan(&e.ID, &e.ProjectID, &e.File, &e.DisplayName, &e.Params, &e.CreatedAt, &e.Status, &ec, &le, &fa, &e.RetryCount, &e.Progress, &e.OutputOwner)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	e.ErrorCode = ec.String
-	e.LastError = le.String
-	e.FinishedAt = fa.String
-	return &e, nil
+	return scanExport(s.db.QueryRow("SELECT "+exportSelectFields+" FROM exports WHERE id=?", id))
 }
 
 func (s *Store) UpdateExport(id int64, file, status string) error {
@@ -1943,12 +1942,12 @@ func (s *Store) FinishRunningExport(projectID, id int64, file, status, errorCode
 }
 
 // RegisterCompletedExport 提交已成功生成的成片，允许恢复启动中断标记。
-func (s *Store) RegisterCompletedExport(id, projectID int64, file, finishedAt string) (bool, error) {
+func (s *Store) RegisterCompletedExport(id, projectID int64, file, finishedAt, fingerprint string) (bool, error) {
 	return rowChanged(s.db.Exec(`UPDATE exports
-		SET file=?,status='done',error_code='',last_error='',finished_at=?,progress=1
+		SET file=?,status='done',error_code='',last_error='',finished_at=?,progress=1,output_fingerprint=?
 		WHERE id=? AND project_id=? AND file=''
 		  AND (status='running' OR (status='failed' AND error_code IN ('interrupted','registration_pending')))
-		  AND EXISTS (SELECT 1 FROM projects WHERE id=exports.project_id)`, file, finishedAt, id, projectID))
+		  AND EXISTS (SELECT 1 FROM projects WHERE id=exports.project_id)`, file, finishedAt, fingerprint, id, projectID))
 }
 
 // UpdateExportProgress v5.15 P-07: 节流持久化导出进度（每 5% 或每 10s 调用一次）。
@@ -1967,20 +1966,7 @@ func (s *Store) UpdateExportRetryCount(id int64, retryCount int) error {
 // GetLastExport v5.15 P-07: 查询项目最近一条导出记录（用于 exportStatus 内存无状态时从 DB 恢复终态）。
 // 按 id DESC 排序取首条；项目无导出记录时返回 (nil, nil)。
 func (s *Store) GetLastExport(projectID int64) (*Export, error) {
-	var e Export
-	var ec, le, fa sql.NullString
-	err := s.db.QueryRow("SELECT "+exportSelectFields+" FROM exports WHERE project_id=? ORDER BY id DESC LIMIT 1", projectID).
-		Scan(&e.ID, &e.ProjectID, &e.File, &e.DisplayName, &e.Params, &e.CreatedAt, &e.Status, &ec, &le, &fa, &e.RetryCount, &e.Progress, &e.OutputOwner)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	e.ErrorCode = ec.String
-	e.LastError = le.String
-	e.FinishedAt = fa.String
-	return &e, nil
+	return scanExport(s.db.QueryRow("SELECT "+exportSelectFields+" FROM exports WHERE project_id=? ORDER BY id DESC LIMIT 1", projectID))
 }
 
 func (s *Store) DeleteExport(id int64) error {

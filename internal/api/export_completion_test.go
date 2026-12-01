@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,127 @@ import (
 	"videoeditor/internal/media"
 	"videoeditor/internal/store"
 )
+
+func TestRegisteredExportRejectsAReplacedFile(t *testing.T) {
+	if !confirmedCleanupSupported || physicalCleanupCount(t, t.TempDir(), 1) == 0 {
+		t.Skip("requires safe ownership-based deletion")
+	}
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("requires FFmpeg for distinct export fixtures")
+	}
+	fixtures := t.TempDir()
+	video := func(color string) []byte {
+		t.Helper()
+		path := filepath.Join(fixtures, color+".mp4")
+		s3FFmpeg(t, "-f", "lavfi", "-i", "color=c="+color+":s=160x90:r=30:d=1", "-c:v", "libx264", "-threads:v", "1", path)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	original, replacement := video("red"), video("blue")
+	for _, scenario := range []struct {
+		name             string
+		move, replace    bool
+		olderReservation bool
+	}{
+		{name: "untouched"},
+		{name: "moved and replaced", move: true, replace: true},
+		{name: "overwritten in place", replace: true},
+		{name: "older RC1 reservation without fingerprint", move: true, replace: true, olderReservation: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			data := canonicalTransferTempDir(t)
+			s, srv, st := rc1MediaServer(t, Deps{DataDir: data})
+			client := historyTestClient(t, srv)
+			project, err := st.CreateProject("核对成片归属")
+			if err != nil {
+				t.Fatal(err)
+			}
+			record, err := st.CreateExport(project.ID, "", "{}", "running")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(filepath.Join(data, "export"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			output, err := s.reserveExportOutput(record.ID, project.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer output.release(true)
+			if _, err := output.file.Write(original); err != nil {
+				t.Fatal(err)
+			}
+			receipt, err := output.completion(project.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := saveExportCompletion(output.parent, record.ID, receipt); err != nil {
+				t.Fatal(err)
+			}
+			row, updated, err := registerExportCompletion(st, output.parent, record.ID, project.ID)
+			if err != nil || !updated || row.Status != "done" {
+				t.Fatalf("register export: %+v %t %v", row, updated, err)
+			}
+			if scenario.olderReservation {
+				if _, err := st.Exec(`UPDATE exports SET output_fingerprint='' WHERE id=?`, row.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			playback := srv.URL + exportPlaybackURL(record.ID)
+			if code, body := historyRequest(t, client, http.MethodGet, playback, ""); code != http.StatusOK || !bytes.Equal(body, original) {
+				t.Fatalf("play registered red video: %d, got %d bytes", code, len(body))
+			}
+			file := filepath.Join(data, "export", output.name)
+			archive := filepath.Join(data, "archived.mp4")
+			if scenario.move {
+				if err := os.Rename(file, archive); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario.replace {
+				if err := os.WriteFile(file, replacement, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if code, body := historyRequest(t, client, http.MethodGet, playback, ""); code != http.StatusForbidden || !strings.Contains(string(body), "已移走或更换") {
+					t.Errorf("history must refuse and explain the replacement: HTTP %d, got %d bytes", code, len(body))
+				}
+				list := fmt.Sprintf("%s/api/projects/%d/exports", srv.URL, project.ID)
+				if code, body := historyRequest(t, client, http.MethodGet, list, ""); code != http.StatusOK || !strings.Contains(string(body), `"file_issue":"file_changed"`) {
+					t.Errorf("history must report the changed file: %d %s", code, body)
+				}
+			}
+			endpoint := fmt.Sprintf("%s/api/exports/%d", srv.URL, row.ID)
+			code, body := historyRequest(t, client, http.MethodDelete, endpoint, fmt.Sprintf(`{"confirm":true,"file":%q}`, row.File))
+			var reply struct{ Results []store.ExportDeletion }
+			if code != http.StatusOK || json.Unmarshal(body, &reply) != nil || len(reply.Results) != 1 {
+				t.Fatalf("confirm deletion: %d %s", code, body)
+			}
+			if !scenario.replace {
+				if reply.Results[0].Outcome != "deleted" {
+					t.Errorf("the registered file should still be deletable: %s", body)
+				}
+				return
+			}
+			if result := reply.Results[0]; result.Outcome != "protected" || result.Reason != "file_changed" {
+				t.Errorf("deletion must protect the replacement: %s", body)
+			}
+			if history, err := st.GetExport(row.ID); err != nil || history == nil || history.File != row.File {
+				t.Errorf("history must keep the original record: %+v (%v)", history, err)
+			}
+			if got, err := os.ReadFile(file); err != nil || !bytes.Equal(got, replacement) {
+				t.Errorf("replacement was removed or changed: %v", err)
+			}
+			if scenario.move {
+				if got, err := os.ReadFile(archive); err != nil || !bytes.Equal(got, original) {
+					t.Errorf("archived output was removed or changed: %v", err)
+				}
+			}
+		})
+	}
+}
 
 func TestUnregisteredExportCanBeDeletedAfterRestoreOrDamage(t *testing.T) {
 	if !confirmedCleanupSupported || physicalCleanupCount(t, t.TempDir(), 1) == 0 {

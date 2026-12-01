@@ -44,6 +44,13 @@ func TestLegacyExportWithColonCanPlayAndRename(t *testing.T) {
 	if result, err := st.GetExport(row.ID); err != nil || result == nil || result.File != row.File || result.DisplayName != "午间演出.mp4" {
 		t.Errorf("rename did not preserve the original storage name: %+v (%v)", result, err)
 	}
+	deleteURL := fmt.Sprintf("%s/api/exports/%d", srv.URL, row.ID)
+	code, body := historyRequest(t, client, http.MethodDelete, deleteURL, fmt.Sprintf(`{"confirm":true,"file":%q}`, row.File))
+	var deletion struct{ Results []store.ExportDeletion }
+	if code != http.StatusOK || json.Unmarshal(body, &deletion) != nil || len(deletion.Results) != 1 ||
+		deletion.Results[0].Outcome != "protected" || deletion.Results[0].Reason != "ownership_unverified" {
+		t.Errorf("legacy file without recorded ownership must be kept: %d %s", code, body)
+	}
 	assertStagingContents(t, file, "legacy video")
 }
 

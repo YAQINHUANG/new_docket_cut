@@ -39,6 +39,20 @@ func checkFixtureBytes(t *testing.T, path, want string) {
 	}
 }
 
+func markExportFixtureOwned(t *testing.T, data, name string, projectID int64) {
+	t.Helper()
+	root, err := openExportRoot(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	info, err := root.Lstat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recordStagingOwnerAt(root, name, exportOutputKind(projectID), name, info)
+}
+
 func TestS3ExportDeletionReceipts(t *testing.T) {
 	testRoot := t
 	data, other := canonicalTransferTempDir(t), canonicalTransferTempDir(t)
@@ -67,6 +81,7 @@ func TestS3ExportDeletionReceipts(t *testing.T) {
 		file := "/files/export/" + name
 		if present {
 			s1Write(t, filepath.Join(data, "export", name), name)
+			markExportFixtureOwned(t, data, name, p.ID)
 		}
 		row, err := st.CreateExport(p.ID, file, "{}", status)
 		if err != nil {
@@ -193,6 +208,7 @@ func TestS3ExportUnconfirmedCompletionSurvivesRestart(t *testing.T) {
 	}
 	f := filepath.Join(data, "export", "checked.mp4")
 	s1Write(t, f, "synthetic export bytes")
+	markExportFixtureOwned(t, data, "checked.mp4", project.ID)
 	row, err := st.CreateExport(project.ID, "/files/export/checked.mp4", "{}", "done")
 	if err != nil {
 		t.Fatal(err)

@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -160,8 +159,8 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 	} else if row.Status != "done" {
 		return save("protected", "identity_unconfirmed")
 	}
-	name, ok := strings.CutPrefix(file, "/files/export/")
-	if !ok || !filepath.IsLocal(name) || name == "." || strings.ContainsAny(name, `/\`) {
+	name, ok := exportStoredFilename(file)
+	if !ok {
 		return save("protected", "identity_unconfirmed")
 	}
 	abs, err := cleanupPathAbsolute(filepath.Join(s.d.DataDir, "export", name), s.d.DataDir, nil)
@@ -176,7 +175,7 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 			return *prior
 		}
 		if errors.Is(err, os.ErrNotExist) {
-			return save("missing", "file_absent")
+			return save("missing", exportFileAbsent)
 		}
 		return save("protected", "identity_unconfirmed")
 	}
@@ -187,14 +186,29 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 		return *prior
 	}
 	if errors.Is(err, os.ErrNotExist) {
-		return save("missing", "file_absent")
+		return save("missing", exportFileAbsent)
 	}
 	if err != nil || !info.Mode().IsRegular() {
+		if target.File != "" {
+			return save("protected", exportFileChanged)
+		}
 		return save("protected", "identity_unconfirmed")
 	}
-	if target.File == "" && (!os.SameFile(inspectedFile, info) ||
-		cleanupFileIdentity(inspectedFile) != cleanupFileIdentity(info) || !ownsExportOutput(parent, name, info, row)) {
-		return save("protected", "identity_unconfirmed")
+	if target.File == "" {
+		if !os.SameFile(inspectedFile, info) || cleanupFileIdentity(inspectedFile) != cleanupFileIdentity(info) || !ownsExportOutput(parent, name, info, row) {
+			return save("protected", "identity_unconfirmed")
+		}
+	} else {
+		output, verified, issue := openRegisteredExport(parent, row)
+		if output != nil {
+			output.Close()
+		}
+		if issue != "" {
+			return save("protected", issue)
+		}
+		if !os.SameFile(info, verified) || cleanupFileIdentity(info) != cleanupFileIdentity(verified) {
+			return save("protected", exportFileChanged)
+		}
 	}
 	result.Identity = cleanupFileIdentity(info)
 	if result.Identity == "" {

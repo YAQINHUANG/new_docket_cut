@@ -34,6 +34,20 @@ describe("ExportedList", () => {
     expect(screen.getByText("#1")).toBeTruthy();
   });
 
+  it("说明成片归属已变化，保留记录并隐藏播放器", async () => {
+    const changed = { ...records[0], file_issue: "file_changed" as const };
+    const result = { export_id: 2, outcome: "protected" as const, reason: "file_changed" };
+    vi.mocked(api.listExports).mockResolvedValueOnce(inventory([records[0]])).mockResolvedValue(inventory([changed], [result]));
+    vi.mocked(api.deleteExport).mockResolvedValueOnce({ results: [result] });
+    const { container } = render(<ExportedList projectId={5} />);
+    fireEvent.click(await screen.findByRole("button", { name: "删除成片 #2" }));
+    confirm();
+    expect(await screen.findByText("#2 成片已移走或更换，原记录和现有文件已保留。")).toBeVisible();
+    expect(screen.getByText("成片已移走或更换，原记录和现有文件已保留。")).toBeVisible();
+    expect(screen.getByText("#2")).toBeVisible();
+    expect(container.querySelector("video")).toBeNull();
+  });
+
   it("单条首次点击与取消保留记录，确认只提交原目标", async () => {
     vi.mocked(api.listExports).mockResolvedValue(inventory(records));
     render(<ExportedList projectId={5} />);

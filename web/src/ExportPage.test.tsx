@@ -1112,6 +1112,17 @@ describe("S3 导出任务身份和恢复", () => {
     vi.mocked(api.cancelExport).mockReset().mockResolvedValue({ ok: true, export_id: 8, status: "cancelled" });
   });
 
+  it("最新成片播放失败时提示检查文件是否已移走或更换", async () => {
+    vi.mocked(api.exportStatus).mockResolvedValue({ status: "done", export_id: 8, file: "/files/export/8.mp4" });
+    const { container } = render(<ExportPage projectId={5} canExport />);
+    await waitFor(() => expect(container.querySelector("video")).toBeInTheDocument());
+    const video = container.querySelector("video")!;
+    fireEvent.error(video);
+    expect(screen.getByText("无法播放成片。请检查文件是否已移走或更换。")).toBeVisible();
+    fireEvent.canPlay(video);
+    expect(screen.queryByText("无法播放成片。请检查文件是否已移走或更换。")).toBeNull();
+  });
+
   it("页面在线五分钟后仍会核对可恢复的中断任务", async () => {
     vi.useFakeTimers();
     try {

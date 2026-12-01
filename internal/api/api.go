@@ -3398,6 +3398,9 @@ func (s *server) export(c *gin.Context) {
 		if errors.Is(err, os.ErrExist) {
 			s.finalizeSynchronousExportFailure(pid, rec.ID, "", "failed", ExportErrIO, conflict, 0)
 			c.JSON(http.StatusConflict, gin.H{"error": conflict})
+		} else if errors.Is(err, errExportOwnershipWrite) {
+			s.finalizeSynchronousExportFailure(pid, rec.ID, "", "failed", ExportErrIO, exportOwnershipWriteMessage, 0)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": exportOwnershipWriteMessage})
 		} else {
 			s.finalizeSynchronousExportFailure(pid, rec.ID, "", "failed", ExportErrIO, err.Error(), 0)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("reserve export output", err)})
@@ -3813,12 +3816,23 @@ func (s *server) listExportsHandler(c *gin.Context) {
 	}
 	type exportListing struct {
 		store.Export
-		UnregisteredFile bool `json:"unregistered_file,omitempty"`
+		UnregisteredFile bool   `json:"unregistered_file,omitempty"`
+		FileIssue        string `json:"file_issue,omitempty"`
 	}
 	items := make([]exportListing, len(list))
 	for i := range list {
-		list[i].LastError = sanitizeClientError(list[i].LastError)
-		items[i] = exportListing{Export: list[i], UnregisteredFile: root != nil && inspectUnregisteredExport(root, &list[i]).outcome == ""}
+		row := &list[i]
+		row.LastError = sanitizeClientError(row.LastError)
+		items[i].Export = *row
+		if row.Status == "done" && row.File != "" {
+			file, _, issue := openRegisteredExport(root, row)
+			items[i].FileIssue = issue
+			if file != nil {
+				file.Close()
+			}
+		} else if root != nil {
+			items[i].UnregisteredFile = inspectUnregisteredExport(root, row).outcome == ""
+		}
 	}
 	deletions, err := s.d.Store.ListExportDeletions(pid)
 	if err != nil {
@@ -3966,6 +3980,9 @@ func friendlyExportErrMsg(code, lastError string) string {
 	case ExportErrCodec:
 		return "编码参数错误，请尝试更换编码器"
 	case ExportErrIO:
+		if lastError == exportOwnershipWriteMessage {
+			return lastError
+		}
 		return "磁盘空间不足或无写入权限"
 	case ExportErrProbe:
 		if lastError == exportAudioUnknownMessage {
@@ -4381,13 +4398,21 @@ func (s *server) reserveExportOutput(id, projectID int64) (*reservedExportOutput
 		return nil, err
 	}
 	output := &reservedExportOutput{parent: parent, file: file, name: name, info: reserved}
-	owner := rand.Text()
-	set, err := s.d.Store.SetExportOutputOwner(id, projectID, owner)
-	if err != nil || !set {
-		output.release(false)
-		return nil, errors.Join(errCleanupIdentity, err)
+	if confirmedCleanupSupported {
+		owner := rand.Text()
+		set, err := s.d.Store.SetExportOutputOwner(id, projectID, owner)
+		if err != nil || !set {
+			output.release(false)
+			return nil, errors.Join(errCleanupIdentity, err)
+		}
+		kind := exportReservationKind(projectID, owner)
+		recordStagingOwnerAt(parent, name, kind, name, reserved)
+		info, err := file.Stat()
+		if err != nil || !hasStagingOwner(parent, name, kind, info) {
+			output.release(false)
+			return nil, errors.Join(errExportOwnershipWrite, err)
+		}
 	}
-	recordStagingOwnerAt(parent, name, exportReservationKind(projectID, owner), name, reserved)
 	if err := errors.Join(file.Sync(), syncTransferDir(parent, ".")); err != nil {
 		output.release(false)
 		return nil, err
@@ -4406,24 +4431,23 @@ func (s *server) serveExportFile(c *gin.Context, requestName string) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
-	name, ok := exportStoredFilename(row.File)
-	if !ok {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
-		return
-	}
 	parent, err := openExportRoot(s.d.DataDir)
-	if err != nil {
-		c.AbortWithStatus(http.StatusNotFound)
-		return
+	if err == nil {
+		defer parent.Close()
 	}
-	defer parent.Close()
-	file, expected, err := openRegularFileInRoot(parent, name)
-	if err != nil {
-		c.AbortWithStatus(http.StatusNotFound)
+	file, expected, issue := openRegisteredExport(parent, row)
+	if file == nil {
+		status := http.StatusForbidden
+		if issue == exportFileAbsent {
+			status = http.StatusNotFound
+		}
+		c.Header("Cache-Control", "no-store")
+		c.JSON(status, gin.H{"error": exportFileChangedMessage})
 		return
 	}
 	defer file.Close()
-	http.ServeContent(c.Writer, c.Request, name, expected.ModTime(), file)
+	c.Header("Cache-Control", "private, no-cache")
+	http.ServeContent(c.Writer, c.Request, filepath.Base(row.File), expected.ModTime(), file)
 }
 
 // resolveExistingPrefix 解析路径中真实存在的父目录(跟随符号链接)，

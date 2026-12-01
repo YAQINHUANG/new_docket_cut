@@ -90,4 +90,8 @@ curl -fsS -c "$smoke_dir/session" -H 'Content-Type: application/json' \
     -d "{\"username\":\"admin\",\"password\":\"$fixture_password\"}" "$base/api/login" >/dev/null
 curl -fsS -b "$smoke_dir/session" "$base/api/projects" | grep -q 'RC1 安装试剪'
 assert_tracks "$DOCKET_DATA_DIR"
+curl -fsS -b "$smoke_dir/session" "$base/files/export/1.mp4" -o "$smoke_dir/restored-export.mp4"
+restored_tracks=$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$smoke_dir/restored-export.mp4")
+printf '%s\n' "$restored_tracks" | grep -qx video
+printf '%s\n' "$restored_tracks" | grep -qx audio
 echo '成片与恢复后的文件均确认包含视频和音频，项目和登录配置已恢复。'

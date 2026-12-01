@@ -9,10 +9,16 @@ const DELETION_LABEL: Record<ExportDeletion["outcome"], string> = {
   pending: "待恢复，记录已保留",
   failed: "清理失败，记录已保留",
 };
+const FILE_ISSUE_LABEL: Record<NonNullable<ExportRecord["file_issue"]>, string> = {
+  file_absent: "成片文件已移走，原记录已保留。",
+  file_changed: "成片已移走或更换，原记录和现有文件已保留。",
+  ownership_unverified: "旧版成片未保存文件归属，请核对画面后使用。文件已保留。",
+};
 
 function deletionLabel(result: ExportDeletion) {
   if (result.reason === "target_changed") return "目标已变化，未执行清理";
   if (result.reason === "active_export") return "导出仍在运行，记录已保留";
+  if (result.reason === "file_changed" || result.reason === "ownership_unverified") return FILE_ISSUE_LABEL[result.reason];
   return DELETION_LABEL[result.outcome];
 }
 
@@ -189,6 +195,7 @@ function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackTo
         const statusLabel = EXPORT_STATUS_LABEL[e.status] ?? e.status;
         const timeStr = (e.finished_at || e.created_at)?.replace("T", " ").replace("Z", "") ?? "";
         const showPct = e.status !== "done" && typeof e.progress === "number";
+        const playbackUnavailable = e.file_issue === "file_absent" || e.file_issue === "file_changed";
         const errShort = e.status === "failed" && e.error_code
           ? (EXPORT_ERROR_SHORT[e.error_code] ?? e.error_code)
           : "";
@@ -212,6 +219,7 @@ function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackTo
             <span>#{e.id}</span>
             {displayName && <span style={{ overflowWrap: "anywhere" }}>{displayName}</span>}
             {e.unregistered_file && <span>文件已保留，可在这里清理。</span>}
+            {e.file_issue && <span>{FILE_ISSUE_LABEL[e.file_issue]}</span>}
             <span data-testid={`export-status-${e.id}`}>{statusLabel}</span>
             {showPct && <span data-testid={`export-progress-${e.id}`}>{Math.round((e.progress ?? 0) * 100)}%</span>}
             {errShort && <span data-testid={`export-errcode-${e.id}`} style={{ color: "var(--color-error)" }}>{errShort}</span>}
@@ -245,8 +253,8 @@ function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackTo
               {e.last_error}
             </pre>
           )}
-          {e.status === "done" && e.file && !["pending", "missing"].includes(outcomes.get(e.id)?.outcome ?? "") && (
-            <video src={exportFileURL(e.id)} controls style={{ width: "100%", marginTop: 4, background: "var(--color-bg)" }} />
+          {e.status === "done" && e.file && !playbackUnavailable && !["pending", "missing"].includes(outcomes.get(e.id)?.outcome ?? "") && (
+            <video src={exportFileURL(e.id)} controls onError={() => void reload()} style={{ width: "100%", marginTop: 4, background: "var(--color-bg)" }} />
           )}
         </div>
         );

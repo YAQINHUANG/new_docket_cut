@@ -75,6 +75,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   // v5.15 P-07: status 扩展 "cancelled"（用户主动取消，与 failed 区分，文案更友好）
   const [status, setStatus] = useState<"idle" | "running" | "done" | "failed" | "cancelled">("idle");
   const [file, setFile] = useState("");
+  const [unplayableFile, setUnplayableFile] = useState("");
   // 导出失败原因（status==="failed" 时显示，P1-6）
   // v5.15 P-07: 优先使用后端 error_message 友好文案；后端无 error_code 时回退到原 errorMessage
   const [errorMessage, setErrorMessage] = useState("");
@@ -758,7 +759,11 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
         </div>
       )}
       {status === "done" && file && (
-        <video src={exportFileURL(file)} controls style={{ width: "100%", marginTop: 8, background: "var(--color-bg)" }} />
+        <>
+          <video key={file} src={exportFileURL(file)} controls onError={() => setUnplayableFile(file)} onCanPlay={() => setUnplayableFile("")}
+            style={{ width: "100%", marginTop: 8, background: "var(--color-bg)" }} />
+          {unplayableFile === file && <p role="status">无法播放成片。请检查文件是否已移走或更换。</p>}
+        </>
       )}
 
       {/* 阶段4：导出完成后显示操作报告（采纳率/操作分布/编辑时长） */}
