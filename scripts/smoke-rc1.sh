@@ -15,6 +15,7 @@ base="http://127.0.0.1:$APP_HOST_PORT"
 fixture_password="rc1-browser-fixture"
 
 cleanup() {
+    COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME-peer" ./scripts/compose.sh down --timeout 15 >/dev/null 2>&1 || true
     ./scripts/compose.sh down --timeout 15 >/dev/null 2>&1 || true
     # This directory contains only generated test media and app data.
     docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
@@ -75,6 +76,7 @@ node -e '
     assert.equal(health.version, "v1.0.0-rc1");
     for (const key of ["encoder", "encoder_4k", "proxy_encoder"]) assert.equal(health[key], "libx264");
     assert.equal(health.data_directory.writable, true);
+    assert.equal(health.data_directory.publication, true);
     assert.equal(typeof health.data_directory.xattrs, "boolean");
 ' "$smoke_dir/health.json"
 node "$source_root/web/scripts/rc1-browser-smoke.mjs" "$base" "$fixture_password"
@@ -88,6 +90,7 @@ assert_tracks() {
 }
 assert_tracks "$DOCKET_DATA_DIR"
 application=$(./scripts/compose.sh ps -q app)
+docker exec "$application" /bin/sh -ec 'exec 7<> /app/data/.docket-write.lock; ! flock -n 7'
 started_at=$(docker inspect -f '{{.State.StartedAt}}' "$application")
 mkdir "$smoke_dir/no-space-bin"
 cat > "$smoke_dir/no-space-bin/df" <<'SH'
@@ -116,6 +119,16 @@ grep -q '请检查配置文件路径' "$smoke_dir/invalid-config.log"
 test ! -e "$smoke_dir/invalid-config.tar"
 test "$(docker inspect -f '{{.State.StartedAt}}' "$application")" = "$started_at"
 echo '错误配置路径在停止应用前被拒绝。'
+
+if COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME-peer" \
+    ./scripts/backup.sh "$smoke_dir/other-project.tar" > "$smoke_dir/other-project.log" 2>&1; then
+    echo '同一数据目录正被另一 Compose 项目写入时应拒绝备份。' >&2
+    exit 1
+fi
+grep -q '另一个应用正在使用这个数据目录' "$smoke_dir/other-project.log"
+test ! -e "$smoke_dir/other-project.tar"
+test "$(docker inspect -f '{{.State.StartedAt}}' "$application")" = "$started_at"
+echo '同一数据目录被另一 Compose 项目使用时拒绝备份。'
 
 docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
     --volume "$DOCKET_DATA_DIR:/smoke-data" "$DOCKET_IMAGE" -ec 'ln -s app.db /smoke-data/rc1-fixture-link'
@@ -148,6 +161,7 @@ for arg do
 done
 case "$*" in
     *' start app')
+        printf '%s\n' "$$" > "$RC1_BACKUP_GATE/restart-pid"
         touch "$RC1_BACKUP_GATE/restarting"
         while [ ! -f "$RC1_BACKUP_GATE/resume-start" ]; do sleep 0.1; done
         ;;
@@ -183,13 +197,65 @@ SH
     wait_for_gate restarting
     test -f "$smoke_dir/backup-smoke.tar"
     assert_competing_backup_rejected
+    if grep -q '备份已保存' "$gate/first.log"; then
+        echo '应用还没恢复时不能报告备份已保存。' >&2
+        exit 1
+    fi
+    kill -HUP "$first" "$(cat "$gate/restart-pid")"
     touch "$gate/resume-start"
     wait "$first"
     trap - 0
     cat "$gate/first.log"
-    echo '两份安装目录共享数据时，归档及重启期间的重叠备份均被拒绝。'
+    echo '另一份安装目录不能并行备份。终端断开时原应用仍能恢复。'
 )
 backup_with_overlap_check
+wait_app
+
+backup_with_lost_lock_check() (
+    first_gate="$smoke_dir/backup-lost-lock"
+    second_gate="$smoke_dir/backup-takeover"
+    mkdir "$first_gate" "$second_gate"
+    export RC1_REAL_DOCKER="$(command -v docker)"
+    first=
+    second=
+    trap 'touch "$first_gate/resume" "$second_gate/resume"; wait || true' 0
+    await_archive() {
+        for count in $(seq 1 300); do
+            [ ! -f "$1/paused" ] || return 0
+            sleep 0.1
+        done
+        cat "$1/log" >&2
+        return 1
+    }
+    PATH="$smoke_dir/backup-gate:$PATH" RC1_BACKUP_GATE="$first_gate" \
+        ./scripts/backup.sh "$smoke_dir/lost-first.tar" > "$first_gate/log" 2>&1 &
+    first=$!
+    await_archive "$first_gate"
+    holder=$(docker ps -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
+        --filter label=com.docker.compose.oneoff=True)
+    test -n "$holder"
+    docker kill "$holder" >/dev/null
+    PATH="$smoke_dir/backup-gate:$PATH" RC1_BACKUP_GATE="$second_gate" \
+        ./scripts/backup.sh "$smoke_dir/lost-second.tar" > "$second_gate/log" 2>&1 &
+    second=$!
+    await_archive "$second_gate"
+    touch "$first_gate/resume"
+    if wait "$first"; then
+        echo '已经失去数据目录锁的备份不能成功。' >&2
+        exit 1
+    fi
+    grep -q '应用需要手动恢复' "$first_gate/log"
+    test ! -e "$smoke_dir/lost-first.tar"
+    test "$(docker inspect -f '{{.State.Running}}' "$application")" = false
+    touch "$second_gate/resume"
+    wait "$second"
+    test -f "$smoke_dir/lost-second.tar"
+    test "$(docker inspect -f '{{.State.Running}}' "$application")" = false
+    trap - 0
+    ./scripts/compose.sh start app
+    echo '原备份失锁后不再重启应用，接手的备份在停写状态下完成。'
+)
+backup_with_lost_lock_check
 wait_app
 test "$(od -An -tx1 -N2 "$smoke_dir/backup-smoke.tar" | tr -d ' \n')" != 1f8b
 ./scripts/restore.sh "$smoke_dir/backup-smoke.tar" "$smoke_dir/restored"

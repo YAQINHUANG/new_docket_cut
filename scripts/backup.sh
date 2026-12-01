@@ -19,13 +19,24 @@ temporary=
 running=
 locker=
 connected=
+lock_container=ndc-backup-$(basename "$control")
+archive_saved=
+backup_lock_held() {
+    kill -0 "$locker" 2>/dev/null &&
+        [ "$(docker inspect -f '{{.State.Running}}' "$lock_container" 2>/dev/null)" = true ]
+}
 cleanup() {
     result=$?
+    # Complete service recovery and lock release even if the terminal goes away.
+    trap '' HUP INT TERM
     trap - 0
     if [ -n "$temporary" ]; then rm -f -- "$temporary"; fi
-    if [ -n "$running" ] && ! "$compose" start app; then
-        echo '应用未能重新启动，请在飞牛 Docker 中检查运行状态。' >&2
-        result=1
+    if [ -n "$running" ]; then
+        if ! backup_lock_held || ! "$compose" start app ||
+            [ "$(docker inspect -f '{{.State.Running}}' "$running" 2>/dev/null)" != true ]; then
+            echo '应用需要手动恢复。请等同一数据目录的备份全部结束，再到飞牛 Docker 启动原应用。' >&2
+            result=1
+        fi
     fi
     if [ -n "$locker" ]; then
         if [ -z "$connected" ]; then kill "$locker" 2>/dev/null || true; fi
@@ -34,6 +45,13 @@ cleanup() {
     fi
     rm -f -- "$control/hold" "$control/size"
     rmdir "$control"
+    if [ -n "$archive_saved" ]; then
+        if [ "$result" -eq 0 ]; then
+            echo '备份已保存。'
+        else
+            echo '备份文件已保留，请按上面的提示检查应用。' >&2
+        fi
+    fi
     exit "$result"
 }
 trap cleanup 0
@@ -41,16 +59,21 @@ trap 'exit 1' HUP INT TERM
 
 # 由一次性容器锁住 Compose 实际挂载的目录。归档及服务恢复结束后关闭输入，容器随 EOF 退出。
 mkfifo "$control/hold"
-"$compose" run --no-deps --rm -T --user 0 --entrypoint /bin/sh app -ec '
+"$compose" run --name "$lock_container" --no-deps --rm -T --user 0 --entrypoint /bin/sh app -ec '
     if [ ! -f /app/config.yaml ] || [ -L /app/config.yaml ]; then
         echo "请检查配置文件路径，备份需要一个普通的 config.yaml 文件。" >&2
         exit 1
     fi
-    exec 8< /app/data
-    if ! flock -n 8; then
-        echo "这个数据目录已有备份正在进行，请等备份完成后重试。" >&2
+    umask 077
+    exec 8<> /app/data/.docket-backup.lock
+    flock -n -E 42 8 || {
+        if [ "$?" -eq 42 ]; then
+            echo "这个数据目录已有备份正在进行，请等备份完成后重试。" >&2
+        else
+            echo "数据目录暂时无法加备份锁，请检查挂载权限。" >&2
+        fi
         exit 1
-    fi
+    }
     sizes=$(du -sb /app/config.yaml /app/data)
     entries=$(find /app/data -printf . | wc -c)
     printf "%s\n" "$sizes" | awk -v entries="$entries" "{ bytes += \$1 } END { printf \"%.0f\n\", bytes + (entries + 2) * 4096 }"
@@ -64,7 +87,7 @@ while ! IFS= read -r estimated < "$control/size"; do
     sleep 0.1
 done
 check_backup_lock() {
-    if ! kill -0 "$locker" 2>/dev/null; then
+    if ! backup_lock_held; then
         echo '备份已中断，无法继续持有数据目录锁。请重试。' >&2
         exit 1
     fi
@@ -79,20 +102,42 @@ fi
 printf '预计写入约 %s MiB，备份期间无法使用应用。\n' "$(( (estimated + 1048575) / 1048576 ))"
 
 temporary=$(mktemp "$parent/.docket-backup.XXXXXX")
-running_containers=$("$compose" ps -q --status running app)
+data_mount() {
+    docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Source}}{{end}}{{end}}' "$1"
+}
+data_source=$(data_mount "$lock_container")
+if [ -z "$data_source" ]; then
+    echo '无法核对应用的数据目录。请检查 Docker 挂载设置。' >&2
+    exit 1
+fi
+project=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$lock_container")
+running_containers=$(docker ps -q --filter label=com.docker.compose.service=app)
 for container in $running_containers; do
     oneoff=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.oneoff"}}' "$container")
-    if [ "$oneoff" != True ]; then
-        running=1
-        break
+    [ "$oneoff" != True ] || continue
+    other_data=$(data_mount "$container")
+    if [ "$other_data" = "$data_source" ] || [ "$other_data" -ef "$data_source" ]; then
+        other_project=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$container")
+        if [ "$other_project" != "$project" ]; then
+            echo '另一个应用正在使用这个数据目录。请在飞牛 Docker 停止该应用，再重新备份。' >&2
+            exit 1
+        fi
+        running=$container
     fi
 done
+check_backup_lock
 if [ -n "$running" ]; then
     "$compose" stop app
 fi
 
 # 应用已停止。数据库、事务日志和关联文件都在同一停止点打包。
 "$compose" run --no-deps --rm -T --user 0 --entrypoint /bin/sh app -ec '
+    umask 077
+    exec 7<> /app/data/.docket-write.lock
+    if ! flock -n 7; then
+        echo "数据目录仍在使用。请停止占用该目录的应用，再重新备份。" >&2
+        exit 1
+    fi
     unsupported=$(find /app/data ! -type d ! -type f -print -quit)
     if [ ! -f /app/config.yaml ] || [ -L /app/config.yaml ] || [ -n "$unsupported" ]; then
         echo "备份目录中有符号链接或特殊文件，无法生成可恢复的备份。" >&2
@@ -103,11 +148,12 @@ fi
         exit 1
     fi
     tar --xattrs --xattrs-include=user.new_docket_cut.staging -cf - -C / \
-        --exclude="*/.docket-backup.*" app/config.yaml app/data
+        --exclude="*/.docket-backup.*" --exclude="app/data/.docket-backup.lock" \
+        --exclude="app/data/.docket-write.lock" app/config.yaml app/data
 ' > "$temporary"
 check_backup_lock
 if ! ln -T -- "$temporary" "$destination"; then
     echo '无法保存备份，请检查目标目录权限或换一个文件名。' >&2
     exit 1
 fi
-echo '备份已保存。'
+archive_saved=1

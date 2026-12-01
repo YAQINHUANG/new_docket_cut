@@ -19,6 +19,13 @@ if [ "$1" = /app/server ]; then
     done
 
     mkdir -p /app/data
+    # The application holds this shared lock across exec. The backup archive
+    # takes its exclusive lock so a late restart cannot write during a backup.
+    exec 7<> /app/data/.docket-write.lock
+    if ! flock -s -n 7; then
+        echo '数据目录正在备份，请等备份结束后再启动应用。' >&2
+        exit 1
+    fi
     chown app:app /app/data
     config=${CONFIG:-/app/config.yaml}
     if [ ! -f "$config" ]; then
