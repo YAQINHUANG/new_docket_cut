@@ -942,23 +942,51 @@ func (s *server) scheduleImportTaskWithCleanup(srcID, projectID, generation int6
 	if input != nil {
 		task.hashDone = s.startImportContentHashContext(task.ctx, input)
 	}
-	if err := s.scheduleImport(srcID, func() {
-		task.startOnce.Do(func() { close(task.started) })
-		defer func() {
-			s.finishImportTask(task)
-			<-task.done
-		}()
-		if task.ctx.Err() != nil {
-			return
-		}
-		run(task)
-	}); err != nil {
+	execute := func() {
+		task.startOnce.Do(func() {
+			close(task.started)
+			defer func() {
+				s.failTimedOutImport(task)
+				s.finishImportTask(task)
+				<-task.done
+			}()
+			if task.ctx.Err() == nil {
+				run(task)
+			}
+		})
+	}
+	if err := s.scheduleImport(srcID, execute); err != nil {
 		s.cleanupImportTaskArtifacts(task)
 		s.finishImportTask(task)
 		<-task.done
 		return err
 	}
+	// 排队时间也计入任务时限，排队超时可先完成收尾并释放输入文件。
+	context.AfterFunc(task.ctx, func() {
+		if errors.Is(task.ctx.Err(), context.DeadlineExceeded) {
+			execute()
+		}
+	})
 	return nil
+}
+
+func (s *server) failTimedOutImport(task *importTask) {
+	task.stateMu.Lock()
+	defer task.stateMu.Unlock()
+	if task.cancelRequested || !errors.Is(task.ctx.Err(), context.DeadlineExceeded) {
+		return
+	}
+	updated, err := s.d.Store.FailPendingSourceImport(task.sourceID, task.projectID, task.generation)
+	if err != nil {
+		log.Printf("import timeout: failed to update source=%d task=%d: %v", task.sourceID, task.taskID, err)
+		return
+	}
+	if !updated {
+		return
+	}
+	if current, err := s.d.Store.IsSourceImportCurrent(task.sourceID, task.projectID, task.generation); err == nil && current {
+		s.pubProgress(task.projectID, task.sourceID, "import", "failed")
+	}
 }
 
 func (s *server) scheduleSourceImport(src *store.Source, input *importInput, run func(*importTask)) error {

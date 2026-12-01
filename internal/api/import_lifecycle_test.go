@@ -2,7 +2,10 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -12,6 +15,116 @@ import (
 	"videoeditor/internal/media"
 	"videoeditor/internal/store"
 )
+
+type controlledImportDeadline struct {
+	context.Context
+	expired <-chan struct{}
+}
+
+func (c controlledImportDeadline) Done() <-chan struct{} { return c.expired }
+
+func (c controlledImportDeadline) Err() error {
+	select {
+	case <-c.expired:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func TestImportDeadlineFinalizesOnlyCurrentPendingSource(t *testing.T) {
+	for _, scenario := range []struct {
+		name       string
+		start      bool
+		replace    bool
+		wantStatus string
+	}{
+		{name: "while-queued", wantStatus: "failed"},
+		{name: "during-probe", start: true, wantStatus: "failed"},
+		{name: "newer-generation", replace: true, wantStatus: "pending"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			data := canonicalTransferTempDir(t)
+			path := filepath.Join(data, "input.mp4")
+			s1Write(t, path, "synthetic import")
+			queue, expired, probing := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			s, httpServer, st := rc1MediaServer(t, Deps{
+				DataDir: data, MediaRoots: []string{data},
+				ScheduleImportFn: func(_ int64, run func()) error {
+					go func() {
+						<-queue
+						run()
+					}()
+					return nil
+				},
+				ProbeFn: func(ctx context.Context, _, _ string) (media.Meta, error) {
+					close(probing)
+					<-ctx.Done()
+					return media.Meta{}, ctx.Err()
+				},
+			})
+			s.shutdownCtx = controlledImportDeadline{Context: context.Background(), expired: expired}
+			var dequeueOnce sync.Once
+			dequeue := func() { dequeueOnce.Do(func() { close(queue) }) }
+			t.Cleanup(dequeue)
+			client := historyTestClient(t, httpServer)
+			project, err := st.CreateProject("导入超时")
+			if err != nil {
+				t.Fatal(err)
+			}
+			endpoint := fmt.Sprintf("%s/api/projects/%d/sources/import", httpServer.URL, project.ID)
+			code, response := historyRequest(t, client, http.MethodPost, endpoint, fmt.Sprintf(`{"path":%q}`, path))
+			var source store.Source
+			if code != http.StatusAccepted || json.Unmarshal(response, &source) != nil || source.Status != "pending" {
+				t.Fatalf("导入应先确认排队，收到 %d %s", code, response)
+			}
+			reg := s.importTaskRegistry()
+			var task *importTask
+			reg.mu.Lock()
+			for tracked := range reg.bySource[source.ID] {
+				task = tracked
+			}
+			reg.mu.Unlock()
+			if task == nil {
+				t.Fatal("未找到排队任务")
+			}
+			if scenario.start {
+				dequeue()
+				select {
+				case <-probing:
+				case <-time.After(2 * time.Second):
+					t.Fatal("任务没有进入探测")
+				}
+			}
+			if scenario.replace {
+				path = filepath.Join(data, "replacement.mp4")
+				if err := st.RelinkSource(source.ID, path, store.SourceMeta{Status: "pending"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			close(expired)
+			select {
+			case <-task.done:
+			case <-time.After(2 * time.Second):
+				t.Error("超时任务未在出队前结束")
+			}
+			dequeue()
+			if !s.WaitImportsTimeout(2 * time.Second) {
+				t.Fatal("超时任务未从队列退出")
+			}
+			if got, err := st.GetSource(source.ID); err != nil || got.Status != scenario.wantStatus || got.Path != path {
+				t.Fatalf("超时后素材 = %+v (%v), want status %q and its current path", got, err, scenario.wantStatus)
+			}
+			if !scenario.start {
+				select {
+				case <-probing:
+					t.Fatal("已超时的排队任务开始了媒体探测")
+				default:
+				}
+			}
+		})
+	}
+}
 
 func TestImportTaskRegistryCancelsAndWaits(t *testing.T) {
 	s := &server{shutdownCtx: context.Background()}

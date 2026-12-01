@@ -995,6 +995,12 @@ func (s *Store) GetSourceImportGeneration(id int64) (int64, error) {
 	return generation, err
 }
 
+// FailPendingSourceImport 保留原有素材元数据，只结束仍在等待的当前任务。
+func (s *Store) FailPendingSourceImport(id, projectID, generation int64) (bool, error) {
+	return rowChanged(s.db.Exec(`UPDATE sources SET status='failed'
+		WHERE id=? AND project_id=? AND import_generation=? AND status='pending'`, id, projectID, generation))
+}
+
 // UpdateSourceMetaIfGeneration 只允许当前项目和当前导入代次提交元数据。
 // 返回 false 表示任务已陈旧、Source 已删除或项目归属已变化，不是数据库执行错误。
 func (s *Store) UpdateSourceMetaIfGeneration(id, projectID, generation int64, m SourceMeta) (bool, error) {
