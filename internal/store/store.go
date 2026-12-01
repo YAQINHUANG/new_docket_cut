@@ -31,6 +31,7 @@ var (
 	ErrNothingToRedo                     = errors.New("nothing to redo")
 	ErrProjectNotFound                   = errors.New("project not found")
 	ErrProjectSourceReferencedExternally = errors.New("project source is referenced by another project")
+	ErrAmbiguousUploadReceipt            = errors.New("legacy upload receipt matches multiple sources")
 	ErrSourceNotFound                    = errors.New("source not found")
 )
 
@@ -63,6 +64,7 @@ type Source struct {
 	ProjectID   int64   `json:"project_id"`
 	Path        string  `json:"path"`
 	DisplayName string  `json:"display_name,omitempty"`
+	UploadKey   string  `json:"-"` // 初次上传时保存，重链只改变 Path。
 	ProxyPath   string  `json:"proxy_path"`
 	DurationSec float64 `json:"duration_sec"`
 	Status      string  `json:"status"`
@@ -271,6 +273,7 @@ func OpenWithProjectFPS(path string, defaultFPS int) (*Store, error) {
 	}
 	if err := ensureColumns("sources", [][2]string{
 		{"display_name", "TEXT NOT NULL DEFAULT ''"},
+		{"upload_key", "TEXT NOT NULL DEFAULT ''"},
 		{"import_generation", "INTEGER NOT NULL DEFAULT 1"},
 		{"quick_hash", "TEXT NOT NULL DEFAULT ''"},
 		{"content_hash", "TEXT NOT NULL DEFAULT ''"},
@@ -301,6 +304,10 @@ func OpenWithProjectFPS(path string, defaultFPS int) (*Store, error) {
 		if _, err := st.db.Exec(sqlStr); err != nil {
 			log.Printf("store: migrate exec failed (sql=%q): %v", sqlStr, err)
 		}
+	}
+	if err := execRequired("upload source identity", `CREATE UNIQUE INDEX IF NOT EXISTS idx_sources_upload_key
+		ON sources(project_id,upload_key) WHERE upload_key<>''`); err != nil {
+		return nil, err
 	}
 	if err := execRequired("source cleanup jobs table", `CREATE TABLE IF NOT EXISTS source_cleanup_jobs(
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -556,7 +563,7 @@ var requiredSchemaChecks = []struct {
 	query string
 }{
 	{"projects", `SELECT id,name,version,aspect_ratio,history_epoch,project_fps FROM projects LIMIT 0`},
-	{"sources", `SELECT id,project_id,path,proxy_path,duration_sec,status,import_generation,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name FROM sources LIMIT 0`},
+	{"sources", "SELECT " + sourceSelectFields + ",import_generation FROM sources LIMIT 0"},
 	{"clips", `SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse,freeze_duration_sec FROM clips LIMIT 0`},
 	{"snaps", `SELECT project_id,stack,seq,json FROM snaps LIMIT 0`},
 	{"history_receipts", `SELECT operation_id,protocol,project_id,action,expected_version,expected_epoch,outcome,version,epoch FROM history_receipts LIMIT 0`},
@@ -927,37 +934,62 @@ func (s *Store) listProjects(archived bool) ([]Project, error) {
 }
 
 func (s *Store) CreateSource(projectID int64, path string) (*Source, error) {
-	return s.createSource(projectID, path, "", "", "", false)
+	return s.createSource(projectID, path, "", "", "", "", false)
 }
 
 // CreateSourceWithQuickHash 在创建 pending source 时一并写入请求阶段的快速指纹。
 // 这样同一项目的后续并发导入可以看到候选记录，不必等待后台完整 hash 完成。
 func (s *Store) CreateSourceWithQuickHash(projectID int64, path, quickHash string) (*Source, error) {
-	return s.createSource(projectID, path, quickHash, "", "", true)
+	return s.createSource(projectID, path, quickHash, "", "", "", true)
 }
 
 func (s *Store) CreateUploadedSource(projectID int64, path, displayName, contentHash string) (*Source, error) {
-	return s.createSource(projectID, path, "", contentHash, displayName, true)
+	return s.createSource(projectID, path, "", contentHash, displayName, filepath.Base(path), true)
 }
 
-// FindUploadReceiptSource 找到与上传凭据的项目、路径和摘要匹配的素材及当前导入代次。
-func (s *Store) FindUploadReceiptSource(projectID int64, path, alternatePath, digest string) (int64, string, int64, error) {
-	var id int64
-	var status string
-	var generation int64
-	err := s.db.QueryRow(`SELECT id,status,import_generation FROM sources WHERE project_id=? AND path IN (?,?)
-		AND (content_hash='' OR content_hash=?) ORDER BY id LIMIT 1`, projectID, path, alternatePath, digest).Scan(&id, &status, &generation)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = nil
+// FindUploadReceiptSource 优先核对创建时登记的上传归属。没有归属的旧凭据
+// 只能在项目、路径、摘要和导入代次唯一匹配时恢复。
+func (s *Store) FindUploadReceiptSource(projectID int64, path, alternatePath, digest, sourceKey string, receiptGeneration int64) (int64, string, int64, error) {
+	bindingRequired := sourceKey != ""
+	if !bindingRequired {
+		sourceKey = filepath.Base(path)
 	}
-	return id, status, generation, err
+	var id int64
+	var generation int64
+	var status, storedPath, storedDigest string
+	err := s.db.QueryRow(`SELECT id,status,import_generation,path,content_hash FROM sources WHERE project_id=? AND upload_key=? AND upload_key<>''`,
+		projectID, sourceKey).Scan(&id, &status, &generation, &storedPath, &storedDigest)
+	if err == nil {
+		if (storedPath == path || storedPath == alternatePath) && (storedDigest == "" || storedDigest == digest) {
+			return id, status, generation, nil
+		}
+		return 0, "", 0, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, "", 0, err
+	}
+	if bindingRequired {
+		return 0, "", 0, nil
+	}
+	var matches int
+	err = s.db.QueryRow(`SELECT count(*),coalesce(min(id),0),coalesce(min(status),'') FROM sources WHERE project_id=? AND path IN (?,?)
+		AND upload_key='' AND import_generation=? AND (content_hash='' OR content_hash=?)`,
+		projectID, path, alternatePath, receiptGeneration, digest).Scan(&matches, &id, &status)
+	if err != nil {
+		return 0, "", 0, err
+	}
+	if matches > 1 {
+		return 0, "", 0, ErrAmbiguousUploadReceipt
+	}
+	return id, status, receiptGeneration, nil
 }
 
 // ResumeUnpublishedUpload 恢复当前凭据，或在用户重传失败素材时原子接管为下一代次。
-func (s *Store) ResumeUnpublishedUpload(id, projectID int64, path string, expectedGeneration, generation int64) (bool, error) {
-	return rowChanged(s.db.Exec(`UPDATE sources SET status='pending',import_generation=?
+func (s *Store) ResumeUnpublishedUpload(id, projectID int64, path, sourceKey, digest string, expectedGeneration, generation int64) (bool, error) {
+	return rowChanged(s.db.Exec(`UPDATE sources SET status='pending',import_generation=?,upload_key=?
 		WHERE id=? AND project_id=? AND path=? AND import_generation=?
-		AND (status='failed' OR (status='pending' AND import_generation=?))`, generation, id, projectID, path, expectedGeneration, generation))
+		AND upload_key IN ('',?) AND (content_hash='' OR content_hash=?)
+		AND (status='failed' OR (status='pending' AND import_generation=?))`, generation, sourceKey, id, projectID, path, expectedGeneration, sourceKey, digest, generation))
 }
 
 // DiscardUnpublishedUpload 撤销尚未交付给客户端、也没有成功发布文件的待导入记录。
@@ -967,16 +999,16 @@ func (s *Store) DiscardUnpublishedUpload(id, projectID int64, path string) error
 	return err
 }
 
-func (s *Store) createSource(projectID int64, path, quickHash, contentHash, displayName string, requireProject bool) (*Source, error) {
+func (s *Store) createSource(projectID int64, path, quickHash, contentHash, displayName, uploadKey string, requireProject bool) (*Source, error) {
 	pathLease := s.AcquireSourcePathRead([]string{path})
 	defer pathLease.Release()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	query := "INSERT INTO sources(project_id,path,quick_hash,content_hash,display_name,status) VALUES(?,?,?,?,?,'pending')"
-	args := []any{projectID, path, quickHash, contentHash, displayName}
+	query := "INSERT INTO sources(project_id,path,quick_hash,content_hash,display_name,upload_key,status) VALUES(?,?,?,?,?,?,'pending')"
+	args := []any{projectID, path, quickHash, contentHash, displayName, uploadKey}
 	if requireProject {
-		query = `INSERT INTO sources(project_id,path,quick_hash,content_hash,display_name,status)
-			SELECT ?, ?, ?, ?, ?, 'pending'
+		query = `INSERT INTO sources(project_id,path,quick_hash,content_hash,display_name,upload_key,status)
+			SELECT ?, ?, ?, ?, ?, ?, 'pending'
 			WHERE EXISTS (SELECT 1 FROM projects WHERE id=?)`
 		args = append(args, projectID)
 	}
@@ -990,7 +1022,7 @@ func (s *Store) createSource(projectID int64, path, quickHash, contentHash, disp
 		return nil, ErrProjectNotFound
 	}
 	id, _ := r.LastInsertId()
-	return &Source{ID: id, ProjectID: projectID, Path: path, DisplayName: displayName, QuickHash: quickHash, ContentHash: contentHash, Status: "pending"}, nil
+	return &Source{ID: id, ProjectID: projectID, Path: path, DisplayName: displayName, UploadKey: uploadKey, QuickHash: quickHash, ContentHash: contentHash, Status: "pending"}, nil
 }
 
 func (s *Store) UpdateSourceProxy(id int64, proxyPath string, durationSec float64, status string) error {
@@ -1115,11 +1147,18 @@ func (s *Store) UpdateSourceProxyIfCurrent(id int64, expectedPath, expectedConte
 	return n == 1, err
 }
 
-func (s *Store) GetSource(id int64) (*Source, error) {
+const sourceSelectFields = "id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name,upload_key"
+
+func scanSource(row interface{ Scan(...any) error }) (Source, error) {
 	var src Source
-	err := s.db.QueryRow("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name FROM sources WHERE id=?", id).
-		Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-			&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath, &src.HasAudio, &src.DisplayName)
+	err := row.Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
+		&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize,
+		&src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath, &src.HasAudio, &src.DisplayName, &src.UploadKey)
+	return src, err
+}
+
+func (s *Store) GetSource(id int64) (*Source, error) {
+	src, err := scanSource(s.db.QueryRow("SELECT "+sourceSelectFields+" FROM sources WHERE id=?", id))
 	if err != nil {
 		return nil, err
 	}
@@ -1127,10 +1166,7 @@ func (s *Store) GetSource(id int64) (*Source, error) {
 }
 
 func (s *Store) FindSourceByHash(projectID int64, hash string) (*Source, error) {
-	var src Source
-	err := s.db.QueryRow("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name FROM sources WHERE project_id=? AND quick_hash=?", projectID, hash).Scan(
-		&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-		&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath, &src.HasAudio, &src.DisplayName)
+	src, err := scanSource(s.db.QueryRow("SELECT "+sourceSelectFields+" FROM sources WHERE project_id=? AND quick_hash=?", projectID, hash))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -1231,16 +1267,15 @@ func (s *Store) ListSources(projectID int64) ([]Source, error) {
 }
 
 func listSources(q historyQueryer, projectID int64) ([]Source, error) {
-	rows, err := q.Query("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name FROM sources WHERE project_id=? ORDER BY id", projectID)
+	rows, err := q.Query("SELECT "+sourceSelectFields+" FROM sources WHERE project_id=? ORDER BY id", projectID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := make([]Source, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
-		var src Source
-		if err := rows.Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-			&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath, &src.HasAudio, &src.DisplayName); err != nil {
+		src, err := scanSource(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, src)
@@ -1252,16 +1287,15 @@ func listSources(q historyQueryer, projectID int64) ([]Source, error) {
 // 转移功能需扫描全部 source 更新 proxy_path/strip_dir/waveform_path，
 // 不限项目范围（与 cleanup.Run 全盘扫描 shouldDeleteCleanupFile 一致）。
 func (s *Store) ListAllSources() ([]Source, error) {
-	rows, err := s.db.Query("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name FROM sources ORDER BY id")
+	rows, err := s.db.Query("SELECT " + sourceSelectFields + " FROM sources ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := make([]Source, 0, 64)
 	for rows.Next() {
-		var src Source
-		if err := rows.Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-			&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath, &src.HasAudio, &src.DisplayName); err != nil {
+		src, err := scanSource(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, src)
@@ -1408,7 +1442,7 @@ func (s *Store) OrphanSources(projectID int64) ([]Source, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.Query(`SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name
+	rows, err := tx.Query(`SELECT `+sourceSelectFields+`
 		FROM sources AS src
 		WHERE src.project_id=?
 		  AND NOT EXISTS (SELECT 1 FROM clips AS c WHERE c.source_id=src.id)`, projectID)
@@ -1418,9 +1452,8 @@ func (s *Store) OrphanSources(projectID int64) ([]Source, error) {
 	defer rows.Close()
 	out := make([]Source, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
-		var src Source
-		if err := rows.Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-			&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath, &src.HasAudio, &src.DisplayName); err != nil {
+		src, err := scanSource(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, src)

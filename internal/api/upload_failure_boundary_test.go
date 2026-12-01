@@ -1472,6 +1472,171 @@ func TestUploadRecoveryQueuesOneAttemptPerSource(t *testing.T) {
 	}
 }
 
+func TestUploadRecoveryKeepsTheOriginalSourceWhenPathsAreShared(t *testing.T) {
+	for _, bin := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skipf("%s is needed for the upload regression", bin)
+		}
+	}
+	fixture := filepath.Join(t.TempDir(), "video.mp4")
+	s3FFmpeg(t, "-f", "lavfi", "-i", "color=c=red:s=160x90:r=30:d=1", "-c:v", "libx264", "-threads:v", "1", fixture)
+	movie, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := media.ContentHash(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, scenario := range []string{"accepted upload", "both sources at the same retry generation", "unique legacy receipt", "ambiguous legacy receipt", "competing generations in a legacy receipt"} {
+		t.Run(scenario, func(t *testing.T) {
+			data := canonicalTransferTempDir(t)
+			st, err := store.Open(filepath.Join(data, "app.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			project, err := st.CreateProject("共享上传原片")
+			if err != nil {
+				t.Fatal(err)
+			}
+			alias, err := st.CreateSource(project.ID, fixture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := auth.New("admin", "")
+			var queued []func()
+			deps := Deps{Store: st, Auth: a, DataDir: data, MediaRoots: []string{data}, FFmpegBin: "ffmpeg", FFprobe: "ffprobe",
+				ScheduleImportFn: func(_ int64, run func()) error {
+					queued = append(queued, run)
+					return nil
+				},
+			}
+			upload := func(handler http.Handler) store.Source {
+				t.Helper()
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, newUploadBoundaryRequest(t, project.ID, a.NewSession(), movie))
+				var src store.Source
+				if rec.Code != http.StatusAccepted || json.Unmarshal(rec.Body.Bytes(), &src) != nil {
+					t.Fatalf("upload was not accepted: %d %s", rec.Code, rec.Body)
+				}
+				return src
+			}
+			first, handler := NewWithServer(deps)
+			defer first.BeginShutdown()
+			var original store.Source
+			const legacyStage = ".uploading-401724.mp4"
+			const legacyRetryStage = ".uploading-401725.mp4"
+			if strings.HasSuffix(scenario, "legacy receipt") {
+				root, err := openUploadRoot(data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer root.Close()
+				name := "source-ABCDEFGHIJKLMNOPQRSTUVWXYZ.mp4"
+				path := filepath.Join(data, "uploads", name)
+				if err := root.WriteFile(name, movie, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				// A row and receipt from before upload identity was recorded.
+				source, err := st.CreateSource(project.ID, path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := st.UpdateSourceMeta(source.ID, store.SourceMeta{Status: "pending", ContentHash: digest}); err != nil {
+					t.Fatal(err)
+				}
+				_, err = saveUploadPublication(root, legacyStage, uploadPublication{ProjectID: project.ID, FinalName: name, ContentHash: digest})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if scenario == "competing generations in a legacy receipt" {
+					if _, err := saveUploadPublication(root, legacyRetryStage, uploadPublication{
+						ProjectID: project.ID, FinalName: name, ContentHash: digest, Generation: 2,
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				original = *source
+			} else {
+				original = upload(handler)
+				if original.Status != "pending" {
+					t.Fatalf("accepted source was not pending: %+v", original)
+				}
+				if scenario == "both sources at the same retry generation" {
+					if updated, err := st.FailPendingSourceImport(original.ID, project.ID, 1); err != nil || !updated {
+						t.Fatalf("simulate first queue timeout: %t (%v)", updated, err)
+					}
+					if result := upload(handler); result.ID != original.ID || result.Status != "pending" {
+						t.Fatalf("retry should queue the same source: %+v", result)
+					}
+				}
+			}
+			if err := st.RelinkSource(alias.ID, original.Path, store.SourceMeta{Status: "ready", ContentHash: digest, DurationSec: 1, FrameCount: 30}); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "ambiguous legacy receipt" {
+				if _, err := st.Exec("UPDATE sources SET import_generation=1 WHERE id=?", alias.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "accepted upload" || scenario == "both sources at the same retry generation" {
+				if repeated := upload(handler); repeated.ID != original.ID {
+					t.Errorf("retry returned alias %d instead of the accepted upload %d", repeated.ID, original.ID)
+				}
+			}
+			first.BeginShutdown()
+			for _, run := range queued {
+				run()
+			}
+			queued = nil
+			result, err := CleanupStaleImportArtifacts(data, st, DefaultStagingCleanupAge)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "ambiguous legacy receipt" || scenario == "competing generations in a legacy receipt" {
+				if len(result.RecoveredUploads) != 0 {
+					t.Errorf("ambiguous receipt selected a source: %+v", result.RecoveredUploads)
+				}
+				stages := []string{legacyStage}
+				if scenario == "competing generations in a legacy receipt" {
+					stages = append(stages, legacyRetryStage)
+				}
+				for _, stage := range stages {
+					marker := filepath.Join(data, "uploads", uploadPublicationName(stage))
+					if _, err := os.Stat(marker); err != nil {
+						t.Errorf("ambiguous receipt must be retained: %v", err)
+					}
+				}
+				assertStagingContents(t, original.Path, string(movie))
+				return
+			}
+			if len(result.RecoveredUploads) != 1 || result.RecoveredUploads[0].sourceID != original.ID {
+				t.Fatalf("startup must retain the receipt for source %d, got %+v", original.ID, result.RecoveredUploads)
+			}
+			if _, _, err := st.RecoverStaleStatus(); err != nil {
+				t.Fatal(err)
+			}
+			restarted, handler := NewWithServer(deps)
+			defer restarted.BeginShutdown()
+			if count := restarted.ResumeRecoveredUploads(result.RecoveredUploads); count != 1 || len(queued) != 1 {
+				t.Fatalf("expected one resumed import, got %d (%d callbacks)", count, len(queued))
+			}
+			queued[0]()
+			if src, err := st.GetSource(original.ID); err != nil || src.Status != "ready" || src.ProxyPath == "" || src.ContentHash != digest {
+				t.Errorf("the accepted upload was not recovered: %+v (%v)", src, err)
+			}
+			if src, err := st.GetSource(alias.ID); err != nil || src.Status != "ready" || src.ProxyPath != "" || src.FrameCount != 30 || src.DurationSec != 1 {
+				t.Errorf("recovery modified the relinked source: %+v (%v)", src, err)
+			}
+			if repeated := upload(handler); repeated.ID != original.ID || repeated.Status != "ready" || len(queued) != 1 {
+				t.Errorf("repeating a recovered upload must reuse %d without scheduling more work: %+v (%d callbacks)", original.ID, repeated, len(queued))
+			}
+			assertStagingContents(t, original.Path, string(movie))
+		})
+	}
+}
+
 func TestStaleUploadCleanupManualAndAfterArchive(t *testing.T) {
 	if !confirmedCleanupSupported || physicalCleanupCount(t, t.TempDir(), 1) == 0 {
 		t.Skip("requires ownership attributes and safe removal support")

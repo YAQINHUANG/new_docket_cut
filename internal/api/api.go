@@ -5351,6 +5351,10 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 		err = appendUploadError(err, "close retry upload", input.close())
 		removeUploadPublication(uploadRoot, stagedName, owned)
 		if err != nil {
+			if errors.Is(err, errAmbiguousUploadSource) {
+				c.JSON(http.StatusConflict, gin.H{"error": "多条素材共用这个原片，请先在素材列表核对。原片已保留。"})
+				return
+			}
 			c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("check previous upload", err)})
 			return
 		}
@@ -5359,7 +5363,7 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 	}
 	finalName := "source-" + rand.Text() + ext
 	finalPath := filepath.Join(uploadDir, finalName)
-	publication := uploadPublication{ProjectID: pid, FinalName: finalName, ContentHash: digest, Generation: 1}
+	publication := uploadPublication{ProjectID: pid, FinalName: finalName, ContentHash: digest, Generation: 1, SourceKey: finalName}
 	receipt, err := saveUploadPublication(uploadRoot, stagedName, publication)
 	if err != nil {
 		s.importLifecycleMu.Unlock()

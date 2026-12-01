@@ -22,11 +22,14 @@ const uploadStagingPrefix = ".uploading-"
 const uploadStagingKind = "upload-staging"
 const uploadPublicationPrefix = ".upload-ready-"
 
+var errAmbiguousUploadSource = errors.New("uploaded file has no uniquely matching source")
+
 type uploadPublication struct {
 	ProjectID   int64  `json:"project_id"`
 	FinalName   string `json:"final_name"`
 	ContentHash string `json:"content_hash"`
 	Generation  int64  `json:"generation,omitempty"`
+	SourceKey   string `json:"source_key,omitempty"`
 }
 
 // RecoveredUpload 保留启动期已恢复文件的归属与凭据，直到导入可以安全接手。
@@ -176,7 +179,8 @@ func readUploadPublication(root *os.Root, stagedName string) (uploadPublication,
 		publication.Generation = 1 // RC1 早期凭据只用于首次导入。
 	}
 	digest, err := hex.DecodeString(publication.ContentHash)
-	if err != nil || len(digest) != 32 || publication.ProjectID <= 0 || publication.Generation < 1 || !validPublishedUploadName(publication.FinalName, filepath.Ext(stagedName)) {
+	if err != nil || len(digest) != 32 || publication.ProjectID <= 0 || publication.Generation < 1 ||
+		(publication.SourceKey != "" && publication.SourceKey != publication.FinalName) || !validPublishedUploadName(publication.FinalName, filepath.Ext(stagedName)) {
 		return uploadPublication{}, nil, errCleanupIdentity
 	}
 	return publication, info, nil
@@ -195,6 +199,17 @@ func (s *server) reuseReceivedUpload(ctx context.Context, root *os.Root, project
 	if err != nil {
 		return nil, err
 	}
+	owners := make(map[string]int64)
+	pathReferences := make(map[string]int)
+	for _, source := range sources {
+		if source.UploadKey != "" {
+			owners[source.UploadKey] = source.ID
+		}
+		if absolute, err := filepath.Abs(source.Path); err == nil {
+			pathReferences[absolute]++
+		}
+	}
+	ambiguous := false
 	for _, candidate := range sources {
 		if candidate.Status != "ready" && candidate.Status != "pending" && candidate.Status != "failed" {
 			continue
@@ -204,6 +219,10 @@ func (s *server) reuseReceivedUpload(ctx context.Context, root *os.Root, project
 		}
 		name := filepath.Base(candidate.Path)
 		if !validPublishedUploadName(name, filepath.Ext(name)) || !uploadExtensionAllowed(filepath.Ext(name)) {
+			continue
+		}
+		owner := owners[name]
+		if (candidate.UploadKey != "" && candidate.UploadKey != name) || (owner != 0 && owner != candidate.ID) {
 			continue
 		}
 		current, alternate, err := uploadStoredPaths(s.d.DataDir, name)
@@ -227,12 +246,20 @@ func (s *server) reuseReceivedUpload(ctx context.Context, root *os.Root, project
 			info.Size() != atPath.Size() || !info.ModTime().Equal(atPath.ModTime()) {
 			continue
 		}
+		absolute, err := filepath.Abs(candidate.Path)
+		if err != nil {
+			return nil, err
+		}
+		if owner == 0 && pathReferences[absolute] != 1 {
+			ambiguous = true
+			continue
+		}
 		if candidate.Status == "failed" {
 			generation, err := s.d.Store.GetSourceImportGeneration(candidate.ID)
 			if err != nil {
 				return nil, err
 			}
-			publication := uploadPublication{ProjectID: projectID, FinalName: name, ContentHash: digest, Generation: generation + 1}
+			publication := uploadPublication{ProjectID: projectID, FinalName: name, ContentHash: digest, Generation: generation + 1, SourceKey: name}
 			receipt, err := saveUploadPublication(root, stage, publication)
 			if err != nil {
 				return nil, err
@@ -245,6 +272,9 @@ func (s *server) reuseReceivedUpload(ctx context.Context, root *os.Root, project
 			candidate.Status = "pending"
 		}
 		return &candidate, nil
+	}
+	if ambiguous {
+		return nil, errAmbiguousUploadSource
 	}
 	return nil, nil
 }
@@ -266,9 +296,21 @@ func uploadStoredPaths(dataDir, name string) (path, alternate string, err error)
 
 // 恢复启动前已提交的上传文件。未通过内容核验或素材归属检查的文件一律保留。
 func recoverUploadPublications(ctx context.Context, root *os.Root, dataDir string, st *store.Store, entries []fs.DirEntry) ([]RecoveredUpload, error) {
+	type uploadFile struct {
+		projectID int64
+		name      string
+	}
+	type candidate struct {
+		RecoveredUpload
+		file       uploadFile
+		status     string
+		generation int64
+	}
 	var combined error
-	var recovered []RecoveredUpload
-	selected := make(map[int64]uploadPublication)
+	var candidates []candidate
+	sourceByFile := make(map[uploadFile]int64)
+	ambiguous := make(map[uploadFile]bool)
+	// 核对同一原片的所有凭据后再恢复或删除，防止不同代次的旧凭据分别指向两条素材。
 	for _, entry := range entries {
 		stagedName, ok := uploadStageFromReceipt(entry.Name())
 		if !ok {
@@ -284,35 +326,57 @@ func recoverUploadPublications(ctx context.Context, root *os.Root, dataDir strin
 			combined = errors.Join(combined, err)
 			continue
 		}
-		sourceID, status, generation, err := st.FindUploadReceiptSource(publication.ProjectID, path, alternate, publication.ContentHash)
+		file := uploadFile{projectID: publication.ProjectID, name: publication.FinalName}
+		sourceID, status, generation, err := st.FindUploadReceiptSource(publication.ProjectID, path, alternate,
+			publication.ContentHash, publication.SourceKey, publication.Generation)
 		if err != nil {
-			combined = errors.Join(combined, err)
-			continue
-		}
-		if sourceID == 0 || publication.Generation > generation {
-			continue
-		}
-		if publication.Generation < generation || (status != "pending" && status != "failed") {
-			removeUploadPublication(root, entry.Name(), receiptInfo)
-			continue
-		}
-		if previous, seen := selected[sourceID]; seen {
-			// 只有另一份同代次凭据已核验并可接手时，才移除重复凭据。
-			if previous == publication {
-				removeUploadPublication(root, entry.Name(), receiptInfo)
+			ambiguous[file] = true
+			if !errors.Is(err, store.ErrAmbiguousUploadReceipt) {
+				combined = errors.Join(combined, err)
 			}
 			continue
 		}
-		verified, err := recoverUploadFile(ctx, root, stagedName, publication)
+		if sourceID == 0 {
+			continue
+		}
+		if previous := sourceByFile[file]; previous != 0 && previous != sourceID {
+			ambiguous[file] = true
+		}
+		sourceByFile[file] = sourceID
+		candidates = append(candidates, candidate{
+			RecoveredUpload: RecoveredUpload{sourceID: sourceID, publication: publication, stagedName: stagedName, receiptInfo: receiptInfo},
+			file:            file, status: status, generation: generation,
+		})
+	}
+	var recovered []RecoveredUpload
+	selected := make(map[int64]uploadPublication)
+	for _, match := range candidates {
+		publication := match.publication
+		if ambiguous[match.file] || publication.Generation > match.generation {
+			continue
+		}
+		receiptName := uploadPublicationName(match.stagedName)
+		if publication.Generation < match.generation || (match.status != "pending" && match.status != "failed") {
+			removeUploadPublication(root, receiptName, match.receiptInfo)
+			continue
+		}
+		// 已找到唯一素材。旧凭据在核对文件后也使用同一归属，恢复接手时写入数据库。
+		publication.SourceKey = publication.FinalName
+		if previous, seen := selected[match.sourceID]; seen {
+			// 只有另一份同代次凭据已核验并可接手时，才移除重复凭据。
+			if previous == publication {
+				removeUploadPublication(root, receiptName, match.receiptInfo)
+			}
+			continue
+		}
+		verified, err := recoverUploadFile(ctx, root, match.stagedName, publication)
 		if err != nil {
 			combined = errors.Join(combined, err)
 			continue
 		}
-		selected[sourceID] = publication
-		recovered = append(recovered, RecoveredUpload{
-			sourceID: sourceID, publication: publication, stagedName: stagedName,
-			receiptInfo: receiptInfo, verifiedFile: verified,
-		})
+		selected[match.sourceID] = publication
+		match.publication, match.verifiedFile = publication, verified
+		recovered = append(recovered, match.RecoveredUpload)
 	}
 	return recovered, combined
 }
@@ -352,7 +416,8 @@ func (s *server) resumeRecoveredUpload(upload RecoveredUpload, expectedGeneratio
 		return errors.Join(errCleanupIdentity, err, input.close())
 	}
 	generation := upload.publication.Generation
-	resumed, err := s.d.Store.ResumeUnpublishedUpload(source.ID, source.ProjectID, source.Path, expectedGeneration, generation)
+	resumed, err := s.d.Store.ResumeUnpublishedUpload(source.ID, source.ProjectID, source.Path,
+		upload.publication.SourceKey, upload.publication.ContentHash, expectedGeneration, generation)
 	if err != nil || !resumed {
 		return errors.Join(errCleanupIdentity, err, input.close())
 	}
