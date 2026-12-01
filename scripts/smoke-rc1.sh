@@ -73,6 +73,8 @@ docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
     --volume "$DOCKET_DATA_DIR:/smoke-data" "$DOCKET_IMAGE" -ec '
         touch /smoke-data/.docket-write.lock
         chmod 0644 /smoke-data/.docket-write.lock
+        touch /smoke-data/.docket-backup.lock
+        chmod 0600 /smoke-data/.docket-backup.lock
     '
 
 ./scripts/compose.sh up -d --no-build

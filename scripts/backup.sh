@@ -76,7 +76,23 @@ mkfifo "$control/hold"
         exit 1
     fi
     umask 077
-    exec 8<> /app/data/.docket-backup.lock
+    as_app=/usr/local/bin/docket-entrypoint
+    for lock in /app/data/.docket-backup.lock /app/data/.docket-write.lock; do
+        if ! "$as_app" /bin/sh -ec '"'"'[ ! -L "$1" ] && : 8<> "$1"'"'"' docket-backup "$lock" 2>/dev/null &&
+           [ ! -L "$lock" ] && [ -f "$lock" ] && [ "$(stat -c %u "$lock")" = 0 ]; then
+            # Keep the inode of locks left by earlier images.
+            chown -h app:app "$lock"
+        fi
+    done
+    config_bytes=$(stat -c %s /app/config.yaml)
+    exec "$as_app" /bin/sh -ec "$1" docket-backup "$config_bytes"
+' docket-backup '
+    lock=/app/data/.docket-backup.lock
+    if [ -L "$lock" ]; then
+        echo "请核对数据目录中的备份锁文件。" >&2
+        exit 1
+    fi
+    exec 8<> "$lock"
     flock -n -E 42 8 || {
         if [ "$?" -eq 42 ]; then
             echo "这个数据目录已有备份正在进行，请等备份完成后重试。" >&2
@@ -85,9 +101,10 @@ mkfifo "$control/hold"
         fi
         exit 1
     }
-    sizes=$(du -sb /app/config.yaml /app/data)
+    sizes=$(du -sb /app/data)
     entries=$(find /app/data -printf . | wc -c)
-    printf "%s\n" "$sizes" | awk -v entries="$entries" "{ bytes += \$1 } END { printf \"%.0f\n\", bytes + (entries + 2) * 4096 }"
+    printf "%s\n" "$sizes" | awk -v config_bytes="$1" -v entries="$entries" \
+        "{ bytes += \$1 } END { printf \"%.0f\n\", config_bytes + bytes + (entries + 2) * 4096 }"
     cat >/dev/null
 ' > "$control/size" < "$control/hold" &
 locker=$!
@@ -143,14 +160,31 @@ fi
 
 # 应用已停止。数据库、事务日志和关联文件都在同一停止点打包。
 "$compose" run --no-deps --rm -T --user 0 --entrypoint /bin/sh app -ec '
+    if [ ! -f /app/config.yaml ] || [ -L /app/config.yaml ]; then
+        echo "请检查配置文件路径，备份需要一个普通的 config.yaml 文件。" >&2
+        exit 1
+    fi
     umask 077
-    exec 7<> /app/data/.docket-write.lock
+    # The mounted configuration may only be readable by root. Copy it on
+    # the local container filesystem before opening NFS data as app.
+    staged=$(mktemp -d)
+    trap '"'"'rm -f -- "$staged/app/config.yaml"; rmdir -- "$staged/app" "$staged" 2>/dev/null || true'"'"' 0
+    install -d -m 0700 -o app -g app "$staged" "$staged/app"
+    install -m 0400 -o app -g app /app/config.yaml "$staged/app/config.yaml"
+    /usr/local/bin/docket-entrypoint /bin/sh -ec "$1" docket-backup "$staged"
+' docket-backup '
+    lock=/app/data/.docket-write.lock
+    if [ -L "$lock" ]; then
+        echo "请核对数据目录中的应用锁文件。" >&2
+        exit 1
+    fi
+    exec 7<> "$lock"
     if ! flock -n 7; then
         echo "数据目录仍在使用。请停止占用该目录的应用，再重新备份。" >&2
         exit 1
     fi
     unsupported=$(find /app/data ! -type d ! -type f -print -quit)
-    if [ ! -f /app/config.yaml ] || [ -L /app/config.yaml ] || [ -n "$unsupported" ]; then
+    if [ -n "$unsupported" ]; then
         echo "备份目录中有符号链接或特殊文件，无法生成可恢复的备份。" >&2
         exit 1
     fi
@@ -158,9 +192,9 @@ fi
         echo "没有找到可用的项目数据库，请先安装并启动应用。" >&2
         exit 1
     fi
-    tar --xattrs --xattrs-include=user.new_docket_cut.staging -cf - -C / \
+    tar --xattrs --xattrs-include=user.new_docket_cut.staging -cf - \
         --exclude="*/.docket-backup.*" --exclude="app/data/.docket-backup.lock" \
-        --exclude="app/data/.docket-write.lock" app/config.yaml app/data
+        --exclude="app/data/.docket-write.lock" -C "$1" app/config.yaml -C / app/data
 ' > "$temporary"
 check_backup_lock
 if ! ln -T -- "$temporary" "$destination"; then
