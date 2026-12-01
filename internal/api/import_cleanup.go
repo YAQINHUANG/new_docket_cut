@@ -12,6 +12,8 @@ import (
 	"videoeditor/internal/store"
 )
 
+const importPublishStagePrefix = ".import-publish-"
+
 // 只有排他创建过的目录才持有这个凭据。打开的根固定目录身份直到收尾。
 type ownedStagingDir struct {
 	root    *os.Root
@@ -124,7 +126,10 @@ func (task *importTask) reserveArtifact(path string, directory bool) error {
 	if stage == nil || filepath.Clean(filepath.Dir(path)) != filepath.Clean(task.artifactRoot) {
 		return errCleanupIdentity
 	}
-	name := filepath.Base(path)
+	return stage.reserveArtifact(filepath.Base(path), directory)
+}
+
+func (stage *ownedStagingDir) reserveArtifact(name string, directory bool) error {
 	var file *os.File
 	var err error
 	if directory {
@@ -195,19 +200,46 @@ func (s *server) publishOwnedImportArtifact(task *importTask, source, destinatio
 		return err
 	}
 	defer parent.Close()
-	from, err := stage.root.Open(".")
-	if err != nil {
-		return err
-	}
-	defer from.Close()
 	to, err := parent.Open(".")
 	if err != nil {
 		return err
 	}
 	defer to.Close()
 	name := filepath.Base(destination)
-	recordStagingOwnerAt(stage.root, source, "import-artifact/"+filepath.Base(filepath.Dir(destination)), name, expected)
-	if err := moveImportArtifactAt(from, source, to, name, expected.IsDir()); err != nil {
+	category := filepath.Base(filepath.Dir(destination))
+	move := func(stage *ownedStagingDir, expected os.FileInfo) error {
+		from, err := stage.root.Open(".")
+		if err != nil {
+			return err
+		}
+		defer from.Close()
+		recordStagingOwnerAt(stage.root, source, "import-artifact/"+category, name, expected)
+		return moveImportArtifactAt(from, source, to, name, expected.IsDir())
+	}
+	err = move(stage, expected)
+	copied := shouldFallbackToCopy(err)
+	if copied {
+		// 先在目标卷复制完整产物，再用同卷的排他移动发布。
+		copyPath := filepath.Join(filepath.Dir(destination), importPublishStagePrefix+name)
+		copyStage, err := createOwnedImportStage(parent, copyPath, "import-task/"+category)
+		if err != nil {
+			return err
+		}
+		defer copyStage.cleanup(s.d.DataDir, false)
+		if err := copyImportArtifact(task.ctx, source, stage.root, copyStage, expected); err != nil {
+			return err
+		}
+		if err := task.ctx.Err(); err != nil {
+			return err
+		}
+		expected, err = copyStage.root.Lstat(source)
+		if err != nil || !os.SameFile(copyStage.entries[source].info, expected) {
+			return errors.Join(errCleanupIdentity, err)
+		}
+		if err := move(copyStage, expected); err != nil {
+			return err
+		}
+	} else if err != nil {
 		return err
 	}
 	created, err := parent.Lstat(name)
@@ -218,5 +250,82 @@ func (s *server) publishOwnedImportArtifact(task *importTask, source, destinatio
 		task.publishedArtifacts = make(map[string]os.FileInfo)
 	}
 	task.publishedArtifacts[destination] = created
+	if copied {
+		return syncTransferDir(parent, ".")
+	}
 	return nil
+}
+
+func copyImportArtifact(ctx context.Context, name string, source *os.Root, target *ownedStagingDir, expected os.FileInfo) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := target.reserveArtifact(name, expected.IsDir()); err != nil {
+		return err
+	}
+	if !expected.IsDir() {
+		return copyImportArtifactFile(ctx, source, name, target.entries[name].handle, expected)
+	}
+	sourceFrames, err := openTransferComponent(source, name, false)
+	if err != nil {
+		return err
+	}
+	defer sourceFrames.Close()
+	if actual, err := sourceFrames.Lstat("."); err != nil || !os.SameFile(expected, actual) {
+		return errCleanupIdentity
+	}
+	targetFrames, err := openTransferComponent(target.root, name, false)
+	if err != nil {
+		return err
+	}
+	defer targetFrames.Close()
+	if actual, err := targetFrames.Lstat("."); err != nil || !os.SameFile(target.entries[name].info, actual) {
+		return errCleanupIdentity
+	}
+	frames, err := fs.ReadDir(sourceFrames.FS(), ".")
+	if err != nil {
+		return err
+	}
+	for _, frame := range frames {
+		filename := frame.Name()
+		if !frame.Type().IsRegular() || !isStagingStripFrame(filename) {
+			return errCleanupIdentity
+		}
+		info, err := frame.Info()
+		if err != nil {
+			return err
+		}
+		out, err := targetFrames.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		if err := errors.Join(copyImportArtifactFile(ctx, sourceFrames, filename, out, info), out.Close()); err != nil {
+			return err
+		}
+	}
+	return syncTransferDir(targetFrames, ".")
+}
+
+func copyImportArtifactFile(ctx context.Context, source *os.Root, name string, target *os.File, expected os.FileInfo) error {
+	info, err := source.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || !os.SameFile(expected, info) {
+		return errCleanupIdentity
+	}
+	file, err := source.Open(name)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	if actual, err := file.Stat(); err != nil || !os.SameFile(info, actual) {
+		return errCleanupIdentity
+	}
+	written, err := copyReaderWithContext(ctx, nil, target, file)
+	if err != nil {
+		return err
+	}
+	current, err := source.Lstat(name)
+	if err != nil || !os.SameFile(info, current) || written != info.Size() || current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) {
+		return errCleanupIdentity
+	}
+	return target.Sync()
 }

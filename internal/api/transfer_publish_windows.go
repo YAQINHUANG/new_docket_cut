@@ -1,7 +1,9 @@
 package api
 
 import (
+	"errors"
 	"os"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -72,7 +74,11 @@ func moveImportArtifactAt(src *os.File, from string, dst *os.File, to string, di
 	if directory {
 		kind = windows.FILE_DIRECTORY_FILE
 	}
-	return setTransferWindowsName(src, from, dst, to, windows.DELETE, kind, windows.FileRenameInformation)
+	err := setTransferWindowsName(src, from, dst, to, windows.DELETE, kind, windows.FileRenameInformation)
+	if errors.Is(err, windows.ERROR_NOT_SAME_DEVICE) {
+		return syscall.EXDEV
+	}
+	return err
 }
 
 func setTransferWindowsName(src *os.File, from string, dst *os.File, to string, access, kind, class uint32) error {

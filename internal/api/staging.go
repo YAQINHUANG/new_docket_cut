@@ -123,18 +123,20 @@ func createImportTaskStaging(dataDir, taskDir string) (*ownedStagingDir, error) 
 		return nil, err
 	}
 	defer parent.Close()
-	name := filepath.Base(taskDir)
+	return createOwnedImportStage(parent, taskDir, "import-task/"+filepath.Base(dir))
+}
+
+func createOwnedImportStage(parent *os.Root, path, kind string) (*ownedStagingDir, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	name := filepath.Base(abs)
 	if err := parent.Mkdir(name, 0o700); err != nil {
 		return nil, err
 	}
-	kind := "import-task/" + filepath.Base(dir)
 	opened, err := openTransferComponent(parent, name, false)
 	if err != nil {
-		return nil, err
-	}
-	abs, err := filepath.Abs(taskDir)
-	if err != nil {
-		opened.Close()
 		return nil, err
 	}
 	info, err := opened.Lstat(".")
@@ -383,6 +385,15 @@ func cleanupStaleImportArtifactsAt(dataDir string, st *store.Store, maxAge time.
 			continue
 		}
 		defer root.Close()
+		isPublishStage := func(name string) bool {
+			artifact, ok := strings.CutPrefix(name, importPublishStagePrefix)
+			return ok && isManagedImportArtifactName(artifact, spec.ext, spec.isDir)
+		}
+		if err := scanStagingDirectories(root, "import-task/"+spec.category, isPublishStage, maxAge, now, &result); err != nil {
+			log.Printf("staging_cleanup_read_failed kind=import-publish root=%s err=%v", spec.category, err)
+			result.Failed++
+			continue
+		}
 		entries, readErr := fs.ReadDir(root.FS(), ".")
 		if readErr != nil {
 			log.Printf("staging_cleanup_read_failed kind=import-artifact root=%s err=%v", spec.category, readErr)
