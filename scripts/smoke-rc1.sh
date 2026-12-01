@@ -305,7 +305,10 @@ fi
 grep -q '应用需要手动恢复' "$smoke_dir/restart-failed.log"
 grep -q '备份文件已保留' "$smoke_dir/restart-failed.log"
 ./scripts/restore.sh "$smoke_dir/restart-failed.tar" "$smoke_dir/restart-failed-restored"
-test -f "$smoke_dir/restart-failed-restored/data/app.db"
+docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
+    --volume "$smoke_dir/restart-failed-restored/data:/smoke-data" "$DOCKET_IMAGE" -ec '
+        test "$(sqlite3 -readonly /smoke-data/app.db "PRAGMA integrity_check;")" = ok
+    '
 cat "$smoke_dir/restart-good.yaml" > "$DOCKET_CONFIG_FILE"
 ./scripts/compose.sh start app
 wait_app
