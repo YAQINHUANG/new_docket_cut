@@ -99,7 +99,10 @@ if PATH="$smoke_dir/no-space-bin:$PATH" ./scripts/backup.sh "$smoke_dir/no-space
     echo '备份空间不足时应退出。' >&2
     exit 1
 fi
-grep -q '备份位置剩余空间不足' "$smoke_dir/no-space.log"
+if ! grep -q '备份位置剩余空间不足' "$smoke_dir/no-space.log"; then
+    cat "$smoke_dir/no-space.log" >&2
+    exit 1
+fi
 test ! -e "$smoke_dir/no-space.tar"
 test "$(docker inspect -f '{{.State.StartedAt}}' "$application")" = "$started_at"
 
@@ -163,7 +166,7 @@ SH
         return 1
     }
     assert_competing_backup_rejected() (
-        test -z "$(./scripts/compose.sh ps -q --status running app)"
+        test "$(docker inspect -f '{{.State.Running}}' "$application")" = false
         cd "$gate/second-install/docket-cut"
         unset DOCKET_DATA_DIR
         if ./scripts/backup.sh "$smoke_dir/overlapping.tar" > "$gate/second.log" 2>&1; then
@@ -172,7 +175,7 @@ SH
         fi
         grep -q '已有备份正在进行' "$gate/second.log"
         test ! -e "$smoke_dir/overlapping.tar"
-        test -z "$(./scripts/compose.sh ps -q --status running app)"
+        test "$(docker inspect -f '{{.State.Running}}' "$application")" = false
     )
     wait_for_gate paused
     assert_competing_backup_rejected
