@@ -939,13 +939,15 @@ func (s *server) scheduleImport(srcID int64, run func()) error {
 // scheduleImportTask 创建并登记一个带 Source/Project/代次的导入任务。
 // 任务登记先于调度，确保删除入口不会漏掉已经进入队列但尚未开始运行的任务。
 func (s *server) scheduleImportTask(srcID, projectID, generation int64, input *importInput, run func(*importTask)) error {
-	return s.scheduleImportTaskWithCleanup(srcID, projectID, generation, input, nil, run)
+	return s.scheduleImportTaskWithCleanup(srcID, projectID, generation, 0, input, nil, run)
 }
 
-func (s *server) scheduleImportTaskWithCleanup(srcID, projectID, generation int64, input *importInput, cleanup func(), run func(*importTask)) error {
+func (s *server) scheduleImportTaskWithCleanup(srcID, projectID, generation int64, durationSec float64, input *importInput, cleanup func(), run func(*importTask)) error {
 	task := s.newImportTask(srcID, projectID, generation, input)
+	task.processingLimit = importProcessingLimit(durationSec)
 	task.setInputCleanup(cleanup)
 	if input != nil {
+		task.processingLimit = max(task.processingLimit, importProcessingLimit(input.knownDuration))
 		task.hashDone = s.startImportContentHashContext(task.ctx, input, task)
 	}
 	execute := func() {
@@ -1073,7 +1075,7 @@ func (s *server) scheduleSourceImportWithCleanup(src *store.Source, input *impor
 		}
 		return fmt.Errorf("read source import generation: %w", err)
 	}
-	return s.scheduleImportTaskWithCleanup(src.ID, src.ProjectID, generation, input, cleanup, run)
+	return s.scheduleImportTaskWithCleanup(src.ID, src.ProjectID, generation, src.DurationSec, input, cleanup, run)
 }
 
 // WaitImports 等待所有在途导入（含队列满 fallback）完成，须在 Store.Close 之前调用。
@@ -1388,6 +1390,7 @@ func (s *server) importSource(c *gin.Context) {
 				return
 			}
 			// QuickHash 只定位候选；内容相同的临时 source 仍在后台 staging 后删除。
+			input.useCandidateDuration(existing)
 			scheduleErr := s.scheduleSourceImport(src, input, func(task *importTask) {
 				s.processQuickHashCandidateTask(task, src, existing, input, pid)
 			})
@@ -1541,6 +1544,7 @@ func (s *server) importBatchHandler(c *gin.Context) {
 					continue
 				}
 				queuedSource, queuedInput, candidate := src, ph.input, existing
+				queuedInput.useCandidateDuration(candidate)
 				if batchKey != "." {
 					batchInFlight[batchKey] = queuedSource
 				}
@@ -1589,6 +1593,7 @@ type importInput struct {
 	resolvedPath        string
 	size                int64
 	modTime             time.Time
+	knownDuration       float64
 	identity            os.FileInfo
 	receivedContentHash string // uploaded bytes, set before handing the file to a worker
 	expectedContentHash string
@@ -1603,6 +1608,17 @@ type importInput struct {
 	closeErr            error
 	// closeFn 仅供构造级测试 input 注入；生产 input 为空并直接关闭 *os.File。
 	closeFn func(*os.File) error
+}
+
+// A duration hint only changes the budget. The full fingerprint still has to
+// match before the importer can reuse a source selected by its quick hash.
+func (in *importInput) useCandidateDuration(src *store.Source) {
+	if src.FileModTimeNS != in.modTime.UnixNano() || src.FileSize != in.size {
+		return
+	}
+	if path, err := filepath.Abs(src.Path); err == nil && resolveExistingPrefix(path) == in.resolvedPath {
+		in.knownDuration = src.DurationSec
+	}
 }
 
 func (in *importInput) openedFile() *os.File {
@@ -1759,12 +1775,12 @@ func (s *server) computeImportContentHashContext(hashCtx context.Context, input 
 	if task != nil {
 		// Read only the container duration before the full read. The snapshot and
 		// fingerprint still determine the actual input consumed by the encoder.
-		limit := minImportProcessingTime
+		limit := task.processingLimit
 		if s.d.FFprobe != "" {
 			probeCtx, cancel := context.WithDeadline(hashCtx, started.Add(limit))
 			seconds, err := media.ProbeDuration(probeCtx, s.d.FFprobe, input.resolvedPath)
 			cancel()
-			if err == nil {
+			if err == nil && seconds > 0 {
 				limit = importProcessingLimit(seconds)
 			}
 		}

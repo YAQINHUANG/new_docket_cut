@@ -121,6 +121,132 @@ func TestImportProcessingCountsReadsButNotWaitingForReadSlot(t *testing.T) {
 	}
 }
 
+func TestRelinkPassesConfirmedDurationToProxyTask(t *testing.T) {
+	for _, bin := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skipf("requires %s", bin)
+		}
+	}
+	for _, wantTime := range []time.Duration{29 * time.Minute, 31 * time.Minute, 81 * time.Minute} {
+		t.Run(wantTime.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var run func()
+				st, s, handler, pid, token, closeServer := newUploadBoundaryServerWithStore(t, uploadHandlerHooks{}, func(_ int64, job func()) error {
+					run = job
+					return nil
+				})
+				defer closeServer()
+				s.d.FFmpegBin, s.d.FFprobe = "ffmpeg", "ffprobe"
+				path := filepath.Join(s.d.DataDir, "relinked.mp4")
+				s3FFmpeg(t, "-f", "lavfi", "-i", "color=s=32x32:r=1/1200:d=1200", "-frames:v", "1", "-c:v", "libx264", "-threads:v", "1", path)
+				content, err := media.ContentHash(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				src, err := st.CreateSource(pid, filepath.Join(s.d.DataDir, "previous.mp4"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{ContentHash: content, Status: "missing", DurationSec: 1200}); err != nil {
+					t.Fatal(err)
+				}
+				var probes int
+				var elapsed time.Duration
+				s.d.ProbeFn = func(ctx context.Context, ffprobe, path string) (media.Meta, error) {
+					probes++
+					if probes == 2 {
+						started := time.Now()
+						timer := time.NewTimer(wantTime)
+						defer timer.Stop()
+						select {
+						case <-ctx.Done():
+							elapsed = time.Since(started)
+							return media.Meta{}, ctx.Err()
+						case <-timer.C:
+							elapsed = time.Since(started)
+						}
+					}
+					meta, err := media.Probe(ctx, ffprobe, path)
+					meta.Fps = 1
+					return meta, err
+				}
+				req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/projects/%d/sources/%d/relink", pid, src.ID), strings.NewReader(fmt.Sprintf(`{"new_path":%q}`, path)))
+				req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+				response := httptest.NewRecorder()
+				handler.ServeHTTP(response, req)
+				if response.Code != http.StatusOK || run == nil {
+					t.Fatalf("relink = %d %s", response.Code, response.Body)
+				}
+				updated, err := st.GetSource(src.ID)
+				if err != nil || updated.Status != "pending" || updated.DurationSec != 1200 {
+					t.Errorf("relink did not register confirmed duration: %+v (%v)", updated, err)
+				}
+				run()
+				wantStatus := "ready"
+				if wantTime > 80*time.Minute {
+					wantStatus = "failed"
+				}
+				current, err := st.GetSource(src.ID)
+				if err != nil || current.Status != wantStatus || current.DurationSec != 1200 || elapsed != min(wantTime, 80*time.Minute) {
+					t.Errorf("task processed for %v; source = %+v (%v), want %s at %v", elapsed, current, err, wantStatus, min(wantTime, 80*time.Minute))
+				}
+			})
+		})
+	}
+}
+
+func TestRepeatImportKeepsVerifiedDurationWhenFastProbeFails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st, s, handler, pid, token, closeServer := newUploadBoundaryServerWithStore(t, uploadHandlerHooks{}, nil)
+		defer closeServer()
+		s.d.FFprobe = filepath.Join(s.d.DataDir, "unavailable-ffprobe")
+		path := filepath.Join(s.d.DataDir, "previously-probed.mp4")
+		s1Write(t, path, "registered media")
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		quick, err := media.QuickHash(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content, err := media.ContentHash(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		original, err := st.CreateSourceWithQuickHash(pid, path, quick)
+		if err != nil {
+			t.Fatal(err)
+		}
+		meta := store.SourceMeta{Status: "ready", QuickHash: quick, ContentHash: content, DurationSec: 1200, FileSize: info.Size(), FileModTimeNS: info.ModTime().UnixNano()}
+		if err := st.UpdateSourceMeta(original.ID, meta); err != nil {
+			t.Fatal(err)
+		}
+		s.d.ContentHashFileFn = func(ctx context.Context, f *os.File) (string, error) {
+			timer := time.NewTimer(31 * time.Minute)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-timer.C:
+				return media.ContentHashFileContext(ctx, f)
+			}
+		}
+		req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/projects/%d/sources/import", pid), strings.NewReader(fmt.Sprintf(`{"path":%q}`, path)))
+		req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		if response.Code != http.StatusAccepted {
+			t.Fatalf("repeat import = %d %s", response.Code, response.Body)
+		}
+		s.WaitImports()
+		rows, err := st.ListSources(pid)
+		if err != nil || len(rows) != 1 || rows[0].ID != original.ID || rows[0].Status != "ready" || rows[0].DurationSec != 1200 {
+			t.Errorf("repeat import must reuse the existing source after 31 minutes: %+v (%v)", rows, err)
+		}
+	})
+}
+
 func TestBatchImportWaitsForReadSlotsWithoutUsingProcessingBudget(t *testing.T) {
 	for _, bin := range []string{"ffmpeg", "ffprobe"} {
 		if _, err := exec.LookPath(bin); err != nil {
