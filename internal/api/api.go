@@ -27,6 +27,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
@@ -1199,17 +1200,17 @@ func (s *server) renameExportHandler(c *gin.Context) {
 	var body struct {
 		Name string `json:"name"`
 	}
-	if err := c.BindJSON(&body); err != nil {
+	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad body"})
 		return
 	}
-	if body.Name == "" {
-		c.JSON(400, gin.H{"error": "name required"})
+	name := strings.TrimSpace(body.Name)
+	if name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请输入成片名称"})
 		return
 	}
-	// 校验名称不含路径分隔符和 ..，防止路径穿越 (T4)
-	if strings.ContainsAny(body.Name, "/\\") || strings.Contains(body.Name, "..") {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid name"})
+	if len(name) > 256 || strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "成片名称过长或包含无效字符"})
 		return
 	}
 	s.exportFileMu.Lock()
@@ -1230,49 +1231,21 @@ func (s *server) renameExportHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "export has no file to rename"})
 		return
 	}
-	oldName, ok := strings.CutPrefix(rec.File, "/files/export/")
-	if !ok || !filepath.IsLocal(oldName) || strings.ContainsAny(oldName, `/\`) {
+	if _, ok := exportStoredFilename(rec.File); !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid export filename"})
 		return
 	}
-	newName := body.Name + filepath.Ext(oldName)
-	newFile := "/files/export/" + newName
-	if newFile == rec.File {
-		c.JSON(http.StatusOK, gin.H{"file": newFile})
-		return
-	}
-	oldDiskPath := filepath.Join(s.d.DataDir, "export", oldName)
-	newDiskPath := filepath.Join(s.d.DataDir, "export", newName)
-	lease := s.d.Store.AcquireSourcePathWrite([]store.SourceCleanupPath{{Path: oldDiskPath}, {Path: newDiskPath}})
-	defer lease.Release()
-	parent, err := openCleanupParent(oldDiskPath)
+	displayName := name + ".mp4"
+	updated, err := s.d.Store.UpdateExportDisplayName(eid, rec.File, displayName)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("open export directory", err)})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("rename export", err)})
 		return
 	}
-	defer parent.Close()
-	referenced, err := s.d.Store.ExportFileReferencedExcept(newFile, eid)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("read export filename reference", err)})
+	if !updated {
+		c.JSON(http.StatusConflict, gin.H{"error": "成片已变化，请刷新后重试"})
 		return
 	}
-	if _, err := parent.Lstat(newName); referenced || !errors.Is(err, os.ErrNotExist) {
-		c.JSON(http.StatusConflict, gin.H{"error": "该成片名称不可用"})
-		return
-	}
-	// review-v3.0 F8：先更新 DB 再重命名磁盘文件，磁盘失败则回滚 DB，
-	// 避免「磁盘已改名而 DB 仍指向旧名」导致导出既无法播放也无法按旧名清理(残留孤立文件)。
-	if err := s.d.Store.UpdateExport(eid, newFile, rec.Status); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("api", err)})
-		return
-	}
-	if err := parent.Rename(oldName, newName); err != nil {
-		log.Printf("rename export %d disk file failed, rolling back db: %v", eid, err)
-		_ = s.d.Store.UpdateExport(eid, rec.File, rec.Status)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "rename disk file failed"})
-		return
-	}
-	c.JSON(200, gin.H{"file": newFile})
+	c.JSON(http.StatusOK, gin.H{"file": exportPlaybackURL(eid), "display_name": displayName})
 }
 
 func (s *server) listProjects(c *gin.Context) {
@@ -3532,7 +3505,7 @@ func (s *server) export(c *gin.Context) {
 			s.pubExportProgress(pid, thisExportID, "failed", prog, "", 0, code, friendlyExportErrMsg(code, raw))
 			return
 		default: // done：成片已成功，忽略晚到 cancel（EXP-P1-1）
-			file := "/files/export/" + strconv.FormatInt(thisExportID, 10) + ".mp4"
+			file := exportPlaybackURL(thisExportID)
 			// done 终态 progress=1.0，错误字段留空（向后兼容旧客户端不展示错误区）
 			s.finalizeExportState(pid, thisExportID, file, "done", "", "", 1.0)
 			s.pubExportProgress(pid, thisExportID, "done", 1.0, "", 0, "", "")
@@ -3858,10 +3831,14 @@ func (s *server) exportStatus(c *gin.Context) {
 // 包含 error_code → 友好中文文案映射（与 classifyExportErr 的 message 一致）。
 func expStateFromExport(e *store.Export) expState {
 	lastError := sanitizeClientError(e.LastError)
+	file := e.File
+	if e.Status == "done" && file != "" {
+		file = exportPlaybackURL(e.ID)
+	}
 	st := expState{
 		ProjectID:    e.ProjectID,
 		Status:       e.Status,
-		File:         e.File,
+		File:         file,
 		Progress:     e.Progress,
 		ExportID:     e.ID,
 		RetryCount:   e.RetryCount,
@@ -4132,8 +4109,7 @@ func (s *server) serveFile(c *gin.Context) {
 	}
 	// 按路径前缀分发归属校验 (P1-1)：
 	// 按规范化后实际读取的路径分发，并统一 OS 路径分隔符。
-	// export/<id>.mp4 → exportBelongsToUser；proxy/strip/frames/waveform/<sid>... → source 所属项目校验；
-	// upload/... 保持现状（临时上传目录无归属概念）。
+	// export/<id>.mp4 使用固定导出 ID，其他媒体按所属素材校验。
 	relSlash := filepath.ToSlash(rel)
 	segs := strings.SplitN(relSlash, "/", 3)
 	category := strings.ToLower(segs[0])
@@ -4142,23 +4118,19 @@ func (s *server) serveFile(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
+	if category == "export" {
+		if len(segs) != 2 {
+			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+			return
+		}
+		s.serveExportFile(c, segs[1])
+		return
+	}
 	// resolvedAbs 表示最终读盘的绝对路径，默认按 dataDir/<rel> 拼接（向后兼容未转移场景）。
 	// 对 proxy/strip/waveform 三类，若 DB 中 source 已记录转移后的路径，则使用 DB 路径 (v5.12.1 P0-1 修复)。
 	resolvedAbs := filepath.Join(s.d.DataDir, rel)
 	if len(segs) >= 2 {
 		switch category {
-		case "export":
-			fname := strings.TrimSuffix(segs[1], ".mp4")
-			eid, err := strconv.ParseInt(fname, 10, 64)
-			if err != nil {
-				// 文件名非数字：归属校验无法执行，直接拒绝 (P2-1)
-				c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
-				return
-			}
-			if _, ok := s.exportBelongsToUser(eid); !ok {
-				c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
-				return
-			}
 		case "proxy", "strip", "frames", "waveform":
 			// segs[1] 可能是 "<sid>.mp4" / "<sid>.json" / "<sid>_480.mp4"（480p 代理）/ "<sid>"（目录），
 			// 取第一个 '.' 或 '_' 前的部分作为 sid 解析（_480 后缀需剥离，否则 ParseInt 失败导致归属校验被静默绕过）。
@@ -4213,6 +4185,61 @@ func (s *server) serveFile(c *gin.Context) {
 		return
 	}
 	c.File(resolvedAbs)
+}
+
+func exportPlaybackURL(id int64) string {
+	return fmt.Sprintf("/files/export/%d.mp4", id)
+}
+
+func exportStoredFilename(file string) (string, bool) {
+	name, ok := strings.CutPrefix(file, "/files/export/")
+	return name, ok && filepath.IsLocal(name) && !strings.ContainsAny(name, `:/\`) && strings.EqualFold(filepath.Ext(name), ".mp4")
+}
+
+func (s *server) serveExportFile(c *gin.Context, requestName string) {
+	id, err := strconv.ParseInt(strings.TrimSuffix(requestName, ".mp4"), 10, 64)
+	if err != nil || id <= 0 || requestName != strconv.FormatInt(id, 10)+".mp4" {
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		return
+	}
+	row, ok := s.exportBelongsToUser(id)
+	if !ok || row.Status != "done" {
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		return
+	}
+	name, ok := exportStoredFilename(row.File)
+	if !ok {
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		return
+	}
+	data, err := os.OpenRoot(s.d.DataDir)
+	if err != nil {
+		c.AbortWithStatus(http.StatusNotFound)
+		return
+	}
+	defer data.Close()
+	parent, err := walkTransferSubroot(data, "export", false)
+	if err != nil {
+		c.AbortWithStatus(http.StatusNotFound)
+		return
+	}
+	defer parent.Close()
+	expected, err := parent.Lstat(name)
+	if err != nil || !expected.Mode().IsRegular() {
+		c.AbortWithStatus(http.StatusNotFound)
+		return
+	}
+	file, err := parent.Open(name)
+	if err != nil {
+		c.AbortWithStatus(http.StatusNotFound)
+		return
+	}
+	defer file.Close()
+	if actual, err := file.Stat(); err != nil || !os.SameFile(expected, actual) {
+		c.AbortWithStatus(http.StatusNotFound)
+		return
+	}
+	http.ServeContent(c.Writer, c.Request, name, expected.ModTime(), file)
 }
 
 // resolveExistingPrefix 解析路径中真实存在的父目录(跟随符号链接)，

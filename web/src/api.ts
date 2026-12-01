@@ -458,6 +458,7 @@ export type ExportRecord = {
   id: number;
   project_id: number;
   file: string;
+  display_name?: string;
   params: string;
   created_at: string;
   status: string;
@@ -569,9 +570,8 @@ export const proxyMediaURL = (sourceId: number, quality?: "480" | "720") =>
       ? `/files/proxy/${sourceId}_${quality}.mp4`
       : `/files/proxy/${sourceId}.mp4`,
   );
-// P0-1 v3.7 R2: 导出文件 URL 直接拼接 apiBase（后端返回的 file 已是 /files/export/xxx.mp4 完整路径），
-// 避免原生壳跨域部署（apiBase 非空）时视频请求发到错误 origin
-export const exportFileURL = (file: string) => apiUrl(file);
+export const exportFileURL = (exportIdOrURL: number | string) =>
+  apiUrl(typeof exportIdOrURL === "number" ? `/files/export/${exportIdOrURL}.mp4` : exportIdOrURL);
 // 未导入文件的预览视频 URL（path 模式，经 apiUrl 拼接 apiBase，跨域场景必备）(审核 P0 修复)
 export const previewFileURL = (path: string) =>
   apiUrl(`/api/preview-file?path=${encodeURIComponent(path)}`);
@@ -716,7 +716,7 @@ export const renameExport = (eid: number, name: string) =>
     headers: { "Content-Type": "application/json" },
     credentials: "include",
     body: JSON.stringify({ name }),
-  }).then(j<{ file: string }>);
+  }).then(j<{ file: string; display_name: string }>);
 
 // 冻结帧：在指定帧处插入冻结帧片段，返回更新后的 clips
 export const freezeClip = (pid: number, cid: number, frame: number, durationSec?: number) =>

@@ -1,0 +1,97 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"videoeditor/internal/store"
+)
+
+func TestExportRenameKeepsStablePlaybackAndSeparateFiles(t *testing.T) {
+	root := canonicalTransferTempDir(t)
+	_, httpServer, st := rc1MediaServer(t, Deps{DataDir: root})
+	client := historyTestClient(t, httpServer)
+	project, err := st.CreateProject("成片名称")
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeExport := func(physicalURL, contents string) *store.Export {
+		t.Helper()
+		row, err := st.CreateExport(project.ID, physicalURL, "{}", "done")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s1Write(t, filepath.Join(root, "export", filepath.Base(physicalURL)), contents)
+		return row
+	}
+	first := makeExport("/files/export/1.mp4", "first video")
+	second := makeExport("/files/export/2.mp4", "second video")
+	legacy := makeExport("/files/export/旧影片.mp4", "legacy video")
+	readFull := func(path, want string) {
+		t.Helper()
+		if code, body := historyRequest(t, client, http.MethodGet, httpServer.URL+path, ""); code != http.StatusOK || string(body) != want {
+			t.Errorf("playback %s: %d %s, want %q", path, code, body, want)
+		}
+	}
+
+	for _, row := range []*store.Export{first, second} {
+		renameURL := fmt.Sprintf("%s/api/exports/%d/rename", httpServer.URL, row.ID)
+		// 同一个显示名称可用于不同的成片，各自的文件与播放地址应保持独立。
+		code, body := historyRequest(t, client, http.MethodPut, renameURL, `{"name":"海边日落"}`)
+		var receipt struct {
+			File        string `json:"file"`
+			DisplayName string `json:"display_name"`
+		}
+		if code != http.StatusOK || json.Unmarshal(body, &receipt) != nil || receipt.File != row.File || receipt.DisplayName != "海边日落.mp4" {
+			t.Errorf("rename %d: %d %s, want original playback URL and new display name", row.ID, code, body)
+		}
+		if code, body := historyRequest(t, client, http.MethodPut, renameURL, `{"name":"../other"}`); code != http.StatusBadRequest {
+			t.Errorf("invalid name: %d %s", code, body)
+		}
+	}
+	readFull(first.File, "first video")
+	readFull(second.File, "second video")
+	if _, err := os.Stat(filepath.Join(root, "export", "海边日落.mp4")); !os.IsNotExist(err) {
+		t.Errorf("显示名称不应产生新的磁盘路径: %v", err)
+	}
+	legacyPlayback := fmt.Sprintf("/files/export/%d.mp4", legacy.ID)
+	readFull(legacyPlayback, "legacy video")
+	request, err := http.NewRequest(http.MethodGet, httpServer.URL+legacyPlayback, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Range", "bytes=0-5")
+	resp, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if body, err := io.ReadAll(resp.Body); err != nil || resp.StatusCode != http.StatusPartialContent || string(body) != "legacy" {
+		t.Errorf("legacy range playback got %d %q (%v)", resp.StatusCode, body, err)
+	}
+	if code, _ := historyRequest(t, &http.Client{}, http.MethodGet, httpServer.URL+legacyPlayback, ""); code != http.StatusUnauthorized {
+		t.Errorf("anonymous playback got %d, want 401", code)
+	}
+
+	code, body := historyRequest(t, client, http.MethodGet, fmt.Sprintf("%s/api/projects/%d/exports", httpServer.URL, project.ID), "")
+	var inventory struct {
+		Exports []struct {
+			File        string `json:"file"`
+			DisplayName string `json:"display_name"`
+		} `json:"exports"`
+	}
+	if code != http.StatusOK || json.Unmarshal(body, &inventory) != nil || len(inventory.Exports) != 3 {
+		t.Fatalf("read export history: %d %s", code, body)
+	}
+	for i, physical := range []string{second.File, first.File} {
+		row := inventory.Exports[i+1]
+		if row.File != physical || row.DisplayName != "海边日落.mp4" {
+			t.Errorf("history display name and physical receipt mismatch: %+v", row)
+		}
+	}
+}

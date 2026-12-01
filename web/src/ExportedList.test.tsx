@@ -302,6 +302,16 @@ describe("ExportedList", () => {
     expect(errEl.textContent).toContain("建议：");
   });
 
+  it("显示成片的新名称，用导出 ID 播放旧版已改名的文件", async () => {
+    const legacy = { ...records[0], file: "/files/export/旧影片.mp4", display_name: "海边日落.mp4" };
+    vi.mocked(api.listExports).mockResolvedValue(inventory([legacy]));
+    const { container } = render(<ExportedList projectId={5} />);
+    expect(await screen.findByText("海边日落.mp4")).toBeVisible();
+    expect(container.querySelector("video")).toHaveAttribute("src", "/files/export/2.mp4");
+    fireEvent.click(screen.getByRole("button", { name: "重命名" }));
+    expect(screen.getByRole("textbox")).toHaveValue("海边日落");
+  });
+
   // v5.30 P2-V30-TC-1：bitrate/vcodec 空字符串时回退显示"自动"
   it("P2-V30-TC-1: bitrate 空字符串时回退显示\"自动\"", async () => {
     (api.listExports as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(inventory([

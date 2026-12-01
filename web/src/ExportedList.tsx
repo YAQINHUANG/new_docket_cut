@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useState, useCallback, useRef, memo } from "react";
-import type { ExportDeletion, ExportDeleteTarget, ExportRecord } from "./api";
+import type { ExportDeletion, ExportRecord } from "./api";
 import { listExports, deleteExport, deleteAllExports, renameExport, exportFileURL } from "./api";
 import { formatError } from "./utils/formatError";
 const DELETION_LABEL: Record<ExportDeletion["outcome"], string> = {
@@ -14,6 +14,10 @@ function deletionLabel(result: ExportDeletion) {
   if (result.reason === "target_changed") return "目标已变化，未执行清理";
   if (result.reason === "active_export") return "导出仍在运行，记录已保留";
   return DELETION_LABEL[result.outcome];
+}
+
+function exportDisplayName(record: ExportRecord) {
+  return record.display_name || record.file.split("/").pop() || "";
 }
 
 /** v5.16: 导出 status → 中文短标签 */
@@ -55,7 +59,7 @@ function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackTo
   const [err, setErr] = useState("");
   const [deletions, setDeletions] = useState<ExportDeletion[]>([]);
   const [recent, setRecent] = useState<ExportDeletion[]>([]);
-  const [confirmation, setConfirmation] = useState<{ targets: ExportDeleteTarget[]; bulk: boolean } | null>(null);
+  const [confirmation, setConfirmation] = useState<{ records: ExportRecord[]; bulk: boolean } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const deletionInFlight = useRef(false);
   // v5.16: 行内展开 last_error 详情
@@ -95,12 +99,13 @@ function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackTo
 
   function requestConfirmation(records: ExportRecord[], bulk = false) {
     if (deletionInFlight.current) return;
-    setConfirmation({ targets: records.map(({ id, file }) => ({ id, file })), bulk });
+    setConfirmation({ records, bulk });
   }
 
   async function confirmDeletion() {
-    if (!confirmation?.targets.length || deletionInFlight.current) return;
-    const { targets, bulk } = confirmation;
+    if (!confirmation?.records.length || deletionInFlight.current) return;
+    const { records, bulk } = confirmation;
+    const targets = records.map(({ id, file }) => ({ id, file }));
     deletionInFlight.current = true;
     setDeleting(true);
     setConfirmation(null);
@@ -157,7 +162,7 @@ function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackTo
       {!readOnly && confirmation && (
         <section role="dialog" aria-label="确认永久删除成片">
           <p>确认清理以下成片。实际永久删除的文件及其记录不可撤销。</p>
-          <ul>{confirmation.targets.map(({ id, file }) => <li key={id}>#{id} {file.split("/").pop() || "无成片文件"}</li>)}</ul>
+          <ul>{confirmation.records.map((record) => <li key={record.id}>#{record.id} {exportDisplayName(record) || "无成片文件"}</li>)}</ul>
           <button type="button" onClick={() => void confirmDeletion()}>确认永久删除</button>
           <button type="button" onClick={() => setConfirmation(null)}>取消</button>
         </section>
@@ -168,6 +173,7 @@ function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackTo
         </ul>
       )}
       {items.map((e) => {
+        const displayName = exportDisplayName(e);
         const params = parseExportParams(e.params);
         const statusLabel = EXPORT_STATUS_LABEL[e.status] ?? e.status;
         const timeStr = (e.finished_at || e.created_at)?.replace("T", " ").replace("Z", "") ?? "";
@@ -193,6 +199,7 @@ function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackTo
           {/* v5.16 P0-3: #id · status · progress% · finished_at/created_at */}
           <div style={{ fontSize: 12, color: "var(--color-text-muted)", display: "flex", flexWrap: "wrap", gap: 8, marginTop: 2, alignItems: "center" }}>
             <span>#{e.id}</span>
+            {displayName && <span style={{ overflowWrap: "anywhere" }}>{displayName}</span>}
             <span data-testid={`export-status-${e.id}`}>{statusLabel}</span>
             {showPct && <span data-testid={`export-progress-${e.id}`}>{Math.round((e.progress ?? 0) * 100)}%</span>}
             {errShort && <span data-testid={`export-errcode-${e.id}`} style={{ color: "var(--color-error)" }}>{errShort}</span>}
@@ -208,8 +215,8 @@ function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackTo
                 {detailId === e.id ? "收起" : "详情"}
               </button>
             )}
-            {!readOnly && renamingId !== e.id && (
-              <button onClick={() => { setRenamingId(e.id); setRenameVal(e.file?.split("/").pop()?.replace(/\.mp4$/i, "") ?? ""); }} style={{ fontSize: 11 }}>重命名</button>
+            {!readOnly && e.status === "done" && e.file && renamingId !== e.id && (
+              <button onClick={() => { setRenamingId(e.id); setRenameVal(displayName.replace(/\.mp4$/i, "")); }} style={{ fontSize: 11 }}>重命名</button>
             )}
             {onBackToEdit && (
               <button onClick={() => onBackToEdit(projectId)} style={{ fontSize: 11, minHeight: 44 }} aria-label="回退编辑">回退编辑</button>
@@ -227,7 +234,7 @@ function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackTo
             </pre>
           )}
           {e.status === "done" && e.file && !["pending", "missing"].includes(outcomes.get(e.id)?.outcome ?? "") && (
-            <video src={exportFileURL(e.file)} controls style={{ width: "100%", marginTop: 4, background: "var(--color-bg)" }} />
+            <video src={exportFileURL(e.id)} controls style={{ width: "100%", marginTop: 4, background: "var(--color-bg)" }} />
           )}
         </div>
         );
