@@ -243,18 +243,12 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 	}
 	if removeErr != nil && !errors.Is(removeErr, errCleanupQuarantined) && target.File != "" && row.OutputFingerprint != "" {
 		// A share can refuse rename or unlink even though the registered
-		// file is readable. Only show its location after rechecking the
-		// same file and its fingerprint at the published name.
-		file, current, issue := openRegisteredExport(parent, row)
-		if file != nil {
-			file.Close()
-		}
-		if issue == "" && os.SameFile(info, current) {
+		// A share can cache a pre-rename timestamp after restoring a name.
+		// Verify the current named file using metadata from its open handle.
+		if matchesManualExportFile(parent, name, row.OutputFingerprint) {
 			return save("protected", "manual_cleanup_storage")
 		}
-		if issue == exportFileChanged || issue == "" {
-			return save("protected", exportFileChanged)
-		}
+		return save("protected", exportFileChanged)
 	}
 	switch err := removeErr; {
 	case errors.Is(err, errCleanupQuarantined):
@@ -280,6 +274,20 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 	}
 	s.mu.Unlock()
 	return exportDeletionResult(result, "deleted", "")
+}
+
+func matchesManualExportFile(root *os.Root, name, fingerprint string) bool {
+	file, _, err := openRegularFileInRoot(root, name)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	before, err := file.Stat()
+	if err != nil || !matchesQuickFingerprint(file, before, fingerprint) {
+		return false
+	}
+	current, err := root.Lstat(name)
+	return err == nil && os.SameFile(before, current) && before.Size() == current.Size() && before.ModTime().Equal(current.ModTime())
 }
 
 func exportDeletionResult(result store.ExportDeletion, outcome, reason string) store.ExportDeletion {
