@@ -67,6 +67,13 @@ ffmpeg -v error -y -f lavfi -i 'testsrc2=size=320x240:rate=30:duration=4' \
 # The app runs as a different uid in the container, and only reads this fixture.
 chmod 755 "$DOCKET_MEDIA_DIR"
 chmod 644 "$DOCKET_MEDIA_DIR/rc1-source.mp4"
+# Earlier images held this file as root. Reopening it as app must keep the
+# same lock so the backup and the upgraded image coordinate.
+docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
+    --volume "$DOCKET_DATA_DIR:/smoke-data" "$DOCKET_IMAGE" -ec '
+        touch /smoke-data/.docket-write.lock
+        chmod 0644 /smoke-data/.docket-write.lock
+    '
 
 ./scripts/compose.sh up -d --no-build
 wait_app
