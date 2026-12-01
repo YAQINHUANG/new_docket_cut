@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -1631,6 +1632,11 @@ func TestCopyExportSourceReaderClosesBlockedReaderOnCancelChannel(t *testing.T) 
 
 // TestExportFallsBackToProxyWhenSourceContentChanged 验证原始源内容变更后导出不再读取错源。
 func TestExportFallsBackToProxyWhenSourceContentChanged(t *testing.T) {
+	for _, bin := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skipf("%s is required for the end-to-end export regression: %v", bin, err)
+		}
+	}
 	tmp := t.TempDir()
 	st, err := store.Open(":memory:")
 	if err != nil {
@@ -1644,13 +1650,10 @@ func TestExportFallsBackToProxyWhenSourceContentChanged(t *testing.T) {
 	var probedPath atomic.Value
 	deps := Deps{
 		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
-		SessionLocker: session.New(), DataDir: tmp, MediaRoots: []string{tmp}, FFmpegBin: "ffmpeg-noop",
+		SessionLocker: session.New(), DataDir: tmp, MediaRoots: []string{tmp}, FFmpegBin: "ffmpeg", FFprobe: "ffprobe",
 		ProbeFn: func(ctx context.Context, ffprobe, in string) (media.Meta, error) {
 			probedPath.Store(in)
-			return media.Meta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10}, nil
-		},
-		RunExportFn: func(ctx context.Context, pid, eid int64, args []string, totalSec float64, cancelCh chan struct{}) error {
-			return nil
+			return media.Probe(ctx, ffprobe, in)
 		},
 	}
 	server, handler := NewWithServer(deps)
@@ -1700,16 +1703,16 @@ func TestExportFallsBackToProxyWhenSourceContentChanged(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(proxyPath), 0o755); err != nil {
 		t.Fatalf("create proxy dir: %v", err)
 	}
-	if err := os.WriteFile(proxyPath, []byte("proxy source"), 0o644); err != nil {
-		t.Fatalf("write proxy: %v", err)
-	}
+	s3FFmpeg(t, "-f", "lavfi", "-i", "color=c=red:s=160x90:r=30:d=2", "-f", "lavfi", "-i", "sine=f=528:d=2",
+		"-c:v", "libx264", "-threads:v", "1", "-pix_fmt", "yuv420p", "-c:a", "aac", proxyPath)
+	originalHasAudio := false
 	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{
 		ContentHash: contentHash, Codec: "h264", Width: 1920, Height: 1080, Fps: 30,
-		DurationSec: 10, Status: "ready", Proxy720: proxyPath,
+		DurationSec: 2, Status: "ready", Proxy720: proxyPath, HasAudio: &originalHasAudio,
 	}); err != nil {
 		t.Fatalf("seed source: %v", err)
 	}
-	if _, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 300, 30); err != nil {
+	if _, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 30, 30); err != nil {
 		t.Fatalf("append clip: %v", err)
 	}
 	if err := os.WriteFile(rawPath, []byte("replacement source"), 0o644); err != nil {
@@ -1720,10 +1723,30 @@ func TestExportFallsBackToProxyWhenSourceContentChanged(t *testing.T) {
 		resp.Body.Close()
 		t.Fatalf("export want 202 got %d", resp.StatusCode)
 	}
+	var accepted struct {
+		ExportID int64 `json:"export_id"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&accepted); err != nil || accepted.ExportID <= 0 {
+		resp.Body.Close()
+		t.Fatalf("read export receipt: %+v (%v)", accepted, err)
+	}
 	resp.Body.Close()
+	if !server.WaitBackgroundTimeout(15 * time.Second) {
+		t.Fatal("proxy export did not reach a terminal state")
+	}
 	if got := probedPath.Load(); got == nil || got.(string) != proxyPath {
 		t.Fatalf("export probe path = %v, want proxy %q", got, proxyPath)
 	}
+	row, err := st.GetExport(accepted.ExportID)
+	if err != nil || row == nil || row.Status != "done" || row.File == "" {
+		t.Fatalf("proxy export did not finish successfully: %+v (%v)", row, err)
+	}
+	output := filepath.Join(tmp, "export", filepath.Base(row.File))
+	meta, err := media.Probe(t.Context(), "ffprobe", output)
+	if err != nil || meta.FrameCount != 30 || !meta.HasAudio || s3RMS(t, output, "0", "0.8") < 500 {
+		t.Fatalf("expected proxy video and audible audio in completed export: %+v (%v)", meta, err)
+	}
+	s3AssertColor(t, s3RGB(t, output, "0.5"), 50, 50, "red")
 }
 
 // TestExportContentHashRunsAfterAccepted 验证导出完整 hash 在 HTTP 202 之后执行。
