@@ -2,6 +2,7 @@ package api
 
 import (
 	"crypto/rand"
+	"errors"
 	"os"
 )
 
@@ -31,6 +32,15 @@ func CheckDataDirectory(path string) DataDirectoryStatus {
 	defer probe.Close()
 	status := probeDataPublication(probe)
 	if !status.Publication {
+		return status
+	}
+	// Both pipelines need to open this lock for writing. A lock held by a
+	// running task is normal, so check the handle without acquiring it.
+	lock, err := openStagingLock(root, os.O_RDWR)
+	if err == nil {
+		lock.Close()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		status.Publication = false
 		return status
 	}
 	// Upgrades can already have shared directories with different permissions

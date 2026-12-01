@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -178,5 +179,36 @@ func TestCheckDataDirectoryLeavesNoProbeFile(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(data); err != nil || len(entries) != 0 {
 		t.Fatalf("startup check left probe files: %v (%v)", entries, err)
+	}
+}
+
+func TestDataDirectoryDetectsReadOnlyStagingLock(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("requires a non-root app account to enforce permissions")
+	}
+	data := t.TempDir()
+	path := filepath.Join(data, stagingLockFileName)
+	if err := os.WriteFile(path, nil, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if release, err := acquireStagingProcessLock(context.Background(), data); !errors.Is(err, os.ErrPermission) {
+		if release != nil {
+			release()
+		}
+		t.Fatalf("expected the read-only lock to prevent work: %v", err)
+	}
+	if status := CheckDataDirectory(data); !status.Writable || status.Publication || status.UploadPublication || status.ExportPublication {
+		t.Errorf("a read-only staging lock prevents both upload and export: %+v", status)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	release, err := acquireStagingProcessLock(context.Background(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if status := CheckDataDirectory(data); !status.Publication || !status.UploadPublication || !status.ExportPublication {
+		t.Errorf("a busy but writable lock must pass: %+v", status)
 	}
 }

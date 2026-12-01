@@ -50,7 +50,12 @@ func waitStagingProcessLock(ctx context.Context, dataDir string) (func(), error)
 	if err != nil {
 		return nil, fmt.Errorf("resolve staging lock directory symlink: %w", err)
 	}
-	file, err := os.OpenFile(filepath.Join(lockDir, stagingLockFileName), os.O_CREATE|os.O_RDWR, 0o600)
+	root, err := os.OpenRoot(lockDir)
+	if err != nil {
+		return nil, fmt.Errorf("open staging lock directory: %w", err)
+	}
+	defer root.Close()
+	file, err := openStagingLock(root, os.O_CREATE|os.O_RDWR)
 	if err != nil {
 		return nil, fmt.Errorf("open staging lock: %w", err)
 	}
@@ -65,4 +70,26 @@ func waitStagingProcessLock(ctx context.Context, dataDir string) (func(), error)
 			_ = file.Close()
 		})
 	}, nil
+}
+
+func openStagingLock(root *os.Root, flags int) (*os.File, error) {
+	before, err := root.Lstat(stagingLockFileName)
+	if err != nil && (!errors.Is(err, os.ErrNotExist) || flags&os.O_CREATE == 0) {
+		return nil, err
+	}
+	if before != nil && !before.Mode().IsRegular() {
+		return nil, errCleanupIdentity
+	}
+	file, err := root.OpenFile(stagingLockFileName, flags, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	opened, openErr := file.Stat()
+	current, statErr := root.Lstat(stagingLockFileName)
+	if openErr != nil || statErr != nil || !current.Mode().IsRegular() ||
+		!os.SameFile(opened, current) || before != nil && !os.SameFile(before, opened) {
+		file.Close()
+		return nil, errCleanupIdentity
+	}
+	return file, nil
 }
