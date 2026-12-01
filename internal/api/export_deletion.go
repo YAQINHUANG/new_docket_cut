@@ -269,5 +269,15 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 
 func exportDeletionResult(result store.ExportDeletion, outcome, reason string) store.ExportDeletion {
 	result.Outcome, result.Reason = outcome, reason
+	result.RelativePath = ""
+	if reason == "manual_cleanup_storage" {
+		file := result.File
+		if file == "" {
+			file = exportPlaybackURL(result.ExportID)
+		}
+		if name, ok := exportStoredFilename(file); ok {
+			result.RelativePath = "export/" + name
+		}
+	}
 	return result
 }

@@ -215,7 +215,11 @@ func removeStaleStagingEntry(root *os.Root, name, kind string, info os.FileInfo,
 		result.Protected++
 		return
 	}
-	if err := removeConfirmedCleanupEntry(root, name, info); err != nil {
+	remove := removeConfirmedCleanupEntry
+	if info.IsDir() {
+		remove = removeOwnedStagingDirectory
+	}
+	if err := remove(root, name, info); err != nil {
 		log.Printf("staging_cleanup_kept kind=%s name=%s err=%v", kind, name, err)
 		if errors.Is(err, errCleanupQuarantined) {
 			result.Pending++

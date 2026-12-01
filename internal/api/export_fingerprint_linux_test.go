@@ -83,7 +83,7 @@ func TestExportFingerprintIsSufficientWithoutXattrs(t *testing.T) {
 			wantHTTP, wantDeletion := http.StatusOK, "deleted"
 			if scenario.storageType != 0 {
 				s.removeExportForDeletion = func(*os.Root, string, os.FileInfo) error {
-					return cleanupFilesystemCapability(scenario.storageType)
+					return cleanupFilesystemCapability(scenario.storageType, false)
 				}
 				wantDeletion = "protected"
 			}
@@ -103,7 +103,7 @@ func TestExportFingerprintIsSufficientWithoutXattrs(t *testing.T) {
 				t.Fatalf("deletion = %d %s, want %s", code, body, wantDeletion)
 			}
 			if scenario.storageType != 0 {
-				if deletion.Results[0].Reason != "manual_cleanup_storage" {
+				if deletion.Results[0].Reason != "manual_cleanup_storage" || deletion.Results[0].RelativePath != "export/"+filepath.Base(path) {
 					t.Fatalf("unsupported storage must explain manual cleanup: %s", body)
 				}
 				if code, _ := historyRequest(t, client, http.MethodGet, srv.URL+exportPlaybackURL(row.ID), ""); code != http.StatusOK {

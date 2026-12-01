@@ -4044,6 +4044,9 @@ func (s *server) listExportsHandler(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("list export deletions", err)})
 		return
 	}
+	for i, deletion := range deletions {
+		deletions[i] = exportDeletionResult(deletion, deletion.Outcome, deletion.Reason)
+	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{"exports": items, "deletions": deletions})
 }

@@ -423,6 +423,9 @@ func TestImportTaskRegistryCancelsAndWaits(t *testing.T) {
 
 func TestImportDeadlineReleasesSnapshotWhileArtifactGateIsBusy(t *testing.T) {
 	data := canonicalTransferTempDir(t)
+	if err := os.Chmod(data, 0o775); err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(data, "input.mp4")
 	s1Write(t, path, "synthetic import for snapshot")
 	probed := make(chan struct{}, 1)
@@ -479,7 +482,10 @@ func TestImportDeadlineReleasesSnapshotWhileArtifactGateIsBusy(t *testing.T) {
 	if current, err := st.GetSource(src.ID); err != nil || current.Status != "failed" {
 		t.Errorf("expired import was not marked failed while lock remained held: %+v (%v)", current, err)
 	}
-	assertPhysicalCleanup(t, filepath.Dir(snapshot))
+	if _, err := os.Lstat(snapshot); !os.IsNotExist(err) {
+		t.Errorf("expired import retained its snapshot: %v", err)
+	}
+	assertStagingContents(t, path, "synthetic import for snapshot")
 	select {
 	case <-probed:
 		t.Error("expired task started a probe")

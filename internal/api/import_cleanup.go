@@ -132,7 +132,7 @@ func (stage *ownedStagingDir) remove() error {
 			}
 		}
 	}
-	return removeConfirmedCleanupEntry(parent, name, info)
+	return removeOwnedStagingDirectory(parent, name, info)
 }
 
 func (task *importTask) reserveArtifact(path string, directory bool) error {
@@ -234,6 +234,9 @@ func (s *server) publishOwnedImportArtifact(task *importTask, source, destinatio
 		return moveImportArtifactAt(from, source, to, name, expected.IsDir())
 	}
 	err = move(stage, expected)
+	if expected.IsDir() && exclusiveRenameUnavailable(err) {
+		return task.publishImportStripWithExclusiveCreate(parent, name, destination, source, expected)
+	}
 	copied := shouldFallbackToCopy(err)
 	if copied {
 		// 先在目标卷复制完整产物，再用同卷的排他移动发布。
@@ -253,7 +256,9 @@ func (s *server) publishOwnedImportArtifact(task *importTask, source, destinatio
 		if err != nil || !os.SameFile(copyStage.entries[source].info, expected) {
 			return errors.Join(errCleanupIdentity, err)
 		}
-		if err := move(copyStage, expected); err != nil {
+		if err := move(copyStage, expected); expected.IsDir() && exclusiveRenameUnavailable(err) {
+			return task.publishImportStripWithExclusiveCreate(parent, name, destination, source, stage.entries[source].info)
+		} else if err != nil {
 			return err
 		}
 	} else if err != nil {
@@ -273,6 +278,40 @@ func (s *server) publishOwnedImportArtifact(task *importTask, source, destinatio
 	return nil
 }
 
+func (task *importTask) publishImportStripWithExclusiveCreate(parent *os.Root, name, destination, source string, expected os.FileInfo) error {
+	// Only the database publishes task-specific paths to readers. Populate the
+	// exclusively created private directory and sync it before committing it.
+	if err := parent.Mkdir(name, 0o700); err != nil {
+		return err
+	}
+	frames, err := openTransferComponent(parent, name, false)
+	if err != nil {
+		return err
+	}
+	defer frames.Close()
+	info, err := frames.Lstat(".")
+	if err != nil {
+		return err
+	}
+	recordStagingOwnerAt(parent, name, "import-artifact/strip", name, info)
+	if err := copyImportStrip(task.ctx, task.stage.root, source, expected, frames, info); err != nil {
+		current, statErr := frames.Lstat(".")
+		if statErr != nil || !os.SameFile(info, current) {
+			return errors.Join(err, errCleanupIdentity, statErr)
+		}
+		return errors.Join(err, removeOwnedStagingDirectory(parent, name, current))
+	}
+	created, err := parent.Lstat(name)
+	if err != nil || !os.SameFile(info, created) {
+		return errors.Join(errCleanupIdentity, err)
+	}
+	if task.publishedArtifacts == nil {
+		task.publishedArtifacts = make(map[string]os.FileInfo)
+	}
+	task.publishedArtifacts[destination] = created
+	return syncTransferDir(parent, ".")
+}
+
 func copyImportArtifact(ctx context.Context, name string, source *os.Root, target *ownedStagingDir, expected os.FileInfo) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -283,6 +322,15 @@ func copyImportArtifact(ctx context.Context, name string, source *os.Root, targe
 	if !expected.IsDir() {
 		return copyImportArtifactFile(ctx, source, name, target.entries[name].handle, expected)
 	}
+	targetFrames, err := openTransferComponent(target.root, name, false)
+	if err != nil {
+		return err
+	}
+	defer targetFrames.Close()
+	return copyImportStrip(ctx, source, name, expected, targetFrames, target.entries[name].info)
+}
+
+func copyImportStrip(ctx context.Context, source *os.Root, name string, expected os.FileInfo, targetFrames *os.Root, targetInfo os.FileInfo) error {
 	sourceFrames, err := openTransferComponent(source, name, false)
 	if err != nil {
 		return err
@@ -291,12 +339,7 @@ func copyImportArtifact(ctx context.Context, name string, source *os.Root, targe
 	if actual, err := sourceFrames.Lstat("."); err != nil || !os.SameFile(expected, actual) {
 		return errCleanupIdentity
 	}
-	targetFrames, err := openTransferComponent(target.root, name, false)
-	if err != nil {
-		return err
-	}
-	defer targetFrames.Close()
-	if actual, err := targetFrames.Lstat("."); err != nil || !os.SameFile(target.entries[name].info, actual) {
+	if actual, err := targetFrames.Lstat("."); err != nil || !os.SameFile(targetInfo, actual) {
 		return errCleanupIdentity
 	}
 	frames, err := fs.ReadDir(sourceFrames.FS(), ".")

@@ -36,7 +36,7 @@ func cleanupParentCapability(dir *os.File) error {
 	return cleanupDirCapability(dir, false)
 }
 
-func cleanupDirCapability(dir *os.File, fingerprintedExport bool) error {
+func cleanupDirCapability(dir *os.File, verifiedEntry bool) error {
 	info, err := dir.Stat()
 	if err != nil || !info.IsDir() {
 		return errCleanupUnsupported
@@ -45,10 +45,10 @@ func cleanupDirCapability(dir *os.File, fingerprintedExport bool) error {
 	if err := unix.Fstatfs(int(dir.Fd()), &fs); err != nil {
 		return err
 	}
-	if err := cleanupFilesystemCapability(int64(fs.Type)); err != nil {
+	if err := cleanupFilesystemCapability(int64(fs.Type), verifiedEntry); err != nil {
 		return err
 	}
-	if fingerprintedExport {
+	if verifiedEntry {
 		// 父目录可由其他账号所有。实际移入操作由内核检查组权限，隔离目录仍要求本进程独占。
 		perm := info.Mode().Perm()
 		if perm&0o002 != 0 || (!ownedCleanupDir(info) && perm&0o030 != 0o030) {
@@ -60,14 +60,18 @@ func cleanupDirCapability(dir *os.File, fingerprintedExport bool) error {
 	return nil
 }
 
-func cleanupFilesystemCapability(fsType int64) error {
-	// Only filesystems with local Unix permissions and atomic no-replace rename can use the private directory.
+func cleanupFilesystemCapability(fsType int64, verifiedEntry bool) error {
 	switch fsType {
 	case unix.EXT4_SUPER_MAGIC, unix.XFS_SUPER_MAGIC, unix.BTRFS_SUPER_MAGIC, unix.TMPFS_MAGIC, unix.OVERLAYFS_SUPER_MAGIC:
 		return nil
-	default:
-		return errCleanupStorage
+	case unix.NFS_SUPER_MAGIC, unix.CIFS_SUPER_MAGIC, unix.SMB2_SUPER_MAGIC, unix.EXFAT_SUPER_MAGIC:
+		// Registered exports and owned staging also test the actual permissions
+		// and file identity inside a private directory on the same mount.
+		if verifiedEntry {
+			return nil
+		}
 	}
+	return errCleanupStorage
 }
 
 func removeConfirmedCleanupEntry(parent *os.Root, name string, expected os.FileInfo) error {
@@ -75,13 +79,23 @@ func removeConfirmedCleanupEntry(parent *os.Root, name string, expected os.FileI
 }
 
 func removeCleanupEntry(parent *os.Root, name string, expected os.FileInfo, exportFingerprint string) error {
+	return isolateAndRemoveCleanupEntry(parent, name, expected, exportFingerprint, exportFingerprint != "" && expected.Mode().IsRegular())
+}
+
+func removeOwnedStagingDirectory(parent *os.Root, name string, expected os.FileInfo) error {
+	if !expected.IsDir() || !controlledCleanupDir(expected) || expected.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+		return errCleanupIdentity
+	}
+	return isolateAndRemoveCleanupEntry(parent, name, expected, "", true)
+}
+
+func isolateAndRemoveCleanupEntry(parent *os.Root, name string, expected os.FileInfo, exportFingerprint string, verifiedEntry bool) error {
 	dir, err := parent.Open(".")
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
-	// 指纹已登记的普通成片可以来自组可写目录，移入私有目录后还会再次核对内容。
-	if err := cleanupDirCapability(dir, exportFingerprint != "" && expected.Mode().IsRegular()); err != nil {
+	if err := cleanupDirCapability(dir, verifiedEntry); err != nil {
 		return err
 	}
 	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -126,9 +140,8 @@ func removeCleanupEntry(parent *os.Root, name string, expected os.FileInfo, expo
 	}
 	defer vaultDir.Close()
 	vaultInfo, err := vaultDir.Stat()
-	if err != nil || !controlledCleanupDir(vaultInfo) || vaultInfo.Mode().Perm() != 0o700 ||
-		vaultInfo.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
-		return errCleanupUnsupported
+	if err != nil {
+		return err
 	}
 	defer func() {
 		// 非空隔离目录必须保留供人工恢复。这里始终只移除已确认的空目录。
@@ -136,18 +149,27 @@ func removeCleanupEntry(parent *os.Root, name string, expected os.FileInfo, expo
 			_ = parent.Remove(vaultName)
 		}
 	}()
+	if !controlledCleanupDir(vaultInfo) || vaultInfo.Mode().Perm() != 0o700 ||
+		vaultInfo.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+		return errCleanupStorage
+	}
 
 	// 原子移入已打开的私有目录后核对真正移入的对象，再决定是否删除。
 	payload := name
-	if err := renameTransferDirectory(dir, name, vaultDir, payload); err != nil {
-		if errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EOPNOTSUPP) || errors.Is(err, unix.EXDEV) ||
-			errors.Is(err, unix.EBUSY) || errors.Is(err, unix.EINVAL) {
+	err = renameTransferDirectory(dir, name, vaultDir, payload)
+	if verifiedEntry && exclusiveRenameUnavailable(err) {
+		// The new 0700 vault is empty and owned by this process. Ordinary
+		// rename cannot overwrite anyone else's file in this destination.
+		err = unix.Renameat(int(dir.Fd()), name, int(vaultDir.Fd()), payload)
+	}
+	if err != nil {
+		if exclusiveRenameUnavailable(err) || errors.Is(err, unix.EXDEV) || errors.Is(err, unix.EBUSY) {
 			return errors.Join(errCleanupUnsupported, err)
 		}
 		return err
 	}
 	restore := func(cause error) error {
-		if err := renameTransferDirectory(vaultDir, payload, dir, name); err != nil {
+		if err := moveImportArtifactAt(vaultDir, payload, dir, name, actual.IsDir()); err != nil {
 			return errors.Join(cause, errCleanupQuarantined, fmt.Errorf("retained at %s/%s: %w", vaultName, payload, err))
 		}
 		return cause

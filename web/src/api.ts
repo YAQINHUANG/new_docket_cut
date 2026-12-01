@@ -492,6 +492,7 @@ export type ExportDeletion = {
   export_id: number;
   outcome: "deleted" | "protected" | "missing" | "pending" | "failed";
   reason?: string;
+  relative_path?: string;
 };
 export type ExportDeletionResponse = { results: ExportDeletion[] };
 export type ExportInventory = { exports: ExportRecord[]; deletions: ExportDeletion[] };
@@ -1085,7 +1086,7 @@ export type HealthStatus = {
   encoder?: string;
   encoder_4k?: string;
   proxy_encoder?: string;
-  data_directory?: { writable: boolean; xattrs: boolean };
+  data_directory?: { writable: boolean; publication?: boolean; xattrs: boolean };
 };
 
 export const health = (signal?: AbortSignal): Promise<HealthStatus> =>

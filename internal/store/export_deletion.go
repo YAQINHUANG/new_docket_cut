@@ -8,12 +8,13 @@ import (
 // ExportDeletion is the most recent confirmed deletion outcome for a record.
 // Pending is saved before touching the file. An absent file alone cannot promote it to deleted.
 type ExportDeletion struct {
-	ExportID  int64  `json:"export_id"`
-	ProjectID int64  `json:"-"`
-	File      string `json:"-"`
-	Identity  string `json:"-"`
-	Outcome   string `json:"outcome"`
-	Reason    string `json:"reason,omitempty"`
+	ExportID     int64  `json:"export_id"`
+	ProjectID    int64  `json:"-"`
+	File         string `json:"-"`
+	Identity     string `json:"-"`
+	Outcome      string `json:"outcome"`
+	Reason       string `json:"reason,omitempty"`
+	RelativePath string `json:"relative_path,omitempty"`
 }
 
 const exportDeletionSchema = `CREATE TABLE IF NOT EXISTS export_deletions(

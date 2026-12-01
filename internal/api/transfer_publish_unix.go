@@ -30,8 +30,3 @@ func publishTransferAt(src *os.File, from string, dst *os.File, to string, direc
 	}
 	return unix.Linkat(int(src.Fd()), from, int(dst.Fd()), to, 0)
 }
-
-// 导入发布移动本任务的产物，拒绝覆盖已存在的对象。
-func moveImportArtifactAt(src *os.File, from string, dst *os.File, to string, _ bool) error {
-	return renameTransferDirectory(src, from, dst, to)
-}

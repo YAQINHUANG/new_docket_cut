@@ -116,13 +116,14 @@ describe("ExportedList", () => {
   });
 
   it("存储不支持应用内安全删除时提示在文件管理中手工清理", async () => {
-    const result = { export_id: 2, outcome: "protected" as const, reason: "manual_cleanup_storage" };
+    const result = { export_id: 2, outcome: "protected" as const, reason: "manual_cleanup_storage", relative_path: "export/旧版成片 12:30.mp4" };
     vi.mocked(api.listExports).mockResolvedValueOnce(inventory(records)).mockResolvedValue(inventory(records, [result]));
     vi.mocked(api.deleteExport).mockResolvedValueOnce({ results: [result] });
     render(<ExportedList projectId={5} />);
     fireEvent.click(await screen.findByRole("button", { name: "删除成片 #2" }));
     confirm();
     expect(await screen.findByText(/请在 NAS 文件管理中核对后手工清理/)).toBeVisible();
+    expect(screen.getByText(/export\/旧版成片 12:30\.mp4/)).toBeVisible();
     expect(screen.getByRole("button", { name: "删除成片 #2" })).toBeVisible();
   });
 

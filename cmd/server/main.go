@@ -33,7 +33,7 @@ func main() {
 		log.Fatalf("data dir: %v", err)
 	}
 	dataDirectory := api.CheckDataDirectory(cfg.Server.DataDir)
-	log.Printf("data directory check writable=%t xattrs=%t", dataDirectory.Writable, dataDirectory.Xattrs)
+	log.Printf("data directory check writable=%t publication=%t xattrs=%t", dataDirectory.Writable, dataDirectory.Publication, dataDirectory.Xattrs)
 	// 启动期只清理服务自身遗留的 staging 临时目录；用户源文件、导出成品和媒体根目录不在范围内。
 	if stagingResult, stagingErr := api.CleanupStaleStaging(cfg.Server.DataDir, api.DefaultStagingCleanupAge); stagingErr != nil {
 		log.Printf("warning: cleanup stale staging failed: %v", stagingErr)

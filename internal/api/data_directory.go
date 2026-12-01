@@ -6,8 +6,9 @@ import (
 )
 
 type DataDirectoryStatus struct {
-	Writable bool `json:"writable"`
-	Xattrs   bool `json:"xattrs"`
+	Writable    bool `json:"writable"`
+	Publication bool `json:"publication"`
+	Xattrs      bool `json:"xattrs"`
 }
 
 func CheckDataDirectory(path string) DataDirectoryStatus {
@@ -17,15 +18,32 @@ func CheckDataDirectory(path string) DataDirectoryStatus {
 	}
 	defer root.Close()
 	name := ".docket-check-" + rand.Text()
-	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
+	if err := root.Mkdir(name, 0o700); err != nil {
 		return DataDirectoryStatus{}
 	}
 	defer root.Remove(name)
+	probe, err := openTransferComponent(root, name, false)
+	if err != nil {
+		return DataDirectoryStatus{}
+	}
+	defer probe.Close()
+	file, err := probe.OpenFile("input", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return DataDirectoryStatus{}
+	}
+	defer probe.Remove("input")
+	defer probe.Remove("published")
 	defer file.Close()
 	if _, err := file.Write([]byte{0}); err != nil || file.Sync() != nil {
 		return DataDirectoryStatus{}
 	}
 	info, err := file.Stat()
-	return DataDirectoryStatus{Writable: true, Xattrs: err == nil && writeStagingOwnerAt(root, name, "data-check", name, info) == nil}
+	status := DataDirectoryStatus{Writable: true, Xattrs: err == nil && writeStagingOwnerAt(probe, "input", "data-check", name, info) == nil}
+	dir, err := probe.Open(".")
+	if err != nil {
+		return status
+	}
+	defer dir.Close()
+	status.Publication = moveImportArtifactAt(dir, "input", dir, "published", false) == nil && flushTransferDirectory(dir) == nil
+	return status
 }

@@ -68,6 +68,9 @@ export function EncoderStatus() {
       {status?.data_directory ? (
         <dl style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "4px 12px", margin: 0, fontSize: 13 }}>
           <dt>写入</dt><dd style={{ margin: 0 }}>{status.data_directory.writable ? "可写" : "不可写"}</dd>
+          {status.data_directory.publication !== undefined && <>
+            <dt>保存成片和素材</dt><dd style={{ margin: 0 }}>{status.data_directory.publication ? "可用" : "不可用，请核对数据目录"}</dd>
+          </>}
           <dt>文件标记（扩展属性）</dt><dd style={{ margin: 0 }}>{status.data_directory.xattrs ? "支持" : "不支持"}</dd>
         </dl>
       ) : <p>{status ? "暂无法读取" : "正在读取…"}</p>}

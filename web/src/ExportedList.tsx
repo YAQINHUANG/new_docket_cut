@@ -18,7 +18,10 @@ const FILE_ISSUE_LABEL: Record<NonNullable<ExportRecord["file_issue"]>, string> 
 function deletionLabel(result: ExportDeletion) {
   if (result.reason === "target_changed") return "目标已变化，未执行清理";
   if (result.reason === "active_export") return "导出仍在运行，记录已保留";
-  if (result.reason === "manual_cleanup_storage") return "此存储上的成片请在 NAS 文件管理中核对后手工清理。文件和记录已保留。";
+  if (result.reason === "manual_cleanup_storage") {
+    const location = result.relative_path ? `数据目录中的 ${result.relative_path}。` : "";
+    return `此存储上的成片请在 NAS 文件管理中核对后手工清理。${location}文件和记录已保留。`;
+  }
   if (result.reason === "file_changed" || result.reason === "ownership_unverified") return FILE_ISSUE_LABEL[result.reason];
   return DELETION_LABEL[result.outcome];
 }

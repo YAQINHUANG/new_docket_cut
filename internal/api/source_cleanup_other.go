@@ -14,6 +14,10 @@ func removeConfirmedCleanupEntry(*os.Root, string, os.FileInfo) error {
 	return errCleanupUnsupported
 }
 
+func removeOwnedStagingDirectory(*os.Root, string, os.FileInfo) error {
+	return errCleanupUnsupported
+}
+
 func removeCleanupEntry(*os.Root, string, os.FileInfo, string) error {
 	return errCleanupUnsupported
 }
