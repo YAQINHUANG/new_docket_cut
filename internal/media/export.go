@@ -25,6 +25,7 @@ type ExportKeyframe struct {
 type ExportClipV2 struct {
 	SrcPath       string
 	SrcW, SrcH    int
+	Color         VideoColor
 	InSec, OutSec float64
 	TX, TY        float64
 	Scale         float64
@@ -87,6 +88,10 @@ func (clip ExportClipV2) writeVideoInput(fc *strings.Builder, input, fps int, fr
 		return
 	}
 	fmt.Fprintf(fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS", input, trimNum(clip.InSec), trimNum(clip.OutSec))
+	if filters := clip.Color.sdrFilters(); filters != "" {
+		fc.WriteByte(',')
+		fc.WriteString(filters)
+	}
 	clip.writeVideoTiming(fc, fps, frames)
 }
 
@@ -175,6 +180,11 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 	// v4.4 P1-1: -nostats 抑制每秒统计行输出，避免 stderr strings.Builder 积累 3.6-15MB
 	args := []string{"-y", "-hide_banner", "-nostats"}
 	boundedThreads := slices.ContainsFunc(clips, func(clip ExportClipV2) bool { return clip.reversePrepared })
+	managedColor := slices.ContainsFunc(clips, func(clip ExportClipV2) bool { return clip.Color != ColorUnspecified })
+	var scaleColor string
+	if managedColor {
+		scaleColor = ":out_color_matrix=bt709:out_range=tv"
+	}
 	if boundedThreads {
 		args = append(args, "-filter_complex_threads", "2")
 	}
@@ -218,8 +228,8 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 			// scale 移到 reverse 之前：reverse 滤镜会缓冲整段片段到内存，
 			// 先 scale 到输出分辨率可避免 4K 源倒放时 OOM（4K 41s ≈ 15GB）
 			bgW, bgH := int(math.Ceil(float64(o.OutW)*0.55))*2, int(math.Ceil(float64(o.OutH)*0.55))*2
-			fmt.Fprintf(&fc, ",scale=%d:%d:force_original_aspect_ratio=increase:force_divisible_by=2,crop=%d:%d",
-				bgW, bgH, o.OutW, o.OutH)
+			fmt.Fprintf(&fc, ",scale=%d:%d:force_original_aspect_ratio=increase:force_divisible_by=2%s,crop=%d:%d",
+				bgW, bgH, scaleColor, o.OutW, o.OutH)
 			// 倒放：模糊背景也需 reverse，与前景保持一致 (L-15 H-3 修复)
 			if c.Reverse && !c.reversePrepared {
 				fc.WriteString(",reverse")
@@ -238,7 +248,7 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		}
 		// scale 移到 reverse 之前：reverse 滤镜会缓冲整段片段到内存，
 		// 先 scale 到输出分辨率可避免 4K 源倒放时 OOM（4K 41s ≈ 15GB）
-		fmt.Fprintf(&fc, ",scale=%d:%d", sw, sh)
+		fmt.Fprintf(&fc, ",scale=%d:%d%s", sw, sh, scaleColor)
 		// 倒放：reverse 滤镜需要整段片段载入内存 (L-15)
 		if c.Reverse && !c.reversePrepared {
 			fc.WriteString(",reverse")
@@ -345,6 +355,9 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 	}
 	if o.VCodec == "hevc_qsv" || o.VCodec == "libx265" {
 		args = append(args, "-tag:v", "hvc1")
+	}
+	if managedColor {
+		args = append(args, "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709")
 	}
 	args = append(args,
 		"-filter_complex", fc.String(),

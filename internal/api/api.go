@@ -2574,7 +2574,6 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 		return
 	}
 	// hdr detection from probe meta
-	hdr := meta.IsHDR
 	fps := meta.Fps
 	if fps <= 0 {
 		fps = float64(s.d.FPS)
@@ -2584,7 +2583,7 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 		markFailed("proxy720", "failed")
 		return false
 	}
-	if err := media.Run(ctx, s.d.FFmpegBin, media.ProxyVariantArgs(path, proxy720, 720, fps, hdr, s.d.Encoders.Proxy)); err != nil {
+	if err := media.Run(ctx, s.d.FFmpegBin, media.ColorProxyVariantArgs(path, proxy720, 720, fps, meta.SourceColor(), s.d.Encoders.Proxy)); err != nil {
 		markFailed("proxy720", "failed")
 		return
 	}
@@ -3108,6 +3107,7 @@ type exportSourceProbe struct {
 	width, height int
 	rotation      int
 	hasAudio      bool
+	color         media.VideoColor
 }
 
 func (s *server) probeExportSource(ctx context.Context, src *store.Source, path string, usingProxy bool) (exportSourceProbe, error) {
@@ -3115,9 +3115,6 @@ func (s *server) probeExportSource(ctx context.Context, src *store.Source, path 
 	knownAudio := !usingProxy && src.HasAudio != nil
 	if knownAudio {
 		r.hasAudio = *src.HasAudio
-		if r.width > 0 && r.height > 0 {
-			return r, nil
-		}
 	}
 	probeFn := s.d.ProbeFn
 	if probeFn == nil {
@@ -3136,8 +3133,15 @@ func (s *server) probeExportSource(ctx context.Context, src *store.Source, path 
 		if !knownAudio {
 			return r, errExportAudioUnknown
 		}
+		if r.width > 0 && r.height > 0 {
+			if src.IsHDR {
+				r.color = media.ColorHDR
+			}
+			return r, nil
+		}
 		return r, err
 	}
+	r.color = meta.SourceColor()
 	if !knownAudio {
 		r.hasAudio = meta.HasAudio
 	}
@@ -3172,6 +3176,7 @@ func (s *server) revalidateExportSources(ctx context.Context, sources []*store.S
 		ec[i].SrcPath = r.path
 		ec[i].SrcW, ec[i].SrcH = media.DisplayDims(r.width, r.height, r.rotation)
 		ec[i].HasAudio = r.hasAudio
+		ec[i].Color = r.color
 	}
 	return nil
 }
@@ -3556,7 +3561,7 @@ func (s *server) export(c *gin.Context) {
 		// 优先使用 clip 自身记录的 frame_fps 换算帧号→秒（relink 后 source.Fps 可能变化）
 		clipFps := clipEffectiveFPS(cl, sources[i].Fps, s.d.FPS)
 		ec = append(ec, media.ExportClipV2{
-			SrcPath: r.path, SrcW: srcW, SrcH: srcH,
+			SrcPath: r.path, SrcW: srcW, SrcH: srcH, Color: r.color,
 			InSec:  timeline.FramesToSeconds(cl.InFrame, clipFps),
 			OutSec: timeline.FramesToSeconds(cl.OutFrame, clipFps),
 			TX:     cl.TX, TY: cl.TY, Scale: cl.Scale, Rotation: cl.Rotation,

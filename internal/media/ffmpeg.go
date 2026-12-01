@@ -16,10 +16,17 @@ const (
 )
 
 func ProxyVariantArgs(in, out string, height int, fps float64, hdr bool, codec string) []string {
-	var vf []string
+	color := ColorUnspecified
 	if hdr {
-		vf = append(vf, "zscale=transfer=linear:npl=100", "tonemap=tonemap=hable:desat=0",
-			"zscale=primaries=bt709:transfer=bt709:matrix=bt709", "format=yuv420p")
+		color = ColorHDR
+	}
+	return ColorProxyVariantArgs(in, out, height, fps, color, codec)
+}
+
+func ColorProxyVariantArgs(in, out string, height int, fps float64, color VideoColor, codec string) []string {
+	var vf []string
+	if filters := color.sdrFilters(); filters != "" {
+		vf = append(vf, filters)
 	}
 	vf = append(vf, fmt.Sprintf("scale=-2:%d", height))
 	args := []string{

@@ -18,6 +18,7 @@ type Meta struct {
 	Fps         float64
 	Rotation    int
 	IsHDR       bool
+	Color       VideoColor
 	HasAudio    bool
 	DurationSec float64
 	Bitrate     int   // 总码率(bps)，来自 ffprobe format.bit_rate
@@ -83,15 +84,17 @@ func ProbeDuration(ctx context.Context, ffprobe, in string) (float64, error) {
 func parseProbe(b []byte) (Meta, error) {
 	var p struct {
 		Streams []struct {
-			CodecType     string `json:"codec_type"`
-			CodecName     string `json:"codec_name"`
-			Width         int    `json:"width"`
-			Height        int    `json:"height"`
-			AvgFrameRate  string `json:"avg_frame_rate"`
-			NbFrames      string `json:"nb_frames"`
-			NbReadFrames  string `json:"nb_read_frames"`
-			ColorTransfer string `json:"color_transfer"`
-			SideData      []struct {
+			CodecType      string `json:"codec_type"`
+			CodecName      string `json:"codec_name"`
+			Width          int    `json:"width"`
+			Height         int    `json:"height"`
+			AvgFrameRate   string `json:"avg_frame_rate"`
+			NbFrames       string `json:"nb_frames"`
+			NbReadFrames   string `json:"nb_read_frames"`
+			ColorTransfer  string `json:"color_transfer"`
+			ColorPrimaries string `json:"color_primaries"`
+			ColorSpace     string `json:"color_space"`
+			SideData       []struct {
 				Rotation int `json:"rotation"`
 			} `json:"side_data_list"`
 		} `json:"streams"`
@@ -121,9 +124,8 @@ func parseProbe(b []byte) (Meta, error) {
 		if m.FrameCount == 0 {
 			m.FrameCount = parseInt64(s.NbReadFrames)
 		}
-		if s.ColorTransfer == "smpte2084" || s.ColorTransfer == "arib-std-b67" {
-			m.IsHDR = true
-		}
+		m.Color = classifyVideoColor(s.ColorTransfer, s.ColorPrimaries, s.ColorSpace)
+		m.IsHDR = m.Color == ColorHDR
 		// 遍历所有 side_data 条目，找 Rotation != 0 的首个：
 		// 4K HDR+旋转场景可能存在多个 side_data，仅读首个会丢失旋转信息
 		for _, sd := range s.SideData {
