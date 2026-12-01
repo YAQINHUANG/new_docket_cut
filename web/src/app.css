@@ -121,6 +121,10 @@ body { margin: 0; background: var(--color-bg); font-family: system-ui, sans-seri
 }
 .connection-notice {
   flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   width: min(100%, max(384px, calc(100vh * 384 / 792)));
   margin: 0;
   padding: 8px 12px;
@@ -128,6 +132,8 @@ body { margin: 0; background: var(--color-bg); font-family: system-ui, sans-seri
   border-bottom: 1px solid var(--color-border);
   font-size: 14px;
 }
+.connection-notice p { margin: 0; }
+.connection-notice button { flex: none; }
 /* v5.36 CQ-1: container-type: inline-size 让 .phone 容器成为 container query 的查询容器，
    使 @container (max-width: 768px) 基于容器宽度而非 viewport 宽度求值。
    兼容性：Chrome 105+ / Safari 16+ / Edge 105+ 支持 CSS Containment Module Level 3。

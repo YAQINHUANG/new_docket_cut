@@ -8,11 +8,27 @@ import { SettingsPanel } from "./SettingsPanel";
 import { isNativePlatform } from "./native";
 import { useLowBandwidth } from "./useLowBandwidth";
 
+const insecureNoticeKey = "docket.insecureNoticeDismissed";
+
 export default function App() {
+  const [noticeDismissed, setNoticeDismissed] = useState(() => {
+    try { return localStorage.getItem(insecureNoticeKey) === "1"; }
+    catch { return false; }
+  });
   if (globalThis.isSecureContext) return <AppContent />;
+  function dismissNotice() {
+    setNoticeDismissed(true);
+    try { localStorage.setItem(insecureNoticeKey, "1"); }
+    catch { /* The current view can still dismiss the notice. */ }
+  }
   return (
     <div className="app-insecure">
-      <p className="connection-notice">当前不是安全连接，添加到桌面和断网页面不可用</p>
+      {!noticeDismissed && (
+        <div className="connection-notice">
+          <p>当前不是安全连接，添加到桌面和断网页面不可用</p>
+          <button type="button" onClick={dismissNotice} aria-label="关闭非安全连接提示">关闭</button>
+        </div>
+      )}
       <AppContent />
     </div>
   );

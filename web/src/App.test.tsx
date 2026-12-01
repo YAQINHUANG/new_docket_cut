@@ -93,3 +93,22 @@ it.each([false, true])("按安全连接状态显示安装提示 (%s)", async (se
     vi.unstubAllGlobals();
   }
 });
+
+it("HTTP 提示可以关闭，重新打开后保持关闭", async () => {
+  vi.stubGlobal("isSecureContext", false);
+  try {
+    vi.mocked(api.listProjects).mockResolvedValue([]);
+    const { unmount } = render(<App />);
+    await screen.findByText("mock-projects");
+    fireEvent.click(screen.getByRole("button", { name: "关闭非安全连接提示" }));
+    expect(screen.queryByText(/当前不是安全连接/)).toBeNull();
+    expect(screen.getByText("mock-projects")).toBeInTheDocument();
+    unmount();
+    render(<App />);
+    await screen.findByText("mock-projects");
+    expect(screen.queryByText(/当前不是安全连接/)).toBeNull();
+  } finally {
+    localStorage.removeItem("docket.insecureNoticeDismissed");
+    vi.unstubAllGlobals();
+  }
+});
