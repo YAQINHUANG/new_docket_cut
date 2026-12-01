@@ -471,8 +471,8 @@ func TestOwnedStagingCleanupIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stage.cleanup(data, false)
-	stage.cleanup(data, false)
+	stage.cleanup(data, nil, false)
+	stage.cleanup(data, nil, false)
 	assertPhysicalCleanup(t, path)
 }
 

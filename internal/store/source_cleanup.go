@@ -48,6 +48,7 @@ func (b *SourceCleanupBatch) Release() {
 type sourcePathLeaseEntry struct {
 	refs  int
 	write bool
+	path  sourcePathLocation
 }
 
 type sourcePathLeaseManager struct {
@@ -89,8 +90,9 @@ func (s *Store) AcquireSourcePathWrite(paths []SourceCleanupPath) *SourcePathLea
 }
 
 func (s *Store) acquireSourcePathLease(paths []string, write bool) *SourcePathLease {
-	keys := make([]string, 0, len(paths))
+	locations := make([]sourcePathLocation, 0, len(paths))
 	seen := make(map[string]struct{}, len(paths))
+	stats := make(sourcePathStats)
 	for _, path := range paths {
 		key := sourcePathKey(path)
 		if key == "" {
@@ -100,9 +102,9 @@ func (s *Store) acquireSourcePathLease(paths []string, write bool) *SourcePathLe
 			continue
 		}
 		seen[key] = struct{}{}
-		keys = append(keys, key)
+		locations = append(locations, stats.location(key))
 	}
-	sort.Strings(keys)
+	sort.Slice(locations, func(i, j int) bool { return locations[i].key < locations[j].key })
 
 	lease := &SourcePathLease{manager: s.sourcePathLeases}
 	m := s.sourcePathLeases
@@ -111,9 +113,9 @@ func (s *Store) acquireSourcePathLease(paths []string, write bool) *SourcePathLe
 	// 同时取得整组路径，目录及成员互斥，避免逐锁取得造成锁序反转。
 	for {
 		conflict := false
-		for _, key := range keys {
-			for active, entry := range m.entries {
-				if (write || entry.write) && sourcePathKeysOverlap(key, active) {
+		for _, location := range locations {
+			for _, entry := range m.entries {
+				if (write || entry.write) && location.overlaps(entry.path) {
 					conflict = true
 					break
 				}
@@ -127,14 +129,14 @@ func (s *Store) acquireSourcePathLease(paths []string, write bool) *SourcePathLe
 		}
 		m.changed.Wait()
 	}
-	for _, key := range keys {
-		entry := m.entries[key]
+	for _, location := range locations {
+		entry := m.entries[location.key]
 		if entry == nil {
-			entry = &sourcePathLeaseEntry{write: write}
-			m.entries[key] = entry
+			entry = &sourcePathLeaseEntry{write: write, path: location}
+			m.entries[location.key] = entry
 		}
 		entry.refs++
-		lease.items = append(lease.items, sourcePathLeaseItem{key: key, entry: entry, write: write})
+		lease.items = append(lease.items, sourcePathLeaseItem{key: location.key, entry: entry, write: write})
 	}
 	return lease
 }
@@ -157,13 +159,65 @@ func (l *SourcePathLease) Release() {
 	})
 }
 
-// SourcePathsOverlap 将目录成员、规范化路径及现有符号链接别名视为同一资源边界。
+// SourcePathsOverlap includes filesystem aliases of files and directories.
 func SourcePathsOverlap(a, b string) bool {
-	return sourcePathKeysOverlap(sourcePathKey(a), sourcePathKey(b))
+	stats := make(sourcePathStats)
+	return stats.location(sourcePathKey(a)).overlaps(stats.location(sourcePathKey(b)))
 }
 
-func sourcePathKeysOverlap(a, b string) bool {
-	return a != "" && b != "" && (a == b || strings.HasPrefix(a, b+string(os.PathSeparator)) || strings.HasPrefix(b, a+string(os.PathSeparator)))
+type sourcePathLocation struct {
+	key     string
+	info    os.FileInfo
+	parents []os.FileInfo
+}
+
+type sourcePathStats map[string]os.FileInfo
+
+func (stats sourcePathStats) stat(path string) os.FileInfo {
+	if info, ok := stats[path]; ok {
+		return info
+	}
+	info, _ := os.Stat(path)
+	stats[path] = info
+	return info
+}
+
+func (stats sourcePathStats) location(key string) sourcePathLocation {
+	p := sourcePathLocation{key: key}
+	if key == "" {
+		return p
+	}
+	p.info = stats.stat(key)
+	for child := key; filepath.Dir(child) != child; {
+		child = filepath.Dir(child)
+		if parent := stats.stat(child); parent != nil {
+			p.parents = append(p.parents, parent)
+		}
+	}
+	return p
+}
+
+func (p sourcePathLocation) overlaps(other sourcePathLocation) bool {
+	if p.key == "" || other.key == "" {
+		return false
+	}
+	if p.key == other.key || strings.HasPrefix(p.key, other.key+string(os.PathSeparator)) ||
+		strings.HasPrefix(other.key, p.key+string(os.PathSeparator)) ||
+		(p.info != nil && other.info != nil && os.SameFile(p.info, other.info)) {
+		return true
+	}
+	return physicalAncestor(p.info, other.parents) || physicalAncestor(other.info, p.parents)
+}
+
+func physicalAncestor(info os.FileInfo, parents []os.FileInfo) bool {
+	if info != nil && info.IsDir() {
+		for _, parent := range parents {
+			if os.SameFile(info, parent) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func sourcePathKey(path string) string {

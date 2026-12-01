@@ -215,12 +215,11 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 	if result.Identity == "" {
 		return save("protected", "identity_unconfirmed")
 	}
-	referenced, refErr := s.d.Store.ExportFileReferencedExcept(file, target.ID)
-	sourceRefs, sourceErr := countSourcePathReferences(s.d.Store, abs, abs)
-	if refErr != nil || sourceErr != nil {
+	referenced, err := s.exportPathReferenced(file, abs, target.ID)
+	if err != nil {
 		return save("failed", "reference_query")
 	}
-	if referenced || sourceRefs > 0 {
+	if referenced {
 		return save("protected", "shared_reference")
 	}
 	if pending, err := pendingTransferProtectsPath(s.d.Store, s.d.DataDir, abs); err != nil {
@@ -246,7 +245,6 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 		errors.Is(removeErr, errCleanupStorage) || errors.Is(removeErr, os.ErrPermission) ||
 		errors.Is(removeErr, syscall.EBUSY) || errors.Is(removeErr, syscall.EROFS)
 	if manualStorage && !errors.Is(removeErr, errCleanupQuarantined) && target.File != "" && row.OutputFingerprint != "" {
-		// A share can refuse rename or unlink even though the registered
 		// A share can cache a pre-rename timestamp after restoring a name.
 		// Verify the current named file using metadata from its open handle.
 		if matchesManualExportFile(parent, name, row.OutputFingerprint) {
@@ -257,9 +255,7 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 	switch err := removeErr; {
 	case errors.Is(err, errCleanupQuarantined):
 		return save("pending", "isolation_recovery")
-	case errors.Is(err, errCleanupStorage):
-		return save("protected", "manual_cleanup_storage")
-	case errors.Is(err, errCleanupIdentity), errors.Is(err, errCleanupUnsupported):
+	case errors.Is(err, errCleanupIdentity), errors.Is(err, errCleanupUnsupported), errors.Is(err, errCleanupStorage):
 		return save("protected", "identity_unconfirmed")
 	case err != nil:
 		log.Printf("export deletion %d failed: %v", target.ID, err)
@@ -278,6 +274,47 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 	}
 	s.mu.Unlock()
 	return exportDeletionResult(result, "deleted", "")
+}
+
+func (s *server) exportPathReferenced(file, path string, id int64) (bool, error) {
+	referenced, err := s.d.Store.ExportFileReferencedExcept(file, id)
+	if err != nil || referenced {
+		return referenced, err
+	}
+	refs, err := s.d.Store.CountSourcesByPath(path)
+	return refs > 0, err
+}
+
+// A manual instruction is only valid while the registered bytes remain there
+// and no project needs that file as a source.
+func (s *server) currentExportDeletion(root *os.Root, row *store.Export, prior store.ExportDeletion) store.ExportDeletion {
+	if prior.Reason != "manual_cleanup_storage" {
+		return exportDeletionResult(prior, prior.Outcome, prior.Reason)
+	}
+	if root == nil || row == nil || row.Status != "done" || row.File != prior.File || row.OutputFingerprint == "" {
+		return exportDeletionResult(prior, "protected", "identity_unconfirmed")
+	}
+	name, ok := exportStoredFilename(row.File)
+	if !ok {
+		return exportDeletionResult(prior, "protected", "identity_unconfirmed")
+	}
+	path := filepath.Join(root.Name(), name)
+	lease := s.d.Store.AcquireSourcePathWrite([]store.SourceCleanupPath{{Path: path}})
+	defer lease.Release()
+	if !matchesManualExportFile(root, name, row.OutputFingerprint) {
+		return exportDeletionResult(prior, "protected", exportFileChanged)
+	}
+	referenced, err := s.exportPathReferenced(row.File, path, row.ID)
+	if err != nil {
+		return exportDeletionResult(prior, "protected", "reference_query")
+	}
+	if referenced {
+		return exportDeletionResult(prior, "protected", "shared_reference")
+	}
+	if pending, err := pendingTransferProtectsPath(s.d.Store, s.d.DataDir, path); err != nil || pending {
+		return exportDeletionResult(prior, "protected", "transfer_recovery")
+	}
+	return exportDeletionResult(prior, prior.Outcome, prior.Reason)
 }
 
 func matchesManualExportFile(root *os.Root, name, fingerprint string) bool {

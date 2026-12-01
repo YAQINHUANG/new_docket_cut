@@ -1534,8 +1534,23 @@ func (s *Store) CountSourcesByPath(path string) (int, error) {
 }
 
 func (s *Store) CountSourcesByPathExcept(path string, exceptID int64) (int, error) {
-	key := sourcePathKey(path)
-	if key == "" {
+	return s.countSourcesByPaths([]SourceCleanupPath{{Path: path}}, exceptID)
+}
+
+// CountSourcesByPaths counts each Source once across a set of cleanup paths.
+func (s *Store) CountSourcesByPaths(paths []SourceCleanupPath) (int, error) {
+	return s.countSourcesByPaths(paths, 0)
+}
+
+func (s *Store) countSourcesByPaths(paths []SourceCleanupPath, exceptID int64) (int, error) {
+	stats := make(sourcePathStats)
+	locations := make([]sourcePathLocation, 0, len(paths))
+	for _, path := range paths {
+		if key := sourcePathKey(path.Path); key != "" {
+			locations = append(locations, stats.location(key))
+		}
+	}
+	if len(locations) == 0 {
 		return 0, nil
 	}
 	sources, err := s.ListAllSources()
@@ -1543,14 +1558,21 @@ func (s *Store) CountSourcesByPathExcept(path string, exceptID int64) (int, erro
 		return 0, err
 	}
 	n := 0
+nextSource:
 	for _, src := range sources {
 		if src.ID == exceptID {
 			continue
 		}
 		for _, asset := range sourcePathStrings(src) {
-			if sourcePathKeysOverlap(key, sourcePathKey(asset)) {
-				n++
-				break
+			if asset == "" {
+				continue
+			}
+			location := stats.location(sourcePathKey(asset))
+			for _, target := range locations {
+				if target.overlaps(location) {
+					n++
+					continue nextSource
+				}
 			}
 		}
 	}

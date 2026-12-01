@@ -238,10 +238,19 @@ func scanStagingDirectories(root *os.Root, st *store.Store, kind string, validNa
 }
 
 func cleanupStaleStagingDirectory(root *os.Root, st *store.Store, name, kind string, info os.FileInfo, result *StagingCleanupResult) {
-	path := filepath.Join(root.Name(), name)
-	lease := st.AcquireSourcePathWrite([]store.SourceCleanupPath{{Path: path, IsDir: true}})
+	dir, err := openTransferComponent(root, name, false)
+	if err != nil {
+		result.Protected++
+		return
+	}
+	defer dir.Close()
+	current, err := dir.Lstat(".")
+	if err != nil || !os.SameFile(info, current) {
+		result.Protected++
+		return
+	}
+	lease, refs, err := checkStagingReferences(st, dir)
 	defer lease.Release()
-	refs, err := st.CountSourcesByPath(path)
 	if err != nil {
 		result.Failed++
 		return
@@ -259,6 +268,27 @@ func cleanupStaleStagingDirectory(root *os.Root, st *store.Store, name, kind str
 		return
 	}
 	removeStaleStagingEntry(root, name, kind, info, result)
+}
+
+// Include the members because a bind mount can expose a child without its
+// original parent directories. Hold the lease until the caller finishes removal.
+func checkStagingReferences(st *store.Store, dir *os.Root) (*store.SourcePathLease, int, error) {
+	if st == nil {
+		return nil, 0, nil
+	}
+	var paths []store.SourceCleanupPath
+	err := fs.WalkDir(dir.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err == nil {
+			paths = append(paths, store.SourceCleanupPath{Path: filepath.Join(dir.Name(), name), IsDir: entry.IsDir()})
+		}
+		return err
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	lease := st.AcquireSourcePathWrite(paths)
+	refs, err := st.CountSourcesByPaths(paths)
+	return lease, refs, err
 }
 
 func removeStaleStagingEntry(root *os.Root, name, kind string, info os.FileInfo, result *StagingCleanupResult) {

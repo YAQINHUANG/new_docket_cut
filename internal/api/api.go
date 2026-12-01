@@ -2403,8 +2403,8 @@ func (s *server) snapshotImportInputFromHandleContext(snapshotCtx context.Contex
 		return "", "", "", cleanup, ownershipErr
 	}
 	stage.recordOwner()
-	cleanupNow := func() { stage.cleanup(s.d.DataDir, false) }
-	cleanup = func() { stage.cleanup(s.d.DataDir, true) }
+	cleanupNow := func() { stage.cleanup(s.d.DataDir, s.d.Store, false) }
+	cleanup = func() { stage.cleanup(s.d.DataDir, s.d.Store, true) }
 	ext := filepath.Ext(input.resolvedPath)
 	dstFile, err := os.CreateTemp(stagingDir, "source-*"+ext)
 	if err != nil {
@@ -3228,8 +3228,8 @@ func (s *server) stageExportSources(ctx context.Context, cancelCh <-chan struct{
 		return "", func() {}, ownershipErr
 	}
 	stage.recordOwner()
-	cleanupNow := func() { stage.cleanup(s.d.DataDir, false) }
-	cleanup := func() { stage.cleanup(s.d.DataDir, true) }
+	cleanupNow := func() { stage.cleanup(s.d.DataDir, s.d.Store, false) }
+	cleanup := func() { stage.cleanup(s.d.DataDir, s.d.Store, true) }
 	stagedBySource := make(map[int64]string, len(sources))
 	copies := make(map[string]string, len(sources))
 	for i, src := range sources {
@@ -4068,8 +4068,10 @@ func (s *server) listExportsHandler(c *gin.Context) {
 		FileIssue        string `json:"file_issue,omitempty"`
 	}
 	items := make([]exportListing, len(list))
+	exportsByID := make(map[int64]*store.Export, len(list))
 	for i := range list {
 		row := &list[i]
+		exportsByID[row.ID] = row
 		row.LastError = sanitizeClientError(row.LastError)
 		items[i].Export = *row
 		if row.Status == "done" && row.File != "" {
@@ -4088,7 +4090,7 @@ func (s *server) listExportsHandler(c *gin.Context) {
 		return
 	}
 	for i, deletion := range deletions {
-		deletions[i] = exportDeletionResult(deletion, deletion.Outcome, deletion.Reason)
+		deletions[i] = s.currentExportDeletion(root, exportsByID[deletion.ExportID], deletion)
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{"exports": items, "deletions": deletions})

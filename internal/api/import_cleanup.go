@@ -82,7 +82,7 @@ func openOwnedStagingDir(path, kind string) (*ownedStagingDir, error) {
 	return &ownedStagingDir{root: root, info: current, path: abs, kind: kind}, nil
 }
 
-func (stage *ownedStagingDir) cleanup(dataDir string, lock bool) {
+func (stage *ownedStagingDir) cleanup(dataDir string, st *store.Store, lock bool) {
 	if stage == nil {
 		return
 	}
@@ -100,6 +100,15 @@ func (stage *ownedStagingDir) cleanup(dataDir string, lock bool) {
 				return
 			}
 			defer release()
+		}
+		lease, refs, err := checkStagingReferences(st, stage.root)
+		defer lease.Release()
+		if err != nil {
+			log.Printf("staging cleanup reference check failed kind=%s: %v", stage.kind, err)
+			return
+		}
+		if refs > 0 {
+			return
 		}
 		if err := stage.remove(); err != nil {
 			log.Printf("staging cleanup retained kind=%s: %v", stage.kind, err)
@@ -192,7 +201,7 @@ func (s *server) cleanupImportTaskArtifacts(task *importTask) {
 		return
 	}
 	task.artifactCleanupOnce.Do(func() {
-		task.stage.cleanup(s.d.DataDir, true)
+		task.stage.cleanup(s.d.DataDir, s.d.Store, true)
 		for path, expected := range task.publishedArtifacts {
 			// 已移交给 Source 或恢复中的资产不可作为临时对象清理。
 			if st := s.d.Store; st != nil {
@@ -262,7 +271,7 @@ func (s *server) publishOwnedImportArtifact(task *importTask, source, destinatio
 		if err != nil {
 			return err
 		}
-		defer copyStage.cleanup(s.d.DataDir, false)
+		defer copyStage.cleanup(s.d.DataDir, s.d.Store, false)
 		if err := copyImportArtifact(task.ctx, source, stage.root, copyStage, expected); err != nil {
 			return err
 		}

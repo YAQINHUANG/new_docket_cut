@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -163,6 +164,37 @@ func TestSourcePathLeaseWriteBlocksRead(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("read lease did not proceed after write release")
+	}
+}
+
+func TestSourcePathLeaseWriteBlocksReadThroughFileAlias(t *testing.T) {
+	s := newTestStore(t)
+	dir := t.TempDir()
+	path, alias := filepath.Join(dir, "original.mp4"), filepath.Join(dir, "alias.mp4")
+	if err := os.WriteFile(path, []byte("media"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(path, alias); err != nil {
+		t.Skipf("file aliases unavailable: %v", err)
+	}
+	lease := s.AcquireSourcePathWrite([]SourceCleanupPath{{Path: path}})
+	defer lease.Release()
+	done := make(chan struct{})
+	go func() {
+		read := s.AcquireSourcePathRead([]string{alias})
+		read.Release()
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Fatal("an aliased source was opened before the cleanup lease was released")
+	case <-time.After(50 * time.Millisecond):
+	}
+	lease.Release()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("the aliased source remained blocked")
 	}
 }
 

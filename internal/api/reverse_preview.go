@@ -122,7 +122,7 @@ func (s *server) reversePreview(c *gin.Context) {
 		stage.recordOwner()
 	}
 	releaseLock()
-	defer stage.cleanup(s.d.DataDir, true)
+	defer stage.cleanup(s.d.DataDir, s.d.Store, true)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("reverse preview staging", err)})
 		return
