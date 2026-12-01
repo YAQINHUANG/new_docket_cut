@@ -24,13 +24,21 @@ func cleanupFileIdentity(info os.FileInfo) string {
 }
 
 func controlledCleanupDir(info os.FileInfo) bool {
+	return ownedCleanupDir(info) && info.Mode().Perm()&0o022 == 0
+}
+
+func ownedCleanupDir(info os.FileInfo) bool {
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	return ok && info.IsDir() && (stat.Uid == uint32(os.Geteuid()) || stat.Uid == 0) && info.Mode().Perm()&0o022 == 0
+	return ok && info.IsDir() && (stat.Uid == uint32(os.Geteuid()) || stat.Uid == 0)
 }
 
 func cleanupParentCapability(dir *os.File) error {
+	return cleanupDirCapability(dir, 0o022)
+}
+
+func cleanupDirCapability(dir *os.File, writeMask os.FileMode) error {
 	info, err := dir.Stat()
-	if err != nil || !controlledCleanupDir(info) {
+	if err != nil || !ownedCleanupDir(info) || info.Mode().Perm()&writeMask != 0 {
 		return errCleanupUnsupported
 	}
 	var fs unix.Statfs_t
@@ -47,12 +55,21 @@ func cleanupParentCapability(dir *os.File) error {
 }
 
 func removeConfirmedCleanupEntry(parent *os.Root, name string, expected os.FileInfo) error {
+	return removeCleanupEntry(parent, name, expected, "")
+}
+
+func removeCleanupEntry(parent *os.Root, name string, expected os.FileInfo, exportFingerprint string) error {
 	dir, err := parent.Open(".")
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
-	if err := cleanupParentCapability(dir); err != nil {
+	// 指纹已登记的普通成片可以来自组可写目录，移入私有目录后还会再次核对内容。
+	writeMask := os.FileMode(0o022)
+	if exportFingerprint != "" && expected.Mode().IsRegular() {
+		writeMask = 0o002
+	}
+	if err := cleanupDirCapability(dir, writeMask); err != nil {
 		return err
 	}
 	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -135,6 +152,17 @@ func removeConfirmedCleanupEntry(parent *os.Root, name string, expected os.FileI
 			return errors.Join(errCleanupQuarantined, fmt.Errorf("retained remainder at %s/%s: %w", vaultName, payload, err))
 		}
 		return nil
+	}
+	if exportFingerprint != "" {
+		file, info, err := openRegularFileInRoot(vault, payload)
+		if err != nil {
+			return restore(errCleanupIdentity)
+		}
+		matches := os.SameFile(parked, info) && matchesRegisteredExportFingerprint(file, info, exportFingerprint)
+		file.Close()
+		if !matches {
+			return restore(errCleanupIdentity)
+		}
 	}
 	if err := vault.Remove(payload); err != nil {
 		return restore(err)

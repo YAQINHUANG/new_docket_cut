@@ -21,11 +21,20 @@ func TestExportFingerprintIsSufficientWithoutXattrs(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("requires FFmpeg")
 	}
-	for _, scenario := range []string{"unsupported xattr", "remove xattr", "remove xattr and replace content"} {
-		t.Run(scenario, func(t *testing.T) {
+	for _, scenario := range []struct {
+		name                        string
+		unsupported, group, replace bool
+	}{
+		{name: "unsupported xattr", unsupported: true},
+		{name: "remove xattr"},
+		{name: "remove xattr and replace content", replace: true},
+		{name: "group writable directory", group: true, unsupported: true},
+		{name: "group writable directory and replaced content", group: true, replace: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
 			data := canonicalTransferTempDir(t)
 			s, srv, st := rc1MediaServer(t, Deps{DataDir: data, MediaRoots: []string{data}, FFmpegBin: "ffmpeg", FFprobe: "ffprobe"})
-			if scenario == "unsupported xattr" {
+			if scenario.unsupported {
 				s.writeExportOwner = func(*os.Root, string, string, string, os.FileInfo) error { return unix.ENOTSUP }
 			}
 			client := historyTestClient(t, srv)
@@ -55,7 +64,12 @@ func TestExportFingerprintIsSufficientWithoutXattrs(t *testing.T) {
 				t.Fatalf("export did not register a fingerprint: %+v (%v)", row, err)
 			}
 			path := filepath.Join(data, "export", filepath.Base(row.File))
-			if scenario == "unsupported xattr" {
+			if scenario.group {
+				if err := os.Chmod(filepath.Dir(path), 0o775); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario.unsupported {
 				if row.OutputOwner != "" {
 					t.Fatal("an unavailable supplemental attribute must not be registered")
 				}
@@ -63,7 +77,7 @@ func TestExportFingerprintIsSufficientWithoutXattrs(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantHTTP, wantDeletion := http.StatusOK, "deleted"
-			if scenario == "remove xattr and replace content" {
+			if scenario.replace {
 				if err := os.WriteFile(path, []byte("不同文件"), 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -80,6 +94,8 @@ func TestExportFingerprintIsSufficientWithoutXattrs(t *testing.T) {
 			}
 			if wantDeletion == "protected" {
 				assertStagingContents(t, path, "不同文件")
+			} else if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				t.Errorf("deleted export still has a file: %v", err)
 			}
 		})
 	}

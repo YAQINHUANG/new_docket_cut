@@ -231,11 +231,17 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 		return pending
 	}
 
-	remove := s.removeExportForDeletion
-	if remove == nil {
-		remove = removeConfirmedCleanupEntry
+	var removeErr error
+	if s.removeExportForDeletion != nil {
+		removeErr = s.removeExportForDeletion(parent, name, info)
+	} else {
+		fingerprint := ""
+		if target.File != "" {
+			fingerprint = row.OutputFingerprint
+		}
+		removeErr = removeCleanupEntry(parent, name, info, fingerprint)
 	}
-	switch err := remove(parent, name, info); {
+	switch err := removeErr; {
 	case errors.Is(err, errCleanupQuarantined):
 		return save("pending", "isolation_recovery")
 	case errors.Is(err, errCleanupIdentity), errors.Is(err, errCleanupUnsupported):

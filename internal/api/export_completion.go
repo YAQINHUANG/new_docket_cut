@@ -180,14 +180,18 @@ func openRegisteredExport(root *os.Root, row *store.Export) (*os.File, fs.FileIn
 		file.Close()
 		return nil, nil, exportFileChanged
 	}
-	hash, err := media.QuickHashFile(file)
-	current, statErr := file.Stat()
-	if err != nil || statErr != nil || hash != row.OutputFingerprint ||
-		info.Size() != current.Size() || !info.ModTime().Equal(current.ModTime()) || cleanupFileIdentity(info) != cleanupFileIdentity(current) {
+	if !matchesRegisteredExportFingerprint(file, info, row.OutputFingerprint) {
 		file.Close()
 		return nil, nil, exportFileChanged
 	}
 	return file, info, ""
+}
+
+func matchesRegisteredExportFingerprint(file *os.File, info fs.FileInfo, fingerprint string) bool {
+	hash, err := media.QuickHashFile(file)
+	current, statErr := file.Stat()
+	return err == nil && statErr == nil && hash == fingerprint && info.Size() == current.Size() &&
+		info.ModTime().Equal(current.ModTime()) && cleanupFileIdentity(info) == cleanupFileIdentity(current)
 }
 
 func readExportCompletion(root *os.Root, id int64) (exportCompletion, string, fs.FileInfo, error) {
