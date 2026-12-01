@@ -4400,6 +4400,9 @@ func (s *server) pathAllowed(p string) bool {
 	}
 	// review-v3.0 F3：解析符号链接，避免 media_root 内软链接指向目录外导致越界读取。
 	abs = resolveExistingPrefix(abs)
+	if s.isStagedUploadPath(abs) {
+		return false
+	}
 	for _, root := range s.d.MediaRoots {
 		rabs, _ := filepath.Abs(root)
 		rReal, err := filepath.EvalSymlinks(rabs)
@@ -4525,6 +4528,9 @@ func (s *server) browseHandler(c *gin.Context) {
 		}
 		name := e.Name()
 		full := filepath.Join(path, name)
+		if isUploadStagingName(name) && !s.pathAllowed(full) {
+			continue
+		}
 		// v2.8 切片93 O-19: mod_time 用于前端按日期排序（Unix 秒，int64）
 		modTime := info.ModTime().Unix()
 		if e.IsDir() {

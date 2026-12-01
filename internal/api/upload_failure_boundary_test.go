@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1175,5 +1176,23 @@ func TestUploadPublishCollisionKeepsUnrelatedMedia(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(filepath.Dir(occupied)); err != nil || len(entries) != 1 {
 		t.Errorf("failed publication left staging files: %v (%v)", entries, err)
+	}
+}
+
+func TestIncompleteUploadIsUnavailableToMediaBrowser(t *testing.T) {
+	data := canonicalTransferTempDir(t)
+	uploads := filepath.Join(data, "uploads")
+	partial := filepath.Join(uploads, ".uploading-194.mp4")
+	permanent := filepath.Join(uploads, "source-103.mp4")
+	s1Write(t, partial, "still uploading")
+	s1Write(t, permanent, "already received")
+	_, srv, _ := rc1MediaServer(t, Deps{DataDir: data, MediaRoots: []string{data}})
+	client := historyTestClient(t, srv)
+	code, response := historyRequest(t, client, http.MethodGet, srv.URL+"/api/browse?path="+url.QueryEscape(uploads), "")
+	if code != http.StatusOK || strings.Contains(string(response), filepath.Base(partial)) || !strings.Contains(string(response), filepath.Base(permanent)) {
+		t.Errorf("browse exposed incomplete bytes: %d %s", code, response)
+	}
+	if code, _ := historyRequest(t, client, http.MethodGet, srv.URL+"/api/preview-file?path="+url.QueryEscape(partial), ""); code != http.StatusForbidden {
+		t.Errorf("preview exposed unregistered upload: %d", code)
 	}
 }

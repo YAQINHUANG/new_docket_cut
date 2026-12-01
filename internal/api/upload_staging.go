@@ -26,6 +26,19 @@ func isUploadStagingName(name string) bool {
 	return ok && uploadExtensionAllowed(ext) && canonicalStagingNumber(number, 32, false)
 }
 
+func (s *server) isStagedUploadPath(resolved string) bool {
+	name := filepath.Base(resolved)
+	if !isUploadStagingName(name) {
+		return false
+	}
+	uploads, err := filepath.Abs(filepath.Join(s.d.DataDir, "uploads"))
+	if err != nil {
+		return true
+	}
+	rel, err := filepath.Rel(resolveExistingPrefix(uploads), resolved)
+	return err == nil && rel == name
+}
+
 func openUploadRoot(dataDir string) (*os.Root, error) {
 	root, err := os.OpenRoot(filepath.Clean(dataDir))
 	if err != nil {
