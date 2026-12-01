@@ -4438,11 +4438,15 @@ func (s *server) serveExportFile(c *gin.Context, requestName string) {
 	file, expected, issue := openRegisteredExport(parent, row)
 	if file == nil {
 		status := http.StatusForbidden
+		message := exportFileChangedMessage
 		if issue == exportFileAbsent {
 			status = http.StatusNotFound
 		}
+		if issue == exportContentUnverified {
+			message = exportContentUnverifiedMessage
+		}
 		c.Header("Cache-Control", "no-store")
-		c.JSON(status, gin.H{"error": exportFileChangedMessage})
+		c.JSON(status, gin.H{"error": message})
 		return
 	}
 	defer file.Close()

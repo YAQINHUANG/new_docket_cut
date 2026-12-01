@@ -465,7 +465,7 @@ export type ExportRecord = {
   file: string;
   display_name?: string;
   unregistered_file?: boolean;
-  file_issue?: "file_absent" | "file_changed" | "ownership_unverified";
+  file_issue?: "file_absent" | "file_changed" | "ownership_unverified" | "content_unverified";
   params: string;
   created_at: string;
   status: string;

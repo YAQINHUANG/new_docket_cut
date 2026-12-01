@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"videoeditor/internal/media"
 	"videoeditor/internal/store"
 )
 
@@ -39,18 +40,26 @@ func checkFixtureBytes(t *testing.T, path, want string) {
 	}
 }
 
-func markExportFixtureOwned(t *testing.T, data, name string, projectID int64) {
+func markExportFixtureVerified(t *testing.T, st *store.Store, data string, row *store.Export) {
 	t.Helper()
 	root, err := openExportRoot(data)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer root.Close()
+	name := filepath.Base(row.File)
 	info, err := root.Lstat(name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	recordStagingOwnerAt(root, name, exportOutputKind(projectID), name, info)
+	recordStagingOwnerAt(root, name, exportOutputKind(row.ProjectID), name, info)
+	digest, err := media.QuickHash(filepath.Join(data, "export", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Exec("UPDATE exports SET output_fingerprint=? WHERE id=?", digest, row.ID); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestS3ExportDeletionReceipts(t *testing.T) {
@@ -81,11 +90,13 @@ func TestS3ExportDeletionReceipts(t *testing.T) {
 		file := "/files/export/" + name
 		if present {
 			s1Write(t, filepath.Join(data, "export", name), name)
-			markExportFixtureOwned(t, data, name, p.ID)
 		}
 		row, err := st.CreateExport(p.ID, file, "{}", status)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if present && status == "done" {
+			markExportFixtureVerified(t, st, data, row)
 		}
 		return exportDeleteTarget{ID: row.ID, File: file}
 	}
@@ -208,11 +219,11 @@ func TestS3ExportUnconfirmedCompletionSurvivesRestart(t *testing.T) {
 	}
 	f := filepath.Join(data, "export", "checked.mp4")
 	s1Write(t, f, "synthetic export bytes")
-	markExportFixtureOwned(t, data, "checked.mp4", project.ID)
 	row, err := st.CreateExport(project.ID, "/files/export/checked.mp4", "{}", "done")
 	if err != nil {
 		t.Fatal(err)
 	}
+	markExportFixtureVerified(t, st, data, row)
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)

@@ -48,6 +48,7 @@ func TestRegisteredExportRejectsAReplacedFile(t *testing.T) {
 		{name: "moved and replaced", move: true, replace: true},
 		{name: "overwritten in place", replace: true},
 		{name: "older RC1 reservation without fingerprint", move: true, replace: true, olderReservation: true},
+		{name: "older RC1 reservation overwritten in place", replace: true, olderReservation: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			data := canonicalTransferTempDir(t)
@@ -83,17 +84,21 @@ func TestRegisteredExportRejectsAReplacedFile(t *testing.T) {
 			if err != nil || !updated || row.Status != "done" {
 				t.Fatalf("register export: %+v %t %v", row, updated, err)
 			}
+			playback := srv.URL + exportPlaybackURL(record.ID)
+			if code, body := historyRequest(t, client, http.MethodGet, playback, ""); code != http.StatusOK || !bytes.Equal(body, original) {
+				t.Fatalf("play registered red video: %d, got %d bytes", code, len(body))
+			}
 			if scenario.olderReservation {
 				if _, err := st.Exec(`UPDATE exports SET output_fingerprint='' WHERE id=?`, row.ID); err != nil {
 					t.Fatal(err)
 				}
 			}
-			playback := srv.URL + exportPlaybackURL(record.ID)
-			if code, body := historyRequest(t, client, http.MethodGet, playback, ""); code != http.StatusOK || !bytes.Equal(body, original) {
-				t.Fatalf("play registered red video: %d, got %d bytes", code, len(body))
-			}
 			file := filepath.Join(data, "export", output.name)
 			archive := filepath.Join(data, "archived.mp4")
+			wantIssue, playbackMessage := "file_changed", "已移走或更换"
+			if scenario.olderReservation && !scenario.move {
+				wantIssue, playbackMessage = "content_unverified", "内容待核对"
+			}
 			if scenario.move {
 				if err := os.Rename(file, archive); err != nil {
 					t.Fatal(err)
@@ -103,11 +108,11 @@ func TestRegisteredExportRejectsAReplacedFile(t *testing.T) {
 				if err := os.WriteFile(file, replacement, 0o600); err != nil {
 					t.Fatal(err)
 				}
-				if code, body := historyRequest(t, client, http.MethodGet, playback, ""); code != http.StatusForbidden || !strings.Contains(string(body), "已移走或更换") {
+				if code, body := historyRequest(t, client, http.MethodGet, playback, ""); code != http.StatusForbidden || !strings.Contains(string(body), playbackMessage) {
 					t.Errorf("history must refuse and explain the replacement: HTTP %d, got %d bytes", code, len(body))
 				}
 				list := fmt.Sprintf("%s/api/projects/%d/exports", srv.URL, project.ID)
-				if code, body := historyRequest(t, client, http.MethodGet, list, ""); code != http.StatusOK || !strings.Contains(string(body), `"file_issue":"file_changed"`) {
+				if code, body := historyRequest(t, client, http.MethodGet, list, ""); code != http.StatusOK || !strings.Contains(string(body), fmt.Sprintf(`"file_issue":%q`, wantIssue)) {
 					t.Errorf("history must report the changed file: %d %s", code, body)
 				}
 			}
@@ -123,7 +128,7 @@ func TestRegisteredExportRejectsAReplacedFile(t *testing.T) {
 				}
 				return
 			}
-			if result := reply.Results[0]; result.Outcome != "protected" || result.Reason != "file_changed" {
+			if result := reply.Results[0]; result.Outcome != "protected" || result.Reason != wantIssue {
 				t.Errorf("deletion must protect the replacement: %s", body)
 			}
 			if history, err := st.GetExport(row.ID); err != nil || history == nil || history.File != row.File {

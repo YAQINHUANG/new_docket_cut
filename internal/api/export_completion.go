@@ -18,15 +18,17 @@ import (
 )
 
 const (
-	exportCompletionPrefix        = ".completed-"
-	exportCompletionPendingPrefix = ".completing-"
-	exportCompletionFailure       = "成片尚未登记。可在「已导出」中查看或清理保留的文件。"
-	exportReservationKindPrefix   = "reserved-export/"
-	exportFileAbsent              = "file_absent"
-	exportFileChanged             = "file_changed"
-	exportOwnershipUnverified     = "ownership_unverified"
-	exportFileChangedMessage      = "成片已移走或更换，原记录和现有文件已保留。"
-	exportOwnershipWriteMessage   = "无法在数据盘保存成片归属，请检查数据目录权限和文件系统。"
+	exportCompletionPrefix         = ".completed-"
+	exportCompletionPendingPrefix  = ".completing-"
+	exportCompletionFailure        = "成片尚未登记。可在「已导出」中查看或清理保留的文件。"
+	exportReservationKindPrefix    = "reserved-export/"
+	exportFileAbsent               = "file_absent"
+	exportFileChanged              = "file_changed"
+	exportOwnershipUnverified      = "ownership_unverified"
+	exportContentUnverified        = "content_unverified"
+	exportFileChangedMessage       = "成片已移走或更换，原记录和现有文件已保留。"
+	exportContentUnverifiedMessage = "成片内容待核对。请在飞牛文件管理中核对，文件已保留。"
+	exportOwnershipWriteMessage    = "无法在数据盘保存成片归属，请检查数据目录权限和文件系统。"
 )
 
 var errUnprovedExportCompletion = errors.New("invalid export completion receipt")
@@ -155,8 +157,8 @@ func openRegularFileInRoot(root *os.Root, name string) (*os.File, fs.FileInfo, e
 	return file, info, nil
 }
 
-// Verify the registered output on the opened file. Only older rows lacking a
-// saved reservation can be opened with unverified ownership, for legacy playback.
+// Verify the registered output on the opened file. Early RC1 marked the
+// reservation, but never recorded evidence of which bytes were exported.
 func openRegisteredExport(root *os.Root, row *store.Export) (*os.File, fs.FileInfo, string) {
 	name, ok := exportStoredFilename(row.File)
 	if !ok {
@@ -176,6 +178,10 @@ func openRegisteredExport(root *os.Root, row *store.Export) (*os.File, fs.FileIn
 	if row.OutputOwner != "" && !owned {
 		file.Close()
 		return nil, nil, exportFileChanged
+	}
+	if owned && row.OutputFingerprint == "" {
+		file.Close()
+		return nil, nil, exportContentUnverified
 	}
 	if row.OutputFingerprint != "" {
 		hash, err := media.QuickHashFile(file)
