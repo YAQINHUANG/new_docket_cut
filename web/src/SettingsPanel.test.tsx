@@ -48,6 +48,14 @@ describe("SettingsPanel (切片51)", () => {
     expect(screen.getByText("预览代理")).toBeVisible();
   });
 
+  it("显示数据目录的写入和文件标记自检结果", async () => {
+    vi.mocked(health).mockResolvedValueOnce({ ok: true, data_directory: { writable: true, xattrs: false } });
+    render(<SettingsPanel />);
+    expect(await screen.findByText("可写")).toBeVisible();
+    expect(screen.getByText("文件标记（扩展属性）")).toBeVisible();
+    expect(screen.getByText("不支持")).toBeVisible();
+  });
+
   it("保存按钮调用 setApiBase + localStorage.setItem", () => {
     const mockSetApiBase = vi.mocked(setApiBase);
     const setItemSpy = vi.spyOn(Storage.prototype, "setItem");

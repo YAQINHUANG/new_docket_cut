@@ -465,7 +465,7 @@ export type ExportRecord = {
   file: string;
   display_name?: string;
   unregistered_file?: boolean;
-  file_issue?: "file_absent" | "file_changed" | "ownership_unverified" | "content_unverified";
+  file_issue?: "file_absent" | "file_changed" | "ownership_unverified";
   params: string;
   created_at: string;
   status: string;
@@ -1078,7 +1078,13 @@ export const relinkSource = (pid: number, sid: number, newPath: string) =>
     new_path: newPath,
   }).then(j<{ ok: boolean }>);
 
-export type HealthStatus = { ok: boolean; encoder?: string; encoder_4k?: string; proxy_encoder?: string };
+export type HealthStatus = {
+  ok: boolean;
+  encoder?: string;
+  encoder_4k?: string;
+  proxy_encoder?: string;
+  data_directory?: { writable: boolean; xattrs: boolean };
+};
 
 export const health = (signal?: AbortSignal): Promise<HealthStatus> =>
   fetchWithTimeout(apiUrl("/health"), { credentials: "include", signal })

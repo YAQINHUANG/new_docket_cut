@@ -18,21 +18,17 @@ import (
 )
 
 const (
-	exportCompletionPrefix         = ".completed-"
-	exportCompletionPendingPrefix  = ".completing-"
-	exportCompletionFailure        = "成片尚未登记。可在「已导出」中查看或清理保留的文件。"
-	exportReservationKindPrefix    = "reserved-export/"
-	exportFileAbsent               = "file_absent"
-	exportFileChanged              = "file_changed"
-	exportOwnershipUnverified      = "ownership_unverified"
-	exportContentUnverified        = "content_unverified"
-	exportFileChangedMessage       = "成片已移走或更换，原记录和现有文件已保留。"
-	exportContentUnverifiedMessage = "成片内容待核对。请在飞牛文件管理中核对，文件已保留。"
-	exportOwnershipWriteMessage    = "无法在数据盘保存成片归属，请检查数据目录权限和文件系统。"
+	exportCompletionPrefix        = ".completed-"
+	exportCompletionPendingPrefix = ".completing-"
+	exportCompletionFailure       = "成片尚未登记。可在「已导出」中查看或清理保留的文件。"
+	exportReservationKindPrefix   = "reserved-export/"
+	exportFileAbsent              = "file_absent"
+	exportFileChanged             = "file_changed"
+	exportOwnershipUnverified     = "ownership_unverified"
+	exportFileChangedMessage      = "成片已移走或更换，原记录和现有文件已保留。"
 )
 
 var errUnprovedExportCompletion = errors.New("invalid export completion receipt")
-var errExportOwnershipWrite = errors.New("export ownership attribute could not be saved")
 
 type exportCompletion struct {
 	ProjectID   int64  `json:"project_id"`
@@ -157,8 +153,8 @@ func openRegularFileInRoot(root *os.Root, name string) (*os.File, fs.FileInfo, e
 	return file, info, nil
 }
 
-// Verify the registered output on the opened file. Early RC1 marked the
-// reservation, but never recorded evidence of which bytes were exported.
+// Verify the registered output on the opened file. Older rows without a
+// fingerprint continue to use the legacy ownership check.
 func openRegisteredExport(root *os.Root, row *store.Export) (*os.File, fs.FileInfo, string) {
 	name, ok := exportStoredFilename(row.File)
 	if !ok {
@@ -174,26 +170,22 @@ func openRegisteredExport(root *os.Root, row *store.Export) (*os.File, fs.FileIn
 	if err != nil {
 		return nil, nil, exportFileChanged
 	}
-	owned := ownsExportOutput(root, name, info, row)
-	if row.OutputOwner != "" && !owned {
+	if row.OutputFingerprint == "" {
+		if ownsExportOutput(root, name, info, row) {
+			return file, info, ""
+		}
+		if row.OutputOwner == "" {
+			return file, info, exportOwnershipUnverified
+		}
 		file.Close()
 		return nil, nil, exportFileChanged
 	}
-	if owned && row.OutputFingerprint == "" {
+	hash, err := media.QuickHashFile(file)
+	current, statErr := file.Stat()
+	if err != nil || statErr != nil || hash != row.OutputFingerprint ||
+		info.Size() != current.Size() || !info.ModTime().Equal(current.ModTime()) || cleanupFileIdentity(info) != cleanupFileIdentity(current) {
 		file.Close()
-		return nil, nil, exportContentUnverified
-	}
-	if row.OutputFingerprint != "" {
-		hash, err := media.QuickHashFile(file)
-		current, statErr := file.Stat()
-		if err != nil || statErr != nil || hash != row.OutputFingerprint ||
-			info.Size() != current.Size() || !info.ModTime().Equal(current.ModTime()) || cleanupFileIdentity(info) != cleanupFileIdentity(current) {
-			file.Close()
-			return nil, nil, exportFileChanged
-		}
-	}
-	if !owned {
-		return file, info, exportOwnershipUnverified
+		return nil, nil, exportFileChanged
 	}
 	return file, info, ""
 }
@@ -254,7 +246,7 @@ func registerExportCompletion(st *store.Store, root *os.Root, id, projectID int6
 	if !exportMayNeedRegistration(row) {
 		return nil, false, nil
 	}
-	if matching, err := exportCompletionMatchesOutput(root, filepath.Base(url), receipt, row); err != nil || !matching {
+	if matching, err := exportCompletionMatchesOutput(root, filepath.Base(url), receipt); err != nil || !matching {
 		return nil, false, errors.Join(errCleanupIdentity, err)
 	}
 	if name == exportCompletionPendingName(id) {
@@ -274,15 +266,12 @@ func registerExportCompletion(st *store.Store, root *os.Root, id, projectID int6
 	return row, true, nil
 }
 
-func exportCompletionMatchesOutput(root *os.Root, name string, receipt exportCompletion, row *store.Export) (bool, error) {
+func exportCompletionMatchesOutput(root *os.Root, name string, receipt exportCompletion) (bool, error) {
 	output, info, err := openRegularFileInRoot(root, name)
 	if err != nil {
 		return false, err
 	}
 	defer output.Close()
-	if row.OutputOwner != "" && !ownsExportOutput(root, name, info, row) {
-		return false, errCleanupIdentity
-	}
 	hash, err := media.QuickHashFile(output)
 	return err == nil && info.Size() != 0 && hash == receipt.Fingerprint, err
 }
@@ -316,7 +305,7 @@ func inspectUnregisteredExport(root *os.Root, row *store.Export) unregisteredExp
 	}
 	receipt, markerName, markerInfo, err := readExportCompletion(root, row.ID)
 	if err == nil {
-		matching, checkErr := exportCompletionMatchesOutput(root, name, receipt, row)
+		matching, checkErr := exportCompletionMatchesOutput(root, name, receipt)
 		if receipt.ProjectID != row.ProjectID || checkErr != nil || (matching && exportMayNeedRegistration(row)) {
 			return unregisteredExportInspection{outcome: "pending", reason: "completion_unconfirmed"}
 		}

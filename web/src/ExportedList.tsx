@@ -13,13 +13,12 @@ const FILE_ISSUE_LABEL: Record<NonNullable<ExportRecord["file_issue"]>, string> 
   file_absent: "成片文件已移走，原记录已保留。",
   file_changed: "成片已移走或更换，原记录和现有文件已保留。",
   ownership_unverified: "旧版成片未保存文件归属，请核对画面后使用。文件已保留。",
-  content_unverified: "成片内容待核对。请在飞牛文件管理中核对，文件已保留。",
 };
 
 function deletionLabel(result: ExportDeletion) {
   if (result.reason === "target_changed") return "目标已变化，未执行清理";
   if (result.reason === "active_export") return "导出仍在运行，记录已保留";
-  if (result.reason === "file_changed" || result.reason === "ownership_unverified" || result.reason === "content_unverified") return FILE_ISSUE_LABEL[result.reason];
+  if (result.reason === "file_changed" || result.reason === "ownership_unverified") return FILE_ISSUE_LABEL[result.reason];
   return DELETION_LABEL[result.outcome];
 }
 
@@ -169,14 +168,13 @@ function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackTo
   for (const result of recent) {
     if (!outcomes.has(result.export_id) || result.reason === "target_changed") outcomes.set(result.export_id, result);
   }
-  const deletableItems = items.filter((record) => record.file_issue !== "content_unverified");
   if (items.length === 0 && outcomes.size === 0 && !err) return null;
   return (
     <div style={{ marginTop: 12 }}>
       <div className="row">
         <h4>已导出 ({items.length})</h4>
         {err && <p role="status" aria-live="polite" style={{ color: "var(--color-error)", fontSize: 12 }}>{err}</p>}
-        {!readOnly && deletableItems.length > 0 && <button type="button" style={{ marginLeft: "auto" }} disabled={deleting} onClick={() => requestConfirmation(deletableItems, true)}>全部删除</button>}
+        {!readOnly && items.length > 0 && <button type="button" style={{ marginLeft: "auto" }} disabled={deleting} onClick={() => requestConfirmation(items, true)}>全部删除</button>}
       </div>
       {!readOnly && confirmation && (
         <section role="dialog" aria-label="确认永久删除成片">
@@ -197,8 +195,7 @@ function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackTo
         const statusLabel = EXPORT_STATUS_LABEL[e.status] ?? e.status;
         const timeStr = (e.finished_at || e.created_at)?.replace("T", " ").replace("Z", "") ?? "";
         const showPct = e.status !== "done" && typeof e.progress === "number";
-        const needsContentCheck = e.file_issue === "content_unverified";
-        const playbackUnavailable = needsContentCheck || e.file_issue === "file_absent" || e.file_issue === "file_changed";
+        const playbackUnavailable = e.file_issue === "file_absent" || e.file_issue === "file_changed";
         const errShort = e.status === "failed" && e.error_code
           ? (EXPORT_ERROR_SHORT[e.error_code] ?? e.error_code)
           : "";
@@ -244,7 +241,7 @@ function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackTo
             {onBackToEdit && (
               <button onClick={() => onBackToEdit(projectId)} style={{ fontSize: 11, minHeight: 44 }} aria-label="回退编辑">回退编辑</button>
             )}
-            {!readOnly && <button type="button" style={{ marginLeft: "auto" }} disabled={deleting || needsContentCheck} aria-label={`删除成片 #${e.id}`} onClick={() => requestConfirmation([e])}>删除</button>}
+            {!readOnly && <button type="button" style={{ marginLeft: "auto" }} disabled={deleting} aria-label={`删除成片 #${e.id}`} onClick={() => requestConfirmation([e])}>删除</button>}
           </div>
           {detailId === e.id && e.last_error && (
             <pre

@@ -1,0 +1,99 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+	"videoeditor/internal/store"
+)
+
+func TestExportFingerprintIsSufficientWithoutXattrs(t *testing.T) {
+	if physicalCleanupCount(t, t.TempDir(), 1) == 0 {
+		t.Skip("requires filesystem support for confirmed deletion")
+	}
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("requires FFmpeg")
+	}
+	for _, scenario := range []string{"unsupported xattr", "remove xattr", "remove xattr and replace content"} {
+		t.Run(scenario, func(t *testing.T) {
+			data := canonicalTransferTempDir(t)
+			s, srv, st := rc1MediaServer(t, Deps{DataDir: data, MediaRoots: []string{data}, FFmpegBin: "ffmpeg", FFprobe: "ffprobe"})
+			if scenario == "unsupported xattr" {
+				s.writeExportOwner = func(*os.Root, string, string, string, os.FileInfo) error { return unix.ENOTSUP }
+			}
+			client := historyTestClient(t, srv)
+			in := filepath.Join(data, "red.mp4")
+			s3FFmpeg(t, "-f", "lavfi", "-i", "color=c=red:s=160x90:r=30:d=1", "-c:v", "libx264", "-threads:v", "1", in)
+			project, err := st.CreateProject("没有扩展属性的成片")
+			if err != nil {
+				t.Fatal(err)
+			}
+			src, err := st.CreateSource(project.ID, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			audio := false
+			if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{Status: "ready", Width: 160, Height: 90, Fps: 30, DurationSec: 1, HasAudio: &audio}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 30, 30); err != nil {
+				t.Fatal(err)
+			}
+			code, body := historyRequest(t, client, http.MethodPost, fmt.Sprintf("%s/api/projects/%d/export", srv.URL, project.ID), `{"resolution":"720p"}`)
+			if code != http.StatusAccepted || !s.WaitBackgroundTimeout(15*time.Second) {
+				t.Fatalf("start export: %d %s", code, body)
+			}
+			row, err := st.GetLastExport(project.ID)
+			if err != nil || row == nil || row.Status != "done" || row.OutputFingerprint == "" {
+				t.Fatalf("export did not register a fingerprint: %+v (%v)", row, err)
+			}
+			path := filepath.Join(data, "export", filepath.Base(row.File))
+			if scenario == "unsupported xattr" {
+				if row.OutputOwner != "" {
+					t.Fatal("an unavailable supplemental attribute must not be registered")
+				}
+			} else if err := unix.Removexattr(path, stagingOwnerAttribute(exportReservationKind(project.ID, row.OutputOwner))); err != nil {
+				t.Fatal(err)
+			}
+			wantHTTP, wantDeletion := http.StatusOK, "deleted"
+			if scenario == "remove xattr and replace content" {
+				if err := os.WriteFile(path, []byte("不同文件"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				wantHTTP, wantDeletion = http.StatusForbidden, "protected"
+			}
+			if code, _ := historyRequest(t, client, http.MethodGet, srv.URL+exportPlaybackURL(row.ID), ""); code != wantHTTP {
+				t.Errorf("playback returned %d, want %d", code, wantHTTP)
+			}
+			url := fmt.Sprintf("%s/api/exports/%d", srv.URL, row.ID)
+			code, body = historyRequest(t, client, http.MethodDelete, url, fmt.Sprintf(`{"confirm":true,"file":%q}`, row.File))
+			var deletion struct{ Results []store.ExportDeletion }
+			if code != http.StatusOK || json.Unmarshal(body, &deletion) != nil || len(deletion.Results) != 1 || deletion.Results[0].Outcome != wantDeletion {
+				t.Fatalf("deletion = %d %s, want %s", code, body, wantDeletion)
+			}
+			if wantDeletion == "protected" {
+				assertStagingContents(t, path, "不同文件")
+			}
+		})
+	}
+}
+
+func TestCheckDataDirectoryLeavesNoProbeFile(t *testing.T) {
+	data := t.TempDir()
+	if got := CheckDataDirectory(data); !got.Writable {
+		t.Fatalf("writable directory check = %+v", got)
+	}
+	if got := CheckDataDirectory(filepath.Join(data, "missing")); got.Writable || got.Xattrs {
+		t.Fatalf("missing directory check = %+v", got)
+	}
+	if entries, err := os.ReadDir(data); err != nil || len(entries) != 0 {
+		t.Fatalf("startup check left probe files: %v (%v)", entries, err)
+	}
+}

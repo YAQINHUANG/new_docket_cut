@@ -32,6 +32,8 @@ func main() {
 	if err := os.MkdirAll(cfg.Server.DataDir, 0o755); err != nil {
 		log.Fatalf("data dir: %v", err)
 	}
+	dataDirectory := api.CheckDataDirectory(cfg.Server.DataDir)
+	log.Printf("data directory check writable=%t xattrs=%t", dataDirectory.Writable, dataDirectory.Xattrs)
 	// 启动期只清理服务自身遗留的 staging 临时目录；用户源文件、导出成品和媒体根目录不在范围内。
 	if stagingResult, stagingErr := api.CleanupStaleStaging(cfg.Server.DataDir, api.DefaultStagingCleanupAge); stagingErr != nil {
 		log.Printf("warning: cleanup stale staging failed: %v", stagingErr)
@@ -126,7 +128,7 @@ func main() {
 	apiSrv, h = api.NewWithServer(api.Deps{
 		Store: st, Auth: a,
 		FFmpegBin: cfg.FFmpeg.Bin, FFprobe: cfg.FFmpeg.FFprobe, Encoders: encoders,
-		DataDir: cfg.Server.DataDir, MediaRoots: cfg.Server.MediaRoots,
+		DataDir: cfg.Server.DataDir, DataDirectory: dataDirectory, MediaRoots: cfg.Server.MediaRoots,
 		FPS:  cfg.Project.DefaultFPS,
 		Jobs: importQueue, WS: wsHub,
 		SessionLocker:      session.NewWithTTL(30 * time.Minute),

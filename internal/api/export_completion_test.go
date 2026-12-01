@@ -48,7 +48,7 @@ func TestRegisteredExportRejectsAReplacedFile(t *testing.T) {
 		{name: "moved and replaced", move: true, replace: true},
 		{name: "overwritten in place", replace: true},
 		{name: "older RC1 reservation without fingerprint", move: true, replace: true, olderReservation: true},
-		{name: "older RC1 reservation overwritten in place", replace: true, olderReservation: true},
+		{name: "older RC1 reservation still plays", olderReservation: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			data := canonicalTransferTempDir(t)
@@ -92,13 +92,13 @@ func TestRegisteredExportRejectsAReplacedFile(t *testing.T) {
 				if _, err := st.Exec(`UPDATE exports SET output_fingerprint='' WHERE id=?`, row.ID); err != nil {
 					t.Fatal(err)
 				}
+				if code, body := historyRequest(t, client, http.MethodGet, playback, ""); code != http.StatusOK || !bytes.Equal(body, original) {
+					t.Fatalf("legacy export with a reservation remains playable: %d", code)
+				}
 			}
 			file := filepath.Join(data, "export", output.name)
 			archive := filepath.Join(data, "archived.mp4")
 			wantIssue, playbackMessage := "file_changed", "已移走或更换"
-			if scenario.olderReservation && !scenario.move {
-				wantIssue, playbackMessage = "content_unverified", "内容待核对"
-			}
 			if scenario.move {
 				if err := os.Rename(file, archive); err != nil {
 					t.Fatal(err)

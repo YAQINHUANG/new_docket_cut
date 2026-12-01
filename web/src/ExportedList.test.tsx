@@ -48,19 +48,15 @@ describe("ExportedList", () => {
     expect(container.querySelector("video")).toBeNull();
   });
 
-  it("待核对成片保留在列表中，并从单条和批量永久删除中排除", async () => {
-    const unverified = { ...records[0], file_issue: "content_unverified" as const };
-    vi.mocked(api.listExports).mockResolvedValue(inventory([unverified, records[1]]));
+  it("旧版成片显示核对提示并保留播放器和删除确认", async () => {
+    const unverified = { ...records[0], file_issue: "ownership_unverified" as const };
+    vi.mocked(api.listExports).mockResolvedValue(inventory([unverified]));
     const { container } = render(<ExportedList projectId={5} />);
-    const protectedButton = await screen.findByRole("button", { name: "删除成片 #2" });
-    expect(protectedButton).toBeDisabled();
-    expect(screen.getByText(/成片内容待核对/)).toBeVisible();
-    expect(container.querySelector('video[src="/files/export/2.mp4"]')).toBeNull();
-    expect(container.querySelector('video[src="/files/export/1.mp4"]')).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "全部删除" }));
-    expect(screen.getByRole("dialog")).not.toHaveTextContent("#2");
-    confirm();
-    expect(api.deleteAllExports).toHaveBeenCalledExactlyOnceWith(5, [targets[1]]);
+    fireEvent.click(await screen.findByRole("button", { name: "删除成片 #2" }));
+    expect(screen.getByText(/请核对画面/)).toBeVisible();
+    expect(container.querySelector('video[src="/files/export/2.mp4"]')).toBeVisible();
+    expect(screen.getByRole("dialog")).toHaveTextContent("#2");
+    expect(api.deleteExport).not.toHaveBeenCalled();
   });
 
   it("单条首次点击与取消保留记录，确认只提交原目标", async () => {

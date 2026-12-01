@@ -205,27 +205,30 @@ func portableStagingOwner(kind, name string) string {
 }
 
 func recordStagingOwnerAt(parent *os.Root, entry, kind, name string, expected os.FileInfo) {
-	f, err := openStagingEntry(parent, entry)
-	if err == nil {
-		defer f.Close()
-		info, statErr := f.Stat()
-		if statErr != nil || !os.SameFile(expected, info) || cleanupFileIdentity(expected) != cleanupFileIdentity(info) {
-			err = errCleanupIdentity
-		} else {
-			value := stagingOwnerValue(info, kind, name)
-			if portable := portableStagingOwner(kind, name); portable != "" {
-				value = portable
-			}
-			err = unix.Fsetxattr(int(f.Fd()), stagingOwnerAttribute(kind), []byte(value), unix.XATTR_CREATE)
-		}
-	}
-	if err != nil {
+	if err := writeStagingOwnerAt(parent, entry, kind, name, expected); err != nil {
 		label := kind
 		if strings.HasPrefix(kind, exportReservationKindPrefix) {
 			label = "reserved-export"
 		}
 		log.Printf("staging ownership unrecorded kind=%s name=%s (%T)", label, name, err)
 	}
+}
+
+func writeStagingOwnerAt(parent *os.Root, entry, kind, name string, expected os.FileInfo) error {
+	f, err := openStagingEntry(parent, entry)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !os.SameFile(expected, info) || cleanupFileIdentity(expected) != cleanupFileIdentity(info) {
+		return errCleanupIdentity
+	}
+	value := portableStagingOwner(kind, name)
+	if value == "" {
+		value = stagingOwnerValue(info, kind, name)
+	}
+	return unix.Fsetxattr(int(f.Fd()), stagingOwnerAttribute(kind), []byte(value), unix.XATTR_CREATE)
 }
 
 func clearUploadStagingOwner(file *os.File) {

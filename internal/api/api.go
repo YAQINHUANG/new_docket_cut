@@ -55,6 +55,7 @@ type Deps struct {
 	FFprobe       string
 	Encoders      media.Encoders
 	DataDir       string
+	DataDirectory DataDirectoryStatus
 	MediaRoots    []string
 	FPS           int
 	Jobs          *jobs.Queue
@@ -155,6 +156,7 @@ type server struct {
 	exportFileMu            sync.Mutex
 	pendingExportResults    map[int64]exportFinalization              // guarded by exportFileMu
 	removeExportForDeletion func(*os.Root, string, os.FileInfo) error // fixture override
+	writeExportOwner        func(*os.Root, string, string, string, os.FileInfo) error
 
 	d       Deps
 	mu      sync.Mutex
@@ -3398,9 +3400,6 @@ func (s *server) export(c *gin.Context) {
 		if errors.Is(err, os.ErrExist) {
 			s.finalizeSynchronousExportFailure(pid, rec.ID, "", "failed", ExportErrIO, conflict, 0)
 			c.JSON(http.StatusConflict, gin.H{"error": conflict})
-		} else if errors.Is(err, errExportOwnershipWrite) {
-			s.finalizeSynchronousExportFailure(pid, rec.ID, "", "failed", ExportErrIO, exportOwnershipWriteMessage, 0)
-			c.JSON(http.StatusInternalServerError, gin.H{"error": exportOwnershipWriteMessage})
 		} else {
 			s.finalizeSynchronousExportFailure(pid, rec.ID, "", "failed", ExportErrIO, err.Error(), 0)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("reserve export output", err)})
@@ -3980,9 +3979,6 @@ func friendlyExportErrMsg(code, lastError string) string {
 	case ExportErrCodec:
 		return "编码参数错误，请尝试更换编码器"
 	case ExportErrIO:
-		if lastError == exportOwnershipWriteMessage {
-			return lastError
-		}
 		return "磁盘空间不足或无写入权限"
 	case ExportErrProbe:
 		if lastError == exportAudioUnknownMessage {
@@ -4400,17 +4396,18 @@ func (s *server) reserveExportOutput(id, projectID int64) (*reservedExportOutput
 	output := &reservedExportOutput{parent: parent, file: file, name: name, info: reserved}
 	if confirmedCleanupSupported {
 		owner := rand.Text()
-		set, err := s.d.Store.SetExportOutputOwner(id, projectID, owner)
-		if err != nil || !set {
-			output.release(false)
-			return nil, errors.Join(errCleanupIdentity, err)
+		writeOwner := s.writeExportOwner
+		if writeOwner == nil {
+			writeOwner = writeStagingOwnerAt
 		}
-		kind := exportReservationKind(projectID, owner)
-		recordStagingOwnerAt(parent, name, kind, name, reserved)
-		info, err := file.Stat()
-		if err != nil || !hasStagingOwner(parent, name, kind, info) {
-			output.release(false)
-			return nil, errors.Join(errExportOwnershipWrite, err)
+		if err := writeOwner(parent, name, exportReservationKind(projectID, owner), name, reserved); err != nil {
+			log.Printf("export %d: optional file attribute unavailable (%T)", id, err)
+		} else {
+			set, err := s.d.Store.SetExportOutputOwner(id, projectID, owner)
+			if err != nil || !set {
+				output.release(false)
+				return nil, errors.Join(errCleanupIdentity, err)
+			}
 		}
 	}
 	if err := errors.Join(file.Sync(), syncTransferDir(parent, ".")); err != nil {
@@ -4438,15 +4435,11 @@ func (s *server) serveExportFile(c *gin.Context, requestName string) {
 	file, expected, issue := openRegisteredExport(parent, row)
 	if file == nil {
 		status := http.StatusForbidden
-		message := exportFileChangedMessage
 		if issue == exportFileAbsent {
 			status = http.StatusNotFound
 		}
-		if issue == exportContentUnverified {
-			message = exportContentUnverifiedMessage
-		}
 		c.Header("Cache-Control", "no-store")
-		c.JSON(status, gin.H{"error": message})
+		c.JSON(status, gin.H{"error": exportFileChangedMessage})
 		return
 	}
 	defer file.Close()
@@ -5802,6 +5795,7 @@ func (s *server) healthHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"ok": true, "version": "v1.0.0-rc1", "encoder": s.d.Encoders.Export,
 		"encoder_4k": s.d.Encoders.Export4K, "proxy_encoder": s.d.Encoders.Proxy,
+		"data_directory": s.d.DataDirectory,
 	})
 }
 
