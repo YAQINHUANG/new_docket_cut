@@ -9,6 +9,7 @@ const password = process.argv[3];
 const projectName = "RC1 安装试剪";
 let throttledSamples = 0;
 let limitSamples = true;
+const tunnels = new Set();
 
 // Limit only the real NAS speed sample over HTTP. Browser connection
 // properties and media requests go through the normal browser path.
@@ -47,6 +48,10 @@ proxy.on("upgrade", (req, socket, head) => {
     if (head.length > 0) remote.write(head);
     socket.pipe(remote).pipe(socket);
   });
+  for (const end of [socket, remote]) {
+    tunnels.add(end);
+    end.once("close", () => tunnels.delete(end));
+  }
   remote.on("error", () => socket.destroy());
   socket.on("error", () => remote.destroy());
   socket.on("close", () => remote.destroy());
@@ -268,6 +273,7 @@ try {
   console.log("412px 竖屏通过接管编辑、旧设备只读与软件编码导出。");
 } finally {
   await browser?.close();
+  for (const socket of tunnels) socket.destroy();
   proxy.closeAllConnections();
   proxy.close();
 }
