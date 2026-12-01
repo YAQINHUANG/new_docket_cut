@@ -60,7 +60,7 @@ func TestPreviewNetworkSampleRequiresLoginAndBypassesCache(t *testing.T) {
 	}
 	defer res.Body.Close()
 	body, err := io.ReadAll(res.Body)
-	if err != nil || res.StatusCode != http.StatusOK || len(body) != 64*1024 ||
+	if err != nil || res.StatusCode != http.StatusOK || len(body) != 512*1024 ||
 		!strings.Contains(res.Header.Get("Cache-Control"), "no-store") {
 		t.Fatalf("speed sample status=%d bytes=%d cache=%q (%v)", res.StatusCode, len(body), res.Header.Get("Cache-Control"), err)
 	}

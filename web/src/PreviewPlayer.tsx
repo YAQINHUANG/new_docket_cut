@@ -102,7 +102,7 @@ export const PreviewPlayer = memo(function PreviewPlayer({
   const [progressDragStartedWeak, setProgressDragStartedWeak] = useState<boolean | null>(null);
   const dragging = progressDragStartedWeak !== null;
   const progressCancelled = useRef(false);
-  const detectedLowBandwidth = useLowBandwidth(lowBandwidth === undefined);
+  const detectedLowBandwidth = useLowBandwidth(lowBandwidth === undefined, playing || scrubbing || dragging);
   const useLowProxy = lowBandwidth ?? detectedLowBandwidth;
   // Keep the weak-start gate until the owning pointer ends, even if the link report improves.
   const deferSeek = (deferMediaRequests || progressDragStartedWeak === true || (useLowProxy && dragging)) && !playing;

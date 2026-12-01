@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useLayoutEffect, useSyncExternalStore } from "react";
 import { apiUrl, requestDeadline } from "./api";
 
 export type PreviewQuality = "auto" | "smooth" | "clear";
@@ -43,19 +43,32 @@ export function usePreviewQuality() {
   return useSyncExternalStore(subscribePreference, readPreference);
 }
 
-const sampleBytes = 64 * 1024;
+const sampleBytes = 512 * 1024;
 const linkListeners = new Set<() => void>();
 let weak = false;
 let inFlight: AbortController | undefined;
+let lastMeasurement: boolean | undefined;
+let consecutive = 0;
+let switchHolds = 0;
+let confirmation: ReturnType<typeof setTimeout> | undefined;
 
 export function isWeakNasLink(latencyMs: number, mbps: number) {
   return latencyMs > 500 || mbps < 3;
 }
 
-function publishMeasurement(next: boolean) {
-  if (next === weak) return;
-  weak = next;
+function applyMeasuredQuality() {
+  if (switchHolds || consecutive < 2 || lastMeasurement === undefined || lastMeasurement === weak) return;
+  weak = lastMeasurement;
   for (const notify of linkListeners) notify();
+}
+
+function publishMeasurement(next: boolean) {
+  consecutive = next === lastMeasurement ? Math.min(2, consecutive + 1) : 1;
+  lastMeasurement = next;
+  clearTimeout(confirmation);
+  // Confirm a possible change promptly, while steady links keep the normal polling cadence.
+  confirmation = consecutive === 1 && next !== weak ? setTimeout(measure, 1500) : undefined;
+  applyMeasuredQuality();
 }
 
 async function measure() {
@@ -95,11 +108,14 @@ function subscribeLink(notify: () => void) {
     linkListeners.delete(notify);
     if (linkListeners.size !== 0) return;
     clearInterval(timer);
+    clearTimeout(confirmation);
     window.removeEventListener("online", measure);
     document.removeEventListener("visibilitychange", measure);
     inFlight?.abort();
     inFlight = undefined;
     weak = false;
+    lastMeasurement = undefined;
+    consecutive = 0;
   };
 }
 
@@ -107,9 +123,17 @@ const subscribeIdle = () => () => {};
 const readWeak = () => weak;
 
 // 登录后和编辑器共用一次测速。手动档位切换时立即更新并暂停自动测速。
-export function useLowBandwidth(enabled = true): boolean {
+export function useLowBandwidth(enabled = true, holdAutomaticSwitch = false): boolean {
   const preference = usePreviewQuality();
   const auto = enabled && preference === "auto";
   const measuredWeak = useSyncExternalStore(auto ? subscribeLink : subscribeIdle, readWeak);
+  useLayoutEffect(() => {
+    if (!auto || !holdAutomaticSwitch) return;
+    switchHolds++;
+    return () => {
+      switchHolds--;
+      applyMeasuredQuality();
+    };
+  }, [auto, holdAutomaticSwitch]);
   return enabled && (preference === "smooth" || (auto && measuredWeak));
 }

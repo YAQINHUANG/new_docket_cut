@@ -23,10 +23,10 @@ const proxy = createServer((req, res) => {
     res.flushHeaders();
     try {
       for await (const buffer of incoming) {
-        for (let offset = 0; offset < buffer.length && !res.destroyed; offset += 4096) {
+        for (let offset = 0; offset < buffer.length && !res.destroyed; offset += 16 * 1024) {
           await delay(55);
           if (res.destroyed) return;
-          res.write(buffer.subarray(offset, offset + 4096));
+          res.write(buffer.subarray(offset, offset + 16 * 1024));
         }
       }
       res.end();
@@ -129,7 +129,7 @@ try {
 
   const proxyURL = () => primary.getByTestId("preview-media").getAttribute("src");
   await eventually(proxyURL, src => src?.includes("_480.mp4"), "实际 HTTP 慢速下未切换到 480p");
-  assert.ok(throttledSamples > 0, "没有收到来自编辑器的正式测速请求");
+  assert.ok(throttledSamples >= 2, "自动切换前应确认两次实际测速");
   await primary.getByText("预览设置", { exact: true }).click();
   const softwareEncoders = primary.getByText("软件编码（libx264）", { exact: true });
   await softwareEncoders.first().waitFor();

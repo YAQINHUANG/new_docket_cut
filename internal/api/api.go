@@ -5886,7 +5886,7 @@ func (s *server) deleteHandler(c *gin.Context) {
 }
 
 var previewNetworkSample = sync.OnceValue(func() []byte {
-	payload := make([]byte, 64*1024)
+	payload := make([]byte, 512*1024)
 	_, _ = rand.Read(payload)
 	return payload
 })

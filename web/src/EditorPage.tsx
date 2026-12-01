@@ -177,11 +177,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [clips, setClips] = useState<Clip[]>([]);
   const [pxPerSecond, setPxPerSecond] = useState(60); // 时间线缩放：像素/秒(≈旧 pxPerFrame 2 × 30fps)
   const [scrollSec, setScrollSec] = useState(0);
-  const lowBandwidth = useLowBandwidth();
+  const [playing, setPlaying] = useState(false);
   const [timelineScrubbing, setTimelineScrubbing] = useState(false);
   const [previewSettingsOpen, setPreviewSettingsOpen] = useState(false);
   const [timelineScrubCancelled, setTimelineScrubCancelled] = useState(false);
   const [previewProgressStartedWeak, setPreviewProgressStartedWeak] = useState<boolean | null>(null);
+  const lowBandwidth = useLowBandwidth(true, playing || timelineScrubbing || previewProgressStartedWeak !== null);
   const [previewReadyProject, setPreviewReadyProject] = useState<number>();
   const previewReadyProjectRef = useRef<number>(undefined);
   const deferredPreviewReads = useRef<{ projectId: number; read: () => void } | null>(null);
@@ -364,7 +365,6 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [aspect, setAspectState] = useState("16:9");
   const [projectFPS, setProjectFPS] = useState<number>();
 
-  const [playing, setPlaying] = useState(false);
   const handleTimelineScrubbing = useCallback((active: boolean, cancelled = false) => {
     setTimelineScrubbing(active);
     setTimelineScrubCancelled(cancelled);

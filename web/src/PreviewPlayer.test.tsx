@@ -682,15 +682,18 @@ describe("PreviewPlayer 弱网降级 (F-02)", () => {
     expect(video.getAttribute("src")).toBe("/files/proxy/10.mp4");
   });
 
-  it("NAS 响应超过 500ms 时自动使用 480p", async () => {
+  it("连续两次 NAS 响应超过 500ms 时自动使用 480p", async () => {
     let now = 0;
     vi.spyOn(performance, "now").mockImplementation(() => now);
     vi.stubGlobal("fetch", vi.fn(async () => {
       now += 800;
-      return new Response(new Uint8Array(64 * 1024));
+      return new Response(new Uint8Array(512 * 1024));
     }));
     const { container } = render(<PreviewPlayer {...f02Base} />);
     const video = container.querySelector("video") as HTMLVideoElement;
+    await act(async () => {});
+    expect(video.getAttribute("src")).toBe("/files/proxy/10.mp4");
+    await act(async () => { window.dispatchEvent(new Event("online")); });
     await waitFor(() => expect(video.getAttribute("src")).toBe("/files/proxy/10_480.mp4"));
   });
 
