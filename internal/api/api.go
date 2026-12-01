@@ -3325,10 +3325,24 @@ func (s *server) export(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("generate sendcmd files", err)})
 		return
 	}
+	releaseOutput, err := s.reserveExportOutput(rec.ID)
+	if err != nil {
+		_ = os.RemoveAll(cmdDir)
+		const conflict = "这个位置已有成片，请重新导出。已有文件已保留。"
+		if errors.Is(err, os.ErrExist) {
+			s.finalizeSynchronousExportFailure(pid, rec.ID, "", "failed", ExportErrIO, conflict, 0)
+			c.JSON(http.StatusConflict, gin.H{"error": conflict})
+		} else {
+			s.finalizeSynchronousExportFailure(pid, rec.ID, "", "failed", ExportErrIO, err.Error(), 0)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("reserve export output", err)})
+		}
+		return
+	}
 
 	cancelCh := make(chan struct{})
 	previous, active := s.activateExport(pid, rec.ID, cancelCh)
 	if !active {
+		releaseOutput(false)
 		_ = os.RemoveAll(cmdDir)
 		s.finalizeExportState(pid, rec.ID, "", "cancelled", ExportErrCancelled, "导出已被较新任务替换", 0)
 		c.JSON(http.StatusConflict, gin.H{"error": "导出已被较新任务替换", "export_id": rec.ID})
@@ -3355,11 +3369,7 @@ func (s *server) export(c *gin.Context) {
 		}()
 		defer os.RemoveAll(cmdDir)
 		success := false
-		defer func() {
-			if !success {
-				os.Remove(out)
-			}
-		}()
+		defer func() { releaseOutput(success) }()
 		defer func() {
 			if r := recover(); r != nil {
 				log.Printf("export %d panic: %v", thisExportID, r)
@@ -4194,6 +4204,52 @@ func exportStoredFilename(file string) (string, bool) {
 	return name, ok && filepath.IsLocal(name) && !strings.ContainsAny(name, `:/\`) && strings.EqualFold(filepath.Ext(name), ".mp4")
 }
 
+func (s *server) openExportRoot() (*os.Root, error) {
+	data, err := os.OpenRoot(filepath.Clean(s.d.DataDir))
+	if err != nil {
+		return nil, err
+	}
+	defer data.Close()
+	return walkTransferSubroot(data, "export", false)
+}
+
+// reserveExportOutput prevents an old numeric filename from being reused by a new export.
+func (s *server) reserveExportOutput(id int64) (func(bool), error) {
+	playback := exportPlaybackURL(id)
+	if exists, err := s.d.Store.ExportFileReferencedExcept(playback, id); err != nil {
+		return nil, err
+	} else if exists {
+		return nil, os.ErrExist
+	}
+	parent, err := s.openExportRoot()
+	if err != nil {
+		return nil, err
+	}
+	name := filepath.Base(playback)
+	file, err := parent.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		parent.Close()
+		return nil, err
+	}
+	reserved, err := file.Stat()
+	if err != nil {
+		file.Close()
+		parent.Close()
+		return nil, err
+	}
+	return func(success bool) {
+		defer parent.Close()
+		defer file.Close()
+		if !success {
+			if actual, err := parent.Lstat(name); err == nil && os.SameFile(reserved, actual) {
+				if err := parent.Remove(name); err != nil {
+					log.Printf("export %d: failed to remove reserved output (%T)", id, err)
+				}
+			}
+		}
+	}, nil
+}
+
 func (s *server) serveExportFile(c *gin.Context, requestName string) {
 	id, err := strconv.ParseInt(strings.TrimSuffix(requestName, ".mp4"), 10, 64)
 	if err != nil || id <= 0 || requestName != strconv.FormatInt(id, 10)+".mp4" {
@@ -4210,13 +4266,7 @@ func (s *server) serveExportFile(c *gin.Context, requestName string) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
-	data, err := os.OpenRoot(s.d.DataDir)
-	if err != nil {
-		c.AbortWithStatus(http.StatusNotFound)
-		return
-	}
-	defer data.Close()
-	parent, err := walkTransferSubroot(data, "export", false)
+	parent, err := s.openExportRoot()
 	if err != nil {
 		c.AbortWithStatus(http.StatusNotFound)
 		return

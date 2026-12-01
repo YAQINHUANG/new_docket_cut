@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"videoeditor/internal/store"
 )
@@ -61,6 +63,11 @@ func TestExportRenameKeepsStablePlaybackAndSeparateFiles(t *testing.T) {
 	}
 	legacyPlayback := fmt.Sprintf("/files/export/%d.mp4", legacy.ID)
 	readFull(legacyPlayback, "legacy video")
+	code, body := historyRequest(t, client, http.MethodGet, fmt.Sprintf("%s/api/projects/%d/export", httpServer.URL, project.ID), "")
+	var latest expState
+	if code != http.StatusOK || json.Unmarshal(body, &latest) != nil || latest.File != legacyPlayback {
+		t.Errorf("latest export playback after restart: %d %s", code, body)
+	}
 	request, err := http.NewRequest(http.MethodGet, httpServer.URL+legacyPlayback, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +85,7 @@ func TestExportRenameKeepsStablePlaybackAndSeparateFiles(t *testing.T) {
 		t.Errorf("anonymous playback got %d, want 401", code)
 	}
 
-	code, body := historyRequest(t, client, http.MethodGet, fmt.Sprintf("%s/api/projects/%d/exports", httpServer.URL, project.ID), "")
+	code, body = historyRequest(t, client, http.MethodGet, fmt.Sprintf("%s/api/projects/%d/exports", httpServer.URL, project.ID), "")
 	var inventory struct {
 		Exports []struct {
 			File        string `json:"file"`
@@ -93,5 +100,63 @@ func TestExportRenameKeepsStablePlaybackAndSeparateFiles(t *testing.T) {
 		if row.File != physical || row.DisplayName != "海边日落.mp4" {
 			t.Errorf("history display name and physical receipt mismatch: %+v", row)
 		}
+	}
+}
+
+func TestNewExportProtectsLegacyNumericFilename(t *testing.T) {
+	for _, legacyRecord := range []bool{false, true} {
+		name := "unregistered-file"
+		if legacyRecord {
+			name = "legacy-rename"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := canonicalTransferTempDir(t)
+			s, httpServer, st := rc1MediaServer(t, Deps{
+				DataDir: root, MediaRoots: []string{root},
+				RunExportFn: func(_ context.Context, _, _ int64, args []string, _ float64, _ chan struct{}) error {
+					return os.WriteFile(args[len(args)-3], []byte("another video"), 0o600)
+				},
+			})
+			client := historyTestClient(t, httpServer)
+			project, err := st.CreateProject("旧版数字成片名称")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if legacyRecord {
+				if _, err := st.CreateExport(project.ID, "/files/export/2.mp4", "{}", "done"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			id := 1
+			if legacyRecord {
+				id = 2
+			}
+			file := filepath.Join(root, "export", fmt.Sprintf("%d.mp4", id))
+			s1Write(t, file, "existing video")
+			input := filepath.Join(root, "input.mp4")
+			s1Write(t, input, "synthetic source")
+			src, err := st.CreateSource(project.ID, input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			audio := false
+			if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{Status: "ready", Width: 160, Height: 90, Fps: 30, DurationSec: 1, HasAudio: &audio}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 30, 30); err != nil {
+				t.Fatal(err)
+			}
+			code, body := historyRequest(t, client, http.MethodPost, fmt.Sprintf("%s/api/projects/%d/export", httpServer.URL, project.ID), `{}`)
+			if !s.WaitBackgroundTimeout(5 * time.Second) {
+				t.Fatal("export did not finish")
+			}
+			if code != http.StatusConflict {
+				t.Errorf("output conflict should refuse export: %d %s", code, body)
+			}
+			assertStagingContents(t, file, "existing video")
+			if record, err := st.GetExport(int64(id)); err != nil || record == nil || record.Status != "failed" || record.File != "" {
+				t.Errorf("conflicting output should not be published: %+v (%v)", record, err)
+			}
+		})
 	}
 }

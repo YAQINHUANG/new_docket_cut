@@ -399,27 +399,37 @@ func TestExportStatusIdleWhenNoHistory(t *testing.T) {
 	}
 }
 
-// TestExportCancelDeletesHalfFile v5.15 P-07: 取消导出后半成品文件应被清理（与现有失败逻辑一致）。
-// 模拟场景：导出进行中 ffmpeg 写入部分数据，cancel 触发后 defer os.Remove(out) 清理文件。
-// 此测试通过端到端流程验证：export -> cancel -> 文件被删（间接验证 goroutine defer 路径）。
-//
-// 注意：由于测试环境无真实 ffmpeg（使用 ffmpeg-noop），此测试主要验证 cancel 端点不阻塞、
-// 文件清理逻辑在 goroutine defer 中正常执行。真实文件清理由集成测试覆盖。
+// TestExportCancelDeletesHalfFile 验证后台写入部分内容后取消，终态不会留下半成品。
 func TestExportCancelDeletesHalfFile(t *testing.T) {
 	tmp := t.TempDir()
 	st, _ := store.Open(":memory:")
+	t.Cleanup(func() { _ = st.Close() })
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	partial := make(chan struct{})
 	deps := Deps{
 		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
 		DataDir:       tmp,
 		MediaRoots:    []string{tmp},
 		SessionLocker: session.New(),
-		FFmpegBin:     "ffmpeg-noop", // noop 不会真正写文件，但会启动进程
 		ProbeFn: func(ctx context.Context, ffprobe, in string) (media.Meta, error) {
 			return media.Meta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10}, nil
 		},
+		RunExportFn: func(ctx context.Context, _, _ int64, args []string, _ float64, _ chan struct{}) error {
+			if err := os.WriteFile(args[len(args)-3], []byte("partial video"), 0o600); err != nil {
+				return err
+			}
+			close(partial)
+			<-ctx.Done()
+			return ctx.Err()
+		},
 	}
 	s, srv := exportV515TestServer(t, deps)
+	t.Cleanup(func() {
+		s.BeginShutdown()
+		if !s.WaitBackgroundTimeout(5 * time.Second) {
+			t.Error("export did not finish before test teardown")
+		}
+	})
 	pid := loginAndCreateProject(t, srv)
 
 	// 创建 source + clip 满足 export handler 前置条件
@@ -450,8 +460,11 @@ func TestExportCancelDeletesHalfFile(t *testing.T) {
 		t.Fatal("export_id should not be 0")
 	}
 
-	// 等待 goroutine 注册 cancel channel（异步启动，需短暂等待）
-	time.Sleep(100 * time.Millisecond)
+	select {
+	case <-partial:
+	case <-time.After(5 * time.Second):
+		t.Fatal("export had not produced a partial output")
+	}
 
 	// 调用 cancel 端点
 	resp2, err := client.Post(apiURL(fmt.Sprintf("/exports/%d/cancel", r.ExportID)), "application/json", nil)
@@ -459,25 +472,25 @@ func TestExportCancelDeletesHalfFile(t *testing.T) {
 		t.Fatalf("POST /cancel: %v", err)
 	}
 	defer resp2.Body.Close()
-	// 接受 200 或 409（如果 goroutine 已退出，文件已被 defer 清理）
-	if resp2.StatusCode != http.StatusOK && resp2.StatusCode != http.StatusConflict {
-		t.Errorf("want 200 or 409, got %d", resp2.StatusCode)
+	if resp2.StatusCode != http.StatusOK {
+		t.Errorf("want 200, got %d", resp2.StatusCode)
 	}
-
-	// 验证 export 文件目录中无残留（ffmpeg-noop 不真正写文件，但 export dir 应可访问）
+	if !s.WaitBackgroundTimeout(5 * time.Second) {
+		t.Fatal("cancelled export did not finish")
+	}
 	exportDir := filepath.Join(tmp, "export")
-	if entries, err := os.ReadDir(exportDir); err == nil {
-		// ffmpeg-noop 不写文件，正常应无 export.<eid>.mp4 残留
-		for _, e := range entries {
-			if strings.HasSuffix(e.Name(), ".mp4") {
-				// noop 不应产生 mp4 文件，如果存在说明清理逻辑未执行
-				t.Errorf("unexpected leftover file: %s", e.Name())
-			}
+	entries, err := os.ReadDir(exportDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".mp4") {
+			t.Errorf("unexpected leftover file: %s", e.Name())
 		}
 	}
-
-	// 等待 goroutine 完全退出，验证内存状态最终为 cancelled 或 failed
-	_ = s // 引用 server 实例避免 unused warning
+	if record, err := st.GetExport(r.ExportID); err != nil || record == nil || record.Status != "cancelled" || record.File != "" {
+		t.Errorf("cancelled export record: %+v (%v)", record, err)
+	}
 }
 
 // TestExportCancelHandlerNotFound v5.15 P-07: 取消不存在的 export 记录返回 404。
