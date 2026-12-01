@@ -2368,7 +2368,7 @@ func TestDisplayNamesMigrateAndPersistAcrossReopen(t *testing.T) {
 	if updated, err := s.UpdateExportDisplayName(export.ID, export.File, "新成片.mp4"); err != nil || !updated {
 		t.Fatalf("update export label: updated=%t, err=%v", updated, err)
 	}
-	source, err := s.CreateUploadedSource(1, "uploads/source-8732.mp4", "海边日落.mp4")
+	source, err := s.CreateUploadedSource(1, "uploads/source-8732.mp4", "海边日落.mp4", "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -182,7 +182,7 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
       await uploadSource(projectId, file, (pct) => setUploadPct(pct));
       uploadOk = true;
     } catch (e) {
-      onError?.(formatError("上传失败", `文件 ${file.name} 上传失败。建议：稍后重试，或检查网络连接。`, e));
+      onError?.(formatError("上传失败", `未收到 ${file.name} 的上传结果。请先查看素材列表，再决定是否重试。`, e));
     } finally {
       uploadingRef.current = false;
       setUploading(false);
@@ -224,7 +224,7 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
           await uploadSource(projectId, file, () => {});
           okCount++;
         } catch (e) {
-          onError?.(formatError("上传失败", `文件 ${file.name} 上传失败。建议：稍后重试，或检查网络连接。`, e));
+          onError?.(formatError("上传失败", `未收到 ${file.name} 的上传结果。请先查看素材列表，再决定是否重试。`, e));
         }
       }
     } finally {

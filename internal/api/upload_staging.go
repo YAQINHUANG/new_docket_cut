@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -178,9 +179,66 @@ func readUploadPublication(root *os.Root, stagedName string) (uploadPublication,
 }
 
 func removeUploadPublication(root *os.Root, name string, info fs.FileInfo) {
-	if current, err := root.Lstat(name); err == nil && os.SameFile(info, current) {
+	if current, err := root.Lstat(name); err == nil && info != nil && os.SameFile(info, current) {
 		_ = root.Remove(name)
 	}
+}
+
+// A resent file reuses a verified original from the same project. The caller
+// holds importLifecycleMu through this check and creation of any new source.
+func (s *server) reuseReceivedUpload(ctx context.Context, root *os.Root, projectID int64, stage, displayName, digest string) (*store.Source, error) {
+	sources, err := s.d.Store.ListSources(projectID)
+	if err != nil {
+		return nil, err
+	}
+	for _, candidate := range sources {
+		if candidate.Status != "ready" && candidate.Status != "pending" && candidate.Status != "failed" {
+			continue
+		}
+		if candidate.ContentHash != digest && (candidate.ContentHash != "" || candidate.DisplayName != displayName) {
+			continue
+		}
+		name := filepath.Base(candidate.Path)
+		if !validPublishedUploadName(name, filepath.Ext(name)) || !uploadExtensionAllowed(filepath.Ext(name)) {
+			continue
+		}
+		current, alternate, err := uploadStoredPaths(s.d.DataDir, name)
+		if err != nil || (candidate.Path != current && candidate.Path != alternate) {
+			continue
+		}
+		file, info, err := openRegularFileInRoot(root, name)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, errCleanupIdentity) {
+				continue
+			}
+			return nil, err
+		}
+		observed, err := media.ContentHashFileContext(ctx, file)
+		file.Close()
+		if err != nil {
+			return nil, err
+		}
+		atPath, err := root.Lstat(name)
+		if observed != digest || err != nil || !os.SameFile(info, atPath) ||
+			info.Size() != atPath.Size() || !info.ModTime().Equal(atPath.ModTime()) {
+			continue
+		}
+		if candidate.Status == "failed" {
+			publication := uploadPublication{ProjectID: projectID, FinalName: name, ContentHash: digest}
+			receipt, err := saveUploadPublication(root, stage, publication)
+			if err != nil {
+				return nil, err
+			}
+			if err := s.resumeRecoveredUpload(RecoveredUpload{
+				sourceID: candidate.ID, publication: publication, stagedName: stage, receiptInfo: receipt, verifiedFile: info,
+			}); err != nil {
+				return nil, err
+			}
+			candidate.Status = "pending"
+		}
+		return &candidate, nil
+	}
+	return nil, nil
 }
 
 func uploadStoredPaths(dataDir, name string) (path, alternate string, err error) {
@@ -217,12 +275,16 @@ func recoverUploadPublications(ctx context.Context, root *os.Root, dataDir strin
 			combined = errors.Join(combined, err)
 			continue
 		}
-		sourceID, err := st.FindUnpublishedUpload(publication.ProjectID, path, alternate)
+		sourceID, status, err := st.FindUploadReceiptSource(publication.ProjectID, path, alternate, publication.ContentHash)
 		if err != nil {
 			combined = errors.Join(combined, err)
 			continue
 		}
 		if sourceID == 0 {
+			continue
+		}
+		if status != "pending" && status != "failed" {
+			removeUploadPublication(root, entry.Name(), receiptInfo)
 			continue
 		}
 		verified, err := recoverUploadFile(ctx, root, stagedName, publication)
@@ -277,32 +339,37 @@ func (s *server) resumeRecoveredUpload(upload RecoveredUpload) error {
 		return errors.Join(errCleanupIdentity, err, input.close())
 	}
 	source.Status = "pending"
-	if err := s.scheduleSourceImport(source, input, func(task *importTask) {
-		s.processQueuedImportFromHandleTask(task, source, input, source.ProjectID)
-		if s.shutdownCtx.Err() != nil {
-			return
-		}
-		current, err := s.d.Store.GetSource(source.ID)
-		if err != nil || current.Status == "pending" {
-			return
-		}
-		root, err := openUploadRoot(s.d.DataDir)
-		if err == nil {
-			defer root.Close()
-			removeUploadPublication(root, uploadPublicationName(upload.stagedName), upload.receiptInfo)
-		}
-	}); err != nil {
+	if err := s.scheduleReceivedUpload(source, input, upload.stagedName, upload.receiptInfo, upload.publication.ContentHash); err != nil {
 		_, markErr := s.d.Store.FailPendingSourceImport(source.ID, source.ProjectID, 1)
 		return errors.Join(err, markErr, input.close())
 	}
 	return nil
 }
 
+func (s *server) scheduleReceivedUpload(source *store.Source, input *importInput, stage string, receipt fs.FileInfo, digest string) error {
+	input.receivedContentHash = digest
+	return s.scheduleSourceImport(source, input, func(task *importTask) {
+		s.processQueuedImportFromHandleTask(task, source, input, source.ProjectID)
+		current, err := s.d.Store.GetSource(source.ID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return
+		}
+		if current != nil && (current.Status == "pending" || (current.Status == "failed" && s.shutdownCtx.Err() != nil)) {
+			return
+		}
+		root, err := openUploadRoot(s.d.DataDir)
+		if err == nil {
+			defer root.Close()
+			removeUploadPublication(root, uploadPublicationName(stage), receipt)
+		}
+	})
+}
+
 func recoverUploadFile(ctx context.Context, root *os.Root, stagedName string, publication uploadPublication) (fs.FileInfo, error) {
-	file, info, err := openRegularFileInRoot(root, stagedName)
-	alreadyPublished := errors.Is(err, os.ErrNotExist)
-	if alreadyPublished {
-		file, info, err = openRegularFileInRoot(root, publication.FinalName)
+	file, info, err := openRegularFileInRoot(root, publication.FinalName)
+	alreadyPublished := err == nil
+	if errors.Is(err, os.ErrNotExist) {
+		file, info, err = openRegularFileInRoot(root, stagedName)
 	}
 	if err != nil {
 		return nil, err

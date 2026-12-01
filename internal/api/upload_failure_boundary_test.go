@@ -613,7 +613,7 @@ func TestUploadFailureBoundaryHandlerAggregatesCreateSourceErrors(t *testing.T) 
 				},
 			}, nil
 		},
-		createSource: func(int64, string, string) (*store.Source, error) { return nil, createErr },
+		createSource: func(int64, string, string, string) (*store.Source, error) { return nil, createErr },
 	}
 	_, handler, projectID, token, cleanup := newUploadBoundaryServer(t, hooks, nil)
 	defer cleanup()
@@ -1171,8 +1171,8 @@ func TestUploadRestartsBetweenDatabaseAndPublication(t *testing.T) {
 		}
 		a := auth.New("admin", "")
 		_, handler := newServerWithRoutesAndHooks(Deps{Store: st, Auth: a, DataDir: data}, uploadHandlerHooks{
-			createSource: func(pid int64, path, name string) (*store.Source, error) {
-				src, err := st.CreateUploadedSource(pid, path, name)
+			createSource: func(pid int64, path, name, digest string) (*store.Source, error) {
+				src, err := st.CreateUploadedSource(pid, path, name, digest)
 				if err == nil {
 					os.Exit(77)
 				}
@@ -1245,7 +1245,15 @@ func TestUploadRestartsBetweenDatabaseAndPublication(t *testing.T) {
 	if err != nil || len(sources) != 1 || sources[0].ID != record.ID || sources[0].DisplayName != record.DisplayName {
 		t.Errorf("recovery duplicated the upload or lost its name: %+v (%v)", sources, err)
 	}
-	s, _ := NewWithServer(Deps{Store: st, DataDir: data, FFmpegBin: "ffmpeg", FFprobe: "ffprobe"})
+	a := auth.New("admin", "")
+	var queued atomic.Int32
+	s, handler := NewWithServer(Deps{Store: st, Auth: a, DataDir: data, FFmpegBin: "ffmpeg", FFprobe: "ffprobe",
+		ScheduleImportFn: func(_ int64, fn func()) error {
+			queued.Add(1)
+			go fn()
+			return nil
+		},
+	})
 	defer s.BeginShutdown()
 	if n := s.ResumeRecoveredUploads(recovered); n != 1 {
 		t.Fatalf("expected one resumed import, got %d", n)
@@ -1259,6 +1267,76 @@ func TestUploadRestartsBetweenDatabaseAndPublication(t *testing.T) {
 	}
 	if result, err := CleanupStaleImportArtifacts(data, st, DefaultStagingCleanupAge); err != nil || len(result.RecoveredUploads) != 0 {
 		t.Errorf("ready upload was queued a second time: %+v (%v)", result, err)
+	}
+	payload, err := os.ReadFile(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, newUploadBoundaryRequest(t, record.ProjectID, a.NewSession(), payload))
+	var retried store.Source
+	if rec.Code != http.StatusAccepted || json.Unmarshal(rec.Body.Bytes(), &retried) != nil || retried.ID != record.ID {
+		t.Errorf("retry after lost response must return the recovered source %d: %d %s", record.ID, rec.Code, rec.Body)
+	}
+	if !s.WaitImportsTimeout(20 * time.Second) {
+		t.Fatal("retry left an active import")
+	}
+	if sources, err := st.ListSources(record.ProjectID); err != nil || len(sources) != 1 || queued.Load() != 1 {
+		t.Errorf("retry created another source or transcode: %d sources, %d jobs (%v)", len(sources), queued.Load(), err)
+	}
+	if files, err := os.ReadDir(filepath.Join(data, "uploads")); err != nil || len(files) != 1 || files[0].Name() != filepath.Base(record.Path) {
+		t.Errorf("retry left a second media copy: %v (%v)", files, err)
+	}
+}
+
+func TestAcceptedUploadRemainsRecoverableUntilImportEnds(t *testing.T) {
+	const fixtureKey = "NDC_ACCEPTED_UPLOAD_CRASH_FIXTURE"
+	if data := os.Getenv(fixtureKey); data != "" {
+		st, err := store.Open(filepath.Join(data, "app.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		project, err := st.CreateProject("上传已经受理")
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := auth.New("admin", "")
+		var scheduled int
+		_, handler := NewWithServer(Deps{Store: st, Auth: a, DataDir: data, ScheduleImportFn: func(int64, func()) error {
+			scheduled++
+			return nil
+		}})
+		for range 2 {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, newUploadBoundaryRequest(t, project.ID, a.NewSession(), []byte("fully received queued video")))
+			if rec.Code != http.StatusAccepted {
+				t.Fatalf("accept upload: %d %s", rec.Code, rec.Body)
+			}
+		}
+		if scheduled != 1 {
+			t.Errorf("identical uploads while queued scheduled %d jobs, want one", scheduled)
+			os.Exit(79)
+		}
+		os.Exit(78)
+	}
+	data := canonicalTransferTempDir(t)
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAcceptedUploadRemainsRecoverableUntilImportEnds$")
+	cmd.Env = append(os.Environ(), fixtureKey+"="+data)
+	out, err := cmd.CombinedOutput()
+	if err == nil || cmd.ProcessState.ExitCode() != 78 {
+		t.Errorf("expected one accepted queued upload before abrupt exit: %v %s", err, out)
+	}
+	st, err := store.Open(filepath.Join(data, "app.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if sources, err := st.ListAllSources(); err != nil || len(sources) != 1 || sources[0].Status != "pending" {
+		t.Errorf("expected one pending source after admission: %+v (%v)", sources, err)
+	}
+	result, err := CleanupStaleImportArtifacts(data, st, DefaultStagingCleanupAge)
+	if err != nil || len(result.RecoveredUploads) != 1 {
+		t.Fatalf("accepted queued upload is not recoverable: %+v (%v)", result, err)
 	}
 }
 
@@ -1344,8 +1422,8 @@ func TestUploadPublishCollisionKeepsUnrelatedMedia(t *testing.T) {
 	var st *store.Store
 	var occupied string
 	st, _, handler, projectID, token, cleanup := newUploadBoundaryServerWithStore(t, uploadHandlerHooks{
-		createSource: func(pid int64, path, name string) (*store.Source, error) {
-			src, err := st.CreateUploadedSource(pid, path, name)
+		createSource: func(pid int64, path, name, digest string) (*store.Source, error) {
+			src, err := st.CreateUploadedSource(pid, path, name, digest)
 			if err != nil {
 				return nil, err
 			}

@@ -122,7 +122,7 @@ type uploadFileOps struct {
 type uploadHandlerHooks struct {
 	fileOps      uploadFileOps
 	openInput    func(string) (*importInput, error)
-	createSource func(int64, string, string) (*store.Source, error)
+	createSource func(int64, string, string, string) (*store.Source, error)
 	updateSource func(int64, string) error
 }
 
@@ -1521,6 +1521,7 @@ type importInput struct {
 	size                int64
 	modTime             time.Time
 	identity            os.FileInfo
+	receivedContentHash string // uploaded bytes, set before handing the file to a worker
 	expectedContentHash string
 	contentHashMu       sync.Mutex
 	contentHashOnce     sync.Once
@@ -2317,7 +2318,8 @@ func (s *server) snapshotImportInputFromHandleContext(snapshotCtx context.Contex
 		return "", "", "", func() {}, fmt.Errorf("close import snapshot: %w", err)
 	}
 	contentHash = hex.EncodeToString(hasher.Sum(nil))
-	if input.expectedContentHash != "" && contentHash != input.expectedContentHash {
+	if (input.expectedContentHash != "" && contentHash != input.expectedContentHash) ||
+		(input.receivedContentHash != "" && contentHash != input.receivedContentHash) {
 		cleanupNow()
 		return "", "", "", func() {}, errors.New("source changed since request")
 	}
@@ -5302,12 +5304,26 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 		return r
 	}, filename)
 	stagedName := filepath.Base(savePath)
+	digest := hex.EncodeToString(contentHash.Sum(nil))
+	s.importLifecycleMu.Lock()
+	previous, err := s.reuseReceivedUpload(c.Request.Context(), uploadRoot, pid, stagedName, displayName, digest)
+	if previous != nil || err != nil {
+		s.importLifecycleMu.Unlock()
+		err = appendUploadError(err, "close retry upload", input.close())
+		removeUploadPublication(uploadRoot, stagedName, owned)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("check previous upload", err)})
+			return
+		}
+		c.JSON(http.StatusAccepted, previous)
+		return
+	}
 	finalName := "source-" + rand.Text() + ext
 	finalPath := filepath.Join(uploadDir, finalName)
-	receipt, err := saveUploadPublication(uploadRoot, stagedName, uploadPublication{
-		ProjectID: pid, FinalName: finalName, ContentHash: hex.EncodeToString(contentHash.Sum(nil)),
-	})
+	publication := uploadPublication{ProjectID: pid, FinalName: finalName, ContentHash: digest}
+	receipt, err := saveUploadPublication(uploadRoot, stagedName, publication)
 	if err != nil {
+		s.importLifecycleMu.Unlock()
 		err = appendUploadError(err, "close upload input", input.close())
 		err = appendUploadError(err, "remove upload before publication", s.uploadHandlerHooks.fileOps.remove(savePath))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("save upload receipt", err)})
@@ -5319,8 +5335,7 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 			removeUploadPublication(uploadRoot, uploadPublicationName(stagedName), receipt)
 		}
 	}()
-	s.importLifecycleMu.Lock()
-	src, err := s.uploadHandlerHooks.createSource(pid, finalPath, displayName)
+	src, err := s.uploadHandlerHooks.createSource(pid, finalPath, displayName, digest)
 	if err != nil {
 		s.importLifecycleMu.Unlock()
 		err = appendUploadError(err, "close upload input after source creation failure", input.close())
@@ -5343,16 +5358,17 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 		return
 	}
 	input.resolvedPath = filepath.Join(filepath.Dir(input.resolvedPath), finalName)
-	scheduleErr := s.scheduleSourceImport(src, input, func(task *importTask) {
-		s.processQueuedImportFromHandleTask(task, src, input, pid)
-	})
-	s.importLifecycleMu.Unlock()
+	// Acknowledgement hands the upload to the import worker, including across restarts.
+	keepReceipt = true
+	scheduleErr := s.scheduleReceivedUpload(src, input, stagedName, receipt, digest)
 	if scheduleErr != nil {
 		scheduleErr = appendUploadError(scheduleErr, "close upload input after schedule failure", input.close())
 		scheduleErr = appendUploadError(scheduleErr, "mark upload source failed", s.uploadHandlerHooks.updateSource(src.ID, "failed"))
+		s.importLifecycleMu.Unlock()
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("schedule upload import", scheduleErr)})
 		return
 	}
+	s.importLifecycleMu.Unlock()
 	c.JSON(202, src)
 }
 

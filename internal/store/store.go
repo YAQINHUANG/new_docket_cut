@@ -923,28 +923,29 @@ func (s *Store) listProjects(archived bool) ([]Project, error) {
 }
 
 func (s *Store) CreateSource(projectID int64, path string) (*Source, error) {
-	return s.createSource(projectID, path, "", "", false)
+	return s.createSource(projectID, path, "", "", "", false)
 }
 
 // CreateSourceWithQuickHash 在创建 pending source 时一并写入请求阶段的快速指纹。
 // 这样同一项目的后续并发导入可以看到候选记录，不必等待后台完整 hash 完成。
 func (s *Store) CreateSourceWithQuickHash(projectID int64, path, quickHash string) (*Source, error) {
-	return s.createSource(projectID, path, quickHash, "", true)
+	return s.createSource(projectID, path, quickHash, "", "", true)
 }
 
-func (s *Store) CreateUploadedSource(projectID int64, path, displayName string) (*Source, error) {
-	return s.createSource(projectID, path, "", displayName, true)
+func (s *Store) CreateUploadedSource(projectID int64, path, displayName, contentHash string) (*Source, error) {
+	return s.createSource(projectID, path, "", contentHash, displayName, true)
 }
 
-// FindUnpublishedUpload 找到与上传凭据匹配、仍属首次导入的素材。
-func (s *Store) FindUnpublishedUpload(projectID int64, path, alternatePath string) (int64, error) {
+// FindUploadReceiptSource 找到与上传凭据匹配、仍属首次导入的素材。
+func (s *Store) FindUploadReceiptSource(projectID int64, path, alternatePath, digest string) (int64, string, error) {
 	var id int64
-	err := s.db.QueryRow(`SELECT id FROM sources WHERE project_id=? AND path IN (?,?)
-		AND import_generation=1 AND status IN ('pending','failed') ORDER BY id LIMIT 1`, projectID, path, alternatePath).Scan(&id)
+	var status string
+	err := s.db.QueryRow(`SELECT id,status FROM sources WHERE project_id=? AND path IN (?,?)
+		AND import_generation=1 AND (content_hash='' OR content_hash=?) ORDER BY id LIMIT 1`, projectID, path, alternatePath, digest).Scan(&id, &status)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}
-	return id, err
+	return id, status, err
 }
 
 func (s *Store) ResumeUnpublishedUpload(id, projectID int64, path string) (bool, error) {
@@ -959,16 +960,16 @@ func (s *Store) DiscardUnpublishedUpload(id, projectID int64, path string) error
 	return err
 }
 
-func (s *Store) createSource(projectID int64, path, quickHash, displayName string, requireProject bool) (*Source, error) {
+func (s *Store) createSource(projectID int64, path, quickHash, contentHash, displayName string, requireProject bool) (*Source, error) {
 	pathLease := s.AcquireSourcePathRead([]string{path})
 	defer pathLease.Release()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	query := "INSERT INTO sources(project_id,path,quick_hash,display_name,status) VALUES(?,?,?,?,'pending')"
-	args := []any{projectID, path, quickHash, displayName}
+	query := "INSERT INTO sources(project_id,path,quick_hash,content_hash,display_name,status) VALUES(?,?,?,?,?,'pending')"
+	args := []any{projectID, path, quickHash, contentHash, displayName}
 	if requireProject {
-		query = `INSERT INTO sources(project_id,path,quick_hash,display_name,status)
-			SELECT ?, ?, ?, ?, 'pending'
+		query = `INSERT INTO sources(project_id,path,quick_hash,content_hash,display_name,status)
+			SELECT ?, ?, ?, ?, ?, 'pending'
 			WHERE EXISTS (SELECT 1 FROM projects WHERE id=?)`
 		args = append(args, projectID)
 	}
@@ -982,7 +983,7 @@ func (s *Store) createSource(projectID int64, path, quickHash, displayName strin
 		return nil, ErrProjectNotFound
 	}
 	id, _ := r.LastInsertId()
-	return &Source{ID: id, ProjectID: projectID, Path: path, DisplayName: displayName, QuickHash: quickHash, Status: "pending"}, nil
+	return &Source{ID: id, ProjectID: projectID, Path: path, DisplayName: displayName, QuickHash: quickHash, ContentHash: contentHash, Status: "pending"}, nil
 }
 
 func (s *Store) UpdateSourceProxy(id int64, proxyPath string, durationSec float64, status string) error {
