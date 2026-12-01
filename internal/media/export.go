@@ -343,6 +343,9 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 	if boundedThreads {
 		args = append(args, "-threads:v", "2")
 	}
+	if o.VCodec == "hevc_qsv" || o.VCodec == "libx265" {
+		args = append(args, "-tag:v", "hvc1")
+	}
 	args = append(args,
 		"-filter_complex", fc.String(),
 		"-map", "[v]", "-map", "[a]",

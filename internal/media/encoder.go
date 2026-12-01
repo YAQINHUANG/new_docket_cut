@@ -17,21 +17,12 @@ type Encoders struct {
 // SelectEncoders 实际编码两帧，确认驱动、设备权限和编码器均可用。
 func SelectEncoders(ctx context.Context, ffmpeg, configured string) Encoders {
 	if configured != "" && configured != "auto" {
-		selected := Encoders{Export: configured, Export4K: configured, Proxy: configured}
-		if configured == "h264_qsv" && testEncoder(ctx, ffmpeg, "hevc_qsv") {
-			selected.Export4K = "hevc_qsv"
-		}
-		return selected
+		return Encoders{Export: configured, Export4K: configured, Proxy: configured}
 	}
-	selected := Encoders{Export: SoftwareEncoder, Export4K: SoftwareEncoder, Proxy: SoftwareEncoder}
 	if testEncoder(ctx, ffmpeg, "h264_qsv") {
-		selected.Export = "h264_qsv"
-		selected.Proxy = "h264_qsv"
+		return Encoders{Export: "h264_qsv", Export4K: "h264_qsv", Proxy: "h264_qsv"}
 	}
-	if testEncoder(ctx, ffmpeg, "hevc_qsv") {
-		selected.Export4K = "hevc_qsv"
-	}
-	return selected
+	return Encoders{Export: SoftwareEncoder, Export4K: SoftwareEncoder, Proxy: SoftwareEncoder}
 }
 
 func testEncoder(ctx context.Context, ffmpeg, codec string) bool {
