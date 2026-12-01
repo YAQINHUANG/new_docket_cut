@@ -1,5 +1,5 @@
-import { useState, memo } from "react";
-import { setApiBase } from "./api";
+import { useEffect, useState, memo } from "react";
+import { health, setApiBase, type HealthStatus } from "./api";
 import { isNativePlatform, setNativePref, removeNativePref } from "./native";
 import { useTheme, type ThemePref } from "./theme";
 import { PreviewQualitySetting } from "./PreviewQualitySetting";
@@ -28,6 +28,44 @@ function validateApiBase(url: string): string {
 // P2-SEC-1: 日志脱敏，仅记录错误类型避免泄露 apiBase 值
 function sanitizeError(e: unknown): string {
   return e instanceof Error ? e.name : typeof e;
+}
+
+const encoderFields = [
+  ["encoder", "普通导出"],
+  ["encoder_4k", "4K 导出"],
+  ["proxy_encoder", "预览代理"],
+] as const;
+
+function encoderLabel(encoder?: string) {
+  if (!encoder) return "暂无法读取";
+  if (encoder === "libx264" || encoder === "libx265") return `软件编码（${encoder}）`;
+  if (/_(qsv|nvenc|vaapi|amf|videotoolbox)$/.test(encoder)) return `硬件编码（${encoder}）`;
+  return encoder;
+}
+
+export function EncoderStatus() {
+  const [status, setStatus] = useState<HealthStatus>();
+  useEffect(() => {
+    const controller = new AbortController();
+    void health(controller.signal).then((data) => {
+      if (!controller.signal.aborted) setStatus(data);
+    });
+    return () => controller.abort();
+  }, []);
+
+  return (
+    <div>
+      <h3 style={{ margin: "8px 0 4px", fontSize: 14 }}>当前编码方式</h3>
+      <dl style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "4px 12px", margin: 0, fontSize: 13 }}>
+        {encoderFields.map(([field, label]) => (
+          <div key={field} style={{ display: "contents" }}>
+            <dt>{label}</dt>
+            <dd style={{ margin: 0, overflowWrap: "anywhere" }}>{status ? encoderLabel(status[field]) : "正在读取…"}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
 }
 
 // v5.33 主题切换三态按钮组
@@ -66,8 +104,8 @@ function SettingsPanelBase() {
   const [value, setValue] = useState("");
   const [error, setError] = useState("");
   // 是否已配置：从 localStorage 读取初始值（启动时 initApiBaseFromStorage 已同步到 apiBase）
-  const [configured, setConfigured] = useState(() => {
-    try { return !!localStorage.getItem("apiBase"); } catch { return false; }
+  const [serverAddress, setServerAddress] = useState(() => {
+    try { return localStorage.getItem("apiBase") ?? ""; } catch { return ""; }
   });
 
   const save = () => {
@@ -75,7 +113,7 @@ function SettingsPanelBase() {
     if (err) { setError(err); return; }
     setApiBase(value); // 同步生效（api.ts 模块变量）
     try { localStorage.setItem("apiBase", value); } catch { /* localStorage 被禁用时静默降级 */ }
-    setConfigured(true);
+    setServerAddress(value);
     setError("");
     // v1.6 双写：原生壳异步持久化到 Preferences（P1-PERF-5: 浏览器环境 no-op，已由上方 localStorage.setItem 处理）
     setNativePref("apiBase", value).catch((e) => console.warn("setNativePref failed:", sanitizeError(e)));
@@ -84,7 +122,7 @@ function SettingsPanelBase() {
   const clear = () => {
     setApiBase("");
     try { localStorage.removeItem("apiBase"); } catch { /* localStorage 被禁用时静默降级 */ }
-    setConfigured(false);
+    setServerAddress("");
     setValue("");
     setError("");
     // v1.6 双写：原生壳异步清除 Preferences（P1-PERF-5: 浏览器环境 no-op）
@@ -97,7 +135,7 @@ function SettingsPanelBase() {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: 12, border: "1px solid var(--color-border)", borderRadius: 8, background: "var(--color-surface-2)", color: "var(--color-text)" }}>
       <h3 style={{ margin: 0, fontSize: 14 }}>后端地址设置</h3>
-      {configured && <p style={{ margin: 0, color: "var(--color-success)", fontSize: 12 }}>后端地址已配置</p>}
+      {serverAddress && <p style={{ margin: 0, color: "var(--color-success)", fontSize: 12 }}>后端地址已配置</p>}
       <input
         type="text"
         maxLength={2000}
@@ -115,6 +153,7 @@ function SettingsPanelBase() {
       <h3 style={{ margin: "8px 0 0", fontSize: 14 }}>主题</h3>
       <ThemeToggle />
       <PreviewQualitySetting />
+      <EncoderStatus key={serverAddress} />
     </div>
   );
 }

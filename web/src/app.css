@@ -179,11 +179,11 @@ select { min-height: 44px; font-size: 16px; }
   gap: 4px;
   font-size: 14px;
 }
-.preview-settings > .preview-quality-setting {
+.preview-settings-menu {
   position: absolute;
   left: 0;
   top: 100%;
-  width: 170px;
+  width: min(220px, 60vw);
   padding: 8px;
   background: var(--color-surface);
   border: 1px solid var(--color-border);

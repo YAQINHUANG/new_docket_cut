@@ -27,6 +27,7 @@ import {
   deleteOrphanSource,
   getStorage,
   cleanupStorage,
+  transferStorage,
   setApiBase,
   isApiBaseConfigured,
   normalizeApiBase,
@@ -1139,6 +1140,28 @@ describe("fetchWithTimeout (切片89a)", () => {
     });
     await vi.advanceTimersByTimeAsync(1000);
     await assertion;
+  });
+
+  it("大文件转移在超过 130 秒后仍能完成", async () => {
+    vi.useFakeTimers();
+    AbortSignal.timeout = (ms: number) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), ms);
+      return controller.signal;
+    };
+    const result = { transferred_files: 1, status: "completed" };
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => new Promise((resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      setTimeout(() => resolve(resMock(result)), 140_000);
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const transfer = transferStorage("proxy", "/archive", "transfer-fixture").catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(140_000);
+    expect(await transfer).toEqual(result);
+    expect(fetchMock).toHaveBeenCalledWith("/api/storage/transfer", expect.objectContaining({
+      method: "POST", credentials: "include",
+      body: JSON.stringify({ category: "proxy", target_dir: "/archive", operation_id: "transfer-fixture" }),
+    }));
   });
 
   it("fetchWithTimeout 正常响应不受影响", async () => {

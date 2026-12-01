@@ -229,17 +229,20 @@ export function requestDeadline(timeoutMs: number, parent?: AbortSignal): AbortS
 export async function fetchWithTimeout(
   url: string,
   init?: RequestInit,
-  timeoutMs = 30000,
+  timeoutMs: number | null = 30000,
 ): Promise<Response> {
   const headers = editEpoch === undefined ? init?.headers : {
     ...Object.fromEntries(new Headers(init?.headers)),
     "X-History-Epoch": editEpoch,
   };
-  return fetch(url, { ...init, ...(headers ? { headers } : {}), signal: typeof AbortSignal.timeout === "function" ? requestDeadline(timeoutMs, init?.signal ?? undefined) : init?.signal });
+  const signal = timeoutMs !== null && typeof AbortSignal.timeout === "function"
+    ? requestDeadline(timeoutMs, init?.signal ?? undefined)
+    : init?.signal;
+  return fetch(url, { ...init, ...(headers ? { headers } : {}), signal });
 }
 
 // post helper：统一加 credentials: "include"（跨域发送 cookie，同源无副作用）
-const post = (url: string, body?: unknown, timeoutMs = 30000) =>
+const post = (url: string, body?: unknown, timeoutMs: number | null = 30000) =>
   fetchWithTimeout(
     url,
     {
@@ -1072,9 +1075,11 @@ export const relinkSource = (pid: number, sid: number, newPath: string) =>
     new_path: newPath,
   }).then(j<{ ok: boolean }>);
 
-export const health = () =>
-  fetchWithTimeout(apiUrl("/health"), { credentials: "include" })
-    .then(j<{ ok: boolean }>)
+export type HealthStatus = { ok: boolean; encoder?: string; encoder_4k?: string; proxy_encoder?: string };
+
+export const health = (signal?: AbortSignal): Promise<HealthStatus> =>
+  fetchWithTimeout(apiUrl("/health"), { credentials: "include", signal })
+    .then(j<HealthStatus>)
     .catch(() => ({ ok: false }));
 export const listMissing = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/missing`), {
@@ -1206,7 +1211,7 @@ export type StorageTransferResult = {
 
 // transferStorage 手动转移 dataDir/<category> 下文件到 target_dir/<category>/ (v5.12 P-06)。
 // 用户主动触发（符合 P-06「手动清理」要求）；转移非删除，文件保留在 target_dir。
-// 同一次界面操作的所有分类共用 operationId。前端超时 130s 对齐 cleanupStorage。
+// 同一次界面操作的所有分类共用 operationId。转移保持连接，用户可主动取消。
 export const transferStorage = (
   category: StorageTransferCategory,
   targetDir: string,
@@ -1215,7 +1220,7 @@ export const transferStorage = (
   post(
     apiUrl("/api/storage/transfer"),
     { category, target_dir: targetDir, operation_id: operationId },
-    130000,
+    null,
   ).then(j<StorageTransferResult>);
 
 // cancelTransferStorage 按 operationId 取消整次转移，重复发送取消信号是幂等的。

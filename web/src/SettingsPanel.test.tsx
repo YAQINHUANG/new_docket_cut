@@ -1,10 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { SettingsPanel } from "./SettingsPanel";
-import { setApiBase } from "./api";
+import { health, setApiBase } from "./api";
 
-// mock ./api：仅提供 setApiBase，便于断言是否被调用
-vi.mock("./api", () => ({ setApiBase: vi.fn() }));
+vi.mock("./api", () => ({ setApiBase: vi.fn(), health: vi.fn(() => new Promise(() => {})) }));
 
 // mock ./native：setNativePref/removeNativePref/isNativePlatform 可追踪调用（审核 P1-4 双写测试）
 // v1.7 切片56: 新增 isNativePlatform mock（P1-SEC-2 原生壳强制 https 依赖）
@@ -35,6 +34,18 @@ describe("SettingsPanel (切片51)", () => {
     render(<SettingsPanel />);
     const input = screen.getByPlaceholderText("https://nas.tail-xxxx.ts.net:8080") as HTMLInputElement;
     expect(input.value).toBe("");
+  });
+
+  it("显示 NAS 实际选用的普通、4K 和代理编码方式", async () => {
+    const selected = { ok: true, encoder: "h264_qsv", encoder_4k: "hevc_qsv", proxy_encoder: "libx264" };
+    vi.mocked(health).mockResolvedValueOnce(selected);
+    render(<SettingsPanel />);
+    expect(await screen.findByText("硬件编码（h264_qsv）")).toBeVisible();
+    expect(screen.getByText("硬件编码（hevc_qsv）")).toBeVisible();
+    expect(screen.getByText("软件编码（libx264）")).toBeVisible();
+    expect(screen.getByText("普通导出")).toBeVisible();
+    expect(screen.getByText("4K 导出")).toBeVisible();
+    expect(screen.getByText("预览代理")).toBeVisible();
   });
 
   it("保存按钮调用 setApiBase + localStorage.setItem", () => {

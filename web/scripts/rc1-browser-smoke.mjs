@@ -131,6 +131,9 @@ try {
   await eventually(proxyURL, src => src?.includes("_480.mp4"), "实际 HTTP 慢速下未切换到 480p");
   assert.ok(throttledSamples > 0, "没有收到来自编辑器的正式测速请求");
   await primary.getByText("预览设置", { exact: true }).click();
+  const softwareEncoders = primary.getByText("软件编码（libx264）", { exact: true });
+  await softwareEncoders.first().waitFor();
+  assert.equal(await softwareEncoders.count(), 3, "设置中应显示普通导出、4K 和代理的实际软件编码");
   await primary.getByLabel("预览画质").selectOption("clear");
   await eventually(proxyURL, src => src?.includes(".mp4") && !src.includes("_480.mp4"), "手动 720p 未生效");
   await primary.reload();

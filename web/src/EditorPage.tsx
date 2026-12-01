@@ -33,6 +33,7 @@ const SourceLibrary = lazy(() => import("./SourceLibrary").then(m => ({ default:
 import { Timeline } from "./Timeline";
 import { useLowBandwidth } from "./useLowBandwidth";
 import { PreviewQualitySetting } from "./PreviewQualitySetting";
+import { EncoderStatus } from "./SettingsPanel";
 import { ClipToolbar } from "./ClipToolbar";
 import { GroupToolbar } from "./GroupToolbar";
 import { AISuggestionBubble } from "./AISuggestionBubble";
@@ -178,6 +179,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   const [scrollSec, setScrollSec] = useState(0);
   const lowBandwidth = useLowBandwidth();
   const [timelineScrubbing, setTimelineScrubbing] = useState(false);
+  const [previewSettingsOpen, setPreviewSettingsOpen] = useState(false);
   const [timelineScrubCancelled, setTimelineScrubCancelled] = useState(false);
   const [previewProgressStartedWeak, setPreviewProgressStartedWeak] = useState<boolean | null>(null);
   const [previewReadyProject, setPreviewReadyProject] = useState<number>();
@@ -2567,9 +2569,12 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         <div className="row" style={{ minHeight: "auto", padding: "2px 0", alignItems: "center" }}>
           <button onClick={onBack} style={{ fontSize: 12, padding: "2px 6px", minHeight: "var(--toolbar-min-h)", minWidth: 44 }}>← 项目</button>
           <h3 style={{ fontSize: 16, margin: 0 }}>编辑器</h3>
-          <details className="preview-settings">
+          <details className="preview-settings" onToggle={(event) => setPreviewSettingsOpen(event.currentTarget.open)}>
             <summary>预览设置</summary>
-            <PreviewQualitySetting />
+            <div className="preview-settings-menu">
+              <PreviewQualitySetting />
+              {previewSettingsOpen && <EncoderStatus />}
+            </div>
           </details>
           {/* AI 建议按钮移到标题行（原预览区灯泡图标，用户反馈遮挡画面）
               始终渲染保持入口可见性，离线/无片段/已有建议时 disabled+opacity 提示
