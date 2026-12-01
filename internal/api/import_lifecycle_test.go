@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -146,9 +147,9 @@ func TestAcceptedUploadWaitsForSnapshotLock(t *testing.T) {
 				})
 				defer closeServer()
 				s.d.FFmpegBin, s.d.FFprobe = "ffmpeg", "ffprobe"
-				probes := 0
+				var probes atomic.Int32
 				s.d.ProbeFn = func(ctx context.Context, ffprobe, path string) (media.Meta, error) {
-					probes++
+					probes.Add(1)
 					return media.Probe(ctx, ffprobe, path)
 				}
 				release, err := acquireStagingProcessLock(t.Context(), s.d.DataDir)
@@ -167,22 +168,22 @@ func TestAcceptedUploadWaitsForSnapshotLock(t *testing.T) {
 				synctest.Wait()
 				time.Sleep(31 * time.Second)
 				synctest.Wait()
-				if row, err := st.GetSource(source.ID); err != nil || row.Status != "pending" || probes != 0 {
-					t.Errorf("upload should still be waiting after 31 seconds: %+v, probes=%d (%v)", row, probes, err)
+				if row, err := st.GetSource(source.ID); err != nil || row.Status != "pending" || probes.Load() != 0 {
+					t.Errorf("upload should still be waiting after 31 seconds: %+v, probes=%d (%v)", row, probes.Load(), err)
 				}
 				if cancelWaiting {
 					if !s.cancelImportTasks([]int64{source.ID}, 0) {
 						t.Fatal("could not cancel the waiting upload")
 					}
 					<-finished
-					if probes != 0 {
+					if probes.Load() != 0 {
 						t.Error("cancelled waiting upload ran a probe")
 					}
 				} else {
 					release()
 					<-finished
-					if row, err := st.GetSource(source.ID); err != nil || row.Status != "ready" || probes != 1 {
-						t.Errorf("accepted upload must finish after release without retry: %+v, probes=%d (%v)", row, probes, err)
+					if row, err := st.GetSource(source.ID); err != nil || row.Status != "ready" || probes.Load() != 1 {
+						t.Errorf("accepted upload must finish after release without retry: %+v, probes=%d (%v)", row, probes.Load(), err)
 					}
 				}
 				if _, err := os.Stat(source.Path); err != nil {

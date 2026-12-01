@@ -210,6 +210,7 @@ docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
         chown 1001:1000 /smoke-data/export
         chmod 0775 /smoke-data/export
         test "$(stat -c "%u:%g %a" /smoke-data/export)" = "1001:1000 775"
+        printf "成片删除测试使用的文件系统为 %s。\n" "$(stat -f -c %T /smoke-data/export)"
     '
 curl -fsS -b "$smoke_dir/session" -H 'Range: bytes=0-31' "$base/files/export/1.mp4" -o /dev/null
 curl -fsS -b "$smoke_dir/session" -X DELETE -H 'Content-Type: application/json' \
