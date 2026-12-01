@@ -938,21 +938,24 @@ func (s *Store) CreateUploadedSource(projectID int64, path, displayName, content
 	return s.createSource(projectID, path, "", contentHash, displayName, true)
 }
 
-// FindUploadReceiptSource 找到与上传凭据匹配、仍属首次导入的素材。
-func (s *Store) FindUploadReceiptSource(projectID int64, path, alternatePath, digest string) (int64, string, error) {
+// FindUploadReceiptSource 找到与上传凭据的项目、路径和摘要匹配的素材及当前导入代次。
+func (s *Store) FindUploadReceiptSource(projectID int64, path, alternatePath, digest string) (int64, string, int64, error) {
 	var id int64
 	var status string
-	err := s.db.QueryRow(`SELECT id,status FROM sources WHERE project_id=? AND path IN (?,?)
-		AND import_generation=1 AND (content_hash='' OR content_hash=?) ORDER BY id LIMIT 1`, projectID, path, alternatePath, digest).Scan(&id, &status)
+	var generation int64
+	err := s.db.QueryRow(`SELECT id,status,import_generation FROM sources WHERE project_id=? AND path IN (?,?)
+		AND (content_hash='' OR content_hash=?) ORDER BY id LIMIT 1`, projectID, path, alternatePath, digest).Scan(&id, &status, &generation)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}
-	return id, status, err
+	return id, status, generation, err
 }
 
-func (s *Store) ResumeUnpublishedUpload(id, projectID int64, path string) (bool, error) {
-	return rowChanged(s.db.Exec(`UPDATE sources SET status='pending'
-		WHERE id=? AND project_id=? AND path=? AND import_generation=1 AND status IN ('pending','failed')`, id, projectID, path))
+// ResumeUnpublishedUpload 恢复当前凭据，或在用户重传失败素材时原子接管为下一代次。
+func (s *Store) ResumeUnpublishedUpload(id, projectID int64, path string, expectedGeneration, generation int64) (bool, error) {
+	return rowChanged(s.db.Exec(`UPDATE sources SET status='pending',import_generation=?
+		WHERE id=? AND project_id=? AND path=? AND import_generation=?
+		AND (status='failed' OR (status='pending' AND import_generation=?))`, generation, id, projectID, path, expectedGeneration, generation))
 }
 
 // DiscardUnpublishedUpload 撤销尚未交付给客户端、也没有成功发布文件的待导入记录。
@@ -1035,12 +1038,12 @@ func (s *Store) FailPendingSourceImport(id, projectID, generation int64) (bool, 
 		WHERE id=? AND project_id=? AND import_generation=? AND status='pending'`, id, projectID, generation))
 }
 
-// UpdateSourceMetaIfGeneration 只允许当前项目和当前导入代次提交元数据。
+// UpdateSourceMetaIfGeneration 只允许当前项目和代次仍待导入的任务提交元数据。
 // 返回 false 表示任务已陈旧、Source 已删除或项目归属已变化，不是数据库执行错误。
 func (s *Store) UpdateSourceMetaIfGeneration(id, projectID, generation int64, m SourceMeta) (bool, error) {
 	pathLease := s.sourcePathReadLeaseForUpdate(id, m.Proxy720, m.Proxy480, m.StripDir, m.WaveformPath)
 	defer pathLease.Release()
-	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=? WHERE id=? AND project_id=? AND import_generation=?`,
+	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=? WHERE id=? AND project_id=? AND import_generation=? AND status='pending'`,
 		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, m.HasAudio, id, projectID, generation)
 	if err != nil {
 		return false, err
@@ -1056,19 +1059,6 @@ func (s *Store) UpdateSourceMetaIfGenerationAndCurrent(id, projectID, generation
 	defer pathLease.Release()
 	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=? WHERE id=? AND project_id=? AND import_generation=? AND path=? AND content_hash=?`,
 		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, m.HasAudio, id, projectID, generation, expectedPath, expectedContentHash)
-	if err != nil {
-		return false, err
-	}
-	n, err := r.RowsAffected()
-	return n == 1, err
-}
-
-// UpdateSourceProxyIfGeneration 只允许当前项目和当前导入代次更新阶段状态。
-func (s *Store) UpdateSourceProxyIfGeneration(id, projectID, generation int64, proxyPath string, durationSec float64, status string) (bool, error) {
-	pathLease := s.sourcePathReadLeaseForUpdate(id, proxyPath)
-	defer pathLease.Release()
-	r, err := s.db.Exec("UPDATE sources SET proxy_path=?,duration_sec=?,status=? WHERE id=? AND project_id=? AND import_generation=?",
-		proxyPath, durationSec, status, id, projectID, generation)
 	if err != nil {
 		return false, err
 	}

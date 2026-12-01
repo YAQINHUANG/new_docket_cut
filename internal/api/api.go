@@ -1941,7 +1941,7 @@ func (s *server) markImportFailed(task *importTask, src *store.Source, pid int64
 			updated, err = s.d.Store.UpdateSourceProxyIfCurrent(src.ID, guard.expectedPath, guard.expectedContentHash, "", 0, "failed")
 		}
 	} else if guard == nil {
-		updated, err = s.d.Store.UpdateSourceProxyIfGeneration(src.ID, task.projectID, task.generation, "", 0, "failed")
+		updated, err = s.d.Store.FailPendingSourceImport(src.ID, task.projectID, task.generation)
 	} else {
 		updated, err = s.d.Store.UpdateSourceProxyIfGenerationAndCurrent(src.ID, task.projectID, task.generation, guard.expectedPath, guard.expectedContentHash, "", 0, "failed")
 	}
@@ -5331,7 +5331,7 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 	}
 	finalName := "source-" + rand.Text() + ext
 	finalPath := filepath.Join(uploadDir, finalName)
-	publication := uploadPublication{ProjectID: pid, FinalName: finalName, ContentHash: digest}
+	publication := uploadPublication{ProjectID: pid, FinalName: finalName, ContentHash: digest, Generation: 1}
 	receipt, err := saveUploadPublication(uploadRoot, stagedName, publication)
 	if err != nil {
 		s.importLifecycleMu.Unlock()
@@ -5371,7 +5371,7 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 	input.resolvedPath = filepath.Join(filepath.Dir(input.resolvedPath), finalName)
 	// Acknowledgement hands the upload to the import worker, including across restarts.
 	keepReceipt = true
-	scheduleErr := s.scheduleReceivedUpload(src, input, stagedName, receipt, digest)
+	scheduleErr := s.scheduleReceivedUpload(src, input, stagedName, receipt, publication)
 	if scheduleErr != nil {
 		scheduleErr = appendUploadError(scheduleErr, "close upload input after schedule failure", input.close())
 		scheduleErr = appendUploadError(scheduleErr, "mark upload source failed", s.uploadHandlerHooks.updateSource(src.ID, "failed"))

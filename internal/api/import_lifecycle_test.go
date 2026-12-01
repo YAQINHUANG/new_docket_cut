@@ -32,6 +32,50 @@ func (c controlledImportDeadline) Err() error {
 	}
 }
 
+func TestLateImportReadFailurePreservesReadySource(t *testing.T) {
+	data := canonicalTransferTempDir(t)
+	path := filepath.Join(data, "original.mp4")
+	s1Write(t, path, "received video")
+	s, _, st := rc1MediaServer(t, Deps{DataDir: data, MediaRoots: []string{data}})
+	project, err := st.CreateProject("迟到的导入失败")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := st.CreateSource(project.ID, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generation, err := st.GetSourceImportGeneration(src.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := s.openImportInput(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := s.newImportTask(src.ID, project.ID, generation, input)
+	t.Cleanup(func() {
+		s.finishImportTask(task)
+		<-task.done
+	})
+	proxy := filepath.Join(data, "proxy", "ready.mp4")
+	s1Write(t, proxy, "already published proxy")
+	ready := store.SourceMeta{Status: "ready", Width: 640, Height: 480, DurationSec: 3, Proxy720: proxy, ContentHash: "saved digest"}
+	if written, err := st.UpdateSourceMetaIfGeneration(src.ID, project.ID, generation, ready); err != nil || !written {
+		t.Fatalf("publish successful attempt: %t (%v)", written, err)
+	}
+	if err := input.close(); err != nil {
+		t.Fatal(err)
+	}
+	s.processQueuedImportFromHandleTask(task, src, input, project.ID)
+	current, err := st.GetSource(src.ID)
+	if err != nil || current.Status != "ready" || current.ProxyPath != proxy || current.DurationSec != ready.DurationSec || current.ContentHash != ready.ContentHash {
+		t.Errorf("late read failure overwrote the ready source: %+v (%v)", current, err)
+	}
+	assertStagingContents(t, path, "received video")
+	assertStagingContents(t, proxy, "already published proxy")
+}
+
 func TestImportDeadlineFinalizesOnlyCurrentPendingSource(t *testing.T) {
 	for _, scenario := range []struct {
 		name       string

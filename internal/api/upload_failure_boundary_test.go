@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1337,6 +1338,137 @@ func TestAcceptedUploadRemainsRecoverableUntilImportEnds(t *testing.T) {
 	result, err := CleanupStaleImportArtifacts(data, st, DefaultStagingCleanupAge)
 	if err != nil || len(result.RecoveredUploads) != 1 {
 		t.Fatalf("accepted queued upload is not recoverable: %+v (%v)", result, err)
+	}
+}
+
+func TestUploadRecoveryQueuesOneAttemptPerSource(t *testing.T) {
+	for _, bin := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skipf("%s is needed for the upload regression", bin)
+		}
+	}
+	fixture := filepath.Join(t.TempDir(), "import.mp4")
+	s3FFmpeg(t, "-f", "lavfi", "-i", "color=c=red:s=640x480:r=30:d=1", "-c:v", "libx264", "-threads:v", "1", fixture)
+	movie, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, retry := range []bool{true, false} {
+		name := "historical duplicate receipts"
+		if retry {
+			name = "queue timeout then retry"
+		}
+		t.Run(name, func(t *testing.T) {
+			data := canonicalTransferTempDir(t)
+			st, err := store.Open(filepath.Join(data, "app.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			project, err := st.CreateProject("重启恢复一次上传")
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := auth.New("admin", "")
+			var queued []func()
+			deps := Deps{Store: st, Auth: a, DataDir: data, FFmpegBin: "ffmpeg", FFprobe: "ffprobe",
+				ScheduleImportFn: func(_ int64, run func()) error {
+					queued = append(queued, run)
+					return nil
+				},
+			}
+			s, handler := NewWithServer(deps)
+			defer s.BeginShutdown()
+			upload := func() store.Source {
+				t.Helper()
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, newUploadBoundaryRequest(t, project.ID, a.NewSession(), movie))
+				var src store.Source
+				if rec.Code != http.StatusAccepted || json.Unmarshal(rec.Body.Bytes(), &src) != nil || src.Status != "pending" {
+					t.Fatalf("upload was not accepted: %d %s", rec.Code, rec.Body)
+				}
+				return src
+			}
+			parentCtx := s.shutdownCtx
+			expired := make(chan struct{})
+			if retry {
+				s.shutdownCtx = controlledImportDeadline{Context: context.Background(), expired: expired}
+			}
+			source := upload()
+			if retry {
+				registry := s.importTaskRegistry()
+				registry.mu.Lock()
+				var first *importTask
+				for task := range registry.bySource[source.ID] {
+					first = task
+				}
+				registry.mu.Unlock()
+				if first == nil {
+					t.Fatal("upload was not queued")
+				}
+				close(expired)
+				select {
+				case <-first.done:
+				case <-time.After(2 * time.Second):
+					t.Fatal("queued attempt did not time out")
+				}
+				s.shutdownCtx = parentCtx
+				if current, err := st.GetSource(source.ID); err != nil || current.Status != "failed" {
+					t.Fatalf("expired attempt must be failed before retry: %+v (%v)", current, err)
+				}
+				if retried := upload(); retried.ID != source.ID {
+					t.Fatalf("retry created a second source: %+v", retried)
+				}
+				if generation, err := st.GetSourceImportGeneration(source.ID); err != nil || generation <= first.generation {
+					t.Errorf("retry must supersede the expired generation %d, got %d (%v)", first.generation, generation, err)
+				} else if updated, err := st.FailPendingSourceImport(source.ID, project.ID, first.generation); err != nil || updated {
+					t.Errorf("old timeout must leave the new queued attempt pending: %t (%v)", updated, err)
+				}
+			} else {
+				root, err := openUploadRoot(data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer root.Close()
+				publication := uploadPublication{ProjectID: project.ID, FinalName: filepath.Base(source.Path), ContentHash: source.ContentHash}
+				if _, err := saveUploadPublication(root, ".uploading-986754.mp4", publication); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Stop before either queued attempt transcodes. Their recovery receipts survive.
+			s.BeginShutdown()
+			for _, run := range queued {
+				run()
+			}
+			queued = nil
+			result, err := CleanupStaleImportArtifacts(data, st, DefaultStagingCleanupAge)
+			if err != nil || len(result.RecoveredUploads) != 1 {
+				t.Errorf("expected one recoverable attempt, got %+v (%v)", result.RecoveredUploads, err)
+			}
+			if _, _, err := st.RecoverStaleStatus(); err != nil {
+				t.Fatal(err)
+			}
+			restarted, _ := NewWithServer(deps)
+			defer restarted.BeginShutdown()
+			if n := restarted.ResumeRecoveredUploads(result.RecoveredUploads); n != 1 || len(queued) != 1 {
+				t.Errorf("restart queued %d attempts (%d callbacks), want one", n, len(queued))
+			}
+			for _, run := range queued {
+				run()
+			}
+			current, err := st.GetSource(source.ID)
+			if err != nil || current.Status != "ready" || current.ProxyPath == "" || current.DurationSec <= 0 || current.ContentHash != source.ContentHash {
+				t.Fatalf("recovered source must be ready with its own metadata: %+v (%v)", current, err)
+			}
+			files, err := os.ReadDir(filepath.Join(data, "uploads"))
+			if err != nil || len(files) != 1 || files[0].Name() != filepath.Base(source.Path) {
+				t.Errorf("only the original should remain after recovery: %v (%v)", files, err)
+			}
+			proxies, err := os.ReadDir(filepath.Join(data, "proxy"))
+			if err != nil || len(proxies) != 2 || current.Proxy480 == "" {
+				t.Errorf("expected one pair of proxies: %v (%v)", proxies, err)
+			}
+		})
 	}
 }
 

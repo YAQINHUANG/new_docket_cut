@@ -26,6 +26,7 @@ type uploadPublication struct {
 	ProjectID   int64  `json:"project_id"`
 	FinalName   string `json:"final_name"`
 	ContentHash string `json:"content_hash"`
+	Generation  int64  `json:"generation,omitempty"`
 }
 
 // RecoveredUpload 保留启动期已恢复文件的归属与凭据，直到导入可以安全接手。
@@ -171,8 +172,11 @@ func readUploadPublication(root *os.Root, stagedName string) (uploadPublication,
 	if err := json.Unmarshal(raw, &publication); err != nil {
 		return uploadPublication{}, nil, err
 	}
+	if publication.Generation == 0 {
+		publication.Generation = 1 // RC1 早期凭据只用于首次导入。
+	}
 	digest, err := hex.DecodeString(publication.ContentHash)
-	if err != nil || len(digest) != 32 || publication.ProjectID <= 0 || !validPublishedUploadName(publication.FinalName, filepath.Ext(stagedName)) {
+	if err != nil || len(digest) != 32 || publication.ProjectID <= 0 || publication.Generation < 1 || !validPublishedUploadName(publication.FinalName, filepath.Ext(stagedName)) {
 		return uploadPublication{}, nil, errCleanupIdentity
 	}
 	return publication, info, nil
@@ -224,14 +228,18 @@ func (s *server) reuseReceivedUpload(ctx context.Context, root *os.Root, project
 			continue
 		}
 		if candidate.Status == "failed" {
-			publication := uploadPublication{ProjectID: projectID, FinalName: name, ContentHash: digest}
+			generation, err := s.d.Store.GetSourceImportGeneration(candidate.ID)
+			if err != nil {
+				return nil, err
+			}
+			publication := uploadPublication{ProjectID: projectID, FinalName: name, ContentHash: digest, Generation: generation + 1}
 			receipt, err := saveUploadPublication(root, stage, publication)
 			if err != nil {
 				return nil, err
 			}
 			if err := s.resumeRecoveredUpload(RecoveredUpload{
 				sourceID: candidate.ID, publication: publication, stagedName: stage, receiptInfo: receipt, verifiedFile: info,
-			}); err != nil {
+			}, generation); err != nil {
 				return nil, err
 			}
 			candidate.Status = "pending"
@@ -260,6 +268,7 @@ func uploadStoredPaths(dataDir, name string) (path, alternate string, err error)
 func recoverUploadPublications(ctx context.Context, root *os.Root, dataDir string, st *store.Store, entries []fs.DirEntry) ([]RecoveredUpload, error) {
 	var combined error
 	var recovered []RecoveredUpload
+	selected := make(map[int64]uploadPublication)
 	for _, entry := range entries {
 		stagedName, ok := uploadStageFromReceipt(entry.Name())
 		if !ok {
@@ -275,16 +284,23 @@ func recoverUploadPublications(ctx context.Context, root *os.Root, dataDir strin
 			combined = errors.Join(combined, err)
 			continue
 		}
-		sourceID, status, err := st.FindUploadReceiptSource(publication.ProjectID, path, alternate, publication.ContentHash)
+		sourceID, status, generation, err := st.FindUploadReceiptSource(publication.ProjectID, path, alternate, publication.ContentHash)
 		if err != nil {
 			combined = errors.Join(combined, err)
 			continue
 		}
-		if sourceID == 0 {
+		if sourceID == 0 || publication.Generation > generation {
 			continue
 		}
-		if status != "pending" && status != "failed" {
+		if publication.Generation < generation || (status != "pending" && status != "failed") {
 			removeUploadPublication(root, entry.Name(), receiptInfo)
+			continue
+		}
+		if previous, seen := selected[sourceID]; seen {
+			// 只有另一份同代次凭据已核验并可接手时，才移除重复凭据。
+			if previous == publication {
+				removeUploadPublication(root, entry.Name(), receiptInfo)
+			}
 			continue
 		}
 		verified, err := recoverUploadFile(ctx, root, stagedName, publication)
@@ -292,6 +308,7 @@ func recoverUploadPublications(ctx context.Context, root *os.Root, dataDir strin
 			combined = errors.Join(combined, err)
 			continue
 		}
+		selected[sourceID] = publication
 		recovered = append(recovered, RecoveredUpload{
 			sourceID: sourceID, publication: publication, stagedName: stagedName,
 			receiptInfo: receiptInfo, verifiedFile: verified,
@@ -304,7 +321,7 @@ func recoverUploadPublications(ctx context.Context, root *os.Root, dataDir strin
 func (s *server) ResumeRecoveredUploads(uploads []RecoveredUpload) int {
 	count := 0
 	for _, upload := range uploads {
-		if err := s.resumeRecoveredUpload(upload); err != nil {
+		if err := s.resumeRecoveredUpload(upload, upload.publication.Generation); err != nil {
 			log.Printf("upload recovery: unable to resume source=%d (%T)", upload.sourceID, err)
 			continue
 		}
@@ -313,7 +330,7 @@ func (s *server) ResumeRecoveredUploads(uploads []RecoveredUpload) int {
 	return count
 }
 
-func (s *server) resumeRecoveredUpload(upload RecoveredUpload) error {
+func (s *server) resumeRecoveredUpload(upload RecoveredUpload, expectedGeneration int64) error {
 	source, err := s.d.Store.GetSource(upload.sourceID)
 	if err != nil {
 		return err
@@ -334,21 +351,22 @@ func (s *server) resumeRecoveredUpload(upload RecoveredUpload) error {
 		!info.ModTime().Equal(upload.verifiedFile.ModTime()) {
 		return errors.Join(errCleanupIdentity, err, input.close())
 	}
-	resumed, err := s.d.Store.ResumeUnpublishedUpload(source.ID, source.ProjectID, source.Path)
+	generation := upload.publication.Generation
+	resumed, err := s.d.Store.ResumeUnpublishedUpload(source.ID, source.ProjectID, source.Path, expectedGeneration, generation)
 	if err != nil || !resumed {
 		return errors.Join(errCleanupIdentity, err, input.close())
 	}
 	source.Status = "pending"
-	if err := s.scheduleReceivedUpload(source, input, upload.stagedName, upload.receiptInfo, upload.publication.ContentHash); err != nil {
-		_, markErr := s.d.Store.FailPendingSourceImport(source.ID, source.ProjectID, 1)
+	if err := s.scheduleReceivedUpload(source, input, upload.stagedName, upload.receiptInfo, upload.publication); err != nil {
+		_, markErr := s.d.Store.FailPendingSourceImport(source.ID, source.ProjectID, generation)
 		return errors.Join(err, markErr, input.close())
 	}
 	return nil
 }
 
-func (s *server) scheduleReceivedUpload(source *store.Source, input *importInput, stage string, receipt fs.FileInfo, digest string) error {
-	input.receivedContentHash = digest
-	return s.scheduleSourceImport(source, input, func(task *importTask) {
+func (s *server) scheduleReceivedUpload(source *store.Source, input *importInput, stage string, receipt fs.FileInfo, publication uploadPublication) error {
+	input.receivedContentHash = publication.ContentHash
+	return s.scheduleImportTask(source.ID, source.ProjectID, publication.Generation, input, func(task *importTask) {
 		s.processQueuedImportFromHandleTask(task, source, input, source.ProjectID)
 		current, err := s.d.Store.GetSource(source.ID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
