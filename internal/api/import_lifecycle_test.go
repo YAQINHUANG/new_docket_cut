@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"videoeditor/internal/media"
@@ -19,6 +22,110 @@ import (
 type controlledImportDeadline struct {
 	context.Context
 	expired <-chan struct{}
+}
+
+func TestImportCanWaitInQueueBeyondThirtyMinutes(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "queue.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	project, err := st.CreateProject("排队素材")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := st.CreateSource(project.ID, "queued.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		var run func()
+		s := &server{d: Deps{Store: st, ScheduleImportFn: func(_ int64, queued func()) error {
+			run = queued
+			return nil
+		}}}
+		processed := false
+		if err := s.scheduleSourceImport(src, nil, func(task *importTask) {
+			if task.ctx.Err() != nil {
+				return
+			}
+			task.extendProcessingLimit(15 * 60) // a 15-minute source gets one hour
+			time.Sleep(59 * time.Minute)
+			if task.ctx.Err() != nil {
+				t.Error("a 15-minute source must get one hour of processing time")
+			}
+			<-task.ctx.Done()
+			if !errors.Is(context.Cause(task.ctx), context.DeadlineExceeded) || time.Since(task.processingStarted) != time.Hour {
+				t.Error("processing deadline must stop at four times the media duration")
+			}
+			processed = true
+		}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(31 * time.Minute)
+		synctest.Wait()
+		run()
+		if !processed {
+			t.Fatal("an import that waited 31 minutes must still start processing")
+		}
+	})
+}
+
+func TestImportBuilds480pFrom720pProxy(t *testing.T) {
+	realFFmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("requires FFmpeg")
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("requires ffprobe")
+	}
+	data := canonicalTransferTempDir(t)
+	path := filepath.Join(data, "source.mp4")
+	s3FFmpeg(t, "-f", "lavfi", "-i", "color=c=red:s=320x240:r=30:d=1", "-c:v", "libx264", "-threads:v", "1", path)
+	trace := filepath.Join(data, "ffmpeg-arguments")
+	t.Setenv("NDC_PROXY_TRACE", trace)
+	t.Setenv("NDC_PROXY_FFMPEG", realFFmpeg)
+	ffmpeg := filepath.Join(data, "ffmpeg-fixture")
+	if err := os.WriteFile(ffmpeg, []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$NDC_PROXY_TRACE\"\nexec \"$NDC_PROXY_FFMPEG\" \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s, srv, st := rc1MediaServer(t, Deps{DataDir: data, MediaRoots: []string{data}, FFmpegBin: ffmpeg, FFprobe: "ffprobe"})
+	client := historyTestClient(t, srv)
+	project, err := st.CreateProject("代理来源")
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := fmt.Sprintf("%s/api/projects/%d/sources/import", srv.URL, project.ID)
+	code, body := historyRequest(t, client, http.MethodPost, url, fmt.Sprintf(`{"path":%q}`, path))
+	if code != http.StatusAccepted || !s.WaitImportsTimeout(15*time.Second) {
+		t.Fatalf("import: %d %s", code, body)
+	}
+	if sources, err := st.ListSources(project.ID); err != nil || len(sources) != 1 || sources[0].Status != "ready" || sources[0].Proxy480 == "" {
+		t.Fatalf("both proxies must be published: %+v (%v)", sources, err)
+	}
+	args, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output720, input480 string
+	for _, line := range strings.Split(string(args), "\n") {
+		fields := strings.Fields(line)
+		for i, arg := range fields {
+			switch arg {
+			case "scale=-2:720":
+				output720 = fields[len(fields)-1]
+			case "scale=-2:480":
+				for j := 0; j < i; j++ {
+					if fields[j] == "-i" {
+						input480 = fields[j+1]
+					}
+				}
+			}
+		}
+	}
+	if output720 == "" || input480 != output720 {
+		t.Errorf("480p input %q is not the generated 720p proxy %q", input480, output720)
+	}
 }
 
 func (c controlledImportDeadline) Done() <-chan struct{} { return c.expired }

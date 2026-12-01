@@ -239,6 +239,7 @@ type server struct {
 }
 
 const importTaskWaitTimeout = 5 * time.Second
+const minImportProcessingTime = 30 * time.Minute
 
 type importTask struct {
 	taskID              uint64
@@ -246,7 +247,9 @@ type importTask struct {
 	projectID           int64
 	generation          int64
 	ctx                 context.Context
-	cancelFunc          context.CancelFunc
+	cancelFunc          context.CancelCauseFunc
+	processingStarted   time.Time
+	processingTimer     *time.Timer
 	input               *importInput
 	artifactRoot        string
 	done                chan struct{}
@@ -289,7 +292,7 @@ func (task *importTask) cancel() {
 	task.stateMu.Lock()
 	task.cancelRequested = true
 	if task.cancelFunc != nil {
-		task.cancelFunc()
+		task.cancelFunc(context.Canceled)
 	}
 	task.stateMu.Unlock()
 }
@@ -299,7 +302,7 @@ func (s *server) newImportTask(sourceID, projectID, generation int64, input *imp
 	if s.shutdownCtx != nil {
 		parent = s.shutdownCtx
 	}
-	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
+	ctx, cancel := context.WithCancelCause(parent)
 	registry := s.importTaskRegistry()
 	registry.mu.Lock()
 	registry.nextID++
@@ -950,6 +953,11 @@ func (s *server) scheduleImportTaskWithCleanup(srcID, projectID, generation int6
 				<-task.done
 			}()
 			if task.ctx.Err() == nil {
+				task.processingStarted = time.Now()
+				task.processingTimer = time.AfterFunc(minImportProcessingTime, func() {
+					task.cancelFunc(context.DeadlineExceeded)
+				})
+				defer task.processingTimer.Stop()
 				run(task)
 			}
 		})
@@ -960,19 +968,30 @@ func (s *server) scheduleImportTaskWithCleanup(srcID, projectID, generation int6
 		<-task.done
 		return err
 	}
-	// 排队时间也计入任务时限，排队超时可先完成收尾并释放输入文件。
+	// 任务自身的时限从出队开始。上层如有截止时间，仍可取消排队中的任务。
 	context.AfterFunc(task.ctx, func() {
-		if errors.Is(task.ctx.Err(), context.DeadlineExceeded) {
-			execute()
+		if errors.Is(context.Cause(task.ctx), context.DeadlineExceeded) {
+			select {
+			case <-task.started:
+			default:
+				execute()
+			}
 		}
 	})
 	return nil
 }
 
+func (task *importTask) extendProcessingLimit(seconds float64) {
+	limit := time.Duration(seconds * 4 * float64(time.Second))
+	if task != nil && task.processingTimer != nil && limit > minImportProcessingTime {
+		task.processingTimer.Reset(time.Until(task.processingStarted.Add(limit)))
+	}
+}
+
 func (s *server) failTimedOutImport(task *importTask) {
 	task.stateMu.Lock()
 	defer task.stateMu.Unlock()
-	if task.cancelRequested || !errors.Is(task.ctx.Err(), context.DeadlineExceeded) {
+	if task.cancelRequested || !errors.Is(context.Cause(task.ctx), context.DeadlineExceeded) {
 		return
 	}
 	updated, err := s.d.Store.FailPendingSourceImport(task.sourceID, task.projectID, task.generation)
@@ -2420,6 +2439,7 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 	if err := ctx.Err(); err != nil {
 		return false
 	}
+	task.extendProcessingLimit(meta.DurationSec)
 	if !media.Supported(meta.Codec) {
 		markFailed("codec", "unsupported: "+meta.Codec)
 		return
@@ -2461,7 +2481,7 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 		return false
 	}
 
-	// 3. generate 480p proxy (for weak network)
+	// 3. 用已转为 SDR 的 720p 代理生成弱网版本，原片只需为代理解码一次。
 	proxy480 := src.Proxy480
 	if proxy480 == "" {
 		proxy480 = filepath.Join(s.d.DataDir, "proxy", strconv.FormatInt(src.ID, 10)+"_480.mp4")
@@ -2469,7 +2489,7 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 	proxy480Path := ""
 	optionalErr := task.reserveArtifact(proxy480, false)
 	if optionalErr == nil {
-		optionalErr = media.Run(ctx, s.d.FFmpegBin, media.ProxyVariantArgs(path, proxy480, 480, fps, hdr, s.d.Encoders.Proxy))
+		optionalErr = media.Run(ctx, s.d.FFmpegBin, media.ProxyVariantArgs(proxy720, proxy480, 480, fps, false, s.d.Encoders.Proxy))
 	}
 	if optionalErr == nil {
 		optionalErr = s.validateImportProxy(ctx, proxy480)
