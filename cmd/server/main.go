@@ -25,6 +25,17 @@ func main() {
 	if cfgPath == "" {
 		cfgPath = "config.yaml"
 	}
+	if len(os.Args) == 2 && os.Args[1] == "healthcheck" {
+		// The entrypoint snapshots the effective config for this start. The
+		// Docker health process has the original container environment.
+		if _, err := os.Stat("/run/docket-cut/config.yaml"); err == nil {
+			cfgPath = "/run/docket-cut/config.yaml"
+		}
+		if !checkConfiguredHealth(cfgPath) {
+			os.Exit(1)
+		}
+		return
+	}
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		log.Fatalf("config: %v", err)

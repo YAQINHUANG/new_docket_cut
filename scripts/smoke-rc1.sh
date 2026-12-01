@@ -331,3 +331,20 @@ cat "$smoke_dir/restart-good.yaml" > "$DOCKET_CONFIG_FILE"
 ./scripts/compose.sh start app
 wait_app
 echo '备份识别启动失败，保留可恢复归档且给出手工恢复提示。'
+
+sed 's/addr: ":8080"/addr: "127.0.0.1:18086"/' "$smoke_dir/restart-good.yaml" > "$smoke_dir/custom-listener.yaml"
+grep -q '127.0.0.1:18086' "$smoke_dir/custom-listener.yaml"
+cat "$smoke_dir/custom-listener.yaml" > "$DOCKET_CONFIG_FILE"
+./scripts/compose.sh restart app
+application=$(./scripts/compose.sh ps -q app)
+for count in $(seq 1 40); do
+    health=$(docker inspect -f '{{.State.Health.Status}}' "$application")
+    [ "$health" != healthy ] || break
+    sleep 1
+done
+test "$health" = healthy
+./scripts/backup.sh "$smoke_dir/custom-listener.tar" > "$smoke_dir/custom-listener.log" 2>&1
+grep -qx '备份已保存。' "$smoke_dir/custom-listener.log"
+test -s "$smoke_dir/custom-listener.tar"
+test "$(docker inspect -f '{{.State.Status}} {{.State.Health.Status}}' "$application")" = 'running healthy'
+echo '应用使用自定义监听地址时，备份也能等到同一容器恢复健康。'
