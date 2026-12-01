@@ -127,6 +127,18 @@ func prepareReverseClip(ctx context.Context, ffmpeg, ffprobe string, clip Export
 		if part.FrameCount < 1 || part.FrameCount > int64(chunkFrames) {
 			return "", fmt.Errorf("倒放分段帧数无效")
 		}
+		if checkSpace != nil {
+			forward, err := os.Stat(pieces[i])
+			if err != nil {
+				return "", err
+			}
+			// The forward chunk stays on disk until the reverse copy is complete.
+			// Lossless chunks can be larger than raw YUV, so budget for both measurements.
+			rawBytes := part.FrameCount * int64(width) * int64(height) * 3 / 2
+			if err := checkSpace(max(forward.Size(), rawBytes) + (1 << 20)); err != nil {
+				return "", err
+			}
+		}
 		name := fmt.Sprintf("reversed-%08d.mov", i)
 		args = append(append([]string{}, common...), "-i", pieces[i], "-an",
 			"-vf", fmt.Sprintf("reverse,settb=expr=1/%d,setpts=N", fps))

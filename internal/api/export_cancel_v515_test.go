@@ -237,7 +237,7 @@ func TestClassifyExportErr(t *testing.T) {
 		{"invalid_data_probe", errors.New("probe failed"), "Invalid data found when processing input", ExportErrProbe},
 		{"moov_atom_probe", errors.New("moov not found"), "moov atom not found", ExportErrProbe},
 		{"permission_denied_io", errors.New("write failed"), "Permission denied", ExportErrIO},
-		{"no_space_left_io", errors.New("disk full"), "no space left on device", ExportErrIO},
+		{"no_space_left", errors.New("disk full"), "no space left on device", ExportErrSpace},
 		{"invalid_argument_codec", errors.New("bad arg"), "Invalid argument specified", ExportErrCodec},
 		{"codec_in_msg", errors.New("codec error"), "Unsupported codec", ExportErrCodec},
 		{"unknown_generic", errors.New("some weird error"), "ffmpeg failed with unknown reason", ExportErrUnknown},

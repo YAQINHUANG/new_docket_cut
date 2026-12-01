@@ -74,7 +74,11 @@ func TestReverseExportChecksSpaceForOverlappingFiles(t *testing.T) {
 					return 40 << 20, nil
 				}
 				pieces, err := filepath.Glob(filepath.Join(data, "export-staging", "*", "reverse-*", "reversed-*.mov"))
-				if len(pieces) > 0 {
+				forward, forwardErr := filepath.Glob(filepath.Join(data, "export-staging", "*", "reverse-*", "forward-*.mov"))
+				if forwardErr != nil {
+					return 0, forwardErr
+				}
+				if len(pieces) > 0 && len(forward) == 0 {
 					seenReversedPieces = true
 					return 1 << 20, err
 				}
@@ -101,6 +105,66 @@ func TestReverseExportChecksSpaceForOverlappingFiles(t *testing.T) {
 				t.Errorf("failed export left a file at the published path: %v", err)
 			}
 		})
+	}
+}
+
+func TestReverseExportChecksBeforeWritingReversedPieces(t *testing.T) {
+	s, st, client, _, url := reversePreparationFixture(t)
+	checkedBeforePiece := false
+	s.exportFreeBytes = func(data string) (int64, error) {
+		forward, err := filepath.Glob(filepath.Join(data, "export-staging", "*", "reverse-*", "forward-*.mov"))
+		if len(forward) > 0 {
+			checkedBeforePiece = true
+			return 1 << 20, err
+		}
+		return 55 << 20, err
+	}
+	id := startPreparationExport(t, client, url)
+	if !s.WaitBackgroundTimeout(30 * time.Second) {
+		t.Fatal("export did not finish")
+	}
+	if row, err := st.GetExport(id); err != nil || row == nil || row.Status != "failed" || row.ErrorCode != ExportErrSpace || row.File != "" || !checkedBeforePiece {
+		t.Errorf("space shortage must be detected before writing a reverse piece: %+v (checked=%t, err=%v)", row, checkedBeforePiece, err)
+	}
+}
+
+func TestReverseExportReportsActualDiskFull(t *testing.T) {
+	if _, err := os.Stat("/dev/full"); err != nil {
+		t.Skip("requires /dev/full")
+	}
+	s, st, client, _, url := reversePreparationFixture(t)
+	realFFmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NDC_TEST_REAL_FFMPEG", realFFmpeg)
+	wrapper := filepath.Join(s.d.DataDir, "ffmpeg-full")
+	if err := os.WriteFile(wrapper, []byte(`#!/bin/sh
+for output do :; done
+case "$output" in
+    */reversed-*.mov)
+        exec "$NDC_TEST_REAL_FFMPEG" -nostdin -y -hide_banner -loglevel error -f lavfi \
+            -i color=s=32x32:d=0.25 -c:v libx264 -f mpegts /dev/full
+        ;;
+esac
+exec "$NDC_TEST_REAL_FFMPEG" "$@"
+`), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s.d.FFmpegBin = wrapper
+	s.exportFreeBytes = func(string) (int64, error) { return 250 << 20, nil }
+	id := startPreparationExport(t, client, url)
+	if !s.WaitBackgroundTimeout(30 * time.Second) {
+		t.Fatal("export did not finish")
+	}
+	code, body := historyRequest(t, client, http.MethodGet, url, "")
+	var state expState
+	if code != http.StatusOK || json.Unmarshal(body, &state) != nil || state.Status != "failed" ||
+		state.ErrorCode != ExportErrSpace || !strings.Contains(state.ErrorMessage, "剩余空间不足") || state.File != "" {
+		t.Errorf("expected disk-full error from FFmpeg: %d %s", code, body)
+	}
+	if row, err := st.GetExport(id); err != nil || row == nil || row.File != "" {
+		t.Errorf("must not publish partial results: %+v (%v)", row, err)
 	}
 }
 

@@ -2864,7 +2864,7 @@ func truncateErr(s string, n int) string {
 //  2. context.DeadlineExceeded → timeout（60min 超时）
 //  3. "signal: killed" 或 "out of memory" → oom（OOM killer）
 //  4. "Invalid data found" 或 "moov atom not found" → probe（源文件损坏）
-//  5. "Permission denied" 或 "no space left" → io（磁盘/权限）
+//  5. 文件系统或 FFmpeg 报满盘 → insufficient_space，权限错误 → io
 //  6. "Invalid argument" 或 "codec" → codec（编码参数错误）
 //  7. 其他 → unknown（截断 200 字符原始错误）
 //
@@ -2888,11 +2888,13 @@ func classifyExportErr(err error, errStr string) (code, message string) {
 		return ExportErrProxyConsent, exportProxyConsentMessage
 	case errors.Is(err, errExportSourceChanged):
 		return ExportErrSourceChanged, exportSourceChangedMessage
-	case errors.Is(err, errExportSpace):
+	case errors.Is(err, errExportSpace), errors.Is(err, syscall.ENOSPC),
+		strings.Contains(strings.ToLower(err.Error()), "no space left on device"),
+		strings.Contains(strings.ToLower(errStr), "no space left on device"):
 		return ExportErrSpace, exportSpaceMessage
 	case strings.Contains(errStr, "Invalid data found"), strings.Contains(errStr, "moov atom not found"):
 		return ExportErrProbe, "源文件损坏或格式不支持"
-	case strings.Contains(errStr, "Permission denied"), strings.Contains(errStr, "no space left"):
+	case strings.Contains(errStr, "Permission denied"):
 		return ExportErrIO, "磁盘空间不足或无写入权限"
 	case strings.Contains(errStr, "Invalid argument"), strings.Contains(errStr, "codec"):
 		return ExportErrCodec, "编码参数错误，请尝试更换编码器"
