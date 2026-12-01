@@ -45,7 +45,8 @@ fi
         echo "没有找到可用的项目数据库，请先安装并启动应用。" >&2
         exit 1
     fi
-    tar -czf - -C / --exclude="*/.docket-backup.*" app/config.yaml app/data
+    tar --xattrs --xattrs-include=user.new_docket_cut.staging -czf - -C / \
+        --exclude="*/.docket-backup.*" app/config.yaml app/data
 ' > "$temporary"
 if ! ln -T -- "$temporary" "$destination"; then
     echo '无法保存备份，请检查目标目录权限或换一个文件名。' >&2

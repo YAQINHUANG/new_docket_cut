@@ -233,6 +233,7 @@ type server struct {
 	importTasks       *importTaskRegistry
 	// uploadHandlerHooks 只在构造时安装，上传 handler 不得绕过其资源和 Store 操作边界。
 	uploadHandlerHooks uploadHandlerHooks
+	uploadStagingMu    sync.RWMutex // manual cleanup excludes active uploads
 }
 
 const importTaskWaitTimeout = 5 * time.Second
@@ -2852,6 +2853,9 @@ func (s *server) resolveExportSourcePathWithContext(ctx context.Context, src *st
 		if hashErr == nil && currentHash == src.ContentHash {
 			return src.Path, false, nil
 		}
+		if ctx.Err() != nil {
+			return "", false, ctx.Err()
+		}
 		if hashErr != nil {
 			log.Printf("export: source content hash failed source=%d, trying proxy", src.ID)
 		} else {
@@ -4371,7 +4375,7 @@ func (s *server) serveExportFile(c *gin.Context, requestName string) {
 		return
 	}
 	defer parent.Close()
-	file, expected, err := openExportRegularFile(parent, name)
+	file, expected, err := openRegularFileInRoot(parent, name)
 	if err != nil {
 		c.AbortWithStatus(http.StatusNotFound)
 		return
@@ -5221,6 +5225,8 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 		return
 	}
 	// 在上传目录流式写入带归属的暂存文件，完整接收后再登记和发布。
+	s.uploadStagingMu.RLock()
+	defer s.uploadStagingMu.RUnlock()
 	uploadDir := filepath.Join(s.d.DataDir, "uploads")
 	uploadRoot, err := openUploadRoot(s.d.DataDir)
 	if err != nil {
@@ -5230,7 +5236,8 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 	defer uploadRoot.Close()
 	var owned os.FileInfo
 	fileOps := uploadStagingFileOps(uploadRoot, s.uploadHandlerHooks.fileOps, ext, &owned)
-	savePath, saveErr := saveUploadedFileAtomicWithOps(fileOps, io.NopCloser(file), uploadDir, ext)
+	contentHash := sha256.New()
+	savePath, saveErr := saveUploadedFileAtomicWithOps(fileOps, io.NopCloser(io.TeeReader(file, contentHash)), uploadDir, ext)
 	if saveErr != nil {
 		if uploadSizeExceeded(saveErr) {
 			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": uploadTooLargeMessage})
@@ -5265,8 +5272,24 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 		}
 		return r
 	}, filename)
+	stagedName := filepath.Base(savePath)
 	finalName := "source-" + rand.Text() + ext
 	finalPath := filepath.Join(uploadDir, finalName)
+	receipt, err := saveUploadPublication(uploadRoot, stagedName, uploadPublication{
+		ProjectID: pid, FinalName: finalName, ContentHash: hex.EncodeToString(contentHash.Sum(nil)),
+	})
+	if err != nil {
+		err = appendUploadError(err, "close upload input", input.close())
+		err = appendUploadError(err, "remove upload before publication", s.uploadHandlerHooks.fileOps.remove(savePath))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("save upload receipt", err)})
+		return
+	}
+	keepReceipt := false
+	defer func() {
+		if !keepReceipt {
+			removeUploadPublication(uploadRoot, uploadPublicationName(stagedName), receipt)
+		}
+	}()
 	s.importLifecycleMu.Lock()
 	src, err := s.uploadHandlerHooks.createSource(pid, finalPath, displayName)
 	if err != nil {
@@ -5276,9 +5299,10 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 		c.JSON(500, gin.H{"error": logInternalError("create upload source", err)})
 		return
 	}
-	published, err := publishUploadedFile(uploadRoot, filepath.Base(savePath), finalName, owned, input)
+	published, err := publishUploadedFile(uploadRoot, stagedName, finalName, owned, input.openedFile())
 	if err != nil {
 		if published {
+			keepReceipt = true
 			err = appendUploadError(err, "mark upload source failed", s.uploadHandlerHooks.updateSource(src.ID, "failed"))
 		} else {
 			err = appendUploadError(err, "discard unpublished upload", s.d.Store.DiscardUnpublishedUpload(src.ID, pid, finalPath))
@@ -5937,11 +5961,6 @@ func (s *server) storageCleanupHandler(c *gin.Context) {
 		}
 		cleanupThreshold = *body.TargetGB * 1024 * 1024 * 1024
 	}
-	if cleanupThreshold == 0 && s.d.MinFreeBytes == 0 && s.d.StorageQuotaBytes == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "cleanup not configured (set storage_quota_gb / min_free_gb / cleanup_threshold_gb in config)"})
-		return
-	}
-
 	cfg := cleanup.Config{
 		DataDir:               s.d.DataDir,
 		MinFreeBytes:          s.d.MinFreeBytes,
@@ -5958,6 +5977,11 @@ func (s *server) storageCleanupHandler(c *gin.Context) {
 	result, err := s.tryRunCleanup(ctx, cfg, "manual")
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("cleanup", err), "result": result})
+		return
+	}
+	if cleanupThreshold == 0 && s.d.MinFreeBytes == 0 && s.d.StorageQuotaBytes == 0 &&
+		result != nil && !result.Skipped && result.DeletedFiles+result.ProtectedFiles+result.PendingFiles+result.FailedFiles == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "当前没有过期的未完成上传。", "code": "cleanup_not_configured"})
 		return
 	}
 	// v5.13 P3-1: 结构化日志 key=value 格式（ELK/Loki 友好，便于告警与解析）
@@ -5983,7 +6007,48 @@ func (s *server) tryRunCleanup(ctx context.Context, cfg cleanup.Config, reason s
 	if cfg.Remove == nil {
 		cfg.Remove = s.removeCleanupFile
 	}
-	return cleanup.Run(ctx, cfg)
+	var uploads StagingCleanupResult
+	if reason == "manual" && s.uploadStagingMu.TryLock() {
+		err := s.cleanExpiredUploadStages(ctx, cfg.DataDir, &uploads)
+		s.uploadStagingMu.Unlock()
+		if err != nil {
+			log.Printf("manual upload staging cleanup deferred (%T)", err)
+			uploads.Failed++
+		}
+	}
+	var result *cleanup.Result
+	var err error
+	if reason == "manual" && cfg.CleanupThresholdBytes == 0 && cfg.MinFreeBytes == 0 && s.d.StorageQuotaBytes == 0 {
+		result = &cleanup.Result{Categories: make(map[string]cleanup.CategoryStats)}
+	} else {
+		result, err = cleanup.Run(ctx, cfg)
+	}
+	if result != nil {
+		result.DeletedFiles += uploads.Removed
+		result.FreedBytes += uploads.FreedBytes
+		result.ProtectedFiles += uploads.Protected
+		result.PendingFiles += uploads.Pending
+		result.FailedFiles += uploads.Failed
+		if uploads.Removed > 0 {
+			result.Categories["upload_partials"] = cleanup.CategoryStats{Deleted: uploads.Removed, Bytes: uploads.FreedBytes}
+			result.Skipped, result.Reason = false, ""
+		}
+	}
+	return result, err
+}
+
+func (s *server) cleanExpiredUploadStages(ctx context.Context, dataDir string, result *StagingCleanupResult) error {
+	release, err := acquireStagingProcessLock(ctx, dataDir)
+	if err != nil {
+		return err
+	}
+	defer release()
+	root, abs, err := openStagingDataRoot(dataDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return scanUploadStaging(ctx, root, dataDir, abs, s.d.Store, DefaultStagingCleanupAge, time.Now(), false, result)
 }
 
 // storageTransferHandler 手动转移 dataDir/<category> 下文件到 target_dir/<category>/ (v5.12 P-06)。

@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +22,8 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 	"videoeditor/internal/auth"
+	"videoeditor/internal/cleanup"
+	"videoeditor/internal/media"
 	"videoeditor/internal/session"
 	"videoeditor/internal/store"
 )
@@ -1149,6 +1152,192 @@ func TestUploadRestartReclaimsOnlyOwnedPartialFiles(t *testing.T) {
 	assertPhysicalCleanup(t, partial)
 	assertStagingContents(t, permanent, "previously accepted upload")
 	assertStagingContents(t, unowned, "file with no application receipt")
+}
+
+func TestUploadRestartsBetweenDatabaseAndPublication(t *testing.T) {
+	const crashFixture = "NDC_UPLOAD_PUBLICATION_CRASH_FIXTURE"
+	if data := os.Getenv(crashFixture); data != "" {
+		st, err := store.Open(filepath.Join(data, "app.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		project, err := st.CreateProject("上传提交被中断")
+		if err != nil {
+			t.Fatal(err)
+		}
+		movie, err := os.ReadFile(filepath.Join(data, "test-input.mp4"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := auth.New("admin", "")
+		_, handler := newServerWithRoutesAndHooks(Deps{Store: st, Auth: a, DataDir: data}, uploadHandlerHooks{
+			createSource: func(pid int64, path, name string) (*store.Source, error) {
+				src, err := st.CreateUploadedSource(pid, path, name)
+				if err == nil {
+					os.Exit(77)
+				}
+				return src, err
+			},
+		})
+		req := newUploadBoundaryRequest(t, project.ID, a.NewSession(), movie)
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+		t.Fatal("did not interrupt the upload after the SQLite commit")
+	}
+	for _, bin := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skipf("%s is needed for the upload regression", bin)
+		}
+	}
+	data := canonicalTransferTempDir(t)
+	input := filepath.Join(data, "test-input.mp4")
+	s3FFmpeg(t, "-f", "lavfi", "-i", "color=c=blue:s=160x90:r=30:d=1",
+		"-c:v", "libx264", "-threads:v", "1", input)
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestUploadRestartsBetweenDatabaseAndPublication$")
+	cmd.Env = append(os.Environ(), crashFixture+"="+data)
+	if out, err := cmd.CombinedOutput(); err == nil || cmd.ProcessState.ExitCode() != 77 {
+		t.Fatalf("expected process interruption after database commit: %v %s", err, out)
+	}
+	st, err := store.Open(filepath.Join(data, "app.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	sources, err := st.ListAllSources()
+	if err != nil || len(sources) != 1 {
+		t.Fatalf("expected one uploaded record before publication: %+v (%v)", sources, err)
+	}
+	record := sources[0]
+	if _, err := os.Stat(record.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("file published before interruption: %v", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(data, "uploads"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if isUploadStagingName(entry.Name()) {
+			old := time.Now().Add(-48 * time.Hour)
+			if err := os.Chtimes(filepath.Join(data, "uploads", entry.Name()), old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var recovered []RecoveredUpload
+	for range 2 {
+		result, err := CleanupStaleImportArtifacts(data, st, DefaultStagingCleanupAge)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recovered = result.RecoveredUploads
+		if _, _, err := st.RecoverStaleStatus(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := media.ContentHash(record.Path)
+	want, fixtureErr := media.ContentHash(input)
+	if err != nil || fixtureErr != nil || got != want {
+		t.Fatalf("startup must make the full received file reusable at its registered path: %q (%v), want %q (%v)", got, err, want, fixtureErr)
+	}
+	if meta, err := media.ProbeMetadata(t.Context(), "ffprobe", record.Path); err != nil || meta.Width != 160 || meta.Height != 90 {
+		t.Errorf("recovered file is not the original video: %+v (%v)", meta, err)
+	}
+	sources, err = st.ListAllSources()
+	if err != nil || len(sources) != 1 || sources[0].ID != record.ID || sources[0].DisplayName != record.DisplayName {
+		t.Errorf("recovery duplicated the upload or lost its name: %+v (%v)", sources, err)
+	}
+	s, _ := NewWithServer(Deps{Store: st, DataDir: data, FFmpegBin: "ffmpeg", FFprobe: "ffprobe"})
+	defer s.BeginShutdown()
+	if n := s.ResumeRecoveredUploads(recovered); n != 1 {
+		t.Fatalf("expected one resumed import, got %d", n)
+	}
+	if !s.WaitImportsTimeout(20 * time.Second) {
+		t.Fatal("resumed import did not finish")
+	}
+	row, err := st.GetSource(record.ID)
+	if err != nil || row == nil || row.Status != "ready" || row.ContentHash != want || row.ProxyPath == "" {
+		t.Fatalf("resumed source is not ready with its original media: %+v (%v)", row, err)
+	}
+	if result, err := CleanupStaleImportArtifacts(data, st, DefaultStagingCleanupAge); err != nil || len(result.RecoveredUploads) != 0 {
+		t.Errorf("ready upload was queued a second time: %+v (%v)", result, err)
+	}
+}
+
+func TestStaleUploadCleanupManualAndAfterArchive(t *testing.T) {
+	if !confirmedCleanupSupported || physicalCleanupCount(t, t.TempDir(), 1) == 0 {
+		t.Skip("requires ownership attributes and safe removal support")
+	}
+	data := canonicalTransferTempDir(t)
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestUploadRestartReclaimsOnlyOwnedPartialFiles$")
+	cmd.Env = append(os.Environ(), "NDC_UPLOAD_CRASH_FIXTURE="+data)
+	if out, err := cmd.CombinedOutput(); err == nil || cmd.ProcessState.ExitCode() != 76 {
+		t.Fatalf("expected interruption during upload: %v %s", err, out)
+	}
+	uploads := filepath.Join(data, "uploads")
+	files, err := os.ReadDir(uploads)
+	if err != nil || len(files) != 1 || !files[0].Type().IsRegular() {
+		t.Fatalf("expected one partial upload: %v (%v)", files, err)
+	}
+	partialName := files[0].Name()
+	partial := filepath.Join(uploads, partialName)
+	st, err := store.Open(filepath.Join(data, "app.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := CleanupStaleImportArtifacts(data, st, DefaultStagingCleanupAge); err != nil || got.Removed != 0 {
+		t.Fatalf("young partial must survive an immediate restart: %+v (%v)", got, err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	safe := map[string]string{"source-saved.mp4": "accepted", ".uploading-194.mp4": "without ownership"}
+	for name, body := range safe {
+		s1Write(t, filepath.Join(uploads, name), body)
+	}
+	old := time.Now().Add(-48 * time.Hour)
+	for _, name := range []string{partialName, "source-saved.mp4", ".uploading-194.mp4"} {
+		if err := os.Chtimes(filepath.Join(uploads, name), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive := filepath.Join(t.TempDir(), "backup.tar.gz")
+	runTar := func(args ...string) {
+		t.Helper()
+		if output, err := exec.CommandContext(t.Context(), "tar", args...).CombinedOutput(); err != nil {
+			t.Fatalf("archive fixture: %v %s", err, output)
+		}
+	}
+	runTar("--xattrs", "--xattrs-include=user.new_docket_cut.staging", "-czf", archive, "-C", data, ".")
+
+	t.Run("默认设置下的手动清理", func(t *testing.T) {
+		_, srv, _ := rc1MediaServer(t, Deps{DataDir: data})
+		client := historyTestClient(t, srv)
+		code, body := historyRequest(t, client, http.MethodPost, srv.URL+"/api/storage/cleanup", `{"confirm":true}`)
+		var result cleanup.Result
+		if code != http.StatusOK || json.Unmarshal(body, &result) != nil || result.DeletedFiles != 1 || result.FreedBytes != 7 {
+			t.Errorf("manual cleanup did not reclaim the exact expired partial: %d %s", code, body)
+		}
+		assertPhysicalCleanup(t, partial)
+		for name, body := range safe {
+			assertStagingContents(t, filepath.Join(uploads, name), body)
+		}
+	})
+	t.Run("恢复备份后仍识别暂存归属", func(t *testing.T) {
+		restored := canonicalTransferTempDir(t)
+		runTar("--xattrs", "--xattrs-include=user.new_docket_cut.staging", "-xzf", archive, "-C", restored)
+		restoredStore, err := store.Open(filepath.Join(restored, "app.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer restoredStore.Close()
+		result, err := CleanupStaleImportArtifacts(restored, restoredStore, DefaultStagingCleanupAge)
+		if err != nil || result.Removed != 1 || result.Protected != 1 {
+			t.Errorf("restored partial lost its ownership: %+v (%v)", result, err)
+		}
+		assertPhysicalCleanup(t, filepath.Join(restored, "uploads", partialName))
+		for name, body := range safe {
+			assertStagingContents(t, filepath.Join(restored, "uploads", name), body)
+		}
+	})
 }
 
 func TestUploadPublishCollisionKeepsUnrelatedMedia(t *testing.T) {

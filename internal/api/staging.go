@@ -22,10 +22,12 @@ const DefaultStagingCleanupAge = 24 * time.Hour
 
 // StagingCleanupResult 描述一次启动期 staging 扫描结果。
 type StagingCleanupResult struct {
-	Removed   int
-	Protected int
-	Pending   int
-	Failed    int
+	Removed          int
+	FreedBytes       int64
+	Protected        int
+	Pending          int
+	Failed           int
+	RecoveredUploads []RecoveredUpload
 }
 
 // CleanupStaleStaging 清理服务异常退出后遗留的内部 staging 目录。
@@ -223,6 +225,9 @@ func removeStaleStagingEntry(root *os.Root, name, kind string, info os.FileInfo,
 		return
 	}
 	result.Removed++
+	if info.Mode().IsRegular() {
+		result.FreedBytes += info.Size()
+	}
 }
 
 func recordedImportMembers(parent *os.Root, name string, expected os.FileInfo) bool {
@@ -364,25 +369,9 @@ func cleanupStaleImportArtifactsAt(dataDir string, st *store.Store, maxAge time.
 		return result, err
 	}
 	defer dataRoot.Close()
-	uploads, err := optionalStagingSubroot(dataRoot, "uploads")
-	if err != nil {
+	if err := scanUploadStaging(context.Background(), dataRoot, dataDir, absDataDir, st, maxAge, now, true, &result); err != nil {
+		log.Printf("upload startup recovery or cleanup deferred (%T)", err)
 		result.Failed++
-	}
-	if uploads != nil {
-		defer uploads.Close()
-		entries, err := fs.ReadDir(uploads.FS(), ".")
-		if err != nil {
-			result.Failed++
-		}
-		for _, entry := range entries {
-			if !isUploadStagingName(entry.Name()) {
-				continue
-			}
-			path := filepath.Join(absDataDir, "uploads", entry.Name())
-			lease := st.AcquireSourcePathWrite([]store.SourceCleanupPath{{Path: path}})
-			cleanupStaleImportArtifact(uploads, entry.Name(), path, uploadStagingKind, false, dataDir, st, maxAge, now, &result)
-			lease.Release()
-		}
 	}
 
 	type artifactSpec struct {

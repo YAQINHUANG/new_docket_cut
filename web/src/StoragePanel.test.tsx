@@ -16,7 +16,8 @@ const { mockGetStorage, mockDeleteOrphanSource, mockGetStorageDetails, mockClean
   mockCancelTransferStorage: vi.fn(),
 }));
 
-vi.mock("./api", () => ({
+vi.mock("./api", async (importOriginal) => ({
+  ApiError: (await importOriginal<typeof import("./api")>()).ApiError,
   getStorage: mockGetStorage,
   deleteOrphanSource: mockDeleteOrphanSource,
   getStorageDetails: mockGetStorageDetails,
@@ -695,8 +696,7 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
     expect(screen.queryByText(/仅考虑 30 天前的无引用成片/)).not.toBeInTheDocument();
   });
 
-  // v5.11-5: 无可清理文件时显示「无可清理文件」
-  it("v5.11-5: 无可清理文件时显示无可清理文件提示", async () => {
+  it("成片和缓存预估为空时仍提示可检查未完成上传", async () => {
     mockGetStorageDetails.mockResolvedValue({
       total_bytes: 1024 * 1024 * 80,
       free_bytes: 1024 * 1024 * 1024 * 50,
@@ -714,8 +714,8 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
     act(() => { fireEvent.click(screen.getByLabelText("一键清理（点击查看预估释放空间）")); });
     await waitFor(() => expect(screen.getByText(/清理预估/)).toBeInTheDocument());
 
-    // 无可清理文件提示
-    expect(screen.getByText("无可清理文件")).toBeInTheDocument();
+    expect(screen.getByText("当前没有可预估的成片或缓存")).toBeInTheDocument();
+    expect(screen.getByText(/超过 24 小时的未完成上传/)).toBeInTheDocument();
   });
 
   // ============ v5.12 P-06 转移到 HDD 测试 ============

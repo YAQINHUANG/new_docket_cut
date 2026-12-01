@@ -7,7 +7,7 @@
 // v5.12.1 P1-doc-1 修复：对齐规格文档 4 类（不含 file_frames）
 
 import { memo, useEffect, useState, useCallback, useRef } from "react";
-import { getStorage, deleteOrphanSource, getStorageDetails, cleanupStorage, transferStorage, cancelTransferStorage, type OrphanItem, type OrphanCleanupReceipt, type StorageDetails, type StorageCategory, type StorageTransferCategory } from "./api";
+import { ApiError, getStorage, deleteOrphanSource, getStorageDetails, cleanupStorage, transferStorage, cancelTransferStorage, type OrphanItem, type OrphanCleanupReceipt, type StorageDetails, type StorageCategory, type StorageTransferCategory } from "./api";
 import { formatError } from "./utils/formatError";
 import { sourceDisplayName } from "./mediaFmt";
 
@@ -363,7 +363,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       // 计算可清理分类（与后端 cleanup.go Run() 优先级一致）：
       // 1. export > 30 天（normal 模式）/ export 全部（emergency 模式）
       // 2. frames + file_frames + waveform + strip + proxy（全部可重新生成）
-      // uploads 永不清理
+      // 清理时由服务端再核对已超过 24 小时的未完成上传。
       const isEmergency = d.emergency === true;
       const cleanupCats: StorageCategory[] = ["frames", "file_frames", "waveform", "strip", "proxy"];
       const categories: { cat: StorageCategory; bytes: number; note?: string }[] = [];
@@ -440,11 +440,12 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
       }
     } catch (e) {
       await refresh();
-      if (mountedRef.current) onError?.(formatError(
-        "清理结果待核对",
-        "请查看刷新后的存储信息。",
-        e,
-      ));
+      if (!mountedRef.current) return;
+      if (e instanceof ApiError && e.code === "cleanup_not_configured") {
+        onSuccess?.("当前没有过期的未完成上传。");
+      } else {
+        onError?.(formatError("清理结果待核对", "请查看刷新后的存储信息。", e));
+      }
     } finally {
       cleanupRunningRef.current = false;
       if (mountedRef.current) setCleanupRunning(false);
@@ -817,7 +818,7 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
           {cleanupRunning ? "清理中…" : "一键清理（LRU）"}
         </button>
         <div style={{ color: "#666", fontSize: 11, marginTop: 4 }}>
-          自动清理可重新生成的文件（导出/帧/波形/条带/代理），保留 uploads 上传源文件
+          确认后检查过期上传暂存，并按设置清理无引用的成片和缓存。
         </div>
       </div>
 
@@ -1085,10 +1086,10 @@ export const StoragePanel = memo(function StoragePanel({ projectId, online, onEr
             {cleanupEstimate.emergency && (
               <span style={{ color: "var(--color-viz-warning-text)", marginLeft: 6 }}>（紧急模式：也考虑最近的无引用成片）</span>
             )}
-            。仍有引用的文件受保护。实际永久清理的文件无法恢复。
+            。清理时也会检查超过 24 小时的未完成上传。仍有引用的文件受保护。实际永久清理的文件无法恢复。
           </div>
           {cleanupEstimate.categories.length === 0 ? (
-            <div style={{ color: "#888", marginBottom: 8 }}>无可清理文件</div>
+            <div style={{ color: "#888", marginBottom: 8 }}>当前没有可预估的成片或缓存</div>
           ) : (
             <div style={{ marginBottom: 8 }}>
               {cleanupEstimate.categories.map(({ cat, bytes, note }) => (

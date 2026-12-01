@@ -936,6 +936,22 @@ func (s *Store) CreateUploadedSource(projectID int64, path, displayName string) 
 	return s.createSource(projectID, path, "", displayName, true)
 }
 
+// FindUnpublishedUpload 找到与上传凭据匹配、仍属首次导入的素材。
+func (s *Store) FindUnpublishedUpload(projectID int64, path, alternatePath string) (int64, error) {
+	var id int64
+	err := s.db.QueryRow(`SELECT id FROM sources WHERE project_id=? AND path IN (?,?)
+		AND import_generation=1 AND status IN ('pending','failed') ORDER BY id LIMIT 1`, projectID, path, alternatePath).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return id, err
+}
+
+func (s *Store) ResumeUnpublishedUpload(id, projectID int64, path string) (bool, error) {
+	return rowChanged(s.db.Exec(`UPDATE sources SET status='pending'
+		WHERE id=? AND project_id=? AND path=? AND import_generation=1 AND status IN ('pending','failed')`, id, projectID, path))
+}
+
 // DiscardUnpublishedUpload 撤销尚未交付给客户端、也没有成功发布文件的待导入记录。
 func (s *Store) DiscardUnpublishedUpload(id, projectID int64, path string) error {
 	_, err := s.db.Exec(`DELETE FROM sources WHERE id=? AND project_id=? AND path=? AND import_generation=1 AND status='pending'

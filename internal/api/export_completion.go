@@ -80,15 +80,7 @@ func (out *reservedExportOutput) completion(projectID int64) (exportCompletion, 
 // 仅在编码成功且成片已同步后留下可重放的凭据。重启不能用一个已有 MP4 推断任务成功。
 func saveExportCompletion(root *os.Root, id int64, receipt exportCompletion) error {
 	name := exportCompletionPendingName(id)
-	file, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	err = json.NewEncoder(file).Encode(receipt)
-	if err == nil {
-		err = file.Sync()
-	}
-	if err := errors.Join(err, file.Close()); err != nil {
+	if err := writeSyncedReceipt(root, name, receipt); err != nil {
 		return err
 	}
 	if err := syncTransferDir(root, "."); err != nil {
@@ -97,19 +89,35 @@ func saveExportCompletion(root *os.Root, id int64, receipt exportCompletion) err
 	return publishExportCompletion(root, id)
 }
 
+func writeSyncedReceipt(root *os.Root, name string, receipt any) error {
+	file, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	err = json.NewEncoder(file).Encode(receipt)
+	if err == nil {
+		err = file.Sync()
+	}
+	return errors.Join(err, file.Close())
+}
+
 func publishExportCompletion(root *os.Root, id int64) error {
+	return publishReceipt(root, exportCompletionPendingName(id), exportCompletionName(id))
+}
+
+func publishReceipt(root *os.Root, from, to string) error {
 	dir, err := root.Open(".")
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
-	if err := moveImportArtifactAt(dir, exportCompletionPendingName(id), dir, exportCompletionName(id), false); err != nil {
+	if err := moveImportArtifactAt(dir, from, dir, to, false); err != nil {
 		return err
 	}
 	return flushTransferDirectory(dir)
 }
 
-func openExportRegularFile(root *os.Root, name string) (*os.File, fs.FileInfo, error) {
+func openRegularFileInRoot(root *os.Root, name string) (*os.File, fs.FileInfo, error) {
 	info, err := root.Lstat(name)
 	if err != nil {
 		return nil, nil, err
@@ -130,10 +138,10 @@ func openExportRegularFile(root *os.Root, name string) (*os.File, fs.FileInfo, e
 
 func readExportCompletion(root *os.Root, id int64) (exportCompletion, string, fs.FileInfo, error) {
 	name := exportCompletionName(id)
-	marker, markerInfo, err := openExportRegularFile(root, name)
+	marker, markerInfo, err := openRegularFileInRoot(root, name)
 	if errors.Is(err, os.ErrNotExist) {
 		name = exportCompletionPendingName(id)
-		marker, markerInfo, err = openExportRegularFile(root, name)
+		marker, markerInfo, err = openRegularFileInRoot(root, name)
 	}
 	if err != nil {
 		return exportCompletion{}, name, nil, err
@@ -184,7 +192,7 @@ func registerExportCompletion(st *store.Store, root *os.Root, id, projectID int6
 	if !exportMayNeedRegistration(row) {
 		return nil, false, nil
 	}
-	output, info, err := openExportRegularFile(root, filepath.Base(url))
+	output, info, err := openRegularFileInRoot(root, filepath.Base(url))
 	if err != nil {
 		return nil, false, err
 	}

@@ -16,4 +16,6 @@ func removeConfirmedCleanupEntry(*os.Root, string, os.FileInfo) error {
 
 func recordStagingOwnerAt(*os.Root, string, string, string, os.FileInfo) {}
 
+func clearUploadStagingOwner(*os.File) {}
+
 func hasStagingOwner(*os.Root, string, string, os.FileInfo) bool { return false }

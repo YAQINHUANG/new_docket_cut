@@ -1,15 +1,40 @@
 package api
 
 import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"videoeditor/internal/media"
+	"videoeditor/internal/store"
 )
 
 const uploadStagingPrefix = ".uploading-"
 const uploadStagingKind = "upload-staging"
+const uploadPublicationPrefix = ".upload-ready-"
+
+type uploadPublication struct {
+	ProjectID   int64  `json:"project_id"`
+	FinalName   string `json:"final_name"`
+	ContentHash string `json:"content_hash"`
+}
+
+// RecoveredUpload 保留启动期已恢复文件的归属与凭据，直到导入可以安全接手。
+type RecoveredUpload struct {
+	sourceID     int64
+	publication  uploadPublication
+	stagedName   string
+	receiptInfo  fs.FileInfo
+	verifiedFile fs.FileInfo
+}
 
 func uploadExtensionAllowed(ext string) bool {
 	switch ext {
@@ -28,7 +53,8 @@ func isUploadStagingName(name string) bool {
 
 func (s *server) isStagedUploadPath(resolved string) bool {
 	name := filepath.Base(resolved)
-	if !isUploadStagingName(name) {
+	_, isReceipt := uploadStageFromReceipt(strings.TrimSuffix(name, ".tmp"))
+	if !isUploadStagingName(name) && !isReceipt {
 		return false
 	}
 	uploads, err := filepath.Abs(filepath.Join(s.d.DataDir, "uploads"))
@@ -70,8 +96,7 @@ func uploadStagingFileOps(root *os.Root, ops uploadFileOps, ext string, owned *f
 	return ops
 }
 
-func publishUploadedFile(root *os.Root, stagedName, finalName string, owned fs.FileInfo, input *importInput) (bool, error) {
-	file := input.openedFile()
+func publishUploadedFile(root *os.Root, stagedName, finalName string, owned fs.FileInfo, file *os.File) (bool, error) {
 	if file == nil || owned == nil || !isUploadStagingName(stagedName) {
 		return false, errCleanupIdentity
 	}
@@ -92,5 +117,265 @@ func publishUploadedFile(root *os.Root, stagedName, finalName string, owned fs.F
 	if err != nil || !os.SameFile(owned, created) {
 		return false, errors.Join(errCleanupIdentity, err)
 	}
+	clearUploadStagingOwner(file)
 	return true, flushTransferDirectory(parent)
+}
+
+func uploadPublicationName(stagedName string) string {
+	return uploadPublicationPrefix + strings.TrimPrefix(stagedName, uploadStagingPrefix) + ".json"
+}
+
+func uploadStageFromReceipt(name string) (string, bool) {
+	suffix, ok := strings.CutPrefix(name, uploadPublicationPrefix)
+	stagedName := uploadStagingPrefix + strings.TrimSuffix(suffix, ".json")
+	return stagedName, ok && strings.HasSuffix(suffix, ".json") && isUploadStagingName(stagedName)
+}
+
+func validPublishedUploadName(name, ext string) bool {
+	encoded, ok := strings.CutPrefix(strings.TrimSuffix(name, ext), "source-")
+	return ok && filepath.Ext(name) == ext && len(encoded) == 26 &&
+		strings.IndexFunc(encoded, func(c rune) bool {
+			return !(c >= 'A' && c <= 'Z') && !(c >= '2' && c <= '7')
+		}) < 0
+}
+
+func saveUploadPublication(root *os.Root, stagedName string, publication uploadPublication) (fs.FileInfo, error) {
+	dest := uploadPublicationName(stagedName)
+	temp := dest + ".tmp"
+	if err := writeSyncedReceipt(root, temp, publication); err != nil {
+		return nil, err
+	}
+	info, err := root.Lstat(temp)
+	if err != nil {
+		return nil, err
+	}
+	defer removeUploadPublication(root, temp, info)
+	if err := publishReceipt(root, temp, dest); err != nil {
+		return nil, err
+	}
+	return info, nil
+}
+
+func readUploadPublication(root *os.Root, stagedName string) (uploadPublication, fs.FileInfo, error) {
+	file, info, err := openRegularFileInRoot(root, uploadPublicationName(stagedName))
+	if err != nil {
+		return uploadPublication{}, nil, err
+	}
+	defer file.Close()
+	var publication uploadPublication
+	raw, err := io.ReadAll(io.LimitReader(file, 1024))
+	if err != nil {
+		return uploadPublication{}, nil, err
+	}
+	if err := json.Unmarshal(raw, &publication); err != nil {
+		return uploadPublication{}, nil, err
+	}
+	digest, err := hex.DecodeString(publication.ContentHash)
+	if err != nil || len(digest) != 32 || publication.ProjectID <= 0 || !validPublishedUploadName(publication.FinalName, filepath.Ext(stagedName)) {
+		return uploadPublication{}, nil, errCleanupIdentity
+	}
+	return publication, info, nil
+}
+
+func removeUploadPublication(root *os.Root, name string, info fs.FileInfo) {
+	if current, err := root.Lstat(name); err == nil && os.SameFile(info, current) {
+		_ = root.Remove(name)
+	}
+}
+
+func uploadStoredPaths(dataDir, name string) (path, alternate string, err error) {
+	path = filepath.Join(dataDir, "uploads", name)
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", "", err
+	}
+	alternate = abs
+	if dir, cwdErr := os.Getwd(); cwdErr == nil && path == abs {
+		if relative, relErr := filepath.Rel(dir, abs); relErr == nil && filepath.IsLocal(relative) {
+			alternate = relative
+		}
+	}
+	return path, alternate, nil
+}
+
+// 恢复启动前已提交的上传文件。未通过内容核验或素材归属检查的文件一律保留。
+func recoverUploadPublications(ctx context.Context, root *os.Root, dataDir string, st *store.Store, entries []fs.DirEntry) ([]RecoveredUpload, error) {
+	var combined error
+	var recovered []RecoveredUpload
+	for _, entry := range entries {
+		stagedName, ok := uploadStageFromReceipt(entry.Name())
+		if !ok {
+			continue
+		}
+		publication, receiptInfo, err := readUploadPublication(root, stagedName)
+		if err != nil {
+			combined = errors.Join(combined, err)
+			continue
+		}
+		path, alternate, err := uploadStoredPaths(dataDir, publication.FinalName)
+		if err != nil {
+			combined = errors.Join(combined, err)
+			continue
+		}
+		sourceID, err := st.FindUnpublishedUpload(publication.ProjectID, path, alternate)
+		if err != nil {
+			combined = errors.Join(combined, err)
+			continue
+		}
+		if sourceID == 0 {
+			continue
+		}
+		verified, err := recoverUploadFile(ctx, root, stagedName, publication)
+		if err != nil {
+			combined = errors.Join(combined, err)
+			continue
+		}
+		recovered = append(recovered, RecoveredUpload{
+			sourceID: sourceID, publication: publication, stagedName: stagedName,
+			receiptInfo: receiptInfo, verifiedFile: verified,
+		})
+	}
+	return recovered, combined
+}
+
+// ResumeRecoveredUploads 在接收 HTTP 请求前恢复已完整接收的上传。
+func (s *server) ResumeRecoveredUploads(uploads []RecoveredUpload) int {
+	count := 0
+	for _, upload := range uploads {
+		if err := s.resumeRecoveredUpload(upload); err != nil {
+			log.Printf("upload recovery: unable to resume source=%d (%T)", upload.sourceID, err)
+			continue
+		}
+		count++
+	}
+	return count
+}
+
+func (s *server) resumeRecoveredUpload(upload RecoveredUpload) error {
+	source, err := s.d.Store.GetSource(upload.sourceID)
+	if err != nil {
+		return err
+	}
+	path, alternate, err := uploadStoredPaths(s.d.DataDir, upload.publication.FinalName)
+	if err != nil {
+		return err
+	}
+	if source.ProjectID != upload.publication.ProjectID || (source.Path != path && source.Path != alternate) {
+		return errCleanupIdentity
+	}
+	input, err := s.openDataImportInput(source.Path)
+	if err != nil {
+		return err
+	}
+	info, err := input.openedFile().Stat()
+	if err != nil || !os.SameFile(info, upload.verifiedFile) || info.Size() != upload.verifiedFile.Size() ||
+		!info.ModTime().Equal(upload.verifiedFile.ModTime()) {
+		return errors.Join(errCleanupIdentity, err, input.close())
+	}
+	resumed, err := s.d.Store.ResumeUnpublishedUpload(source.ID, source.ProjectID, source.Path)
+	if err != nil || !resumed {
+		return errors.Join(errCleanupIdentity, err, input.close())
+	}
+	source.Status = "pending"
+	if err := s.scheduleSourceImport(source, input, func(task *importTask) {
+		s.processQueuedImportFromHandleTask(task, source, input, source.ProjectID)
+		if s.shutdownCtx.Err() != nil {
+			return
+		}
+		current, err := s.d.Store.GetSource(source.ID)
+		if err != nil || current.Status == "pending" {
+			return
+		}
+		root, err := openUploadRoot(s.d.DataDir)
+		if err == nil {
+			defer root.Close()
+			removeUploadPublication(root, uploadPublicationName(upload.stagedName), upload.receiptInfo)
+		}
+	}); err != nil {
+		_, markErr := s.d.Store.FailPendingSourceImport(source.ID, source.ProjectID, 1)
+		return errors.Join(err, markErr, input.close())
+	}
+	return nil
+}
+
+func recoverUploadFile(ctx context.Context, root *os.Root, stagedName string, publication uploadPublication) (fs.FileInfo, error) {
+	file, info, err := openRegularFileInRoot(root, stagedName)
+	alreadyPublished := errors.Is(err, os.ErrNotExist)
+	if alreadyPublished {
+		file, info, err = openRegularFileInRoot(root, publication.FinalName)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	hash, err := media.ContentHashFileContext(ctx, file)
+	if err != nil || hash != publication.ContentHash {
+		return nil, errors.Join(err, errCleanupIdentity)
+	}
+	if alreadyPublished {
+		clearUploadStagingOwner(file)
+		return info, nil
+	}
+	_, err = publishUploadedFile(root, stagedName, publication.FinalName, info, file)
+	return info, err
+}
+
+func scanUploadStaging(ctx context.Context, dataRoot *os.Root, dataDir, absDataDir string, st *store.Store, maxAge time.Duration, now time.Time, recoverPublications bool, result *StagingCleanupResult) error {
+	uploads, err := optionalStagingSubroot(dataRoot, "uploads")
+	if err != nil || uploads == nil {
+		return err
+	}
+	defer uploads.Close()
+	entries, err := fs.ReadDir(uploads.FS(), ".")
+	if err != nil {
+		return err
+	}
+	var recoveryErr error
+	if recoverPublications {
+		result.RecoveredUploads, recoveryErr = recoverUploadPublications(ctx, uploads, dataDir, st, entries)
+	}
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			break
+		}
+		if name := entry.Name(); isUploadStagingName(name) {
+			cleanupUploadStage(uploads, dataDir, absDataDir, name, st, maxAge, now, result)
+		}
+	}
+	return recoveryErr
+}
+
+func cleanupUploadStage(uploads *os.Root, dataDir, absDataDir, name string, st *store.Store, maxAge time.Duration, now time.Time, result *StagingCleanupResult) {
+	path := filepath.Join(absDataDir, "uploads", name)
+	publication, receipt, err := readUploadPublication(uploads, name)
+	var finalPath, finalAlternate string
+	paths := []store.SourceCleanupPath{{Path: path}}
+	if err == nil {
+		finalPath, finalAlternate, err = uploadStoredPaths(dataDir, publication.FinalName)
+		if err == nil {
+			paths = append(paths, store.SourceCleanupPath{Path: finalPath})
+		}
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		result.Protected++
+		return
+	}
+	lease := st.AcquireSourcePathWrite(paths)
+	defer lease.Release()
+	if receipt != nil {
+		refs, err := countSourcePathReferences(st, finalPath, finalAlternate)
+		if err != nil {
+			result.Failed++
+			return
+		}
+		if refs > 0 {
+			result.Pending++
+			return
+		}
+	}
+	before := result.Removed
+	cleanupStaleImportArtifact(uploads, name, path, uploadStagingKind, false, dataDir, st, maxAge, now, result)
+	if receipt != nil && result.Removed > before {
+		removeUploadPublication(uploads, uploadPublicationName(name), receipt)
+	}
 }

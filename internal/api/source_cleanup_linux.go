@@ -203,11 +203,23 @@ func recordStagingOwnerAt(parent *os.Root, entry, kind, name string, expected os
 		if statErr != nil || !os.SameFile(expected, info) || cleanupFileIdentity(expected) != cleanupFileIdentity(info) {
 			err = errCleanupIdentity
 		} else {
-			err = unix.Fsetxattr(int(f.Fd()), stagingOwnerAttribute(kind), []byte(stagingOwnerValue(info, kind, name)), unix.XATTR_CREATE)
+			value := stagingOwnerValue(info, kind, name)
+			if kind == uploadStagingKind {
+				// tar 恢复会换 inode。上传的受管暂存名称与文件自身属性一同保存。
+				value = uploadStagingKind + "/2:" + name
+			}
+			err = unix.Fsetxattr(int(f.Fd()), stagingOwnerAttribute(kind), []byte(value), unix.XATTR_CREATE)
 		}
 	}
 	if err != nil {
 		log.Printf("staging ownership unrecorded kind=%s name=%s: %v", kind, name, err)
+	}
+}
+
+func clearUploadStagingOwner(file *os.File) {
+	if err := unix.Fremovexattr(int(file.Fd()), stagingOwnerAttribute(uploadStagingKind)); err != nil &&
+		!errors.Is(err, unix.ENODATA) && !errors.Is(err, unix.ENOTSUP) {
+		log.Printf("upload: unable to clear staging ownership (%T)", err)
 	}
 }
 
@@ -246,5 +258,9 @@ func hasStagingOwner(parent *os.Root, name, kind string, expected os.FileInfo) b
 	want := stagingOwnerValue(info, kind, name)
 	buf := make([]byte, len(want)+1)
 	n, err := unix.Fgetxattr(int(f.Fd()), stagingOwnerAttribute(kind), buf)
-	return err == nil && string(buf[:n]) == want
+	if err != nil {
+		return false
+	}
+	value := string(buf[:n])
+	return value == want || (kind == uploadStagingKind && value == uploadStagingKind+"/2:"+name)
 }

@@ -31,7 +31,8 @@ docker run --rm --pull never --network none --read-only -i --user 0 \
             exit "$result"
         }
         trap cleanup_failed_restore 0
-        tar -xzf - -C /restore --strip-components=1 --no-same-owner \
+        tar --xattrs --xattrs-include=user.new_docket_cut.staging \
+            -xzf - -C /restore --strip-components=1 --no-same-owner \
             --no-same-permissions --keep-old-files app/config.yaml app/data
         unsupported=$(find /restore ! -type d ! -type f -print -quit)
         if [ -n "$unsupported" ]; then

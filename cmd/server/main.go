@@ -55,7 +55,8 @@ func main() {
 		log.Printf("recovered source cleanup manifests: count=%d", cleanupN)
 	}
 	// Store 打开后再清理导入发布残留；只有数据库未引用的过期受管产物才允许删除。
-	if importResult, importErr := api.CleanupStaleImportArtifacts(cfg.Server.DataDir, st, api.DefaultStagingCleanupAge); importErr != nil {
+	importResult, importErr := api.CleanupStaleImportArtifacts(cfg.Server.DataDir, st, api.DefaultStagingCleanupAge)
+	if importErr != nil {
 		log.Printf("warning: cleanup stale import artifacts failed: %v", importErr)
 	} else if importResult.Removed+importResult.Protected+importResult.Pending+importResult.Failed > 0 {
 		log.Printf("cleanup stale import artifacts: removed=%d protected=%d pending=%d failed=%d", importResult.Removed, importResult.Protected, importResult.Pending, importResult.Failed)
@@ -143,6 +144,9 @@ func main() {
 		// 配置后 serveFile/stripHandler/waveformHandler 通过 pathInAllowedDirs 同时校验 DataDir 与此列表
 		ExternalStorageDirs: cfg.Server.ExternalStorageDirs,
 	})
+	if n := apiSrv.ResumeRecoveredUploads(importResult.RecoveredUploads); n > 0 {
+		log.Printf("resumed completed uploads: count=%d", n)
+	}
 	// v5.10.1: RunStartupCleanup 已移除（回归 P-06 "系统不自动删除任何文件"）
 	mux := http.NewServeMux()
 	mux.Handle("/api/", h)
