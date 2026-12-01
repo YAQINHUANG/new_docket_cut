@@ -127,7 +127,10 @@ docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
     --volume "$DOCKET_DATA_DIR:/smoke-data" "$DOCKET_IMAGE" -ec 'rm /smoke-data/rc1-fixture-link'
 backup_with_overlap_check() (
     gate="$smoke_dir/backup-gate"
-    mkdir "$gate"
+    mkdir -p "$gate/second-install"
+    tar -xzf "$bundle" -C "$gate/second-install"
+    ln -s "$DOCKET_DATA_DIR" "$gate/shared data"
+    printf "DOCKET_DATA_DIR='%s'\n" "$gate/shared data" > "$gate/second-install/docket-cut/.env"
     export RC1_BACKUP_GATE="$gate" RC1_REAL_DOCKER="$(command -v docker)"
     cat > "$gate/docker" <<'SH'
 #!/bin/sh
@@ -140,30 +143,48 @@ for arg do
             ;;
     esac
 done
+case "$*" in
+    *' start app')
+        touch "$RC1_BACKUP_GATE/restarting"
+        while [ ! -f "$RC1_BACKUP_GATE/resume-start" ]; do sleep 0.1; done
+        ;;
+esac
 exec "$RC1_REAL_DOCKER" "$@"
 SH
     chmod +x "$gate/docker"
     PATH="$gate:$PATH" ./scripts/backup.sh "$smoke_dir/backup-smoke.tar" > "$gate/first.log" 2>&1 &
     first=$!
-    trap 'touch "$gate/resume"; wait "$first" || true' 0
-    for count in $(seq 1 300); do
-        [ ! -f "$gate/paused" ] || break
-        sleep 0.1
-    done
-    test -f "$gate/paused"
-    test -z "$(./scripts/compose.sh ps -q --status running app)"
-    if ./scripts/backup.sh "$smoke_dir/overlapping.tar" > "$gate/second.log" 2>&1; then
-        echo '第一份备份未完成时应拒绝第二份。' >&2
-        exit 1
-    fi
-    grep -q '已有备份正在进行' "$gate/second.log"
-    test ! -e "$smoke_dir/overlapping.tar"
-    test -z "$(./scripts/compose.sh ps -q --status running app)"
+    trap 'touch "$gate/resume" "$gate/resume-start"; wait "$first" || true' 0
+    wait_for_gate() {
+        for count in $(seq 1 300); do
+            [ ! -f "$gate/$1" ] || return 0
+            sleep 0.1
+        done
+        return 1
+    }
+    assert_competing_backup_rejected() (
+        test -z "$(./scripts/compose.sh ps -q --status running app)"
+        cd "$gate/second-install/docket-cut"
+        unset DOCKET_DATA_DIR
+        if ./scripts/backup.sh "$smoke_dir/overlapping.tar" > "$gate/second.log" 2>&1; then
+            echo '同一个数据目录的第一份备份未完成时应拒绝第二份。' >&2
+            exit 1
+        fi
+        grep -q '已有备份正在进行' "$gate/second.log"
+        test ! -e "$smoke_dir/overlapping.tar"
+        test -z "$(./scripts/compose.sh ps -q --status running app)"
+    )
+    wait_for_gate paused
+    assert_competing_backup_rejected
     touch "$gate/resume"
+    wait_for_gate restarting
+    test -f "$smoke_dir/backup-smoke.tar"
+    assert_competing_backup_rejected
+    touch "$gate/resume-start"
     wait "$first"
     trap - 0
     cat "$gate/first.log"
-    echo '重叠的备份被拒绝，第一份归档结束后应用才重启。'
+    echo '两份安装目录共享数据时，归档及重启期间的重叠备份均被拒绝。'
 )
 backup_with_overlap_check
 wait_app
@@ -183,3 +204,21 @@ restored_tracks=$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "
 printf '%s\n' "$restored_tracks" | grep -qx video
 printf '%s\n' "$restored_tracks" | grep -qx audio
 echo '成片与恢复后的文件均确认包含视频和音频，项目和登录配置已恢复。'
+
+docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
+    --volume "$DOCKET_DATA_DIR:/smoke-data" "$DOCKET_IMAGE" -ec '
+        chown 1001:1000 /smoke-data/export
+        chmod 0775 /smoke-data/export
+        test "$(stat -c "%u:%g %a" /smoke-data/export)" = "1001:1000 775"
+    '
+curl -fsS -b "$smoke_dir/session" -H 'Range: bytes=0-31' "$base/files/export/1.mp4" -o /dev/null
+curl -fsS -b "$smoke_dir/session" -X DELETE -H 'Content-Type: application/json' \
+    -d '{"confirm":true,"file":"/files/export/1.mp4"}' "$base/api/exports/1" -o "$smoke_dir/deleted-export.json"
+node -e '
+    const assert = require("node:assert/strict");
+    const { results } = require(process.argv[1]);
+    assert.equal(results[0].outcome, "deleted", JSON.stringify(results));
+' "$smoke_dir/deleted-export.json"
+docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
+    --volume "$DOCKET_DATA_DIR:/smoke-data:ro" "$DOCKET_IMAGE" -ec 'test ! -e /smoke-data/export/1.mp4'
+echo '另一账号拥有的同组可写 0775 目录通过成片播放和确认删除。'
