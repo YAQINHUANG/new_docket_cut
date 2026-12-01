@@ -2398,12 +2398,26 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 		ctx = context.Background()
 	}
 	if task != nil {
+		waitStart := time.Now()
+		var remaining time.Duration
+		if timer := task.processingTimer; timer != nil {
+			remaining = task.processingStarted.Add(minImportProcessingTime).Sub(waitStart)
+			if !timer.Stop() || remaining <= 0 {
+				task.cancelFunc(context.DeadlineExceeded)
+				return false
+			}
+		}
 		if err := s.importArtifactMu.LockContext(ctx); err != nil {
 			return false
 		}
 		defer s.importArtifactMu.Unlock()
 		if ctx.Err() != nil {
 			return false
+		}
+		// 转码锁仍属于排队。前面的快照等实际处理已用掉的时间保留在预算内。
+		if timer := task.processingTimer; timer != nil {
+			task.processingStarted = task.processingStarted.Add(time.Since(waitStart))
+			timer.Reset(remaining)
 		}
 		stage, err := createImportTaskStaging(s.d.DataDir, task.artifactRoot)
 		if err != nil {

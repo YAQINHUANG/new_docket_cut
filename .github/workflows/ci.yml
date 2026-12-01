@@ -31,7 +31,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - run: go test -tags test ./internal/api ./internal/media -run '^(TestRC1LongMedia|TestRC1ReverseExport1080p|TestReverseExportPreservesEveryFrameAcrossChunks)$' -count=1 -timeout 480s -v
+      - run: go test -tags test ./internal/api ./internal/media -run '^(TestRC1LongMedia|TestRC1ReverseExport1080p|TestReverseExportPreservesEveryFrameAcrossChunks|TestProxyVariantFaststartRealFFmpeg)$' -count=1 -timeout 480s -v
 
   web:
     runs-on: ubuntu-24.04

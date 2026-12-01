@@ -41,17 +41,16 @@ func TestProxyVariantFaststartRealFFmpeg(t *testing.T) {
 		t.Run(strconv.Itoa(height), func(t *testing.T) {
 			out := filepath.Join(dir, fmt.Sprintf("proxy_%d.mp4", height))
 			args := ProxyVariantArgs(source, out, height, 30, false, SoftwareEncoder)
-			// 测试环境没有 QSV；仅替换编码器，其他参数保持生产路径原样。
+			// 无显卡环境走生产的软件编码路径。
 			foundCodec := false
 			for i := 0; i+1 < len(args); i++ {
-				if args[i] == "-c:v" && args[i+1] == "h264_qsv" {
-					args[i+1] = "libx264"
+				if args[i] == "-c:v" && args[i+1] == SoftwareEncoder {
 					foundCodec = true
 					break
 				}
 			}
 			if !foundCodec {
-				t.Fatalf("未找到预期的 QSV 视频编码参数: %v", args)
+				t.Fatalf("未找到预期的软件视频编码参数: %v", args)
 			}
 			if err := Run(ctx, "ffmpeg", args); err != nil {
 				t.Fatalf("生成 %dp 代理失败: %v", height, err)

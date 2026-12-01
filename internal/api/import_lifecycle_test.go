@@ -71,6 +71,58 @@ func TestImportCanWaitInQueueBeyondThirtyMinutes(t *testing.T) {
 	})
 }
 
+func TestImportCanWaitForArtifactGateBeyondThirtyMinutes(t *testing.T) {
+	data := canonicalTransferTempDir(t)
+	st, err := store.Open(filepath.Join(data, "queue.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	project, err := st.CreateProject("等待转码锁的第二段素材")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := st.CreateSource(project.ID, "queued.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		finished := make(chan struct{})
+		var probed bool
+		s := &server{d: Deps{Store: st, DataDir: data,
+			ScheduleImportFn: func(_ int64, run func()) error {
+				go func() { defer close(finished); run() }()
+				return nil
+			},
+			ProbeFn: func(ctx context.Context, _, _ string) (media.Meta, error) {
+				probed = ctx.Err() == nil
+				return media.Meta{}, errors.New("探测已执行，结束测试任务")
+			},
+		}}
+		if err := s.importArtifactMu.LockContext(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.scheduleSourceImport(src, nil, func(task *importTask) {
+			s.processImportWithContentHashTask(task, src, src.Path, "", "", project.ID, nil)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		time.Sleep(31 * time.Minute)
+		synctest.Wait()
+		select {
+		case <-finished:
+			t.Error("等待另一段素材转码的时间不能耗尽处理时限")
+		default:
+		}
+		s.importArtifactMu.Unlock()
+		<-finished
+		if !probed {
+			t.Error("取得转码锁后，第二段素材应执行媒体探测")
+		}
+	})
+}
+
 func TestImportBuilds480pFrom720pProxy(t *testing.T) {
 	realFFmpeg, err := exec.LookPath("ffmpeg")
 	if err != nil {
