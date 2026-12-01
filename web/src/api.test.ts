@@ -1164,6 +1164,23 @@ describe("fetchWithTimeout (切片89a)", () => {
     }));
   });
 
+  it("重链能收到 30 秒锁等待后的繁忙提示", async () => {
+    vi.useFakeTimers();
+    AbortSignal.timeout = (ms: number) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), ms);
+      return controller.signal;
+    };
+    const message = "数据目录繁忙，请稍后重试";
+    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => new Promise((resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      setTimeout(() => resolve(new Response(JSON.stringify({ error: message, code: "staging_busy" }), { status: 409 })), 30_001);
+    })));
+    const assertion = expect(relinkSource(1, 5, "/media/new.mp4")).rejects.toMatchObject({ status: 409, message, code: "staging_busy" });
+    await vi.advanceTimersByTimeAsync(30_001);
+    await assertion;
+  });
+
   it("fetchWithTimeout 正常响应不受影响", async () => {
     const fetchMock = vi.fn().mockResolvedValue(resMock({ ok: true }));
     vi.stubGlobal("fetch", fetchMock);

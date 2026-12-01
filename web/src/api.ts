@@ -1079,7 +1079,7 @@ export const closeProject = (pid: number) =>
 export const relinkSource = (pid: number, sid: number, newPath: string) =>
   post(apiUrl(`/api/projects/${pid}/sources/${sid}/relink`), {
     new_path: newPath,
-  }).then(j<{ ok: boolean }>);
+  }, 65_000).then(j<{ ok: boolean }>);
 
 export type HealthStatus = {
   ok: boolean;

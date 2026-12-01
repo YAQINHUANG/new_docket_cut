@@ -94,7 +94,7 @@ func (s *server) reversePreview(c *gin.Context) {
 	releaseLock, err := acquireStagingProcessLock(ctx, s.d.DataDir)
 	if err != nil {
 		if errors.Is(err, errStagingBusy) {
-			c.JSON(http.StatusConflict, gin.H{"error": stagingBusyMessage})
+			c.JSON(http.StatusConflict, gin.H{"error": stagingBusyMessage, "code": stagingBusyCode})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("reverse preview staging", err)})

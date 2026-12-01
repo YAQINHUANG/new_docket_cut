@@ -16,7 +16,7 @@ import { listSources, listClips, importSource, appendClip, pasteClip,
   generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems, getAIPlanStatus, getAIPlanLightweightStatus,
   getAISuggestion, acceptAISuggestion, rejectAISuggestion,
   cutClip, pasteClipCrossProject, listProjects,
-  openProject, closeProject, relinkSource, type OpenProjectResult, withEditEpoch, apiUrl, requestDeadline } from "./api";
+  openProject, closeProject, relinkSource, type OpenProjectResult, withEditEpoch, apiUrl, requestDeadline, ApiError } from "./api";
 import { OfflineBanner } from "./OfflineBanner";
 import { StatusToasts } from "./StatusToasts";
 import { health, getStorage } from "./api";
@@ -609,7 +609,10 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
       setLastAction("已重链源");
       refresh();
     } catch (e) {
-      setLastError(formatError("重链失败", "源重链失败。建议：检查路径是否正确，或稍后重试。", e));
+      const message = e instanceof ApiError && e.code === "staging_busy"
+        ? "数据目录繁忙，请稍后重试"
+        : "源重链失败。建议：检查路径是否正确，或稍后重试。";
+      setLastError(formatError("重链失败", message, e));
     }
     clearLastActionSoon(); clearErrorSoon();
   }, [online, clearLastActionSoon, clearErrorSoon, projectId, refresh]);

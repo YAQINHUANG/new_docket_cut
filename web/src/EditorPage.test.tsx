@@ -1,7 +1,7 @@
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { memo, useState } from "react";
-import { apiUrl, undo as apiUndo, redo as apiRedo } from "./api";
+import { ApiError, apiUrl, undo as apiUndo, redo as apiRedo } from "./api";
 import { isWeakNasLink, setPreviewQuality } from "./useLowBandwidth";
 import type { Clip, HistoryIntent, HistoryState } from "./api";
 
@@ -2745,6 +2745,16 @@ describe("EditorPage 会话冲突 (F-06)", () => {
 // ============================================================================
 describe("EditorPage 源重链 (F-07)", () => {
   beforeEach(() => { resetMocks(); });
+
+  it("数据目录繁忙时告诉用户稍后重试重链", async () => {
+    mockListSources.mockResolvedValue([{ id: 5, status: "missing", path: "/media/missing.mp4" }]);
+    mockRelinkSource.mockRejectedValueOnce(new ApiError(409, "数据目录繁忙，请稍后重试", "staging_busy"));
+    render(<EditorPage projectId={1} onBack={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "重链" }));
+    fireEvent.change(screen.getByPlaceholderText("输入新路径"), { target: { value: "/media/new.mp4" } });
+    fireEvent.click(screen.getByRole("button", { name: "确认" }));
+    expect(await screen.findByText(/数据目录繁忙，请稍后重试/)).toBeVisible();
+  });
 
   it("F-07: handleRelink 调用 relinkSource API 并刷新", async () => {
     mockListClips.mockReset();

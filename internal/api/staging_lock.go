@@ -15,6 +15,7 @@ const stagingLockFileName = ".staging.lock"
 
 const stagingProcessLockWaitTimeout = 30 * time.Second
 const stagingBusyMessage = "数据目录繁忙，请稍后重试"
+const stagingBusyCode = "staging_busy"
 
 var errStagingBusy = errors.New("staging lock wait expired")
 

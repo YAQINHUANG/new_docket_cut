@@ -5121,7 +5121,7 @@ func (s *server) relinkHandler(c *gin.Context) {
 	inputPath, hash, contentHash, cleanup, prepErr := s.snapshotImportInputFromHandle(input)
 	if prepErr != nil {
 		if errors.Is(prepErr, errStagingBusy) {
-			c.JSON(http.StatusConflict, gin.H{"error": stagingBusyMessage})
+			c.JSON(http.StatusConflict, gin.H{"error": stagingBusyMessage, "code": stagingBusyCode})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("relink input", prepErr)})

@@ -214,7 +214,8 @@ func TestRelinkReportsBusyWithStagingLockHeld(t *testing.T) {
 		req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, req)
-		if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "繁忙，请稍后重试") {
+		if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "繁忙，请稍后重试") ||
+			!strings.Contains(response.Body.String(), `"code":"staging_busy"`) {
 			t.Errorf("relink should report a retryable busy status: %d %s", response.Code, response.Body)
 		}
 	})
@@ -255,7 +256,8 @@ func TestReversePreviewReportsBusyWithStagingLockHeld(t *testing.T) {
 		req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, req)
-		if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "繁忙，请稍后重试") {
+		if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "繁忙，请稍后重试") ||
+			!strings.Contains(response.Body.String(), `"code":"staging_busy"`) {
 			t.Errorf("reverse preview should report a retryable busy status: %d %s", response.Code, response.Body)
 		}
 	})
