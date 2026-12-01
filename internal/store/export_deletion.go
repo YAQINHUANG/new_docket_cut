@@ -77,7 +77,8 @@ func (s *Store) FinishExportDeletion(result ExportDeletion) error {
 		return err
 	}
 	defer tx.Rollback()
-	row, err := tx.Exec(`DELETE FROM exports WHERE id=? AND project_id=? AND file=? AND status='done'`,
+	row, err := tx.Exec(`DELETE FROM exports WHERE id=? AND project_id=? AND file=?
+		AND (status='done' OR (file='' AND status IN ('failed','cancelled')))`,
 		result.ExportID, result.ProjectID, result.File)
 	if changed, err := rowChanged(row, err); err != nil {
 		return err

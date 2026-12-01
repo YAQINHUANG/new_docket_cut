@@ -37,6 +37,8 @@ const EXPORT_ERROR_SHORT: Record<string, string> = {
   probe: "源损坏",
   panic: "异常崩溃",
   interrupted: "异常中断",
+  registration_pending: "成片待登记",
+  proxy_consent_required: "待确认使用代理",
   unknown: "未知错误",
 };
 
@@ -162,7 +164,7 @@ function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackTo
       {!readOnly && confirmation && (
         <section role="dialog" aria-label="确认永久删除成片">
           <p>确认清理以下成片。实际永久删除的文件及其记录不可撤销。</p>
-          <ul>{confirmation.records.map((record) => <li key={record.id}>#{record.id} {exportDisplayName(record) || "无成片文件"}</li>)}</ul>
+          <ul>{confirmation.records.map((record) => <li key={record.id}>#{record.id} {exportDisplayName(record) || (record.unregistered_file ? "未登记的成片文件" : "无成片文件")}</li>)}</ul>
           <button type="button" onClick={() => void confirmDeletion()}>确认永久删除</button>
           <button type="button" onClick={() => setConfirmation(null)}>取消</button>
         </section>
@@ -200,6 +202,7 @@ function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackTo
           <div style={{ fontSize: 12, color: "var(--color-text-muted)", display: "flex", flexWrap: "wrap", gap: 8, marginTop: 2, alignItems: "center" }}>
             <span>#{e.id}</span>
             {displayName && <span style={{ overflowWrap: "anywhere" }}>{displayName}</span>}
+            {e.unregistered_file && <span>文件已保留，可在这里清理。</span>}
             <span data-testid={`export-status-${e.id}`}>{statusLabel}</span>
             {showPct && <span data-testid={`export-progress-${e.id}`}>{Math.round((e.progress ?? 0) * 100)}%</span>}
             {errShort && <span data-testid={`export-errcode-${e.id}`} style={{ color: "var(--color-error)" }}>{errShort}</span>}

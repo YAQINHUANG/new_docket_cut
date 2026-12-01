@@ -153,6 +153,7 @@ type server struct {
 	projectAccess sync.Map // project ID → *sync.RWMutex
 	// Serialize explicit export-file changes, including rename.
 	exportFileMu            sync.Mutex
+	pendingExportResults    map[int64]exportFinalization              // guarded by exportFileMu
 	removeExportForDeletion func(*os.Root, string, os.FileInfo) error // fixture override
 
 	d       Deps
@@ -2750,6 +2751,7 @@ const (
 	ExportErrProbe        = "probe"       // ffprobe 失败（源文件损坏）
 	ExportErrPanic        = "panic"       // panic recovered
 	ExportErrInterrupted  = "interrupted" // 进程崩溃/异常中断（RecoverStaleStatus 恢复用）
+	ExportErrRegistration = "registration_pending"
 	ExportErrProxyConsent = "proxy_consent_required"
 	ExportErrUnknown      = "unknown" // 其他未分类错误
 )
@@ -3356,7 +3358,7 @@ func (s *server) export(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("generate sendcmd files", err)})
 		return
 	}
-	output, err := s.reserveExportOutput(rec.ID)
+	output, err := s.reserveExportOutput(rec.ID, pid)
 	if err != nil {
 		_ = os.RemoveAll(cmdDir)
 		const conflict = "这个位置已有成片，请重新导出。已有文件已保留。"
@@ -3549,7 +3551,7 @@ func (s *server) export(c *gin.Context) {
 			keepOutput = true
 			if err := s.completeExport(output, thisExportID, receipt); err != nil {
 				log.Printf("export %d: completion receipt could not be written (%T)", thisExportID, err)
-				finish("failed", ExportErrIO, "成片已保存在数据盘，登记记录未能写入。", 0)
+				finish("failed", ExportErrRegistration, exportCompletionFailure, 0)
 			}
 		}
 		// v5.10.1: 移除导出后自动触发清理（回归 P-06 "系统不自动删除任何文件"）
@@ -3768,16 +3770,22 @@ func (s *server) listExportsHandler(c *gin.Context) {
 	root, err := openExportRoot(s.d.DataDir)
 	if err == nil {
 		defer root.Close()
-		for i := range list {
-			if exportMayNeedRegistration(&list[i]) {
-				if completed := s.replayCompletedExport(root, list[i].ID, pid); completed != nil {
-					list[i] = *completed
-				}
+	}
+	for i := range list {
+		if exportMayNeedRegistration(&list[i]) {
+			if finalized := s.reconcileExportResult(root, pid, list[i].ID); finalized != nil {
+				list[i] = *finalized
 			}
 		}
 	}
+	type exportListing struct {
+		store.Export
+		UnregisteredFile bool `json:"unregistered_file,omitempty"`
+	}
+	items := make([]exportListing, len(list))
 	for i := range list {
 		list[i].LastError = sanitizeClientError(list[i].LastError)
+		items[i] = exportListing{Export: list[i], UnregisteredFile: root != nil && hasUnregisteredExportOutput(root, &list[i])}
 	}
 	deletions, err := s.d.Store.ListExportDeletions(pid)
 	if err != nil {
@@ -3785,7 +3793,7 @@ func (s *server) listExportsHandler(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, gin.H{"exports": list, "deletions": deletions})
+	c.JSON(http.StatusOK, gin.H{"exports": items, "deletions": deletions})
 }
 
 // exportBelongsToUser 校验 export 是否属于当前用户的某个项目。
@@ -3870,7 +3878,7 @@ func (s *server) exportStatus(c *gin.Context) {
 			return
 		}
 		if exportMayNeedRegistration(last) {
-			if completed := s.retryCompletedExport(pid, last.ID); completed != nil {
+			if completed := s.retryExportResult(pid, last.ID); completed != nil {
 				last = completed
 			}
 		}
@@ -3878,8 +3886,8 @@ func (s *server) exportStatus(c *gin.Context) {
 		c.JSON(http.StatusOK, expStateFromExport(last))
 		return
 	}
-	if snapshot.Status == "running" {
-		if completed := s.retryCompletedExport(pid, snapshot.ExportID); completed != nil {
+	if exportMayNeedRegistration(&store.Export{File: snapshot.File, Status: snapshot.Status, ErrorCode: snapshot.ErrorCode}) {
+		if completed := s.retryExportResult(pid, snapshot.ExportID); completed != nil {
 			result := expStateFromExport(completed)
 			snapshot = &result
 		}
@@ -3935,6 +3943,8 @@ func friendlyExportErrMsg(code, lastError string) string {
 		return "导出过程异常崩溃"
 	case ExportErrInterrupted:
 		return "程序异常中断，请重新导出"
+	case ExportErrRegistration:
+		return exportCompletionFailure
 	case ExportErrProxyConsent:
 		return exportProxyConsentMessage
 	case ExportErrUnknown, "":
@@ -3965,76 +3975,103 @@ func (s *server) activateExport(pid, eid int64, cancelCh chan struct{}) (previou
 	return previous, true
 }
 
-// finalizeExportState v5.15 P-07: 统一终态更新入口（done/failed/cancelled 三态共用）。
-// 同时更新内存 expState 与 DB exports 记录（含 error_code/last_error/finished_at/progress）。
-//
-// ExportID guard 防覆盖：若内存中 pid 对应的 expState.ExportID 已不等于 expectedExportID，
-// 说明新导出已启动并接管了 pid 的状态（auto-cancel 旧导出场景），此时旧 goroutine 不应覆盖。
-// 此时 DB 已由新导出的 CreateExport 创建新记录，旧 goroutine 仅需更新自己负责的旧记录（保留终态供历史查询）。
-func (s *server) finalizeExportState(pid, expectedExportID int64, file, status, errorCode, errMsg string, progress float64) bool {
-	return s.finalizeExportStateWithPolicy(pid, expectedExportID, file, status, errorCode, errMsg, progress,
-		func(cur *expState) bool {
-			return cur == nil || cur.ExportID == 0 || cur.ExportID == expectedExportID
-		})
+type exportFinalization struct {
+	state       expState
+	finishedAt  string
+	synchronous bool
 }
 
-// finalizeSynchronousExportFailure 记录导出准备阶段的同步失败。
-//
-// 该失败发生在新导出接管 s.exports[pid] 之前，不能直接复用后台 goroutine 的
-// ExportID guard：旧终态会遮蔽刚创建的新失败记录。新失败只替换更旧的非 running
-// 状态；仍在运行的导出以及更大的 ExportID 都必须保留，避免破坏并发导出状态。
-func (s *server) finalizeSynchronousExportFailure(pid, expectedExportID int64, file, status, errorCode, errMsg string, progress float64) {
-	s.finalizeExportStateWithPolicy(pid, expectedExportID, file, status, errorCode, errMsg, progress,
-		func(cur *expState) bool {
-			if cur == nil || cur.ExportID == expectedExportID {
-				return true
-			}
-			if cur.Status == "running" {
-				return false
-			}
-			return cur.ExportID == 0 || cur.ExportID < expectedExportID
-		})
+func (s *server) finalizeExportState(pid, id int64, file, status, errorCode, message string, progress float64) bool {
+	return s.finalizeExport(pid, id, file, status, errorCode, message, progress, false)
 }
 
-func (s *server) finalizeExportStateWithPolicy(pid, expectedExportID int64, file, status, errorCode, errMsg string, progress float64, shouldReplace func(*expState) bool) bool {
-	clientErr := sanitizeClientError(errMsg)
-	// DB 终态更新（error_code/last_error/finished_at/progress）；last_error 截断防膨胀
-	finishedAt := time.Now().Format(time.RFC3339)
-	lastErr := truncateErr(clientErr, maxExportLastErrorLen)
-	if dbErr := s.d.Store.UpdateExportResult(expectedExportID, file, status, errorCode, lastErr, finishedAt, progress); dbErr != nil {
-		log.Printf("export %d: UpdateExportResult failed (%T)", expectedExportID, dbErr)
-		return false
+// 同步准备失败发生在新导出接管项目状态之前，不应盖掉仍在运行的旧任务。
+func (s *server) finalizeSynchronousExportFailure(pid, id int64, file, status, errorCode, message string, progress float64) {
+	s.finalizeExport(pid, id, file, status, errorCode, message, progress, true)
+}
+
+func (s *server) finalizeExport(pid, id int64, file, status, errorCode, message string, progress float64, synchronous bool) bool {
+	message = truncateErr(sanitizeClientError(message), maxExportLastErrorLen)
+	result := exportFinalization{
+		state: expState{
+			ProjectID: pid, ExportID: id, File: file, Status: status, Progress: progress,
+			ErrorCode: errorCode, ErrorMessage: friendlyExportErrMsg(errorCode, message), LastError: message,
+		},
+		finishedAt:  time.Now().UTC().Format(time.RFC3339),
+		synchronous: synchronous,
 	}
-	// 内存更新（带 ExportID guard）
+	s.exportFileMu.Lock()
+	defer s.exportFileMu.Unlock()
+	updated, err := s.persistExportResult(result)
+	if err != nil && (status == "cancelled" || status == "failed") {
+		if s.pendingExportResults == nil {
+			s.pendingExportResults = make(map[int64]exportFinalization)
+		}
+		s.pendingExportResults[id] = result
+	}
+	return updated
+}
+
+func (s *server) persistExportResult(result exportFinalization) (bool, error) {
+	state := result.state
+	updated, err := s.d.Store.FinishRunningExport(state.ProjectID, state.ExportID, state.File, state.Status,
+		state.ErrorCode, state.LastError, result.finishedAt, state.Progress)
+	if err != nil {
+		log.Printf("export %d: terminal database write deferred (%T)", state.ExportID, err)
+	}
+	if err != nil || !updated {
+		return false, err
+	}
 	s.mu.Lock()
-	cur := s.exports[pid]
-	if !shouldReplace(cur) {
-		curID := int64(0)
-		if cur != nil {
-			curID = cur.ExportID
+	defer s.mu.Unlock()
+	current := s.exports[state.ProjectID]
+	if current == nil || current.ExportID == state.ExportID ||
+		(!result.synchronous && current.ExportID == 0) ||
+		(result.synchronous && current.Status != "running" && current.ExportID < state.ExportID) {
+		if current != nil && current.ExportID == state.ExportID {
+			state.RetryCount = current.RetryCount
 		}
-		s.mu.Unlock()
-		log.Printf("export %d: export state guard rejected memory update (cur export_id=%d)",
-			expectedExportID, curID)
-	} else {
-		// ErrorMessage 使用友好文案；LastError 只保留脱敏后的技术详情。
-		retryCount := 0
-		if cur != nil && cur.ExportID == expectedExportID {
-			retryCount = cur.RetryCount
-		}
-		s.exports[pid] = &expState{
-			Status:       status,
-			File:         file,
-			Progress:     progress,
-			ExportID:     expectedExportID,
-			RetryCount:   retryCount,
-			ErrorCode:    errorCode,
-			ErrorMessage: friendlyExportErrMsg(errorCode, clientErr),
-			LastError:    clientErr,
-		}
-		s.mu.Unlock()
+		s.exports[state.ProjectID] = &state
 	}
-	return true
+	return true, nil
+}
+
+func (s *server) retryExportResult(projectID, id int64) *store.Export {
+	s.exportFileMu.Lock()
+	defer s.exportFileMu.Unlock()
+	root, err := openExportRoot(s.d.DataDir)
+	if err == nil {
+		defer root.Close()
+	}
+	return s.reconcileExportResult(root, projectID, id)
+}
+
+// 调用方持有 exportFileMu。成功成片优先于进程退出前尚未写入的错误。
+func (s *server) reconcileExportResult(root *os.Root, projectID, id int64) *store.Export {
+	if root != nil {
+		if completed := s.replayCompletedExport(root, id, projectID); completed != nil {
+			delete(s.pendingExportResults, id)
+			return completed
+		}
+	}
+	result, ok := s.pendingExportResults[id]
+	if !ok || result.state.ProjectID != projectID {
+		return nil
+	}
+	updated, err := s.persistExportResult(result)
+	if err != nil {
+		return nil
+	}
+	delete(s.pendingExportResults, id)
+	row, err := s.d.Store.GetExport(id)
+	if err != nil || row == nil || row.ProjectID != projectID {
+		return nil
+	}
+	if updated {
+		s.pubExportProgress(projectID, id, row.Status, row.Progress, "", row.RetryCount,
+			row.ErrorCode, friendlyExportErrMsg(row.ErrorCode, row.LastError))
+	}
+	return row
 }
 
 // exportTaskProgress 只读取请求任务自己的进度，旧任务可用已持久化的值收尾。
@@ -4276,7 +4313,7 @@ func openExportRoot(dataDir string) (*os.Root, error) {
 }
 
 // reserveExportOutput prevents an old numeric filename from being reused by a new export.
-func (s *server) reserveExportOutput(id int64) (*reservedExportOutput, error) {
+func (s *server) reserveExportOutput(id, projectID int64) (*reservedExportOutput, error) {
 	playback := exportPlaybackURL(id)
 	if exists, err := s.d.Store.ExportFileReferencedExcept(playback, id); err != nil {
 		return nil, err
@@ -4287,12 +4324,14 @@ func (s *server) reserveExportOutput(id int64) (*reservedExportOutput, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := parent.Lstat(exportCompletionName(id)); !errors.Is(err, os.ErrNotExist) {
-		parent.Close()
-		if err == nil {
-			err = os.ErrExist
+	for _, name := range []string{exportCompletionName(id), exportCompletionPendingName(id)} {
+		if _, err := parent.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+			parent.Close()
+			if err == nil {
+				err = os.ErrExist
+			}
+			return nil, err
 		}
-		return nil, err
 	}
 	name := filepath.Base(playback)
 	file, err := parent.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
@@ -4306,6 +4345,7 @@ func (s *server) reserveExportOutput(id int64) (*reservedExportOutput, error) {
 		parent.Close()
 		return nil, err
 	}
+	recordStagingOwnerAt(parent, name, exportOutputKind(projectID), name, reserved)
 	return &reservedExportOutput{parent: parent, file: file, name: name, info: reserved}, nil
 }
 
@@ -6073,13 +6113,23 @@ func (s *server) cleanupFilePolicy(category, absPath string) (bool, cleanup.Disp
 	switch category {
 	case diskstat.CategoryExport:
 		name := filepath.Base(absPath)
-		if strings.HasPrefix(name, exportCompletionPrefix) {
+		if strings.HasPrefix(name, exportCompletionPrefix) || strings.HasPrefix(name, exportCompletionPendingPrefix) {
 			return false, cleanup.Pending, nil
 		}
 		if id, err := strconv.ParseInt(strings.TrimSuffix(name, ".mp4"), 10, 64); err == nil && id > 0 && name == filepath.Base(exportPlaybackURL(id)) {
-			_, err := os.Lstat(filepath.Join(filepath.Dir(absPath), exportCompletionName(id)))
-			if !errors.Is(err, os.ErrNotExist) {
-				return false, cleanup.Pending, err
+			for _, marker := range []string{exportCompletionName(id), exportCompletionPendingName(id)} {
+				_, err := os.Lstat(filepath.Join(filepath.Dir(absPath), marker))
+				if !errors.Is(err, os.ErrNotExist) {
+					return false, cleanup.Pending, err
+				}
+			}
+			row, err := s.d.Store.GetExport(id)
+			if err != nil {
+				return false, cleanup.Protected, err
+			}
+			if row != nil && row.File == "" {
+				// 没有登记的输出由对应导出记录进行确认清理。
+				return false, cleanup.Protected, nil
 			}
 		}
 		referenced, err := s.d.Store.ExportFileReferencedExcept("/files/export/"+name, 0)

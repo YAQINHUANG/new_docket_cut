@@ -464,6 +464,7 @@ export type ExportRecord = {
   project_id: number;
   file: string;
   display_name?: string;
+  unregistered_file?: boolean;
   params: string;
   created_at: string;
   status: string;

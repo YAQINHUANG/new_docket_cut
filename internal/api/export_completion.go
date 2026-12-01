@@ -17,7 +17,13 @@ import (
 	"videoeditor/internal/store"
 )
 
-const exportCompletionPrefix = ".completed-"
+const (
+	exportCompletionPrefix        = ".completed-"
+	exportCompletionPendingPrefix = ".completing-"
+	exportCompletionFailure       = "成片尚未登记。可在「已导出」中查看或清理保留的文件。"
+)
+
+var errUnprovedExportCompletion = errors.New("invalid export completion receipt")
 
 type exportCompletion struct {
 	ProjectID   int64  `json:"project_id"`
@@ -34,6 +40,14 @@ type reservedExportOutput struct {
 
 func exportCompletionName(id int64) string {
 	return fmt.Sprintf("%s%d.json", exportCompletionPrefix, id)
+}
+
+func exportCompletionPendingName(id int64) string {
+	return fmt.Sprintf("%s%d.json", exportCompletionPendingPrefix, id)
+}
+
+func exportOutputKind(projectID int64) string {
+	return fmt.Sprintf("export-output/%d", projectID)
 }
 
 func (out *reservedExportOutput) release(keep bool) {
@@ -65,7 +79,7 @@ func (out *reservedExportOutput) completion(projectID int64) (exportCompletion, 
 
 // 仅在编码成功且成片已同步后留下可重放的凭据。重启不能用一个已有 MP4 推断任务成功。
 func saveExportCompletion(root *os.Root, id int64, receipt exportCompletion) error {
-	name := exportCompletionName(id)
+	name := exportCompletionPendingName(id)
 	file, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
@@ -77,7 +91,22 @@ func saveExportCompletion(root *os.Root, id int64, receipt exportCompletion) err
 	if err := errors.Join(err, file.Close()); err != nil {
 		return err
 	}
-	return syncTransferDir(root, ".")
+	if err := syncTransferDir(root, "."); err != nil {
+		return err
+	}
+	return publishExportCompletion(root, id)
+}
+
+func publishExportCompletion(root *os.Root, id int64) error {
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err := moveImportArtifactAt(dir, exportCompletionPendingName(id), dir, exportCompletionName(id), false); err != nil {
+		return err
+	}
+	return flushTransferDirectory(dir)
 }
 
 func openExportRegularFile(root *os.Root, name string) (*os.File, fs.FileInfo, error) {
@@ -99,44 +128,57 @@ func openExportRegularFile(root *os.Root, name string) (*os.File, fs.FileInfo, e
 	return file, info, nil
 }
 
-func registerExportCompletion(st *store.Store, root *os.Root, id, projectID int64) (*store.Export, bool, error) {
+func readExportCompletion(root *os.Root, id int64) (exportCompletion, string, fs.FileInfo, error) {
 	name := exportCompletionName(id)
 	marker, markerInfo, err := openExportRegularFile(root, name)
+	if errors.Is(err, os.ErrNotExist) {
+		name = exportCompletionPendingName(id)
+		marker, markerInfo, err = openExportRegularFile(root, name)
+	}
+	if err != nil {
+		return exportCompletion{}, name, nil, err
+	}
+	raw, err := io.ReadAll(io.LimitReader(marker, 4096))
+	marker.Close()
+	if err != nil {
+		return exportCompletion{}, name, markerInfo, err
+	}
+	var receipt exportCompletion
+	if err := json.Unmarshal(raw, &receipt); err != nil || receipt.ProjectID <= 0 || len(receipt.Fingerprint) != 64 {
+		return exportCompletion{}, name, markerInfo, errUnprovedExportCompletion
+	}
+	if _, err := time.Parse(time.RFC3339, receipt.FinishedAt); err != nil {
+		return exportCompletion{}, name, markerInfo, errUnprovedExportCompletion
+	}
+	return receipt, name, markerInfo, nil
+}
+
+func removeExportCompletion(root *os.Root, name string, info fs.FileInfo) {
+	if actual, err := root.Lstat(name); err == nil && os.SameFile(info, actual) {
+		if err := root.Remove(name); err != nil {
+			log.Printf("export: unable to clear completion receipt (%T)", err)
+		}
+	}
+}
+
+func registerExportCompletion(st *store.Store, root *os.Root, id, projectID int64) (*store.Export, bool, error) {
+	receipt, name, markerInfo, err := readExportCompletion(root, id)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
 	}
 	if err != nil {
 		return nil, false, err
 	}
-	raw, err := io.ReadAll(io.LimitReader(marker, 4096))
-	marker.Close()
-	if err != nil {
-		return nil, false, err
-	}
-	var receipt exportCompletion
-	if err := json.Unmarshal(raw, &receipt); err != nil || receipt.ProjectID <= 0 || len(receipt.Fingerprint) != 64 {
-		return nil, false, errors.New("invalid export completion receipt")
-	}
 	if projectID != 0 && receipt.ProjectID != projectID {
 		return nil, false, errCleanupIdentity
-	}
-	if _, err := time.Parse(time.RFC3339, receipt.FinishedAt); err != nil {
-		return nil, false, errors.New("invalid export completion time")
 	}
 	row, err := st.GetExport(id)
 	if err != nil || row == nil || row.ProjectID != receipt.ProjectID {
 		return nil, false, err
 	}
-	forget := func() {
-		if actual, err := root.Lstat(name); err == nil && os.SameFile(markerInfo, actual) {
-			if err := root.Remove(name); err != nil {
-				log.Printf("export %d: unable to clear completion receipt (%T)", id, err)
-			}
-		}
-	}
 	url := exportPlaybackURL(id)
 	if row.Status == "done" && row.File == url {
-		forget()
+		removeExportCompletion(root, name, markerInfo)
 		return row, false, nil
 	}
 	if !exportMayNeedRegistration(row) {
@@ -150,18 +192,34 @@ func registerExportCompletion(st *store.Store, root *os.Root, id, projectID int6
 	if hash, err := media.QuickHashFile(output); err != nil || info.Size() == 0 || hash != receipt.Fingerprint {
 		return nil, false, errors.Join(errCleanupIdentity, err)
 	}
+	if name == exportCompletionPendingName(id) {
+		if err := publishExportCompletion(root, id); err != nil {
+			return nil, false, err
+		}
+		name = exportCompletionName(id)
+	}
 	updated, err := st.RegisterCompletedExport(id, receipt.ProjectID, url, receipt.FinishedAt)
 	if err != nil || !updated {
 		return nil, false, err
 	}
 	row.File, row.Status, row.Progress, row.FinishedAt = url, "done", 1, receipt.FinishedAt
 	row.ErrorCode, row.LastError = "", ""
-	forget()
+	removeExportCompletion(root, name, markerInfo)
 	return row, true, nil
 }
 
 func exportMayNeedRegistration(row *store.Export) bool {
-	return row.File == "" && (row.Status == "running" || (row.Status == "failed" && row.ErrorCode == ExportErrInterrupted))
+	return row.File == "" && (row.Status == "running" ||
+		(row.Status == "failed" && (row.ErrorCode == ExportErrInterrupted || row.ErrorCode == ExportErrRegistration)))
+}
+
+func hasUnregisteredExportOutput(root *os.Root, row *store.Export) bool {
+	if row.File != "" || (row.Status != "failed" && row.Status != "cancelled") {
+		return false
+	}
+	name := filepath.Base(exportPlaybackURL(row.ID))
+	info, err := root.Lstat(name)
+	return err == nil && info.Mode().IsRegular() && hasStagingOwner(root, name, exportOutputKind(row.ProjectID), info)
 }
 
 // RecoverCompletedExports 必须先于将运行中任务标记为中断的启动恢复执行。
@@ -180,15 +238,21 @@ func RecoverCompletedExports(st *store.Store, dataDir string) (int, error) {
 	}
 	var count int
 	var failed error
+	seen := make(map[int64]bool)
 	for _, entry := range entries {
 		number, ok := strings.CutPrefix(entry.Name(), exportCompletionPrefix)
 		if !ok {
-			continue
+			number, ok = strings.CutPrefix(entry.Name(), exportCompletionPendingPrefix)
+			if !ok {
+				continue
+			}
 		}
 		id, err := strconv.ParseInt(strings.TrimSuffix(number, ".json"), 10, 64)
-		if err != nil || id <= 0 || entry.Name() != exportCompletionName(id) {
+		if err != nil || id <= 0 || seen[id] ||
+			(entry.Name() != exportCompletionName(id) && entry.Name() != exportCompletionPendingName(id)) {
 			continue
 		}
+		seen[id] = true
 		_, updated, err := registerExportCompletion(st, root, id, 0)
 		if err != nil {
 			failed = errors.Join(failed, fmt.Errorf("export %d: %w", id, err))
@@ -214,17 +278,6 @@ func (s *server) completeExport(output *reservedExportOutput, id int64, receipt 
 		s.mu.Unlock()
 	}
 	return nil
-}
-
-func (s *server) retryCompletedExport(projectID, id int64) *store.Export {
-	s.exportFileMu.Lock()
-	defer s.exportFileMu.Unlock()
-	root, err := openExportRoot(s.d.DataDir)
-	if err != nil {
-		return nil
-	}
-	defer root.Close()
-	return s.replayCompletedExport(root, id, projectID)
 }
 
 // replayCompletedExport 在 exportFileMu 内调用，使 HTTP 轮询和历史列表可以重试登记。

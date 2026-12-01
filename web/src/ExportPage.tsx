@@ -46,9 +46,14 @@ const EXPORT_ERROR_CODE_MSG: Record<string, string> = {
   probe: "源文件损坏或格式不支持",
   panic: "导出异常崩溃",
   interrupted: "程序异常中断，请重新导出",
+  registration_pending: "成片尚未登记。可在「已导出」中查看或清理保留的文件。",
   [PROXY_CONSENT_REQUIRED]: "部分原视频已变化或不可用。请先确认是否使用代理视频继续导出。",
   unknown: "导出失败",
 };
+
+function canRecoverExport(code: string | undefined) {
+  return code === "interrupted" || code === "registration_pending";
+}
 
 // 操作类型 → 中文标签（导出报告操作分布展示用）
 const REPORT_ACTION_LABELS: Record<string, string> = {
@@ -277,7 +282,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     const eid = st.export_id;
     const previous = exportIdRef.current;
     if (!mountedRef.current || !eid || (st.project_id != null && st.project_id !== projectId) || (previous != null && eid < previous)) return;
-    const recovered = st.status === "done" && !!st.file && lastTaskErrorCodeRef.current === "interrupted";
+    const recovered = st.status === "done" && !!st.file && canRecoverExport(lastTaskErrorCodeRef.current);
     if (eid === previous && lastTaskStatusRef.current && lastTaskStatusRef.current !== "running" && !recovered) return;
     if (eid !== previous) resetTaskDisplay();
     exportIdRef.current = eid;
@@ -315,10 +320,11 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       exportingRef.current = false;
       setCanceling(false);
       setStalledDialog(false);
+      setRefreshKey((k) => k + 1);
       stopTracking();
     } else if (st.status === "failed") {
       const code = st.error_code ?? "";
-      const friendlyMsg = code ? (EXPORT_ERROR_CODE_MSG[code] ?? st.error_message ?? "导出失败") : (st.error_message ?? "导出失败");
+      const friendlyMsg = EXPORT_ERROR_CODE_MSG[code] ?? st.error_message ?? "导出失败";
       setStatus("failed");
       setErrorCode(code);
       setErrorMessage(friendlyMsg);
@@ -329,6 +335,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       if (typeof st.retry_count === "number") setRetryCount(st.retry_count);
       exportingRef.current = false;
       setStalledDialog(false);
+      setRefreshKey((k) => k + 1);
       stopTracking();
     } else if (st.status === "running") {
       exportingRef.current = true;
@@ -389,7 +396,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     if (!eid || (current != null && eid < current)) return;
     if (eid === current && lastTaskStatusRef.current === "running" && m.status === "running") {
       applyExportStatus({ ...m, export_id: eid });
-    } else if (eid !== current || lastTaskStatusRef.current === "running" || (m.status === "done" && lastTaskErrorCodeRef.current === "interrupted")) {
+    } else if (eid !== current || lastTaskStatusRef.current === "running" || (m.status === "done" && canRecoverExport(lastTaskErrorCodeRef.current))) {
       // GET 提供当前身份、持久终态和文件；WS 终态只触发同步。
       void syncExportStatus().then((loaded) => { if (!loaded) schedulePoll(); });
     }

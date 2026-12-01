@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -126,11 +127,38 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 	if row.Status == "running" || active {
 		return save("protected", "active_export")
 	}
+	file := target.File
+	var invalidReceipt string
+	var invalidReceiptInfo fs.FileInfo
+	var exportRoot *os.Root
 	if target.File == "" {
-		return save("missing", "no_file")
+		exportRoot, err = openExportRoot(s.d.DataDir)
+		if errors.Is(err, os.ErrNotExist) {
+			return save("missing", "no_file")
+		}
+		if err != nil {
+			return save("protected", "identity_unconfirmed")
+		}
+		defer exportRoot.Close()
+		if completed := s.replayCompletedExport(exportRoot, target.ID, pid); completed != nil && completed.File != "" {
+			return exportDeletionResult(result, "protected", "target_changed")
+		}
+		_, markerName, markerInfo, markerErr := readExportCompletion(exportRoot, target.ID)
+		if markerErr == nil || (!errors.Is(markerErr, os.ErrNotExist) && !errors.Is(markerErr, errUnprovedExportCompletion)) {
+			return exportDeletionResult(result, "pending", "completion_unconfirmed")
+		}
+		if !hasUnregisteredExportOutput(exportRoot, row) {
+			return save("missing", "no_file")
+		}
+		if errors.Is(markerErr, errUnprovedExportCompletion) {
+			invalidReceipt, invalidReceiptInfo = markerName, markerInfo
+		}
+		file = exportPlaybackURL(target.ID)
+	} else if row.Status != "done" {
+		return save("protected", "identity_unconfirmed")
 	}
-	name, ok := strings.CutPrefix(target.File, "/files/export/")
-	if !ok || !filepath.IsLocal(name) || name == "." || strings.ContainsAny(name, `/\`) || row.Status != "done" {
+	name, ok := strings.CutPrefix(file, "/files/export/")
+	if !ok || !filepath.IsLocal(name) || name == "." || strings.ContainsAny(name, `/\`) {
 		return save("protected", "identity_unconfirmed")
 	}
 	abs, err := cleanupPathAbsolute(filepath.Join(s.d.DataDir, "export", name), s.d.DataDir, nil)
@@ -161,11 +189,14 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 	if err != nil || !info.Mode().IsRegular() {
 		return save("protected", "identity_unconfirmed")
 	}
+	if target.File == "" && !hasStagingOwner(parent, name, exportOutputKind(pid), info) {
+		return save("protected", "identity_unconfirmed")
+	}
 	result.Identity = cleanupFileIdentity(info)
 	if result.Identity == "" {
 		return save("protected", "identity_unconfirmed")
 	}
-	referenced, refErr := s.d.Store.ExportFileReferencedExcept(target.File, target.ID)
+	referenced, refErr := s.d.Store.ExportFileReferencedExcept(file, target.ID)
 	sourceRefs, sourceErr := countSourcePathReferences(s.d.Store, abs, abs)
 	if refErr != nil || sourceErr != nil {
 		return save("failed", "reference_query")
@@ -198,6 +229,9 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 	if err := s.d.Store.FinishExportDeletion(result); err != nil {
 		log.Printf("export deletion %d: finish: %v", target.ID, err)
 		return result
+	}
+	if invalidReceiptInfo != nil {
+		removeExportCompletion(exportRoot, invalidReceipt, invalidReceiptInfo)
 	}
 	s.mu.Lock()
 	if latest := s.exports[pid]; latest != nil && latest.ExportID == target.ID {

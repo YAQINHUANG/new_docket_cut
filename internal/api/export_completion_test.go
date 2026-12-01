@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -14,6 +16,169 @@ import (
 	"videoeditor/internal/media"
 	"videoeditor/internal/store"
 )
+
+func TestExportCompletionBeforeReceiptPublication(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg is needed for the export regression")
+	}
+	data := canonicalTransferTempDir(t)
+	s, srv, st := rc1MediaServer(t, Deps{DataDir: data})
+	client := historyTestClient(t, srv)
+	project, err := st.CreateProject("成片凭据中断")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(data, "export"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	makeOutput := func() (*store.Export, *reservedExportOutput) {
+		t.Helper()
+		row, err := st.CreateExport(project.ID, "", "{}", "running")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := s.reserveExportOutput(row.ID, project.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s3FFmpeg(t, "-y", "-f", "lavfi", "-i", "color=c=red:s=160x90:r=30:d=1",
+			"-c:v", "libx264", "-threads:v", "1", out.file.Name())
+		return row, out
+	}
+	t.Run("凭据已写完但尚未发布", func(t *testing.T) {
+		row, out := makeOutput()
+		defer out.release(true)
+		receipt, err := out.completion(project.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		staged, err := json.Marshal(receipt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := out.parent.WriteFile(fmt.Sprintf(".completing-%d.json", row.ID), staged, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := out.parent.Lstat(exportCompletionName(row.ID)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("official receipt exists before publication: %v", err)
+		}
+		if count, err := RecoverCompletedExports(st, data); count != 1 || err != nil {
+			t.Fatalf("completed export was not registered after interrupted publication: %d (%v)", count, err)
+		}
+		if code, _ := historyRequest(t, client, http.MethodGet, srv.URL+exportPlaybackURL(row.ID), ""); code != http.StatusOK {
+			t.Errorf("recovered output is not playable: %d", code)
+		}
+	})
+	t.Run("凭据仍为空", func(t *testing.T) {
+		row, out := makeOutput()
+		defer out.release(true)
+		name := fmt.Sprintf(".completing-%d.json", row.ID)
+		if err := out.parent.WriteFile(name, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := st.RecoverStaleStatus(); err != nil {
+			t.Fatal(err)
+		}
+		if code, _ := historyRequest(t, client, http.MethodGet, srv.URL+exportPlaybackURL(row.ID), ""); code != http.StatusForbidden {
+			t.Errorf("unproved output became playable: %d", code)
+		}
+		endpoint := fmt.Sprintf("%s/api/exports/%d", srv.URL, row.ID)
+		code, body := historyRequest(t, client, http.MethodDelete, endpoint, `{"confirm":true,"file":""}`)
+		var response struct{ Results []store.ExportDeletion }
+		if code != http.StatusOK || json.Unmarshal(body, &response) != nil || len(response.Results) != 1 || response.Results[0].Outcome != "deleted" {
+			t.Fatalf("unregistered owned output could not be explicitly removed: %d %s", code, body)
+		}
+		if _, err := out.parent.Lstat(out.name); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("owned output survived confirmed removal: %v", err)
+		}
+	})
+}
+
+func TestExportTerminalWriteCanBeRetried(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg is needed for the export regression")
+	}
+	for _, terminal := range []string{"cancelled", "failed"} {
+		t.Run(terminal, func(t *testing.T) {
+			data := canonicalTransferTempDir(t)
+			started := make(chan struct{})
+			deps := Deps{DataDir: data, FFmpegBin: "ffmpeg"}
+			if terminal == "cancelled" {
+				deps.RunExportFn = func(ctx context.Context, _, _ int64, _ []string, _ float64, _ chan struct{}) error {
+					close(started)
+					<-ctx.Done()
+					return ctx.Err()
+				}
+			}
+			s, srv, st := rc1MediaServer(t, deps)
+			client := historyTestClient(t, srv)
+			project, err := st.CreateProject("导出终态写入")
+			if err != nil {
+				t.Fatal(err)
+			}
+			input := filepath.Join(data, "invalid-video.mp4")
+			s1Write(t, input, "unreadable video")
+			src, err := st.CreateSource(project.ID, input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hasAudio := false
+			if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{Width: 160, Height: 90, Fps: 30, DurationSec: 1, HasAudio: &hasAudio, Status: "ready"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 30, 30); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.Exec(`CREATE TRIGGER block_export_terminal BEFORE UPDATE OF status ON exports
+				WHEN NEW.status IN ('failed','cancelled') BEGIN SELECT RAISE(ABORT, 'synthetic database write failure'); END`); err != nil {
+				t.Fatal(err)
+			}
+			statusURL := fmt.Sprintf("%s/api/projects/%d/export", srv.URL, project.ID)
+			code, body := historyRequest(t, client, http.MethodPost, statusURL, `{"resolution":"480p"}`)
+			var accepted expState
+			if code != http.StatusAccepted || json.Unmarshal(body, &accepted) != nil || accepted.ExportID == 0 {
+				t.Fatalf("start export: %d %s", code, body)
+			}
+			if terminal == "cancelled" {
+				select {
+				case <-started:
+				case <-time.After(4 * time.Second):
+					t.Fatal("exporter never ran")
+				}
+				code, body := historyRequest(t, client, http.MethodPost, fmt.Sprintf("%s/api/exports/%d/cancel", srv.URL, accepted.ExportID), "")
+				if code != http.StatusOK {
+					t.Fatalf("cancel export: %d %s", code, body)
+				}
+			}
+			if !s.WaitBackgroundTimeout(20 * time.Second) {
+				t.Fatal("export worker did not exit")
+			}
+			if row, err := st.GetExport(accepted.ExportID); err != nil || row == nil || row.Status != "running" {
+				t.Fatalf("terminal write should have been rejected: %+v (%v)", row, err)
+			}
+			if _, err := st.Exec(`DROP TRIGGER block_export_terminal`); err != nil {
+				t.Fatal(err)
+			}
+			if terminal == "failed" {
+				historyURL := fmt.Sprintf("%s/api/projects/%d/exports", srv.URL, project.ID)
+				code, body := historyRequest(t, client, http.MethodGet, historyURL, "")
+				var inventory struct{ Exports []store.Export }
+				if code != http.StatusOK || json.Unmarshal(body, &inventory) != nil || len(inventory.Exports) != 1 ||
+					inventory.Exports[0].Status != "failed" || inventory.Exports[0].RetryCount != 3 {
+					t.Errorf("history did not recover the exhausted encode failure: %d %s", code, body)
+				}
+			}
+			code, body = historyRequest(t, client, http.MethodGet, statusURL, "")
+			var after expState
+			if code != http.StatusOK || json.Unmarshal(body, &after) != nil || after.Status != terminal || after.ExportID != accepted.ExportID {
+				t.Errorf("terminal state remained stuck after database recovered: %d %s", code, body)
+			}
+			if row, err := st.GetExport(accepted.ExportID); err != nil || row == nil || row.Status != terminal || row.File != "" || row.FinishedAt == "" {
+				t.Errorf("terminal result was not persisted: %+v (%v)", row, err)
+			}
+		})
+	}
+}
 
 func TestCompletedExportWaitsForDatabaseAndRegistersAgain(t *testing.T) {
 	t.Run("while-running", func(t *testing.T) { testExportRegistrationAfterFailure(t, false) })

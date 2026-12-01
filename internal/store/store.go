@@ -1919,11 +1919,19 @@ func (s *Store) UpdateExportResult(id int64, file, status, errorCode, lastError,
 	return err
 }
 
+// FinishRunningExport 仅结束同项目下仍在运行的任务，重试不得覆盖已登记的结果。
+func (s *Store) FinishRunningExport(projectID, id int64, file, status, errorCode, lastError, finishedAt string, progress float64) (bool, error) {
+	return rowChanged(s.db.Exec(`UPDATE exports SET file=?,status=?,error_code=?,last_error=?,finished_at=?,progress=?
+		WHERE id=? AND project_id=? AND status='running' AND file=''`,
+		file, status, errorCode, lastError, finishedAt, progress, id, projectID))
+}
+
 // RegisterCompletedExport 提交已成功生成的成片，允许恢复启动中断标记。
 func (s *Store) RegisterCompletedExport(id, projectID int64, file, finishedAt string) (bool, error) {
 	return rowChanged(s.db.Exec(`UPDATE exports
 		SET file=?,status='done',error_code='',last_error='',finished_at=?,progress=1
-		WHERE id=? AND project_id=? AND file='' AND (status='running' OR (status='failed' AND error_code='interrupted'))
+		WHERE id=? AND project_id=? AND file=''
+		  AND (status='running' OR (status='failed' AND error_code IN ('interrupted','registration_pending')))
 		  AND EXISTS (SELECT 1 FROM projects WHERE id=exports.project_id)`, file, finishedAt, id, projectID))
 }
 
