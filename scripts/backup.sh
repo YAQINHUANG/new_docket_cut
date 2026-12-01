@@ -25,6 +25,18 @@ backup_lock_held() {
     kill -0 "$locker" 2>/dev/null &&
         [ "$(docker inspect -f '{{.State.Running}}' "$lock_container" 2>/dev/null)" = true ]
 }
+wait_for_app_health() {
+    for attempt in $(seq 1 90); do
+        backup_lock_held || return 1
+        state=$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$running" 2>/dev/null) || return 1
+        case "$state" in
+            'running healthy') return 0 ;;
+            'running starting'|'running unhealthy') sleep 1 ;;
+            *) return 1 ;;
+        esac
+    done
+    return 1
+}
 cleanup() {
     result=$?
     # Complete service recovery and lock release even if the terminal goes away.
@@ -32,8 +44,7 @@ cleanup() {
     trap - 0
     if [ -n "$temporary" ]; then rm -f -- "$temporary"; fi
     if [ -n "$running" ]; then
-        if ! backup_lock_held || ! "$compose" start app ||
-            [ "$(docker inspect -f '{{.State.Running}}' "$running" 2>/dev/null)" != true ]; then
+        if ! backup_lock_held || ! "$compose" start app || ! wait_for_app_health; then
             echo '应用需要手动恢复。请等同一数据目录的备份全部结束，再到飞牛 Docker 启动原应用。' >&2
             result=1
         fi
@@ -49,7 +60,7 @@ cleanup() {
         if [ "$result" -eq 0 ]; then
             echo '备份已保存。'
         else
-            echo '备份文件已保留，请按上面的提示检查应用。' >&2
+            echo '备份文件已保留，可以用于恢复。请按上面的提示检查应用。' >&2
         fi
     fi
     exit "$result"

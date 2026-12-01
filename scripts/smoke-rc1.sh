@@ -292,3 +292,21 @@ node -e '
 docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
     --volume "$DOCKET_DATA_DIR:/smoke-data:ro" "$DOCKET_IMAGE" -ec 'test ! -e /smoke-data/export/1.mp4'
 echo '另一账号拥有的同组可写 0775 目录通过成片播放和确认删除。'
+
+# A short-lived Running status is not a successful restart after backup.
+cp "$DOCKET_CONFIG_FILE" "$smoke_dir/restart-good.yaml"
+sed 's/addr: ":8080"/addr: "192.0.2.123:8080"/' "$smoke_dir/restart-good.yaml" > "$smoke_dir/restart-unavailable.yaml"
+grep -q '192.0.2.123:8080' "$smoke_dir/restart-unavailable.yaml"
+cat "$smoke_dir/restart-unavailable.yaml" > "$DOCKET_CONFIG_FILE"
+if ./scripts/backup.sh "$smoke_dir/restart-failed.tar" > "$smoke_dir/restart-failed.log" 2>&1; then
+    echo '应用无法重新启动时不能报告备份成功。' >&2
+    exit 1
+fi
+grep -q '应用需要手动恢复' "$smoke_dir/restart-failed.log"
+grep -q '备份文件已保留' "$smoke_dir/restart-failed.log"
+./scripts/restore.sh "$smoke_dir/restart-failed.tar" "$smoke_dir/restart-failed-restored"
+test -f "$smoke_dir/restart-failed-restored/data/app.db"
+cat "$smoke_dir/restart-good.yaml" > "$DOCKET_CONFIG_FILE"
+./scripts/compose.sh start app
+wait_app
+echo '备份识别启动失败，保留可恢复归档且给出手工恢复提示。'
