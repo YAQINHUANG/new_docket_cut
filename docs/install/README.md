@@ -35,7 +35,7 @@ docker run --rm -it docket-cut:v1.0.0-rc1 /app/hashpw
 ./scripts/compose.sh up -d
 ```
 
-在飞牛 Docker 的容器列表里可看应用状态。启动提示密码哈希无效时，重新按本节生成和粘贴，再运行 `./scripts/compose.sh restart app`。编码方式由启动时的测试决定，无可用显卡时自动使用软件编码。
+在飞牛 Docker 的容器列表里可看应用状态。启动提示密码哈希无效时，重新按本节生成和粘贴，再运行 `./scripts/compose.sh restart app`。编码方式由启动时的测试决定，无可用显卡时自动使用软件编码。在编辑页打开「预览设置」，可以查看普通导出、4K 导出和预览代理各自采用的编码方式。
 
 ## 3. 在安卓 Chrome 登录和试剪
 
@@ -56,7 +56,7 @@ docker run --rm -it docket-cut:v1.0.0-rc1 /app/hashpw
 
 ## 5. 备份与恢复
 
-备份前先让导入、导出结束。备份会短暂停止应用，检查数据库并保存配置、项目、上传的原片和成片，然后重新启动原来运行中的应用。把备份放在数据文件夹外，定期复制到另一块盘。NAS 原始素材目录以及手动移到外部存储的文件需要另外备份。
+备份前先让导入、导出结束。备份会短暂停止应用，检查数据库并保存配置、项目、上传的原片和成片，然后重新启动原来运行中的应用。数据目录里如果有符号链接或特殊文件，脚本会报错并且不会留下备份包。把备份放在数据文件夹外，定期复制到另一块盘。NAS 原始素材目录以及手动移到外部存储的文件需要另外备份。
 
 ```sh
 ./scripts/backup.sh backup-2026-12-01.tar.gz
@@ -73,7 +73,28 @@ docker run --rm -it docket-cut:v1.0.0-rc1 /app/hashpw
 
 ## 6. 升级与回退
 
-1. 升级前执行一次备份。保留旧版源码、旧配置和旧镜像。
-2. 把新版本解压到另一个目录，复制并按新版说明确认配置和 `.env`。如果此前使用的是相对路径，在新目录中把媒体和数据设成原来目录的实际路径。
-3. 在新目录构建镜像。构建成功后，在旧目录执行 `./scripts/compose.sh stop app`，再在新目录执行 `./scripts/compose.sh up -d`。用浏览器登录检查项目。
-4. 如果要回退，停止新版本，在旧目录按第 5 节恢复升级前的备份，再用旧版镜像启动。升级后的数据目录可以保留，方便之后继续使用新版本。
+**从已安装的旧版升级到 RC1**
+
+1. 保留旧版目录、配置和镜像。把 RC1 解压到另一个目录，在新目录执行 `./scripts/compose.sh build`。在新目录的 `.env` 中填写 `COMPOSE_PROJECT_NAME=docket-cut-rc1`，让新旧安装使用不同的项目名。
+2. 等旧版任务结束，在**旧目录**执行 `docker compose stop app`。确认旧版停止后，在 **RC1 目录**运行下面两条命令。把示例中的旧版路径换成飞牛上实际的绝对路径。旧版默认使用自己目录中的 `config.yaml` 和 `data`。
+
+   ```sh
+   DOCKET_CONFIG_FILE='/vol1/旧版剪辑/config.yaml' DOCKET_DATA_DIR='/vol1/旧版剪辑/data' \
+     ./scripts/backup.sh 升级前备份.tar.gz
+   ./scripts/restore.sh 升级前备份.tar.gz rc1-数据副本
+   ```
+
+3. 在 RC1 的 `.env` 中填写实际路径。媒体目录可继续指向原来的素材库，配置和数据指向上一步恢复出来的副本。
+
+   ```dotenv
+   COMPOSE_PROJECT_NAME=docket-cut-rc1
+   DOCKET_CONFIG_FILE='/vol1/RC1/rc1-数据副本/config.yaml'
+   DOCKET_DATA_DIR='/vol1/RC1/rc1-数据副本/data'
+   DOCKET_MEDIA_DIR='/vol1/旧版剪辑/media'
+   ```
+
+4. 核对恢复后的配置，用 `./scripts/compose.sh up -d --no-build app` 启动 RC1。登录检查项目和成片。升级前的备份和旧版目录保留到试用结束。
+
+**回退到旧版**
+
+在 RC1 目录执行 `./scripts/compose.sh stop app`。回到旧目录，执行 `docker compose up -d --no-build app`。旧版会使用自己的 `./data` 和 `config.yaml`，看到的是升级前的数据。RC1 期间的编辑保存在 RC1 的数据副本中，再次启动 RC1 才能看到。如果需要恢复旧数据备份，先恢复到另一个目录，再停止旧版并把恢复后的 `data` 和 `config.yaml` 放到旧 Compose 使用的位置，原文件先保留一份。

@@ -36,6 +36,11 @@ fi
 
 # 应用已停止。数据库、事务日志和关联文件都在同一停止点打包。
 "$compose" run --no-deps --rm -T --user 0 --entrypoint /bin/sh app -ec '
+    unsupported=$(find /app/data ! -type d ! -type f -print -quit)
+    if [ -L /app/config.yaml ] || [ -n "$unsupported" ]; then
+        echo "备份目录中有符号链接或特殊文件，无法生成可恢复的备份。" >&2
+        exit 1
+    fi
     if [ ! -f /app/data/app.db ] || [ "$(sqlite3 -readonly /app/data/app.db "PRAGMA integrity_check;")" != ok ]; then
         echo "没有找到可用的项目数据库，请先安装并启动应用。" >&2
         exit 1

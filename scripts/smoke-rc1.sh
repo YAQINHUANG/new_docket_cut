@@ -68,6 +68,17 @@ assert_tracks() {
     printf '%s\n' "$tracks" | grep -qx audio
 }
 assert_tracks "$DOCKET_DATA_DIR"
+docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
+    --volume "$DOCKET_DATA_DIR:/smoke-data" "$DOCKET_IMAGE" -ec 'ln -s app.db /smoke-data/rc1-fixture-link'
+if ./scripts/backup.sh "$smoke_dir/rejected.tar.gz" > "$smoke_dir/rejected-backup.log" 2>&1; then
+    echo '含符号链接的数据目录应拒绝备份。' >&2
+    exit 1
+fi
+grep -q '无法生成可恢复的备份' "$smoke_dir/rejected-backup.log"
+test ! -e "$smoke_dir/rejected.tar.gz"
+wait_app
+docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
+    --volume "$DOCKET_DATA_DIR:/smoke-data" "$DOCKET_IMAGE" -ec 'rm /smoke-data/rc1-fixture-link'
 ./scripts/backup.sh "$smoke_dir/backup-smoke.tar.gz"
 ./scripts/restore.sh "$smoke_dir/backup-smoke.tar.gz" "$smoke_dir/restored"
 ./scripts/compose.sh stop app

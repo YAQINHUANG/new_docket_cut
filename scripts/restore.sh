@@ -22,9 +22,23 @@ image=$("$compose" config --images)
 # 只挂载本次恢复的全新目录。归档校验通过后才移动到指定位置。
 docker run --rm --pull never --network none --read-only -i --user 0 \
     --volume "$stage:/restore" --entrypoint /bin/sh "$image" -ec '
+        cleanup_failed_restore() {
+            result=$?
+            trap - 0
+            if [ "$result" -ne 0 ]; then
+                find /restore -mindepth 1 -delete
+            fi
+            exit "$result"
+        }
+        trap cleanup_failed_restore 0
         tar -xzf - -C /restore --strip-components=1 --no-same-owner \
             --no-same-permissions --keep-old-files app/config.yaml app/data
-        if [ -n "$(find /restore -type l -print -quit)" ] || [ ! -f /restore/config.yaml ] ||
+        unsupported=$(find /restore ! -type d ! -type f -print -quit)
+        if [ -n "$unsupported" ]; then
+            echo "备份包含符号链接或特殊文件，无法恢复。" >&2
+            exit 1
+        fi
+        if [ ! -f /restore/config.yaml ] ||
            [ ! -f /restore/data/app.db ] || [ "$(sqlite3 -readonly /restore/data/app.db "PRAGMA integrity_check;")" != ok ]; then
             echo "备份缺少配置或项目数据库校验失败。" >&2
             exit 1
