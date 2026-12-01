@@ -9,6 +9,34 @@ import (
 	"strings"
 )
 
+// ReverseExportTemporaryBytes estimates the peak work space using uncompressed
+// video and PCM sizes. The current clip's streams coexist with its muxed copy.
+func ReverseExportTemporaryBytes(clips []ExportClipV2, opts ExportOpts) int64 {
+	grid := exportFrameGrid(clips, opts.Fps)
+	var total, largest int64
+	for i, clip := range clips {
+		frames := grid[i].frames()
+		if !clip.Reverse || clip.FreezeDurationSec > 0 || frames == 0 {
+			continue
+		}
+		width, height := reverseClipDimensions(clip, opts)
+		bytes := frames * int64(width) * int64(height) * 3 / 2
+		if clip.HasAudio && !clip.Muted {
+			bytes += grid[i].samples(opts.Fps) * 4
+		}
+		total += bytes
+		largest = max(largest, bytes)
+	}
+	return total + largest
+}
+
+func reverseClipDimensions(clip ExportClipV2, opts ExportOpts) (int, int) {
+	if clip.SrcW <= 0 || clip.SrcH <= 0 {
+		return clampDims(opts.OutW, opts.OutH, maxIntermediateDim)
+	}
+	return clampDims(clip.SrcW, clip.SrcH, maxIntermediateDim)
+}
+
 // PrepareReverseExport reverses clips on the same video and audio grids as
 // the final export. The temporary video is lossless at source resolution.
 func PrepareReverseExport(ctx context.Context, ffmpeg, ffprobe string, clips []ExportClipV2, opts ExportOpts, workDir string) error {
@@ -39,11 +67,7 @@ func prepareReverseClip(ctx context.Context, ffmpeg, ffprobe string, clip Export
 	fps := opts.Fps
 	frames, samples := span.frames(), span.samples(fps)
 	hasAudio := clip.HasAudio && !clip.Muted
-	width, height := clip.SrcW, clip.SrcH
-	if width <= 0 || height <= 0 {
-		width, height = opts.OutW, opts.OutH
-	}
-	width, height = clampDims(width, height, maxIntermediateDim)
+	width, height := reverseClipDimensions(clip, opts)
 	// Limit buffered pixels as well as time. Only one chunk is decoded into
 	// the reverse filter, and it always uses a fixed, known pixel format.
 	chunkFrames := min(fps*2, max(1, (256<<20)/(width*height*4)))

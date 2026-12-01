@@ -1883,6 +1883,17 @@ func TestExportContentHashRunsAfterAccepted(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("background export did not start full content hash")
 	}
+	status, statusErr := client.Get(fmt.Sprintf("%s/api/projects/%d/export", httpSrv.URL, project.ID))
+	if statusErr != nil {
+		t.Error(statusErr)
+	} else {
+		var preparing expState
+		decodeErr := json.NewDecoder(status.Body).Decode(&preparing)
+		status.Body.Close()
+		if status.StatusCode != http.StatusOK || decodeErr != nil || preparing.Status != "running" || !preparing.Preparing {
+			t.Errorf("export in source validation must report preparation: %d %+v (%v)", status.StatusCode, preparing, decodeErr)
+		}
+	}
 	close(releaseHash)
 	server.WaitBackground()
 	select {
@@ -1902,8 +1913,8 @@ func TestExportContentHashRunsAfterAccepted(t *testing.T) {
 	}
 }
 
-// TestExportCheckContentHashOncePerSource 验证导出预检对同一 source 的多个 clip 只读取一次完整 hash。
-func TestExportCheckContentHashOncePerSource(t *testing.T) {
+// TestExportCheckSkipsFullContentHash 验证预检不读取原片的完整内容。
+func TestExportCheckSkipsFullContentHash(t *testing.T) {
 	tmp := t.TempDir()
 	rawPath := filepath.Join(tmp, "raw.mp4")
 	if err := os.WriteFile(rawPath, []byte("raw"), 0o644); err != nil {
@@ -1954,7 +1965,15 @@ func TestExportCheckContentHashOncePerSource(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create source: %v", err)
 	}
-	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{ContentHash: "expected", Status: "ready"}); err != nil {
+	quick, err := media.QuickHash(rawPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(rawPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{ContentHash: "expected", QuickHash: quick, FileSize: info.Size(), FileModTimeNS: info.ModTime().UnixNano(), Status: "ready"}); err != nil {
 		t.Fatalf("seed source: %v", err)
 	}
 	for i := 0; i < 2; i++ {
@@ -1966,12 +1985,45 @@ func TestExportCheckContentHashOncePerSource(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET export check: %v", err)
 	}
+	var check struct{ Missing int }
+	if err := json.NewDecoder(resp.Body).Decode(&check); err != nil {
+		resp.Body.Close()
+		t.Fatal(err)
+	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("export check want 200 got %d", resp.StatusCode)
 	}
-	if got := hashCalls.Load(); got != 1 {
-		t.Fatalf("content hash calls = %d, want 1", got)
+	if check.Missing != 0 {
+		t.Fatalf("matching source must pass preflight: %+v", check)
+	}
+	for _, changed := range []struct {
+		name, bytes string
+		mtime       time.Time
+	}{
+		{name: "size", bytes: "longer", mtime: info.ModTime()},
+		{name: "mtime", bytes: "raw", mtime: info.ModTime().Add(time.Second)},
+		{name: "quick fingerprint", bytes: "new", mtime: info.ModTime()},
+	} {
+		if err := os.WriteFile(rawPath, []byte(changed.bytes), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(rawPath, changed.mtime, changed.mtime); err != nil {
+			t.Fatal(err)
+		}
+		res, err := client.Get(fmt.Sprintf("%s/api/projects/%d/export/check", httpSrv.URL, project.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var changedCheck struct{ Missing int }
+		decodeErr := json.NewDecoder(res.Body).Decode(&changedCheck)
+		res.Body.Close()
+		if decodeErr != nil || res.StatusCode != http.StatusOK || changedCheck.Missing != 2 {
+			t.Fatalf("preflight did not reject changed %s: %+v (%v)", changed.name, changedCheck, decodeErr)
+		}
+	}
+	if got := hashCalls.Load(); got != 0 {
+		t.Fatalf("content hash calls = %d, want 0", got)
 	}
 }
 

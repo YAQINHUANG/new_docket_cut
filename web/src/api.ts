@@ -432,6 +432,7 @@ export type ExportStatus = {
   status: string;
   file?: string;
   progress?: number;
+  preparing?: boolean;
   eta?: string;
   export_id?: number;
   retry_count?: number;
@@ -1050,6 +1051,7 @@ export interface ProgressMsg {
   status: string;
   export_id?: number;
   progress?: number;
+  preparing?: boolean;
   eta?: string;
   retry_count?: number;
   error_code?: string;

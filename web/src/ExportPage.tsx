@@ -44,6 +44,7 @@ const EXPORT_ERROR_CODE_MSG: Record<string, string> = {
   oom: "内存不足，请尝试降低分辨率或关闭其他应用",
   codec: "编码参数错误，请尝试更换编码器",
   io: "磁盘空间不足或无写入权限",
+  insufficient_space: "数据盘剩余空间不足，无法准备导出素材。请腾出空间后重试。",
   probe: "源文件损坏或格式不支持",
   panic: "导出异常崩溃",
   interrupted: "程序异常中断，请重新导出",
@@ -94,6 +95,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
   // 导出进度（百分比 0-1 + 剩余时间估算），由后端 FFmpeg -progress 解析
   const [progress, setProgress] = useState(0);
   const [eta, setEta] = useState("");
+  const [preparing, setPreparing] = useState(false);
   // v5.16 P0-2: 失败「查看详情」展开 last_error
   const [lastError, setLastError] = useState("");
   const [showErrorDetail, setShowErrorDetail] = useState(false);
@@ -347,6 +349,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     } else if (st.status === "running") {
       exportingRef.current = true;
       setStatus("running");
+      setPreparing(st.preparing === true);
       if (!stallCheckTimerRef.current) startStallWatcher();
       if (st.progress === undefined || st.progress >= lastProgressValRef.current) {
         noteProgressUpdate(st.progress);
@@ -442,6 +445,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
     setReport(null);
     setProgress(0);
     setEta("");
+    setPreparing(false);
     lastProgressValRef.current = -1;
     lastProgressChangeAtRef.current = Date.now();
     pollStartedAtRef.current = Date.now();
@@ -611,7 +615,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
           </div>
           <div style={{ fontSize: 12, color: "var(--color-text-muted)", marginTop: 2, display: "flex", justifyContent: "space-between" }}>
             <span>
-              {progress > 0 ? `${Math.round(progress * 100)}%` : "正在启动 FFmpeg..."}
+              {preparing ? "正在准备素材" : progress > 0 ? `${Math.round(progress * 100)}%` : "正在启动 FFmpeg..."}
               {/* v5.15 P-07 P1: 展示重试状态（后端 RunWithRetry 内部计数，首次=0不展示） */}
               {retryCount > 0 && <span style={{ marginLeft: 8, color: "var(--color-warning)" }}>第 {retryCount} 次重试中…</span>}
             </span>

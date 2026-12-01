@@ -2,15 +2,83 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"videoeditor/internal/media"
 	"videoeditor/internal/store"
 )
+
+func TestExportReportsInsufficientSpaceBeforePreparation(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("requires FFmpeg")
+	}
+	for _, reverse := range []bool{false, true} {
+		name := "before snapshot"
+		if reverse {
+			name = "before reverse"
+		}
+		t.Run(name, func(t *testing.T) {
+			data := canonicalTransferTempDir(t)
+			path := filepath.Join(data, "source.mp4")
+			s3FFmpeg(t, "-f", "lavfi", "-i", "color=c=red:s=160x90:r=30:d=1", "-c:v", "libx264", "-threads:v", "1", path)
+			s, srv, st := rc1MediaServer(t, Deps{DataDir: data, MediaRoots: []string{data}, FFmpegBin: "ffmpeg", FFprobe: "ffprobe"})
+			var checks int
+			s.exportFreeBytes = func(string) (int64, error) {
+				checks++
+				if reverse && checks == 1 {
+					return 100 << 20, nil
+				}
+				return 0, nil
+			}
+			client := historyTestClient(t, srv)
+			p, err := st.CreateProject("导出磁盘不足")
+			if err != nil {
+				t.Fatal(err)
+			}
+			src, err := st.CreateSource(p.ID, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			digest, err := media.ContentHash(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			audio := false
+			if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{Status: "ready", ContentHash: digest, Width: 160, Height: 90, Fps: 30, DurationSec: 1, HasAudio: &audio}); err != nil {
+				t.Fatal(err)
+			}
+			clip, err := st.AppendClipWithFPS(p.ID, src.ID, 0, 30, 30)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if reverse {
+				if _, err := st.Exec("UPDATE clips SET reverse=1 WHERE id=?", clip.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			url := fmt.Sprintf("%s/api/projects/%d/export", srv.URL, p.ID)
+			code, body := historyRequest(t, client, http.MethodPost, url, `{"resolution":"720p"}`)
+			if code != http.StatusAccepted || !s.WaitBackgroundTimeout(15*time.Second) {
+				t.Fatalf("start export: %d %s", code, body)
+			}
+			var state expState
+			code, body = historyRequest(t, client, http.MethodGet, url, "")
+			if code != http.StatusOK || json.Unmarshal(body, &state) != nil || state.Status != "failed" ||
+				state.ErrorCode != "insufficient_space" || !strings.Contains(state.ErrorMessage, "剩余空间不足") || state.File != "" {
+				t.Fatalf("space error: %d %s (disk checks %d)", code, body, checks)
+			}
+		})
+	}
+}
 
 func TestStageExportSourcesKeepsSnapshotAfterSourceMutation(t *testing.T) {
 	tmp := t.TempDir()

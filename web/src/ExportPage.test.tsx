@@ -914,6 +914,19 @@ describe("ExportPage v5.15 P-07 导出取消", () => {
     expect(screen.getByText("42%")).toBeTruthy();
   });
 
+  it("收到导出准备消息时显示正在准备素材，编码开始后显示百分比", async () => {
+    vi.mocked(api.exportStatus).mockResolvedValue({ status: "running", export_id: 8, progress: 0 });
+    render(<ExportPage projectId={5} canExport />);
+    await screen.findByRole("button", { name: /取消当前导出任务/ });
+    const notify = vi.mocked(api.connectProgress).mock.calls.at(-1)![1];
+    const preparing = { source_id: 0, phase: "export", status: "running", export_id: 8, progress: 0, preparing: true };
+    act(() => notify(preparing));
+    expect(screen.getByText("正在准备素材")).toBeVisible();
+    act(() => notify({ ...preparing, preparing: false, progress: 0.25 }));
+    expect(screen.queryByText("正在准备素材")).toBeNull();
+    expect(screen.getByText("25%")).toBeVisible();
+  });
+
   it("v5.16: 兼容旧 WS 消息 source_id 作为 export_id", async () => {
     let onMsg: ((m: { source_id: number; phase: string; status: string; progress?: number }) => void) | undefined;
     (api.connectProgress as unknown as ReturnType<typeof vi.fn>).mockImplementation((_pid, cb) => {

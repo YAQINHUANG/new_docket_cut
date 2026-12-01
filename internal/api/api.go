@@ -141,8 +141,9 @@ type expState struct {
 	ProjectID    int64   `json:"project_id,omitempty"`
 	Status       string  `json:"status"`
 	File         string  `json:"file,omitempty"`
-	Progress     float64 `json:"progress,omitempty"`      // 0-1，导出进度百分比
-	ETA          string  `json:"eta,omitempty"`           // 剩余时间估算，如 "约 2 分 30 秒"
+	Progress     float64 `json:"progress,omitempty"` // 0-1，导出进度百分比
+	ETA          string  `json:"eta,omitempty"`      // 剩余时间估算，如 "约 2 分 30 秒"
+	Preparing    bool    `json:"preparing"`
 	ExportID     int64   `json:"export_id,omitempty"`     // v5.15 P-07: 导出记录 ID（用于 goroutine 退出时 ExportID guard 防覆盖）
 	RetryCount   int     `json:"retry_count,omitempty"`   // v5.15 P-07: 自动重试次数（首次=0，重试一次=1）
 	ErrorCode    string  `json:"error_code,omitempty"`    // v5.15 P-07: 错误分类（cancelled/oom/codec/io/probe/timeout/panic/interrupted/unknown）
@@ -157,6 +158,7 @@ type server struct {
 	pendingExportResults    map[int64]exportFinalization              // guarded by exportFileMu
 	removeExportForDeletion func(*os.Root, string, os.FileInfo) error // fixture override
 	writeExportOwner        func(*os.Root, string, string, string, os.FileInfo) error
+	exportFreeBytes         func(string) (int64, error)
 
 	d       Deps
 	mu      sync.Mutex
@@ -2558,26 +2560,30 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 
 	// 5. update source meta with all info
 	sm := store.SourceMeta{
-		QuickHash:    hash,
-		ContentHash:  contentHash,
-		Codec:        meta.Codec,
-		Width:        meta.Width,
-		Height:       meta.Height,
-		Fps:          meta.Fps,
-		Rotation:     meta.Rotation,
-		IsHDR:        meta.IsHDR,
-		HasAudio:     &meta.HasAudio,
-		DurationSec:  meta.DurationSec,
-		Bitrate:      meta.Bitrate,
-		FrameCount:   meta.FrameCount,
-		FileSize:     meta.FileSize,
-		Proxy720:     proxy720,
-		Proxy480:     proxy480Path,
-		StripDir:     stripDir,
-		Status:       "ready",
-		WaveformPath: waveformPath,
+		QuickHash:     hash,
+		ContentHash:   contentHash,
+		Codec:         meta.Codec,
+		Width:         meta.Width,
+		Height:        meta.Height,
+		Fps:           meta.Fps,
+		Rotation:      meta.Rotation,
+		IsHDR:         meta.IsHDR,
+		HasAudio:      &meta.HasAudio,
+		DurationSec:   meta.DurationSec,
+		Bitrate:       meta.Bitrate,
+		FrameCount:    meta.FrameCount,
+		FileSize:      meta.FileSize,
+		FileModTimeNS: src.FileModTimeNS,
+		Proxy720:      proxy720,
+		Proxy480:      proxy480Path,
+		StripDir:      stripDir,
+		Status:        "ready",
+		WaveformPath:  waveformPath,
 	}
 	if task != nil {
+		if task.input != nil {
+			sm.FileModTimeNS = task.input.modTime.UnixNano()
+		}
 		if !s.importTaskCurrent(task) {
 			return false
 		}
@@ -2628,6 +2634,13 @@ func (s *server) pubExportProgress(pid, exportID int64, status string, progress 
 	}
 	if eta != "" {
 		msg["eta"] = eta
+	}
+	if status == "running" {
+		s.mu.Lock()
+		if cur := s.exports[pid]; cur != nil && cur.ExportID == exportID {
+			msg["preparing"] = cur.Preparing
+		}
+		s.mu.Unlock()
 	}
 	if retryCount > 0 {
 		msg["retry_count"] = retryCount
@@ -2764,11 +2777,12 @@ func (s *server) listClips(c *gin.Context) {
 // v5.15 P-07: 导出错误分类枚举（持久化到 exports.error_code 字段，前端可做文案映射）。
 // 与 friendlyExportErrMsg 的文案保持一致；新增枚举需同步更新 friendlyExportErrMsg 与前端 ExportErrorCodeMsg。
 const (
-	ExportErrCancelled     = "cancelled"   // 用户主动取消
-	ExportErrTimeout       = "timeout"     // 60min jobContext 超时
-	ExportErrOOM           = "oom"         // ffmpeg 被 OOM killer 终止（signal 9）
-	ExportErrCodec         = "codec"       // 编码不支持/参数错误
-	ExportErrIO            = "io"          // 文件读写失败（磁盘满/权限）
+	ExportErrCancelled     = "cancelled" // 用户主动取消
+	ExportErrTimeout       = "timeout"   // 60min jobContext 超时
+	ExportErrOOM           = "oom"       // ffmpeg 被 OOM killer 终止（signal 9）
+	ExportErrCodec         = "codec"     // 编码不支持/参数错误
+	ExportErrIO            = "io"        // 文件读写失败（磁盘满/权限）
+	ExportErrSpace         = "insufficient_space"
 	ExportErrProbe         = "probe"       // ffprobe 失败（源文件损坏）
 	ExportErrPanic         = "panic"       // panic recovered
 	ExportErrInterrupted   = "interrupted" // 进程崩溃/异常中断（RecoverStaleStatus 恢复用）
@@ -2781,10 +2795,12 @@ const (
 const exportAudioUnknownMessage = "无法确认原视频是否有声音，请检查原视频能否播放，或重新导入后再导出。"
 const exportProxyConsentMessage = "部分原视频已变化或不可用。请先确认是否使用代理视频继续导出。"
 const exportSourceChangedMessage = "原视频内容已变化，请重新关联原视频后再导出。"
+const exportSpaceMessage = "数据盘剩余空间不足，无法准备导出素材。请腾出空间后重试。"
 
 var errExportAudioUnknown = errors.New(exportAudioUnknownMessage)
 var errExportProxyConsent = errors.New(exportProxyConsentMessage)
 var errExportSourceChanged = errors.New(exportSourceChangedMessage)
+var errExportSpace = errors.New(exportSpaceMessage)
 
 // maxExportLastErrorLen v5.15 P-07: last_error 字段持久化长度上限（保留末尾关键错误）。
 const maxExportLastErrorLen = 500
@@ -2833,6 +2849,8 @@ func classifyExportErr(err error, errStr string) (code, message string) {
 		return ExportErrProxyConsent, exportProxyConsentMessage
 	case errors.Is(err, errExportSourceChanged):
 		return ExportErrSourceChanged, exportSourceChangedMessage
+	case errors.Is(err, errExportSpace):
+		return ExportErrSpace, exportSpaceMessage
 	case strings.Contains(errStr, "Invalid data found"), strings.Contains(errStr, "moov atom not found"):
 		return ExportErrProbe, "源文件损坏或格式不支持"
 	case strings.Contains(errStr, "Permission denied"), strings.Contains(errStr, "no space left"):
@@ -2879,6 +2897,18 @@ func (s *server) matchesExportOriginal(ctx context.Context, src *store.Source) b
 		return err == nil && current == src.QuickHash
 	}
 	return true
+}
+
+func matchesExportPreflight(src *store.Source, info os.FileInfo) bool {
+	if (src.FileSize > 0 && src.FileSize != info.Size()) ||
+		(src.FileModTimeNS != 0 && src.FileModTimeNS != info.ModTime().UnixNano()) {
+		return false
+	}
+	if src.QuickHash == "" {
+		return true
+	}
+	current, err := media.QuickHash(src.Path)
+	return err == nil && current == src.QuickHash
 }
 
 func (s *server) resolveExportSourcePathWithContext(ctx context.Context, src *store.Source) (path string, usingProxy bool, err error) {
@@ -3038,6 +3068,28 @@ func (s *server) stageExportSources(ctx context.Context, cancelCh <-chan struct{
 		return "", func() {}, lockErr
 	}
 	defer releaseLock()
+	if err := exportTaskCancelled(ctx, cancelCh); err != nil {
+		return "", func() {}, err
+	}
+	var required int64
+	seen := make(map[int64]bool, len(sources))
+	for i, src := range sources {
+		if src == nil || ec[i].SrcPath == "" {
+			return "", func() {}, errors.New("export source unavailable")
+		}
+		if seen[src.ID] {
+			continue
+		}
+		info, err := os.Stat(ec[i].SrcPath)
+		if err != nil {
+			return "", func() {}, err
+		}
+		required += info.Size()
+		seen[src.ID] = true
+	}
+	if err := s.checkExportSpace(required); err != nil {
+		return "", func() {}, err
+	}
 	stageRoot := filepath.Join(s.d.DataDir, "export-staging")
 	if err := ensureDir(stageRoot); err != nil {
 		return "", func() {}, fmt.Errorf("create export staging root: %w", err)
@@ -3055,10 +3107,6 @@ func (s *server) stageExportSources(ctx context.Context, cancelCh <-chan struct{
 	cleanup := func() { stage.cleanup(s.d.DataDir, true) }
 	stagedBySource := make(map[int64]string, len(sources))
 	for i, src := range sources {
-		if src == nil || ec[i].SrcPath == "" {
-			cleanupNow()
-			return "", func() {}, errors.New("export source unavailable")
-		}
 		if stagedPath, ok := stagedBySource[src.ID]; ok {
 			ec[i].SrcPath = stagedPath
 			continue
@@ -3088,6 +3136,26 @@ func (s *server) stageExportSources(ctx context.Context, cancelCh <-chan struct{
 		ec[i].SrcPath = dstPath
 	}
 	return stageDir, cleanup, nil
+}
+
+func (s *server) checkExportSpace(required int64) error {
+	if required == 0 {
+		return nil
+	}
+	var free int64
+	var err error
+	if s.exportFreeBytes != nil {
+		free, err = s.exportFreeBytes(s.d.DataDir)
+	} else {
+		free, _, err = diskstat.DiskStats(s.d.DataDir)
+	}
+	if err != nil {
+		return fmt.Errorf("check export free space: %w", err)
+	}
+	if free < required {
+		return errExportSpace
+	}
+	return nil
 }
 
 func sameExportPath(a, b string) bool {
@@ -3475,6 +3543,7 @@ func (s *server) export(c *gin.Context) {
 		defer jobCancel()
 		ctx, cancel := contextWithExportCancel(jobCtx, cancelCh)
 		defer cancel()
+		s.pubExportProgress(pid, thisExportID, "running", 0, "", 0, "", "")
 		isCancelled := func() bool {
 			select {
 			case <-cancelCh:
@@ -3520,6 +3589,11 @@ func (s *server) export(c *gin.Context) {
 			defer stageCleanup()
 			exportWorkDir = stageDir
 		}
+		if err := s.checkExportSpace(media.ReverseExportTemporaryBytes(ec, opts)); err != nil {
+			code, message := classifyExportErr(err, err.Error())
+			finish("failed", code, message, 0)
+			return
+		}
 		if err := media.PrepareReverseExport(ctx, s.d.FFmpegBin, s.d.FFprobe, ec, opts, exportWorkDir); err != nil {
 			prog := s.exportTaskProgress(pid, thisExportID)
 			if isCancelled() {
@@ -3531,6 +3605,9 @@ func (s *server) export(c *gin.Context) {
 			const message = "倒放片段处理失败，请检查原视频和数据盘剩余空间后重试。"
 			finish("failed", code, message, prog)
 			return
+		}
+		if _, active := s.updateActiveExportProgress(pid, thisExportID, 0, ""); active {
+			s.pubExportProgress(pid, thisExportID, "running", 0, "", 0, "", "")
 		}
 		args := media.ExportArgsV2(ec, opts)
 		args = append(args, "-progress", "pipe:1")
@@ -4000,6 +4077,8 @@ func friendlyExportErrMsg(code, lastError string) string {
 		return "编码参数错误，请尝试更换编码器"
 	case ExportErrIO:
 		return "磁盘空间不足或无写入权限"
+	case ExportErrSpace:
+		return exportSpaceMessage
 	case ExportErrProbe:
 		if lastError == exportAudioUnknownMessage {
 			return lastError
@@ -4039,7 +4118,7 @@ func (s *server) activateExport(pid, eid int64, cancelCh chan struct{}) (previou
 	s.exportMu.Lock()
 	s.exportCancelChs[eid] = cancelCh
 	s.exportMu.Unlock()
-	s.exports[pid] = &expState{Status: "running", ExportID: eid}
+	s.exports[pid] = &expState{Status: "running", ExportID: eid, Preparing: true}
 	return previous, true
 }
 
@@ -4167,6 +4246,7 @@ func (s *server) updateActiveExportProgress(pid, eid int64, progress float64, et
 	}
 	cur.Progress = progress
 	cur.ETA = eta
+	cur.Preparing = false
 	return cur.RetryCount, true
 }
 
@@ -4609,7 +4689,7 @@ func (s *server) exportCheckHandler(c *gin.Context) {
 			// src.Path 是用户原始文件，可能位于 media_root 而非 DataDir，不强制校验。
 			if s.exportRawPathAllowed(src.Path) {
 				if info, statErr := os.Stat(src.Path); statErr == nil && info.Mode().IsRegular() {
-					check.rawReady = s.matchesExportOriginal(c.Request.Context(), src)
+					check.rawReady = matchesExportPreflight(src, info)
 				}
 			}
 			if !check.rawReady && src.ProxyPath != "" && s.pathInAllowedDirs(src.ProxyPath) {
@@ -4921,7 +5001,12 @@ func (s *server) relinkHandler(c *gin.Context) {
 		return
 	}
 	// 先建立受控快照，再用快照完成探测和 hash；原始 NAS 路径只保留在 source.Path。
-	inputPath, hash, contentHash, cleanup, prepErr := s.snapshotImportInputWithContentHash(body.NewPath)
+	input, prepErr := s.openImportInput(body.NewPath)
+	if prepErr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("relink input", prepErr)})
+		return
+	}
+	inputPath, hash, contentHash, cleanup, prepErr := s.snapshotImportInputFromHandle(input)
 	if prepErr != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("relink input", prepErr)})
 		return
@@ -5000,24 +5085,25 @@ func (s *server) relinkHandler(c *gin.Context) {
 		status = "pending"
 	}
 	sm := store.SourceMeta{
-		QuickHash:    hash,
-		ContentHash:  contentHash,
-		Codec:        meta.Codec,
-		Width:        meta.Width,
-		Height:       meta.Height,
-		Fps:          meta.Fps,
-		Rotation:     meta.Rotation,
-		IsHDR:        meta.IsHDR,
-		HasAudio:     &meta.HasAudio,
-		DurationSec:  meta.DurationSec,
-		Bitrate:      meta.Bitrate,
-		FrameCount:   meta.FrameCount,
-		FileSize:     meta.FileSize,
-		Proxy720:     proxy720,
-		Proxy480:     proxy480,
-		StripDir:     stripDir,
-		Status:       status,
-		WaveformPath: waveformPath,
+		QuickHash:     hash,
+		ContentHash:   contentHash,
+		Codec:         meta.Codec,
+		Width:         meta.Width,
+		Height:        meta.Height,
+		Fps:           meta.Fps,
+		Rotation:      meta.Rotation,
+		IsHDR:         meta.IsHDR,
+		HasAudio:      &meta.HasAudio,
+		DurationSec:   meta.DurationSec,
+		Bitrate:       meta.Bitrate,
+		FrameCount:    meta.FrameCount,
+		FileSize:      meta.FileSize,
+		FileModTimeNS: input.modTime.UnixNano(),
+		Proxy720:      proxy720,
+		Proxy480:      proxy480,
+		StripDir:      stripDir,
+		Status:        status,
+		WaveformPath:  waveformPath,
 	}
 	relinkSourceFn := s.d.RelinkSourceFn
 	if relinkSourceFn == nil {

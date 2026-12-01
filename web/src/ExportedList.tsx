@@ -40,6 +40,7 @@ const EXPORT_ERROR_SHORT: Record<string, string> = {
   oom: "内存不足",
   codec: "编码失败",
   io: "磁盘/IO",
+  insufficient_space: "数据盘空间不足",
   probe: "源损坏",
   panic: "异常崩溃",
   interrupted: "异常中断",
