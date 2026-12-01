@@ -3153,6 +3153,7 @@ func (s *server) checkExportSpace(required int64) error {
 		return fmt.Errorf("check export free space: %w", err)
 	}
 	if free < required {
+		log.Printf("export preparation space: required=%d available=%d", required, free)
 		return errExportSpace
 	}
 	return nil

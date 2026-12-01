@@ -9,11 +9,11 @@ import (
 	"strings"
 )
 
-// ReverseExportTemporaryBytes estimates the peak work space using uncompressed
-// video and PCM sizes. The current clip's streams coexist with its muxed copy.
+// ReverseExportTemporaryBytes uses one uncompressed video and PCM pass as an
+// early estimate for the lossless compressed intermediates.
 func ReverseExportTemporaryBytes(clips []ExportClipV2, opts ExportOpts) int64 {
 	grid := exportFrameGrid(clips, opts.Fps)
-	var total, largest int64
+	var total int64
 	for i, clip := range clips {
 		frames := grid[i].frames()
 		if !clip.Reverse || clip.FreezeDurationSec > 0 || frames == 0 {
@@ -25,9 +25,8 @@ func ReverseExportTemporaryBytes(clips []ExportClipV2, opts ExportOpts) int64 {
 			bytes += grid[i].samples(opts.Fps) * 4
 		}
 		total += bytes
-		largest = max(largest, bytes)
 	}
-	return total + largest
+	return total
 }
 
 func reverseClipDimensions(clip ExportClipV2, opts ExportOpts) (int, int) {
