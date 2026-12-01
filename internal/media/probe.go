@@ -125,7 +125,7 @@ func parseProbe(b []byte) (Meta, error) {
 			m.FrameCount = parseInt64(s.NbReadFrames)
 		}
 		m.Color = classifyVideoColor(s.ColorTransfer, s.ColorPrimaries, s.ColorSpace)
-		m.IsHDR = m.Color == ColorHDR
+		m.IsHDR = m.Color.kind == colorHDR
 		// 遍历所有 side_data 条目，找 Rotation != 0 的首个：
 		// 4K HDR+旋转场景可能存在多个 side_data，仅读首个会丢失旋转信息
 		for _, sd := range s.SideData {

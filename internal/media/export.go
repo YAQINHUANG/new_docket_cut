@@ -180,7 +180,7 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 	// v4.4 P1-1: -nostats 抑制每秒统计行输出，避免 stderr strings.Builder 积累 3.6-15MB
 	args := []string{"-y", "-hide_banner", "-nostats"}
 	boundedThreads := slices.ContainsFunc(clips, func(clip ExportClipV2) bool { return clip.reversePrepared })
-	managedColor := slices.ContainsFunc(clips, func(clip ExportClipV2) bool { return clip.Color != ColorUnspecified })
+	managedColor := slices.ContainsFunc(clips, func(clip ExportClipV2) bool { return clip.Color.kind != colorUnspecified })
 	var scaleColor string
 	if managedColor {
 		scaleColor = ":out_color_matrix=bt709:out_range=tv"

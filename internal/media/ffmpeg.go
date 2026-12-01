@@ -16,9 +16,9 @@ const (
 )
 
 func ProxyVariantArgs(in, out string, height int, fps float64, hdr bool, codec string) []string {
-	color := ColorUnspecified
+	var color VideoColor
 	if hdr {
-		color = ColorHDR
+		color.kind = colorHDR
 	}
 	return ColorProxyVariantArgs(in, out, height, fps, color, codec)
 }

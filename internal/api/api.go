@@ -2906,11 +2906,13 @@ const (
 )
 
 const exportAudioUnknownMessage = "无法确认原视频是否有声音，请检查原视频能否播放，或重新导入后再导出。"
+const exportColorUnknownMessage = "无法确认视频的色彩信息，请检查视频能否播放后再试。"
 const exportProxyConsentMessage = "部分原视频已变化或不可用。请先确认是否使用代理视频继续导出。"
 const exportSourceChangedMessage = "原视频内容已变化，请重新关联原视频后再导出。"
 const exportSpaceMessage = "数据盘剩余空间不足，无法准备导出素材。请腾出空间后重试。"
 
 var errExportAudioUnknown = errors.New(exportAudioUnknownMessage)
+var errExportColorUnknown = errors.New(exportColorUnknownMessage)
 var errExportProxyConsent = errors.New(exportProxyConsentMessage)
 var errExportSourceChanged = errors.New(exportSourceChangedMessage)
 var errExportSpace = errors.New(exportSpaceMessage)
@@ -2958,6 +2960,8 @@ func classifyExportErr(err error, errStr string) (code, message string) {
 		return ExportErrOOM, "内存不足，请尝试降低分辨率或关闭其他应用"
 	case errors.Is(err, errExportAudioUnknown):
 		return ExportErrProbe, exportAudioUnknownMessage
+	case errors.Is(err, errExportColorUnknown):
+		return ExportErrProbe, exportColorUnknownMessage
 	case errors.Is(err, errExportProxyConsent):
 		return ExportErrProxyConsent, exportProxyConsentMessage
 	case errors.Is(err, errExportSourceChanged):
@@ -3124,23 +3128,19 @@ func (s *server) probeExportSource(ctx context.Context, src *store.Source, path 
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	meta, err := probeFn(probeCtx, s.d.FFprobe, path)
+	if err != nil && probeCtx.Err() == nil {
+		// Retry just the headers. Stored audio remains authoritative, but size
+		// and audio metadata alone cannot describe how to convert the colors.
+		meta, err = media.ProbeMetadata(probeCtx, s.d.FFprobe, path)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return r, ctx.Err()
 		}
-		if usingProxy {
-			return r, errors.New("导出代理视频探测失败")
-		}
-		if !knownAudio {
+		if !usingProxy && !knownAudio {
 			return r, errExportAudioUnknown
 		}
-		if r.width > 0 && r.height > 0 {
-			if src.IsHDR {
-				r.color = media.ColorHDR
-			}
-			return r, nil
-		}
-		return r, err
+		return r, errExportColorUnknown
 	}
 	r.color = meta.SourceColor()
 	if !knownAudio {
@@ -3548,8 +3548,8 @@ func (s *server) export(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": exportProxyConsentMessage, "code": ExportErrProxyConsent})
 			return
 		}
-		if errors.Is(werr, errExportAudioUnknown) {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": exportAudioUnknownMessage})
+		if errors.Is(werr, errExportAudioUnknown) || errors.Is(werr, errExportColorUnknown) {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": werr.Error()})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("export probe", werr)})
@@ -4237,7 +4237,7 @@ func friendlyExportErrMsg(code, lastError string) string {
 	case ExportErrSpace:
 		return exportSpaceMessage
 	case ExportErrProbe:
-		if lastError == exportAudioUnknownMessage {
+		if lastError == exportAudioUnknownMessage || lastError == exportColorUnknownMessage {
 			return lastError
 		}
 		return "源文件损坏或格式不支持"
