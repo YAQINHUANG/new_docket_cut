@@ -337,8 +337,8 @@ func isStagingStripFrame(name string) bool {
 	return err == nil && fmt.Sprintf("%03d", n) == digits
 }
 
-// CleanupStaleImportArtifacts 清理导入任务在“发布到受管目录”和最终 CAS 之间
-// 崩溃留下的孤儿产物。它必须在 Store 打开后调用，只有确认没有 Source 引用时才删除。
+// CleanupStaleImportArtifacts 清理导入异常留下的受管产物和未登记的临时上传。
+// 它必须在 Store 打开后调用，只有确认没有 Source 引用时才删除。
 func CleanupStaleImportArtifacts(dataDir string, st *store.Store, maxAge time.Duration) (StagingCleanupResult, error) {
 	release, err := acquireStagingProcessLock(context.Background(), dataDir)
 	if err != nil {
@@ -364,6 +364,26 @@ func cleanupStaleImportArtifactsAt(dataDir string, st *store.Store, maxAge time.
 		return result, err
 	}
 	defer dataRoot.Close()
+	uploads, err := optionalStagingSubroot(dataRoot, "uploads")
+	if err != nil {
+		result.Failed++
+	}
+	if uploads != nil {
+		defer uploads.Close()
+		entries, err := fs.ReadDir(uploads.FS(), ".")
+		if err != nil {
+			result.Failed++
+		}
+		for _, entry := range entries {
+			if !isUploadStagingName(entry.Name()) {
+				continue
+			}
+			path := filepath.Join(absDataDir, "uploads", entry.Name())
+			lease := st.AcquireSourcePathWrite([]store.SourceCleanupPath{{Path: path}})
+			cleanupStaleImportArtifact(uploads, entry.Name(), path, uploadStagingKind, false, dataDir, st, maxAge, now, &result)
+			lease.Release()
+		}
+	}
 
 	type artifactSpec struct {
 		category string

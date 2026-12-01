@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -1078,5 +1079,101 @@ func TestUploadChunkedFileLimitRemovesPartial(t *testing.T) {
 	sources, err := st.ListSources(projectID)
 	if err != nil || len(sources) != 0 {
 		t.Fatalf("partial upload published a source: %d (%v)", len(sources), err)
+	}
+}
+
+func TestUploadRestartReclaimsOnlyOwnedPartialFiles(t *testing.T) {
+	if data := os.Getenv("NDC_UPLOAD_CRASH_FIXTURE"); data != "" {
+		st, err := store.Open(filepath.Join(data, "app.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		project, err := st.CreateProject("未完成上传")
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := auth.New("admin", "")
+		_, handler := newServerWithRoutesAndHooks(Deps{Store: st, Auth: a, DataDir: data}, uploadHandlerHooks{
+			fileOps: uploadFileOps{copy: func(out io.Writer, in io.Reader) (int64, error) {
+				n, err := io.CopyN(out, in, 7)
+				if err != nil {
+					return n, err
+				}
+				os.Exit(76) // simulate an abrupt container exit without handler defers
+				return n, nil
+			}},
+		})
+		handler.ServeHTTP(httptest.NewRecorder(), newUploadBoundaryRequest(t, project.ID, a.NewSession(), []byte("partial fixture payload")))
+		t.Fatal("test process never interrupted the upload")
+	}
+	if !confirmedCleanupSupported {
+		t.Skip("startup requires filesystem ownership receipts")
+	}
+	data := canonicalTransferTempDir(t)
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestUploadRestartReclaimsOnlyOwnedPartialFiles$")
+	cmd.Env = append(os.Environ(), "NDC_UPLOAD_CRASH_FIXTURE="+data)
+	if out, err := cmd.CombinedOutput(); err == nil || cmd.ProcessState.ExitCode() != 76 {
+		t.Fatalf("expected process interruption during upload: %v %s", err, out)
+	}
+	root := filepath.Join(data, "uploads")
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 1 || !entries[0].Type().IsRegular() {
+		t.Fatalf("expected exactly one interrupted staging file: %v (%v)", entries, err)
+	}
+	partial := filepath.Join(root, entries[0].Name())
+	assertStagingContents(t, partial, "partial")
+	st, err := store.Open(filepath.Join(data, "app.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if sources, err := st.ListAllSources(); err != nil || len(sources) != 0 {
+		t.Fatalf("interrupted request published a source: %+v (%v)", sources, err)
+	}
+	permanent := filepath.Join(root, "source-103.mp4")
+	unowned := filepath.Join(root, ".uploading-194.mp4")
+	s1Write(t, permanent, "previously accepted upload")
+	s1Write(t, unowned, "file with no application receipt")
+	old := time.Now().Add(-48 * time.Hour)
+	for _, path := range []string{partial, permanent, unowned} {
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removed := physicalCleanupCount(t, root, 1)
+	result, err := CleanupStaleImportArtifacts(data, st, DefaultStagingCleanupAge)
+	if err != nil || result.Removed != removed || result.Protected != 2-removed || result.Failed != 0 || result.Pending != 0 {
+		t.Errorf("startup must reclaim only the interrupted upload: %+v (%v)", result, err)
+	}
+	assertPhysicalCleanup(t, partial)
+	assertStagingContents(t, permanent, "previously accepted upload")
+	assertStagingContents(t, unowned, "file with no application receipt")
+}
+
+func TestUploadPublishCollisionKeepsUnrelatedMedia(t *testing.T) {
+	var st *store.Store
+	var occupied string
+	st, _, handler, projectID, token, cleanup := newUploadBoundaryServerWithStore(t, uploadHandlerHooks{
+		createSource: func(pid int64, path, name string) (*store.Source, error) {
+			src, err := st.CreateUploadedSource(pid, path, name)
+			if err != nil {
+				return nil, err
+			}
+			occupied = path
+			return src, os.WriteFile(path, []byte("other video"), 0o600)
+		},
+	}, nil)
+	defer cleanup()
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, newUploadBoundaryRequest(t, projectID, token, []byte("new upload")))
+	if rec.Code != http.StatusInternalServerError || occupied == "" {
+		t.Fatalf("collision was not refused: %d %s", rec.Code, rec.Body)
+	}
+	assertStagingContents(t, occupied, "other video")
+	if list, err := st.ListSources(projectID); err != nil || len(list) != 0 {
+		t.Errorf("failed publication must not register the existing file: %+v (%v)", list, err)
+	}
+	if entries, err := os.ReadDir(filepath.Dir(occupied)); err != nil || len(entries) != 1 {
+		t.Errorf("failed publication left staging files: %v (%v)", entries, err)
 	}
 }

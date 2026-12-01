@@ -936,6 +936,13 @@ func (s *Store) CreateUploadedSource(projectID int64, path, displayName string) 
 	return s.createSource(projectID, path, "", displayName, true)
 }
 
+// DiscardUnpublishedUpload 撤销尚未交付给客户端、也没有成功发布文件的待导入记录。
+func (s *Store) DiscardUnpublishedUpload(id, projectID int64, path string) error {
+	_, err := s.db.Exec(`DELETE FROM sources WHERE id=? AND project_id=? AND path=? AND import_generation=1 AND status='pending'
+		AND NOT EXISTS (SELECT 1 FROM clips WHERE source_id=sources.id)`, id, projectID, path)
+	return err
+}
+
 func (s *Store) createSource(projectID int64, path, quickHash, displayName string, requireProject bool) (*Source, error) {
 	pathLease := s.AcquireSourcePathRead([]string{path})
 	defer pathLease.Release()
