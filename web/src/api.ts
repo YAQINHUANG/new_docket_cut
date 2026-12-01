@@ -1086,7 +1086,13 @@ export type HealthStatus = {
   encoder?: string;
   encoder_4k?: string;
   proxy_encoder?: string;
-  data_directory?: { writable: boolean; publication?: boolean; xattrs: boolean };
+  data_directory?: {
+    writable: boolean;
+    publication?: boolean;
+    upload_publication?: boolean;
+    export_publication?: boolean;
+    xattrs: boolean;
+  };
 };
 
 export const health = (signal?: AbortSignal): Promise<HealthStatus> =>

@@ -58,6 +58,16 @@ describe("SettingsPanel (切片51)", () => {
     expect(screen.getByText("不支持")).toBeVisible();
   });
 
+  it.each([
+    [false, true, "上传素材不可用，请核对数据目录"],
+    [true, false, "保存成片不可用，请核对数据目录"],
+  ])("数据目录自检指出具体不可用的操作", async (upload, output, message) => {
+    const data = { writable: true, publication: false, upload_publication: upload, export_publication: output, xattrs: false };
+    vi.mocked(health).mockResolvedValueOnce({ ok: true, data_directory: data });
+    render(<SettingsPanel />);
+    expect(await screen.findByText(message)).toBeVisible();
+  });
+
   it("保存按钮调用 setApiBase + localStorage.setItem", () => {
     const mockSetApiBase = vi.mocked(setApiBase);
     const setItemSpy = vi.spyOn(Storage.prototype, "setItem");

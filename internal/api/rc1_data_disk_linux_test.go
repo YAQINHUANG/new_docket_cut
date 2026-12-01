@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -227,13 +228,28 @@ func TestSharedUploadPublicationPreservesReplacementBeforeFallback(t *testing.T)
 }
 
 func TestDataDirectoryReportsUnavailableExistingPublicationFolder(t *testing.T) {
-	data := canonicalTransferTempDir(t)
-	s1Write(t, filepath.Join(data, "uploads"), "an existing personal file")
-	status := CheckDataDirectory(data)
-	if !status.Writable || status.Publication {
-		t.Errorf("publishing cannot succeed with an existing file in place of uploads: %+v", status)
+	for _, blocked := range []string{"uploads", "export"} {
+		t.Run(blocked, func(t *testing.T) {
+			data := canonicalTransferTempDir(t)
+			s1Write(t, filepath.Join(data, blocked), "an existing personal file")
+			status := CheckDataDirectory(data)
+			if !status.Writable || status.Publication {
+				t.Errorf("publishing cannot succeed with an existing file in place of %s: %+v", blocked, status)
+			}
+			raw, err := json.Marshal(status)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var published map[string]bool
+			if err := json.Unmarshal(raw, &published); err != nil {
+				t.Fatal(err)
+			}
+			if published["upload_publication"] != (blocked == "export") || published["export_publication"] != (blocked == "uploads") {
+				t.Errorf("expected only %s to be unavailable, got %s", blocked, raw)
+			}
+			assertStagingContents(t, filepath.Join(data, blocked), "an existing personal file")
+		})
 	}
-	assertStagingContents(t, filepath.Join(data, "uploads"), "an existing personal file")
 }
 
 func TestImportSnapshotsCleanUpInGroupWritableDataDirectory(t *testing.T) {

@@ -6,9 +6,11 @@ import (
 )
 
 type DataDirectoryStatus struct {
-	Writable    bool `json:"writable"`
-	Publication bool `json:"publication"`
-	Xattrs      bool `json:"xattrs"`
+	Writable          bool `json:"writable"`
+	Publication       bool `json:"publication"`
+	UploadPublication bool `json:"upload_publication"`
+	ExportPublication bool `json:"export_publication"`
+	Xattrs            bool `json:"xattrs"`
 }
 
 func CheckDataDirectory(path string) DataDirectoryStatus {
@@ -28,22 +30,27 @@ func CheckDataDirectory(path string) DataDirectoryStatus {
 	}
 	defer probe.Close()
 	status := probeDataPublication(probe)
+	if !status.Publication {
+		return status
+	}
 	// Upgrades can already have shared directories with different permissions
 	// and mount capabilities from the fresh private startup probe.
-	for _, subdir := range []string{"uploads", "export"} {
-		if _, err := root.Lstat(subdir); os.IsNotExist(err) {
-			continue
-		}
-		existing, err := openTransferComponent(root, subdir, false)
-		if err != nil {
-			status.Publication = false
-			continue
-		}
-		installed := probeDataPublication(existing)
-		existing.Close()
-		status.Publication = status.Publication && installed.Publication
-	}
+	status.UploadPublication = checkInstalledPublication(root, "uploads")
+	status.ExportPublication = checkInstalledPublication(root, "export")
+	status.Publication = status.UploadPublication && status.ExportPublication
 	return status
+}
+
+func checkInstalledPublication(root *os.Root, subdir string) bool {
+	if _, err := root.Lstat(subdir); os.IsNotExist(err) {
+		return true // New directories inherit the tested data volume.
+	}
+	existing, err := openTransferComponent(root, subdir, false)
+	if err != nil {
+		return false
+	}
+	defer existing.Close()
+	return probeDataPublication(existing).Publication
 }
 
 func probeDataPublication(root *os.Root) DataDirectoryStatus {
