@@ -8,9 +8,9 @@
 
 ## 2. 准备目录和密码
 
-1. 在解压目录里创建 `media` 和 `data` 两个文件夹，并把 `config.example.yaml` 复制为 `config.yaml`。
+1. 在解压目录里创建 `media` 和 `data` 两个文件夹，并把 `config.example.yaml` 复制为 `config.yaml`。在飞牛上可用第一个管理员准备目录和默认素材，应用使用和该账号相同的用户编号读取素材。
 2. `media` 放要导入的原片。应用只读这个目录。`data` 保存项目、上传原片、预览和成片，应用要有写入权限。请为它留出足够的磁盘空间。
-3. 在飞牛终端运行下面一行。首次连接终端时，可由第一个管理员在飞牛「设置」的「SSH」页面开启服务，再从同一局域网的电脑终端运行 `ssh 管理员用户名@飞牛IP`，将两处文字换成自己的信息。运行下面命令后，输入你想用的应用密码并按回车，复制输出的一整行哈希。输入密码时屏幕不会显示字符。[飞牛 SSH 权限说明](https://help.fnnas.com/articles/v1/contact/user-role)
+3. 首次连接飞牛终端时，可由第一个管理员在飞牛「设置」的「SSH」页面开启服务，再从同一局域网的电脑终端运行 `ssh 管理员用户名@飞牛IP`，将两处文字换成自己的信息。运行下面命令后，输入你想用的应用密码并按回车，复制输出的一整行哈希。输入密码时屏幕不会显示字符。[飞牛 SSH 权限说明](https://help.fnnas.com/articles/v1/contact/user-role)
 
    ```sh
    docker run --rm -it ghcr.io/yaqinhuang/new_docket_cut:v1.0.0-rc1 /app/hashpw
@@ -39,7 +39,7 @@
       - '/vol2/剪辑归档:/app/archive'
    ```
 
-3. 在 `config.yaml` 的 `server` 下，把 `external_storage_dirs: []` 改成 `external_storage_dirs: ["/app/archive"]`。启动后，在「导出」页面底部打开「存储管理」，点击「转移到 HDD」并选择这个归档目录。应用只允许转移到配置列出的挂载位置。归档目录需要单独备份。
+3. 在 `config.yaml` 的 `server` 下，把 `external_storage_dirs: []` 改成 `external_storage_dirs: ["/app/archive"]`。启动后，在「导出」页面底部打开「存储管理」，点击「转移到 HDD」。在「目标目录（绝对路径）」填入容器内的 `/app/archive`，勾选要转移的分类，再点「确认转移」。归档目录需要单独备份。
 
 ## 3. 启动应用
 
