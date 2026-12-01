@@ -244,6 +244,7 @@ try {
   }
   assert.deepEqual(prematureSwitches, [], "两次测速确认也要等到触摸手势释放后再切换画质");
   console.log("平移、双指滑帧、拖关键帧、长按重排及六个属性滑块在释放或取消后才切换画质。");
+  await primary.getByTestId("tab-cut").click();
 
   const second = await signedIn(browser, 412);
   await openEditor(second);
