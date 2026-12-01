@@ -39,6 +39,7 @@ const EXPORT_ERROR_SHORT: Record<string, string> = {
   interrupted: "异常中断",
   registration_pending: "成片待登记",
   proxy_consent_required: "待确认使用代理",
+  source_changed: "原视频已变化",
   unknown: "未知错误",
 };
 

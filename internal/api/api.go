@@ -2740,24 +2740,27 @@ func (s *server) listClips(c *gin.Context) {
 // v5.15 P-07: 导出错误分类枚举（持久化到 exports.error_code 字段，前端可做文案映射）。
 // 与 friendlyExportErrMsg 的文案保持一致；新增枚举需同步更新 friendlyExportErrMsg 与前端 ExportErrorCodeMsg。
 const (
-	ExportErrCancelled    = "cancelled"   // 用户主动取消
-	ExportErrTimeout      = "timeout"     // 60min jobContext 超时
-	ExportErrOOM          = "oom"         // ffmpeg 被 OOM killer 终止（signal 9）
-	ExportErrCodec        = "codec"       // 编码不支持/参数错误
-	ExportErrIO           = "io"          // 文件读写失败（磁盘满/权限）
-	ExportErrProbe        = "probe"       // ffprobe 失败（源文件损坏）
-	ExportErrPanic        = "panic"       // panic recovered
-	ExportErrInterrupted  = "interrupted" // 进程崩溃/异常中断（RecoverStaleStatus 恢复用）
-	ExportErrRegistration = "registration_pending"
-	ExportErrProxyConsent = "proxy_consent_required"
-	ExportErrUnknown      = "unknown" // 其他未分类错误
+	ExportErrCancelled     = "cancelled"   // 用户主动取消
+	ExportErrTimeout       = "timeout"     // 60min jobContext 超时
+	ExportErrOOM           = "oom"         // ffmpeg 被 OOM killer 终止（signal 9）
+	ExportErrCodec         = "codec"       // 编码不支持/参数错误
+	ExportErrIO            = "io"          // 文件读写失败（磁盘满/权限）
+	ExportErrProbe         = "probe"       // ffprobe 失败（源文件损坏）
+	ExportErrPanic         = "panic"       // panic recovered
+	ExportErrInterrupted   = "interrupted" // 进程崩溃/异常中断（RecoverStaleStatus 恢复用）
+	ExportErrRegistration  = "registration_pending"
+	ExportErrProxyConsent  = "proxy_consent_required"
+	ExportErrSourceChanged = "source_changed"
+	ExportErrUnknown       = "unknown" // 其他未分类错误
 )
 
 const exportAudioUnknownMessage = "无法确认原视频是否有声音，请检查原视频能否播放，或重新导入后再导出。"
 const exportProxyConsentMessage = "部分原视频已变化或不可用。请先确认是否使用代理视频继续导出。"
+const exportSourceChangedMessage = "原视频内容已变化，请重新关联原视频后再导出。"
 
 var errExportAudioUnknown = errors.New(exportAudioUnknownMessage)
 var errExportProxyConsent = errors.New(exportProxyConsentMessage)
+var errExportSourceChanged = errors.New(exportSourceChangedMessage)
 
 // maxExportLastErrorLen v5.15 P-07: last_error 字段持久化长度上限（保留末尾关键错误）。
 const maxExportLastErrorLen = 500
@@ -2804,6 +2807,8 @@ func classifyExportErr(err error, errStr string) (code, message string) {
 		return ExportErrProbe, exportAudioUnknownMessage
 	case errors.Is(err, errExportProxyConsent):
 		return ExportErrProxyConsent, exportProxyConsentMessage
+	case errors.Is(err, errExportSourceChanged):
+		return ExportErrSourceChanged, exportSourceChangedMessage
 	case strings.Contains(errStr, "Invalid data found"), strings.Contains(errStr, "moov atom not found"):
 		return ExportErrProbe, "源文件损坏或格式不支持"
 	case strings.Contains(errStr, "Permission denied"), strings.Contains(errStr, "no space left"):
@@ -2828,10 +2833,28 @@ func exportTerminalOutcome(err error, cancelled bool) string {
 	return "failed"
 }
 
-// resolveExportSourcePath 优先使用内容指纹仍匹配的原始源；源文件被替换时回退到受控代理。
-// ContentHash 为空的历史 source 保持旧行为，仅按路径存在性选择原始源或代理。
 func (s *server) resolveExportSourcePath(src *store.Source) (path string, usingProxy bool, err error) {
 	return s.resolveExportSourcePathWithContext(context.Background(), src)
+}
+
+func hasExportSourceHash(src *store.Source) bool {
+	return src.ContentHash != "" || src.QuickHash != ""
+}
+
+// 原片完整指纹优先。只有快速指纹的旧项目仍可排除被替换的原片。
+func (s *server) matchesExportOriginal(ctx context.Context, src *store.Source) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if src.ContentHash != "" {
+		current, err := s.contentHashContext(ctx, src.Path)
+		return err == nil && current == src.ContentHash
+	}
+	if src.QuickHash != "" {
+		current, err := media.QuickHash(src.Path)
+		return err == nil && current == src.QuickHash
+	}
+	return true
 }
 
 func (s *server) resolveExportSourcePathWithContext(ctx context.Context, src *store.Source) (path string, usingProxy bool, err error) {
@@ -2839,27 +2862,21 @@ func (s *server) resolveExportSourcePathWithContext(ctx context.Context, src *st
 		return "", false, errors.New("export source missing")
 	}
 	rawAllowed := s.exportRawPathAllowed(src.Path)
+	originalChanged := false
 	if !rawAllowed {
 		log.Printf("export: source path outside allowed dirs source=%d, trying proxy", src.ID)
-	} else if _, statErr := os.Stat(src.Path); statErr == nil {
-		if src.ContentHash == "" {
-			return src.Path, false, nil
-		}
-		currentHash, hashErr := s.contentHashContext(ctx, src.Path)
-		if hashErr == nil && currentHash == src.ContentHash {
+	} else if info, statErr := os.Stat(src.Path); statErr == nil && info.Mode().IsRegular() {
+		if s.matchesExportOriginal(ctx, src) {
 			return src.Path, false, nil
 		}
 		if ctx.Err() != nil {
 			return "", false, ctx.Err()
 		}
-		if hashErr != nil {
-			log.Printf("export: source content hash failed source=%d, trying proxy", src.ID)
-		} else {
-			log.Printf("export: source content changed source=%d, trying proxy", src.ID)
-		}
+		originalChanged = true
+		log.Printf("export: source fingerprint unverified source=%d, trying proxy", src.ID)
 	}
-	if src.ContentHash == "" {
-		// 历史 source 没有完整指纹，保留原有探测错误传播与代理回退行为。
+	if !hasExportSourceHash(src) {
+		// 对没有任何指纹的历史素材，保留原有的探测错误传播。
 		if src.ProxyPath == "" {
 			if rawAllowed {
 				return src.Path, false, nil
@@ -2873,12 +2890,18 @@ func (s *server) resolveExportSourcePathWithContext(ctx context.Context, src *st
 		}
 	}
 	if src.ProxyPath == "" {
+		if originalChanged {
+			return "", false, errExportSourceChanged
+		}
 		return "", false, errors.New("export source unavailable")
 	}
 	if !s.pathInAllowedDirs(src.ProxyPath) {
 		return "", false, fmt.Errorf("export: proxy path outside allowed dirs: %s", src.ProxyPath)
 	}
-	if _, proxyErr := os.Stat(src.ProxyPath); proxyErr != nil {
+	if info, proxyErr := os.Stat(src.ProxyPath); proxyErr != nil || !info.Mode().IsRegular() {
+		if originalChanged {
+			return "", false, errExportSourceChanged
+		}
 		return "", false, errors.New("export source unavailable")
 	}
 	return src.ProxyPath, true, nil
@@ -2888,7 +2911,7 @@ func (s *server) resolveExportSourcePathWithContext(ctx context.Context, src *st
 // 已有 ContentHash 的源把完整 hash 校验延后到导出后台任务，避免 HTTP 202 前同步读取原始大文件；
 // 旧 source 没有 ContentHash 时保留原有同步兼容路径。
 func (s *server) resolveExportSourcePathForRequest(src *store.Source) (path string, usingProxy bool, err error) {
-	if src == nil || src.ContentHash == "" {
+	if src == nil || !hasExportSourceHash(src) {
 		return s.resolveExportSourcePath(src)
 	}
 	if s.exportRawPathAllowed(src.Path) {
@@ -3022,12 +3045,20 @@ func (s *server) stageExportSources(ctx context.Context, cancelCh <-chan struct{
 		}
 		dstPath := filepath.Join(stageDir, fmt.Sprintf("source-%d%s", src.ID, ext))
 		expectedHash := ""
-		if src.ContentHash != "" && sameExportPath(ec[i].SrcPath, src.Path) {
+		isOriginal := sameExportPath(ec[i].SrcPath, src.Path)
+		if isOriginal {
 			expectedHash = src.ContentHash
 		}
 		if err := copyExportSource(ctx, cancelCh, ec[i].SrcPath, dstPath, expectedHash); err != nil {
 			cleanupNow()
 			return "", func() {}, err
+		}
+		if isOriginal && expectedHash == "" && src.QuickHash != "" {
+			current, err := media.QuickHash(dstPath)
+			if err != nil || current != src.QuickHash {
+				cleanupNow()
+				return "", func() {}, errExportSourceChanged
+			}
 		}
 		stagedBySource[src.ID] = dstPath
 		ec[i].SrcPath = dstPath
@@ -3234,7 +3265,7 @@ func (s *server) export(c *gin.Context) {
 			return
 		}
 		sources[i] = src
-		if src.ContentHash != "" {
+		if hasExportSourceHash(src) {
 			requiresExportRevalidation = true
 		}
 	}
@@ -3266,7 +3297,7 @@ func (s *server) export(c *gin.Context) {
 					entry.err = errExportProxyConsent
 					return
 				}
-				if src.ContentHash != "" {
+				if hasExportSourceHash(src) {
 					// 后台先核对原片指纹，再探测真正用于导出的输入。
 					entry.result = exportSourceProbe{path: exportPath, width: src.Width, height: src.Height, rotation: src.Rotation}
 					return
@@ -3947,6 +3978,8 @@ func friendlyExportErrMsg(code, lastError string) string {
 		return exportCompletionFailure
 	case ExportErrProxyConsent:
 		return exportProxyConsentMessage
+	case ExportErrSourceChanged:
+		return exportSourceChangedMessage
 	case ExportErrUnknown, "":
 		if lastError == "" {
 			return ""
@@ -4521,17 +4554,12 @@ func (s *server) exportCheckHandler(c *gin.Context) {
 			// v5.12.2 P1 修复：pathInDataDir → pathInAllowedDirs（与 exportHandler probe / frameHandler 对齐）。
 			// src.Path 是用户原始文件，可能位于 media_root 而非 DataDir，不强制校验。
 			if s.exportRawPathAllowed(src.Path) {
-				if _, statErr := os.Stat(src.Path); statErr == nil {
-					if src.ContentHash == "" {
-						check.rawReady = true
-					} else {
-						currentHash, hashErr := s.contentHashContext(c.Request.Context(), src.Path)
-						check.rawReady = hashErr == nil && currentHash == src.ContentHash
-					}
+				if info, statErr := os.Stat(src.Path); statErr == nil && info.Mode().IsRegular() {
+					check.rawReady = s.matchesExportOriginal(c.Request.Context(), src)
 				}
 			}
 			if !check.rawReady && src.ProxyPath != "" && s.pathInAllowedDirs(src.ProxyPath) {
-				if _, perr := os.Stat(src.ProxyPath); perr == nil {
+				if info, perr := os.Stat(src.ProxyPath); perr == nil && info.Mode().IsRegular() {
 					check.proxyReady = true
 				}
 			}

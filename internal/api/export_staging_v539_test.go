@@ -76,6 +76,10 @@ func TestStageExportSourcesRejectsChangedRawContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	quickHash, err := media.QuickHash(sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(sourcePath, []byte("changed-export-source"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -84,5 +88,11 @@ func TestStageExportSourcesRejectsChangedRawContent(t *testing.T) {
 	_, _, err = s.stageExportSources(context.Background(), make(chan struct{}), []*store.Source{{ID: 1, Path: sourcePath, ContentHash: expectedHash}}, ec, 1)
 	if err == nil || !strings.Contains(err.Error(), "changed while staging") {
 		t.Fatalf("want changed-content error, got %v", err)
+	}
+	ec = []media.ExportClipV2{{SrcPath: sourcePath}}
+	_, cleanup, err := s.stageExportSources(context.Background(), make(chan struct{}), []*store.Source{{ID: 1, Path: sourcePath, QuickHash: quickHash}}, ec, 2)
+	defer cleanup()
+	if err == nil {
+		t.Error("legacy original changed before staging was accepted for encoding")
 	}
 }

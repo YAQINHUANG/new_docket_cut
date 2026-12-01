@@ -87,6 +87,108 @@ func TestExportRejectsUnknownAudioAfterProbeFailure(t *testing.T) {
 	}
 }
 
+func TestLegacyExportChecksQuickHashBeforeUsingOriginal(t *testing.T) {
+	for _, bin := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skipf("%s is required for the export regression", bin)
+		}
+	}
+	data := canonicalTransferTempDir(t)
+	s, srv, st := rc1MediaServer(t, Deps{DataDir: data, FFmpegBin: "ffmpeg", FFprobe: "ffprobe"})
+	client := historyTestClient(t, srv)
+	project, err := st.CreateProject("旧项目原片被替换")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := filepath.Join(data, "original.mp4")
+	replacement := filepath.Join(data, "replacement.mp4")
+	makeVideo := func(path, color string) {
+		t.Helper()
+		s3FFmpeg(t, "-f", "lavfi", "-i", "color=c="+color+":s=160x90:r=30:d=1.5",
+			"-c:v", "libx264", "-threads:v", "1", "-pix_fmt", "yuv420p", path)
+	}
+	makeVideo(original, "red")
+	makeVideo(replacement, "blue")
+	hash, err := media.QuickHash(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	red, err := os.ReadFile(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := filepath.Join(data, "proxy", "legacy.mp4")
+	s1Write(t, proxy, string(red))
+	src, err := st.CreateSource(project.ID, original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{
+		QuickHash: hash, Width: 160, Height: 90, Fps: 30, DurationSec: 1.5, Proxy720: proxy, Status: "ready",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 30, 30); err != nil {
+		t.Fatal(err)
+	}
+	endpoint := fmt.Sprintf("%s/api/projects/%d/export", srv.URL, project.ID)
+	check := func(wantMissing, wantFallback int) {
+		t.Helper()
+		status, body := historyRequest(t, client, http.MethodGet, endpoint+"/check", "")
+		var result struct {
+			Missing       int  `json:"missing"`
+			FallbackProxy int  `json:"fallback_proxy"`
+			OK            bool `json:"ok"`
+		}
+		if status != http.StatusOK || json.Unmarshal(body, &result) != nil ||
+			result.Missing != wantMissing || result.FallbackProxy != wantFallback || result.OK != (wantMissing == 0) {
+			t.Errorf("unexpected preflight for the legacy original: %d %s", status, body)
+		}
+	}
+	check(0, 0)
+	if err := os.Rename(replacement, original); err != nil {
+		t.Fatal(err)
+	}
+	check(0, 1)
+	run := func(parameters string) *store.Export {
+		t.Helper()
+		status, body := historyRequest(t, client, http.MethodPost, endpoint, parameters)
+		var receipt expState
+		if status != http.StatusAccepted || json.Unmarshal(body, &receipt) != nil || receipt.ExportID <= 0 {
+			t.Fatalf("export did not queue: %d %s", status, body)
+		}
+		if !s.WaitBackgroundTimeout(15 * time.Second) {
+			t.Fatal("export did not reach a terminal state")
+		}
+		row, err := st.GetExport(receipt.ExportID)
+		if err != nil || row == nil {
+			t.Fatalf("missing export outcome: %+v (%v)", row, err)
+		}
+		return row
+	}
+	unconfirmed := run(`{"resolution":"480p"}`)
+	if unconfirmed.Status == "done" {
+		// Capture which video the retired path actually rendered.
+		s3AssertColor(t, s3RGB(t, filepath.Join(data, "export", filepath.Base(unconfirmed.File)), "0.25"), 50, 50, "blue")
+	}
+	if unconfirmed.Status != "failed" || unconfirmed.ErrorCode != "proxy_consent_required" || unconfirmed.File != "" {
+		t.Errorf("replacement was not blocked before using a proxy: %+v", unconfirmed)
+	}
+	confirmed := run(`{"resolution":"480p","allow_proxy_fallback":true}`)
+	if confirmed.Status != "done" || confirmed.File == "" {
+		t.Fatalf("confirmed legacy proxy export failed: %+v", confirmed)
+	}
+	s3AssertColor(t, s3RGB(t, filepath.Join(data, "export", filepath.Base(confirmed.File)), "0.25"), 50, 50, "red")
+	if err := os.Remove(proxy); err != nil {
+		t.Fatal(err)
+	}
+	check(1, 0)
+	noProxy := run(`{"resolution":"480p","allow_proxy_fallback":true}`)
+	if noProxy.Status != "failed" || noProxy.ErrorCode != "source_changed" || noProxy.File != "" {
+		t.Errorf("expected the replaced original to require relinking: %+v", noProxy)
+	}
+}
+
 func TestExportUsesVerifiedOriginalDespiteCorruptProxy(t *testing.T) {
 	for _, bin := range []string{"ffmpeg", "ffprobe"} {
 		if _, err := exec.LookPath(bin); err != nil {

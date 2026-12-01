@@ -48,6 +48,7 @@ const EXPORT_ERROR_CODE_MSG: Record<string, string> = {
   interrupted: "程序异常中断，请重新导出",
   registration_pending: "成片尚未登记。可在「已导出」中查看或清理保留的文件。",
   [PROXY_CONSENT_REQUIRED]: "部分原视频已变化或不可用。请先确认是否使用代理视频继续导出。",
+  source_changed: "原视频内容已变化，请重新关联原视频后再导出。",
   unknown: "导出失败",
 };
 
@@ -232,7 +233,7 @@ export const ExportPage = memo(function ExportPage({ projectId, canExport, aspec
       if (r.missing > 0) {
         setStatus("failed");
         setErrorCode("");
-        setErrorMessage(`有 ${r.missing} 个片段的源文件缺失且无代理文件可用，无法导出。请重新上传或重链源文件。`);
+        setErrorMessage(`有 ${r.missing} 个片段的原视频已变化或不可用，且没有可用的代理。请重新关联原视频后再导出。`);
         exportingRef.current = false;
         return;
       }
