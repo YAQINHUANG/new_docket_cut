@@ -21,15 +21,26 @@ type snapshotReceipt struct {
 	Copies map[string]string `json:"copies"`
 }
 
+type stagedSnapshot struct {
+	info   os.FileInfo
+	digest string
+}
+
 func (stage *ownedStagingDir) noteSnapshot(file *os.File, name string) error {
 	if stage.snapshots == nil {
-		stage.snapshots = make(map[string]os.FileInfo)
+		stage.snapshots = make(map[string]stagedSnapshot)
 	}
 	info, err := file.Stat()
 	if err == nil {
-		stage.snapshots[name] = info
+		stage.snapshots[name] = stagedSnapshot{info: info}
 	}
 	return err
+}
+
+func (stage *ownedStagingDir) noteSnapshotDigest(name, digest string) {
+	entry := stage.snapshots[name]
+	entry.digest = digest
+	stage.snapshots[name] = entry
 }
 
 func (stage *ownedStagingDir) saveSnapshotReceipt(copies map[string]string) {
@@ -65,6 +76,17 @@ func checkSnapshotReceipt(parent *os.Root, name, kind string, expected os.FileIn
 	}
 	file, _, err := openRegularFileInRoot(root, snapshotReceiptName)
 	if os.IsNotExist(err) {
+		// The old directory attribute only proves who made the folder. It
+		// cannot authorize removing bytes that an operator may have edited.
+		entries, readErr := fs.ReadDir(root.FS(), ".")
+		if readErr != nil {
+			return true, false
+		}
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), "source-") {
+				return true, false
+			}
+		}
 		return false, false
 	}
 	if err != nil {
@@ -86,19 +108,31 @@ func checkSnapshotReceipt(parent *os.Root, name, kind string, expected os.FileIn
 			continue
 		}
 		digest := receipt.Copies[entry.Name()]
-		if len(digest) != 64 || !isKnownStagingMember(kind, entry.Name(), entry) {
-			return true, false
-		}
-		copyFile, _, err := openRegularFileInRoot(root, entry.Name())
-		if err != nil {
-			return true, false
-		}
-		actual, err := media.ContentHashFileContext(context.Background(), copyFile)
-		copyFile.Close()
-		if err != nil || actual != digest {
+		if !isKnownStagingMember(kind, entry.Name(), entry) || !matchesSnapshotCopy(root, entry.Name(), digest, nil) {
 			return true, false
 		}
 		count++
 	}
 	return true, count == len(receipt.Copies)
+}
+
+func matchesSnapshotCopy(root *os.Root, name, expectedHash string, expectedFile os.FileInfo) bool {
+	if len(expectedHash) != 64 {
+		return false
+	}
+	file, info, err := openRegularFileInRoot(root, name)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	if expectedFile != nil && !os.SameFile(expectedFile, info) {
+		return false
+	}
+	actual, err := media.ContentHashFileContext(context.Background(), file)
+	if err != nil || actual != expectedHash {
+		return false
+	}
+	current, err := root.Lstat(name)
+	return err == nil && os.SameFile(info, current) && info.Size() == current.Size() &&
+		info.ModTime().Equal(current.ModTime()) && cleanupFileIdentity(info) == cleanupFileIdentity(current)
 }

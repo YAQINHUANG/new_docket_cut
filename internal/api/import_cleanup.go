@@ -39,7 +39,7 @@ type ownedStagingDir struct {
 	path      string
 	kind      string
 	entries   map[string]ownedStagingEntry
-	snapshots map[string]os.FileInfo
+	snapshots map[string]stagedSnapshot
 	once      sync.Once
 }
 
@@ -144,8 +144,7 @@ func (stage *ownedStagingDir) remove() error {
 				continue
 			}
 			expected := stage.snapshots[entry.Name()]
-			current, err := stage.root.Lstat(entry.Name())
-			if expected == nil || err != nil || !os.SameFile(expected, current) {
+			if expected.info == nil || !matchesSnapshotCopy(stage.root, entry.Name(), expected.digest, expected.info) {
 				return errCleanupIdentity
 			}
 		}

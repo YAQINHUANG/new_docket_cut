@@ -281,7 +281,7 @@ func TestImportSnapshotsCleanUpInGroupWritableDataDirectory(t *testing.T) {
 	}
 	unknown := filepath.Join(data, ".import-123", "source-456.mp4")
 	s1Write(t, unknown, "unowned file")
-	result, err := cleanupStaleStagingAt(data, DefaultStagingCleanupAge, time.Now().Add(48*time.Hour))
+	result, err := cleanupStaleStagingAt(data, stagingTestStore(t), DefaultStagingCleanupAge, time.Now().Add(48*time.Hour))
 	if err != nil || result.Removed != 1 || result.Protected != 1 {
 		t.Errorf("startup staging cleanup = %+v (%v)", result, err)
 	}
@@ -331,7 +331,7 @@ func TestRestoredSnapshotRequiresProofOfTheCopiedBytes(t *testing.T) {
 			}
 		}
 	}
-	result, err := cleanupStaleStagingAt(restored, DefaultStagingCleanupAge, time.Now().Add(48*time.Hour))
+	result, err := cleanupStaleStagingAt(restored, stagingTestStore(t), DefaultStagingCleanupAge, time.Now().Add(48*time.Hour))
 	if err != nil || result.Removed != 1 || result.Protected != 1 {
 		t.Errorf("restored snapshots cleanup = %+v (%v), want one verified copy removed and one changed copy protected", result, err)
 	}

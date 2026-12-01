@@ -1,13 +1,155 @@
 package api
 
 import (
+	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"videoeditor/internal/media"
 	"videoeditor/internal/store"
 )
+
+func TestMediaBrowserDoesNotOfferInternalSnapshots(t *testing.T) {
+	root := canonicalTransferTempDir(t)
+	data := filepath.Join(root, "app-data")
+	original := filepath.Join(data, "uploads", "original.mp4")
+	internal := []string{
+		filepath.Join(data, ".import-31"),
+		filepath.Join(data, "export-staging"),
+		filepath.Join(data, "import-tasks"),
+	}
+	s1Write(t, original, "original")
+	for _, dir := range internal {
+		s1Write(t, filepath.Join(dir, "source-2.mp4"), "snapshot")
+	}
+	_, srv, st := rc1MediaServer(t, Deps{DataDir: data, MediaRoots: []string{root}})
+	project, err := st.CreateProject("素材库")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := historyTestClient(t, srv)
+	browse := srv.URL + "/api/browse?path="
+	code, body := historyRequest(t, client, http.MethodGet, browse+url.QueryEscape(data), "")
+	if code != http.StatusOK || !strings.Contains(string(body), `"name":"uploads"`) {
+		t.Fatalf("media root must still show the permanent upload directory: %d %s", code, body)
+	}
+	for _, dir := range internal {
+		if strings.Contains(string(body), fmt.Sprintf(`"name":%q`, filepath.Base(dir))) {
+			t.Errorf("browser exposes internal directory %s", filepath.Base(dir))
+		}
+		if code, _ := historyRequest(t, client, http.MethodGet, browse+url.QueryEscape(dir), ""); code != http.StatusBadRequest {
+			t.Errorf("opening internal directory %s returned %d", filepath.Base(dir), code)
+		}
+	}
+	endpoint := fmt.Sprintf("%s/api/projects/%d/sources/import", srv.URL, project.ID)
+	if code, body := historyRequest(t, client, http.MethodPost, endpoint, fmt.Sprintf(`{"path":%q}`, filepath.Join(internal[0], "source-2.mp4"))); code != http.StatusBadRequest {
+		t.Errorf("import accepted an internal snapshot: %d %s", code, body)
+	}
+	if code, body := historyRequest(t, client, http.MethodGet, browse+url.QueryEscape(filepath.Dir(original)), ""); code != http.StatusOK || !strings.Contains(string(body), `"name":"original.mp4"`) {
+		t.Errorf("permanent uploaded original is missing: %d %s", code, body)
+	}
+}
+
+func TestStartupPreservesReferencedSnapshot(t *testing.T) {
+	data := canonicalTransferTempDir(t)
+	st, err := store.Open(filepath.Join(data, "app.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	project, err := st.CreateProject("过去从暂存目录导入的项目")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range []struct {
+		folder, kind string
+		referenced   bool
+		relative     bool
+	}{
+		{".import-61", "import", true, false},
+		{".import-62", "import", false, false},
+		{"export-staging/15-3", "export", true, true},
+	} {
+		dir := filepath.Join(data, filepath.FromSlash(fixture.folder))
+		path := filepath.Join(dir, "source-2.mp4")
+		saveTestSnapshot(t, dir, fixture.kind, "source-2.mp4")
+		if fixture.referenced {
+			if fixture.relative {
+				wd, err := os.Getwd()
+				if err != nil {
+					t.Fatal(err)
+				}
+				path, err = filepath.Rel(wd, path)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			src, err := st.CreateSource(project.ID, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 30, 30); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	result, err := cleanupStaleStagingAt(data, st, time.Hour, time.Now().Add(48*time.Hour))
+	if err != nil || result.Protected < 2 || result.Removed != physicalCleanupCount(t, data, 1) {
+		t.Errorf("cleanup must preserve the registered snapshot and process the unreferenced one: %+v (%v)", result, err)
+	}
+	assertStagingContents(t, filepath.Join(data, ".import-61", "source-2.mp4"), "snapshot")
+	assertStagingContents(t, filepath.Join(data, "export-staging", "15-3", "source-2.mp4"), "snapshot")
+	assertPhysicalCleanup(t, filepath.Join(data, ".import-62"))
+}
+
+func TestLiveSnapshotCleanupPreservesInPlaceEdit(t *testing.T) {
+	data := canonicalTransferTempDir(t)
+	path := filepath.Join(data, "original.mp4")
+	s1Write(t, path, "before")
+	s := &server{d: Deps{DataDir: data, MediaRoots: []string{data}}}
+	input, err := s.openImportInput(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, _, _, cleanup, err := s.snapshotImportInputFromHandle(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(snapshot, []byte("edited"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(snapshot, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	cleanup()
+	assertStagingContents(t, snapshot, "edited")
+	assertStagingContents(t, path, "before")
+}
+
+func TestLegacySnapshotWithoutContentProofKeepsUserEdit(t *testing.T) {
+	data := canonicalTransferTempDir(t)
+	dir := filepath.Join(data, ".import-42")
+	path := filepath.Join(dir, "source-2.mp4")
+	s1Write(t, path, "snapshot")
+	recordStagingOwner(dir, "import", filepath.Base(dir))
+	if err := os.WriteFile(path, []byte("replaced contents"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := cleanupStaleStagingAt(data, stagingTestStore(t), time.Hour, time.Now().Add(48*time.Hour))
+	if err != nil || result.Protected != 1 || result.Removed != 0 {
+		t.Errorf("legacy snapshot with unknown bytes must be preserved: %+v (%v)", result, err)
+	}
+	assertStagingContents(t, path, "replaced contents")
+}
 
 func TestCleanupStaleStagingRemovesOnlyOldInternalDirectories(t *testing.T) {
 	dataDir := canonicalTransferTempDir(t)
@@ -35,8 +177,8 @@ func TestCleanupStaleStagingRemovesOnlyOldInternalDirectories(t *testing.T) {
 			t.Fatalf("create export staging directory %s: %v", path, err)
 		}
 	}
-	s1Write(t, filepath.Join(oldImport, "source-31.mp4"), "snapshot")
-	s1Write(t, filepath.Join(oldExport, "source-21.mov"), "snapshot")
+	saveTestSnapshot(t, oldImport, "import", "source-31.mp4")
+	saveTestSnapshot(t, oldExport, "export", "source-21.mov")
 	recordStagingOwner(oldImport, "import", filepath.Base(oldImport))
 	recordStagingOwner(newImport, "import", filepath.Base(newImport))
 	recordStagingOwner(oldExport, "export", filepath.Base(oldExport))
@@ -55,7 +197,7 @@ func TestCleanupStaleStagingRemovesOnlyOldInternalDirectories(t *testing.T) {
 		}
 	}
 
-	result, err := cleanupStaleStagingAt(dataDir, maxAge, time.Now())
+	result, err := cleanupStaleStagingAt(dataDir, stagingTestStore(t), maxAge, time.Now())
 	if err != nil {
 		t.Fatalf("cleanup stale staging: %v", err)
 	}
@@ -109,7 +251,7 @@ func TestCleanupStaleStagingRemovesOldImportTaskDirectories(t *testing.T) {
 			}
 		})
 	}
-	result, err := cleanupStaleStagingAt(dataDir, 24*time.Hour, time.Now())
+	result, err := cleanupStaleStagingAt(dataDir, stagingTestStore(t), 24*time.Hour, time.Now())
 	if err != nil {
 		t.Fatalf("cleanup stale import task: %v", err)
 	}
@@ -288,9 +430,35 @@ func TestCleanupStaleImportArtifactsKeepsRelativeReferencedPaths(t *testing.T) {
 }
 
 func TestCleanupStaleStagingRejectsInvalidRoot(t *testing.T) {
-	if _, err := cleanupStaleStagingAt(filepath.Join(t.TempDir(), "missing"), time.Hour, time.Now()); err == nil {
+	if _, err := cleanupStaleStagingAt(filepath.Join(t.TempDir(), "missing"), stagingTestStore(t), time.Hour, time.Now()); err == nil {
 		t.Fatal("missing data directory should return an error")
 	}
+}
+
+func stagingTestStore(t *testing.T) *store.Store {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "app.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+func saveTestSnapshot(t *testing.T, dir, kind, name string) {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	s1Write(t, path, "snapshot")
+	digest, err := media.ContentHash(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage, err := openOwnedStagingDir(dir, kind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stage.root.Close()
+	stage.saveSnapshotReceipt(map[string]string{name: digest})
 }
 
 func TestOwnedStagingCleanupIsIdempotent(t *testing.T) {

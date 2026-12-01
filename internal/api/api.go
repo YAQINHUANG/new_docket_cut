@@ -2420,6 +2420,8 @@ func (s *server) snapshotImportInputFromHandleContext(snapshotCtx context.Contex
 	}
 	hasher := sha256.New()
 	written, copyErr := copyImportSnapshotWithContext(snapshotCtx, io.MultiWriter(dstFile, hasher), srcFile)
+	contentHash = hex.EncodeToString(hasher.Sum(nil))
+	stage.noteSnapshotDigest(snapshotName, contentHash)
 	if copyErr != nil {
 		_ = dstFile.Close()
 		cleanupNow()
@@ -2446,7 +2448,6 @@ func (s *server) snapshotImportInputFromHandleContext(snapshotCtx context.Contex
 		cleanupNow()
 		return "", "", "", func() {}, fmt.Errorf("close import snapshot: %w", err)
 	}
-	contentHash = hex.EncodeToString(hasher.Sum(nil))
 	if (input.expectedContentHash != "" && contentHash != input.expectedContentHash) ||
 		(input.receivedContentHash != "" && contentHash != input.receivedContentHash) {
 		cleanupNow()
@@ -3318,6 +3319,7 @@ func (stage *ownedStagingDir) copyExportSource(ctx context.Context, cancelCh <-c
 		return "", err
 	}
 	digest, err := copyExportSourceReader(ctx, cancelCh, src, dst, expectedHash)
+	stage.noteSnapshotDigest(dstName, digest)
 	if err != nil {
 		_ = dst.Close()
 		return "", err
@@ -3334,12 +3336,13 @@ func (stage *ownedStagingDir) copyExportSource(ctx context.Context, cancelCh <-c
 
 func copyExportSourceReader(ctx context.Context, cancelCh <-chan struct{}, src io.Reader, dst io.Writer, expectedHash string) (string, error) {
 	hasher := sha256.New()
-	if _, err := copyReaderWithContext(ctx, cancelCh, io.MultiWriter(dst, hasher), src); err != nil {
-		return "", fmt.Errorf("copy export source: %w", err)
-	}
+	_, err := copyReaderWithContext(ctx, cancelCh, io.MultiWriter(dst, hasher), src)
 	digest := hex.EncodeToString(hasher.Sum(nil))
+	if err != nil {
+		return digest, fmt.Errorf("copy export source: %w", err)
+	}
 	if expectedHash != "" && digest != expectedHash {
-		return "", errors.New("export source changed while staging")
+		return digest, errors.New("export source changed while staging")
 	}
 	return digest, nil
 }
@@ -4778,7 +4781,7 @@ func (s *server) pathAllowed(p string) bool {
 	}
 	// review-v3.0 F3：解析符号链接，避免 media_root 内软链接指向目录外导致越界读取。
 	abs = resolveExistingPrefix(abs)
-	if s.isStagedUploadPath(abs) {
+	if s.isStagedUploadPath(abs) || isInternalMediaStagingPath(s.resolvedDataRoot(), abs) {
 		return false
 	}
 	if s.isExportBrowseDir(filepath.Dir(abs)) && s.hideUnregisteredExport(filepath.Base(abs)) {
@@ -4898,7 +4901,9 @@ func (s *server) browseHandler(c *gin.Context) {
 	}
 	var out []map[string]any
 	abs, _ := filepath.Abs(path)
-	isExportDir := s.isExportBrowseDir(resolveExistingPrefix(abs))
+	resolved := resolveExistingPrefix(abs)
+	dataRoot := s.resolvedDataRoot()
+	isExportDir := s.isExportBrowseDir(resolved)
 	for _, e := range entries {
 		info, err := e.Info()
 		if err != nil {
@@ -4906,7 +4911,11 @@ func (s *server) browseHandler(c *gin.Context) {
 		}
 		name := e.Name()
 		full := filepath.Join(path, name)
-		if (isUploadStagingName(name) && !s.pathAllowed(full)) || (isExportDir && s.hideUnregisteredExport(name)) {
+		real := filepath.Join(resolved, name)
+		if e.Type()&os.ModeSymlink != 0 {
+			real = resolveExistingPrefix(real)
+		}
+		if isInternalMediaStagingPath(dataRoot, real) || (isUploadStagingName(name) && !s.pathAllowed(full)) || (isExportDir && s.hideUnregisteredExport(name)) {
 			continue
 		}
 		// v2.8 切片93 O-19: mod_time 用于前端按日期排序（Unix 秒，int64）

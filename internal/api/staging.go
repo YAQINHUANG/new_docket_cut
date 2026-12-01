@@ -32,19 +32,22 @@ type StagingCleanupResult struct {
 
 // CleanupStaleStaging 清理服务异常退出后遗留的内部 staging 目录。
 // 用户源文件、导出成品和 export-staging 根目录均不在清理范围内。
-func CleanupStaleStaging(dataDir string, maxAge time.Duration) (StagingCleanupResult, error) {
+func CleanupStaleStaging(dataDir string, st *store.Store, maxAge time.Duration) (StagingCleanupResult, error) {
 	release, err := acquireStagingProcessLock(context.Background(), dataDir)
 	if err != nil {
 		return StagingCleanupResult{}, err
 	}
 	defer release()
-	return cleanupStaleStagingAt(dataDir, maxAge, time.Now())
+	return cleanupStaleStagingAt(dataDir, st, maxAge, time.Now())
 }
 
-func cleanupStaleStagingAt(dataDir string, maxAge time.Duration, now time.Time) (StagingCleanupResult, error) {
+func cleanupStaleStagingAt(dataDir string, st *store.Store, maxAge time.Duration, now time.Time) (StagingCleanupResult, error) {
 	var result StagingCleanupResult
 	if strings.TrimSpace(dataDir) == "" {
 		return result, errors.New("staging data directory is empty")
+	}
+	if st == nil {
+		return result, errors.New("project database is required for staging cleanup")
 	}
 	if maxAge <= 0 {
 		maxAge = DefaultStagingCleanupAge
@@ -55,7 +58,7 @@ func cleanupStaleStagingAt(dataDir string, maxAge time.Duration, now time.Time) 
 	}
 	defer root.Close()
 
-	if err := scanStagingDirectories(root, "import", isImportSnapshotName, maxAge, now, &result); err != nil {
+	if err := scanStagingDirectories(root, st, "import", isImportSnapshotName, maxAge, now, &result); err != nil {
 		return result, err
 	}
 	tasks, err := optionalStagingSubroot(root, "import-tasks")
@@ -78,7 +81,7 @@ func cleanupStaleStagingAt(dataDir string, maxAge time.Duration, now time.Time) 
 				continue
 			}
 			kind := "import-task/" + source.Name()
-			err = scanStagingDirectories(sourceRoot, kind, isImportTaskName, maxAge, now, &result)
+			err = scanStagingDirectories(sourceRoot, st, kind, isImportTaskName, maxAge, now, &result)
 			sourceRoot.Close()
 			if err != nil {
 				return result, err
@@ -90,8 +93,37 @@ func cleanupStaleStagingAt(dataDir string, maxAge time.Duration, now time.Time) 
 		return result, err
 	}
 	defer exports.Close()
-	err = scanStagingDirectories(exports, "export", isExportStagingName, maxAge, now, &result)
+	err = scanStagingDirectories(exports, st, "export", isExportStagingName, maxAge, now, &result)
 	return result, err
+}
+
+func (s *server) resolvedDataRoot() string {
+	data, err := filepath.Abs(s.d.DataDir)
+	if s.d.DataDir == "" || err != nil {
+		return ""
+	}
+	return resolveExistingPrefix(data)
+}
+
+// The media root may include app data. Older references remain usable and
+// protected, while new originals must come from durable locations.
+func isInternalMediaStagingPath(data, file string) bool {
+	if data == "" {
+		return false
+	}
+	rel, err := filepath.Rel(data, file)
+	if err != nil || !filepath.IsLocal(rel) {
+		return false
+	}
+	directory, remaining, _ := strings.Cut(rel, string(os.PathSeparator))
+	if directory == "import-tasks" || directory == "export-staging" || isImportSnapshotName(directory) {
+		return true
+	}
+	if directory == "proxy" || directory == "strip" || directory == "waveform" {
+		artifact, _, _ := strings.Cut(remaining, string(os.PathSeparator))
+		return strings.HasPrefix(artifact, importPublishStagePrefix)
+	}
+	return false
 }
 
 func openStagingDataRoot(dataDir string) (*os.Root, string, error) {
@@ -180,7 +212,7 @@ func optionalStagingSubroot(root *os.Root, name string) (*os.Root, error) {
 	return openTransferComponent(root, name, false)
 }
 
-func scanStagingDirectories(root *os.Root, kind string, validName func(string) bool, maxAge time.Duration, now time.Time, result *StagingCleanupResult) error {
+func scanStagingDirectories(root *os.Root, st *store.Store, kind string, validName func(string) bool, maxAge time.Duration, now time.Time, result *StagingCleanupResult) error {
 	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return err
@@ -200,17 +232,33 @@ func scanStagingDirectories(root *os.Root, kind string, validName func(string) b
 		if !info.IsDir() || now.Sub(info.ModTime()) <= maxAge {
 			continue
 		}
-		present, verified := checkSnapshotReceipt(root, entry.Name(), kind, info)
-		if !present {
-			verified = hasStagingOwner(root, entry.Name(), kind, info)
-		}
-		if !verified {
-			result.Protected++
-			continue
-		}
-		removeStaleStagingEntry(root, entry.Name(), kind, info, result)
+		cleanupStaleStagingDirectory(root, st, entry.Name(), kind, info, result)
 	}
 	return nil
+}
+
+func cleanupStaleStagingDirectory(root *os.Root, st *store.Store, name, kind string, info os.FileInfo, result *StagingCleanupResult) {
+	path := filepath.Join(root.Name(), name)
+	lease := st.AcquireSourcePathWrite([]store.SourceCleanupPath{{Path: path, IsDir: true}})
+	defer lease.Release()
+	refs, err := st.CountSourcesByPath(path)
+	if err != nil {
+		result.Failed++
+		return
+	}
+	if refs > 0 {
+		result.Protected++
+		return
+	}
+	present, verified := checkSnapshotReceipt(root, name, kind, info)
+	if !present {
+		verified = hasStagingOwner(root, name, kind, info)
+	}
+	if !verified {
+		result.Protected++
+		return
+	}
+	removeStaleStagingEntry(root, name, kind, info, result)
 }
 
 func removeStaleStagingEntry(root *os.Root, name, kind string, info os.FileInfo, result *StagingCleanupResult) {
@@ -415,7 +463,7 @@ func cleanupStaleImportArtifactsAt(dataDir string, st *store.Store, maxAge time.
 			artifact, ok := strings.CutPrefix(name, importPublishStagePrefix)
 			return ok && isManagedImportArtifactName(artifact, spec.ext, spec.isDir)
 		}
-		if err := scanStagingDirectories(root, "import-task/"+spec.category, isPublishStage, maxAge, now, &result); err != nil {
+		if err := scanStagingDirectories(root, st, "import-task/"+spec.category, isPublishStage, maxAge, now, &result); err != nil {
 			log.Printf("staging_cleanup_read_failed kind=import-publish root=%s err=%v", spec.category, err)
 			result.Failed++
 			continue

@@ -34,15 +34,15 @@ func main() {
 	}
 	dataDirectory := api.CheckDataDirectory(cfg.Server.DataDir)
 	log.Printf("data directory check writable=%t publication=%t xattrs=%t", dataDirectory.Writable, dataDirectory.Publication, dataDirectory.Xattrs)
-	// 启动期只清理服务自身遗留的 staging 临时目录；用户源文件、导出成品和媒体根目录不在范围内。
-	if stagingResult, stagingErr := api.CleanupStaleStaging(cfg.Server.DataDir, api.DefaultStagingCleanupAge); stagingErr != nil {
-		log.Printf("warning: cleanup stale staging failed: %v", stagingErr)
-	} else if stagingResult.Removed+stagingResult.Protected+stagingResult.Pending+stagingResult.Failed > 0 {
-		log.Printf("cleanup stale staging: removed=%d protected=%d pending=%d failed=%d", stagingResult.Removed, stagingResult.Protected, stagingResult.Pending, stagingResult.Failed)
-	}
 	st, err := store.OpenWithProjectFPS(cfg.Server.DataDir+"/app.db", cfg.Project.DefaultFPS)
 	if err != nil {
 		log.Fatalf("store: %v", err)
+	}
+	// Read project references before removing any expired staging directories.
+	if stagingResult, stagingErr := api.CleanupStaleStaging(cfg.Server.DataDir, st, api.DefaultStagingCleanupAge); stagingErr != nil {
+		log.Printf("warning: cleanup stale staging failed: %v", stagingErr)
+	} else if stagingResult.Removed+stagingResult.Protected+stagingResult.Pending+stagingResult.Failed > 0 {
+		log.Printf("cleanup stale staging: removed=%d protected=%d pending=%d failed=%d", stagingResult.Removed, stagingResult.Protected, stagingResult.Pending, stagingResult.Failed)
 	}
 	if pending, err := api.RecoverStorageTransfers(st, cfg.Server.DataDir, cfg.Server.ExternalStorageDirs); err != nil {
 		log.Fatalf("recover storage transfers: %v", err)
