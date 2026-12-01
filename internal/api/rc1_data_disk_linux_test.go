@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -21,7 +22,27 @@ func TestDataDiskLifecycleWhenExclusiveRenameIsUnavailable(t *testing.T) {
 			t.Skipf("requires %s", bin)
 		}
 	}
+	for _, existing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("existing-shared-dirs=%t", existing), func(t *testing.T) {
+			testDataDiskLifecycleWhenExclusiveRenameIsUnavailable(t, existing)
+		})
+	}
+}
+
+func testDataDiskLifecycleWhenExclusiveRenameIsUnavailable(t *testing.T, existing bool) {
+	t.Helper()
 	data := canonicalTransferTempDir(t)
+	if existing {
+		for _, dir := range []string{"uploads", "export"} {
+			path := filepath.Join(data, dir)
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(path, 0o775); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	input := filepath.Join(t.TempDir(), "original.mp4")
 	s3FFmpeg(t, "-f", "lavfi", "-i", "color=c=red:s=160x90:r=30:d=1", "-f", "lavfi", "-i", "sine=d=1",
 		"-c:v", "libx264", "-threads:v", "1", "-c:a", "aac", input)
@@ -108,6 +129,113 @@ func TestDataDiskLifecycleWhenExclusiveRenameIsUnavailable(t *testing.T) {
 	}
 }
 
+func TestSharedPublicationFallbackNeverOverwritesExistingFile(t *testing.T) {
+	path := canonicalTransferTempDir(t)
+	if err := os.Chmod(path, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	old := renameNoReplaceAt
+	renameNoReplaceAt = func(int, string, int, string, uint) error { return unix.EINVAL }
+	t.Cleanup(func() { renameNoReplaceAt = old })
+	s1Write(t, filepath.Join(path, "incoming"), "application file")
+	s1Write(t, filepath.Join(path, "existing"), "existing user file")
+	dir, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	info, err := os.Stat(filepath.Join(path, "incoming"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := moveImportArtifactAt(dir, "incoming", dir, "existing", info); !errors.Is(err, os.ErrExist) {
+		t.Errorf("publication over an existing name returned %v, want EEXIST", err)
+	}
+	assertStagingContents(t, filepath.Join(path, "incoming"), "application file")
+	assertStagingContents(t, filepath.Join(path, "existing"), "existing user file")
+}
+
+func TestSharedPublicationCleanupPreservesReplacement(t *testing.T) {
+	path := canonicalTransferTempDir(t)
+	if err := os.Chmod(path, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(path, "incoming")
+	s1Write(t, src, "application file")
+	file, err := os.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	published := filepath.Join(path, "published")
+	if err := os.Rename(src, published); err != nil {
+		t.Fatal(err)
+	}
+	s1Write(t, src, "unrelated replacement")
+	dir, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	if err := removePublishedSource(dir, "incoming", file, false); !errors.Is(err, errCleanupIdentity) {
+		t.Errorf("cleanup of a replacement returned %v", err)
+	}
+	assertStagingContents(t, src, "unrelated replacement")
+	assertStagingContents(t, published, "application file")
+}
+
+func TestSharedUploadPublicationPreservesReplacementBeforeFallback(t *testing.T) {
+	path := canonicalTransferTempDir(t)
+	if err := os.Chmod(path, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	const staged, final, archived = ".uploading-73.mp4", "published.mp4", "archived.mp4"
+	s1Write(t, filepath.Join(path, staged), "accepted upload")
+	file, err := root.Open(staged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	owned, err := file.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := renameNoReplaceAt
+	renameNoReplaceAt = func(_ int, from string, _ int, to string, _ uint) error {
+		if from == staged && to == final {
+			if err := root.Rename(staged, archived); err != nil {
+				return err
+			}
+			s1Write(t, filepath.Join(path, staged), "unrelated replacement")
+		}
+		return unix.EINVAL
+	}
+	t.Cleanup(func() { renameNoReplaceAt = old })
+	if published, err := publishUploadedFile(root, staged, final, owned, file); published || !errors.Is(err, errCleanupIdentity) {
+		t.Errorf("replaced upload returned published=%t err=%v", published, err)
+	}
+	assertStagingContents(t, filepath.Join(path, staged), "unrelated replacement")
+	assertStagingContents(t, filepath.Join(path, archived), "accepted upload")
+	if _, err := root.Lstat(final); !os.IsNotExist(err) {
+		t.Errorf("replacement was published: %v", err)
+	}
+}
+
+func TestDataDirectoryReportsUnavailableExistingPublicationFolder(t *testing.T) {
+	data := canonicalTransferTempDir(t)
+	s1Write(t, filepath.Join(data, "uploads"), "an existing personal file")
+	status := CheckDataDirectory(data)
+	if !status.Writable || status.Publication {
+		t.Errorf("publishing cannot succeed with an existing file in place of uploads: %+v", status)
+	}
+	assertStagingContents(t, filepath.Join(data, "uploads"), "an existing personal file")
+}
+
 func TestImportSnapshotsCleanUpInGroupWritableDataDirectory(t *testing.T) {
 	data := canonicalTransferTempDir(t)
 	if err := os.Chmod(data, 0o775); err != nil {
@@ -143,4 +271,53 @@ func TestImportSnapshotsCleanUpInGroupWritableDataDirectory(t *testing.T) {
 	}
 	assertStagingContents(t, path, "user original")
 	assertStagingContents(t, unknown, "unowned file")
+}
+
+func TestRestoredSnapshotRequiresProofOfTheCopiedBytes(t *testing.T) {
+	data := canonicalTransferTempDir(t)
+	restored := canonicalTransferTempDir(t)
+	original := filepath.Join(data, "original.mp4")
+	s1Write(t, original, "original media bytes")
+	s := &server{d: Deps{DataDir: data, MediaRoots: []string{data}}}
+	for _, replace := range []bool{false, true} {
+		input, err := s.openImportInput(original)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path, _, _, cleanup, err := s.snapshotImportInputFromHandle(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer cleanup()
+		dir := filepath.Dir(path)
+		restoredDir := filepath.Join(restored, filepath.Base(dir))
+		if err := os.Mkdir(restoredDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			contents, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// A backup restored to a new volume has different file IDs and may
+			// not carry extended attributes at all.
+			if err := os.WriteFile(filepath.Join(restoredDir, entry.Name()), contents, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if replace {
+			if err := os.WriteFile(filepath.Join(restoredDir, filepath.Base(path)), []byte("replaced media bytes"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	result, err := cleanupStaleStagingAt(restored, DefaultStagingCleanupAge, time.Now().Add(48*time.Hour))
+	if err != nil || result.Removed != 1 || result.Protected != 1 {
+		t.Errorf("restored snapshots cleanup = %+v (%v), want one verified copy removed and one changed copy protected", result, err)
+	}
+	assertStagingContents(t, original, "original media bytes")
 }

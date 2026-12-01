@@ -79,17 +79,24 @@ func removeConfirmedCleanupEntry(parent *os.Root, name string, expected os.FileI
 }
 
 func removeCleanupEntry(parent *os.Root, name string, expected os.FileInfo, exportFingerprint string) error {
-	return isolateAndRemoveCleanupEntry(parent, name, expected, exportFingerprint, exportFingerprint != "" && expected.Mode().IsRegular())
+	return isolateAndRemoveCleanupEntry(parent, name, expected, cleanupVerification{exportFingerprint: exportFingerprint})
 }
 
 func removeOwnedStagingDirectory(parent *os.Root, name string, expected os.FileInfo) error {
 	if !expected.IsDir() || !controlledCleanupDir(expected) || expected.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
 		return errCleanupIdentity
 	}
-	return isolateAndRemoveCleanupEntry(parent, name, expected, "", true)
+	return isolateAndRemoveCleanupEntry(parent, name, expected, cleanupVerification{ownedStaging: true})
 }
 
-func isolateAndRemoveCleanupEntry(parent *os.Root, name string, expected os.FileInfo, exportFingerprint string, verifiedEntry bool) error {
+type cleanupVerification struct {
+	exportFingerprint string
+	ownedStaging      bool
+	publishedLink     bool
+}
+
+func isolateAndRemoveCleanupEntry(parent *os.Root, name string, expected os.FileInfo, verification cleanupVerification) error {
+	verifiedEntry := verification.ownedStaging || verification.publishedLink || verification.exportFingerprint != "" && expected.Mode().IsRegular()
 	dir, err := parent.Open(".")
 	if err != nil {
 		return err
@@ -112,11 +119,11 @@ func isolateAndRemoveCleanupEntry(parent *os.Root, name string, expected os.File
 		return errCleanupIdentity
 	}
 
-	if actual.Mode().IsRegular() && actual.Sys().(*syscall.Stat_t).Nlink != 1 {
+	if actual.Mode().IsRegular() && !verification.publishedLink && actual.Sys().(*syscall.Stat_t).Nlink != 1 {
 		return errCleanupUnsupported
 	}
 	if actual.IsDir() {
-		if err := checkCleanupTree(dir, name); err != nil {
+		if err := checkCleanupTree(dir, name, verification.ownedStaging); err != nil {
 			return errors.Join(errCleanupUnsupported, err)
 		}
 	}
@@ -149,7 +156,10 @@ func isolateAndRemoveCleanupEntry(parent *os.Root, name string, expected os.File
 			_ = parent.Remove(vaultName)
 		}
 	}()
-	if !controlledCleanupDir(vaultInfo) || vaultInfo.Mode().Perm() != 0o700 ||
+	// A mapped mode such as exFAT's 0755 still excludes other writers. Only
+	// application-owned staging trees can use this on such a volume. Confirmed
+	// deletion of registered exports continues to require a private vault.
+	if !controlledCleanupDir(vaultInfo) || (!verification.ownedStaging && vaultInfo.Mode().Perm() != 0o700) ||
 		vaultInfo.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
 		return errCleanupStorage
 	}
@@ -158,7 +168,7 @@ func isolateAndRemoveCleanupEntry(parent *os.Root, name string, expected os.File
 	payload := name
 	err = renameTransferDirectory(dir, name, vaultDir, payload)
 	if verifiedEntry && exclusiveRenameUnavailable(err) {
-		// The new 0700 vault is empty and owned by this process. Ordinary
+		// The new vault is empty and only writable by this process. Ordinary
 		// rename cannot overwrite anyone else's file in this destination.
 		err = unix.Renameat(int(dir.Fd()), name, int(vaultDir.Fd()), payload)
 	}
@@ -169,7 +179,11 @@ func isolateAndRemoveCleanupEntry(parent *os.Root, name string, expected os.File
 		return err
 	}
 	restore := func(cause error) error {
-		if err := moveImportArtifactAt(vaultDir, payload, dir, name, actual.IsDir()); err != nil {
+		held, err := vault.Lstat(payload)
+		if err == nil {
+			err = moveImportArtifactAt(vaultDir, payload, dir, name, held)
+		}
+		if err != nil {
 			return errors.Join(cause, errCleanupQuarantined, fmt.Errorf("retained at %s/%s: %w", vaultName, payload, err))
 		}
 		return cause
@@ -179,7 +193,7 @@ func isolateAndRemoveCleanupEntry(parent *os.Root, name string, expected os.File
 		return restore(errCleanupIdentity)
 	}
 	if actual.IsDir() {
-		if err := checkCleanupTree(vaultDir, payload); err != nil {
+		if err := checkCleanupTree(vaultDir, payload, verification.ownedStaging); err != nil {
 			return restore(errors.Join(errCleanupUnsupported, err))
 		}
 		if err := vault.RemoveAll(payload); err != nil {
@@ -187,12 +201,12 @@ func isolateAndRemoveCleanupEntry(parent *os.Root, name string, expected os.File
 		}
 		return nil
 	}
-	if exportFingerprint != "" {
+	if verification.exportFingerprint != "" {
 		file, info, err := openRegularFileInRoot(vault, payload)
 		if err != nil {
 			return restore(errCleanupIdentity)
 		}
-		matches := os.SameFile(parked, info) && matchesQuickFingerprint(file, info, exportFingerprint)
+		matches := os.SameFile(parked, info) && matchesQuickFingerprint(file, info, verification.exportFingerprint)
 		file.Close()
 		if !matches {
 			return restore(errCleanupIdentity)
@@ -205,7 +219,7 @@ func isolateAndRemoveCleanupEntry(parent *os.Root, name string, expected os.File
 }
 
 // 删除目录之前确认整棵树没有链接、挂载边界或可被其他用户改写的目录。
-func checkCleanupTree(parent *os.File, name string) error {
+func checkCleanupTree(parent *os.File, name string, ownedStaging bool) error {
 	fd, err := unix.Openat2(int(parent.Fd()), name, &unix.OpenHow{
 		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC,
 		Resolve: unix.RESOLVE_NO_XDEV | unix.RESOLVE_NO_SYMLINKS,
@@ -225,7 +239,7 @@ func checkCleanupTree(parent *os.File, name string) error {
 	}
 	for _, entry := range entries {
 		if entry.IsDir() {
-			if err := checkCleanupTree(dir, entry.Name()); err != nil {
+			if err := checkCleanupTree(dir, entry.Name(), ownedStaging); err != nil {
 				return err
 			}
 			continue
@@ -242,7 +256,7 @@ func checkCleanupTree(parent *os.File, name string) error {
 		var stat unix.Stat_t
 		err = unix.Fstat(fd, &stat)
 		_ = unix.Close(fd)
-		if err != nil || stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Nlink != 1 {
+		if err != nil || stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Nlink != 1 || ownedStaging && stat.Mode&0o022 != 0 {
 			return errCleanupUnsupported
 		}
 	}

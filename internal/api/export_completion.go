@@ -123,12 +123,16 @@ func publishExportCompletion(root *os.Root, id int64) error {
 }
 
 func publishReceipt(root *os.Root, from, to string) error {
+	expected, err := root.Lstat(from)
+	if err != nil {
+		return err
+	}
 	dir, err := root.Open(".")
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
-	if err := moveImportArtifactAt(dir, from, dir, to, false); err != nil {
+	if err := moveImportArtifactAt(dir, from, dir, to, expected); err != nil {
 		return err
 	}
 	return flushTransferDirectory(dir)

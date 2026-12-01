@@ -141,6 +141,18 @@ test ! -e "$smoke_dir/rejected.tar"
 wait_app
 docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
     --volume "$DOCKET_DATA_DIR:/smoke-data" "$DOCKET_IMAGE" -ec 'rm /smoke-data/rc1-fixture-link'
+# Simulate older and current stopped-task copies before taking the real archive.
+docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
+    --volume "$DOCKET_DATA_DIR:/smoke-data" "$DOCKET_IMAGE" -ec '
+        cd /smoke-data
+        mkdir -m 700 .import-910001 .import-910002
+        printf "verified snapshot\n" > .import-910001/source-1.mp4
+        printf "unverified old snapshot\n" > .import-910002/source-1.mp4
+        digest=$(sha256sum .import-910001/source-1.mp4 | cut -d " " -f1)
+        printf "{\"kind\":\"import\",\"folder\":\".import-910001\",\"copies\":{\"source-1.mp4\":\"%s\"}}\n" "$digest" > .import-910001/.source-snapshots.json
+        chown -R 1000:1000 .import-910001 .import-910002
+        touch -d "2 days ago" .import-910001 .import-910002
+    '
 backup_with_overlap_check() (
     gate="$smoke_dir/backup-gate"
     mkdir -p "$gate/second-install"
@@ -264,6 +276,12 @@ export DOCKET_CONFIG_FILE="$smoke_dir/restored/config.yaml"
 export DOCKET_DATA_DIR="$smoke_dir/restored/data"
 ./scripts/compose.sh up -d --no-build
 wait_app
+docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
+    --volume "$DOCKET_DATA_DIR:/smoke-data:ro" "$DOCKET_IMAGE" -ec '
+        test ! -e /smoke-data/.import-910001
+        grep -qx "unverified old snapshot" /smoke-data/.import-910002/source-1.mp4
+    '
+echo '备份恢复后回收了可核对的暂存副本，并保留缺少归属凭据的旧文件。'
 curl -fsS -c "$smoke_dir/session" -H 'Content-Type: application/json' \
     -d "{\"username\":\"admin\",\"password\":\"$fixture_password\"}" "$base/api/login" >/dev/null
 curl -fsS -b "$smoke_dir/session" "$base/api/projects" | grep -q 'RC1 安装试剪'

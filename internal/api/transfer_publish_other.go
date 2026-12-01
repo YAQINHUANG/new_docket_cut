@@ -16,6 +16,6 @@ func openTransferChild(parent *os.File, part string, create bool) (*os.File, err
 	return nil, errors.New("atomic no-follow directory access unavailable on this platform")
 }
 
-func moveImportArtifactAt(*os.File, string, *os.File, string, bool) error {
+func moveImportArtifactAt(*os.File, string, *os.File, string, os.FileInfo) error {
 	return errCleanupUnsupported
 }

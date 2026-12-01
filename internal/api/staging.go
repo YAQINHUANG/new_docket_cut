@@ -200,7 +200,11 @@ func scanStagingDirectories(root *os.Root, kind string, validName func(string) b
 		if !info.IsDir() || now.Sub(info.ModTime()) <= maxAge {
 			continue
 		}
-		if !hasStagingOwner(root, entry.Name(), kind, info) {
+		present, verified := checkSnapshotReceipt(root, entry.Name(), kind, info)
+		if !present {
+			verified = hasStagingOwner(root, entry.Name(), kind, info)
+		}
+		if !verified {
 			result.Protected++
 			continue
 		}
@@ -281,6 +285,9 @@ func knownStagingContents(parent *os.Root, name, kind string, expected os.FileIn
 func isKnownStagingMember(kind, path string, entry fs.DirEntry) bool {
 	switch {
 	case kind == "import" || kind == "export":
+		if path == snapshotReceiptName {
+			return entry.Type().IsRegular()
+		}
 		suffix, ok := strings.CutPrefix(path, "source-")
 		bits, positive := 32, false
 		if kind == "export" {

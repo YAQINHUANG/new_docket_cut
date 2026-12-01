@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"golang.org/x/sync/semaphore"
@@ -33,12 +34,13 @@ func (g *importArtifactGate) Unlock()       { g.permit().Release(1) }
 
 // 只有排他创建过的目录才持有这个凭据。打开的根固定目录身份直到收尾。
 type ownedStagingDir struct {
-	root    *os.Root
-	info    os.FileInfo
-	path    string
-	kind    string
-	entries map[string]ownedStagingEntry
-	once    sync.Once
+	root      *os.Root
+	info      os.FileInfo
+	path      string
+	kind      string
+	entries   map[string]ownedStagingEntry
+	snapshots map[string]os.FileInfo
+	once      sync.Once
 }
 
 type ownedStagingEntry struct {
@@ -128,6 +130,22 @@ func (stage *ownedStagingDir) remove() error {
 			expected := stage.entries[entry.Name()]
 			current, err := stage.root.Lstat(entry.Name())
 			if expected.info == nil || err != nil || !os.SameFile(expected.info, current) {
+				return errCleanupIdentity
+			}
+		}
+	}
+	if stage.snapshots != nil {
+		entries, err := fs.ReadDir(stage.root.FS(), ".")
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if !strings.HasPrefix(entry.Name(), "source-") {
+				continue
+			}
+			expected := stage.snapshots[entry.Name()]
+			current, err := stage.root.Lstat(entry.Name())
+			if expected == nil || err != nil || !os.SameFile(expected, current) {
 				return errCleanupIdentity
 			}
 		}
@@ -231,7 +249,7 @@ func (s *server) publishOwnedImportArtifact(task *importTask, source, destinatio
 		}
 		defer from.Close()
 		recordStagingOwnerAt(stage.root, source, "import-artifact/"+category, name, expected)
-		return moveImportArtifactAt(from, source, to, name, expected.IsDir())
+		return moveImportArtifactAt(from, source, to, name, expected)
 	}
 	err = move(stage, expected)
 	if expected.IsDir() && exclusiveRenameUnavailable(err) {

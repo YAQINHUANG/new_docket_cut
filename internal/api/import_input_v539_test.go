@@ -1581,7 +1581,7 @@ func TestCopyExportSourceReaderClosesBlockedReaderOnCancel(t *testing.T) {
 	defer cancel()
 	reader := &blockingClosableReader{started: make(chan struct{}), closed: make(chan struct{})}
 	result := make(chan error, 1)
-	go func() { result <- copyExportSourceReader(ctx, nil, reader, io.Discard, "") }()
+	go func() { _, err := copyExportSourceReader(ctx, nil, reader, io.Discard, ""); result <- err }()
 	select {
 	case <-reader.started:
 	case <-time.After(time.Second):
@@ -1608,7 +1608,7 @@ func TestCopyExportSourceReaderClosesBlockedReaderOnCancelChannel(t *testing.T) 
 	cancelCh := make(chan struct{})
 	reader := &blockingClosableReader{started: make(chan struct{}), closed: make(chan struct{})}
 	result := make(chan error, 1)
-	go func() { result <- copyExportSourceReader(ctx, cancelCh, reader, io.Discard, "") }()
+	go func() { _, err := copyExportSourceReader(ctx, cancelCh, reader, io.Discard, ""); result <- err }()
 	select {
 	case <-reader.started:
 	case <-time.After(time.Second):

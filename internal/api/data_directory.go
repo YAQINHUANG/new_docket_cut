@@ -27,23 +27,57 @@ func CheckDataDirectory(path string) DataDirectoryStatus {
 		return DataDirectoryStatus{}
 	}
 	defer probe.Close()
-	file, err := probe.OpenFile("input", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	status := probeDataPublication(probe)
+	// Upgrades can already have shared directories with different permissions
+	// and mount capabilities from the fresh private startup probe.
+	for _, subdir := range []string{"uploads", "export"} {
+		if _, err := root.Lstat(subdir); os.IsNotExist(err) {
+			continue
+		}
+		existing, err := openTransferComponent(root, subdir, false)
+		if err != nil {
+			status.Publication = false
+			continue
+		}
+		installed := probeDataPublication(existing)
+		existing.Close()
+		status.Publication = status.Publication && installed.Publication
+	}
+	return status
+}
+
+func probeDataPublication(root *os.Root) DataDirectoryStatus {
+	from := ".docket-check-" + rand.Text()
+	to := from + "-published"
+	file, err := root.OpenFile(from, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return DataDirectoryStatus{}
 	}
-	defer probe.Remove("input")
-	defer probe.Remove("published")
 	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return DataDirectoryStatus{}
+	}
+	defer func() {
+		for _, name := range []string{from, to} {
+			if actual, err := root.Lstat(name); err == nil && os.SameFile(info, actual) {
+				_ = root.Remove(name)
+			}
+		}
+	}()
 	if _, err := file.Write([]byte{0}); err != nil || file.Sync() != nil {
 		return DataDirectoryStatus{}
 	}
-	info, err := file.Stat()
-	status := DataDirectoryStatus{Writable: true, Xattrs: err == nil && writeStagingOwnerAt(probe, "input", "data-check", name, info) == nil}
-	dir, err := probe.Open(".")
+	current, err := file.Stat()
+	status := DataDirectoryStatus{Writable: true, Xattrs: err == nil && writeStagingOwnerAt(root, from, "data-check", from, current) == nil}
+	dir, err := root.Open(".")
 	if err != nil {
 		return status
 	}
 	defer dir.Close()
-	status.Publication = moveImportArtifactAt(dir, "input", dir, "published", false) == nil && flushTransferDirectory(dir) == nil
+	if moveImportArtifactAt(dir, from, dir, to, info) == nil && flushTransferDirectory(dir) == nil {
+		published, err := root.Lstat(to)
+		status.Publication = err == nil && os.SameFile(info, published)
+	}
 	return status
 }

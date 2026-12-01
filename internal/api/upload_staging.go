@@ -115,7 +115,7 @@ func publishUploadedFile(root *os.Root, stagedName, finalName string, owned fs.F
 		return false, err
 	}
 	defer parent.Close()
-	if err := moveImportArtifactAt(parent, stagedName, parent, finalName, false); err != nil {
+	if err := moveImportArtifactAt(parent, stagedName, parent, finalName, owned); err != nil {
 		return false, err
 	}
 	created, err := root.Lstat(finalName)

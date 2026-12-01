@@ -2399,9 +2399,10 @@ func (s *server) snapshotImportInputFromHandleContext(snapshotCtx context.Contex
 		return "", "", "", cleanup, fmt.Errorf("create import staging: %w", err)
 	}
 	stage, ownershipErr := openOwnedStagingDir(stagingDir, "import")
-	if ownershipErr == nil {
-		stage.recordOwner()
+	if ownershipErr != nil {
+		return "", "", "", cleanup, ownershipErr
 	}
+	stage.recordOwner()
 	cleanupNow := func() { stage.cleanup(s.d.DataDir, false) }
 	cleanup = func() { stage.cleanup(s.d.DataDir, true) }
 	ext := filepath.Ext(input.resolvedPath)
@@ -2411,6 +2412,12 @@ func (s *server) snapshotImportInputFromHandleContext(snapshotCtx context.Contex
 		return "", "", "", func() {}, fmt.Errorf("create import snapshot: %w", err)
 	}
 	inputPath = dstFile.Name()
+	snapshotName := filepath.Base(inputPath)
+	if err := stage.noteSnapshot(dstFile, snapshotName); err != nil {
+		_ = dstFile.Close()
+		cleanupNow()
+		return "", "", "", func() {}, err
+	}
 	hasher := sha256.New()
 	written, copyErr := copyImportSnapshotWithContext(snapshotCtx, io.MultiWriter(dstFile, hasher), srcFile)
 	if copyErr != nil {
@@ -2459,6 +2466,7 @@ func (s *server) snapshotImportInputFromHandleContext(snapshotCtx context.Contex
 		cleanupNow()
 		return "", "", "", func() {}, fmt.Errorf("hash import snapshot: %w", err)
 	}
+	stage.saveSnapshotReceipt(map[string]string{snapshotName: contentHash})
 	return inputPath, inputHash, contentHash, cleanup, nil
 }
 
@@ -3217,6 +3225,7 @@ func (s *server) stageExportSources(ctx context.Context, cancelCh <-chan struct{
 	cleanupNow := func() { stage.cleanup(s.d.DataDir, false) }
 	cleanup := func() { stage.cleanup(s.d.DataDir, true) }
 	stagedBySource := make(map[int64]string, len(sources))
+	copies := make(map[string]string, len(sources))
 	for i, src := range sources {
 		if stagedPath, ok := stagedBySource[src.ID]; ok {
 			ec[i].SrcPath = stagedPath
@@ -3226,13 +3235,15 @@ func (s *server) stageExportSources(ctx context.Context, cancelCh <-chan struct{
 		if ext == "" {
 			ext = ".bin"
 		}
-		dstPath := filepath.Join(stageDir, fmt.Sprintf("source-%d%s", src.ID, ext))
+		dstName := fmt.Sprintf("source-%d%s", src.ID, ext)
+		dstPath := filepath.Join(stageDir, dstName)
 		expectedHash := ""
 		isOriginal := sameExportPath(ec[i].SrcPath, src.Path)
 		if isOriginal {
 			expectedHash = src.ContentHash
 		}
-		if err := copyExportSource(ctx, cancelCh, ec[i].SrcPath, dstPath, expectedHash); err != nil {
+		digest, err := stage.copyExportSource(ctx, cancelCh, ec[i].SrcPath, dstName, expectedHash)
+		if err != nil {
 			cleanupNow()
 			return "", func() {}, err
 		}
@@ -3244,8 +3255,10 @@ func (s *server) stageExportSources(ctx context.Context, cancelCh <-chan struct{
 			}
 		}
 		stagedBySource[src.ID] = dstPath
+		copies[dstName] = digest
 		ec[i].SrcPath = dstPath
 	}
+	stage.saveSnapshotReceipt(copies)
 	return stageDir, cleanup, nil
 }
 
@@ -3282,42 +3295,48 @@ func sameExportPath(a, b string) bool {
 	return resolveExistingPrefix(filepath.Clean(aa)) == resolveExistingPrefix(filepath.Clean(bb))
 }
 
-func copyExportSource(ctx context.Context, cancelCh <-chan struct{}, sourcePath, dstPath, expectedHash string) error {
+func (stage *ownedStagingDir) copyExportSource(ctx context.Context, cancelCh <-chan struct{}, sourcePath, dstName, expectedHash string) (string, error) {
 	if err := exportTaskCancelled(ctx, cancelCh); err != nil {
-		return err
+		return "", err
 	}
 	src, err := os.Open(sourcePath)
 	if err != nil {
-		return fmt.Errorf("open export source: %w", err)
+		return "", fmt.Errorf("open export source: %w", err)
 	}
 	defer src.Close()
-	dst, err := os.Create(dstPath)
+	dst, err := stage.root.OpenFile(dstName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return fmt.Errorf("create export snapshot: %w", err)
+		return "", fmt.Errorf("create export snapshot: %w", err)
 	}
-	if err := copyExportSourceReader(ctx, cancelCh, src, dst, expectedHash); err != nil {
+	if err := stage.noteSnapshot(dst, dstName); err != nil {
 		_ = dst.Close()
-		return err
+		return "", err
+	}
+	digest, err := copyExportSourceReader(ctx, cancelCh, src, dst, expectedHash)
+	if err != nil {
+		_ = dst.Close()
+		return "", err
 	}
 	if err := dst.Sync(); err != nil {
 		_ = dst.Close()
-		return fmt.Errorf("sync export snapshot: %w", err)
+		return "", fmt.Errorf("sync export snapshot: %w", err)
 	}
 	if err := dst.Close(); err != nil {
-		return fmt.Errorf("close export snapshot: %w", err)
+		return "", fmt.Errorf("close export snapshot: %w", err)
 	}
-	return nil
+	return digest, nil
 }
 
-func copyExportSourceReader(ctx context.Context, cancelCh <-chan struct{}, src io.Reader, dst io.Writer, expectedHash string) error {
+func copyExportSourceReader(ctx context.Context, cancelCh <-chan struct{}, src io.Reader, dst io.Writer, expectedHash string) (string, error) {
 	hasher := sha256.New()
 	if _, err := copyReaderWithContext(ctx, cancelCh, io.MultiWriter(dst, hasher), src); err != nil {
-		return fmt.Errorf("copy export source: %w", err)
+		return "", fmt.Errorf("copy export source: %w", err)
 	}
-	if expectedHash != "" && hex.EncodeToString(hasher.Sum(nil)) != expectedHash {
-		return errors.New("export source changed while staging")
+	digest := hex.EncodeToString(hasher.Sum(nil))
+	if expectedHash != "" && digest != expectedHash {
+		return "", errors.New("export source changed while staging")
 	}
-	return nil
+	return digest, nil
 }
 
 func exportTaskCancelled(ctx context.Context, cancelCh <-chan struct{}) error {

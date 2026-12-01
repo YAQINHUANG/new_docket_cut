@@ -69,9 +69,9 @@ func publishTransferAt(src *os.File, from string, dst *os.File, to string, direc
 	return setTransferWindowsName(src, from, dst, to, access, kind, class)
 }
 
-func moveImportArtifactAt(src *os.File, from string, dst *os.File, to string, directory bool) error {
+func moveImportArtifactAt(src *os.File, from string, dst *os.File, to string, expected os.FileInfo) error {
 	kind := uint32(windows.FILE_NON_DIRECTORY_FILE)
-	if directory {
+	if expected.IsDir() {
 		kind = windows.FILE_DIRECTORY_FILE
 	}
 	err := setTransferWindowsName(src, from, dst, to, windows.DELETE, kind, windows.FileRenameInformation)
