@@ -87,6 +87,81 @@ func TestExportRejectsUnknownAudioAfterProbeFailure(t *testing.T) {
 	}
 }
 
+func TestExportUsesVerifiedOriginalDespiteCorruptProxy(t *testing.T) {
+	for _, bin := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skipf("%s is needed for real media export: %v", bin, err)
+		}
+	}
+	data := canonicalTransferTempDir(t)
+	path := filepath.Join(data, "original.mp4")
+	s3FFmpeg(t, "-f", "lavfi", "-i", "color=c=blue:s=160x90:r=30:d=2", "-f", "lavfi", "-i", "sine=f=440:d=2",
+		"-c:v", "libx264", "-threads:v", "1", "-pix_fmt", "yuv420p", "-c:a", "aac", path)
+	contentHash, err := media.ContentHash(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := filepath.Join(data, "proxy", "1.mp4")
+	s1Write(t, proxy, "corrupt proxy")
+	s, srv, st := rc1MediaServer(t, Deps{DataDir: data, FFmpegBin: "ffmpeg", FFprobe: "ffprobe"})
+	p, err := st.CreateProject("尚未记录音轨")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := st.CreateSource(p.ID, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{ContentHash: contentHash, Width: 160, Height: 90, Fps: 30, DurationSec: 2, Proxy720: proxy, Status: "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AppendClipWithFPS(p.ID, src.ID, 0, 30, 30); err != nil {
+		t.Fatal(err)
+	}
+	code, body := historyRequest(t, historyTestClient(t, srv), http.MethodPost, fmt.Sprintf("%s/api/projects/%d/export", srv.URL, p.ID), `{"resolution":"480p"}`)
+	var receipt expState
+	if code != http.StatusAccepted || json.Unmarshal(body, &receipt) != nil || receipt.ExportID <= 0 {
+		t.Fatalf("export should accept the available original: %d %s", code, body)
+	}
+	if !s.WaitBackgroundTimeout(15 * time.Second) {
+		t.Fatal("export did not finish")
+	}
+	row, err := st.GetExport(receipt.ExportID)
+	if err != nil || row == nil || row.Status != "done" || row.File == "" {
+		t.Fatalf("expected successful export from the original: %+v (%v)", row, err)
+	}
+	out := filepath.Join(data, "export", filepath.Base(row.File))
+	meta, err := media.Probe(t.Context(), "ffprobe", out)
+	if err != nil || !meta.HasAudio || meta.FrameCount != 30 || s3RMS(t, out, "0", "0.8") < 500 {
+		t.Fatalf("expected original video and audible sound: %+v (%v)", meta, err)
+	}
+	s3AssertColor(t, s3RGB(t, out, "0.5"), 50, 50, "blue")
+}
+
+func TestBrowseProbeReturnsMKVHeadersWithoutCountingPackets(t *testing.T) {
+	for _, bin := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skipf("%s is needed for real MKV metadata: %v", bin, err)
+		}
+	}
+	root := t.TempDir()
+	path := filepath.Join(root, "browse.mkv")
+	s3FFmpeg(t, "-f", "lavfi", "-i", "color=c=blue:s=160x90:r=30:d=2", "-c:v", "libx264", "-threads:v", "1", path)
+	_, srv, _ := rc1MediaServer(t, Deps{DataDir: root, MediaRoots: []string{root}, FFprobe: "ffprobe"})
+	code, body := historyRequest(t, historyTestClient(t, srv), http.MethodGet, srv.URL+"/api/probe-file?path="+url.QueryEscape(path), "")
+	var meta struct {
+		Width, Height int
+		FrameCount    int64   `json:"frame_count"`
+		DurationSec   float64 `json:"duration_sec"`
+	}
+	if code != http.StatusOK || json.Unmarshal(body, &meta) != nil || meta.Width != 160 || meta.Height != 90 || meta.DurationSec != 2 || meta.FrameCount != 0 {
+		t.Errorf("browser metadata must return headers without counting MKV packets: %d %s", code, body)
+	}
+	if full, err := media.Probe(t.Context(), "ffprobe", path); err != nil || full.FrameCount != 60 {
+		t.Errorf("import must still count the packets when required: %+v (%v)", full, err)
+	}
+}
+
 func TestRC1LongMedia(t *testing.T) {
 	if testing.Short() {
 		t.Skip("需要真实运行 FFmpeg 处理长素材")

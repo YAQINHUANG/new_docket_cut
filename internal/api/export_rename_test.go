@@ -8,11 +8,44 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
 	"videoeditor/internal/store"
 )
+
+func TestLegacyExportWithColonCanPlayAndRename(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("legacy Unix filename")
+	}
+	data := canonicalTransferTempDir(t)
+	_, srv, st := rc1MediaServer(t, Deps{DataDir: data})
+	client := historyTestClient(t, srv)
+	project, err := st.CreateProject("旧版成片")
+	if err != nil {
+		t.Fatal(err)
+	}
+	filename := "演出 12:30.mp4"
+	file := filepath.Join(data, "export", filename)
+	s1Write(t, file, "legacy video")
+	row, err := st.CreateExport(project.ID, "/files/export/"+filename, "{}", "done")
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := srv.URL + exportPlaybackURL(row.ID)
+	if code, body := historyRequest(t, client, http.MethodGet, url, ""); code != http.StatusOK || string(body) != "legacy video" {
+		t.Errorf("legacy playback: %d %s", code, body)
+	}
+	rename := fmt.Sprintf("%s/api/exports/%d/rename", srv.URL, row.ID)
+	if code, body := historyRequest(t, client, http.MethodPut, rename, `{"name":"午间演出"}`); code != http.StatusOK {
+		t.Errorf("rename legacy export: %d %s", code, body)
+	}
+	if result, err := st.GetExport(row.ID); err != nil || result == nil || result.File != row.File || result.DisplayName != "午间演出.mp4" {
+		t.Errorf("rename did not preserve the original storage name: %+v (%v)", result, err)
+	}
+	assertStagingContents(t, file, "legacy video")
+}
 
 func TestExportRenameKeepsStablePlaybackAndSeparateFiles(t *testing.T) {
 	root := canonicalTransferTempDir(t)

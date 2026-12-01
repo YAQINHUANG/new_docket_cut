@@ -147,6 +147,72 @@ func TestImportTaskRegistryCancelsAndWaits(t *testing.T) {
 	}
 }
 
+func TestImportDeadlineReleasesSnapshotWhileArtifactGateIsBusy(t *testing.T) {
+	data := canonicalTransferTempDir(t)
+	path := filepath.Join(data, "input.mp4")
+	s1Write(t, path, "synthetic import for snapshot")
+	probed := make(chan struct{}, 1)
+	s, _, st := rc1MediaServer(t, Deps{DataDir: data, MediaRoots: []string{data},
+		ProbeFn: func(context.Context, string, string) (media.Meta, error) {
+			probed <- struct{}{}
+			return media.Meta{}, errors.New("unexpected probe")
+		},
+	})
+	expired := make(chan struct{})
+	s.shutdownCtx = controlledImportDeadline{Context: context.Background(), expired: expired}
+	if err := s.importArtifactMu.LockContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer s.importArtifactMu.Unlock()
+	project, err := st.CreateProject("等待转码锁")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := st.CreateSource(project.ID, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := s.openImportInput(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan string, 1)
+	if err := s.scheduleSourceImport(src, input, func(task *importTask) {
+		if err := s.awaitImportContentHashContext(task.ctx, input); err != nil {
+			return
+		}
+		file, quick, content, cleanup, err := s.snapshotImportInputFromHandleContext(task.ctx, input)
+		if err != nil {
+			return
+		}
+		defer cleanup()
+		ready <- file
+		s.processImportWithContentHashTask(task, src, file, quick, content, project.ID, nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var snapshot string
+	select {
+	case snapshot = <-ready:
+	case <-time.After(4 * time.Second):
+		t.Fatal("task did not finish copying the source snapshot")
+	}
+	assertStagingContents(t, snapshot, "synthetic import for snapshot")
+	close(expired)
+	if !s.WaitImportsTimeout(2 * time.Second) {
+		t.Error("expired task remained blocked on the artifact lock")
+	}
+	if current, err := st.GetSource(src.ID); err != nil || current.Status != "failed" {
+		t.Errorf("expired import was not marked failed while lock remained held: %+v (%v)", current, err)
+	}
+	assertPhysicalCleanup(t, filepath.Dir(snapshot))
+	select {
+	case <-probed:
+		t.Error("expired task started a probe")
+	default:
+	}
+}
+
 func TestImportTaskRegistryCancelsQueuedTask(t *testing.T) {
 	s := &server{shutdownCtx: context.Background()}
 	input := &importInput{contentHashReady: make(chan importContentHashResult)}

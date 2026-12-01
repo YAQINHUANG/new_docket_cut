@@ -9,10 +9,27 @@ import (
 	"path/filepath"
 	"sync"
 
+	"golang.org/x/sync/semaphore"
 	"videoeditor/internal/store"
 )
 
 const importPublishStagePrefix = ".import-publish-"
+
+type importArtifactGate struct {
+	init sync.Once
+	sem  *semaphore.Weighted
+}
+
+func (g *importArtifactGate) permit() *semaphore.Weighted {
+	g.init.Do(func() { g.sem = semaphore.NewWeighted(1) })
+	return g.sem
+}
+
+func (g *importArtifactGate) LockContext(ctx context.Context) error {
+	return g.permit().Acquire(ctx, 1)
+}
+func (g *importArtifactGate) TryLock() bool { return g.permit().TryAcquire(1) }
+func (g *importArtifactGate) Unlock()       { g.permit().Release(1) }
 
 // 只有排他创建过的目录才持有这个凭据。打开的根固定目录身份直到收尾。
 type ownedStagingDir struct {

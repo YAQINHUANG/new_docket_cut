@@ -195,7 +195,7 @@ type server struct {
 	relinkMu sync.Mutex
 	// importArtifactMu 串行化导入任务产物发布/清理与用户主动存储转移，
 	// 防止 transfer 在任务最终 CAS 前移动刚发布的文件。
-	importArtifactMu sync.Mutex
+	importArtifactMu importArtifactGate
 	// quotaCheckMu v5.12.1 P1-be-2 修复：配额校验互斥锁，串行化 checkQuotaExceeded 调用缩小 TOCTOU 窗口。
 	// 并发写操作（如同时导入两个源）可能同时通过校验，导致双倍写入超配额；加锁后串行化检查。
 	quotaCheckMu     sync.Mutex
@@ -2364,8 +2364,13 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 		ctx = context.Background()
 	}
 	if task != nil {
-		s.importArtifactMu.Lock()
+		if err := s.importArtifactMu.LockContext(ctx); err != nil {
+			return false
+		}
 		defer s.importArtifactMu.Unlock()
+		if ctx.Err() != nil {
+			return false
+		}
 		stage, err := createImportTaskStaging(s.d.DataDir, task.artifactRoot)
 		if err != nil {
 			log.Printf("processImport: task staging unavailable src=%d: %v", src.ID, err)
@@ -2868,24 +2873,17 @@ func (s *server) resolveExportSourcePathForRequest(src *store.Source) (path stri
 	if src == nil || src.ContentHash == "" {
 		return s.resolveExportSourcePath(src)
 	}
-	// 原片元数据完整时优先使用库中信息；后台仍校验内容指纹。
-	if src.HasAudio != nil && src.Width > 0 && src.Height > 0 && s.exportRawPathAllowed(src.Path) {
-		if _, err := os.Stat(src.Path); err == nil {
+	if s.exportRawPathAllowed(src.Path) {
+		if info, err := os.Stat(src.Path); err == nil && info.Mode().IsRegular() {
 			return src.Path, false, nil
 		}
 	}
-	// 历史记录先用轻量的代理探测路径，后台校验后再决定实际输入。
 	if src.ProxyPath != "" {
 		if !s.pathInAllowedDirs(src.ProxyPath) {
 			return "", false, fmt.Errorf("export: proxy path outside allowed dirs: %s", src.ProxyPath)
 		}
-		if _, proxyErr := os.Stat(src.ProxyPath); proxyErr == nil {
+		if info, proxyErr := os.Stat(src.ProxyPath); proxyErr == nil && info.Mode().IsRegular() {
 			return src.ProxyPath, true, nil
-		}
-	}
-	if s.exportRawPathAllowed(src.Path) {
-		if _, statErr := os.Stat(src.Path); statErr == nil {
-			return src.Path, false, nil
 		}
 	}
 	return "", false, errors.New("export source unavailable")
@@ -3240,6 +3238,11 @@ func (s *server) export(c *gin.Context) {
 				exportPath, usingProxy, pathErr := s.resolveExportSourcePathForRequest(src)
 				if pathErr != nil {
 					entry.err = pathErr
+					return
+				}
+				if src.ContentHash != "" {
+					// 后台先核对原片指纹，再探测真正用于导出的输入。
+					entry.result = exportSourceProbe{path: exportPath, width: src.Width, height: src.Height, rotation: src.Rotation}
 					return
 				}
 				entry.result, entry.err = s.probeExportSource(gctx, src, exportPath, usingProxy)
@@ -4227,7 +4230,10 @@ func exportPlaybackURL(id int64) string {
 
 func exportStoredFilename(file string) (string, bool) {
 	name, ok := strings.CutPrefix(file, "/files/export/")
-	return name, ok && filepath.IsLocal(name) && !strings.ContainsAny(name, `:/\`) && strings.EqualFold(filepath.Ext(name), ".mp4")
+	if runtime.GOOS == "windows" && strings.ContainsRune(name, ':') {
+		return "", false
+	}
+	return name, ok && filepath.IsLocal(name) && !strings.ContainsAny(name, `/\`) && strings.EqualFold(filepath.Ext(name), ".mp4")
 }
 
 func openExportRoot(dataDir string) (*os.Root, error) {
@@ -7367,7 +7373,7 @@ func (s *server) probeFileHandler(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 	defer cancel()
-	meta, err := media.Probe(ctx, s.d.FFprobe, path)
+	meta, err := media.ProbeMetadata(ctx, s.d.FFprobe, path)
 	if err != nil {
 		// v4.5 P1-SEC-1: 不回传 FFprobe 内部错误（可能含绝对路径）
 		log.Printf("probeFileHandler: metadata unavailable (%T)", err)
