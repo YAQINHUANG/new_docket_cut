@@ -172,6 +172,7 @@ function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackTo
 
   const outcomes = new Map(deletions.map((result) => [result.export_id, result]));
   for (const result of recent) {
+    if (result.reason === "manual_cleanup_storage") continue;
     if (!outcomes.has(result.export_id) || result.reason === "target_changed") outcomes.set(result.export_id, result);
   }
   if (items.length === 0 && outcomes.size === 0 && !err) return null;

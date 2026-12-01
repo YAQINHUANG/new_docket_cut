@@ -127,6 +127,22 @@ describe("ExportedList", () => {
     expect(screen.getByRole("button", { name: "删除成片 #2" })).toBeVisible();
   });
 
+  it("刷新后只显示服务端当前仍有效的手工清理提示", async () => {
+    const result = { export_id: 2, outcome: "protected" as const, reason: "manual_cleanup_storage", relative_path: "export/old.mp4" };
+    vi.mocked(api.listExports)
+      .mockResolvedValueOnce(inventory(records))
+      .mockResolvedValueOnce(inventory(records, [result]))
+      .mockResolvedValue(inventory([{ ...records[0], file_issue: "file_changed" }, records[1]]));
+    vi.mocked(api.deleteExport).mockResolvedValueOnce({ results: [result] });
+    const { rerender } = render(<ExportedList projectId={5} />);
+    fireEvent.click(await screen.findByRole("button", { name: "删除成片 #2" }));
+    confirm();
+    expect(await screen.findByText(/export\/old\.mp4/)).toBeVisible();
+    rerender(<ExportedList projectId={5} refreshKey={1} />);
+    expect(await screen.findByText("成片已移走或更换，原记录和现有文件已保留。")).toBeVisible();
+    expect(screen.queryByText(/export\/old\.mp4/)).toBeNull();
+  });
+
   it("删除响应丢失后重新读取持久化结果，刷新仍可核对", async () => {
     const completed = inventory([records[1]], [{ export_id: 2, outcome: "deleted" }]);
     vi.mocked(api.listExports).mockResolvedValueOnce(inventory(records)).mockResolvedValue(completed);
