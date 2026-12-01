@@ -24,12 +24,16 @@ func TestExportFingerprintIsSufficientWithoutXattrs(t *testing.T) {
 	for _, scenario := range []struct {
 		name                        string
 		unsupported, group, replace bool
+		storageType                 int64
 	}{
 		{name: "unsupported xattr", unsupported: true},
 		{name: "remove xattr"},
 		{name: "remove xattr and replace content", replace: true},
 		{name: "group writable directory", group: true, unsupported: true},
 		{name: "group writable directory and replaced content", group: true, replace: true},
+		{name: "exFAT requires manual cleanup", storageType: unix.EXFAT_SUPER_MAGIC},
+		{name: "SMB requires manual cleanup", storageType: unix.SMB2_SUPER_MAGIC},
+		{name: "NFS requires manual cleanup", storageType: unix.NFS_SUPER_MAGIC},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			data := canonicalTransferTempDir(t)
@@ -77,6 +81,12 @@ func TestExportFingerprintIsSufficientWithoutXattrs(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantHTTP, wantDeletion := http.StatusOK, "deleted"
+			if scenario.storageType != 0 {
+				s.removeExportForDeletion = func(*os.Root, string, os.FileInfo) error {
+					return cleanupFilesystemCapability(scenario.storageType)
+				}
+				wantDeletion = "protected"
+			}
 			if scenario.replace {
 				if err := os.WriteFile(path, []byte("不同文件"), 0o600); err != nil {
 					t.Fatal(err)
@@ -92,7 +102,14 @@ func TestExportFingerprintIsSufficientWithoutXattrs(t *testing.T) {
 			if code != http.StatusOK || json.Unmarshal(body, &deletion) != nil || len(deletion.Results) != 1 || deletion.Results[0].Outcome != wantDeletion {
 				t.Fatalf("deletion = %d %s, want %s", code, body, wantDeletion)
 			}
-			if wantDeletion == "protected" {
+			if scenario.storageType != 0 {
+				if deletion.Results[0].Reason != "manual_cleanup_storage" {
+					t.Fatalf("unsupported storage must explain manual cleanup: %s", body)
+				}
+				if code, _ := historyRequest(t, client, http.MethodGet, srv.URL+exportPlaybackURL(row.ID), ""); code != http.StatusOK {
+					t.Errorf("manual-cleanup notice must preserve the playable file and its record: %d", code)
+				}
+			} else if wantDeletion == "protected" {
 				assertStagingContents(t, path, "不同文件")
 			} else if _, err := os.Lstat(path); !os.IsNotExist(err) {
 				t.Errorf("deleted export still has a file: %v", err)

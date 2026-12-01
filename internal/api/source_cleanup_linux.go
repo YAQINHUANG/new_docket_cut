@@ -33,25 +33,41 @@ func ownedCleanupDir(info os.FileInfo) bool {
 }
 
 func cleanupParentCapability(dir *os.File) error {
-	return cleanupDirCapability(dir, 0o022)
+	return cleanupDirCapability(dir, false)
 }
 
-func cleanupDirCapability(dir *os.File, writeMask os.FileMode) error {
+func cleanupDirCapability(dir *os.File, fingerprintedExport bool) error {
 	info, err := dir.Stat()
-	if err != nil || !ownedCleanupDir(info) || info.Mode().Perm()&writeMask != 0 {
+	if err != nil || !info.IsDir() {
 		return errCleanupUnsupported
 	}
 	var fs unix.Statfs_t
 	if err := unix.Fstatfs(int(dir.Fd()), &fs); err != nil {
 		return err
 	}
-	// 仅在已知由当前内核执行 Unix 目录权限的本地文件系统使用隔离目录。
-	switch fs.Type {
-	case unix.EXT4_SUPER_MAGIC, unix.XFS_SUPER_MAGIC, unix.BTRFS_SUPER_MAGIC, unix.TMPFS_MAGIC, unix.OVERLAYFS_SUPER_MAGIC:
-	default:
+	if err := cleanupFilesystemCapability(int64(fs.Type)); err != nil {
+		return err
+	}
+	if fingerprintedExport {
+		// 父目录可由其他账号所有。实际移入操作由内核检查组权限，隔离目录仍要求本进程独占。
+		perm := info.Mode().Perm()
+		if perm&0o002 != 0 || (!ownedCleanupDir(info) && perm&0o030 != 0o030) {
+			return errCleanupUnsupported
+		}
+	} else if !controlledCleanupDir(info) {
 		return errCleanupUnsupported
 	}
 	return nil
+}
+
+func cleanupFilesystemCapability(fsType int64) error {
+	// Only filesystems with local Unix permissions and atomic no-replace rename can use the private directory.
+	switch fsType {
+	case unix.EXT4_SUPER_MAGIC, unix.XFS_SUPER_MAGIC, unix.BTRFS_SUPER_MAGIC, unix.TMPFS_MAGIC, unix.OVERLAYFS_SUPER_MAGIC:
+		return nil
+	default:
+		return errCleanupStorage
+	}
 }
 
 func removeConfirmedCleanupEntry(parent *os.Root, name string, expected os.FileInfo) error {
@@ -65,11 +81,7 @@ func removeCleanupEntry(parent *os.Root, name string, expected os.FileInfo, expo
 	}
 	defer dir.Close()
 	// 指纹已登记的普通成片可以来自组可写目录，移入私有目录后还会再次核对内容。
-	writeMask := os.FileMode(0o022)
-	if exportFingerprint != "" && expected.Mode().IsRegular() {
-		writeMask = 0o002
-	}
-	if err := cleanupDirCapability(dir, writeMask); err != nil {
+	if err := cleanupDirCapability(dir, exportFingerprint != "" && expected.Mode().IsRegular()); err != nil {
 		return err
 	}
 	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)

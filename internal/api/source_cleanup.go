@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -118,6 +119,7 @@ var (
 	errCleanupIdentity     = errors.New("cleanup object identity unconfirmed")
 	errCleanupQuarantined  = errors.New("cleanup requires isolation recovery")
 	errCleanupUnsupported  = errors.New("safe physical cleanup unavailable")
+	errCleanupStorage      = fmt.Errorf("%w: storage requires manual cleanup", errCleanupUnsupported)
 )
 
 func cleanupSourcePaths(st *store.Store, paths []store.SourceCleanupPath, dataDir string, externalDirs []string, removeHook func(string)) sourceCleanupResult {

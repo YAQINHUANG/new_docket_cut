@@ -244,6 +244,8 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 	switch err := removeErr; {
 	case errors.Is(err, errCleanupQuarantined):
 		return save("pending", "isolation_recovery")
+	case errors.Is(err, errCleanupStorage):
+		return save("protected", "manual_cleanup_storage")
 	case errors.Is(err, errCleanupIdentity), errors.Is(err, errCleanupUnsupported):
 		return save("protected", "identity_unconfirmed")
 	case err != nil:
