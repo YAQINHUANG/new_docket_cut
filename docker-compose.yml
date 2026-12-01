@@ -1,8 +1,7 @@
+name: docket-cut
 services:
   app:
-    image: ${DOCKET_IMAGE:-docket-cut:v1.0.0-rc1}
-    build:
-      context: .
+    image: ${DOCKET_IMAGE:-ghcr.io/yaqinhuang/new_docket_cut:v1.0.0-rc1}
     ports: ["${APP_HOST_PORT:-8080}:8080"]
     stop_grace_period: 110s
     environment: { CONFIG: "/app/config.yaml" }

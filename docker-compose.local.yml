@@ -1,3 +1,6 @@
-# 兼容旧的本地 Compose 命令。默认配置已支持没有 Intel 显卡的电脑。
+# 仅供源码开发时构建本地镜像。
 services:
-  app: {}
+  app:
+    image: ${DOCKET_IMAGE:-docket-cut:v1.0.0-rc1}
+    build:
+      context: .

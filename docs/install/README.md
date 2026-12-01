@@ -1,102 +1,124 @@
 # 飞牛 NAS 安装与试用 v1.0.0-rc1
 
-## 1. 准备源码和文件夹
+## 1. 下载安装包
 
-在飞牛应用中心安装 **Docker**。在文件管理中建一个单独的应用文件夹，解压你拿到的源码包。进入目录后，应当能看到 `docker-compose.yml`、`Dockerfile` 和 `config.example.yaml`。本版镜像在 Intel / AMD 64 位的飞牛 NAS 上构建。
+打开 GitHub 的版本页面，在「Assets」里下载 `docket-cut-v1.0.0-rc1.tar.gz`。在飞牛「文件管理」中把压缩包解压到单独的应用目录。打开解压得到的 `docket-cut` 文件夹，你会看到 `docker-compose.yml`、`config.example.yaml`、`scripts` 和这份说明。镜像适用于 Intel 或 AMD 64 位飞牛设备。[下载页面](https://github.com/YAQINHUANG/new_docket_cut/releases/tag/v1.0.0-rc1)
 
-在飞牛的终端中进入这个目录。以下命令都在同一个目录内执行。首次构建会下载依赖，需要 NAS 能联网。
+镜像地址是 `ghcr.io/yaqinhuang/new_docket_cut:v1.0.0-rc1`。如果 GHCR 要求登录，在飞牛 Docker 的仓库设置中填写 `ghcr.io`、有软件包读取权限的 GitHub 用户名及带 `read:packages` 权限的令牌。在终端生成密码或拉取私有镜像前，先运行 `docker login ghcr.io`，在提示处输入同样的信息。安装包可见性和镜像读取权限由发布者配置。[GitHub 镜像仓库登录说明](https://docs.github.com/zh/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
+
+## 2. 准备目录和密码
+
+1. 在解压目录里创建 `media` 和 `data` 两个文件夹，并把 `config.example.yaml` 复制为 `config.yaml`。
+2. `media` 放要导入的原片。应用只读这个目录。`data` 保存项目、上传原片、预览和成片，应用要有写入权限。请为它留出足够的磁盘空间。
+3. 在飞牛终端运行下面一行。输入你想用的应用密码，按回车后复制输出的一整行哈希。输入密码时屏幕不会显示字符。
+
+   ```sh
+   docker run --rm -it ghcr.io/yaqinhuang/new_docket_cut:v1.0.0-rc1 /app/hashpw
+   ```
+
+4. 用文本编辑器打开 `config.yaml`。在 `password_hash:` 的引号里粘贴整行哈希，保留引号。用户名默认是 `admin`。保留 `data_dir: "./data"` 和 `media_roots` 里的 `"./media"`，它们是容器内的路径。
+
+### 使用已经存有视频的共享文件夹
+
+1. 在飞牛「文件管理」找到你的共享文件夹，打开属性复制其**实际绝对路径**，例如 `/vol1/我的视频`。
+2. 在飞牛「系统设置」的「用户与用户组」中找到用户编号 **1000** 对应的 NAS 账号。若界面未显示编号，在飞牛终端运行 `getent passwd 1000`，取第一段用户名。
+3. 回到文件管理，打开该共享文件夹的「属性」或「权限」。添加这个账号，给文件夹和里面的视频授予读取权限，并允许进入子文件夹。媒体目录保持只读挂载。如果 NAS 没有对应的账号，可以在 NAS 上为编号 1000 单独添加读取权限。下面是终端示例，请将路径替换为自己的共享文件夹。
+
+   ```sh
+   sudo setfacl -R -m u:1000:rX '/vol1/我的视频'
+   ```
+
+4. 在安装目录创建名为 `.env` 的文件，填入真实路径。第二行只在你把应用数据放在别处时需要。飞牛文件管理可能需要启用「显示隐藏文件」才能看到 `.env`。
+
+   ```dotenv
+   DOCKET_MEDIA_DIR='/vol1/我的视频'
+   DOCKET_DATA_DIR='/vol1/剪辑应用数据'
+   ```
+
+### 使用机械盘存放归档
+
+1. 在机械盘上建一个专给剪辑用的文件夹，如 `/vol2/剪辑归档`。按上面的权限方法，给用户编号 **1000** 读写权限。
+2. 在 `docker-compose.yml` 的 `app` → `volumes` 下加入这行。冒号前是飞牛上的实际目录，冒号后是容器里的挂载位置。
+
+   ```yaml
+      - '/vol2/剪辑归档:/app/archive'
+   ```
+
+3. 在 `config.yaml` 的 `server` 下，把 `external_storage_dirs: []` 改成 `external_storage_dirs: ["/app/archive"]`。应用里的存储转移只会写入这里列出的挂载位置。在「设置」里转移预览等文件时，选择这个归档目录。归档目录需要单独备份。
+
+## 3. 启动应用
+
+**在飞牛的 Docker 界面操作**
+
+1. 在飞牛应用中心安装并打开「Docker」。
+2. 进入「Compose」或「项目」，点新增，项目名填 `docket-cut`。把项目目录设为解压后的 `docket-cut` 目录，然后导入该目录的 `docker-compose.yml`。同一目录的 `config.yaml`、`.env` 和文件夹会一起使用。
+3. 点启动或部署，等待镜像拉取完成。在「容器」列表里确认应用容器正在运行，默认名为 `docket-cut-app-1`。需要 Intel 硬件编码时，可在 Compose 的 `app` 下加入安装包里 `docker-compose.qsv.yml` 中的 `devices` 设置。有可用显卡时应用会自检，没有时会使用软件编码。
+
+**用终端安装或在 Linux 上试用**
+
+在解压目录里执行以下两行。如果有 Intel 显卡，脚本会自动添加设备映射。
 
 ```sh
-mkdir -p media data
-cp config.example.yaml config.yaml
-./scripts/compose.sh build
+./scripts/compose.sh pull app
+./scripts/compose.sh up -d app
 ```
 
-- `media` 放要从 NAS 导入的原始视频。应用只读这个文件夹。
-- `data` 放项目、手机上传的原片、预览文件和导出的成片。请使用飞牛本机的存储空间，留出可写空间。安装时会将这个文件夹的权限交给应用。
-- 如果片库已在另一个飞牛共享文件夹，可以在当前目录创建 `.env`，填入真实路径。数据盘也可以这样指定。应用能读取的原片须允许 NAS 上的容器用户访问，已有共享目录的权限由你在飞牛文件管理中设置。
+在应用编辑页打开「预览设置」，可以查看实际编码方式和数据目录自检。如果提示密码哈希无效，回到第 2 节重新粘贴，再从 Docker 界面重启容器。
 
-```dotenv
-DOCKET_MEDIA_DIR='/vol1/我的视频'
-DOCKET_DATA_DIR='/vol1/剪辑应用数据'
-```
+## 4. 在安卓 Chrome 登录和试剪
 
-## 2. 设置密码并启动
-
-运行下面这一行。看到提示后输入自己选的登录密码，输入时屏幕不会显示字符。按回车后复制输出的一整行哈希。
-
-```sh
-docker run --rm -it docket-cut:v1.0.0-rc1 /app/hashpw
-```
-
-用文本编辑器打开 `config.yaml`。把 `password_hash:` 后**引号里面**的占位文字换成刚才复制的整行，保留两侧引号。用户名默认填写 `admin`。配置里保持 `data_dir: "./data"` 和媒体目录 `"./media"`。如果用了上面的 `.env`，Docker 会把真实文件夹挂到这些位置。保存配置后执行：
-
-```sh
-./scripts/compose.sh up -d
-```
-
-在飞牛 Docker 的容器列表里可看应用状态。启动提示密码哈希无效时，重新按本节生成和粘贴，再运行 `./scripts/compose.sh restart app`。编码方式由启动时的测试决定，无可用显卡时自动使用软件编码。在编辑页打开「预览设置」，可以查看普通导出、4K 导出和预览代理各自采用的编码方式。
-
-## 3. 在安卓 Chrome 登录和试剪
-
-手机与 NAS 在同一个网络时，在 Chrome 输入 `http://飞牛的局域网地址:8080`，把文字部分换成飞牛显示的 IP 地址。用配置中的用户名和刚才输入的**原密码**登录。应用重启后需要重新登录。
+手机与 NAS 在同一个网络时，在 Chrome 输入 `http://飞牛的局域网地址:8080`，把文字部分换成飞牛的 IP 地址。在 Linux 电脑上试用时可以打开 `http://127.0.0.1:8080`。用用户名 `admin` 和第 2 节设定的**原密码**登录。应用重启后需要重新登录。
 
 1. 新建一个项目，进入编辑页。
 2. 在「素材」里打开 NAS 文件夹，选择视频并导入。等素材就绪后，把它加入时间线。
-3. 移动时间线并试着分割一次，再按「撤销」。
+3. 移动时间线并分割一次，再按「撤销」。
 4. 在「导出」里开始导出，等完成后播放成片，检查画面与声音。
 
-使用第 4 节的 HTTPS 地址登录后，在 Chrome 右上角点「⋮」→「添加到主屏幕」或「安装应用」。之后可以从桌面图标进入。通过普通 HTTP 打开会看到安全连接提示，添加到桌面和断网页面需要 HTTPS。
+普通 HTTP 提示条可以按「关闭」，浏览器会记住这个选择。添加到桌面和断网页面需要 HTTPS。用下一节的 HTTPS 地址登录后，在 Chrome 右上角点「⋮」→「添加到主屏幕」或「安装应用」。
 
-## 4. 用 HTTPS 访问
+## 5. 用 HTTPS 访问
 
-优先用你已经在使用的异地组网工具提供的 **HTTPS 访问**。例如，已在飞牛和手机上登录同一个 Tailscale 网络时，可以在网络管理页开启 MagicDNS 和 HTTPS 证书，再在飞牛终端运行 `tailscale serve --bg http://127.0.0.1:8080`。把它显示的 HTTPS 地址填进手机 Chrome，保持访问范围为自己的组网设备。
+优先用现有异地组网工具提供的 **HTTPS 访问**。例如，在飞牛和手机上登录同一个 Tailscale 网络后，在网络管理页开启 MagicDNS 和 HTTPS 证书。在飞牛终端运行 `tailscale serve --bg http://127.0.0.1:8080`，将输出的 HTTPS 地址填进手机 Chrome。保持访问范围为你自己的组网设备。
 
-如果现有组网工具没有 HTTPS，可以在 NAS 的反向代理中建一个 HTTPS 入口，指向 `http://127.0.0.1:8080`。使用手机 Chrome 信任且匹配域名的证书，并打开 WebSocket 转发。反代应保留浏览器访问的 Host。如果工具会改写 Host，就把手机使用的完整来源（如 `https://nas.example.net`）加进 `config.yaml` 的 `server.cors_allowed_origins`，保存并重启应用。在手机打开网址时，Chrome 应显示连接安全。
+如果组网工具没有 HTTPS，可以在 NAS 的反向代理中创建 HTTPS 入口，转发到 `http://127.0.0.1:8080`。选择手机 Chrome 信任且匹配域名的证书，打开 WebSocket 转发并保留访问的 Host。如果工具会改写 Host，把完整来源（如 `https://nas.example.net`）填入 `config.yaml` 的 `server.cors_allowed_origins`，保存后重启应用。
 
-## 5. 备份与恢复
+## 6. 备份与恢复
 
-备份前先让导入、导出结束。备份会短暂停止应用，检查数据库并保存配置、项目、上传的原片和成片，然后重新启动原来运行中的应用。数据目录里如果有符号链接或特殊文件，脚本会报错并且不会留下备份包。把备份放在数据文件夹外，定期复制到另一块盘。NAS 原始素材目录以及手动移到外部存储的文件需要另外备份。
+备份前请等导入、导出结束。脚本先估算大小并检查目标磁盘空间。开始备份后，应用在数据库检查和文件复制期间不能使用。备份是未压缩的 `.tar`。按每秒写入 50 MB 估算，100 GB 约需 35 分钟，另加数据库检查时间。机械盘或网络盘较慢时请留出更长的时间。完成后会重新启动原来运行中的应用。
 
-```sh
-./scripts/backup.sh backup-2026-12-01.tar.gz
-```
-
-恢复时用脚本生成一个**全新目录**。先保留当前目录和配置，以便切回。
+在安装目录的终端运行，文件名可改，目标应在应用数据目录外。
 
 ```sh
-./scripts/restore.sh backup-2026-12-01.tar.gz 恢复数据
-./scripts/compose.sh stop app
+./scripts/backup.sh backup-2026-12-01.tar
 ```
 
-在 `.env` 中为 `DOCKET_CONFIG_FILE` 填入恢复目录里的 `config.yaml` 路径，为 `DOCKET_DATA_DIR` 填入同目录里的 `data` 路径。保留原媒体目录设置。运行 `./scripts/compose.sh up -d`，用备份时的原密码登录，检查项目和成片。
+备份含配置、项目、上传的原片和成片。若数据目录有符号链接或特殊文件，脚本会提示并保留现场。NAS 原片共享文件夹和机械盘归档目录需要另行备份。
 
-## 6. 升级与回退
+恢复时使用一个**全新目录**。原来的数据和配置可用于回退。
 
-**从已安装的旧版升级到 RC1**
+```sh
+./scripts/restore.sh backup-2026-12-01.tar 恢复数据
+```
 
-1. 保留旧版目录、配置和镜像。把 RC1 解压到另一个目录，在新目录执行 `./scripts/compose.sh build`。在新目录的 `.env` 中填写 `COMPOSE_PROJECT_NAME=docket-cut-rc1`，让新旧安装使用不同的项目名。
-2. 等旧版任务结束，在**旧目录**执行 `docker compose stop app`。确认旧版停止后，在 **RC1 目录**运行下面两条命令。把示例中的旧版路径换成飞牛上实际的绝对路径。旧版默认使用自己目录中的 `config.yaml` 和 `data`。
+在飞牛 Docker 界面停止应用，再把安装目录 `.env` 中的 `DOCKET_CONFIG_FILE` 和 `DOCKET_DATA_DIR` 改成恢复出的 `config.yaml` 和 `data` 的绝对路径。保留媒体及归档位置。重新部署项目，使用备份时的原密码登录并检查项目与成片。
+
+## 7. 升级与回退
+
+**从以前的安装升级**
+
+1. 保留旧安装目录、配置和镜像。按第 1 节下载新版安装包并解压到另一个目录。在新版目录的 `.env` 里填 `COMPOSE_PROJECT_NAME=docket-cut-rc1`，使用独立项目名。按第 3 节拉取新版镜像。
+2. 等旧版任务结束。在飞牛 Docker 界面停止旧项目，或在旧目录执行 `docker compose stop app`。旧版默认将项目数据存放在自己的 `data` 文件夹。
+3. 在**新版目录**运行下面两行，把示例路径换成原安装的实际路径。
 
    ```sh
    DOCKET_CONFIG_FILE='/vol1/旧版剪辑/config.yaml' DOCKET_DATA_DIR='/vol1/旧版剪辑/data' \
-     ./scripts/backup.sh 升级前备份.tar.gz
-   ./scripts/restore.sh 升级前备份.tar.gz rc1-数据副本
+     ./scripts/backup.sh 升级前备份.tar
+   ./scripts/restore.sh 升级前备份.tar rc1-数据副本
    ```
 
-3. 在 RC1 的 `.env` 中填写实际路径。媒体目录可继续指向原来的素材库，配置和数据指向上一步恢复出来的副本。
+4. 在新版 `.env` 中把配置和数据路径指向恢复出来的副本，媒体目录可继续使用原位置。核对旧配置里的媒体目录和归档是否仍与新版挂载一致。
+5. 以 `docket-cut-rc1` 为项目名按第 3 节部署并登录。检查项目和成片后，保留升级前备份及旧目录。若「已导出」提示成片已移走或更换，可在飞牛文件管理中核对实际文件。
 
-   ```dotenv
-   COMPOSE_PROJECT_NAME=docket-cut-rc1
-   DOCKET_CONFIG_FILE='/vol1/RC1/rc1-数据副本/config.yaml'
-   DOCKET_DATA_DIR='/vol1/RC1/rc1-数据副本/data'
-   DOCKET_MEDIA_DIR='/vol1/旧版剪辑/media'
-   ```
+**回退**
 
-4. 核对恢复后的配置，用 `./scripts/compose.sh up -d --no-build app` 启动 RC1。登录检查项目和成片。升级前的备份和旧版目录保留到试用结束。
-
-如果「已导出」提示成片已移走或更换，请在飞牛的文件管理中打开文件核对。应用会保留历史记录和现有文件。没有保存文件归属的旧成片仍可播放和改名。如需删除，请先在飞牛的文件管理中核对实际文件，再手动处理。
-
-**回退到旧版**
-
-在 RC1 目录执行 `./scripts/compose.sh stop app`。回到旧目录，执行 `docker compose up -d --no-build app`。旧版会使用自己的 `./data` 和 `config.yaml`，看到的是升级前的数据。RC1 期间的编辑保存在 RC1 的数据副本中，再次启动 RC1 才能看到。如果需要恢复旧数据备份，先恢复到另一个目录，再停止旧版并把恢复后的 `data` 和 `config.yaml` 放到旧 Compose 使用的位置，原文件先保留一份。
+在飞牛 Docker 界面停止新版项目并启动旧项目，或者在新版目录运行 `./scripts/compose.sh stop app`，回到旧目录运行 `docker compose up -d --no-build app`。旧版仍使用原来的配置及数据。新版试用期间的编辑保存在新版数据副本中，可在再次启动新版时查看。

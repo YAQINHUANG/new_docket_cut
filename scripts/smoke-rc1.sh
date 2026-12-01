@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
-cd "$(dirname "$0")/.."
+source_root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$source_root"
 
 umask 077
 smoke_dir=$(mktemp -d)
@@ -22,6 +23,21 @@ cleanup() {
 }
 trap cleanup 0
 trap 'exit 1' HUP INT TERM
+
+bundle=${RC1_INSTALL_BUNDLE:-"$smoke_dir/docket-cut-v1.0.0-rc1.tar.gz"}
+if [ -z "${RC1_INSTALL_BUNDLE:-}" ]; then
+    "$source_root/scripts/package-release.sh" v1.0.0-rc1 "$bundle"
+fi
+tar -xzf "$bundle" -C "$smoke_dir"
+cd "$smoke_dir/docket-cut"
+test "$(find . -type f | LC_ALL=C sort)" = './README.md
+./config.example.yaml
+./docker-compose.qsv.yml
+./docker-compose.yml
+./scripts/backup.sh
+./scripts/compose.sh
+./scripts/restore.sh'
+echo '已从发布压缩包启动安装验证。'
 
 wait_app() {
     for count in $(seq 1 50); do
@@ -57,8 +73,10 @@ node -e '
     const health = require(process.argv[1]);
     assert.equal(health.version, "v1.0.0-rc1");
     for (const key of ["encoder", "encoder_4k", "proxy_encoder"]) assert.equal(health[key], "libx264");
+    assert.equal(health.data_directory.writable, true);
+    assert.equal(typeof health.data_directory.xattrs, "boolean");
 ' "$smoke_dir/health.json"
-node web/scripts/rc1-browser-smoke.mjs "$base" "$fixture_password"
+node "$source_root/web/scripts/rc1-browser-smoke.mjs" "$base" "$fixture_password"
 
 assert_tracks() {
     tracks=$(docker run --rm --pull never --network none --user 0 --entrypoint ffprobe \
