@@ -23,8 +23,9 @@ func ReverseExportTemporaryBytes(clips []ExportClipV2, opts ExportOpts) int64 {
 		}
 		width, height := reverseClipDimensions(clip, opts)
 		frameBytes := int64(width) * int64(height) * 3 / 2
-		bytes := frames * frameBytes
-		chunkBytes := min(frames, int64(reverseChunkFrames(opts.Fps, width, height))) * frameBytes
+		chunkFrames := reverseChunkFrames(opts.Fps, width, height)
+		bytes := reverseForwardVideoBytes(frames, frameBytes, chunkFrames)
+		chunkBytes := min(frames, int64(chunkFrames)) * frameBytes
 		if clip.HasAudio && !clip.Muted {
 			pcmBytes := grid[i].samples(opts.Fps) * reversePCMBytesPerSample
 			bytes += pcmBytes
@@ -34,6 +35,13 @@ func ReverseExportTemporaryBytes(clips []ExportClipV2, opts ExportOpts) int64 {
 		overlap = max(overlap, chunkBytes)
 	}
 	return total + overlap
+}
+
+func reverseForwardVideoBytes(frames, frameBytes int64, chunkFrames int) int64 {
+	chunks := (frames + int64(chunkFrames) - 1) / int64(chunkFrames)
+	// Raw I420 frames have a fixed size. Leave room for AVI headers, packet
+	// headers and indexes in each of the independently muxed chunks.
+	return frames*(frameBytes+64) + chunks*(64<<10)
 }
 
 func reverseClipDimensions(clip ExportClipV2, opts ExportOpts) (int, int) {
@@ -82,6 +90,16 @@ func prepareReverseClip(ctx context.Context, ffmpeg, ffprobe string, clip Export
 	// the reverse filter, and it always uses a fixed, known pixel format.
 	chunkFrames := reverseChunkFrames(fps, width, height)
 	chunkSeconds := float64(chunkFrames) / float64(fps)
+	frameBytes := int64(width) * int64(height) * 3 / 2
+	if checkSpace != nil {
+		required := reverseForwardVideoBytes(frames, frameBytes, chunkFrames)
+		if hasAudio {
+			required += samples * reversePCMBytesPerSample
+		}
+		if err := checkSpace(required); err != nil {
+			return "", err
+		}
+	}
 
 	common := []string{"-nostdin", "-y", "-loglevel", "error", "-filter_complex_threads", "2", "-filter_threads", "2", "-threads", "2"}
 	encode := []string{"-c:v", "libx264", "-qp", "0", "-preset", "ultrafast", "-threads:v", "2", "-bf", "0", "-pix_fmt", "yuv420p", "-r", strconv.Itoa(fps), "-fps_mode", "cfr"}
@@ -95,11 +113,9 @@ func prepareReverseClip(ctx context.Context, ffmpeg, ffprobe string, clip Export
 			exportAudioRate, samples, samples)
 	}
 	args := append(append([]string{}, common...), "-i", clip.SrcPath, "-filter_complex", graph.String(), "-map", "[v]")
-	args = append(args, encode...)
-	args = append(args, "-g", strconv.Itoa(chunkFrames),
-		"-force_key_frames", fmt.Sprintf("expr:gte(n,n_forced*%d)", chunkFrames),
-		"-f", "segment", "-segment_format", "mov", "-segment_time", trimNum(chunkSeconds),
-		"-segment_time_delta", trimNum(0.5/float64(fps)), "-reset_timestamps", "1", filepath.Join(dir, "forward-%08d.mov"))
+	args = append(args, "-c:v", "rawvideo", "-pix_fmt", "yuv420p", "-tag:v", "I420", "-threads:v", "1", "-r", strconv.Itoa(fps), "-fps_mode", "cfr",
+		"-f", "segment", "-segment_format", "avi", "-segment_time", trimNum(chunkSeconds),
+		"-segment_time_delta", trimNum(0.5/float64(fps)), "-reset_timestamps", "1", filepath.Join(dir, "forward-%08d.avi"))
 	forwardPCM := filepath.Join(dir, "forward.pcm")
 	if hasAudio {
 		args = append(args, "-map", "[a]", "-c:a", "pcm_s16le", "-f", "s16le", forwardPCM)
@@ -113,7 +129,7 @@ func prepareReverseClip(ctx context.Context, ffmpeg, ffprobe string, clip Export
 	}
 	var pieces []string
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), "forward-") && strings.HasSuffix(entry.Name(), ".mov") {
+		if strings.HasPrefix(entry.Name(), "forward-") && strings.HasSuffix(entry.Name(), ".avi") {
 			pieces = append(pieces, filepath.Join(dir, entry.Name()))
 		}
 	}
@@ -128,14 +144,9 @@ func prepareReverseClip(ctx context.Context, ffmpeg, ffprobe string, clip Export
 			return "", fmt.Errorf("倒放分段帧数无效")
 		}
 		if checkSpace != nil {
-			forward, err := os.Stat(pieces[i])
-			if err != nil {
-				return "", err
-			}
-			// The forward chunk stays on disk until the reverse copy is complete.
-			// Lossless chunks can be larger than raw YUV, so budget for both measurements.
-			rawBytes := part.FrameCount * int64(width) * int64(height) * 3 / 2
-			if err := checkSpace(max(forward.Size(), rawBytes) + (1 << 20)); err != nil {
+			// The forward chunk stays until its reverse copy is complete. A
+			// lossless H.264 chunk can exceed its uncompressed input on noisy video.
+			if err := checkSpace(2*part.FrameCount*frameBytes + (1 << 20)); err != nil {
 				return "", err
 			}
 		}

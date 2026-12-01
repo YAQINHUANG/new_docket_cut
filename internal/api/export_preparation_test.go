@@ -18,6 +18,11 @@ import (
 
 func reversePreparationFixture(t *testing.T) (*server, *store.Store, *http.Client, string, string) {
 	t.Helper()
+	return reversePreparationFixtureForSeconds(t, 3)
+}
+
+func reversePreparationFixtureForSeconds(t *testing.T, seconds int) (*server, *store.Store, *http.Client, string, string) {
+	t.Helper()
 	for _, bin := range []string{"ffmpeg", "ffprobe"} {
 		if _, err := exec.LookPath(bin); err != nil {
 			t.Skipf("requires %s", bin)
@@ -25,8 +30,8 @@ func reversePreparationFixture(t *testing.T) (*server, *store.Store, *http.Clien
 	}
 	data := canonicalTransferTempDir(t)
 	path := filepath.Join(data, "reversed-source.mp4")
-	s3FFmpeg(t, "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=3,noise=alls=100:allf=t+u",
-		"-f", "lavfi", "-i", "sine=d=3", "-c:v", "libx264", "-threads:v", "2", "-preset", "ultrafast", "-c:a", "aac", path)
+	s3FFmpeg(t, "-f", "lavfi", "-i", fmt.Sprintf("testsrc2=s=640x360:r=30:d=%d,noise=alls=100:allf=t+u", seconds),
+		"-f", "lavfi", "-i", fmt.Sprintf("sine=d=%d", seconds), "-c:v", "libx264", "-threads:v", "2", "-preset", "ultrafast", "-c:a", "aac", path)
 	s, srv, st := rc1MediaServer(t, Deps{DataDir: data, MediaRoots: []string{data}, FFmpegBin: "ffmpeg", FFprobe: "ffprobe"})
 	p, err := st.CreateProject("倒放导出准备")
 	if err != nil {
@@ -41,10 +46,10 @@ func reversePreparationFixture(t *testing.T) (*server, *store.Store, *http.Clien
 		t.Fatal(err)
 	}
 	audio := true
-	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{Status: "ready", ContentHash: digest, Width: 640, Height: 360, Fps: 30, DurationSec: 3, HasAudio: &audio}); err != nil {
+	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{Status: "ready", ContentHash: digest, Width: 640, Height: 360, Fps: 30, DurationSec: float64(seconds), HasAudio: &audio}); err != nil {
 		t.Fatal(err)
 	}
-	clip, err := st.AppendClipWithFPS(p.ID, src.ID, 0, 90, 30)
+	clip, err := st.AppendClipWithFPS(p.ID, src.ID, 0, seconds*30, 30)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +57,54 @@ func reversePreparationFixture(t *testing.T) (*server, *store.Store, *http.Clien
 		t.Fatal(err)
 	}
 	return s, st, historyTestClient(t, srv), srv.URL, fmt.Sprintf("%s/api/projects/%d/export", srv.URL, p.ID)
+}
+
+func TestReverseExportForwardPiecesFitCheckedSpace(t *testing.T) {
+	s, st, client, _, url := reversePreparationFixtureForSeconds(t, 15)
+	const available = 175 << 20
+	var peakForward int64
+	s.exportFreeBytes = func(data string) (int64, error) {
+		files, err := filepath.Glob(filepath.Join(data, "export-staging", "*", "reverse-*", "*"))
+		if err != nil {
+			return 0, err
+		}
+		var total, forward int64
+		for _, path := range files {
+			info, err := os.Stat(path)
+			if err != nil {
+				return 0, err
+			}
+			total += info.Size()
+			if strings.HasPrefix(info.Name(), "forward") {
+				forward += info.Size()
+			}
+		}
+		peakForward = max(peakForward, forward)
+		return max(0, available-total), nil
+	}
+	id := startPreparationExport(t, client, url)
+	if !s.WaitBackgroundTimeout(30 * time.Second) {
+		t.Fatal("reverse export did not finish")
+	}
+	if peakForward > available {
+		t.Errorf("forward intermediates reached %d bytes, exceeding the checked %d bytes", peakForward, available)
+	}
+	if row, err := st.GetExport(id); err != nil || row.Status != "failed" || row.ErrorCode != ExportErrSpace || row.File != "" {
+		t.Errorf("limited-space export = %+v (%v)", row, err)
+	}
+	s.exportFreeBytes = func(string) (int64, error) { return 512 << 20, nil }
+	id = startPreparationExport(t, client, url)
+	if !s.WaitBackgroundTimeout(45 * time.Second) {
+		t.Fatal("reverse export retry did not finish")
+	}
+	row, err := st.GetExport(id)
+	if err != nil || row.Status != "done" {
+		t.Fatalf("retry = %+v (%v)", row, err)
+	}
+	meta, err := media.Probe(t.Context(), "ffprobe", filepath.Join(s.d.DataDir, "export", filepath.Base(row.File)))
+	if err != nil || meta.FrameCount != 450 || !meta.HasAudio || meta.DurationSec < 14.99 || meta.DurationSec > 15.05 {
+		t.Errorf("15-second output = %+v (%v)", meta, err)
+	}
 }
 
 func startPreparationExport(t *testing.T, client *http.Client, url string) int64 {
@@ -74,7 +127,7 @@ func TestReverseExportChecksSpaceForOverlappingFiles(t *testing.T) {
 					return 40 << 20, nil
 				}
 				pieces, err := filepath.Glob(filepath.Join(data, "export-staging", "*", "reverse-*", "reversed-*.mov"))
-				forward, forwardErr := filepath.Glob(filepath.Join(data, "export-staging", "*", "reverse-*", "forward-*.mov"))
+				forward, forwardErr := filepath.Glob(filepath.Join(data, "export-staging", "*", "reverse-*", "forward-*.avi"))
 				if forwardErr != nil {
 					return 0, forwardErr
 				}
@@ -112,7 +165,7 @@ func TestReverseExportChecksBeforeWritingReversedPieces(t *testing.T) {
 	s, st, client, _, url := reversePreparationFixture(t)
 	checkedBeforePiece := false
 	s.exportFreeBytes = func(data string) (int64, error) {
-		forward, err := filepath.Glob(filepath.Join(data, "export-staging", "*", "reverse-*", "forward-*.mov"))
+		forward, err := filepath.Glob(filepath.Join(data, "export-staging", "*", "reverse-*", "forward-*.avi"))
 		if len(forward) > 0 {
 			checkedBeforePiece = true
 			return 1 << 20, err

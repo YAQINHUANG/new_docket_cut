@@ -325,6 +325,9 @@ func isReverseExportStagingMember(path string, entry fs.DirEntry) bool {
 	}
 	phase, base, ok := strings.Cut(name, "-")
 	number, hasExt := strings.CutSuffix(base, ".mov")
+	if phase == "forward" && !hasExt {
+		number, hasExt = strings.CutSuffix(base, ".avi")
+	}
 	n, err := strconv.ParseUint(number, 10, 32)
 	return ok && hasExt && (phase == "forward" || phase == "reversed") && err == nil && fmt.Sprintf("%08d", n) == number
 }
