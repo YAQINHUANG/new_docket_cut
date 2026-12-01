@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"videoeditor/internal/diskstat"
 	"videoeditor/internal/media"
 	"videoeditor/internal/store"
 )
@@ -73,6 +74,17 @@ func testExportRegistrationAfterFailure(t *testing.T, recoverOnStartup bool) {
 	}
 	if code, _ := historyRequest(t, client, http.MethodGet, srv.URL+file, ""); code != http.StatusForbidden {
 		t.Errorf("playback exposed a file before the database committed: %d", code)
+	}
+	if recoverOnStartup {
+		if n, err := RecoverCompletedExports(st, data); err == nil || n != 0 {
+			t.Fatalf("startup while writes are blocked: %d (%v)", n, err)
+		}
+		if _, _, err := st.RecoverStaleStatus(); err != nil {
+			t.Fatal(err)
+		}
+		if s.shouldDeleteCleanupFile(diskstat.CategoryExport, output) {
+			t.Fatal("manual cleanup would remove a completed file whose registration needs retry")
+		}
 	}
 	if _, err := st.Exec(`DROP TRIGGER block_export_finish`); err != nil {
 		t.Fatal(err)
