@@ -2,7 +2,7 @@
 set -eu
 
 if [ "$#" -ne 2 ] || [ ! -f "$1" ]; then
-    echo '用法：./scripts/restore.sh 备份文件.tar.gz 全新目录' >&2
+    echo '用法：./scripts/restore.sh 备份文件.tar 全新目录' >&2
     exit 1
 fi
 compose=$(cd "$(dirname "$0")" && pwd)/compose.sh
@@ -32,7 +32,7 @@ docker run --rm --pull never --network none --read-only -i --user 0 \
         }
         trap cleanup_failed_restore 0
         tar --xattrs --xattrs-include=user.new_docket_cut.staging \
-            -xzf - -C /restore --strip-components=1 --no-same-owner \
+            -xf - -C /restore --strip-components=1 --no-same-owner \
             --no-same-permissions --keep-old-files app/config.yaml app/data
         unsupported=$(find /restore ! -type d ! -type f -print -quit)
         if [ -n "$unsupported" ]; then

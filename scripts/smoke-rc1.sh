@@ -68,19 +68,35 @@ assert_tracks() {
     printf '%s\n' "$tracks" | grep -qx audio
 }
 assert_tracks "$DOCKET_DATA_DIR"
+application=$(./scripts/compose.sh ps -q app)
+started_at=$(docker inspect -f '{{.State.StartedAt}}' "$application")
+mkdir "$smoke_dir/no-space-bin"
+cat > "$smoke_dir/no-space-bin/df" <<'SH'
+#!/bin/sh
+printf 'Avail\n0\n'
+SH
+chmod +x "$smoke_dir/no-space-bin/df"
+if PATH="$smoke_dir/no-space-bin:$PATH" ./scripts/backup.sh "$smoke_dir/no-space.tar" > "$smoke_dir/no-space.log" 2>&1; then
+    echo '备份空间不足时应退出。' >&2
+    exit 1
+fi
+grep -q '备份位置剩余空间不足' "$smoke_dir/no-space.log"
+test ! -e "$smoke_dir/no-space.tar"
+test "$(docker inspect -f '{{.State.StartedAt}}' "$application")" = "$started_at"
 docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
     --volume "$DOCKET_DATA_DIR:/smoke-data" "$DOCKET_IMAGE" -ec 'ln -s app.db /smoke-data/rc1-fixture-link'
-if ./scripts/backup.sh "$smoke_dir/rejected.tar.gz" > "$smoke_dir/rejected-backup.log" 2>&1; then
+if ./scripts/backup.sh "$smoke_dir/rejected.tar" > "$smoke_dir/rejected-backup.log" 2>&1; then
     echo '含符号链接的数据目录应拒绝备份。' >&2
     exit 1
 fi
 grep -q '无法生成可恢复的备份' "$smoke_dir/rejected-backup.log"
-test ! -e "$smoke_dir/rejected.tar.gz"
+test ! -e "$smoke_dir/rejected.tar"
 wait_app
 docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
     --volume "$DOCKET_DATA_DIR:/smoke-data" "$DOCKET_IMAGE" -ec 'rm /smoke-data/rc1-fixture-link'
-./scripts/backup.sh "$smoke_dir/backup-smoke.tar.gz"
-./scripts/restore.sh "$smoke_dir/backup-smoke.tar.gz" "$smoke_dir/restored"
+./scripts/backup.sh "$smoke_dir/backup-smoke.tar"
+test "$(od -An -tx1 -N2 "$smoke_dir/backup-smoke.tar" | tr -d ' \n')" != 1f8b
+./scripts/restore.sh "$smoke_dir/backup-smoke.tar" "$smoke_dir/restored"
 ./scripts/compose.sh stop app
 export DOCKET_CONFIG_FILE="$smoke_dir/restored/config.yaml"
 export DOCKET_DATA_DIR="$smoke_dir/restored/data"

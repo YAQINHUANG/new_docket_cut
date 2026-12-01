@@ -2,7 +2,7 @@
 set -eu
 
 if [ "$#" -ne 1 ]; then
-    echo '用法：./scripts/backup.sh 要保存的备份文件.tar.gz' >&2
+    echo '用法：./scripts/backup.sh 要保存的备份文件.tar' >&2
     exit 1
 fi
 compose=$(cd "$(dirname "$0")" && pwd)/compose.sh
@@ -12,6 +12,20 @@ if [ -e "$destination" ] || [ -L "$destination" ]; then
     echo '备份文件已存在，请换一个文件名。' >&2
     exit 1
 fi
+
+# 在停机前按文件内容大小和 tar 头部估算写入量。
+estimated=$("$compose" run --no-deps --rm -T --user 0 --entrypoint /bin/sh app -ec '
+    sizes=$(du -sb /app/config.yaml /app/data)
+    entries=$(find /app/data -printf . | wc -c)
+    printf "%s\n" "$sizes" | awk -v entries="$entries" "{ bytes += \$1 } END { printf \"%.0f\n\", bytes + (entries + 2) * 4096 }"
+')
+space=$(df -B1 --output=avail "$parent")
+available=$(printf '%s\n' "$space" | awk 'END {print $1}')
+if [ "$available" -lt "$estimated" ]; then
+    echo "备份位置剩余空间不足。预计需要 $estimated 字节，可用 $available 字节。" >&2
+    exit 1
+fi
+printf '预计写入约 %s MiB，备份期间无法使用应用。\n' "$(( (estimated + 1048575) / 1048576 ))"
 
 umask 077
 temporary=$(mktemp "$parent/.docket-backup.XXXXXX")
@@ -45,7 +59,7 @@ fi
         echo "没有找到可用的项目数据库，请先安装并启动应用。" >&2
         exit 1
     fi
-    tar --xattrs --xattrs-include=user.new_docket_cut.staging -czf - -C / \
+    tar --xattrs --xattrs-include=user.new_docket_cut.staging -cf - -C / \
         --exclude="*/.docket-backup.*" app/config.yaml app/data
 ' > "$temporary"
 if ! ln -T -- "$temporary" "$destination"; then
