@@ -101,7 +101,10 @@ func TestS1CleanupKeepsActualSharedAndUnknownAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"legacy.mp4", "12-import-task-version.mp4", "unknown-name.mp4"} {
+	const versionedProxy = "12-import-1700000000000000000-1.mp4"
+	names := []string{"legacy.mp4", "12-import-task-version.mp4", "unknown-name.mp4", versionedProxy}
+	var playbackURL string
+	for _, name := range names {
 		path := filepath.Join(data, "proxy", name)
 		s1Write(t, path, name)
 		src, err := st.CreateSource(p.ID, filepath.Join(data, "uploads", name))
@@ -113,6 +116,9 @@ func TestS1CleanupKeepsActualSharedAndUnknownAssets(t *testing.T) {
 		}
 		if _, err := st.AppendClip(p.ID, src.ID, 0, 30); err != nil {
 			t.Fatal(err)
+		}
+		if name == versionedProxy {
+			playbackURL = fmt.Sprintf("GET /files/proxy/%d.mp4", src.ID)
 		}
 	}
 	strip := filepath.Join(data, "strip", "versioned-directory")
@@ -133,10 +139,17 @@ func TestS1CleanupKeepsActualSharedAndUnknownAssets(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("cleanup %d: %s", code, b)
 	}
-	for _, path := range []string{filepath.Join(data, "proxy", "legacy.mp4"), filepath.Join(data, "proxy", "12-import-task-version.mp4"), filepath.Join(data, "proxy", "unknown-name.mp4"), filepath.Join(strip, "001.jpg"), unknown} {
+	paths := []string{filepath.Join(strip, "001.jpg"), unknown}
+	for _, name := range names {
+		paths = append(paths, filepath.Join(data, "proxy", name))
+	}
+	for _, path := range paths {
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("应保留资产被清理: %s: %v", filepath.Base(path), err)
 		}
+	}
+	if code, body := request(playbackURL, ""); code != http.StatusOK || string(body) != versionedProxy {
+		t.Fatalf("清理后代理应仍可通过素材 ID 读取，收到 %d: %s", code, body)
 	}
 }
 

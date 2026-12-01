@@ -227,7 +227,8 @@ func TestCleanupStaleImportArtifactsKeepsRelativeReferencedPaths(t *testing.T) {
 		t.Fatalf("create relative data directory: %v", err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dataDir) })
-	st, err := store.Open(":memory:")
+	dbPath := filepath.Join(t.TempDir(), "app.db")
+	st, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -237,23 +238,25 @@ func TestCleanupStaleImportArtifactsKeepsRelativeReferencedPaths(t *testing.T) {
 		t.Fatalf("create project: %v", err)
 	}
 	referenced := filepath.Join(dataDir, "proxy", "7-import-1700000000000000000-1.mp4")
+	strip := filepath.Join(dataDir, "strip", "7-import-1700000000000000000-1")
+	waveform := filepath.Join(dataDir, "waveform", "7-import-1700000000000000000-1.json")
 	src, err := st.CreateSource(project.ID, "/media/source.mp4")
 	if err != nil {
 		t.Fatalf("create source: %v", err)
 	}
-	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{Proxy720: referenced, Status: "ready"}); err != nil {
+	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{Proxy720: referenced, StripDir: strip, WaveformPath: waveform, Status: "ready"}); err != nil {
 		t.Fatalf("reference relative import artifact: %v", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(referenced), 0o755); err != nil {
-		t.Fatalf("create artifact parent: %v", err)
-	}
-	if err := os.WriteFile(referenced, []byte("artifact"), 0o644); err != nil {
-		t.Fatalf("write artifact: %v", err)
-	}
-	recordStagingOwner(referenced, "import-artifact/proxy", filepath.Base(referenced))
+	frame := filepath.Join(strip, "strip_001.jpg")
+	s1Write(t, referenced, "artifact")
+	s1Write(t, frame, "frame")
+	s1Write(t, waveform, "[]")
 	old := time.Now().Add(-48 * time.Hour)
-	if err := os.Chtimes(referenced, old, old); err != nil {
-		t.Fatalf("age artifact: %v", err)
+	for kind, path := range map[string]string{"proxy": referenced, "strip": strip, "waveform": waveform} {
+		recordStagingOwner(path, "import-artifact/"+kind, filepath.Base(path))
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatalf("age artifact: %v", err)
+		}
 	}
 
 	result, err := cleanupStaleImportArtifactsAt(dataDir, st, 24*time.Hour, time.Now())
@@ -264,6 +267,24 @@ func TestCleanupStaleImportArtifactsKeepsRelativeReferencedPaths(t *testing.T) {
 		t.Fatalf("cleanup result = %+v, want removed=0 failed=0", result)
 	}
 	assertStagingContents(t, referenced, "artifact")
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st, err = store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	abs, err := filepath.Abs(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err = CleanupStaleImportArtifacts(abs, st, 24*time.Hour)
+	if err != nil || result.Protected != 3 || result.Removed != 0 || result.Failed != 0 || result.Pending != 0 {
+		t.Fatalf("restart with absolute data directory: cleanup = %+v, err = %v", result, err)
+	}
+	assertStagingContents(t, referenced, "artifact")
+	assertStagingContents(t, frame, "frame")
+	assertStagingContents(t, waveform, "[]")
 }
 
 func TestCleanupStaleStagingRejectsInvalidRoot(t *testing.T) {
