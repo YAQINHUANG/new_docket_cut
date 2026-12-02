@@ -18,6 +18,10 @@ type SourceCleanupPath struct {
 	Path     string `json:"path"`
 	IsDir    bool   `json:"is_dir"`
 	Identity string `json:"identity,omitempty"`
+	// An in-memory proof supplied after the caller verifies the named file.
+	VerifiedFile        os.FileInfo `json:"-"`
+	VerifiedQuickHash   string      `json:"-"`
+	VerifiedContentHash string      `json:"-"`
 }
 
 // SourceCleanupManifest 是 Source 删除事务持久化的 cleanup 任务。

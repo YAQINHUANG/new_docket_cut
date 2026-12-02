@@ -134,6 +134,7 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 	var inspectedFile fs.FileInfo
 	var exportRoot *os.Root
 	var contentDigest string
+	var quickDigest string
 	if target.File == "" {
 		exportRoot, err = openExportRoot(s.d.DataDir)
 		if errors.Is(err, os.ErrNotExist) {
@@ -212,7 +213,7 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 		if !os.SameFile(info, verified) || cleanupFileIdentity(info) != cleanupFileIdentity(verified) {
 			return save("protected", exportFileChanged)
 		}
-		_, contentDigest = exportFingerprintDigests(row.OutputFingerprint)
+		quickDigest, contentDigest = exportFingerprintDigests(row.OutputFingerprint)
 		if contentDigest == "" {
 			return save("protected", exportOwnershipUnverified)
 		}
@@ -224,7 +225,8 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 	if result.Identity == "" {
 		return save("protected", "identity_unconfirmed")
 	}
-	referenced, err := s.exportPathReferenced(file, abs, target.ID)
+	referenced, err := s.exportPathReferenced(file, store.SourceCleanupPath{Path: abs, VerifiedFile: info,
+		VerifiedQuickHash: quickDigest, VerifiedContentHash: contentDigest}, target.ID)
 	if errors.Is(err, store.ErrSourceReferencesUnavailable) {
 		return save("protected", "references_unavailable")
 	}
@@ -255,7 +257,8 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 	if manualStorage && !errors.Is(removeErr, errCleanupQuarantined) && contentDigest != "" {
 		// A share can cache a pre-rename timestamp after restoring a name.
 		// Verify the current named file using metadata from its open handle.
-		if matchesManualExportFile(parent, name, contentDigest) {
+		if current := verifiedManualExportFile(parent, name, contentDigest); current != nil {
+			result.Identity = cleanupFileIdentity(current)
 			return save("protected", "manual_cleanup_storage")
 		}
 		return save("protected", exportFileChanged)
@@ -285,12 +288,12 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 	return exportDeletionResult(result, "deleted", "")
 }
 
-func (s *server) exportPathReferenced(file, path string, id int64) (bool, error) {
+func (s *server) exportPathReferenced(file string, path store.SourceCleanupPath, id int64) (bool, error) {
 	referenced, err := s.d.Store.ExportFileReferencedExcept(file, id)
 	if err != nil || referenced {
 		return referenced, err
 	}
-	refs, err := s.d.Store.CheckSourcePathReferences([]store.SourceCleanupPath{{Path: path}})
+	refs, err := s.d.Store.CheckSourcePathReferences([]store.SourceCleanupPath{path})
 	return refs > 0, err
 }
 
@@ -310,14 +313,26 @@ func (s *server) currentExportDeletion(root *os.Root, row *store.Export, prior s
 	path := filepath.Join(root.Name(), name)
 	lease := s.d.Store.AcquireSourcePathWrite([]store.SourceCleanupPath{{Path: path}})
 	defer lease.Release()
-	_, content := exportFingerprintDigests(row.OutputFingerprint)
+	quick, content := exportFingerprintDigests(row.OutputFingerprint)
 	if content == "" {
 		return exportDeletionResult(prior, "protected", exportOwnershipUnverified)
 	}
-	if !matchesManualExportFile(root, name, content) {
+	file, info, err := openRegularFileInRoot(root, name)
+	if err != nil {
 		return exportDeletionResult(prior, "protected", exportFileChanged)
 	}
-	referenced, err := s.exportPathReferenced(row.File, path, row.ID)
+	defer file.Close()
+	if prior.Identity == "" || cleanupFileIdentity(info) != prior.Identity {
+		if !matchesQuickFingerprint(file, info, quick) || !s.verifyExportPlayback(context.Background(), file, info, row) {
+			return exportDeletionResult(prior, "protected", exportFileChanged)
+		}
+	}
+	current, err := root.Lstat(name)
+	if err != nil || !sameUnchangedExportFile(info, current) {
+		return exportDeletionResult(prior, "protected", exportFileChanged)
+	}
+	referenced, err := s.exportPathReferenced(row.File, store.SourceCleanupPath{Path: path, VerifiedFile: info,
+		VerifiedQuickHash: quick, VerifiedContentHash: content}, row.ID)
 	if errors.Is(err, store.ErrSourceReferencesUnavailable) {
 		return exportDeletionResult(prior, "protected", "references_unavailable")
 	}
@@ -333,18 +348,21 @@ func (s *server) currentExportDeletion(root *os.Root, row *store.Export, prior s
 	return exportDeletionResult(prior, prior.Outcome, prior.Reason)
 }
 
-func matchesManualExportFile(root *os.Root, name, fingerprint string) bool {
+func verifiedManualExportFile(root *os.Root, name, fingerprint string) fs.FileInfo {
 	file, _, err := openRegularFileInRoot(root, name)
 	if err != nil {
-		return false
+		return nil
 	}
 	defer file.Close()
 	before, err := file.Stat()
 	if err != nil || !matchesExportContent(context.Background(), file, before, fingerprint) {
-		return false
+		return nil
 	}
 	current, err := root.Lstat(name)
-	return err == nil && os.SameFile(before, current) && before.Size() == current.Size() && before.ModTime().Equal(current.ModTime())
+	if err != nil || !sameUnchangedExportFile(before, current) {
+		return nil
+	}
+	return current
 }
 
 func exportDeletionResult(result store.ExportDeletion, outcome, reason string) store.ExportDeletion {

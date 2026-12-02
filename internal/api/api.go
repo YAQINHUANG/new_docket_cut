@@ -264,6 +264,7 @@ type importTask struct {
 	stage               *ownedStagingDir
 	publishedArtifacts  map[string]os.FileInfo
 	unpublishedMedia    []*os.File
+	mediaReservations   *sync.Map
 	inputCleanup        func()
 	inputCleanupOnce    sync.Once
 	artifactCleanupOnce sync.Once
@@ -315,16 +316,17 @@ func (s *server) newImportTask(sourceID, projectID, generation int64, input *imp
 	registry.nextID++
 	taskID := registry.nextID
 	task := &importTask{
-		taskID:       taskID,
-		sourceID:     sourceID,
-		projectID:    projectID,
-		generation:   generation,
-		ctx:          ctx,
-		cancelFunc:   cancel,
-		input:        input,
-		artifactRoot: filepath.Join(s.d.DataDir, "import-tasks", strconv.FormatInt(sourceID, 10), fmt.Sprintf("%d-%d", time.Now().UnixNano(), taskID)),
-		done:         make(chan struct{}),
-		started:      make(chan struct{}),
+		taskID:            taskID,
+		sourceID:          sourceID,
+		projectID:         projectID,
+		generation:        generation,
+		ctx:               ctx,
+		cancelFunc:        cancel,
+		input:             input,
+		mediaReservations: &s.unpublishedMediaFiles,
+		artifactRoot:      filepath.Join(s.d.DataDir, "import-tasks", strconv.FormatInt(sourceID, 10), fmt.Sprintf("%d-%d", time.Now().UnixNano(), taskID)),
+		done:              make(chan struct{}),
+		started:           make(chan struct{}),
 	}
 	hashDone := make(chan struct{})
 	close(hashDone)
@@ -4124,27 +4126,38 @@ func (s *server) listExportsHandler(c *gin.Context) {
 	items := make([]exportListing, len(list))
 	exportsByID := make(map[int64]*store.Export, len(list))
 	for i := range list {
-		row := &list[i]
-		exportsByID[row.ID] = row
-		row.LastError = sanitizeClientError(row.LastError)
-		items[i].Export = *row
-		if row.Status == "done" && row.File != "" {
-			file, _, issue := openRegisteredExport(root, row)
-			items[i].FileIssue = issue
-			if file != nil {
-				file.Close()
-			}
-		} else if root != nil {
-			items[i].UnregisteredFile = inspectUnregisteredExport(root, row).outcome == ""
-		}
+		exportsByID[list[i].ID] = &list[i]
 	}
 	deletions, err := s.d.Store.ListExportDeletions(pid)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": logInternalError("list export deletions", err)})
 		return
 	}
+	verifiedManual := make(map[int64]bool, len(deletions))
 	for i, deletion := range deletions {
 		deletions[i] = s.currentExportDeletion(root, exportsByID[deletion.ExportID], deletion)
+		verifiedManual[deletion.ExportID] = deletions[i].RelativePath != ""
+	}
+	for i := range list {
+		row := &list[i]
+		row.LastError = sanitizeClientError(row.LastError)
+		items[i].Export = *row
+		if row.Status == "done" && row.File != "" {
+			if verifiedManual[row.ID] {
+				continue // The receipt above already verified this file version.
+			}
+			file, _, issue := openRegisteredExport(root, row)
+			items[i].FileIssue = issue
+			if file != nil {
+				file.Close()
+			}
+		} else if root != nil {
+			inspection := inspectUnregisteredExport(root, row)
+			items[i].UnregisteredFile = inspection.outcome == ""
+			if inspection.reason == exportFileChanged {
+				items[i].FileIssue = exportFileChanged
+			}
+		}
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{"exports": items, "deletions": deletions})

@@ -169,7 +169,16 @@ func (task *importTask) reserveArtifact(path string, directory bool) error {
 	if stage == nil || filepath.Clean(filepath.Dir(path)) != filepath.Clean(task.artifactRoot) {
 		return errCleanupIdentity
 	}
-	return stage.reserveArtifact(filepath.Base(path), directory)
+	name := filepath.Base(path)
+	if err := stage.reserveArtifact(name, directory); err != nil {
+		return err
+	}
+	if task.mediaReservations != nil && (name == "proxy.mp4" || name == "proxy480.mp4") {
+		entry := stage.entries[name]
+		task.mediaReservations.Store(entry.handle, entry.info)
+		task.unpublishedMedia = append(task.unpublishedMedia, entry.handle)
+	}
+	return nil
 }
 
 func (stage *ownedStagingDir) reserveArtifact(name string, directory bool) error {
@@ -263,8 +272,9 @@ func (s *server) publishOwnedImportArtifact(task *importTask, source, destinatio
 		defer from.Close()
 		if category == "proxy" {
 			file := stage.entries[source].handle
-			s.unpublishedMediaFiles.Store(file, expected)
-			task.unpublishedMedia = append(task.unpublishedMedia, file)
+			if _, reserved := s.unpublishedMediaFiles.LoadOrStore(file, expected); !reserved {
+				task.unpublishedMedia = append(task.unpublishedMedia, file)
+			}
 		}
 		recordStagingOwnerAt(stage.root, source, "import-artifact/"+category, name, expected)
 		return moveImportArtifactAt(from, source, to, name, expected)

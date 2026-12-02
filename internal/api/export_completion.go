@@ -436,6 +436,12 @@ func inspectUnregisteredExport(root *os.Root, row *store.Export) unregisteredExp
 		if receipt.ProjectID != row.ProjectID || checkErr != nil || (matching && exportMayNeedRegistration(row)) {
 			return unregisteredExportInspection{outcome: "pending", reason: "completion_unconfirmed"}
 		}
+		// A completion receipt proves what we finished writing. A later
+		// valid-sized replacement is the user's file, even on the same inode.
+		// Fewer than eight bytes cannot contain even one MP4 box header.
+		if !matching && info.Size() >= 8 {
+			return unregisteredExportInspection{outcome: "protected", reason: exportFileChanged}
+		}
 	} else if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errUnprovedExportCompletion) {
 		return unregisteredExportInspection{outcome: "pending", reason: "completion_unconfirmed"}
 	}

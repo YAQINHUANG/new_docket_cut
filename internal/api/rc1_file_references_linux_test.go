@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -265,7 +266,7 @@ func TestActiveUploadCannotBecomeAnOriginalThroughAnAlias(t *testing.T) {
 }
 
 func TestCleanupRetainsOriginalWhenMediaAliasCannotBeVerified(t *testing.T) {
-	for _, mode := range []string{"orphan", "cache", "wrong mount", "queued import"} {
+	for _, mode := range []string{"orphan", "cache", "wrong mount", "queued import", "same sample on wrong mount"} {
 		t.Run(mode, func(t *testing.T) {
 			s, st, data, _, _ := s1Fixture(t)
 			if physicalCleanupCount(t, data, 1) == 0 {
@@ -284,10 +285,24 @@ func TestCleanupRetainsOriginalWhenMediaAliasCannotBeVerified(t *testing.T) {
 				t.Fatal(err)
 			}
 			alias := disconnectMediaAlias(t, path)
-			if mode == "wrong mount" {
-				s1Write(t, alias, strings.Repeat("b", size))
+			full := ""
+			if mode == "wrong mount" || mode == "same sample on wrong mount" {
+				replacement := strings.Repeat("b", size)
+				if mode == "same sample on wrong mount" {
+					replacement = contents[:size/2] + "b" + contents[size/2+1:]
+					full, err = media.ContentHash(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				s1Write(t, alias, replacement)
 				if err := os.Chtimes(alias, info.ModTime(), info.ModTime()); err != nil {
 					t.Fatal(err)
+				}
+				if mode == "same sample on wrong mount" {
+					if got, err := media.QuickHash(alias); err != nil || got != hash {
+						t.Fatalf("wrong volume must have the same sampled digest: %v", err)
+					}
 				}
 			}
 			b, err := st.CreateProject("项目 B 正在用原片")
@@ -299,7 +314,7 @@ func TestCleanupRetainsOriginalWhenMediaAliasCannotBeVerified(t *testing.T) {
 				t.Fatal(err)
 			}
 			if mode != "queued import" {
-				if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{QuickHash: hash, FileSize: size, FileModTimeNS: info.ModTime().UnixNano(), Status: "ready", Fps: 30, FrameCount: 30, DurationSec: 1}); err != nil {
+				if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{QuickHash: hash, ContentHash: full, FileSize: size, FileModTimeNS: info.ModTime().UnixNano(), Status: "ready", Fps: 30, FrameCount: 30, DurationSec: 1}); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := st.AppendClipWithFPS(b.ID, src.ID, 0, 30, 30); err != nil {
@@ -331,6 +346,40 @@ func TestCleanupRetainsOriginalWhenMediaAliasCannotBeVerified(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCacheCleanupCanExcludeAnUnrelatedOfflineOriginal(t *testing.T) {
+	s, st, data, _, _ := s1Fixture(t)
+	if physicalCleanupCount(t, data, 1) == 0 {
+		t.Skip("requires confirmed file removal")
+	}
+	target := filepath.Join(data, "proxy", "777.mp4")
+	original := filepath.Join(data, "other", "original.mp4")
+	s1Write(t, target, "cached content")
+	s1Write(t, original, "an original mp")
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := media.ContentHash(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := st.CreateProject("暂时离线的另一项目")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := st.CreateSource(p.ID, disconnectMediaAlias(t, original))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{ContentHash: digest, FileSize: info.Size(), Status: "ready", Fps: 30, FrameCount: 30}); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := s.removeCleanupFile(diskstat.CategoryProxy, target, info); result != cleanup.Removed || err != nil {
+		t.Fatalf("a different full fingerprint should permit clearing this cache: %v (%v)", result, err)
+	}
+	checkFixtureBytes(t, original, "an original mp")
 }
 
 func TestPublishedProxyCannotBeImportedWhileTaskIsPending(t *testing.T) {
@@ -429,5 +478,116 @@ func TestUnregisteredProxyCannotBeImportedThroughRenamedAlias(t *testing.T) {
 	if input, err := s.openImportInput(alias); err == nil {
 		input.close()
 		t.Fatal("publishing a proxy must not expose it as an original through another name")
+	}
+}
+
+func TestReservedProxiesCannotBeOpenedThroughAliasesBeforePublication(t *testing.T) {
+	s, _, data, _, _ := s1Fixture(t)
+	task := s.newImportTask(1, 1, 1, nil)
+	defer func() { s.finishImportTask(task); <-task.done }()
+	stage, err := createImportTaskStaging(data, task.artifactRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.stage = stage
+	defer s.cleanupImportTaskArtifacts(task)
+	s.d.MediaRoots = []string{data}
+	for _, name := range []string{"proxy.mp4", "proxy480.mp4"} {
+		path := filepath.Join(task.artifactRoot, name)
+		if err := task.reserveArtifact(path, false); err != nil {
+			t.Fatal(err)
+		}
+		s1Write(t, path, "still being rendered")
+		alias := filepath.Join(data, "library-"+name)
+		if err := os.Link(path, alias); err != nil {
+			t.Fatal(err)
+		}
+		if input, err := s.openImportInput(alias); err == nil {
+			input.close()
+			t.Errorf("reserved %s was accepted through its library alias", name)
+		}
+		if err := os.Remove(alias); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestManualExportHistoryDoesNotReadEveryOriginal(t *testing.T) {
+	readBytes := func() uint64 {
+		t.Helper()
+		body, err := os.ReadFile("/proc/self/io")
+		if err != nil {
+			t.Skip("requires Linux process I/O counters")
+		}
+		for line := range strings.SplitSeq(string(body), "\n") {
+			if value, ok := strings.CutPrefix(line, "rchar:"); ok {
+				count, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return count
+			}
+		}
+		t.Fatal("missing rchar counter")
+		return 0
+	}
+	s, st, data, _, request := s1Fixture(t)
+	p, err := st.CreateProject("备查成片")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const fileSize = 1 << 20
+	makeFile := func(path, label string) {
+		t.Helper()
+		s1Write(t, path, label)
+		if err := os.Truncate(path, fileSize); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 128 {
+		path := filepath.Join(data, "library", fmt.Sprintf("original-%d.mp4", i))
+		makeFile(path, fmt.Sprintf("original %d", i))
+		fingerprint, err := media.ContentHash(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src, err := st.CreateSource(p.ID, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{Status: "ready", ContentHash: fingerprint, FileSize: fileSize}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 15 {
+		name := fmt.Sprintf("%d.mp4", i+1)
+		file := "/files/export/" + name
+		path := filepath.Join(data, "export", name)
+		makeFile(path, fmt.Sprintf("export %d", i))
+		row, err := st.CreateExport(p.ID, file, "{}", "done")
+		if err != nil {
+			t.Fatal(err)
+		}
+		markExportFixtureVerified(t, st, data, row)
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SaveExportDeletion(store.ExportDeletion{ExportID: row.ID, ProjectID: p.ID, File: file,
+			Identity: cleanupFileIdentity(info), Outcome: "protected", Reason: "manual_cleanup_storage"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.exportPlaybackProofs.Clear()
+	before := readBytes()
+	type response struct{ Deletions []store.ExportDeletion }
+	rows := requireCleanupJSON[response](t, request, fmt.Sprintf("GET /api/projects/%d/exports", p.ID), "")
+	reads := readBytes() - before
+	t.Logf("history read %d bytes for 128 full-only sources and 15 receipts", reads)
+	if len(rows.Deletions) != 15 || rows.Deletions[0].RelativePath == "" {
+		t.Fatalf("existing safe manual receipts must remain available: %d rows", len(rows.Deletions))
+	}
+	if reads > 1<<20 {
+		t.Fatalf("refresh must not reread media payloads, read %d bytes", reads)
 	}
 }

@@ -1555,13 +1555,18 @@ func (s *Store) CheckSourcePathReferencesExcept(paths []SourceCleanupPath, excep
 
 func (s *Store) countSourcesByPaths(paths []SourceCleanupPath, exceptID int64, checkOriginals bool) (int, error) {
 	stats := make(sourcePathStats)
-	locations := make([]sourcePathLocation, 0, len(paths))
+	targets := make([]sourceReferenceTarget, 0, len(paths))
 	for _, path := range paths {
 		if key := sourcePathKey(path.Path); key != "" {
-			locations = append(locations, stats.location(key))
+			target := sourceReferenceTarget{sourcePathLocation: stats.location(key)}
+			if sameSourceFileVersion(path.VerifiedFile, target.info) {
+				target.quick = sourceDigest{value: path.VerifiedQuickHash, read: path.VerifiedQuickHash != ""}
+				target.full = sourceDigest{value: path.VerifiedContentHash, read: path.VerifiedContentHash != ""}
+			}
+			targets = append(targets, target)
 		}
 	}
-	if len(locations) == 0 {
+	if len(targets) == 0 {
 		return 0, nil
 	}
 	sources, err := s.ListAllSources()
@@ -1585,14 +1590,14 @@ nextSource:
 				continue
 			}
 			location := stats.location(sourcePathKey(asset))
-			for _, target := range locations {
+			for _, target := range targets {
 				if target.overlaps(location) {
 					n++
 					continue nextSource
 				}
 			}
 		}
-		if checkOriginals && !unavailable && src.Path != "" && !sourceOriginalAvailable(src, stats) {
+		if checkOriginals && !unavailable && src.Path != "" && originalMayNeedTarget(src, stats, targets) {
 			// A failed upload can leave a placeholder without an original.
 			// A previously indexed source or any timeline reference still
 			// needs protection while its mount is unavailable.
@@ -1620,33 +1625,106 @@ nextSource:
 	return n, nil
 }
 
+type sourceDigest struct {
+	value string
+	err   error
+	read  bool
+}
+
+type sourceReferenceTarget struct {
+	sourcePathLocation
+	quick, full sourceDigest
+}
+
+func (t *sourceReferenceTarget) fingerprint(quick bool) (string, error) {
+	result := &t.full
+	if quick {
+		result = &t.quick
+	}
+	if !result.read {
+		result.value, result.err = readSourceFingerprint(t.key, t.info, quick)
+		result.read = true
+	}
+	return result.value, result.err
+}
+
+// Compare the deletion candidate first. Ordinary history scans and cleanup
+// must not reread every original just to establish that it is unrelated.
+func originalMayNeedTarget(src Source, stats sourcePathStats, targets []sourceReferenceTarget) bool {
+	want, quick := storedSourceFingerprint(src)
+	if want == "" {
+		return !sourceOriginalAvailable(src, stats)
+	}
+	regular := false
+	for i := range targets {
+		target := &targets[i]
+		if target.info == nil || !target.info.Mode().IsRegular() {
+			continue
+		}
+		regular = true
+		if src.FileSize > 0 && src.FileSize != target.info.Size() {
+			continue
+		}
+		got, err := target.fingerprint(quick)
+		if err != nil {
+			return true
+		}
+		if got == want {
+			return !sourceOriginalAvailable(src, stats)
+		}
+	}
+	return !regular && !sourceOriginalAvailable(src, stats)
+}
+
+func storedSourceFingerprint(src Source) (digest string, quick bool) {
+	for i, value := range []string{src.ContentHash, src.QuickHash} {
+		if len(value) == 64 {
+			if _, err := hex.DecodeString(value); err == nil {
+				return value, i == 1
+			}
+		}
+	}
+	return "", false
+}
+
 func sourceOriginalAvailable(src Source, stats sourcePathStats) bool {
 	path := sourcePathKey(src.Path)
 	info := stats.stat(path)
 	if info == nil || !info.Mode().IsRegular() || (src.FileSize > 0 && info.Size() != src.FileSize) {
 		return false
 	}
-	// A different volume may expose a file with the same name, size and mtime.
-	// A recorded digest is the evidence that the mounted original is the same.
-	want, fingerprint := src.QuickHash, media.QuickHashFile
-	if len(want) != 64 {
-		want, fingerprint = src.ContentHash, media.ContentHashFile
-	}
-	if len(want) != 64 {
+	want, quick := storedSourceFingerprint(src)
+	if want == "" {
 		return true
 	}
-	if _, err := hex.DecodeString(want); err != nil {
-		return false
-	}
+	got, err := readSourceFingerprint(path, info, quick)
+	return err == nil && got == want
+}
+
+func sameSourceFileVersion(before, after os.FileInfo) bool {
+	return before != nil && after != nil && os.SameFile(before, after) && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
+}
+
+func readSourceFingerprint(path string, info os.FileInfo, quick bool) (string, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return false
+		return "", err
 	}
 	defer file.Close()
+	before, err := file.Stat()
+	if err != nil || !sameSourceFileVersion(info, before) {
+		return "", ErrSourceReferencesUnavailable
+	}
+	fingerprint := media.ContentHashFile
+	if quick {
+		fingerprint = media.QuickHashFile
+	}
 	got, err := fingerprint(file)
 	after, statErr := file.Stat()
-	return err == nil && statErr == nil && os.SameFile(info, after) && info.Size() == after.Size() &&
-		info.ModTime().Equal(after.ModTime()) && got == want
+	if err != nil || statErr != nil || !sameSourceFileVersion(info, after) {
+		return "", ErrSourceReferencesUnavailable
+	}
+	return got, nil
 }
 
 // MarkSourceMissing 把源标记为缺失，用于文件不可访问时。

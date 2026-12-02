@@ -247,6 +247,79 @@ func TestExportDeletionRejectsAnEditBetweenFingerprintSamples(t *testing.T) {
 	}
 }
 
+func TestUnregisteredCompletedExportsProtectUserAudioEdits(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("requires FFmpeg")
+	}
+	data := canonicalTransferTempDir(t)
+	if physicalCleanupCount(t, data, 1) == 0 {
+		t.Skip("requires confirmed physical deletion")
+	}
+	s, srv, st := rc1MediaServer(t, Deps{DataDir: data})
+	p, err := st.CreateProject("修改未登记成片")
+	if err != nil {
+		t.Fatal(err)
+	}
+	editedPath := filepath.Join(data, "edited.mp4")
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
+			row, err := st.CreateExport(p.ID, "", "{}", "running")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(data, "export"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			out, err := s.reserveExportOutput(row.ID, p.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer out.release(true)
+			path := filepath.Join(data, "export", out.name)
+			s3FFmpeg(t, "-y", "-f", "lavfi", "-i", "color=red:s=160x90:r=30:d=3", "-f", "lavfi", "-i", "sine=440:d=3",
+				"-c:v", "libx264", "-threads:v", "1", "-c:a", "aac", path)
+			receipt, err := out.completion(p.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if legacy {
+				receipt.Fingerprint, _ = exportFingerprintDigests(receipt.Fingerprint)
+			}
+			if err := saveExportCompletion(out.parent, row.ID, receipt); err != nil {
+				t.Fatal(err)
+			}
+			s3FFmpeg(t, "-y", "-i", path, "-c:v", "copy", "-af", "volume=0:enable='between(t,1,2)'", "-c:a", "aac", editedPath)
+			edited, err := os.ReadFile(editedPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, edited, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := st.RecoverStaleStatus(); err != nil {
+				t.Fatal(err)
+			}
+			client := historyTestClient(t, srv)
+			listURL := fmt.Sprintf("%s/api/projects/%d/exports", srv.URL, p.ID)
+			code, list := historyRequest(t, client, http.MethodGet, listURL, "")
+			if code != http.StatusOK || strings.Contains(string(list), `"unregistered_file":true`) {
+				t.Errorf("history must not offer cleanup for an edited movie: %d %s", code, list)
+			}
+			url := fmt.Sprintf("%s/api/exports/%d", srv.URL, row.ID)
+			code, body := historyRequest(t, client, http.MethodDelete, url, `{"confirm":true,"file":""}`)
+			if code != http.StatusOK || !strings.Contains(string(body), `"reason":"file_changed"`) {
+				t.Errorf("confirmation must protect the user revision: %d %s", code, body)
+			}
+			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, edited) {
+				t.Errorf("user revision was removed or changed: %v", err)
+			}
+			if kept, err := st.GetExport(row.ID); err != nil || kept == nil {
+				t.Errorf("unregistered history row was lost: %+v (%v)", kept, err)
+			}
+		})
+	}
+}
+
 func TestUnregisteredExportCanBeDeletedAfterRestoreOrDamage(t *testing.T) {
 	if !confirmedCleanupSupported || physicalCleanupCount(t, t.TempDir(), 1) == 0 {
 		t.Skip("requires safe ownership-based deletion")
