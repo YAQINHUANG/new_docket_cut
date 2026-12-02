@@ -307,6 +307,128 @@ func renderPhoneSDRReference(t *testing.T, path, out string, hdr bool) {
 	s3FFmpeg(t, "-i", path, "-vf", "zscale="+filter, "-c:v", "libx264", "-crf", "12", "-threads:v", "1", out)
 }
 
+func TestColorProbeAcceptsLosslessContainerTrims(t *testing.T) {
+	data := t.TempDir()
+	for _, encoder := range []string{"libx264", "libx265"} {
+		input := filepath.Join(data, encoder+".mp4")
+		args := []string{"-f", "lavfi", "-i", "testsrc2=s=160x90:r=30:d=8",
+			"-c:v", encoder, "-threads:v", "1", "-g", "240", "-bf", "0",
+			"-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"}
+		if encoder == "libx265" {
+			args = append(args, "-x265-params", "pools=1:frame-threads=1:log-level=error")
+		}
+		s3FFmpeg(t, append(args, input)...)
+		for _, container := range []string{"mp4", "mov"} {
+			t.Run(encoder+"/"+container, func(t *testing.T) {
+				trimmed := filepath.Join(data, encoder+"-trimmed."+container)
+				s3FFmpeg(t, "-ss", "4", "-i", input, "-t", "2", "-c", "copy", trimmed)
+				// Decode one visible frame independently to check the fixture.
+				if out, err := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-i", trimmed, "-frames:v", "1", "-f", "framemd5", "-").Output(); err != nil || !strings.Contains(string(out), "0,          0,") {
+					t.Fatalf("trimmed fixture must decode: %v %s", err, out)
+				}
+				if meta, err := media.ProbeImportMetadata(t.Context(), "ffprobe", trimmed); err != nil || meta.Width != 160 {
+					t.Errorf("import and relink must accept a valid lossless trim: %+v (%v)", meta, err)
+				}
+				if meta, err := media.ProbeRenderMetadata(t.Context(), "ffprobe", trimmed); err != nil || meta.Width != 160 {
+					t.Errorf("export must probe a valid lossless trim: %+v (%v)", meta, err)
+				}
+			})
+		}
+	}
+}
+
+func TestExportUsesHDRColorAfterTrimmingSDRIntro(t *testing.T) {
+	data := canonicalTransferTempDir(t)
+	sdr, hdr := filepath.Join(data, "intro.hevc"), filepath.Join(data, "part.hevc")
+	for _, tc := range []struct{ path, primaries, transfer, matrix string }{
+		{sdr, "bt709", "bt709", "bt709"}, {hdr, "bt2020", "smpte2084", "bt2020nc"},
+	} {
+		s3FFmpeg(t, "-f", "lavfi", "-i", "smptehdbars=s=320x180:r=30:d=1", "-vf",
+			"zscale=primariesin=bt709:transferin=bt709:matrixin=bt709:primaries="+tc.primaries+
+				":transfer="+tc.transfer+":matrix="+tc.matrix+":npl=100,format=yuv420p10le",
+			"-c:v", "libx265", "-bf", "0", "-g", "30", "-threads:v", "1", "-x265-params", "pools=1:frame-threads=1:log-level=error:repeat-headers=1",
+			"-color_primaries", tc.primaries, "-color_trc", tc.transfer, "-colorspace", tc.matrix, tc.path)
+	}
+	byteStreams := []byte{}
+	for _, path := range []string{sdr, hdr} {
+		part, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		byteStreams = append(byteStreams, part...)
+	}
+	bitstream := filepath.Join(data, "both.hevc")
+	if err := os.WriteFile(bitstream, byteStreams, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mixed := filepath.Join(data, "both.mp4")
+	s3FFmpeg(t, "-fflags", "+genpts", "-r", "30", "-i", bitstream, "-c", "copy", mixed)
+	reference := filepath.Join(data, "reference.mp4")
+	renderPhoneSDRReference(t, hdr, reference, true)
+	frames := s3FFmpeg(t, "-i", mixed, "-map", "0:v", "-f", "framemd5", "-")
+	if strings.Count(string(frames), "0,") < 60 {
+		t.Fatal("fixture must contain both independently encoded sections")
+	}
+
+	for _, keepIntro := range []bool{false, true} {
+		t.Run(fmt.Sprintf("keep-intro=%t", keepIntro), func(t *testing.T) {
+			s, srv, st := rc1MediaServer(t, Deps{DataDir: t.TempDir(), MediaRoots: []string{data}, FFmpegBin: "ffmpeg", FFprobe: "ffprobe"})
+			project, err := st.CreateProject("同一素材的 SDR 和 HDR 段")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetAspectRatio(project.ID, "16:9"); err != nil {
+				t.Fatal(err)
+			}
+			src, err := st.CreateSource(project.ID, mixed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			digest, err := media.ContentHash(mixed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{Status: "ready", Width: 320, Height: 180, Fps: 30,
+				DurationSec: 2, FrameCount: 60, ContentHash: digest}); err != nil {
+				t.Fatal(err)
+			}
+			at := "0.5"
+			if keepIntro {
+				if _, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 30, 30); err != nil {
+					t.Fatal(err)
+				}
+				at = "1.5"
+			}
+			if _, err := st.AppendClipWithFPS(project.ID, src.ID, 30, 60, 30); err != nil {
+				t.Fatal(err)
+			}
+			client := historyTestClient(t, srv)
+			endpoint := fmt.Sprintf("%s/api/projects/%d/export", srv.URL, project.ID)
+			status, body := historyRequest(t, client, http.MethodPost, endpoint, `{"resolution":"480p"}`)
+			if status != http.StatusAccepted || !s.WaitBackgroundTimeout(25*time.Second) {
+				t.Fatalf("export returned %d %s", status, body)
+			}
+			row, err := st.GetLastExport(project.ID)
+			if err != nil || row == nil || row.Status != "done" {
+				t.Fatalf("output did not complete: %+v (%v)", row, err)
+			}
+			out := filepath.Join(s.d.DataDir, "export", filepath.Base(row.File))
+			wantFrames := int64(30)
+			if keepIntro {
+				wantFrames = 60
+			}
+			if meta, err := media.Probe(t.Context(), "ffprobe", out); err != nil || meta.FrameCount != wantFrames {
+				t.Fatalf("expected %d exported frames: %d (%v)", wantFrames, meta.FrameCount, err)
+			}
+			delta := meanPhoneChartDifference(s3RGB(t, out, at), s3RGB(t, reference, "0.5"))
+			t.Logf("HDR clip difference from the independent SDR reference: %d RGB levels", delta)
+			if delta > 4 {
+				t.Errorf("HDR clip differs from an independent SDR reference by %d RGB levels", delta)
+			}
+		})
+	}
+}
+
 func TestExportUsesFrameColorAndWritesCompleteRec709(t *testing.T) {
 	for _, tc := range []struct {
 		name, primaries, transfer, matrix, codec string

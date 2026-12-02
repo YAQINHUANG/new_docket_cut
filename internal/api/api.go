@@ -1787,12 +1787,15 @@ func (s *server) computeImportContentHashContext(hashCtx context.Context, input 
 	}
 	var durationKnown bool
 	if task != nil {
-		// Give the current file's video metadata priority. A quick hash match
+		// Give the current file's media duration priority. A quick hash match
 		// can be a different video and cannot extend a blocked read.
 		limit := task.processingLimit
 		if s.d.FFprobe != "" {
 			probeCtx, cancel := context.WithDeadline(hashCtx, started.Add(limit))
 			meta, err := media.ProbeMetadata(probeCtx, s.d.FFprobe, input.resolvedPath)
+			if err != nil && probeCtx.Err() == nil {
+				meta, err = media.ProbeMetadata(probeCtx, s.d.FFprobe, input.resolvedPath)
+			}
 			cancel()
 			if seconds := meta.ProcessingDuration(); err == nil && seconds > 0 {
 				durationKnown = true
@@ -3133,7 +3136,12 @@ type exportSourceProbe struct {
 	color         media.VideoColor
 }
 
-func (s *server) probeExportSource(ctx context.Context, src *store.Source, path string, usingProxy bool) (exportSourceProbe, error) {
+type exportProbeKey struct {
+	sourceID int64
+	startSec float64
+}
+
+func (s *server) probeExportSource(ctx context.Context, src *store.Source, path string, usingProxy bool, startSec float64) (exportSourceProbe, error) {
 	r := exportSourceProbe{path: path, width: src.Width, height: src.Height, rotation: src.Rotation}
 	knownAudio := !usingProxy && src.HasAudio != nil
 	if knownAudio {
@@ -3141,15 +3149,15 @@ func (s *server) probeExportSource(ctx context.Context, src *store.Source, path 
 	}
 	probeFn := s.d.ProbeFn
 	if probeFn == nil {
-		probeFn = media.ProbeRenderMetadata
+		probeFn = func(ctx context.Context, ffprobe, path string) (media.Meta, error) {
+			return media.ProbeRenderMetadataAt(ctx, ffprobe, path, startSec)
+		}
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	meta, err := probeFn(probeCtx, s.d.FFprobe, path)
 	if err != nil && probeCtx.Err() == nil {
-		// Retry just the headers. Stored audio remains authoritative, but size
-		// and audio metadata alone cannot describe how to convert the colors.
-		meta, err = media.ProbeRenderMetadata(probeCtx, s.d.FFprobe, path)
+		meta, err = media.ProbeRenderMetadataAt(probeCtx, s.d.FFprobe, path, startSec)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -3178,9 +3186,14 @@ func (s *server) probeExportSource(ctx context.Context, src *store.Source, path 
 
 // revalidateExportSources 在后台校验完整指纹。同一 source 被多个片段引用时只读一次。
 func (s *server) revalidateExportSources(ctx context.Context, sources []*store.Source, ec []media.ExportClipV2, allowProxyFallback bool) error {
-	cache := make(map[int64]exportSourceProbe, len(sources))
+	type verifiedInput struct {
+		path  string
+		proxy bool
+	}
+	inputs := make(map[int64]verifiedInput, len(sources))
+	probes := make(map[exportProbeKey]exportSourceProbe, len(sources))
 	for i, src := range sources {
-		r, ok := cache[src.ID]
+		input, ok := inputs[src.ID]
 		if !ok {
 			path, usingProxy, err := s.resolveExportSourcePathWithContext(ctx, src)
 			if err != nil {
@@ -3189,11 +3202,18 @@ func (s *server) revalidateExportSources(ctx context.Context, sources []*store.S
 			if usingProxy && !allowProxyFallback {
 				return errExportProxyConsent
 			}
-			r, err = s.probeExportSource(ctx, src, path, usingProxy)
+			input = verifiedInput{path: path, proxy: usingProxy}
+			inputs[src.ID] = input
+		}
+		key := exportProbeKey{sourceID: src.ID, startSec: ec[i].InSec}
+		r, ok := probes[key]
+		if !ok {
+			var err error
+			r, err = s.probeExportSource(ctx, src, input.path, input.proxy, key.startSec)
 			if err != nil {
 				return err
 			}
-			cache[src.ID] = r
+			probes[key] = r
 		}
 		ec[i].SrcPath = r.path
 		ec[i].SrcW, ec[i].SrcH = media.DisplayDims(r.width, r.height, r.rotation)
@@ -3527,18 +3547,26 @@ func (s *server) export(c *gin.Context) {
 		result exportSourceProbe
 		err    error
 	}
-	probeCache := make(map[int64]*probeCacheEntry, len(srcMap))
-	for _, src := range sources {
-		if _, ok := probeCache[src.ID]; !ok {
-			probeCache[src.ID] = &probeCacheEntry{}
+	probeCache := make(map[exportProbeKey]*probeCacheEntry, len(srcMap))
+	probeKeys := make([]exportProbeKey, len(clips))
+	for i, src := range sources {
+		key := exportProbeKey{sourceID: src.ID}
+		if !hasExportSourceHash(src) {
+			clip := clips[i]
+			key.startSec = timeline.FramesToSeconds(clip.InFrame, clipEffectiveFPS(clip, src.Fps, s.d.FPS))
+		}
+		probeKeys[i] = key
+		if _, ok := probeCache[key]; !ok {
+			probeCache[key] = &probeCacheEntry{}
 		}
 	}
 	g, gctx := errgroup.WithContext(c.Request.Context())
 	g.SetLimit(4) // 限制并发 probe 数为 4，避免高峰期同时启动过多 ffprobe 子进程耗尽内存
 	for i := range clips {
 		i, src := i, sources[i]
+		key := probeKeys[i]
 		g.Go(func() error {
-			entry := probeCache[src.ID]
+			entry := probeCache[key]
 			entry.once.Do(func() {
 				exportPath, usingProxy, pathErr := s.resolveExportSourcePathForRequest(src)
 				if pathErr != nil {
@@ -3554,7 +3582,7 @@ func (s *server) export(c *gin.Context) {
 					entry.result = exportSourceProbe{path: exportPath, width: src.Width, height: src.Height, rotation: src.Rotation}
 					return
 				}
-				entry.result, entry.err = s.probeExportSource(gctx, src, exportPath, usingProxy)
+				entry.result, entry.err = s.probeExportSource(gctx, src, exportPath, usingProxy, key.startSec)
 			})
 			if entry.err != nil {
 				return entry.err

@@ -12,29 +12,31 @@ import (
 
 // Meta 存储通过 ffprobe 探测到的视频文件元数据。
 type Meta struct {
-	Codec            string
-	Width            int
-	Height           int
-	Fps              float64
-	Rotation         int
-	IsHDR            bool
-	Color            VideoColor
-	colorTags        videoColorTags
-	HasAudio         bool
-	DurationSec      float64
-	videoDurationSec float64
-	Bitrate          int   // 总码率(bps)，来自 ffprobe format.bit_rate
-	FrameCount       int64 // 容器帧数，缺失时按视频包计数
-	FileSize         int64 // 源文件大小（字节，ffprobe 未提供时为 0）
+	Codec             string
+	Width             int
+	Height            int
+	Fps               float64
+	Rotation          int
+	IsHDR             bool
+	Color             VideoColor
+	colorTags         videoColorTags
+	HasAudio          bool
+	DurationSec       float64
+	streamDurationSec float64
+	startTimeSec      float64
+	videoStartTimeSec float64
+	Bitrate           int   // 总码率(bps)，来自 ffprobe format.bit_rate
+	FrameCount        int64 // 容器帧数，缺失时按视频包计数
+	FileSize          int64 // 源文件大小（字节，ffprobe 未提供时为 0）
 }
 
-// ProcessingDuration prefers the video stream duration. The enclosing
-// container may also include audio or other streams with a longer duration.
+// ProcessingDuration accounts for the full input read, including audio that
+// continues after the last video frame.
 func (m Meta) ProcessingDuration() float64 {
-	if m.videoDurationSec > 0 && !math.IsInf(m.videoDurationSec, 0) {
-		return m.videoDurationSec
+	if math.IsInf(m.DurationSec, 0) || math.IsNaN(m.DurationSec) {
+		return m.streamDurationSec
 	}
-	return m.DurationSec
+	return max(m.DurationSec, m.streamDurationSec)
 }
 
 // Supported 检查视频编码是否受本系统支持。
@@ -84,11 +86,15 @@ func ProbeMetadata(ctx context.Context, ffprobe, in string) (Meta, error) {
 // ProbeRenderMetadata verifies the decoded color tags for export. Browsing
 // and the frame-count probe still use container and packet metadata alone.
 func ProbeRenderMetadata(ctx context.Context, ffprobe, in string) (Meta, error) {
+	return ProbeRenderMetadataAt(ctx, ffprobe, in, 0)
+}
+
+func ProbeRenderMetadataAt(ctx context.Context, ffprobe, in string, startSec float64) (Meta, error) {
 	meta, err := ProbeMetadata(ctx, ffprobe, in)
 	if err != nil {
 		return meta, err
 	}
-	return probeRenderColor(ctx, ffprobe, in, meta)
+	return probeRenderColor(ctx, ffprobe, in, meta, startSec)
 }
 
 func ProbeImportMetadata(ctx context.Context, ffprobe, in string) (Meta, error) {
@@ -96,28 +102,45 @@ func ProbeImportMetadata(ctx context.Context, ffprobe, in string) (Meta, error) 
 	if err != nil || !Supported(meta.Codec) {
 		return meta, err
 	}
-	return probeRenderColor(ctx, ffprobe, in, meta)
+	return probeRenderColor(ctx, ffprobe, in, meta, 0)
 }
 
-func probeRenderColor(ctx context.Context, ffprobe, in string, meta Meta) (Meta, error) {
-	// Limit the sample by packet count, so a long recording never requires
-	// decoding the whole clip. Frame tags can disagree with the container.
+func probeRenderColor(ctx context.Context, ffprobe, in string, meta Meta, startSec float64) (Meta, error) {
+	// Lossless trims can have many packets of hidden keyframe preroll. Sample
+	// by visible timestamps and discard frames before the requested clip.
+	start := max(meta.startTimeSec+startSec, meta.videoStartTimeSec)
+	seek := ""
+	if startSec > 0 {
+		seek = strconv.FormatFloat(start, 'f', 6, 64)
+	}
+	interval := seek + "%" + strconv.FormatFloat(start+1, 'f', 6, 64)
 	raw, err := exec.CommandContext(ctx, ffprobe, "-v", "error", "-threads", "2",
-		"-select_streams", "v:0", "-read_intervals", "%+#32", "-show_frames",
-		"-show_entries", "frame=color_transfer,color_primaries,color_space", "-of", "json", in).Output()
+		"-select_streams", "v:0", "-read_intervals", interval, "-show_frames",
+		"-show_entries", "frame=best_effort_timestamp_time,color_transfer,color_primaries,color_space", "-of", "json", in).Output()
 	if err != nil {
 		return Meta{}, fmt.Errorf("probe decoded color: %w", err)
 	}
-	var sample struct{ Frames []videoColorTags }
+	var sample struct {
+		Frames []struct {
+			Timestamp string `json:"best_effort_timestamp_time"`
+			videoColorTags
+		}
+	}
 	if err := json.Unmarshal(raw, &sample); err != nil {
 		return Meta{}, err
 	}
-	if len(sample.Frames) == 0 {
-		return Meta{}, fmt.Errorf("probe decoded color: no video frames")
-	}
 	var tags videoColorTags
+	var visible bool
 	for _, frame := range sample.Frames {
-		tags = tags.withDefaults(frame)
+		pts, err := strconv.ParseFloat(frame.Timestamp, 64)
+		if (err != nil && startSec > 0) || (err == nil && pts < start-0.000001) {
+			continue
+		}
+		visible = true
+		tags = tags.withDefaults(frame.videoColorTags)
+	}
+	if !visible {
+		return Meta{}, fmt.Errorf("probe decoded color: no visible video frames at the clip start")
 	}
 	meta.setSourceColor(tags.withDefaults(meta.colorTags))
 	return meta, nil
@@ -151,15 +174,17 @@ func parseProbe(b []byte) (Meta, error) {
 			NbFrames     string `json:"nb_frames"`
 			NbReadFrames string `json:"nb_read_frames"`
 			Duration     string `json:"duration"`
+			StartTime    string `json:"start_time"`
 			videoColorTags
 			SideData []struct {
 				Rotation int `json:"rotation"`
 			} `json:"side_data_list"`
 		} `json:"streams"`
 		Format struct {
-			Duration string `json:"duration"`
-			BitRate  string `json:"bit_rate"`
-			Size     string `json:"size"`
+			Duration  string `json:"duration"`
+			StartTime string `json:"start_time"`
+			BitRate   string `json:"bit_rate"`
+			Size      string `json:"size"`
 		} `json:"format"`
 	}
 	if err := json.Unmarshal(b, &p); err != nil {
@@ -170,6 +195,11 @@ func parseProbe(b []byte) (Meta, error) {
 		if s.CodecType == "audio" {
 			m.HasAudio = true
 		}
+		if s.CodecType == "audio" || s.CodecType == "video" {
+			if seconds, _ := strconv.ParseFloat(s.Duration, 64); seconds > m.streamDurationSec && !math.IsInf(seconds, 0) {
+				m.streamDurationSec = seconds
+			}
+		}
 	}
 	for _, s := range p.Streams {
 		if s.CodecType != "video" {
@@ -178,7 +208,7 @@ func parseProbe(b []byte) (Meta, error) {
 		m.Codec = s.CodecName
 		m.Width, m.Height = s.Width, s.Height
 		m.Fps = parseRate(s.AvgFrameRate)
-		m.videoDurationSec, _ = strconv.ParseFloat(s.Duration, 64)
+		m.videoStartTimeSec, _ = strconv.ParseFloat(s.StartTime, 64)
 		m.FrameCount = parseInt64(s.NbFrames)
 		if m.FrameCount == 0 {
 			m.FrameCount = parseInt64(s.NbReadFrames)
@@ -195,6 +225,7 @@ func parseProbe(b []byte) (Meta, error) {
 		break
 	}
 	m.DurationSec, _ = strconv.ParseFloat(p.Format.Duration, 64)
+	m.startTimeSec, _ = strconv.ParseFloat(p.Format.StartTime, 64)
 	m.Bitrate, _ = strconv.Atoi(p.Format.BitRate)
 	m.FileSize = parseInt64(p.Format.Size)
 	if m.Codec == "" {

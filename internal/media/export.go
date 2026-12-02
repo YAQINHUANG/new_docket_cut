@@ -185,10 +185,26 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		args = append(args, "-filter_complex_threads", "2")
 	}
 	grid := exportFrameGrid(clips, o.Fps)
+	inputColors := make(map[string]VideoColor)
+	mixedColorInputs := make(map[string]bool)
+	for i, clip := range clips {
+		if grid[i].frames() == 0 {
+			continue
+		}
+		if first, ok := inputColors[clip.SrcPath]; ok && first != clip.Color {
+			mixedColorInputs[clip.SrcPath] = true
+		}
+		inputColors[clip.SrcPath] = clip.Color
+	}
 	for i, c := range clips {
 		if grid[i].frames() > 0 {
 			if boundedThreads {
 				args = append(args, "-threads", "2")
+			}
+			if mixedColorInputs[c.SrcPath] {
+				// Color changes in the ignored part of an input must not reset
+				// the trim and concat filters for the retained clips.
+				args = append(args, "-reinit_filter:v", "0")
 			}
 			args = append(args, "-i", c.SrcPath)
 		}

@@ -414,6 +414,62 @@ exec ffprobe "$@"
 	return path
 }
 
+func TestImportHashBudgetSurvivesHeaderRetryAndLongAudio(t *testing.T) {
+	for _, mode := range []string{"transient header error", "audio outlasts video"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "source.mp4")
+			probe := "ffprobe"
+			if mode == "transient header error" {
+				s3FFmpeg(t, "-f", "lavfi", "-i", "color=s=32x32:r=1/1200:d=1200", "-frames:v", "1", "-c:v", "libx264", "-threads:v", "1", path)
+				probe = filepath.Join(root, "ffprobe-first-error")
+				script := `#!/bin/sh
+first=$(dirname "$0")/probed-once
+if [ ! -e "$first" ]; then touch "$first"; exit 1; fi
+exec ffprobe "$@"
+`
+				if err := os.WriteFile(probe, []byte(script), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				s3FFmpeg(t, "-f", "lavfi", "-i", "color=s=32x32:r=1:d=1", "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono:d=1200",
+					"-c:v", "libx264", "-threads:v", "1", "-c:a", "aac", path)
+			}
+			digest, err := media.ContentHash(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			synctest.Test(t, func(t *testing.T) {
+				s := &server{d: Deps{MediaRoots: []string{root}, FFprobe: probe}}
+				input, err := s.openImportInput(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer input.close()
+				input.useCandidateDuration(&store.Source{Path: path, FileSize: input.size,
+					FileModTimeNS: input.modTime.UnixNano(), ContentHash: digest, DurationSec: 1200})
+				ctx, cancel := context.WithCancelCause(t.Context())
+				defer cancel(nil)
+				task := &importTask{processingLimit: minImportProcessingTime, cancelFunc: cancel}
+				s.d.ContentHashFileFn = func(ctx context.Context, f *os.File) (string, error) {
+					timer := time.NewTimer(31 * time.Minute)
+					defer timer.Stop()
+					select {
+					case <-ctx.Done():
+						return "", ctx.Err()
+					case <-timer.C:
+						return media.ContentHashFileContext(ctx, f)
+					}
+				}
+				got, err := s.computeImportContentHashContext(ctx, input, task)
+				if err != nil || got != digest || task.processingLimit != 80*time.Minute {
+					t.Fatalf("a real 20-minute source must retain its 80-minute budget: %v (%v)", task.processingLimit, err)
+				}
+			})
+		})
+	}
+}
+
 func TestResentUploadUsesVerifiedDuration(t *testing.T) {
 	for _, bin := range []string{"ffmpeg", "ffprobe"} {
 		if _, err := exec.LookPath(bin); err != nil {
