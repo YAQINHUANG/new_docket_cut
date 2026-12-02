@@ -203,7 +203,7 @@ func cleanupSourcePathWithOptions(st *store.Store, target store.SourceCleanupPat
 		return "physical_cleanup_unavailable", false, false
 	}
 
-	count, err := countSourcePathReferencesExcept(st, target.Path, fullAbs, options.exceptSource)
+	count, err := st.CheckSourcePathReferencesExcept([]store.SourceCleanupPath{{Path: fullAbs, IsDir: target.IsDir}}, options.exceptSource)
 	if errors.Is(err, store.ErrSourceReferencesUnavailable) {
 		return "references_unavailable", false, false
 	}
@@ -364,9 +364,5 @@ func pathLexicallyWithinDir(path, root string) bool {
 }
 
 func countSourcePathReferences(st *store.Store, rawPath, absolutePath string) (int, error) {
-	return countSourcePathReferencesExcept(st, rawPath, absolutePath, 0)
-}
-
-func countSourcePathReferencesExcept(st *store.Store, rawPath, absolutePath string, exceptID int64) (int, error) {
-	return st.CheckSourcePathReferencesExcept([]store.SourceCleanupPath{{Path: rawPath}, {Path: absolutePath}}, exceptID)
+	return st.CheckSourcePathReferences([]store.SourceCleanupPath{{Path: rawPath}, {Path: absolutePath}})
 }

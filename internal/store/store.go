@@ -1566,6 +1566,7 @@ func (s *Store) CheckSourcePathReferencesExcept(paths []SourceCleanupPath, excep
 func (s *Store) countSourcesByPaths(paths []SourceCleanupPath, exceptID int64, checkOriginals bool) (int, error) {
 	stats := make(sourcePathStats)
 	identities := make(sourceIdentityCache)
+	fingerprints := make(sourceFingerprintCache)
 	targets := make([]sourceReferenceTarget, 0, len(paths))
 	for _, path := range paths {
 		if key := sourcePathKey(path.Path); key != "" {
@@ -1573,6 +1574,17 @@ func (s *Store) countSourcesByPaths(paths []SourceCleanupPath, exceptID int64, c
 			if sameSourceFileVersion(path.VerifiedFile, target.info) {
 				target.quick = sourceDigest{value: path.VerifiedQuickHash, read: path.VerifiedQuickHash != ""}
 				target.full = sourceDigest{value: path.VerifiedContentHash, read: path.VerifiedContentHash != ""}
+			}
+			if checkOriginals && path.IsDir && target.info != nil && target.info.IsDir() {
+				// A generated thumbnail directory is flat. Check its files,
+				// including originals that were registered via an offline alias.
+				entries, err := os.ReadDir(key)
+				if err == nil && !slices.ContainsFunc(entries, func(entry os.DirEntry) bool { return !entry.Type().IsRegular() }) {
+					target.inspectedDirectory = true
+					for _, entry := range entries {
+						targets = append(targets, sourceReferenceTarget{sourcePathLocation: stats.location(filepath.Join(key, entry.Name()))})
+					}
+				}
 			}
 			targets = append(targets, target)
 		}
@@ -1592,7 +1604,7 @@ nextSource:
 			// Explicit orphan cleanup excludes its own reference, but must
 			// still reject a different file presented at that recorded path.
 			if checkOriginals && stats.stat(sourcePathKey(src.Path)) != nil &&
-				(!sourceOriginalAvailable(src, stats) || originalLocationChanged(src, stats, identities)) {
+				(!sourceOriginalAvailable(src, stats, fingerprints) || originalLocationChanged(src, stats, identities)) {
 				unavailable = true
 			}
 			continue
@@ -1609,7 +1621,7 @@ nextSource:
 				}
 			}
 		}
-		if checkOriginals && !unavailable && src.Path != "" && originalMayNeedTarget(src, stats, identities, targets) {
+		if checkOriginals && !unavailable && src.Path != "" && originalMayNeedTarget(src, stats, identities, fingerprints, targets) {
 			// A failed upload can leave a placeholder without an original.
 			// A previously indexed source or any timeline reference still
 			// needs protection while its mount is unavailable.
@@ -1645,7 +1657,25 @@ type sourceDigest struct {
 
 type sourceReferenceTarget struct {
 	sourcePathLocation
-	quick, full sourceDigest
+	quick, full        sourceDigest
+	inspectedDirectory bool
+}
+
+type sourceFingerprintKey struct {
+	path  string
+	quick bool
+}
+
+type sourceFingerprintCache map[sourceFingerprintKey]sourceDigest
+
+func (cache sourceFingerprintCache) read(path string, info os.FileInfo, quick bool) (string, error) {
+	key := sourceFingerprintKey{path, quick}
+	if result, ok := cache[key]; ok {
+		return result.value, result.err
+	}
+	value, err := readSourceFingerprint(path, info, quick)
+	cache[key] = sourceDigest{value: value, err: err}
+	return value, err
 }
 
 func (t *sourceReferenceTarget) fingerprint(quick bool) (string, error) {
@@ -1665,7 +1695,7 @@ func originalLocationChanged(src Source, stats sourcePathStats, identities sourc
 	return file != "" && identities.identify(sourcePathKey(src.Path), stats) != file
 }
 
-func originalMayNeedTarget(src Source, stats sourcePathStats, identities sourceIdentityCache, targets []sourceReferenceTarget) bool {
+func originalMayNeedTarget(src Source, stats sourcePathStats, identities sourceIdentityCache, fingerprints sourceFingerprintCache, targets []sourceReferenceTarget) bool {
 	path := sourcePathKey(src.Path)
 	info := stats.stat(path)
 	if original, registeredPath, _ := strings.Cut(src.OriginalLocation, "|"); original != "" {
@@ -1677,6 +1707,9 @@ func originalMayNeedTarget(src Source, stats sourcePathStats, identities sourceI
 		volume := identityVolume(original)
 		for _, target := range targets {
 			identity := identities.identify(target.key, stats)
+			if target.inspectedDirectory && identity != "" && identity != parent {
+				continue // Its actual files are checked below with the other targets.
+			}
 			if identity == "" || !target.info.Mode().IsRegular() || identity == original ||
 				identityVolume(identity) != volume ||
 				(parent != "" && name == filepath.Base(target.key) &&
@@ -1704,7 +1737,7 @@ func originalMayNeedTarget(src Source, stats sourcePathStats, identities sourceI
 		}
 		if want == "" {
 			var err error
-			want, err = readSourceFingerprint(path, info, true)
+			want, err = fingerprints.read(path, info, true)
 			if err != nil {
 				return true
 			}
@@ -1715,7 +1748,7 @@ func originalMayNeedTarget(src Source, stats sourcePathStats, identities sourceI
 			return true
 		}
 	}
-	return !sourceOriginalAvailable(src, stats)
+	return !sourceOriginalAvailable(src, stats, fingerprints)
 }
 
 func storedSourceFingerprint(src Source) (digest string, quick bool) {
@@ -1729,7 +1762,7 @@ func storedSourceFingerprint(src Source) (digest string, quick bool) {
 	return "", false
 }
 
-func sourceOriginalAvailable(src Source, stats sourcePathStats) bool {
+func sourceOriginalAvailable(src Source, stats sourcePathStats, fingerprints sourceFingerprintCache) bool {
 	path := sourcePathKey(src.Path)
 	info := stats.stat(path)
 	if info == nil || !info.Mode().IsRegular() || (src.FileSize > 0 && info.Size() != src.FileSize) {
@@ -1739,7 +1772,7 @@ func sourceOriginalAvailable(src Source, stats sourcePathStats) bool {
 	if want == "" {
 		return true
 	}
-	got, err := readSourceFingerprint(path, info, quick)
+	got, err := fingerprints.read(path, info, quick)
 	return err == nil && got == want
 }
 

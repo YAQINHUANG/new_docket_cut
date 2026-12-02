@@ -596,6 +596,70 @@ func TestCacheCleanupCanExcludeAnUnrelatedOfflineOriginal(t *testing.T) {
 	checkFixtureBytes(t, original, "an original mp")
 }
 
+func TestOrphanCleanupChecksThumbnailFilesAgainstOfflineOriginals(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		t.Run(fmt.Sprintf("shared=%t", shared), func(t *testing.T) {
+			_, st, data, _, request := s1Fixture(t)
+			if physicalCleanupCount(t, data, 1) == 0 {
+				t.Skip("requires confirmed file removal")
+			}
+			p, err := st.CreateProject("包含缩略图的孤儿素材")
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(data, "uploads", "orphan.mp4")
+			strip := filepath.Join(data, "strip", "orphan")
+			s1Write(t, path, "orphan original")
+			s1Write(t, filepath.Join(strip, "strip_000.jpg"), "thumbnail")
+			orphan, err := st.CreateSource(p.ID, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.UpdateSourceMeta(orphan.ID, store.SourceMeta{Status: "ready", StripDir: strip}); err != nil {
+				t.Fatal(err)
+			}
+			other, err := st.CreateProject("原片挂载离线")
+			if err != nil {
+				t.Fatal(err)
+			}
+			original := filepath.Join(data, "other", "video.mp4")
+			if shared {
+				original = filepath.Join(strip, "video.mp4")
+			}
+			s1Write(t, original, "original from other project")
+			alias, detach := attachMediaAlias(t, original)
+			src, err := st.CreateSource(other.ID, alias)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.AppendClip(other.ID, src.ID, 0, 30); err != nil {
+				t.Fatal(err)
+			}
+			detach()
+			endpoint := fmt.Sprintf("DELETE /api/projects/%d/orphans/%d", p.ID, orphan.ID)
+			got := requireCleanupJSON[struct {
+				Outcome string `json:"cleanup_outcome"`
+			}](t, request, endpoint, confirmedOrphanPayload(path))
+			checkFixtureBytes(t, original, "original from other project")
+			if shared {
+				if got.Outcome != "protected" {
+					t.Fatalf("expected the offline original in the thumbnail tree to be protected: %+v", got)
+				}
+				checkFixtureBytes(t, path, "orphan original")
+				return
+			}
+			if got.Outcome != "deleted" {
+				t.Fatalf("an unrelated missing original should not block thumbnail cleanup: %+v", got)
+			}
+			for _, removed := range []string{path, strip} {
+				if _, err := os.Stat(removed); !os.IsNotExist(err) {
+					t.Fatalf("orphan entry remains: %v", err)
+				}
+			}
+		})
+	}
+}
+
 func TestPublishedProxyCannotBeImportedWhileTaskIsPending(t *testing.T) {
 	for _, bind := range []bool{false, true} {
 		t.Run(fmt.Sprintf("bind=%t", bind), func(t *testing.T) {
@@ -803,5 +867,33 @@ func TestManualExportHistoryDoesNotReadEveryOriginal(t *testing.T) {
 	}
 	if reads > 1<<20 {
 		t.Fatalf("refresh must not reread media payloads, read %d bytes", reads)
+	}
+
+	shared := filepath.Join(data, "library", "shared-legacy-original.mp4")
+	makeFile(shared, "shared original")
+	fingerprint, err := media.ContentHash(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 8 {
+		src, err := st.CreateSource(p.ID, shared)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{Status: "ready", ContentHash: fingerprint, FileSize: fileSize}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.Exec("UPDATE sources SET original_location='' WHERE id=?", src.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cache := filepath.Join(data, "proxy", "unrelated.mp4")
+	s1Write(t, cache, "different file")
+	before = readBytes()
+	refs, err := st.CheckSourcePathReferences([]store.SourceCleanupPath{{Path: cache}})
+	reads = readBytes() - before
+	t.Logf("reference check read %d bytes for eight legacy rows sharing a 1 MiB original", reads)
+	if err != nil || refs != 0 || reads > fileSize+1<<16 {
+		t.Fatalf("reference check should read the shared original once: %d bytes, %d references, %v", reads, refs, err)
 	}
 }
