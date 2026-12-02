@@ -101,6 +101,9 @@ os.execv(%s,["ffmpeg"]+sys.argv[1:])
 					}
 				} else {
 					replacement = filepath.Join(data, "replacement.mp4")
+					if err := os.WriteFile(replacement, before, 0o600); err != nil {
+						t.Fatal(err)
+					}
 					replacementProxy = filepath.Join(data, "proxy", "replacement.mp4")
 					s1Write(t, replacementProxy, "new-generation")
 					if err := st.RelinkSource(sources[0].ID, replacement, store.SourceMeta{Proxy720: replacementProxy, Status: "ready"}); err != nil {
@@ -124,6 +127,7 @@ os.execv(%s,["ffmpeg"]+sys.argv[1:])
 				if source.Status != "ready" || source.Path != replacement || source.ProxyPath != replacementProxy || source.Proxy480 != "" {
 					t.Fatalf("superseded task changed replacement: %+v", source)
 				}
+				checkFixtureBytes(t, replacement, string(before))
 				if body, err := os.ReadFile(replacementProxy); err != nil || string(body) != "new-generation" {
 					t.Fatalf("superseded task removed replacement: %q %v", body, err)
 				}
