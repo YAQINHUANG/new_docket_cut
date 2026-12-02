@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -13,16 +14,14 @@ type exportColorChange struct {
 	color VideoColor
 }
 
-// PrepareExportColors locates changes in the source's coded color settings.
-// Sample keyframes on the verified input so a new coded sequence does not
-// reset the timeline or use the preceding sequence's conversion.
+// PrepareExportColors samples coded video changes only in retained ranges.
+// Earlier decoded frames must not reset the filters for a retained clip.
 func PrepareExportColors(ctx context.Context, ffprobe string, clips []ExportClipV2) error {
-	ends := make(map[string]float64)
-	for _, clip := range clips {
-		ends[clip.SrcPath] = max(ends[clip.SrcPath], clip.OutSec)
+	groups := make(map[string][]int)
+	for i, clip := range clips {
+		groups[clip.SrcPath] = append(groups[clip.SrcPath], i)
 	}
-	changes := make(map[string][]exportColorChange, len(ends))
-	for path, end := range ends {
+	for path, indices := range groups {
 		meta, err := ProbeMetadata(ctx, ffprobe, path)
 		if err != nil {
 			return err
@@ -30,45 +29,60 @@ func PrepareExportColors(ctx context.Context, ffprobe string, clips []ExportClip
 		if !Supported(meta.Codec) {
 			continue
 		}
-		frames, err := probeDecodedColors(ctx, ffprobe, path, "%"+trimNum(meta.startTimeSec+end+1), true)
-		if err != nil {
-			return err
-		}
-		var previous videoColorTags
-		var marks []exportColorChange
-		for _, frame := range frames {
-			pts, err := strconv.ParseFloat(frame.Timestamp, 64)
-			if err != nil || pts < max(meta.startTimeSec, meta.videoStartTimeSec)-0.000001 {
-				continue
+		sort.Slice(indices, func(i, j int) bool { return clips[indices[i]].InSec < clips[indices[j]].InSec })
+		for len(indices) > 0 {
+			start, end := clips[indices[0]].InSec, clips[indices[0]].OutSec
+			n := 1
+			for n < len(indices) && clips[indices[n]].InSec <= end {
+				end = max(end, clips[indices[n]].OutSec)
+				n++
 			}
-			tags := frame.videoColorTags.withDefaults(meta.colorTags)
-			if len(marks) == 0 || tags != previous {
-				marks = append(marks, exportColorChange{
-					at:    max(0, pts-meta.startTimeSec),
-					color: classifyVideoColor(tags.Transfer, tags.Primaries, tags.Matrix),
-				})
-				previous = tags
+			marks, err := findVideoColorChanges(ctx, ffprobe, path, meta, start, end)
+			if err != nil {
+				return err
 			}
-		}
-		changes[path] = marks
-	}
-	for i := range clips {
-		clip := &clips[i]
-		marks := changes[clip.SrcPath]
-		if len(marks) < 2 {
-			continue
-		}
-		clip.preserveVideoState = true
-		for _, mark := range marks[1:] {
-			if mark.at > clip.InSec+0.000001 && mark.at < clip.OutSec-0.000001 {
-				clip.colorChanges = append(clip.colorChanges, mark)
+			for _, i := range indices[:n] {
+				clip := &clips[i]
+				clip.preserveVideoState = true
+				for _, mark := range marks {
+					if mark.at > clip.InSec+0.000001 && mark.at < clip.OutSec-0.000001 {
+						clip.colorChanges = append(clip.colorChanges, mark)
+					}
+				}
 			}
+			indices = indices[n:]
 		}
 	}
 	return nil
 }
 
-func (clip ExportClipV2) writeColorSpans(fc *strings.Builder, input, fps int, frames int64, label string) {
+func findVideoColorChanges(ctx context.Context, ffprobe, path string, meta Meta, start, end float64) ([]exportColorChange, error) {
+	seek := ""
+	if start > 0 {
+		seek = trimNum(max(meta.startTimeSec+start, meta.videoStartTimeSec))
+	}
+	frames, err := probeDecodedColors(ctx, ffprobe, path, seek+"%"+trimNum(meta.startTimeSec+end+1), true)
+	if err != nil {
+		return nil, err
+	}
+	var previous videoEncoding
+	seen := false
+	var marks []exportColorChange
+	for _, frame := range frames {
+		pts, err := strconv.ParseFloat(frame.Timestamp, 64)
+		if err != nil || pts < max(meta.startTimeSec, meta.videoStartTimeSec)-0.000001 {
+			continue
+		}
+		frame.videoColorTags = frame.videoColorTags.withDefaults(meta.colorTags)
+		if seen && frame.videoEncoding != previous {
+			marks = append(marks, exportColorChange{at: max(0, pts-meta.startTimeSec), color: frame.videoEncoding.conversion()})
+		}
+		seen, previous = true, frame.videoEncoding
+	}
+	return marks, nil
+}
+
+func (clip ExportClipV2) writeColorSpans(fc *strings.Builder, input int, fps float64, frames int64, label string) {
 	type span struct {
 		clip   ExportClipV2
 		frames int64
@@ -77,7 +91,10 @@ func (clip ExportClipV2) writeColorSpans(fc *strings.Builder, input, fps int, fr
 	part := clip
 	var offset int64
 	for _, mark := range clip.colorChanges {
-		end := min(frames, int64(math.Ceil((mark.at-clip.InSec)/clip.playbackSpeed()*float64(fps)-0.000001)))
+		end := int64(math.Ceil((mark.at-clip.InSec)/clip.playbackSpeed()*fps - 0.000001))
+		if frames > 0 {
+			end = min(frames, end)
+		}
 		if end > offset {
 			part.OutSec = mark.at
 			spans = append(spans, span{part, end - offset})
@@ -85,9 +102,9 @@ func (clip ExportClipV2) writeColorSpans(fc *strings.Builder, input, fps int, fr
 		part.InSec, part.LeadingFrameSec, part.Color = mark.at, nil, mark.color
 		offset = end
 	}
-	if offset < frames {
+	if frames == 0 || offset < frames {
 		part.OutSec = clip.OutSec
-		spans = append(spans, span{part, frames - offset})
+		spans = append(spans, span{part, max(0, frames-offset)})
 	}
 
 	fmt.Fprintf(fc, "[%d:v]split=%d", input, len(spans))
@@ -108,5 +125,5 @@ func (clip ExportClipV2) writeColorSpans(fc *strings.Builder, input, fps int, fr
 	for i := range spans {
 		fmt.Fprintf(fc, "[%sOut%d]", label, i)
 	}
-	fmt.Fprintf(fc, "concat=n=%d:v=1:a=0,settb=expr=1/%d,setpts=N", len(spans), fps)
+	fmt.Fprintf(fc, "concat=n=%d:v=1:a=0,settb=expr=1/%s,setpts=N", len(spans), trimNum(fps))
 }

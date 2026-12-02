@@ -6,6 +6,8 @@ import "strings"
 type VideoColor struct {
 	kind        videoColorKind
 	missingTags string
+	rangeTag    string
+	pixelFormat string
 }
 
 type videoColorKind uint8
@@ -21,6 +23,7 @@ type videoColorTags struct {
 	Transfer  string `json:"color_transfer"`
 	Primaries string `json:"color_primaries"`
 	Matrix    string `json:"color_space"`
+	Range     string `json:"color_range"`
 }
 
 func (tags videoColorTags) withDefaults(fallback videoColorTags) videoColorTags {
@@ -33,7 +36,16 @@ func (tags videoColorTags) withDefaults(fallback videoColorTags) videoColorTags 
 	if missingColorTag(tags.Matrix) {
 		tags.Matrix = fallback.Matrix
 	}
+	if missingColorTag(tags.Range) {
+		tags.Range = fallback.Range
+	}
 	return tags
+}
+
+func (tags videoColorTags) conversion() VideoColor {
+	color := classifyVideoColor(tags.Transfer, tags.Primaries, tags.Matrix)
+	color.rangeTag = tags.Range
+	return color
 }
 
 func classifyVideoColor(transfer, primaries, matrix string) VideoColor {
@@ -48,7 +60,7 @@ func classifyVideoColor(transfer, primaries, matrix string) VideoColor {
 		color.kind = colorHDR
 	case wideMatrix || primaries == "bt2020" || primaries == "smpte431" || primaries == "smpte432":
 		color.kind = colorConvertSDR
-	case legacyMatrix || legacyPrimaries || legacyTransfer || transfer == "iec61966-2-1":
+	case legacyMatrix || legacyPrimaries || legacyTransfer || transfer == "iec61966-2-1" || transfer == "linear":
 		color.kind = colorConvertSDR
 	case matrix == "bt709":
 		color.kind = colorBT709
@@ -118,16 +130,31 @@ func (m Meta) SourceColor() VideoColor {
 // keeps the timeline in limited-range BT.709 before color edits or mixing.
 func (color VideoColor) sdrFilters() string {
 	const bt709 = "zscale=primaries=bt709:transfer=bt709:matrix=bt709:range=limited,format=yuv420p"
-	var prefix string
+	var inputParams []string
 	if color.missingTags != "" {
-		prefix = "setparams=" + color.missingTags + ","
+		inputParams = append(inputParams, color.missingTags)
+	}
+	if color.rangeTag == "pc" || color.rangeTag == "tv" {
+		inputParams = append(inputParams, "range="+color.rangeTag)
+	}
+	var prefix string
+	if len(inputParams) != 0 {
+		prefix = "setparams=" + strings.Join(inputParams, ":") + ","
 	}
 	switch color.kind {
 	case colorHDR:
+		// Give zscale a fixed input format before its first frame. The filter
+		// graph may have negotiated against earlier SDR frames outside a cut.
+		if color.pixelFormat != "" {
+			prefix += "format=pix_fmts=" + color.pixelFormat + ","
+		}
 		return prefix + "zscale=transfer=linear:npl=100,tonemap=tonemap=hable:desat=0," + bt709
 	case colorConvertSDR:
 		return prefix + bt709
 	default:
+		if color.rangeTag == "pc" {
+			return prefix + "scale=in_range=pc:out_range=tv:out_color_matrix=bt709,format=yuv420p"
+		}
 		return ""
 	}
 }

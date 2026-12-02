@@ -339,22 +339,96 @@ func TestColorProbeAcceptsLosslessContainerTrims(t *testing.T) {
 
 func TestExportUsesHDRColorAfterTrimmingSDRIntro(t *testing.T) {
 	for _, format := range []string{"yuv420p10le", "yuv420p"} {
-		t.Run(format, func(t *testing.T) { testExportColorAndAudioAcrossChange(t, format) })
+		t.Run(format, func(t *testing.T) {
+			modes := []string{"HDR only", "two clips", "one clip across change", "reverse across change"}
+			if testing.Short() {
+				if format == "yuv420p" {
+					t.Skip("the full color and audio matrix runs in the long-media job")
+				}
+				modes = modes[:1]
+			}
+			head := codedColor{"bt709", "bt709", "bt709", format, "tv"}
+			tail := codedColor{"bt2020", "smpte2084", "bt2020nc", "yuv420p10le", "tv"}
+			testExportColorAndAudioAcrossChange(t, head, tail, modes...)
+		})
 	}
 }
 
-func testExportColorAndAudioAcrossChange(t *testing.T, sdrFormat string) {
+func TestExportKeepsVideoAndAudioAcrossCodingChanges(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires real videos with mid-stream coding changes")
+	}
+	base := codedColor{"bt709", "bt709", "bt709", "yuv420p", "tv"}
+	for _, change := range []struct {
+		name string
+		tail codedColor
+	}{
+		{"bit depth only", codedColor{"bt709", "bt709", "bt709", "yuv420p10le", "tv"}},
+		{"range only", codedColor{"bt709", "bt709", "bt709", "yuv420p", "pc"}},
+	} {
+		t.Run(change.name, func(t *testing.T) {
+			testExportColorAndAudioAcrossChange(t, base, change.tail, "one clip across change", "reverse across change")
+		})
+	}
+	t.Run("HLG interior", func(t *testing.T) {
+		tail := codedColor{"bt2020", "arib-std-b67", "bt2020nc", "yuv420p10le", "tv"}
+		testExportColorAndAudioAcrossChange(t, base, tail, "inside HLG")
+	})
+}
+
+func TestImportedProxiesKeepColorAndSoundAcrossCodingChanges(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires real proxy encoding of changing video")
+	}
+	head := codedColor{"bt709", "bt709", "bt709", "yuv420p", "tv"}
+	tail := codedColor{"bt2020", "arib-std-b67", "bt2020nc", "yuv420p10le", "tv"}
+	mixed, ref := makeVideoWithCodingChange(t, head, tail)
+	data := filepath.Dir(mixed)
+	s, srv, st := rc1MediaServer(t, Deps{DataDir: data, MediaRoots: []string{data}, FFmpegBin: "ffmpeg", FFprobe: "ffprobe"})
+	project, err := st.CreateProject("变色手机素材")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := historyTestClient(t, srv)
+	base := fmt.Sprintf("%s/api/projects/%d", srv.URL, project.ID)
+	s3Edit(t, client, base, http.MethodPost, "/sources/import", fmt.Sprintf(`{"path":%q}`, mixed), http.StatusAccepted)
+	if !s.WaitImportsTimeout(25 * time.Second) {
+		t.Fatal("import did not finish")
+	}
+	sources, err := st.ListSources(project.ID)
+	if err != nil || len(sources) != 1 || sources[0].Status != "ready" {
+		t.Fatalf("mixed source not ready: %+v (%v)", sources, err)
+	}
+	for _, proxy := range []string{sources[0].ProxyPath, sources[0].Proxy480} {
+		video, err := media.Probe(t.Context(), "ffprobe", proxy)
+		if err != nil || video.FrameCount != 60 {
+			t.Errorf("proxy must retain 60 frames: %+v (%v)", video, err)
+		}
+		scaledRef := filepath.Join(data, fmt.Sprintf("ref-%d.mp4", video.Height))
+		s3FFmpeg(t, "-i", ref, "-vf", fmt.Sprintf("scale=-2:%d", video.Height), "-c:v", "libx264", "-crf", "12", "-threads:v", "1", scaledRef)
+		if diff := meanPhoneChartDifference(s3RGB(t, proxy, "1.5"), s3RGB(t, scaledRef, "0.5")); diff > 4 {
+			t.Errorf("%dp: maximum mean RGB difference %d, want at most 4", video.Height, diff)
+		}
+		s3AssertTone(t, proxy, "0.15", 440)
+		s3AssertTone(t, proxy, "1.55", 660)
+	}
+}
+
+type codedColor struct{ primaries, transfer, matrix, format, colorRange string }
+
+func makeVideoWithCodingChange(t *testing.T, head, tail codedColor) (mixed, reference string) {
 	t.Helper()
 	data := canonicalTransferTempDir(t)
 	sdr, hdr := filepath.Join(data, "intro.hevc"), filepath.Join(data, "part.hevc")
-	for _, tc := range []struct{ path, primaries, transfer, matrix, format string }{
-		{sdr, "bt709", "bt709", "bt709", sdrFormat}, {hdr, "bt2020", "smpte2084", "bt2020nc", "yuv420p10le"},
-	} {
+	for _, tc := range []struct {
+		path string
+		codedColor
+	}{{sdr, head}, {hdr, tail}} {
 		s3FFmpeg(t, "-f", "lavfi", "-i", "smptehdbars=s=320x180:r=30:d=1", "-vf",
 			"zscale=primariesin=bt709:transferin=bt709:matrixin=bt709:primaries="+tc.primaries+
-				":transfer="+tc.transfer+":matrix="+tc.matrix+":npl=100,format="+tc.format,
+				":transfer="+tc.transfer+":matrix="+tc.matrix+":range="+tc.colorRange+":npl=100,format="+tc.format,
 			"-c:v", "libx265", "-bf", "0", "-g", "30", "-threads:v", "1", "-x265-params", "pools=1:frame-threads=1:log-level=error:repeat-headers=1",
-			"-color_primaries", tc.primaries, "-color_trc", tc.transfer, "-colorspace", tc.matrix, tc.path)
+			"-color_primaries", tc.primaries, "-color_trc", tc.transfer, "-colorspace", tc.matrix, "-color_range", tc.colorRange, tc.path)
 	}
 	byteStreams := []byte{}
 	for _, path := range []string{sdr, hdr} {
@@ -368,19 +442,31 @@ func testExportColorAndAudioAcrossChange(t *testing.T, sdrFormat string) {
 	if err := os.WriteFile(bitstream, byteStreams, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	mixed := filepath.Join(data, "both.mp4")
+	mixed = filepath.Join(data, "both.mp4")
 	s3FFmpeg(t, "-fflags", "+genpts", "-r", "30", "-i", bitstream,
-		"-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-c:v", "copy", "-c:a", "aac", mixed)
-	reference := filepath.Join(data, "reference.mp4")
-	renderPhoneSDRReference(t, hdr, reference, true)
+		"-f", "lavfi", "-i", "aevalsrc=0.15*sin(2*PI*(440+220*gte(t\\,1))*t):s=48000:d=2", "-c:v", "copy", "-c:a", "aac", mixed)
+	reference = filepath.Join(data, "reference.mp4")
+	renderPhoneSDRReference(t, hdr, reference, tail.transfer == "smpte2084" || tail.transfer == "arib-std-b67")
 	frames := s3FFmpeg(t, "-i", mixed, "-map", "0:v", "-f", "framemd5", "-")
 	if strings.Count(string(frames), "0,") < 60 {
 		t.Fatal("fixture must contain both independently encoded sections")
 	}
+	return mixed, reference
+}
 
-	for _, mode := range []string{"HDR only", "two clips", "one clip across change", "reverse across change"} {
+func testExportColorAndAudioAcrossChange(t *testing.T, head, ending codedColor, modes ...string) {
+	t.Helper()
+	mixed, reference := makeVideoWithCodingChange(t, head, ending)
+	if ending.transfer == "bt709" {
+		// Compare the color after presenting both pictures at the same size.
+		scaled := filepath.Join(filepath.Dir(reference), "scaled-reference.mp4")
+		s3FFmpeg(t, "-i", reference, "-vf", "scale=852:480:out_color_matrix=bt709:out_range=tv,pad=854:480:1:0:black",
+			"-c:v", "libx264", "-crf", "12", "-threads:v", "1", scaled)
+		reference = scaled
+	}
+	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
-			s, srv, st := rc1MediaServer(t, Deps{DataDir: t.TempDir(), MediaRoots: []string{data}, FFmpegBin: "ffmpeg", FFprobe: "ffprobe"})
+			s, srv, st := rc1MediaServer(t, Deps{DataDir: t.TempDir(), MediaRoots: []string{filepath.Dir(mixed)}, FFmpegBin: "ffmpeg", FFprobe: "ffprobe"})
 			project, err := st.CreateProject("同一素材的 SDR 和 HDR 段")
 			if err != nil {
 				t.Fatal(err)
@@ -411,6 +497,9 @@ func testExportColorAndAudioAcrossChange(t *testing.T, sdrFormat string) {
 				}
 				start = 30
 			}
+			if mode == "inside HLG" {
+				at, tail, start, wantFrames = "0", "0.30", 47, 13
+			}
 			clip, err := st.AppendClipWithFPS(project.ID, src.ID, start, 60, 30)
 			if err != nil {
 				t.Fatal(err)
@@ -436,14 +525,24 @@ func testExportColorAndAudioAcrossChange(t *testing.T, sdrFormat string) {
 				t.Fatalf("expected %d exported frames: %d (%v)", wantFrames, meta.FrameCount, err)
 			}
 			delta := meanPhoneChartDifference(s3RGB(t, out, at), s3RGB(t, reference, "0.5"))
-			t.Logf("HDR clip difference from the independent SDR reference: %d RGB levels", delta)
+			t.Logf("clip difference from the independent SDR reference: %d RGB levels", delta)
 			if delta > 4 {
-				t.Errorf("HDR clip differs from an independent SDR reference by %d RGB levels", delta)
+				t.Errorf("clip differs from an independent SDR reference by %d RGB levels", delta)
 			}
 			for _, sample := range []string{"0.1", tail} {
 				if rms := s3RMS(t, out, sample, "0.08"); rms < 1000 {
 					t.Errorf("recorded audio at %s s must survive export, RMS %.0f", sample, rms)
 				}
+			}
+			switch mode {
+			case "one clip across change", "two clips":
+				s3AssertTone(t, out, "0.15", 440)
+				s3AssertTone(t, out, "1.55", 660)
+			case "reverse across change":
+				s3AssertTone(t, out, "0.15", 660)
+				s3AssertTone(t, out, "1.55", 440)
+			default:
+				s3AssertTone(t, out, "0.1", 660)
 			}
 		})
 	}
@@ -532,6 +631,7 @@ func TestExportUsesFrameColorAndWritesCompleteRec709(t *testing.T) {
 		{"sRGB", "bt709", "iec61966-2-1", "bt709", "libx264", false},
 		{"BT470 transfer with BT709 matrix", "bt709", "bt470bg", "bt709", "libx264", false},
 		{"SMPTE 240M SDR", "smpte240m", "smpte240m", "smpte240m", "libx264", false},
+		{"linear SDR", "bt709", "linear", "bt709", "libx264", false},
 		{"untagged H264", "", "", "", "libx264", false},
 		{"untagged HEVC", "", "", "", "libx265", false},
 	} {

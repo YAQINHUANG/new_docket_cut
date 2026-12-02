@@ -86,8 +86,13 @@ type Source struct {
 	FrameCount       int64   `json:"frame_count"` // 视频帧数
 	FileSize         int64   `json:"file_size"`   // 源文件大小（字节）
 	FileModTimeNS    int64   `json:"-"`
+	InputDurationSec float64 `json:"-"`
 	OriginalLocation string  `json:"-"`
 	WaveformPath     string  `json:"waveform_path"` // 音频波形 JSON 路径 (L-19)
+}
+
+func (src Source) ProcessingDuration() float64 {
+	return max(src.InputDurationSec, src.DurationSec)
 }
 
 type SourceMeta struct {
@@ -98,6 +103,7 @@ type SourceMeta struct {
 	Rotation                             int
 	IsHDR                                bool
 	DurationSec                          float64
+	InputDurationSec                     float64
 	Bitrate                              int
 	FrameCount, FileSize, FileModTimeNS  int64
 	Proxy720, Proxy480, StripDir, Status string
@@ -318,6 +324,7 @@ func OpenWithProjectFPS(path string, defaultFPS int) (*Store, error) {
 		{"frame_count", "INTEGER NOT NULL DEFAULT 0"},
 		{"file_size", "INTEGER NOT NULL DEFAULT 0"},
 		{"file_mtime_ns", "INTEGER NOT NULL DEFAULT 0"},
+		{"input_duration_sec", "REAL NOT NULL DEFAULT 0"},
 		{"original_location", "TEXT NOT NULL DEFAULT ''"},
 		{"waveform_path", "TEXT NOT NULL DEFAULT ''"},
 		{"has_audio", "INTEGER CHECK(has_audio IN (0,1))"},
@@ -1071,8 +1078,8 @@ func (s *Store) UpdateSourceProxy(id int64, proxyPath string, durationSec float6
 func (s *Store) UpdateSourceMeta(id int64, m SourceMeta) error {
 	pathLease := s.sourcePathReadLeaseForUpdate(id, m.Proxy720, m.Proxy480, m.StripDir, m.WaveformPath)
 	defer pathLease.Release()
-	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,file_mtime_ns=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=? WHERE id=?`,
-		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.FileModTimeNS, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, m.HasAudio, id)
+	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,file_mtime_ns=?,input_duration_sec=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=? WHERE id=?`,
+		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.FileModTimeNS, m.InputDurationSec, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, m.HasAudio, id)
 	if err != nil {
 		return err
 	}
@@ -1109,8 +1116,8 @@ func (s *Store) FailPendingSourceImport(id, projectID, generation int64) (bool, 
 func (s *Store) UpdateSourceMetaIfGeneration(id, projectID, generation int64, m SourceMeta) (bool, error) {
 	pathLease := s.sourcePathReadLeaseForUpdate(id, m.Proxy720, m.Proxy480, m.StripDir, m.WaveformPath)
 	defer pathLease.Release()
-	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,file_mtime_ns=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=? WHERE id=? AND project_id=? AND import_generation=? AND status='pending'`,
-		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.FileModTimeNS, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, m.HasAudio, id, projectID, generation)
+	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,file_mtime_ns=?,input_duration_sec=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=? WHERE id=? AND project_id=? AND import_generation=? AND status='pending'`,
+		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.FileModTimeNS, m.InputDurationSec, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, m.HasAudio, id, projectID, generation)
 	if err != nil {
 		return false, err
 	}
@@ -1123,8 +1130,8 @@ func (s *Store) UpdateSourceMetaIfGeneration(id, projectID, generation int64, m 
 func (s *Store) UpdateSourceMetaIfGenerationAndCurrent(id, projectID, generation int64, expectedPath, expectedContentHash string, m SourceMeta) (bool, error) {
 	pathLease := s.sourcePathReadLeaseForUpdate(id, expectedPath, m.Proxy720, m.Proxy480, m.StripDir, m.WaveformPath)
 	defer pathLease.Release()
-	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,file_mtime_ns=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=? WHERE id=? AND project_id=? AND import_generation=? AND path=? AND content_hash=?`,
-		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.FileModTimeNS, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, m.HasAudio, id, projectID, generation, expectedPath, expectedContentHash)
+	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,file_mtime_ns=?,input_duration_sec=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=? WHERE id=? AND project_id=? AND import_generation=? AND path=? AND content_hash=?`,
+		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.FileModTimeNS, m.InputDurationSec, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, m.HasAudio, id, projectID, generation, expectedPath, expectedContentHash)
 	if err != nil {
 		return false, err
 	}
@@ -1157,8 +1164,8 @@ func (s *Store) IsSourceImportCurrent(id, projectID, generation int64) (bool, er
 func (s *Store) UpdateSourceMetaIfCurrent(id int64, expectedPath, expectedContentHash string, m SourceMeta) (bool, error) {
 	pathLease := s.sourcePathReadLeaseForUpdate(id, expectedPath, m.Proxy720, m.Proxy480, m.StripDir, m.WaveformPath)
 	defer pathLease.Release()
-	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,file_mtime_ns=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=? WHERE id=? AND path=? AND content_hash=?`,
-		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.FileModTimeNS, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, m.HasAudio, id, expectedPath, expectedContentHash)
+	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,file_mtime_ns=?,input_duration_sec=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=? WHERE id=? AND path=? AND content_hash=?`,
+		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.FileModTimeNS, m.InputDurationSec, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, m.HasAudio, id, expectedPath, expectedContentHash)
 	if err != nil {
 		return false, err
 	}
@@ -1179,12 +1186,12 @@ func (s *Store) UpdateSourceProxyIfCurrent(id int64, expectedPath, expectedConte
 	return n == 1, err
 }
 
-const sourceSelectFields = "id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,file_mtime_ns,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name,upload_key,original_location"
+const sourceSelectFields = "id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,file_mtime_ns,input_duration_sec,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name,upload_key,original_location"
 
 func scanSource(row interface{ Scan(...any) error }) (Source, error) {
 	var src Source
 	err := row.Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-		&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.FileModTimeNS,
+		&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.FileModTimeNS, &src.InputDurationSec,
 		&src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath, &src.HasAudio, &src.DisplayName, &src.UploadKey, &src.OriginalLocation)
 	return src, err
 }
@@ -1213,9 +1220,9 @@ type sourceExecutor interface {
 }
 
 func insertDuplicatedSource(exec sourceExecutor, src Source, targetProjectID int64) (int64, error) {
-	r, err := exec.Exec(`INSERT INTO sources(project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,file_mtime_ns,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name,original_location) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	r, err := exec.Exec(`INSERT INTO sources(project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,file_mtime_ns,input_duration_sec,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name,original_location) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		targetProjectID, src.Path, src.ProxyPath, src.DurationSec, src.Status,
-		src.QuickHash, src.ContentHash, src.Codec, src.Width, src.Height, src.Fps, src.Rotation, src.IsHDR, src.FrameCount, src.FileSize, src.FileModTimeNS, src.Proxy480, src.StripDir, src.Bitrate, src.WaveformPath, src.HasAudio, src.DisplayName, src.OriginalLocation)
+		src.QuickHash, src.ContentHash, src.Codec, src.Width, src.Height, src.Fps, src.Rotation, src.IsHDR, src.FrameCount, src.FileSize, src.FileModTimeNS, src.InputDurationSec, src.Proxy480, src.StripDir, src.Bitrate, src.WaveformPath, src.HasAudio, src.DisplayName, src.OriginalLocation)
 	if err != nil {
 		return 0, fmt.Errorf("insert duplicated source: %w", err)
 	}
@@ -1799,8 +1806,8 @@ func (s *Store) RelinkSource(id int64, newPath string, m SourceMeta) error {
 	if status == "" {
 		status = "ready"
 	}
-	r, err := s.db.Exec(`UPDATE sources SET path=?,quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,file_mtime_ns=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=?,original_location=?,import_generation=import_generation+1 WHERE id=?`,
-		newPath, m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.FileModTimeNS, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, status, m.WaveformPath, m.HasAudio, originalFileLocation(newPath), id)
+	r, err := s.db.Exec(`UPDATE sources SET path=?,quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,file_mtime_ns=?,input_duration_sec=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=?,original_location=?,import_generation=import_generation+1 WHERE id=?`,
+		newPath, m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.FileModTimeNS, m.InputDurationSec, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, status, m.WaveformPath, m.HasAudio, originalFileLocation(newPath), id)
 	if err != nil {
 		return err
 	}

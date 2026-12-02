@@ -1087,7 +1087,7 @@ func (s *server) scheduleSourceImportWithCleanup(src *store.Source, input *impor
 		}
 		return fmt.Errorf("read source import generation: %w", err)
 	}
-	return s.scheduleImportTaskWithCleanup(src.ID, src.ProjectID, generation, src.DurationSec, input, cleanup, run)
+	return s.scheduleImportTaskWithCleanup(src.ID, src.ProjectID, generation, src.ProcessingDuration(), input, cleanup, run)
 }
 
 // WaitImports 等待所有在途导入（含队列满 fallback）完成，须在 Store.Close 之前调用。
@@ -1629,7 +1629,7 @@ func (in *importInput) useCandidateDuration(src *store.Source) {
 		return
 	}
 	if path, err := filepath.Abs(src.Path); err == nil && resolveExistingPrefix(path) == in.resolvedPath {
-		in.durationHint, in.durationHintHash = src.DurationSec, src.ContentHash
+		in.durationHint, in.durationHintHash = src.ProcessingDuration(), src.ContentHash
 	}
 }
 
@@ -2608,13 +2608,34 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 		markFailed("proxy720", "failed")
 		return false
 	}
-	if err := media.Run(ctx, s.d.FFmpegBin, media.ColorProxyVariantArgs(path, proxy720, 720, fps, meta.SourceColor(), s.d.Encoders.Proxy)); err != nil {
+	args720 := media.ColorProxyVariantArgs(path, proxy720, 720, fps, meta.SourceColor(), s.d.Encoders.Proxy)
+	if s.d.ProbeFn == nil {
+		args720, err = media.ProbedColorProxyVariantArgs(ctx, s.d.FFprobe, path, proxy720, 720, fps, meta, s.d.Encoders.Proxy)
+		if err != nil {
+			markFailed("probe", "failed")
+			return false
+		}
+	}
+	if err := media.Run(ctx, s.d.FFmpegBin, args720); err != nil {
 		markFailed("proxy720", "failed")
 		return
 	}
-	if err := s.validateImportProxy(ctx, proxy720); err != nil {
+	proxyDuration, err := s.inspectImportProxy(ctx, proxy720)
+	if err != nil {
 		markFailed("proxy720", "failed")
 		return false
+	}
+	playableDuration := meta.PlayableDuration()
+	if proxyDuration > 0 {
+		if meta.HasVideoDuration() && proxyDuration+2/fps < playableDuration {
+			// A recording may end on a valid packet boundary while retaining
+			// an index or header that claims the missing tail is present.
+			markFailed("proxy720", "failed")
+			return false
+		}
+		if !meta.HasVideoDuration() {
+			playableDuration = proxyDuration
+		}
 	}
 	if !s.publishImportProgress(task, pid, src.ID, "proxy720", "done") {
 		return false
@@ -2697,25 +2718,26 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 
 	// 5. update source meta with all info
 	sm := store.SourceMeta{
-		QuickHash:     hash,
-		ContentHash:   contentHash,
-		Codec:         meta.Codec,
-		Width:         meta.Width,
-		Height:        meta.Height,
-		Fps:           meta.Fps,
-		Rotation:      meta.Rotation,
-		IsHDR:         meta.IsHDR,
-		HasAudio:      &meta.HasAudio,
-		DurationSec:   meta.DurationSec,
-		Bitrate:       meta.Bitrate,
-		FrameCount:    meta.FrameCount,
-		FileSize:      meta.FileSize,
-		FileModTimeNS: src.FileModTimeNS,
-		Proxy720:      proxy720,
-		Proxy480:      proxy480Path,
-		StripDir:      stripDir,
-		Status:        "ready",
-		WaveformPath:  waveformPath,
+		QuickHash:        hash,
+		ContentHash:      contentHash,
+		Codec:            meta.Codec,
+		Width:            meta.Width,
+		Height:           meta.Height,
+		Fps:              meta.Fps,
+		Rotation:         meta.Rotation,
+		IsHDR:            meta.IsHDR,
+		HasAudio:         &meta.HasAudio,
+		DurationSec:      playableDuration,
+		InputDurationSec: meta.ProcessingDuration(),
+		Bitrate:          meta.Bitrate,
+		FrameCount:       meta.FrameCount,
+		FileSize:         meta.FileSize,
+		FileModTimeNS:    src.FileModTimeNS,
+		Proxy720:         proxy720,
+		Proxy480:         proxy480Path,
+		StripDir:         stripDir,
+		Status:           "ready",
+		WaveformPath:     waveformPath,
 	}
 	if task != nil {
 		if task.input != nil {
@@ -5296,7 +5318,7 @@ func (s *server) relinkHandler(c *gin.Context) {
 		Width:       meta.Width,
 		Height:      meta.Height,
 		Fps:         meta.Fps,
-		DurationSec: meta.DurationSec,
+		DurationSec: meta.PlayableDuration(),
 	}
 	if !relink.Match(oldSpec, newSpec, 0.05) {
 		c.JSON(http.StatusConflict, gin.H{"error": "new file does not match source spec"})
@@ -5349,25 +5371,26 @@ func (s *server) relinkHandler(c *gin.Context) {
 		status = "pending"
 	}
 	sm := store.SourceMeta{
-		QuickHash:     hash,
-		ContentHash:   contentHash,
-		Codec:         meta.Codec,
-		Width:         meta.Width,
-		Height:        meta.Height,
-		Fps:           meta.Fps,
-		Rotation:      meta.Rotation,
-		IsHDR:         meta.IsHDR,
-		HasAudio:      &meta.HasAudio,
-		DurationSec:   meta.DurationSec,
-		Bitrate:       meta.Bitrate,
-		FrameCount:    meta.FrameCount,
-		FileSize:      meta.FileSize,
-		FileModTimeNS: input.modTime.UnixNano(),
-		Proxy720:      proxy720,
-		Proxy480:      proxy480,
-		StripDir:      stripDir,
-		Status:        status,
-		WaveformPath:  waveformPath,
+		QuickHash:        hash,
+		ContentHash:      contentHash,
+		Codec:            meta.Codec,
+		Width:            meta.Width,
+		Height:           meta.Height,
+		Fps:              meta.Fps,
+		Rotation:         meta.Rotation,
+		IsHDR:            meta.IsHDR,
+		HasAudio:         &meta.HasAudio,
+		DurationSec:      meta.PlayableDuration(),
+		InputDurationSec: meta.ProcessingDuration(),
+		Bitrate:          meta.Bitrate,
+		FrameCount:       meta.FrameCount,
+		FileSize:         meta.FileSize,
+		FileModTimeNS:    input.modTime.UnixNano(),
+		Proxy720:         proxy720,
+		Proxy480:         proxy480,
+		StripDir:         stripDir,
+		Status:           status,
+		WaveformPath:     waveformPath,
 	}
 	relinkSourceFn := s.d.RelinkSourceFn
 	if relinkSourceFn == nil {
@@ -8028,7 +8051,7 @@ func (s *server) probeFileHandler(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "probe failed"})
 		return
 	}
-	c.JSON(200, gin.H{"codec": meta.Codec, "width": meta.Width, "height": meta.Height, "rotation": meta.Rotation, "fps": meta.Fps, "duration_sec": meta.DurationSec, "bitrate": meta.Bitrate, "frame_count": meta.FrameCount, "file_size": meta.FileSize, "has_audio": meta.HasAudio})
+	c.JSON(200, gin.H{"codec": meta.Codec, "width": meta.Width, "height": meta.Height, "rotation": meta.Rotation, "fps": meta.Fps, "duration_sec": meta.PlayableDuration(), "bitrate": meta.Bitrate, "frame_count": meta.FrameCount, "file_size": meta.FileSize, "has_audio": meta.HasAudio})
 }
 
 // ---------------------------------------------------------------------------

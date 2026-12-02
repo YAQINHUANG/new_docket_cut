@@ -71,7 +71,8 @@ func (clip ExportClipV2) playbackSpeed() float64 {
 	return nz(clip.Speed, 1)
 }
 
-func (clip ExportClipV2) writeVideoTiming(fc *strings.Builder, fps int, frames int64) {
+func (clip ExportClipV2) writeVideoTiming(fc *strings.Builder, fps float64, frames int64) {
+	rate := trimNum(fps)
 	if clip.FreezeDurationSec > 0 {
 		// Repeat the selected image for the span allocated on the project grid.
 		fmt.Fprintf(fc, ",trim=end_frame=1,loop=loop=%d:size=1:start=0", frames-1)
@@ -80,9 +81,12 @@ func (clip ExportClipV2) writeVideoTiming(fc *strings.Builder, fps int, frames i
 			fmt.Fprintf(fc, ",setpts=PTS/%s", trimNum(speed))
 		}
 		// Keep the moving frames, filling only a short EOF on the output grid.
-		fmt.Fprintf(fc, ",fps=%d:round=up:eof_action=pass,tpad=stop_mode=clone:stop=%d,trim=end_frame=%d", fps, frames, frames)
+		fmt.Fprintf(fc, ",fps=%s:round=up:eof_action=pass", rate)
+		if frames > 0 {
+			fmt.Fprintf(fc, ",tpad=stop_mode=clone:stop=%d,trim=end_frame=%d", frames, frames)
+		}
 	}
-	fmt.Fprintf(fc, ",settb=expr=1/%d,setpts=N", fps)
+	fmt.Fprintf(fc, ",settb=expr=1/%s,setpts=N", rate)
 }
 
 func (clip ExportClipV2) writeVideoInput(fc *strings.Builder, input, fps int, frames int64, label string) {
@@ -91,12 +95,12 @@ func (clip ExportClipV2) writeVideoInput(fc *strings.Builder, input, fps int, fr
 		return
 	}
 	if len(clip.colorChanges) > 0 && clip.FreezeDurationSec == 0 {
-		clip.writeColorSpans(fc, input, fps, frames, label)
+		clip.writeColorSpans(fc, input, float64(fps), frames, label)
 		return
 	}
 	fmt.Fprintf(fc, "[%d:v]", input)
 	clip.writeVisibleVideo(fc)
-	clip.writeVideoTiming(fc, fps, frames)
+	clip.writeVideoTiming(fc, float64(fps), frames)
 }
 
 func (clip ExportClipV2) writeVisibleVideo(fc *strings.Builder) {

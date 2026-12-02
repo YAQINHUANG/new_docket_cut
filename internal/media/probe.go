@@ -24,6 +24,7 @@ type Meta struct {
 	HasAudio          bool
 	DurationSec       float64
 	streamDurationSec float64
+	videoDurationSec  float64
 	startTimeSec      float64
 	videoStartTimeSec float64
 	Bitrate           int   // 总码率(bps)，来自 ffprobe format.bit_rate
@@ -38,6 +39,19 @@ func (m Meta) ProcessingDuration() float64 {
 		return m.streamDurationSec
 	}
 	return max(m.DurationSec, m.streamDurationSec)
+}
+
+// PlayableDuration uses the picture's duration when the muxer reports it
+// separately from a longer audio stream.
+func (m Meta) PlayableDuration() float64 {
+	if m.videoDurationSec > 0 {
+		return m.videoDurationSec
+	}
+	return m.DurationSec
+}
+
+func (m Meta) HasVideoDuration() bool {
+	return m.videoDurationSec > 0
 }
 
 // Supported 检查视频编码是否受本系统支持。
@@ -108,7 +122,27 @@ func ProbeImportMetadata(ctx context.Context, ffprobe, in string) (Meta, error) 
 
 type decodedColorFrame struct {
 	Timestamp string `json:"best_effort_timestamp_time"`
+	videoEncoding
+}
+
+// FFmpeg can reconfigure a filter on a pixel format or range change even
+// when the transfer curve and primaries are unchanged.
+type videoEncoding struct {
+	PixelFormat string `json:"pix_fmt"`
+	Width       int    `json:"width"`
+	Height      int    `json:"height"`
 	videoColorTags
+}
+
+func (v videoEncoding) conversion() VideoColor {
+	color := v.videoColorTags.conversion()
+	// The ffprobe value is an AVPixelFormat name, which is used in a filter.
+	if strings.IndexFunc(v.PixelFormat, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_')
+	}) == -1 {
+		color.pixelFormat = v.PixelFormat
+	}
+	return color
 }
 
 func probeRenderColor(ctx context.Context, ffprobe, in string, meta Meta, startSec float64) (Meta, error) {
@@ -150,7 +184,9 @@ func probeRenderColor(ctx context.Context, ffprobe, in string, meta Meta, startS
 		leading := max(0, beforePTS-meta.startTimeSec)
 		meta.LeadingFrameSec = &leading
 	}
-	meta.setSourceColor(selected.videoColorTags.withDefaults(meta.colorTags))
+	selected.videoColorTags = selected.videoColorTags.withDefaults(meta.colorTags)
+	meta.Color = selected.videoEncoding.conversion()
+	meta.IsHDR = meta.Color.kind == colorHDR
 	return meta, nil
 }
 
@@ -160,7 +196,7 @@ func probeDecodedColors(ctx context.Context, ffprobe, in, interval string, keyfr
 		args = append(args, "-skip_frame", "nokey")
 	}
 	args = append(args, "-read_intervals", interval, "-show_frames", "-show_entries",
-		"frame=best_effort_timestamp_time,color_transfer,color_primaries,color_space", "-of", "json", in)
+		"frame=best_effort_timestamp_time,pix_fmt,width,height,color_range,color_transfer,color_primaries,color_space", "-of", "json", in)
 	raw, err := exec.CommandContext(ctx, ffprobe, args...).Output()
 	if err != nil {
 		return nil, fmt.Errorf("probe decoded color: %w", err)
@@ -174,7 +210,7 @@ func probeDecodedColors(ctx context.Context, ffprobe, in, interval string, keyfr
 
 func (m *Meta) setSourceColor(tags videoColorTags) {
 	m.colorTags = tags
-	m.Color = classifyVideoColor(tags.Transfer, tags.Primaries, tags.Matrix)
+	m.Color = tags.conversion()
 	m.IsHDR = m.Color.kind == colorHDR
 }
 
@@ -251,6 +287,10 @@ func parseProbe(b []byte) (Meta, error) {
 		m.Width, m.Height = s.Width, s.Height
 		m.Fps = parseRate(s.AvgFrameRate)
 		m.videoStartTimeSec, _ = strconv.ParseFloat(s.StartTime, 64)
+		m.videoDurationSec = positiveDuration(s.Duration)
+		if m.videoDurationSec == 0 {
+			m.videoDurationSec = taggedStreamDuration(s.Tags.Duration)
+		}
 		m.FrameCount = parseInt64(s.NbFrames)
 		if m.FrameCount == 0 {
 			m.FrameCount = parseInt64(s.NbReadFrames)

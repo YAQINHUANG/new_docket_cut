@@ -32,6 +32,44 @@ func ColorProxyVariantArgs(in, out string, height int, fps float64, color VideoC
 	args := []string{
 		"-y", "-hide_banner", "-loglevel", "error", "-i", in,
 		"-vf", strings.Join(vf, ","),
+	}
+	return append(args, proxyVariantOutputArgs(out, height, fps, codec)...)
+}
+
+// ProbedColorProxyVariantArgs uses the same per-sequence conversion as
+// export. The last sequence ends at EOF without padding missing content.
+func ProbedColorProxyVariantArgs(ctx context.Context, ffprobe, in, out string, height int, fps float64, meta Meta, codec string) ([]string, error) {
+	length := meta.PlayableDuration()
+	changes, err := findVideoColorChanges(ctx, ffprobe, in, meta, 0, length)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"-xerror"}
+	var output []string
+	if len(changes) == 0 {
+		output = ColorProxyVariantArgs(in, out, height, fps, meta.SourceColor(), codec)
+	} else {
+		var graph strings.Builder
+		clip := ExportClipV2{OutSec: length, Color: meta.SourceColor()}
+		for _, change := range changes {
+			if change.at > 0 && change.at < length {
+				clip.colorChanges = append(clip.colorChanges, change)
+			}
+		}
+		clip.writeColorSpans(&graph, 0, fps, 0, "proxy")
+		fmt.Fprintf(&graph, ",scale=-2:%d,format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709[v]", height)
+		output = []string{"-y", "-hide_banner", "-loglevel", "error", "-reinit_filter:v", "0", "-i", in,
+			"-filter_complex", graph.String(), "-map", "[v]", "-map", "0:a:0?"}
+		output = append(output, proxyVariantOutputArgs(out, height, fps, codec)...)
+	}
+	if length > 0 && meta.videoDurationSec > 0 {
+		return append(append(args, output[:len(output)-1]...), "-t", trimNum(length), out), nil
+	}
+	return append(args, output...), nil
+}
+
+func proxyVariantOutputArgs(out string, height int, fps float64, codec string) []string {
+	args := []string{
 		"-r", trimNum(fps), "-vsync", "cfr",
 		"-c:v", codec, "-g", strconv.Itoa(max(1, int(math.Round(fps)))),
 	}

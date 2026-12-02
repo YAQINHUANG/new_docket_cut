@@ -432,7 +432,7 @@ func (s *server) scheduleReceivedUpload(source *store.Source, input *importInput
 	input.receivedContentHash = publication.ContentHash
 	var verifiedDuration float64
 	if source.ContentHash == publication.ContentHash {
-		verifiedDuration = source.DurationSec
+		verifiedDuration = source.ProcessingDuration()
 	}
 	return s.scheduleImportTaskWithCleanup(source.ID, source.ProjectID, publication.Generation, verifiedDuration, input, nil, func(task *importTask) {
 		s.processQueuedImportFromHandleTask(task, source, input, source.ProjectID)
