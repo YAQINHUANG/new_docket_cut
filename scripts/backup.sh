@@ -45,7 +45,7 @@ cleanup() {
     trap - 0
     if [ -n "$temporary" ]; then rm -f -- "$temporary"; fi
     if [ -n "$restore_service" ]; then
-        if ! backup_lock_held || ! "$compose" start app || ! wait_for_app_health; then
+        if ! backup_lock_held || ! docker start "$running" >/dev/null || ! wait_for_app_health; then
             echo '应用需要手动恢复。请等同一数据目录的备份全部结束，再到飞牛 Docker 启动原应用。' >&2
             result=1
         fi
@@ -55,7 +55,7 @@ cleanup() {
         exec 9>&-
         if ! wait "$locker"; then result=1; fi
     fi
-    rm -f -- "$control/hold" "$control/size"
+    rm -f -- "$control/hold" "$control/size" "$control/config.yaml"
     rmdir "$control"
     if [ -n "$archive_saved" ]; then
         if [ "$result" -eq 0 ]; then
@@ -85,8 +85,16 @@ mkfifo "$control/hold"
             chown -h app:app "$lock"
         fi
     done
-    config_bytes=$(stat -c %s /app/config.yaml)
-    exec "$as_app" /bin/sh -ec "$1" docket-backup "$config_bytes"
+    # Snapshot the mounted config on the container filesystem, including
+    # mounts where NFS root_squash makes the file readable only by app.
+    staged=/tmp/docket-backup-config/app
+    install -d -m 0700 -o app -g app "${staged%/app}" "$staged"
+    if ! install -m 0400 -o app -g app /app/config.yaml "$staged/config.yaml" 2>/dev/null; then
+        "$as_app" /bin/cat /app/config.yaml > "$staged/config.yaml"
+        chown app:app "$staged/config.yaml"
+        chmod 0400 "$staged/config.yaml"
+    fi
+    exec "$as_app" /bin/sh -ec "$1" docket-backup "$(stat -c %s "$staged/config.yaml")"
 ' docket-backup '
     lock=/app/data/.docket-backup.lock
     if [ -L "$lock" ]; then
@@ -105,13 +113,13 @@ mkfifo "$control/hold"
     sizes=$(du -sb /app/data)
     entries=$(find /app/data -printf . | wc -c)
     printf "%s\n" "$sizes" | awk -v config_bytes="$1" -v entries="$entries" \
-        "{ bytes += \$1 } END { printf \"%.0f\n\", config_bytes + bytes + (entries + 2) * 4096 }"
+        "{ bytes += \$1 } END { printf \"%.0f %s\n\", config_bytes + bytes + (entries + 2) * 4096, config_bytes }"
     cat >/dev/null
 ' > "$control/size" < "$control/hold" &
 locker=$!
 exec 9> "$control/hold"
 connected=1
-while ! IFS= read -r estimated < "$control/size"; do
+while ! read -r estimated config_bytes < "$control/size"; do
     if ! kill -0 "$locker" 2>/dev/null; then exit 1; fi
     sleep 0.1
 done
@@ -122,15 +130,6 @@ check_backup_lock() {
     fi
 }
 check_backup_lock
-space=$(df -B1 --output=avail "$parent")
-available=$(printf '%s\n' "$space" | awk 'END {print $1}')
-if [ "$available" -lt "$estimated" ]; then
-    echo "备份位置剩余空间不足。预计需要 $estimated 字节，可用 $available 字节。" >&2
-    exit 1
-fi
-printf '预计写入约 %s MiB，备份期间无法使用应用。\n' "$(( (estimated + 1048575) / 1048576 ))"
-
-temporary=$(mktemp "$parent/.docket-backup.XXXXXX")
 data_mount() {
     docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Source}}{{end}}{{end}}' "$1"
 }
@@ -186,34 +185,41 @@ for container in $installed_containers; do
 done
 check_backup_lock
 if [ -n "$running" ]; then
-    restore_service=1
-    "$compose" stop app
+    # Capture the config loaded by this instance before it stops. Later
+    # edits of the bind mount should not change the captured credentials.
+    docker exec --user 0 "$running" /bin/sh -ec '
+        if [ -f /run/docket-cut/config.yaml ]; then
+            exec cat /run/docket-cut/config.yaml
+        fi
+        cat /app/config.yaml 2>/dev/null ||
+            /usr/local/bin/docket-entrypoint /bin/cat /app/config.yaml
+    ' > "$control/config.yaml"
+    docker exec -i --user 0 "$lock_container" /bin/sh -ec '
+        cat > /tmp/docket-backup-config/app/config.yaml
+    ' < "$control/config.yaml"
+    estimated=$((estimated - config_bytes + $(stat -c %s "$control/config.yaml")))
 elif { [ -n "$stopped_current" ] && [ -z "$stopped_current_matches" ]; } ||
      { [ -z "$stopped_current" ] && [ -n "$stopped_other" ] && [ -z "$stopped_other_matches" ]; }; then
     echo '备份配置与原应用不同。请使用原应用的配置文件路径。' >&2
     exit 1
 fi
 
+space=$(df -B1 --output=avail "$parent")
+available=$(printf '%s\n' "$space" | awk 'END {print $1}')
+if [ "$available" -lt "$estimated" ]; then
+    echo "备份位置剩余空间不足。预计需要 $estimated 字节，可用 $available 字节。" >&2
+    exit 1
+fi
+printf '预计写入约 %s MiB，备份期间无法使用应用。\n' "$(( (estimated + 1048575) / 1048576 ))"
+temporary=$(mktemp "$parent/.docket-backup.XXXXXX")
+check_backup_lock
+if [ -n "$running" ]; then
+    restore_service=1
+    docker stop "$running" >/dev/null
+fi
+
 # 应用已停止。数据库、事务日志和关联文件都在同一停止点打包。
-"$compose" run --no-deps --rm -T --user 0 --entrypoint /bin/sh app -ec '
-    if [ ! -f /app/config.yaml ] || [ -L /app/config.yaml ]; then
-        echo "请检查配置文件路径，备份需要一个普通的 config.yaml 文件。" >&2
-        exit 1
-    fi
-    umask 077
-    # The mounted configuration may only be readable by root. Copy it on
-    # the local container filesystem before opening NFS data as app.
-    staged=$(mktemp -d)
-    trap '"'"'rm -f -- "$staged/app/config.yaml"; rmdir -- "$staged/app" "$staged" 2>/dev/null || true'"'"' 0
-    install -d -m 0700 -o app -g app "$staged" "$staged/app"
-    if ! install -m 0400 -o app -g app /app/config.yaml "$staged/app/config.yaml" 2>/dev/null; then
-        # NFS root_squash can make the mounted file readable only to app.
-        /usr/local/bin/docket-entrypoint /bin/cat /app/config.yaml > "$staged/app/config.yaml"
-        chown app:app "$staged/app/config.yaml"
-        chmod 0400 "$staged/app/config.yaml"
-    fi
-    /usr/local/bin/docket-entrypoint /bin/sh -ec "$1" docket-backup "$staged"
-' docket-backup '
+docker exec --user 0 "$lock_container" /usr/local/bin/docket-entrypoint /bin/sh -ec '
     lock=/app/data/.docket-write.lock
     if [ -L "$lock" ]; then
         echo "请核对数据目录中的应用锁文件。" >&2
@@ -232,7 +238,7 @@ fi
     /usr/local/bin/docket-verify-backup-db /app/data/app.db
     tar --xattrs --xattrs-include=user.new_docket_cut.staging -cf - \
         --exclude="*/.docket-backup.*" --exclude="app/data/.docket-backup.lock" \
-        --exclude="app/data/.docket-write.lock" -C "$1" app/config.yaml -C / app/data
+        --exclude="app/data/.docket-write.lock" -C /tmp/docket-backup-config app/config.yaml -C / app/data
 ' > "$temporary"
 check_backup_lock
 if ! ln -T -- "$temporary" "$destination"; then

@@ -162,7 +162,7 @@ COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME-peer" ./scripts/compose.sh rm -f app
 wait_app
 started_at=$(docker inspect -f '{{.State.StartedAt}}' "$application")
 
-for variant in empty unrelated missing-startup-column invalid-export-row missing-modern-exports legacy; do
+for variant in empty unrelated missing-startup-column invalid-export-row invalid-archived-timeline missing-modern-exports missing-legacy-exports legacy; do
     fixture="$smoke_dir/db-$variant"
     mkdir "$fixture"
     docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
@@ -170,14 +170,18 @@ for variant in empty unrelated missing-startup-column invalid-export-row missing
         touch /fixture/app.db
         if [ "$1" = unrelated ]; then
             sqlite3 /fixture/app.db "CREATE TABLE unrelated (id INTEGER PRIMARY KEY);"
-        elif [ "$1" = invalid-export-row ] || [ "$1" = missing-modern-exports ]; then
+        elif [ "$1" = invalid-export-row ] || [ "$1" = invalid-archived-timeline ] || \
+            [ "$1" = missing-modern-exports ] || [ "$1" = missing-legacy-exports ]; then
             tar -xOf /control.tar app/data/app.db > /fixture/app.db
             test "$(sqlite3 /fixture/app.db "SELECT count(*) FROM exports")" -gt 0
-            if [ "$1" = invalid-export-row ]; then
-                sqlite3 /fixture/app.db "UPDATE exports SET created_at=NULL;"
-            else
-                sqlite3 /fixture/app.db "DROP TABLE exports;"
-            fi
+            case "$1" in
+                invalid-export-row) sqlite3 /fixture/app.db "UPDATE exports SET created_at=NULL;" ;;
+                invalid-archived-timeline)
+                    sqlite3 /fixture/app.db "UPDATE projects SET archived=1; UPDATE clips SET in_frame=\"invalid\";" ;;
+                missing-modern-exports) sqlite3 /fixture/app.db "DROP TABLE exports;" ;;
+                missing-legacy-exports)
+                    sqlite3 /fixture/app.db "DROP TABLE storage_transfer_jobs; DROP TABLE source_cleanup_jobs; DROP TABLE exports;" ;;
+            esac
         elif [ "$1" = missing-startup-column ] || [ "$1" = legacy ]; then
             sqlite3 /fixture/app.db "
                 CREATE TABLE projects(id INTEGER PRIMARY KEY,name TEXT NOT NULL);
@@ -261,7 +265,9 @@ backup_with_overlap_check() (
     tar -xzf "$bundle" -C "$gate/second-install"
     ln -s "$DOCKET_DATA_DIR" "$gate/shared data"
     printf "DOCKET_DATA_DIR='%s'\n" "$gate/shared data" > "$gate/second-install/docket-cut/.env"
-    export RC1_BACKUP_GATE="$gate" RC1_REAL_DOCKER="$(command -v docker)"
+    export RC1_BACKUP_GATE="$gate" RC1_REAL_DOCKER="$(command -v docker)" RC1_BACKUP_APP="$application"
+    cp "$DOCKET_CONFIG_FILE" "$gate/original-config.yaml"
+    sed 's/^  username: .*/  username: "rc1-backup-config-edit"/' "$DOCKET_CONFIG_FILE" > "$gate/edited-config.yaml"
     cat > "$gate/docker" <<'SH'
 #!/bin/sh
 for arg do
@@ -269,12 +275,15 @@ for arg do
         *'tar --xattrs'*'-cf -'*)
             touch "$RC1_BACKUP_GATE/paused"
             while [ ! -f "$RC1_BACKUP_GATE/resume" ]; do sleep 0.1; done
+            if [ -f "$RC1_BACKUP_GATE/edited-config.yaml" ]; then
+                cat "$RC1_BACKUP_GATE/edited-config.yaml" > "$DOCKET_CONFIG_FILE"
+            fi
             break
             ;;
     esac
 done
 case "$*" in
-    *' start app')
+    "start ${RC1_BACKUP_APP:-}"|*' start app')
         printf '%s\n' "$$" > "$RC1_BACKUP_GATE/restart-pid"
         touch "$RC1_BACKUP_GATE/restarting"
         while [ ! -f "$RC1_BACKUP_GATE/resume-start" ]; do sleep 0.1; done
@@ -285,7 +294,7 @@ SH
     chmod +x "$gate/docker"
     PATH="$gate:$PATH" ./scripts/backup.sh "$smoke_dir/backup-smoke.tar" > "$gate/first.log" 2>&1 &
     first=$!
-    trap 'touch "$gate/resume" "$gate/resume-start"; wait "$first" || true' 0
+    trap 'touch "$gate/resume" "$gate/resume-start"; wait "$first" || true; cat "$gate/original-config.yaml" > "$DOCKET_CONFIG_FILE"' 0
     wait_for_gate() {
         for count in $(seq 1 300); do
             [ ! -f "$gate/$1" ] || return 0
@@ -310,6 +319,9 @@ SH
     touch "$gate/resume"
     wait_for_gate restarting
     test -f "$smoke_dir/backup-smoke.tar"
+    cmp "$DOCKET_CONFIG_FILE" "$gate/edited-config.yaml"
+    tar -xOf "$smoke_dir/backup-smoke.tar" app/config.yaml | cmp - "$gate/original-config.yaml"
+    cat "$gate/original-config.yaml" > "$DOCKET_CONFIG_FILE"
     assert_competing_backup_rejected
     if grep -q '备份已保存' "$gate/first.log"; then
         echo '应用还没恢复时不能报告备份已保存。' >&2
@@ -320,7 +332,7 @@ SH
     wait "$first"
     trap - 0
     cat "$gate/first.log"
-    echo '另一份安装目录不能并行备份。终端断开时原应用仍能恢复。'
+    echo '并行备份被拒绝，归档保留原应用配置，终端断开后原应用仍能恢复。'
 )
 backup_with_overlap_check
 wait_app
