@@ -1620,8 +1620,7 @@ type importInput struct {
 	closeFn func(*os.File) error
 }
 
-// A duration hint only changes the budget. The full fingerprint still has to
-// match before the importer can reuse a source selected by its quick hash.
+// A candidate's duration may be reused after its full fingerprint is confirmed.
 func (in *importInput) useCandidateDuration(src *store.Source) {
 	if src.ContentHash == "" || src.FileModTimeNS != in.modTime.UnixNano() || src.FileSize != in.size {
 		return
@@ -1786,19 +1785,18 @@ func (s *server) computeImportContentHashContext(hashCtx context.Context, input 
 	if err := validateImportInputState(input, srcFile); err != nil {
 		return "", err
 	}
-	var confirmedLimit time.Duration
+	var durationKnown bool
 	if task != nil {
-		// Read only the container duration before the full read. The snapshot and
-		// fingerprint still determine the actual input consumed by the encoder.
-		confirmedLimit = task.processingLimit
-		limit := max(confirmedLimit, importProcessingLimit(input.durationHint))
+		// Give the current file's video metadata priority. A quick hash match
+		// can be a different video and cannot extend a blocked read.
+		limit := task.processingLimit
 		if s.d.FFprobe != "" {
 			probeCtx, cancel := context.WithDeadline(hashCtx, started.Add(limit))
-			seconds, err := media.ProbeDuration(probeCtx, s.d.FFprobe, input.resolvedPath)
+			meta, err := media.ProbeMetadata(probeCtx, s.d.FFprobe, input.resolvedPath)
 			cancel()
-			if err == nil && seconds > 0 {
-				confirmedLimit = importProcessingLimit(seconds)
-				limit = confirmedLimit
+			if seconds := meta.ProcessingDuration(); err == nil && seconds > 0 {
+				durationKnown = true
+				limit = importProcessingLimit(seconds)
 			}
 		}
 		task.processingLimit = limit
@@ -1830,12 +1828,8 @@ func (s *server) computeImportContentHashContext(hashCtx context.Context, input 
 	if err := validateImportInputState(input, srcFile); err != nil {
 		return "", errors.New("source changed during content hash")
 	}
-	if task != nil && task.processingLimit > confirmedLimit && hash != input.durationHintHash {
-		task.processingLimit = confirmedLimit
-		if time.Since(started) >= confirmedLimit {
-			task.cancelFunc(context.DeadlineExceeded)
-			return "", context.DeadlineExceeded
-		}
+	if task != nil && !durationKnown && hash == input.durationHintHash {
+		task.processingLimit = max(task.processingLimit, importProcessingLimit(input.durationHint))
 	}
 	return hash, nil
 }
@@ -2576,7 +2570,7 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 		markFailed("probe", "failed")
 		return
 	}
-	task.setProcessingDuration(meta.DurationSec)
+	task.setProcessingDuration(meta.ProcessingDuration())
 	if err := ctx.Err(); err != nil {
 		return false
 	}

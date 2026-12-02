@@ -196,12 +196,18 @@ func TestRelinkPassesConfirmedDurationToProxyTask(t *testing.T) {
 }
 
 func TestRepeatImportKeepsVerifiedDurationWhenFastProbeFails(t *testing.T) {
+	for _, binary := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(binary); err != nil {
+			t.Skipf("requires %s", binary)
+		}
+	}
 	synctest.Test(t, func(t *testing.T) {
 		st, s, handler, pid, token, closeServer := newUploadBoundaryServerWithStore(t, uploadHandlerHooks{}, nil)
 		defer closeServer()
-		s.d.FFprobe = filepath.Join(s.d.DataDir, "unavailable-ffprobe")
+		s.d.FFprobe = ffprobeWithoutFormatDuration(t, s.d.DataDir)
 		path := filepath.Join(s.d.DataDir, "previously-probed.mp4")
-		s1Write(t, path, "registered media")
+		s3FFmpeg(t, "-f", "lavfi", "-i", "color=s=32x32:r=1/1200:d=1200",
+			"-frames:v", "1", "-c:v", "libx264", "-threads:v", "1", path)
 		info, err := os.Stat(path)
 		if err != nil {
 			t.Fatal(err)
@@ -299,6 +305,113 @@ func TestReplacementCannotKeepLongerSourceProcessingBudget(t *testing.T) {
 			t.Errorf("replacement ran for %v, want 30 minutes with the existing record preserved: %+v (%v)", elapsed, rows, err)
 		}
 	})
+}
+
+func TestImportBudgetBeforeHashUsesTheCurrentVideoDuration(t *testing.T) {
+	for _, binary := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(binary); err != nil {
+			t.Skipf("requires %s", binary)
+		}
+	}
+	for _, tc := range []struct {
+		name       string
+		duration   int
+		short      bool
+		wantStatus string
+	}{
+		{"short replacement", 325, true, "failed"},
+		{"long video with legacy metadata", 1200, false, "ready"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				st, s, handler, pid, token, closeServer := newUploadBoundaryServerWithStore(t, uploadHandlerHooks{}, nil)
+				defer closeServer()
+				path := filepath.Join(s.d.DataDir, "original.mp4")
+				s3FFmpeg(t, "-f", "lavfi", "-i", fmt.Sprintf("color=s=32x32:r=1/%d:d=%d", tc.duration, tc.duration),
+					"-frames:v", "1", "-c:v", "libx264", "-threads:v", "1", path)
+				info, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				hash, err := media.QuickHash(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				existing, err := st.CreateSourceWithQuickHash(pid, path, hash)
+				if err != nil {
+					t.Fatal(err)
+				}
+				old := store.SourceMeta{Status: "ready", QuickHash: hash, DurationSec: 1200, FileSize: info.Size(), FileModTimeNS: info.ModTime().UnixNano()}
+				if tc.short {
+					old.DurationSec, old.ContentHash = 1300-1.0/30, strings.Repeat("b", 64)
+				}
+				if err := st.UpdateSourceMeta(existing.ID, old); err != nil {
+					t.Fatal(err)
+				}
+				s.d.FFprobe, s.d.FFmpegBin = ffprobeWithoutFormatDuration(t, s.d.DataDir), "ffmpeg"
+				var elapsed time.Duration
+				s.d.ContentHashFileFn = func(ctx context.Context, file *os.File) (string, error) {
+					started := time.Now()
+					if tc.short {
+						<-ctx.Done()
+						elapsed = time.Since(started)
+						return "", ctx.Err()
+					}
+					timer := time.NewTimer(31 * time.Minute)
+					defer timer.Stop()
+					select {
+					case <-ctx.Done():
+						elapsed = time.Since(started)
+						return "", ctx.Err()
+					case <-timer.C:
+						elapsed = time.Since(started)
+						return media.ContentHashFileContext(ctx, file)
+					}
+				}
+				s.d.ProbeFn = func(ctx context.Context, _, snapshot string) (media.Meta, error) {
+					meta, err := media.Probe(ctx, "ffprobe", snapshot)
+					meta.Fps = 1
+					return meta, err
+				}
+				req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/projects/%d/sources/import", pid),
+					strings.NewReader(fmt.Sprintf(`{"path":%q}`, path)))
+				req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+				reply := httptest.NewRecorder()
+				handler.ServeHTTP(reply, req)
+				if reply.Code != http.StatusAccepted {
+					t.Fatalf("import returned %d %s", reply.Code, reply.Body)
+				}
+				s.WaitImports()
+				rows, err := st.ListSources(pid)
+				wantTime := 31 * time.Minute
+				if tc.short {
+					wantTime = 30 * time.Minute
+				}
+				if err != nil || len(rows) != 2 || elapsed != wantTime || rows[1].Status != tc.wantStatus {
+					t.Fatalf("read ran for %v, want %v with status %s: %+v (%v)", elapsed, wantTime, tc.wantStatus, rows, err)
+				}
+				if !tc.short {
+					for _, proxy := range []string{rows[1].ProxyPath, rows[1].Proxy480} {
+						if _, err := os.Stat(proxy); err != nil {
+							t.Errorf("long video must produce both proxies: %v", err)
+						}
+					}
+				}
+			})
+		})
+	}
+}
+
+func ffprobeWithoutFormatDuration(t *testing.T, dir string) string {
+	t.Helper()
+	path := filepath.Join(dir, "ffprobe-no-format-duration")
+	if err := os.WriteFile(path, []byte(`#!/bin/sh
+case " $* " in *" format=duration "*) exit 1 ;; esac
+exec ffprobe "$@"
+`), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func TestResentUploadUsesVerifiedDuration(t *testing.T) {

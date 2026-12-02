@@ -12,19 +12,29 @@ import (
 
 // Meta 存储通过 ffprobe 探测到的视频文件元数据。
 type Meta struct {
-	Codec       string
-	Width       int
-	Height      int
-	Fps         float64
-	Rotation    int
-	IsHDR       bool
-	Color       VideoColor
-	colorTags   videoColorTags
-	HasAudio    bool
-	DurationSec float64
-	Bitrate     int   // 总码率(bps)，来自 ffprobe format.bit_rate
-	FrameCount  int64 // 容器帧数，缺失时按视频包计数
-	FileSize    int64 // 源文件大小（字节，ffprobe 未提供时为 0）
+	Codec            string
+	Width            int
+	Height           int
+	Fps              float64
+	Rotation         int
+	IsHDR            bool
+	Color            VideoColor
+	colorTags        videoColorTags
+	HasAudio         bool
+	DurationSec      float64
+	videoDurationSec float64
+	Bitrate          int   // 总码率(bps)，来自 ffprobe format.bit_rate
+	FrameCount       int64 // 容器帧数，缺失时按视频包计数
+	FileSize         int64 // 源文件大小（字节，ffprobe 未提供时为 0）
+}
+
+// ProcessingDuration prefers the video stream duration. The enclosing
+// container may also include audio or other streams with a longer duration.
+func (m Meta) ProcessingDuration() float64 {
+	if m.videoDurationSec > 0 && !math.IsInf(m.videoDurationSec, 0) {
+		return m.videoDurationSec
+	}
+	return m.DurationSec
 }
 
 // Supported 检查视频编码是否受本系统支持。
@@ -140,6 +150,7 @@ func parseProbe(b []byte) (Meta, error) {
 			AvgFrameRate string `json:"avg_frame_rate"`
 			NbFrames     string `json:"nb_frames"`
 			NbReadFrames string `json:"nb_read_frames"`
+			Duration     string `json:"duration"`
 			videoColorTags
 			SideData []struct {
 				Rotation int `json:"rotation"`
@@ -167,6 +178,7 @@ func parseProbe(b []byte) (Meta, error) {
 		m.Codec = s.CodecName
 		m.Width, m.Height = s.Width, s.Height
 		m.Fps = parseRate(s.AvgFrameRate)
+		m.videoDurationSec, _ = strconv.ParseFloat(s.Duration, 64)
 		m.FrameCount = parseInt64(s.NbFrames)
 		if m.FrameCount == 0 {
 			m.FrameCount = parseInt64(s.NbReadFrames)
