@@ -133,9 +133,17 @@ temporary=$(mktemp "$parent/.docket-backup.XXXXXX")
 data_mount() {
     docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Source}}{{end}}{{end}}' "$1"
 }
+config_mount() {
+    docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/config.yaml"}}{{.Source}}{{end}}{{end}}' "$1"
+}
 data_source=$(data_mount "$lock_container")
 if [ -z "$data_source" ]; then
     echo '无法核对应用的数据目录。请检查 Docker 挂载设置。' >&2
+    exit 1
+fi
+config_source=$(config_mount "$lock_container")
+if [ -z "$config_source" ]; then
+    echo '无法核对应用的配置文件，请检查 Docker 挂载设置。' >&2
     exit 1
 fi
 project=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$lock_container")
@@ -148,6 +156,11 @@ for container in $running_containers; do
         other_project=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$container")
         if [ "$other_project" != "$project" ]; then
             echo '另一个应用正在使用这个数据目录。请在飞牛 Docker 停止该应用，再重新备份。' >&2
+            exit 1
+        fi
+        active_config=$(config_mount "$container")
+        if [ "$active_config" != "$config_source" ] && ! [ "$active_config" -ef "$config_source" ]; then
+            echo '备份配置与正在运行的应用不同。请使用原应用的配置文件路径。' >&2
             exit 1
         fi
         running=$container
@@ -188,7 +201,7 @@ fi
         echo "备份目录中有符号链接或特殊文件，无法生成可恢复的备份。" >&2
         exit 1
     fi
-    if [ ! -f /app/data/app.db ] || [ "$(sqlite3 -readonly /app/data/app.db "PRAGMA integrity_check;")" != ok ]; then
+    if ! /usr/local/bin/docket-verify-backup-db /app/data/app.db 2>/dev/null; then
         echo "没有找到可用的项目数据库，请先安装并启动应用。" >&2
         exit 1
     fi

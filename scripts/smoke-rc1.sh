@@ -129,6 +129,50 @@ test ! -e "$smoke_dir/invalid-config.tar"
 test "$(docker inspect -f '{{.State.StartedAt}}' "$application")" = "$started_at"
 echo '错误配置路径在停止应用前被拒绝。'
 
+sed 's/username: "admin"/username: "另一份配置"/' "$DOCKET_CONFIG_FILE" > "$smoke_dir/other-user.yaml"
+grep -q 'username: "另一份配置"' "$smoke_dir/other-user.yaml"
+if DOCKET_CONFIG_FILE="$smoke_dir/other-user.yaml" \
+    ./scripts/backup.sh "$smoke_dir/other-user.tar" > "$smoke_dir/other-user.log" 2>&1; then
+    echo '备份指向另一份配置时应拒绝。' >&2
+    exit 1
+fi
+grep -q '备份配置与正在运行的应用不同' "$smoke_dir/other-user.log"
+test ! -e "$smoke_dir/other-user.tar"
+test "$(docker inspect -f '{{.State.StartedAt}}' "$application")" = "$started_at"
+
+for variant in empty unrelated; do
+    fixture="$smoke_dir/db-$variant"
+    mkdir "$fixture"
+    docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
+        --volume "$fixture:/fixture" "$DOCKET_IMAGE" -ec '
+        touch /fixture/app.db
+        if [ "$1" = unrelated ]; then
+            sqlite3 /fixture/app.db "CREATE TABLE unrelated (id INTEGER PRIMARY KEY);"
+        fi
+        chown -R app:app /fixture
+    ' smoke "$variant"
+    if DOCKET_DATA_DIR="$fixture" ./scripts/backup.sh "$fixture-backup.tar" > "$fixture-backup.log" 2>&1; then
+        echo '空数据库或无关数据库不应生成备份。' >&2
+        exit 1
+    fi
+    grep -q '没有找到可用的项目数据库' "$fixture-backup.log"
+    test ! -e "$fixture-backup.tar"
+    docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
+        --volume "$fixture:/fixture:ro" --volume "$DOCKET_CONFIG_FILE:/fixture-config.yaml:ro" "$DOCKET_IMAGE" -ec '
+        mkdir -p /tmp/sample/app/data
+        cp /fixture-config.yaml /tmp/sample/app/config.yaml
+        cp /fixture/app.db /tmp/sample/app/data/app.db
+        tar -cf - -C /tmp/sample app/config.yaml app/data
+    ' > "$fixture-restore.tar"
+    if ./scripts/restore.sh "$fixture-restore.tar" "$fixture-restored" > "$fixture-restore.log" 2>&1; then
+        echo '空数据库或无关数据库不应还原成新安装。' >&2
+        exit 1
+    fi
+    grep -q '项目数据库校验失败' "$fixture-restore.log"
+    test ! -e "$fixture-restored"
+done
+echo '备份拒绝另一份配置，备份和恢复均拒绝空数据库及无关数据库。'
+
 if COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME-peer" \
     ./scripts/backup.sh "$smoke_dir/other-project.tar" > "$smoke_dir/other-project.log" 2>&1; then
     echo '同一数据目录正被另一 Compose 项目写入时应拒绝备份。' >&2

@@ -29,6 +29,7 @@ WORKDIR /app
 COPY --from=gobuild /out/server /out/hashpw /app/
 COPY --from=web /web/dist /app/web/dist
 COPY scripts/docker-entrypoint.sh /usr/local/bin/docket-entrypoint
+COPY scripts/verify-backup-db.sh /usr/local/bin/docket-verify-backup-db
 EXPOSE 8080
 HEALTHCHECK --interval=5s --timeout=3s --start-period=30s --retries=3 CMD ["/app/server", "healthcheck"]
 ENTRYPOINT ["/usr/local/bin/docket-entrypoint"]
