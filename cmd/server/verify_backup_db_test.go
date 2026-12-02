@@ -36,6 +36,9 @@ func TestVerifyBackupDatabaseRunsStartupMigrationsOnCopy(t *testing.T) {
 		valid        bool
 	}{
 		{"migratable legacy project", legacySchema, true},
+		{"lost exports from an installation with markers", legacySchema + `
+			CREATE TABLE markers(id INTEGER PRIMARY KEY, project_id INTEGER, position_sec REAL, label TEXT, color TEXT);
+		`, false},
 		{"missing storage recovery column", legacySchema + `
 			CREATE TABLE exports(id INTEGER PRIMARY KEY, project_id INTEGER, file TEXT, params TEXT, created_at TEXT, status TEXT);
 			CREATE TABLE storage_transfer_jobs(id TEXT PRIMARY KEY,payload TEXT NOT NULL);`, false},
@@ -70,10 +73,15 @@ func TestVerifyBackupDatabaseRunsStartupMigrationsOnCopy(t *testing.T) {
 }
 
 func TestVerifyBackupDatabaseRejectsLogicalDamageInLiveProjects(t *testing.T) {
-	for _, tc := range []struct{ name, damage string }{
-		{"invalid timeline row", "UPDATE clips SET in_frame='invalid'"},
-		{"invalid export row", "UPDATE exports SET created_at=NULL"},
-		{"missing modern exports table", "DROP TABLE exports"},
+	for _, tc := range []struct {
+		name, damage string
+		archived     bool
+	}{
+		{"invalid timeline row", "UPDATE clips SET in_frame='invalid'", false},
+		{"invalid export row", "UPDATE exports SET created_at=NULL", false},
+		{"missing modern exports table", "DROP TABLE exports", false},
+		{"archived project with invalid timeline", "UPDATE clips SET in_frame='invalid'", true},
+		{"archived project with invalid export", "UPDATE exports SET created_at=NULL", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "app.db")
@@ -95,6 +103,11 @@ func TestVerifyBackupDatabaseRejectsLogicalDamageInLiveProjects(t *testing.T) {
 			}
 			if _, err := st.CreateExport(p.ID, "/files/export/1.mp4", "{}", "done"); err != nil {
 				t.Fatal(err)
+			}
+			if tc.archived {
+				if err := st.SetProjectArchived(p.ID, true); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if err := verifyBackupDatabase(path); err != nil {
 				t.Fatalf("healthy control: %v", err)

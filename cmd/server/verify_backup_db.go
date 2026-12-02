@@ -44,15 +44,16 @@ func verifyBackupDatabase(path string) error {
 	if err != nil || signature != 3 {
 		return fmt.Errorf("找不到项目、素材和片段表")
 	}
-	var hasExports, hasExportReceipts bool
+	var hasExports, hadExportSchema bool
 	if err := source.QueryRow(`SELECT
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='exports'),
-		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='export_deletions')`).Scan(&hasExports, &hasExportReceipts); err != nil {
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name IN
+			('markers','keyframes','user_actions','export_deletions','storage_transfer_jobs','source_cleanup_jobs'))`).Scan(&hasExports, &hadExportSchema); err != nil {
 		return err
 	}
-	// A legacy database can predate exports. A database that already has
-	// their receipts must not silently get an empty replacement table.
-	if !hasExports && hasExportReceipts {
+	// These tables first shipped after exports. Check the source schema
+	// before migrations have a chance to create an empty replacement.
+	if !hasExports && hadExportSchema {
 		return fmt.Errorf("已有成片历史的数据库缺少成片表")
 	}
 	var integrity string
@@ -85,10 +86,14 @@ func verifyBackupDatabase(path string) error {
 	if err != nil {
 		return err
 	}
+	archived, err := st.ListArchivedProjects()
+	if err != nil {
+		return err
+	}
 	if _, err := st.ListAllSources(); err != nil {
 		return err
 	}
-	for _, project := range projects {
+	for _, project := range append(projects, archived...) {
 		timeline, err := st.ReadExportTimeline(context.Background(), project.ID)
 		if err != nil {
 			return err
