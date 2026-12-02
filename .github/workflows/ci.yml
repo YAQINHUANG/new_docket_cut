@@ -39,6 +39,10 @@ jobs:
           go test -tags test ./internal/api
           -run '^(TestExportPhoneColorMatchesSDRReference|TestImportWithOneMissingPhoneColorTag|TestExportUsesFrameColorAndWritesCompleteRec709|TestReverseExportForwardPiecesFitCheckedSpace)$'
           -count=1 -timeout 480s -v
+      - run: >-
+          go test -tags test ./internal/api
+          -run '^(TestImportProcessingCountsReadsButNotWaitingForReadSlot|TestRelinkPassesConfirmedDurationToProxyTask|TestImportBudgetBeforeHashUsesTheCurrentVideoDuration|TestResentUploadUsesVerifiedDuration|TestBatchImportWaitsForReadSlotsWithoutUsingProcessingBudget)$'
+          -count=1 -timeout 480s -v
 
   web:
     runs-on: ubuntu-24.04

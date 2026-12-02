@@ -21,6 +21,9 @@ import (
 )
 
 func TestImportProcessingCountsReadsButNotWaitingForReadSlot(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long-input processing budgets run in the long-media job")
+	}
 	for _, tc := range []struct {
 		name     string
 		wait     time.Duration
@@ -122,6 +125,9 @@ func TestImportProcessingCountsReadsButNotWaitingForReadSlot(t *testing.T) {
 }
 
 func TestRelinkPassesConfirmedDurationToProxyTask(t *testing.T) {
+	if testing.Short() {
+		t.Skip("a twenty-minute relink runs in the long-media job")
+	}
 	for _, bin := range []string{"ffmpeg", "ffprobe"} {
 		if _, err := exec.LookPath(bin); err != nil {
 			t.Skipf("requires %s", bin)
@@ -308,6 +314,9 @@ func TestReplacementCannotKeepLongerSourceProcessingBudget(t *testing.T) {
 }
 
 func TestImportBudgetBeforeHashUsesTheCurrentVideoDuration(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long-input replacement budgets run in the long-media job")
+	}
 	for _, binary := range []string{"ffmpeg", "ffprobe"} {
 		if _, err := exec.LookPath(binary); err != nil {
 			t.Skipf("requires %s", binary)
@@ -471,6 +480,9 @@ exec ffprobe "$@"
 }
 
 func TestResentUploadUsesVerifiedDuration(t *testing.T) {
+	if testing.Short() {
+		t.Skip("a resent twenty-minute upload runs in the long-media job")
+	}
 	for _, bin := range []string{"ffmpeg", "ffprobe"} {
 		if _, err := exec.LookPath(bin); err != nil {
 			t.Skipf("requires %s", bin)
@@ -552,6 +564,9 @@ exec ffprobe "$@"
 }
 
 func TestBatchImportWaitsForReadSlotsWithoutUsingProcessingBudget(t *testing.T) {
+	if testing.Short() {
+		t.Skip("a twelve-file import runs in the long-media job")
+	}
 	for _, bin := range []string{"ffmpeg", "ffprobe"} {
 		if _, err := exec.LookPath(bin); err != nil {
 			t.Skipf("requires %s", bin)
