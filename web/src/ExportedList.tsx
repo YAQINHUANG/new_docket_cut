@@ -12,13 +12,14 @@ const DELETION_LABEL: Record<ExportDeletion["outcome"], string> = {
 const FILE_ISSUE_LABEL: Record<NonNullable<ExportRecord["file_issue"]>, string> = {
   file_absent: "成片文件已移走，原记录已保留。",
   file_changed: "成片已移走或更换，原记录和现有文件已保留。",
-  ownership_unverified: "旧版成片未保存文件归属，请核对画面后使用。文件已保留。",
+  ownership_unverified: "旧版成片缺少完整核对记录，请核对画面后使用。文件已保留。",
 };
 
 function deletionLabel(result: ExportDeletion) {
   if (result.reason === "target_changed") return "目标已变化，未执行清理";
   if (result.reason === "active_export") return "导出仍在运行，记录已保留";
   if (result.reason === "shared_reference") return "仍有项目使用此文件，文件和记录已保留。";
+  if (result.reason === "references_unavailable") return "有素材暂时无法核对。请恢复素材盘连接后重试。";
   if (result.reason === "manual_cleanup_storage") {
     const location = result.relative_path ? `数据目录中的 ${result.relative_path}。` : "";
     return `此存储上的成片请在 NAS 文件管理中核对后手工清理。${location}文件和记录已保留。`;
@@ -93,6 +94,7 @@ function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackTo
   const reload = useCallback(async () => {
     if (!mountedRef.current) return;
     const reqId = ++reqIdRef.current;
+    setDeletions((current) => current.filter((result) => result.reason !== "manual_cleanup_storage"));
     try {
       const list = await listExports(projectId);
       // v4.9 P2-FE-1: 卸载/切换项目后不覆盖 state
@@ -132,6 +134,7 @@ function ProjectExportedList({ projectId, refreshKey, readOnly = false, onBackTo
     setDeleting(true);
     setConfirmation(null);
     setRecent([]);
+    setDeletions((current) => current.filter((result) => result.reason !== "manual_cleanup_storage" || !targetIDs.has(result.export_id)));
     setErr("");
     // Ignore any list response started before the confirmed deletion.
     ++reqIdRef.current;

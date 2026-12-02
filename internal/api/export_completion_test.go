@@ -123,6 +123,15 @@ func TestRegisteredExportRejectsAReplacedFile(t *testing.T) {
 				t.Fatalf("confirm deletion: %d %s", code, body)
 			}
 			if !scenario.replace {
+				if scenario.olderReservation {
+					if result := reply.Results[0]; result.Outcome != "protected" || result.Reason != exportOwnershipUnverified || result.RelativePath != "" {
+						t.Fatalf("a playable legacy export without a content digest must be preserved: %s", body)
+					}
+					if got, err := os.ReadFile(file); err != nil || !bytes.Equal(got, original) {
+						t.Errorf("legacy file was removed or changed: %v", err)
+					}
+					return
+				}
 				if reply.Results[0].Outcome != "deleted" {
 					t.Errorf("the registered file should still be deletable: %s", body)
 				}
@@ -143,6 +152,98 @@ func TestRegisteredExportRejectsAReplacedFile(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestExportDeletionRejectsAnEditBetweenFingerprintSamples(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("requires FFmpeg to make a middle-only edit")
+	}
+	data := canonicalTransferTempDir(t)
+	if physicalCleanupCount(t, data, 1) == 0 {
+		t.Skip("requires confirmed physical deletion")
+	}
+	s, srv, st := rc1MediaServer(t, Deps{DataDir: data})
+	project, err := st.CreateProject("原成片中间一秒改过声音")
+	if err != nil {
+		t.Fatal(err)
+	}
+	outputRow, err := st.CreateExport(project.ID, "", "{}", "running")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, edited := filepath.Join(data, "original.mov"), filepath.Join(data, "edited.mov")
+	for _, out := range []string{original, edited} {
+		args := []string{"-f", "lavfi", "-i", "color=c=red:s=160x90:r=30:d=5",
+			"-f", "lavfi", "-i", "sine=f=440:sample_rate=48000:d=5",
+			"-c:v", "libx264", "-threads:v", "1", "-c:a", "pcm_s16le"}
+		if out == edited {
+			args = append(args, "-af", "volume=0:enable='between(t,2,3)'")
+		}
+		s3FFmpeg(t, append(args, out)...)
+	}
+	originalBytes, err := os.ReadFile(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	editedBytes, err := os.ReadFile(edited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := media.QuickHash(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := media.QuickHash(edited); err != nil || got != head || bytes.Equal(originalBytes, editedBytes) {
+		t.Fatalf("fixture must differ only outside the sampled ranges: %v", err)
+	}
+	if err := os.Mkdir(filepath.Join(data, "export"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.reserveExportOutput(outputRow.ID, project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.release(true)
+	if _, err := out.file.Write(originalBytes); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := out.completion(project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.completeExport(out, outputRow.ID, receipt); err != nil {
+		t.Fatal(err)
+	}
+	row, err := st.GetExport(outputRow.ID)
+	if err != nil || row.Status != "done" {
+		t.Fatalf("register original: %+v (%v)", row, err)
+	}
+	client := historyTestClient(t, srv)
+	if code, _ := historyRequest(t, client, http.MethodGet, srv.URL+row.File, ""); code != http.StatusOK {
+		t.Fatalf("untouched output should play, got %d", code)
+	}
+	resultPath := filepath.Join(data, "export", out.name)
+	if err := os.WriteFile(resultPath, editedBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := historyRequest(t, client, http.MethodGet, srv.URL+row.File, ""); code != http.StatusForbidden {
+		t.Errorf("editing the middle must invalidate the previous playback verification, got %d", code)
+	}
+	address := fmt.Sprintf("%s/api/exports/%d", srv.URL, row.ID)
+	code, body := historyRequest(t, client, http.MethodDelete, address, fmt.Sprintf(`{"confirm":true,"file":%q}`, row.File))
+	if code != http.StatusOK || !strings.Contains(string(body), `"reason":"file_changed"`) || strings.Contains(string(body), `"relative_path"`) {
+		t.Errorf("must preserve the altered output and retract any manual path: %d %s", code, body)
+	}
+	if got, err := os.ReadFile(resultPath); err != nil || !bytes.Equal(got, editedBytes) {
+		t.Errorf("edited version was removed or overwritten: %v", err)
+	}
+	if _, err := st.Exec("UPDATE exports SET output_fingerprint=? WHERE id=?", head, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	code, body = historyRequest(t, client, http.MethodDelete, address, fmt.Sprintf(`{"confirm":true,"file":%q}`, row.File))
+	if code != http.StatusOK || !strings.Contains(string(body), `"reason":"ownership_unverified"`) || strings.Contains(string(body), `"relative_path"`) {
+		t.Errorf("a legacy quick digest cannot authorize deletion either: %d %s", code, body)
 	}
 }
 

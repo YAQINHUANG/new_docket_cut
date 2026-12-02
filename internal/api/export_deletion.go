@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"log"
@@ -132,6 +133,7 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 	var discardedReceiptInfo fs.FileInfo
 	var inspectedFile fs.FileInfo
 	var exportRoot *os.Root
+	var contentDigest string
 	if target.File == "" {
 		exportRoot, err = openExportRoot(s.d.DataDir)
 		if errors.Is(err, os.ErrNotExist) {
@@ -202,12 +204,19 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 	} else {
 		output, verified, issue := openRegisteredExport(parent, row)
 		if output != nil {
-			output.Close()
+			defer output.Close()
 		}
 		if issue != "" {
 			return save("protected", issue)
 		}
 		if !os.SameFile(info, verified) || cleanupFileIdentity(info) != cleanupFileIdentity(verified) {
+			return save("protected", exportFileChanged)
+		}
+		_, contentDigest = exportFingerprintDigests(row.OutputFingerprint)
+		if contentDigest == "" {
+			return save("protected", exportOwnershipUnverified)
+		}
+		if !matchesExportContent(context.Background(), output, verified, contentDigest) {
 			return save("protected", exportFileChanged)
 		}
 	}
@@ -238,19 +247,15 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 	if s.removeExportForDeletion != nil {
 		removeErr = s.removeExportForDeletion(parent, name, info)
 	} else {
-		fingerprint := ""
-		if target.File != "" {
-			fingerprint = row.OutputFingerprint
-		}
-		removeErr = removeCleanupEntry(parent, name, info, fingerprint)
+		removeErr = removeCleanupEntry(parent, name, info, contentDigest)
 	}
 	manualStorage := errors.Is(removeErr, errCleanupUnsupported) || errors.Is(removeErr, errCleanupIdentity) ||
 		errors.Is(removeErr, errCleanupStorage) || errors.Is(removeErr, os.ErrPermission) ||
 		errors.Is(removeErr, syscall.EBUSY) || errors.Is(removeErr, syscall.EROFS)
-	if manualStorage && !errors.Is(removeErr, errCleanupQuarantined) && target.File != "" && row.OutputFingerprint != "" {
+	if manualStorage && !errors.Is(removeErr, errCleanupQuarantined) && contentDigest != "" {
 		// A share can cache a pre-rename timestamp after restoring a name.
 		// Verify the current named file using metadata from its open handle.
-		if matchesManualExportFile(parent, name, row.OutputFingerprint) {
+		if matchesManualExportFile(parent, name, contentDigest) {
 			return save("protected", "manual_cleanup_storage")
 		}
 		return save("protected", exportFileChanged)
@@ -271,6 +276,7 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 	if discardedReceiptInfo != nil {
 		removeExportCompletion(exportRoot, discardedReceipt, discardedReceiptInfo)
 	}
+	s.exportPlaybackProofs.Delete(target.ID)
 	s.mu.Lock()
 	if latest := s.exports[pid]; latest != nil && latest.ExportID == target.ID {
 		delete(s.exports, pid)
@@ -304,7 +310,11 @@ func (s *server) currentExportDeletion(root *os.Root, row *store.Export, prior s
 	path := filepath.Join(root.Name(), name)
 	lease := s.d.Store.AcquireSourcePathWrite([]store.SourceCleanupPath{{Path: path}})
 	defer lease.Release()
-	if !matchesManualExportFile(root, name, row.OutputFingerprint) {
+	_, content := exportFingerprintDigests(row.OutputFingerprint)
+	if content == "" {
+		return exportDeletionResult(prior, "protected", exportOwnershipUnverified)
+	}
+	if !matchesManualExportFile(root, name, content) {
 		return exportDeletionResult(prior, "protected", exportFileChanged)
 	}
 	referenced, err := s.exportPathReferenced(row.File, path, row.ID)
@@ -330,7 +340,7 @@ func matchesManualExportFile(root *os.Root, name, fingerprint string) bool {
 	}
 	defer file.Close()
 	before, err := file.Stat()
-	if err != nil || !matchesQuickFingerprint(file, before, fingerprint) {
+	if err != nil || !matchesExportContent(context.Background(), file, before, fingerprint) {
 		return false
 	}
 	current, err := root.Lstat(name)

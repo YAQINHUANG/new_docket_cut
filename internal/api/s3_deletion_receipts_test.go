@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"videoeditor/internal/media"
 	"videoeditor/internal/store"
 )
 
@@ -53,7 +52,12 @@ func markExportFixtureVerified(t *testing.T, st *store.Store, data string, row *
 		t.Fatal(err)
 	}
 	recordStagingOwnerAt(root, name, exportOutputKind(row.ProjectID), name, info)
-	digest, err := media.QuickHash(filepath.Join(data, "export", name))
+	file, info, err := openRegularFileInRoot(root, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	digest, err := fingerprintCompletedOutput(file, info)
 	if err != nil {
 		t.Fatal(err)
 	}

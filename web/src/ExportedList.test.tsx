@@ -143,6 +143,20 @@ describe("ExportedList", () => {
     expect(screen.queryByText(/export\/old\.mp4/)).toBeNull();
   });
 
+  it("删除确认返回其他项目正在使用时，断网也撤下手工删除路径", async () => {
+    const old = { export_id: 2, outcome: "protected" as const, reason: "manual_cleanup_storage", relative_path: "export/shared.mp4" };
+    const protectedResult = { export_id: 2, outcome: "protected" as const, reason: "shared_reference" };
+    vi.mocked(api.listExports).mockResolvedValueOnce(inventory(records, [old])).mockRejectedValue(new Error("offline"));
+    vi.mocked(api.deleteExport).mockResolvedValueOnce({ results: [protectedResult] });
+    render(<ExportedList projectId={5} />);
+    expect(await screen.findByText(/export\/shared\.mp4/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "删除成片 #2" }));
+    confirm();
+    expect(await screen.findByText("列表暂时无法核对，请刷新后查看最新清理结果。")).toBeVisible();
+    expect(screen.queryByText(/export\/shared\.mp4/)).toBeNull();
+    expect(screen.getByText(/仍有项目使用此文件/)).toBeVisible();
+  });
+
   it("删除响应丢失后重新读取持久化结果，刷新仍可核对", async () => {
     const completed = inventory([records[1]], [{ export_id: 2, outcome: "deleted" }]);
     vi.mocked(api.listExports).mockResolvedValueOnce(inventory(records)).mockResolvedValue(completed);

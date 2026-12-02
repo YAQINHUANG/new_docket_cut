@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -87,7 +89,7 @@ func (out *reservedExportOutput) completion(projectID int64) (exportCompletion, 
 	if err != nil || !info.Mode().IsRegular() || !os.SameFile(out.info, info) || info.Size() == 0 {
 		return exportCompletion{}, errors.Join(errCleanupIdentity, err)
 	}
-	hash, err := media.QuickHashFile(out.file)
+	hash, err := fingerprintCompletedOutput(out.file, info)
 	if err != nil {
 		return exportCompletion{}, err
 	}
@@ -184,7 +186,8 @@ func openRegisteredExport(root *os.Root, row *store.Export) (*os.File, fs.FileIn
 		file.Close()
 		return nil, nil, exportFileChanged
 	}
-	if !matchesQuickFingerprint(file, info, row.OutputFingerprint) {
+	quick, _ := exportFingerprintDigests(row.OutputFingerprint)
+	if !matchesQuickFingerprint(file, info, quick) {
 		file.Close()
 		return nil, nil, exportFileChanged
 	}
@@ -194,8 +197,80 @@ func openRegisteredExport(root *os.Root, row *store.Export) (*os.File, fs.FileIn
 func matchesQuickFingerprint(file *os.File, info fs.FileInfo, fingerprint string) bool {
 	hash, err := media.QuickHashFile(file)
 	current, statErr := file.Stat()
-	return err == nil && statErr == nil && hash == fingerprint && os.SameFile(info, current) && info.Size() == current.Size() &&
-		info.ModTime().Equal(current.ModTime()) && cleanupFileIdentity(info) == cleanupFileIdentity(current)
+	return err == nil && statErr == nil && hash == fingerprint && sameUnchangedExportFile(info, current)
+}
+
+func sameUnchangedExportFile(before, after fs.FileInfo) bool {
+	return os.SameFile(before, after) && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime()) &&
+		cleanupFileIdentity(before) == cleanupFileIdentity(after)
+}
+
+func exportFingerprintDigests(value string) (quick, content string) {
+	if stored, ok := strings.CutPrefix(value, "sha256:"); ok {
+		quick, content, _ = strings.Cut(stored, ":")
+		if !validExportDigest(quick) || !validExportDigest(content) {
+			return "", ""
+		}
+		return quick, content
+	}
+	if validExportDigest(value) {
+		return value, ""
+	}
+	return "", ""
+}
+
+func validExportDigest(value string) bool {
+	_, err := hex.DecodeString(value)
+	return len(value) == 64 && err == nil
+}
+
+func fingerprintCompletedOutput(file *os.File, info fs.FileInfo) (string, error) {
+	quick, err := media.QuickHashFile(file)
+	if err != nil {
+		return "", err
+	}
+	content, err := media.ContentHashFile(file)
+	current, statErr := file.Stat()
+	if err != nil || statErr != nil || !sameUnchangedExportFile(info, current) {
+		return "", errors.Join(errCleanupIdentity, err, statErr)
+	}
+	return "sha256:" + quick + ":" + content, nil
+}
+
+func matchesExportContent(ctx context.Context, file *os.File, info fs.FileInfo, expected string) bool {
+	hash, err := media.ContentHashFileContext(ctx, file)
+	current, statErr := file.Stat()
+	return err == nil && statErr == nil && hash == expected && sameUnchangedExportFile(info, current)
+}
+
+type exportPlaybackProof struct {
+	content string
+	info    fs.FileInfo
+}
+
+// Only playback reuses a proof for the same unchanged file. A destructive
+// operation always verifies the entire output against the stored digest.
+func (s *server) verifyExportPlayback(ctx context.Context, file *os.File, info fs.FileInfo, row *store.Export) bool {
+	_, content := exportFingerprintDigests(row.OutputFingerprint)
+	if content == "" {
+		return true
+	}
+	reusable := cleanupFileIdentity(info) != ""
+	if reusable {
+		if cached, ok := s.exportPlaybackProofs.Load(row.ID); ok {
+			proof := cached.(exportPlaybackProof)
+			if proof.content == content && sameUnchangedExportFile(proof.info, info) {
+				return true
+			}
+		}
+	}
+	if !matchesExportContent(ctx, file, info, content) {
+		return false
+	}
+	if reusable {
+		s.exportPlaybackProofs.Store(row.ID, exportPlaybackProof{content: content, info: info})
+	}
+	return true
 }
 
 func readExportCompletion(root *os.Root, id int64) (exportCompletion, string, fs.FileInfo, error) {
@@ -214,7 +289,10 @@ func readExportCompletion(root *os.Root, id int64) (exportCompletion, string, fs
 		return exportCompletion{}, name, markerInfo, err
 	}
 	var receipt exportCompletion
-	if err := json.Unmarshal(raw, &receipt); err != nil || receipt.ProjectID <= 0 || len(receipt.Fingerprint) != 64 {
+	if err := json.Unmarshal(raw, &receipt); err != nil || receipt.ProjectID <= 0 {
+		return exportCompletion{}, name, markerInfo, errUnprovedExportCompletion
+	}
+	if quick, _ := exportFingerprintDigests(receipt.Fingerprint); quick == "" {
 		return exportCompletion{}, name, markerInfo, errUnprovedExportCompletion
 	}
 	if _, err := time.Parse(time.RFC3339, receipt.FinishedAt); err != nil {
@@ -280,8 +358,16 @@ func exportCompletionMatchesOutput(root *os.Root, name string, receipt exportCom
 		return false, err
 	}
 	defer output.Close()
-	hash, err := media.QuickHashFile(output)
-	return err == nil && info.Size() != 0 && hash == receipt.Fingerprint, err
+	quick, content := exportFingerprintDigests(receipt.Fingerprint)
+	if info.Size() == 0 {
+		return false, nil
+	}
+	if content != "" {
+		hash, err := media.ContentHashFile(output)
+		current, statErr := output.Stat()
+		return err == nil && statErr == nil && hash == content && sameUnchangedExportFile(info, current), errors.Join(err, statErr)
+	}
+	return matchesQuickFingerprint(output, info, quick), nil
 }
 
 func exportMayNeedRegistration(row *store.Export) bool {

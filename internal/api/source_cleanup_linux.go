@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -206,7 +207,7 @@ func isolateAndRemoveCleanupEntry(parent *os.Root, name string, expected os.File
 		if err != nil {
 			return restore(errCleanupIdentity)
 		}
-		matches := os.SameFile(parked, info) && matchesQuickFingerprint(file, info, verification.exportFingerprint)
+		matches := os.SameFile(parked, info) && matchesExportContent(context.Background(), file, info, verification.exportFingerprint)
 		file.Close()
 		if !matches {
 			return restore(errCleanupIdentity)
