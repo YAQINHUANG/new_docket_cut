@@ -114,6 +114,20 @@ func TestExportDeletionAndHistoryRecheckFileReferences(t *testing.T) {
 // visible file. The target stays on the same filesystem and has one name.
 func disconnectMediaAlias(t *testing.T, path string) string {
 	t.Helper()
+	mountPoint := t.TempDir()
+	if err := unix.Mount(filepath.Dir(path), mountPoint, "", unix.MS_BIND, ""); err == nil {
+		alias := filepath.Join(mountPoint, filepath.Base(path))
+		wasVisible := store.SourcePathsOverlap(alias, path)
+		if err := unix.Unmount(mountPoint, 0); err != nil {
+			t.Fatal(err)
+		}
+		if !wasVisible {
+			t.Fatal("original was not accessible during the bind mount")
+		}
+		return alias
+	} else if err != unix.EPERM {
+		t.Fatal(err)
+	}
 	dir := filepath.Join(t.TempDir(), "media")
 	if err := os.Symlink(filepath.Dir(path), dir); err != nil {
 		t.Fatal(err)
@@ -129,6 +143,42 @@ func disconnectMediaAlias(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return alias
+}
+
+func TestUnpublishedExportCleanupKeepsAnOfflineOriginalReference(t *testing.T) {
+	s, st, data, _, _ := s1Fixture(t)
+	a, err := st.CreateProject("导出项目")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := st.CreateProject("引用成片的项目")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := st.CreateExport(a.ID, "", "{}", "running")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(data, "export"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.reserveExportOutput(row.ID, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := out.file.WriteString("recorded media"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(data, "export", out.name)
+	src, err := st.CreateSource(b.ID, disconnectMediaAlias(t, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AppendClipWithFPS(b.ID, src.ID, 0, 30, 30); err != nil {
+		t.Fatal(err)
+	}
+	out.release(false)
+	checkFixtureBytes(t, path, "recorded media")
 }
 
 func TestLiveAndStartupStagingPreserveReferencedFile(t *testing.T) {

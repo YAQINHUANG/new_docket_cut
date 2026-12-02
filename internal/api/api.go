@@ -4675,7 +4675,7 @@ func (s *server) reserveExportOutput(id, projectID int64) (*reservedExportOutput
 		parent.Close()
 		return nil, err
 	}
-	output := &reservedExportOutput{parent: parent, file: file, name: name, info: reserved}
+	output := &reservedExportOutput{parent: parent, file: file, name: name, info: reserved, store: s.d.Store}
 	if confirmedCleanupSupported {
 		owner := rand.Text()
 		writeOwner := s.writeExportOwner

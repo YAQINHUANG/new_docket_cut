@@ -432,8 +432,10 @@ func TestExportCancelDeletesHalfFile(t *testing.T) {
 	})
 	pid := loginAndCreateProject(t, srv)
 
-	// 创建 source + clip 满足 export handler 前置条件
-	src, _ := st.CreateSource(pid, "/fake/src.mp4")
+	// The source is reachable; this test specifically cancels the encoder.
+	path := filepath.Join(tmp, "source.mp4")
+	s1Write(t, path, "synthetic source")
+	src, _ := st.CreateSource(pid, path)
 	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
 	st.AppendClipWithFPS(pid, src.ID, 0, 300, 30)
 

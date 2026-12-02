@@ -43,6 +43,7 @@ type reservedExportOutput struct {
 	file   *os.File
 	name   string
 	info   fs.FileInfo
+	store  *store.Store
 }
 
 func exportCompletionName(id int64) string {
@@ -72,12 +73,25 @@ func ownsExportOutput(root *os.Root, name string, info fs.FileInfo, row *store.E
 func (out *reservedExportOutput) release(keep bool) {
 	defer out.parent.Close()
 	defer out.file.Close()
-	if !keep {
-		if actual, err := out.parent.Lstat(out.name); err == nil && os.SameFile(out.info, actual) {
-			if err := out.parent.Remove(out.name); err != nil {
-				log.Printf("export: failed to remove reserved output (%T)", err)
-			}
+	if keep {
+		return
+	}
+	path := filepath.Join(out.parent.Name(), out.name)
+	paths := []store.SourceCleanupPath{{Path: path}}
+	lease := out.store.AcquireSourcePathWrite(paths)
+	defer lease.Release()
+	actual, err := out.parent.Lstat(out.name)
+	if err != nil || !os.SameFile(out.info, actual) {
+		return
+	}
+	if actual.Size() > 0 {
+		refs, err := out.store.CheckSourcePathReferences(paths)
+		if err != nil || refs > 0 {
+			return
 		}
+	}
+	if err := out.parent.Remove(out.name); err != nil {
+		log.Printf("export: failed to remove reserved output (%T)", err)
 	}
 }
 
@@ -411,7 +425,18 @@ func inspectUnregisteredExport(root *os.Root, row *store.Export) unregisteredExp
 
 func (s *server) isExportBrowseDir(dir string) bool {
 	expected, err := filepath.Abs(filepath.Join(s.d.DataDir, "export"))
-	return err == nil && dir == resolveExistingPrefix(expected)
+	if err != nil {
+		return false
+	}
+	if dir == resolveExistingPrefix(expected) {
+		return true
+	}
+	exportDir, err := os.Stat(expected)
+	if err != nil {
+		return false
+	}
+	candidate, err := os.Stat(dir)
+	return err == nil && candidate.IsDir() && os.SameFile(exportDir, candidate)
 }
 
 func (s *server) hideUnregisteredExport(name string) bool {
