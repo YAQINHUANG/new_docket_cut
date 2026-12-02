@@ -180,11 +180,7 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 	// v4.4 P1-1: -nostats 抑制每秒统计行输出，避免 stderr strings.Builder 积累 3.6-15MB
 	args := []string{"-y", "-hide_banner", "-nostats"}
 	boundedThreads := slices.ContainsFunc(clips, func(clip ExportClipV2) bool { return clip.reversePrepared })
-	managedColor := slices.ContainsFunc(clips, func(clip ExportClipV2) bool { return clip.Color.kind != colorUnspecified })
-	var scaleColor string
-	if managedColor {
-		scaleColor = ":out_color_matrix=bt709:out_range=tv"
-	}
+	const scaleColor = ":out_color_matrix=bt709:out_range=tv"
 	if boundedThreads {
 		args = append(args, "-filter_complex_threads", "2")
 	}
@@ -346,7 +342,8 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		audioLabels = append(audioLabels, fmt.Sprintf("[a%d]", i))
 	}
 	// Join each grid independently so fractional audio timestamps cannot shift video cuts.
-	fmt.Fprintf(&fc, "%sconcat=n=%d:v=1:a=0,settb=expr=1/%d,setpts=N[v];",
+	fmt.Fprintf(&fc, "%sconcat=n=%d:v=1:a=0,settb=expr=1/%d,setpts=N,"+
+		"setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709[v];",
 		strings.Join(videoLabels, ""), len(videoLabels), o.Fps)
 	fmt.Fprintf(&fc, "%sconcat=n=%d:v=0:a=1,asetpts=N/SR/TB[a]",
 		strings.Join(audioLabels, ""), len(audioLabels))
@@ -356,9 +353,7 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 	if o.VCodec == "hevc_qsv" || o.VCodec == "libx265" {
 		args = append(args, "-tag:v", "hvc1")
 	}
-	if managedColor {
-		args = append(args, "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709")
-	}
+	args = append(args, "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709")
 	args = append(args,
 		"-filter_complex", fc.String(),
 		"-map", "[v]", "-map", "[a]",

@@ -306,3 +306,113 @@ func renderPhoneSDRReference(t *testing.T, path, out string, hdr bool) {
 	}
 	s3FFmpeg(t, "-i", path, "-vf", "zscale="+filter, "-c:v", "libx264", "-crf", "12", "-threads:v", "1", out)
 }
+
+func TestExportUsesFrameColorAndWritesCompleteRec709(t *testing.T) {
+	for _, tc := range []struct {
+		name, primaries, transfer, matrix, codec string
+		hideStreamHDR                            bool
+	}{
+		{"HLG with misleading stream tags", "bt2020", "arib-std-b67", "bt2020nc", "libx264", true},
+		{"PQ with misleading stream tags", "bt2020", "smpte2084", "bt2020nc", "libx265", true},
+		{"BT601", "smpte170m", "smpte170m", "smpte170m", "libx264", false},
+		{"sRGB", "bt709", "iec61966-2-1", "bt709", "libx264", false},
+		{"untagged H264", "", "", "", "libx264", false},
+		{"untagged HEVC", "", "", "", "libx265", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := canonicalTransferTempDir(t)
+			input := filepath.Join(data, "input.mp4")
+			ffprobe := "ffprobe"
+			paths := []string{input}
+			if tc.primaries == "" {
+				s3FFmpeg(t, "-f", "lavfi", "-i", "smptehdbars=size=320x180:rate=30:duration=0.4",
+					"-c:v", "libx264", "-threads:v", "1", input)
+			} else {
+				makePhoneColorChart(t, input, tc.primaries, tc.transfer, tc.matrix, "")
+				reference := filepath.Join(data, "reference.mp4")
+				renderPhoneSDRReference(t, input, reference, tc.hideStreamHDR)
+				paths = append(paths, reference)
+			}
+			if tc.hideStreamHDR {
+				// The media's decoded frames retain their real tags. A wrapper
+				// models a stream header reporting contradictory SDR values.
+				ffprobe = filepath.Join(data, "ffprobe-conflicting-stream")
+				if err := os.WriteFile(ffprobe, []byte(`#!/bin/sh
+case " $* " in
+    *" -show_streams "*) ffprobe "$@" | sed -E 's/("color_(space|transfer|primaries)":[ ]*)"[^"]+"/\1"bt709"/g' ;;
+    *) exec ffprobe "$@" ;;
+esac
+`), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				d, err := exec.CommandContext(t.Context(), ffprobe, "-v", "error", "-show_streams", "-of", "json", input).Output()
+				if err != nil || !strings.Contains(string(d), `"color_transfer": "bt709"`) {
+					t.Fatalf("need a misleading SDR stream header: %v %s", err, d)
+				}
+				d, err = exec.CommandContext(t.Context(), "ffprobe", "-v", "error", "-select_streams", "v:0",
+					"-read_intervals", "%+#32", "-show_frames", "-show_entries", "frame=color_transfer",
+					"-of", "default=nw=1:nk=1", input).Output()
+				if err != nil || !strings.Contains(string(d), tc.transfer) {
+					t.Fatalf("expected actual HDR frame metadata: %v %s", err, d)
+				}
+			}
+			s, srv, st := rc1MediaServer(t, Deps{DataDir: data, MediaRoots: []string{data}, FFmpegBin: "ffmpeg", FFprobe: ffprobe})
+			project, err := st.CreateProject("色彩探测和标签")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetAspectRatio(project.ID, "16:9"); err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range paths {
+				src, err := st.CreateSource(project.ID, path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				hash, err := media.ContentHash(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{Status: "ready", Width: 320, Height: 180,
+					Fps: 30, DurationSec: 0.4, ContentHash: hash}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 12, 30); err != nil {
+					t.Fatal(err)
+				}
+			}
+			client := historyTestClient(t, srv)
+			endpoint := fmt.Sprintf("%s/api/projects/%d/export", srv.URL, project.ID)
+			status, body := historyRequest(t, client, http.MethodPost, endpoint, fmt.Sprintf(`{"resolution":"480p","vcodec":%q}`, tc.codec))
+			if status != http.StatusAccepted || !s.WaitBackgroundTimeout(25*time.Second) {
+				t.Fatalf("export returned %d %s", status, body)
+			}
+			row, err := st.GetLastExport(project.ID)
+			if err != nil || row.Status != "done" {
+				t.Fatalf("output did not complete: %+v (%v)", row, err)
+			}
+			out := filepath.Join(data, "export", filepath.Base(row.File))
+			raw, err := exec.CommandContext(t.Context(), "ffprobe", "-v", "error", "-select_streams", "v:0",
+				"-show_entries", "stream=color_range,color_primaries,color_transfer,color_space,codec_tag_string", "-of", "json", out).Output()
+			var metadata struct{ Streams []map[string]string }
+			if err != nil || json.Unmarshal(raw, &metadata) != nil || len(metadata.Streams) != 1 {
+				t.Fatalf("could not read output color tags: %v %s", err, raw)
+			}
+			for tag, expect := range map[string]string{"color_range": "tv", "color_primaries": "bt709", "color_transfer": "bt709", "color_space": "bt709"} {
+				if got := metadata.Streams[0][tag]; got != expect {
+					t.Errorf("%s = %q, want %q", tag, got, expect)
+				}
+			}
+			if tc.codec == "libx265" && metadata.Streams[0]["codec_tag_string"] != "hvc1" {
+				t.Errorf("HEVC output must retain hvc1: %s", raw)
+			}
+			if len(paths) == 2 {
+				delta := meanPhoneChartDifference(s3RGB(t, out, "0.2"), s3RGB(t, out, "0.6"))
+				t.Logf("maximum mean RGB difference=%d", delta)
+				if delta > 4 {
+					t.Errorf("maximum mean RGB difference=%d, want at most 4", delta)
+				}
+			}
+		})
+	}
+}

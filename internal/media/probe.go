@@ -19,6 +19,7 @@ type Meta struct {
 	Rotation    int
 	IsHDR       bool
 	Color       VideoColor
+	colorTags   videoColorTags
 	HasAudio    bool
 	DurationSec float64
 	Bitrate     int   // 总码率(bps)，来自 ffprobe format.bit_rate
@@ -70,6 +71,54 @@ func ProbeMetadata(ctx context.Context, ffprobe, in string) (Meta, error) {
 	return parseProbe(out)
 }
 
+// ProbeRenderMetadata verifies the decoded color tags for export. Browsing
+// and the frame-count probe still use container and packet metadata alone.
+func ProbeRenderMetadata(ctx context.Context, ffprobe, in string) (Meta, error) {
+	meta, err := ProbeMetadata(ctx, ffprobe, in)
+	if err != nil {
+		return meta, err
+	}
+	return probeRenderColor(ctx, ffprobe, in, meta)
+}
+
+func ProbeImportMetadata(ctx context.Context, ffprobe, in string) (Meta, error) {
+	meta, err := Probe(ctx, ffprobe, in)
+	if err != nil || !Supported(meta.Codec) {
+		return meta, err
+	}
+	return probeRenderColor(ctx, ffprobe, in, meta)
+}
+
+func probeRenderColor(ctx context.Context, ffprobe, in string, meta Meta) (Meta, error) {
+	// Limit the sample by packet count, so a long recording never requires
+	// decoding the whole clip. Frame tags can disagree with the container.
+	raw, err := exec.CommandContext(ctx, ffprobe, "-v", "error", "-threads", "2",
+		"-select_streams", "v:0", "-read_intervals", "%+#32", "-show_frames",
+		"-show_entries", "frame=color_transfer,color_primaries,color_space", "-of", "json", in).Output()
+	if err != nil {
+		return Meta{}, fmt.Errorf("probe decoded color: %w", err)
+	}
+	var sample struct{ Frames []videoColorTags }
+	if err := json.Unmarshal(raw, &sample); err != nil {
+		return Meta{}, err
+	}
+	if len(sample.Frames) == 0 {
+		return Meta{}, fmt.Errorf("probe decoded color: no video frames")
+	}
+	var tags videoColorTags
+	for _, frame := range sample.Frames {
+		tags = tags.withDefaults(frame)
+	}
+	meta.setSourceColor(tags.withDefaults(meta.colorTags))
+	return meta, nil
+}
+
+func (m *Meta) setSourceColor(tags videoColorTags) {
+	m.colorTags = tags
+	m.Color = classifyVideoColor(tags.Transfer, tags.Primaries, tags.Matrix)
+	m.IsHDR = m.Color.kind == colorHDR
+}
+
 // ProbeDuration 只读取容器时长，供短视频缩略图选择取帧位置。
 func ProbeDuration(ctx context.Context, ffprobe, in string) (float64, error) {
 	out, err := exec.CommandContext(ctx, ffprobe, "-v", "error",
@@ -84,17 +133,15 @@ func ProbeDuration(ctx context.Context, ffprobe, in string) (float64, error) {
 func parseProbe(b []byte) (Meta, error) {
 	var p struct {
 		Streams []struct {
-			CodecType      string `json:"codec_type"`
-			CodecName      string `json:"codec_name"`
-			Width          int    `json:"width"`
-			Height         int    `json:"height"`
-			AvgFrameRate   string `json:"avg_frame_rate"`
-			NbFrames       string `json:"nb_frames"`
-			NbReadFrames   string `json:"nb_read_frames"`
-			ColorTransfer  string `json:"color_transfer"`
-			ColorPrimaries string `json:"color_primaries"`
-			ColorSpace     string `json:"color_space"`
-			SideData       []struct {
+			CodecType    string `json:"codec_type"`
+			CodecName    string `json:"codec_name"`
+			Width        int    `json:"width"`
+			Height       int    `json:"height"`
+			AvgFrameRate string `json:"avg_frame_rate"`
+			NbFrames     string `json:"nb_frames"`
+			NbReadFrames string `json:"nb_read_frames"`
+			videoColorTags
+			SideData []struct {
 				Rotation int `json:"rotation"`
 			} `json:"side_data_list"`
 		} `json:"streams"`
@@ -124,8 +171,7 @@ func parseProbe(b []byte) (Meta, error) {
 		if m.FrameCount == 0 {
 			m.FrameCount = parseInt64(s.NbReadFrames)
 		}
-		m.Color = classifyVideoColor(s.ColorTransfer, s.ColorPrimaries, s.ColorSpace)
-		m.IsHDR = m.Color.kind == colorHDR
+		m.setSourceColor(s.videoColorTags)
 		// 遍历所有 side_data 条目，找 Rotation != 0 的首个：
 		// 4K HDR+旋转场景可能存在多个 side_data，仅读首个会丢失旋转信息
 		for _, sd := range s.SideData {

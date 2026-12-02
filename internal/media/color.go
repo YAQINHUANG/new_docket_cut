@@ -13,35 +13,69 @@ type videoColorKind uint8
 const (
 	colorUnspecified videoColorKind = iota
 	colorBT709
-	colorWideSDR
+	colorConvertSDR
 	colorHDR
 )
+
+type videoColorTags struct {
+	Transfer  string `json:"color_transfer"`
+	Primaries string `json:"color_primaries"`
+	Matrix    string `json:"color_space"`
+}
+
+func (tags videoColorTags) withDefaults(fallback videoColorTags) videoColorTags {
+	if missingColorTag(tags.Transfer) {
+		tags.Transfer = fallback.Transfer
+	}
+	if missingColorTag(tags.Primaries) {
+		tags.Primaries = fallback.Primaries
+	}
+	if missingColorTag(tags.Matrix) {
+		tags.Matrix = fallback.Matrix
+	}
+	return tags
+}
 
 func classifyVideoColor(transfer, primaries, matrix string) VideoColor {
 	var color VideoColor
 	wideMatrix := matrix == "bt2020nc" || matrix == "bt2020c"
+	matrix601 := matrix == "smpte170m" || matrix == "bt470bg"
 	switch {
 	case transfer == "smpte2084" || transfer == "arib-std-b67":
 		color.kind = colorHDR
 	case wideMatrix || primaries == "bt2020" || primaries == "smpte431" || primaries == "smpte432":
-		color.kind = colorWideSDR
+		color.kind = colorConvertSDR
+	case matrix601 || primaries == "smpte170m" || primaries == "bt470bg" || transfer == "smpte170m" || transfer == "iec61966-2-1":
+		color.kind = colorConvertSDR
 	case matrix == "bt709":
 		color.kind = colorBT709
 	}
-	if color.kind != colorHDR && color.kind != colorWideSDR {
+	if color.kind != colorHDR && color.kind != colorConvertSDR {
 		return color
 	}
-	// zscale requires complete input tags. Infer only missing values from
-	// known phone HDR and wide-gamut conventions before the conversion.
+	// zscale requires complete input tags. Keep explicit metadata and fill
+	// missing tags from the source's known color convention.
 	var tags []string
 	if missingColorTag(primaries) {
-		primaries = "bt2020"
+		switch {
+		case color.kind == colorHDR || wideMatrix:
+			primaries = "bt2020"
+		case matrix601:
+			primaries = matrix
+		case transfer == "smpte170m":
+			primaries = "smpte170m"
+		default:
+			primaries = "bt709"
+		}
 		tags = append(tags, "color_primaries="+primaries)
 	}
 	if missingColorTag(matrix) {
 		matrix = "bt709"
-		if primaries == "bt2020" {
+		switch primaries {
+		case "bt2020":
 			matrix = "bt2020nc"
+		case "smpte170m", "bt470bg":
+			matrix = primaries
 		}
 		tags = append(tags, "colorspace="+matrix)
 	}
@@ -52,6 +86,8 @@ func classifyVideoColor(transfer, primaries, matrix string) VideoColor {
 			transfer = "bt2020-10"
 		case "smpte432":
 			transfer = "iec61966-2-1"
+		case "smpte170m", "bt470bg":
+			transfer = "smpte170m"
 		}
 		tags = append(tags, "color_trc="+transfer)
 	}
@@ -82,7 +118,7 @@ func (color VideoColor) sdrFilters() string {
 	switch color.kind {
 	case colorHDR:
 		return prefix + "zscale=transfer=linear:npl=100,tonemap=tonemap=hable:desat=0," + bt709
-	case colorWideSDR:
+	case colorConvertSDR:
 		return prefix + bt709
 	default:
 		return ""

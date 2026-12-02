@@ -2569,7 +2569,7 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 	// 1. probe (v2.6 P2-1: 使用 ProbeFn 注入模式，与 export handler line 880 一致，便于测试 mock)
 	probeFn := s.d.ProbeFn
 	if probeFn == nil {
-		probeFn = media.Probe
+		probeFn = media.ProbeImportMetadata
 	}
 	meta, err := probeFn(ctx, s.d.FFprobe, path)
 	if err != nil {
@@ -3147,7 +3147,7 @@ func (s *server) probeExportSource(ctx context.Context, src *store.Source, path 
 	}
 	probeFn := s.d.ProbeFn
 	if probeFn == nil {
-		probeFn = media.ProbeMetadata
+		probeFn = media.ProbeRenderMetadata
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -3155,7 +3155,7 @@ func (s *server) probeExportSource(ctx context.Context, src *store.Source, path 
 	if err != nil && probeCtx.Err() == nil {
 		// Retry just the headers. Stored audio remains authoritative, but size
 		// and audio metadata alone cannot describe how to convert the colors.
-		meta, err = media.ProbeMetadata(probeCtx, s.d.FFprobe, path)
+		meta, err = media.ProbeRenderMetadata(probeCtx, s.d.FFprobe, path)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -5217,7 +5217,7 @@ func (s *server) relinkHandler(c *gin.Context) {
 	// 探测新文件元数据
 	probeFn := s.d.ProbeFn
 	if probeFn == nil {
-		probeFn = media.Probe
+		probeFn = media.ProbeImportMetadata
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	defer cancel()
