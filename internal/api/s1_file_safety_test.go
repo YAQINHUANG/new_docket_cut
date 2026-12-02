@@ -615,7 +615,9 @@ func TestS1RecoveryCommittedTargetRequiresCompleteRepair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := st.CreateSource(p.ID, filepath.Join(data, "uploads", "synthetic.mp4"))
+	original := filepath.Join(data, "uploads", "synthetic.mp4")
+	s1Write(t, original, "independent source")
+	source, err := st.CreateSource(p.ID, original)
 	if err != nil {
 		t.Fatal(err)
 	}

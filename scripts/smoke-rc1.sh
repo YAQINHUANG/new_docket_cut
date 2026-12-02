@@ -162,14 +162,22 @@ COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME-peer" ./scripts/compose.sh rm -f app
 wait_app
 started_at=$(docker inspect -f '{{.State.StartedAt}}' "$application")
 
-for variant in empty unrelated missing-startup-column legacy; do
+for variant in empty unrelated missing-startup-column invalid-export-row missing-modern-exports legacy; do
     fixture="$smoke_dir/db-$variant"
     mkdir "$fixture"
     docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
-        --volume "$fixture:/fixture" "$DOCKET_IMAGE" -ec '
+        --volume "$fixture:/fixture" --volume "$smoke_dir/stale-peer-backup.tar:/control.tar:ro" "$DOCKET_IMAGE" -ec '
         touch /fixture/app.db
         if [ "$1" = unrelated ]; then
             sqlite3 /fixture/app.db "CREATE TABLE unrelated (id INTEGER PRIMARY KEY);"
+        elif [ "$1" = invalid-export-row ] || [ "$1" = missing-modern-exports ]; then
+            tar -xOf /control.tar app/data/app.db > /fixture/app.db
+            test "$(sqlite3 /fixture/app.db "SELECT count(*) FROM exports")" -gt 0
+            if [ "$1" = invalid-export-row ]; then
+                sqlite3 /fixture/app.db "UPDATE exports SET created_at=NULL;"
+            else
+                sqlite3 /fixture/app.db "DROP TABLE exports;"
+            fi
         elif [ "$1" = missing-startup-column ] || [ "$1" = legacy ]; then
             sqlite3 /fixture/app.db "
                 CREATE TABLE projects(id INTEGER PRIMARY KEY,name TEXT NOT NULL);
@@ -196,7 +204,7 @@ for variant in empty unrelated missing-startup-column legacy; do
         echo '无效数据库不应生成备份。' >&2
         exit 1
     fi
-    grep -q '没有找到可用的项目数据库' "$fixture-backup.log"
+    grep -q '项目数据库校验失败' "$fixture-backup.log"
     test ! -e "$fixture-backup.tar"
     docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
         --volume "$fixture:/fixture:ro" --volume "$DOCKET_CONFIG_FILE:/fixture-config.yaml:ro" "$DOCKET_IMAGE" -ec '

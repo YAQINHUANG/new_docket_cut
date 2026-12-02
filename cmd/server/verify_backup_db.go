@@ -20,7 +20,7 @@ func backupDatabaseDiagnostic(err error) string {
 	if errors.Is(err, syscall.ENOSPC) || (errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == sqlite3.SQLITE_FULL) {
 		return "备份校验的临时空间不足，请腾出空间后重试。"
 	}
-	return "项目数据库无法通过启动检查。请确认选择了正确的数据目录，且应用可以打开其中的项目。"
+	return "项目数据库校验失败。请确认选择了正确的数据目录，且应用可以打开其中的项目。"
 }
 
 func verifyBackupDatabase(path string) error {
