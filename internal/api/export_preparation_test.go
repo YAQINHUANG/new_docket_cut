@@ -60,6 +60,9 @@ func reversePreparationFixtureForSeconds(t *testing.T, seconds int) (*server, *s
 }
 
 func TestReverseExportForwardPiecesFitCheckedSpace(t *testing.T) {
+	if testing.Short() {
+		t.Skip("15-second reverse under constrained storage runs in the long-media job")
+	}
 	s, st, client, _, url := reversePreparationFixtureForSeconds(t, 15)
 	const available = 175 << 20
 	var peakForward int64

@@ -34,6 +34,10 @@ func TestExportPhoneColorMatchesSDRReference(t *testing.T) {
 		{"BT2020-SDR", "bt2020", "bt2020-10", "bt2020nc", false},
 		{"P3-SDR", "smpte432", "iec61966-2-1", "bt709", false},
 	} {
+		// CI's long-media job runs the full rendered comparison.
+		if testing.Short() && fixture.name != "PQ" {
+			continue
+		}
 		t.Run(fixture.name, func(t *testing.T) {
 			data := canonicalTransferTempDir(t)
 			original := filepath.Join(data, "phone.mp4")
@@ -226,6 +230,9 @@ func TestImportWithOneMissingPhoneColorTag(t *testing.T) {
 		{"BT2020 SDR primaries", "bt2020", "bt2020-10", "bt2020nc", "color_primaries", false},
 		{"P3 SDR transfer", "smpte432", "iec61966-2-1", "bt709", "color_trc", false},
 	} {
+		if testing.Short() && fixture.name != "HLG primaries" {
+			continue
+		}
 		t.Run(fixture.name, func(t *testing.T) {
 			data := canonicalTransferTempDir(t)
 			original, reference := filepath.Join(data, "partial.mp4"), filepath.Join(data, "reference.mp4")
@@ -635,6 +642,9 @@ func TestExportUsesFrameColorAndWritesCompleteRec709(t *testing.T) {
 		{"untagged H264", "", "", "", "libx264", false},
 		{"untagged HEVC", "", "", "", "libx265", false},
 	} {
+		if testing.Short() && tc.name != "linear SDR" {
+			continue
+		}
 		t.Run(tc.name, func(t *testing.T) {
 			data := canonicalTransferTempDir(t)
 			input := filepath.Join(data, "input.mp4")
