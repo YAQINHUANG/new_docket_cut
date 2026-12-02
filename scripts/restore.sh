@@ -66,13 +66,16 @@ if [ "$(id -u)" -eq 1000 ] && [ "$(stat -f -c %t "$stage")" = 6969 ]; then
     if docker run --rm --pull never --network none --read-only -i --user 0 \
         --tmpfs /verify:rw,nosuid,nodev,noexec,mode=0700 --entrypoint /bin/sh "$image" -ec '
             tar -xf - -C /verify --no-same-owner --no-same-permissions
-            /usr/local/bin/docket-verify-backup-db /verify/app.db
+            TMPDIR=/verify /usr/local/bin/docket-verify-backup-db /verify/app.db
         ' < "$verify_dir/database"; then
         verified=1
     fi
     if wait "$verify_writer" && [ -n "$verified" ]; then
         verify_writer=
         chmod 600 "$stage/config.yaml"
+        # Docker must look up the two bind mount targets inside this new
+        # directory. Grant traversal only, leaving both targets private.
+        chmod 0711 "$stage"
     else
         verify_writer=
         echo '项目数据库校验失败，恢复尚未写入指定目录。' >&2
@@ -92,7 +95,7 @@ else
         }
         trap cleanup_failed_restore 0
         /bin/sh -ec "$1" docket-restore /restore
-        if ! /usr/local/bin/docket-verify-backup-db /restore/data/app.db 2>/dev/null; then
+        if ! TMPDIR=/restore /usr/local/bin/docket-verify-backup-db /restore/data/app.db 2>/dev/null; then
             echo "项目数据库校验失败，恢复尚未写入指定目录。" >&2
             exit 1
         fi

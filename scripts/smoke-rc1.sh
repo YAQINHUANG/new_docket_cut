@@ -154,9 +154,15 @@ test "$(docker inspect -f '{{.State.Running}}' "$application")" = false
 test "$(docker inspect -f '{{.State.Running}}' "$application")" = false
 ./scripts/compose.sh start app
 wait_app
+COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME-peer" DOCKET_CONFIG_FILE="$smoke_dir/other-user.yaml" \
+    ./scripts/compose.sh create --no-build app
+./scripts/backup.sh "$smoke_dir/stale-peer-backup.tar"
+tar -xOf "$smoke_dir/stale-peer-backup.tar" app/config.yaml | cmp - "$DOCKET_CONFIG_FILE"
+COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME-peer" ./scripts/compose.sh rm -f app
+wait_app
 started_at=$(docker inspect -f '{{.State.StartedAt}}' "$application")
 
-for variant in empty unrelated; do
+for variant in empty unrelated missing-startup-column legacy; do
     fixture="$smoke_dir/db-$variant"
     mkdir "$fixture"
     docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
@@ -164,11 +170,30 @@ for variant in empty unrelated; do
         touch /fixture/app.db
         if [ "$1" = unrelated ]; then
             sqlite3 /fixture/app.db "CREATE TABLE unrelated (id INTEGER PRIMARY KEY);"
+        elif [ "$1" = missing-startup-column ] || [ "$1" = legacy ]; then
+            sqlite3 /fixture/app.db "
+                CREATE TABLE projects(id INTEGER PRIMARY KEY,name TEXT NOT NULL);
+                CREATE TABLE sources(id INTEGER PRIMARY KEY,project_id INTEGER NOT NULL,path TEXT NOT NULL,
+                    proxy_path TEXT NOT NULL DEFAULT \"\",duration_sec REAL NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT \"pending\");
+                CREATE TABLE clips(id INTEGER PRIMARY KEY,project_id INTEGER NOT NULL,source_id INTEGER NOT NULL,
+                    in_frame INTEGER NOT NULL,out_frame INTEGER NOT NULL,sort_order INTEGER NOT NULL);
+                INSERT INTO projects VALUES(1,CAST(1 AS TEXT));"
+            if [ "$1" = missing-startup-column ]; then
+                sqlite3 /fixture/app.db "
+                    CREATE TABLE exports(id INTEGER PRIMARY KEY,project_id INTEGER,file TEXT,params TEXT,created_at TEXT,status TEXT);
+                    CREATE TABLE storage_transfer_jobs(id TEXT PRIMARY KEY,payload TEXT NOT NULL);"
+            fi
         fi
         chown -R app:app /fixture
     ' smoke "$variant"
+    if [ "$variant" = legacy ]; then
+        DOCKET_DATA_DIR="$fixture" ./scripts/backup.sh "$fixture-backup.tar"
+        ./scripts/restore.sh "$fixture-backup.tar" "$fixture-restored"
+        cmp "$fixture/app.db" "$fixture-restored/data/app.db"
+        continue
+    fi
     if DOCKET_DATA_DIR="$fixture" ./scripts/backup.sh "$fixture-backup.tar" > "$fixture-backup.log" 2>&1; then
-        echo '空数据库或无关数据库不应生成备份。' >&2
+        echo '无效数据库不应生成备份。' >&2
         exit 1
     fi
     grep -q '没有找到可用的项目数据库' "$fixture-backup.log"
@@ -181,13 +206,13 @@ for variant in empty unrelated; do
         tar -cf - -C /tmp/sample app/config.yaml app/data
     ' > "$fixture-restore.tar"
     if ./scripts/restore.sh "$fixture-restore.tar" "$fixture-restored" > "$fixture-restore.log" 2>&1; then
-        echo '空数据库或无关数据库不应还原成新安装。' >&2
+        echo '无效数据库不应还原成新安装。' >&2
         exit 1
     fi
     grep -q '项目数据库校验失败' "$fixture-restore.log"
     test ! -e "$fixture-restored"
 done
-echo '备份拒绝另一份配置，备份和恢复均拒绝空数据库及无关数据库。'
+echo '备份拒绝错配配置，备份和恢复均拒绝无效数据库并保留可迁移旧库。'
 
 if COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME-peer" \
     ./scripts/backup.sh "$smoke_dir/other-project.tar" > "$smoke_dir/other-project.log" 2>&1; then

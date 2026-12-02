@@ -36,12 +36,16 @@ if [ "$1" = /app/server ]; then
         chown -h app:app "$lock"
     fi
     config=${CONFIG:-/app/config.yaml}
-    if [ ! -f "$config" ]; then
-        echo '找不到配置文件，请按安装说明创建 config.yaml。' >&2
-        exit 1
-    fi
     install -d -m 0750 -o root -g app /run/docket-cut
-    install -m 0400 -o app -g app "$config" /run/docket-cut/config.yaml
+    runtime_config=/run/docket-cut/config.yaml
+    if ! { [ -f "$config" ] && install -m 0400 -o app -g app "$config" "$runtime_config" 2>/dev/null; }; then
+        if ! (umask 077; as_app /bin/sh -ec '[ -f "$1" ] && exec cat -- "$1"' docket-config "$config" > "$runtime_config"); then
+            echo '无法读取配置文件，请按安装说明核对 config.yaml 的位置和权限。' >&2
+            exit 1
+        fi
+        chown app:app "$runtime_config"
+        chmod 0400 "$runtime_config"
+    fi
     # Each start has its own health marker, even if another app serves the
     # same URL from a shared network.
     DOCKET_HEALTH_INSTANCE=$(od -An -v -tx1 -N16 /dev/urandom | tr -d ' \n')
@@ -49,7 +53,7 @@ if [ "$1" = /app/server ]; then
     (umask 027; printf '%s\n' "$DOCKET_HEALTH_INSTANCE" > /run/docket-cut/health-instance)
     chgrp app /run/docket-cut/health-instance
     export DOCKET_HEALTH_INSTANCE
-    export CONFIG=/run/docket-cut/config.yaml
+    export CONFIG=$runtime_config
     exec setpriv --reuid=app --regid=app --init-groups --no-new-privs -- /bin/sh -ec '
         lock=/app/data/.docket-write.lock
         if [ -L "$lock" ]; then

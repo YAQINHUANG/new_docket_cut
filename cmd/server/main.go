@@ -21,6 +21,15 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "verify-backup-db" {
+		if len(os.Args) != 3 {
+			log.Fatal("缺少要校验的项目数据库")
+		}
+		if err := verifyBackupDatabase(os.Args[2]); err != nil {
+			log.Fatal("项目数据库无法通过启动检查")
+		}
+		return
+	}
 	cfgPath := os.Getenv("CONFIG")
 	if cfgPath == "" {
 		cfgPath = "config.yaml"

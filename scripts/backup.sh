@@ -17,6 +17,7 @@ umask 077
 control=$(mktemp -d)
 temporary=
 running=
+restore_service=
 locker=
 connected=
 lock_container=ndc-backup-$(basename "$control")
@@ -43,7 +44,7 @@ cleanup() {
     trap '' HUP INT TERM
     trap - 0
     if [ -n "$temporary" ]; then rm -f -- "$temporary"; fi
-    if [ -n "$running" ]; then
+    if [ -n "$restore_service" ]; then
         if ! backup_lock_held || ! "$compose" start app || ! wait_for_app_health; then
             echo '应用需要手动恢复。请等同一数据目录的备份全部结束，再到飞牛 Docker 启动原应用。' >&2
             result=1
@@ -148,6 +149,10 @@ if [ -z "$config_source" ]; then
 fi
 project=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$lock_container")
 installed_containers=$(docker ps -aq --filter label=com.docker.compose.service=app)
+stopped_current=
+stopped_current_matches=
+stopped_other=
+stopped_other_matches=
 for container in $installed_containers; do
     oneoff=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.oneoff"}}' "$container")
     [ "$oneoff" != True ] || continue
@@ -160,16 +165,33 @@ for container in $installed_containers; do
             exit 1
         fi
         installed_config=$(config_mount "$container")
-        if [ "$installed_config" != "$config_source" ] && ! [ "$installed_config" -ef "$config_source" ]; then
-            echo '备份配置与原应用不同。请使用原应用的配置文件路径。' >&2
-            exit 1
+        matching_config=
+        if [ "$installed_config" = "$config_source" ] || [ "$installed_config" -ef "$config_source" ]; then
+            matching_config=1
         fi
-        if [ "$active" = true ]; then running=$container; fi
+        if [ "$active" = true ]; then
+            if [ -z "$matching_config" ]; then
+                echo '备份配置与原应用不同。请使用原应用的配置文件路径。' >&2
+                exit 1
+            fi
+            running=$container
+        elif [ "$other_project" = "$project" ]; then
+            stopped_current=1
+            if [ -n "$matching_config" ]; then stopped_current_matches=1; fi
+        else
+            stopped_other=1
+            if [ -n "$matching_config" ]; then stopped_other_matches=1; fi
+        fi
     fi
 done
 check_backup_lock
 if [ -n "$running" ]; then
+    restore_service=1
     "$compose" stop app
+elif { [ -n "$stopped_current" ] && [ -z "$stopped_current_matches" ]; } ||
+     { [ -z "$stopped_current" ] && [ -n "$stopped_other" ] && [ -z "$stopped_other_matches" ]; }; then
+    echo '备份配置与原应用不同。请使用原应用的配置文件路径。' >&2
+    exit 1
 fi
 
 # 应用已停止。数据库、事务日志和关联文件都在同一停止点打包。
@@ -184,7 +206,12 @@ fi
     staged=$(mktemp -d)
     trap '"'"'rm -f -- "$staged/app/config.yaml"; rmdir -- "$staged/app" "$staged" 2>/dev/null || true'"'"' 0
     install -d -m 0700 -o app -g app "$staged" "$staged/app"
-    install -m 0400 -o app -g app /app/config.yaml "$staged/app/config.yaml"
+    if ! install -m 0400 -o app -g app /app/config.yaml "$staged/app/config.yaml" 2>/dev/null; then
+        # NFS root_squash can make the mounted file readable only to app.
+        /usr/local/bin/docket-entrypoint /bin/cat /app/config.yaml > "$staged/app/config.yaml"
+        chown app:app "$staged/app/config.yaml"
+        chmod 0400 "$staged/app/config.yaml"
+    fi
     /usr/local/bin/docket-entrypoint /bin/sh -ec "$1" docket-backup "$staged"
 ' docket-backup '
     lock=/app/data/.docket-write.lock
