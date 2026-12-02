@@ -213,6 +213,9 @@ func TestCacheCleanupKeepsAnOfflineOriginalEditedAfterImport(t *testing.T) {
 	if _, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 30, 30); err != nil {
 		t.Fatal(err)
 	}
+	if err := input.close(); err != nil {
+		t.Fatal(err)
+	}
 	s1Write(t, path, "edited audio bytes preserved in the same file")
 	disconnect()
 	info, err := os.Stat(path)
