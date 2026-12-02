@@ -338,14 +338,21 @@ func TestColorProbeAcceptsLosslessContainerTrims(t *testing.T) {
 }
 
 func TestExportUsesHDRColorAfterTrimmingSDRIntro(t *testing.T) {
+	for _, format := range []string{"yuv420p10le", "yuv420p"} {
+		t.Run(format, func(t *testing.T) { testExportColorAndAudioAcrossChange(t, format) })
+	}
+}
+
+func testExportColorAndAudioAcrossChange(t *testing.T, sdrFormat string) {
+	t.Helper()
 	data := canonicalTransferTempDir(t)
 	sdr, hdr := filepath.Join(data, "intro.hevc"), filepath.Join(data, "part.hevc")
-	for _, tc := range []struct{ path, primaries, transfer, matrix string }{
-		{sdr, "bt709", "bt709", "bt709"}, {hdr, "bt2020", "smpte2084", "bt2020nc"},
+	for _, tc := range []struct{ path, primaries, transfer, matrix, format string }{
+		{sdr, "bt709", "bt709", "bt709", sdrFormat}, {hdr, "bt2020", "smpte2084", "bt2020nc", "yuv420p10le"},
 	} {
 		s3FFmpeg(t, "-f", "lavfi", "-i", "smptehdbars=s=320x180:r=30:d=1", "-vf",
 			"zscale=primariesin=bt709:transferin=bt709:matrixin=bt709:primaries="+tc.primaries+
-				":transfer="+tc.transfer+":matrix="+tc.matrix+":npl=100,format=yuv420p10le",
+				":transfer="+tc.transfer+":matrix="+tc.matrix+":npl=100,format="+tc.format,
 			"-c:v", "libx265", "-bf", "0", "-g", "30", "-threads:v", "1", "-x265-params", "pools=1:frame-threads=1:log-level=error:repeat-headers=1",
 			"-color_primaries", tc.primaries, "-color_trc", tc.transfer, "-colorspace", tc.matrix, tc.path)
 	}
