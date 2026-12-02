@@ -147,7 +147,7 @@ if [ -z "$config_source" ]; then
     exit 1
 fi
 project=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$lock_container")
-installed_containers=$(docker ps -aq --filter label=com.docker.compose.service=app)
+installed_containers=$(docker ps -aq --no-trunc --filter label=com.docker.compose.service=app)
 stopped_current=
 stopped_current_matches=
 stopped_other=

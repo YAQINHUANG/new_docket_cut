@@ -300,6 +300,8 @@ SH
             [ ! -f "$gate/$1" ] || return 0
             sleep 0.1
         done
+        printf '未到达备份检查点 %s。\n' "$1" >&2
+        cat "$gate/first.log" >&2
         return 1
     }
     assert_competing_backup_rejected() (
