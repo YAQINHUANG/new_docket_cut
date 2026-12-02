@@ -11,6 +11,7 @@ type DataDirectoryStatus struct {
 	Publication       bool `json:"publication"`
 	UploadPublication bool `json:"upload_publication"`
 	ExportPublication bool `json:"export_publication"`
+	KeyframeExport    bool `json:"keyframe_export"`
 	Xattrs            bool `json:"xattrs"`
 }
 
@@ -46,30 +47,31 @@ func CheckDataDirectory(path string) DataDirectoryStatus {
 	// Upgrades can already have shared directories with different permissions
 	// and mount capabilities from the fresh private startup probe.
 	status.UploadPublication = checkInstalledPublications(root, "uploads", "import-tasks", "proxy", "strip", "waveform")
-	status.ExportPublication = checkInstalledPublications(root, "export", "export-staging", "sendcmd")
+	status.ExportPublication = checkInstalledPublications(root, "export", "export-staging")
+	status.KeyframeExport = status.ExportPublication && checkInstalledDirectory(root, "sendcmd").Writable
 	status.Publication = status.UploadPublication && status.ExportPublication
 	return status
 }
 
 func checkInstalledPublications(root *os.Root, dirs ...string) bool {
 	for _, dir := range dirs {
-		if !checkInstalledPublication(root, dir) {
+		if !checkInstalledDirectory(root, dir).Publication {
 			return false
 		}
 	}
 	return true
 }
 
-func checkInstalledPublication(root *os.Root, subdir string) bool {
+func checkInstalledDirectory(root *os.Root, subdir string) DataDirectoryStatus {
 	if _, err := root.Lstat(subdir); os.IsNotExist(err) {
-		return true // New directories inherit the tested data volume.
+		return DataDirectoryStatus{Writable: true, Publication: true} // Inherits the tested data volume.
 	}
 	existing, err := openTransferComponent(root, subdir, false)
 	if err != nil {
-		return false
+		return DataDirectoryStatus{}
 	}
 	defer existing.Close()
-	return probeDataPublication(existing).Publication
+	return probeDataPublication(existing)
 }
 
 func probeDataPublication(root *os.Root) DataDirectoryStatus {

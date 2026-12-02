@@ -68,6 +68,17 @@ describe("SettingsPanel (切片51)", () => {
     expect(await screen.findByText(message)).toBeVisible();
   });
 
+  it("命令目录只读时只提示带关键帧的成片不可用", async () => {
+    vi.mocked(health).mockResolvedValueOnce({ ok: true, data_directory: {
+      writable: true, publication: true, upload_publication: true, export_publication: true, keyframe_export: false, xattrs: true,
+    } });
+    render(<SettingsPanel />);
+    expect(await screen.findByText("可用")).toBeVisible();
+    expect(screen.getByText("带关键帧的成片")).toBeVisible();
+    expect(screen.getByText("暂不可用，请核对数据目录")).toBeVisible();
+    expect(screen.queryByText("保存成片不可用，请核对数据目录")).toBeNull();
+  });
+
   it("保存按钮调用 setApiBase + localStorage.setItem", () => {
     const mockSetApiBase = vi.mocked(setApiBase);
     const setItemSpy = vi.spyOn(Storage.prototype, "setItem");

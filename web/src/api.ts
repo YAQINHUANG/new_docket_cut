@@ -1091,6 +1091,7 @@ export type HealthStatus = {
     publication?: boolean;
     upload_publication?: boolean;
     export_publication?: boolean;
+    keyframe_export?: boolean;
     xattrs: boolean;
   };
 };

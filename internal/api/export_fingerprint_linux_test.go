@@ -152,7 +152,6 @@ func TestDataDirectoryDetectsReadOnlyWorkDirectories(t *testing.T) {
 		{"strip", true},
 		{"waveform", true},
 		{"export-staging", false},
-		{"sendcmd", false},
 	} {
 		t.Run(tc.dir, func(t *testing.T) {
 			data := canonicalTransferTempDir(t)
@@ -166,6 +165,27 @@ func TestDataDirectoryDetectsReadOnlyWorkDirectories(t *testing.T) {
 				t.Errorf("read-only %s reported incorrect availability: %+v", tc.dir, status)
 			}
 		})
+	}
+}
+
+func TestReadOnlyKeyframeDirectoryDoesNotBlockOrdinaryExport(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("requires a non-root app account to enforce permissions")
+	}
+	data := t.TempDir()
+	commands := filepath.Join(data, "sendcmd")
+	if err := os.Mkdir(commands, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(commands, 0o700) })
+	if status := CheckDataDirectory(data); !status.Publication || !status.UploadPublication || !status.ExportPublication || status.KeyframeExport {
+		t.Errorf("ordinary export must remain available when only sendcmd is read-only: %+v", status)
+	}
+	if err := os.Chmod(commands, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if status := CheckDataDirectory(data); !status.ExportPublication || !status.KeyframeExport {
+		t.Errorf("a writable command directory must allow keyframe export: %+v", status)
 	}
 }
 
