@@ -379,7 +379,8 @@ func exportCompletionMatchesOutput(root *os.Root, name string, receipt exportCom
 	if content != "" {
 		hash, err := media.ContentHashFile(output)
 		current, statErr := output.Stat()
-		return err == nil && statErr == nil && hash == content && sameUnchangedExportFile(info, current), errors.Join(err, statErr)
+		ok := err == nil && statErr == nil && hash == content && sameUnchangedExportFile(info, current)
+		return ok && matchesQuickFingerprint(output, info, quick), errors.Join(err, statErr)
 	}
 	return matchesQuickFingerprint(output, info, quick), nil
 }
