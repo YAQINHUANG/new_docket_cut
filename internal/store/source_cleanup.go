@@ -177,6 +177,44 @@ type sourcePathLocation struct {
 
 type sourcePathStats map[string]os.FileInfo
 
+type sourceIdentityCache map[string]string
+
+func (cache sourceIdentityCache) identify(path string, stats sourcePathStats) string {
+	if identity, ok := cache[path]; ok {
+		return identity
+	}
+	var identity string
+	if path != "" {
+		if info := stats.stat(path); info != nil {
+			identity = sourceEntryIdentity(path, info)
+		}
+	}
+	cache[path] = identity
+	return identity
+}
+
+func originalFileLocation(path string) string {
+	path = sourcePathKey(path)
+	stats := make(sourcePathStats)
+	info := stats.stat(path)
+	if info == nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	cache := make(sourceIdentityCache)
+	file := cache.identify(path, stats)
+	if file == "" {
+		return ""
+	}
+	return file + "|" + cache.identify(filepath.Dir(path), stats) + "|" + filepath.Base(path)
+}
+
+func identityVolume(identity string) string {
+	if i := strings.LastIndexByte(identity, '/'); i >= 0 {
+		return identity[:i]
+	}
+	return ""
+}
+
 func (stats sourcePathStats) stat(path string) os.FileInfo {
 	if info, ok := stats[path]; ok {
 		return info

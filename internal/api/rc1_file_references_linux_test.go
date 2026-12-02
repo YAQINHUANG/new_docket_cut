@@ -128,17 +128,30 @@ func TestExportDeletionAndHistoryRecheckFileReferences(t *testing.T) {
 // visible file. The target stays on the same filesystem and has one name.
 func disconnectMediaAlias(t *testing.T, path string) string {
 	t.Helper()
+	alias, disconnect := attachMediaAlias(t, path)
+	disconnect()
+	return alias
+}
+
+func attachMediaAlias(t *testing.T, path string) (string, func()) {
+	t.Helper()
 	mountPoint := t.TempDir()
 	if err := unix.Mount(filepath.Dir(path), mountPoint, "", unix.MS_BIND, ""); err == nil {
 		alias := filepath.Join(mountPoint, filepath.Base(path))
-		wasVisible := store.SourcePathsOverlap(alias, path)
-		if err := unix.Unmount(mountPoint, 0); err != nil {
-			t.Fatal(err)
-		}
-		if !wasVisible {
+		if !store.SourcePathsOverlap(alias, path) {
 			t.Fatal("original was not accessible during the bind mount")
 		}
-		return alias
+		mounted := true
+		unmount := func() {
+			if mounted {
+				if err := unix.Unmount(mountPoint, 0); err != nil {
+					t.Error(err)
+				}
+				mounted = false
+			}
+		}
+		t.Cleanup(unmount)
+		return alias, unmount
 	} else if err != unix.EPERM {
 		t.Fatal(err)
 	}
@@ -150,13 +163,138 @@ func disconnectMediaAlias(t *testing.T, path string) string {
 	if !store.SourcePathsOverlap(alias, path) {
 		t.Fatal("original must resolve through the connected alias")
 	}
-	if err := os.Rename(dir, dir+".disconnected"); err != nil {
+	return alias, func() {
+		if err := os.Remove(dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestCacheCleanupKeepsAnOfflineOriginalEditedAfterImport(t *testing.T) {
+	s, st, data, _, _ := s1Fixture(t)
+	if physicalCleanupCount(t, data, 1) == 0 {
+		t.Skip("requires confirmed file removal")
+	}
+	path := filepath.Join(data, "proxy", "777.mp4")
+	s1Write(t, path, "original cache bytes")
+	alias, disconnect := attachMediaAlias(t, path)
+	project, err := st.CreateProject("使用代理作为原片")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(dir, 0o700); err != nil {
+	src, err := st.CreateSource(project.ID, alias)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return alias
+	content, err := media.ContentHash(alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := os.Stat(alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{ContentHash: content, FileSize: current.Size(), Status: "ready", DurationSec: 1, FrameCount: 30, Fps: 30}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 30, 30); err != nil {
+		t.Fatal(err)
+	}
+	s1Write(t, path, "edited audio bytes preserved in the same file")
+	disconnect()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if disposition, err := s.removeCleanupFile(diskstat.CategoryProxy, path, info); disposition != cleanup.Protected || err != nil {
+		t.Errorf("cache cleanup must preserve a revised offline original: %v (%v)", disposition, err)
+	}
+	checkFixtureBytes(t, path, "edited audio bytes preserved in the same file")
+}
+
+func TestExportDeletionKeepsOriginalWhenAnotherVolumeLooksIdentical(t *testing.T) {
+	for _, variant := range []string{"full", "quick", "no digest"} {
+		t.Run(variant, func(t *testing.T) {
+			_, st, data, _, request := s1Fixture(t)
+			if physicalCleanupCount(t, data, 1) == 0 {
+				t.Skip("requires confirmed file removal")
+			}
+			author, err := st.CreateProject("成片")
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := st.CreateProject("成片用作原片")
+			if err != nil {
+				t.Fatal(err)
+			}
+			const file = "/files/export/registered.mp4"
+			path := filepath.Join(data, "export", "registered.mp4")
+			base := strings.Repeat("a", 1228800)
+			s1Write(t, path, base)
+			row, err := st.CreateExport(author.ID, file, "{}", "done")
+			if err != nil {
+				t.Fatal(err)
+			}
+			markExportFixtureVerified(t, st, data, row)
+			alias, detach := attachMediaAlias(t, path)
+			var sourceID int64
+			meta := store.SourceMeta{FileSize: int64(len(base)), Status: "ready", Fps: 30, FrameCount: 30, DurationSec: 1}
+			if variant == "full" {
+				src, err := st.CreateSource(p.ID, alias)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sourceID = src.ID
+				meta.ContentHash, err = media.ContentHash(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				// Populate a row as the old database did, without recording a location.
+				res, err := st.Exec("INSERT INTO sources(project_id,path,status) VALUES(?,?,'pending')", p.ID, alias)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sourceID, err = res.LastInsertId()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if variant == "quick" {
+					meta.QuickHash, err = media.QuickHash(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if err := st.UpdateSourceMeta(sourceID, meta); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.AppendClipWithFPS(p.ID, sourceID, 0, 30, 30); err != nil {
+				t.Fatal(err)
+			}
+			detach()
+			backup := base
+			if variant != "full" {
+				backup = base[:len(base)/2] + "b" + base[len(base)/2+1:]
+			}
+			s1Write(t, alias, backup)
+			if same, err := media.QuickHash(alias); err != nil {
+				t.Fatal(err)
+			} else if orig, err := media.QuickHash(path); err != nil || orig != same {
+				t.Fatalf("replacement must have the same sampled bytes: %v", err)
+			}
+			type deletionReply struct{ Results []store.ExportDeletion }
+			got := requireCleanupJSON[deletionReply](t, request, fmt.Sprintf("DELETE /api/exports/%d", row.ID), fmt.Sprintf(`{"confirm":true,"file":%q}`, file))
+			if len(got.Results) != 1 || got.Results[0].Reason != "references_unavailable" {
+				t.Errorf("a different file at the alias cannot clear the original reference: %+v", got)
+			}
+			checkFixtureBytes(t, path, base)
+			checkFixtureBytes(t, alias, backup)
+		})
+	}
 }
 
 func TestArchiveKeepsOfflineOriginalAcrossTransferAndRollback(t *testing.T) {
@@ -443,13 +581,15 @@ func TestCacheCleanupCanExcludeAnUnrelatedOfflineOriginal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src, err := st.CreateSource(p.ID, disconnectMediaAlias(t, original))
+	alias, detach := attachMediaAlias(t, original)
+	src, err := st.CreateSource(p.ID, alias)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{ContentHash: digest, FileSize: info.Size(), Status: "ready", Fps: 30, FrameCount: 30}); err != nil {
 		t.Fatal(err)
 	}
+	detach()
 	if result, err := s.removeCleanupFile(diskstat.CategoryProxy, target, info); result != cleanup.Removed || err != nil {
 		t.Fatalf("a different full fingerprint should permit clearing this cache: %v (%v)", result, err)
 	}

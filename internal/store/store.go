@@ -72,21 +72,22 @@ type Source struct {
 	DurationSec float64 `json:"duration_sec"`
 	Status      string  `json:"status"`
 	// New fields for slice 2:
-	QuickHash     string  `json:"quick_hash"`
-	ContentHash   string  `json:"content_hash,omitempty"`
-	Codec         string  `json:"codec"`
-	Width         int     `json:"width"`
-	Height        int     `json:"height"`
-	Fps           float64 `json:"fps"`
-	Rotation      int     `json:"rotation"`
-	IsHDR         bool    `json:"is_hdr"`
-	Proxy480      string  `json:"proxy480"`
-	StripDir      string  `json:"strip_dir"`
-	Bitrate       int     `json:"bitrate"`     // 总码率(bps)
-	FrameCount    int64   `json:"frame_count"` // 视频帧数
-	FileSize      int64   `json:"file_size"`   // 源文件大小（字节）
-	FileModTimeNS int64   `json:"-"`
-	WaveformPath  string  `json:"waveform_path"` // 音频波形 JSON 路径 (L-19)
+	QuickHash        string  `json:"quick_hash"`
+	ContentHash      string  `json:"content_hash,omitempty"`
+	Codec            string  `json:"codec"`
+	Width            int     `json:"width"`
+	Height           int     `json:"height"`
+	Fps              float64 `json:"fps"`
+	Rotation         int     `json:"rotation"`
+	IsHDR            bool    `json:"is_hdr"`
+	Proxy480         string  `json:"proxy480"`
+	StripDir         string  `json:"strip_dir"`
+	Bitrate          int     `json:"bitrate"`     // 总码率(bps)
+	FrameCount       int64   `json:"frame_count"` // 视频帧数
+	FileSize         int64   `json:"file_size"`   // 源文件大小（字节）
+	FileModTimeNS    int64   `json:"-"`
+	OriginalLocation string  `json:"-"`
+	WaveformPath     string  `json:"waveform_path"` // 音频波形 JSON 路径 (L-19)
 }
 
 type SourceMeta struct {
@@ -317,6 +318,7 @@ func OpenWithProjectFPS(path string, defaultFPS int) (*Store, error) {
 		{"frame_count", "INTEGER NOT NULL DEFAULT 0"},
 		{"file_size", "INTEGER NOT NULL DEFAULT 0"},
 		{"file_mtime_ns", "INTEGER NOT NULL DEFAULT 0"},
+		{"original_location", "TEXT NOT NULL DEFAULT ''"},
 		{"waveform_path", "TEXT NOT NULL DEFAULT ''"},
 		{"has_audio", "INTEGER CHECK(has_audio IN (0,1))"},
 	}); err != nil {
@@ -1031,13 +1033,14 @@ func (s *Store) DiscardUnpublishedUpload(id, projectID int64, path string) error
 func (s *Store) createSource(projectID int64, path, quickHash, contentHash, displayName, uploadKey string, requireProject bool) (*Source, error) {
 	pathLease := s.AcquireSourcePathRead([]string{path})
 	defer pathLease.Release()
+	location := originalFileLocation(path)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	query := "INSERT INTO sources(project_id,path,quick_hash,content_hash,display_name,upload_key,status) VALUES(?,?,?,?,?,?,'pending')"
-	args := []any{projectID, path, quickHash, contentHash, displayName, uploadKey}
+	query := "INSERT INTO sources(project_id,path,quick_hash,content_hash,display_name,upload_key,original_location,status) VALUES(?,?,?,?,?,?,?,'pending')"
+	args := []any{projectID, path, quickHash, contentHash, displayName, uploadKey, location}
 	if requireProject {
-		query = `INSERT INTO sources(project_id,path,quick_hash,content_hash,display_name,upload_key,status)
-			SELECT ?, ?, ?, ?, ?, ?, 'pending'
+		query = `INSERT INTO sources(project_id,path,quick_hash,content_hash,display_name,upload_key,original_location,status)
+			SELECT ?, ?, ?, ?, ?, ?, ?, 'pending'
 			WHERE EXISTS (SELECT 1 FROM projects WHERE id=?)`
 		args = append(args, projectID)
 	}
@@ -1051,7 +1054,7 @@ func (s *Store) createSource(projectID int64, path, quickHash, contentHash, disp
 		return nil, ErrProjectNotFound
 	}
 	id, _ := r.LastInsertId()
-	return &Source{ID: id, ProjectID: projectID, Path: path, DisplayName: displayName, UploadKey: uploadKey, QuickHash: quickHash, ContentHash: contentHash, Status: "pending"}, nil
+	return &Source{ID: id, ProjectID: projectID, Path: path, DisplayName: displayName, UploadKey: uploadKey, QuickHash: quickHash, ContentHash: contentHash, Status: "pending", OriginalLocation: location}, nil
 }
 
 func (s *Store) UpdateSourceProxy(id int64, proxyPath string, durationSec float64, status string) error {
@@ -1176,13 +1179,13 @@ func (s *Store) UpdateSourceProxyIfCurrent(id int64, expectedPath, expectedConte
 	return n == 1, err
 }
 
-const sourceSelectFields = "id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,file_mtime_ns,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name,upload_key"
+const sourceSelectFields = "id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,file_mtime_ns,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name,upload_key,original_location"
 
 func scanSource(row interface{ Scan(...any) error }) (Source, error) {
 	var src Source
 	err := row.Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
 		&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.FileModTimeNS,
-		&src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath, &src.HasAudio, &src.DisplayName, &src.UploadKey)
+		&src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath, &src.HasAudio, &src.DisplayName, &src.UploadKey, &src.OriginalLocation)
 	return src, err
 }
 
@@ -1210,9 +1213,9 @@ type sourceExecutor interface {
 }
 
 func insertDuplicatedSource(exec sourceExecutor, src Source, targetProjectID int64) (int64, error) {
-	r, err := exec.Exec(`INSERT INTO sources(project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,file_mtime_ns,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	r, err := exec.Exec(`INSERT INTO sources(project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,file_mtime_ns,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name,original_location) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		targetProjectID, src.Path, src.ProxyPath, src.DurationSec, src.Status,
-		src.QuickHash, src.ContentHash, src.Codec, src.Width, src.Height, src.Fps, src.Rotation, src.IsHDR, src.FrameCount, src.FileSize, src.FileModTimeNS, src.Proxy480, src.StripDir, src.Bitrate, src.WaveformPath, src.HasAudio, src.DisplayName)
+		src.QuickHash, src.ContentHash, src.Codec, src.Width, src.Height, src.Fps, src.Rotation, src.IsHDR, src.FrameCount, src.FileSize, src.FileModTimeNS, src.Proxy480, src.StripDir, src.Bitrate, src.WaveformPath, src.HasAudio, src.DisplayName, src.OriginalLocation)
 	if err != nil {
 		return 0, fmt.Errorf("insert duplicated source: %w", err)
 	}
@@ -1555,6 +1558,7 @@ func (s *Store) CheckSourcePathReferencesExcept(paths []SourceCleanupPath, excep
 
 func (s *Store) countSourcesByPaths(paths []SourceCleanupPath, exceptID int64, checkOriginals bool) (int, error) {
 	stats := make(sourcePathStats)
+	identities := make(sourceIdentityCache)
 	targets := make([]sourceReferenceTarget, 0, len(paths))
 	for _, path := range paths {
 		if key := sourcePathKey(path.Path); key != "" {
@@ -1580,7 +1584,8 @@ nextSource:
 		if src.ID == exceptID {
 			// Explicit orphan cleanup excludes its own reference, but must
 			// still reject a different file presented at that recorded path.
-			if checkOriginals && stats.stat(sourcePathKey(src.Path)) != nil && !sourceOriginalAvailable(src, stats) {
+			if checkOriginals && stats.stat(sourcePathKey(src.Path)) != nil &&
+				(!sourceOriginalAvailable(src, stats) || originalLocationChanged(src, stats, identities)) {
 				unavailable = true
 			}
 			continue
@@ -1597,7 +1602,7 @@ nextSource:
 				}
 			}
 		}
-		if checkOriginals && !unavailable && src.Path != "" && originalMayNeedTarget(src, stats, targets) {
+		if checkOriginals && !unavailable && src.Path != "" && originalMayNeedTarget(src, stats, identities, targets) {
 			// A failed upload can leave a placeholder without an original.
 			// A previously indexed source or any timeline reference still
 			// needs protection while its mount is unavailable.
@@ -1648,32 +1653,62 @@ func (t *sourceReferenceTarget) fingerprint(quick bool) (string, error) {
 	return result.value, result.err
 }
 
-// Compare the deletion candidate first. Ordinary history scans and cleanup
-// must not reread every original just to establish that it is unrelated.
-func originalMayNeedTarget(src Source, stats sourcePathStats, targets []sourceReferenceTarget) bool {
-	want, quick := storedSourceFingerprint(src)
-	if want == "" {
-		return !sourceOriginalAvailable(src, stats)
+func originalLocationChanged(src Source, stats sourcePathStats, identities sourceIdentityCache) bool {
+	file, _, _ := strings.Cut(src.OriginalLocation, "|")
+	return file != "" && identities.identify(sourcePathKey(src.Path), stats) != file
+}
+
+func originalMayNeedTarget(src Source, stats sourcePathStats, identities sourceIdentityCache, targets []sourceReferenceTarget) bool {
+	path := sourcePathKey(src.Path)
+	info := stats.stat(path)
+	if original, registeredPath, _ := strings.Cut(src.OriginalLocation, "|"); original != "" {
+		if identities.identify(path, stats) == original {
+			// Physical overlap was already checked. The registered file is still mounted.
+			return false
+		}
+		parent, name, _ := strings.Cut(registeredPath, "|")
+		volume := identityVolume(original)
+		for _, target := range targets {
+			identity := identities.identify(target.key, stats)
+			if identity == "" || !target.info.Mode().IsRegular() || identity == original ||
+				identityVolume(identity) != volume ||
+				(parent != "" && name == filepath.Base(target.key) &&
+					identities.identify(filepath.Dir(target.key), stats) == parent) {
+				return true
+			}
+		}
+		return false
 	}
-	regular := false
+
+	// Old rows have no filesystem identity. Contents alone cannot prove that
+	// a second file on a different mount is the registered original.
+	if info == nil || !info.Mode().IsRegular() {
+		return true
+	}
+	want, quick := storedSourceFingerprint(src)
+	size := src.FileSize
+	if size == 0 {
+		size = info.Size()
+	}
 	for i := range targets {
 		target := &targets[i]
-		if target.info == nil || !target.info.Mode().IsRegular() {
+		if target.info == nil || !target.info.Mode().IsRegular() || size != target.info.Size() {
 			continue
 		}
-		regular = true
-		if src.FileSize > 0 && src.FileSize != target.info.Size() {
-			continue
+		if want == "" {
+			var err error
+			want, err = readSourceFingerprint(path, info, true)
+			if err != nil {
+				return true
+			}
+			quick = true
 		}
 		got, err := target.fingerprint(quick)
-		if err != nil {
+		if err != nil || got == want {
 			return true
 		}
-		if got == want {
-			return !sourceOriginalAvailable(src, stats)
-		}
 	}
-	return !regular && !sourceOriginalAvailable(src, stats)
+	return !sourceOriginalAvailable(src, stats)
 }
 
 func storedSourceFingerprint(src Source) (digest string, quick bool) {
@@ -1764,8 +1799,8 @@ func (s *Store) RelinkSource(id int64, newPath string, m SourceMeta) error {
 	if status == "" {
 		status = "ready"
 	}
-	r, err := s.db.Exec(`UPDATE sources SET path=?,quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,file_mtime_ns=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=?,import_generation=import_generation+1 WHERE id=?`,
-		newPath, m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.FileModTimeNS, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, status, m.WaveformPath, m.HasAudio, id)
+	r, err := s.db.Exec(`UPDATE sources SET path=?,quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,file_mtime_ns=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=?,original_location=?,import_generation=import_generation+1 WHERE id=?`,
+		newPath, m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.FileModTimeNS, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, status, m.WaveformPath, m.HasAudio, originalFileLocation(newPath), id)
 	if err != nil {
 		return err
 	}
