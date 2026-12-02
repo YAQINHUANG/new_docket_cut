@@ -131,14 +131,23 @@ echo '错误配置路径在停止应用前被拒绝。'
 
 sed 's/username: "admin"/username: "另一份配置"/' "$DOCKET_CONFIG_FILE" > "$smoke_dir/other-user.yaml"
 grep -q 'username: "另一份配置"' "$smoke_dir/other-user.yaml"
-if DOCKET_CONFIG_FILE="$smoke_dir/other-user.yaml" \
-    ./scripts/backup.sh "$smoke_dir/other-user.tar" > "$smoke_dir/other-user.log" 2>&1; then
-    echo '备份指向另一份配置时应拒绝。' >&2
-    exit 1
-fi
-grep -q '备份配置与正在运行的应用不同' "$smoke_dir/other-user.log"
-test ! -e "$smoke_dir/other-user.tar"
+assert_wrong_config_rejected() {
+    if DOCKET_CONFIG_FILE="$smoke_dir/other-user.yaml" \
+        ./scripts/backup.sh "$smoke_dir/other-user.tar" > "$smoke_dir/other-user.log" 2>&1; then
+        echo '备份指向另一份配置时应拒绝。' >&2
+        exit 1
+    fi
+    grep -q '备份配置与原应用不同' "$smoke_dir/other-user.log"
+    test ! -e "$smoke_dir/other-user.tar"
+}
+assert_wrong_config_rejected
 test "$(docker inspect -f '{{.State.StartedAt}}' "$application")" = "$started_at"
+./scripts/compose.sh stop app
+assert_wrong_config_rejected
+test "$(docker inspect -f '{{.State.Running}}' "$application")" = false
+./scripts/compose.sh start app
+wait_app
+started_at=$(docker inspect -f '{{.State.StartedAt}}' "$application")
 
 for variant in empty unrelated; do
     fixture="$smoke_dir/db-$variant"
