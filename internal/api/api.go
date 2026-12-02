@@ -6171,10 +6171,17 @@ func (s *server) previewNetworkSampleHandler(c *gin.Context) {
 
 // healthHandler 返回服务健康状态。
 func (s *server) healthHandler(c *gin.Context) {
+	dataDirectory := s.d.DataDirectory
+	if c.Query("check_storage") == "1" && s.d.Auth != nil {
+		if token, err := c.Cookie(cookieName); err == nil && s.d.Auth.ValidSession(token) {
+			dataDirectory = CheckDataDirectory(s.d.DataDir)
+			c.Header("Cache-Control", "no-store")
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"ok": true, "version": "v1.0.0-rc1", "encoder": s.d.Encoders.Export,
 		"encoder_4k": s.d.Encoders.Export4K, "proxy_encoder": s.d.Encoders.Proxy,
-		"data_directory": s.d.DataDirectory,
+		"data_directory": dataDirectory,
 	})
 }
 

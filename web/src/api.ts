@@ -1096,8 +1096,8 @@ export type HealthStatus = {
   };
 };
 
-export const health = (signal?: AbortSignal): Promise<HealthStatus> =>
-  fetchWithTimeout(apiUrl("/health"), { credentials: "include", signal })
+export const health = (signal?: AbortSignal, checkStorage = false): Promise<HealthStatus> =>
+  fetchWithTimeout(apiUrl(checkStorage ? "/health?check_storage=1" : "/health"), { credentials: "include", signal })
     .then(j<HealthStatus>)
     .catch(() => ({ ok: false }));
 export const listMissing = (pid: number) =>

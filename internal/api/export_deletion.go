@@ -318,6 +318,9 @@ func (s *server) currentExportDeletion(root *os.Root, row *store.Export, prior s
 		return exportDeletionResult(prior, "protected", exportOwnershipUnverified)
 	}
 	file, info, err := openRegularFileInRoot(root, name)
+	if errors.Is(err, os.ErrNotExist) {
+		return exportDeletionResult(prior, "missing", exportFileAbsent)
+	}
 	if err != nil {
 		return exportDeletionResult(prior, "protected", exportFileChanged)
 	}

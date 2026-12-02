@@ -54,7 +54,7 @@ export function EncoderStatus() {
   const [status, setStatus] = useState<HealthStatus>();
   useEffect(() => {
     const controller = new AbortController();
-    void health(controller.signal).then((data) => {
+    void health(controller.signal, true).then((data) => {
       if (!controller.signal.aborted) setStatus(data);
     });
     return () => controller.abort();

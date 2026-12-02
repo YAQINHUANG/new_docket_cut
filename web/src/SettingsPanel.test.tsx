@@ -56,6 +56,7 @@ describe("SettingsPanel (切片51)", () => {
     expect(screen.getByText("不可用，请核对数据目录")).toBeVisible();
     expect(screen.getByText("文件标记（扩展属性）")).toBeVisible();
     expect(screen.getByText("不支持")).toBeVisible();
+    expect(health).toHaveBeenCalledWith(expect.any(AbortSignal), true);
   });
 
   it.each([

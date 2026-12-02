@@ -252,6 +252,34 @@ func TestDataDirectoryReportsUnavailableExistingPublicationFolder(t *testing.T) 
 	}
 }
 
+func TestSettingsReadCurrentDataDirectoryAfterStorageChanges(t *testing.T) {
+	data := canonicalTransferTempDir(t)
+	initial := CheckDataDirectory(data)
+	if !initial.Publication {
+		t.Fatalf("writable control = %+v", initial)
+	}
+	_, srv, _ := rc1MediaServer(t, Deps{DataDir: data, DataDirectory: initial})
+	client := historyTestClient(t, srv)
+	path := filepath.Join(data, "export")
+	s1Write(t, path, "unavailable folder fixture")
+	check := func(client *http.Client, wantExport bool) {
+		t.Helper()
+		code, raw := historyRequest(t, client, http.MethodGet, srv.URL+"/health?check_storage=1", "")
+		var health struct {
+			Data DataDirectoryStatus `json:"data_directory"`
+		}
+		if code != http.StatusOK || json.Unmarshal(raw, &health) != nil || health.Data.ExportPublication != wantExport || !health.Data.UploadPublication {
+			t.Errorf("status %d %s, expected upload ready and export ready=%t", code, raw, wantExport)
+		}
+	}
+	check(srv.Client(), true)
+	check(client, false)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	check(client, true)
+}
+
 func TestImportSnapshotsCleanUpInGroupWritableDataDirectory(t *testing.T) {
 	data := canonicalTransferTempDir(t)
 	if err := os.Chmod(data, 0o775); err != nil {

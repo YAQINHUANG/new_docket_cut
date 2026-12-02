@@ -38,7 +38,7 @@ func readOnlyMediaAlias(t *testing.T, dir string) string {
 }
 
 func TestExportDeletionAndHistoryRecheckFileReferences(t *testing.T) {
-	for _, change := range []string{"replacement", "hard_link", "bind_mount", "mount_unavailable"} {
+	for _, change := range []string{"replacement", "removed", "hard_link", "bind_mount", "mount_unavailable"} {
 		t.Run(change, func(t *testing.T) {
 			s, st, data, _, request := s1Fixture(t)
 			editor, err := st.CreateProject("成片")
@@ -72,10 +72,16 @@ func TestExportDeletionAndHistoryRecheckFileReferences(t *testing.T) {
 			}
 
 			want, contents := "shared_reference", "registered export"
+			preserved := path
 			switch change {
 			case "replacement":
 				want, contents = "file_changed", "another video"
 				s1Write(t, path, contents)
+			case "removed":
+				want, preserved = exportFileAbsent, path+".moved"
+				if err := os.Rename(path, preserved); err != nil {
+					t.Fatal(err)
+				}
 			case "hard_link", "bind_mount", "mount_unavailable":
 				var alias string
 				switch change {
@@ -105,12 +111,15 @@ func TestExportDeletionAndHistoryRecheckFileReferences(t *testing.T) {
 			if len(fresh.Deletions) != 1 || fresh.Deletions[0].Reason != want || fresh.Deletions[0].RelativePath != "" {
 				t.Errorf("history must retract the manual deletion instruction: %+v", fresh)
 			}
+			if change == "removed" && len(fresh.Deletions) == 1 && fresh.Deletions[0].Outcome != "missing" {
+				t.Errorf("a moved export should be shown as missing: %+v", fresh)
+			}
 			s.removeExportForDeletion = nil
 			repeated := requireCleanupJSON[deletionReply](t, request, deletePath, payload)
 			if len(repeated.Results) != 1 || repeated.Results[0].Reason != want || repeated.Results[0].RelativePath != "" {
 				t.Errorf("deletion must protect the replaced or shared file: %+v", repeated)
 			}
-			checkFixtureBytes(t, path, contents)
+			checkFixtureBytes(t, preserved, contents)
 		})
 	}
 }
