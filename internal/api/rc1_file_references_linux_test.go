@@ -150,6 +150,71 @@ func disconnectMediaAlias(t *testing.T, path string) string {
 	return alias
 }
 
+func TestArchiveKeepsOfflineOriginalAcrossTransferAndRollback(t *testing.T) {
+	for _, mode := range []string{"committed", "published"} {
+		t.Run(mode, func(t *testing.T) {
+			s, st, data, target, request := s1Fixture(t)
+			a, err := st.CreateProject("归档代理")
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := st.CreateProject("将同一文件用作原片")
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := filepath.Join(data, "proxy", "archive.mp4")
+			archived := filepath.Join(target, "proxy", "archive.mp4")
+			original := filepath.Join(data, "original.mp4")
+			s1Write(t, old, "archive contents")
+			s1Write(t, original, "independent original")
+			src, err := st.CreateSource(a.ID, original)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{Proxy720: old, Status: "ready"}); err != nil {
+				t.Fatal(err)
+			}
+			path := old
+			if mode == "published" {
+				path = archived
+				if err := st.DBExecForTest(`CREATE TRIGGER reject_archive_commit BEFORE UPDATE OF state ON storage_transfer_jobs
+					WHEN NEW.state='committed' BEGIN SELECT RAISE(FAIL,'test rollback'); END`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.d.TransferPhaseHook = func(phase, _ string) {
+				if phase != mode {
+					return
+				}
+				full, err := media.ContentHash(path)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				alias := disconnectMediaAlias(t, path)
+				ref, err := st.CreateSource(b.ID, alias)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if err := st.UpdateSourceMeta(ref.ID, store.SourceMeta{Status: "ready", ContentHash: full, FileSize: int64(len("archive contents")), DurationSec: 1, FrameCount: 30}); err != nil {
+					t.Error(err)
+					return
+				}
+				if _, err := st.AppendClipWithFPS(b.ID, ref.ID, 0, 30, 30); err != nil {
+					t.Error(err)
+				}
+			}
+			code, body := request("/api/storage/transfer", fmt.Sprintf(`{"category":"proxy","target_dir":%q}`, target))
+			if code != 200 {
+				t.Fatalf("transfer = %d %s", code, body)
+			}
+			checkFixtureBytes(t, old, "archive contents")
+			checkFixtureBytes(t, archived, "archive contents")
+		})
+	}
+}
+
 func TestUnpublishedExportCleanupKeepsAnOfflineOriginalReference(t *testing.T) {
 	s, st, data, _, _ := s1Fixture(t)
 	a, err := st.CreateProject("导出项目")

@@ -510,6 +510,17 @@ func transferTargetMatches(ctx context.Context, ch <-chan struct{}, root *os.Roo
 	return verifyTransferAsset(ctx, ch, root, u.Rel, u, id, false)
 }
 
+func transferReferencePaths(root string, u transferUnit) []store.SourceCleanupPath {
+	base := filepath.Join(root, u.Rel)
+	paths := []store.SourceCleanupPath{{Path: base, IsDir: u.Directory}}
+	if u.Directory {
+		for _, file := range u.Files {
+			paths = append(paths, store.SourceCleanupPath{Path: filepath.Join(base, file.Rel)})
+		}
+	}
+	return paths
+}
+
 func rollbackTransferTarget(st *store.Store, dst *os.Root, id string, u transferUnit) error {
 	ours := false
 	if u.Directory {
@@ -525,7 +536,7 @@ func rollbackTransferTarget(st *store.Store, dst *os.Root, id string, u transfer
 	if err := verifyTransferAsset(context.Background(), nil, dst, u.Rel, u, id, u.Directory); err != nil {
 		return err
 	}
-	refs, err := st.CountSourcesByPath(filepath.Join(u.Target, u.Rel))
+	refs, err := st.CheckSourcePathReferences(transferReferencePaths(u.Target, u))
 	if err != nil || refs > 0 {
 		return errors.New("transfer target referenced during recovery")
 	}
@@ -659,7 +670,7 @@ func finishStorageTransfer(st *store.Store, src, dst *os.Root, dataDir string, j
 	if err := transferTargetMatches(context.Background(), nil, dst, u.Target, j.ID, u); err != nil {
 		return err
 	}
-	refs, err := st.CountSourcesByPath(filepath.Join(dataDir, u.Rel))
+	refs, err := st.CheckSourcePathReferences(transferReferencePaths(dataDir, u))
 	if err != nil {
 		return err
 	}

@@ -293,7 +293,9 @@ func TestS1TransferCancellationBetweenCategoriesSurvivesRestart(t *testing.T) {
 func TestS1TransferDatabaseRejectKeepsOldReferenceAndFiles(t *testing.T) {
 	_, st, data, target, request := s1Fixture(t)
 	p, _ := st.CreateProject("db rejection")
-	source, _ := st.CreateSource(p.ID, filepath.Join(data, "uploads", "input.mp4"))
+	original := filepath.Join(data, "uploads", "input.mp4")
+	s1Write(t, original, "independent source")
+	source, _ := st.CreateSource(p.ID, original)
 	old := filepath.Join(data, "proxy", "owned.mp4")
 	s1Write(t, old, "synthetic")
 	if err := st.UpdateSourceMeta(source.ID, store.SourceMeta{Proxy720: old, Status: "ready"}); err != nil {
@@ -329,7 +331,9 @@ func TestS1TransferDatabaseCommitFailureRollsBackReferencesAndFiles(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
-		source, err := st.CreateSource(p.ID, filepath.Join(data, "uploads", name+".mp4"))
+		original := filepath.Join(data, "uploads", name+".mp4")
+		s1Write(t, original, "independent source")
+		source, err := st.CreateSource(p.ID, original)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -477,7 +481,9 @@ func TestS1TransferCrashChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, _ := st.CreateProject("crash probe")
-	source, _ := st.CreateSource(p.ID, filepath.Join(data, "uploads", "input.mp4"))
+	original := filepath.Join(data, "uploads", "input.mp4")
+	s1Write(t, original, "independent source")
+	source, _ := st.CreateSource(p.ID, original)
 	old := filepath.Join(data, "strip", "asset")
 	s1Write(t, filepath.Join(old, "1.jpg"), "synthetic")
 	if err := st.UpdateSourceMeta(source.ID, store.SourceMeta{StripDir: old, Status: "ready"}); err != nil {
@@ -551,7 +557,9 @@ func TestS1TransferDirectoryReleaseResumesAndKeepsEmptyMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := st.CreateSource(p.ID, filepath.Join(data, "uploads", "synthetic.mp4"))
+	original := filepath.Join(data, "uploads", "synthetic.mp4")
+	s1Write(t, original, "independent source")
+	source, err := st.CreateSource(p.ID, original)
 	if err != nil {
 		t.Fatal(err)
 	}
