@@ -1,14 +1,27 @@
 package main
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"syscall"
 
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 	"videoeditor/internal/store"
 )
+
+func backupDatabaseDiagnostic(err error) string {
+	var sqliteErr *sqlite.Error
+	if errors.Is(err, syscall.ENOSPC) || (errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == sqlite3.SQLITE_FULL) {
+		return "备份校验的临时空间不足，请腾出空间后重试。"
+	}
+	return "项目数据库无法通过启动检查。请确认选择了正确的数据目录，且应用可以打开其中的项目。"
+}
 
 func verifyBackupDatabase(path string) error {
 	info, err := os.Lstat(path)
@@ -30,6 +43,17 @@ func verifyBackupDatabase(path string) error {
 		WHERE type='table' AND name IN ('projects', 'sources', 'clips')`).Scan(&signature)
 	if err != nil || signature != 3 {
 		return fmt.Errorf("找不到项目、素材和片段表")
+	}
+	var hasExports, hasExportReceipts bool
+	if err := source.QueryRow(`SELECT
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='exports'),
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='export_deletions')`).Scan(&hasExports, &hasExportReceipts); err != nil {
+		return err
+	}
+	// A legacy database can predate exports. A database that already has
+	// their receipts must not silently get an empty replacement table.
+	if !hasExports && hasExportReceipts {
+		return fmt.Errorf("已有成片历史的数据库缺少成片表")
 	}
 	var integrity string
 	if err := source.QueryRow("PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
@@ -57,15 +81,33 @@ func verifyBackupDatabase(path string) error {
 	if err := st.MigrateFrameFPS(30); err != nil {
 		return err
 	}
-	if _, err := st.ListProjects(); err != nil {
+	projects, err := st.ListProjects()
+	if err != nil {
 		return err
 	}
 	if _, err := st.ListAllSources(); err != nil {
 		return err
 	}
-	if _, err := st.ListClips(0); err != nil {
-		return err
+	for _, project := range projects {
+		timeline, err := st.ReadExportTimeline(context.Background(), project.ID)
+		if err != nil {
+			return err
+		}
+		sources := make(map[int64]bool, len(timeline.Sources))
+		for _, src := range timeline.Sources {
+			sources[src.ID] = true
+		}
+		for _, clip := range timeline.Clips {
+			if !sources[clip.SourceID] {
+				return fmt.Errorf("时间线片段缺少所属项目的素材")
+			}
+		}
+		if _, err := st.ListExports(project.ID); err != nil {
+			return err
+		}
+		if _, err := st.ListExportDeletions(project.ID); err != nil {
+			return err
+		}
 	}
-	_, err = st.GetExport(0)
-	return err
+	return nil
 }

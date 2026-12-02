@@ -26,7 +26,7 @@ func main() {
 			log.Fatal("缺少要校验的项目数据库")
 		}
 		if err := verifyBackupDatabase(os.Args[2]); err != nil {
-			log.Fatal("项目数据库无法通过启动检查")
+			log.Fatal(backupDatabaseDiagnostic(err))
 		}
 		return
 	}

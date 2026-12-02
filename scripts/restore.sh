@@ -95,10 +95,7 @@ else
         }
         trap cleanup_failed_restore 0
         /bin/sh -ec "$1" docket-restore /restore
-        if ! TMPDIR=/restore /usr/local/bin/docket-verify-backup-db /restore/data/app.db 2>/dev/null; then
-            echo "项目数据库校验失败，恢复尚未写入指定目录。" >&2
-            exit 1
-        fi
+        TMPDIR=/restore /usr/local/bin/docket-verify-backup-db /restore/data/app.db
         chown -R app:app /restore/data
         chown "$(stat -c %u:%g /restore)" /restore/config.yaml
         chmod 600 /restore/config.yaml

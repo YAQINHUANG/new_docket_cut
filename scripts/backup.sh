@@ -229,10 +229,7 @@ fi
         echo "备份目录中有符号链接或特殊文件，无法生成可恢复的备份。" >&2
         exit 1
     fi
-    if ! /usr/local/bin/docket-verify-backup-db /app/data/app.db 2>/dev/null; then
-        echo "没有找到可用的项目数据库，请先安装并启动应用。" >&2
-        exit 1
-    fi
+    /usr/local/bin/docket-verify-backup-db /app/data/app.db
     tar --xattrs --xattrs-include=user.new_docket_cut.staging -cf - \
         --exclude="*/.docket-backup.*" --exclude="app/data/.docket-backup.lock" \
         --exclude="app/data/.docket-write.lock" -C "$1" app/config.yaml -C / app/data
