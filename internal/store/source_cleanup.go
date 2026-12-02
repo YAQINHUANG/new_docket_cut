@@ -193,11 +193,13 @@ func (cache sourceIdentityCache) identify(path string, stats sourcePathStats) st
 	return identity
 }
 
-func originalFileLocation(path string) string {
+// SourceFileLocation records the disk entry inspected by the caller. A
+// replacement mounted at the same path must not acquire that ownership.
+func SourceFileLocation(path string, inspected os.FileInfo) string {
 	path = sourcePathKey(path)
 	stats := make(sourcePathStats)
 	info := stats.stat(path)
-	if info == nil || !info.Mode().IsRegular() {
+	if info == nil || !info.Mode().IsRegular() || (inspected != nil && !sameSourceFileVersion(inspected, info)) {
 		return ""
 	}
 	cache := make(sourceIdentityCache)

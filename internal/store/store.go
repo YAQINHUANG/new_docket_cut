@@ -108,6 +108,7 @@ type SourceMeta struct {
 	FrameCount, FileSize, FileModTimeNS  int64
 	Proxy720, Proxy480, StripDir, Status string
 	WaveformPath                         string // 音频波形 JSON 路径 (L-19)
+	OriginalLocation                     string
 }
 
 type Export struct {
@@ -972,17 +973,22 @@ func (s *Store) listProjects(archived bool) ([]Project, error) {
 }
 
 func (s *Store) CreateSource(projectID int64, path string) (*Source, error) {
-	return s.createSource(projectID, path, "", "", "", "", false)
+	return s.createSource(projectID, path, "", "", "", "", "", false)
 }
 
 // CreateSourceWithQuickHash 在创建 pending source 时一并写入请求阶段的快速指纹。
 // 这样同一项目的后续并发导入可以看到候选记录，不必等待后台完整 hash 完成。
 func (s *Store) CreateSourceWithQuickHash(projectID int64, path, quickHash string) (*Source, error) {
-	return s.createSource(projectID, path, quickHash, "", "", "", true)
+	return s.CreateSourceWithImportLocation(projectID, path, quickHash, "")
+}
+
+// CreateSourceWithImportLocation binds a source to the file inspected for import.
+func (s *Store) CreateSourceWithImportLocation(projectID int64, path, quickHash, location string) (*Source, error) {
+	return s.createSource(projectID, path, quickHash, "", "", "", location, true)
 }
 
 func (s *Store) CreateUploadedSource(projectID int64, path, displayName, contentHash string) (*Source, error) {
-	return s.createSource(projectID, path, "", contentHash, displayName, filepath.Base(path), true)
+	return s.createSource(projectID, path, "", contentHash, displayName, filepath.Base(path), "", true)
 }
 
 // FindUploadReceiptSource 优先核对创建时登记的上传归属。没有归属的旧凭据
@@ -1037,10 +1043,13 @@ func (s *Store) DiscardUnpublishedUpload(id, projectID int64, path string) error
 	return err
 }
 
-func (s *Store) createSource(projectID int64, path, quickHash, contentHash, displayName, uploadKey string, requireProject bool) (*Source, error) {
+func (s *Store) createSource(projectID int64, path, quickHash, contentHash, displayName, uploadKey, location string, requireProject bool) (*Source, error) {
 	pathLease := s.AcquireSourcePathRead([]string{path})
 	defer pathLease.Release()
-	location := originalFileLocation(path)
+	if !requireProject {
+		// CreateSource accepts the current entry without a prior fingerprint.
+		location = SourceFileLocation(path, nil)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	query := "INSERT INTO sources(project_id,path,quick_hash,content_hash,display_name,upload_key,original_location,status) VALUES(?,?,?,?,?,?,?,'pending')"
@@ -1116,8 +1125,9 @@ func (s *Store) FailPendingSourceImport(id, projectID, generation int64) (bool, 
 func (s *Store) UpdateSourceMetaIfGeneration(id, projectID, generation int64, m SourceMeta) (bool, error) {
 	pathLease := s.sourcePathReadLeaseForUpdate(id, m.Proxy720, m.Proxy480, m.StripDir, m.WaveformPath)
 	defer pathLease.Release()
-	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,file_mtime_ns=?,input_duration_sec=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=? WHERE id=? AND project_id=? AND import_generation=? AND status='pending'`,
-		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.FileModTimeNS, m.InputDurationSec, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, m.HasAudio, id, projectID, generation)
+	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,file_mtime_ns=?,input_duration_sec=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=?,
+		original_location=COALESCE(NULLIF(original_location,''),?) WHERE id=? AND project_id=? AND import_generation=? AND status='pending'`,
+		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.FileModTimeNS, m.InputDurationSec, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, m.HasAudio, m.OriginalLocation, id, projectID, generation)
 	if err != nil {
 		return false, err
 	}
@@ -1840,7 +1850,7 @@ func (s *Store) RelinkSource(id int64, newPath string, m SourceMeta) error {
 		status = "ready"
 	}
 	r, err := s.db.Exec(`UPDATE sources SET path=?,quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,file_mtime_ns=?,input_duration_sec=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=?,original_location=?,import_generation=import_generation+1 WHERE id=?`,
-		newPath, m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.FileModTimeNS, m.InputDurationSec, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, status, m.WaveformPath, m.HasAudio, originalFileLocation(newPath), id)
+		newPath, m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.FileModTimeNS, m.InputDurationSec, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, status, m.WaveformPath, m.HasAudio, m.OriginalLocation, id)
 	if err != nil {
 		return err
 	}

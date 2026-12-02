@@ -185,11 +185,21 @@ func TestCacheCleanupKeepsAnOfflineOriginalEditedAfterImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src, err := st.CreateSource(project.ID, alias)
+	s.d.MediaRoots = []string{data, filepath.Dir(alias)}
+	input, err := s.openImportInput(alias)
 	if err != nil {
 		t.Fatal(err)
 	}
-	content, err := media.ContentHash(alias)
+	defer input.close()
+	quick, err := media.QuickHashFile(input.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := st.CreateSourceWithImportLocation(project.ID, alias, quick, input.originalLocation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := media.ContentHashFile(input.file)
 	if err != nil {
 		t.Fatal(err)
 	}

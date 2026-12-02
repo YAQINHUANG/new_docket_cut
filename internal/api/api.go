@@ -1394,7 +1394,7 @@ func (s *server) importSource(c *gin.Context) {
 			log.Printf("importSource: dedup check failed for %s: %v", body.Path, ferr)
 		} else if existing != nil && existing.Status == "ready" {
 			s.importLifecycleMu.Lock()
-			src, createErr := s.d.Store.CreateSourceWithQuickHash(pid, body.Path, hash)
+			src, createErr := s.d.Store.CreateSourceWithImportLocation(pid, body.Path, hash, input.originalLocation)
 			if createErr != nil {
 				s.importLifecycleMu.Unlock()
 				input.close()
@@ -1421,7 +1421,7 @@ func (s *server) importSource(c *gin.Context) {
 	// 完整 staging 复制延后到后台。
 	// 后台 staging 再次校验基线，避免同 inode 原地改写且恢复 mtime 时放行变更内容。
 	s.importLifecycleMu.Lock()
-	src, err := s.d.Store.CreateSourceWithQuickHash(pid, body.Path, hash)
+	src, err := s.d.Store.CreateSourceWithImportLocation(pid, body.Path, hash, input.originalLocation)
 	if err != nil {
 		s.importLifecycleMu.Unlock()
 		input.close()
@@ -1548,7 +1548,7 @@ func (s *server) importBatchHandler(c *gin.Context) {
 			if ferr != nil {
 				log.Printf("importBatch: dedup check failed for %s: %v", p, ferr)
 			} else if existing != nil && existing.Status == "ready" {
-				src, err := s.d.Store.CreateSourceWithQuickHash(pid, p, hash)
+				src, err := s.d.Store.CreateSourceWithImportLocation(pid, p, hash, ph.input.originalLocation)
 				if err != nil {
 					ph.input.close()
 					log.Printf("importBatch: create source failed for %s: %v", p, err)
@@ -1573,7 +1573,7 @@ func (s *server) importBatchHandler(c *gin.Context) {
 				continue
 			}
 		}
-		src, err := s.d.Store.CreateSourceWithQuickHash(pid, p, hash)
+		src, err := s.d.Store.CreateSourceWithImportLocation(pid, p, hash, ph.input.originalLocation)
 		if err != nil {
 			ph.input.close()
 			// CreateSource 失败记录日志并在 results 中追加错误项 (P2-3)。
@@ -1608,6 +1608,7 @@ type importInput struct {
 	durationHint        float64
 	durationHintHash    string
 	identity            os.FileInfo
+	originalLocation    string
 	receivedContentHash string // uploaded bytes, set before handing the file to a worker
 	expectedContentHash string
 	contentHashMu       sync.Mutex
@@ -1710,7 +1711,10 @@ func (s *server) openImportInputAtPath(path string, requireMediaRoot bool) (*imp
 		_ = srcFile.Close()
 		return nil, errors.New("source is media that has not been published")
 	}
-	return &importInput{file: srcFile, resolvedPath: resolvedPath, size: srcInfo.Size(), modTime: srcInfo.ModTime(), identity: srcInfo}, nil
+	return &importInput{
+		file: srcFile, resolvedPath: resolvedPath, size: srcInfo.Size(), modTime: srcInfo.ModTime(),
+		identity: srcInfo, originalLocation: store.SourceFileLocation(resolvedPath, srcInfo),
+	}, nil
 }
 
 const importContentHashConcurrency = 4
@@ -2742,6 +2746,7 @@ func (s *server) processImportWithContentHashContext(ctx context.Context, task *
 	if task != nil {
 		if task.input != nil {
 			sm.FileModTimeNS = task.input.modTime.UnixNano()
+			sm.OriginalLocation = task.input.originalLocation
 		}
 		if !s.importTaskCurrent(task) {
 			return false
@@ -5386,6 +5391,7 @@ func (s *server) relinkHandler(c *gin.Context) {
 		FrameCount:       meta.FrameCount,
 		FileSize:         meta.FileSize,
 		FileModTimeNS:    input.modTime.UnixNano(),
+		OriginalLocation: input.originalLocation,
 		Proxy720:         proxy720,
 		Proxy480:         proxy480,
 		StripDir:         stripDir,
@@ -5796,6 +5802,7 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 		return
 	}
 	input.resolvedPath = filepath.Join(filepath.Dir(input.resolvedPath), finalName)
+	input.originalLocation = store.SourceFileLocation(input.resolvedPath, input.identity)
 	// Acknowledgement hands the upload to the import worker, including across restarts.
 	keepReceipt = true
 	scheduleErr := s.scheduleReceivedUpload(src, input, stagedName, receipt, publication)
