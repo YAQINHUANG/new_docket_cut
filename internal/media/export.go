@@ -23,19 +23,20 @@ type ExportKeyframe struct {
 
 // ExportClipV2 是成片导出的单个片段：从源按时间裁剪 + 应用变换。
 type ExportClipV2 struct {
-	SrcPath       string
-	SrcW, SrcH    int
-	Color         VideoColor
-	InSec, OutSec float64
-	TX, TY        float64
-	Scale         float64
-	Rotation      float64
-	FitMode       string
-	FlipH, FlipV  bool
-	HasAudio      bool
-	Speed         float64
-	Volume        float64
-	Muted         bool
+	SrcPath         string
+	SrcW, SrcH      int
+	Color           VideoColor
+	LeadingFrameSec *float64
+	InSec, OutSec   float64
+	TX, TY          float64
+	Scale           float64
+	Rotation        float64
+	FitMode         string
+	FlipH, FlipV    bool
+	HasAudio        bool
+	Speed           float64
+	Volume          float64
+	Muted           bool
 	// 色彩调色 (L-02)
 	Brightness  float64
 	Contrast    float64
@@ -46,9 +47,11 @@ type ExportClipV2 struct {
 	FadeInSec  float64
 	FadeOutSec float64
 	// 倒放 (L-15)
-	Reverse           bool
-	reversePrepared   bool
-	FreezeDurationSec float64
+	Reverse            bool
+	reversePrepared    bool
+	preserveVideoState bool
+	colorChanges       []exportColorChange
+	FreezeDurationSec  float64
 	// 关键帧动画 (L-20)
 	Keyframes []ExportKeyframe
 	CmdFile   string // sendcmd 命令文件路径（有色彩关键帧时由 GenerateSendcmdFiles 设置）
@@ -77,22 +80,36 @@ func (clip ExportClipV2) writeVideoTiming(fc *strings.Builder, fps int, frames i
 			fmt.Fprintf(fc, ",setpts=PTS/%s", trimNum(speed))
 		}
 		// Keep the moving frames, filling only a short EOF on the output grid.
-		fmt.Fprintf(fc, ",fps=%d:eof_action=pass,tpad=stop_mode=clone:stop=%d,trim=end_frame=%d", fps, frames, frames)
+		fmt.Fprintf(fc, ",fps=%d:round=up:eof_action=pass,tpad=stop_mode=clone:stop=%d,trim=end_frame=%d", fps, frames, frames)
 	}
 	fmt.Fprintf(fc, ",settb=expr=1/%d,setpts=N", fps)
 }
 
-func (clip ExportClipV2) writeVideoInput(fc *strings.Builder, input, fps int, frames int64) {
+func (clip ExportClipV2) writeVideoInput(fc *strings.Builder, input, fps int, frames int64, label string) {
 	if clip.reversePrepared {
 		fmt.Fprintf(fc, "[%d:v]settb=expr=1/%d,setpts=N", input, fps)
 		return
 	}
-	fmt.Fprintf(fc, "[%d:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS", input, trimNum(clip.InSec), trimNum(clip.OutSec))
+	if len(clip.colorChanges) > 0 && clip.FreezeDurationSec == 0 {
+		clip.writeColorSpans(fc, input, fps, frames, label)
+		return
+	}
+	fmt.Fprintf(fc, "[%d:v]", input)
+	clip.writeVisibleVideo(fc)
+	clip.writeVideoTiming(fc, fps, frames)
+}
+
+func (clip ExportClipV2) writeVisibleVideo(fc *strings.Builder) {
+	if clip.LeadingFrameSec != nil {
+		fmt.Fprintf(fc, "trim=start=%s:end=%s,settb=AVTB,setpts='max(PTS-%s/TB,0)'",
+			trimNum(*clip.LeadingFrameSec), trimNum(clip.OutSec), trimNum(clip.InSec))
+	} else {
+		fmt.Fprintf(fc, "trim=start=%s:end=%s,setpts=PTS-STARTPTS", trimNum(clip.InSec), trimNum(clip.OutSec))
+	}
 	if filters := clip.Color.sdrFilters(); filters != "" {
 		fc.WriteByte(',')
 		fc.WriteString(filters)
 	}
-	clip.writeVideoTiming(fc, fps, frames)
 }
 
 func (clip ExportClipV2) writeAudioInput(fc *strings.Builder, input int) {
@@ -201,7 +218,7 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 			if boundedThreads {
 				args = append(args, "-threads", "2")
 			}
-			if mixedColorInputs[c.SrcPath] {
+			if c.preserveVideoState || mixedColorInputs[c.SrcPath] {
 				// Color changes in the ignored part of an input must not reset
 				// the trim and concat filters for the retained clips.
 				args = append(args, "-reinit_filter:v", "0")
@@ -236,7 +253,7 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 		if c.FitMode == "blur" {
 			// 模糊背景沿用预览的等比覆盖，略放大后从中心裁切。
 			// 背景层有意不应用 flip/eq/rotate，因模糊后视觉差异不可见 (P2-7)。
-			c.writeVideoInput(&fc, input, o.Fps, frames)
+			c.writeVideoInput(&fc, input, o.Fps, frames, fmt.Sprintf("blur%d", i))
 			// scale 移到 reverse 之前：reverse 滤镜会缓冲整段片段到内存，
 			// 先 scale 到输出分辨率可避免 4K 源倒放时 OOM（4K 41s ≈ 15GB）
 			bgW, bgH := int(math.Ceil(float64(o.OutW)*0.55))*2, int(math.Ceil(float64(o.OutH)*0.55))*2
@@ -251,7 +268,7 @@ func ExportArgsV2(clips []ExportClipV2, o ExportOpts) []string {
 			fmt.Fprintf(&fc, "color=c=black:s=%dx%d:r=%d,trim=end_frame=%d[bg%d];", o.OutW, o.OutH, o.Fps, frames, i)
 		}
 		// 视频链：trim → setpts(归零) → setpts(调速) → fps → flip → scale → reverse → eq(色彩) → rotate
-		c.writeVideoInput(&fc, input, o.Fps, frames)
+		c.writeVideoInput(&fc, input, o.Fps, frames, fmt.Sprintf("front%d", i))
 		if c.FlipH {
 			fc.WriteString(",hflip")
 		}

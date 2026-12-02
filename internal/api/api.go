@@ -3132,11 +3132,12 @@ func (s *server) resolveExportSourcePathForRequest(src *store.Source) (path stri
 }
 
 type exportSourceProbe struct {
-	path          string
-	width, height int
-	rotation      int
-	hasAudio      bool
-	color         media.VideoColor
+	path            string
+	width, height   int
+	rotation        int
+	hasAudio        bool
+	color           media.VideoColor
+	leadingFrameSec *float64
 }
 
 type exportProbeKey struct {
@@ -3175,6 +3176,7 @@ func (s *server) probeExportSource(ctx context.Context, src *store.Source, path 
 		return r, errExportColorUnknown
 	}
 	r.color = meta.SourceColor()
+	r.leadingFrameSec = meta.LeadingFrameSec
 	if !knownAudio {
 		r.hasAudio = meta.HasAudio
 	}
@@ -3222,6 +3224,7 @@ func (s *server) revalidateExportSources(ctx context.Context, sources []*store.S
 		ec[i].SrcW, ec[i].SrcH = media.DisplayDims(r.width, r.height, r.rotation)
 		ec[i].HasAudio = r.hasAudio
 		ec[i].Color = r.color
+		ec[i].LeadingFrameSec = r.leadingFrameSec
 	}
 	return nil
 }
@@ -3241,12 +3244,12 @@ func (s *server) stageExportSources(ctx context.Context, cancelCh <-chan struct{
 		return "", func() {}, err
 	}
 	var required int64
-	seen := make(map[int64]bool, len(sources))
+	originals := make(map[int64]os.FileInfo, len(sources))
 	for i, src := range sources {
 		if src == nil || ec[i].SrcPath == "" {
 			return "", func() {}, errors.New("export source unavailable")
 		}
-		if seen[src.ID] {
+		if originals[src.ID] != nil {
 			continue
 		}
 		info, err := os.Stat(ec[i].SrcPath)
@@ -3254,7 +3257,7 @@ func (s *server) stageExportSources(ctx context.Context, cancelCh <-chan struct{
 			return "", func() {}, err
 		}
 		required += info.Size()
-		seen[src.ID] = true
+		originals[src.ID] = info
 	}
 	if err := s.checkExportSpace(required); err != nil {
 		return "", func() {}, err
@@ -3292,7 +3295,7 @@ func (s *server) stageExportSources(ctx context.Context, cancelCh <-chan struct{
 		if isOriginal {
 			expectedHash = src.ContentHash
 		}
-		digest, err := stage.copyExportSource(ctx, cancelCh, ec[i].SrcPath, dstName, expectedHash)
+		digest, err := stage.copyExportSource(ctx, cancelCh, ec[i].SrcPath, dstName, expectedHash, originals[src.ID])
 		if err != nil {
 			cleanupNow()
 			return "", func() {}, err
@@ -3345,7 +3348,7 @@ func sameExportPath(a, b string) bool {
 	return resolveExistingPrefix(filepath.Clean(aa)) == resolveExistingPrefix(filepath.Clean(bb))
 }
 
-func (stage *ownedStagingDir) copyExportSource(ctx context.Context, cancelCh <-chan struct{}, sourcePath, dstName, expectedHash string) (string, error) {
+func (stage *ownedStagingDir) copyExportSource(ctx context.Context, cancelCh <-chan struct{}, sourcePath, dstName, expectedHash string, expected os.FileInfo) (string, error) {
 	if err := exportTaskCancelled(ctx, cancelCh); err != nil {
 		return "", err
 	}
@@ -3354,6 +3357,9 @@ func (stage *ownedStagingDir) copyExportSource(ctx context.Context, cancelCh <-c
 		return "", fmt.Errorf("open export source: %w", err)
 	}
 	defer src.Close()
+	if info, err := src.Stat(); err != nil || !sameUnchangedExportFile(expected, info) {
+		return "", errExportSourceChanged
+	}
 	dst, err := stage.root.OpenFile(dstName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", fmt.Errorf("create export snapshot: %w", err)
@@ -3367,6 +3373,14 @@ func (stage *ownedStagingDir) copyExportSource(ctx context.Context, cancelCh <-c
 	if err != nil {
 		_ = dst.Close()
 		return "", err
+	}
+	copied, copyErr := dst.Stat()
+	current, statErr := src.Stat()
+	named, pathErr := os.Stat(sourcePath)
+	if copyErr != nil || statErr != nil || pathErr != nil || copied.Size() != expected.Size() ||
+		!sameUnchangedExportFile(expected, current) || !sameUnchangedExportFile(expected, named) {
+		_ = dst.Close()
+		return "", errExportSourceChanged
 	}
 	if err := dst.Sync(); err != nil {
 		_ = dst.Close()
@@ -3620,7 +3634,7 @@ func (s *server) export(c *gin.Context) {
 		// 优先使用 clip 自身记录的 frame_fps 换算帧号→秒（relink 后 source.Fps 可能变化）
 		clipFps := clipEffectiveFPS(cl, sources[i].Fps, s.d.FPS)
 		ec = append(ec, media.ExportClipV2{
-			SrcPath: r.path, SrcW: srcW, SrcH: srcH, Color: r.color,
+			SrcPath: r.path, SrcW: srcW, SrcH: srcH, Color: r.color, LeadingFrameSec: r.leadingFrameSec,
 			InSec:  timeline.FramesToSeconds(cl.InFrame, clipFps),
 			OutSec: timeline.FramesToSeconds(cl.OutFrame, clipFps),
 			TX:     cl.TX, TY: cl.TY, Scale: cl.Scale, Rotation: cl.Rotation,
@@ -3794,6 +3808,17 @@ func (s *server) export(c *gin.Context) {
 			}
 			defer stageCleanup()
 			exportWorkDir = stageDir
+		}
+		if s.d.ProbeFn == nil {
+			if err := media.PrepareExportColors(ctx, s.d.FFprobe, ec); err != nil {
+				if isCancelled() {
+					finish("cancelled", ExportErrCancelled, "导出已取消", 0)
+				} else {
+					log.Printf("export %d color preparation failed (%T)", thisExportID, err)
+					finish("failed", ExportErrProbe, exportColorUnknownMessage, 0)
+				}
+				return
+			}
 		}
 		if err := s.checkExportSpace(media.ReverseExportTemporaryBytes(ec, opts)); err != nil {
 			code, message := classifyExportErr(err, err.Error())

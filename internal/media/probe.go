@@ -19,6 +19,7 @@ type Meta struct {
 	Rotation          int
 	IsHDR             bool
 	Color             VideoColor
+	LeadingFrameSec   *float64 // source timestamp of the frame already on screen at a cut
 	colorTags         videoColorTags
 	HasAudio          bool
 	DurationSec       float64
@@ -105,45 +106,70 @@ func ProbeImportMetadata(ctx context.Context, ffprobe, in string) (Meta, error) 
 	return probeRenderColor(ctx, ffprobe, in, meta, 0)
 }
 
+type decodedColorFrame struct {
+	Timestamp string `json:"best_effort_timestamp_time"`
+	videoColorTags
+}
+
 func probeRenderColor(ctx context.Context, ffprobe, in string, meta Meta, startSec float64) (Meta, error) {
 	// Lossless trims can have many packets of hidden keyframe preroll. Sample
-	// by visible timestamps and discard frames before the requested clip.
+	// by visible timestamps. A VFR frame can still be on screen after its PTS.
 	start := max(meta.startTimeSec+startSec, meta.videoStartTimeSec)
 	seek := ""
 	if startSec > 0 {
 		seek = strconv.FormatFloat(start, 'f', 6, 64)
 	}
 	interval := seek + "%" + strconv.FormatFloat(start+1, 'f', 6, 64)
-	raw, err := exec.CommandContext(ctx, ffprobe, "-v", "error", "-threads", "2",
-		"-select_streams", "v:0", "-read_intervals", interval, "-show_frames",
-		"-show_entries", "frame=best_effort_timestamp_time,color_transfer,color_primaries,color_space", "-of", "json", in).Output()
+	frames, err := probeDecodedColors(ctx, ffprobe, in, interval, false)
 	if err != nil {
-		return Meta{}, fmt.Errorf("probe decoded color: %w", err)
-	}
-	var sample struct {
-		Frames []struct {
-			Timestamp string `json:"best_effort_timestamp_time"`
-			videoColorTags
-		}
-	}
-	if err := json.Unmarshal(raw, &sample); err != nil {
 		return Meta{}, err
 	}
-	var tags videoColorTags
-	var visible bool
-	for _, frame := range sample.Frames {
+	var before, after *decodedColorFrame
+	beforePTS := math.Inf(-1)
+	firstVisible := max(meta.startTimeSec, meta.videoStartTimeSec)
+	for i := range frames {
+		frame := &frames[i]
 		pts, err := strconv.ParseFloat(frame.Timestamp, 64)
-		if (err != nil && startSec > 0) || (err == nil && pts < start-0.000001) {
+		if err == nil && pts < firstVisible-0.000001 {
 			continue
 		}
-		visible = true
-		tags = tags.withDefaults(frame.videoColorTags)
+		if err == nil && pts <= start+0.000001 && pts > beforePTS {
+			before, beforePTS = frame, pts
+		} else if after == nil && (err == nil || startSec == 0) {
+			after = frame
+		}
 	}
-	if !visible {
+	selected := before
+	if selected == nil {
+		selected = after
+	}
+	if selected == nil {
 		return Meta{}, fmt.Errorf("probe decoded color: no visible video frames at the clip start")
 	}
-	meta.setSourceColor(tags.withDefaults(meta.colorTags))
+	if before != nil && beforePTS < start-0.000001 && startSec > 0 {
+		leading := max(0, beforePTS-meta.startTimeSec)
+		meta.LeadingFrameSec = &leading
+	}
+	meta.setSourceColor(selected.videoColorTags.withDefaults(meta.colorTags))
 	return meta, nil
+}
+
+func probeDecodedColors(ctx context.Context, ffprobe, in, interval string, keyframesOnly bool) ([]decodedColorFrame, error) {
+	args := []string{"-v", "error", "-threads", "2", "-select_streams", "v:0"}
+	if keyframesOnly {
+		args = append(args, "-skip_frame", "nokey")
+	}
+	args = append(args, "-read_intervals", interval, "-show_frames", "-show_entries",
+		"frame=best_effort_timestamp_time,color_transfer,color_primaries,color_space", "-of", "json", in)
+	raw, err := exec.CommandContext(ctx, ffprobe, args...).Output()
+	if err != nil {
+		return nil, fmt.Errorf("probe decoded color: %w", err)
+	}
+	var sample struct{ Frames []decodedColorFrame }
+	if err := json.Unmarshal(raw, &sample); err != nil {
+		return nil, err
+	}
+	return sample.Frames, nil
 }
 
 func (m *Meta) setSourceColor(tags videoColorTags) {
@@ -159,7 +185,18 @@ func ProbeDuration(ctx context.Context, ffprobe, in string) (float64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("ffprobe duration: %w", err)
 	}
-	return strconv.ParseFloat(strings.TrimSpace(string(out)), 64)
+	duration := positiveDuration(strings.TrimSpace(string(out)))
+	if duration > 0 {
+		return duration, nil
+	}
+	meta, err := ProbeMetadata(ctx, ffprobe, in)
+	if err != nil {
+		return 0, err
+	}
+	if meta.DurationSec <= 0 {
+		return 0, fmt.Errorf("ffprobe duration unavailable")
+	}
+	return meta.DurationSec, nil
 }
 
 // parseProbe 解析 ffprobe JSON 输出并提取视频元数据。
@@ -175,6 +212,9 @@ func parseProbe(b []byte) (Meta, error) {
 			NbReadFrames string `json:"nb_read_frames"`
 			Duration     string `json:"duration"`
 			StartTime    string `json:"start_time"`
+			Tags         struct {
+				Duration string `json:"DURATION"`
+			} `json:"tags"`
 			videoColorTags
 			SideData []struct {
 				Rotation int `json:"rotation"`
@@ -196,9 +236,11 @@ func parseProbe(b []byte) (Meta, error) {
 			m.HasAudio = true
 		}
 		if s.CodecType == "audio" || s.CodecType == "video" {
-			if seconds, _ := strconv.ParseFloat(s.Duration, 64); seconds > m.streamDurationSec && !math.IsInf(seconds, 0) {
-				m.streamDurationSec = seconds
+			seconds := positiveDuration(s.Duration)
+			if seconds == 0 {
+				seconds = taggedStreamDuration(s.Tags.Duration)
 			}
+			m.streamDurationSec = max(m.streamDurationSec, seconds)
 		}
 	}
 	for _, s := range p.Streams {
@@ -224,7 +266,10 @@ func parseProbe(b []byte) (Meta, error) {
 		}
 		break
 	}
-	m.DurationSec, _ = strconv.ParseFloat(p.Format.Duration, 64)
+	m.DurationSec = positiveDuration(p.Format.Duration)
+	if m.DurationSec == 0 {
+		m.DurationSec = m.streamDurationSec
+	}
 	m.startTimeSec, _ = strconv.ParseFloat(p.Format.StartTime, 64)
 	m.Bitrate, _ = strconv.Atoi(p.Format.BitRate)
 	m.FileSize = parseInt64(p.Format.Size)
@@ -232,6 +277,28 @@ func parseProbe(b []byte) (Meta, error) {
 		return Meta{}, fmt.Errorf("no video stream")
 	}
 	return m, nil
+}
+
+func positiveDuration(value string) float64 {
+	seconds, err := strconv.ParseFloat(value, 64)
+	if err != nil || !(seconds > 0) || math.IsInf(seconds, 0) {
+		return 0
+	}
+	return seconds
+}
+
+func taggedStreamDuration(value string) float64 {
+	parts := strings.Split(value, ":")
+	if len(parts) != 3 {
+		return 0
+	}
+	hours, hourErr := strconv.ParseUint(parts[0], 10, 32)
+	minutes, minuteErr := strconv.ParseUint(parts[1], 10, 32)
+	seconds, secondErr := strconv.ParseFloat(parts[2], 64)
+	if hourErr != nil || minuteErr != nil || secondErr != nil || minutes >= 60 || !(seconds >= 0 && seconds < 60) {
+		return 0
+	}
+	return float64(hours*3600+minutes*60) + seconds
 }
 
 func parseInt64(v string) int64 {

@@ -362,7 +362,8 @@ func TestExportUsesHDRColorAfterTrimmingSDRIntro(t *testing.T) {
 		t.Fatal(err)
 	}
 	mixed := filepath.Join(data, "both.mp4")
-	s3FFmpeg(t, "-fflags", "+genpts", "-r", "30", "-i", bitstream, "-c", "copy", mixed)
+	s3FFmpeg(t, "-fflags", "+genpts", "-r", "30", "-i", bitstream,
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-c:v", "copy", "-c:a", "aac", mixed)
 	reference := filepath.Join(data, "reference.mp4")
 	renderPhoneSDRReference(t, hdr, reference, true)
 	frames := s3FFmpeg(t, "-i", mixed, "-map", "0:v", "-f", "framemd5", "-")
@@ -370,8 +371,8 @@ func TestExportUsesHDRColorAfterTrimmingSDRIntro(t *testing.T) {
 		t.Fatal("fixture must contain both independently encoded sections")
 	}
 
-	for _, keepIntro := range []bool{false, true} {
-		t.Run(fmt.Sprintf("keep-intro=%t", keepIntro), func(t *testing.T) {
+	for _, mode := range []string{"HDR only", "two clips", "one clip across change", "reverse across change"} {
+		t.Run(mode, func(t *testing.T) {
 			s, srv, st := rc1MediaServer(t, Deps{DataDir: t.TempDir(), MediaRoots: []string{data}, FFmpegBin: "ffmpeg", FFprobe: "ffprobe"})
 			project, err := st.CreateProject("同一素材的 SDR 和 HDR 段")
 			if err != nil {
@@ -388,19 +389,30 @@ func TestExportUsesHDRColorAfterTrimmingSDRIntro(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			hasAudio := true
 			if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{Status: "ready", Width: 320, Height: 180, Fps: 30,
-				DurationSec: 2, FrameCount: 60, ContentHash: digest}); err != nil {
+				DurationSec: 2, FrameCount: 60, ContentHash: digest, HasAudio: &hasAudio}); err != nil {
 				t.Fatal(err)
 			}
-			at := "0.5"
-			if keepIntro {
+			at, tail, start, wantFrames := "0.5", "0.88", 30, int64(30)
+			if mode != "HDR only" {
+				at, tail, start, wantFrames = "1.5", "1.88", 0, 60
+			}
+			if mode == "two clips" {
 				if _, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 30, 30); err != nil {
 					t.Fatal(err)
 				}
-				at = "1.5"
+				start = 30
 			}
-			if _, err := st.AppendClipWithFPS(project.ID, src.ID, 30, 60, 30); err != nil {
+			clip, err := st.AppendClipWithFPS(project.ID, src.ID, start, 60, 30)
+			if err != nil {
 				t.Fatal(err)
+			}
+			if mode == "reverse across change" {
+				at = "0.5"
+				if _, err := st.Exec("UPDATE clips SET reverse=1 WHERE id=?", clip.ID); err != nil {
+					t.Fatal(err)
+				}
 			}
 			client := historyTestClient(t, srv)
 			endpoint := fmt.Sprintf("%s/api/projects/%d/export", srv.URL, project.ID)
@@ -413,10 +425,6 @@ func TestExportUsesHDRColorAfterTrimmingSDRIntro(t *testing.T) {
 				t.Fatalf("output did not complete: %+v (%v)", row, err)
 			}
 			out := filepath.Join(s.d.DataDir, "export", filepath.Base(row.File))
-			wantFrames := int64(30)
-			if keepIntro {
-				wantFrames = 60
-			}
 			if meta, err := media.Probe(t.Context(), "ffprobe", out); err != nil || meta.FrameCount != wantFrames {
 				t.Fatalf("expected %d exported frames: %d (%v)", wantFrames, meta.FrameCount, err)
 			}
@@ -425,7 +433,84 @@ func TestExportUsesHDRColorAfterTrimmingSDRIntro(t *testing.T) {
 			if delta > 4 {
 				t.Errorf("HDR clip differs from an independent SDR reference by %d RGB levels", delta)
 			}
+			for _, sample := range []string{"0.1", tail} {
+				if rms := s3RMS(t, out, sample, "0.08"); rms < 1000 {
+					t.Errorf("recorded audio at %s s must survive export, RMS %.0f", sample, rms)
+				}
+			}
 		})
+	}
+}
+
+func TestExportVFRKeepsTheVisibleFrameAtCut(t *testing.T) {
+	library := t.TempDir()
+	for _, codec := range []string{"libx264", "libx265"} {
+		path := filepath.Join(library, codec+".mp4")
+		args := []string{"-f", "lavfi", "-i", "color=red:s=160x90:r=1:d=3", "-vf",
+			"drawbox=c=blue:t=fill:enable='gte(n,1)',setpts='if(eq(N,0),0,if(eq(N,1),4,6))/TB'",
+			"-fps_mode", "vfr", "-c:v", codec, "-threads:v", "1", "-g", "12", "-bf", "0"}
+		if codec == "libx265" {
+			args = append(args, "-x265-params", "pools=1:frame-threads=1:log-level=error")
+		}
+		s3FFmpeg(t, append(args, path)...)
+		for _, tc := range []struct {
+			name       string
+			start, end int
+			reverse    bool
+		}{
+			{"static interval", 30, 60, false}, {"reverse static interval", 30, 60, true}, {"near the change", 105, 144, false},
+		} {
+			t.Run(codec+"/"+tc.name, func(t *testing.T) {
+				s, srv, st := rc1MediaServer(t, Deps{DataDir: t.TempDir(), MediaRoots: []string{library}, FFmpegBin: "ffmpeg", FFprobe: "ffprobe"})
+				p, err := st.CreateProject("变帧率录屏选帧")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := st.SetAspectRatio(p.ID, "16:9"); err != nil {
+					t.Fatal(err)
+				}
+				src, err := st.CreateSource(p.ID, path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				digest, err := media.ContentHash(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{Status: "ready", Width: 160, Height: 90, Fps: 30, DurationSec: 7,
+					ContentHash: digest}); err != nil {
+					t.Fatal(err)
+				}
+				clip, err := st.AppendClipWithFPS(p.ID, src.ID, tc.start, tc.end, 30)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.reverse {
+					if _, err := st.Exec("UPDATE clips SET reverse=1 WHERE id=?", clip.ID); err != nil {
+						t.Fatal(err)
+					}
+				}
+				endpoint := fmt.Sprintf("%s/api/projects/%d/export", srv.URL, p.ID)
+				code, body := historyRequest(t, historyTestClient(t, srv), http.MethodPost, endpoint, `{"resolution":"480p"}`)
+				if code != http.StatusAccepted || !s.WaitBackgroundTimeout(25*time.Second) {
+					t.Fatalf("export %d %s", code, body)
+				}
+				row, err := st.GetLastExport(p.ID)
+				if err != nil || row == nil || row.Status != "done" {
+					t.Fatalf("cut must render the frame visible at its beginning: %+v (%v)", row, err)
+				}
+				out := filepath.Join(s.d.DataDir, "export", filepath.Base(row.File))
+				if meta, err := media.Probe(t.Context(), "ffprobe", out); err != nil || meta.FrameCount != int64(tc.end-tc.start) {
+					t.Fatalf("VFR clip must preserve project frame count: %+v (%v)", meta, err)
+				}
+				s3AssertColor(t, s3RGB(t, out, "0.2"), 50, 50, "red")
+				if tc.name == "near the change" {
+					s3AssertColor(t, s3RGB(t, out, "0.7"), 50, 50, "blue")
+				} else {
+					s3AssertColor(t, s3RGB(t, out, "0.7"), 50, 50, "red")
+				}
+			})
+		}
 	}
 }
 
@@ -438,6 +523,8 @@ func TestExportUsesFrameColorAndWritesCompleteRec709(t *testing.T) {
 		{"PQ with misleading stream tags", "bt2020", "smpte2084", "bt2020nc", "libx265", true},
 		{"BT601", "smpte170m", "smpte170m", "smpte170m", "libx264", false},
 		{"sRGB", "bt709", "iec61966-2-1", "bt709", "libx264", false},
+		{"BT470 transfer with BT709 matrix", "bt709", "bt470bg", "bt709", "libx264", false},
+		{"SMPTE 240M SDR", "smpte240m", "smpte240m", "smpte240m", "libx264", false},
 		{"untagged H264", "", "", "", "libx264", false},
 		{"untagged HEVC", "", "", "", "libx265", false},
 	} {

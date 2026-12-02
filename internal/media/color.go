@@ -39,13 +39,16 @@ func (tags videoColorTags) withDefaults(fallback videoColorTags) videoColorTags 
 func classifyVideoColor(transfer, primaries, matrix string) VideoColor {
 	var color VideoColor
 	wideMatrix := matrix == "bt2020nc" || matrix == "bt2020c"
-	matrix601 := matrix == "smpte170m" || matrix == "bt470bg"
+	legacyMatrix := matrix == "smpte170m" || matrix == "bt470bg" || matrix == "smpte240m"
+	legacyPrimaries := primaries == "smpte170m" || primaries == "bt470bg" || primaries == "bt470m" || primaries == "smpte240m"
+	legacyTransfer := transfer == "smpte170m" || transfer == "smpte240m" ||
+		transfer == "bt470m" || transfer == "bt470bg" || transfer == "gamma22" || transfer == "gamma28"
 	switch {
 	case transfer == "smpte2084" || transfer == "arib-std-b67":
 		color.kind = colorHDR
 	case wideMatrix || primaries == "bt2020" || primaries == "smpte431" || primaries == "smpte432":
 		color.kind = colorConvertSDR
-	case matrix601 || primaries == "smpte170m" || primaries == "bt470bg" || transfer == "smpte170m" || transfer == "iec61966-2-1":
+	case legacyMatrix || legacyPrimaries || legacyTransfer || transfer == "iec61966-2-1":
 		color.kind = colorConvertSDR
 	case matrix == "bt709":
 		color.kind = colorBT709
@@ -60,10 +63,10 @@ func classifyVideoColor(transfer, primaries, matrix string) VideoColor {
 		switch {
 		case color.kind == colorHDR || wideMatrix:
 			primaries = "bt2020"
-		case matrix601:
+		case legacyMatrix:
 			primaries = matrix
-		case transfer == "smpte170m":
-			primaries = "smpte170m"
+		case transfer == "smpte170m" || transfer == "smpte240m":
+			primaries = transfer
 		default:
 			primaries = "bt709"
 		}
@@ -74,7 +77,7 @@ func classifyVideoColor(transfer, primaries, matrix string) VideoColor {
 		switch primaries {
 		case "bt2020":
 			matrix = "bt2020nc"
-		case "smpte170m", "bt470bg":
+		case "smpte170m", "bt470bg", "smpte240m":
 			matrix = primaries
 		}
 		tags = append(tags, "colorspace="+matrix)
@@ -88,6 +91,10 @@ func classifyVideoColor(transfer, primaries, matrix string) VideoColor {
 			transfer = "iec61966-2-1"
 		case "smpte170m", "bt470bg":
 			transfer = "smpte170m"
+		case "smpte240m":
+			transfer = "smpte240m"
+		case "bt470m":
+			transfer = "gamma22"
 		}
 		tags = append(tags, "color_trc="+transfer)
 	}

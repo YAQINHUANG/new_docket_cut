@@ -134,6 +134,26 @@ func TestStageExportSourcesRejectsCancelledTask(t *testing.T) {
 	}
 }
 
+func TestStageExportSourcesRejectsTruncatedLegacyRecording(t *testing.T) {
+	data := t.TempDir()
+	sourcePath := filepath.Join(data, "recording.mp4")
+	s1Write(t, sourcePath, "first part and remainder of recording")
+	s := &server{d: Deps{DataDir: data}}
+	s.exportFreeBytes = func(string) (int64, error) {
+		return 1 << 30, os.Truncate(sourcePath, int64(len("first part")))
+	}
+	clip := []media.ExportClipV2{{SrcPath: sourcePath}}
+	_, cleanup, err := s.stageExportSources(t.Context(), nil, []*store.Source{{ID: 1, Path: sourcePath}}, clip, 1)
+	defer cleanup()
+	if err == nil || clip[0].SrcPath != sourcePath {
+		t.Errorf("truncated source must not be handed off for export: %v, %q", err, clip[0].SrcPath)
+	}
+	matches, err := filepath.Glob(filepath.Join(data, "export-staging", "*", snapshotReceiptName))
+	if err != nil || len(matches) != 0 {
+		t.Errorf("truncated recording was registered as a complete snapshot: %v (%v)", matches, err)
+	}
+}
+
 func TestStageExportSourcesRejectsChangedRawContent(t *testing.T) {
 	tmp := t.TempDir()
 	sourcePath := filepath.Join(tmp, "source.mp4")

@@ -80,6 +80,24 @@ func TestParseProbeReadsFileSizeFromFormat(t *testing.T) {
 	}
 }
 
+func TestProbeUsesStreamDurationWhenContainerOmitsIt(t *testing.T) {
+	for _, tc := range []struct {
+		name, metadata string
+		want           float64
+	}{
+		{"numeric stream duration", `{"streams":[{"codec_type":"video","codec_name":"h264","duration":"1200.125"}],"format":{"duration":"N/A"}}`, 1200.125},
+		{"Matroska duration tag", `{"streams":[{"codec_type":"video","codec_name":"h264","tags":{"DURATION":"00:18:24.5"}},{"codec_type":"audio","tags":{"DURATION":"00:20:00.250000000"}}],"format":{}}`, 1200.25},
+		{"valid container duration", `{"streams":[{"codec_type":"video","codec_name":"h264","duration":"1200.125"}],"format":{"duration":"1201"}}`, 1201},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			meta, err := parseProbe([]byte(tc.metadata))
+			if err != nil || meta.DurationSec != tc.want || meta.ProcessingDuration() != tc.want {
+				t.Fatalf("duration = %.6f, processing duration = %.6f (%v), want %.6f", meta.DurationSec, meta.ProcessingDuration(), err, tc.want)
+			}
+		})
+	}
+}
+
 func TestProbeUsesFFprobeSizeWithoutSecondStat(t *testing.T) {
 	ffprobe := filepath.Join(t.TempDir(), "fake-ffprobe")
 	if runtime.GOOS == "windows" {

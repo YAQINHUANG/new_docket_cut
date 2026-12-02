@@ -104,7 +104,7 @@ func prepareReverseClip(ctx context.Context, ffmpeg, ffprobe string, clip Export
 	common := []string{"-nostdin", "-y", "-loglevel", "error", "-filter_complex_threads", "2", "-filter_threads", "2", "-threads", "2"}
 	encode := []string{"-c:v", "libx264", "-qp", "0", "-preset", "ultrafast", "-threads:v", "2", "-bf", "0", "-pix_fmt", "yuv420p", "-r", strconv.Itoa(fps), "-fps_mode", "cfr"}
 	var graph strings.Builder
-	clip.writeVideoInput(&graph, 0, fps, frames)
+	clip.writeVideoInput(&graph, 0, fps, frames, "forward")
 	fmt.Fprintf(&graph, ",scale=%d:%d[v]", width, height)
 	if hasAudio {
 		graph.WriteString(";")
@@ -112,7 +112,11 @@ func prepareReverseClip(ctx context.Context, ffmpeg, ffprobe string, clip Export
 		fmt.Fprintf(&graph, ",aresample=%d:async=1,aformat=channel_layouts=stereo,apad=whole_len=%d,atrim=end_sample=%d,asetpts=N/SR/TB[a]",
 			exportAudioRate, samples, samples)
 	}
-	args := append(append([]string{}, common...), "-i", clip.SrcPath, "-filter_complex", graph.String(), "-map", "[v]")
+	args := append([]string{}, common...)
+	if clip.preserveVideoState {
+		args = append(args, "-reinit_filter:v", "0")
+	}
+	args = append(args, "-i", clip.SrcPath, "-filter_complex", graph.String(), "-map", "[v]")
 	// Matroska carries the matrix and range for raw YUV, including BT.709 full
 	// range. AVI's I420 stream discarded both before the reverse pass.
 	args = append(args, "-c:v", "rawvideo", "-pix_fmt", "yuv420p", "-tag:v", "I420", "-threads:v", "1", "-r", strconv.Itoa(fps), "-fps_mode", "cfr",
