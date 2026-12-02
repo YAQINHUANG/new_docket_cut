@@ -372,3 +372,32 @@ func TestPublishedProxyCannotBeImportedWhileTaskIsPending(t *testing.T) {
 		})
 	}
 }
+
+func TestOrphanCleanupDoesNotDeleteAReplacementOnWrongVolume(t *testing.T) {
+	s, st, data, _, _ := s1Fixture(t)
+	if physicalCleanupCount(t, data, 1) == 0 {
+		t.Skip("requires confirmed file removal")
+	}
+	path := filepath.Join(data, "archive", "material.mp4")
+	s1Write(t, path, "saved original")
+	hash, err := media.QuickHash(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := st.CreateProject("需要核对归属的原片")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := st.CreateSourceWithQuickHash(project.ID, path, hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate another volume presenting the same registered path.
+	replacement := "a different mp"
+	s1Write(t, path, replacement)
+	result, err := s.cleanConfirmedOrphan(*src)
+	if err != nil || result.Outcome != "protected" {
+		t.Errorf("wrong-volume file must be protected: %+v (%v)", result, err)
+	}
+	checkFixtureBytes(t, path, replacement)
+}

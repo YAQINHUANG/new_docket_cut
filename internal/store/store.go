@@ -1573,6 +1573,11 @@ func (s *Store) countSourcesByPaths(paths []SourceCleanupPath, exceptID int64, c
 nextSource:
 	for _, src := range sources {
 		if src.ID == exceptID {
+			// Explicit orphan cleanup excludes its own reference, but must
+			// still reject a different file presented at that recorded path.
+			if checkOriginals && stats.stat(sourcePathKey(src.Path)) != nil && !sourceOriginalAvailable(src, stats) {
+				unavailable = true
+			}
 			continue
 		}
 		for _, asset := range sourcePathStrings(src) {
