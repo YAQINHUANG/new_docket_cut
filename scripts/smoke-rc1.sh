@@ -145,6 +145,13 @@ test "$(docker inspect -f '{{.State.StartedAt}}' "$application")" = "$started_at
 ./scripts/compose.sh stop app
 assert_wrong_config_rejected
 test "$(docker inspect -f '{{.State.Running}}' "$application")" = false
+(
+    export COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME-peer"
+    assert_wrong_config_rejected
+    ./scripts/backup.sh "$smoke_dir/upgrade-backup.tar"
+    tar -xOf "$smoke_dir/upgrade-backup.tar" app/config.yaml | cmp - "$DOCKET_CONFIG_FILE"
+)
+test "$(docker inspect -f '{{.State.Running}}' "$application")" = false
 ./scripts/compose.sh start app
 wait_app
 started_at=$(docker inspect -f '{{.State.StartedAt}}' "$application")

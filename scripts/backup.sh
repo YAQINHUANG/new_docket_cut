@@ -155,15 +155,12 @@ for container in $installed_containers; do
     if [ "$other_data" = "$data_source" ] || [ "$other_data" -ef "$data_source" ]; then
         other_project=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$container")
         active=$(docker inspect -f '{{.State.Running}}' "$container")
-        if [ "$other_project" != "$project" ]; then
-            if [ "$active" = true ]; then
-                echo '另一个应用正在使用这个数据目录。请在飞牛 Docker 停止该应用，再重新备份。' >&2
-                exit 1
-            fi
-            continue
+        if [ "$other_project" != "$project" ] && [ "$active" = true ]; then
+            echo '另一个应用正在使用这个数据目录。请在飞牛 Docker 停止该应用，再重新备份。' >&2
+            exit 1
         fi
-        active_config=$(config_mount "$container")
-        if [ "$active_config" != "$config_source" ] && ! [ "$active_config" -ef "$config_source" ]; then
+        installed_config=$(config_mount "$container")
+        if [ "$installed_config" != "$config_source" ] && ! [ "$installed_config" -ef "$config_source" ]; then
             echo '备份配置与原应用不同。请使用原应用的配置文件路径。' >&2
             exit 1
         fi
