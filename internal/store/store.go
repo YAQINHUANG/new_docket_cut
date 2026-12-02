@@ -1534,15 +1534,19 @@ func (s *Store) CountSourcesByPath(path string) (int, error) {
 }
 
 func (s *Store) CountSourcesByPathExcept(path string, exceptID int64) (int, error) {
-	return s.countSourcesByPaths([]SourceCleanupPath{{Path: path}}, exceptID)
+	return s.countSourcesByPaths([]SourceCleanupPath{{Path: path}}, exceptID, false)
 }
 
-// CountSourcesByPaths counts each Source once across a set of cleanup paths.
-func (s *Store) CountSourcesByPaths(paths []SourceCleanupPath) (int, error) {
-	return s.countSourcesByPaths(paths, 0)
+var ErrSourceReferencesUnavailable = errors.New("an original source cannot be inspected")
+
+// CheckSourcePathReferences is used before deleting originals or files that a
+// project could have imported through a different mount. An offline path
+// cannot rule out such a reference, even if its name differs.
+func (s *Store) CheckSourcePathReferences(paths []SourceCleanupPath) (int, error) {
+	return s.countSourcesByPaths(paths, 0, true)
 }
 
-func (s *Store) countSourcesByPaths(paths []SourceCleanupPath, exceptID int64) (int, error) {
+func (s *Store) countSourcesByPaths(paths []SourceCleanupPath, exceptID int64, checkOriginals bool) (int, error) {
 	stats := make(sourcePathStats)
 	locations := make([]sourcePathLocation, 0, len(paths))
 	for _, path := range paths {
@@ -1558,6 +1562,7 @@ func (s *Store) countSourcesByPaths(paths []SourceCleanupPath, exceptID int64) (
 		return 0, err
 	}
 	n := 0
+	unavailable := false
 nextSource:
 	for _, src := range sources {
 		if src.ID == exceptID {
@@ -1575,6 +1580,30 @@ nextSource:
 				}
 			}
 		}
+		if checkOriginals && !unavailable && src.Path != "" && stats.stat(sourcePathKey(src.Path)) == nil {
+			// A failed upload can leave a placeholder without an original.
+			// A previously indexed source or any timeline reference still
+			// needs protection while its mount is unavailable.
+			if src.Status == "ready" || src.Status == "missing" || src.ContentHash != "" || src.FrameCount > 0 || src.DurationSec > 0 {
+				unavailable = true
+			} else {
+				clips, err := s.GetSourceRefCount(src.ID)
+				if err != nil {
+					return 0, err
+				}
+				if clips > 0 {
+					unavailable = true
+				} else {
+					unavailable, err = s.SourceHasHistory(src.ID)
+					if err != nil {
+						return 0, err
+					}
+				}
+			}
+		}
+	}
+	if n == 0 && unavailable {
+		return 0, ErrSourceReferencesUnavailable
 	}
 	return n, nil
 }

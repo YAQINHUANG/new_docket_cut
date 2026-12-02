@@ -251,6 +251,10 @@ func cleanupStaleStagingDirectory(root *os.Root, st *store.Store, name, kind str
 	}
 	lease, refs, err := checkStagingReferences(st, dir)
 	defer lease.Release()
+	if errors.Is(err, store.ErrSourceReferencesUnavailable) {
+		result.Protected++
+		return
+	}
 	if err != nil {
 		result.Failed++
 		return
@@ -287,7 +291,7 @@ func checkStagingReferences(st *store.Store, dir *os.Root) (*store.SourcePathLea
 		return nil, 0, err
 	}
 	lease := st.AcquireSourcePathWrite(paths)
-	refs, err := st.CountSourcesByPaths(paths)
+	refs, err := st.CheckSourcePathReferences(paths)
 	return lease, refs, err
 }
 
@@ -535,6 +539,13 @@ func cleanupStaleImportArtifact(root *os.Root, name, path, kind string, isDir bo
 		return
 	}
 	refs, countErr := st.CountSourcesByPath(path)
+	if kind == uploadStagingKind {
+		refs, countErr = st.CheckSourcePathReferences([]store.SourceCleanupPath{{Path: path}})
+		if errors.Is(countErr, store.ErrSourceReferencesUnavailable) {
+			result.Protected++
+			return
+		}
+	}
 	protected, transferErr := pendingTransferProtectsPath(st, dataDir, path)
 	if err := errors.Join(countErr, transferErr); err != nil {
 		log.Printf("staging_cleanup_reference_failed kind=%s name=%s err=%v", kind, name, err)

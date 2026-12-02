@@ -66,8 +66,16 @@ func (s *server) isStagedUploadPath(resolved string) bool {
 	if err != nil {
 		return true
 	}
-	rel, err := filepath.Rel(resolveExistingPrefix(uploads), resolved)
-	return err == nil && rel == name
+	return store.SourcePathsOverlap(uploads, resolved)
+}
+
+func (s *server) isActiveUploadFile(info os.FileInfo) bool {
+	matched := false
+	s.activeUploadFiles.Range(func(_, entry any) bool {
+		matched = os.SameFile(info, entry.(os.FileInfo))
+		return !matched
+	})
+	return matched
 }
 
 func openUploadRoot(dataDir string) (*os.Root, error) {
@@ -80,7 +88,7 @@ func openUploadRoot(dataDir string) (*os.Root, error) {
 }
 
 // 上传仍在数据盘流式写入。只给刚由本任务创建的文件登记暂存归属。
-func uploadStagingFileOps(root *os.Root, ops uploadFileOps, ext string, owned *fs.FileInfo) uploadFileOps {
+func uploadStagingFileOps(root *os.Root, ops uploadFileOps, ext string, register func(*os.File, os.FileInfo)) uploadFileOps {
 	create := ops.createTemp
 	ops.createTemp = func(dir, _ string) (uploadTempFile, error) {
 		temp, err := create(dir, uploadStagingPrefix+"*"+ext)
@@ -94,7 +102,7 @@ func uploadStagingFileOps(root *os.Root, ops uploadFileOps, ext string, owned *f
 		if err != nil || pathErr != nil || !isUploadStagingName(name) || !atPath.Mode().IsRegular() || !os.SameFile(info, atPath) {
 			return nil, errors.Join(errCleanupIdentity, err, pathErr, file.Close())
 		}
-		*owned = info
+		register(file, info)
 		recordStagingOwnerAt(root, name, uploadStagingKind, name, info)
 		return file, nil
 	}

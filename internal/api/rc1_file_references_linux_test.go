@@ -2,6 +2,8 @@ package api
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -31,7 +33,7 @@ func readOnlyMediaAlias(t *testing.T, dir string) string {
 }
 
 func TestExportDeletionAndHistoryRecheckFileReferences(t *testing.T) {
-	for _, change := range []string{"replacement", "hard_link", "bind_mount"} {
+	for _, change := range []string{"replacement", "hard_link", "bind_mount", "mount_unavailable"} {
 		t.Run(change, func(t *testing.T) {
 			s, st, data, _, request := s1Fixture(t)
 			editor, err := st.CreateProject("成片")
@@ -69,21 +71,28 @@ func TestExportDeletionAndHistoryRecheckFileReferences(t *testing.T) {
 			case "replacement":
 				want, contents = "file_changed", "another video"
 				s1Write(t, path, contents)
-			case "hard_link", "bind_mount":
+			case "hard_link", "bind_mount", "mount_unavailable":
 				var alias string
-				if change == "hard_link" {
+				switch change {
+				case "hard_link":
 					alias = filepath.Join(t.TempDir(), "material.mp4")
 					if err := os.Link(path, alias); err != nil {
 						t.Fatal(err)
 					}
-				} else {
+				case "bind_mount":
 					alias = filepath.Join(readOnlyMediaAlias(t, filepath.Dir(path)), name)
+				case "mount_unavailable":
+					alias = disconnectMediaAlias(t, path)
+					want = "references_unavailable"
 				}
 				src, err := st.CreateSource(other.ID, alias)
 				if err != nil {
 					t.Fatal(err)
 				}
 				if _, err := st.AppendClipWithFPS(other.ID, src.ID, 0, 30, 30); err != nil {
+					t.Fatal(err)
+				}
+				if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{Status: "ready", Fps: 30, FrameCount: 30, DurationSec: 1}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -101,8 +110,29 @@ func TestExportDeletionAndHistoryRecheckFileReferences(t *testing.T) {
 	}
 }
 
+// Model a mount point that is present but no longer exposes the previously
+// visible file. The target stays on the same filesystem and has one name.
+func disconnectMediaAlias(t *testing.T, path string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "media")
+	if err := os.Symlink(filepath.Dir(path), dir); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(dir, filepath.Base(path))
+	if !store.SourcePathsOverlap(alias, path) {
+		t.Fatal("original must resolve through the connected alias")
+	}
+	if err := os.Rename(dir, dir+".disconnected"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return alias
+}
+
 func TestLiveAndStartupStagingPreserveReferencedFile(t *testing.T) {
-	for _, mode := range []string{"live_direct", "live_bind", "restart_bind"} {
+	for _, mode := range []string{"live_direct", "live_bind", "restart_bind", "live_offline", "restart_offline"} {
 		t.Run(mode, func(t *testing.T) {
 			data := canonicalTransferTempDir(t)
 			st := stagingTestStore(t)
@@ -119,17 +149,27 @@ func TestLiveAndStartupStagingPreserveReferencedFile(t *testing.T) {
 				t.Fatal(err)
 			}
 			r := snapshot
-			if mode != "live_direct" {
+			switch mode {
+			case "live_bind", "restart_bind":
 				r = filepath.Join(readOnlyMediaAlias(t, filepath.Dir(snapshot)), filepath.Base(snapshot))
+			case "live_offline", "restart_offline":
+				r = disconnectMediaAlias(t, snapshot)
 			}
 			project, err := st.CreateProject("旧项目引用暂存文件")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := st.CreateSource(project.ID, r); err != nil {
+			src, err := st.CreateSource(project.ID, r)
+			if err != nil {
 				t.Fatal(err)
 			}
-			if mode == "restart_bind" {
+			if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{Status: "ready", Fps: 30, FrameCount: 30, DurationSec: 1}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 30, 30); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "restart_bind" || mode == "restart_offline" {
 				result, err := cleanupStaleStagingAt(data, st, time.Hour, time.Now().Add(48*time.Hour))
 				if err != nil || result.Protected != 1 || result.Removed != 0 {
 					t.Errorf("startup must preserve the aliased original: %+v (%v)", result, err)
@@ -139,5 +179,33 @@ func TestLiveAndStartupStagingPreserveReferencedFile(t *testing.T) {
 			checkFixtureBytes(t, snapshot, "original")
 			checkFixtureBytes(t, original, "original")
 		})
+	}
+}
+
+func TestActiveUploadCannotBecomeAnOriginalThroughAnAlias(t *testing.T) {
+	var s *server
+	var checked bool
+	hooks := uploadHandlerHooks{openInput: func(path string) (*importInput, error) {
+		checked = true
+		alias := filepath.Join(s.d.DataDir, "another-name.mp4")
+		if err := os.Link(path, alias); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Remove(alias)
+		input, err := s.openImportInput(alias)
+		if err == nil {
+			input.close()
+			t.Error("media import opened the original handle of an in-flight upload")
+		}
+		return s.openDataImportInput(path)
+	}}
+	_, current, handler, pid, token, closeServer := newUploadBoundaryServerWithStore(t, hooks, nil)
+	s = current
+	defer closeServer()
+	s.d.MediaRoots = []string{s.d.DataDir}
+	reply := httptest.NewRecorder()
+	handler.ServeHTTP(reply, newUploadBoundaryRequest(t, pid, token, []byte("test upload body")))
+	if reply.Code != http.StatusAccepted || !checked {
+		t.Fatalf("upload control = %d %s, checked=%t", reply.Code, reply.Body, checked)
 	}
 }

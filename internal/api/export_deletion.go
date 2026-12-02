@@ -216,6 +216,9 @@ func (s *server) deleteConfirmedExport(pid int64, target exportDeleteTarget) sto
 		return save("protected", "identity_unconfirmed")
 	}
 	referenced, err := s.exportPathReferenced(file, abs, target.ID)
+	if errors.Is(err, store.ErrSourceReferencesUnavailable) {
+		return save("protected", "references_unavailable")
+	}
 	if err != nil {
 		return save("failed", "reference_query")
 	}
@@ -281,7 +284,7 @@ func (s *server) exportPathReferenced(file, path string, id int64) (bool, error)
 	if err != nil || referenced {
 		return referenced, err
 	}
-	refs, err := s.d.Store.CountSourcesByPath(path)
+	refs, err := s.d.Store.CheckSourcePathReferences([]store.SourceCleanupPath{{Path: path}})
 	return refs > 0, err
 }
 
@@ -305,6 +308,9 @@ func (s *server) currentExportDeletion(root *os.Root, row *store.Export, prior s
 		return exportDeletionResult(prior, "protected", exportFileChanged)
 	}
 	referenced, err := s.exportPathReferenced(row.File, path, row.ID)
+	if errors.Is(err, store.ErrSourceReferencesUnavailable) {
+		return exportDeletionResult(prior, "protected", "references_unavailable")
+	}
 	if err != nil {
 		return exportDeletionResult(prior, "protected", "reference_query")
 	}

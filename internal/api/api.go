@@ -238,6 +238,7 @@ type server struct {
 	// uploadHandlerHooks 只在构造时安装，上传 handler 不得绕过其资源和 Store 操作边界。
 	uploadHandlerHooks uploadHandlerHooks
 	uploadStagingMu    sync.RWMutex // manual cleanup excludes active uploads
+	activeUploadFiles  sync.Map     // *os.File -> os.FileInfo until publication or cleanup
 }
 
 const importTaskWaitTimeout = 5 * time.Second
@@ -1701,6 +1702,10 @@ func (s *server) openImportInputAtPath(path string, requireMediaRoot bool) (*imp
 	if !srcInfo.Mode().IsRegular() {
 		_ = srcFile.Close()
 		return nil, errors.New("source is not a regular file")
+	}
+	if requireMediaRoot && s.isActiveUploadFile(srcInfo) {
+		_ = srcFile.Close()
+		return nil, errors.New("source is an unfinished upload")
 	}
 	return &importInput{file: srcFile, resolvedPath: resolvedPath, size: srcInfo.Size(), modTime: srcInfo.ModTime(), identity: srcInfo}, nil
 }
@@ -4942,7 +4947,7 @@ func (s *server) browseHandler(c *gin.Context) {
 		if e.Type()&os.ModeSymlink != 0 {
 			real = resolveExistingPrefix(real)
 		}
-		if isInternalMediaStagingPath(dataRoot, real) || (isUploadStagingName(name) && !s.pathAllowed(full)) || (isExportDir && s.hideUnregisteredExport(name)) {
+		if isInternalMediaStagingPath(dataRoot, real) || s.isStagedUploadPath(real) || s.isActiveUploadFile(info) || (isExportDir && s.hideUnregisteredExport(name)) {
 			continue
 		}
 		// v2.8 切片93 O-19: mod_time 用于前端按日期排序（Unix 秒，int64）
@@ -5596,7 +5601,16 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 	}
 	defer uploadRoot.Close()
 	var owned os.FileInfo
-	fileOps := uploadStagingFileOps(uploadRoot, s.uploadHandlerHooks.fileOps, ext, &owned)
+	var stagingFile *os.File
+	fileOps := uploadStagingFileOps(uploadRoot, s.uploadHandlerHooks.fileOps, ext, func(file *os.File, info os.FileInfo) {
+		owned, stagingFile = info, file
+		s.activeUploadFiles.Store(file, info)
+	})
+	defer func() {
+		if stagingFile != nil {
+			s.activeUploadFiles.Delete(stagingFile)
+		}
+	}()
 	contentHash := sha256.New()
 	savePath, saveErr := saveUploadedFileAtomicWithOps(fileOps, io.NopCloser(io.TeeReader(file, contentHash)), uploadDir, ext)
 	if saveErr != nil {
