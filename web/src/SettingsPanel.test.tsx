@@ -79,6 +79,15 @@ describe("SettingsPanel (切片51)", () => {
     expect(screen.queryByText("保存成片不可用，请核对数据目录")).toBeNull();
   });
 
+  it("顶层只读时显示已经可用的成片保存能力", async () => {
+    vi.mocked(health).mockResolvedValueOnce({ ok: true, data_directory: {
+      writable: false, publication: false, upload_publication: false, export_publication: true, keyframe_export: true, xattrs: false,
+    } });
+    render(<SettingsPanel />);
+    expect(await screen.findByText("普通成片和带关键帧的成片均可保存")).toBeVisible();
+    expect(screen.getByText("上传素材不可用，请核对数据目录")).toBeVisible();
+  });
+
   it("保存按钮调用 setApiBase + localStorage.setItem", () => {
     const mockSetApiBase = vi.mocked(setApiBase);
     const setItemSpy = vi.spyOn(Storage.prototype, "setItem");

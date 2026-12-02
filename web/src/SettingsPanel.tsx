@@ -74,9 +74,13 @@ export function EncoderStatus() {
       <h3 style={{ margin: "8px 0 4px", fontSize: 14 }}>数据目录自检</h3>
       {status?.data_directory ? (
         <dl style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "4px 12px", margin: 0, fontSize: 13 }}>
-          <dt>写入</dt><dd style={{ margin: 0 }}>{status.data_directory.writable ? "可写" : "不可写"}</dd>
+          <dt>数据目录顶层写入</dt><dd style={{ margin: 0 }}>{status.data_directory.writable ? "可写" : "不可写"}</dd>
           {status.data_directory.publication !== undefined && <>
             <dt>保存成片和素材</dt><dd style={{ margin: 0 }}>{publicationLabel(status.data_directory)}</dd>
+          </>}
+          {!status.data_directory.writable && status.data_directory.export_publication && <>
+            <dt>保存成片</dt><dd style={{ margin: 0 }}>{status.data_directory.keyframe_export
+              ? "普通成片和带关键帧的成片均可保存" : "普通成片可保存"}</dd>
           </>}
           {status.data_directory.export_publication && status.data_directory.keyframe_export === false && <>
             <dt>带关键帧的成片</dt><dd style={{ margin: 0 }}>暂不可用，请核对数据目录</dd>
