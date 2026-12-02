@@ -8,7 +8,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func sourceEntryIdentity(path string, info os.FileInfo) string {
+// FileEntryIdentity identifies a filesystem entry independently of its contents.
+func FileEntryIdentity(path string, info os.FileInfo) string {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || stat.Ino == 0 {
 		return ""

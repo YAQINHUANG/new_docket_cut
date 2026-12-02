@@ -4,6 +4,6 @@ package store
 
 import "os"
 
-func sourceEntryIdentity(string, os.FileInfo) string {
+func FileEntryIdentity(string, os.FileInfo) string {
 	return ""
 }

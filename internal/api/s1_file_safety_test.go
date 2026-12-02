@@ -528,6 +528,28 @@ func TestS1TransferProcessRestartRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer st.Close()
+			if phase == "published" {
+				// The archive mount disappeared, leaving an empty directory at
+				// the same visible path. Absence on that disk is not a rollback.
+				disconnected := target + ".disconnected"
+				if err := os.Rename(target, disconnected); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.RemoveAll(disconnected) })
+				if err := os.Mkdir(target, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if pending, err := RecoverStorageTransfers(st, data, []string{target}); err != nil || pending != 1 {
+					t.Errorf("recovery on a different volume must keep the journal: %d, %v", pending, err)
+				}
+				checkFixtureBytes(t, filepath.Join(disconnected, "strip", "asset", "1.jpg"), "synthetic")
+				if err := os.Remove(target); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(disconnected, target); err != nil {
+					t.Fatal(err)
+				}
+			}
 			for i := 0; i < 2; i++ {
 				if pending, err := RecoverStorageTransfers(st, data, []string{target}); err != nil || pending != 0 {
 					t.Fatalf("restart recovery %d %v", pending, err)
@@ -546,6 +568,11 @@ func TestS1TransferProcessRestartRecovery(t *testing.T) {
 			}
 			if got, err := os.ReadFile(filepath.Join(want, "1.jpg")); err != nil || string(got) != "synthetic" {
 				t.Fatal("restart lost complete asset")
+			}
+			if phase == "published" {
+				if _, err := os.Stat(filepath.Join(target, "strip", "asset")); !os.IsNotExist(err) {
+					t.Fatalf("rollback after reconnect must retire its own target copy: %v", err)
+				}
 			}
 		})
 	}

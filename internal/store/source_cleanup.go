@@ -186,7 +186,7 @@ func (cache sourceIdentityCache) identify(path string, stats sourcePathStats) st
 	var identity string
 	if path != "" {
 		if info := stats.stat(path); info != nil {
-			identity = sourceEntryIdentity(path, info)
+			identity = FileEntryIdentity(path, info)
 		}
 	}
 	cache[path] = identity

@@ -28,6 +28,8 @@ type transferFile struct {
 }
 type transferUnit struct {
 	Target     string                        `json:"target"`
+	SourceRoot string                        `json:"source_root_identity,omitempty"`
+	TargetRoot string                        `json:"target_root_identity,omitempty"`
 	Rel        string                        `json:"rel"`
 	Stage      string                        `json:"stage"`
 	StageOwner bool                          `json:"stage_owner,omitempty"`
@@ -650,11 +652,32 @@ func releaseTransferSource(src *os.Root, u transferUnit) error {
 }
 
 // finishStorageTransfer 不重做复制或覆盖目标。提交后仅在目标完整且旧资产无引用时释放旧资产。
+func transferRootIdentity(root *os.Root) string {
+	info, err := root.Stat(".")
+	if err != nil {
+		return ""
+	}
+	return store.FileEntryIdentity(root.Name(), info)
+}
+
 func finishStorageTransfer(st *store.Store, src, dst *os.Root, dataDir string, j store.StorageTransferJob, u transferUnit) error {
+	if (u.SourceRoot != "" && transferRootIdentity(src) != u.SourceRoot) ||
+		(u.TargetRoot != "" && transferRootIdentity(dst) != u.TargetRoot) {
+		return errors.New("storage transfer volume changed")
+	}
 	if j.State == "preparing" {
 		// 若旧资产不可读，暂存或已发布副本可能是可恢复的唯一内容。
 		if err := verifyTransferAsset(context.Background(), nil, src, u.Rel, u, "", false); err != nil {
 			return err
+		}
+		if u.TargetRoot == "" && u.StageOwner {
+			// An older journal has no volume identity. If all traces are
+			// absent, keep it until the original target can be inspected.
+			_, targetErr := dst.Lstat(u.Rel)
+			_, stageErr := dst.Lstat(filepath.Dir(u.Stage))
+			if errors.Is(targetErr, os.ErrNotExist) && errors.Is(stageErr, os.ErrNotExist) {
+				return errors.New("storage transfer target cannot be verified")
+			}
 		}
 		if err := rollbackTransferTarget(st, dst, j.ID, u); err != nil {
 			return err
@@ -866,6 +889,7 @@ func (s *server) transferStorage(c *gin.Context) {
 		return
 	}
 	start := time.Now()
+	sourceRoot, targetRoot := transferRootIdentity(src), transferRootIdentity(dst)
 	for _, entry := range entries {
 		if transferCanceled(c.Request.Context(), ch) {
 			result.Canceled = true
@@ -879,7 +903,8 @@ func (s *server) transferStorage(c *gin.Context) {
 				return err
 			}
 			id := hex.EncodeToString(idBytes)
-			u := transferUnit{Target: filepath.Clean(body.Target), Rel: rel, Stage: filepath.Join(".ndc-transfer-"+id, "asset"), StageOwner: true, Directory: entry.IsDir()}
+			u := transferUnit{Target: filepath.Clean(body.Target), SourceRoot: sourceRoot, TargetRoot: targetRoot,
+				Rel: rel, Stage: filepath.Join(".ndc-transfer-"+id, "asset"), StageOwner: true, Directory: entry.IsDir()}
 			lease := s.d.Store.AcquireSourcePathWrite([]store.SourceCleanupPath{{Path: filepath.Join(s.d.DataDir, rel)}, {Path: filepath.Join(body.Target, rel)}})
 			defer lease.Release()
 			var err error
