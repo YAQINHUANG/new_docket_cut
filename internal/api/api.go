@@ -237,9 +237,9 @@ type server struct {
 	importTasksInitMu sync.Mutex
 	importTasks       *importTaskRegistry
 	// uploadHandlerHooks 只在构造时安装，上传 handler 不得绕过其资源和 Store 操作边界。
-	uploadHandlerHooks uploadHandlerHooks
-	uploadStagingMu    sync.RWMutex // manual cleanup excludes active uploads
-	activeUploadFiles  sync.Map     // *os.File -> os.FileInfo until publication or cleanup
+	uploadHandlerHooks    uploadHandlerHooks
+	uploadStagingMu       sync.RWMutex // manual cleanup excludes active uploads
+	unpublishedMediaFiles sync.Map     // *os.File -> os.FileInfo until registration or cleanup
 }
 
 const importTaskWaitTimeout = 5 * time.Second
@@ -263,6 +263,7 @@ type importTask struct {
 	hashDone            <-chan struct{}
 	stage               *ownedStagingDir
 	publishedArtifacts  map[string]os.FileInfo
+	unpublishedMedia    []*os.File
 	inputCleanup        func()
 	inputCleanupOnce    sync.Once
 	artifactCleanupOnce sync.Once
@@ -1703,9 +1704,9 @@ func (s *server) openImportInputAtPath(path string, requireMediaRoot bool) (*imp
 		_ = srcFile.Close()
 		return nil, errors.New("source is not a regular file")
 	}
-	if requireMediaRoot && s.isActiveUploadFile(srcInfo) {
+	if requireMediaRoot && s.isUnpublishedMediaFile(srcInfo) {
 		_ = srcFile.Close()
-		return nil, errors.New("source is an unfinished upload")
+		return nil, errors.New("source is media that has not been published")
 	}
 	return &importInput{file: srcFile, resolvedPath: resolvedPath, size: srcInfo.Size(), modTime: srcInfo.ModTime(), identity: srcInfo}, nil
 }
@@ -4974,7 +4975,7 @@ func (s *server) browseHandler(c *gin.Context) {
 		if e.Type()&os.ModeSymlink != 0 {
 			real = resolveExistingPrefix(real)
 		}
-		if isInternalMediaStagingPath(dataRoot, real) || s.isStagedUploadPath(real) || s.isActiveUploadFile(info) ||
+		if isInternalMediaStagingPath(dataRoot, real) || s.isStagedUploadPath(real) || s.isUnpublishedMediaFile(info) ||
 			s.isUnpublishedImportProxy(real) || (isExportDir && s.hideUnregisteredExport(name)) {
 			continue
 		}
@@ -5632,11 +5633,11 @@ func (s *server) uploadSourceHandler(c *gin.Context) {
 	var stagingFile *os.File
 	fileOps := uploadStagingFileOps(uploadRoot, s.uploadHandlerHooks.fileOps, ext, func(file *os.File, info os.FileInfo) {
 		owned, stagingFile = info, file
-		s.activeUploadFiles.Store(file, info)
+		s.unpublishedMediaFiles.Store(file, info)
 	})
 	defer func() {
 		if stagingFile != nil {
-			s.activeUploadFiles.Delete(stagingFile)
+			s.unpublishedMediaFiles.Delete(stagingFile)
 		}
 	}()
 	contentHash := sha256.New()

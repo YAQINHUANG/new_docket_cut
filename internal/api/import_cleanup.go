@@ -201,6 +201,11 @@ func (s *server) cleanupImportTaskArtifacts(task *importTask) {
 		return
 	}
 	task.artifactCleanupOnce.Do(func() {
+		defer func() {
+			for _, file := range task.unpublishedMedia {
+				s.unpublishedMediaFiles.Delete(file)
+			}
+		}()
 		task.stage.cleanup(s.d.DataDir, s.d.Store, true)
 		for path, expected := range task.publishedArtifacts {
 			// 已移交给 Source 或恢复中的资产不可作为临时对象清理。
@@ -256,6 +261,11 @@ func (s *server) publishOwnedImportArtifact(task *importTask, source, destinatio
 			return err
 		}
 		defer from.Close()
+		if category == "proxy" {
+			file := stage.entries[source].handle
+			s.unpublishedMediaFiles.Store(file, expected)
+			task.unpublishedMedia = append(task.unpublishedMedia, file)
+		}
 		recordStagingOwnerAt(stage.root, source, "import-artifact/"+category, name, expected)
 		return moveImportArtifactAt(from, source, to, name, expected)
 	}

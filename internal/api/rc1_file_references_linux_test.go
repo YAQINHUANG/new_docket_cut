@@ -401,3 +401,33 @@ func TestOrphanCleanupDoesNotDeleteAReplacementOnWrongVolume(t *testing.T) {
 	}
 	checkFixtureBytes(t, path, replacement)
 }
+
+func TestUnregisteredProxyCannotBeImportedThroughRenamedAlias(t *testing.T) {
+	s, _, data, _, _ := s1Fixture(t)
+	stagePath := filepath.Join(data, "import-tasks", "1", "123-4")
+	stage, err := createImportTaskStaging(data, stagePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := &importTask{sourceID: 1, artifactRoot: stagePath, stage: stage, ctx: t.Context()}
+	defer s.cleanupImportTaskArtifacts(task)
+	proxy := filepath.Join(stagePath, "proxy.mp4")
+	if err := task.reserveArtifact(proxy, false); err != nil {
+		t.Fatal(err)
+	}
+	s1Write(t, proxy, "unregistered proxy")
+	meta, err := s.publishImportTaskArtifacts(task, store.SourceMeta{Proxy720: proxy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(data, "other-name.mp4")
+	if err := os.Link(meta.Proxy720, alias); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(alias)
+	s.d.MediaRoots = []string{data}
+	if input, err := s.openImportInput(alias); err == nil {
+		input.close()
+		t.Fatal("publishing a proxy must not expose it as an original through another name")
+	}
+}

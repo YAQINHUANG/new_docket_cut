@@ -140,6 +140,15 @@ func (s *server) isUnpublishedImportProxy(path string) bool {
 	return err != nil || refs == 0
 }
 
+func (s *server) isUnpublishedMediaFile(info os.FileInfo) bool {
+	matched := false
+	s.unpublishedMediaFiles.Range(func(_, entry any) bool {
+		matched = os.SameFile(info, entry.(os.FileInfo))
+		return !matched
+	})
+	return matched
+}
+
 func openStagingDataRoot(dataDir string) (*os.Root, string, error) {
 	abs, err := filepath.Abs(dataDir)
 	if err != nil {

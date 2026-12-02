@@ -69,15 +69,6 @@ func (s *server) isStagedUploadPath(resolved string) bool {
 	return store.SourcePathsOverlap(uploads, resolved)
 }
 
-func (s *server) isActiveUploadFile(info os.FileInfo) bool {
-	matched := false
-	s.activeUploadFiles.Range(func(_, entry any) bool {
-		matched = os.SameFile(info, entry.(os.FileInfo))
-		return !matched
-	})
-	return matched
-}
-
 func openUploadRoot(dataDir string) (*os.Root, error) {
 	root, err := os.OpenRoot(filepath.Clean(dataDir))
 	if err != nil {
