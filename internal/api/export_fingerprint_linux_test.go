@@ -189,6 +189,29 @@ func TestReadOnlyKeyframeDirectoryDoesNotBlockOrdinaryExport(t *testing.T) {
 	}
 }
 
+func TestReadOnlyDataRootWithInstalledExportDirectories(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("requires a non-root app account to enforce permissions")
+	}
+	data := t.TempDir()
+	for _, dir := range []string{"export", "export-staging", "sendcmd"} {
+		if err := os.Mkdir(filepath.Join(data, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(data, stagingLockFileName), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(data, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(data, 0o700) })
+	status := CheckDataDirectory(data)
+	if status.Writable || status.UploadPublication || !status.ExportPublication || !status.KeyframeExport {
+		t.Errorf("a read-only root does not stop exports using already installed directories: %+v", status)
+	}
+}
+
 func TestCheckDataDirectoryLeavesNoProbeFile(t *testing.T) {
 	data := t.TempDir()
 	if got := CheckDataDirectory(data); !got.Writable {

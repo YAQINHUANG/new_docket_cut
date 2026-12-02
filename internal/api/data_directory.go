@@ -21,6 +21,26 @@ func CheckDataDirectory(path string) DataDirectoryStatus {
 		return DataDirectoryStatus{}
 	}
 	defer root.Close()
+	status := checkNewDataDirectory(root)
+	// An installed layout may already have a writable lock and export
+	// directories, even if the top level no longer permits new entries.
+	lock, err := openStagingLock(root, os.O_RDWR)
+	if err == nil {
+		lock.Close()
+	} else if !errors.Is(err, os.ErrNotExist) || !status.Writable {
+		status.Publication = false
+		return status
+	}
+	// Import snapshots are created at the top level. An export can use only
+	// its installed directories and the existing common lock.
+	status.UploadPublication = status.Publication && checkInstalledPublications(root, status, "uploads", "import-tasks", "proxy", "strip", "waveform")
+	status.ExportPublication = checkInstalledPublications(root, status, "export", "export-staging")
+	status.KeyframeExport = status.ExportPublication && checkInstalledDirectory(root, "sendcmd", status).Writable
+	status.Publication = status.UploadPublication && status.ExportPublication
+	return status
+}
+
+func checkNewDataDirectory(root *os.Root) DataDirectoryStatus {
 	name := ".docket-check-" + rand.Text()
 	if err := root.Mkdir(name, 0o700); err != nil {
 		return DataDirectoryStatus{}
@@ -31,40 +51,21 @@ func CheckDataDirectory(path string) DataDirectoryStatus {
 		return DataDirectoryStatus{}
 	}
 	defer probe.Close()
-	status := probeDataPublication(probe)
-	if !status.Publication {
-		return status
-	}
-	// Both pipelines need to open this lock for writing. A lock held by a
-	// running task is normal, so check the handle without acquiring it.
-	lock, err := openStagingLock(root, os.O_RDWR)
-	if err == nil {
-		lock.Close()
-	} else if !errors.Is(err, os.ErrNotExist) {
-		status.Publication = false
-		return status
-	}
-	// Upgrades can already have shared directories with different permissions
-	// and mount capabilities from the fresh private startup probe.
-	status.UploadPublication = checkInstalledPublications(root, "uploads", "import-tasks", "proxy", "strip", "waveform")
-	status.ExportPublication = checkInstalledPublications(root, "export", "export-staging")
-	status.KeyframeExport = status.ExportPublication && checkInstalledDirectory(root, "sendcmd").Writable
-	status.Publication = status.UploadPublication && status.ExportPublication
-	return status
+	return probeDataPublication(probe)
 }
 
-func checkInstalledPublications(root *os.Root, dirs ...string) bool {
+func checkInstalledPublications(root *os.Root, inherited DataDirectoryStatus, dirs ...string) bool {
 	for _, dir := range dirs {
-		if !checkInstalledDirectory(root, dir).Publication {
+		if !checkInstalledDirectory(root, dir, inherited).Publication {
 			return false
 		}
 	}
 	return true
 }
 
-func checkInstalledDirectory(root *os.Root, subdir string) DataDirectoryStatus {
+func checkInstalledDirectory(root *os.Root, subdir string, inherited DataDirectoryStatus) DataDirectoryStatus {
 	if _, err := root.Lstat(subdir); os.IsNotExist(err) {
-		return DataDirectoryStatus{Writable: true, Publication: true} // Inherits the tested data volume.
+		return inherited
 	}
 	existing, err := openTransferComponent(root, subdir, false)
 	if err != nil {
