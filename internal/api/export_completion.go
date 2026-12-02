@@ -209,9 +209,20 @@ func openRegisteredExport(root *os.Root, row *store.Export) (*os.File, fs.FileIn
 }
 
 func matchesQuickFingerprint(file *os.File, info fs.FileInfo, fingerprint string) bool {
+	matching, _ := checkQuickFingerprint(file, info, fingerprint)
+	return matching
+}
+
+func checkQuickFingerprint(file *os.File, info fs.FileInfo, fingerprint string) (bool, error) {
 	hash, err := media.QuickHashFile(file)
 	current, statErr := file.Stat()
-	return err == nil && statErr == nil && hash == fingerprint && sameUnchangedExportFile(info, current)
+	if err := errors.Join(err, statErr); err != nil {
+		return false, err
+	}
+	if !sameUnchangedExportFile(info, current) {
+		return false, errCleanupIdentity
+	}
+	return hash == fingerprint, nil
 }
 
 func sameUnchangedExportFile(before, after fs.FileInfo) bool {
@@ -379,10 +390,17 @@ func exportCompletionMatchesOutput(root *os.Root, name string, receipt exportCom
 	if content != "" {
 		hash, err := media.ContentHashFile(output)
 		current, statErr := output.Stat()
-		ok := err == nil && statErr == nil && hash == content && sameUnchangedExportFile(info, current)
-		return ok && matchesQuickFingerprint(output, info, quick), errors.Join(err, statErr)
+		if err := errors.Join(err, statErr); err != nil {
+			return false, err
+		}
+		if !sameUnchangedExportFile(info, current) {
+			return false, errCleanupIdentity
+		}
+		if hash != content {
+			return false, nil
+		}
 	}
-	return matchesQuickFingerprint(output, info, quick), nil
+	return checkQuickFingerprint(output, info, quick)
 }
 
 func exportMayNeedRegistration(row *store.Export) bool {
