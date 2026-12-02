@@ -4812,7 +4812,7 @@ func (s *server) pathAllowed(p string) bool {
 	}
 	// review-v3.0 F3：解析符号链接，避免 media_root 内软链接指向目录外导致越界读取。
 	abs = resolveExistingPrefix(abs)
-	if s.isStagedUploadPath(abs) || isInternalMediaStagingPath(s.resolvedDataRoot(), abs) {
+	if s.isStagedUploadPath(abs) || isInternalMediaStagingPath(s.resolvedDataRoot(), abs) || s.isUnpublishedImportProxy(abs) {
 		return false
 	}
 	if s.isExportBrowseDir(filepath.Dir(abs)) && s.hideUnregisteredExport(filepath.Base(abs)) {
@@ -4946,7 +4946,8 @@ func (s *server) browseHandler(c *gin.Context) {
 		if e.Type()&os.ModeSymlink != 0 {
 			real = resolveExistingPrefix(real)
 		}
-		if isInternalMediaStagingPath(dataRoot, real) || s.isStagedUploadPath(real) || s.isActiveUploadFile(info) || (isExportDir && s.hideUnregisteredExport(name)) {
+		if isInternalMediaStagingPath(dataRoot, real) || s.isStagedUploadPath(real) || s.isActiveUploadFile(info) ||
+			s.isUnpublishedImportProxy(real) || (isExportDir && s.hideUnregisteredExport(name)) {
 			continue
 		}
 		// v2.8 切片93 O-19: mod_time 用于前端按日期排序（Unix 秒，int64）
@@ -6564,7 +6565,10 @@ func (s *server) shouldDeleteCleanupFile(category, absPath string) bool {
 
 func (s *server) cleanupFilePolicy(category, absPath string) (bool, cleanup.Disposition, error) {
 	// 实际引用覆盖共享 Source、历史及目录成员，待恢复转移单独报告。
-	count, err := s.d.Store.CountSourcesByPath(absPath)
+	count, err := s.d.Store.CheckSourcePathReferences([]store.SourceCleanupPath{{Path: absPath}})
+	if errors.Is(err, store.ErrSourceReferencesUnavailable) {
+		return false, cleanup.Protected, nil
+	}
 	if err != nil || count > 0 {
 		return false, cleanup.Protected, err
 	}

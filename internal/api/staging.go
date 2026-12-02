@@ -126,6 +126,20 @@ func isInternalMediaStagingPath(data, file string) bool {
 	return false
 }
 
+func (s *server) isUnpublishedImportProxy(path string) bool {
+	// Generated proxies can be visible before the source transaction commits.
+	// The directory identity covers browsing the same volume through a bind mount.
+	if s.d.DataDir == "" || !isManagedImportArtifactName(filepath.Base(path), ".mp4", false) ||
+		!store.SourcePathsOverlap(filepath.Join(s.d.DataDir, "proxy"), path) {
+		return false
+	}
+	if s.d.Store == nil {
+		return true
+	}
+	refs, err := s.d.Store.CountSourcesByPath(path)
+	return err != nil || refs == 0
+}
+
 func openStagingDataRoot(dataDir string) (*os.Root, string, error) {
 	abs, err := filepath.Abs(dataDir)
 	if err != nil {
@@ -538,13 +552,10 @@ func cleanupStaleImportArtifact(root *os.Root, name, path, kind string, isDir bo
 		result.Protected++
 		return
 	}
-	refs, countErr := st.CountSourcesByPath(path)
-	if kind == uploadStagingKind {
-		refs, countErr = st.CheckSourcePathReferences([]store.SourceCleanupPath{{Path: path}})
-		if errors.Is(countErr, store.ErrSourceReferencesUnavailable) {
-			result.Protected++
-			return
-		}
+	refs, countErr := st.CheckSourcePathReferences([]store.SourceCleanupPath{{Path: path}})
+	if errors.Is(countErr, store.ErrSourceReferencesUnavailable) {
+		result.Protected++
+		return
 	}
 	protected, transferErr := pendingTransferProtectsPath(st, dataDir, path)
 	if err := errors.Join(countErr, transferErr); err != nil {

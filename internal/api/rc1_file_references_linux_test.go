@@ -6,10 +6,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
+	"videoeditor/internal/cleanup"
+	"videoeditor/internal/diskstat"
+	"videoeditor/internal/media"
 	"videoeditor/internal/store"
 )
 
@@ -257,5 +261,114 @@ func TestActiveUploadCannotBecomeAnOriginalThroughAnAlias(t *testing.T) {
 	handler.ServeHTTP(reply, newUploadBoundaryRequest(t, pid, token, []byte("test upload body")))
 	if reply.Code != http.StatusAccepted || !checked {
 		t.Fatalf("upload control = %d %s, checked=%t", reply.Code, reply.Body, checked)
+	}
+}
+
+func TestCleanupRetainsOriginalWhenMediaAliasCannotBeVerified(t *testing.T) {
+	for _, mode := range []string{"orphan", "cache", "wrong mount", "queued import"} {
+		t.Run(mode, func(t *testing.T) {
+			s, st, data, _, _ := s1Fixture(t)
+			if physicalCleanupCount(t, data, 1) == 0 {
+				t.Skip("requires confirmed file removal")
+			}
+			path := filepath.Join(data, "proxy", "777.mp4")
+			const size = 1232274
+			contents := strings.Repeat("a", size)
+			s1Write(t, path, contents)
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hash, err := media.QuickHash(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			alias := disconnectMediaAlias(t, path)
+			if mode == "wrong mount" {
+				s1Write(t, alias, strings.Repeat("b", size))
+				if err := os.Chtimes(alias, info.ModTime(), info.ModTime()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			b, err := st.CreateProject("项目 B 正在用原片")
+			if err != nil {
+				t.Fatal(err)
+			}
+			src, err := st.CreateSourceWithQuickHash(b.ID, alias, hash)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode != "queued import" {
+				if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{QuickHash: hash, FileSize: size, FileModTimeNS: info.ModTime().UnixNano(), Status: "ready", Fps: 30, FrameCount: 30, DurationSec: 1}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := st.AppendClipWithFPS(b.ID, src.ID, 0, 30, 30); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "orphan" {
+				a, err := st.CreateProject("项目 A 清理孤儿")
+				if err != nil {
+					t.Fatal(err)
+				}
+				orphan, err := st.CreateSource(a.ID, path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				result, err := s.cleanConfirmedOrphan(*orphan)
+				if err != nil || result.Outcome != "protected" {
+					t.Errorf("orphan cleanup must preserve the original: %+v (%v)", result, err)
+				}
+			} else {
+				result, err := s.removeCleanupFile(diskstat.CategoryProxy, path, info)
+				if result != cleanup.Protected || err != nil {
+					t.Errorf("cache cleanup must preserve the original: %v (%v)", result, err)
+				}
+			}
+			actual, err := os.ReadFile(path)
+			if err != nil || string(actual) != contents {
+				t.Fatalf("original was removed or changed: %d bytes (%v)", len(actual), err)
+			}
+		})
+	}
+}
+
+func TestPublishedProxyCannotBeImportedWhileTaskIsPending(t *testing.T) {
+	for _, bind := range []bool{false, true} {
+		t.Run(fmt.Sprintf("bind=%t", bind), func(t *testing.T) {
+			s, st, data, _, _ := s1Fixture(t)
+			proxyDir := filepath.Join(data, "proxy")
+			name := "1-import-123-4.mp4"
+			proxy := filepath.Join(proxyDir, name)
+			s1Write(t, proxy, "proxy has moved to its final location, but is not registered")
+			mediaRoot := data
+			if bind {
+				mediaRoot = readOnlyMediaAlias(t, proxyDir)
+				proxyDir = mediaRoot
+			}
+			s.d.MediaRoots = []string{mediaRoot}
+			if input, err := s.openImportInput(filepath.Join(proxyDir, name)); err == nil {
+				input.close()
+				t.Fatal("an unpublished generated proxy must not be accepted as an original")
+			}
+			p, err := st.CreateProject("代理已登记")
+			if err != nil {
+				t.Fatal(err)
+			}
+			original := filepath.Join(data, "original.mp4")
+			s1Write(t, original, "original")
+			src, err := st.CreateSource(p.ID, original)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{Proxy720: proxy, Status: "ready"}); err != nil {
+				t.Fatal(err)
+			}
+			input, err := s.openImportInput(filepath.Join(proxyDir, name))
+			if err != nil {
+				t.Fatalf("registered artifact: %v", err)
+			}
+			input.close()
+		})
 	}
 }

@@ -216,7 +216,9 @@ func TestShouldDeleteCleanupFile(t *testing.T) {
 
 	// 创建 source（DB 中存在）— CreateSource 需要 project_id，先创建 project
 	proj, _ := st.CreateProject("test")
-	src, _ := st.CreateSource(proj.ID, "/path/to/src.mp4")
+	original := filepath.Join(tmp, "src.mp4")
+	s1Write(t, original, "connected original")
+	src, _ := st.CreateSource(proj.ID, original)
 	st.UpdateSourceMeta(src.ID, store.SourceMeta{Status: "ready"})
 	// v5.12 P-06: 添加 clip 引用使 source 成为"活跃"状态（ref_count > 0）
 	st.AppendClip(proj.ID, src.ID, 0, 300)
@@ -364,7 +366,9 @@ func TestShouldDeleteCleanupFileRefCountZero(t *testing.T) {
 
 	// 创建 source（DB 中存在）但不创建任何 clip 引用 → ref_count=0
 	proj, _ := st.CreateProject("test")
-	src, _ := st.CreateSource(proj.ID, "/path/to/src.mp4")
+	original := filepath.Join(tmp, "src.mp4")
+	s1Write(t, original, "connected original")
+	src, _ := st.CreateSource(proj.ID, original)
 	st.UpdateSourceMeta(src.ID, store.SourceMeta{Status: "ready"})
 
 	// proxy 文件对应 source（ref_count=0）应可删除（孤儿）

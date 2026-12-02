@@ -204,6 +204,9 @@ func cleanupSourcePathWithOptions(st *store.Store, target store.SourceCleanupPat
 	}
 
 	count, err := countSourcePathReferencesExcept(st, target.Path, fullAbs, options.exceptSource)
+	if errors.Is(err, store.ErrSourceReferencesUnavailable) {
+		return "references_unavailable", false, false
+	}
 	if err != nil {
 		log.Printf("source cleanup reference query failed: %v", err)
 		return "reference_query", true, false
@@ -365,26 +368,5 @@ func countSourcePathReferences(st *store.Store, rawPath, absolutePath string) (i
 }
 
 func countSourcePathReferencesExcept(st *store.Store, rawPath, absolutePath string, exceptID int64) (int, error) {
-	candidates := []string{rawPath}
-	if absolutePath != rawPath {
-		candidates = append(candidates, absolutePath)
-	}
-	seen := make(map[string]struct{}, len(candidates))
-	for _, candidate := range candidates {
-		if candidate == "" {
-			continue
-		}
-		if _, ok := seen[candidate]; ok {
-			continue
-		}
-		seen[candidate] = struct{}{}
-		count, err := st.CountSourcesByPathExcept(candidate, exceptID)
-		if err != nil {
-			return 0, err
-		}
-		if count > 0 {
-			return count, nil
-		}
-	}
-	return 0, nil
+	return st.CheckSourcePathReferencesExcept([]store.SourceCleanupPath{{Path: rawPath}, {Path: absolutePath}}, exceptID)
 }

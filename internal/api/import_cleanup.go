@@ -206,7 +206,7 @@ func (s *server) cleanupImportTaskArtifacts(task *importTask) {
 			// 已移交给 Source 或恢复中的资产不可作为临时对象清理。
 			if st := s.d.Store; st != nil {
 				lease := st.AcquireSourcePathWrite([]store.SourceCleanupPath{{Path: path}})
-				refs, refsErr := st.CountSourcesByPath(path)
+				refs, refsErr := st.CheckSourcePathReferences([]store.SourceCleanupPath{{Path: path}})
 				pending, pendingErr := pendingTransferProtectsPath(st, s.d.DataDir, path)
 				if refs > 0 || pending || refsErr != nil || pendingErr != nil {
 					lease.Release()

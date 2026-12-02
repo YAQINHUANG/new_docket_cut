@@ -3,12 +3,14 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"math"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+	"videoeditor/internal/media"
 )
 
 // MaxMarkerPositionSec 标记点 position_sec 上限（24 小时），addMarker 与 restoreProjectTx 共用。
@@ -1543,7 +1546,11 @@ var ErrSourceReferencesUnavailable = errors.New("an original source cannot be in
 // project could have imported through a different mount. An offline path
 // cannot rule out such a reference, even if its name differs.
 func (s *Store) CheckSourcePathReferences(paths []SourceCleanupPath) (int, error) {
-	return s.countSourcesByPaths(paths, 0, true)
+	return s.CheckSourcePathReferencesExcept(paths, 0)
+}
+
+func (s *Store) CheckSourcePathReferencesExcept(paths []SourceCleanupPath, exceptID int64) (int, error) {
+	return s.countSourcesByPaths(paths, exceptID, true)
 }
 
 func (s *Store) countSourcesByPaths(paths []SourceCleanupPath, exceptID int64, checkOriginals bool) (int, error) {
@@ -1580,11 +1587,11 @@ nextSource:
 				}
 			}
 		}
-		if checkOriginals && !unavailable && src.Path != "" && stats.stat(sourcePathKey(src.Path)) == nil {
+		if checkOriginals && !unavailable && src.Path != "" && !sourceOriginalAvailable(src, stats) {
 			// A failed upload can leave a placeholder without an original.
 			// A previously indexed source or any timeline reference still
 			// needs protection while its mount is unavailable.
-			if src.Status == "ready" || src.Status == "missing" || src.ContentHash != "" || src.FrameCount > 0 || src.DurationSec > 0 {
+			if src.Status == "ready" || src.Status == "missing" || src.QuickHash != "" || src.ContentHash != "" || src.FrameCount > 0 || src.DurationSec > 0 {
 				unavailable = true
 			} else {
 				clips, err := s.GetSourceRefCount(src.ID)
@@ -1606,6 +1613,35 @@ nextSource:
 		return 0, ErrSourceReferencesUnavailable
 	}
 	return n, nil
+}
+
+func sourceOriginalAvailable(src Source, stats sourcePathStats) bool {
+	path := sourcePathKey(src.Path)
+	info := stats.stat(path)
+	if info == nil || !info.Mode().IsRegular() || (src.FileSize > 0 && info.Size() != src.FileSize) {
+		return false
+	}
+	// A different volume may expose a file with the same name, size and mtime.
+	// A recorded digest is the evidence that the mounted original is the same.
+	want, fingerprint := src.QuickHash, media.QuickHashFile
+	if len(want) != 64 {
+		want, fingerprint = src.ContentHash, media.ContentHashFile
+	}
+	if len(want) != 64 {
+		return true
+	}
+	if _, err := hex.DecodeString(want); err != nil {
+		return false
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	got, err := fingerprint(file)
+	after, statErr := file.Stat()
+	return err == nil && statErr == nil && os.SameFile(info, after) && info.Size() == after.Size() &&
+		info.ModTime().Equal(after.ModTime()) && got == want
 }
 
 // MarkSourceMissing 把源标记为缺失，用于文件不可访问时。

@@ -313,7 +313,9 @@ func TestCleanupStaleImportArtifactsKeepsReferencedPaths(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			src, err := st.CreateSource(project.ID, "/media/source.mp4")
+			original := filepath.Join(dataDir, "originals", "source.mp4")
+			s1Write(t, original, "connected original")
+			src, err := st.CreateSource(project.ID, original)
 			if err != nil {
 				t.Fatal(err)
 			}
